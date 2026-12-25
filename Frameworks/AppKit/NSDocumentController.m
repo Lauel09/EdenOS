@@ -165,8 +165,6 @@ static NSDocumentController *shared=nil;
 
 -(void)setAutosavingDelay:(NSTimeInterval)value {
    _autosavingDelay=value;
-   
-   NSUnimplementedMethod();
 }
 
 -(NSArray *)documents {

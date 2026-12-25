@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
-// Dual-arch Darwin AppKit Swift overlay extensions for CotEditor 7.2.1
-// (APP-COTEDITOR-SWIFT-APPKIT-2):
+// Dual-arch Darwin AppKit Swift overlay: attribute scopes and resource initializers
+// (found by ticket APP-COTEDITOR-SWIFT-APPKIT-2):
 //   - Foundation.AttributeScopes.AppKitAttributes (ForegroundColorAttribute, BackgroundColorAttribute)
 //   - Foundation.AttributeDynamicLookup subscript(dynamicMember:) for AppKitAttributes
 //   - NSColor.init(resource: DeveloperToolsSupport.ColorResource)

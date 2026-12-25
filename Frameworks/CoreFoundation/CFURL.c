@@ -3279,10 +3279,11 @@ CFStringRef  CFURLCopyParameterString(CFURLRef  anURL, CFStringRef charactersToL
     CFStringRef  param = _unescapedParameterString(anURL);
     if (param) {
         CFStringRef result;
-        if (anURL->_encoding == kCFStringEncodingUTF8) {
+        CFStringEncoding enc = CF_IS_OBJC(CFURLGetTypeID(), anURL) ? kCFStringEncodingUTF8 : anURL->_encoding;
+        if (enc == kCFStringEncodingUTF8) {
             result = CFURLCreateStringByReplacingPercentEscapes(CFGetAllocator(anURL), param, charactersToLeaveEscaped);
         } else {
-            result = CFURLCreateStringByReplacingPercentEscapesUsingEncoding(CFGetAllocator(anURL), param, charactersToLeaveEscaped, anURL->_encoding);
+            result = CFURLCreateStringByReplacingPercentEscapesUsingEncoding(CFGetAllocator(anURL), param, charactersToLeaveEscaped, enc);
         }
         CFRelease(param);
         return result;
@@ -3311,10 +3312,11 @@ CFStringRef  CFURLCopyQueryString(CFURLRef  anURL, CFStringRef  charactersToLeav
     CFStringRef  query = _unescapedQueryString(anURL);
     if (query) {
         CFStringRef tmp;
-        if (anURL->_encoding == kCFStringEncodingUTF8) {
+        CFStringEncoding enc = CF_IS_OBJC(CFURLGetTypeID(), anURL) ? kCFStringEncodingUTF8 : anURL->_encoding;
+        if (enc == kCFStringEncodingUTF8) {
             tmp = CFURLCreateStringByReplacingPercentEscapes(CFGetAllocator(anURL), query, charactersToLeaveEscaped);
         } else {
-            tmp = CFURLCreateStringByReplacingPercentEscapesUsingEncoding(CFGetAllocator(anURL), query, charactersToLeaveEscaped, anURL->_encoding);
+            tmp = CFURLCreateStringByReplacingPercentEscapesUsingEncoding(CFGetAllocator(anURL), query, charactersToLeaveEscaped, enc);
         }
         CFRelease(query);
         return tmp;
@@ -3339,10 +3341,11 @@ CFStringRef  CFURLCopyFragment(CFURLRef  anURL, CFStringRef  charactersToLeaveEs
     CFStringRef  fragment = _unescapedFragment(anURL);
     if (fragment) {
         CFStringRef tmp;
-        if (anURL->_encoding == kCFStringEncodingUTF8) {
+        CFStringEncoding enc = CF_IS_OBJC(CFURLGetTypeID(), anURL) ? kCFStringEncodingUTF8 : anURL->_encoding;
+        if (enc == kCFStringEncodingUTF8) {
             tmp = CFURLCreateStringByReplacingPercentEscapes(CFGetAllocator(anURL), fragment, charactersToLeaveEscaped);
         } else {
-            tmp = CFURLCreateStringByReplacingPercentEscapesUsingEncoding(CFGetAllocator(anURL), fragment, charactersToLeaveEscaped, anURL->_encoding);
+            tmp = CFURLCreateStringByReplacingPercentEscapesUsingEncoding(CFGetAllocator(anURL), fragment, charactersToLeaveEscaped, enc);
         }
         CFRelease(fragment);
         return tmp;
@@ -4247,7 +4250,7 @@ CFStringRef CFURLCreateStringWithFileSystemPath(CFAllocatorRef allocator, CFURLR
 
     if (relPath == NULL) {
         CFStringRef urlPath = CFURLCopyPath(anURL);
-        CFStringEncoding enc = anURL->_encoding;
+        CFStringEncoding enc = CF_IS_OBJC(CFURLGetTypeID(), anURL) ? kCFStringEncodingUTF8 : anURL->_encoding;
         if (urlPath) {
             switch (fsType) {
                 case kCFURLPOSIXPathStyle:

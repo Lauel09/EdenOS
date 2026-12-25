@@ -272,6 +272,61 @@ def verify_transmission_job_result(
     return True, f"transferred {actual_size}B matching SHA-256 {actual_sha256[:12]}..."
 
 
+def resolve_launch_click_plan(
+    app_id: str,
+    sw: float,
+    sh: float,
+    modal: Optional[str] = None,
+) -> Tuple[float, float, str]:
+    """Resolve the normalized launch-phase click target (x, y, label) for an app."""
+    if app_id == "macvim":
+        return sw * 0.25, sh * 0.25, "macvim:window"
+    if app_id == "vlc" and modal == "VLCFirstRun":
+        # VLCFirstRun modal ("Check for album art and metadata?") — "No, Thanks" button at (608, 483) on 1280x800.
+        return sw * (608.0 / 1280.0), sh * (483.0 / 800.0), "VLCFirstRun:No, Thanks"
+    return sw * 0.5, sh * 0.5, f"{app_id}:center"
+
+
+def extract_vlc_resize_events(vlc_log: str) -> List[str]:
+    """Extract VoutDisplayEvent 'resize' WxH dimensions in order from VLC verbose output."""
+    return re.findall(r"VoutDisplayEvent 'resize' (\d+x\d+)", vlc_log)
+
+
+def measure_changed_window_bbox(
+    desktop: FrameImage,
+    frame: FrameImage,
+    min_y: int = 26,
+    threshold: int = 12,
+) -> Optional[Tuple[int, int, int, int]]:
+    """Return (x0, y0, width, height) of pixels changed vs desktop below the menu bar."""
+    if desktop.width != frame.width or desktop.height != frame.height:
+        return None
+    w, h = frame.width, frame.height
+    d_rgb, f_rgb = desktop.rgb, frame.rgb
+    min_x, max_x = w, -1
+    min_yy, max_yy = h, -1
+    for y in range(min_y, h):
+        row_off = y * w * 3
+        for x in range(w):
+            i = row_off + x * 3
+            if (
+                abs(d_rgb[i] - f_rgb[i]) > threshold
+                or abs(d_rgb[i + 1] - f_rgb[i + 1]) > threshold
+                or abs(d_rgb[i + 2] - f_rgb[i + 2]) > threshold
+            ):
+                if x < min_x:
+                    min_x = x
+                if x > max_x:
+                    max_x = x
+                if y < min_yy:
+                    min_yy = y
+                if y > max_yy:
+                    max_yy = y
+    if max_x < min_x or max_yy < min_yy:
+        return None
+    return (min_x, min_yy, max_x - min_x + 1, max_yy - min_yy + 1)
+
+
 def verify_vlc_job_result(
     frame1: Optional[FrameImage],
     frame2: Optional[FrameImage],
@@ -661,6 +716,36 @@ def run_host_ref(repo_root: Path) -> int:
         bad6_win, _ = verify_vlc_job_result(
             frame_a, frame_b, window_visible=False, audio_active=True, audio_detail="coreaudiod pid=42"
         )
+        vlc_cx, vlc_cy, vlc_lbl = resolve_launch_click_plan("vlc", 1280.0, 800.0, modal="VLCFirstRun")
+        mv_cx, mv_cy, mv_lbl = resolve_launch_click_plan("macvim", 1280.0, 800.0)
+        def_cx, def_cy, def_lbl = resolve_launch_click_plan("alacritty", 1280.0, 800.0)
+        click_plan_ok = (
+            vlc_cx == 608.0
+            and vlc_cy == 483.0
+            and vlc_lbl == "VLCFirstRun:No, Thanks"
+            and mv_cx == 320.0
+            and mv_cy == 200.0
+            and mv_lbl == "macvim:window"
+            and def_cx == 640.0
+            and def_cy == 400.0
+            and def_lbl == "alacritty:center"
+        )
+        resize_sample = (
+            "macosx debug: VoutDisplayEvent 'resize' 320x240\n"
+            "macosx debug: VoutDisplayEvent 'resize' 1x1\n"
+        )
+        resize_ok = extract_vlc_resize_events(resize_sample) == ["320x240", "1x1"]
+        if click_plan_ok and resize_ok:
+            print(
+                f"  PASS  HOST_REF_CLICK_PLAN[vlc] (target={vlc_lbl} coords=({vlc_cx:.1f},{vlc_cy:.1f}) on 1280x800, resize_parser=ok)"
+            )
+        else:
+            print(
+                f"  FAIL  HOST_REF_CLICK_PLAN[vlc] vlc=({vlc_cx},{vlc_cy},{vlc_lbl}) "
+                f"mv=({mv_cx},{mv_cy},{mv_lbl}) def=({def_cx},{def_cy},{def_lbl}) resize_ok={resize_ok}"
+            )
+            fails += 1
+
         if mp4_ok and vlc_plist_ok and ok6 and not bad6_static and not bad6_audio and not bad6_win:
             print(
                 f"  PASS  HOST_REF_JOB[vlc] ({msg6}, mp4={vlc_info['generator']} {vlc_info['size']}B, uid501_plist=ok)"
@@ -1201,7 +1286,7 @@ def run_live_score(args: argparse.Namespace) -> int:
                 wait_s=20.0,
             )
             watcher.pump(0.5)
-            launch_args = f"--no-video-title-show --loop {VLC_CLIP_PATH}"
+            launch_args = f"-vv --no-video-title-show --loop {VLC_CLIP_PATH}"
         elif app_id == "firefox":
             web_server = LoopbackWebFixtureServer(
                 bind_host="127.0.0.1",
@@ -1259,9 +1344,14 @@ def run_live_score(args: argparse.Namespace) -> int:
 
         click_alive = False
         if alive and pid > 0 and img_launch is not None and diff_launch > 0.005:
-            cx, cy = (sw * 0.25, sh * 0.25) if app_id == "macvim" else (sw * 0.5, sh * 0.5)
+            launch_modal = "VLCFirstRun" if app_id == "vlc" else None
+            cx, cy, click_target = resolve_launch_click_plan(app_id, sw, sh, modal=launch_modal)
+            print(
+                f"  [{app_id}] launch click target={click_target} at ({cx:.1f},{cy:.1f}) on {int(sw)}x{int(sh)}",
+                flush=True,
+            )
             qmp.click(cx, cy, sw=sw, sh=sh)
-            watcher.pump(1.5)
+            watcher.pump(3.5 if app_id == "vlc" else 1.5)
             st_c = run_guest(f"kill -0 {pid} 2>/dev/null && echo ALIVE=1 || echo ALIVE=0", wait_s=15.0)
             click_alive = "ALIVE=1" in st_c
 
@@ -1507,6 +1597,25 @@ def run_live_score(args: argparse.Namespace) -> int:
                     wait_s=15.0,
                 )
                 vlc_log_tail = run_guest(f"tail -n 40 {app_log} 2>/dev/null || true", wait_s=15.0)
+                vlc_resize_raw = run_guest(
+                    f"grep \"VoutDisplayEvent 'resize'\" {app_log} 2>/dev/null | tail -n 10 || true",
+                    wait_s=15.0,
+                )
+                resize_events = extract_vlc_resize_events(vlc_resize_raw)
+                dismiss_diff = (
+                    img_launch.diff_ratio(img_f1, step=2)["diff_ratio"] if img_launch is not None else 0.0
+                )
+                frame_diff = img_f1.diff_ratio(img_f2, step=2)["diff_ratio"]
+                win_vis_diff = img_desk.diff_ratio(img_f2, step=2)["diff_ratio"]
+                win_bbox = measure_changed_window_bbox(img_desk, img_f2)
+                bbox_str = f"{win_bbox[2]}x{win_bbox[3]}@({win_bbox[0]},{win_bbox[1]})" if win_bbox else "none"
+                resize_seq = " -> ".join(resize_events) if resize_events else "none"
+                print(
+                    f"  [{app_id}] post-dismissal: modal_dismiss_diff={dismiss_diff:.4f} "
+                    f"vout_resizes={resize_seq} observed_window={bbox_str} "
+                    f"win_vis_diff={win_vis_diff:.6f} frame_diff={frame_diff:.6f}",
+                    flush=True,
+                )
                 coreaudio_up = "coreaudiod" in aud_after and "NO_COREAUDIOD" not in aud_after
                 audio_err = bool(
                     re.search(r"(audio output failed|no audio device|cannot open audio)", vlc_log_tail, re.I)
@@ -1515,7 +1624,7 @@ def run_live_score(args: argparse.Namespace) -> int:
                 audio_detail = aud_after.strip() if coreaudio_up else "coreaudiod not running"
                 if audio_err:
                     audio_detail = f"vlc audio error ({tail_lines(vlc_log_tail, 3)})"
-                win_vis = img_desk.diff_ratio(img_f2, step=2)["diff_ratio"] > 0.005
+                win_vis = win_vis_diff > 0.005
                 job_ok, job_msg = verify_vlc_job_result(
                     img_f1, img_f2, window_visible=win_vis, audio_active=audio_active, audio_detail=audio_detail
                 )

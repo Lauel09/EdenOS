@@ -5,6 +5,7 @@
  */
 
 #import <AppKit/NSWindow+ToolbarStyle.h>
+#import <AppKit/NSApplication.h>
 #import <AppKit/NSToolbar.h>
 #import <AppKit/NSToolbarView.h>
 #import <objc/runtime.h>
@@ -114,6 +115,18 @@ static const char kEdenWindowToolbarStyleStateKey = 0;
         state->titlebarSeparatorStyle = style;
         [self _edenNotifyToolbarStyleChanged];
     }
+}
+
+@end
+
+@interface NSApplication (EdenAppModalState)
+- (BOOL)_isRunningAppModal;
+@end
+
+@implementation NSApplication (EdenAppModalState)
+
+- (BOOL)_isRunningAppModal {
+    return ([self modalWindow] != nil);
 }
 
 @end

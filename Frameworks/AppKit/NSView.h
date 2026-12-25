@@ -63,6 +63,20 @@ enum {
 };
 typedef NSInteger NSViewLayerContentsRedrawPolicy;
 
+typedef NS_ENUM(NSInteger, NSTouchType) {
+    NSTouchTypeDirect = 0,
+    NSTouchTypeIndirect = 1
+};
+
+typedef NS_OPTIONS(NSUInteger, NSTouchTypeMask) {
+    NSTouchTypeMaskDirect = (1UL << NSTouchTypeDirect),
+    NSTouchTypeMaskIndirect = (1UL << NSTouchTypeIndirect)
+};
+
+static inline NSTouchTypeMask NSTouchTypeMaskFromType(NSTouchType type) {
+    return (1UL << type);
+}
+
 APPKIT_EXPORT NSString *const NSViewFrameDidChangeNotification;
 APPKIT_EXPORT NSString *const NSViewBoundsDidChangeNotification;
 APPKIT_EXPORT NSString *const NSViewFocusDidChangeNotification;
@@ -229,6 +243,7 @@ APPKIT_EXPORT NSString *const NSTextInputContextKeyboardSelectionDidChangeNotifi
 - (void)setAcceptsTouchEvents:(BOOL)accepts;
 - (BOOL)wantsRestingTouches;
 - (void)setWantsRestingTouches:(BOOL)wants;
+@property NSTouchTypeMask allowedTouchTypes;
 
 - (BOOL)performKeyEquivalent:(NSEvent *)event;
 - (BOOL)performMnemonic:(NSString *)string;

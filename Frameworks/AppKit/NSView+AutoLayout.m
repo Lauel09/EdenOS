@@ -26,6 +26,10 @@
 #import <objc/runtime.h>
 #include <math.h>
 
+@interface NSLayoutConstraint (EdenAutoLayoutInternal)
+- (void)_edenSetActiveFlag:(BOOL)active;
+@end
+
 /* Stock macOS SDK declares `extern const CGFloat NSViewNoIntrinsicMetric;` in AppKit.
  * CoreAutoLayout.h defines it as `static const`, so export the Mach-O symbol directly. */
 APPKIT_EXPORT const CGFloat _edenNSViewNoIntrinsicMetricExport
@@ -123,6 +127,15 @@ static BOOL _edenItemInSet(id item, NSSet *viewSet) {
     if (item == nil) return YES;
     NSView *v = _edenViewForItem(item);
     return (v != nil && [viewSet containsObject:v]);
+}
+
+static void _edenCollectSubtreeViews(NSView *view, NSMutableSet *viewsOut) {
+    if (view == nil) return;
+    [viewsOut addObject:view];
+    NSArray *subs = [view subviews];
+    for (NSUInteger i = 0, n = [subs count]; i < n; i++) {
+        _edenCollectSubtreeViews([subs objectAtIndex:i], viewsOut);
+    }
 }
 
 static void _edenCollectSubtree(NSView *view, NSMutableArray *viewsOut, NSMutableArray *constraintsOut) {
@@ -453,6 +466,65 @@ static void _edenSynthesizeAutoresizingForView(NSView *child, NSView *parent, NS
     objc_setAssociatedObject(self, &kEdenEngineStateKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
+- (void)_edenRemoveConstraintsReferencingSubtreeFromAncestors:(NSView *)oldSuperview {
+    if (oldSuperview == nil) return;
+    NSMutableSet *removedViews = [NSMutableSet set];
+    _edenCollectSubtreeViews(self, removedViews);
+
+    NSView *ancestor = oldSuperview;
+    while (ancestor != nil) {
+        NSMutableArray *list = [ancestor _edenMutableConstraintsCreate:NO];
+        if (list != nil && [list count] > 0) {
+            NSMutableArray *toRemove = nil;
+            for (NSUInteger i = 0, n = [list count]; i < n; i++) {
+                NSLayoutConstraint *c = [list objectAtIndex:i];
+                id item1 = c.firstItem;
+                id item2 = c.secondItem;
+                NSView *v1 = _edenViewForItem(item1);
+                NSView *v2 = _edenViewForItem(item2);
+                BOOL stale = (item1 == nil) ||
+                             (v1 != nil && [removedViews containsObject:v1]) ||
+                             (v2 != nil && [removedViews containsObject:v2]);
+                if (stale) {
+                    if (toRemove == nil) {
+                        toRemove = [NSMutableArray array];
+                    }
+                    [toRemove addObject:c];
+                }
+            }
+            if (toRemove != nil) {
+                for (NSUInteger i = 0, n = [toRemove count]; i < n; i++) {
+                    [ancestor removeConstraint:[toRemove objectAtIndex:i]];
+                }
+            }
+        }
+        ancestor = [ancestor superview];
+    }
+    [oldSuperview _edenMarkEngineStructureDirty];
+    [oldSuperview setNeedsLayout:YES];
+}
+
+- (void)_edenCleanupAutoLayoutOnDealloc {
+    NSArray *guides = [self layoutGuides];
+    for (NSUInteger i = 0, n = [guides count]; i < n; i++) {
+        NSLayoutGuide *g = [guides objectAtIndex:i];
+        if ([g owningView] == self) {
+            [g setOwningView:nil];
+        }
+    }
+    NSMutableArray *list = [self _edenMutableConstraintsCreate:NO];
+    if (list != nil) {
+        for (NSUInteger i = 0, n = [list count]; i < n; i++) {
+            NSLayoutConstraint *c = [list objectAtIndex:i];
+            if ([c respondsToSelector:@selector(_edenSetActiveFlag:)]) {
+                [c _edenSetActiveFlag:NO];
+            }
+        }
+        [list removeAllObjects];
+    }
+    [self _edenTeardownLayoutEngine];
+}
+
 /* ---- Translates autoresizing mask ---- */
 
 - (BOOL)translatesAutoresizingMaskIntoConstraints {
@@ -543,6 +615,9 @@ static void _edenSynthesizeAutoresizingForView(NSView *child, NSView *parent, NS
     NSMutableArray *list = [self _edenMutableConstraintsCreate:YES];
     if ([list indexOfObjectIdenticalTo:constraint] == NSNotFound) {
         [list addObject:constraint];
+        if ([constraint respondsToSelector:@selector(_edenSetActiveFlag:)]) {
+            [constraint _edenSetActiveFlag:YES];
+        }
         [self _edenMarkEngineStructureDirty];
         [self setNeedsLayout:YES];
     }
@@ -560,13 +635,18 @@ static void _edenSynthesizeAutoresizingForView(NSView *child, NSView *parent, NS
     if (list != nil) {
         NSUInteger idx = [list indexOfObjectIdenticalTo:constraint];
         if (idx != NSNotFound) {
+            [constraint retain];
             [list removeObjectAtIndex:idx];
+            if ([constraint respondsToSelector:@selector(_edenSetActiveFlag:)]) {
+                [constraint _edenSetActiveFlag:NO];
+            }
             _EdenLayoutEngineState *state = [self _edenEngineStateCreate:NO];
             if (state != nil) {
                 [state->engine removeLayoutConstraint:constraint];
                 [state->installedConstraints removeObjectIdenticalTo:constraint];
                 state->structureDirty = YES;
             }
+            [constraint release];
             [self setNeedsLayout:YES];
         }
     }
@@ -787,12 +867,17 @@ static void _edenSynthesizeAutoresizingForView(NSView *child, NSView *parent, NS
     NSISEngine *engine = state->engine;
     NSSet *viewSet = [NSSet setWithArray:views];
 
-    /* 1. Remove explicit constraints no longer in subtree */
+    /* 1. Remove explicit constraints no longer in subtree or with invalid items */
     NSSet *wantedConstraints = [NSSet setWithArray:constraints];
     NSMutableArray *toRemove = [NSMutableArray array];
     for (NSUInteger i = 0, n = [state->installedConstraints count]; i < n; i++) {
         NSLayoutConstraint *c = [state->installedConstraints objectAtIndex:i];
-        if (![wantedConstraints containsObject:c]) {
+        id item1 = c.firstItem;
+        id item2 = c.secondItem;
+        if (![wantedConstraints containsObject:c] ||
+            item1 == nil ||
+            !_edenItemInSet(item1, viewSet) ||
+            !_edenItemInSet(item2, viewSet)) {
             [toRemove addObject:c];
         }
     }
@@ -820,7 +905,9 @@ static void _edenSynthesizeAutoresizingForView(NSView *child, NSView *parent, NS
     for (NSUInteger i = 0, n = [constraints count]; i < n; i++) {
         NSLayoutConstraint *c = [constraints objectAtIndex:i];
         if ([alreadyInstalled containsObject:c]) continue;
-        if (!_edenItemInSet(c.firstItem, viewSet) || !_edenItemInSet(c.secondItem, viewSet)) {
+        id item1 = c.firstItem;
+        id item2 = c.secondItem;
+        if (item1 == nil || !_edenItemInSet(item1, viewSet) || !_edenItemInSet(item2, viewSet)) {
             continue;
         }
         [engine addLayoutConstraint:c];
@@ -1052,7 +1139,9 @@ static void _edenSynthesizeAutoresizingForView(NSView *child, NSView *parent, NS
     NSSet *viewSet = [NSSet setWithArray:views];
     for (NSUInteger i = 0, n = [constraints count]; i < n; i++) {
         NSLayoutConstraint *c = [constraints objectAtIndex:i];
-        if (!_edenItemInSet(c.firstItem, viewSet) || !_edenItemInSet(c.secondItem, viewSet)) {
+        id item1 = c.firstItem;
+        id item2 = c.secondItem;
+        if (item1 == nil || !_edenItemInSet(item1, viewSet) || !_edenItemInSet(item2, viewSet)) {
             continue;
         }
         /* Do not overwrite c.engine (keep live engine pointer intact) */

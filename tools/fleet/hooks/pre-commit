@@ -14,12 +14,37 @@
 #   9. Blocks UI code and shared headers whose exact contents have not passed the desktop gate
 #  10. Blocks an app scoreboard whose PASS cells or score lack a matching app-score.sh result
 #
+#  11. Keeps every track folder on its own branch, and main for documents only while
+#      ../build/main-docs-only exists
+#  12. Blocks new tests and gates that are named after an application instead of a component
+#
 # Emergency bypass only when explicitly intended: git commit --no-verify
 set -eu
 
 REPO_ROOT=$(git rev-parse --show-toplevel)
 STAGED=$(git diff --cached --name-only --diff-filter=ACMR)
 ADDED=$(git diff --cached --name-only --diff-filter=A)
+
+BRANCH=$(git symbolic-ref --short -q HEAD || true)
+MAIN=$(cd "$(git rev-parse --git-common-dir)/.." && pwd -P)
+
+# 11. Branch rules (AGENTS.md, "Tracks")
+case "$REPO_ROOT" in "${MAIN%/*}"/tracks/*/EdenOS)
+    TRACK=${REPO_ROOT%/EdenOS}
+    TRACK=track/${TRACK##*/}
+    if [ "$BRANCH" != "$TRACK" ]; then
+        echo "PRE-COMMIT BLOCK: this folder commits only to $TRACK, not to ${BRANCH:-a detached HEAD}" >&2
+        exit 1
+    fi ;;
+esac
+if [ "$BRANCH" = main ] && [ -e "$MAIN/../build/main-docs-only" ]; then
+    CODE=$(git diff --cached --name-only | grep -v '^Docs/' || true)
+    if [ -n "$CODE" ]; then
+        echo "PRE-COMMIT BLOCK: main takes only Docs/ directly. Commit these files on a track branch:
+$CODE" >&2
+        exit 1
+    fi
+fi
 
 [ -n "$STAGED" ] || exit 0
 
@@ -163,6 +188,23 @@ if printf '%s\n' "$STAGED" | grep -qx 'Docs/fleet/APP-SCOREBOARD\.md'; then
         fail "APP-SCOREBOARD.md does not match the evidence in ../build/evidence/app-score-<id>/result.json (see above)."
     fi
     rm -f "$BOARD"
+fi
+
+# 12. Tests are named after the component they check, not the application that showed the defect
+#     (AGENTS.md, "Tracks"). Existing files may still be edited; files that a merge brings in pass.
+APP_NAMES='alacritty|hex-?fiend|macvim|sublime|transmission|vlc|firefox|vscodium|iterm2?|coteditor'
+BAD_NAMES=$(git diff --cached --name-only --diff-filter=ACR | grep '^tools/tests/' | grep -v '^tools/tests/desktop-e2e/' |
+    grep -iE "/HB-APP-|/app_shared_|(^|[^a-z])($APP_NAMES)([^a-z]|\$)" || true)
+if [ -n "$BAD_NAMES" ] && git rev-parse -q --verify MERGE_HEAD >/dev/null; then
+    BAD_NAMES=$(printf '%s\n' "$BAD_NAMES" | while IFS= read -r f; do
+        git cat-file -e "MERGE_HEAD:$f" 2>/dev/null || printf '%s\n' "$f"
+    done)
+fi
+if [ -n "$BAD_NAMES" ]; then
+    fail "New tests must be named after the component they check, not after an application
+(for example tools/tests/HB-APPKIT-nscell-sendaction-gate.sh and
+tools/tests/apitests/appkit/nscell_sendaction_test.m; name the ticket in one header comment):
+$BAD_NAMES"
 fi
 
 if [ "$FAIL" -ne 0 ]; then

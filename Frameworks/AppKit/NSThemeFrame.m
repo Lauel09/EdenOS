@@ -46,7 +46,7 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top,
 // ABI-preserved constants; dynamic Harmony metrics are queried from CoreUI at draw time.
 const float NSWindowTitleHeight = HM_CSD_TITLEBAR_HEIGHT_PT;
 const float NSWindowEdgePad = 2;
-const float NSWindowCornerRadius = 8;
+const float NSWindowCornerRadius = HM_CORNER_RADIUS_WINDOW_PT;
 const float NSWindowControlDiameter = 14;
 const float NSWindowControlSpacing = 10;
 
@@ -292,6 +292,10 @@ static const char kEdenThemeFrameControlHoverKey = 0;
         O2ContextFillRect(_context, NSMakeRect(0, _frame.size.height - NSWindowTitleHeight,
                                                _frame.size.width, (CGFloat)fmax(borderW, 1.0)));
     } else {
+        /* Clear titlebar strip first so pixels outside the rounded top corners
+         * remain premultiplied 0x00000000 (transparent) over the wallpaper. */
+        O2ContextClearRect(_context, titleBarRect);
+
         /* Harmony opaque titlebar surface with rounded top corners */
         O2ContextSaveGState(_context);
         O2ContextBeginPath(_context);

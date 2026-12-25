@@ -28,6 +28,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #include <Block.h>
 #include <pthread.h>
 #include <stdlib.h>
+#include <string.h>
 
 @interface NSTimer (EdenCFBridgePrivate)
 - (CFRunLoopTimerRef)_cfRunLoopTimer;
@@ -49,6 +50,7 @@ typedef struct _NSRunLoopPortEntry {
 static pthread_mutex_t sRunLoopBridgeLock = PTHREAD_MUTEX_INITIALIZER;
 static CFMutableDictionaryRef sNSRunLoopToCF = NULL;
 static CFMutableDictionaryRef sNSRunLoopPorts = NULL;
+static CFMutableDictionaryRef sNSRunLoopOrderedSources = NULL;
 
 static inline CFStringRef _nsRunLoopCFMode(NSString *mode) {
    if (!mode || [mode isEqualToString:NSDefaultRunLoopMode]) {
@@ -92,6 +94,43 @@ static void _nsRunLoopMachPortCallback(CFMachPortRef cfmp, void *msg, CFIndex si
    }
 }
 
+@interface NSRunLoop (EdenOrderedPerformPrivate)
+-(BOOL)_orderedPerforms;
+@end
+
+static void _nsRunLoopOrderedPerformCallback(void *info) {
+   NSRunLoop *rl = (NSRunLoop *)info;
+   if (rl != nil) {
+      [rl _orderedPerforms];
+   }
+}
+
+static CFRunLoopSourceRef _nsRunLoopEnsureOrderedSource(NSRunLoop *nsRL) {
+   if (!nsRL) return NULL;
+   CFRunLoopSourceRef src = NULL;
+   pthread_mutex_lock(&sRunLoopBridgeLock);
+   if (!sNSRunLoopOrderedSources) {
+      sNSRunLoopOrderedSources = CFDictionaryCreateMutable(
+          kCFAllocatorDefault, 0, NULL, &kCFTypeDictionaryValueCallBacks);
+   }
+   src = (CFRunLoopSourceRef)CFDictionaryGetValue(sNSRunLoopOrderedSources, (const void *)nsRL);
+   if (!src) {
+      CFRunLoopSourceContext ctx;
+      memset(&ctx, 0, sizeof(ctx));
+      ctx.version = 0;
+      ctx.info = (void *)nsRL;
+      ctx.perform = _nsRunLoopOrderedPerformCallback;
+      src = CFRunLoopSourceCreate(kCFAllocatorDefault, 0, &ctx);
+      if (src) {
+         CFDictionarySetValue(sNSRunLoopOrderedSources, (const void *)nsRL, src);
+         CFRelease(src);
+      }
+   }
+   if (src) CFRetain(src);
+   pthread_mutex_unlock(&sRunLoopBridgeLock);
+   return src;
+}
+
 @implementation NSRunLoop
 
 +(NSRunLoop *)currentRunLoop {
@@ -126,6 +165,7 @@ static void _nsRunLoopMachPortCallback(CFMachPortRef cfmp, void *msg, CFIndex si
 -(void)dealloc {
    CFRunLoopRef cfRL = NULL;
    _NSRunLoopPortEntry *entries = NULL;
+   CFRunLoopSourceRef orderedSrc = NULL;
    pthread_mutex_lock(&sRunLoopBridgeLock);
    if (sNSRunLoopToCF) {
       cfRL = (CFRunLoopRef)CFDictionaryGetValue(sNSRunLoopToCF, (const void *)self);
@@ -136,8 +176,17 @@ static void _nsRunLoopMachPortCallback(CFMachPortRef cfmp, void *msg, CFIndex si
       entries = (_NSRunLoopPortEntry *)CFDictionaryGetValue(sNSRunLoopPorts, (const void *)self);
       CFDictionaryRemoveValue(sNSRunLoopPorts, (const void *)self);
    }
+   if (sNSRunLoopOrderedSources) {
+      orderedSrc = (CFRunLoopSourceRef)CFDictionaryGetValue(sNSRunLoopOrderedSources, (const void *)self);
+      if (orderedSrc) CFRetain(orderedSrc);
+      CFDictionaryRemoveValue(sNSRunLoopOrderedSources, (const void *)self);
+   }
    pthread_mutex_unlock(&sRunLoopBridgeLock);
 
+   if (orderedSrc) {
+      CFRunLoopSourceInvalidate(orderedSrc);
+      CFRelease(orderedSrc);
+   }
    while (entries) {
       _NSRunLoopPortEntry *next = entries->next;
       if (cfRL && entries->source) {
@@ -210,7 +259,10 @@ static void _nsRunLoopMachPortCallback(CFMachPortRef cfmp, void *msg, CFIndex si
     }
 
     if(tryPerform){
-      if([check fireInMode:_currentMode]){
+      NSString *activeMode = _currentMode != nil ? _currentMode : [self currentMode];
+      if(activeMode == nil || [activeMode isEqualToString:(NSString *)kCFRunLoopDefaultMode])
+        activeMode = NSDefaultRunLoopMode;
+      if([check fireInMode:activeMode]){
         didPerform=YES;
       }
       else{
@@ -498,6 +550,26 @@ static void _nsRunLoopMachPortCallback(CFMachPortRef cfmp, void *msg, CFIndex si
 		}
 		[_orderedPerforms insertObject:perform atIndex:count+1];
 	}
+   CFRunLoopRef cfRL = _nsRunLoopLookupCF(self);
+   if (cfRL != NULL) {
+      CFRunLoopSourceRef src = _nsRunLoopEnsureOrderedSource(self);
+      if (src != NULL) {
+         if (modes && [modes count] > 0) {
+            for (NSString *m in modes) {
+               CFStringRef cfMode = _nsRunLoopCFMode(m);
+               if (!CFRunLoopContainsSource(cfRL, src, cfMode)) {
+                  CFRunLoopAddSource(cfRL, src, cfMode);
+               }
+            }
+         } else {
+            if (!CFRunLoopContainsSource(cfRL, src, kCFRunLoopDefaultMode)) {
+               CFRunLoopAddSource(cfRL, src, kCFRunLoopDefaultMode);
+            }
+         }
+         CFRunLoopSourceSignal(src);
+         CFRelease(src);
+      }
+   }
    [self _wakeUp];
 }
 

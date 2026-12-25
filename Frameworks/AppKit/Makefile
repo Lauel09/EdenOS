@@ -22,6 +22,7 @@ SRCS = \
     NSAnimation/NSAnimation.m \
     NSAnimation/NSAnimationContext.m \
     NSAnimation/NSViewAnimation.m \
+    NSAppKitModernAdditions.m \
     NSApplication.m \
     NSAttributedString.m \
     NSBezierPath.m \
@@ -318,6 +319,7 @@ HEADERS = \
     NSAnimation/NSAnimation.h \
     NSAnimation/NSAnimationContext.h \
     NSAnimation/NSViewAnimation.h \
+    NSAppKitModernAdditions.h \
     NSAppearance.h \
     NSApplication.h \
     NSAttributedString.h \
@@ -672,6 +674,10 @@ LDFLAGS = -pthread -F${SYSROOT_DIR}/System/Library/Frameworks \
 	-Wl,-reexport_framework,ApplicationServices \
 	-Wl,-reexport_framework,UIFoundation \
 	-Wl,-reexport_framework,CoreAutoLayout
+
+.if exists(${SYSROOT_DIR}/usr/lib/swift/libswiftAppKit.dylib)
+LDFLAGS += -Wl,-reexport_library,${SYSROOT_DIR}/usr/lib/swift/libswiftAppKit.dylib
+.endif
 
 # Not available yet: an OpenGL implementation, and CGSOrderedWindowNumbers (declared extern in
 # NSApplication.m, never defined anywhere).  Allowed undefined *by name*, not

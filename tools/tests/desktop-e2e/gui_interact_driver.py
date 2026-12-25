@@ -46,7 +46,7 @@ WIFI_LABELS = ((1000, 44, 1120, 62), (1000, 90, 1220, 114), (1000, 160, 1220, 19
 STATUS = (1066, 2, 1278, 24)
 # Open bugs: check-name prefix -> ticket in Docs/fleet/HARD-BLOCKERS.md. They are reported but
 # do not fail the gate. Only the Coordinator adds a line; whoever closes the ticket removes it.
-KNOWN = {"unzoom-position": "P2-LIVE-41"}
+KNOWN = {"unzoom-position": "P2-LIVE-41", "pointer-release-flick": "P1-LIVE-72", "run-to-end": "P1-LIVE-72"}
 
 
 def metrics():

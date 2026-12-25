@@ -285,6 +285,27 @@ static BOOL CATransform3DIsAffineTransform(CATransform3D t) {
    _hidden = value;
 }
 
+-(BOOL)isGeometryFlipped {
+   return _geometryFlipped;
+}
+
+-(void)setGeometryFlipped:(BOOL)value {
+   BOOL flipped = value ? YES : NO;
+   if (_geometryFlipped != flipped) {
+      _geometryFlipped = flipped;
+      [self setNeedsLayout];
+   }
+}
+
+-(BOOL)contentsAreFlipped {
+   BOOL flipped = _geometryFlipped;
+   for (CALayer *parent = _superlayer; parent != nil; parent = parent->_superlayer) {
+      if (parent->_geometryFlipped)
+         flipped = !flipped;
+   }
+   return flipped;
+}
+
 -(CGFloat)cornerRadius {
    return _cornerRadius;
 }
@@ -471,6 +492,7 @@ static BOOL CATransform3DIsAffineTransform(CATransform3D t) {
    _repeatDuration=0.0;
    _autoreverses=NO;
    _fillMode=[kCAFillModeRemoved copy];
+   _geometryFlipped=NO;
    return self;
 }
 

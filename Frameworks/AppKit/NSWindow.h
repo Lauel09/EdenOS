@@ -26,6 +26,7 @@ typedef NS_OPTIONS(NSUInteger, NSWindowStyleMask) {
     NSWindowStyleMaskMiniaturizable = 1 << 2,
     NSWindowStyleMaskResizable = 1 << 3,
     NSWindowStyleMaskTexturedBackground = 1 << 8,
+    NSWindowStyleMaskFullScreen = 1 << 14,
     NSWindowStyleMaskFullSizeContentView = 1 << 15,
 };
 
@@ -36,6 +37,7 @@ enum {
     NSMiniaturizableWindowMask = NSWindowStyleMaskMiniaturizable,
     NSResizableWindowMask = NSWindowStyleMaskResizable,
     NSTexturedBackgroundWindowMask = NSWindowStyleMaskTexturedBackground,
+    NSFullScreenWindowMask = NSWindowStyleMaskFullScreen,
     NSFullSizeContentViewWindowMask = NSWindowStyleMaskFullSizeContentView,
 };
 
@@ -50,6 +52,12 @@ typedef NS_ENUM(NSInteger, NSWindowToolbarStyle) {
     NSWindowToolbarStylePreference = 2,
     NSWindowToolbarStyleUnified = 3,
     NSWindowToolbarStyleUnifiedCompact = 4,
+};
+
+typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
+    NSWindowUserTabbingPreferenceManual = 0,
+    NSWindowUserTabbingPreferenceAlways = 1,
+    NSWindowUserTabbingPreferenceInFullScreen = 2,
 };
 
 #ifndef EDEN_NS_TITLEBAR_SEPARATOR_STYLE_DEFINED
@@ -281,6 +289,10 @@ APPKIT_EXPORT NSString *const NSWindowWillExitFullScreenNotification;
 
 + (NSButton *)standardWindowButton:(NSWindowButton)button forStyleMask:(unsigned)styleMask;
 + (void)menuChanged:(NSMenu *)menu;
++ (BOOL)allowsAutomaticWindowTabbing;
++ (void)setAllowsAutomaticWindowTabbing:(BOOL)flag;
++ (NSWindowUserTabbingPreference)userTabbingPreference;
++ (void)setUserTabbingPreference:(NSWindowUserTabbingPreference)preference;
 
 + (instancetype)windowWithContentViewController:(NSViewController *)contentViewController;
 
@@ -473,6 +485,7 @@ APPKIT_EXPORT NSString *const NSWindowWillExitFullScreenNotification;
 
 - (NSRect)frameRectForContentRect:(NSRect)rect;
 - (NSRect)contentRectForFrameRect:(NSRect)rect;
+- (NSRect)contentLayoutRect;
 - (NSRect)constrainFrameRect:(NSRect)rect toScreen:(NSScreen *)screen;
 
 - (NSWindow *)parentWindow;

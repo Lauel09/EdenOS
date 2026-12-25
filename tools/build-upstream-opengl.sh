@@ -629,9 +629,18 @@ build_mesa_arch() {
     [ -f "$sysroot/usr/lib/libvk_swiftshader.dylib" ] || \
         echo "note: no libvk_swiftshader.dylib in sysroot; Vulkan will not have the SwiftShader fallback"
 
+    local stage_dir="$sysroot/$FW_LIBS_REL"
     local pkg have_prebuilt=0
     pkg=$(prebuilt_pkg_name mesa "$MESA_VER" "$arch" "$RECIPE")
     if prebuilt_try_restore "$pkg" "$BUILD_ROOT"; then
+        have_prebuilt=1
+    elif [ "$CLEAN_BUILD" -eq 0 ] && [ "${EDEN_PREBUILT_FROM_SOURCE:-0}" != "1" ] && \
+         [ -f "$sysroot/usr/lib/libvulkan_virtio.dylib" ] && \
+         [ -f "$stage_dir/libEGL.1.dylib" ] && \
+         [ -f "$stage_dir/libgallium-${MESA_VER}.dylib" ] && \
+         [ -f "$stage_dir/libglapi.0.dylib" ] && \
+         [ "$(lipo -archs "$stage_dir/libEGL.1.dylib" 2>/dev/null || true)" = "$clang_arch" ]; then
+        echo "[mesa-$arch] Reusing staged Mesa ${MESA_VER} libraries in $sysroot ($clang_arch)"
         have_prebuilt=1
     else
         CLEAN_BUILD=1 # never cache leftovers of an older recipe under this one's hash
@@ -646,7 +655,6 @@ build_mesa_arch() {
         compile_mesa_arch "$arch" "$clang_arch" "$meson_cpu_family" "$meson_cpu" "$min_ver"
     fi
 
-    local stage_dir="$sysroot/$FW_LIBS_REL"
     echo "[mesa-$arch] Building thin Apple OpenGL.framework wrapper..."
     build_opengl_framework_arch "$arch"
 
@@ -738,7 +746,6 @@ build_opengl_framework_arch() {
         -install_name "/System/Library/Frameworks/OpenGL.framework/Versions/A/OpenGL" \
         -compatibility_version 1.0.0 -current_version 1.0.0 \
         "$obj_dir/OpenGL.o" "$obj_dir/gl_dispatch.o" \
-        "$libs_dir/libEGL.1.dylib" \
         -lSystem \
         -o "$ver_a/OpenGL"
 

@@ -598,6 +598,24 @@ static void _edenParseComponentBytes(const uint8_t *bytes, NSUInteger length, CG
 +(NSColor *)separatorColor { return D2SystemColor(@"separatorColor", 0, 0, 0, 26); }
 +(NSColor *)underPageBackgroundColor { return D2SystemColor(@"underPageBackgroundColor", 226, 226, 228, 255); }
 +(NSColor *)controlAccentColor { return D2SystemColor(@"controlAccentColor", 0, 122, 255, 255); }
+
++ (NSControlTint)currentControlTint {
+    return NSBlueControlTint;
+}
+
++ (NSColor *)colorForControlTint:(NSControlTint)controlTint {
+    if (controlTint == NSDefaultControlTint)
+        controlTint = [self currentControlTint];
+    switch (controlTint) {
+        case NSBlueControlTint:
+            return D2SystemColor(@"blueControlTintColor", 155, 193, 232, 255);
+        case NSGraphiteControlTint:
+            return D2SystemColor(@"graphiteControlTintColor", 186, 193, 204, 255);
+        case NSClearControlTint:
+        default:
+            return D2SystemColor(@"clearControlTintColor", 209, 209, 209, 255);
+    }
+}
 +(NSColor *)selectedContentBackgroundColor { return D2SystemColor(@"selectedContentBackgroundColor", 0, 99, 225, 255); }
 +(NSColor *)unemphasizedSelectedContentBackgroundColor { return D2SystemColor(@"unemphasizedSelectedContentBackgroundColor", 220, 220, 220, 255); }
 +(NSColor *)unemphasizedSelectedTextColor { return D2SystemColor(@"unemphasizedSelectedTextColor", 0, 0, 0, 255); }

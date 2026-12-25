@@ -76,6 +76,7 @@ CA_EXPORT NSString *const kCAGravityResizeAspectFill;
     CFTimeInterval _repeatDuration;
     BOOL _autoreverses;
     NSString *_fillMode;
+    BOOL _geometryFlipped;
 }
 
 + layer;
@@ -94,6 +95,7 @@ CA_EXPORT NSString *const kCAGravityResizeAspectFill;
 @property(copy) NSString *contentsGravity;
 @property CGColorRef backgroundColor;
 @property(getter=isHidden) BOOL hidden;
+@property(getter=isGeometryFlipped) BOOL geometryFlipped;
 @property CGFloat cornerRadius;
 @property CGFloat borderWidth;
 @property CGColorRef borderColor;
@@ -113,6 +115,7 @@ CA_EXPORT NSString *const kCAGravityResizeAspectFill;
 
 - (CGAffineTransform)affineTransform;
 - (void)setAffineTransform:(CGAffineTransform)m;
+- (BOOL)contentsAreFlipped;
 
 - (void)addSublayer:(CALayer *)layer;
 - (void)insertSublayer:(CALayer *)layer atIndex:(unsigned)index;
