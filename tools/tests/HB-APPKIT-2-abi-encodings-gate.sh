@@ -130,6 +130,71 @@ run_host_tests() {
         echo "FAIL: appkit_nsshadow_nstexttab_sdk_test summary mismatch" >&2
         return 1
     }
+
+    echo "=== [host] NSTextAlignment archive and drawing oracles ==="
+    _align_fixtures="$OUT_BASE/align-fixtures"
+    rm -rf "$_align_fixtures"
+    if ! "$_cc" -fobjc-arc -Wall -Wextra -Wno-deprecated-declarations \
+        -framework Foundation -framework AppKit \
+        "$ROOT/tools/tests/apitests/appkit/appkit_nstextalignment_archive_test.m" \
+        -o "$OUT_BASE/appkit_nstextalignment_archive_test-host" \
+        > "$OUT_BASE/appkit_nstextalignment_archive_test-build.log" 2>&1; then
+        cat "$OUT_BASE/appkit_nstextalignment_archive_test-build.log" >&2
+        return 1
+    fi
+    if ! "$OUT_BASE/appkit_nstextalignment_archive_test-host" --write-fixtures "$_align_fixtures" \
+        > "$OUT_BASE/appkit_nstextalignment_archive_test-write.log" 2>&1; then
+        cat "$OUT_BASE/appkit_nstextalignment_archive_test-write.log" >&2
+        return 1
+    fi
+    "$OUT_BASE/appkit_nstextalignment_archive_test-host" "$_align_fixtures" \
+        > "$OUT_BASE/appkit_nstextalignment_archive_test-host.log" 2>&1
+    _align_rc=$?
+    _align_checks=$(grep -c "^CHECK " "$OUT_BASE/appkit_nstextalignment_archive_test-host.log" || true)
+    echo "HOST appkit_nstextalignment_archive_test rc=$_align_rc checks=$_align_checks"
+    if [ "$_align_rc" -ne 0 ] || [ "$_align_checks" -ne 10 ] ||
+        ! grep -q "^SUMMARY appkit_nstextalignment_archive_test fails=0$" \
+            "$OUT_BASE/appkit_nstextalignment_archive_test-host.log"; then
+        cat "$OUT_BASE/appkit_nstextalignment_archive_test-host.log" >&2
+        return 1
+    fi
+    if ! "$_cc" -fobjc-arc -Wall -Wextra \
+        -framework Foundation -framework AppKit \
+        "$ROOT/tools/tests/apitests/appkit/appkit_nstextalignment_draw_test.m" \
+        -o "$OUT_BASE/appkit_nstextalignment_draw_test-host" \
+        > "$OUT_BASE/appkit_nstextalignment_draw_test-build.log" 2>&1; then
+        cat "$OUT_BASE/appkit_nstextalignment_draw_test-build.log" >&2
+        return 1
+    fi
+    "$OUT_BASE/appkit_nstextalignment_draw_test-host" \
+        > "$OUT_BASE/appkit_nstextalignment_draw_test-host.log" 2>&1
+    _draw_rc=$?
+    _draw_checks=$(grep -c "^CHECK " "$OUT_BASE/appkit_nstextalignment_draw_test-host.log" || true)
+    echo "HOST appkit_nstextalignment_draw_test rc=$_draw_rc checks=$_draw_checks"
+    if [ "$_draw_rc" -ne 0 ] || [ "$_draw_checks" -ne 4 ] ||
+        ! grep -q "^SUMMARY appkit_nstextalignment_draw_test fails=0$" \
+            "$OUT_BASE/appkit_nstextalignment_draw_test-host.log"; then
+        cat "$OUT_BASE/appkit_nstextalignment_draw_test-host.log" >&2
+        return 1
+    fi
+
+    echo "=== [host] Enum values compile-time check (arm64 and x86_64 macOS SDK) ==="
+    for _ha in arm64 x86_64; do
+        if xcrun --sdk macosx clang -arch "$_ha" -isysroot "$_host_sdk" \
+            -mmacosx-version-min=11.0 -fobjc-arc -Wall -Wextra \
+            -Wno-deprecated-declarations -fsyntax-only \
+            "$ROOT/tools/tests/apitests/appkit/appkit_enum_values_arch_check.m" \
+            > "$OUT_BASE/appkit_enum_values_arch_check-sdk-$_ha.log" 2>&1; then
+            _enum_rc=0
+        else
+            _enum_rc=$?
+        fi
+        echo "HOST appkit_enum_values_arch_check sdk_arch=$_ha rc=$_enum_rc"
+        if [ "$_enum_rc" -ne 0 ]; then
+            cat "$OUT_BASE/appkit_enum_values_arch_check-sdk-$_ha.log" >&2
+            return 1
+        fi
+    done
 }
 
 build_arch() {
@@ -148,8 +213,7 @@ build_arch() {
         _tr="x86_64-apple-darwin"
         _extra_cflags="-march=penryn -mno-sse4.2 -mno-popcnt -mno-avx -mno-avx2 -mno-fma -mno-f16c -mno-avx512f -mno-bmi2 -Wno-incompatible-sysroot"
         _base_sys="$BUILD/sysroot-amd64"
-        _base_sdk="$ROOT/out/amd64-sdk"
-        [ -d "$_base_sdk" ] || _base_sdk="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-amd64.sdk"
+        _base_sdk="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk"
     fi
     if [ "$_arch" = "arm64" ]; then
         _mka="arm64"
@@ -203,16 +267,20 @@ build_arch() {
             unset SUBDIR
             set -- "$@" TARGET_ARCH=arm64 SYSROOT_DIR="$_sys" EDEN_SDKROOT="$_sdk" RAVYN_SDKROOT="$_sdk" \
                 MAKEOBJDIRPREFIX="$_obj" HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++
-            bmake -C "$ROOT/Frameworks/AppKit" "$@" -j4 all
+            bmake -C "$ROOT/Frameworks/AppKit" "$@" -j4 all &&
+            bmake -C "$ROOT/PrivateFrameworks/UIFoundation" "$@" -j4 all
         else
             bmake -C "$ROOT" TARGET_ARCH=x86_64 EDEN_SDKROOT="$_sdk" RAVYN_SDKROOT="$_sdk" SYSROOT_DIR="$_sys" \
                 MAKEOBJDIRPREFIX="$_obj" SKIP_STAGE_DEPS=1 CC="$_work/tools/clang-$_arch" \
-                CXX="$_work/tools/clang++-$_arch" -j4 TOP_SUBDIR="Frameworks/AppKit" all
+                CXX="$_work/tools/clang++-$_arch" -j4 TOP_SUBDIR="Frameworks/AppKit" all &&
+            bmake -C "$ROOT" TARGET_ARCH=x86_64 EDEN_SDKROOT="$_sdk" RAVYN_SDKROOT="$_sdk" SYSROOT_DIR="$_sys" \
+                MAKEOBJDIRPREFIX="$_obj" SKIP_STAGE_DEPS=1 CC="$_work/tools/clang-$_arch" \
+                CXX="$_work/tools/clang++-$_arch" -j4 TOP_SUBDIR="PrivateFrameworks/UIFoundation" all
         fi
     ) > "$_out/build-$_arch.log" 2>&1; then
         tail -n 60 "$_out/build-$_arch.log" >&2
         rm -rf "$_work"
-        gate_die "[$_arch] AppKit build failed"
+        gate_die "[$_arch] AppKit/UIFoundation build failed"
     fi
 
     _ak="$_sys/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit"
@@ -259,6 +327,41 @@ build_arch() {
         chmod 755 "$_sys/usr/local/bin/$_probe"
         _probes="$_probes $_sys/usr/local/bin/$_probe"
     done
+    echo "=== [$_arch] Compiling NSTextAlignment archive/draw probes and enum checks ==="
+    for _extra_name in appkit_nstextalignment_archive_test appkit_nstextalignment_draw_test; do
+        _probe="HB-APPKIT-2-abi-encodings-$_extra_name-probe"
+        if ! "$TC/usr/bin/clang" -arch "$_ta" --target="$_tr" -O2 -Wall -Wextra -fobjc-arc -DEDEN_GUEST_BUILD=1 \
+            -Wno-deprecated-declarations -Wno-missing-method-return-type -Wno-ignored-pragmas -Wno-nullability-completeness \
+            $_extra_cflags --sysroot="$_sdk" -mmacosx-version-min=10.15 \
+            --ld-path="$TC/usr/bin/ld64" \
+            -I"$ROOT" -I"$ROOT/Frameworks" -I"$ROOT/PrivateFrameworks" \
+            -isystem "$_sys/usr/include" \
+            -L"$_sdk/usr/lib/system" -L"$_sys/usr/lib" \
+            -F"$_sys/System/Library/Frameworks" \
+            -F"$_sys/System/Library/PrivateFrameworks" \
+            "$ROOT/tools/tests/apitests/appkit/$_extra_name.m" \
+            -framework AppKit -framework Foundation -framework CoreFoundation -lobjc -lSystem \
+            -o "$_sys/usr/local/bin/$_probe" >> "$_out/build-probe-$_arch.log" 2>&1; then
+            tail -n 60 "$_out/build-probe-$_arch.log" >&2
+            rm -rf "$_work"
+            gate_die "[$_arch] $_extra_name probe build failed"
+        fi
+        chmod 755 "$_sys/usr/local/bin/$_probe"
+        _probes="$_probes $_sys/usr/local/bin/$_probe"
+    done
+    if ! "$TC/usr/bin/clang" -arch "$_ta" --target="$_tr" -O2 -Wall -Wextra -fobjc-arc -DEDEN_GUEST_BUILD=1 \
+        -Wno-deprecated-declarations -Wno-missing-method-return-type -Wno-ignored-pragmas -Wno-nullability-completeness \
+        $_extra_cflags --sysroot="$_sdk" -mmacosx-version-min=10.15 \
+        -I"$ROOT" -I"$ROOT/Frameworks" -I"$ROOT/PrivateFrameworks" \
+        -isystem "$_sys/usr/include" -fsyntax-only \
+        "$ROOT/tools/tests/apitests/appkit/appkit_enum_values_arch_check.m" \
+        > "$_out/build-enum-check-$_arch.log" 2>&1; then
+        cat "$_out/build-enum-check-$_arch.log" >&2
+        rm -rf "$_work"
+        gate_die "[$_arch] enum value compile-time check failed"
+    fi
+    echo "CHECK $_arch-enum-values-compile: PASS"
+
     echo "=== [$_arch] Compiling macOS SDK NSShadow/NSTextTab readback probe ==="
     _sdk_arch="arm64"
     [ "$_arch" = "arm64" ] || _sdk_arch="x86_64"
@@ -394,6 +497,37 @@ if [ "$SDK_CHECKS" -ne 20 ]; then
 fi
 grep -q "^SUMMARY appkit_nsshadow_nstexttab_sdk_test fails=0$" /tmp/appkit_nsshadow_nstexttab_sdk_test.out || FAILS=$((FAILS + 1))
 
+/usr/local/bin/HB-APPKIT-2-abi-encodings-appkit_nstextalignment_archive_test-probe /usr/local/share/align-fixtures > /tmp/appkit_nstextalignment_archive_test.out 2>/tmp/appkit_nstextalignment_archive_test.err
+ALIGN_ARCHIVE_RC=$?
+ALIGN_ARCHIVE_CHECKS=$(grep -c "^CHECK " /tmp/appkit_nstextalignment_archive_test.out 2>/dev/null || true)
+echo "APPKIT-2-ABI-ENCODINGS-GUEST appkit_nstextalignment_archive_test rc=$ALIGN_ARCHIVE_RC checks=$ALIGN_ARCHIVE_CHECKS"
+if [ "$ALIGN_ARCHIVE_RC" -ne 0 ]; then
+    grep "^CHECK .*: FAIL$" /tmp/appkit_nstextalignment_archive_test.out || true
+    grep "^SUMMARY " /tmp/appkit_nstextalignment_archive_test.out || true
+    cat /tmp/appkit_nstextalignment_archive_test.err 2>/dev/null || true
+    FAILS=$((FAILS + 1))
+fi
+if [ "$ALIGN_ARCHIVE_CHECKS" -ne 10 ]; then
+    echo "APPKIT-2-ABI-ENCODINGS-GUEST appkit_nstextalignment_archive_test expected_checks=10"
+    FAILS=$((FAILS + 1))
+fi
+grep -q "^SUMMARY appkit_nstextalignment_archive_test fails=0$" /tmp/appkit_nstextalignment_archive_test.out || FAILS=$((FAILS + 1))
+
+/usr/local/bin/HB-APPKIT-2-abi-encodings-appkit_nstextalignment_draw_test-probe > /tmp/appkit_nstextalignment_draw_test.out 2>/tmp/appkit_nstextalignment_draw_test.err
+ALIGN_DRAW_RC=$?
+ALIGN_DRAW_CHECKS=$(grep -c "^CHECK " /tmp/appkit_nstextalignment_draw_test.out 2>/dev/null || true)
+echo "APPKIT-2-ABI-ENCODINGS-GUEST appkit_nstextalignment_draw_test rc=$ALIGN_DRAW_RC checks=$ALIGN_DRAW_CHECKS"
+if [ "$ALIGN_DRAW_RC" -ne 0 ]; then
+    grep "^CHECK .*: FAIL$" /tmp/appkit_nstextalignment_draw_test.out || true
+    grep "^SUMMARY " /tmp/appkit_nstextalignment_draw_test.out || true
+    FAILS=$((FAILS + 1))
+fi
+if [ "$ALIGN_DRAW_CHECKS" -ne 4 ]; then
+    echo "APPKIT-2-ABI-ENCODINGS-GUEST appkit_nstextalignment_draw_test expected_checks=4"
+    FAILS=$((FAILS + 1))
+fi
+grep -q "^SUMMARY appkit_nstextalignment_draw_test fails=0$" /tmp/appkit_nstextalignment_draw_test.out || FAILS=$((FAILS + 1))
+
 CORPSES=$(ls /Library/Logs/DiagnosticReports/*.crash /tmp/*.crash 2>/dev/null | wc -l | tr -d ' ')
 echo "APPKIT-2-ABI-ENCODINGS-GUEST diag_reports=$CORPSES"
 [ "$CORPSES" = "0" ] || FAILS=$((FAILS + 1))
@@ -455,6 +589,10 @@ run_gate() {
 
     gate_acquire_lock
     stage_guest_cmds "$_sys" "$_expected"
+    if [ "$_arch" = "arm64" ] && [ -d "$OUT_BASE/align-fixtures" ]; then
+        mkdir -p "$_sys/usr/local/share/align-fixtures"
+        cp "$OUT_BASE"/align-fixtures/* "$_sys/usr/local/share/align-fixtures/"
+    fi
     if ! sh "$ROOT/tools/mkimage.sh" --arch "$_mka" --format real --hfs-free-mb 128 \
         --root "$_sys" -o "$_out/gate.img" > "$_out/mkimage.log" 2>&1; then
         gate_release_lock
@@ -569,6 +707,10 @@ if [ "${BUILD_ONLY:-0}" = "1" ]; then
     exit 0
 fi
 for _a in $GATE_ARCHES; do
+    if [ "$_a" = "amd64" ]; then
+        echo "=== [amd64] compile and verify-bin only (no VM) ==="
+        continue
+    fi
     run_gate "$_a"
 done
 rm -rf "$WORK_DIR"

@@ -72,7 +72,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
            _firstLineHeadIndent = [coder decodeFloatForKey: @"FirstLineHeadIndent"];
            _headIndent = [coder decodeFloatForKey: @"HeadIndent"];
            _tailIndent = [coder decodeFloatForKey: @"TailIndent"];
-           _alignment = [coder decodeIntForKey: @"Alignment"];
+           if ([coder containsValueForKey:@"NSAlignment"])
+            _alignment = NSTextAlignmentFromArchivedValue(
+                [coder decodeIntegerForKey:@"NSAlignment"]);
+           else
+            _alignment = NSTextAlignmentFromArchivedValue(
+                [coder decodeIntForKey:@"Alignment"]);
            _lineBreakMode = [coder decodeIntForKey: @"LineBreakMode"];
            _minimumLineHeight = [coder decodeFloatForKey: @"MinimumLineHeight"];
            _maximumLineHeight = [coder decodeFloatForKey: @"MaximumLineHeight"];
@@ -130,7 +135,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
                 [coder encodeFloat: _firstLineHeadIndent forKey: @"FirstLineHeadIndent"];
                 [coder encodeFloat: _headIndent forKey: @"HeadIndent"];
                 [coder encodeFloat: _tailIndent forKey: @"TailIndent"];
-                [coder encodeInt: _alignment forKey: @"Alignment"];
+                [coder encodeInteger: NSTextAlignmentToArchivedValue(_alignment)
+                              forKey: @"NSAlignment"];
                 [coder encodeInt: _lineBreakMode forKey: @"LineBreakMode"];
                 [coder encodeFloat: _minimumLineHeight forKey: @"MinimumLineHeight"];
                 [coder encodeFloat: _maximumLineHeight forKey: @"MaximumLineHeight"];

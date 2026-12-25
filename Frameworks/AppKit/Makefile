@@ -609,6 +609,7 @@ HEADERS = \
     NSTableViewRowAction.h \
     NSTableView.h \
     NSText.h \
+    NSTextAlignmentSupport.h \
     NSTextElement.h \
     NSTextParagraph.h \
     NSTextContentManager.h \

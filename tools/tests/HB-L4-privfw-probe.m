@@ -189,7 +189,7 @@ static void test_uifoundation(const char *optHostNibPath) {
     nib_writer_put_ref(w, "", 3);
 
     nib_writer_begin_object(w, cPara, &oPara);
-    nib_writer_put_int(w, "NSAlignment", (int64_t)NSTextAlignmentCenter);
+    nib_writer_put_int(w, "NSAlignment", (int64_t)2); /* archived Center: Right=1, Center=2 */
     nib_writer_put_double(w, "NSLineSpacing", 6.5);
     nib_writer_put_double(w, "NSMinLineHeight", 20.0);
 
