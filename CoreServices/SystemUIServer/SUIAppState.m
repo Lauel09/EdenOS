@@ -1,0 +1,952 @@
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
+ */
+
+#import <Foundation/Foundation.h>
+#import <CoreWLAN/CoreWLAN.h>
+#import <CoreUI/HarmonyTheme.h>
+
+#include "SUIAppState.h"
+#include "Popups/SUIPopoverHost.h"
+
+#include <arpa/inet.h>
+#include <ifaddrs.h>
+#include <math.h>
+#include <net/if.h>
+#include <netinet/in.h>
+#include <notify.h>
+#include <servers/bootstrap.h>
+#include <spawn.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/ioctl.h>
+#include <sys/sysctl.h>
+#include <time.h>
+#include <unistd.h>
+
+#include <SystemConfiguration/SCDynamicStore.h>
+
+extern char **environ;
+extern int SLSSetAppearanceMode(CGSConnectionID cid, int darkMode);
+
+SUIAppState g_sui = {
+    .lock = PTHREAD_MUTEX_INITIALIZER,
+    .next_item_id = 1,
+    .pop_y = SUI_STRIP_H + 4,
+    .pop_w = SUI_POP_W,
+    .pop_h = SUI_POP_H,
+    .disp_w_px = (int)CA_DEFAULT_DISP_WIDTH,
+    .disp_h_px = (int)CA_DEFAULT_DISP_HEIGHT,
+    .disp_w = (int)CA_DEFAULT_DISP_WIDTH,
+    .disp_h = (int)CA_DEFAULT_DISP_HEIGHT,
+    .strip_x = (int)CA_DEFAULT_DISP_WIDTH - SUI_STRIP_W_DEFAULT,
+    .strip_w = SUI_STRIP_W_DEFAULT,
+    .scale = 1.0,
+    .scale_i = 1,
+    .last_sls_dark = -1,
+    .harmony_family = CUIHarmonyThemeFamilyModern,
+    .harmony_accent = CUIHarmonyAccentTeal,
+    .harmony_blur = 0,
+    .harmony_notify_tok = -1,
+    .lock_notify_tok = -1,
+    .server_restart_notify_tok = -1,
+    .lock_state = {0, 1, 0, 0},
+    .clock_str = "Sat 12:00 AM",
+    .date_str = "Saturday, January 1, 2026",
+    .tz_str = "UTC",
+    .ipv4_str = "Not Connected",
+    .if_name = "en0",
+    .dns_str = "None",
+    .audio_dev = kAudioObjectUnknown,
+    .audio_vol = 0.75f,
+};
+
+void SUIAppStateInit(void) {
+    if (g_sui.ui_queue == NULL) {
+        g_sui.ui_queue =
+            dispatch_queue_create("com.edenos.systemuiserver.ui", DISPATCH_QUEUE_SERIAL);
+    }
+    HSUITheme loaded;
+    memset(&loaded, 0, sizeof(loaded));
+    if (HSUIThemeLoadCurrent(&loaded)) {
+        g_sui.hsui_theme = loaded;
+        g_sui.hsui_theme_valid = true;
+    }
+}
+
+void SUIAppStateDestroy(void) {
+    if (g_sui.theme_observer != NULL) {
+        HSUIThemeObserverDestroy(g_sui.theme_observer);
+        g_sui.theme_observer = NULL;
+    }
+    if (g_sui.popover_host != NULL) {
+        SUIPopoverHostDestroy(g_sui.popover_host);
+        g_sui.popover_host = NULL;
+    }
+    if (g_sui.ui_queue != NULL) {
+        dispatch_release(g_sui.ui_queue);
+        g_sui.ui_queue = NULL;
+    }
+}
+
+int sui_refresh_carender_port(void) {
+    mach_port_t fresh = MACH_PORT_NULL;
+    if (bootstrap_look_up(bootstrap_port, CA_RENDER_SERVICE_NAME, &fresh) != KERN_SUCCESS ||
+        fresh == MACH_PORT_NULL)
+        return -1;
+    if (g_sui.carender != MACH_PORT_NULL && g_sui.carender != fresh)
+        mach_port_deallocate(mach_task_self(), g_sui.carender);
+    g_sui.carender = fresh;
+    return 0;
+}
+
+pid_t sui_find_running_pid(const char *app_name, const char *exec_name) {
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0};
+    size_t sz = 0;
+    if (sysctl(mib, 3, NULL, &sz, NULL, 0) != 0 || sz == 0)
+        return 0;
+    sz += sz / 8 + sizeof(struct kinfo_proc) * 4;
+    struct kinfo_proc *procs = (struct kinfo_proc *)malloc(sz);
+    if (!procs)
+        return 0;
+    if (sysctl(mib, 3, procs, &sz, NULL, 0) != 0) {
+        free(procs);
+        return 0;
+    }
+    int count = (int)(sz / sizeof(struct kinfo_proc));
+    pid_t my_pid = getpid();
+    pid_t found = 0;
+    for (int i = 0; i < count; i++) {
+        pid_t p = procs[i].kp_proc.p_pid;
+        if (p <= 1 || p == my_pid)
+            continue;
+        const char *comm = procs[i].kp_proc.p_comm;
+        if (!comm[0])
+            continue;
+        if ((app_name && app_name[0] && strcasecmp(comm, app_name) == 0) ||
+            (exec_name && exec_name[0] && strcasecmp(comm, exec_name) == 0)) {
+            found = p;
+            break;
+        }
+    }
+    free(procs);
+    return found;
+}
+
+int sui_focus_app_window(const char *title_primary, const char *title_alt, uint32_t *out_wid) {
+    if (out_wid)
+        *out_wid = 0;
+    if (g_sui.carender == MACH_PORT_NULL && sui_refresh_carender_port() != 0)
+        return -1;
+
+    uint32_t target_wid = 0;
+    mach_port_t lrep = MACH_PORT_NULL;
+    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &lrep) == KERN_SUCCESS) {
+        ca_msg_win_list_req_t lreq;
+        memset(&lreq, 0, sizeof(lreq));
+        lreq.header.msgh_bits =
+            MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
+        lreq.header.msgh_size = sizeof(lreq);
+        lreq.header.msgh_remote_port = g_sui.carender;
+        lreq.header.msgh_local_port = lrep;
+        lreq.header.msgh_id = CA_MSG_WIN_LIST;
+        if (mach_msg(&lreq.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(lreq), 0,
+                     MACH_PORT_NULL, 1000, MACH_PORT_NULL) == KERN_SUCCESS) {
+            union {
+                ca_msg_win_list_rep_t rep;
+                unsigned char raw[4096];
+            } rbuf;
+            memset(&rbuf, 0, sizeof(rbuf));
+            if (mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(rbuf), lrep,
+                         1000, MACH_PORT_NULL) == KERN_SUCCESS &&
+                rbuf.rep.header.msgh_id == CA_MSG_WIN_LIST + 100 && rbuf.rep.status == 0) {
+                uint32_t n = rbuf.rep.count;
+                if (n > CA_WIN_LIST_MAX)
+                    n = CA_WIN_LIST_MAX;
+                for (uint32_t i = 0; i < n; i++) {
+                    const ca_win_info_t *wi = &rbuf.rep.wins[i];
+                    if (wi->wid == 0 || wi->level >= 20 || !wi->title[0])
+                        continue;
+                    if ((title_primary &&
+                         strncasecmp(wi->title, title_primary, strlen(title_primary)) == 0) ||
+                        (title_alt && strncasecmp(wi->title, title_alt, strlen(title_alt)) == 0)) {
+                        target_wid = wi->wid;
+                        break;
+                    }
+                }
+            }
+        }
+        mach_port_destroy(mach_task_self(), lrep);
+    }
+
+    mach_port_t reply = MACH_PORT_NULL;
+    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS)
+        return -1;
+    ca_msg_win_activate_req_t req;
+    memset(&req, 0, sizeof(req));
+    req.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
+    req.header.msgh_size = sizeof(req);
+    req.header.msgh_remote_port = g_sui.carender;
+    req.header.msgh_local_port = reply;
+    req.header.msgh_id = CA_MSG_WIN_ACTIVATE;
+    req.wid = target_wid;
+    req.unminimize = 1;
+    if (title_primary && title_primary[0])
+        strncpy(req.title, title_primary, CA_TITLE_MAX - 1);
+
+    int rc = -1;
+    if (mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(req), 0, MACH_PORT_NULL,
+                 1000, MACH_PORT_NULL) == KERN_SUCCESS) {
+        union {
+            ca_msg_win_activate_rep_t rep;
+            unsigned char raw[128];
+        } rbuf;
+        memset(&rbuf, 0, sizeof(rbuf));
+        if (mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(rbuf), reply,
+                     1000, MACH_PORT_NULL) == KERN_SUCCESS) {
+            rc = rbuf.rep.status;
+            if (out_wid)
+                *out_wid = rbuf.rep.wid ? rbuf.rep.wid : target_wid;
+        }
+    }
+    mach_port_destroy(mach_task_self(), reply);
+    return rc;
+}
+
+int sui_spawn_app_async(const char *const *candidates) {
+    if (!candidates)
+        return -1;
+    for (int i = 0; candidates[i] != NULL; i++) {
+        const char *path = candidates[i];
+        if (access(path, X_OK) != 0)
+            continue;
+        pid_t pid = 0;
+        char *argv[2] = {(char *)path, NULL};
+        int rc = posix_spawn(&pid, path, NULL, NULL, argv, environ);
+        if (rc == 0) {
+            fprintf(stderr, "SYSTEMUISERVER: launched '%s' pid=%d\n", path, (int)pid);
+            return 0;
+        }
+        fprintf(stderr, "SYSTEMUISERVER: posix_spawn('%s') failed rc=%d\n", path, rc);
+    }
+    return -1;
+}
+
+int sui_launch_or_focus_settings(const char *const *candidates) {
+    pid_t existing = sui_find_running_pid("System Settings", "SystemSettings");
+    if (existing > 0) {
+        uint32_t wid = 0;
+        int rc = sui_focus_app_window("System Settings", "SystemSettings", &wid);
+        fprintf(stderr, "SYSTEMUISERVER: focused existing 'System Settings' pid=%d wid=%u rc=%d\n",
+                (int)existing, wid, rc);
+        return 0;
+    }
+    return sui_spawn_app_async(candidates);
+}
+
+int sui_open_system_settings(void) {
+    static const char *const kSettingsPaths[] = {
+        "/System/Applications/System Settings.app/Contents/MacOS/System Settings",
+        "/Applications/System Settings.app/Contents/MacOS/System Settings",
+        "/System/Applications/SystemSettings.app/Contents/MacOS/SystemSettings",
+        NULL,
+    };
+    return sui_launch_or_focus_settings(kSettingsPaths);
+}
+
+int sui_query_display_geometry(int *out_w_px, int *out_h_px, double *out_scale) {
+    if (g_sui.carender == MACH_PORT_NULL && sui_refresh_carender_port() != 0)
+        return -1;
+    mach_port_t rp = MACH_PORT_NULL;
+    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &rp) != KERN_SUCCESS)
+        return -1;
+
+    union {
+        ca_msg_desktop_ctrl_req_t req;
+        ca_msg_desktop_ctrl_rep_t rep;
+        uint8_t pad[sizeof(ca_msg_desktop_ctrl_rep_t) + 64];
+    } u;
+    memset(&u, 0, sizeof(u));
+    u.req.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
+    u.req.header.msgh_size = sizeof(u.req);
+    u.req.header.msgh_remote_port = g_sui.carender;
+    u.req.header.msgh_local_port = rp;
+    u.req.header.msgh_id = CA_MSG_DESKTOP_CONTROL;
+    u.req.action = CA_DESKTOP_ACT_QUERY;
+    kern_return_t kr =
+        mach_msg(&u.req.header, MACH_SEND_MSG | MACH_RCV_MSG | MACH_SEND_TIMEOUT | MACH_RCV_TIMEOUT,
+                 sizeof(u.req), sizeof(u), rp, 2000, MACH_PORT_NULL);
+    mach_port_destroy(mach_task_self(), rp);
+    if (kr != KERN_SUCCESS) {
+        if (kr == MACH_SEND_INVALID_DEST || kr == MACH_SEND_INVALID_RIGHT)
+            (void)sui_refresh_carender_port();
+        return -1;
+    }
+    if (u.rep.disp_width == 0 || u.rep.disp_height == 0)
+        return -1;
+
+    if (out_w_px)
+        *out_w_px = (int)u.rep.disp_width;
+    if (out_h_px)
+        *out_h_px = (int)u.rep.disp_height;
+    if (out_scale) {
+        double backing_scale = 1.0;
+        if (SLSGetDisplayBackingScaleFactor(0, &backing_scale) == kSLSErrorSuccess &&
+            backing_scale >= 1.0)
+            *out_scale = hm_clamp_scale(backing_scale);
+        else
+            *out_scale = hm_clamp_scale(1.0);
+    }
+    return 0;
+}
+
+int sui_query_comp_state(int *out_dark, int *out_locked) {
+    if (out_dark)
+        *out_dark = -1;
+    if (out_locked)
+        *out_locked = -1;
+    if (g_sui.carender == MACH_PORT_NULL)
+        return -1;
+    mach_port_t reply = MACH_PORT_NULL;
+    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS)
+        return -1;
+    ca_msg_comp_stats_req_t req;
+    memset(&req, 0, sizeof(req));
+    req.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
+    req.header.msgh_size = sizeof(req);
+    req.header.msgh_remote_port = g_sui.carender;
+    req.header.msgh_local_port = reply;
+    req.header.msgh_id = CA_MSG_COMP_STATS;
+    int rc = -1;
+    if (mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(req), 0, MACH_PORT_NULL,
+                 500, MACH_PORT_NULL) == KERN_SUCCESS) {
+        union {
+            ca_msg_comp_stats_rep_t rep;
+            unsigned char raw[256];
+        } rbuf;
+        memset(&rbuf, 0, sizeof(rbuf));
+        if (mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(rbuf), reply, 500,
+                     MACH_PORT_NULL) == KERN_SUCCESS &&
+            rbuf.rep.status == 0) {
+            if (out_dark)
+                *out_dark = rbuf.rep.dark_mode ? 1 : 0;
+            if (out_locked)
+                *out_locked = (rbuf.rep.shield_active != 0) ? 1 : 0;
+            rc = 0;
+        }
+    }
+    mach_port_destroy(mach_task_self(), reply);
+    return rc;
+}
+
+int sui_sync_harmony_prefs(int pre_dark, int *out_dark, uint32_t *out_family, uint32_t *out_accent,
+                           uint32_t *out_blur) {
+    int dark = pre_dark;
+    if (dark < 0)
+        (void)sui_query_comp_state(&dark, NULL);
+    if (dark < 0)
+        dark = g_sui.dark_mode;
+    uint32_t fam = g_sui.harmony_family;
+    uint32_t acc = g_sui.harmony_accent;
+    uint32_t blur = g_sui.harmony_blur;
+    if (g_sui.cid != 0) {
+        SLHarmonyPreferences hp;
+        memset(&hp, 0, sizeof(hp));
+        if (SLSGetHarmonyPreferences(g_sui.cid, &hp) == kSLSErrorSuccess) {
+            fam = hp.theme_family;
+            acc = hp.accent_color;
+            blur = hp.enable_backdrop_blur ? 1u : 0u;
+        }
+    }
+    int changed = (dark != g_sui.dark_mode || fam != g_sui.harmony_family ||
+                   acc != g_sui.harmony_accent || blur != g_sui.harmony_blur);
+    if (out_dark)
+        *out_dark = dark;
+    if (out_family)
+        *out_family = fam;
+    if (out_accent)
+        *out_accent = acc;
+    if (out_blur)
+        *out_blur = blur;
+    return changed;
+}
+
+int sui_read_cf_dark_mode(void) {
+    CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser,
+                             kCFPreferencesAnyHost);
+    CFTypeRef val =
+        CFPreferencesCopyValue(CFSTR("AppleInterfaceStyle"), kCFPreferencesAnyApplication,
+                               kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    int dark = 0;
+    if (val != NULL) {
+        if (CFGetTypeID(val) == CFStringGetTypeID() &&
+            CFStringCompare((CFStringRef)val, CFSTR("Dark"), kCFCompareCaseInsensitive) ==
+                kCFCompareEqualTo) {
+            dark = 1;
+        }
+        CFRelease(val);
+    }
+    return dark;
+}
+
+void sui_apply_appearance_toggle(int new_dark) {
+    new_dark = new_dark ? 1 : 0;
+    CFTypeRef val = new_dark ? (CFTypeRef)CFSTR("Dark") : NULL;
+    CFPreferencesSetValue(CFSTR("AppleInterfaceStyle"), val, kCFPreferencesAnyApplication,
+                          kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser,
+                             kCFPreferencesAnyHost);
+
+    if (g_sui.cid != 0)
+        (void)SLSSetAppearanceMode(g_sui.cid, new_dark);
+
+    g_sui.last_sls_dark = new_dark;
+
+    HSUITheme refreshed;
+    memset(&refreshed, 0, sizeof(refreshed));
+    bool got_theme = HSUIThemeLoadFor(
+        (CUIHarmonyThemeFamily)g_sui.harmony_family,
+        new_dark ? CUIHarmonyAppearanceDark : CUIHarmonyAppearanceLight,
+        (CUIHarmonyAccent)g_sui.harmony_accent, g_sui.harmony_blur != 0, false, &refreshed);
+
+    pthread_mutex_lock(&g_sui.lock);
+    int changed = (g_sui.dark_mode != new_dark);
+    g_sui.dark_mode = new_dark;
+    if (got_theme) {
+        g_sui.hsui_theme = refreshed;
+        g_sui.hsui_theme_valid = true;
+    }
+    if (changed) {
+        g_sui.theme_change_count++;
+        sui_invalidate_sym_cache_locked();
+    }
+    sui_apply_window_materials_locked();
+    sui_render_locked();
+    if (g_sui.active_popover != SUI_POPOVER_NONE &&
+        !SUIPopoverHostHasProvider(g_sui.popover_host, g_sui.active_popover))
+        sui_render_popover_locked();
+    sui_render_menu_locked();
+    sui_render_submenu_locked();
+    pthread_mutex_unlock(&g_sui.lock);
+
+    if (g_sui.popover_host != NULL && got_theme)
+        SUIPopoverHostApplyTheme(g_sui.popover_host, &refreshed);
+
+    notify_post("org.edenos.harmony.themeChanged");
+    CFNotificationCenterRef dist = CFNotificationCenterGetDistributedCenter();
+    if (dist != NULL) {
+        CFNotificationCenterPostNotification(dist, CFSTR("AppleInterfaceThemeChangedNotification"),
+                                             NULL, NULL, true);
+    }
+    fprintf(stderr, "SYSTEMUISERVER: appearance switched to %s\n", new_dark ? "Dark" : "Light");
+}
+
+void sui_theme_changed_cb(CFNotificationCenterRef center, void *observer, CFNotificationName name,
+                          const void *object, CFDictionaryRef userInfo) {
+    (void)center;
+    (void)observer;
+    (void)object;
+    (void)userInfo;
+    int dark = g_sui.dark_mode;
+    uint32_t fam = g_sui.harmony_family, acc = g_sui.harmony_accent, blur = g_sui.harmony_blur;
+    (void)sui_sync_harmony_prefs(-1, &dark, &fam, &acc, &blur);
+    if (name != NULL && CFStringCompare(name, CFSTR("AppleInterfaceThemeChangedNotification"), 0) ==
+                            kCFCompareEqualTo) {
+        int cf_dark = sui_read_cf_dark_mode();
+        if (cf_dark != dark) {
+            dark = cf_dark;
+            if (g_sui.cid != 0)
+                (void)SLSSetAppearanceMode(g_sui.cid, dark);
+        }
+    }
+    g_sui.last_sls_dark = dark;
+    HSUITheme refreshed;
+    memset(&refreshed, 0, sizeof(refreshed));
+    bool got_theme = HSUIThemeLoadFor((CUIHarmonyThemeFamily)fam,
+                                      dark ? CUIHarmonyAppearanceDark : CUIHarmonyAppearanceLight,
+                                      (CUIHarmonyAccent)acc, blur != 0, false, &refreshed);
+
+    pthread_mutex_lock(&g_sui.lock);
+    g_sui.dark_mode = dark;
+    g_sui.harmony_family = fam;
+    g_sui.harmony_accent = acc;
+    g_sui.harmony_blur = blur;
+    if (got_theme) {
+        g_sui.hsui_theme = refreshed;
+        g_sui.hsui_theme_valid = true;
+    }
+    g_sui.theme_change_count++;
+    sui_invalidate_sym_cache_locked();
+    sui_apply_window_materials_locked();
+    sui_render_locked();
+    if (g_sui.active_popover != SUI_POPOVER_NONE &&
+        !SUIPopoverHostHasProvider(g_sui.popover_host, g_sui.active_popover))
+        sui_render_popover_locked();
+    sui_render_menu_locked();
+    sui_render_submenu_locked();
+    sui_write_ready_locked();
+    pthread_mutex_unlock(&g_sui.lock);
+
+    if (g_sui.popover_host != NULL && got_theme)
+        SUIPopoverHostApplyTheme(g_sui.popover_host, &refreshed);
+
+    fprintf(stderr,
+            "SYSTEMUISERVER: observed Harmony theme change dark=%d family=%u accent=%u blur=%u\n",
+            dark, fam, acc, blur);
+}
+
+void sui_read_audio_state(AudioDeviceID dev, float *out_vol, int *out_muted) {
+    float vol = 0.75f;
+    int muted = 0;
+    if (dev == kAudioObjectUnknown) {
+        UInt32 sz = sizeof(dev);
+        AudioObjectPropertyAddress addr = {kAudioHardwarePropertyDefaultOutputDevice,
+                                           kAudioObjectPropertyScopeGlobal,
+                                           kAudioObjectPropertyElementMain};
+        if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &addr, 0, NULL, &sz, &dev) !=
+            noErr)
+            dev = kAudioObjectUnknown;
+    }
+    if (dev != kAudioObjectUnknown) {
+        Float32 v = 0.75f;
+        UInt32 sz = sizeof(v);
+        AudioObjectPropertyAddress vaddr = {kAudioDevicePropertyVolumeScalar,
+                                            kAudioObjectPropertyScopeOutput,
+                                            kAudioObjectPropertyElementMain};
+        if (AudioObjectGetPropertyData(dev, &vaddr, 0, NULL, &sz, &v) == noErr)
+            vol = v;
+        UInt32 m = 0;
+        sz = sizeof(m);
+        AudioObjectPropertyAddress maddr = {kAudioDevicePropertyMute,
+                                            kAudioObjectPropertyScopeOutput,
+                                            kAudioObjectPropertyElementMain};
+        if (AudioObjectGetPropertyData(dev, &maddr, 0, NULL, &sz, &m) == noErr)
+            muted = (m != 0) ? 1 : 0;
+    }
+    if (out_vol)
+        *out_vol = vol;
+    if (out_muted)
+        *out_muted = muted;
+}
+
+int sui_set_hal_volume(float vol) {
+    if (vol < 0.0f)
+        vol = 0.0f;
+    if (vol > 1.0f)
+        vol = 1.0f;
+    AudioDeviceID dev = g_sui.audio_dev;
+    if (dev == kAudioObjectUnknown) {
+        UInt32 sz = sizeof(dev);
+        AudioObjectPropertyAddress addr = {kAudioHardwarePropertyDefaultOutputDevice,
+                                           kAudioObjectPropertyScopeGlobal,
+                                           kAudioObjectPropertyElementMain};
+        if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &addr, 0, NULL, &sz, &dev) !=
+            noErr)
+            return -1;
+        g_sui.audio_dev = dev;
+    }
+    Float32 v = vol;
+    AudioObjectPropertyAddress vaddr = {kAudioDevicePropertyVolumeScalar,
+                                        kAudioObjectPropertyScopeOutput,
+                                        kAudioObjectPropertyElementMain};
+    OSStatus st = AudioObjectSetPropertyData(dev, &vaddr, 0, NULL, sizeof(v), &v);
+    if (st == noErr) {
+        int redraw_host = 0;
+        pthread_mutex_lock(&g_sui.lock);
+        g_sui.audio_vol = v;
+        sui_render_locked();
+        if (g_sui.active_popover == SUI_POPOVER_SOUND) {
+            if (SUIPopoverHostHasProvider(g_sui.popover_host, SUI_POPOVER_SOUND))
+                redraw_host = 1;
+            else
+                sui_render_popover_locked();
+        }
+        pthread_mutex_unlock(&g_sui.lock);
+        if (redraw_host)
+            SUIPopoverHostRequestRedrawAsync(g_sui.popover_host);
+        return 0;
+    }
+    return -1;
+}
+
+int sui_set_hal_mute(int muted) {
+    AudioDeviceID dev = g_sui.audio_dev;
+    if (dev == kAudioObjectUnknown) {
+        UInt32 sz = sizeof(dev);
+        AudioObjectPropertyAddress addr = {kAudioHardwarePropertyDefaultOutputDevice,
+                                           kAudioObjectPropertyScopeGlobal,
+                                           kAudioObjectPropertyElementMain};
+        if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &addr, 0, NULL, &sz, &dev) !=
+            noErr)
+            return -1;
+        g_sui.audio_dev = dev;
+    }
+    UInt32 m = muted ? 1u : 0u;
+    AudioObjectPropertyAddress maddr = {kAudioDevicePropertyMute, kAudioObjectPropertyScopeOutput,
+                                        kAudioObjectPropertyElementMain};
+    OSStatus st = AudioObjectSetPropertyData(dev, &maddr, 0, NULL, sizeof(m), &m);
+    if (st == noErr) {
+        int redraw_host = 0;
+        pthread_mutex_lock(&g_sui.lock);
+        g_sui.audio_muted = (m != 0) ? 1 : 0;
+        sui_render_locked();
+        if (g_sui.active_popover == SUI_POPOVER_SOUND) {
+            if (SUIPopoverHostHasProvider(g_sui.popover_host, SUI_POPOVER_SOUND))
+                redraw_host = 1;
+            else
+                sui_render_popover_locked();
+        }
+        pthread_mutex_unlock(&g_sui.lock);
+        if (redraw_host)
+            SUIPopoverHostRequestRedrawAsync(g_sui.popover_host);
+        return 0;
+    }
+    return -1;
+}
+
+static OSStatus sui_audio_prop_listener(AudioObjectID inObjectID, UInt32 inNumberAddresses,
+                                        const AudioObjectPropertyAddress inAddresses[],
+                                        void *inClientData) {
+    (void)inNumberAddresses;
+    (void)inAddresses;
+    (void)inClientData;
+    float vol = 0.75f;
+    int muted = 0;
+    sui_read_audio_state(inObjectID, &vol, &muted);
+    int redraw_host = 0;
+    pthread_mutex_lock(&g_sui.lock);
+    int changed = (vol != g_sui.audio_vol || muted != g_sui.audio_muted);
+    g_sui.audio_vol = vol;
+    g_sui.audio_muted = muted;
+    g_sui.audio_callback_count++;
+    if (changed) {
+        sui_render_locked();
+        if (g_sui.active_popover == SUI_POPOVER_SOUND) {
+            if (SUIPopoverHostHasProvider(g_sui.popover_host, SUI_POPOVER_SOUND))
+                redraw_host = 1;
+            else
+                sui_render_popover_locked();
+        }
+    } else {
+        sui_write_ready_locked();
+    }
+    pthread_mutex_unlock(&g_sui.lock);
+    if (redraw_host)
+        SUIPopoverHostRequestRedrawAsync(g_sui.popover_host);
+    return noErr;
+}
+
+void sui_init_audio_listeners(void) {
+    AudioDeviceID dev = kAudioObjectUnknown;
+    UInt32 sz = sizeof(dev);
+    AudioObjectPropertyAddress addr = {kAudioHardwarePropertyDefaultOutputDevice,
+                                       kAudioObjectPropertyScopeGlobal,
+                                       kAudioObjectPropertyElementMain};
+    if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &addr, 0, NULL, &sz, &dev) == noErr &&
+        dev != kAudioObjectUnknown) {
+        g_sui.audio_dev = dev;
+        AudioObjectPropertyAddress vaddr = {kAudioDevicePropertyVolumeScalar,
+                                            kAudioObjectPropertyScopeOutput,
+                                            kAudioObjectPropertyElementMain};
+        AudioObjectPropertyAddress maddr = {kAudioDevicePropertyMute,
+                                            kAudioObjectPropertyScopeOutput,
+                                            kAudioObjectPropertyElementMain};
+        (void)AudioObjectAddPropertyListener(dev, &vaddr, sui_audio_prop_listener, NULL);
+        (void)AudioObjectAddPropertyListener(dev, &maddr, sui_audio_prop_listener, NULL);
+    }
+}
+
+void sui_read_dns_servers(char *out, size_t out_sz) {
+    out[0] = '\0';
+    SCDynamicStoreRef store = SCDynamicStoreCreate(NULL, CFSTR("SystemUIServer"), NULL, NULL);
+    if (store != NULL) {
+        CFStringRef keys[2] = {CFSTR("State:/Network/Global/DNS"),
+                               CFSTR("Setup:/Network/Global/DNS")};
+        for (int k = 0; k < 2 && out[0] == '\0'; k++) {
+            CFPropertyListRef pl = SCDynamicStoreCopyValue(store, keys[k]);
+            if (pl != NULL) {
+                if (CFGetTypeID(pl) == CFDictionaryGetTypeID()) {
+                    CFArrayRef addrs = (CFArrayRef)CFDictionaryGetValue((CFDictionaryRef)pl,
+                                                                        CFSTR("ServerAddresses"));
+                    if (addrs != NULL && CFGetTypeID(addrs) == CFArrayGetTypeID()) {
+                        CFIndex cnt = CFArrayGetCount(addrs);
+                        for (CFIndex i = 0; i < cnt && i < 3; i++) {
+                            CFStringRef s = (CFStringRef)CFArrayGetValueAtIndex(addrs, i);
+                            char tmp[32] = "";
+                            if (s && CFGetTypeID(s) == CFStringGetTypeID() &&
+                                CFStringGetCString(s, tmp, sizeof(tmp), kCFStringEncodingUTF8)) {
+                                if (out[0] != '\0')
+                                    strncat(out, ", ", out_sz - strlen(out) - 1);
+                                strncat(out, tmp, out_sz - strlen(out) - 1);
+                            }
+                        }
+                    }
+                }
+                CFRelease(pl);
+            }
+        }
+        CFRelease(store);
+    }
+    if (out[0] == '\0') {
+        FILE *f = fopen("/etc/resolv.conf", "r");
+        if (f != NULL) {
+            char line[128];
+            while (fgets(line, sizeof(line), f)) {
+                char ns[64];
+                if (sscanf(line, "nameserver %63s", ns) == 1) {
+                    if (out[0] != '\0')
+                        strncat(out, ", ", out_sz - strlen(out) - 1);
+                    strncat(out, ns, out_sz - strlen(out) - 1);
+                    if (strlen(out) > 42)
+                        break;
+                }
+            }
+            fclose(f);
+        }
+    }
+    if (out[0] == '\0')
+        snprintf(out, out_sz, "None");
+}
+
+void sui_refresh_clock_only(void) {
+    time_t now = time(NULL);
+    struct tm tm_now;
+    char cbuf[24], dbuf[48], tzbuf[32];
+    if (localtime_r(&now, &tm_now) != NULL) {
+        char daybuf[16];
+        strftime(daybuf, sizeof(daybuf), "%a", &tm_now);
+        int h12 = tm_now.tm_hour % 12;
+        if (h12 == 0)
+            h12 = 12;
+        const char *ampm = (tm_now.tm_hour >= 12) ? "PM" : "AM";
+        snprintf(cbuf, sizeof(cbuf), "%s %02d:%02d %s", daybuf, h12, tm_now.tm_min, ampm);
+        strftime(dbuf, sizeof(dbuf), "%A, %B %d, %Y", &tm_now);
+        const char *tzn = (tm_now.tm_zone && tm_now.tm_zone[0]) ? tm_now.tm_zone : "UTC";
+        snprintf(tzbuf, sizeof(tzbuf), "%s", tzn);
+    } else {
+        snprintf(cbuf, sizeof(cbuf), "Sat 12:00 AM");
+        snprintf(dbuf, sizeof(dbuf), "Saturday, January 1, 2026");
+        snprintf(tzbuf, sizeof(tzbuf), "UTC");
+    }
+    pthread_mutex_lock(&g_sui.lock);
+    strncpy(g_sui.clock_str, cbuf, sizeof(g_sui.clock_str) - 1);
+    g_sui.clock_str[sizeof(g_sui.clock_str) - 1] = '\0';
+    strncpy(g_sui.date_str, dbuf, sizeof(g_sui.date_str) - 1);
+    g_sui.date_str[sizeof(g_sui.date_str) - 1] = '\0';
+    strncpy(g_sui.tz_str, tzbuf, sizeof(g_sui.tz_str) - 1);
+    g_sui.tz_str[sizeof(g_sui.tz_str) - 1] = '\0';
+    pthread_mutex_unlock(&g_sui.lock);
+}
+
+void sui_refresh_system_status(int include_wifi_scan) {
+    sui_refresh_clock_only();
+
+    int dark = g_sui.dark_mode;
+    uint32_t fam = g_sui.harmony_family, acc = g_sui.harmony_accent, blur = g_sui.harmony_blur;
+    (void)sui_sync_harmony_prefs(-1, &dark, &fam, &acc, &blur);
+    g_sui.last_sls_dark = dark;
+    g_sui.harmony_family = fam;
+    g_sui.harmony_accent = acc;
+    g_sui.harmony_blur = blur;
+
+    int wifi = 0, net = 0, rssi = 0;
+    char ssid[48] = "";
+    char ipv4[32] = "Not Connected";
+    char ifname[16] = "en0";
+    char dns[64] = "";
+    sui_wifi_scan_entry_t scans[SUI_MAX_SCAN];
+    int scan_cnt = 0;
+
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    CWWiFiClient *wc = [CWWiFiClient sharedWiFiClient];
+    CWInterface *iface = wc ? [wc interface] : nil;
+    if (iface != nil && [iface powerOn]) {
+        wifi = 1;
+        NSString *nsSsid = [iface ssid];
+        if (nsSsid != nil && [nsSsid length] > 0)
+            strncpy(ssid, [nsSsid UTF8String], sizeof(ssid) - 1);
+        rssi = (int)[iface rssiValue];
+        if (include_wifi_scan) {
+            NSError *err = nil;
+            NSSet *nets = [iface scanForNetworksWithSSID:nil error:&err];
+            if (nets != nil) {
+                for (CWNetwork *n in nets) {
+                    if (scan_cnt >= SUI_MAX_SCAN)
+                        break;
+                    NSString *s = [n ssid];
+                    if (s != nil && [s length] > 0) {
+                        strncpy(scans[scan_cnt].ssid, [s UTF8String],
+                                sizeof(scans[scan_cnt].ssid) - 1);
+                        scans[scan_cnt].ssid[sizeof(scans[scan_cnt].ssid) - 1] = '\0';
+                        scans[scan_cnt].rssi = (int)[n rssiValue];
+                        scan_cnt++;
+                    }
+                }
+            }
+        }
+    }
+    [pool release];
+
+    int best_prio = 0;
+    struct ifaddrs *ifap = NULL;
+    if (getifaddrs(&ifap) == 0 && ifap != NULL) {
+        for (struct ifaddrs *ifa = ifap; ifa != NULL; ifa = ifa->ifa_next) {
+            if (!ifa->ifa_name)
+                continue;
+            if ((ifa->ifa_flags & IFF_LOOPBACK) != 0 || strncmp(ifa->ifa_name, "lo", 2) == 0)
+                continue;
+            int is_en = (strncmp(ifa->ifa_name, "en", 2) == 0);
+            int is_up = ((ifa->ifa_flags & IFF_UP) != 0);
+            int is_running = ((ifa->ifa_flags & IFF_RUNNING) != 0);
+            if (is_en && is_up && is_running && best_prio == 0) {
+                strncpy(ifname, ifa->ifa_name, sizeof(ifname) - 1);
+                ifname[sizeof(ifname) - 1] = '\0';
+            }
+            if (ifa->ifa_addr && ifa->ifa_addr->sa_family == AF_INET) {
+                struct sockaddr_in *sin = (struct sockaddr_in *)ifa->ifa_addr;
+                uint32_t addr_h = ntohl(sin->sin_addr.s_addr);
+                if (addr_h == 0u || (addr_h >> 24) == 127u)
+                    continue;
+                int is_ll = ((addr_h >> 16) == 0xA9FEu);
+                char abuf[INET_ADDRSTRLEN] = "";
+                if (inet_ntop(AF_INET, &sin->sin_addr, abuf, sizeof(abuf)) != NULL) {
+                    int prio = 0;
+                    if (is_en && is_up && is_running && !is_ll)
+                        prio = 5;
+                    else if (is_en && is_up && !is_ll)
+                        prio = 4;
+                    else if (!is_en && is_up && is_running && !is_ll)
+                        prio = 3;
+                    else if (is_up && !is_ll)
+                        prio = 2;
+                    else if (is_en && is_up)
+                        prio = 1;
+                    if (prio > best_prio) {
+                        best_prio = prio;
+                        strncpy(ipv4, abuf, sizeof(ipv4) - 1);
+                        ipv4[sizeof(ipv4) - 1] = '\0';
+                        strncpy(ifname, ifa->ifa_name, sizeof(ifname) - 1);
+                        ifname[sizeof(ifname) - 1] = '\0';
+                        net = 1;
+                    }
+                }
+            }
+        }
+        freeifaddrs(ifap);
+    }
+
+    if (best_prio == 0) {
+        int sfd = socket(AF_INET, SOCK_DGRAM, 0);
+        if (sfd >= 0) {
+            static const char *const k_ifnames[] = {"en0", "en1", NULL};
+            for (int i = 0; k_ifnames[i] != NULL; i++) {
+                struct ifreq ifr;
+                memset(&ifr, 0, sizeof(ifr));
+                strncpy(ifr.ifr_name, k_ifnames[i], sizeof(ifr.ifr_name) - 1);
+                if (ioctl(sfd, SIOCGIFFLAGS, &ifr) != 0)
+                    continue;
+                if ((ifr.ifr_flags & IFF_UP) == 0 || (ifr.ifr_flags & IFF_LOOPBACK) != 0)
+                    continue;
+                memset(&ifr, 0, sizeof(ifr));
+                strncpy(ifr.ifr_name, k_ifnames[i], sizeof(ifr.ifr_name) - 1);
+                if (ioctl(sfd, SIOCGIFADDR, &ifr) == 0 && ifr.ifr_addr.sa_family == AF_INET) {
+                    struct sockaddr_in *sin = (struct sockaddr_in *)&ifr.ifr_addr;
+                    uint32_t addr_h = ntohl(sin->sin_addr.s_addr);
+                    if (addr_h != 0u && (addr_h >> 24) != 127u) {
+                        char abuf[INET_ADDRSTRLEN] = "";
+                        if (inet_ntop(AF_INET, &sin->sin_addr, abuf, sizeof(abuf)) != NULL) {
+                            strncpy(ipv4, abuf, sizeof(ipv4) - 1);
+                            ipv4[sizeof(ipv4) - 1] = '\0';
+                            strncpy(ifname, k_ifnames[i], sizeof(ifname) - 1);
+                            ifname[sizeof(ifname) - 1] = '\0';
+                            best_prio = 4;
+                            net = 1;
+                            break;
+                        }
+                    }
+                }
+            }
+            close(sfd);
+        }
+    }
+
+    if (best_prio == 0 && include_wifi_scan) {
+        SCDynamicStoreRef store = SCDynamicStoreCreate(NULL, CFSTR("SystemUIServer"), NULL, NULL);
+        if (store != NULL) {
+            static const char *const k_sc_ifs[] = {"en0", "en1", NULL};
+            for (int i = 0; k_sc_ifs[i] != NULL && best_prio == 0; i++) {
+                char kbuf[64];
+                snprintf(kbuf, sizeof(kbuf), "State:/Network/Interface/%s/IPv4", k_sc_ifs[i]);
+                CFStringRef key = CFStringCreateWithCString(NULL, kbuf, kCFStringEncodingUTF8);
+                if (key) {
+                    CFPropertyListRef val = SCDynamicStoreCopyValue(store, key);
+                    if (val && CFGetTypeID(val) == CFDictionaryGetTypeID()) {
+                        CFArrayRef addrs = (CFArrayRef)CFDictionaryGetValue((CFDictionaryRef)val,
+                                                                            CFSTR("Addresses"));
+                        if (addrs && CFGetTypeID(addrs) == CFArrayGetTypeID() &&
+                            CFArrayGetCount(addrs) > 0) {
+                            CFStringRef s = (CFStringRef)CFArrayGetValueAtIndex(addrs, 0);
+                            char abuf[INET_ADDRSTRLEN] = "";
+                            if (s && CFGetTypeID(s) == CFStringGetTypeID() &&
+                                CFStringGetCString(s, abuf, sizeof(abuf), kCFStringEncodingUTF8)) {
+                                struct in_addr ia;
+                                if (inet_pton(AF_INET, abuf, &ia) == 1) {
+                                    uint32_t addr_h = ntohl(ia.s_addr);
+                                    if (addr_h != 0u && (addr_h >> 24) != 127u) {
+                                        strncpy(ipv4, abuf, sizeof(ipv4) - 1);
+                                        ipv4[sizeof(ipv4) - 1] = '\0';
+                                        strncpy(ifname, k_sc_ifs[i], sizeof(ifname) - 1);
+                                        ifname[sizeof(ifname) - 1] = '\0';
+                                        best_prio = 3;
+                                        net = 1;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (val)
+                        CFRelease(val);
+                    CFRelease(key);
+                }
+            }
+            CFRelease(store);
+        }
+    }
+    sui_read_dns_servers(dns, sizeof(dns));
+
+    float vol = 0.75f;
+    int muted = 0;
+    sui_read_audio_state(g_sui.audio_dev, &vol, &muted);
+
+    pthread_mutex_lock(&g_sui.lock);
+    int dark_changed = (g_sui.dark_mode != dark);
+    g_sui.dark_mode = dark;
+    g_sui.wifi_up = wifi;
+    g_sui.net_up = net;
+    g_sui.wifi_rssi = rssi;
+    strncpy(g_sui.wifi_ssid, ssid, sizeof(g_sui.wifi_ssid) - 1);
+    g_sui.wifi_ssid[sizeof(g_sui.wifi_ssid) - 1] = '\0';
+    strncpy(g_sui.ipv4_str, ipv4, sizeof(g_sui.ipv4_str) - 1);
+    g_sui.ipv4_str[sizeof(g_sui.ipv4_str) - 1] = '\0';
+    strncpy(g_sui.if_name, ifname, sizeof(g_sui.if_name) - 1);
+    g_sui.if_name[sizeof(g_sui.if_name) - 1] = '\0';
+    strncpy(g_sui.dns_str, dns, sizeof(g_sui.dns_str) - 1);
+    g_sui.dns_str[sizeof(g_sui.dns_str) - 1] = '\0';
+    if (include_wifi_scan) {
+        g_sui.wifi_scan_count = scan_cnt;
+        for (int i = 0; i < scan_cnt; i++)
+            g_sui.wifi_scans[i] = scans[i];
+    }
+    g_sui.audio_muted = muted;
+    g_sui.audio_vol = vol;
+    if (dark_changed) {
+        sui_invalidate_sym_cache_locked();
+        sui_apply_window_materials_locked();
+    }
+    pthread_mutex_unlock(&g_sui.lock);
+}
