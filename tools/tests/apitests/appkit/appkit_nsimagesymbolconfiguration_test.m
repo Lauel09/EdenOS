@@ -5,6 +5,7 @@
 /* Per-class oracle test for NSImageSymbolConfiguration. */
 #import <AppKit/AppKit.h>
 #include <stdio.h>
+#include "appkit_type_encoding_check.h"
 #include <float.h>
 
 #ifndef EDEN_IMAGE_SYMBOL_CONFIG_API
@@ -134,6 +135,9 @@ int main(void) {
               "hierarchical_and_palette_unequal");
         check(![hierarchical isEqual:palette], "hierarchical_and_different_palette_unequal");
     }
+    check(appkit_type_encoding_matches([NSImageSymbolConfiguration class],
+                                       "NSImageSymbolConfiguration"),
+          "type_encoding_matches_host");
     printf("SUMMARY appkit_nsimagesymbolconfiguration_test fails=%d\n", g_fails);
     return g_fails == 0 ? 0 : 1;
 }

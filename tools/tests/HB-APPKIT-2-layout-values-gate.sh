@@ -25,10 +25,10 @@ run_host_tests() {
     _cc=$(command -v clang)
     echo "=== [host] AppKit collection-layout value oracles ==="
     for _spec in \
-        "appkit_nscollectionlayoutdimension_test:11" \
-        "appkit_nscollectionlayoutsize_test:8" \
-        "appkit_nscollectionlayoutspacing_test:8" \
-        "appkit_nscollectionlayoutedgespacing_test:9"; do
+        "appkit_nscollectionlayoutdimension_test:12" \
+        "appkit_nscollectionlayoutsize_test:9" \
+        "appkit_nscollectionlayoutspacing_test:9" \
+        "appkit_nscollectionlayoutedgespacing_test:10"; do
         _name=${_spec%%:*}
         _want=${_spec##*:}
         "$_cc" -fobjc-arc -Wall -Wextra -framework Foundation -framework AppKit \
@@ -212,10 +212,10 @@ else
 fi
 
 for _spec in \
-    "appkit_nscollectionlayoutdimension_test:11" \
-    "appkit_nscollectionlayoutsize_test:8" \
-    "appkit_nscollectionlayoutspacing_test:8" \
-    "appkit_nscollectionlayoutedgespacing_test:9"; do
+    "appkit_nscollectionlayoutdimension_test:12" \
+    "appkit_nscollectionlayoutsize_test:9" \
+    "appkit_nscollectionlayoutspacing_test:9" \
+    "appkit_nscollectionlayoutedgespacing_test:10"; do
     _name=${_spec%%:*}
     _want=${_spec##*:}
     echo "=== APPKIT-2-LAYOUT-VALUES-GUEST: $_name ==="

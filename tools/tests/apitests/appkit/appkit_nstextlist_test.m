@@ -5,6 +5,7 @@
 /* Per-class oracle test for NSTextList marker rendering and storage. */
 #import <AppKit/AppKit.h>
 #include <stdio.h>
+#include "appkit_type_encoding_check.h"
 
 static int g_fails = 0;
 
@@ -162,6 +163,8 @@ int main(void) {
                   decoded.listOptions == 0 && decoded.startingItemNumber == 5,
               "coding_roundtrip");
     }
+    check(appkit_type_encoding_matches([NSTextList class], "NSTextList"),
+          "type_encoding_matches_host");
     printf("SUMMARY appkit_nstextlist_test fails=%d\n", g_fails);
     return g_fails == 0 ? 0 : 1;
 }

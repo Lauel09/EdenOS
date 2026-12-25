@@ -26,9 +26,9 @@ run_host_tests() {
     _cc=$(command -v clang)
     echo "=== [host] AppKit cursor/dragging-image-component/scrubber-attributes oracles ==="
     for _spec in \
-        "appkit_nscursor_test:26" \
-        "appkit_nsdraggingimagecomponent_test:13" \
-        "appkit_nsscrubberlayoutattributes_test:20"; do
+        "appkit_nscursor_test:27" \
+        "appkit_nsdraggingimagecomponent_test:14" \
+        "appkit_nsscrubberlayoutattributes_test:21"; do
         _name=${_spec%%:*}
         _want=${_spec##*:}
         "$_cc" -fobjc-arc -Wall -Wextra -framework Foundation -framework AppKit \
@@ -212,9 +212,9 @@ else
 fi
 
 for _spec in \
-                "appkit_nscursor_test:26" \
-        "appkit_nsdraggingimagecomponent_test:13" \
-        "appkit_nsscrubberlayoutattributes_test:20"; do
+                "appkit_nscursor_test:27" \
+        "appkit_nsdraggingimagecomponent_test:14" \
+        "appkit_nsscrubberlayoutattributes_test:21"; do
     _name=${_spec%%:*}
     _want=${_spec##*:}
     echo "=== APPKIT-2-CURSOR-DRAG-SCRUBBER-GUEST: $_name ==="

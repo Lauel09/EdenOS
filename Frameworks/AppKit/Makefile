@@ -710,7 +710,8 @@ HEADERS = \
     nib.subproj/NSNibOutletConnector.h \
     nib.subproj/NSWindowTemplate.h
 
-RESOURCES = Info.plist en.lproj de.lproj fr.lproj \
+RESOURCES_DIRS = en.lproj de.lproj fr.lproj
+RESOURCES_FILES = Info.plist \
 	NSToolbar.subproj/NSToolbarPrintItem.tiff \
 	NSToolbar.subproj/NSToolbarOverflowArrow.tiff \
 	NSToolbar.subproj/NSToolbarShowFontsItem.tiff \

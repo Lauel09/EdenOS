@@ -2,6 +2,7 @@
 /* Per-class oracle test for NSCollectionLayoutDecorationItem. */
 #import <AppKit/AppKit.h>
 #include <stdio.h>
+#include "appkit_type_encoding_check.h"
 
 static int g_fails = 0;
 
@@ -64,6 +65,9 @@ int main(void) {
                                  backgroundDecorationItemWithElementKind:@"bg"]],
               "different_insets_unequal");
     }
+    check(appkit_type_encoding_matches([NSCollectionLayoutDecorationItem class],
+                                       "NSCollectionLayoutDecorationItem"),
+          "type_encoding_matches_host");
     printf("SUMMARY appkit_nscollectionlayoutdecorationitem_test fails=%d\n", g_fails);
     return g_fails == 0 ? 0 : 1;
 }

@@ -2,6 +2,7 @@
 /* Per-class oracle test for NSCollectionLayoutSpacing kinds and copying. */
 #import <AppKit/AppKit.h>
 #include <stdio.h>
+#include "appkit_type_encoding_check.h"
 
 static int g_fails = 0;
 
@@ -34,6 +35,9 @@ int main(void) {
         NSCollectionLayoutSpacing *zero = [NSCollectionLayoutSpacing fixedSpacing:0.0];
         check(zero.isFixedSpacing && zero.spacing == 0.0, "zero_spacing");
     }
+    check(appkit_type_encoding_matches([NSCollectionLayoutSpacing class],
+                                       "NSCollectionLayoutSpacing"),
+          "type_encoding_matches_host");
     printf("SUMMARY appkit_nscollectionlayoutspacing_test fails=%d\n", g_fails);
     return g_fails == 0 ? 0 : 1;
 }

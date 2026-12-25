@@ -26,11 +26,11 @@ run_host_tests() {
     _cc=$(command -v clang)
     echo "=== [host] AppKit text-block/text-table/help-manager/toolbar-item oracles ==="
     for _spec in \
-        "appkit_nstextblock_test:109" \
-        "appkit_nstexttable_test:44" \
-        "appkit_nstexttableblock_test:43" \
-        "appkit_nshelpmanager_test:37" \
-        "appkit_nstoolbaritem_test:95"; do
+        "appkit_nstextblock_test:110" \
+        "appkit_nstexttable_test:45" \
+        "appkit_nstexttableblock_test:44" \
+        "appkit_nshelpmanager_test:41" \
+        "appkit_nstoolbaritem_test:133"; do
         _name=${_spec%%:*}
         _want=${_spec##*:}
         "$_cc" -fobjc-arc -Wall -Wextra -framework Foundation -framework AppKit \
@@ -214,11 +214,11 @@ else
 fi
 
 for _spec in \
-        "appkit_nstextblock_test:109" \
-        "appkit_nstexttable_test:44" \
-        "appkit_nstexttableblock_test:43" \
-        "appkit_nshelpmanager_test:37" \
-        "appkit_nstoolbaritem_test:95"; do
+        "appkit_nstextblock_test:110" \
+        "appkit_nstexttable_test:45" \
+        "appkit_nstexttableblock_test:44" \
+        "appkit_nshelpmanager_test:41" \
+        "appkit_nstoolbaritem_test:133"; do
     _name=${_spec%%:*}
     _want=${_spec##*:}
     echo "=== APPKIT-2-TEXTTABLE-HELP-TOOLBAR-GUEST: $_name ==="

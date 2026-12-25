@@ -27,11 +27,11 @@ run_host_tests() {
     _cc=$(command -v clang)
     echo "=== [host] AppKit tracking/sound/accessibility/workspace-config oracles ==="
     for _spec in \
-        "appkit_nstrackingarea_test:22" \
-        "appkit_nssound_test:34" \
-        "appkit_nsaccessibilityelement_test:32" \
-        "appkit_nsaccessibilitycustomaction_test:12" \
-        "appkit_nsworkspaceopenconfiguration_test:22"; do
+        "appkit_nstrackingarea_test:23" \
+        "appkit_nssound_test:35" \
+        "appkit_nsaccessibilityelement_test:33" \
+        "appkit_nsaccessibilitycustomaction_test:13" \
+        "appkit_nsworkspaceopenconfiguration_test:23"; do
         _name=${_spec%%:*}
         _want=${_spec##*:}
         "$_cc" -fobjc-arc -Wall -Wextra -framework Foundation -framework AppKit \
@@ -215,11 +215,11 @@ else
 fi
 
 for _spec in \
-                "appkit_nstrackingarea_test:22" \
-        "appkit_nssound_test:34" \
-        "appkit_nsaccessibilityelement_test:32" \
-        "appkit_nsaccessibilitycustomaction_test:12" \
-        "appkit_nsworkspaceopenconfiguration_test:22"; do
+                "appkit_nstrackingarea_test:23" \
+        "appkit_nssound_test:35" \
+        "appkit_nsaccessibilityelement_test:33" \
+        "appkit_nsaccessibilitycustomaction_test:13" \
+        "appkit_nsworkspaceopenconfiguration_test:23"; do
     _name=${_spec%%:*}
     _want=${_spec##*:}
     echo "=== APPKIT-2-TRACKING-SOUND-ACCESSIBILITY-GUEST: $_name ==="

@@ -2,6 +2,7 @@
 /* Per-class oracle test for NSCollectionLayoutEdgeSpacing edges and copying. */
 #import <AppKit/AppKit.h>
 #include <stdio.h>
+#include "appkit_type_encoding_check.h"
 
 static int g_fails = 0;
 
@@ -41,6 +42,9 @@ int main(void) {
                   allNil.trailing == nil && allNil.bottom == nil,
               "all_edges_nil");
     }
+    check(appkit_type_encoding_matches([NSCollectionLayoutEdgeSpacing class],
+                                       "NSCollectionLayoutEdgeSpacing"),
+          "type_encoding_matches_host");
     printf("SUMMARY appkit_nscollectionlayoutedgespacing_test fails=%d\n", g_fails);
     return g_fails == 0 ? 0 : 1;
 }

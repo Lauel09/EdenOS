@@ -4,6 +4,7 @@
 #import "../../../../Frameworks/AppKit/NSAffineTransform.h"
 #include <math.h>
 #include <stdio.h>
+#include "appkit_type_encoding_check.h"
 
 static int g_fails = 0;
 
@@ -90,6 +91,8 @@ int main(void) {
         [identity set];
         check(1, "set_concat_safe");
     }
+    check(appkit_type_encoding_matches([NSAffineTransform class], "NSAffineTransform"),
+          "type_encoding_matches_host");
     printf("SUMMARY appkit_nsaffinetransform_test fails=%d\n", g_fails);
     return g_fails == 0 ? 0 : 1;
 }

@@ -2,6 +2,7 @@
 /* Per-class oracle test for NSColorList ordered color storage. */
 #import <AppKit/AppKit.h>
 #include <stdio.h>
+#include "appkit_type_encoding_check.h"
 
 static int g_fails = 0;
 
@@ -73,6 +74,8 @@ int main(void) {
         }
         check(nilKeyRaised, "nil_key_raises_invalid_argument");
     }
+    check(appkit_type_encoding_matches([NSColorList class], "NSColorList"),
+          "type_encoding_matches_host");
     printf("SUMMARY appkit_nscolorlist_test fails=%d\n", g_fails);
     return g_fails == 0 ? 0 : 1;
 }

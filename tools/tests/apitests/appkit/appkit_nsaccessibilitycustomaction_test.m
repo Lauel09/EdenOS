@@ -5,6 +5,7 @@
 /* Per-class oracle test for NSAccessibilityCustomAction. */
 #import <AppKit/AppKit.h>
 #include <stdio.h>
+#include "appkit_type_encoding_check.h"
 
 static int g_fails = 0;
 
@@ -49,6 +50,9 @@ int main(void) {
                                                       }];
         check(![action isEqual:other], "identity_equality_default");
     }
+    check(appkit_type_encoding_matches([NSAccessibilityCustomAction class],
+                                       "NSAccessibilityCustomAction"),
+          "type_encoding_matches_host");
     printf("SUMMARY appkit_nsaccessibilitycustomaction_test fails=%d\n", g_fails);
     return g_fails == 0 ? 0 : 1;
 }

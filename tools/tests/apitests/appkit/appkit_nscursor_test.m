@@ -5,6 +5,7 @@
 /* Per-class oracle test for NSCursor values, stack and coding. */
 #import <AppKit/AppKit.h>
 #include <stdio.h>
+#include "appkit_type_encoding_check.h"
 #include <math.h>
 
 static int g_fails = 0;
@@ -125,6 +126,7 @@ int main(void) {
                   flaggedDecoded.isSetOnMouseExited,
               "coding_nil_image_flags_roundtrip");
     }
+    check(appkit_type_encoding_matches([NSCursor class], "NSCursor"), "type_encoding_matches_host");
     printf("SUMMARY appkit_nscursor_test fails=%d\n", g_fails);
     return g_fails == 0 ? 0 : 1;
 }

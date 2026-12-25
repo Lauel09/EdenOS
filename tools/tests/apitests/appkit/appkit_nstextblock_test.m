@@ -6,6 +6,7 @@
 #import <AppKit/AppKit.h>
 #include <math.h>
 #include <stdio.h>
+#include "appkit_type_encoding_check.h"
 
 static int g_fails = 0;
 
@@ -280,6 +281,8 @@ int main(void) {
         check(floatNear([copy valueForDimension:NSTextBlockMaximumHeight], 99.0f),
               "original_dimension_mutation_leaves_copy");
     }
+    check(appkit_type_encoding_matches([NSTextBlock class], "NSTextBlock"),
+          "type_encoding_matches_host");
     printf("SUMMARY appkit_nstextblock_test fails=%d\n", g_fails);
     return g_fails == 0 ? 0 : 1;
 }

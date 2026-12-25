@@ -5,6 +5,7 @@
 /* Per-class oracle test for NSCollectionLayoutAnchor. */
 #import <AppKit/AppKit.h>
 #include <stdio.h>
+#include "appkit_type_encoding_check.h"
 
 static int g_fails = 0;
 
@@ -69,6 +70,9 @@ int main(void) {
                                        fractionalOffset:CGPointZero]],
               "edges_only_not_equal_fractional_zero");
     }
+    check(
+        appkit_type_encoding_matches([NSCollectionLayoutAnchor class], "NSCollectionLayoutAnchor"),
+        "type_encoding_matches_host");
     printf("SUMMARY appkit_nscollectionlayoutanchor_test fails=%d\n", g_fails);
     return g_fails == 0 ? 0 : 1;
 }

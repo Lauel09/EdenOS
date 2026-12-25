@@ -4,6 +4,7 @@
 #import "../../../../Frameworks/AppKit/NSBezierPath.h"
 #include <math.h>
 #include <stdio.h>
+#include "appkit_type_encoding_check.h"
 
 static int g_fails = 0;
 
@@ -81,6 +82,8 @@ int main(void) {
         [p removeAllPoints];
         check(p.isEmpty && p.elementCount == 0, "remove_all_points");
     }
+    check(appkit_type_encoding_matches([NSBezierPath class], "NSBezierPath"),
+          "type_encoding_matches_host");
     printf("SUMMARY appkit_nsbezierpath_test fails=%d\n", g_fails);
     return g_fails == 0 ? 0 : 1;
 }

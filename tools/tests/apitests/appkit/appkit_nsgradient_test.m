@@ -5,6 +5,7 @@
 /* Per-class oracle test for NSGradient stops, interpolation and identity. */
 #import <AppKit/AppKit.h>
 #include <stdio.h>
+#include "appkit_type_encoding_check.h"
 #include <math.h>
 
 static int g_fails = 0;
@@ -82,6 +83,8 @@ int main(void) {
         check([[gradient copy] isEqual:gradient], "copy_equal");
         check([gradient copy] == gradient, "copy_returns_same_identity");
     }
+    check(appkit_type_encoding_matches([NSGradient class], "NSGradient"),
+          "type_encoding_matches_host");
     printf("SUMMARY appkit_nsgradient_test fails=%d\n", g_fails);
     return g_fails == 0 ? 0 : 1;
 }

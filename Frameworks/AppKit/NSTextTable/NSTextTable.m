@@ -14,22 +14,22 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     NSTextTable *copy = [[NSTextTable allocWithZone:zone] init];
     if (copy == nil)
         return nil;
-    int i, j;
+    NSUInteger i, j;
     copy->_verticalAlignment = _verticalAlignment;
     copy->_contentWidth = _contentWidth;
     copy->_contentWidthValueType = _contentWidthValueType;
-    for (i = 0; i <= NSTextBlockMaximumHeight; i++) {
+    for (i = 0; i <= (NSUInteger)NSTextBlockMaximumHeight; i++) {
         copy->_dimensionValues[i] = _dimensionValues[i];
         copy->_dimensionValueTypes[i] = _dimensionValueTypes[i];
     }
     for (i = 0; i < 3; i++) {
-        for (j = 0; j <= NSMaxYEdge; j++) {
+        for (j = 0; j <= (NSUInteger)NSMaxYEdge; j++) {
             copy->_layerWidths[i][j] = _layerWidths[i][j];
             copy->_layerValueTypes[i][j] = _layerValueTypes[i][j];
         }
     }
     copy->_backgroundColor = [_backgroundColor retain];
-    for (j = 0; j <= NSMaxYEdge; j++)
+    for (j = 0; j <= (NSUInteger)NSMaxYEdge; j++)
         copy->_borderColors[j] = [_borderColors[j] retain];
     copy->_numberOfColumns = _numberOfColumns;
     copy->_collapsesBorders = _collapsesBorders;
@@ -38,7 +38,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     return copy;
 }
 
-- (unsigned)numberOfColumns {
+- (NSUInteger)numberOfColumns {
     return _numberOfColumns;
 }
 
@@ -54,7 +54,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     return _layoutAlgorithm;
 }
 
-- (void)setNumberOfColumns:(unsigned)numberOfColumns {
+- (void)setNumberOfColumns:(NSUInteger)numberOfColumns {
     _numberOfColumns = numberOfColumns;
 }
 

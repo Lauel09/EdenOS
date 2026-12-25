@@ -10,17 +10,17 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSColor.h>
 #import <AppKit/NSRaise.h>
 
-static int EdenTextBlockLayerSlot(NSTextBlockLayer layer) {
-    return (int)layer + 1;
+static NSInteger EdenTextBlockLayerSlot(NSTextBlockLayer layer) {
+    return layer + 1;
 }
 
 static int EdenTextBlockEdgeInRange(NSRectEdge edge) {
-    return (int)edge >= NSMinXEdge && (int)edge <= NSMaxYEdge;
+    return edge >= NSMinXEdge && edge <= NSMaxYEdge;
 }
 
 static int EdenTextBlockDimensionInRange(NSTextBlockDimension dimension) {
-    return (int)dimension >= NSTextBlockWidth &&
-           (int)dimension <= NSTextBlockMaximumHeight;
+    return dimension >= NSTextBlockWidth &&
+           dimension <= NSTextBlockMaximumHeight;
 }
 
 @implementation NSTextBlock
@@ -29,30 +29,30 @@ static int EdenTextBlockDimensionInRange(NSTextBlockDimension dimension) {
     self = [super init];
     if (self != nil) {
         _verticalAlignment = NSTextBlockTopAlignment;
-        _contentWidth = 0.0f;
+        _contentWidth = 0.0;
         _contentWidthValueType = NSTextBlockAbsoluteValueType;
         _backgroundColor = nil;
-        int i, j;
-        for (i = 0; i <= NSTextBlockMaximumHeight; i++) {
-            _dimensionValues[i] = 0.0f;
+        NSUInteger i, j;
+        for (i = 0; i <= (NSUInteger)NSTextBlockMaximumHeight; i++) {
+            _dimensionValues[i] = 0.0;
             _dimensionValueTypes[i] = NSTextBlockAbsoluteValueType;
         }
         for (i = 0; i < 3; i++) {
-            for (j = 0; j <= NSMaxYEdge; j++) {
-                _layerWidths[i][j] = 0.0f;
+            for (j = 0; j <= (NSUInteger)NSMaxYEdge; j++) {
+                _layerWidths[i][j] = 0.0;
                 _layerValueTypes[i][j] = NSTextBlockAbsoluteValueType;
             }
         }
-        for (j = 0; j <= NSMaxYEdge; j++)
+        for (j = 0; j <= (NSUInteger)NSMaxYEdge; j++)
             _borderColors[j] = nil;
     }
     return self;
 }
 
 - (void)dealloc {
-    int i;
+    NSUInteger i;
     [_backgroundColor release];
-    for (i = 0; i <= NSMaxYEdge; i++)
+    for (i = 0; i <= (NSUInteger)NSMaxYEdge; i++)
         [_borderColors[i] release];
     [super dealloc];
 }
@@ -61,22 +61,22 @@ static int EdenTextBlockDimensionInRange(NSTextBlockDimension dimension) {
     NSTextBlock *copy = [[NSTextBlock allocWithZone:zone] init];
     if (copy == nil)
         return nil;
-    int i, j;
+    NSUInteger i, j;
     copy->_verticalAlignment = _verticalAlignment;
     copy->_contentWidth = _contentWidth;
     copy->_contentWidthValueType = _contentWidthValueType;
-    for (i = 0; i <= NSTextBlockMaximumHeight; i++) {
+    for (i = 0; i <= (NSUInteger)NSTextBlockMaximumHeight; i++) {
         copy->_dimensionValues[i] = _dimensionValues[i];
         copy->_dimensionValueTypes[i] = _dimensionValueTypes[i];
     }
     for (i = 0; i < 3; i++) {
-        for (j = 0; j <= NSMaxYEdge; j++) {
+        for (j = 0; j <= (NSUInteger)NSMaxYEdge; j++) {
             copy->_layerWidths[i][j] = _layerWidths[i][j];
             copy->_layerValueTypes[i][j] = _layerValueTypes[i][j];
         }
     }
     copy->_backgroundColor = [_backgroundColor retain];
-    for (j = 0; j <= NSMaxYEdge; j++)
+    for (j = 0; j <= (NSUInteger)NSMaxYEdge; j++)
         copy->_borderColors[j] = [_borderColors[j] retain];
     return copy;
 }
@@ -95,7 +95,7 @@ static int EdenTextBlockDimensionInRange(NSTextBlockDimension dimension) {
     return _verticalAlignment;
 }
 
-- (float)contentWidth {
+- (CGFloat)contentWidth {
     return _dimensionValues[NSTextBlockWidth];
 }
 
@@ -103,9 +103,9 @@ static int EdenTextBlockDimensionInRange(NSTextBlockDimension dimension) {
     return _dimensionValueTypes[NSTextBlockWidth];
 }
 
-- (float)valueForDimension:(NSTextBlockDimension)dimension {
+- (CGFloat)valueForDimension:(NSTextBlockDimension)dimension {
     if (!EdenTextBlockDimensionInRange(dimension))
-        return 0.0f;
+        return 0.0;
     return _dimensionValues[dimension];
 }
 
@@ -115,16 +115,16 @@ static int EdenTextBlockDimensionInRange(NSTextBlockDimension dimension) {
     return _dimensionValueTypes[dimension];
 }
 
-- (float)widthForLayer:(NSTextBlockLayer)layer edge:(NSRectEdge)edge {
-    int slot = EdenTextBlockLayerSlot(layer);
+- (CGFloat)widthForLayer:(NSTextBlockLayer)layer edge:(NSRectEdge)edge {
+    NSInteger slot = EdenTextBlockLayerSlot(layer);
     if (slot < 0 || slot >= 3 || !EdenTextBlockEdgeInRange(edge))
-        return 0.0f;
+        return 0.0;
     return _layerWidths[slot][edge];
 }
 
 - (NSTextBlockValueType)widthValueTypeForLayer:(NSTextBlockLayer)layer
                                           edge:(NSRectEdge)edge {
-    int slot = EdenTextBlockLayerSlot(layer);
+    NSInteger slot = EdenTextBlockLayerSlot(layer);
     if (slot < 0 || slot >= 3 || !EdenTextBlockEdgeInRange(edge))
         return NSTextBlockAbsoluteValueType;
     return _layerValueTypes[slot][edge];
@@ -137,7 +137,7 @@ static int EdenTextBlockDimensionInRange(NSTextBlockDimension dimension) {
 }
 
 - (void)setBorderColor:(NSColor *)color {
-    int i;
+    NSInteger i;
     for (i = NSMinXEdge; i <= NSMaxYEdge; i++)
         [self setBorderColor:color forEdge:(NSRectEdge)i];
 }
@@ -154,11 +154,11 @@ static int EdenTextBlockDimensionInRange(NSTextBlockDimension dimension) {
     _verticalAlignment = alignment;
 }
 
-- (void)setContentWidth:(float)width type:(NSTextBlockValueType)type {
+- (void)setContentWidth:(CGFloat)width type:(NSTextBlockValueType)type {
     [self setValue:width type:type forDimension:NSTextBlockWidth];
 }
 
-- (void)setValue:(float)value
+- (void)setValue:(CGFloat)value
             type:(NSTextBlockValueType)type
     forDimension:(NSTextBlockDimension)dimension {
     if (!EdenTextBlockDimensionInRange(dimension))
@@ -171,24 +171,24 @@ static int EdenTextBlockDimensionInRange(NSTextBlockDimension dimension) {
     }
 }
 
-- (void)setWidth:(float)value
+- (void)setWidth:(CGFloat)value
             type:(NSTextBlockValueType)type
         forLayer:(NSTextBlockLayer)layer {
-    int slot = EdenTextBlockLayerSlot(layer);
+    NSInteger slot = EdenTextBlockLayerSlot(layer);
     if (slot < 0 || slot >= 3)
         return;
-    int i;
+    NSInteger i;
     for (i = NSMinXEdge; i <= NSMaxYEdge; i++) {
         _layerWidths[slot][i] = value;
         _layerValueTypes[slot][i] = type;
     }
 }
 
-- (void)setWidth:(float)value
+- (void)setWidth:(CGFloat)value
             type:(NSTextBlockValueType)type
         forLayer:(NSTextBlockLayer)layer
             edge:(NSRectEdge)edge {
-    int slot = EdenTextBlockLayerSlot(layer);
+    NSInteger slot = EdenTextBlockLayerSlot(layer);
     if (slot < 0 || slot >= 3 || !EdenTextBlockEdgeInRange(edge))
         return;
     _layerWidths[slot][edge] = value;

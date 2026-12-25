@@ -13,19 +13,19 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSColor, NSMutableArray, NSTextContainer, NSView, NSLayoutManager;
 
-typedef enum {
-    NSTextBlockTopAlignment,
-    NSTextBlockMiddleAlignment,
-    NSTextBlockBottomAlignment,
-    NSTextBlockBaselineAlignment
+typedef enum : NSUInteger {
+    NSTextBlockTopAlignment = 0,
+    NSTextBlockMiddleAlignment = 1,
+    NSTextBlockBottomAlignment = 2,
+    NSTextBlockBaselineAlignment = 3
 } NSTextBlockVerticalAlignment;
 
-typedef enum {
-    NSTextBlockAbsoluteValueType,
-    NSTextBlockPercentageValueType,
+typedef enum : NSUInteger {
+    NSTextBlockAbsoluteValueType = 0,
+    NSTextBlockPercentageValueType = 1,
 } NSTextBlockValueType;
 
-typedef enum {
+typedef enum : NSUInteger {
     NSTextBlockWidth = 0,
     NSTextBlockMinimumWidth = 1,
     NSTextBlockMaximumWidth = 2,
@@ -34,7 +34,7 @@ typedef enum {
     NSTextBlockMaximumHeight = 6,
 } NSTextBlockDimension;
 
-typedef enum {
+typedef enum : NSInteger {
     NSTextBlockPadding = -1,
     NSTextBlockBorder = 0,
     NSTextBlockMargin = 1,
@@ -44,12 +44,12 @@ typedef enum {
     NSColor *_backgroundColor;
     NSColor *_borderColors[4];
     NSTextBlockVerticalAlignment _verticalAlignment;
-    float _contentWidth;
+    CGFloat _contentWidth;
     NSTextBlockValueType _contentWidthValueType;
-    float _dimensionValues[7];
-    float _dimensionValueTypes[7];
-    float _layerWidths[3][4];
-    float _layerValueTypes[3][4];
+    CGFloat _dimensionValues[7];
+    NSTextBlockValueType _dimensionValueTypes[7];
+    CGFloat _layerWidths[3][4];
+    NSTextBlockValueType _layerValueTypes[3][4];
 }
 
 - init;
@@ -57,21 +57,21 @@ typedef enum {
 - (NSColor *)backgroundColor;
 - (NSColor *)borderColorForEdge:(NSRectEdge)edge;
 - (NSTextBlockVerticalAlignment)verticalAlignment;
-- (float)contentWidth;
+- (CGFloat)contentWidth;
 - (NSTextBlockValueType)contentWidthValueType;
-- (float)valueForDimension:(NSTextBlockDimension)dimension;
+- (CGFloat)valueForDimension:(NSTextBlockDimension)dimension;
 - (NSTextBlockValueType)valueTypeForDimension:(NSTextBlockDimension)dimension;
-- (float)widthForLayer:(NSTextBlockLayer)layer edge:(NSRectEdge)edge;
+- (CGFloat)widthForLayer:(NSTextBlockLayer)layer edge:(NSRectEdge)edge;
 - (NSTextBlockValueType)widthValueTypeForLayer:(NSTextBlockLayer)layer edge:(NSRectEdge)edge;
 
 - (void)setBackgroundColor:(NSColor *)color;
 - (void)setBorderColor:(NSColor *)color;
 - (void)setBorderColor:(NSColor *)color forEdge:(NSRectEdge)edge;
 - (void)setVerticalAlignment:(NSTextBlockVerticalAlignment)alignment;
-- (void)setContentWidth:(float)width type:(NSTextBlockValueType)type;
-- (void)setValue:(float)value type:(NSTextBlockValueType)type forDimension:(NSTextBlockDimension)dimension;
-- (void)setWidth:(float)value type:(NSTextBlockValueType)type forLayer:(NSTextBlockLayer)layer;
-- (void)setWidth:(float)value type:(NSTextBlockValueType)type forLayer:(NSTextBlockLayer)layer edge:(NSRectEdge)edge;
+- (void)setContentWidth:(CGFloat)width type:(NSTextBlockValueType)type;
+- (void)setValue:(CGFloat)value type:(NSTextBlockValueType)type forDimension:(NSTextBlockDimension)dimension;
+- (void)setWidth:(CGFloat)value type:(NSTextBlockValueType)type forLayer:(NSTextBlockLayer)layer;
+- (void)setWidth:(CGFloat)value type:(NSTextBlockValueType)type forLayer:(NSTextBlockLayer)layer edge:(NSRectEdge)edge;
 
 - (NSRect)rectForLayoutAtPoint:(NSPoint)point inRect:(NSRect)rect textContainer:(NSTextContainer *)textContainer characterRange:(NSRange)range;
 - (NSRect)boundsRectForContentRect:(NSRect)contentRect inRect:(NSRect)rect textContainer:(NSTextContainer *)textContainer characterRange:(NSRange)range;

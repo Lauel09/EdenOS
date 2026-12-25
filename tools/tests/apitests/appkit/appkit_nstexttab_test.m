@@ -2,6 +2,7 @@
 /* Per-class oracle test for NSTextTab alignment, options and equality. */
 #import <AppKit/AppKit.h>
 #include <stdio.h>
+#include "appkit_type_encoding_check.h"
 
 static int g_fails = 0;
 
@@ -64,6 +65,8 @@ int main(void) {
         check([left isEqual:[[NSTextTab alloc] initWithType:NSLeftTabStopType location:10]],
               "same_type_location_equal");
     }
+    check(appkit_type_encoding_matches([NSTextTab class], "NSTextTab"),
+          "type_encoding_matches_host");
     printf("SUMMARY appkit_nstexttab_test fails=%d\n", g_fails);
     return g_fails == 0 ? 0 : 1;
 }

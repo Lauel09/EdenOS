@@ -5,6 +5,7 @@
 /* Per-class oracle test for NSDraggingItem frames and components. */
 #import <AppKit/AppKit.h>
 #include <stdio.h>
+#include "appkit_type_encoding_check.h"
 
 #ifndef EDEN_DRAGGING_ITEM_EXTENDED_API
 @interface NSDraggingItem (HostExtended)
@@ -99,6 +100,8 @@ int main(void) {
         NSDraggingItem *other = [[NSDraggingItem alloc] initWithPasteboardWriter:writer];
         check(![item isEqual:other], "different_instances_unequal");
     }
+    check(appkit_type_encoding_matches([NSDraggingItem class], "NSDraggingItem"),
+          "type_encoding_matches_host");
     printf("SUMMARY appkit_nsdraggingitem_test fails=%d\n", g_fails);
     return g_fails == 0 ? 0 : 1;
 }

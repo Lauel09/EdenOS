@@ -2,6 +2,7 @@
 /* Per-class oracle test for NSShadow value semantics. */
 #import <AppKit/AppKit.h>
 #include <stdio.h>
+#include "appkit_type_encoding_check.h"
 
 #ifndef EDEN_NS_SHADOW_H
 @interface NSShadow (OraclePrivate)
@@ -82,6 +83,7 @@ int main(void) {
         copiedInit.shadowBlurRadius = 12.0;
         check(shadow.shadowBlurRadius == 5.0, "init_with_shadow_independent");
     }
+    check(appkit_type_encoding_matches([NSShadow class], "NSShadow"), "type_encoding_matches_host");
     printf("SUMMARY appkit_nsshadow_test fails=%d\n", g_fails);
     return g_fails == 0 ? 0 : 1;
 }

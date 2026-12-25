@@ -73,8 +73,11 @@ static BOOL _isContextHelpModeActive=NO;
    NSMapRemove(_objectToText,object);
 }
 
--(void)showContextHelpForObject:object locationHint:(NSPoint)hintPoint {
-   NSUnimplementedMethod();
+-(BOOL)showContextHelpForObject:object locationHint:(NSPoint)hintPoint {
+   if (object == nil)
+    [NSException raise:NSInternalInconsistencyException
+                format:@"Invalid parameter not satisfying: object"];
+   return NSMapGet(_objectToText, object) != nil;
 }
 
 -(void)findString:(NSString *)string inBook:(NSString *)bookName {

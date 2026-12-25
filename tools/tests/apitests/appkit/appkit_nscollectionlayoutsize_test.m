@@ -2,6 +2,7 @@
 /* Per-class oracle test for NSCollectionLayoutSize storage and copying. */
 #import <AppKit/AppKit.h>
 #include <stdio.h>
+#include "appkit_type_encoding_check.h"
 
 static int g_fails = 0;
 
@@ -40,6 +41,8 @@ int main(void) {
                   other.heightDimension.dimension == 0.5,
               "estimated_fractional_height_size");
     }
+    check(appkit_type_encoding_matches([NSCollectionLayoutSize class], "NSCollectionLayoutSize"),
+          "type_encoding_matches_host");
     printf("SUMMARY appkit_nscollectionlayoutsize_test fails=%d\n", g_fails);
     return g_fails == 0 ? 0 : 1;
 }

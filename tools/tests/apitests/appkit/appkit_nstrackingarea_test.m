@@ -5,6 +5,7 @@
 /* Per-class oracle test for NSTrackingArea options, storage and copying. */
 #import <AppKit/AppKit.h>
 #include <stdio.h>
+#include "appkit_type_encoding_check.h"
 
 static int g_fails = 0;
 
@@ -102,6 +103,8 @@ int main(void) {
         check(weakOwner == nil, "owner_deallocated");
         check(weakArea.owner == nil, "owner_weak_zeroed");
     }
+    check(appkit_type_encoding_matches([NSTrackingArea class], "NSTrackingArea"),
+          "type_encoding_matches_host");
     printf("SUMMARY appkit_nstrackingarea_test fails=%d\n", g_fails);
     return g_fails == 0 ? 0 : 1;
 }

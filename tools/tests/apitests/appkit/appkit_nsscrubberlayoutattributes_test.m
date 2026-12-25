@@ -5,6 +5,7 @@
 /* Per-class oracle test for NSScrubberLayoutAttributes. */
 #import <AppKit/AppKit.h>
 #include <stdio.h>
+#include "appkit_type_encoding_check.h"
 
 #ifndef EDEN_SCRUBBER_LAYOUT_ATTRIBUTES_ESCAPES_API
 @interface NSScrubberLayoutAttributes (HostEscapes)
@@ -87,6 +88,9 @@ int main(void) {
                   NSEqualRects(negative.frame, NSMakeRect(-1, -2, -3, -4)),
               "negative_and_zero_values_stored");
     }
+    check(appkit_type_encoding_matches([NSScrubberLayoutAttributes class],
+                                       "NSScrubberLayoutAttributes"),
+          "type_encoding_matches_host");
     printf("SUMMARY appkit_nsscrubberlayoutattributes_test fails=%d\n", g_fails);
     return g_fails == 0 ? 0 : 1;
 }

@@ -5,6 +5,7 @@
 /* Per-class oracle test for NSHelpManager state, registry, validation and notifications. */
 #import <AppKit/AppKit.h>
 #include <stdio.h>
+#include "appkit_type_encoding_check.h"
 
 static int g_fails = 0;
 
@@ -147,6 +148,20 @@ int main(void) {
         check([raisedReason isEqualToString:@"Invalid parameter not satisfying: object"],
               "remove_nil_object_reason");
 
+        check([manager showContextHelpForObject:object locationHint:NSMakePoint(1, 2)] == NO,
+              "show_missing_help_returns_no");
+        raised = NO;
+        raisedReason = nil;
+        @try {
+            (void)[manager showContextHelpForObject:nil locationHint:NSMakePoint(1, 2)];
+        } @catch (NSException *exception) {
+            raised = [exception.name isEqualToString:NSInternalInconsistencyException];
+            raisedReason = exception.reason;
+        }
+        check(raised, "show_nil_object_raises");
+        check([raisedReason isEqualToString:@"Invalid parameter not satisfying: object"],
+              "show_nil_object_reason");
+
         __weak HelpProbeKey *weakKey = nil;
         @autoreleasepool {
             HelpProbeKey *key = [[HelpProbeKey alloc] init];
@@ -157,6 +172,8 @@ int main(void) {
         }
         check(weakKey == nil, "manager_does_not_retain_key");
     }
+    check(appkit_type_encoding_matches([NSHelpManager class], "NSHelpManager"),
+          "type_encoding_matches_host");
     printf("SUMMARY appkit_nshelpmanager_test fails=%d\n", g_fails);
     return g_fails == 0 ? 0 : 1;
 }

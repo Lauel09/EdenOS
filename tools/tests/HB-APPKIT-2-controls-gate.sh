@@ -28,7 +28,7 @@ run_host_tests() {
         "appkit_nspressureconfiguration_test:4" \
         "appkit_nswindowtab_test:13" \
         "appkit_nsmenutoolbaritem_test:8" \
-        "appkit_nscollectionlayoutdecorationitem_test:6"; do
+        "appkit_nscollectionlayoutdecorationitem_test:19"; do
         _name=${_spec%%:*}
         _want=${_spec##*:}
         "$_cc" -fobjc-arc -Wall -Wextra -framework Foundation -framework AppKit \
@@ -215,7 +215,7 @@ for _spec in \
     "appkit_nspressureconfiguration_test:4" \
     "appkit_nswindowtab_test:13" \
     "appkit_nsmenutoolbaritem_test:8" \
-    "appkit_nscollectionlayoutdecorationitem_test:6"; do
+    "appkit_nscollectionlayoutdecorationitem_test:19"; do
     _name=${_spec%%:*}
     _want=${_spec##*:}
     echo "=== APPKIT-2-CONTROLS-GUEST: $_name ==="

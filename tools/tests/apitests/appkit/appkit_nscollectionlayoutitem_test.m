@@ -5,6 +5,7 @@
 /* Per-class oracle test for NSCollectionLayoutItem and value equality. */
 #import <AppKit/AppKit.h>
 #include <stdio.h>
+#include "appkit_type_encoding_check.h"
 
 static int g_fails = 0;
 
@@ -131,6 +132,8 @@ int main(void) {
                        bottom:nil];
         check([e1 isEqual:e2] && ![e1 isEqual:e3], "edge_spacing_equality");
     }
+    check(appkit_type_encoding_matches([NSCollectionLayoutItem class], "NSCollectionLayoutItem"),
+          "type_encoding_matches_host");
     printf("SUMMARY appkit_nscollectionlayoutitem_test fails=%d\n", g_fails);
     return g_fails == 0 ? 0 : 1;
 }

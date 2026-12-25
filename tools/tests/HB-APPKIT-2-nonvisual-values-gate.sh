@@ -26,11 +26,11 @@ run_host_tests() {
     _cc=$(command -v clang)
     echo "=== [host] AppKit animation/segue/dragging/text-list/pasteboard-item oracles ==="
     for _spec in \
-        "appkit_nsanimationcontext_test:40" \
-        "appkit_nsstoryboardsegue_test:23" \
-        "appkit_nsdraggingitem_test:22" \
-        "appkit_nstextlist_test:84" \
-        "appkit_nspasteboarditem_test:23"; do
+        "appkit_nsanimationcontext_test:41" \
+        "appkit_nsstoryboardsegue_test:24" \
+        "appkit_nsdraggingitem_test:23" \
+        "appkit_nstextlist_test:85" \
+        "appkit_nspasteboarditem_test:24"; do
         _name=${_spec%%:*}
         _want=${_spec##*:}
         "$_cc" -fobjc-arc -Wall -Wextra -framework Foundation -framework AppKit \
@@ -214,11 +214,11 @@ else
 fi
 
 for _spec in \
-                "appkit_nsanimationcontext_test:40" \
-        "appkit_nsstoryboardsegue_test:23" \
-        "appkit_nsdraggingitem_test:22" \
-        "appkit_nstextlist_test:84" \
-        "appkit_nspasteboarditem_test:23"; do
+                "appkit_nsanimationcontext_test:41" \
+        "appkit_nsstoryboardsegue_test:24" \
+        "appkit_nsdraggingitem_test:23" \
+        "appkit_nstextlist_test:85" \
+        "appkit_nspasteboarditem_test:24"; do
     _name=${_spec%%:*}
     _want=${_spec##*:}
     echo "=== APPKIT-2-NONVISUAL-VALUES-GUEST: $_name ==="

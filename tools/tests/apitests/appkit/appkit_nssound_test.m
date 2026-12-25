@@ -5,6 +5,7 @@
 /* Per-class oracle test for NSSound values and named registry. */
 #import <AppKit/AppKit.h>
 #include <stdio.h>
+#include "appkit_type_encoding_check.h"
 #include <math.h>
 
 static int g_fails = 0;
@@ -76,6 +77,7 @@ int main(void) {
         check([types containsObject:@"wav"], "types_contains_wav");
         check([types containsObject:@"mp3"], "types_contains_mp3");
     }
+    check(appkit_type_encoding_matches([NSSound class], "NSSound"), "type_encoding_matches_host");
     printf("SUMMARY appkit_nssound_test fails=%d\n", g_fails);
     return g_fails == 0 ? 0 : 1;
 }

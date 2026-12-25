@@ -5,6 +5,7 @@
 /* Per-class oracle test for NSTextTableBlock placement, init and copy. */
 #import <AppKit/AppKit.h>
 #include <stdio.h>
+#include "appkit_type_encoding_check.h"
 
 static int g_fails = 0;
 
@@ -160,6 +161,8 @@ int main(void) {
                   negativeCopy.startingColumn == -3 && negativeCopy.columnSpan == -4,
               "copy_negative_coordinates");
     }
+    check(appkit_type_encoding_matches([NSTextTableBlock class], "NSTextTableBlock"),
+          "type_encoding_matches_host");
     printf("SUMMARY appkit_nstexttableblock_test fails=%d\n", g_fails);
     return g_fails == 0 ? 0 : 1;
 }

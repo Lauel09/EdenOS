@@ -5,6 +5,7 @@
 /* Per-class oracle test for NSColorSpace values and identity. */
 #import <AppKit/AppKit.h>
 #include <stdio.h>
+#include "appkit_type_encoding_check.h"
 
 static int g_fails = 0;
 
@@ -50,6 +51,8 @@ int main(void) {
         NSColorSpace *fromNull = [[NSColorSpace alloc] initWithCGColorSpace:NULL];
         check(fromNull == nil, "init_cg_null_nil");
     }
+    check(appkit_type_encoding_matches([NSColorSpace class], "NSColorSpace"),
+          "type_encoding_matches_host");
     printf("SUMMARY appkit_nscolorspace_test fails=%d\n", g_fails);
     return g_fails == 0 ? 0 : 1;
 }

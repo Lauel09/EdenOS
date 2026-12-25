@@ -2,6 +2,7 @@
 /* Per-class oracle test for NSCollectionLayoutDimension kinds and copying. */
 #import <AppKit/AppKit.h>
 #include <stdio.h>
+#include "appkit_type_encoding_check.h"
 
 static int g_fails = 0;
 
@@ -46,6 +47,9 @@ int main(void) {
         NSCollectionLayoutDimension *widthCopy = [fractionalWidth copy];
         check(widthCopy.isFractionalWidth && widthCopy.dimension == 0.5, "copy_fractional_width");
     }
+    check(appkit_type_encoding_matches([NSCollectionLayoutDimension class],
+                                       "NSCollectionLayoutDimension"),
+          "type_encoding_matches_host");
     printf("SUMMARY appkit_nscollectionlayoutdimension_test fails=%d\n", g_fails);
     return g_fails == 0 ? 0 : 1;
 }

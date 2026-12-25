@@ -5,6 +5,7 @@
 /* Per-class oracle test for NSCollectionViewCompositionalLayoutConfiguration. */
 #import <AppKit/AppKit.h>
 #include <stdio.h>
+#include "appkit_type_encoding_check.h"
 
 static int g_fails = 0;
 
@@ -61,6 +62,9 @@ int main(void) {
                   nilCopy.interSectionSpacing == 20.0,
               "copy_of_nil_boundary_items_becomes_empty");
     }
+    check(appkit_type_encoding_matches([NSCollectionViewCompositionalLayoutConfiguration class],
+                                       "NSCollectionViewCompositionalLayoutConfiguration"),
+          "type_encoding_matches_host");
     printf("SUMMARY appkit_nscollectionviewcompositionallayoutconfiguration_test fails=%d\n",
            g_fails);
     return g_fails == 0 ? 0 : 1;

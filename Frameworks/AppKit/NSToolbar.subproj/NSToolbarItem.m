@@ -61,7 +61,7 @@ extern NSSize _NSToolbarIconSizeSmall;
 
     [self setLabel:@""];
     [self setPaletteLabel: NSLocalizedStringFromTableInBundle(@"Separator", nil, [NSBundle bundleForClass: [NSToolbarItem class]], @"Describes a toolbar separator item")];
-    [self setEnabled:NO];
+    [self setImage:nil];
 
     size = [self minSize];
     size.width = floor(size.width/2);
@@ -76,7 +76,7 @@ extern NSSize _NSToolbarIconSizeSmall;
 
     [self setLabel:@""];
     [self setPaletteLabel: NSLocalizedStringFromTableInBundle(@"Space", nil, [NSBundle bundleForClass: [NSToolbarItem class]], @"Describes a toolbar space item")];
-    [self setEnabled:NO];
+    [self setImage:nil];
 
     size = [self minSize];
     size.width /= 2;
@@ -91,30 +91,30 @@ extern NSSize _NSToolbarIconSizeSmall;
 
     [self setLabel:@""];
     [self setPaletteLabel: NSLocalizedStringFromTableInBundle(@"Flexible Space", nil, [NSBundle bundleForClass: [NSToolbarItem class]], @"Describes a toolbar flexible space item")];
-    [self setEnabled:NO];
+    [self setImage:nil];
 
     size = [self minSize];
-    size.width /= 2;
+    size.width = floor(size.width / 2.0);
     [self setMinSize:size];
-    [self setMaxSize:NSMakeSize(-1, [self maxSize].height)];
+    [self setMaxSize:NSMakeSize(20000.0, [self maxSize].height)];
 
 
    }
    else if ([_itemIdentifier isEqualToString:NSToolbarShowColorsItemIdentifier]){
     [self setLabel: NSLocalizedStringFromTableInBundle(@"Colors", nil, [NSBundle bundleForClass: [NSToolbarItem class]], @"Reveals a color picker")];
-    [self setPaletteLabel: NSLocalizedStringFromTableInBundle(@"Show Colors", nil, [NSBundle bundleForClass: [NSToolbarItem class]], @"Reveals a color picker")];
+    [self setPaletteLabel: NSLocalizedStringFromTableInBundle(@"Colors", nil, [NSBundle bundleForClass: [NSToolbarItem class]], @"Reveals a color picker")];
     [self setTarget:[NSApplication sharedApplication]];
     [self setAction:@selector(orderFrontColorPanel:)];
     [self setImage:[NSImage imageNamed:NSToolbarShowColorsItemIdentifier]];
-    [self setToolTip: NSLocalizedStringFromTableInBundle(@"Show the Colors panel.", nil, [NSBundle bundleForClass: [NSToolbarItem class]], @"Reveals a color picker")];
+    [self setToolTip: NSLocalizedStringFromTableInBundle(@"Show Color Panel", nil, [NSBundle bundleForClass: [NSToolbarItem class]], @"Reveals a color picker")];
    }
    else if ([_itemIdentifier isEqualToString:NSToolbarShowFontsItemIdentifier]){
     [self setLabel: NSLocalizedStringFromTableInBundle(@"Fonts", nil, [NSBundle bundleForClass: [NSToolbarItem class]], @"Reveals a font picker")];
-    [self setPaletteLabel: NSLocalizedStringFromTableInBundle(@"Show Fonts", nil, [NSBundle bundleForClass: [NSToolbarItem class]], @"Reveals a font picker")];
+    [self setPaletteLabel: NSLocalizedStringFromTableInBundle(@"Fonts", nil, [NSBundle bundleForClass: [NSToolbarItem class]], @"Reveals a font picker")];
     [self setTarget:[NSFontManager sharedFontManager]];
     [self setAction:@selector(orderFrontFontPanel:)];
     [self setImage:[NSImage imageNamed:NSToolbarShowFontsItemIdentifier]];
-    [self setToolTip: NSLocalizedStringFromTableInBundle(@"Show the Fonts panel.", nil, [NSBundle bundleForClass: [NSToolbarItem class]], @"Reveals a font picker")];
+    [self setToolTip: NSLocalizedStringFromTableInBundle(@"Show Font Panel", nil, [NSBundle bundleForClass: [NSToolbarItem class]], @"Reveals a font picker")];
    }
    else if ([_itemIdentifier isEqualToString:NSToolbarCustomizeToolbarItemIdentifier]){
     [self setLabel: NSLocalizedStringFromTableInBundle(@"Customize", nil, [NSBundle bundleForClass: [NSToolbarItem class]], @"Reveals a toolbar customization dialog")];
@@ -126,11 +126,11 @@ extern NSSize _NSToolbarIconSizeSmall;
    }
    else if ([_itemIdentifier isEqualToString:NSToolbarPrintItemIdentifier]){
     [self setLabel: NSLocalizedStringFromTableInBundle(@"Print", nil, [NSBundle bundleForClass: [NSToolbarItem class]], @"")];
-    [self setPaletteLabel: NSLocalizedStringFromTableInBundle(@"Print Document", nil, [NSBundle bundleForClass: [NSToolbarItem class]], @"")];
+    [self setPaletteLabel: NSLocalizedStringFromTableInBundle(@"Print", nil, [NSBundle bundleForClass: [NSToolbarItem class]], @"")];
     [self setTarget:nil];
     [self setAction:@selector(printDocument:)];
     [self setImage:[NSImage imageNamed:NSToolbarPrintItemIdentifier]];
-    [self setToolTip: NSLocalizedStringFromTableInBundle(@"Print this document.", nil, [NSBundle bundleForClass: [NSToolbarItem class]], @"")];
+    [self setToolTip: NSLocalizedStringFromTableInBundle(@"Print", nil, [NSBundle bundleForClass: [NSToolbarItem class]], @"")];
    }
 }
 

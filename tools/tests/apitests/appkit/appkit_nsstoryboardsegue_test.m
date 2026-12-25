@@ -5,6 +5,7 @@
 /* Per-class oracle test for NSStoryboardSegue values and perform handlers. */
 #import <AppKit/AppKit.h>
 #include <stdio.h>
+#include "appkit_type_encoding_check.h"
 
 #ifndef EDEN_STORYBOARD_SEGUE_HANDLERS_API
 @interface NSStoryboardSegue (HostHandlers)
@@ -128,6 +129,8 @@ int main(void) {
         check(![plain isEqual:same], "different_instances_unequal");
         check(![plain respondsToSelector:@selector(copyWithZone:)], "no_copy_with_zone");
     }
+    check(appkit_type_encoding_matches([NSStoryboardSegue class], "NSStoryboardSegue"),
+          "type_encoding_matches_host");
     printf("SUMMARY appkit_nsstoryboardsegue_test fails=%d\n", g_fails);
     return g_fails == 0 ? 0 : 1;
 }

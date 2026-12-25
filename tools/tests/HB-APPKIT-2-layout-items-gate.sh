@@ -26,12 +26,12 @@ run_host_tests() {
     _cc=$(command -v clang)
     echo "=== [host] AppKit collection-layout item oracles ==="
     for _spec in \
-        "appkit_nscollectionlayoutanchor_test:13" \
-        "appkit_nscollectionlayoutdecorationitem_test:18" \
-        "appkit_nscollectionlayoutsupplementaryitem_test:22" \
-        "appkit_nscollectionlayoutboundarysupplementaryitem_test:25" \
-        "appkit_nscollectionlayoutitem_test:21" \
-        "appkit_nscollectionlayoutgroup_test:15"; do
+        "appkit_nscollectionlayoutanchor_test:14" \
+        "appkit_nscollectionlayoutdecorationitem_test:19" \
+        "appkit_nscollectionlayoutsupplementaryitem_test:23" \
+        "appkit_nscollectionlayoutboundarysupplementaryitem_test:26" \
+        "appkit_nscollectionlayoutitem_test:22" \
+        "appkit_nscollectionlayoutgroup_test:16"; do
         _name=${_spec%%:*}
         _want=${_spec##*:}
         "$_cc" -fobjc-arc -Wall -Wextra -framework Foundation -framework AppKit \
@@ -215,12 +215,12 @@ else
 fi
 
 for _spec in \
-                "appkit_nscollectionlayoutanchor_test:13" \
-        "appkit_nscollectionlayoutdecorationitem_test:18" \
-        "appkit_nscollectionlayoutsupplementaryitem_test:22" \
-        "appkit_nscollectionlayoutboundarysupplementaryitem_test:25" \
-        "appkit_nscollectionlayoutitem_test:21" \
-        "appkit_nscollectionlayoutgroup_test:15"; do
+                "appkit_nscollectionlayoutanchor_test:14" \
+        "appkit_nscollectionlayoutdecorationitem_test:19" \
+        "appkit_nscollectionlayoutsupplementaryitem_test:23" \
+        "appkit_nscollectionlayoutboundarysupplementaryitem_test:26" \
+        "appkit_nscollectionlayoutitem_test:22" \
+        "appkit_nscollectionlayoutgroup_test:16"; do
     _name=${_spec%%:*}
     _want=${_spec##*:}
     echo "=== APPKIT-2-LAYOUT-ITEMS-GUEST: $_name ==="

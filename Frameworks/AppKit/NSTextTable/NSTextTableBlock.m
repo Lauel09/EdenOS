@@ -19,10 +19,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 - (id)initWithTable:(NSTextTable *)table
-        startingRow:(int)startingRow
-            rowSpan:(int)rowSpan
-     startingColumn:(int)startingColumn
-         columnSpan:(int)columnSpan {
+        startingRow:(NSInteger)startingRow
+            rowSpan:(NSInteger)rowSpan
+     startingColumn:(NSInteger)startingColumn
+         columnSpan:(NSInteger)columnSpan {
     if (table == nil) {
         [self release];
         return nil;
@@ -52,22 +52,22 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
            columnSpan:_columnSpan];
     if (copy == nil)
         return nil;
-    int i, j;
+    NSUInteger i, j;
     copy->_verticalAlignment = _verticalAlignment;
     copy->_contentWidth = _contentWidth;
     copy->_contentWidthValueType = _contentWidthValueType;
-    for (i = 0; i <= NSTextBlockMaximumHeight; i++) {
+    for (i = 0; i <= (NSUInteger)NSTextBlockMaximumHeight; i++) {
         copy->_dimensionValues[i] = _dimensionValues[i];
         copy->_dimensionValueTypes[i] = _dimensionValueTypes[i];
     }
     for (i = 0; i < 3; i++) {
-        for (j = 0; j <= NSMaxYEdge; j++) {
+        for (j = 0; j <= (NSUInteger)NSMaxYEdge; j++) {
             copy->_layerWidths[i][j] = _layerWidths[i][j];
             copy->_layerValueTypes[i][j] = _layerValueTypes[i][j];
         }
     }
     copy->_backgroundColor = [_backgroundColor retain];
-    for (j = 0; j <= NSMaxYEdge; j++)
+    for (j = 0; j <= (NSUInteger)NSMaxYEdge; j++)
         copy->_borderColors[j] = [_borderColors[j] retain];
     return copy;
 }
@@ -76,19 +76,19 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     return _table;
 }
 
-- (int)startingRow {
+- (NSInteger)startingRow {
     return _startingRow;
 }
 
-- (int)rowSpan {
+- (NSInteger)rowSpan {
     return _rowSpan;
 }
 
-- (int)startingColumn {
+- (NSInteger)startingColumn {
     return _startingColumn;
 }
 
-- (int)columnSpan {
+- (NSInteger)columnSpan {
     return _columnSpan;
 }
 

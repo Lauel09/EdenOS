@@ -24,10 +24,10 @@ run_host_tests() {
     _cc=$(command -v clang)
     echo "=== [host] AppKit shadow/glyph/tab/color-list oracles ==="
     for _spec in \
-        "appkit_nsshadow_test:20" \
-        "appkit_nsglyphinfo_test:24" \
-        "appkit_nstexttab_test:25" \
-        "appkit_nscolorlist_test:20"; do
+        "appkit_nsshadow_test:21" \
+        "appkit_nsglyphinfo_test:25" \
+        "appkit_nstexttab_test:26" \
+        "appkit_nscolorlist_test:21"; do
         _name=${_spec%%:*}
         _want=${_spec##*:}
         "$_cc" -fobjc-arc -Wall -Wextra -framework Foundation -framework AppKit \
@@ -211,10 +211,10 @@ else
 fi
 
 for _spec in \
-                "appkit_nsshadow_test:20" \
-        "appkit_nsglyphinfo_test:24" \
-        "appkit_nstexttab_test:25" \
-        "appkit_nscolorlist_test:20"; do
+                "appkit_nsshadow_test:21" \
+        "appkit_nsglyphinfo_test:25" \
+        "appkit_nstexttab_test:26" \
+        "appkit_nscolorlist_test:21"; do
     _name=${_spec%%:*}
     _want=${_spec##*:}
     echo "=== APPKIT-2-SHADOW-GLYPH-TAB-LIST-GUEST: $_name ==="

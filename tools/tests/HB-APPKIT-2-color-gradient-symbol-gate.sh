@@ -26,9 +26,9 @@ run_host_tests() {
     _cc=$(command -v clang)
     echo "=== [host] AppKit color-space/gradient/image-symbol-config oracles ==="
     for _spec in \
-        "appkit_nscolorspace_test:17" \
-        "appkit_nsgradient_test:22" \
-        "appkit_nsimagesymbolconfiguration_test:25"; do
+        "appkit_nscolorspace_test:18" \
+        "appkit_nsgradient_test:23" \
+        "appkit_nsimagesymbolconfiguration_test:26"; do
         _name=${_spec%%:*}
         _want=${_spec##*:}
         "$_cc" -fobjc-arc -Wall -Wextra -framework Foundation -framework AppKit \
@@ -212,9 +212,9 @@ else
 fi
 
 for _spec in \
-                "appkit_nscolorspace_test:17" \
-        "appkit_nsgradient_test:22" \
-        "appkit_nsimagesymbolconfiguration_test:25"; do
+                "appkit_nscolorspace_test:18" \
+        "appkit_nsgradient_test:23" \
+        "appkit_nsimagesymbolconfiguration_test:26"; do
     _name=${_spec%%:*}
     _want=${_spec##*:}
     echo "=== APPKIT-2-COLOR-GRADIENT-SYMBOL-GUEST: $_name ==="

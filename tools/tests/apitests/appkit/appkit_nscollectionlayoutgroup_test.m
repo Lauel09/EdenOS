@@ -5,6 +5,7 @@
 /* Per-class oracle test for NSCollectionLayoutGroup. */
 #import <AppKit/AppKit.h>
 #include <stdio.h>
+#include "appkit_type_encoding_check.h"
 
 static int g_fails = 0;
 
@@ -112,6 +113,8 @@ int main(void) {
         same.contentInsets = NSDirectionalEdgeInsetsMake(0, 5, 0, 4);
         check(![same isEqual:horizontal], "different_insets_unequal");
     }
+    check(appkit_type_encoding_matches([NSCollectionLayoutGroup class], "NSCollectionLayoutGroup"),
+          "type_encoding_matches_host");
     printf("SUMMARY appkit_nscollectionlayoutgroup_test fails=%d\n", g_fails);
     return g_fails == 0 ? 0 : 1;
 }

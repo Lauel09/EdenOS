@@ -26,9 +26,9 @@ run_host_tests() {
     _cc=$(command -v clang)
     echo "=== [host] AppKit collection-layout section/config/attributes oracles ==="
     for _spec in \
-        "appkit_nscollectionlayoutsection_test:24" \
-        "appkit_nscollectionviewcompositionallayoutconfiguration_test:12" \
-        "appkit_nscollectionviewlayoutattributes_test:31"; do
+        "appkit_nscollectionlayoutsection_test:25" \
+        "appkit_nscollectionviewcompositionallayoutconfiguration_test:13" \
+        "appkit_nscollectionviewlayoutattributes_test:32"; do
         _name=${_spec%%:*}
         _want=${_spec##*:}
         "$_cc" -fobjc-arc -Wall -Wextra -framework Foundation -framework AppKit \
@@ -212,9 +212,9 @@ else
 fi
 
 for _spec in \
-                "appkit_nscollectionlayoutsection_test:24" \
-        "appkit_nscollectionviewcompositionallayoutconfiguration_test:12" \
-        "appkit_nscollectionviewlayoutattributes_test:31"; do
+                "appkit_nscollectionlayoutsection_test:25" \
+        "appkit_nscollectionviewcompositionallayoutconfiguration_test:13" \
+        "appkit_nscollectionviewlayoutattributes_test:32"; do
     _name=${_spec%%:*}
     _want=${_spec##*:}
     echo "=== APPKIT-2-LAYOUT-SECTION-GUEST: $_name ==="

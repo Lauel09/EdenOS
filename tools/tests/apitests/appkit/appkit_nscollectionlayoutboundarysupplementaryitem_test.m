@@ -5,6 +5,7 @@
 /* Per-class oracle test for NSCollectionLayoutBoundarySupplementaryItem. */
 #import <AppKit/AppKit.h>
 #include <stdio.h>
+#include "appkit_type_encoding_check.h"
 
 static int g_fails = 0;
 
@@ -112,6 +113,9 @@ int main(void) {
         differentOffset.extendsBoundary = NO;
         check(![differentOffset isEqual:item], "different_offset_unequal");
     }
+    check(appkit_type_encoding_matches([NSCollectionLayoutBoundarySupplementaryItem class],
+                                       "NSCollectionLayoutBoundarySupplementaryItem"),
+          "type_encoding_matches_host");
     printf("SUMMARY appkit_nscollectionlayoutboundarysupplementaryitem_test fails=%d\n", g_fails);
     return g_fails == 0 ? 0 : 1;
 }

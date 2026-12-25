@@ -5,6 +5,7 @@
 /* Per-class oracle test for NSCollectionLayoutSupplementaryItem. */
 #import <AppKit/AppKit.h>
 #include <stdio.h>
+#include "appkit_type_encoding_check.h"
 
 static int g_fails = 0;
 
@@ -109,6 +110,9 @@ int main(void) {
         otherAnchor.zIndex = 5;
         check(![otherAnchor isEqual:item], "different_container_anchor_unequal");
     }
+    check(appkit_type_encoding_matches([NSCollectionLayoutSupplementaryItem class],
+                                       "NSCollectionLayoutSupplementaryItem"),
+          "type_encoding_matches_host");
     printf("SUMMARY appkit_nscollectionlayoutsupplementaryitem_test fails=%d\n", g_fails);
     return g_fails == 0 ? 0 : 1;
 }

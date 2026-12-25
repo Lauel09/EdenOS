@@ -5,6 +5,7 @@
 /* Per-class oracle test for NSAnimationContext grouping and handlers. */
 #import <AppKit/AppKit.h>
 #include <stdio.h>
+#include "appkit_type_encoding_check.h"
 
 static int g_fails = 0;
 
@@ -212,6 +213,8 @@ int main(void) {
         }
         check(copyRaised, "copy_raises");
     }
+    check(appkit_type_encoding_matches([NSAnimationContext class], "NSAnimationContext"),
+          "type_encoding_matches_host");
     printf("SUMMARY appkit_nsanimationcontext_test fails=%d\n", g_fails);
     return g_fails == 0 ? 0 : 1;
 }

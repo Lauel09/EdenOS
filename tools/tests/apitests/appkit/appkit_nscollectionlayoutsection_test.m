@@ -5,6 +5,7 @@
 /* Per-class oracle test for NSCollectionLayoutSection. */
 #import <AppKit/AppKit.h>
 #include <stdio.h>
+#include "appkit_type_encoding_check.h"
 
 #ifndef EDEN_COLLECTION_LAYOUT_SECTION_GROUP_API
 @interface NSCollectionLayoutSection (HostExtended)
@@ -128,6 +129,9 @@ int main(void) {
         check(![copy isEqual:section], "different_follow_unequal");
         copy.supplementariesFollowContentInsets = NO;
     }
+    check(appkit_type_encoding_matches([NSCollectionLayoutSection class],
+                                       "NSCollectionLayoutSection"),
+          "type_encoding_matches_host");
     printf("SUMMARY appkit_nscollectionlayoutsection_test fails=%d\n", g_fails);
     return g_fails == 0 ? 0 : 1;
 }

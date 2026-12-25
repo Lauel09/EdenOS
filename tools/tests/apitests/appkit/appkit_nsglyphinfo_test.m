@@ -2,6 +2,7 @@
 /* Per-class oracle test for NSGlyphInfo factories and identity. */
 #import <AppKit/AppKit.h>
 #include <stdio.h>
+#include "appkit_type_encoding_check.h"
 
 static int g_fails = 0;
 
@@ -70,6 +71,8 @@ int main(void) {
         check([cid copy] == cid && [[cid copy] isEqual:cid], "copy_returns_same_identity");
         check(![cid isEqual:named], "cid_and_named_unequal");
     }
+    check(appkit_type_encoding_matches([NSGlyphInfo class], "NSGlyphInfo"),
+          "type_encoding_matches_host");
     printf("SUMMARY appkit_nsglyphinfo_test fails=%d\n", g_fails);
     return g_fails == 0 ? 0 : 1;
 }

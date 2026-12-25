@@ -5,6 +5,7 @@
 /* Per-class oracle test for NSPasteboardItem data and type storage. */
 #import <AppKit/AppKit.h>
 #include <stdio.h>
+#include "appkit_type_encoding_check.h"
 
 static int g_fails = 0;
 
@@ -113,6 +114,8 @@ int main(void) {
         check(![item isEqual:other], "different_instances_unequal");
         check(![item respondsToSelector:@selector(copyWithZone:)], "no_copy_with_zone");
     }
+    check(appkit_type_encoding_matches([NSPasteboardItem class], "NSPasteboardItem"),
+          "type_encoding_matches_host");
     printf("SUMMARY appkit_nspasteboarditem_test fails=%d\n", g_fails);
     return g_fails == 0 ? 0 : 1;
 }

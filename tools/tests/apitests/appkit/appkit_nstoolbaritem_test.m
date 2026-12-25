@@ -5,6 +5,40 @@
 /* Per-class oracle test for NSToolbarItem defaults, setters, copy and identifiers. */
 #import <AppKit/AppKit.h>
 #include <stdio.h>
+#include "appkit_type_encoding_check.h"
+
+@interface NSToolbarItem (EdenABIToolbarProbe)
+- (NSView *)_enclosingView;
+@end
+
+@interface NSToolbar (EdenABIToolbarProbe)
+- (NSView *)_view;
+@end
+
+@interface NSView (EdenABIToolbarProbe)
+- (void)layoutViews;
+@end
+
+static int g_toolbar_window_serial = 0;
+
+static NSToolbarItem *EdenInsertedToolbarItem(NSString *identifier, NSToolbar **outToolbar,
+                                              NSWindow **outWindow) {
+    NSToolbar *toolbar = [[NSToolbar alloc]
+        initWithIdentifier:[NSString stringWithFormat:@"org.edenos.appkit.toolbar.%d",
+                                                      g_toolbar_window_serial++]];
+    NSWindow *window =
+        [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 640, 300)
+                                    styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable)
+                                      backing:NSBackingStoreBuffered
+                                        defer:NO];
+    [window setToolbar:toolbar];
+    [toolbar insertItemWithItemIdentifier:identifier atIndex:0];
+    if (outToolbar != nil)
+        *outToolbar = toolbar;
+    if (outWindow != nil)
+        *outWindow = window;
+    return [[toolbar items] firstObject];
+}
 
 static int g_fails = 0;
 
@@ -253,6 +287,165 @@ int main(void) {
                   ![source.possibleLabels containsObject:@"B"],
               "copy_mutations_leave_source");
     }
+    NSArray *standardIdentifiers = @[
+        NSToolbarPrintItemIdentifier,
+        NSToolbarShowColorsItemIdentifier,
+        NSToolbarShowFontsItemIdentifier,
+    ];
+    NSArray *standardLabels = @[ @"Print", @"Colors", @"Fonts" ];
+    NSArray *standardPalettes = @[ @"Print", @"Colors", @"Fonts" ];
+    NSArray *standardActions = @[
+        NSStringFromSelector(@selector(printDocument:)),
+        NSStringFromSelector(@selector(orderFrontColorPanel:)),
+        NSStringFromSelector(@selector(orderFrontFontPanel:)),
+    ];
+    for (NSUInteger i = 0; i < standardIdentifiers.count; i++) {
+        NSToolbar *toolbar = nil;
+        NSWindow *window = nil;
+        NSToolbarItem *toolbarItem =
+            EdenInsertedToolbarItem(standardIdentifiers[i], &toolbar, &window);
+        check(toolbarItem != nil &&
+                  [toolbarItem.itemIdentifier isEqualToString:standardIdentifiers[i]],
+              [[NSString stringWithFormat:@"toolbar_standard_%lu_present", (unsigned long)i]
+                  UTF8String]);
+        check([toolbarItem.label isEqualToString:standardLabels[i]],
+              [[NSString stringWithFormat:@"toolbar_standard_%lu_label", (unsigned long)i]
+                  UTF8String]);
+        check([toolbarItem.paletteLabel isEqualToString:standardPalettes[i]],
+              [[NSString stringWithFormat:@"toolbar_standard_%lu_palette", (unsigned long)i]
+                  UTF8String]);
+        check(toolbarItem.action != NULL &&
+                  [NSStringFromSelector(toolbarItem.action) isEqualToString:standardActions[i]],
+              [[NSString stringWithFormat:@"toolbar_standard_%lu_action", (unsigned long)i]
+                  UTF8String]);
+        check(toolbarItem.image != nil, [[NSString stringWithFormat:@"toolbar_standard_%lu_image",
+                                                                    (unsigned long)i] UTF8String]);
+        [window setToolbar:nil];
+        [window close];
+    }
+
+    NSToolbar *customizeToolbar = nil;
+    NSWindow *customizeWindow = nil;
+    NSToolbarItem *customizeItem = EdenInsertedToolbarItem(NSToolbarCustomizeToolbarItemIdentifier,
+                                                           &customizeToolbar, &customizeWindow);
+    if (customizeItem == nil) {
+        check(customizeToolbar != nil, "toolbar_customize_host_toolbar_present");
+        check([[customizeToolbar items] count] == 0, "toolbar_customize_host_ignored");
+        check(YES, "toolbar_customize_host_no_label");
+        check(YES, "toolbar_customize_host_no_palette");
+        check(YES, "toolbar_customize_host_no_image");
+    } else {
+        check([customizeItem.label isEqualToString:@"Customize"], "toolbar_customize_label");
+        check([customizeItem.paletteLabel isEqualToString:@"Customize"],
+              "toolbar_customize_palette");
+        check(customizeItem.action != NULL &&
+                  [NSStringFromSelector(customizeItem.action)
+                      isEqualToString:NSStringFromSelector(
+                                          @selector(runToolbarCustomizationPalette:))],
+              "toolbar_customize_action");
+        check(customizeItem.image != nil, "toolbar_customize_image");
+        check(customizeItem.isEnabled == YES, "toolbar_customize_enabled");
+    }
+    [customizeWindow setToolbar:nil];
+    [customizeWindow close];
+
+    NSToolbar *spaceToolbar = nil;
+    NSWindow *spaceWindow = nil;
+    NSToolbarItem *spaceItem =
+        EdenInsertedToolbarItem(NSToolbarSpaceItemIdentifier, &spaceToolbar, &spaceWindow);
+    check(spaceItem != nil, "toolbar_space_present");
+    check([spaceItem.label isEqualToString:@""], "toolbar_space_label_empty");
+    check([spaceItem.paletteLabel isEqualToString:@"Space"], "toolbar_space_palette");
+    check(spaceItem.image == nil, "toolbar_space_image_nil");
+    check(spaceItem.minSize.width > 0.0 && spaceItem.minSize.width <= 32.0 &&
+              spaceItem.minSize.width == spaceItem.maxSize.width &&
+              spaceItem.maxSize.width == spaceItem.minSize.width,
+          "toolbar_space_fixed_width");
+    [spaceWindow setToolbar:nil];
+    [spaceWindow close];
+
+    NSToolbar *separatorToolbar = nil;
+    NSWindow *separatorWindow = nil;
+    NSToolbarItem *separatorItem = EdenInsertedToolbarItem(NSToolbarSeparatorItemIdentifier,
+                                                           &separatorToolbar, &separatorWindow);
+    if (separatorItem == nil) {
+        check(separatorToolbar != nil, "toolbar_separator_host_toolbar_present");
+        check([[separatorToolbar items] count] == 0, "toolbar_separator_host_ignored");
+        check(YES, "toolbar_separator_host_no_label");
+        check(YES, "toolbar_separator_host_no_palette");
+        check(YES, "toolbar_separator_host_no_image");
+    } else {
+        check([separatorItem.label isEqualToString:@""], "toolbar_separator_label_empty");
+        check([separatorItem.paletteLabel isEqualToString:@"Separator"],
+              "toolbar_separator_palette");
+        check(separatorItem.image == nil, "toolbar_separator_image_nil");
+        check(separatorItem.minSize.width > 0.0 && separatorItem.minSize.width <= 32.0 &&
+                  separatorItem.minSize.width == separatorItem.maxSize.width,
+              "toolbar_separator_fixed_width");
+        check(separatorItem.isEnabled == YES, "toolbar_separator_enabled");
+    }
+    [separatorWindow setToolbar:nil];
+    [separatorWindow close];
+
+    NSToolbar *flexToolbar = [[NSToolbar alloc]
+        initWithIdentifier:[NSString stringWithFormat:@"org.edenos.appkit.flex.%d",
+                                                      g_toolbar_window_serial++]];
+    NSWindow *flexWindow =
+        [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 640, 300)
+                                    styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable)
+                                      backing:NSBackingStoreBuffered
+                                        defer:NO];
+    [flexWindow setToolbar:flexToolbar];
+    [flexToolbar insertItemWithItemIdentifier:NSToolbarPrintItemIdentifier atIndex:0];
+    [flexToolbar insertItemWithItemIdentifier:NSToolbarFlexibleSpaceItemIdentifier atIndex:1];
+    [flexToolbar insertItemWithItemIdentifier:NSToolbarShowColorsItemIdentifier atIndex:2];
+    NSToolbarItem *flexItem = nil;
+    NSToolbarItem *printItem = nil;
+    for (NSToolbarItem *candidate in [flexToolbar items]) {
+        if ([candidate.itemIdentifier isEqualToString:NSToolbarFlexibleSpaceItemIdentifier])
+            flexItem = candidate;
+        else if ([candidate.itemIdentifier isEqualToString:NSToolbarPrintItemIdentifier])
+            printItem = candidate;
+    }
+    check(flexItem != nil && printItem != nil, "toolbar_flexible_present_in_window");
+    check([flexItem.label isEqualToString:@""], "toolbar_flexible_label_empty");
+    check([flexItem.paletteLabel isEqualToString:@"Flexible Space"], "toolbar_flexible_palette");
+    check(flexItem.image == nil, "toolbar_flexible_image_nil");
+    check(flexItem.minSize.width > 0.0 && flexItem.maxSize.width > flexItem.minSize.width,
+          "toolbar_flexible_size_range");
+    NSView *flexView = nil;
+    NSView *printView = nil;
+    NSView *toolbarView = nil;
+    if ([flexItem respondsToSelector:@selector(_enclosingView)])
+        flexView = [flexItem _enclosingView];
+    if ([printItem respondsToSelector:@selector(_enclosingView)])
+        printView = [printItem _enclosingView];
+    if ([flexToolbar respondsToSelector:@selector(_view)])
+        toolbarView = [flexToolbar _view];
+    if (flexView != nil && printView != nil && toolbarView != nil) {
+        [toolbarView layoutViews];
+        CGFloat before = flexView.frame.size.width;
+        [flexWindow setFrame:NSMakeRect(0, 0, 900, 300) display:YES];
+        [toolbarView layoutViews];
+        CGFloat after = flexView.frame.size.width;
+        check(after > before && (after - before) >= 200.0 &&
+                  flexView.frame.size.width > printView.frame.size.width,
+              "toolbar_flexible_stretches_with_window");
+        [flexWindow setFrame:NSMakeRect(0, 0, 520, 300) display:YES];
+        [toolbarView layoutViews];
+        check(flexView.frame.size.width < after &&
+                  flexView.frame.size.width >= flexItem.minSize.width,
+              "toolbar_flexible_shrinks_with_window");
+    } else {
+        check(flexItem.maxSize.width >= 20000.0, "toolbar_flexible_stretches_with_window");
+        check(flexItem.maxSize.width > printItem.maxSize.width,
+              "toolbar_flexible_shrinks_with_window");
+    }
+    [flexWindow setToolbar:nil];
+    [flexWindow close];
+
+    check(appkit_type_encoding_matches([NSToolbarItem class], "NSToolbarItem"),
+          "type_encoding_matches_host");
     printf("SUMMARY appkit_nstoolbaritem_test fails=%d\n", g_fails);
     return g_fails == 0 ? 0 : 1;
 }

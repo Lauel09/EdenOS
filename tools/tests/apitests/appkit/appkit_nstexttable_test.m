@@ -6,6 +6,7 @@
 #import <AppKit/AppKit.h>
 #include <math.h>
 #include <stdio.h>
+#include "appkit_type_encoding_check.h"
 
 static int g_fails = 0;
 
@@ -158,6 +159,8 @@ int main(void) {
                   !emptyCopy.collapsesBorders && !emptyCopy.hidesEmptyCells,
               "copy_default_table");
     }
+    check(appkit_type_encoding_matches([NSTextTable class], "NSTextTable"),
+          "type_encoding_matches_host");
     printf("SUMMARY appkit_nstexttable_test fails=%d\n", g_fails);
     return g_fails == 0 ? 0 : 1;
 }

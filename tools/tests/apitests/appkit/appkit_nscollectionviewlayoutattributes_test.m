@@ -5,6 +5,7 @@
 /* Per-class oracle test for NSCollectionViewLayoutAttributes. */
 #import <AppKit/AppKit.h>
 #include <stdio.h>
+#include "appkit_type_encoding_check.h"
 
 #ifndef EDEN_LAYOUT_ATTRIBUTES_CENTER_API
 @interface NSCollectionViewLayoutAttributes (HostExtended)
@@ -123,6 +124,9 @@ int main(void) {
                   [decoration.representedElementKind isEqualToString:@"bg"],
               "decoration_kind");
     }
+    check(appkit_type_encoding_matches([NSCollectionViewLayoutAttributes class],
+                                       "NSCollectionViewLayoutAttributes"),
+          "type_encoding_matches_host");
     printf("SUMMARY appkit_nscollectionviewlayoutattributes_test fails=%d\n", g_fails);
     return g_fails == 0 ? 0 : 1;
 }

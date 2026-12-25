@@ -5,6 +5,7 @@
 /* Per-class oracle test for NSWorkspaceOpenConfiguration. */
 #import <AppKit/AppKit.h>
 #include <stdio.h>
+#include "appkit_type_encoding_check.h"
 
 static int g_fails = 0;
 
@@ -71,6 +72,9 @@ int main(void) {
                   copy.allowsRunningApplicationSubstitution,
               "copy_carries_defaults");
     }
+    check(appkit_type_encoding_matches([NSWorkspaceOpenConfiguration class],
+                                       "NSWorkspaceOpenConfiguration"),
+          "type_encoding_matches_host");
     printf("SUMMARY appkit_nsworkspaceopenconfiguration_test fails=%d\n", g_fails);
     return g_fails == 0 ? 0 : 1;
 }
