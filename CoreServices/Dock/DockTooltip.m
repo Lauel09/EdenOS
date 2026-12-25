@@ -20,7 +20,7 @@ static void dock_tip_draw_cb(HSUICanvas *canvas, void *userCtx) {
 }
 
 void dock_update_tooltip(int show, const char *text, int anchor_local_x, int tile_top_y) {
-    int ctx_open = 0, stack_open = 0;
+    int ctx_open = 0, stack_open = 0, screen_locked = 0;
     double raw_scale = 1.0;
     int dock_x = 0, dock_y = 0, disp_w = 0;
     HSUITheme theme_snap;
@@ -29,6 +29,7 @@ void dock_update_tooltip(int show, const char *text, int anchor_local_x, int til
     pthread_mutex_lock(&g_lock);
     ctx_open = g_ctx_open;
     stack_open = g_stack_open;
+    screen_locked = g_screen_locked;
     raw_scale = g_backing_scale;
     dock_x = g_dock_x;
     dock_y = g_dock_y;
@@ -37,7 +38,7 @@ void dock_update_tooltip(int show, const char *text, int anchor_local_x, int til
     theme_gen = g_theme_gen;
     pthread_mutex_unlock(&g_lock);
 
-    if (!show || !text || !text[0] || ctx_open || stack_open) {
+    if (!show || !text || !text[0] || ctx_open || stack_open || screen_locked) {
         if (g_tip_visible && g_tip_win != NULL) {
             g_tip_visible = 0;
             (void)HSUISurfaceWindowHide(g_tip_win);

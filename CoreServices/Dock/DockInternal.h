@@ -52,6 +52,7 @@
 #include "DockLayoutMath.h"
 #include "DockMinimizedMeta.h"
 #include "DockOverlayBridge.h"
+#include "DockSessionPolicy.h"
 #include "DockSurfaceDraw.h"
 
 #define DOCK_MAX_TILES 24
@@ -264,6 +265,8 @@ extern uint32_t g_harmony_accent;
 extern uint32_t g_harmony_blur;
 
 extern int g_screen_locked;
+extern ca_msg_win_list_rep_t g_last_win_list;
+extern int g_has_last_win_list;
 extern int g_ctx_needs_order_out;
 extern int g_dock_bounds_dirty;
 extern int g_dock_rect_dirty;
@@ -281,6 +284,12 @@ extern int (*g_proc_pidpath_fn)(int pid, void *buffer, uint32_t buffersize);
 
 uint64_t dock_now_ms(void);
 void dock_signal_event(uint32_t bits);
+void dock_schedule_retry(uint32_t dirty_bit);
+void dock_clear_retry(uint32_t dirty_bit);
+void dock_sync_hover_watchdog(int hover_active, int ctx_open, int stack_open, int screen_locked);
+void dock_disarm_hover_watchdog(void);
+int dock_apply_win_list_query(int query_ok, const ca_msg_win_list_rep_t *fresh_wl,
+                              int preserve_with_cache_on_fail, int is_startup, int *out_rebuilt);
 void dock_notify_sigchld_from_signal(void);
 void dock_watch_running_tiles(void);
 void dock_overlay_open_async(dock_overlay_kind_t kind, CGRect screen_rect_pt, uint32_t window_id,

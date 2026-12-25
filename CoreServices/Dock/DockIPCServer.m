@@ -45,9 +45,11 @@ void *dock_ipc_thread(void *arg) {
             int wl_ok = (dock_sls_win_list(&wl) == 0);
 
             pthread_mutex_lock(&g_lock);
-            if (wl_ok)
+            if (wl_ok) {
+                g_last_win_list = wl;
+                g_has_last_win_list = 1;
                 dock_rebuild_tiles_locked(&wl);
-            else {
+            } else {
                 for (int i = 0; i < g_tile_count; i++) {
                     if (g_tiles[i].kind != DOCK_TILE_STACK_APPS &&
                         g_tiles[i].kind != DOCK_TILE_STACK_DOWNLOADS) {
@@ -59,8 +61,12 @@ void *dock_ipc_thread(void *arg) {
             uint32_t tc = (uint32_t)g_tile_count;
             pthread_mutex_unlock(&g_lock);
 
-            if (wl_ok)
+            if (wl_ok) {
+                dock_clear_retry(DOCK_DIRTY_WIN_LIST);
                 dock_watch_running_tiles();
+            } else {
+                dock_schedule_retry(DOCK_DIRTY_WIN_LIST);
+            }
             dock_signal_event(DOCK_DIRTY_RENDER | DOCK_DIRTY_IPC_BADGE);
             fprintf(stderr, "DOCK: NSDockTile badge key=%s badge='%s'\n", key, req->badge);
 
@@ -85,8 +91,11 @@ void *dock_ipc_thread(void *arg) {
             rep.header.msgh_remote_port = h->msgh_remote_port;
             rep.header.msgh_id = DOCK_MSG_QUERY + 100;
             pthread_mutex_lock(&g_lock);
-            if (wl_ok)
+            if (wl_ok) {
+                g_last_win_list = wl;
+                g_has_last_win_list = 1;
                 dock_rebuild_tiles_locked(&wl);
+            }
             rep.dock_x = g_dock_x;
             rep.dock_y = g_dock_y;
             rep.dock_w = g_dock_w;
@@ -108,8 +117,11 @@ void *dock_ipc_thread(void *arg) {
             rep.tile_count = out_n;
             pthread_mutex_unlock(&g_lock);
             if (wl_ok) {
+                dock_clear_retry(DOCK_DIRTY_WIN_LIST);
                 dock_watch_running_tiles();
                 dock_signal_event(DOCK_DIRTY_RENDER);
+            } else {
+                dock_schedule_retry(DOCK_DIRTY_WIN_LIST);
             }
             mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL,
                      MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);

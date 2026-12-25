@@ -20,6 +20,8 @@ add_custom_command(
         "${CMAKE_SOURCE_DIR}/CoreServices/Dock/DockProcessWatcher.c"
         "${CMAKE_SOURCE_DIR}/CoreServices/Dock/DockEventLoop.h"
         "${CMAKE_SOURCE_DIR}/CoreServices/Dock/DockEventLoop.c"
+        "${CMAKE_SOURCE_DIR}/CoreServices/Dock/DockSessionPolicy.h"
+        "${CMAKE_SOURCE_DIR}/CoreServices/Dock/DockSessionPolicy.c"
         "${CMAKE_SOURCE_DIR}/CoreServices/Dock/DockLayoutMath.h"
         "${CMAKE_SOURCE_DIR}/CoreServices/Dock/DockLayoutMath.c"
         "${CMAKE_SOURCE_DIR}/CoreServices/Dock/DockMinimizedMeta.h"

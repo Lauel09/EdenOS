@@ -5,14 +5,15 @@
 # Year: 2026
 #
 # Tier-0 host ASan/UBSan unit test gate for CoreServices/Dock (Part 1).
-# Compiles and executes all 7 Dock host unit tests:
-#   1. dock_launch_guard_test     (P2-LIVE-76 per-attempt launch guard)
-#   2. dock_process_watcher_test  (kqueue NOTE_EXIT for non-child surviving apps)
-#   3. dock_event_idle_test       (event-driven coalescing, zero idle SkyLight/disk)
-#   4. dock_layout_hit_test       (content-sized pill, hit parity, input rect)
-#   5. dock_overlay_grab_test     (modal input grab, lock screen, outside-click dismiss)
-#   6. dock_minimized_meta_test   (P2-LIVE-74 minimized window icon & title resolution)
-#   7. dock_render_surface_test   (1x/1.5x/2x light/dark Modern/Classic surface draws)
+# Compiles and executes all 8 Dock host unit tests:
+#   1. dock_launch_guard_test       (P2-LIVE-76 per-attempt launch guard)
+#   2. dock_process_watcher_test    (kqueue NOTE_EXIT for non-child surviving apps)
+#   3. dock_event_idle_test         (event-driven coalescing, zero idle SkyLight/disk)
+#   4. dock_layout_hit_test         (content-sized pill, hit parity, input rect)
+#   5. dock_overlay_grab_test       (modal input grab, lock screen, outside-click dismiss)
+#   6. dock_minimized_meta_test     (P2-LIVE-74 minimized window icon & title resolution)
+#   7. dock_reliability_lock_test   (retry backoff, dead-pid dedup/reuse, 1.5s hover, lock)
+#   8. dock_render_surface_test     (1x/1.5x/2x light/dark Modern/Classic surface draws)
 
 set -eu
 
@@ -112,6 +113,13 @@ run_c_test dock_minimized_meta_test \
     "$DOCK_DIR/DockMinimizedMeta.c" \
     "$TEST_DIR/dock_minimized_meta_test.c"
 
+run_c_test dock_reliability_lock_test \
+    "$DOCK_DIR/DockEventLoop.c" \
+    "$DOCK_DIR/DockProcessWatcher.c" \
+    "$DOCK_DIR/DockSessionPolicy.c" \
+    "$TEST_DIR/dock_reliability_lock_test.c" \
+    -lm
+
 echo "--- [dock_unit_gate] building dock_overlay_grab_test ---"
 clang $COMMON_OBJC_FLAGS $COMMON_INCS \
     "$DOCK_DIR/DockOverlayBridge.m" \
@@ -153,4 +161,4 @@ echo "--- [dock_unit_gate] running dock_render_surface_test ---"
 EDEN_HARMONY_THEME_PATH="$THEME_CAR" EDEN_COREGLYPHS_BUNDLE="$COREGLYPHS_BUNDLE" \
     "$OUT_DIR/dock_render_surface_test"
 
-echo "PASS: dock_unit_gate (7/7 Dock host ASan/UBSan unit tests)"
+echo "PASS: dock_unit_gate (8/8 Dock host ASan/UBSan unit tests)"

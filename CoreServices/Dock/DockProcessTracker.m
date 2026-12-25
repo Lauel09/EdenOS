@@ -694,14 +694,48 @@ void dock_note_app_pid_exit(pid_t pid) {
     pthread_mutex_unlock(&g_launch_mu);
 }
 
+static int dock_action_allowed_now(void) {
+    pthread_mutex_lock(&g_lock);
+    int allowed = dock_lock_guard_action(g_screen_locked);
+    pthread_mutex_unlock(&g_lock);
+    return allowed;
+}
+
+static void dock_abort_locked_action(const dock_tile_t *chosen) {
+    int need_render = 0;
+    pthread_mutex_lock(&g_lock);
+    if (g_press_idx != -1 || g_bounce_active) {
+        g_press_idx = -1;
+        g_bounce_active = 0;
+        g_bounce_offset_y = 0;
+        need_render = 1;
+    }
+    pthread_mutex_unlock(&g_lock);
+    if (need_render)
+        dock_signal_event(DOCK_DIRTY_RENDER);
+    fprintf(stderr, "DOCK: refused pending action tile=%s (screen locked)\n",
+            chosen ? chosen->name : "");
+}
+
 static void *dock_action_worker(void *arg) {
     dock_tile_t *chosen = (dock_tile_t *)arg;
     if (!chosen)
         return NULL;
+    if (!dock_action_allowed_now()) {
+        dock_abort_locked_action(chosen);
+        free(chosen);
+        return NULL;
+    }
+
     int did_activate = 0;
     ca_msg_win_list_rep_t pre_wl;
     memset(&pre_wl, 0, sizeof(pre_wl));
     int have_pre_wl = (dock_sls_win_list(&pre_wl) == 0);
+    if (!dock_action_allowed_now()) {
+        dock_abort_locked_action(chosen);
+        free(chosen);
+        return NULL;
+    }
 
     if (chosen->is_minimized && chosen->wid != 0) {
         const char *atitle = chosen->win_title[0] ? chosen->win_title : chosen->name;
@@ -846,6 +880,11 @@ static void *dock_action_worker(void *arg) {
                         chosen->name, (int)live_pid);
             }
         } else {
+            if (!dock_action_allowed_now()) {
+                dock_abort_locked_action(chosen);
+                free(chosen);
+                return NULL;
+            }
             uint64_t launch_tok = 0;
             if (!dock_try_begin_launch(chosen->app_path, &launch_tok)) {
                 fprintf(stderr, "DOCK: click tile=%s launch already in flight path=%s (skipped)\n",
@@ -875,11 +914,12 @@ static void *dock_action_worker(void *arg) {
     ca_msg_win_list_rep_t wl;
     memset(&wl, 0, sizeof(wl));
     int wl_ok = did_activate ? (dock_sls_win_list(&wl) == 0) : 0;
+    int rebuilt = 0;
+    if (did_activate)
+        (void)dock_apply_win_list_query(wl_ok, &wl, 0, 0, &rebuilt);
     int need_render = 0;
     pthread_mutex_lock(&g_lock);
-    if (wl_ok)
-        dock_rebuild_tiles_locked(&wl);
-    if (g_press_idx != -1 || wl_ok) {
+    if (g_press_idx != -1 || rebuilt) {
         g_press_idx = -1;
         need_render = 1;
     }
@@ -892,12 +932,24 @@ static void *dock_action_worker(void *arg) {
 }
 
 void dock_launch_tile_async(const dock_tile_t *src, int start_bounce) {
+    if (!src)
+        return;
+    if (!dock_action_allowed_now()) {
+        dock_abort_locked_action(src);
+        return;
+    }
     dock_tile_t *chosen = (dock_tile_t *)malloc(sizeof(dock_tile_t));
     if (!chosen)
         return;
     *chosen = *src;
     if (start_bounce && !chosen->is_running) {
         pthread_mutex_lock(&g_lock);
+        if (!dock_lock_guard_action(g_screen_locked)) {
+            pthread_mutex_unlock(&g_lock);
+            free(chosen);
+            dock_abort_locked_action(src);
+            return;
+        }
         g_bounce_active = 1;
         strncpy(g_bounce_name, chosen->name, sizeof(g_bounce_name) - 1);
         strncpy(g_bounce_path, chosen->app_path, sizeof(g_bounce_path) - 1);

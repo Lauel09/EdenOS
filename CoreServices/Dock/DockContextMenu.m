@@ -122,6 +122,7 @@ void dock_close_ctx(void) {
 
     if (win != NULL)
         (void)HSUISurfaceWindowHide(win);
+    dock_disarm_hover_watchdog();
     dock_overlay_close_async(DOCK_OVERLAY_CTX, close_gen);
     dock_render();
 }
@@ -259,6 +260,7 @@ void dock_open_ctx(int tile_idx) {
         }
     }
 
+    dock_disarm_hover_watchdog();
     dock_render_ctx();
     (void)HSUISurfaceWindowShow(g_ctx_win);
     dock_overlay_open_async(
@@ -272,6 +274,17 @@ void dock_open_ctx(int tile_idx) {
 }
 
 void dock_execute_ctx_action(int action, const dock_tile_t *target) {
+    if (!target)
+        return;
+    pthread_mutex_lock(&g_lock);
+    int allowed = dock_lock_guard_action(g_screen_locked);
+    pthread_mutex_unlock(&g_lock);
+    if (!allowed) {
+        fprintf(stderr, "DOCK: context menu action=%d refused tile=%s (screen locked)\n", action,
+                target->name);
+        return;
+    }
+
     if (action == CTX_ACT_OPEN_OR_SHOW) {
         dock_launch_tile_async(target, !target->is_running);
     } else if (action == CTX_ACT_KEEP_IN_DOCK) {
@@ -282,13 +295,15 @@ void dock_execute_ctx_action(int action, const dock_tile_t *target) {
 
         ca_msg_win_list_rep_t wl;
         memset(&wl, 0, sizeof(wl));
-        dock_sls_win_list(&wl);
-        pthread_mutex_lock(&g_lock);
-        dock_rebuild_tiles_locked(&wl);
-        pthread_mutex_unlock(&g_lock);
-        dock_watch_running_tiles();
-        dock_render();
-        fprintf(stderr, "DOCK: context menu Keep in Dock path=%s\n", target->app_path);
+        int wl_ok = (dock_sls_win_list(&wl) == 0);
+        int rebuilt = 0;
+        (void)dock_apply_win_list_query(wl_ok, &wl, 1, 0, &rebuilt);
+        if (wl_ok)
+            dock_watch_running_tiles();
+        if (rebuilt)
+            dock_render();
+        fprintf(stderr, "DOCK: context menu Keep in Dock path=%s wl_ok=%d\n", target->app_path,
+                wl_ok);
     } else if (action == CTX_ACT_REMOVE_FROM_DOCK) {
         pthread_mutex_lock(&g_lock);
         dock_remove_pin_path_locked(target->app_path);
@@ -297,13 +312,15 @@ void dock_execute_ctx_action(int action, const dock_tile_t *target) {
 
         ca_msg_win_list_rep_t wl;
         memset(&wl, 0, sizeof(wl));
-        dock_sls_win_list(&wl);
-        pthread_mutex_lock(&g_lock);
-        dock_rebuild_tiles_locked(&wl);
-        pthread_mutex_unlock(&g_lock);
-        dock_watch_running_tiles();
-        dock_render();
-        fprintf(stderr, "DOCK: context menu Remove from Dock path=%s\n", target->app_path);
+        int wl_ok = (dock_sls_win_list(&wl) == 0);
+        int rebuilt = 0;
+        (void)dock_apply_win_list_query(wl_ok, &wl, 1, 0, &rebuilt);
+        if (wl_ok)
+            dock_watch_running_tiles();
+        if (rebuilt)
+            dock_render();
+        fprintf(stderr, "DOCK: context menu Remove from Dock path=%s wl_ok=%d\n", target->app_path,
+                wl_ok);
     } else if (action == CTX_ACT_QUIT) {
         pid_t pids[16];
         int npids = 0;
@@ -327,6 +344,14 @@ void dock_execute_ctx_action(int action, const dock_tile_t *target) {
             if (fallback > 1)
                 pids[npids++] = fallback;
         }
+        pthread_mutex_lock(&g_lock);
+        allowed = dock_lock_guard_action(g_screen_locked);
+        pthread_mutex_unlock(&g_lock);
+        if (!allowed) {
+            fprintf(stderr, "DOCK: context menu Quit refused tile=%s (screen locked)\n",
+                    target->name);
+            return;
+        }
         if (npids > 0) {
             for (int i = 0; i < npids; i++) {
                 int krc = kill(pids[i], SIGTERM);
@@ -348,12 +373,13 @@ void dock_execute_ctx_action(int action, const dock_tile_t *target) {
                 }
                 ca_msg_win_list_rep_t wl;
                 memset(&wl, 0, sizeof(wl));
-                dock_sls_win_list(&wl);
-                pthread_mutex_lock(&g_lock);
-                dock_rebuild_tiles_locked(&wl);
-                pthread_mutex_unlock(&g_lock);
-                dock_watch_running_tiles();
-                dock_render();
+                int wl_ok = (dock_sls_win_list(&wl) == 0);
+                int rebuilt = 0;
+                (void)dock_apply_win_list_query(wl_ok, &wl, 0, 0, &rebuilt);
+                if (wl_ok)
+                    dock_watch_running_tiles();
+                if (rebuilt)
+                    dock_render();
             }
         } else {
             fprintf(stderr, "DOCK: context menu Quit name=%s pid=not_found\n", target->name);

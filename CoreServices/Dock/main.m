@@ -136,6 +136,8 @@ uint32_t g_harmony_accent = CUIHarmonyAccentTeal;
 uint32_t g_harmony_blur = 0;
 
 int g_screen_locked = 0;
+ca_msg_win_list_rep_t g_last_win_list;
+int g_has_last_win_list = 0;
 int g_ctx_needs_order_out = 0;
 int g_dock_bounds_dirty = 0;
 int g_dock_rect_dirty = 0;
@@ -205,6 +207,50 @@ void dock_signal_event(uint32_t bits) {
         CFRunLoopWakeUp(rl);
 }
 
+void dock_schedule_retry(uint32_t dirty_bit) {
+    dock_event_loop_schedule_retry(&g_event_loop, dirty_bit, dock_now_ms());
+    dock_signal_event(0u);
+}
+
+void dock_clear_retry(uint32_t dirty_bit) {
+    dock_event_loop_clear_retry(&g_event_loop, dirty_bit);
+}
+
+void dock_sync_hover_watchdog(int hover_active, int ctx_open, int stack_open, int screen_locked) {
+    int was_armed = dock_event_loop_hover_watchdog_armed(&g_event_loop);
+    dock_hover_sync_watchdog(&g_event_loop, hover_active, ctx_open, stack_open, screen_locked,
+                             dock_now_ms());
+    if (!was_armed && dock_event_loop_hover_watchdog_armed(&g_event_loop))
+        dock_signal_event(0u);
+}
+
+void dock_disarm_hover_watchdog(void) {
+    dock_event_loop_disarm_hover_watchdog(&g_event_loop);
+}
+
+int dock_apply_win_list_query(int query_ok, const ca_msg_win_list_rep_t *fresh_wl,
+                              int preserve_with_cache_on_fail, int is_startup, int *out_rebuilt) {
+    ca_msg_win_list_rep_t rebuild_wl;
+    memset(&rebuild_wl, 0, sizeof(rebuild_wl));
+    dock_wl_refresh_plan_t plan;
+
+    pthread_mutex_lock(&g_lock);
+    plan = dock_wl_cache_apply(NULL, 0ULL, query_ok, fresh_wl, &g_last_win_list,
+                               &g_has_last_win_list, sizeof(g_last_win_list),
+                               preserve_with_cache_on_fail, is_startup, &rebuild_wl);
+    if (plan.rebuild_mode != DOCK_WL_REBUILD_NONE)
+        dock_rebuild_tiles_locked(&rebuild_wl);
+    pthread_mutex_unlock(&g_lock);
+
+    if (plan.clear_retry)
+        dock_clear_retry(DOCK_DIRTY_WIN_LIST);
+    if (plan.schedule_retry)
+        dock_schedule_retry(DOCK_DIRTY_WIN_LIST);
+    if (out_rebuilt)
+        *out_rebuilt = (plan.rebuild_mode != DOCK_WL_REBUILD_NONE) ? 1 : 0;
+    return query_ok ? 0 : -1;
+}
+
 static void dock_wake_source_perform(void *info) {
     (void)info;
     CFRunLoopStop(CFRunLoopGetCurrent());
@@ -232,8 +278,7 @@ void dock_watch_running_tiles(void) {
             pids[n++] = g_tiles[i].pid;
     }
     pthread_mutex_unlock(&g_lock);
-    for (int i = 0; i < n; i++)
-        (void)dock_proc_watcher_watch(g_proc_watcher, pids[i]);
+    dock_proc_watcher_sync_pids(g_proc_watcher, pids, n);
 }
 
 static void dock_on_proc_exit(pid_t pid, void *ctx) {
@@ -258,19 +303,56 @@ static void dock_on_overlay_dismiss(dock_overlay_kind_t kind, HSUIOverlayDismiss
 
 static void dock_on_lock_state_changed(bool locked, void *ctx) {
     (void)ctx;
+    int need_signal = 0;
     pthread_mutex_lock(&g_lock);
     g_screen_locked = locked ? 1 : 0;
     if (locked) {
-        if (g_ctx_open)
+        if (g_ctx_open) {
             g_pending_dismiss_ctx_gen = g_ctx_open_gen;
-        if (g_stack_open)
+            need_signal = 1;
+        }
+        if (g_stack_open) {
             g_pending_dismiss_stack_gen = g_stack_open_gen;
-        if (g_tip_visible)
+            need_signal = 1;
+        }
+        if (g_tip_visible) {
             g_pending_dismiss_tip = 1;
+            need_signal = 1;
+        }
+        dock_hover_state_t hst = {
+            .hover_active = g_hover_active,
+            .hover_local_x = g_hover_local_x,
+            .hover_idx = g_hover_idx,
+            .press_idx = g_press_idx,
+            .hover_render_pending = g_hover_render_pending,
+            .hover_render_urgent = g_hover_render_urgent,
+        };
+        int cleared = 0;
+        (void)dock_lock_guard_pointer(NULL, 1, &hst, &cleared);
+        g_hover_active = hst.hover_active;
+        g_hover_local_x = hst.hover_local_x;
+        g_hover_idx = hst.hover_idx;
+        g_press_idx = hst.press_idx;
+        g_hover_render_pending = hst.hover_render_pending;
+        g_hover_render_urgent = hst.hover_render_urgent;
+        if (cleared)
+            need_signal = 1;
+        if (g_bounce_active) {
+            g_bounce_active = 0;
+            g_bounce_offset_y = 0;
+            need_signal = 1;
+        }
+        g_prev_btn = 0;
+        g_btn_sender_count = 0;
+        g_ctrl_left = 0;
+        g_ctrl_right = 0;
     }
     pthread_mutex_unlock(&g_lock);
-    if (locked)
-        dock_signal_event(DOCK_DIRTY_OVERLAY_DISMISS);
+    if (locked) {
+        dock_disarm_hover_watchdog();
+        if (need_signal)
+            dock_signal_event(DOCK_DIRTY_OVERLAY_DISMISS | DOCK_DIRTY_RENDER);
+    }
 }
 
 void dock_overlay_open_async(dock_overlay_kind_t kind, CGRect screen_rect_pt, uint32_t window_id,
@@ -586,6 +668,7 @@ static void dock_handle_display_change(int new_w, int new_h, double new_scale) {
     dock_update_metrics_locked();
     int dx = g_dock_x, dy = g_dock_y, dw = g_dock_w, dh = g_dock_h;
     pthread_mutex_unlock(&g_lock);
+    dock_disarm_hover_watchdog();
 
     if (tip_out != NULL)
         (void)HSUISurfaceWindowHide(tip_out);
@@ -605,6 +688,8 @@ static void dock_handle_display_change(int new_w, int new_h, double new_scale) {
 
 typedef struct dock_ev_ctx {
     uint32_t last_wl_hash;
+    int have_wl_hash;
+    int force_next_render;
 } dock_ev_ctx_t;
 
 static void dock_ev_on_restart(void *vctx) {
@@ -621,17 +706,29 @@ static int dock_ev_on_sigchld(void *vctx) {
 static void dock_refresh_windows_and_tiles(dock_ev_ctx_t *ectx, int force_render) {
     ca_msg_win_list_rep_t cur;
     memset(&cur, 0, sizeof(cur));
-    if (dock_sls_win_list(&cur) != 0)
+    int wl_ok = (dock_sls_win_list(&cur) == 0);
+    if (!wl_ok) {
+        if (force_render)
+            ectx->force_next_render = 1;
+        dock_schedule_retry(DOCK_DIRTY_WIN_LIST);
         return;
+    }
+
+    int effective_force = force_render || ectx->force_next_render;
+    ectx->force_next_render = 0;
+    dock_clear_retry(DOCK_DIRTY_WIN_LIST);
 
     uint32_t cur_hash = hash_win_list(&cur);
     int need_render = 0;
     int ctx_open = 0, stack_open = 0;
     pthread_mutex_lock(&g_lock);
+    g_last_win_list = cur;
+    g_has_last_win_list = 1;
     dock_rebuild_tiles_locked(&cur);
     dock_compute_layout_locked();
     uint64_t lh = dock_layout_hash_locked();
-    if (force_render || cur_hash != ectx->last_wl_hash || lh != g_last_rendered_layout_hash) {
+    if (effective_force || !ectx->have_wl_hash || cur_hash != ectx->last_wl_hash ||
+        lh != g_last_rendered_layout_hash) {
         need_render = 1;
     }
     ctx_open = g_ctx_open;
@@ -639,6 +736,7 @@ static void dock_refresh_windows_and_tiles(dock_ev_ctx_t *ectx, int force_render
     pthread_mutex_unlock(&g_lock);
 
     ectx->last_wl_hash = cur_hash;
+    ectx->have_wl_hash = 1;
     dock_watch_running_tiles();
 
     if (need_render) {
@@ -651,7 +749,11 @@ static void dock_refresh_windows_and_tiles(dock_ev_ctx_t *ectx, int force_render
 }
 
 static void dock_ev_on_proc_exit(void *vctx) {
-    dock_refresh_windows_and_tiles((dock_ev_ctx_t *)vctx, 1);
+    /* dock_event_loop_dispatch runs on_window_list_changed right after on_proc_exit,
+     * so request one forced render there instead of querying SkyLight twice. */
+    dock_ev_ctx_t *ectx = (dock_ev_ctx_t *)vctx;
+    if (ectx)
+        ectx->force_next_render = 1;
 }
 
 static void dock_ev_on_win_list(void *vctx) {
@@ -662,10 +764,65 @@ static void dock_ev_on_display(void *vctx) {
     (void)vctx;
     int live_w = 0, live_h = 0;
     double live_sc = g_backing_scale;
-    if (dock_query_display_geometry(&live_w, &live_h, &live_sc, 2000) == 0 &&
-        (live_w != g_disp_w || live_h != g_disp_h || fabs(live_sc - g_backing_scale) > 0.01)) {
+    if (dock_query_display_geometry(&live_w, &live_h, &live_sc, 2000) != 0) {
+        dock_schedule_retry(DOCK_DIRTY_DISPLAY);
+        return;
+    }
+    dock_clear_retry(DOCK_DIRTY_DISPLAY);
+    if (live_w != g_disp_w || live_h != g_disp_h || fabs(live_sc - g_backing_scale) > 0.01) {
         dock_handle_display_change(live_w, live_h, live_sc);
     }
+}
+
+static void dock_ev_on_hover_watchdog(void *vctx) {
+    (void)vctx;
+    int should_check = 0;
+    pthread_mutex_lock(&g_lock);
+    should_check = (g_hover_active && !g_ctx_open && !g_stack_open && !g_screen_locked);
+    pthread_mutex_unlock(&g_lock);
+    if (!should_check) {
+        dock_disarm_hover_watchdog();
+        return;
+    }
+
+    int qx = 0, qy = 0;
+    int q_ok = (dock_query_cursor(&qx, &qy) == 0);
+
+    int cleared = 0;
+    int rearm = 0;
+    pthread_mutex_lock(&g_lock);
+    int in_band = q_ok ? dock_in_band_locked(qx, qy) : 0;
+    dock_hover_state_t hst = {
+        .hover_active = g_hover_active,
+        .hover_local_x = g_hover_local_x,
+        .hover_idx = g_hover_idx,
+        .press_idx = g_press_idx,
+        .hover_render_pending = g_hover_render_pending,
+        .hover_render_urgent = g_hover_render_urgent,
+    };
+    cleared = dock_hover_watchdog_handle(NULL, &hst, g_ctx_open, g_stack_open, g_screen_locked,
+                                         q_ok, in_band, 0ULL);
+    g_hover_active = hst.hover_active;
+    g_hover_local_x = hst.hover_local_x;
+    g_hover_idx = hst.hover_idx;
+    g_press_idx = hst.press_idx;
+    g_hover_render_pending = hst.hover_render_pending;
+    g_hover_render_urgent = hst.hover_render_urgent;
+    if (!cleared && g_hover_active && !g_ctx_open && !g_stack_open && !g_screen_locked && q_ok &&
+        in_band) {
+        g_cur_x = qx;
+        g_cur_y = qy;
+        rearm = 1;
+    }
+    pthread_mutex_unlock(&g_lock);
+
+    if (rearm) {
+        dock_sync_hover_watchdog(1, 0, 0, 0);
+    } else {
+        dock_disarm_hover_watchdog();
+    }
+    if (cleared)
+        dock_render();
 }
 
 static void dock_hsui_theme_cb(const HSUITheme *theme, void *ctx) {
@@ -800,8 +957,10 @@ static void dock_ev_on_overlay_dismiss(void *vctx) {
         (void)HSUISurfaceWindowHide(stack_out);
     if (tip_out != NULL)
         (void)HSUISurfaceWindowHide(tip_out);
-    if (need_render)
+    if (need_render) {
+        dock_disarm_hover_watchdog();
         dock_render();
+    }
 }
 
 static void dock_ev_on_render(void *vctx) {
@@ -879,6 +1038,7 @@ int main(int argc, char **argv) {
     /* If SkyLightServer took longer than 15s (e.g. heavily loaded amd64 TCG),
      * re-query now that SLSMainConnectionID() has connected to the live server.
      * Also refresh backing scale once g_cid is live so explicit HiDPI overrides take effect. */
+    int need_display_retry = 0;
     if (disp_ready != 0) {
         int pw = 0, ph = 0;
         double psc = 1.0;
@@ -888,6 +1048,8 @@ int main(int argc, char **argv) {
             g_backing_scale = psc;
             fprintf(stderr, "DOCK: display ready %dx%d scale=%.1f (post-connect)\n", g_disp_w,
                     g_disp_h, g_backing_scale);
+        } else {
+            need_display_retry = 1;
         }
     } else {
         double live_sc = 1.0;
@@ -1010,13 +1172,15 @@ int main(int argc, char **argv) {
         });
     }
 
+    if (need_display_retry)
+        dock_schedule_retry(DOCK_DIRTY_DISPLAY);
+
     ca_msg_win_list_rep_t wl;
     memset(&wl, 0, sizeof(wl));
-    (void)dock_sls_win_list(&wl);
-    pthread_mutex_lock(&g_lock);
-    dock_rebuild_tiles_locked(&wl);
-    pthread_mutex_unlock(&g_lock);
-    dock_watch_running_tiles();
+    int init_wl_ok = (dock_sls_win_list(&wl) == 0);
+    (void)dock_apply_win_list_query(init_wl_ok, &wl, 0, 1, NULL);
+    if (init_wl_ok)
+        dock_watch_running_tiles();
     dock_render();
 
     fprintf(stderr,
@@ -1046,7 +1210,9 @@ int main(int argc, char **argv) {
     }
 
     dock_ev_ctx_t ev_ctx;
-    ev_ctx.last_wl_hash = hash_win_list(&wl);
+    memset(&ev_ctx, 0, sizeof(ev_ctx));
+    ev_ctx.last_wl_hash = init_wl_ok ? hash_win_list(&wl) : 0u;
+    ev_ctx.have_wl_hash = init_wl_ok;
     const dock_event_ops_t ev_ops = {
         .on_server_restart = dock_ev_on_restart,
         .on_sigchld = dock_ev_on_sigchld,
@@ -1057,6 +1223,7 @@ int main(int argc, char **argv) {
         .on_hover_flush = dock_ev_on_hover_flush,
         .on_overlay_dismiss = dock_ev_on_overlay_dismiss,
         .on_render = dock_ev_on_render,
+        .on_hover_watchdog = dock_ev_on_hover_watchdog,
     };
 
     while (!g_stop) {
@@ -1066,13 +1233,17 @@ int main(int argc, char **argv) {
         hover_pending = g_hover_render_pending;
         pthread_mutex_unlock(&g_lock);
 
+        (void)dock_event_loop_tick_timers(&g_event_loop, dock_now_ms());
         if (dock_event_loop_peek(&g_event_loop) == 0) {
-            double slice = dock_event_loop_timeout_sec(bounce, hover_pending);
-            CFRunLoopRunInMode(kCFRunLoopDefaultMode, slice, true);
+            double slice = dock_event_loop_next_timeout_sec(&g_event_loop, bounce, hover_pending,
+                                                            dock_now_ms());
+            if (slice > 0.0)
+                CFRunLoopRunInMode(kCFRunLoopDefaultMode, slice, true);
         }
         if (g_stop)
             break;
 
+        (void)dock_event_loop_tick_timers(&g_event_loop, dock_now_ms());
         if (dock_event_loop_dispatch(&g_event_loop, &ev_ops, &ev_ctx) < 0)
             break;
         if (g_stop)
@@ -1140,6 +1311,7 @@ int main(int argc, char **argv) {
         dock_proc_watcher_destroy(g_proc_watcher);
         g_proc_watcher = NULL;
     }
+    dock_event_loop_destroy(&g_event_loop);
     if (svc != MACH_PORT_NULL)
         mach_port_destroy(mach_task_self(), svc);
     if (g_sig_cfd) {

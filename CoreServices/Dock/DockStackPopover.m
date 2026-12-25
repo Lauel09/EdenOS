@@ -268,6 +268,7 @@ void dock_close_stack(void) {
 
     if (win != NULL)
         (void)HSUISurfaceWindowHide(win);
+    dock_disarm_hover_watchdog();
     dock_overlay_close_async(DOCK_OVERLAY_STACK, close_gen);
     dock_render();
     fprintf(stderr, "DOCK: %s stack popup closed\n",
@@ -364,6 +365,7 @@ void dock_open_stack(dock_tile_kind_t kind) {
         }
     }
 
+    dock_disarm_hover_watchdog();
     dock_render_stack();
     (void)HSUISurfaceWindowShow(g_stack_win);
     dock_overlay_open_async(DOCK_OVERLAY_STACK,

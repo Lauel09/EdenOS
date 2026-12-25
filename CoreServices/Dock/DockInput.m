@@ -59,7 +59,44 @@ int dock_query_cursor(int *out_x, int *out_y) {
     return rc;
 }
 
+static int dock_input_clear_if_locked(void) {
+    int allowed = 1;
+    int cleared = 0;
+    pthread_mutex_lock(&g_lock);
+    if (g_screen_locked) {
+        dock_hover_state_t hst = {
+            .hover_active = g_hover_active,
+            .hover_local_x = g_hover_local_x,
+            .hover_idx = g_hover_idx,
+            .press_idx = g_press_idx,
+            .hover_render_pending = g_hover_render_pending,
+            .hover_render_urgent = g_hover_render_urgent,
+        };
+        allowed = dock_lock_guard_pointer(NULL, g_screen_locked, &hst, &cleared);
+        g_hover_active = hst.hover_active;
+        g_hover_local_x = hst.hover_local_x;
+        g_hover_idx = hst.hover_idx;
+        g_press_idx = hst.press_idx;
+        g_hover_render_pending = hst.hover_render_pending;
+        g_hover_render_urgent = hst.hover_render_urgent;
+        g_prev_btn = 0;
+        g_btn_sender_count = 0;
+        g_ctrl_left = 0;
+        g_ctrl_right = 0;
+    }
+    pthread_mutex_unlock(&g_lock);
+    if (!allowed) {
+        dock_disarm_hover_watchdog();
+        if (cleared)
+            dock_signal_event(DOCK_DIRTY_RENDER);
+    }
+    return allowed;
+}
+
 static void dock_handle_left_click(int sx, int sy) {
+    if (!dock_input_clear_if_locked())
+        return;
+
     /* 1. If context menu is open, handle item click or outside dismiss */
     int ctx_act = CTX_ACT_NONE;
     dock_tile_t ctx_tgt;
@@ -138,11 +175,37 @@ static void dock_handle_left_click(int sx, int sy) {
     int open_stack = 0;
     dock_tile_kind_t stack_kind = DOCK_TILE_STACK_APPS;
     int need_render = 0;
+    int arm_wd = 0;
+    int disarm_wd = 0;
     pthread_mutex_lock(&g_lock);
+    if (g_screen_locked) {
+        dock_hover_state_t hst = {
+            .hover_active = g_hover_active,
+            .hover_local_x = g_hover_local_x,
+            .hover_idx = g_hover_idx,
+            .press_idx = g_press_idx,
+            .hover_render_pending = g_hover_render_pending,
+            .hover_render_urgent = g_hover_render_urgent,
+        };
+        (void)dock_lock_guard_pointer(NULL, g_screen_locked, &hst, &need_render);
+        g_hover_active = hst.hover_active;
+        g_hover_local_x = hst.hover_local_x;
+        g_hover_idx = hst.hover_idx;
+        g_press_idx = hst.press_idx;
+        g_hover_render_pending = hst.hover_render_pending;
+        g_hover_render_urgent = hst.hover_render_urgent;
+        disarm_wd = 1;
+        pthread_mutex_unlock(&g_lock);
+        dock_disarm_hover_watchdog();
+        if (need_render)
+            dock_render();
+        return;
+    }
     if (dock_in_band_locked(sx, sy)) {
         g_hover_active = 1;
         g_hover_local_x = sx - g_dock_x;
         dock_compute_layout_locked();
+        arm_wd = 1;
     }
     int idx = dock_hit_tile_locked(sx, sy);
     if (idx >= 0) {
@@ -150,6 +213,8 @@ static void dock_handle_left_click(int sx, int sy) {
             g_tiles[idx].kind == DOCK_TILE_STACK_DOWNLOADS) {
             stack_kind = g_tiles[idx].kind;
             open_stack = 1;
+            arm_wd = 0;
+            disarm_wd = 1;
         } else {
             chosen = g_tiles[idx];
             g_press_idx = idx;
@@ -163,8 +228,15 @@ static void dock_handle_left_click(int sx, int sy) {
         g_hover_idx = -1;
         g_press_idx = -1;
         need_render = 1;
+        arm_wd = 0;
+        disarm_wd = 1;
     }
     pthread_mutex_unlock(&g_lock);
+
+    if (disarm_wd)
+        dock_disarm_hover_watchdog();
+    else if (arm_wd)
+        dock_sync_hover_watchdog(1, 0, 0, 0);
 
     if (open_stack) {
         dock_open_stack(stack_kind);
@@ -177,8 +249,16 @@ static void dock_handle_left_click(int sx, int sy) {
 }
 
 static void dock_handle_right_click(int sx, int sy) {
+    if (!dock_input_clear_if_locked())
+        return;
+
     int open_idx = -1;
     pthread_mutex_lock(&g_lock);
+    if (g_screen_locked) {
+        pthread_mutex_unlock(&g_lock);
+        dock_disarm_hover_watchdog();
+        return;
+    }
     if (dock_in_band_locked(sx, sy)) {
         g_hover_active = 1;
         g_hover_local_x = sx - g_dock_x;
@@ -204,6 +284,9 @@ void dock_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef event) 
     (void)refcon;
     (void)sender;
     if (!event)
+        return;
+
+    if (!dock_input_clear_if_locked())
         return;
 
     uint32_t etype = (uint32_t)IOHIDEventGetType(event);
@@ -364,7 +447,34 @@ void dock_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef event) 
 
     /* Fast-path pointer motion outside Dock band when not hovering */
     int wake_loop = 0;
+    int hover_now = 0;
+    int ctx_open_now = 0;
+    int stack_open_now = 0;
+    int locked_now = 0;
     pthread_mutex_lock(&g_lock);
+    if (g_screen_locked) {
+        dock_hover_state_t hst = {
+            .hover_active = g_hover_active,
+            .hover_local_x = g_hover_local_x,
+            .hover_idx = g_hover_idx,
+            .press_idx = g_press_idx,
+            .hover_render_pending = g_hover_render_pending,
+            .hover_render_urgent = g_hover_render_urgent,
+        };
+        int cleared = 0;
+        (void)dock_lock_guard_pointer(NULL, g_screen_locked, &hst, &cleared);
+        g_hover_active = hst.hover_active;
+        g_hover_local_x = hst.hover_local_x;
+        g_hover_idx = hst.hover_idx;
+        g_press_idx = hst.press_idx;
+        g_hover_render_pending = hst.hover_render_pending;
+        g_hover_render_urgent = hst.hover_render_urgent;
+        pthread_mutex_unlock(&g_lock);
+        dock_disarm_hover_watchdog();
+        if (cleared)
+            dock_signal_event(DOCK_DIRTY_RENDER);
+        return;
+    }
     int in_band = dock_in_band_locked(g_cur_x, g_cur_y);
     if (!g_hover_active && !in_band) {
         pthread_mutex_unlock(&g_lock);
@@ -400,7 +510,12 @@ void dock_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef event) 
             wake_loop = 1;
         }
     }
+    hover_now = g_hover_active;
+    ctx_open_now = g_ctx_open;
+    stack_open_now = g_stack_open;
+    locked_now = g_screen_locked;
     pthread_mutex_unlock(&g_lock);
+    dock_sync_hover_watchdog(hover_now, ctx_open_now, stack_open_now, locked_now);
     if (wake_loop) {
         dock_signal_event(DOCK_DIRTY_HOVER);
     }
