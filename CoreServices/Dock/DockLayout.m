@@ -113,11 +113,7 @@ void dock_update_metrics_locked(void) {
         g_dock_y = new_y;
         g_dock_w = new_w;
         g_dock_h = new_h;
-        if (g_wid != 0) {
-            dock_set_window_bounds(g_wid, g_dock_x, g_dock_y, g_dock_w, g_dock_h);
-            (void)dock_ensure_surface_size(&g_surf, &g_surf_w, &g_surf_h, g_wid, g_dock_w,
-                                           g_dock_h);
-        }
+        g_dock_bounds_dirty = 1;
     }
 
     int dr_x = g_dock_x;
@@ -128,14 +124,52 @@ void dock_update_metrics_locked(void) {
         dr_y = g_dock_y + g_pill_y_local;
         dr_h = g_pill_h_px;
     }
-    if (g_cid != 0 && (dr_x != g_dock_rect_x || dr_y != g_dock_rect_y || dr_w != g_dock_rect_w ||
-                       dr_h != g_dock_rect_h)) {
-        g_dock_rect_x = dr_x;
-        g_dock_rect_y = dr_y;
-        g_dock_rect_w = dr_w;
-        g_dock_rect_h = dr_h;
-        (void)SLSSetDockRect(
-            g_cid, CGRectMake((CGFloat)dr_x, (CGFloat)dr_y, (CGFloat)dr_w, (CGFloat)dr_h));
+    if (dr_x != g_dock_rect_x || dr_y != g_dock_rect_y || dr_w != g_dock_rect_w ||
+        dr_h != g_dock_rect_h) {
+        g_desired_dock_rect_x = dr_x;
+        g_desired_dock_rect_y = dr_y;
+        g_desired_dock_rect_w = dr_w;
+        g_desired_dock_rect_h = dr_h;
+        g_dock_rect_dirty = 1;
+    }
+}
+
+void dock_sync_window_bounds(void) {
+    int do_bounds = 0, do_rect = 0;
+    int dx = 0, dy = 0, dw = 0, dh = 0;
+    int rx = 0, ry = 0, rw = 0, rh = 0;
+
+    pthread_mutex_lock(&g_lock);
+    if (g_dock_bounds_dirty) {
+        g_dock_bounds_dirty = 0;
+        do_bounds = 1;
+        dx = g_dock_x;
+        dy = g_dock_y;
+        dw = g_dock_w;
+        dh = g_dock_h;
+    }
+    if (g_dock_rect_dirty) {
+        g_dock_rect_dirty = 0;
+        do_rect = 1;
+        rx = g_desired_dock_rect_x;
+        ry = g_desired_dock_rect_y;
+        rw = g_desired_dock_rect_w;
+        rh = g_desired_dock_rect_h;
+    }
+    pthread_mutex_unlock(&g_lock);
+
+    if (do_bounds && g_wid != 0 && dw > 0 && dh > 0) {
+        dock_set_window_bounds(g_wid, dx, dy, dw, dh);
+        (void)dock_ensure_surface_size(&g_surf, &g_surf_w, &g_surf_h, g_wid, dw, dh);
+    }
+    if (do_rect && g_cid != 0) {
+        (void)SLSSetDockRect(g_cid, CGRectMake((CGFloat)rx, (CGFloat)ry, (CGFloat)rw, (CGFloat)rh));
+        pthread_mutex_lock(&g_lock);
+        g_dock_rect_x = rx;
+        g_dock_rect_y = ry;
+        g_dock_rect_w = rw;
+        g_dock_rect_h = rh;
+        pthread_mutex_unlock(&g_lock);
     }
 }
 

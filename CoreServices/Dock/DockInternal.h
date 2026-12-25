@@ -23,6 +23,7 @@
 #include <time.h>
 #include <dlfcn.h>
 #include <pthread.h>
+#include <dispatch/dispatch.h>
 #include <notify.h>
 #include <sys/file.h>
 #include <sys/stat.h>
@@ -277,8 +278,12 @@ extern int g_last_sls_dark;
 extern uint32_t g_harmony_family;
 extern uint32_t g_harmony_accent;
 extern uint32_t g_harmony_blur;
-extern int g_harmony_notify_tok;
-extern int g_server_restart_notify_tok;
+
+extern int g_ctx_needs_order_out;
+extern int g_dock_bounds_dirty;
+extern int g_dock_rect_dirty;
+extern int g_desired_dock_rect_x, g_desired_dock_rect_y, g_desired_dock_rect_w,
+    g_desired_dock_rect_h;
 
 extern int g_bounce_active;
 extern char g_bounce_name[64];
@@ -290,8 +295,13 @@ extern dock_badge_entry_t g_badges[16];
 extern int (*g_proc_pidpath_fn)(int pid, void *buffer, uint32_t buffersize);
 
 uint64_t dock_now_ms(void);
+void dock_signal_event(uint32_t bits);
+void dock_notify_sigchld_from_signal(void);
+void dock_watch_running_tiles(void);
 
 #include "DockLaunchGuard.h"
+#include "DockProcessWatcher.h"
+#include "DockEventLoop.h"
 #include "DockLayout.h"
 #include "DockRenderer.h"
 #include "DockProcessTracker.h"

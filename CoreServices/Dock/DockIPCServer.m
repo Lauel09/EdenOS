@@ -14,10 +14,10 @@ void *dock_ipc_thread(void *arg) {
         mach_msg_header_t *h = (mach_msg_header_t *)buf;
         memset(buf, 0, sizeof(buf));
         kern_return_t kr =
-            mach_msg(h, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(buf), svc, 500, MACH_PORT_NULL);
-        if (kr == MACH_RCV_TIMED_OUT)
-            continue;
+            mach_msg(h, MACH_RCV_MSG, 0, sizeof(buf), svc, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
         if (kr != KERN_SUCCESS)
+            break;
+        if (g_stop)
             break;
 
         if (h->msgh_id == DOCK_MSG_SET_BADGE) {
@@ -38,13 +38,30 @@ void *dock_ipc_thread(void *arg) {
                 strncpy(g_badges[slot].key, key, sizeof(g_badges[slot].key) - 1);
                 strncpy(g_badges[slot].badge, req->badge, DOCK_BADGE_MAX - 1);
             }
+            pthread_mutex_unlock(&g_lock);
+
             ca_msg_win_list_rep_t wl;
             memset(&wl, 0, sizeof(wl));
-            dock_sls_win_list(&wl);
-            dock_rebuild_tiles_locked(&wl);
-            dock_render_locked();
+            int wl_ok = (dock_sls_win_list(&wl) == 0);
+
+            pthread_mutex_lock(&g_lock);
+            if (wl_ok)
+                dock_rebuild_tiles_locked(&wl);
+            else {
+                for (int i = 0; i < g_tile_count; i++) {
+                    if (g_tiles[i].kind != DOCK_TILE_STACK_APPS &&
+                        g_tiles[i].kind != DOCK_TILE_STACK_DOWNLOADS) {
+                        const char *b = lookup_badge_locked(g_tiles[i].bundle_id, g_tiles[i].name);
+                        strncpy(g_tiles[i].badge, b, DOCK_BADGE_MAX - 1);
+                    }
+                }
+            }
             uint32_t tc = (uint32_t)g_tile_count;
             pthread_mutex_unlock(&g_lock);
+
+            if (wl_ok)
+                dock_watch_running_tiles();
+            dock_signal_event(DOCK_DIRTY_RENDER | DOCK_DIRTY_IPC_BADGE);
             fprintf(stderr, "DOCK: NSDockTile badge key=%s badge='%s'\n", key, req->badge);
 
             dock_msg_set_badge_rep_t rep;
@@ -68,10 +85,8 @@ void *dock_ipc_thread(void *arg) {
             rep.header.msgh_remote_port = h->msgh_remote_port;
             rep.header.msgh_id = DOCK_MSG_QUERY + 100;
             pthread_mutex_lock(&g_lock);
-            if (wl_ok) {
+            if (wl_ok)
                 dock_rebuild_tiles_locked(&wl);
-                dock_render_locked();
-            }
             rep.dock_x = g_dock_x;
             rep.dock_y = g_dock_y;
             rep.dock_w = g_dock_w;
@@ -92,6 +107,10 @@ void *dock_ipc_thread(void *arg) {
             }
             rep.tile_count = out_n;
             pthread_mutex_unlock(&g_lock);
+            if (wl_ok) {
+                dock_watch_running_tiles();
+                dock_signal_event(DOCK_DIRTY_RENDER);
+            }
             mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL,
                      MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
         }

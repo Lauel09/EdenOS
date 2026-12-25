@@ -9,6 +9,7 @@
 #define DOCK_LAYOUT_H
 
 void dock_update_metrics_locked(void);
+void dock_sync_window_bounds(void);
 void dock_compute_layout_locked(void);
 int dock_in_band_locked(int sx, int sy);
 int dock_hit_tile_locked(int sx, int sy);

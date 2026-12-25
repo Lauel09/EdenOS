@@ -7,6 +7,8 @@
 
 #include "DockInternal.h"
 
+static pthread_mutex_t g_icon_cache_lock = PTHREAD_MUTEX_INITIALIZER;
+
 static int g_cui_init = 0;
 static bool (*p_CUISystemSymbolExists)(CFStringRef) = NULL;
 static CGImageRef (*p_CUICopyTintedSystemSymbolImage)(CFStringRef, double, double, double, double,
@@ -680,28 +682,12 @@ void dock_theme_changed_cb(CFNotificationCenterRef center, void *observer, CFNot
     (void)name;
     (void)object;
     (void)userInfo;
-    int dark = g_dark_mode;
-    uint32_t fam = g_harmony_family, acc = g_harmony_accent, blur = g_harmony_blur;
-    (void)dock_sync_harmony_state(&dark, &fam, &acc, &blur);
-    g_last_sls_dark = dark;
-    pthread_mutex_lock(&g_lock);
-    g_dark_mode = dark;
-    g_harmony_family = fam;
-    g_harmony_accent = acc;
-    g_harmony_blur = blur;
-    dock_render_locked();
-    if (g_ctx_open)
-        dock_render_ctx_locked();
-    if (g_stack_open)
-        dock_render_stack_locked();
-    pthread_mutex_unlock(&g_lock);
-    fprintf(stderr, "DOCK: Harmony theme updated dark=%d family=%u accent=%u blur=%u\n", dark, fam,
-            acc, blur);
+    dock_signal_event(DOCK_DIRTY_THEME);
 }
 
 /* ---- High-Res App Icons via LaunchServices (LSCopyIconForBundleURLWithInfo) ---- */
 
-dock_icon_entry_t *dock_load_icon_locked(const char *app_path) {
+static dock_icon_entry_t *dock_load_icon_cache_locked(const char *app_path) {
     if (!app_path || app_path[0] == '\0')
         return NULL;
     g_icon_clock++;
@@ -771,6 +757,13 @@ dock_icon_entry_t *dock_load_icon_locked(const char *app_path) {
     strncpy(e->path, app_path, sizeof(e->path) - 1);
     e->source_kind = (int)info.sourceKind;
     e->last_use = g_icon_clock;
+    return e;
+}
+
+dock_icon_entry_t *dock_load_icon_locked(const char *app_path) {
+    pthread_mutex_lock(&g_icon_cache_lock);
+    dock_icon_entry_t *e = dock_load_icon_cache_locked(app_path);
+    pthread_mutex_unlock(&g_icon_cache_lock);
     return e;
 }
 
@@ -1196,6 +1189,7 @@ void dock_draw_squircle_icon_locked(uint8_t *base, size_t bpr, int W, int H, int
     }
 
     const char *sym_name = st->symbol ? st->symbol : "app.badge";
+    pthread_mutex_lock(&g_icon_cache_lock);
     dock_sym_entry_t *sym =
         dock_load_symbol_locked(sym_name, 32, st->sym_r, st->sym_g, st->sym_b, 250);
     if (!sym && strcmp(sym_name, "app.badge") != 0)
@@ -1216,6 +1210,7 @@ void dock_draw_squircle_icon_locked(uint8_t *base, size_t bpr, int W, int H, int
         dock_blit_premul_scaled(base, bpr, W, H, sym->pixels, sym->dim, sym->dim, sx, sy, sym_draw,
                                 sym_draw);
     }
+    pthread_mutex_unlock(&g_icon_cache_lock);
 }
 
 typedef struct dock_harmony_icon_entry {
@@ -1315,6 +1310,7 @@ void dock_draw_app_icon_locked(uint8_t *base, size_t bpr, int W, int H, const ch
     /* 1. EdenOS CoreUI Harmony first-party app icon (Modern vs Classic) */
     const char *hid = dock_harmony_icon_id(name, bundle_id);
     if (hid != NULL) {
+        pthread_mutex_lock(&g_icon_cache_lock);
         dock_harmony_icon_entry_t *hic = dock_load_harmony_icon_locked(hid, g_harmony_family);
         if (hic && hic->pixels) {
             int rad = (g_harmony_family == CUIHarmonyThemeFamilyClassic) ? (sz / 6) : (sz / 4);
@@ -1322,23 +1318,30 @@ void dock_draw_app_icon_locked(uint8_t *base, size_t bpr, int W, int H, const ch
                        g_dark_mode ? 84 : 52);
             dock_blit_premul_scaled(base, bpr, W, H, hic->pixels, hic->dim, hic->dim, tx, ty, sz,
                                     sz);
+            pthread_mutex_unlock(&g_icon_cache_lock);
             if (pressed)
                 fill_rrect(base, bpr, W, H, tx, ty, sz, sz, rad, 10, 16, 28, 72);
             return;
         }
+        pthread_mutex_unlock(&g_icon_cache_lock);
     }
 
     /* 2. Real high-res bundle icon (Assets.car / CFBundleIconFile .icns / fallback .icns) */
-    dock_icon_entry_t *ic = (app_path && app_path[0]) ? dock_load_icon_locked(app_path) : NULL;
-    if (ic != NULL && ic->source_kind >= 1 && ic->source_kind <= 3) {
-        int rad = sz / 4;
-        fill_rrect(base, bpr, W, H, tx + 1, ty + 3, sz - 2, sz - 1, rad, 6, 10, 22,
-                   g_dark_mode ? 84 : 56);
-        dock_blit_premul_scaled(base, bpr, W, H, ic->pixels, DOCK_ICON_TEX_DIM, DOCK_ICON_TEX_DIM,
-                                tx, ty, sz, sz);
-        if (pressed)
-            fill_rrect(base, bpr, W, H, tx, ty, sz, sz, rad, 10, 16, 28, 72);
-        return;
+    if (app_path && app_path[0]) {
+        pthread_mutex_lock(&g_icon_cache_lock);
+        dock_icon_entry_t *ic = dock_load_icon_cache_locked(app_path);
+        if (ic != NULL && ic->source_kind >= 1 && ic->source_kind <= 3) {
+            int rad = sz / 4;
+            fill_rrect(base, bpr, W, H, tx + 1, ty + 3, sz - 2, sz - 1, rad, 6, 10, 22,
+                       g_dark_mode ? 84 : 56);
+            dock_blit_premul_scaled(base, bpr, W, H, ic->pixels, DOCK_ICON_TEX_DIM,
+                                    DOCK_ICON_TEX_DIM, tx, ty, sz, sz);
+            pthread_mutex_unlock(&g_icon_cache_lock);
+            if (pressed)
+                fill_rrect(base, bpr, W, H, tx, ty, sz, sz, rad, 10, 16, 28, 72);
+            return;
+        }
+        pthread_mutex_unlock(&g_icon_cache_lock);
     }
 
     /* 3. Squircle + CoreUI vector symbol for generic apps */
@@ -1410,26 +1413,84 @@ int dock_ensure_popup_window(CGSWindowID *wid_ptr, IOSurfaceRef *surf_ptr, int *
 
 /* ---- Frosted Floating Tooltip Window (g_tip_wid, SLBackdropMaterialPopover) ---- */
 
-void dock_render_locked(void) {
-    if (!g_surf)
-        return;
-    dock_compute_layout_locked();
-    if (!g_surf)
-        return;
-    g_last_rendered_layout_hash = dock_layout_hash_locked();
+void dock_render(void) {
+    /* Sync window bounds & surfaces with SkyLight outside g_lock first. */
+    dock_sync_window_bounds();
 
-    double sc = hm_clamp_scale(g_backing_scale);
-    int W = g_dock_w, H = g_dock_h;
-    int is_classic = (g_harmony_family == CUIHarmonyThemeFamilyClassic);
-    int pill_h = g_pill_h_px;
-    int pill_y = g_pill_y_local;
+    int order_out_ctx = 0;
+    CGSWindowID ctx_wid_out = 0;
+    dock_tile_t tiles_snap[DOCK_MAX_TILES];
+    int tile_count = 0;
+    double sc = 1.0;
+    int W = 0, H = 0, dock_x = 0, dock_y = 0;
+    int pill_h = 0, pill_y = 0, pad_x = 0, sep_gap = 0, tile_gap = 0;
+    int dark_mode = 0, hover_idx = -1, press_idx = -1, ctx_open = 0, stack_open = 0;
+    uint32_t harmony_family = 0, harmony_blur = 0;
+    int bounce_active = 0, bounce_offset_y = 0;
+    char bounce_name[64];
+    char bounce_path[256];
+    CGSWindowID pill_wid = 0, wid = 0;
+    IOSurfaceRef surf = NULL;
+
+    pthread_mutex_lock(&g_lock);
+    if (g_ctx_needs_order_out) {
+        order_out_ctx = 1;
+        ctx_wid_out = g_ctx_wid;
+        g_ctx_needs_order_out = 0;
+    }
+    if (!g_surf) {
+        pthread_mutex_unlock(&g_lock);
+        if (order_out_ctx && ctx_wid_out != 0)
+            SLSOrderWindow(g_cid, ctx_wid_out, kCGSOrderOut, 0);
+        return;
+    }
+    dock_compute_layout_locked();
+    g_last_rendered_layout_hash = dock_layout_hash_locked();
+    dock_write_ready_file_locked();
+    dock_emit_layout_log_locked();
+
+    sc = hm_clamp_scale(g_backing_scale);
+    W = g_dock_w;
+    H = g_dock_h;
+    dock_x = g_dock_x;
+    dock_y = g_dock_y;
+    pill_h = g_pill_h_px;
+    pill_y = g_pill_y_local;
+    pad_x = g_pad_x_px;
+    sep_gap = g_sep_gap_px;
+    tile_gap = g_tile_gap_px;
+    dark_mode = g_dark_mode;
+    harmony_family = g_harmony_family;
+    harmony_blur = g_harmony_blur;
+    hover_idx = g_hover_idx;
+    press_idx = g_press_idx;
+    ctx_open = g_ctx_open;
+    stack_open = g_stack_open;
+    bounce_active = g_bounce_active;
+    bounce_offset_y = g_bounce_offset_y;
+    memcpy(bounce_name, g_bounce_name, sizeof(bounce_name));
+    memcpy(bounce_path, g_bounce_path, sizeof(bounce_path));
+    tile_count = g_tile_count;
+    if (tile_count > DOCK_MAX_TILES)
+        tile_count = DOCK_MAX_TILES;
+    if (tile_count > 0)
+        memcpy(tiles_snap, g_tiles, (size_t)tile_count * sizeof(dock_tile_t));
+    pill_wid = g_pill_wid;
+    wid = g_wid;
+    surf = g_surf;
+    pthread_mutex_unlock(&g_lock);
+
+    if (order_out_ctx && ctx_wid_out != 0)
+        SLSOrderWindow(g_cid, ctx_wid_out, kCGSOrderOut, 0);
+
+    int is_classic = (harmony_family == CUIHarmonyThemeFamilyClassic);
     int edge_inset = hm_pt_to_px(6.0, sc);
     int pill_x = edge_inset;
     int pill_w = W - edge_inset * 2;
-    if (g_tile_count > 0) {
-        int left_edge = g_tiles[0].local_x - g_tiles[0].draw_size / 2 - g_pad_x_px;
-        int right_edge = g_tiles[g_tile_count - 1].local_x +
-                         g_tiles[g_tile_count - 1].draw_size / 2 + g_pad_x_px;
+    if (tile_count > 0) {
+        int left_edge = tiles_snap[0].local_x - tiles_snap[0].draw_size / 2 - pad_x;
+        int right_edge =
+            tiles_snap[tile_count - 1].local_x + tiles_snap[tile_count - 1].draw_size / 2 + pad_x;
         if (left_edge < edge_inset)
             left_edge = edge_inset;
         if (right_edge > W - edge_inset)
@@ -1443,9 +1504,9 @@ void dock_render_locked(void) {
     /* 1. Update tight SkyLight Dock backdrop window (g_pill_wid, level 20):
      *    Harmony Modern = floating capsule (16pt radius, 6pt bottom margin)
      *    Harmony Classic = anchored bottom shelf (6pt radius, flush to screen bottom) */
-    if (g_pill_wid != 0) {
-        int abs_px = g_dock_x + pill_x;
-        int abs_py = g_dock_y + pill_y;
+    if (pill_wid != 0) {
+        int abs_px = dock_x + pill_x;
+        int abs_py = dock_y + pill_y;
         int need_surf = (g_pill_surf == NULL);
         if (abs_px != g_pill_x || abs_py != g_pill_y || pill_w != g_pill_w || pill_h != g_pill_h) {
             g_pill_x = abs_px;
@@ -1455,36 +1516,36 @@ void dock_render_locked(void) {
             /* g_pill_surf is a 100% transparent backdrop-only surface; updating
              * window bounds via SLSSetWindowShape already marks old+new rects dirty
              * without reallocating IOSurface on every hover-magnification step. */
-            dock_set_window_bounds(g_pill_wid, abs_px, abs_py, pill_w, pill_h);
+            dock_set_window_bounds(pill_wid, abs_px, abs_py, pill_w, pill_h);
         }
         if (need_surf) {
-            (void)dock_ensure_surface_size(&g_pill_surf, &g_pill_surf_w, &g_pill_surf_h, g_pill_wid,
+            (void)dock_ensure_surface_size(&g_pill_surf, &g_pill_surf_w, &g_pill_surf_h, pill_wid,
                                            pill_w, pill_h);
         }
-        if (g_pill_dark_applied != g_dark_mode || g_pill_family_applied != (int)g_harmony_family ||
-            g_pill_blur_applied != (int)g_harmony_blur) {
-            g_pill_dark_applied = g_dark_mode;
-            g_pill_family_applied = (int)g_harmony_family;
-            g_pill_blur_applied = (int)g_harmony_blur;
+        if (g_pill_dark_applied != dark_mode || g_pill_family_applied != (int)harmony_family ||
+            g_pill_blur_applied != (int)harmony_blur) {
+            g_pill_dark_applied = dark_mode;
+            g_pill_family_applied = (int)harmony_family;
+            g_pill_blur_applied = (int)harmony_blur;
             float corner_r = (float)((is_classic ? 6.0 : 16.0) * sc);
-            float blur_r = g_harmony_blur ? (float)((is_classic ? 20.0 : 28.0) * sc) : 0.0f;
-            (void)SLSWindowSetBackdropMaterial(g_cid, g_pill_wid, SLBackdropMaterialDock,
-                                               g_dark_mode ? SLBackdropAppearanceDark
-                                                           : SLBackdropAppearanceLight,
+            float blur_r = harmony_blur ? (float)((is_classic ? 20.0 : 28.0) * sc) : 0.0f;
+            (void)SLSWindowSetBackdropMaterial(g_cid, pill_wid, SLBackdropMaterialDock,
+                                               dark_mode ? SLBackdropAppearanceDark
+                                                         : SLBackdropAppearanceLight,
                                                blur_r, corner_r, -1.0f);
             (void)SLSSetWindowShadowAndRimParameters(
-                g_cid, g_pill_wid, (is_classic ? 10.0 : 18.0) * sc, is_classic ? 0.24 : 0.34, 0,
+                g_cid, pill_wid, (is_classic ? 10.0 : 18.0) * sc, is_classic ? 0.24 : 0.34, 0,
                 (is_classic ? 3.0 : 6.0) * sc, 1);
         }
     }
 
     /* 2. Draw transparent overlay (icons, Classic bevel rim, thin separators, running indicators, badges) */
-    if (IOSurfaceLock(g_surf, 0, NULL) != KERN_SUCCESS)
+    if (IOSurfaceLock(surf, 0, NULL) != KERN_SUCCESS)
         return;
-    size_t bpr = IOSurfaceGetBytesPerRow(g_surf);
+    size_t bpr = IOSurfaceGetBytesPerRow(surf);
     uint8_t *base = eden_back_buffer_begin(&g_back, bpr * (size_t)H);
     if (!base) {
-        IOSurfaceUnlock(g_surf, 0, NULL);
+        IOSurfaceUnlock(surf, 0, NULL);
         return;
     }
 
@@ -1494,7 +1555,7 @@ void dock_render_locked(void) {
         if (rim_h < 1)
             rim_h = 1;
         fill_rrect(base, bpr, W, H, pill_x + hm_pt_to_px(4.0, sc), pill_y,
-                   pill_w - hm_pt_to_px(8.0, sc), rim_h, 0, 255, 255, 255, g_dark_mode ? 72 : 160);
+                   pill_w - hm_pt_to_px(8.0, sc), rim_h, 0, 255, 255, 255, dark_mode ? 72 : 160);
     }
 
     uint8_t acc_r = 15, acc_g = 118, acc_b = 110;
@@ -1512,16 +1573,16 @@ void dock_render_locked(void) {
     int tip_anchor_x = 0;
     int tip_tile_top = pill_y;
 
-    for (int i = 0; i < g_tile_count; i++) {
-        dock_tile_t *t = &g_tiles[i];
+    for (int i = 0; i < tile_count; i++) {
+        const dock_tile_t *t = &tiles_snap[i];
         int grp = (t->kind == DOCK_TILE_PINNED) ? 0 : (t->kind == DOCK_TILE_TRANSIENT) ? 1 : 2;
         int sz = t->draw_size;
         int tx = t->local_x - sz / 2;
 
         /* Crisp 1pt translucent vertical separator between pinned, transient, and stacks */
         if (prev_group != -1 && grp != prev_group) {
-            int sx = tx - (g_sep_gap_px + g_tile_gap_px) / 2;
-            if (g_dark_mode)
+            int sx = tx - (sep_gap + tile_gap) / 2;
+            if (dark_mode)
                 fill_rrect(base, bpr, W, H, sx, pill_y + sep_pad_y, sep_w, pill_h - sep_pad_y * 2,
                            0, 255, 255, 255, 64);
             else
@@ -1530,12 +1591,12 @@ void dock_render_locked(void) {
         }
         prev_group = grp;
 
-        int hovered = (i == g_hover_idx);
-        int pressed = (i == g_press_idx);
+        int hovered = (i == hover_idx);
+        int pressed = (i == press_idx);
         int bounce_y = 0;
-        if (g_bounce_active && ((g_bounce_path[0] && strcmp(t->app_path, g_bounce_path) == 0) ||
-                                (g_bounce_name[0] && strcasecmp(t->name, g_bounce_name) == 0))) {
-            bounce_y = (int)llround((double)g_bounce_offset_y * sc);
+        if (bounce_active && ((bounce_path[0] && strcmp(t->app_path, bounce_path) == 0) ||
+                              (bounce_name[0] && strcasecmp(t->name, bounce_name) == 0))) {
+            bounce_y = (int)llround((double)bounce_offset_y * sc);
         }
 
         int hover_lift = hovered ? -hm_pt_to_px(2.0, sc) : 0;
@@ -1578,7 +1639,7 @@ void dock_render_locked(void) {
                               (double)(bw - hm_pt_to_px(4.0, sc)), 255, 255, 255, 255);
         }
 
-        if (hovered && t->name[0] != '\0' && !g_ctx_open && !g_stack_open) {
+        if (hovered && t->name[0] != '\0' && !ctx_open && !stack_open) {
             tip_show = 1;
             tip_text = t->name;
             tip_anchor_x = t->local_x;
@@ -1586,12 +1647,10 @@ void dock_render_locked(void) {
         }
     }
 
-    eden_back_buffer_end(&g_back, IOSurfaceGetBaseAddress(g_surf), bpr * (size_t)H);
-    IOSurfaceUnlock(g_surf, 0, NULL);
-    dock_sls_flush(g_wid, W, H);
-    dock_update_tooltip_locked(tip_show, tip_text, tip_anchor_x, tip_tile_top);
-    dock_write_ready_file_locked();
-    dock_emit_layout_log_locked();
+    eden_back_buffer_end(&g_back, IOSurfaceGetBaseAddress(surf), bpr * (size_t)H);
+    IOSurfaceUnlock(surf, 0, NULL);
+    dock_sls_flush(wid, W, H);
+    dock_update_tooltip(tip_show, tip_text, tip_anchor_x, tip_tile_top);
 }
 
 /* ---- Right-Click Frosted Context Menu Rendering & Actions ---- */

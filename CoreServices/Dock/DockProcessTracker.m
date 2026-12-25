@@ -26,6 +26,7 @@ void on_sigchld(int sig) {
         g_child_reap_seq++;
     }
     g_child_exited = 1;
+    dock_notify_sigchld_from_signal();
     errno = saved_errno;
 }
 
@@ -722,11 +723,27 @@ static void *dock_action_worker(void *arg) {
                 if (chosen->wids[k] == wi->wid)
                     is_known_wid = 1;
             }
-            pid_t opid = 0;
+            pid_t opid = (wi->owner_pid > 0) ? (pid_t)wi->owner_pid : 0;
             char oapp[CA_TITLE_MAX] = "";
+            if (wi->app_name[0] != '\0') {
+                strncpy(oapp, wi->app_name, sizeof(oapp) - 1);
+                oapp[sizeof(oapp) - 1] = '\0';
+            }
+            if (opid <= 0 || oapp[0] == '\0') {
+                pid_t lpid = 0;
+                char lapp[CA_TITLE_MAX] = "";
+                if (dock_owner_lookup(wi->wid, &lpid, lapp, sizeof(lapp))) {
+                    if (opid <= 0 && lpid > 0)
+                        opid = lpid;
+                    if (oapp[0] == '\0' && lapp[0] != '\0') {
+                        strncpy(oapp, lapp, sizeof(oapp) - 1);
+                        oapp[sizeof(oapp) - 1] = '\0';
+                    }
+                }
+            }
             int owner_hit = 0;
             int path_mismatch = 0;
-            if (dock_owner_lookup(wi->wid, &opid, oapp, sizeof(oapp))) {
+            if (opid > 0 || oapp[0] != '\0') {
                 int path_match = -1;
                 if (opid > 0 && chosen->app_path[0]) {
                     path_match =
@@ -802,9 +819,10 @@ static void *dock_action_worker(void *arg) {
             if (have_pre_wl) {
                 for (uint32_t i = 0; i < pre_wl.count; i++) {
                     const ca_win_info_t *wi = &pre_wl.wins[i];
-                    pid_t opid = 0;
-                    if (dock_owner_lookup(wi->wid, &opid, NULL, 0) && opid == live_pid &&
-                        !dock_window_is_aux_or_hidden(wi)) {
+                    pid_t opid = (wi->owner_pid > 0) ? (pid_t)wi->owner_pid : 0;
+                    if (opid <= 0)
+                        (void)dock_owner_lookup(wi->wid, &opid, NULL, 0);
+                    if (opid == live_pid && !dock_window_is_aux_or_hidden(wi)) {
                         const char *atitle = wi->title[0] ? wi->title : chosen->name;
                         (void)dock_sls_activate(wi->wid, atitle);
                         did_activate = 1;
@@ -857,14 +875,19 @@ static void *dock_action_worker(void *arg) {
     ca_msg_win_list_rep_t wl;
     memset(&wl, 0, sizeof(wl));
     int wl_ok = did_activate ? (dock_sls_win_list(&wl) == 0) : 0;
+    int need_render = 0;
     pthread_mutex_lock(&g_lock);
     if (wl_ok)
         dock_rebuild_tiles_locked(&wl);
     if (g_press_idx != -1 || wl_ok) {
         g_press_idx = -1;
-        dock_render_locked();
+        need_render = 1;
     }
     pthread_mutex_unlock(&g_lock);
+    if (wl_ok)
+        dock_watch_running_tiles();
+    if (need_render)
+        dock_signal_event(DOCK_DIRTY_RENDER);
     return NULL;
 }
 
@@ -880,8 +903,8 @@ void dock_launch_tile_async(const dock_tile_t *src, int start_bounce) {
         strncpy(g_bounce_path, chosen->app_path, sizeof(g_bounce_path) - 1);
         g_bounce_start_ms = dock_now_ms();
         g_bounce_offset_y = -6;
-        dock_render_locked();
         pthread_mutex_unlock(&g_lock);
+        dock_signal_event(DOCK_DIRTY_RENDER);
         fprintf(stderr, "DOCK: launch bounce started app=%s\n", chosen->name);
     }
     pthread_t th;

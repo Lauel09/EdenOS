@@ -79,12 +79,12 @@ static void dock_handle_left_click(int sx, int sy) {
                 }
             }
         }
-        dock_close_ctx_locked();
         handled_ctx = 1;
     }
     pthread_mutex_unlock(&g_lock);
 
     if (handled_ctx) {
+        dock_close_ctx();
         if (ctx_act != CTX_ACT_NONE)
             dock_execute_ctx_action(ctx_act, &ctx_tgt);
         return;
@@ -121,12 +121,12 @@ static void dock_handle_left_click(int sx, int sy) {
                 }
             }
         }
-        dock_close_stack_locked();
         handled_stack = 1;
     }
     pthread_mutex_unlock(&g_lock);
 
     if (handled_stack) {
+        dock_close_stack();
         if (do_stack_launch)
             dock_launch_tile_async(&stack_launch, 1);
         return;
@@ -135,6 +135,9 @@ static void dock_handle_left_click(int sx, int sy) {
     /* 3. Regular Dock tile click */
     dock_tile_t chosen;
     int launch = 0;
+    int open_stack = 0;
+    dock_tile_kind_t stack_kind = DOCK_TILE_STACK_APPS;
+    int need_render = 0;
     pthread_mutex_lock(&g_lock);
     if (dock_in_band_locked(sx, sy)) {
         g_hover_active = 1;
@@ -145,12 +148,13 @@ static void dock_handle_left_click(int sx, int sy) {
     if (idx >= 0) {
         if (g_tiles[idx].kind == DOCK_TILE_STACK_APPS ||
             g_tiles[idx].kind == DOCK_TILE_STACK_DOWNLOADS) {
-            dock_open_stack_locked(g_tiles[idx].kind);
+            stack_kind = g_tiles[idx].kind;
+            open_stack = 1;
         } else {
             chosen = g_tiles[idx];
             g_press_idx = idx;
             g_hover_idx = idx;
-            dock_render_locked();
+            need_render = 1;
             launch = 1;
         }
     } else if (g_hover_active || g_hover_idx != -1 || g_press_idx != -1) {
@@ -158,15 +162,22 @@ static void dock_handle_left_click(int sx, int sy) {
         g_hover_local_x = -1;
         g_hover_idx = -1;
         g_press_idx = -1;
-        dock_render_locked();
+        need_render = 1;
     }
     pthread_mutex_unlock(&g_lock);
 
+    if (open_stack) {
+        dock_open_stack(stack_kind);
+        return;
+    }
+    if (need_render)
+        dock_render();
     if (launch)
         dock_launch_tile_async(&chosen, !chosen.is_running);
 }
 
 static void dock_handle_right_click(int sx, int sy) {
+    int open_idx = -1;
     pthread_mutex_lock(&g_lock);
     if (dock_in_band_locked(sx, sy)) {
         g_hover_active = 1;
@@ -176,12 +187,16 @@ static void dock_handle_right_click(int sx, int sy) {
     int idx = dock_hit_tile_locked(sx, sy);
     if (idx >= 0 && g_tiles[idx].kind != DOCK_TILE_STACK_APPS &&
         g_tiles[idx].kind != DOCK_TILE_STACK_DOWNLOADS) {
-        dock_open_ctx_locked(idx);
-    } else {
-        dock_close_ctx_locked();
-        dock_close_stack_locked();
+        open_idx = idx;
     }
     pthread_mutex_unlock(&g_lock);
+
+    if (open_idx >= 0) {
+        dock_open_ctx(open_idx);
+    } else {
+        dock_close_ctx();
+        dock_close_stack();
+    }
 }
 
 void dock_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef event) {
@@ -201,10 +216,8 @@ void dock_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef event) 
             g_ctrl_right = (down != 0);
         else if (usage == 0x29 && down != 0) {
             /* Escape key dismisses context menu and /Applications stack popup */
-            pthread_mutex_lock(&g_lock);
-            dock_close_ctx_locked();
-            dock_close_stack_locked();
-            pthread_mutex_unlock(&g_lock);
+            dock_close_ctx();
+            dock_close_stack();
         }
         return;
     }
@@ -275,65 +288,78 @@ void dock_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef event) 
         return;
     }
     if (left_up) {
+        int need_render = 0;
         pthread_mutex_lock(&g_lock);
         if (g_press_idx != -1) {
             g_press_idx = -1;
-            dock_render_locked();
+            need_render = 1;
         }
         pthread_mutex_unlock(&g_lock);
+        if (need_render)
+            dock_render();
         return;
     }
 
     /* Hover tracking for Context Menu */
     if (g_ctx_open) {
+        int need_ctx_render = 0;
         pthread_mutex_lock(&g_lock);
-        int nr = -1;
-        if (g_cur_x >= g_ctx_x && g_cur_x < g_ctx_x + g_ctx_w && g_cur_y >= g_ctx_y &&
-            g_cur_y < g_ctx_y + g_ctx_h) {
-            int ly = g_cur_y - g_ctx_y;
-            for (int i = 0; i < g_ctx_item_count; i++) {
-                if (!g_ctx_items[i].is_sep && g_ctx_items[i].enabled && ly >= g_ctx_items[i].y0 &&
-                    ly < g_ctx_items[i].y1) {
-                    nr = i;
-                    break;
+        if (g_ctx_open) {
+            int nr = -1;
+            if (g_cur_x >= g_ctx_x && g_cur_x < g_ctx_x + g_ctx_w && g_cur_y >= g_ctx_y &&
+                g_cur_y < g_ctx_y + g_ctx_h) {
+                int ly = g_cur_y - g_ctx_y;
+                for (int i = 0; i < g_ctx_item_count; i++) {
+                    if (!g_ctx_items[i].is_sep && g_ctx_items[i].enabled &&
+                        ly >= g_ctx_items[i].y0 && ly < g_ctx_items[i].y1) {
+                        nr = i;
+                        break;
+                    }
                 }
             }
-        }
-        if (nr != g_ctx_hover_row) {
-            g_ctx_hover_row = nr;
-            dock_render_ctx_locked();
+            if (nr != g_ctx_hover_row) {
+                g_ctx_hover_row = nr;
+                need_ctx_render = 1;
+            }
         }
         pthread_mutex_unlock(&g_lock);
+        if (need_ctx_render)
+            dock_render_ctx();
         return;
     }
 
     /* Hover tracking for /Applications & ~/Downloads Stack Popup */
     if (g_stack_open) {
+        int need_stack_render = 0;
         pthread_mutex_lock(&g_lock);
-        int ns = -1;
-        if (g_cur_x >= g_stack_x && g_cur_x < g_stack_x + g_stack_w && g_cur_y >= g_stack_y &&
-            g_cur_y < g_stack_y + g_stack_h) {
-            double sc = hm_clamp_scale(g_backing_scale);
-            int pad_x = hm_pt_to_px((double)STACK_PAD_X, sc);
-            int pad_y = hm_pt_to_px((double)STACK_PAD_Y, sc);
-            int hdr_h = hm_pt_to_px((double)STACK_HEADER_H, sc);
-            int cell_w = hm_pt_to_px((double)STACK_CELL_W, sc);
-            int cell_h = hm_pt_to_px((double)STACK_CELL_H, sc);
-            int lx = g_cur_x - g_stack_x - pad_x;
-            int ly = g_cur_y - (g_stack_y + hdr_h + pad_y);
-            if (lx >= 0 && ly >= 0 && cell_w > 0 && cell_h > 0) {
-                int col = lx / cell_w;
-                int row = ly / cell_h;
-                int idx = row * STACK_COLS + col;
-                if (col >= 0 && col < STACK_COLS && idx >= 0 && idx < g_stack_app_count)
-                    ns = idx;
+        if (g_stack_open) {
+            int ns = -1;
+            if (g_cur_x >= g_stack_x && g_cur_x < g_stack_x + g_stack_w && g_cur_y >= g_stack_y &&
+                g_cur_y < g_stack_y + g_stack_h) {
+                double sc = hm_clamp_scale(g_backing_scale);
+                int pad_x = hm_pt_to_px((double)STACK_PAD_X, sc);
+                int pad_y = hm_pt_to_px((double)STACK_PAD_Y, sc);
+                int hdr_h = hm_pt_to_px((double)STACK_HEADER_H, sc);
+                int cell_w = hm_pt_to_px((double)STACK_CELL_W, sc);
+                int cell_h = hm_pt_to_px((double)STACK_CELL_H, sc);
+                int lx = g_cur_x - g_stack_x - pad_x;
+                int ly = g_cur_y - (g_stack_y + hdr_h + pad_y);
+                if (lx >= 0 && ly >= 0 && cell_w > 0 && cell_h > 0) {
+                    int col = lx / cell_w;
+                    int row = ly / cell_h;
+                    int idx = row * STACK_COLS + col;
+                    if (col >= 0 && col < STACK_COLS && idx >= 0 && idx < g_stack_app_count)
+                        ns = idx;
+                }
+            }
+            if (ns != g_stack_hover_idx) {
+                g_stack_hover_idx = ns;
+                need_stack_render = 1;
             }
         }
-        if (ns != g_stack_hover_idx) {
-            g_stack_hover_idx = ns;
-            dock_render_stack_locked();
-        }
         pthread_mutex_unlock(&g_lock);
+        if (need_stack_render)
+            dock_render_stack();
         return;
     }
 
@@ -377,6 +403,6 @@ void dock_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef event) 
     }
     pthread_mutex_unlock(&g_lock);
     if (wake_loop) {
-        CFRunLoopStop(CFRunLoopGetCurrent());
+        dock_signal_event(DOCK_DIRTY_HOVER);
     }
 }

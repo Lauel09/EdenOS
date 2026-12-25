@@ -11,7 +11,6 @@
 void dock_owner_record(uint32_t wid, pid_t pid, const char *app_name);
 int dock_owner_lookup(uint32_t wid, pid_t *out_pid, char *out_app, size_t out_sz);
 void dock_owner_prune(const ca_msg_win_list_rep_t *wl);
-void dock_sls_poll_active_owner(void);
 int dock_sls_win_list(ca_msg_win_list_rep_t *out);
 int dock_sls_activate(uint32_t wid, const char *title);
 int dock_window_is_aux_or_hidden(const ca_win_info_t *wi);

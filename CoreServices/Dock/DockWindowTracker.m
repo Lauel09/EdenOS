@@ -90,41 +90,6 @@ void dock_owner_prune(const ca_msg_win_list_rep_t *wl) {
     pthread_mutex_unlock(&g_owner_lock);
 }
 
-void dock_sls_poll_active_owner(void) {
-    if (g_carender == MACH_PORT_NULL)
-        return;
-    mach_port_t reply = MACH_PORT_NULL;
-    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS)
-        return;
-    ca_msg_wm_query_req_t req;
-    memset(&req, 0, sizeof(req));
-    req.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
-    req.header.msgh_size = sizeof(req);
-    req.header.msgh_remote_port = g_carender;
-    req.header.msgh_local_port = reply;
-    req.header.msgh_id = CA_MSG_WM_QUERY;
-    req.wid = 0;
-    if (mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(req), 0, MACH_PORT_NULL,
-                 1500, MACH_PORT_NULL) == KERN_SUCCESS) {
-        union {
-            ca_msg_wm_query_rep_t rep;
-            unsigned char raw[4096];
-        } rbuf;
-        memset(&rbuf, 0, sizeof(rbuf));
-        if (mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(rbuf), reply,
-                     1500, MACH_PORT_NULL) == KERN_SUCCESS &&
-            rbuf.rep.header.msgh_id == CA_MSG_WM_QUERY + 100 && rbuf.rep.status == 0) {
-            if (rbuf.rep.focused_wid != 0 &&
-                (rbuf.rep.active_pid > 0 || rbuf.rep.active_app[0] != '\0')) {
-                const char *aname =
-                    rbuf.rep.active_app[0] ? rbuf.rep.active_app : rbuf.rep.active_title;
-                dock_owner_record(rbuf.rep.focused_wid, (pid_t)rbuf.rep.active_pid, aname);
-            }
-        }
-    }
-    mach_port_destroy(mach_task_self(), reply);
-}
-
 int dock_sls_win_list(ca_msg_win_list_rep_t *out) {
     mach_port_t reply = MACH_PORT_NULL;
     if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS)
@@ -152,8 +117,14 @@ int dock_sls_win_list(ca_msg_win_list_rep_t *out) {
         }
     }
     mach_port_destroy(mach_task_self(), reply);
-    if (rc == 0)
-        dock_sls_poll_active_owner();
+    if (rc == 0) {
+        for (uint32_t i = 0; i < out->count; i++) {
+            const ca_win_info_t *wi = &out->wins[i];
+            if (wi->owner_pid > 0 || wi->app_name[0] != '\0') {
+                dock_owner_record(wi->wid, (pid_t)wi->owner_pid, wi->app_name);
+            }
+        }
+    }
     return rc;
 }
 
@@ -199,7 +170,8 @@ int dock_window_is_aux_or_hidden(const ca_win_info_t *wi) {
     /* Allow client-side-decorated AppKit windows (titled=0, title="") if full-sized or owned */
     if (!wi->titled && !wi->title[0]) {
         if (wi->w < 160 || wi->h < 100) {
-            if (!dock_owner_lookup(wi->wid, NULL, NULL, 0))
+            if (wi->owner_pid <= 0 && !wi->app_name[0] &&
+                !dock_owner_lookup(wi->wid, NULL, NULL, 0))
                 return 1;
         }
     }
@@ -305,9 +277,24 @@ void dock_rebuild_tiles_locked(const ca_msg_win_list_rep_t *wl) {
             const ca_win_info_t *wi = &wl->wins[i];
             if (wi->minimized || dock_window_is_aux_or_hidden(wi))
                 continue;
-            pid_t opid = 0;
+            pid_t opid = (wi->owner_pid > 0) ? (pid_t)wi->owner_pid : 0;
             char oapp[CA_TITLE_MAX] = "";
-            (void)dock_owner_lookup(wi->wid, &opid, oapp, sizeof(oapp));
+            if (wi->app_name[0]) {
+                strncpy(oapp, wi->app_name, sizeof(oapp) - 1);
+                oapp[sizeof(oapp) - 1] = '\0';
+            }
+            if (opid <= 0 || !oapp[0]) {
+                pid_t cpid = 0;
+                char capp[CA_TITLE_MAX] = "";
+                if (dock_owner_lookup(wi->wid, &cpid, capp, sizeof(capp))) {
+                    if (opid <= 0 && cpid > 0)
+                        opid = cpid;
+                    if (!oapp[0] && capp[0]) {
+                        strncpy(oapp, capp, sizeof(oapp) - 1);
+                        oapp[sizeof(oapp) - 1] = '\0';
+                    }
+                }
+            }
 
             int matched = 0;
             for (int j = 0; j < g_tile_count; j++) {
@@ -405,9 +392,24 @@ void dock_rebuild_tiles_locked(const ca_msg_win_list_rep_t *wl) {
             const ca_win_info_t *wi = &wl->wins[i];
             if (!wi->minimized)
                 continue;
-            pid_t opid = 0;
+            pid_t opid = (wi->owner_pid > 0) ? (pid_t)wi->owner_pid : 0;
             char oapp[CA_TITLE_MAX] = "";
-            (void)dock_owner_lookup(wi->wid, &opid, oapp, sizeof(oapp));
+            if (wi->app_name[0]) {
+                strncpy(oapp, wi->app_name, sizeof(oapp) - 1);
+                oapp[sizeof(oapp) - 1] = '\0';
+            }
+            if (opid <= 0 || !oapp[0]) {
+                pid_t cpid = 0;
+                char capp[CA_TITLE_MAX] = "";
+                if (dock_owner_lookup(wi->wid, &cpid, capp, sizeof(capp))) {
+                    if (opid <= 0 && cpid > 0)
+                        opid = cpid;
+                    if (!oapp[0] && capp[0]) {
+                        strncpy(oapp, capp, sizeof(oapp) - 1);
+                        oapp[sizeof(oapp) - 1] = '\0';
+                    }
+                }
+            }
             dock_tile_t *t = &g_tiles[g_tile_count++];
             memset(t, 0, sizeof(*t));
             t->used = 1;
@@ -550,8 +552,7 @@ void dock_rebuild_tiles_locked(const ca_msg_win_list_rep_t *wl) {
             g_ctx_open = 0;
             g_ctx_tile_idx = -1;
             g_ctx_hover_row = -1;
-            if (g_ctx_wid != 0)
-                SLSOrderWindow(g_cid, g_ctx_wid, kCGSOrderOut, 0);
+            g_ctx_needs_order_out = 1;
         }
     }
 
@@ -567,9 +568,19 @@ void dock_rebuild_tiles_locked(const ca_msg_win_list_rep_t *wl) {
 }
 
 void dock_write_ready_file_locked(void) {
-    FILE *f = fopen("/tmp/dock.ready", "w");
-    if (!f)
-        return;
+    static char s_last_ready[8192] = "";
+    char buf[8192];
+    size_t pos = 0;
+    size_t cap = sizeof(buf);
+#define READY_APPEND(...)                                                                          \
+    do {                                                                                           \
+        if (pos < cap) {                                                                           \
+            int _n = snprintf(buf + pos, cap - pos, __VA_ARGS__);                                  \
+            if (_n > 0)                                                                            \
+                pos += ((size_t)_n < (cap - pos)) ? (size_t)_n : (cap - pos - 1);                  \
+        }                                                                                          \
+    } while (0)
+
     int app_tile_count = 0;
     int stack_idx = -1;
     int downloads_idx = -1;
@@ -581,67 +592,74 @@ void dock_write_ready_file_locked(void) {
         else
             app_tile_count++;
     }
-    fprintf(f,
-            "ready=1 pid=%d x=%d y=%d w=%d h=%d disp_w=%d disp_h=%d scale=%.1f tiles=%d dark=%d "
-            "hover=%d bounce=%d ctx=%d stack=%d\n",
-            (int)getpid(), g_dock_x, g_dock_y, g_dock_w, g_dock_h, g_disp_w, g_disp_h,
-            g_backing_scale, app_tile_count, g_dark_mode, g_hover_idx, g_bounce_active, g_ctx_open,
-            g_stack_open);
+    READY_APPEND(
+        "ready=1 pid=%d x=%d y=%d w=%d h=%d disp_w=%d disp_h=%d scale=%.1f tiles=%d dark=%d "
+        "hover=%d bounce=%d ctx=%d stack=%d\n",
+        (int)getpid(), g_dock_x, g_dock_y, g_dock_w, g_dock_h, g_disp_w, g_disp_h, g_backing_scale,
+        app_tile_count, g_dark_mode, g_hover_idx, g_bounce_active, g_ctx_open, g_stack_open);
     double sc = hm_clamp_scale(g_backing_scale);
     int tile_cy = g_dock_y + g_pill_y_local + g_pill_h_px / 2 - hm_pt_to_px(2.0, sc);
     int ti = 0;
     for (int i = 0; i < g_tile_count; i++) {
         if (g_tiles[i].kind == DOCK_TILE_STACK_APPS || g_tiles[i].kind == DOCK_TILE_STACK_DOWNLOADS)
             continue;
-        fprintf(f,
-                "tile[%d]=%s cx=%d cy=%d running=%d min=%d badge=%s pinned=%d scale=%.2f "
-                "icon_src=%d pid=%d wid=%u wids=%d\n",
-                ti++, g_tiles[i].name, g_dock_x + g_tiles[i].local_x, tile_cy,
-                g_tiles[i].is_running, g_tiles[i].is_minimized, g_tiles[i].badge,
-                g_tiles[i].is_pinned, g_tiles[i].scale, g_tiles[i].icon_src, (int)g_tiles[i].pid,
-                g_tiles[i].wid, g_tiles[i].wid_count);
+        READY_APPEND("tile[%d]=%s cx=%d cy=%d running=%d min=%d badge=%s pinned=%d scale=%.2f "
+                     "icon_src=%d pid=%d wid=%u wids=%d\n",
+                     ti++, g_tiles[i].name, g_dock_x + g_tiles[i].local_x, tile_cy,
+                     g_tiles[i].is_running, g_tiles[i].is_minimized, g_tiles[i].badge,
+                     g_tiles[i].is_pinned, g_tiles[i].scale, g_tiles[i].icon_src,
+                     (int)g_tiles[i].pid, g_tiles[i].wid, g_tiles[i].wid_count);
     }
     if (stack_idx >= 0) {
         int apps_open = (g_stack_open && g_stack_kind == DOCK_TILE_STACK_APPS) ? 1 : 0;
-        fprintf(f,
-                "stack=Applications cx=%d cy=%d open=%d items=%d popup_x=%d popup_y=%d popup_w=%d "
-                "popup_h=%d\n",
-                g_dock_x + g_tiles[stack_idx].local_x, tile_cy, apps_open,
-                apps_open ? g_stack_app_count : 0, g_stack_x, g_stack_y, g_stack_w, g_stack_h);
+        READY_APPEND(
+            "stack=Applications cx=%d cy=%d open=%d items=%d popup_x=%d popup_y=%d popup_w=%d "
+            "popup_h=%d\n",
+            g_dock_x + g_tiles[stack_idx].local_x, tile_cy, apps_open,
+            apps_open ? g_stack_app_count : 0, g_stack_x, g_stack_y, g_stack_w, g_stack_h);
         if (apps_open) {
             for (int si = 0; si < g_stack_app_count; si++) {
                 const char *hid =
                     dock_harmony_icon_id(g_stack_apps[si].name, g_stack_apps[si].bundle_id);
-                fprintf(f, "stack_item[%d]=%s bundle_id=%s icon_src=%d harmony=%s\n", si,
-                        g_stack_apps[si].name,
-                        g_stack_apps[si].bundle_id[0] ? g_stack_apps[si].bundle_id : "-",
-                        g_stack_apps[si].icon_src, hid ? hid : "-");
+                READY_APPEND("stack_item[%d]=%s bundle_id=%s icon_src=%d harmony=%s\n", si,
+                             g_stack_apps[si].name,
+                             g_stack_apps[si].bundle_id[0] ? g_stack_apps[si].bundle_id : "-",
+                             g_stack_apps[si].icon_src, hid ? hid : "-");
             }
         }
     }
     if (downloads_idx >= 0) {
         int dl_open = (g_stack_open && g_stack_kind == DOCK_TILE_STACK_DOWNLOADS) ? 1 : 0;
-        fprintf(f,
-                "stack_downloads=Downloads cx=%d cy=%d open=%d items=%d popup_x=%d popup_y=%d "
-                "popup_w=%d popup_h=%d\n",
-                g_dock_x + g_tiles[downloads_idx].local_x, tile_cy, dl_open,
-                dl_open ? g_stack_app_count : 0, g_stack_x, g_stack_y, g_stack_w, g_stack_h);
+        READY_APPEND("stack_downloads=Downloads cx=%d cy=%d open=%d items=%d popup_x=%d popup_y=%d "
+                     "popup_w=%d popup_h=%d\n",
+                     g_dock_x + g_tiles[downloads_idx].local_x, tile_cy, dl_open,
+                     dl_open ? g_stack_app_count : 0, g_stack_x, g_stack_y, g_stack_w, g_stack_h);
     }
     if (g_hover_idx >= 0 && g_hover_idx < g_tile_count) {
-        fprintf(f, "tooltip visible=1 text=%s scale=%.2f\n", g_tiles[g_hover_idx].name,
-                g_tiles[g_hover_idx].scale);
+        READY_APPEND("tooltip visible=1 text=%s scale=%.2f\n", g_tiles[g_hover_idx].name,
+                     g_tiles[g_hover_idx].scale);
     }
     if (g_ctx_open) {
-        fprintf(f, "ctx_menu open=1 tile=%s x=%d y=%d w=%d h=%d items=%d\n", g_ctx_target.name,
-                g_ctx_x, g_ctx_y, g_ctx_w, g_ctx_h, g_ctx_item_count);
+        READY_APPEND("ctx_menu open=1 tile=%s x=%d y=%d w=%d h=%d items=%d\n", g_ctx_target.name,
+                     g_ctx_x, g_ctx_y, g_ctx_w, g_ctx_h, g_ctx_item_count);
         for (int i = 0; i < g_ctx_item_count; i++) {
             if (!g_ctx_items[i].is_sep) {
-                fprintf(f, "ctx_item[%d]=%s action=%d cx=%d cy=%d\n", i, g_ctx_items[i].label,
-                        g_ctx_items[i].action, g_ctx_x + g_ctx_w / 2,
-                        g_ctx_y + (g_ctx_items[i].y0 + g_ctx_items[i].y1) / 2);
+                READY_APPEND("ctx_item[%d]=%s action=%d cx=%d cy=%d\n", i, g_ctx_items[i].label,
+                             g_ctx_items[i].action, g_ctx_x + g_ctx_w / 2,
+                             g_ctx_y + (g_ctx_items[i].y0 + g_ctx_items[i].y1) / 2);
             }
         }
     }
+#undef READY_APPEND
+
+    if (strcmp(buf, s_last_ready) == 0)
+        return;
+    memcpy(s_last_ready, buf, pos + 1);
+
+    FILE *f = fopen("/tmp/dock.ready", "w");
+    if (!f)
+        return;
+    (void)fwrite(buf, 1, pos, f);
     fclose(f);
 }
 
@@ -652,7 +670,12 @@ uint32_t hash_win_list(const ca_msg_win_list_rep_t *wl) {
     for (uint32_t i = 0; i < wl->count; i++) {
         h = (h ^ wl->wins[i].wid) * 16777619u;
         h = (h ^ wl->wins[i].minimized) * 16777619u;
+        h = (h ^ wl->wins[i].onscreen) * 16777619u;
+        h = (h ^ (uint32_t)wl->wins[i].level) * 16777619u;
+        h = (h ^ (uint32_t)wl->wins[i].owner_pid) * 16777619u;
         for (const char *p = wl->wins[i].title; *p; p++)
+            h = (h ^ (unsigned char)*p) * 16777619u;
+        for (const char *p = wl->wins[i].app_name; *p; p++)
             h = (h ^ (unsigned char)*p) * 16777619u;
     }
     return h;

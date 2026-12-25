@@ -54,6 +54,6 @@ int dock_ensure_surface_size(IOSurfaceRef *surf_ptr, int *cur_w, int *cur_h, CGS
                              int h);
 int dock_ensure_popup_window(CGSWindowID *wid_ptr, IOSurfaceRef *surf_ptr, int *surf_w_ptr,
                              int *surf_h_ptr, int init_w, int init_h, int32_t level);
-void dock_render_locked(void);
+void dock_render(void);
 
 #endif /* DOCK_RENDERER_H */
