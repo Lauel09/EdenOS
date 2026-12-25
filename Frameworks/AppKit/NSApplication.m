@@ -961,6 +961,17 @@ uint32_t _appkit_topmost_wid_at_point(double x, double y, double backingScale,
 }
 
 __attribute__((visibility("default")))
+BOOL _appkit_win_list_has_grab_blocker(const AppKitSkyLightWinInfo *wins, uint32_t count) {
+    if (wins == NULL || count == 0)
+        return NO;
+    for (uint32_t i = 0; i < count; i++) {
+        if (wins[i].wid == CA_INPUT_GRAB_BLOCKER_WID && wins[i].onscreen && !wins[i].minimized)
+            return YES;
+    }
+    return NO;
+}
+
+__attribute__((visibility("default")))
 BOOL _appkit_should_deliver_pointer(double x, double y, double backingScale,
                                     BOOL shieldActive, BOOL processOwnsShield,
                                     uint32_t capturedWid,
@@ -1119,7 +1130,7 @@ static BOOL appkit_ca_query_wm(AppKitHIDState *st, uint32_t *outFocusedWid,
 }
 
 static BOOL appkit_ca_query_windows_at_point(AppKitHIDState *st, double x, double y,
-                                             double backingScale,
+                                             double backingScale, BOOL useQueryPoint,
                                              AppKitSkyLightWinInfo *outWins,
                                              uint32_t *outCount) {
     ca_msg_win_list_req_t req;
@@ -1129,7 +1140,9 @@ static BOOL appkit_ca_query_windows_at_point(AppKitHIDState *st, double x, doubl
     } rcv;
     memset(&req, 0, sizeof(req));
     memset(&rcv, 0, sizeof(rcv));
-    req.flags = CA_WIN_LIST_FOR_INPUT;
+    req.flags = CA_WIN_LIST_FOR_INPUT | (useQueryPoint ? CA_WIN_LIST_HAS_QUERY_POINT : 0u);
+    req.query_x = (int32_t)floor(x);
+    req.query_y = (int32_t)floor(y);
     if (!appkit_ca_rpc(st, &req.header, sizeof(req), &rcv.rep.header, sizeof(rcv),
                        CA_MSG_WIN_LIST) || rcv.rep.status != 0)
         return NO;
@@ -1151,8 +1164,9 @@ static BOOL appkit_ca_query_windows_at_point(AppKitHIDState *st, double x, doubl
         dst->onscreen = src->onscreen;
         dst->minimized = src->minimized;
         dst->titled = src->titled;
-        dst->z_order = (uint64_t)(i + 1);
-        if (src->wid != 0 && src->onscreen && !src->minimized) {
+        dst->z_order = (src->wid == CA_INPUT_GRAB_BLOCKER_WID) ? 0ULL : (uint64_t)(i + 1);
+        if (src->wid != 0 && src->wid != CA_INPUT_GRAB_BLOCKER_WID &&
+            src->onscreen && !src->minimized) {
             double topY = src->titled ? ((double)src->y - tbH) : (double)src->y;
             if (x >= (double)src->x && x < (double)src->x + (double)src->w &&
                 y >= topY && y < (double)src->y + (double)src->h) {
@@ -1163,7 +1177,8 @@ static BOOL appkit_ca_query_windows_at_point(AppKitHIDState *st, double x, doubl
     if (hitCount >= 2) {
         for (uint32_t i = 0; i < n; i++) {
             AppKitSkyLightWinInfo *w = &outWins[i];
-            if (w->wid == 0 || !w->onscreen || w->minimized)
+            if (w->wid == 0 || w->wid == CA_INPUT_GRAB_BLOCKER_WID ||
+                !w->onscreen || w->minimized)
                 continue;
             double topY = w->titled ? ((double)w->y - tbH) : (double)w->y;
             if (x >= (double)w->x && x < (double)w->x + (double)w->w &&
@@ -1675,8 +1690,10 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
         uint32_t targetWid = 0;
 
         if (haveSL) {
+            uint32_t activeCapture = ((prev & 3) != 0) ? st->capturedWinNum : 0;
             haveList = appkit_ca_query_windows_at_point(st, st->curX, st->curY,
-                                                        backingScale, slWins, &slCount);
+                                                        backingScale, (activeCapture == 0),
+                                                        slWins, &slCount);
             if (shieldActive && !processOwnsShield) {
                 st->capturedWinNum = 0;
                 deliver = NO;
@@ -1684,7 +1701,6 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
                 /* The press went to another app, so its drag and release do too. */
                 deliver = NO;
             } else if (haveList) {
-                uint32_t activeCapture = ((prev & 3) != 0) ? st->capturedWinNum : 0;
                 BOOL (^ownsWid)(uint32_t) = ^BOOL(uint32_t wid) {
                     NSWindow *owned = [app windowWithWindowNumber:(NSInteger)wid];
                     return (owned != nil && owned != app->_menuBarWindow);
@@ -1698,6 +1714,7 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
                     if (win == nil)
                         deliver = NO;
                 } else if (!deliver && activeCapture == 0 &&
+                           !_appkit_win_list_has_grab_blocker(slWins, slCount) &&
                            (st->curY >= (double)CA_MENUBAR_HEIGHT * backingScale || processOwnsShield)) {
                     NSWindow *popup = [app _highLevelPopupWindowAtScreenPoint:screenPt];
                     if (popup != nil) {

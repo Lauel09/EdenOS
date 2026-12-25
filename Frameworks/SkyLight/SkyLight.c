@@ -2689,6 +2689,27 @@ const char *const kSLSFocusChangedNotification = "org.edenos.skylight.focusChang
 /* Darwin notifyd topic for SkyLightServer lock-shield state (1=locked, 0=unlocked). */
 const char *const kSLSShieldStateChangedNotification = CA_SHIELD_STATE_NOTIFY_NAME;
 
+/* Darwin notifyd topic for SkyLightServer modal input grab dismissal. */
+const char *const kSLSInputGrabDismissedNotification = CA_INPUT_GRAB_DISMISSED_NOTIFY_NAME;
+
+/* Event-driven shell notifyd topics. */
+const char *const kSLSWindowListChangedNotification = CA_WINDOW_LIST_NOTIFY_NAME;
+const char *const kSLSDisplayGeometryChangedNotification = CA_DISPLAY_GEOMETRY_NOTIFY_NAME;
+const char *const kSLSMenuBarStateChangedNotification = CA_MENUBAR_STATE_NOTIFY_NAME;
+const char *const kSLSOverlayOpenedNotification = CA_OVERLAY_OPENED_NOTIFY_NAME;
+
+int SLSAcquireInputGrab(CGSConnectionID cid, CGSWindowID wid, uint32_t flags)
+{
+    if (wid == 0)
+        return kSLSErrorIllegalArgument;
+    return SLSWindowPerformWMAction(cid, wid, CA_WM_ACT_GRAB_BEGIN, (int32_t)flags, 0, NULL);
+}
+
+int SLSReleaseInputGrab(CGSConnectionID cid, CGSWindowID wid)
+{
+    return SLSWindowPerformWMAction(cid, wid, CA_WM_ACT_GRAB_END, 0, 0, NULL);
+}
+
 static pthread_mutex_t sls_focus_cache_lock = PTHREAD_MUTEX_INITIALIZER;
 static int sls_focus_notify_tok = NOTIFY_TOKEN_INVALID;
 static int sls_focus_cache_valid = 0;
@@ -3267,4 +3288,37 @@ int SLSSetWindowSizeLimits(CGSConnectionID cid, CGSWindowID wid,
     req.max_h = (maxSize.height > 0.0 && maxSize.height < 1e7)
         ? (int32_t)(maxSize.height + 0.5) : 0;
     return sls_win_rpc(c, &req, sizeof(req), CA_MSG_WIN_SET_SIZE_LIMITS, 0, NULL);
+}
+
+int SLSSetWindowInputRect(CGSConnectionID cid, CGSWindowID wid, CGRect inputRect)
+{
+    if (wid == 0)
+        return kSLSErrorFailure;
+    struct sls_window *w = sls_find(wid);
+    struct sls_conn *c = sls_conn_find(cid);
+    if (c == NULL && w != NULL)
+        c = sls_conn_find(w->owner);
+    if (c == NULL)
+        c = sls_any_conn(cid);
+    if (c == NULL || c->port[0] == MACH_PORT_NULL)
+        return kSLSErrorFailure;
+
+    ca_msg_win_set_input_rect_req_t req;
+    memset(&req, 0, sizeof(req));
+    req.wid = wid;
+    if (inputRect.size.width > 0.0 && inputRect.size.height > 0.0 &&
+        inputRect.size.width < 1e7 && inputRect.size.height < 1e7 &&
+        inputRect.origin.x > -1e7 && inputRect.origin.x < 1e7 &&
+        inputRect.origin.y > -1e7 && inputRect.origin.y < 1e7) {
+        req.enabled = 1u;
+        req.x = (int32_t)(inputRect.origin.x >= 0.0 ? (inputRect.origin.x + 0.5)
+                                                    : (inputRect.origin.x - 0.5));
+        req.y = (int32_t)(inputRect.origin.y >= 0.0 ? (inputRect.origin.y + 0.5)
+                                                    : (inputRect.origin.y - 0.5));
+        req.w = (int32_t)(inputRect.size.width + 0.5);
+        req.h = (int32_t)(inputRect.size.height + 0.5);
+    } else {
+        req.enabled = 0u;
+    }
+    return sls_win_rpc(c, &req, sizeof(req), CA_MSG_WIN_SET_INPUT_RECT, 0, NULL);
 }

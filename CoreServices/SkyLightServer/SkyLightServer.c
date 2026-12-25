@@ -167,6 +167,8 @@ struct swin {
     int x, y, w, h;
     int saved_x, saved_y, saved_w, saved_h;
     int32_t min_w, min_h, max_w, max_h;
+    int has_input_rect;
+    int32_t input_x, input_y, input_w, input_h;
     int onscreen;
     int level;
     uint64_t z_order;
@@ -287,12 +289,21 @@ static const ca_focus_notify_ops_t k_sls_focus_notify_ops = {
 };
 
 static struct swin *wm_active_shield_locked(void);
+static void sls_menubar_state_notify_publish(void);
 
 static void sls_focus_notify_publish(void) {
+    int changed = 0;
     pthread_mutex_lock(&g_focus_pub_lock);
-    (void)ca_focus_notify_sync(&g_focus_notify_state, &g_focus_notify_token, NOTIFY_TOKEN_INVALID,
-                               &k_sls_focus_notify_ops, NULL);
+    uint64_t before = __atomic_load_n(&g_focus_notify_state.published_packed, __ATOMIC_ACQUIRE);
+    if (ca_focus_notify_sync(&g_focus_notify_state, &g_focus_notify_token, NOTIFY_TOKEN_INVALID,
+                             &k_sls_focus_notify_ops, NULL) == 0) {
+        uint64_t after = __atomic_load_n(&g_focus_notify_state.published_packed, __ATOMIC_ACQUIRE);
+        if ((after >> 32) != 0ULL && after != before)
+            changed = 1;
+    }
     pthread_mutex_unlock(&g_focus_pub_lock);
+    if (changed)
+        sls_menubar_state_notify_publish();
 }
 
 /* Lock-shield state notifyd publisher (1 = locked, 0 = unlocked).
@@ -352,6 +363,97 @@ static void sls_shield_notify_publish(void) {
     (void)ca_focus_notify_sync(&g_shield_notify_state, &g_shield_notify_token, NOTIFY_TOKEN_INVALID,
                                &k_sls_shield_notify_ops, NULL);
     pthread_mutex_unlock(&g_shield_pub_lock);
+}
+
+/* Modal input grab state for menus/popovers (protected by g_wlock).
+ * Dismissal notifications are published strictly outside g_wlock. */
+static sls_modal_grab_t g_modal_grab;
+static struct sconn *g_modal_grab_conn = NULL;
+static pthread_mutex_t g_modal_grab_pub_lock = PTHREAD_MUTEX_INITIALIZER;
+static int g_modal_grab_notify_token = NOTIFY_TOKEN_INVALID;
+
+static void sls_modal_grab_notify_dismissed(uint32_t wid, uint32_t reason) {
+    if (wid == 0u || reason == CA_GRAB_DISMISS_NONE)
+        return;
+    pthread_mutex_lock(&g_modal_grab_pub_lock);
+    if (g_modal_grab_notify_token == NOTIFY_TOKEN_INVALID) {
+        int tok = NOTIFY_TOKEN_INVALID;
+        if (notify_register_check(CA_INPUT_GRAB_DISMISSED_NOTIFY_NAME, &tok) == NOTIFY_STATUS_OK &&
+            tok != NOTIFY_TOKEN_INVALID) {
+            g_modal_grab_notify_token = tok;
+        }
+    }
+    if (g_modal_grab_notify_token != NOTIFY_TOKEN_INVALID) {
+        uint64_t state = CA_GRAB_DISMISS_PACK(reason, wid);
+        if (notify_set_state(g_modal_grab_notify_token, state) != NOTIFY_STATUS_OK) {
+            (void)notify_cancel(g_modal_grab_notify_token);
+            g_modal_grab_notify_token = NOTIFY_TOKEN_INVALID;
+        } else {
+            (void)notify_post(CA_INPUT_GRAB_DISMISSED_NOTIFY_NAME);
+        }
+    }
+    pthread_mutex_unlock(&g_modal_grab_pub_lock);
+}
+
+/* Event-driven shell notifyd topic publishers (strictly outside g_wlock). */
+static int sls_topic_ensure_token(const void *ctx, int *tok_io) {
+    const char *topic = (const char *)ctx;
+    int tok = NOTIFY_TOKEN_INVALID;
+    if (topic == NULL || notify_register_check(topic, &tok) != NOTIFY_STATUS_OK ||
+        tok == NOTIFY_TOKEN_INVALID)
+        return -1;
+    *tok_io = tok;
+    return 0;
+}
+
+static int sls_topic_set_state(const void *ctx, int tok, uint64_t state) {
+    (void)ctx;
+    return (notify_set_state(tok, state) == NOTIFY_STATUS_OK) ? 0 : -1;
+}
+
+static int sls_topic_post(const void *ctx) {
+    const char *topic = (const char *)ctx;
+    return (topic != NULL && notify_post(topic) == NOTIFY_STATUS_OK) ? 0 : -1;
+}
+
+static void sls_topic_cancel_token(const void *ctx, int tok) {
+    (void)ctx;
+    (void)notify_cancel(tok);
+}
+
+static const sls_topic_counter_ops_t k_sls_topic_ops = {
+    .ensure_token = sls_topic_ensure_token,
+    .set_state = sls_topic_set_state,
+    .post = sls_topic_post,
+    .cancel_token = sls_topic_cancel_token,
+};
+
+static sls_topic_counter_t g_winlist_topic = {0u, NOTIFY_TOKEN_INVALID};
+static pthread_mutex_t g_winlist_pub_lock = PTHREAD_MUTEX_INITIALIZER;
+static sls_topic_counter_t g_dispgeom_topic = {0u, NOTIFY_TOKEN_INVALID};
+static pthread_mutex_t g_dispgeom_pub_lock = PTHREAD_MUTEX_INITIALIZER;
+static sls_topic_counter_t g_menubar_topic = {0u, NOTIFY_TOKEN_INVALID};
+static pthread_mutex_t g_menubar_pub_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void sls_window_list_notify_publish(void) {
+    pthread_mutex_lock(&g_winlist_pub_lock);
+    (void)sls_topic_counter_bump_and_publish(&g_winlist_topic, NOTIFY_TOKEN_INVALID,
+                                             &k_sls_topic_ops, CA_WINDOW_LIST_NOTIFY_NAME);
+    pthread_mutex_unlock(&g_winlist_pub_lock);
+}
+
+static void sls_display_geometry_notify_publish(void) {
+    pthread_mutex_lock(&g_dispgeom_pub_lock);
+    (void)sls_topic_counter_bump_and_publish(&g_dispgeom_topic, NOTIFY_TOKEN_INVALID,
+                                             &k_sls_topic_ops, CA_DISPLAY_GEOMETRY_NOTIFY_NAME);
+    pthread_mutex_unlock(&g_dispgeom_pub_lock);
+}
+
+static void sls_menubar_state_notify_publish(void) {
+    pthread_mutex_lock(&g_menubar_pub_lock);
+    (void)sls_topic_counter_bump_and_publish(&g_menubar_topic, NOTIFY_TOKEN_INVALID,
+                                             &k_sls_topic_ops, CA_MENUBAR_STATE_NOTIFY_NAME);
+    pthread_mutex_unlock(&g_menubar_pub_lock);
 }
 static uint32_t g_drag_wid = 0;
 /* Titlebar control pressed and waiting for release. */
@@ -476,6 +578,43 @@ static void dnd_mark_overlay_dirty_locked(void) {
     ca_damage_mark_rect(ox - 4, oy - 4, ox + w + 4, oy + h + 4);
 }
 
+static void wm_collect_winlist_sources_locked(sls_winlist_source_t out[MAX_WIN]) {
+    for (int i = 0; i < MAX_WIN; i++) {
+        const struct swin *s = &g_wins[i];
+        out[i] = (sls_winlist_source_t){
+            .used = s->used,
+            .wid = s->wid,
+            .owner_id = (s->conn != NULL && !s->conn->dead) ? (uint64_t)(uintptr_t)s->conn : 0u,
+            .owner_pid = (s->conn != NULL) ? (int32_t)s->conn->pid : 0,
+            .x = s->x,
+            .y = s->y,
+            .w = s->w,
+            .h = s->h,
+            .has_input_rect = s->has_input_rect,
+            .input_x = s->input_x,
+            .input_y = s->input_y,
+            .input_w = s->input_w,
+            .input_h = s->input_h,
+            .onscreen = s->onscreen,
+            .minimized = s->minimized,
+            .closed_by_wm = s->closed_by_wm,
+            .menubar_extra = s->menubar_extra,
+            .has_surface = (s->surface != NULL) ? 1 : 0,
+            .level = s->level,
+            .titled = s->titled,
+            .z_order = s->z_order,
+            .title = s->title,
+            .app_name = (s->conn != NULL) ? s->conn->app_name : NULL,
+        };
+    }
+}
+
+static void wm_winlist_snapshot_locked(sls_winlist_snapshot_t *out) {
+    sls_winlist_source_t src[MAX_WIN];
+    wm_collect_winlist_sources_locked(src);
+    sls_winlist_snapshot_build(src, MAX_WIN, g_focused_wid, out);
+}
+
 static struct swin *dnd_hit_test_locked(int32_t x, int32_t y) {
     struct swin *best = NULL;
     for (int i = 0; i < MAX_WIN; i++) {
@@ -487,6 +626,9 @@ static struct swin *dnd_hit_test_locked(int32_t x, int32_t y) {
         if (!s->accepts_drag)
             continue;
         if (x < s->x || x >= s->x + s->w || y < s->y || y >= s->y + s->h)
+            continue;
+        if (!sls_window_input_rect_contains(x, y, s->x, s->y, s->has_input_rect, s->input_x,
+                                            s->input_y, s->input_w, s->input_h))
             continue;
         if (best == NULL || s->level > best->level ||
             (s->level == best->level && s->z_order > best->z_order)) {
@@ -634,9 +776,12 @@ int sls_step_animations_vblank(void) {
         g_min_anim_reverse = 0;
         to_rel = g_min_anim_surface;
         g_min_anim_surface = NULL;
+        int pub_winlist = 0;
         if (was_rev && rwid != 0) {
             struct swin *rw = swin_find(rwid);
             if (rw != NULL && !rw->closed_by_wm) {
+                sls_winlist_snapshot_t wl_before, wl_after;
+                wm_winlist_snapshot_locked(&wl_before);
                 uint32_t old_fw = g_focused_wid;
                 rw->minimized = 0;
                 rw->onscreen = 1;
@@ -644,6 +789,8 @@ int sls_step_animations_vblank(void) {
                 wm_recompute_focus_locked();
                 if (old_fw != g_focused_wid)
                     mark_focus_transition_locked(old_fw, g_focused_wid);
+                wm_winlist_snapshot_locked(&wl_after);
+                pub_winlist = sls_winlist_snapshot_changed(&wl_before, &wl_after);
             }
         }
         int pub_focus = sls_focus_notify_needed_locked();
@@ -653,6 +800,8 @@ int sls_step_animations_vblank(void) {
             sls_focus_notify_publish();
         if (pub_shield)
             sls_shield_notify_publish();
+        if (pub_winlist)
+            sls_window_list_notify_publish();
         if (to_rel != NULL)
             release_win_surface(to_rel);
         return 0;
@@ -1065,6 +1214,7 @@ void sls_on_display_modeset(uint32_t disp_w, uint32_t disp_h) {
         ca_render_server_hw_cursor_update(cx, cy, hx, hy, vis);
     else
         ca_damage_mark_full();
+    sls_display_geometry_notify_publish();
 }
 
 static void mark_focus_transition_locked(uint32_t old_fwid, uint32_t new_fwid) {
@@ -1139,7 +1289,46 @@ static int wm_press_window_hidden_locked(void) {
     return s == NULL || !s->onscreen || s->minimized || s->closed_by_wm;
 }
 
-static void wm_on_shield_activated_locked(void) {
+static int wm_modal_grab_point_in_owner_locked(int32_t x, int32_t y, const struct sconn *owner,
+                                               uint32_t grab_wid, uint32_t flags,
+                                               uint32_t *out_hit_wid) {
+    if (out_hit_wid != NULL)
+        *out_hit_wid = 0u;
+    if (owner == NULL || owner->dead)
+        return 0;
+    int tb_h = ca_render_server_get_titlebar_height();
+    struct swin *best = NULL;
+    for (int i = 0; i < MAX_WIN; i++) {
+        struct swin *w = &g_wins[i];
+        if (!w->used || !w->onscreen || w->minimized || w->closed_by_wm)
+            continue;
+        if (w->conn != owner)
+            continue;
+        if ((flags & CA_INPUT_GRAB_WINDOW_ONLY) != 0u && w->wid != grab_wid)
+            continue;
+        if (w->surface == NULL && w->wid != grab_wid)
+            continue;
+        int top = w->titled ? (w->y - tb_h) : w->y;
+        if (x >= w->x && x < w->x + w->w && y >= top && y < w->y + w->h &&
+            sls_window_input_rect_contains(x, y, w->x, w->y, w->has_input_rect, w->input_x,
+                                           w->input_y, w->input_w, w->input_h)) {
+            if (best == NULL || w->level > best->level ||
+                (w->level == best->level && w->z_order > best->z_order)) {
+                best = w;
+            }
+        }
+    }
+    if (best != NULL) {
+        if (out_hit_wid != NULL)
+            *out_hit_wid = best->wid;
+        return 1;
+    }
+    return 0;
+}
+
+static void wm_on_shield_activated_locked(uint32_t *out_dismissed_grab_wid) {
+    if (out_dismissed_grab_wid != NULL)
+        *out_dismissed_grab_wid = 0u;
     if (wm_active_shield_locked() == NULL)
         return;
     if (g_switcher.active) {
@@ -1155,6 +1344,8 @@ static void wm_on_shield_activated_locked(void) {
     g_pressed_traffic_wid = 0;
     g_pressed_traffic_part = 0;
     wm_clear_grab_locked();
+    if (sls_modal_grab_force_clear(&g_modal_grab, out_dismissed_grab_wid))
+        g_modal_grab_conn = NULL;
     memset(&g_ptr_transitions, 0, sizeof(g_ptr_transitions));
 }
 
@@ -1746,6 +1937,7 @@ void sls_broadcast_scale_change(float scale, uint32_t scale_changes) {
         }
     }
     pthread_mutex_unlock(&g_wlock);
+    sls_display_geometry_notify_publish();
 }
 
 void sls_get_server_stats(ca_server_stats_t *out) {
@@ -1826,7 +2018,11 @@ static void handle_30010(mach_port_t reply_port, mach_msg_header_t *h) {
     memcpy(&place, (uint32_t *)h + 9, sizeof(place));
     memcpy(&other_wid, (uint32_t *)h + 10, sizeof(other_wid));
     int dirty = 0;
+    uint32_t dismissed_grab_wid = 0u;
+    uint32_t dismissed_grab_reason = CA_GRAB_DISMISS_NONE;
     pthread_mutex_lock(&g_wlock);
+    sls_winlist_snapshot_t wl_before, wl_after;
+    wm_winlist_snapshot_locked(&wl_before);
     struct swin *s = swin_find(wid);
     int ret = (s != NULL) ? 0 : 1000;
     if (s != NULL) {
@@ -1841,6 +2037,10 @@ static void handle_30010(mach_port_t reply_port, mach_msg_header_t *h) {
             if (g_resize_wid == s->wid)
                 s->live_resizing = 0;
             wm_clear_window_pointer_state_locked(s->wid);
+            if (sls_modal_grab_on_window_hidden(&g_modal_grab, s->wid, &dismissed_grab_wid)) {
+                g_modal_grab_conn = NULL;
+                dismissed_grab_reason = CA_GRAB_DISMISS_WINDOW_CLOSED;
+            }
             wm_recompute_focus_locked();
             mark_focus_transition_locked(old_fwid, g_focused_wid);
             if (old_fwid != g_focused_wid)
@@ -1869,8 +2069,11 @@ static void handle_30010(mach_port_t reply_port, mach_msg_header_t *h) {
                     wm_raise_app_windows_locked(s);
                 }
                 s->onscreen = 1;
-                if (s->level >= CA_SHIELDING_WINDOW_LEVEL)
-                    wm_on_shield_activated_locked();
+                if (s->level >= CA_SHIELDING_WINDOW_LEVEL) {
+                    wm_on_shield_activated_locked(&dismissed_grab_wid);
+                    if (dismissed_grab_wid != 0u)
+                        dismissed_grab_reason = CA_GRAB_DISMISS_SHIELD;
+                }
                 wm_recompute_focus_locked();
                 if (s->surface != NULL) {
                     mark_win_dirty_locked(s);
@@ -1916,13 +2119,19 @@ static void handle_30010(mach_port_t reply_port, mach_msg_header_t *h) {
             }
         }
     }
+    wm_winlist_snapshot_locked(&wl_after);
     int pub_focus = sls_focus_notify_needed_locked();
     int pub_shield = sls_shield_notify_needed_locked();
+    int pub_winlist = sls_winlist_snapshot_changed(&wl_before, &wl_after);
     pthread_mutex_unlock(&g_wlock);
     if (pub_focus)
         sls_focus_notify_publish();
     if (pub_shield)
         sls_shield_notify_publish();
+    if (pub_winlist)
+        sls_window_list_notify_publish();
+    if (dismissed_grab_wid != 0u)
+        sls_modal_grab_notify_dismissed(dismissed_grab_wid, dismissed_grab_reason);
     if (dirty)
         ca_damage_notify();
     reply_retcode(reply_port, 30010, ret);
@@ -1943,7 +2152,10 @@ static void handle_30005(mach_msg_header_t *h) {
     IOSurfaceRef old_surf = NULL;
     IOSurfaceRef anim_surf = NULL;
     int dirty = 0;
+    uint32_t dismissed_grab_wid = 0u;
     pthread_mutex_lock(&g_wlock);
+    sls_winlist_snapshot_t wl_before, wl_after;
+    wm_winlist_snapshot_locked(&wl_before);
     struct swin *s = swin_find(wid);
     if (s != NULL) {
         uint32_t old_fwid = g_focused_wid;
@@ -1958,6 +2170,8 @@ static void handle_30005(mach_msg_header_t *h) {
         s->port = MACH_PORT_NULL;
         s->used = 0;
         wm_clear_window_pointer_state_locked(wid);
+        if (sls_modal_grab_on_window_hidden(&g_modal_grab, wid, &dismissed_grab_wid))
+            g_modal_grab_conn = NULL;
         if (g_min_anim_active && g_min_anim_wid == wid) {
             int ax, ay, aw, ah;
             min_anim_rect_at(g_min_progress, &ax, &ay, &aw, &ah);
@@ -1976,13 +2190,19 @@ static void handle_30005(mach_msg_header_t *h) {
                 dirty = 1;
         }
     }
+    wm_winlist_snapshot_locked(&wl_after);
     int pub_focus = sls_focus_notify_needed_locked();
     int pub_shield = sls_shield_notify_needed_locked();
+    int pub_winlist = sls_winlist_snapshot_changed(&wl_before, &wl_after);
     pthread_mutex_unlock(&g_wlock);
     if (pub_focus)
         sls_focus_notify_publish();
     if (pub_shield)
         sls_shield_notify_publish();
+    if (pub_winlist)
+        sls_window_list_notify_publish();
+    if (dismissed_grab_wid != 0u)
+        sls_modal_grab_notify_dismissed(dismissed_grab_wid, CA_GRAB_DISMISS_WINDOW_CLOSED);
     if (old_surf != NULL)
         release_win_surface(old_surf);
     if (anim_surf != NULL)
@@ -2027,6 +2247,7 @@ static void handle_win_set_surface(mach_port_t reply_port, mach_msg_header_t *h)
 
     IOSurfaceRef old_surf = NULL;
     int dirty = 0;
+    uint32_t dismissed_grab_wid = 0u;
     pthread_mutex_lock(&g_wlock);
     struct swin *s = swin_find(req->wid);
     if (s == NULL) {
@@ -2049,6 +2270,8 @@ static void handle_win_set_surface(mach_port_t reply_port, mach_msg_header_t *h)
         return;
     }
     uint32_t old_fwid = g_focused_wid;
+    sls_winlist_snapshot_t wl_before, wl_after;
+    wm_winlist_snapshot_locked(&wl_before);
     int old_titled = s->titled;
     int32_t old_y = s->y;
     old_surf = s->surface;
@@ -2068,7 +2291,7 @@ static void handle_win_set_surface(mach_port_t reply_port, mach_msg_header_t *h)
     }
     if (s->onscreen) {
         if (s->level >= CA_SHIELDING_WINDOW_LEVEL && surf != NULL)
-            wm_on_shield_activated_locked();
+            wm_on_shield_activated_locked(&dismissed_grab_wid);
         wm_recompute_focus_locked();
         if (old_surf != NULL && surf != NULL && old_titled == s->titled && old_y == s->y &&
             old_fwid == g_focused_wid) {
@@ -2081,13 +2304,19 @@ static void handle_win_set_surface(mach_port_t reply_port, mach_msg_header_t *h)
         mark_focus_transition_locked(old_fwid, g_focused_wid);
         dirty = 1;
     }
+    wm_winlist_snapshot_locked(&wl_after);
     int pub_focus = sls_focus_notify_needed_locked();
     int pub_shield = sls_shield_notify_needed_locked();
+    int pub_winlist = sls_winlist_snapshot_changed(&wl_before, &wl_after);
     pthread_mutex_unlock(&g_wlock);
     if (pub_focus)
         sls_focus_notify_publish();
     if (pub_shield)
         sls_shield_notify_publish();
+    if (pub_winlist)
+        sls_window_list_notify_publish();
+    if (dismissed_grab_wid != 0u)
+        sls_modal_grab_notify_dismissed(dismissed_grab_wid, CA_GRAB_DISMISS_SHIELD);
 
     if (old_surf != NULL)
         release_win_surface(old_surf);
@@ -2105,7 +2334,11 @@ static void handle_win_set_attrs(mach_port_t reply_port, mach_msg_header_t *h) {
     memset(&rep, 0, sizeof(rep));
 
     int dirty = 0;
+    int pub_winlist = 0;
+    uint32_t dismissed_grab_wid = 0u;
     pthread_mutex_lock(&g_wlock);
+    sls_winlist_snapshot_t wl_before, wl_after;
+    wm_winlist_snapshot_locked(&wl_before);
     struct swin *s = swin_find(req->wid);
     if (s != NULL) {
         int changed = 0;
@@ -2152,7 +2385,7 @@ static void handle_win_set_attrs(mach_port_t reply_port, mach_msg_header_t *h) {
         if (changed && s->onscreen && s->surface != NULL) {
             uint32_t old_fwid = g_focused_wid;
             if (s->level >= CA_SHIELDING_WINDOW_LEVEL)
-                wm_on_shield_activated_locked();
+                wm_on_shield_activated_locked(&dismissed_grab_wid);
             if (level_changed)
                 wm_recompute_focus_locked();
             mark_win_dirty_locked(s);
@@ -2163,6 +2396,8 @@ static void handle_win_set_attrs(mach_port_t reply_port, mach_msg_header_t *h) {
     } else {
         rep.status = 1000;
     }
+    wm_winlist_snapshot_locked(&wl_after);
+    pub_winlist = sls_winlist_snapshot_changed(&wl_before, &wl_after);
     int pub_focus = sls_focus_notify_needed_locked();
     int pub_shield = sls_shield_notify_needed_locked();
     pthread_mutex_unlock(&g_wlock);
@@ -2170,6 +2405,10 @@ static void handle_win_set_attrs(mach_port_t reply_port, mach_msg_header_t *h) {
         sls_focus_notify_publish();
     if (pub_shield)
         sls_shield_notify_publish();
+    if (pub_winlist)
+        sls_window_list_notify_publish();
+    if (dismissed_grab_wid != 0u)
+        sls_modal_grab_notify_dismissed(dismissed_grab_wid, CA_GRAB_DISMISS_SHIELD);
 
     if (dirty) {
         ca_damage_notify();
@@ -2579,8 +2818,12 @@ static void handle_win_set_title(mach_port_t reply_port, mach_msg_header_t *h) {
     ca_msg_win_rep_t rep;
     memset(&rep, 0, sizeof(rep));
     int dirty = 0;
+    int pub_winlist = 0;
+    int pub_menubar = 0;
 
     pthread_mutex_lock(&g_wlock);
+    sls_winlist_snapshot_t wl_before, wl_after;
+    wm_winlist_snapshot_locked(&wl_before);
     struct swin *s = swin_find(req->wid);
     if (s == NULL) {
         rep.status = 1000;
@@ -2612,6 +2855,8 @@ static void handle_win_set_title(mach_port_t reply_port, mach_msg_header_t *h) {
             s->y = clamped_y;
         }
         if (changed) {
+            if (s->wid == g_focused_wid)
+                pub_menubar = 1;
             fprintf(stderr, "W7SKY set_title wid=%u titled=%d title=%s\n", s->wid, s->titled,
                     s->title);
         }
@@ -2631,7 +2876,13 @@ static void handle_win_set_title(mach_port_t reply_port, mach_msg_header_t *h) {
             }
         }
     }
+    wm_winlist_snapshot_locked(&wl_after);
+    pub_winlist = sls_winlist_snapshot_changed(&wl_before, &wl_after);
     pthread_mutex_unlock(&g_wlock);
+    if (pub_winlist)
+        sls_window_list_notify_publish();
+    if (pub_menubar)
+        sls_menubar_state_notify_publish();
 
     if (dirty)
         ca_damage_notify();
@@ -2709,9 +2960,12 @@ static void handle_win_get_state(mach_port_t reply_port, mach_msg_header_t *h) {
             rep.z_order = s->z_order;
         }
         uint32_t live_btn = g_cursor_btn;
-        if (req->wid != 0 && ((g_drag_wid != 0 && g_drag_wid != req->wid) ||
-                              (g_resize_wid != 0 && g_resize_wid != req->wid) ||
-                              (g_grab_wid != 0 && g_grab_wid != req->wid))) {
+        if (g_modal_grab.swallow_until_up ||
+            (g_modal_grab.active && req->wid != 0 && s != NULL && s->conn != g_modal_grab_conn)) {
+            live_btn = g_cursor_btn & ~3u;
+        } else if (req->wid != 0 && ((g_drag_wid != 0 && g_drag_wid != req->wid) ||
+                                     (g_resize_wid != 0 && g_resize_wid != req->wid) ||
+                                     (g_grab_wid != 0 && g_grab_wid != req->wid))) {
             live_btn = g_cursor_btn & ~1u;
         }
         (void)sls_ptr_queue_pop_or_live(&g_ptr_transitions, req->wid, g_cursor_x, g_cursor_y,
@@ -2824,7 +3078,20 @@ static void handle_desktop_control(mach_port_t reply_port, mach_msg_header_t *h)
 
 static void handle_win_list(mach_port_t reply_port, mach_msg_header_t *h) {
     const ca_msg_win_list_req_t *req = (const ca_msg_win_list_req_t *)h;
-    int for_input = h->msgh_size >= sizeof(*req) && (req->flags & CA_WIN_LIST_FOR_INPUT) != 0;
+    int for_input = h->msgh_size >= sizeof(mach_msg_header_t) + sizeof(uint32_t) &&
+                    (req->flags & CA_WIN_LIST_FOR_INPUT) != 0u;
+    int has_query_point = for_input && h->msgh_size >= sizeof(*req) &&
+                          (req->flags & CA_WIN_LIST_HAS_QUERY_POINT) != 0u;
+    int32_t query_x = has_query_point ? req->query_x : 0;
+    int32_t query_y = has_query_point ? req->query_y : 0;
+    uint32_t disp_w = 0, disp_h = 0;
+    if (for_input) {
+        ca_render_server_get_display_size(&disp_w, &disp_h);
+        if (disp_w == 0)
+            disp_w = CA_DEFAULT_DISP_WIDTH;
+        if (disp_h == 0)
+            disp_h = CA_DEFAULT_DISP_HEIGHT;
+    }
     ca_msg_win_list_rep_t rep;
     memset(&rep, 0, sizeof(rep));
     rep.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0);
@@ -2834,45 +3101,12 @@ static void handle_win_list(mach_port_t reply_port, mach_msg_header_t *h) {
 
     pthread_mutex_lock(&g_wlock);
     rep.focused_wid = g_focused_wid;
-    sls_zorder_item_t zitems[CA_WIN_LIST_MAX];
-    uint32_t n = 0;
-    for (int i = 0; i < MAX_WIN && n < CA_WIN_LIST_MAX; i++) {
-        struct swin *s = &g_wins[i];
-        if (!s->used || s->surface == NULL || s->closed_by_wm)
-            continue;
-        if (s->menubar_extra || s->level >= 20)
-            continue;
-        zitems[n++] = (sls_zorder_item_t){.wid = s->wid,
-                                          .app_id = (uint64_t)i,
-                                          .level = s->level,
-                                          .z_order = s->z_order,
-                                          .onscreen = s->onscreen,
-                                          .minimized = s->minimized,
-                                          .closed_by_wm = s->closed_by_wm,
-                                          .menubar_extra = s->menubar_extra,
-                                          .has_surface = 1};
-    }
-    /* P2-LIVE-39: sort strictly back-to-front by (level, z_order) so last is topmost. */
-    sls_sort_zorder_back_to_front(zitems, n);
-    for (uint32_t k = 0; k < n; k++) {
-        struct swin *s = &g_wins[(int)zitems[k].app_id];
-        ca_win_info_t *wi = &rep.wins[k];
-        wi->wid = s->wid;
-        wi->x = s->x;
-        wi->y = s->y;
-        wi->w = s->w;
-        wi->h = s->h;
-        wi->level = s->level;
-        wi->onscreen = (uint32_t)s->onscreen;
-        wi->minimized = (uint32_t)s->minimized;
-        wi->focused = (s->wid == g_focused_wid) ? 1u : 0u;
-        wi->titled = (uint32_t)s->titled;
-        memcpy(wi->title, s->title, CA_TITLE_MAX);
-        wi->title[CA_TITLE_MAX - 1] = '\0';
-    }
-    if (for_input && n < CA_WIN_LIST_MAX && wm_press_window_hidden_locked())
-        rep.wins[n++] = g_press_win; /* last is topmost */
-    rep.count = n;
+    sls_winlist_source_t src[MAX_WIN];
+    wm_collect_winlist_sources_locked(src);
+    int press_hidden = for_input ? wm_press_window_hidden_locked() : 0;
+    rep.count = sls_build_win_list_entries(
+        src, MAX_WIN, g_focused_wid, for_input, has_query_point, query_x, query_y, disp_w, disp_h,
+        &g_modal_grab, sky_mono_ns(), press_hidden, &g_press_win, rep.wins, CA_WIN_LIST_MAX);
     rep.status = 0;
     pthread_mutex_unlock(&g_wlock);
 
@@ -2949,6 +3183,8 @@ static void handle_win_activate(mach_port_t reply_port, mach_msg_header_t *h) {
     int dirty = 0;
     struct sconn *target_conn = NULL;
     pthread_mutex_lock(&g_wlock);
+    sls_winlist_snapshot_t wl_before, wl_after;
+    wm_winlist_snapshot_locked(&wl_before);
     struct swin *s = (req->wid != 0) ? swin_find(req->wid) : NULL;
     if (s == NULL && req->title[0] != '\0') {
         size_t tlen = strlen(req->title);
@@ -3030,13 +3266,17 @@ static void handle_win_activate(mach_port_t reply_port, mach_msg_header_t *h) {
         rep.status = 1000;
         rep.focused_wid = g_focused_wid;
     }
+    wm_winlist_snapshot_locked(&wl_after);
     int pub_focus = sls_focus_notify_needed_locked();
     int pub_shield = sls_shield_notify_needed_locked();
+    int pub_winlist = sls_winlist_snapshot_changed(&wl_before, &wl_after);
     pthread_mutex_unlock(&g_wlock);
     if (pub_focus)
         sls_focus_notify_publish();
     if (pub_shield)
         sls_shield_notify_publish();
+    if (pub_winlist)
+        sls_window_list_notify_publish();
 
     if (dirty) {
         ca_damage_notify();
@@ -3046,12 +3286,17 @@ static void handle_win_activate(mach_port_t reply_port, mach_msg_header_t *h) {
     (void)ca_send_mach_reply(&rep.header, sizeof(rep), "W6SKY");
 }
 
-static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h) {
+static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
     ca_msg_wm_action_req_t *req = (ca_msg_wm_action_req_t *)h;
     ca_msg_win_rep_t rep;
     memset(&rep, 0, sizeof(rep));
     int dirty = 0;
+    int pub_winlist = 0;
+    int pub_menubar = 0;
     struct sconn *wake_conn = NULL;
+    uint32_t dismissed_grab_wid = 0u;
+    uint32_t dismissed_grab_reason = CA_GRAB_DISMISS_NONE;
+    struct sconn *dismiss_wake_conn = NULL;
 
     uint32_t disp_w = 0, disp_h = 0;
     ca_render_server_get_display_size(&disp_w, &disp_h);
@@ -3061,6 +3306,8 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h) {
         disp_h = CA_DEFAULT_DISP_HEIGHT;
 
     pthread_mutex_lock(&g_wlock);
+    sls_winlist_snapshot_t wl_before, wl_after;
+    wm_winlist_snapshot_locked(&wl_before);
     struct swin *s = req->wid ? swin_find(req->wid) : NULL;
     uint32_t old_fwid = g_focused_wid;
     rep.status = 0;
@@ -3080,6 +3327,10 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h) {
         if (g_resize_wid == s->wid)
             s->live_resizing = 0;
         wm_clear_window_pointer_state_locked(s->wid);
+        if (sls_modal_grab_on_window_hidden(&g_modal_grab, s->wid, &dismissed_grab_wid)) {
+            g_modal_grab_conn = NULL;
+            dismissed_grab_reason = CA_GRAB_DISMISS_WINDOW_CLOSED;
+        }
         wm_recompute_focus_locked();
         dirty = 1;
         break;
@@ -3141,6 +3392,7 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h) {
                 strncpy(s->conn->app_name, req->text, CA_TITLE_MAX - 1);
                 s->conn->app_name[CA_TITLE_MAX - 1] = '\0';
             }
+            pub_menubar = 1;
             if (s->wid == g_focused_wid) {
                 uint32_t dw = 0, dh = 0;
                 ca_render_server_get_display_size(&dw, &dh);
@@ -3289,6 +3541,10 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h) {
         g_pressed_traffic_wid = 0;
         g_pressed_traffic_part = 0;
         wm_clear_grab_locked();
+        if (sls_modal_grab_force_clear(&g_modal_grab, &dismissed_grab_wid)) {
+            g_modal_grab_conn = NULL;
+            dismissed_grab_reason = CA_GRAB_DISMISS_SESSION_RESET;
+        }
         memset(&g_ptr_transitions, 0, sizeof(g_ptr_transitions));
         for (int i = 0; i < MAX_WIN; i++) {
             if (!g_wins[i].used || g_wins[i].level >= CA_SHIELDING_WINDOW_LEVEL)
@@ -3317,13 +3573,19 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h) {
         dirty = 1;
         wm_recompute_focus_locked();
         g_session_resets++;
+        wm_winlist_snapshot_locked(&wl_after);
         int pub_focus = sls_focus_notify_needed_locked();
         int pub_shield = sls_shield_notify_needed_locked();
+        pub_winlist = sls_winlist_snapshot_changed(&wl_before, &wl_after);
         pthread_mutex_unlock(&g_wlock);
         if (pub_focus)
             sls_focus_notify_publish();
         if (pub_shield)
             sls_shield_notify_publish();
+        if (pub_winlist)
+            sls_window_list_notify_publish();
+        if (dismissed_grab_wid != 0u)
+            sls_modal_grab_notify_dismissed(dismissed_grab_wid, dismissed_grab_reason);
         for (int i = 0; i < nrel; i++)
             release_win_surface(to_rel[i]);
         uint32_t reaped_ctx = ca_render_server_reap_dead_contexts();
@@ -3333,6 +3595,70 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h) {
                 swept, nrel, reaped_ctx, g_session_resets);
         send_win_reply(reply_port, CA_MSG_WIN_WM_ACTION, &rep);
         return;
+    }
+    case CA_WM_ACT_GRAB_BEGIN: {
+        if (s == NULL || s->conn == NULL || s->conn->dead || s->closed_by_wm || s->minimized) {
+            rep.status = 1000;
+            break;
+        }
+        struct sconn *owner = (conn != NULL) ? conn : s->conn;
+        if (s->conn != owner || owner->dead) {
+            rep.status = 1002;
+            break;
+        }
+        int shield_active = (wm_active_shield_locked() != NULL) ? 1 : 0;
+        struct sconn *prev_owner = g_modal_grab_conn;
+        uint32_t replaced_wid = 0u;
+        int rc = sls_modal_grab_acquire(&g_modal_grab, s->wid, (uint64_t)(uintptr_t)owner,
+                                        (uint32_t)req->w, shield_active, &replaced_wid);
+        if (rc == -2) {
+            g_shield_blocked_events++;
+            rep.status = 1002;
+            break;
+        }
+        if (rc != 0) {
+            rep.status = 1000;
+            break;
+        }
+        g_modal_grab_conn = owner;
+        g_drag_wid = 0;
+        g_resize_wid = 0;
+        g_ctl_wid = 0;
+        wm_clear_grab_locked();
+        if (g_hover_traffic_wid != 0 || g_pressed_traffic_wid != 0) {
+            int tb_h = ca_render_server_get_titlebar_height();
+            int smul = (tb_h > CA_TITLEBAR_HEIGHT) ? 2 : 1;
+            if (g_hover_traffic_wid != 0)
+                mark_win_controls_dirty_locked(swin_find(g_hover_traffic_wid), tb_h, smul);
+            if (g_pressed_traffic_wid != 0 && g_pressed_traffic_wid != g_hover_traffic_wid)
+                mark_win_controls_dirty_locked(swin_find(g_pressed_traffic_wid), tb_h, smul);
+            g_hover_traffic_wid = 0;
+            g_hover_traffic_part = 0;
+            g_pressed_traffic_wid = 0;
+            g_pressed_traffic_part = 0;
+            dirty = 1;
+        }
+        if (replaced_wid != 0u) {
+            dismissed_grab_wid = replaced_wid;
+            dismissed_grab_reason = CA_GRAB_DISMISS_REPLACED;
+            if (prev_owner != NULL && prev_owner != owner && !prev_owner->dead) {
+                prev_owner->refcnt++;
+                dismiss_wake_conn = prev_owner;
+            }
+        }
+        break;
+    }
+    case CA_WM_ACT_GRAB_END: {
+        struct sconn *owner = conn;
+        if (owner == NULL && s != NULL)
+            owner = s->conn;
+        int rel = sls_modal_grab_release(&g_modal_grab, req->wid, (uint64_t)(uintptr_t)owner);
+        if (rel < 0) {
+            rep.status = 1002;
+        } else if (rel > 0) {
+            g_modal_grab_conn = NULL;
+        }
+        break;
     }
     default:
         rep.status = -1;
@@ -3346,6 +3672,8 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h) {
         rep.width = (uint32_t)s->w;
         rep.height = (uint32_t)s->h;
     }
+    wm_winlist_snapshot_locked(&wl_after);
+    pub_winlist = sls_winlist_snapshot_changed(&wl_before, &wl_after);
     int pub_focus = sls_focus_notify_needed_locked();
     int pub_shield = sls_shield_notify_needed_locked();
     pthread_mutex_unlock(&g_wlock);
@@ -3353,6 +3681,16 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h) {
         sls_focus_notify_publish();
     if (pub_shield)
         sls_shield_notify_publish();
+    if (pub_winlist)
+        sls_window_list_notify_publish();
+    if (pub_menubar)
+        sls_menubar_state_notify_publish();
+    if (dismissed_grab_wid != 0u)
+        sls_modal_grab_notify_dismissed(dismissed_grab_wid, dismissed_grab_reason);
+    if (dismiss_wake_conn != NULL) {
+        deliver_event_target(dismiss_wake_conn);
+        sconn_release(dismiss_wake_conn);
+    }
 
     if (dirty)
         ca_damage_notify();
@@ -3511,6 +3849,39 @@ static void handle_win_set_size_limits(mach_port_t reply_port, mach_msg_header_t
     }
     pthread_mutex_unlock(&g_wlock);
     send_win_reply(reply_port, CA_MSG_WIN_SET_SIZE_LIMITS, &rep);
+}
+
+static void handle_win_set_input_rect(mach_port_t reply_port, mach_msg_header_t *h) {
+    ca_msg_win_set_input_rect_req_t *req = (ca_msg_win_set_input_rect_req_t *)h;
+    ca_msg_win_rep_t rep;
+    memset(&rep, 0, sizeof(rep));
+    if (h->msgh_size < sizeof(ca_msg_win_set_input_rect_req_t)) {
+        rep.status = -1;
+        send_win_reply(reply_port, CA_MSG_WIN_SET_INPUT_RECT, &rep);
+        return;
+    }
+    pthread_mutex_lock(&g_wlock);
+    struct swin *s = swin_find(req->wid);
+    if (s != NULL) {
+        if (req->enabled != 0u && req->w > 0 && req->h > 0) {
+            s->has_input_rect = 1;
+            s->input_x = req->x;
+            s->input_y = req->y;
+            s->input_w = req->w;
+            s->input_h = req->h;
+        } else {
+            s->has_input_rect = 0;
+            s->input_x = 0;
+            s->input_y = 0;
+            s->input_w = 0;
+            s->input_h = 0;
+        }
+        rep.status = 0;
+    } else {
+        rep.status = 1000;
+    }
+    pthread_mutex_unlock(&g_wlock);
+    send_win_reply(reply_port, CA_MSG_WIN_SET_INPUT_RECT, &rep);
 }
 
 static void handle_drag_begin(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
@@ -3757,6 +4128,8 @@ static void *cleanup_thread_main(void *arg) {
     int dirty = 0;
     uint32_t rem_wins = 0, rem_surfs = 0;
     pthread_mutex_lock(&g_wlock);
+    sls_winlist_snapshot_t wl_before, wl_after;
+    wm_winlist_snapshot_locked(&wl_before);
     uint32_t old_fwid = g_focused_wid;
     int freed = 0;
     for (int i = 0; i < MAX_WIN; i++) {
@@ -3794,6 +4167,11 @@ static void *cleanup_thread_main(void *arg) {
     }
     if (g_grab_conn == a->conn)
         wm_clear_grab_locked();
+    uint32_t dismissed_grab_wid = 0u;
+    if (sls_modal_grab_on_owner_exit(&g_modal_grab, (uint64_t)(uintptr_t)a->conn,
+                                     &dismissed_grab_wid)) {
+        g_modal_grab_conn = NULL;
+    }
     if (g_switcher.active) {
         g_switcher.active = 0;
         g_switcher.suppress_tab_up = 0;
@@ -3843,13 +4221,19 @@ static void *cleanup_thread_main(void *arg) {
         g_dnd.target_conn = NULL;
         g_dnd.accepted_op = 0;
     }
+    wm_winlist_snapshot_locked(&wl_after);
     int pub_focus = sls_focus_notify_needed_locked();
     int pub_shield = sls_shield_notify_needed_locked();
+    int pub_winlist = sls_winlist_snapshot_changed(&wl_before, &wl_after);
     pthread_mutex_unlock(&g_wlock);
     if (pub_focus)
         sls_focus_notify_publish();
     if (pub_shield)
         sls_shield_notify_publish();
+    if (pub_winlist)
+        sls_window_list_notify_publish();
+    if (dismissed_grab_wid != 0u)
+        sls_modal_grab_notify_dismissed(dismissed_grab_wid, CA_GRAB_DISMISS_OWNER_EXIT);
     dnd_flush_events(dnd_evs, dnd_nevs);
     for (int i = 0; i < 2; i++) {
         if (a->conn->port[i] != MACH_PORT_NULL) {
@@ -4055,6 +4439,9 @@ static struct swin *wm_hit_test_locked(int px, int py, int *out_part) {
             continue;
         if (shield != NULL && w->level < CA_SHIELDING_WINDOW_LEVEL)
             continue;
+        if (!sls_window_input_rect_contains(px, py, w->x, w->y, w->has_input_rect, w->input_x,
+                                            w->input_y, w->input_w, w->input_h))
+            continue;
         int part = WM_PART_CONTENT;
         int hit = sls_hit_test_window_rect(px, py, w->x, w->y, w->w, w->h, w->titled,
                                            w->menubar_extra, w->level, tb_h, disp_scale, &part);
@@ -4167,21 +4554,97 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
         uint32_t combined_btn = update_combined_buttons_locked(sid, btn);
         int left_now = (combined_btn & 1u) != 0;
         int left_prev = (prev_btn & 1u) != 0;
+        int right_now = (combined_btn & 2u) != 0;
+        int right_prev = (prev_btn & 2u) != 0;
         g_cursor_btn = combined_btn;
         int left_down = left_now && !left_prev;
         int left_up = !left_now && left_prev;
+        int right_down = right_now && !right_prev;
+        int any_btn_now = (combined_btn & 3u) != 0;
+        int any_btn_down = left_down || right_down;
+        int64_t event_now_ns = sky_mono_ns();
         if (left_now || left_up)
-            g_press_until_ns = sky_mono_ns() + WM_PRESS_LINGER_NS;
+            g_press_until_ns = event_now_ns + WM_PRESS_LINGER_NS;
 
         int suppress_delivery = 0;
         int exclusive_delivery = 0;
         int throttle_delivery = 0;
+        int pub_winlist = 0;
+        int track_winlist = (any_btn_down || left_up);
+        sls_winlist_snapshot_t wl_before, wl_after;
+        if (track_winlist)
+            wm_winlist_snapshot_locked(&wl_before);
         struct sconn *close_notify_conn = NULL;
         pid_t close_term_pid = 0;
+        uint32_t dismissed_grab_wid = 0u;
+        uint32_t dismissed_grab_reason = CA_GRAB_DISMISS_NONE;
+        struct sconn *dismiss_wake_conn = NULL;
+        int modal_grab_handled = 0;
         int tb_h = ca_render_server_get_titlebar_height();
         int smul = (tb_h > CA_TITLEBAR_HEIGHT) ? 2 : 1;
         struct swin *active_shield = wm_active_shield_locked();
-        if (active_shield != NULL) {
+        if (active_shield == NULL) {
+            if (g_modal_grab.active && (g_modal_grab_conn == NULL || g_modal_grab_conn->dead)) {
+                if (sls_modal_grab_force_clear(&g_modal_grab, &dismissed_grab_wid)) {
+                    g_modal_grab_conn = NULL;
+                    dismissed_grab_reason = CA_GRAB_DISMISS_OWNER_EXIT;
+                }
+            }
+            if (g_modal_grab.swallow_until_up) {
+                (void)sls_modal_grab_on_pointer_motion_or_up(&g_modal_grab, any_btn_now,
+                                                             event_now_ns, WM_PRESS_LINGER_NS);
+                suppress_delivery = 1;
+                modal_grab_handled = 1;
+            } else if (g_modal_grab.active) {
+                modal_grab_handled = 1;
+                if (any_btn_down) {
+                    uint32_t hit_owner_wid = 0u;
+                    int in_owner = wm_modal_grab_point_in_owner_locked(
+                        nx, ny, g_modal_grab_conn, g_modal_grab.wid, g_modal_grab.flags,
+                        &hit_owner_wid);
+                    sls_modal_grab_down_t res =
+                        sls_modal_grab_on_pointer_down(&g_modal_grab, in_owner, event_now_ns,
+                                                       WM_PRESS_LINGER_NS, &dismissed_grab_wid);
+                    if (res == SLS_MODAL_GRAB_DOWN_INSIDE) {
+                        focus_conn = g_modal_grab_conn;
+                        exclusive_delivery = 1;
+                        g_drag_wid = 0;
+                        g_resize_wid = 0;
+                        g_ctl_wid = 0;
+                        if (left_down) {
+                            g_grab_wid = hit_owner_wid ? hit_owner_wid : g_modal_grab.wid;
+                            g_grab_conn = g_modal_grab_conn;
+                        }
+                    } else if (res == SLS_MODAL_GRAB_DOWN_DISMISS) {
+                        struct sconn *old_owner = g_modal_grab_conn;
+                        g_modal_grab_conn = NULL;
+                        dismissed_grab_reason = CA_GRAB_DISMISS_OUTSIDE_CLICK;
+                        if (old_owner != NULL && !old_owner->dead) {
+                            old_owner->refcnt++;
+                            dismiss_wake_conn = old_owner;
+                        }
+                        g_drag_wid = 0;
+                        g_resize_wid = 0;
+                        g_ctl_wid = 0;
+                        wm_clear_grab_locked();
+                        suppress_delivery = 1;
+                    } else {
+                        suppress_delivery = 1;
+                    }
+                } else {
+                    if (!left_now && (g_grab_wid != 0 || g_grab_conn != NULL))
+                        wm_clear_grab_locked();
+                    focus_conn = g_modal_grab_conn;
+                    exclusive_delivery = 1;
+                }
+            } else if (any_btn_down) {
+                (void)sls_modal_grab_on_pointer_down(&g_modal_grab, 0, event_now_ns,
+                                                     WM_PRESS_LINGER_NS, NULL);
+            }
+        }
+        if (modal_grab_handled) {
+            /* Modal grab consumed or routed this pointer event; windows below stay untouched. */
+        } else if (active_shield != NULL) {
             focus_conn = active_shield->conn;
             exclusive_delivery = 1;
             if (left_down) {
@@ -4221,6 +4684,9 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
                                                   .level = hit->level,
                                                   .onscreen = 1,
                                                   .titled = (uint32_t)hit->titled};
+                    sls_win_info_fill_owner(&g_press_win,
+                                            (hit->conn != NULL) ? (int32_t)hit->conn->pid : 0,
+                                            (hit->conn != NULL) ? hit->conn->app_name : NULL);
                     int raw_btn = (int)sls_wm_part_to_control_button(part);
                     if (raw_btn != 0) {
                         g_pressed_traffic_wid = hit->wid;
@@ -4735,6 +5201,10 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
                 dirty |= dnd_update_position_locked(nx, ny, dnd_evs, &dnd_nevs, 4);
             }
         }
+        if (track_winlist) {
+            wm_winlist_snapshot_locked(&wl_after);
+            pub_winlist = sls_winlist_snapshot_changed(&wl_before, &wl_after);
+        }
         int pub_focus = sls_focus_notify_needed_locked();
         int pub_shield = sls_shield_notify_needed_locked();
         pthread_mutex_unlock(&g_wlock);
@@ -4742,6 +5212,14 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
             sls_focus_notify_publish();
         if (pub_shield)
             sls_shield_notify_publish();
+        if (pub_winlist)
+            sls_window_list_notify_publish();
+        if (dismissed_grab_wid != 0u)
+            sls_modal_grab_notify_dismissed(dismissed_grab_wid, dismissed_grab_reason);
+        if (dismiss_wake_conn != NULL) {
+            deliver_event_target(dismiss_wake_conn);
+            sconn_release(dismiss_wake_conn);
+        }
 
         if (close_term_pid > 1) {
             (void)kill(close_term_pid, SIGTERM);
@@ -4779,6 +5257,7 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
         struct sconn *wake_conn = NULL;
         uint32_t fwid = 0;
         int dirty = 0;
+        int pub_winlist = 0;
         int consumed = 0;
         int trigger_lock = 0;
         int beacon_action = 0; /* 1=toggle notify, 2=launch posix_spawn */
@@ -4786,6 +5265,10 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
         pthread_mutex_lock(&g_wlock);
         struct swin *active_shield = wm_active_shield_locked();
         int cmd_before = g_switcher.cmd_left || g_switcher.cmd_right;
+        int track_winlist = (cmd_before || g_switcher.active);
+        sls_winlist_snapshot_t wl_before, wl_after;
+        if (track_winlist)
+            wm_winlist_snapshot_locked(&wl_before);
         if (cmd_before && usage == 0x2B && down != 0 && active_shield == NULL) {
             wm_collect_switcher_apps_locked();
         }
@@ -4956,11 +5439,19 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
             if (active_shield != NULL) {
                 fwid = active_shield->wid;
                 focus_conn = active_shield->conn;
+            } else if (g_modal_grab.active && g_modal_grab_conn != NULL &&
+                       !g_modal_grab_conn->dead) {
+                fwid = g_modal_grab.wid;
+                focus_conn = g_modal_grab_conn;
             } else if (fwid != 0) {
                 struct swin *fw = swin_find(fwid);
                 if (fw != NULL)
                     focus_conn = fw->conn;
             }
+        }
+        if (track_winlist) {
+            wm_winlist_snapshot_locked(&wl_after);
+            pub_winlist = sls_winlist_snapshot_changed(&wl_before, &wl_after);
         }
         int pub_focus = sls_focus_notify_needed_locked();
         int pub_shield = sls_shield_notify_needed_locked();
@@ -4969,6 +5460,8 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
             sls_focus_notify_publish();
         if (pub_shield)
             sls_shield_notify_publish();
+        if (pub_winlist)
+            sls_window_list_notify_publish();
         if (trigger_lock)
             (void)notify_post("org.edenos.loginwindow.lockScreen");
         if (beacon_action == 1) {
@@ -5025,22 +5518,35 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
     if (type == kIOHIDEventTypeScroll) {
         pthread_mutex_lock(&g_wlock);
         struct swin *active_shield = wm_active_shield_locked();
-        int32_t mb_h = ca_render_server_get_menubar_height();
-        struct swin *hit =
-            (g_cursor_y >= mb_h) ? wm_hit_test_locked(g_cursor_x, g_cursor_y, NULL) : NULL;
-        struct swin *fw = g_focused_wid ? swin_find(g_focused_wid) : NULL;
-        int shield_blocked = 0;
-        uint32_t target_wid = sls_select_scroll_target_wid(
-            active_shield ? active_shield->wid : 0u, hit ? hit->wid : 0u, hit ? hit->onscreen : 0,
-            hit ? hit->minimized : 0, hit ? hit->closed_by_wm : 0, fw ? fw->wid : 0u,
-            fw ? fw->onscreen : 0, fw ? fw->minimized : 0, fw ? fw->closed_by_wm : 0,
-            &shield_blocked);
-        if (shield_blocked)
-            g_shield_blocked_events++;
-        struct swin *tw = target_wid ? swin_find(target_wid) : NULL;
-        struct sconn *target_conn = tw ? tw->conn : NULL;
+        uint32_t target_wid = 0u;
+        struct sconn *target_conn = NULL;
+        if (active_shield == NULL && g_modal_grab.active && g_modal_grab_conn != NULL &&
+            !g_modal_grab_conn->dead) {
+            uint32_t hit_owner_wid = 0u;
+            if (wm_modal_grab_point_in_owner_locked(g_cursor_x, g_cursor_y, g_modal_grab_conn,
+                                                    g_modal_grab.wid, g_modal_grab.flags,
+                                                    &hit_owner_wid)) {
+                target_wid = hit_owner_wid ? hit_owner_wid : g_modal_grab.wid;
+                target_conn = g_modal_grab_conn;
+            }
+        } else {
+            int32_t mb_h = ca_render_server_get_menubar_height();
+            struct swin *hit =
+                (g_cursor_y >= mb_h) ? wm_hit_test_locked(g_cursor_x, g_cursor_y, NULL) : NULL;
+            struct swin *fw = g_focused_wid ? swin_find(g_focused_wid) : NULL;
+            int shield_blocked = 0;
+            target_wid = sls_select_scroll_target_wid(
+                active_shield ? active_shield->wid : 0u, hit ? hit->wid : 0u,
+                hit ? hit->onscreen : 0, hit ? hit->minimized : 0, hit ? hit->closed_by_wm : 0,
+                fw ? fw->wid : 0u, fw ? fw->onscreen : 0, fw ? fw->minimized : 0,
+                fw ? fw->closed_by_wm : 0, &shield_blocked);
+            if (shield_blocked)
+                g_shield_blocked_events++;
+            struct swin *tw = target_wid ? swin_find(target_wid) : NULL;
+            target_conn = tw ? tw->conn : NULL;
+        }
         int seq = 0;
-        int delivered = deliver_event_locked(target_conn, 0, &seq);
+        int delivered = (target_conn != NULL) ? deliver_event_locked(target_conn, 0, &seq) : 0;
         pthread_mutex_unlock(&g_wlock);
         if (sky_log_input_events_enabled()) {
             fprintf(stderr, "W7SKY scroll target_wid=%u seq=%d delivered=%d\n", target_wid, seq,
@@ -5177,7 +5683,7 @@ static void dispatch(mach_msg_header_t *h, struct sconn *conn) {
         handle_desktop_control(reply_port, h);
         break;
     case CA_MSG_WIN_WM_ACTION:
-        handle_win_wm_action(reply_port, h);
+        handle_win_wm_action(reply_port, h, conn);
         break;
     case CA_MSG_WM_QUERY:
         handle_wm_query(reply_port, h);
@@ -5223,6 +5729,9 @@ static void dispatch(mach_msg_header_t *h, struct sconn *conn) {
         break;
     case CA_MSG_WIN_SET_SIZE_LIMITS:
         handle_win_set_size_limits(reply_port, h);
+        break;
+    case CA_MSG_WIN_SET_INPUT_RECT:
+        handle_win_set_input_rect(reply_port, h);
         break;
     default:
         if (ca_render_server_dispatch(h))
@@ -5346,6 +5855,20 @@ int main(int argc, char **argv) {
         pthread_mutex_unlock(&g_shield_pub_lock);
         if (pub_shield)
             sls_shield_notify_publish();
+
+        /* Seed event-driven shell notifyd topics to generation 0 silently. */
+        pthread_mutex_lock(&g_winlist_pub_lock);
+        (void)sls_topic_counter_seed_zero(&g_winlist_topic, NOTIFY_TOKEN_INVALID, &k_sls_topic_ops,
+                                          CA_WINDOW_LIST_NOTIFY_NAME);
+        pthread_mutex_unlock(&g_winlist_pub_lock);
+        pthread_mutex_lock(&g_dispgeom_pub_lock);
+        (void)sls_topic_counter_seed_zero(&g_dispgeom_topic, NOTIFY_TOKEN_INVALID, &k_sls_topic_ops,
+                                          CA_DISPLAY_GEOMETRY_NOTIFY_NAME);
+        pthread_mutex_unlock(&g_dispgeom_pub_lock);
+        pthread_mutex_lock(&g_menubar_pub_lock);
+        (void)sls_topic_counter_seed_zero(&g_menubar_topic, NOTIFY_TOKEN_INVALID, &k_sls_topic_ops,
+                                          CA_MENUBAR_STATE_NOTIFY_NAME);
+        pthread_mutex_unlock(&g_menubar_pub_lock);
     }
     fprintf(stderr, "W4SKY ready ports=%d CARenderServer=%u uuid=%s\n", ok, carender, g_uuid);
     fflush(stderr);
