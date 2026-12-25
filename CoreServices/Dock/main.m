@@ -39,27 +39,29 @@ char g_pinned_paths[DOCK_MAX_PINNED][256];
 int g_pinned_count = 0;
 int g_prefs_loaded = 0;
 
-/* Rasterized LaunchServices icon cache + CoreUI symbol cache */
+/* Rasterized LaunchServices icon cache */
 dock_icon_entry_t g_icon_cache[DOCK_ICON_CACHE_SZ];
 uint64_t g_icon_clock = 0;
-dock_sym_entry_t g_sym_cache[DOCK_SYM_CACHE_SZ];
 
 mach_port_t g_carender = MACH_PORT_NULL;
 CGSConnectionID g_cid = 0;
 
-/* Frosted Dock Pill backdrop window (level 20, tight pill bounds, SLBackdropMaterialDock) */
-CGSWindowID g_pill_wid = 0;
-IOSurfaceRef g_pill_surf = NULL;
-int g_pill_surf_w = 0, g_pill_surf_h = 0;
-int g_pill_x = -1, g_pill_y = -1, g_pill_w = -1, g_pill_h = -1;
-int g_pill_dark_applied = -1;
-int g_pill_family_applied = -1;
-int g_pill_blur_applied = -1;
+/* Live HarmonyShellUI theme state */
+HSUITheme g_theme;
+HSUIThemeObserver *g_theme_observer = NULL;
+HSUITheme g_pending_observer_theme;
+int g_has_pending_observer_theme = 0;
+uint32_t g_theme_gen = 0;
 
-/* Dock Icon/Separator/Dot transparent overlay window (level 21, NO backdrop material) */
+/* Frosted Dock Pill backdrop window (HM_WIN_LEVEL_DOCK, HarmonyShellUI chrome) */
+HSUISurfaceWindow *g_pill_win = NULL;
+int g_pill_x = -1, g_pill_y = -1, g_pill_w = -1, g_pill_h = -1;
+double g_pill_scale_applied = 0.0;
+uint32_t g_pill_theme_gen = 0;
+
+/* Dock Icon/Separator/Dot transparent overlay window (HM_WIN_LEVEL_DOCK + 1) */
+HSUISurfaceWindow *g_icon_win = NULL;
 CGSWindowID g_wid = 0;
-IOSurfaceRef g_surf = NULL;
-int g_surf_w = 0, g_surf_h = 0;
 
 /* Dynamic logical-pt -> pixel Dock geometry (HarmonyMetrics.h, P1-LIVE-4) */
 int g_tile_base_px = DOCK_TILE_BASE;
@@ -71,28 +73,21 @@ int g_pill_y_local = DOCK_PILL_Y;
 float g_mag_radius_px = DOCK_MAG_RADIUS;
 int g_dock_rect_x = -1, g_dock_rect_y = -1, g_dock_rect_w = -1, g_dock_rect_h = -1;
 
-/* Floating Frosted Tooltip window (level 22, SLBackdropMaterialPopover) */
-CGSWindowID g_tip_wid = 0;
-IOSurfaceRef g_tip_surf = NULL;
-int g_tip_surf_w = TIP_MAX_W, g_tip_surf_h = TIP_MAX_H;
+/* Floating Tooltip window (HM_WIN_LEVEL_DOCK + 2, HarmonyShellUI chrome) */
+HSUISurfaceWindow *g_tip_win = NULL;
 int g_tip_visible = 0;
 int g_tip_x = -1, g_tip_y = -1, g_tip_w = -1, g_tip_h = -1;
-int g_tip_dark_applied = -1;
-int g_tip_family_applied = -1;
-int g_tip_blur_applied = -1;
+uint32_t g_tip_theme_gen = 0;
 char g_tip_text_applied[128] = "";
 int g_tip_render_w = -1, g_tip_render_h = -1;
-int g_tip_render_dark = -1;
 double g_tip_render_scale = 0.0;
 int g_hover_render_pending = 0;
 int g_hover_render_urgent = 0;
 uint64_t g_last_hover_render_ms = 0;
 uint64_t g_last_rendered_layout_hash = 0;
 
-/* Floating Frosted Context Menu window (level 24, SLBackdropMaterialMenu) */
-CGSWindowID g_ctx_wid = 0;
-IOSurfaceRef g_ctx_surf = NULL;
-int g_ctx_surf_w = CTX_MENU_W, g_ctx_surf_h = CTX_MAX_H;
+/* Floating Context Menu window (HM_WIN_LEVEL_POPUP_MENU, HarmonyShellUI chrome) */
+HSUISurfaceWindow *g_ctx_win = NULL;
 int g_ctx_open = 0;
 int g_ctx_x = 0, g_ctx_y = 0, g_ctx_w = CTX_MENU_W, g_ctx_h = 128;
 int g_ctx_tile_idx = -1;
@@ -100,11 +95,12 @@ dock_tile_t g_ctx_target;
 dock_ctx_item_t g_ctx_items[CTX_MAX_ITEMS];
 int g_ctx_item_count = 0;
 int g_ctx_hover_row = -1;
+HSUIPopoverItem g_ctx_hsui_items[CTX_MAX_ITEMS];
+HSUILayoutResult g_ctx_layout;
+HSUIControlsState g_ctx_state;
 
-/* Floating Frosted Stack Popup window (level 23, SLBackdropMaterialPopover) */
-CGSWindowID g_stack_wid = 0;
-IOSurfaceRef g_stack_surf = NULL;
-int g_stack_surf_w = STACK_MAX_W, g_stack_surf_h = STACK_MAX_H;
+/* Floating Stack Popup window (HM_WIN_LEVEL_POPUP_MENU, HarmonyShellUI chrome) */
+HSUISurfaceWindow *g_stack_win = NULL;
 int g_stack_open = 0;
 dock_tile_kind_t g_stack_kind = DOCK_TILE_STACK_APPS;
 int g_stack_x = 0, g_stack_y = 0, g_stack_w = STACK_MAX_W, g_stack_h = STACK_MAX_H;
@@ -118,7 +114,6 @@ int g_dock_x = 0, g_dock_y = 0, g_dock_w = 0, g_dock_h = DOCK_HEIGHT;
 int g_cur_x = 0, g_cur_y = 0;
 uint64_t g_last_hid_move_ms = 0;
 uint64_t g_last_abs_hid_ms = 0;
-eden_back_buffer_t g_back; /* guarded by g_lock */
 uint32_t g_prev_btn = 0;
 uint64_t g_btn_senders[4];
 uint32_t g_btn_masks[4];
@@ -130,7 +125,6 @@ int g_hover_active = 0;
 int g_hover_local_x = -1;
 int g_press_idx = -1;
 int g_dark_mode = 0;
-int g_last_sls_dark = -1;
 uint32_t g_harmony_family = CUIHarmonyThemeFamilyModern;
 uint32_t g_harmony_accent = CUIHarmonyAccentTeal;
 uint32_t g_harmony_blur = 0;
@@ -467,7 +461,9 @@ static void dock_handle_display_change(int new_w, int new_h, double new_scale) {
         return;
     new_scale = hm_clamp_scale(new_scale);
     int scale_changed = 0;
-    CGSWindowID tip_out = 0, ctx_out = 0, stack_out = 0;
+    HSUISurfaceWindow *tip_out = NULL;
+    HSUISurfaceWindow *ctx_out = NULL;
+    HSUISurfaceWindow *stack_out = NULL;
 
     pthread_mutex_lock(&g_lock);
     scale_changed = (fabs(new_scale - g_backing_scale) > 0.01);
@@ -476,15 +472,15 @@ static void dock_handle_display_change(int new_w, int new_h, double new_scale) {
     g_backing_scale = new_scale;
 
     if (scale_changed) {
-        dock_reload_coretext_fonts();
-        g_pill_dark_applied = -1;
-        g_tip_dark_applied = -1;
+        g_pill_scale_applied = 0.0;
+        g_pill_theme_gen = 0;
+        g_tip_theme_gen = 0;
     }
 
     /* Dismiss any open tooltip, context menu, or stack popover so stale coordinates never linger */
-    if (g_tip_visible && g_tip_wid != 0) {
+    if (g_tip_visible && g_tip_win != NULL) {
         g_tip_visible = 0;
-        tip_out = g_tip_wid;
+        tip_out = g_tip_win;
     }
     g_tip_x = g_tip_y = g_tip_w = g_tip_h = -1;
     g_tip_text_applied[0] = '\0';
@@ -493,12 +489,12 @@ static void dock_handle_display_change(int new_w, int new_h, double new_scale) {
         g_ctx_open = 0;
         g_ctx_tile_idx = -1;
         g_ctx_hover_row = -1;
-        ctx_out = g_ctx_wid;
+        ctx_out = g_ctx_win;
     }
     if (g_stack_open) {
         g_stack_open = 0;
         g_stack_hover_idx = -1;
-        stack_out = g_stack_wid;
+        stack_out = g_stack_win;
     }
     g_hover_active = 0;
     g_hover_local_x = -1;
@@ -509,12 +505,12 @@ static void dock_handle_display_change(int new_w, int new_h, double new_scale) {
     int dx = g_dock_x, dy = g_dock_y, dw = g_dock_w, dh = g_dock_h;
     pthread_mutex_unlock(&g_lock);
 
-    if (tip_out != 0)
-        SLSOrderWindow(g_cid, tip_out, kCGSOrderOut, 0);
-    if (ctx_out != 0)
-        SLSOrderWindow(g_cid, ctx_out, kCGSOrderOut, 0);
-    if (stack_out != 0)
-        SLSOrderWindow(g_cid, stack_out, kCGSOrderOut, 0);
+    if (tip_out != NULL)
+        (void)HSUISurfaceWindowHide(tip_out);
+    if (ctx_out != NULL)
+        (void)HSUISurfaceWindowHide(ctx_out);
+    if (stack_out != NULL)
+        (void)HSUISurfaceWindowHide(stack_out);
 
     dock_render();
     fprintf(stderr, "DOCK: display geometry updated %dx%d scale=%.1f rect=(%d,%d %dx%d)\n", new_w,
@@ -586,23 +582,53 @@ static void dock_ev_on_display(void *vctx) {
     }
 }
 
+static void dock_hsui_theme_cb(const HSUITheme *theme, void *ctx) {
+    (void)ctx;
+    if (!theme)
+        return;
+    pthread_mutex_lock(&g_lock);
+    g_pending_observer_theme = *theme;
+    g_has_pending_observer_theme = 1;
+    pthread_mutex_unlock(&g_lock);
+    dock_signal_event(DOCK_DIRTY_THEME);
+}
+
 static void dock_ev_on_theme(void *vctx) {
     (void)vctx;
-    int cur_dark = g_dark_mode;
-    uint32_t cur_fam = g_harmony_family, cur_acc = g_harmony_accent, cur_blur = g_harmony_blur;
-    if (!dock_sync_harmony_state(&cur_dark, &cur_fam, &cur_acc, &cur_blur))
-        return;
+    HSUITheme next_theme;
+    int from_observer = 0;
+
+    pthread_mutex_lock(&g_lock);
+    if (g_has_pending_observer_theme) {
+        next_theme = g_pending_observer_theme;
+        g_has_pending_observer_theme = 0;
+        from_observer = 1;
+    }
+    pthread_mutex_unlock(&g_lock);
+
+    if (!from_observer)
+        dock_load_live_theme(&next_theme);
 
     int ctx_open = 0, stack_open = 0;
+    int changed = 0;
+    int cur_dark = 0;
+    uint32_t cur_fam = 0, cur_acc = 0, cur_blur = 0;
+
     pthread_mutex_lock(&g_lock);
-    g_dark_mode = cur_dark;
-    g_last_sls_dark = cur_dark;
-    g_harmony_family = cur_fam;
-    g_harmony_accent = cur_acc;
-    g_harmony_blur = cur_blur;
+    if (memcmp(&g_theme, &next_theme, sizeof(next_theme)) != 0 || g_theme_gen == 0) {
+        dock_apply_theme_to_state_locked(&next_theme);
+        changed = 1;
+    }
+    cur_dark = g_dark_mode;
+    cur_fam = g_harmony_family;
+    cur_acc = g_harmony_accent;
+    cur_blur = g_harmony_blur;
     ctx_open = g_ctx_open;
     stack_open = g_stack_open;
     pthread_mutex_unlock(&g_lock);
+
+    if (!changed)
+        return;
 
     dock_render();
     if (ctx_open)
@@ -729,64 +755,42 @@ int main(int argc, char **argv) {
         }
     }
 
-    /* CoreText fonts initialize lazily on first tooltip/context-menu/stack/badge render
-     * to keep Dock startup latency minimal on both HVF and TCG. */
-
-    /* Compute initial dynamic Dock geometry from logical display size & backing scale */
+    /* Load initial HarmonyShellUI theme before creating Dock surface windows */
+    HSUITheme init_theme;
+    dock_load_live_theme(&init_theme);
     pthread_mutex_lock(&g_lock);
+    dock_apply_theme_to_state_locked(&init_theme);
     dock_update_metrics_locked();
+    int init_x = g_dock_x, init_y = g_dock_y, init_w = g_dock_w, init_h = g_dock_h;
+    int init_pill_y = g_dock_y + g_pill_y_local, init_pill_h = g_pill_h_px;
+    double init_sc = hm_clamp_scale(g_backing_scale);
     pthread_mutex_unlock(&g_lock);
 
-    /* 1. Frosted Dock Pill Backdrop Window (level 20, tight pill bounds; >=20 excludes from CA_MSG_WIN_LIST) */
-    {
-        CGRect pr = CGRectMake(0, 0, (CGFloat)g_dock_w, (CGFloat)g_pill_h_px);
-        CGSRegionRef prgn = NULL;
-        if (SLSNewRegionWithRect(&pr, &prgn) == kSLSErrorSuccess && prgn) {
-            if (SLSNewWindow(g_cid, 2, (float)g_dock_x, (float)(g_dock_y + g_pill_y_local), prgn,
-                             &g_pill_wid) == kSLSErrorSuccess &&
-                g_pill_wid != 0) {
-                g_pill_surf = dock_create_surface(g_dock_w, g_pill_h_px);
-                if (g_pill_surf) {
-                    g_pill_surf_w = g_dock_w;
-                    g_pill_surf_h = g_pill_h_px;
-                    dock_clear_surface(g_pill_surf);
-                    if (dock_sls_set_surface(g_pill_wid, g_pill_surf) == 0) {
-                        dock_sls_set_attrs(g_pill_wid, CA_WIN_ATTR_LEVEL | CA_WIN_ATTR_OPAQUE, 20,
-                                           0);
-                        SLSOrderWindow(g_cid, g_pill_wid, kCGSOrderAbove, 0);
-                    }
-                }
-            }
-            SLSReleaseRegion(prgn);
-        }
+    /* 1. Dock Pill chrome window (HM_WIN_LEVEL_DOCK) */
+    g_pill_win =
+        dock_create_surface_window(HM_SHELL_SURFACE_DOCK, HM_WIN_LEVEL_DOCK, init_x, init_pill_y,
+                                   init_w, init_pill_h, init_sc, false, &init_theme);
+    if (g_pill_win != NULL) {
+        g_pill_x = init_x;
+        g_pill_y = init_pill_y;
+        g_pill_w = init_w;
+        g_pill_h = init_pill_h;
+        g_pill_scale_applied = init_sc;
+        (void)HSUISurfaceWindowShow(g_pill_win);
     }
 
-    /* 2. Transparent Icon/Separator Overlay Window (level 21, NO backdrop) */
-    {
-        CGRect localR = CGRectMake(0, 0, (CGFloat)g_dock_w, (CGFloat)g_dock_h);
-        CGSRegionRef rgn = NULL;
-        if (SLSNewRegionWithRect(&localR, &rgn) != kSLSErrorSuccess || !rgn)
-            return 1;
-        if (SLSNewWindow(g_cid, 2, (float)g_dock_x, (float)g_dock_y, rgn, &g_wid) !=
-                kSLSErrorSuccess ||
-            g_wid == 0) {
-            SLSReleaseRegion(rgn);
-            return 1;
-        }
-        SLSReleaseRegion(rgn);
-    }
-
-    g_surf = dock_create_surface(g_dock_w, g_dock_h);
-    if (!g_surf || dock_sls_set_surface(g_wid, g_surf) != 0)
+    /* 2. Transparent Icon/Separator Overlay Window (HM_WIN_LEVEL_DOCK + 1, no backdrop) */
+    g_icon_win = dock_create_surface_window(HM_SHELL_SURFACE_DOCK, HM_WIN_LEVEL_DOCK + 1, init_x,
+                                            init_y, init_w, init_h, init_sc, true, &init_theme);
+    if (g_icon_win == NULL)
         return 1;
-    g_surf_w = g_dock_w;
-    g_surf_h = g_dock_h;
-    dock_sls_set_attrs(g_wid, CA_WIN_ATTR_LEVEL | CA_WIN_ATTR_OPAQUE, 21, 0);
-    SLSOrderWindow(g_cid, g_wid, kCGSOrderAbove, 0);
+    g_wid = (CGSWindowID)HSUISurfaceWindowGetWindowID(g_icon_win);
+    if (g_wid == 0)
+        return 1;
+    (void)HSUISurfaceWindowShow(g_icon_win);
 
-    /* 3-5. Tooltip (level 22), Stack Popover (level 23), and Context Menu (level 24)
-     * windows are lazily created on first display via dock_ensure_popup_window() to
-     * keep Dock startup latency minimal on both HVF and TCG. */
+    /* 3-5. Tooltip, Stack Popover, and Context Menu windows are lazily created
+     * on first display via HarmonyShellUI HSUISurfaceWindow. */
 
     /* Event-driven main loop wakeup infrastructure (self-pipe + CFRunLoopSource) */
     dock_event_loop_init(&g_event_loop);
@@ -839,21 +843,20 @@ int main(int argc, char **argv) {
                                            (void)tok;
                                            dock_signal_event(DOCK_DIRTY_DISPLAY);
                                        });
-        (void)notify_register_dispatch("org.edenos.harmony.themeChanged", &g_tok_theme, g_notify_q,
-                                       ^(int tok) {
-                                           (void)tok;
-                                           dock_signal_event(DOCK_DIRTY_THEME);
-                                       });
+        g_theme_observer = HSUIThemeObserverCreate(g_notify_q, dock_hsui_theme_cb, NULL);
+        if (g_theme_observer == NULL) {
+            (void)notify_register_dispatch(HSUI_THEME_CHANGED_NOTIFICATION, &g_tok_theme,
+                                           g_notify_q, ^(int tok) {
+                                               (void)tok;
+                                               dock_signal_event(DOCK_DIRTY_THEME);
+                                           });
+        }
         (void)notify_register_dispatch("org.edenos.skylight.serverRestarted", &g_tok_restart,
                                        g_notify_q, ^(int tok) {
                                            (void)tok;
                                            dock_signal_event(DOCK_DIRTY_RESTART);
                                        });
     }
-
-    (void)dock_sync_harmony_state(&g_dark_mode, &g_harmony_family, &g_harmony_accent,
-                                  &g_harmony_blur);
-    g_last_sls_dark = g_dark_mode;
 
     ca_msg_win_list_rep_t wl;
     memset(&wl, 0, sizeof(wl));
@@ -958,6 +961,10 @@ int main(int argc, char **argv) {
         }
     }
 
+    if (g_theme_observer != NULL) {
+        HSUIThemeObserverDestroy(g_theme_observer);
+        g_theme_observer = NULL;
+    }
     if (g_tok_winlist != NOTIFY_TOKEN_INVALID)
         (void)notify_cancel(g_tok_winlist);
     if (g_tok_menubar != NOTIFY_TOKEN_INVALID)
@@ -968,6 +975,10 @@ int main(int argc, char **argv) {
         (void)notify_cancel(g_tok_theme);
     if (g_tok_restart != NOTIFY_TOKEN_INVALID)
         (void)notify_cancel(g_tok_restart);
+    if (g_notify_q != NULL) {
+        dispatch_sync(g_notify_q, ^{
+                      });
+    }
     if (g_proc_watcher) {
         dock_proc_watcher_destroy(g_proc_watcher);
         g_proc_watcher = NULL;
@@ -994,24 +1005,26 @@ int main(int argc, char **argv) {
     }
     if (hid != NULL)
         CFRelease(hid);
-    if (g_tip_wid != 0)
-        SLSOrderWindow(g_cid, g_tip_wid, kCGSOrderOut, 0);
-    if (g_tip_surf)
-        CFRelease(g_tip_surf);
-    if (g_ctx_wid != 0)
-        SLSOrderWindow(g_cid, g_ctx_wid, kCGSOrderOut, 0);
-    if (g_ctx_surf)
-        CFRelease(g_ctx_surf);
-    if (g_stack_wid != 0)
-        SLSOrderWindow(g_cid, g_stack_wid, kCGSOrderOut, 0);
-    if (g_stack_surf)
-        CFRelease(g_stack_surf);
-    if (g_pill_wid != 0)
-        SLSOrderWindow(g_cid, g_pill_wid, kCGSOrderOut, 0);
-    if (g_pill_surf)
-        CFRelease(g_pill_surf);
-    SLSOrderWindow(g_cid, g_wid, kCGSOrderOut, 0);
-    if (g_surf)
-        CFRelease(g_surf);
+    if (g_tip_win != NULL) {
+        HSUISurfaceWindowDestroy(g_tip_win);
+        g_tip_win = NULL;
+    }
+    if (g_ctx_win != NULL) {
+        HSUISurfaceWindowDestroy(g_ctx_win);
+        g_ctx_win = NULL;
+    }
+    if (g_stack_win != NULL) {
+        HSUISurfaceWindowDestroy(g_stack_win);
+        g_stack_win = NULL;
+    }
+    if (g_pill_win != NULL) {
+        HSUISurfaceWindowDestroy(g_pill_win);
+        g_pill_win = NULL;
+    }
+    if (g_icon_win != NULL) {
+        HSUISurfaceWindowDestroy(g_icon_win);
+        g_icon_win = NULL;
+    }
+    g_wid = 0;
     return 0;
 }

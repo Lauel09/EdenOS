@@ -69,14 +69,14 @@ static void dock_handle_left_click(int sx, int sy) {
     pthread_mutex_lock(&g_lock);
     if (g_ctx_open) {
         if (sx >= g_ctx_x && sx < g_ctx_x + g_ctx_w && sy >= g_ctx_y && sy < g_ctx_y + g_ctx_h) {
-            int ly = sy - g_ctx_y;
-            for (int i = 0; i < g_ctx_item_count; i++) {
-                if (!g_ctx_items[i].is_sep && g_ctx_items[i].enabled && ly >= g_ctx_items[i].y0 &&
-                    ly < g_ctx_items[i].y1) {
-                    ctx_act = g_ctx_items[i].action;
-                    ctx_tgt = g_ctx_target;
-                    break;
-                }
+            double sc = hm_clamp_scale(g_backing_scale);
+            HSUIPointPt pt = {hm_px_to_pt((double)(sx - g_ctx_x), sc),
+                              hm_px_to_pt((double)(sy - g_ctx_y), sc)};
+            int hit = HSUIControlsHitTest(&g_ctx_layout, pt);
+            if (hit >= 0 && hit < g_ctx_item_count && !g_ctx_items[hit].is_sep &&
+                g_ctx_items[hit].enabled) {
+                ctx_act = g_ctx_items[hit].action;
+                ctx_tgt = g_ctx_target;
             }
         }
         handled_ctx = 1;
@@ -308,13 +308,13 @@ void dock_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef event) 
             int nr = -1;
             if (g_cur_x >= g_ctx_x && g_cur_x < g_ctx_x + g_ctx_w && g_cur_y >= g_ctx_y &&
                 g_cur_y < g_ctx_y + g_ctx_h) {
-                int ly = g_cur_y - g_ctx_y;
-                for (int i = 0; i < g_ctx_item_count; i++) {
-                    if (!g_ctx_items[i].is_sep && g_ctx_items[i].enabled &&
-                        ly >= g_ctx_items[i].y0 && ly < g_ctx_items[i].y1) {
-                        nr = i;
-                        break;
-                    }
+                double sc = hm_clamp_scale(g_backing_scale);
+                HSUIPointPt pt = {hm_px_to_pt((double)(g_cur_x - g_ctx_x), sc),
+                                  hm_px_to_pt((double)(g_cur_y - g_ctx_y), sc)};
+                int hit = HSUIControlsHitTest(&g_ctx_layout, pt);
+                if (hit >= 0 && hit < g_ctx_item_count && !g_ctx_items[hit].is_sep &&
+                    g_ctx_items[hit].enabled) {
+                    nr = hit;
                 }
             }
             if (nr != g_ctx_hover_row) {

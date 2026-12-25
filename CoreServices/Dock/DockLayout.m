@@ -138,8 +138,12 @@ void dock_sync_window_bounds(void) {
     int do_bounds = 0, do_rect = 0;
     int dx = 0, dy = 0, dw = 0, dh = 0;
     int rx = 0, ry = 0, rw = 0, rh = 0;
+    double sc = 1.0;
+    HSUISurfaceWindow *icon_win = NULL;
 
     pthread_mutex_lock(&g_lock);
+    sc = hm_clamp_scale(g_backing_scale);
+    icon_win = g_icon_win;
     if (g_dock_bounds_dirty) {
         g_dock_bounds_dirty = 0;
         do_bounds = 1;
@@ -158,9 +162,10 @@ void dock_sync_window_bounds(void) {
     }
     pthread_mutex_unlock(&g_lock);
 
-    if (do_bounds && g_wid != 0 && dw > 0 && dh > 0) {
-        dock_set_window_bounds(g_wid, dx, dy, dw, dh);
-        (void)dock_ensure_surface_size(&g_surf, &g_surf_w, &g_surf_h, g_wid, dw, dh);
+    if (do_bounds && icon_win != NULL && dw > 0 && dh > 0) {
+        (void)HSUISurfaceWindowSetFrame(icon_win, hm_px_to_pt((double)dx, sc),
+                                        hm_px_to_pt((double)dy, sc), hm_px_to_pt((double)dw, sc),
+                                        hm_px_to_pt((double)dh, sc), sc);
     }
     if (do_rect && g_cid != 0) {
         (void)SLSSetDockRect(g_cid, CGRectMake((CGFloat)rx, (CGFloat)ry, (CGFloat)rw, (CGFloat)rh));

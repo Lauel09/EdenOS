@@ -2,11 +2,11 @@ PROG = Dock
 MAN =
 MK_WERROR = no
 MK_PIE = no
-SRCS = main.m DockLaunchGuard.c DockProcessWatcher.c DockEventLoop.c DockLayout.m DockRenderer.m \
-	DockProcessTracker.m DockWindowTracker.m DockTooltip.m DockContextMenu.m DockStackPopover.m \
-	DockIPCServer.m DockInput.m
+SRCS = main.m DockLaunchGuard.c DockProcessWatcher.c DockEventLoop.c DockSurfaceDraw.c \
+	DockLayout.m DockRenderer.m DockProcessTracker.m DockWindowTracker.m DockTooltip.m \
+	DockContextMenu.m DockStackPopover.m DockIPCServer.m DockInput.m
 CFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
-	-I${.CURDIR} -I${.CURDIR}/../SkyLightServer -I${ROOT_SOURCE_DIR}/Frameworks \
+	-I${.CURDIR} -I${.CURDIR}/.. -I${.CURDIR}/../SkyLightServer -I${ROOT_SOURCE_DIR}/Frameworks \
 	-I${ROOT_SOURCE_DIR}/include -I${SYSROOT_DIR}/usr/include \
 	-iframework ${EDEN_SDKROOT}/System/Library/Frameworks \
 	-iframework ${SYSROOT_DIR}/System/Library/Frameworks \

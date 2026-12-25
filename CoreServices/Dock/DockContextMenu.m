@@ -7,102 +7,101 @@
 
 #include "DockInternal.h"
 
+typedef struct dock_ctx_draw_ctx {
+    const HSUITheme *theme;
+    const HSUIPopoverItem *items;
+    const HSUILayoutResult *layout;
+    const HSUIControlsState *state;
+} dock_ctx_draw_ctx_t;
+
+static void dock_ctx_draw_cb(HSUICanvas *canvas, void *userCtx) {
+    const dock_ctx_draw_ctx_t *ctx = (const dock_ctx_draw_ctx_t *)userCtx;
+    if (!ctx || !ctx->theme || !ctx->items || !ctx->layout || !ctx->state)
+        return;
+    (void)dock_surface_draw_ctx_menu(canvas, ctx->theme, ctx->items, ctx->layout, ctx->state);
+}
+
+static void dock_build_ctx_hsui_items(const dock_ctx_item_t *src, int count, HSUIPopoverItem *dst) {
+    for (int i = 0; i < count; i++) {
+        memset(&dst[i], 0, sizeof(dst[i]));
+        dst[i].itemId = src[i].action;
+        if (src[i].is_sep) {
+            dst[i].kind = HSUIControlKindSeparator;
+            dst[i].enabled = false;
+        } else {
+            dst[i].kind = HSUIControlKindMenuRow;
+            dst[i].enabled = (src[i].enabled != 0);
+            dst[i].label = src[i].label;
+        }
+    }
+}
+
 void dock_render_ctx(void) {
-    int W = 0, H = 0, item_count = 0, hover_row = -1;
-    int dark_mode = 0;
-    uint32_t harmony_family = 0, harmony_blur = 0;
+    int W = 0, H = 0, X = 0, Y = 0, item_count = 0, hover_row = -1;
     double raw_scale = 1.0;
-    dock_ctx_item_t items[CTX_MAX_ITEMS];
+    HSUITheme theme_snap;
+    dock_ctx_item_t local_items[CTX_MAX_ITEMS];
+    HSUIPopoverItem hsui_items[CTX_MAX_ITEMS];
+    HSUILayoutResult layout_snap;
+    HSUIControlsState state_snap;
+    HSUISurfaceWindow *win = NULL;
 
     pthread_mutex_lock(&g_lock);
-    if (!g_ctx_surf || g_ctx_wid == 0 || !g_ctx_open) {
+    if (!g_ctx_win || !g_ctx_open) {
         pthread_mutex_unlock(&g_lock);
         return;
     }
+    X = g_ctx_x;
+    Y = g_ctx_y;
     W = g_ctx_w;
     H = g_ctx_h;
     item_count = g_ctx_item_count;
     if (item_count > CTX_MAX_ITEMS)
         item_count = CTX_MAX_ITEMS;
-    memcpy(items, g_ctx_items, (size_t)item_count * sizeof(items[0]));
+    memcpy(local_items, g_ctx_items, (size_t)item_count * sizeof(local_items[0]));
     hover_row = g_ctx_hover_row;
-    dark_mode = g_dark_mode;
-    harmony_family = g_harmony_family;
-    harmony_blur = g_harmony_blur;
     raw_scale = g_backing_scale;
+    theme_snap = g_theme;
+    win = g_ctx_win;
+    dock_build_ctx_hsui_items(g_ctx_items, item_count, g_ctx_hsui_items);
+    if (HSUIPopoverLayoutCompute(&g_theme, HM_SHELL_SURFACE_MENU, (double)CTX_MENU_W,
+                                 g_ctx_hsui_items, (size_t)item_count, &g_ctx_layout)) {
+        double sc = hm_clamp_scale(g_backing_scale);
+        for (int i = 0; i < item_count && (size_t)i < g_ctx_layout.itemCount; i++) {
+            const HSUIRectPt *r = g_ctx_items[i].is_sep ? &g_ctx_layout.items[i].framePt
+                                                        : &g_ctx_layout.items[i].hitRectPt;
+            g_ctx_items[i].y0 = hm_pt_to_px(r->y, sc);
+            g_ctx_items[i].y1 = hm_pt_to_px(r->y + r->height, sc);
+        }
+    }
+    layout_snap = g_ctx_layout;
+    HSUIControlsStateInit(&g_ctx_state);
+    g_ctx_state.hoveredIndex = hover_row;
+    state_snap = g_ctx_state;
     dock_write_ready_file_locked();
     pthread_mutex_unlock(&g_lock);
 
-    dock_init_coretext_once();
+    if (!theme_snap.valid)
+        dock_surface_fallback_theme(&theme_snap, 0, CUIHarmonyThemeFamilyModern, 0);
+    if (!layout_snap.valid)
+        return;
 
+    dock_build_ctx_hsui_items(local_items, item_count, hsui_items);
     double sc = hm_clamp_scale(raw_scale);
-    /* Sync Harmony backdrop appearance + tight bounds */
-    float ctx_rad = (float)(((harmony_family == CUIHarmonyThemeFamilyClassic) ? 4.0 : 10.0) * sc);
-    float ctx_blur = harmony_blur ? (float)(22.0 * sc) : 0.0f;
-    (void)SLSWindowSetBackdropMaterial(
-        g_cid, g_ctx_wid, SLBackdropMaterialMenu,
-        dark_mode ? SLBackdropAppearanceDark : SLBackdropAppearanceLight, ctx_blur, ctx_rad, -1.0f);
-    (void)SLSSetWindowShadowAndRimParameters(g_cid, g_ctx_wid, 14.0 * sc, 0.32, 0, 5.0 * sc, 1);
-
-    if (dock_ensure_surface_size(&g_ctx_surf, &g_ctx_surf_w, &g_ctx_surf_h, g_ctx_wid, W, H) != 0)
-        return;
-    if (IOSurfaceLock(g_ctx_surf, 0, NULL) != KERN_SUCCESS)
-        return;
-    size_t bpr = IOSurfaceGetBytesPerRow(g_ctx_surf);
-    /* Clear to fully transparent — SkyLight compositor provides the frosted glass */
-    uint8_t *base = eden_back_buffer_begin(&g_back, bpr * (size_t)H);
-    if (!base) {
-        IOSurfaceUnlock(g_ctx_surf, 0, NULL);
-        return;
-    }
-
-    uint8_t fg_r = dark_mode ? 242 : 24;
-    uint8_t fg_g = dark_mode ? 245 : 28;
-    uint8_t fg_b = dark_mode ? 250 : 38;
-    uint8_t dim_r = dark_mode ? 136 : 142;
-    uint8_t dim_g = dark_mode ? 142 : 148;
-    uint8_t dim_b = dark_mode ? 154 : 160;
-    uint8_t sep_r = dark_mode ? 255 : 0;
-    uint8_t sep_g = dark_mode ? 255 : 0;
-    uint8_t sep_b = dark_mode ? 255 : 0;
-    uint8_t sep_a = dark_mode ? 38 : 30;
-    uint8_t sel_r = 15, sel_g = 118, sel_b = 110;
-    dock_get_accent_rgb(&sel_r, &sel_g, &sel_b);
-
-    int sep_inset = hm_pt_to_px(12.0, sc);
-    int sep_h = (sc >= 1.5) ? 2 : 1;
-    int hov_inset = hm_pt_to_px(5.0, sc);
-    int hov_pad_y = hm_pt_to_px(1.0, sc);
-    int hov_rad = hm_pt_to_px(5.0, sc);
-    int txt_x = hm_pt_to_px(14.0, sc);
-
-    for (int i = 0; i < item_count; i++) {
-        dock_ctx_item_t *it = &items[i];
-        if (it->is_sep) {
-            int sy = (it->y0 + it->y1) / 2;
-            fill_rrect(base, bpr, W, H, sep_inset, sy, W - sep_inset * 2, sep_h, 0, sep_r, sep_g,
-                       sep_b, sep_a);
-            continue;
-        }
-        int hov = (i == hover_row && it->enabled);
-        if (hov) {
-            fill_rrect(base, bpr, W, H, hov_inset, it->y0 + hov_pad_y, W - hov_inset * 2,
-                       (it->y1 - it->y0) - hov_pad_y * 2, hov_rad, sel_r, sel_g, sel_b, 255);
-        }
-        uint8_t tr = hov ? 255 : (it->enabled ? fg_r : dim_r);
-        uint8_t tg = hov ? 255 : (it->enabled ? fg_g : dim_g);
-        uint8_t tb = hov ? 255 : (it->enabled ? fg_b : dim_b);
-        dock_draw_ct_text(base, bpr, W, H, it->label, g_font_ctx, txt_x, it->y0, W - txt_x * 2,
-                          it->y1 - it->y0, 0, (double)(W - txt_x * 2), tr, tg, tb, 255);
-    }
-
-    eden_back_buffer_end(&g_back, IOSurfaceGetBaseAddress(g_ctx_surf), bpr * (size_t)H);
-    IOSurfaceUnlock(g_ctx_surf, 0, NULL);
-    dock_sls_flush(g_ctx_wid, W, H);
+    (void)HSUISurfaceWindowSetFrame(win, hm_px_to_pt((double)X, sc), hm_px_to_pt((double)Y, sc),
+                                    hm_px_to_pt((double)W, sc), hm_px_to_pt((double)H, sc), sc);
+    (void)HSUISurfaceWindowApplyTheme(win, &theme_snap);
+    dock_ctx_draw_ctx_t dctx = {
+        .theme = &theme_snap,
+        .items = hsui_items,
+        .layout = &layout_snap,
+        .state = &state_snap,
+    };
+    (void)HSUISurfaceWindowDraw(win, dock_ctx_draw_cb, &dctx);
 }
 
 void dock_close_ctx(void) {
-    CGSWindowID wid = 0;
+    HSUISurfaceWindow *win = NULL;
     pthread_mutex_lock(&g_lock);
     if (!g_ctx_open) {
         pthread_mutex_unlock(&g_lock);
@@ -112,14 +111,15 @@ void dock_close_ctx(void) {
     g_ctx_needs_order_out = 0;
     g_ctx_tile_idx = -1;
     g_ctx_hover_row = -1;
+    g_ctx_state.hoveredIndex = -1;
     g_hover_active = 0;
     g_hover_local_x = -1;
     g_hover_idx = -1;
-    wid = g_ctx_wid;
+    win = g_ctx_win;
     pthread_mutex_unlock(&g_lock);
 
-    if (wid != 0)
-        SLSOrderWindow(g_cid, wid, kCGSOrderOut, 0);
+    if (win != NULL)
+        (void)HSUISurfaceWindowHide(win);
     dock_render();
 }
 
@@ -127,6 +127,7 @@ void dock_open_ctx(int tile_idx) {
     dock_close_stack();
 
     double raw_scale = 1.0;
+    HSUITheme theme_snap;
     pthread_mutex_lock(&g_lock);
     if (tile_idx < 0 || tile_idx >= g_tile_count ||
         g_tiles[tile_idx].kind == DOCK_TILE_STACK_APPS ||
@@ -135,17 +136,15 @@ void dock_open_ctx(int tile_idx) {
         return;
     }
     raw_scale = g_backing_scale;
+    theme_snap = g_theme;
     pthread_mutex_unlock(&g_lock);
+
+    if (!theme_snap.valid)
+        dock_surface_fallback_theme(&theme_snap, 0, CUIHarmonyThemeFamilyModern, 0);
 
     double sc = hm_clamp_scale(raw_scale);
     int menu_w = hm_pt_to_px((double)CTX_MENU_W, sc);
     int max_h = hm_pt_to_px((double)CTX_MAX_H, sc);
-    int pad_y = hm_pt_to_px((double)CTX_PAD_Y, sc);
-    int row_h = hm_pt_to_px((double)CTX_ROW_H, sc);
-    int sep_h = hm_pt_to_px(9.0, sc);
-    if (!dock_ensure_popup_window(&g_ctx_wid, &g_ctx_surf, &g_ctx_surf_w, &g_ctx_surf_h, menu_w,
-                                  max_h, 24))
-        return;
 
     int ctx_x = 0, ctx_y = 0, ctx_w = 0, ctx_h = 0;
     char target_name[64];
@@ -163,24 +162,17 @@ void dock_open_ctx(int tile_idx) {
     g_ctx_item_count = 0;
     g_ctx_hover_row = -1;
 
-    int y = pad_y;
     /* Row 0: Open or Show */
     dock_ctx_item_t *it = &g_ctx_items[g_ctx_item_count++];
     memset(it, 0, sizeof(*it));
     it->action = CTX_ACT_OPEN_OR_SHOW;
     it->enabled = 1;
     snprintf(it->label, sizeof(it->label), "%s", g_ctx_target.is_running ? "Show" : "Open");
-    it->y0 = y;
-    it->y1 = y + row_h;
-    y += row_h;
 
     /* Separator */
     it = &g_ctx_items[g_ctx_item_count++];
     memset(it, 0, sizeof(*it));
     it->is_sep = 1;
-    it->y0 = y;
-    it->y1 = y + sep_h;
-    y += sep_h;
 
     /* Options -> Keep in Dock / Remove from Dock */
     it = &g_ctx_items[g_ctx_item_count++];
@@ -194,31 +186,36 @@ void dock_open_ctx(int tile_idx) {
         it->enabled = (g_ctx_target.app_path[0] != '\0');
         snprintf(it->label, sizeof(it->label), "Keep in Dock");
     }
-    it->y0 = y;
-    it->y1 = y + row_h;
-    y += row_h;
 
     /* Quit (when running) */
     if (g_ctx_target.is_running) {
         it = &g_ctx_items[g_ctx_item_count++];
         memset(it, 0, sizeof(*it));
         it->is_sep = 1;
-        it->y0 = y;
-        it->y1 = y + sep_h;
-        y += sep_h;
 
         it = &g_ctx_items[g_ctx_item_count++];
         memset(it, 0, sizeof(*it));
         it->action = CTX_ACT_QUIT;
         it->enabled = 1;
         snprintf(it->label, sizeof(it->label), "Quit");
-        it->y0 = y;
-        it->y1 = y + row_h;
-        y += row_h;
+    }
+
+    dock_build_ctx_hsui_items(g_ctx_items, g_ctx_item_count, g_ctx_hsui_items);
+    HSUIControlsStateInit(&g_ctx_state);
+    if (!HSUIPopoverLayoutCompute(&theme_snap, HM_SHELL_SURFACE_MENU, (double)CTX_MENU_W,
+                                  g_ctx_hsui_items, (size_t)g_ctx_item_count, &g_ctx_layout)) {
+        pthread_mutex_unlock(&g_lock);
+        return;
+    }
+    for (int i = 0; i < g_ctx_item_count && (size_t)i < g_ctx_layout.itemCount; i++) {
+        const HSUIRectPt *r = g_ctx_items[i].is_sep ? &g_ctx_layout.items[i].framePt
+                                                    : &g_ctx_layout.items[i].hitRectPt;
+        g_ctx_items[i].y0 = hm_pt_to_px(r->y, sc);
+        g_ctx_items[i].y1 = hm_pt_to_px(r->y + r->height, sc);
     }
 
     g_ctx_w = menu_w;
-    g_ctx_h = y + pad_y;
+    g_ctx_h = hm_pt_to_px(g_ctx_layout.totalHeightPt, sc);
     if (g_ctx_h > max_h)
         g_ctx_h = max_h;
 
@@ -245,15 +242,23 @@ void dock_open_ctx(int tile_idx) {
     snprintf(target_name, sizeof(target_name), "%s", g_ctx_target.name);
     pthread_mutex_unlock(&g_lock);
 
-    dock_set_window_bounds(g_ctx_wid, ctx_x, ctx_y, ctx_w, ctx_h);
+    if (!g_ctx_win) {
+        g_ctx_win = dock_create_surface_window(HM_SHELL_SURFACE_MENU, HM_WIN_LEVEL_POPUP_MENU,
+                                               ctx_x, ctx_y, ctx_w, ctx_h, sc, false, &theme_snap);
+        if (!g_ctx_win) {
+            pthread_mutex_lock(&g_lock);
+            g_ctx_open = 0;
+            pthread_mutex_unlock(&g_lock);
+            return;
+        }
+    }
+
     dock_render_ctx();
-    SLSOrderWindow(g_cid, g_ctx_wid, kCGSOrderAbove, 0);
+    (void)HSUISurfaceWindowShow(g_ctx_win);
     dock_render();
     fprintf(stderr, "DOCK: context menu opened tile=%s rect=(%d,%d %dx%d)\n", target_name, ctx_x,
             ctx_y, ctx_w, ctx_h);
 }
-
-/* ---- /Applications & ~/Downloads Frosted Stack Popover ---- */
 
 void dock_execute_ctx_action(int action, const dock_tile_t *target) {
     if (action == CTX_ACT_OPEN_OR_SHOW) {

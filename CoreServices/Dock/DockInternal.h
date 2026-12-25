@@ -14,6 +14,7 @@
 #include <string.h>
 #include <strings.h>
 #include <stdint.h>
+#include <stdbool.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <errno.h>
@@ -42,13 +43,13 @@
 #include "SkyLight/SkyLight.h"
 #import <CoreUI/CoreUI.h>
 #import <CoreUI/HarmonyTheme.h>
-#import <CoreUI/CoreUISymbols.h>
+#include <HarmonyShellUI/HarmonyShellUI.h>
 #include "CoreServices/LaunchServices/LaunchServices.h"
 #include "../SkyLightServer/CARenderProto.h"
 #include "eden/HarmonyMetrics.h"
-#include "eden/SurfaceBackBuffer.h"
 #include "eden/EdenDiag.h"
 #include "DockIPC.h"
+#include "DockSurfaceDraw.h"
 
 #define DOCK_MAX_TILES 24
 #define DOCK_MAX_PINNED 16
@@ -56,7 +57,6 @@
 #define DOCK_MAX_STACK_APPS 16
 #define DOCK_ICON_CACHE_SZ 32
 #define DOCK_ICON_TEX_DIM 128
-#define DOCK_SYM_CACHE_SZ 32
 
 #define DOCK_TILE_BASE 44
 #define DOCK_TILE_GAP 10
@@ -125,13 +125,6 @@ typedef struct dock_icon_entry {
     uint32_t pixels[DOCK_ICON_TEX_DIM * DOCK_ICON_TEX_DIM]; /* premul BGRA */
 } dock_icon_entry_t;
 
-typedef struct dock_sym_entry {
-    int used;
-    char key[96];
-    int dim;
-    uint32_t *pixels; /* dim * dim premul BGRA */
-} dock_sym_entry_t;
-
 typedef struct dock_ctx_item {
     int action;
     int enabled;
@@ -156,26 +149,11 @@ typedef struct dock_stack_app {
     uint8_t cr, cg, cb;
 } dock_stack_app_t;
 
-/* ---- Dynamic CoreUI & CoreText Bindings (works with both Makefile & direct clang gates) ---- */
-
-typedef const void *dock_CTFontRef;
-typedef const void *dock_CTLineRef;
-typedef uint32_t dock_CTLineTruncationType;
-enum { DOCK_CT_TRUNCATION_END = 1 };
-
 typedef struct dock_badge_entry {
     int used;
     char key[64];
     char badge[DOCK_BADGE_MAX];
 } dock_badge_entry_t;
-
-/* Shared CoreUI / CoreText font handles (defined in DockRenderer.m) */
-extern dock_CTFontRef g_font_tip;
-extern dock_CTFontRef g_font_ctx;
-extern dock_CTFontRef g_font_hdr;
-extern dock_CTFontRef g_font_hdr_sub;
-extern dock_CTFontRef g_font_stack;
-extern dock_CTFontRef g_font_badge;
 
 /* Shared global Dock state (defined in main.m) */
 extern double g_backing_scale;
@@ -192,23 +170,27 @@ extern int g_prefs_loaded;
 
 extern dock_icon_entry_t g_icon_cache[DOCK_ICON_CACHE_SZ];
 extern uint64_t g_icon_clock;
-extern dock_sym_entry_t g_sym_cache[DOCK_SYM_CACHE_SZ];
 
 extern mach_port_t g_carender;
 extern CGSConnectionID g_cid;
 
-extern CGSWindowID g_pill_wid;
-extern IOSurfaceRef g_pill_surf;
-extern int g_pill_surf_w, g_pill_surf_h;
+/* Live HarmonyShellUI theme state */
+extern HSUITheme g_theme;
+extern HSUIThemeObserver *g_theme_observer;
+extern HSUITheme g_pending_observer_theme;
+extern int g_has_pending_observer_theme;
+extern uint32_t g_theme_gen;
+
+/* HarmonyShellUI surface windows */
+extern HSUISurfaceWindow *g_pill_win;
 extern int g_pill_x, g_pill_y, g_pill_w, g_pill_h;
-extern int g_pill_dark_applied;
-extern int g_pill_family_applied;
-extern int g_pill_blur_applied;
+extern double g_pill_scale_applied;
+extern uint32_t g_pill_theme_gen;
 
-extern CGSWindowID g_wid;
-extern IOSurfaceRef g_surf;
-extern int g_surf_w, g_surf_h;
+extern HSUISurfaceWindow *g_icon_win;
+extern CGSWindowID g_wid; /* HSUISurfaceWindowGetWindowID(g_icon_win) */
 
+/* Dynamic logical-pt -> pixel Dock geometry (HarmonyMetrics.h, P1-LIVE-4) */
 extern int g_tile_base_px;
 extern int g_tile_gap_px;
 extern int g_sep_gap_px;
@@ -218,26 +200,19 @@ extern int g_pill_y_local;
 extern float g_mag_radius_px;
 extern int g_dock_rect_x, g_dock_rect_y, g_dock_rect_w, g_dock_rect_h;
 
-extern CGSWindowID g_tip_wid;
-extern IOSurfaceRef g_tip_surf;
-extern int g_tip_surf_w, g_tip_surf_h;
+extern HSUISurfaceWindow *g_tip_win;
 extern int g_tip_visible;
 extern int g_tip_x, g_tip_y, g_tip_w, g_tip_h;
-extern int g_tip_dark_applied;
-extern int g_tip_family_applied;
-extern int g_tip_blur_applied;
+extern uint32_t g_tip_theme_gen;
 extern char g_tip_text_applied[128];
 extern int g_tip_render_w, g_tip_render_h;
-extern int g_tip_render_dark;
 extern double g_tip_render_scale;
 extern int g_hover_render_pending;
 extern int g_hover_render_urgent;
 extern uint64_t g_last_hover_render_ms;
 extern uint64_t g_last_rendered_layout_hash;
 
-extern CGSWindowID g_ctx_wid;
-extern IOSurfaceRef g_ctx_surf;
-extern int g_ctx_surf_w, g_ctx_surf_h;
+extern HSUISurfaceWindow *g_ctx_win;
 extern int g_ctx_open;
 extern int g_ctx_x, g_ctx_y, g_ctx_w, g_ctx_h;
 extern int g_ctx_tile_idx;
@@ -245,10 +220,11 @@ extern dock_tile_t g_ctx_target;
 extern dock_ctx_item_t g_ctx_items[CTX_MAX_ITEMS];
 extern int g_ctx_item_count;
 extern int g_ctx_hover_row;
+extern HSUIPopoverItem g_ctx_hsui_items[CTX_MAX_ITEMS];
+extern HSUILayoutResult g_ctx_layout;
+extern HSUIControlsState g_ctx_state;
 
-extern CGSWindowID g_stack_wid;
-extern IOSurfaceRef g_stack_surf;
-extern int g_stack_surf_w, g_stack_surf_h;
+extern HSUISurfaceWindow *g_stack_win;
 extern int g_stack_open;
 extern dock_tile_kind_t g_stack_kind;
 extern int g_stack_x, g_stack_y, g_stack_w, g_stack_h;
@@ -262,7 +238,6 @@ extern int g_dock_x, g_dock_y, g_dock_w, g_dock_h;
 extern int g_cur_x, g_cur_y;
 extern uint64_t g_last_hid_move_ms;
 extern uint64_t g_last_abs_hid_ms;
-extern eden_back_buffer_t g_back;
 extern uint32_t g_prev_btn;
 extern uint64_t g_btn_senders[4];
 extern uint32_t g_btn_masks[4];
@@ -274,7 +249,6 @@ extern int g_hover_active;
 extern int g_hover_local_x;
 extern int g_press_idx;
 extern int g_dark_mode;
-extern int g_last_sls_dark;
 extern uint32_t g_harmony_family;
 extern uint32_t g_harmony_accent;
 extern uint32_t g_harmony_blur;
