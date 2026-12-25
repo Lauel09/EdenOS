@@ -482,6 +482,8 @@ static uint32_t D6Get32(const uint8_t *p) {
 }
 
 -initWithCGColorSpace:(CGColorSpaceRef)cgColorSpace {
+    if (cgColorSpace == NULL)
+        return nil;
     self = [super init];
     if (self == nil)
         return nil;
@@ -545,6 +547,23 @@ static uint32_t D6Get32(const uint8_t *p) {
 
 -(NSInteger)_d2Kind {
     return _kind;
+}
+
+- (BOOL)isEqual:(id)object {
+    if (self == object)
+        return YES;
+    if (![object isKindOfClass:[NSColorSpace class]])
+        return NO;
+    NSColorSpace *other = (NSColorSpace *)object;
+    if (_cgColorSpace == other->_cgColorSpace && _cgColorSpace != NULL)
+        return YES;
+    if (_model != other->_model ||
+        _numberOfColorComponents != other->_numberOfColorComponents)
+        return NO;
+    if (_localizedName == other->_localizedName)
+        return YES;
+    return _localizedName != nil &&
+           [_localizedName isEqualToString:other->_localizedName];
 }
 
 + (BOOL)supportsSecureCoding {
