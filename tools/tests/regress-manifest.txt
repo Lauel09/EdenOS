@@ -333,3 +333,4 @@ tier1 | APPKIT-titlebar-corners | arm64 | sh tools/tests/HB-APPKIT-titlebar-corn
 tier1 | SKYLIGHT-window-corner-alpha | arm64 | sh tools/tests/HB-SKYLIGHT-window-corner-alpha-gate.sh --arch {ARCH}
 tier1 | APPKIT-nsworkspace-launch-activation | arm64 | sh tools/tests/HB-APPKIT-nsworkspace-launch-activation-gate.sh --arch {ARCH}
 tier1 | APPKIT-arrange-in-front | arm64 | sh tools/tests/HB-APPKIT-arrange-in-front-gate.sh --arch {ARCH}
+tier1 | LD64-export-trie | host | sh tools/tests/HB-LD64-export-trie-gate.sh --arch both

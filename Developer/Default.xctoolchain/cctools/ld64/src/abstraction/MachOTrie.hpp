@@ -341,21 +341,23 @@ static inline void processExportNode(const uint8_t* const start, const uint8_t* 
 	if ( terminalSize != 0 ) {
 		EntryWithOffset e;
 		e.nodeOffset = p-start;
-		e.entry.name = strdup(cummulativeString);
-		e.entry.flags = read_uleb128(p, end);
+		e.entry.flags = read_uleb128(p, children);
 		if ( e.entry.flags & EXPORT_SYMBOL_FLAGS_REEXPORT ) {
 			e.entry.address = 0;
-			e.entry.other = read_uleb128(p, end); // dylib ordinal
+			e.entry.other = read_uleb128(p, children); // dylib ordinal
+			if ( p >= children || memchr(p, '\0', (size_t)(children - p)) == NULL )
+				throw "malformed trie, re-export importName extends beyond terminal data";
 			e.entry.importName = (char*)p;
 		}
 		else {
-			e.entry.address = read_uleb128(p, end); 
+			e.entry.address = read_uleb128(p, children); 
 			if ( e.entry.flags & EXPORT_SYMBOL_FLAGS_STUB_AND_RESOLVER )
-				e.entry.other = read_uleb128(p, end); 
+				e.entry.other = read_uleb128(p, children); 
 			else
 				e.entry.other = 0;
 			e.entry.importName = NULL;
 		}
+		e.entry.name = strdup(cummulativeString);
 		output.push_back(e);
 	}
 	if ( children >= end )
@@ -386,20 +388,26 @@ static inline void processExportNode(const uint8_t* const start, const uint8_t* 
 inline void parseTrie(const uint8_t* start, const uint8_t* end, std::vector<Entry>& output)
 {
 	// empty trie has no entries
-	if ( start == end )
+	if ( start >= end )
 		return;
 	// worst case largest exported symbol names is length of whole trie
-	char* cummulativeString = new char[end-start]; 
+	std::vector<char> cummulativeString(end - start, '\0');
 	std::vector<EntryWithOffset> entries;
 	std::vector<bool> visited(end-start, false);
-	processExportNode(start, start, end, cummulativeString, 0, visited, entries);
+	try {
+		processExportNode(start, start, end, &cummulativeString[0], 0, visited, entries);
+	}
+	catch (...) {
+		for (std::vector<EntryWithOffset>::iterator it = entries.begin(); it != entries.end(); ++it)
+			free((void*)it->entry.name);
+		throw;
+	}
 	// to preserve tie layout order, sort by node offset
 	std::sort(entries.begin(), entries.end());
 	// copy to output
 	output.reserve(entries.size());
 	for (std::vector<EntryWithOffset>::iterator it=entries.begin(); it != entries.end(); ++it)
 		output.push_back(it->entry);
-	delete [] cummulativeString;
 }
 
 
