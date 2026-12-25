@@ -116,10 +116,109 @@ assert_current() { # BINARY SOURCE-DIR
         die "$f is newer than $1: rebuild it and stage it in sysroot-arm64 first"
     done < "$T/newer"
 }
+# arm64 boots System/Library/Kernels/kernelcache (copied to EFI/KERNEL on desktop.esp.img),
+# which embeds the kernel and every staged kext. Verify it is newer than kernel/kext sources
+# and matches the staged kernel and kexts by content (LC_UUID), not just timestamps.
+assert_kernelcache_current() { # SYSROOT [CHECK_SOURCES] [KC_FILE] [REBUILD_SYSROOT]
+    sr="$1"
+    check_src="${2:-1}"
+    kc="${3:-$sr/System/Library/Kernels/kernelcache}"
+    rsr="${4:-$sr}"
+    rebuild="sh tools/tests/B1-kc.sh $rsr (or: sh tools/macbuild.sh --arch arm64 kernelcache)"
+    [ -f "$kc" ] || die "missing $kc: rebuild it with: $rebuild"
+    if [ "$check_src" = 1 ]; then
+        built=$(stat -f %m "$kc")
+        find Kernel/xnu Kernel/Extensions -type f \
+            -not -path 'Kernel/Extensions/IOHIDFamily/hidd/*' \
+            \( -name '*.c' -o -name '*.cpp' -o -name '*.m' -o -name '*.mm' -o -name '*.h' -o -name '*.s' -o -name '*.S' \) \
+            -newer "$kc" > "$T/kc.newer"
+        while IFS= read -r f; do
+            if git diff --quiet HEAD -- "$f"; then
+                ct=$(git log -1 --format=%ct -- "$f" 2>/dev/null || true)
+                if [ -n "$ct" ] && [ "$ct" -le "$built" ]; then continue; fi
+            fi
+            die "$f is newer than System/Library/Kernels/kernelcache: rebuild it with: $rebuild"
+        done < "$T/kc.newer"
+    fi
+    python3 -B - "$sr" "$kc" "$rebuild" <<'PY' || exit 1
+import struct
+import sys
+from pathlib import Path
+
+MH_MAGIC_64 = 0xFEEDFACF
+LC_UUID = 0x1B
+LC_UUID_HDR = struct.pack("<II", LC_UUID, 24)
+
+
+def read_lc_uuid(path):
+    data = path.read_bytes()
+    if len(data) < 32:
+        return None
+    magic, _, _, _, ncmds, _, _, _ = struct.unpack_from("<IIIIIIII", data, 0)
+    if magic != MH_MAGIC_64:
+        return None
+    off = 32
+    for _ in range(ncmds):
+        if off + 8 > len(data):
+            break
+        cmd, cmdsize = struct.unpack_from("<II", data, off)
+        if cmdsize < 8:
+            break
+        if cmd == LC_UUID and cmdsize >= 24:
+            return data[off + 8:off + 24]
+        off += cmdsize
+    return None
+
+
+def fail(msg, rebuild):
+    sys.stderr.write(f"HB-GUI-interact FAIL: {msg}; rebuild it with: {rebuild}\n")
+    sys.exit(1)
+
+
+sr, kc_path, rebuild = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
+kc_data = kc_path.read_bytes()
+if len(kc_data) < 32 or struct.unpack_from("<I", kc_data, 0)[0] != MH_MAGIC_64:
+    fail(f"{kc_path} is not a 64-bit Mach-O kernelcache", rebuild)
+
+kern = sr / "System/Library/Kernels/kernel"
+if not kern.is_file():
+    fail(f"missing staged kernel {kern}", rebuild)
+k_uuid = read_lc_uuid(kern)
+kc_uuid = read_lc_uuid(kc_path)
+if not k_uuid or k_uuid != kc_uuid:
+    fail(
+        f"staged kernel ({k_uuid.hex() if k_uuid else 'no LC_UUID'}) does not match "
+        f"kernelcache ({kc_uuid.hex() if kc_uuid else 'no LC_UUID'})",
+        rebuild,
+    )
+
+ext_dir = sr / "System/Library/Extensions"
+mismatches = []
+for kext in sorted(ext_dir.glob("*.kext")):
+    macos = kext / "Contents/MacOS"
+    if not macos.is_dir():
+        continue
+    for exe in sorted(p for p in macos.iterdir() if p.is_file() and not p.is_symlink()):
+        u = read_lc_uuid(exe)
+        if not u:
+            continue
+        if (LC_UUID_HDR + u) not in kc_data:
+            mismatches.append(f"{kext.name}/{exe.name} ({u.hex()})")
+
+if mismatches:
+    shown = ", ".join(mismatches[:6])
+    extra = f" (+{len(mismatches) - 6} more)" if len(mismatches) > 6 else ""
+    fail(
+        f"staged kext(s) do not match kernelcache {kc_path} (LC_UUID mismatch): {shown}{extra}",
+        rebuild,
+    )
+PY
+}
 
 if [ -n "$GIVEN" ]; then
     SYS="$T/sysroot" IMG="$T/img2" IREF="$T/img.ref"
     cp -cR "$GIVEN" "$SYS"
+    assert_kernelcache_current "$SYS" 0 "$SYS/System/Library/Kernels/kernelcache" "$GIVEN"
 else
     step "Sync private sysroot"
     touch "$T/sync.ref"
@@ -134,6 +233,14 @@ else
         copy_list "$T/sys.list" "$CSYS" "$SYS"
         newer "$W/sync.ref" "$CSDK" > "$T/sdk.list"
         copy_list "$T/sdk.list" "$CSDK" "$SDK"
+        # Copies can preserve old timestamps; sync kernel/kernelcache by content too.
+        for kf in System/Library/Kernels/kernel System/Library/Kernels/kernelcache; do
+            if [ -f "$CSYS/$kf" ] && ! cmp -s "$CSYS/$kf" "$SYS/$kf"; then
+                mkdir -p "$SYS/$(dirname -- "$kf")"
+                cp -p "$CSYS/$kf" "$SYS/$kf"
+                echo "$kf" >> "$T/sys.list"
+            fi
+        done
         # The kernel and kexts are also on the boot volume, so they need a new image.
         if grep -qE '^(System/Library/(Extensions|Kernels|KernelCollections)|EFI|BOOT)/' "$T/sys.list"; then
             rm -f "${W:?}/img.ref"
@@ -147,6 +254,7 @@ else
     assert_current "${KX_GPU:-IOVirtIOGPU.kext}" Kernel/Extensions/IOVirtIOGPU
     KX_HDA=$(cd "$CSYS" && find System/Library/Extensions/EdenIntelHDA.kext -type f -name EdenIntelHDA | head -1)
     assert_current "${KX_HDA:-EdenIntelHDA.kext}" Kernel/Extensions/EdenIntelHDA
+    assert_kernelcache_current "$CSYS" 1
 
     step "Build UI programs from the working tree"
     mkdir -p "$OBJ/tools" "$BUILD/ccache"
@@ -309,9 +417,17 @@ update_img() {
     return $ok
 }
 
+esp_kc_matches() {
+    [ -f "$IMG/desktop.esp.img" ] && [ -f "$SYS/System/Library/Kernels/kernelcache" ] || return 1
+    command -v mcopy >/dev/null 2>&1 || return 1
+    rm -f "$T/esp.kc"
+    mcopy -i "$IMG/desktop.esp.img" ::/EFI/KERNEL "$T/esp.kc" >/dev/null 2>&1 || return 1
+    cmp -s "$SYS/System/Library/Kernels/kernelcache" "$T/esp.kc"
+}
+
 touch "$T/img.new"
 FULL=1
-if [ -f "$IREF" ] && [ -f "$IMG/desktop.hfs.img" ]; then
+if [ -f "$IREF" ] && [ -f "$IMG/desktop.hfs.img" ] && esp_kc_matches; then
     step "Update disk image"
     newer "$IREF" "$SYS" |
         grep -vE '\.(h|swiftinterface|swiftmodule|swiftdoc|tbd|a)$|^System/Library/LaunchDaemons/com\.apple\.WindowServer|^etc/' > "$T/img.list" || true
@@ -326,6 +442,14 @@ if [ $FULL = 1 ]; then
         die "disk image"
     }
     rm -f "${IMG:?}/desktop.img"
+fi
+if command -v mcopy >/dev/null 2>&1; then
+    rm -f "$T/esp.kc"
+    mcopy -i "$IMG/desktop.esp.img" ::/EFI/KERNEL "$T/esp.kc" >/dev/null 2>&1 ||
+        die "boot image $IMG/desktop.esp.img is missing EFI/KERNEL"
+    cmp -s "$SYS/System/Library/Kernels/kernelcache" "$T/esp.kc" ||
+        die "boot image EFI/KERNEL does not match $SYS/System/Library/Kernels/kernelcache"
+    assert_kernelcache_current "$SYS" 0 "$T/esp.kc" "${GIVEN:-$CSYS}"
 fi
 mv -f "$T/img.new" "$IREF"
 mkdir -p "$T/img1"
