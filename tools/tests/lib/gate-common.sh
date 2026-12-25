@@ -97,8 +97,16 @@ gate_init() {
     GATE_TC="$GATE_BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain"
     [ -x "$GATE_TC/usr/bin/clang" ] || \
         GATE_TC="$GATE_BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain"
+    if [ ! -d "$GATE_COORD" ]; then
+        if ! mkdir -p "$GATE_COORD" 2>/dev/null; then
+            GATE_COORD="$GATE_BUILD/.coord"
+            if ! mkdir -p "$GATE_COORD" 2>/dev/null; then
+                GATE_COORD="${TMPDIR:-/tmp}/eden-coord"
+                mkdir -p "$GATE_COORD"
+            fi
+        fi
+    fi
     if [ "${GATE_REQUIRE_TC:-1}" != "0" ]; then
-        mkdir -p "$GATE_COORD"
         [ -x "$GATE_TC/usr/bin/clang" ] || gate_die "EdenOS clang not found in $GATE_TC"
     fi
 
@@ -108,6 +116,7 @@ gate_init() {
 }
 
 gate_acquire_lock() {
+    mkdir -p "$(dirname -- "$GATE_LOCK")"
     while ! mkdir "$GATE_LOCK" 2>/dev/null; do
         _owner_pid=$(awk '{print $2; exit}' "$GATE_LOCK/owner" 2>/dev/null || true)
         if [ -n "$_owner_pid" ] && ! kill -0 "$_owner_pid" 2>/dev/null; then
