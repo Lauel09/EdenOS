@@ -49,6 +49,8 @@ SRCS = \
     NSCollectionViewGridLayout.m \
     NSCollectionView/NSCollectionViewItem.m \
     NSCollectionView/NSCollectionViewLayout.m \
+    NSCollectionView/NSCollectionViewTransitionLayout.m \
+    NSCollectionView/NSCollectionViewUpdateItem.m \
     NSCollectionView/NSCollectionViewFlowLayout.m \
     NSCollectionView/NSCollectionViewCompositionalLayout.m \
     NSColor.subproj/NSColor.m \
@@ -153,6 +155,7 @@ SRCS = \
     NSMeasurementUnit.m \
     NSMenuItemBadge.m \
     NSMediaLibraryBrowserController.m \
+    NSMovie.m \
     NSMenu.subproj/NSMenu.m \
     NSMenu.subproj/NSMenuItem.m \
     NSMenu.subproj/NSMenuView.m \
@@ -379,6 +382,8 @@ HEADERS = \
     NSCollectionViewGridLayout.h \
     NSCollectionView/NSCollectionViewItem.h \
     NSCollectionView/NSCollectionViewLayout.h \
+    NSCollectionView/NSCollectionViewTransitionLayout.h \
+    NSCollectionView/NSCollectionViewUpdateItem.h \
     NSCollectionView/NSCollectionViewFlowLayout.h \
     NSCollectionView/NSCollectionViewCompositionalLayout.h \
     NSColor.subproj/NSColor.h \
@@ -484,6 +489,7 @@ HEADERS = \
     NSMeasurementUnit.h \
     NSMenuItemBadge.h \
     NSMediaLibraryBrowserController.h \
+    NSMovie.h \
     NSMenu.subproj/NSMenu.h \
     NSMenu.subproj/NSMenuItem.h \
     NSMenuToolbarItem.h \
