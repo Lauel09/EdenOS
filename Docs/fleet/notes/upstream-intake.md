@@ -16,9 +16,9 @@ Checked 2026-12-24 against the source of each project. A part is taken only when
 **pearOS-bsd (BSD-2-Clause): only the parts below. Any other part needs the user's decision first.**
 | Part | Source commit | Use |
 |---|---|---|
-| `WindowServer/src/region.c`, `WindowServer/tools` | `2e44b3138` | May be copied after the file check |
+| `WindowServer/src/region.c`, `WindowServer/tools` | `2e44b3138` | May be copied after the file check; `region.c` is not part of the clean-room row |
 | `WindowServer/src/blur.c` | `2e44b3138` | Clean-room only: it calls glass code, so it is not copyable |
-| `WindowServer/{src,include}` for blur, shadows and compositing | `2e44b3138` | Clean-room only (user decision 2026-12-25; spec `Docs/specs/windowserver-compositing.md`) |
+| `WindowServer/{src,include}` for blur, shadows and compositing (except `region.c`) | `2e44b3138` | Clean-room only (user decision 2026-12-25; spec `Docs/specs/windowserver-compositing.md`) |
 | `CoreGraphics/src` | `eebfb072b` | May be copied after the file check; compare with ours on macOS first |
 | `UIFoundation/src` | `b3d78b295` | May be copied after the file check; ours is larger |
 | `SDK/src/QuickLook.m` | `600357939` | May be copied after the file check |
@@ -31,7 +31,7 @@ Checked 2026-12-24 against the source of each project. A part is taken only when
 | `CoreUI` | `30ee3115e` | Not used: `bitmap.c` says it is ported from Apple's vImage, and `CoreGlyphs.car` is GPL-3.0. Keep our own reader |
 | `metal2vulkan`, `glyphs`, `icons-gpl`, `ploader` | - | Never copied (GPL/LGPL) |
 
-**User decision 2026-12-25:** `/Users/ariya/eden-os/WindowServer/{src,include}` may be used for blur, shadows and compositing, clean-room only. `blur.c` calls glass code, so it is clean-room, not copyable; it was removed from the copyable row above. The clean-room spec is `Docs/specs/windowserver-compositing.md`.
+**User decision 2026-12-25:** `/Users/ariya/eden-os/WindowServer/{src,include}` may be used for blur, shadows and compositing, clean-room only. `blur.c` calls glass code, so it is clean-room, not copyable; it was removed from the copyable row above. `region.c` stays under "may be copied after the file check" and is not part of the clean-room row. The clean-room spec is `Docs/specs/windowserver-compositing.md`.
 
 **File check before copying.** Read the whole file, its README and its history. Reject it if it says or shows that it follows closed Apple code: "decompiled", "disassembled", "ported from" a closed framework, internal Apple function names, or addresses. A keyword search alone is not enough: it missed `CoreUI/bitmap.c`. If in doubt, use the clean-room procedure.
 
