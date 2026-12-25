@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: MPL-2.0
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional permission: LICENSES/EdenOS-app-exception.txt
 // FLFileOps.m -- Filesystem operations, pasteboard copy/cut/paste, Trash, volume eject & LaunchServices handoff.
 
 #import "FLFileOps.h"

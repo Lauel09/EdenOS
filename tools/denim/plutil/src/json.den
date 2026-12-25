@@ -16,7 +16,7 @@ fn dom_to_plist(dom: json.Dom, mut doc: PlistDoc) -> Result[int, PlistError] {
         case .String(s):
             return doc.add(.Str(s.clone()))
         case .Array(items):
-            mut out := list()
+            mut out := [..]int{}
             out.reserve(items.len)
             for i in 0..items.len {
                 child := dom_to_plist(items[i], mut doc)?
@@ -24,8 +24,8 @@ fn dom_to_plist(dom: json.Dom, mut doc: PlistDoc) -> Result[int, PlistError] {
             }
             return doc.add(.Array(own out))
         case .Object(fields):
-            mut keys := list()
-            mut vals := list()
+            mut keys := [..]string{}
+            mut vals := [..]int{}
             keys.reserve(fields.len)
             vals.reserve(fields.len)
             for i in 0..fields.len {
@@ -73,7 +73,7 @@ fn plist_to_dom(doc: PlistDoc, id: int, depth: int) -> Result[json.Dom, PlistErr
         case .Date(_):
             return Err(perr("invalid object in plist for destination format"))
         case .Array(items):
-            mut out := list()
+            mut out := [..]json.Dom{}
             out.reserve(items.len)
             for i in 0..items.len {
                 elem := plist_to_dom(doc, items[i], next_d)?
@@ -81,7 +81,7 @@ fn plist_to_dom(doc: PlistDoc, id: int, depth: int) -> Result[json.Dom, PlistErr
             }
             return .Array(own out)
         case .Dict(keys, vals):
-            mut fields := list()
+            mut fields := [..]json.DomField{}
             fields.reserve(keys.len)
             for i in 0..keys.len {
                 if i < vals.len {

@@ -139,7 +139,7 @@ mdnsresponder:
 
 libcups:
 	BUILD_ROOT=${ROOT_BINARY_DIR} EDEN_SDKROOT=${EDEN_SDKROOT} \
-		sh ${.CURDIR}/tools/build-cups.sh --arch ${_CUPS_ARCH}
+		bash ${.CURDIR}/tools/build-cups.sh --arch ${_CUPS_ARCH}
 
 swift-core:
 	BUILD_ROOT=${ROOT_BINARY_DIR} EDEN_BUILD_DIR=${ROOT_BINARY_DIR} \

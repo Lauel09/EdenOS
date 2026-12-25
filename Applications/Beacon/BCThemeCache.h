@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: MPL-2.0 */
+/* SPDX-License-Identifier: GPL-3.0-only */
+/* Additional permission: LICENSES/EdenOS-app-exception.txt */
 #ifndef BC_THEME_CACHE_H
 #define BC_THEME_CACHE_H
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 // Kernelcache layouts, __PRELINK_INFO plist and final Mach-O emission.
+use std.mem
 use std.fs
 use std.math
 use std.strings
@@ -108,7 +109,7 @@ fn place_chunk(mut kc_data: [..][..]u8, kci: int, offset: int, buf: []u8) {
 
 fn cloned_chunk(kc_data: [..][..]u8, i: int) -> [..]u8 {
     if i < 0 || i >= kc_data.len {
-        return list()
+        return [..]u8{}
     }
     b := kc_data[i]
     return b.clone()
@@ -309,24 +310,12 @@ fn build_old(mut kexts: [..]Kext, order: []int, kernel: Option[MachO], page: u64
         case None:
             kc_va[5] = align_up(cursor, page)
     }
-    return Layout{kc_va: kc_va[..].clone(), kc_sizes: list()}
+    return Layout{kc_va: kc_va[..].clone(), kc_sizes: [..]u64{}}
 }
 
 fn sort_strings(xs: [..]string) -> [..]string {
     mut out := xs.clone()
-    for i in 1..out.len {
-        v := out[i].clone()
-        mut j := i
-        for j > 0 {
-            if str_lt(v, out[j - 1]) {
-                out[j] = out[j - 1].clone()
-                j -= 1
-            } else {
-                break
-            }
-        }
-        out[j] = own v
-    }
+    sort(mut out)
     return out
 }
 
@@ -343,7 +332,7 @@ fn prelink_text_va_for(kernel: Option[MachO]) -> u64 {
 }
 
 fn clone_entry(mut top: Plist, src: Plist) -> Result[int, Fail] {
-    mut map := list()
+    mut map := [..]int{}
     for _ in 0..src.nodes.len {
         map.push(-1)
     }
@@ -376,7 +365,7 @@ fn push_u32(mut b: [..]u8, v: u32) {
 }
 
 fn build_prelink_info(kexts: []Kext, order: []int, kc_va: []u64, kaslr_offsets: Option[[..]u64], libraries: []PseudoKext, selected: []int) -> Result[string, Fail] {
-    mut top := Plist{nodes: list(), root: -1}
+    mut top := Plist{nodes: [..]PNode{}, root: -1}
     root := add_container(mut top.nodes, P_DICT)
     top.root = root
     arr := add_container(mut top.nodes, P_ARR)
@@ -406,7 +395,7 @@ fn build_prelink_info(kexts: []Kext, order: []int, kc_va: []u64, kaslr_offsets: 
     }
     switch kaslr_offsets {
         case Some(offs):
-            mut blob := list()
+            mut blob := [..]u8{}
             if offs.len <= 2147483647 {
                 push_u32(mut blob, u32(offs.len))
             }
@@ -435,14 +424,7 @@ fn wr64_at(mut data: [..]u8, base: int, delta: int, v: u64) -> Result[void, Fail
     if off < 0 || off > data.len || 8 > data.len - off {
         return Err(fail("internal kernelcache write outside image"))
     }
-    data[off] = u8(v & u64(0xFF))
-    data[off + 1] = u8((v >> 8) & u64(0xFF))
-    data[off + 2] = u8((v >> 16) & u64(0xFF))
-    data[off + 3] = u8((v >> 24) & u64(0xFF))
-    data[off + 4] = u8((v >> 32) & u64(0xFF))
-    data[off + 5] = u8((v >> 40) & u64(0xFF))
-    data[off + 6] = u8((v >> 48) & u64(0xFF))
-    data[off + 7] = u8((v >> 56) & u64(0xFF))
+    mem.write_u64_le(mut data, off, v)
     return
 }
 
@@ -454,10 +436,7 @@ fn wr32_at(mut data: [..]u8, base: int, delta: int, v: u32) -> Result[void, Fail
     if off < 0 || off > data.len || 4 > data.len - off {
         return Err(fail("internal kernelcache write outside image"))
     }
-    data[off] = u8(v & u32(0xFF))
-    data[off + 1] = u8((v >> 8) & u32(0xFF))
-    data[off + 2] = u8((v >> 16) & u32(0xFF))
-    data[off + 3] = u8((v >> 24) & u32(0xFF))
+    mem.write_u32_le(mut data, off, v)
     return
 }
 
@@ -738,7 +717,7 @@ fn old_one(mut kexts: [..]Kext, topo: Topo, oi: int, mut text: [..]u8, allow_unr
     if hi > kexts[oi].macho.data.len {
         return Err(fail("{id}: segments exceed file"))
     }
-    mut flat := list()
+    mut flat := [..]u8{}
     dat := kexts[oi].macho.data
     if hi < 0 || hi > dat.len {
         return Err(fail("{id}: segments exceed file"))
@@ -787,7 +766,7 @@ fn old_one(mut kexts: [..]Kext, topo: Topo, oi: int, mut text: [..]u8, allow_unr
 
 fn build_kernelcache(kernel_path: Option[string], kext_bundles: []string, fmt: string, page: u64, export_paths: []string, allow_unresolved: bool, library_bundles: []string) -> Result[BuildResult, Fail] {
     kernel := load_kernel(kernel_path)?
-    mut kexts := list()
+    mut kexts := [..]Kext{}
     for b in kext_bundles {
         kexts.push(load_kext(b)?)
     }
@@ -803,8 +782,8 @@ fn build_kernelcache(kernel_path: Option[string], kext_bundles: []string, fmt: s
         }
         records[si].required_by = sort_strings(records[si].required_by)
     }
-    mut resolver := Resolver{kernel: list(),
-        exports: list(), unresolved: list()}
+    mut resolver := Resolver{kernel: [..]NamedVa{},
+        exports: [..]string{}, unresolved: [..]Unresolved{}}
     switch kernel {
         case Some(k):
             resolver.kernel = kernel_values(k)
@@ -816,11 +795,11 @@ fn build_kernelcache(kernel_path: Option[string], kext_bundles: []string, fmt: s
     prelink_va := prelink_text_va_for(kernel)
     if fmt == "coalesced" {
         layout := build_coalesced(mut kexts, topo.order, kernel, page, prelink_va)?
-        mut kc_data := list()
+        mut kc_data := [..][..]u8{}
         for _ in 0..KC_SEGMENTS.len {
-            kc_data.push(list())
+            kc_data.push([..]u8{})
         }
-        mut kaslr_all := list()
+        mut kaslr_all := [..]u64{}
         ord := topo.order.clone()
         for oi in ord {
             if oi < 0 || oi >= kexts.len {
@@ -847,7 +826,7 @@ fn build_kernelcache(kernel_path: Option[string], kext_bundles: []string, fmt: s
             lib_selected: own lc.selected}
     }
     layout := build_old(mut kexts, topo.order, kernel, page, prelink_va)?
-    mut text := list()
+    mut text := [..]u8{}
     ord := topo.order.clone()
     for oi in ord {
         if oi < 0 || oi >= kexts.len {
@@ -856,16 +835,16 @@ fn build_kernelcache(kernel_path: Option[string], kext_bundles: []string, fmt: s
         old_one(mut kexts, topo, oi, mut text, allow_unresolved, mut resolver)?
     }
     check_done_strict(resolver, allow_unresolved)?
-    mut kc_sizes := list()
+    mut kc_sizes := [..]u64{}
     for _ in 0..KC_SEGMENTS.len {
         kc_sizes.push(0)
     }
     if kc_sizes.len > 0 {
         kc_sizes[0] = u64(text.len & 2147483647)
     }
-    mut kc_data := list()
+    mut kc_data := [..][..]u8{}
     for _ in 0..KC_SEGMENTS.len {
-        kc_data.push(list())
+        kc_data.push([..]u8{})
     }
     if kc_data.len > 0 {
         kc_data[0] = own text
@@ -885,11 +864,11 @@ fn build_kernelcache(kernel_path: Option[string], kext_bundles: []string, fmt: s
 }
 
 fn unresolved_line(bid: string, names: []string) -> string {
-    mut names_sorted := list()
+    mut names_sorted := [..]string{}
     for ni2 in 0..names.len {
         names_sorted.push(names[ni2].clone())
     }
-    mut nidx := list()
+    mut nidx := [..]int{}
     for i in 0..names_sorted.len {
         nidx.push(i)
     }
@@ -915,12 +894,12 @@ fn unresolved_line(bid: string, names: []string) -> string {
 }
 
 fn unresolved_lines(bad: []Unresolved) -> [..]string {
-    mut out := list()
-    mut ids := list()
+    mut out := [..]string{}
+    mut ids := [..]string{}
     for u in bad {
         ids.push(u.id.clone())
     }
-    mut idx := list()
+    mut idx := [..]int{}
     for i in 0..ids.len {
         idx.push(i)
     }
@@ -989,7 +968,7 @@ fn check_one(mut kexts: [..]Kext, topo: Topo, oi: int, mut resolver: Resolver, f
 }
 
 fn check_order(mut kexts: [..]Kext, topo: Topo, ord: []int, mut resolver: Resolver, fmt: string) -> Result[[..]string, Fail] {
-    mut lines := list()
+    mut lines := [..]string{}
     for oi in ord {
         if oi >= 0 && oi < kexts.len {
             lines.push(check_one(mut kexts, topo, oi, mut resolver, fmt)?)
@@ -1000,7 +979,7 @@ fn check_order(mut kexts: [..]Kext, topo: Topo, ord: []int, mut resolver: Resolv
 
 fn check_only(kext_bundles: []string, export_paths: []string, fmt: string, page: u64, library_bundles: []string) -> Result[CheckRes, Fail] {
     names := read_export_lists(export_paths)?
-    mut kexts := list()
+    mut kexts := [..]Kext{}
     for b in kext_bundles {
         kexts.push(load_kext(b)?)
     }
@@ -1017,14 +996,14 @@ fn check_only(kext_bundles: []string, export_paths: []string, fmt: string, page:
         _ := build_old(mut kexts, topo.order, None, page, prelink_va)?
     }
     sorted_names := sort_strings(names.clone())
-    mut kernel_syms := list()
+    mut kernel_syms := [..]NamedVa{}
     for i in 0..sorted_names.len {
         kernel_syms.push(NamedVa{name: sorted_names[i].clone(),
             value: math.sat_add(DEFAULT_KERNEL_TEXT_VA, math.sat_mul(u64(i & 2147483647), u64(0x10)))})
     }
     mut resolver := Resolver{kernel: own kernel_syms, exports: own names,
-        unresolved: list()}
-    mut lines := list()
+        unresolved: [..]Unresolved{}}
+    mut lines := [..]string{}
     ord := topo.order.clone()
     if ord.len > 1000000 {
         return Err(fail("dependency order is implausibly large"))

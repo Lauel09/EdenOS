@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: MPL-2.0
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional permission: LICENSES/EdenOS-app-exception.txt
 // FLFileModel.h -- File-management data model, directory enumeration, sorting & volume discovery.
 
 #import <Foundation/Foundation.h>

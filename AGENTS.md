@@ -23,7 +23,7 @@ Canonical rules for all EdenOS contributors and AI agents. Subdirectory `AGENTS.
 ## Code Zones & Clean-Room Hygiene
 | Zone | Trees | Rule |
 |---|---|---|
-| Eden-original | `tools/`, `ISO/`, `Kernel/ravynkern/`, `CoreServices/`, `Applications/`, new glue in `Frameworks/` | First line: `SPDX-License-Identifier: MPL-2.0`; fix Eden code when it conflicts with Apple-faithful code |
+| Eden-original | `tools/`, `ISO/`, `Kernel/ravynkern/`, `CoreServices/`, `Applications/`, new glue in `Frameworks/` | New files open with the four-line header in `CONTRIBUTING.md` (license, contributor name, contributor email, year); Atlas, Pulse and Beacon are `GPL-3.0-only` with `LICENSES/EdenOS-app-exception.txt`, everything else is `MPL-2.0`, and app code must not move into MPL files; fix Eden code when it conflicts with Apple-faithful code |
 | Apple imports (`APSL-2.0`) | `Kernel/xnu`, `Kernel/Extensions`, `Libraries/Libsystem`, `dyld`, `libdispatch`, `Developer/{cctools,mig,ld64}` | Never reformat or bend; smallest guarded fix only; keep license headers |
 | Vendored 3P / FreeBSD | `Developer/Default.xctoolchain/llvm`, `contrib/`, `Libraries/{ICU,zlib,libxml2,...}`, `BSD/` | Minimal delta; build glue in component `Makefile` |
 
@@ -82,6 +82,6 @@ A track is one topic (for example "Refine the desktop") on branch `track/<name>`
 - **Judge pictures separately:** the slot that wrote a fix never decides that its screenshot looks right. Before a QA report or ticket marks an app or window PASS, run `/usr/bin/python3 tools/tests/desktop-e2e/render_review.py <screenshot.png>...`, with the app window open and in front, and quote its `RENDER` lines. FAIL: file each defect. ERROR: the picture was not reviewed, which is never a PASS. Do not edit the prompt, controls or rules to get a PASS.
 
 ## Git Hygiene
-- Install strict hooks via `sh tools/fleet/install-hooks.sh` (mechanically blocks forbidden languages, missing SPDX, scratch logs/build artifacts, `STATE.md`, static-analysis errors, and `Co-Authored-By` trailers).
+- Install strict hooks via `sh tools/fleet/install-hooks.sh` (mechanically blocks forbidden languages, missing file headers, scratch logs/build artifacts, `STATE.md`, static-analysis errors, and `Co-Authored-By` trailers).
 - Fleet build/QA/research workers **MUST NOT** run `git commit` or `git push`, and **MUST NOT** touch `/Users/ariya/eden-os/fleet/gemini-desk`.
 - Coordinator/Director commits cleanly on the track branch (`main` takes only `Docs/`), only after gates pass, with **no `Co-Authored-By` or AI signatures**, and never commits `out/`, build products, images, or screenshots.

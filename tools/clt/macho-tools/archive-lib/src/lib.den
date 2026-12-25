@@ -97,7 +97,7 @@ pub fn symdef_name(b: []u8) -> Option[string] {
     if b.len < 68 {
         return None
     }
-    mut raw := list()
+    mut raw := [..]u8{}
     for i in 0..16 {
         raw.push(byte_at(b, math.sat_add(8, i)))
     }
@@ -108,7 +108,7 @@ pub fn symdef_name(b: []u8) -> Option[string] {
     }
     if name_s.starts_with("#1/") {
         n := parse_dec(name_s.trim_prefix("#1/"))
-        mut real := list()
+        mut real := [..]u8{}
         for i in 0..n {
             c := byte_at(b, math.sat_add(68, i))
             if c == 0 {
@@ -125,7 +125,7 @@ pub fn symdef_name(b: []u8) -> Option[string] {
 }
 
 pub fn parse_all(b: []u8) -> Result[[..]Member, string] {
-    mut out := list()
+    mut out := [..]Member{}
     if b.len < 8 || byte_at(b, 0) != '!' || byte_at(b, 1) != '<' {
         return Err("not an archive")
     }
@@ -134,7 +134,7 @@ pub fn parse_all(b: []u8) -> Result[[..]Member, string] {
         if pos > math.sat_sub(b.len, 60) {
             break
         }
-        mut raw_name := list()
+        mut raw_name := [..]u8{}
         for i in 0..16 {
             raw_name.push(byte_at(b, math.sat_add(pos, i)))
         }
@@ -154,7 +154,7 @@ pub fn parse_all(b: []u8) -> Result[[..]Member, string] {
         if name_s.starts_with("#1/") {
             nraw := name_s.trim_prefix("#1/")
             name_len = parse_dec(nraw)
-            mut real := list()
+            mut real := [..]u8{}
             for i in 0..name_len {
                 c := byte_at(b, math.sat_add(data_off, i))
                 if c == 0 {
@@ -164,7 +164,7 @@ pub fn parse_all(b: []u8) -> Result[[..]Member, string] {
             }
             name = real.raw_str().clone()
         }
-        mut data := list()
+        mut data := [..]u8{}
         mut i := name_len
         for _ in 0..size {
             if i >= size {
@@ -189,7 +189,7 @@ pub fn parse_all(b: []u8) -> Result[[..]Member, string] {
 
 pub fn parse(b: []u8) -> Result[[..]Member, string] {
     all := parse_all(b)?
-    mut out := list()
+    mut out := [..]Member{}
     for i in 0..all.len {
         if !is_symdef_name(all[i].name) {
             out.push(all[i].clone())
@@ -199,7 +199,7 @@ pub fn parse(b: []u8) -> Result[[..]Member, string] {
 }
 
 fn field_str(b: []u8, off: int, width: int) -> string {
-    mut out := list()
+    mut out := [..]u8{}
     for i in 0..width {
         c := byte_at(b, math.sat_add(off, i))
         if c == 0 {
@@ -211,7 +211,7 @@ fn field_str(b: []u8, off: int, width: int) -> string {
 }
 
 pub fn macho_symbols(data: []u8, member: int) -> [..]Sym {
-    mut out := list()
+    mut out := [..]Sym{}
     if data.len < 4 {
         return out
     }
@@ -264,7 +264,7 @@ fn collect_macho(data: []u8, base: int, member: int, mut out: [..]Sym) {
 }
 
 fn str_at(data: []u8, off: int, limit: int) -> string {
-    mut out := list()
+    mut out := [..]u8{}
     for i in 0..limit {
         c := byte_at(data, math.sat_add(off, i))
         if c == 0 {
@@ -298,7 +298,7 @@ fn collect_syms(data: []u8, base: int, symoff: int, nsyms: int, stroff: int, str
 }
 
 pub fn symbols(members: []Member) -> [..]Sym {
-    mut out := list()
+    mut out := [..]Sym{}
     for i in 0..members.len {
         for s in macho_symbols(members[i].data, i) {
             out.push(s.clone())
@@ -433,7 +433,7 @@ fn has_dup_symbols(syms: []Sym) -> bool {
 }
 
 pub fn build(members: []Member, with_symdef: bool, sorted: bool, now: u32, uid: u32, gid: u32) -> [..]u8 {
-    mut out := list()
+    mut out := [..]u8{}
     out.append([]u8("!<arch>\n"))
     syms := symbols(members)
     mut member_offs := [..]int{}
@@ -441,8 +441,8 @@ pub fn build(members: []Member, with_symdef: bool, sorted: bool, now: u32, uid: 
         member_offs.push(0)
     }
     if with_symdef {
-        mut strtab := list()
-        mut entries := list()
+        mut strtab := [..]u8{}
+        mut entries := [..]Entry{}
         for s in syms {
             entries.push(Entry{
                 name: s.name.clone(),
