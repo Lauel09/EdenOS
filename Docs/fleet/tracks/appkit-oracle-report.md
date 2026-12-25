@@ -60,6 +60,22 @@ reports and zero failures. The shared sysroot is never modified.
 - Shared `../build/sysroot-arm64` AppKit SHA-256 remained
   `67a91ee96d5b1bcb915a628066415a9392c12711cc2f9cf7fa5503b4d0c0a836` (unchanged).
 
+## Dictionary controller key-value pair class (slice 9l)
+
+- `appkit_nsdictionarycontrollerkeyvaluepair_test.m` (24 checks) — `newObject`
+  returns a pair with nil key/value/localizedKey, explicitlyIncluded NO and no
+  setter. Mutable keys and localized keys are snapshot-copied, and assigning
+  either mirrors the same copied string into both properties. Mutable values
+  are snapshot-copied despite the host header's `strong` declaration; nil
+  clears. Equality compares key, localizedKey and value (empty pairs equal,
+  differing fields unequal, non-pairs unequal), while hash remains
+  identity-based. Description renders `[key: … - value: …]` with `(null)` and
+  `<<null>>` placeholders. Host SDK marks plain `init` unavailable; measured
+  runtime init raises `NSInternalInconsistencyException` with the
+  use-`newObject` reason. Host log:
+  `../build/evidence/appkit-2-dictionary-key-value-pair-host.log`. Arm64 HVF
+  log: `../build/evidence/appkit-2-dictionary-key-value-pair-arm64.log`.
+
 ## Text alternatives value class (slice 9k)
 
 - `appkit_nstextalternatives_test.m` (11 checks) — primaryString and
