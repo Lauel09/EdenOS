@@ -545,6 +545,25 @@ static uint32_t D6Get32(const uint8_t *p) {
     return _localizedName;
 }
 
+-(NSString *)colorSpaceName {
+    switch (_kind) {
+        case D2SpaceDeviceRGB:
+            return @"NSDeviceRGBColorSpace";
+        case D2SpaceDeviceGray:
+            return @"NSDeviceWhiteColorSpace";
+        case D2SpaceGenericRGB:
+            return @"NSCalibratedRGBColorSpace";
+        case D2SpaceGenericGray:
+            return @"NSCalibratedWhiteColorSpace";
+        default:
+            break;
+    }
+    if (_model == NSColorSpaceModelCMYK &&
+        (_localizedName == nil || [_localizedName isEqualToString:@"Device CMYK"]))
+        return @"NSDeviceCMYKColorSpace";
+    return nil;
+}
+
 -(NSInteger)_d2Kind {
     return _kind;
 }

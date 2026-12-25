@@ -8,6 +8,7 @@
 #import <Foundation/Foundation.h>
 #import <AppKit/AppKitExport.h>
 #import <AppKit/NSTableCellView.h>
+#import <CoreGraphics/CGAffineTransform.h>
 
 #define EDEN_LAYOUT_ATTRIBUTES_CENTER_API 1
 
@@ -36,6 +37,7 @@ typedef NS_ENUM(NSInteger, NSCollectionViewScrollDirection) {
     NSIndexPath *_indexPath;
     NSCollectionElementCategory _representedElementCategory;
     NSCollectionViewSupplementaryElementKind _representedElementKind;
+    CGAffineTransform _transform;
 }
 
 @property NSRect frame;
@@ -49,6 +51,7 @@ typedef NS_ENUM(NSInteger, NSCollectionViewScrollDirection) {
 @property (retain) NSIndexPath *indexPath;
 @property (readonly) NSCollectionElementCategory representedElementCategory;
 @property (readonly) NSCollectionViewSupplementaryElementKind representedElementKind;
+@property CGAffineTransform transform;
 
 + (instancetype)layoutAttributesForItemWithIndexPath:(NSIndexPath *)indexPath;
 + (instancetype)layoutAttributesForSupplementaryViewOfKind:(NSCollectionViewSupplementaryElementKind)elementKind withIndexPath:(NSIndexPath *)indexPath;

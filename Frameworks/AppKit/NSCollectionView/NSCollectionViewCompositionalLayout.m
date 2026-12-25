@@ -268,10 +268,25 @@ static BOOL EdenSpacingEqual(NSCollectionLayoutSpacing *a, NSCollectionLayoutSpa
 
 @implementation NSCollectionLayoutAnchor
 
+static NSPoint EdenAnchorPointForEdges(NSDirectionalRectEdge edges) {
+    CGFloat x = 0.5;
+    CGFloat y = 0.5;
+    if (edges & NSDirectionalRectEdgeLeading)
+        x = 0.0;
+    if (edges & NSDirectionalRectEdgeTrailing)
+        x = 1.0;
+    if (edges & NSDirectionalRectEdgeTop)
+        y = 0.0;
+    if (edges & NSDirectionalRectEdgeBottom)
+        y = 1.0;
+    return NSMakePoint(x, y);
+}
+
 + (instancetype)layoutAnchorWithEdges:(NSDirectionalRectEdge)edges {
     NSCollectionLayoutAnchor *a = [[[self alloc] init] autorelease];
     a->_edges = edges;
     a->_offset = NSZeroPoint;
+    a->_anchorPoint = EdenAnchorPointForEdges(edges);
     a->_isAbsoluteOffset = YES;
     return a;
 }
@@ -280,6 +295,7 @@ static BOOL EdenSpacingEqual(NSCollectionLayoutSpacing *a, NSCollectionLayoutSpa
     NSCollectionLayoutAnchor *a = [[[self alloc] init] autorelease];
     a->_edges = edges;
     a->_offset = absoluteOffset;
+    a->_anchorPoint = EdenAnchorPointForEdges(edges);
     a->_isAbsoluteOffset = YES;
     return a;
 }
@@ -288,12 +304,16 @@ static BOOL EdenSpacingEqual(NSCollectionLayoutSpacing *a, NSCollectionLayoutSpa
     NSCollectionLayoutAnchor *a = [[[self alloc] init] autorelease];
     a->_edges = edges;
     a->_offset = fractionalOffset;
+    a->_anchorPoint = EdenAnchorPointForEdges(edges);
     a->_isFractionalOffset = YES;
     return a;
 }
 
 - (NSDirectionalRectEdge)edges { return _edges; }
 - (NSPoint)offset { return _offset; }
+- (NSPoint)anchorPoint { return _anchorPoint; }
+- (void)setAnchorPoint:(NSPoint)point { _anchorPoint = point; }
+- (void)setOffset:(NSPoint)offset { _offset = offset; }
 - (BOOL)isAbsoluteOffset { return _isAbsoluteOffset; }
 - (BOOL)isFractionalOffset { return _isFractionalOffset; }
 
@@ -301,6 +321,7 @@ static BOOL EdenSpacingEqual(NSCollectionLayoutSpacing *a, NSCollectionLayoutSpa
     NSCollectionLayoutAnchor *c = [[[self class] allocWithZone:zone] init];
     c->_edges = _edges;
     c->_offset = _offset;
+    c->_anchorPoint = _anchorPoint;
     c->_isAbsoluteOffset = _isAbsoluteOffset;
     c->_isFractionalOffset = _isFractionalOffset;
     return c;
@@ -314,6 +335,8 @@ static BOOL EdenSpacingEqual(NSCollectionLayoutSpacing *a, NSCollectionLayoutSpa
     NSCollectionLayoutAnchor *other = (NSCollectionLayoutAnchor *)object;
     return _edges == other->_edges &&
            _offset.x == other->_offset.x && _offset.y == other->_offset.y &&
+           _anchorPoint.x == other->_anchorPoint.x &&
+           _anchorPoint.y == other->_anchorPoint.y &&
            _isAbsoluteOffset == other->_isAbsoluteOffset &&
            _isFractionalOffset == other->_isFractionalOffset;
 }
@@ -342,6 +365,8 @@ static BOOL EdenSpacingEqual(NSCollectionLayoutSpacing *a, NSCollectionLayoutSpa
     NSCollectionLayoutSpacing *zero = [NSCollectionLayoutSpacing fixedSpacing:0];
     item->_edgeSpacing = [[NSCollectionLayoutEdgeSpacing spacingForLeading:zero top:zero trailing:zero bottom:zero] retain];
     item->_supplementaryItems = [supplementaryItems copy];
+    item->_name = nil;
+    item->_identifier = [[NSUUID UUID] retain];
     return item;
 }
 
@@ -349,11 +374,32 @@ static BOOL EdenSpacingEqual(NSCollectionLayoutSpacing *a, NSCollectionLayoutSpa
     [_layoutSize release];
     [_edgeSpacing release];
     [_supplementaryItems release];
+    [_name release];
+    [_identifier release];
     [super dealloc];
 }
 
 - (NSCollectionLayoutSize *)layoutSize { return _layoutSize; }
 - (NSArray *)supplementaryItems { return _supplementaryItems; }
+- (NSCollectionLayoutSize *)size { return _layoutSize; }
+- (void)setSize:(NSCollectionLayoutSize *)size {
+    [self _replaceLayoutSize:size];
+}
+- (NSString *)name { return _name; }
+- (void)setName:(NSString *)name {
+    if (_name == name)
+        return;
+    [_name release];
+    _name = [name retain];
+}
+- (id)identifier { return _identifier; }
+- (void)setIdentifier:(id)identifier {
+    if (_identifier == identifier)
+        return;
+    [identifier retain];
+    [_identifier release];
+    _identifier = identifier;
+}
 
 - (void)_replaceLayoutSize:(NSCollectionLayoutSize *)layoutSize {
     if (_layoutSize == layoutSize)
@@ -369,6 +415,8 @@ static BOOL EdenSpacingEqual(NSCollectionLayoutSpacing *a, NSCollectionLayoutSpa
     c->_contentInsets = _contentInsets;
     c->_edgeSpacing = [_edgeSpacing copyWithZone:zone];
     c->_supplementaryItems = [_supplementaryItems copyWithZone:zone];
+    c->_name = [_name copyWithZone:zone];
+    c->_identifier = [_identifier retain];
     return c;
 }
 
@@ -609,6 +657,15 @@ static NSArray *EdenCopySubitems(NSArray *subitems) {
 }
 
 - (NSArray *)subitems { return _subitems; }
+- (void)setSubitems:(NSArray *)subitems {
+    if (_subitems == subitems)
+        return;
+    [subitems retain];
+    [_subitems release];
+    _subitems = subitems;
+}
+- (NSInteger)count { return _count; }
+- (void)setCount:(NSInteger)count { _count = count; }
 - (BOOL)_isHorizontal { return _isHorizontal; }
 - (NSInteger)_explicitCount { return _count; }
 
@@ -646,6 +703,7 @@ static NSArray *EdenCopySubitems(NSArray *subitems) {
 + (instancetype)sectionWithGroup:(NSCollectionLayoutGroup *)group {
     NSCollectionLayoutSection *sec = [[[self alloc] init] autorelease];
     sec->_group = [group copy];
+    sec->_contentSize = NSZeroSize;
     sec->_contentInsets = NSDirectionalEdgeInsetsZero;
     sec->_interGroupSpacing = 0.0;
     sec->_orthogonalScrollingBehavior = NSCollectionLayoutSectionOrthogonalScrollingBehaviorNone;
@@ -664,6 +722,15 @@ static NSArray *EdenCopySubitems(NSArray *subitems) {
 }
 
 - (NSCollectionLayoutGroup *)group { return _group; }
+- (void)setGroup:(NSCollectionLayoutGroup *)group {
+    if (_group == group)
+        return;
+    NSCollectionLayoutGroup *copy = [group copy];
+    [_group release];
+    _group = copy;
+}
+- (NSSize)contentSize { return _contentSize; }
+- (void)setContentSize:(NSSize)size { _contentSize = size; }
 
 - (NSArray *)decorationItems {
     return _decorationItems;
@@ -687,6 +754,7 @@ static NSArray *EdenCopySubitems(NSArray *subitems) {
 - (id)copyWithZone:(NSZone *)zone {
     NSCollectionLayoutSection *c = [[[self class] allocWithZone:zone] init];
     c->_group = [_group copyWithZone:zone];
+    c->_contentSize = _contentSize;
     c->_contentInsets = _contentInsets;
     c->_interGroupSpacing = _interGroupSpacing;
     c->_orthogonalScrollingBehavior = _orthogonalScrollingBehavior;
@@ -717,6 +785,8 @@ static BOOL EdenSectionObjectEqual(id a, id b) {
         return NO;
     NSCollectionLayoutSection *other = (NSCollectionLayoutSection *)object;
     return EdenSectionObjectEqual(_group, other->_group) &&
+           _contentSize.width == other->_contentSize.width &&
+           _contentSize.height == other->_contentSize.height &&
            _contentInsets.top == other->_contentInsets.top &&
            _contentInsets.leading == other->_contentInsets.leading &&
            _contentInsets.bottom == other->_contentInsets.bottom &&

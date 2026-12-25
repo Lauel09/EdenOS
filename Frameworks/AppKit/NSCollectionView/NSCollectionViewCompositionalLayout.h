@@ -121,6 +121,7 @@ typedef NS_ENUM(NSInteger, NSRectAlignment) {
 @interface NSCollectionLayoutAnchor : NSObject <NSCopying> {
     NSDirectionalRectEdge _edges;
     NSPoint _offset;
+    NSPoint _anchorPoint;
     BOOL _isAbsoluteOffset;
     BOOL _isFractionalOffset;
 }
@@ -131,6 +132,9 @@ typedef NS_ENUM(NSInteger, NSRectAlignment) {
 @property (readonly) NSPoint offset;
 @property (readonly) BOOL isAbsoluteOffset;
 @property (readonly) BOOL isFractionalOffset;
+@property (readonly) NSPoint anchorPoint;
+- (void)setAnchorPoint:(NSPoint)point;
+- (void)setOffset:(NSPoint)offset;
 @end
 
 @interface NSCollectionLayoutItem : NSObject <NSCopying> {
@@ -138,6 +142,8 @@ typedef NS_ENUM(NSInteger, NSRectAlignment) {
     NSDirectionalEdgeInsets _contentInsets;
     NSCollectionLayoutEdgeSpacing *_edgeSpacing;
     NSArray *_supplementaryItems;
+    NSString *_name;
+    id _identifier;
 }
 + (instancetype)itemWithLayoutSize:(NSCollectionLayoutSize *)layoutSize;
 + (instancetype)itemWithLayoutSize:(NSCollectionLayoutSize *)layoutSize supplementaryItems:(NSArray *)supplementaryItems;
@@ -146,6 +152,12 @@ typedef NS_ENUM(NSInteger, NSRectAlignment) {
 @property (copy) NSCollectionLayoutEdgeSpacing *edgeSpacing;
 @property (readonly) NSCollectionLayoutSize *layoutSize;
 @property (readonly) NSArray *supplementaryItems;
+- (NSCollectionLayoutSize *)size;
+- (void)setSize:(NSCollectionLayoutSize *)size;
+- (NSString *)name;
+- (void)setName:(NSString *)name;
+- (id)identifier;
+- (void)setIdentifier:(id)identifier;
 @end
 
 @interface NSCollectionLayoutSupplementaryItem : NSCollectionLayoutItem {
@@ -199,6 +211,9 @@ typedef NS_ENUM(NSInteger, NSRectAlignment) {
 
 @property (copy) NSCollectionLayoutSpacing *interItemSpacing;
 @property (readonly) NSArray *subitems;
+- (NSInteger)count;
+- (void)setCount:(NSInteger)count;
+- (void)setSubitems:(NSArray *)subitems;
 
 - (BOOL)_isHorizontal;
 - (NSInteger)_explicitCount;
@@ -217,6 +232,7 @@ typedef void (^NSCollectionLayoutSectionVisibleItemsInvalidationHandler)(NSArray
 
 @interface NSCollectionLayoutSection : NSObject <NSCopying> {
     NSCollectionLayoutGroup *_group;
+    NSSize _contentSize;
     NSDirectionalEdgeInsets _contentInsets;
     CGFloat _interGroupSpacing;
     NSCollectionLayoutSectionOrthogonalScrollingBehavior _orthogonalScrollingBehavior;
@@ -235,6 +251,8 @@ typedef void (^NSCollectionLayoutSectionVisibleItemsInvalidationHandler)(NSArray
 @property (copy) NSArray *decorationItems;
 @property (copy) NSCollectionLayoutSectionVisibleItemsInvalidationHandler visibleItemsInvalidationHandler;
 @property (readonly) NSCollectionLayoutGroup *group;
+@property NSSize contentSize;
+- (void)setGroup:(NSCollectionLayoutGroup *)group;
 @end
 
 @interface NSCollectionViewCompositionalLayoutConfiguration : NSObject <NSCopying> {

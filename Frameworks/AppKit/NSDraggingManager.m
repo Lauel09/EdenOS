@@ -107,6 +107,7 @@ static NSOperationQueue *_edenDefaultFilePromiseQueue(void) {
         _contents = [contents retain];
     }
 }
+- (NSImage *)image { return (NSImage *)_contents; }
 
 - (NSRect)frame { return _frame; }
 - (void)setFrame:(NSRect)frame { _frame = frame; }

@@ -201,7 +201,18 @@ static NSMutableArray *_cursorStack=nil;
 
 -initWithName:(NSString *)name {
    _platformCursor=NSPlatformCreateCursorImpWithName(name);
+   _coreCursorType=0;
+   if([name isEqualToString:NSStringFromSelector(@selector(pointingHandCursor))])
+    _coreCursorType=13;
+   else if([name isEqualToString:NSStringFromSelector(@selector(zoomInCursor))])
+    _coreCursorType=42;
+   else if([name isEqualToString:NSStringFromSelector(@selector(zoomOutCursor))])
+    _coreCursorType=43;
    return self;
+}
+
+-(NSInteger)_coreCursorType {
+   return _coreCursorType;
 }
 
 +(NSCursor *)arrowCursor {
@@ -349,6 +360,24 @@ static NSMutableArray *_cursorStack=nil;
 }
 
 +(NSCursor *)operationNotAllowedCursor {
+   static NSCursor *shared=nil;
+
+   if(shared==nil)
+    shared=[[self alloc] initWithName:NSStringFromSelector(_cmd)];
+
+   return shared;
+}
+
++(NSCursor *)zoomInCursor {
+   static NSCursor *shared=nil;
+
+   if(shared==nil)
+    shared=[[self alloc] initWithName:NSStringFromSelector(_cmd)];
+
+   return shared;
+}
+
++(NSCursor *)zoomOutCursor {
    static NSCursor *shared=nil;
 
    if(shared==nil)

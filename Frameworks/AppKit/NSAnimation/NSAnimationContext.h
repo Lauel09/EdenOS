@@ -21,6 +21,9 @@
 + (void)endGrouping;
 
 + (NSAnimationContext *)currentContext;
++ (void)activate;
++ (void)flush;
+- (BOOL)isActive;
 
 + (void)runAnimationGroup:(void (^)(NSAnimationContext *context))changes
         completionHandler:(void (^)(void))completionHandler;

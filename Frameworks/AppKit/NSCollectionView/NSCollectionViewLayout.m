@@ -28,6 +28,7 @@
         _hidden = NO;
         _floating = NO;
         _representedElementCategory = NSCollectionElementCategoryItem;
+        _transform = CGAffineTransformIdentity;
     }
     return self;
 }
@@ -104,6 +105,7 @@
     copy->_indexPath = [_indexPath copyWithZone:zone];
     copy->_representedElementCategory = _representedElementCategory;
     copy->_representedElementKind = [_representedElementKind copyWithZone:zone];
+    copy->_transform = _transform;
     return copy;
 }
 
@@ -118,6 +120,7 @@
     if (_indexPath != other->_indexPath && ![_indexPath isEqual:other->_indexPath]) return NO;
     if (_representedElementKind != other->_representedElementKind &&
         ![_representedElementKind isEqualToString:other->_representedElementKind]) return NO;
+    if (!CGAffineTransformEqualToTransform(_transform, other->_transform)) return NO;
     return YES;
 }
 

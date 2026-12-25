@@ -8,7 +8,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSObject.h>
 #import <AppKit/NSFont.h>
 
-@class NSAffineTransform;
+@class NSAffineTransform, NSCoder;
 
 typedef NSUInteger NSBezierPathElement;
 enum {
@@ -38,7 +38,7 @@ enum {
     NSEvenOddWindingRule,
 };
 
-@interface NSBezierPath : NSObject <NSCopying> {
+@interface NSBezierPath : NSObject <NSCopying, NSCoding> {
     NSUInteger _capacityOfElements;
     NSUInteger _numberOfElements;
     NSUInteger _capacityOfPoints;
@@ -75,6 +75,12 @@ enum {
 + (NSWindingRule)defaultWindingRule;
 + (NSLineCapStyle)defaultLineCapStyle;
 + (NSLineJoinStyle)defaultLineJoinStyle;
++ (CGFloat)lineWidth;
++ (CGFloat)miterLimit;
++ (CGFloat)flatness;
++ (NSWindingRule)windingRule;
++ (NSLineCapStyle)lineCapStyle;
++ (NSLineJoinStyle)lineJoinStyle;
 
 + (void)setDefaultLineWidth:(CGFloat)width;
 + (void)setDefaultMiterLimit:(CGFloat)limit;
@@ -82,6 +88,15 @@ enum {
 + (void)setDefaultWindingRule:(NSWindingRule)rule;
 + (void)setDefaultLineCapStyle:(NSLineCapStyle)style;
 + (void)setDefaultLineJoinStyle:(NSLineJoinStyle)style;
++ (void)setLineWidth:(CGFloat)width;
++ (void)setMiterLimit:(CGFloat)limit;
++ (void)setFlatness:(CGFloat)flatness;
++ (void)setWindingRule:(NSWindingRule)rule;
++ (void)setLineCapStyle:(NSLineCapStyle)style;
++ (void)setLineJoinStyle:(NSLineJoinStyle)style;
++ (BOOL)supportsSecureCoding;
+- (void)encodeWithCoder:(NSCoder *)coder;
+- (instancetype)initWithCoder:(NSCoder *)coder;
 
 + (void)fillRect:(NSRect)rect;
 + (void)strokeRect:(NSRect)rect;

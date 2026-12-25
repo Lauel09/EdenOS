@@ -15,6 +15,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 + (instancetype)backgroundDecorationItemWithElementKind:(NSString *)elementKind;
 @property NSInteger zIndex;
+- (NSCollectionLayoutItem *)item;
+- (NSCollectionLayoutDecorationItem *)decorationItem;
 @property (readonly, copy) NSString *elementKind;
 
 @end

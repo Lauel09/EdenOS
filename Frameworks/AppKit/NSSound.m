@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* NSSound implementation: host-measured value contract with AIFF data parsing. */
 #import <AppKit/NSSound.h>
+#import <AppKit/NSPasteboard.h>
 #import <Foundation/NSAutoreleasePool.h>
 #import <Foundation/NSBundle.h>
 #import <Foundation/NSData.h>
@@ -13,6 +14,12 @@
 #import <Foundation/NSFileManager.h>
 #include <math.h>
 #include <string.h>
+
+extern id objc_storeWeak(id *location, id object);
+extern id objc_loadWeakRetained(id *location);
+extern void objc_destroyWeak(id *location);
+
+static NSString *const kEdenSoundModernPasteboardType = @"com.apple.cocoa.pasteboard.sound";
 
 static NSMutableDictionary *sNamedSounds = nil;
 static NSArray *sSoundFileTypes = nil;
@@ -88,6 +95,22 @@ static BOOL ParseAIFFDuration(NSData *data, NSTimeInterval *outDuration) {
 
 + (NSArray *)soundUnfilteredTypes {
     return [self soundUnfilteredFileTypes];
+}
+
++ (BOOL)supportsSecureCoding {
+    return YES;
+}
+
++ (BOOL)canInitWithPasteboard:(NSPasteboard *)pasteboard {
+    if (pasteboard == nil)
+        return NO;
+    NSString *available = [pasteboard availableTypeFromArray:[self readableTypesForPasteboard:pasteboard]];
+    return available != nil;
+}
+
++ (NSArray *)readableTypesForPasteboard:(NSPasteboard *)pasteboard {
+    (void)pasteboard;
+    return [NSArray arrayWithObjects:kEdenSoundModernPasteboardType, NSSoundPboardType, nil];
 }
 
 + (NSSound *)soundNamed:(NSString *)name {
@@ -176,13 +199,79 @@ static BOOL ParseAIFFDuration(NSData *data, NSTimeInterval *outDuration) {
     NSData *data = [NSData dataWithContentsOfFile:path];
     if (data == nil)
         return nil;
-    return [self _initWithData:data];
+    self = [self _initWithData:data];
+    if (self != nil)
+        _url = [[NSURL fileURLWithPath:path] retain];
+    return self;
 }
 
 - (id)initWithContentsOfURL:(NSURL *)url byReference:(BOOL)byReference {
     if (url == nil || ![url isFileURL])
         return nil;
-    return [self initWithContentsOfFile:[url path] byReference:byReference];
+    if ([self initWithContentsOfFile:[url path] byReference:byReference] == nil)
+        return nil;
+    [_url release];
+    _url = [url retain];
+    return self;
+}
+
+- (NSURL *)url {
+    return _url;
+}
+
+- (id)delegate {
+    return [objc_loadWeakRetained(&_delegate) autorelease];
+}
+
+- (void)setDelegate:(id)delegate {
+    objc_storeWeak(&_delegate, delegate);
+}
+
+- (id)pasteboardPropertyListForType:(NSString *)type {
+    if (![type isEqualToString:kEdenSoundModernPasteboardType] || _data == nil)
+        return nil;
+    return [NSDictionary dictionaryWithObject:_data forKey:@"NSData"];
+}
+
+- (id)initWithPasteboardPropertyList:(id)propertyList ofType:(NSString *)type {
+    if (![type isEqualToString:kEdenSoundModernPasteboardType])
+        return nil;
+    if (![propertyList isKindOfClass:[NSDictionary class]])
+        return nil;
+    NSData *data = [(NSDictionary *)propertyList objectForKey:@"NSData"];
+    if (data == nil)
+        return nil;
+    return [self _initWithData:data];
+}
+
+- (NSArray *)writableTypesForPasteboard:(NSPasteboard *)pasteboard {
+    (void)pasteboard;
+    return [NSArray arrayWithObject:kEdenSoundModernPasteboardType];
+}
+
+- (void)writeToPasteboard:(NSPasteboard *)pasteboard {
+    if (pasteboard == nil)
+        return;
+    NSArray *types = [NSArray arrayWithObjects:kEdenSoundModernPasteboardType, NSSoundPboardType, nil];
+    [pasteboard declareTypes:types owner:nil];
+    id plist = [self pasteboardPropertyListForType:kEdenSoundModernPasteboardType];
+    if (plist != nil) {
+        [pasteboard setPropertyList:plist forType:kEdenSoundModernPasteboardType];
+        [pasteboard setPropertyList:plist forType:NSSoundPboardType];
+    }
+}
+
+- (id)initWithPasteboard:(NSPasteboard *)pasteboard {
+    if (pasteboard == nil)
+        return nil;
+    NSArray *types = [NSArray arrayWithObjects:kEdenSoundModernPasteboardType, NSSoundPboardType, nil];
+    NSString *type = [pasteboard availableTypeFromArray:types];
+    if (type == nil)
+        return nil;
+    id plist = [pasteboard propertyListForType:type];
+    if (plist == nil)
+        return nil;
+    return [self initWithPasteboardPropertyList:plist ofType:type];
 }
 
 - (void)dealloc {

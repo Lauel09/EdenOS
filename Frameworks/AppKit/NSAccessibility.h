@@ -375,6 +375,10 @@ APPKIT_EXPORT id NSAccessibilityUnignoredAncestor(
     id _accessibilityValue;
     BOOL _accessibilityEnabled;
     BOOL _accessibilityFocused;
+    NSString *_accessibilityTitle;
+    NSString *_accessibilityHelp;
+    NSString *_accessibilityRoleDescription;
+    id _accessibilityDocument;
 }
 
 + (id)accessibilityElementWithRole:(NSString *)role
@@ -394,6 +398,13 @@ APPKIT_EXPORT id NSAccessibilityUnignoredAncestor(
 @property (strong) id accessibilityValue;
 @property (getter=isAccessibilityEnabled) BOOL accessibilityEnabled;
 @property (getter=isAccessibilityFocused) BOOL accessibilityFocused;
+@property (copy) NSString *accessibilityTitle;
+@property (copy) NSString *accessibilityHelp;
+@property (copy) NSString *accessibilityRoleDescription;
+@property (strong) id accessibilityDocument;
+
+- (BOOL)isAccessibilitySelectorAllowed:(SEL)selector;
+- (BOOL)accessibilityPerformPress;
 
 @end
 

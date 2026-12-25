@@ -178,6 +178,27 @@ run_host_tests() {
         return 1
     fi
 
+    echo "=== [host] Scoreboard-used missing AppKit selectors ==="
+    if ! "$_cc" -fobjc-arc -Wall -Wextra -Wno-deprecated-declarations \
+        -framework Foundation -framework AppKit \
+        "$ROOT/tools/tests/apitests/appkit/appkit_scoreboard_missing_methods_test.m" \
+        -o "$OUT_BASE/appkit_scoreboard_missing_methods_test-host" \
+        > "$OUT_BASE/appkit_scoreboard_missing_methods_test-build.log" 2>&1; then
+        cat "$OUT_BASE/appkit_scoreboard_missing_methods_test-build.log" >&2
+        return 1
+    fi
+    "$OUT_BASE/appkit_scoreboard_missing_methods_test-host" \
+        > "$OUT_BASE/appkit_scoreboard_missing_methods_test-host.log" 2>&1
+    _score_rc=$?
+    _score_checks=$(grep -c "^CHECK " "$OUT_BASE/appkit_scoreboard_missing_methods_test-host.log" || true)
+    echo "HOST appkit_scoreboard_missing_methods_test rc=$_score_rc checks=$_score_checks"
+    if [ "$_score_rc" -ne 0 ] || [ "$_score_checks" -ne 74 ] ||
+        ! grep -q "^SUMMARY appkit_scoreboard_missing_methods_test fails=0$" \
+            "$OUT_BASE/appkit_scoreboard_missing_methods_test-host.log"; then
+        cat "$OUT_BASE/appkit_scoreboard_missing_methods_test-host.log" >&2
+        return 1
+    fi
+
     echo "=== [host] Enum values compile-time check (arm64 and x86_64 macOS SDK) ==="
     for _ha in arm64 x86_64; do
         if xcrun --sdk macosx clang -arch "$_ha" -isysroot "$_host_sdk" \
@@ -328,7 +349,7 @@ build_arch() {
         _probes="$_probes $_sys/usr/local/bin/$_probe"
     done
     echo "=== [$_arch] Compiling NSTextAlignment archive/draw probes and enum checks ==="
-    for _extra_name in appkit_nstextalignment_archive_test appkit_nstextalignment_draw_test; do
+    for _extra_name in appkit_nstextalignment_archive_test appkit_nstextalignment_draw_test appkit_scoreboard_missing_methods_test; do
         _probe="HB-APPKIT-2-abi-encodings-$_extra_name-probe"
         if ! "$TC/usr/bin/clang" -arch "$_ta" --target="$_tr" -O2 -Wall -Wextra -fobjc-arc -DEDEN_GUEST_BUILD=1 \
             -Wno-deprecated-declarations -Wno-missing-method-return-type -Wno-ignored-pragmas -Wno-nullability-completeness \
@@ -527,6 +548,22 @@ if [ "$ALIGN_DRAW_CHECKS" -ne 4 ]; then
     FAILS=$((FAILS + 1))
 fi
 grep -q "^SUMMARY appkit_nstextalignment_draw_test fails=0$" /tmp/appkit_nstextalignment_draw_test.out || FAILS=$((FAILS + 1))
+
+/usr/local/bin/HB-APPKIT-2-abi-encodings-appkit_scoreboard_missing_methods_test-probe > /tmp/appkit_scoreboard_missing_methods_test.out 2>/tmp/appkit_scoreboard_missing_methods_test.err
+SCORE_MISSING_RC=$?
+SCORE_MISSING_CHECKS=$(grep -c "^CHECK " /tmp/appkit_scoreboard_missing_methods_test.out 2>/dev/null || true)
+echo "APPKIT-2-ABI-ENCODINGS-GUEST appkit_scoreboard_missing_methods_test rc=$SCORE_MISSING_RC checks=$SCORE_MISSING_CHECKS"
+if [ "$SCORE_MISSING_RC" -ne 0 ]; then
+    grep "^CHECK .*: FAIL$" /tmp/appkit_scoreboard_missing_methods_test.out || true
+    grep "^SUMMARY " /tmp/appkit_scoreboard_missing_methods_test.out || true
+    cat /tmp/appkit_scoreboard_missing_methods_test.err 2>/dev/null || true
+    FAILS=$((FAILS + 1))
+fi
+if [ "$SCORE_MISSING_CHECKS" -ne 74 ]; then
+    echo "APPKIT-2-ABI-ENCODINGS-GUEST appkit_scoreboard_missing_methods_test expected_checks=74"
+    FAILS=$((FAILS + 1))
+fi
+grep -q "^SUMMARY appkit_scoreboard_missing_methods_test fails=0$" /tmp/appkit_scoreboard_missing_methods_test.out || FAILS=$((FAILS + 1))
 
 CORPSES=$(ls /Library/Logs/DiagnosticReports/*.crash /tmp/*.crash 2>/dev/null | wc -l | tr -d ' ')
 echo "APPKIT-2-ABI-ENCODINGS-GUEST diag_reports=$CORPSES"

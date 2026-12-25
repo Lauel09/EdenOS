@@ -156,6 +156,11 @@ extern NSSize _NSToolbarIconSizeSmall;
    _title=[@"" copy];
    _tag=-1;
    _possibleLabels=[[NSSet alloc] init];
+   _style=0;
+   _hidden=NO;
+   _bezelColor=nil;
+   _tintColor=nil;
+   _badge=nil;
 
    return self;
 }
@@ -170,6 +175,9 @@ extern NSSize _NSToolbarIconSizeSmall;
    [_view release];
    [_title release];
    [_possibleLabels release];
+   [_bezelColor release];
+   [_tintColor release];
+   [_badge release];
    [super dealloc];
 }
 
@@ -190,6 +198,11 @@ extern NSSize _NSToolbarIconSizeSmall;
    copy->_navigational=_navigational;
    copy->_bordered=_bordered;
    copy->_isEnabled=YES;
+   copy->_style=0;
+   copy->_hidden=NO;
+   copy->_bezelColor=nil;
+   copy->_tintColor=nil;
+   copy->_badge=nil;
 
    return copy;
 }
@@ -449,6 +462,82 @@ extern NSSize _NSToolbarIconSizeSmall;
    tip=[tip copy];
    [_toolTip release];
    _toolTip=tip;
+}
+
+-(NSInteger)style {
+   return _style;
+}
+
+-(void)setStyle:(NSInteger)style {
+   _style=style;
+   [self _didChange];
+}
+
+-(BOOL)isHidden {
+   return _hidden;
+}
+
+-(void)setHidden:(BOOL)hidden {
+   _hidden=hidden?YES:NO;
+   [self _didChange];
+}
+
+-(BOOL)isVisible {
+   return _toolbar!=nil && !_hidden;
+}
+
+-(BOOL)isCollapsed {
+   return NO;
+}
+
+-(NSColor *)bezelColor {
+   return _bezelColor;
+}
+
+-(void)setBezelColor:(NSColor *)color {
+   color=[color retain];
+   [_bezelColor release];
+   _bezelColor=color;
+   [self _didChange];
+}
+
+-(NSColor *)tintColor {
+   return _tintColor;
+}
+
+-(void)setTintColor:(NSColor *)color {
+   color=[color retain];
+   [_tintColor release];
+   _tintColor=color;
+   [self _didChange];
+}
+
+-(id)badge {
+   return _badge;
+}
+
+-(void)setBadge:(id)badge {
+   if(_badge==badge)
+    return;
+   [badge retain];
+   [_badge release];
+   _badge=badge;
+   [self _didChange];
+}
+
+-(BOOL)validateMenuItem:(NSMenuItem *)menuItem {
+   (void)menuItem;
+   return NO;
+}
+
+-(void)observeValueForKeyPath:(NSString *)keyPath
+                     ofObject:(id)object
+                       change:(NSDictionary *)change
+                      context:(void *)context {
+   (void)keyPath;
+   (void)object;
+   (void)change;
+   (void)context;
 }
 
 -(void)validate

@@ -101,6 +101,7 @@ APPKIT_EXPORT NSDraggingImageComponentKey const NSDraggingImageComponentLabelKey
 - (void)setKey:(NSDraggingImageComponentKey)key;
 - (id)contents;
 - (void)setContents:(id)contents;
+- (NSImage *)image;
 - (NSRect)frame;
 - (void)setFrame:(NSRect)frame;
 @end

@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #import <Foundation/Foundation.h>
+#import <AppKit/AppKitExport.h>
 
-@class NSSound;
+@class NSSound, NSPasteboard, NSURL;
+APPKIT_EXPORT NSString *const NSSoundPboardType;
 
 @protocol NSSoundDelegate <NSObject>
 @optional
@@ -15,16 +17,29 @@
     float _volume;
     BOOL _loops;
     BOOL _playing;
+    NSURL *_url;
+    id _delegate;
 }
 
 + (NSArray *)soundUnfilteredFileTypes;
 + (NSArray *)soundUnfilteredTypes;
 + (NSSound *)soundNamed:(NSString *)name;
++ (BOOL)canInitWithPasteboard:(NSPasteboard *)pasteboard;
++ (BOOL)supportsSecureCoding;
++ (NSArray *)readableTypesForPasteboard:(NSPasteboard *)pasteboard;
 
 - (id)initWithContentsOfFile:(NSString *)path byReference:(BOOL)byReference;
 - (id)initWithContentsOfURL:(NSURL *)url byReference:(BOOL)byReference;
 - (id)initWithData:(NSData *)data;
 - (BOOL)setName:(NSString *)name;
+- (NSURL *)url;
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (id)initWithPasteboard:(NSPasteboard *)pasteboard;
+- (id)initWithPasteboardPropertyList:(id)propertyList ofType:(NSString *)type;
+- (id)pasteboardPropertyListForType:(NSString *)type;
+- (NSArray *)writableTypesForPasteboard:(NSPasteboard *)pasteboard;
+- (void)writeToPasteboard:(NSPasteboard *)pasteboard;
 
 - (BOOL)play;
 - (BOOL)pause;

@@ -142,6 +142,7 @@ static const NSTimeInterval kEdenDefaultAnimationDuration = 0.25;
     NSAnimationContext *_facade;
     _EdenAnimationGroupFrame *_rootFrame;
     NSMutableArray *_stack;
+    BOOL _active;
 }
 + (_EdenAnimationThreadState *)currentThreadState;
 - (_EdenAnimationGroupFrame *)activeFrame;
@@ -243,8 +244,22 @@ static const NSTimeInterval kEdenDefaultAnimationDuration = 0.25;
     return [_EdenAnimationThreadState currentThreadState]->_facade;
 }
 
++ (void)activate {
+    [_EdenAnimationThreadState currentThreadState]->_active = YES;
+}
+
++ (void)flush {
+    [_EdenAnimationThreadState currentThreadState]->_active = NO;
+}
+
+- (BOOL)isActive {
+    _EdenAnimationThreadState *state = [_EdenAnimationThreadState currentThreadState];
+    return state->_active || [state->_stack count] > 0;
+}
+
 + (void)runAnimationGroup:(void (^)(NSAnimationContext *context))changes
         completionHandler:(void (^)(void))completionHandler {
+    [_EdenAnimationThreadState currentThreadState]->_active = YES;
     [[self currentContext] setCompletionHandler:completionHandler];
     [self beginGrouping];
     @try {

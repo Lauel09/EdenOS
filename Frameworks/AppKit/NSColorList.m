@@ -196,7 +196,28 @@ static NSMutableDictionary *_namedColorLists = nil;
     [archiver encodeObject:_keys forKey:@"NSKeys"];
     [archiver encodeObject:_colors forKey:@"NSColors"];
     [archiver finishEncoding];
-    [data writeToFile:p atomically:YES];
+    BOOL ok = [data writeToFile:p atomically:YES];
+    [archiver release];
+    [data release];
+    return ok;
+}
+
+-(BOOL)writeToURL:(NSURL *)url error:(NSError **)error {
+    if (url == nil || ![url isFileURL]) {
+        if (error != NULL) {
+            *error = [NSError errorWithDomain:NSCocoaErrorDomain
+                                         code:NSFileWriteUnknownError
+                                     userInfo:nil];
+        }
+        return NO;
+    }
+    BOOL ok = [self writeToFile:[url path]];
+    if (!ok && error != NULL) {
+        *error = [NSError errorWithDomain:NSCocoaErrorDomain
+                                     code:NSFileWriteUnknownError
+                                 userInfo:nil];
+    }
+    return ok;
 }
 
 -(void)removeFile

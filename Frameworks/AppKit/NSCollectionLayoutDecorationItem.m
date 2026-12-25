@@ -27,6 +27,14 @@
     return _elementKind;
 }
 
+- (NSCollectionLayoutItem *)item {
+    return self;
+}
+
+- (NSCollectionLayoutDecorationItem *)decorationItem {
+    return self;
+}
+
 - (id)copyWithZone:(NSZone *)zone {
     NSCollectionLayoutDecorationItem *copy =
         [[[self class] allocWithZone:zone] init];

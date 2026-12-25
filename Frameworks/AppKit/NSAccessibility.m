@@ -480,6 +480,10 @@ id NSAccessibilityUnignoredAncestor(id element) {
         _accessibilityValue = nil;
         _accessibilityEnabled = NO;
         _accessibilityFocused = NO;
+        _accessibilityTitle = nil;
+        _accessibilityHelp = nil;
+        _accessibilityRoleDescription = nil;
+        _accessibilityDocument = nil;
     }
     return self;
 }
@@ -490,7 +494,54 @@ id NSAccessibilityUnignoredAncestor(id element) {
     [_accessibilityChildren release];
     [_accessibilityIdentifier release];
     [_accessibilityValue release];
+    [_accessibilityTitle release];
+    [_accessibilityHelp release];
+    [_accessibilityRoleDescription release];
+    [_accessibilityDocument release];
     [super dealloc];
+}
+
+- (NSString *)accessibilityTitle { return _accessibilityTitle; }
+- (void)setAccessibilityTitle:(NSString *)title {
+    if (_accessibilityTitle == title) return;
+    NSString *copy = [title copy];
+    [_accessibilityTitle release];
+    _accessibilityTitle = copy;
+}
+
+- (NSString *)accessibilityHelp { return _accessibilityHelp; }
+- (void)setAccessibilityHelp:(NSString *)help {
+    if (_accessibilityHelp == help) return;
+    NSString *copy = [help copy];
+    [_accessibilityHelp release];
+    _accessibilityHelp = copy;
+}
+
+- (NSString *)accessibilityRoleDescription { return _accessibilityRoleDescription; }
+- (void)setAccessibilityRoleDescription:(NSString *)description {
+    if (_accessibilityRoleDescription == description) return;
+    NSString *copy = [description copy];
+    [_accessibilityRoleDescription release];
+    _accessibilityRoleDescription = copy;
+}
+
+- (id)accessibilityDocument { return _accessibilityDocument; }
+- (void)setAccessibilityDocument:(id)document {
+    if (_accessibilityDocument == document) return;
+    [document retain];
+    [_accessibilityDocument release];
+    _accessibilityDocument = document;
+}
+
+- (BOOL)isAccessibilitySelectorAllowed:(SEL)selector {
+    return selector != NULL && [self respondsToSelector:selector];
+}
+
+- (BOOL)accessibilityPerformPress {
+    [NSException raise:NSInvalidArgumentException
+                format:@"-[%@ accessibilityPerformAction:]: unrecognized selector sent to instance %p",
+                       NSStringFromClass([self class]), self];
+    return NO;
 }
 
 - (NSArray *)accessibilityChildren {

@@ -16,6 +16,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
  */
 
 #import <AppKit/NSTrackingArea.h>
+#import <AppKit/NSCursor.h>
 #import <AppKit/NSView.h>
 
 extern id objc_storeWeak(id *location, id object);
@@ -89,6 +90,18 @@ extern void objc_destroyWeak(id *location);
 
 -(NSDictionary *)userInfo {
    return (id)_userData;
+}
+
+-(NSCursor *)cursor {
+   return nil;
+}
+
+-(void)mouseMoved:(NSEvent *)event {
+   (void)event;
+}
+
+-(void *)_userInfo {
+   return _userData;
 }
 
 -(NSRect)_rectInWindow {

@@ -11,7 +11,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/AppKitExport.h>
 #import <AppKit/NSUserInterfaceValidation.h>
 
-@class NSString, NSSet, NSImage, NSView, NSMenuItem, NSToolbar, NSToolbarItemView;
+@class NSString, NSSet, NSImage, NSView, NSMenuItem, NSToolbar, NSToolbarItemView, NSColor;
 
 #ifndef EDEN_NS_TOOLBAR_IDENTIFIER_DEFINED
 #define EDEN_NS_TOOLBAR_IDENTIFIER_DEFINED
@@ -61,6 +61,11 @@ APPKIT_EXPORT NSString *const NSToolbarSpaceItemIdentifier;
     BOOL _bordered;
     NSString *_title;
     NSSet *_possibleLabels;
+    NSInteger _style;
+    BOOL _hidden;
+    NSColor *_bezelColor;
+    NSColor *_tintColor;
+    id _badge;
 }
 
 - initWithItemIdentifier:(NSString *)identifier;
@@ -110,6 +115,19 @@ APPKIT_EXPORT NSString *const NSToolbarSpaceItemIdentifier;
 - (void)setToolTip:(NSString *)tip;
 
 - (void)validate;
+- (NSInteger)style;
+- (void)setStyle:(NSInteger)style;
+- (BOOL)isHidden;
+- (void)setHidden:(BOOL)hidden;
+- (BOOL)isVisible;
+- (BOOL)isCollapsed;
+- (NSColor *)bezelColor;
+- (void)setBezelColor:(NSColor *)color;
+- (NSColor *)tintColor;
+- (void)setTintColor:(NSColor *)color;
+- (id)badge;
+- (void)setBadge:(id)badge;
+- (BOOL)validateMenuItem:(NSMenuItem *)menuItem;
 
 @end
 
