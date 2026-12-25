@@ -19,65 +19,61 @@ set(EDEN_SDKROOT "${EDEN_BUILD_DIR}/Developer/Platforms/EdenOS.platform/Develope
     CACHE PATH "Path to x86_64 EdenOS SDK")
 set(EDEN_SYSROOT "${EDEN_BUILD_DIR}/sysroot-amd64"
     CACHE PATH "Path to amd64/x86_64 sysroot")
-# CMake needs the compiler to exist at configure time.
-execute_process(
-    COMMAND sh "${CMAKE_CURRENT_LIST_DIR}/../../tools/build/bootstrap-toolchain.sh" "${EDEN_BUILD_DIR}"
-    COMMAND_ERROR_IS_FATAL ANY
-)
+# Resolve a clang driver runnable on this host.  Configure must work before
+# an in-tree clang exists yet: if the installed toolchain has no clang, fall
+# back to the host clang (Darwin: lipo-validated arm64; Linux: host-native
+# ELF, no lipo needed).  The Developer stage builds the in-tree toolchain.
+if(NOT CMAKE_HOST_SYSTEM_NAME)
+    execute_process(COMMAND uname -s OUTPUT_VARIABLE CMAKE_HOST_SYSTEM_NAME OUTPUT_STRIP_TRAILING_WHITESPACE)
+endif()
+if(NOT CMAKE_HOST_SYSTEM_PROCESSOR)
+    execute_process(COMMAND uname -m OUTPUT_VARIABLE CMAKE_HOST_SYSTEM_PROCESSOR OUTPUT_STRIP_TRAILING_WHITESPACE)
+endif()
+include("${CMAKE_CURRENT_LIST_DIR}/../EdenHostCompiler.cmake")
 
-# Resolve an arm64-runnable in-tree clang driver for this Apple Silicon host.
-# The packaged llvm-arm64 clang.cfg defaults to x86_64, so it must always be
-# invoked with an explicit --target; never let CMake execute the x86_64
-# llvm-x86_64 binary or a bare llvm-arm64 clang without a target.
-if(NOT DEFINED EDEN_HOST_LIPO OR NOT EXISTS "${EDEN_HOST_LIPO}")
-    find_program(EDEN_HOST_LIPO NAMES lipo HINTS /usr/bin NO_CMAKE_FIND_ROOT_PATH)
-endif()
-if(NOT EDEN_HOST_LIPO)
-    message(FATAL_ERROR "lipo is required to validate the arm64-runnable EdenOS clang driver")
-endif()
-set(EDEN_NATIVE_CLANG "${EDEN_NATIVE_CLANG}" CACHE FILEPATH "arm64-runnable clang driver used for EdenOS cross builds")
+set(EDEN_NATIVE_CLANG "${EDEN_NATIVE_CLANG}" CACHE FILEPATH "host-runnable clang driver used for EdenOS cross builds")
 set(_eden_native_ok FALSE)
 if(EDEN_NATIVE_CLANG)
-    execute_process(
-        COMMAND "${EDEN_HOST_LIPO}" -archs "${EDEN_NATIVE_CLANG}"
-        OUTPUT_VARIABLE _eden_archs
-        ERROR_QUIET
-        RESULT_VARIABLE _eden_lipo_rc
-    )
-    if(_eden_lipo_rc EQUAL 0)
-        string(STRIP "${_eden_archs}" _eden_archs)
-        if(_eden_archs MATCHES "(^|[ \n])arm64e?($|[ \n])")
-            set(_eden_native_ok TRUE)
-        endif()
-    endif()
+    _eden_binary_is_host_runnable("${EDEN_NATIVE_CLANG}" _eden_native_ok)
 endif()
 if(NOT _eden_native_ok)
     foreach(_cand
         "${EDEN_BUILD_DIR}/llvm-arm64/bin/clang-17"
+        "${EDEN_BUILD_DIR}/llvm-arm64/bin/clang"
         "${EDEN_TOOLCHAIN}/usr/bin/clang-17"
         "${EDEN_TOOLCHAIN}/usr/bin/clang")
-        if(EXISTS "${_cand}" AND NOT IS_DIRECTORY "${_cand}")
-            execute_process(
-                COMMAND "${EDEN_HOST_LIPO}" -archs "${_cand}"
-                OUTPUT_VARIABLE _eden_archs
-                ERROR_QUIET
-                RESULT_VARIABLE _eden_lipo_rc
-            )
-            if(_eden_lipo_rc EQUAL 0)
-                string(STRIP "${_eden_archs}" _eden_archs)
-                if(_eden_archs MATCHES "(^|[ \n])arm64e?($|[ \n])")
-                    set(EDEN_NATIVE_CLANG "${_cand}" CACHE FILEPATH "arm64-runnable clang driver used for EdenOS cross builds" FORCE)
-                    set(_eden_native_ok TRUE)
-                    break()
-                endif()
-            endif()
+        _eden_binary_is_host_runnable("${_cand}" _eden_native_ok)
+        if(_eden_native_ok)
+            set(EDEN_NATIVE_CLANG "${_cand}" CACHE FILEPATH "host-runnable clang driver used for EdenOS cross builds" FORCE)
+            break()
         endif()
     endforeach()
 endif()
 if(NOT _eden_native_ok)
-    message(FATAL_ERROR "No arm64-runnable clang driver found for x86_64 EdenOS build (checked ${EDEN_BUILD_DIR}/llvm-arm64 and ${EDEN_TOOLCHAIN}/usr/bin)")
+    set(_eden_host_clang_candidates "")
+    if(DEFINED ENV{EDEN_HOST_CC} AND NOT "$ENV{EDEN_HOST_CC}" STREQUAL "")
+        list(APPEND _eden_host_clang_candidates "$ENV{EDEN_HOST_CC}")
+    endif()
+    if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
+        list(APPEND _eden_host_clang_candidates /usr/bin/clang)
+    endif()
+    find_program(_eden_found_host_clang NAMES clang clang-17 NO_CMAKE_FIND_ROOT_PATH)
+    if(_eden_found_host_clang)
+        list(APPEND _eden_host_clang_candidates "${_eden_found_host_clang}")
+    endif()
+    foreach(_cand IN LISTS _eden_host_clang_candidates)
+        _eden_binary_is_host_runnable("${_cand}" _eden_native_ok)
+        if(_eden_native_ok)
+            set(EDEN_NATIVE_CLANG "${_cand}" CACHE FILEPATH "host-runnable clang driver used for EdenOS cross builds" FORCE)
+            message(STATUS "EdenOS: no in-tree clang yet; using host clang ${_cand}")
+            break()
+        endif()
+    endforeach()
 endif()
-message(STATUS "EdenOS x86_64 target clang (arm64-runnable host driver): ${EDEN_NATIVE_CLANG}")
+if(NOT _eden_native_ok)
+    message(FATAL_ERROR "No host-runnable clang driver found for x86_64 EdenOS build (checked ${EDEN_BUILD_DIR}/llvm-arm64, ${EDEN_TOOLCHAIN}/usr/bin and host clang)")
+endif()
+message(STATUS "EdenOS x86_64 target clang (host-runnable driver): ${EDEN_NATIVE_CLANG}")
 
 if(IS_SYMLINK "${EDEN_SDKROOT}")
     message(FATAL_ERROR "EDEN_SDKROOT (${EDEN_SDKROOT}) must be a real directory, not a symlink.")
@@ -88,15 +84,20 @@ if("${_eden_sdk_name}" MATCHES "arm64|aarch64|^EdenOS\\.sdk$" OR "${EDEN_SDKROOT
 endif()
 foreach(_eden_sdk_lib "${EDEN_SDKROOT}/usr/lib/libSystem.B.dylib" "${EDEN_SDKROOT}/usr/lib/libSystem.dylib")
     if(EXISTS "${_eden_sdk_lib}")
-        execute_process(
-            COMMAND "${EDEN_HOST_LIPO}" -archs "${_eden_sdk_lib}"
-            OUTPUT_VARIABLE _eden_sdk_archs
-            ERROR_QUIET
-            RESULT_VARIABLE _eden_sdk_lipo_rc
-        )
-        string(STRIP "${_eden_sdk_archs}" _eden_sdk_archs)
-        if(NOT _eden_sdk_lipo_rc EQUAL 0 OR NOT _eden_sdk_archs MATCHES "(^|[ \n])x86_64($|[ \n])")
-            message(FATAL_ERROR "EDEN_SDKROOT SDK library ${_eden_sdk_lib} is not x86_64 (archs: ${_eden_sdk_archs}; refusing to fall back to arm64).")
+        if(NOT EDEN_HOST_LIPO)
+            find_program(EDEN_HOST_LIPO NAMES lipo llvm-lipo HINTS "${EDEN_TOOLCHAIN}/usr/bin" NO_CMAKE_FIND_ROOT_PATH)
+        endif()
+        if(EDEN_HOST_LIPO)
+            execute_process(
+                COMMAND "${EDEN_HOST_LIPO}" -archs "${_eden_sdk_lib}"
+                OUTPUT_VARIABLE _eden_sdk_archs
+                ERROR_QUIET
+                RESULT_VARIABLE _eden_sdk_lipo_rc
+            )
+            string(STRIP "${_eden_sdk_archs}" _eden_sdk_archs)
+            if(NOT _eden_sdk_lipo_rc EQUAL 0 OR NOT _eden_sdk_archs MATCHES "(^|[ \n])x86_64($|[ \n])")
+                message(FATAL_ERROR "EDEN_SDKROOT SDK library ${_eden_sdk_lib} is not x86_64 (archs: ${_eden_sdk_archs}; refusing to fall back to arm64).")
+            endif()
         endif()
         break()
     endif()

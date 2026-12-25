@@ -44,72 +44,135 @@ eden_lipo_tool() {
     fi
 }
 
-eden_binary_is_arm64_runnable() {
-    _bin=$1
-    [ -e "$_bin" ] || return 1
-    _lipo=$(eden_lipo_tool) || return 1
-    _archs=$("$_lipo" -archs "$_bin" 2>/dev/null || true)
-    case " $_archs " in
-        *" arm64 "*|*" arm64e "*) return 0 ;;
+# An "arm64-runnable" compiler means runnable on this host:
+#   Darwin: a Mach-O binary with an arm64/arm64e slice (validated by lipo).
+#   Linux:  a host-native ELF executable (ELF machine matches uname -m); no
+#           lipo is needed or consulted.
+eden_host_arch() {
+    _ha=$(uname -m)
+    case "$_ha" in
+        x86_64|amd64) printf '%s\n' x86_64 ;;
+        arm64|aarch64) printf '%s\n' arm64 ;;
+        *) printf '%s\n' "$_ha" ;;
+    esac
+}
+
+_eden_binary_is_host_elf() {
+    _ebin=$1
+    [ -f "$_ebin" ] || return 1
+    # od follows symlinks and works without file/readelf on both hosts.
+    # shellcheck disable=SC2046
+    set -- $(od -An -tx1 -N 20 "$_ebin" 2>/dev/null) || return 1
+    [ $# -ge 20 ] || return 1
+    [ "$1" = "7f" ] && [ "$2" = "45" ] && [ "$3" = "4c" ] && [ "$4" = "46" ] || return 1
+    _eclass=$5
+    _edata=$6
+    _et0=${17}
+    _et1=${18}
+    _em0=${19}
+    _em1=${20}
+    if [ "$_edata" = "01" ]; then
+        _etype="${_et1}${_et0}"
+        _emachine="${_em1}${_em0}"
+    elif [ "$_edata" = "02" ]; then
+        _etype="${_et0}${_et1}"
+        _emachine="${_em0}${_em1}"
+    else
+        return 1
+    fi
+    case "$_etype" in
+        0002|0003) ;;   # ET_EXEC or ET_DYN (PIE)
+        *) return 1 ;;
+    esac
+    case "$(eden_host_arch):$_eclass:$_emachine" in
+        x86_64:02:003e|x86_64:01:003e) return 0 ;;
+        arm64:02:00b7|arm64:01:00b7) return 0 ;;
     esac
     return 1
 }
 
-# HOST_CC/HOST_CXX (and CC_FOR_BUILD/BUILD_CC) must always be native arm64
-# helper compilers.  Never use the in-tree llvm-arm64 clang bare as a host
-# compiler: its packaged clang.cfg defaults the target to x86_64-apple-darwin.
-# The system clang on an Apple Silicon host produces arm64 output by default.
+eden_binary_is_host_runnable() {
+    _bin=$1
+    [ -f "$_bin" ] || return 1
+    case "$(eden_host_os)" in
+        Darwin)
+            _lipo=$(eden_lipo_tool) || return 1
+            _archs=$("$_lipo" -archs "$_bin" 2>/dev/null || true)
+            case " $_archs " in
+                *" arm64 "*|*" arm64e "*) return 0 ;;
+            esac
+            return 1
+            ;;
+        Linux)
+            _eden_binary_is_host_elf "$_bin"
+            return $?
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+}
+
+# Backwards-compatible name; the rule is host-runnable (see above).
+eden_binary_is_arm64_runnable() {
+    eden_binary_is_host_runnable "$@"
+}
+
+# HOST_CC/HOST_CXX (and CC_FOR_BUILD/BUILD_CC) must always be host-native
+# helper compilers, runnable on this host.  Never use an in-tree llvm-arm64
+# clang bare as a host compiler: its packaged clang.cfg defaults the target
+# to x86_64-apple-darwin.  The system clang produces host output by default.
 eden_find_host_clang() {
-    if [ -x /usr/bin/clang ] && eden_binary_is_arm64_runnable /usr/bin/clang; then
+    if [ -x /usr/bin/clang ] && eden_binary_is_host_runnable /usr/bin/clang; then
         printf '%s\n' /usr/bin/clang
         return 0
     fi
     if [ -n "${EDEN_HOST_CC:-}" ] && [ -x "$EDEN_HOST_CC" ]; then
-        if eden_binary_is_arm64_runnable "$EDEN_HOST_CC"; then
+        if eden_binary_is_host_runnable "$EDEN_HOST_CC"; then
             printf '%s\n' "$EDEN_HOST_CC"
             return 0
         fi
-        echo "error: toolchain-env: EDEN_HOST_CC=$EDEN_HOST_CC is not arm64-runnable" >&2
+        echo "error: toolchain-env: EDEN_HOST_CC=$EDEN_HOST_CC is not runnable on this host" >&2
         return 1
     fi
     if command -v clang >/dev/null 2>&1; then
         _p=$(command -v clang)
-        if eden_binary_is_arm64_runnable "$_p"; then
+        if eden_binary_is_host_runnable "$_p"; then
             printf '%s\n' "$_p"
             return 0
         fi
     fi
-    echo "error: toolchain-env: no arm64-runnable host clang found (expected /usr/bin/clang)" >&2
+    echo "error: toolchain-env: no host-runnable clang found (expected /usr/bin/clang or clang in PATH)" >&2
     return 1
 }
 
 eden_find_host_clangxx() {
-    if [ -x /usr/bin/clang++ ] && eden_binary_is_arm64_runnable /usr/bin/clang++; then
+    if [ -x /usr/bin/clang++ ] && eden_binary_is_host_runnable /usr/bin/clang++; then
         printf '%s\n' /usr/bin/clang++
         return 0
     fi
     if [ -n "${EDEN_HOST_CXX:-}" ] && [ -x "$EDEN_HOST_CXX" ]; then
-        if eden_binary_is_arm64_runnable "$EDEN_HOST_CXX"; then
+        if eden_binary_is_host_runnable "$EDEN_HOST_CXX"; then
             printf '%s\n' "$EDEN_HOST_CXX"
             return 0
         fi
-        echo "error: toolchain-env: EDEN_HOST_CXX=$EDEN_HOST_CXX is not arm64-runnable" >&2
+        echo "error: toolchain-env: EDEN_HOST_CXX=$EDEN_HOST_CXX is not runnable on this host" >&2
         return 1
     fi
     if command -v clang++ >/dev/null 2>&1; then
         _p=$(command -v clang++)
-        if eden_binary_is_arm64_runnable "$_p"; then
+        if eden_binary_is_host_runnable "$_p"; then
             printf '%s\n' "$_p"
             return 0
         fi
     fi
-    echo "error: toolchain-env: no arm64-runnable host clang++ found (expected /usr/bin/clang++)" >&2
+    echo "error: toolchain-env: no host-runnable clang++ found (expected /usr/bin/clang++ or clang++ in PATH)" >&2
     return 1
 }
 
-# Resolve an in-tree arm64-runnable clang driver.  Prefer the dedicated
-# llvm-arm64 build tree; lipo is used for the architecture check so no binary
-# is ever executed just to detect its architecture.
+# Resolve an in-tree host-runnable clang driver.  Prefer the dedicated
+# llvm-arm64 build tree; Darwin uses lipo and Linux inspects the ELF header,
+# so no binary is ever executed just to detect its architecture.
 eden_find_arm64_clang() {
     for _cand in \
         "${EDEN_NATIVE_CLANG:-}" \
@@ -118,16 +181,16 @@ eden_find_arm64_clang() {
         "${EDEN_TOOLCHAIN:-}/usr/bin/clang-17" \
         "${EDEN_TOOLCHAIN:-}/usr/bin/clang"; do
         [ -n "$_cand" ] || continue
-        if eden_binary_is_arm64_runnable "$_cand"; then
+        if eden_binary_is_host_runnable "$_cand"; then
             printf '%s\n' "$_cand"
             return 0
         fi
     done
-    echo "error: toolchain-env: no arm64-runnable clang driver found (looked in ${BUILD_ROOT:-}/llvm-arm64 and ${EDEN_TOOLCHAIN:-}/usr/bin)" >&2
+    echo "error: toolchain-env: no host-runnable clang driver found (looked in ${BUILD_ROOT:-}/llvm-arm64 and ${EDEN_TOOLCHAIN:-}/usr/bin)" >&2
     return 1
 }
 
-# Write EDEN_CC/EDEN_CXX wrappers that invoke the arm64-runnable driver with
+# Write EDEN_CC/EDEN_CXX wrappers that invoke the host-runnable driver with
 # an explicit --target for the current target architecture.  C++ uses
 # --driver-mode=g++ because the wrapper execs the clang binary by path.
 eden_write_target_compiler_wrappers() {
@@ -323,7 +386,7 @@ eden_toolchain_init() {
     BUILD_CC="$HOST_CC"
 
     # Target tools come from EdenOS's own Default.xctoolchain.  The target
-    # compiler is an arm64-runnable in-tree clang driven through explicit
+    # compiler is a host-runnable in-tree clang driven through explicit
     # per-architecture wrappers (the packaged clang.cfg defaults to x86_64).
     EDEN_NATIVE_CLANG=$(eden_find_arm64_clang) || return 1
     _eden_wrapdir="$BUILD_ROOT/toolchain-env/$EDEN_ARCH"

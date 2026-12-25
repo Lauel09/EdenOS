@@ -226,14 +226,50 @@ if grep -q 'SDKs/EdenOS-amd64\.sdk' "$MACBUILD" && ! grep -q 'SDKs/EdenOS\.sdk' 
 else
     fail "tools/macbuild.sh still defaults x86_64 sentinel SDK to EdenOS.sdk"
 fi
-if _mb_missing=$(env -u EDEN_SDKROOT EDEN_BUILD_DIR="$_missing_build" sh "$MACBUILD" \
-        --target-arch x86_64 --stage version --dry-run --no-preflight --log "$_tmp/mb.log" 2>&1); then
-    fail "tools/macbuild.sh accepted missing amd64 SDK"
+_mb_empty="$_tmp/mb-empty-build"
+for _mb_stage in version Developer world; do
+    rm -rf "$_mb_empty"
+    if env -u EDEN_SDKROOT EDEN_BUILD_DIR="$_mb_empty" sh "$MACBUILD" \
+            --target-arch x86_64 --stage "$_mb_stage" --dry-run --no-preflight --log "$_tmp/mb-$_mb_stage.log" >"$_tmp/mb-$_mb_stage.out" 2>&1; then
+        pass "tools/macbuild.sh allows missing amd64 SDK for $_mb_stage with empty build dir (--dry-run)"
+    else
+        fail "tools/macbuild.sh blocked $_mb_stage with empty build dir: $(tail -n 3 "$_tmp/mb-$_mb_stage.out" | tr '\n' ' ')"
+    fi
+done
+rm -rf "$_mb_empty"
+if _mb_missing=$(env -u EDEN_SDKROOT EDEN_BUILD_DIR="$_mb_empty" sh "$MACBUILD" \
+        --target-arch x86_64 --stage Libraries --dry-run --no-preflight --log "$_tmp/mb-Libraries.log" 2>&1); then
+    fail "tools/macbuild.sh accepted missing amd64 SDK for Libraries"
 elif printf '%s\n' "$_mb_missing" | grep -q 'amd64 SDK missing'; then
-    pass "tools/macbuild.sh stops with clear error when amd64 SDK is missing"
+    pass "tools/macbuild.sh stops with clear error when amd64 SDK is missing for Libraries"
 else
     fail "tools/macbuild.sh missing-SDK error unclear: $(printf '%s\n' "$_mb_missing" | head -n 3)"
 fi
+
+# Every stage must still reject symlinked, arm64 and stale SDK paths.
+_mb_bad_sdk="$_tmp/mb-bad-sdk"
+mkdir -p "$_mb_bad_sdk/real/usr/include"
+ln -s "$_mb_bad_sdk/real" "$_mb_bad_sdk/sym-amd64.sdk"
+mkdir -p "$_mb_bad_sdk/ravynOS-arm64.sdk/usr/include"
+mkdir -p "$_mb_bad_sdk/out/amd64-sdk/usr/include"
+for _mb_bad in \
+    "$_mb_bad_sdk/sym-amd64.sdk:symlink" \
+    "$_mb_bad_sdk/ravynOS-arm64.sdk:arm64" \
+    "$_mb_bad_sdk/out/amd64-sdk:stale"
+do
+    _mb_bad_path=${_mb_bad%%:*}
+    _mb_bad_kind=${_mb_bad##*:}
+    for _mb_stage in version Developer world Libraries; do
+        if env -u EDEN_SDKROOT EDEN_SDKROOT="$_mb_bad_path" EDEN_BUILD_DIR="$_missing_build" sh "$MACBUILD" \
+                --target-arch x86_64 --stage "$_mb_stage" --dry-run --no-preflight --log "$_tmp/mb-bad-$_mb_bad_kind-$_mb_stage.log" >"$_tmp/mb-bad.out" 2>&1; then
+            fail "tools/macbuild.sh accepted $_mb_bad_kind amd64 SDK path for $_mb_stage"
+        elif grep -qiE 'symlink|must be EdenOS-amd64\.sdk' "$_tmp/mb-bad.out"; then
+            pass "tools/macbuild.sh rejects $_mb_bad_kind amd64 SDK path for $_mb_stage"
+        else
+            fail "tools/macbuild.sh $_mb_bad_kind SDK error unclear for $_mb_stage: $(head -n 2 "$_tmp/mb-bad.out" | tr '\n' ' ')"
+        fi
+    done
+done
 
 cat > "$_tmp/rc-print.mk" <<EOF
 include $GATE_ROOT/CoreServices/ReportCrash/Makefile
@@ -681,6 +717,124 @@ if [ -f "$_appkit_sdk" ] && [ -f "$_appkit_sysroot" ]; then
     fi
 else
     fail "AppKit binary missing in EdenOS-amd64.sdk or sysroot-amd64"
+fi
+
+# (e) Linux host branch fixture: a host-native ELF clang is accepted without
+# lipo; a foreign-architecture ELF and a Darwin Mach-O are rejected, and the
+# same host-runnable rule applies to HOST_CC and HOST_CXX.
+gate_info "[e] Linux host-native ELF clang fixture (shell + CMake host predicate)"
+_linux_bin="$_tmp/linux-bin"
+mkdir -p "$_linux_bin"
+cat > "$_linux_bin/uname" <<'EOF'
+#!/bin/sh
+case "$1" in
+    -s) echo Linux ;;
+    -m) echo x86_64 ;;
+    *) /usr/bin/uname "$@" ;;
+esac
+EOF
+chmod +x "$_linux_bin/uname"
+_mk_elf() {
+    python3 - "$1" "$2" <<'PY'
+import struct, sys
+path, machine = sys.argv[1], int(sys.argv[2], 0)
+hdr = (b'\x7fELF' + bytes([2, 1, 1, 0]) + b'\0' * 8
+       + struct.pack('<HHIQQQIHHHHHH', 3, machine, 1, 0, 0, 0, 0, 64, 0, 0, 64, 0, 0))
+open(path, 'wb').write(hdr + b'\0' * 64)
+PY
+}
+_mk_elf "$_tmp/clang-x86_64.elf" 0x3e
+_mk_elf "$_tmp/clang-aarch64.elf" 0xb7
+_mk_elf "$_tmp/clangxx-x86_64.elf" 0x3e
+chmod +x "$_tmp/clang-x86_64.elf" "$_tmp/clang-aarch64.elf" "$_tmp/clangxx-x86_64.elf"
+if PATH="$_linux_bin:$PATH" sh -c \
+        '. "$1/tools/lib/toolchain-env.sh"; eden_binary_is_host_runnable "$2"' \
+        sh "$GATE_ROOT" "$_tmp/clang-x86_64.elf" >/dev/null 2>&1; then
+    pass "Linux branch accepts host-native x86_64 ELF clang without lipo"
+else
+    fail "Linux branch rejected host-native x86_64 ELF clang"
+fi
+if PATH="$_linux_bin:$PATH" sh -c \
+        '. "$1/tools/lib/toolchain-env.sh"; eden_binary_is_host_runnable "$2"' \
+        sh "$GATE_ROOT" "$_tmp/clang-aarch64.elf" >/dev/null 2>&1; then
+    fail "Linux branch accepted foreign-arch aarch64 ELF on x86_64"
+else
+    pass "Linux branch rejects foreign-arch aarch64 ELF on x86_64"
+fi
+if PATH="$_linux_bin:$PATH" sh -c \
+        '. "$1/tools/lib/toolchain-env.sh"; eden_binary_is_host_runnable "$2"' \
+        sh "$GATE_ROOT" /usr/bin/clang >/dev/null 2>&1; then
+    fail "Linux branch accepted Darwin Mach-O /usr/bin/clang"
+else
+    pass "Linux branch rejects non-ELF Mach-O binary"
+fi
+if _linux_host_cc=$(env -u EDEN_HOST_CXX PATH="$_linux_bin:$PATH" EDEN_HOST_CC="$_tmp/clang-x86_64.elf" \
+        sh -c '. "$1/tools/lib/toolchain-env.sh"; eden_find_host_clang' sh "$GATE_ROOT" 2>/dev/null); then
+    if [ "$_linux_host_cc" = "$_tmp/clang-x86_64.elf" ]; then
+        pass "Linux branch HOST_CC accepts host-native ELF clang fixture"
+    else
+        fail "Linux branch HOST_CC returned '$_linux_host_cc' instead of ELF fixture"
+    fi
+else
+    fail "Linux branch HOST_CC rejected host-native ELF clang fixture"
+fi
+if _linux_host_cxx=$(env -u EDEN_HOST_CC PATH="$_linux_bin:$PATH" EDEN_HOST_CXX="$_tmp/clangxx-x86_64.elf" \
+        sh -c '. "$1/tools/lib/toolchain-env.sh"; eden_find_host_clangxx' sh "$GATE_ROOT" 2>/dev/null); then
+    if [ "$_linux_host_cxx" = "$_tmp/clangxx-x86_64.elf" ]; then
+        pass "Linux branch HOST_CXX accepts host-native ELF clang++ fixture"
+    else
+        fail "Linux branch HOST_CXX returned '$_linux_host_cxx' instead of ELF fixture"
+    fi
+else
+    fail "Linux branch HOST_CXX rejected host-native ELF clang++ fixture"
+fi
+if _linux_bad=$(env PATH="$_linux_bin:$PATH" EDEN_HOST_CC="$_tmp/clang-aarch64.elf" \
+        sh -c '. "$1/tools/lib/toolchain-env.sh"; eden_find_host_clang' sh "$GATE_ROOT" 2>&1); then
+    fail "Linux branch HOST_CC accepted foreign-arch ELF fixture"
+elif printf '%s\n' "$_linux_bad" | grep -q 'not runnable on this host'; then
+    pass "Linux branch HOST_CC rejects foreign-arch ELF with clear error"
+else
+    fail "Linux branch HOST_CC foreign-arch error unclear: $_linux_bad"
+fi
+cat > "$_tmp/linux-host-cmake-fixture.cmake" <<'EOF'
+set(CMAKE_HOST_SYSTEM_NAME Linux)
+set(CMAKE_HOST_SYSTEM_PROCESSOR x86_64)
+include("${EDEN_ROOT}/cmake/EdenHostCompiler.cmake")
+_eden_binary_is_host_runnable("${FIXTURE_X86}" r1)
+_eden_binary_is_host_runnable("${FIXTURE_ARM}" r2)
+_eden_binary_is_host_runnable("/usr/bin/clang" r3)
+if(r1 AND NOT r2 AND NOT r3)
+    message(STATUS "LINUX_CMAKE_FIXTURE_PASS")
+else()
+    message(FATAL_ERROR "LINUX_CMAKE_FIXTURE_FAIL r1=${r1} r2=${r2} r3=${r3}")
+endif()
+EOF
+if [ -n "$_cmake_bin" ] && "$_cmake_bin" -DEDEN_ROOT="$GATE_ROOT" \
+        -DFIXTURE_X86="$_tmp/clang-x86_64.elf" -DFIXTURE_ARM="$_tmp/clang-aarch64.elf" \
+        -P "$_tmp/linux-host-cmake-fixture.cmake" >"$_tmp/linux-cmake-fixture.out" 2>&1 && \
+   grep -q 'LINUX_CMAKE_FIXTURE_PASS' "$_tmp/linux-cmake-fixture.out"; then
+    pass "CMake Linux host predicate accepts x86_64 ELF fixture and rejects aarch64 ELF/Mach-O"
+else
+    fail "CMake Linux host predicate fixture failed: $(tr '\n' ' ' < "$_tmp/linux-cmake-fixture.out")"
+fi
+
+# (f) Full CMake configure must work when no in-tree clang exists yet.
+gate_info "[f] Configure with an empty EDEN_BUILD_DIR and no in-tree clang"
+_cfg_build="$_tmp/cfg-empty-build"
+_cfg_ninja="$_tmp/cfg-empty-ninja"
+mkdir -p "$_cfg_build"
+if [ -n "$_cmake_bin" ] && env EDEN_NO_CCACHE=1 "$_cmake_bin" -S "$GATE_ROOT" -B "$_cfg_ninja" \
+        -G Ninja -DCMAKE_TOOLCHAIN_FILE="$TC_CMAKE" -DEDEN_BUILD_DIR="$_cfg_build" \
+        >"$_tmp/cfg-empty.log" 2>&1; then
+    if grep -q 'no in-tree clang yet; using host clang' "$_tmp/cfg-empty.log" && \
+       grep -Fq -- '--target=x86_64-apple-darwin' "$_cfg_ninja/tools/cc" && \
+       grep -Fq -- '--driver-mode=g++' "$_cfg_ninja/tools/cxx"; then
+        pass "CMake configure with empty EDEN_BUILD_DIR uses host clang fallback (wrappers keep explicit --target)"
+    else
+        fail "CMake configure with empty build dir did not use host clang fallback/explicit target"
+    fi
+else
+    fail "CMake configure failed with empty EDEN_BUILD_DIR: $(tail -n 8 "$_tmp/cfg-empty.log" | tr '\n' ' ')"
 fi
 
 echo "SUMMARY: PASS=$PASS FAILS=$FAILS"

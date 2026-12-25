@@ -200,10 +200,16 @@ if(EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftCore.dylib"
        AND EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/SwiftUICore.framework/Versions/A/SwiftUICore")
         list(APPEND _eden_optional_frameworks _StoreKit_SwiftUI)
     endif()
+else()
+    message(STATUS "StoreKit left out of sysroot/eden-frameworks at configure time (Swift overlays not staged yet; desktop target builds it after eden-swift-foundation-overlay)")
 endif()
 if(EXISTS "${EDEN_SYSROOT}/usr/lib/libWPEWebKit-2.0.dylib"
    AND EXISTS "${EDEN_SYSROOT}/usr/lib/libWPEPlatformEden.dylib")
     list(APPEND _eden_optional_frameworks WebKit)
+else()
+    if(EDEN_TARGET_ARCH STREQUAL "arm64")
+        message(STATUS "WebKit left out of sysroot/eden-frameworks at configure time (WPE WebKit not staged yet; desktop target builds it after eden-wpewebkit)")
+    endif()
 endif()
 
 add_custom_target(eden-frameworks DEPENDS

@@ -94,6 +94,8 @@ STATE=$BUILD_DIR/.macbuild-state-$ARCH
 
 if [ "$ARCH" = x86_64 ]; then
     _AMD64_SDKROOT=${EDEN_SDKROOT:-$BUILD_DIR/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk}
+    # Symlinked, arm64 and stale SDK paths are refused for every stage,
+    # including version/Developer/world which are allowed to create the SDK.
     case "$_AMD64_SDKROOT" in
         */ravynOS-arm64.sdk|*/EdenOS.sdk|*/out/amd64-sdk)
             die "amd64 SDK must be EdenOS-amd64.sdk, not $_AMD64_SDKROOT (refusing to fall back to arm64)" 2
@@ -102,8 +104,38 @@ if [ "$ARCH" = x86_64 ]; then
     if [ -L "$_AMD64_SDKROOT" ]; then
         die "amd64 SDK path is a symlink ($_AMD64_SDKROOT); refusing to fall back to arm64" 2
     fi
+    _mb_sdk_base=$(basename "$_AMD64_SDKROOT")
+    case "$_mb_sdk_base" in
+        *arm64*|*aarch64*|EdenOS.sdk)
+            die "amd64 SDK must be EdenOS-amd64.sdk, not $_AMD64_SDKROOT (refusing to fall back to arm64)" 2
+            ;;
+    esac
+    if [ -d "$_AMD64_SDKROOT" ]; then
+        for _mb_sdk_lib in "$_AMD64_SDKROOT/usr/lib/libSystem.B.dylib" "$_AMD64_SDKROOT/usr/lib/libSystem.dylib"; do
+            [ -f "$_mb_sdk_lib" ] || continue
+            _mb_lipo=$(command -v lipo 2>/dev/null || true)
+            if [ -z "$_mb_lipo" ] && [ -x /usr/bin/lipo ]; then _mb_lipo=/usr/bin/lipo; fi
+            if [ -n "$_mb_lipo" ]; then
+                _mb_archs=$("$_mb_lipo" -archs "$_mb_sdk_lib" 2>/dev/null || true)
+                case " $_mb_archs " in
+                    *" x86_64 "*) ;;
+                    *)
+                        die "amd64 SDK $_mb_sdk_lib is not x86_64 (archs: ${_mb_archs:-unknown}; refusing to fall back to arm64)" 2
+                        ;;
+                esac
+            fi
+            break
+        done
+    fi
     if [ ! -d "$_AMD64_SDKROOT/usr/include" ]; then
-        die "amd64 SDK missing at $_AMD64_SDKROOT (refusing to fall back to arm64); stage it with: cmake --preset x86_64 && cmake --build --preset x86_64 --target eden-developer" 2
+        case "$STAGE" in
+            version|Developer|world)
+                # These stages create the SDK; missing is allowed here only.
+                ;;
+            *)
+                die "amd64 SDK missing at $_AMD64_SDKROOT (refusing to fall back to arm64); stage it with: cmake --preset x86_64 && cmake --build --preset x86_64 --target eden-developer" 2
+                ;;
+        esac
     fi
 fi
 
