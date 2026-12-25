@@ -29,6 +29,8 @@
 - (BOOL)_attemptDetachToWindow;
 - (NSRectEdge)_effectiveEdge;
 - (NSWindow *)_popoverWindow;
+- (NSWindow *)_anchorWindow;
+- (BOOL)_isRelatedKeyWindow:(NSWindow *)newKey;
 @end
 
 NSString *const NSPopoverCloseReasonKey = @"NSPopoverCloseReasonKey";
@@ -261,10 +263,14 @@ static NSRect _edenClampPopoverFrame(NSRect frame, NSRect visFrame) {
 - (BOOL)canBecomeKeyWindow { return YES; }
 - (BOOL)canBecomeMainWindow { return NO; }
 - (void)setOwnerPopover:(NSPopover *)popover { _ownerPopover = popover; }
+- (NSPopover *)_ownerPopover { return _ownerPopover; }
 - (void)resignKeyWindow {
+    NSPopover *owner = _ownerPopover;
+    BOOL keepOpen = (owner != nil && [owner behavior] == NSPopoverBehaviorTransient &&
+                     [owner _isRelatedKeyWindow:[NSApp keyWindow]]);
     [super resignKeyWindow];
-    if (_ownerPopover != nil && [_ownerPopover behavior] == NSPopoverBehaviorTransient)
-        [_ownerPopover close];
+    if (owner != nil && [owner behavior] == NSPopoverBehaviorTransient && !keepOpen)
+        [owner close];
 }
 - (void)keyDown:(NSEvent *)event {
     if ([[event characters] isEqualToString:@"\x1b"] && _ownerPopover != nil &&
@@ -467,6 +473,42 @@ static NSRect _edenClampPopoverFrame(NSRect frame, NSRect visFrame) {
     return _popoverWindow;
 }
 
+- (NSWindow *)_anchorWindow {
+    return [_positioningView window];
+}
+
+- (BOOL)_isRelatedKeyWindow:(NSWindow *)newKey {
+    if (newKey == nil || _popoverWindow == nil)
+        return NO;
+    NSWindow *node = newKey;
+    for (NSUInteger depth = 0; node != nil && depth < 16; depth++) {
+        if (node == _popoverWindow)
+            return YES;
+        NSWindow *parent = [node sheetParent];
+        if (parent == nil || parent == node)
+            break;
+        node = parent;
+    }
+    if ([newKey isKindOfClass:[_EdenPopoverWindow class]]) {
+        NSPopover *other = [(id)newKey _ownerPopover];
+        if (other != nil) {
+            NSWindow *anchorWindow = [other _anchorWindow];
+            if (anchorWindow == _popoverWindow)
+                return YES;
+            if ([anchorWindow isKindOfClass:[_EdenPopoverWindow class]] &&
+                [(id)anchorWindow _ownerPopover] == self)
+                return YES;
+        }
+    }
+    NSString *className = NSStringFromClass([newKey class]);
+    if ([className rangeOfString:@"Menu"].location != NSNotFound)
+        return YES;
+    if ([newKey level] == NSPopUpMenuWindowLevel &&
+        ![newKey isKindOfClass:[_EdenPopoverWindow class]])
+        return YES;
+    return NO;
+}
+
 - (void)_installDismissalObserversForParentWindow:(NSWindow *)parentWindow {
     [self _removeDismissalObservers];
     if (_behavior != NSPopoverBehaviorTransient && _behavior != NSPopoverBehaviorSemitransient)
@@ -495,8 +537,11 @@ static NSRect _edenClampPopoverFrame(NSRect frame, NSRect visFrame) {
 }
 
 - (void)_handleOutsideDismissalNotification:(NSNotification *)note {
-    (void)note;
     if (!_shown || _detached)
+        return;
+    if ([[note name] isEqualToString:NSWindowDidResignKeyNotification] &&
+        [note object] == _popoverWindow &&
+        [self _isRelatedKeyWindow:[NSApp keyWindow]])
         return;
     [self performClose:nil];
 }
@@ -515,8 +560,6 @@ static NSRect _edenClampPopoverFrame(NSRect frame, NSRect visFrame) {
     _positioningView = positioningView;
     _preferredEdge = preferredEdge;
     _detached = NO;
-    if (_shown)
-        return;
 
     NSSize size = [self contentSize];
     if (size.width < 40.0) size.width = 240.0;
@@ -552,6 +595,33 @@ static NSRect _edenClampPopoverFrame(NSRect frame, NSRect visFrame) {
         }
     }
     popFrame = _edenClampPopoverFrame(popFrame, visFrame);
+
+    if (_shown) {
+        if (_popoverWindow == nil)
+            return;
+        _effectiveEdge = chosenEdge;
+        [_popoverWindow setFrame:popFrame display:YES];
+        NSView *windowContentView = [_popoverWindow contentView];
+        if ([windowContentView isKindOfClass:[_EdenPopoverContainerView class]]) {
+            _EdenPopoverContainerView *container = (_EdenPopoverContainerView *)windowContentView;
+            NSRect containerBounds = NSMakeRect(0.0, 0.0, popFrame.size.width, popFrame.size.height);
+            [container setFrame:containerBounds];
+            [container setOwnerPopover:self];
+            NSRectEdge arrowEdge = _edenOppositeEdge(_effectiveEdge);
+            CGFloat arrowOffset = (_effectiveEdge == NSMinYEdge || _effectiveEdge == NSMaxYEdge)
+                ? (NSMidX(anchorScreenRect) - NSMinX(popFrame))
+                : (NSMidY(anchorScreenRect) - NSMinY(popFrame));
+            [container setArrowEdge:arrowEdge offset:arrowOffset];
+            NSView *contentView = [_contentViewController view];
+            if (contentView != nil)
+                [contentView setFrame:[container cardContentRect]];
+            [container setNeedsDisplay:YES];
+            [_popoverWindow displayIfNeeded];
+        }
+        [self _installDismissalObserversForParentWindow:parentWindow];
+        return;
+    }
+
     _effectiveEdge = chosenEdge;
 
     NSNotification *willShow = [NSNotification notificationWithName:NSPopoverWillShowNotification object:self];
@@ -597,7 +667,7 @@ static NSRect _edenClampPopoverFrame(NSRect frame, NSRect visFrame) {
 
     _shown = YES;
     if (parentWindow != nil) {
-        [_popoverWindow makeKeyAndOrderFront:nil];
+        [_popoverWindow orderFront:nil];
     }
     [self _installDismissalObserversForParentWindow:parentWindow];
 

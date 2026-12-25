@@ -455,7 +455,9 @@ APPKIT_EXPORT NSString *const NSWindowDidEndSheetNotification;
 - (NSButtonCell *)defaultButtonCell;
 - (NSWindow *)attachedSheet;
 - (NSWindow *)sheetParent;
+- (NSArray *)sheets;
 - (void)beginSheet:(NSWindow *)sheetWindow completionHandler:(void (^)(NSInteger returnCode))handler;
+- (void)beginCriticalSheet:(NSWindow *)sheetWindow completionHandler:(void (^)(NSInteger returnCode))handler;
 - (void)endSheet:(NSWindow *)sheetWindow;
 - (void)endSheet:(NSWindow *)sheetWindow returnCode:(NSInteger)returnCode;
 

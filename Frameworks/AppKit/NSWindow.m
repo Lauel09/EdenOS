@@ -115,6 +115,8 @@ NSString * const NSWindowDidAnimateNotification=@"NSWindowDidAnimateNotification
 static BOOL sEdenAllowsAutomaticWindowTabbing = YES;
 static char kEdenSheetParentKey;
 static char kEdenSheetCompletionKey;
+static char kEdenSheetListKey;
+static char kEdenSheetUnderlyingContextsKey;
 static char kEdenTabbingModeKey;
 static char kEdenTabbingIdentifierKey;
 static char kEdenTabGroupKey;
@@ -1832,16 +1834,75 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
    return objc_getAssociatedObject(self, &kEdenSheetParentKey);
 }
 
+-(NSArray *)sheets {
+   NSArray *list = objc_getAssociatedObject(self, &kEdenSheetListKey);
+   return list != nil ? [NSArray arrayWithArray:list] : [NSArray array];
+}
+
 -(void)beginSheet:(NSWindow *)sheetWindow completionHandler:(void (^)(NSInteger returnCode))handler {
    if (sheetWindow == nil || sheetWindow == self)
       return;
-   if ([self attachedSheet] != nil)
+   NSMutableArray *list = objc_getAssociatedObject(self, &kEdenSheetListKey);
+   if (list == nil) {
+      list = [NSMutableArray array];
+      objc_setAssociatedObject(self, &kEdenSheetListKey, list,
+                               OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   }
+   if ([list containsObject:sheetWindow] || [sheetWindow sheetParent] != nil)
       return;
    if (handler != nil)
-      objc_setAssociatedObject(sheetWindow, &kEdenSheetCompletionKey,
-                               [handler copy], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+      objc_setAssociatedObject(sheetWindow, &kEdenSheetCompletionKey, handler,
+                               OBJC_ASSOCIATION_COPY_NONATOMIC);
+   else
+      objc_setAssociatedObject(sheetWindow, &kEdenSheetCompletionKey, nil,
+                               OBJC_ASSOCIATION_COPY_NONATOMIC);
    objc_setAssociatedObject(sheetWindow, &kEdenSheetParentKey, self,
                             OBJC_ASSOCIATION_ASSIGN);
+   if ([self attachedSheet] != nil) {
+      [list addObject:sheetWindow];
+      return;
+   }
+   [list insertObject:sheetWindow atIndex:0];
+   NSSheetContext *context = [NSSheetContext sheetContextWithSheet:sheetWindow
+                                                      modalDelegate:nil
+                                                      didEndSelector:NULL
+                                                         contextInfo:NULL
+                                                               frame:[sheetWindow frame]];
+   [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowWillBeginSheetNotification
+                                                       object:self];
+   [self _attachSheetContextOrderFrontAndAnimate:context];
+}
+
+-(void)beginCriticalSheet:(NSWindow *)sheetWindow completionHandler:(void (^)(NSInteger returnCode))handler {
+   if (sheetWindow == nil || sheetWindow == self)
+      return;
+   NSMutableArray *list = objc_getAssociatedObject(self, &kEdenSheetListKey);
+   if (list == nil) {
+      list = [NSMutableArray array];
+      objc_setAssociatedObject(self, &kEdenSheetListKey, list,
+                               OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   }
+   if ([list containsObject:sheetWindow] || [sheetWindow sheetParent] != nil)
+      return;
+   if (handler != nil)
+      objc_setAssociatedObject(sheetWindow, &kEdenSheetCompletionKey, handler,
+                               OBJC_ASSOCIATION_COPY_NONATOMIC);
+   else
+      objc_setAssociatedObject(sheetWindow, &kEdenSheetCompletionKey, nil,
+                               OBJC_ASSOCIATION_COPY_NONATOMIC);
+   objc_setAssociatedObject(sheetWindow, &kEdenSheetParentKey, self,
+                            OBJC_ASSOCIATION_ASSIGN);
+   if ([self attachedSheet] != nil) {
+      NSMutableArray *underlying = objc_getAssociatedObject(self, &kEdenSheetUnderlyingContextsKey);
+      if (underlying == nil) {
+         underlying = [NSMutableArray array];
+         objc_setAssociatedObject(self, &kEdenSheetUnderlyingContextsKey, underlying,
+                                  OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+      }
+      if (_sheetContext != nil)
+         [underlying addObject:_sheetContext];
+   }
+   [list insertObject:sheetWindow atIndex:0];
    NSSheetContext *context = [NSSheetContext sheetContextWithSheet:sheetWindow
                                                       modalDelegate:nil
                                                       didEndSelector:NULL
@@ -1855,19 +1916,53 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
 -(void)endSheet:(NSWindow *)sheetWindow returnCode:(NSInteger)returnCode {
    if (sheetWindow == nil || [self attachedSheet] != sheetWindow)
       return;
+   NSMutableArray *list = objc_getAssociatedObject(self, &kEdenSheetListKey);
+   NSMutableArray *underlying = objc_getAssociatedObject(self, &kEdenSheetUnderlyingContextsKey);
    void (^handler)(NSInteger) = objc_getAssociatedObject(sheetWindow, &kEdenSheetCompletionKey);
    [sheetWindow retain];
    if (handler != nil)
-      handler = [[handler copy] autorelease];
+      handler = [handler copy];
    objc_setAssociatedObject(sheetWindow, &kEdenSheetCompletionKey, nil,
-                            OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                            OBJC_ASSOCIATION_COPY_NONATOMIC);
    objc_setAssociatedObject(sheetWindow, &kEdenSheetParentKey, nil,
                             OBJC_ASSOCIATION_ASSIGN);
+   [list removeObject:sheetWindow];
    [self _detachSheetContextAnimateAndOrderOut];
+
+   if (underlying != nil && [underlying count] > 0) {
+      NSSheetContext *previous = [[underlying lastObject] retain];
+      [underlying removeLastObject];
+      [_sheetContext release];
+      _sheetContext = previous;
+      if (_sheetContext != nil) {
+         NSWindow *previousSheet = [_sheetContext sheet];
+         [self _setSheetOrigin];
+         [previousSheet orderFront:nil];
+         [previousSheet becomeKeyWindow];
+      }
+      if (handler != nil)
+         handler(returnCode);
+      [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowDidEndSheetNotification
+                                                          object:self];
+   } else {
+      if (handler != nil)
+         handler(returnCode);
+      [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowDidEndSheetNotification
+                                                          object:self];
+      if (list != nil && [list count] > 0) {
+         NSWindow *nextSheet = [list objectAtIndex:0];
+         NSSheetContext *nextContext = [NSSheetContext sheetContextWithSheet:nextSheet
+                                                                modalDelegate:nil
+                                                                didEndSelector:NULL
+                                                                   contextInfo:NULL
+                                                                         frame:[nextSheet frame]];
+         [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowWillBeginSheetNotification
+                                                             object:self];
+         [self _attachSheetContextOrderFrontAndAnimate:nextContext];
+      }
+   }
    if (handler != nil)
-      handler(returnCode);
-   [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowDidEndSheetNotification
-                                                       object:self];
+      [handler release];
    [sheetWindow release];
 }
 
@@ -1905,9 +2000,8 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
 }
 
 -(void)setTabbingIdentifier:(NSString *)identifier {
-   objc_setAssociatedObject(self, &kEdenTabbingIdentifierKey,
-                            identifier != nil ? [identifier copy] : nil,
-                            OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   objc_setAssociatedObject(self, &kEdenTabbingIdentifierKey, identifier,
+                            OBJC_ASSOCIATION_COPY_NONATOMIC);
 }
 
 -(NSWindowTabGroup *)tabGroup {
@@ -2851,6 +2945,12 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
 }
 
 -(void)close {
+    NSArray *sheetList = objc_getAssociatedObject(self, &kEdenSheetListKey);
+    for (NSWindow *sheet in sheetList) {
+        if ([sheet isVisible])
+            [sheet orderOut:nil];
+    }
+
     [self orderOut:nil];
 
     [_childWindows makeObjectsPerformSelector:@selector(_parentWindowDidClose:) withObject:self];

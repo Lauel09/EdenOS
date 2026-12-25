@@ -368,7 +368,15 @@ static const char kEdenThemeFrameControlHoverKey = 0;
     NSWindowTabGroup *group = [[self window] tabGroup];
     if (group == nil || ![group isTabBarVisible] || [[group windows] count] == 0)
         return NSZeroRect;
-    return NSMakeRect(0.0, _frame.size.height - NSWindowTitleHeight - kEdenTabBarHeight,
+    NSRect contentFrame = [[[self window] class] contentRectForFrameRect:[self bounds]
+                                                               styleMask:[[self window] styleMask]];
+    CGFloat toolbarHeight = 0.0;
+    for (NSView *view in _subviews) {
+        if ([view isKindOfClass:[NSToolbarView class]])
+            toolbarHeight = [view frame].size.height;
+    }
+    CGFloat barTop = NSMaxY(contentFrame) - toolbarHeight;
+    return NSMakeRect(0.0, barTop - kEdenTabBarHeight,
                       _frame.size.width, kEdenTabBarHeight);
 }
 

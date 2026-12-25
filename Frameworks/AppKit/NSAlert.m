@@ -54,7 +54,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _window=[[_EdenAlertPanel alloc] initWithContentRect:NSMakeRect(0,0,10,10) styleMask:NSBorderlessWindowMask backing:NSBackingStoreBuffered defer:NO];
    [_window setReleasedWhenClosed:NO];
    _suppressionButton=[[NSButton alloc] init];
- //  [_suppressionButton setButtonType:NSSwitchButton];
+   [_suppressionButton setButtonType:NSSwitchButton];
    [_suppressionButton setTitle:NSLocalizedStringFromTableInBundle(@"Do not show this message again", nil, [NSBundle bundleForClass: [NSAlert class]], @"Default NSAlert supression button title")];
    _needsLayout=YES;
    return self;
@@ -256,7 +256,23 @@ static CGFloat _edenAlertTextHeight(NSString *text, NSDictionary *attrs, CGFloat
 
    BOOL sheet = [self _isRunningAsSheet];
    NSSize accessorySize = (_accessoryView != nil) ? [_accessoryView frame].size : NSZeroSize;
+   NSUInteger count = [_buttons count];
+   NSMutableArray *buttonWidths = [NSMutableArray arrayWithCapacity:count];
+   CGFloat maxButtonWidth = 0.0;
+   for (NSUInteger i = 0; i < count; i++) {
+      NSButton *button = [_buttons objectAtIndex:i];
+      [button setBezelStyle:NSRoundedBezelStyle];
+      [button setControlSize:NSControlSizeLarge];
+      [button sizeToFit];
+      CGFloat buttonWidth = [button frame].size.width;
+      if (buttonWidth < 1.0)
+         buttonWidth = 37.0;
+      [buttonWidths addObject:[NSNumber numberWithDouble:buttonWidth]];
+      if (buttonWidth > maxButtonWidth)
+         maxButtonWidth = buttonWidth;
+   }
    CGFloat width = MAX(260.0, accessorySize.width + 32.0);
+   width = MAX(width, maxButtonWidth + 32.0);
    CGFloat textWidth = width - LEFT_MARGIN - RIGHT_MARGIN;
    CGFloat stackWidth = width - 32.0;
 
@@ -278,16 +294,29 @@ static CGFloat _edenAlertTextHeight(NSString *text, NSDictionary *attrs, CGFloat
    CGFloat titleHeight = _edenAlertTextHeight(titleText, titleAttrs, textWidth);
    CGFloat infoHeight = _edenAlertTextHeight(infoText, infoAttrs, textWidth);
 
-   NSUInteger count = [_buttons count];
+   BOOL stackTwo = NO;
    CGFloat buttonsHeight = BUTTON_HEIGHT;
    if (count > 1) {
-      if (count == 2)
-         buttonsHeight = BUTTON_HEIGHT;
-      else
-         buttonsHeight = (CGFloat)count * BUTTON_HEIGHT + (CGFloat)(count - 1) * BUTTON_STACK_GAP;
+      if (count == 2) {
+         CGFloat halfWidth = (stackWidth - BUTTON_GAP) * 0.5;
+         CGFloat w0 = [[buttonWidths objectAtIndex:0] doubleValue];
+         CGFloat w1 = [[buttonWidths objectAtIndex:1] doubleValue];
+         stackTwo = (w0 > halfWidth || w1 > halfWidth);
+         buttonsHeight = stackTwo ? (2.0 * BUTTON_HEIGHT + BUTTON_STACK_GAP) : BUTTON_HEIGHT;
+      } else {
+         buttonsHeight = (CGFloat)count * BUTTON_HEIGHT +
+                         (CGFloat)(count - 1) * BUTTON_STACK_GAP;
+      }
    }
 
    CGFloat y = BOTTOM_MARGIN + buttonsHeight;
+   BOOL hasSuppression = (_showsSuppressionButton && _suppressionButton != nil);
+   CGFloat suppressionY = 0.0;
+   if (hasSuppression) {
+      y += CONTENT_GAP;
+      suppressionY = y;
+      y += 16.0;
+   }
    CGFloat accessoryY = 0.0;
    BOOL hasAccessory = (_accessoryView != nil);
    if (hasAccessory) {
@@ -365,46 +394,86 @@ static CGFloat _edenAlertTextHeight(NSString *text, NSDictionary *attrs, CGFloat
                                           accessorySize.height)];
    }
 
+   if (hasSuppression) {
+      [_suppressionButton setButtonType:NSSwitchButton];
+      [_suppressionButton sizeToFit];
+      CGFloat suppressionWidth = ceil([_suppressionButton frame].size.width);
+      CGFloat maxSuppressionWidth = width - 43.0;
+      if (suppressionWidth > maxSuppressionWidth)
+         suppressionWidth = maxSuppressionWidth;
+      if (suppressionWidth < 1.0)
+         suppressionWidth = maxSuppressionWidth;
+      [_suppressionButton setFrame:NSMakeRect(22.0, suppressionY, suppressionWidth, 16.0)];
+      [_suppressionButton setTag:0xE0A1];
+      if (![[_suppressionButton superview] isEqual:content])
+         [content addSubview:_suppressionButton];
+   }
+
    if (count == 1) {
       NSButton *button = [_buttons objectAtIndex:0];
-      [button setBezelStyle:NSRoundedBezelStyle];
-      [button setControlSize:NSControlSizeLarge];
       [button setFrame:NSMakeRect(16.0, BOTTOM_MARGIN, stackWidth, BUTTON_HEIGHT)];
       if (![[button superview] isEqual:content])
          [content addSubview:button];
    } else if (count == 2) {
-      CGFloat buttonWidth = (stackWidth - BUTTON_GAP) * 0.5;
       NSButton *first = [_buttons objectAtIndex:0];
       NSButton *second = [_buttons objectAtIndex:1];
-      [first setBezelStyle:NSRoundedBezelStyle];
-      [second setBezelStyle:NSRoundedBezelStyle];
-      [first setControlSize:NSControlSizeLarge];
-      [second setControlSize:NSControlSizeLarge];
-      [first setFrame:NSMakeRect(16.0 + stackWidth - buttonWidth, BOTTOM_MARGIN,
-                                 buttonWidth, BUTTON_HEIGHT)];
-      [second setFrame:NSMakeRect(16.0, BOTTOM_MARGIN, buttonWidth, BUTTON_HEIGHT)];
-      if (![[first superview] isEqual:content])
-         [content addSubview:first];
-      if (![[second superview] isEqual:content])
-         [content addSubview:second];
+      BOOL firstCancel = [[[first title] lowercaseString] isEqualToString:@"cancel"];
+      BOOL secondCancel = [[[second title] lowercaseString] isEqualToString:@"cancel"];
+      NSButton *cancelButton = firstCancel ? first : (secondCancel ? second : nil);
+      NSButton *otherButton = (cancelButton == first) ? second : first;
+      if (stackTwo) {
+         NSButton *topButton = cancelButton ? otherButton : first;
+         NSButton *bottomButton = cancelButton ? cancelButton : second;
+         [topButton setFrame:NSMakeRect(16.0, BOTTOM_MARGIN + BUTTON_HEIGHT + BUTTON_STACK_GAP,
+                                        stackWidth, BUTTON_HEIGHT)];
+         [bottomButton setFrame:NSMakeRect(16.0, BOTTOM_MARGIN, stackWidth, BUTTON_HEIGHT)];
+         if (![[topButton superview] isEqual:content])
+            [content addSubview:topButton];
+         if (![[bottomButton superview] isEqual:content])
+            [content addSubview:bottomButton];
+      } else {
+         CGFloat buttonWidth = (stackWidth - BUTTON_GAP) * 0.5;
+         NSButton *leftButton = cancelButton ? cancelButton : second;
+         NSButton *rightButton = cancelButton ? otherButton : first;
+         [leftButton setFrame:NSMakeRect(16.0, BOTTOM_MARGIN, buttonWidth, BUTTON_HEIGHT)];
+         [rightButton setFrame:NSMakeRect(16.0 + buttonWidth + BUTTON_GAP, BOTTOM_MARGIN,
+                                          buttonWidth, BUTTON_HEIGHT)];
+         if (![[leftButton superview] isEqual:content])
+            [content addSubview:leftButton];
+         if (![[rightButton superview] isEqual:content])
+            [content addSubview:rightButton];
+      }
    } else if (count > 2) {
-      CGFloat total = buttonsHeight;
+      NSMutableArray *ordered = [NSMutableArray arrayWithCapacity:count];
+      NSMutableArray *cancelButtons = [NSMutableArray array];
       for (NSUInteger i = 0; i < count; i++) {
          NSButton *button = [_buttons objectAtIndex:i];
-         CGFloat buttonY;
-         if (i == 0)
-            buttonY = BOTTOM_MARGIN + total - BUTTON_HEIGHT;
-         else if (i == 1)
-            buttonY = BOTTOM_MARGIN;
+         if ([[[button title] lowercaseString] isEqualToString:@"cancel"])
+            [cancelButtons addObject:button];
          else
-            buttonY = BOTTOM_MARGIN + BUTTON_HEIGHT + BUTTON_STACK_GAP +
-                      (CGFloat)(i - 2) * (BUTTON_HEIGHT + BUTTON_STACK_GAP);
-         [button setBezelStyle:NSRoundedBezelStyle];
-         [button setControlSize:NSControlSizeLarge];
+            [ordered addObject:button];
+      }
+      [ordered addObjectsFromArray:cancelButtons];
+      for (NSUInteger i = 0; i < [ordered count]; i++) {
+         NSButton *button = [ordered objectAtIndex:i];
+         CGFloat buttonY = BOTTOM_MARGIN + buttonsHeight - BUTTON_HEIGHT -
+                           (CGFloat)i * (BUTTON_HEIGHT + BUTTON_STACK_GAP);
          [button setFrame:NSMakeRect(16.0, buttonY, stackWidth, BUTTON_HEIGHT)];
          if (![[button superview] isEqual:content])
             [content addSubview:button];
       }
+   }
+
+   if (_showsHelp) {
+      NSButton *helpButton = [[NSButton alloc] initWithFrame:
+          NSMakeRect(width - 40.0, height - 40.0, 28.0, 28.0)];
+      [helpButton setBezelStyle:NSHelpButtonBezelStyle];
+      [helpButton setTitle:@""];
+      [helpButton setTarget:self];
+      [helpButton setAction:@selector(_alertHelp:)];
+      [helpButton setTag:0xE0A1];
+      [content addSubview:helpButton];
+      [helpButton release];
    }
 
    for (NSUInteger i = 0; i < count; i++) {
@@ -537,6 +606,12 @@ static CGFloat _edenAlertTextHeight(NSString *text, NSDictionary *attrs, CGFloat
    [_window center];
    [self _logGeometry];
    return [NSApp runModalForWindow:_window];
+}
+
+-(void)_alertHelp:(id)sender {
+   (void)sender;
+   if ([_delegate respondsToSelector:@selector(alertShowHelp:)])
+      [_delegate alertShowHelp:self];
 }
 
 -(void)_alertButton:sender {
