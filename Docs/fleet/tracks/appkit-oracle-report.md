@@ -324,6 +324,39 @@ crash-report pattern. Host log:
 `../build/evidence/appkit-2-gesture-recognizers-host.log`. Arm64 HVF log:
 `../build/evidence/appkit-2-gesture-recognizers-arm64.log`.
 
+## Colliding tracking, sound, accessibility and workspace-config values (slice 10d)
+
+- `appkit_nstrackingarea_test.m` (22 checks) — valid options/rect/owner/info
+  storage, `userInfo` stored by reference with visible external mutation,
+  `copy` distinct with immutable snapshot of mutable `userInfo`, identity-only
+  equality, `NSInvalidArgumentException` for missing type or active option,
+  accepted multiple type/active bits, nil owner, and weak owner zeroing on
+  dealloc.
+- `appkit_nssound_test.m` (34 checks) — plain init nil, invalid data nil,
+  valid AIFF data object with default volume 1/loops NO/playing NO/name nil and
+  parsed ~0.001 duration, volume clamping, loops/playing independence, name
+  registry identity/duplicate rejection/unregister/re-register/empty name,
+  unknown `soundNamed:` nil, copy distinct with volume and duration but reset
+  name and loops, and unfiltered file types containing aiff/wav/mp3.
+- `appkit_nsaccessibilityelement_test.m` (32 checks) — defaults
+  (`isAccessibilityElement` YES, enabled/focused NO, nil attributes/frames/
+  children), factory role/frame/label/parent without auto-add, copied role,
+  child append/dedup/reparent, direct `accessibilityChildren` pointer storage
+  with external mutation and empty/nil setter behavior, value/identifier,
+  parent-space frame computation, direct-frame precedence, and identity
+  equality.
+- `appkit_nsaccessibilitycustomaction_test.m` (12 checks) — handler and
+  target/selector initializers, stored properties, handler invocation once,
+  mutable name and identity equality; implementation already matched host.
+- `appkit_nsworkspaceopenconfiguration_test.m` (22 checks) — measured default
+  flags, architecture `CPU_TYPE_ANY` (-1), empty arguments/environment and nil
+  appleEvent, scalar setters, snapshot-copied arguments/environment, nil
+  coercion to empty counts, and full-state distinct copy; implementation
+  already matched host.
+  Host log: `../build/evidence/appkit-2-tracking-sound-accessibility-host.log`;
+  arm64 HVF log:
+  `../build/evidence/appkit-2-tracking-sound-accessibility-arm64.log`.
+
 ## Colliding shadow, glyph, text-tab and color-list values (slice 10c)
 
 - `appkit_nsshadow_test.m` (20 checks) — default zero offset/blur and
