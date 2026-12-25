@@ -60,6 +60,19 @@ reports and zero failures. The shared sysroot is never modified.
 - Shared `../build/sysroot-arm64` AppKit SHA-256 remained
   `67a91ee96d5b1bcb915a628066415a9392c12711cc2f9cf7fa5503b4d0c0a836` (unchanged).
 
+## Text insertion indicator (slice 9r)
+
+- `appkit_nstextinsertionindicator_test.m` (18 checks) — NSView subclass with
+  frame preserved; automaticModeOptions defaults to ShowEffectsView (1) with
+  SDK enum values ShowEffectsView=1/ShowWhileTracking=2 and display-mode enum
+  0/1/2; standalone displayMode reports internal state 100 before and after
+  setter calls; color defaults to system textInsertionPointColor, accepts red,
+  and assigning nil resets to the default (reference returned nil); the
+  effectsViewInserter block defaults nil, is copied/stored, receives the
+  supplied view when invoked, and clears with nil.
+  Host log: `../build/evidence/appkit-2-insertion-indicator-host.log`; arm64
+  HVF log: `../build/evidence/appkit-2-insertion-indicator-arm64.log`.
+
 ## TextKit 2 layout classes (slice 9q)
 
 - `appkit_nstextlayoutmanager_test.m` (34 checks) — defaults and flags,
