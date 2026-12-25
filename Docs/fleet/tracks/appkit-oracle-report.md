@@ -1083,3 +1083,91 @@ incrementally as their gates and missing AppKit semantics land.
   `67a91ee96d5b1bcb915a628066415a9392c12711cc2f9cf7fa5503b4d0c0a836`;
   desktop `HB-GUI-interact-gate.sh --arch arm64 --build-only` PASS, log
   `../build/evidence/slice-12-gui-build-only-arm64.log`.
+
+## Control-gallery review fix round (slice 12/11, commit `608d4d66b`)
+
+- Host macOS 26 probe under the default SDK (no SDK 15 host probe) re-measured
+  every review item; the left-aligned 32 pt title bar from `199ae9bb5` was kept.
+- `NSTextFieldCell`: bezeled height `ceil(text height) + 8` with empty heights
+  24/22/20/24 (regular/small/mini/large); host 13pt=24, 11pt=22, 9pt=19, 36pt=51,
+  3 lines=56. Width rounded/floored +12 with empty width 12 (Inter delta <=1 pt).
+- `NSPopUpButtonCell`: widest item width + 45/38/31/56 pt (pulls-down first item
+  +2/+1), heights 24/20/16/28. Host Alpha 80/73/66/91, widest unselected
+  117x24; guest within 1 pt.
+- `NSProgressIndicator`: spinner intrinsic and fitting 32/16/10/32 (regular/
+  small/mini/large); bar intrinsic `-1 x` 20/12/12/20 and fitting `0 x`
+  20/12/12/20.
+- `NSSearchFieldCell`: empty widths 94/84/79/100, heights 24/20/16/28; text
+  width floor + 51.5/41/36.5/57.5 pt. Host Find 78/67/63/84; guest within 1 pt.
+- Large control size (`NSControlSizeLarge = 3`): push 47x28, pop-up 91x28,
+  search 100x28, checkbox 18x18, segmented 160x28, font 13.
+- `NSButtonCell`: per-bezel-style host metrics for styles 0-15 (5=13x13,
+  6=29x22, 7=27x24, 8=31x25, 10=25x22, 11=35x23, 14=24x24, 15=25x18; empty
+  variants; styles 2-4 mini title 30x13); checkbox/radio empty title has no 6 pt
+  gap (16/14/12/18 box) and title gap is 6 regular/large, 4 small/mini.
+- Gallery probe now prints 237 runtime metrics covering all four control sizes,
+  empty/short/long text, 36 pt font, multi-line, long unselected pop-up items and
+  every bezel style 0-15 with OK/empty titles, compared to host probe output at
+  runtime; gate tolerance 1.0 pt for Inter-vs-SF font widths.
+- Per-region baseline limits in `tools/tests/apitests/appkit/
+  control_gallery_region_limits.conf` (diff pixels / mean / worst channel) from
+  `199ae9bb5`: titlebar 10240/17.443/255, segmented 4300/19.001/171, text_field
+  3068/11.910/232, popup 2238/29.586/226, search 2200/20.762/232, push_default
+  2046/88.678/220, push_normal 2046/20.680/148, disabled_push 2046/17.911/107,
+  progress 1354/55.713/230, checkbox_off 1243/20.654/217, slider 1225/8.586/234,
+  switch_on 978/63.402/243, switch_off 975/9.218/96, checkbox_on 618/17.372/230,
+  radio_on 584/30.223/230, radio_off 452/15.141/217. Intended Harmony styling
+  differences: `push_default` (accent vs host grayscale), `switch_on` (accent
+  track), `progress` (accent bar/track drawn offscreen where host leaves the
+  bar undrawn), plus Harmony palette/Inter typography/rounded plates. Negative
+  check with titlebar diff limit 10239 fails `FAIL diff>10239`.
+- Evidence: host `../build/evidence/slice-12-fix-host.log`; arm64
+  `../build/evidence/slice-12-fix-arm64.log` `APPKIT-2-CONTROL-GALLERY-GATE-
+  ALL-PASS`, 0 metric failures, `CONTROL-GALLERY-DIFF FAILS=0`, guest
+  `FAILS=0`, `diag_reports=0`, AppKit SHA-256
+  `d6192a532df27ff929098b47c5963d84e3c0dc23b1fbb4f018560540aee1a478`;
+  `verify-code.sh --git-diff` ALL PASS (13 files); desktop `--build-only` PASS;
+  shared sysroot AppKit unchanged
+  `67a91ee96d5b1bcb915a628066415a9392c12711cc2f9cf7fa5503b4d0c0a836`.
+
+## Slice 11 panels, popovers, sheets and window tabbing (commit `85ba23789`)
+
+- Host-first probe `tools/tests/apitests/appkit/appkit_slice11_panels_tabs_test.m`
+  (110 checks) and gate `tools/tests/HB-APPKIT-2-panels-sheets-tabbing-gate.sh`
+  (tier0 host + tier1 arm64 `APPKIT-2-panels-sheets-tabbing`).
+- `NSPanel`: defaults and setters for floatingPanel, becomesKeyOnlyIfNeeded,
+  worksWhenModal and cannot become main match host.
+- `NSPopover`: host macOS 26 placement uses a 13 pt inset on all four sides
+  (content 240x160 -> window 266x186, content view frame (13,13,240,160)) and
+  aligns to the requested anchor edge with no overlap (above y=anchor maxY,
+  below y=anchor minY-height, right x=anchor maxX, left x=anchor minX-width
+  flipping right when offscreen). Kept Harmony rounded/arrowed container and
+  transient Escape/resign-key close with delegate notifications.
+- Sheets: `NSWindow beginSheet:completionHandler:` returns immediately, centers
+  on the parent frame (host x=170 y=331), tracks attachedSheet/sheetParent/isSheet,
+  posts WillBegin/DidEnd notifications, invokes completion before DidEnd, default
+  `endSheet:` returns -1000 (host), blocks parent mouse/key events, and legacy
+  `NSApp beginSheet` delegates to it. `NSAlert` layout now matches host macOS 26:
+  width max(260, accessory+32), modal 260x202 (64x64 icon at (20,118)), sheet
+  260x122 (no icon), accessory 300x40 -> 332x258, text fields 220x16 at y=86/60,
+  buttons 110x28 pair at centers 189/71x30, 228x28 single, vertical stack for 3+.
+- Window tabbing: `allowsAutomaticWindowTabbing` (default YES, setter),
+  `userTabbingPreference` (host 26 returns 2), `tabbingMode`/`tabbingIdentifier`,
+  `tabGroup`, `tabbedWindows`, `addTabbedWindow:ordered:`, select next/previous,
+  moveTabToNewWindow, mergeAllWindows, toggleTabBar, toggleTabOverview;
+  `NSWindowTabGroup` swaps frames/order, observes close and keeps one-window
+  group (host); `NSThemeFrame` draws the 28 pt tab bar, insets content and
+  handles tab-bar mouse selection/close/+; removed stale `NSApplication.m`
+  category tabbing and `setStyleMask:` no-op stubs.
+- Evidence: host 110/110 PASS `../build/evidence/slice-11-host.log`; arm64
+  `../build/evidence/slice-11-arm64.log`
+  `APPKIT-2-PANELS-SHEETS-TABBING-GATE-ALL-PASS`, guest checks=110 `FAILS=0`,
+  `diag_reports=0`, image AppKit SHA-256
+  `ee6b6b78457e926e2e6757608242665f3d03959187341fb14f29738296a6bce5`;
+  `verify-code.sh` ALL PASS (8 files), `check-format.sh --staged` PASS, `sh -n`
+  PASS; existing page-tab-window host gate, P8 popover host oracle (71 checks)
+  and sublime alert-sheet host oracle (19 checks) PASS; shared sysroot AppKit
+  unchanged `67a91ee96d5b1bcb915a628066415a9392c12711cc2f9cf7fa5503b4d0c0a836`;
+  desktop `--build-only` PASS; `SkyLightServer.c` untouched; Slice 4 not started;
+  remaining unimplemented methods 1003 (313 public / 690 non-public), remaining
+  colliding classes 85 of 125; public-method work not started; pixel look OPEN.
