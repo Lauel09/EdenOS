@@ -392,6 +392,30 @@ extern const char *const kSLSFocusChangedNotification;
  * State payload holds 1 when locked (active shield onscreen) or 0 when unlocked. */
 extern const char *const kSLSShieldStateChangedNotification;
 
+/* Modal input grab API for menus and popovers.
+ * While active, outside clicks dismiss the grab without reaching windows below,
+ * and SkyLightServer auto-releases the grab on owner exit, screen lock, window
+ * hide/destroy, replacement, or session reset. */
+extern const char *const kSLSInputGrabDismissedNotification;
+
+enum {
+    kSLSInputGrabDefault = 0u,
+    kSLSInputGrabWindowOnly = (1u << 0),
+};
+
+enum {
+    kSLSGrabDismissNone = 0u,
+    kSLSGrabDismissOutsideClick = 1u,
+    kSLSGrabDismissShield = 2u,
+    kSLSGrabDismissOwnerExit = 3u,
+    kSLSGrabDismissWindowClosed = 4u,
+    kSLSGrabDismissReplaced = 5u,
+    kSLSGrabDismissSessionReset = 6u,
+};
+
+int SLSAcquireInputGrab(CGSConnectionID cid, CGSWindowID wid, uint32_t flags);
+int SLSReleaseInputGrab(CGSConnectionID cid, CGSWindowID wid);
+
 /* Fast cached focused-window query backed by notify_register_check /
  * notify_check / notify_get_state. Performs zero Mach IPC to SkyLightServer
  * when focus is unchanged, falling back to SLSQueryWMState only if notifyd

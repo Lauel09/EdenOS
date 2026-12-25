@@ -2689,6 +2689,21 @@ const char *const kSLSFocusChangedNotification = "org.edenos.skylight.focusChang
 /* Darwin notifyd topic for SkyLightServer lock-shield state (1=locked, 0=unlocked). */
 const char *const kSLSShieldStateChangedNotification = CA_SHIELD_STATE_NOTIFY_NAME;
 
+/* Darwin notifyd topic for SkyLightServer modal input grab dismissal. */
+const char *const kSLSInputGrabDismissedNotification = CA_INPUT_GRAB_DISMISSED_NOTIFY_NAME;
+
+int SLSAcquireInputGrab(CGSConnectionID cid, CGSWindowID wid, uint32_t flags)
+{
+    if (wid == 0)
+        return kSLSErrorIllegalArgument;
+    return SLSWindowPerformWMAction(cid, wid, CA_WM_ACT_GRAB_BEGIN, (int32_t)flags, 0, NULL);
+}
+
+int SLSReleaseInputGrab(CGSConnectionID cid, CGSWindowID wid)
+{
+    return SLSWindowPerformWMAction(cid, wid, CA_WM_ACT_GRAB_END, 0, 0, NULL);
+}
+
 static pthread_mutex_t sls_focus_cache_lock = PTHREAD_MUTEX_INITIALIZER;
 static int sls_focus_notify_tok = NOTIFY_TOKEN_INVALID;
 static int sls_focus_cache_valid = 0;

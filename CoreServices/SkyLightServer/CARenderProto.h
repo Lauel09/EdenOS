@@ -126,6 +126,12 @@
 #define CA_WM_ACT_SET_APPEARANCE 11u
 #define CA_WM_ACT_SET_CURSOR_SHAPE 12u
 #define CA_WM_ACT_SESSION_RESET 13u
+#define CA_WM_ACT_GRAB_BEGIN 14u
+#define CA_WM_ACT_GRAB_END 15u
+
+/* Modal input grab flags (CA_WM_ACT_GRAB_BEGIN in req->w) */
+#define CA_INPUT_GRAB_DEFAULT 0u
+#define CA_INPUT_GRAB_WINDOW_ONLY (1u << 0)
 
 /* Lock-screen / shielding window level (matches kCGShieldingWindowLevel) */
 #define CA_SHIELDING_WINDOW_LEVEL 2147483629
@@ -135,6 +141,22 @@
  * Set once at startup and updated (notify_set_state then notify_post) on every
  * lock/unlock transition. org.edenos.loginwindow.lockScreen remains the lock request. */
 #define CA_SHIELD_STATE_NOTIFY_NAME "org.edenos.skylight.shieldStateChanged"
+
+/* Darwin notifyd topic published by SkyLightServer when a modal input grab is
+ * automatically dismissed (outside click, screen lock, owner exit, window close,
+ * replacement, or session reset). State payload packs (reason << 32) | wid. */
+#define CA_INPUT_GRAB_DISMISSED_NOTIFY_NAME "org.edenos.skylight.inputGrabDismissed"
+#define CA_GRAB_DISMISS_NONE 0u
+#define CA_GRAB_DISMISS_OUTSIDE_CLICK 1u
+#define CA_GRAB_DISMISS_SHIELD 2u
+#define CA_GRAB_DISMISS_OWNER_EXIT 3u
+#define CA_GRAB_DISMISS_WINDOW_CLOSED 4u
+#define CA_GRAB_DISMISS_REPLACED 5u
+#define CA_GRAB_DISMISS_SESSION_RESET 6u
+#define CA_GRAB_DISMISS_PACK(reason, wid)                                                          \
+    ((((uint64_t)(uint32_t)(reason)) << 32) | (uint64_t)(uint32_t)(wid))
+#define CA_GRAB_DISMISS_REASON(state) ((uint32_t)(((uint64_t)(state)) >> 32))
+#define CA_GRAB_DISMISS_WID(state) ((uint32_t)((uint64_t)(state) & 0xFFFFFFFFu))
 
 /* One-way server->client Mach notification sent to client event port */
 #define CA_NOTIFY_SCALE_CHANGED 50301

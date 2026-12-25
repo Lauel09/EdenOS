@@ -2728,4 +2728,160 @@ static inline uint64_t ca_perf_stage_avg_us(uint64_t stage_total_us, uint64_t fr
 /* Reset NEON-CA perf counters and p99 ring buffer for an isolated scenario. */
 void ca_perf_reset_scenario(const char *scenario);
 
+/* Modal input grab state machine for menus and popovers.
+ * Outside clicks dismiss the grab and are swallowed through button release
+ * (plus a brief input-list blocker linger) so they never reach windows below. */
+typedef struct sls_modal_grab {
+    int active;
+    uint32_t wid;
+    uint64_t owner_id;
+    uint32_t flags;
+    int swallow_until_up;
+    uint32_t linger_wid;
+    int64_t linger_until_ns;
+} sls_modal_grab_t;
+
+typedef enum {
+    SLS_MODAL_GRAB_DOWN_PASSTHROUGH = 0,
+    SLS_MODAL_GRAB_DOWN_INSIDE = 1,
+    SLS_MODAL_GRAB_DOWN_DISMISS = 2,
+    SLS_MODAL_GRAB_DOWN_SWALLOW = 3,
+} sls_modal_grab_down_t;
+
+static inline int sls_modal_grab_acquire(sls_modal_grab_t *g, uint32_t wid, uint64_t owner_id,
+                                         uint32_t flags, int shield_active,
+                                         uint32_t *out_replaced_wid) {
+    if (out_replaced_wid != NULL)
+        *out_replaced_wid = 0u;
+    if (g == NULL || wid == 0u || owner_id == 0u)
+        return -1;
+    if (shield_active)
+        return -2;
+    if (g->active && (g->wid != wid || g->owner_id != owner_id)) {
+        if (out_replaced_wid != NULL)
+            *out_replaced_wid = g->wid;
+    }
+    g->active = 1;
+    g->wid = wid;
+    g->owner_id = owner_id;
+    g->flags = flags;
+    g->swallow_until_up = 0;
+    g->linger_wid = 0u;
+    g->linger_until_ns = 0;
+    return 0;
+}
+
+static inline int sls_modal_grab_release(sls_modal_grab_t *g, uint32_t wid, uint64_t owner_id) {
+    if (g == NULL || !g->active)
+        return 0;
+    if (owner_id != 0u && g->owner_id != owner_id)
+        return -1;
+    if (wid != 0u && g->wid != wid)
+        return 0;
+    g->active = 0;
+    g->wid = 0u;
+    g->owner_id = 0u;
+    g->flags = 0u;
+    g->swallow_until_up = 0;
+    g->linger_wid = 0u;
+    g->linger_until_ns = 0;
+    return 1;
+}
+
+static inline int sls_modal_grab_force_clear(sls_modal_grab_t *g, uint32_t *out_dismissed_wid) {
+    if (out_dismissed_wid != NULL)
+        *out_dismissed_wid = 0u;
+    if (g == NULL)
+        return 0;
+    g->swallow_until_up = 0;
+    g->linger_wid = 0u;
+    g->linger_until_ns = 0;
+    if (!g->active)
+        return 0;
+    if (out_dismissed_wid != NULL)
+        *out_dismissed_wid = g->wid;
+    g->active = 0;
+    g->wid = 0u;
+    g->owner_id = 0u;
+    g->flags = 0u;
+    return 1;
+}
+
+static inline int sls_modal_grab_on_owner_exit(sls_modal_grab_t *g, uint64_t owner_id,
+                                               uint32_t *out_dismissed_wid) {
+    if (out_dismissed_wid != NULL)
+        *out_dismissed_wid = 0u;
+    if (g == NULL || !g->active || owner_id == 0u || g->owner_id != owner_id)
+        return 0;
+    return sls_modal_grab_force_clear(g, out_dismissed_wid);
+}
+
+static inline int sls_modal_grab_on_window_hidden(sls_modal_grab_t *g, uint32_t wid,
+                                                  uint32_t *out_dismissed_wid) {
+    if (out_dismissed_wid != NULL)
+        *out_dismissed_wid = 0u;
+    if (g == NULL || !g->active || wid == 0u || g->wid != wid)
+        return 0;
+    return sls_modal_grab_force_clear(g, out_dismissed_wid);
+}
+
+static inline sls_modal_grab_down_t
+sls_modal_grab_on_pointer_down(sls_modal_grab_t *g, int point_in_owner, int64_t now_ns,
+                               int64_t linger_ns, uint32_t *out_dismissed_wid) {
+    if (out_dismissed_wid != NULL)
+        *out_dismissed_wid = 0u;
+    if (g == NULL)
+        return SLS_MODAL_GRAB_DOWN_PASSTHROUGH;
+    if (g->swallow_until_up) {
+        g->linger_until_ns = now_ns + linger_ns;
+        return SLS_MODAL_GRAB_DOWN_SWALLOW;
+    }
+    if (!g->active) {
+        g->linger_wid = 0u;
+        g->linger_until_ns = 0;
+        return SLS_MODAL_GRAB_DOWN_PASSTHROUGH;
+    }
+    if (point_in_owner)
+        return SLS_MODAL_GRAB_DOWN_INSIDE;
+    if (out_dismissed_wid != NULL)
+        *out_dismissed_wid = g->wid;
+    g->active = 0;
+    g->wid = 0u;
+    g->owner_id = 0u;
+    g->flags = 0u;
+    g->swallow_until_up = 1;
+    g->linger_wid = UINT32_MAX;
+    g->linger_until_ns = now_ns + linger_ns;
+    return SLS_MODAL_GRAB_DOWN_DISMISS;
+}
+
+static inline int sls_modal_grab_on_pointer_motion_or_up(sls_modal_grab_t *g, int any_btn_now,
+                                                         int64_t now_ns, int64_t linger_ns) {
+    if (g == NULL || !g->swallow_until_up)
+        return 0;
+    g->linger_until_ns = now_ns + linger_ns;
+    if (!any_btn_now)
+        g->swallow_until_up = 0;
+    return 1;
+}
+
+static inline int sls_modal_grab_input_blocker(const sls_modal_grab_t *g, int64_t now_ns,
+                                               uint32_t *out_blocker_wid) {
+    if (out_blocker_wid != NULL)
+        *out_blocker_wid = 0u;
+    if (g == NULL)
+        return 0;
+    if (g->active && g->wid != 0u) {
+        if (out_blocker_wid != NULL)
+            *out_blocker_wid = g->wid;
+        return 1;
+    }
+    if (g->swallow_until_up || (g->linger_wid != 0u && now_ns <= g->linger_until_ns)) {
+        if (out_blocker_wid != NULL)
+            *out_blocker_wid = (g->linger_wid != 0u) ? g->linger_wid : UINT32_MAX;
+        return 1;
+    }
+    return 0;
+}
+
 #endif /* _CA_RENDER_SERVER_CORE_H_ */
