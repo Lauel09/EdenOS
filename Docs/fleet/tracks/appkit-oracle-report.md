@@ -443,6 +443,64 @@ crash-report pattern. Host log:
   `CoreServices/SkyLightServer/SkyLightServer.c` untouched.
   PR #13 CI: PASS for code commit `6874364c7` (run 51784023660, ubuntu-latest and macos-latest structure jobs green; https://github.com/Lauel09/EdenOS/actions/runs/51784023660).
 
+## Slice 10k (scoreboard-used missing AppKit selectors)
+
+- Static scan of the pinned scoreboard app corpus (`../build/app-corpus/apps`)
+  resolved Mach-O `__objc_selrefs` against the 1084 host-missing selector list:
+  iTerm2 referenced 52 and CotEditor 31 distinct missing selectors (62 unique
+  union). All 62 are implemented in this slice plus adjacent getters/aliases,
+  reducing the guest host-missing total from 1084 to 1003 (81 selectors
+  gained: `APPKIT-2-ABI-ENCODINGS-GUEST type_encoding_missing_total=1003`).
+- Implemented selectors by class: `NSToolbarItem` style/style setter, hidden
+  getter/setter, visible, collapsed, bezelColor getter/setter, tintColor
+  getter/setter, badge getter/setter, `validateMenuItem:`,
+  `observeValueForKeyPath:ofObject:change:context:`; `NSSound` weak delegate
+  getter/setter, url, `canInitWithPasteboard:`, `readableTypesForPasteboard:`,
+  pasteboard init/property-list/writable-types/write methods,
+  `supportsSecureCoding`; `NSBezierPath` `encodeWithCoder:`/`initWithCoder:`
+  (host `NSSegments` format with big-endian float records and host property
+  keys), class-default getter/setter aliases for line width, miter limit,
+  flatness, winding rule, line cap and line join, `supportsSecureCoding`;
+  `NSAnimationContext` `activate`, `flush`, `isActive`;
+  `NSTrackingArea` `cursor`, `mouseMoved:`, `_userInfo`; collection layout
+  `NSCollectionLayoutItem` name/identifier/size getters and setters,
+  `NSCollectionLayoutGroup` count/setCount and setSubitems,
+  `NSCollectionLayoutSection` contentSize/setContentSize and setGroup,
+  `NSCollectionLayoutAnchor` anchorPoint/setAnchorPoint and setOffset,
+  `NSCollectionLayoutDecorationItem` item/decorationItem,
+  `NSCollectionViewLayoutAttributes` transform/setTransform; `NSCursor`
+  zoomInCursor/zoomOutCursor/`_coreCursorType`; `NSColorSpace`
+  `colorSpaceName`; `NSColorList` `writeToURL:error:`;
+  `NSDraggingImageComponent` `image`; `NSAccessibilityElement` title/help/
+  role-description/document getters and setters,
+  `isAccessibilitySelectorAllowed:`, `accessibilityPerformPress`.
+- Added `tools/tests/apitests/appkit/appkit_scoreboard_missing_methods_test.m`
+  (74 checks, host and arm64 guest PASS) and registered it as an extra probe
+  in `tools/tests/HB-APPKIT-2-abi-encodings-gate.sh`.
+- Logs: `../build/evidence/slice-10k-arm64.log` (`GATE_RC=0`,
+  `APPKIT-2-ABI-ENCODINGS-GATE-ALL-PASS`, host 40 tests + SDK 20 + archive 10
+  + draw 4 + scoreboard 74, guest `tests_run=40 expected=40`,
+  `type_encoding_missing_total=1003`, `FAILS=0`, arm64 AppKit SHA-256
+  `34bb80f58b710fb8996754789b115af6c7615213f8c5d71ea59d7f0947e2a5f8`);
+  amd64 compile/verify-bin-only `../build/evidence/slice-10k-amd64-build.log`
+  (`GATE_RC=0`, x86_64 AppKit SHA-256
+  `95b6a2fffd1440145ec0803667c1a60dc795f87bb1f1371dd129a69b6aa506b4`,
+  `verify-bin` PASS, enum compile PASS, VM skipped, `GATE-ALL-PASS`).
+- `verify-code.sh` ALL PASS (26 files, 0 advisory), `check-format.sh` PASS,
+  `sh -n` PASS; desktop `--build-only` PASS with shared sysroot AppKit SHA
+  unchanged `67a91ee96d5b1bcb915a628066415a9392c12711cc2f9cf7fa5503b4d0c0a836`
+  (`../build/evidence/slice-10k-gui-build-only-arm64.log`);
+  `CoreServices/SkyLightServer/SkyLightServer.c` untouched. Remaining
+  host-missing methods total 1003 across 40 classes (top:
+  NSAccessibilityElement 295, NSToolbarItem 98, NSCollectionLayoutSection 62,
+  NSCursor 50, NSTrackingArea 41, NSColorList 37,
+  NSCollectionViewLayoutAttributes 35, NSSound 31, NSCollectionLayoutGroup 30,
+  NSBezierPath 28, NSHelpManager 24, NSCollectionLayoutItem 23); remaining
+  colliding classes 85 of 125 OPEN; `NSHapticFeedbackManager`/`NSAppearance`/
+  amd64 VM deferred. PR #13 CI: PASS for code commit `aa8443b49` (run 51793760077,
+  ubuntu-latest and macos-latest structure jobs green;
+  https://github.com/Lauel09/EdenOS/actions/runs/51793760077).
+
 ## Slice 10j review follow-up 2 (per-arch NSTextAlignment, archived alignment, SDK test)
 
 - **Per-architecture `NSTextAlignment`:** `Frameworks/AppKit/NSTextAlignmentSupport.h`
