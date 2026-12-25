@@ -55,6 +55,7 @@ typedef struct SUIPopoverHostConfig {
     const HSUISurfaceWindowOps *windowOps;    /* NULL = live SkyLight + IOSurface */
     const HSUIOverlayTransport *overlayTrans; /* NULL = live notifyd transport */
     const char *shieldStateTopic;             /* e.g. CA_SHIELD_STATE_NOTIFY_NAME */
+    const char *inputGrabDismissedTopic;      /* NULL defaults to HSUI_INPUT_GRAB_DISMISSED_TOPIC */
     double backingScale;
     int displayWidthPt;
     int menubarHeightPt;

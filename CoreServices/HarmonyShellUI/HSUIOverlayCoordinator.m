@@ -8,6 +8,10 @@
 #import <Foundation/Foundation.h>
 #include "HSUIOverlayCoordinator.h"
 
+#if !defined(HSUI_HOST_TEST)
+#include <SkyLight/SkyLight.h>
+#endif
+
 #include <notify.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -62,6 +66,25 @@ static pid_t hsui_default_get_pid(void *context) {
     return getpid();
 }
 
+#if !defined(HSUI_HOST_TEST)
+static bool hsui_default_acquire_input_grab(void *context, uint32_t windowId, uint32_t grabFlags) {
+    (void)context;
+    if (windowId == 0u) {
+        return false;
+    }
+    return SLSAcquireInputGrab(SLSMainConnectionID(), (CGSWindowID)windowId, grabFlags) ==
+           kSLSErrorSuccess;
+}
+
+static void hsui_default_release_input_grab(void *context, uint32_t windowId) {
+    (void)context;
+    if (windowId == 0u) {
+        return;
+    }
+    (void)SLSReleaseInputGrab(SLSMainConnectionID(), (CGSWindowID)windowId);
+}
+#endif
+
 HSUIOverlayTransport HSUIOverlayTransportDefault(void) {
     HSUIOverlayTransport t;
     memset(&t, 0, sizeof(t));
@@ -72,6 +95,10 @@ HSUIOverlayTransport HSUIOverlayTransportDefault(void) {
     t.getState = hsui_default_get_state;
     t.postTopic = hsui_default_post_topic;
     t.getPid = hsui_default_get_pid;
+#if !defined(HSUI_HOST_TEST)
+    t.acquireInputGrab = hsui_default_acquire_input_grab;
+    t.releaseInputGrab = hsui_default_release_input_grab;
+#endif
     return t;
 }
 
@@ -85,17 +112,22 @@ struct HSUIOverlayCoordinator {
     HSUIOverlayTransport transport;
     char *overlayOpenedTopic;
     char *shieldStateTopic;
+    char *inputGrabDismissedTopic;
 
     int overlayToken;
     bool hasOverlayToken;
     int shieldToken;
     bool hasShieldToken;
+    int grabDismissToken;
+    bool hasGrabDismissToken;
 
     bool destroyed;
     bool locked;
     bool active;
     bool replacing;
     uint64_t activeId;
+    uint32_t activeGrabWid;
+    bool hasActiveGrab;
     CGRect activeRectPt;
     HSUIOverlayDismissCallback dismissCallback;
     void *dismissContext;
@@ -120,6 +152,8 @@ static void hsui_overlay_release(HSUIOverlayCoordinator *coord) {
         coord->overlayOpenedTopic = NULL;
         free(coord->shieldStateTopic);
         coord->shieldStateTopic = NULL;
+        free(coord->inputGrabDismissedTopic);
+        coord->inputGrabDismissedTopic = NULL;
         dispatch_queue_t q = coord->queue;
         coord->queue = NULL;
         free(coord);
@@ -140,19 +174,27 @@ static uint64_t hsui_next_overlay_token_id(HSUIOverlayCoordinator *coord) {
 }
 
 static bool hsui_dismiss_active_locked_safe(HSUIOverlayCoordinator *coord,
-                                            HSUIOverlayDismissReason reason) {
+                                            HSUIOverlayDismissReason reason,
+                                            bool releaseGrabInServer) {
     if (!coord || !coord->active) {
         return false;
     }
     uint64_t oldId = coord->activeId;
+    uint32_t grabWid = coord->hasActiveGrab ? coord->activeGrabWid : 0u;
     HSUIOverlayDismissCallback cb = coord->dismissCallback;
     void *ctx = coord->dismissContext;
 
     coord->active = false;
     coord->activeId = 0;
+    coord->activeGrabWid = 0u;
+    coord->hasActiveGrab = false;
     coord->activeRectPt = CGRectZero;
     coord->dismissCallback = NULL;
     coord->dismissContext = NULL;
+
+    if (releaseGrabInServer && grabWid != 0u && coord->transport.releaseInputGrab) {
+        coord->transport.releaseInputGrab(coord->transport.context, grabWid);
+    }
 
     if (cb) {
         cb(oldId, reason, ctx);
@@ -170,7 +212,42 @@ static void hsui_on_overlay_opened_notify(int token, void *handlerContext) {
     if (coord->transport.getState(coord->transport.context, token, &remoteState) ==
             NOTIFY_STATUS_OK &&
         remoteState != 0 && remoteState != coord->activeId) {
-        (void)hsui_dismiss_active_locked_safe(coord, HSUI_OVERLAY_DISMISS_REPLACED_REMOTE);
+        (void)hsui_dismiss_active_locked_safe(coord, HSUI_OVERLAY_DISMISS_REPLACED_REMOTE, true);
+    }
+    hsui_overlay_release(coord);
+}
+
+static void hsui_on_input_grab_dismissed_notify(int token, void *handlerContext) {
+    HSUIOverlayCoordinator *coord = (HSUIOverlayCoordinator *)handlerContext;
+    if (!coord || coord->destroyed || !coord->active || !coord->hasActiveGrab ||
+        !coord->transport.getState) {
+        return;
+    }
+    hsui_overlay_retain(coord);
+    uint64_t state = 0;
+    if (coord->transport.getState(coord->transport.context, token, &state) == NOTIFY_STATUS_OK &&
+        state != 0) {
+        uint32_t wid = (uint32_t)(state & 0xffffffffu);
+        uint32_t grabReason = (uint32_t)(state >> 32);
+        if (wid != 0u && coord->hasActiveGrab && wid == coord->activeGrabWid) {
+            HSUIOverlayDismissReason reason = HSUI_OVERLAY_DISMISS_OUTSIDE_CLICK;
+            switch (grabReason) {
+            case HSUI_GRAB_DISMISS_OUTSIDE_CLICK:
+                reason = HSUI_OVERLAY_DISMISS_OUTSIDE_CLICK;
+                break;
+            case HSUI_GRAB_DISMISS_SHIELD:
+                reason = HSUI_OVERLAY_DISMISS_LOCKED;
+                break;
+            case HSUI_GRAB_DISMISS_REPLACED:
+                reason = HSUI_OVERLAY_DISMISS_REPLACED_REMOTE;
+                break;
+            default:
+                reason = HSUI_OVERLAY_DISMISS_MANUAL;
+                break;
+            }
+            /* Server already released the grab before publishing the notification. */
+            (void)hsui_dismiss_active_locked_safe(coord, reason, false);
+        }
     }
     hsui_overlay_release(coord);
 }
@@ -199,7 +276,7 @@ static void hsui_on_shield_state_notify(int token, void *handlerContext) {
 
     if (nowLocked) {
         while (coord->active && !coord->destroyed) {
-            (void)hsui_dismiss_active_locked_safe(coord, HSUI_OVERLAY_DISMISS_LOCKED);
+            (void)hsui_dismiss_active_locked_safe(coord, HSUI_OVERLAY_DISMISS_LOCKED, true);
         }
     }
 
@@ -268,6 +345,7 @@ HSUIOverlayCoordinator *HSUIOverlayCoordinatorCreate(const HSUIOverlayCoordinato
     coord->transport = transport;
     coord->overlayToken = NOTIFY_TOKEN_INVALID;
     coord->shieldToken = NOTIFY_TOKEN_INVALID;
+    coord->grabDismissToken = NOTIFY_TOKEN_INVALID;
     coord->lockStateCallback = config->lockStateCallback;
     coord->lockStateContext = config->lockStateContext;
 
@@ -280,6 +358,14 @@ HSUIOverlayCoordinator *HSUIOverlayCoordinatorCreate(const HSUIOverlayCoordinato
     if (config->shieldStateTopic && config->shieldStateTopic[0] != '\0') {
         coord->shieldStateTopic = hsui_strdup_or_null(config->shieldStateTopic);
         if (!coord->shieldStateTopic) {
+            HSUIOverlayCoordinatorDestroy(coord);
+            return NULL;
+        }
+    }
+
+    if (config->inputGrabDismissedTopic && config->inputGrabDismissedTopic[0] != '\0') {
+        coord->inputGrabDismissedTopic = hsui_strdup_or_null(config->inputGrabDismissedTopic);
+        if (!coord->inputGrabDismissedTopic) {
             HSUIOverlayCoordinatorDestroy(coord);
             return NULL;
         }
@@ -320,6 +406,19 @@ HSUIOverlayCoordinator *HSUIOverlayCoordinatorCreate(const HSUIOverlayCoordinato
         }
     }
 
+    if (coord->inputGrabDismissedTopic) {
+        rc = coord->transport.registerDispatch(
+            coord->transport.context, coord->inputGrabDismissedTopic, &coord->grabDismissToken,
+            coord->queue, hsui_on_input_grab_dismissed_notify, coord);
+        if (rc != NOTIFY_STATUS_OK) {
+            fprintf(stderr, "HSUIOverlayCoordinator: registerDispatch('%s') failed (rc=%u)\n",
+                    coord->inputGrabDismissedTopic, rc);
+            HSUIOverlayCoordinatorDestroy(coord);
+            return NULL;
+        }
+        coord->hasGrabDismissToken = true;
+    }
+
     return coord;
 }
 
@@ -330,8 +429,13 @@ void HSUIOverlayCoordinatorDestroy(HSUIOverlayCoordinator *coord) {
     coord->destroyed = true;
     hsui_overlay_retain(coord);
 
-    bool hadTokens = coord->hasShieldToken || coord->hasOverlayToken;
+    bool hadTokens = coord->hasShieldToken || coord->hasOverlayToken || coord->hasGrabDismissToken;
 
+    if (coord->hasGrabDismissToken) {
+        (void)coord->transport.cancelToken(coord->transport.context, coord->grabDismissToken);
+        coord->hasGrabDismissToken = false;
+        coord->grabDismissToken = NOTIFY_TOKEN_INVALID;
+    }
     if (coord->hasShieldToken) {
         (void)coord->transport.cancelToken(coord->transport.context, coord->shieldToken);
         coord->hasShieldToken = false;
@@ -344,7 +448,7 @@ void HSUIOverlayCoordinatorDestroy(HSUIOverlayCoordinator *coord) {
     }
 
     while (coord->active) {
-        (void)hsui_dismiss_active_locked_safe(coord, HSUI_OVERLAY_DISMISS_SHUTDOWN);
+        (void)hsui_dismiss_active_locked_safe(coord, HSUI_OVERLAY_DISMISS_SHUTDOWN, true);
     }
 
     dispatch_queue_t q = coord->queue;
@@ -388,7 +492,7 @@ bool HSUIOverlayCoordinatorBeginOverlay(HSUIOverlayCoordinator *coord, CGRect sc
      */
     if (coord->active) {
         coord->replacing = true;
-        (void)hsui_dismiss_active_locked_safe(coord, HSUI_OVERLAY_DISMISS_REPLACED_LOCAL);
+        (void)hsui_dismiss_active_locked_safe(coord, HSUI_OVERLAY_DISMISS_REPLACED_LOCAL, true);
         coord->replacing = false;
         if (coord->destroyed || coord->locked) {
             hsui_overlay_release(coord);
@@ -426,6 +530,30 @@ void HSUIOverlayCoordinatorUpdateRect(HSUIOverlayCoordinator *coord, uint64_t ov
     coord->activeRectPt = screenRectPt;
 }
 
+bool HSUIOverlayCoordinatorAcquireInputGrab(HSUIOverlayCoordinator *coord, uint64_t overlayId,
+                                            uint32_t windowId, uint32_t grabFlags) {
+    if (!coord || coord->destroyed || !coord->active || coord->locked || windowId == 0u) {
+        return false;
+    }
+    if (overlayId != 0 && coord->activeId != overlayId) {
+        return false;
+    }
+    if (coord->hasActiveGrab && coord->activeGrabWid != windowId &&
+        coord->transport.releaseInputGrab) {
+        coord->transport.releaseInputGrab(coord->transport.context, coord->activeGrabWid);
+        coord->hasActiveGrab = false;
+        coord->activeGrabWid = 0u;
+    }
+    if (coord->transport.acquireInputGrab) {
+        if (!coord->transport.acquireInputGrab(coord->transport.context, windowId, grabFlags)) {
+            return false;
+        }
+    }
+    coord->activeGrabWid = windowId;
+    coord->hasActiveGrab = true;
+    return true;
+}
+
 bool HSUIOverlayCoordinatorDismiss(HSUIOverlayCoordinator *coord, uint64_t overlayId) {
     if (!coord || coord->destroyed || !coord->active) {
         return false;
@@ -434,7 +562,7 @@ bool HSUIOverlayCoordinatorDismiss(HSUIOverlayCoordinator *coord, uint64_t overl
         return false;
     }
     hsui_overlay_retain(coord);
-    bool dismissed = hsui_dismiss_active_locked_safe(coord, HSUI_OVERLAY_DISMISS_MANUAL);
+    bool dismissed = hsui_dismiss_active_locked_safe(coord, HSUI_OVERLAY_DISMISS_MANUAL, true);
     hsui_overlay_release(coord);
     return dismissed;
 }
@@ -444,7 +572,7 @@ bool HSUIOverlayCoordinatorHandleEscape(HSUIOverlayCoordinator *coord) {
         return false;
     }
     hsui_overlay_retain(coord);
-    bool dismissed = hsui_dismiss_active_locked_safe(coord, HSUI_OVERLAY_DISMISS_ESCAPE);
+    bool dismissed = hsui_dismiss_active_locked_safe(coord, HSUI_OVERLAY_DISMISS_ESCAPE, true);
     hsui_overlay_release(coord);
     return dismissed;
 }
@@ -458,7 +586,8 @@ bool HSUIOverlayCoordinatorHandleOutsideClick(HSUIOverlayCoordinator *coord,
         return false;
     }
     hsui_overlay_retain(coord);
-    bool dismissed = hsui_dismiss_active_locked_safe(coord, HSUI_OVERLAY_DISMISS_OUTSIDE_CLICK);
+    bool dismissed =
+        hsui_dismiss_active_locked_safe(coord, HSUI_OVERLAY_DISMISS_OUTSIDE_CLICK, true);
     hsui_overlay_release(coord);
     return dismissed;
 }

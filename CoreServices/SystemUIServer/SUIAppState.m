@@ -45,8 +45,8 @@ SUIAppState g_sui = {
     .disp_h_px = (int)CA_DEFAULT_DISP_HEIGHT,
     .disp_w = (int)CA_DEFAULT_DISP_WIDTH,
     .disp_h = (int)CA_DEFAULT_DISP_HEIGHT,
-    .strip_x = (int)CA_DEFAULT_DISP_WIDTH - SUI_STRIP_W_DEFAULT,
-    .strip_w = SUI_STRIP_W_DEFAULT,
+    .strip_x = (int)CA_DEFAULT_DISP_WIDTH,
+    .strip_w = 0,
     .scale = 1.0,
     .scale_i = 1,
     .last_sls_dark = -1,
@@ -54,9 +54,12 @@ SUIAppState g_sui = {
     .harmony_accent = CUIHarmonyAccentTeal,
     .harmony_blur = 0,
     .harmony_notify_tok = -1,
-    .lock_notify_tok = -1,
+    .display_geom_notify_tok = -1,
+    .menubar_state_notify_tok = -1,
+    .window_list_notify_tok = -1,
+    .grab_dismiss_notify_tok = -1,
     .server_restart_notify_tok = -1,
-    .lock_state = {0, 1, 0, 0},
+    .locked = false,
     .clock_str = "Sat 12:00 AM",
     .date_str = "Saturday, January 1, 2026",
     .tz_str = "UTC",
@@ -81,6 +84,10 @@ void SUIAppStateInit(void) {
 }
 
 void SUIAppStateDestroy(void) {
+    if (g_sui.status_strip != NULL) {
+        SUIStatusStripDestroy(g_sui.status_strip);
+        g_sui.status_strip = NULL;
+    }
     if (g_sui.theme_observer != NULL) {
         HSUIThemeObserverDestroy(g_sui.theme_observer);
         g_sui.theme_observer = NULL;
@@ -484,6 +491,8 @@ void sui_apply_harmony_prefs(int new_dark, int new_family, int new_blur) {
     if (got_theme) {
         g_sui.hsui_theme = refreshed;
         g_sui.hsui_theme_valid = true;
+        if (g_sui.status_strip != NULL)
+            (void)SUIStatusStripApplyTheme(g_sui.status_strip, &refreshed);
     }
     if (changed) {
         g_sui.theme_change_count++;
@@ -545,6 +554,8 @@ void sui_theme_changed_cb(CFNotificationCenterRef center, void *observer, CFNoti
     if (got_theme) {
         g_sui.hsui_theme = refreshed;
         g_sui.hsui_theme_valid = true;
+        if (g_sui.status_strip != NULL)
+            (void)SUIStatusStripApplyTheme(g_sui.status_strip, &refreshed);
     }
     g_sui.theme_change_count++;
     sui_invalidate_sym_cache_locked();

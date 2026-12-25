@@ -15,6 +15,7 @@
 
 struct SUIPopoverHost {
     pthread_mutex_t lock;
+    pthread_mutex_t drawLock; /* Serializes HSUISurfaceWindow resize/draw; always outside lock. */
     dispatch_queue_t queue;
     bool ownsQueue;
 
@@ -145,6 +146,7 @@ SUIPopoverHost *SUIPopoverHostCreate(const SUIPopoverHostConfig *config) {
         return NULL;
 
     pthread_mutex_init(&host->lock, NULL);
+    pthread_mutex_init(&host->drawLock, NULL);
     if (config->callbackQueue) {
         host->queue = config->callbackQueue;
         dispatch_retain(host->queue);
@@ -183,6 +185,9 @@ SUIPopoverHost *SUIPopoverHostCreate(const SUIPopoverHostConfig *config) {
     ocfg.transport = config->overlayTrans;
     ocfg.overlayOpenedTopic = HSUI_OVERLAY_OPENED_TOPIC;
     ocfg.shieldStateTopic = config->shieldStateTopic;
+    ocfg.inputGrabDismissedTopic = config->inputGrabDismissedTopic
+                                       ? config->inputGrabDismissedTopic
+                                       : HSUI_INPUT_GRAB_DISMISSED_TOPIC;
     ocfg.lockStateCallback = sui_popover_lock_state_cb;
     ocfg.lockStateContext = host;
     host->coordinator = HSUIOverlayCoordinatorCreate(&ocfg);
@@ -205,14 +210,17 @@ void SUIPopoverHostDestroy(SUIPopoverHost *host) {
         HSUIOverlayCoordinatorDestroy(host->coordinator);
         host->coordinator = NULL;
     }
+    pthread_mutex_lock(&host->drawLock);
     if (host->window) {
         HSUISurfaceWindowDestroy(host->window);
         host->window = NULL;
     }
+    pthread_mutex_unlock(&host->drawLock);
     if (host->queue) {
         dispatch_release(host->queue);
         host->queue = NULL;
     }
+    pthread_mutex_destroy(&host->drawLock);
     pthread_mutex_destroy(&host->lock);
     free(host);
 }
@@ -316,9 +324,11 @@ bool SUIPopoverHostOpen(SUIPopoverHost *host, uint32_t kind, int anchorXPt) {
     int xPt = 0, yPt = 0;
     SUIPopoverHostComputeOrigin(anchorXPt, wPt, dispW, barH, &xPt, &yPt);
 
+    pthread_mutex_lock(&host->drawLock);
     pthread_mutex_lock(&host->lock);
     if (!sui_popover_ensure_window_locked(host, xPt, yPt, wPt, hPt)) {
         pthread_mutex_unlock(&host->lock);
+        pthread_mutex_unlock(&host->drawLock);
         return false;
     }
     HSUISurfaceWindow *win = host->window;
@@ -341,15 +351,17 @@ bool SUIPopoverHostOpen(SUIPopoverHost *host, uint32_t kind, int anchorXPt) {
     dc.theme = themeSnap;
     dc.wPt = wPt;
     dc.hPt = hPt;
-    if (!HSUISurfaceWindowDraw(win, sui_popover_draw_trampoline, &dc)) {
+    bool drawn = HSUISurfaceWindowDraw(win, sui_popover_draw_trampoline, &dc);
+    pthread_mutex_unlock(&host->drawLock);
+    if (!drawn) {
         pthread_mutex_lock(&host->lock);
         host->activeKind = 0;
         pthread_mutex_unlock(&host->lock);
         return false;
     }
 
+    uint64_t oid = 0;
     if (coord) {
-        uint64_t oid = 0;
         CGRect rect = CGRectMake((CGFloat)xPt, (CGFloat)yPt, (CGFloat)wPt, (CGFloat)hPt);
         if (!HSUIOverlayCoordinatorBeginOverlay(coord, rect, sui_popover_overlay_dismiss_cb, host,
                                                 &oid)) {
@@ -366,6 +378,18 @@ bool SUIPopoverHostOpen(SUIPopoverHost *host, uint32_t kind, int anchorXPt) {
     }
 
     (void)HSUISurfaceWindowShow(win);
+
+    /* Acquire SkyLight modal input grab after ordering the popover onscreen.
+     * SystemUIServer owns the status strip and popover on one connection and has
+     * no main app window, so HSUI_INPUT_GRAB_DEFAULT keeps clicks on the status
+     * strip (toggle/switch) inside the grab while swallowing outside clicks. */
+    if (coord && oid != 0) {
+        uint32_t popWid = HSUISurfaceWindowGetWindowID(win);
+        if (popWid != 0u) {
+            (void)HSUIOverlayCoordinatorAcquireInputGrab(coord, oid, popWid,
+                                                         HSUI_INPUT_GRAB_DEFAULT);
+        }
+    }
     return true;
 }
 
@@ -396,8 +420,11 @@ void SUIPopoverHostClose(SUIPopoverHost *host) {
     if (kind == 0)
         return;
 
-    if (win)
+    if (win) {
+        pthread_mutex_lock(&host->drawLock);
         (void)HSUISurfaceWindowHide(win);
+        pthread_mutex_unlock(&host->drawLock);
+    }
     if (coord && oid != 0)
         (void)HSUIOverlayCoordinatorDismiss(coord, oid);
     if (provider.onClose)
@@ -410,11 +437,13 @@ bool SUIPopoverHostRedraw(SUIPopoverHost *host) {
     if (!host)
         return false;
 
+    pthread_mutex_lock(&host->drawLock);
     pthread_mutex_lock(&host->lock);
     uint32_t kind = host->activeKind;
     if (kind == 0 || kind >= SUI_POPOVER_MAX_KINDS || !host->providerPresent[kind] ||
         !host->window || !host->hasTheme) {
         pthread_mutex_unlock(&host->lock);
+        pthread_mutex_unlock(&host->drawLock);
         return false;
     }
     SUIPopoverProvider provider = host->providers[kind];
@@ -444,6 +473,7 @@ bool SUIPopoverHostRedraw(SUIPopoverHost *host) {
     int newX = curX, newY = curY;
     SUIPopoverHostComputeOrigin(anchorX, newW, dispW, barH, &newX, &newY);
 
+    bool rectUpdated = false;
     if (newX != curX || newY != curY || newW != curW || newH != curH) {
         if (HSUISurfaceWindowSetFrame(win, (double)newX, (double)newY, (double)newW, (double)newH,
                                       scale)) {
@@ -453,11 +483,7 @@ bool SUIPopoverHostRedraw(SUIPopoverHost *host) {
             host->wPt = newW;
             host->hPt = newH;
             pthread_mutex_unlock(&host->lock);
-            if (coord && oid != 0) {
-                HSUIOverlayCoordinatorUpdateRect(
-                    coord, oid,
-                    CGRectMake((CGFloat)newX, (CGFloat)newY, (CGFloat)newW, (CGFloat)newH));
-            }
+            rectUpdated = true;
         }
     }
 
@@ -466,7 +492,14 @@ bool SUIPopoverHostRedraw(SUIPopoverHost *host) {
     dc.theme = themeSnap;
     dc.wPt = newW;
     dc.hPt = newH;
-    return HSUISurfaceWindowDraw(win, sui_popover_draw_trampoline, &dc);
+    bool drawn = HSUISurfaceWindowDraw(win, sui_popover_draw_trampoline, &dc);
+    pthread_mutex_unlock(&host->drawLock);
+
+    if (rectUpdated && coord && oid != 0) {
+        HSUIOverlayCoordinatorUpdateRect(
+            coord, oid, CGRectMake((CGFloat)newX, (CGFloat)newY, (CGFloat)newW, (CGFloat)newH));
+    }
+    return drawn;
 }
 
 void SUIPopoverHostRequestRedrawAsync(SUIPopoverHost *host) {
@@ -491,7 +524,9 @@ void SUIPopoverHostSetDisplayMetrics(SUIPopoverHost *host, int displayWidthPt,
     pthread_mutex_unlock(&host->lock);
 
     if (win) {
+        pthread_mutex_lock(&host->drawLock);
         (void)HSUISurfaceWindowSetFrame(win, (double)x, (double)y, (double)w, (double)h, clamped);
+        pthread_mutex_unlock(&host->drawLock);
         if (open)
             (void)SUIPopoverHostRedraw(host);
     }
@@ -521,7 +556,9 @@ void SUIPopoverHostApplyTheme(SUIPopoverHost *host, const HSUITheme *theme) {
             notifyProviders[i].themeChanged(notifyProviders[i].ctx, theme);
     }
     if (win) {
+        pthread_mutex_lock(&host->drawLock);
         (void)HSUISurfaceWindowApplyTheme(win, theme);
+        pthread_mutex_unlock(&host->drawLock);
         if (open)
             (void)SUIPopoverHostRedraw(host);
     }

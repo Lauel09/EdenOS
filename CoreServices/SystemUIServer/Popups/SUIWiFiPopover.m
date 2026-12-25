@@ -98,11 +98,9 @@ struct SUIWiFiPopover {
  * ========================================================================== */
 
 static const char *sui_wifi_signal_symbol(int rssi, bool powerOn, bool hasHardware) {
+    (void)rssi;
     if (!hasHardware || !powerOn) {
         return "wifi.slash";
-    }
-    if (rssi != 0 && rssi <= -78) {
-        return "wifi.exclamationmark";
     }
     return "wifi";
 }
@@ -587,12 +585,21 @@ static void sui_wifi_append_ethernet_section_locked(SUIWiFiPopover *p, size_t *i
         p->ethSecondary[0] = '\0';
     }
 
-    p->items[idx].kind = HSUIControlKindMenuRow;
-    p->items[idx].itemId = SUI_WIFI_ITEM_ETHERNET_INFO;
-    p->items[idx].enabled = false;
-    p->items[idx].label = p->ethLabel;
-    p->items[idx].secondaryText = p->ethSecondary[0] ? p->ethSecondary : NULL;
-    p->items[idx].symbolName = p->snapshot.ethernet.active ? "cable.connector" : NULL;
+    if (p->snapshot.ethernet.active) {
+        p->items[idx].kind = HSUIControlKindHeader;
+        p->items[idx].itemId = SUI_WIFI_ITEM_ETHERNET_INFO;
+        p->items[idx].enabled = true;
+        p->items[idx].label = p->ethLabel;
+        p->items[idx].secondaryText = p->ethSecondary[0] ? p->ethSecondary : NULL;
+        p->items[idx].symbolName = "cable.connector";
+    } else {
+        p->items[idx].kind = HSUIControlKindMenuRow;
+        p->items[idx].itemId = SUI_WIFI_ITEM_ETHERNET_INFO;
+        p->items[idx].enabled = false;
+        p->items[idx].label = p->ethLabel;
+        p->items[idx].secondaryText = NULL;
+        p->items[idx].symbolName = NULL;
+    }
     idx++;
 
     *idxPtr = idx;

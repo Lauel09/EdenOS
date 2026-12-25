@@ -545,7 +545,7 @@ static void test_host_lifecycle_capture_resize_switch_lock(void) {
     assert(p1.scrollCount == 1);
     assert(!SUIPopoverHostHandleScroll(host, 100.0, 100.0, 1.0));
     assert(SUIPopoverHostHandleKeyDown(host, 0x28, 0));
-    assert(!SUIPopoverHostHandleKeyDown(host, 0x29, 0));
+    assert(!SUIPopoverHostHandleKeyDown(host, 0x04, 0));
     assert(SUIPopoverHostHandleTextInput(host, "a"));
     assert(strcmp(p1.lastText, "a") == 0);
 
@@ -583,7 +583,14 @@ static void test_host_lifecycle_capture_resize_switch_lock(void) {
     assert(SUIPopoverHostOpen(host, 1, 1084));
     assert(SUIPopoverHostGetActiveKind(host) == 1);
 
-    /* Explicit close */
+    /* Escape key (HID 0x29) when unconsumed by provider dismisses popover */
+    assert(SUIPopoverHostHandleKeyDown(host, 0x29, 0));
+    assert(SUIPopoverHostGetActiveKind(host) == 0);
+    assert(wb.visible == 0);
+
+    /* Reopen and explicit close */
+    assert(SUIPopoverHostOpen(host, 1, 1084));
+    assert(SUIPopoverHostGetActiveKind(host) == 1);
     SUIPopoverHostClose(host);
     assert(SUIPopoverHostGetActiveKind(host) == 0);
     assert(wb.visible == 0);
@@ -776,10 +783,168 @@ static void test_shield_topic_lock_unlock_and_startup_locked(void) {
     printf("PASS: test_shield_topic_lock_unlock_and_startup_locked\n");
 }
 
+typedef struct FakeGrabRecorder {
+    FakeOverlayBus *bus;
+    int acquireCount;
+    int releaseCount;
+    uint32_t lastAcquiredWid;
+    uint32_t lastAcquiredFlags;
+    uint32_t lastReleasedWid;
+} FakeGrabRecorder;
+
+static uint32_t gr_register(void *ctx, const char *topic, int *outToken, dispatch_queue_t q,
+                            HSUIOverlayNotifyHandler handler, void *hctx) {
+    FakeGrabRecorder *r = (FakeGrabRecorder *)ctx;
+    return fo_register(r->bus, topic, outToken, q, handler, hctx);
+}
+
+static uint32_t gr_cancel(void *ctx, int token) {
+    FakeGrabRecorder *r = (FakeGrabRecorder *)ctx;
+    return fo_cancel(r->bus, token);
+}
+
+static uint32_t gr_set_state(void *ctx, int token, uint64_t state) {
+    FakeGrabRecorder *r = (FakeGrabRecorder *)ctx;
+    return fo_set_state(r->bus, token, state);
+}
+
+static uint32_t gr_get_state(void *ctx, int token, uint64_t *outState) {
+    FakeGrabRecorder *r = (FakeGrabRecorder *)ctx;
+    return fo_get_state(r->bus, token, outState);
+}
+
+static uint32_t gr_post(void *ctx, const char *topic) {
+    FakeGrabRecorder *r = (FakeGrabRecorder *)ctx;
+    return fo_post(r->bus, topic);
+}
+
+static pid_t gr_get_pid(void *ctx) {
+    FakeGrabRecorder *r = (FakeGrabRecorder *)ctx;
+    return fo_get_pid(r->bus);
+}
+
+static bool gr_acquire(void *ctx, uint32_t wid, uint32_t flags) {
+    FakeGrabRecorder *r = (FakeGrabRecorder *)ctx;
+    r->acquireCount++;
+    r->lastAcquiredWid = wid;
+    r->lastAcquiredFlags = flags;
+    return true;
+}
+
+static void gr_release(void *ctx, uint32_t wid) {
+    FakeGrabRecorder *r = (FakeGrabRecorder *)ctx;
+    r->releaseCount++;
+    r->lastReleasedWid = wid;
+}
+
+static void test_popover_host_input_grab(void) {
+    HSUITheme theme;
+    memset(&theme, 0, sizeof(theme));
+    assert(HSUIThemeLoadFor(CUIHarmonyThemeFamilyModern, CUIHarmonyAppearanceLight,
+                            CUIHarmonyAccentTeal, false, false, &theme));
+
+    FakeWindowBackend wb;
+    memset(&wb, 0, sizeof(wb));
+    HSUISurfaceWindowOps wops = {
+        .ctx = &wb,
+        .createWindow = fw_create_window,
+        .releaseWindow = fw_release_window,
+        .setWindowShape = fw_set_shape,
+        .setWindowLevel = fw_set_level,
+        .orderWindow = fw_order,
+        .setWindowSurface = fw_set_surface,
+        .flushWindow = fw_flush,
+        .setBackdropMaterial = fw_set_material,
+        .setShadowAndRim = fw_set_shadow,
+        .createSurface = fw_create_surface,
+        .releaseSurface = fw_release_surface,
+        .lockSurface = fw_lock_surface,
+        .unlockSurface = fw_unlock_surface,
+        .getSurfaceAllocSize = fw_get_alloc_size,
+    };
+
+    FakeOverlayBus bus;
+    memset(&bus, 0, sizeof(bus));
+    FakeGrabRecorder grec;
+    memset(&grec, 0, sizeof(grec));
+    grec.bus = &bus;
+
+    HSUIOverlayTransport trans = {
+        .context = &grec,
+        .registerDispatch = gr_register,
+        .cancelToken = gr_cancel,
+        .setState = gr_set_state,
+        .getState = gr_get_state,
+        .postTopic = gr_post,
+        .getPid = gr_get_pid,
+        .acquireInputGrab = gr_acquire,
+        .releaseInputGrab = gr_release,
+    };
+
+    dispatch_queue_t q = dispatch_queue_create("test.sui.grab", DISPATCH_QUEUE_SERIAL);
+    DismissLog dlog;
+    memset(&dlog, 0, sizeof(dlog));
+
+    SUIPopoverHostConfig cfg = {
+        .callbackQueue = q,
+        .windowOps = &wops,
+        .overlayTrans = &trans,
+        .shieldStateTopic = TEST_SHIELD_TOPIC,
+        .inputGrabDismissedTopic = HSUI_INPUT_GRAB_DISMISSED_TOPIC,
+        .backingScale = 1.0,
+        .displayWidthPt = 1280,
+        .menubarHeightPt = 26,
+        .initialTheme = &theme,
+        .onDismissed = on_dismiss_notice,
+        .onDismissedCtx = &dlog,
+    };
+    SUIPopoverHost *host = SUIPopoverHostCreate(&cfg);
+    assert(host != NULL);
+
+    MockProvider p1 = {.widthPt = 268, .heightPt = 192, .captureOnDown = false};
+    SUIPopoverProvider prov1 = {
+        .ctx = &p1,
+        .onOpen = mp_open,
+        .onClose = mp_close,
+        .measure = mp_measure,
+        .draw = mp_draw,
+    };
+    SUIPopoverHostRegister(host, 1, &prov1);
+
+    /* Opening acquires SkyLight modal input grab on the popover window ID. */
+    assert(SUIPopoverHostOpen(host, 1, 1084));
+    assert(grec.acquireCount == 1 && grec.lastAcquiredWid == wb.nextWid &&
+           grec.lastAcquiredFlags == HSUI_INPUT_GRAB_DEFAULT);
+
+    /* Outside-click topic from SkyLight dismisses popover automatically without redundant release. */
+    uint64_t dismissState =
+        ((uint64_t)HSUI_GRAB_DISMISS_OUTSIDE_CLICK << 32) | (uint64_t)wb.nextWid;
+    fo_bus_set_topic_state(&bus, HSUI_INPUT_GRAB_DISMISSED_TOPIC, dismissState, true);
+    dispatch_sync(q, ^{
+                  });
+    assert(SUIPopoverHostGetActiveKind(host) == 0);
+    assert(wb.visible == 0);
+    assert(p1.closeCount == 1);
+    assert(dlog.count == 1 && dlog.lastKind == 1 &&
+           dlog.lastReason == HSUI_OVERLAY_DISMISS_OUTSIDE_CLICK);
+    assert(grec.releaseCount == 0);
+
+    /* Explicit close releases the grab cleanly. */
+    assert(SUIPopoverHostOpen(host, 1, 1084));
+    assert(grec.acquireCount == 2);
+    SUIPopoverHostClose(host);
+    assert(grec.releaseCount == 1 && grec.lastReleasedWid == wb.nextWid);
+
+    SUIPopoverHostDestroy(host);
+    dispatch_release(q);
+    printf("PASS: test_popover_host_input_grab\n");
+}
+
 int main(void) {
     test_origin_clamping();
     test_host_lifecycle_capture_resize_switch_lock();
     test_shield_topic_lock_unlock_and_startup_locked();
+    test_popover_host_input_grab();
     printf("PASS: sui_popover_host_test (all suites passed)\n");
     return 0;
 }

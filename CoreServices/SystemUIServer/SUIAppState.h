@@ -12,6 +12,7 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/hidsystem/IOHIDEventSystemClient.h>
 #include <IOSurface/IOSurface.h>
+#include <SystemConfiguration/SCNetworkReachability.h>
 #include <dispatch/dispatch.h>
 #include <mach/mach.h>
 #include <pthread.h>
@@ -26,7 +27,7 @@
 #include <HarmonyShellUI/HSUITheme.h>
 
 #include "StatusBarIPC.h"
-#include "StatusStripLockState.h"
+#include "SUIStatusStrip.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -36,7 +37,6 @@ extern "C" {
 #define SUI_ACT_ACTIVATE_MENU_ROW 12u
 #endif
 
-#define SUI_STRIP_W_DEFAULT 540
 #define SUI_STRIP_H CA_MENUBAR_HEIGHT
 #define SUI_MENU_W 228
 #define SUI_MENU_H 320
@@ -68,6 +68,11 @@ typedef struct sui_client_item {
 typedef struct SUIAppState {
     pthread_mutex_t lock;
     dispatch_queue_t ui_queue;
+    CFRunLoopRef main_runloop;
+    CFRunLoopTimerRef clock_timer;
+    SCNetworkReachabilityRef net_reach;
+    dispatch_source_t sigterm_src;
+    dispatch_source_t sigint_src;
 
     IOHIDEventSystemClientRef hid_client;
     volatile sig_atomic_t dispatching_synth_key;
@@ -79,9 +84,7 @@ typedef struct SUIAppState {
     mach_port_t carender;
     mach_port_t dead_port;
     CGSConnectionID cid;
-    CGSWindowID wid;
-    IOSurfaceRef surf;
-    int surf_attached;
+    SUIStatusStrip *status_strip;
 
     uint32_t active_popover;
     int pop_x;
@@ -116,9 +119,12 @@ typedef struct SUIAppState {
     uint32_t harmony_accent;
     uint32_t harmony_blur;
     int harmony_notify_tok;
-    int lock_notify_tok;
+    int display_geom_notify_tok;
+    int menubar_state_notify_tok;
+    int window_list_notify_tok;
+    int grab_dismiss_notify_tok;
     int server_restart_notify_tok;
-    sui_lock_state_t lock_state;
+    bool locked;
     HSUITheme hsui_theme;
     bool hsui_theme_valid;
     HSUIThemeObserver *theme_observer;
@@ -185,7 +191,6 @@ void sui_refresh_system_status(void);
 /* Hooks implemented by SystemUIServer.m (menu bar + strip + legacy popovers). */
 int sui_server_bootstrap_windows(void);
 void sui_server_start_services(mach_port_t svc);
-void sui_server_run_loop_step(time_t *last_net_poll, time_t *last_geom_poll);
 void sui_server_shutdown(void);
 
 void sui_render_locked(void);
