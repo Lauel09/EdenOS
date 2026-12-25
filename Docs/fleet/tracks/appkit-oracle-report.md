@@ -324,6 +324,51 @@ crash-report pattern. Host log:
 `../build/evidence/appkit-2-gesture-recognizers-host.log`. Arm64 HVF log:
 `../build/evidence/appkit-2-gesture-recognizers-arm64.log`.
 
+## Slice 10j review corrections (toolbar, ABI type encodings, layout gap, CI)
+
+- Toolbar PASS: direct `NSToolbarItem` init keeps host bare defaults;
+  `NSToolbar` `_itemForItemIdentifier:willBeInsertedIntoToolbar:` now
+  configures standard items. Real `NSToolbar` in a window checks Print
+  (`Print`/`Print`, `printDocument:`, image), ShowColors (`Colors`/`Colors`,
+  `orderFrontColorPanel:`, image), ShowFonts (`Fonts`/`Fonts`,
+  `orderFrontFontPanel:`, image) and Customize (`Customize`/`Customize`,
+  `runToolbarCustomizationPalette:`, image on EdenOS; host 26 ignores
+  deprecated Customize/Separator). Separator/space sizes rechecked after
+  32x32 defaults (16x32, image nil, enabled YES); flexible space 16x32 max
+  20000x32 stretches and shrinks in a real window (640→900 grows >=200,
+  900→520 shrinks, wider than Print). AppKit Makefile exports
+  `RESOURCES_DIRS`/`RESOURCES_FILES` so toolbar TIFF resources install in
+  the private sysroot and standard images are nonnil on arm64.
+- ABI types PASS: `NSTextBlock`, `NSTextTable`, `NSTextTableBlock` now use
+  host `CGFloat`/`NSInteger`/`NSUInteger` enums, ivars, methods and
+  callers, storing value types as integer enums rather than floats.
+  `appkit_type_encoding_check.h` captures host `method_getTypeEncoding`
+  values for every class from slices 10a-10j and each of the 40 per-class
+  tests now compares runtime encodings. Two mismatches were found and
+  fixed: `NSRectEdge` was an `int` enum (encoding `i`) vs host `NSUInteger`
+  (`Q`) in `NSTextBlock` methods; Foundation `NSRectEdge` now matches host.
+  `NSHelpManager showContextHelpForObject:locationHint:` returned `void`
+  vs host `BOOL`; fixed to `BOOL` with nil validation and registered-help
+  result, with checks. All other classes matched. All 40 tests pass on
+  arm64 native; one stock macOS SDK-built binary
+  (`appkit_nstextblock_test`, 110 checks) also passes on arm64 EdenOS.
+- Layout/drawing recorded as `values only, no layout or drawing` for
+  `NSTextBlock`, `NSTextTable` and `NSTextTableBlock`; ticket
+  https://github.com/Lauel09/EdenOS/issues/20 opened with measured host
+  formulas and unimplemented method list (`rectForLayoutAtPoint:inRect:
+  textContainer:characterRange:`, `boundsRectForContentRect:inRect:
+  textContainer:characterRange:`, `drawBackgroundWithFrame:inView:
+  characterRange:layoutManager:`, table/table-block layout/drawing).
+- CI merged `origin/main` cleanly (`d9b87c5bf`), adopting shell-by-shebang
+  syntax and symlink-mode expectation fixes, and replaced the bash process
+  substitution at `HB-L3-kerberos-sec-gate.sh:529` with a temp closure
+  list (`b3ea8e6fa`). Logs:
+  `../build/evidence/appkit-2-texttable-help-toolbar-{host,arm64}.log`,
+  `../build/evidence/appkit-2-abi-all-arm64.log`; shared sysroot AppKit
+  SHA unchanged (`67a91ee96d5b1bcb915a628066415a9392c12711cc2f9cf7fa5503b4d0c0a836`);
+  desktop `--build-only` PASS; `SkyLightServer.c` untouched.
+  PR #13 CI: PASS (run 51778619745, ubuntu-latest and macos-latest structure jobs green; https://github.com/Lauel09/EdenOS/actions/runs/51778619745).
+
 ## Colliding text blocks, help manager and toolbar item (slice 10j)
 
 - `appkit_nstextblock_test.m` (109 checks) — host ABI enum constants
