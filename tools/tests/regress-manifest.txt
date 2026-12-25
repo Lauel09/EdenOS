@@ -334,3 +334,9 @@ tier1 | SKYLIGHT-window-corner-alpha | arm64 | sh tools/tests/HB-SKYLIGHT-window
 tier1 | APPKIT-nsworkspace-launch-activation | arm64 | sh tools/tests/HB-APPKIT-nsworkspace-launch-activation-gate.sh --arch {ARCH}
 tier1 | APPKIT-arrange-in-front | arm64 | sh tools/tests/HB-APPKIT-arrange-in-front-gate.sh --arch {ARCH}
 tier1 | LD64-export-trie | host | sh tools/tests/HB-LD64-export-trie-gate.sh --arch both
+tier0 | UNIT-SKYLIGHT-INPUT-GRAB | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/input_grab_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11
+tier0 | UNIT-SKYLIGHT-INPUT-RECT | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/input_rect_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11
+tier0 | UNIT-SKYLIGHT-NOTIFY-TOPICS | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/shell_notify_topics_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11
+tier0 | UNIT-SKYLIGHT-SHIELD-STATE | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/shield_state_notify_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11
+tier0 | UNIT-SKYLIGHT-WIN-INFO-OWNER | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/win_info_owner_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11
+tier0 | UNIT-COREWLAN-IPC-TIMEOUT | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/corewlan/corewlan_ipc_timeout_test.c -- -IFrameworks/CoreWLAN -std=c11 -lpthread
