@@ -68,6 +68,7 @@ A track is one topic (for example "Refine the desktop") on branch `track/<name>`
 - **App scores** are measured on `track/apps`, and `APP-SCOREBOARD.md` is updated there.
 - **Stay close to `main`:** merge `origin/main` into the branch at least once a day. Never rebase or force-push it.
 - **Pull requests, commits and track documents are formal and factual:** what is broken, what has to change, what is in and out of scope, how it is tested, and the current status. They carry no tool signatures or attribution lines. Titles name the changed components in capitals, then the change in one plain sentence: `[SKYLIGHT][APPKIT] Keep window state in one place`.
+- **Images in pull requests:** PRs affecting visual elements are encouraged to include a before and an after image for smoother review. Attach the images to the pull request; do not commit them.
 - Never commit track work to `main`, and never take a ticket that a track owns from outside that track.
 
 ## Desktop UI Rules
