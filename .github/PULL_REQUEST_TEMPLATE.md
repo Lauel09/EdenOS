@@ -17,20 +17,28 @@
 
 ## Tests
 
-<!-- Every fix/feature ships with a probe under tools/tests/ plus its
-     host output. Compare per check, never by totals. -->
+<!-- Every fix/feature ships with a probe under tools/tests/ emitting
+     CHECK <key>: <value> lines. Compare per check, never by totals.
+     Generate the table with:
+       python3 tools/tests/compare-parity.py <macos.txt> <eden-before.txt> <eden-after.txt> -->
 
 - Probe: `tools/tests/<probe>`
 - Full suite: `tools/tests/run-tests.sh` <!-- PASS / output -->
 
 Strict pass criteria (AGENTS.md): a behavior claim is only **passed**
-when the probe passes on BOTH the actual macOS host machine AND the
-EdenOS VM, with per-check outputs matching. Host-only tooling tests
-must be labelled host-only and never count as parity.
+when the probe passes on BOTH macOS (either a real Mac or the
+`macOS reference probes` GitHub Actions job, with exact macOS version
+and run link) AND the EdenOS VM, with per-check outputs matching.
+Host-only tooling tests must be labelled host-only and never count as
+parity.
 
-- [ ] macOS actual machine: <!-- command + per-check results -->
-- [ ] EdenOS VM: <!-- command + per-check results, diffs vs host -->
+- [ ] macOS reference (real Mac or `macos-reference` Actions run): <!-- macOS version + build, command or Actions run link -->
+- [ ] EdenOS VM before & after: <!-- command + per-check results -->
 - [ ] Host-only tooling exception (if used): <!-- why it cannot run in guest -->
+
+| Check | macOS | EdenOS before | EdenOS after | Match |
+|---|---|---|---|---|
+| <!-- check_name --> | <!-- macOS value --> | <!-- before value --> | <!-- after value --> | <!-- PASS/DIFF/MISSING --> |
 
 ## File headers
 
@@ -54,5 +62,6 @@ must be labelled host-only and never count as parity.
       of vendored (APSL/BSD/Apache) code
 - [ ] No build products, images, screenshots, or raw logs committed
 - [ ] License notices preserved (`LICENSES.md` map stays accurate)
-- [ ] If an AI tool wrote/reviewed part of this: noted above, and the
-      commit message ends with `Co-Authored-By: <model name>`
+- [ ] No `Co-Authored-By:` or AI tool attribution trailers in commits
+      (`AGENTS.md` forbids them and `tools/fleet/hooks/commit-msg`
+      strips them; note any AI assistance factually above if relevant)

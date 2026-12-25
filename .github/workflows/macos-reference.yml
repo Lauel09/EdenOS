@@ -1,0 +1,63 @@
+name: macOS reference probes
+
+# Lets contributors without a Mac obtain macOS reference CHECK outputs from
+# GitHub Actions for opt-in command-line probes under tools/tests/.
+#
+# Security:
+#   - Triggered by pull_request (never pull_request_target) so fork code runs
+#     strictly without repository secrets, cache writes, or PR write access.
+#   - permissions: contents: read only.
+#   - All event fields and inputs are passed through environment variables,
+#     never interpolated into shell text.
+
+on:
+  pull_request:
+    paths:
+      - 'tools/tests/**'
+      - '.github/workflows/macos-reference.yml'
+  workflow_dispatch:
+    inputs:
+      probe:
+        description: 'Probe path or filename under tools/tests/ (must include EDEN-MACOS-REF:)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-reference-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos-reference:
+    name: macOS reference probes
+    runs-on: macos-26
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Run opt-in command-line probes on macOS
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          DISPATCH_PROBE: ${{ inputs.probe }}
+          PROBE_TIMEOUT_S: '30'
+          OUT_DIR: ${{ runner.temp }}/macos-reference
+        run: |
+          python3 tools/tests/macos-ref-run.py
+
+      - name: Upload raw macOS reference outputs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-reference-output
+          path: ${{ runner.temp }}/macos-reference
+          if-no-files-found: warn
+          retention-days: 30

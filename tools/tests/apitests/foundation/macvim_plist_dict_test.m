@@ -1,5 +1,6 @@
 /*
  * SPDX-License-Identifier: MPL-2.0
+ * EDEN-MACOS-REF: -framework Foundation -framework CoreFoundation
  *
  * macvim_plist_dict_test.m
  * Host-first macOS parity probe for Foundation plist NSDictionary / NSMutableDictionary
