@@ -705,7 +705,8 @@ class Desktop(Probes):
                 self._focus_terminal()
             n = len(self.log())
             # A leading space is ignored by the shell and absorbed if Alacritty drops the
-            # first key while taking keyboard focus.
+            # first key while taking keyboard focus. Root cause tracked in
+            # https://github.com/Lauel09/EdenOS/issues/37.
             self.q.type_text(" " + cmd + "\n")
             m = self.wait_log(pattern, n, timeout)
             if m:
