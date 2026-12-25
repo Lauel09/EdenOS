@@ -1402,6 +1402,24 @@ static void sl_shadow_blend_pixel(uint32_t *drow, int32_t px, const sl_shadow_sa
     drow[px] = (255u << 24) | (or_ << 16) | (og << 8) | ob;
 }
 
+static inline void sl_shadow_blend_premul_pixel(uint32_t *drow, int32_t px, uint32_t lp) {
+    uint32_t sa = lp >> 24;
+    if (sa == 0u)
+        return;
+    uint32_t inv = 255u - sa;
+    uint32_t dst = drow[px];
+    uint32_t ob = (lp & 0xffu) + sl_div255_u32((dst & 0xffu) * inv);
+    uint32_t og = ((lp >> 8) & 0xffu) + sl_div255_u32(((dst >> 8) & 0xffu) * inv);
+    uint32_t or_ = ((lp >> 16) & 0xffu) + sl_div255_u32(((dst >> 16) & 0xffu) * inv);
+    if (ob > 255u)
+        ob = 255u;
+    if (og > 255u)
+        og = 255u;
+    if (or_ > 255u)
+        or_ = 255u;
+    drow[px] = (255u << 24) | (or_ << 16) | (og << 8) | ob;
+}
+
 static int sl_shadow_prepare_params(const sl_shadow_params_t *params, sl_shadow_params_t *p) {
     if (params != NULL) {
         int all_zero = params->std_dev <= 0.0f && params->density <= 0.0f &&
@@ -1591,18 +1609,23 @@ void sl_draw_window_shadow_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h, uin
 
 /* -------------------------------------------------------------------------
  * Content-alpha shape shadows/rims for transparent borderless windows
- * (NSPopover arrows, other non-rectangular content).  The visible alpha
- * silhouette is blurred with a separable Gaussian and cached until the
- * content revision or geometry changes.
+ * (NSPopover arrows, other non-rectangular content).
+ *
+ * The shadow key is derived from the alpha channel only (sl_alpha_shape_hash):
+ * RGB-only content changes (typing, blinking caret, focus colours) reuse the
+ * cached silhouette.  The blur runs on a downsampled alpha mask while the
+ * outer/inner rims stay at full resolution.  Cached full-size layers are
+ * retained for large windows too; a window whose shadow has no visible screen
+ * pixels skips the lookup/build entirely.
  * ------------------------------------------------------------------------- */
 
 #define SL_ALPHA_SHADOW_CACHE_SLOTS 4
-#define SL_ALPHA_SHADOW_MAX_PIXELS 4000000
 
 typedef struct sl_alpha_shadow_key {
+    uint64_t shape_hash;
     uint32_t shape_id;
-    uint32_t content_key;
     int32_t ww, wh;
+    int32_t surf_w, surf_h;
     int32_t ml, mr, mt, mb;
     int64_t stdev_m;
     int64_t ox_m;
@@ -1616,7 +1639,13 @@ typedef struct sl_alpha_shadow_entry {
     uint64_t stamp;
     sl_alpha_shadow_key_t key;
     int32_t ew, eh;
+    int32_t row_words;
     sl_shadow_sample_t *samples;
+    uint64_t *active_opaque;
+    uint64_t *active_general;
+    uint32_t *layer;
+    uint64_t *layer_bits;
+    uint64_t layer_sig;
 } sl_alpha_shadow_entry_t;
 
 static sl_alpha_shadow_entry_t g_alpha_shadow[SL_ALPHA_SHADOW_CACHE_SLOTS];
@@ -1624,111 +1653,88 @@ static uint64_t g_alpha_shadow_clock = 1;
 static uint64_t g_alpha_shadow_hits = 0;
 static uint64_t g_alpha_shadow_misses = 0;
 
+uint64_t sl_alpha_shape_hash(const uint8_t *surface_bgra, uint32_t surface_stride,
+                             int32_t surface_w, int32_t surface_h) {
+    if (surface_bgra == NULL || surface_w <= 0 || surface_h <= 0 ||
+        surface_stride < (uint32_t)surface_w * 4u)
+        return 0;
+    uint64_t h1 = 14695981039346656037ULL;
+    uint64_t h2 = 0x9E3779B97F4A7C15ULL;
+    for (int32_t y = 0; y < surface_h; y++) {
+        const uint8_t *row = surface_bgra + (size_t)y * (size_t)surface_stride;
+        int32_t x = 0;
+        /* Two independent FNV lanes, eight alphas per 32 bytes.  Each 8-byte
+         * window starts at a pixel alpha byte and reaches RGB of pixel x+8,
+         * so the loop requires x+16 < surface_w; the tail uses scalar reads. */
+        for (; x + 16 < surface_w; x += 16) {
+            const uint8_t *p = row + (size_t)x * 4u + 3u;
+            uint64_t w0, w1, w2, w3, w4, w5, w6, w7;
+            memcpy(&w0, p, sizeof(w0));
+            memcpy(&w1, p + 8, sizeof(w1));
+            memcpy(&w2, p + 16, sizeof(w2));
+            memcpy(&w3, p + 24, sizeof(w3));
+            uint64_t p0 = (w0 & 0xFFu) | (((w0 >> 32) & 0xFFu) << 8) | ((w1 & 0xFFu) << 16) |
+                          (((w1 >> 32) & 0xFFu) << 24) | ((w2 & 0xFFu) << 32) |
+                          (((w2 >> 32) & 0xFFu) << 40) | ((w3 & 0xFFu) << 48) |
+                          (((w3 >> 32) & 0xFFu) << 56);
+            h1 = (h1 ^ p0) * 1099511628211ULL;
+            memcpy(&w4, p + 32, sizeof(w4));
+            memcpy(&w5, p + 40, sizeof(w5));
+            memcpy(&w6, p + 48, sizeof(w6));
+            memcpy(&w7, p + 56, sizeof(w7));
+            uint64_t p1 = (w4 & 0xFFu) | (((w4 >> 32) & 0xFFu) << 8) | ((w5 & 0xFFu) << 16) |
+                          (((w5 >> 32) & 0xFFu) << 24) | ((w6 & 0xFFu) << 32) |
+                          (((w6 >> 32) & 0xFFu) << 40) | ((w7 & 0xFFu) << 48) |
+                          (((w7 >> 32) & 0xFFu) << 56);
+            h2 = (h2 ^ p1) * 1099511628211ULL;
+        }
+        for (; x < surface_w; x++) {
+            h1 = (h1 ^ (uint64_t)row[(size_t)x * 4u + 3u]) * 1099511628211ULL;
+        }
+    }
+    uint64_t h = h1 ^ (h2 + 0x9E3779B97F4A7C15ULL + (h1 << 6) + (h1 >> 2));
+    return h == 0 ? 1ULL : h;
+}
 static int sl_alpha_key_match(const sl_alpha_shadow_key_t *a, const sl_alpha_shadow_key_t *b) {
-    return a->shape_id == b->shape_id && a->content_key == b->content_key && a->ww == b->ww &&
-           a->wh == b->wh && a->ml == b->ml && a->mr == b->mr && a->mt == b->mt && a->mb == b->mb &&
-           a->stdev_m == b->stdev_m && a->ox_m == b->ox_m && a->oy_m == b->oy_m &&
-           a->rim_m == b->rim_m && a->inner_m == b->inner_m;
+    return a->shape_hash == b->shape_hash && a->shape_id == b->shape_id && a->ww == b->ww &&
+           a->wh == b->wh && a->surf_w == b->surf_w && a->surf_h == b->surf_h && a->ml == b->ml &&
+           a->mr == b->mr && a->mt == b->mt && a->mb == b->mb && a->stdev_m == b->stdev_m &&
+           a->ox_m == b->ox_m && a->oy_m == b->oy_m && a->rim_m == b->rim_m &&
+           a->inner_m == b->inner_m;
 }
 
-static inline float sl_alpha_at(const uint8_t *window_bgra, uint32_t stride, int32_t ww, int32_t wh,
-                                int32_t ix, int32_t iy) {
-    if (window_bgra == NULL || ix < 0 || iy < 0 || ix >= ww || iy >= wh)
-        return 0.0f;
-    return (float)window_bgra[(size_t)iy * stride + (size_t)ix * 4u + 3u] / 255.0f;
-}
-
-static inline float sl_alpha_grid_at(const float *grid, int32_t gw, int32_t gh, int32_t x,
-                                     int32_t y) {
-    if (x < 0 || y < 0 || x >= gw || y >= gh)
-        return 0.0f;
-    return grid[(size_t)y * (size_t)gw + (size_t)x];
+static inline void sl_alpha_bits_set(uint64_t *opaque, uint64_t *general, int32_t row_words,
+                                     int32_t row, int32_t ix) {
+    if (opaque == NULL || general == NULL)
+        return;
+    size_t off = (size_t)row * (size_t)row_words + (size_t)(ix >> 6);
+    uint64_t bit = 1ULL << (ix & 63);
+    opaque[off] |= bit;
+    general[off] |= bit;
 }
 
 static sl_shadow_sample_t *sl_alpha_shadow_build(const sl_alpha_shadow_key_t *key, float stdev,
                                                  float ox, float oy, float outer_w, float inner_w,
-                                                 const uint8_t *window_bgra,
-                                                 uint32_t window_stride) {
+                                                 const uint8_t *window_bgra, uint32_t window_stride,
+                                                 uint64_t **out_opaque, uint64_t **out_general,
+                                                 int32_t *out_row_words) {
+    if (out_opaque != NULL)
+        *out_opaque = NULL;
+    if (out_general != NULL)
+        *out_general = NULL;
+    if (out_row_words != NULL)
+        *out_row_words = 0;
     int32_t ww = key->ww, wh = key->wh;
+    int32_t surf_w = key->surf_w, surf_h = key->surf_h;
     int32_t ml = key->ml, mr = key->mr, mt = key->mt, mb = key->mb;
     int32_t ew = ww + ml + mr;
     int32_t eh = wh + mt + mb;
-    if (ew <= 0 || eh <= 0)
+    if (ew <= 0 || eh <= 0 || surf_w <= 0 || surf_h <= 0 || window_stride < (uint32_t)surf_w * 4u)
         return NULL;
     size_t count = (size_t)ew * (size_t)eh;
     sl_shadow_sample_t *samples = (sl_shadow_sample_t *)calloc(count, sizeof(*samples));
     if (samples == NULL)
         return NULL;
-
-    float *grid = NULL;
-    int32_t gw = 0, gh = 0, rad = 0;
-    if (stdev > 0.001f) {
-        rad = (int32_t)ceilf(4.0f * stdev);
-        if (rad < 1)
-            rad = 1;
-        int32_t pad = rad + 2;
-        gw = ww + pad * 2;
-        gh = wh + pad * 2;
-        float *g0 = (float *)calloc((size_t)gw * (size_t)gh, sizeof(float));
-        float *g1 = (float *)calloc((size_t)gw * (size_t)gh, sizeof(float));
-        float *weights = (float *)malloc((size_t)(rad * 2 + 1) * sizeof(float));
-        if (g0 == NULL || g1 == NULL || weights == NULL) {
-            free(g0);
-            free(g1);
-            free(weights);
-            free(samples);
-            return NULL;
-        }
-        double sumw = 0.0;
-        for (int32_t k = -rad; k <= rad; k++) {
-            float v = expf(-0.5f * (float)(k * k) / (stdev * stdev));
-            weights[k + rad] = v;
-            sumw += (double)v;
-        }
-        if (sumw > 0.0) {
-            for (int32_t k = 0; k <= rad * 2; k++)
-                weights[k] = (float)(weights[k] / sumw);
-        }
-        for (int32_t y = 0; y < wh; y++) {
-            for (int32_t x = 0; x < ww; x++)
-                g0[(size_t)(y + pad) * gw + (size_t)(x + pad)] =
-                    (float)window_bgra[(size_t)y * window_stride + (size_t)x * 4u + 3u] / 255.0f;
-        }
-        for (int32_t y = pad; y < pad + wh; y++) {
-            const float *srow = g0 + (size_t)y * gw;
-            float *drow = g1 + (size_t)y * gw;
-            for (int32_t x = 0; x < gw; x++) {
-                float acc = 0.0f;
-                int32_t k0 = -rad;
-                if (x + k0 < 0)
-                    k0 = -x;
-                int32_t k1 = rad;
-                if (x + k1 >= gw)
-                    k1 = gw - 1 - x;
-                for (int32_t k = k0; k <= k1; k++)
-                    acc += srow[x + k] * weights[k + rad];
-                drow[x] = acc;
-            }
-        }
-        for (int32_t y = 0; y < gh; y++) {
-            float *drow = g0 + (size_t)y * gw;
-            int32_t k0 = -rad;
-            if (y + k0 < 0)
-                k0 = -y;
-            int32_t k1 = rad;
-            if (y + k1 >= gh)
-                k1 = gh - 1 - y;
-            for (int32_t x = 0; x < gw; x++) {
-                float acc = 0.0f;
-                for (int32_t k = k0; k <= k1; k++)
-                    acc += g1[(size_t)(y + k) * gw + (size_t)x] * weights[k + rad];
-                drow[x] = acc;
-            }
-        }
-        free(g1);
-        free(weights);
-        grid = g0;
-    }
 
     int outer_r = (int)lroundf(outer_w);
     if (outer_r < 0)
@@ -1736,112 +1742,535 @@ static sl_shadow_sample_t *sl_alpha_shadow_build(const sl_alpha_shadow_key_t *ke
     int inner_r = (int)lroundf(inner_w);
     if (inner_r < 0)
         inner_r = 0;
-    float pad_off = (stdev > 0.001f) ? (float)(rad + 2) : 0.0f;
+    int border = outer_r * 2;
+    if (inner_r > border)
+        border = inner_r;
+    if (border < 1)
+        border = 1;
+    int32_t mw = ww + border * 2;
+    int32_t mh = wh + border * 2;
+    uint8_t *mask = (uint8_t *)calloc((size_t)mw * (size_t)mh, 1u);
+    if (mask == NULL) {
+        free(samples);
+        return NULL;
+    }
+
+    /* Resample the surface alpha into window space exactly like the content
+     * blit maps surface texels onto the window rectangle. */
+    uint64_t sx_step = ((uint64_t)surf_w << 16) / (uint64_t)ww;
+    for (int32_t y = 0; y < wh; y++) {
+        int32_t sy = (int32_t)(((int64_t)y * (int64_t)surf_h) / (int64_t)wh);
+        if (sy < 0)
+            sy = 0;
+        if (sy >= surf_h)
+            sy = surf_h - 1;
+        const uint8_t *srow = window_bgra + (size_t)sy * (size_t)window_stride;
+        uint8_t *drow = mask + (size_t)(y + border) * (size_t)mw + (size_t)border;
+        uint64_t sx_acc = 0;
+        for (int32_t x = 0; x < ww; x++) {
+            size_t sx = (size_t)(sx_acc >> 16);
+            if (sx >= (size_t)surf_w)
+                sx = (size_t)surf_w - 1u;
+            drow[x] = srow[sx * 4u + 3u];
+            sx_acc += sx_step;
+        }
+    }
+
+    float *grid = NULL;
+    int32_t gw = 0, gh = 0, pad = 0, ds = 1;
+    if (stdev > 0.001f) {
+        int32_t maxdim = ww > wh ? ww : wh;
+        ds = (maxdim + 199) / 200;
+        if (ds < 1)
+            ds = 1;
+        int32_t ds_cap = (int32_t)(stdev / 2.0f);
+        if (ds_cap < 1)
+            ds_cap = 1;
+        if (ds > ds_cap)
+            ds = ds_cap;
+        int32_t dsw = (ww + ds - 1) / ds;
+        int32_t dsh = (wh + ds - 1) / ds;
+        float sigma_ds = stdev / (float)ds;
+        int32_t rad = (int32_t)ceilf(4.0f * sigma_ds);
+        if (rad < 1)
+            rad = 1;
+        int32_t max_margin = ml;
+        if (mr > max_margin)
+            max_margin = mr;
+        if (mt > max_margin)
+            max_margin = mt;
+        if (mb > max_margin)
+            max_margin = mb;
+        int32_t max_off = (int32_t)(fabsf(ox) + fabsf(oy) + 0.5f);
+        int32_t need_pad = (max_margin + max_off + ds - 1) / ds + 4;
+        pad = rad + 2;
+        if (need_pad > pad)
+            pad = need_pad;
+        gw = dsw + pad * 2;
+        gh = dsh + pad * 2;
+        float *g0 = (float *)calloc((size_t)gw * (size_t)gh, sizeof(float));
+        float *g1 = (float *)calloc((size_t)gw * (size_t)gh, sizeof(float));
+        float *weights = (float *)malloc((size_t)(rad * 2 + 1) * sizeof(float));
+        if (g0 == NULL || g1 == NULL || weights == NULL) {
+            free(g0);
+            free(g1);
+            free(weights);
+            free(mask);
+            free(samples);
+            return NULL;
+        }
+        double sumw = 0.0;
+        for (int32_t k = -rad; k <= rad; k++) {
+            float v = expf(-0.5f * (float)(k * k) / (sigma_ds * sigma_ds));
+            weights[k + rad] = v;
+            sumw += (double)v;
+        }
+        if (sumw > 0.0) {
+            for (int32_t k = 0; k <= rad * 2; k++)
+                weights[k] = (float)(weights[k] / sumw);
+        }
+        float inv_cell = 1.0f / ((float)ds * (float)ds * 255.0f);
+        for (int32_t jy = 0; jy < dsh; jy++) {
+            int32_t y0 = jy * ds;
+            int32_t y1 = y0 + ds;
+            if (y1 > wh)
+                y1 = wh;
+            for (int32_t jx = 0; jx < dsw; jx++) {
+                int32_t x0 = jx * ds;
+                int32_t x1 = x0 + ds;
+                if (x1 > ww)
+                    x1 = ww;
+                uint32_t sum = 0;
+                for (int32_t y = y0; y < y1; y++) {
+                    const uint8_t *row =
+                        mask + (size_t)(y + border) * (size_t)mw + (size_t)(border + x0);
+                    for (int32_t x = x0; x < x1; x++)
+                        sum += row[x - x0];
+                }
+                g0[(size_t)(jy + pad) * (size_t)gw + (size_t)(jx + pad)] = (float)sum * inv_cell;
+            }
+        }
+        for (int32_t y = pad; y < pad + dsh; y++) {
+            const float *srow = g0 + (size_t)y * (size_t)gw;
+            float *drow = g1 + (size_t)y * (size_t)gw;
+            memset(drow, 0, (size_t)gw * sizeof(float));
+            for (int32_t k = -rad; k <= rad; k++) {
+                float w = weights[k + rad];
+                int32_t x0 = k < 0 ? -k : 0;
+                int32_t x1 = k > 0 ? gw - k : gw;
+                const float *src = srow + k;
+                for (int32_t x = x0; x < x1; x++)
+                    drow[x] += src[x] * w;
+            }
+        }
+        for (int32_t y = 0; y < gh; y++) {
+            float *drow = g0 + (size_t)y * (size_t)gw;
+            memset(drow, 0, (size_t)gw * sizeof(float));
+            int32_t k0 = -rad;
+            if (y + k0 < 0)
+                k0 = -y;
+            int32_t k1 = rad;
+            if (y + k1 >= gh)
+                k1 = gh - 1 - y;
+            for (int32_t k = k0; k <= k1; k++) {
+                const float *src = g1 + (size_t)(y + k) * (size_t)gw;
+                float w = weights[k + rad];
+                for (int32_t x = 0; x < gw; x++)
+                    drow[x] += src[x] * w;
+            }
+        }
+        free(g1);
+        free(weights);
+        grid = g0;
+    }
+
+    int32_t *odx = NULL, *ody = NULL, *edx = NULL, *edy = NULL;
+    int32_t on = 0, en = 0;
+    if (outer_r > 0) {
+        int32_t side = outer_r * 2 + 1;
+        size_t cap = (size_t)side * (size_t)side;
+        odx = (int32_t *)malloc(cap * sizeof(int32_t));
+        ody = (int32_t *)malloc(cap * sizeof(int32_t));
+        if (odx == NULL || ody == NULL) {
+            free(odx);
+            free(ody);
+            free(grid);
+            free(mask);
+            free(samples);
+            return NULL;
+        }
+        for (int32_t dy = -outer_r; dy <= outer_r; dy++) {
+            for (int32_t dx = -outer_r; dx <= outer_r; dx++) {
+                if (dx * dx + dy * dy > outer_r * outer_r)
+                    continue;
+                odx[on] = dx;
+                ody[on] = dy;
+                on++;
+            }
+        }
+    }
+    if (inner_r > 0) {
+        int32_t side = inner_r * 2 + 1;
+        size_t cap = (size_t)side * (size_t)side;
+        edx = (int32_t *)malloc(cap * sizeof(int32_t));
+        edy = (int32_t *)malloc(cap * sizeof(int32_t));
+        if (edx == NULL || edy == NULL) {
+            free(odx);
+            free(ody);
+            free(edx);
+            free(edy);
+            free(grid);
+            free(mask);
+            free(samples);
+            return NULL;
+        }
+        for (int32_t dy = -inner_r; dy <= inner_r; dy++) {
+            for (int32_t dx = -inner_r; dx <= inner_r; dx++) {
+                if (dx * dx + dy * dy > inner_r * inner_r)
+                    continue;
+                edx[en] = dx;
+                edy[en] = dy;
+                en++;
+            }
+        }
+    }
+
+    int32_t *sx0 = NULL, *sy0 = NULL;
+    float *stx = NULL, *sty = NULL;
+    if (grid != NULL) {
+        sx0 = (int32_t *)malloc((size_t)ew * sizeof(int32_t));
+        stx = (float *)malloc((size_t)ew * sizeof(float));
+        sy0 = (int32_t *)malloc((size_t)eh * sizeof(int32_t));
+        sty = (float *)malloc((size_t)eh * sizeof(float));
+        if (sx0 == NULL || stx == NULL || sy0 == NULL || sty == NULL) {
+            free(sx0);
+            free(stx);
+            free(sy0);
+            free(sty);
+            free(odx);
+            free(ody);
+            free(edx);
+            free(edy);
+            free(grid);
+            free(mask);
+            free(samples);
+            return NULL;
+        }
+        float inv_ds = 1.0f / (float)ds;
+        for (int32_t ix = 0; ix < ew; ix++) {
+            float fx = (float)(-ml + ix) + 0.5f;
+            float gx = (fx - ox) * inv_ds - 0.5f + (float)pad;
+            float fl = floorf(gx);
+            sx0[ix] = (int32_t)fl;
+            stx[ix] = gx - fl;
+        }
+        for (int32_t iy = 0; iy < eh; iy++) {
+            float fy = (float)(-mt + iy) + 0.5f;
+            float gy = (fy - oy) * inv_ds - 0.5f + (float)pad;
+            float fl = floorf(gy);
+            sy0[iy] = (int32_t)fl;
+            sty[iy] = gy - fl;
+        }
+    }
+
+    int32_t row_words = (ew + 63) / 64;
+    size_t bit_words = (size_t)eh * (size_t)row_words;
+    uint64_t *active_opaque = (uint64_t *)calloc(bit_words, sizeof(uint64_t));
+    uint64_t *active_general = (uint64_t *)calloc(bit_words, sizeof(uint64_t));
+    int have_bits = active_opaque != NULL && active_general != NULL;
+    if (!have_bits) {
+        free(active_opaque);
+        free(active_general);
+        active_opaque = NULL;
+        active_general = NULL;
+        row_words = 0;
+    }
+
     int32_t x_origin = -ml;
     int32_t y_origin = -mt;
     for (int32_t iy = 0; iy < eh; iy++) {
         int32_t py = y_origin + iy;
-        float fy_center = (float)py + 0.5f;
-        for (int32_t ix = 0; ix < ew; ix++) {
-            int32_t px = x_origin + ix;
-            float fx_center = (float)px + 0.5f;
-            float qx = fx_center - ox;
-            float qy = fy_center - oy;
-            float shadow;
-            if (stdev > 0.001f && grid != NULL) {
-                float gx = qx + pad_off - 0.5f;
-                float gy = qy + pad_off - 0.5f;
-                int32_t x0 = (int32_t)floorf(gx);
-                int32_t y0 = (int32_t)floorf(gy);
-                float tx = gx - (float)x0;
-                float ty = gy - (float)y0;
-                float v00 = sl_alpha_grid_at(grid, gw, gh, x0, y0);
-                float v10 = sl_alpha_grid_at(grid, gw, gh, x0 + 1, y0);
-                float v01 = sl_alpha_grid_at(grid, gw, gh, x0, y0 + 1);
-                float v11 = sl_alpha_grid_at(grid, gw, gh, x0 + 1, y0 + 1);
-                float top = v00 + (v10 - v00) * tx;
-                float bot = v01 + (v11 - v01) * tx;
-                shadow = top + (bot - top) * ty;
-            } else {
-                int32_t sx = (int32_t)floorf(qx);
-                int32_t sy = (int32_t)floorf(qy);
-                shadow = sl_alpha_at(window_bgra, window_stride, ww, wh, sx, sy);
-            }
-            float cov = sl_alpha_at(window_bgra, window_stride, ww, wh, px, py);
-            float outer = 0.0f;
-            if (outer_r > 0) {
-                float max_s = cov;
-                for (int32_t dy = -outer_r; dy <= outer_r; dy++) {
-                    for (int32_t dx = -outer_r; dx <= outer_r; dx++) {
-                        if (dx * dx + dy * dy > outer_r * outer_r)
-                            continue;
-                        float s = sl_alpha_at(window_bgra, window_stride, ww, wh, px + dx, py + dy);
-                        if (s > max_s)
-                            max_s = s;
-                    }
+        int in_y = py >= 0 && py < wh;
+        int32_t row_off = (py + border) * mw + border;
+        int32_t gy0 = 0;
+        float ty = 0.0f;
+        const float *g0row = NULL;
+        const float *g1row = NULL;
+        if (grid != NULL) {
+            gy0 = sy0[iy];
+            ty = sty[iy];
+            g0row = grid + (size_t)gy0 * (size_t)gw;
+            g1row = g0row + gw;
+        }
+        sl_shadow_sample_t *srow = samples + (size_t)iy * (size_t)ew;
+        uint64_t *orow = have_bits ? active_opaque + (size_t)iy * (size_t)row_words : NULL;
+        uint64_t *grow = have_bits ? active_general + (size_t)iy * (size_t)row_words : NULL;
+        for (int32_t ix0 = 0; ix0 < ew; ix0 += 64) {
+            int32_t nbits = ew - ix0;
+            if (nbits > 64)
+                nbits = 64;
+            uint64_t wo = 0, wg = 0;
+            for (int32_t b = 0; b < nbits; b++) {
+                int32_t ix = ix0 + b;
+                int32_t px = x_origin + ix;
+                int in_x = px >= 0 && px < ww;
+                uint8_t cov8 = (in_x && in_y) ? mask[(size_t)(row_off + px)] : 0u;
+                float shadow;
+                if (grid != NULL) {
+                    int32_t x0 = sx0[ix];
+                    float tx = stx[ix];
+                    float v00 = g0row[x0];
+                    float v10 = g0row[x0 + 1];
+                    float v01 = g1row[x0];
+                    float v11 = g1row[x0 + 1];
+                    float top = v00 + (v10 - v00) * tx;
+                    float bot = v01 + (v11 - v01) * tx;
+                    shadow = top + (bot - top) * ty;
+                } else {
+                    int32_t sx = (int32_t)floorf((float)px + 0.5f - ox);
+                    int32_t sy = (int32_t)floorf((float)py + 0.5f - oy);
+                    shadow = (sx >= 0 && sx < ww && sy >= 0 && sy < wh)
+                                 ? (float)mask[(size_t)((sy + border) * mw + border + sx)] / 255.0f
+                                 : 0.0f;
                 }
-                outer = sl_clampf(max_s - cov, 0.0f, 1.0f);
+                if (shadow < 0.0f)
+                    shadow = 0.0f;
+                else if (shadow > 1.0f)
+                    shadow = 1.0f;
+                sl_shadow_sample_t *smp = &srow[ix];
+                smp->cov = cov8;
+                uint16_t s16 = (uint16_t)(shadow * 65535.0f + 0.5f);
+                smp->s = s16;
+                uint64_t sbit = s16 != 0u ? 1ULL : 0ULL;
+                wg |= sbit << b;
+                wo |= (sbit & (cov8 != 255u ? 1ULL : 0ULL)) << b;
             }
-            float inner = 0.0f;
-            if (inner_r > 0 && cov > 0.0f) {
-                float min_s = cov;
-                for (int32_t dy = -inner_r; dy <= inner_r; dy++) {
-                    for (int32_t dx = -inner_r; dx <= inner_r; dx++) {
-                        if (dx * dx + dy * dy > inner_r * inner_r)
-                            continue;
-                        float s = sl_alpha_at(window_bgra, window_stride, ww, wh, px + dx, py + dy);
-                        if (s < min_s)
-                            min_s = s;
-                    }
-                }
-                inner = sl_clampf(cov - min_s, 0.0f, 1.0f);
+            if (have_bits) {
+                orow[ix0 >> 6] = wo;
+                grow[ix0 >> 6] = wg;
             }
-            sl_shadow_sample_t *smp = &samples[(size_t)iy * (size_t)ew + (size_t)ix];
-            smp->cov = (uint8_t)lroundf(sl_clampf(cov, 0.0f, 1.0f) * 255.0f);
-            smp->s = (uint16_t)lroundf(sl_clampf(shadow, 0.0f, 1.0f) * 65535.0f);
-            smp->r = (uint16_t)lroundf(outer * 65535.0f);
-            smp->g = (uint16_t)lroundf(inner * 65535.0f);
         }
     }
+
+    if (outer_r == 1) {
+        for (int32_t py = -1; py < wh + 1; py++) {
+            int32_t row_off = (py + border) * mw + border;
+            int32_t syi = py + mt;
+            const uint8_t *mrow = mask + (size_t)row_off;
+            const uint8_t *up = mrow - mw;
+            const uint8_t *dn = mrow + mw;
+            sl_shadow_sample_t *srow = samples + (size_t)syi * (size_t)ew;
+            for (int32_t px = -1; px < ww + 1; px++) {
+                uint8_t center = mrow[px];
+                if (center == 255u)
+                    continue;
+                uint8_t max_s = center;
+                uint8_t s = mrow[px - 1];
+                if (s > max_s)
+                    max_s = s;
+                s = mrow[px + 1];
+                if (s > max_s)
+                    max_s = s;
+                s = up[px];
+                if (s > max_s)
+                    max_s = s;
+                s = dn[px];
+                if (s > max_s)
+                    max_s = s;
+                if (max_s > center) {
+                    int32_t ix = px + ml;
+                    srow[ix].r = (uint16_t)((uint32_t)(max_s - center) * 257u);
+                    sl_alpha_bits_set(active_opaque, active_general, row_words, syi, ix);
+                }
+            }
+        }
+    } else if (outer_r > 0 && on > 0) {
+        for (int32_t py = -outer_r; py < wh + outer_r; py++) {
+            int32_t row_off = (py + border) * mw + border;
+            int32_t syi = py + mt;
+            for (int32_t px = -outer_r; px < ww + outer_r; px++) {
+                uint8_t center = mask[(size_t)(row_off + px)];
+                if (center == 255u)
+                    continue;
+                uint8_t max_s = center;
+                for (int32_t k = 0; k < on; k++) {
+                    uint8_t s = mask[(size_t)(row_off + px + ody[k] * mw + odx[k])];
+                    if (s > max_s)
+                        max_s = s;
+                }
+                if (max_s > center) {
+                    int32_t ix = px + ml;
+                    samples[(size_t)syi * (size_t)ew + (size_t)ix].r =
+                        (uint16_t)((uint32_t)(max_s - center) * 257u);
+                    sl_alpha_bits_set(active_opaque, active_general, row_words, syi, ix);
+                }
+            }
+        }
+    }
+
+    if (inner_r > 0) {
+        uint8_t *h1 = NULL;
+        if (inner_r == 2) {
+            h1 = (uint8_t *)malloc((size_t)mw * (size_t)mh);
+            if (h1 != NULL) {
+                for (int32_t y = 0; y < mh; y++) {
+                    const uint8_t *mrow = mask + (size_t)y * (size_t)mw;
+                    uint8_t *hrow = h1 + (size_t)y * (size_t)mw;
+                    hrow[0] = 0;
+                    hrow[mw - 1] = 0;
+                    for (int32_t x = 1; x < mw - 1; x++) {
+                        uint8_t a = mrow[x - 1], b = mrow[x], c = mrow[x + 1];
+                        uint8_t mn = a < b ? a : b;
+                        if (c < mn)
+                            mn = c;
+                        hrow[x] = mn;
+                    }
+                }
+                for (int32_t y = 0; y < wh; y++) {
+                    int32_t my = y + border;
+                    const uint8_t *hrow = h1 + (size_t)my * (size_t)mw;
+                    const uint8_t *hup = h1 + (size_t)(my - 1) * (size_t)mw;
+                    const uint8_t *hdn = h1 + (size_t)(my + 1) * (size_t)mw;
+                    const uint8_t *mrow = mask + (size_t)my * (size_t)mw;
+                    const uint8_t *mup = mask + (size_t)(my - 2) * (size_t)mw;
+                    const uint8_t *mdn = mask + (size_t)(my + 2) * (size_t)mw;
+                    sl_shadow_sample_t *srow = samples + (size_t)(y + mt) * (size_t)ew;
+                    for (int32_t x = 0; x < ww; x++) {
+                        int32_t mx = x + border;
+                        uint8_t cov8 = mrow[mx];
+                        if (cov8 == 0u)
+                            continue;
+                        uint8_t mn = hrow[mx - 1];
+                        if (hrow[mx + 1] < mn)
+                            mn = hrow[mx + 1];
+                        if (hup[mx] < mn)
+                            mn = hup[mx];
+                        if (hdn[mx] < mn)
+                            mn = hdn[mx];
+                        if (mup[mx] < mn)
+                            mn = mup[mx];
+                        if (mdn[mx] < mn)
+                            mn = mdn[mx];
+                        if (mn < cov8) {
+                            srow[x + ml].g = (uint16_t)((uint32_t)(cov8 - mn) * 257u);
+                            sl_alpha_bits_set(active_opaque, active_general, row_words, y + mt,
+                                              x + ml);
+                        }
+                    }
+                }
+            }
+            free(h1);
+        } else if (inner_r == 1) {
+            for (int32_t y = 0; y < wh; y++) {
+                int32_t my = y + border;
+                const uint8_t *mrow = mask + (size_t)my * (size_t)mw;
+                const uint8_t *mup = mask + (size_t)(my - 1) * (size_t)mw;
+                const uint8_t *mdn = mask + (size_t)(my + 1) * (size_t)mw;
+                sl_shadow_sample_t *srow = samples + (size_t)(y + mt) * (size_t)ew;
+                for (int32_t x = 0; x < ww; x++) {
+                    int32_t mx = x + border;
+                    uint8_t cov8 = mrow[mx];
+                    if (cov8 == 0u)
+                        continue;
+                    uint8_t mn = cov8;
+                    if (mrow[mx - 1] < mn)
+                        mn = mrow[mx - 1];
+                    if (mrow[mx + 1] < mn)
+                        mn = mrow[mx + 1];
+                    if (mup[mx] < mn)
+                        mn = mup[mx];
+                    if (mdn[mx] < mn)
+                        mn = mdn[mx];
+                    if (mn < cov8) {
+                        srow[x + ml].g = (uint16_t)((uint32_t)(cov8 - mn) * 257u);
+                        sl_alpha_bits_set(active_opaque, active_general, row_words, y + mt, x + ml);
+                    }
+                }
+            }
+        } else {
+            for (int32_t y = 0; y < wh; y++) {
+                int32_t my = y + border;
+                int32_t row_off = my * mw + border;
+                sl_shadow_sample_t *srow = samples + (size_t)(y + mt) * (size_t)ew;
+                for (int32_t x = 0; x < ww; x++) {
+                    uint8_t cov8 = mask[(size_t)(row_off + x)];
+                    if (cov8 == 0u)
+                        continue;
+                    uint8_t mn = cov8;
+                    for (int32_t k = 0; k < en; k++) {
+                        uint8_t s = mask[(size_t)(row_off + x + edy[k] * mw + edx[k])];
+                        if (s < mn)
+                            mn = s;
+                    }
+                    if (mn < cov8) {
+                        srow[x + ml].g = (uint16_t)((uint32_t)(cov8 - mn) * 257u);
+                        sl_alpha_bits_set(active_opaque, active_general, row_words, y + mt, x + ml);
+                    }
+                }
+            }
+        }
+    }
+    free(sx0);
+    free(stx);
+    free(sy0);
+    free(sty);
+    free(odx);
+    free(ody);
+    free(edx);
+    free(edy);
     free(grid);
+    free(mask);
+    if (out_opaque != NULL)
+        *out_opaque = active_opaque;
+    else
+        free(active_opaque);
+    if (out_general != NULL)
+        *out_general = active_general;
+    else
+        free(active_general);
+    if (out_row_words != NULL)
+        *out_row_words = row_words;
     return samples;
 }
 
-static sl_shadow_sample_t *sl_alpha_shadow_samples(const sl_alpha_shadow_key_t *key, float stdev,
-                                                   float ox, float oy, float outer_w, float inner_w,
-                                                   const uint8_t *window_bgra,
-                                                   uint32_t window_stride, int32_t ew, int32_t eh,
-                                                   int *out_cached) {
-    *out_cached = 1;
+static void sl_alpha_shadow_entry_clear(sl_alpha_shadow_entry_t *e) {
+    free(e->samples);
+    free(e->active_opaque);
+    free(e->active_general);
+    free(e->layer);
+    free(e->layer_bits);
+    memset(e, 0, sizeof(*e));
+}
+
+static sl_alpha_shadow_entry_t *
+sl_alpha_shadow_acquire(const sl_alpha_shadow_key_t *key, float stdev, float ox, float oy,
+                        float outer_w, float inner_w, const uint8_t *window_bgra,
+                        uint32_t window_stride, int32_t ew, int32_t eh) {
     sl_alpha_shadow_entry_t *slot = NULL;
     for (int i = 0; i < SL_ALPHA_SHADOW_CACHE_SLOTS; i++) {
         sl_alpha_shadow_entry_t *e = &g_alpha_shadow[i];
         if (e->used && e->ew == ew && e->eh == eh && sl_alpha_key_match(&e->key, key)) {
             e->stamp = g_alpha_shadow_clock++;
             g_alpha_shadow_hits++;
-            return e->samples;
+            return e;
         }
         if (!e->used && slot == NULL)
             slot = e;
     }
-    size_t pixels = (size_t)ew * (size_t)eh;
+    uint64_t *active_opaque = NULL, *active_general = NULL;
+    int32_t row_words = 0;
     sl_shadow_sample_t *samples =
-        sl_alpha_shadow_build(key, stdev, ox, oy, outer_w, inner_w, window_bgra, window_stride);
+        sl_alpha_shadow_build(key, stdev, ox, oy, outer_w, inner_w, window_bgra, window_stride,
+                              &active_opaque, &active_general, &row_words);
     if (samples == NULL)
         return NULL;
-    if (pixels > SL_ALPHA_SHADOW_MAX_PIXELS) {
-        *out_cached = 0;
-        return samples; /* caller frees large one-off shadow layers */
-    }
     if (slot == NULL) {
         slot = &g_alpha_shadow[0];
         for (int i = 1; i < SL_ALPHA_SHADOW_CACHE_SLOTS; i++) {
             if (g_alpha_shadow[i].stamp < slot->stamp)
                 slot = &g_alpha_shadow[i];
         }
-        free(slot->samples);
-        slot->samples = NULL;
-        slot->used = 0;
+        sl_alpha_shadow_entry_clear(slot);
     }
     slot->used = 1;
     slot->stamp = g_alpha_shadow_clock++;
@@ -1849,8 +2278,161 @@ static sl_shadow_sample_t *sl_alpha_shadow_samples(const sl_alpha_shadow_key_t *
     slot->ew = ew;
     slot->eh = eh;
     slot->samples = samples;
+    slot->row_words = row_words;
+    slot->active_opaque = active_opaque;
+    slot->active_general = active_general;
+    slot->layer = NULL;
+    slot->layer_sig = 0;
     g_alpha_shadow_misses++;
-    return samples;
+    return slot;
+}
+
+static uint64_t sl_alpha_layer_signature(const sl_shadow_params_t *p, float win_a) {
+    uint64_t h = 14695981039346656037ULL;
+    uint32_t bits = 0;
+    memcpy(&bits, &p->density, sizeof(bits));
+    h = (h ^ (uint64_t)bits) * 1099511628211ULL;
+    h = (h ^ (uint64_t)(uint32_t)p->flags) * 1099511628211ULL;
+    memcpy(&bits, &p->rim_density, sizeof(bits));
+    h = (h ^ (uint64_t)bits) * 1099511628211ULL;
+    memcpy(&bits, &p->inner_rim_density, sizeof(bits));
+    h = (h ^ (uint64_t)bits) * 1099511628211ULL;
+    h = (h ^ (uint64_t)p->rim_color) * 1099511628211ULL;
+    h = (h ^ (uint64_t)p->inner_rim_color) * 1099511628211ULL;
+    memcpy(&bits, &win_a, sizeof(bits));
+    h = (h ^ (uint64_t)bits) * 1099511628211ULL;
+    return h;
+}
+
+typedef struct sl_alpha_premul_ctx {
+    float win_a;
+    float rim_density;
+    float density;
+    float inner_density;
+    float rr, rg, rb;
+    float ir, ig, ib;
+    int no_rim;
+    int no_inner;
+} sl_alpha_premul_ctx_t;
+
+static void sl_alpha_premul_ctx_init(sl_alpha_premul_ctx_t *c, const sl_shadow_params_t *p,
+                                     float win_a) {
+    c->win_a = win_a;
+    c->rim_density = p->rim_density;
+    c->density = p->density;
+    c->inner_density = p->inner_rim_density;
+    c->rr = (float)((p->rim_color >> 16) & 0xffu) / 255.0f;
+    c->rg = (float)((p->rim_color >> 8) & 0xffu) / 255.0f;
+    c->rb = (float)(p->rim_color & 0xffu) / 255.0f;
+    c->ir = (float)((p->inner_rim_color >> 16) & 0xffu) / 255.0f;
+    c->ig = (float)((p->inner_rim_color >> 8) & 0xffu) / 255.0f;
+    c->ib = (float)(p->inner_rim_color & 0xffu) / 255.0f;
+    c->no_rim = (p->flags & SL_SHADOW_FLAG_NO_RIM) != 0;
+    c->no_inner = (p->flags & SL_SHADOW_FLAG_NO_INNER_RIM) != 0;
+}
+
+static inline uint32_t sl_alpha_premul_px(const sl_shadow_sample_t *smp,
+                                          const sl_alpha_premul_ctx_t *c) {
+    float cov = (float)smp->cov * (1.0f / 255.0f);
+    float W = c->win_a * cov;
+    float rim = ((float)smp->r * (1.0f / 65535.0f)) * c->rim_density * c->win_a * (1.0f - W);
+    if (c->no_rim)
+        rim = 0.0f;
+    float diff =
+        ((float)smp->s * (1.0f / 65535.0f)) * c->density * c->win_a * (1.0f - W) * (1.0f - rim);
+    float inner = ((float)smp->g * (1.0f / 65535.0f)) * c->inner_density * W;
+    if (c->no_inner)
+        inner = 0.0f;
+    float alpha = rim + diff + inner;
+    if (alpha <= 0.0005f)
+        return 0u;
+    if (alpha > 1.0f)
+        alpha = 1.0f;
+    uint32_t sa = (uint32_t)(alpha * 255.0f + 0.5f);
+    if (sa == 0u)
+        return 0u;
+    if (sa > 255u)
+        sa = 255u;
+    float br = c->rr * rim + c->ir * inner;
+    float bg = c->rg * rim + c->ig * inner;
+    float bb = c->rb * rim + c->ib * inner;
+    if (br < 0.0f)
+        br = 0.0f;
+    else if (br > 1.0f)
+        br = 1.0f;
+    if (bg < 0.0f)
+        bg = 0.0f;
+    else if (bg > 1.0f)
+        bg = 1.0f;
+    if (bb < 0.0f)
+        bb = 0.0f;
+    else if (bb > 1.0f)
+        bb = 1.0f;
+    uint32_t sb = (uint32_t)(bb * 255.0f + 0.5f);
+    uint32_t sg = (uint32_t)(bg * 255.0f + 0.5f);
+    uint32_t sr = (uint32_t)(br * 255.0f + 0.5f);
+    return (sa << 24) | (sr << 16) | (sg << 8) | sb;
+}
+
+static uint32_t *sl_alpha_shadow_layer_get(sl_alpha_shadow_entry_t *entry,
+                                           const sl_shadow_params_t *p, float win_a, int32_t ew,
+                                           int32_t eh) {
+    uint64_t sig = sl_alpha_layer_signature(p, win_a);
+    if (entry->layer != NULL && entry->layer_sig == sig)
+        return entry->layer;
+    size_t count = (size_t)ew * (size_t)eh;
+    uint32_t *layer = (uint32_t *)calloc(count, sizeof(uint32_t));
+    if (layer == NULL)
+        return NULL;
+    int32_t row_words = entry->row_words;
+    uint64_t *lbits = NULL;
+    if (row_words > 0)
+        lbits = (uint64_t *)calloc((size_t)eh * (size_t)row_words, sizeof(uint64_t));
+    const sl_shadow_sample_t *samples = entry->samples;
+    const uint64_t *bits = (win_a >= 0.999f) ? entry->active_opaque : entry->active_general;
+    sl_alpha_premul_ctx_t ctx;
+    sl_alpha_premul_ctx_init(&ctx, p, win_a);
+    if (bits != NULL && row_words > 0) {
+        for (int32_t iy = 0; iy < eh; iy++) {
+            const uint64_t *brow = bits + (size_t)iy * (size_t)row_words;
+            const sl_shadow_sample_t *srow = samples + (size_t)iy * (size_t)ew;
+            uint32_t *lrow = layer + (size_t)iy * (size_t)ew;
+            uint64_t *lbits_row = lbits != NULL ? lbits + (size_t)iy * (size_t)row_words : NULL;
+            for (int32_t w = 0; w < row_words; w++) {
+                uint64_t word = brow[w];
+                uint64_t out_word = 0;
+                while (word) {
+                    int b = __builtin_ctzll(word);
+                    int32_t ix = (w << 6) + b;
+                    uint32_t lp = sl_alpha_premul_px(&srow[ix], &ctx);
+                    lrow[ix] = lp;
+                    if (lp != 0u)
+                        out_word |= 1ULL << b;
+                    word &= word - 1ULL;
+                }
+                if (lbits_row != NULL)
+                    lbits_row[w] = out_word;
+            }
+        }
+    } else {
+        for (int32_t iy = 0; iy < eh; iy++) {
+            const sl_shadow_sample_t *srow = samples + (size_t)iy * (size_t)ew;
+            uint32_t *lrow = layer + (size_t)iy * (size_t)ew;
+            uint64_t *lbits_row = lbits != NULL ? lbits + (size_t)iy * (size_t)row_words : NULL;
+            for (int32_t ix = 0; ix < ew; ix++) {
+                uint32_t lp = sl_alpha_premul_px(&srow[ix], &ctx);
+                lrow[ix] = lp;
+                if (lp != 0u && lbits_row != NULL)
+                    lbits_row[ix >> 6] |= 1ULL << (ix & 63);
+            }
+        }
+    }
+    free(entry->layer_bits);
+    entry->layer_bits = lbits;
+    free(entry->layer);
+    entry->layer = layer;
+    entry->layer_sig = sig;
+    return layer;
 }
 
 static int sl_shadow_alpha_setup(const sl_shadow_params_t *params, float window_alpha, float scale,
@@ -1881,9 +2463,10 @@ void sl_draw_window_shadow_alpha_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_
                                       sl_clip_rect_t dirty, int32_t wx, int32_t wy, int32_t ww,
                                       int32_t wh, const sl_shadow_params_t *params,
                                       float window_alpha, float scale, const uint8_t *window_bgra,
-                                      uint32_t window_stride, uint32_t content_key,
+                                      uint32_t window_stride, int32_t surface_w, int32_t surface_h,
                                       uint32_t shape_id) {
-    if (base == NULL || window_bgra == NULL || ww <= 0 || wh <= 0 || window_alpha <= 0.001f)
+    if (base == NULL || window_bgra == NULL || ww <= 0 || wh <= 0 || surface_w <= 0 ||
+        surface_h <= 0 || window_stride < (uint32_t)surface_w * 4u || window_alpha <= 0.001f)
         return;
     if (!(scale > 1.0f))
         scale = 1.0f;
@@ -1895,27 +2478,6 @@ void sl_draw_window_shadow_alpha_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_
         return;
     int32_t ew = ww + ml + mr;
     int32_t eh = wh + mt + mb;
-    sl_alpha_shadow_key_t key;
-    memset(&key, 0, sizeof(key));
-    key.shape_id = shape_id;
-    key.content_key = content_key;
-    key.ww = ww;
-    key.wh = wh;
-    key.ml = ml;
-    key.mr = mr;
-    key.mt = mt;
-    key.mb = mb;
-    key.stdev_m = (int64_t)llroundf(stdev * 1000.0f);
-    key.ox_m = (int64_t)llroundf(ox * 1000.0f);
-    key.oy_m = (int64_t)llroundf(oy * 1000.0f);
-    key.rim_m = (int64_t)llroundf(outer_w * 1000.0f);
-    key.inner_m = (int64_t)llroundf(inner_w * 1000.0f);
-    int cached = 1;
-    sl_shadow_sample_t *samples = sl_alpha_shadow_samples(
-        &key, stdev, ox, oy, outer_w, inner_w, window_bgra, window_stride, ew, eh, &cached);
-    if (samples == NULL)
-        return;
-
     int32_t x0 = wx - ml;
     int32_t y0 = wy - mt;
     sl_clip_rect_t expanded = {x0, y0, x0 + ew, y0 + eh};
@@ -1925,34 +2487,139 @@ void sl_draw_window_shadow_alpha_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_
         if (vis.y0 < wy)
             vis.y0 = wy;
     }
-    if (vis.x0 < vis.x1 && vis.y0 < vis.y1) {
-        float win_a = sl_clampf(window_alpha, 0.0f, 1.0f);
+    if (vis.x0 >= vis.x1 || vis.y0 >= vis.y1)
+        return; /* no shadow pixel visible on screen: skip hash and build */
+
+    uint64_t shape_hash = sl_alpha_shape_hash(window_bgra, window_stride, surface_w, surface_h);
+    sl_alpha_shadow_key_t key;
+    memset(&key, 0, sizeof(key));
+    key.shape_hash = shape_hash;
+    key.shape_id = shape_id;
+    key.ww = ww;
+    key.wh = wh;
+    key.surf_w = surface_w;
+    key.surf_h = surface_h;
+    key.ml = ml;
+    key.mr = mr;
+    key.mt = mt;
+    key.mb = mb;
+    key.stdev_m = (int64_t)llroundf(stdev * 1000.0f);
+    key.ox_m = (int64_t)llroundf(ox * 1000.0f);
+    key.oy_m = (int64_t)llroundf(oy * 1000.0f);
+    key.rim_m = (int64_t)llroundf(outer_w * 1000.0f);
+    key.inner_m = (int64_t)llroundf(inner_w * 1000.0f);
+    sl_alpha_shadow_entry_t *entry = sl_alpha_shadow_acquire(&key, stdev, ox, oy, outer_w, inner_w,
+                                                             window_bgra, window_stride, ew, eh);
+    if (entry == NULL)
+        return;
+    float win_a = sl_clampf(window_alpha, 0.0f, 1.0f);
+    const sl_shadow_sample_t *samples = entry->samples;
+    const uint32_t *layer = sl_alpha_shadow_layer_get(entry, &p, win_a, ew, eh);
+    const uint64_t *bits = (win_a >= 0.999f) ? entry->active_opaque : entry->active_general;
+    if (layer != NULL && entry->layer_bits != NULL && entry->row_words > 0) {
+        int32_t row_words = entry->row_words;
+        int32_t lx0 = vis.x0 - x0;
+        int32_t lx1 = vis.x1 - x0;
+        int32_t w0 = lx0 >> 6;
+        int32_t w1 = (lx1 - 1) >> 6;
+        uint64_t mask0 = ~0ULL << (lx0 & 63);
+        uint64_t mask1 = (lx1 & 63) ? ((1ULL << (lx1 & 63)) - 1ULL) : ~0ULL;
+        for (int32_t py = vis.y0; py < vis.y1; py++) {
+            uint32_t *drow = (uint32_t *)(base + (size_t)py * stride);
+            int32_t ly = py - y0;
+            const uint32_t *lrow = layer + (size_t)ly * (size_t)ew;
+            const uint64_t *brow = entry->layer_bits + (size_t)ly * (size_t)row_words;
+            for (int32_t w = w0; w <= w1; w++) {
+                uint64_t word = brow[w];
+                if (w == w0)
+                    word &= mask0;
+                if (w == w1)
+                    word &= mask1;
+                while (word) {
+                    int b = __builtin_ctzll(word);
+                    int32_t ix = (w << 6) + b;
+                    sl_shadow_blend_premul_pixel(drow, x0 + ix, lrow[ix]);
+                    word &= word - 1ULL;
+                }
+            }
+        }
+    } else if (bits != NULL && entry->row_words > 0) {
+        int32_t row_words = entry->row_words;
+        int32_t lx0 = vis.x0 - x0;
+        int32_t lx1 = vis.x1 - x0;
+        int32_t w0 = lx0 >> 6;
+        int32_t w1 = (lx1 - 1) >> 6;
+        uint64_t mask0 = ~0ULL << (lx0 & 63);
+        uint64_t mask1 = (lx1 & 63) ? ((1ULL << (lx1 & 63)) - 1ULL) : ~0ULL;
+        if (layer != NULL) {
+            for (int32_t py = vis.y0; py < vis.y1; py++) {
+                uint32_t *drow = (uint32_t *)(base + (size_t)py * stride);
+                int32_t ly = py - y0;
+                const uint32_t *lrow = layer + (size_t)ly * (size_t)ew;
+                const uint64_t *brow = bits + (size_t)ly * (size_t)row_words;
+                for (int32_t w = w0; w <= w1; w++) {
+                    uint64_t word = brow[w];
+                    if (w == w0)
+                        word &= mask0;
+                    if (w == w1)
+                        word &= mask1;
+                    while (word) {
+                        int b = __builtin_ctzll(word);
+                        int32_t ix = (w << 6) + b;
+                        uint32_t lp = lrow[ix];
+                        if ((lp >> 24) != 0u)
+                            sl_shadow_blend_premul_pixel(drow, x0 + ix, lp);
+                        word &= word - 1ULL;
+                    }
+                }
+            }
+        } else {
+            for (int32_t py = vis.y0; py < vis.y1; py++) {
+                uint32_t *drow = (uint32_t *)(base + (size_t)py * stride);
+                int32_t ly = py - y0;
+                const sl_shadow_sample_t *srow = samples + (size_t)ly * (size_t)ew;
+                const uint64_t *brow = bits + (size_t)ly * (size_t)row_words;
+                for (int32_t w = w0; w <= w1; w++) {
+                    uint64_t word = brow[w];
+                    if (w == w0)
+                        word &= mask0;
+                    if (w == w1)
+                        word &= mask1;
+                    while (word) {
+                        int b = __builtin_ctzll(word);
+                        int32_t ix = (w << 6) + b;
+                        sl_shadow_blend_pixel(drow, x0 + ix, &srow[ix], win_a, &p);
+                        word &= word - 1ULL;
+                    }
+                }
+            }
+        }
+    } else {
         for (int32_t py = vis.y0; py < vis.y1; py++) {
             uint32_t *drow = (uint32_t *)(base + (size_t)py * stride);
             const sl_shadow_sample_t *srow =
                 samples + (size_t)(py - y0) * (size_t)ew + (size_t)(vis.x0 - x0);
             for (int32_t px = vis.x0; px < vis.x1; px++) {
                 const sl_shadow_sample_t *smp = srow + (px - vis.x0);
-                if (smp->r == 0 && smp->g == 0 &&
-                    (smp->s == 0 || (win_a >= 0.999f && smp->cov == 255)))
+                if ((smp->r | smp->g) == 0 && (smp->s == 0 || (win_a >= 0.999f && smp->cov == 255)))
                     continue;
                 sl_shadow_blend_pixel(drow, px, smp, win_a, &p);
             }
         }
     }
-    if (!cached)
-        free(samples);
 }
 
 int sl_render_window_shadow_alpha_layer(int32_t ww, int32_t wh, const sl_shadow_params_t *params,
                                         float window_alpha, float scale, const uint8_t *window_bgra,
-                                        uint32_t window_stride, uint32_t content_key,
-                                        uint32_t shape_id, uint32_t **out_bgra, int32_t *out_w,
-                                        int32_t *out_h, int32_t *out_ml, int32_t *out_mt) {
+                                        uint32_t window_stride, int32_t surface_w,
+                                        int32_t surface_h, uint64_t shape_hash, uint32_t shape_id,
+                                        uint32_t **out_bgra, int32_t *out_w, int32_t *out_h,
+                                        int32_t *out_ml, int32_t *out_mt) {
     if (out_bgra == NULL || out_w == NULL || out_h == NULL || out_ml == NULL || out_mt == NULL)
         return 0;
     *out_bgra = NULL;
-    if (window_bgra == NULL || ww <= 0 || wh <= 0 || window_alpha <= 0.001f)
+    if (window_bgra == NULL || ww <= 0 || wh <= 0 || surface_w <= 0 || surface_h <= 0 ||
+        window_stride < (uint32_t)surface_w * 4u || window_alpha <= 0.001f)
         return 0;
     if (!(scale > 1.0f))
         scale = 1.0f;
@@ -1966,10 +2633,12 @@ int sl_render_window_shadow_alpha_layer(int32_t ww, int32_t wh, const sl_shadow_
     int32_t eh = wh + mt + mb;
     sl_alpha_shadow_key_t key;
     memset(&key, 0, sizeof(key));
+    key.shape_hash = shape_hash;
     key.shape_id = shape_id;
-    key.content_key = content_key;
     key.ww = ww;
     key.wh = wh;
+    key.surf_w = surface_w;
+    key.surf_h = surface_h;
     key.ml = ml;
     key.mr = mr;
     key.mt = mt;
@@ -1979,28 +2648,20 @@ int sl_render_window_shadow_alpha_layer(int32_t ww, int32_t wh, const sl_shadow_
     key.oy_m = (int64_t)llroundf(oy * 1000.0f);
     key.rim_m = (int64_t)llroundf(outer_w * 1000.0f);
     key.inner_m = (int64_t)llroundf(inner_w * 1000.0f);
-    int cached = 1;
-    sl_shadow_sample_t *samples = sl_alpha_shadow_samples(
-        &key, stdev, ox, oy, outer_w, inner_w, window_bgra, window_stride, ew, eh, &cached);
-    if (samples == NULL)
+    sl_alpha_shadow_entry_t *entry = sl_alpha_shadow_acquire(&key, stdev, ox, oy, outer_w, inner_w,
+                                                             window_bgra, window_stride, ew, eh);
+    if (entry == NULL)
         return 0;
     size_t count = (size_t)ew * (size_t)eh;
-    uint32_t *layer = (uint32_t *)calloc(count, sizeof(uint32_t));
-    if (layer == NULL) {
-        if (!cached)
-            free(samples);
-        return 0;
-    }
     float win_a = sl_clampf(window_alpha, 0.0f, 1.0f);
-    for (size_t i = 0; i < count; i++) {
-        uint32_t sa = 0, sb = 0, sg = 0, sr = 0;
-        sl_shadow_sample_premul(&samples[i], win_a, &p, &sa, &sb, &sg, &sr);
-        if (sa > 0u)
-            layer[i] = (sa << 24) | (sr << 16) | (sg << 8) | sb;
-    }
-    if (!cached)
-        free(samples);
-    *out_bgra = layer;
+    const uint32_t *layer = sl_alpha_shadow_layer_get(entry, &p, win_a, ew, eh);
+    if (layer == NULL)
+        return 0;
+    uint32_t *out = (uint32_t *)malloc(count * sizeof(uint32_t));
+    if (out == NULL)
+        return 0;
+    memcpy(out, layer, count * sizeof(uint32_t));
+    *out_bgra = out;
     *out_w = ew;
     *out_h = eh;
     *out_ml = ml;

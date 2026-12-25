@@ -927,28 +927,33 @@ static sl_vk_tb_slot_t *acquire_window_titlebar(const ca_window_snapshot_t *w, i
 
 static uint64_t compute_alpha_shadow_hash(const ca_window_snapshot_t *w,
                                           const sl_shadow_params_t *sp, float win_alpha,
-                                          float scale) {
-    int64_t fields[20];
+                                          float scale, int32_t surf_w, int32_t surf_h,
+                                          uint64_t shape_hash) {
+    int64_t fields[24];
     fields[0] = w->wid;
-    fields[1] = w->content_rev;
+    fields[1] = (int64_t)shape_hash;
     fields[2] = w->w;
     fields[3] = w->h;
-    fields[4] = sp->focused;
-    fields[5] = sp->custom;
-    fields[6] = sp->style;
-    fields[7] = (int64_t)llroundf(sp->std_dev * 1000.0f);
-    fields[8] = (int64_t)llroundf(sp->density * 1000.0f);
-    fields[9] = sp->offset_x;
-    fields[10] = sp->offset_y;
-    fields[11] = sp->flags;
-    fields[12] = (int64_t)llroundf(sp->rim_density * 1000.0f);
-    fields[13] = (int64_t)llroundf(sp->inner_rim_density * 1000.0f);
-    fields[14] = sp->rim_color;
-    fields[15] = sp->inner_rim_color;
-    fields[16] = (int64_t)llroundf(scale * 1000.0f);
-    fields[17] = (int64_t)llroundf(win_alpha * 1000.0f);
-    fields[18] = sp->rim_style;
-    fields[19] = sp->content_aware;
+    fields[4] = surf_w;
+    fields[5] = surf_h;
+    fields[6] = sp->focused;
+    fields[7] = sp->custom;
+    fields[8] = sp->style;
+    fields[9] = (int64_t)llroundf(sp->std_dev * 1000.0f);
+    fields[10] = (int64_t)llroundf(sp->density * 1000.0f);
+    fields[11] = sp->offset_x;
+    fields[12] = sp->offset_y;
+    fields[13] = sp->flags;
+    fields[14] = (int64_t)llroundf(sp->rim_density * 1000.0f);
+    fields[15] = (int64_t)llroundf(sp->inner_rim_density * 1000.0f);
+    fields[16] = sp->rim_color;
+    fields[17] = sp->inner_rim_color;
+    fields[18] = (int64_t)llroundf(scale * 1000.0f);
+    fields[19] = (int64_t)llroundf(win_alpha * 1000.0f);
+    fields[20] = sp->rim_style;
+    fields[21] = sp->content_aware;
+    fields[22] = 0;
+    fields[23] = 0;
     return fnv1a_bytes(14695981039346656037ULL, fields, sizeof(fields));
 }
 
@@ -971,28 +976,33 @@ static sl_vk_shadow_slot_t *acquire_alpha_shadow(const ca_window_snapshot_t *w,
                                                  float scale) {
     if (w->surface == NULL || w->w <= 0 || w->h <= 0)
         return NULL;
-    uint64_t hash = compute_alpha_shadow_hash(w, sp, win_alpha, scale);
-    for (int i = 0; i < SL_VK_SHADOW_CACHE_MAX; i++) {
-        sl_vk_shadow_slot_t *slot = &g_vk.shadow_cache[i];
-        if (slot->used && slot->wid == w->wid && slot->state_hash == hash) {
-            slot->last_frame = g_vk.frame_gen;
-            return slot;
-        }
-    }
     if (IOSurfaceLock(w->surface, kIOSurfaceLockReadOnly, NULL) != KERN_SUCCESS)
         return NULL;
     const uint8_t *base = (const uint8_t *)IOSurfaceGetBaseAddress(w->surface);
     size_t sw = IOSurfaceGetWidth(w->surface);
     size_t sh = IOSurfaceGetHeight(w->surface);
     size_t bpr = IOSurfaceGetBytesPerRow(w->surface);
+    if (base == NULL || sw == 0 || sh == 0 || bpr < sw * 4u) {
+        IOSurfaceUnlock(w->surface, kIOSurfaceLockReadOnly, NULL);
+        return NULL;
+    }
+    uint64_t shape_hash = sl_alpha_shape_hash(base, (uint32_t)bpr, (int32_t)sw, (int32_t)sh);
+    uint64_t hash =
+        compute_alpha_shadow_hash(w, sp, win_alpha, scale, (int32_t)sw, (int32_t)sh, shape_hash);
+    for (int i = 0; i < SL_VK_SHADOW_CACHE_MAX; i++) {
+        sl_vk_shadow_slot_t *slot = &g_vk.shadow_cache[i];
+        if (slot->used && slot->wid == w->wid && slot->state_hash == hash) {
+            slot->last_frame = g_vk.frame_gen;
+            IOSurfaceUnlock(w->surface, kIOSurfaceLockReadOnly, NULL);
+            return slot;
+        }
+    }
     uint32_t *layer = NULL;
     int32_t ew = 0, eh = 0, ml = 0, mt = 0;
     int ok = 0;
-    if (base != NULL && sw > 0 && sh > 0 && bpr >= sw * 4u) {
-        ok = sl_render_window_shadow_alpha_layer(w->w, w->h, sp, win_alpha, scale, base,
-                                                 (uint32_t)bpr, w->content_rev, w->wid, &layer, &ew,
-                                                 &eh, &ml, &mt);
-    }
+    ok = sl_render_window_shadow_alpha_layer(w->w, w->h, sp, win_alpha, scale, base, (uint32_t)bpr,
+                                             (int32_t)sw, (int32_t)sh, shape_hash, w->wid, &layer,
+                                             &ew, &eh, &ml, &mt);
     IOSurfaceUnlock(w->surface, kIOSurfaceLockReadOnly, NULL);
     (void)ml;
     (void)mt;
@@ -1427,6 +1437,24 @@ static void record_quad(VkCommandBuffer cmd, VkPipeline pipe, VkDescriptorSet ds
     vkCmdDraw(cmd, 6, 1, 0, 0);
 }
 
+/* True when a shadow support rect has any pixel inside both the framebuffer
+ * and at least one dirty clip.  Used to skip alpha-shadow rebuilds for fully
+ * off-screen or unclipped shadows. */
+static int vk_shadow_rect_visible(const sl_clip_rect_t *rect, const ca_dirty_rect_t *clips,
+                                  int nclips, uint32_t fb_w, uint32_t fb_h) {
+    int32_t sx0 = rect->x0 < 0 ? 0 : rect->x0;
+    int32_t sy0 = rect->y0 < 0 ? 0 : rect->y0;
+    int32_t sx1 = rect->x1 > (int32_t)fb_w ? (int32_t)fb_w : rect->x1;
+    int32_t sy1 = rect->y1 > (int32_t)fb_h ? (int32_t)fb_h : rect->y1;
+    if (sx0 >= sx1 || sy0 >= sy1)
+        return 0;
+    for (int c = 0; c < nclips; c++) {
+        if (sx0 < clips[c].x1 && sx1 > clips[c].x0 && sy0 < clips[c].y1 && sy1 > clips[c].y0)
+            return 1;
+    }
+    return 0;
+}
+
 int sl_vk_comp_composite_frame(uint8_t *dst_base, uint32_t dst_stride, const ca_dirty_rect_t *clips,
                                int nclips, const ca_window_snapshot_t *wins, size_t nwins,
                                const ca_desktop_snapshot_t *desk, float backing_scale,
@@ -1816,54 +1844,56 @@ int sl_vk_comp_composite_frame(uint8_t *dst_base, uint32_t dst_stride, const ca_
                                                          w->backdrop_corner_radius, cr);
             sl_clip_rect_t sb;
             sl_shadow_bounds(&sh_params, backing_scale, w->x, top_y, w->w, full_h, &sb);
-            if (alpha_shape) {
-                sl_vk_shadow_slot_t *ss =
-                    acquire_alpha_shadow(w, &sh_params, w->alpha, backing_scale);
-                if (ss != NULL && ss->desc_set != VK_NULL_HANDLE) {
+            if (vk_shadow_rect_visible(&sb, clips, nclips, fb_w, fb_h)) {
+                if (alpha_shape) {
+                    sl_vk_shadow_slot_t *ss =
+                        acquire_alpha_shadow(w, &sh_params, w->alpha, backing_scale);
+                    if (ss != NULL && ss->desc_set != VK_NULL_HANDLE) {
+                        sl_vk_quad_pc_t sh = {0};
+                        sh.rect[0] = (float)sb.x0;
+                        sh.rect[1] = (float)sb.y0;
+                        sh.rect[2] = (float)ss->w;
+                        sh.rect[3] = (float)ss->h;
+                        sh.fb_uv[0] = 1.0f;
+                        sh.fb_uv[1] = 1.0f;
+                        sh.fb_uv[2] = 1.0f;
+                        sh.fb_uv[3] = 1.0f;
+                        sh.uv_off[3] = w->alpha;
+                        sh.extra[0] = 5.0f; /* mode 5: premultiplied alpha-shape layer */
+                        record_quad(cmd, g_vk.pipe_blit_sdf, ss->desc_set, &sh);
+                    }
+                } else {
+                    int32_t ml = w->x - sb.x0;
+                    int32_t mt = top_y - sb.y0;
                     sl_vk_quad_pc_t sh = {0};
                     sh.rect[0] = (float)sb.x0;
                     sh.rect[1] = (float)sb.y0;
-                    sh.rect[2] = (float)ss->w;
-                    sh.rect[3] = (float)ss->h;
-                    sh.fb_uv[0] = 1.0f;
-                    sh.fb_uv[1] = 1.0f;
-                    sh.fb_uv[2] = 1.0f;
-                    sh.fb_uv[3] = 1.0f;
+                    sh.rect[2] = (float)(sb.x1 - sb.x0);
+                    sh.rect[3] = (float)(sb.y1 - sb.y0);
+                    sh.fb_uv[0] = (float)fb_w;
+                    sh.fb_uv[1] = (float)fb_h;
+                    sh.uv_off[0] = (float)sh_params.offset_x * backing_scale;
+                    sh.uv_off[1] = (float)sh_params.offset_y * backing_scale;
+                    sh.uv_off[2] = cr;
                     sh.uv_off[3] = w->alpha;
-                    sh.extra[0] = 5.0f; /* mode 5: premultiplied alpha-shape layer */
-                    record_quad(cmd, g_vk.pipe_blit_sdf, ss->desc_set, &sh);
+                    sh.color[0] = (float)ml + (float)w->w * 0.5f;
+                    sh.color[1] = (float)mt + (float)full_h * 0.5f;
+                    sh.color[2] = (float)w->w * 0.5f;
+                    sh.color[3] = (float)full_h * 0.5f;
+                    sh.extra[0] = 3.0f; /* mode 3: combined shadow + rims */
+                    sh.extra[1] = sl_shadow_sigma_px(sh_params.std_dev, backing_scale);
+                    sh.extra[2] = sh_params.density;
+                    sh.extra[3] = 0.0f;
+                    sh.rim[0] = sh_params.rim_density;
+                    sh.rim[1] = sh_params.inner_rim_density;
+                    sh.rim[2] = sl_shadow_outer_rim_width_px(backing_scale);
+                    sh.rim[3] = sl_shadow_inner_rim_width_px(backing_scale);
+                    sh.colors[0] = (float)(sh_params.rim_color & 0xffffffu);
+                    sh.colors[1] = (float)(sh_params.inner_rim_color & 0xffffffu);
+                    sh.colors[2] = (float)(sh_params.flags &
+                                           (SL_SHADOW_FLAG_NO_RIM | SL_SHADOW_FLAG_NO_INNER_RIM));
+                    record_quad(cmd, g_vk.pipe_blit_sdf, g_vk.dummy_desc, &sh);
                 }
-            } else {
-                int32_t ml = w->x - sb.x0;
-                int32_t mt = top_y - sb.y0;
-                sl_vk_quad_pc_t sh = {0};
-                sh.rect[0] = (float)sb.x0;
-                sh.rect[1] = (float)sb.y0;
-                sh.rect[2] = (float)(sb.x1 - sb.x0);
-                sh.rect[3] = (float)(sb.y1 - sb.y0);
-                sh.fb_uv[0] = (float)fb_w;
-                sh.fb_uv[1] = (float)fb_h;
-                sh.uv_off[0] = (float)sh_params.offset_x * backing_scale;
-                sh.uv_off[1] = (float)sh_params.offset_y * backing_scale;
-                sh.uv_off[2] = cr;
-                sh.uv_off[3] = w->alpha;
-                sh.color[0] = (float)ml + (float)w->w * 0.5f;
-                sh.color[1] = (float)mt + (float)full_h * 0.5f;
-                sh.color[2] = (float)w->w * 0.5f;
-                sh.color[3] = (float)full_h * 0.5f;
-                sh.extra[0] = 3.0f; /* mode 3: combined shadow + rims */
-                sh.extra[1] = sl_shadow_sigma_px(sh_params.std_dev, backing_scale);
-                sh.extra[2] = sh_params.density;
-                sh.extra[3] = 0.0f;
-                sh.rim[0] = sh_params.rim_density;
-                sh.rim[1] = sh_params.inner_rim_density;
-                sh.rim[2] = sl_shadow_outer_rim_width_px(backing_scale);
-                sh.rim[3] = sl_shadow_inner_rim_width_px(backing_scale);
-                sh.colors[0] = (float)(sh_params.rim_color & 0xffffffu);
-                sh.colors[1] = (float)(sh_params.inner_rim_color & 0xffffffu);
-                sh.colors[2] = (float)(sh_params.flags &
-                                       (SL_SHADOW_FLAG_NO_RIM | SL_SHADOW_FLAG_NO_INNER_RIM));
-                record_quad(cmd, g_vk.pipe_blit_sdf, g_vk.dummy_desc, &sh);
             }
         }
     }

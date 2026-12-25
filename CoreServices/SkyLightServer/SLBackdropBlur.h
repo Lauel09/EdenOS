@@ -128,24 +128,36 @@ void sl_draw_window_shadow_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h, uin
                                 int32_t wh, float corner_radius, const sl_shadow_params_t *params,
                                 float window_alpha, float scale);
 
+/* Hash of the surface alpha channel used as the alpha-shape cache key.  RGB
+ * changes (typing, blinking caret) keep the same hash; alpha-shape changes
+ * produce a different hash. */
+uint64_t sl_alpha_shape_hash(const uint8_t *surface_bgra, uint32_t surface_stride,
+                             int32_t surface_w, int32_t surface_h);
+
 /* Shape-following shadow + rim drawn from a BGRA window surface's alpha
- * channel (alpha byte at offset 3).  The blurred mask is cached until
- * content_key or the window size changes. */
+ * channel (alpha byte at offset 3).  surface_w/surface_h are the actual
+ * IOSurface dimensions and are mapped onto the window rectangle exactly like
+ * the content blit.  The blurred mask/rim cache is keyed by the alpha-shape
+ * hash (not content_rev), window geometry, surface size and shadow parameters.
+ * Returns without work when no shadow pixel intersects dirty and the screen. */
 void sl_draw_window_shadow_alpha_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h, uint32_t stride,
                                       sl_clip_rect_t dirty, int32_t wx, int32_t wy, int32_t ww,
                                       int32_t wh, const sl_shadow_params_t *params,
                                       float window_alpha, float scale, const uint8_t *window_bgra,
-                                      uint32_t window_stride, uint32_t content_key,
+                                      uint32_t window_stride, int32_t surface_w, int32_t surface_h,
                                       uint32_t shape_id);
 
 /* Build the premultiplied BGRA shadow+rim layer for the Vulkan compositor.
  * Returns 1 and a caller-freed buffer covering the expanded shadow bounds;
- * out_ml/out_mt are the left/top distances from the window origin. */
+ * out_ml/out_mt are the left/top distances from the window origin.  shape_hash
+ * is sl_alpha_shape_hash() of the same surface; the cached layer is reused
+ * while the alpha shape and blending parameters are unchanged. */
 int sl_render_window_shadow_alpha_layer(int32_t ww, int32_t wh, const sl_shadow_params_t *params,
                                         float window_alpha, float scale, const uint8_t *window_bgra,
-                                        uint32_t window_stride, uint32_t content_key,
-                                        uint32_t shape_id, uint32_t **out_bgra, int32_t *out_w,
-                                        int32_t *out_h, int32_t *out_ml, int32_t *out_mt);
+                                        uint32_t window_stride, int32_t surface_w,
+                                        int32_t surface_h, uint64_t shape_hash, uint32_t shape_id,
+                                        uint32_t **out_bgra, int32_t *out_w, int32_t *out_h,
+                                        int32_t *out_ml, int32_t *out_mt);
 
 /* Premultiplied-safe BGRA IOSurface blitter with smooth sub-pixel AA SDF
  * rounded corner clipping (zero dark corner halos). */

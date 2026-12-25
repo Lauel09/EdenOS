@@ -37,9 +37,38 @@ if grep -q 'if (win->dragging)' "$CR" || grep -q 'has_shadow = 0' "$CR" ||
 fi
 grep -q 'sl_shadow_uses_alpha_shape' "$CR"
 # Item 3: alpha-shape shadow path for transparent borderless windows.
+SB="$ROOT/CoreServices/SkyLightServer/SLBackdropBlur.c"
+BH="$ROOT/CoreServices/SkyLightServer/SLBackdropBlur.h"
+VK="$ROOT/CoreServices/SkyLightServer/SLVulkanCompositor.c"
 grep -q 'sl_draw_window_shadow_alpha_bgra' "$CR"
-grep -q 'mode 5: premultiplied alpha-shape layer' "$ROOT/CoreServices/SkyLightServer/SLVulkanCompositor.c"
-grep -q 'static inline int sl_shadow_uses_alpha_shape' "$ROOT/CoreServices/SkyLightServer/SLBackdropBlur.h"
+grep -q 'mode 5: premultiplied alpha-shape layer' "$VK"
+grep -q 'static inline int sl_shadow_uses_alpha_shape' "$BH"
+# Review fix: surface dimensions are explicit, bounded, and cached.
+grep -q 'uint64_t sl_alpha_shape_hash' "$SB"
+grep -q 'sl_alpha_shape_hash' "$BH"
+grep -q 'a->surf_w == b->surf_w && a->surf_h == b->surf_h' "$SB"
+grep -q 'key.surf_w = surface_w;' "$SB"
+grep -q 'key.surf_h = surface_h;' "$SB"
+grep -q '(uint32_t)sbpr, (int32_t)sw, (int32_t)sh, win->wid' "$CR"
+grep -q '(int32_t)sw, (int32_t)sh, shape_hash, w->wid' "$VK"
+grep -q 'fields\[1\] = (int64_t)shape_hash;' "$VK"
+grep -q 'fields\[4\] = surf_w;' "$VK"
+grep -q 'fields\[5\] = surf_h;' "$VK"
+if grep -q 'fields\[1\] = w->content_rev;' "$VK"; then
+    echo "FAIL shadow_units_test: Vulkan alpha shadow hash still keyed by content_rev" >&2
+    exit 1
+fi
+# Review fix: alpha shape changes (not colour changes) rebuild; downsampled blur,
+# full-resolution rims, cached large layers, and visibility skip.
+if grep -q 'SL_ALPHA_SHADOW_MAX_PIXELS' "$SB"; then
+    echo "FAIL shadow_units_test: large alpha shadow layers still uncached" >&2
+    exit 1
+fi
+grep -q 'sl_alpha_shadow_layer_get' "$SB"
+grep -q 'active_opaque' "$SB"
+grep -q 'inner_r == 2' "$SB"
+grep -q 'vk_shadow_rect_visible' "$VK"
+grep -q 'no shadow pixel visible on screen' "$SB"
 # Item 5: callers pass points, never scale-multiplied pixels.
 DOCK="$ROOT/CoreServices/Dock/main.m"
 SUI="$ROOT/CoreServices/SystemUIServer/SystemUIServer.m"

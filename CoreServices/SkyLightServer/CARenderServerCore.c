@@ -3003,7 +3003,7 @@ static void composite_window_in_clip_locked(uint8_t *base, size_t bpr, struct ca
                     sl_draw_window_shadow_alpha_bgra(
                         base, g_disp.width, g_disp.height, (uint32_t)bpr, sl_dirty, win->x, win->y,
                         win->w, win->h, &sh_params, win->alpha, g_disp.backing_scale, sb,
-                        (uint32_t)sbpr, win->content_rev, win->wid);
+                        (uint32_t)sbpr, (int32_t)sw, (int32_t)sh, win->wid);
                 }
                 IOSurfaceUnlock(win->surface, kIOSurfaceLockReadOnly, NULL);
             }

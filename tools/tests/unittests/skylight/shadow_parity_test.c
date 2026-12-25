@@ -6,6 +6,7 @@
  * All pixel checks use the spec's sent display-space values, never the
  * conversion-distorted captured sRGB values. */
 #include <assert.h>
+#include <stdbool.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -282,29 +283,195 @@ static void test_alpha_shape_shadow_and_cache(void) {
     int wx = 60, wy = 60;
     sl_clip_rect_t dirty = {0, 0, FW, FH};
     fill_bg(fb, FW, FH);
+    uint64_t misses_before = g_alpha_shadow_misses;
     sl_draw_window_shadow_alpha_bgra((uint8_t *)fb, FW, FH, FW * 4u, dirty, wx, wy, MW, MH, &p,
-                                     1.0f, 1.0f, bgra, MW * 4u, 7u, 1u);
+                                     1.0f, 1.0f, bgra, MW * 4u, MW, MH, 1u);
+    assert(g_alpha_shadow_misses == misses_before + 1u);
     /* Below the arrow tip shadow is present; beside the card at the same row
      * there is only the faint side tail, so the arrow shapes the shadow. */
     float under_arrow = alpha_from_grey(fb[(wy + 72) * FW + (wx + 40)]);
     float beside_card = alpha_from_grey(fb[(wy + 72) * FW + (wx + 10)]);
     assert(under_arrow > beside_card + 0.05f);
 
-    /* Same content_key reuses the cached mask even if the pixels change. */
+    /* RGB-only change (typing/caret colours) keeps the same alpha shape and
+     * reuses the cached mask: no rebuild and bit-identical shadow output. */
+    uint8_t recolored[MW * MH * 4];
+    memcpy(recolored, bgra, sizeof(recolored));
+    for (size_t i = 0; i < sizeof(recolored); i += 4) {
+        recolored[i] = (uint8_t)(recolored[i] ^ 0xA5u);
+        recolored[i + 1] = (uint8_t)(recolored[i + 1] ^ 0x5Au);
+        recolored[i + 2] = (uint8_t)(recolored[i + 2] ^ 0x3Cu);
+    }
     uint32_t fb2[FW * FH];
+    fill_bg(fb2, FW, FH);
+    uint64_t misses_after_recolor = g_alpha_shadow_misses;
+    sl_draw_window_shadow_alpha_bgra((uint8_t *)fb2, FW, FH, FW * 4u, dirty, wx, wy, MW, MH, &p,
+                                     1.0f, 1.0f, recolored, MW * 4u, MW, MH, 1u);
+    assert(g_alpha_shadow_misses == misses_after_recolor);
+    assert(memcmp(fb, fb2, sizeof(fb)) == 0);
+
+    /* Changing the alpha shape invalidates the cache and an empty shape casts none. */
     uint8_t cleared[MW * MH * 4];
     memset(cleared, 0, sizeof(cleared));
-    fill_bg(fb2, FW, FH);
-    sl_draw_window_shadow_alpha_bgra((uint8_t *)fb2, FW, FH, FW * 4u, dirty, wx, wy, MW, MH, &p,
-                                     1.0f, 1.0f, cleared, MW * 4u, 7u, 1u);
-    assert(memcmp(fb, fb2, sizeof(fb)) == 0);
-    /* Bumping content_key invalidates the cache and the empty shape casts none. */
     uint32_t fb3[FW * FH];
     fill_bg(fb3, FW, FH);
     sl_draw_window_shadow_alpha_bgra((uint8_t *)fb3, FW, FH, FW * 4u, dirty, wx, wy, MW, MH, &p,
-                                     1.0f, 1.0f, cleared, MW * 4u, 8u, 1u);
+                                     1.0f, 1.0f, cleared, MW * 4u, MW, MH, 1u);
+    assert(g_alpha_shadow_misses == misses_after_recolor + 1u);
     assert(memcmp(fb3, fb2, sizeof(fb2)) != 0);
     assert(fb3[(wy + 72) * FW + (wx + 40)] == 0xff808080u);
+}
+
+static void test_alpha_shape_hash_ignores_colors(void) {
+    enum { W = 64, H = 48 };
+    uint8_t bgra[W * H * 4];
+    for (int y = 0; y < H; y++) {
+        for (int x = 0; x < W; x++) {
+            uint8_t *p = &bgra[(y * W + x) * 4];
+            p[0] = (uint8_t)(x * 3);
+            p[1] = (uint8_t)(y * 5);
+            p[2] = 128;
+            p[3] = (x > 8 && x < 56 && y > 6 && y < 42) ? 255 : 0;
+        }
+    }
+    uint64_t h1 = sl_alpha_shape_hash(bgra, W * 4u, W, H);
+    assert(h1 != 0);
+    for (size_t i = 0; i < sizeof(bgra); i += 4) {
+        bgra[i] ^= 0x7Eu;
+        bgra[i + 1] ^= 0x2Du;
+        bgra[i + 2] ^= 0xC1u;
+    }
+    assert(sl_alpha_shape_hash(bgra, W * 4u, W, H) == h1);
+    bgra[(20 * W + 20) * 4 + 3] ^= 1u;
+    assert(sl_alpha_shape_hash(bgra, W * 4u, W, H) != h1);
+    assert(sl_alpha_shape_hash(NULL, W * 4u, W, H) == 0);
+    assert(sl_alpha_shape_hash(bgra, W * 4u, 0, H) == 0);
+}
+
+/* Regression for ASan heap-buffer-overflow on 25cbede68: a 300x200 window with
+ * a 200x100 IOSurface was read with the window dimensions.  The surface alpha
+ * must be bounded by its own size and mapped like the content blit. */
+static void test_alpha_shape_surface_size_and_bounds(void) {
+    enum { SW = 200, SH = 100, WW = 300, WH = 200, FW = 560, FH = 460 };
+    uint8_t *small = (uint8_t *)calloc((size_t)SW * SH, 4u);
+    assert(small != NULL);
+    for (int y = 20; y < 80; y++) {
+        for (int x = 40; x < 160; x++) {
+            uint8_t *p = &small[((size_t)y * SW + x) * 4];
+            p[0] = 80;
+            p[1] = 160;
+            p[2] = 240;
+            p[3] = 255;
+        }
+    }
+    uint32_t *fb = (uint32_t *)malloc((size_t)FW * FH * 4u);
+    assert(fb != NULL);
+    fill_bg(fb, FW, FH);
+    sl_shadow_params_t p;
+    sl_shadow_default_params_style(SL_SHADOW_STYLE_BORDERLESS_PANEL, 1, &p);
+    int wx = 80, wy = 70;
+    sl_clip_rect_t dirty = {0, 0, FW, FH};
+    sl_draw_window_shadow_alpha_bgra((uint8_t *)fb, FW, FH, FW * 4u, dirty, wx, wy, WW, WH, &p,
+                                     1.0f, 2.0f, small, SW * 4u, SW, SH, 7u);
+    /* Source block 40..160 x 20..80 stretches to window 60..240 x 40..160.
+     * Interior remains untouched on opaque white; just outside the stretched
+     * edge carries rim/shadow from the alpha silhouette. */
+    assert(fb[(wy + 100) * FW + (wx + 150)] == 0xff808080u);
+    assert(fb[(wy + 100) * FW + (wx + 59)] != 0xff808080u);
+
+    uint32_t *layer = NULL;
+    int32_t ew = 0, eh = 0, ml = 0, mt = 0;
+    uint64_t h = sl_alpha_shape_hash(small, SW * 4u, SW, SH);
+    assert(sl_render_window_shadow_alpha_layer(WW, WH, &p, 1.0f, 2.0f, small, SW * 4u, SW, SH, h,
+                                               7u, &layer, &ew, &eh, &ml, &mt));
+    assert(layer != NULL && ew > WW && eh > WH);
+    bool any_alpha = false;
+    for (size_t i = 0; i < (size_t)ew * (size_t)eh; i++) {
+        if (layer[i] != 0u) {
+            any_alpha = true;
+            break;
+        }
+    }
+    assert(any_alpha);
+    /* Surface dimensions are part of the cache key even when the caller
+     * supplies the same shape hash. */
+    uint64_t misses_before = g_alpha_shadow_misses;
+    uint32_t *layer2 = NULL;
+    int32_t ew2 = 0, eh2 = 0, ml2 = 0, mt2 = 0;
+    assert(sl_render_window_shadow_alpha_layer(WW, WH, &p, 1.0f, 2.0f, small, SW * 4u, SW, SH, h,
+                                               7u, &layer2, &ew2, &eh2, &ml2, &mt2));
+    assert(g_alpha_shadow_misses == misses_before);
+    free(layer2);
+    uint8_t *big = (uint8_t *)calloc((size_t)WW * WH, 4u);
+    assert(big != NULL);
+    for (int y = 60; y < 120; y++)
+        for (int x = 60; x < 240; x++)
+            big[((size_t)y * WW + x) * 4 + 3] = 255;
+    uint32_t *layer3 = NULL;
+    assert(sl_render_window_shadow_alpha_layer(WW, WH, &p, 1.0f, 2.0f, big, WW * 4u, WW, WH, h, 7u,
+                                               &layer3, &ew2, &eh2, &ml2, &mt2));
+    assert(g_alpha_shadow_misses == misses_before + 1u);
+    free(layer);
+    free(layer3);
+    free(big);
+    free(fb);
+    free(small);
+}
+
+static void test_alpha_shape_visibility_and_large_cache(void) {
+    enum { MW = 96, MH = 64, FW = 360, FH = 300 };
+    uint8_t *bgra = (uint8_t *)calloc((size_t)MW * MH, 4u);
+    assert(bgra != NULL);
+    for (int y = 12; y < 52; y++)
+        for (int x = 14; x < 82; x++)
+            bgra[((size_t)y * MW + x) * 4 + 3] = 255;
+    uint32_t *fb = (uint32_t *)malloc((size_t)FW * FH * 4u);
+    assert(fb != NULL);
+    fill_bg(fb, FW, FH);
+    sl_shadow_params_t p;
+    sl_shadow_default_params_style(SL_SHADOW_STYLE_BORDERLESS_PANEL, 1, &p);
+    int wx = 130, wy = 110;
+    uint64_t misses = g_alpha_shadow_misses;
+    /* Dirty rect far from the shadow support: skip hash and build. */
+    sl_clip_rect_t far_dirty = {0, 0, 8, 8};
+    sl_draw_window_shadow_alpha_bgra((uint8_t *)fb, FW, FH, FW * 4u, far_dirty, wx, wy, MW, MH, &p,
+                                     1.0f, 2.0f, bgra, MW * 4u, MW, MH, 3u);
+    assert(g_alpha_shadow_misses == misses);
+    sl_clip_rect_t dirty = {0, 0, FW, FH};
+    sl_draw_window_shadow_alpha_bgra((uint8_t *)fb, FW, FH, FW * 4u, dirty, wx, wy, MW, MH, &p,
+                                     1.0f, 2.0f, bgra, MW * 4u, MW, MH, 3u);
+    assert(g_alpha_shadow_misses == misses + 1u);
+    free(fb);
+    free(bgra);
+
+    /* Expanded shadow support > 4M pixels must still be cached: the second
+     * unchanged shape is a cache hit, not a per-frame rebuild. */
+    int32_t BW = 2560, BH = 1600;
+    uint8_t *big = (uint8_t *)calloc((size_t)BW * (size_t)BH, 4u);
+    assert(big != NULL);
+    for (int y = 100; y < BH - 100; y++)
+        for (int x = 150; x < BW - 150; x++)
+            big[((size_t)y * BW + x) * 4 + 3] = 255;
+    uint64_t big_hash = sl_alpha_shape_hash(big, (uint32_t)BW * 4u, BW, BH);
+    sl_shadow_params_t bp;
+    sl_shadow_default_params_style(SL_SHADOW_STYLE_BORDERLESS_PANEL, 1, &bp);
+    uint32_t *layer = NULL;
+    int32_t ew = 0, eh = 0, ml = 0, mt = 0;
+    uint64_t big_misses = g_alpha_shadow_misses, big_hits = g_alpha_shadow_hits;
+    assert(sl_render_window_shadow_alpha_layer(BW, BH, &bp, 1.0f, 2.0f, big, (uint32_t)BW * 4u, BW,
+                                               BH, big_hash, 9u, &layer, &ew, &eh, &ml, &mt));
+    assert((size_t)ew * (size_t)eh > 4000000u);
+    assert(g_alpha_shadow_misses == big_misses + 1u);
+    free(layer);
+    for (size_t i = 0; i < (size_t)BW * (size_t)BH * 4u; i += 4)
+        big[i] ^= 0xFFu; /* RGB-only change; alpha shape unchanged */
+    uint32_t *layer2 = NULL;
+    assert(sl_render_window_shadow_alpha_layer(BW, BH, &bp, 1.0f, 2.0f, big, (uint32_t)BW * 4u, BW,
+                                               BH, big_hash, 9u, &layer2, &ew, &eh, &ml, &mt));
+    assert(g_alpha_shadow_misses == big_misses + 1u);
+    assert(g_alpha_shadow_hits == big_hits + 1u);
+    free(layer2);
+    free(big);
 }
 
 static void test_menu_rim_follows_rounded_shape(void) {
@@ -598,6 +765,9 @@ int main(void) {
     test_alpha_shape_policy();
     test_gaussian_rounded_rect_corners();
     test_alpha_shape_shadow_and_cache();
+    test_alpha_shape_hash_ignores_colors();
+    test_alpha_shape_surface_size_and_bounds();
+    test_alpha_shape_visibility_and_large_cache();
     test_menu_rim_follows_rounded_shape();
     test_bounds_from_resolved_params_and_scale();
     test_shadow_draw_bounds_and_cache_hits();
