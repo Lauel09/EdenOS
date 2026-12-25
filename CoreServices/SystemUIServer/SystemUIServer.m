@@ -53,6 +53,7 @@
 #include <CoreAudio/CoreAudio.h>
 #include "SUIAppState.h"
 #include "Popups/SUIPopoverHost.h"
+#include "Popups/SUISoundPopover.h"
 #include "MenuActionDispatch.h"
 
 #define SUI_STRIP_W (g_sui.strip_w)
@@ -1658,65 +1659,7 @@ void sui_render_popover_locked(void) {
     /* Subtle 1px translucent header divider */
     fill_rect_pt(base, bpr, W_px, H_px, 14, 36, W - 28, 1, sep_r, sep_g, sep_b, sep_a);
 
-    if (g_sui.active_popover == SUI_POPOVER_SOUND) {
-        sui_draw_volume_icon_pt(base, bpr, W_px, H_px, 22, 19, 15.5, g_sui.audio_muted,
-                                g_sui.audio_vol, fg_r, fg_g, fg_b, 255);
-        sui_draw_text_pt(base, bpr, W_px, H_px, 36, 8, 22, "Sound", 13.0f, 1, fg_r, fg_g, fg_b,
-                         255);
-
-        char pct[24];
-        snprintf(pct, sizeof(pct), "%d%%",
-                 g_sui.audio_muted ? 0 : (int)llroundf(g_sui.audio_vol * 100.0f));
-        int pw = sui_measure_text_pt(pct, 12.0f, 0);
-        sui_draw_text_pt(base, bpr, W_px, H_px, W - 16 - pw, 8, 22, pct, 12.0f, 0, sub_r, sub_g,
-                         sub_b, 255);
-
-        sui_draw_text_pt(base, bpr, W_px, H_px, 16, 44, 18, "Output Volume", 11.0f, 1, sub_r, sub_g,
-                         sub_b, 255);
-
-        /* Modern macOS Control Center rounded slider track: x=18..250, y=70..78 */
-        int sx = 18, sw = W - 36, sy = 70, sh = 8;
-        fill_rounded_rect_pt(base, bpr, W_px, H_px, sx, sy, sw, sh, 4.0f, card_r, card_g, card_b,
-                             g_sui.dark_mode ? 42 : 34);
-        float eff = g_sui.audio_muted ? 0.0f : g_sui.audio_vol;
-        if (eff < 0.0f)
-            eff = 0.0f;
-        if (eff > 1.0f)
-            eff = 1.0f;
-        int fw = (int)llroundf((float)sw * eff);
-        if (fw > 4)
-            fill_rounded_rect_pt(base, bpr, W_px, H_px, sx, sy, fw, sh, 4.0f, acc_r, acc_g, acc_b,
-                                 255);
-        /* Crisp circular white thumb with subtle dark shadow ring */
-        int kx = sx + fw;
-        if (kx < sx + 8)
-            kx = sx + 8;
-        if (kx > sx + sw - 8)
-            kx = sx + sw - 8;
-        fill_rounded_rect_pt(base, bpr, W_px, H_px, kx - 9, sy - 5, 18, 18, 9.0f, 0, 0, 0, 48);
-        fill_rounded_rect_pt(base, bpr, W_px, H_px, kx - 8, sy - 4, 16, 16, 8.0f, 255, 255, 255,
-                             255);
-
-        /* Interactive Mute button: x=18..250, y=104..134 with subtle 1px border rim */
-        if (!g_sui.audio_muted) {
-            fill_rounded_rect_pt(base, bpr, W_px, H_px, 17, 103, W - 34, 32, 8.0f, sep_r, sep_g,
-                                 sep_b, g_sui.dark_mode ? 34 : 26);
-        }
-        fill_rounded_rect_pt(base, bpr, W_px, H_px, 18, 104, W - 36, 30, 7.0f,
-                             g_sui.audio_muted ? 226 : card_r, g_sui.audio_muted ? 62 : card_g,
-                             g_sui.audio_muted ? 66 : card_b, g_sui.audio_muted ? 240 : card_a);
-        const char *mlbl = g_sui.audio_muted ? "Muted (Click to Unmute)" : "Mute Output";
-        int mw = sui_measure_text_pt(mlbl, 12.0f, 1);
-        sui_draw_text_pt(base, bpr, W_px, H_px, (W - mw) / 2, 104, 30, mlbl, 12.0f, 1,
-                         g_sui.audio_muted ? 255 : fg_r, g_sui.audio_muted ? 255 : fg_g,
-                         g_sui.audio_muted ? 255 : fg_b, 255);
-
-        fill_rect_pt(base, bpr, W_px, H_px, 14, 142, W - 28, 1, sep_r, sep_g, sep_b, sep_a);
-        sui_draw_text_pt(base, bpr, W_px, H_px, 16, 150, 16, "Output: CoreAudio HAL", 11.0f, 0,
-                         sub_r, sub_g, sub_b, 255);
-        sui_draw_text_pt(base, bpr, W_px, H_px, 16, 168, 16, "Press Esc or click outside to close",
-                         11.0f, 0, sub_r, sub_g, sub_b, 210);
-    } else if (g_sui.active_popover == SUI_POPOVER_NETWORK) {
+    if (g_sui.active_popover == SUI_POPOVER_NETWORK) {
         int up = (g_sui.wifi_up || g_sui.net_up);
         sui_draw_wifi_icon_pt(base, bpr, W_px, H_px, 22, 19, 15.5, up, fg_r, fg_g, fg_b, 255);
         sui_draw_text_pt(base, bpr, W_px, H_px, 36, 8, 22, "Wi-Fi", 13.0f, 1, fg_r, fg_g, fg_b,
@@ -3334,25 +3277,7 @@ void sui_handle_popover_click(int px, int py) {
     if (!sui_lock_input_allowed(&g_sui.lock_state))
         return;
     uint32_t pop = g_sui.active_popover;
-    if (pop == SUI_POPOVER_SOUND) {
-        /* Volume slider hit box: x=14..254, y=62..90 */
-        if (px >= 14 && px <= SUI_POP_W - 14 && py >= 62 && py <= 90) {
-            float frac = (float)(px - 18) / (float)(SUI_POP_W - 36);
-            if (frac < 0.0f)
-                frac = 0.0f;
-            if (frac > 1.0f)
-                frac = 1.0f;
-            if (g_sui.audio_muted && frac > 0.01f)
-                sui_set_hal_mute(0);
-            sui_set_hal_volume(frac);
-            return;
-        }
-        /* Mute toggle button: x=18..250, y=104..134 */
-        if (px >= 18 && px <= SUI_POP_W - 18 && py >= 104 && py <= 134) {
-            sui_set_hal_mute(!g_sui.audio_muted);
-            return;
-        }
-    } else if (pop == SUI_POPOVER_APPEARANCE) {
+    if (pop == SUI_POPOVER_APPEARANCE) {
         if (py >= 50 && py <= 116) {
             if (px >= 18 && px <= 126)
                 sui_apply_appearance_toggle(0);
@@ -3536,50 +3461,6 @@ static void sui_hid_cb_impl(IOHIDEventRef event) {
         } else if (!left_down) {
             if (SUIPopoverHostHandlePointerMove(g_sui.popover_host, (double)g_cur_x,
                                                 (double)g_cur_y, false))
-                return;
-        }
-    }
-
-    if (left_drag || left_up) {
-        pthread_mutex_lock(&g_sui.lock);
-        int is_sound_pop = (g_sui.active_popover == SUI_POPOVER_SOUND);
-        int pop_x = g_sui.pop_x;
-        int pop_y = g_sui.pop_y;
-        int muted = g_sui.audio_muted;
-        pthread_mutex_unlock(&g_sui.lock);
-        /* hidd waits for slow clients, so setting the volume for every event would delay the
-         * pointer everywhere. Follow it at about 30 Hz; the release sets the final value. */
-        static uint64_t last_set_ns;
-        static int dragging;
-        uint64_t now_ns = clock_gettime_nsec_np(CLOCK_MONOTONIC);
-        if (left_drag && is_sound_pop) {
-            dragging = 1;
-            if (now_ns - last_set_ns < 33000000ull)
-                return;
-        }
-        int finish = left_up && dragging;
-        if (left_up)
-            dragging = 0;
-        if (is_sound_pop && (left_drag || finish)) {
-            int qx = g_cur_x, qy = g_cur_y;
-            if (!(absolute && (rx != 0.0 || ry != 0.0)) && sui_query_cursor(&qx, &qy) == 0) {
-                g_cur_x = qx;
-                g_cur_y = qy;
-            }
-            int px = g_cur_x - pop_x;
-            int py = g_cur_y - pop_y;
-            if (px >= 14 && px <= SUI_POP_W - 14 && py >= 56 && py <= 96) {
-                float frac = (float)(px - 18) / (float)(SUI_POP_W - 36);
-                if (frac < 0.0f)
-                    frac = 0.0f;
-                if (frac > 1.0f)
-                    frac = 1.0f;
-                if (muted && frac > 0.01f)
-                    sui_set_hal_mute(0);
-                sui_set_hal_volume(frac);
-                last_set_ns = clock_gettime_nsec_np(CLOCK_MONOTONIC);
-            }
-            if (left_drag)
                 return;
         }
     }
@@ -3782,9 +3663,10 @@ static void sui_hid_cb_impl(IOHIDEventRef event) {
     if (g_sui.popover_host != NULL && SUIPopoverHostGetActiveKind(g_sui.popover_host) != 0) {
         if (SUIPopoverHostHandlePointerDown(g_sui.popover_host, (double)g_cur_x, (double)g_cur_y))
             return;
-        SUIPopoverHostClose(g_sui.popover_host);
-        if (g_cur_y >= SUI_STRIP_H)
+        if (g_cur_y >= SUI_STRIP_H) {
+            SUIPopoverHostClose(g_sui.popover_host);
             return;
+        }
     }
 
     {
@@ -3792,7 +3674,8 @@ static void sui_hid_cb_impl(IOHIDEventRef event) {
         int pop_dismiss_ret = 0;
         int pop_lx = 0, pop_ly = 0;
         pthread_mutex_lock(&g_sui.lock);
-        if (g_sui.active_popover != SUI_POPOVER_NONE) {
+        if (g_sui.active_popover != SUI_POPOVER_NONE &&
+            !SUIPopoverHostHasProvider(g_sui.popover_host, g_sui.active_popover)) {
             if (g_cur_x >= g_sui.pop_x && g_cur_x < g_sui.pop_x + SUI_POP_W &&
                 g_cur_y >= g_sui.pop_y && g_cur_y < g_sui.pop_y + SUI_POP_H) {
                 pop_click = 1;
@@ -3925,6 +3808,8 @@ static void sui_hid_cb_impl(IOHIDEventRef event) {
             }
             return;
         }
+        if (g_sui.popover_host != NULL && SUIPopoverHostGetActiveKind(g_sui.popover_host) != 0)
+            SUIPopoverHostClose(g_sui.popover_host);
         sui_refresh_system_status(target_pop == SUI_POPOVER_NETWORK ? 1 : 0);
         pthread_mutex_lock(&g_sui.lock);
         sui_open_popover_locked(target_pop);
@@ -4028,6 +3913,21 @@ static int sui_sync_display_geometry_locked(int new_w_px, int new_h_px, double n
         stderr, "SYSTEMUISERVER: display geometry updated %dx%d@%dx -> logical=%dx%d strip_x=%d\n",
         g_sui.disp_w_px, g_sui.disp_h_px, g_sui.scale_i, g_sui.disp_w, g_sui.disp_h, g_sui.strip_x);
     return 1;
+}
+
+static void sui_sound_state_changed_cb(void *ctx, uint32_t deviceId, float volume, bool muted,
+                                       bool stripRedrawNeeded) {
+    (void)ctx;
+    pthread_mutex_lock(&g_sui.lock);
+    if (deviceId != 0)
+        g_sui.audio_dev = (AudioDeviceID)deviceId;
+    g_sui.audio_vol = volume;
+    g_sui.audio_muted = muted ? 1 : 0;
+    if (stripRedrawNeeded)
+        sui_render_locked();
+    else
+        sui_write_ready_locked();
+    pthread_mutex_unlock(&g_sui.lock);
 }
 
 static void sui_popover_host_dismissed_cb(uint32_t closedKind, HSUIOverlayDismissReason reason,
@@ -4270,6 +4170,22 @@ int sui_server_bootstrap_windows(void) {
         hcfg.onLockStateChanged = sui_popover_host_lock_state_cb;
         hcfg.onLockStateChangedCtx = NULL;
         g_sui.popover_host = SUIPopoverHostCreate(&hcfg);
+        if (g_sui.popover_host) {
+            SUISoundBackendOps sops;
+            memset(&sops, 0, sizeof(sops));
+            sops.onStateChanged = sui_sound_state_changed_cb;
+            SUISoundPopoverConfig scfg;
+            memset(&scfg, 0, sizeof(scfg));
+            scfg.backend = &sops;
+            scfg.initialVolume = g_sui.audio_vol;
+            scfg.initialMuted = (g_sui.audio_muted != 0);
+            scfg.initialDeviceId = (uint32_t)g_sui.audio_dev;
+            g_sui.sound_popover = SUISoundPopoverCreate(&scfg);
+            if (g_sui.sound_popover) {
+                SUIPopoverProvider sprov = SUISoundPopoverMakeProvider(g_sui.sound_popover);
+                SUIPopoverHostRegister(g_sui.popover_host, SUI_POPOVER_SOUND, &sprov);
+            }
+        }
         if (g_sui.popover_host && SUIPopoverHostIsLocked(g_sui.popover_host)) {
             pthread_mutex_lock(&g_sui.lock);
             sui_set_locked_locked(1);
@@ -4518,8 +4434,14 @@ void sui_server_shutdown(void) {
                                                     kCFRunLoopDefaultMode);
         CFRelease(hid);
     }
-    if (g_sui.popover_host != NULL)
+    if (g_sui.popover_host != NULL) {
         SUIPopoverHostClose(g_sui.popover_host);
+        SUIPopoverHostRegister(g_sui.popover_host, SUI_POPOVER_SOUND, NULL);
+    }
+    if (g_sui.sound_popover != NULL) {
+        SUISoundPopoverDestroy(g_sui.sound_popover);
+        g_sui.sound_popover = NULL;
+    }
 
     pthread_mutex_lock(&g_sui.lock);
     if (g_submenu_wid != 0) {

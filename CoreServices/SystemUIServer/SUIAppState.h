@@ -50,6 +50,7 @@ extern "C" {
 #define SUI_MAX_SCAN 4
 
 typedef struct SUIPopoverHost SUIPopoverHost;
+typedef struct SUISoundPopover SUISoundPopover;
 
 typedef struct sui_wifi_scan_entry {
     char ssid[48];
@@ -93,6 +94,7 @@ typedef struct SUIAppState {
     int pop_w;
     int pop_h;
     SUIPopoverHost *popover_host;
+    SUISoundPopover *sound_popover;
 
     int disp_w_px;
     int disp_h_px;

@@ -3,7 +3,7 @@ MAN =
 MK_WERROR = no
 MK_PIE = no
 .PATH: ${.CURDIR}/Popups
-SRCS = main.m SUIAppState.m SUIPopoverHost.m SystemUIServer.m
+SRCS = main.m SUIAppState.m SUIPopoverHost.m SUISoundPopover.m SystemUIServer.m
 CFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-I${.CURDIR} -I${.CURDIR}/Popups -I${.CURDIR}/../SkyLightServer \
 	-I${ROOT_SOURCE_DIR}/Frameworks -I${ROOT_SOURCE_DIR}/include \

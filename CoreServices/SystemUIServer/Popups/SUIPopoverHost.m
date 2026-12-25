@@ -195,6 +195,10 @@ SUIPopoverHost *SUIPopoverHostCreate(const SUIPopoverHostConfig *config) {
 void SUIPopoverHostDestroy(SUIPopoverHost *host) {
     if (!host)
         return;
+    pthread_mutex_lock(&host->lock);
+    host->onDismissed = NULL;
+    host->onDismissedCtx = NULL;
+    pthread_mutex_unlock(&host->lock);
     SUIPopoverHostClose(host);
 
     if (host->coordinator) {
@@ -376,8 +380,14 @@ void SUIPopoverHostClose(SUIPopoverHost *host) {
     HSUISurfaceWindow *win = host->window;
     SUIPopoverProvider provider;
     memset(&provider, 0, sizeof(provider));
+    SUIPopoverDismissNoticeFn noticeFn = NULL;
+    void *noticeCtx = NULL;
     if (kind != 0 && kind < SUI_POPOVER_MAX_KINDS && host->providerPresent[kind])
         provider = host->providers[kind];
+    if (kind != 0) {
+        noticeFn = host->onDismissed;
+        noticeCtx = host->onDismissedCtx;
+    }
     host->activeKind = 0;
     host->overlayId = 0;
     host->pointerCaptured = false;
@@ -392,6 +402,8 @@ void SUIPopoverHostClose(SUIPopoverHost *host) {
         (void)HSUIOverlayCoordinatorDismiss(coord, oid);
     if (provider.onClose)
         provider.onClose(provider.ctx);
+    if (noticeFn)
+        noticeFn(kind, HSUI_OVERLAY_DISMISS_MANUAL, noticeCtx);
 }
 
 bool SUIPopoverHostRedraw(SUIPopoverHost *host) {

@@ -11,6 +11,7 @@
 
 #include "SUIAppState.h"
 #include "Popups/SUIPopoverHost.h"
+#include "Popups/SUISoundPopover.h"
 
 #include <arpa/inet.h>
 #include <ifaddrs.h>
@@ -87,6 +88,10 @@ void SUIAppStateDestroy(void) {
     if (g_sui.popover_host != NULL) {
         SUIPopoverHostDestroy(g_sui.popover_host);
         g_sui.popover_host = NULL;
+    }
+    if (g_sui.sound_popover != NULL) {
+        SUISoundPopoverDestroy(g_sui.sound_popover);
+        g_sui.sound_popover = NULL;
     }
     if (g_sui.ui_queue != NULL) {
         dispatch_release(g_sui.ui_queue);
@@ -534,6 +539,18 @@ void sui_read_audio_state(AudioDeviceID dev, float *out_vol, int *out_muted) {
         *out_muted = muted;
 }
 
+static int sui_audio_wave_tier(float vol, int muted) {
+    if (muted)
+        return -1;
+    if (vol > 0.66f)
+        return 3;
+    if (vol > 0.33f)
+        return 2;
+    if (vol > 0.02f)
+        return 1;
+    return 0;
+}
+
 int sui_set_hal_volume(float vol) {
     if (vol < 0.0f)
         vol = 0.0f;
@@ -556,19 +573,19 @@ int sui_set_hal_volume(float vol) {
                                         kAudioObjectPropertyElementMain};
     OSStatus st = AudioObjectSetPropertyData(dev, &vaddr, 0, NULL, sizeof(v), &v);
     if (st == noErr) {
-        int redraw_host = 0;
+        int cur_muted = 0;
         pthread_mutex_lock(&g_sui.lock);
+        int old_tier = sui_audio_wave_tier(g_sui.audio_vol, g_sui.audio_muted);
         g_sui.audio_vol = v;
-        sui_render_locked();
-        if (g_sui.active_popover == SUI_POPOVER_SOUND) {
-            if (SUIPopoverHostHasProvider(g_sui.popover_host, SUI_POPOVER_SOUND))
-                redraw_host = 1;
-            else
-                sui_render_popover_locked();
-        }
+        cur_muted = g_sui.audio_muted;
+        int new_tier = sui_audio_wave_tier(g_sui.audio_vol, cur_muted);
+        if (old_tier != new_tier)
+            sui_render_locked();
+        else
+            sui_write_ready_locked();
         pthread_mutex_unlock(&g_sui.lock);
-        if (redraw_host)
-            SUIPopoverHostRequestRedrawAsync(g_sui.popover_host);
+        if (g_sui.sound_popover != NULL)
+            (void)SUISoundPopoverSyncExternalState(g_sui.sound_popover, v, cur_muted != 0);
         return 0;
     }
     return -1;
@@ -591,19 +608,14 @@ int sui_set_hal_mute(int muted) {
                                         kAudioObjectPropertyElementMain};
     OSStatus st = AudioObjectSetPropertyData(dev, &maddr, 0, NULL, sizeof(m), &m);
     if (st == noErr) {
-        int redraw_host = 0;
+        float cur_vol = 0.75f;
         pthread_mutex_lock(&g_sui.lock);
         g_sui.audio_muted = (m != 0) ? 1 : 0;
+        cur_vol = g_sui.audio_vol;
         sui_render_locked();
-        if (g_sui.active_popover == SUI_POPOVER_SOUND) {
-            if (SUIPopoverHostHasProvider(g_sui.popover_host, SUI_POPOVER_SOUND))
-                redraw_host = 1;
-            else
-                sui_render_popover_locked();
-        }
         pthread_mutex_unlock(&g_sui.lock);
-        if (redraw_host)
-            SUIPopoverHostRequestRedrawAsync(g_sui.popover_host);
+        if (g_sui.sound_popover != NULL)
+            (void)SUISoundPopoverSyncExternalState(g_sui.sound_popover, cur_vol, m != 0);
         return 0;
     }
     return -1;
@@ -618,26 +630,28 @@ static OSStatus sui_audio_prop_listener(AudioObjectID inObjectID, UInt32 inNumbe
     float vol = 0.75f;
     int muted = 0;
     sui_read_audio_state(inObjectID, &vol, &muted);
-    int redraw_host = 0;
+    bool dragging = (g_sui.sound_popover != NULL && SUISoundPopoverIsDragging(g_sui.sound_popover));
     pthread_mutex_lock(&g_sui.lock);
-    int changed = (vol != g_sui.audio_vol || muted != g_sui.audio_muted);
+    g_sui.audio_callback_count++;
+    if (dragging) {
+        /* Avoid stomping live slider drag state or flushing extra status-strip
+         * frames for lagged HAL echoes while the user is actively dragging. */
+        sui_write_ready_locked();
+        pthread_mutex_unlock(&g_sui.lock);
+        return noErr;
+    }
+    int old_tier = sui_audio_wave_tier(g_sui.audio_vol, g_sui.audio_muted);
+    int new_tier = sui_audio_wave_tier(vol, muted);
     g_sui.audio_vol = vol;
     g_sui.audio_muted = muted;
-    g_sui.audio_callback_count++;
-    if (changed) {
+    if (old_tier != new_tier) {
         sui_render_locked();
-        if (g_sui.active_popover == SUI_POPOVER_SOUND) {
-            if (SUIPopoverHostHasProvider(g_sui.popover_host, SUI_POPOVER_SOUND))
-                redraw_host = 1;
-            else
-                sui_render_popover_locked();
-        }
     } else {
         sui_write_ready_locked();
     }
     pthread_mutex_unlock(&g_sui.lock);
-    if (redraw_host)
-        SUIPopoverHostRequestRedrawAsync(g_sui.popover_host);
+    if (g_sui.sound_popover != NULL)
+        (void)SUISoundPopoverSyncExternalState(g_sui.sound_popover, vol, muted != 0);
     return noErr;
 }
 
@@ -949,4 +963,6 @@ void sui_refresh_system_status(int include_wifi_scan) {
         sui_apply_window_materials_locked();
     }
     pthread_mutex_unlock(&g_sui.lock);
+    if (g_sui.sound_popover != NULL)
+        (void)SUISoundPopoverSyncExternalState(g_sui.sound_popover, vol, muted != 0);
 }
