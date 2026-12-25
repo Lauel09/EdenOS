@@ -404,6 +404,10 @@ extern const char *const kSLSDisplayGeometryChangedNotification;
 extern const char *const kSLSMenuBarStateChangedNotification;
 extern const char *const kSLSOverlayOpenedNotification;
 
+/* Modal input grab flags for SLSAcquireInputGrab().
+ * kSLSInputGrabDefault treats all onscreen windows belonging to the grab
+ * owner's connection as inside the grab; an app popup that must dismiss on a
+ * click in its own main window therefore needs kSLSInputGrabWindowOnly. */
 enum {
     kSLSInputGrabDefault = 0u,
     kSLSInputGrabWindowOnly = (1u << 0),
