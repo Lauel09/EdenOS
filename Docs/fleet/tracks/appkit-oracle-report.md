@@ -60,6 +60,33 @@ reports and zero failures. The shared sysroot is never modified.
 - Shared `../build/sysroot-arm64` AppKit SHA-256 remained
   `67a91ee96d5b1bcb915a628066415a9392c12711cc2f9cf7fa5503b4d0c0a836` (unchanged).
 
+## Page/tab/window tab-group controllers (slice 9n)
+
+- `appkit_nspagecontroller_test.m` (26 checks) — defaults StackHistory(0),
+  selectedIndex 0, empty arrangedObjects, nil selectedViewController and
+  currentIdentifier; delegate stored; forward/back stepping clamps at ends;
+  navigateForwardToObject drops forward objects, appends the new object and
+  selects it; removeForwardNavigableObjects truncates after selection;
+  out-of-range selectedIndex raises NSInternalInconsistencyException with
+  reason `index out of range`; empty accepts 0 and rejects 1.
+- `appkit_nstabviewcontroller_test.m` (45 checks) — default style SegmentedTop,
+  selectedIndex -1, zero items/children; factory sets viewController; add
+  syncs child controllers, item lookup works, selected index accepts -1..count-1
+  and raises NSInternalInconsistencyException outside (`outside of the valid
+  bounds`) instead of reference clamping; remove adjusts selection/children;
+  nil item/missing VC/out-of-range insert/non-member or nil removal all raise
+  host validation exceptions; duplicate insert does not grow the list; items
+  setter rebuilds list and selects first.
+- `appkit_nswindowtabgroup_test.m` (9 checks) — host-visible subset: plain init
+  raises NSObjectNotAvailableException (`NSWindow's -tabGroup` reason),
+  initWithTabbingIdentifier: returns an instance, identifier get/set via KVC,
+  isTabBarEnabled defaults YES, add/insert/remove selectors present. The host
+  runtime omits windows/selectedWindow and several reference-only property
+  selectors despite SDK declarations; full window-list/selection model is
+  implemented in EdenOS. Host log:
+  `../build/evidence/appkit-2-page-tab-window-host.log`; arm64 HVF log:
+  `../build/evidence/appkit-2-page-tab-window-arm64.log`.
+
 ## Collection update/transition, CI image rep and movie classes (slice 9m)
 
 - `appkit_nsciimagerep_test.m` (13 checks) — stores CIImage identity, size
