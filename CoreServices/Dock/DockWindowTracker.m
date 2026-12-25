@@ -7,6 +7,18 @@
 
 #include "DockInternal.h"
 
+static int dock_min_pidpath_cb(pid_t pid, char *buf, size_t buf_sz, void *ctx) {
+    (void)ctx;
+    if (!g_proc_pidpath_fn || pid <= 0 || !buf || buf_sz == 0)
+        return 0;
+    return g_proc_pidpath_fn((int)pid, buf, (uint32_t)buf_sz);
+}
+
+static bool dock_min_exists_cb(const char *path, void *ctx) {
+    (void)ctx;
+    return (path && path[0] && access(path, F_OK) == 0);
+}
+
 /* Window-ID -> (PID, app_name) owner cache populated from CA_MSG_WM_QUERY.
  * AppKit client-side-decorated windows omit SLSSetWindowTitle so wi->title is empty;
  * tracking focused_wid -> (active_pid, active_app) groups them accurately under their app. */
@@ -424,8 +436,10 @@ void dock_rebuild_tiles_locked(const ca_msg_win_list_rep_t *wl) {
             if (wi->title[0]) {
                 strncpy(t->win_title, wi->title, sizeof(t->win_title) - 1);
             }
-            const char *eff_title = wi->title[0] ? wi->title : (oapp[0] ? oapp : "Window");
-            strncpy(t->name, eff_title, sizeof(t->name) - 1);
+            if (oapp[0]) {
+                strncpy(t->app_name, oapp, sizeof(t->app_name) - 1);
+                t->app_name[sizeof(t->app_name) - 1] = '\0';
+            }
 
             int owner_matched = 0;
             for (int j = 0; j < base_app_count; j++) {
@@ -443,6 +457,10 @@ void dock_rebuild_tiles_locked(const ca_msg_win_list_rep_t *wl) {
                     (wi->title[0] && dock_title_matches_tile(wi->title, &g_tiles[j]))) {
                     if (t->pid <= 0)
                         t->pid = g_tiles[j].pid;
+                    if (g_tiles[j].name[0]) {
+                        strncpy(t->app_name, g_tiles[j].name, sizeof(t->app_name) - 1);
+                        t->app_name[sizeof(t->app_name) - 1] = '\0';
+                    }
                     strncpy(t->exec_name, g_tiles[j].exec_name, sizeof(t->exec_name) - 1);
                     strncpy(t->bundle_id, g_tiles[j].bundle_id, sizeof(t->bundle_id) - 1);
                     strncpy(t->app_path, g_tiles[j].app_path, sizeof(t->app_path) - 1);
@@ -455,35 +473,34 @@ void dock_rebuild_tiles_locked(const ca_msg_win_list_rep_t *wl) {
                 }
             }
             if (!owner_matched) {
-                const char *lookup_name = oapp[0] ? oapp : wi->title;
                 char bpath[256] = "";
-                if (lookup_name[0]) {
-                    pid_t wpid = dock_find_pid_for_app(lookup_name, NULL, bpath, sizeof(bpath));
-                    if (t->pid <= 0 && wpid > 0)
-                        t->pid = wpid;
-                    if (!bpath[0]) {
-                        char cand[256];
-                        snprintf(cand, sizeof(cand), "/System/Applications/%s.app", lookup_name);
-                        if (access(cand, F_OK) == 0) {
-                            strncpy(bpath, cand, sizeof(bpath) - 1);
-                        } else {
-                            snprintf(cand, sizeof(cand), "/Applications/%s.app", lookup_name);
-                            if (access(cand, F_OK) == 0)
-                                strncpy(bpath, cand, sizeof(bpath) - 1);
-                        }
+                char resolved_app[64] = "";
+                (void)dock_resolve_minimized_bundle_path(
+                    t->pid, t->app_name, wi->title, dock_min_pidpath_cb, dock_min_exists_cb, NULL,
+                    bpath, sizeof(bpath), resolved_app, sizeof(resolved_app));
+                if (resolved_app[0] && !t->app_name[0]) {
+                    strncpy(t->app_name, resolved_app, sizeof(t->app_name) - 1);
+                    t->app_name[sizeof(t->app_name) - 1] = '\0';
+                }
+                if (!bpath[0]) {
+                    const char *lookup_name = t->app_name[0] ? t->app_name : wi->title;
+                    if (lookup_name[0]) {
+                        pid_t wpid = dock_find_pid_for_app(lookup_name, NULL, bpath, sizeof(bpath));
+                        if (t->pid <= 0 && wpid > 0)
+                            t->pid = wpid;
                     }
                 }
                 if (bpath[0]) {
-                    char saved_name[64];
-                    strncpy(saved_name, t->name, sizeof(saved_name) - 1);
-                    saved_name[sizeof(saved_name) - 1] = '\0';
                     populate_tile_from_bundle(t, bpath);
-                    strncpy(t->name, saved_name, sizeof(t->name) - 1);
-                    t->name[sizeof(t->name) - 1] = '\0';
+                    if (t->name[0]) {
+                        strncpy(t->app_name, t->name, sizeof(t->app_name) - 1);
+                        t->app_name[sizeof(t->app_name) - 1] = '\0';
+                    }
                     dock_icon_entry_t *ic = dock_load_icon_locked(t->app_path);
                     t->icon_src = ic ? ic->source_kind : 0;
                 }
             }
+            dock_format_minimized_label(wi->title, t->app_name, t->name, sizeof(t->name));
         }
     }
 

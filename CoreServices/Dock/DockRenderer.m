@@ -603,7 +603,9 @@ void dock_draw_tile_icon_canvas(HSUICanvas *canvas, const HSUITheme *theme, cons
                                 HSUIRectPt dst_pt, bool pressed) {
     if (!t)
         return;
-    dock_draw_app_icon_canvas(canvas, theme, t->name, t->bundle_id, t->app_path, t->kind, dst_pt,
+    const char *icon_name =
+        (t->kind == DOCK_TILE_MINIMIZED && t->app_name[0]) ? t->app_name : t->name;
+    dock_draw_app_icon_canvas(canvas, theme, icon_name, t->bundle_id, t->app_path, t->kind, dst_pt,
                               pressed);
 }
 

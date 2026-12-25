@@ -50,6 +50,7 @@
 #include "eden/EdenDiag.h"
 #include "DockIPC.h"
 #include "DockLayoutMath.h"
+#include "DockMinimizedMeta.h"
 #include "DockOverlayBridge.h"
 #include "DockSurfaceDraw.h"
 
@@ -106,6 +107,7 @@ typedef struct dock_tile {
     int wid_count;
     pid_t pid;
     char name[64];
+    char app_name[64];
     char win_title[CA_TITLE_MAX];
     char exec_name[64];
     char bundle_id[64];
