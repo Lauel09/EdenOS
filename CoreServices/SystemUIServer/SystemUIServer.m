@@ -3607,22 +3607,69 @@ static void sui_handle_grab_dismiss_notify(int token) {
     pthread_mutex_unlock(&g_sui.lock);
 }
 
-static void sui_clock_timer_cb(CFRunLoopTimerRef timer, void *info) {
-    (void)timer;
-    (void)info;
+static double sui_clock_now_epoch_sec(void *ctx) {
+    (void)ctx;
+    struct timespec ts;
+    if (clock_gettime(CLOCK_REALTIME, &ts) == 0)
+        return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
+    return (double)time(NULL);
+}
+
+static void sui_clock_timer_cb(CFRunLoopTimerRef timer, void *info);
+
+static void sui_clock_rearm_timer(void *ctx, double delay_s) {
+    (void)ctx;
+    if (g_sui.stop || g_sui.main_runloop == NULL)
+        return;
+    CFAbsoluteTime fire_at = CFAbsoluteTimeGetCurrent() + delay_s;
+    if (g_sui.clock_timer == NULL) {
+        /* Use a large fallback interval (1 day) so the timer stays valid while
+         * every real tick is explicitly re-armed to the exact next minute
+         * boundary via CFRunLoopTimerSetNextFireDate(). */
+        g_sui.clock_timer = CFRunLoopTimerCreate(kCFAllocatorDefault, fire_at, 86400.0, 0, 0,
+                                                 sui_clock_timer_cb, NULL);
+        if (g_sui.clock_timer != NULL)
+            CFRunLoopAddTimer(g_sui.main_runloop, g_sui.clock_timer, kCFRunLoopDefaultMode);
+    } else {
+        CFRunLoopTimerSetNextFireDate(g_sui.clock_timer, fire_at);
+    }
+}
+
+static void sui_clock_refresh_cb(void *ctx, SUIClockEventKind reason) {
+    (void)ctx;
     if (g_sui.stop)
         return;
-    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
-    char prev_clock[24];
+    if (reason == SUI_CLOCK_EVENT_TIMEZONE_CHANGE)
+        tzset();
+
+    char prev_clock[24], prev_date[48], prev_tz[32];
     pthread_mutex_lock(&g_sui.lock);
-    strncpy(prev_clock, g_sui.clock_str, sizeof(prev_clock));
+    strncpy(prev_clock, g_sui.clock_str, sizeof(prev_clock) - 1);
     prev_clock[sizeof(prev_clock) - 1] = '\0';
+    strncpy(prev_date, g_sui.date_str, sizeof(prev_date) - 1);
+    prev_date[sizeof(prev_date) - 1] = '\0';
+    strncpy(prev_tz, g_sui.tz_str, sizeof(prev_tz) - 1);
+    prev_tz[sizeof(prev_tz) - 1] = '\0';
     pthread_mutex_unlock(&g_sui.lock);
 
     sui_refresh_clock_only();
-    if (strcmp(prev_clock, g_sui.clock_str) != 0) {
+
+    char cur_clock[24], cur_date[48], cur_tz[32];
+    pthread_mutex_lock(&g_sui.lock);
+    strncpy(cur_clock, g_sui.clock_str, sizeof(cur_clock) - 1);
+    cur_clock[sizeof(cur_clock) - 1] = '\0';
+    strncpy(cur_date, g_sui.date_str, sizeof(cur_date) - 1);
+    cur_date[sizeof(cur_date) - 1] = '\0';
+    strncpy(cur_tz, g_sui.tz_str, sizeof(cur_tz) - 1);
+    cur_tz[sizeof(cur_tz) - 1] = '\0';
+    pthread_mutex_unlock(&g_sui.lock);
+
+    bool changed = (strcmp(prev_clock, cur_clock) != 0 || strcmp(prev_date, cur_date) != 0 ||
+                    strcmp(prev_tz, cur_tz) != 0 || reason != SUI_CLOCK_EVENT_TIMER_FIRE);
+    if (changed) {
         if (g_sui.clock_popover != NULL)
-            (void)SUIClockPopoverRefreshTime(g_sui.clock_popover, false);
+            (void)SUIClockPopoverRefreshTime(g_sui.clock_popover,
+                                             reason != SUI_CLOCK_EVENT_TIMER_FIRE);
         pthread_mutex_lock(&g_sui.lock);
         if (!g_sui.locked)
             sui_render_locked();
@@ -3630,6 +3677,61 @@ static void sui_clock_timer_cb(CFRunLoopTimerRef timer, void *info) {
             sui_write_ready_locked();
         pthread_mutex_unlock(&g_sui.lock);
     }
+}
+
+static void sui_dispatch_clock_system_event(SUIClockEventKind reason) {
+    if (g_sui.stop || g_sui.main_runloop == NULL)
+        return;
+    CFRunLoopRef rl = g_sui.main_runloop;
+    CFRunLoopPerformBlock(rl, kCFRunLoopDefaultMode, ^{
+        if (g_sui.stop)
+            return;
+        NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+        SUIClockSchedulerOnSystemEvent(&g_sui.clock_sched, reason);
+        [pool release];
+    });
+    CFRunLoopWakeUp(rl);
+}
+
+static void sui_cf_clock_change_cb(CFNotificationCenterRef center, void *observer,
+                                   CFNotificationName name, const void *object,
+                                   CFDictionaryRef userInfo) {
+    (void)center;
+    (void)observer;
+    (void)name;
+    (void)object;
+    (void)userInfo;
+    sui_dispatch_clock_system_event(SUI_CLOCK_EVENT_CLOCK_CHANGE);
+}
+
+static void sui_cf_tz_change_cb(CFNotificationCenterRef center, void *observer,
+                                CFNotificationName name, const void *object,
+                                CFDictionaryRef userInfo) {
+    (void)center;
+    (void)observer;
+    (void)name;
+    (void)object;
+    (void)userInfo;
+    sui_dispatch_clock_system_event(SUI_CLOCK_EVENT_TIMEZONE_CHANGE);
+}
+
+static void sui_cf_wake_cb(CFNotificationCenterRef center, void *observer, CFNotificationName name,
+                           const void *object, CFDictionaryRef userInfo) {
+    (void)center;
+    (void)observer;
+    (void)name;
+    (void)object;
+    (void)userInfo;
+    sui_dispatch_clock_system_event(SUI_CLOCK_EVENT_WAKE);
+}
+
+static void sui_clock_timer_cb(CFRunLoopTimerRef timer, void *info) {
+    (void)timer;
+    (void)info;
+    if (g_sui.stop)
+        return;
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    SUIClockSchedulerOnTimerFire(&g_sui.clock_sched);
     [pool release];
 }
 
@@ -3718,19 +3820,76 @@ void sui_server_start_services(mach_port_t svc) {
         CFNotificationCenterAddObserver(dist, NULL, sui_theme_changed_cb,
                                         CFSTR("AppleInterfaceThemeChangedNotification"), NULL,
                                         CFNotificationSuspensionBehaviorDeliverImmediately);
+        CFNotificationCenterAddObserver(dist, NULL, sui_cf_clock_change_cb,
+                                        CFSTR("NSSystemClockDidChangeNotification"), NULL,
+                                        CFNotificationSuspensionBehaviorDeliverImmediately);
+        CFNotificationCenterAddObserver(dist, NULL, sui_cf_tz_change_cb,
+                                        CFSTR("NSSystemTimeZoneDidChangeNotification"), NULL,
+                                        CFNotificationSuspensionBehaviorDeliverImmediately);
+        CFNotificationCenterAddObserver(dist, NULL, sui_cf_wake_cb,
+                                        CFSTR("NSWorkspaceDidWakeNotification"), NULL,
+                                        CFNotificationSuspensionBehaviorDeliverImmediately);
+    }
+    CFNotificationCenterRef local_nc = CFNotificationCenterGetLocalCenter();
+    if (local_nc != NULL) {
+        CFNotificationCenterAddObserver(local_nc, NULL, sui_cf_clock_change_cb,
+                                        CFSTR("NSSystemClockDidChangeNotification"), NULL,
+                                        CFNotificationSuspensionBehaviorDeliverImmediately);
+        CFNotificationCenterAddObserver(local_nc, NULL, sui_cf_tz_change_cb,
+                                        kCFTimeZoneSystemTimeZoneDidChangeNotification, NULL,
+                                        CFNotificationSuspensionBehaviorDeliverImmediately);
+        CFNotificationCenterAddObserver(local_nc, NULL, sui_cf_tz_change_cb,
+                                        CFSTR("NSSystemTimeZoneDidChangeNotification"), NULL,
+                                        CFNotificationSuspensionBehaviorDeliverImmediately);
+        CFNotificationCenterAddObserver(local_nc, NULL, sui_cf_wake_cb,
+                                        CFSTR("NSWorkspaceDidWakeNotification"), NULL,
+                                        CFNotificationSuspensionBehaviorDeliverImmediately);
     }
 
-    /* Minute-boundary CFRunLoopTimer for clock updates (fires once per minute). */
+    (void)notify_register_dispatch(
+        "com.apple.system.clock_set", &g_sui.clock_change_notify_tok, g_sui.ui_queue, ^(int tok) {
+            (void)tok;
+            sui_dispatch_clock_system_event(SUI_CLOCK_EVENT_CLOCK_CHANGE);
+        });
+    (void)notify_register_dispatch("org.edenos.system.clockChanged",
+                                   &g_sui.eden_clock_change_notify_tok, g_sui.ui_queue, ^(int tok) {
+                                       (void)tok;
+                                       sui_dispatch_clock_system_event(
+                                           SUI_CLOCK_EVENT_CLOCK_CHANGE);
+                                   });
+    (void)notify_register_dispatch(
+        "com.apple.system.timezone", &g_sui.tz_change_notify_tok, g_sui.ui_queue, ^(int tok) {
+            (void)tok;
+            sui_dispatch_clock_system_event(SUI_CLOCK_EVENT_TIMEZONE_CHANGE);
+        });
+    (void)notify_register_dispatch("org.edenos.system.timeZoneChanged",
+                                   &g_sui.eden_tz_change_notify_tok, g_sui.ui_queue, ^(int tok) {
+                                       (void)tok;
+                                       sui_dispatch_clock_system_event(
+                                           SUI_CLOCK_EVENT_TIMEZONE_CHANGE);
+                                   });
+    (void)notify_register_dispatch("com.apple.system.powermanagement.wake", &g_sui.wake_notify_tok,
+                                   g_sui.ui_queue, ^(int tok) {
+                                       (void)tok;
+                                       sui_dispatch_clock_system_event(SUI_CLOCK_EVENT_WAKE);
+                                   });
+    (void)notify_register_dispatch("org.edenos.power.wake", &g_sui.eden_wake_notify_tok,
+                                   g_sui.ui_queue, ^(int tok) {
+                                       (void)tok;
+                                       sui_dispatch_clock_system_event(SUI_CLOCK_EVENT_WAKE);
+                                   });
+
+    /* Minute-boundary clock scheduler: re-arms to the exact next minute boundary
+     * on every fire as well as on clock step, wake, and time zone change. */
     if (g_sui.main_runloop != NULL) {
-        time_t now_s = time(NULL);
-        double delay_s = (double)(60 - (now_s % 60));
-        if (delay_s <= 0.0 || delay_s > 60.0)
-            delay_s = 60.0;
-        g_sui.clock_timer =
-            CFRunLoopTimerCreate(kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + delay_s, 60.0, 0,
-                                 0, sui_clock_timer_cb, NULL);
-        if (g_sui.clock_timer != NULL)
-            CFRunLoopAddTimer(g_sui.main_runloop, g_sui.clock_timer, kCFRunLoopDefaultMode);
+        SUIClockSchedulerOps clk_ops = {
+            .ctx = NULL,
+            .nowEpochSec = sui_clock_now_epoch_sec,
+            .rearmAfterSec = sui_clock_rearm_timer,
+            .refreshClock = sui_clock_refresh_cb,
+        };
+        SUIClockSchedulerInit(&g_sui.clock_sched, &clk_ops);
+        SUIClockSchedulerStart(&g_sui.clock_sched);
 
         struct sockaddr_in zero_addr;
         memset(&zero_addr, 0, sizeof(zero_addr));
@@ -3781,6 +3940,7 @@ void sui_server_start_services(mach_port_t svc) {
 }
 
 void sui_server_shutdown(void) {
+    SUIClockSchedulerStop(&g_sui.clock_sched);
     if (g_sui.clock_timer != NULL) {
         CFRunLoopTimerInvalidate(g_sui.clock_timer);
         CFRelease(g_sui.clock_timer);
@@ -3797,9 +3957,52 @@ void sui_server_shutdown(void) {
     }
 
     CFNotificationCenterRef dist = CFNotificationCenterGetDistributedCenter();
-    if (dist != NULL)
+    if (dist != NULL) {
         CFNotificationCenterRemoveObserver(dist, NULL,
                                            CFSTR("AppleInterfaceThemeChangedNotification"), NULL);
+        CFNotificationCenterRemoveObserver(dist, NULL, CFSTR("NSSystemClockDidChangeNotification"),
+                                           NULL);
+        CFNotificationCenterRemoveObserver(dist, NULL,
+                                           CFSTR("NSSystemTimeZoneDidChangeNotification"), NULL);
+        CFNotificationCenterRemoveObserver(dist, NULL, CFSTR("NSWorkspaceDidWakeNotification"),
+                                           NULL);
+    }
+    CFNotificationCenterRef local_nc = CFNotificationCenterGetLocalCenter();
+    if (local_nc != NULL) {
+        CFNotificationCenterRemoveObserver(local_nc, NULL,
+                                           CFSTR("NSSystemClockDidChangeNotification"), NULL);
+        CFNotificationCenterRemoveObserver(local_nc, NULL,
+                                           kCFTimeZoneSystemTimeZoneDidChangeNotification, NULL);
+        CFNotificationCenterRemoveObserver(local_nc, NULL,
+                                           CFSTR("NSSystemTimeZoneDidChangeNotification"), NULL);
+        CFNotificationCenterRemoveObserver(local_nc, NULL, CFSTR("NSWorkspaceDidWakeNotification"),
+                                           NULL);
+    }
+
+    if (g_sui.clock_change_notify_tok >= 0) {
+        (void)notify_cancel(g_sui.clock_change_notify_tok);
+        g_sui.clock_change_notify_tok = -1;
+    }
+    if (g_sui.eden_clock_change_notify_tok >= 0) {
+        (void)notify_cancel(g_sui.eden_clock_change_notify_tok);
+        g_sui.eden_clock_change_notify_tok = -1;
+    }
+    if (g_sui.tz_change_notify_tok >= 0) {
+        (void)notify_cancel(g_sui.tz_change_notify_tok);
+        g_sui.tz_change_notify_tok = -1;
+    }
+    if (g_sui.eden_tz_change_notify_tok >= 0) {
+        (void)notify_cancel(g_sui.eden_tz_change_notify_tok);
+        g_sui.eden_tz_change_notify_tok = -1;
+    }
+    if (g_sui.wake_notify_tok >= 0) {
+        (void)notify_cancel(g_sui.wake_notify_tok);
+        g_sui.wake_notify_tok = -1;
+    }
+    if (g_sui.eden_wake_notify_tok >= 0) {
+        (void)notify_cancel(g_sui.eden_wake_notify_tok);
+        g_sui.eden_wake_notify_tok = -1;
+    }
 
     if (g_sui.harmony_notify_tok >= 0) {
         (void)notify_cancel(g_sui.harmony_notify_tok);

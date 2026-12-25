@@ -27,6 +27,7 @@
 #include <HarmonyShellUI/HSUITheme.h>
 
 #include "StatusBarIPC.h"
+#include "SUIClockTimer.h"
 #include "SUIStatusStrip.h"
 
 #ifdef __cplusplus
@@ -70,6 +71,7 @@ typedef struct SUIAppState {
     dispatch_queue_t ui_queue;
     CFRunLoopRef main_runloop;
     CFRunLoopTimerRef clock_timer;
+    SUIClockScheduler clock_sched;
     SCNetworkReachabilityRef net_reach;
     dispatch_source_t sigterm_src;
     dispatch_source_t sigint_src;
@@ -124,6 +126,12 @@ typedef struct SUIAppState {
     int window_list_notify_tok;
     int grab_dismiss_notify_tok;
     int server_restart_notify_tok;
+    int clock_change_notify_tok;
+    int eden_clock_change_notify_tok;
+    int tz_change_notify_tok;
+    int eden_tz_change_notify_tok;
+    int wake_notify_tok;
+    int eden_wake_notify_tok;
     bool locked;
     HSUITheme hsui_theme;
     bool hsui_theme_valid;
