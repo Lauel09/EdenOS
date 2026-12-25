@@ -581,6 +581,7 @@ static void _edenDispatchMenuActionToken(NSApplication *app, int token, SEL acti
 @class NSPopover;
 @interface NSPopover (EdenEventRouting)
 + (void)_edenDismissPopoversForEvent:(NSEvent *)event;
++ (NSWindow *)_edenActivePopoverWindow;
 @end
 
 @implementation NSApplication (EdenWinitCompat)
@@ -2890,6 +2891,10 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
     if ([chars length] > 0) {
     /* order is important here, views may want to handle the event before menu*/
 
+        NSWindow *popoverKey = [NSPopover _edenActivePopoverWindow];
+        if (popoverKey != nil && [popoverKey firstResponder] != popoverKey &&
+            [popoverKey performKeyEquivalent:event])
+            return YES;
         if([[self keyWindow] performKeyEquivalent:event])
             return YES;
         if([[self mainWindow] performKeyEquivalent:event])
@@ -3021,9 +3026,12 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
                                   object:self];
                 _isActive = YES;
             }
-            if ([target canBecomeKeyWindow])
+            Class popoverWindowClass = NSClassFromString(@"_EdenPopoverWindow");
+            BOOL isPopoverWindow = (popoverWindowClass != nil &&
+                                    [target isKindOfClass:popoverWindowClass]);
+            if (!isPopoverWindow && [target canBecomeKeyWindow])
                 [target becomeKeyWindow];
-            if ([target canBecomeMainWindow])
+            if (!isPopoverWindow && [target canBecomeMainWindow])
                 [target becomeMainWindow];
             [target displayIfNeeded];
             if (!wasActive) {
@@ -3085,7 +3093,15 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
       return;
    }
 
-   [[event window] sendEvent:event];
+   NSWindow *targetWindow = [event window];
+   NSEventType eventType = [event type];
+   if (eventType == NSKeyDown || eventType == NSKeyUp || eventType == NSFlagsChanged) {
+    NSWindow *popoverKey = [NSPopover _edenActivePopoverWindow];
+    if (popoverKey != nil && [popoverKey firstResponder] != nil &&
+        [popoverKey firstResponder] != popoverKey)
+     targetWindow = popoverKey;
+   }
+   [targetWindow sendEvent:event];
 }
 
 // This method is used by NSWindow
@@ -3221,6 +3237,12 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
 -targetForAction:(SEL)action to:target from:sender {
   if (target == nil)
     {
+      NSWindow *popoverKey = [NSPopover _edenActivePopoverWindow];
+      if (popoverKey != nil) {
+        target = [self _searchForAction:action window:popoverKey];
+        if (target)
+          return target;
+      }
       target = [self _searchForAction:action window:[self keyWindow]];
       if (target)
         return target;

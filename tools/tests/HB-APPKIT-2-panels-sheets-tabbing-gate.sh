@@ -25,7 +25,7 @@ WORK_DIR=$(mktemp -d "${OUT_BASE:?}/private.XXXXXX")
 run_host_tests() {
     _cc=$(command -v clang)
     echo "=== [host] AppKit panels, popovers, sheets and tabbing oracle ==="
-    for _spec in "appkit_slice11_panels_tabs_test:196"; do
+    for _spec in "appkit_slice11_panels_tabs_test:199"; do
         _name=${_spec%%:*}
         _want=${_spec##*:}
         "$_cc" -fobjc-arc -Wall -Wextra -framework Foundation -framework AppKit \
@@ -208,7 +208,7 @@ else
     FAILS=$((FAILS + 1))
 fi
 
-for _spec in "appkit_slice11_panels_tabs_test:196"; do
+for _spec in "appkit_slice11_panels_tabs_test:199"; do
     _name=${_spec%%:*}
     _want=${_spec##*:}
     echo "=== APPKIT-2-PANELS-SHEETS-TABBING-GUEST: $_name ==="

@@ -84,6 +84,19 @@ static int gSlice11LifeDeallocs = 0;
 }
 @end
 
+@interface Slice11KeyCaptureView : NSView
+@property (nonatomic) int keyDownCount;
+@end
+@implementation Slice11KeyCaptureView
+- (BOOL)acceptsFirstResponder {
+    return YES;
+}
+- (void)keyDown:(NSEvent *)event {
+    (void)event;
+    self.keyDownCount++;
+}
+@end
+
 @interface Slice11AppearanceBackdropView : NSView
 @end
 @implementation Slice11AppearanceBackdropView
@@ -119,6 +132,10 @@ static int gSlice11LifeDeallocs = 0;
 
 @interface NSObject (Slice11TabBarProbe)
 - (NSRect)_edenTabBarRect;
+@end
+
+@interface NSTextView (Slice11InsertionPointProbe)
+- (BOOL)shouldDrawInsertionPoint;
 @end
 
 @implementation Slice11PopoverDelegate
@@ -203,6 +220,7 @@ typedef void *(*Slice11CreateMouseFn)(void *, uint32_t, Slice11CGPoint, uint32_t
 typedef void *(*Slice11CreateKeyFn)(void *, uint16_t, int);
 typedef void (*Slice11PostFn)(uint32_t, void *);
 typedef void (*Slice11SetIntFn)(void *, uint32_t, int64_t);
+typedef void (*Slice11SetFlagsFn)(void *, uint64_t);
 typedef int (*Slice11BoolFn)(void);
 typedef int (*Slice11PSNFn1)(Slice11PSN *);
 typedef int (*Slice11PSNFn2)(Slice11PSN *, uint32_t);
@@ -212,6 +230,7 @@ static Slice11CreateMouseFn sSlice11CreateMouse = NULL;
 static Slice11CreateKeyFn sSlice11CreateKey = NULL;
 static Slice11PostFn sSlice11Post = NULL;
 static Slice11SetIntFn sSlice11SetInt = NULL;
+static Slice11SetFlagsFn sSlice11SetFlags = NULL;
 
 static void slice11PumpEvents(double seconds) {
     NSDate *end = [NSDate dateWithTimeIntervalSinceNow:seconds];
@@ -239,6 +258,7 @@ static void slice11InitEventMode(void) {
     sSlice11CreateKey = (Slice11CreateKeyFn)dlsym(RTLD_DEFAULT, "CGEventCreateKeyboardEvent");
     sSlice11Post = (Slice11PostFn)dlsym(RTLD_DEFAULT, "CGEventPost");
     sSlice11SetInt = (Slice11SetIntFn)dlsym(RTLD_DEFAULT, "CGEventSetIntegerValueField");
+    sSlice11SetFlags = (Slice11SetFlagsFn)dlsym(RTLD_DEFAULT, "CGEventSetFlags");
     Slice11BoolFn trusted = (Slice11BoolFn)dlsym(RTLD_DEFAULT, "AXIsProcessTrusted");
     Slice11PSNFn1 getCurrent = (Slice11PSNFn1)dlsym(RTLD_DEFAULT, "GetCurrentProcess");
     Slice11PSNFn2 transform = (Slice11PSNFn2)dlsym(RTLD_DEFAULT, "TransformProcessType");
@@ -352,6 +372,75 @@ static void slice11SendEscape(void) {
                                          isARepeat:NO
                                            keyCode:53];
         [NSApp sendEvent:event];
+    }
+}
+
+static void slice11SendKey(NSWindow *window, NSString *chars, unsigned short keyCode,
+                           NSUInteger modifiers) {
+    slice11InitEventMode();
+    if (sSlice11EventMode == 1) {
+        BOOL command = (modifiers & NSCommandKeyMask) != 0;
+        uint64_t flags = command ? 0x100000 : 0;
+        if (command) {
+            void *cmdDown = sSlice11CreateKey(NULL, 55, 1);
+            if (cmdDown != NULL) {
+                if (sSlice11SetFlags != NULL)
+                    sSlice11SetFlags(cmdDown, flags);
+                sSlice11Post(0, cmdDown);
+                usleep(30000);
+                CFRelease((CFTypeRef)cmdDown);
+            }
+        }
+        void *down = sSlice11CreateKey(NULL, keyCode, 1);
+        void *up = sSlice11CreateKey(NULL, keyCode, 0);
+        if (flags != 0 && sSlice11SetFlags != NULL) {
+            if (down != NULL)
+                sSlice11SetFlags(down, flags);
+            if (up != NULL)
+                sSlice11SetFlags(up, flags);
+        }
+        if (down != NULL) {
+            sSlice11Post(0, down);
+            usleep(30000);
+            CFRelease((CFTypeRef)down);
+        }
+        if (up != NULL) {
+            sSlice11Post(0, up);
+            CFRelease((CFTypeRef)up);
+        }
+        if (command) {
+            void *cmdUp = sSlice11CreateKey(NULL, 55, 0);
+            if (cmdUp != NULL) {
+                sSlice11Post(0, cmdUp);
+                CFRelease((CFTypeRef)cmdUp);
+            }
+        }
+        slice11PumpEvents(0.25);
+    } else {
+        NSWindow *target = window != nil ? window : [NSApp keyWindow];
+        NSInteger windowNumber = target != nil ? [target windowNumber] : 0;
+        NSEvent *down = [NSEvent keyEventWithType:NSKeyDown
+                                         location:NSMakePoint(10, 10)
+                                    modifierFlags:modifiers
+                                        timestamp:[[NSProcessInfo processInfo] systemUptime]
+                                     windowNumber:windowNumber
+                                          context:nil
+                                       characters:chars
+                      charactersIgnoringModifiers:chars
+                                        isARepeat:NO
+                                          keyCode:keyCode];
+        NSEvent *up = [NSEvent keyEventWithType:NSKeyUp
+                                       location:NSMakePoint(10, 10)
+                                  modifierFlags:modifiers
+                                      timestamp:[[NSProcessInfo processInfo] systemUptime]
+                                   windowNumber:windowNumber
+                                        context:nil
+                                     characters:chars
+                    charactersIgnoringModifiers:chars
+                                      isARepeat:NO
+                                        keyCode:keyCode];
+        [NSApp sendEvent:down];
+        [NSApp sendEvent:up];
     }
 }
 
@@ -1150,6 +1239,87 @@ int main(void) {
             [tfParent close];
         }
         check("popover_text_field_keeps_parent_key", pvFieldKeyOK);
+
+        int pvTypeOK = 1;
+        int pvCmdOK = 1;
+        int pvEscapeOK = 1;
+        {
+            NSWindow *tfParent = slice11Window(160, 160, 420, 320);
+            Slice11KeyCaptureView *parentCapture =
+                [[Slice11KeyCaptureView alloc] initWithFrame:NSMakeRect(20, 20, 100, 30)];
+            [[tfParent contentView] addSubview:parentCapture];
+            [tfParent orderFront:nil];
+            [tfParent makeKeyAndOrderFront:nil];
+            [tfParent makeFirstResponder:parentCapture];
+            NSView *tfAnchor = [[NSView alloc] initWithFrame:NSMakeRect(150, 70, 60, 24)];
+            [[tfParent contentView] addSubview:tfAnchor];
+            NSViewController *tfvc = [[NSViewController alloc] init];
+            NSView *tfContent = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 240, 160)];
+            NSTextField *tfField = [[NSTextField alloc] initWithFrame:NSMakeRect(30, 50, 150, 24)];
+            [tfContent addSubview:tfField];
+            [tfvc setView:tfContent];
+            NSPopover *tfPop = [[NSPopover alloc] init];
+            [tfPop setContentViewController:tfvc];
+            [tfPop setContentSize:NSMakeSize(240, 160)];
+            [tfPop setBehavior:NSPopoverBehaviorTransient];
+            [tfPop setAnimates:NO];
+            [tfPop showRelativeToRect:[tfAnchor bounds] ofView:tfAnchor preferredEdge:NSMaxYEdge];
+            slice11SettleEvents();
+            NSWindow *tfPopup = [tfContent window];
+            NSPoint fieldPoint = [tfContent convertPoint:NSMakePoint(105, 62) toView:nil];
+            slice11ClickWindow(tfPopup, fieldPoint);
+            BOOL parentKey = ([NSApp keyWindow] == tfParent);
+            BOOL popupKey =
+                (tfPopup != nil && [tfPopup canBecomeKeyWindow] && [tfPopup isKeyWindow]);
+            id tfResponder = [tfPopup firstResponder];
+            BOOL fieldEditor = [tfResponder isKindOfClass:[NSTextView class]];
+            slice11SendKey(tfParent, @"a", 0, 0);
+            slice11SendKey(tfParent, @"b", 11, 0);
+            slice11SendKey(tfParent, @"c", 8, 0);
+            id tfResponderAfter = [tfPopup firstResponder];
+            NSTextView *fieldView = [tfResponderAfter isKindOfClass:[NSTextView class]]
+                                        ? (NSTextView *)tfResponderAfter
+                                        : nil;
+            NSRange typedRange = fieldView != nil ? [fieldView selectedRange] : NSMakeRange(0, 0);
+            BOOL typing = parentKey && popupKey && fieldEditor && fieldView != nil &&
+                          [[tfField stringValue] isEqualToString:@"abc"] &&
+                          [[fieldView string] isEqualToString:@"abc"] && typedRange.location == 3 &&
+                          typedRange.length == 0 && parentCapture.keyDownCount == 0;
+            BOOL cursor = fieldView != nil && [fieldView shouldDrawInsertionPoint];
+            if (!(typing && cursor))
+                pvTypeOK = 0;
+
+            NSMenu *oldMainMenu = [NSApp mainMenu];
+            NSMenu *cmdMenu = [[NSMenu alloc] init];
+            NSMenuItem *cmdEditItem = [[NSMenuItem alloc] initWithTitle:@"Edit"
+                                                                 action:nil
+                                                          keyEquivalent:@""];
+            NSMenu *cmdEditMenu = [[NSMenu alloc] initWithTitle:@"Edit"];
+            [cmdEditMenu addItemWithTitle:@"Select All"
+                                   action:@selector(selectAll:)
+                            keyEquivalent:@"a"];
+            [cmdEditItem setSubmenu:cmdEditMenu];
+            [cmdMenu addItem:cmdEditItem];
+            [NSApp setMainMenu:cmdMenu];
+            slice11SendKey(tfParent, @"a", 0, NSCommandKeyMask);
+            NSRange selRange = fieldView != nil ? [fieldView selectedRange] : NSMakeRange(0, 0);
+            BOOL cmdOK = parentKey && popupKey && fieldView != nil && selRange.location == 0 &&
+                         selRange.length == 3 && parentCapture.keyDownCount == 0;
+            [NSApp setMainMenu:oldMainMenu];
+            if (!cmdOK)
+                pvCmdOK = 0;
+
+            slice11SendEscape();
+            BOOL escOK = parentKey && ![tfPop isShown];
+            if (!escOK)
+                pvEscapeOK = 0;
+            if ([tfPop isShown])
+                [tfPop close];
+            [tfParent close];
+        }
+        check("popover_field_typing_and_cursor", pvTypeOK);
+        check("popover_field_cmd_shortcut", pvCmdOK);
+        check("popover_field_escape_closes", pvEscapeOK);
 
         /* Review: class names containing Menu are not menu windows */
         NSWindow *menuParent = slice11Window(150, 150, 420, 320);

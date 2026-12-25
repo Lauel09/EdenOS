@@ -284,8 +284,15 @@ static NSRect _edenClampPopoverFrame(NSRect frame, NSRect visFrame) {
 @end
 
 @implementation _EdenPopoverWindow
-- (BOOL)canBecomeKeyWindow { return NO; }
+- (BOOL)canBecomeKeyWindow { return YES; }
 - (BOOL)canBecomeMainWindow { return NO; }
+- (BOOL)isKeyWindow {
+    if (![self isVisible])
+        return NO;
+    if (_ownerPopover != nil)
+        return [_ownerPopover isShown] && ![_ownerPopover isDetached];
+    return YES;
+}
 - (void)setOwnerPopover:(NSPopover *)popover { _ownerPopover = popover; }
 - (NSPopover *)_ownerPopover { return _ownerPopover; }
 - (void)resignKeyWindow {
@@ -859,6 +866,22 @@ static NSRect _edenClampPopoverFrame(NSRect frame, NSRect visFrame) {
         node = parent;
     }
     return NO;
+}
+
++ (NSWindow *)_edenActivePopoverWindow {
+    NSArray *windows = [NSArray arrayWithArray:[NSApp windows]];
+    for (NSInteger i = (NSInteger)[windows count] - 1; i >= 0; i--) {
+        NSWindow *window = [windows objectAtIndex:(NSUInteger)i];
+        if (![window isKindOfClass:[_EdenPopoverWindow class]])
+            continue;
+        NSPopover *popover = [(id)window _ownerPopover];
+        if (popover == nil || ![popover isShown] || [popover isDetached])
+            continue;
+        if (![window isVisible])
+            continue;
+        return window;
+    }
+    return nil;
 }
 
 + (void)_edenDismissPopoversForEvent:(NSEvent *)event {
