@@ -215,9 +215,8 @@ void dock_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef event) 
         else if (usage == 0xE4)
             g_ctrl_right = (down != 0);
         else if (usage == 0x29 && down != 0) {
-            /* Escape key dismisses context menu and /Applications stack popup */
-            dock_close_ctx();
-            dock_close_stack();
+            /* Escape key dismisses context menu and stack popup via overlay coordinator */
+            dock_overlay_escape_async();
         }
         return;
     }

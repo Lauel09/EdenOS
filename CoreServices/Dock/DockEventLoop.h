@@ -27,7 +27,8 @@ enum {
     DOCK_DIRTY_HOVER = 1u << 6,
     DOCK_DIRTY_RENDER = 1u << 7,
     DOCK_DIRTY_IPC_BADGE = 1u << 8,
-    DOCK_DIRTY_SIGCHLD = 1u << 9
+    DOCK_DIRTY_SIGCHLD = 1u << 9,
+    DOCK_DIRTY_OVERLAY_DISMISS = 1u << 10
 };
 
 typedef struct dock_event_loop {
@@ -42,6 +43,7 @@ typedef struct dock_event_ops {
     void (*on_theme_changed)(void *ctx);
     void (*on_window_list_changed)(void *ctx);
     void (*on_hover_flush)(void *ctx);
+    void (*on_overlay_dismiss)(void *ctx);
     void (*on_render)(void *ctx);
 } dock_event_ops_t;
 

@@ -102,12 +102,14 @@ void dock_render_ctx(void) {
 
 void dock_close_ctx(void) {
     HSUISurfaceWindow *win = NULL;
+    uint64_t close_gen = 0;
     pthread_mutex_lock(&g_lock);
     if (!g_ctx_open) {
         pthread_mutex_unlock(&g_lock);
         return;
     }
     g_ctx_open = 0;
+    close_gen = g_ctx_open_gen;
     g_ctx_needs_order_out = 0;
     g_ctx_tile_idx = -1;
     g_ctx_hover_row = -1;
@@ -120,6 +122,7 @@ void dock_close_ctx(void) {
 
     if (win != NULL)
         (void)HSUISurfaceWindowHide(win);
+    dock_overlay_close_async(DOCK_OVERLAY_CTX, close_gen);
     dock_render();
 }
 
@@ -129,7 +132,7 @@ void dock_open_ctx(int tile_idx) {
     double raw_scale = 1.0;
     HSUITheme theme_snap;
     pthread_mutex_lock(&g_lock);
-    if (tile_idx < 0 || tile_idx >= g_tile_count ||
+    if (g_screen_locked || tile_idx < 0 || tile_idx >= g_tile_count ||
         g_tiles[tile_idx].kind == DOCK_TILE_STACK_APPS ||
         g_tiles[tile_idx].kind == DOCK_TILE_STACK_DOWNLOADS) {
         pthread_mutex_unlock(&g_lock);
@@ -147,11 +150,12 @@ void dock_open_ctx(int tile_idx) {
     int max_h = hm_pt_to_px((double)CTX_MAX_H, sc);
 
     int ctx_x = 0, ctx_y = 0, ctx_w = 0, ctx_h = 0;
+    uint64_t open_gen = 0;
     char target_name[64];
     target_name[0] = '\0';
 
     pthread_mutex_lock(&g_lock);
-    if (tile_idx < 0 || tile_idx >= g_tile_count ||
+    if (g_screen_locked || tile_idx < 0 || tile_idx >= g_tile_count ||
         g_tiles[tile_idx].kind == DOCK_TILE_STACK_APPS ||
         g_tiles[tile_idx].kind == DOCK_TILE_STACK_DOWNLOADS) {
         pthread_mutex_unlock(&g_lock);
@@ -233,6 +237,8 @@ void dock_open_ctx(int tile_idx) {
     g_ctx_x = px;
     g_ctx_y = py;
     g_ctx_open = 1;
+    g_ctx_open_gen++;
+    open_gen = g_ctx_open_gen;
     g_ctx_needs_order_out = 0;
 
     ctx_x = g_ctx_x;
@@ -255,6 +261,11 @@ void dock_open_ctx(int tile_idx) {
 
     dock_render_ctx();
     (void)HSUISurfaceWindowShow(g_ctx_win);
+    dock_overlay_open_async(
+        DOCK_OVERLAY_CTX,
+        CGRectMake(hm_px_to_pt((double)ctx_x, sc), hm_px_to_pt((double)ctx_y, sc),
+                   hm_px_to_pt((double)ctx_w, sc), hm_px_to_pt((double)ctx_h, sc)),
+        HSUISurfaceWindowGetWindowID(g_ctx_win), open_gen);
     dock_render();
     fprintf(stderr, "DOCK: context menu opened tile=%s rect=(%d,%d %dx%d)\n", target_name, ctx_x,
             ctx_y, ctx_w, ctx_h);

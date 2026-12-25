@@ -50,6 +50,7 @@
 #include "eden/EdenDiag.h"
 #include "DockIPC.h"
 #include "DockLayoutMath.h"
+#include "DockOverlayBridge.h"
 #include "DockSurfaceDraw.h"
 
 #define DOCK_MAX_TILES 24
@@ -219,6 +220,7 @@ extern uint64_t g_last_rendered_layout_hash;
 
 extern HSUISurfaceWindow *g_ctx_win;
 extern int g_ctx_open;
+extern uint64_t g_ctx_open_gen;
 extern int g_ctx_x, g_ctx_y, g_ctx_w, g_ctx_h;
 extern int g_ctx_tile_idx;
 extern dock_tile_t g_ctx_target;
@@ -231,6 +233,7 @@ extern HSUIControlsState g_ctx_state;
 
 extern HSUISurfaceWindow *g_stack_win;
 extern int g_stack_open;
+extern uint64_t g_stack_open_gen;
 extern dock_tile_kind_t g_stack_kind;
 extern int g_stack_x, g_stack_y, g_stack_w, g_stack_h;
 extern dock_stack_app_t g_stack_apps[DOCK_MAX_STACK_APPS];
@@ -258,6 +261,7 @@ extern uint32_t g_harmony_family;
 extern uint32_t g_harmony_accent;
 extern uint32_t g_harmony_blur;
 
+extern int g_screen_locked;
 extern int g_ctx_needs_order_out;
 extern int g_dock_bounds_dirty;
 extern int g_dock_rect_dirty;
@@ -277,6 +281,10 @@ uint64_t dock_now_ms(void);
 void dock_signal_event(uint32_t bits);
 void dock_notify_sigchld_from_signal(void);
 void dock_watch_running_tiles(void);
+void dock_overlay_open_async(dock_overlay_kind_t kind, CGRect screen_rect_pt, uint32_t window_id,
+                             uint64_t tag);
+void dock_overlay_close_async(dock_overlay_kind_t kind, uint64_t tag);
+void dock_overlay_escape_async(void);
 
 #include "DockLaunchGuard.h"
 #include "DockProcessWatcher.h"

@@ -22,6 +22,7 @@ typedef struct mock_dock {
     int sls_window_list_calls;
     int disk_reads;
     int hover_flushes;
+    int overlay_dismisses;
     int renders;
 } mock_dock_t;
 
@@ -53,6 +54,9 @@ static void op_wl(void *ctx) {
 static void op_hover(void *ctx) {
     ((mock_dock_t *)ctx)->hover_flushes++;
 }
+static void op_overlay_dismiss(void *ctx) {
+    ((mock_dock_t *)ctx)->overlay_dismisses++;
+}
 static void op_render(void *ctx) {
     ((mock_dock_t *)ctx)->renders++;
 }
@@ -65,6 +69,7 @@ static const dock_event_ops_t kOps = {
     .on_theme_changed = op_theme,
     .on_window_list_changed = op_wl,
     .on_hover_flush = op_hover,
+    .on_overlay_dismiss = op_overlay_dismiss,
     .on_render = op_render,
 };
 
@@ -157,6 +162,13 @@ static void test_topics_and_restart_priority(void) {
     assert(dock_event_loop_dispatch(&loop, &kOps, &m) == 1);
     assert(m.hover_flushes == 1);
     assert(m.sls_window_list_calls == 3);
+
+    /* Overlay dismiss dirty flag closes overlays without SkyLight window list query. */
+    dock_event_loop_mark(&loop, DOCK_DIRTY_OVERLAY_DISMISS);
+    assert(dock_event_loop_dispatch(&loop, &kOps, &m) == 1);
+    assert(m.overlay_dismisses == 1);
+    assert(m.sls_window_list_calls == 3);
+    assert(m.disk_reads == 1);
 
     /* Server restart preempts other dirty flags and returns -1. */
     dock_event_loop_mark(&loop, DOCK_DIRTY_RESTART | DOCK_DIRTY_WIN_LIST | DOCK_DIRTY_THEME);

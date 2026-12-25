@@ -65,6 +65,11 @@ int dock_event_loop_dispatch(dock_event_loop_t *loop, const dock_event_ops_t *op
         need_wl = 1;
     }
 
+    if ((bits & DOCK_DIRTY_OVERLAY_DISMISS) != 0u && ops->on_overlay_dismiss) {
+        ops->on_overlay_dismiss(ctx);
+        did_render = 1;
+    }
+
     if ((bits & DOCK_DIRTY_DISPLAY) != 0u && ops->on_display_changed) {
         ops->on_display_changed(ctx);
         did_render = 1;

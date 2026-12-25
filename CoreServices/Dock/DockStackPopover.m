@@ -249,6 +249,7 @@ void dock_render_stack(void) {
 
 void dock_close_stack(void) {
     HSUISurfaceWindow *win = NULL;
+    uint64_t close_gen = 0;
     dock_tile_kind_t kind = DOCK_TILE_STACK_APPS;
     pthread_mutex_lock(&g_lock);
     if (!g_stack_open) {
@@ -256,6 +257,7 @@ void dock_close_stack(void) {
         return;
     }
     g_stack_open = 0;
+    close_gen = g_stack_open_gen;
     g_stack_hover_idx = -1;
     g_hover_active = 0;
     g_hover_local_x = -1;
@@ -266,6 +268,7 @@ void dock_close_stack(void) {
 
     if (win != NULL)
         (void)HSUISurfaceWindowHide(win);
+    dock_overlay_close_async(DOCK_OVERLAY_STACK, close_gen);
     dock_render();
     fprintf(stderr, "DOCK: %s stack popup closed\n",
             kind == DOCK_TILE_STACK_DOWNLOADS ? "Downloads" : "Applications");
@@ -277,6 +280,10 @@ void dock_open_stack(dock_tile_kind_t kind) {
     double raw_scale = 1.0;
     HSUITheme theme_snap;
     pthread_mutex_lock(&g_lock);
+    if (g_screen_locked) {
+        pthread_mutex_unlock(&g_lock);
+        return;
+    }
     raw_scale = g_backing_scale;
     theme_snap = g_theme;
     pthread_mutex_unlock(&g_lock);
@@ -305,7 +312,12 @@ void dock_open_stack(dock_tile_kind_t kind) {
         box_h = max_h;
 
     int sx = 0, sy = 0;
+    uint64_t open_gen = 0;
     pthread_mutex_lock(&g_lock);
+    if (g_screen_locked) {
+        pthread_mutex_unlock(&g_lock);
+        return;
+    }
     g_stack_kind = kind;
     g_stack_app_count = scanned_count;
     if (scanned_count > 0)
@@ -335,6 +347,8 @@ void dock_open_stack(dock_tile_kind_t kind) {
     g_stack_h = box_h;
     g_stack_hover_idx = -1;
     g_stack_open = 1;
+    g_stack_open_gen++;
+    open_gen = g_stack_open_gen;
     sx = px;
     sy = py;
     pthread_mutex_unlock(&g_lock);
@@ -352,6 +366,11 @@ void dock_open_stack(dock_tile_kind_t kind) {
 
     dock_render_stack();
     (void)HSUISurfaceWindowShow(g_stack_win);
+    dock_overlay_open_async(DOCK_OVERLAY_STACK,
+                            CGRectMake(hm_px_to_pt((double)sx, sc), hm_px_to_pt((double)sy, sc),
+                                       hm_px_to_pt((double)box_w, sc),
+                                       hm_px_to_pt((double)box_h, sc)),
+                            HSUISurfaceWindowGetWindowID(g_stack_win), open_gen);
     dock_render();
     fprintf(stderr, "DOCK: %s stack popup opened count=%d rect=(%d,%d %dx%d)\n",
             kind == DOCK_TILE_STACK_DOWNLOADS ? "Downloads" : "Applications", scanned_count, sx, sy,

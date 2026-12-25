@@ -93,6 +93,7 @@ uint64_t g_last_rendered_layout_hash = 0;
 /* Floating Context Menu window (HM_WIN_LEVEL_POPUP_MENU, HarmonyShellUI chrome) */
 HSUISurfaceWindow *g_ctx_win = NULL;
 int g_ctx_open = 0;
+uint64_t g_ctx_open_gen = 0;
 int g_ctx_x = 0, g_ctx_y = 0, g_ctx_w = CTX_MENU_W, g_ctx_h = 128;
 int g_ctx_tile_idx = -1;
 dock_tile_t g_ctx_target;
@@ -106,6 +107,7 @@ HSUIControlsState g_ctx_state;
 /* Floating Stack Popup window (HM_WIN_LEVEL_POPUP_MENU, HarmonyShellUI chrome) */
 HSUISurfaceWindow *g_stack_win = NULL;
 int g_stack_open = 0;
+uint64_t g_stack_open_gen = 0;
 dock_tile_kind_t g_stack_kind = DOCK_TILE_STACK_APPS;
 int g_stack_x = 0, g_stack_y = 0, g_stack_w = STACK_MAX_W, g_stack_h = STACK_MAX_H;
 dock_stack_app_t g_stack_apps[DOCK_MAX_STACK_APPS];
@@ -133,6 +135,7 @@ uint32_t g_harmony_family = CUIHarmonyThemeFamilyModern;
 uint32_t g_harmony_accent = CUIHarmonyAccentTeal;
 uint32_t g_harmony_blur = 0;
 
+int g_screen_locked = 0;
 int g_ctx_needs_order_out = 0;
 int g_dock_bounds_dirty = 0;
 int g_dock_rect_dirty = 0;
@@ -152,6 +155,10 @@ static int g_tok_menubar = NOTIFY_TOKEN_INVALID;
 static int g_tok_display = NOTIFY_TOKEN_INVALID;
 static int g_tok_theme = NOTIFY_TOKEN_INVALID;
 static int g_tok_restart = NOTIFY_TOKEN_INVALID;
+static dock_overlay_bridge_t *g_overlay_bridge = NULL;
+static uint64_t g_pending_dismiss_ctx_gen = 0;
+static uint64_t g_pending_dismiss_stack_gen = 0;
+static int g_pending_dismiss_tip = 0;
 
 /* Launch bounce animation state */
 int g_bounce_active = 0;
@@ -233,6 +240,73 @@ static void dock_on_proc_exit(pid_t pid, void *ctx) {
     (void)ctx;
     dock_note_app_pid_exit(pid);
     dock_signal_event(DOCK_DIRTY_PROC_EXIT);
+}
+
+static void dock_on_overlay_dismiss(dock_overlay_kind_t kind, HSUIOverlayDismissReason reason,
+                                    uint64_t tag, void *ctx) {
+    (void)ctx;
+    if (reason == HSUI_OVERLAY_DISMISS_MANUAL || reason == HSUI_OVERLAY_DISMISS_SHUTDOWN)
+        return;
+    pthread_mutex_lock(&g_lock);
+    if (kind == DOCK_OVERLAY_CTX)
+        g_pending_dismiss_ctx_gen = (tag != 0u) ? tag : g_ctx_open_gen;
+    else if (kind == DOCK_OVERLAY_STACK)
+        g_pending_dismiss_stack_gen = (tag != 0u) ? tag : g_stack_open_gen;
+    pthread_mutex_unlock(&g_lock);
+    dock_signal_event(DOCK_DIRTY_OVERLAY_DISMISS);
+}
+
+static void dock_on_lock_state_changed(bool locked, void *ctx) {
+    (void)ctx;
+    pthread_mutex_lock(&g_lock);
+    g_screen_locked = locked ? 1 : 0;
+    if (locked) {
+        if (g_ctx_open)
+            g_pending_dismiss_ctx_gen = g_ctx_open_gen;
+        if (g_stack_open)
+            g_pending_dismiss_stack_gen = g_stack_open_gen;
+        if (g_tip_visible)
+            g_pending_dismiss_tip = 1;
+    }
+    pthread_mutex_unlock(&g_lock);
+    if (locked)
+        dock_signal_event(DOCK_DIRTY_OVERLAY_DISMISS);
+}
+
+void dock_overlay_open_async(dock_overlay_kind_t kind, CGRect screen_rect_pt, uint32_t window_id,
+                             uint64_t tag) {
+    if (!g_notify_q)
+        return;
+    dispatch_async(g_notify_q, ^{
+        if (!g_overlay_bridge)
+            return;
+        if (!dock_overlay_bridge_open(g_overlay_bridge, kind, screen_rect_pt, window_id, tag)) {
+            dock_on_overlay_dismiss(kind, HSUI_OVERLAY_DISMISS_LOCKED, tag, NULL);
+        }
+    });
+}
+
+void dock_overlay_close_async(dock_overlay_kind_t kind, uint64_t tag) {
+    if (!g_notify_q)
+        return;
+    dispatch_async(g_notify_q, ^{
+        if (!g_overlay_bridge)
+            return;
+        (void)dock_overlay_bridge_close(g_overlay_bridge, kind, tag);
+    });
+}
+
+void dock_overlay_escape_async(void) {
+    if (!g_notify_q) {
+        dock_close_ctx();
+        dock_close_stack();
+        return;
+    }
+    dispatch_async(g_notify_q, ^{
+        if (!g_overlay_bridge)
+            return;
+        (void)dock_overlay_bridge_escape(g_overlay_bridge);
+    });
 }
 
 uint64_t dock_now_ms(void) {
@@ -468,6 +542,7 @@ static void dock_handle_display_change(int new_w, int new_h, double new_scale) {
     HSUISurfaceWindow *tip_out = NULL;
     HSUISurfaceWindow *ctx_out = NULL;
     HSUISurfaceWindow *stack_out = NULL;
+    uint64_t ctx_gen = 0, stack_gen = 0;
 
     pthread_mutex_lock(&g_lock);
     scale_changed = (fabs(new_scale - g_backing_scale) > 0.01);
@@ -492,12 +567,14 @@ static void dock_handle_display_change(int new_w, int new_h, double new_scale) {
     g_tip_render_w = g_tip_render_h = -1;
     if (g_ctx_open) {
         g_ctx_open = 0;
+        ctx_gen = g_ctx_open_gen;
         g_ctx_tile_idx = -1;
         g_ctx_hover_row = -1;
         ctx_out = g_ctx_win;
     }
     if (g_stack_open) {
         g_stack_open = 0;
+        stack_gen = g_stack_open_gen;
         g_stack_hover_idx = -1;
         stack_out = g_stack_win;
     }
@@ -512,10 +589,14 @@ static void dock_handle_display_change(int new_w, int new_h, double new_scale) {
 
     if (tip_out != NULL)
         (void)HSUISurfaceWindowHide(tip_out);
-    if (ctx_out != NULL)
+    if (ctx_out != NULL) {
         (void)HSUISurfaceWindowHide(ctx_out);
-    if (stack_out != NULL)
+        dock_overlay_close_async(DOCK_OVERLAY_CTX, ctx_gen);
+    }
+    if (stack_out != NULL) {
         (void)HSUISurfaceWindowHide(stack_out);
+        dock_overlay_close_async(DOCK_OVERLAY_STACK, stack_gen);
+    }
 
     dock_render();
     fprintf(stderr, "DOCK: display geometry updated %dx%d scale=%.1f rect=(%d,%d %dx%d)\n", new_w,
@@ -664,6 +745,62 @@ static void dock_ev_on_hover_flush(void *vctx) {
     }
     pthread_mutex_unlock(&g_lock);
     if (should_render)
+        dock_render();
+}
+
+static void dock_ev_on_overlay_dismiss(void *vctx) {
+    (void)vctx;
+    HSUISurfaceWindow *ctx_out = NULL;
+    HSUISurfaceWindow *stack_out = NULL;
+    HSUISurfaceWindow *tip_out = NULL;
+    int need_render = 0;
+
+    pthread_mutex_lock(&g_lock);
+    uint64_t dismiss_ctx = g_pending_dismiss_ctx_gen;
+    uint64_t dismiss_stack = g_pending_dismiss_stack_gen;
+    int dismiss_tip = g_pending_dismiss_tip;
+    g_pending_dismiss_ctx_gen = 0;
+    g_pending_dismiss_stack_gen = 0;
+    g_pending_dismiss_tip = 0;
+
+    if (dismiss_ctx != 0u && g_ctx_open && g_ctx_open_gen == dismiss_ctx) {
+        g_ctx_open = 0;
+        g_ctx_needs_order_out = 0;
+        g_ctx_tile_idx = -1;
+        g_ctx_hover_row = -1;
+        g_ctx_state.hoveredIndex = -1;
+        g_hover_active = 0;
+        g_hover_local_x = -1;
+        g_hover_idx = -1;
+        ctx_out = g_ctx_win;
+        need_render = 1;
+    }
+    if (dismiss_stack != 0u && g_stack_open && g_stack_open_gen == dismiss_stack) {
+        g_stack_open = 0;
+        g_stack_hover_idx = -1;
+        g_hover_active = 0;
+        g_hover_local_x = -1;
+        g_hover_idx = -1;
+        stack_out = g_stack_win;
+        need_render = 1;
+    }
+    if (dismiss_tip && g_tip_visible && g_tip_win != NULL) {
+        g_tip_visible = 0;
+        g_hover_active = 0;
+        g_hover_local_x = -1;
+        g_hover_idx = -1;
+        tip_out = g_tip_win;
+        need_render = 1;
+    }
+    pthread_mutex_unlock(&g_lock);
+
+    if (ctx_out != NULL)
+        (void)HSUISurfaceWindowHide(ctx_out);
+    if (stack_out != NULL)
+        (void)HSUISurfaceWindowHide(stack_out);
+    if (tip_out != NULL)
+        (void)HSUISurfaceWindowHide(tip_out);
+    if (need_render)
         dock_render();
 }
 
@@ -860,6 +997,17 @@ int main(int argc, char **argv) {
                                            (void)tok;
                                            dock_signal_event(DOCK_DIRTY_RESTART);
                                        });
+        dispatch_sync(g_notify_q, ^{
+            g_overlay_bridge = dock_overlay_bridge_create(
+                g_notify_q, NULL, HSUI_OVERLAY_OPENED_TOPIC, CA_SHIELD_STATE_NOTIFY_NAME,
+                HSUI_INPUT_GRAB_DISMISSED_TOPIC, dock_on_overlay_dismiss,
+                dock_on_lock_state_changed, NULL);
+            if (g_overlay_bridge && dock_overlay_bridge_is_locked(g_overlay_bridge)) {
+                pthread_mutex_lock(&g_lock);
+                g_screen_locked = 1;
+                pthread_mutex_unlock(&g_lock);
+            }
+        });
     }
 
     ca_msg_win_list_rep_t wl;
@@ -907,6 +1055,7 @@ int main(int argc, char **argv) {
         .on_theme_changed = dock_ev_on_theme,
         .on_window_list_changed = dock_ev_on_win_list,
         .on_hover_flush = dock_ev_on_hover_flush,
+        .on_overlay_dismiss = dock_ev_on_overlay_dismiss,
         .on_render = dock_ev_on_render,
     };
 
@@ -981,7 +1130,11 @@ int main(int argc, char **argv) {
         (void)notify_cancel(g_tok_restart);
     if (g_notify_q != NULL) {
         dispatch_sync(g_notify_q, ^{
-                      });
+            if (g_overlay_bridge != NULL) {
+                dock_overlay_bridge_destroy(g_overlay_bridge);
+                g_overlay_bridge = NULL;
+            }
+        });
     }
     if (g_proc_watcher) {
         dock_proc_watcher_destroy(g_proc_watcher);
