@@ -99,11 +99,17 @@ tools/pipeline-selftest.sh --no-qemu
 ## Contributing
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md) first, then [AGENTS.md](AGENTS.md) for
-the project rules. Compiled code is C, C++, Objective-C, Swift or Denim.
+the project rules. Contributions are accepted under the
+[contributor terms](CONTRIBUTOR-TERMS.md). Compiled code is C, C++, Objective-C, Swift or Denim.
 
 ## License
 
 Files written for EdenOS are under the
-[Mozilla Public License 2.0](LICENSES/MPL-2.0.txt). Imported components keep
-their own licenses, listed in [LICENSES.md](LICENSES.md). The EdenOS name and
-logo are covered by the [trademark policy](TRADEMARK.md).
+[Mozilla Public License 2.0](LICENSES/MPL-2.0.txt). You may use, test, change,
+share and sell them. If you distribute them, changed or not, you must make the
+source of those files available under the same license. [LICENSE](LICENSE)
+explains this in plain words. Three applications, Atlas, Pulse and Beacon,
+are under the [GNU GPL 3.0](LICENSES/GPL-3.0.txt) with an
+[exception](LICENSES/EdenOS-app-exception.txt) for system libraries. Imported components keep
+their own licenses, listed in [LICENSES.md](LICENSES.md). The EdenOS and
+Harmony names and the logo are covered by the [trademark policy](TRADEMARK.md).

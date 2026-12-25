@@ -35,7 +35,11 @@ original names and attribution.
 | `Frameworks/Foundation`, `Frameworks/CoreFoundation.old`, `Frameworks/CoreServices` | Copyright-notice lists; per-file headers govern | `<dir>/LICENSE.txt` |
 | UEFI loader `tools/bootloader/xnu-loader`, from [PureDarwin/xnu-loader](https://github.com/PureDarwin/xnu-loader) (with `gnu-efi` `inc/`+`lib/` subset from [ncroxon/gnu-efi](https://github.com/ncroxon/gnu-efi)) | BSD-3-Clause (font: TTYP0; EdenOS glue in `edenos/`: MPL-2.0) | `tools/bootloader/xnu-loader/LICENSE`, `tools/bootloader/xnu-loader/gnu-efi/licenses/LICENSE.efilib` |
 | HID over I2C (`Kernel/Extensions/{PDI2CFamily,PDI2CHID,PDDesignWareI2C}`, `IOACPIFamily/PDACPII2C.cpp`), from the [PureDarwin](https://github.com/PureDarwin/PureDarwin) project, which this code is based on | MIT (`PDI2CFamily`, `PDI2CHID`); MPL-2.0 OR BSD-2-Clause and MPL-2.0 (the rest) | `Kernel/_PROVENANCE`, `LICENSES/MIT.txt`, `LICENSES/BSD-2-Clause.txt`, `LICENSES/MPL-2.0.txt` |
+| Eden applications: Atlas (`CoreServices/Filer`), `Applications/Pulse`, `Applications/Beacon` | GPL-3.0-only with the EdenOS app exception | `LICENSES/GPL-3.0.txt`, `LICENSES/EdenOS-app-exception.txt`; file headers |
+| `CoreServices/Filer`: parts of `FilerMain.m` from the ravynOS Filer (Jack Davenport) | BSD-2-Clause | `LICENSES/BSD-2-Clause-Filer.txt` |
+| `CoreServices/Filer/filer.png` | Imported unchanged from ravynOS; upstream terms, not GPL-3.0 | ravynOS `CoreServices/Filer/filer.png` |
 | Eden-original code (files written in this fork, e.g. `tools/`, new kexts, Eden frameworks and probes) | MPL-2.0 | `LICENSES/MPL-2.0.txt`; `SPDX-License-Identifier: MPL-2.0` header |
+| Other Eden-original code (files written in this fork, e.g. `tools/`, new kexts, Eden frameworks and probes) | MPL-2.0 | `LICENSES/MPL-2.0.txt`; `SPDX-License-Identifier: MPL-2.0` header |
 
 ## What this means for redistribution and rebranding
 
@@ -50,25 +54,32 @@ original names and attribution.
   notices and conditions travel with the files.
 - APSL components: keep the license header in every file; when
   distributing modifications, honor APSL’s source-availability terms.
-- Eden-original files are MPL-2.0 (file-level copyleft): anyone may use,
+- Except for the three applications above, Eden-original files are MPL-2.0
+  (file-level copyleft): anyone may use,
   modify and ship them, in any product; a shipped modified Eden file
   must have its source made available under MPL-2.0. Their own separate
   files stay under their own terms. Without the "Incompatible With
   Secondary Licenses" notice, so GPL projects can use them too.
-- Every new Eden file starts with `SPDX-License-Identifier: MPL-2.0`,
+- The three Eden applications are GPL-3.0-only: whoever ships one of them
+  must offer the source of the whole application. The exception lets them
+  link and ship with system libraries under other licenses. Do not move
+  code from them into MPL-2.0 files without the maintainer's approval.
+- Outside those applications, every new Eden file starts with
+  `SPDX-License-Identifier: MPL-2.0`,
   then the contributor's name, email and the year, in the
   file's comment syntax ([CONTRIBUTING.md](CONTRIBUTING.md), "File
   header"). Files edited inside Apple, FreeBSD or
   other imported code keep their original license; never add MPL there.
-- Outside contributions carry a DCO sign-off (`git commit -s`).
+- Outside contributions carry a sign-off (`git commit -s`) and are made
+  under the [contributor terms](CONTRIBUTOR-TERMS.md).
 - Rebranding checklist: change product-name strings, installer/volume
   names, and logos freely; do **not** rename Apple-compatibility paths
   (`/System/Library/…`, install names, Mach-O identifiers) — those are
   functional ABI, not branding. Do not use contributor names or marks
   to imply endorsement (BSD-3-Clause §3 for the ISO code; keep all
   other notices intact).
-- `AGENTS.md` additionally forbids copying GPL-licensed code into this
-  tree as a project rule, independent of the legal analysis above.
+- `AGENTS.md` additionally forbids copying third-party GPL-licensed code
+  into this tree as a project rule, independent of the legal analysis above.
 
 When adding an imported component, add its `_PROVENANCE` entry and a
 row above in the same commit.
