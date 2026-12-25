@@ -21,10 +21,12 @@ HSUI_LIB     := $(HSUI_OBJ_DIR)/libHarmonyShellUI.a
 
 HSUI_HEADERS := \
 	HarmonyShellUI.h \
-	HSUITheme.h
+	HSUITheme.h \
+	HSUICanvas.h
 
 HSUI_SRCS := \
-	HSUITheme.m
+	HSUITheme.m \
+	HSUICanvas.m
 
 HSUI_OBJS := $(patsubst %.m,$(HSUI_OBJ_DIR)/%.o,$(HSUI_SRCS))
 
@@ -39,11 +41,11 @@ HSUI_CFLAGS := \
 	-Wno-unused-parameter -Wno-nullability-completeness \
 	-I$(CURDIR) \
 	-I$(EDEN_ROOT)/include \
+	-iframework $(HSUI_SYSROOT)/System/Library/Frameworks \
+	-iframework $(HSUI_SYSROOT)/System/Library/PrivateFrameworks \
 	-I$(EDEN_ROOT)/Frameworks \
 	-I$(EDEN_ROOT)/PrivateFrameworks \
-	-iframework $(HSUI_SDKROOT)/System/Library/Frameworks \
-	-iframework $(HSUI_SYSROOT)/System/Library/Frameworks \
-	-iframework $(HSUI_SYSROOT)/System/Library/PrivateFrameworks
+	-iframework $(HSUI_SDKROOT)/System/Library/Frameworks
 
 .PHONY: all install clean
 
@@ -51,6 +53,9 @@ all: $(HSUI_LIB)
 
 $(HSUI_OBJ_DIR):
 	@mkdir -p $(HSUI_OBJ_DIR)
+
+$(HSUI_OBJ_DIR)/HSUICanvas.o: HSUICanvas.m $(HSUI_HEADERS) | $(HSUI_OBJ_DIR)
+	$(EDEN_CC) $(HSUI_CFLAGS) -fno-objc-arc -c $< -o $@
 
 $(HSUI_OBJ_DIR)/%.o: %.m $(HSUI_HEADERS) | $(HSUI_OBJ_DIR)
 	$(EDEN_CC) $(HSUI_CFLAGS) -c $< -o $@
