@@ -324,6 +324,32 @@ crash-report pattern. Host log:
 `../build/evidence/appkit-2-gesture-recognizers-host.log`. Arm64 HVF log:
 `../build/evidence/appkit-2-gesture-recognizers-arm64.log`.
 
+## Colliding cursor, dragging image component and scrubber attributes (slice 10h)
+
+- `appkit_nscursor_test.m` (23 checks) — image/hotSpot init, derived
+  hint init, plain defaults, flags, no-op mouse events, non-nil initial
+  cursor, `set`/`push`/instance+class `pop` stack state, absent
+  `copyWithZone:` with raising `copy`, and keyed-archive roundtrips for
+  image size, hotSpot, flags and nil-image flags. Host runner uses
+  `requiringSecureCoding:NO` archives; EdenOS stores the image size
+  descriptor because its empty NSImage TIFF archive payload decodes nil.
+- `appkit_nsdraggingimagecomponent_test.m` (13 checks) — icon/label key
+  constants, factory and custom-init defaults, contents identity, frame,
+  key updates, identity equality and absent `copyWithZone:`. Existing
+  implementation already matched; no source change.
+- `appkit_nsscrubberlayoutattributes_test.m` (20 checks) — init/factory
+  defaults (`itemIndex -1`, alpha 1, zero frame, escapes NO), negative
+  factory index, setters, equality/hash over itemIndex/frame/alpha/
+  escapes, non-class inequality, distinct equal copy preserving and
+  isolating fields. Escapes accessor is declared conditionally for the
+  host SDK under `EDEN_SCRUBBER_LAYOUT_ATTRIBUTES_ESCAPES_API`.
+  Host log: `../build/evidence/appkit-2-cursor-drag-scrubber-host.log`;
+  arm64 HVF log:
+  `../build/evidence/appkit-2-cursor-drag-scrubber-arm64.log`.
+- Deferred: `NSHapticFeedbackManager` (host uses
+  `NSTrackpadHapticFeedbackPerformer`, no recorder keys); `NSAppearance`
+  (waiting on the Harmony shell rewrite).
+
 ## Colliding color-space, gradient and image-symbol configuration (slice 10g)
 
 - `appkit_nscolorspace_test.m` (17 checks) — sRGB/gray/CMYK/P3/gamma22
