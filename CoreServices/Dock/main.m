@@ -3401,7 +3401,7 @@ static void dock_update_tooltip_locked(int show, const char *text, int anchor_lo
             g_dark_mode ? SLBackdropAppearanceDark : SLBackdropAppearanceLight,
             g_harmony_blur ? (float)(20.0 * sc) : 0.0f,
             (float)(((g_harmony_family == CUIHarmonyThemeFamilyClassic) ? 4.0 : 8.0) * sc), -1.0f);
-        (void)SLSSetWindowShadowAndRimParameters(g_cid, g_tip_wid, 10.0 * sc, 0.28, 0, 3.0 * sc, 1);
+        (void)SLSSetWindowShadowAndRimParameters(g_cid, g_tip_wid, 10.0, 0.28, 0, 3, 1);
     }
 
     if (content_changed) {
@@ -3535,9 +3535,9 @@ static void dock_render_locked(void) {
                                                g_dark_mode ? SLBackdropAppearanceDark
                                                            : SLBackdropAppearanceLight,
                                                blur_r, corner_r, -1.0f);
-            (void)SLSSetWindowShadowAndRimParameters(
-                g_cid, g_pill_wid, (is_classic ? 10.0 : 18.0) * sc, is_classic ? 0.24 : 0.34, 0,
-                (is_classic ? 3.0 : 6.0) * sc, 1);
+            (void)SLSSetWindowShadowAndRimParameters(g_cid, g_pill_wid, is_classic ? 10.0 : 18.0,
+                                                     is_classic ? 0.24 : 0.34, 0,
+                                                     is_classic ? 3 : 6, 1);
         }
     }
 
@@ -3672,7 +3672,7 @@ static void dock_render_ctx_locked(void) {
                                        g_dark_mode ? SLBackdropAppearanceDark
                                                    : SLBackdropAppearanceLight,
                                        ctx_blur, ctx_rad, -1.0f);
-    (void)SLSSetWindowShadowAndRimParameters(g_cid, g_ctx_wid, 14.0 * sc, 0.32, 0, 5.0 * sc, 1);
+    (void)SLSSetWindowShadowAndRimParameters(g_cid, g_ctx_wid, 14.0, 0.32, 0, 5, 1);
 
     int W = g_ctx_w, H = g_ctx_h;
     if (dock_ensure_surface_size(&g_ctx_surf, &g_ctx_surf_w, &g_ctx_surf_h, g_ctx_wid, W, H) != 0)
@@ -4005,8 +4005,7 @@ static void dock_render_stack_locked(void) {
         g_dark_mode ? SLBackdropAppearanceDark : SLBackdropAppearanceLight,
         g_harmony_blur ? (float)(24.0 * sc_mat) : 0.0f,
         (float)(((g_harmony_family == CUIHarmonyThemeFamilyClassic) ? 6.0 : 14.0) * sc_mat), -1.0f);
-    (void)SLSSetWindowShadowAndRimParameters(g_cid, g_stack_wid, 18.0 * sc_mat, 0.36, 0,
-                                             6.0 * sc_mat, 1);
+    (void)SLSSetWindowShadowAndRimParameters(g_cid, g_stack_wid, 18.0, 0.36, 0, 6, 1);
 
     int W = g_stack_w, H = g_stack_h;
     if (dock_ensure_surface_size(&g_stack_surf, &g_stack_surf_w, &g_stack_surf_h, g_stack_wid, W,
