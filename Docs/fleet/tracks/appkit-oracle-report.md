@@ -324,6 +324,27 @@ crash-report pattern. Host log:
 `../build/evidence/appkit-2-gesture-recognizers-host.log`. Arm64 HVF log:
 `../build/evidence/appkit-2-gesture-recognizers-arm64.log`.
 
+## Colliding color-space, gradient and image-symbol configuration (slice 10g)
+
+- `appkit_nscolorspace_test.m` (17 checks) — sRGB/gray/CMYK/P3/gamma22
+  singleton models, component counts and name, cached identity, CG backing
+  presence, `initWithCGColorSpace:` reference preservation and equality with
+  the original space, RGB/gray inequality, and NULL CG init returning nil.
+- `appkit_nsgradient_test.m` (22 checks) — two-stop locations, midpoint/
+  quarter interpolation, clamps below/above, three-stop equal spacing and
+  midpoint interpolation, custom locations, explicit color-space identity,
+  value equality for separate/starting-vs-array gradients, stop/color
+  inequality, and same-identity copy with equality.
+- `appkit_nsimagesymbolconfiguration_test.m` (25 checks) — full and
+  point/weight factories, sentinel scale/weight defaults, scale-only,
+  multicolor and bare-init defaults, hierarchical color-preserving array,
+  palette array, apply scale/multicolor preserving unspecified fields,
+  palette/hierarchical last-wins color merge, distinct equal copy, field
+  inequality and hierarchical-vs-palette inequality.
+  Host log: `../build/evidence/appkit-2-color-gradient-symbol-host.log`;
+  arm64 HVF log:
+  `../build/evidence/appkit-2-color-gradient-symbol-arm64.log`.
+
 ## Colliding collection-layout section, configuration and attributes (slice 10f)
 
 - `appkit_nscollectionlayoutsection_test.m` (24 checks) — copied group,
