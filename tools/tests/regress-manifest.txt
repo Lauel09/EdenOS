@@ -41,6 +41,7 @@ tier0 | APPKIT-2-sharing-speech-color | host | sh tools/tests/HB-APPKIT-2-sharin
 tier0 | APPKIT-2-text-content | host | sh tools/tests/HB-APPKIT-2-text-content-gate.sh --host-only
 tier0 | APPKIT-2-text-layout | host | sh tools/tests/HB-APPKIT-2-text-layout-gate.sh --host-only
 tier0 | APPKIT-2-insertion-indicator | host | sh tools/tests/HB-APPKIT-2-insertion-indicator-gate.sh --host-only
+tier0 | APPKIT-2-shadow-glyph-tab-list | host | sh tools/tests/HB-APPKIT-2-shadow-glyph-tab-list-gate.sh --host-only
 tier0 | METAL-3-apisurface | host | sh tools/tests/HB-METAL-3-apisurface-gate.sh --host-only
 tier0 | METAL-3-mtltrace | host | sh tools/tests/HB-METAL-3-mtltrace-gate.sh
 tier0 | METAL-air-ops | host | sh tools/tests/HB-METAL-air-ops-gate.sh --host-only
@@ -339,6 +340,7 @@ tier1 | APPKIT-2-sharing-speech-color | arm64 | sh tools/tests/HB-APPKIT-2-shari
 tier1 | APPKIT-2-text-content | arm64 | sh tools/tests/HB-APPKIT-2-text-content-gate.sh --arch {ARCH}
 tier1 | APPKIT-2-text-layout | arm64 | sh tools/tests/HB-APPKIT-2-text-layout-gate.sh --arch {ARCH}
 tier1 | APPKIT-2-insertion-indicator | arm64 | sh tools/tests/HB-APPKIT-2-insertion-indicator-gate.sh --arch {ARCH}
+tier1 | APPKIT-2-shadow-glyph-tab-list | arm64 | sh tools/tests/HB-APPKIT-2-shadow-glyph-tab-list-gate.sh --arch {ARCH}
 tier1 | METAL-3-apisurface | arm64 | sh tools/tests/HB-METAL-3-apisurface-gate.sh --arch {ARCH}
 tier1 | METAL-air-ops | arm64 | sh tools/tests/HB-METAL-air-ops-gate.sh --arch {ARCH}
 tier1 | APP-FIREFOX-4-workspace-ax | arm64 | sh tools/tests/HB-APP-firefox-4-workspace-ax-gate.sh --arch {ARCH}

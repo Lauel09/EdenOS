@@ -22,6 +22,7 @@ APPKIT_EXPORT NSString *NSTabColumnTerminatorsAttributeName;
 @interface NSTextTab : NSObject <NSCoding, NSCopying> {
     NSTextTabType _type;
     float _location;
+    NSDictionary *_options;
 }
 
 - (id)initWithTextAlignment:(NSTextAlignment)alignment location:(CGFloat)location options:(NSDictionary *)options;

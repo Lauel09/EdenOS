@@ -6,24 +6,40 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
-#import <Foundation/NSObject.h>
+#import <Foundation/Foundation.h>
+#import <CoreGraphics/CoreGraphics.h>
 #import <AppKit/NSFont.h>
 
-typedef int NSCharacterCollection;
+typedef NS_ENUM(NSUInteger, NSCharacterCollection) {
+    NSIdentityMappingCharacterCollection = 0,
+    NSAdobeCNS1CharacterCollection = 1,
+    NSAdobeGB1CharacterCollection = 2,
+    NSAdobeJapan1CharacterCollection = 3,
+    NSAdobeJapan2CharacterCollection = 4,
+    NSAdobeKorea1CharacterCollection = 5,
+};
 
-@interface NSGlyphInfo : NSObject {
-    unsigned _identifier;
+@interface NSGlyphInfo : NSObject <NSCopying> {
+    NSUInteger _identifier;
     NSCharacterCollection _collection;
     NSString *_glyphName;
+    NSString *_baseString;
 }
 
-+ (NSGlyphInfo *)glyphInfoWithCharacterIdentifier:(unsigned int)identifier collection:(NSCharacterCollection)collection baseString:(NSString *)baseString;
++ (nullable NSGlyphInfo *)glyphInfoWithCharacterIdentifier:(NSUInteger)identifier
+                                                 collection:(NSCharacterCollection)collection
+                                                 baseString:(nullable NSString *)baseString;
++ (nullable NSGlyphInfo *)glyphInfoWithGlyph:(NSGlyph)glyph
+                                     forFont:(nullable NSFont *)font
+                                  baseString:(nullable NSString *)baseString;
++ (nullable NSGlyphInfo *)glyphInfoWithGlyphName:(nullable NSString *)glyphName
+                                         forFont:(nullable NSFont *)font
+                                      baseString:(nullable NSString *)baseString;
 
-+ (NSGlyphInfo *)glyphInfoWithGlyph:(NSGlyph)glyph forFont:(NSFont *)font baseString:(NSString *)baseString;
-+ (NSGlyphInfo *)glyphInfoWithGlyphName:(NSString *)glyphName forFont:(NSFont *)font baseString:(NSString *)baseString;
-
-- (unsigned int)characterIdentifier;
-- (NSCharacterCollection)characterCollection;
-- (NSString *)glyphName;
+@property (readonly) CGGlyph glyphID;
+@property (readonly, copy, nullable) NSString *baseString;
+@property (readonly, copy, nullable) NSString *glyphName;
+@property (readonly) NSUInteger characterIdentifier;
+@property (readonly) NSCharacterCollection characterCollection;
 
 @end

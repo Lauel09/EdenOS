@@ -50,16 +50,17 @@ static NSMutableDictionary *_namedColorLists = nil;
 }
 
 -init {
-    [super init];
-    _isEditable = NO;
-    return self;
+    return [self initWithName:nil];
 }
 
 -initWithName:(NSString *)name fromFile:(NSString *)path
 {
+    self = [super init];
+    if (self == nil)
+        return nil;
     _name = [name copy];
     _path = [path copy];
-    _isEditable = NO;
+    _isEditable = (path == nil);
 
     if (_path != nil) {
         BOOL isDir;

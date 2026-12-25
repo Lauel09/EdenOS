@@ -30,7 +30,12 @@ typedef enum {
     NSRightTextAlignment,
     NSCenterTextAlignment,
     NSJustifiedTextAlignment,
-    NSNaturalTextAlignment
+    NSNaturalTextAlignment,
+    NSTextAlignmentLeft = NSLeftTextAlignment,
+    NSTextAlignmentRight = NSRightTextAlignment,
+    NSTextAlignmentCenter = NSCenterTextAlignment,
+    NSTextAlignmentJustified = NSJustifiedTextAlignment,
+    NSTextAlignmentNatural = NSNaturalTextAlignment
 } NSTextAlignment;
 
 enum {

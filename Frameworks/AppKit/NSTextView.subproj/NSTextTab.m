@@ -40,13 +40,32 @@ NSString *NSTabColumnTerminatorsAttributeName = @"NSTabColumnTerminatorsAttribut
             }
             break;
     }
-    return [self initWithType: type location: location];
+    self = [self initWithType:type location:location];
+    if (self != nil) {
+        [_options release];
+        _options = [options copy];
+    }
+    return self;
 }
 
 -initWithType:(NSTextTabType)type location:(float)location {
-   _type=type;
-   _location=location;
+   self = [super init];
+   if (self != nil) {
+      _type=type;
+      _location=location;
+      if (type == NSDecimalTabStopType) {
+         _options = [[NSDictionary alloc] initWithObjectsAndKeys:
+            [NSCharacterSet decimalDigitCharacterSet], NSTabColumnTerminatorsAttributeName, nil];
+      } else {
+         _options = [[NSDictionary alloc] init];
+      }
+   }
    return self;
+}
+
+- (void)dealloc {
+   [_options release];
+   [super dealloc];
 }
 
 - (id)initWithCoder:(NSCoder *)aDecoder
@@ -93,7 +112,7 @@ NSString *NSTabColumnTerminatorsAttributeName = @"NSTabColumnTerminatorsAttribut
             alignment = NSCenterTextAlignment;
             break;
         case NSDecimalTabStopType:
-            alignment = NSRightTextAlignment;
+            alignment = NSNaturalTextAlignment;
             break;
     }
     
@@ -101,7 +120,7 @@ NSString *NSTabColumnTerminatorsAttributeName = @"NSTabColumnTerminatorsAttribut
 }
 
 -(NSDictionary *)options {
-    return [NSDictionary dictionary];
+    return _options != nil ? _options : [NSDictionary dictionary];
 }
 
 -(NSTextTabType)tabStopType {

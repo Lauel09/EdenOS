@@ -26,5 +26,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)setShadowBlurRadius:(float)radius;
 
 - (void)set;
+- (instancetype)initWithShadow:(NSShadow *)shadow;
 
 @end
