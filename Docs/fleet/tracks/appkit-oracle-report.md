@@ -324,6 +324,29 @@ crash-report pattern. Host log:
 `../build/evidence/appkit-2-gesture-recognizers-host.log`. Arm64 HVF log:
 `../build/evidence/appkit-2-gesture-recognizers-arm64.log`.
 
+## Colliding shadow, glyph, text-tab and color-list values (slice 10c)
+
+- `appkit_nsshadow_test.m` (20 checks) — default zero offset/blur and
+  calibrated RGB black alpha-1/3 color, property round-trips, distinct equal
+  independent copy, value equality/hash on offset/blur/color, unequal
+  differences/non-shadow, and host-only `initWithShadow:` (declared in a
+  conditional category under the guest header guard).
+- `appkit_nsglyphinfo_test.m` (24 checks) — character-collection enum values,
+  CID factory properties/baseString/glyphID, non-nil empty-base behavior
+  (host; reference expected nil), glyph-name factory requiring a non-nil font
+  and non-empty name, glyph factory, identity-unequal factory instances,
+  same-identity copy and CID/named inequality.
+- `appkit_nstexttab_test.m` (25 checks) — modern center alignment/location/
+  options/type, legacy left/right/center/decimal mappings including host
+  decimal -> Natural alignment and decimal column-terminator option, default
+  init, custom modern options, same-identity copy and type/location equality.
+- `appkit_nscolorlist_test.m` (20 checks) — in-memory/raw/nil-file editable
+  state, ordered insertion, identity lookups, replacement order, insertion at
+  index, removal, and nil-key NSInvalidArgumentException.
+  Host log: `../build/evidence/appkit-2-shadow-glyph-tab-list-host.log`;
+  arm64 HVF log:
+  `../build/evidence/appkit-2-shadow-glyph-tab-list-arm64.log`.
+
 ## Colliding collection layout value classes (slice 10b)
 
 - `appkit_nscollectionlayoutdimension_test.m` (11 checks) — all four dimension
