@@ -132,7 +132,7 @@ One entry for each ticket: commit, test log before the change, test log after it
   - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-2b/APP-VSCODIUM-ITERM2-FSEVENTS-2_after-arm64.log`
 - **Review result:** Pending independent review.
 
-### `BUILD-AUDIT-504` — Build-system & clean-clone portability audit + `STAB-2k` (slice 1 `READY FOR REVIEW`)
+### `BUILD-AUDIT-504` — Build-system & clean-clone portability audit + `STAB-2k` (slice 1 `READY FOR REVIEW`; slice 2 finding 3 fix `READY FOR REVIEW` in `d6159cdb8`, findings 1+2 blocked on `tools/build-pdfium-upstream.sh`, owned by `AMD64-BUILD-1`)
 - **Date / Branch:** 2026-12-24, branch `track/stability`; slice 1 commit `d405e6e19`, slice 2 commit `44a185e86`, slice 3 commit `9b5919bf1`.
 - **Scope audited:** Recent `STAB-2a`/`2b`/`2c` & `P1-LIVE-71` commits, `tools/build*.sh`, `tools/mkimage.sh`, `tools/cold-build-gate.sh`, top-level `Makefile` & `CMakeLists.txt`, `cmake/targets/60-desktop-stack.cmake`, `Libraries/SwiftOverlays/`, full `python3 tools/macbuild-audit.py` scan, and `STAB-2k` (`BUILD-AUDIT-490` not present on branch; `STAB-2k` was still `OPEN` and folded into this audit).
 - **Bugs found & fixed:**
@@ -175,7 +175,7 @@ One entry for each ticket: commit, test log before the change, test log after it
     - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/p2-live-63-fakepass-before-amd64.log`
     - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/p2-live-63-fakepass-after-amd64-fail.log`
     - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/p2-live-63-full-after-arm64.log`
-- **Slice 2 fix round (round 2/3, 2026-12-25, slot #11, uncommitted per slot rules):**
+- **Slice 2 fix round (round 2/3, 2026-12-25, slot #11, commit `d6159cdb8` on `track/stability`):**
   - **Finding fixed (finding 3 of review `1225-031633-code-f990ff9cb`, range `d405e6e19..f990ff9cb`):** dropped the arm64-only `if [ "$arch" = "arm64" ]` guards in `tools/build-attributegraph.sh` (`build_arch`) and moved `release_lock` + `trap - EXIT` past the `nm -gU` exported symbol audit so every arch acquires `buildlock` before staging and releases after the audit (identical logic for `arm64` and `amd64`, zero new env knobs, zero hardcoded paths). Added host-only `tier0` gate `tools/tests/HB-BUILD-attributegraph-buildlock-gate.sh` and registered it in `tools/tests/regress-manifest.txt` (`BUILD-attributegraph-buildlock`). Also restored work-items table row 8 (`BUILD-AUDIT-521`) per snapshot review finding 3.
   - **Verification:** `sh -n`, `tools/fleet/verify-code.sh`, `tools/fleet/check-format.sh`, and `python3 tools/macbuild-audit.py --host-portability` PASS (`0` findings). Gate failed check (a) on the unfixed tree (`FAILS=1`) and passes after (`FAILS=0`, proving unconditional staging+audit lock call site, real mutual exclusion of verbatim `acquire_lock`/`release_lock` across concurrent holders, and `sh -n`).
   - **Evidence logs (slice 2 fix round):**
