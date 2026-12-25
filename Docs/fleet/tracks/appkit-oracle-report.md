@@ -443,6 +443,74 @@ crash-report pattern. Host log:
   `CoreServices/SkyLightServer/SkyLightServer.c` untouched.
   PR #13 CI: PASS for code commit `6874364c7` (run 51784023660, ubuntu-latest and macos-latest structure jobs green; https://github.com/Lauel09/EdenOS/actions/runs/51784023660).
 
+## Slice 10j review follow-up 2 (per-arch NSTextAlignment, archived alignment, SDK test)
+
+- **Per-architecture `NSTextAlignment`:** `Frameworks/AppKit/NSTextAlignmentSupport.h`
+  (installed in `HEADERS`) defines `EDEN_TARGET_ABI_USES_IOS_VALUES` and the enum
+  matching the SDK: arm64 `Left=0, Center=1, Right=2, Justified=3, Natural=4`;
+  x86_64 `Left=0, Right=1, Center=2, Justified=3, Natural=4`. `NSText.h`
+  includes the support header and keeps legacy `NS*TextAlignment` aliases.
+- **Archived alignment helpers:** one helper pair
+  `NSTextAlignmentFromArchivedValue`/`NSTextAlignmentToArchivedValue` converts
+  legacy archive values (`Right=1, Center=2` on both architectures) and is used
+  by `NSCell.m:112` (`NSCellFlags2` bits 26..28), `NSParagraphStyle.m` decode
+  (`NSAlignment` first, then legacy `Alignment`) and encode (`NSAlignment`), and
+  duplicate `PrivateFrameworks/UIFoundation/UIFoundation.{h,m}` (also defaults
+  alignment to Left when the host archive omits the key). The gate rebuilds
+  UIFoundation privately because its duplicate `NSParagraphStyle` was winning
+  runtime archive decode.
+- **Raw alignment audit:** `NSCell.m:112`; `NSParagraphStyle.m` coder;
+  `UIFoundation.m` duplicate coder and `UIFoundation.h` enum;
+  `tools/tests/HB-L4-privfw-probe.m` nib fixture (now archived Center literal
+  `2`); `NSTextTab.m` maps named `NSTextAlignment` constants to/from
+  `NSTextTabType` (`Right=1`, `Center=2`); internal
+  named-constant use in `NSTypesetter_concrete.m`, `NSTextView.m`,
+  `NSStringDrawer.m` and `NSLayoutManager.m`; CoreText `CTTextAlignment`
+  (`Right=1, Center=2`) in `CTParagraphStyle.m`, `CTTextTab.m` and `CTLine.m`
+  has no AppKit-to-CoreText alignment bridge found.
+- **Enum value comparison (8 enums changed in `6874364c7`):**
+  `NSBezierPathElement`, `NSLineCapStyle`, `NSLineJoinStyle`, `NSWindingRule`,
+  `NSGradientDrawingOptions`, `NSTextListOptions`, `NSTextTabType` and
+  `NSTextAlignment` match the macOS SDK's arm64 and x86_64 headers and EdenOS
+  headers via compile-time `_Static_assert`s and underlying-width checks
+  (`tools/tests/apitests/appkit/appkit_enum_values_arch_check.m`). SDK arm64 and
+  x86_64 checks PASS; guest arm64 compile PASS; amd64 compile PASS.
+- **Archive and drawing oracles:** `appkit_nstextalignment_archive_test.m`
+  generates host fixtures (`--write-fixtures`) for host-made text field cell
+  (colors nil, ~495 B) and paragraph style archives across all five alignments
+  and decodes them with 10 checks; `appkit_nstextalignment_draw_test.m` renders
+  centered and right labels offscreen and checks 4 ink positions. Before log
+  at `6874364c7`/`e5e4e457f`:
+  `../build/evidence/appkit-2-nstextalignment-before-arm64.log` — host archive
+  10/draw 4/SDK enum PASS; arm64 archive `rc=1 checks=10` with 7 FAILs
+  (`cell_archive_right`, `cell_archive_center`,
+  `paragraph_archive_left/right/center/justified/natural`), draw 4/4 PASS,
+  `GATE_RC=1`. After log:
+  `../build/evidence/appkit-2-nstextalignment-after-arm64.log` —
+  `GATE_RC=0`, `APPKIT-2-ABI-ENCODINGS-GATE-ALL-PASS`; host 40 tests, SDK 20,
+  archive 10, draw 4, SDK enum arm64/x86_64 PASS; guest
+  `tests_run=40 expected=40`, `type_encoding_missing_total=1084`, SDK 20,
+  archive 10, draw 4, `FAILS=0`, `CHECK arm64-enum-values-compile: PASS`.
+- **amd64 SDK path and no-VM gate:** gate uses
+  `$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk`
+  (not `out/amd64-sdk`) and after build/`verify-bin` skips the VM. Log
+  `../build/evidence/appkit-2-nstextalignment-amd64-build.log`:
+  `GATE_RC=0`, x86_64 AppKit SHA-256
+  `ed6425d3dca442311e7d745c337a42f5909b5028ed745ec541390dbb873ce494`,
+  `verify-bin` PASS (0 leaks, 0 AVX), enum compile PASS,
+  `CHECK amd64-build-verify: PASS`, `GATE-ALL-PASS`.
+- `verify-code.sh` ALL PASS, `check-format.sh` PASS, `sh -n` PASS;
+  `HB-APPKIT-2-texttable-help-toolbar-gate.sh` host and arm64 PASS
+  (`../build/evidence/appkit-2-texttable-help-toolbar-{host,arm64}.log`);
+  desktop `--build-only` PASS with shared sysroot AppKit SHA unchanged
+  `67a91ee96d5b1bcb915a628066415a9392c12711cc2f9cf7fa5503b4d0c0a836`
+  (`../build/evidence/gui-interact-build-only-arm64.log`);
+  `CoreServices/SkyLightServer/SkyLightServer.c` untouched.
+  `NSHapticFeedbackManager`/`NSAppearance`/amd64 VM and remaining 85 of 125
+  colliding classes remain deferred/OPEN. PR #13 CI: PASS for code commit
+  `326014b54` (run 51790022033, ubuntu-latest and macos-latest structure jobs
+  green; https://github.com/Lauel09/EdenOS/actions/runs/51790022033).
+
 ## Colliding text blocks, help manager and toolbar item (slice 10j)
 
 - `appkit_nstextblock_test.m` (109 checks) — host ABI enum constants
