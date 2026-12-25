@@ -5,7 +5,7 @@
 # (libswiftAppKit.dylib Swift AppKit overlay symbols for CotEditor 7.2.1).
 #
 # Usage:
-#   sh tools/tests/HB-APP-coteditor-swift-appkit-gate.sh [--arch arm64] [--host-only] [--guest]
+#   sh tools/tests/HB-APP-coteditor-swift-appkit-gate.sh [--arch arm64] [--host-only] [--guest] [--selftest-monitor]
 
 set -eu
 
@@ -47,9 +47,233 @@ run_guest_gate() {
     exit 0
 }
 
+run_serial_monitor() {
+    _mode="$1"
+    _arch="$2"
+    _qemu="$3"
+    _bios="$4"
+    _esp="$5"
+    _hfs="$6"
+    _outdir="$7"
+    _timeout="$8"
+    _serial="$_outdir/serial.log"
+    _clean="$_outdir/serial.clean.log"
+    _qerr="$_outdir/qemu.stderr"
+    _eden_out="$_outdir/eden.out"
+
+    /usr/bin/python3 - "$_mode" "$_arch" "$_qemu" "$_bios" "$_esp" "$_hfs" "$_serial" "$_clean" "$_qerr" "$_eden_out" "$_timeout" <<'PY'
+import os, re, select, subprocess, sys, time
+
+mode, arch, qemu, bios, esp, hfs, serial_path, clean_path, qerr_path, eden_out_path, timeout_s = sys.argv[1:12]
+timeout = float(timeout_s)
+
+if mode == "qemu":
+    cmd = [
+        qemu,
+        "-M", "virt,gic-version=3,highmem=on",
+        "-accel", "hvf", "-cpu", "host", "-m", "2G", "-smp", "1",
+        "-bios", bios,
+        "-drive", f"if=none,id=esp,format=raw,file={esp}",
+        "-device", "virtio-blk-device,drive=esp",
+        "-device", "ahci,id=ahci0",
+        "-drive", f"if=none,id=root,format=raw,file={hfs}",
+        "-device", "ide-hd,drive=root,bus=ahci0.0",
+        "-device", "virtio-rng-device",
+        "-snapshot", "-display", "none", "-monitor", "none", "-no-reboot",
+        "-serial", "stdio",
+    ]
+elif mode == "selftest-mountroot":
+    synthetic_stream = (
+        "import sys, time\n"
+        "sys.stdout.write('bsd_init: calling vfs_mountroot\\ncannot mount root, errno = 19\\n')\n"
+        "sys.stdout.flush()\n"
+        "time.sleep(0.15)\n"
+        "sys.stdout.write('bsd_init: root mounted on retry\\nlogin: ')\n"
+        "sys.stdout.flush()\n"
+        "line = sys.stdin.readline()\n"
+        "if line.strip() != 'root':\n"
+        "    sys.exit(2)\n"
+        "sys.stdout.write('root@localhost ~ # ')\n"
+        "sys.stdout.flush()\n"
+        "cmd_line = sys.stdin.readline()\n"
+        "if not cmd_line:\n"
+        "    sys.exit(3)\n"
+        "sys.stdout.write(cmd_line)\n"
+        "sys.stdout.write('CHECK selftest_mountroot_retry: PASS\\nCHECKS=1\\nFAILS=0\\nHB-APP-COTEDITOR-SWIFT-APPKIT-PROBE-DONE\\nHB-APP-COTEDITOR-SWIFT-APPKIT-PASS fails=0 crashes=0\\nAPP_COTEDITOR_SWIFT_APPKIT_END_RC=0\\n')\n"
+        "sys.stdout.flush()\n"
+        "time.sleep(0.5)\n"
+    )
+    cmd = [sys.executable, "-u", "-c", synthetic_stream]
+elif mode == "selftest-panic":
+    synthetic_panic = (
+        "import sys, time\n"
+        "sys.stdout.write('panic(cpu 0 caller 0xfffffe0007000000): synthetic test panic\\n')\n"
+        "sys.stdout.flush()\n"
+        "time.sleep(2.0)\n"
+    )
+    cmd = [sys.executable, "-u", "-c", synthetic_panic]
+else:
+    print(f"unknown monitor mode: {mode}", file=sys.stderr)
+    sys.exit(2)
+
+guest_cmd = (
+    "sh /usr/local/bin/HB-APP-coteditor-swift-appkit-gate.sh --guest; "
+    "echo APP_COTEDITOR_SWIFT_APPKIT_END_RC=$?"
+)
+
+errf = open(qerr_path, "wb")
+proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errf)
+raw = bytearray()
+logged_in = False
+sent_cmds = False
+login_pos = 0
+login_time = 0.0
+last_nudge = 0.0
+start = time.monotonic()
+done = False
+boot_fail_reason = None
+login_re = re.compile(r"(?:^|\n)login:\s*")
+end_re = re.compile(r"APP_COTEDITOR_SWIFT_APPKIT_END_RC=(\d+)")
+
+try:
+    while time.monotonic() - start < timeout:
+        r, _, _ = select.select([proc.stdout], [], [], 0.25)
+        now = time.monotonic()
+        if r:
+            chunk = os.read(proc.stdout.fileno(), 8192)
+            if not chunk:
+                break
+            raw.extend(chunk)
+            text = raw.decode("utf-8", "ignore")
+            if not logged_in and "panic(" in text:
+                boot_fail_reason = "kernel_panic"
+                time.sleep(0.5)
+                break
+            if not logged_in:
+                m = login_re.search(text)
+                if m:
+                    logged_in = True
+                    login_pos = m.end()
+                    login_time = now
+                    last_nudge = now
+                    proc.stdin.write(b"root\n")
+                    proc.stdin.flush()
+                    time.sleep(0.5)
+            elif not sent_cmds and ("root@localhost" in text[login_pos:] or "~ #" in text[login_pos:] or "~#" in text[login_pos:]):
+                sent_cmds = True
+                time.sleep(0.5)
+                proc.stdin.write((guest_cmd + "\n").encode("utf-8"))
+                proc.stdin.flush()
+            if sent_cmds and end_re.search(text):
+                time.sleep(0.3)
+                done = True
+                break
+        elif logged_in and not sent_cmds and (now - login_time >= 10.0) and (now - last_nudge >= 10.0):
+            last_nudge = now
+            proc.stdin.write(b"\n")
+            proc.stdin.flush()
+        if proc.poll() is not None:
+            break
+finally:
+    try:
+        proc.terminate()
+        proc.wait(timeout=5)
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+    errf.close()
+
+with open(serial_path, "wb") as f:
+    f.write(raw)
+
+clean = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", raw.decode("utf-8", "ignore")).replace("\r", "")
+with open(clean_path, "w") as f:
+    f.write(clean)
+
+probe_lines = []
+for line in clean.splitlines():
+    if line.startswith(("CHECK ", "CHECKS=", "FAILS=", "HB-APP-COTEDITOR-SWIFT-APPKIT-PROBE-DONE")):
+        probe_lines.append(line)
+        if line == "HB-APP-COTEDITOR-SWIFT-APPKIT-PROBE-DONE":
+            break
+with open(eden_out_path, "w") as f:
+    f.write("\n".join(probe_lines) + "\n")
+
+elapsed = time.monotonic() - start
+for line in probe_lines:
+    print(f"  [{arch}] {line}")
+
+if boot_fail_reason:
+    print(f"HB-APP-COTEDITOR-SWIFT-APPKIT-GATE-FAIL [{arch}] reason={boot_fail_reason} elapsed={elapsed:.1f}s log={clean_path}", file=sys.stderr)
+    sys.exit(1)
+if not done:
+    print(f"HB-APP-COTEDITOR-SWIFT-APPKIT-GATE-FAIL [{arch}] reason=timeout elapsed={elapsed:.1f}s log={clean_path}", file=sys.stderr)
+    sys.exit(1)
+if "HB-APP-COTEDITOR-SWIFT-APPKIT-PASS" not in clean or "APP_COTEDITOR_SWIFT_APPKIT_END_RC=0" not in clean:
+    print(f"HB-APP-COTEDITOR-SWIFT-APPKIT-GATE-FAIL [{arch}] reason=runtime_failure elapsed={elapsed:.1f}s log={clean_path}", file=sys.stderr)
+    sys.exit(1)
+
+print(f"HB-APP-COTEDITOR-SWIFT-APPKIT-QEMU-PASS [{arch}] elapsed={elapsed:.1f}s log={clean_path}")
+PY
+}
+
+run_selftest_monitor() {
+    _st_dir=$(mktemp -d "${TMPDIR:-/tmp}/eden-selftest-coteditor-appkit.XXXXXX")
+    trap 'rm -rf "$_st_dir"' EXIT INT TERM
+    _mr_dir="$_st_dir/mountroot"
+    _pn_dir="$_st_dir/panic"
+    mkdir -p "$_mr_dir" "$_pn_dir"
+
+    _fails=0
+    echo "=== SELFTEST 1: recoverable cannot mount root -> login -> probe ==="
+    _mr_rc=0
+    run_serial_monitor "selftest-mountroot" "selftest" "" "" "" "" "$_mr_dir" 15 \
+        >"$_mr_dir/monitor.out" 2>"$_mr_dir/monitor.err" || _mr_rc=$?
+    cat "$_mr_dir/monitor.out"
+    if [ -s "$_mr_dir/monitor.err" ]; then
+        cat "$_mr_dir/monitor.err" >&2
+    fi
+    if [ "$_mr_rc" -eq 0 ] \
+        && grep -q "APP_COTEDITOR_SWIFT_APPKIT_END_RC=0" "$_mr_dir/serial.clean.log" \
+        && ! grep -q "reason=" "$_mr_dir/monitor.err"; then
+        echo "CHECK selftest_recoverable_mountroot: PASS"
+    else
+        echo "CHECK selftest_recoverable_mountroot: FAIL rc=$_mr_rc"
+        _fails=$((_fails + 1))
+    fi
+
+    echo "=== SELFTEST 2: terminal kernel panic -> kernel_panic ==="
+    _pn_rc=0
+    run_serial_monitor "selftest-panic" "selftest" "" "" "" "" "$_pn_dir" 15 \
+        >"$_pn_dir/monitor.out" 2>"$_pn_dir/monitor.err" || _pn_rc=$?
+    cat "$_pn_dir/monitor.out"
+    if [ -s "$_pn_dir/monitor.err" ]; then
+        cat "$_pn_dir/monitor.err" >&2
+    fi
+    if [ "$_pn_rc" -ne 0 ] && grep -q "reason=kernel_panic" "$_pn_dir/monitor.err"; then
+        echo "CHECK selftest_kernel_panic: PASS"
+    else
+        echo "CHECK selftest_kernel_panic: FAIL rc=$_pn_rc"
+        _fails=$((_fails + 1))
+    fi
+
+    echo "SELFTEST_FAILS=$_fails"
+    if [ "$_fails" -ne 0 ]; then
+        echo "HB-APP-COTEDITOR-SWIFT-APPKIT-SELFTEST-FAIL fails=$_fails"
+        exit 1
+    fi
+    echo "HB-APP-COTEDITOR-SWIFT-APPKIT-SELFTEST-PASS fails=0"
+    exit 0
+}
+
 for arg in "$@"; do
     if [ "$arg" = "--guest" ]; then
         run_guest_gate
+    fi
+    if [ "$arg" = "--selftest-monitor" ]; then
+        run_selftest_monitor
     fi
 done
 
@@ -132,10 +356,6 @@ run_qemu_probe() {
     _hfs="$3"
     _outdir="$4"
     _timeout="$5"
-    _serial="$_outdir/serial.log"
-    _clean="$_outdir/serial.clean.log"
-    _qerr="$_outdir/qemu.stderr"
-    _eden_out="$_outdir/eden.out"
 
     if [ "$_arch" != "arm64" ]; then
         gate_die "HB-APP-coteditor-swift-appkit-gate.sh supports arm64 HVF only (got $_arch)"
@@ -144,128 +364,7 @@ run_qemu_probe() {
     _qemu=$(find_qemu qemu-system-aarch64)
     _bios=$(find_edk2 edk2-aarch64-code.fd)
 
-    /usr/bin/python3 - "$_arch" "$_qemu" "$_bios" "$_esp" "$_hfs" "$_serial" "$_clean" "$_qerr" "$_eden_out" "$_timeout" <<'PY'
-import os, re, select, subprocess, sys, time
-
-arch, qemu, bios, esp, hfs, serial_path, clean_path, qerr_path, eden_out_path, timeout_s = sys.argv[1:11]
-timeout = float(timeout_s)
-
-cmd = [
-    qemu,
-    "-M", "virt,gic-version=3,highmem=on",
-    "-accel", "hvf", "-cpu", "host", "-m", "2G", "-smp", "1",
-    "-bios", bios,
-    "-drive", f"if=none,id=esp,format=raw,file={esp}",
-    "-device", "virtio-blk-device,drive=esp",
-    "-device", "ahci,id=ahci0",
-    "-drive", f"if=none,id=root,format=raw,file={hfs}",
-    "-device", "ide-hd,drive=root,bus=ahci0.0",
-    "-device", "virtio-rng-device",
-    "-snapshot", "-display", "none", "-monitor", "none", "-no-reboot",
-    "-serial", "stdio",
-]
-
-guest_cmd = (
-    "sh /usr/local/bin/HB-APP-coteditor-swift-appkit-gate.sh --guest; "
-    "echo APP_COTEDITOR_SWIFT_APPKIT_END_RC=$?"
-)
-
-errf = open(qerr_path, "wb")
-proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errf)
-raw = bytearray()
-logged_in = False
-sent_cmds = False
-login_pos = 0
-login_time = 0.0
-last_nudge = 0.0
-start = time.monotonic()
-done = False
-boot_fail_reason = None
-login_re = re.compile(r"(?:^|\n)login:\s*")
-end_re = re.compile(r"APP_COTEDITOR_SWIFT_APPKIT_END_RC=(\d+)")
-
-try:
-    while time.monotonic() - start < timeout:
-        r, _, _ = select.select([proc.stdout], [], [], 0.25)
-        now = time.monotonic()
-        if r:
-            chunk = os.read(proc.stdout.fileno(), 8192)
-            if not chunk:
-                break
-            raw.extend(chunk)
-            text = raw.decode("utf-8", "ignore")
-            if not logged_in and ("cannot mount root" in text or "panic(" in text):
-                boot_fail_reason = "mountroot_failure" if "cannot mount root" in text else "kernel_panic"
-                time.sleep(0.5)
-                break
-            if not logged_in:
-                m = login_re.search(text)
-                if m:
-                    logged_in = True
-                    login_pos = m.end()
-                    login_time = now
-                    last_nudge = now
-                    proc.stdin.write(b"root\n")
-                    proc.stdin.flush()
-                    time.sleep(0.5)
-            elif not sent_cmds and ("root@localhost" in text[login_pos:] or "~ #" in text[login_pos:] or "~#" in text[login_pos:]):
-                sent_cmds = True
-                time.sleep(0.5)
-                proc.stdin.write((guest_cmd + "\n").encode("utf-8"))
-                proc.stdin.flush()
-            if sent_cmds and end_re.search(text):
-                time.sleep(0.3)
-                done = True
-                break
-        elif logged_in and not sent_cmds and (now - login_time >= 10.0) and (now - last_nudge >= 10.0):
-            last_nudge = now
-            proc.stdin.write(b"\n")
-            proc.stdin.flush()
-        if proc.poll() is not None:
-            break
-finally:
-    try:
-        proc.terminate()
-        proc.wait(timeout=5)
-    except Exception:
-        try:
-            proc.kill()
-        except Exception:
-            pass
-    errf.close()
-
-with open(serial_path, "wb") as f:
-    f.write(raw)
-
-clean = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", raw.decode("utf-8", "ignore")).replace("\r", "")
-with open(clean_path, "w") as f:
-    f.write(clean)
-
-probe_lines = []
-for line in clean.splitlines():
-    if line.startswith(("CHECK ", "CHECKS=", "FAILS=", "HB-APP-COTEDITOR-SWIFT-APPKIT-PROBE-DONE")):
-        probe_lines.append(line)
-        if line == "HB-APP-COTEDITOR-SWIFT-APPKIT-PROBE-DONE":
-            break
-with open(eden_out_path, "w") as f:
-    f.write("\n".join(probe_lines) + "\n")
-
-elapsed = time.monotonic() - start
-for line in probe_lines:
-    print(f"  [{arch}] {line}")
-
-if boot_fail_reason:
-    print(f"HB-APP-COTEDITOR-SWIFT-APPKIT-GATE-FAIL [{arch}] reason={boot_fail_reason} elapsed={elapsed:.1f}s log={clean_path}", file=sys.stderr)
-    sys.exit(1)
-if not done:
-    print(f"HB-APP-COTEDITOR-SWIFT-APPKIT-GATE-FAIL [{arch}] reason=timeout elapsed={elapsed:.1f}s log={clean_path}", file=sys.stderr)
-    sys.exit(1)
-if "HB-APP-COTEDITOR-SWIFT-APPKIT-PASS" not in clean or "APP_COTEDITOR_SWIFT_APPKIT_END_RC=0" not in clean:
-    print(f"HB-APP-COTEDITOR-SWIFT-APPKIT-GATE-FAIL [{arch}] reason=runtime_failure elapsed={elapsed:.1f}s log={clean_path}", file=sys.stderr)
-    sys.exit(1)
-
-print(f"HB-APP-COTEDITOR-SWIFT-APPKIT-QEMU-PASS [{arch}] elapsed={elapsed:.1f}s log={clean_path}")
-PY
+    run_serial_monitor "qemu" "$_arch" "$_qemu" "$_bios" "$_esp" "$_hfs" "$_outdir" "$_timeout"
 }
 
 check_overlay_exports() {
