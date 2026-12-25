@@ -155,8 +155,10 @@ build_and_stage() {
     # 2. Build & stage Dock.app
     local dock_objs=""
     : > "$dir/build-dock.log"
-    for dock_src in "$ROOT/CoreServices/Dock"/*.m; do
-        local obj="$dir/dock_$(basename "$dock_src" .m).o"
+    for dock_src in "$ROOT/CoreServices/Dock"/*.m "$ROOT/CoreServices/Dock"/*.c; do
+        [ -f "$dock_src" ] || continue
+        local base_name="$(basename "$dock_src")"
+        local obj="$dir/dock_${base_name%.*}.o"
         /usr/bin/clang -target "$target" -O2 -Wall -Wno-nullability-completeness -Wno-deprecated-declarations \
             -D__RAVYNOS__=1 -fno-objc-msgsend-selector-stubs \
             -isysroot "$sdk" -mmacos-version-min=11.0 \

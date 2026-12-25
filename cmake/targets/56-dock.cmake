@@ -14,6 +14,8 @@ add_custom_command(
         "${_dock_hsui_hdr}"
         "${CMAKE_SOURCE_DIR}/CoreServices/Dock/DockIPC.h"
         "${CMAKE_SOURCE_DIR}/CoreServices/Dock/DockInternal.h"
+        "${CMAKE_SOURCE_DIR}/CoreServices/Dock/DockLaunchGuard.h"
+        "${CMAKE_SOURCE_DIR}/CoreServices/Dock/DockLaunchGuard.c"
         "${CMAKE_SOURCE_DIR}/CoreServices/Dock/DockLayout.h"
         "${CMAKE_SOURCE_DIR}/CoreServices/Dock/DockLayout.m"
         "${CMAKE_SOURCE_DIR}/CoreServices/Dock/DockRenderer.h"

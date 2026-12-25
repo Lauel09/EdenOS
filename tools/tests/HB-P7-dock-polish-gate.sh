@@ -162,6 +162,7 @@ build_and_stage() {
         -F"$sysroot/System/Library/PrivateFrameworks" \
         -o "$dock_bin" \
         "$ROOT/CoreServices/Dock"/*.m \
+        "$ROOT/CoreServices/Dock"/*.c \
         -lHarmonyShellUI -lSystem -lobjc -lpthread \
         -framework Foundation -framework CoreFoundation -framework CoreGraphics \
         -framework CoreText -framework CoreUI \

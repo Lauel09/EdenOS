@@ -7,13 +7,24 @@
 
 #include "DockInternal.h"
 
+#define DOCK_REAP_RING_SZ 64
+static volatile pid_t g_reap_ring[DOCK_REAP_RING_SZ];
+static volatile sig_atomic_t g_reap_ring_wr = 0;
+static volatile sig_atomic_t g_reap_ring_rd = 0;
+
 void on_sigchld(int sig) {
     int saved_errno = errno;
     (void)sig;
     int status = 0;
-    while (waitpid(-1, &status, WNOHANG) > 0) {
+    pid_t p;
+    while ((p = waitpid(-1, &status, WNOHANG)) > 0) {
+        sig_atomic_t next = (g_reap_ring_wr + 1) % DOCK_REAP_RING_SZ;
+        if (next != g_reap_ring_rd) {
+            g_reap_ring[g_reap_ring_wr] = p;
+            g_reap_ring_wr = next;
+        }
+        g_child_reap_seq++;
     }
-    g_child_reap_seq++;
     g_child_exited = 1;
     errno = saved_errno;
 }
@@ -22,8 +33,18 @@ int dock_reap_children(void) {
     int reaped = 0;
     int status = 0;
     g_child_exited = 0;
-    while (waitpid(-1, &status, WNOHANG) > 0) {
+    while (g_reap_ring_rd != g_reap_ring_wr) {
+        pid_t p = g_reap_ring[g_reap_ring_rd];
+        g_reap_ring_rd = (g_reap_ring_rd + 1) % DOCK_REAP_RING_SZ;
+        if (p > 0) {
+            dock_note_app_pid_exit(p);
+            reaped++;
+        }
+    }
+    pid_t p;
+    while ((p = waitpid(-1, &status, WNOHANG)) > 0) {
         g_child_reap_seq++;
+        dock_note_app_pid_exit(p);
         reaped++;
     }
     return reaped;
@@ -629,56 +650,47 @@ void populate_tile_from_bundle(dock_tile_t *t, const char *app_path) {
     [pool release];
 }
 
-typedef struct {
-    char app_path[512];
-    uint64_t launch_ms;
-    sig_atomic_t reap_seq;
-} dock_recent_launch_t;
-
-#define DOCK_MAX_RECENT_LAUNCHES 16
-#define DOCK_INFLIGHT_LAUNCH_MS 300ULL
 static pthread_mutex_t g_launch_mu = PTHREAD_MUTEX_INITIALIZER;
-static dock_recent_launch_t g_recent_launches[DOCK_MAX_RECENT_LAUNCHES];
+static dock_launch_guard_t g_launch_guard;
+static int g_launch_guard_inited = 0;
 
-static int dock_try_begin_launch(const char *app_path) {
+static void dock_launch_guard_ensure_locked(void) {
+    if (!g_launch_guard_inited) {
+        dock_launch_guard_init(&g_launch_guard, DOCK_LAUNCH_GUARD_DEFAULT_WINDOW_MS);
+        g_launch_guard_inited = 1;
+    }
+}
+
+static int dock_try_begin_launch(const char *app_path, uint64_t *out_token) {
+    if (out_token)
+        *out_token = 0;
     if (!app_path || !app_path[0])
         return 1;
     uint64_t now = dock_now_ms();
-    sig_atomic_t seq = g_child_reap_seq;
     pthread_mutex_lock(&g_launch_mu);
-    int free_slot = -1;
-    int oldest_slot = 0;
-    uint64_t oldest_ms = UINT64_MAX;
-    for (int i = 0; i < DOCK_MAX_RECENT_LAUNCHES; i++) {
-        if (g_recent_launches[i].app_path[0] == '\0') {
-            if (free_slot < 0)
-                free_slot = i;
-            continue;
-        }
-        if (strcmp(g_recent_launches[i].app_path, app_path) == 0) {
-            if (g_recent_launches[i].reap_seq == seq && now >= g_recent_launches[i].launch_ms &&
-                (now - g_recent_launches[i].launch_ms) < DOCK_INFLIGHT_LAUNCH_MS) {
-                pthread_mutex_unlock(&g_launch_mu);
-                return 0;
-            }
-            g_recent_launches[i].launch_ms = now;
-            g_recent_launches[i].reap_seq = seq;
-            pthread_mutex_unlock(&g_launch_mu);
-            return 1;
-        }
-        if (g_recent_launches[i].launch_ms < oldest_ms) {
-            oldest_ms = g_recent_launches[i].launch_ms;
-            oldest_slot = i;
-        }
-    }
-    int slot = (free_slot >= 0) ? free_slot : oldest_slot;
-    strncpy(g_recent_launches[slot].app_path, app_path,
-            sizeof(g_recent_launches[slot].app_path) - 1);
-    g_recent_launches[slot].app_path[sizeof(g_recent_launches[slot].app_path) - 1] = '\0';
-    g_recent_launches[slot].launch_ms = now;
-    g_recent_launches[slot].reap_seq = seq;
+    dock_launch_guard_ensure_locked();
+    int ok = dock_launch_guard_try_begin(&g_launch_guard, app_path, now, out_token);
     pthread_mutex_unlock(&g_launch_mu);
-    return 1;
+    return ok;
+}
+
+static void dock_finish_launch(const char *app_path, uint64_t token, int succeeded,
+                               pid_t child_pid) {
+    if (!app_path || !app_path[0] || token == 0)
+        return;
+    pthread_mutex_lock(&g_launch_mu);
+    dock_launch_guard_ensure_locked();
+    dock_launch_guard_finish(&g_launch_guard, app_path, token, succeeded, child_pid);
+    pthread_mutex_unlock(&g_launch_mu);
+}
+
+void dock_note_app_pid_exit(pid_t pid) {
+    if (pid <= 0)
+        return;
+    pthread_mutex_lock(&g_launch_mu);
+    if (g_launch_guard_inited)
+        dock_launch_guard_note_pid_exit(&g_launch_guard, pid);
+    pthread_mutex_unlock(&g_launch_mu);
 }
 
 static void *dock_action_worker(void *arg) {
@@ -815,23 +827,30 @@ static void *dock_action_worker(void *arg) {
                         "DOCK: click tile=%s already running pid=%d (activated=1, raised window)\n",
                         chosen->name, (int)live_pid);
             }
-        } else if (!dock_try_begin_launch(chosen->app_path)) {
-            fprintf(stderr, "DOCK: click tile=%s launch already in flight path=%s (skipped)\n",
-                    chosen->name, chosen->app_path);
         } else {
-            struct stat sb;
-            Boolean is_dir =
-                (stat(chosen->app_path, &sb) == 0 && S_ISDIR(sb.st_mode)) ? true : false;
-            CFURLRef url = CFURLCreateFromFileSystemRepresentation(
-                kCFAllocatorDefault, (const UInt8 *)chosen->app_path,
-                (CFIndex)strlen(chosen->app_path), is_dir);
-            OSStatus st = -1;
-            if (url != NULL) {
-                st = LSOpenCFURLRef(url, NULL);
-                CFRelease(url);
+            uint64_t launch_tok = 0;
+            if (!dock_try_begin_launch(chosen->app_path, &launch_tok)) {
+                fprintf(stderr, "DOCK: click tile=%s launch already in flight path=%s (skipped)\n",
+                        chosen->name, chosen->app_path);
+            } else {
+                struct stat sb;
+                Boolean is_dir =
+                    (stat(chosen->app_path, &sb) == 0 && S_ISDIR(sb.st_mode)) ? true : false;
+                CFURLRef url = CFURLCreateFromFileSystemRepresentation(
+                    kCFAllocatorDefault, (const UInt8 *)chosen->app_path,
+                    (CFIndex)strlen(chosen->app_path), is_dir);
+                OSStatus st = -1;
+                if (url != NULL) {
+                    st = LSOpenCFURLRef(url, NULL);
+                    CFRelease(url);
+                }
+                pid_t spawned_pid =
+                    (st == 0) ? dock_find_pid_for_app_path(chosen->app_path, chosen->exec_name) : 0;
+                dock_finish_launch(chosen->app_path, launch_tok, st == 0 ? 1 : 0, spawned_pid);
+                fprintf(stderr,
+                        "DOCK: click tile=%s launched path=%s via LSOpenCFURLRef st=%d pid=%d\n",
+                        chosen->name, chosen->app_path, (int)st, (int)spawned_pid);
             }
-            fprintf(stderr, "DOCK: click tile=%s launched path=%s via LSOpenCFURLRef st=%d\n",
-                    chosen->name, chosen->app_path, (int)st);
         }
     }
     free(chosen);

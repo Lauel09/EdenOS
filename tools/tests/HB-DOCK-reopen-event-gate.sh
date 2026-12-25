@@ -156,6 +156,7 @@ gate_info "[arm64] Building Dock from $GATE_ROOT/CoreServices/Dock"
     -F"$_sys/System/Library/PrivateFrameworks" \
     -o "$_dock_bin" \
     "$GATE_ROOT/CoreServices/Dock"/*.m \
+    "$GATE_ROOT/CoreServices/Dock"/*.c \
     -lHarmonyShellUI -lSystem -lobjc -lpthread \
     -framework Foundation -framework CoreFoundation -framework CoreGraphics \
     -framework CoreText -framework CoreUI \

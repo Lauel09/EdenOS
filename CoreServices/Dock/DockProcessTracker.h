@@ -10,6 +10,7 @@
 
 void on_sigchld(int sig);
 int dock_reap_children(void);
+void dock_note_app_pid_exit(pid_t pid);
 pid_t dock_find_pid_for_app(const char *app_name, const char *exec_name, char *out_app_path,
                             size_t out_app_sz);
 void dock_save_prefs_locked(void);

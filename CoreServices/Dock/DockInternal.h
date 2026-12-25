@@ -291,6 +291,7 @@ extern int (*g_proc_pidpath_fn)(int pid, void *buffer, uint32_t buffersize);
 
 uint64_t dock_now_ms(void);
 
+#include "DockLaunchGuard.h"
 #include "DockLayout.h"
 #include "DockRenderer.h"
 #include "DockProcessTracker.h"
