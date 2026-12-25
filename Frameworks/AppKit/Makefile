@@ -263,6 +263,10 @@ SRCS = \
     NSTextContentStorage.m \
     NSTextListElement.m \
     NSTextLayoutManager.m \
+    NSTextLayoutFragment.m \
+    NSTextLineFragment.m \
+    NSTextSelectionNavigation.m \
+    NSTextViewportLayoutController.m \
     NSTextAlternatives.m \
     NSTextAttachment.m \
     NSTextAttachmentViewProvider.m \
@@ -610,6 +614,10 @@ HEADERS = \
     NSTextContentStorage.h \
     NSTextListElement.h \
     NSTextLayoutManager.h \
+    NSTextLayoutFragment.h \
+    NSTextLineFragment.h \
+    NSTextSelectionNavigation.h \
+    NSTextViewportLayoutController.h \
     NSTextAlternatives.h \
     NSTextAttachment.h \
     NSTextAttachmentViewProvider.h \

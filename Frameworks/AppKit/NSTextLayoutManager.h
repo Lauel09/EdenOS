@@ -6,18 +6,22 @@
 #import <Foundation/Foundation.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import "NSTextRange.h"
+#import "NSTextSelectionNavigation.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
-@class NSTextContentManager, NSTextContainer, NSTextSelectionNavigation, NSTextLayoutManager;
+@class NSTextContentManager, NSTextContainer, NSTextElement, NSTextLayoutFragment, NSTextViewportLayoutController, NSTextLayoutManager;
 
 @protocol NSTextLayoutManagerDelegate <NSObject>
 @optional
 - (void)textLayoutManager:(NSTextLayoutManager *)textLayoutManager
        didInvalidateLayout:(NSTextRange *)range;
+- (nullable NSTextLayoutFragment *)textLayoutManager:(NSTextLayoutManager *)textLayoutManager
+                       textLayoutFragmentForLocation:(id<NSTextLocation>)location
+                                      inTextElement:(NSTextElement *)textElement;
 @end
 
-@interface NSTextLayoutManager : NSObject
+@interface NSTextLayoutManager : NSObject <NSTextSelectionDataSource>
 
 @property (nullable, weak) id<NSTextLayoutManagerDelegate> delegate;
 @property (readonly, weak, nullable) NSTextContentManager *textContentManager;
@@ -26,11 +30,14 @@ NS_ASSUME_NONNULL_BEGIN
 @property BOOL limitsLayoutForSuspiciousContents;
 @property BOOL usesHyphenation;
 @property (nullable, copy) NSArray *textSelections;
-@property (readonly, strong, nullable) NSTextSelectionNavigation *textSelectionNavigation;
+@property (nullable, strong) NSTextSelectionNavigation *textSelectionNavigation;
 @property (readonly, nullable) NSTextRange *documentRange;
 @property (readonly) CGRect usageBoundsForTextContainer;
+@property (readonly, strong, nullable) NSTextViewportLayoutController *textViewportLayoutController;
+@property (nullable, strong) NSOperationQueue *layoutQueue;
 
 - (void)setTextContentManager:(nullable NSTextContentManager *)textContentManager;
+- (void)replaceTextContentManager:(NSTextContentManager *)textContentManager;
 
 @end
 

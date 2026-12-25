@@ -191,6 +191,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSTextContentStorage.h>
 #import <AppKit/NSTextListElement.h>
 #import <AppKit/NSTextLayoutManager.h>
+#import <AppKit/NSTextLayoutFragment.h>
+#import <AppKit/NSTextLineFragment.h>
+#import <AppKit/NSTextSelectionNavigation.h>
+#import <AppKit/NSTextViewportLayoutController.h>
 #import <AppKit/NSTextAlternatives.h>
 #import <AppKit/NSTextAttachment.h>
 #import <AppKit/NSTextAttachmentCell.h>
