@@ -1443,6 +1443,72 @@ int main(void) {
             }
         }
 
+        /* Review round 4: background window focus changes cannot steal keys from
+         * an open popover; only the key window or its shown popover chain is
+         * recorded. */
+        {
+            NSWindow *bgParent = slice11Window(195, 195, 460, 340);
+            [bgParent orderFront:nil];
+            [bgParent makeKeyAndOrderFront:nil];
+            NSTextField *bgParentField =
+                [[NSTextField alloc] initWithFrame:NSMakeRect(20, 30, 150, 24)];
+            [[bgParent contentView] addSubview:bgParentField];
+            NSView *bgAnchor = [[NSView alloc] initWithFrame:NSMakeRect(150, 70, 60, 24)];
+            [[bgParent contentView] addSubview:bgAnchor];
+            NSWindow *bgOther = slice11Window(820, 195, 360, 240);
+            [bgOther orderFront:nil];
+            NSTextField *bgOtherField =
+                [[NSTextField alloc] initWithFrame:NSMakeRect(40, 30, 150, 24)];
+            [[bgOther contentView] addSubview:bgOtherField];
+            NSViewController *bgvc = [[NSViewController alloc] init];
+            NSView *bgContent = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 240, 160)];
+            NSTextField *bgPopField =
+                [[NSTextField alloc] initWithFrame:NSMakeRect(30, 50, 150, 24)];
+            [bgContent addSubview:bgPopField];
+            [bgvc setView:bgContent];
+            NSPopover *bgPop = [[NSPopover alloc] init];
+            [bgPop setContentViewController:bgvc];
+            [bgPop setContentSize:NSMakeSize(240, 160)];
+            [bgPop setBehavior:NSPopoverBehaviorApplicationDefined];
+            [bgPop setAnimates:NO];
+            [bgPop showRelativeToRect:[bgAnchor bounds] ofView:bgAnchor preferredEdge:NSMaxYEdge];
+            slice11SettleEvents();
+            NSWindow *bgPopup = [bgContent window];
+            slice11ClickWindow(bgPopup, [bgPopField convertPoint:NSMakePoint(75, 12) toView:nil]);
+            BOOL bgPopFocused = [bgPop isShown] && bgPopup != nil && [bgPopup isKeyWindow] &&
+                                [NSApp keyWindow] == bgParent;
+
+            /* Unrelated non-key window calls makeFirstResponder: */
+            [bgOther makeFirstResponder:bgOtherField];
+            slice11SendKey(bgParent, @"x", 7, 0);
+            BOOL unrelatedKeeps = bgPopFocused && [[bgPopField stringValue] isEqualToString:@"x"] &&
+                                  [[bgOtherField stringValue] length] == 0 &&
+                                  [bgPopup isKeyWindow] && [bgPop isShown];
+            check("popover_unrelated_make_first_responder_keeps_keys", unrelatedKeeps);
+
+            /* Parent calls makeFirstResponder:parentField */
+            [bgParent makeFirstResponder:bgParentField];
+            slice11SendKey(bgParent, @"p", 35, 0);
+            BOOL parentTakes = bgPopFocused && [[bgParentField stringValue] isEqualToString:@"p"] &&
+                               [[bgPopField stringValue] isEqualToString:@"x"] && [bgPop isShown];
+            check("popover_parent_make_first_responder_takes_keys", parentTakes);
+
+            /* Parent, already key, calls makeKeyWindow */
+            [bgPopField setStringValue:@""];
+            slice11ClickWindow(bgPopup, [bgPopField convertPoint:NSMakePoint(75, 12) toView:nil]);
+            [bgParent makeKeyWindow];
+            slice11SendKey(bgParent, @"k", 40, 0);
+            BOOL parentKeyKeeps = [bgPop isShown] && [bgPopup isKeyWindow] &&
+                                  [NSApp keyWindow] == bgParent &&
+                                  [[bgPopField stringValue] isEqualToString:@"k"];
+            check("popover_parent_make_key_window_keeps_keys", parentKeyKeeps);
+
+            if ([bgPop isShown])
+                [bgPop close];
+            [bgOther close];
+            [bgParent close];
+        }
+
         /* Review round 3: nested popovers route to the most recently focused
          * surface, and unrelated key windows clear popover isKeyWindow. */
         {

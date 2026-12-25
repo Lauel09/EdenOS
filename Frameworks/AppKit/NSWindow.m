@@ -2534,7 +2534,6 @@ static void _invalidateSubtreeForKeyState(NSView *view) {
     // The platform should always be told to become key when we want to
     // become key
     [self makeKeyWindow];
-    [NSPopover _edenNoteFocusedWindow:self];
 
    if([self isKeyWindow]) // if we don't return early we may resign ourself
     return;
@@ -2544,6 +2543,7 @@ static void _invalidateSubtreeForKeyState(NSView *view) {
    NSWindow *keyWindow=[NSApp keyWindow];
 
    [NSApp _setKeyWindow:self];
+   [NSPopover _edenNoteFocusedWindow:self];
 
    [keyWindow resignKeyWindow];
 

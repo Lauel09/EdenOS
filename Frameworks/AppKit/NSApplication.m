@@ -3072,7 +3072,6 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
    if([event type]==NSLeftMouseDown){
     NSWindow *w=[event window];
     if(w!=nil && w!=_menuBarWindow){
-     [NSPopover _edenNoteFocusedWindow:w];
      [w _syncFrameFromSkyLight];
      if(!_isActive){
       [[NSNotificationCenter defaultCenter] postNotificationName:NSApplicationWillBecomeActiveNotification object:self];
@@ -3081,6 +3080,8 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
      }
      Class popoverWindowClass = NSClassFromString(@"_EdenPopoverWindow");
      BOOL isPopoverWindow = (popoverWindowClass != nil && [w isKindOfClass:popoverWindowClass]);
+     if(w==[self keyWindow] || isPopoverWindow || [w canBecomeKeyWindow])
+      [NSPopover _edenNoteFocusedWindow:w];
      if(!isPopoverWindow && [w canBecomeKeyWindow] && w!=[self keyWindow]){
       [w makeKeyAndOrderFront:self];
      }

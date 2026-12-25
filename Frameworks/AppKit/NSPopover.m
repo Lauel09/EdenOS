@@ -15,7 +15,7 @@
 #import <Foundation/NSNotification.h>
 #include <math.h>
 
-extern id objc_storeWeak(id *location, id object);
+extern id objc_storeWeakOrNil(id *location, id object);
 extern id objc_loadWeakRetained(id *location);
 
 /* The last window that held keyboard focus (first responder or key window).
@@ -905,7 +905,19 @@ static NSRect _edenClampPopoverFrame(NSRect frame, NSRect visFrame) {
 }
 
 + (void)_edenNoteFocusedWindow:(NSWindow *)window {
-    objc_storeWeak(&sEdenLastFocusedWindow, window);
+    if (window == nil)
+        return;
+    NSWindow *key = [NSApp keyWindow];
+    if (window != key) {
+        if (![window isKindOfClass:[_EdenPopoverWindow class]])
+            return;
+        NSPopover *popover = [(id)window _ownerPopover];
+        if (popover == nil || ![popover isShown] || [popover isDetached] || ![window isVisible])
+            return;
+        if (key == nil || ![popover _isWindowInParentChain:key])
+            return;
+    }
+    objc_storeWeakOrNil(&sEdenLastFocusedWindow, window);
 }
 
 + (void)_edenForgetFocusedWindow:(NSWindow *)window {
@@ -913,7 +925,7 @@ static NSRect _edenClampPopoverFrame(NSRect frame, NSRect visFrame) {
         return;
     id current = objc_loadWeakRetained(&sEdenLastFocusedWindow);
     if (current == window)
-        objc_storeWeak(&sEdenLastFocusedWindow, nil);
+        objc_storeWeakOrNil(&sEdenLastFocusedWindow, nil);
     [current release];
 }
 
