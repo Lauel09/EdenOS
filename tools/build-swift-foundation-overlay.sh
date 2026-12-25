@@ -67,6 +67,7 @@ if git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
 fi
 
 SWIFT_FOUNDATION_TAG="${EDEN_SWIFT_FOUNDATION_TAG:-swift-6.2-RELEASE}"
+SWIFT_FOUNDATION_COMMIT="${EDEN_SWIFT_FOUNDATION_COMMIT:-a1c611f6ecc0164b5a489f23013e5c637e9e5cd1}"
 SWIFT_FOUNDATION_URL="${EDEN_SWIFT_FOUNDATION_URL:-https://github.com/swiftlang/swift-foundation.git}"
 
 if [ -n "${EDEN_SWIFT_FOUNDATION_SRC:-}" ] && [ -d "${EDEN_SWIFT_FOUNDATION_SRC}/Sources/FoundationEssentials" ]; then
@@ -85,6 +86,11 @@ else
     mkdir -p "$SWIFT_SRC"
     echo "==> [build-swift-foundation-overlay] Cloning swift-foundation ($SWIFT_FOUNDATION_TAG) into $SF_ROOT"
     git clone --depth 1 --branch "$SWIFT_FOUNDATION_TAG" "$SWIFT_FOUNDATION_URL" "$SF_ROOT"
+fi
+_fdn_got=$(git -C "$SF_ROOT" rev-parse HEAD 2>/dev/null || true)
+if [ "$_fdn_got" != "$SWIFT_FOUNDATION_COMMIT" ]; then
+    echo "FAIL: [build-swift-foundation-overlay] swift-foundation commit mismatch at $SF_ROOT: got '${_fdn_got:-none}', expected $SWIFT_FOUNDATION_COMMIT ($SWIFT_FOUNDATION_TAG)" >&2
+    exit 1
 fi
 SF_SRC="$SF_ROOT/Sources"
 
@@ -247,6 +253,7 @@ ensure_initial_combine_stub() {
     [ -s "$syms" ] || { echo "FAIL: [$arch] no Combine symbols found in $payload_archive for initial link stub" >&2; exit 1; }
     {
         echo ".text"
+        printf '.globl __eden_combine_link_stub\n__eden_combine_link_stub:\n\tret\n'
         while IFS= read -r _sym; do
             case "$_sym" in
                 _\$s*)

@@ -19,6 +19,7 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
 PARENT=$(CDPATH= cd -- "$ROOT/.." && pwd -P)
 REAL_BUILD="${EDEN_BUILD_DIR:-${BUILD_ROOT:-$PARENT/build}}"
+. "$ROOT/tools/lib/combine-guard.sh"
 
 FAILS=0
 PASSES=0
@@ -228,7 +229,44 @@ else
     fi
 fi
 
-# 5. Dual-arch verify-bin.sh on real sysroots (arm64 + amd64)
+# 5. Staged Combine must be the real framework, never the temporary Foundation link stub,
+#    with negative tests for the guard and cold-build-gate.sh.
+for _arch in arm64 amd64; do
+    _combine="$REAL_BUILD/sysroot-$_arch/System/Library/Frameworks/Combine.framework/Versions/A/Combine"
+    if eden_assert_combine_not_stub "$_combine" "clean-gate $_arch"; then
+        ok "staged Combine is real (not stub) [$_arch]"
+    else
+        fail "staged Combine is real (not stub) [$_arch]"
+    fi
+done
+_neg_stub="$TMP_BUILD/fake-combine-stub.dylib"
+cat > "$TMP_BUILD/fake-combine-stub.c" <<'EOF'
+void _eden_combine_link_stub(void) {}
+EOF
+if clang -arch arm64 -dynamiclib -o "$_neg_stub" "$TMP_BUILD/fake-combine-stub.c" 2>/dev/null; then
+    if eden_assert_combine_not_stub "$_neg_stub" "negative" >/dev/null 2>&1; then
+        fail "negative test: Combine stub guard accepted a stub"
+    else
+        ok "negative test: Combine stub guard rejected a stub"
+    fi
+    if [ -d "$REAL_DEV" ]; then
+        _neg_build="$TMP_BUILD/neg-build"
+        mkdir -p "$_neg_build/sysroot-amd64/System/Library/Frameworks/Combine.framework/Versions/A"
+        cp "$_neg_stub" "$_neg_build/sysroot-amd64/System/Library/Frameworks/Combine.framework/Versions/A/Combine"
+        ln -sfn "$REAL_DEV" "$_neg_build/Developer"
+        _neg_out=$(EDEN_BUILD_DIR="$_neg_build" sh "$ROOT/tools/cold-build-gate.sh" --arch amd64 --check-only 2>&1 || true)
+        case "$_neg_out" in
+            *"temporary Foundation link stub"*) ok "negative test: cold-build-gate.sh rejected stub Combine" ;;
+            *) fail "negative test: cold-build-gate.sh did not reject stub Combine: $_neg_out" ;;
+        esac
+    else
+        fail "negative test: missing $REAL_DEV for cold-build-gate stub check"
+    fi
+else
+    fail "negative test: could not build Combine stub fixture"
+fi
+
+# 6. Dual-arch verify-bin.sh on real sysroots (arm64 + amd64)
 # The clean-graph sysroot stages the base Swift overlays; AppKit is a desktop
 # Layer C overlay.  Verify AppKit when present, otherwise CoreFoundation.
 for _arch in arm64 amd64; do

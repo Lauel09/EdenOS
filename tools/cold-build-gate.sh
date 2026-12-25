@@ -87,6 +87,7 @@ SYSROOT_DIR="$BUILD/sysroot-$ARCH"
 NINJA_DIR="$BUILD/ninja-$CMAKE_PRESET"
 
 cd "$ROOT"
+. "$ROOT/tools/lib/combine-guard.sh"
 export CCACHE_DIR="${EDEN_CCACHE_DIR:-$BUILD/ccache}"
 export CCACHE_BASEDIR="$(dirname "$ROOT")"
 export CCACHE_SLOPPINESS="time_macros,include_file_mtime,pch_defines,file_stat_matches"
@@ -233,6 +234,11 @@ echo "==> cold-build-gate [$ARCH]: SDK arch-purity check PASS (--arch=$ARCH, for
 if [ "$SDK_CHECK_ONLY" = 1 ]; then
     exit 0
 fi
+
+eden_assert_combine_not_stub \
+    "$SYSROOT_DIR/System/Library/Frameworks/Combine.framework/Versions/A/Combine" \
+    "cold-build-gate $ARCH" || exit 1
+echo "==> cold-build-gate [$ARCH]: staged Combine is real (not temporary link stub)"
 
 echo "==> cold-build-gate [$ARCH]: verifying staged core artifacts (launchd, libsandbox, libpmenergy, libpmsample, libaprutil, libcups, libswiftCore, login, mDNSResponder, fseventsd, CoreFoundation, IOSurface, ColorSync, ImageIO, AudioToolbox, CoreVideo, CoreMedia, VideoToolbox, CoreImage, QuartzCore, AppKit, Security, CoreServices, LaunchServices, FSEvents, HIServices, Carbon, Network, Foundation, SystemConfiguration, CoreGraphics, CoreText, Accessibility, GameController, CoreHaptics, ForceFeedback, CoreBluetooth, CoreML, SecurityInterface, CryptoTokenKit, Contacts, CoreMediaIO, MediaAccessibility, AVFAudio, AVFoundation, ScreenCaptureKit, AVKit, DeviceCheck, OSAKit, UserNotifications + optional Metal/ReportCrash/SkyLightServer/Swift)"
 set -- \

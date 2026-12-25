@@ -37,6 +37,9 @@ LOCK="${EDEN_BUILDLOCK:-$COORD/buildlock}"
 . "$ROOT/tools/lib/prebuilt-cache.sh"
 
 SWIFT_CORE_VER="6.2.0"
+SWIFT_TAG="swift-6.2-RELEASE"
+SWIFT_COMMIT="1ff1cc1170617ab23ab74aa8b741c8daca1903f6"
+SWIFT_URL="https://github.com/swiftlang/swift.git"
 SWIFT_SRC="${EDEN_SWIFT_SRC:-$BUILD_ROOT/swift-src/swift}"
 HOST_SDK="${HOST_SDK:-$(eden_find_sdk)}"
 CC_BIN="${CC:-$(eden_find_host_clang)}"
@@ -196,8 +199,16 @@ resolve_swift_src() {
     fi
     command -v git >/dev/null 2>&1 || { echo "FAIL: git not found to clone Swift runtime sources" >&2; return 1; }
     mkdir -p "$BUILD_ROOT/swift-src"
-    echo "==> [build-swift-core] Cloning swift-6.2-RELEASE into $SWIFT_SRC"
-    git clone --depth 1 --branch swift-6.2-RELEASE https://github.com/swiftlang/swift.git "$SWIFT_SRC" || return 1
+    echo "==> [build-swift-core] Cloning $SWIFT_TAG into $SWIFT_SRC"
+    git clone --depth 1 --branch "$SWIFT_TAG" "$SWIFT_URL" "$SWIFT_SRC" || return 1
+}
+
+verify_swift_src_pin() {
+    _got=$(git -C "$SWIFT_SRC" rev-parse HEAD 2>/dev/null || true)
+    if [ "$_got" != "$SWIFT_COMMIT" ]; then
+        echo "FAIL: [build-swift-core] Swift source commit mismatch at $SWIFT_SRC: got '${_got:-none}', expected $SWIFT_COMMIT ($SWIFT_TAG)" >&2
+        return 1
+    fi
 }
 
 resync_swift_runtimes() {
@@ -252,6 +263,7 @@ build_arch() {
     fi
 
     resolve_swift_src
+    verify_swift_src_pin
     apply_swift_patch
     resync_swift_runtimes
     _core_src="$SWIFT_SRC/Runtimes/Core"

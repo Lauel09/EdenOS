@@ -49,6 +49,9 @@ PARENT=$(CDPATH= cd -- "$ROOT/.." && pwd -P)
 BUILD="${EDEN_BUILD_DIR:-$PARENT/build}"
 LOCK="${EDEN_BUILDLOCK:-$PARENT/coord/buildlock}"
 SDK="${SDK:-$(eden_find_sdk)}"
+SWIFT_TAG="swift-6.2-RELEASE"
+SWIFT_COMMIT="1ff1cc1170617ab23ab74aa8b741c8daca1903f6"
+SWIFT_URL="https://github.com/swiftlang/swift.git"
 SWIFT_SRC="${EDEN_SWIFT_SRC:-}"
 if [ -z "$SWIFT_SRC" ] || [ ! -d "$SWIFT_SRC/stdlib/public/Observation/Sources/Observation" ]; then
     SWIFT_SRC=""
@@ -64,9 +67,16 @@ if [ "$MODULE_ONLY" -eq 0 ] && { [ -z "$SWIFT_SRC" ] || [ ! -d "$SWIFT_SRC/stdli
     fi
     command -v git >/dev/null 2>&1 || { echo "FAIL: git not found to clone Swift sources" >&2; exit 1; }
     mkdir -p "$BUILD/swift-src"
-    echo "==> [build-combine-observation] Cloning swift-6.2-RELEASE into $BUILD/swift-src/swift"
-    git clone --depth 1 --branch swift-6.2-RELEASE https://github.com/swiftlang/swift.git "$BUILD/swift-src/swift" || exit 1
+    echo "==> [build-combine-observation] Cloning $SWIFT_TAG into $BUILD/swift-src/swift"
+    git clone --depth 1 --branch "$SWIFT_TAG" "$SWIFT_URL" "$BUILD/swift-src/swift" || exit 1
     SWIFT_SRC="$BUILD/swift-src/swift"
+fi
+if [ "$MODULE_ONLY" -eq 0 ] && [ -d "$SWIFT_SRC/stdlib/public/Observation/Sources/Observation" ]; then
+    _swift_got=$(git -C "$SWIFT_SRC" rev-parse HEAD 2>/dev/null || true)
+    if [ "$_swift_got" != "$SWIFT_COMMIT" ]; then
+        echo "FAIL: [build-combine-observation] Swift source commit mismatch at $SWIFT_SRC: got '${_swift_got:-none}', expected $SWIFT_COMMIT ($SWIFT_TAG)" >&2
+        exit 1
+    fi
 fi
 [ -n "$SWIFT_SRC" ] || SWIFT_SRC="$BUILD/swift-src/swift"
 SWIFT_BUILD="$BUILD/swift-src/build-core"
