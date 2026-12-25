@@ -324,6 +324,41 @@ crash-report pattern. Host log:
 `../build/evidence/appkit-2-gesture-recognizers-host.log`. Arm64 HVF log:
 `../build/evidence/appkit-2-gesture-recognizers-arm64.log`.
 
+## Colliding collection-layout item classes (slice 10e)
+
+- `appkit_nscollectionlayoutanchor_test.m` (13 checks) — edge bits,
+  edges-only absolute default, absolute/fractional factories, copy and value
+  equality including edges-only equal to explicit absolute zero and unequal to
+  fractional zero.
+- `appkit_nscollectionlayoutdecorationitem_test.m` (18 checks) — item
+  subclassing, kind/zIndex default 0, fractional 1x1 default layout size, zero
+  insets, nil edge spacing, empty supplementary items, setters, distinct copy
+  with copied layout size and kind/z state, and value equality.
+- `appkit_nscollectionlayoutsupplementaryitem_test.m` (22 checks) — item
+  subclassing, supplied container/item anchor identity, zIndex default 1,
+  copied layout size value, zero default edge spacing/empty supplementary
+  items, nil container anchor allowed, distinct copy preserving anchor
+  identity, and value equality.
+- `appkit_nscollectionlayoutboundarysupplementaryitem_test.m` (25 checks) —
+  inheritance, alignment/offset/enum, extendsBoundary YES default, pin NO
+  default, zIndex 1 default, copied layout size, zero default edge spacing and
+  empty supplementary items, anchors nil, offset variant, setters, copy with
+  own value objects, and value equality across flags/alignment/offset.
+- `appkit_nscollectionlayoutitem_test.m` (21 checks) — copied layout size,
+  zero insets, non-nil zero edge spacing with shared four edges, setters with
+  copied edge spacing, supplementary factory identity/nil preservation, copy
+  with own value objects, equality of separate items, inequality for
+  size/insets/edge/supplementary differences, and value equality for
+  dimension/size/spacing/edge-spacing helpers.
+- `appkit_nscollectionlayoutgroup_test.m` (15 checks) — item subclassing,
+  deeply copied subitems on construction/vertical explicit groups, copied
+  layout size, zero edge spacing/empty supplementary items/fixed-0 default
+  interItemSpacing, explicit horizontal/vertical count constructor subitem
+  dimension normalization, spacing/insets setters, distinct copy with copied
+  subitems, copy/separate equality and inequality for count/spacing/insets.
+  Host log: `../build/evidence/appkit-2-layout-items-host.log`; arm64 HVF log:
+  `../build/evidence/appkit-2-layout-items-arm64.log`.
+
 ## Colliding tracking, sound, accessibility and workspace-config values (slice 10d)
 
 - `appkit_nstrackingarea_test.m` (22 checks) — valid options/rect/owner/info
