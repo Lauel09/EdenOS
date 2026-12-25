@@ -134,6 +134,38 @@ static int gSlice11ReleaseDeallocs = 0;
 }
 @end
 
+@interface Slice11CustomToolbarDelegate : NSObject <NSToolbarDelegate>
+@end
+@implementation Slice11CustomToolbarDelegate
+- (NSArray *)toolbarAllowedItemIdentifiers:(NSToolbar *)toolbar {
+    (void)toolbar;
+    return [NSArray
+        arrayWithObjects:@"Slice11CustomAction", NSToolbarFlexibleSpaceItemIdentifier, nil];
+}
+- (NSArray *)toolbarDefaultItemIdentifiers:(NSToolbar *)toolbar {
+    (void)toolbar;
+    return [NSArray
+        arrayWithObjects:@"Slice11CustomAction", NSToolbarFlexibleSpaceItemIdentifier, nil];
+}
+- (NSToolbarItem *)toolbar:(NSToolbar *)toolbar
+        itemForItemIdentifier:(NSString *)identifier
+    willBeInsertedIntoToolbar:(BOOL)flag {
+    (void)toolbar;
+    (void)flag;
+    if (![identifier isEqualToString:@"Slice11CustomAction"])
+        return nil;
+    NSToolbarItem *item = [[NSToolbarItem alloc] initWithItemIdentifier:identifier];
+    [item setLabel:@"Proof Action"];
+    [item setPaletteLabel:@"Proof Action"];
+    NSButton *button = [[NSButton alloc] initWithFrame:NSMakeRect(0.0, 0.0, 110.0, 24.0)];
+    [button setTitle:@"Proof Action"];
+    [button setBezelStyle:NSRoundedBezelStyle];
+    [button setControlSize:NSRegularControlSize];
+    [item setView:button];
+    return item;
+}
+@end
+
 @interface NSObject (Slice11TabBarProbe)
 - (NSRect)_edenTabBarRect;
 @end
@@ -1931,6 +1963,28 @@ int main(void) {
         }
         [tabToolbarA orderOut:nil];
         [tabToolbarB orderOut:nil];
+
+        /* A custom toolbar view stays inside its item view (label + padding reserved) */
+        NSWindow *customToolbarWindow = slice11Window(120, 140, 480, 300);
+        Slice11CustomToolbarDelegate *customToolbarDelegate =
+            [[Slice11CustomToolbarDelegate alloc] init];
+        NSToolbar *customToolbar = [[NSToolbar alloc] initWithIdentifier:@"slice11.custom.toolbar"];
+        [customToolbar setDelegate:customToolbarDelegate];
+        [customToolbarWindow setToolbar:customToolbar];
+        [customToolbarWindow orderFront:nil];
+        [customToolbarWindow displayIfNeeded];
+        NSView *customToolbarView = nil;
+        for (NSToolbarItem *item in [customToolbar items]) {
+            if ([[item itemIdentifier] isEqualToString:@"Slice11CustomAction"])
+                customToolbarView = [item view];
+        }
+        NSView *customToolbarEnclosing = [customToolbarView superview];
+        BOOL customToolbarFits =
+            customToolbarEnclosing != nil && NSWidth([customToolbarEnclosing bounds]) > 0.0 &&
+            NSHeight([customToolbarEnclosing bounds]) > 0.0 &&
+            NSContainsRect([customToolbarEnclosing bounds], [customToolbarView frame]);
+        check("toolbar_custom_view_not_clipped", customToolbarFits);
+        [customToolbarWindow orderOut:nil];
     }
     printf("SUMMARY appkit_slice11_panels_tabs_test fails=%d\n", g_fails);
     return g_fails == 0 ? 0 : 1;

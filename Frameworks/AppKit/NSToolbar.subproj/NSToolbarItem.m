@@ -618,7 +618,7 @@ extern NSSize _NSToolbarIconSizeSmall;
     case NSToolbarDisplayModeIconAndLabel:
     case NSToolbarDisplayModeDefault:
     default:
-     result.height+=labelSize.height;
+     result.height+=labelSize.height+4.0; // label padding used by drawInRect: and NSToolbarItemView
      if(result.width<labelSize.width)
       result.width=labelSize.width;
      break;
