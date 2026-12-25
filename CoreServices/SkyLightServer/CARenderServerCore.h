@@ -2884,4 +2884,21 @@ static inline int sls_modal_grab_input_blocker(const sls_modal_grab_t *g, int64_
     return 0;
 }
 
+/* Pure owner-metadata helper for ca_win_info_t (CA_MSG_WIN_LIST). */
+static inline void sls_win_info_fill_owner(ca_win_info_t *wi, int32_t owner_pid,
+                                           const char *app_name) {
+    if (wi == NULL)
+        return;
+    wi->owner_pid = (owner_pid > 0) ? owner_pid : 0;
+    wi->app_name[0] = '\0';
+    if (app_name != NULL && app_name[0] != '\0') {
+        size_t i = 0;
+        while (i + 1u < CA_APP_NAME_MAX && app_name[i] != '\0') {
+            wi->app_name[i] = app_name[i];
+            i++;
+        }
+        wi->app_name[i] = '\0';
+    }
+}
+
 #endif /* _CA_RENDER_SERVER_CORE_H_ */

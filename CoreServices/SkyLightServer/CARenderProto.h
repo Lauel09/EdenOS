@@ -18,6 +18,7 @@
 #define CA_MENUBAR_HEIGHT 26
 #define CA_TITLEBAR_HEIGHT 26
 #define CA_TITLE_MAX 64
+#define CA_APP_NAME_MAX 56
 
 /* Request message IDs (reply = req + 100) */
 #define CA_MSG_CREATE_CONTEXT 50101
@@ -529,6 +530,9 @@ typedef struct ca_win_info {
     uint32_t focused;
     uint32_t titled;
     char title[CA_TITLE_MAX];
+    int32_t owner_pid;
+    /* Sized so ca_msg_win_list_rep_t + Mach trailer stays <= 4096 bytes. */
+    char app_name[CA_APP_NAME_MAX];
 } ca_win_info_t;
 
 /* The caller is routing a pointer event: include the window that a click has just hidden, so

@@ -2971,6 +2971,8 @@ static void handle_win_list(mach_port_t reply_port, mach_msg_header_t *h) {
         wi->titled = (uint32_t)s->titled;
         memcpy(wi->title, s->title, CA_TITLE_MAX);
         wi->title[CA_TITLE_MAX - 1] = '\0';
+        sls_win_info_fill_owner(wi, (s->conn != NULL) ? (int32_t)s->conn->pid : 0,
+                                (s->conn != NULL) ? s->conn->app_name : NULL);
     }
     uint32_t grab_blocker_wid = 0u;
     if (for_input &&
@@ -4497,6 +4499,9 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
                                                   .level = hit->level,
                                                   .onscreen = 1,
                                                   .titled = (uint32_t)hit->titled};
+                    sls_win_info_fill_owner(&g_press_win,
+                                            (hit->conn != NULL) ? (int32_t)hit->conn->pid : 0,
+                                            (hit->conn != NULL) ? hit->conn->app_name : NULL);
                     int raw_btn = (int)sls_wm_part_to_control_button(part);
                     if (raw_btn != 0) {
                         g_pressed_traffic_wid = hit->wid;

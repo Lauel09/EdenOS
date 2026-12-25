@@ -1448,9 +1448,9 @@ static int dock_sls_win_list(ca_msg_win_list_rep_t *out) {
     int rc = -1;
     if (mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(req), 0, MACH_PORT_NULL,
                  2500, MACH_PORT_NULL) == KERN_SUCCESS) {
-        union {
+        struct {
             ca_msg_win_list_rep_t rep;
-            unsigned char raw[4096];
+            mach_msg_trailer_t trailer;
         } rbuf;
         memset(&rbuf, 0, sizeof(rbuf));
         if (mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(rbuf), reply,
