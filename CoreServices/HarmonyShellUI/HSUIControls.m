@@ -538,7 +538,17 @@ bool HSUIPopoverLayoutCompute(const HSUITheme *theme, uint32_t surfaceKind, doub
                 dst->secondaryRectPt = HSUIRectMake(rightX - scW, y, scW, rowH);
                 rightX -= (scW + HM_SPACING_SM_PT);
             } else if (src->secondaryText && src->secondaryText[0] != '\0') {
-                double secW = contentW * 0.32;
+                double bodyPt = (theme->metrics.bodyFontSize > 0.0) ? theme->metrics.bodyFontSize
+                                                                    : HM_FONT_BODY_PT;
+                double secW = HSUICanvasMeasureText(src->secondaryText, bodyPt - 1.0,
+                                                    HSUIFontStyleRegular, 2.0) +
+                              HM_SPACING_XS_PT;
+                if (secW < 14.0) {
+                    secW = 14.0;
+                }
+                if (secW > contentW * 0.35) {
+                    secW = contentW * 0.35;
+                }
                 dst->secondaryRectPt = HSUIRectMake(rightX - secW, y, secW, rowH);
                 rightX -= (secW + HM_SPACING_SM_PT);
             }
@@ -1134,7 +1144,7 @@ static void hsui_draw_switch(HSUICanvas *canvas, const HSUITheme *theme,
         double cx = li->iconRectPt.x + li->iconRectPt.width * 0.5;
         double cy = li->iconRectPt.y + li->iconRectPt.height * 0.5;
         (void)HSUICanvasDrawSymbol(canvas, cx, cy, item->symbolName, bodyPt + 1.0,
-                                   hsui_disabled_color(theme->palette.accent, item->enabled));
+                                   hsui_disabled_color(theme->palette.accentText, item->enabled));
     }
 
     if (item->label && item->label[0] != '\0') {
@@ -1162,10 +1172,8 @@ static void hsui_draw_switch(HSUICanvas *canvas, const HSUITheme *theme,
     double knobCx =
         item->checked ? (pill.x + pill.width - inset - knobR) : (pill.x + inset + knobR);
     double knobCy = pill.y + pill.height * 0.5;
-    HSUIColor knobCol = hsui_disabled_color(theme->palette.controlBackground, item->enabled);
-    if (theme->dark) {
-        knobCol = hsui_disabled_color(theme->palette.accentText, item->enabled);
-    }
+    HSUIColor knobCol = hsui_disabled_color(
+        theme->dark ? theme->palette.label : theme->palette.controlBackground, item->enabled);
     HSUICanvasFillCirclePt(canvas, knobCx, knobCy, knobR, knobCol);
 }
 
@@ -1220,8 +1228,7 @@ static void hsui_draw_slider(HSUICanvas *canvas, const HSUITheme *theme,
     /* Outer rim + crisp thumb fill from live theme palette */
     HSUICanvasFillCirclePt(canvas, knobCx, knobCy, knobR,
                            hsui_disabled_color(theme->palette.separator, item->enabled));
-    HSUIColor thumbFill =
-        theme->dark ? theme->palette.accentText : theme->palette.controlBackground;
+    HSUIColor thumbFill = theme->dark ? theme->palette.label : theme->palette.controlBackground;
     HSUICanvasFillCirclePt(canvas, knobCx, knobCy, knobR - 1.0,
                            hsui_disabled_color(thumbFill, item->enabled));
 }
@@ -1426,7 +1433,7 @@ bool HSUIControlsDraw(HSUICanvas *canvas, const HSUITheme *theme, const HSUIPopo
                 double cx = li->iconRectPt.x + li->iconRectPt.width * 0.5;
                 double cy = li->iconRectPt.y + li->iconRectPt.height * 0.5;
                 (void)HSUICanvasDrawSymbol(canvas, cx, cy, item->symbolName, titlePt + 1.0,
-                                           theme->palette.accent);
+                                           theme->palette.accentText);
             }
             if (item->label && item->label[0] != '\0') {
                 HSUICanvasDrawText(canvas, li->primaryRectPt, item->label, titlePt,

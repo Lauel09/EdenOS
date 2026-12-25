@@ -1024,6 +1024,130 @@ static void test_reentrant_reopen_loop_bounded(void) {
     dispatch_release(q);
 }
 
+typedef struct FakeGrabLog {
+    int acquireCount;
+    int releaseCount;
+    uint32_t lastAcquiredWid;
+    uint32_t lastAcquiredFlags;
+    uint32_t lastReleasedWid;
+} FakeGrabLog;
+
+static bool fake_acquire_grab(void *context, uint32_t wid, uint32_t flags) {
+    FakeGrabLog *gl = (FakeGrabLog *)context;
+    gl->acquireCount++;
+    gl->lastAcquiredWid = wid;
+    gl->lastAcquiredFlags = flags;
+    return true;
+}
+
+static void fake_release_grab(void *context, uint32_t wid) {
+    FakeGrabLog *gl = (FakeGrabLog *)context;
+    gl->releaseCount++;
+    gl->lastReleasedWid = wid;
+}
+
+typedef struct GrabClientCtx {
+    FakeClientCtx base;
+    FakeGrabLog *grabLog;
+} GrabClientCtx;
+
+static bool grab_client_acquire(void *context, uint32_t wid, uint32_t flags) {
+    GrabClientCtx *gc = (GrabClientCtx *)context;
+    return fake_acquire_grab(gc->grabLog, wid, flags);
+}
+
+static void grab_client_release(void *context, uint32_t wid) {
+    GrabClientCtx *gc = (GrabClientCtx *)context;
+    fake_release_grab(gc->grabLog, wid);
+}
+
+static void test_input_grab_acquire_release_and_dismiss(void) {
+    dispatch_queue_t q =
+        dispatch_queue_create("org.edenos.hsui.test.input_grab", DISPATCH_QUEUE_SERIAL);
+    FakeBroker broker;
+    broker_init(&broker);
+    FakeGrabLog glog;
+    memset(&glog, 0, sizeof(glog));
+    GrabClientCtx gctx = {{&broker, 7200}, &glog};
+    HSUIOverlayTransport tr = make_fake_transport(&gctx.base);
+    tr.context = &gctx;
+    tr.acquireInputGrab = grab_client_acquire;
+    tr.releaseInputGrab = grab_client_release;
+
+    HSUIOverlayCoordinatorConfig cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.callbackQueue = q;
+    cfg.transport = &tr;
+    cfg.inputGrabDismissedTopic = HSUI_INPUT_GRAB_DISMISSED_TOPIC;
+    HSUIOverlayCoordinator *coord = HSUIOverlayCoordinatorCreate(&cfg);
+    assert(coord != NULL);
+
+    DismissLog dlog;
+    memset(&dlog, 0, sizeof(dlog));
+    dlog.expectedQueue = q;
+    DismissLog *dlogPtr = &dlog;
+    FakeGrabLog *glogPtr = &glog;
+
+    /* 1. Acquire on open, release on explicit dismiss. */
+    __block uint64_t id1 = 0;
+    dispatch_sync(q, ^{
+        assert(HSUIOverlayCoordinatorBeginOverlay(coord, CGRectMake(50, 30, 260, 200),
+                                                  record_dismiss, dlogPtr, &id1));
+        assert(HSUIOverlayCoordinatorAcquireInputGrab(coord, id1, 42u, HSUI_INPUT_GRAB_DEFAULT));
+        assert(glogPtr->acquireCount == 1 && glogPtr->lastAcquiredWid == 42u &&
+               glogPtr->lastAcquiredFlags == HSUI_INPUT_GRAB_DEFAULT);
+        assert(HSUIOverlayCoordinatorDismiss(coord, id1));
+    });
+    assert(glog.releaseCount == 1 && glog.lastReleasedWid == 42u);
+    assert(dlog.count == 1 && dlog.lastReason == HSUI_OVERLAY_DISMISS_MANUAL);
+
+    /* 2. Automatic outside-click dismissal from SkyLight topic dismisses without redundant release. */
+    __block uint64_t id2 = 0;
+    dispatch_sync(q, ^{
+        assert(HSUIOverlayCoordinatorBeginOverlay(coord, CGRectMake(50, 30, 260, 200),
+                                                  record_dismiss, dlogPtr, &id2));
+        assert(
+            HSUIOverlayCoordinatorAcquireInputGrab(coord, id2, 77u, HSUI_INPUT_GRAB_WINDOW_ONLY));
+        assert(glogPtr->acquireCount == 2 && glogPtr->lastAcquiredWid == 77u &&
+               glogPtr->lastAcquiredFlags == HSUI_INPUT_GRAB_WINDOW_ONLY);
+    });
+    /* Unrelated wid must be ignored */
+    uint64_t wrongWidState = ((uint64_t)HSUI_GRAB_DISMISS_OUTSIDE_CLICK << 32) | 999u;
+    broker_set_topic_state_and_post(&broker, HSUI_INPUT_GRAB_DISMISSED_TOPIC, wrongWidState);
+    drain_queue(q);
+    assert(HSUIOverlayCoordinatorActiveId(coord) == id2);
+    assert(dlog.count == 1);
+
+    /* Matching wid dismisses with OUTSIDE_CLICK and does NOT call releaseInputGrab */
+    uint64_t matchState = ((uint64_t)HSUI_GRAB_DISMISS_OUTSIDE_CLICK << 32) | 77u;
+    broker_set_topic_state_and_post(&broker, HSUI_INPUT_GRAB_DISMISSED_TOPIC, matchState);
+    drain_queue(q);
+    assert(HSUIOverlayCoordinatorActiveId(coord) == 0);
+    assert(dlog.count == 2 && dlog.lastReason == HSUI_OVERLAY_DISMISS_OUTSIDE_CLICK);
+    assert(glog.releaseCount == 1);
+
+    /* 3. Replacing local overlay releases previous overlay's grab. */
+    dispatch_sync(q, ^{
+        uint64_t id3 = 0, id4 = 0;
+        assert(HSUIOverlayCoordinatorBeginOverlay(coord, CGRectMake(10, 10, 100, 100),
+                                                  record_dismiss, dlogPtr, &id3));
+        assert(HSUIOverlayCoordinatorAcquireInputGrab(coord, id3, 88u, HSUI_INPUT_GRAB_DEFAULT));
+        assert(HSUIOverlayCoordinatorBeginOverlay(coord, CGRectMake(20, 20, 100, 100),
+                                                  record_dismiss, dlogPtr, &id4));
+        assert(glogPtr->releaseCount == 2 && glogPtr->lastReleasedWid == 88u);
+        assert(HSUIOverlayCoordinatorAcquireInputGrab(coord, id4, 89u, HSUI_INPUT_GRAB_DEFAULT));
+    });
+    /* Destroy releases active grab cleanly (on coordinator queue). */
+    dispatch_sync(q, ^{
+        HSUIOverlayCoordinatorDestroy(coord);
+    });
+    assert(glog.releaseCount == 3 && glog.lastReleasedWid == 89u);
+
+    drain_queue(q);
+    broker_destroy(&broker);
+    dispatch_release(q);
+}
+
 int main(void) {
     test_config_validation();
     test_local_escape_and_outside_click();
@@ -1033,7 +1157,8 @@ int main(void) {
     test_reentrant_open_inside_replaced_local();
     test_reentrant_reopen_loop_bounded();
     test_destroy_coordinator_inside_callbacks();
+    test_input_grab_acquire_release_and_dismiss();
     printf("PASS hsui_overlay_test: cross-process/esc/outside-click/lock-order/startup-locked/"
-           "reentrant-open/reopen-loop/destroy-in-cb ok\n");
+           "reentrant-open/reopen-loop/destroy-in-cb/input-grab ok\n");
     return 0;
 }
