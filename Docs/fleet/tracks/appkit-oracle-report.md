@@ -10,8 +10,9 @@ macOS host first, then against EdenOS AppKit through `HB-APPKIT-2-geometry-gate.
   context-application safety. 18 checks, host PASS.
 - `appkit_nsbezierpath_test.m` — defaults, element API, bounds, current point after close,
   curve control points, rect/oval constructors, copy independence, empty-path exception,
-  `removeAllPoints`. 23 checks, host PASS (uses KVC for float-returning properties because
-  our header declares `float` where macOS declares `CGFloat`; ABI alignment is a follow-up).
+  `removeAllPoints`. Host PASS (uses KVC only where the earlier header declared `float`
+  instead of `CGFloat`; the header/implementation ABI now matches host, see the all-40
+  encoding gate below).
   The empty-path check asserts `NSGenericException`, matching macOS.
 - `scene_diff.py` — clean-room pixel scene dump comparator (per-scene differing pixels,
   max channel delta, first differing pixel, path/display line diffs, non-zero exit on
@@ -339,19 +340,19 @@ crash-report pattern. Host log:
   900→520 shrinks, wider than Print). AppKit Makefile exports
   `RESOURCES_DIRS`/`RESOURCES_FILES` so toolbar TIFF resources install in
   the private sysroot and standard images are nonnil on arm64.
-- ABI types PASS: `NSTextBlock`, `NSTextTable`, `NSTextTableBlock` now use
-  host `CGFloat`/`NSInteger`/`NSUInteger` enums, ivars, methods and
-  callers, storing value types as integer enums rather than floats.
-  `appkit_type_encoding_check.h` captures host `method_getTypeEncoding`
-  values for every class from slices 10a-10j and each of the 40 per-class
-  tests now compares runtime encodings. Two mismatches were found and
-  fixed: `NSRectEdge` was an `int` enum (encoding `i`) vs host `NSUInteger`
-  (`Q`) in `NSTextBlock` methods; Foundation `NSRectEdge` now matches host.
-  `NSHelpManager showContextHelpForObject:locationHint:` returned `void`
-  vs host `BOOL`; fixed to `BOOL` with nil validation and registered-help
-  result, with checks. All other classes matched. All 40 tests pass on
-  arm64 native; one stock macOS SDK-built binary
-  (`appkit_nstextblock_test`, 110 checks) also passes on arm64 EdenOS.
+- ABI types (first pass, corrected below): `NSTextBlock`, `NSTextTable`,
+  `NSTextTableBlock` now use host `CGFloat`/`NSInteger`/`NSUInteger`
+  enums, ivars, methods and callers, storing value types as integer
+  enums rather than floats. `appkit_type_encoding_check.h` captures host
+  `method_getTypeEncoding` values for every class from slices 10a-10j,
+  but this first pass compiled/ran only `appkit_nstextblock_test` (110
+  checks) on arm64; it did **not** run the other 39 tests. The earlier
+  claim that all other classes matched and all 40 tests passed was wrong;
+  the follow-up gate below ran all 40 and found 11 failing classes.
+  Fixes from the first pass were `NSRectEdge` `int` (`i`) to host
+  `NSUInteger` (`Q`) in `NSTextBlock` methods, and
+  `NSHelpManager showContextHelpForObject:locationHint:` returning `void`
+  instead of host `BOOL`.
 - Layout/drawing recorded as `values only, no layout or drawing` for
   `NSTextBlock`, `NSTextTable` and `NSTextTableBlock`; ticket
   https://github.com/Lauel09/EdenOS/issues/20 opened with measured host
@@ -368,6 +369,79 @@ crash-report pattern. Host log:
   SHA unchanged (`67a91ee96d5b1bcb915a628066415a9392c12711cc2f9cf7fa5503b4d0c0a836`);
   desktop `--build-only` PASS; `SkyLightServer.c` untouched.
   PR #13 CI: PASS (run 51778619745, ubuntu-latest and macos-latest structure jobs green; https://github.com/Lauel09/EdenOS/actions/runs/51778619745).
+
+## Slice 10j follow-up corrections (all-40 arm64 ABI gate, missing methods, SDK test)
+
+- Permanent gate `tools/tests/HB-APPKIT-2-abi-encodings-gate.sh`
+  (manifest `APPKIT-2-abi-encodings`, tier0 host and tier1 arm64) compiles
+  and runs every per-class AppKit oracle test against AppKit, requires
+  exactly 40 tests (`APPKIT-2-ABI-ENCODINGS-HOST tests_run=40
+  expected=40`, `APPKIT-2-ABI-ENCODINGS-GUEST tests_run=40 expected=40`),
+  prints one `name rc checks` line per test, and runs an extra macOS-SDK
+  test. Before log (detached `1e64a70f2`):
+  `../build/evidence/appkit-2-abi-encodings-before-arm64.log` — 11 tests
+  failed with `FAILS=22` and 78 `TYPE_ENCODING_MISMATCH` lines (61 unique
+  class/selector pairs). After log:
+  `../build/evidence/appkit-2-abi-encodings-arm64.log` — `FAILS=0`,
+  `APPKIT-2-ABI-ENCODINGS-GATE-ALL-PASS`; host log
+  `../build/evidence/appkit-2-abi-encodings-host.log`.
+- All 11 failing classes fixed against host `method_getTypeEncoding`:
+  `NSAffineTransform` (C struct tag `CGAffineTransform`),
+  `NSBezierPath` (`CGFloat` geometry/dash/arcs, `NSUInteger` enums and
+  `NSInteger` counts/indexes, `^I` glyph pointer, `^d`/`^q` dash and
+  associated-point signatures), `NSCollectionLayoutItem` and
+  `NSCollectionLayoutSection` (named `CVCDirectionalEdgeInsets` struct
+  tag for `NSDirectionalEdgeInsets`), `NSColorList` (`NSUInteger` index),
+  `NSColorSpace` (named `CGColorSpace` struct tag), `NSGlyphInfo`
+  (`unsigned int NSGlyph`), `NSGradient` (`NSUInteger` drawing options and
+  `^v` copy zone), `NSShadow` (`CGFloat` ivar/getter/setter), `NSTextList`
+  (`NSUInteger` options/ivars/methods plus `-options` host alias),
+  `NSTextTab` (`NSUInteger` tab type, `CGFloat` ivar/location/init and
+  double coder). `CGPath` also received its named struct tag.
+- Stock macOS SDK-built `appkit_nsshadow_nstexttab_sdk_test.m` (20 checks,
+  compiled with `xcrun --sdk macosx clang`) passes on the macOS host
+  (`rc=0 checks=20`) and on arm64 EdenOS (`rc=0 checks=20`); it exposed
+  and fixed wrong `NSTextAlignment` right/center values to host/SDK
+  `Left=0, Center=1, Right=2, Justified=3, Natural=4`.
+- Missing host methods reported (not yet implemented, non-failing):
+  `TYPE_ENCODING_MISSING`/`TYPE_ENCODING_MISSING_COUNT` report total 1084
+  selectors across all 40 classes in the after log
+  (`APPKIT-2-ABI-ENCODINGS-GUEST type_encoding_missing_total=1084`),
+  full selector list in that log. Per class: NSAccessibilityElement 305,
+  NSToolbarItem 112, NSCollectionLayoutSection 65, NSCursor 53,
+  NSTrackingArea 44, NSBezierPath 43, NSSound 42, NSColorList 38,
+  NSCollectionViewLayoutAttributes 37, NSCollectionLayoutGroup 33,
+  NSCollectionLayoutItem 29, NSHelpManager 24, NSCollectionLayoutSize 21,
+  NSColorSpace 21, NSImageSymbolConfiguration 19,
+  NSCollectionLayoutDecorationItem 18, NSAffineTransform 16,
+  NSAnimationContext 15, NSTextList 15,
+  NSCollectionLayoutSupplementaryItem 13, NSTextTable 13,
+  NSCollectionLayoutEdgeSpacing 12, NSPasteboardItem 12,
+  NSCollectionLayoutAnchor 11, NSTextBlock 10,
+  NSCollectionLayoutDimension 9, NSGlyphInfo 8,
+  NSCollectionLayoutBoundarySupplementaryItem 6,
+  NSCollectionViewCompositionalLayoutConfiguration 6, NSGradient 6,
+  NSTextTableBlock 5, NSCollectionLayoutSpacing 4,
+  NSDraggingImageComponent 4, NSShadow 4, NSAccessibilityCustomAction 2,
+  NSDraggingItem 2, NSStoryboardSegue 2, NSTextTab 2,
+  NSWorkspaceOpenConfiguration 2, NSScrubberLayoutAttributes 1.
+- `NSHelpManager -showContextHelpForObject:locationHint:` validates nil,
+  calls `NSUnimplementedMethod()` and returns `NO`; the host test uses
+  the selector-present/guest-build branch to avoid opening the host help
+  viewer, and the guest branch checks registered help returns `NO`
+  (`appkit_nshelpmanager_test` 42 checks). Help-window display remains
+  deferred with ticket https://github.com/Lauel09/EdenOS/issues/21;
+  text block/table layout and drawing remain ticket
+  https://github.com/Lauel09/EdenOS/issues/20. `NSHapticFeedbackManager`,
+  `NSAppearance`, amd64 and the remaining 85 of 125 colliding classes
+  remain deferred/OPEN.
+- `verify-code.sh` ALL PASS, `check-format.sh` PASS, `sh -n` PASS;
+  desktop `HB-GUI-interact-gate.sh --arch arm64 --build-only` PASS
+  (`../build/evidence/gui-interact-build-only-arm64.log`); shared sysroot
+  AppKit SHA unchanged
+  `67a91ee96d5b1bcb915a628066415a9392c12711cc2f9cf7fa5503b4d0c0a836`;
+  `CoreServices/SkyLightServer/SkyLightServer.c` untouched.
+  PR #13 CI: PASS for code commit `6874364c7` (run 51784023660, ubuntu-latest and macos-latest structure jobs green; https://github.com/Lauel09/EdenOS/actions/runs/51784023660).
 
 ## Colliding text blocks, help manager and toolbar item (slice 10j)
 
