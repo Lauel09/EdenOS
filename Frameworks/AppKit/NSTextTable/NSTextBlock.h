@@ -9,6 +9,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSObject.h>
 #import <Foundation/NSGeometry.h>
 #import <Foundation/NSRange.h>
+#import <Foundation/NSZone.h>
 
 @class NSColor, NSMutableArray, NSTextContainer, NSView, NSLayoutManager;
 
@@ -25,30 +26,30 @@ typedef enum {
 } NSTextBlockValueType;
 
 typedef enum {
-    NSTextBlockWidth,
-    NSTextBlockMinimumWidth,
-    NSTextBlockMaximumWidth,
-    NSTextBlockHeight,
-    NSTextBlockMinimumHeight,
-    NSTextBlockMaximumHeight,
+    NSTextBlockWidth = 0,
+    NSTextBlockMinimumWidth = 1,
+    NSTextBlockMaximumWidth = 2,
+    NSTextBlockHeight = 4,
+    NSTextBlockMinimumHeight = 5,
+    NSTextBlockMaximumHeight = 6,
 } NSTextBlockDimension;
 
 typedef enum {
-    NSTextBlockPadding,
-    NSTextBlockBorder,
-    NSTextBlockMargin,
+    NSTextBlockPadding = -1,
+    NSTextBlockBorder = 0,
+    NSTextBlockMargin = 1,
 } NSTextBlockLayer;
 
-@interface NSTextBlock : NSObject {
+@interface NSTextBlock : NSObject <NSCopying> {
     NSColor *_backgroundColor;
-    NSMutableArray *_borderColors;
+    NSColor *_borderColors[4];
     NSTextBlockVerticalAlignment _verticalAlignment;
     float _contentWidth;
     NSTextBlockValueType _contentWidthValueType;
-    float _dimensionValues[NSTextBlockMaximumHeight + 1];
-    float _dimensionValueTypes[NSTextBlockMaximumHeight + 1];
-    float _layerWidths[NSTextBlockMargin + 1][NSMaxYEdge + 1];
-    float _layerValueTypes[NSTextBlockMargin + 1][NSMaxYEdge + 1];
+    float _dimensionValues[7];
+    float _dimensionValueTypes[7];
+    float _layerWidths[3][4];
+    float _layerValueTypes[3][4];
 }
 
 - init;

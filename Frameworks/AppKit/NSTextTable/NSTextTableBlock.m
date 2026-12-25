@@ -7,36 +7,89 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSTextTableBlock.h>
+#import <AppKit/NSTextTable.h>
+#import <Foundation/NSException.h>
 
 @implementation NSTextTableBlock
 
--initWithTable:(NSTextTable *)table startingRow:(int)startingRow rowSpan:(int)rowSpan startingColumn:(int)startingColumn columnSpan:(int)columnSpan {
-   _table=table;
-   _startingRow=startingRow;
-   _rowSpan=rowSpan;
-   _startingColumn=startingColumn;
-   _columnSpan=columnSpan;
-   return self;
+- (id)init {
+    [NSException raise:NSInternalInconsistencyException
+                format:@"Non-designated initializer called for NSTextTableBlock"];
+    return nil;
 }
 
--(NSTextTable *)table {
-   return _table;
+- (id)initWithTable:(NSTextTable *)table
+        startingRow:(int)startingRow
+            rowSpan:(int)rowSpan
+     startingColumn:(int)startingColumn
+         columnSpan:(int)columnSpan {
+    if (table == nil) {
+        [self release];
+        return nil;
+    }
+    self = [super init];
+    if (self != nil) {
+        _table = [table retain];
+        _startingRow = startingRow;
+        _rowSpan = rowSpan;
+        _startingColumn = startingColumn;
+        _columnSpan = columnSpan;
+    }
+    return self;
 }
 
--(int)startingRow {
-   return _startingRow;
+- (void)dealloc {
+    [_table release];
+    [super dealloc];
 }
 
--(int)rowSpan {
-   return _rowSpan;
+- (id)copyWithZone:(NSZone *)zone {
+    NSTextTableBlock *copy = [[NSTextTableBlock allocWithZone:zone]
+        initWithTable:_table
+          startingRow:_startingRow
+              rowSpan:_rowSpan
+       startingColumn:_startingColumn
+           columnSpan:_columnSpan];
+    if (copy == nil)
+        return nil;
+    int i, j;
+    copy->_verticalAlignment = _verticalAlignment;
+    copy->_contentWidth = _contentWidth;
+    copy->_contentWidthValueType = _contentWidthValueType;
+    for (i = 0; i <= NSTextBlockMaximumHeight; i++) {
+        copy->_dimensionValues[i] = _dimensionValues[i];
+        copy->_dimensionValueTypes[i] = _dimensionValueTypes[i];
+    }
+    for (i = 0; i < 3; i++) {
+        for (j = 0; j <= NSMaxYEdge; j++) {
+            copy->_layerWidths[i][j] = _layerWidths[i][j];
+            copy->_layerValueTypes[i][j] = _layerValueTypes[i][j];
+        }
+    }
+    copy->_backgroundColor = [_backgroundColor retain];
+    for (j = 0; j <= NSMaxYEdge; j++)
+        copy->_borderColors[j] = [_borderColors[j] retain];
+    return copy;
 }
 
--(int)startingColumn {
-   return _startingColumn;
+- (NSTextTable *)table {
+    return _table;
 }
 
--(int)columnSpan {
-   return _columnSpan;
+- (int)startingRow {
+    return _startingRow;
+}
+
+- (int)rowSpan {
+    return _rowSpan;
+}
+
+- (int)startingColumn {
+    return _startingColumn;
+}
+
+- (int)columnSpan {
+    return _columnSpan;
 }
 
 @end

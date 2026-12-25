@@ -21,6 +21,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSAttributedString.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSGraphicsContext.h>
+#import <Foundation/NSException.h>
 
 NSString * const NSToolbarCustomizeToolbarItemIdentifier=@"NSToolbarCustomizeToolbarItem";
 NSString * const NSToolbarFlexibleSpaceItemIdentifier=@"NSToolbarFlexibleSpaceItem";
@@ -41,6 +42,13 @@ extern NSSize _NSToolbarIconSizeSmall;
 -(NSDictionary *)_labelAttributes;
 -(NSDictionary *)_labelAttributesForSizeMode:(NSToolbarSizeMode)sizeMode;
 @end
+
+static NSImage *EdenToolbarItemDefaultImage(void) {
+   static NSImage *image = nil;
+   if (image == nil)
+    image = [[NSImage alloc] initWithSize:NSMakeSize(1.0, 1.0)];
+   return image;
+}
 
 @implementation NSToolbarItem
 
@@ -131,23 +139,23 @@ extern NSSize _NSToolbarIconSizeSmall;
    _toolbar=nil;
    _enclosingView=[[NSToolbarItemView alloc] init];
    [_enclosingView setToolbarItem:self];
-   _image=nil;
+   _image=[EdenToolbarItemDefaultImage() retain];
    _label=@"";
-   _paletteLabel=@"";
+   _paletteLabel=nil;
    _target=nil;
    _action=NULL;
    _menuFormRepresentation=nil;
    _view=nil;
-   _minSize=NSZeroSize;
-   _maxSize=NSZeroSize;
+   _minSize=NSMakeSize(32.0, 32.0);
+   _maxSize=NSMakeSize(32.0, 32.0);
    _visibilityPriority=NSToolbarItemVisibilityPriorityStandard;
-   _autovalidates=NO;
+   _autovalidates=YES;
    _isEnabled=YES;
    _navigational=NO;
    _bordered=NO;
    _title=[@"" copy];
+   _tag=-1;
    _possibleLabels=[[NSSet alloc] init];
-   [self _configureAsStandardItemIfNeeded];
 
    return self;
 }
@@ -171,15 +179,17 @@ extern NSSize _NSToolbarIconSizeSmall;
 
    copy->_itemIdentifier=[_itemIdentifier copy];
    copy->_toolbar=nil;
-   copy->_image=[_image copy];
+   copy->_image=[_image retain];
    copy->_label=[_label copy];
    copy->_paletteLabel=[_paletteLabel copy];
+   copy->_toolTip=[_toolTip copy];
    copy->_menuFormRepresentation=[_menuFormRepresentation copy];
    copy->_view=[_view copy];
    copy->_title=[_title copy];
    copy->_possibleLabels=[_possibleLabels copy];
    copy->_navigational=_navigational;
    copy->_bordered=_bordered;
+   copy->_isEnabled=YES;
 
    return copy;
 }
@@ -201,11 +211,13 @@ extern NSSize _NSToolbarIconSizeSmall;
 }
 
 -(NSString *)label {
-   return _label;
+   return _label != nil ? _label : @"";
 }
 
 -(NSString *)paletteLabel {
-   return _paletteLabel;
+   if (_paletteLabel != nil)
+    return _paletteLabel;
+   return _label != nil ? _label : @"";
 }
 
 // By default, this method returns a singleton menu item with item label as the title.  For standard items, the target, action is set.
@@ -271,7 +283,7 @@ extern NSSize _NSToolbarIconSizeSmall;
 
 -(void)setLabel:(NSString *)label {
 // does not forward to view
-   label=[label copy];
+   label = [label != nil ? label : @"" copy];
    [_label release];
    _label=label;
    [self _didChange];
@@ -298,6 +310,9 @@ extern NSSize _NSToolbarIconSizeSmall;
    if(view!=nil){
     _minSize=[_view frame].size;
     _maxSize=[_view frame].size;
+   } else {
+    _minSize=NSZeroSize;
+    _maxSize=NSZeroSize;
    }
    [_enclosingView setSubview:_view];
    [self _didChange];
@@ -333,7 +348,10 @@ extern NSSize _NSToolbarIconSizeSmall;
 }
 
 -(void)setTitle:(NSString *)title {
-   NSString *copy = title ? [title copy] : [@"" copy];
+   if (title == nil)
+    [NSException raise:NSInternalInconsistencyException
+                format:@"Invalid parameter not satisfying: aString != nil"];
+   NSString *copy = [title copy];
    [_title release];
    _title = copy;
    [self _didChange];
