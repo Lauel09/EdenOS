@@ -138,13 +138,14 @@ _ld="$GATE_TC/usr/bin/ld64"
 [ -x "$_clang" ] || gate_die "EdenOS clang missing: $_clang"
 _sdk=$(resolve_sdk)
 _dock_bin="$_out/Dock"
-gate_info "[arm64] Building Dock from $GATE_ROOT/CoreServices/Dock/main.m"
+gate_info "[arm64] Building Dock from $GATE_ROOT/CoreServices/Dock"
 "$_clang" --target=arm64-apple-darwin20 --sysroot="$_sdk" -mmacos-version-min=10.15 \
     -O2 -Wall -Wextra -Wno-nullability-completeness -Wno-deprecated-declarations \
     -I"$GATE_ROOT/CoreServices/Dock" \
     -I"$GATE_ROOT/CoreServices/SkyLightServer" \
     -I"$GATE_ROOT/Frameworks" \
     -I"$GATE_ROOT/include" \
+    -I"$_sys/usr/include" \
     -iframework "$_sdk/System/Library/Frameworks" \
     -iframework "$_sys/System/Library/Frameworks" \
     -iframework "$_sys/System/Library/PrivateFrameworks" \
@@ -154,8 +155,8 @@ gate_info "[arm64] Building Dock from $GATE_ROOT/CoreServices/Dock/main.m"
     -F"$_sys/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks" \
     -F"$_sys/System/Library/PrivateFrameworks" \
     -o "$_dock_bin" \
-    "$GATE_ROOT/CoreServices/Dock/main.m" \
-    -lSystem -lobjc -lpthread \
+    "$GATE_ROOT/CoreServices/Dock"/*.m \
+    -lHarmonyShellUI -lSystem -lobjc -lpthread \
     -framework Foundation -framework CoreFoundation -framework CoreGraphics \
     -framework CoreText -framework CoreUI \
     -framework IOSurface -framework IOKit -framework SkyLight \

@@ -151,6 +151,7 @@ build_and_stage() {
         -I"$ROOT/CoreServices/SkyLightServer" \
         -I"$ROOT/Frameworks" \
         -I"$ROOT/include" \
+        -I"$sysroot/usr/include" \
         -iframework "$sdk/System/Library/Frameworks" \
         -iframework "$sysroot/System/Library/Frameworks" \
         -iframework "$sysroot/System/Library/PrivateFrameworks" \
@@ -160,9 +161,10 @@ build_and_stage() {
         -F"$sysroot/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks" \
         -F"$sysroot/System/Library/PrivateFrameworks" \
         -o "$dock_bin" \
-        "$ROOT/CoreServices/Dock/main.m" \
-        -lSystem -lobjc -lpthread \
+        "$ROOT/CoreServices/Dock"/*.m \
+        -lHarmonyShellUI -lSystem -lobjc -lpthread \
         -framework Foundation -framework CoreFoundation -framework CoreGraphics \
+        -framework CoreText -framework CoreUI \
         -framework IOSurface -framework IOKit -framework SkyLight \
         -framework CoreServices -framework LaunchServices \
         > "$dir/build-dock.log" 2>&1 || { echo "FAIL: build Dock ($arch_tag)" >&2; cat "$dir/build-dock.log" >&2; return 1; }
