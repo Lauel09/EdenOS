@@ -22,6 +22,7 @@ tier0 | UNIT-SKYLIGHT-P1-LIVE-80-WIRE | host | sh tools/fleet/verify-code.sh --a
 tier0 | BUILD-HOST-CLANG | host | sh tools/tests/HB-BUILD-host-clang-gate.sh
 tier0 | APPKIT-1-constants | host | sh tools/tests/HB-APPKIT-1-constants-gate.sh --host-only
 tier0 | APPKIT-2-geometry | host | sh tools/tests/HB-APPKIT-2-geometry-gate.sh --host-only
+tier0 | APPKIT-2-control-gallery | host | sh tools/tests/HB-APPKIT-2-control-gallery-gate.sh --host-only
 tier0 | APPKIT-2-text | host | sh tools/tests/HB-APPKIT-2-text-gate.sh --host-only
 tier0 | APPKIT-2-controls | host | sh tools/tests/HB-APPKIT-2-controls-gate.sh --host-only
 tier0 | APPKIT-2-tree | host | sh tools/tests/HB-APPKIT-2-tree-gate.sh --host-only
@@ -329,6 +330,7 @@ tier1 | P1-LIVE-80-compositor-math | arm64 | sh tools/tests/HB-P1-LIVE-80-compos
 tier1 | P1-LIVE-80-wire-validate | arm64 | sh tools/tests/HB-P1-LIVE-80-wire-validate-gate.sh --arch {ARCH}
 tier1 | APPKIT-1-constants | arm64 | sh tools/tests/HB-APPKIT-1-constants-gate.sh --arch {ARCH}
 tier1 | APPKIT-2-geometry | arm64 | sh tools/tests/HB-APPKIT-2-geometry-gate.sh --arch {ARCH}
+tier1 | APPKIT-2-control-gallery | arm64 | sh tools/tests/HB-APPKIT-2-control-gallery-gate.sh --arch {ARCH}
 tier1 | APPKIT-2-text | arm64 | sh tools/tests/HB-APPKIT-2-text-gate.sh --arch {ARCH}
 tier1 | APPKIT-2-controls | arm64 | sh tools/tests/HB-APPKIT-2-controls-gate.sh --arch {ARCH}
 tier1 | APPKIT-2-tree | arm64 | sh tools/tests/HB-APPKIT-2-tree-gate.sh --arch {ARCH}

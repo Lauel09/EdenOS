@@ -1229,6 +1229,11 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize,NSSize frameSize,NSIma
     }else {
         titleSize=[title size];
    }
+   if ([self _isCheckboxButton] || [self _isRadioButton]) {
+    result.width = imageSize.width + 6.0 + titleSize.width;
+    result.height = imageSize.height;
+    return result;
+   }
    switch([self imagePosition]){
 
     case NSNoImage:
@@ -1260,8 +1265,11 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize,NSSize frameSize,NSIma
     // Add some margin
     result.width += 4;
     if( [self isBordered] || [self isBezeled] ){
-        result.width += 4;
-        result.height += 4;
+        BOOL hasImage = ([self imagePosition] != NSNoImage) && (imageSize.width > 0.0);
+        result.width += hasImage ? 16.0 : 20.0;
+        CGFloat controlHeight = (_controlSize == NSMiniControlSize) ? 16.0
+            : ((_controlSize == NSSmallControlSize) ? 20.0 : 24.0);
+        result.height = MAX(controlHeight, result.height);
     }
 
     NSRect adjustment = [self getControlSizeAdjustment:NO];

@@ -224,8 +224,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
     if([self isBezeled])
     {
-        size.width += 6;
-        size.height += 6;
+        return NSMakeSize(size.width + 12.0, 24.0);
     }
     else if([self isBordered])
     {

@@ -512,24 +512,27 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(NSSize)cellSize  {
-   NSSize result=[super cellSize];
-   
+   NSSize titleSize = [[self attributedTitle] size];
+   CGFloat padding;
+   CGFloat height;
    switch([self controlSize]){
-   
-    case NSRegularControlSize:
-     result.height=22;
-     break;
-			
     case NSSmallControlSize:
-     result.height=19;
+     padding = 38.0;
+     height = 20.0;
      break;
-			
     case NSMiniControlSize:
-     result.height=15;
+     padding = 31.0;
+     height = 16.0;
+     break;
+    case NSRegularControlSize:
+    default:
+     padding = 45.0;
+     height = 24.0;
      break;
    }
-
-   return result;
+   if (_pullsDown)
+      padding += 2.0;
+   return NSMakeSize(titleSize.width + padding, height);
 }
 
 -(void)setTitle:(NSString *)title {

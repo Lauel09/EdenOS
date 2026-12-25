@@ -264,23 +264,50 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 
+-(CGFloat)_automaticWidthForSegment:(NSSegmentItem *)segment {
+   CGFloat padding;
+   CGFloat minimum;
+   switch ([self controlSize]) {
+    case NSSmallControlSize:
+     padding = 17.5;
+     minimum = 22.0;
+     break;
+    case NSMiniControlSize:
+     padding = 13.5;
+     minimum = 18.0;
+     break;
+    case NSRegularControlSize:
+    default:
+     padding = 19.5;
+     minimum = 24.0;
+     break;
+   }
+   NSString *label = [segment label];
+   if ([label length] > 0) {
+      NSFont *font = [self font] ?: [NSFont systemFontOfSize:13.0];
+      NSSize textSize = [label sizeWithAttributes:@{ NSFontAttributeName : font }];
+      return MAX(minimum, floor(textSize.width) + padding);
+   }
+   NSImage *image = [segment image];
+   if (image != nil) {
+      NSSize imageSize = [image size];
+      return MAX(minimum, imageSize.width + padding);
+   }
+   return minimum;
+}
+
 -(void)_recomputeSegmentWidths {
    if ( !_segmentComputedWidths)
     _segmentComputedWidths = [[NSMutableArray arrayWithCapacity:5] retain];
    else
     [_segmentComputedWidths removeAllObjects];
 
-   CGFloat x = 0;
-   NSDictionary *textAttrs = nil;
-
    int i,count=[_segments count];
    for(i=0;i<count;i++) {
     NSSegmentItem *segment = [_segments objectAtIndex:i];
     double w = [segment width];
-    if (w <= 0.0) {
-        NSCell *cell = [self _cellForSegment:i];
-        w = [cell cellSize].width;
-    }
+    if (w <= 0.0)
+        w = [self _automaticWidthForSegment:segment];
     [_segmentComputedWidths addObject:[NSNumber numberWithDouble:w]];
    }
 }
@@ -439,14 +466,28 @@ static BOOL _edenSegmentedCellIsDark(void) {
 
 -(NSSize)cellSize
 {
-    NSSize cellSize = NSMakeSize(0., 0.);
-    for (int i = 0; i < [self segmentCount]; ++i) {
-        NSCell *cell = [self _cellForSegment:i];
-        NSSize size = [cell cellSize];
-        cellSize.width += size.width;
-        cellSize.height = MAX(size.height, cellSize.height);
+    int count = [self segmentCount];
+    if (count <= 0)
+        return NSMakeSize(0.0, 0.0);
+    [self _recomputeSegmentWidths];
+    CGFloat width = 0.0;
+    for (int i = 0; i < count; ++i)
+        width += [[_segmentComputedWidths objectAtIndex:i] doubleValue];
+    width += (count - 1);
+    CGFloat height;
+    switch ([self controlSize]) {
+     case NSSmallControlSize:
+      height = 20.0;
+      break;
+     case NSMiniControlSize:
+      height = 16.0;
+      break;
+     case NSRegularControlSize:
+     default:
+      height = 24.0;
+      break;
     }
-    return cellSize;
+    return NSMakeSize(width, height);
 }
 
 - (void)_wasDrawnWithFrame:(NSRect)cellFrame inView:(NSView *)controlView {

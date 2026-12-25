@@ -127,6 +127,19 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _searchMenuTemplate=menu;
 }
 
+-(NSSize)cellSize {
+   NSControlSize cs = [self controlSize];
+   CGFloat height = (cs == NSMiniControlSize) ? 16.0
+       : ((cs == NSSmallControlSize) ? 20.0 : 24.0);
+   CGFloat padding = (cs == NSMiniControlSize) ? 40.0
+       : ((cs == NSSmallControlSize) ? 41.0 : 52.0);
+   NSString *value = [self stringValue];
+   if ([value length] == 0 && cs == NSRegularControlSize)
+      return NSMakeSize(94.0, height);
+   NSSize textSize = [[self attributedStringValue] size];
+   return NSMakeSize(textSize.width + padding, height);
+}
+
 -(NSRect)searchTextRectForBounds:(NSRect)rect {
    return [self titleRectForBounds:rect];
 }

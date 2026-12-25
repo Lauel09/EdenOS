@@ -15,6 +15,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSKeyedArchiver.h>
 #import <AppKit/NSGraphicsContextFunctions.h>
 #import <AppKit/NSObject+BindingSupport.h>
+#import <CoreAutoLayout/CoreAutoLayout.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <AppKit/NSRaise.h>
 
@@ -106,6 +107,20 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(BOOL)isFlipped {
     return YES;
+}
+
+-(NSSize)intrinsicContentSize {
+   if (_style == NSProgressIndicatorSpinningStyle)
+      return NSMakeSize(16.0, 16.0);
+   CGFloat height = (_size == NSRegularControlSize) ? 20.0 : 12.0;
+   return NSMakeSize(NSViewNoIntrinsicMetric, height);
+}
+
+-(NSSize)fittingSize {
+   if (_style == NSProgressIndicatorSpinningStyle)
+      return NSMakeSize(16.0, 16.0);
+   CGFloat height = (_size == NSRegularControlSize) ? 20.0 : 12.0;
+   return NSMakeSize(0.0, height);
 }
 
 -(void)drawIndeterminateCircular {
