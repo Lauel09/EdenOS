@@ -44,7 +44,7 @@ xcrun clang -O2 -Wall -Wextra -Werror -Wno-deprecated-declarations \
     -framework AppKit -framework Foundation \
     "$PROBE_SRC" -o "$HOST_BIN"
 
-for mode in normal status-panel full-display; do
+for mode in normal status-panel full-display square-to-rounded; do
     HOST_OUT="$GATE_OUT/host-${mode}.out"
     HOST_ERR="$GATE_OUT/host-${mode}.err"
     gate_info "Running host macOS reference probe (mode=$mode)"
@@ -61,6 +61,10 @@ for mode in normal status-panel full-display; do
     grep -q "^CHECK frame_matches_request PASS" "$HOST_OUT" || gate_die "Host probe ($mode) failed frame_matches_request"
     if [ "$mode" = "status-panel" ]; then
         grep -q "^CHECK window_level_status PASS" "$HOST_OUT" || gate_die "Host probe (status-panel) failed window_level_status"
+    fi
+    if [ "$mode" = "square-to-rounded" ]; then
+        grep -q "^CHECK transition_initial_level_status PASS" "$HOST_OUT" || gate_die "Host probe (square-to-rounded) failed transition_initial_level_status"
+        grep -q "^CHECK transition_final_level_normal PASS" "$HOST_OUT" || gate_die "Host probe (square-to-rounded) failed transition_final_level_normal"
     fi
     grep -q "^FAILS=0$" "$HOST_OUT" || gate_die "Host probe ($mode) reported non-zero FAILS"
     grep -q "^APPKIT-TITLEBAR-CORNERS-PROBE-DONE$" "$HOST_OUT" || gate_die "Host probe ($mode) missing DONE marker"
@@ -79,6 +83,9 @@ for _a in $GATE_ARCHES; do
 done
 
 gate_arch_vars "arm64"
+if [ -n "${EDEN_SYSROOT_ARM64:-}" ]; then
+    EDEN_SYSROOT="$EDEN_SYSROOT_ARM64"
+fi
 OUTDIR="$GATE_OUT/arm64"
 PROBE_BIN="$OUTDIR/HB-APPKIT-titlebar-corners-probe"
 
@@ -444,6 +451,42 @@ try:
             fails += 1
     print(f"CHECK {tag}_full_display_backing_square {'PASS' if full_backing else 'FAIL'}", flush=True)
     if not full_backing:
+        fails += 1
+
+    # --- Case 4: Live square->rounded transition in the SAME window ---
+    ready, log, img_trans = launch_and_capture("square-to-rounded", "05-square-to-rounded.png")
+    wx, wy, ww, wh, scale_px = parse_frame_px(log, img_trans)
+    r_px = radius_pt * scale_px
+    bbox = (max(0, wx), max(0, wy), min(img_trans.width, wx + ww), min(img_trans.height, wy + wh))
+    win_diff = img_desk.diff_ratio(img_trans, bbox=bbox, step=2)["diff_ratio"]
+    trans_vis = (
+        ready
+        and ("CHECK window_created PASS" in log)
+        and ("CHECK transition_initial_level_status PASS" in log)
+        and ("CHECK transition_final_level_normal PASS" in log)
+        and ("CHECK frame_matches_request PASS" in log)
+        and (win_diff > 0.05)
+    )
+    trans_before = "CHECK transition_before_square_nonblack PASS" in log
+    trans_after = "CHECK transition_after_rounded_transparent PASS" in log
+    if not trans_vis:
+        print(f"CHECK {tag}_square_to_rounded_created FAIL (ready={ready} win_diff={win_diff:.4f})", flush=True)
+        fails += 3
+    else:
+        print(f"CHECK {tag}_square_to_rounded_created PASS (frame={wx},{wy},{ww}x{wh} scale={scale_px:.1f} win_diff={win_diff:.4f})", flush=True)
+        tl_ok, tl_blk, tl_tot, tl_md = eval_outer_corner_vs_wallpaper(img_desk, img_trans, wx, wy, ww, wh, r_px, False)
+        tr_ok, tr_blk, tr_tot, tr_md = eval_outer_corner_vs_wallpaper(img_desk, img_trans, wx, wy, ww, wh, r_px, True)
+        print(f"CHECK {tag}_square_to_rounded_corner_tl_transparent {'PASS' if tl_ok else 'FAIL'} (black_px={tl_blk}/{tl_tot} mean_diff={tl_md:.1f} r_px={r_px:g})", flush=True)
+        print(f"CHECK {tag}_square_to_rounded_corner_tr_transparent {'PASS' if tr_ok else 'FAIL'} (black_px={tr_blk}/{tr_tot} mean_diff={tr_md:.1f} r_px={r_px:g})", flush=True)
+        if not tl_ok:
+            fails += 1
+        if not tr_ok:
+            fails += 1
+    print(f"CHECK {tag}_square_to_rounded_backing_before_square {'PASS' if trans_before else 'FAIL'}", flush=True)
+    if not trans_before:
+        fails += 1
+    print(f"CHECK {tag}_square_to_rounded_backing_after_transparent {'PASS' if trans_after else 'FAIL'}", flush=True)
+    if not trans_after:
         fails += 1
 
     crashes_out = run_guest(

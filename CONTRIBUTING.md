@@ -26,6 +26,15 @@ The short version:
 - **Never commit** build products, images, screenshots, raw logs, or
   reverse-engineering output. Build in `../build`, never in-tree.
 
+## Contributor terms
+
+You keep the copyright in your work and license it under MPL-2.0. You also
+allow the project to move it to another open-source license later, never to
+a closed one. Read [CONTRIBUTOR-TERMS.md](CONTRIBUTOR-TERMS.md), sign off
+every commit with `git commit -s`, and tick the box in the pull request.
+
+You do not need to agree to anything to use, test, change or fork EdenOS.
+
 ## File header
 
 Every new EdenOS source file and script starts with these four lines, in
