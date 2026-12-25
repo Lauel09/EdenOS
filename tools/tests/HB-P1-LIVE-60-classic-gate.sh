@@ -254,8 +254,7 @@ chmod +x "$_sys/usr/local/bin/p1_live_60_classic_probe" \
          "$_sys/usr/local/bin/p1_live_60_win_query"
 
 _free_kb=$(df -k "$_out" 2>/dev/null | awk 'NR==2 {print $4}')
-_mkhfs="${EDEN_BUILD_DIR:-$GATE_ROOT/../build}/tools/mkhfs"
-if [ "${_free_kb:-0}" -ge 15728640 ] || [ ! -x "$_mkhfs" ]; then
+if [ "${_free_kb:-0}" -ge 15728640 ]; then
     sh "$GATE_ROOT/tools/mkimage.sh" --arch arm64 --format real --no-checksum \
         --root "$_sys" --boot-args "serial=3" \
         -o "$_out/gate.img" > "$_out/mkimage.log" 2>&1 || {
@@ -264,79 +263,14 @@ if [ "${_free_kb:-0}" -ge 15728640 ] || [ ! -x "$_mkhfs" ]; then
         gate_die "[arm64] mkimage.sh failed"
     }
 else
-    gate_info "[arm64] Using low-disk two-drive builder (free=${_free_kb}KiB)"
-    _stage="$_out/stage-root"
-    _esp_dir="$_out/stage-esp"
-    rm -rf "$_stage" "$_esp_dir"
-    if ! cp -c -R "$_sys" "$_stage" 2>/dev/null; then
-        cp -R "$_sys" "$_stage"
-    fi
-    mkdir -p "$_stage/dev" "$_stage/sbin" "$_stage/bin" \
-        "$_stage/usr/bin" "$_stage/usr/sbin" "$_stage/usr/libexec" \
-        "$_stage/usr/lib/system" "$_stage/private/etc" \
-        "$_stage/private/var/run" "$_stage/private/var/log/asl" \
-        "$_stage/private/var/vm" "$_stage/private/var/db" "$_stage/private/var/root" \
-        "$_stage/private/var/db/launchd.db/com.apple.launchd" \
-        "$_stage/private/var/empty" "$_stage/private/tmp" \
-        "$_stage/Users" "$_stage/Applications" "$_stage/Library/Preferences" \
-        "$_stage/System/Library/CoreServices" "$_stage/System/Library/LaunchAgents" \
-        "$_stage/System/Library/LaunchDaemons" "$_stage/Library"
-    for _pair in etc:private/etc var:private/var tmp:private/tmp; do
-        _lnk=${_pair%%:*}; _tgt=${_pair#*:}
-        if [ -d "$_stage/$_lnk" ] && [ ! -L "$_stage/$_lnk" ]; then
-            mkdir -p "$_stage/$_tgt"
-            cp -a "$_stage/$_lnk/." "$_stage/$_tgt/"
-            rm -rf "$_stage/$_lnk"
-        fi
-        [ -e "$_stage/$_lnk" ] || ln -s "$_tgt" "$_stage/$_lnk"
-    done
-    chmod 1777 "$_stage/private/tmp"
-    chmod 775 "$_stage/private/var/run" "$_stage/Applications"
-    chmod 755 "$_stage/private/var/vm" "$_stage/private/var/log" \
-        "$_stage/private/var/db/launchd.db" \
-        "$_stage/private/var/db/launchd.db/com.apple.launchd" \
-        "$_stage/Users" "$_stage/Library/Preferences" \
-        "$_stage/System/Library/LaunchAgents"
-    for _ef in passwd group master.passwd shells profile zprofile zshrc hosts services protocols resolv.conf; do
-        [ -f "$GATE_ROOT/BSD/etc/$_ef" ] && cp -f "$GATE_ROOT/BSD/etc/$_ef" "$_stage/private/etc/$_ef"
-    done
-    chmod 600 "$_stage/private/etc/master.passwd" 2>/dev/null || true
-    rm -f "$_stage/System/Library/LaunchDaemons"/org.eden.d16ws*.plist
-
-    "$_mkhfs" build -o "$_out/gate.hfs.img" --root "$_stage" --partition mbr \
-        --label EdenOS --free-mb 64 > "$_out/mkimage.log" 2>&1 || {
+    gate_info "[arm64] Using mkimage.sh --low-disk-sidecars (free=${_free_kb}KiB)"
+    sh "$GATE_ROOT/tools/mkimage.sh" --arch arm64 --format real --low-disk-sidecars \
+        --hfs-free-mb 64 --no-checksum --root "$_sys" --boot-args "serial=3" \
+        -o "$_out/gate.img" > "$_out/mkimage.log" 2>&1 || {
         tail -n 40 "$_out/mkimage.log" >&2
-        rm -rf "$_stage"
         gate_release_lock
-        gate_die "[arm64] mkhfs failed"
+        gate_die "[arm64] mkimage.sh --low-disk-sidecars failed"
     }
-
-    mkdir -p "$_esp_dir/EFI/BOOT" "$_esp_dir/BOOT" \
-        "$_esp_dir/System/Library/Kernels" "$_esp_dir/System/Library/Extensions"
-    cp -f "$GATE_ROOT/tools/bootloader/BOOTAA64.EFI" "$_esp_dir/EFI/BOOT/BOOTAA64.EFI"
-    _kc="$_stage/System/Library/Kernels/kernelcache"
-    _kern="$_stage/System/Library/Kernels/kernel"
-    for _dst in EFI/KERNEL EFI/KERNEL.ELF BOOT/KERNEL; do
-        cp -f "${_kc}" "$_esp_dir/$_dst"
-    done
-    cp -f "$_kern" "$_esp_dir/System/Library/Kernels/kernel"
-    for _kx in "$_stage/System/Library/Extensions"/*.kext; do
-        [ -d "$_kx" ] || continue
-        cp -RL "$_kx" "$_esp_dir/System/Library/Extensions/"
-    done
-    _enc=$(find "${EDEN_BUILD_DIR:-$GATE_ROOT/../build}" -type d -name hfs_encodings.kext -print -quit 2>/dev/null || true)
-    if [ -n "$_enc" ] && [ -d "$_enc" ] && [ ! -d "$_esp_dir/System/Library/Extensions/hfs_encodings.kext" ]; then
-        cp -RL "$_enc" "$_esp_dir/System/Library/Extensions/"
-    fi
-    printf 'serial=3\n' > "$_esp_dir/boot-args"
-    python3 "$GATE_ROOT/tools/image/fat.py" build "$_esp_dir" \
-        -o "$_out/gate.esp.img" --no-gpt --label EFIBOOT >> "$_out/mkimage.log" 2>&1 || {
-        tail -n 40 "$_out/mkimage.log" >&2
-        rm -rf "$_stage" "$_esp_dir"
-        gate_release_lock
-        gate_die "[arm64] fat.py ESP build failed"
-    }
-    rm -rf "$_stage" "$_esp_dir"
 fi
 gate_release_lock
 

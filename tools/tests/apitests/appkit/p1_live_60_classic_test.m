@@ -46,6 +46,10 @@ static void check_cond(const char *name, int ok) {
     return _lastTextBytes;
 }
 
+- (void)viewDidChangeEffectiveAppearance {
+    [self setNeedsDisplay:YES];
+}
+
 - (void)drawRect:(NSRect)dirtyRect {
     (void)dirtyRect;
     NSRect bounds = [self bounds];
@@ -151,13 +155,16 @@ int main(void) {
 
     NSAppearance *aqua = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
     NSAppearance *darkAqua = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
-    NSArray *cycle = @[ aqua, darkAqua ];
+    NSString *initName = [[win1 effectiveAppearance] name];
+    BOOL initIsDark = (initName != nil && [initName isEqualToString:NSAppearanceNameDarkAqua]);
+    NSArray *cycle = initIsDark ? @[ aqua, darkAqua ] : @[ darkAqua, aqua ];
 
     const int iterations = 20;
     int appearanceMatched = 1;
     int redrawsAdvanced = 1;
     int textMeasured = 1;
     SEL notifySel = NSSelectorFromString(@"_notifyEffectiveAppearanceChanged");
+    SEL macOracleSel = NSSelectorFromString(@"_invalidateWindowAppearances");
 
     for (int i = 0; i < iterations; i++) {
         NSAutoreleasePool *iterPool = [[NSAutoreleasePool alloc] init];
@@ -166,26 +173,24 @@ int main(void) {
         NSInteger prev2 = [row2 drawCount];
 
         [NSApp setAppearance:target];
-        [win1 setAppearance:target];
-        [win2 setAppearance:target];
 
         if ([NSApp respondsToSelector:notifySel]) {
             [NSApp performSelector:notifySel];
+            /* Drain the main runloop/queue so the coalesced main-queue hop lands. */
+            [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+            [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+        } else if ([NSApp respondsToSelector:macOracleSel]) {
+            /* Apple macOS host oracle: _notifyEffectiveAppearanceChanged is
+             * Eden-private; propagate via NSWindow appearance and flush only
+             * views marked dirty by viewDidChangeEffectiveAppearance. */
+            [win1 setAppearance:target];
+            [win2 setAppearance:target];
+            [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+            [row1 displayIfNeeded];
+            [row2 displayIfNeeded];
         } else {
-            [win1 setViewsNeedDisplay:YES];
-            [row1 setNeedsDisplay:YES];
-            [win1 display];
-            [win2 setViewsNeedDisplay:YES];
-            [row2 setNeedsDisplay:YES];
-            [win2 display];
-        }
-        if ([row1 drawCount] <= prev1) {
-            [row1 setNeedsDisplay:YES];
-            [row1 display];
-        }
-        if ([row2 drawCount] <= prev2) {
-            [row2 setNeedsDisplay:YES];
-            [row2 display];
+            /* Hard fail if _notifyEffectiveAppearanceChanged is missing on EdenOS. */
+            redrawsAdvanced = 0;
         }
 
         NSAppearance *eff1 = [win1 effectiveAppearance];
