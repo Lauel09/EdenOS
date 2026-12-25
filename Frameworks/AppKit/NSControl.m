@@ -215,6 +215,16 @@ static NSMutableDictionary *cellClassDictionary = nil;
    [self setNeedsDisplay:YES];
 }
 
+-(NSControlSize)controlSize {
+   return [_cell controlSize];
+}
+
+-(void)setControlSize:(NSControlSize)size {
+   [_cell setControlSize:size];
+   [self invalidateIntrinsicContentSize];
+   [self setNeedsDisplay:YES];
+}
+
 -(void)setImage:(NSImage *)image {
    [[self cell] setImage:image];
    [self setNeedsDisplay:YES];

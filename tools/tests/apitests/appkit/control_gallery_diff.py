@@ -10,8 +10,9 @@ Usage: control_gallery_diff.py HOST.txt TARGET.txt [--max-worst-channel N]
 METRIC lines must match within --metric-tolerance (default 0, exact); REGION
 lines report per-control differences and the SCENE pixel grid is compared per
 RGBA channel. Pixel differences are printed for every region (worst channel,
-differing pixels, mean delta) and only fail the run when --max-worst-channel is
-supplied and exceeded.
+differing pixels, mean delta) and fail when --max-worst-channel is exceeded or
+when a region exceeds its line in --region-limits FILE
+(name diff-pixels mean-delta worst-channel-delta).
 """
 import argparse
 import sys
@@ -145,7 +146,19 @@ def main(argv):
     parser.add_argument("--max-worst-channel", type=int, default=None)
     parser.add_argument("--max-diff-pixels", type=int, default=None)
     parser.add_argument("--metric-tolerance", type=float, default=0.0)
+    parser.add_argument("--region-limits", default=None)
     args = parser.parse_args(argv)
+    region_limits = {}
+    if args.region_limits:
+        with open(args.region_limits, encoding="utf-8") as limits_file:
+            for raw in limits_file:
+                line = raw.strip()
+                if not line or line.startswith("#"):
+                    continue
+                parts = line.split()
+                if len(parts) != 4:
+                    sys.exit(f"bad region limit line: {line}")
+                region_limits[parts[0]] = (int(parts[1]), float(parts[2]), int(parts[3]))
 
     host_metrics, host_regions, host_scene = parse_dump(args.host)
     target_metrics, target_regions, target_scene = parse_dump(args.target)
@@ -210,6 +223,7 @@ def main(argv):
         print("REGION MAP DIFF")
         failures += 1
     rows = []
+    stats_by_name = {}
     for name in region_names:
         region = host_regions.get(name)
         if region is None:
@@ -218,10 +232,28 @@ def main(argv):
             region, width, height, result["diff_map"], host_scene, target_scene
         )
         rows.append((count, peak, mean, name, total, peak_channel))
+        stats_by_name[name] = (count, total, peak, peak_channel, mean)
     for count, peak, mean, name, total, peak_channel in sorted(rows, reverse=True):
+        suffix = ""
+        if name in region_limits:
+            max_count, max_mean, max_peak = region_limits[name]
+            suffix = f" [limit diff<={max_count} mean<={max_mean:.3f} worst<={max_peak}]"
+            if count > max_count:
+                suffix += f" FAIL diff>{max_count}"
+                failures += 1
+            if mean > max_mean:
+                suffix += f" FAIL mean>{max_mean:.3f}"
+                failures += 1
+            if peak > max_peak:
+                suffix += f" FAIL worst>{max_peak}"
+                failures += 1
         print(
-            f"REGION {name:<14} {count:5d} of {total} pixels differ, worst {names[peak_channel]}={peak:3d}, mean={mean:.3f}"
+            f"REGION {name:<14} {count:5d} of {total} pixels differ, worst {names[peak_channel]}={peak:3d}, mean={mean:.3f}{suffix}"
         )
+    for name in sorted(region_limits):
+        if name not in stats_by_name:
+            print(f"REGION LIMIT FAIL {name}: region missing")
+            failures += 1
 
     if args.max_worst_channel is not None and result["channel_max"][worst] > args.max_worst_channel:
         print(

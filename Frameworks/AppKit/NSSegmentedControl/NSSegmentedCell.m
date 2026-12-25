@@ -276,6 +276,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
      padding = 13.5;
      minimum = 18.0;
      break;
+    case NSControlSizeLarge:
+     padding = 23.5;
+     minimum = 28.0;
+     break;
     case NSRegularControlSize:
     default:
      padding = 19.5;
@@ -481,6 +485,9 @@ static BOOL _edenSegmentedCellIsDark(void) {
       break;
      case NSMiniControlSize:
       height = 16.0;
+      break;
+     case NSControlSizeLarge:
+      height = 28.0;
       break;
      case NSRegularControlSize:
      default:

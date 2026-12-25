@@ -220,11 +220,33 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(NSSize)cellSize
 {
-    NSSize size = [[self attributedStringValue] size];
+    NSAttributedString *attributed = [self attributedStringValue];
+    NSSize size = [attributed size];
 
     if([self isBezeled])
     {
-        return NSMakeSize(size.width + 12.0, 24.0);
+        CGFloat height;
+        if([attributed length] == 0) {
+            switch([self controlSize]) {
+             case NSSmallControlSize:
+              height = 22.0;
+              break;
+             case NSMiniControlSize:
+              height = 20.0;
+              break;
+             default:
+              height = 24.0;
+              break;
+            }
+        } else {
+            height = ceil(size.height) + 8.0;
+        }
+        CGFloat width = floor(size.width);
+        if ([attributed length] == 0)
+            width = 0.0;
+        else if ([[self font] pointSize] < 9.5)
+            width = ceil(size.width);
+        return NSMakeSize(width + 12.0, height);
     }
     else if([self isBordered])
     {

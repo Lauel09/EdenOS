@@ -711,8 +711,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(void)setControlSize:(NSControlSize)size {
    _controlSize = size;
-   [_font release];
-   _font = [[NSFont userFontOfSize:16 - _controlSize*2] retain];
    [(NSControl *)[self controlView] updateCell:self];
 }
 

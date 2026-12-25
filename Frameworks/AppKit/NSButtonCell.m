@@ -33,6 +33,98 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSSound.h>
 #import <AppKit/NSRaise.h>
 
+static CGFloat _edenButtonControlDimension(NSControlSize size) {
+   switch (size) {
+    case NSMiniControlSize:
+     return 12.0;
+    case NSSmallControlSize:
+     return 14.0;
+    case NSControlSizeLarge:
+     return 18.0;
+    case NSRegularControlSize:
+    default:
+     return 16.0;
+   }
+}
+
+static CGFloat _edenButtonControlHeight(NSControlSize size) {
+   switch (size) {
+    case NSMiniControlSize:
+     return 16.0;
+    case NSSmallControlSize:
+     return 20.0;
+    case NSControlSizeLarge:
+     return 28.0;
+    case NSRegularControlSize:
+    default:
+     return 24.0;
+   }
+}
+
+static NSSize _edenButtonStyledCellSize(NSBezelStyle style, NSControlSize cs, NSSize titleSize, BOOL hasTitle) {
+   CGFloat box = _edenButtonControlHeight(cs);
+   CGFloat tw = ceil(titleSize.width);
+   switch (style) {
+    case NSDisclosureBezelStyle:
+     return NSMakeSize(13.0, 13.0);
+    case NSShadowlessSquareBezelStyle:
+     if (!hasTitle)
+        return NSMakeSize(6.0, 6.0);
+     return NSMakeSize(tw + 10.0, titleSize.height + 6.0);
+    case NSCircularBezelStyle: {
+     CGFloat pad = (cs == NSSmallControlSize) ? 6.0 : ((cs == NSMiniControlSize) ? 2.0 : ((cs == NSControlSizeLarge) ? 12.0 : 8.0));
+     if (!hasTitle)
+        return NSMakeSize(pad, (cs == NSRegularControlSize) ? 22.0 : ((cs == NSControlSizeLarge) ? 26.0 : box));
+     return NSMakeSize(tw + pad, titleSize.height + pad);
+    }
+    case NSTexturedSquareBezelStyle: {
+     CGFloat pad = (cs == NSSmallControlSize || cs == NSMiniControlSize) ? 10.0 : 12.0;
+     CGFloat height = (cs == NSSmallControlSize) ? 19.0 : ((cs == NSMiniControlSize) ? 16.0 : 25.0);
+     if (!hasTitle)
+        return NSMakeSize((cs == NSSmallControlSize || cs == NSMiniControlSize) ? 6.0 : 8.0, height);
+     return NSMakeSize(tw + pad, height);
+    }
+    case NSHelpButtonBezelStyle:
+     return NSMakeSize(box, box);
+    case NSSmallSquareBezelStyle:
+     if (!hasTitle)
+        return NSMakeSize(2.0, 6.0);
+     return NSMakeSize(tw + 6.0, titleSize.height + 6.0);
+    case NSTexturedRoundedBezelStyle: {
+     CGFloat pad = (cs == NSSmallControlSize) ? 14.0 : ((cs == NSMiniControlSize) ? 12.0 : 16.0);
+     CGFloat height = (cs == NSSmallControlSize) ? 19.0 : ((cs == NSMiniControlSize) ? 16.0 : 23.0);
+     if (!hasTitle)
+        return NSMakeSize((cs == NSSmallControlSize) ? 10.0 : ((cs == NSMiniControlSize) ? 8.0 : 12.0), height);
+     return NSMakeSize(tw + pad, height);
+    }
+    case NSRoundedDisclosureBezelStyle:
+     return NSMakeSize(box, box);
+    case NSInlineBezelStyle: {
+     CGFloat width = hasTitle ? (tw + 6.0) : 18.0;
+     return NSMakeSize(width, 18.0);
+    }
+    case NSRegularSquareBezelStyle:
+    case NSThickSquareBezelStyle:
+    case NSThickerSquareBezelStyle: {
+     CGFloat width = hasTitle ? (tw + box) : box;
+     CGFloat height;
+     if (!hasTitle) {
+      height = (cs == NSSmallControlSize) ? 20.0 : ((cs == NSMiniControlSize) ? 16.0 : ((cs == NSControlSizeLarge) ? 26.0 : 22.0));
+     } else {
+      height = (cs == NSMiniControlSize) ? 13.0 : box;
+     }
+     return NSMakeSize(width, height);
+    }
+    case NSRoundedBezelStyle:
+    case NSRoundRectBezelStyle:
+    case NSRecessedBezelStyle:
+    default: {
+     CGFloat width = hasTitle ? (tw + box) : box;
+     return NSMakeSize(width, box);
+    }
+   }
+}
+
 @implementation NSButtonCell
 
 // Margin between an image and the Button interior borders
@@ -645,7 +737,7 @@ static CGFloat _edenHarmonyControlCornerRadius(void) {
 
 -(NSRect)imageRectForBounds:(NSRect)rect {
     if ([self _isCheckboxButton] || [self _isRadioButton]) {
-        CGFloat dim = (_controlSize == NSMiniControlSize) ? 12.0 : ((_controlSize == NSSmallControlSize) ? 14.0 : 16.0);
+        CGFloat dim = _edenButtonControlDimension(_controlSize);
         return NSMakeRect(rect.origin.x, rect.origin.y, dim, dim);
     }
     if (_bezelStyle == NSDisclosureBezelStyle) {
@@ -1215,7 +1307,7 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize,NSSize frameSize,NSIma
    NSSize              imageSize,titleSize;
 
    if ([self _isCheckboxButton] || [self _isRadioButton]) {
-    CGFloat dim = (_controlSize == NSMiniControlSize) ? 12.0 : ((_controlSize == NSSmallControlSize) ? 14.0 : 16.0);
+    CGFloat dim = _edenButtonControlDimension(_controlSize);
     imageSize = NSMakeSize(dim, dim);
    } else if(image==nil)
     imageSize=NSMakeSize(0,0);
@@ -1230,10 +1322,19 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize,NSSize frameSize,NSIma
         titleSize=[title size];
    }
    if ([self _isCheckboxButton] || [self _isRadioButton]) {
-    result.width = imageSize.width + 6.0 + titleSize.width;
-    result.height = imageSize.height;
+    BOOL hasTitle = (title != nil && [title length] > 0);
+    if (hasTitle) {
+     CGFloat gap = (_controlSize == NSSmallControlSize || _controlSize == NSMiniControlSize) ? 4.0 : 6.0;
+     result.width = imageSize.width + gap + ceil(titleSize.width);
+     result.height = MAX(imageSize.height, titleSize.height);
+    } else {
+     result.width = imageSize.width;
+     result.height = imageSize.height;
+    }
     return result;
    }
+   if (([self isBordered] || [self isBezeled]) && imageSize.width <= 0.0)
+      return _edenButtonStyledCellSize(_bezelStyle, _controlSize, titleSize, (title != nil && [title length] > 0));
    switch([self imagePosition]){
 
     case NSNoImage:
@@ -1267,9 +1368,7 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize,NSSize frameSize,NSIma
     if( [self isBordered] || [self isBezeled] ){
         BOOL hasImage = ([self imagePosition] != NSNoImage) && (imageSize.width > 0.0);
         result.width += hasImage ? 16.0 : 20.0;
-        CGFloat controlHeight = (_controlSize == NSMiniControlSize) ? 16.0
-            : ((_controlSize == NSSmallControlSize) ? 20.0 : 24.0);
-        result.height = MAX(controlHeight, result.height);
+        result.height = MAX(_edenButtonControlHeight(_controlSize), result.height);
     }
 
     NSRect adjustment = [self getControlSizeAdjustment:NO];

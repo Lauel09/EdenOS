@@ -24,6 +24,14 @@ static void GalleryMetric(const char *name, double value) {
     printf("METRIC %s %.3f\n", name, value);
 }
 
+static void GalleryMetricSize(const char *name, NSSize size) {
+    char key[160];
+    snprintf(key, sizeof key, "%s_width", name);
+    GalleryMetric(key, size.width);
+    snprintf(key, sizeof key, "%s_height", name);
+    GalleryMetric(key, size.height);
+}
+
 static void GalleryRegion(const char *name, NSRect rect, int canvas_height) {
     int x = (int)llround(rect.origin.x);
     int y = (int)llround((double)canvas_height - NSMaxY(rect));
@@ -261,6 +269,191 @@ int main(void) {
         GalleryMetric("progress_fitting_height", progress_fitting.height);
         GalleryMetric("table_row_height", [table rowHeight]);
         GalleryMetric("table_header_height", [[table headerView] frame].size.height);
+
+        NSFont *font13 = [NSFont systemFontOfSize:13.0];
+        NSArray *control_sizes = @[
+            @(NSRegularControlSize), @(NSSmallControlSize), @(NSMiniControlSize),
+            @(NSControlSizeLarge)
+        ];
+        for (NSNumber *number in control_sizes) {
+            NSControlSize cs = (NSControlSize)[number integerValue];
+            char name[160];
+            CGFloat tf_size =
+                (cs == NSSmallControlSize) ? 11.0 : ((cs == NSMiniControlSize) ? 9.0 : 13.0);
+            NSFont *size_font = [NSFont systemFontOfSize:tf_size];
+
+            NSTextField *cs_text = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 128, 24)];
+            [cs_text setStringValue:@"Hello"];
+            [cs_text setBezeled:YES];
+            [cs_text setDrawsBackground:YES];
+            [cs_text setFont:size_font];
+            [cs_text setControlSize:cs];
+            snprintf(name, sizeof name, "textfield_cs%ld_hello", (long)cs);
+            GalleryMetricSize(name, [[cs_text cell] cellSize]);
+
+            NSTextField *cs_text_empty =
+                [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 128, 24)];
+            [cs_text_empty setStringValue:@""];
+            [cs_text_empty setBezeled:YES];
+            [cs_text_empty setDrawsBackground:YES];
+            [cs_text_empty setFont:size_font];
+            [cs_text_empty setControlSize:cs];
+            snprintf(name, sizeof name, "textfield_cs%ld_empty", (long)cs);
+            GalleryMetricSize(name, [[cs_text_empty cell] cellSize]);
+
+            NSTextField *cs_text_long =
+                [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 128, 24)];
+            [cs_text_long setStringValue:@"Longer text"];
+            [cs_text_long setBezeled:YES];
+            [cs_text_long setDrawsBackground:YES];
+            [cs_text_long setFont:font13];
+            [cs_text_long setControlSize:cs];
+            snprintf(name, sizeof name, "textfield_cs%ld_long", (long)cs);
+            GalleryMetricSize(name, [[cs_text_long cell] cellSize]);
+
+            NSPopUpButton *cs_popup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 0, 200, 24)
+                                                                 pullsDown:NO];
+            [cs_popup addItemWithTitle:@"Alpha"];
+            [cs_popup setFont:font13];
+            [cs_popup setControlSize:cs];
+            snprintf(name, sizeof name, "popup_cs%ld_alpha", (long)cs);
+            GalleryMetricSize(name, [[cs_popup cell] cellSize]);
+
+            NSSearchField *cs_search =
+                [[NSSearchField alloc] initWithFrame:NSMakeRect(0, 0, 120, 24)];
+            [cs_search setFont:font13];
+            [cs_search setControlSize:cs];
+            [cs_search setStringValue:@""];
+            snprintf(name, sizeof name, "search_cs%ld_empty", (long)cs);
+            GalleryMetricSize(name, [[cs_search cell] cellSize]);
+            [cs_search setStringValue:@"Find"];
+            snprintf(name, sizeof name, "search_cs%ld_find", (long)cs);
+            GalleryMetricSize(name, [[cs_search cell] cellSize]);
+
+            NSProgressIndicator *cs_spinner =
+                [[NSProgressIndicator alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+            [cs_spinner setStyle:NSProgressIndicatorSpinningStyle];
+            [cs_spinner setControlSize:cs];
+            snprintf(name, sizeof name, "spinner_cs%ld_intrinsic", (long)cs);
+            GalleryMetricSize(name, [cs_spinner intrinsicContentSize]);
+            snprintf(name, sizeof name, "spinner_cs%ld_fitting", (long)cs);
+            GalleryMetricSize(name, [cs_spinner fittingSize]);
+
+            NSProgressIndicator *cs_bar =
+                [[NSProgressIndicator alloc] initWithFrame:NSMakeRect(0, 0, 194, 8)];
+            [cs_bar setStyle:NSProgressIndicatorBarStyle];
+            [cs_bar setIndeterminate:NO];
+            [cs_bar setControlSize:cs];
+            snprintf(name, sizeof name, "bar_cs%ld_intrinsic", (long)cs);
+            GalleryMetricSize(name, [cs_bar intrinsicContentSize]);
+            snprintf(name, sizeof name, "bar_cs%ld_fitting", (long)cs);
+            GalleryMetricSize(name, [cs_bar fittingSize]);
+
+            NSButton *cs_push = [[NSButton alloc] initWithFrame:NSMakeRect(0, 0, 120, 30)];
+            [cs_push setTitle:@"OK"];
+            [cs_push setBezelStyle:NSRoundedBezelStyle];
+            [cs_push setFont:font13];
+            [cs_push setControlSize:cs];
+            snprintf(name, sizeof name, "push_cs%ld_ok", (long)cs);
+            GalleryMetricSize(name, [[cs_push cell] cellSize]);
+
+            NSButton *cs_checkbox = [[NSButton alloc] initWithFrame:NSMakeRect(0, 0, 120, 30)];
+            [cs_checkbox setButtonType:NSSwitchButton];
+            [cs_checkbox setTitle:@""];
+            [cs_checkbox setFont:font13];
+            [cs_checkbox setControlSize:cs];
+            snprintf(name, sizeof name, "checkbox_cs%ld_empty", (long)cs);
+            GalleryMetricSize(name, [[cs_checkbox cell] cellSize]);
+            [cs_checkbox setTitle:@"OK"];
+            snprintf(name, sizeof name, "checkbox_cs%ld_ok", (long)cs);
+            GalleryMetricSize(name, [[cs_checkbox cell] cellSize]);
+
+            NSButton *cs_radio = [[NSButton alloc] initWithFrame:NSMakeRect(0, 0, 120, 30)];
+            [cs_radio setButtonType:NSRadioButton];
+            [cs_radio setTitle:@""];
+            [cs_radio setFont:font13];
+            [cs_radio setControlSize:cs];
+            snprintf(name, sizeof name, "radio_cs%ld_empty", (long)cs);
+            GalleryMetricSize(name, [[cs_radio cell] cellSize]);
+
+            NSSegmentedControl *cs_segmented =
+                [[NSSegmentedControl alloc] initWithFrame:NSMakeRect(0, 0, 200, 28)];
+            [cs_segmented setSegmentCount:3];
+            [cs_segmented setLabel:@"One" forSegment:0];
+            [cs_segmented setLabel:@"Two" forSegment:1];
+            [cs_segmented setLabel:@"Three" forSegment:2];
+            [cs_segmented setSelectedSegment:1];
+            [cs_segmented setFont:font13];
+            [cs_segmented setControlSize:cs];
+            snprintf(name, sizeof name, "segmented_cs%ld", (long)cs);
+            GalleryMetricSize(name, [[cs_segmented cell] cellSize]);
+
+            NSSlider *cs_slider = [[NSSlider alloc] initWithFrame:NSMakeRect(0, 0, 180, 24)];
+            [cs_slider setControlSize:cs];
+            snprintf(name, sizeof name, "slider_cs%ld", (long)cs);
+            GalleryMetricSize(name, [[cs_slider cell] cellSize]);
+
+            NSSwitch *cs_switch = [[NSSwitch alloc] initWithFrame:NSMakeRect(0, 0, 54, 24)];
+            [cs_switch setControlSize:cs];
+            snprintf(name, sizeof name, "switch_cs%ld", (long)cs);
+            GalleryMetricSize(name, [cs_switch intrinsicContentSize]);
+        }
+
+        NSTextField *font36_field = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 200, 60)];
+        [font36_field setStringValue:@"Hello"];
+        [font36_field setBezeled:YES];
+        [font36_field setDrawsBackground:YES];
+        [font36_field setFont:[NSFont systemFontOfSize:36.0]];
+        GalleryMetricSize("textfield_font36_hello", [[font36_field cell] cellSize]);
+
+        NSTextField *short_field = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 120, 24)];
+        [short_field setStringValue:@"A"];
+        [short_field setBezeled:YES];
+        [short_field setDrawsBackground:YES];
+        [short_field setFont:font13];
+        GalleryMetricSize("textfield_short_a", [[short_field cell] cellSize]);
+
+        NSTextField *multiline_field =
+            [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 200, 80)];
+        [multiline_field setStringValue:@"One\nTwo\nThree"];
+        [multiline_field setBezeled:YES];
+        [multiline_field setDrawsBackground:YES];
+        [multiline_field setFont:font13];
+        GalleryMetricSize("textfield_multiline_three", [[multiline_field cell] cellSize]);
+
+        NSPopUpButton *widest_popup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 0, 220, 24)
+                                                                 pullsDown:NO];
+        [widest_popup addItemWithTitle:@"A"];
+        [widest_popup addItemWithTitle:@"Long option"];
+        [widest_popup addItemWithTitle:@"B"];
+        [widest_popup selectItemWithTitle:@"A"];
+        [widest_popup setFont:font13];
+        GalleryMetricSize("popup_widest_unselected", [[widest_popup cell] cellSize]);
+
+        NSSearchField *long_search =
+            [[NSSearchField alloc] initWithFrame:NSMakeRect(0, 0, 200, 24)];
+        [long_search setStringValue:@"Longer query"];
+        [long_search setFont:font13];
+        GalleryMetricSize("search_long_query", [[long_search cell] cellSize]);
+
+        for (int style = 0; style <= 15; style++) {
+            NSButton *bezel = [[NSButton alloc] initWithFrame:NSMakeRect(0, 0, 150, 40)];
+            [bezel setTitle:@"OK"];
+            [bezel setBezelStyle:(NSBezelStyle)style];
+            [bezel setFont:font13];
+            char name[64];
+            snprintf(name, sizeof name, "bezel%02d_ok", style);
+            GalleryMetricSize(name, [[bezel cell] cellSize]);
+            [bezel setTitle:@""];
+            snprintf(name, sizeof name, "bezel%02d_empty", style);
+            GalleryMetricSize(name, [[bezel cell] cellSize]);
+        }
+
+        NSButton *push_font36 = [[NSButton alloc] initWithFrame:NSMakeRect(0, 0, 200, 60)];
+        [push_font36 setTitle:@"OK"];
+        [push_font36 setBezelStyle:NSRoundedBezelStyle];
+        [push_font36 setFont:[NSFont systemFontOfSize:36.0]];
+        GalleryMetricSize("push_font36_ok", [[push_font36 cell] cellSize]);
 
         int canvas_height = (int)llround(NSHeight(frame_bounds));
         GalleryRegion("titlebar",

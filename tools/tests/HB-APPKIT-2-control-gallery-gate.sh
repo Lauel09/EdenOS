@@ -1,5 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: MPL-2.0
+# Contributor name: Siddharth Upadhyay
+# Contributor email: siddharthu333@gmail.com
+# Year: 2026
 # HB-APPKIT-2-control-gallery-gate.sh -- APP-SHARED-APPKIT-1 host + arm64 HVF
 # gate for the control-gallery parity harness: one AppKit control scene drawn
 # on the macOS host and EdenOS, metrics compared exactly and pixels diffed per
@@ -402,7 +405,7 @@ if start is None or end is None:
     sys.exit("missing GALLERY_BEGIN/GALLERY_END in serial log")
 open(sys.argv[2], "w", encoding="utf-8").write("\n".join(lines[start:end + 1]) + "\n")
 EXTRACT
-    _max_args="--metric-tolerance ${GALLERY_METRIC_TOLERANCE:-1.0}"
+    _max_args="--metric-tolerance ${GALLERY_METRIC_TOLERANCE:-1.0} --region-limits $ROOT/tools/tests/apitests/appkit/control_gallery_region_limits.conf"
     [ -z "${GALLERY_MAX_WORST_CHANNEL:-}" ] || _max_args="$_max_args --max-worst-channel $GALLERY_MAX_WORST_CHANNEL"
     [ -z "${GALLERY_MAX_DIFF_PIXELS:-}" ] || _max_args="$_max_args --max-diff-pixels $GALLERY_MAX_DIFF_PIXELS"
     if ! python3 "$ROOT/tools/tests/apitests/appkit/control_gallery_diff.py" \

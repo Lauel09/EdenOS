@@ -109,18 +109,45 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     return YES;
 }
 
+-(CGFloat)_edenSpinnerSize {
+   switch (_size) {
+    case NSSmallControlSize:
+     return 16.0;
+    case NSMiniControlSize:
+     return 10.0;
+    case NSControlSizeLarge:
+    case NSRegularControlSize:
+    default:
+     return 32.0;
+   }
+}
+
+-(CGFloat)_edenBarHeight {
+   switch (_size) {
+    case NSSmallControlSize:
+    case NSMiniControlSize:
+     return 12.0;
+    case NSControlSizeLarge:
+    case NSRegularControlSize:
+    default:
+     return 20.0;
+   }
+}
+
 -(NSSize)intrinsicContentSize {
-   if (_style == NSProgressIndicatorSpinningStyle)
-      return NSMakeSize(16.0, 16.0);
-   CGFloat height = (_size == NSRegularControlSize) ? 20.0 : 12.0;
-   return NSMakeSize(NSViewNoIntrinsicMetric, height);
+   if (_style == NSProgressIndicatorSpinningStyle) {
+      CGFloat side = [self _edenSpinnerSize];
+      return NSMakeSize(side, side);
+   }
+   return NSMakeSize(NSViewNoIntrinsicMetric, [self _edenBarHeight]);
 }
 
 -(NSSize)fittingSize {
-   if (_style == NSProgressIndicatorSpinningStyle)
-      return NSMakeSize(16.0, 16.0);
-   CGFloat height = (_size == NSRegularControlSize) ? 20.0 : 12.0;
-   return NSMakeSize(0.0, height);
+   if (_style == NSProgressIndicatorSpinningStyle) {
+      CGFloat side = [self _edenSpinnerSize];
+      return NSMakeSize(side, side);
+   }
+   return NSMakeSize(0.0, [self _edenBarHeight]);
 }
 
 -(void)drawIndeterminateCircular {
