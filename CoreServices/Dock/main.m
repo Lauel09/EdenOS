@@ -1700,8 +1700,9 @@ static int dock_pid_matches_app_path(pid_t pid, const char *app_path, const char
     return (strcmp(norm_proc, norm_target) == 0) ? 1 : 0;
 }
 
-static pid_t dock_find_pid_for_app_path(const char *app_path, const char *exec_name) {
-    if (!app_path || !app_path[0] || !g_proc_pidpath_fn)
+static int dock_collect_pids_for_app_path(const char *app_path, const char *exec_name,
+                                          int include_pre_restart, pid_t *out_pids, int max_pids) {
+    if (!app_path || !app_path[0] || !g_proc_pidpath_fn || !out_pids || max_pids <= 0)
         return 0;
     char norm_target[PATH_MAX];
     if (!dock_resolve_app_exec_path(app_path, exec_name, norm_target, sizeof(norm_target)))
@@ -1721,26 +1722,28 @@ static pid_t dock_find_pid_for_app_path(const char *app_path, const char *exec_n
     }
     size_t count = sz / sizeof(struct kinfo_proc);
     pid_t my_pid = getpid();
-    /* Locate the current SkyLightServer's start time so processes that predate a
-     * WindowServer restart (whose Mach 40202 connection is dead) are not treated
-     * as active GUI instances that can respond to reopenApplication. */
+    /* Locate the current SkyLightServer's start time so callers that exclude
+     * pre-restart apps (whose Mach 40202 connection is dead) do not route
+     * reopenApplication to an instance that cannot show a window. */
     struct timeval sky_start = {0, 0};
     int has_sky_start = 0;
-    for (size_t i = 0; i < count; i++) {
-        if (procs[i].kp_proc.p_stat == SZOMB)
-            continue;
-        if (strcmp(procs[i].kp_proc.p_comm, "SkyLightServer") == 0) {
-            struct timeval st = procs[i].kp_proc.p_starttime;
-            if ((st.tv_sec > 0 || st.tv_usec > 0) &&
-                (!has_sky_start || st.tv_sec > sky_start.tv_sec ||
-                 (st.tv_sec == sky_start.tv_sec && st.tv_usec > sky_start.tv_usec))) {
-                sky_start = st;
-                has_sky_start = 1;
+    if (!include_pre_restart) {
+        for (size_t i = 0; i < count; i++) {
+            if (procs[i].kp_proc.p_stat == SZOMB)
+                continue;
+            if (strcmp(procs[i].kp_proc.p_comm, "SkyLightServer") == 0) {
+                struct timeval st = procs[i].kp_proc.p_starttime;
+                if ((st.tv_sec > 0 || st.tv_usec > 0) &&
+                    (!has_sky_start || st.tv_sec > sky_start.tv_sec ||
+                     (st.tv_sec == sky_start.tv_sec && st.tv_usec > sky_start.tv_usec))) {
+                    sky_start = st;
+                    has_sky_start = 1;
+                }
             }
         }
     }
-    pid_t found = 0;
-    for (size_t i = 0; i < count; i++) {
+    int found = 0;
+    for (size_t i = 0; i < count && found < max_pids; i++) {
         pid_t p = procs[i].kp_proc.p_pid;
         if (p <= 1 || p == my_pid)
             continue;
@@ -1760,12 +1763,75 @@ static pid_t dock_find_pid_for_app_path(const char *app_path, const char *exec_n
         char norm_proc[PATH_MAX];
         dock_normalize_path(pbuf, norm_proc, sizeof(norm_proc));
         if (norm_proc[0] && strcmp(norm_proc, norm_target) == 0) {
-            found = p;
-            break;
+            out_pids[found++] = p;
         }
     }
     free(procs);
     return found;
+}
+
+static pid_t dock_find_pid_for_app_path(const char *app_path, const char *exec_name) {
+    pid_t found = 0;
+    return dock_collect_pids_for_app_path(app_path, exec_name, 0, &found, 1) > 0 ? found : 0;
+}
+
+/* Mark pinned tiles whose app process survived a SkyLightServer restart (and thus
+ * currently has no window in wl->wins) as running so the process stays visible
+ * (running dot) and quittable via the Dock context menu without ever killing it. */
+static void dock_mark_surviving_pinned_tiles_locked(void) {
+    if (!g_proc_pidpath_fn)
+        return;
+    int need_scan = 0;
+    char norm_targets[DOCK_MAX_TILES][PATH_MAX];
+    for (int i = 0; i < g_tile_count; i++) {
+        norm_targets[i][0] = '\0';
+        if (g_tiles[i].kind != DOCK_TILE_PINNED || g_tiles[i].is_running || !g_tiles[i].app_path[0])
+            continue;
+        if (dock_resolve_app_exec_path(g_tiles[i].app_path, g_tiles[i].exec_name, norm_targets[i],
+                                       sizeof(norm_targets[i]))) {
+            need_scan = 1;
+        }
+    }
+    if (!need_scan)
+        return;
+
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0};
+    size_t sz = 0;
+    if (sysctl(mib, 4, NULL, &sz, NULL, 0) != 0 || sz == 0)
+        return;
+    sz += sz / 4;
+    struct kinfo_proc *procs = (struct kinfo_proc *)malloc(sz);
+    if (!procs)
+        return;
+    if (sysctl(mib, 4, procs, &sz, NULL, 0) != 0) {
+        free(procs);
+        return;
+    }
+    size_t count = sz / sizeof(struct kinfo_proc);
+    pid_t my_pid = getpid();
+    for (size_t i = 0; i < count; i++) {
+        pid_t p = procs[i].kp_proc.p_pid;
+        if (p <= 1 || p == my_pid || procs[i].kp_proc.p_stat == SZOMB)
+            continue;
+        char pbuf[PATH_MAX];
+        if (g_proc_pidpath_fn((int)p, pbuf, sizeof(pbuf)) <= 0)
+            continue;
+        char norm_proc[PATH_MAX];
+        dock_normalize_path(pbuf, norm_proc, sizeof(norm_proc));
+        if (!norm_proc[0])
+            continue;
+        for (int j = 0; j < g_tile_count; j++) {
+            if (!norm_targets[j][0] || g_tiles[j].is_running)
+                continue;
+            if (strcmp(norm_proc, norm_targets[j]) == 0) {
+                g_tiles[j].is_running = 1;
+                if (g_tiles[j].pid <= 1)
+                    g_tiles[j].pid = p;
+                break;
+            }
+        }
+    }
+    free(procs);
 }
 
 static void dock_add_pin_path_locked(const char *path) {
@@ -2470,6 +2536,9 @@ static void dock_rebuild_tiles_locked(const ca_msg_win_list_rep_t *wl) {
             }
         }
     }
+
+    /* 2b. Keep pinned apps that survived a SkyLightServer restart visible & quittable */
+    dock_mark_surviving_pinned_tiles_locked();
 
     /* 3. Minimized window tiles (right of divider) */
     if (wl != NULL) {
@@ -4450,15 +4519,55 @@ static void dock_execute_ctx_action(int action, const dock_tile_t *target) {
         pthread_mutex_unlock(&g_lock);
         fprintf(stderr, "DOCK: context menu Remove from Dock path=%s\n", target->app_path);
     } else if (action == CTX_ACT_QUIT) {
-        pid_t pid = target->pid;
-        if (pid <= 1 && target->app_path[0])
-            pid = dock_find_pid_for_app_path(target->app_path, target->exec_name);
-        if (pid <= 1)
-            pid = dock_find_pid_for_app(target->name, target->exec_name, NULL, 0);
-        if (pid > 1) {
-            int krc = kill(pid, SIGTERM);
-            fprintf(stderr, "DOCK: context menu Quit name=%s pid=%d rc=%d\n", target->name,
-                    (int)pid, krc);
+        pid_t pids[16];
+        int npids = 0;
+        if (target->app_path[0]) {
+            npids = dock_collect_pids_for_app_path(target->app_path, target->exec_name, 1, pids,
+                                                   (int)(sizeof(pids) / sizeof(pids[0])));
+        }
+        if (target->pid > 1) {
+            int seen = 0;
+            for (int i = 0; i < npids; i++) {
+                if (pids[i] == target->pid) {
+                    seen = 1;
+                    break;
+                }
+            }
+            if (!seen && npids < (int)(sizeof(pids) / sizeof(pids[0])))
+                pids[npids++] = target->pid;
+        }
+        if (npids == 0) {
+            pid_t fallback = dock_find_pid_for_app(target->name, target->exec_name, NULL, 0);
+            if (fallback > 1)
+                pids[npids++] = fallback;
+        }
+        if (npids > 0) {
+            for (int i = 0; i < npids; i++) {
+                int krc = kill(pids[i], SIGTERM);
+                fprintf(stderr, "DOCK: context menu Quit name=%s pid=%d rc=%d\n", target->name,
+                        (int)pids[i], krc);
+            }
+            if (target->wid == 0) {
+                for (int w = 0; w < 8; w++) {
+                    int any_alive = 0;
+                    for (int i = 0; i < npids; i++) {
+                        if (kill(pids[i], 0) == 0) {
+                            any_alive = 1;
+                            break;
+                        }
+                    }
+                    if (!any_alive)
+                        break;
+                    usleep(25000);
+                }
+                pthread_mutex_lock(&g_lock);
+                ca_msg_win_list_rep_t wl;
+                memset(&wl, 0, sizeof(wl));
+                dock_sls_win_list(&wl);
+                dock_rebuild_tiles_locked(&wl);
+                dock_render_locked();
+                pthread_mutex_unlock(&g_lock);
+            }
         } else {
             fprintf(stderr, "DOCK: context menu Quit name=%s pid=not_found\n", target->name);
         }
