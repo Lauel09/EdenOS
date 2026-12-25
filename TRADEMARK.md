@@ -37,6 +37,10 @@ below**.
   release exactly as published, under its name and with its logo.
 - **Build the sources for yourself.** A build you make and keep, or
   hand to a colleague for testing, may carry the name.
+- **Fork the repository to work on it.** A public fork used to test,
+  study, develop or prepare a contribution may keep the repository name
+  and the files as they are. Say that it is a fork. Rename it before you
+  publish builds of a modified version for others to use as a product.
 - **Link to us** with the logo as the link's image, at its published
   proportions.
 - **Quote the logo in editorial context** — an article, talk, package
@@ -53,7 +57,8 @@ below**.
   be getting our code, not a variant we have never seen.
 - **Any name, logo or icon built from ours**: a redraw, recolour,
   overlay, mascot, derived wordmark, or font-matched lookalike.
-- **Domain names, repository names, package names, app store
+- **Domain names, repository names (other than the forks described
+  above), package names, app store
   listings, social accounts and channel names** that lead with the
   mark, or present themselves as the project.
 - **Merchandise**: clothing, stickers, hardware, printed matter.
