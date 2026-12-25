@@ -154,7 +154,9 @@ static void evaluate(void *info,const CGFloat *input,CGFloat *output) {
    CGFunctionCallbacks callbacks = { 0, evaluate, NULL }; 
    CGFunctionRef function = CGFunctionCreate(self, 1, NULL, _numberOfComponents, NULL, &callbacks);
    CGColorSpaceRef colorSpace = [_colorSpace CGColorSpace];
-   CGShadingRef shading = CGShadingCreateAxial(colorSpace, startingPoint, endingPoint, function, NO, NO);
+   BOOL extendStart = (options & NSGradientDrawsBeforeStartingLocation) != 0;
+   BOOL extendEnd = (options & NSGradientDrawsAfterEndingLocation) != 0;
+   CGShadingRef shading = CGShadingCreateAxial(colorSpace, startingPoint, endingPoint, function, extendStart, extendEnd);
    
    CGContextDrawShading(context,shading);
    
@@ -177,6 +179,8 @@ static void evaluate(void *info,const CGFloat *input,CGFloat *output) {
 	CGPoint tanSize; 
 
 	angle = (CGFloat)fmod(angle, 360);
+	if (angle < 0)
+		angle += 360;
 	
 	if (angle < 90)
 	{

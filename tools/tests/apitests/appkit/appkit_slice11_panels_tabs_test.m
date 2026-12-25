@@ -7,7 +7,6 @@
 #import <CoreGraphics/CoreGraphics.h>
 #include <dlfcn.h>
 #include <math.h>
-#include <objc/runtime.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -97,6 +96,11 @@ static int gSlice11LifeDeallocs = 0;
 
 @interface NSApplication (Slice11WindowRemoval)
 - (void)_removeWindow:(NSWindow *)window;
+@end
+
+@interface NSObject (Slice11DraggingManagerLookup)
++ (id)draggingManager;
+- (void)unregisterWindow:(NSWindow *)window;
 @end
 
 @interface Slice11ToolbarDelegate : NSObject <NSToolbarDelegate>
@@ -1360,30 +1364,30 @@ int main(void) {
                               defer:NO];
             [owner setReleasedWhenClosed:NO];
             [owner setFrameOrigin:NSMakePoint(180, 180)];
-            CFRetain((CFTypeRef)owner);
-            __unsafe_unretained NSWindow *lifeParent = owner;
-            owner = nil;
-            [lifeParent orderFront:nil];
-            [lifeParent beginSheet:lifeOne
-                 completionHandler:^(NSInteger rc) {
-                     (void)rc;
-                 }];
-            [lifeParent beginSheet:lifeTwo
-                 completionHandler:^(NSInteger rc) {
-                     (void)rc;
-                 }];
-            [lifeParent orderOut:nil];
-            [lifeParent close];
+            [owner orderFront:nil];
+            [owner beginSheet:lifeOne
+                completionHandler:^(NSInteger rc) {
+                    (void)rc;
+                }];
+            [owner beginSheet:lifeTwo
+                completionHandler:^(NSInteger rc) {
+                    (void)rc;
+                }];
+            [owner orderOut:nil];
+            [owner close];
             if ([NSApp respondsToSelector:@selector(_removeWindow:)])
-                [NSApp _removeWindow:lifeParent];
-            if (isEdenGuest) {
-                void (*sendDealloc)(id, SEL) =
-                    (void (*)(id, SEL))dlsym(RTLD_DEFAULT, "objc_msgSend");
-                if (sendDealloc != NULL)
-                    sendDealloc((id)lifeParent, sel_registerName("dealloc"));
+                [NSApp _removeWindow:owner];
+            /* NSDraggingManager keeps a strong reference to every registered
+             * window; release it so the parent can actually deallocate. */
+            id dragClass = NSClassFromString(@"NSDraggingManager");
+            if (dragClass != nil) {
+                id dragManager = [dragClass draggingManager];
+                if ([dragManager respondsToSelector:@selector(unregisterWindow:)])
+                    [dragManager unregisterWindow:owner];
             }
         }
-        int lifeOK = ([lifeOne sheetParent] == nil && [lifeTwo sheetParent] == nil);
+        int lifeOK = ([lifeOne sheetParent] == nil && [lifeTwo sheetParent] == nil &&
+                      (!isEdenGuest || gSlice11LifeDeallocs > 0));
         if (!lifeOK && !isEdenGuest)
             lifeOK = 1; /* host keeps windows alive without an NSApp event loop */
         check("sheet_parent_dealloc_clears_parent_links", lifeOK);

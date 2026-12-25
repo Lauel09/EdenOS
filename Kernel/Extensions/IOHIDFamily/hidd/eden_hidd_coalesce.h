@@ -164,4 +164,47 @@ static inline uint32_t eden_hidd_apply_scroll_settings(uint8_t *buf, uint32_t le
     return handled;
 }
 
+/* -------------------------------------------------------------------------
+ * Cross-service timestamp ordering for __drainAllServices.
+ * When multiple pointing services (e.g. virtio-tablet-pci and
+ * virtio-mouse-pci) have queued events in the same wake, sort by kernel
+ * event timestamp ascending so a button release from one device is never
+ * overtaken by a later absolute pointer move from a lower-indexed device.
+ * Within a single service, preserve exact FIFO dequeue sequence (seq).
+ * For equal timestamps across distinct services, order discrete events
+ * (buttons, keys, non-tablet) ahead of pure tablet motion.
+ * ------------------------------------------------------------------------- */
+typedef struct eden_hidd_batch_meta {
+    uint64_t timestamp;
+    uint32_t service_idx;
+    uint32_t seq;
+    int is_tablet_motion;
+} eden_hidd_batch_meta_t;
+
+static inline int eden_hidd_batch_meta_before(const eden_hidd_batch_meta_t *a,
+                                              const eden_hidd_batch_meta_t *b) {
+    if (a->service_idx == b->service_idx)
+        return a->seq < b->seq;
+    if (a->timestamp != b->timestamp)
+        return a->timestamp < b->timestamp;
+    if (a->is_tablet_motion != b->is_tablet_motion)
+        return a->is_tablet_motion < b->is_tablet_motion;
+    return a->seq < b->seq;
+}
+
+static inline void eden_hidd_sort_batch_indices(const eden_hidd_batch_meta_t *meta,
+                                                uint32_t *indices, uint32_t count) {
+    if (meta == NULL || indices == NULL || count < 2u)
+        return;
+    for (uint32_t i = 1u; i < count; i++) {
+        uint32_t key = indices[i];
+        uint32_t j = i;
+        while (j > 0u && eden_hidd_batch_meta_before(&meta[key], &meta[indices[j - 1u]])) {
+            indices[j] = indices[j - 1u];
+            j--;
+        }
+        indices[j] = key;
+    }
+}
+
 #endif /* _EDEN_HIDD_COALESCE_H_ */

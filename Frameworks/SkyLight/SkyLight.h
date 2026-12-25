@@ -92,6 +92,7 @@ int SLSDefaultKeyboardID(void);
 /* Apple: CoreGraphics.tbd CGSSetWindowTitle; host probe Y2-title-explore2.m:
  * the third argument is a CFStringRef (const void * here), wid 0 -> 1000. */
 int SLSSetWindowTitle(CGSConnectionID cid, CGSWindowID wid, const void *title);
+int SLSSetWindowTitleMetadata(CGSConnectionID cid, CGSWindowID wid, const void *title);
 /* Apple: CGSGetWindowTags / CGSSetWindowTags / CGSClearWindowTags. */
 int SLSGetWindowTags(CGSConnectionID cid, CGSWindowID wid,
                      unsigned long long *tags, unsigned int mask);
@@ -387,6 +388,44 @@ int SLSQueryWMState(CGSConnectionID cid, uint32_t *outFocusedWid,
  * State payload holds the currently focused window ID (0 if none). */
 extern const char *const kSLSFocusChangedNotification;
 
+/* Darwin notifyd topic posted by SkyLightServer on lock-shield state changes.
+ * State payload holds 1 when locked (active shield onscreen) or 0 when unlocked. */
+extern const char *const kSLSShieldStateChangedNotification;
+
+/* Modal input grab API for menus and popovers.
+ * While active, outside clicks dismiss the grab without reaching windows below,
+ * and SkyLightServer auto-releases the grab on owner exit, screen lock, window
+ * hide/destroy, replacement, or session reset. */
+extern const char *const kSLSInputGrabDismissedNotification;
+
+/* Event-driven shell notifyd topics (monotonic uint64_t generation counters). */
+extern const char *const kSLSWindowListChangedNotification;
+extern const char *const kSLSDisplayGeometryChangedNotification;
+extern const char *const kSLSMenuBarStateChangedNotification;
+extern const char *const kSLSOverlayOpenedNotification;
+
+/* Modal input grab flags for SLSAcquireInputGrab().
+ * kSLSInputGrabDefault treats all onscreen windows belonging to the grab
+ * owner's connection as inside the grab; an app popup that must dismiss on a
+ * click in its own main window therefore needs kSLSInputGrabWindowOnly. */
+enum {
+    kSLSInputGrabDefault = 0u,
+    kSLSInputGrabWindowOnly = (1u << 0),
+};
+
+enum {
+    kSLSGrabDismissNone = 0u,
+    kSLSGrabDismissOutsideClick = 1u,
+    kSLSGrabDismissShield = 2u,
+    kSLSGrabDismissOwnerExit = 3u,
+    kSLSGrabDismissWindowClosed = 4u,
+    kSLSGrabDismissReplaced = 5u,
+    kSLSGrabDismissSessionReset = 6u,
+};
+
+int SLSAcquireInputGrab(CGSConnectionID cid, CGSWindowID wid, uint32_t flags);
+int SLSReleaseInputGrab(CGSConnectionID cid, CGSWindowID wid);
+
 /* Fast cached focused-window query backed by notify_register_check /
  * notify_check / notify_get_state. Performs zero Mach IPC to SkyLightServer
  * when focus is unchanged, falling back to SLSQueryWMState only if notifyd
@@ -557,3 +596,14 @@ int SLSDragDropResult(CGSConnectionID cid, uint32_t sessionID, CGSWindowID targe
                       int accepted, uint32_t performedOp);
 int SLSDragCancel(CGSConnectionID cid, uint32_t sessionID);
 int SLSDragQueryState(CGSConnectionID cid, SLSDragState *outState);
+
+/* P1-LIVE-72: Push per-window min/max size limits (in physical backing pixels;
+ * 0 = unconstrained) to SkyLightServer. */
+int SLSSetWindowSizeLimits(CGSConnectionID cid, CGSWindowID wid,
+                           CGSize minSize, CGSize maxSize);
+
+/* Restrict pointer hit-testing for wid to a sub-rect in window-relative
+ * top-left physical backing pixels (e.g. Dock pill inside magnification
+ * headroom, or popover card inside shadow padding). Pass an empty/zero rect
+ * to restore full-window hit-testing. */
+int SLSSetWindowInputRect(CGSConnectionID cid, CGSWindowID wid, CGRect inputRect);

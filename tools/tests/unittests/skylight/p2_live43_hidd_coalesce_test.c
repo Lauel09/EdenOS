@@ -157,10 +157,52 @@ static void test_pure_motion_coalesces_abs_and_rel(void) {
     check_eq_int("rel_sum_dy", flushed.y, 22);
 }
 
+static void test_cross_service_batch_sort(void) {
+    /* 1. Tablet in slot 0 has later ABS motion (T=110), Mouse in slot 1 has
+     * earlier button-up (T=105) -> Mouse MUST sort ahead of Tablet. */
+    eden_hidd_batch_meta_t m1[2] = {
+        {.timestamp = 110u, .service_idx = 0u, .seq = 0u, .is_tablet_motion = 1},
+        {.timestamp = 105u, .service_idx = 1u, .seq = 1u, .is_tablet_motion = 0},
+    };
+    uint32_t idx1[2] = {0u, 1u};
+    eden_hidd_sort_batch_indices(m1, idx1, 2u);
+    check_eq_u32("xsvc_mouse_before_tablet_0", idx1[0], 1u);
+    check_eq_u32("xsvc_mouse_before_tablet_1", idx1[1], 0u);
+
+    /* 2. Reverse order (simulates EDEN_GUI_BREAK=flick): Tablet moves first
+     * (T=100), Mouse releases 20ms later (T=120) -> Tablet MUST stay first so
+     * fault injection still catches real move-before-release bugs. */
+    eden_hidd_batch_meta_t m2[2] = {
+        {.timestamp = 100u, .service_idx = 0u, .seq = 0u, .is_tablet_motion = 1},
+        {.timestamp = 120u, .service_idx = 1u, .seq = 1u, .is_tablet_motion = 0},
+    };
+    uint32_t idx2[2] = {0u, 1u};
+    eden_hidd_sort_batch_indices(m2, idx2, 2u);
+    check_eq_u32("xsvc_break_flick_tablet_first_0", idx2[0], 0u);
+    check_eq_u32("xsvc_break_flick_tablet_first_1", idx2[1], 1u);
+
+    /* 3. Equal timestamps across services: discrete Mouse button-up
+     * (is_tablet_motion=0) sorts ahead of pure Tablet motion (1), while
+     * same-service equal timestamps preserve FIFO seq. */
+    eden_hidd_batch_meta_t m3[4] = {
+        {.timestamp = 500u, .service_idx = 0u, .seq = 0u, .is_tablet_motion = 1},
+        {.timestamp = 500u, .service_idx = 0u, .seq = 1u, .is_tablet_motion = 1},
+        {.timestamp = 500u, .service_idx = 1u, .seq = 2u, .is_tablet_motion = 0},
+        {.timestamp = 500u, .service_idx = 1u, .seq = 3u, .is_tablet_motion = 0},
+    };
+    uint32_t idx3[4] = {0u, 1u, 2u, 3u};
+    eden_hidd_sort_batch_indices(m3, idx3, 4u);
+    check_eq_u32("xsvc_tie_mouse_0", idx3[0], 2u);
+    check_eq_u32("xsvc_tie_mouse_1", idx3[1], 3u);
+    check_eq_u32("xsvc_tie_tablet_0", idx3[2], 0u);
+    check_eq_u32("xsvc_tie_tablet_1", idx3[3], 1u);
+}
+
 int main(void) {
     test_down_up_then_same_drain_move_abs();
     test_button_up_last_in_drain_is_reliable();
     test_pure_motion_coalesces_abs_and_rel();
+    test_cross_service_batch_sort();
 
     if (g_fails != 0) {
         fprintf(stderr, "p2_live43_hidd_coalesce_test: %d failures\n", g_fails);

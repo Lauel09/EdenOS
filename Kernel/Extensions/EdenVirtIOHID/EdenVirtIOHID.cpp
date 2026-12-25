@@ -34,6 +34,7 @@
 #include <IOKit/hidsystem/IOHIKeyboard.h>
 #include <IOKit/hidsystem/IOHIPointing.h>
 #include <IOKit/hidsystem/IOHIDTypes.h>
+#include <libkern/OSAtomic.h>
 #include <pexpert/pexpert.h>
 #include <kern/clock.h>
 
@@ -78,7 +79,8 @@
 #define VRING_DESC_F_WRITE      0x2
 #define VQ_MAX                  64
 #define EVBUF_STRIDE            16      /* one virtio_input_event is 8 bytes */
-#define POLL_INTERVAL_US        10000   /* 100 Hz; pointer motion is ABS */
+#define POLL_INTERVAL_US        5000    /* 200 Hz shared poll across virtio-input */
+#define EDEN_VIRTIO_HID_MAX_INSTANCES 16
 
 struct vring_desc {
     UInt64 addr;
@@ -573,8 +575,6 @@ private:
     IOBufferMemoryDescriptor *fEvMem;
     UInt8                  *fRing;
     UInt8                  *fEv;
-    IOWorkLoop             *fWorkLoop;
-    IOTimerEventSource     *fTimer;
     IOLock                 *fLock;
     RavynVirtIOKeyboard    *fKeyboard;
     RavynVirtIOPointing    *fPointing;
@@ -591,14 +591,18 @@ private:
     bool                    fAbsDirty;
     bool                    fRelDirty;
     bool                    fStarted;
+    bool                    fNeedsReactivate;
 
     bool mapCaps(IOPCIDevice *pci);
     IOMemoryMap *mapBar(IOPCIDevice *pci, UInt8 bar);
     bool inputHasAbs(void);
     bool inputHasRel(void);
     bool setupQueue(void);
+    bool reactivateQueue(void);
     void poll(void);
-    static void timerFired(OSObject *owner, IOTimerEventSource *sender);
+    static bool registerForSharedPoll(EdenVirtIOHID *inst);
+    static void unregisterFromSharedPoll(EdenVirtIOHID *inst);
+    static void sharedTimerFired(OSObject *owner, IOTimerEventSource *sender);
 public:
     virtual bool init(OSDictionary *dict = 0) APPLE_KEXT_OVERRIDE;
     virtual bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
@@ -621,8 +625,6 @@ bool EdenVirtIOHID::init(OSDictionary *dict)
     fLastUsed = fAvailIdx = 0;
     fRingMem = fEvMem = 0;
     fRing = fEv = 0;
-    fWorkLoop = 0;
-    fTimer = 0;
     fLock = 0;
     fKeyboard = 0;
     fPointing = 0;
@@ -639,6 +641,7 @@ bool EdenVirtIOHID::init(OSDictionary *dict)
     fAbsDirty = false;
     fRelDirty = false;
     fStarted = false;
+    fNeedsReactivate = false;
     return true;
 }
 
@@ -865,6 +868,99 @@ EdenVirtIOHID::setupQueue(void)
     return true;
 }
 
+/* Re-run the VirtIO device-init handshake on an already-allocated queue so
+ * DRIVER_OK is written after any peer virtio-mouse-pci device.  QEMU activates
+ * each virtio-input handler at the head of its input list on DRIVER_OK, so
+ * keeping the absolute tablet at the head ensures ABS and BTN events serialize
+ * on one ring instead of splitting across tablet and mouse queues. */
+bool
+EdenVirtIOHID::reactivateQueue(void)
+{
+    UInt16 qsize, i;
+    UInt64 ringPhys, evPhys;
+    UInt8 *descVirt;
+    UInt8 *availVirt;
+    UInt8 *usedVirt;
+    struct vring_desc *desc;
+    UInt16 *availRing;
+
+    if (!fCommon || !fNotify || !fRingMem || !fEvMem || !fRing || !fEv ||
+        fQNum == 0)
+        return false;
+
+    fCommon[VC_DEVICE_STATUS] = VIRTIO_STATUS_RESET;
+    OSSynchronizeIO();
+    for (i = 0; i < 10000; i++)
+        if ((fCommon[VC_DEVICE_STATUS] & VIRTIO_STATUS_ACK) == 0)
+            break;
+    fCommon[VC_DEVICE_STATUS] = VIRTIO_STATUS_ACK;
+    fCommon[VC_DEVICE_STATUS] = VIRTIO_STATUS_ACK | VIRTIO_STATUS_DRIVER;
+
+    *(volatile UInt32 *)(fCommon + 0x08) = 0;
+    *(volatile UInt32 *)(fCommon + 0x0c) = 0;
+    *(volatile UInt32 *)(fCommon + 0x08) = 1;
+    *(volatile UInt32 *)(fCommon + 0x0c) = 1u << (VIRTIO_F_VERSION_1 - 32);
+
+    fCommon[VC_DEVICE_STATUS] = VIRTIO_STATUS_ACK | VIRTIO_STATUS_DRIVER |
+        VIRTIO_STATUS_FEATURES_OK;
+    if ((fCommon[VC_DEVICE_STATUS] & VIRTIO_STATUS_FEATURES_OK) == 0) {
+        IOLog("EdenVirtIOHID: reactivate FEATURES_OK rejected\n");
+        return false;
+    }
+
+    *(volatile UInt16 *)(fCommon + VC_QUEUE_SELECT) = 0;
+    qsize = *(volatile UInt16 *)(fCommon + VC_QUEUE_SIZE);
+    if (qsize == 0 || qsize > fQNum) {
+        IOLog("EdenVirtIOHID: reactivate unsupported queue size %u (max %u)\n",
+            qsize, fQNum);
+        return false;
+    }
+    fQNum = qsize;
+
+    bzero(fRing, 4096);
+    bzero(fEv, 4096);
+    ringPhys = fRingMem->getPhysicalAddress();
+    evPhys = fEvMem->getPhysicalAddress();
+
+    descVirt = fRing;
+    availVirt = descVirt + (UInt32)qsize * sizeof(struct vring_desc);
+    usedVirt = (UInt8 *)(((uintptr_t)(availVirt + 4 +
+        (UInt32)qsize * 2 + 2) + 3) & ~(uintptr_t)3);
+    desc = (struct vring_desc *)descVirt;
+    availRing = (UInt16 *)(availVirt + 4);
+
+    for (i = 0; i < qsize; i++) {
+        desc[i].addr = evPhys + (UInt64)i * EVBUF_STRIDE;
+        desc[i].len = 8;
+        desc[i].flags = VRING_DESC_F_WRITE;
+        desc[i].next = 0;
+        availRing[i] = i;
+    }
+    *(volatile UInt16 *)(availVirt + 2) = qsize;
+    fAvailIdx = qsize;
+    fLastUsed = 0;
+    fAbsDirty = false;
+    fRelDirty = false;
+    fPendingRelX = 0;
+    fPendingRelY = 0;
+    eden_virtio_scroll_init(&fScroll);
+
+    *(volatile UInt64 *)(fCommon + VC_QUEUE_DESC) = ringPhys;
+    *(volatile UInt64 *)(fCommon + VC_QUEUE_AVAIL) =
+        ringPhys + (UInt32)(availVirt - fRing);
+    *(volatile UInt64 *)(fCommon + VC_QUEUE_USED) =
+        ringPhys + (UInt32)(usedVirt - fRing);
+    *(volatile UInt8 *)(fCommon + VC_QUEUE_ENABLE) = 1;
+    OSSynchronizeIO();
+
+    *(volatile UInt16 *)fNotify = 0;
+    fCommon[VC_DEVICE_STATUS] = VIRTIO_STATUS_ACK | VIRTIO_STATUS_DRIVER |
+        VIRTIO_STATUS_FEATURES_OK | VIRTIO_STATUS_DRIVER_OK;
+    OSSynchronizeIO();
+    IOLog("EdenVirtIOHID: reactivated tablet queue (size %u)\n", qsize);
+    return true;
+}
+
 void
 EdenVirtIOHID::poll(void)
 {
@@ -987,17 +1083,184 @@ EdenVirtIOHID::poll(void)
     *(volatile UInt16 *)fNotify = 0;
 }
 
-void
-EdenVirtIOHID::timerFired(OSObject *owner, IOTimerEventSource *sender)
-{
-    EdenVirtIOHID *me = OSDynamicCast(EdenVirtIOHID, owner);
+static IOLock *volatile gSharedPollLock = 0;
+static IOWorkLoop *gSharedWorkLoop = 0;
+static IOTimerEventSource *gSharedTimer = 0;
+static EdenVirtIOHID *gSharedInstances[EDEN_VIRTIO_HID_MAX_INSTANCES];
+static UInt32 gSharedInstanceCount = 0;
 
-    if (!me)
+static IOLock *
+ensureSharedPollLock(void)
+{
+    IOLock *lock = gSharedPollLock;
+
+    if (lock)
+        return lock;
+    IOLock *fresh = IOLockAlloc();
+    if (!fresh)
+        return 0;
+    if (!OSCompareAndSwapPtr(0, fresh, (void *volatile *)&gSharedPollLock))
+        IOLockFree(fresh);
+    return gSharedPollLock;
+}
+
+bool
+EdenVirtIOHID::registerForSharedPoll(EdenVirtIOHID *inst)
+{
+    IOLock *lock = ensureSharedPollLock();
+    IOTimerEventSource *tmToArm = 0;
+
+    if (!lock)
+        return false;
+    IOLockLock(lock);
+    for (UInt32 i = 0; i < gSharedInstanceCount; i++) {
+        if (gSharedInstances[i] == inst) {
+            IOLockUnlock(lock);
+            return true;
+        }
+    }
+    if (gSharedInstanceCount >= EDEN_VIRTIO_HID_MAX_INSTANCES) {
+        IOLockUnlock(lock);
+        return false;
+    }
+    if (!gSharedWorkLoop) {
+        IOWorkLoop *wl = IOWorkLoop::workLoop();
+        IOTimerEventSource *tm = wl ? IOTimerEventSource::timerEventSource(
+            wl, (IOTimerEventSource::Action)EdenVirtIOHID::sharedTimerFired) : 0;
+
+        if (!wl || !tm || wl->addEventSource(tm) != kIOReturnSuccess) {
+            if (tm)
+                tm->release();
+            if (wl)
+                wl->release();
+            IOLockUnlock(lock);
+            return false;
+        }
+        gSharedWorkLoop = wl;
+        gSharedTimer = tm;
+        tmToArm = tm;
+        tmToArm->retain();
+    }
+    /* Ensure any paired absolute tablet re-writes DRIVER_OK after a relative
+     * mouse registers, regardless of PCI probe order. */
+    if (inst->fIsMouse) {
+        for (UInt32 i = 0; i < gSharedInstanceCount; i++) {
+            if (gSharedInstances[i] && gSharedInstances[i]->fIsTablet)
+                gSharedInstances[i]->fNeedsReactivate = true;
+        }
+    } else if (inst->fIsTablet) {
+        for (UInt32 i = 0; i < gSharedInstanceCount; i++) {
+            if (gSharedInstances[i] && gSharedInstances[i]->fIsMouse) {
+                inst->fNeedsReactivate = true;
+                break;
+            }
+        }
+    }
+    gSharedInstances[gSharedInstanceCount++] = inst;
+    IOLockUnlock(lock);
+
+    if (tmToArm) {
+        tmToArm->setTimeoutUS(POLL_INTERVAL_US);
+        tmToArm->release();
+    }
+    return true;
+}
+
+void
+EdenVirtIOHID::unregisterFromSharedPoll(EdenVirtIOHID *inst)
+{
+    IOLock *lock = gSharedPollLock;
+    IOWorkLoop *wlToFree = 0;
+    IOTimerEventSource *tmToFree = 0;
+
+    if (!lock)
         return;
-    IOLockLock(me->fLock);
-    me->poll();
-    IOLockUnlock(me->fLock);
-    sender->setTimeoutUS(POLL_INTERVAL_US);
+    IOLockLock(lock);
+    for (UInt32 i = 0; i < gSharedInstanceCount; i++) {
+        if (gSharedInstances[i] == inst) {
+            for (UInt32 j = i + 1; j < gSharedInstanceCount; j++)
+                gSharedInstances[j - 1] = gSharedInstances[j];
+            gSharedInstanceCount--;
+            gSharedInstances[gSharedInstanceCount] = 0;
+            break;
+        }
+    }
+    if (gSharedInstanceCount == 0 && gSharedTimer && gSharedWorkLoop) {
+        tmToFree = gSharedTimer;
+        wlToFree = gSharedWorkLoop;
+        gSharedTimer = 0;
+        gSharedWorkLoop = 0;
+    }
+    IOLockUnlock(lock);
+
+    if (tmToFree) {
+        tmToFree->cancelTimeout();
+        wlToFree->removeEventSource(tmToFree);
+        tmToFree->release();
+    }
+    if (wlToFree)
+        wlToFree->release();
+}
+
+void
+EdenVirtIOHID::sharedTimerFired(OSObject *owner, IOTimerEventSource *sender)
+{
+    (void)owner;
+    IOLock *lock = gSharedPollLock;
+    EdenVirtIOHID *snap[EDEN_VIRTIO_HID_MAX_INSTANCES];
+    bool needReactivate[EDEN_VIRTIO_HID_MAX_INSTANCES];
+    UInt32 count = 0;
+
+    if (!lock)
+        return;
+    IOLockLock(lock);
+    for (UInt32 i = 0; i < gSharedInstanceCount && i < EDEN_VIRTIO_HID_MAX_INSTANCES; i++) {
+        EdenVirtIOHID *inst = gSharedInstances[i];
+        if (inst) {
+            inst->retain();
+            snap[count] = inst;
+            needReactivate[count] = inst->fNeedsReactivate;
+            inst->fNeedsReactivate = false;
+            count++;
+        }
+    }
+    IOLockUnlock(lock);
+
+    /* Pass 0: poll non-tablet devices (relative mouse, keyboard) before
+     * absolute tablets so button releases queued alongside tablet ABS moves
+     * are timestamped and enqueued first. */
+    for (UInt32 i = 0; i < count; i++) {
+        if (!snap[i]->fIsTablet) {
+            IOLockLock(snap[i]->fLock);
+            if (snap[i]->fStarted) {
+                if (needReactivate[i])
+                    snap[i]->reactivateQueue();
+                snap[i]->poll();
+            }
+            IOLockUnlock(snap[i]->fLock);
+        }
+    }
+    /* Pass 1: poll absolute tablet devices after mouse/keyboard. */
+    for (UInt32 i = 0; i < count; i++) {
+        if (snap[i]->fIsTablet) {
+            IOLockLock(snap[i]->fLock);
+            if (snap[i]->fStarted) {
+                if (needReactivate[i])
+                    snap[i]->reactivateQueue();
+                snap[i]->poll();
+            }
+            IOLockUnlock(snap[i]->fLock);
+        }
+    }
+
+    for (UInt32 i = 0; i < count; i++)
+        snap[i]->release();
+
+    IOLockLock(lock);
+    bool rearm = (gSharedTimer == sender && gSharedInstanceCount > 0);
+    IOLockUnlock(lock);
+    if (rearm)
+        sender->setTimeoutUS(POLL_INTERVAL_US);
 }
 
 bool
@@ -1111,16 +1374,12 @@ EdenVirtIOHID::start(IOService *provider)
     }
 #endif
 
-    fWorkLoop = IOWorkLoop::workLoop();
-    fTimer = IOTimerEventSource::timerEventSource(this,
-        (IOTimerEventSource::Action)EdenVirtIOHID::timerFired);
-    if (!fWorkLoop || !fTimer || fWorkLoop->addEventSource(fTimer) !=
-        kIOReturnSuccess) {
-        IOLog("EdenVirtIOHID: timer setup failed\n");
+    fStarted = true;
+    if (!registerForSharedPoll(this)) {
+        fStarted = false;
+        IOLog("EdenVirtIOHID: shared timer setup failed\n");
         return false;
     }
-    fStarted = true;
-    fTimer->setTimeoutUS(POLL_INTERVAL_US);
     IOLog("EdenVirtIOHID: ready, %s\n",
         fIsTablet ? "tablet" : (fIsMouse ? "mouse" : "keyboard"));
     return true;
@@ -1129,18 +1388,14 @@ EdenVirtIOHID::start(IOService *provider)
 void
 EdenVirtIOHID::stop(IOService *provider)
 {
-    fStarted = false;
-    if (fTimer) {
-        fTimer->cancelTimeout();
-        if (fWorkLoop)
-            fWorkLoop->removeEventSource(fTimer);
-        fTimer->release();
-        fTimer = 0;
+    if (fLock) {
+        IOLockLock(fLock);
+        fStarted = false;
+        IOLockUnlock(fLock);
+    } else {
+        fStarted = false;
     }
-    if (fWorkLoop) {
-        fWorkLoop->release();
-        fWorkLoop = 0;
-    }
+    unregisterFromSharedPoll(this);
     if (fKeyboard) {
         fKeyboard->terminate(kIOServiceSynchronous);
         fKeyboard->release();
