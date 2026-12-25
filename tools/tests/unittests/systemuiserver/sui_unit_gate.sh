@@ -14,7 +14,8 @@
 #   4. sui_clock_appearance_test  (calendar grid, live theme/accent/blur switching)
 #   5. sui_status_strip_test      (dynamic width, hit-test/render parity, lock/unlock state)
 #   6. sui_clock_timer_test       (minute-boundary re-arm, clock steps, wake, timezone change)
-#   7. sui_render_harness         (12 offscreen PNGs: Modern/Classic x Light/Dark x 1x/1.5x/2x)
+#   7. sui_menu_grab_test         (menu title clicks vs inputGrabDismissed race, both orders)
+#   8. sui_render_harness         (12 offscreen PNGs: Modern/Classic x Light/Dark x 1x/1.5x/2x)
 
 set -eu
 
@@ -125,6 +126,10 @@ run_test sui_clock_timer_test \
     "$TEST_DIR/sui_clock_timer_test.c" \
     -lm
 
+run_test sui_menu_grab_test \
+    "$SUI_DIR/SUIMenuGrabState.c" \
+    "$TEST_DIR/sui_menu_grab_test.c"
+
 echo "--- [sui_unit_gate] building sui_render_harness ---"
 PLUTO_DIR="$ROOT/Libraries/PlutoSVG"
 PLUTO_OBJ="$OUT_DIR/plutosvg-obj"
@@ -200,4 +205,4 @@ if [ "$RENDER_COUNT" -ne 12 ]; then
     exit 1
 fi
 
-echo "PASS: sui_unit_gate (6/6 SystemUIServer host ASan/UBSan unit tests + 12/12 offscreen renders)"
+echo "PASS: sui_unit_gate (7/7 SystemUIServer host ASan/UBSan unit tests + 12/12 offscreen renders)"

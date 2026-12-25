@@ -51,6 +51,7 @@
 #include <SystemConfiguration/SCDynamicStore.h>
 #include <CoreAudio/CoreAudio.h>
 #include "SUIAppState.h"
+#include "SUIMenuGrabState.h"
 #include "Popups/SUIPopoverHost.h"
 #include "Popups/SUISoundPopover.h"
 #include "Popups/SUIWiFiPopover.h"
@@ -97,10 +98,14 @@ static sui_menu_row_t g_submenu_rows[5];
 static int g_submenu_row_count = 0;
 static int g_menu_pressed_idx = -1; /* top-level menu index pressed on mouse-down */
 static int g_menu_opened_on_down = 0;
-static int g_menu_hover_scrubbed_idx = -1;
 static uint32_t g_menu_switch_count = 0;
 static uint32_t g_menu_flicker_order_outs = 0;
-static int g_menu_ignore_next_outside_grab_dismiss = 0;
+static SUIMenuGrabState g_menu_grab = {
+    .activeMenuIdx = -1,
+    .hoverScrubbedIdx = -1,
+    .recentDismissMenuIdx = -1,
+    .recentDismissHoverScrubbedIdx = -1,
+};
 
 static int g_cur_x = 0, g_cur_y = 0;
 static double g_rel_carry_x = 0.0, g_rel_carry_y = 0.0;
@@ -115,7 +120,8 @@ static bool sui_hid_usage_to_utf8(uint32_t usage, uint32_t mods, char out[4]);
 
 /* Forward declarations */
 static void sui_close_submenu_locked(void);
-static void sui_close_menu_internal_locked(int count_dismiss, int release_grab);
+static void sui_close_menu_internal_locked(int count_dismiss, int release_grab,
+                                           int reset_grab_state);
 static void sui_open_or_scrub_menu_locked(int idx, int is_scrub);
 static void sui_open_submenu_locked(int row_idx);
 static void sui_reap_item_by_id_locked(uint32_t item_id);
@@ -1689,15 +1695,16 @@ static void sui_close_submenu_locked(void) {
         SLSOrderWindow(g_sui.cid, g_submenu_wid, kCGSOrderOut, 0);
 }
 
-static void sui_close_menu_internal_locked(int count_dismiss, int release_grab) {
+static void sui_close_menu_internal_locked(int count_dismiss, int release_grab,
+                                           int reset_grab_state) {
     int was_open = (g_active_menu_idx >= 0 || g_active_submenu_row >= 0);
     sui_close_submenu_locked();
     g_active_menu_idx = -1;
     g_menu_hover_row = -1;
     g_menu_pressed_idx = -1;
     g_menu_opened_on_down = 0;
-    g_menu_hover_scrubbed_idx = -1;
-    g_menu_ignore_next_outside_grab_dismiss = 0;
+    if (reset_grab_state)
+        SUIMenuGrabStateOnExplicitClose(&g_menu_grab);
     if (was_open && g_menu_wid != 0) {
         if (release_grab && g_sui.cid != 0)
             (void)SLSReleaseInputGrab(g_sui.cid, g_menu_wid);
@@ -1710,7 +1717,7 @@ static void sui_close_menu_internal_locked(int count_dismiss, int release_grab) 
 }
 
 void sui_close_menu_locked(int count_dismiss) {
-    sui_close_menu_internal_locked(count_dismiss, 1);
+    sui_close_menu_internal_locked(count_dismiss, 1, 1);
 }
 
 static int sui_hid_emit_key_event(uint32_t usage_page, uint32_t usage, int down, void *ctx) {
@@ -1911,6 +1918,8 @@ static void sui_open_or_scrub_menu_locked(int idx, int is_scrub) {
     sui_close_submenu_locked();
 
     g_active_menu_idx = idx;
+    if (g_menu_grab.activeGrabId == 0 || g_menu_grab.activeMenuIdx != idx)
+        SUIMenuGrabStateOnExternalOpen(&g_menu_grab, idx, false);
     sui_populate_menu_rows_locked(idx);
     g_menu_hover_row = -1;
 
@@ -2847,12 +2856,12 @@ static void sui_hid_cb_impl(IOHIDEventRef event) {
         if (g_active_menu_idx >= 0) {
             int mb_idx = sui_hit_menubar_title_locked(g_cur_x, g_cur_y);
             if (mb_idx >= 0 && mb_idx != g_active_menu_idx) {
-                g_menu_hover_scrubbed_idx = mb_idx;
+                SUIMenuGrabStateOnExternalOpen(&g_menu_grab, mb_idx, true);
                 sui_open_or_scrub_menu_locked(mb_idx, 1);
             } else if (g_active_submenu_row >= 0 && g_cur_x >= g_submenu_x &&
                        g_cur_x < g_submenu_x + g_submenu_w && g_cur_y >= g_submenu_y &&
                        g_cur_y < g_submenu_y + g_submenu_h) {
-                g_menu_hover_scrubbed_idx = -1;
+                SUIMenuGrabStateClearHoverScrub(&g_menu_grab);
                 int sr = sui_hit_submenu_row_locked(g_cur_x, g_cur_y);
                 if (sr != g_submenu_hover_row) {
                     g_submenu_hover_row = sr;
@@ -2861,7 +2870,7 @@ static void sui_hid_cb_impl(IOHIDEventRef event) {
             } else {
                 int mr = sui_hit_menu_row_locked(g_cur_x, g_cur_y);
                 if (mr >= 0)
-                    g_menu_hover_scrubbed_idx = -1;
+                    SUIMenuGrabStateClearHoverScrub(&g_menu_grab);
                 if (mr != g_menu_hover_row) {
                     g_menu_hover_row = mr;
                     if (mr >= 0 && g_menu_rows[mr].has_submenu) {
@@ -2943,38 +2952,26 @@ static void sui_hid_cb_impl(IOHIDEventRef event) {
                     menu_handled = 1;
                 } else {
                     int mb_idx = sui_hit_menubar_title_locked(g_cur_x, g_cur_y);
-                    if (mb_idx >= 0) {
-                        if (mb_idx == g_active_menu_idx) {
-                            if (mb_idx == g_menu_hover_scrubbed_idx) {
-                                /* Pointer hovered onto adjacent title and clicked: keep switched
-                                 * menu open and re-acquire SkyLight's modal input grab because the
-                                 * left-menubar hit falls outside SystemUIServer's windows. */
-                                g_menu_hover_scrubbed_idx = -1;
-                                g_menu_pressed_idx = mb_idx;
-                                g_menu_opened_on_down = 1;
-                                g_menu_ignore_next_outside_grab_dismiss++;
-                                if (g_sui.cid != 0 && g_menu_wid != 0) {
-                                    (void)SLSAcquireInputGrab(g_sui.cid, g_menu_wid,
-                                                              kSLSInputGrabDefault);
-                                }
-                            } else {
-                                sui_close_menu_locked(1);
-                            }
-                        } else {
-                            g_menu_hover_scrubbed_idx = -1;
-                            g_menu_pressed_idx = mb_idx;
-                            g_menu_opened_on_down = 1;
-                            g_menu_ignore_next_outside_grab_dismiss++;
+                    uint64_t now_ns = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+                    SUIMenuClickTarget target =
+                        (mb_idx >= 0) ? SUI_MENU_CLICK_TITLE : SUI_MENU_CLICK_OUTSIDE;
+                    SUIMenuGrabAction act =
+                        SUIMenuGrabStateOnMouseDown(&g_menu_grab, target, mb_idx, now_ns);
+                    if (act == SUI_MENU_GRAB_ACTION_KEEP_OPEN_REGRAB && mb_idx >= 0) {
+                        /* Clicked another title or a hover-scrubbed title: keep/switch open and
+                         * re-acquire SkyLight's modal input grab because the left-menubar hit
+                         * falls outside SystemUIServer's windows. */
+                        g_menu_pressed_idx = mb_idx;
+                        g_menu_opened_on_down = 1;
+                        if (mb_idx != g_active_menu_idx)
                             sui_open_or_scrub_menu_locked(mb_idx, 1);
-                            if (g_sui.cid != 0 && g_menu_wid != 0) {
-                                (void)SLSAcquireInputGrab(g_sui.cid, g_menu_wid,
-                                                          kSLSInputGrabDefault);
-                            }
+                        if (g_sui.cid != 0 && g_menu_wid != 0) {
+                            (void)SLSAcquireInputGrab(g_sui.cid, g_menu_wid, kSLSInputGrabDefault);
                         }
                         menu_handled = 1;
                     } else {
-                        sui_close_menu_locked(1);
-                        if (g_cur_y >= SUI_STRIP_H || g_cur_x < g_sui.strip_x)
+                        sui_close_menu_internal_locked(1, 1, 0);
+                        if (mb_idx >= 0 || g_cur_y >= SUI_STRIP_H || g_cur_x < g_sui.strip_x)
                             menu_handled = 1;
                     }
                 }
@@ -2987,6 +2984,35 @@ static void sui_hid_cb_impl(IOHIDEventRef event) {
             return;
     }
 
+    if (g_cur_y < SUI_STRIP_H && g_cur_x < g_sui.strip_x) {
+        pthread_mutex_lock(&g_sui.lock);
+        if (!g_sui.locked) {
+            sui_sync_menubar_titles_locked();
+            int mb_idx = sui_hit_menubar_title_locked(g_cur_x, g_cur_y);
+            uint64_t now_ns = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+            if (mb_idx >= 0 && g_menu_wid != 0) {
+                SUIMenuGrabAction act =
+                    SUIMenuGrabStateOnMouseDown(&g_menu_grab, SUI_MENU_CLICK_TITLE, mb_idx, now_ns);
+                if (act == SUI_MENU_GRAB_ACTION_OPEN_NEW) {
+                    g_menu_pressed_idx = mb_idx;
+                    g_menu_opened_on_down = 1;
+                    sui_open_or_scrub_menu_locked(mb_idx, 0);
+                }
+            } else {
+                (void)SUIMenuGrabStateOnMouseDown(&g_menu_grab, SUI_MENU_CLICK_OUTSIDE, -1, now_ns);
+            }
+        }
+        pthread_mutex_unlock(&g_sui.lock);
+        return;
+    }
+
+    /* Any non-menubar-title click while menus are closed consumes any pending
+     * Order-B grab-dismiss record so it cannot affect a later title click. */
+    pthread_mutex_lock(&g_sui.lock);
+    (void)SUIMenuGrabStateOnMouseDown(&g_menu_grab, SUI_MENU_CLICK_OUTSIDE, -1,
+                                      clock_gettime_nsec_np(CLOCK_UPTIME_RAW));
+    pthread_mutex_unlock(&g_sui.lock);
+
     if (g_sui.popover_host != NULL && SUIPopoverHostGetActiveKind(g_sui.popover_host) != 0) {
         if (SUIPopoverHostHandlePointerDown(g_sui.popover_host, (double)g_cur_x, (double)g_cur_y))
             return;
@@ -2994,21 +3020,6 @@ static void sui_hid_cb_impl(IOHIDEventRef event) {
             SUIPopoverHostClose(g_sui.popover_host);
             return;
         }
-    }
-
-    if (g_cur_y < SUI_STRIP_H && g_cur_x < g_sui.strip_x) {
-        pthread_mutex_lock(&g_sui.lock);
-        if (!g_sui.locked) {
-            sui_sync_menubar_titles_locked();
-            int mb_idx = sui_hit_menubar_title_locked(g_cur_x, g_cur_y);
-            if (mb_idx >= 0) {
-                g_menu_pressed_idx = mb_idx;
-                g_menu_opened_on_down = 1;
-                sui_open_or_scrub_menu_locked(mb_idx, 0);
-            }
-        }
-        pthread_mutex_unlock(&g_sui.lock);
-        return;
     }
 
     if (g_cur_y >= SUI_STRIP_H || g_cur_x < g_sui.strip_x)
@@ -3596,12 +3607,15 @@ static void sui_handle_grab_dismiss_notify(int token) {
     uint32_t wid = CA_GRAB_DISMISS_WID(state);
 
     pthread_mutex_lock(&g_sui.lock);
-    if (g_menu_wid != 0 && wid == (uint32_t)g_menu_wid && g_active_menu_idx >= 0) {
-        if (reason == CA_GRAB_DISMISS_OUTSIDE_CLICK &&
-            g_menu_ignore_next_outside_grab_dismiss > 0) {
-            g_menu_ignore_next_outside_grab_dismiss--;
-        } else {
-            sui_close_menu_internal_locked(1, 0);
+    if (g_menu_wid != 0 && wid == (uint32_t)g_menu_wid) {
+        bool reacquire_grab = false;
+        uint64_t now_ns = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+        SUIMenuGrabAction act = SUIMenuGrabStateOnGrabDismiss(
+            &g_menu_grab, (reason == CA_GRAB_DISMISS_OUTSIDE_CLICK), now_ns, &reacquire_grab);
+        if (act == SUI_MENU_GRAB_ACTION_CLOSE) {
+            sui_close_menu_internal_locked(1, 0, 0);
+        } else if (reacquire_grab && g_active_menu_idx >= 0 && g_sui.cid != 0) {
+            (void)SLSAcquireInputGrab(g_sui.cid, g_menu_wid, kSLSInputGrabDefault);
         }
     }
     pthread_mutex_unlock(&g_sui.lock);

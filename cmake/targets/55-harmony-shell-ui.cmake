@@ -50,6 +50,8 @@ add_custom_command(
         "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/SUIAppState.m"
         "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/SUIClockTimer.h"
         "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/SUIClockTimer.c"
+        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/SUIMenuGrabState.h"
+        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/SUIMenuGrabState.c"
         "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/SUIStatusStrip.h"
         "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/SUIStatusStrip.m"
         "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/Popups/SUIPopoverHost.h"
