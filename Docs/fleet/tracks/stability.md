@@ -18,7 +18,7 @@ Removes the boot failure, returns the nightly test suite to green and makes a cl
 | 3b | `STAB-2b` | `CoreServices/fseventsd` & `FSEvents`: missing delete/subdir/symlink/exclusion/CFType events and bad flush lifecycle (`APP-VSCODIUM-FSEVENTS-1`, `APP-VSCODIUM-ITERM2-FSEVENTS-2`) | Fix `fseventsd` event delivery, exclusion filtering, CFType/runloop dispatch, and pre-start/post-stop flush no-op behavior | READY FOR REVIEW |
 | 3c | `STAB-2c` | `Libraries/SwiftOverlays/AppKit`: `NSEvent.SpecialKey` PUA `0xF700..0xF8FF` parity failures and Swift AppKit guest timeout (`APP-COTEDITOR-SWIFT-APPKIT-3`, `APP-COTEDITOR-SWIFT-APPKIT-1`) | Fix `NSEvent.SpecialKey` PUA range acceptance in `libswiftAppKit` and resolve the 180s hang in `APP-COTEDITOR-SWIFT-APPKIT-1` | REVIEW FAILED (both gates fail fast on the recoverable `cannot mount root` retry message — see log entry) |
 | 3d | `STAB-2d` | `Frameworks/Foundation`: `NSURL initWithString:relativeToURL:` nil handling SIGABRT / guest timeout (`APP-TRANSMISSION-11`) | Fix `-[NSURL initWithString:relativeToURL:]` nil-string handling and guest hang in `APP-TRANSMISSION-11` | READY FOR REVIEW (review-fix round: removed premature `[self release]` before raise; `NSDebugEnabled=YES` UAF probe + arm64 gates PASS) |
-| 3e | `STAB-2e` | `CoreServices/ReportCrash`: uninitialized `pcs[i]` (`ReportCrash.c:989`) and missing `MachServices` key in `com.apple.ReportCrash.plist` (`APP-SUBLIME-VSCODIUM-REPORTCRASH-1`) | Initialize `pcs` in `ReportCrash.c:989` to satisfy `verify-code.sh` (`cppcheck`) and stage `MachServices` in `com.apple.ReportCrash.plist` | READY FOR REVIEW |
+| 3e | `STAB-2e` | `CoreServices/ReportCrash`: uninitialized `pcs[i]` (`ReportCrash.c:989`) and missing `MachServices` key in `com.apple.ReportCrash.plist` (`APP-SUBLIME-VSCODIUM-REPORTCRASH-1`) | Initialize `pcs` in `ReportCrash.c:989` to satisfy `verify-code.sh` (`cppcheck`) and stage `MachServices` in `com.apple.ReportCrash.plist` | REVIEW PASSED |
 | 3f | `STAB-2f` | `Frameworks/Metal` / ANGLE EGL: `SIGABRT` (`rc=134`) after `egl_dlopen` (`APP-FIREFOX-1-angle-metal`) | Populate track `../build/app-corpus`, reproduce `rc=134` after `egl_dlopen`, and fix ANGLE/Metal EGL init | READY FOR REVIEW |
 | 3g | `STAB-2g` | `Kernel/xnu` PTY / `iTermServer`: `two_tab_independent_io` failure (`APP-ITERM2-1-server`) | Populate track `../build/app-corpus`, reproduce `two_tab_independent_io` failure, and fix multi-tab PTY isolation | READY FOR REVIEW |
 | 3h | `STAB-2h` | `CoreServices/SkyLightServer` & `loginwindow`: intermittent boot-time `SIGSEGV` (`FND-IOKIT-1`, `P1-LIVE-3a-pulse`) | Stress-reproduce boot-time `SkyLightServer`/`loginwindow` `SIGSEGV`, capture `.ips`/LLDB backtrace, and fix the race | BLOCKED (slot #4, round 1/3: 0/33 arm64 HVF boots reproduced SIGSEGV; stress harness + `SKYLIGHT-boot-crash` gate ready) |
@@ -237,7 +237,7 @@ One entry for each ticket: commit, test log before the change, test log after it
   - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-2d-app-transmission-11-after-arm64.log`
 - **Review result:** `REVIEW FAILED` (2026-12-25, independent read-only reviewer: the `[self release]` before raise in `-[NSURL initWithString:relativeToURL:]` is a use-after-free under `NSDebugEnabled` — see the review entry above).
 
-### `STAB-2e` — `APP-SUBLIME-VSCODIUM-REPORTCRASH-1` / `CoreServices/ReportCrash` (`READY FOR REVIEW`)
+### `STAB-2e` — `APP-SUBLIME-VSCODIUM-REPORTCRASH-1` / `CoreServices/ReportCrash` (`REVIEW PASSED`)
 - **Date / Slot / Branch:** 2026-12-24, slot #4, commit `dc6a390ae` on `track/stability`.
 - **Gates:** `STAB-2e-reportcrash` (`tools/tests/HB-STAB-2e-reportcrash-gate.sh`, registered in `tools/tests/regress-manifest.txt:325`).
 - **Root cause:** (1) `CoreServices/ReportCrash/ReportCrash.c:911` left `uint64_t pcs[MAX_FRAMES]` uninitialized, failing `verify-code.sh` (`cppcheck` `[error:legacyUninitvar]` at `:989`). (2) `CoreServices/ReportCrash/com.apple.ReportCrash.plist` already advertised `<key>MachServices</key><dict><key>com.apple.ReportCrash</key><true/></dict>` matching macOS `/System/Library/LaunchAgents/com.apple.ReportCrash.plist` (Sequoia splits `LaunchAgents/com.apple.ReportCrash.plist` and `LaunchDaemons/com.apple.ReportCrash.Root.plist`; EdenOS intentionally unifies them as a single LaunchDaemon with boolean `<true/>` per `launchd.plist.5`). (3) `CoreServices/ReportCrash/Makefile` placed `-L$(SDK_DIR)/usr/lib` ahead of `-L$(SYSROOT_DIR)/usr/lib`, breaking `cmake --build --preset x86_64 --target eden-reportcrash` when `EdenOS.sdk` points to `ravynOS-arm64.sdk`.
@@ -247,7 +247,7 @@ One entry for each ticket: commit, test log before the change, test log after it
   - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-2e/before-unmodified.log`
   - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-2e/host-oracle.log`
   - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-2e/after-arm64.log`
-- **Review result:** Pending independent review.
+- **Review result:** `REVIEW PASSED` (independent review `1225-062532-code-8d7b64ef1.md` of `8a5bc62cd..8d7b64ef1`, no findings; verified against the branch tip: `pcs` zero-initialized at `ReportCrash.c:911`, gate `HB-STAB-2e-reportcrash-gate.sh` 755 and registered in `regress-manifest.txt:324`, evidence `after-arm64.log` newer than every committed code file).
 
 ### `BUILD-AUDIT-540` — Build-system & clean-clone portability audit (`READY FOR REVIEW`)
 - **Date / Slot / Branch:** 2026-12-24, slot #4, branch `track/stability` (uncommitted per slot rules).
@@ -499,3 +499,5 @@ Checked and not filed: the triage counts and the `STAB-2b`..`2i`, `STAB-2h`, `ST
   - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-2d-review/gate-after-arm64.log`
   - `EVIDENCE: /Users/ariya/eden-os/tracks/stability/build/evidence/stab-2d-review/app-transmission-11-regress-arm64.log`
 - **Review result:** Pending independent review.
+
+- **2026-12-25 (slot #4, `STAB-2c` review-fix claim):** Claimed `APP-COTEDITOR-SWIFT-APPKIT-1` (`regress-manifest.txt:201`) and `APP-COTEDITOR-SWIFT-APPKIT-3` (`regress-manifest.txt:249`) to fix the `REVIEW FAILED` (`1225-044439-code-180041986.md`) `cannot mount root` fail-fast defect in both gate monitors.
