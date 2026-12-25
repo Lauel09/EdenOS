@@ -1171,3 +1171,63 @@ incrementally as their gates and missing AppKit semantics land.
   desktop `--build-only` PASS; `SkyLightServer.c` untouched; Slice 4 not started;
   remaining unimplemented methods 1003 (313 public / 690 non-public), remaining
   colliding classes 85 of 125; public-method work not started; pixel look OPEN.
+
+## Slice 11 review fix round (commit `584ca27af`)
+
+Host macOS 26 measurements encoded by the expanded 181-check probe (was 110;
+contributor header retained):
+
+- `NSAlert`: two buttons + suppression + help is 260x234; suppression switch
+  is 16 pt high at x=22, y=60 and toggles its state; 28x28 help button at
+  (220,194) invokes delegate `alertShowHelp:`; suppression row adds 32 pt.
+  Three or more buttons preserve added top-to-bottom order and move `Cancel`
+  to the bottom (Save/Don't Save/Cancel and Save/Alpha/Beta at y=84/50/16;
+  Cancel/Alpha/Beta -> Alpha/Beta/Cancel); two buttons stack at 260x236
+  (y=50/16) when either width exceeds half the stack width; 3-button height
+  270, 4-button 304.
+- `NSWindow` sheets: `sheets` returns active + queued in order; queued sheets
+  have `sheetParent`/`isSheet=1` with `isVisible=0` and unchanged frame;
+  `endSheet:` invokes completion, posts DidEnd, then posts WillBegin and
+  attaches the next queued sheet; `beginCriticalSheet:` attaches at the front
+  `[critical, active, queued]`, leaves the underlying sheet visible, and
+  ending restores it without WillBegin; parent `close` hides sheets while
+  keeping `attachedSheet`/`sheets`/`sheetParent` and leaving queued handlers
+  uncalled.
+- `NSPopover`: showing does not take `NSApp keyWindow` from the host window or
+  text field; `showRelativeToRect:` while shown moves the same window to the
+  new anchor/edge/content frame without re-posting WillShow/DidShow; nested
+  popovers both stay open; child popover/menu/sheet key handling is guarded in
+  `_EdenPopoverWindow resignKeyWindow` and dismissal notifications; switched
+  to `orderFront:` to match the host key-window measurement.
+- `NSThemeFrame`: tab bar rect is `NSMaxY(contentFrame) - toolbarHeight - 28`
+  below the toolbar, with content inset reduced by toolbar + tab bar and the
+  same rect used for drawing and mouse events.
+- Leaks: associated objects use `OBJC_ASSOCIATION_COPY_NONATOMIC`; the
+  completion handler is copied locally and released explicitly. Tests cover
+  sentinel `dealloc` and custom COPY token copy/dealloc counts on host and
+  arm64.
+- Evidence: host 181/181 PASS `../build/evidence/slice-11-fix-host.log`;
+  arm64 `../build/evidence/slice-11-fix-arm64.log`
+  `APPKIT-2-PANELS-SHEETS-TABBING-GATE-ALL-PASS`, guest checks=181 `FAILS=0`,
+  `diag_reports=0`, AppKit SHA-256
+  `2508c8b50c63b4f164e3b4dbf1502487b32196b8a638af1bf5f851d4a0fb05f8`;
+  `verify-code.sh --git-diff` ALL PASS (6 files, 0 advisory,
+  `../build/evidence/slice-11-fix-verify-code.log`); `check-format.sh
+  --staged` PASS; `sh -n` PASS; shared sysroot AppKit unchanged
+  `67a91ee96d5b1bcb915a628066415a9392c12711cc2f9cf7fa5503b4d0c0a836`.
+- Live proof: private arm64 image at 1x and 2x with six screenshots each
+  (`../build/evidence/slice-11-fix-screenshots/{1x,2x}/{alert-checkbox,alert-three-button,sheet,popover,nested-popover,tabbed-toolbar}.png`,
+  logs `../build/evidence/slice-11-fix-live-{1x,2x}.log` and `-serial.log`).
+- Full `HB-GUI-interact-gate.sh --arch arm64 --fresh` clean run FAIL
+  (`../build/evidence/slice-11-fix-gui-interact-arm64.log`, detailed results
+  and screenshots under `../build/evidence/slice-11-fix-gui-interact-fail/`):
+  2x fails `sound-popover-steady`, `wifi-popover-detector`,
+  `wifi-popover-steady`, `window-drag-steady`, `close-centre`,
+  `audio-exercise` (terminal command lost leading `/`); 1x fails `run-to-end`
+  (known `P1-LIVE-72` dock-tile hit). These match desktop blocker fixes on
+  `track/desktop` commit `055a280df` (HID tablet/mouse race, menu-bar hitbox
+  drift, drag coordinate overwrite), outside this track's allowed files.
+- Remaining unimplemented methods 1003 (313 public / 690 non-public); remaining
+  colliding classes 85 of 125; public-method work not started; pixel look OPEN;
+  amd64 deferred; `SkyLightServer`/Dock/SystemUIServer untouched; Slice 4 not
+  started.
