@@ -25,7 +25,7 @@ WORK_DIR=$(mktemp -d "${OUT_BASE:?}/private.XXXXXX")
 run_host_tests() {
     _cc=$(command -v clang)
     echo "=== [host] AppKit panels, popovers, sheets and tabbing oracle ==="
-    for _spec in "appkit_slice11_panels_tabs_test:219"; do
+    for _spec in "appkit_slice11_panels_tabs_test:224"; do
         _name=${_spec%%:*}
         _want=${_spec##*:}
         "$_cc" -fobjc-arc -Wall -Wextra -framework Foundation -framework AppKit \
@@ -155,6 +155,44 @@ build_arch() {
     echo "APPKIT-2-PANELS-SHEETS-TABBING-BUILD [$_arch] appkit_sha=$_built_sha"
     gate_verify_bin "$_arch" "$_ak"
 
+    if [ "$_arch" = "arm64" ]; then
+        echo "=== [arm64] Building SkyLightServer from the working tree into private sysroot ==="
+        if ! (
+            export CC="$_work/tools/clang-arm64" CXX="$_work/tools/clang++-arm64"
+            export MAKEOBJDIRPREFIX="$_obj" MAKESYSPATH="$ROOT/BSD/share/mk"
+            export SYSROOT_DIR="$_sys" EDEN_SDKROOT="$_sdk" RAVYN_SDKROOT="$_sdk" TARGET_ARCH="arm64"
+            export HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++ CFLAGS="-Wno-incompatible-sysroot"
+            unset MACOSX_DEPLOYMENT_TARGET
+            VARS="ROOT_SOURCE_DIR ROOT_BINARY_DIR ARCH_CONFIGS KERNEL_CONFIGS PROD_VERSION PROD_FAMILY DEVEL DARWIN_VERSION LLVM_VERSION_MAJOR LLVM_VERSION_MINOR LLVM_VERSION_PATCH LLVM_VERSION PROD_MAJOR PROD_MINOR PROD_PATCH DARWIN_MAJOR DARWIN_MINOR DARWIN_PATCH MACOS_VERSION_MIN RUNTIME_SPEC_PATH OPSYS MACHINE BuildArch CpuArch XNU_SOURCE_DIR KEXT_SOURCE_DIR SDK_SOURCE_DIR PLATFORM_SOURCE_DIR EDEN_SDKROOT_MACOSX RAVYN_SDKROOT_MACOSX TARGET_TRIPLE TOOLCHAIN TOOLS SRCTOP OBJTOP SRCROOT OBJROOT MK_AUTO_OBJ MK_UNIFIED_OBJDIR HOST_AR HOST_LD"
+            set --
+            export SUBDIR=""
+            for v in $VARS; do
+                val=$(cd "$ROOT" && env -u SUBDIR bmake -V "$v" 2>/dev/null || true)
+                [ -z "$val" ] || set -- "$@" "$v=$val"
+            done
+            unset SUBDIR
+            set -- "$@" TARGET_ARCH=arm64 SYSROOT_DIR="$_sys" EDEN_SDKROOT="$_sdk" RAVYN_SDKROOT="$_sdk" \
+                MAKEOBJDIRPREFIX="$_obj" HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++
+            bmake -C "$ROOT/CoreServices/SkyLightServer" "$@" -j4 all
+        ) > "$_out/build-skylight-$_arch.log" 2>&1; then
+            tail -n 200 "$_out/build-skylight-$_arch.log" >&2
+            rm -rf "$_work"
+            gate_die "[$_arch] SkyLightServer build failed"
+        fi
+        _sls="$_sys/usr/local/bin/SkyLightServer"
+        _sls2="$_sys/System/Library/CoreServices/SkyLightServer"
+        [ -f "$_sls" ] && [ -f "$_sls2" ] || {
+            rm -rf "$_work"
+            gate_die "[$_arch] built SkyLightServer missing"
+        }
+        [ "$(shasum -a 256 "$_sls" | awk '{print $1}')" = "$(shasum -a 256 "$_sls2" | awk '{print $1}')" ] || {
+            rm -rf "$_work"
+            gate_die "[$_arch] private sysroot SkyLightServer copies differ"
+        }
+        echo "SKYLIGHT-SERVER-BUILD [$_arch] skylight_sha=$(shasum -a 256 "$_sls" | awk '{print $1}')"
+        gate_verify_bin "$_arch" "$_sls"
+    fi
+
     echo "=== [$_arch] Cross-compiling EdenOS panels/sheets/tabbing probe ==="
     mkdir -p "$_sys/usr/local/bin" "$_sys/usr/local/share"
     _probes=""
@@ -208,7 +246,7 @@ else
     FAILS=$((FAILS + 1))
 fi
 
-for _spec in "appkit_slice11_panels_tabs_test:219"; do
+for _spec in "appkit_slice11_panels_tabs_test:224"; do
     _name=${_spec%%:*}
     _want=${_spec##*:}
     echo "=== APPKIT-2-PANELS-SHEETS-TABBING-GUEST: $_name ==="

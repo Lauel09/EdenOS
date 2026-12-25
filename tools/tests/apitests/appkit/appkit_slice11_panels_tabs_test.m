@@ -232,6 +232,60 @@ static NSRange slice11FieldEditorSelection(NSTextField *field) {
     return NSMakeRange(NSNotFound, 0);
 }
 
+static void slice11PrepareFieldEditing(NSTextField *field, NSString *value, NSRange selection) {
+    NSWindow *window = [field window];
+    if ([field currentEditor] == nil)
+        [window makeFirstResponder:field];
+    NSText *editor = [field currentEditor];
+    [[field selectedCell] setStringValue:value];
+    [editor setString:value];
+    [editor setSelectedRange:selection];
+}
+
+static void slice11ApplyFieldSetter(NSTextField *field, int kind) {
+    switch (kind) {
+    case 0:
+        [field setStringValue:@"abcdefgh"];
+        break;
+    case 1:
+        [field setObjectValue:@"objstr"];
+        break;
+    case 2:
+        [field setObjectValue:[NSNumber numberWithInt:42]];
+        break;
+    case 3: {
+        NSAttributedString *value = [[NSAttributedString alloc] initWithString:@"attrib"];
+        [field setAttributedStringValue:value];
+        break;
+    }
+    case 4:
+        [field setIntValue:123];
+        break;
+    case 5:
+        [field setFloatValue:1.5f];
+        break;
+    case 6:
+        [field setDoubleValue:2.25];
+        break;
+    default:
+        [field setIntegerValue:987654];
+        break;
+    }
+}
+
+static NSRange slice11ExpectedSetterSelection(NSRange oldSelection, NSUInteger oldLength,
+                                              NSUInteger newLength) {
+    if (NSEqualRanges(oldSelection, NSMakeRange(0, oldLength)))
+        return NSMakeRange(0, newLength);
+    NSUInteger location = oldSelection.location;
+    if (location == NSNotFound || location > newLength)
+        location = newLength;
+    NSUInteger length = oldSelection.length;
+    if (length > newLength - location)
+        length = newLength - location;
+    return NSMakeRange(location, length);
+}
+
 static NSAlert *slice11Alert(NSArray *titles) {
     NSAlert *alert = [[NSAlert alloc] init];
     [alert setMessageText:@"Short"];
@@ -2051,6 +2105,123 @@ int main(void) {
             NSContainsRect([customToolbarEnclosing bounds], [customToolbarView frame]);
         check("toolbar_custom_view_not_clipped", customToolbarFits);
         [customToolbarWindow orderOut:nil];
+
+        /* Review round 5: NSControl value setters update the active field editor
+         * without ending editing, clamping/preserving selection as measured on
+         * the macOS host. */
+        {
+            NSWindow *setterWindow = slice11Window(220, 220, 400, 300);
+            [setterWindow orderFront:nil];
+            [setterWindow makeKeyAndOrderFront:nil];
+            NSTextField *setterField =
+                [[NSTextField alloc] initWithFrame:NSMakeRect(20, 30, 150, 24)];
+            [[setterWindow contentView] addSubview:setterField];
+            NSRange selectionCases[4] = {NSMakeRange(0, 5), NSMakeRange(2, 0), NSMakeRange(1, 3),
+                                         NSMakeRange(4, 1)};
+            BOOL preserveOK = YES;
+            BOOL selectionOK = YES;
+            for (int kind = 0; kind < 8; kind++) {
+                for (int si = 0; si < 4; si++) {
+                    NSRange oldSelection = selectionCases[si];
+                    slice11PrepareFieldEditing(setterField, @"hello", oldSelection);
+                    NSText *oldEditor = [setterField currentEditor];
+                    NSText *oldResponder = (NSText *)[setterWindow firstResponder];
+                    slice11ApplyFieldSetter(setterField, kind);
+                    NSString *newValue = [setterField stringValue] ?: @"";
+                    NSText *newEditor = [setterField currentEditor];
+                    id newResponder = [setterWindow firstResponder];
+                    if (oldEditor == nil || newEditor != oldEditor || newResponder != oldEditor ||
+                        newResponder != oldResponder ||
+                        ![[newEditor string] isEqualToString:newValue]) {
+                        preserveOK = NO;
+                    }
+                    NSRange expected =
+                        slice11ExpectedSetterSelection(oldSelection, 5, [newValue length]);
+                    NSRange got =
+                        newEditor != nil ? [newEditor selectedRange] : NSMakeRange(NSNotFound, 0);
+                    if (!NSEqualRanges(got, expected))
+                        selectionOK = NO;
+                }
+            }
+            check("text_field_value_setters_preserve_editing", preserveOK);
+            check("text_field_value_setters_selection", selectionOK);
+
+            /* set while editing, then click and type */
+            slice11PrepareFieldEditing(setterField, @"hello", NSMakeRange(2, 0));
+            NSText *clickEditor = [setterField currentEditor];
+            [setterField setStringValue:@"ab"];
+            NSRange setRange =
+                clickEditor != nil ? [clickEditor selectedRange] : NSMakeRange(NSNotFound, 0);
+            NSPoint clickPoint = [setterField convertPoint:NSMakePoint(140, 12) toView:nil];
+            slice11ClickWindow(setterWindow, clickPoint);
+            slice11SendKey(setterWindow, @"c", 8, 0);
+            BOOL setClickType = ([setterField currentEditor] == clickEditor) &&
+                                setRange.location == 2 && setRange.length == 0 &&
+                                [[setterField stringValue] isEqualToString:@"abc"];
+            check("text_field_set_click_type_keeps_editing", setClickType);
+
+            /* abortEditing returns YES while editing, NO otherwise, leaves the
+             * window as first responder, and a click starts editing again. */
+            slice11PrepareFieldEditing(setterField, @"", NSMakeRange(0, 0));
+            BOOL editingBeforeAbort = [setterField currentEditor] != nil;
+            BOOL abortResult = [setterField abortEditing];
+            BOOL abortCleared = ([setterField currentEditor] == nil) &&
+                                ([setterWindow firstResponder] == setterWindow);
+            BOOL abortAgain = [setterField abortEditing];
+            slice11ClickWindow(setterWindow, [setterField convertPoint:NSMakePoint(60, 12)
+                                                                toView:nil]);
+            slice11SendKey(setterWindow, @"a", 0, 0);
+            BOOL abortClickType = editingBeforeAbort && abortResult && abortCleared &&
+                                  !abortAgain && [setterField currentEditor] != nil &&
+                                  ([setterWindow firstResponder] == [setterField currentEditor]) &&
+                                  [[setterField stringValue] isEqualToString:@"a"];
+            check("text_field_abort_editing_click_type", abortClickType);
+            [setterWindow close];
+        }
+
+        /* Review round 5: closing a popover/menu/helper window keeps the app's
+         * current key window even when another normal window is above it. */
+        {
+            /* Free server window slots left by earlier closed/ordered-out
+             * test windows before exercising the helper-window path. */
+            for (NSWindow *leftover in [[NSApp windows] copy]) {
+                if (leftover != [NSApp keyWindow])
+                    [leftover close];
+            }
+            NSWindow *helperParent = slice11Window(230, 230, 420, 300);
+            [helperParent orderFront:nil];
+            [helperParent makeKeyAndOrderFront:nil];
+            NSTextField *helperParentField =
+                [[NSTextField alloc] initWithFrame:NSMakeRect(20, 30, 150, 24)];
+            [[helperParent contentView] addSubview:helperParentField];
+            slice11ClickWindow(helperParent, [helperParentField convertPoint:NSMakePoint(60, 12)
+                                                                      toView:nil]);
+            NSWindow *helperOther = slice11Window(720, 230, 320, 220);
+            [helperOther orderFront:nil];
+            NSTextField *helperOtherField =
+                [[NSTextField alloc] initWithFrame:NSMakeRect(40, 30, 150, 24)];
+            [[helperOther contentView] addSubview:helperOtherField];
+            NSWindow *helper = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 120, 60)
+                                                           styleMask:NSBorderlessWindowMask
+                                                             backing:NSBackingStoreBuffered
+                                                               defer:NO];
+            [helper setReleasedWhenClosed:NO];
+            [helper setLevel:NSPopUpMenuWindowLevel];
+            [helper orderFront:nil];
+            [helper orderOut:nil];
+            slice11PumpEvents(0.1);
+            BOOL helperKeepsKey = ([NSApp keyWindow] == helperParent);
+            [helperParent makeFirstResponder:helperParentField];
+            slice11SendKey(helperParent, @"h", 4, 0);
+            BOOL helperKeepsTyping = helperKeepsKey &&
+                                     [[helperParentField stringValue] isEqualToString:@"h"] &&
+                                     [[helperOtherField stringValue] length] == 0;
+            check("helper_window_hide_keeps_key_window", helperKeepsTyping);
+            [helperParent orderOut:nil];
+            slice11PumpEvents(0.1);
+            [helperOther close];
+            [helperParent close];
+        }
     }
     printf("SUMMARY appkit_slice11_panels_tabs_test fails=%d\n", g_fails);
     return g_fails == 0 ? 0 : 1;

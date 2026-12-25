@@ -133,6 +133,7 @@
 #define CA_WM_ACT_SESSION_RESET 13u
 #define CA_WM_ACT_GRAB_BEGIN 14u
 #define CA_WM_ACT_GRAB_END 15u
+#define CA_WM_ACT_SET_KEY 16u /* AppKit became key; focus without raising/reordering */
 
 /* Modal input grab flags (CA_WM_ACT_GRAB_BEGIN in req->w) */
 #define CA_INPUT_GRAB_DEFAULT 0u

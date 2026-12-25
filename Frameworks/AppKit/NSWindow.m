@@ -2543,6 +2543,8 @@ static void _invalidateSubtreeForKeyState(NSView *view) {
    NSWindow *keyWindow=[NSApp keyWindow];
 
    [NSApp _setKeyWindow:self];
+   if (_slsConnection != 0 && _slsWindowID != 0)
+       SLSWindowPerformWMAction(_slsConnection, _slsWindowID, 16u, 0, 0, NULL);
    [NSPopover _edenNoteFocusedWindow:self];
 
    [keyWindow resignKeyWindow];
@@ -2689,9 +2691,10 @@ static void _invalidateSubtreeForKeyState(NSView *view) {
 }
 
 -(void)endEditingFor:object {
+   (void)object;
    if (_currentFieldEditor) {
       if ((NSResponder *)_currentFieldEditor == _firstResponder) {
-         _firstResponder = object;
+         _firstResponder = self;
          [_currentFieldEditor resignFirstResponder];
       }
       [_currentFieldEditor setDelegate:nil];

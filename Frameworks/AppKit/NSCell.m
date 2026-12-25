@@ -339,7 +339,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     }
 }
 
--(NSString *)stringValue {
+-(NSString *)_edenStoredStringValue {
     NSString *formatted;
     if (_formatter != nil)
         if ((formatted = [_formatter stringForObjectValue:_objectValue])!=nil)
@@ -355,6 +355,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         return [_objectValue description];
     else
         return @"";
+}
+
+-(NSString *)stringValue {
+    return [self _edenStoredStringValue];
 }
 
 -(int)intValue {
