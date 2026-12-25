@@ -47,6 +47,7 @@ extern int proc_name(int pid, void *buffer, uint32_t buffersize);
 #include "SLHotkeyWire.h"
 #include "SLSpaceWire.h"
 #include "SLWireCheck.h"
+#include "SLRegionWire.h"
 
 /* Structured unified logging (libsystem_trace -> /var/run/logd.sock) */
 typedef struct os_log_s *eden_os_log_t;
@@ -1393,28 +1394,32 @@ static struct swin *swin_find(uint32_t wid) {
     return NULL;
 }
 
-/* First OOL payload of a complex request is the serialized bounded region:
- * 80000000, 2, y0, 4, x0, x1, y1, 2, 7fffffff (host fact, single rect). */
-static void region_from_msg(mach_msg_header_t *h, int *x, int *y, int *w, int *ht) {
+/* First OOL payload of a complex request is the serialized bounded region.
+ * Validate the whole stream against the received OOL byte count and never
+ * read past that size; derive the union bounds across all bands. */
+static int region_from_msg(mach_msg_header_t *h, int *x, int *y, int *w, int *ht) {
     *x = *y = *w = *ht = 0;
-    if (!(h->msgh_bits & MACH_MSGH_BITS_COMPLEX))
-        return;
+    if (h == NULL || !(h->msgh_bits & MACH_MSGH_BITS_COMPLEX))
+        return 0;
+    if (h->msgh_size < 44u) /* header + descriptor count + one 4-word OOL descriptor */
+        return 0;
     uint32_t *mw = (uint32_t *)h;
-    if (mw[6] < 1)
-        return;
+    if (mw[6] < 1u)
+        return 0;
     uint64_t addr = (uint64_t)mw[7] | ((uint64_t)mw[8] << 32);
     if (addr == 0)
-        return;
-    uint32_t *p = (uint32_t *)(uintptr_t)addr;
-    /* OOL byte count is descriptor word 3 (LP64: address 2 words, flags, size);
-     * the empty region (12 B) has no bounds. */
-    if (p[0] != 0x80000000u || mw[10] < 36)
-        return;
-    int y0 = (int)p[2], x0 = (int)p[4], x1 = (int)p[5], y1 = (int)p[6];
-    *x = x0;
-    *y = y0;
-    *w = x1 - x0;
-    *ht = y1 - y0;
+        return 0;
+    size_t size = (size_t)mw[10];
+    if (size < 12u)
+        return 0;
+    int32_t bounds[4];
+    if (!sl_region_wire_parse((const void *)(uintptr_t)addr, size, NULL, NULL, bounds))
+        return 0;
+    *x = bounds[0];
+    *y = bounds[1];
+    *w = bounds[2] - bounds[0];
+    *ht = bounds[3] - bounds[1];
+    return 1;
 }
 
 static void reply_retcode(mach_port_t reply_port, int req_id, int ret) {
@@ -1465,7 +1470,10 @@ static void handle_30263(mach_port_t reply_port, mach_msg_header_t *h, struct sc
         return;
     }
     int x, y, w, ht;
-    region_from_msg(h, &x, &y, &w, &ht);
+    if (!region_from_msg(h, &x, &y, &w, &ht)) {
+        reply_retcode(reply_port, 30263, SL_WIRE_ERR_BAD_ARGS);
+        return;
+    }
     mach_port_t wp = MACH_PORT_NULL;
     uint32_t wid = 0;
     pthread_mutex_lock(&g_wlock);
@@ -2491,7 +2499,10 @@ static void handle_30242(mach_port_t reply_port, mach_msg_header_t *h, struct sc
         return;
     }
     int x, y, w, ht;
-    region_from_msg(h, &x, &y, &w, &ht);
+    if (!region_from_msg(h, &x, &y, &w, &ht)) {
+        reply_retcode(reply_port, 30242, SL_WIRE_ERR_BAD_ARGS);
+        return;
+    }
     uint32_t wid;
     int dirty = 0;
     /* Two OOL descriptors precede the inline 0,1,wid,offx,offy,0x24,0. */

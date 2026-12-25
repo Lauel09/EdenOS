@@ -35,6 +35,7 @@
 #include <CoreFoundation/CFUUID.h>
 #include <IOSurface/IOSurfaceRef.h>
 #include "SkyLightServer/CARenderProto.h"
+#include "SkyLightServer/SLRegionWire.h"
 
 /* --- connection core: Apple's first-connection client path.
  *
@@ -389,8 +390,6 @@ static int sls_owned_by(const struct sls_window *w, CGSConnectionID targetCID)
  * create = region bounds offset by (x,y), move = new origin, shape = region
  * bounds offset by (offx,offy).  Unknown window ids are asked with 30059. */
 
-static int sls_multirect_warned;
-
 /* Send to the connection port and receive the reply into the same buffer.
  * The receive size must reserve room for the kernel's message trailer (MIG
  * reply buffers do the same via mig_reply_error_t): an exact reply-size
@@ -424,44 +423,69 @@ static void sls_win_send(struct sls_conn *c, uint32_t *buf,
              MACH_PORT_NULL);
 }
 
-/* Serialized bounded region: 80000000, 2, y0, 4, x0, x1, y1, 2, 7fffffff
- * for one rect (host fact); empty region is 80000000, 2, 7fffffff. */
-static mach_msg_size_t sls_region_serialize_offset(CGSRegionRef region,
-                                                   float ox, float oy,
-                                                   uint32_t *w,
-                                                   mach_msg_size_t cap)
+typedef struct sls_region {
+    int refs;
+    int count;
+    int cap;
+    CGRect *rects;               /* canonical: ascending y band, then x */
+    uint8_t *wire_cache;         /* exact parsed/serialized bytes when available */
+    size_t wire_len;
+} sls_region;
+
+static sls_region *sls_as_region(CGSRegionRef ref);
+
+/* Serialize a region (with point offset applied) into malloc'd wire bytes.
+ * Multi-band regions keep their bands, merged runs and vertical-gap empty
+ * bands; a parsed stream with no offset round-trips its original bytes. */
+static int sls_region_serialize_offset(CGSRegionRef region, float ox, float oy,
+                                       uint8_t **out_bytes, size_t *out_len)
 {
-    if (region == NULL || SLSRegionIsEmpty(region)) {
-        if (cap < 3)
-            return 0;
-        w[0] = 0x80000000u;
-        w[1] = 2;
-        w[2] = 0x7fffffffu;
-        return 12;
-    }
-    if (SLSGetRegionRectCount(region) > 1 && !sls_multirect_warned) {
-        fprintf(stderr, "[EDEN-UNIMPL] SkyLight region serialize multi-rect; "
-                "bounds used\n");
-        sls_multirect_warned = 1;
-    }
-    if (cap < 9)
+    if (out_bytes != NULL)
+        *out_bytes = NULL;
+    if (out_len != NULL)
+        *out_len = 0;
+    if (out_bytes == NULL || out_len == NULL)
         return 0;
-    CGRect r = CGRectMake(0, 0, 0, 0);
-    SLSGetRegionBounds(region, &r);
-    int32_t x0 = (int32_t)(r.origin.x + (double)ox);
-    int32_t y0 = (int32_t)(r.origin.y + (double)oy);
-    int32_t x1 = (int32_t)(r.origin.x + (double)ox + r.size.width);
-    int32_t y1 = (int32_t)(r.origin.y + (double)oy + r.size.height);
-    w[0] = 0x80000000u;
-    w[1] = 2;
-    w[2] = (uint32_t)y0;
-    w[3] = 4;
-    w[4] = (uint32_t)x0;
-    w[5] = (uint32_t)x1;
-    w[6] = (uint32_t)y1;
-    w[7] = 2;
-    w[8] = 0x7fffffffu;
-    return 36;
+    if (region == NULL) {
+        return sl_region_wire_encode(NULL, 0, out_bytes, out_len);
+    }
+    sls_region *r = sls_as_region(region);
+    if (r == NULL)
+        return sl_region_wire_encode(NULL, 0, out_bytes, out_len);
+    if (ox == 0.0f && oy == 0.0f && r->wire_cache != NULL) {
+        uint8_t *copy = (uint8_t *)malloc(r->wire_len);
+        if (copy == NULL)
+            return 0;
+        memcpy(copy, r->wire_cache, r->wire_len);
+        *out_bytes = copy;
+        *out_len = r->wire_len;
+        return 1;
+    }
+    if (r->count <= 0)
+        return sl_region_wire_encode(NULL, 0, out_bytes, out_len);
+
+    sl_region_wire_rect_t *wr =
+        (sl_region_wire_rect_t *)malloc((size_t)r->count * sizeof(*wr));
+    if (wr == NULL)
+        return 0;
+    int n = 0;
+    for (int i = 0; i < r->count; i++) {
+        CGRect q = r->rects[i];
+        int32_t x0 = (int32_t)(q.origin.x + (double)ox);
+        int32_t y0 = (int32_t)(q.origin.y + (double)oy);
+        int32_t x1 = (int32_t)(q.origin.x + (double)ox + q.size.width);
+        int32_t y1 = (int32_t)(q.origin.y + (double)oy + q.size.height);
+        if (x0 < x1 && y0 < y1) {
+            wr[n].x0 = x0;
+            wr[n].y0 = y0;
+            wr[n].x1 = x1;
+            wr[n].y1 = y1;
+            n++;
+        }
+    }
+    int ok = sl_region_wire_encode(wr, n, out_bytes, out_len);
+    free(wr);
+    return ok;
 }
 
 static int sls_win_rpc(struct sls_conn *c, void *req, mach_msg_size_t req_size,
@@ -571,7 +595,7 @@ static void sls_sync_win_attrs(CGSConnectionID cid, struct sls_window *w,
     sls_win_rpc(c, &req, sizeof(req), CA_MSG_WIN_SET_ATTRS, 0, NULL);
 }
 
-static vm_address_t sls_blob_alloc(const uint32_t *words,
+static vm_address_t sls_blob_alloc(const void *words,
                                    mach_msg_size_t bytes)
 {
     vm_address_t addr = 0;
@@ -682,9 +706,16 @@ int SLSNewWindow(CGSConnectionID cid, int type, float x, float y,
     struct sls_conn *c = sls_conn_find(cid);
     if (c == NULL)
         return kSLSErrorFailure;
-    uint32_t blob[16];
-    mach_msg_size_t blobsize = sls_region_serialize_offset(region, x, y, blob, 16);
-    vm_address_t addr = blobsize ? sls_blob_alloc(blob, blobsize) : 0;
+    uint8_t *blob = NULL;
+    size_t blobsize_sz = 0;
+    if (!sls_region_serialize_offset(region, x, y, &blob, &blobsize_sz) ||
+        blobsize_sz == 0) {
+        free(blob);
+        return kSLSErrorFailure;
+    }
+    mach_msg_size_t blobsize = (mach_msg_size_t)blobsize_sz;
+    vm_address_t addr = sls_blob_alloc(blob, blobsize);
+    free(blob);
     if (addr == 0)
         return kSLSErrorFailure;
     uint32_t req[25];
@@ -761,9 +792,16 @@ int SLSSetWindowShape(CGSConnectionID cid, CGSWindowID wid, float offsetX,
         c = sls_conn_find(w->owner);
     if (c == NULL)
         return kSLSErrorFailure;
-    uint32_t blob[16];
-    mach_msg_size_t blobsize = sls_region_serialize_offset(shape, offsetX, offsetY, blob, 16);
-    vm_address_t addr = blobsize ? sls_blob_alloc(blob, blobsize) : 0;
+    uint8_t *blob = NULL;
+    size_t blobsize_sz = 0;
+    if (!sls_region_serialize_offset(shape, offsetX, offsetY, &blob, &blobsize_sz) ||
+        blobsize_sz == 0) {
+        free(blob);
+        return kSLSErrorFailure;
+    }
+    mach_msg_size_t blobsize = (mach_msg_size_t)blobsize_sz;
+    vm_address_t addr = sls_blob_alloc(blob, blobsize);
+    free(blob);
     if (addr == 0)
         return kSLSErrorFailure;
     uint32_t req[22];
@@ -1561,13 +1599,6 @@ bool SLSConnectionHasValidPort(unsigned int connectionID)
  * representation below is a pure data structure: it needs no WindowServer
  * RPC, so the gate can compare every result against the host.
  * ------------------------------------------------------------------------- */
-typedef struct sls_region {
-    int refs;
-    int count;
-    int cap;
-    CGRect *rects;               /* canonical: ascending y band, then x */
-} sls_region;
-
 typedef struct sls_region_enum {
     const sls_region *region;
     int index;
@@ -1677,6 +1708,84 @@ static sls_region *sls_as_region(CGSRegionRef ref)
     return ref == NULL ? NULL : (sls_region *)ref;
 }
 
+static int sls_region_ensure_wire(sls_region *r)
+{
+    if (r == NULL)
+        return 0;
+    if (r->wire_cache != NULL)
+        return 1;
+    uint8_t *bytes = NULL;
+    size_t len = 0;
+    if (!sls_region_serialize_offset((CGSRegionRef)r, 0.0f, 0.0f, &bytes, &len))
+        return 0;
+    r->wire_cache = bytes;
+    r->wire_len = len;
+    return 1;
+}
+
+int SLSRegionCreateWithBytes(const void *bytes, size_t length, CGSRegionRef *outRegion)
+{
+    if (outRegion == NULL)
+        return kSLSErrorIllegalArgument;
+    *outRegion = NULL;
+    if (bytes == NULL || length == 0)
+        return kSLSErrorFailure;
+    sl_region_wire_rect_t *wr = NULL;
+    int nrects = 0;
+    if (!sl_region_wire_parse(bytes, length, &wr, &nrects, NULL)) {
+        free(wr);
+        return kSLSErrorFailure;
+    }
+    sls_region *r = calloc(1, sizeof(sls_region));
+    if (r == NULL) {
+        free(wr);
+        return kSLSErrorFailure;
+    }
+    r->refs = 1;
+    if (nrects > 0) {
+        r->rects = calloc((size_t)nrects, sizeof(CGRect));
+        if (r->rects == NULL) {
+            free(wr);
+            free(r);
+            return kSLSErrorFailure;
+        }
+        r->count = nrects;
+        r->cap = nrects;
+        for (int i = 0; i < nrects; i++) {
+            r->rects[i] = CGRectMake((CGFloat)wr[i].x0, (CGFloat)wr[i].y0,
+                                     (CGFloat)(wr[i].x1 - wr[i].x0),
+                                     (CGFloat)(wr[i].y1 - wr[i].y0));
+        }
+    }
+    free(wr);
+    r->wire_cache = (uint8_t *)malloc(length);
+    if (r->wire_cache == NULL) {
+        free(r->rects);
+        free(r);
+        return kSLSErrorFailure;
+    }
+    memcpy(r->wire_cache, bytes, length);
+    r->wire_len = length;
+    *outRegion = r;
+    return kSLSErrorSuccess;
+}
+
+const void *SLSRegionGetDataBytePtr(CGSRegionRef region)
+{
+    sls_region *r = sls_as_region(region);
+    if (r == NULL || !sls_region_ensure_wire(r))
+        return NULL;
+    return r->wire_cache;
+}
+
+size_t SLSRegionGetDataLength(CGSRegionRef region)
+{
+    sls_region *r = sls_as_region(region);
+    if (r == NULL || !sls_region_ensure_wire(r))
+        return 0;
+    return r->wire_len;
+}
+
 int SLSNewRegionWithRect(const CGRect *rect, CGSRegionRef *outRegion)
 {
     if (outRegion == NULL || rect == NULL) return kSLSErrorIllegalArgument;
@@ -1698,7 +1807,7 @@ int SLSReleaseRegion(CGSRegionRef region)
 {
     sls_region *r = sls_as_region(region);
     if (r == NULL) return 0;
-    if (--r->refs <= 0) { free(r->rects); free(r); }
+    if (--r->refs <= 0) { free(r->rects); free(r->wire_cache); free(r); }
     return 0;
 }
 

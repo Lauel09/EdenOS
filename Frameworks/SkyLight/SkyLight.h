@@ -162,6 +162,9 @@ typedef void *CGSRegionEnumeratorRef;
 
 int SLSNewRegionWithRect(const CGRect *rect, CGSRegionRef *outRegion);
 int SLSNewEmptyRegion(CGSRegionRef *outRegion);
+int SLSRegionCreateWithBytes(const void *bytes, size_t length, CGSRegionRef *outRegion);
+const void *SLSRegionGetDataBytePtr(CGSRegionRef region);
+size_t SLSRegionGetDataLength(CGSRegionRef region);
 int SLSReleaseRegion(CGSRegionRef region);
 int SLSRegionRetain(CGSRegionRef region);
 int SLSRegionIsEmpty(CGSRegionRef region);
