@@ -305,10 +305,8 @@ build_arch() {
     local fw_sdk="$sdk_stage/System/Library/PrivateFrameworks/AttributeGraph.framework"
 
     echo "==> [build-attributegraph][$arch] Staging into $sysroot and $sdk_stage"
-    if [ "$arch" = "arm64" ]; then
-        acquire_lock
-        trap release_lock EXIT
-    fi
+    acquire_lock
+    trap release_lock EXIT
 
     for fw in "$fw_sys" "$fw_sdk"; do
         mkdir -p "$fw/Versions/A/Resources" \
@@ -339,11 +337,6 @@ build_arch() {
         ln -sfn Versions/Current/Modules "$fw/Modules"
     done
 
-    if [ "$arch" = "arm64" ]; then
-        release_lock
-        trap - EXIT
-    fi
-
     # ------------------------------------------------------------------
     # 5. Exported Symbol Audit
     # ------------------------------------------------------------------
@@ -360,6 +353,8 @@ build_arch() {
         fi
     done
     [ "$missing" -eq 0 ] || exit 1
+    release_lock
+    trap - EXIT
     echo "BUILD-ATTRIBUTEGRAPH-PASS [$arch] id=/System/Library/PrivateFrameworks/AttributeGraph.framework/Versions/A/AttributeGraph"
 }
 

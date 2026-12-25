@@ -331,3 +331,4 @@ tier1 | COREFOUNDATION-objc-class-reexports | arm64 | sh tools/tests/HB-COREFOUN
 tier1 | DYLD-snprintf-chk | arm64 | sh tools/tests/HB-DYLD-snprintf-chk-gate.sh --arch {ARCH}
 tier0 | GATECOMMON-coord-mkdir | host | sh tools/tests/HB-GATECOMMON-coord-mkdir-gate.sh --host-only
 tier0 | TERMINFO-tic-fallback | host | sh tools/tests/HB-TERMINFO-tic-fallback-gate.sh --host-only
+tier0 | BUILD-attributegraph-buildlock | host | sh tools/tests/HB-BUILD-attributegraph-buildlock-gate.sh --host-only
