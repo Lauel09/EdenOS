@@ -44,6 +44,7 @@ PARENT=$(CDPATH= cd -- "$ROOT/.." && pwd -P)
 BUILD="${EDEN_BUILD_DIR:-${BUILD_ROOT:-$PARENT/build}}"
 LOCK="${EDEN_BUILDLOCK:-$PARENT/coord/buildlock}"
 SDK="${SDK:-$(eden_find_sdk)}"
+HOST_CLANG=$(eden_find_host_clang)
 DTS_ROOT="$ROOT/Frameworks/DeveloperToolsSupport"
 
 [ -f "$DTS_ROOT/DeveloperToolsSupport.swift" ] || { echo "FAIL: missing $DTS_ROOT/DeveloperToolsSupport.swift" >&2; exit 1; }
@@ -108,7 +109,11 @@ verify_dylib() {
 
 build_arch() {
     _arch="$1"
-    _sysroot="$BUILD/sysroot-$_arch"
+    if [ "$ARCH_MODE" != "both" ] && [ -n "${EDEN_SYSROOT:-}" ]; then
+        _sysroot="$EDEN_SYSROOT"
+    else
+        _sysroot="$BUILD/sysroot-$_arch"
+    fi
     _objdir="$BUILD/obj-developertoolssupport-$_arch"
     _sdk_stage="$BUILD/sdk-edenos-$_arch"
 
@@ -147,7 +152,7 @@ build_arch() {
         -o "$_objdir/DeveloperToolsSupport.o"
 
     # 2. Link DeveloperToolsSupport.framework dylib against EdenOS Foundation & Swift stdlib
-    clang -arch "$_slice_arch" -mmacosx-version-min=14.0 -isysroot "$SDK" -dynamiclib \
+    "$HOST_CLANG" -arch "$_slice_arch" -mmacosx-version-min=14.0 -isysroot "$SDK" -dynamiclib \
         -install_name /System/Library/Frameworks/DeveloperToolsSupport.framework/Versions/A/DeveloperToolsSupport \
         -current_version 1.0.0 -compatibility_version 1.0.0 \
         -Wl,-adhoc_codesign \

@@ -145,17 +145,20 @@ stage_arch() {
     local arch="$1"
     local slice_arch target sysroot sdk_dir swift_extra
 
+    if [ "$ARCH_MODE" != "both" ] && [ -n "${EDEN_SYSROOT:-}" ]; then
+        sysroot="$EDEN_SYSROOT"
+    else
+        sysroot="$BUILD/sysroot-$arch"
+    fi
+    sdk_dir="$BUILD/sdk-edenos-$arch"
+
     if [ "$arch" = "arm64" ]; then
         slice_arch="arm64"
         target="arm64-apple-macos15.0"
-        sysroot="$BUILD/sysroot-arm64"
-        sdk_dir="$BUILD/sdk-edenos-arm64"
         swift_extra=""
     else
         slice_arch="x86_64"
         target="x86_64-apple-macos15.0"
-        sysroot="$BUILD/sysroot-amd64"
-        sdk_dir="$BUILD/sdk-edenos-amd64"
         swift_extra="-Xcc -mno-avx -Xcc -mno-avx2 -Xcc -mno-fma"
     fi
 

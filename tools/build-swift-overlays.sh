@@ -36,7 +36,7 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --arch)
             shift
-            [ $# -gt 0 ] || { echo "FAIL: --arch requires arm64|amd64|both" >&2; exit 2; }
+            [ $# -gt 0 ] || { echo "FAIL: --arch requires arm64|amd64|x86_64|both" >&2; exit 2; }
             ARCH_MODE="$1"
             ;;
         --arch=*)
@@ -46,7 +46,7 @@ while [ $# -gt 0 ]; do
             BASE_ONLY=1
             ;;
         -h|--help)
-            echo "Usage: $0 [--arch arm64|amd64|both] [--base-only]"
+            echo "Usage: $0 [--arch arm64|amd64|x86_64|both] [--base-only]"
             exit 0
             ;;
         *)
@@ -59,7 +59,8 @@ done
 
 case "$ARCH_MODE" in
     arm64|amd64|both) ;;
-    *) echo "FAIL: invalid --arch '$ARCH_MODE' (expected arm64|amd64|both)" >&2; exit 2 ;;
+    x86_64) ARCH_MODE="amd64" ;;
+    *) echo "FAIL: invalid --arch '$ARCH_MODE' (expected arm64|amd64|x86_64|both)" >&2; exit 2 ;;
 esac
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
@@ -580,6 +581,16 @@ build_arch() {
     local dts_fw="$sysroot/System/Library/Frameworks/DeveloperToolsSupport.framework/Versions/A/DeveloperToolsSupport"
     local appkit_coteditor2_src="$SRC_DIR/AppKit/EdenAppKitCotEditor2P8.swift"
     local appkit_has_coteditor2=0
+
+    if [ ! -f "$dts_fw" ] && [ -f "$ROOT/tools/build-developertoolssupport.sh" ]; then
+        echo "==> [build-swift-overlays][$arch] Staging missing DeveloperToolsSupport.framework"
+        EDEN_BUILD_DIR="$BUILD" \
+        BUILD_ROOT="$BUILD" \
+        EDEN_SYSROOT="$sysroot" \
+        EDEN_BUILDLOCK="$LOCK" \
+        SDK="$SDK" \
+            sh "$ROOT/tools/build-developertoolssupport.sh" --arch "$arch"
+    fi
 
     clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 $cc_extra \
         -c "$SRC_DIR/AppKit/appkit_force_load.c" -o "$objdir/appkit_force_load.o"

@@ -80,10 +80,10 @@ build_and_stage_all() {
     _ld="$GATE_TC/usr/bin/ld64"
     [ -x "$_clang" ] || gate_die "EdenOS clang missing: $_clang"
 
-    gate_info "Building & staging LaunchServices, Dock, and Pulse (arm64 + amd64)"
+    gate_info "Building & staging LaunchServices, Dock, and Pulse ($GATE_ARCHES)"
     gate_acquire_lock
 
-    for _a in arm64 amd64; do
+    for _a in $GATE_ARCHES; do
         gate_arch_vars "$_a"
         _sdk=$(resolve_sdk "$_a")
         _sys="$EDEN_SYSROOT"
@@ -111,7 +111,7 @@ build_and_stage_all() {
             -iframework "$_sys/System/Library/Frameworks" \
             -F"$_sys/System/Library/Frameworks" \
             --ld-path="$_ld" -shared -dylib \
-            -L"$_sdk/usr/lib/system" -L"$_sys/usr/lib" \
+            -L"$_sys/usr/lib/system" -L"$_sys/usr/lib" -L"$_sdk/usr/lib/system" \
             "$_ls_dir/LSRegistry.c" "$_ls_dir/LSSharedFileList.c" "$_ls_dir/LSIconCache.c" \
             -framework CoreFoundation -lSystem \
             -Wl,-install_name,"/$_ls_rel/Versions/A/LaunchServices" \
@@ -142,7 +142,7 @@ build_and_stage_all() {
             -iframework "$_sys/System/Library/Frameworks" \
             -iframework "$_sys/System/Library/PrivateFrameworks" \
             --ld-path="$_ld" \
-            -L"$_sdk/usr/lib/system" -L"$_sys/usr/lib" \
+            -L"$_sys/usr/lib/system" -L"$_sys/usr/lib" -L"$_sdk/usr/lib/system" \
             -F"$_sys/System/Library/Frameworks" \
             -F"$_sys/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks" \
             -F"$_sys/System/Library/PrivateFrameworks" \
@@ -161,18 +161,18 @@ build_and_stage_all() {
         chmod 755 "$_dock_bin"
         cp -f "$GATE_ROOT/CoreServices/Dock/Info.plist" "$_sys/System/Library/CoreServices/Dock.app/Contents/Info.plist"
         cp -f "$GATE_ROOT/CoreServices/Dock/com.apple.Dock.agent.plist" "$_sys/System/Library/LaunchAgents/com.apple.Dock.agent.plist"
-    done
 
-    # 3. Pulse (dual-arch Makefile)
-    make -C "$GATE_ROOT/Applications/Pulse" stage > "$GATE_OUT/build-pulse.log" 2>&1 || {
-        tail -n 60 "$GATE_OUT/build-pulse.log" >&2
-        gate_release_lock
-        gate_die "make -C Applications/Pulse stage failed"
-    }
+        # 3. Pulse (per-arch Makefile target)
+        make -C "$GATE_ROOT/Applications/Pulse" "stage-$_a" > "$GATE_OUT/build-pulse-$_a.log" 2>&1 || {
+            tail -n 60 "$GATE_OUT/build-pulse-$_a.log" >&2
+            gate_release_lock
+            gate_die "make -C Applications/Pulse stage-$_a failed"
+        }
+    done
 
     gate_release_lock
 
-    for _a in arm64 amd64; do
+    for _a in $GATE_ARCHES; do
         gate_arch_vars "$_a"
         _sys="$EDEN_SYSROOT"
         _ls_bin="$_sys/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Versions/A/LaunchServices"
@@ -440,11 +440,15 @@ PYEOF
         tail -n 80 "$_out/serial.log" >&2
         gate_die "[$_arch] missing P2-LIVE-59-62-63-GUEST FAILS=0"
     }
+    grep -q "CHECK PULSE_RESIZE_NO_OCCLUSION_OK: 1" "$_out/serial.log" || {
+        tail -n 80 "$_out/serial.log" >&2
+        gate_die "[$_arch] missing CHECK PULSE_RESIZE_NO_OCCLUSION_OK: 1"
+    }
     grep -q "GATE-OK" "$_out/serial.log" || {
         tail -n 80 "$_out/serial.log" >&2
         gate_die "[$_arch] missing GATE-OK"
     }
-    grep -E "PASS:|idle_loop|dock_reap|dock_hover|PULSE_SELF_TEST_RESULT|CORPSES=|FAILS=|GATE-OK" "$_out/serial.log" || true
+    grep -E "PASS:|CHECK PULSE_|idle_loop|dock_reap|dock_hover|PULSE_SELF_TEST_RESULT|CORPSES=|FAILS=|GATE-OK" "$_out/serial.log" || true
     echo "OK [$_arch] P2-LIVE-59/62/63 guest gate PASS (FAILS=0)"
 }
 

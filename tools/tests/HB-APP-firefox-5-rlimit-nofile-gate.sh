@@ -86,6 +86,69 @@ cross_compile_probe() {
     gate_verify_bin "$_arch" "$_probe_bin"
 }
 
+ensure_fresh_launchd() {
+    _arch="$1"
+    _launchd_bin="$EDEN_SYSROOT/sbin/launchd"
+    _launchd_src="$GATE_ROOT/BSD/sbin/launchd"
+    _need_rebuild=0
+
+    if [ ! -x "$_launchd_bin" ]; then
+        _need_rebuild=1
+    else
+        for _src in "$_launchd_src"/*.c "$_launchd_src"/*.h "$_launchd_src/Makefile"; do
+            if [ -f "$_src" ] && [ "$_src" -nt "$_launchd_bin" ]; then
+                _need_rebuild=1
+                break
+            fi
+        done
+    fi
+
+    [ "$_need_rebuild" -eq 1 ] || return 0
+
+    _bmake=$(command -v bmake 2>/dev/null || true)
+    if [ -z "$_bmake" ] && command -v brew >/dev/null 2>&1; then
+        _bp=$(brew --prefix 2>/dev/null || true)
+        [ -n "$_bp" ] && [ -x "$_bp/bin/bmake" ] && _bmake="$_bp/bin/bmake"
+    fi
+    [ -n "$_bmake" ] || gate_die "bmake not found; cannot rebuild stale $_launchd_bin"
+
+    _objdir="$GATE_BUILD/out/${_arch}-launchd-obj"
+    _wrap="$_objdir/cc-${_arch}"
+    _cc_extra=""
+    if [ "$_arch" = "amd64" ]; then
+        _cc_extra="-march=penryn -mno-avx -mno-avx2 -mno-fma"
+    fi
+
+    gate_info "[$_arch] Rebuilding stale /sbin/launchd from BSD/sbin/launchd"
+    gate_acquire_lock
+    mkdir -p "$_objdir"
+    cat > "$_wrap" <<EOF
+#!/bin/sh
+unset MACOSX_DEPLOYMENT_TARGET
+exec "$GATE_TC/usr/bin/clang" --target="$EDEN_TRIPLE" $_cc_extra "\$@"
+EOF
+    chmod +x "$_wrap"
+
+    env -u MACOSX_DEPLOYMENT_TARGET \
+        PATH="$GATE_TC/usr/bin:$PATH" \
+        MAKESYSPATH="$GATE_ROOT/BSD/share/mk" \
+        MAKEOBJDIRPREFIX="$_objdir" \
+        CC="$_wrap" \
+        "$_bmake" -C "$_launchd_src" \
+            "TARGET_ARCH=$_arch" \
+            "ROOT_BINARY_DIR=$GATE_BUILD" \
+            "SYSROOT_DIR=$EDEN_SYSROOT" \
+            "EDEN_SDKROOT=$EDEN_SDK" \
+            "TOOLS=$GATE_TC/usr/bin" \
+            "MACOS_VERSION_MIN=10.15" \
+            all > "$GATE_OUT/$_arch/launchd-build.log" 2>&1 || {
+                gate_release_lock
+                tail -n 40 "$GATE_OUT/$_arch/launchd-build.log" >&2 || true
+                gate_die "Failed to rebuild /sbin/launchd for $_arch"
+            }
+    gate_release_lock
+}
+
 # 1. Host macOS ground-truth oracle FIRST
 gate_info "Running host macOS RLIMIT_NOFILE differential oracle"
 gate_diff_host "$PROBE_SRC" "$HOST_OUT" -- -O2 -Wall -Wextra -Werror
@@ -95,6 +158,8 @@ grep -q "^APP-FIREFOX-5-RLIMIT-NOFILE-PROBE-DONE$" "$HOST_OUT" || gate_die "Host
 if [ "$GATE_HOST_ONLY" = "1" ]; then
     for _a in $GATE_ARCHES; do
         gate_arch_vars "$_a"
+        mkdir -p "$GATE_OUT/$_a"
+        ensure_fresh_launchd "$_a"
         gate_verify_bin "$_a" "$EDEN_SYSROOT/sbin/launchd"
         cross_compile_probe "$_a"
     done
@@ -278,6 +343,8 @@ run_arch() {
     _outdir="$GATE_OUT/$_arch"
     mkdir -p "$_outdir"
     _probe_bin="$_outdir/HB-APP-firefox-5-rlimit-nofile-probe"
+
+    ensure_fresh_launchd "$_arch"
 
     gate_info "[$_arch] Verifying /sbin/launchd binary hygiene"
     gate_verify_bin "$_arch" "$EDEN_SYSROOT/sbin/launchd"

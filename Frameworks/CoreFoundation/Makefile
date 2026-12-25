@@ -174,9 +174,25 @@ CFLAGS += -D__DARWIN_ONLY_64_BIT_INO_T=1
 .endif
 
 # arm64 (lane A3c): compiler-rt's objdir is under MAKEOBJDIRPREFIX, not
-# ROOT_BINARY_DIR, and the archive is installed into the (arm64) SDK; use
-# the SDK copy there (Libraries/ICU precedent). x86_64 path unchanged.
+# ROOT_BINARY_DIR, and the archive is installed into the (arm64) SDK; prefer
+# SYSROOT_DIR when populated so dual-arch x86_64 builds do not pick arm64
+# binaries when EdenOS.sdk symlinks to ravynOS-arm64.sdk.
+.if exists(${SYSROOT_DIR}/usr/lib/libclang_rt.osx.a)
+CF_COMPILER_RT = ${SYSROOT_DIR}/usr/lib/libclang_rt.osx.a
+.else
 CF_COMPILER_RT = ${EDEN_SDKROOT}/usr/lib/libclang_rt.osx.a
+.endif
+
+_CF_LINK_SYSROOT =
+_CF_REEXPORT_SYSROOT =
+.if exists(${SYSROOT_DIR}/usr/lib/libSystem.B.dylib)
+_CF_LINK_SYSROOT = -Wl,-syslibroot,${SYSROOT_DIR} \
+	-F${SYSROOT_DIR}/System/Library/Frameworks \
+	-L${SYSROOT_DIR}/usr/lib -L${SYSROOT_DIR}/usr/lib/system
+_CF_REEXPORT_SYSROOT = --sysroot=${SYSROOT_DIR} \
+	-F${SYSROOT_DIR}/System/Library/Frameworks \
+	-L${SYSROOT_DIR}/usr/lib -L${SYSROOT_DIR}/usr/lib/system
+.endif
 
 LDFLAGS = -Wl,-dylib -fexceptions -Wl,-init,___CFInitialize \
 	-Wl,-compatibility_version,150 -Wl,-current_version,${VERSION} \
@@ -185,6 +201,7 @@ LDFLAGS = -Wl,-dylib -fexceptions -Wl,-init,___CFInitialize \
 	-Wl,-sectcreate,__UNICODE,__properties,${.CURDIR}/CFUniCharPropertyDatabase.data \
 	-Wl,-sectcreate,__UNICODE,__data,${.CURDIR}/${unicode_data_file_name} \
 	-Wl,-segprot,__UNICODE,r,r \
+	${_CF_LINK_SYSROOT} \
 	-F${EDEN_SDKROOT}/System/Library/Frameworks -framework System \
 	-L${EDEN_SDKROOT}/usr/lib -licucore -Xlinker -reexport-lobjc \
 	${CF_COMPILER_RT}
@@ -201,14 +218,17 @@ ${FRAMEWORK}.framework.dSYM: ${FRAMEWORK}
 	${DSYMUTIL} ${FRAMEWORK_LIB} -o ${.TARGET}
 	cp -Rf ${.OBJDIR}/${.TARGET} ${EDEN_SDKROOT}/System/Library/Frameworks/
 
+.if "${TARGET_ARCH}" == "x86_64" && exists(${SYSROOT_DIR}/usr/lib/libSystem.B.dylib)
+_CF_INSTALL_DIRS = ${SYSROOT_DIR}/System/Library/Frameworks
+.else
+_CF_INSTALL_DIRS = ${EDEN_SDKROOT}/System/Library/Frameworks ${SYSROOT_DIR}/System/Library/Frameworks
+.endif
+
 fmwk-install-hook:
-	mkdir -p ${EDEN_SDKROOT}/System/Library/Frameworks \
-	  ${SYSROOT_DIR}/System/Library/Frameworks
-	rm -rf ${EDEN_SDKROOT}/System/Library/Frameworks/${FRAMEWORK}.framework \
-	  ${SYSROOT_DIR}/System/Library/Frameworks/${FRAMEWORK}.framework
-	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${EDEN_SDKROOT}/System/Library/Frameworks
-	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${SYSROOT_DIR}/System/Library/Frameworks
-.for _fwdir in ${EDEN_SDKROOT}/System/Library/Frameworks ${SYSROOT_DIR}/System/Library/Frameworks
+.for _fwdir in ${_CF_INSTALL_DIRS}
+	mkdir -p ${_fwdir}
+	rm -rf ${_fwdir}/${FRAMEWORK}.framework
+	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${_fwdir}
 	sed -e 's/\$$(EXECUTABLE_NAME)/${FRAMEWORK}/' -e 's/\$$(CURRENT_PROJECT_VERSION)/${VERSION}/' \
 	  ${.CURDIR}/Info.plist > ${_fwdir}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/Resources/Info.plist
 .endfor
@@ -227,6 +247,7 @@ cf-class-reexports: ${FRAMEWORK} ${F53_CLASSES_OBJ}
 	${CC} -shared -dylib -o ${FRAMEWORK_LIB}.reexports \
 	  ${F53_CLASSES_OBJ} \
 	  -Wl,-force_load,${.OBJDIR}/lib${LIB}.a ${LDFLAGS} \
+	  ${_CF_REEXPORT_SYSROOT} \
 	  -Wl,-reexported_symbols_list,${.OBJDIR}/cf-reexports.syms \
 	  -F${SYSROOT_DIR}/System/Library/Frameworks \
 	  -F${EDEN_SDKROOT}/System/Library/Frameworks \

@@ -141,8 +141,18 @@ run_qemu_probe() {
     _eden_out="$_outdir/eden.out"
 
     if [ "$_arch" = "arm64" ]; then
-        _qemu=$(find_tool qemu-system-aarch64)
-        _bios=$(find_edk2 edk2-aarch64-code.fd)
+        if [ -n "${EDEN_QEMU_BIN:-}" ] && [ -x "$EDEN_QEMU_BIN" ]; then
+            _qemu="$EDEN_QEMU_BIN"
+        else
+            _qemu=$(find_tool qemu-system-aarch64)
+        fi
+        if [ -n "${EDEN_EDK2_FD:-}" ] && [ -f "$EDEN_EDK2_FD" ]; then
+            _bios="$EDEN_EDK2_FD"
+        elif [ -n "${LADDER_FW:-}" ] && [ -f "$LADDER_FW" ]; then
+            _bios="$LADDER_FW"
+        else
+            _bios=$(find_edk2 edk2-aarch64-code.fd)
+        fi
     else
         _qemu=$(find_tool qemu-system-x86_64)
         _bios=$(find_edk2 edk2-x86_64-code.fd)
@@ -181,10 +191,7 @@ else:
         "-serial", "stdio",
     ]
 
-guest_cmds = [
-    "sh /usr/local/bin/HB-APP-transmission-11-urlrequest-gate.sh --guest",
-    "echo APP_TRANSMISSION_11_END_RC=$?",
-]
+guest_cmd = "sh /usr/local/bin/HB-APP-transmission-11-urlrequest-gate.sh --guest; echo APP_TRANSMISSION_11_END_RC=$?"
 
 errf = open(qerr_path, "wb")
 proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errf)
@@ -192,9 +199,13 @@ raw = bytearray()
 logged_in = False
 sent_cmds = False
 login_pos = 0
+login_time = 0.0
+nudged = False
 start = time.monotonic()
 done = False
 end_re = re.compile(r"APP_TRANSMISSION_11_END_RC=(\d+)")
+login_re = re.compile(r"(?:^|\n)[^\n]*login:\s*", re.MULTILINE)
+prompt_re = re.compile(r"(root@localhost|~ #|~#)")
 
 try:
     while time.monotonic() - start < timeout:
@@ -205,23 +216,28 @@ try:
                 break
             raw.extend(chunk)
             text = raw.decode("utf-8", "ignore")
-            if not logged_in and ("login:" in text[-500:]):
+            if "cannot mount root" in text or "panic(" in text:
+                break
+            if not logged_in and login_re.search(text):
                 logged_in = True
                 login_pos = len(text)
+                login_time = time.monotonic()
                 proc.stdin.write(b"root\n")
                 proc.stdin.flush()
-                time.sleep(0.5)
-            elif logged_in and not sent_cmds and ("root@localhost" in text[login_pos:] or "~ #" in text[login_pos:] or "~#" in text[login_pos:]):
+                time.sleep(0.4)
+            elif logged_in and not sent_cmds and prompt_re.search(text[login_pos:]):
                 sent_cmds = True
-                time.sleep(0.8)
-                for c in guest_cmds:
-                    proc.stdin.write((c + "\n").encode("utf-8"))
-                    proc.stdin.flush()
-                    time.sleep(0.3)
+                time.sleep(0.5)
+                proc.stdin.write((guest_cmd + "\n").encode("utf-8"))
+                proc.stdin.flush()
             if sent_cmds and end_re.search(text):
                 time.sleep(0.3)
                 done = True
                 break
+        elif logged_in and not sent_cmds and not nudged and (time.monotonic() - login_time > 5.0):
+            nudged = True
+            proc.stdin.write(b"\n")
+            proc.stdin.flush()
         if proc.poll() is not None:
             break
 finally:

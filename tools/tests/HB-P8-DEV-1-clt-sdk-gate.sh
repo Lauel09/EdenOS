@@ -10,7 +10,8 @@
 
 set -eu
 
-export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+for _p in /usr/local/bin /opt/homebrew/bin; do [ -d "$_p" ] && case ":$PATH:" in *":$_p:"*) ;; *) PATH="$_p:$PATH" ;; esac; done
+export PATH
 
 run_guest_gate() {
     PASS=0
@@ -305,17 +306,41 @@ run_qemu_gate() {
     local qerr_log="$outdir/qemu.stderr"
 
     python3 - "$arch" "$esp" "$hfs" "$serial_log" "$clean_log" "$qerr_log" "$timeout_s" <<'PY'
-import os, re, select, subprocess, sys, time
+import os, re, select, shutil, subprocess, sys, time
 
 arch, esp, hfs, serial_path, clean_path, qerr_path, timeout_s = sys.argv[1:8]
 timeout = float(timeout_s)
 
+def resolve_qemu_and_edk2(arch):
+    qname = "qemu-system-aarch64" if arch == "arm64" else "qemu-system-x86_64"
+    fname = "edk2-aarch64-code.fd" if arch == "arm64" else "edk2-x86_64-code.fd"
+    qbin = os.environ.get("EDEN_QEMU_BIN") or shutil.which(qname)
+    if not qbin or not os.access(qbin, os.X_OK):
+        raise SystemExit(f"FAIL [{arch}]: {qname} not found (set EDEN_QEMU_BIN or add to PATH)")
+    fw_env = os.environ.get("EDEN_EDK2_FD") or (
+        os.environ.get("LADDER_FW") if arch == "arm64" else os.environ.get("OVMF_CODE")
+    )
+    candidates = [fw_env] if fw_env else []
+    qprefix = os.path.dirname(os.path.dirname(os.path.realpath(qbin)))
+    candidates.extend([
+        os.path.join(qprefix, "share", "qemu", fname),
+        f"/usr/local/share/qemu/{fname}",
+        f"/usr/share/qemu/{fname}",
+        f"/usr/share/edk2/aarch64/{fname}" if arch == "arm64" else f"/usr/share/edk2/ovmf/{fname}",
+    ])
+    fw = next((c for c in candidates if c and os.path.isfile(c)), None)
+    if not fw:
+        raise SystemExit(f"FAIL [{arch}]: {fname} not found (set EDEN_EDK2_FD)")
+    return qbin, fw
+
+qbin, edk2_fd = resolve_qemu_and_edk2(arch)
+
 if arch == "arm64":
     cmd = [
-        "/opt/homebrew/bin/qemu-system-aarch64",
+        qbin,
         "-M", "virt,gic-version=3,highmem=on",
         "-accel", "hvf", "-cpu", "host", "-m", "2G", "-smp", "2",
-        "-bios", "/opt/homebrew/share/qemu/edk2-aarch64-code.fd",
+        "-bios", edk2_fd,
         "-drive", f"if=none,id=esp,format=raw,file={esp}",
         "-device", "virtio-blk-device,drive=esp",
         "-device", "ahci,id=ahci0",
@@ -327,12 +352,12 @@ if arch == "arm64":
     ]
 else:
     cmd = [
-        "/opt/homebrew/bin/qemu-system-x86_64",
+        qbin,
         "-M", "q35", "-cpu", "Penryn", "-m", "2G", "-smp", "2", "-accel", "tcg",
         "-device", "virtio-rng-pci",
         "-drive", f"file={esp},format=raw,file.locking=off",
         "-drive", f"file={hfs},format=raw,file.locking=off",
-        "-drive", "if=pflash,format=raw,readonly=on,file=/opt/homebrew/share/qemu/edk2-x86_64-code.fd",
+        "-drive", f"if=pflash,format=raw,readonly=on,file={edk2_fd}",
         "-snapshot", "-display", "none", "-monitor", "none", "-no-reboot", "-no-shutdown",
         "-serial", "stdio",
     ]
@@ -418,12 +443,15 @@ run_arch() {
     local arch="$1" mkimage_arch sysroot timeout_s
     if [ "$arch" = "arm64" ]; then
         mkimage_arch="arm64"
-        sysroot="${GATE_SYSROOT_ARM64:-$BUILD/sysroot-arm64}"
+        sysroot="${GATE_SYSROOT_ARM64:-$BUILD/sysroot-$arch}"
         timeout_s="${ARM64_GATE_TIMEOUT:-240}"
     else
         mkimage_arch="x86_64"
-        sysroot="${GATE_SYSROOT_AMD64:-$BUILD/sysroot-amd64}"
+        sysroot="${GATE_SYSROOT_AMD64:-$BUILD/sysroot-$arch}"
         timeout_s="${AMD64_GATE_TIMEOUT:-600}"
+    fi
+    if [ "$ARCH_MODE" != "both" ] && [ -n "${EDEN_SYSROOT:-}" ]; then
+        sysroot="$EDEN_SYSROOT"
     fi
 
     local outdir="$OUT_ROOT/$arch"

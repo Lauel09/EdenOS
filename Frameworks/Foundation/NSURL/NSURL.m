@@ -587,7 +587,8 @@ static BOOL scanURL(urlScanner *scanner,NSURL *url){
    urlScanner scannerStruct,*scanner=&scannerStruct;
 
    if(string==nil){
-    [NSException raise:NSInvalidArgumentException format:@"-[%@ %s] string == nil",object_getClass(self),sel_getName(_cmd)];
+    Class cls=object_getClass(self);
+    [NSException raise:NSInvalidArgumentException format:@"-[%@ %s] string == nil",cls,sel_getName(_cmd)];
    }
 
    /* Host tolerates spaces in path/query (percent-encoded) but rejects a
@@ -651,10 +652,14 @@ static BOOL scanURL(urlScanner *scanner,NSURL *url){
 }
 
 +URLWithString:(NSString *)string {
+   if(string==nil)
+    return nil;
    return [[[self alloc] initWithString:string] autorelease];
 }
 
 +URLWithString:(NSString *)string relativeToURL:(NSURL *)parent {
+   if(string==nil)
+    return nil;
    return [[[self alloc] initWithString:string relativeToURL:parent] autorelease];
 }
 
@@ -719,20 +724,23 @@ static BOOL scanURL(urlScanner *scanner,NSURL *url){
    if([coder allowsKeyedCoding]){
     NSKeyedUnarchiver *keyed=(NSKeyedUnarchiver *)coder;
     NSString          *rel=[keyed decodeObjectForKey:@"NS.relative"];
-    
+
+    if (rel == nil) {
+      [self release];
+      return nil;
+    }
+
     BOOL isLocalFileURL = NO;
-    if (rel) {
-      NSRange range;
-      if ((range = [rel rangeOfString:@"file://localhost"]).location == 0) {
-        rel = [rel substringFromIndex:range.length];
-        isLocalFileURL = YES;
-      }
+    NSRange range;
+    if ((range = [rel rangeOfString:@"file://localhost"]).location == 0) {
+      rel = [rel substringFromIndex:range.length];
+      isLocalFileURL = YES;
     }
     if (isLocalFileURL)
-      [self initFileURLWithPath:rel];
+      self = [self initFileURLWithPath:rel];
     else
-      [self initWithString:rel relativeToURL:[keyed decodeObjectForKey:@"NS.base"]];
-    
+      self = [self initWithString:rel relativeToURL:[keyed decodeObjectForKey:@"NS.base"]];
+
     return self;
    }
    else {

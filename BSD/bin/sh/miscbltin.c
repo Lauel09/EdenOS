@@ -47,6 +47,7 @@
 #include <stdlib.h>
 
 #include "shell.h"
+#include "eval.h"
 #include "options.h"
 #include "var.h"
 #include "output.h"
@@ -241,11 +242,33 @@ readcmd(int argc __unused, char **argv __unused)
 		nread = fdgetc(&fdctx, &c);
 		if (nread == -1) {
 			if (errno == EINTR) {
+				char *saved = NULL;
+				ptrdiff_t saved_len;
+
 				sig = pendingsig;
 				if (sig == 0)
 					continue;
-				status = 128 + sig;
-				break;
+				/*
+				 * Match macOS /bin/sh: run trapped signal
+				 * handlers immediately and resume read(2)
+				 * instead of aborting with 128 + sig.
+				 */
+				saved_len = p - stackblock();
+				if (saved_len > 0)
+					saved = grabstackstr(p);
+				dotrap();
+				flushall();
+				if (saved != NULL) {
+					ungrabstackstr(saved, p);
+					p = stackblock() + saved_len;
+				} else {
+					STARTSTACKSTR(p);
+				}
+				if (evalskip != 0) {
+					status = 128 + sig;
+					break;
+				}
+				continue;
 			}
 			warning("read error: %s", strerror(errno));
 			status = 2;

@@ -65,7 +65,7 @@ finish() {
 trap finish EXIT
 trap 'exit 1' INT TERM
 
-file_mtime() { stat -f %m "$1" 2>/dev/null || stat -c %Y "$1" 2>/dev/null || echo 0; }
+file_mtime() { python3 -c 'import os, sys; print(int(os.path.getmtime(sys.argv[1])))' "$1" 2>/dev/null || echo 0; }
 
 # Temporary VM images and leaked image staging. Gates build ~4 GB per run in /tmp, up to one a
 # minute, and mkimage.sh cannot remove its staging folder when it is killed with SIGKILL.

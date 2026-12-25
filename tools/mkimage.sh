@@ -535,12 +535,32 @@ stage_minimal_root() {
 }
 
 
+verify_staged_corefoundation() {
+    _cf_bin="$STAGE/root/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation"
+    [ -f "$_cf_bin" ] || return 0
+    _nm_bin=""
+    if [ "$(uname -s)" = "Darwin" ] && have nm; then
+        _nm_bin=nm
+    elif have llvm-nm; then
+        _nm_bin=llvm-nm
+    elif have nm; then
+        _nm_bin=nm
+    fi
+    [ -n "$_nm_bin" ] || die "cannot verify staged CoreFoundation exports: neither nm nor llvm-nm found"
+    _cf_syms=$("$_nm_bin" -gU "$_cf_bin" 2>/dev/null) ||
+        die "failed to inspect exports of staged CoreFoundation ($_cf_bin) with $_nm_bin"
+    if ! printf '%s\n' "$_cf_syms" | grep -Eq '(^|[[:space:]])_OBJC_CLASS_[$]_NSArray([[:space:]]|$)'; then
+        die "staged CoreFoundation lacks _OBJC_CLASS_\$_NSArray export (P0-CF-REEXPORTS); rebuild CoreFoundation/Foundation with cf-class-reexports"
+    fi
+}
+
 stage_root() {
     [ -d "$ROOT_DIR" ] || die "staging root is not a directory: $ROOT_DIR"
     [ -n "$(ls -A "$ROOT_DIR" 2>/dev/null)" ] || die "staging root is empty: $ROOT_DIR"
     # Copy the tree so --kernel can add to it without touching the caller's
     # directory, and so a partially written root cannot produce a torn image.
     cp -R "$ROOT_DIR/." "$STAGE/root/" || die "failed to copy $ROOT_DIR"
+    verify_staged_corefoundation
     if [ "$REAL" = 1 ]; then stage_minimal_root; fi
     if [ -n "$KERNEL" ]; then
         [ -f "$KERNEL" ] || die "kernel not found: $KERNEL"

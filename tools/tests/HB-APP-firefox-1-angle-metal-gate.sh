@@ -248,7 +248,7 @@ try:
                 break
             raw.extend(chunk)
             text = raw.decode("utf-8", "ignore")
-            if not logged_in and ("login:" in text[-500:]):
+            if not logged_in and ("login:" in text):
                 logged_in = True
                 login_pos = len(text)
                 proc.stdin.write(b"root\n")
@@ -307,6 +307,40 @@ print(f"HB-APP-FIREFOX-1-ANGLE-QEMU-PASS [{arch}] elapsed={elapsed:.1f}s log={cl
 PY
 }
 
+ensure_fresh_metal_framework() {
+    _arch="$1"
+    _mtl_bin="$EDEN_SYSROOT/System/Library/Frameworks/Metal.framework/Versions/A/Metal"
+    _mtl_src="$GATE_ROOT/Frameworks/Metal"
+    _need_rebuild=0
+
+    if [ ! -f "$_mtl_bin" ]; then
+        _need_rebuild=1
+    else
+        for _src in "$_mtl_src"/*.m "$_mtl_src"/*.h "$_mtl_src/Makefile" "$_mtl_src/reexports.txt"; do
+            if [ -f "$_src" ] && [ "$_src" -nt "$_mtl_bin" ]; then
+                _need_rebuild=1
+                break
+            fi
+        done
+    fi
+
+    [ "$_need_rebuild" -eq 1 ] || return 0
+
+    _cmake=$(find_tool cmake)
+    _preset="arm64"
+    [ "$_arch" = "amd64" ] && _preset="x86_64"
+
+    gate_info "[$_arch] Rebuilding stale Metal.framework from Frameworks/Metal"
+    gate_acquire_lock
+    (cd "$GATE_ROOT" && "$_cmake" --build --preset "$_preset" --target Metal) \
+        > "$GATE_OUT/$_arch/metal-build.log" 2>&1 || {
+            gate_release_lock
+            tail -n 40 "$GATE_OUT/$_arch/metal-build.log" >&2 || true
+            gate_die "Failed to rebuild Metal.framework for $_arch"
+        }
+    gate_release_lock
+}
+
 run_arch() {
     _arch="$1"
     gate_arch_vars "$_arch"
@@ -314,6 +348,8 @@ run_arch() {
     _outdir="$GATE_OUT/$_arch"
     mkdir -p "$_outdir"
     _probe_bin="$_outdir/HB-APP-firefox-1-angle-probe"
+
+    ensure_fresh_metal_framework "$_arch"
 
     gate_info "[$_arch] Verifying Metal.framework binary hygiene"
     gate_verify_bin "$_arch" "$EDEN_SYSROOT/System/Library/Frameworks/Metal.framework/Versions/A/Metal"

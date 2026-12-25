@@ -71,14 +71,29 @@ SUBDIR += DeviceCheck
 SUBDIR += OSAKit
 .endif
 
-all: ${SUBDIR}
+_NEED_CF_REEXPORTS = no
 .if !defined(FMWK_SUBDIR) || empty(FMWK_SUBDIR)
+_NEED_CF_REEXPORTS = yes
+.elif !empty(FMWK_SUBDIR:MCoreFoundation) || !empty(FMWK_SUBDIR:MFoundation)
+_NEED_CF_REEXPORTS = yes
+.endif
+
+all: ${SUBDIR}
+.if ${_NEED_CF_REEXPORTS} == "yes"
 all: .WAIT cf-class-reexports
 
 # Post-link step (see CoreFoundation/Makefile): CF re-exports the ObjC
-# classes Foundation defines, so it can only run once every framework that
-# links against CF has been built and installed.
+# classes Foundation defines, so it runs on full Frameworks builds and on
+# single-framework CoreFoundation/Foundation rebuilds (via FMWK_SUBDIR).
+# On a cold CoreFoundation-only build before Foundation is staged, defer
+# cleanly; the subsequent Foundation build runs cf-class-reexports.
 cf-class-reexports: ${SUBDIR}
+.if defined(FMWK_SUBDIR) && !empty(FMWK_SUBDIR) && empty(FMWK_SUBDIR:MFoundation)
+	@if [ ! -f "${SYSROOT_DIR}/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation" ]; then \
+	  echo "cf-class-reexports: Foundation not yet staged in ${SYSROOT_DIR}; deferring until Foundation builds"; \
+	  exit 0; \
+	fi
+.endif
 	${MAKE} -C ${.CURDIR}/CoreFoundation CF_CLASS_REEXPORTS=yes cf-class-reexports
 .endif
 

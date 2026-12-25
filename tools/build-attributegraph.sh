@@ -52,6 +52,7 @@ OAG_SRC="$AG_ROOT/OpenAttributeGraph/Sources"
 [ -d "$OAG_SRC/OpenAttributeGraphCxx" ] || { echo "FAIL: missing OpenAttributeGraphCxx at $OAG_SRC/OpenAttributeGraphCxx" >&2; exit 1; }
 
 acquire_lock() {
+    mkdir -p "$(dirname "$LOCK")"
     local i=0
     while ! mkdir "$LOCK" 2>/dev/null; do
         i=$((i + 1))
@@ -111,22 +112,23 @@ build_arch() {
     local arch="$1"
     local slice_arch target sysroot objdir sdk_stage core_build cc_extra swift_extra
 
+    if [ "$ARCH_MODE" != "both" ] && [ -n "${EDEN_SYSROOT:-}" ]; then
+        sysroot="$EDEN_SYSROOT"
+    else
+        sysroot="$BUILD/sysroot-$arch"
+    fi
+    objdir="$BUILD/obj-attributegraph-$arch"
+    sdk_stage="$BUILD/sdk-edenos-$arch"
+    core_build="$SWIFT_SRC/build-core-$arch"
+
     if [ "$arch" = "arm64" ]; then
         slice_arch="arm64"
         target="arm64-apple-macos14.0"
-        sysroot="$BUILD/sysroot-arm64"
-        objdir="$BUILD/obj-attributegraph-arm64"
-        sdk_stage="$BUILD/sdk-edenos-arm64"
-        core_build="$SWIFT_SRC/build-core-arm64"
         cc_extra=""
         swift_extra=""
     else
         slice_arch="x86_64"
         target="x86_64-apple-macos14.0"
-        sysroot="$BUILD/sysroot-amd64"
-        objdir="$BUILD/obj-attributegraph-amd64"
-        sdk_stage="$BUILD/sdk-edenos-amd64"
-        core_build="$SWIFT_SRC/build-core-amd64"
         cc_extra="-mno-avx -mno-avx2"
         swift_extra="-Xcc -mno-avx -Xcc -mno-avx2"
     fi
@@ -303,10 +305,8 @@ build_arch() {
     local fw_sdk="$sdk_stage/System/Library/PrivateFrameworks/AttributeGraph.framework"
 
     echo "==> [build-attributegraph][$arch] Staging into $sysroot and $sdk_stage"
-    if [ "$arch" = "arm64" ]; then
-        acquire_lock
-        trap release_lock EXIT
-    fi
+    acquire_lock
+    trap release_lock EXIT
 
     for fw in "$fw_sys" "$fw_sdk"; do
         mkdir -p "$fw/Versions/A/Resources" \
@@ -337,11 +337,6 @@ build_arch() {
         ln -sfn Versions/Current/Modules "$fw/Modules"
     done
 
-    if [ "$arch" = "arm64" ]; then
-        release_lock
-        trap - EXIT
-    fi
-
     # ------------------------------------------------------------------
     # 5. Exported Symbol Audit
     # ------------------------------------------------------------------
@@ -358,6 +353,8 @@ build_arch() {
         fi
     done
     [ "$missing" -eq 0 ] || exit 1
+    release_lock
+    trap - EXIT
     echo "BUILD-ATTRIBUTEGRAPH-PASS [$arch] id=/System/Library/PrivateFrameworks/AttributeGraph.framework/Versions/A/AttributeGraph"
 }
 

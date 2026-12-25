@@ -96,10 +96,22 @@ build_and_stage_all() {
     [ -x "$_clang" ] || gate_die "EdenOS clang missing: $_clang"
     [ -x "$_ld" ] || gate_die "EdenOS ld64 missing: $_ld"
 
-    gate_info "Building & staging SkyLight.framework and SkyLightServer (arm64 + amd64)"
+    if [ "${GATE_HOST_ONLY:-0}" -eq 1 ]; then
+        _stage_arches="$GATE_ARCHES"
+    else
+        # The guest gate always boots arm64 HVF; always stage THIS run's arm64
+        # binaries alongside any requested amd64 build so --arch amd64 never
+        # boots stale arm64 binaries from a prior run.
+        _stage_arches="arm64"
+        case " $GATE_ARCHES " in
+            *" amd64 "*) _stage_arches="$_stage_arches amd64" ;;
+        esac
+    fi
+
+    gate_info "Building & staging SkyLight.framework and SkyLightServer ($_stage_arches)"
     gate_acquire_lock
 
-    for _a in arm64 amd64; do
+    for _a in $_stage_arches; do
         gate_arch_vars "$_a"
         _sdk=$(resolve_sdk "$_a")
         _sys="$EDEN_SYSROOT"
@@ -123,7 +135,7 @@ build_and_stage_all() {
             -Wno-nullability-completeness -Wno-incompatible-sysroot -w \
             "$_fw_src/SkyLight.c" \
             -fuse-ld="$_ld" \
-            -L"$_sdk/usr/lib/system" -L"$_sys/usr/lib" \
+            -L"$_sys/usr/lib/system" -L"$_sys/usr/lib" -L"$_sdk/usr/lib/system" \
             -F"$_sys/System/Library/Frameworks" -F"$_sys/System/Library/PrivateFrameworks" \
             -framework CoreFoundation -framework IOSurface -lSystem \
             -o "$_fw_tmp/SkyLight" || {
@@ -154,7 +166,7 @@ build_and_stage_all() {
         # shellcheck disable=SC2086
         "$_clang" $_arch_flags --sysroot="$_sdk" -mmacos-version-min=10.15 \
             -fuse-ld="$_ld" \
-            -L"$_sdk/usr/lib/system" -L"$_sys/usr/lib" \
+            -L"$_sys/usr/lib/system" -L"$_sys/usr/lib" -L"$_sdk/usr/lib/system" \
             -F"$_sys/System/Library/Frameworks" -F"$_sys/System/Library/PrivateFrameworks" \
             -o "$_tmp/SkyLightServer" \
             "$_tmp/SkyLightServer.o" \
@@ -175,7 +187,7 @@ build_and_stage_all() {
 
     gate_release_lock
 
-    for _a in arm64 amd64; do
+    for _a in $_stage_arches; do
         gate_arch_vars "$_a"
         _sys="$EDEN_SYSROOT"
         _fw="$_sys/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight"

@@ -3,45 +3,46 @@
 # for arm64 or amd64.
 
 ARCH ?= arm64
-BUILD_DIR := $(abspath $(CURDIR)/../../../build)
-EDEN_ROOT := $(abspath $(CURDIR)/../..)
-TC := $(BUILD_DIR)/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
-SDK_ARM64 := $(BUILD_DIR)/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
-EDEN_SDK_ARM64 := $(BUILD_DIR)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-arm64.sdk
-
 ifeq ($(ARCH),arm64)
-  SYSROOT_DIR := $(BUILD_DIR)/sysroot-arm64
-  OBJ_DIR := $(BUILD_DIR)/obj/FoundationModels-arm64
+  ARCH_TAG := arm64
+else ifneq ($(filter $(ARCH),amd64 x86_64),)
+  ARCH_TAG := amd64
+else
+  $(error Unsupported ARCH=$(ARCH); use arm64, amd64, or x86_64)
+endif
+
+BUILD_DIR := $(if $(EDEN_BUILD_DIR),$(EDEN_BUILD_DIR),$(abspath $(CURDIR)/../../../build))
+EDEN_ROOT := $(abspath $(CURDIR)/../..)
+_TC_BASE  := $(BUILD_DIR)/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
+ifeq ($(wildcard $(_TC_BASE)/usr/bin/clang),)
+  _TC_BASE := $(BUILD_DIR)/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+endif
+TC             := $(_TC_BASE)/usr/bin
+SDK_ARM64      := $(BUILD_DIR)/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+EDEN_SDK_ARM64 := $(BUILD_DIR)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-arm64.sdk
+SYSROOT_DIR    ?= $(if $(EDEN_SYSROOT),$(EDEN_SYSROOT),$(BUILD_DIR)/sysroot-$(ARCH_TAG))
+OBJ_DIR        := $(BUILD_DIR)/obj/FoundationModels-$(ARCH_TAG)
+
+ifeq ($(ARCH_TAG),arm64)
+  SDK_DIR := $(if $(EDEN_SDKROOT),$(EDEN_SDKROOT),$(SDK_ARM64))
   TARGET_FLAGS := --target=arm64-apple-darwin21 -mmacos-version-min=11.0 \
-                  --sysroot=$(SDK_ARM64) -isysroot $(SDK_ARM64) \
+                  --sysroot=$(SDK_DIR) -isysroot $(SDK_DIR) \
                   -Wno-incompatible-sysroot -march=armv8.2-a+fp16+dotprod
   LINK_DIRS := -L$(SYSROOT_DIR)/usr/lib -F$(SYSROOT_DIR)/System/Library/Frameworks \
-               -Wl,-syslibroot,$(SDK_ARM64) -Wl,-L$(SYSROOT_DIR)/usr/lib -Wl,-search_paths_first
-  STAGE_DIRS := $(SYSROOT_DIR) $(SDK_ARM64) $(EDEN_SDK_ARM64)
-else ifeq ($(ARCH),amd64)
-  SYSROOT_DIR := $(BUILD_DIR)/sysroot-amd64
-  SDK_AMD64 := $(EDEN_ROOT)/out/amd64-sdk
-  OBJ_DIR := $(BUILD_DIR)/obj/FoundationModels-amd64
-  TARGET_FLAGS := --target=x86_64-apple-darwin21 -mmacos-version-min=11.0 \
-                  --sysroot=$(SDK_AMD64) -isysroot $(SDK_AMD64) \
-                  -Wno-incompatible-sysroot -march=penryn -mno-sse4.2 -mno-popcnt \
-                  -mno-avx -mno-avx2 -mno-fma -mno-f16c -mno-avx512f -mno-bmi2
-  LINK_DIRS := -L$(SYSROOT_DIR)/usr/lib -L$(SDK_AMD64)/usr/lib/system -F$(SYSROOT_DIR)/System/Library/Frameworks \
-               -Wl,-syslibroot,$(SDK_AMD64) -Wl,-L$(SYSROOT_DIR)/usr/lib -Wl,-search_paths_first
-  STAGE_DIRS := $(SYSROOT_DIR) $(SDK_AMD64)
-else ifeq ($(ARCH),x86_64)
-  SYSROOT_DIR := $(BUILD_DIR)/sysroot-amd64
-  SDK_AMD64 := $(EDEN_ROOT)/out/amd64-sdk
-  OBJ_DIR := $(BUILD_DIR)/obj/FoundationModels-amd64
-  TARGET_FLAGS := --target=x86_64-apple-darwin21 -mmacos-version-min=11.0 \
-                  --sysroot=$(SDK_AMD64) -isysroot $(SDK_AMD64) \
-                  -Wno-incompatible-sysroot -march=penryn -mno-sse4.2 -mno-popcnt \
-                  -mno-avx -mno-avx2 -mno-fma -mno-f16c -mno-avx512f -mno-bmi2
-  LINK_DIRS := -L$(SYSROOT_DIR)/usr/lib -L$(SDK_AMD64)/usr/lib/system -F$(SYSROOT_DIR)/System/Library/Frameworks \
-               -Wl,-syslibroot,$(SDK_AMD64) -Wl,-L$(SYSROOT_DIR)/usr/lib -Wl,-search_paths_first
-  STAGE_DIRS := $(SYSROOT_DIR) $(SDK_AMD64)
+               -Wl,-syslibroot,$(SDK_DIR) -Wl,-L$(SYSROOT_DIR)/usr/lib -Wl,-search_paths_first
+  STAGE_DIRS := $(if $(EDEN_SYSROOT),$(SYSROOT_DIR),$(SYSROOT_DIR) $(SDK_ARM64) $(EDEN_SDK_ARM64))
 else
-  $(error Unsupported ARCH=$(ARCH); use arm64 or amd64)
+  _DEF_SDK_AMD64 := $(if $(wildcard $(EDEN_ROOT)/out/amd64-sdk/usr/lib/libSystem.B.dylib),$(EDEN_ROOT)/out/amd64-sdk,$(SYSROOT_DIR))
+  SDK_AMD64 := $(if $(EDEN_SDKROOT),$(EDEN_SDKROOT),$(_DEF_SDK_AMD64))
+  _AMD64_HDR_FALLBACK := $(if $(wildcard $(SDK_AMD64)/usr/include/unistd.h),,-isystem $(SDK_ARM64)/usr/include)
+  TARGET_FLAGS := --target=x86_64-apple-darwin21 -mmacos-version-min=11.0 \
+                  --sysroot=$(SDK_AMD64) -isysroot $(SDK_AMD64) $(_AMD64_HDR_FALLBACK) \
+                  -Wno-incompatible-sysroot -march=penryn -mno-sse4.2 -mno-popcnt \
+                  -mno-avx -mno-avx2 -mno-fma -mno-f16c -mno-avx512f -mno-bmi2
+  LINK_DIRS := -L$(SYSROOT_DIR)/usr/lib -L$(SYSROOT_DIR)/usr/lib/system -L$(SDK_AMD64)/usr/lib/system \
+               -F$(SYSROOT_DIR)/System/Library/Frameworks \
+               -Wl,-syslibroot,$(SDK_AMD64) -Wl,-L$(SYSROOT_DIR)/usr/lib -Wl,-search_paths_first
+  STAGE_DIRS := $(if $(EDEN_SYSROOT),$(SYSROOT_DIR),$(SYSROOT_DIR) $(SDK_AMD64))
 endif
 
 CC := $(TC)/clang

@@ -2,34 +2,43 @@
 # Builds libeden_vkmetal.dylib (Upstream Darling Indium + Iridium 0BSD over
 # Vulkan 1.3 + Khronos glslang runtime MSL lowering for Metal.framework)
 
-ROOT     := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/../..)
-BUILD    ?= $(if $(EDEN_BUILD_DIR),$(EDEN_BUILD_DIR),$(if $(BUILD_ROOT),$(BUILD_ROOT),$(abspath $(ROOT)/../build)))
-_TC_BASE := $(BUILD)/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
+ROOT       := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/../..)
+BUILD_ROOT ?= $(if $(EDEN_BUILD_DIR),$(EDEN_BUILD_DIR),$(abspath $(ROOT)/../build))
+BUILD      ?= $(BUILD_ROOT)
+_TC_BASE   := $(BUILD)/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 ifeq ($(wildcard $(_TC_BASE)/usr/bin/clang++),)
-_TC_BASE := $(BUILD)/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+_TC_BASE   := $(BUILD)/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
 endif
-TC       ?= $(_TC_BASE)/usr/bin
-ARCH     ?= arm64
+TC         ?= $(_TC_BASE)/usr/bin
+ARCH       ?= arm64
 
-VK_ARCH  := $(if $(filter amd64 x86_64,$(ARCH)),x86_64,arm64)
-_SYS_ARCH := $(if $(filter amd64 x86_64,$(ARCH)),amd64,arm64)
-VK_ROOT  ?= $(BUILD)/vk-$(VK_ARCH)/install
-LLVM_SRC ?= $(ROOT)/Developer/Default.xctoolchain/llvm/llvm/include
-LLVM_DIR ?= $(BUILD)/llvm-$(VK_ARCH)
-INDIUM   ?= $(ROOT)/contrib/indium
+ifeq ($(ARCH),arm64)
+  ARCH_TAG := arm64
+  VK_ARCH  := arm64
+else ifneq ($(filter $(ARCH),amd64 x86_64),)
+  ARCH_TAG := amd64
+  VK_ARCH  := x86_64
+else
+  $(error Unsupported ARCH=$(ARCH); use arm64, amd64, or x86_64)
+endif
 
-ifeq ($(_SYS_ARCH),arm64)
+VK_ROOT     ?= $(BUILD)/vk-$(VK_ARCH)/install
+LLVM_SRC    ?= $(ROOT)/Developer/Default.xctoolchain/llvm/llvm/include
+LLVM_DIR    ?= $(BUILD)/llvm-$(VK_ARCH)
+INDIUM      ?= $(ROOT)/contrib/indium
+SYSROOT_DIR ?= $(if $(EDEN_SYSROOT),$(EDEN_SYSROOT),$(BUILD)/sysroot-$(ARCH_TAG))
+SYSROOT     ?= $(SYSROOT_DIR)
+
+ifeq ($(ARCH_TAG),arm64)
   TRIPLE    ?= aarch64-apple-darwin19
   _DEF_SDK  := $(BUILD)/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
   SDK       ?= $(if $(EDEN_SDKROOT),$(EDEN_SDKROOT),$(_DEF_SDK))
-  SYSROOT   ?= $(if $(SYSROOT_DIR),$(SYSROOT_DIR),$(BUILD)/sysroot-arm64)
   ARCH_CAPS :=
 else
   TRIPLE    ?= x86_64-apple-darwin19
   _DEF_SDK  := $(if $(wildcard $(ROOT)/out/amd64-sdk/usr/lib/libSystem.B.dylib),$(ROOT)/out/amd64-sdk,$(BUILD)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk)
   SDK       ?= $(if $(EDEN_SDKROOT),$(EDEN_SDKROOT),$(_DEF_SDK))
-  SYSROOT   ?= $(if $(SYSROOT_DIR),$(SYSROOT_DIR),$(BUILD)/sysroot-amd64)
-  ARCH_CAPS := -mno-avx -mno-avx2 -mno-fma
+  ARCH_CAPS := -march=penryn -mno-avx -mno-avx2 -mno-fma
 endif
 
 BUILD_DIR ?= $(BUILD)/vk-$(VK_ARCH)/vkmetal-build

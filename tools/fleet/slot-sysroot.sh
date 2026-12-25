@@ -17,20 +17,22 @@ set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 REPO=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd -P)
-BUILD=$(CDPATH= cd -- "$REPO/../build" 2>/dev/null && pwd -P || printf '%s' "$REPO/../build")
+_BUILD_RAW="${EDEN_BUILD_DIR:-$REPO/../build}"
+BUILD=$(CDPATH= cd -- "$_BUILD_RAW" 2>/dev/null && pwd -P || printf '%s' "$_BUILD_RAW")
 SLOT_ROOT="${EDEN_SLOT_SYSROOT_DIR:-/tmp/eden-slot-sysroots}"
 
 usage() {
     cat <<'EOF'
 Usage:
-  sh tools/fleet/slot-sysroot.sh create <slot-id> [arm64|amd64|both]
+  sh tools/fleet/slot-sysroot.sh create|snapshot <slot-id> [arm64|amd64|both]
   sh tools/fleet/slot-sysroot.sh path <slot-id> <arm64|amd64>
   sh tools/fleet/slot-sysroot.sh diff <slot-id> <arm64|amd64>
   sh tools/fleet/slot-sysroot.sh promote <slot-id> <arm64|amd64> <rel-path> [more...]
   sh tools/fleet/slot-sysroot.sh clean <slot-id> [arm64|amd64|both]
 
 Creates instant APFS copy-on-write clones of ../build/sysroot-{arm64,amd64}
-under /tmp/eden-slot-sysroots/slot-<id>/sysroot-<arch> (or $EDEN_SLOT_SYSROOT_DIR).
+under /tmp/eden-slot-sysroots/slot-<id>/sysroot-<arch> (or <id> directly for
+nightly-* / slot-* IDs, or $EDEN_SLOT_SYSROOT_DIR).
 EOF
 }
 
@@ -39,8 +41,15 @@ CMD="$1"
 SLOT_ID="$2"
 shift 2
 
+slot_base_dir() {
+    case "$SLOT_ID" in
+        nightly-*|slot-*) printf '%s/%s' "$SLOT_ROOT" "$SLOT_ID" ;;
+        *)                printf '%s/slot-%s' "$SLOT_ROOT" "$SLOT_ID" ;;
+    esac
+}
+
 slot_dir() {
-    printf '%s/slot-%s/sysroot-%s' "$SLOT_ROOT" "$SLOT_ID" "$1"
+    printf '%s/sysroot-%s' "$(slot_base_dir)" "$1"
 }
 
 canon_dir() {
@@ -57,7 +66,7 @@ arches_for() {
 }
 
 case "$CMD" in
-    create)
+    create|snapshot)
         ARCH_ARG="${1:-both}"
         for A in $(arches_for "$ARCH_ARG"); do
             SRC=$(canon_dir "$A")
@@ -135,7 +144,7 @@ PY
             rm -rf "$DST"
             echo "CLEANED [slot=$SLOT_ID arch=$A]: $DST"
         done
-        rmdir "$SLOT_ROOT/slot-$SLOT_ID" 2>/dev/null || true
+        rmdir "$(slot_base_dir)" 2>/dev/null || true
         ;;
     *)
         echo "slot-sysroot: unknown command '$CMD'" >&2
