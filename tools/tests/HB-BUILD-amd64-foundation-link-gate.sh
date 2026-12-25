@@ -40,8 +40,58 @@ trap 'rm -rf "$_tmp"' EXIT
 
 gate_info "AMD64-BUILD-3 Foundation link & userland symbol gate (host-only, build=$GATE_BUILD)"
 
-# (a) Build amd64 Foundation framework and check for self-referential LC_LOAD_DYLIB.
-gate_info "[1/3] Build amd64 Foundation.framework and verify load commands + exports"
+# (a) Dry-run Foundation with an empty sysroot: both the cross-arch/stray-object
+# guards and the compression/curl dependency bootstrap must be part of the single
+# .BEGIN recipe, with the guards first.  bmake ignores any duplicate .BEGIN script,
+# so fail on a "duplicate script" warning or on a missing bootstrap command.
+gate_info "[1/4] Dry-run Foundation parse with empty sysroot (guards before dependency bootstrap)"
+
+_empty_sysroot="$_tmp/empty-sysroot"
+mkdir -p "$_empty_sysroot/usr/lib"
+for _dry_arch in x86_64 arm64; do
+    _dry_out="$_tmp/fdn-dry-$_dry_arch.out"
+    _dry_err="$_tmp/fdn-dry-$_dry_arch.err"
+    _dry_obj="$_tmp/fdn-dry-obj-$_dry_arch"
+    mkdir -p "$_dry_obj"
+    case "$_dry_arch" in
+        x86_64) _dry_sdk="$GATE_BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk" ;;
+        arm64)  _dry_sdk="$GATE_BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk" ;;
+    esac
+    _dry_rc=0
+    MAKESYSPATH="$GATE_ROOT/BSD/share/mk" bmake -C "$GATE_ROOT/Frameworks/Foundation" -n \
+        TARGET_ARCH="$_dry_arch" ROOT_SOURCE_DIR="$GATE_ROOT" ROOT_BINARY_DIR="$GATE_BUILD" \
+        SKIP_STAGE_DEPS=1 SYSROOT_DIR="$_empty_sysroot" EDEN_SDKROOT="$_dry_sdk" \
+        MAKEOBJDIRPREFIX="$_dry_obj" all >"$_dry_out" 2>"$_dry_err" || _dry_rc=$?
+    if [ "$_dry_rc" -ne 0 ]; then
+        fail "Foundation bmake -n ($_dry_arch, empty sysroot) failed with exit $_dry_rc"
+        tail -n 20 "$_dry_err" | sed 's/^/  /'
+        continue
+    fi
+    if grep -qi 'duplicate script' "$_dry_err" "$_dry_out"; then
+        fail "Foundation bmake -n ($_dry_arch, empty sysroot) emitted duplicate script warning (.BEGIN ignored)"
+        grep -i 'duplicate script' "$_dry_err" "$_dry_out" | head -n 5 | sed 's/^/  /'
+        continue
+    fi
+    _stray_line=$(grep -n 'stray in-tree' "$_dry_out" | head -n 1 | cut -d: -f1 || true)
+    _stamp_line=$(grep -n '\.target_arch' "$_dry_out" | head -n 1 | cut -d: -f1 || true)
+    _deps_line=$(grep -n 'build-compression-deps\.sh' "$_dry_out" | head -n 1 | cut -d: -f1 || true)
+    _curl_line=$(grep -n 'build-sysroot-pcre-curl\.sh' "$_dry_out" | head -n 1 | cut -d: -f1 || true)
+    if [ -z "$_stray_line" ] || [ -z "$_stamp_line" ] || [ -z "$_deps_line" ] || [ -z "$_curl_line" ]; then
+        fail "Foundation bmake -n ($_dry_arch, empty sysroot) missing guard/bootstrap commands (stray=${_stray_line:-none}, stamp=${_stamp_line:-none}, compression=${_deps_line:-none}, curl=${_curl_line:-none})"
+    elif [ "$_stray_line" -ge "$_deps_line" ] || [ "$_stamp_line" -ge "$_deps_line" ]; then
+        fail "Foundation bmake -n ($_dry_arch, empty sysroot) runs dependency bootstrap before stray/cross-arch guards"
+    elif ! sed -n "${_stray_line}p" "$_dry_out" | grep -q 'exit 1' || \
+         ! sed -n "${_stamp_line}p" "$_dry_out" | grep -q 'find ' || \
+         ! sed -n "${_stamp_line}p" "$_dry_out" | grep -q '\-delete' || \
+         ! sed -n "${_stamp_line}p" "$_dry_out" | grep -q 'rm -rf'; then
+        fail "Foundation bmake -n ($_dry_arch, empty sysroot) cross-arch/stray-object guard recipe is incomplete"
+    else
+        pass "Foundation bmake -n ($_dry_arch, empty sysroot): no duplicate script warning, guards run before compression/curl bootstrap"
+    fi
+done
+
+# (b) Build amd64 Foundation framework and check for self-referential LC_LOAD_DYLIB.
+gate_info "[2/4] Build amd64 Foundation.framework and verify load commands + exports"
 
 if [ ! -f "$BUILD_DIR_X64/build.ninja" ]; then
     echo "INFO: configuring x86_64 CMake preset in $BUILD_DIR_X64"
@@ -124,7 +174,7 @@ else
 fi
 
 # (b) Unresolved-symbol scan over the staged amd64 userland (Combine/Network/CFNetwork/Foundation).
-gate_info "[2/3] Scan staged amd64 userland for non-weak unresolved load-time symbols"
+gate_info "[3/4] Scan staged amd64 userland for non-weak unresolved load-time symbols"
 
 _audit_roots=$(python3 - "$SYSROOT_AMD64" <<'PY'
 import fnmatch, os, sys
@@ -185,7 +235,7 @@ else
 fi
 
 # (c) Verify CFNetwork, Network, Combine binaries on amd64.
-gate_info "[3/3] Verify CFNetwork/Network/Combine amd64 binaries and verify-bin hygiene"
+gate_info "[4/4] Verify CFNetwork/Network/Combine amd64 binaries and verify-bin hygiene"
 
 if [ -f "$CFN_AMD64" ] && nm -gU "$CFN_AMD64" 2>/dev/null | grep -q ' _kCFProxyTypeKey$'; then
     pass "amd64 CFNetwork exports _kCFProxy* constants (real EdenOS CFNetwork)"
@@ -204,6 +254,24 @@ for _fw in "$CFN_AMD64" "$NET_AMD64" "$CMB_AMD64"; do
         cat "$_tmp/vbin-${_name}.log" | sed 's/^/  /'
     fi
 done
+
+# CFNetwork headers must be complete in the SDK, its CoreServices subframework
+# copy and the sysroot: CFNetwork.h includes CFProxySupport.h.
+_cfn_headers="CFFTPStream.h CFHost.h CFHTTPAuthentication.h CFHTTPMessage.h CFHTTPStream.h CFNetDiagnostics.h CFNetServices.h CFNetwork.h CFNetworkDefs.h CFProxySupport.h CFSocketStream.h"
+_cfn_sdk_hdr="$GATE_BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk/System/Library/Frameworks/CFNetwork.framework/Versions/A/Headers"
+_cfn_nested_hdr="$GATE_BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/CFNetwork.framework/Headers"
+_cfn_sys_hdr="$SYSROOT_AMD64/System/Library/Frameworks/CFNetwork.framework/Versions/A/Headers"
+_cfn_missing=""
+for _h in $_cfn_headers; do
+    [ -f "$_cfn_sdk_hdr/$_h" ] || _cfn_missing="$_cfn_missing sdk/$_h"
+    [ -f "$_cfn_nested_hdr/$_h" ] || _cfn_missing="$_cfn_missing nested/$_h"
+    [ -f "$_cfn_sys_hdr/$_h" ] || _cfn_missing="$_cfn_missing sysroot/$_h"
+done
+if [ -n "$_cfn_missing" ]; then
+    fail "CFNetwork headers incomplete in amd64 SDK/sysroot:$_cfn_missing"
+else
+    pass "CFNetwork headers complete in EdenOS-amd64.sdk (standalone + CoreServices subframework) and sysroot"
+fi
 
 echo "SUMMARY: PASS=$PASS FAILS=$FAILS"
 if [ "$FAILS" -ne 0 ]; then

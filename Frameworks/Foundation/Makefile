@@ -525,7 +525,12 @@ CG_SDK_DIR = ${EDEN_SDKROOT}/System/Library/Frameworks/CoreGraphics.framework/He
 # dylib with only the Swift payload) and against stray in-tree objects poisoning
 # an out-of-tree MAKEOBJDIRPREFIX build.
 _FDN_CANON_ARCH = ${TARGET_ARCH:S/aarch64/arm64/:S/amd64/x86_64/}
+DEPS_ARCH = ${TARGET_ARCH:S/aarch64/arm64/:S/x86_64/amd64/}
+DEPS_ENV = env -i PATH="$${PATH}" HOME="$${HOME}" TMPDIR="$${TMPDIR:-/tmp}"
 
+# Single .BEGIN recipe: the guards must run first, followed by the dependency
+# bootstrap (compression, curl and sqlite3 must be in the sysroot before
+# compiling).  Two .BEGIN targets make bmake ignore the second one.
 .BEGIN:
 	@if [ "${.OBJDIR}" != "${.CURDIR}" ] && [ -f "${.CURDIR}/libFoundation.a" ]; then \
 		echo "ERROR: stray in-tree ${.CURDIR}/libFoundation.a can poison out-of-tree ${.OBJDIR} builds; clean ${.CURDIR} first" >&2; \
@@ -541,6 +546,12 @@ _FDN_CANON_ARCH = ${TARGET_ARCH:S/aarch64/arm64/:S/amd64/x86_64/}
 			rm -rf "${.OBJDIR}/${FRAMEWORK}.framework"; \
 		fi; \
 		printf '%s\n' "${_FDN_CANON_ARCH}" > "$$_stamp"; \
+	fi
+	@if [ ! -f "${SYSROOT_DIR}/usr/lib/libcompression.dylib" ] || [ ! -f "${SYSROOT_DIR}/usr/lib/libcurl.dylib" ]; then \
+		${DEPS_ENV} bash ${ROOT_SOURCE_DIR}/tools/build-compression-deps.sh --arch ${DEPS_ARCH} || exit 1; \
+		${DEPS_ENV} gmake -C ${ROOT_SOURCE_DIR}/Libraries/libcompression ARCH=${DEPS_ARCH} \
+		    EDEN_SDKROOT=${EDEN_SDKROOT} install || exit 1; \
+		${DEPS_ENV} bash ${ROOT_SOURCE_DIR}/tools/build-sysroot-pcre-curl.sh --arch ${DEPS_ARCH} || exit 1; \
 	fi
 
 fmwk-install-hook:
@@ -576,17 +587,6 @@ fmwk-install-hook:
 	    ! ${NM} -m "${SYSROOT_DIR}/System/Library/Frameworks/CFNetwork.framework/Versions/A/CFNetwork" 2>/dev/null | grep -q 'indirect.*_OBJC_CLASS_\$$_NSMutableURLRequest'; then \
 	    ${MAKE} -C ${.CURDIR:H}/CFNetwork cfnetwork-reexports; \
 	fi
-
-# compression, curl and sqlite3 must be in the sysroot before compiling.
-.if !exists(${SYSROOT_DIR}/usr/lib/libcompression.dylib) || !exists(${SYSROOT_DIR}/usr/lib/libcurl.dylib)
-DEPS_ARCH = ${TARGET_ARCH:S/aarch64/arm64/:S/x86_64/amd64/}
-DEPS_ENV = env -i PATH="$${PATH}" HOME="$${HOME}" TMPDIR="$${TMPDIR:-/tmp}"
-.BEGIN:
-	${DEPS_ENV} bash ${ROOT_SOURCE_DIR}/tools/build-compression-deps.sh --arch ${DEPS_ARCH}
-	${DEPS_ENV} gmake -C ${ROOT_SOURCE_DIR}/Libraries/libcompression ARCH=${DEPS_ARCH} \
-	    EDEN_SDKROOT=${EDEN_SDKROOT} install
-	${DEPS_ENV} bash ${ROOT_SOURCE_DIR}/tools/build-sysroot-pcre-curl.sh --arch ${DEPS_ARCH}
-.endif
 
 .include <rvn.framework.mk>
 LDFLAGS += --sysroot=${SYSROOT_DIR}
