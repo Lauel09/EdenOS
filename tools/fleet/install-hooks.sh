@@ -5,7 +5,7 @@ set -eu
 
 REPO_ROOT=$(git rev-parse --show-toplevel)
 HOOKS_SRC="$REPO_ROOT/tools/fleet/hooks"
-HOOKS_DST="$REPO_ROOT/.git/hooks"
+HOOKS_DST="$(git rev-parse --path-format=absolute --git-common-dir)/hooks"   # shared by all worktrees
 
 mkdir -p "$HOOKS_DST"
 for h in pre-commit commit-msg post-commit pre-push; do
