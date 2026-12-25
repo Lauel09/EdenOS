@@ -478,7 +478,7 @@ void HSUICanvasDrawClassicBevelPt(HSUICanvas *canvas, HSUIRectPt rect, double ra
     if (!canvas || rect.width <= 2.0 || rect.height <= 2.0) {
         return;
     }
-    double inset = radiusPt > 1.0 ? radiusPt * 0.5 : 1.0;
+    double inset = radiusPt > 1.0 ? radiusPt : 1.0;
     if (inset * 2.0 >= rect.width) {
         inset = 1.0;
     }

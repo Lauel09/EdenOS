@@ -551,7 +551,7 @@ bool HSUIPopoverLayoutCompute(const HSUITheme *theme, uint32_t surfaceKind, doub
 
         case HSUIControlKindTextField: {
             bool hasLabel = (src->label && src->label[0] != '\0');
-            double labelH = hasLabel ? (theme->metrics.captionFontSize + HM_SPACING_XS_PT) : 0.0;
+            double labelH = hasLabel ? (theme->metrics.captionFontSize + HM_SPACING_SM_PT) : 0.0;
             double boxH = HM_MIN_HIT_TARGET_PT + HM_SPACING_SM_PT;
             double rowH = labelH + boxH;
 
