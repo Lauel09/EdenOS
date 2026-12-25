@@ -242,8 +242,10 @@ SRCS = \
     NSStringDrawing.m \
     NSSwitch.m \
     NSSystemInfoPanel/NSSystemInfoPanel.m \
+    NSPageController.m \
     NSTabView.m \
     NSTabViewItem.m \
+    NSTabViewController.m \
     NSTableCellView.m \
     NSTableColumn.m \
     NSTableCornerView.m \
@@ -316,6 +318,7 @@ SRCS = \
     RTF.subproj/NSRichTextWriter.m \
     NSWindowAnimationContext.m \
     NSWindowTab.m \
+    NSWindowTabGroup.m \
     NSWindowController.m \
     NSWindowScripting.m \
     NSWorkspace.m \
@@ -577,8 +580,10 @@ HEADERS = \
     NSStringDrawing.h \
     NSSwitch.h \
     NSSystemInfoPanel/NSSystemInfoPanel.h \
+    NSPageController.h \
     NSTabView.h \
     NSTabViewItem.h \
+    NSTabViewController.h \
     NSTableCellView.h \
     NSTableColumn.h \
     NSTableCornerView.h \
@@ -655,6 +660,7 @@ HEADERS = \
     RTF.subproj/NSRichTextReader.h \
     RTF.subproj/NSRichTextWriter.h \
     NSWindowTab.h \
+    NSWindowTabGroup.h \
     NSWindowController.h \
     NSWindowScripting.h \
     NSWorkspace.h \

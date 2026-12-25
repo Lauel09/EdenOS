@@ -177,8 +177,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSTableHeaderView.h>
 #import <AppKit/NSTableView.h>
 #import <AppKit/NSTableViewRowAction.h>
+#import <AppKit/NSPageController.h>
 #import <AppKit/NSTabView.h>
 #import <AppKit/NSTabViewItem.h>
+#import <AppKit/NSTabViewController.h>
 #import <AppKit/NSText.h>
 #import <AppKit/NSTextAlternatives.h>
 #import <AppKit/NSTextAttachment.h>
@@ -224,6 +226,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSWindow.h>
 #import <AppKit/NSWindow+ToolbarStyle.h>
 #import <AppKit/NSWindowTab.h>
+#import <AppKit/NSWindowTabGroup.h>
 #import <AppKit/NSWindowController.h>
 #import <AppKit/NSWorkspace.h>
 
