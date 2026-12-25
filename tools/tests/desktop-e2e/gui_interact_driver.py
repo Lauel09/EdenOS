@@ -41,7 +41,7 @@ EMBLEM = (14, 13)
 SOUND_LABELS = ((987, 42, 1030, 57), (965, 76, 1047, 90), (1040, 140, 1130, 159), (965, 181, 1140, 215))
 MENU_BOXES = ((20, 42, 180, 62), (20, 96, 180, 116), (20, 210, 180, 230))
 WIFI_LABELS = ((1000, 44, 1120, 62), (1000, 90, 1220, 114), (1000, 160, 1220, 190))
-STATUS = (1066, 2, 1278, 24)
+STATUS = (1066, 2, 1170, 24)  # status icons only (excludes clock minute rollover)
 # Open bugs: check-name prefix -> ticket in Docs/fleet/HARD-BLOCKERS.md. They are reported but
 # do not fail the gate. Only the Coordinator adds a line; whoever closes the ticket removes it.
 KNOWN = {"unzoom-position": "P2-LIVE-41"}

@@ -38,3 +38,30 @@ add_custom_command(
     COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building and staging libHarmonyShellUI.a"
 )
 add_custom_target(eden-harmony-shell-ui DEPENDS "${_hsui_lib}" "${_hsui_hdr}")
+
+add_custom_command(
+    OUTPUT "${EDEN_SYSROOT}/System/Library/CoreServices/SystemUIServer"
+    APPEND
+    DEPENDS
+        "${_hsui_lib}"
+        "${_hsui_hdr}"
+        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/main.m"
+        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/SUIAppState.h"
+        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/SUIAppState.m"
+        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/SUIClockTimer.h"
+        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/SUIClockTimer.c"
+        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/SUIMenuGrabState.h"
+        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/SUIMenuGrabState.c"
+        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/SUIStatusStrip.h"
+        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/SUIStatusStrip.m"
+        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/Popups/SUIPopoverHost.h"
+        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/Popups/SUIPopoverHost.m"
+        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/Popups/SUISoundPopover.h"
+        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/Popups/SUISoundPopover.m"
+        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/Popups/SUIWiFiPopover.h"
+        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/Popups/SUIWiFiPopover.m"
+        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/Popups/SUIClockPopover.h"
+        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/Popups/SUIClockPopover.m"
+        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/Popups/SUIAppearancePopover.h"
+        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/Popups/SUIAppearancePopover.m"
+)
