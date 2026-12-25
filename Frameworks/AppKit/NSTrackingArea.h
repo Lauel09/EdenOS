@@ -30,7 +30,7 @@ enum {
 
 typedef NSUInteger NSTrackingAreaOptions;
 
-@interface NSTrackingArea : NSObject {
+@interface NSTrackingArea : NSObject <NSCopying> {
     NSRect _rect;
     NSTrackingAreaOptions _options;
     id _owner;
