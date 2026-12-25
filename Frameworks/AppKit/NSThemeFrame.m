@@ -392,13 +392,28 @@ static const char kEdenThemeFrameControlPressedKey = 0;
             NSForegroundColorAttributeName : titleColor
         };
         NSAttributedString *title = [[NSAttributedString alloc] initWithString:t attributes:attrs];
-        CGFloat titleX = NSMaxX(_zoomButtonRect) + HM_SPACING_SM_PT;
-        CGFloat titleW = fmax(0.0, _frame.size.width - titleX - HM_SPACING_LG_PT);
-        CGFloat titleY = _frame.size.height - NSWindowTitleHeight +
-            (NSWindowTitleHeight - HM_CSD_CONTROL_SIZE_PT) * 0.5;
-        NSRect titleRect = NSMakeRect(titleX, titleY, titleW, HM_CSD_CONTROL_SIZE_PT);
-        if (titleW > 0.0)
+        NSSize size = [title size];
+        CGFloat minLeft = NSMaxX(_zoomButtonRect) + HM_SPACING_SM_PT;
+        CGFloat rightPad = HM_CSD_CONTROL_INSET_PT;
+        CGFloat availW = fmax(0.0, _frame.size.width - minLeft - rightPad);
+        if (availW > 0.0) {
+            CGFloat drawX;
+            CGFloat drawW;
+            if (size.width <= availW) {
+                CGFloat centeredX = floor((_frame.size.width - size.width) * 0.5);
+                CGFloat maxLeft = _frame.size.width - rightPad - size.width;
+                drawX = fmin(fmax(minLeft, centeredX), maxLeft);
+                drawW = size.width;
+            } else {
+                drawX = minLeft;
+                drawW = availW;
+            }
+            NSRect titleRect = NSMakeRect(
+                drawX,
+                floor(_frame.size.height - NSWindowTitleHeight * 0.5 - size.height * 0.5),
+                drawW, size.height);
             [title _clipAndDrawInRect:titleRect truncatingTail:YES];
+        }
         [title release];
     }
 }
