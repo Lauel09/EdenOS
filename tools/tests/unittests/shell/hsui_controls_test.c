@@ -337,9 +337,209 @@ static void test_layout_hit_areas_slider_switch_menu_and_keys(void) {
     HSUITextFieldDestroy(&pwField);
 }
 
+static void test_menu_conditional_leading_gutter_and_separators(void) {
+    const CUIHarmonyThemeFamily families[2] = {CUIHarmonyThemeFamilyModern,
+                                               CUIHarmonyThemeFamilyClassic};
+    const CUIHarmonyAppearance appearances[2] = {CUIHarmonyAppearanceLight,
+                                                 CUIHarmonyAppearanceDark};
+    const double scales[3] = {1.0, 1.5, 2.0};
+
+    for (int f = 0; f < 2; f++) {
+        for (int a = 0; a < 2; a++) {
+            HSUITheme theme;
+            assert(HSUIThemeLoadFor(families[f], appearances[a], CUIHarmonyAccentTeal, false, false,
+                                    &theme));
+            assert(theme.valid);
+
+            /* 1. Plain menu with NO checkmarks or icons: leading gutter MUST NOT be reserved. */
+            HSUIPopoverItem plainItems[5];
+            memset(plainItems, 0, sizeof(plainItems));
+            plainItems[0].kind = HSUIControlKindMenuRow;
+            plainItems[0].itemId = 1;
+            plainItems[0].enabled = true;
+            plainItems[0].label = "Open";
+
+            plainItems[1].kind = HSUIControlKindMenuRow;
+            plainItems[1].itemId = 2;
+            plainItems[1].enabled = true;
+            plainItems[1].label = "Show in Finder";
+
+            plainItems[2].kind = HSUIControlKindSeparator;
+            plainItems[2].itemId = 3;
+
+            plainItems[3].kind = HSUIControlKindMenuRow;
+            plainItems[3].itemId = 4;
+            plainItems[3].enabled = true;
+            plainItems[3].label = "Keep in Dock";
+
+            plainItems[4].kind = HSUIControlKindMenuRow;
+            plainItems[4].itemId = 5;
+            plainItems[4].enabled = true;
+            plainItems[4].label = "Quit";
+
+            HSUILayoutResult plainLayout;
+            assert(HSUIPopoverLayoutCompute(&theme, HM_SHELL_SURFACE_MENU, 200.0, plainItems, 5,
+                                            &plainLayout));
+            for (size_t i = 0; i < 5; i++) {
+                if (plainItems[i].kind != HSUIControlKindMenuRow) {
+                    continue;
+                }
+                const HSUILayoutItem *li = &plainLayout.items[i];
+                assert(li->iconRectPt.width == 0.0 && li->iconRectPt.height == 0.0);
+                double leftInset = li->primaryRectPt.x - li->framePt.x;
+                double rightInset = (li->framePt.x + li->framePt.width) -
+                                    (li->primaryRectPt.x + li->primaryRectPt.width);
+                assert(fabs(leftInset - HM_SPACING_SM_PT) < 1e-6);
+                assert(fabs(rightInset - HM_SPACING_SM_PT) < 1e-6);
+            }
+
+            /* Separator logical spacing: equal above and below inside menu and popover. */
+            {
+                const HSUILayoutItem *prev = &plainLayout.items[1];
+                const HSUILayoutItem *sep = &plainLayout.items[2];
+                const HSUILayoutItem *next = &plainLayout.items[3];
+                double abovePt = sep->primaryRectPt.y - (prev->framePt.y + prev->framePt.height);
+                double belowPt =
+                    next->framePt.y - (sep->primaryRectPt.y + sep->primaryRectPt.height);
+                assert(fabs(abovePt - belowPt) < 1e-6);
+            }
+            {
+                HSUILayoutResult popLayout;
+                assert(HSUIPopoverLayoutCompute(&theme, HM_SHELL_SURFACE_POPOVER, 240.0, plainItems,
+                                                5, &popLayout));
+                const HSUILayoutItem *prev = &popLayout.items[1];
+                const HSUILayoutItem *sep = &popLayout.items[2];
+                const HSUILayoutItem *next = &popLayout.items[3];
+                double abovePt = sep->primaryRectPt.y - (prev->framePt.y + prev->framePt.height);
+                double belowPt =
+                    next->framePt.y - (sep->primaryRectPt.y + sep->primaryRectPt.height);
+                assert(fabs(abovePt - belowPt) < 1e-6);
+            }
+
+            /* 2. Menu with at least one checked row: leading column MUST be reserved on all rows. */
+            HSUIPopoverItem checkedItems[3];
+            memset(checkedItems, 0, sizeof(checkedItems));
+            checkedItems[0].kind = HSUIControlKindMenuRow;
+            checkedItems[0].itemId = 10;
+            checkedItems[0].enabled = true;
+            checkedItems[0].label = "Small";
+
+            checkedItems[1].kind = HSUIControlKindMenuRow;
+            checkedItems[1].itemId = 11;
+            checkedItems[1].enabled = true;
+            checkedItems[1].label = "Medium";
+            checkedItems[1].checked = true;
+
+            checkedItems[2].kind = HSUIControlKindMenuRow;
+            checkedItems[2].itemId = 12;
+            checkedItems[2].enabled = true;
+            checkedItems[2].label = "Large";
+
+            HSUILayoutResult checkedLayout;
+            assert(HSUIPopoverLayoutCompute(&theme, HM_SHELL_SURFACE_MENU, 200.0, checkedItems, 3,
+                                            &checkedLayout));
+            double expectedTextX = checkedLayout.items[1].primaryRectPt.x;
+            assert(expectedTextX - checkedLayout.items[1].framePt.x > 25.0);
+            for (size_t i = 0; i < 3; i++) {
+                assert(checkedLayout.items[i].iconRectPt.width > 0.0);
+                assert(fabs(checkedLayout.items[i].primaryRectPt.x - expectedTextX) < 1e-6);
+            }
+
+            /* 3. Menu with at least one icon row: leading column MUST be reserved on all rows. */
+            HSUIPopoverItem iconItems[2];
+            memset(iconItems, 0, sizeof(iconItems));
+            iconItems[0].kind = HSUIControlKindMenuRow;
+            iconItems[0].itemId = 20;
+            iconItems[0].enabled = true;
+            iconItems[0].label = "Plain Row";
+
+            iconItems[1].kind = HSUIControlKindMenuRow;
+            iconItems[1].itemId = 21;
+            iconItems[1].enabled = true;
+            iconItems[1].label = "Settings...";
+            iconItems[1].symbolName = "gearshape";
+
+            HSUILayoutResult iconLayout;
+            assert(HSUIPopoverLayoutCompute(&theme, HM_SHELL_SURFACE_MENU, 200.0, iconItems, 2,
+                                            &iconLayout));
+            assert(iconLayout.items[0].iconRectPt.width > 0.0);
+            assert(iconLayout.items[1].iconRectPt.width > 0.0);
+            assert(fabs(iconLayout.items[0].primaryRectPt.x - iconLayout.items[1].primaryRectPt.x) <
+                   1e-6);
+
+            /* 4. Rendered separator pixel symmetry at 1x, 1.5x, and 2x. */
+            for (int s = 0; s < 3; s++) {
+                double sc = scales[s];
+                int32_t wPx = hm_pt_to_px(plainLayout.widthPt, sc);
+                int32_t hPx = hm_pt_to_px(plainLayout.totalHeightPt, sc);
+                size_t bpr = (size_t)wPx * 4u;
+                uint8_t *buf = (uint8_t *)calloc((size_t)hPx, bpr);
+                assert(buf != NULL);
+                HSUICanvas canvas;
+                assert(HSUICanvasInit(&canvas, buf, wPx, hPx, bpr, sc));
+                HSUIControlsState st;
+                HSUIControlsStateInit(&st);
+                assert(HSUIControlsDraw(&canvas, &theme, plainItems, &plainLayout, &st));
+
+                int32_t prevBotPx = hm_pt_to_px(
+                    plainLayout.items[1].framePt.y + plainLayout.items[1].framePt.height, sc);
+                int32_t nextTopPx = hm_pt_to_px(plainLayout.items[3].framePt.y, sc);
+                int32_t xSample = wPx / 2;
+
+                /* Reference background pixel immediately above the separator band. */
+                uint32_t bgPx =
+                    *(const uint32_t *)(buf + (size_t)prevBotPx * bpr + (size_t)xSample * 4u);
+                int32_t sepFirstY = -1;
+                int32_t sepLastY = -1;
+                for (int32_t y = prevBotPx; y < nextTopPx; y++) {
+                    uint32_t px = *(const uint32_t *)(buf + (size_t)y * bpr + (size_t)xSample * 4u);
+                    if (px != bgPx) {
+                        if (sepFirstY < 0) {
+                            sepFirstY = y;
+                        }
+                        sepLastY = y;
+                    }
+                }
+                assert(sepFirstY >= prevBotPx && sepLastY >= sepFirstY);
+                int32_t abovePx = sepFirstY - prevBotPx;
+                int32_t belowPx = nextTopPx - (sepLastY + 1);
+                int32_t diffPx = abovePx - belowPx;
+                if (diffPx < 0) {
+                    diffPx = -diffPx;
+                }
+                if (sc == 1.0) {
+                    assert(diffPx == 0);
+                } else {
+                    assert(diffPx <= 1);
+                }
+
+                /* 5. Classic bevel polarity (both Light and Dark): top inner highlight
+                 * MUST be brighter than interior fill, bottom inner shadow MUST be darker. */
+                if (theme.classicBevel) {
+                    int32_t insetPx = (int32_t)ceil(1.0 * sc);
+                    const uint8_t *bgBgra = buf + (size_t)prevBotPx * bpr + (size_t)xSample * 4u;
+                    const uint8_t *topBgra = buf + (size_t)insetPx * bpr + (size_t)xSample * 4u;
+                    const uint8_t *botBgra =
+                        buf + (size_t)(hPx - 1 - insetPx) * bpr + (size_t)xSample * 4u;
+                    int bgLuma = (int)bgBgra[2] * 299 + (int)bgBgra[1] * 587 + (int)bgBgra[0] * 114;
+                    int topLuma =
+                        (int)topBgra[2] * 299 + (int)topBgra[1] * 587 + (int)topBgra[0] * 114;
+                    int botLuma =
+                        (int)botBgra[2] * 299 + (int)botBgra[1] * 587 + (int)botBgra[0] * 114;
+                    assert(topLuma > bgLuma);
+                    assert(botLuma < bgLuma);
+                }
+                free(buf);
+            }
+        }
+    }
+}
+
 int main(void) {
     test_secure_text_field_wipe_and_keyboard();
     test_layout_hit_areas_slider_switch_menu_and_keys();
-    printf("PASS hsui_controls_test: layout/hit-areas/slider-drag/keys/secure-wipe ok\n");
+    test_menu_conditional_leading_gutter_and_separators();
+    printf(
+        "PASS hsui_controls_test: layout/hit-areas/slider-drag/keys/secure-wipe/gutter/sep ok\n");
     return 0;
 }
