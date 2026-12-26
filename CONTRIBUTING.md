@@ -29,6 +29,8 @@ The short version:
   them and `tools/fleet/hooks/commit-msg` strips them automatically.
   (If an AI tool wrote or reviewed part of a change, you may note that
   factually in the PR description without attribution trailers.)
+- **Pull request text:** at most 250 words, using every heading of the
+  template. Put logs, tables and long evidence in one comment on the PR.
 - **Never commit** build products, images, screenshots, raw logs, or
   reverse-engineering output. Build in `../build`, never in-tree.
 
@@ -69,8 +71,9 @@ command-line probes:
    ```sh
    python3 tools/tests/compare-parity.py --arch <arm64|x86_64> <probe.macos-<arch>.txt> <eden-before.txt> <eden-after.txt>
    ```
-   Paste the resulting Markdown table, the macOS version, and the GitHub
-   Actions run link into the PR description.
+   Paste the resulting Markdown table into a comment on the PR. In the PR
+   description, give the result, the macOS version, the GitHub Actions run
+   link and a link to that comment.
 
 **Limits:**
 - Changes requiring screenshots, pointer clicks, or keyboard input still
