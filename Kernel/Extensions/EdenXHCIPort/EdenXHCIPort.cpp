@@ -346,7 +346,13 @@ bool EdenXHCIPort::start(IOService *provider)
         XHCI_Log("Failed to alloc BOT lock");
         return false;
     }
-    bzero(fXferDone, sizeof(fXferDone));
+    fXferQueues = (XferEventQueue *)IOMalloc(64 * 32 * sizeof(XferEventQueue));
+    if (!fXferQueues) {
+        XHCI_Log("Failed to alloc transfer event queues");
+        return false;
+    }
+    bzero(fXferQueues, 64 * 32 * sizeof(XferEventQueue));
+    bzero(fLastXferEvent, sizeof(fLastXferEvent));
     fCmdDonePending = false;
 
     fWorkLoop = NULL;
@@ -515,6 +521,7 @@ void EdenXHCIPort::free()
     if (fCmdLock) { IOLockFree(fCmdLock); fCmdLock = NULL; }
     if (fEventLock) { IOLockFree(fEventLock); fEventLock = NULL; }
     if (fBotLock) { IOLockFree(fBotLock); fBotLock = NULL; }
+    if (fXferQueues) { IOFree(fXferQueues, 64 * 32 * sizeof(XferEventQueue)); fXferQueues = NULL; }
     if (fBARMap) { fBARMap->release(); fBARMap = NULL; }
     if (fBARDesc) { fBARDesc->release(); fBARDesc = NULL; }
     if (fProvider) { fProvider->release(); fProvider = NULL; }
@@ -840,17 +847,22 @@ void EdenXHCIPort::serviceEventRing()
         } else if (type == TRB_TYPE_TRANSFER_EVENT) {
             UInt32 slot = TRB_GET_SLOT(evControl);
             UInt32 dci  = (evControl >> 16) & 0x1F; /* Endpoint ID field */
-            if (slot < 64 && dci < 32) {
-                if (TRB_CC(evStatus) == TRB_CC_SHORT_PACKET &&
-                    fXferDone[slot][dci].shortTRB == 0) {
-                    fXferDone[slot][dci].shortResidual = evStatus & 0xFFFFFF;
-                    fXferDone[slot][dci].shortTRB = evParam;
+            if (slot < 64 && dci < 32 && fXferQueues) {
+                XferEvent ev;
+                ev.param   = evParam;
+                ev.status  = evStatus;
+                ev.control = evControl;
+                ev.cc      = TRB_CC(evStatus);
+                fLastXferEvent[slot][dci] = ev;
+
+                XferEventQueue &q = fXferQueues[slot * 32 + dci];
+                if (q.count >= kXferEventQueueCap) {
+                    q.head = (UInt8)((q.head + 1) % kXferEventQueueCap);
+                    q.count--;
                 }
-                fXferDone[slot][dci].cc      = TRB_CC(evStatus);
-                fXferDone[slot][dci].param   = evParam;
-                fXferDone[slot][dci].status  = evStatus;
-                fXferDone[slot][dci].control = evControl;
-                fXferDone[slot][dci].pending = true;
+                UInt8 tail = (UInt8)((q.head + q.count) % kXferEventQueueCap);
+                q.entries[tail] = ev;
+                q.count++;
             }
         }
 
@@ -863,6 +875,148 @@ void EdenXHCIPort::serviceEventRing()
         rtWrite64(XHCI_RT_IR0 + XHCI_IR_ERDP, (newErdp & ~0xFULL) | XHCI_ERDP_EHB);
     }
     IOLockUnlock(fEventLock);
+}
+
+void EdenXHCIPort::clearTransferEvents(UInt32 slotId, UInt32 dci)
+{
+    if (slotId >= 64 || dci >= 32 || !fEventLock)
+        return;
+    IOLockLock(fEventLock);
+    if (fXferQueues) {
+        fXferQueues[slotId * 32 + dci].head = 0;
+        fXferQueues[slotId * 32 + dci].count = 0;
+    }
+    bzero(&fLastXferEvent[slotId][dci], sizeof(fLastXferEvent[slotId][dci]));
+    IOLockUnlock(fEventLock);
+}
+
+bool EdenXHCIPort::dequeueTransferEvent(UInt32 slotId, UInt32 dci, XferEvent *outEv)
+{
+    if (slotId >= 64 || dci >= 32 || !fEventLock || !fXferQueues)
+        return false;
+    IOLockLock(fEventLock);
+    XferEventQueue &q = fXferQueues[slotId * 32 + dci];
+    bool found = (q.count > 0);
+    if (found) {
+        if (outEv)
+            *outEv = q.entries[q.head];
+        q.head = (UInt8)((q.head + 1) % kXferEventQueueCap);
+        q.count--;
+    }
+    IOLockUnlock(fEventLock);
+    return found;
+}
+
+UInt32 EdenXHCIPort::drainTransferEvents(UInt32 slotId, UInt32 dci,
+                                         XferEvent *outBuf, UInt32 maxOut)
+{
+    if (slotId >= 64 || dci >= 32 || !fEventLock)
+        return 0;
+    serviceEventRing();
+    UInt32 copied = 0;
+    IOLockLock(fEventLock);
+    if (fXferQueues) {
+        XferEventQueue &q = fXferQueues[slotId * 32 + dci];
+        while (q.count > 0) {
+            if (outBuf && copied < maxOut)
+                outBuf[copied++] = q.entries[q.head];
+            q.head = (UInt8)((q.head + 1) % kXferEventQueueCap);
+            q.count--;
+        }
+    }
+    IOLockUnlock(fEventLock);
+    return copied;
+}
+
+bool EdenXHCIPort::evaluateNormalStopEvents(const TRBInfo *trbs, UInt32 trbCount,
+                                            UInt64 lastTRBPhys, UInt32 reqLen,
+                                            const XferEvent *events, UInt32 eventCount,
+                                            bool priorShort, UInt64 priorShortTRB,
+                                            UInt32 priorShortRes, UInt32 *outActual)
+{
+    if (outActual) *outActual = 0;
+
+    bool sawShort = priorShort;
+    UInt64 shortTRB = priorShortTRB;
+    UInt32 shortRes = priorShortRes;
+    bool completed = false;
+    UInt32 completedActual = 0;
+    UInt32 partialActual = 0;
+
+    for (UInt32 e = 0; e < eventCount; e++) {
+        const XferEvent &ev = events[e];
+        UInt32 res = ev.status & 0xFFFFFFU;
+
+        if (ev.cc == TRB_CC_SHORT_PACKET) {
+            for (UInt32 i = 0; i < trbCount; i++) {
+                if (trbs[i].phys == ev.param) {
+                    if (!sawShort) {
+                        sawShort = true;
+                        shortTRB = ev.param;
+                        shortRes = res;
+                    }
+                    UInt32 gotInTrb = (shortRes <= trbs[i].len) ? (trbs[i].len - shortRes) : 0;
+                    completed = true;
+                    completedActual = trbs[i].off + gotInTrb;
+                    break;
+                }
+            }
+            if (!completed && ev.param == lastTRBPhys) {
+                completed = true;
+                completedActual = (res <= reqLen) ? (reqLen - res) : 0;
+            }
+        } else if (ev.cc == TRB_CC_SUCCESS && ev.param == lastTRBPhys) {
+            completed = true;
+            if (sawShort) {
+                bool matched = false;
+                for (UInt32 i = 0; i < trbCount; i++) {
+                    if (trbs[i].phys == shortTRB) {
+                        UInt32 gotInTrb = (shortRes <= trbs[i].len) ? (trbs[i].len - shortRes) : 0;
+                        completedActual = trbs[i].off + gotInTrb;
+                        matched = true;
+                        break;
+                    }
+                }
+                if (!matched)
+                    completedActual = (res <= reqLen) ? (reqLen - res) : 0;
+            } else {
+                completedActual = (res <= reqLen) ? (reqLen - res) : 0;
+            }
+        } else if (ev.cc == TRB_CC_STOPPED_SHORT_PACKET) {
+            /* xHCI §4.6.9 / §6.4.2.1: TRB Transfer Length carries EDTLA (bytes transferred). */
+            partialActual = (res <= reqLen) ? res : reqLen;
+        } else if (ev.cc == TRB_CC_STOPPED) {
+            bool matched = false;
+            for (UInt32 i = 0; i < trbCount; i++) {
+                if (trbs[i].phys == ev.param) {
+                    UInt32 gotInTrb = (res <= trbs[i].len) ? (trbs[i].len - res) : 0;
+                    partialActual = trbs[i].off + gotInTrb;
+                    matched = true;
+                    break;
+                }
+            }
+            if (!matched)
+                partialActual = (res <= reqLen) ? (reqLen - res) : 0;
+        }
+    }
+
+    if (completed) {
+        if (completedActual > reqLen) completedActual = reqLen;
+        if (outActual) *outActual = completedActual;
+        return true;
+    }
+    if (partialActual == 0 && sawShort) {
+        for (UInt32 i = 0; i < trbCount; i++) {
+            if (trbs[i].phys == shortTRB) {
+                UInt32 gotInTrb = (shortRes <= trbs[i].len) ? (trbs[i].len - shortRes) : 0;
+                partialActual = trbs[i].off + gotInTrb;
+                break;
+            }
+        }
+    }
+    if (partialActual > reqLen) partialActual = reqLen;
+    if (outActual) *outActual = partialActual;
+    return false;
 }
 
 bool EdenXHCIPort::doCommand(UInt64 param, UInt32 status, UInt32 controlNoCycle,
@@ -951,16 +1105,13 @@ bool EdenXHCIPort::waitTransferEvent(UInt32 slotId, UInt32 epDCI, UInt8 *outCC, 
         }
 
         serviceEventRing();
-        IOLockLock(fEventLock);
-        bool found = fXferDone[slotId][epDCI].pending;
-        if (found) {
-            if (outCC) *outCC = fXferDone[slotId][epDCI].cc;
-            if (outParam) *outParam = fXferDone[slotId][epDCI].param;
-            if (outStatus) *outStatus = fXferDone[slotId][epDCI].status;
-            fXferDone[slotId][epDCI].pending = false;
+        XferEvent ev;
+        if (dequeueTransferEvent(slotId, epDCI, &ev)) {
+            if (outCC) *outCC = ev.cc;
+            if (outParam) *outParam = ev.param;
+            if (outStatus) *outStatus = ev.status;
+            return true;
         }
-        IOLockUnlock(fEventLock);
-        if (found) return true;
 
         AbsoluteTime now = 0;
         clock_get_uptime(&now);
@@ -1560,15 +1711,7 @@ bool EdenXHCIPort::controlTransfer(UInt32 slotId, const USBSetupPacket &setup,
         IOLockUnlock(fEventWaitLock);
     }
 
-    IOLockLock(fEventLock);
-    fXferDone[slotId][1].pending = false;
-    fXferDone[slotId][1].cc = 0;
-    fXferDone[slotId][1].param = 0;
-    fXferDone[slotId][1].status = 0;
-    fXferDone[slotId][1].control = 0;
-    fXferDone[slotId][1].shortResidual = 0;
-    fXferDone[slotId][1].shortTRB = 0;
-    IOLockUnlock(fEventLock);
+    clearTransferEvents(slotId, 1);
 
     /* Setup stage: 8 bytes of the setup packet go directly in TRB.param (IDT). */
     UInt64 ep0Base = sr.ep0RingMem->getPhysicalAddress();
@@ -1598,44 +1741,98 @@ bool EdenXHCIPort::controlTransfer(UInt32 slotId, const USBSetupPacket &setup,
     UInt8 cc = 0;
     bool ok;
     bool aborted = false;
+    bool sawDataShort = false;
+    UInt32 dataShortRes = 0;
     for (;;) {
         UInt64 eventTRB = 0;
-        ok = waitTransferEvent(slotId, 1, &cc, timeoutMs, &eventTRB, NULL, &aborted);
-        if (!ok || eventTRB == statusTRBPhys)
+        UInt32 evStatus = 0;
+        ok = waitTransferEvent(slotId, 1, &cc, timeoutMs, &eventTRB, &evStatus, &aborted);
+        if (!ok)
+            break;
+        if (dataTRBPhys && eventTRB == dataTRBPhys && cc == TRB_CC_SHORT_PACKET) {
+            sawDataShort = true;
+            dataShortRes = evStatus & 0xFFFFFFU;
+            continue;
+        }
+        if (eventTRB == statusTRBPhys)
             break;
         if ((eventTRB == setupTRBPhys || (dataTRBPhys && eventTRB == dataTRBPhys)) &&
             cc != TRB_CC_SUCCESS && cc != TRB_CC_SHORT_PACKET)
             break;
     }
-    UInt32 residual = 0;
-    IOLockLock(fEventLock);
-    if (dataTRBPhys && fXferDone[slotId][1].shortTRB == dataTRBPhys)
-        residual = fXferDone[slotId][1].shortResidual;
-    IOLockUnlock(fEventLock);
-    UInt16 actual = residual < len ? (UInt16)(len - residual) : 0;
+    UInt32 residual = sawDataShort ? dataShortRes : 0;
+    UInt16 actual = residual <= len ? (UInt16)(len - residual) : 0;
     if (ok && (cc == TRB_CC_SUCCESS || cc == TRB_CC_SHORT_PACKET) &&
         in && buf && actual > 0 && xferMem)
         bcopy(xferMem->getBytesNoCopy(), buf, actual);
 
     if (!ok || (cc != TRB_CC_SUCCESS && cc != TRB_CC_SHORT_PACKET)) {
-        XferCompletion done = fXferDone[slotId][1];
-        XHCI_Log("control transfer failed slot=%u req=%u type=%02x value=%04x index=%04x "
-                "len=%u in=%d cc=%u ok=%d aborted=%d ep0Enq=%u cycle=%u "
-                "ev[param=%016llx status=%08x control=%08x] "
-                "trb[setup=%016llx data=%016llx status=%016llx] ERDP=%016llx",
-                slotId, setup.bRequest, setup.bmRequestType, setup.wValue,
-                setup.wIndex, len, in, cc, ok, aborted, sr.ep0Enqueue, sr.ep0Cycle,
-                (unsigned long long)done.param, done.status, done.control,
-                (unsigned long long)setupTRBPhys,
-                (unsigned long long)dataTRBPhys,
-                (unsigned long long)statusTRBPhys,
-                (unsigned long long)rtRead64(XHCI_RT_IR0 + XHCI_IR_ERDP));
+        XferEvent lastEv = fLastXferEvent[slotId][1];
         if (!ok) {
-            /* Cancel the in-flight TD on EP0 before freeing xferMem so the
-             * controller cannot DMA into released memory on a late reply. */
-            stopAndDequeueEndpoint(slotId, 1, sr.ep0RingMem, sr.ep0Enqueue, sr.ep0Cycle);
+            /* Cancel the in-flight TD on EP0 before freeing xferMem, and
+             * inspect events generated before Stop Endpoint took effect so
+             * completed or partial data is preserved. */
+            XferEvent stopEvents[16];
+            UInt32 stopEvCount = 0;
+            stopAndDequeueEndpoint(slotId, 1, sr.ep0RingMem, sr.ep0Enqueue, sr.ep0Cycle,
+                                   stopEvents, 16, &stopEvCount);
+
+            bool completedBeforeStop = false;
+            UInt16 partialBytes = 0;
+            for (UInt32 e = 0; e < stopEvCount; e++) {
+                const XferEvent &ev = stopEvents[e];
+                UInt32 res = ev.status & 0xFFFFFFU;
+                if (dataTRBPhys && ev.param == dataTRBPhys && ev.cc == TRB_CC_SHORT_PACKET) {
+                    sawDataShort = true;
+                    dataShortRes = res;
+                } else if (ev.param == statusTRBPhys &&
+                           (ev.cc == TRB_CC_SUCCESS || ev.cc == TRB_CC_SHORT_PACKET)) {
+                    completedBeforeStop = true;
+                } else if (dataTRBPhys && ev.param == dataTRBPhys && ev.cc == TRB_CC_STOPPED) {
+                    partialBytes = (res <= len) ? (UInt16)(len - res) : 0;
+                } else if (ev.cc == TRB_CC_STOPPED_SHORT_PACKET) {
+                    partialBytes = (res <= len) ? (UInt16)res : len;
+                }
+            }
+
+            if (completedBeforeStop) {
+                UInt16 doneBytes = sawDataShort
+                                       ? ((dataShortRes <= len) ? (UInt16)(len - dataShortRes) : 0)
+                                       : len;
+                if (in && buf && doneBytes > 0 && xferMem)
+                    bcopy(xferMem->getBytesNoCopy(), buf, doneBytes);
+                if (fEventWaitLock) {
+                    IOLockLock(fEventWaitLock);
+                    fXferActive[slotId][1] = false;
+                    fAbortRequested[slotId][1] = false;
+                    IOLockWakeup(fEventWaitLock, &fEventWaitChannel, false);
+                    IOLockUnlock(fEventWaitLock);
+                }
+                if (xferMem) xferMem->release();
+                if (done) *done = doneBytes;
+                if (outStatus) *outStatus = kIOReturnSuccess;
+                return true;
+            }
+
+            UInt16 gotPartial = partialBytes;
+            if (gotPartial == 0 && sawDataShort)
+                gotPartial = (dataShortRes <= len) ? (UInt16)(len - dataShortRes) : 0;
+            if (in && buf && gotPartial > 0 && xferMem)
+                bcopy(xferMem->getBytesNoCopy(), buf, gotPartial);
+            if (done) *done = gotPartial;
             if (outStatus) *outStatus = aborted ? kIOReturnAborted : kIOUSBTransactionTimeout;
         } else {
+            XHCI_Log("control transfer failed slot=%u req=%u type=%02x value=%04x index=%04x "
+                    "len=%u in=%d cc=%u ok=%d aborted=%d ep0Enq=%u cycle=%u "
+                    "ev[param=%016llx status=%08x control=%08x] "
+                    "trb[setup=%016llx data=%016llx status=%016llx] ERDP=%016llx",
+                    slotId, setup.bRequest, setup.bmRequestType, setup.wValue,
+                    setup.wIndex, len, in, cc, ok, aborted, sr.ep0Enqueue, sr.ep0Cycle,
+                    (unsigned long long)lastEv.param, lastEv.status, lastEv.control,
+                    (unsigned long long)setupTRBPhys,
+                    (unsigned long long)dataTRBPhys,
+                    (unsigned long long)statusTRBPhys,
+                    (unsigned long long)rtRead64(XHCI_RT_IR0 + XHCI_IR_ERDP));
             UInt8 rcc = 0;
             doCommand(0, 0, TRB_SET_TYPE(TRB_TYPE_RESET_EP) | TRB_SET_SLOT(slotId) | TRB_SET_EP(1),
                       &rcc, NULL, 1000);
@@ -1883,8 +2080,11 @@ bool EdenXHCIPort::configureInterruptInEndpoint(UInt32 slotId, UInt8 epNum,
  * unrelated memory - and a kernel panic soon after). */
 #define kMaxTRBTransferBytes 0x10000U
 
-bool EdenXHCIPort::cancelInterruptInEndpoint(UInt32 slotId, UInt8 epNum)
+bool EdenXHCIPort::cancelInterruptInEndpoint(UInt32 slotId, UInt8 epNum,
+                                             XferEvent *outEvents, UInt32 maxEvents,
+                                             UInt32 *outEventCount)
 {
+    if (outEventCount) *outEventCount = 0;
     if (slotId >= 64 || epNum == 0 || epNum >= 16)
         return true;
     InterruptInEndpoint &intr = fIntrIn[slotId][epNum];
@@ -1893,7 +2093,8 @@ bool EdenXHCIPort::cancelInterruptInEndpoint(UInt32 slotId, UInt8 epNum)
     UInt32 dci = (UInt32)epNum * 2U + 1U;
     bool stopped = true;
     if (intr.ringMem) {
-        stopped = stopAndDequeueEndpoint(slotId, dci, intr.ringMem, intr.enqueue, intr.cycle);
+        stopped = stopAndDequeueEndpoint(slotId, dci, intr.ringMem, intr.enqueue, intr.cycle,
+                                         outEvents, maxEvents, outEventCount);
     }
     intr.tdOutstanding = false;
     intr.tdReqLen = 0;
@@ -1966,15 +2167,7 @@ IOReturn EdenXHCIPort::interruptTransfer(UInt32 slotId, UInt8 epNum,
 
         bzero((void *)intr.reportVirt, allocLen);
 
-        IOLockLock(fEventLock);
-        fXferDone[slotId][dci].pending = false;
-        fXferDone[slotId][dci].cc = 0;
-        fXferDone[slotId][dci].param = 0;
-        fXferDone[slotId][dci].status = 0;
-        fXferDone[slotId][dci].control = 0;
-        fXferDone[slotId][dci].shortResidual = 0;
-        fXferDone[slotId][dci].shortTRB = 0;
-        IOLockUnlock(fEventLock);
+        clearTransferEvents(slotId, dci);
 
         intr.tdTrbCount = 0;
         intr.tdLastTrbPhys = 0;
@@ -2020,17 +2213,53 @@ IOReturn EdenXHCIPort::interruptTransfer(UInt32 slotId, UInt8 epNum,
     UInt32 evStatus = 0;
     bool ok = false;
     bool aborted = false;
+    bool sawShort = false;
+    UInt64 shortTRB = 0;
+    UInt32 shortRes = 0;
     for (;;) {
         ok = waitTransferEvent(slotId, dci, &cc, timeoutMs, &eventTRB, &evStatus, &aborted);
-        if (!ok || eventTRB == intr.tdLastTrbPhys)
+        if (!ok)
+            break;
+        if (cc == TRB_CC_SHORT_PACKET && !sawShort) {
+            sawShort = true;
+            shortTRB = eventTRB;
+            shortRes = evStatus & 0xFFFFFFU;
+        }
+        if (eventTRB == intr.tdLastTrbPhys)
             break;
         if (cc != TRB_CC_SUCCESS && cc != TRB_CC_SHORT_PACKET)
             break;
     }
     if (!ok) {
         if (aborted) {
-            /* Explicit abort: cancel the armed TD on the ring. */
-            cancelInterruptInEndpoint(slotId, epNum);
+            /* Explicit abort: capture any events produced before Stop EP took
+             * effect so completed or partial reports are preserved. */
+            UInt32 tdTrbCount = intr.tdTrbCount;
+            UInt64 tdLastTrbPhys = intr.tdLastTrbPhys;
+            TRBInfo tdTrbs[64];
+            if (tdTrbCount > 0)
+                bcopy(intr.tdTrbs, tdTrbs, tdTrbCount * sizeof(TRBInfo));
+            XferEvent stopEvents[16];
+            UInt32 stopEvCount = 0;
+            cancelInterruptInEndpoint(slotId, epNum, stopEvents, 16, &stopEvCount);
+
+            UInt32 actual = 0;
+            bool completed = evaluateNormalStopEvents(tdTrbs, tdTrbCount, tdLastTrbPhys, reqLen,
+                                                      stopEvents, stopEvCount,
+                                                      sawShort, shortTRB, shortRes, &actual);
+            if (actual > 0 && intr.reportVirt)
+                buffer->writeBytes(0, (const void *)intr.reportVirt, actual);
+            if (bytesDoneOut)
+                *bytesDoneOut = actual;
+
+            if (fEventWaitLock) {
+                IOLockLock(fEventWaitLock);
+                fXferActive[slotId][dci] = false;
+                fAbortRequested[slotId][dci] = false;
+                IOLockWakeup(fEventWaitLock, &fEventWaitChannel, false);
+                IOLockUnlock(fEventWaitLock);
+            }
+            return completed ? kIOReturnSuccess : kIOReturnAborted;
         }
         /* On an idle timeout, keep intr.tdOutstanding = true and intr.reportMem
          * queued so the next read collects the event without losing packets
@@ -2042,7 +2271,7 @@ IOReturn EdenXHCIPort::interruptTransfer(UInt32 slotId, UInt8 epNum,
             IOLockWakeup(fEventWaitLock, &fEventWaitChannel, false);
             IOLockUnlock(fEventWaitLock);
         }
-        return aborted ? kIOReturnAborted : kIOUSBTransactionTimeout;
+        return kIOUSBTransactionTimeout;
     }
 
     UInt32 tdTrbCount = intr.tdTrbCount;
@@ -2075,22 +2304,14 @@ IOReturn EdenXHCIPort::interruptTransfer(UInt32 slotId, UInt8 epNum,
     }
 
     UInt32 actual = reqLen;
-    if (cc == TRB_CC_SHORT_PACKET) {
-        UInt64 shortTRB = 0;
-        UInt32 shortRes = 0;
-        IOLockLock(fEventLock);
-        shortTRB = fXferDone[slotId][dci].shortTRB;
-        shortRes = fXferDone[slotId][dci].shortResidual;
-        IOLockUnlock(fEventLock);
-        if (shortTRB == 0) {
-            shortTRB = eventTRB;
-            shortRes = evStatus & 0xFFFFFFU;
-        }
+    if (sawShort || cc == TRB_CC_SHORT_PACKET) {
+        UInt64 useTRB = sawShort ? shortTRB : eventTRB;
+        UInt32 useRes = sawShort ? shortRes : (evStatus & 0xFFFFFFU);
         bool matched = false;
         for (UInt32 i = 0; i < tdTrbCount; i++) {
-            if (tdTrbs[i].phys == shortTRB) {
-                UInt32 gotInTrb = (shortRes <= tdTrbs[i].len)
-                                      ? (tdTrbs[i].len - shortRes)
+            if (tdTrbs[i].phys == useTRB) {
+                UInt32 gotInTrb = (useRes <= tdTrbs[i].len)
+                                      ? (tdTrbs[i].len - useRes)
                                       : 0;
                 actual = tdTrbs[i].off + gotInTrb;
                 matched = true;
@@ -2137,22 +2358,9 @@ bool EdenXHCIPort::bulkTransfer(UInt32 slotId, UInt8 epNum, bool in,
         IOLockUnlock(fEventWaitLock);
     }
 
-    IOLockLock(fEventLock);
-    fXferDone[slotId][dci].pending = false;
-    fXferDone[slotId][dci].cc = 0;
-    fXferDone[slotId][dci].param = 0;
-    fXferDone[slotId][dci].status = 0;
-    fXferDone[slotId][dci].control = 0;
-    fXferDone[slotId][dci].shortResidual = 0;
-    fXferDone[slotId][dci].shortTRB = 0;
-    IOLockUnlock(fEventLock);
+    clearTransferEvents(slotId, dci);
 
-    struct BulkTRBInfo {
-        UInt64 phys;
-        UInt32 off;
-        UInt32 len;
-    };
-    BulkTRBInfo trbs[64];
+    TRBInfo trbs[64];
     UInt32 trbCount = 0;
     UInt64 lastTRBPhys = 0;
 
@@ -2186,19 +2394,33 @@ bool EdenXHCIPort::bulkTransfer(UInt32 slotId, UInt8 epNum, bool in,
     UInt32 evStatus = 0;
     bool ok = false;
     bool aborted = false;
+    bool sawShort = false;
+    UInt64 shortTRB = 0;
+    UInt32 shortRes = 0;
     for (;;) {
         ok = waitTransferEvent(slotId, dci, &cc, timeoutMs, &eventTRB, &evStatus, &aborted);
-        if (!ok || eventTRB == lastTRBPhys)
+        if (!ok)
+            break;
+        if (cc == TRB_CC_SHORT_PACKET && !sawShort) {
+            sawShort = true;
+            shortTRB = eventTRB;
+            shortRes = evStatus & 0xFFFFFFU;
+        }
+        if (eventTRB == lastTRBPhys)
             break;
         if (cc != TRB_CC_SUCCESS && cc != TRB_CC_SHORT_PACKET)
             break;
     }
     if (!ok) {
+        XferEvent stopEvents[16];
+        UInt32 stopEvCount = 0;
+        bool inspectedStop = false;
         if (aborted) {
             /* Cancel the pending TD on the xHCI ring before the caller frees
              * its DMA bounce buffer (xHCI §4.6.9 + §4.6.10). */
-            stopAndDequeueEndpoint(slotId, dci, ringMem, enqueue, cycle);
-            if (outStatus) *outStatus = kIOReturnAborted;
+            stopAndDequeueEndpoint(slotId, dci, ringMem, enqueue, cycle,
+                                   stopEvents, 16, &stopEvCount);
+            inspectedStop = true;
         } else {
             /* Dump the endpoint context so we can tell "endpoint Halted after a
              * prior transfer" (state 2) from "Running but nothing completed"
@@ -2206,23 +2428,43 @@ bool EdenXHCIPort::bulkTransfer(UInt32 slotId, UInt8 epNum, bool in,
              * the controller thinks it's at vs the physical TRB we just pushed. */
             XHCIDeviceContext *dc = (XHCIDeviceContext *)sr.deviceCtxMem->getBytesNoCopy();
             UInt32 epd0 = dc->ep[dci - 1].dword0;
-            XHCI_Log("bulk transfer timed out slot=%u ep=%u dci=%u in=%d len=%u "
-                    "epState=%u epType=%u ctrlrDeq=%016llx ringBase=%016llx enq=%u USBSTS=%08x",
-                    slotId, epNum, dci, in, len,
-                    (unsigned)(epd0 & 0x7),
-                    (unsigned)((dc->ep[dci - 1].dword1 >> EP_CTX_TYPE_SHIFT) & 0x7),
-                    (unsigned long long)dc->ep[dci - 1].trDequeuePtr,
-                    (unsigned long long)ringBase, enqueue, opRead32(XHCI_USBSTS));
             if ((epd0 & 0x7) == 2) {
+                XHCI_Log("bulk transfer timed out slot=%u ep=%u dci=%u in=%d len=%u "
+                        "epState=%u epType=%u ctrlrDeq=%016llx ringBase=%016llx enq=%u USBSTS=%08x",
+                        slotId, epNum, dci, in, len,
+                        (unsigned)(epd0 & 0x7),
+                        (unsigned)((dc->ep[dci - 1].dword1 >> EP_CTX_TYPE_SHIFT) & 0x7),
+                        (unsigned long long)dc->ep[dci - 1].trDequeuePtr,
+                        (unsigned long long)ringBase, enqueue, opRead32(XHCI_USBSTS));
                 /* Halted: un-wedge it so the caller's BOT retry can proceed */
                 recoverHaltedEndpoint(slotId, epNum, in);
             } else {
                 /* Cancel the pending TD on the xHCI ring before the caller frees
                  * its DMA bounce buffer (xHCI §4.6.9 + §4.6.10). */
-                stopAndDequeueEndpoint(slotId, dci, ringMem, enqueue, cycle);
+                stopAndDequeueEndpoint(slotId, dci, ringMem, enqueue, cycle,
+                                       stopEvents, 16, &stopEvCount);
+                inspectedStop = true;
             }
-            if (outStatus) *outStatus = kIOUSBTransactionTimeout;
         }
+        if (inspectedStop) {
+            UInt32 actual = 0;
+            bool completed = evaluateNormalStopEvents(trbs, trbCount, lastTRBPhys, len,
+                                                      stopEvents, stopEvCount,
+                                                      sawShort, shortTRB, shortRes, &actual);
+            if (bytesDoneOut) *bytesDoneOut = actual;
+            if (completed) {
+                if (fEventWaitLock) {
+                    IOLockLock(fEventWaitLock);
+                    fXferActive[slotId][dci] = false;
+                    fAbortRequested[slotId][dci] = false;
+                    IOLockWakeup(fEventWaitLock, &fEventWaitChannel, false);
+                    IOLockUnlock(fEventWaitLock);
+                }
+                if (outStatus) *outStatus = kIOReturnSuccess;
+                return true;
+            }
+        }
+        if (outStatus) *outStatus = aborted ? kIOReturnAborted : kIOUSBTransactionTimeout;
         if (fEventWaitLock) {
             IOLockLock(fEventWaitLock);
             fXferActive[slotId][dci] = false;
@@ -2248,21 +2490,13 @@ bool EdenXHCIPort::bulkTransfer(UInt32 slotId, UInt8 epNum, bool in,
     }
 
     UInt32 actual = len;
-    if (cc == TRB_CC_SHORT_PACKET) {
-        UInt64 shortTRB = 0;
-        UInt32 shortRes = 0;
-        IOLockLock(fEventLock);
-        shortTRB = fXferDone[slotId][dci].shortTRB;
-        shortRes = fXferDone[slotId][dci].shortResidual;
-        IOLockUnlock(fEventLock);
-        if (shortTRB == 0) {
-            shortTRB = eventTRB;
-            shortRes = evStatus & 0xFFFFFFU;
-        }
+    if (sawShort || cc == TRB_CC_SHORT_PACKET) {
+        UInt64 useTRB = sawShort ? shortTRB : eventTRB;
+        UInt32 useRes = sawShort ? shortRes : (evStatus & 0xFFFFFFU);
         bool matched = false;
         for (UInt32 i = 0; i < trbCount; i++) {
-            if (trbs[i].phys == shortTRB) {
-                UInt32 gotInTrb = (shortRes <= trbs[i].len) ? (trbs[i].len - shortRes) : 0;
+            if (trbs[i].phys == useTRB) {
+                UInt32 gotInTrb = (useRes <= trbs[i].len) ? (trbs[i].len - useRes) : 0;
                 actual = trbs[i].off + gotInTrb;
                 matched = true;
                 break;
@@ -2283,8 +2517,11 @@ bool EdenXHCIPort::bulkTransfer(UInt32 slotId, UInt8 epNum, bool in,
 
 bool EdenXHCIPort::stopAndDequeueEndpoint(UInt32 slotId, UInt32 dci,
                                           IOBufferMemoryDescriptor *ringMem,
-                                          UInt32 enqueue, UInt8 cycle)
+                                          UInt32 enqueue, UInt8 cycle,
+                                          XferEvent *outEvents, UInt32 maxEvents,
+                                          UInt32 *outEventCount)
 {
+    if (outEventCount) *outEventCount = 0;
     if (slotId >= 64 || dci == 0 || dci >= 32 || !ringMem)
         return false;
 
@@ -2316,14 +2553,11 @@ bool EdenXHCIPort::stopAndDequeueEndpoint(UInt32 slotId, UInt32 dci,
         }
     }
 
-    /* Drain any TRB_CC_STOPPED* event generated by Stop Endpoint. */
-    serviceEventRing();
-    IOLockLock(fEventLock);
-    fXferDone[slotId][dci].pending = false;
-    fXferDone[slotId][dci].cc = 0;
-    fXferDone[slotId][dci].shortResidual = 0;
-    fXferDone[slotId][dci].shortTRB = 0;
-    IOLockUnlock(fEventLock);
+    /* Capture all Transfer Events posted before Stop Endpoint took effect
+     * (including completed TDs or TRB_CC_STOPPED* partial progress) before
+     * advancing the TR Dequeue Pointer. */
+    UInt32 evCount = drainTransferEvents(slotId, dci, outEvents, maxEvents);
+    if (outEventCount) *outEventCount = evCount;
 
     /* xHCI §4.6.10: Advance the TR Dequeue Pointer past the cancelled TD to
      * our current enqueue pointer (with matching DCS cycle bit). */
@@ -2339,12 +2573,7 @@ bool EdenXHCIPort::stopAndDequeueEndpoint(UInt32 slotId, UInt32 dci,
     }
 
     serviceEventRing();
-    IOLockLock(fEventLock);
-    fXferDone[slotId][dci].pending = false;
-    fXferDone[slotId][dci].cc = 0;
-    fXferDone[slotId][dci].shortResidual = 0;
-    fXferDone[slotId][dci].shortTRB = 0;
-    IOLockUnlock(fEventLock);
+    clearTransferEvents(slotId, dci);
     return dok && dcc == TRB_CC_SUCCESS;
 }
 

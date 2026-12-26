@@ -87,6 +87,20 @@ private:
         UInt32 len;
     };
 
+    /* Per-(slot, dci) Transfer Event FIFO entry. */
+    struct XferEvent {
+        UInt64 param;
+        UInt32 status;
+        UInt32 control;
+        UInt8  cc;
+    };
+    enum { kXferEventQueueCap = 8 };
+    struct XferEventQueue {
+        XferEvent entries[kXferEventQueueCap];
+        UInt8     head;
+        UInt8     count;
+    };
+
     /* One tracked interrupt-IN endpoint. A boot HID device often leaves an
      * interrupt transfer pending until the next state change, so the generic
      * IOUSB synchronous read path needs a persistent TD/buffer across idle
@@ -205,18 +219,10 @@ private:
      * waiter to pick up. This is also the shape a real interrupt handler
      * would take. */
     IOLock              * fEventLock;
-    struct XferCompletion {
-        volatile bool pending;
-        UInt8         cc;
-        UInt64        param;
-        UInt32        status;
-        UInt32        control;
-        UInt32        shortResidual;
-        UInt64        shortTRB;
-    };
-    XferCompletion fXferDone[64][32]; /* [slotId][DCI] */
-    bool           fXferActive[64][32];
-    bool           fAbortRequested[64][32];
+    XferEventQueue      * fXferQueues; /* 64 * 32 per-(slot, dci) FIFOs */
+    XferEvent             fLastXferEvent[64][32];
+    bool                  fXferActive[64][32];
+    bool                  fAbortRequested[64][32];
     /* Last command completion (commands are serialized under fCmdLock). */
     volatile UInt64 fCmdDoneParam;
     volatile bool   fCmdDonePending;
@@ -320,9 +326,17 @@ private:
     IOReturn abortEndpoint(UInt32 slotId, UInt32 dci);
 
     /* Sole consumer of the event ring: drain all currently-available events
-     * under fEventLock, recording each into fXferDone[][]/fCmdDone* for the
+     * under fEventLock, recording each into fXferQueues/fCmdDone* for the
      * waiter that's looking for it. Safe to call from multiple threads. */
     void serviceEventRing();
+    void clearTransferEvents(UInt32 slotId, UInt32 dci);
+    bool dequeueTransferEvent(UInt32 slotId, UInt32 dci, XferEvent *outEv);
+    UInt32 drainTransferEvents(UInt32 slotId, UInt32 dci, XferEvent *outBuf, UInt32 maxOut);
+    bool evaluateNormalStopEvents(const TRBInfo *trbs, UInt32 trbCount,
+                                  UInt64 lastTRBPhys, UInt32 reqLen,
+                                  const XferEvent *events, UInt32 eventCount,
+                                  bool priorShort, UInt64 priorShortTRB, UInt32 priorShortRes,
+                                  UInt32 *outActual);
 
     void interruptOccurred(IOInterruptEventSource *sender, int count);
     static void interruptOccurredStatic(OSObject *owner, IOInterruptEventSource *sender, int count);
@@ -330,7 +344,9 @@ private:
     /* Configure a single interrupt IN endpoint, reusing the slot's bulk-IN
      * ring fields for the current reconstructed IOUSBController path. */
     bool configureInterruptInEndpoint(UInt32 slotId, UInt8 epNum, UInt16 maxPkt, UInt8 interval);
-    bool cancelInterruptInEndpoint(UInt32 slotId, UInt8 epNum);
+    bool cancelInterruptInEndpoint(UInt32 slotId, UInt8 epNum,
+                                   XferEvent *outEvents = NULL, UInt32 maxEvents = 0,
+                                   UInt32 *outEventCount = NULL);
     void closeInterruptInEndpoint(UInt32 slotId, UInt8 epNum);
     IOReturn interruptTransfer(UInt32 slotId, UInt8 epNum, IOMemoryDescriptor *buffer,
                                UInt32 len, UInt32 timeoutMs, UInt32 *bytesDoneOut = NULL);
@@ -358,7 +374,9 @@ private:
     void recoverHaltedEndpoint(UInt32 slotId, UInt8 epNum, bool in);
     bool stopAndDequeueEndpoint(UInt32 slotId, UInt32 dci,
                                 IOBufferMemoryDescriptor *ringMem,
-                                UInt32 enqueue, UInt8 cycle);
+                                UInt32 enqueue, UInt8 cycle,
+                                XferEvent *outEvents = NULL, UInt32 maxEvents = 0,
+                                UInt32 *outEventCount = NULL);
 
     /* Slot Context Hub/NumberOfPorts/TTT update via Configure Endpoint (only
      * the A0 slot-context flag set, no endpoints touched) so the xHC treats

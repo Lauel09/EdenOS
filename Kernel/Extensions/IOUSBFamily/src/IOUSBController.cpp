@@ -131,7 +131,7 @@ IOReturn IOUSBController::DeviceRequest(IOUSBDevRequestDesc *request, IOUSBCompl
 
     if (flat.wLenDone > len)
         flat.wLenDone = len;
-    if (len && (request->bmRequestType & 0x80) && request->pData && ret == kIOReturnSuccess && flat.wLenDone > 0)
+    if (len && (request->bmRequestType & 0x80) && request->pData && flat.wLenDone > 0)
         request->pData->writeBytes(0, buf, flat.wLenDone);
 
     request->wLenDone = flat.wLenDone;
