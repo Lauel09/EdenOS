@@ -92,12 +92,16 @@ static case_result_t run_isolated(void (*fn)(void)) {
     return res;
 }
 
+static void handle_expected_sigabrt(int sig) {
+    _exit(128 + sig);
+}
+
 static void check(const char *name, int cond, const char *detail, const case_result_t *r) {
     if (cond) {
-        printf("PASS: %s\n", name);
+        printf("CHECK %s: PASS\n", name);
         g_pass++;
     } else {
-        printf("FAIL: %s (%s)\n", name, detail);
+        printf("CHECK %s: FAIL (%s)\n", name, detail);
         if (r) {
             printf("  exited=%d code=%d signaled=%d sig=%d\n", r->exited, r->exit_code, r->signaled,
                    r->term_sig);
@@ -159,11 +163,13 @@ static void case_nsobj_null_sel_caught(void) {
 }
 
 static void case_nsobj_class_uncaught(void) {
+    signal(SIGABRT, handle_expected_sigabrt);
     SEL s = sel_registerName("missingClassSel:");
     ((void (*)(id, SEL, id))objc_msgSend)((id)[DNRSProbeObj class], s, nil);
 }
 
 static void case_nsobj_inst_uncaught(void) {
+    signal(SIGABRT, handle_expected_sigabrt);
     SEL s = sel_registerName("missingInstanceSel");
     DNRSProbeObj *obj = [[DNRSProbeObj alloc] init];
     ((void (*)(id, SEL))objc_msgSend)(obj, s);
@@ -171,6 +177,10 @@ static void case_nsobj_inst_uncaught(void) {
 
 int main(int argc, char **argv) {
     int expect_caught_log = 0;
+    const char *env = getenv("EDEN_LOG_UNRECOGNIZED_SELECTOR");
+    if (env != NULL && env[0] != '\0' && !(env[0] == '0' && env[1] == '\0')) {
+        expect_caught_log = 1;
+    }
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--expect-caught-log") == 0) {
             expect_caught_log = 1;
@@ -265,7 +275,7 @@ int main(int argc, char **argv) {
     /* 6. NSObject class method, uncaught */
     r = run_isolated(case_nsobj_class_uncaught);
     check("nsobj_class_uncaught",
-          r.signaled && r.term_sig == SIGABRT &&
+          ((r.exited && r.exit_code == 128 + SIGABRT) || (r.signaled && r.term_sig == SIGABRT)) &&
               strstr(r.err,
                      "Terminating app due to uncaught exception 'NSInvalidArgumentException'") !=
                   NULL &&
@@ -278,7 +288,7 @@ int main(int argc, char **argv) {
     r = run_isolated(case_nsobj_inst_uncaught);
     check(
         "nsobj_inst_uncaught",
-        r.signaled && r.term_sig == SIGABRT &&
+        ((r.exited && r.exit_code == 128 + SIGABRT) || (r.signaled && r.term_sig == SIGABRT)) &&
             strstr(r.err,
                    "Terminating app due to uncaught exception 'NSInvalidArgumentException'") !=
                 NULL &&
@@ -288,6 +298,9 @@ int main(int argc, char **argv) {
                 NULL,
         "expected SIGABRT and uncaught exception stderr output for instance method", &r);
 
-    printf("\nSummary: %d passed, %d failed\n", g_pass, g_fail);
+    printf("CHECKS=%d\n", g_pass + g_fail);
+    printf("FAILS=%d\n", g_fail);
+    printf("FND-DNRS-LOG-PROBE-DONE\n");
+    fflush(stdout);
     return g_fail == 0 ? 0 : 1;
 }

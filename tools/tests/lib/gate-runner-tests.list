@@ -26,5 +26,6 @@ FND-nsoperationqueue-qos | tools/tests/apitests/foundation/nsoperationqueue_qos_
 FND-nsprocessinfo-argv | tools/tests/apitests/foundation/nsprocessinfo_argv_test.m | Foundation | 120
 FND-symbol-parity | tools/tests/apitests/foundation/foundation_symbol_parity_test.m | Foundation | 120
 FND-nsfilemanager-ubiquity | tools/tests/unittests/nsfilemanager_ubiquity_test.m | Foundation | 120
+FND-dnrs-log | tools/tests/unittests/foundation/dnrs_log_test.m | Foundation | 120
 CF-cfurl-bridge | tools/tests/apitests/corefoundation/cfurl_bridge_test.m | CoreFoundation Foundation | 120
 CORESERVICES-nsuseractivity-reexport | tools/tests/apitests/coreservices/nsuseractivity_reexport_test.m | CoreServices Foundation | 120
