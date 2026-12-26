@@ -1538,9 +1538,9 @@ bool EdenXHCIPort::controlTransfer(UInt32 slotId, const USBSetupPacket &setup,
         residual = fXferDone[slotId][1].shortResidual;
     IOLockUnlock(fEventLock);
     UInt16 actual = residual < len ? (UInt16)(len - residual) : 0;
-    if (ok && in && buf && actual > 0 && xferMem)
+    if (ok && (cc == TRB_CC_SUCCESS || cc == TRB_CC_SHORT_PACKET) &&
+        in && buf && actual > 0 && xferMem)
         bcopy(xferMem->getBytesNoCopy(), buf, actual);
-    if (xferMem) xferMem->release();
 
     if (!ok || (cc != TRB_CC_SUCCESS && cc != TRB_CC_SHORT_PACKET)) {
         XferCompletion done = fXferDone[slotId][1];
@@ -1555,7 +1555,11 @@ bool EdenXHCIPort::controlTransfer(UInt32 slotId, const USBSetupPacket &setup,
                 (unsigned long long)dataTRBPhys,
                 (unsigned long long)statusTRBPhys,
                 (unsigned long long)rtRead64(XHCI_RT_IR0 + XHCI_IR_ERDP));
-        if (ok) {
+        if (!ok) {
+            /* Cancel the in-flight TD on EP0 before freeing xferMem so the
+             * controller cannot DMA into released memory on a late reply. */
+            stopAndDequeueEndpoint(slotId, 1, sr.ep0RingMem, sr.ep0Enqueue, sr.ep0Cycle);
+        } else {
             UInt8 rcc = 0;
             doCommand(0, 0, TRB_SET_TYPE(TRB_TYPE_RESET_EP) | TRB_SET_SLOT(slotId) | TRB_SET_EP(1),
                       &rcc, NULL, 1000);
@@ -1563,8 +1567,10 @@ bool EdenXHCIPort::controlTransfer(UInt32 slotId, const USBSetupPacket &setup,
                       TRB_SET_TYPE(TRB_TYPE_SET_TR_DEQ) | TRB_SET_SLOT(slotId) | TRB_SET_EP(1),
                       &rcc, NULL, 1000);
         }
+        if (xferMem) xferMem->release();
         return false;
     }
+    if (xferMem) xferMem->release();
     if (done) *done = actual;
     return true;
 }
@@ -1799,74 +1805,70 @@ IOReturn EdenXHCIPort::interruptTransfer(UInt32 slotId, UInt8 epNum,
         return kIOReturnNotReady;
     UInt32 dci = epNum * 2 + 1;
     UInt32 reqLen = len ? len : (intr.intrMaxPkt ? (UInt32)intr.intrMaxPkt : 8U);
+    UInt32 allocLen = reqLen < 8 ? 8 : reqLen;
 
-    if (!intr.tdOutstanding) {
-        if (!intr.reportMem || intr.reportCap < reqLen) {
-            UInt32 allocLen = reqLen < 8 ? 8 : reqLen;
-            IOBufferMemoryDescriptor *newMem =
-                IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
-                    kernel_task, kIOMemoryPhysicallyContiguous | kIODirectionInOut,
-                    allocLen, 0xFFFFFFFFFFFFFFFFULL);
-            if (!newMem)
-                return kIOReturnNoMemory;
-            if (intr.reportMem)
-                intr.reportMem->release();
-            intr.reportMem = newMem;
-            intr.reportVirt = (volatile UInt8 *)newMem->getBytesNoCopy();
-            intr.reportPhys = newMem->getPhysicalAddress();
-            intr.reportCap = allocLen;
+    IOBufferMemoryDescriptor *bounce =
+        IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
+            kernel_task, kIOMemoryPhysicallyContiguous | kIODirectionInOut,
+            allocLen, 0xFFFFFFFFFFFFFFFFULL);
+    if (!bounce)
+        return kIOReturnNoMemory;
+
+    UInt8 *bounceVirt = (UInt8 *)bounce->getBytesNoCopy();
+    UInt64 bouncePhys = bounce->getPhysicalAddress();
+    bzero(bounceVirt, allocLen);
+
+    IOLockLock(fEventLock);
+    fXferDone[slotId][dci].pending = false;
+    fXferDone[slotId][dci].cc = 0;
+    fXferDone[slotId][dci].param = 0;
+    fXferDone[slotId][dci].status = 0;
+    fXferDone[slotId][dci].control = 0;
+    fXferDone[slotId][dci].shortResidual = 0;
+    fXferDone[slotId][dci].shortTRB = 0;
+    IOLockUnlock(fEventLock);
+
+    struct IntrTRBInfo {
+        UInt64 phys;
+        UInt32 off;
+        UInt32 len;
+    };
+    IntrTRBInfo trbs[64];
+    UInt32 trbCount = 0;
+    UInt64 lastTRBPhys = 0;
+
+    UInt64 ringBase = intr.ringMem->getPhysicalAddress();
+    UInt32 remaining = reqLen;
+    UInt32 offset = 0;
+    do {
+        UInt32 chunk = remaining;
+        if (chunk > kMaxTRBTransferBytes) chunk = kMaxTRBTransferBytes;
+        /* xHCI §4.11.7.1: a single TRB data buffer must not cross a 64KB boundary. */
+        UInt32 boundaryRem = 0x10000U - (UInt32)((bouncePhys + offset) & 0xFFFFU);
+        if (chunk > boundaryRem) chunk = boundaryRem;
+        bool isLast = (offset + chunk >= reqLen);
+        UInt64 trbPhys = ringBase + (UInt64)intr.enqueue * sizeof(XHCITRB);
+        if (trbCount < 64) {
+            trbs[trbCount].phys = trbPhys;
+            trbs[trbCount].off = offset;
+            trbs[trbCount].len = chunk;
+            trbCount++;
         }
+        lastTRBPhys = trbPhys;
+        UInt32 flags = TRB_SET_TYPE(TRB_TYPE_NORMAL) | TRB_ISP |
+                       (isLast ? TRB_IOC : TRB_CH);
+        pushTRB(intr.ring, intr.enqueue, intr.cycle, kRingTRBs,
+                bouncePhys + offset, chunk, flags);
+        offset += chunk;
+        remaining -= chunk;
+    } while (remaining > 0);
 
-        IOLockLock(fEventLock);
-        fXferDone[slotId][dci].pending = false;
-        fXferDone[slotId][dci].cc = 0;
-        fXferDone[slotId][dci].param = 0;
-        fXferDone[slotId][dci].status = 0;
-        fXferDone[slotId][dci].control = 0;
-        fXferDone[slotId][dci].shortResidual = 0;
-        fXferDone[slotId][dci].shortTRB = 0;
-        IOLockUnlock(fEventLock);
-
-        bzero((void *)intr.reportVirt, reqLen);
-
-        UInt64 ringBase = intr.ringMem->getPhysicalAddress();
-        UInt64 base = intr.reportPhys;
-        intr.armedTRBCount = 0;
-        intr.armedLastTRB = 0;
-        intr.armedLen = reqLen;
-
-        UInt32 remaining = reqLen;
-        UInt32 offset = 0;
-        do {
-            UInt32 chunk = remaining;
-            if (chunk > kMaxTRBTransferBytes) chunk = kMaxTRBTransferBytes;
-            /* xHCI §4.11.7.1: a single TRB data buffer must not cross a 64KB boundary. */
-            UInt32 boundaryRem = 0x10000U - (UInt32)((base + offset) & 0xFFFFU);
-            if (chunk > boundaryRem) chunk = boundaryRem;
-            bool isLast = (offset + chunk >= reqLen);
-            UInt64 trbPhys = ringBase + (UInt64)intr.enqueue * sizeof(XHCITRB);
-            if (intr.armedTRBCount < 64) {
-                intr.armedTRBs[intr.armedTRBCount].phys = trbPhys;
-                intr.armedTRBs[intr.armedTRBCount].off = offset;
-                intr.armedTRBs[intr.armedTRBCount].len = chunk;
-                intr.armedTRBCount++;
-            }
-            intr.armedLastTRB = trbPhys;
-            UInt32 flags = TRB_SET_TYPE(TRB_TYPE_NORMAL) | TRB_ISP |
-                           (isLast ? TRB_IOC : TRB_CH);
-            pushTRB(intr.ring, intr.enqueue, intr.cycle, kRingTRBs,
-                    base + offset, chunk, flags);
-            offset += chunk;
-            remaining -= chunk;
-        } while (remaining > 0);
-
-        ringDoorbell(slotId, dci);
-        intr.tdOutstanding = true;
-        if (!intr.loggedPollArm) {
-            XHCI_Log("intr-in: armed slot=%u dci=%u ep=%u len=%u report=%016llx",
-                    slotId, dci, epNum, reqLen, (unsigned long long)intr.reportPhys);
-            intr.loggedPollArm = true;
-        }
+    ringDoorbell(slotId, dci);
+    intr.tdOutstanding = true;
+    if (!intr.loggedPollArm) {
+        XHCI_Log("intr-in: armed slot=%u dci=%u ep=%u len=%u bounce=%016llx",
+                slotId, dci, epNum, reqLen, (unsigned long long)bouncePhys);
+        intr.loggedPollArm = true;
     }
 
     UInt8 cc = 0;
@@ -1875,28 +1877,36 @@ IOReturn EdenXHCIPort::interruptTransfer(UInt32 slotId, UInt8 epNum,
     bool ok = false;
     for (;;) {
         ok = waitTransferEvent(slotId, dci, &cc, timeoutMs, &eventTRB, &evStatus);
-        if (!ok || eventTRB == intr.armedLastTRB)
+        if (!ok || eventTRB == lastTRBPhys)
             break;
         if (cc != TRB_CC_SUCCESS && cc != TRB_CC_SHORT_PACKET)
             break;
     }
-    if (!ok)
-        return kIOUSBTransactionTimeout; /* still armed; caller will poll again */
-    if (!intr.valid || !intr.reportVirt)
-        return kIOReturnNotReady;
-
     intr.tdOutstanding = false;
+    if (!ok) {
+        /* Remove the in-flight TD from the endpoint ring before freeing bounce. */
+        if (intr.valid && intr.ringMem)
+            stopAndDequeueEndpoint(slotId, dci, intr.ringMem, intr.enqueue, intr.cycle);
+        bounce->release();
+        return kIOUSBTransactionTimeout;
+    }
+    if (!intr.valid) {
+        bounce->release();
+        return kIOReturnNotReady;
+    }
+
     if (!intr.loggedFirstCompletion) {
         XHCI_Log("intr-in: first completion slot=%u ep=%u cc=%u report=%02x %02x %02x %02x %02x %02x %02x %02x",
-                slotId, epNum, cc, intr.reportVirt[0], intr.reportVirt[1], intr.reportVirt[2], intr.reportVirt[3],
-                intr.reportVirt[4], intr.reportVirt[5], intr.reportVirt[6], intr.reportVirt[7]);
+                slotId, epNum, cc, bounceVirt[0], bounceVirt[1], bounceVirt[2], bounceVirt[3],
+                bounceVirt[4], bounceVirt[5], bounceVirt[6], bounceVirt[7]);
         intr.loggedFirstCompletion = true;
     }
-    if (cc != TRB_CC_SUCCESS && cc != TRB_CC_SHORT_PACKET)
+    if (cc != TRB_CC_SUCCESS && cc != TRB_CC_SHORT_PACKET) {
+        bounce->release();
         return kIOReturnIOError;
+    }
 
-    UInt32 armedLen = intr.armedLen;
-    UInt32 actual = armedLen;
+    UInt32 actual = reqLen;
     if (cc == TRB_CC_SHORT_PACKET) {
         UInt64 shortTRB = 0;
         UInt32 shortRes = 0;
@@ -1909,30 +1919,31 @@ IOReturn EdenXHCIPort::interruptTransfer(UInt32 slotId, UInt8 epNum,
             shortRes = evStatus & 0xFFFFFFU;
         }
         bool matched = false;
-        for (UInt32 i = 0; i < intr.armedTRBCount; i++) {
-            if (intr.armedTRBs[i].phys == shortTRB) {
-                UInt32 gotInTrb = (shortRes <= intr.armedTRBs[i].len)
-                                      ? (intr.armedTRBs[i].len - shortRes)
+        for (UInt32 i = 0; i < trbCount; i++) {
+            if (trbs[i].phys == shortTRB) {
+                UInt32 gotInTrb = (shortRes <= trbs[i].len)
+                                      ? (trbs[i].len - shortRes)
                                       : 0;
-                actual = intr.armedTRBs[i].off + gotInTrb;
+                actual = trbs[i].off + gotInTrb;
                 matched = true;
                 break;
             }
         }
         if (!matched) {
             UInt32 res = evStatus & 0xFFFFFFU;
-            actual = (res <= armedLen) ? (armedLen - res) : 0;
+            actual = (res <= reqLen) ? (reqLen - res) : 0;
         }
     } else {
         UInt32 res = evStatus & 0xFFFFFFU;
-        actual = (res <= armedLen) ? (armedLen - res) : 0;
+        actual = (res <= reqLen) ? (reqLen - res) : 0;
     }
     if (actual > reqLen)
         actual = reqLen;
     if (actual > 0)
-        buffer->writeBytes(0, (void *)intr.reportVirt, actual);
+        buffer->writeBytes(0, bounceVirt, actual);
     if (bytesDoneOut)
         *bytesDoneOut = actual;
+    bounce->release();
     return kIOReturnSuccess;
 }
 
@@ -2020,8 +2031,14 @@ bool EdenXHCIPort::bulkTransfer(UInt32 slotId, UInt8 epNum, bool in,
                 (unsigned)((dc->ep[dci - 1].dword1 >> EP_CTX_TYPE_SHIFT) & 0x7),
                 (unsigned long long)dc->ep[dci - 1].trDequeuePtr,
                 (unsigned long long)ringBase, enqueue, opRead32(XHCI_USBSTS));
-        if ((epd0 & 0x7) == 2) /* Halted: un-wedge it so the caller's BOT retry can proceed */
+        if ((epd0 & 0x7) == 2) {
+            /* Halted: un-wedge it so the caller's BOT retry can proceed */
             recoverHaltedEndpoint(slotId, epNum, in);
+        } else {
+            /* Cancel the pending TD on the xHCI ring before the caller frees
+             * its DMA bounce buffer (xHCI §4.6.9 + §4.6.10). */
+            stopAndDequeueEndpoint(slotId, dci, ringMem, enqueue, cycle);
+        }
         return false;
     }
     if (cc != TRB_CC_SUCCESS && cc != TRB_CC_SHORT_PACKET) {
@@ -2062,6 +2079,73 @@ bool EdenXHCIPort::bulkTransfer(UInt32 slotId, UInt8 epNum, bool in,
     }
     if (bytesDoneOut) *bytesDoneOut = actual;
     return true;
+}
+
+bool EdenXHCIPort::stopAndDequeueEndpoint(UInt32 slotId, UInt32 dci,
+                                          IOBufferMemoryDescriptor *ringMem,
+                                          UInt32 enqueue, UInt8 cycle)
+{
+    if (slotId >= 64 || dci == 0 || dci >= 32 || !ringMem)
+        return false;
+
+    /* xHCI §4.6.9: Stop Endpoint halts ring processing and prevents the xHC
+     * from touching any queued TD's DMA buffer once the Command Completion
+     * Event arrives. */
+    UInt8 cc = 0;
+    bool ok = doCommand(0, 0,
+                        TRB_SET_TYPE(TRB_TYPE_STOP_EP) | TRB_SET_SLOT(slotId) | TRB_SET_EP(dci),
+                        &cc, NULL, 1000);
+    if (!ok || (cc != TRB_CC_SUCCESS && cc != TRB_CC_CONTEXT_STATE_ERR)) {
+        XHCI_Log("stopAndDequeueEndpoint: Stop EP slot=%u dci=%u ok=%d cc=%u",
+                 slotId, dci, ok, cc);
+    }
+
+    /* If the endpoint halted concurrently (Context State Error on Stop EP),
+     * Reset Endpoint moves it from Halted -> Stopped so Set TR Dequeue Pointer
+     * is accepted. */
+    if (!ok || cc == TRB_CC_CONTEXT_STATE_ERR) {
+        SlotResources &sr = fSlots[slotId];
+        if (sr.deviceCtxMem) {
+            XHCIDeviceContext *dc = (XHCIDeviceContext *)sr.deviceCtxMem->getBytesNoCopy();
+            if ((dc->ep[dci - 1].dword0 & 0x7U) == 2U) {
+                UInt8 rcc = 0;
+                doCommand(0, 0,
+                          TRB_SET_TYPE(TRB_TYPE_RESET_EP) | TRB_SET_SLOT(slotId) | TRB_SET_EP(dci),
+                          &rcc, NULL, 1000);
+            }
+        }
+    }
+
+    /* Drain any TRB_CC_STOPPED* event generated by Stop Endpoint. */
+    serviceEventRing();
+    IOLockLock(fEventLock);
+    fXferDone[slotId][dci].pending = false;
+    fXferDone[slotId][dci].cc = 0;
+    fXferDone[slotId][dci].shortResidual = 0;
+    fXferDone[slotId][dci].shortTRB = 0;
+    IOLockUnlock(fEventLock);
+
+    /* xHCI §4.6.10: Advance the TR Dequeue Pointer past the cancelled TD to
+     * our current enqueue pointer (with matching DCS cycle bit). */
+    UInt64 newDeq = (ringMem->getPhysicalAddress() + (UInt64)enqueue * sizeof(XHCITRB)) |
+                    (cycle ? 1ULL : 0ULL);
+    UInt8 dcc = 0;
+    bool dok = doCommand(newDeq, 0,
+                         TRB_SET_TYPE(TRB_TYPE_SET_TR_DEQ) | TRB_SET_SLOT(slotId) | TRB_SET_EP(dci),
+                         &dcc, NULL, 1000);
+    if (!dok || dcc != TRB_CC_SUCCESS) {
+        XHCI_Log("stopAndDequeueEndpoint: Set TR Deq slot=%u dci=%u ok=%d cc=%u",
+                 slotId, dci, dok, dcc);
+    }
+
+    serviceEventRing();
+    IOLockLock(fEventLock);
+    fXferDone[slotId][dci].pending = false;
+    fXferDone[slotId][dci].cc = 0;
+    fXferDone[slotId][dci].shortResidual = 0;
+    fXferDone[slotId][dci].shortTRB = 0;
+    IOLockUnlock(fEventLock);
+    return dok && dcc == TRB_CC_SUCCESS;
 }
 
 void EdenXHCIPort::recoverHaltedEndpoint(UInt32 slotId, UInt8 epNum, bool in)

@@ -183,11 +183,19 @@ enum {
     TRB_TYPE_PORT_STATUS_CHG  = 34,
 };
 
-/* Completion codes (event TRB status[31:24]) */
-#define TRB_CC(status)       (((status) >> 24) & 0xFF)
-#define TRB_CC_SUCCESS        1
-#define TRB_CC_STALL          6
-#define TRB_CC_SHORT_PACKET   13
+/* Completion codes (event TRB status[31:24], xHCI 1.2 Table 6-90) */
+#define TRB_CC(status)                (((status) >> 24) & 0xFF)
+#define TRB_CC_SUCCESS                1
+#define TRB_CC_DATA_BUF_ERR           2
+#define TRB_CC_BABBLE_ERR             3
+#define TRB_CC_USB_TX_ERR             4
+#define TRB_CC_TRB_ERR                5
+#define TRB_CC_STALL                  6
+#define TRB_CC_SHORT_PACKET           13
+#define TRB_CC_CONTEXT_STATE_ERR      19
+#define TRB_CC_STOPPED                26
+#define TRB_CC_STOPPED_LENGTH_INVALID 27
+#define TRB_CC_STOPPED_SHORT_PACKET   28
 
 /* Setup stage TRT (transfer type) field, control[17:16] */
 #define TRB_SETUP_TRT_NO_DATA     0

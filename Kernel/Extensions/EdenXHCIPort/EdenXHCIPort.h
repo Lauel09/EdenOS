@@ -102,14 +102,6 @@ private:
         volatile UInt8           * reportVirt;
         UInt64                     reportPhys;
         UInt32                     reportCap;
-        UInt32                     armedLen;
-        UInt64                     armedLastTRB;
-        struct {
-            UInt64 phys;
-            UInt32 off;
-            UInt32 len;
-        } armedTRBs[64];
-        UInt32                     armedTRBCount;
     };
 
     IOPCIDevice        * fProvider;
@@ -344,6 +336,9 @@ private:
                       IOBufferMemoryDescriptor *xferMem, UInt32 len, UInt32 timeoutMs,
                       UInt32 *bytesDoneOut = NULL);
     void recoverHaltedEndpoint(UInt32 slotId, UInt8 epNum, bool in);
+    bool stopAndDequeueEndpoint(UInt32 slotId, UInt32 dci,
+                                IOBufferMemoryDescriptor *ringMem,
+                                UInt32 enqueue, UInt8 cycle);
 
     /* Slot Context Hub/NumberOfPorts/TTT update via Configure Endpoint (only
      * the A0 slot-context flag set, no endpoints touched) so the xHC treats
