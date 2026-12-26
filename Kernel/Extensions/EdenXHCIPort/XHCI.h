@@ -355,27 +355,44 @@ typedef struct {
  * full-speed only / single-TT / multi-TT) from a USB3.x SuperSpeed hub (3);
  * the hub/port class requests below are numerically identical between the
  * two, only the GET_DESCRIPTOR class code and exact port-status bit layout
- * differ, and we only need the bits both share (connection + reset). */
+ * differ. Feature numbers follow IOUSBFamily USBHub.h. */
 #define USB_DEV_CLASS_HUB           0x09
 #define USB_HUB_PROTO_SUPERSPEED    3
 
 #define USB_DESC_HUB                0x29 /* USB2 Hub Descriptor */
 #define USB_DESC_HUB_SS             0x2A /* USB3 SuperSpeed Hub Descriptor */
 
-/* bmRequestType for hub class requests: 0xA0/0x23/0xA3 = class request,
- * device/other(port) recipient, in/out. */
+/* bmRequestType for hub class requests: 0xA0/0x20/0x23/0xA3 = class
+ * request, device/other(port) recipient, in/out. */
 #define USB_HUB_REQTYPE_GET_HUB_DESC   0xA0
+#define USB_HUB_REQTYPE_GET_HUB_STATUS 0xA0
+#define USB_HUB_REQTYPE_CLEAR_HUB_FEAT 0x20
+#define USB_HUB_REQTYPE_SET_HUB_FEAT   0x20
 #define USB_HUB_REQTYPE_SET_PORT_FEAT  0x23
 #define USB_HUB_REQTYPE_CLEAR_PORT_FEAT 0x23
 #define USB_HUB_REQTYPE_GET_PORT_STATUS 0xA3
 #define USB_HUB_REQTYPE_SET_HUB_DEPTH  0x20 /* host-to-device, class, device */
 #define USB_REQ_SET_HUB_DEPTH          12   /* SS-hub-only class request */
 
+#define USB_HUB_FEAT_C_HUB_LOCAL_POWER 0    /* hub status change, bitmap bit 0 */
+#define USB_HUB_FEAT_C_HUB_OVER_CURRENT 1   /* hub status change, bitmap bit 0 */
 #define USB_HUB_FEAT_PORT_CONNECTION   0
+#define USB_HUB_FEAT_PORT_ENABLE       1
+#define USB_HUB_FEAT_PORT_SUSPEND      2
+#define USB_HUB_FEAT_PORT_OVER_CURRENT 3
 #define USB_HUB_FEAT_PORT_RESET        4
+#define USB_HUB_FEAT_PORT_LINK_STATE   5
 #define USB_HUB_FEAT_PORT_POWER        8
+#define USB_HUB_FEAT_PORT_LOW_SPEED    9
 #define USB_HUB_FEAT_C_PORT_CONNECTION 16
+#define USB_HUB_FEAT_C_PORT_ENABLE     17
+#define USB_HUB_FEAT_C_PORT_SUSPEND    18
+#define USB_HUB_FEAT_C_PORT_OVER_CURRENT 19
 #define USB_HUB_FEAT_C_PORT_RESET      20
+#define USB_HUB_FEAT_PORT_TEST         21
+#define USB_HUB_FEAT_PORT_INDICATOR    22
+#define USB_HUB_FEAT_C_PORT_LINK_STATE 25 /* SS hub */
+#define USB_HUB_FEAT_C_PORT_CONFIG_ERROR 26 /* SS hub */
 #define USB_HUB_FEAT_C_BH_PORT_RESET   29 /* SS hub: warm-reset change */
 
 /* GET_PORT_STATUS's 4-byte reply: wPortStatus | (wPortChange << 16). Only
@@ -386,8 +403,11 @@ typedef struct {
 #define USB_PORTSTATUS_PLS(v)          (((v) >> 5) & 0xF) /* SS hubs only: Port Link State */
 #define USB_PORTSTATUS_LOW_SPEED       (1U << 9)  /* USB2 hubs only */
 #define USB_PORTSTATUS_HIGH_SPEED      (1U << 10) /* USB2 hubs only */
+#define USB_PORTCHANGE_C_CONNECTION    (1U << 16)
 #define USB_PORTCHANGE_C_RESET         (1U << 20)
 #define USB_PORTCHANGE_C_BH_RESET      (1U << 21) /* SS hubs only: warm-reset change */
+#define USB_PORTCHANGE_C_LINK_STATE    (1U << 22) /* SS hubs only: link state change */
+#define USB_PORTCHANGE_C_CONFIG_ERROR  (1U << 23) /* SS hubs only: config error change */
 #define USB_PORT_LINK_STATE_U0         0
 
 #define USB_EP_DIR_IN    0x80

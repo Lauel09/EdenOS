@@ -138,6 +138,33 @@ private:
         TRBInfo                    tdTrbs[64];
     };
 
+    /* One addressed USB hub and its status-change endpoint.  Hub class
+     * control requests still go through controlTransfer() (and therefore the
+     * slot's EP0 lock); this state only tracks the interrupt endpoint and port
+     * topology so hub port connects/disconnects are event-driven. */
+    struct HubPortState {
+        UInt8 failures;
+        UInt8 retryWait;
+        bool  retryPending;
+    };
+    struct HubController {
+        bool                       valid;
+        UInt32                     slotId;
+        UInt8                      rootPort;   /* 0-based root hub port */
+        UInt32                     routeString;
+        UInt8                      numPorts;
+        UInt8                      intrEp;
+        UInt16                     intrMaxPkt;
+        UInt8                      intrInterval;
+        bool                       superSpeed;
+        UInt8                      depth;
+        UInt8                      parentHubSlot; /* 0 = root-attached */
+        UInt8                      parentPort;    /* 1-based hub port */
+        IOBufferMemoryDescriptor * statusBuf;
+        HubPortState               ports[33];  /* index by 1-based port */
+    };
+    HubController fHubs[64];
+
     IOPCIDevice        * fProvider;
     IOMemoryDescriptor * fBARDesc;
     IOMemoryMap         * fBARMap;
@@ -194,12 +221,30 @@ private:
     bool                   fPortOccupied[64];
     UInt8                  fPortFailures[64];
     UInt8                  fPortRetryWait[64];
-    bool                   fPortEmptyHub[64];
     bool attemptPort(UInt32 port0based);
     volatile bool          fHotplugRunning;
     static void hotplugThread(void *arg, wait_result_t);
     void hotplugLoop();
     void handleRootPortDisconnect(UInt32 port0based, UInt32 portsc);
+    bool tearDownSlot(UInt32 slot);
+    bool retryPendingTeardowns();
+    bool rootPortHasPendingTeardown(UInt32 port0based);
+    bool anyPendingTeardownUnderHubPort(UInt32 rootPort0based, UInt32 hubRouteString,
+                                        UInt8 port1based);
+    static bool routeIsUnderHubPort(UInt32 slotRoute, UInt32 hubRoute, UInt8 port1based);
+    bool serviceHubOnce(UInt32 hubSlotId, UInt32 waitMs);
+    bool serviceHubRetries(UInt32 hubSlotId);
+    bool handleHubPortChange(UInt32 hubSlotId, UInt8 port1based, bool superSpeed);
+    bool handleHubLocalStatusChange(UInt32 hubSlotId);
+    void scheduleHubPortRetry(UInt32 hubSlotId, UInt8 port1based);
+    void clearHubPortRetry(UInt32 hubSlotId, UInt8 port1based);
+    bool registerHub(UInt32 slotId, UInt32 rootPort0based, UInt32 routeString,
+                     UInt8 numPorts, bool superSpeed, UInt8 intrEp,
+                     UInt16 intrMaxPkt, UInt8 intrInterval, UInt8 depth);
+    void clearHub(UInt32 slotId);
+    void clearHubPortChanges(UInt32 hubSlotId, UInt8 port1based, bool superSpeed,
+                             UInt32 changeBits);
+    bool slotIsUnderHubPort(UInt32 slot, UInt32 hubSlotId, UInt8 port1based);
 
     /* DCBAA: array of 64-bit device-context pointers, index by slot ID (0 unused). */
     IOBufferMemoryDescriptor * fDCBAAMem;
@@ -241,6 +286,12 @@ private:
      * must be refused and in-flight transfers aborted before its resources are
      * freed. Guarded by fEventWaitLock. */
     bool                  fSlotGoingAway[64];
+    /* Set when tearDownSlot() could not quiesce every endpoint yet.  The
+     * failed slot is detached from its live parent link immediately (so the
+     * hub port does not think the old device is still current) and retried by
+     * the hotplug thread; fSlotRootPort/route stay recorded for port recheck. */
+    bool                  fSlotTeardownPending[64];
+    UInt8                 fSlotTeardownRetryWait[64];
     /* Monotonic nonzero generation token assigned whenever a slot is
      * addressed. Cleared in freeSlotResources(); stale devices holding an old
      * token are rejected even after the slot number is reused. Guarded by
@@ -281,6 +332,9 @@ private:
     };
     SlotResources fSlots[64]; /* index by slot ID, 0 unused */
     UInt8 fSlotRootPort[64];  /* 0-based root hub port for each slot */
+    UInt8 fSlotParentHub[64];  /* enclosing hub slot, 0 if root-attached */
+    UInt8 fSlotParentPort[64]; /* 1-based port on fSlotParentHub, 0 if root */
+    UInt32 fSlotRouteString[64];
     OrphanedDmaNode * fControllerOrphanedDma;
 
     MSCDevice fMSC[16];
@@ -471,6 +525,8 @@ private:
 
     /* Hub class control requests (recipient = other/port). */
     bool hubGetDescriptor(UInt32 slotId, bool superSpeed, void *buf, UInt16 len);
+    bool hubGetHubStatus(UInt32 slotId, UInt32 *outStatus);
+    bool hubClearHubFeature(UInt32 slotId, UInt16 feature);
     bool hubSetDepth(UInt32 slotId, UInt16 depth);
     bool hubSetPortFeature(UInt32 slotId, UInt8 port1based, UInt16 feature);
     bool hubClearPortFeature(UInt32 slotId, UInt8 port1based, UInt16 feature);
