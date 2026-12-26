@@ -17,7 +17,6 @@
 
 [![Image pipeline](https://img.shields.io/github/actions/workflow/status/Lauel09/EdenOS/real-image.yml?branch=main&label=Image%20pipeline&style=for-the-badge&logo=githubactions&logoColor=white)](https://github.com/Lauel09/EdenOS/actions/workflows/real-image.yml)
 [![License: MPL 2.0](https://img.shields.io/badge/License-MPL_2.0-0161B6?style=for-the-badge&logo=mozilla&logoColor=white)](#license)
-[![Mac apps passing: 1 of 10](https://img.shields.io/badge/Mac_apps-1_of_10-C88A2E?style=for-the-badge)](Docs/fleet/APP-SCOREBOARD.md)
 [![Platform: arm64 and x86_64](https://img.shields.io/badge/Platform-arm64_%7C_x86__64-1F7A63?style=for-the-badge)](#supported-platforms)
 
 <img src="https://img.shields.io/github/repo-size/Lauel09/EdenOS?style=flat-square&color=blue" alt="Repo Size">
@@ -98,11 +97,6 @@ The Harmony desktop is in development. This is how the new menu bar popovers loo
 ## Status
 
 EdenOS boots to the Harmony desktop in QEMU.
-
-Progress is measured with ten unmodified Mac apps on arm64. Each one must launch, do its main job, draw correctly and stay stable for ten minutes. **1 of 10** passes today (Alacritty). The [app scoreboard](Docs/fleet/APP-SCOREBOARD.md) shows the details.
-
-> [!NOTE]
-> The scoreboard also marks Hex Fiend and MacVim as passing. Their screenshots still need a visual check by a person, so they are not counted here.
 
 ---
 
@@ -336,6 +330,5 @@ EdenOS is an independent project. It is not affiliated with, endorsed by or spon
 EdenOS is built by the **EdenOS contributors**. It is built on Apple's open-source XNU kernel and Darwin components. It began as a continuation of [ravynOS](https://github.com/ravynsoft/ravynos), and we are grateful to its authors. EdenOS is not endorsed by the ravynOS project.
 
 - [Releases](https://github.com/Lauel09/EdenOS/releases)
-- [App scoreboard](Docs/fleet/APP-SCOREBOARD.md)
 - [Issues](https://github.com/Lauel09/EdenOS/issues)
 - [Building EdenOS](Docs/BUILDING.md)
