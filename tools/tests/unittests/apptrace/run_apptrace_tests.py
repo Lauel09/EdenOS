@@ -1,0 +1,352 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
+# Contributor name: Siddharth Upadhyay
+# Contributor email: siddharthu333@gmail.com
+# Year: 2026
+"""
+run_apptrace_tests.py -- Verify all 13 synthetic fault cases + attach/summary/export/privacy
+against `apptrace` (runs both natively on macOS host and inside EdenOS VM).
+"""
+
+import argparse
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import zipfile
+from pathlib import Path
+
+
+def run_cmd(cmd, env=None, timeout=60):
+    return subprocess.run(
+        cmd,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        timeout=timeout,
+    )
+
+
+def load_report(report_dir: Path):
+    rjson = json.loads((report_dir / "report.json").read_text(encoding="utf-8", errors="replace"))
+    summary = (report_dir / "summary.txt").read_text(encoding="utf-8", errors="replace")
+    return rjson, summary
+
+
+def check(cond: bool, msg: str):
+    if not cond:
+        raise AssertionError(msg)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--apptrace", required=True, help="Path to apptrace binary")
+    ap.add_argument("--bindir", required=True, help="Directory with compiled t_* fault binaries")
+    ap.add_argument("--workdir", default="", help="Optional output directory for test reports")
+    args = ap.parse_args()
+
+    apptrace = str(Path(args.apptrace).resolve())
+    bindir = Path(args.bindir).resolve()
+    work = Path(args.workdir) if args.workdir else Path(tempfile.mkdtemp(prefix="apptrace-suite-"))
+    work.mkdir(parents=True, exist_ok=True)
+
+    passed = []
+    failed = []
+
+    def run_case(name, fn):
+        t0 = time.monotonic()
+        try:
+            fn(work / name)
+            dt = time.monotonic() - t0
+            print(f"PASS  {name:28s} ({dt:.2f}s)")
+            passed.append(name)
+        except Exception as exc:
+            dt = time.monotonic() - t0
+            print(f"FAIL  {name:28s} ({dt:.2f}s): {exc}")
+            failed.append((name, str(exc)))
+
+    # 1. Normal exit + stdout/stderr separation + secret env redaction
+    def case_normal_exit(out: Path):
+        env = os.environ.copy()
+        env["TEST_API_TOKEN"] = "supersecret_token_999"
+        env["USER_PASSWORD"] = "hunter2_secret_value"
+        r = run_cmd([apptrace, "run", "--out", str(out), str(bindir / "t_normal_exit")], env=env)
+        check(r.returncode == 0, f"apptrace exit {r.returncode}: {r.stderr}")
+        rj, st = load_report(out)
+        check(rj["result"] == "exited", f"expected exited, got {rj['result']}")
+        check(rj["first_failure"] is None, f"unexpected failure: {rj['first_failure']}")
+        check(rj["likely_cause"] is None, f"unexpected likely_cause: {rj['likely_cause']}")
+        check("No failure found." in st, "summary missing 'No failure found.'")
+        check("EDEN_UNIMPL_LOG" in st, "summary missing EDEN_UNIMPL_LOG limitation")
+        stdout_log = (out / "stdout.log").read_text()
+        stderr_log = (out / "stderr.log").read_text()
+        check("normal stdout line 1" in stdout_log and "normal stderr" not in stdout_log,
+              "stdout/stderr not kept separate")
+        check("normal stderr line 1" in stderr_log and "normal stdout" not in stderr_log,
+              "stderr/stdout not kept separate")
+        # Secret env values must never appear anywhere in report folder
+        for p in out.rglob("*"):
+            if p.is_file():
+                txt = p.read_text(encoding="utf-8", errors="replace")
+                check("supersecret_token_999" not in txt, f"secret token leaked into {p}")
+                check("hunter2_secret_value" not in txt, f"password leaked into {p}")
+        check("TEST_API_TOKEN" in rj["env_redacted_keys"], "TEST_API_TOKEN not listed in env_redacted_keys")
+
+    # 2. Error exit code
+    def case_error_exit(out: Path):
+        r = run_cmd([apptrace, "run", "--out", str(out), str(bindir / "t_error_exit")])
+        check(r.returncode == 0, f"apptrace exit {r.returncode}")
+        rj, st = load_report(out)
+        check(rj["result"] == "exited", f"expected exited, got {rj['result']}")
+        check(rj["first_failure"] is not None, "expected first_failure")
+        check(rj["first_failure"]["kind"] == "nonzero_exit", f"wrong kind: {rj['first_failure']}")
+        check("42" in rj["first_failure"]["detail"], f"exit code 42 missing: {rj['first_failure']}")
+        check(rj["likely_cause"] is None, "should not guess likely_cause on generic nonzero exit")
+
+    # 3. Abort
+    def case_abort(out: Path):
+        r = run_cmd([apptrace, "run", "--out", str(out), str(bindir / "t_abort")])
+        check(r.returncode == 0, f"apptrace exit {r.returncode}")
+        rj, _ = load_report(out)
+        check(rj["result"] == "crashed", f"expected crashed, got {rj['result']}")
+        check(rj["first_failure"]["kind"] == "crash_signal", f"wrong kind: {rj['first_failure']}")
+        check("SIGABRT" in rj["first_failure"]["detail"] or "SIGABRT" in rj["first_failure"]["key"],
+              f"SIGABRT missing: {rj['first_failure']}")
+
+    # 4. Bad memory access
+    def case_segfault(out: Path):
+        r = run_cmd([apptrace, "run", "--out", str(out), str(bindir / "t_segfault")])
+        check(r.returncode == 0, f"apptrace exit {r.returncode}")
+        rj, _ = load_report(out)
+        check(rj["result"] == "crashed", f"expected crashed, got {rj['result']}")
+        check(rj["first_failure"]["kind"] == "crash_signal", f"wrong kind: {rj['first_failure']}")
+        sig_ok = any(s in (rj["first_failure"]["key"] + rj["first_failure"]["detail"])
+                     for s in ("SIGSEGV", "SIGBUS"))
+        check(sig_ok, f"expected SIGSEGV/SIGBUS: {rj['first_failure']}")
+
+    # 5. Objective-C exception
+    def case_objc_exception(out: Path):
+        r = run_cmd([apptrace, "run", "--out", str(out), str(bindir / "t_objc_exception")])
+        check(r.returncode == 0, f"apptrace exit {r.returncode}")
+        rj, _ = load_report(out)
+        check(rj["result"] == "crashed", f"expected crashed, got {rj['result']}")
+        check(rj["first_failure"]["kind"] == "objc_exception", f"wrong kind: {rj['first_failure']}")
+        check("ApptraceTestException" in rj["first_failure"]["detail"],
+              f"exception name missing: {rj['first_failure']}")
+
+    # 6. Unrecognized selector
+    def case_unrecognized_selector(out: Path):
+        r = run_cmd([apptrace, "run", "--out", str(out), str(bindir / "t_unrecognized_selector")])
+        check(r.returncode == 0, f"apptrace exit {r.returncode}")
+        rj, _ = load_report(out)
+        check(rj["result"] == "crashed", f"expected crashed, got {rj['result']}")
+        check(rj["first_failure"]["kind"] == "unrecognized_selector",
+              f"expected unrecognized_selector first, got {rj['first_failure']}")
+        check("apptraceNonexistentControlTint" in rj["first_failure"]["key"],
+              f"selector missing from key: {rj['first_failure']}")
+        check(rj["likely_cause"] is not None and "apptraceNonexistentControlTint" in rj["likely_cause"],
+              f"likely_cause missing selector: {rj['likely_cause']}")
+
+    # 7. Missing symbol
+    def case_missing_symbol(out: Path):
+        r = run_cmd([apptrace, "run", "--out", str(out), str(bindir / "t_missing_symbol")])
+        check(r.returncode == 0, f"apptrace exit {r.returncode}")
+        rj, _ = load_report(out)
+        check(rj["result"] == "crashed", f"expected crashed, got {rj['result']}")
+        check(rj["first_failure"]["kind"] == "missing_symbol",
+              f"expected missing_symbol first, got {rj['first_failure']}")
+        check("apptrace_missing_test_symbol" in rj["first_failure"]["key"],
+              f"symbol missing: {rj['first_failure']}")
+
+    # 8. Missing library
+    def case_missing_library(out: Path):
+        r = run_cmd([apptrace, "run", "--out", str(out), str(bindir / "t_missing_library")])
+        check(r.returncode == 0, f"apptrace exit {r.returncode}")
+        rj, _ = load_report(out)
+        check(rj["result"] == "crashed", f"expected crashed, got {rj['result']}")
+        check(rj["first_failure"]["kind"] == "missing_library",
+              f"expected missing_library first, got {rj['first_failure']}")
+        check("libapptrace_missing.dylib" in rj["first_failure"]["key"],
+              f"library missing: {rj['first_failure']}")
+
+    # 9. Unfinished function ([EDEN-UNIMPL])
+    def case_unimpl(out: Path):
+        r = run_cmd([apptrace, "run", "--out", str(out), str(bindir / "t_unimpl")])
+        check(r.returncode == 0, f"apptrace exit {r.returncode}")
+        rj, st = load_report(out)
+        check(rj["first_failure"] is not None, "expected unfinished_function failure")
+        check(rj["first_failure"]["kind"] == "unfinished_function",
+              f"wrong kind: {rj['first_failure']}")
+        check("libApptraceTest::fake_unimplemented_alpha" in rj["first_failure"]["key"],
+              f"wrong key: {rj['first_failure']}")
+        check(any(g["key"] == "libApptraceTest::fake_unimplemented_beta"
+                  for g in rj["other_failures"]),
+              f"second unimpl site missing: {rj['other_failures']}")
+        check("EDEN_UNIMPL_LOG" in st, "missing EDEN_UNIMPL_LOG limitation note")
+
+    # 10. Hang + timeout + spindump
+    def case_hang(out: Path):
+        r = run_cmd([apptrace, "run", "--timeout", "2", "--out", str(out), str(bindir / "t_hang")],
+                    timeout=30)
+        check(r.returncode == 0, f"apptrace exit {r.returncode}")
+        rj, _ = load_report(out)
+        check(rj["result"] == "hung", f"expected hung, got {rj['result']}")
+        check(rj["first_failure"]["kind"] == "hang_timeout", f"wrong kind: {rj['first_failure']}")
+        check(len(rj["spindumps"]) >= 1, f"expected >= 1 spindump, got {rj['spindumps']}")
+        sp_path = out / rj["spindumps"][0]["file"]
+        check(sp_path.is_file() and sp_path.stat().st_size > 0, f"spindump missing/empty: {sp_path}")
+
+    # 11. Child process that crashes
+    def case_child_crash(out: Path):
+        r = run_cmd([apptrace, "run", "--out", str(out), str(bindir / "t_child_crash")])
+        check(r.returncode == 0, f"apptrace exit {r.returncode}")
+        rj, _ = load_report(out)
+        check(len(rj["processes"]) >= 2, f"expected >= 2 processes, got {rj['processes']}")
+        children = [p for p in rj["processes"] if not p["is_root"]]
+        check(any(p["exit_signal"] in (signal.SIGSEGV, signal.SIGBUS) for p in children),
+              f"child crash signal not recorded: {children}")
+        check(rj["result"] == "crashed", f"expected crashed, got {rj['result']}")
+        check(rj["first_failure"]["kind"] == "crash_signal", f"wrong kind: {rj['first_failure']}")
+
+    # 12. 50 MB of output (non-blocking, ordered, size limit reported)
+    def case_output_50mb(out: Path):
+        t0 = time.monotonic()
+        r = run_cmd([apptrace, "run", "--max-output-mb", "4", "--out", str(out),
+                     str(bindir / "t_output_50mb")], timeout=30)
+        elapsed = time.monotonic() - t0
+        check(r.returncode == 0, f"apptrace exit {r.returncode}")
+        check(elapsed < 20.0, f"50 MB stream took too long ({elapsed:.2f}s)")
+        rj, st = load_report(out)
+        check(rj["result"] == "exited", f"expected exited, got {rj['result']}")
+        check(rj["streams"]["stdout_truncated"] is True, "stdout_truncated should be true")
+        check(rj["streams"]["stdout_bytes_total"] >= 50 * 1024 * 1024,
+              f"expected >= 50MB drained, got {rj['streams']['stdout_bytes_total']}")
+        check(rj["streams"]["stdout_bytes_dropped"] > 40 * 1024 * 1024,
+              f"expected >40MB dropped, got {rj['streams']['stdout_bytes_dropped']}")
+        check("size limit" in st.lower() and "truncated" in st.lower(),
+              "summary does not report truncation")
+        # Verify strict line order for saved lines
+        prev_num = 0
+        with (out / "stdout.log").open() as f:
+            for line in f:
+                idx = line.find("LINE ")
+                if idx >= 0:
+                    num = int(line[idx + 5 : idx + 12])
+                    check(num == prev_num + 1, f"out-of-order or lost line: prev={prev_num} cur={num}")
+                    prev_num = num
+        check(prev_num > 10000, f"too few lines saved before limit: {prev_num}")
+
+    # 13. apptrace killed mid-run (SIGKILL) -> report survives + `apptrace summary` works
+    def case_killed_midrun(out: Path):
+        proc = subprocess.Popen(
+            [apptrace, "run", "--out", str(out), str(bindir / "t_hang")],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        child_pid = None
+        try:
+            # Wait until HANG_READY is flushed into stdout.log on disk
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline:
+                slog = out / "stdout.log"
+                if slog.is_file():
+                    txt = slog.read_text(encoding="utf-8", errors="replace")
+                    if "HANG_READY pid=" in txt:
+                        for tok in txt.split():
+                            if tok.startswith("pid="):
+                                child_pid = int(tok.split("=", 1)[1])
+                        break
+                time.sleep(0.05)
+            check(child_pid is not None, "t_hang did not flush HANG_READY to disk before kill")
+            proc.send_signal(signal.SIGKILL)
+            proc.wait(timeout=5)
+        finally:
+            if child_pid:
+                try:
+                    os.kill(child_pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+        check((out / "meta.json").is_file(), "meta.json missing after SIGKILL")
+        check((out / "stdout.log").is_file(), "stdout.log missing after SIGKILL")
+        check((out / "processes.jsonl").is_file(), "processes.jsonl missing after SIGKILL")
+
+        # `apptrace summary` must reconstruct/print cleanly with "still running"
+        rs = run_cmd([apptrace, "summary", str(out)])
+        check(rs.returncode == 0, f"apptrace summary failed: {rs.stderr}")
+        check("Result: still running" in rs.stdout, f"expected 'still running':\n{rs.stdout}")
+
+    # 14. attach + summary + export + --deep
+    def case_attach_and_export(out: Path):
+        target = subprocess.Popen([str(bindir / "t_hang")],
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            time.sleep(0.2)
+            r = run_cmd([apptrace, "attach", "--timeout", "2", "--out", str(out), str(target.pid)],
+                        timeout=30)
+            check(r.returncode == 0, f"apptrace attach failed: {r.stderr}")
+            rj, st = load_report(out)
+            check(rj["mode"] == "attach", f"expected attach mode, got {rj['mode']}")
+            check("earlier stdout, stderr, and startup output before attach are not available" in st,
+                  "attach summary missing earlier-output warning")
+            check(len(rj["spindumps"]) >= 1, "attach timeout did not capture spindump")
+            # Target process must still be alive after attach detaches
+            check(target.poll() is None, "attach killed target process")
+        finally:
+            target.kill()
+            target.wait()
+
+        # Test `apptrace export`
+        zpath = out.with_suffix(".zip")
+        re = run_cmd([apptrace, "export", str(out), str(zpath)])
+        check(re.returncode == 0, f"apptrace export failed: {re.stderr}")
+        check("file names and personal data" in re.stderr.lower(),
+              f"export missing privacy warning: {re.stderr}")
+        check(zpath.is_file() and zpath.stat().st_size > 0, "zip missing or empty")
+        with zipfile.ZipFile(zpath, "r") as zf:
+            bad = zf.testzip()
+            check(bad is None, f"corrupt zip member: {bad}")
+            names = zf.namelist()
+            check(any(n.endswith("/summary.txt") for n in names), f"summary.txt missing in zip: {names}")
+            check(any(n.endswith("/report.json") for n in names), f"report.json missing in zip: {names}")
+
+    # 15. --deep dyld tracing
+    def case_deep_flag(out: Path):
+        r = run_cmd([apptrace, "run", "--deep", "--out", str(out), str(bindir / "t_normal_exit")])
+        check(r.returncode == 0, f"apptrace --deep failed: {r.returncode}")
+        rj, _ = load_report(out)
+        check(rj["deep"] is True, "deep should be true")
+        keys = [e["key"] for e in rj["env_changes"]]
+        check("DYLD_PRINT_LIBRARIES" in keys, f"DYLD_PRINT_LIBRARIES missing: {keys}")
+        stderr_log = (out / "stderr.log").read_text(encoding="utf-8", errors="replace")
+        check("dyld" in stderr_log.lower(), f"expected dyld trace in stderr.log:\n{stderr_log[:400]}")
+
+    run_case("01_normal_exit", case_normal_exit)
+    run_case("02_error_exit", case_error_exit)
+    run_case("03_abort", case_abort)
+    run_case("04_segfault", case_segfault)
+    run_case("05_objc_exception", case_objc_exception)
+    run_case("06_unrecognized_selector", case_unrecognized_selector)
+    run_case("07_missing_symbol", case_missing_symbol)
+    run_case("08_missing_library", case_missing_library)
+    run_case("09_unimpl", case_unimpl)
+    run_case("10_hang", case_hang)
+    run_case("11_child_crash", case_child_crash)
+    run_case("12_output_50mb", case_output_50mb)
+    run_case("13_killed_midrun", case_killed_midrun)
+    run_case("14_attach_and_export", case_attach_and_export)
+    run_case("15_deep_dyld", case_deep_flag)
+
+    print(f"\nSUMMARY: {len(passed)} passed, {len(failed)} failed (workdir: {work})")
+    if failed:
+        for name, err in failed:
+            print(f"  FAIL {name}: {err}")
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
