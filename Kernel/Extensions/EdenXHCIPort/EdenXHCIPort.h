@@ -229,6 +229,14 @@ private:
     UInt8           fCmdDoneCC;
     UInt32          fCmdDoneSlot;
 
+    /* Orphaned DMA buffers kept alive when an endpoint cancel/reset is not
+     * confirmed by the controller, released only on Disable Slot or controller
+     * reset (prevents late controller DMA into freed memory). */
+    struct OrphanedDmaNode {
+        IOBufferMemoryDescriptor *mem;
+        OrphanedDmaNode          *next;
+    };
+
     /* Per-slot device context + input context + transfer rings (EP0, bulk IN/OUT). */
     struct SlotResources {
         IOBufferMemoryDescriptor * deviceCtxMem;
@@ -245,9 +253,11 @@ private:
         volatile XHCITRB          * bulkOutRing;
         UInt32                      bulkOutEnqueue;
         UInt8                       bulkOutCycle;
+        OrphanedDmaNode          * orphanedDma;
     };
     SlotResources fSlots[64]; /* index by slot ID, 0 unused */
     UInt8 fSlotRootPort[64];  /* 0-based root hub port for each slot */
+    OrphanedDmaNode * fControllerOrphanedDma;
 
     MSCDevice fMSC[16];
     EdenXHCIMassStorageDisk * fDiskNubs[16];
@@ -352,8 +362,12 @@ private:
                                UInt32 len, UInt32 timeoutMs, UInt32 *bytesDoneOut = NULL);
 
     bool enableSlot(UInt32 *outSlotId);
-    void disableSlot(UInt32 slotId);
-    void freeSlotResources(UInt32 slotId);
+    bool disableSlot(UInt32 slotId);
+    void freeSlotResources(UInt32 slotId, bool slotDisabled = false);
+    void retainOrphanedDmaBuffer(UInt32 slotId, IOBufferMemoryDescriptor *mem);
+    void releaseOrphanedDmaBuffers(UInt32 slotId);
+    void migrateSlotOrphanedDmaToController(UInt32 slotId);
+    void releaseAllOrphanedDmaBuffers();
     bool addressDevice(UInt32 slotId, UInt32 port0based, UInt32 routeString,
                        UInt32 speed, UInt16 &maxPacket0,
                        UInt32 parentHubSlot = 0, UInt32 parentPortNum = 0);
@@ -371,7 +385,7 @@ private:
     bool bulkTransfer(UInt32 slotId, UInt8 epNum, bool in,
                       IOBufferMemoryDescriptor *xferMem, UInt32 len, UInt32 timeoutMs,
                       UInt32 *bytesDoneOut = NULL, IOReturn *outStatus = NULL);
-    void recoverHaltedEndpoint(UInt32 slotId, UInt8 epNum, bool in);
+    bool recoverHaltedEndpoint(UInt32 slotId, UInt8 epNum, bool in);
     bool stopAndDequeueEndpoint(UInt32 slotId, UInt32 dci,
                                 IOBufferMemoryDescriptor *ringMem,
                                 UInt32 enqueue, UInt8 cycle,

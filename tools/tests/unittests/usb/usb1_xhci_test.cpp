@@ -1530,7 +1530,7 @@ static void test_r2_preserve_data_on_stop() {
             {
                 XHCISimReply rep;
                 rep.data = full;
-                rep.packetDelayMs = 6;
+                rep.packetDelayMs = 5;
                 rep.packetSize = 16;
                 rep.stopShortPacketCC = useShortCC;
                 rig.sim.enqueueReply(rig.btSlot, 3, rep);
@@ -1543,7 +1543,7 @@ static void test_r2_preserve_data_on_stop() {
                 std::thread reader(
                     [&]() { kr.store(rig.btIntrIn->Read(buf, 0, 0, 64, kSync, &bytesRead)); });
                 rig.sim.waitUntilInFlight(rig.btSlot, 3, 500);
-                std::this_thread::sleep_for(std::chrono::milliseconds(14));
+                std::this_thread::sleep_for(std::chrono::milliseconds(8));
                 rig.btIntrIn->Abort();
                 reader.join();
                 CHECK(kr.load() == kIOReturnAborted,
