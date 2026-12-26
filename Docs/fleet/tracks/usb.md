@@ -11,11 +11,12 @@ Tracks `IOUSBFamily` and `EdenXHCIPort` transfer-layer defects discovered during
 - `EdenXHCIUSBBus::UIMReadWrite` and `EdenXHCIPort::controlTransfer` free DMA bounce buffers immediately on timeout while the TRB is still queued on the xHCI ring, without issuing Stop Endpoint + Set TR Dequeue Pointer, creating a DMA use-after-free.
 - `EdenXHCIUSBBus::UIMAbortPipe` returns `kIOReturnSuccess` without cancelling pending transfers, so `IOUSBPipe::Abort()` cannot wake a blocked read during teardown.
 - `EdenXHCIUSBBus::UIMDeviceRequest` and `EdenXHCIUSBBus::UIMReadWrite` (bulk path) return `kIOReturnError` instead of `kIOUSBTransactionTimeout` on timeout, causing `IOUSBPipe::Read`/`Write` to mark the pipe stalled until `ClearStall()`.
+- `EdenXHCIPort::configureBulkEndpoints` required both Bulk-IN and Bulk-OUT endpoints at once, `EdenXHCIUSBBus` used a single `fBulkConfigured` boolean per slot (blocking the second bulk direction), and `IOUSBDevice::GetPipeZero` created pipe 0 via the 4-argument `IOUSBPipe::ToEndpoint` overload (leaving the device pointer unset).
 
 ## Work items
 | # | Ticket | Problem | Required work | Status |
 |---|---|---|---|---|
-| 1 | `USB-1` | `IOUSBFamily` / `EdenXHCIPort` transfer layer drops actual lengths, truncates Interrupt-IN to one packet, ignores timeouts, frees timed-out DMA bounce buffers without Stop EP + Set TR Deq, has a no-op `UIMAbortPipe`, and stalls pipes on timeout | Fix all six transfer-layer defects below across `IOUSBFamily` and `EdenXHCIPort` (blocks `BT-1` on real hardware) | READY FOR REVIEW |
+| 1 | `USB-1` | `IOUSBFamily` / `EdenXHCIPort` transfer layer drops actual lengths, truncates Interrupt-IN to one packet, ignores timeouts, frees timed-out DMA bounce buffers without Stop EP + Set TR Deq, has a no-op `UIMAbortPipe`, stalls pipes on timeout, and blocks independent bulk IN/OUT pipe setup | Fix all seven transfer-layer defects below across `IOUSBFamily` and `EdenXHCIPort` and preserve data across timeouts/stops/short packets (blocks `BT-1` on real hardware) | READY FOR REVIEW |
 
 ## Detailed findings for `USB-1` (line numbers on `2d660422a`)
 
@@ -54,39 +55,68 @@ Tracks `IOUSBFamily` and `EdenXHCIPort` transfer-layer defects discovered during
    - `Kernel/Extensions/IOUSBFamily/src/IOUSBPipe.cpp:708-715,903-911` (`IOUSBPipe::Read`/`Write`) sets `_CORRECTSTATUS = kIOUSBPipeStalled` for every synchronous error except `kIOUSBTransactionTimeout` and `kIOReturnAborted`, causing subsequent transfers to fail with `kIOUSBPipeStalled` until `ClearStall()`.
    - **Required fix:** Return `kIOUSBTransactionTimeout` (never `kIOReturnError` or `kIOReturnTimeout`) on control, bulk, and interrupt timeouts, while keeping real I/O errors (`TRB_CC_STALL`, `TRB_CC_USB_TX_ERR`, etc.) as errors.
 
-## Blocks
+7. **Independent Bulk-IN / Bulk-OUT pipe setup and `IOUSBDevice::GetPipeZero` device pointer (fixed in `2dfa9d77b`):**
+   - `Kernel/Extensions/EdenXHCIPort/EdenXHCIPort.cpp:1605-1647` (`configureBulkEndpoints`) unconditionally computed both `inDCI = inEp * 2 + 1` and `outDCI = outEp * 2` and set `ic->control.addFlags = (1 << 0) | (1 << inDCI) | (1 << outDCI)` while zeroing `ic->slot`. Because `UIMOpenPipe()` opens one endpoint direction at a time, calling `configureBulkEndpoints()` with `inEp = 0` or `outEp = 0` attempted to configure an invalid DCI (`0` or `1`) and dropped existing slot context entries.
+   - `Kernel/Extensions/EdenXHCIPort/EdenXHCIUSBBus.{h,cpp}` (`fBulkConfigured[64]`, `UIMOpenPipe:41-59`) tracked bulk configuration with a single boolean per slot, so opening Bulk-IN prevented a subsequent Bulk-OUT `UIMOpenPipe()` call on the same slot from configuring the OUT ring (and vice versa).
+   - `Kernel/Extensions/IOUSBFamily/src/IOUSBDevice.cpp:394` (`IOUSBDevice::GetPipeZero`) called the 4-argument `IOUSBPipe::ToEndpoint(&_endpointZero, _speed, _address, _controller)` overload, leaving `_expansionData->_device` unset instead of binding `this` via `IOUSBPipe::ToEndpoint(&_endpointZero, this, _controller, NULL)`.
+   - **Fix (in `2dfa9d77b`):** Made `configureBulkEndpoints()` preserve `dc->slot` and `maxDCI` and configure `inEp` and/or `outEp` independently, split `fBulkConfigured[64]` into `fBulkInConfigured[64]` and `fBulkOutConfigured[64]`, and updated `IOUSBDevice::GetPipeZero()` to pass `this`.
+
+## Blocks & Follow-ups
 - `BT-1` (`Docs/fleet/tracks/bluetooth.md`): `ACCEPTED, HARDWARE TEST BLOCKED BY USB-1`.
+- **Bluetooth driver follow-up (do not change on `track/usb`):** `EdenUSBBluetoothHCI` must keep partial bulk data returned alongside `kIOUSBTransactionTimeout` (i.e. when `Read()` returns `kIOUSBTransactionTimeout` with `bytesRead > 0`, pass those bytes into the ACL reassembly path rather than discarding them).
 
 ## Resolution & Verification (`track/usb`, base `2d660422a`)
 
 ### Commits on `track/usb`
-- `5c1932e71`: Re-verified all six `USB-1` findings against `track/amd64-boot` (`2d660422a`) and removed outdated `track/laptop-usb` note.
-- `2dfa9d77b`: Added ASan+UBSan xHCI simulator test harness (`tools/tests/unittests/usb/`) exercising the real `IOUSBFamily` and `EdenXHCIPort` sources (no mocked `IOUSBPipe` or `IOUSBController`).
+- `5c1932e71`: Re-verified `USB-1` findings against `track/amd64-boot` (`2d660422a`) and removed outdated `track/laptop-usb` note.
+- `2dfa9d77b`: Added ASan+UBSan xHCI simulator test harness (`tools/tests/unittests/usb/`) exercising the real `IOUSBFamily` and `EdenXHCIPort` sources (no mocked `IOUSBPipe` or `IOUSBController`), and fixed Finding #7 (`configureBulkEndpoints` independent IN/OUT setup, split `fBulkInConfigured`/`fBulkOutConfigured`, and `IOUSBDevice::GetPipeZero`).
 - `28f979523` (F1): Propagated actual transferred byte counts (`bytesRead`, `wLenDone`, async `bufferSizeRemaining`) for control, bulk, and interrupt pipes including short packets.
 - `5cccac502` (F2): Supported multi-packet Interrupt-IN transfers (e.g. 257-byte Bluetooth HCI events) up to requested length via `TRB_ISP | TRB_IOC` while preserving single-packet HID boot reports.
 - `86573b7a6` (F3): Threaded `noDataTimeout`, `completionTimeout`, and `reqCount` through `IOUSBController` -> `EdenXHCIUSBBus` -> `EdenXHCIPort` with monotonic deadlines (`clock_get_uptime` / `clock_interval_to_deadline`); `0` retains defaults (`1000 ms` control, `20 ms` interrupt, `5000 ms` bulk).
 - `10e7f7b01` (F4): Added `EdenXHCIPort::stopAndDequeueEndpoint()` (Stop Endpoint, Reset Endpoint fallback if halted, then Set TR Dequeue Pointer) before releasing DMA buffers on control, bulk, and interrupt timeout/abort.
 - `e2cf00117` (F5): Implemented `EdenXHCIPort::abortEndpoint()` and wired `EdenXHCIUSBBus::UIMAbortPipe` to cancel pending xHCI transfers and wake blocked callers immediately with `kIOReturnAborted`.
 - `28577cdc7` (F6): Returned `kIOUSBTransactionTimeout` on control, bulk, and interrupt timeouts (never `kIOReturnError` or `kIOReturnTimeout`, leaving pipes unstalled), preserved `kIOUSBPipeStalled` / `kIOReturnIOError` on real xHCI errors, fixed `recoverHaltedEndpoint()` ring selection for EP0 and Interrupt-IN, and mirrored `IOUSBPipe`'s sync-error stall rule in `IOUSBPipeV2`.
+- `69c4b3d80`: Recorded round-1 `USB-1` verification evidence.
+- `5651b18eb` (R1–R4 tests): Extended `xhci_sim` (packet-by-packet delivery across cancel, completion-just-before-Stop, unanswered Stop with Context State Error on Set TR Dequeue while running, single-event short-packet mode) and added failing-first tests `r1`–`r4`.
+- `e18df9c8d` (Review item 1): Kept Interrupt-IN TD and endpoint-owned DMA buffer queued across idle timeouts so subsequent reads collect multi-packet events without cancelling mid-event; cancel only on abort, pipe close, device removal, or changed request length.
+- `6c854be1e` (Review item 2): Updated `stopAndDequeueEndpoint()` and its control, bulk, and interrupt callers to drain and inspect transfer events for the active TD after Stop Endpoint: return `kIOReturnSuccess` with full data if the TD completed before Stop took effect, or copy partial bytes and report exact `bytesRead`/`wLenDone` alongside `kIOUSBTransactionTimeout` or `kIOReturnAborted`.
+- `c369bf9cc` (Review item 3): Checked `stopAndDequeueEndpoint()` and `recoverHaltedEndpoint()` return status on control, bulk, and interrupt paths; when cancellation is unconfirmed, retain the DMA buffer on a per-slot deferred-reclaim list until slot disable (`freeSlotResources`) or controller teardown instead of freeing it while the controller may still DMA into it.
+- `ceed02190` (Review item 4): Accepted a short-packet event (`TRB_CC_SHORT_PACKET`) on any TRB of the current chained TD as immediate TD completion (matching QEMU `xhci_xfer_report` single-event semantics), and ignored stale events belonging to older TDs on the ring.
 
 ### Verification logs (stored in `../build/evidence/`)
 - **Unit tests (real `IOUSBFamily` + `EdenXHCIPort` vs xHCI simulator, ASan + UBSan):**
-  - Before (`usb1-unit-before.log`): 6/6 FAIL — `f1` (7 failures: inflated `wLenDone`/`bytesRead`/`bufferSizeRemaining`), `f2` (3 failures: 257B/70B/64B Interrupt-IN truncation & mismatch), `f3` (Bulk 50 ms took 7070 ms, Control 50 ms took 1410 ms + ASan heap-use-after-free), `f4` (ASan heap-use-after-free + missing `STOP_EP`/`SET_TR_DEQ`), `f5` (ASan heap-use-after-free + 7151 ms timeout with `0xe00002bc` instead of `kIOReturnAborted`), `f6` (Bulk timeout returned `0xe00002bc`, stalled pipe `0xe000404f` + ASan heap-use-after-free).
-  - After (`usb1-unit-after.log`): `RESULT [all]: PASS (0 failures)` across `f1`–`f6`, zero ASan/UBSan findings.
-- **Dual-arch kext build & link (`usb1-kext-build.log`):**
-  - `arm64`: `IOUSBFamily.kext` and `EdenXHCIPort.kext` built, `plutil -lint` OK, `verify-bin.sh arm64` PASS, linked into `sysroot-arm64/System/Library/Kernels/kernelcache` via `tools/image/kcgen.py --format coalesced` (without `--allow-unresolved-kernel`: 0 unresolved symbols, 30 kexts, 7 library kexts).
-  - `amd64` (`x86_64`): `IOUSBFamily.kext` and `EdenXHCIPort.kext` built, `plutil -lint` OK, `verify-bin.sh x86_64` PASS (0 leaks, 0 AVX).
+  - Round 1 before (`usb1-unit-before.log`): 6/6 FAIL (`f1`–`f6`).
+  - Round 1 after (`usb1-unit-after.log`): `f1`–`f6` PASS (0 failures).
+  - Round 2 before (`usb1-r2-unit-before.log`, on `5651b18eb`): `f1`–`f6` PASS; `r1`–`r4` FAIL:
+    - `r1`: `maxPkt=64` delivered `44/60` intact 257-byte events; `maxPkt=16` delivered `0/60`.
+    - `r2`: completion-just-before-Stop lost reports (`R2a` Interrupt `0/20`, `R2b` Bulk `0/10`, `R2c` Control `0/5`); Bulk-IN 5 ms polls delivered `1/100` intact (`R2d`); all 6 partial-on-Stop checks returned `0` bytes.
+    - `r3`: all 5 unanswered-Stop/Reset cases (`R3a`–`R3e`) freed DMA buffers while transfers remained active (`dmaAfterFree > 0`).
+    - `r4`: single-event short-packet on 128 KB chained TD (`1000` bytes returned) timed out (`0xe0004021`, `bytesRead=0`) on both Bulk-IN (`R4a`) and Interrupt-IN (`R4b`).
+  - Round 2 after (`usb1-r2-unit-after.log`, on `ceed02190`): `ALL 10 CASES PASSED (ASan + UBSan clean)`:
+    - `f1`–`f6`: PASS.
+    - `r1`: `maxPkt=64` `60/60` intact; `maxPkt=16` `60/60` intact; changed-length and abort cancel paths PASS.
+    - `r2`: `R2a` `20/20`, `R2b` `10/10`, `R2c` `5/5`, `R2d` `100/100` (`6400/6400` bytes across `77` partial timeouts), all 6 partial-on-Stop checks PASS.
+    - `r3`: `R3a`–`R3e` PASS (0 DMA writes to freed memory; deferred buffers freed only on slot disable/teardown).
+    - `r4`: `R4a` Bulk-IN `kr=0x0 bytesRead=1000`, `R4b` Interrupt-IN `kr=0x0 bytesRead=1000`, `R4c` dual-event stale-event filtering PASS on both Bulk-IN and Interrupt-IN.
+- **Dual-arch kext build & link (`usb1-r2-kext-build.log`):**
+  - `arm64`: `IOUSBFamily.kext` and `EdenXHCIPort.kext` rebuilt, `plutil -lint` OK, `verify-bin.sh arm64` PASS, linked into `sysroot-arm64/System/Library/Kernels/kernelcache` via `tools/image/kcgen.py --format coalesced` (without `--allow-unresolved-kernel`: `18268160` bytes, `30` kexts, `7` library kexts, `0` unresolved symbols).
+  - `amd64` (`x86_64`): `IOUSBFamily.kext` and `EdenXHCIPort.kext` rebuilt, `plutil -lint` OK, `verify-bin.sh x86_64` PASS (`0` leaks, `0` AVX). `tools/image/kcgen.py` is arm64-only (`CPU_TYPE_ARM64`), and no `amd64` kernelcache builder exists in this repository (`tools/mkimage.sh` loads raw `kernel` + on-disk kexts via in-kernel `kxld` on `amd64`); `amd64` kext linkage was verified both statically via `tools/compat/kxld-symcheck --sysroot ../build/sysroot-amd64 --arch x86_64` (`PASS: 44 kexts verified against kernel`, `0` unresolved) and live via in-kernel `kxld` during the `amd64` QEMU boot.
 - **QEMU USB Mass Storage & HID regression gates (`tools/tests/HB-L6-usb-xhci-gate.sh`):**
-  - `arm64` before (`usb1-qemu-arm64-before.log`) & after (`usb1-qemu-arm64-after.log`): PASS (25s before, 23s after; xHCI init, USB MSC 256 KB SHA-256 roundtrip + unmount, USB kbd + tablet `IOHIDEventService`, 0 panics).
-  - `amd64` before (`usb1-qemu-amd64-before.log`) & after (`usb1-qemu-amd64-after.log`): PASS (50s before, 57s after; xHCI init, USB MSC 256 KB SHA-256 roundtrip + unmount, USB kbd + tablet `IOHIDEventService`, 0 panics).
+  - `arm64` (`usb1-r2-qemu-arm64.log`): PASS (`22s`; xHCI init, USB MSC 256 KB write/fsync/F_FULLFSYNC SHA-256 roundtrip `5ba81343...` + clean unmount, USB kbd + tablet `IOHIDEventService`, `0` panics).
+  - `amd64` (`usb1-r2-qemu-amd64.log`): PASS (`55s`; xHCI init, USB MSC 256 KB write/fsync/F_FULLFSYNC SHA-256 roundtrip `5ba81343...` + clean unmount, USB kbd + tablet `IOHIDEventService`, `0` panics).
+- **QEMU USB keyboard press & release verification (`usb1-r2-qemu-kbd.log`):**
+  - Booted `arm64` QEMU with `qemu-xhci` + `usb-kbd` as the sole keyboard (no `virtio-keyboard-pci`), opened `EdenXHCIKeyboardService` directly via `IOHIDEventServiceUserClient` (`IOSharedDataQueue`), and injected 16 real key presses and 16 releases (letters `e`, `d`, `e`, `n`, space, digits `1`, `2`, `Shift_L` + `a` chord, `Return`, 2-key rollover `q` down / `w` down / `q` up / `w` up, `Backspace`, `Tab`, `Up`, `Escape`).
+  - Result: `32/32` events received (`16` presses `down=1`, `16` releases `down=0`) in exact order with `0` dropped events and `0` kernel panics/`SIGSEGV`.
+- **Desktop gate:** desktop did not come up, cause unknown, not tested on the base branch. Track branch uses `build/gui-gate/paused` and `HB-GUI-interact-gate.sh --arch arm64 --build-only`.
 
 ### Untested without physical hardware
 - Real Intel AX201 (`8087:0026`) USB Bluetooth traffic (multi-packet 257-byte HCI events, ACL bulk transfers, firmware download and re-enumeration).
-- Real xHCI silicon quirks (Intel PCH/Ice Lake/Tiger Lake xHCI Stop Endpoint / Set TR Dequeue timing, ERDP EHB handling, MSI/MSI-X edge cases, split 64-bit MMIO registers).
+- Real xHCI silicon quirks (Intel PCH/Ice Lake/Tiger Lake xHCI Stop Endpoint / Set TR Dequeue timing, unanswered Stop / Context State Error handling on real controllers, ERDP EHB handling, MSI/MSI-X edge cases, split 64-bit MMIO registers).
 - Physical USB hot-unplug mid-transfer and SuperSpeed hub port resets / endpoint halts.
 
 ## Log
 - `USB-1` (opened from `BT-1` review of `fcf01783c`): Recorded initial four `IOUSBFamily` / `EdenXHCIPort` transfer-layer defects.
 - `USB-1` (updated from `BT-1` review of `a0685d03c`): Added findings #5 (`UIMAbortPipe()` no-op) and #6 (`kIOReturnError` on bulk timeout stalling the pipe).
 - `USB-1` (rebased onto `track/amd64-boot` `2d660422a` on `track/usb`): Removed outdated `track/laptop-usb` note, re-verified all six findings and line numbers against `2d660422a`, and began baseline testing and implementation.
-- `USB-1` (implemented F1–F6 on `track/usb`, commits `2dfa9d77b`..`28577cdc7`): All six ASan+UBSan failing-first unit tests pass, dual-arch kext builds + `arm64` `kcgen.py` link pass with 0 unresolved symbols, and both `arm64` and `amd64` QEMU `HB-L6-usb-xhci-gate.sh` gates pass before and after. Status set to `READY FOR REVIEW`.
+- `USB-1` (round 1, commits `2dfa9d77b`..`28577cdc7`): Implemented F1–F6 and Finding #7; ASan+UBSan tests `f1`–`f6` and dual-arch `HB-L6-usb-xhci-gate.sh` passed.
+- `USB-1` (round 2, commits `5651b18eb`..`ceed02190`): Fixed persistent Interrupt-IN TD across idle timeouts, preserved completed/partial data on Stop Endpoint, retained DMA buffers on unconfirmed cancel, completed chained TDs on first short-packet event and ignored stale events; all 10 ASan+UBSan tests (`f1`–`f6`, `r1`–`r4`), dual-arch kext build/link, dual-arch `HB-L6-usb-xhci-gate.sh`, and live QEMU USB keyboard press/release verification (`32/32`) passed. Recorded Finding #7, Bluetooth follow-up, and desktop gate status. Status: `READY FOR REVIEW`.
