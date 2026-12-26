@@ -34,6 +34,8 @@ NSString *const NSOutlineViewColumnDidResizeNotification = @"NSOutlineViewColumn
 NSString *const NSOutlineViewSelectionDidChangeNotification = @"NSOutlineViewSelectionDidChangeNotification";
 NSString *const NSOutlineViewSelectionIsChangingNotification = @"NSOutlineViewSelectionIsChangingNotification";
 
+NSString *const NSOutlineViewDisclosureButtonKey = @"NSOutlineViewDisclosureButtonKey";
+
 /* Clean Harmony vector disclosure chevron view for view-based NSOutlineView rows */
 @interface _EdenOutlineDisclosureView : NSView {
     NSOutlineView *_outlineView;

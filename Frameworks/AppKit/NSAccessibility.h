@@ -342,6 +342,9 @@ APPKIT_EXPORT NSString *const NSAccessibilityRoleDescription(
     NSString *role,
     NSString *subrole);
 
+APPKIT_EXPORT NSString *NSAccessibilityRoleDescriptionForUIElement(
+    id element);
+
 APPKIT_EXPORT id NSAccessibilityUnignoredAncestor(
     id element);
 
