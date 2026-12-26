@@ -8,11 +8,18 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSProxy.h>
 #import <Foundation/NSException.h>
 #import <Foundation/NSInvocation.h>
+#import <Foundation/NSMethodSignature.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSStringFormatter.h>
 #import <Foundation/NSAutoreleasePool-private.h>
 #import <Foundation/NSRaise.h>
 #import <objc/message.h>
+#include <stdlib.h>
+
+static BOOL _NSProxyShouldLogCaughtUnrecognizedSelector(void) {
+   const char *v = getenv("EDEN_LOG_UNRECOGNIZED_SELECTOR");
+   return v != NULL && v[0] != '\0' && !(v[0] == '0' && v[1] == '\0');
+}
 
 @interface NSInvocation(private)
 +(NSInvocation *)invocationWithMethodSignature:(NSMethodSignature *)signature arguments:(void *)arguments;
@@ -28,13 +35,31 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return self;
 }
 
-/*
- FIXME: should we implement this? The Apple implementation does _not_ throw an exception, so we may not, either
 +(BOOL)respondsToSelector:(SEL)selector {
-   NSUnimplementedMethod();
-   return NO;
+   if (selector == NULL)
+      return NO;
+   return class_respondsToSelector(object_getClass(self), selector);
 }
- */
+
++(NSMethodSignature *)methodSignatureForSelector:(SEL)selector {
+   if (selector == NULL)
+      return nil;
+   Method m = class_getClassMethod(self, selector);
+   if (m == NULL)
+      return nil;
+   const char *types = method_getTypeEncoding(m);
+   if (types == NULL)
+      return nil;
+   return [NSMethodSignature signatureWithObjCTypes:types];
+}
+
++(void)doesNotRecognizeSelector:(SEL)selector {
+   NSString *selName = selector ? NSStringFromSelector(selector) : @"(null selector)";
+   NSString *msg = [NSString stringWithFormat:@"*** +[%@ %@]: unrecognized selector sent to class %p",
+                    NSStringFromClass(self), selName, (void *)self];
+   NSLog(@"%@", msg);
+   [NSException raise:NSInvalidArgumentException format:@"%@", msg];
+}
 
 +allocWithZone:(NSZone *)zone {
    return NSAllocateObject(self,0,zone);
@@ -52,15 +77,26 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    // do nothing?
 }
 
+-(NSMethodSignature *)methodSignatureForSelector:(SEL)selector {
+   (void)selector;
+   [NSException raise:NSInvalidArgumentException
+               format:@"*** -[NSProxy methodSignatureForSelector:] called!"];
+   return nil;
+}
+
 -(void)doesNotRecognizeSelector:(SEL)selector {
-	[NSException raise:NSInvalidArgumentException
-				format:@"%c[%@ %@]: selector not recognized", class_isMetaClass(object_getClass(self))?'+':'-',
-	 NSStringFromClass(object_getClass(self)),NSStringFromSelector(selector)];
+   NSString *selName = selector ? NSStringFromSelector(selector) : @"(null selector)";
+   NSString *msg = [NSString stringWithFormat:@"*** -[NSProxy doesNotRecognizeSelector:%@] called!", selName];
+   if (_NSProxyShouldLogCaughtUnrecognizedSelector())
+      NSLog(@"%@", msg);
+   [NSException raise:NSInvalidArgumentException format:@"%@", msg];
 }
 
 
 -(void)forwardInvocation:(NSInvocation *)invocation {
-   NSInvalidAbstractInvocation();
+   (void)invocation;
+   [NSException raise:NSInvalidArgumentException
+               format:@"*** -[NSProxy forwardInvocation:] called!"];
 }
 
 -(id)forwardSelector:(SEL)selector arguments:(void *)arguments {
@@ -150,13 +186,18 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 
 -(BOOL)isKindOfClass:(Class)class {
-   NSMethodSignature *signature=[self methodSignatureForSelector:_cmd];
-   NSInvocation      *invocation=[NSInvocation
-     invocationWithMethodSignature:signature];
-   BOOL               returnValue;
+   NSMethodSignature *signature = [self methodSignatureForSelector:_cmd];
+   if (signature == nil) {
+      [self doesNotRecognizeSelector:_cmd];
+      return NO;
+   }
+   NSInvocation *invocation = [NSInvocation invocationWithMethodSignature:signature];
+   BOOL returnValue = NO;
 
+   [invocation setTarget:self];
+   [invocation setSelector:_cmd];
+   [invocation setArgument:&class atIndex:2];
    [self forwardInvocation:invocation];
-
    [invocation getReturnValue:&returnValue];
 
    return returnValue;
@@ -164,13 +205,18 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 
 -(BOOL)isMemberOfClass:(Class)class {
-   NSMethodSignature *signature=[self methodSignatureForSelector:_cmd];
-   NSInvocation      *invocation=[NSInvocation
-     invocationWithMethodSignature:signature];
-   BOOL               returnValue;
+   NSMethodSignature *signature = [self methodSignatureForSelector:_cmd];
+   if (signature == nil) {
+      [self doesNotRecognizeSelector:_cmd];
+      return NO;
+   }
+   NSInvocation *invocation = [NSInvocation invocationWithMethodSignature:signature];
+   BOOL returnValue = NO;
 
+   [invocation setTarget:self];
+   [invocation setSelector:_cmd];
+   [invocation setArgument:&class atIndex:2];
    [self forwardInvocation:invocation];
-
    [invocation getReturnValue:&returnValue];
 
    return returnValue;
@@ -178,26 +224,36 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 
 -(BOOL)conformsToProtocol:(Protocol *)protocol {
-   NSMethodSignature *signature=[self methodSignatureForSelector:_cmd];
-   NSInvocation      *invocation=[NSInvocation
-     invocationWithMethodSignature:signature];
-   BOOL               returnValue;
+   NSMethodSignature *signature = [self methodSignatureForSelector:_cmd];
+   if (signature == nil) {
+      [self doesNotRecognizeSelector:_cmd];
+      return NO;
+   }
+   NSInvocation *invocation = [NSInvocation invocationWithMethodSignature:signature];
+   BOOL returnValue = NO;
 
+   [invocation setTarget:self];
+   [invocation setSelector:_cmd];
+   [invocation setArgument:&protocol atIndex:2];
    [self forwardInvocation:invocation];
-
    [invocation getReturnValue:&returnValue];
 
    return returnValue;
 }
 
 -(BOOL)respondsToSelector:(SEL)selector {
-   NSMethodSignature *signature=[self methodSignatureForSelector:_cmd];
-   NSInvocation      *invocation=[NSInvocation
-     invocationWithMethodSignature:signature];
-   BOOL               returnValue;
+   NSMethodSignature *signature = [self methodSignatureForSelector:_cmd];
+   if (signature == nil) {
+      [self doesNotRecognizeSelector:_cmd];
+      return NO;
+   }
+   NSInvocation *invocation = [NSInvocation invocationWithMethodSignature:signature];
+   BOOL returnValue = NO;
 
+   [invocation setTarget:self];
+   [invocation setSelector:_cmd];
+   [invocation setArgument:&selector atIndex:2];
    [self forwardInvocation:invocation];
-
    [invocation getReturnValue:&returnValue];
 
    return returnValue;
