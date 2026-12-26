@@ -7,6 +7,7 @@
 #import <Foundation/Foundation.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -108,12 +109,17 @@ static int g_fail = 0;
 
 static void check(const char *name, int cond, const char *detail) {
     if (cond) {
-        printf("PASS: %s\n", name);
+        printf("CHECK %s: PASS\n", name);
         g_pass++;
     } else {
-        printf("FAIL: %s (%s)\n", name, detail ? detail : "");
+        printf("CHECK %s: FAIL\n", name);
+        fprintf(stderr, "FAIL: %s (%s)\n", name, detail ? detail : "");
         g_fail++;
     }
+}
+
+static void handle_expected_sigabrt(int sig) {
+    _exit(128 + sig);
 }
 
 static void read_all(int fd, char *buf, size_t cap) {
@@ -195,6 +201,7 @@ static void child_bare_inst_unrec_caught(void) {
 }
 
 static void child_bare_inst_unrec_uncaught(void) {
+    signal(SIGABRT, handle_expected_sigabrt);
     BareProxy *p = [BareProxy make];
     ((void (*)(id, SEL))objc_msgSend)(p, @selector(noSuchProxyInstSel));
 }
@@ -229,7 +236,8 @@ static void child_slow_proxy(void) {
     BOOL rNo = [p respondsToSelector:@selector(noSuchProxyInstSel)];
     BOOL kind = [p isKindOfClass:[FwdTarget class]];
     BOOL mem = [p isMemberOfClass:[FwdTarget class]];
-    BOOL conf = [p conformsToProtocol:@protocol(NSObject)];
+    Protocol *nsObjProto = objc_getProtocol("NSObject");
+    BOOL conf = (nsObjProto != NULL) && [p conformsToProtocol:nsObjProto];
     printf("SLOW=%s|%ld|%d,%d,%d,%d,%d\n", [s UTF8String], (long)sum, rYes ? 1 : 0, rNo ? 1 : 0,
            kind ? 1 : 0, mem ? 1 : 0, conf ? 1 : 0);
     [p release];
@@ -271,7 +279,8 @@ int main(void) {
 
     r = run_child(child_bare_inst_unrec_uncaught);
     check("nsproxy_inst_unrec_uncaught",
-          !r.exited && r.sig == SIGABRT && strstr(r.err, "NSInvalidArgumentException") != NULL &&
+          ((r.exited && r.status == 128 + SIGABRT) || (!r.exited && r.sig == SIGABRT)) &&
+              strstr(r.err, "NSInvalidArgumentException") != NULL &&
               strstr(r.err, "doesNotRecognizeSelector:noSuchProxyInstSel") != NULL,
           r.err);
 
@@ -291,6 +300,9 @@ int main(void) {
           r.exited && r.status == 0 && strstr(r.out, "SLOW=hello slow|42|1,0,1,1,1") != NULL,
           r.out);
 
-    printf("\nSummary: %d passed, %d failed\n", g_pass, g_fail);
+    printf("CHECKS=%d\n", g_pass + g_fail);
+    printf("FAILS=%d\n", g_fail);
+    printf("FND-NSPROXY-FORWARDING-PROBE-DONE\n");
+    fflush(stdout);
     return g_fail == 0 ? 0 : 1;
 }
