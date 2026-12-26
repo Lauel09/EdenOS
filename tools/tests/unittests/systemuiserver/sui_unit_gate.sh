@@ -162,10 +162,22 @@ do
     PLUTO_OBJS="$PLUTO_OBJS $pobj"
 done
 
-COREGLYPHS_BUNDLE="${EDEN_COREGLYPHS_BUNDLE:-$BUILD_DIR/sysroot-arm64/System/Library/CoreServices/CoreGlyphs.bundle}"
-if [ ! -d "$COREGLYPHS_BUNDLE" ]; then
-    "$PYTHON" "$ROOT/tools/build-harmony-symbols.py" --arch arm64 >/dev/null
-    COREGLYPHS_BUNDLE="$PARENT/build/sysroot-arm64/System/Library/CoreServices/CoreGlyphs.bundle"
+if [ -n "${EDEN_COREGLYPHS_BUNDLE:-}" ]; then
+    COREGLYPHS_BUNDLE="$EDEN_COREGLYPHS_BUNDLE"
+else
+    COREGLYPHS_BUNDLE="$BUILD_DIR/sysroot-arm64/System/Library/CoreServices/CoreGlyphs.bundle"
+    if [ ! -f "$COREGLYPHS_BUNDLE/Contents/Resources/HarmonySymbols.pack" ] || \
+       [ ! -f "$COREGLYPHS_BUNDLE/Contents/Resources/SymbolMap.plist" ]; then
+        if ! EDEN_BUILD_DIR="$BUILD_DIR" "$PYTHON" "$ROOT/tools/stage-system-symbols.py" --arch arm64 >/dev/null; then
+            echo "FAIL: failed to stage CoreGlyphs.bundle via tools/stage-system-symbols.py" >&2
+            exit 1
+        fi
+    fi
+fi
+if [ ! -f "$COREGLYPHS_BUNDLE/Contents/Resources/HarmonySymbols.pack" ] || \
+   [ ! -f "$COREGLYPHS_BUNDLE/Contents/Resources/SymbolMap.plist" ]; then
+    echo "FAIL: CoreGlyphs.bundle symbol bundle missing or incomplete at $COREGLYPHS_BUNDLE (expected HarmonySymbols.pack and SymbolMap.plist)" >&2
+    exit 1
 fi
 
 # CoreUISymbols.m requires ARC (-fobjc-arc) to retain its SymbolMap dictionary.

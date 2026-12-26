@@ -11,16 +11,28 @@ EDEN_AR = $(TOOLCHAIN_BIN)/llvm-ar
 ARM64_SDK = $(ROOT_BINARY_DIR)/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
 
 ifeq ($(TARGET_ARCH),arm64)
+  OBJ_ARCH = arm64
   TRIPLE = aarch64-apple-darwin19
   SYSROOT = $(ROOT_BINARY_DIR)/sysroot-arm64
-  CFLAGS_SYS = --sysroot=$(ARM64_SDK) -isysroot $(ARM64_SDK)
-else
+  SDKROOT ?= $(if $(EDEN_SDKROOT),$(EDEN_SDKROOT),$(ARM64_SDK))
+  CFLAGS_SYS = --sysroot=$(SDKROOT) -isysroot $(SDKROOT)
+else ifneq ($(filter $(TARGET_ARCH),amd64 x86_64),)
+  OBJ_ARCH = amd64
   TRIPLE = x86_64-apple-darwin19
   SYSROOT = $(ROOT_BINARY_DIR)/sysroot-amd64
-  CFLAGS_SYS = --sysroot=$(SYSROOT) -isysroot $(SYSROOT) -isystem $(ARM64_SDK)/usr/include -mno-avx -mno-avx2
+  ifneq ($(EDEN_SDKROOT),)
+    SDKROOT ?= $(EDEN_SDKROOT)
+  else ifneq ($(wildcard $(ROOT_SOURCE_DIR)/out/amd64-sdk/usr/lib/libSystem.B.dylib),)
+    SDKROOT ?= $(ROOT_SOURCE_DIR)/out/amd64-sdk
+  else
+    SDKROOT ?= $(ROOT_BINARY_DIR)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk
+  endif
+  CFLAGS_SYS = --sysroot=$(SDKROOT) -isysroot $(SDKROOT) -mno-avx -mno-avx2
+else
+  $(error Unsupported TARGET_ARCH=$(TARGET_ARCH); use arm64, amd64, or x86_64)
 endif
 
-OBJDIR = $(ROOT_BINARY_DIR)/obj-$(TARGET_ARCH)/contrib/lzfse
+OBJDIR = $(ROOT_BINARY_DIR)/obj-$(OBJ_ARCH)/contrib/lzfse
 SRCS = src/lzfse_decode.c \
        src/lzfse_decode_base.c \
        src/lzfse_encode.c \

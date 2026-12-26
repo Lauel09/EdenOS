@@ -44,6 +44,7 @@ HSUI_CFLAGS := \
 	-isysroot $(HSUI_SDKROOT) \
 	-O2 -fPIC -fblocks -fno-objc-arc \
 	-Wall -Wextra -Werror \
+	-Wno-incompatible-sysroot \
 	-Wno-unused-parameter -Wno-nullability-completeness \
 	-I$(CURDIR) \
 	-I$(EDEN_ROOT)/include \

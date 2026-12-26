@@ -172,7 +172,7 @@ verify_dylibs() {
 
 resolve_arch_sdk() {
     local arch="$1"
-    if [ "$arch" = "amd64" ] && [ -d "$ROOT/out/amd64-sdk" ]; then
+    if [ "$arch" = "amd64" ] && [ -f "$ROOT/out/amd64-sdk/usr/lib/libSystem.B.dylib" ]; then
         printf '%s\n' "$ROOT/out/amd64-sdk"
     else
         printf '%s\n' "$EDEN_SDKROOT"

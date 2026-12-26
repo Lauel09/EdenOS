@@ -28,7 +28,7 @@ CFLAGS = -I${ROOT_SOURCE_DIR}/Frameworks -I${.CURDIR}/include \
 
 LDFLAGS += -L${SYSROOT_DIR}/System/Library/Frameworks/OpenGL.framework/Versions/A/Libraries -lEGL.1
 
-gl_dispatch.o: ${FRAMEWORK_DIR} _copy_headers
+OpenGL.o gl_dispatch.o: ${FRAMEWORK_DIR} _copy_headers
 
 # Mesa (libEGL and friends) is staged into OpenGL.framework/Libraries first.
 .if !exists(${SYSROOT_DIR}/System/Library/Frameworks/OpenGL.framework/Versions/A/Libraries/libEGL.1.dylib)
