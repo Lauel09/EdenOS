@@ -107,29 +107,39 @@ IOReturn EdenXHCIUSBBus::UIMDeviceRequest(IOUSBDevRequest *request, USBDeviceAdd
     setup.bRequest      = request->bRequest;
     setup.wValue        = request->wValue;
     setup.wIndex        = request->wIndex;
-    setup.wLength        = request->wLength;
+    setup.wLength       = request->wLength;
 
     bool in = (request->bmRequestType & 0x80) != 0;
-    bool ok = fPort->controlTransfer(slotId, setup, request->pData, request->wLength, in);
-    if (ok) request->wLenDone = request->wLength;
+    UInt16 actual = 0;
+    bool ok = fPort->controlTransfer(slotId, setup, request->pData, request->wLength, in, &actual);
+    request->wLenDone = ok ? actual : 0;
     return ok ? kIOReturnSuccess : kIOReturnError;
 }
 
 IOReturn EdenXHCIUSBBus::UIMReadWrite(IOMemoryDescriptor *buffer, USBDeviceAddress address,
-                                       Endpoint *endpoint, bool isWrite)
+                                       Endpoint *endpoint, bool isWrite,
+                                       IOByteCount reqCount, IOByteCount *bytesDoneOut)
 {
+    if (bytesDoneOut) *bytesDoneOut = 0;
     UInt32 slotId = address;
     if (slotId >= 64 || !endpoint || !buffer || !fPort) return kIOReturnBadArgument;
     if (endpoint->transferType != kUSBBulk && endpoint->transferType != kUSBInterrupt)
         return kIOReturnUnsupported;
 
-    UInt32 len = (UInt32)buffer->getLength();
+    IOByteCount bufLen = buffer->getLength();
+    IOByteCount effLen = reqCount ? reqCount : bufLen;
+    if (effLen > bufLen) return kIOReturnBadArgument;
+    UInt32 len = (UInt32)effLen;
     if (!len) return kIOReturnSuccess;
 
     if (endpoint->transferType == kUSBInterrupt) {
         if (isWrite)
             return kIOReturnUnsupported;
-        return fPort->interruptTransfer(slotId, endpoint->number, buffer, len, 20);
+        UInt32 actual = 0;
+        IOReturn ret = fPort->interruptTransfer(slotId, endpoint->number, buffer, len, 20, &actual);
+        if (ret == kIOReturnSuccess && bytesDoneOut)
+            *bytesDoneOut = actual;
+        return ret;
     }
 
     IOBufferMemoryDescriptor *bounce =
@@ -141,10 +151,14 @@ IOReturn EdenXHCIUSBBus::UIMReadWrite(IOMemoryDescriptor *buffer, USBDeviceAddre
     if (isWrite)
         buffer->readBytes(0, bounce->getBytesNoCopy(), len);
 
-    bool ok = fPort->bulkTransfer(slotId, endpoint->number, !isWrite, bounce, len, 5000);
+    UInt32 actual = 0;
+    bool ok = fPort->bulkTransfer(slotId, endpoint->number, !isWrite, bounce, len, 5000, &actual);
 
-    if (ok && !isWrite)
-        buffer->writeBytes(0, bounce->getBytesNoCopy(), len);
+    if (ok && !isWrite && actual > 0)
+        buffer->writeBytes(0, bounce->getBytesNoCopy(), actual);
+
+    if (ok && bytesDoneOut)
+        *bytesDoneOut = actual;
 
     bounce->release();
     return ok ? kIOReturnSuccess : kIOReturnError;

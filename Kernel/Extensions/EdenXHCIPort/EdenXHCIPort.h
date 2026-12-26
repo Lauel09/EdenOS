@@ -298,7 +298,7 @@ private:
 
     /* Poll the event ring for a Transfer Event on the given slot/endpoint. */
     bool waitTransferEvent(UInt32 slotId, UInt32 epDCI, UInt8 *outCC, UInt32 timeoutMs = 1000,
-                           UInt64 *outParam = NULL);
+                           UInt64 *outParam = NULL, UInt32 *outStatus = NULL);
 
     /* Sole consumer of the event ring: drain all currently-available events
      * under fEventLock, recording each into fXferDone[][]/fCmdDone* for the
@@ -312,7 +312,7 @@ private:
      * ring fields for the current reconstructed IOUSBController path. */
     bool configureInterruptInEndpoint(UInt32 slotId, UInt8 epNum, UInt16 maxPkt, UInt8 interval);
     IOReturn interruptTransfer(UInt32 slotId, UInt8 epNum, IOMemoryDescriptor *buffer,
-                               UInt32 len, UInt32 timeoutMs);
+                               UInt32 len, UInt32 timeoutMs, UInt32 *bytesDoneOut = NULL);
 
     bool enableSlot(UInt32 *outSlotId);
     void disableSlot(UInt32 slotId);
@@ -331,7 +331,8 @@ private:
     bool configureBulkEndpoints(UInt32 slotId, UInt8 inEp, UInt16 inMaxPkt,
                                 UInt8 outEp, UInt16 outMaxPkt);
     bool bulkTransfer(UInt32 slotId, UInt8 epNum, bool in,
-                      IOBufferMemoryDescriptor *xferMem, UInt32 len, UInt32 timeoutMs);
+                      IOBufferMemoryDescriptor *xferMem, UInt32 len, UInt32 timeoutMs,
+                      UInt32 *bytesDoneOut = NULL);
     void recoverHaltedEndpoint(UInt32 slotId, UInt8 epNum, bool in);
 
     /* Slot Context Hub/NumberOfPorts/TTT update via Configure Endpoint (only

@@ -696,7 +696,7 @@ IOUSBPipe::Read(IOMemoryDescriptor *buffer, UInt32 noDataTimeout, UInt32 complet
 			IOUSBCompletion	tap;
 			
 			if (bytesRead)
-				*bytesRead = reqCount;
+				*bytesRead = 0;
 			
 			// The action of IOUSBSyncCompletion will tell the USL that this is a sync transfer
 			//
@@ -784,7 +784,7 @@ IOUSBPipe::Read(IOMemoryDescriptor *buffer, UInt32 noDataTimeout, UInt32 complet
         IOUSBCompletion	tap;
 		
         if (bytesRead)
-            *bytesRead = reqCount;
+            *bytesRead = 0;
 		
         // The action of IOUSBSyncCompletion will tell the USL that this is a sync transfer
         //
@@ -1243,7 +1243,7 @@ IOUSBPipe::ControlRequest(IOUSBDevRequest *request, UInt32 noDataTimeout, UInt32
         // fake synchronous operation
         IOUSBCompletion	tap;
 
-        request->wLenDone = request->wLength;
+        request->wLenDone = 0;
 
 		// The action of IOUSBSyncCompletion will tell the USL that this is a sync transfer
 		//
@@ -1300,7 +1300,7 @@ IOUSBPipe::ControlRequest(IOUSBDevRequestDesc *request, UInt32 noDataTimeout, UI
         // fake synchronous operation
         IOUSBCompletion	tap;
 		
-        request->wLenDone = request->wLength;
+        request->wLenDone = 0;
 		
 		// The action of IOUSBSyncCompletion will tell the USL that this is a sync transfer
 		//

@@ -66,13 +66,19 @@ IOReturn IOUSBController::ClearPipeStall(USBDeviceAddress address, Endpoint *end
 IOReturn IOUSBController::DeviceRequest(IOUSBDevRequest *request, USBDeviceAddress address,
                                          IOUSBCompletion *completion)
 {
+    if (!request) return kIOReturnBadArgument;
+    request->wLenDone = 0;
+
     IOLockLock(_reqLock);
     IOReturn ret = UIMDeviceRequest(request, address);
     IOLockUnlock(_reqLock);
 
-    if (completion && completion->action)
-        (*completion->action)(completion->target, completion->parameter, ret,
-                               request->wLenDone);
+    if (completion && completion->action && completion->action != &IOUSBSyncCompletion) {
+        UInt32 remaining = (request->wLength > request->wLenDone)
+                               ? (UInt32)(request->wLength - request->wLenDone)
+                               : 0;
+        (*completion->action)(completion->target, completion->parameter, ret, remaining);
+    }
     return ret;
 }
 
@@ -80,8 +86,7 @@ IOReturn IOUSBController::DeviceRequest(IOUSBDevRequest *request, IOUSBCompletio
                                          USBDeviceAddress address, UInt32 endpointNumber,
                                          UInt32 noDataTimeout, UInt32 completionTimeout)
 {
-    /* Our UIM is fully synchronous - endpointNumber/timeout refinements
-     * this overload exists for in real Apple source aren't supported. */
+    /* Timeout propagation is wired in F3; forward synchronously for now. */
     return DeviceRequest(request, address, completion);
 }
 
@@ -99,6 +104,9 @@ IOReturn IOUSBController::DeviceRequest(IOUSBDevRequestDesc *request, USBDeviceA
      * pointer for pData; bounce it through a flat buffer since every UIM
      * we have works in terms of flat buffers, not IOMemoryDescriptors, for
      * control transfers. */
+    if (!request) return kIOReturnBadArgument;
+    request->wLenDone = 0;
+
     IOReturn ret;
     UInt32 len = request->wLength;
     void *buf = len ? IOMalloc(len) : NULL;
@@ -122,52 +130,84 @@ IOReturn IOUSBController::DeviceRequest(IOUSBDevRequestDesc *request, USBDeviceA
     ret = UIMDeviceRequest(&flat, address);
     IOLockUnlock(_reqLock);
 
-    if (len && (request->bmRequestType & 0x80) && request->pData && ret == kIOReturnSuccess)
+    if (flat.wLenDone > len)
+        flat.wLenDone = len;
+    if (len && (request->bmRequestType & 0x80) && request->pData && ret == kIOReturnSuccess && flat.wLenDone > 0)
         request->pData->writeBytes(0, buf, flat.wLenDone);
 
     request->wLenDone = flat.wLenDone;
     if (buf) IOFree(buf, len);
 
-    if (completion && completion->action)
-        (*completion->action)(completion->target, completion->parameter, ret, flat.wLenDone);
+    if (completion && completion->action && completion->action != &IOUSBSyncCompletion) {
+        UInt32 remaining = (request->wLength > flat.wLenDone)
+                               ? (UInt32)(request->wLength - flat.wLenDone)
+                               : 0;
+        (*completion->action)(completion->target, completion->parameter, ret, remaining);
+    }
     return ret;
 }
 
 IOReturn IOUSBController::Read(IOMemoryDescriptor *buffer, USBDeviceAddress address,
                                 Endpoint *endpoint, IOUSBCompletion *completion)
 {
-    IOReturn ret = UIMReadWrite(buffer, address, endpoint, false);
-    if (completion && completion->action)
-        (*completion->action)(completion->target, completion->parameter, ret,
-                               buffer ? (UInt32)buffer->getLength() : 0);
-    return ret;
+    return Read(buffer, address, endpoint, completion, 0, 0,
+                buffer ? buffer->getLength() : 0);
 }
 
 IOReturn IOUSBController::Read(IOMemoryDescriptor *buffer, USBDeviceAddress address,
                                 Endpoint *endpoint, IOUSBCompletion *completion,
                                 UInt32 noDataTimeout, UInt32 completionTimeout, IOByteCount reqCount)
 {
-    /* Our UIM is fully synchronous - the timeout/reqCount refinements this
-     * overload exists for in real Apple source (per-call timeout tuning,
-     * partial-length reads) aren't things any UIM we have supports. */
-    return Read(buffer, address, endpoint, completion);
+    IOByteCount effectiveReq = reqCount ? reqCount : (buffer ? buffer->getLength() : 0);
+    if (buffer && effectiveReq > buffer->getLength())
+        return kIOReturnBadArgument;
+
+    IOByteCount bytesDone = 0;
+    IOReturn ret = UIMReadWrite(buffer, address, endpoint, false, effectiveReq, &bytesDone);
+    if (bytesDone > effectiveReq)
+        bytesDone = effectiveReq;
+
+    if (completion && completion->action) {
+        if (completion->action == &IOUSBSyncCompletion) {
+            if (completion->parameter)
+                *(IOByteCount *)completion->parameter = bytesDone;
+        } else {
+            UInt32 remaining = (effectiveReq > bytesDone)
+                                   ? (UInt32)(effectiveReq - bytesDone)
+                                   : 0;
+            (*completion->action)(completion->target, completion->parameter, ret, remaining);
+        }
+    }
+    return ret;
 }
 
 IOReturn IOUSBController::Write(IOMemoryDescriptor *buffer, USBDeviceAddress address,
                                  Endpoint *endpoint, IOUSBCompletion *completion)
 {
-    IOReturn ret = UIMReadWrite(buffer, address, endpoint, true);
-    if (completion && completion->action)
-        (*completion->action)(completion->target, completion->parameter, ret,
-                               buffer ? (UInt32)buffer->getLength() : 0);
-    return ret;
+    return Write(buffer, address, endpoint, completion, 0, 0,
+                 buffer ? buffer->getLength() : 0);
 }
 
 IOReturn IOUSBController::Write(IOMemoryDescriptor *buffer, USBDeviceAddress address,
                                  Endpoint *endpoint, IOUSBCompletion *completion,
                                  UInt32 noDataTimeout, UInt32 completionTimeout, IOByteCount reqCount)
 {
-    return Write(buffer, address, endpoint, completion);
+    IOByteCount effectiveReq = reqCount ? reqCount : (buffer ? buffer->getLength() : 0);
+    if (buffer && effectiveReq > buffer->getLength())
+        return kIOReturnBadArgument;
+
+    IOByteCount bytesDone = 0;
+    IOReturn ret = UIMReadWrite(buffer, address, endpoint, true, effectiveReq, &bytesDone);
+    if (bytesDone > effectiveReq)
+        bytesDone = effectiveReq;
+
+    if (completion && completion->action && completion->action != &IOUSBSyncCompletion) {
+        UInt32 remaining = (effectiveReq > bytesDone)
+                               ? (UInt32)(effectiveReq - bytesDone)
+                               : 0;
+        (*completion->action)(completion->target, completion->parameter, ret, remaining);
+    }
+    return ret;
 }
 
 IOReturn IOUSBController::IsocIO(IOMemoryDescriptor *buffer, UInt64 frameStart, UInt32 numFrames,

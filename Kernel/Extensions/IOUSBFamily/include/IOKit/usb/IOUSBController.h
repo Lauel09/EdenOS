@@ -108,7 +108,8 @@ public:
     virtual IOReturn UIMDeviceRequest(IOUSBDevRequest *request, USBDeviceAddress address) = 0;
 
     virtual IOReturn UIMReadWrite(IOMemoryDescriptor *buffer, USBDeviceAddress address,
-                                   Endpoint *endpoint, bool isWrite) = 0;
+                                   Endpoint *endpoint, bool isWrite,
+                                   IOByteCount reqCount, IOByteCount *bytesDoneOut) = 0;
 
 protected:
     IOLock *_reqLock;

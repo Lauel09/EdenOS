@@ -45,7 +45,8 @@ public:
     virtual IOReturn UIMDeviceRequest(IOUSBDevRequest *request, USBDeviceAddress address) APPLE_KEXT_OVERRIDE;
 
     virtual IOReturn UIMReadWrite(IOMemoryDescriptor *buffer, USBDeviceAddress address,
-                                   Endpoint *endpoint, bool isWrite) APPLE_KEXT_OVERRIDE;
+                                   Endpoint *endpoint, bool isWrite,
+                                   IOByteCount reqCount, IOByteCount *bytesDoneOut) APPLE_KEXT_OVERRIDE;
 
 private:
     EdenXHCIPort *fPort;

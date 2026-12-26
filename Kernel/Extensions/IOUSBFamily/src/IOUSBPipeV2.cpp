@@ -116,7 +116,7 @@ IOUSBPipeV2::Read(UInt32 streamID, IOMemoryDescriptor *buffer,
     IOUSBCompletion *done = completion;
     if (!done) {
         if (bytesRead)
-            *bytesRead = reqCount;
+            *bytesRead = 0;
         tap.target = NULL;
         tap.action = &IOUSBSyncCompletion;
         tap.parameter = bytesRead;
