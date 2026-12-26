@@ -35,9 +35,10 @@ APPKIT_EXPORT NSString *const NSColorListDidChangeNotification;
 
 - (void)setColor:(NSColor *)color forKey:(NSString *)key;
 - (void)removeColorWithKey:(NSString *)key;
-- (void)insertColor:(NSColor *)color key:(NSString *)key atIndex:(unsigned)index;
+- (void)insertColor:(NSColor *)color key:(NSString *)key atIndex:(NSUInteger)index;
 
 - (BOOL)writeToFile:(NSString *)path;
+- (BOOL)writeToURL:(NSURL *)url error:(NSError **)error;
 - (void)removeFile;
 
 @end

@@ -64,9 +64,10 @@ typedef enum {
 typedef NSControlStateValue NSCellStateValue;
 
 typedef enum {
-    NSRegularControlSize,
-    NSSmallControlSize,
-    NSMiniControlSize
+    NSRegularControlSize = 0,
+    NSSmallControlSize = 1,
+    NSMiniControlSize = 2,
+    NSControlSizeLarge = 3
 } NSControlSize;
 
 typedef NSUInteger NSControlTint;

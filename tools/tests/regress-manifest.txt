@@ -16,6 +16,45 @@ tier0 | UNIT-HARMONY-DIAG   | host | sh tools/fleet/verify-code.sh --asan tools/
 tier0 | UNIT-SKYLIGHT-CSD   | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/csd_hitbox_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11 -lm
 tier0 | UNIT-SKYLIGHT-SWITCHER | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/switcher_state_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11
 tier0 | UNIT-SKYLIGHT-ZORDER | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/p1_live44_zorder_bleed_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11
+tier0 | UNIT-SKYLIGHT-P1-LIVE-80-MATH | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/p1_live80_compositor_math_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11 -lm
+tier0 | UNIT-SKYLIGHT-P1-LIVE-80-SHADOW | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/p1_live80_shadow_model_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11 -framework IOSurface -framework CoreFoundation -lm
+tier0 | UNIT-SKYLIGHT-P1-LIVE-80-WIRE | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/p1_live80_wire_validate_test.c CoreServices/cfprefsd/bplist.c -- -Iinclude -ICoreServices/SkyLightServer -ICoreServices/cfprefsd -std=c11 -lm
+tier0 | BUILD-HOST-CLANG | host | sh tools/tests/HB-BUILD-host-clang-gate.sh
+tier0 | APPKIT-1-constants | host | sh tools/tests/HB-APPKIT-1-constants-gate.sh --host-only
+tier0 | APPKIT-2-geometry | host | sh tools/tests/HB-APPKIT-2-geometry-gate.sh --host-only
+tier0 | APPKIT-2-control-gallery | host | sh tools/tests/HB-APPKIT-2-control-gallery-gate.sh --host-only
+tier0 | APPKIT-2-text | host | sh tools/tests/HB-APPKIT-2-text-gate.sh --host-only
+tier0 | APPKIT-2-controls | host | sh tools/tests/HB-APPKIT-2-controls-gate.sh --host-only
+tier0 | APPKIT-2-tree | host | sh tools/tests/HB-APPKIT-2-tree-gate.sh --host-only
+tier0 | APPKIT-2-values | host | sh tools/tests/HB-APPKIT-2-values-gate.sh --host-only
+tier0 | APPKIT-2-grid-slider | host | sh tools/tests/HB-APPKIT-2-grid-slider-gate.sh --host-only
+tier0 | APPKIT-2-text-api | host | sh tools/tests/HB-APPKIT-2-text-api-gate.sh --host-only
+tier0 | APPKIT-2-touchbar-combo | host | sh tools/tests/HB-APPKIT-2-touchbar-combo-gate.sh --host-only
+tier0 | APPKIT-2-layout-values | host | sh tools/tests/HB-APPKIT-2-layout-values-gate.sh --host-only
+tier0 | APPKIT-2-gesture-recognizers | host | sh tools/tests/HB-APPKIT-2-gesture-recognizers-gate.sh --host-only
+tier0 | APPKIT-2-accessibility-rotor | host | sh tools/tests/HB-APPKIT-2-accessibility-rotor-gate.sh --host-only
+tier0 | APPKIT-2-accessibility-chooser | host | sh tools/tests/HB-APPKIT-2-accessibility-chooser-gate.sh --host-only
+tier0 | APPKIT-2-text-alternatives | host | sh tools/tests/HB-APPKIT-2-text-alternatives-gate.sh --host-only
+tier0 | APPKIT-2-dictionary-key-value-pair | host | sh tools/tests/HB-APPKIT-2-dictionary-key-value-pair-gate.sh --host-only
+tier0 | APPKIT-2-collection-image-movie | host | sh tools/tests/HB-APPKIT-2-collection-image-movie-gate.sh --host-only
+tier0 | APPKIT-2-page-tab-window | host | sh tools/tests/HB-APPKIT-2-page-tab-window-gate.sh --host-only
+tier0 | APPKIT-2-panels-sheets-tabbing | host | sh tools/tests/HB-APPKIT-2-panels-sheets-tabbing-gate.sh --host-only
+tier0 | APPKIT-2-sharing-speech-color | host | sh tools/tests/HB-APPKIT-2-sharing-speech-color-gate.sh --host-only
+tier0 | APPKIT-2-text-content | host | sh tools/tests/HB-APPKIT-2-text-content-gate.sh --host-only
+tier0 | APPKIT-2-text-layout | host | sh tools/tests/HB-APPKIT-2-text-layout-gate.sh --host-only
+tier0 | APPKIT-2-insertion-indicator | host | sh tools/tests/HB-APPKIT-2-insertion-indicator-gate.sh --host-only
+tier0 | APPKIT-2-shadow-glyph-tab-list | host | sh tools/tests/HB-APPKIT-2-shadow-glyph-tab-list-gate.sh --host-only
+tier0 | APPKIT-2-tracking-sound-accessibility | host | sh tools/tests/HB-APPKIT-2-tracking-sound-accessibility-gate.sh --host-only
+tier0 | APPKIT-2-layout-items | host | sh tools/tests/HB-APPKIT-2-layout-items-gate.sh --host-only
+tier0 | APPKIT-2-layout-section | host | sh tools/tests/HB-APPKIT-2-layout-section-gate.sh --host-only
+tier0 | APPKIT-2-color-gradient-symbol | host | sh tools/tests/HB-APPKIT-2-color-gradient-symbol-gate.sh --host-only
+tier0 | APPKIT-2-cursor-drag-scrubber | host | sh tools/tests/HB-APPKIT-2-cursor-drag-scrubber-gate.sh --host-only
+tier0 | APPKIT-2-nonvisual-values | host | sh tools/tests/HB-APPKIT-2-nonvisual-values-gate.sh --host-only
+tier0 | APPKIT-2-texttable-help-toolbar | host | sh tools/tests/HB-APPKIT-2-texttable-help-toolbar-gate.sh --host-only
+tier0 | APPKIT-2-abi-encodings | host | sh tools/tests/HB-APPKIT-2-abi-encodings-gate.sh --host-only
+tier0 | METAL-3-apisurface | host | sh tools/tests/HB-METAL-3-apisurface-gate.sh --host-only
+tier0 | METAL-3-mtltrace | host | sh tools/tests/HB-METAL-3-mtltrace-gate.sh
+tier0 | METAL-air-ops | host | sh tools/tests/HB-METAL-air-ops-gate.sh --host-only
 tier0 | UNIT-SKYLIGHT-ALACRITTY | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/alacritty_chrome_crop_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11 -lm
 tier0 | UNIT-SKYLIGHT-BEACON | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/beacon_hotkey_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11
 tier0 | UNIT-SKYLIGHT-P2-LIVE-39-42-43 | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/p2_live39_42_43_skylight_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11
@@ -23,6 +62,7 @@ tier0 | UNIT-HIDD-P2-LIVE-43 | host | sh tools/fleet/verify-code.sh --asan tools
 tier0 | GUI-PROBES-HOST     | host | sh tools/tests/HB-GUI-probes-host-gate.sh --arch both
 tier0 | UNIT-FREEDOM-PRIV   | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/freedom/privacy_defaults_test.c -- -Iinclude -std=c11
 tier0 | UNIT-HARMONY-SHELL-UI | host | sh tools/tests/unittests/shell/hsui_unit_gate.sh
+tier0 | UNIT-DOCK-PART1     | host | sh tools/tests/unittests/dock/dock_unit_gate.sh
 tier0 | APP-0-HOST-REF      | host | sh tools/tests/desktop-e2e/app-score.sh --host-ref
 tier0 | P1-LIVE-71-swift-overlays-clean | host | sh tools/tests/HB-P1-LIVE-71-swift-overlays-clean-gate.sh
 
@@ -290,6 +330,42 @@ tier1 | APP-SHARED-KEYCHAIN-1 | arm64 | sh tools/tests/HB-APP-shared-keychain-ga
 tier1 | APP-COTEDITOR-FOUNDATION-7 | arm64 | sh tools/tests/HB-APP-coteditor-foundation-link-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-DARWIN-NOTIFY-1 | arm64 | sh tools/tests/HB-APP-shared-darwin-notify-gate.sh --arch {ARCH}
 tier1 | P1-LIVE-67-cpu-perf | arm64 | sh tools/tests/HB-P1-LIVE-67-cpu-perf-gate.sh --arch {ARCH}
+tier1 | P1-LIVE-80-compositor-math | arm64 | sh tools/tests/HB-P1-LIVE-80-compositor-math-gate.sh --arch {ARCH}
+tier1 | P1-LIVE-80-wire-validate | arm64 | sh tools/tests/HB-P1-LIVE-80-wire-validate-gate.sh --arch {ARCH}
+tier1 | APPKIT-1-constants | arm64 | sh tools/tests/HB-APPKIT-1-constants-gate.sh --arch {ARCH}
+tier1 | APPKIT-2-geometry | arm64 | sh tools/tests/HB-APPKIT-2-geometry-gate.sh --arch {ARCH}
+tier1 | APPKIT-2-control-gallery | arm64 | sh tools/tests/HB-APPKIT-2-control-gallery-gate.sh --arch {ARCH}
+tier1 | APPKIT-2-text | arm64 | sh tools/tests/HB-APPKIT-2-text-gate.sh --arch {ARCH}
+tier1 | APPKIT-2-controls | arm64 | sh tools/tests/HB-APPKIT-2-controls-gate.sh --arch {ARCH}
+tier1 | APPKIT-2-tree | arm64 | sh tools/tests/HB-APPKIT-2-tree-gate.sh --arch {ARCH}
+tier1 | APPKIT-2-values | arm64 | sh tools/tests/HB-APPKIT-2-values-gate.sh --arch {ARCH}
+tier1 | APPKIT-2-grid-slider | arm64 | sh tools/tests/HB-APPKIT-2-grid-slider-gate.sh --arch {ARCH}
+tier1 | APPKIT-2-text-api | arm64 | sh tools/tests/HB-APPKIT-2-text-api-gate.sh --arch {ARCH}
+tier1 | APPKIT-2-touchbar-combo | arm64 | sh tools/tests/HB-APPKIT-2-touchbar-combo-gate.sh --arch {ARCH}
+tier1 | APPKIT-2-layout-values | arm64 | sh tools/tests/HB-APPKIT-2-layout-values-gate.sh --arch {ARCH}
+tier1 | APPKIT-2-gesture-recognizers | arm64 | sh tools/tests/HB-APPKIT-2-gesture-recognizers-gate.sh --arch {ARCH}
+tier1 | APPKIT-2-accessibility-rotor | arm64 | sh tools/tests/HB-APPKIT-2-accessibility-rotor-gate.sh --arch {ARCH}
+tier1 | APPKIT-2-accessibility-chooser | arm64 | sh tools/tests/HB-APPKIT-2-accessibility-chooser-gate.sh --arch {ARCH}
+tier1 | APPKIT-2-text-alternatives | arm64 | sh tools/tests/HB-APPKIT-2-text-alternatives-gate.sh --arch {ARCH}
+tier1 | APPKIT-2-dictionary-key-value-pair | arm64 | sh tools/tests/HB-APPKIT-2-dictionary-key-value-pair-gate.sh --arch {ARCH}
+tier1 | APPKIT-2-collection-image-movie | arm64 | sh tools/tests/HB-APPKIT-2-collection-image-movie-gate.sh --arch {ARCH}
+tier1 | APPKIT-2-page-tab-window | arm64 | sh tools/tests/HB-APPKIT-2-page-tab-window-gate.sh --arch {ARCH}
+tier1 | APPKIT-2-panels-sheets-tabbing | arm64 | sh tools/tests/HB-APPKIT-2-panels-sheets-tabbing-gate.sh --arch {ARCH}
+tier1 | APPKIT-2-sharing-speech-color | arm64 | sh tools/tests/HB-APPKIT-2-sharing-speech-color-gate.sh --arch {ARCH}
+tier1 | APPKIT-2-text-content | arm64 | sh tools/tests/HB-APPKIT-2-text-content-gate.sh --arch {ARCH}
+tier1 | APPKIT-2-text-layout | arm64 | sh tools/tests/HB-APPKIT-2-text-layout-gate.sh --arch {ARCH}
+tier1 | APPKIT-2-insertion-indicator | arm64 | sh tools/tests/HB-APPKIT-2-insertion-indicator-gate.sh --arch {ARCH}
+tier1 | APPKIT-2-shadow-glyph-tab-list | arm64 | sh tools/tests/HB-APPKIT-2-shadow-glyph-tab-list-gate.sh --arch {ARCH}
+tier1 | APPKIT-2-tracking-sound-accessibility | arm64 | sh tools/tests/HB-APPKIT-2-tracking-sound-accessibility-gate.sh --arch {ARCH}
+tier1 | APPKIT-2-layout-items | arm64 | sh tools/tests/HB-APPKIT-2-layout-items-gate.sh --arch {ARCH}
+tier1 | APPKIT-2-layout-section | arm64 | sh tools/tests/HB-APPKIT-2-layout-section-gate.sh --arch {ARCH}
+tier1 | APPKIT-2-color-gradient-symbol | arm64 | sh tools/tests/HB-APPKIT-2-color-gradient-symbol-gate.sh --arch {ARCH}
+tier1 | APPKIT-2-cursor-drag-scrubber | arm64 | sh tools/tests/HB-APPKIT-2-cursor-drag-scrubber-gate.sh --arch {ARCH}
+tier1 | APPKIT-2-nonvisual-values | arm64 | sh tools/tests/HB-APPKIT-2-nonvisual-values-gate.sh --arch {ARCH}
+tier1 | APPKIT-2-texttable-help-toolbar | arm64 | sh tools/tests/HB-APPKIT-2-texttable-help-toolbar-gate.sh --arch {ARCH}
+tier1 | APPKIT-2-abi-encodings | arm64 | sh tools/tests/HB-APPKIT-2-abi-encodings-gate.sh --arch {ARCH}
+tier1 | METAL-3-apisurface | arm64 | sh tools/tests/HB-METAL-3-apisurface-gate.sh --arch {ARCH}
+tier1 | METAL-air-ops | arm64 | sh tools/tests/HB-METAL-air-ops-gate.sh --arch {ARCH}
 tier1 | APP-FIREFOX-4-workspace-ax | arm64 | sh tools/tests/HB-APP-firefox-4-workspace-ax-gate.sh --arch {ARCH}
 tier1 | APP-TRANSMISSION-10 | arm64 | sh tools/tests/HB-APP-transmission-10-nsurl-cfurl-gate.sh --arch {ARCH}
 tier1 | APP-TRANSMISSION-11 | arm64 | sh tools/tests/HB-APP-transmission-11-urlrequest-gate.sh --arch {ARCH}
@@ -341,4 +417,5 @@ tier0 | UNIT-SKYLIGHT-NOTIFY-TOPICS | host | sh tools/fleet/verify-code.sh --asa
 tier0 | UNIT-SKYLIGHT-SHIELD-STATE | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/shield_state_notify_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11
 tier0 | UNIT-SKYLIGHT-WIN-INFO-OWNER | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/win_info_owner_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11
 tier0 | UNIT-COREWLAN-IPC-TIMEOUT | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/corewlan/corewlan_ipc_timeout_test.c -- -IFrameworks/CoreWLAN -std=c11 -lpthread
+tier1 | SKYLIGHT-input-grab-rect-live | arm64 | sh tools/tests/HB-SKYLIGHT-input-grab-rect-live-gate.sh --arch {ARCH}
 tier0 | UNIT-SYSTEMUISERVER | host | sh tools/tests/unittests/systemuiserver/sui_unit_gate.sh

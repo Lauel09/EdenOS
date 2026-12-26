@@ -1,53 +1,103 @@
-/* Copyright (c) 2006-2007 Christopher J. W. Lloyd
+/* SPDX-License-Identifier: MPL-2.0 */
+/* NSGlyphInfo implementation. */
+#import "NSGlyphInfo.h"
 
-Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
-
-#import <AppKit/NSGlyphInfo.h>
-#import <AppKit/NSRaise.h>
+@interface NSGlyphInfo (EdenPrivate)
+- (instancetype)initWithIdentifier:(NSUInteger)identifier
+                        collection:(NSCharacterCollection)collection
+                         glyphName:(nullable NSString *)glyphName
+                        baseString:(nullable NSString *)baseString;
+- (instancetype)initWithCharacterIdentifier:(NSUInteger)identifier
+                                 collection:(NSCharacterCollection)collection
+                                  glyphName:(nullable NSString *)glyphName;
+@end
 
 @implementation NSGlyphInfo
 
--initWithCharacterIdentifier:(unsigned int)identifier collection:(NSCharacterCollection)collection glyphName:(NSString *)glyphName {
-   _identifier=identifier;
-   _collection=collection;
-   _glyphName=[glyphName copy];
-   return self;
+- (instancetype)initWithIdentifier:(NSUInteger)identifier
+                        collection:(NSCharacterCollection)collection
+                         glyphName:(NSString *)glyphName
+                        baseString:(NSString *)baseString {
+    self = [super init];
+    if (self != nil) {
+        _identifier = identifier;
+        _collection = collection;
+        _glyphName = [glyphName copy];
+        _baseString = [baseString copy];
+    }
+    return self;
 }
 
--(void)dealloc {
-   [_glyphName release];
-   [super dealloc];
+- (instancetype)initWithCharacterIdentifier:(NSUInteger)identifier
+                                 collection:(NSCharacterCollection)collection
+                                  glyphName:(NSString *)glyphName {
+    return [self initWithIdentifier:identifier
+                         collection:collection
+                          glyphName:glyphName
+                         baseString:nil];
 }
 
-+(NSGlyphInfo *)glyphInfoWithCharacterIdentifier:(unsigned int)identifier collection:(NSCharacterCollection)collection baseString:(NSString *)baseString {
-   NSUnimplementedMethod();
-   return nil;
+- (void)dealloc {
+    [_glyphName release];
+    [_baseString release];
+    [super dealloc];
 }
 
-+(NSGlyphInfo *)glyphInfoWithGlyph:(NSGlyph)glyph forFont:(NSFont *)font baseString:(NSString *)baseString {
-   NSUnimplementedMethod();
-   return nil;
++ (NSGlyphInfo *)glyphInfoWithCharacterIdentifier:(NSUInteger)identifier
+                                       collection:(NSCharacterCollection)collection
+                                       baseString:(NSString *)baseString {
+    return [[[self alloc] initWithIdentifier:identifier
+                                 collection:collection
+                                  glyphName:nil
+                                 baseString:baseString] autorelease];
 }
 
-+(NSGlyphInfo *)glyphInfoWithGlyphName:(NSString *)glyphName forFont:(NSFont *)font baseString:(NSString *)baseString {
-   NSUnimplementedMethod();
-   return nil;
++ (NSGlyphInfo *)glyphInfoWithGlyph:(NSGlyph)glyph
+                            forFont:(NSFont *)font
+                         baseString:(NSString *)baseString {
+    (void)glyph;
+    if (font == nil)
+        return nil;
+    return [[[self alloc] initWithIdentifier:0
+                                 collection:NSIdentityMappingCharacterCollection
+                                  glyphName:nil
+                                 baseString:baseString] autorelease];
 }
 
--(unsigned int)characterIdentifier {
-   return _identifier;
++ (NSGlyphInfo *)glyphInfoWithGlyphName:(NSString *)glyphName
+                                forFont:(NSFont *)font
+                             baseString:(NSString *)baseString {
+    if (font == nil || glyphName == nil || [glyphName length] == 0)
+        return nil;
+    return [[[self alloc] initWithIdentifier:0
+                                 collection:NSIdentityMappingCharacterCollection
+                                  glyphName:glyphName
+                                 baseString:baseString] autorelease];
 }
 
--(NSCharacterCollection)characterCollection {
-   return _collection;
+- (CGGlyph)glyphID {
+    return 0;
 }
 
--(NSString *)glyphName {
-   return _glyphName;
+- (NSString *)baseString {
+    return _baseString;
+}
+
+- (NSString *)glyphName {
+    return _glyphName;
+}
+
+- (NSUInteger)characterIdentifier {
+    return _identifier;
+}
+
+- (NSCharacterCollection)characterCollection {
+    return _collection;
+}
+
+- (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
+    return [self retain];
 }
 
 @end

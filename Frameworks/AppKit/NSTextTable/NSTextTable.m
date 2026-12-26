@@ -10,36 +10,64 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @implementation NSTextTable
 
--(unsigned)numberOfColumns {
-   return _numberOfColumns;
+- (id)copyWithZone:(NSZone *)zone {
+    NSTextTable *copy = [[NSTextTable allocWithZone:zone] init];
+    if (copy == nil)
+        return nil;
+    NSUInteger i, j;
+    copy->_verticalAlignment = _verticalAlignment;
+    copy->_contentWidth = _contentWidth;
+    copy->_contentWidthValueType = _contentWidthValueType;
+    for (i = 0; i <= (NSUInteger)NSTextBlockMaximumHeight; i++) {
+        copy->_dimensionValues[i] = _dimensionValues[i];
+        copy->_dimensionValueTypes[i] = _dimensionValueTypes[i];
+    }
+    for (i = 0; i < 3; i++) {
+        for (j = 0; j <= (NSUInteger)NSMaxYEdge; j++) {
+            copy->_layerWidths[i][j] = _layerWidths[i][j];
+            copy->_layerValueTypes[i][j] = _layerValueTypes[i][j];
+        }
+    }
+    copy->_backgroundColor = [_backgroundColor retain];
+    for (j = 0; j <= (NSUInteger)NSMaxYEdge; j++)
+        copy->_borderColors[j] = [_borderColors[j] retain];
+    copy->_numberOfColumns = _numberOfColumns;
+    copy->_collapsesBorders = _collapsesBorders;
+    copy->_hidesEmptyCells = _hidesEmptyCells;
+    copy->_layoutAlgorithm = _layoutAlgorithm;
+    return copy;
 }
 
--(BOOL)collapsesBorders {
-   return _collapsesBorders;
+- (NSUInteger)numberOfColumns {
+    return _numberOfColumns;
 }
 
--(BOOL)hidesEmptyCells {
-   return _hidesEmptyCells;
+- (BOOL)collapsesBorders {
+    return _collapsesBorders;
 }
 
--(NSTextTableLayoutAlgorithm)layoutAlgorithm {
-   return _layoutAlgorithm;
+- (BOOL)hidesEmptyCells {
+    return _hidesEmptyCells;
 }
 
--(void)setNumberOfColumns:(unsigned)numberOfColumns {
-   _numberOfColumns=numberOfColumns;
+- (NSTextTableLayoutAlgorithm)layoutAlgorithm {
+    return _layoutAlgorithm;
 }
 
--(void)setCollapsesBorders:(BOOL)yorn {
-   _collapsesBorders=yorn;
+- (void)setNumberOfColumns:(NSUInteger)numberOfColumns {
+    _numberOfColumns = numberOfColumns;
 }
 
--(void)setHidesEmptyCells:(BOOL)yorn {
-   _hidesEmptyCells=yorn;
+- (void)setCollapsesBorders:(BOOL)yorn {
+    _collapsesBorders = yorn;
 }
 
--(void)setLayoutAlgorithm:(NSTextTableLayoutAlgorithm)algorithm {
-   _layoutAlgorithm=algorithm;
+- (void)setHidesEmptyCells:(BOOL)yorn {
+    _hidesEmptyCells = yorn;
+}
+
+- (void)setLayoutAlgorithm:(NSTextTableLayoutAlgorithm)algorithm {
+    _layoutAlgorithm = algorithm;
 }
 
 @end

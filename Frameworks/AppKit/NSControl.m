@@ -21,6 +21,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSView+AutoLayout.h>
 #include <math.h>
 
+@interface NSCell (EdenStoredStringValue)
+-(NSString *)_edenStoredStringValue;
+@end
+
 NSString * const NSControlTextDidBeginEditingNotification=@"NSControlTextDidBeginEditingNotification";
 NSString * const NSControlTextDidChangeNotification=@"NSControlTextDidChangeNotification";
 NSString * const NSControlTextDidEndEditingNotification=@"NSControlTextDidEndEditingNotification";
@@ -215,6 +219,16 @@ static NSMutableDictionary *cellClassDictionary = nil;
    [self setNeedsDisplay:YES];
 }
 
+-(NSControlSize)controlSize {
+   return [_cell controlSize];
+}
+
+-(void)setControlSize:(NSControlSize)size {
+   [_cell setControlSize:size];
+   [self invalidateIntrinsicContentSize];
+   [self setNeedsDisplay:YES];
+}
+
 -(void)setImage:(NSImage *)image {
    [[self cell] setImage:image];
    [self setNeedsDisplay:YES];
@@ -269,47 +283,86 @@ static NSMutableDictionary *cellClassDictionary = nil;
    [self setNeedsDisplay:YES];
 }
 
+-(void)_syncEditorAfterValueChangeFromLength:(NSUInteger)oldLength
+                                    selection:(NSRange)oldSelection {
+    if (_currentEditor == nil)
+        return;
+    NSString *string = [[self selectedCell] _edenStoredStringValue];
+    if (string == nil)
+        string = @"";
+    [_currentEditor setString:string];
+    NSUInteger newLength = [string length];
+    NSRange newSelection;
+    if (NSEqualRanges(oldSelection, NSMakeRange(0, oldLength))) {
+        newSelection = NSMakeRange(0, newLength);
+    } else {
+        NSUInteger location = oldSelection.location;
+        if (location == NSNotFound || location > newLength)
+            location = newLength;
+        NSUInteger length = oldSelection.length;
+        NSUInteger available = newLength - location;
+        if (length > available)
+            length = available;
+        newSelection = NSMakeRange(location, length);
+    }
+    [_currentEditor setSelectedRange:newSelection];
+}
+
 -(void)setObjectValue:(id <NSCopying>)object {
-    [self abortEditing];
+    NSUInteger oldLength = _currentEditor ? [[_currentEditor string] length] : 0;
+    NSRange oldSelection = _currentEditor ? [_currentEditor selectedRange] : NSMakeRange(0, 0);
     [(NSCell *)[self selectedCell] setObjectValue:object];
+    [self _syncEditorAfterValueChangeFromLength:oldLength selection:oldSelection];
     [self invalidateIntrinsicContentSize];
     [self setNeedsDisplay:YES];
 }
 
 -(void)setStringValue:(NSString *)value {
-    [self abortEditing];
+    NSUInteger oldLength = _currentEditor ? [[_currentEditor string] length] : 0;
+    NSRange oldSelection = _currentEditor ? [_currentEditor selectedRange] : NSMakeRange(0, 0);
     [[self selectedCell] setStringValue:value];
+    [self _syncEditorAfterValueChangeFromLength:oldLength selection:oldSelection];
     [self invalidateIntrinsicContentSize];
     [self setNeedsDisplay:YES];
 }
 
 -(void)setIntValue:(int)value {
-    [self abortEditing];
+    NSUInteger oldLength = _currentEditor ? [[_currentEditor string] length] : 0;
+    NSRange oldSelection = _currentEditor ? [_currentEditor selectedRange] : NSMakeRange(0, 0);
     [[self selectedCell] setIntValue:value];
+    [self _syncEditorAfterValueChangeFromLength:oldLength selection:oldSelection];
     [self setNeedsDisplay:YES];
 }
 
 -(void)setFloatValue:(float)value {
-    [self abortEditing];
+    NSUInteger oldLength = _currentEditor ? [[_currentEditor string] length] : 0;
+    NSRange oldSelection = _currentEditor ? [_currentEditor selectedRange] : NSMakeRange(0, 0);
     [[self selectedCell] setFloatValue:value];
+    [self _syncEditorAfterValueChangeFromLength:oldLength selection:oldSelection];
     [self setNeedsDisplay:YES];
 }
 
 -(void)setDoubleValue:(double)value {
-    [self abortEditing];
+    NSUInteger oldLength = _currentEditor ? [[_currentEditor string] length] : 0;
+    NSRange oldSelection = _currentEditor ? [_currentEditor selectedRange] : NSMakeRange(0, 0);
     [[self selectedCell] setDoubleValue:value];
+    [self _syncEditorAfterValueChangeFromLength:oldLength selection:oldSelection];
     [self setNeedsDisplay:YES];
 }
 
 -(void)setIntegerValue:(NSInteger)value {
-    [self abortEditing];
+    NSUInteger oldLength = _currentEditor ? [[_currentEditor string] length] : 0;
+    NSRange oldSelection = _currentEditor ? [_currentEditor selectedRange] : NSMakeRange(0, 0);
     [[self selectedCell] setIntegerValue:value];
+    [self _syncEditorAfterValueChangeFromLength:oldLength selection:oldSelection];
     [self setNeedsDisplay:YES];
 }
 
 -(void)setAttributedStringValue:(NSAttributedString *)value {
-    [self abortEditing];
+    NSUInteger oldLength = _currentEditor ? [[_currentEditor string] length] : 0;
+    NSRange oldSelection = _currentEditor ? [_currentEditor selectedRange] : NSMakeRange(0, 0);
     [[self selectedCell] setAttributedStringValue:value];
+    [self _syncEditorAfterValueChangeFromLength:oldLength selection:oldSelection];
     [self invalidateIntrinsicContentSize];
     [self setNeedsDisplay:YES];
 }
@@ -430,6 +483,7 @@ static NSMutableDictionary *cellClassDictionary = nil;
 }
 
 -(BOOL)abortEditing {
+   BOOL wasEditing=(_currentEditor!=nil);
    if(_currentEditor!=nil){
 // this may be invalid after endEditingFor: if we dont retain it
     NSView *superview=[[[_currentEditor superview] retain] autorelease];
@@ -445,7 +499,7 @@ static NSMutableDictionary *cellClassDictionary = nil;
     [_currentEditor release];
     _currentEditor=nil;
    }
-   return NO;
+   return wasEditing;
 }
 
 -(void)calcSize {
@@ -509,7 +563,6 @@ static NSMutableDictionary *cellClassDictionary = nil;
 -(void)textDidChange:(NSNotification *)note {
    if([note object]!=_currentEditor)
     return;
-
 // FIX, Add formatter logic here
    [[self selectedCell] setStringValue:[[note object] string]];
 

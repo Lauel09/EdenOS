@@ -12,6 +12,10 @@
 # While ../build/gui-gate/paused exists, UI code needs only a --build-only pass: the user checks
 # the live desktop by hand. Delete that file to require the full gate again.
 #
+# A branch whose UI code and existing headers are exactly those of the main it includes has
+# nothing of its own to prove, so merging main into it needs no pass. A branch with UI changes
+# of its own still needs one for the merged result.
+#
 # Usage:
 #   gui-evidence.sh snapshot                      print "<blob> <path>" for the working tree
 #   gui-evidence.sh record <gui|build> <snapshot> store a pass (called by the gate only)
@@ -23,7 +27,10 @@ set -eu
 
 ROOT=$(git rev-parse --show-toplevel)
 cd "$ROOT"
-STORE="${EDEN_GUI_EVIDENCE_DIR:-$ROOT/../build/gui-gate/passed}"
+# tracks have their own ../build; other worktrees share the one of the main checkout
+BUILD="$ROOT/../build"
+[ -d "$BUILD" ] || BUILD="$(cd "$(git rev-parse --git-common-dir)/.." && pwd -P)/../build"
+STORE="${EDEN_GUI_EVIDENCE_DIR:-$BUILD/gui-gate/passed}"
 GATE="sh tools/tests/HB-GUI-interact-gate.sh --arch arm64"
 
 GUI_DIRS="CoreServices/SkyLightServer CoreServices/Dock CoreServices/SystemUIServer
@@ -81,7 +88,7 @@ check() {
     awk 'NR==FNR{k[$0]=1;next} {p=$0; sub(/^[^ ]+ /,"",p)} p in k' "$T/hdr" "$T/want" > "$T/whdr"
     rc=0
     LEVELS="gui" HOW="(about 2 min): $GATE"
-    [ ! -f "$ROOT/../build/gui-gate/paused" ] || { LEVELS="gui build" HOW="(under 1 min): $GATE --build-only"; }
+    [ ! -f "$BUILD/gui-gate/paused" ] || { LEVELS="gui build" HOW="(under 1 min): $GATE --build-only"; }
     if [ -s "$T/wgui" ]; then
         M=$(uncovered "$T/wgui" "$LEVELS")
         [ -z "$M" ] || { rc=1; printf 'No desktop-gate pass covers this UI code:\n%s\nRun %s\n' "$M" "$HOW" >&2; }
@@ -111,6 +118,25 @@ sys.exit(0 if ok and all(f in main for f in have if gui.search(f)) else 1)
 PY
 }
 
+# same_ui_as_main <--cached|commit> <commit>...: true if that tree has the UI code and the
+# existing headers of the newest main commit that one of the listed commits includes.
+same_ui_as_main() {
+    tree=$1
+    shift
+    for c in "$@"; do
+        base=$(git merge-base origin/main "$c" 2>/dev/null) || continue
+        if [ "$tree" = --cached ]; then
+            diff=$(git diff --cached --raw --no-renames --no-abbrev "$base") || continue
+        else
+            diff=$(git diff --raw --no-renames --no-abbrev "$base" "$tree") || continue
+        fi
+        own=$(printf '%s\n' "$diff" | cut -f2- | gui_only
+              printf '%s\n' "$diff" | awk -F'\t' '$1 !~ /A$/' | cut -f2- | hdr_only)
+        [ -n "$own" ] || return 0
+    done
+    return 1
+}
+
 raw() { awk -F'\t' '{split($1,a," "); print a[5], a[4], $2}'; }
 
 case "${1:-}" in
@@ -123,7 +149,12 @@ case "${1:-}" in
         ;;
     has) [ -f "$STORE/$2/$(git hash-object "$3")" ] ;;
     on-main) on_main "$2" ;;
-    check-staged) git diff --cached --raw --no-renames --no-abbrev | raw | check ;;
-    check-range) git diff --raw --no-renames --no-abbrev "$2" "$3" | raw | check ;;
-    *) sed -n '2,22p' "$0" >&2; exit 2 ;;
+    check-staged)
+        # shellcheck disable=SC2046
+        ! same_ui_as_main --cached HEAD $(git rev-parse -q --verify MERGE_HEAD || true) || exit 0
+        git diff --cached --raw --no-renames --no-abbrev | raw | check ;;
+    check-range)
+        ! same_ui_as_main "$3" "$3" || exit 0
+        git diff --raw --no-renames --no-abbrev "$2" "$3" | raw | check ;;
+    *) sed -n '2,26p' "$0" >&2; exit 2 ;;
 esac

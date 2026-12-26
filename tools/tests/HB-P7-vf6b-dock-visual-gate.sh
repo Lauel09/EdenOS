@@ -60,9 +60,11 @@ TC="$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xcto
 # Select a working clang-17 Mach-O binary (guards against wrapper scripts).
 CLANG_BIN="$TC/usr/bin/clang"
 if ! file -L "$CLANG_BIN" 2>/dev/null | grep -q "Mach-O"; then
-    if [ -x "$BUILD/llvm-x86_64/bin/clang-17" ]; then
-        CLANG_BIN="$BUILD/llvm-x86_64/bin/clang-17"
-    fi
+    for host_arch in "$(uname -m)" x86_64; do
+        [ -x "$BUILD/llvm-$host_arch/bin/clang-17" ] || continue
+        CLANG_BIN="$BUILD/llvm-$host_arch/bin/clang-17"
+        break
+    done
 fi
 
 SDK_ARM64="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-arm64.sdk"
@@ -144,6 +146,8 @@ build_and_stage() {
         -I"$ROOT/CoreServices/Dock" \
         -I"$ROOT/CoreServices/SkyLightServer" \
         -I"$ROOT/Frameworks" \
+        -I"$ROOT/include" \
+        -I"$sysroot/usr/include" \
         -iframework "$sdk/System/Library/Frameworks" \
         -iframework "$sysroot/System/Library/Frameworks" \
         -iframework "$sysroot/System/Library/PrivateFrameworks" \
@@ -153,8 +157,9 @@ build_and_stage() {
         -F"$sysroot/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks" \
         -F"$sysroot/System/Library/PrivateFrameworks" \
         -o "$dock_bin" \
-        "$ROOT/CoreServices/Dock/main.m" \
-        -lSystem -lobjc -lpthread \
+        "$ROOT/CoreServices/Dock"/*.m \
+        "$ROOT/CoreServices/Dock"/*.c \
+        -lHarmonyShellUI -lSystem -lobjc -lpthread \
         -framework Foundation -framework CoreFoundation -framework CoreGraphics \
         -framework CoreText -framework CoreUI \
         -framework IOSurface -framework IOKit -framework SkyLight \

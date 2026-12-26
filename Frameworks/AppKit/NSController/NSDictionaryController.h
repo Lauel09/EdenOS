@@ -10,6 +10,14 @@
 
 @class NSDictionary;
 
+@interface NSDictionaryControllerKeyValuePair : NSObject
+@property (nullable, copy) NSString *key;
+@property (nullable, strong) id value;
+@property (nullable, copy) NSString *localizedKey;
+@property (readonly, getter=isExplicitlyIncluded) BOOL explicitlyIncluded;
+@end
+
+
 @interface NSDictionaryController : NSArrayController {
     NSDictionary *_contentDictionary;
     id _includedKeys;

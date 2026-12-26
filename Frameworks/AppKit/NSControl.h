@@ -59,6 +59,8 @@ APPKIT_EXPORT NSString *const NSControlTextDidEndEditingNotification;
 - (void)setAction:(SEL)action;
 - (void)setTag:(int)tag;
 - (void)setFont:(NSFont *)font;
+- (NSControlSize)controlSize;
+- (void)setControlSize:(NSControlSize)size;
 - (void)setImage:(NSImage *)image;
 - (void)setAlignment:(NSTextAlignment)alignment;
 - (void)setFloatingPointFormat:(BOOL)fpp left:(unsigned)left right:(unsigned)right;

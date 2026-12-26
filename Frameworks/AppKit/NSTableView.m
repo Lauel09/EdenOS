@@ -25,7 +25,9 @@ NSString *const NSTableViewSelectionDidChangeNotification = @"NSTableViewSelecti
 NSString *const NSTableViewColumnDidMoveNotification = @"NSTableViewColumnDidMoveNotification";
 NSString *const NSTableViewColumnDidResizeNotification = @"NSTableViewColumnDidResizeNotification";
 
-const float NSTableViewDefaultRowHeight = 17.0f;
+const float NSTableViewDefaultRowHeight = 24.0f;
+
+static const CGFloat kEdenTableHeaderHeight = 28.0;
 
 static const NSUInteger kEdenMaxReusePoolPerIdentifier = 32;
 static const NSUInteger kEdenMaxRowViewReusePool = 32;
@@ -158,7 +160,7 @@ static const NSUInteger kEdenMaxRowViewReusePool = 32;
     _allowsEmptySelection = YES;
     _allowsColumnSelection = YES;
 
-    _headerView = [[NSTableHeaderView alloc] initWithFrame:NSMakeRect(0, 0, [self bounds].size.width, _standardRowHeight + _intercellSpacing.height)];
+    _headerView = [[NSTableHeaderView alloc] initWithFrame:NSMakeRect(0, 0, [self bounds].size.width, kEdenTableHeaderHeight)];
     [_headerView setTableView:self];
 
     _cornerView = [[NSTableCornerView alloc] initWithFrame:NSMakeRect(0, 0, _standardRowHeight, _standardRowHeight)];

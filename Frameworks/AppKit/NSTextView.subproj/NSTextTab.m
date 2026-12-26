@@ -40,13 +40,32 @@ NSString *NSTabColumnTerminatorsAttributeName = @"NSTabColumnTerminatorsAttribut
             }
             break;
     }
-    return [self initWithType: type location: location];
+    self = [self initWithType:type location:location];
+    if (self != nil) {
+        [_options release];
+        _options = [options copy];
+    }
+    return self;
 }
 
--initWithType:(NSTextTabType)type location:(float)location {
-   _type=type;
-   _location=location;
+-initWithType:(NSTextTabType)type location:(CGFloat)location {
+   self = [super init];
+   if (self != nil) {
+      _type=type;
+      _location=location;
+      if (type == NSDecimalTabStopType) {
+         _options = [[NSDictionary alloc] initWithObjectsAndKeys:
+            [NSCharacterSet decimalDigitCharacterSet], NSTabColumnTerminatorsAttributeName, nil];
+      } else {
+         _options = [[NSDictionary alloc] init];
+      }
+   }
    return self;
+}
+
+- (void)dealloc {
+   [_options release];
+   [super dealloc];
 }
 
 - (id)initWithCoder:(NSCoder *)aDecoder
@@ -54,7 +73,7 @@ NSString *NSTabColumnTerminatorsAttributeName = @"NSTabColumnTerminatorsAttribut
 	if ((self = [super init])) {
 		if ([aDecoder isKindOfClass: [NSKeyedUnarchiver class]]) {
 			_type = [aDecoder decodeIntForKey: @"Type"];
-			_location = [aDecoder decodeFloatForKey: @"Location"];
+			_location = [aDecoder decodeDoubleForKey: @"Location"];
 		} else {
 			NSUnimplementedMethod();
 			[self release];
@@ -68,7 +87,7 @@ NSString *NSTabColumnTerminatorsAttributeName = @"NSTabColumnTerminatorsAttribut
 {
 	if ([aCoder isKindOfClass: [NSKeyedArchiver class]]) {
 		[aCoder encodeInt: _type forKey: @"Type"];
-		[aCoder encodeFloat: _location forKey: @"Location"];
+		[aCoder encodeDouble: _location forKey: @"Location"];
 	} else {
 		NSUnimplementedMethod();
 	}
@@ -93,7 +112,7 @@ NSString *NSTabColumnTerminatorsAttributeName = @"NSTabColumnTerminatorsAttribut
             alignment = NSCenterTextAlignment;
             break;
         case NSDecimalTabStopType:
-            alignment = NSRightTextAlignment;
+            alignment = NSNaturalTextAlignment;
             break;
     }
     
@@ -101,14 +120,14 @@ NSString *NSTabColumnTerminatorsAttributeName = @"NSTabColumnTerminatorsAttribut
 }
 
 -(NSDictionary *)options {
-    return [NSDictionary dictionary];
+    return _options != nil ? _options : [NSDictionary dictionary];
 }
 
 -(NSTextTabType)tabStopType {
    return _type;
 }
 
--(float)location {
+-(CGFloat)location {
    return _location;
 }
 

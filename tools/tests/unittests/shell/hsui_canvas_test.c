@@ -29,6 +29,7 @@
 #include <string.h>
 
 #include "HSUICanvas.h"
+#include <eden/HarmonyMetrics.h>
 
 #define HSUIColorMake HSUIColorFromRGBA8
 
@@ -369,6 +370,134 @@ static void test_symbol_lru_cache(void) {
     free(buf);
 }
 
+static void test_classic_bevel_corners_and_pixel_alignment(void) {
+    const double scales[3] = {1.0, 1.5, 2.0};
+    const double origins[2] = {12.0, 12.5};
+    const double radii[3] = {12.0, 6.0, 0.0};
+
+    /* Distinct fill, border, top highlight (green-tinted), and bottom shadow (blue-tinted)
+     * so we can verify every pixel unambiguously at 1x, 1.5x, and 2x. */
+    HSUIColor canvasBg = HSUIColorMake(20, 20, 20, 255);
+    HSUIColor fillCol = HSUIColorMake(128, 128, 128, 255);
+    HSUIColor borderCol = HSUIColorMake(40, 40, 40, 255);
+    HSUIColor topHi = HSUIColorMake(128, 255, 128, 255); /* bright green delta */
+    HSUIColor botSh = HSUIColorMake(128, 128, 255, 255); /* bright blue delta */
+
+    for (int s = 0; s < 3; s++) {
+        double sc = scales[s];
+        int32_t insetPx = (int32_t)ceil(1.0 * sc);
+
+        for (int o = 0; o < 2; o++) {
+            for (int rIdx = 0; rIdx < 3; rIdx++) {
+                double radPt = radii[rIdx];
+                HSUIRectPt rect = HSUIRectMake(origins[o], origins[o] + 1.0, 100.0, 48.0);
+                int32_t W = hm_pt_to_px(140.0, sc);
+                int32_t H = hm_pt_to_px(80.0, sc);
+                uint8_t *buf = (uint8_t *)calloc((size_t)H, (size_t)W * 4u);
+                assert(buf != NULL);
+
+                HSUICanvas c;
+                assert(HSUICanvasInit(&c, buf, W, H, (size_t)W * 4u, sc));
+
+                /* Test both draw orders: bevel-after-stroke (HSUIControls) and
+                 * bevel-before-stroke (SUIAppearancePopover / SUIClockPopover). */
+                for (int order = 0; order < 2; order++) {
+                    HSUICanvasClear(&c, canvasBg);
+                    HSUICanvasFillRoundedRectPt(&c, rect, radPt, fillCol);
+                    if (order == 0) {
+                        HSUICanvasStrokeRoundedRectPt(&c, rect, radPt, 1.0, borderCol);
+                        HSUICanvasDrawClassicBevelPt(&c, rect, radPt, topHi, botSh);
+                    } else {
+                        HSUICanvasDrawClassicBevelPt(&c, rect, radPt, topHi, botSh);
+                        HSUICanvasStrokeRoundedRectPt(&c, rect, radPt, 1.0, borderCol);
+                    }
+
+                    int32_t x0 = hm_pt_to_px(rect.x, sc);
+                    int32_t y0 = hm_pt_to_px(rect.y, sc);
+                    int32_t x1 = hm_pt_to_px(rect.x + rect.width, sc);
+                    int32_t y1 = hm_pt_to_px(rect.y + rect.height, sc);
+                    int32_t xMid = (x0 + x1) / 2;
+
+                    /* 1. Outer 1pt border rows must remain borderCol (never overwritten by bevel). */
+                    {
+                        uint8_t r, g, b, a;
+                        unpack_bgra(read_bgra_px(&c, xMid, y0), &r, &g, &b, &a);
+                        assert(g < 80 && b < 80); /* dark border, not green topHi */
+                        unpack_bgra(read_bgra_px(&c, xMid, y1 - 1), &r, &g, &b, &a);
+                        assert(g < 80 && b < 80); /* dark border, not blue botSh */
+                    }
+
+                    /* 2. Inner bevel rows MUST be crisp and symmetric at exact insetPx. */
+                    {
+                        uint8_t r, g, b, a;
+                        unpack_bgra(read_bgra_px(&c, xMid, y0 + insetPx), &r, &g, &b, &a);
+                        assert(g > 220 && r < 160 && b < 160);
+                        unpack_bgra(read_bgra_px(&c, xMid, y1 - 1 - insetPx), &r, &g, &b, &a);
+                        assert(b > 220 && r < 160 && g < 160);
+                    }
+
+                    /* 3. For rounded corners, bevel MUST follow the curved corner quadrants
+                     *    (inside x in [x0, x0 + radPx)) and never bleed outside the rounded box. */
+                    if (radPt > 0.0) {
+                        int32_t radPx = (int32_t)floor(radPt * sc);
+                        int topLeftCornerHi = 0;
+                        int topRightCornerHi = 0;
+                        int botLeftCornerSh = 0;
+                        int botRightCornerSh = 0;
+
+                        for (int32_t y = y0; y < y0 + radPx; y++) {
+                            for (int32_t x = x0; x < x0 + radPx; x++) {
+                                uint8_t r, g, b, a;
+                                unpack_bgra(read_bgra_px(&c, x, y), &r, &g, &b, &a);
+                                if (g > r + 20 && g > b + 20) {
+                                    topLeftCornerHi++;
+                                }
+                            }
+                            for (int32_t x = x1 - radPx; x < x1; x++) {
+                                uint8_t r, g, b, a;
+                                unpack_bgra(read_bgra_px(&c, x, y), &r, &g, &b, &a);
+                                if (g > r + 20 && g > b + 20) {
+                                    topRightCornerHi++;
+                                }
+                            }
+                        }
+                        for (int32_t y = y1 - radPx; y < y1; y++) {
+                            for (int32_t x = x0; x < x0 + radPx; x++) {
+                                uint8_t r, g, b, a;
+                                unpack_bgra(read_bgra_px(&c, x, y), &r, &g, &b, &a);
+                                if (b > r + 20 && b > g + 20) {
+                                    botLeftCornerSh++;
+                                }
+                            }
+                            for (int32_t x = x1 - radPx; x < x1; x++) {
+                                uint8_t r, g, b, a;
+                                unpack_bgra(read_bgra_px(&c, x, y), &r, &g, &b, &a);
+                                if (b > r + 20 && b > g + 20) {
+                                    botRightCornerSh++;
+                                }
+                            }
+                        }
+                        assert(topLeftCornerHi > 0);
+                        assert(topRightCornerHi > 0);
+                        assert(botLeftCornerSh > 0);
+                        assert(botRightCornerSh > 0);
+                        assert(topLeftCornerHi == topRightCornerHi);
+                        assert(botLeftCornerSh == botRightCornerSh);
+
+                        /* Outer corner pixel (x0, y0) outside the arc MUST stay canvasBg. */
+                        uint8_t r, g, b, a;
+                        unpack_bgra(read_bgra_px(&c, x0, y0), &r, &g, &b, &a);
+                        assert(r == 20 && g == 20 && b == 20);
+                        unpack_bgra(read_bgra_px(&c, x1 - 1, y1 - 1), &r, &g, &b, &a);
+                        assert(r == 20 && g == 20 && b == 20);
+                    }
+                }
+                free(buf);
+            }
+        }
+    }
+}
+
 int main(void) {
     test_init_validation();
     test_premul_no_double_premultiply();
@@ -376,6 +505,7 @@ int main(void) {
     test_shapes_and_continuous_scales();
     test_text_measurement_and_truncation();
     test_symbol_lru_cache();
-    printf("PASS hsui_canvas_test: all premul/edge/scale/truncation/LRU checks ok\n");
+    test_classic_bevel_corners_and_pixel_alignment();
+    printf("PASS hsui_canvas_test: all premul/edge/scale/truncation/LRU/bevel checks ok\n");
     return 0;
 }

@@ -55,10 +55,23 @@ UIF_EXTERN const unsigned char UIFoundationVersionString[];
 
 /* ---- Text Alignment / Line Break / Writing Direction ---- */
 
+#ifndef EDEN_TARGET_ABI_USES_IOS_VALUES
+#if defined(__arm64__) || defined(__aarch64__)
+#define EDEN_TARGET_ABI_USES_IOS_VALUES 1
+#else
+#define EDEN_TARGET_ABI_USES_IOS_VALUES 0
+#endif
+#endif
+#define EDEN_NSTEXT_ALIGNMENT_DEFINED 1
 typedef NS_ENUM(NSInteger, NSTextAlignment) {
     NSTextAlignmentLeft      = 0,
+#if EDEN_TARGET_ABI_USES_IOS_VALUES
+    NSTextAlignmentCenter    = 1,
+    NSTextAlignmentRight     = 2,
+#else
     NSTextAlignmentRight     = 1,
     NSTextAlignmentCenter    = 2,
+#endif
     NSTextAlignmentJustified = 3,
     NSTextAlignmentNatural   = 4
 };

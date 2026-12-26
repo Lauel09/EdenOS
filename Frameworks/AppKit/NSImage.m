@@ -8,6 +8,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <sys/param.h>
 #include <math.h>
+#include <float.h>
 #import <AppKit/NSImage.h>
 #import <AppKit/NSImageRep.h>
 #import <AppKit/NSBitmapImageRep.h>
@@ -98,7 +99,7 @@ NSImageName const NSImageNameStatusUnavailable = @"NSStatusUnavailable";
 
 + (instancetype)configurationWithHierarchicalColor:(NSColor *)hierarchicalColor {
     NSImageSymbolConfiguration *cfg = [[[self alloc] init] autorelease];
-    cfg->_hierarchicalColor = [hierarchicalColor copy];
+    cfg->_hierarchicalColor = [hierarchicalColor retain];
     return cfg;
 }
 
@@ -118,8 +119,8 @@ NSImageName const NSImageNameStatusUnavailable = @"NSStatusUnavailable";
     self = [super init];
     if (self) {
         _pointSize = 0.0;
-        _weight = NSFontWeightRegular;
-        _scale = NSImageSymbolScaleMedium;
+        _weight = DBL_MAX;
+        _scale = (NSImageSymbolScale)-1;
     }
     return self;
 }
@@ -139,9 +140,29 @@ NSImageName const NSImageNameStatusUnavailable = @"NSStatusUnavailable";
     copy->_hasWeight = _hasWeight;
     copy->_hasScale = _hasScale;
     copy->_prefersMulticolor = _prefersMulticolor;
-    copy->_hierarchicalColor = [_hierarchicalColor copy];
+    copy->_hierarchicalColor = [_hierarchicalColor retain];
     copy->_paletteColors = [_paletteColors copy];
     return copy;
+}
+
+- (BOOL)isEqual:(id)object {
+    if (self == object)
+        return YES;
+    if (![object isKindOfClass:[NSImageSymbolConfiguration class]])
+        return NO;
+    NSImageSymbolConfiguration *other = (NSImageSymbolConfiguration *)object;
+    if (_pointSize != other->_pointSize || _weight != other->_weight ||
+        _scale != other->_scale || _prefersMulticolor != other->_prefersMulticolor)
+        return NO;
+    if ((_hierarchicalColor != nil) != (other->_hierarchicalColor != nil))
+        return NO;
+    if (_hierarchicalColor != nil && ![_hierarchicalColor isEqual:other->_hierarchicalColor])
+        return NO;
+    if ((_paletteColors != nil) != (other->_paletteColors != nil))
+        return NO;
+    if (_paletteColors != nil && ![_paletteColors isEqual:other->_paletteColors])
+        return NO;
+    return YES;
 }
 
 - (void)encodeWithCoder:(NSCoder *)coder {
@@ -191,7 +212,7 @@ NSImageName const NSImageNameStatusUnavailable = @"NSStatusUnavailable";
     }
     if (configuration->_hierarchicalColor != nil) {
         [merged->_hierarchicalColor release];
-        merged->_hierarchicalColor = [configuration->_hierarchicalColor copy];
+        merged->_hierarchicalColor = [configuration->_hierarchicalColor retain];
         [merged->_paletteColors release];
         merged->_paletteColors = nil;
     }
@@ -212,6 +233,11 @@ NSImageName const NSImageNameStatusUnavailable = @"NSStatusUnavailable";
 - (NSImageSymbolScale)scale { return _scale; }
 - (NSColor *)hierarchicalColor { return _hierarchicalColor; }
 - (NSArray *)paletteColors { return _paletteColors; }
+- (NSArray *)colors {
+    if (_hierarchicalColor != nil)
+        return [NSArray arrayWithObject:_hierarchicalColor];
+    return _paletteColors;
+}
 - (BOOL)prefersMulticolor { return _prefersMulticolor; }
 - (BOOL)_edenHasWeight { return _hasWeight; }
 

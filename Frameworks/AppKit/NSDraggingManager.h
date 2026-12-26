@@ -12,10 +12,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #include <pthread.h>
 #include <mach/mach.h>
 
-@class NSWindow, NSView, NSImage, NSEvent, NSPasteboard, NSArray, NSMutableSet;
+@class NSWindow, NSView, NSImage, NSEvent, NSPasteboard, NSArray, NSHashTable;
 
 @interface NSDraggingManager : NSObject {
-    NSMutableSet *_registeredWindows;
+    NSHashTable *_registeredWindows;
     pthread_mutex_t _lock;
     mach_port_t _dragRecvPort;
     BOOL _dragThreadStarted;

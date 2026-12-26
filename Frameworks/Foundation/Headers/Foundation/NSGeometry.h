@@ -41,12 +41,13 @@ typedef NSPoint *NSPointPointer;
 typedef NSSize *NSSizeArray;
 typedef NSSize *NSSizePointer;
 
-typedef enum {
-    NSMinXEdge,
-    NSMinYEdge,
-    NSMaxXEdge,
-    NSMaxYEdge
-} NSRectEdge;
+typedef NSUInteger NSRectEdge;
+enum {
+    NSMinXEdge = 0,
+    NSMinYEdge = 1,
+    NSMaxXEdge = 2,
+    NSMaxYEdge = 3
+};
 
 typedef NSRect *NSRectArray;
 typedef NSRect *NSRectPointer;
