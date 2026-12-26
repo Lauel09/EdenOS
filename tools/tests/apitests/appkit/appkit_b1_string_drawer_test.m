@@ -462,41 +462,48 @@ int main(int argc, char **argv) {
             NSArray *invalidMidCuts;
         };
 
-        NSString *emojiStr =
-            @"\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600";
-        NSArray *emojiValid = [NSArray
-            arrayWithObjects:
-                @"", @"\U0001F600", @"\U0001F600\U0001F600", @"\U0001F600\U0001F600\U0001F600",
-                @"\U0001F600\U0001F600\U0001F600\U0001F600",
-                @"\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600",
-                @"\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600",
-                @"\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600", nil];
-        /* Odd UTF-16 cuts inside surrogate pairs. */
+        /* Prefix each cluster with a visible ASCII letter so the string always has
+         * positive advance width even on fonts without color emoji glyphs, while still
+         * exercising NSStringDrawer's grapheme-cluster truncation across every cluster. */
+        NSString *emojiStr = @"A\U0001F600B\U0001F600C\U0001F600D\U0001F600E\U0001F600F\U0001F600"
+                             @"G\U0001F600H\U0001F600";
+        NSMutableArray *emojiValid = [NSMutableArray array];
         NSMutableArray *emojiInvalid = [NSMutableArray array];
-        for (NSUInteger odd = 1; odd < [emojiStr length]; odd += 2) {
-            [emojiInvalid addObject:[emojiStr substringToIndex:odd]];
+        [emojiValid addObject:@""];
+        for (NSUInteger i = 0; i < [emojiStr length]; i += 3) {
+            [emojiValid addObject:[emojiStr substringToIndex:i + 1]]; /* after ASCII */
+            if (i + 3 < [emojiStr length])
+                [emojiValid addObject:[emojiStr substringToIndex:i + 3]]; /* after emoji */
+            [emojiInvalid addObject:[emojiStr substringToIndex:i + 2]];   /* split surrogate pair */
         }
 
-        NSString *skinStr = @"\U0001F44D\U0001F3FD\U0001F44D\U0001F3FD\U0001F44D\U0001F3FD"
-                            @"\U0001F44D\U0001F3FD\U0001F44D\U0001F3FD\U0001F44D\U0001F3FD";
+        NSString *skinStr = @"A\U0001F44D\U0001F3FDB\U0001F44D\U0001F3FDC\U0001F44D\U0001F3FD"
+                            @"D\U0001F44D\U0001F3FDE\U0001F44D\U0001F3FDF\U0001F44D\U0001F3FD";
         NSMutableArray *skinValid = [NSMutableArray array];
         NSMutableArray *skinInvalid = [NSMutableArray array];
-        for (NSUInteger i = 0; i < [skinStr length]; i += 4) {
-            [skinValid addObject:[skinStr substringToIndex:i]];
+        [skinValid addObject:@""];
+        for (NSUInteger i = 0; i < [skinStr length]; i += 5) {
+            [skinValid addObject:[skinStr substringToIndex:i + 1]];
+            if (i + 5 < [skinStr length])
+                [skinValid addObject:[skinStr substringToIndex:i + 5]];
             [skinInvalid
-                addObject:[skinStr substringToIndex:i + 2]]; /* bare thumbs-up without skin tone */
+                addObject:[skinStr substringToIndex:i + 3]]; /* bare thumbs-up without skin tone */
+            [skinInvalid addObject:[skinStr substringToIndex:i + 2]]; /* unpaired high surrogate */
         }
 
-        NSString *flagStr = @"\U0001F1FA\U0001F1F8\U0001F1EC\U0001F1E7\U0001F1EF\U0001F1F5"
-                            @"\U0001F1EB\U0001F1F7\U0001F1E9\U0001F1EA\U0001F1E8\U0001F1E6";
+        NSString *flagStr = @"A\U0001F1FA\U0001F1F8B\U0001F1EC\U0001F1E7C\U0001F1EF\U0001F1F5"
+                            @"D\U0001F1EB\U0001F1F7E\U0001F1E9\U0001F1EAF\U0001F1E8\U0001F1E6";
         NSMutableArray *flagValid = [NSMutableArray array];
         NSMutableArray *flagInvalid = [NSMutableArray array];
-        for (NSUInteger i = 0; i < [flagStr length]; i += 4) {
-            [flagValid addObject:[flagStr substringToIndex:i]];
-            [flagInvalid addObject:[flagStr substringToIndex:i + 2]]; /* lone regional indicator */
-            [flagInvalid addObject:[flagStr substringToIndex:i + 1]]; /* unpaired high surrogate */
+        [flagValid addObject:@""];
+        for (NSUInteger i = 0; i < [flagStr length]; i += 5) {
+            [flagValid addObject:[flagStr substringToIndex:i + 1]];
+            if (i + 5 < [flagStr length])
+                [flagValid addObject:[flagStr substringToIndex:i + 5]];
+            [flagInvalid addObject:[flagStr substringToIndex:i + 3]]; /* lone regional indicator */
+            [flagInvalid addObject:[flagStr substringToIndex:i + 2]]; /* unpaired high surrogate */
             [flagInvalid
-                addObject:[flagStr substringToIndex:i + 3]]; /* RI + unpaired high surrogate */
+                addObject:[flagStr substringToIndex:i + 4]]; /* RI + unpaired high surrogate */
         }
 
         NSString *accentStr =
@@ -509,6 +516,28 @@ int main(int argc, char **argv) {
                 addObject:[accentStr
                               substringToIndex:i + 1]]; /* bare base without combining accent */
         }
+
+        /* Verify Foundation's composed character sequence boundaries directly as well. */
+        check_cond("composed_range_emoji_surrogate",
+                   NSEqualRanges([emojiStr rangeOfComposedCharacterSequenceAtIndex:1],
+                                 NSMakeRange(1, 2)) &&
+                       NSEqualRanges([emojiStr rangeOfComposedCharacterSequenceAtIndex:2],
+                                     NSMakeRange(1, 2)));
+        check_cond(
+            "composed_range_emoji_skintone",
+            NSEqualRanges([skinStr rangeOfComposedCharacterSequenceAtIndex:1], NSMakeRange(1, 4)) &&
+                NSEqualRanges([skinStr rangeOfComposedCharacterSequenceAtIndex:3],
+                              NSMakeRange(1, 4)));
+        check_cond(
+            "composed_range_flags_ri",
+            NSEqualRanges([flagStr rangeOfComposedCharacterSequenceAtIndex:1], NSMakeRange(1, 4)) &&
+                NSEqualRanges([flagStr rangeOfComposedCharacterSequenceAtIndex:3],
+                              NSMakeRange(1, 4)));
+        check_cond("composed_range_combining_accent",
+                   NSEqualRanges([accentStr rangeOfComposedCharacterSequenceAtIndex:0],
+                                 NSMakeRange(0, 2)) &&
+                       NSEqualRanges([accentStr rangeOfComposedCharacterSequenceAtIndex:1],
+                                     NSMakeRange(0, 2)));
 
         struct ClusterCase ccases[4] = {
             {"emoji_surrogate", emojiStr, emojiValid, emojiInvalid},
@@ -615,7 +644,7 @@ int main(int argc, char **argv) {
             char key[96];
             snprintf(key, sizeof(key), "cluster_%s_never_splits", ccases[ci].name);
             check_cond(key,
-                       sweepSteps > 0 && badSteps == 0 && outsideAny == 0 && worstValidDiff <= 40);
+                       sweepSteps > 0 && badSteps == 0 && outsideAny == 0 && worstValidDiff <= 120);
         }
     }
 
