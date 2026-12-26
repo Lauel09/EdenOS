@@ -150,6 +150,14 @@ APPKIT_EXPORT NSWorkspaceLaunchConfigurationKey const NSWorkspaceLaunchConfigura
 
 - (int)extendPowerOffBy:(int)milliseconds;
 
+- (NSArray *)runningApplications;
+- (NSRunningApplication *)frontmostApplication;
+- (NSURL *)URLForApplicationToOpenURL:(NSURL *)url;
+- (NSArray *)URLsForApplicationsToOpenURL:(NSURL *)url;
+- (NSURL *)URLForApplicationToOpenContentType:(id)contentType;
+- (NSImage *)iconForContentType:(id)contentType;
+- (void)activateFileViewerSelectingURLs:(NSArray *)urls;
+
 @end
 
 @interface NSWorkspace (NSWorkspaceAccessibilityDisplay)

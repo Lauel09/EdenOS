@@ -15,6 +15,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSWindowController.h>
 #import <AppKit/NSRaise.h>
+#import <AppKit/NSWorkspace.h>
+#import <Foundation/NSFileManager.h>
+#import <Foundation/NSTask.h>
+#include <limits.h>
+#include <stdlib.h>
 
 @interface NSDocument(private)
 -(void)_setUntitledNumber:(int)number;
@@ -748,6 +753,223 @@ static BOOL actionIsDocumentController(SEL selector){
 -(BOOL)reviewUnsavedDocumentsWithAlertTitle:(NSString *)title cancellable:(BOOL)cancellable {
    NSUnimplementedMethod();
    return 0;
+}
+
+@end
+
+static NSArray *_edenWSMissingSearchDirectories(void) {
+   return [NSArray arrayWithObjects:
+      [NSHomeDirectory() stringByAppendingPathComponent:@"Applications"],
+      @"/Applications",
+      @"/Applications/Utilities",
+      @"/System/Applications",
+      @"/System/Applications/Utilities",
+      @"/System/Library/CoreServices",
+      @"/System/Library/CoreServices/Applications",
+      nil];
+}
+
+static NSString *_edenWSMissingContentTypeIdentifier(id contentType) {
+   if (contentType == nil)
+      return nil;
+   if ([contentType isKindOfClass:[NSString class]])
+      return (NSString *)contentType;
+   if ([contentType respondsToSelector:@selector(identifier)]) {
+      id identifier = [contentType performSelector:@selector(identifier)];
+      if ([identifier isKindOfClass:[NSString class]])
+         return (NSString *)identifier;
+   }
+   return nil;
+}
+
+static NSString *_edenWSMissingExtensionForContentType(NSString *identifier) {
+   if (identifier == nil || [identifier length] == 0)
+      return nil;
+   NSDictionary *extensions = [NSDictionary dictionaryWithObjectsAndKeys:
+      @"txt", @"public.plain-text",
+      @"txt", @"public.utf8-plain-text",
+      @"html", @"public.html",
+      @"png", @"public.png",
+      @"jpg", @"public.jpeg",
+      @"tiff", @"public.tiff",
+      @"pdf", @"com.adobe.pdf",
+      @"png", @"public.image",
+      @"mp3", @"public.audio",
+      @"mov", @"public.movie",
+      @"mp4", @"public.mpeg-4",
+      @"mp3", @"public.mp3",
+      @"zip", @"public.zip-archive",
+      @"zip", @"public.archive",
+      nil];
+   return [extensions objectForKey:identifier];
+}
+
+static NSDictionary *_edenWSMissingBundleInfo(NSString *appPath) {
+   NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:
+      [appPath stringByAppendingPathComponent:@"Contents/Info.plist"]];
+   if (info == nil) {
+      info = [NSDictionary dictionaryWithContentsOfFile:
+         [appPath stringByAppendingPathComponent:@"Info.plist"]];
+   }
+   return [info isKindOfClass:[NSDictionary class]] ? info : nil;
+}
+
+static BOOL _edenWSMissingBundleHandles(NSDictionary *info, NSString *extension, NSString *contentType) {
+   if (info == nil)
+      return NO;
+   NSArray *documentTypes = [info objectForKey:@"CFBundleDocumentTypes"];
+   if (![documentTypes isKindOfClass:[NSArray class]])
+      return NO;
+   for (id documentType in documentTypes) {
+      if (![documentType isKindOfClass:[NSDictionary class]])
+         continue;
+      if (contentType != nil && [contentType length] > 0) {
+         NSArray *contentTypes = [documentType objectForKey:@"LSItemContentTypes"];
+         if ([contentTypes isKindOfClass:[NSArray class]]) {
+            for (id candidate in contentTypes) {
+               if ([candidate isKindOfClass:[NSString class]] &&
+                   [candidate isEqualToString:contentType])
+                  return YES;
+            }
+         }
+      }
+      if (extension != nil && [extension length] > 0) {
+         NSArray *extensions = [documentType objectForKey:@"CFBundleTypeExtensions"];
+         if ([extensions isKindOfClass:[NSArray class]]) {
+            for (id candidate in extensions) {
+               if (![candidate isKindOfClass:[NSString class]])
+                  continue;
+               if ([candidate isEqualToString:@"*"] ||
+                   [candidate caseInsensitiveCompare:extension] == NSOrderedSame)
+                  return YES;
+            }
+         }
+      }
+   }
+   return NO;
+}
+
+static NSString *_edenWSMissingCanonicalAppPath(NSString *appPath) {
+   char resolved[PATH_MAX];
+   const char *fsPath = [appPath fileSystemRepresentation];
+   if (fsPath != NULL && realpath(fsPath, resolved) != NULL)
+      return [NSString stringWithUTF8String:resolved];
+   return [appPath stringByStandardizingPath];
+}
+
+static NSArray *_edenWSMissingApplicationsFor(NSString *extension, NSString *contentType) {
+   if ((extension == nil || [extension length] == 0) &&
+       (contentType == nil || [contentType length] == 0))
+      return [NSArray array];
+
+   NSFileManager *fileManager = [NSFileManager defaultManager];
+   NSMutableArray *results = [NSMutableArray array];
+   NSMutableSet *seen = [NSMutableSet set];
+   for (NSString *directory in _edenWSMissingSearchDirectories()) {
+      NSArray *entries = [fileManager contentsOfDirectoryAtPath:directory error:NULL];
+      if (entries == nil || [entries count] == 0)
+         continue;
+      NSArray *sorted = [entries sortedArrayUsingSelector:@selector(compare:)];
+      for (NSString *entry in sorted) {
+         if ([[entry pathExtension] caseInsensitiveCompare:@"app"] != NSOrderedSame)
+            continue;
+         NSString *appPath = [directory stringByAppendingPathComponent:entry];
+         NSDictionary *info = _edenWSMissingBundleInfo(appPath);
+         if (!_edenWSMissingBundleHandles(info, extension, contentType))
+            continue;
+         NSString *canonical = _edenWSMissingCanonicalAppPath(appPath);
+         if (canonical == nil || [seen containsObject:canonical])
+            continue;
+         [seen addObject:canonical];
+         [results addObject:[NSURL fileURLWithPath:appPath isDirectory:YES]];
+      }
+   }
+
+   NSBundle *mainBundle = [NSBundle mainBundle];
+   if (mainBundle != nil) {
+      NSDictionary *info = [mainBundle infoDictionary];
+      if (_edenWSMissingBundleHandles(info, extension, contentType)) {
+         NSString *mainPath = [mainBundle bundlePath];
+         NSString *canonical = _edenWSMissingCanonicalAppPath(mainPath);
+         if (mainPath != nil && canonical != nil && ![seen containsObject:canonical]) {
+            [seen addObject:canonical];
+            NSURL *url = [mainBundle bundleURL];
+            if (url != nil)
+               [results addObject:url];
+         }
+      }
+   }
+   return results;
+}
+
+@implementation NSWorkspace (EdenMissingWorkspaceMethods)
+
+- (NSArray *)URLsForApplicationsToOpenURL:(NSURL *)url {
+   if (url == nil)
+      return [NSArray array];
+   NSString *extension = [[url pathExtension] lowercaseString];
+   if ([extension length] == 0)
+      return [NSArray array];
+   return _edenWSMissingApplicationsFor(extension, nil);
+}
+
+- (NSURL *)URLForApplicationToOpenURL:(NSURL *)url {
+   NSArray *applications = [self URLsForApplicationsToOpenURL:url];
+   return [applications count] > 0 ? [applications objectAtIndex:0] : nil;
+}
+
+- (NSURL *)URLForApplicationToOpenContentType:(id)contentType {
+   NSString *identifier = _edenWSMissingContentTypeIdentifier(contentType);
+   if (identifier == nil || [identifier length] == 0)
+      return nil;
+   NSString *extension = _edenWSMissingExtensionForContentType(identifier);
+   NSArray *applications = _edenWSMissingApplicationsFor(extension, identifier);
+   return [applications count] > 0 ? [applications objectAtIndex:0] : nil;
+}
+
+- (NSImage *)iconForContentType:(id)contentType {
+   NSString *identifier = _edenWSMissingContentTypeIdentifier(contentType);
+   return [self iconForFileType:identifier];
+}
+
+- (void)activateFileViewerSelectingURLs:(NSArray *)urls {
+   if ([urls count] == 0)
+      return;
+   NSMutableArray *arguments = [NSMutableArray array];
+   for (id item in urls) {
+      if (![item isKindOfClass:[NSURL class]])
+         continue;
+      NSString *path = [(NSURL *)item path];
+      if (path == nil || [path length] == 0)
+         continue;
+      [arguments addObject:@"-R"];
+      [arguments addObject:path];
+   }
+   if ([arguments count] == 0)
+      return;
+   NSTask *task = [[[NSTask alloc] init] autorelease];
+   [task setLaunchPath:@"/usr/bin/open"];
+   [task setArguments:arguments];
+   @try {
+      [task launch];
+   } @catch (id exception) {
+      (void)exception;
+   }
+}
+
+- (NSArray *)runningApplications {
+   Class runningClass = NSClassFromString(@"NSRunningApplication");
+   if (runningClass != Nil) {
+      id current = [runningClass performSelector:@selector(currentApplication)];
+      if (current != nil)
+         return [NSArray arrayWithObject:current];
+   }
+   return [NSArray array];
+}
+
+- (NSRunningApplication *)frontmostApplication {
+   NSArray *applications = [self runningApplications];
+   return [applications count] > 0 ? [applications objectAtIndex:0] : nil;
 }
 
 @end
