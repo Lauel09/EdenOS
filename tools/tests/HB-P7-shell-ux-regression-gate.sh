@@ -153,17 +153,27 @@ build_and_stage() {
     chmod 755 "$sui_bin"
 
     # 2. Build & stage Dock.app
-    /usr/bin/clang -target "$target" -O2 -Wall -Wno-nullability-completeness -Wno-deprecated-declarations \
-        -D__RAVYNOS__=1 -fno-objc-msgsend-selector-stubs \
-        -isysroot "$sdk" -mmacos-version-min=11.0 \
-        -I"$ROOT/CoreServices/Dock" \
-        -I"$ROOT/CoreServices/SkyLightServer" \
-        -I"$ROOT/Frameworks" \
-        -iframework "$sdk/System/Library/Frameworks" \
-        -iframework "$sysroot/System/Library/Frameworks" \
-        -iframework "$sysroot/System/Library/PrivateFrameworks" \
-        -c "$ROOT/CoreServices/Dock/main.m" -o "$dock_obj" \
-        > "$dir/build-dock.log" 2>&1 || { echo "FAIL: compile Dock ($arch_tag)" >&2; cat "$dir/build-dock.log" >&2; return 1; }
+    local dock_objs=""
+    : > "$dir/build-dock.log"
+    for dock_src in "$ROOT/CoreServices/Dock"/*.m "$ROOT/CoreServices/Dock"/*.c; do
+        [ -f "$dock_src" ] || continue
+        local base_name="$(basename "$dock_src")"
+        local obj="$dir/dock_${base_name%.*}.o"
+        /usr/bin/clang -target "$target" -O2 -Wall -Wno-nullability-completeness -Wno-deprecated-declarations \
+            -D__RAVYNOS__=1 -fno-objc-msgsend-selector-stubs \
+            -isysroot "$sdk" -mmacos-version-min=11.0 \
+            -I"$ROOT/CoreServices/Dock" \
+            -I"$ROOT/CoreServices/SkyLightServer" \
+            -I"$ROOT/Frameworks" \
+            -I"$ROOT/include" \
+            -I"$sysroot/usr/include" \
+            -iframework "$sdk/System/Library/Frameworks" \
+            -iframework "$sysroot/System/Library/Frameworks" \
+            -iframework "$sysroot/System/Library/PrivateFrameworks" \
+            -c "$dock_src" -o "$obj" \
+            >> "$dir/build-dock.log" 2>&1 || { echo "FAIL: compile Dock ($arch_tag: $dock_src)" >&2; cat "$dir/build-dock.log" >&2; return 1; }
+        dock_objs="$dock_objs $obj"
+    done
 
     /usr/bin/clang -target "$target" -isysroot "$sdk" -mmacos-version-min=11.0 \
         -fuse-ld="$TC/usr/bin/ld64" \
@@ -171,9 +181,10 @@ build_and_stage() {
         -F"$sysroot/System/Library/Frameworks" \
         -F"$sysroot/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks" \
         -F"$sysroot/System/Library/PrivateFrameworks" \
-        "$dock_obj" -o "$dock_bin" \
-        -lSystem -lobjc -lpthread \
+        $dock_objs -o "$dock_bin" \
+        -lHarmonyShellUI -lSystem -lobjc -lpthread \
         -framework Foundation -framework CoreFoundation -framework CoreGraphics \
+        -framework CoreText -framework CoreUI \
         -framework IOSurface -framework IOKit -framework SkyLight \
         -framework CoreServices -framework LaunchServices \
         >> "$dir/build-dock.log" 2>&1 || { echo "FAIL: link Dock ($arch_tag)" >&2; cat "$dir/build-dock.log" >&2; return 1; }

@@ -138,6 +138,7 @@ build_and_stage_all() {
             -I"$GATE_ROOT/CoreServices/SkyLightServer" \
             -I"$GATE_ROOT/Frameworks" \
             -I"$GATE_ROOT/include" \
+            -I"$_sys/usr/include" \
             -iframework "$_sdk/System/Library/Frameworks" \
             -iframework "$_sys/System/Library/Frameworks" \
             -iframework "$_sys/System/Library/PrivateFrameworks" \
@@ -147,8 +148,9 @@ build_and_stage_all() {
             -F"$_sys/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks" \
             -F"$_sys/System/Library/PrivateFrameworks" \
             -o "$_dock_bin" \
-            "$GATE_ROOT/CoreServices/Dock/main.m" \
-            -lSystem -lobjc -lpthread \
+            "$GATE_ROOT/CoreServices/Dock"/*.m \
+            "$GATE_ROOT/CoreServices/Dock"/*.c \
+            -lHarmonyShellUI -lSystem -lobjc -lpthread \
             -framework Foundation -framework CoreFoundation -framework CoreGraphics \
             -framework CoreText -framework CoreUI \
             -framework IOSurface -framework IOKit -framework SkyLight \
@@ -212,8 +214,8 @@ run_host_tests() {
 
     # Verify Dock source invariants (SIGCHLD reaping + coalesced hover + no sync render in HID callback)
     grep -q "SIGCHLD" "$GATE_ROOT/CoreServices/Dock/main.m" || gate_die "[host] Dock missing SIGCHLD handler"
-    grep -q "dock_reap_children" "$GATE_ROOT/CoreServices/Dock/main.m" || gate_die "[host] Dock missing dock_reap_children"
-    grep -q "dock_layout_hash_locked" "$GATE_ROOT/CoreServices/Dock/main.m" || gate_die "[host] Dock missing layout hash dedup"
+    grep -q "dock_reap_children" "$GATE_ROOT/CoreServices/Dock/DockProcessTracker.m" || gate_die "[host] Dock missing dock_reap_children"
+    grep -q "dock_layout_hash_locked" "$GATE_ROOT/CoreServices/Dock/DockLayout.m" || gate_die "[host] Dock missing layout hash dedup"
     echo "OK [host] P2-LIVE-59/62/63 host checks PASS (FAILS=0)"
 }
 

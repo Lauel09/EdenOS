@@ -27,13 +27,24 @@ BROKEN = set(filter(None, os.environ.get("EDEN_GUI_BREAK", "").split(",")))
 # an equally long rest is subtracted and the best of three tries counts.
 WALL_FRAMES = 4         # 120 moves: 0-1 frames more than at rest; over the Dock: 31-66 per 30-60
 WALL_PIXELS = 100_000   # beyond rest: 0-520 per scale^2
-FRAMES_PER_MOVE = 1.2   # slider drag 106-120 frames for 121-134 moves; window 29-41 for 60
+FRAMES_PER_MOVE = 1.2   # slider drag 106-120 frames for 121-134 moves; window ~120 for 120 moves
+WINDOW_MIN_FRAMES = 60  # two 60-step drag legs must composite at least half the drag steps
 SLIDER_PIXELS = 100_000  # per frame: 175k-240k at 2x, i.e. 44k-60k per scale^2
 WINDOW_PIXELS = 750_000  # per frame: 2.0M-2.2M at 2x, i.e. 500k-550k per scale^2
 SETTLE_S = 0.4          # slider 0.07-0.12 s, window 0.00-0.12 s; before P2-LIVE-47: 0.95-2.1 s
 
 WALLPAPER = (40, 250, 180, 450)  # left of the centred Settings window
 SLIDER_X = (1005, 1155)
+
+def evaluate_window_drag_cost(frames, pixels, full, scale, moves=120):
+    """Return True if window drag composited smoothly within frame and pixel budgets."""
+    per = pixels // max(1, frames)
+    return (
+        WINDOW_MIN_FRAMES <= frames <= FRAMES_PER_MOVE * moves
+        and per <= WINDOW_PIXELS * scale**2
+        and not full
+    )
+
 
 DOCK_LAYOUT_RE = re.compile(r"DOCK-LAYOUT\s+(\{[^\r\n]*\})")
 
@@ -485,8 +496,8 @@ class Probes:
                    f"last_change={worst:.3f}s budget={SETTLE_S}s window_moved={motion}")
         per = pixels // max(1, frames)
         self.check("cost-window-drag",
-                   0 < frames <= FRAMES_PER_MOVE * 120 and per <= WINDOW_PIXELS * self.scale**2 and not full,
-                   f"moves=120 frames={frames} pixels_per_frame={per} full_repaints={full}")
+                   evaluate_window_drag_cost(frames, pixels, full, self.scale, moves=120),
+                   f"moves=120 frames={frames} min_frames={WINDOW_MIN_FRAMES} pixels_per_frame={per} full_repaints={full}")
         time.sleep(0.5)
         self.locate()
 
