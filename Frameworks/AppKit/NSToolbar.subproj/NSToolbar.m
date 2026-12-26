@@ -18,10 +18,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSFont.h>
 #import <AppKit/NSRaise.h>
 
-NSSize _NSToolbarSizeRegular = { 40, 40 };
-NSSize _NSToolbarSizeSmall = { 32, 32 };
-NSSize _NSToolbarIconSizeRegular = { 32, 32 };
-NSSize _NSToolbarIconSizeSmall = { 24, 24 };
+NSSize _NSToolbarSizeRegular = { 36, 28 };
+NSSize _NSToolbarSizeSmall = { 30, 22 };
+NSSize _NSToolbarIconSizeRegular = { 28, 28 };
+NSSize _NSToolbarIconSizeSmall = { 22, 22 };
 
 NSString * const NSToolbarWillAddItemNotification = @"NSToolbarWillAddItemNotification";
 NSString * const NSToolbarDidRemoveItemNotification = @"NSToolbarDidRemoveItemNotification";
@@ -505,9 +505,12 @@ static BOOL isStandardItemIdentifier(NSString *identifier){
 -(void)validateVisibleItems {
    NSArray *visibleItems=[self visibleItems];
    NSInteger i, count = [visibleItems count];
-    
-   for (i = 0; i < count;i++)
-    [[visibleItems objectAtIndex:i] validate];
+
+   for (i = 0; i < count; i++) {
+    NSToolbarItem *item = [visibleItems objectAtIndex:i];
+    if ([item autovalidates])
+     [item validate];
+   }
 }
 
 - (void)didSelectToolbarItem:(NSString*)identifier

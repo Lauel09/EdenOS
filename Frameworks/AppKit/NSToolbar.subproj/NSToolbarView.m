@@ -229,13 +229,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    NSWindow *win = [_toolbar _window];
    NSWindowToolbarStyle tbStyle = win ? [win toolbarStyle] : NSWindowToolbarStyleAutomatic;
    if (tbStyle == NSWindowToolbarStyleUnified) {
-    resultHeight = 52.0;
+    resultHeight = MAX(resultHeight, 52.0);
    } else if (tbStyle == NSWindowToolbarStyleUnifiedCompact) {
-    resultHeight = 38.0;
+    resultHeight = MAX(resultHeight, 38.0);
    } else if (tbStyle == NSWindowToolbarStyleAutomatic && win != nil &&
               (([win styleMask] & NSWindowStyleMaskFullSizeContentView) != 0 ||
                [win titleVisibility] == NSWindowTitleHidden)) {
-    resultHeight = 52.0;
+    resultHeight = MAX(resultHeight, 52.0);
    }
 
    if(setFrame){
@@ -265,7 +265,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
      }
      frames[i].size.width = maxItemW;
      frames[i].origin.x = px;
-     frames[i].origin.y = floor((resultHeight - frames[i].size.height) * 0.5);
+     frames[i].origin.y = 0.0;
+     frames[i].size.height = resultHeight;
      [item _setItemViewFrame:frames[i]];
      if ([item _enclosingView] != self) {
       [self addSubview:[item _enclosingView]];
@@ -311,7 +312,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
      }
 
      frames[i].origin.x=x;
-     frames[i].origin.y=floor((resultHeight - frames[i].size.height) * 0.5);
+     frames[i].origin.y=0.0;
+     frames[i].size.height=resultHeight;
      [item _setItemViewFrame:frames[i]];
      if([item _enclosingView]!=self)
       [self addSubview:[item _enclosingView]];

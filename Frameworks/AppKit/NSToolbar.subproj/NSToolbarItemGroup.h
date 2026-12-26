@@ -9,11 +9,54 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSArray;
 
+enum {
+    NSToolbarItemGroupSelectionModeSelectOne = 0,
+    NSToolbarItemGroupSelectionModeSelectAny = 1,
+    NSToolbarItemGroupSelectionModeMomentary = 2,
+};
+typedef NSInteger NSToolbarItemGroupSelectionMode;
+
+enum {
+    NSToolbarItemGroupControlRepresentationAutomatic = 0,
+    NSToolbarItemGroupControlRepresentationExpanded = 1,
+    NSToolbarItemGroupControlRepresentationCollapsed = 2,
+};
+typedef NSInteger NSToolbarItemGroupControlRepresentation;
+
 @interface NSToolbarItemGroup : NSToolbarItem {
     NSArray *_subitems;
+    NSToolbarItemGroupSelectionMode _selectionMode;
+    NSToolbarItemGroupControlRepresentation _controlRepresentation;
+    id _groupTarget;
+    SEL _groupAction;
 }
+
++ (instancetype)groupWithItemIdentifier:(NSString *)itemIdentifier
+                                 titles:(NSArray *)titles
+                          selectionMode:(NSToolbarItemGroupSelectionMode)selectionMode
+                                 labels:(NSArray *)labels
+                                 target:(id)target
+                                 action:(SEL)action;
+
++ (instancetype)groupWithItemIdentifier:(NSString *)itemIdentifier
+                                 images:(NSArray *)images
+                          selectionMode:(NSToolbarItemGroupSelectionMode)selectionMode
+                                 labels:(NSArray *)labels
+                                 target:(id)target
+                                 action:(SEL)action;
 
 - (NSArray *)subitems;
 - (void)setSubitems:(NSArray *)subitems;
+
+- (NSToolbarItemGroupSelectionMode)selectionMode;
+- (void)setSelectionMode:(NSToolbarItemGroupSelectionMode)selectionMode;
+
+- (NSToolbarItemGroupControlRepresentation)controlRepresentation;
+- (void)setControlRepresentation:(NSToolbarItemGroupControlRepresentation)controlRepresentation;
+
+- (NSInteger)selectedIndex;
+- (void)setSelectedIndex:(NSInteger)selectedIndex;
+- (void)setSelected:(BOOL)selected atIndex:(NSInteger)index;
+- (BOOL)isSelectedAtIndex:(NSInteger)index;
 
 @end

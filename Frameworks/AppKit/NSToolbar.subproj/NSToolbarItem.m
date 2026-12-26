@@ -578,7 +578,22 @@ extern NSSize _NSToolbarIconSizeSmall;
 
 }
 
+-(CGFloat)_standardLabelHeightForSizeMode:(NSToolbarSizeMode)sizeMode {
+   NSDictionary *attrs = [_toolbar _labelAttributesForSizeMode:sizeMode];
+   CGFloat h = ceil([@"Ag" sizeWithAttributes:attrs].height);
+   return h > 0.0 ? h : 14.0;
+}
+
+-(CGFloat)_standardLabelHeight {
+   return [self _standardLabelHeightForSizeMode:[_toolbar sizeMode]];
+}
+
 -(NSSize)sizeForSizeMode:(NSToolbarSizeMode)sizeMode displayMode:(NSToolbarDisplayMode)displayMode minSize:(NSSize)minSize maxSize:(NSSize)maxSize {
+   static const CGFloat kBottomMargin = 6.0;
+   static const CGFloat kLabelGap = 3.0;
+   static const CGFloat kTopMargin = 3.0;
+   static const CGFloat kHorizontalInset = 4.0;
+   static const CGFloat kLabelHorizontalPadding = 5.0;
    NSSize result;
 
    switch (sizeMode) {
@@ -593,6 +608,10 @@ extern NSSize _NSToolbarIconSizeSmall;
      break;
    }
 
+   if ([self view] != nil) {
+    result = [[self view] frame].size;
+   }
+
    if (minSize.width > 0 && result.width < minSize.width)
     result.width = minSize.width;
    if (minSize.height > 0 && result.height < minSize.height)
@@ -602,25 +621,34 @@ extern NSSize _NSToolbarIconSizeSmall;
    if (maxSize.height > 0 && result.height > maxSize.height)
     result.height = maxSize.height;
 
-   NSSize labelSize=[_label sizeWithAttributes:[_toolbar _labelAttributesForSizeMode:sizeMode]];
-   labelSize.width+=8; // label margins
+   /* Add 4 pt horizontal inset on each side (8 pt gap between adjacent controls). */
+   if (![_itemIdentifier isEqualToString:NSToolbarFlexibleSpaceItemIdentifier] &&
+       ![_itemIdentifier isEqualToString:NSToolbarSpaceItemIdentifier] &&
+       ![_itemIdentifier isEqualToString:NSToolbarSeparatorItemIdentifier]) {
+    result.width += kHorizontalInset * 2.0;
+   }
+
+   NSSize labelSize = [_label sizeWithAttributes:[_toolbar _labelAttributesForSizeMode:sizeMode]];
+   CGFloat stdLabelH = [self _standardLabelHeightForSizeMode:sizeMode];
+   CGFloat paddedLabelW = ([_label length] > 0) ? (ceil(labelSize.width) + kLabelHorizontalPadding * 2.0) : 0.0;
 
    switch (displayMode) {
     case NSToolbarDisplayModeIconOnly:
+     result.height += kTopMargin * 2.0;
      break;
 
     case NSToolbarDisplayModeLabelOnly:
-     result.height=labelSize.height;
-     if(result.width<labelSize.width)
-      result.width=labelSize.width;
+     result.height = kBottomMargin + stdLabelH + kBottomMargin;
+     if (result.width < paddedLabelW)
+      result.width = paddedLabelW;
      break;
 
     case NSToolbarDisplayModeIconAndLabel:
     case NSToolbarDisplayModeDefault:
     default:
-     result.height+=labelSize.height+4.0; // label padding used by drawInRect: and NSToolbarItemView
-     if(result.width<labelSize.width)
-      result.width=labelSize.width;
+     result.height += kBottomMargin + stdLabelH + kLabelGap + kTopMargin;
+     if (result.width < paddedLabelW)
+      result.width = paddedLabelW;
      break;
    }
 
@@ -651,70 +679,58 @@ extern NSSize _NSToolbarIconSizeSmall;
 }
 
 -(void)drawInRect:(NSRect)bounds highlighted:(BOOL)highlighted {
+   static const CGFloat kBottomMargin = 6.0;
+   static const CGFloat kLabelGap = 3.0;
+   static const CGFloat kTopMargin = 3.0;
 
    if([_itemIdentifier isEqualToString:NSToolbarSeparatorItemIdentifier]){
     bounds.origin.x = floor(bounds.origin.x + (bounds.size.width/2));
     bounds.size.width = 1;
-    [[NSColor blackColor] set];
+    [[NSColor separatorColor] set];
     NSDottedFrameRect(bounds);
 
     return;
    }
-   CGFloat labelHeight=0;
-   CGFloat padding=4;
 
+   CGFloat controlBottom = bounds.origin.y + kTopMargin;
+   CGFloat controlTop = NSMaxY(bounds) - kTopMargin;
 
    if([_toolbar displayMode]!=NSToolbarDisplayModeIconOnly){
-    NSMutableDictionary *attributes=[NSMutableDictionary dictionaryWithDictionary:[_toolbar _labelAttributes]];
-    NSColor             *color=[self isEnabled]?[NSColor controlTextColor]:[NSColor disabledControlTextColor];
+    CGFloat stdLabelH = [self _standardLabelHeight];
+    if ([_label length] > 0) {
+     NSMutableDictionary *attributes=[NSMutableDictionary dictionaryWithDictionary:[_toolbar _labelAttributes]];
+     NSColor *color=[self isEnabled]?[NSColor controlTextColor]:[NSColor disabledControlTextColor];
 
-    [attributes setObject:color forKey:NSForegroundColorAttributeName];
+     [attributes setObject:color forKey:NSForegroundColorAttributeName];
 
-    NSRect labelRect;
-    labelRect.size=[_label sizeWithAttributes:attributes];
-    labelRect.origin.x=floor((bounds.size.width-labelRect.size.width)/2);
-    labelRect.origin.y=bounds.origin.y;
+     NSRect labelRect;
+     labelRect.size=[_label sizeWithAttributes:attributes];
+     labelRect.origin.x=bounds.origin.x + floor((bounds.size.width-labelRect.size.width)*0.5);
+     labelRect.origin.y=bounds.origin.y + kBottomMargin;
 
-    if(!highlighted){
-     NSMutableDictionary *shadowAttributes=[[attributes mutableCopy] autorelease];
-     NSRect shadowRect=labelRect;
-
-     [shadowAttributes setObject:[NSColor whiteColor] forKey:NSForegroundColorAttributeName];
-
-     shadowRect.origin.y--;
-
-     [_label _clipAndDrawInRect:shadowRect withAttributes:shadowAttributes];
+     [_label _clipAndDrawInRect:labelRect withAttributes:attributes];
     }
-
-    [_label _clipAndDrawInRect:labelRect withAttributes:attributes];
-    labelHeight=labelRect.size.height;
-    labelHeight+=padding;
+    controlBottom = bounds.origin.y + kBottomMargin + stdLabelH + kLabelGap;
    }
 
    if([_toolbar displayMode]!=NSToolbarDisplayModeLabelOnly){
     if([self view]==nil){
      NSImage *image=[self image];
-     NSRect   imageRect;
+     if (image != nil) {
+      NSRect imageRect;
 
-     if([_toolbar sizeMode]==NSToolbarSizeModeSmall)
-      imageRect.size=_NSToolbarIconSizeSmall;
-     else
-      imageRect.size=_NSToolbarIconSizeRegular;
+      if([_toolbar sizeMode]==NSToolbarSizeModeSmall)
+       imageRect.size=_NSToolbarIconSizeSmall;
+      else
+       imageRect.size=_NSToolbarIconSizeRegular;
 
-        imageRect.origin.y=bounds.origin.y+labelHeight;
-        imageRect.origin.x=bounds.origin.x+floor((bounds.size.width-imageRect.size.width)/2);
-        CGContextRef ctx = NULL;
-        if ([self isEnabled] == NO) {
-            ctx = [[NSGraphicsContext currentContext] graphicsPort];
-            CGContextClipToRect(ctx, imageRect);
-            CGContextBeginTransparencyLayer(ctx, NULL);
-        }
-        [image drawInRect:imageRect fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:highlighted?0.5:1.0];
-        if ([self isEnabled] == NO) {
-            [[NSColor colorWithCalibratedWhite:0.0 alpha:0.33] set];
-            NSRectFillUsingOperation(imageRect, NSCompositeSourceAtop);
-        }
-        CGContextEndTransparencyLayer(ctx);
+      CGFloat availH = MAX(0.0, controlTop - controlBottom);
+      imageRect.origin.x = bounds.origin.x + floor((bounds.size.width - imageRect.size.width) * 0.5);
+      imageRect.origin.y = controlBottom + floor((availH - imageRect.size.height) * 0.5);
+
+      CGFloat alpha = ![self isEnabled] ? 0.4 : (highlighted ? 0.5 : 1.0);
+      [image drawInRect:imageRect fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:alpha];
+     }
     }
    }
 }
