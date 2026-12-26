@@ -48,7 +48,8 @@ if [ $# -gt 0 ]; then
 fi
 
 TOTAL_FAIL=0
-for t in f1 f2 f3 f4 f5 f6; do
+TOTAL_CASES=10
+for t in f1 f2 f3 f4 f5 f6 r1 r2 r3 r4; do
     echo ""
     echo "--------------------------------------------------------------------"
     echo "Running case: $t"
@@ -65,9 +66,9 @@ done
 echo ""
 echo "===================================================================="
 if [ "$TOTAL_FAIL" -eq 0 ]; then
-    echo "ALL 6 CASES PASSED (ASan + UBSan clean)"
+    echo "ALL $TOTAL_CASES CASES PASSED (ASan + UBSan clean)"
     exit 0
 else
-    echo "FAILED CASES: $TOTAL_FAIL / 6"
+    echo "FAILED CASES: $TOTAL_FAIL / $TOTAL_CASES"
     exit 1
 fi

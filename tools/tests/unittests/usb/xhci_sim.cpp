@@ -177,8 +177,17 @@ void XHCISim::enqueueReply(uint32_t slotId, uint32_t dci, const XHCISimReply &re
 void XHCISim::clearReplies(uint32_t slotId, uint32_t dci) {
     std::lock_guard<std::mutex> lk(fMtx);
     if (slotId >= 1 && slotId <= kMaxSlots && dci >= 1 && dci < 32) {
-        fSlots[slotId].ep[dci].replies.clear();
-        fSlots[slotId].ep[dci].pendingDevFifo.clear();
+        SimEndpoint &ep = fSlots[slotId].ep[dci];
+        ep.replies.clear();
+        ep.pendingDevFifo.clear();
+        ep.streamActive = false;
+        ep.streamSentOffset = 0;
+        ep.nextPacketNs = 0;
+        ep.curTdHeadPhys = 0;
+        ep.curTdBytesCopied = 0;
+        ep.curTdStopTrbPhys = 0;
+        ep.curTdStopTrbResidual = 0;
+        ep.curTdStopShortCC = false;
     }
 }
 
@@ -204,6 +213,52 @@ void XHCISim::releaseHeldTransfer(uint32_t slotId, uint32_t dci) {
 
 void XHCISim::setPerformRawDmaOnFreed(bool enable) {
     fPerformRawDmaOnFreed.store(enable, std::memory_order_release);
+}
+
+void XHCISim::setSingleShortPacketEvent(bool enable) {
+    fSingleShortPacketEvent.store(enable, std::memory_order_release);
+}
+
+void XHCISim::setDropStopEp(uint32_t slotId, uint32_t dci, bool drop) {
+    std::lock_guard<std::mutex> lk(fMtx);
+    if (slotId >= 1 && slotId <= kMaxSlots && dci >= 1 && dci < 32)
+        fSlots[slotId].ep[dci].dropStopEp = drop;
+}
+
+void XHCISim::setDropResetEp(uint32_t slotId, uint32_t dci, bool drop) {
+    std::lock_guard<std::mutex> lk(fMtx);
+    if (slotId >= 1 && slotId <= kMaxSlots && dci >= 1 && dci < 32)
+        fSlots[slotId].ep[dci].dropResetEp = drop;
+}
+
+void XHCISim::forceEndpointHalted(uint32_t slotId, uint32_t dci) {
+    std::lock_guard<std::mutex> lk(fMtx);
+    if (slotId >= 1 && slotId <= kMaxSlots && dci >= 1 && dci < 32) {
+        fSlots[slotId].ep[dci].state = EP_HALTED;
+        updateDeviceContextEpStateLocked(slotId, dci, EP_HALTED);
+    }
+}
+
+bool XHCISim::isDmaLive(uint64_t addr) const {
+    std::lock_guard<std::mutex> lk(fMtx);
+    for (const auto &kv : fLiveDma) {
+        if (addr >= kv.first && addr < (kv.first + kv.second))
+            return true;
+    }
+    return false;
+}
+
+void XHCISim::updateDeviceContextEpStateLocked(uint32_t slotId, uint32_t dci, EpState st) {
+    if (slotId < 1 || slotId > kMaxSlots || dci < 1 || dci >= 32)
+        return;
+    uint64_t dcbaa = regRead64(kCapLen + XHCI_DCBAAP) & ~0x3FULL;
+    if (!dcbaa)
+        return;
+    uint64_t dcPhys = ((const volatile uint64_t *)(uintptr_t)dcbaa)[slotId];
+    if (!dcPhys)
+        return;
+    XHCIDeviceContext *dc = (XHCIDeviceContext *)(uintptr_t)dcPhys;
+    dc->ep[dci - 1].dword0 = (dc->ep[dci - 1].dword0 & ~0x7U) | ((uint32_t)st & 0x7U);
 }
 
 uint32_t XHCISim::slotIdForPort(uint8_t port0based) const {
@@ -456,6 +511,7 @@ void XHCISim::handleCommand(const XHCITRB &trb, uint64_t trbPhys) {
                     XHCIDeviceContext *dc = (XHCIDeviceContext *)(uintptr_t)dcPhys;
                     dc->slot = ic->slot;
                     dc->ep[0] = ic->ep[0];
+                    dc->ep[0].dword0 = (dc->ep[0].dword0 & ~0x7U) | (uint32_t)EP_RUNNING;
                 }
             }
         }
@@ -512,8 +568,11 @@ void XHCISim::handleCommand(const XHCITRB &trb, uint64_t trbPhys) {
                     ep.ccs = (uint8_t)(ectx.trDequeuePtr & 1ULL);
                     ep.state = EP_RUNNING;
                     ep.cancelRequested = false;
-                    if (dc)
+                    if (dc) {
                         dc->ep[d - 1] = ectx;
+                        dc->ep[d - 1].dword0 =
+                            (dc->ep[d - 1].dword0 & ~0x7U) | (uint32_t)EP_RUNNING;
+                    }
                 }
             }
         }
@@ -523,24 +582,71 @@ void XHCISim::handleCommand(const XHCITRB &trb, uint64_t trbPhys) {
     }
 
     case TRB_TYPE_STOP_EP: {
-        uint8_t cc = TRB_CC_SUCCESS;
-        bool wasRunning = false;
-        uint64_t stoppedDeq = 0;
+        bool dropped = false;
+        bool tryCompleteBeforeStop = false;
+        SimEndpoint *epPtr = nullptr;
         {
             std::lock_guard<std::mutex> lk(fMtx);
             recordTraceLocked(TRACE_CMD_STOP_EP, slotId, dci, 0, 0, 0, false);
+            if (slotId >= 1 && slotId <= kMaxSlots && dci >= 1 && dci < 32) {
+                SimEndpoint &ep = fSlots[slotId].ep[dci];
+                if (ep.dropStopEp) {
+                    dropped = true;
+                } else if (ep.state == EP_RUNNING && !ep.replies.empty() &&
+                           ep.replies.front().completeOnStop) {
+                    tryCompleteBeforeStop = true;
+                    epPtr = &ep;
+                }
+            }
+        }
+        if (dropped) {
+            /* Simulate an unanswered Stop Endpoint command: leave endpoint
+             * running with its TD still active and post no completion event. */
+            break;
+        }
+        if (tryCompleteBeforeStop && epPtr) {
+            if (dci == 1)
+                handleControlTD(slotId, *epPtr, true);
+            else
+                handleNormalTD(slotId, dci, *epPtr, true);
+        }
+
+        uint8_t cc = TRB_CC_SUCCESS;
+        bool wasRunning = false;
+        uint64_t stopEvParam = 0;
+        uint32_t stopEvStatus = 0;
+        {
+            std::lock_guard<std::mutex> lk(fMtx);
             if (slotId >= 1 && slotId <= kMaxSlots && dci >= 1 && dci < 32) {
                 SimEndpoint &ep = fSlots[slotId].ep[dci];
                 if (ep.state == EP_HALTED) {
                     cc = TRB_CC_CONTEXT_STATE_ERR;
                 } else {
                     wasRunning = (ep.state == EP_RUNNING);
-                    stoppedDeq = ep.deqPtr;
+                    if (wasRunning && ep.curTdBytesCopied > 0) {
+                        stopEvParam = ep.curTdStopTrbPhys ? ep.curTdStopTrbPhys : ep.deqPtr;
+                        if (ep.curTdStopShortCC) {
+                            stopEvStatus = ((uint32_t)TRB_CC_STOPPED_SHORT_PACKET << 24) |
+                                           ((uint32_t)ep.curTdBytesCopied & 0xFFFFFFU);
+                        } else {
+                            stopEvStatus = ((uint32_t)TRB_CC_STOPPED << 24) |
+                                           (ep.curTdStopTrbResidual & 0xFFFFFFU);
+                        }
+                    } else {
+                        stopEvParam = ep.deqPtr;
+                        stopEvStatus = (uint32_t)TRB_CC_STOPPED_LENGTH_INVALID << 24;
+                    }
+                    ep.curTdHeadPhys = 0;
+                    ep.curTdBytesCopied = 0;
+                    ep.curTdStopTrbPhys = 0;
+                    ep.curTdStopTrbResidual = 0;
+                    ep.curTdStopShortCC = false;
                     ep.cancelRequested = true;
                     ep.inFlight = false;
                     ep.timerArmed = false;
                     ep.releaseHeld = false;
                     ep.state = EP_STOPPED;
+                    updateDeviceContextEpStateLocked(slotId, dci, EP_STOPPED);
                 }
             }
         }
@@ -548,7 +654,7 @@ void XHCISim::handleCommand(const XHCITRB &trb, uint64_t trbPhys) {
         if (cc == TRB_CC_SUCCESS && wasRunning) {
             /* Per xHCI §4.6.9, Stop Endpoint emits a Transfer Event (Stopped)
              * before the Command Completion Event. */
-            postEvent(stoppedDeq, (uint32_t)TRB_CC_STOPPED_LENGTH_INVALID << 24,
+            postEvent(stopEvParam, stopEvStatus,
                       TRB_SET_TYPE(TRB_TYPE_TRANSFER_EVENT) | TRB_SET_SLOT(slotId) |
                           TRB_SET_EP(dci));
         }
@@ -558,14 +664,27 @@ void XHCISim::handleCommand(const XHCITRB &trb, uint64_t trbPhys) {
     }
 
     case TRB_TYPE_RESET_EP: {
+        bool dropped = false;
         {
             std::lock_guard<std::mutex> lk(fMtx);
             recordTraceLocked(TRACE_CMD_RESET_EP, slotId, dci, 0, 0, 0, false);
             if (slotId >= 1 && slotId <= kMaxSlots && dci >= 1 && dci < 32) {
-                fSlots[slotId].ep[dci].state = EP_STOPPED;
-                fSlots[slotId].ep[dci].cancelRequested = true;
+                SimEndpoint &ep = fSlots[slotId].ep[dci];
+                if (ep.dropResetEp) {
+                    dropped = true;
+                } else {
+                    ep.state = EP_STOPPED;
+                    ep.cancelRequested = true;
+                    ep.inFlight = false;
+                    ep.timerArmed = false;
+                    ep.curTdHeadPhys = 0;
+                    ep.curTdBytesCopied = 0;
+                    updateDeviceContextEpStateLocked(slotId, dci, EP_STOPPED);
+                }
             }
         }
+        if (dropped)
+            break;
         fCv.notify_all();
         postEvent(trbPhys, (uint32_t)TRB_CC_SUCCESS << 24,
                   TRB_SET_TYPE(TRB_TYPE_CMD_COMPLETION) | TRB_SET_SLOT(slotId));
@@ -573,6 +692,7 @@ void XHCISim::handleCommand(const XHCITRB &trb, uint64_t trbPhys) {
     }
 
     case TRB_TYPE_SET_TR_DEQ: {
+        uint8_t cc = TRB_CC_SUCCESS;
         {
             std::lock_guard<std::mutex> lk(fMtx);
             uint64_t newDeq = trb.param & ~0xFULL;
@@ -580,16 +700,25 @@ void XHCISim::handleCommand(const XHCITRB &trb, uint64_t trbPhys) {
             recordTraceLocked(TRACE_CMD_SET_TR_DEQ, slotId, dci, newDeq, newDCS, 0, false);
             if (slotId >= 1 && slotId <= kMaxSlots && dci >= 1 && dci < 32) {
                 SimEndpoint &ep = fSlots[slotId].ep[dci];
-                ep.deqPtr = newDeq;
-                ep.ccs = newDCS;
-                ep.cancelRequested = false;
-                ep.inFlight = false;
-                ep.timerArmed = false;
-                ep.releaseHeld = false;
-                /* Remains STOPPED until next doorbell write. */
+                /* xHCI §4.6.10: Set TR Dequeue Pointer requires the endpoint to
+                 * be Stopped (or Error); reject with Context State Error while
+                 * Running or Halted and leave deqPtr untouched. */
+                if (ep.state != EP_STOPPED) {
+                    cc = TRB_CC_CONTEXT_STATE_ERR;
+                } else {
+                    ep.deqPtr = newDeq;
+                    ep.ccs = newDCS;
+                    ep.cancelRequested = false;
+                    ep.inFlight = false;
+                    ep.timerArmed = false;
+                    ep.releaseHeld = false;
+                    ep.curTdHeadPhys = 0;
+                    ep.curTdBytesCopied = 0;
+                    /* Remains STOPPED until next doorbell write. */
+                }
             }
         }
-        postEvent(trbPhys, (uint32_t)TRB_CC_SUCCESS << 24,
+        postEvent(trbPhys, (uint32_t)cc << 24,
                   TRB_SET_TYPE(TRB_TYPE_CMD_COMPLETION) | TRB_SET_SLOT(slotId));
         break;
     }
@@ -758,7 +887,7 @@ static uint64_t simNowNs() {
         .count();
 }
 
-void XHCISim::handleControlTD(uint32_t slotId, SimEndpoint &ep) {
+bool XHCISim::handleControlTD(uint32_t slotId, SimEndpoint &ep, bool forceCompleteOnStop) {
     /* Peek SETUP/DATA/STATUS TRBs without advancing ep.deqPtr until ready to complete,
      * so STOP_EP cancels in-flight delayed/held control transfers cleanly without blocking
      * other endpoints. */
@@ -791,11 +920,11 @@ void XHCISim::handleControlTD(uint32_t slotId, SimEndpoint &ep) {
     XHCITRB setupTrb{};
     uint64_t setupPhys = 0;
     if (!peekNextTRB(setupTrb, setupPhys))
-        return;
+        return false;
     if (TRB_TYPE(setupTrb.control) != TRB_TYPE_SETUP_STAGE) {
         ep.deqPtr = curDeq;
         ep.ccs = curCCS;
-        return;
+        return false;
     }
 
     USBSetupPacket setup{};
@@ -810,13 +939,13 @@ void XHCISim::handleControlTD(uint32_t slotId, SimEndpoint &ep) {
     XHCITRB nextTrb{};
     uint64_t nextPhys = 0;
     if (!peekNextTRB(nextTrb, nextPhys))
-        return;
+        return false;
     if (TRB_TYPE(nextTrb.control) == TRB_TYPE_DATA_STAGE) {
         hasData = true;
         dataTrb = nextTrb;
         dataPhys = nextPhys;
         if (!peekNextTRB(statusTrb, statusPhys))
-            return;
+            return false;
     } else {
         statusTrb = nextTrb;
         statusPhys = nextPhys;
@@ -824,6 +953,105 @@ void XHCISim::handleControlTD(uint32_t slotId, SimEndpoint &ep) {
 
     uint32_t dataLen = hasData ? (dataTrb.status & 0x1FFFFU) : 0;
     bool dataIn = hasData && ((dataTrb.control & TRB_DIR_IN) != 0);
+
+    /* Packet-by-packet streaming for Control IN DATA_STAGE */
+    if (hasData && dataIn && !forceCompleteOnStop) {
+        bool doStreamStep = false;
+        std::vector<uint8_t> pktData;
+        size_t copyOff = 0;
+        bool finishShort = false;
+        bool finishFull = false;
+        uint32_t shortResidual = 0;
+        {
+            std::lock_guard<std::mutex> lk(fMtx);
+            ep.lastTrbLen = dataLen;
+            ep.lastTrbParam = dataTrb.param;
+            bool customEligible =
+                ((setup.bmRequestType & 0x60) != 0 || setup.bRequest != USB_REQ_GET_DESCRIPTOR);
+            if (!ep.streamActive && customEligible && !ep.replies.empty() &&
+                ep.replies.front().packetDelayMs > 0) {
+                ep.activeStreamReply = ep.replies.front();
+                ep.replies.pop_front();
+                ep.streamActive = true;
+                ep.streamSentOffset = 0;
+                ep.curTdHeadPhys = setupPhys;
+                ep.curTdBytesCopied = 0;
+                ep.curTdStopTrbPhys = dataPhys;
+                ep.curTdStopTrbResidual = dataLen;
+                ep.curTdStopShortCC = ep.activeStreamReply.stopShortPacketCC;
+                ep.nextPacketNs = simNowNs() + ((uint64_t)ep.activeStreamReply.delayMs +
+                                                (uint64_t)ep.activeStreamReply.packetDelayMs) *
+                                                   1000000ULL;
+                ep.inFlight = true;
+                fCv.notify_all();
+                return false;
+            }
+            if (ep.streamActive) {
+                if (ep.curTdHeadPhys != setupPhys) {
+                    ep.curTdHeadPhys = setupPhys;
+                    ep.curTdBytesCopied = 0;
+                    ep.curTdStopTrbPhys = dataPhys;
+                    ep.curTdStopTrbResidual = dataLen;
+                    ep.curTdStopShortCC = ep.activeStreamReply.stopShortPacketCC;
+                }
+                uint64_t now = simNowNs();
+                if (now < ep.nextPacketNs)
+                    return false;
+                size_t pktSz = ep.activeStreamReply.packetSize ? ep.activeStreamReply.packetSize
+                                                               : (ep.maxPkt ? ep.maxPkt : 8);
+                size_t remReply = ep.activeStreamReply.data.size() - ep.streamSentOffset;
+                size_t remTd = dataLen - ep.curTdBytesCopied;
+                size_t chunk = remReply < remTd ? remReply : remTd;
+                if (chunk > pktSz)
+                    chunk = pktSz;
+                copyOff = ep.curTdBytesCopied;
+                if (chunk > 0) {
+                    pktData.assign(ep.activeStreamReply.data.begin() + ep.streamSentOffset,
+                                   ep.activeStreamReply.data.begin() + ep.streamSentOffset + chunk);
+                }
+                ep.streamSentOffset += chunk;
+                ep.curTdBytesCopied += chunk;
+                ep.curTdStopTrbPhys = dataPhys;
+                ep.curTdStopTrbResidual = dataLen - (uint32_t)ep.curTdBytesCopied;
+                ep.nextPacketNs = now + (uint64_t)ep.activeStreamReply.packetDelayMs * 1000000ULL;
+                doStreamStep = true;
+                if (ep.curTdBytesCopied >= dataLen) {
+                    finishFull = true;
+                    ep.curTdHeadPhys = 0;
+                    ep.curTdBytesCopied = 0;
+                    ep.streamActive = false;
+                    ep.inFlight = false;
+                } else if (ep.streamSentOffset >= ep.activeStreamReply.data.size()) {
+                    finishShort = true;
+                    shortResidual = dataLen - (uint32_t)ep.curTdBytesCopied;
+                    ep.curTdHeadPhys = 0;
+                    ep.curTdBytesCopied = 0;
+                    ep.streamActive = false;
+                    ep.inFlight = false;
+                }
+            }
+        }
+        if (doStreamStep) {
+            if (!pktData.empty()) {
+                checkedDmaCopy(slotId, 1, dataTrb.param + copyOff, pktData.data(), pktData.size(),
+                               true);
+            }
+            if (finishFull || finishShort) {
+                ep.deqPtr = curDeq;
+                ep.ccs = curCCS;
+                if (finishShort && (dataTrb.control & TRB_ISP)) {
+                    postEvent(dataPhys, ((uint32_t)TRB_CC_SHORT_PACKET << 24) | shortResidual,
+                              TRB_SET_TYPE(TRB_TYPE_TRANSFER_EVENT) | TRB_SET_SLOT(slotId) |
+                                  TRB_SET_EP(1));
+                }
+                postEvent(statusPhys, (uint32_t)TRB_CC_SUCCESS << 24,
+                          TRB_SET_TYPE(TRB_TYPE_TRANSFER_EVENT) | TRB_SET_SLOT(slotId) |
+                              TRB_SET_EP(1));
+                return true;
+            }
+            return false;
+        }
+    }
 
     bool hasCustomReply = false;
     XHCISimReply reply{};
@@ -838,14 +1066,23 @@ void XHCISim::handleControlTD(uint32_t slotId, SimEndpoint &ep) {
             ((setup.bmRequestType & 0x60) != 0 || setup.bRequest != USB_REQ_GET_DESCRIPTOR);
         if (customEligible && !ep.replies.empty()) {
             const XHCISimReply &front = ep.replies.front();
-            if (front.holdUntilReleased) {
+            if (front.completeOnStop) {
+                if (!forceCompleteOnStop) {
+                    if (!ep.inFlight) {
+                        ep.inFlight = true;
+                        fCv.notify_all();
+                    }
+                    return false;
+                }
+                ep.inFlight = false;
+            } else if (front.holdUntilReleased) {
                 if (!ep.inFlight) {
                     ep.inFlight = true;
                     ep.releaseHeld = false;
                     fCv.notify_all();
                 }
                 if (!ep.releaseHeld)
-                    return;
+                    return false;
                 ep.inFlight = false;
                 ep.releaseHeld = false;
             } else if (front.delayMs > 0) {
@@ -855,10 +1092,10 @@ void XHCISim::handleControlTD(uint32_t slotId, SimEndpoint &ep) {
                     ep.inFlight = true;
                     ep.timerReadyNs = now + (uint64_t)front.delayMs * 1000000ULL;
                     fCv.notify_all();
-                    return;
+                    return false;
                 }
                 if (now < ep.timerReadyNs)
-                    return;
+                    return false;
                 ep.timerArmed = false;
                 ep.inFlight = false;
             }
@@ -876,11 +1113,12 @@ void XHCISim::handleControlTD(uint32_t slotId, SimEndpoint &ep) {
         if (reply.forceCC == TRB_CC_STALL) {
             std::lock_guard<std::mutex> lk(fMtx);
             ep.state = EP_HALTED;
+            updateDeviceContextEpStateLocked(slotId, 1, EP_HALTED);
         }
         uint64_t evPtr = hasData ? dataPhys : statusPhys;
         postEvent(evPtr, ((uint32_t)reply.forceCC << 24) | dataLen,
                   TRB_SET_TYPE(TRB_TYPE_TRANSFER_EVENT) | TRB_SET_SLOT(slotId) | TRB_SET_EP(1));
-        return;
+        return true;
     }
 
     std::vector<uint8_t> payload;
@@ -918,9 +1156,11 @@ void XHCISim::handleControlTD(uint32_t slotId, SimEndpoint &ep) {
 
     postEvent(statusPhys, (uint32_t)TRB_CC_SUCCESS << 24,
               TRB_SET_TYPE(TRB_TYPE_TRANSFER_EVENT) | TRB_SET_SLOT(slotId) | TRB_SET_EP(1));
+    return true;
 }
 
-void XHCISim::handleNormalTD(uint32_t slotId, uint32_t dci, SimEndpoint &ep) {
+bool XHCISim::handleNormalTD(uint32_t slotId, uint32_t dci, SimEndpoint &ep,
+                             bool forceCompleteOnStop) {
     /* Peek entire chained TD without advancing ep.deqPtr until ready to complete! */
     struct TDEntry {
         XHCITRB trb;
@@ -938,9 +1178,9 @@ void XHCISim::handleNormalTD(uint32_t slotId, uint32_t dci, SimEndpoint &ep) {
         __atomic_thread_fence(__ATOMIC_ACQUIRE);
         if ((ctrl & TRB_CYCLE) != curCCS) {
             if (td.empty())
-                return;
+                return false;
             /* Partial chained TD not yet fully written; wait for next tick */
-            return;
+            return false;
         }
         if (TRB_TYPE(ctrl) == TRB_TYPE_LINK) {
             curDeq = p->param & ~0xFULL;
@@ -962,9 +1202,152 @@ void XHCISim::handleNormalTD(uint32_t slotId, uint32_t dci, SimEndpoint &ep) {
     }
 
     if (td.empty())
-        return;
+        return false;
 
     bool isIn = (dci & 1) != 0;
+
+    /* Packet-by-packet streaming for IN endpoints (continues across STOP_EP!) */
+    if (isIn && !forceCompleteOnStop) {
+        bool doStreamStep = false;
+        std::vector<uint8_t> pktData;
+        size_t copyTdOff = 0;
+        bool finishFull = false;
+        bool finishShort = false;
+        size_t shortTrbIdx = 0;
+        uint32_t shortResidual = 0;
+        {
+            std::lock_guard<std::mutex> lk(fMtx);
+            ep.lastTrbLen = totalLen;
+            ep.lastTrbParam = td[0].trb.param;
+            if (!ep.streamActive && ep.pendingDevFifo.empty() && !ep.replies.empty() &&
+                ep.replies.front().packetDelayMs > 0) {
+                ep.activeStreamReply = ep.replies.front();
+                ep.replies.pop_front();
+                ep.streamActive = true;
+                ep.streamSentOffset = 0;
+                ep.curTdHeadPhys = td[0].phys;
+                ep.curTdBytesCopied = 0;
+                ep.curTdStopTrbPhys = td[0].phys;
+                ep.curTdStopTrbResidual = td[0].len;
+                ep.curTdStopShortCC = ep.activeStreamReply.stopShortPacketCC;
+                ep.nextPacketNs = simNowNs() + ((uint64_t)ep.activeStreamReply.delayMs +
+                                                (uint64_t)ep.activeStreamReply.packetDelayMs) *
+                                                   1000000ULL;
+                ep.inFlight = true;
+                fCv.notify_all();
+                return false;
+            }
+            if (ep.streamActive) {
+                if (ep.curTdHeadPhys != td[0].phys) {
+                    ep.curTdHeadPhys = td[0].phys;
+                    ep.curTdBytesCopied = 0;
+                    ep.curTdStopTrbPhys = td[0].phys;
+                    ep.curTdStopTrbResidual = td[0].len;
+                    ep.curTdStopShortCC = ep.activeStreamReply.stopShortPacketCC;
+                }
+                uint64_t now = simNowNs();
+                if (now < ep.nextPacketNs)
+                    return false;
+                size_t pktSz = ep.activeStreamReply.packetSize ? ep.activeStreamReply.packetSize
+                                                               : (ep.maxPkt ? ep.maxPkt : 64);
+                size_t remReply = ep.activeStreamReply.data.size() - ep.streamSentOffset;
+                size_t remTd = totalLen - ep.curTdBytesCopied;
+                size_t chunk = remReply < remTd ? remReply : remTd;
+                if (chunk > pktSz)
+                    chunk = pktSz;
+                copyTdOff = ep.curTdBytesCopied;
+                if (chunk > 0) {
+                    pktData.assign(ep.activeStreamReply.data.begin() + ep.streamSentOffset,
+                                   ep.activeStreamReply.data.begin() + ep.streamSentOffset + chunk);
+                }
+                ep.streamSentOffset += chunk;
+                ep.curTdBytesCopied += chunk;
+                ep.nextPacketNs = now + (uint64_t)ep.activeStreamReply.packetDelayMs * 1000000ULL;
+
+                /* Compute active TRB + residual at curTdBytesCopied */
+                size_t acc = 0;
+                size_t posIdx = td.size() - 1;
+                uint32_t posRes = 0;
+                for (size_t i = 0; i < td.size(); i++) {
+                    if (ep.curTdBytesCopied < acc + td[i].len) {
+                        posIdx = i;
+                        posRes = td[i].len - (uint32_t)(ep.curTdBytesCopied - acc);
+                        break;
+                    }
+                    acc += td[i].len;
+                }
+                ep.curTdStopTrbPhys = td[posIdx].phys;
+                ep.curTdStopTrbResidual = posRes;
+                doStreamStep = true;
+
+                if (ep.curTdBytesCopied >= totalLen) {
+                    finishFull = true;
+                    ep.curTdHeadPhys = 0;
+                    ep.curTdBytesCopied = 0;
+                    if (ep.streamSentOffset >= ep.activeStreamReply.data.size()) {
+                        ep.streamActive = false;
+                        ep.inFlight = false;
+                    }
+                } else if (ep.streamSentOffset >= ep.activeStreamReply.data.size()) {
+                    finishShort = true;
+                    shortTrbIdx = posIdx;
+                    shortResidual = posRes;
+                    ep.curTdHeadPhys = 0;
+                    ep.curTdBytesCopied = 0;
+                    ep.streamActive = false;
+                    ep.inFlight = false;
+                }
+            }
+        }
+        if (doStreamStep) {
+            /* DMA-copy pktData into TD starting at copyTdOff */
+            size_t rem = pktData.size();
+            size_t srcOff = 0;
+            size_t tdOff = 0;
+            for (size_t i = 0; i < td.size() && rem > 0; i++) {
+                if (copyTdOff >= tdOff + td[i].len) {
+                    tdOff += td[i].len;
+                    continue;
+                }
+                size_t inTrbOff = (copyTdOff > tdOff) ? (copyTdOff - tdOff) : 0;
+                size_t space = td[i].len - inTrbOff;
+                size_t n = rem < space ? rem : space;
+                checkedDmaCopy(slotId, dci, td[i].trb.param + inTrbOff, pktData.data() + srcOff, n,
+                               true);
+                srcOff += n;
+                copyTdOff += n;
+                rem -= n;
+                tdOff += td[i].len;
+            }
+            if (finishFull) {
+                ep.deqPtr = curDeq;
+                ep.ccs = curCCS;
+                postEvent(td.back().phys, (uint32_t)TRB_CC_SUCCESS << 24,
+                          TRB_SET_TYPE(TRB_TYPE_TRANSFER_EVENT) | TRB_SET_SLOT(slotId) |
+                              TRB_SET_EP(dci));
+                return true;
+            }
+            if (finishShort) {
+                ep.deqPtr = curDeq;
+                ep.ccs = curCCS;
+                if (td[shortTrbIdx].trb.control & (TRB_ISP | TRB_IOC)) {
+                    postEvent(td[shortTrbIdx].phys,
+                              ((uint32_t)TRB_CC_SHORT_PACKET << 24) | shortResidual,
+                              TRB_SET_TYPE(TRB_TYPE_TRANSFER_EVENT) | TRB_SET_SLOT(slotId) |
+                                  TRB_SET_EP(dci));
+                }
+                if (!fSingleShortPacketEvent.load(std::memory_order_acquire) &&
+                    shortTrbIdx + 1 < td.size() && (td.back().trb.control & TRB_IOC)) {
+                    postEvent(td.back().phys, ((uint32_t)TRB_CC_SHORT_PACKET << 24) | td.back().len,
+                              TRB_SET_TYPE(TRB_TYPE_TRANSFER_EVENT) | TRB_SET_SLOT(slotId) |
+                                  TRB_SET_EP(dci));
+                }
+                return true;
+            }
+            return false;
+        }
+    }
+
     XHCISimReply reply{};
     bool hasReply = false;
     {
@@ -979,14 +1362,23 @@ void XHCISim::handleNormalTD(uint32_t slotId, uint32_t dci, SimEndpoint &ep) {
             ep.timerArmed = false;
         } else if (!ep.replies.empty()) {
             const XHCISimReply &front = ep.replies.front();
-            if (front.holdUntilReleased) {
+            if (front.completeOnStop) {
+                if (!forceCompleteOnStop) {
+                    if (!ep.inFlight) {
+                        ep.inFlight = true;
+                        fCv.notify_all();
+                    }
+                    return false;
+                }
+                ep.inFlight = false;
+            } else if (front.holdUntilReleased) {
                 if (!ep.inFlight) {
                     ep.inFlight = true;
                     ep.releaseHeld = false;
                     fCv.notify_all();
                 }
                 if (!ep.releaseHeld)
-                    return;
+                    return false;
                 ep.inFlight = false;
                 ep.releaseHeld = false;
             } else if (front.delayMs > 0) {
@@ -996,10 +1388,10 @@ void XHCISim::handleNormalTD(uint32_t slotId, uint32_t dci, SimEndpoint &ep) {
                     ep.inFlight = true;
                     ep.timerReadyNs = now + (uint64_t)front.delayMs * 1000000ULL;
                     fCv.notify_all();
-                    return;
+                    return false;
                 }
                 if (now < ep.timerReadyNs)
-                    return;
+                    return false;
                 ep.timerArmed = false;
                 ep.inFlight = false;
             }
@@ -1012,7 +1404,7 @@ void XHCISim::handleNormalTD(uint32_t slotId, uint32_t dci, SimEndpoint &ep) {
                 ep.inFlight = true;
                 fCv.notify_all();
             }
-            return;
+            return false;
         }
     }
 
@@ -1029,10 +1421,11 @@ void XHCISim::handleNormalTD(uint32_t slotId, uint32_t dci, SimEndpoint &ep) {
         if (reply.forceCC == TRB_CC_STALL) {
             std::lock_guard<std::mutex> lk(fMtx);
             ep.state = EP_HALTED;
+            updateDeviceContextEpStateLocked(slotId, dci, EP_HALTED);
         }
         postEvent(td.back().phys, ((uint32_t)reply.forceCC << 24) | totalLen,
                   TRB_SET_TYPE(TRB_TYPE_TRANSFER_EVENT) | TRB_SET_SLOT(slotId) | TRB_SET_EP(dci));
-        return;
+        return true;
     }
 
     if (isIn) {
@@ -1058,16 +1451,18 @@ void XHCISim::handleNormalTD(uint32_t slotId, uint32_t dci, SimEndpoint &ep) {
                               TRB_SET_TYPE(TRB_TYPE_TRANSFER_EVENT) | TRB_SET_SLOT(slotId) |
                                   TRB_SET_EP(dci));
                 }
-                if (i + 1 < td.size() && (td.back().trb.control & TRB_IOC)) {
+                if (!fSingleShortPacketEvent.load(std::memory_order_acquire) && i + 1 < td.size() &&
+                    (td.back().trb.control & TRB_IOC)) {
                     postEvent(td.back().phys, ((uint32_t)TRB_CC_SHORT_PACKET << 24) | td.back().len,
                               TRB_SET_TYPE(TRB_TYPE_TRANSFER_EVENT) | TRB_SET_SLOT(slotId) |
                                   TRB_SET_EP(dci));
                 }
-                return;
+                return true;
             }
         }
         postEvent(td.back().phys, (uint32_t)TRB_CC_SUCCESS << 24,
                   TRB_SET_TYPE(TRB_TYPE_TRANSFER_EVENT) | TRB_SET_SLOT(slotId) | TRB_SET_EP(dci));
+        return true;
     } else {
         std::vector<uint8_t> outBuf;
         outBuf.reserve(totalLen);
@@ -1084,6 +1479,7 @@ void XHCISim::handleNormalTD(uint32_t slotId, uint32_t dci, SimEndpoint &ep) {
         }
         postEvent(td.back().phys, (uint32_t)TRB_CC_SUCCESS << 24,
                   TRB_SET_TYPE(TRB_TYPE_TRANSFER_EVENT) | TRB_SET_SLOT(slotId) | TRB_SET_EP(dci));
+        return true;
     }
 }
 
@@ -1136,6 +1532,7 @@ void XHCISim::controllerLoop() {
                 if (fSlots[s].enabled && fSlots[s].ep[db].state == EP_STOPPED) {
                     fSlots[s].ep[db].state = EP_RUNNING;
                     fSlots[s].ep[db].cancelRequested = false;
+                    updateDeviceContextEpStateLocked(s, db, EP_RUNNING);
                 }
             }
             for (uint32_t d = 1; d < 32; d++) {

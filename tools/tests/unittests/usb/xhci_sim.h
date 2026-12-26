@@ -48,6 +48,17 @@ struct XHCISimReply {
     uint32_t delayMs = 0;
     bool holdUntilReleased = false;
     uint8_t forceCC = 0; /* 0 = normal SUCCESS / SHORT_PACKET */
+    /* Packet-by-packet IN delivery: 0 = deliver all at once. When > 0, one USB
+     * packet of packetSize (or ep.maxPkt if 0) is DMA'd every packetDelayMs ms,
+     * and the device-side stream continues across STOP_EP / SET_TR_DEQ. */
+    uint32_t packetDelayMs = 0;
+    uint32_t packetSize = 0;
+    /* When true, park the TD in-flight until STOP_EP arrives, then complete
+     * the TD right before STOP_EP takes effect. */
+    bool completeOnStop = false;
+    /* When true and stopped mid-stream, emit TRB_CC_STOPPED_SHORT_PACKET
+     * (EDTLA = transferred bytes) instead of TRB_CC_STOPPED (TRB residual). */
+    bool stopShortPacketCC = false;
 };
 
 enum SimTraceKind {
@@ -101,6 +112,17 @@ class XHCISim {
      * record the violation in trace/dmaAfterFreeCount. */
     void setPerformRawDmaOnFreed(bool enable);
 
+    /* QEMU hcd-xhci.c single-event short-packet mode: emit only the short TRB's
+     * TRB_CC_SHORT_PACKET event (skip the second event on the TD's last TRB). */
+    void setSingleShortPacketEvent(bool enable);
+
+    /* Fault injection: drop STOP_EP or RESET_EP commands without answering
+     * (leaving the endpoint in its current state so SET_TR_DEQ fails with
+     * TRB_CC_CONTEXT_STATE_ERR), or force an endpoint into Halted state. */
+    void setDropStopEp(uint32_t slotId, uint32_t dci, bool drop);
+    void setDropResetEp(uint32_t slotId, uint32_t dci, bool drop);
+    void forceEndpointHalted(uint32_t slotId, uint32_t dci);
+
     /* Inspection helpers for assertions */
     uint32_t slotIdForPort(uint8_t port0based) const;
     uint32_t endpointState(uint32_t slotId,
@@ -108,6 +130,7 @@ class XHCISim {
     uint32_t lastTrbLength(uint32_t slotId, uint32_t dci) const;
     uint64_t lastTrbParam(uint32_t slotId, uint32_t dci) const;
     uint32_t dmaAfterFreeCount() const;
+    bool isDmaLive(uint64_t addr) const;
     std::vector<SimTraceEntry> snapshotTrace() const;
     void clearTrace();
     std::vector<RecordedOutTransfer> takeRecordedOutTransfers();
@@ -145,6 +168,19 @@ class XHCISim {
         bool releaseHeld = false;
         uint32_t lastTrbLen = 0;
         uint64_t lastTrbParam = 0;
+        bool dropStopEp = false;
+        bool dropResetEp = false;
+        /* Packet-by-packet IN streaming state (persists across STOP_EP) */
+        bool streamActive = false;
+        XHCISimReply activeStreamReply;
+        size_t streamSentOffset = 0;
+        uint64_t nextPacketNs = 0;
+        /* Current TD partial progress (reset on TD completion or STOP_EP) */
+        uint64_t curTdHeadPhys = 0;
+        size_t curTdBytesCopied = 0;
+        uint64_t curTdStopTrbPhys = 0;
+        uint32_t curTdStopTrbResidual = 0;
+        bool curTdStopShortCC = false;
         std::deque<XHCISimReply> replies;
         /* Leftover bytes from a device event larger than the host's TRB (e.g.
          * a 257-byte event on a clamped 64-byte Interrupt-IN TRB). */
@@ -166,6 +202,7 @@ class XHCISim {
 
     std::atomic<bool> fRunning{false};
     std::atomic<bool> fPerformRawDmaOnFreed{true};
+    std::atomic<bool> fSingleShortPacketEvent{false};
     std::atomic<uint32_t> fDmaAfterFreeCount{0};
     std::thread fThread;
 
@@ -208,9 +245,11 @@ class XHCISim {
     void checkPorts();
     void processCommandRing();
     void handleCommand(const XHCITRB &trb, uint64_t trbPhys);
+    void updateDeviceContextEpStateLocked(uint32_t slotId, uint32_t dci, EpState st);
     void processEndpoint(uint32_t slotId, uint32_t dci);
-    void handleControlTD(uint32_t slotId, SimEndpoint &ep);
-    void handleNormalTD(uint32_t slotId, uint32_t dci, SimEndpoint &ep);
+    bool handleControlTD(uint32_t slotId, SimEndpoint &ep, bool forceCompleteOnStop = false);
+    bool handleNormalTD(uint32_t slotId, uint32_t dci, SimEndpoint &ep,
+                        bool forceCompleteOnStop = false);
     void buildStandardDescriptor(uint8_t port0, uint8_t descType, uint8_t descIdx,
                                  std::vector<uint8_t> &out) const;
     bool checkedDmaCopy(uint32_t slotId, uint32_t dci, uint64_t addr, void *srcOrDst, size_t len,

@@ -1109,6 +1109,758 @@ static void test_f6_timeout_vs_error_codes() {
     }
 }
 
+/* ============================================================================
+ * R1: Interrupt-IN keeps its TD and endpoint-owned buffer queued across idle
+ *     20 ms timeouts; 60 x 257-byte events sent 1 packet/ms arrive 60/60 intact
+ *     on both 64-byte and 16-byte maxPacketSize endpoints. Cancels only on
+ *     abort, pipe close, device removal, or changed request length.
+ * ============================================================================ */
+static void test_r1_interrupt_in_persistent_td() {
+    printf("=== TEST R1: Persistent Interrupt-IN TD across idle timeouts ===\n");
+
+    auto runStream60 = [](uint16_t maxPkt) {
+        TestRig rig(maxPkt, true);
+        CHECK(rig.ok, "TestRig(maxPkt=%u) init failed", maxPkt);
+        if (!rig.ok)
+            return;
+
+        constexpr int kEvents = 60;
+        constexpr size_t kEvLen = 257;
+        std::vector<std::vector<uint8_t>> expected(kEvents);
+        for (int i = 0; i < kEvents; i++) {
+            expected[i] = makePattern(kEvLen, (uint8_t)(0x10 + i));
+            expected[i][0] = 0x3E; /* HCI LE Meta Event */
+            expected[i][1] = 0xFF; /* 255 param bytes -> 257 total */
+            expected[i][2] = (uint8_t)i;
+            XHCISimReply rep;
+            rep.data = expected[i];
+            /* Vary arrival delay across the 20 ms timeout boundary while
+             * dripping 1 packet/ms so mid-event cancellation loses data. */
+            rep.delayMs = (uint32_t)((i * 3) % 21);
+            rep.packetDelayMs = 1;
+            rep.packetSize = maxPkt;
+            rig.sim.enqueueReply(rig.btSlot, 3, rep);
+        }
+
+        rig.sim.clearTrace();
+        IOBufferMemoryDescriptor *buf = IOBufferMemoryDescriptor::withCapacity(260, kIODirectionIn);
+        int intact = 0;
+        int timeouts = 0;
+        int64_t deadline = nowMs() + 12000;
+        int nextIdx = 0;
+        while (nextIdx < kEvents && nowMs() < deadline) {
+            memset(buf->getBytesNoCopy(), 0, 260);
+            IOByteCount bytesRead = 0;
+            IOReturn kr = rig.btIntrIn->Read(buf, 0, 0, 260, kSync, &bytesRead);
+            if (kr == kIOUSBTransactionTimeout) {
+                timeouts++;
+                continue;
+            }
+            if (kr == kIOReturnSuccess) {
+                if (bytesRead == kEvLen &&
+                    memcmp(buf->getBytesNoCopy(), expected[nextIdx].data(), kEvLen) == 0) {
+                    intact++;
+                }
+                nextIdx++;
+            } else {
+                break;
+            }
+        }
+        printf("  [R1] maxPkt=%u: %d/%d intact (received=%d, timeouts=%d)\n", maxPkt, intact,
+               kEvents, nextIdx, timeouts);
+        CHECK(intact == kEvents,
+              "Interrupt-IN maxPkt=%u delivered %d/%d intact 257-byte events (expected %d/%d)",
+              maxPkt, intact, kEvents, kEvents, kEvents);
+
+        /* Verify idle timeouts did NOT issue STOP_EP on DCI 3 */
+        auto tr = rig.sim.snapshotTrace();
+        int stopCount = 0;
+        for (const auto &e : tr) {
+            if (e.kind == TRACE_CMD_STOP_EP && e.slotId == rig.btSlot && e.dci == 3)
+                stopCount++;
+        }
+        CHECK(stopCount == 0,
+              "Interrupt-IN maxPkt=%u issued %d STOP_EP commands during idle timeouts (expected 0)",
+              maxPkt, stopCount);
+
+        /* Verify HID boot reports still work across idle timeouts */
+        IOBufferMemoryDescriptor *hbuf = IOBufferMemoryDescriptor::withCapacity(8, kIODirectionIn);
+        IOByteCount hlen = 0;
+        IOReturn hkr = rig.hidIntrIn->Read(hbuf, 0, 0, 8, kSync, &hlen);
+        CHECK(hkr == kIOUSBTransactionTimeout, "HID idle read expected timeout, got 0x%x", hkr);
+
+        XHCISimReply hidRep;
+        hidRep.data = {0x02, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00}; /* Shift+A */
+        rig.sim.enqueueReply(rig.hidSlot, 3, hidRep);
+        hkr = rig.hidIntrIn->Read(hbuf, 0, 0, 8, kSync, &hlen);
+        CHECK(hkr == kIOReturnSuccess && hlen == 8 &&
+                  memcmp(hbuf->getBytesNoCopy(), hidRep.data.data(), 8) == 0,
+              "HID report after idle timeout failed: kr=0x%x len=%llu", hkr,
+              (unsigned long long)hlen);
+        hbuf->release();
+        buf->release();
+    };
+
+    runStream60(64);
+    runStream60(16);
+
+    /* R1c: Interrupt-IN MUST cancel on changed request length, Abort (even when
+     * idle/armed), and pipe close (UIMClosePipe). */
+    {
+        TestRig rig(64, false);
+        CHECK(rig.ok, "TestRig(cancel checks) init failed");
+        if (!rig.ok)
+            return;
+
+        IOBufferMemoryDescriptor *buf = IOBufferMemoryDescriptor::withCapacity(256, kIODirectionIn);
+        IOByteCount bytesRead = 0;
+
+        /* 1) Arm 64-byte TD via idle timeout, then request 128 bytes -> must STOP+DEQ */
+        IOReturn kr = rig.btIntrIn->Read(buf, 0, 0, 64, kSync, &bytesRead);
+        CHECK(kr == kIOUSBTransactionTimeout, "Arm 64B intr read expected timeout, got 0x%x", kr);
+
+        rig.sim.clearTrace();
+        auto rep128 = makePattern(100, 0x71);
+        XHCISimReply r128;
+        r128.data = rep128;
+        rig.sim.enqueueReply(rig.btSlot, 3, r128);
+        kr = rig.btIntrIn->Read(buf, 0, 0, 128, kSync, &bytesRead);
+        CHECK(kr == kIOReturnSuccess && bytesRead == 100 &&
+                  memcmp(buf->getBytesNoCopy(), rep128.data(), 100) == 0,
+              "Changed request length 64->128 failed: kr=0x%x len=%llu", kr,
+              (unsigned long long)bytesRead);
+        bool sawStop = false, sawDeq = false;
+        for (const auto &e : rig.sim.snapshotTrace()) {
+            if (e.slotId == rig.btSlot && e.dci == 3) {
+                if (e.kind == TRACE_CMD_STOP_EP)
+                    sawStop = true;
+                if (e.kind == TRACE_CMD_SET_TR_DEQ)
+                    sawDeq = true;
+            }
+        }
+        CHECK(sawStop && sawDeq,
+              "Changed Interrupt-IN request length did not STOP_EP + SET_TR_DEQ (stop=%d deq=%d)",
+              sawStop, sawDeq);
+
+        /* 2) Arm 64-byte TD via idle timeout, then Abort() while idle -> must STOP+DEQ */
+        kr = rig.btIntrIn->Read(buf, 0, 0, 64, kSync, &bytesRead);
+        CHECK(kr == kIOUSBTransactionTimeout, "Re-arm 64B intr read expected timeout, got 0x%x",
+              kr);
+        rig.sim.clearTrace();
+        CHECK(rig.btIntrIn->Abort() == kIOReturnSuccess, "Idle Interrupt-IN Abort() failed");
+        sawStop = sawDeq = false;
+        for (const auto &e : rig.sim.snapshotTrace()) {
+            if (e.slotId == rig.btSlot && e.dci == 3) {
+                if (e.kind == TRACE_CMD_STOP_EP)
+                    sawStop = true;
+                if (e.kind == TRACE_CMD_SET_TR_DEQ)
+                    sawDeq = true;
+            }
+        }
+        CHECK(sawStop && sawDeq,
+              "Idle Interrupt-IN Abort() did not STOP_EP + SET_TR_DEQ (stop=%d deq=%d)", sawStop,
+              sawDeq);
+
+        /* 3) Arm 64-byte TD via idle timeout, then pipe close (UIMClosePipe) -> must STOP+DEQ */
+        kr = rig.btIntrIn->Read(buf, 0, 0, 64, kSync, &bytesRead);
+        CHECK(kr == kIOUSBTransactionTimeout, "Pre-close arm expected timeout, got 0x%x", kr);
+        rig.sim.clearTrace();
+        rig.btIntf->close(rig.btDev);
+        rig.btIntf->stop(rig.btDev);
+        sawStop = sawDeq = false;
+        for (const auto &e : rig.sim.snapshotTrace()) {
+            if (e.slotId == rig.btSlot && e.dci == 3) {
+                if (e.kind == TRACE_CMD_STOP_EP)
+                    sawStop = true;
+                if (e.kind == TRACE_CMD_SET_TR_DEQ)
+                    sawDeq = true;
+            }
+        }
+        CHECK(sawStop && sawDeq,
+              "Pipe close did not STOP_EP + SET_TR_DEQ armed Interrupt-IN TD (stop=%d deq=%d)",
+              sawStop, sawDeq);
+        rig.btIntf->release();
+        rig.btIntf = nullptr;
+        buf->release();
+    }
+}
+
+/* ============================================================================
+ * R2: After Stop Endpoint, inspect TD events before clearing:
+ *     - TD completed just before Stop -> return kIOReturnSuccess with its data
+ *     - Partly received -> copy bytes, set real bytesRead/wLenDone, return
+ *       kIOUSBTransactionTimeout or kIOReturnAborted
+ *     Covers Control, Bulk, and Interrupt.
+ * ============================================================================ */
+static void test_r2_preserve_data_on_stop() {
+    printf("=== TEST R2: Preserve completed and partial data on Stop Endpoint ===\n");
+    TestRig rig(64, false);
+    CHECK(rig.ok, "TestRig init failed");
+    if (!rig.ok)
+        return;
+
+    /* R2a: 20 Bulk-IN reports completing just before Stop (completeOnStop=true) */
+    {
+        IOBufferMemoryDescriptor *buf = IOBufferMemoryDescriptor::withCapacity(64, kIODirectionIn);
+        int intact = 0;
+        for (int i = 0; i < 20; i++) {
+            auto expected = makePattern(24, (uint8_t)(0x20 + i));
+            XHCISimReply rep;
+            rep.data = expected;
+            rep.completeOnStop = true;
+            rig.sim.enqueueReply(rig.btSlot, 5, rep);
+
+            memset(buf->getBytesNoCopy(), 0, 64);
+            IOByteCount bytesRead = 0;
+            IOReturn kr = rig.btBulkIn->Read(buf, 15, 15, 64, kSync, &bytesRead);
+            if (kr == kIOReturnSuccess && bytesRead == 24 &&
+                memcmp(buf->getBytesNoCopy(), expected.data(), 24) == 0) {
+                intact++;
+            }
+        }
+        printf("  [R2a] Bulk-IN complete-just-before-Stop: %d/20 intact\n", intact);
+        CHECK(intact == 20, "Bulk-IN completeOnStop delivered %d/20 (expected 20/20)", intact);
+        buf->release();
+    }
+
+    /* R2b: 10 Interrupt-IN reports completing just before Stop (via Abort) */
+    {
+        IOBufferMemoryDescriptor *buf = IOBufferMemoryDescriptor::withCapacity(64, kIODirectionIn);
+        int intact = 0;
+        for (int i = 0; i < 10; i++) {
+            auto expected = makePattern(18, (uint8_t)(0x40 + i));
+            XHCISimReply rep;
+            rep.data = expected;
+            rep.completeOnStop = true;
+            rig.sim.enqueueReply(rig.btSlot, 3, rep);
+
+            memset(buf->getBytesNoCopy(), 0, 64);
+            std::atomic<IOReturn> kr{kIOReturnError};
+            IOByteCount bytesRead = 0;
+            std::thread reader(
+                [&]() { kr.store(rig.btIntrIn->Read(buf, 0, 0, 64, kSync, &bytesRead)); });
+            if (rig.sim.waitUntilInFlight(rig.btSlot, 3, 500)) {
+                rig.btIntrIn->Abort();
+            }
+            reader.join();
+            if (kr.load() == kIOReturnSuccess && bytesRead == 18 &&
+                memcmp(buf->getBytesNoCopy(), expected.data(), 18) == 0) {
+                intact++;
+            }
+        }
+        printf("  [R2b] Interrupt-IN complete-just-before-Stop (Abort): %d/10 intact\n", intact);
+        CHECK(intact == 10, "Interrupt-IN completeOnStop delivered %d/10 (expected 10/10)", intact);
+        buf->release();
+    }
+
+    /* R2c: 5 Control-IN requests completing just before Stop */
+    {
+        int intact = 0;
+        for (int i = 0; i < 5; i++) {
+            auto expected = makePattern(12, (uint8_t)(0x60 + i));
+            XHCISimReply rep;
+            rep.data = expected;
+            rep.completeOnStop = true;
+            rig.sim.enqueueReply(rig.btSlot, 1, rep);
+
+            uint8_t buf[32] = {};
+            IOUSBDevRequest req{};
+            req.bmRequestType = 0xC0;
+            req.bRequest = 0x51;
+            req.wLength = sizeof(buf);
+            req.pData = buf;
+            IOReturn kr = rig.btDev->DeviceRequest(&req, 15, 15, nullptr);
+            if (kr == kIOReturnSuccess && req.wLenDone == 12 &&
+                memcmp(buf, expected.data(), 12) == 0) {
+                intact++;
+            }
+        }
+        printf("  [R2c] Control-IN complete-just-before-Stop: %d/5 intact\n", intact);
+        CHECK(intact == 5, "Control-IN completeOnStop delivered %d/5 (expected 5/5)", intact);
+    }
+
+    /* R2d: 100 Bulk-IN packets with Bluetooth's 5 ms poll timeouts and
+     * packet-by-packet delivery; collect both full and partial bytes on timeout
+     * and verify all 100 packets arrive 100% intact with zero lost bytes. */
+    {
+        constexpr int kPkts = 100;
+        constexpr size_t kPktLen = 64;
+        std::vector<uint8_t> expectedStream;
+        expectedStream.reserve(kPkts * kPktLen);
+        for (int i = 0; i < kPkts; i++) {
+            auto pkt = makePattern(kPktLen, (uint8_t)(i + 1));
+            expectedStream.insert(expectedStream.end(), pkt.begin(), pkt.end());
+            XHCISimReply rep;
+            rep.data = pkt;
+            rep.delayMs = (uint32_t)(i % 4);
+            rep.packetDelayMs = 1;
+            rep.packetSize = 16; /* 4 packets x 1ms = 4ms, straddles 5ms timeout */
+            rig.sim.enqueueReply(rig.btSlot, 5, rep);
+        }
+
+        IOBufferMemoryDescriptor *buf = IOBufferMemoryDescriptor::withCapacity(64, kIODirectionIn);
+        std::vector<uint8_t> gotStream;
+        gotStream.reserve(expectedStream.size());
+        int partialTimeouts = 0;
+        int64_t deadline = nowMs() + 10000;
+        while (gotStream.size() < expectedStream.size() && nowMs() < deadline) {
+            IOByteCount bytesRead = 0;
+            IOReturn kr = rig.btBulkIn->Read(buf, 5, 5, 64, kSync, &bytesRead);
+            if (kr == kIOReturnSuccess || kr == kIOUSBTransactionTimeout) {
+                if (kr == kIOUSBTransactionTimeout && bytesRead > 0)
+                    partialTimeouts++;
+                if (bytesRead > 0) {
+                    const uint8_t *p = (const uint8_t *)buf->getBytesNoCopy();
+                    gotStream.insert(gotStream.end(), p, p + bytesRead);
+                }
+            } else {
+                break;
+            }
+        }
+        int intactPkts = 0;
+        for (int i = 0; i < kPkts; i++) {
+            size_t off = (size_t)i * kPktLen;
+            if (gotStream.size() >= off + kPktLen &&
+                memcmp(gotStream.data() + off, expectedStream.data() + off, kPktLen) == 0) {
+                intactPkts++;
+            }
+        }
+        printf(
+            "  [R2d] Bulk-IN 5ms polls: %d/%d packets intact (%zu/%zu bytes, partialTimeouts=%d)\n",
+            intactPkts, kPkts, gotStream.size(), expectedStream.size(), partialTimeouts);
+        CHECK(gotStream == expectedStream,
+              "Bulk-IN 5ms poll stream mismatch: got %zu/%zu bytes, %d/%d intact packets",
+              gotStream.size(), expectedStream.size(), intactPkts, kPkts);
+        buf->release();
+    }
+
+    /* R2e: Explicit partial data checks for Bulk IN, Control IN (both DeviceRequest
+     * and IOUSBDevRequestDesc), and Interrupt IN (Abort), covering both
+     * TRB_CC_STOPPED and TRB_CC_STOPPED_SHORT_PACKET. */
+    {
+        for (int mode = 0; mode < 2; mode++) {
+            bool useShortCC = (mode == 1);
+            auto full = makePattern(64, (uint8_t)(0x80 + mode));
+
+            /* Bulk IN partial on timeout */
+            {
+                XHCISimReply rep;
+                rep.data = full;
+                rep.packetDelayMs = 6;
+                rep.packetSize = 16;
+                rep.stopShortPacketCC = useShortCC;
+                rig.sim.enqueueReply(rig.btSlot, 5, rep);
+
+                IOBufferMemoryDescriptor *buf =
+                    IOBufferMemoryDescriptor::withCapacity(64, kIODirectionIn);
+                memset(buf->getBytesNoCopy(), 0xCC, 64);
+                IOByteCount bytesRead = 0;
+                IOReturn kr = rig.btBulkIn->Read(buf, 15, 15, 64, kSync, &bytesRead);
+                CHECK(kr == kIOUSBTransactionTimeout,
+                      "Bulk-IN partial (mode=%d) expected timeout, got 0x%x", mode, kr);
+                CHECK(bytesRead > 0 && bytesRead < 64,
+                      "Bulk-IN partial (mode=%d) expected 0 < bytesRead < 64, got %llu", mode,
+                      (unsigned long long)bytesRead);
+                if (bytesRead > 0 && bytesRead <= 64) {
+                    CHECK(memcmp(buf->getBytesNoCopy(), full.data(), bytesRead) == 0,
+                          "Bulk-IN partial (mode=%d) byte mismatch for %llu bytes", mode,
+                          (unsigned long long)bytesRead);
+                }
+                /* Drain remaining packets of this stream */
+                IOByteCount rem = 0;
+                rig.btBulkIn->Read(buf, 200, 200, 64, kSync, &rem);
+                buf->release();
+            }
+
+            /* Control IN partial on timeout (IOUSBDevRequestDesc path too) */
+            {
+                XHCISimReply rep;
+                rep.data = full;
+                rep.packetDelayMs = 6;
+                rep.packetSize = 16;
+                rep.stopShortPacketCC = useShortCC;
+                rig.sim.enqueueReply(rig.btSlot, 1, rep);
+
+                IOBufferMemoryDescriptor *desc =
+                    IOBufferMemoryDescriptor::withCapacity(64, kIODirectionIn);
+                memset(desc->getBytesNoCopy(), 0xDD, 64);
+                IOUSBDevRequestDesc req{};
+                req.bmRequestType = 0xC0;
+                req.bRequest = 0x52;
+                req.wLength = 64;
+                req.pData = desc;
+                IOReturn kr = rig.btDev->DeviceRequest(&req, 15, 15, nullptr);
+                CHECK(kr == kIOUSBTransactionTimeout,
+                      "Control-IN partial (mode=%d) expected timeout, got 0x%x", mode, kr);
+                CHECK(req.wLenDone > 0 && req.wLenDone < 64,
+                      "Control-IN partial (mode=%d) expected 0 < wLenDone < 64, got %u", mode,
+                      req.wLenDone);
+                if (req.wLenDone > 0 && req.wLenDone <= 64) {
+                    CHECK(memcmp(desc->getBytesNoCopy(), full.data(), req.wLenDone) == 0,
+                          "Control-IN partial (mode=%d) byte mismatch for %u bytes", mode,
+                          req.wLenDone);
+                }
+                /* Drain remainder */
+                req.wLenDone = 0;
+                rig.btDev->DeviceRequest(&req, 200, 200, nullptr);
+                desc->release();
+            }
+
+            /* Interrupt IN partial on Abort */
+            {
+                XHCISimReply rep;
+                rep.data = full;
+                rep.packetDelayMs = 6;
+                rep.packetSize = 16;
+                rep.stopShortPacketCC = useShortCC;
+                rig.sim.enqueueReply(rig.btSlot, 3, rep);
+
+                IOBufferMemoryDescriptor *buf =
+                    IOBufferMemoryDescriptor::withCapacity(64, kIODirectionIn);
+                memset(buf->getBytesNoCopy(), 0xEE, 64);
+                std::atomic<IOReturn> kr{kIOReturnError};
+                IOByteCount bytesRead = 0;
+                std::thread reader(
+                    [&]() { kr.store(rig.btIntrIn->Read(buf, 0, 0, 64, kSync, &bytesRead)); });
+                rig.sim.waitUntilInFlight(rig.btSlot, 3, 500);
+                std::this_thread::sleep_for(std::chrono::milliseconds(14));
+                rig.btIntrIn->Abort();
+                reader.join();
+                CHECK(kr.load() == kIOReturnAborted,
+                      "Interrupt-IN partial abort (mode=%d) expected kIOReturnAborted, got 0x%x",
+                      mode, kr.load());
+                CHECK(bytesRead > 0 && bytesRead < 64,
+                      "Interrupt-IN partial abort (mode=%d) expected 0 < bytesRead < 64, got %llu",
+                      mode, (unsigned long long)bytesRead);
+                if (bytesRead > 0 && bytesRead <= 64) {
+                    CHECK(memcmp(buf->getBytesNoCopy(), full.data(), bytesRead) == 0,
+                          "Interrupt-IN partial abort (mode=%d) byte mismatch for %llu bytes", mode,
+                          (unsigned long long)bytesRead);
+                }
+                /* Drain remainder */
+                for (int tries = 0; tries < 5; tries++) {
+                    IOByteCount rem = 0;
+                    if (rig.btIntrIn->Read(buf, 0, 0, 64, kSync, &rem) == kIOReturnSuccess)
+                        break;
+                }
+                buf->release();
+            }
+        }
+    }
+}
+
+/* ============================================================================
+ * R3: Unconfirmed cancel (unanswered STOP_EP or RESET_EP, SET_TR_DEQ rejected
+ *     with Context State Error) must keep the DMA buffer allocated until slot
+ *     disable or controller reset. Zero DMA-after-free under ASan+UBSan.
+ * ============================================================================ */
+static void test_r3_unconfirmed_cancel_retains_dma() {
+    printf("=== TEST R3: Unconfirmed cancel retains DMA buffer until slot disable/reset ===\n");
+
+    uint64_t retainedBulkDma = 0;
+    uint64_t retainedCtrlDma = 0;
+    uint64_t retainedIntrDma = 0;
+    uint64_t retainedHaltedDma = 0;
+
+    /* R3a: Bulk IN timeout with unanswered STOP_EP */
+    {
+        TestRig rig(64, false);
+        CHECK(rig.ok, "TestRig(r3a) init failed");
+        if (!rig.ok)
+            return;
+
+        rig.sim.setDropStopEp(rig.btSlot, 5, true);
+        XHCISimReply held;
+        held.data = makePattern(64, 0xA1);
+        held.holdUntilReleased = true;
+        rig.sim.enqueueReply(rig.btSlot, 5, held);
+
+        IOBufferMemoryDescriptor *buf = IOBufferMemoryDescriptor::withCapacity(64, kIODirectionIn);
+        IOByteCount bytesRead = 0;
+        IOReturn kr = rig.btBulkIn->Read(buf, 30, 30, 64, kSync, &bytesRead);
+        retainedBulkDma = rig.sim.lastTrbParam(rig.btSlot, 5);
+        CHECK(kr == kIOUSBTransactionTimeout, "R3a Bulk IN expected timeout, got 0x%x", kr);
+        CHECK(rig.sim.isDmaLive(retainedBulkDma),
+              "R3a Bulk IN freed DMA buffer 0x%llx after unanswered STOP_EP!",
+              (unsigned long long)retainedBulkDma);
+
+        if (rig.sim.isDmaLive(retainedBulkDma)) {
+            /* Late controller DMA writes into the retained buffer: must NOT UAF! */
+            rig.sim.releaseHeldTransfer(rig.btSlot, 5);
+            std::this_thread::sleep_for(std::chrono::milliseconds(30));
+            CHECK(rig.sim.dmaAfterFreeCount() == 0, "R3a Bulk IN DMA-after-free count=%u",
+                  rig.sim.dmaAfterFreeCount());
+        }
+        buf->release();
+        rig.sim.setDropStopEp(rig.btSlot, 5, false);
+        /* On rig destruction, port->stop() resets controller -> retained DMA freed */
+    }
+
+    /* R3b: Control IN timeout with unanswered STOP_EP */
+    {
+        TestRig rig(64, false);
+        CHECK(rig.ok, "TestRig(r3b) init failed");
+        if (!rig.ok)
+            return;
+
+        rig.sim.setDropStopEp(rig.btSlot, 1, true);
+        XHCISimReply held;
+        held.data = makePattern(32, 0xA2);
+        held.holdUntilReleased = true;
+        rig.sim.enqueueReply(rig.btSlot, 1, held);
+
+        uint8_t buf[32] = {};
+        IOUSBDevRequest req{};
+        req.bmRequestType = 0xC0;
+        req.bRequest = 0x55;
+        req.wLength = sizeof(buf);
+        req.pData = buf;
+        IOReturn kr = rig.btDev->DeviceRequest(&req, 30, 30, nullptr);
+        retainedCtrlDma = rig.sim.lastTrbParam(rig.btSlot, 1);
+        CHECK(kr == kIOUSBTransactionTimeout, "R3b Control IN expected timeout, got 0x%x", kr);
+        CHECK(rig.sim.isDmaLive(retainedCtrlDma),
+              "R3b Control IN freed DMA buffer 0x%llx after unanswered STOP_EP!",
+              (unsigned long long)retainedCtrlDma);
+
+        if (rig.sim.isDmaLive(retainedCtrlDma)) {
+            rig.sim.releaseHeldTransfer(rig.btSlot, 1);
+            std::this_thread::sleep_for(std::chrono::milliseconds(30));
+            CHECK(rig.sim.dmaAfterFreeCount() == 0, "R3b Control IN DMA-after-free count=%u",
+                  rig.sim.dmaAfterFreeCount());
+        }
+        rig.sim.setDropStopEp(rig.btSlot, 1, false);
+    }
+
+    /* R3c: Interrupt IN cancel (changed request length) with unanswered STOP_EP */
+    {
+        TestRig rig(64, false);
+        CHECK(rig.ok, "TestRig(r3c) init failed");
+        if (!rig.ok)
+            return;
+
+        XHCISimReply held;
+        held.data = makePattern(32, 0xA3);
+        held.holdUntilReleased = true;
+        rig.sim.enqueueReply(rig.btSlot, 3, held);
+
+        IOBufferMemoryDescriptor *buf = IOBufferMemoryDescriptor::withCapacity(128, kIODirectionIn);
+        IOByteCount bytesRead = 0;
+        /* Arm 64B held TD */
+        IOReturn kr = rig.btIntrIn->Read(buf, 0, 0, 64, kSync, &bytesRead);
+        retainedIntrDma = rig.sim.lastTrbParam(rig.btSlot, 3);
+        CHECK(kr == kIOUSBTransactionTimeout, "R3c Intr arm expected timeout, got 0x%x", kr);
+
+        /* Drop STOP_EP and trigger cancel via Abort() */
+        rig.sim.setDropStopEp(rig.btSlot, 3, true);
+        rig.btIntrIn->Abort();
+        CHECK(rig.sim.isDmaLive(retainedIntrDma),
+              "R3c Interrupt IN freed DMA buffer 0x%llx after unanswered STOP_EP!",
+              (unsigned long long)retainedIntrDma);
+
+        if (rig.sim.isDmaLive(retainedIntrDma)) {
+            rig.sim.releaseHeldTransfer(rig.btSlot, 3);
+            std::this_thread::sleep_for(std::chrono::milliseconds(30));
+            CHECK(rig.sim.dmaAfterFreeCount() == 0, "R3c Interrupt IN DMA-after-free count=%u",
+                  rig.sim.dmaAfterFreeCount());
+        }
+        buf->release();
+        rig.sim.setDropStopEp(rig.btSlot, 3, false);
+    }
+
+    /* R3d: Bulk IN halted endpoint path (recoverHaltedEndpoint) with unanswered RESET_EP */
+    {
+        TestRig rig(64, false);
+        CHECK(rig.ok, "TestRig(r3d) init failed");
+        if (!rig.ok)
+            return;
+
+        rig.sim.setDropResetEp(rig.btSlot, 5, true);
+        XHCISimReply held;
+        held.data = makePattern(64, 0xA4);
+        held.holdUntilReleased = true;
+        rig.sim.enqueueReply(rig.btSlot, 5, held);
+
+        IOBufferMemoryDescriptor *buf = IOBufferMemoryDescriptor::withCapacity(64, kIODirectionIn);
+        IOByteCount bytesRead = 0;
+        std::atomic<IOReturn> kr{kIOReturnError};
+        std::thread reader(
+            [&]() { kr.store(rig.btBulkIn->Read(buf, 60, 60, 64, kSync, &bytesRead)); });
+
+        CHECK(rig.sim.waitUntilInFlight(rig.btSlot, 5, 500), "R3d Bulk IN never reached in-flight");
+        /* Mark endpoint Halted so bulkTransfer timeout takes recoverHaltedEndpoint() */
+        rig.sim.forceEndpointHalted(rig.btSlot, 5);
+        reader.join();
+
+        retainedHaltedDma = rig.sim.lastTrbParam(rig.btSlot, 5);
+        CHECK(kr.load() == kIOUSBTransactionTimeout,
+              "R3d Halted Bulk IN expected timeout, got 0x%x", kr.load());
+        CHECK(rig.sim.isDmaLive(retainedHaltedDma),
+              "R3d Bulk IN (recoverHaltedEndpoint) freed DMA 0x%llx after unanswered RESET_EP!",
+              (unsigned long long)retainedHaltedDma);
+
+        buf->release();
+        rig.sim.setDropResetEp(rig.btSlot, 5, false);
+    }
+
+    /* Verify that retained buffers are freed once the controller stops/resets */
+    {
+        TestRig rig(64, false);
+        CHECK(rig.ok, "TestRig(r3e) init failed");
+        if (!rig.ok)
+            return;
+
+        rig.sim.setDropStopEp(rig.btSlot, 5, true);
+        XHCISimReply held;
+        held.data = makePattern(64, 0xA5);
+        held.holdUntilReleased = true;
+        rig.sim.enqueueReply(rig.btSlot, 5, held);
+
+        IOBufferMemoryDescriptor *buf = IOBufferMemoryDescriptor::withCapacity(64, kIODirectionIn);
+        IOByteCount bytesRead = 0;
+        rig.btBulkIn->Read(buf, 30, 30, 64, kSync, &bytesRead);
+        uint64_t dma = rig.sim.lastTrbParam(rig.btSlot, 5);
+        CHECK(rig.sim.isDmaLive(dma), "R3e retained DMA 0x%llx not live before stop",
+              (unsigned long long)dma);
+        buf->release();
+        rig.sim.setDropStopEp(rig.btSlot, 5, false);
+
+        /* Stopping the controller resets xHC and must reclaim retained buffers */
+        rig.btIntf->close(rig.btDev);
+        rig.btIntf->stop(rig.btDev);
+        rig.btIntf->release();
+        rig.btIntf = nullptr;
+        HostPrepareShutdown();
+        rig.port->stop(rig.pci);
+        HostJoinKernelThreads();
+        rig.port->release();
+        rig.port = nullptr;
+        CHECK(!rig.sim.isDmaLive(dma),
+              "R3e retained DMA 0x%llx leaked after controller stop/reset!",
+              (unsigned long long)dma);
+    }
+}
+
+/* ============================================================================
+ * R4: Chained TD short-packet on earlier TRB:
+ *     - Single-event mode (QEMU hcd-xhci.c): 128 KB read with 1000-byte reply
+ *       completes immediately with 1000 bytes (no timeout, no lost data).
+ *     - Dual-event mode: trailing second short-packet event from TD #1 is
+ *       ignored by TD #2 so TD #2 receives its own reply intact.
+ * ============================================================================ */
+static void test_r4_chained_td_single_short_event() {
+    printf("=== TEST R4: Chained TD single-event short packet & stale event filtering ===\n");
+    TestRig rig(64, false);
+    CHECK(rig.ok, "TestRig init failed");
+    if (!rig.ok)
+        return;
+
+    constexpr uint32_t kRead128K = 128 * 1024;
+    constexpr uint32_t kReplyLen = 1000;
+
+    /* R4a: Single-event short-packet mode on 128 KB Bulk-IN read */
+    {
+        rig.sim.setSingleShortPacketEvent(true);
+        auto expected = makePattern(kReplyLen, 0x91);
+        XHCISimReply rep;
+        rep.data = expected;
+        rig.sim.enqueueReply(rig.btSlot, 5, rep);
+
+        IOBufferMemoryDescriptor *buf =
+            IOBufferMemoryDescriptor::withCapacity(kRead128K, kIODirectionIn);
+        memset(buf->getBytesNoCopy(), 0, kRead128K);
+        IOByteCount bytesRead = 0;
+        int64_t t0 = nowMs();
+        IOReturn kr = rig.btBulkIn->Read(buf, 500, 500, kRead128K, kSync, &bytesRead);
+        int64_t elapsed = nowMs() - t0;
+        printf(
+            "  [R4a] Bulk-IN 128KB single-event short(1000B): kr=0x%x bytesRead=%llu (%lld ms)\n",
+            kr, (unsigned long long)bytesRead, (long long)elapsed);
+        CHECK(kr == kIOReturnSuccess, "R4a Bulk-IN 128KB single-event short failed: 0x%x", kr);
+        CHECK(bytesRead == kReplyLen, "R4a Bulk-IN bytesRead=%llu expected %u",
+              (unsigned long long)bytesRead, kReplyLen);
+        CHECK(memcmp(buf->getBytesNoCopy(), expected.data(), kReplyLen) == 0,
+              "R4a Bulk-IN payload mismatch");
+        buf->release();
+    }
+
+    /* R4b: Single-event short-packet mode on 128 KB Interrupt-IN read */
+    {
+        rig.sim.setSingleShortPacketEvent(true);
+        auto expected = makePattern(kReplyLen, 0x92);
+        XHCISimReply rep;
+        rep.data = expected;
+        rig.sim.enqueueReply(rig.btSlot, 3, rep);
+
+        IOBufferMemoryDescriptor *buf =
+            IOBufferMemoryDescriptor::withCapacity(kRead128K, kIODirectionIn);
+        memset(buf->getBytesNoCopy(), 0, kRead128K);
+        IOByteCount bytesRead = 0;
+        IOReturn kr = rig.btIntrIn->Read(buf, 0, 0, kRead128K, kSync, &bytesRead);
+        printf("  [R4b] Interrupt-IN 128KB single-event short(1000B): kr=0x%x bytesRead=%llu\n", kr,
+               (unsigned long long)bytesRead);
+        CHECK(kr == kIOReturnSuccess, "R4b Interrupt-IN 128KB single-event short failed: 0x%x", kr);
+        CHECK(bytesRead == kReplyLen, "R4b Interrupt-IN bytesRead=%llu expected %u",
+              (unsigned long long)bytesRead, kReplyLen);
+        CHECK(memcmp(buf->getBytesNoCopy(), expected.data(), kReplyLen) == 0,
+              "R4b Interrupt-IN payload mismatch");
+        buf->release();
+    }
+
+    /* R4c: Dual-event mode back-to-back TDs (Bulk-IN and Interrupt-IN):
+     * TD #1 completes on TRB #0 short-packet event; TD #1's trailing 2nd event
+     * on its last TRB MUST be ignored by TD #2. */
+    {
+        rig.sim.setSingleShortPacketEvent(false);
+
+        /* Bulk-IN back-to-back */
+        auto exp1 = makePattern(kReplyLen, 0x93);
+        auto exp2 = makePattern(40, 0x94);
+        XHCISimReply r1, r2;
+        r1.data = exp1;
+        r2.data = exp2;
+        rig.sim.enqueueReply(rig.btSlot, 5, r1);
+        rig.sim.enqueueReply(rig.btSlot, 5, r2);
+
+        IOBufferMemoryDescriptor *bigBuf =
+            IOBufferMemoryDescriptor::withCapacity(kRead128K, kIODirectionIn);
+        IOBufferMemoryDescriptor *smallBuf =
+            IOBufferMemoryDescriptor::withCapacity(64, kIODirectionIn);
+        IOByteCount len1 = 0, len2 = 0;
+        IOReturn kr1 = rig.btBulkIn->Read(bigBuf, 500, 500, kRead128K, kSync, &len1);
+        IOReturn kr2 = rig.btBulkIn->Read(smallBuf, 500, 500, 64, kSync, &len2);
+        CHECK(kr1 == kIOReturnSuccess && len1 == kReplyLen &&
+                  memcmp(bigBuf->getBytesNoCopy(), exp1.data(), kReplyLen) == 0,
+              "R4c Bulk-IN TD #1 failed: kr=0x%x len=%llu", kr1, (unsigned long long)len1);
+        CHECK(kr2 == kIOReturnSuccess && len2 == 40 &&
+                  memcmp(smallBuf->getBytesNoCopy(), exp2.data(), 40) == 0,
+              "R4c Bulk-IN TD #2 corrupted by stale event from TD #1: kr=0x%x len=%llu", kr2,
+              (unsigned long long)len2);
+
+        /* Interrupt-IN back-to-back */
+        auto iexp1 = makePattern(kReplyLen, 0x95);
+        auto iexp2 = makePattern(35, 0x96);
+        XHCISimReply ir1, ir2;
+        ir1.data = iexp1;
+        ir2.data = iexp2;
+        rig.sim.enqueueReply(rig.btSlot, 3, ir1);
+        rig.sim.enqueueReply(rig.btSlot, 3, ir2);
+
+        len1 = len2 = 0;
+        kr1 = rig.btIntrIn->Read(bigBuf, 0, 0, kRead128K, kSync, &len1);
+        kr2 = rig.btIntrIn->Read(smallBuf, 0, 0, 64, kSync, &len2);
+        CHECK(kr1 == kIOReturnSuccess && len1 == kReplyLen &&
+                  memcmp(bigBuf->getBytesNoCopy(), iexp1.data(), kReplyLen) == 0,
+              "R4c Interrupt-IN TD #1 failed: kr=0x%x len=%llu", kr1, (unsigned long long)len1);
+        CHECK(kr2 == kIOReturnSuccess && len2 == 35 &&
+                  memcmp(smallBuf->getBytesNoCopy(), iexp2.data(), 35) == 0,
+              "R4c Interrupt-IN TD #2 corrupted by stale event from TD #1: kr=0x%x len=%llu", kr2,
+              (unsigned long long)len2);
+
+        bigBuf->release();
+        smallBuf->release();
+    }
+}
+
 int main(int argc, char **argv) {
     if (getenv("USB1_VERBOSE"))
         gHostVerboseLog = true;
@@ -1126,6 +1878,14 @@ int main(int argc, char **argv) {
         test_f5_abort_pipe();
     if (which == "f6" || which == "all")
         test_f6_timeout_vs_error_codes();
+    if (which == "r1" || which == "all")
+        test_r1_interrupt_in_persistent_td();
+    if (which == "r2" || which == "all")
+        test_r2_preserve_data_on_stop();
+    if (which == "r3" || which == "all")
+        test_r3_unconfirmed_cancel_retains_dma();
+    if (which == "r4" || which == "all")
+        test_r4_chained_td_single_short_event();
 
     if (gFailures == 0) {
         printf("RESULT [%s]: PASS (0 failures)\n", which.c_str());
