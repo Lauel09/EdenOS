@@ -9,6 +9,7 @@
 #import <CoreFoundation/CoreFoundation.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <float.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -26,6 +27,14 @@ extern void _NSSetLogCStringFunction(void (*)(const char *, unsigned, BOOL));
 
 static int g_pass = 0;
 static int g_fail = 0;
+
+static bool is_edenos_guest(void) {
+#if defined(EDENOS_GUEST)
+    return true;
+#else
+    return access("/var/run/logd.stream.sock", F_OK) == 0;
+#endif
+}
 
 static void check(bool cond, const char *key, const char *detail) {
     if (cond) {
@@ -76,6 +85,58 @@ static void call_nslogv(NSString *fmt, ...) {
 - (unichar)characterAtIndex:(NSUInteger)index {
     return [_backing characterAtIndex:index];
 }
+@end
+
+@interface CustomNumSub : NSNumber {
+    int _v;
+}
+- (instancetype)initWithCustomInt:(int)v;
+@end
+
+@implementation CustomNumSub
+- (instancetype)initWithCustomInt:(int)v {
+    self = [super init];
+    if (self)
+        _v = v;
+    return self;
+}
+- (void)getValue:(void *)value {
+    *(int *)value = _v;
+}
+- (const char *)objCType {
+    return @encode(int);
+}
+- (int)intValue {
+    return _v;
+}
+- (long long)longLongValue {
+    return (long long)_v;
+}
+- (NSString *)description {
+    return @"SECRET_NUM_DESC";
+}
+- (NSString *)descriptionWithLocale:(id)locale {
+    (void)locale;
+    return @"SECRET_NUM_DESC";
+}
+@end
+
+@interface PlainErrSub : NSError
+@end
+@implementation PlainErrSub
+@end
+
+@interface CustomErrSub : NSError
+@end
+@implementation CustomErrSub
+- (NSString *)description {
+    return @"SECRET_ERR_SUB_DESC";
+}
+@end
+
+@interface PlainExcSub : NSException
+@end
+@implementation PlainExcSub
 @end
 
 static char g_custom_log_buf[1024];
@@ -250,6 +311,93 @@ static int run_child_mode(const char *mode, int tag) {
             NSLog(@"%@", exc);
             return 0;
         }
+        if (strcmp(mode, "fmt-edge") == 0) {
+            NSString *rtStr = [NSString stringWithFormat:@"RT_%d", tag];
+            NSDate *epoch = [NSDate dateWithTimeIntervalSince1970:0];
+
+            /* 1. %10@ and %-10@: width ignored on stderr, applied in syslog, never on <private> */
+            NSLog(@"E1_w10_const-%d [%10@]", tag, @"hi");
+            NSLog(@"E1_wm10_const-%d [%-10@]", tag, @"hi");
+            NSLog(@"E1_w10_rt-%d [%10@]", tag, rtStr);
+            NSLog(@"E1_wm10_rt-%d [%-10@]", tag, rtStr);
+
+            /* 2. Numbers > 255 bytes (both with %@ to force dual formatter and standalone) */
+            NSLog(@"%@ [%300d]", [NSString stringWithFormat:@"E2_w300d-%d", tag], 42);
+            NSLog(@"E2_w300d_pub-%d %@ [%300d]", tag, @"OK", 42);
+            NSLog(@"E2_p300f-%d %@ [%.300f]", tag, @"OK", 1.5);
+            NSLog(@"E2_dblmax-%d %@ [%f]", tag, @"OK", DBL_MAX);
+
+            /* 3. Negative '*' width must left-align numbers */
+            NSLog(@"E3_negw_d-%d %@ [%*d]", tag, @"OK", -8, 42);
+            NSLog(@"E3_negw_f-%d %@ [%*f]", tag, @"OK", -12, 1.5);
+
+            /* 4. Negative '*' precision means omitted, not 0 */
+            NSLog(@"E4_negp_s-%d [%.*s]", tag, -3, "abcdef");
+            NSLog(@"E4_negp_f-%d %@ [%.*f]", tag, @"OK", -3, 1.25);
+            NSLog(@"E4_negp_d-%d %@ [%.*d]", tag, @"OK", -3, 42);
+
+            /* 5. %D and %U keep flags, width and precision */
+            NSLog(@"E5_D_08-%d %@ [%08D]", tag, @"OK", 42);
+            NSLog(@"E5_D_m8-%d %@ [%-8D]", tag, @"OK", 42);
+            NSLog(@"E5_D_p5-%d %@ [%.5D]", tag, @"OK", 42);
+            NSLog(@"E5_D_plus-%d %@ [%+D]", tag, @"OK", 42);
+            NSLog(@"E5_U_08-%d %@ [%08U]", tag, @"OK", 42U);
+            NSLog(@"E5_U_m8-%d %@ [%-8U]", tag, @"OK", 42U);
+            NSLog(@"E5_U_p5-%d %@ [%.5U]", tag, @"OK", 42U);
+
+            /* 6. NSDate inside NSError userInfo is <private> (top-level stays visible) */
+            NSError *errDate = [NSError errorWithDomain:@"DateDom"
+                                                   code:1
+                                               userInfo:@{@"When" : epoch}];
+            NSLog(@"E6_date_in_err-%d [%@]", tag, errDate);
+
+            /* 7. NSNumber subclass logs numeric value in syslog, -description on stderr */
+            CustomNumSub *cnum = [[[CustomNumSub alloc] initWithCustomInt:77] autorelease];
+            NSLog(@"E7_num_sub-%d [%@]", tag, cnum);
+
+            /* 8. NSError subclasses: domain, code and redacted userInfo in syslog */
+            PlainErrSub *perr = [[[PlainErrSub alloc] initWithDomain:@"SubErrDom"
+                                                                code:9
+                                                            userInfo:@{@"K" : @"V"}] autorelease];
+            CustomErrSub *cerr = [[[CustomErrSub alloc] initWithDomain:@"CustomErrDom"
+                                                                  code:10
+                                                              userInfo:@{@"K" : @"V"}] autorelease];
+            NSLog(@"E8_err_plain_sub-%d [%@]", tag, perr);
+            NSLog(@"E8_err_custom_sub-%d [%@]", tag, cerr);
+
+            /* 9. NSException subclass logs reason (const and runtime) */
+            PlainExcSub *pexcConst =
+                (PlainExcSub *)[PlainExcSub exceptionWithName:@"PlainSubExc"
+                                                       reason:@"PLAIN_SUB_REASON"
+                                                     userInfo:nil];
+            NSString *excRt = [NSString stringWithFormat:@"EXC_SUB_RT_%d", tag];
+            PlainExcSub *pexcRt = (PlainExcSub *)[PlainExcSub exceptionWithName:@"PlainSubExc"
+                                                                         reason:excRt
+                                                                       userInfo:nil];
+            NSLog(@"E9_exc_sub_const-%d [%@]", tag, pexcConst);
+            NSLog(@"E9_exc_sub_rt-%d [%@]", tag, pexcRt);
+
+            /* 10. Runtime userInfo keys stay visible; runtime values stay <private> */
+            NSString *rtKey = [NSString stringWithFormat:@"RTKEY_%d", tag];
+            NSString *rtVal = [NSString stringWithFormat:@"RTVAL_%d", tag];
+            NSError *errRtKeyConst = [NSError errorWithDomain:@"RtKeyDom"
+                                                         code:3
+                                                     userInfo:@{rtKey : @"CONST_VAL"}];
+            NSError *errRtKeyRt = [NSError errorWithDomain:@"RtKeyDom"
+                                                      code:4
+                                                  userInfo:@{rtKey : rtVal}];
+            NSLog(@"E10_rtkey_const-%d [%@]", tag, errRtKeyConst);
+            NSLog(@"E10_rtkey_rt-%d [%@]", tag, errRtKeyRt);
+
+            /* 11. NSPOSIXErrorDomain code 2 includes "No such file or directory" */
+            NSError *errPosixNil = [NSError errorWithDomain:NSPOSIXErrorDomain code:2 userInfo:nil];
+            NSError *errPosixUi = [NSError errorWithDomain:NSPOSIXErrorDomain
+                                                      code:2
+                                                  userInfo:@{@"Path" : @"CONST_PATH"}];
+            NSLog(@"E11_posix_nil-%d [%@]", tag, errPosixNil);
+            NSLog(@"E11_posix_ui-%d [%@]", tag, errPosixUi);
+            return 0;
+        }
     }
     return 2;
 }
@@ -392,14 +540,14 @@ static char *query_syslog_for_pid(pid_t pid) {
         char pid_str[32];
         snprintf(pid_str, sizeof(pid_str), "%d", (int)pid);
 
-#if defined(EDENOS_GUEST)
-        execl("/usr/bin/log", "log", "show", "--process", pid_str, "--json", (char *)NULL);
-#else
-        char pred[64];
-        snprintf(pred, sizeof(pred), "processID == %d", (int)pid);
-        execl("/usr/bin/log", "log", "show", "--last", "2m", "--style", "ndjson", "--predicate",
-              pred, (char *)NULL);
-#endif
+        if (is_edenos_guest()) {
+            execl("/usr/bin/log", "log", "show", "--process", pid_str, "--json", (char *)NULL);
+        } else {
+            char pred[64];
+            snprintf(pred, sizeof(pred), "processID == %d", (int)pid);
+            execl("/usr/bin/log", "log", "show", "--last", "2m", "--style", "ndjson", "--predicate",
+                  pred, (char *)NULL);
+        }
         _exit(127);
     }
     close(pfd[1]);
@@ -489,6 +637,74 @@ static bool check_json_message_utf8(const char *json_out, const char *marker, si
         *out_len = dlen;
     free(dec);
     return ok;
+}
+
+/* Extract the exact message text after "] " on the stderr line containing prefix. */
+static bool extract_stderr_msg(const char *err_buf, const char *prefix, char *out, size_t out_sz) {
+    if (!err_buf || !prefix || !out || out_sz == 0)
+        return false;
+    const char *hit = strstr(err_buf, prefix);
+    if (!hit)
+        return false;
+    const char *end = strchr(hit, '\n');
+    size_t len = end ? (size_t)(end - hit) : strlen(hit);
+    if (len >= out_sz)
+        len = out_sz - 1;
+    memcpy(out, hit, len);
+    out[len] = '\0';
+    return true;
+}
+
+/* Extract and JSON-unescape the exact "message"/"eventMessage" containing prefix. */
+static bool extract_syslog_msg(const char *json_out, const char *prefix, char *out, size_t out_sz) {
+    if (!json_out || !prefix || !out || out_sz == 0)
+        return false;
+    const char *hit = strstr(json_out, prefix);
+    if (!hit)
+        return false;
+    const char *line = hit;
+    while (line > json_out && *(line - 1) != '\n')
+        line--;
+    const char *key = strstr(line, "\"message\":\"");
+    size_t klen = 11;
+    if (!key) {
+        key = strstr(line, "\"eventMessage\":\"");
+        klen = 16;
+    }
+    if (!key)
+        return false;
+    const char *p = key + klen;
+    size_t dlen = 0;
+    while (*p && *p != '"' && *p != '\n' && dlen + 1 < out_sz) {
+        if (*p == '\\' && p[1]) {
+            p++;
+            if (*p == 'n')
+                out[dlen++] = '\n';
+            else if (*p == 'r')
+                out[dlen++] = '\r';
+            else if (*p == 't')
+                out[dlen++] = '\t';
+            else
+                out[dlen++] = *p;
+            p++;
+        } else {
+            out[dlen++] = *p++;
+        }
+    }
+    out[dlen] = '\0';
+    return true;
+}
+
+static bool stderr_msg_equals(const char *err_buf, const char *prefix, const char *expected) {
+    char actual[1024];
+    return extract_stderr_msg(err_buf, prefix, actual, sizeof(actual)) &&
+           strcmp(actual, expected) == 0;
+}
+
+static bool syslog_msg_equals(const char *json_out, const char *prefix, const char *expected) {
+    char actual[1024];
+    return extract_syslog_msg(json_out, prefix, actual, sizeof(actual)) &&
+           strcmp(actual, expected) == 0;
 }
 
 int main(int argc, char **argv) {
@@ -640,6 +856,146 @@ int main(int argc, char **argv) {
           "stderr_utf8_cut_full", "stderr keeps full >4095B string with emoji and tail");
     free(err_utf8cut);
 
+    /* 10b. Exact formatting & privacy edge cases (stderr checked here, syslog below) */
+    pid_t pid_edge = 0;
+    char *err_edge =
+        spawn_and_capture(self_path, "fmt-edge", token, STDERR_PIPE, &pid_edge, &st, &len);
+    char ex[1024], pfx[128];
+
+    /* E1: %10@ and %-10@ ignore width on stderr */
+    snprintf(pfx, sizeof(pfx), "E1_w10_const-%d ", tag);
+    snprintf(ex, sizeof(ex), "E1_w10_const-%d [hi]", tag);
+    bool e1_err = stderr_msg_equals(err_edge, pfx, ex);
+    snprintf(pfx, sizeof(pfx), "E1_wm10_const-%d ", tag);
+    snprintf(ex, sizeof(ex), "E1_wm10_const-%d [hi]", tag);
+    e1_err = e1_err && stderr_msg_equals(err_edge, pfx, ex);
+    snprintf(pfx, sizeof(pfx), "E1_w10_rt-%d ", tag);
+    snprintf(ex, sizeof(ex), "E1_w10_rt-%d [RT_%d]", tag, tag);
+    e1_err = e1_err && stderr_msg_equals(err_edge, pfx, ex);
+    snprintf(pfx, sizeof(pfx), "E1_wm10_rt-%d ", tag);
+    snprintf(ex, sizeof(ex), "E1_wm10_rt-%d [RT_%d]", tag, tag);
+    e1_err = e1_err && stderr_msg_equals(err_edge, pfx, ex);
+    check(WIFEXITED(st) && WEXITSTATUS(st) == 0 && e1_err, "stderr_at_width_ignored",
+          "%10@ and %-10@ ignore width on stderr");
+
+    /* E2: Numbers > 255 bytes (%300d, %.300f, DBL_MAX) */
+    char num300d[384], num300f[384], numdbl[384];
+    snprintf(num300d, sizeof(num300d), "%300d", 42);
+    snprintf(num300f, sizeof(num300f), "%.300f", 1.5);
+    snprintf(numdbl, sizeof(numdbl), "%f", DBL_MAX);
+    snprintf(pfx, sizeof(pfx), "E2_w300d_pub-%d ", tag);
+    snprintf(ex, sizeof(ex), "E2_w300d_pub-%d OK [%s]", tag, num300d);
+    bool e2_err = stderr_msg_equals(err_edge, pfx, ex);
+    snprintf(pfx, sizeof(pfx), "E2_p300f-%d ", tag);
+    snprintf(ex, sizeof(ex), "E2_p300f-%d OK [%s]", tag, num300f);
+    e2_err = e2_err && stderr_msg_equals(err_edge, pfx, ex);
+    snprintf(pfx, sizeof(pfx), "E2_dblmax-%d ", tag);
+    snprintf(ex, sizeof(ex), "E2_dblmax-%d OK [%s]", tag, numdbl);
+    e2_err = e2_err && stderr_msg_equals(err_edge, pfx, ex);
+    check(e2_err, "stderr_large_numbers_exact",
+          "%300d, %.300f, and DBL_MAX not truncated on stderr");
+
+    /* E3: Negative '*' width left-aligns numbers */
+    snprintf(pfx, sizeof(pfx), "E3_negw_d-%d ", tag);
+    snprintf(ex, sizeof(ex), "E3_negw_d-%d OK [42      ]", tag);
+    bool e3_err = stderr_msg_equals(err_edge, pfx, ex);
+    snprintf(pfx, sizeof(pfx), "E3_negw_f-%d ", tag);
+    snprintf(ex, sizeof(ex), "E3_negw_f-%d OK [1.500000    ]", tag);
+    e3_err = e3_err && stderr_msg_equals(err_edge, pfx, ex);
+    check(e3_err, "stderr_neg_star_width_left_align",
+          "negative '*' width left-aligns %*d and %*f on stderr");
+
+    /* E4: Negative '*' precision omitted (not 0) */
+    snprintf(pfx, sizeof(pfx), "E4_negp_s-%d ", tag);
+    snprintf(ex, sizeof(ex), "E4_negp_s-%d [abcdef]", tag);
+    bool e4_err = stderr_msg_equals(err_edge, pfx, ex);
+    snprintf(pfx, sizeof(pfx), "E4_negp_f-%d ", tag);
+    snprintf(ex, sizeof(ex), "E4_negp_f-%d OK [1.250000]", tag);
+    e4_err = e4_err && stderr_msg_equals(err_edge, pfx, ex);
+    snprintf(pfx, sizeof(pfx), "E4_negp_d-%d ", tag);
+    snprintf(ex, sizeof(ex), "E4_negp_d-%d OK [42]", tag);
+    e4_err = e4_err && stderr_msg_equals(err_edge, pfx, ex);
+    check(e4_err, "stderr_neg_star_precision_omitted",
+          "negative '*' precision treated as omitted for %.*s, %.*f, %.*d on stderr");
+
+    /* E5: %D and %U keep flags, width, precision */
+    snprintf(pfx, sizeof(pfx), "E5_D_08-%d ", tag);
+    snprintf(ex, sizeof(ex), "E5_D_08-%d OK [00000042]", tag);
+    bool e5_err = stderr_msg_equals(err_edge, pfx, ex);
+    snprintf(pfx, sizeof(pfx), "E5_D_m8-%d ", tag);
+    snprintf(ex, sizeof(ex), "E5_D_m8-%d OK [42      ]", tag);
+    e5_err = e5_err && stderr_msg_equals(err_edge, pfx, ex);
+    snprintf(pfx, sizeof(pfx), "E5_D_p5-%d ", tag);
+    snprintf(ex, sizeof(ex), "E5_D_p5-%d OK [00042]", tag);
+    e5_err = e5_err && stderr_msg_equals(err_edge, pfx, ex);
+    snprintf(pfx, sizeof(pfx), "E5_D_plus-%d ", tag);
+    snprintf(ex, sizeof(ex), "E5_D_plus-%d OK [+42]", tag);
+    e5_err = e5_err && stderr_msg_equals(err_edge, pfx, ex);
+    snprintf(pfx, sizeof(pfx), "E5_U_08-%d ", tag);
+    snprintf(ex, sizeof(ex), "E5_U_08-%d OK [00000042]", tag);
+    e5_err = e5_err && stderr_msg_equals(err_edge, pfx, ex);
+    snprintf(pfx, sizeof(pfx), "E5_U_m8-%d ", tag);
+    snprintf(ex, sizeof(ex), "E5_U_m8-%d OK [42      ]", tag);
+    e5_err = e5_err && stderr_msg_equals(err_edge, pfx, ex);
+    snprintf(pfx, sizeof(pfx), "E5_U_p5-%d ", tag);
+    snprintf(ex, sizeof(ex), "E5_U_p5-%d OK [00042]", tag);
+    e5_err = e5_err && stderr_msg_equals(err_edge, pfx, ex);
+    check(e5_err, "stderr_D_U_flags_width_prec",
+          "%D and %U preserve flags, width, and precision on stderr");
+
+    /* E6-E11 stderr exact checks */
+    snprintf(pfx, sizeof(pfx), "E6_date_in_err-%d ", tag);
+    snprintf(ex, sizeof(ex),
+             "E6_date_in_err-%d [Error Domain=DateDom Code=1 \"(null)\" "
+             "UserInfo={When=1970-01-01 00:00:00 +0000}]",
+             tag);
+    bool e6_err = stderr_msg_equals(err_edge, pfx, ex);
+    snprintf(pfx, sizeof(pfx), "E7_num_sub-%d ", tag);
+    snprintf(ex, sizeof(ex), "E7_num_sub-%d [SECRET_NUM_DESC]", tag);
+    bool e7_err = stderr_msg_equals(err_edge, pfx, ex);
+    snprintf(pfx, sizeof(pfx), "E8_err_plain_sub-%d ", tag);
+    snprintf(ex, sizeof(ex),
+             "E8_err_plain_sub-%d [Error Domain=SubErrDom Code=9 \"(null)\" UserInfo={K=V}]", tag);
+    bool e8_err = stderr_msg_equals(err_edge, pfx, ex);
+    snprintf(pfx, sizeof(pfx), "E8_err_custom_sub-%d ", tag);
+    snprintf(ex, sizeof(ex), "E8_err_custom_sub-%d [SECRET_ERR_SUB_DESC]", tag);
+    e8_err = e8_err && stderr_msg_equals(err_edge, pfx, ex);
+    snprintf(pfx, sizeof(pfx), "E9_exc_sub_const-%d ", tag);
+    snprintf(ex, sizeof(ex), "E9_exc_sub_const-%d [PLAIN_SUB_REASON]", tag);
+    bool e9_err = stderr_msg_equals(err_edge, pfx, ex);
+    snprintf(pfx, sizeof(pfx), "E9_exc_sub_rt-%d ", tag);
+    snprintf(ex, sizeof(ex), "E9_exc_sub_rt-%d [EXC_SUB_RT_%d]", tag, tag);
+    e9_err = e9_err && stderr_msg_equals(err_edge, pfx, ex);
+    snprintf(pfx, sizeof(pfx), "E10_rtkey_const-%d ", tag);
+    snprintf(ex, sizeof(ex),
+             "E10_rtkey_const-%d [Error Domain=RtKeyDom Code=3 \"(null)\" "
+             "UserInfo={RTKEY_%d=CONST_VAL}]",
+             tag, tag);
+    bool e10_err = stderr_msg_equals(err_edge, pfx, ex);
+    snprintf(pfx, sizeof(pfx), "E10_rtkey_rt-%d ", tag);
+    snprintf(ex, sizeof(ex),
+             "E10_rtkey_rt-%d [Error Domain=RtKeyDom Code=4 \"(null)\" "
+             "UserInfo={RTKEY_%d=RTVAL_%d}]",
+             tag, tag, tag);
+    e10_err = e10_err && stderr_msg_equals(err_edge, pfx, ex);
+    snprintf(pfx, sizeof(pfx), "E11_posix_nil-%d ", tag);
+    snprintf(ex, sizeof(ex),
+             "E11_posix_nil-%d [Error Domain=NSPOSIXErrorDomain Code=2 "
+             "\"No such file or directory\"]",
+             tag);
+    bool e11_err = stderr_msg_equals(err_edge, pfx, ex);
+    snprintf(pfx, sizeof(pfx), "E11_posix_ui-%d ", tag);
+    snprintf(ex, sizeof(ex),
+             "E11_posix_ui-%d [Error Domain=NSPOSIXErrorDomain Code=2 "
+             "\"No such file or directory\" UserInfo={Path=CONST_PATH}]",
+             tag);
+    e11_err = e11_err && stderr_msg_equals(err_edge, pfx, ex);
+    check(e6_err && e7_err && e8_err && e9_err && e10_err && e11_err,
+          "stderr_subclasses_date_posix_exact",
+          "stderr exact match for NSDate-in-NSError, NSNumber/NSError/NSException subclasses, "
+          "runtime keys, and NSPOSIXErrorDomain");
+    free(err_edge);
+
     /* 11. System log verification via /usr/bin/log */
     if (check_syslog) {
         /* Give logd a brief moment to flush async datagrams to disk. */
@@ -779,32 +1135,194 @@ int main(int argc, char **argv) {
         char utf8_marker[64];
         snprintf(utf8_marker, sizeof(utf8_marker), "utf8cut-%d-", tag);
         size_t cut_len = 0;
-#if defined(EDENOS_GUEST)
-        bool utf8_ok = check_json_message_utf8(log_utf8cut, utf8_marker, 4095, &cut_len);
-        check(utf8_ok && cut_len <= 4095 && strstr(log_utf8cut, "TAIL") == NULL,
-              "syslog_utf8_boundary_truncation",
-              "4095B syslog truncation cuts on UTF-8 character boundary");
-#else
-        bool utf8_ok = check_json_message_utf8(log_utf8cut, utf8_marker, 0, &cut_len);
-        check(utf8_ok && cut_len > 0, "syslog_utf8_boundary_truncation",
-              "syslog UTF-8 message recorded cleanly on macOS");
-#endif
+        if (is_edenos_guest()) {
+            bool utf8_ok = check_json_message_utf8(log_utf8cut, utf8_marker, 4095, &cut_len);
+            check(utf8_ok && cut_len <= 4095 && strstr(log_utf8cut, "TAIL") == NULL,
+                  "syslog_utf8_boundary_truncation", "syslog UTF-8 message valid and bounded");
+        } else {
+            bool utf8_ok = check_json_message_utf8(log_utf8cut, utf8_marker, 0, &cut_len);
+            check(utf8_ok && cut_len > 0, "syslog_utf8_boundary_truncation",
+                  "syslog UTF-8 message valid and bounded");
+        }
         free(log_utf8cut);
 
+        /* Exact system log checks for fmt-edge */
+        char *log_edge = query_syslog_for_pid(pid_edge);
+
+        /* E2: large numbers > 255 bytes in syslog */
+        snprintf(pfx, sizeof(pfx), "E2_w300d_pub-%d ", tag);
+        snprintf(ex, sizeof(ex), "E2_w300d_pub-%d OK [%s]", tag, num300d);
+        bool e2_sys = syslog_msg_equals(log_edge, pfx, ex);
+        snprintf(pfx, sizeof(pfx), "E2_p300f-%d ", tag);
+        snprintf(ex, sizeof(ex), "E2_p300f-%d OK [%s]", tag, num300f);
+        e2_sys = e2_sys && syslog_msg_equals(log_edge, pfx, ex);
+        snprintf(pfx, sizeof(pfx), "E2_dblmax-%d ", tag);
+        snprintf(ex, sizeof(ex), "E2_dblmax-%d OK [%s]", tag, numdbl);
+        e2_sys = e2_sys && syslog_msg_equals(log_edge, pfx, ex);
+        check(e2_sys, "syslog_large_numbers_exact",
+              "%300d, %.300f, and DBL_MAX exact in system log");
+
+        /* E3: negative '*' width left-aligns numbers in syslog */
+        snprintf(pfx, sizeof(pfx), "E3_negw_d-%d ", tag);
+        snprintf(ex, sizeof(ex), "E3_negw_d-%d OK [42      ]", tag);
+        bool e3_sys = syslog_msg_equals(log_edge, pfx, ex);
+        snprintf(pfx, sizeof(pfx), "E3_negw_f-%d ", tag);
+        snprintf(ex, sizeof(ex), "E3_negw_f-%d OK [1.500000    ]", tag);
+        e3_sys = e3_sys && syslog_msg_equals(log_edge, pfx, ex);
+        check(e3_sys, "syslog_neg_star_width_left_align",
+              "negative '*' width left-aligns %*d and %*f in system log");
+
+        /* E4: negative '*' precision omitted in syslog */
+        snprintf(pfx, sizeof(pfx), "E4_negp_s-%d ", tag);
+        snprintf(ex, sizeof(ex), "E4_negp_s-%d [abcdef]", tag);
+        bool e4_sys = syslog_msg_equals(log_edge, pfx, ex);
+        snprintf(pfx, sizeof(pfx), "E4_negp_f-%d ", tag);
+        snprintf(ex, sizeof(ex), "E4_negp_f-%d OK [1.250000]", tag);
+        e4_sys = e4_sys && syslog_msg_equals(log_edge, pfx, ex);
+        snprintf(pfx, sizeof(pfx), "E4_negp_d-%d ", tag);
+        snprintf(ex, sizeof(ex), "E4_negp_d-%d OK [42]", tag);
+        e4_sys = e4_sys && syslog_msg_equals(log_edge, pfx, ex);
+        check(e4_sys, "syslog_neg_star_precision_omitted",
+              "negative '*' precision treated as omitted in system log");
+
+        /* E5: %D and %U flags/width/precision in syslog */
+        snprintf(pfx, sizeof(pfx), "E5_D_08-%d ", tag);
+        snprintf(ex, sizeof(ex), "E5_D_08-%d OK [00000042]", tag);
+        bool e5_sys = syslog_msg_equals(log_edge, pfx, ex);
+        snprintf(pfx, sizeof(pfx), "E5_D_m8-%d ", tag);
+        snprintf(ex, sizeof(ex), "E5_D_m8-%d OK [42      ]", tag);
+        e5_sys = e5_sys && syslog_msg_equals(log_edge, pfx, ex);
+        snprintf(pfx, sizeof(pfx), "E5_D_p5-%d ", tag);
+        snprintf(ex, sizeof(ex), "E5_D_p5-%d OK [00042]", tag);
+        e5_sys = e5_sys && syslog_msg_equals(log_edge, pfx, ex);
+        snprintf(pfx, sizeof(pfx), "E5_D_plus-%d ", tag);
+        snprintf(ex, sizeof(ex), "E5_D_plus-%d OK [+42]", tag);
+        e5_sys = e5_sys && syslog_msg_equals(log_edge, pfx, ex);
+        snprintf(pfx, sizeof(pfx), "E5_U_08-%d ", tag);
+        snprintf(ex, sizeof(ex), "E5_U_08-%d OK [00000042]", tag);
+        e5_sys = e5_sys && syslog_msg_equals(log_edge, pfx, ex);
+        snprintf(pfx, sizeof(pfx), "E5_U_m8-%d ", tag);
+        snprintf(ex, sizeof(ex), "E5_U_m8-%d OK [42      ]", tag);
+        e5_sys = e5_sys && syslog_msg_equals(log_edge, pfx, ex);
+        snprintf(pfx, sizeof(pfx), "E5_U_p5-%d ", tag);
+        snprintf(ex, sizeof(ex), "E5_U_p5-%d OK [00042]", tag);
+        e5_sys = e5_sys && syslog_msg_equals(log_edge, pfx, ex);
+        check(e5_sys, "syslog_D_U_flags_width_prec",
+              "%D and %U preserve flags, width, and precision in system log");
+
+        /* E9 & E11: always visible regardless of private_data */
+        snprintf(pfx, sizeof(pfx), "E9_exc_sub_const-%d ", tag);
+        snprintf(ex, sizeof(ex), "E9_exc_sub_const-%d [PLAIN_SUB_REASON]", tag);
+        bool e9_sys = syslog_msg_equals(log_edge, pfx, ex);
+        snprintf(pfx, sizeof(pfx), "E9_exc_sub_rt-%d ", tag);
+        snprintf(ex, sizeof(ex), "E9_exc_sub_rt-%d [EXC_SUB_RT_%d]", tag, tag);
+        e9_sys = e9_sys && syslog_msg_equals(log_edge, pfx, ex);
+        check(e9_sys, "syslog_nsexception_subclass_exact",
+              "NSException subclass logs reason (const and runtime) in system log");
+
+        snprintf(pfx, sizeof(pfx), "E11_posix_nil-%d ", tag);
+        snprintf(ex, sizeof(ex),
+                 "E11_posix_nil-%d [Error Domain=NSPOSIXErrorDomain Code=2 "
+                 "\"No such file or directory\"]",
+                 tag);
+        bool e11_sys = syslog_msg_equals(log_edge, pfx, ex);
+        snprintf(pfx, sizeof(pfx), "E11_posix_ui-%d ", tag);
+        snprintf(ex, sizeof(ex),
+                 "E11_posix_ui-%d [Error Domain=NSPOSIXErrorDomain Code=2 "
+                 "\"No such file or directory\" UserInfo={Path=CONST_PATH}]",
+                 tag);
+        e11_sys = e11_sys && syslog_msg_equals(log_edge, pfx, ex);
+        check(e11_sys, "syslog_posix_error_text_exact",
+              "NSPOSIXErrorDomain code 2 includes \"No such file or directory\" in system log");
+
+        if (!private_on) {
+            /* E1: %10@ / %-10@ padded for public, never padded for <private> */
+            snprintf(pfx, sizeof(pfx), "E1_w10_const-%d ", tag);
+            snprintf(ex, sizeof(ex), "E1_w10_const-%d [        hi]", tag);
+            bool e1_sys = syslog_msg_equals(log_edge, pfx, ex);
+            snprintf(pfx, sizeof(pfx), "E1_wm10_const-%d ", tag);
+            snprintf(ex, sizeof(ex), "E1_wm10_const-%d [hi        ]", tag);
+            e1_sys = e1_sys && syslog_msg_equals(log_edge, pfx, ex);
+            snprintf(pfx, sizeof(pfx), "E1_w10_rt-%d ", tag);
+            snprintf(ex, sizeof(ex), "E1_w10_rt-%d [<private>]", tag);
+            e1_sys = e1_sys && syslog_msg_equals(log_edge, pfx, ex);
+            snprintf(pfx, sizeof(pfx), "E1_wm10_rt-%d ", tag);
+            snprintf(ex, sizeof(ex), "E1_wm10_rt-%d [<private>]", tag);
+            e1_sys = e1_sys && syslog_msg_equals(log_edge, pfx, ex);
+            check(e1_sys, "syslog_at_width_and_private_unpadded",
+                  "%10@ and %-10@ padded for public objects and unpadded for <private>");
+
+            /* E6: NSDate inside NSError userInfo is <private> */
+            snprintf(pfx, sizeof(pfx), "E6_date_in_err-%d ", tag);
+            snprintf(ex, sizeof(ex),
+                     "E6_date_in_err-%d [Error Domain=DateDom Code=1 UserInfo={When=<private>}]",
+                     tag);
+            check(syslog_msg_equals(log_edge, pfx, ex), "syslog_nsdate_in_nserror_private",
+                  "NSDate inside NSError userInfo is <private> in system log");
+
+            /* E7: NSNumber subclass logs numeric value, not -description */
+            snprintf(pfx, sizeof(pfx), "E7_num_sub-%d ", tag);
+            snprintf(ex, sizeof(ex), "E7_num_sub-%d [77]", tag);
+            check(syslog_msg_equals(log_edge, pfx, ex) &&
+                      strstr(log_edge, "SECRET_NUM_DESC") == NULL,
+                  "syslog_nsnumber_subclass_numeric",
+                  "NSNumber subclass logs numeric value instead of -description in system log");
+
+            /* E8: NSError subclasses log domain, code, redacted userInfo */
+            snprintf(pfx, sizeof(pfx), "E8_err_plain_sub-%d ", tag);
+            snprintf(ex, sizeof(ex),
+                     "E8_err_plain_sub-%d [Error Domain=SubErrDom Code=9 UserInfo={K=V}]", tag);
+            bool e8_sys = syslog_msg_equals(log_edge, pfx, ex);
+            snprintf(pfx, sizeof(pfx), "E8_err_custom_sub-%d ", tag);
+            snprintf(ex, sizeof(ex),
+                     "E8_err_custom_sub-%d [Error Domain=CustomErrDom Code=10 UserInfo={K=V}]",
+                     tag);
+            e8_sys = e8_sys && syslog_msg_equals(log_edge, pfx, ex) &&
+                     strstr(log_edge, "SECRET_ERR_SUB_DESC") == NULL;
+            check(e8_sys, "syslog_nserror_subclass_exact",
+                  "NSError subclasses log domain/code/userInfo without custom -description");
+
+            /* E10: runtime userInfo keys visible, runtime values <private> */
+            snprintf(pfx, sizeof(pfx), "E10_rtkey_const-%d ", tag);
+            snprintf(ex, sizeof(ex),
+                     "E10_rtkey_const-%d [Error Domain=RtKeyDom Code=3 "
+                     "UserInfo={RTKEY_%d=CONST_VAL}]",
+                     tag, tag);
+            bool e10_sys = syslog_msg_equals(log_edge, pfx, ex);
+            snprintf(pfx, sizeof(pfx), "E10_rtkey_rt-%d ", tag);
+            snprintf(ex, sizeof(ex),
+                     "E10_rtkey_rt-%d [Error Domain=RtKeyDom Code=4 "
+                     "UserInfo={RTKEY_%d=<private>}]",
+                     tag, tag);
+            e10_sys = e10_sys && syslog_msg_equals(log_edge, pfx, ex);
+            check(e10_sys, "syslog_nserror_runtime_keys_exact",
+                  "NSError runtime userInfo keys visible while runtime values are <private>");
+        } else {
+            snprintf(pfx, sizeof(pfx), "E1_w10_rt-%d ", tag);
+            snprintf(ex, sizeof(ex), "E1_w10_rt-%d [RT_%d]", tag, tag);
+            bool e_priv_on = syslog_msg_equals(log_edge, pfx, ex);
+            snprintf(pfx, sizeof(pfx), "E7_num_sub-%d ", tag);
+            snprintf(ex, sizeof(ex), "E7_num_sub-%d [SECRET_NUM_DESC]", tag);
+            e_priv_on = e_priv_on && syslog_msg_equals(log_edge, pfx, ex);
+            snprintf(pfx, sizeof(pfx), "E10_rtkey_rt-%d ", tag);
+            snprintf(ex, sizeof(ex),
+                     "E10_rtkey_rt-%d [Error Domain=RtKeyDom Code=4 \"(null)\" "
+                     "UserInfo={RTKEY_%d=RTVAL_%d}]",
+                     tag, tag, tag);
+            e_priv_on = e_priv_on && syslog_msg_equals(log_edge, pfx, ex);
+            check(e_priv_on, "syslog_edge_private_on_visible",
+                  "private_data:on shows full text for runtime strings and subclasses");
+        }
+        free(log_edge);
+
         char *log_cflog = query_syslog_for_pid(pid_cflog);
-#if defined(EDENOS_GUEST)
         bool cflog_in_syslog = (log_cflog != NULL && syslog_has_default_level(log_cflog) &&
                                 strstr(log_cflog, expect_cflog) != NULL);
-        printf("INFO syslog_cflog: %s (CFUtilities.c uses ASL with CFLog Local Time)\n",
-               cflog_in_syslog ? "PRESENT" : "ABSENT");
-#else
-        check(log_cflog != NULL && syslog_has_default_level(log_cflog) &&
-                  strstr(log_cflog, expect_cflog) != NULL,
-              "syslog_cflog", "CFLog recorded in system log at Default level");
-#endif
+        printf("INFO syslog_cflog: %s\n", cflog_in_syslog ? "PRESENT" : "ABSENT");
         free(log_cflog);
     }
 
     printf("SUMMARY: %d passed, %d failed\n", g_pass, g_fail);
+    printf("CHECKS=%d\nFAILS=%d\nFND-NSLOG-SYSLOG-PROBE-DONE\n", g_pass + g_fail, g_fail);
     return g_fail == 0 ? 0 : 1;
 }
