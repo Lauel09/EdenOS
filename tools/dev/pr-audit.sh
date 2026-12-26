@@ -8,7 +8,11 @@
 # - Defaults to the OTHER model's CLI (--auditor <claude|agy|gemini|packet-only> overrides).
 # - Gives the reviewer ONLY the ticket, diff, changed functions, and cited upstream ranges.
 # - Prints exact input size (bytes, lines, est. tokens) and records which model audited.
-# - Flags "ticket says port, code is original" as its own finding type.
+# - Enforces --timeout (stops auditor process group and exits 2 on expiry).
+# - Exit codes: 0 = explicit VERDICT: PASS with no unreviewed cut diff parts,
+#               1 = explicit VERDICT: FAIL,
+#               2 = INCOMPLETE (NEED_MORE_CONTEXT, empty/refusal/missing/conflicting verdict,
+#                   unreviewed cut diff blocking PASS, timeout, or CLI error).
 set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -50,19 +54,18 @@ Options:
   --ticket-file <relpath>       Explicit ticket/track file relative to repo
   --ticket-rev <rev>            Git rev to read ticket file from (default: <commit>~1 for --commit)
   --upstream-src <dir>          Path to upstream-src (auto-discovered if omitted)
-  --extra-context <p:s-e>       Supply reviewer-requested range path:start-end (repeatable)
+  --extra-context <p:s-e>       Supply reviewer-requested or cut range path:start-end (repeatable)
   --author <claude|gemini|agy>  Author model family (auto-detected from env if omitted)
   --auditor <claude|agy|gemini|packet-only>
                                 Override auditor CLI (default: opposite of author model)
   --model <model-id>            Optional explicit model ID passed to auditor CLI
-  --timeout <sec>               CLI invocation timeout in seconds (default: 240)
-  --out <path>                  Save audit report to path (default: ../build/evidence/audit-*.md)
+  --timeout <sec>               CLI timeout in seconds (default: 240; kills process & exits 2)
+  --out <path>                  Save audit report to path (default: ../build/evidence/pr-audit-*.md)
   -h, --help                    Show this help
 EOF
 }
 
 append_packet_arg() {
-    # Store newline-delimited args safely (no eval)
     if [ -n "$PACKET_ARGS" ]; then
         PACKET_ARGS="$PACKET_ARGS
 $1"
@@ -162,6 +165,9 @@ trap 'rm -rf "$TMP_DIR"' EXIT INT TERM
 PACKET_FILE="$TMP_DIR/packet.txt"
 META_FILE="$TMP_DIR/meta.json"
 RAW_OUT="$TMP_DIR/auditor-raw.out"
+ERR_OUT="$TMP_DIR/auditor.err"
+JAIL_DIR="$TMP_DIR/jail"
+mkdir -p "$JAIL_DIR"
 
 set -- python3 "$SCRIPT_DIR/pr_audit_packet.py" --repo "$REPO_ROOT" --out "$PACKET_FILE" --meta-json "$META_FILE"
 [ -n "$COMMIT" ] && set -- "$@" --commit "$COMMIT"
@@ -186,12 +192,15 @@ INPUT_SUMMARY=$(python3 -c '
 import json, sys
 m = json.load(open(sys.argv[1]))
 tids = ",".join(m.get("ticket_ids") or []) or "auto"
-print("{} bytes ({} lines, ~{} est. tokens) | target={} | files={} | tickets={}".format(
-    m["bytes"], m["lines"], m["est_tokens"], m["target"], m["changed_files"], tids
+cut_n = len(m.get("unreviewed_ranges") or [])
+extra = " | unreviewed_cut={}".format(cut_n) if cut_n else ""
+print("{} bytes ({} lines, ~{} est. tokens) | target={} | files={} | tickets={}{}".format(
+    m["bytes"], m["lines"], m["est_tokens"], m["target"], m["changed_files"], tids, extra
 ))
 ' "$META_FILE")
 
-TARGET_SAFE=$(printf '%s' "${COMMIT:-${REV_RANGE:-staged}}" | tr '/:. ' '____')
+TARGET_LABEL="${COMMIT:-${REV_RANGE:-staged}}"
+TARGET_SAFE=$(printf '%s' "$TARGET_LABEL" | tr '/:. ' '____')
 TS=$(date +%Y%m%d-%H%M%S)
 if [ -z "$OUT_FILE" ]; then
     mkdir -p "$DEFAULT_BUILD/evidence"
@@ -211,64 +220,25 @@ if [ "$AUDITOR" = "packet-only" ]; then
     exit 0
 fi
 
-# 4. Invoke chosen auditor CLI in fresh, zero-tool print mode & capture exact model ID
+# 4. Invoke chosen auditor CLI in fresh, sandboxed/toolless mode with strict --timeout
 CLI_VER=$("$AUDITOR" --version 2>&1 | head -n 1 || echo "unknown")
-AUDITED_MODEL="unknown"
-AUDIT_TEXT=""
 
+PROMPT_FLAG=""
 case "$AUDITOR" in
     claude)
         set -- claude -p --tools "" --no-session-persistence --output-format json
         [ -n "$MODEL" ] && set -- "$@" --model "$MODEL"
-        if ! "$@" < "$PACKET_FILE" > "$RAW_OUT" 2>"$TMP_DIR/auditor.err"; then
-            echo "ERROR: claude CLI failed:" >&2
-            cat "$TMP_DIR/auditor.err" >&2
-            exit 1
-        fi
-        AUDITED_MODEL=$(python3 -c '
-import json, sys
-d = json.load(open(sys.argv[1]))
-mu = d.get("modelUsage") or {}
-if isinstance(mu, dict) and mu:
-    print(", ".join(sorted(mu.keys())))
-else:
-    print(d.get("model") or "claude-default")
-' "$RAW_OUT" 2>/dev/null || echo "claude-default")
-        AUDIT_TEXT=$(python3 -c '
-import json, sys
-d = json.load(open(sys.argv[1]))
-print(d.get("result") or "")
-' "$RAW_OUT" 2>/dev/null || cat "$RAW_OUT")
         ;;
     agy)
-        set -- agy -p --disable-slash-commands --output-format json
+        # Run agy in sandbox + plan mode inside an empty temp jail directory (untrusted packet text).
+        # agy --print requires the prompt as the flag argument (passed via argv by pr_audit_verify.py).
+        set -- agy --sandbox --disable-slash-commands --mode plan --output-format json --print-timeout "${TIMEOUT_S}s"
         [ -n "$MODEL" ] && set -- "$@" --model "$MODEL"
-        if ! "$@" < "$PACKET_FILE" > "$RAW_OUT" 2>"$TMP_DIR/auditor.err"; then
-            echo "ERROR: agy CLI failed:" >&2
-            cat "$TMP_DIR/auditor.err" >&2
-            exit 1
-        fi
-        AUDITED_MODEL=$(python3 -c '
-import json, sys
-d = json.load(open(sys.argv[1]))
-print(d.get("model") or d.get("modelName") or "agy-default")
-' "$RAW_OUT" 2>/dev/null || echo "${MODEL:-agy-default}")
-        AUDIT_TEXT=$(python3 -c '
-import json, sys
-d = json.load(open(sys.argv[1]))
-print(d.get("result") or d.get("response") or d.get("text") or "")
-' "$RAW_OUT" 2>/dev/null || cat "$RAW_OUT")
+        PROMPT_FLAG="-p"
         ;;
     gemini)
         set -- gemini -p ""
         [ -n "$MODEL" ] && set -- "$@" --model "$MODEL"
-        if ! "$@" < "$PACKET_FILE" > "$RAW_OUT" 2>"$TMP_DIR/auditor.err"; then
-            echo "ERROR: gemini CLI failed:" >&2
-            cat "$TMP_DIR/auditor.err" >&2
-            exit 1
-        fi
-        AUDITED_MODEL="${MODEL:-gemini-default}"
-        AUDIT_TEXT=$(cat "$RAW_OUT")
         ;;
     *)
         echo "ERROR: unsupported --auditor '$AUDITOR' (use claude, agy, gemini, or packet-only)" >&2
@@ -276,28 +246,26 @@ print(d.get("result") or d.get("response") or d.get("text") or "")
         ;;
 esac
 
-echo "Auditor model: $AUDITED_MODEL ($CLI_VER)"
-
-{
-    echo "# PR Audit Report"
-    echo ""
-    echo "- **Target:** ${COMMIT:-${REV_RANGE:-staged}}"
-    echo "- **Author model:** $AUTHOR"
-    echo "- **Auditor CLI:** $AUDITOR ($CLI_VER)"
-    echo "- **Auditor model:** $AUDITED_MODEL"
-    echo "- **Input size:** $INPUT_SUMMARY"
-    echo "- **Timestamp:** $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-    echo ""
-    echo "---"
-    echo ""
-    printf '%s\n' "$AUDIT_TEXT"
-} > "$OUT_FILE"
-
-echo "Report saved: $OUT_FILE"
-echo "---"
-printf '%s\n' "$AUDIT_TEXT"
-
-if printf '%s\n' "$AUDIT_TEXT" | grep -q '^VERDICT:[[:space:]]*FAIL'; then
-    exit 1
+if ! python3 "$SCRIPT_DIR/pr_audit_verify.py" run \
+    --timeout "$TIMEOUT_S" \
+    --stdin-file "$PACKET_FILE" \
+    --stdout-file "$RAW_OUT" \
+    --stderr-file "$ERR_OUT" \
+    --cwd "$JAIL_DIR" \
+    --prompt-flag="$PROMPT_FLAG" \
+    -- "$@"; then
+    exit 2
 fi
-exit 0
+
+# 5. Strictly verify verdict, cut-diff completeness, and exact finding quotes
+exec python3 "$SCRIPT_DIR/pr_audit_verify.py" verify \
+    --repo "$REPO_ROOT" \
+    --meta-json "$META_FILE" \
+    --raw-out "$RAW_OUT" \
+    --auditor "$AUDITOR" \
+    --author "$AUTHOR" \
+    --cli-version "$CLI_VER" \
+    --model "$MODEL" \
+    --target "$TARGET_LABEL" \
+    --input-summary "$INPUT_SUMMARY" \
+    --out "$OUT_FILE"

@@ -476,6 +476,73 @@ def _sample_upstream_files(rdir: Path, rname: str) -> List[str]:
     return out
 
 
+def compute_cut_range(dlines: List[str], max_lines: int) -> Optional[Tuple[int, int, int]]:
+    """Return (omitted_start_line, omitted_end_line, omitted_diff_lines) in new-file coordinates."""
+    if len(dlines) <= max_lines:
+        return None
+    hunk_re = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+    cur_new = 0
+    last_shown_new = 0
+    first_omitted_new: Optional[int] = None
+    last_omitted_new = 0
+    for idx, line in enumerate(dlines):
+        if line.startswith("@@ "):
+            m = hunk_re.match(line)
+            if m:
+                cur_new = int(m.group(1))
+            continue
+        if line.startswith(("+++ ", "--- ")):
+            continue
+        if line.startswith("-") and not line.startswith("---"):
+            continue
+        # Context or '+' line occupies cur_new in the new file
+        if cur_new > 0:
+            if idx < max_lines:
+                last_shown_new = cur_new
+            else:
+                if first_omitted_new is None:
+                    first_omitted_new = cur_new
+                last_omitted_new = cur_new
+            cur_new += 1
+    if first_omitted_new is None:
+        first_omitted_new = last_shown_new + 1
+    if last_omitted_new < first_omitted_new:
+        last_omitted_new = first_omitted_new
+    return (first_omitted_new, last_omitted_new, len(dlines) - max_lines)
+
+
+def subtract_ranges(
+    base: Tuple[int, int], covered: List[Tuple[int, int]]
+) -> List[Tuple[int, int]]:
+    """Subtract a list of inclusive [lo, hi] ranges from base [s, e]."""
+    remaining = [base]
+    for clo, chi in sorted(covered):
+        next_rem: List[Tuple[int, int]] = []
+        for s, e in remaining:
+            if chi < s or clo > e:
+                next_rem.append((s, e))
+            else:
+                if clo > s:
+                    next_rem.append((s, clo - 1))
+                if chi < e:
+                    next_rem.append((chi + 1, e))
+        remaining = next_rem
+    return remaining
+
+
+def parse_extra_context_specs(specs: List[str]) -> Dict[str, List[Tuple[int, int]]]:
+    by_path: Dict[str, List[Tuple[int, int]]] = {}
+    for spec in specs:
+        m = re.match(r"^([^:]+):(\d+)-(\d+)$", spec.strip())
+        if not m:
+            continue
+        p, lo, hi = m.group(1), int(m.group(2)), int(m.group(3))
+        if hi < lo:
+            lo, hi = hi, lo
+        by_path.setdefault(p, []).append((lo, hi))
+    return by_path
+
+
 def format_extra_context(repo: str, upstream_root: Optional[Path], rev: Optional[str], specs: List[str]) -> str:
     if not specs:
         return ""
@@ -565,15 +632,30 @@ def build_packet(
         lres = subprocess.run(lint_cmd, capture_output=True, text=True, errors="replace")
         lint_out = (lres.stderr or lres.stdout).strip()
 
-    # Build capped unified diff (never blow budget on one huge file)
+    # Build capped unified diff (never blow budget on one huge file) and record exact cut ranges
     diff_blocks: List[str] = []
+    cut_ranges: List[Dict[str, object]] = []
+    extra_by_path = parse_extra_context_specs(extra_context)
+    unreviewed_ranges: List[str] = []
     for path, meta in parsed.items():
         dlines: List[str] = meta["diff_lines"]
-        if len(dlines) > MAX_DIFF_LINES_PER_FILE:
+        cut_info = compute_cut_range(dlines, MAX_DIFF_LINES_PER_FILE)
+        if cut_info is not None:
+            cut_start, cut_end, omitted = cut_info
+            cut_ranges.append(
+                {
+                    "path": path,
+                    "start": cut_start,
+                    "end": cut_end,
+                    "omitted_diff_lines": omitted,
+                }
+            )
+            rem = subtract_ranges((cut_start, cut_end), extra_by_path.get(path, []))
+            for rs, re_line in rem:
+                unreviewed_ranges.append(f"{path}:{rs}-{re_line}")
             shown = dlines[:MAX_DIFF_LINES_PER_FILE]
-            omitted = len(dlines) - MAX_DIFF_LINES_PER_FILE
             diff_blocks.append(
-                f"### `{path}` (showing first {MAX_DIFF_LINES_PER_FILE} diff lines; {omitted} omitted — ask for `{path}:<start>-<end>` if needed)\n```diff\n"
+                f"### `{path}` (showing first {MAX_DIFF_LINES_PER_FILE} diff lines; {omitted} omitted covering lines {cut_start}-{cut_end} — ask for `{path}:{cut_start}-{cut_end}` if needed)\n```diff\n"
                 + "\n".join(shown)
                 + "\n```"
             )
@@ -614,8 +696,8 @@ Context budget note: You are intentionally given ONLY the ticket, the diff, the 
 Respond using ONLY this exact structure:
 VERDICT: <PASS|FAIL|NEED_MORE_CONTEXT>
 FINDINGS:
-- [<finding_type>] <file>:<line> — <concise, factual evidence>
-  (Use `none` if no findings. Allowed finding types: `ticket says port, code is original`, `uncited-upstream-claim`, `self-referential-or-fake-test`, `correctness-or-safety-bug`, `scope-or-rule-violation`.)
+- [<finding_type>] <file>:<line> | quote: "<exact verbatim substring from that line>" — <concise, factual evidence>
+  (Use `none` if no findings. Every finding MUST include an exact verbatim quote from `<file>` at `<line>` so it can be mechanically verified; any finding whose quote does not match is marked UNVERIFIED. Allowed finding types: `ticket says port, code is original`, `uncited-upstream-claim`, `self-referential-or-fake-test`, `correctness-or-safety-bug`, `scope-or-rule-violation`.)
 NEED_MORE_CONTEXT:
 - none (or list exact `path:start-end` ranges)
 SUMMARY:
@@ -653,9 +735,13 @@ AUDIT PACKET: {target_label}
     line_count = prompt.count("\n") + 1
     meta_out = {
         "target": target_label,
+        "head_rev": head_rev,
+        "upstream_root": str(upstream_root) if upstream_root else None,
         "changed_files": len(changed_files),
         "ticket_ids": inferred_ids,
         "ticket_sources": ticket_sources,
+        "cut_ranges": cut_ranges,
+        "unreviewed_ranges": unreviewed_ranges,
         "bytes": byte_size,
         "lines": line_count,
         "est_tokens": max(1, byte_size // 4),
