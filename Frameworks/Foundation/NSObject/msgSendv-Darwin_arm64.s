@@ -65,3 +65,156 @@ LcallIMP:
 	mov	sp, x29
 	ldp	x29, x30, [sp], #64
 	ret
+
+// NSobjc_msgSendvStret(result, target, sel, argSize, frame): invoke a method
+// returning a structure larger than 16 bytes. AAPCS64 passes the indirect
+// result address in x8; self/sel/args remain x0..x7 and the stack.
+	.text
+	.p2align	2
+	.globl	_NSobjc_msgSendvStret
+_NSobjc_msgSendvStret:
+	stp	x29, x30, [sp, #-96]!
+	mov	x29, sp
+	str	x0, [sp, #16]		// result
+	str	x1, [sp, #24]		// target
+	str	x2, [sp, #32]		// sel
+	str	x3, [sp, #40]		// argSize
+	str	x4, [sp, #48]		// frame
+	mov	x0, x1
+	bl	_object_getClass
+	mov	x2, x0
+	ldr	x0, [sp, #24]
+	ldr	x1, [sp, #32]
+	mov	w3, #11
+	bl	_lookUpImpOrForward
+	str	x0, [sp, #56]
+	cbz	x0, Lstret_done
+	ldr	x9, [sp, #48]
+	ldr	x10, [sp, #40]
+	ldp	x0, x1, [x9]
+	mov	x2, #0
+	mov	x3, #0
+	mov	x4, #0
+	mov	x5, #0
+	mov	x6, #0
+	mov	x7, #0
+	cmp	x10, #24
+	b.ls	Lstret_loaded
+	ldr	x2, [x9, #16]
+	cmp	x10, #32
+	b.ls	Lstret_loaded
+	ldr	x3, [x9, #24]
+	cmp	x10, #40
+	b.ls	Lstret_loaded
+	ldr	x4, [x9, #32]
+	cmp	x10, #48
+	b.ls	Lstret_loaded
+	ldr	x5, [x9, #40]
+	cmp	x10, #56
+	b.ls	Lstret_loaded
+	ldr	x6, [x9, #48]
+	cmp	x10, #64
+	b.ls	Lstret_loaded
+	ldr	x7, [x9, #56]
+Lstret_loaded:
+	ldr	x8, [sp, #16]		// indirect result register
+	cmp	x10, #64
+	b.ls	Lstret_call
+	sub	x11, x10, #64
+	add	x12, x11, #15
+	and	x12, x12, #-16
+	sub	sp, sp, x12
+	add	x13, x9, #64
+	mov	x14, sp
+Lstret_copy:
+	cmp	x11, #0
+	b.eq	Lstret_call
+	ldr	x15, [x13], #8
+	str	x15, [x14], #8
+	sub	x11, x11, #8
+	b	Lstret_copy
+Lstret_call:
+	ldr	x16, [x29, #56]
+	blr	x16
+Lstret_done:
+	mov	sp, x29
+	ldp	x29, x30, [sp], #96
+	ret
+
+// NSobjc_msgSendvHFA4D(result, target, sel, argSize, frame): invoke a method
+// returning one to four doubles (the AAPCS64 HFA case, including NSRect).
+// The result arrives in d0..d3 instead of through the x8 indirect pointer.
+// The caller allocates at least 32 bytes at result.
+	.text
+	.p2align	2
+	.globl	_NSobjc_msgSendvHFA4D
+_NSobjc_msgSendvHFA4D:
+	stp	x29, x30, [sp, #-96]!
+	mov	x29, sp
+	str	x0, [sp, #16]
+	str	x1, [sp, #24]
+	str	x2, [sp, #32]
+	str	x3, [sp, #40]
+	str	x4, [sp, #48]
+	mov	x0, x1
+	bl	_object_getClass
+	mov	x2, x0
+	ldr	x0, [sp, #24]
+	ldr	x1, [sp, #32]
+	mov	w3, #11
+	bl	_lookUpImpOrForward
+	str	x0, [sp, #56]
+	cbz	x0, Lhfa_done
+	ldr	x9, [sp, #48]
+	ldr	x10, [sp, #40]
+	ldp	x0, x1, [x9]
+	mov	x2, #0
+	mov	x3, #0
+	mov	x4, #0
+	mov	x5, #0
+	mov	x6, #0
+	mov	x7, #0
+	cmp	x10, #24
+	b.ls	Lhfa_loaded
+	ldr	x2, [x9, #16]
+	cmp	x10, #32
+	b.ls	Lhfa_loaded
+	ldr	x3, [x9, #24]
+	cmp	x10, #40
+	b.ls	Lhfa_loaded
+	ldr	x4, [x9, #32]
+	cmp	x10, #48
+	b.ls	Lhfa_loaded
+	ldr	x5, [x9, #40]
+	cmp	x10, #56
+	b.ls	Lhfa_loaded
+	ldr	x6, [x9, #48]
+	cmp	x10, #64
+	b.ls	Lhfa_loaded
+	ldr	x7, [x9, #56]
+Lhfa_loaded:
+	cmp	x10, #64
+	b.ls	Lhfa_call
+	sub	x11, x10, #64
+	add	x12, x11, #15
+	and	x12, x12, #-16
+	sub	sp, sp, x12
+	add	x13, x9, #64
+	mov	x14, sp
+Lhfa_copy:
+	cmp	x11, #0
+	b.eq	Lhfa_call
+	ldr	x15, [x13], #8
+	str	x15, [x14], #8
+	sub	x11, x11, #8
+	b	Lhfa_copy
+Lhfa_call:
+	ldr	x16, [x29, #56]
+	blr	x16
+	ldr	x9, [x29, #16]
+	stp	d0, d1, [x9]
+	stp	d2, d3, [x9, #16]
+Lhfa_done:
+	mov	sp, x29
+	ldp	x29, x30, [sp], #96
+	ret
