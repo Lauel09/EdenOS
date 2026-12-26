@@ -8,14 +8,30 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <Foundation/NSObjCRuntime.h>
 #import <Foundation/NSDate.h>
+#import <Foundation/NSDictionary.h>
+#import <Foundation/NSError.h>
+#import <Foundation/NSException.h>
 #import <Foundation/NSProcessInfo.h>
 #import <Foundation/NSStringFormatter.h>
 #import <Foundation/NSStringUTF8.h>
 #import <Foundation/NSRaise.h>
 #import <Foundation/NSPlatform.h>
 #import <Foundation/NSAutoreleasePool-private.h>
+#import <Foundation/NSValue.h>
 
 #import "NSString/NSString_cString.h"
+
+#ifdef __APPLE__
+#include <dlfcn.h>
+#include <mach-o/getsect.h>
+#include <mach-o/loader.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#endif
 
 typedef void (*NSLogCStringFunc)(const char *string, unsigned length, BOOL withSyslogBanner);
 
@@ -28,6 +44,7 @@ static void NSLogDefaultCStringFunction(const char *string, unsigned length, BOO
 static NSLogCStringFunc sNSLogCString = NSLogDefaultCStringFunction;
 
 
+#ifndef __APPLE__
 static void NSLogFormat(NSString *format,...) {
    NSString *string;
    va_list   arguments;
@@ -40,9 +57,21 @@ static void NSLogFormat(NSString *format,...) {
 
    [string release];
 }
+#endif
+
+#ifdef __APPLE__
+extern void NSPlatformLogCString(const char *utf8, unsigned length, BOOL withSyslogBanner);
+extern void NSPlatformLogSyslogCString(const char *utf8, unsigned length);
+extern bool _libtrace_show_private(const char *subsystem);
+extern int *__CFConstantStringClassReference;
+extern int *__NSConstantStringClassReference;
+#endif
 
 static void NSLogDefaultCStringFunction(const char *string, unsigned length, BOOL withSyslogBanner) {
-   NSString *message = [[NSString alloc] initWithBytes:string length:length encoding:[NSString defaultCStringEncoding]];
+#ifdef __APPLE__
+   NSPlatformLogCString(string, length, withSyslogBanner);
+#else
+   NSString *message = [[NSString alloc] initWithBytes:string length:length encoding:NSUTF8StringEncoding];
    if (withSyslogBanner)
    {
       NSString *date=[[NSDate date]
@@ -57,22 +86,688 @@ static void NSLogDefaultCStringFunction(const char *string, unsigned length, BOO
       NSPlatformLogString(message);
    }
    [message release];
+#endif
 }
 
+#ifdef __APPLE__
+typedef struct {
+   char *data;
+   size_t len;
+   size_t cap;
+   char stack[512];
+} NSLogBuf;
+
+static void nslog_buf_init(NSLogBuf *b) {
+   b->data = b->stack;
+   b->len = 0;
+   b->cap = sizeof(b->stack);
+   b->stack[0] = '\0';
+}
+
+static void nslog_buf_free(NSLogBuf *b) {
+   if (b->data != b->stack)
+      free(b->data);
+   b->data = b->stack;
+   b->len = 0;
+   b->cap = sizeof(b->stack);
+}
+
+static void nslog_buf_append(NSLogBuf *b, const char *s, size_t n) {
+   if (n == 0)
+      return;
+   if (b->len + n + 1 > b->cap) {
+      size_t ncap = b->cap * 2;
+      while (ncap < b->len + n + 1)
+         ncap *= 2;
+      char *nb = (b->data == b->stack) ? (char *)malloc(ncap) : (char *)realloc(b->data, ncap);
+      if (nb == NULL)
+         return;
+      if (b->data == b->stack)
+         memcpy(nb, b->stack, b->len);
+      b->data = nb;
+      b->cap = ncap;
+   }
+   memcpy(b->data + b->len, s, n);
+   b->len += n;
+   b->data[b->len] = '\0';
+}
+
+static void nslog_buf_append_str(NSLogBuf *b, const char *s) {
+   if (s != NULL)
+      nslog_buf_append(b, s, strlen(s));
+}
+
+static void nslog_buf_append_padded(NSLogBuf *b, const char *s, size_t n, int width, BOOL leftAdj) {
+   if (width <= 0 || (size_t)width <= n) {
+      nslog_buf_append(b, s, n);
+      return;
+   }
+   size_t pad = (size_t)width - n;
+   char spaces[32];
+   memset(spaces, ' ', sizeof(spaces));
+   if (!leftAdj) {
+      while (pad > 0) {
+         size_t chunk = pad < sizeof(spaces) ? pad : sizeof(spaces);
+         nslog_buf_append(b, spaces, chunk);
+         pad -= chunk;
+      }
+   }
+   nslog_buf_append(b, s, n);
+   if (leftAdj) {
+      while (pad > 0) {
+         size_t chunk = pad < sizeof(spaces) ? pad : sizeof(spaces);
+         nslog_buf_append(b, spaces, chunk);
+         pad -= chunk;
+      }
+   }
+}
+
+static BOOL nslog_is_constant_string(id obj) {
+   if (obj == nil)
+      return NO;
+   Class cls = object_getClass(obj);
+   if (cls == (Class)&__CFConstantStringClassReference ||
+       cls == (Class)&__NSConstantStringClassReference)
+      return YES;
+   const char *name = class_getName(cls);
+   return name != NULL && (strcmp(name, "__NSCFConstantString") == 0 ||
+                           strcmp(name, "NSConstantString") == 0);
+}
+
+static BOOL nslog_is_exact_nserror(id obj) {
+   if (obj == nil)
+      return NO;
+   return object_getClass(obj) == [NSError class];
+}
+
+/* Strict allowlist matching macOS 26.0 NSLog system-log visibility.
+ * Everything not on this list (runtime NSString, NSString subclasses, NSURL,
+ * NSDictionary, NSArray, NSData, custom classes) is redacted to <private>. */
+static BOOL nslog_object_is_public(id obj) {
+   if (obj == nil)
+      return YES;
+   Class cls = object_getClass(obj);
+   if (cls == Nil)
+      return NO;
+   if (class_isMetaClass(cls))
+      return YES;
+   if (nslog_is_constant_string(obj))
+      return YES;
+   if (cls == [NSException class])
+      return YES;
+   if ([obj isKindOfClass:[NSNumber class]] || [obj isKindOfClass:[NSDate class]])
+      return YES;
+   return NO;
+}
+
+static BOOL nslog_is_static_cstring(const char *s) {
+   if (s == NULL)
+      return NO;
+   Dl_info info;
+   if (dladdr(s, &info) != 0 && info.dli_fbase != NULL) {
+      const struct mach_header_64 *mh = (const struct mach_header_64 *)info.dli_fbase;
+      if (mh->magic == MH_MAGIC_64) {
+         unsigned long seg_size = 0;
+         uint8_t *seg = getsegmentdata(mh, "__TEXT", &seg_size);
+         if (seg != NULL && (uintptr_t)s >= (uintptr_t)seg &&
+             (uintptr_t)s < (uintptr_t)(seg + seg_size))
+            return YES;
+      }
+   }
+   return NO;
+}
+
+static char *nslog_nsstring_to_utf8(NSString *str, size_t *outLen) {
+   *outLen = 0;
+   if (str == nil)
+      return NULL;
+   NSUInteger length = [str length];
+   if (length == 0)
+      return NULL;
+   unichar stackBuf[256];
+   unichar *unicode = stackBuf;
+   if (length > 256) {
+      unicode = NSZoneMalloc(NULL, length * sizeof(unichar));
+      if (unicode == NULL)
+         return NULL;
+   }
+   NSUInteger byteLength = 0;
+   [str getCharacters:unicode];
+   char *bytes = NSUnicodeToUTF8(unicode, length, NO, &byteLength, NULL, YES);
+   if (unicode != stackBuf)
+      NSZoneFree(NULL, unicode);
+   if (bytes == NULL)
+      return NULL;
+   /* NSUnicodeToUTF8 with zeroTerminate=YES includes the trailing NUL in
+    * byteLength; exclude it so stderr/syslog never emit a NUL byte. */
+   while (byteLength > 0 && bytes[byteLength - 1] == '\0')
+      byteLength--;
+   *outLen = (size_t)byteLength;
+   return bytes;
+}
+
+static void nslog_append_redacted_nserror(NSLogBuf *pub, NSError *err, int depth) {
+   if (err == nil || depth > 4) {
+      nslog_buf_append_str(pub, "<private>");
+      return;
+   }
+   NSString *dom = [err domain];
+   NSInteger code = [err code];
+   NSDictionary *ui = [err userInfo];
+   char hdr[64];
+   nslog_buf_append_str(pub, "Error Domain=");
+   if (dom != nil && [dom isKindOfClass:[NSString class]]) {
+      size_t dlen = 0;
+      char *du = nslog_nsstring_to_utf8(dom, &dlen);
+      if (du != NULL) {
+         nslog_buf_append(pub, du, dlen);
+         NSZoneFree(NULL, du);
+      } else {
+         nslog_buf_append_str(pub, "");
+      }
+   } else {
+      nslog_buf_append_str(pub, "<private>");
+   }
+   int n = snprintf(hdr, sizeof(hdr), " Code=%ld", (long)code);
+   if (n > 0)
+      nslog_buf_append(pub, hdr, (size_t)n);
+   if (ui != nil && [ui count] > 0) {
+      id locDesc = [ui objectForKey:NSLocalizedDescriptionKey];
+      if (locDesc != nil && nslog_is_constant_string(locDesc)) {
+         size_t llen = 0;
+         char *lu = nslog_nsstring_to_utf8((NSString *)locDesc, &llen);
+         if (lu != NULL) {
+            nslog_buf_append_str(pub, " \"");
+            nslog_buf_append(pub, lu, llen);
+            nslog_buf_append_str(pub, "\"");
+            NSZoneFree(NULL, lu);
+         }
+      }
+      nslog_buf_append_str(pub, " UserInfo={");
+      BOOL first = YES;
+      for (id key in ui) {
+         if (!first)
+            nslog_buf_append_str(pub, ", ");
+         first = NO;
+         if (nslog_is_constant_string(key)) {
+            size_t klen = 0;
+            char *ku = nslog_nsstring_to_utf8((NSString *)key, &klen);
+            if (ku != NULL) {
+               nslog_buf_append(pub, ku, klen);
+               NSZoneFree(NULL, ku);
+            }
+         } else {
+            nslog_buf_append_str(pub, "<private>");
+         }
+         nslog_buf_append_str(pub, "=");
+         id val = [ui objectForKey:key];
+         if (val == nil) {
+            nslog_buf_append_str(pub, "(null)");
+         } else if (nslog_is_exact_nserror(val)) {
+            char ptrbuf[32];
+            int pn = snprintf(ptrbuf, sizeof(ptrbuf), "%p {", (void *)val);
+            if (pn > 0)
+               nslog_buf_append(pub, ptrbuf, (size_t)pn);
+            nslog_append_redacted_nserror(pub, (NSError *)val, depth + 1);
+            nslog_buf_append_str(pub, "}");
+         } else if (nslog_object_is_public(val)) {
+            NSString *vd = [val description];
+            size_t vlen = 0;
+            char *vu = nslog_nsstring_to_utf8(vd, &vlen);
+            if (vu != NULL) {
+               nslog_buf_append(pub, vu, vlen);
+               NSZoneFree(NULL, vu);
+            } else {
+               nslog_buf_append_str(pub, vd ? "" : "(null)");
+            }
+         } else {
+            nslog_buf_append_str(pub, "<private>");
+         }
+      }
+      nslog_buf_append_str(pub, "}");
+   }
+}
+
+/* Single-pass dual formatter for eligible ASCII constant format strings that
+ * contain %@, %s, or %S. Calls -description at most once per %@ argument. */
+static void nslog_format_dual_ascii(const unichar *fmt, NSUInteger fmtLen,
+                                    va_list arguments, NSLogBuf *full, NSLogBuf *pub) {
+   NSUInteger i = 0;
+   while (i < fmtLen) {
+      if (fmt[i] != '%') {
+         char c = (char)fmt[i++];
+         nslog_buf_append(full, &c, 1);
+         nslog_buf_append(pub, &c, 1);
+         continue;
+      }
+      NSUInteger specStart = i++;
+      if (i < fmtLen && fmt[i] == '%') {
+         char pct = '%';
+         nslog_buf_append(full, &pct, 1);
+         nslog_buf_append(pub, &pct, 1);
+         i++;
+         continue;
+      }
+
+      /* Build a clean C format specifier in cfmt for scalar formatting */
+      char cfmt[64];
+      size_t cf = 0;
+      cfmt[cf++] = '%';
+
+      BOOL leftAdj = NO;
+      while (i < fmtLen) {
+         unichar ch = fmt[i];
+         if (ch == '-' || ch == '+' || ch == ' ' || ch == '#' || ch == '0') {
+            if (ch == '-')
+               leftAdj = YES;
+            if (cf + 2 < sizeof(cfmt))
+               cfmt[cf++] = (char)ch;
+            i++;
+         } else {
+            break;
+         }
+      }
+
+      int width = 0;
+      BOOL hasWidth = NO;
+      if (i < fmtLen && fmt[i] == '*') {
+         width = va_arg(arguments, int);
+         hasWidth = YES;
+         if (width < 0) {
+            leftAdj = YES;
+            width = -width;
+         }
+         int wn = snprintf(cfmt + cf, sizeof(cfmt) - cf, "%d", width);
+         if (wn > 0 && cf + (size_t)wn < sizeof(cfmt))
+            cf += (size_t)wn;
+         i++;
+      } else {
+         while (i < fmtLen && fmt[i] >= '0' && fmt[i] <= '9') {
+            hasWidth = YES;
+            width = width * 10 + (int)(fmt[i] - '0');
+            if (cf + 2 < sizeof(cfmt))
+               cfmt[cf++] = (char)fmt[i];
+            i++;
+         }
+      }
+
+      int prec = -1;
+      if (i < fmtLen && fmt[i] == '.') {
+         if (cf + 2 < sizeof(cfmt))
+            cfmt[cf++] = '.';
+         i++;
+         prec = 0;
+         if (i < fmtLen && fmt[i] == '*') {
+            prec = va_arg(arguments, int);
+            if (prec < 0)
+               prec = 0;
+            int pn = snprintf(cfmt + cf, sizeof(cfmt) - cf, "%d", prec);
+            if (pn > 0 && cf + (size_t)pn < sizeof(cfmt))
+               cf += (size_t)pn;
+            i++;
+         } else {
+            while (i < fmtLen && fmt[i] >= '0' && fmt[i] <= '9') {
+               prec = prec * 10 + (int)(fmt[i] - '0');
+               if (cf + 2 < sizeof(cfmt))
+                  cfmt[cf++] = (char)fmt[i];
+               i++;
+            }
+         }
+      }
+
+      enum { LEN_NONE, LEN_HH, LEN_H, LEN_L, LEN_LL, LEN_Z, LEN_T, LEN_J, LEN_LD } lmod = LEN_NONE;
+      if (i < fmtLen) {
+         unichar m = fmt[i];
+         if (m == 'h') {
+            i++;
+            if (i < fmtLen && fmt[i] == 'h') {
+               lmod = LEN_HH;
+               if (cf + 3 < sizeof(cfmt)) { cfmt[cf++] = 'h'; cfmt[cf++] = 'h'; }
+               i++;
+            } else {
+               lmod = LEN_H;
+               if (cf + 2 < sizeof(cfmt)) cfmt[cf++] = 'h';
+            }
+         } else if (m == 'l') {
+            i++;
+            if (i < fmtLen && fmt[i] == 'l') {
+               lmod = LEN_LL;
+               if (cf + 3 < sizeof(cfmt)) { cfmt[cf++] = 'l'; cfmt[cf++] = 'l'; }
+               i++;
+            } else {
+               lmod = LEN_L;
+               if (cf + 2 < sizeof(cfmt)) cfmt[cf++] = 'l';
+            }
+         } else if (m == 'q') {
+            lmod = LEN_LL;
+            if (cf + 3 < sizeof(cfmt)) { cfmt[cf++] = 'l'; cfmt[cf++] = 'l'; }
+            i++;
+         } else if (m == 'z') {
+            lmod = LEN_Z;
+            if (cf + 2 < sizeof(cfmt)) cfmt[cf++] = 'z';
+            i++;
+         } else if (m == 't') {
+            lmod = LEN_T;
+            if (cf + 2 < sizeof(cfmt)) cfmt[cf++] = 't';
+            i++;
+         } else if (m == 'j') {
+            lmod = LEN_J;
+            if (cf + 2 < sizeof(cfmt)) cfmt[cf++] = 'j';
+            i++;
+         } else if (m == 'L') {
+            lmod = LEN_LD;
+            if (cf + 2 < sizeof(cfmt)) cfmt[cf++] = 'L';
+            i++;
+         }
+      }
+
+      if (i >= fmtLen) {
+         for (NSUInteger k = specStart; k < fmtLen; k++) {
+            char c = (char)fmt[k];
+            nslog_buf_append(full, &c, 1);
+            nslog_buf_append(pub, &c, 1);
+         }
+         break;
+      }
+
+      unichar conv = fmt[i++];
+      if (cf + 2 < sizeof(cfmt))
+         cfmt[cf++] = (char)conv;
+      cfmt[cf] = '\0';
+
+      if (conv == '@') {
+         id obj = va_arg(arguments, id);
+         int w = hasWidth ? width : 0;
+         if (obj == nil) {
+            nslog_buf_append_padded(full, "(null)", 6, w, leftAdj);
+            nslog_buf_append_padded(pub, "(null)", 6, w, leftAdj);
+         } else {
+            /* Call -description ONCE and reuse for both full and allowed public output. */
+            NSString *desc = [obj description];
+            size_t dlen = 0;
+            char *du = nslog_nsstring_to_utf8(desc, &dlen);
+            const char *fullStr = du ? du : (desc ? "" : "(null)");
+            size_t fullLen = du ? dlen : (desc ? 0 : 6);
+            nslog_buf_append_padded(full, fullStr, fullLen, w, leftAdj);
+            if (nslog_object_is_public(obj)) {
+               nslog_buf_append_padded(pub, fullStr, fullLen, w, leftAdj);
+            } else if (nslog_is_exact_nserror(obj)) {
+               nslog_append_redacted_nserror(pub, (NSError *)obj, 0);
+            } else {
+               nslog_buf_append_str(pub, "<private>");
+            }
+            if (du != NULL)
+               NSZoneFree(NULL, du);
+         }
+      } else if (conv == 's') {
+         const char *s = va_arg(arguments, const char *);
+         if (s == NULL) {
+            nslog_buf_append_padded(full, "(null)", 6, hasWidth ? width : 0, leftAdj);
+            nslog_buf_append_padded(pub, "(null)", 6, hasWidth ? width : 0, leftAdj);
+         } else {
+            size_t slen = (prec >= 0) ? strnlen(s, (size_t)prec) : strlen(s);
+            nslog_buf_append_padded(full, s, slen, hasWidth ? width : 0, leftAdj);
+            if (nslog_is_static_cstring(s)) {
+               nslog_buf_append_padded(pub, s, slen, hasWidth ? width : 0, leftAdj);
+            } else {
+               nslog_buf_append_str(pub, "<private>");
+            }
+         }
+      } else if (conv == 'S') {
+         const unichar *ws = va_arg(arguments, const unichar *);
+         if (ws == NULL) {
+            nslog_buf_append_padded(full, "(null)", 6, hasWidth ? width : 0, leftAdj);
+            nslog_buf_append_padded(pub, "(null)", 6, hasWidth ? width : 0, leftAdj);
+         } else {
+            NSUInteger wlen = 0;
+            while (ws[wlen] != 0)
+               wlen++;
+            if (prec >= 0 && (NSUInteger)prec < wlen)
+               wlen = (NSUInteger)prec;
+            NSUInteger blen = 0;
+            char *ub = NSUnicodeToUTF8(ws, wlen, NO, &blen, NULL, YES);
+            if (ub != NULL) {
+               while (blen > 0 && ub[blen - 1] == '\0')
+                  blen--;
+               nslog_buf_append_padded(full, ub, (size_t)blen, hasWidth ? width : 0, leftAdj);
+               NSZoneFree(NULL, ub);
+            }
+            nslog_buf_append_str(pub, "<private>");
+         }
+      } else {
+         char num[256];
+         int n = 0;
+         switch (conv) {
+            case 'd': case 'i':
+               if (lmod == LEN_LL) n = snprintf(num, sizeof(num), cfmt, va_arg(arguments, long long));
+               else if (lmod == LEN_L) n = snprintf(num, sizeof(num), cfmt, va_arg(arguments, long));
+               else if (lmod == LEN_Z) n = snprintf(num, sizeof(num), cfmt, va_arg(arguments, ssize_t));
+               else if (lmod == LEN_T) n = snprintf(num, sizeof(num), cfmt, va_arg(arguments, ptrdiff_t));
+               else if (lmod == LEN_J) n = snprintf(num, sizeof(num), cfmt, va_arg(arguments, intmax_t));
+               else n = snprintf(num, sizeof(num), cfmt, va_arg(arguments, int));
+               break;
+            case 'D':
+               cfmt[cf - 1] = 'd';
+               n = snprintf(num, sizeof(num), "%ld", va_arg(arguments, long));
+               break;
+            case 'u': case 'o': case 'x': case 'X':
+               if (lmod == LEN_LL) n = snprintf(num, sizeof(num), cfmt, va_arg(arguments, unsigned long long));
+               else if (lmod == LEN_L) n = snprintf(num, sizeof(num), cfmt, va_arg(arguments, unsigned long));
+               else if (lmod == LEN_Z) n = snprintf(num, sizeof(num), cfmt, va_arg(arguments, size_t));
+               else if (lmod == LEN_T) n = snprintf(num, sizeof(num), cfmt, va_arg(arguments, ptrdiff_t));
+               else if (lmod == LEN_J) n = snprintf(num, sizeof(num), cfmt, va_arg(arguments, uintmax_t));
+               else n = snprintf(num, sizeof(num), cfmt, va_arg(arguments, unsigned int));
+               break;
+            case 'U':
+               n = snprintf(num, sizeof(num), "%lu", va_arg(arguments, unsigned long));
+               break;
+            case 'f': case 'F': case 'e': case 'E': case 'g': case 'G': case 'a': case 'A':
+               if (lmod == LEN_LD) n = snprintf(num, sizeof(num), cfmt, va_arg(arguments, long double));
+               else n = snprintf(num, sizeof(num), cfmt, va_arg(arguments, double));
+               break;
+            case 'c':
+               n = snprintf(num, sizeof(num), cfmt, va_arg(arguments, int));
+               break;
+            case 'C': {
+               unichar uc = (unichar)va_arg(arguments, int);
+               NSUInteger blen = 0;
+               char *ub = NSUnicodeToUTF8(&uc, 1, NO, &blen, NULL, YES);
+               if (ub != NULL) {
+                  while (blen > 0 && ub[blen - 1] == '\0')
+                     blen--;
+                  nslog_buf_append_padded(full, ub, (size_t)blen, hasWidth ? width : 0, leftAdj);
+                  nslog_buf_append_padded(pub, ub, (size_t)blen, hasWidth ? width : 0, leftAdj);
+                  NSZoneFree(NULL, ub);
+               }
+               n = 0;
+               break;
+            }
+            case 'p':
+               n = snprintf(num, sizeof(num), cfmt, va_arg(arguments, void *));
+               break;
+            case 'n': {
+               int *np = va_arg(arguments, int *);
+               if (np != NULL)
+                  *np = (int)full->len;
+               n = 0;
+               break;
+            }
+            default: {
+               char ch = (char)conv;
+               nslog_buf_append(full, &ch, 1);
+               nslog_buf_append(pub, &ch, 1);
+               n = 0;
+               break;
+            }
+         }
+         if (n > 0) {
+            size_t outn = (size_t)n < sizeof(num) ? (size_t)n : sizeof(num) - 1;
+            nslog_buf_append(full, num, outn);
+            nslog_buf_append(pub, num, outn);
+         }
+      }
+   }
+}
+
+static void nslog_scan_format_ascii(const unichar *fmt, NSUInteger len,
+                                    BOOL *isAscii, BOOL *hasPositional,
+                                    BOOL *hasPrivateCandidate) {
+   *isAscii = YES;
+   *hasPositional = NO;
+   *hasPrivateCandidate = NO;
+   NSUInteger i = 0;
+   while (i < len) {
+      if (fmt[i] >= 0x80) {
+         *isAscii = NO;
+         return;
+      }
+      if (fmt[i] != '%') {
+         i++;
+         continue;
+      }
+      i++;
+      if (i < len && fmt[i] == '%') {
+         i++;
+         continue;
+      }
+      while (i < len) {
+         unichar c = fmt[i];
+         if (c >= 0x80) {
+            *isAscii = NO;
+            return;
+         }
+         if (c >= '0' && c <= '9') {
+            NSUInteger j = i;
+            while (j < len && fmt[j] >= '0' && fmt[j] <= '9')
+               j++;
+            if (j < len && fmt[j] == '$') {
+               *hasPositional = YES;
+               return;
+            }
+            i = j;
+            continue;
+         }
+         if (c == '-' || c == '+' || c == ' ' || c == '#' || c == '.' || c == '*' ||
+             c == 'h' || c == 'l' || c == 'q' || c == 'z' || c == 't' || c == 'j' || c == 'L') {
+            i++;
+            continue;
+         }
+         if (c == '@' || c == 's' || c == 'S')
+            *hasPrivateCandidate = YES;
+         i++;
+         break;
+      }
+   }
+}
+#endif
+
 void NSLogv(NSString *format,va_list arguments) {
+   if (format == nil)
+      return;
+
+#ifdef __APPLE__
+   bool showPrivate = _libtrace_show_private("");
+   BOOL isConst = nslog_is_constant_string(format);
+   NSUInteger fmtLen = [format length];
+   if (fmtLen == 0) {
+      sNSLogCString("", 0, YES);
+      NSPlatformLogSyslogCString((showPrivate || isConst) ? "" : "<private>",
+                                 (showPrivate || isConst) ? 0 : 9);
+      return;
+   }
+   unichar fmtStack[256];
+   unichar *fmtBuf = fmtStack;
+   if (fmtLen > 256) {
+      fmtBuf = NSZoneMalloc(NULL, fmtLen * sizeof(unichar));
+      if (fmtBuf == NULL)
+         return;
+   }
+   [format getCharacters:fmtBuf];
+   BOOL isAscii = NO, hasPositional = NO, hasPrivCand = NO;
+   if (isConst)
+      nslog_scan_format_ascii(fmtBuf, fmtLen, &isAscii, &hasPositional, &hasPrivCand);
+
+   if (isConst && isAscii && !hasPositional && hasPrivCand) {
+      NSLogBuf full, pub;
+      nslog_buf_init(&full);
+      nslog_buf_init(&pub);
+      nslog_format_dual_ascii(fmtBuf, fmtLen, arguments, &full, &pub);
+      if (fmtBuf != fmtStack)
+         NSZoneFree(NULL, fmtBuf);
+      sNSLogCString(full.data, (unsigned)full.len, YES);
+      if (showPrivate)
+         NSPlatformLogSyslogCString(full.data, (unsigned)full.len);
+      else
+         NSPlatformLogSyslogCString(pub.data, (unsigned)pub.len);
+      nslog_buf_free(&full);
+      nslog_buf_free(&pub);
+      return;
+   }
+
+   if (fmtBuf != fmtStack)
+      NSZoneFree(NULL, fmtBuf);
+
+   /* Fast paths: either ineligible format (runtime/non-ASCII/positional ->
+    * syslog gets "<private>" unless showPrivate) or eligible scalar-only
+    * format (same text for both stderr and syslog). Format once. */
+   NSString *string = NSStringNewWithFormat(format, nil, arguments, NULL);
+   if (string == nil)
+      return;
+   size_t byteLength = 0;
+   char *bytes = nslog_nsstring_to_utf8(string, &byteLength);
+   [string release];
+   if (bytes == NULL) {
+      sNSLogCString("", 0, YES);
+      if (showPrivate || (isConst && isAscii && !hasPositional))
+         NSPlatformLogSyslogCString("", 0);
+      else
+         NSPlatformLogSyslogCString("<private>", 9);
+      return;
+   }
+   sNSLogCString(bytes, (unsigned)byteLength, YES);
+   if (showPrivate || (isConst && isAscii && !hasPositional))
+      NSPlatformLogSyslogCString(bytes, (unsigned)byteLength);
+   else
+      NSPlatformLogSyslogCString("<private>", 9);
+   NSZoneFree(NULL, bytes);
+#else
    NSString *string=NSStringNewWithFormat(format,nil,arguments,NULL);
+   if (string == nil)
+      return;
 
-   NSUInteger length=[string length],byteLength;
-   unichar  unicode[length];
-   char    *bytes;
+   NSUInteger length=[string length];
+   if (length == 0) {
+      [string release];
+      sNSLogCString("", 0, YES);
+      return;
+   }
 
+   unichar stackBuf[256];
+   unichar *unicode = stackBuf;
+   if (length > 256) {
+      unicode = NSZoneMalloc(NULL, length * sizeof(unichar));
+      if (unicode == NULL) {
+         [string release];
+         return;
+      }
+   }
+
+   NSUInteger byteLength = 0;
    [string getCharacters:unicode];
-   bytes=NSString_cStringFromCharacters(unicode,length,YES,&byteLength,NULL,NO);
+   char *bytes = NSUnicodeToUTF8(unicode, length, NO, &byteLength, NULL, YES);
+   if (unicode != stackBuf)
+      NSZoneFree(NULL, unicode);
    [string release];
    if (bytes == NULL) return;
 
-   sNSLogCString(bytes,byteLength,YES);
-   NSZoneFree(NULL,bytes);
+   /* NSUnicodeToUTF8 with zeroTerminate=YES includes the trailing NUL in
+    * byteLength; exclude it so stderr/syslog never emit a NUL byte. */
+   while (byteLength > 0 && bytes[byteLength - 1] == '\0')
+      byteLength--;
+
+   sNSLogCString(bytes, (unsigned)byteLength, YES);
+   NSZoneFree(NULL, bytes);
+#endif
 }
 
 void NSLog(NSString *format,...) {

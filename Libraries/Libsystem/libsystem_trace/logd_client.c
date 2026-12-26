@@ -4,13 +4,12 @@
  */
 
 #include <stdarg.h>
+#include "activity.h"
 #include "log_internal.h"
 #include "logd_flusher_wake.h"
 #include "../../../CoreServices/logd/c/elog_wire.h"
-#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <mach-o/dyld.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdbool.h>
@@ -109,7 +108,9 @@ static const elog_policy_page_t *ensure_policy_mapped(void) {
     return p;
 }
 
-__attribute__((visibility("hidden")))
+/* EdenOS-only SPI: exported so Foundation's NSLogv() can query the unified
+ * log private_data policy without duplicating /var/run/logd.policy parsing. */
+__attribute__((visibility("default")))
 bool _libtrace_show_private(const char *subsystem) {
     if (_libtrace_dt_mode())
         return true;
@@ -402,9 +403,6 @@ static bool mpsc_enqueue(const uint8_t *frame, uint32_t frame_len) {
     }
 }
 
-static int g_nslog_hooked = 0;
-static void try_install_nslog_hook(void);
-
 __attribute__((visibility("hidden")))
 bool
 _libtrace_logd_send_v2(uint8_t source, uint8_t level, uint64_t activity_id,
@@ -412,8 +410,6 @@ _libtrace_logd_send_v2(uint8_t source, uint8_t level, uint64_t activity_id,
     uint8_t signpost_scope, const char *signpost_name, const char *subsystem,
     const char *category, const char *msg)
 {
-    if (!__atomic_load_n(&g_nslog_hooked, __ATOMIC_RELAXED))
-        try_install_nslog_hook();
     int saved_errno = errno;
     ensure_flusher_started();
 
@@ -505,67 +501,17 @@ _libtrace_logd_send(uint8_t source, uint8_t level, uint64_t activity_id,
         0, 0, "", subsystem, category, msg);
 }
 
-/* NSLog bridge: transparently hooks Foundation's _NSSetLogCStringFunction when
- * Foundation is loaded into the process, forwarding NSLog messages to logd
- * while preserving Foundation's existing stderr output. */
-typedef void (*nslog_cstring_fn_t)(const char *string, unsigned length, signed char withSyslogBanner);
-typedef nslog_cstring_fn_t (*get_nslog_fn_t)(void);
-typedef void (*set_nslog_fn_t)(nslog_cstring_fn_t proc);
-
-static nslog_cstring_fn_t g_prev_nslog_fn = NULL;
-
-static void
-logd_nslog_bridge(const char *string, unsigned length, signed char withSyslogBanner)
-{
-    if (string && length > 0 && !(os_trace_get_mode() & 256)) {
-        char buf[1024];
-        size_t n = length < (sizeof(buf) - 1) ? length : (sizeof(buf) - 1);
-        memcpy(buf, string, n);
-        buf[n] = '\0';
-        (void)_libtrace_logd_send_v2(ELOG_SOURCE_OS_LOG, ELOG_LEVEL_DEFAULT, 0, 0, 0,
-            0, 0, "", getprogname(), "NSLog", buf);
-    }
-    if (g_prev_nslog_fn && g_prev_nslog_fn != logd_nslog_bridge) {
-        g_prev_nslog_fn(string, length, withSyslogBanner);
-    }
-}
-
-static void
-try_install_nslog_hook(void)
-{
-    if (__atomic_load_n(&g_nslog_hooked, __ATOMIC_ACQUIRE))
-        return;
-    get_nslog_fn_t getter = (get_nslog_fn_t)dlsym(RTLD_DEFAULT, "_NSLogCStringFunction");
-    set_nslog_fn_t setter = (set_nslog_fn_t)dlsym(RTLD_DEFAULT, "_NSSetLogCStringFunction");
-    if (!getter || !setter)
-        return;
-    if (__atomic_exchange_n(&g_nslog_hooked, 1, __ATOMIC_ACQ_REL) != 0)
-        return;
-    nslog_cstring_fn_t prev = getter();
-    if (prev != logd_nslog_bridge) {
-        g_prev_nslog_fn = prev;
-        setter(logd_nslog_bridge);
-    }
-}
-
-static void
-on_dyld_image_added(const struct mach_header *mh, intptr_t vmaddr_slide)
-{
-    (void)mh;
-    (void)vmaddr_slide;
-    if (!__atomic_load_n(&g_nslog_hooked, __ATOMIC_RELAXED))
-        try_install_nslog_hook();
-}
-
-static int g_dyld_hook_registered = 0;
-
-__attribute__((visibility("hidden")))
+/* EdenOS-only SPI: emit an NSLog message directly to logd at Default level
+ * with empty subsystem and category (matching macOS 26.0), respecting
+ * OS_ACTIVITY_MODE=disable without writing a duplicate stderr line. */
+__attribute__((visibility("default")))
 void
-_libtrace_install_nslog_hook(void)
+_libtrace_log_nslog(const char *msg)
 {
-    try_install_nslog_hook();
-    if (!__atomic_load_n(&g_nslog_hooked, __ATOMIC_RELAXED) &&
-        __atomic_exchange_n(&g_dyld_hook_registered, 1, __ATOMIC_ACQ_REL) == 0) {
-        _dyld_register_func_for_add_image(on_dyld_image_added);
-    }
+    if ((os_trace_get_mode() & 256) != 0)
+        return;
+    uint64_t parent_aid = 0;
+    uint64_t aid = os_activity_get_identifier(&_os_activity_current, &parent_aid);
+    (void)_libtrace_logd_send_v2(1 /* OSLog */, 2 /* Default */, aid,
+        parent_aid, 0, 0, 0, "", "", "", msg ? msg : "");
 }
