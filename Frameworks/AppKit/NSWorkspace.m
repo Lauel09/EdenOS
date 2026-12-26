@@ -6,9 +6,12 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSWorkspace.h>
+#import <AppKit/NSImage.h>
+#import <AppKit/NSBitmapImageRep.h>
 #import <AppKit/NSRaise.h>
 #include <dlfcn.h>
 #include <limits.h>
+#include <os/lock.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -135,9 +138,203 @@ NSWorkspaceLaunchConfigurationKey const NSWorkspaceLaunchConfigurationArguments 
    return 0;
 }
 
+static os_unfair_lock g_workspace_icon_lock = OS_UNFAIR_LOCK_INIT;
+static NSMutableDictionary *g_workspace_icon_cache = nil;
+static NSImage *g_workspace_generic_doc_icon = nil;
+
+static NSImage *_edenMake32ptSymbolIcon(NSString *symbolName, NSString *desc) {
+   if (symbolName == nil || [symbolName length] == 0) {
+      return nil;
+   }
+   NSImage *base = [NSImage imageWithSystemSymbolName:symbolName accessibilityDescription:desc];
+   if (base == nil) {
+      return nil;
+   }
+   NSImageSymbolConfiguration *cfg =
+      [NSImageSymbolConfiguration configurationWithPointSize:32.0 weight:NSFontWeightRegular];
+   NSImage *sized = (cfg != nil) ? [base imageWithSymbolConfiguration:cfg] : base;
+   if (sized == nil) {
+      sized = base;
+   }
+   [sized setSize:NSMakeSize(32.0, 32.0)];
+   [sized setTemplate:NO];
+   return sized;
+}
+
+static NSImage *_edenMakeSynthesizedDocumentIcon(void) {
+   const NSInteger px = 32;
+   NSBitmapImageRep *rep = [[[NSBitmapImageRep alloc]
+       initWithBitmapDataPlanes:NULL
+                     pixelsWide:px
+                     pixelsHigh:px
+                  bitsPerSample:8
+                samplesPerPixel:4
+                       hasAlpha:YES
+                       isPlanar:NO
+                 colorSpaceName:NSDeviceRGBColorSpace
+                    bytesPerRow:px * 4
+                   bitsPerPixel:32] autorelease];
+   if (rep == nil) {
+      return nil;
+   }
+   unsigned char *buf = [rep bitmapData];
+   if (buf != NULL) {
+      memset(buf, 0, (size_t)(px * px * 4));
+      for (NSInteger y = 2; y < px - 2; y++) {
+         for (NSInteger x = 5; x < px - 5; x++) {
+            /* Cut off top-right corner for classic folded-page silhouette. */
+            if (y < 9 && x > (px - 12 + y)) {
+               continue;
+            }
+            BOOL border = (x == 5 || x == px - 6 || y == 2 || y == px - 3 ||
+                           (y < 9 && x == (px - 12 + y)));
+            unsigned char *p = buf + ((size_t)y * (size_t)px + (size_t)x) * 4u;
+            if (border) {
+               p[0] = 140; p[1] = 146; p[2] = 156; p[3] = 255;
+            } else {
+               p[0] = 245; p[1] = 247; p[2] = 250; p[3] = 255;
+            }
+         }
+      }
+   }
+   [rep setSize:NSMakeSize(32.0, 32.0)];
+   NSImage *img = [[[NSImage alloc] initWithSize:NSMakeSize(32.0, 32.0)] autorelease];
+   [img addRepresentation:rep];
+   return img;
+}
+
+static NSImage *_edenGenericDocumentIconLocked(void) {
+   if (g_workspace_generic_doc_icon == nil) {
+      NSImage *img = _edenMake32ptSymbolIcon(@"doc", @"document");
+      if (img == nil) {
+         img = _edenMake32ptSymbolIcon(@"doc.on.doc", @"document");
+      }
+      if (img == nil) {
+         img = _edenMakeSynthesizedDocumentIcon();
+      }
+      g_workspace_generic_doc_icon = [img retain];
+   }
+   return g_workspace_generic_doc_icon;
+}
+
+static NSString *_edenSymbolForNormalizedFileType(NSString *norm) {
+   if ([norm isEqualToString:@"public.folder"] || [norm isEqualToString:@"public.directory"]) {
+      return @"folder.fill";
+   }
+   if ([norm isEqualToString:@"app"] ||
+       [norm isEqualToString:@"com.apple.application-bundle"] ||
+       [norm isEqualToString:@"com.apple.application"]) {
+      return @"app.badge";
+   }
+   if ([norm isEqualToString:@"txt"] || [norm isEqualToString:@"text"] ||
+       [norm isEqualToString:@"md"] || [norm isEqualToString:@"markdown"] ||
+       [norm isEqualToString:@"rtf"] || [norm isEqualToString:@"log"] ||
+       [norm isEqualToString:@"public.plain-text"] || [norm isEqualToString:@"public.utf8-plain-text"]) {
+      return @"doc.text";
+   }
+   if ([norm isEqualToString:@"pdf"] || [norm isEqualToString:@"com.adobe.pdf"]) {
+      return @"doc.richtext";
+   }
+   if ([norm isEqualToString:@"png"] || [norm isEqualToString:@"jpg"] ||
+       [norm isEqualToString:@"jpeg"] || [norm isEqualToString:@"gif"] ||
+       [norm isEqualToString:@"tif"] || [norm isEqualToString:@"tiff"] ||
+       [norm isEqualToString:@"bmp"] || [norm isEqualToString:@"webp"] ||
+       [norm isEqualToString:@"heic"] || [norm isEqualToString:@"public.image"] ||
+       [norm isEqualToString:@"public.png"] || [norm isEqualToString:@"public.jpeg"]) {
+      return @"photo";
+   }
+   if ([norm isEqualToString:@"mp3"] || [norm isEqualToString:@"wav"] ||
+       [norm isEqualToString:@"m4a"] || [norm isEqualToString:@"flac"] ||
+       [norm isEqualToString:@"aac"] || [norm isEqualToString:@"public.audio"]) {
+      return @"music.note";
+   }
+   if ([norm isEqualToString:@"mp4"] || [norm isEqualToString:@"mov"] ||
+       [norm isEqualToString:@"mkv"] || [norm isEqualToString:@"avi"] ||
+       [norm isEqualToString:@"public.movie"]) {
+      return @"film";
+   }
+   if ([norm isEqualToString:@"zip"] || [norm isEqualToString:@"tar"] ||
+       [norm isEqualToString:@"gz"] || [norm isEqualToString:@"bz2"] ||
+       [norm isEqualToString:@"xz"] || [norm isEqualToString:@"dmg"] ||
+       [norm isEqualToString:@"public.archive"]) {
+      return @"archivebox";
+   }
+   return nil;
+}
+
 -(NSImage *)iconForFileType:(NSString *)type {
-   NSInvalidAbstractInvocation();
-   return 0;
+   /* Handle HFS 4-char type codes (NSFileTypeForHFSTypeCode -> "'XXXX'"). */
+   if (type != nil && [type length] == 6 &&
+       [type characterAtIndex:0] == '\'' && [type characterAtIndex:5] == '\'') {
+      NSString *code = [type substringWithRange:NSMakeRange(1, 4)];
+      NSString *sym = nil;
+      if ([code isEqualToString:@"fldr"] || [code isEqualToString:@"flrd"] ||
+          [code isEqualToString:@"shfl"] || [code isEqualToString:@"macs"]) {
+         sym = @"folder.fill";
+      } else if ([code isEqualToString:@"APPL"] || [code isEqualToString:@"apps"]) {
+         sym = @"app.badge";
+      }
+      NSImage *hfsImg = (sym != nil) ? _edenMake32ptSymbolIcon(sym, code) : nil;
+      if (hfsImg != nil) {
+         return hfsImg;
+      }
+      os_unfair_lock_lock(&g_workspace_icon_lock);
+      NSImage *genericCopy = [[_edenGenericDocumentIconLocked() copy] autorelease];
+      os_unfair_lock_unlock(&g_workspace_icon_lock);
+      return genericCopy;
+   }
+
+   /* Normalize extension / UTI: strip leading dots, lowercase. */
+   NSString *norm = nil;
+   if (type != nil && [type length] > 0) {
+      NSUInteger start = 0;
+      NSUInteger len = [type length];
+      while (start < len && [type characterAtIndex:start] == '.') {
+         start++;
+      }
+      if (start < len) {
+         norm = [[type substringFromIndex:start] lowercaseString];
+      }
+   }
+
+   os_unfair_lock_lock(&g_workspace_icon_lock);
+   if (norm == nil || [norm length] == 0) {
+      NSImage *genericCopy = [[_edenGenericDocumentIconLocked() copy] autorelease];
+      os_unfair_lock_unlock(&g_workspace_icon_lock);
+      return genericCopy;
+   }
+   if (g_workspace_icon_cache == nil) {
+      g_workspace_icon_cache = [[NSMutableDictionary alloc] init];
+   }
+   NSImage *cached = [g_workspace_icon_cache objectForKey:norm];
+   if (cached != nil) {
+      NSImage *copy = [[cached copy] autorelease];
+      os_unfair_lock_unlock(&g_workspace_icon_lock);
+      return copy;
+   }
+   os_unfair_lock_unlock(&g_workspace_icon_lock);
+
+   /* Resolve outside the lock using system symbols only.  Calling bundle
+    * CFBundleDocumentTypes must not influence the resolved icon. */
+   NSString *sym = _edenSymbolForNormalizedFileType(norm);
+   NSImage *resolved = (sym != nil) ? _edenMake32ptSymbolIcon(sym, norm) : nil;
+
+   os_unfair_lock_lock(&g_workspace_icon_lock);
+   NSImage *existing = [g_workspace_icon_cache objectForKey:norm];
+   if (existing != nil) {
+      NSImage *copy = [[existing copy] autorelease];
+      os_unfair_lock_unlock(&g_workspace_icon_lock);
+      return copy;
+   }
+   if (resolved == nil) {
+      resolved = _edenGenericDocumentIconLocked();
+   }
+   if (resolved != nil) {
+      [g_workspace_icon_cache setObject:resolved forKey:norm];
+   }
+   NSImage *result = [[resolved copy] autorelease];
+   os_unfair_lock_unlock(&g_workspace_icon_lock);
+   return result;
 }
 
 -(NSString *)localizedDescriptionForType:(NSString *)type {

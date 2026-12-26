@@ -13,6 +13,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #include <Block.h>
 #include <dispatch/dispatch.h>
 #include <os/lock.h>
+#include <pthread.h>
+#include <pthread/qos.h>
 #include <string.h>
 
 #import <Foundation/NSThread.h>
@@ -68,12 +70,85 @@ static NSString *const kEdenCurrentOperationQueueKey = @"__EdenCurrentOperationQ
 
 @end
 
+static NSQualityOfService _edenNormalizeQualityOfService(NSQualityOfService qos) {
+    switch (qos) {
+        case NSQualityOfServiceUserInteractive:
+        case NSQualityOfServiceUserInitiated:
+        case NSQualityOfServiceUtility:
+        case NSQualityOfServiceBackground:
+        case NSQualityOfServiceDefault:
+            return qos;
+        default:
+            return NSQualityOfServiceDefault;
+    }
+}
+
+typedef struct {
+    qos_class_t qos;
+    int relpri;
+    BOOL changed;
+} _EdenSavedQoS;
+
+/* The legacy workqueue wrapper reports DEFAULT workers as USER_INITIATED.
+ * Pin NSQualityOfServiceDefault work to QOS_CLASS_DEFAULT while it runs,
+ * then restore the worker's previous QoS class. */
+static void _edenOverrideThreadQoS(qos_class_t target, _EdenSavedQoS *saved) {
+    saved->changed = NO;
+    saved->qos = QOS_CLASS_UNSPECIFIED;
+    saved->relpri = 0;
+    int relpri = 0;
+    qos_class_t current = QOS_CLASS_UNSPECIFIED;
+    if (pthread_get_qos_class_np(pthread_self(), &current, &relpri) != 0) {
+        current = QOS_CLASS_UNSPECIFIED;
+        relpri = 0;
+    }
+    if (current == target) {
+        return;
+    }
+    if (pthread_set_qos_class_self_np(target, 0) == 0) {
+        saved->qos = current;
+        saved->relpri = relpri;
+        saved->changed = YES;
+    }
+}
+
+static void _edenRestoreThreadQoS(const _EdenSavedQoS *saved) {
+    if (saved->changed && saved->qos != QOS_CLASS_UNSPECIFIED) {
+        (void)pthread_set_qos_class_self_np(saved->qos, saved->relpri);
+    }
+}
+
+static dispatch_queue_t _edenGlobalQueueForQoS(NSQualityOfService qos) {
+    long priority = DISPATCH_QUEUE_PRIORITY_DEFAULT;
+    switch (qos) {
+        case NSQualityOfServiceUserInteractive:
+            /* libdispatch maps DISPATCH_QUEUE_PRIORITY_HIGH to UserInitiated;
+             * select UserInteractive through its QOS class value instead. */
+            return dispatch_get_global_queue((long)QOS_CLASS_USER_INTERACTIVE, 0);
+        case NSQualityOfServiceUserInitiated:
+            priority = DISPATCH_QUEUE_PRIORITY_HIGH;
+            break;
+        case NSQualityOfServiceUtility:
+            priority = DISPATCH_QUEUE_PRIORITY_LOW;
+            break;
+        case NSQualityOfServiceBackground:
+            priority = DISPATCH_QUEUE_PRIORITY_BACKGROUND;
+            break;
+        case NSQualityOfServiceDefault:
+        default:
+            priority = DISPATCH_QUEUE_PRIORITY_DEFAULT;
+            break;
+    }
+    return dispatch_get_global_queue(priority, 0);
+}
+
 @implementation NSOperationQueue {
     os_unfair_lock _qLock;
     dispatch_queue_t _dispatchQueue;
     dispatch_queue_t _underlyingQueue;
     dispatch_group_t _workGroup;
     NSMutableArray *_activeOperations;
+    NSQualityOfService _qualityOfService;
     BOOL _barrierActive;
     BOOL _isMainQueue;
 }
@@ -87,6 +162,7 @@ static NSString *const kEdenCurrentOperationQueueKey = @"__EdenCurrentOperationQ
         _activeOperations = [[NSMutableArray alloc] init];
         _runningOperations = 0;
         _maxConcurrentOperationCount = NSOperationQueueDefaultMaxConcurrentOperationCount;
+        _qualityOfService = NSQualityOfServiceDefault;
         _barrierActive = NO;
         _isMainQueue = NO;
         _underlyingQueue = NULL;
@@ -96,11 +172,29 @@ static NSString *const kEdenCurrentOperationQueueKey = @"__EdenCurrentOperationQ
     return self;
 }
 
+static NSQualityOfService _edenQualityOfServiceFromPthreadQoS(qos_class_t qc) {
+    switch (qc) {
+        case QOS_CLASS_USER_INTERACTIVE:
+            return NSQualityOfServiceUserInteractive;
+        case QOS_CLASS_USER_INITIATED:
+            return NSQualityOfServiceUserInitiated;
+        case QOS_CLASS_UTILITY:
+            return NSQualityOfServiceUtility;
+        case QOS_CLASS_BACKGROUND:
+            return NSQualityOfServiceBackground;
+        case QOS_CLASS_DEFAULT:
+        case QOS_CLASS_UNSPECIFIED:
+        default:
+            return NSQualityOfServiceDefault;
+    }
+}
+
 - (id)_initMainQueue {
     self = [self init];
     if (self != nil) {
         _isMainQueue = YES;
         _maxConcurrentOperationCount = 1;
+        _qualityOfService = _edenQualityOfServiceFromPthreadQoS(qos_class_main());
         dispatch_set_target_queue(_dispatchQueue, dispatch_get_main_queue());
     }
     return self;
@@ -163,6 +257,7 @@ static NSString *const kEdenCurrentOperationQueueKey = @"__EdenCurrentOperationQ
     NSMutableArray *toLaunch = nil;
     _EdenOperationQueueBarrier *barrierToLaunch = nil;
     dispatch_queue_t targetQ = NULL;
+    BOOL enforceDefaultQoS = NO;
 
     os_unfair_lock_lock(&_qLock);
     if (isSuspended || _barrierActive) {
@@ -170,6 +265,8 @@ static NSString *const kEdenCurrentOperationQueueKey = @"__EdenCurrentOperationQ
         return;
     }
 
+    enforceDefaultQoS =
+        (_underlyingQueue == NULL && _qualityOfService == NSQualityOfServiceDefault);
     targetQ = _dispatchQueue;
     if (targetQ != NULL) {
         dispatch_retain(targetQ);
@@ -217,7 +314,17 @@ static NSString *const kEdenCurrentOperationQueueKey = @"__EdenCurrentOperationQ
             id prevQ = [[tdict objectForKey:kEdenCurrentOperationQueueKey] retain];
             [tdict setObject:self forKey:kEdenCurrentOperationQueueKey];
 
-            [barrierToLaunch start];
+            _EdenSavedQoS savedQoS;
+            if (enforceDefaultQoS) {
+                _edenOverrideThreadQoS(QOS_CLASS_DEFAULT, &savedQoS);
+            }
+            @try {
+                [barrierToLaunch start];
+            } @finally {
+                if (enforceDefaultQoS) {
+                    _edenRestoreThreadQoS(&savedQoS);
+                }
+            }
 
             if (prevQ != nil) {
                 [tdict setObject:prevQ forKey:kEdenCurrentOperationQueueKey];
@@ -254,7 +361,17 @@ static NSString *const kEdenCurrentOperationQueueKey = @"__EdenCurrentOperationQ
                     id prevQ = [[tdict objectForKey:kEdenCurrentOperationQueueKey] retain];
                     [tdict setObject:self forKey:kEdenCurrentOperationQueueKey];
 
-                    [op start];
+                    _EdenSavedQoS savedQoS;
+                    if (enforceDefaultQoS) {
+                        _edenOverrideThreadQoS(QOS_CLASS_DEFAULT, &savedQoS);
+                    }
+                    @try {
+                        [op start];
+                    } @finally {
+                        if (enforceDefaultQoS) {
+                            _edenRestoreThreadQoS(&savedQoS);
+                        }
+                    }
 
                     if (prevQ != nil) {
                         [tdict setObject:prevQ forKey:kEdenCurrentOperationQueueKey];
@@ -386,6 +503,26 @@ static NSString *const kEdenCurrentOperationQueueKey = @"__EdenCurrentOperationQ
     [self _schedule];
 }
 
+- (NSQualityOfService)qualityOfService {
+    os_unfair_lock_lock(&_qLock);
+    NSQualityOfService qos = _qualityOfService;
+    os_unfair_lock_unlock(&_qLock);
+    return qos;
+}
+
+- (void)setQualityOfService:(NSQualityOfService)qualityOfService {
+    os_unfair_lock_lock(&_qLock);
+    if (_isMainQueue) {
+        os_unfair_lock_unlock(&_qLock);
+        return;
+    }
+    _qualityOfService = _edenNormalizeQualityOfService(qualityOfService);
+    if (_underlyingQueue == NULL && _dispatchQueue != NULL) {
+        dispatch_set_target_queue(_dispatchQueue, _edenGlobalQueueForQoS(_qualityOfService));
+    }
+    os_unfair_lock_unlock(&_qLock);
+}
+
 - (dispatch_queue_t)underlyingQueue {
     os_unfair_lock_lock(&_qLock);
     dispatch_queue_t q = _underlyingQueue;
@@ -408,7 +545,7 @@ static NSString *const kEdenCurrentOperationQueueKey = @"__EdenCurrentOperationQ
         }
         _underlyingQueue = queue;
         dispatch_queue_t target = _underlyingQueue ? _underlyingQueue
-            : dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0);
+            : _edenGlobalQueueForQoS(_qualityOfService);
         dispatch_set_target_queue(_dispatchQueue, target);
     }
     os_unfair_lock_unlock(&_qLock);
