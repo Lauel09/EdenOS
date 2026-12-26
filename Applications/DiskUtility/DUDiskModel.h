@@ -29,6 +29,7 @@ typedef NS_ENUM(NSInteger, DUDiskViewMode) {
 @property (nonatomic, copy) NSString *volumeKind;
 @property (nonatomic, copy) NSString *volumeType;
 @property (nonatomic, copy) NSString *mediaContent;
+@property (nonatomic, copy) NSString *parentPartitionScheme;
 @property (nonatomic, copy) NSString *mountPath;
 @property (nonatomic, copy) NSString *deviceProtocol;
 @property (nonatomic, copy) NSString *busName;
@@ -67,6 +68,9 @@ typedef NS_ENUM(NSInteger, DUDiskViewMode) {
 @property (nonatomic, readonly) BOOL hasUsageStats;
 
 + (NSString *)wholeDiskNameFromBSDName:(NSString *)bsdName;
++ (NSString *)partitionMapNameForMediaContent:(NSString *)mediaContent;
++ (NSString *)resolveBootWholeDiskFromMountFromName:(NSString *)mntFromName
+                                              items:(NSArray<DUDiskItem *> *)items;
 + (NSString *)formatByteCount:(uint64_t)bytes;
 + (DUDiskSectionKind)sectionKindForItem:(DUDiskItem *)item;
 + (NSArray *)buildSidebarSectionsFromItems:(NSArray<DUDiskItem *> *)items
@@ -100,6 +104,7 @@ typedef NS_ENUM(NSInteger, DUDiskViewMode) {
 @property (nonatomic, weak) id<DUDiskManagerDelegate> delegate;
 @property (nonatomic, assign) DUDiskViewMode viewMode;
 @property (nonatomic, readonly, copy) NSString *bootWholeDiskBSDName;
+@property (nonatomic, readonly) BOOL isBootDiskKnown;
 @property (nonatomic, readonly, copy) NSArray<DUDiskSection *> *sections;
 @property (nonatomic, readonly, copy) NSArray<DUDiskItem *> *allItems;
 

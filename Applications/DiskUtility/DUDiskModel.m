@@ -10,10 +10,12 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <DiskArbitration/DiskArbitration.h>
 #include <ctype.h>
+#include <dirent.h>
 #include <errno.h>
 #include <string.h>
 #include <sys/mount.h>
 #include <sys/param.h>
+#include <sys/stat.h>
 
 static NSString *const kDUDiskErrorDomain = @"org.edenos.DiskUtility.DiskError";
 
@@ -76,6 +78,13 @@ static NSComparisonResult DUCompareBSDNames(NSString *a, NSString *b) {
     return [a compare:b options:NSNumericSearch];
 }
 
+static BOOL DUIsValidWholeDiskName(NSString *name) {
+    if (name.length <= 4 || ![name hasPrefix:@"disk"]) {
+        return NO;
+    }
+    return isdigit((unsigned char)[name characterAtIndex:4]) != 0;
+}
+
 static BOOL DUIsHiddenSystemPartition(DUDiskItem *item) {
     if (!item || item.isWhole || item.isMounted) {
         return NO;
@@ -114,6 +123,43 @@ static BOOL DUIsHiddenSystemPartition(DUDiskItem *item) {
         return name;
     }
     return [name substringToIndex:i];
+}
+
++ (NSString *)partitionMapNameForMediaContent:(NSString *)mediaContent {
+    if (mediaContent.length == 0) {
+        return nil;
+    }
+    if ([mediaContent isEqualToString:@"GUID_partition_scheme"]) {
+        return @"GUID Partition Map";
+    }
+    if ([mediaContent isEqualToString:@"FDisk_partition_scheme"]) {
+        return @"Master Boot Record";
+    }
+    if ([mediaContent isEqualToString:@"Apple_partition_scheme"]) {
+        return @"Apple Partition Map";
+    }
+    return nil;
+}
+
++ (NSString *)resolveBootWholeDiskFromMountFromName:(NSString *)mntFromName
+                                              items:(NSArray<DUDiskItem *> *)items {
+    if (mntFromName.length > 0) {
+        NSString *whole = [self wholeDiskNameFromBSDName:mntFromName];
+        if (DUIsValidWholeDiskName(whole)) {
+            return whole;
+        }
+    }
+    for (DUDiskItem *item in items) {
+        if (item.isMounted && [item.mountPath isEqualToString:@"/"]) {
+            NSString *w = item.wholeDiskBSDName.length > 0
+                              ? item.wholeDiskBSDName
+                              : [self wholeDiskNameFromBSDName:item.bsdName];
+            if (DUIsValidWholeDiskName(w)) {
+                return w;
+            }
+        }
+    }
+    return @"";
 }
 
 + (NSString *)formatByteCount:(uint64_t)bytes {
@@ -172,27 +218,20 @@ static BOOL DUIsHiddenSystemPartition(DUDiskItem *item) {
     NSMutableArray<DUDiskItem *> *wholeDisks = [NSMutableArray array];
     NSMutableArray<DUDiskItem *> *orphanPartitions = [NSMutableArray array];
 
-    NSString *effectiveBootWhole = bootWholeDisk;
-    if (effectiveBootWhole.length == 0 || ![effectiveBootWhole hasPrefix:@"disk"]) {
-        effectiveBootWhole = @"";
-        for (DUDiskItem *item in items) {
-            if (item.isMounted && [item.mountPath isEqualToString:@"/"]) {
-                NSString *w = item.wholeDiskBSDName.length > 0
-                                  ? item.wholeDiskBSDName
-                                  : [self wholeDiskNameFromBSDName:item.bsdName];
-                if ([w hasPrefix:@"disk"]) {
-                    effectiveBootWhole = w;
-                    break;
-                }
-            }
-        }
-    }
+    NSString *effectiveBootWhole = [self resolveBootWholeDiskFromMountFromName:bootWholeDisk
+                                                                         items:items];
 
     for (DUDiskItem *item in items) {
         NSString *whole = item.wholeDiskBSDName.length > 0
                               ? item.wholeDiskBSDName
                               : [self wholeDiskNameFromBSDName:item.bsdName];
         item.wholeDiskBSDName = whole;
+        if (item.isWhole) {
+            item.parentPartitionScheme = nil;
+        } else {
+            DUDiskItem *parent = byName[whole];
+            item.parentPartitionScheme = parent ? parent.mediaContent : nil;
+        }
         item.isBootVolume = (item.isMounted && [item.mountPath isEqualToString:@"/"]);
         item.isOnBootDisk =
             (effectiveBootWhole.length > 0 && [whole isEqualToString:effectiveBootWhole]);
@@ -341,19 +380,18 @@ static BOOL DUIsHiddenSystemPartition(DUDiskItem *item) {
 }
 
 - (NSString *)partitionMapDescription {
-    if (self.mediaContent.length == 0) {
-        return @"Not Applicable";
+    NSString *direct = [DUDiskItem partitionMapNameForMediaContent:self.mediaContent];
+    if (direct.length > 0) {
+        return direct;
     }
-    if ([self.mediaContent isEqualToString:@"GUID_partition_scheme"]) {
-        return @"GUID Partition Map";
+    if (!self.isWhole) {
+        NSString *inherited =
+            [DUDiskItem partitionMapNameForMediaContent:self.parentPartitionScheme];
+        if (inherited.length > 0) {
+            return inherited;
+        }
     }
-    if ([self.mediaContent isEqualToString:@"FDisk_partition_scheme"]) {
-        return @"Master Boot Record";
-    }
-    if ([self.mediaContent isEqualToString:@"Apple_partition_scheme"]) {
-        return @"Apple Partition Map";
-    }
-    return self.mediaContent;
+    return @"Not Applicable";
 }
 
 - (NSString *)subtitleText {
@@ -420,7 +458,10 @@ static BOOL DUIsHiddenSystemPartition(DUDiskItem *item) {
     addRow(@"Connection", self.connectionDescription);
     addRow(@"Mount Point", self.isMounted ? self.mountPath : @"Not Mounted");
     addRow(@"File System", self.volumeType.length > 0 ? self.volumeType : self.volumeKind);
-    addRow(@"Content / Partition Type", self.partitionMapDescription);
+    addRow(@"Partition Map", self.partitionMapDescription);
+    if (!self.isWhole && self.mediaContent.length > 0) {
+        addRow(@"Partition Type", self.mediaContent);
+    }
     addRow(@"Capacity", capStr);
     addRow(@"Available", availStr);
     addRow(@"Used", usedStr);
@@ -573,14 +614,50 @@ static void DUDiskDisappearedThunk(DADiskRef disk, void *context) {
     [self stopMonitoring];
 }
 
+- (BOOL)isBootDiskKnown {
+    return DUIsValidWholeDiskName(self.bootWholeDiskBSDName);
+}
+
 - (NSString *)detectBootWholeDisk {
     struct statfs rootfs;
     memset(&rootfs, 0, sizeof(rootfs));
     if (statfs("/", &rootfs) == 0 && rootfs.f_mntfromname[0] != '\0') {
         NSString *from = [NSString stringWithUTF8String:rootfs.f_mntfromname];
-        NSString *whole = [DUDiskItem wholeDiskNameFromBSDName:from];
-        if ([whole hasPrefix:@"disk"]) {
-            return whole;
+        NSString *resolved =
+            [DUDiskItem resolveBootWholeDiskFromMountFromName:from
+                                                        items:self.itemsByBSDName.allValues];
+        if (DUIsValidWholeDiskName(resolved)) {
+            return resolved;
+        }
+    } else {
+        NSString *resolved =
+            [DUDiskItem resolveBootWholeDiskFromMountFromName:nil
+                                                        items:self.itemsByBSDName.allValues];
+        if (DUIsValidWholeDiskName(resolved)) {
+            return resolved;
+        }
+    }
+
+    struct stat rootSt;
+    if (stat("/", &rootSt) == 0) {
+        DIR *dir = opendir("/dev");
+        if (dir) {
+            struct dirent *ent = NULL;
+            while ((ent = readdir(dir)) != NULL) {
+                if (strncmp(ent->d_name, "disk", 4) != 0 ||
+                    !isdigit((unsigned char)ent->d_name[4])) {
+                    continue;
+                }
+                char path[128];
+                snprintf(path, sizeof(path), "/dev/%s", ent->d_name);
+                struct stat st;
+                if (stat(path, &st) == 0 && S_ISBLK(st.st_mode) && st.st_rdev == rootSt.st_dev) {
+                    NSString *bsd = [NSString stringWithUTF8String:ent->d_name];
+                    closedir(dir);
+                    return [DUDiskItem wholeDiskNameFromBSDName:bsd];
+                }
+            }
+            closedir(dir);
         }
     }
     return @"";
@@ -747,6 +824,7 @@ static void DUDiskDisappearedThunk(DADiskRef disk, void *context) {
 
 - (void)handleDiskAppearedOrChanged:(DADiskRef)disk {
     [self updateItemFromDisk:disk];
+    self.bootWholeDiskBSDName = [self detectBootWholeDisk];
     [self rebuildSectionsAndNotify];
 }
 
@@ -760,10 +838,14 @@ static void DUDiskDisappearedThunk(DADiskRef disk, void *context) {
     }
     NSString *bsdName = [NSString stringWithUTF8String:rawBSD];
     [self.itemsByBSDName removeObjectForKey:bsdName];
+    self.bootWholeDiskBSDName = [self detectBootWholeDisk];
     [self rebuildSectionsAndNotify];
 }
 
 - (void)rebuildSectionsAndNotify {
+    self.bootWholeDiskBSDName =
+        [DUDiskItem resolveBootWholeDiskFromMountFromName:self.bootWholeDiskBSDName
+                                                    items:self.itemsByBSDName.allValues];
     self.sections = [DUDiskItem buildSidebarSectionsFromItems:self.itemsByBSDName.allValues
                                                      viewMode:self.viewMode
                                                 bootWholeDisk:self.bootWholeDiskBSDName];
@@ -781,7 +863,7 @@ static void DUDiskDisappearedThunk(DADiskRef disk, void *context) {
 }
 
 - (BOOL)canUnmountItem:(DUDiskItem *)item {
-    if (!item) {
+    if (!item || ![self isBootDiskKnown]) {
         return NO;
     }
     if (item.isBootVolume) {
@@ -806,7 +888,7 @@ static void DUDiskDisappearedThunk(DADiskRef disk, void *context) {
 }
 
 - (BOOL)canEjectItem:(DUDiskItem *)item {
-    if (!item || item.isOnBootDisk) {
+    if (!item || ![self isBootDiskKnown] || item.isOnBootDisk) {
         return NO;
     }
     if (item.isEjectable) {
@@ -846,12 +928,24 @@ static void DUDiskDisappearedThunk(DADiskRef disk, void *context) {
 }
 
 - (void)unmountItem:(DUDiskItem *)item completion:(void (^)(NSError *error))completion {
-    if (!item || !_session) {
+    if (!item) {
         if (completion) {
             completion([NSError
                 errorWithDomain:kDUDiskErrorDomain
                            code:kDAReturnBadArgument
                        userInfo:@{NSLocalizedDescriptionKey : @"No disk selected."}]);
+        }
+        return;
+    }
+    if (![self isBootDiskKnown]) {
+        if (completion) {
+            completion([NSError
+                errorWithDomain:kDUDiskErrorDomain
+                           code:kDAReturnBusy
+                       userInfo:@{
+                           NSLocalizedDescriptionKey :
+                               @"Cannot unmount while the startup disk cannot be identified."
+                       }]);
         }
         return;
     }
@@ -864,6 +958,15 @@ static void DUDiskDisappearedThunk(DADiskRef disk, void *context) {
                            NSLocalizedDescriptionKey :
                                @"The startup disk cannot be unmounted while the system is running."
                        }]);
+        }
+        return;
+    }
+    if (!_session) {
+        if (completion) {
+            completion([NSError
+                errorWithDomain:kDUDiskErrorDomain
+                           code:kDAReturnBadArgument
+                       userInfo:@{NSLocalizedDescriptionKey : @"Disk Arbitration unavailable."}]);
         }
         return;
     }
@@ -888,12 +991,24 @@ static void DUDiskDisappearedThunk(DADiskRef disk, void *context) {
 }
 
 - (void)ejectItem:(DUDiskItem *)item completion:(void (^)(NSError *error))completion {
-    if (!item || !_session) {
+    if (!item) {
         if (completion) {
             completion([NSError
                 errorWithDomain:kDUDiskErrorDomain
                            code:kDAReturnBadArgument
                        userInfo:@{NSLocalizedDescriptionKey : @"No disk selected."}]);
+        }
+        return;
+    }
+    if (![self isBootDiskKnown]) {
+        if (completion) {
+            completion([NSError
+                errorWithDomain:kDUDiskErrorDomain
+                           code:kDAReturnBusy
+                       userInfo:@{
+                           NSLocalizedDescriptionKey :
+                               @"Cannot eject while the startup disk cannot be identified."
+                       }]);
         }
         return;
     }
@@ -906,6 +1021,15 @@ static void DUDiskDisappearedThunk(DADiskRef disk, void *context) {
                            NSLocalizedDescriptionKey :
                                @"The startup disk cannot be ejected while the system is running."
                        }]);
+        }
+        return;
+    }
+    if (!_session) {
+        if (completion) {
+            completion([NSError
+                errorWithDomain:kDUDiskErrorDomain
+                           code:kDAReturnBadArgument
+                       userInfo:@{NSLocalizedDescriptionKey : @"Disk Arbitration unavailable."}]);
         }
         return;
     }

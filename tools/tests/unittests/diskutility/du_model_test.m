@@ -12,6 +12,12 @@
 #import "../../../../Applications/DiskUtility/DUDiskModel.h"
 #import "../../../../Applications/DiskUtility/DULayoutMetrics.h"
 
+@interface DUDiskManager (DUTesting)
+@property (nonatomic, strong) NSMutableDictionary<NSString *, DUDiskItem *> *itemsByBSDName;
+@property (nonatomic, copy) NSString *bootWholeDiskBSDName;
+- (void)rebuildSectionsAndNotify;
+@end
+
 static int g_pass = 0;
 static int g_fail = 0;
 
@@ -157,6 +163,98 @@ static void testInfoRowsAndFormatting(void) {
     CHECK([rows count] >= 12, "infoPropertyRows includes core disk/volume properties");
 }
 
+static void testPartitionMapDescription(void) {
+    DUDiskItem *gptWhole = makeDisk(@"disk0", YES, YES, NO, NO, nil, nil, @"GUID_partition_scheme");
+    DUDiskItem *hfsPart = makeDisk(@"disk0s2", NO, YES, YES, YES, @"EdenOS", @"/", @"Apple_HFS");
+    DUDiskItem *mbrWhole = makeDisk(@"disk1", YES, NO, NO, NO, nil, nil, @"FDisk_partition_scheme");
+    DUDiskItem *fatPart =
+        makeDisk(@"disk1s1", NO, NO, YES, YES, @"DATA", @"/Volumes/DATA", @"DOS_FAT_32");
+    DUDiskItem *superfloppy =
+        makeDisk(@"disk2", YES, NO, YES, YES, @"SCRATCH", @"/Volumes/SCRATCH", @"Apple_HFS");
+    DUDiskItem *orphanPart =
+        makeDisk(@"disk3s1", NO, NO, YES, YES, @"ORPHAN", @"/Volumes/ORPHAN", @"Apple_HFS");
+
+    (void)[DUDiskItem buildSidebarSectionsFromItems:@[
+        gptWhole, hfsPart, mbrWhole, fatPart, superfloppy, orphanPart
+    ]
+                                           viewMode:DUDiskViewModeAllDevices
+                                      bootWholeDisk:@"disk0"];
+
+    CHECK([gptWhole.partitionMapDescription isEqualToString:@"GUID Partition Map"],
+          "GPT whole disk reports GUID Partition Map");
+    CHECK([hfsPart.partitionMapDescription isEqualToString:@"GUID Partition Map"],
+          "HFS partition inherits parent GPT scheme instead of Apple_HFS");
+    CHECK(![hfsPart.partitionMapDescription isEqualToString:@"Apple_HFS"],
+          "partition map never shows partition's own Apple_HFS type");
+    CHECK([mbrWhole.partitionMapDescription isEqualToString:@"Master Boot Record"],
+          "MBR whole disk reports Master Boot Record");
+    CHECK([fatPart.partitionMapDescription isEqualToString:@"Master Boot Record"],
+          "FAT partition inherits parent MBR scheme instead of DOS_FAT_32");
+    CHECK([superfloppy.partitionMapDescription isEqualToString:@"Not Applicable"],
+          "unpartitioned superfloppy with Apple_HFS reports Not Applicable");
+    CHECK([orphanPart.partitionMapDescription isEqualToString:@"Not Applicable"],
+          "orphan partition without whole-disk scheme reports Not Applicable");
+}
+
+static void testBootDiskDetectionAndFailClosed(void) {
+    DUDiskItem *d0 = makeDisk(@"disk0", YES, YES, NO, NO, nil, nil, @"GUID_partition_scheme");
+    DUDiskItem *d0s2 = makeDisk(@"disk0s2", NO, YES, YES, YES, @"EdenOS", @"/", @"Apple_HFS");
+    DUDiskItem *d1 =
+        makeDisk(@"disk1", YES, NO, YES, YES, @"SCRATCH", @"/Volumes/SCRATCH", @"Apple_HFS");
+    d1.isRemovable = YES;
+    d1.isEjectable = YES;
+
+    /* root_device resolves to disk0 via the item mounted at / */
+    NSString *resolved = [DUDiskItem resolveBootWholeDiskFromMountFromName:@"root_device"
+                                                                     items:@[ d0, d0s2, d1 ]];
+    CHECK([resolved isEqualToString:@"disk0"], "root_device resolves to disk0 via / item");
+
+    /* Unknown boot disk when root_device has no item mounted at / */
+    NSString *unknown = [DUDiskItem resolveBootWholeDiskFromMountFromName:@"root_device"
+                                                                    items:@[ d0, d1 ]];
+    CHECK([unknown isEqualToString:@""], "root_device without / item yields empty boot disk");
+
+    DUDiskManager *mgr = [[DUDiskManager alloc] init];
+    [mgr.itemsByBSDName removeAllObjects];
+    mgr.itemsByBSDName[@"disk1"] = d1;
+    mgr.bootWholeDiskBSDName = @"root_device";
+    [mgr rebuildSectionsAndNotify];
+
+    CHECK(!mgr.isBootDiskKnown, "manager marks boot disk unknown when root cannot be resolved");
+    CHECK(![mgr canUnmountItem:d1],
+          "Unmount disabled for non-boot disk while boot disk is unknown");
+    CHECK(![mgr canEjectItem:d1], "Eject disabled for ejectable disk while boot disk is unknown");
+
+    __block NSError *unmountErr = nil;
+    [mgr unmountItem:d1
+          completion:^(NSError *error) {
+              unmountErr = error;
+          }];
+    CHECK(unmountErr != nil, "unmountItem fails closed when boot disk is unknown");
+
+    __block NSError *ejectErr = nil;
+    [mgr ejectItem:d1
+        completion:^(NSError *error) {
+            ejectErr = error;
+        }];
+    CHECK(ejectErr != nil, "ejectItem fails closed when boot disk is unknown");
+
+    /* Once the / item appears, root_device resolves to disk0 and non-boot d1 becomes enabled */
+    mgr.itemsByBSDName[@"disk0"] = d0;
+    mgr.itemsByBSDName[@"disk0s2"] = d0s2;
+    mgr.bootWholeDiskBSDName = @"root_device";
+    [mgr rebuildSectionsAndNotify];
+
+    CHECK(mgr.isBootDiskKnown, "boot disk becomes known once / item resolves root_device");
+    CHECK([mgr.bootWholeDiskBSDName isEqualToString:@"disk0"],
+          "manager resolves bootWholeDiskBSDName to disk0");
+    CHECK(![mgr canUnmountItem:d0], "boot whole disk cannot be unmounted");
+    CHECK(![mgr canUnmountItem:d0s2], "boot root volume cannot be unmounted");
+    CHECK(![mgr canEjectItem:d0], "boot whole disk cannot be ejected");
+    CHECK([mgr canUnmountItem:d1], "mounted non-boot disk can be unmounted once boot disk known");
+    CHECK([mgr canEjectItem:d1], "ejectable non-boot disk can be ejected once boot disk known");
+}
+
 static void testLayoutMetricsInvariants(void) {
     CHECK(kDUMainWindowDefaultWidth >= kDUMainWindowMinWidth, "window default width >= min");
     CHECK(kDUMainWindowDefaultHeight >= kDUMainWindowMinHeight, "window default height >= min");
@@ -176,6 +274,8 @@ int main(void) {
         testSidebarOnlyVolumes();
         testSidebarAllDevices();
         testInfoRowsAndFormatting();
+        testPartitionMapDescription();
+        testBootDiskDetectionAndFailClosed();
         testLayoutMetricsInvariants();
     }
 
