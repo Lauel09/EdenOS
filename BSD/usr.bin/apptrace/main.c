@@ -1,4 +1,9 @@
-/* SPDX-License-Identifier: MPL-2.0 */
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
+ */
 /*
  * main.c -- CLI entrypoint and live streaming event loop for EdenOS apptrace.
  */
@@ -990,11 +995,23 @@ int main(int argc, char **argv) {
         return cmd_attach(argc - 2, argv + 2);
     }
     if (strcmp(argv[1], "summary") == 0) {
-        if (argc < 3) {
+        bool reanalyze = false;
+        const char *rdir = NULL;
+        for (int i = 2; i < argc; i++) {
+            if (strcmp(argv[i], "--reanalyze") == 0) {
+                reanalyze = true;
+            } else if (argv[i][0] == '-') {
+                fprintf(stderr, "apptrace summary: unknown option: %s\n", argv[i]);
+                return 2;
+            } else {
+                rdir = argv[i];
+            }
+        }
+        if (!rdir) {
             fprintf(stderr, "apptrace summary: missing <report>\n");
             return 2;
         }
-        return apptrace_cmd_summary(argv[2]);
+        return apptrace_cmd_summary(rdir, reanalyze);
     }
     if (strcmp(argv[1], "export") == 0) {
         if (argc < 4) {

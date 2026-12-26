@@ -226,11 +226,16 @@ def run_guest_self_tests(run_guest, out_dir: Path) -> Tuple[List[str], List[Tupl
 
     B = "/var/tmp/apptrace-tests"
 
-    # 1. Normal exit + stdout/stderr separation + secret env redaction
+    # 1. Normal exit + stdout/stderr separation + secret env redaction + clean run lists no problems
     def v_normal(d: Path, _out: str) -> None:
         rj, st = _load_report(d)
         _check(rj["result"] == "exited", f"expected exited, got {rj['result']}")
+        _check(rj.get("exited_on_its_own") is True, f"expected exited_on_its_own=True: {rj}")
+        _check(rj.get("exited_within_timeout") is True, f"expected exited_within_timeout=True: {rj}")
+        _check("exited on its own within 10s timeout" in st, f"summary missing self-exit note:\n{st}")
         _check(rj["first_failure"] is None, f"unexpected failure: {rj['first_failure']}")
+        _check(rj.get("possible_problems") == [], f"clean run listed problems: {rj.get('possible_problems')}")
+        _check("Possible problems" not in st, f"clean run printed Possible problems:\n{st}")
         _check("No failure found." in st, "summary missing 'No failure found.'")
         _check("EDEN_UNIMPL_LOG" in st, "summary missing EDEN_UNIMPL_LOG limitation")
         out_txt = (d / "stdout.log").read_text(errors="replace")
@@ -247,7 +252,7 @@ def run_guest_self_tests(run_guest, out_dir: Path) -> Tuple[List[str], List[Tupl
     exec_case(
         "01_normal_exit",
         f"TEST_API_TOKEN=supersecret_token_999 USER_PASSWORD=hunter2_secret_value "
-        f"/usr/bin/apptrace run --out /tmp/apptrace-selftest/01_normal_exit {B}/t_normal_exit",
+        f"/usr/bin/apptrace run --timeout 10 --out /tmp/apptrace-selftest/01_normal_exit {B}/t_normal_exit",
         v_normal,
     )
 
@@ -494,6 +499,26 @@ def run_guest_self_tests(run_guest, out_dir: Path) -> Tuple[List[str], List[Tupl
         "15_deep_dyld",
         f"/usr/bin/apptrace run --deep --out /tmp/apptrace-selftest/15_deep_dyld {B}/t_normal_exit",
         v_deep,
+    )
+
+    # 16. Generic error lines on stdout/stderr with exit 0 within timeout
+    def v_possible_problems(d: Path, _out: str) -> None:
+        rj, st = _load_report(d)
+        _check(rj["result"] == "exited", f"expected exited, got {rj['result']}")
+        _check(rj.get("exited_on_its_own") is True, "expected exited_on_its_own=True")
+        _check(rj.get("exited_within_timeout") is True, "expected exited_within_timeout=True")
+        _check("exited on its own within 10s timeout" in st, f"missing self-exit note:\n{st}")
+        _check(rj["first_failure"] is None, f"expected no confirmed first_failure: {rj['first_failure']}")
+        probs = rj.get("possible_problems", [])
+        _check(len(probs) >= 3, f"expected >=3 possible_problems: {probs}")
+        _check("Possible problems (unconfirmed):" in st, f"missing Possible problems section:\n{st}")
+        _check("stdout.log:2" in st and "stderr.log:4" in st, f"missing file:line citations:\n{st}")
+
+    exec_case(
+        "16_possible_problems_exit0",
+        f"/usr/bin/apptrace run --timeout 10 --out /tmp/apptrace-selftest/16_possible_problems_exit0 "
+        f"{B}/t_generic_error_exit0",
+        v_possible_problems,
     )
 
     return passed, failed
@@ -870,8 +895,10 @@ def main() -> int:
         # 6. Run apptrace on every chosen app IN TURN inside the same running VM
         app_results: List[dict] = []
         for idx, app in enumerate(apps, 1):
+            app_timeout = int(app.get("timeout_s") or args.timeout_s)
             print(
-                f"[apptrace-run] ({idx}/{len(apps)}) tracing {app['id']} in live VM (no reboot)...",
+                f"[apptrace-run] ({idx}/{len(apps)}) tracing {app['id']} "
+                f"(timeout={app_timeout}s) in live VM (no reboot)...",
                 flush=True,
             )
             res = run_single_app(
@@ -880,9 +907,10 @@ def main() -> int:
                 qmp=qmp,
                 app=app,
                 out_dir=out_dir,
-                timeout_s=args.timeout_s,
+                timeout_s=app_timeout,
                 deep=args.deep,
             )
+            res["timeout_s"] = app_timeout
             res["unreliable"] = unreliable
             if unreliable:
                 res["unreliable_reason"] = unreliable_reason

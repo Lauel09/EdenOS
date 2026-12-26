@@ -1,4 +1,9 @@
-/* SPDX-License-Identifier: MPL-2.0 */
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
+ */
 /*
  * analyze.c -- Failure classifier, report.json/meta.json/summary.txt writer,
  *              and crash-resilient `apptrace summary` reconstruction.
@@ -598,6 +603,231 @@ typedef struct {
     uint64_t count;
 } fail_group_t;
 
+static bool is_word_char(char c) {
+    unsigned char uc = (unsigned char)c;
+    return isalnum(uc) || uc == '_';
+}
+
+static bool has_ci_word_or_prefix(const char *haystack, const char *needle,
+                                  bool require_word_start, bool require_word_end) {
+    if (!haystack || !needle || !*needle) return false;
+    size_t nlen = strlen(needle);
+    for (const char *p = haystack; *p; p++) {
+        if (strncasecmp(p, needle, nlen) != 0) continue;
+        if (require_word_start && p > haystack && is_word_char(p[-1])) continue;
+        if (require_word_end && is_word_char(p[nlen])) continue;
+        /* Reject obvious negations like "0 errors", "no error", "0 failed", "no failure" */
+        if (p > haystack) {
+            const char *b = p;
+            while (b > haystack && (b[-1] == ' ' || b[-1] == '\t')) b--;
+            if (b > haystack && b[-1] == '0' &&
+                (b - 1 == haystack || !is_word_char(b[-2]))) {
+                continue;
+            }
+            if ((size_t)(b - haystack) >= 2 && strncasecmp(b - 2, "no", 2) == 0 &&
+                (b - 2 == haystack || !is_word_char(b[-3]))) {
+                continue;
+            }
+            if ((size_t)(b - haystack) >= 7 && strncasecmp(b - 7, "without", 7) == 0 &&
+                (b - 7 == haystack || !is_word_char(b[-8]))) {
+                continue;
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
+static bool is_generic_error_line(const char *msg) {
+    if (!msg || !*msg) return false;
+    if (strncmp(msg, "[apptrace]", 10) == 0) return false;
+    /* Ignore benign duplicate Objective-C class load notices */
+    if (strstr(msg, "is implemented in both") != NULL) return false;
+
+    if (has_ci_word_or_prefix(msg, "error:", true, false)) return true;
+    if (has_ci_word_or_prefix(msg, "[error]", false, false)) return true;
+    if (has_ci_word_or_prefix(msg, "fatal:", true, false)) return true;
+    if (has_ci_word_or_prefix(msg, "fatal ", true, false)) return true;
+    if (has_ci_word_or_prefix(msg, "panic:", true, false)) return true;
+    if (has_ci_word_or_prefix(msg, "critical:", true, false)) return true;
+    if (has_ci_word_or_prefix(msg, "failed", true, true)) return true;
+    if (has_ci_word_or_prefix(msg, "failure", true, true)) return true;
+    if (has_ci_word_or_prefix(msg, "cannot ", true, false)) return true;
+    if (has_ci_word_or_prefix(msg, "can't ", true, false)) return true;
+    if (has_ci_word_or_prefix(msg, "could not ", true, false)) return true;
+    if (has_ci_word_or_prefix(msg, "couldn't ", true, false)) return true;
+    if (has_ci_word_or_prefix(msg, "unable to ", true, false)) return true;
+    if (has_ci_word_or_prefix(msg, "permission denied", true, true)) return true;
+    if (has_ci_word_or_prefix(msg, "operation not permitted", true, true)) return true;
+    if (has_ci_word_or_prefix(msg, "no such file", true, true)) return true;
+    if (has_ci_word_or_prefix(msg, "assertion", true, true)) return true;
+    if (has_ci_word_or_prefix(msg, "unsatisfiable", true, true)) return true;
+    if (has_ci_word_or_prefix(msg, "exception", true, true)) return true;
+    return false;
+}
+
+static void normalize_problem_template(const char *msg, char *out, size_t cap) {
+    if (!cap) return;
+    size_t j = 0;
+    for (size_t i = 0; msg[i] && j + 6 < cap; ) {
+        if (msg[i] == '\'' || msg[i] == '"') {
+            char q = msg[i++];
+            while (msg[i] && msg[i] != q) i++;
+            if (msg[i] == q) i++;
+            out[j++] = q;
+            out[j++] = '*';
+            out[j++] = q;
+        } else if (msg[i] == '0' && (msg[i + 1] == 'x' || msg[i + 1] == 'X')) {
+            i += 2;
+            while (isxdigit((unsigned char)msg[i])) i++;
+            out[j++] = '0';
+            out[j++] = 'x';
+            out[j++] = '*';
+        } else if (msg[i] == '[') {
+            /* Collapse bracketed hex pointers like [000000015c809c60] */
+            size_t k = i + 1;
+            while (isxdigit((unsigned char)msg[k])) k++;
+            if (k >= i + 7 && msg[k] == ']') {
+                out[j++] = '[';
+                out[j++] = '*';
+                out[j++] = ']';
+                i = k + 1;
+            } else {
+                out[j++] = msg[i++];
+            }
+        } else if (isdigit((unsigned char)msg[i])) {
+            while (isdigit((unsigned char)msg[i])) i++;
+            out[j++] = '#';
+        } else {
+            out[j++] = (char)tolower((unsigned char)msg[i++]);
+        }
+    }
+    out[j] = '\0';
+}
+
+#define APPTRACE_MAX_POSSIBLE_PROBLEMS 8
+
+typedef struct {
+    int64_t order_seq;
+    int64_t wall_ms;
+    char timestamp[40];
+    char rel_time[24];
+    char source_file[64];
+    uint64_t source_line;
+    uint64_t count;
+    char norm_key[256];
+    char line[1024];
+} possible_problem_t;
+
+typedef struct {
+    possible_problem_t *items;
+    size_t count;
+    size_t cap;
+    int64_t next_seq;
+} problem_list_t;
+
+static int compare_problems(const void *a, const void *b) {
+    const possible_problem_t *pa = (const possible_problem_t *)a;
+    const possible_problem_t *pb = (const possible_problem_t *)b;
+    if (pa->wall_ms > 0 && pb->wall_ms > 0 && pa->wall_ms != pb->wall_ms) {
+        return pa->wall_ms < pb->wall_ms ? -1 : 1;
+    }
+    if (pa->order_seq != pb->order_seq) {
+        return pa->order_seq < pb->order_seq ? -1 : 1;
+    }
+    return 0;
+}
+
+static void scan_possible_problems_stream(problem_list_t *pl, const apptrace_session_t *sess,
+                                          const char *rel_name) {
+    char path[APPTRACE_PATH_MAX];
+    snprintf(path, sizeof(path), "%s/%s", sess->report_dir, rel_name);
+    FILE *fp = fopen(path, "r");
+    if (!fp) return;
+
+    char line[APPTRACE_LINE_CAP];
+    uint64_t lineno = 0;
+    while (fgets(line, sizeof(line), fp)) {
+        lineno++;
+        size_t len = strlen(line);
+        while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r')) line[--len] = '\0';
+        if (len == 0) continue;
+
+        char ts[40] = { 0 };
+        int64_t wall_ms = 0;
+        const char *payload = line;
+
+        const char *sp1 = strchr(line, ' ');
+        if (sp1 && (size_t)(sp1 - line) >= 20 && (size_t)(sp1 - line) < sizeof(ts) &&
+            line[4] == '-' && line[7] == '-' && line[10] == 'T') {
+            memcpy(ts, line, (size_t)(sp1 - line));
+            ts[sp1 - line] = '\0';
+            wall_ms = apptrace_parse_iso_utc_ms(ts);
+            const char *p = sp1 + 1;
+            if (*p == '+') {
+                const char *sp2 = strchr(p, ' ');
+                if (sp2) payload = sp2 + 1;
+            } else {
+                payload = p;
+            }
+        }
+
+        if (!is_generic_error_line(payload)) continue;
+
+        char norm[256];
+        normalize_problem_template(payload, norm, sizeof(norm));
+        bool merged = false;
+        for (size_t i = 0; i < pl->count; i++) {
+            if (strcmp(pl->items[i].norm_key, norm) == 0) {
+                pl->items[i].count++;
+                merged = true;
+                break;
+            }
+        }
+        if (merged) continue;
+
+        if (pl->count == pl->cap) {
+            size_t ncap = pl->cap ? pl->cap * 2 : 16;
+            possible_problem_t *ni = (possible_problem_t *)realloc(pl->items, ncap * sizeof(*ni));
+            if (!ni) break;
+            pl->items = ni;
+            pl->cap = ncap;
+        }
+        possible_problem_t *pp = &pl->items[pl->count++];
+        memset(pp, 0, sizeof(*pp));
+        pp->order_seq = pl->next_seq++;
+        pp->wall_ms = wall_ms;
+        if (ts[0]) {
+            snprintf(pp->timestamp, sizeof(pp->timestamp), "%s", ts);
+        } else if (wall_ms > 0) {
+            apptrace_format_iso_utc(wall_ms, pp->timestamp, sizeof(pp->timestamp));
+        }
+        if (wall_ms > 0 && sess->start_wall_ms > 0) {
+            double rel = (double)(wall_ms - sess->start_wall_ms) / 1000.0;
+            if (rel < 0.0) rel = 0.0;
+            snprintf(pp->rel_time, sizeof(pp->rel_time), "+%.3fs", rel);
+        } else {
+            snprintf(pp->rel_time, sizeof(pp->rel_time), "unknown");
+        }
+        snprintf(pp->source_file, sizeof(pp->source_file), "%s", rel_name);
+        pp->source_line = lineno;
+        pp->count = 1;
+        snprintf(pp->norm_key, sizeof(pp->norm_key), "%s", norm);
+        trim_copy(payload, strlen(payload), pp->line, sizeof(pp->line));
+    }
+    fclose(fp);
+}
+
+static bool exited_cleanly_on_its_own(const apptrace_session_t *sess, const char *result_str) {
+    if (!sess || !result_str || strcmp(result_str, "exited") != 0) return false;
+    if (!sess->finished || sess->mode != APPTRACE_MODE_RUN) return false;
+    if (sess->timed_out || sess->interrupted || sess->exec_errno != 0) return false;
+    if (sess->proc_count == 0) return false;
+    const apptrace_proc_t *root = &sess->procs[0];
+    return root->exited && root->has_exit_status &&
+           root->exit_signal == 0 && root->exit_code == 0;
+}
+
 static const char *determine_result(const apptrace_session_t *sess) {
     if (!sess->finished) return "still running";
     if (sess->timed_out) return "hung";
@@ -813,8 +1043,25 @@ int apptrace_generate_report(apptrace_session_t *sess, bool print_to_stdout) {
     }
 
     const char *result_str = determine_result(sess);
+    bool self_exit_zero = exited_cleanly_on_its_own(sess, result_str);
+    bool self_exit_within_timeout = self_exit_zero && sess->timeout_sec > 0;
     char likely_cause[1024];
     bool have_likely = has_likely_cause_evidence(first, sess, likely_cause, sizeof(likely_cause));
+
+    /* When no confirmed failure was found, collect unconfirmed generic error lines
+     * from stderr.log and stdout.log (chronological, deduplicated, capped). */
+    problem_list_t pl;
+    memset(&pl, 0, sizeof(pl));
+    if (!first) {
+        scan_possible_problems_stream(&pl, sess, "stderr.log");
+        scan_possible_problems_stream(&pl, sess, "stdout.log");
+        if (pl.count > 1) {
+            qsort(pl.items, pl.count, sizeof(pl.items[0]), compare_problems);
+        }
+        if (pl.count > APPTRACE_MAX_POSSIBLE_PROBLEMS) {
+            pl.count = APPTRACE_MAX_POSSIBLE_PROBLEMS;
+        }
+    }
 
     /* ---- Build report.json ---- */
     char *jbuf = NULL;
@@ -824,6 +1071,8 @@ int apptrace_generate_report(apptrace_session_t *sess, bool print_to_stdout) {
         fputs("{\n", jfp);
         fprintf(jfp, "  \"schema_version\": %d,\n", APPTRACE_SCHEMA_VERSION);
         fputs("  \"result\": ", jfp); apptrace_json_escape_fp(jfp, result_str); fputs(",\n", jfp);
+        fprintf(jfp, "  \"exited_on_its_own\": %s,\n", self_exit_zero ? "true" : "false");
+        fprintf(jfp, "  \"exited_within_timeout\": %s,\n", self_exit_within_timeout ? "true" : "false");
         if (have_likely) {
             fputs("  \"likely_cause\": ", jfp); apptrace_json_escape_fp(jfp, likely_cause); fputs(",\n", jfp);
         } else {
@@ -912,6 +1161,21 @@ int apptrace_generate_report(apptrace_session_t *sess, bool print_to_stdout) {
             fprintf(jfp, "      \"first_source_line\": %llu,\n", (unsigned long long)fg->first_line);
             fputs("      \"sample_detail\": ", jfp); apptrace_json_escape_fp(jfp, fg->sample_detail); fputs("\n", jfp);
             fprintf(jfp, "    }%s\n", g + 1 < group_count ? "," : "");
+        }
+        fputs("  ],\n", jfp);
+
+        fputs("  \"possible_problems\": [\n", jfp);
+        for (size_t i = 0; i < pl.count; i++) {
+            const possible_problem_t *pp = &pl.items[i];
+            fputs("    {\n", jfp);
+            fputs("      \"confirmed\": false,\n", jfp);
+            fputs("      \"timestamp\": ", jfp); apptrace_json_escape_fp(jfp, pp->timestamp); fputs(",\n", jfp);
+            fputs("      \"rel_time\": ", jfp); apptrace_json_escape_fp(jfp, pp->rel_time); fputs(",\n", jfp);
+            fputs("      \"source_file\": ", jfp); apptrace_json_escape_fp(jfp, pp->source_file); fputs(",\n", jfp);
+            fprintf(jfp, "      \"source_line\": %llu,\n", (unsigned long long)pp->source_line);
+            fprintf(jfp, "      \"count\": %llu,\n", (unsigned long long)pp->count);
+            fputs("      \"line\": ", jfp); apptrace_json_escape_fp(jfp, pp->line); fputs("\n", jfp);
+            fprintf(jfp, "    }%s\n", i + 1 < pl.count ? "," : "");
         }
         fputs("  ],\n", jfp);
 
@@ -1011,6 +1275,11 @@ int apptrace_generate_report(apptrace_session_t *sess, bool print_to_stdout) {
             if (sess->procs[0].exit_signal > 0) {
                 fprintf(sfp, " (signal %d %s)", sess->procs[0].exit_signal,
                         apptrace_signal_name(sess->procs[0].exit_signal));
+            } else if (self_exit_within_timeout) {
+                fprintf(sfp, " (exit code 0; exited on its own within %ds timeout)",
+                        sess->timeout_sec);
+            } else if (self_exit_zero) {
+                fprintf(sfp, " (exit code 0; exited on its own)");
             } else {
                 fprintf(sfp, " (exit code %d)", sess->procs[0].exit_code);
             }
@@ -1036,6 +1305,23 @@ int apptrace_generate_report(apptrace_session_t *sess, bool print_to_stdout) {
             fprintf(sfp, "  No failure found.\n");
         }
         fputc('\n', sfp);
+
+        if (!first && pl.count > 0) {
+            fprintf(sfp, "Possible problems (unconfirmed):\n");
+            for (size_t i = 0; i < pl.count; i++) {
+                const possible_problem_t *pp = &pl.items[i];
+                if (pp->count > 1) {
+                    fprintf(sfp, "  - [%s:%llu %s] (x%llu) %s\n",
+                            pp->source_file, (unsigned long long)pp->source_line,
+                            pp->rel_time, (unsigned long long)pp->count, pp->line);
+                } else {
+                    fprintf(sfp, "  - [%s:%llu %s] %s\n",
+                            pp->source_file, (unsigned long long)pp->source_line,
+                            pp->rel_time, pp->line);
+                }
+            }
+            fputc('\n', sfp);
+        }
 
         if (group_count > 0) {
             fprintf(sfp, "Other failures (grouped and counted):\n");
@@ -1180,6 +1466,7 @@ int apptrace_generate_report(apptrace_session_t *sess, bool print_to_stdout) {
         free(sbuf);
     }
 
+    free(pl.items);
     free(groups);
     free(fl.items);
     return 0;
@@ -1323,7 +1610,7 @@ static void reload_crashes_and_spindumps(apptrace_session_t *sess) {
     }
 }
 
-int apptrace_cmd_summary(const char *report_dir) {
+int apptrace_cmd_summary(const char *report_dir, bool reanalyze) {
     if (!report_dir || !*report_dir) {
         fprintf(stderr, "apptrace summary: missing report directory\n");
         return 2;
@@ -1346,7 +1633,7 @@ int apptrace_cmd_summary(const char *report_dir) {
     if (meta) {
         (void)apptrace_json_get_bool(meta, "finished", &meta_finished);
     }
-    if (meta_finished && access(spath, R_OK) == 0) {
+    if (!reanalyze && meta_finished && access(spath, R_OK) == 0) {
         size_t slen = 0;
         char *sum = apptrace_read_file_all(spath, 4 * 1024 * 1024, &slen);
         if (sum) {

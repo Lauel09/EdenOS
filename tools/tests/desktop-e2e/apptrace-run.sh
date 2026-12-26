@@ -29,6 +29,7 @@ REPO_TOP=$(CDPATH= cd -- "$SCRIPT_DIR/../../.." && pwd -P)
 
 ARCH="arm64"
 TIMEOUT_S="30"
+APP_TIMEOUTS=""
 DEEP=0
 OUT_DIR=""
 VERIFY_TOOLS=0
@@ -43,7 +44,8 @@ Usage:
 
 Options:
   --arch arm64|amd64    Target architecture (default: arm64; live HVF desktop runs arm64)
-  --timeout S           Per-app apptrace timeout in seconds (default: 30)
+  --timeout S           Default per-app apptrace timeout in seconds (default: 30)
+  --app-timeout ID=S    Override timeout in seconds for one app ID (repeatable)
   --deep                Pass --deep (dyld tracing) to apptrace run
   --out DIR             Host output directory (also mounted as VM shared folder)
   --verify-tools        Verify existing EdenOS tools (log/logd, ReportCrash, spindump,
@@ -77,6 +79,17 @@ while [ "$#" -gt 0 ]; do
             ;;
         --timeout=*)
             TIMEOUT_S="${1#--timeout=}"
+            shift
+            ;;
+        --app-timeout)
+            [ "$#" -ge 2 ] || gate_die "--app-timeout requires ID=SECONDS"
+            APP_TIMEOUTS="${APP_TIMEOUTS}${2}
+"
+            shift 2
+            ;;
+        --app-timeout=*)
+            APP_TIMEOUTS="${APP_TIMEOUTS}${1#--app-timeout=}
+"
             shift
             ;;
         --deep)
@@ -222,7 +235,7 @@ acquire_bootslot() {
 
 # Resolve each requested app (corpus ID from apps.json OR direct .app bundle path)
 # and fetch any missing corpus app via app_scoreboard.py.
-"$PY" - "$SCRIPT_DIR/apps.json" "$GATE_BUILD" "$SPEC_FILE" "$APPS_LIST" "$ORIG_PWD" <<'PY'
+"$PY" - "$SCRIPT_DIR/apps.json" "$GATE_BUILD" "$SPEC_FILE" "$APPS_LIST" "$ORIG_PWD" "$TIMEOUT_S" "$APP_TIMEOUTS" <<'PY'
 import json
 import os
 import re
@@ -235,6 +248,16 @@ build_dir = Path(sys.argv[2])
 spec_out = Path(sys.argv[3])
 raw_items = [ln.strip() for ln in sys.argv[4].splitlines() if ln.strip()]
 orig_pwd = Path(sys.argv[5])
+default_timeout = int(sys.argv[6])
+overrides = {}
+for ln in sys.argv[7].splitlines():
+    ln = ln.strip()
+    if not ln:
+        continue
+    if "=" not in ln:
+        sys.exit(f"Invalid --app-timeout entry (expected ID=SECONDS): {ln}")
+    k, v = ln.split("=", 1)
+    overrides[k.strip()] = int(v.strip())
 
 corpus = {a["id"]: a for a in json.loads(apps_json_path.read_text(encoding="utf-8"))["apps"]}
 resolved = []
@@ -279,6 +302,7 @@ for item in raw_items:
             "app_name": app_name,
             "host_bundle": str(bundle_path),
             "guest_path": f"/Applications/{app_name}",
+            "timeout_s": overrides.get(app_id, default_timeout),
         }
     )
 
@@ -287,14 +311,12 @@ PY
 
 if [ "$SELF_TESTS" -eq 1 ]; then
     TEST_BINDIR="$GATE_BUILD/apptrace-tests-${ARCH}"
-    if [ ! -x "$TEST_BINDIR/t_normal_exit" ]; then
-        gate_info "Building apptrace synthetic fault tests for $ARCH..."
-        GMAKE=$(command -v gmake 2>/dev/null || echo make)
-        CCACHE_DIR="${CCACHE_DIR:-$GATE_BUILD/ccache}" \
-        CCACHE_TEMPDIR="${CCACHE_TEMPDIR:-/tmp/apptrace-ccache-tmp}" \
-        "$GMAKE" -C "$GATE_ROOT/tools/tests/unittests/apptrace" \
-            TARGET="$ARCH" EDEN_BUILD_DIR="$GATE_BUILD" all
-    fi
+    gate_info "Building apptrace synthetic fault tests for $ARCH..."
+    GMAKE=$(command -v gmake 2>/dev/null || echo make)
+    CCACHE_DIR="${CCACHE_DIR:-$GATE_BUILD/ccache}" \
+    CCACHE_TEMPDIR="${CCACHE_TEMPDIR:-/tmp/apptrace-ccache-tmp}" \
+    "$GMAKE" -C "$GATE_ROOT/tools/tests/unittests/apptrace" \
+        TARGET="$ARCH" EDEN_BUILD_DIR="$GATE_BUILD" all
     [ -x "$TEST_BINDIR/t_normal_exit" ] || gate_die "Missing staged test binaries in $TEST_BINDIR"
 fi
 

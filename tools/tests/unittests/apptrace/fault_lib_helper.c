@@ -1,9 +1,10 @@
-/* SPDX-License-Identifier: MPL-2.0 */
 /*
+ * SPDX-License-Identifier: MPL-2.0
  * Contributor name: Siddharth Upadhyay
  * Contributor email: siddharthu333@gmail.com
  * Year: 2026
- *
+ */
+/*
  * fault_lib_helper.c -- Helper dylib sources for missing-symbol and missing-library tests.
  */
 

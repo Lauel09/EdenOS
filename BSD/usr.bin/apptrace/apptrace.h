@@ -1,4 +1,9 @@
-/* SPDX-License-Identifier: MPL-2.0 */
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
+ */
 /*
  * apptrace.h -- Shared types and interfaces for EdenOS apptrace.
  */
@@ -233,7 +238,7 @@ bool apptrace_syslog_line_matches(const apptrace_session_t *sess, const char *li
 const char *apptrace_fail_kind_str(apptrace_fail_kind_t kind);
 int apptrace_write_meta(const apptrace_session_t *sess);
 int apptrace_generate_report(apptrace_session_t *sess, bool print_to_stdout);
-int apptrace_cmd_summary(const char *report_dir);
+int apptrace_cmd_summary(const char *report_dir, bool reanalyze);
 
 /* zip_export.c */
 int apptrace_cmd_export(const char *report_dir, const char *zip_path);

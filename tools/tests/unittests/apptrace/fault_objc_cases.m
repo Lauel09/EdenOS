@@ -1,9 +1,10 @@
-/* SPDX-License-Identifier: MPL-2.0 */
 /*
+ * SPDX-License-Identifier: MPL-2.0
  * Contributor name: Siddharth Upadhyay
  * Contributor email: siddharthu333@gmail.com
  * Year: 2026
- *
+ */
+/*
  * fault_objc_cases.m -- Synthetic Objective-C fault test programs for apptrace.
  */
 #import <Foundation/Foundation.h>

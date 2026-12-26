@@ -1,4 +1,7 @@
 # SPDX-License-Identifier: MPL-2.0
+# Contributor name: Siddharth Upadhyay
+# Contributor email: siddharthu333@gmail.com
+# Year: 2026
 # Build apptrace synthetic fault test binaries for host, arm64, or amd64.
 # Usage:
 #   gmake -C tools/tests/unittests/apptrace TARGET=host OUTDIR=/tmp/apptrace-tests
@@ -47,7 +50,8 @@ C_CASES := \
 	t_unimpl:CASE_UNIMPL \
 	t_hang:CASE_HANG \
 	t_child_crash:CASE_CHILD_CRASH \
-	t_output_50mb:CASE_OUTPUT_50MB
+	t_output_50mb:CASE_OUTPUT_50MB \
+	t_generic_error_exit0:CASE_GENERIC_ERROR_EXIT0
 
 .PHONY: all clean
 
@@ -59,6 +63,7 @@ all: $(OUTDIR)/t_normal_exit \
      $(OUTDIR)/t_hang \
      $(OUTDIR)/t_child_crash \
      $(OUTDIR)/t_output_50mb \
+     $(OUTDIR)/t_generic_error_exit0 \
      $(OUTDIR)/t_objc_exception \
      $(OUTDIR)/t_unrecognized_selector \
      $(OUTDIR)/t_missing_symbol \

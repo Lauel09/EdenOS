@@ -1,9 +1,10 @@
-/* SPDX-License-Identifier: MPL-2.0 */
 /*
+ * SPDX-License-Identifier: MPL-2.0
  * Contributor name: Siddharth Upadhyay
  * Contributor email: siddharthu333@gmail.com
  * Year: 2026
- *
+ */
+/*
  * fault_c_cases.c -- Synthetic C fault test programs for apptrace.
  * Compile with -DCASE_<NAME> to build each standalone test executable.
  */
@@ -120,6 +121,19 @@ int main(void) {
         printf("LINE %07d %s\n", i, pad);
     }
     fflush(stdout);
+    return 0;
+}
+
+#elif defined(CASE_GENERIC_ERROR_EXIT0)
+int main(void) {
+    printf("starting synthetic tool\n");
+    printf("worker error: failed to open configuration stream\n");
+    fflush(stdout);
+    fprintf(stderr, "startup info: checking assets\n");
+    fprintf(stderr, "Could not find asset 'alpha'\n");
+    fprintf(stderr, "Could not find asset 'beta'\n");
+    fprintf(stderr, "ui error: loading graphical frontend failed.\n");
+    fflush(stderr);
     return 0;
 }
 

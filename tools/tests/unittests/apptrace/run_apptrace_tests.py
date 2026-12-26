@@ -70,17 +70,26 @@ def main():
             print(f"FAIL  {name:28s} ({dt:.2f}s): {exc}")
             failed.append((name, str(exc)))
 
-    # 1. Normal exit + stdout/stderr separation + secret env redaction
+    # 1. Normal exit + stdout/stderr separation + secret env redaction + clean run lists no problems
     def case_normal_exit(out: Path):
         env = os.environ.copy()
         env["TEST_API_TOKEN"] = "supersecret_token_999"
         env["USER_PASSWORD"] = "hunter2_secret_value"
-        r = run_cmd([apptrace, "run", "--out", str(out), str(bindir / "t_normal_exit")], env=env)
+        r = run_cmd([apptrace, "run", "--timeout", "10", "--out", str(out),
+                     str(bindir / "t_normal_exit")], env=env)
         check(r.returncode == 0, f"apptrace exit {r.returncode}: {r.stderr}")
         rj, st = load_report(out)
         check(rj["result"] == "exited", f"expected exited, got {rj['result']}")
+        check(rj.get("exited_on_its_own") is True, f"expected exited_on_its_own=True: {rj}")
+        check(rj.get("exited_within_timeout") is True, f"expected exited_within_timeout=True: {rj}")
+        check("exited on its own within 10s timeout" in st,
+              f"summary did not state self-exit within timeout:\n{st}")
         check(rj["first_failure"] is None, f"unexpected failure: {rj['first_failure']}")
         check(rj["likely_cause"] is None, f"unexpected likely_cause: {rj['likely_cause']}")
+        check(rj.get("possible_problems") == [],
+              f"clean run must list no possible_problems, got {rj.get('possible_problems')}")
+        check("Possible problems" not in st,
+              f"clean run must not print Possible problems section:\n{st}")
         check("No failure found." in st, "summary missing 'No failure found.'")
         check("EDEN_UNIMPL_LOG" in st, "summary missing EDEN_UNIMPL_LOG limitation")
         stdout_log = (out / "stdout.log").read_text()
@@ -325,6 +334,35 @@ def main():
         stderr_log = (out / "stderr.log").read_text(encoding="utf-8", errors="replace")
         check("dyld" in stderr_log.lower(), f"expected dyld trace in stderr.log:\n{stderr_log[:400]}")
 
+    # 16. Generic error lines on stdout/stderr with exit 0 within timeout -> Possible problems (unconfirmed)
+    def case_possible_problems_exit0(out: Path):
+        r = run_cmd([apptrace, "run", "--timeout", "10", "--out", str(out),
+                     str(bindir / "t_generic_error_exit0")])
+        check(r.returncode == 0, f"apptrace exit {r.returncode}: {r.stderr}")
+        rj, st = load_report(out)
+        check(rj["result"] == "exited", f"expected exited, got {rj['result']}")
+        check(rj.get("exited_on_its_own") is True, "expected exited_on_its_own=True")
+        check(rj.get("exited_within_timeout") is True, "expected exited_within_timeout=True")
+        check("exited on its own within 10s timeout" in st,
+              f"summary missing self-exit within timeout note:\n{st}")
+        check(rj["first_failure"] is None, f"expected no confirmed first_failure, got {rj['first_failure']}")
+        check(rj["likely_cause"] is None, "must not guess likely_cause for unconfirmed problems")
+        probs = rj.get("possible_problems", [])
+        check(len(probs) >= 3, f"expected >= 3 possible_problems, got {probs}")
+        check(all(p.get("confirmed") is False for p in probs), f"problems must be confirmed=False: {probs}")
+        check("Possible problems (unconfirmed):" in st, f"summary missing Possible problems section:\n{st}")
+        check(any(p["source_file"] == "stdout.log" and p["source_line"] == 2
+                  and "worker error:" in p["line"] for p in probs),
+              f"stdout.log:2 error missing: {probs}")
+        check(any(p["source_file"] == "stderr.log" and p["source_line"] == 2
+                  and p["count"] == 2 and "Could not find asset" in p["line"] for p in probs),
+              f"deduplicated stderr.log:2 asset error missing: {probs}")
+        check(any(p["source_file"] == "stderr.log" and p["source_line"] == 4
+                  and "loading graphical frontend failed" in p["line"] for p in probs),
+              f"stderr.log:4 frontend error missing: {probs}")
+        check("stdout.log:2" in st and "stderr.log:4" in st,
+              f"summary missing file:line citations:\n{st}")
+
     run_case("01_normal_exit", case_normal_exit)
     run_case("02_error_exit", case_error_exit)
     run_case("03_abort", case_abort)
@@ -340,6 +378,7 @@ def main():
     run_case("13_killed_midrun", case_killed_midrun)
     run_case("14_attach_and_export", case_attach_and_export)
     run_case("15_deep_dyld", case_deep_flag)
+    run_case("16_possible_problems_exit0", case_possible_problems_exit0)
 
     print(f"\nSUMMARY: {len(passed)} passed, {len(failed)} failed (workdir: {work})")
     if failed:
