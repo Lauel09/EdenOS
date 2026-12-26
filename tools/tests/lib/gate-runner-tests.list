@@ -28,3 +28,4 @@ FND-symbol-parity | tools/tests/apitests/foundation/foundation_symbol_parity_tes
 FND-nsfilemanager-ubiquity | tools/tests/unittests/nsfilemanager_ubiquity_test.m | Foundation | 120
 CF-cfurl-bridge | tools/tests/apitests/corefoundation/cfurl_bridge_test.m | CoreFoundation Foundation | 120
 CORESERVICES-nsuseractivity-reexport | tools/tests/apitests/coreservices/nsuseractivity_reexport_test.m | CoreServices Foundation | 120
+CG-gstate-restore | tools/tests/apitests/coregraphics/cgcontext_gstate_restore_test.m | CoreGraphics Foundation | 120

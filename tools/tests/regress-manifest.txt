@@ -445,3 +445,4 @@ tier1 | FND-symbol-parity | arm64 | sh tools/tests/lib/gate-runner.sh --arch {AR
 tier1 | FND-nsfilemanager-ubiquity | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} FND-nsfilemanager-ubiquity
 tier1 | CF-cfurl-bridge | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} CF-cfurl-bridge
 tier1 | CORESERVICES-nsuseractivity-reexport | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} CORESERVICES-nsuseractivity-reexport
+tier1 | CG-gstate-restore | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} CG-gstate-restore
