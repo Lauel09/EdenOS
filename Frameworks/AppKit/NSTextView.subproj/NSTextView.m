@@ -233,7 +233,9 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 -initWithFrame:(NSRect)frame {
     NSTextStorage   *storage=[[NSTextStorage new] autorelease];
     NSLayoutManager *layout=[[NSLayoutManager new] autorelease];
-    NSTextContainer *container=[[[NSTextContainer alloc] initWithContainerSize:frame.size] autorelease];
+    NSTextContainer *container=[[[NSTextContainer alloc] initWithContainerSize:NSMakeSize(frame.size.width, 1e7)] autorelease];
+    [container setWidthTracksTextView:YES];
+    [container setHeightTracksTextView:NO];
 
     [storage addLayoutManager:layout];
     [layout addTextContainer:container];
@@ -2362,12 +2364,10 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 
 -(void)setHorizontallyResizable:(BOOL)flag {
     _isHorizontallyResizable=flag;
-    [_textContainer setWidthTracksTextView:flag];
 }
 
 -(void)setVerticallyResizable:(BOOL)flag {
     _isVerticallyResizable=flag;
-    [_textContainer setHeightTracksTextView:flag];
 }
 
 -(void)setMaxSize:(NSSize)size {
@@ -2412,29 +2412,20 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
     size.width+=_textContainerInset.width*2;
     size.height+=_textContainerInset.height*2;
 
+    NSClipView *clipView=[[self superview] isKindOfClass:[NSClipView class]]
+        ? (NSClipView *)[self superview]
+        : nil;
+
     if(![self isHorizontallyResizable])
         size.width=[self frame].size.width;
-    else
-        size.width=MAX([self frame].size.width,size.width);
+    else if(clipView!=nil && size.width<[clipView bounds].size.width)
+        size.width=[clipView bounds].size.width;
 
     if(![self isVerticallyResizable])
         size.height=[self frame].size.height;
-    else {
+    else if(clipView!=nil && size.height<[clipView bounds].size.height)
+        size.height=[clipView bounds].size.height;
 
-        NSClipView *clipView=(NSClipView *)[self superview];
-
-        if([clipView isKindOfClass:[NSClipView class]]){
-            // if we're in a clip view we should at be at least as big as the clip view
-            if(size.height<[clipView bounds].size.height)
-                size.height=[clipView bounds].size.height;
-            if(size.width<[clipView bounds].size.width)
-                size.width=[clipView bounds].size.width;
-        }
-        else {
-            // we should at least be our frame size if we're not in a clip view
-            size.height=MAX([self frame].size.height,size.height);
-        }
-    }
     if([self isHorizontallyResizable] || [self isVerticallyResizable])
         [self setFrameSize:size];
 }
@@ -2637,19 +2628,14 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
     if([superview isKindOfClass:[NSClipView class]]){
         NSSize clipSize=[superview bounds].size;
         NSRect frame=[self frame];
-        BOOL changed=NO;
-        if(clipSize.width>0.0 && frame.size.width!=clipSize.width){
+        if(![self isHorizontallyResizable] && clipSize.width>0.0 && frame.size.width!=clipSize.width){
             frame.size.width=clipSize.width;
-            changed=YES;
-        }
-        if(clipSize.height>0.0 && frame.size.height<clipSize.height){
-            frame.size.height=clipSize.height;
-            changed=YES;
-        }
-        if(changed)
             [self setFrame:frame];
-        else
+        } else {
             [self _configureTextContainerSize];
+        }
+        if([self isHorizontallyResizable] || [self isVerticallyResizable])
+            [self sizeToFit];
     }
 }
 
