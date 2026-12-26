@@ -10,7 +10,10 @@
 # it links against this dylib and needs no iconv/libxml2 of its own.
 
 all:
-	sh ${.CURDIR}/../../../tools/tests/C2-build.sh libarchive
+	TARGET_ARCH=${TARGET_ARCH} ROOT_SOURCE_DIR=${ROOT_SOURCE_DIR} \
+	ROOT_BINARY_DIR=${ROOT_BINARY_DIR} SYSROOT_DIR=${SYSROOT_DIR} \
+	EDEN_SDKROOT=${EDEN_SDKROOT} TOOLCHAIN=${TOOLCHAIN} \
+	bash ${.CURDIR}/../../../tools/tests/legacy/C2-build.sh libarchive
 
 # world's subdir phase calls these on every SUBDIR; the build above installs
 # straight into SYSROOT_DIR, so they are no-ops here.

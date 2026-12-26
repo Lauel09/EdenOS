@@ -116,6 +116,8 @@
 #define CA_WIN_ATTR_OPAQUE (1u << 2)
 #define CA_WIN_ATTR_TITLED (1u << 3)
 #define CA_WIN_ATTR_MENUBAR_EXTRA (1u << 4)
+/* Window is click-through (AppKit ignoresMouseEvents, tooltips, drag images). */
+#define CA_WIN_ATTR_IGNORES_MOUSE_EVENTS (1u << 5)
 
 /* Window manager actions (CA_MSG_WIN_WM_ACTION) */
 #define CA_WM_ACT_MINIMIZE 1u
@@ -343,6 +345,7 @@ typedef struct ca_msg_win_set_attrs_req {
     float alpha;
     int32_t level;
     uint32_t opaque;
+    uint32_t ignores_mouse_events;
 } ca_msg_win_set_attrs_req_t;
 
 typedef struct ca_msg_win_flush_req {

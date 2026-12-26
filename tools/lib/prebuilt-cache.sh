@@ -137,7 +137,7 @@ _prebuilt_extract() (
 
 # Published archives whose recipe hash changed although their output did not.
 # The table lives outside every hashed recipe input.
-EDEN_PREBUILT_ALIASES=${EDEN_PREBUILT_ALIASES:-${ROOT:-${EDEN_ROOT:-}}/tools/lib/prebuilt-aliases.txt}
+EDEN_PREBUILT_ALIASES=${EDEN_PREBUILT_ALIASES:-${ROOT:-${EDEN_ROOT:-${ROOT_SOURCE_DIR:-}}}/tools/lib/prebuilt-aliases.txt}
 
 _prebuilt_alias() {
     [ -f "$EDEN_PREBUILT_ALIASES" ] || return 0

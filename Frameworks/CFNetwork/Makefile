@@ -57,16 +57,38 @@ LDFLAGS += -Wl,-reexported_symbols_list,${.CURDIR}/CFNetwork.reexports \
 	${FOUNDATION_LIB}
 .endif
 
-fmwk-install-hook:
+fmwk-install-hook: .PHONY
 .for dir in ${EDEN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/
-	mkdir -p ${dir}
-	rm -rf ${dir}${FRAMEWORK}.framework
-	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${dir}
+	@dir='${dir}'; \
+	fw='${FRAMEWORK}.framework'; \
+	stage="$${dir}.${FRAMEWORK}.stage.$$$$"; \
+	old="$${dir}.${FRAMEWORK}.old.$$$$"; \
+	set -eu; \
+	mkdir -p "$${dir}"; \
+	rm -rf "$${stage}" "$${old}"; \
+	if ! cp -Rf "${.OBJDIR}/$${fw}" "$${stage}"; then \
+		rm -rf "$${stage}"; \
+		exit 1; \
+	fi; \
+	if [ -e "$${dir}$${fw}" ] || [ -L "$${dir}$${fw}" ]; then \
+		if ! mv "$${dir}$${fw}" "$${old}"; then \
+			rm -rf "$${stage}"; \
+			exit 1; \
+		fi; \
+	fi; \
+	if ! mv "$${stage}" "$${dir}$${fw}"; then \
+		if [ -e "$${old}" ] && [ ! -e "$${dir}$${fw}" ]; then \
+			mv "$${old}" "$${dir}$${fw}" || true; \
+		fi; \
+		rm -rf "$${stage}"; \
+		exit 1; \
+	fi; \
+	rm -rf "$${old}"
 .endfor
 
 cfnetwork-reexports: .PHONY
 	rm -rf ${.OBJDIR}/${FRAMEWORK}.framework
-	${MAKE} -C ${.CURDIR} all fmwk-install-hook
+	${MAKE} -C ${.CURDIR} all
 
 # libcurl (and curl/curl.h) must be staged in the sysroot before compiling.
 .if !exists(${SYSROOT_DIR}/usr/lib/libcurl.dylib) || !exists(${SYSROOT_DIR}/usr/include/curl/curl.h)

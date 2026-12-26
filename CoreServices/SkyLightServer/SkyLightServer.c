@@ -47,6 +47,7 @@ extern int proc_name(int pid, void *buffer, uint32_t buffersize);
 #include "SLHotkeyWire.h"
 #include "SLSpaceWire.h"
 #include "SLWireCheck.h"
+#include "SLRegionWire.h"
 #include "SLFocusPolicy.h"
 
 /* Structured unified logging (libsystem_trace -> /var/run/logd.sock) */
@@ -192,6 +193,7 @@ struct swin {
     uint32_t resize_seq;
     int64_t resize_pin_until_ns;
     int menubar_extra;
+    int ignores_mouse_events;
     int32_t backdrop_material;
     int32_t backdrop_appearance;
     float backdrop_blur_radius;
@@ -204,6 +206,7 @@ struct swin {
     int32_t shadow_offset_y;
     int32_t shadow_flags;
     int accepts_drag;
+    uint32_t content_rev; /* bumps when the backing surface content changes */
     char title[CA_TITLE_MAX];
     IOSurfaceRef surface; /* client IOSurface backing store (retained) */
 };
@@ -623,6 +626,7 @@ static void wm_collect_winlist_sources_locked(sls_winlist_source_t out[MAX_WIN])
             .minimized = s->minimized,
             .closed_by_wm = s->closed_by_wm,
             .menubar_extra = s->menubar_extra,
+            .ignores_mouse_events = s->ignores_mouse_events,
             .has_surface = (s->surface != NULL) ? 1 : 0,
             .level = s->level,
             .titled = s->titled,
@@ -644,6 +648,8 @@ static struct swin *dnd_hit_test_locked(int32_t x, int32_t y) {
     for (int i = 0; i < MAX_WIN; i++) {
         struct swin *s = &g_wins[i];
         if (!s->used || !s->onscreen || s->minimized || s->closed_by_wm)
+            continue;
+        if (s->ignores_mouse_events)
             continue;
         if (s->conn == NULL || s->conn->dead || s->conn->drag_port == MACH_PORT_NULL)
             continue;
@@ -1160,32 +1166,58 @@ static void sconn_release(struct sconn *c) {
         free(c);
 }
 
+static int resolve_win_shadow_locked(const struct swin *s, int focused, sl_shadow_params_t *out) {
+    int has_backdrop = s->backdrop_material > SL_BACKDROP_MATERIAL_NONE &&
+                       s->backdrop_material <= SL_BACKDROP_MATERIAL_FULLSCREEN_UI;
+    return sl_shadow_resolve_window(focused, s->titled, s->opaque, has_backdrop, s->shadow_custom,
+                                    s->shadow_std_dev, s->shadow_density, s->shadow_offset_x,
+                                    s->shadow_offset_y, s->shadow_flags, out);
+}
+
+static void mark_win_dirty_params_locked(const struct swin *s, const sl_shadow_params_t *sh) {
+    ca_dirty_rect_t r;
+    ca_window_visual_bounds_shadow(s->x, s->y, s->w, s->h, s->titled, sh, &r);
+    ca_damage_mark_rect(r.x0, r.y0, r.x1, r.y1);
+}
+
+static void mark_win_shadow_dirty_locked(const struct swin *s) {
+    if (s == NULL)
+        return;
+    sl_shadow_params_t sh;
+    int has_shadow = resolve_win_shadow_locked(s, s->wid == g_focused_wid, &sh);
+    mark_win_dirty_params_locked(s, has_shadow ? &sh : NULL);
+}
+
 static int win_has_shadow_locked(const struct swin *s) {
     if (s == NULL)
         return 0;
-    return (s->titled || s->backdrop_material > SL_BACKDROP_MATERIAL_NONE ||
-            (s->shadow_custom && s->shadow_std_dev > 0.0f && s->shadow_density > 0.0f));
+    sl_shadow_params_t sh;
+    return resolve_win_shadow_locked(s, s->wid == g_focused_wid, &sh);
 }
 
 static void mark_win_dirty_locked(const struct swin *s) {
     if (s == NULL)
         return;
-    ca_dirty_rect_t r;
-    ca_window_visual_bounds_ex(s->x, s->y, s->w, s->h, s->titled, win_has_shadow_locked(s), &r);
-    ca_damage_mark_rect(r.x0, r.y0, r.x1, r.y1);
+    mark_win_shadow_dirty_locked(s);
 }
 
 /* P1-LIVE-67: Atomically damage the union of old and new visual bounds (including
  * titlebar + shadow margins) after updating window geometry, preventing the 60 Hz
- * compositor from draining only the old rect between two separate damage calls. */
+ * compositor from draining only the old rect between two separate damage calls.
+ * Live drags keep the shadow visible and damage both old and new shadow bounds. */
 static void mark_win_move_dirty_locked(const struct swin *s, int32_t old_x, int32_t old_y,
                                        int32_t old_w, int32_t old_h) {
     if (s == NULL)
         return;
-    int has_shadow = win_has_shadow_locked(s);
+    sl_shadow_params_t sh;
+    int has_shadow = 0;
+    if (win_has_shadow_locked(s))
+        has_shadow = resolve_win_shadow_locked(s, s->wid == g_focused_wid, &sh);
     ca_dirty_rect_t old_r, new_r;
-    ca_window_visual_bounds_ex(old_x, old_y, old_w, old_h, s->titled, has_shadow, &old_r);
-    ca_window_visual_bounds_ex(s->x, s->y, s->w, s->h, s->titled, has_shadow, &new_r);
+    ca_window_visual_bounds_shadow(old_x, old_y, old_w, old_h, s->titled, has_shadow ? &sh : NULL,
+                                   &old_r);
+    ca_window_visual_bounds_shadow(s->x, s->y, s->w, s->h, s->titled, has_shadow ? &sh : NULL,
+                                   &new_r);
     int32_t ux0 = (old_r.x0 < new_r.x0) ? old_r.x0 : new_r.x0;
     int32_t uy0 = (old_r.y0 < new_r.y0) ? old_r.y0 : new_r.y0;
     int32_t ux1 = (old_r.x1 > new_r.x1) ? old_r.x1 : new_r.x1;
@@ -1199,6 +1231,25 @@ static void mark_win_content_dirty_locked(const struct swin *s) {
     if (s == NULL || s->w <= 0 || s->h <= 0)
         return;
     ca_damage_mark_rect(s->x, s->y, s->x + s->w, s->y + s->h);
+}
+
+static int win_uses_content_alpha_shape_locked(const struct swin *s) {
+    int has_backdrop = s->backdrop_material > SL_BACKDROP_MATERIAL_NONE &&
+                       s->backdrop_material <= SL_BACKDROP_MATERIAL_FULLSCREEN_UI;
+    return sl_shadow_uses_alpha_shape(s->titled, s->opaque, has_backdrop, s->backdrop_corner_radius,
+                                      0.0f);
+}
+
+/* Content changes on a content-alpha-shaped window also change its exterior
+ * shadow/rim silhouette, so damage the full shadow support bounds. */
+static void mark_win_content_or_shape_shadow_dirty_locked(const struct swin *s) {
+    if (s == NULL)
+        return;
+    if (win_uses_content_alpha_shape_locked(s)) {
+        mark_win_shadow_dirty_locked(s);
+        return;
+    }
+    mark_win_content_dirty_locked(s);
 }
 
 static void mark_win_controls_dirty_locked(const struct swin *s, int tb_h, int smul) {
@@ -1265,10 +1316,18 @@ static void mark_focus_transition_locked(uint32_t old_fwid, uint32_t new_fwid) {
         return;
     struct swin *ow = old_fwid ? swin_find(old_fwid) : NULL;
     struct swin *nw = new_fwid ? swin_find(new_fwid) : NULL;
-    if (ow != NULL && ow->onscreen)
-        mark_win_dirty_locked(ow);
-    if (nw != NULL && nw->onscreen)
-        mark_win_dirty_locked(nw);
+    struct swin *windows[2] = {ow, nw};
+    for (int i = 0; i < 2; i++) {
+        struct swin *w = windows[i];
+        if (w == NULL || !w->onscreen)
+            continue;
+        /* Focus changes style and bounds: damage the union of both states. */
+        for (int focused = 0; focused <= 1; focused++) {
+            sl_shadow_params_t sh;
+            int has_shadow = resolve_win_shadow_locked(w, focused, &sh);
+            mark_win_dirty_params_locked(w, has_shadow ? &sh : NULL);
+        }
+    }
     /* Damage only the left app-menu band of the top menu bar (clamped to display width) */
     uint32_t dw = 0, dh = 0;
     ca_render_server_get_display_size(&dw, &dh);
@@ -1344,6 +1403,8 @@ static int wm_modal_grab_point_in_owner_locked(int32_t x, int32_t y, const struc
     for (int i = 0; i < MAX_WIN; i++) {
         struct swin *w = &g_wins[i];
         if (!w->used || !w->onscreen || w->minimized || w->closed_by_wm)
+            continue;
+        if (w->ignores_mouse_events)
             continue;
         if (w->conn != owner)
             continue;
@@ -1725,28 +1786,32 @@ static struct swin *swin_find(uint32_t wid) {
     return NULL;
 }
 
-/* First OOL payload of a complex request is the serialized bounded region:
- * 80000000, 2, y0, 4, x0, x1, y1, 2, 7fffffff (host fact, single rect). */
-static void region_from_msg(mach_msg_header_t *h, int *x, int *y, int *w, int *ht) {
+/* First OOL payload of a complex request is the serialized bounded region.
+ * Validate the whole stream against the received OOL byte count and never
+ * read past that size; derive the union bounds across all bands. */
+static int region_from_msg(mach_msg_header_t *h, int *x, int *y, int *w, int *ht) {
     *x = *y = *w = *ht = 0;
-    if (!(h->msgh_bits & MACH_MSGH_BITS_COMPLEX))
-        return;
+    if (h == NULL || !(h->msgh_bits & MACH_MSGH_BITS_COMPLEX))
+        return 0;
+    if (h->msgh_size < 44u) /* header + descriptor count + one 4-word OOL descriptor */
+        return 0;
     uint32_t *mw = (uint32_t *)h;
-    if (mw[6] < 1)
-        return;
+    if (mw[6] < 1u)
+        return 0;
     uint64_t addr = (uint64_t)mw[7] | ((uint64_t)mw[8] << 32);
     if (addr == 0)
-        return;
-    uint32_t *p = (uint32_t *)(uintptr_t)addr;
-    /* OOL byte count is descriptor word 3 (LP64: address 2 words, flags, size);
-     * the empty region (12 B) has no bounds. */
-    if (p[0] != 0x80000000u || mw[10] < 36)
-        return;
-    int y0 = (int)p[2], x0 = (int)p[4], x1 = (int)p[5], y1 = (int)p[6];
-    *x = x0;
-    *y = y0;
-    *w = x1 - x0;
-    *ht = y1 - y0;
+        return 0;
+    size_t size = (size_t)mw[10];
+    if (size < 12u)
+        return 0;
+    int32_t bounds[4];
+    if (!sl_region_wire_parse((const void *)(uintptr_t)addr, size, NULL, NULL, bounds))
+        return 0;
+    *x = bounds[0];
+    *y = bounds[1];
+    *w = bounds[2] - bounds[0];
+    *ht = bounds[3] - bounds[1];
+    return 1;
 }
 
 static void reply_retcode(mach_port_t reply_port, int req_id, int ret) {
@@ -1797,7 +1862,10 @@ static void handle_30263(mach_port_t reply_port, mach_msg_header_t *h, struct sc
         return;
     }
     int x, y, w, ht;
-    region_from_msg(h, &x, &y, &w, &ht);
+    if (!region_from_msg(h, &x, &y, &w, &ht)) {
+        reply_retcode(reply_port, 30263, SL_WIRE_ERR_BAD_ARGS);
+        return;
+    }
     mach_port_t wp = MACH_PORT_NULL;
     uint32_t wid = 0;
     pthread_mutex_lock(&g_wlock);
@@ -1892,6 +1960,7 @@ size_t sls_collect_visible_windows(ca_window_snapshot_t *out, size_t max_count) 
             out[n].shadow_offset_x = g_wins[i].shadow_offset_x;
             out[n].shadow_offset_y = g_wins[i].shadow_offset_y;
             out[n].shadow_flags = g_wins[i].shadow_flags;
+            out[n].content_rev = g_wins[i].content_rev;
             memcpy(out[n].title, g_wins[i].title, CA_TITLE_MAX);
             out[n].title[CA_TITLE_MAX - 1] = '\0';
             out[n].surface = (IOSurfaceRef)CFRetain(g_wins[i].surface);
@@ -2825,7 +2894,10 @@ static void handle_30242(mach_port_t reply_port, mach_msg_header_t *h, struct sc
         return;
     }
     int x, y, w, ht;
-    region_from_msg(h, &x, &y, &w, &ht);
+    if (!region_from_msg(h, &x, &y, &w, &ht)) {
+        reply_retcode(reply_port, 30242, SL_WIRE_ERR_BAD_ARGS);
+        return;
+    }
     uint32_t wid;
     int dirty = 0;
     /* Two OOL descriptors precede the inline 0,1,wid,offx,offy,0x24,0. */
@@ -3324,8 +3396,13 @@ static void handle_win_set_surface(mach_port_t reply_port, mach_msg_header_t *h)
     wm_winlist_snapshot_locked(&wl_before);
     int old_titled = s->titled;
     int32_t old_y = s->y;
+    sl_shadow_params_t old_sh;
+    int old_has_shadow =
+        s->onscreen ? resolve_win_shadow_locked(s, s->wid == g_focused_wid, &old_sh) : 0;
     old_surf = s->surface;
     s->surface = surf;
+    if (old_surf != surf)
+        s->content_rev++;
     if (surf != NULL) {
         s->resize_pin_until_ns = 0;
         rep.surface_id = (uint32_t)IOSurfaceGetID(surf);
@@ -3338,6 +3415,8 @@ static void handle_win_set_surface(mach_port_t reply_port, mach_msg_header_t *h)
                 snprintf(s->title, CA_TITLE_MAX, "Alacritty");
         }
         s->y = sls_clamp_win_y(s->y, s->w, s->h, s->titled, s->menubar_extra, s->level);
+        if (old_titled != s->titled || old_y != s->y)
+            mark_win_dirty_params_locked(s, old_has_shadow ? &old_sh : NULL);
     }
     if (s->onscreen) {
         if (s->level >= CA_SHIELDING_WINDOW_LEVEL && surf != NULL)
@@ -3345,7 +3424,7 @@ static void handle_win_set_surface(mach_port_t reply_port, mach_msg_header_t *h)
         wm_recompute_focus_locked();
         if (old_surf != NULL && surf != NULL && old_titled == s->titled && old_y == s->y &&
             old_fwid == g_focused_wid) {
-            mark_win_content_dirty_locked(s);
+            mark_win_content_or_shape_shadow_dirty_locked(s);
         } else if (old_y != s->y) {
             mark_win_move_dirty_locked(s, s->x, old_y, s->w, s->h);
         } else {
@@ -3420,9 +3499,17 @@ static void handle_win_set_attrs(mach_port_t reply_port, mach_msg_header_t *h) {
         if (req->mask & CA_WIN_ATTR_OPAQUE) {
             int op = req->opaque ? 1 : 0;
             if (s->opaque != op) {
+                /* The shadow may disappear or change style: damage the old bounds too. */
+                if (s->onscreen && s->surface != NULL)
+                    mark_win_dirty_locked(s);
                 s->opaque = op;
                 changed = 1;
             }
+        }
+        if (req->mask & CA_WIN_ATTR_IGNORES_MOUSE_EVENTS) {
+            /* Click-through state affects input routing only, not visual output
+             * or the observable window-list snapshot. */
+            s->ignores_mouse_events = req->ignores_mouse_events ? 1 : 0;
         }
         int32_t clamped_y =
             sls_clamp_win_y(s->y, s->w, s->h, s->titled, s->menubar_extra, s->level);
@@ -3813,7 +3900,11 @@ static void handle_win_flush(mach_port_t reply_port, mach_msg_header_t *h) {
             found = 1;
             is_shield_or_login = (s->level >= 1000);
             if (s->onscreen && s->surface != NULL) {
-                if (req->dirty_w > 0 && req->dirty_h > 0) {
+                s->content_rev++;
+                if (win_uses_content_alpha_shape_locked(s)) {
+                    mark_win_shadow_dirty_locked(s);
+                    dirty = 1;
+                } else if (req->dirty_w > 0 && req->dirty_h > 0) {
                     int32_t dx0 = s->x + req->dirty_x;
                     int32_t dy0 = s->y + req->dirty_y;
                     int32_t dx1 = dx0 + req->dirty_w;
@@ -5520,6 +5611,8 @@ static struct swin *wm_hit_test_locked(int px, int py, int *out_part) {
         if (!sls_window_is_hittable(w->used, w->onscreen, w->minimized, w->closed_by_wm,
                                     w->surface != NULL))
             continue;
+        if (w->ignores_mouse_events)
+            continue;
         if (shield != NULL && w->level < CA_SHIELDING_WINDOW_LEVEL)
             continue;
         if (!sls_window_input_rect_contains(px, py, w->x, w->y, w->has_input_rect, w->input_x,
@@ -5852,7 +5945,7 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
                         g_grab_conn = hit->conn;
                         g_drag_off_x = nx - hit->x;
                         g_drag_off_y = ny - hit->y;
-                        mark_win_dirty_locked(hit);
+                        mark_win_shadow_dirty_locked(hit);
                         dirty = 1;
                         suppress_delivery = 1;
                         fprintf(stderr, "W7SKY wm drag-start wid=%u at (%d,%d) origin=(%d,%d)\n",
@@ -6162,13 +6255,13 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
             }
             if (g_drag_wid != 0) {
                 struct swin *dw = swin_find(g_drag_wid);
+                g_drag_wid = 0;
                 if (dw != NULL) {
                     fprintf(stderr, "W7SKY wm drag-end wid=%u origin=(%d,%d)\n", dw->wid, dw->x,
                             dw->y);
-                    mark_win_dirty_locked(dw);
+                    mark_win_shadow_dirty_locked(dw);
                     dirty = 1;
                 }
-                g_drag_wid = 0;
                 suppress_delivery = 1;
             }
             if (!was_wm_drag && !was_wm_resize && (g_grab_wid != 0 || grab_conn != NULL)) {

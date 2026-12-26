@@ -16,6 +16,7 @@
  */
 #include <sys/types.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <mach/mach.h>
 #include <CoreFoundation/CFArray.h>
 #include <CoreGraphics/CGGeometry.h>
@@ -191,6 +192,9 @@ typedef void *CGSRegionEnumeratorRef;
 
 extern int SLSNewRegionWithRect(const CGRect *, CGSRegionRef *);
 extern int SLSNewEmptyRegion(CGSRegionRef *);
+extern int SLSRegionCreateWithBytes(const void *, size_t, CGSRegionRef *);
+extern const void *SLSRegionGetDataBytePtr(CGSRegionRef);
+extern size_t SLSRegionGetDataLength(CGSRegionRef);
 extern int SLSReleaseRegion(CGSRegionRef);
 extern int SLSRegionRetain(CGSRegionRef);
 extern int SLSRegionIsEmpty(CGSRegionRef);
@@ -367,6 +371,24 @@ CGSRegionRef CGRegionCreateWithRect(CGRect rect)
     if (SLSNewEmptyRegion(&region) == 0)
         return region;
     return NULL;
+}
+
+CGSRegionRef CGRegionCreateWithBytes(const void *bytes, size_t length)
+{
+    CGSRegionRef region = NULL;
+    if (SLSRegionCreateWithBytes(bytes, length, &region) == 0 && region != NULL)
+        return region;
+    return NULL;
+}
+
+const void *CGRegionGetDataBytePtr(CGSRegionRef region)
+{
+    return SLSRegionGetDataBytePtr(region);
+}
+
+size_t CGRegionGetDataLength(CGSRegionRef region)
+{
+    return SLSRegionGetDataLength(region);
 }
 
 int CGSSetWindowCaptureExcludeShape(CGSConnectionID cid, CGSWindowID wid,

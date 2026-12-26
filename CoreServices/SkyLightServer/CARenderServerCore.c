@@ -318,30 +318,32 @@ int ca_damage_has_pending(void) {
     return v;
 }
 
-/* Visual bounds include titlebar, 1px specular rim, and two-layer ambient+contact drop shadow */
-#define CA_SHADOW_MARGIN_L 48
-#define CA_SHADOW_MARGIN_R 48
-#define CA_SHADOW_MARGIN_T 32
-#define CA_SHADOW_MARGIN_B 60
-
-void ca_window_visual_bounds_ex(int32_t x, int32_t y, int32_t w, int32_t h, int titled,
-                                int has_shadow, ca_dirty_rect_t *out) {
+/* Visual bounds include titlebar, rims and the resolved shadow support. */
+void ca_window_visual_bounds_shadow(int32_t x, int32_t y, int32_t w, int32_t h, int titled,
+                                    const sl_shadow_params_t *shadow, ca_dirty_rect_t *out) {
     if (out == NULL)
         return;
     int32_t tb_h = ca_scaled_titlebar_h(g_disp.backing_scale);
     int32_t top_y = titled ? (y - tb_h) : y;
-    if (titled || has_shadow) {
-        int32_t smul = (g_disp.backing_scale >= 1.5f) ? 2 : 1;
-        out->x0 = x - CA_SHADOW_MARGIN_L * smul;
-        out->y0 = top_y - CA_SHADOW_MARGIN_T * smul;
-        out->x1 = x + w + CA_SHADOW_MARGIN_R * smul;
-        out->y1 = y + h + CA_SHADOW_MARGIN_B * smul;
-    } else {
-        out->x0 = x;
-        out->y0 = top_y;
-        out->x1 = x + w;
-        out->y1 = y + h;
+    int32_t full_h = titled ? (h + tb_h) : h;
+    sl_clip_rect_t b;
+    sl_shadow_bounds(shadow, g_disp.backing_scale, x, top_y, w, full_h, &b);
+    out->x0 = b.x0;
+    out->y0 = b.y0;
+    out->x1 = b.x1;
+    out->y1 = b.y1;
+}
+
+void ca_window_visual_bounds_ex(int32_t x, int32_t y, int32_t w, int32_t h, int titled,
+                                int has_shadow, ca_dirty_rect_t *out) {
+    sl_shadow_params_t p;
+    if (has_shadow) {
+        if (titled)
+            sl_shadow_default_params(1, &p);
+        else
+            sl_shadow_default_params_style(SL_SHADOW_STYLE_BORDERLESS_PANEL, 1, &p);
     }
+    ca_window_visual_bounds_shadow(x, y, w, h, titled, has_shadow ? &p : NULL, out);
 }
 
 void ca_window_visual_bounds(int32_t x, int32_t y, int32_t w, int32_t h, int titled,
@@ -2882,27 +2884,32 @@ static void composite_window_in_clip_locked(uint8_t *base, size_t bpr, struct ca
         return;
     int has_backdrop = (win->backdrop_material > SL_BACKDROP_MATERIAL_NONE &&
                         win->backdrop_material <= SL_BACKDROP_MATERIAL_FULLSCREEN_UI);
-    int has_shadow =
-        (win->titled || has_backdrop ||
-         (win->shadow_custom && win->shadow_std_dev > 0.0f && win->shadow_density > 0.0f));
-    ca_dirty_rect_t wb;
-    ca_window_visual_bounds_ex(win->x, win->y, win->w, win->h, win->titled, has_shadow, &wb);
-    struct ca_clip wclip = clip_intersect(dirty, (struct ca_clip){wb.x0, wb.y0, wb.x1, wb.y1});
-    if (wclip.x0 >= wclip.x1 || wclip.y0 >= wclip.y1)
-        return;
-
-    sl_clip_rect_t sl_dirty = {dirty.x0, dirty.y0, dirty.x1, dirty.y1};
+    sl_shadow_params_t sh_params;
+    int has_shadow = sl_shadow_resolve_window(win->focused, win->titled, win->opaque, has_backdrop,
+                                              win->shadow_custom, win->shadow_std_dev,
+                                              win->shadow_density, win->shadow_offset_x,
+                                              win->shadow_offset_y, win->shadow_flags, &sh_params);
     int32_t tb_h = ca_scaled_titlebar_h(g_disp.backing_scale);
     int32_t fx = win->x;
     int32_t fy = win->titled ? (win->y - tb_h) : win->y;
     int32_t fw = win->w;
     int32_t fh = win->titled ? (win->h + tb_h) : win->h;
+    ca_dirty_rect_t wb;
+    ca_window_visual_bounds_shadow(win->x, win->y, win->w, win->h, win->titled,
+                                   has_shadow ? &sh_params : NULL, &wb);
+    struct ca_clip wclip = clip_intersect(dirty, (struct ca_clip){wb.x0, wb.y0, wb.x1, wb.y1});
+    if (wclip.x0 >= wclip.x1 || wclip.y0 >= wclip.y1)
+        return;
+
+    sl_clip_rect_t sl_dirty = {dirty.x0, dirty.y0, dirty.x1, dirty.y1};
     float cr = sl_backdrop_resolve_corner_radius(
         win->backdrop_material, win->backdrop_corner_radius, win->titled, g_disp.backing_scale);
     cr = ca_resolve_window_corner_radius_px(
-        cr, win->backdrop_corner_radius, win->titled, win->menubar_extra, win->level, win->w,
-        win->h, g_disp.width, g_disp.height, desk ? desk->theme_family : SL_HARMONY_THEME_MODERN,
-        g_disp.backing_scale);
+        cr, win->backdrop_corner_radius, win->titled, win->opaque, win->backdrop_material,
+        win->menubar_extra, win->level, win->w, win->h, g_disp.width, g_disp.height,
+        desk ? desk->theme_family : SL_HARMONY_THEME_MODERN, g_disp.backing_scale);
+    int alpha_shape = sl_shadow_uses_alpha_shape(win->titled, win->opaque, has_backdrop,
+                                                 win->backdrop_corner_radius, cr);
     int eff_dark = (win->backdrop_appearance == SL_BACKDROP_APPEARANCE_LIGHT)  ? 0
                    : (win->backdrop_appearance == SL_BACKDROP_APPEARANCE_DARK) ? 1
                                                                                : desk->dark_mode;
@@ -2910,9 +2917,9 @@ static void composite_window_in_clip_locked(uint8_t *base, size_t bpr, struct ca
     uint64_t avg_frame_us = ca_perf_counters_avg_us(&g_disp.perf);
     int interactive_op = (win->dragging || win->resizing);
 
-    /* Adaptive fast shadow during active drag/resize at 2x HiDPI (or x86_64 TCG):
-     * uses O(border) 9-slice LUT shadow while dragging to keep 2560x1600 frames
-     * under 16.67ms (60Hz), then repaints full two-layer SDF shadow at rest. */
+    /* Adaptive fast backdrop tint during active drag/resize at 2x HiDPI (or
+     * x86_64 TCG): keeps drag frames fast while the cached Gaussian shadow
+     * stays visible and moves with the window. */
     int tcg_fast =
         (interactive_op && (g_disp.backing_scale >= 1.5f || g_disp.perf.last_us > 12000ULL ||
                             (g_disp.perf.frames >= 3ULL && avg_frame_us > 12000ULL)));
@@ -2981,34 +2988,29 @@ static void composite_window_in_clip_locked(uint8_t *base, size_t bpr, struct ca
         }
     }
 
-    /* C. Reference shadow model rendered above the window: gaussian shape shadow
-     * with vertical offset, outer rim cut by window alpha and white inner rim. */
+    /* C. Reference shadow model rendered above the window: Gaussian sigma shadow
+     * with vertical offset, 1px dark outer rim, 2px (at 2x) bright inner rim,
+     * all scaled by window alpha. */
     if (has_shadow) {
-        sl_shadow_params_t sh_params;
-        sl_shadow_default_params(win->focused, &sh_params);
-        if (win->shadow_custom) {
-            sh_params.custom = 1;
-            sh_params.std_dev = win->shadow_std_dev;
-            sh_params.density = win->shadow_density;
-            sh_params.offset_x = win->shadow_offset_x;
-            sh_params.offset_y = win->shadow_offset_y;
-        }
-        sh_params.flags = win->shadow_flags;
-        sl_draw_window_shadow_bgra(base, g_disp.width, g_disp.height, (uint32_t)bpr, sl_dirty, fx,
-                                   fy, fw, fh, cr, &sh_params, win->alpha, g_disp.backing_scale);
-    }
-
-    /* E. Crisp 1px specular inner rim + subtle outer hairline (skip when dirty
-     * lies strictly inside the window interior where no rim pixels exist). */
-    if (has_backdrop || win->titled) {
-        int32_t rpad = (g_disp.backing_scale >= 1.5f) ? 6 : 5;
-        int32_t cr_i = (int32_t)ceilf(cr) + rpad;
-        int strictly_interior = (dirty.x0 >= fx + rpad && dirty.x1 <= fx + fw - rpad &&
-                                 dirty.y0 >= fy + cr_i && dirty.y1 <= fy + fh - cr_i);
-        if (!strictly_interior) {
-            sl_draw_specular_rim_bgra(base, g_disp.width, g_disp.height, (uint32_t)bpr, sl_dirty,
-                                      fx, fy, fw, fh, cr, eff_dark, win->focused, win->alpha,
-                                      g_disp.backing_scale);
+        if (alpha_shape) {
+            if (win->surface != NULL &&
+                IOSurfaceLock(win->surface, kIOSurfaceLockReadOnly, NULL) == KERN_SUCCESS) {
+                const uint8_t *sb = (const uint8_t *)IOSurfaceGetBaseAddress(win->surface);
+                size_t sw = IOSurfaceGetWidth(win->surface);
+                size_t sh = IOSurfaceGetHeight(win->surface);
+                size_t sbpr = IOSurfaceGetBytesPerRow(win->surface);
+                if (sb != NULL && sw > 0 && sh > 0 && sbpr >= sw * 4u) {
+                    sl_draw_window_shadow_alpha_bgra(
+                        base, g_disp.width, g_disp.height, (uint32_t)bpr, sl_dirty, win->x, win->y,
+                        win->w, win->h, &sh_params, win->alpha, g_disp.backing_scale, sb,
+                        (uint32_t)sbpr, (int32_t)sw, (int32_t)sh, win->wid);
+                }
+                IOSurfaceUnlock(win->surface, kIOSurfaceLockReadOnly, NULL);
+            }
+        } else {
+            sl_draw_window_shadow_bgra(base, g_disp.width, g_disp.height, (uint32_t)bpr, sl_dirty,
+                                       fx, fy, fw, fh, cr, &sh_params, win->alpha,
+                                       g_disp.backing_scale);
         }
     }
 }
@@ -3036,9 +3038,10 @@ static void composite_single_rect_locked(uint8_t *base, size_t bpr, struct ca_cl
                                                      wins[i].backdrop_corner_radius, wins[i].titled,
                                                      g_disp.backing_scale);
         cr = ca_resolve_window_corner_radius_px(
-            cr, wins[i].backdrop_corner_radius, wins[i].titled, wins[i].menubar_extra,
-            wins[i].level, wins[i].w, wins[i].h, g_disp.width, g_disp.height,
-            desk ? desk->theme_family : SL_HARMONY_THEME_MODERN, g_disp.backing_scale);
+            cr, wins[i].backdrop_corner_radius, wins[i].titled, wins[i].opaque,
+            wins[i].backdrop_material, wins[i].menubar_extra, wins[i].level, wins[i].w, wins[i].h,
+            g_disp.width, g_disp.height, desk ? desk->theme_family : SL_HARMONY_THEME_MODERN,
+            g_disp.backing_scale);
         ca_dirty_rect_t safe_occ;
         if (!ca_window_safe_opaque_rect(wins[i].x, wins[i].y, wins[i].w, wins[i].h, wins[i].opaque,
                                         has_backdrop, wins[i].alpha, wins[i].menubar_extra, 1, cr,
@@ -3201,6 +3204,15 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq, uint32_t *out_cr
     struct timespec t_lock_req, t_start, t_comp_end, t_end;
     clock_gettime(CLOCK_MONOTONIC, &t_lock_req);
     pthread_mutex_lock(&g_ca_lock);
+    {
+        uint32_t live_wids[64] = {0};
+        size_t nlive = 0;
+        for (size_t wi = 0; wi < nwins && nlive < 64; wi++) {
+            if (!wins[wi].menubar_extra)
+                live_wids[nlive++] = wins[wi].wid;
+        }
+        sl_alpha_shadow_cache_evict_except(live_wids, nlive);
+    }
     clock_gettime(CLOCK_MONOTONIC, &t_start);
     uint64_t lock_wait_us = ca_timespec_diff_us(t_lock_req, t_start);
     g_disp.last_dark_mode = desk.dark_mode;
