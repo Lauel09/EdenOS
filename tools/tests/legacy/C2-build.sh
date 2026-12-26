@@ -5,7 +5,7 @@
 # B3-build.sh so A9/B3 gates keep their byte-identical behavior.
 # Usage: sh tools/tests/C2-build.sh [libarchive|tar|all]
 set -eu
-cd "$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)"
+cd "${ROOT_SOURCE_DIR:-$(CDPATH= cd -- "$(dirname -- "$0")/../../.." && pwd)}"
 ROOT=$PWD
 BUILD=${ROOT_BINARY_DIR:-$ROOT/../build}
 SDK=${EDEN_SDKROOT:-$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk}

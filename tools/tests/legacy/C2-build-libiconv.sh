@@ -4,7 +4,7 @@
 # FreeBSD Citrus import 2022-08-11, BSD licenses retained in LICENSE) into the
 # PRIVATE build tree only.  Modeled on B3-build.sh.
 set -eu
-cd "$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)"
+cd "${ROOT_SOURCE_DIR:-$(CDPATH= cd -- "$(dirname -- "$0")/../../.." && pwd)}"
 ROOT=$PWD
 BUILD=${ROOT_BINARY_DIR:-$ROOT/../build}
 SDK=${EDEN_SDKROOT:-$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk}

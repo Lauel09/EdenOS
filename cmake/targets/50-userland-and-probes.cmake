@@ -965,6 +965,12 @@ add_custom_target(eden-swift-stringprocessing DEPENDS "${_swift_sp_dylib}")
 # staged Swift runtime / OpenSSL / SwiftUI prerequisites exist in the sysroot
 # so clean-clone cold builds (`--target sysroot`) never fail on unbuilt layers.
 set(_eden_swift_extras "")
+if(EXISTS "${EDEN_BUILD_DIR}/swift-src/swift/Runtimes/Core/CMakeLists.txt"
+   OR EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftCore.dylib")
+    list(APPEND _eden_swift_extras eden-swift-core)
+else()
+    message(STATUS "[EdenOS/${EDEN_TARGET_ARCH}] Skipping eden-swift-core in eden-world-extras (no swift-src checkout or staged libswiftCore.dylib)")
+endif()
 if(EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftCore.dylib"
    AND EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftFoundation.dylib"
    AND EXISTS "${EDEN_SYSROOT}/usr/lib/libcrypto.3.dylib"
@@ -1061,7 +1067,7 @@ endif()
 
 add_custom_target(eden-world-extras DEPENDS
     eden-zsh eden-c27-stage
-    eden-libsandbox eden-libpmenergy eden-libpmsample eden-libaprutil eden-libcups eden-swift-core eden-login
+    eden-libsandbox eden-libpmenergy eden-libpmsample eden-libaprutil eden-libcups eden-login
     ${_eden_swift_extras}
     eden-ipconfigd eden-mdnsresponder eden-fseventsd eden-usernoted eden-speexdsp eden-coreaudiod eden-loginwindow
     eden-dock eden-systemuiserver ${_eden_reportcrash_extras}

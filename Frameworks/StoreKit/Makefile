@@ -48,7 +48,8 @@ LDFLAGS = -Wl,-syslibroot,${SYSROOT_DIR} \
 
 ${_SK_SWIFT_OBJ}: ${.CURDIR}/StoreKitSwift.swift
 	. "${ROOT_SOURCE_DIR}/tools/lib/toolchain-env.sh"; \
-	eden_toolchain_init "${_SK_ARCH}" "${ROOT_SOURCE_DIR}" "${ROOT_BINARY_DIR}"; \
+	ROOT="${ROOT_SOURCE_DIR}" BUILD_ROOT="${BUILD_ROOT:-${ROOT_SOURCE_DIR}/../build}" \
+		eden_toolchain_init "${_SK_ARCH}"; \
 	_sdk="$$(eden_find_sdk)"; _swiftc="$$(eden_find_swiftc)"; \
 	"$$_swiftc" -O -wmo -parse-as-library -enable-library-evolution \
 		-module-name StoreKit -import-underlying-module \

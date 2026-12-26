@@ -32,6 +32,7 @@ TARBALL_DIR="$THIRD_PARTY/tarballs"
 HOST_SDK=${HOST_SDK:-$(eden_find_sdk)}
 EDEN_SDK_ARM64="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
 EDEN_SDK_AMD64="$ROOT/out/amd64-sdk"
+EDEN_SDK_AMD64_PLATFORM="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk"
 JOBS=${JOBS:-$(sysctl -n hw.ncpu 2>/dev/null || echo 8)}
 
 PCRE_VER="${PCRE_VER:-8.45}"
@@ -85,16 +86,55 @@ case "$ARCH_MODE" in
     *) echo "FAIL: unsupported --arch '$ARCH_MODE' (expected arm64|amd64|both)" >&2; exit 2 ;;
 esac
 
+LOCK_DIR="$THIRD_PARTY/.build-sysroot-pcre-curl.lock"
+LOCK_HELD=0
+
+release_lock() {
+    if [ "$LOCK_HELD" -eq 1 ]; then
+        rm -rf "$LOCK_DIR" 2>/dev/null || true
+        LOCK_HELD=0
+    fi
+}
+
+acquire_lock() {
+    mkdir -p "$THIRD_PARTY"
+    local waited=0
+    local max_wait=600
+    while ! mkdir "$LOCK_DIR" 2>/dev/null; do
+        local owner_pid=""
+        [ -f "$LOCK_DIR/pid" ] && owner_pid="$(cat "$LOCK_DIR/pid" 2>/dev/null || true)"
+        if [ -n "$owner_pid" ] && ! kill -0 "$owner_pid" 2>/dev/null; then
+            echo "[lock] Removing stale build-sysroot-pcre-curl lock held by dead PID $owner_pid" >&2
+            rm -rf "$LOCK_DIR" 2>/dev/null || true
+            continue
+        fi
+        if [ "$waited" -ge "$max_wait" ]; then
+            echo "FAIL: timed out after ${max_wait}s waiting for $LOCK_DIR (pid=${owner_pid:-unknown})" >&2
+            exit 1
+        fi
+        if [ "$waited" -eq 0 ]; then
+            echo "[lock] Waiting for concurrent build-sysroot-pcre-curl.sh (pid=${owner_pid:-starting})..." >&2
+        fi
+        sleep 1
+        waited=$((waited + 1))
+    done
+    LOCK_HELD=1
+    echo "$$" > "$LOCK_DIR/pid"
+    trap release_lock EXIT INT TERM
+}
+
 fetch_sources() {
     mkdir -p "$TARBALL_DIR"
 
     if [ "$ONLY_COMP" = "all" ] || [ "$ONLY_COMP" = "pcre" ]; then
         if [ ! -f "$PCRE_TARBALL" ]; then
             echo "[fetch] Downloading PCRE ${PCRE_VER} (BSD-3-Clause)..."
-            curl -4 -fL --retry 3 -o "$PCRE_TARBALL" \
-                "https://sourceforge.net/projects/pcre/files/pcre/${PCRE_VER}/pcre-${PCRE_VER}.tar.gz/download" \
-            || curl -4 -fL --retry 3 -o "$PCRE_TARBALL" \
-                "https://ftp.exim.org/pub/pcre/pcre-${PCRE_VER}.tar.gz"
+            (
+                curl -4 -fL --retry 3 -o "${PCRE_TARBALL}.tmp.$$" \
+                    "https://sourceforge.net/projects/pcre/files/pcre/${PCRE_VER}/pcre-${PCRE_VER}.tar.gz/download" \
+                || curl -4 -fL --retry 3 -o "${PCRE_TARBALL}.tmp.$$" \
+                    "https://ftp.exim.org/pub/pcre/pcre-${PCRE_VER}.tar.gz"
+            ) && mv -f "${PCRE_TARBALL}.tmp.$$" "$PCRE_TARBALL"
         fi
         if [ ! -f "$PCRE_SRC/configure" ]; then
             echo "[extract] Extracting PCRE ${PCRE_VER} -> $PCRE_SRC"
@@ -106,8 +146,9 @@ fetch_sources() {
     if [ "$ONLY_COMP" = "all" ] || [ "$ONLY_COMP" = "zstd" ] || [ "$ONLY_COMP" = "curl" ]; then
         if [ ! -f "$ZSTD_TARBALL" ]; then
             echo "[fetch] Downloading zstd ${ZSTD_VER} (BSD-3-Clause)..."
-            curl -4 -fL --retry 3 -o "$ZSTD_TARBALL" \
-                "https://github.com/facebook/zstd/releases/download/v${ZSTD_VER}/zstd-${ZSTD_VER}.tar.gz"
+            curl -4 -fL --retry 3 -o "${ZSTD_TARBALL}.tmp.$$" \
+                "https://github.com/facebook/zstd/releases/download/v${ZSTD_VER}/zstd-${ZSTD_VER}.tar.gz" \
+                && mv -f "${ZSTD_TARBALL}.tmp.$$" "$ZSTD_TARBALL"
         fi
         if [ ! -f "$ZSTD_SRC/lib/zstd.h" ]; then
             echo "[extract] Extracting zstd ${ZSTD_VER} -> $ZSTD_SRC"
@@ -119,8 +160,9 @@ fetch_sources() {
     if [ "$ONLY_COMP" = "all" ] || [ "$ONLY_COMP" = "curl" ]; then
         if [ ! -f "$CURL_TARBALL" ]; then
             echo "[fetch] Downloading curl ${CURL_VER} (MIT/curl)..."
-            curl -4 -fL --retry 3 -o "$CURL_TARBALL" \
-                "https://curl.se/download/curl-${CURL_VER}.tar.gz"
+            curl -4 -fL --retry 3 -o "${CURL_TARBALL}.tmp.$$" \
+                "https://curl.se/download/curl-${CURL_VER}.tar.gz" \
+                && mv -f "${CURL_TARBALL}.tmp.$$" "$CURL_TARBALL"
         fi
         if [ ! -f "$CURL_SRC/configure" ]; then
             echo "[extract] Extracting curl ${CURL_VER} -> $CURL_SRC"
@@ -175,6 +217,9 @@ stage_headers_to_sdks() {
     fi
     if [ "$arch" = "amd64" ] && [ -d "$EDEN_SDK_AMD64/usr/include" ]; then
         cp -Rf "$src_inc/"* "$EDEN_SDK_AMD64/usr/include/"
+    fi
+    if [ "$arch" = "amd64" ] && [ -d "$EDEN_SDK_AMD64_PLATFORM/usr/include" ]; then
+        cp -Rf "$src_inc/"* "$EDEN_SDK_AMD64_PLATFORM/usr/include/"
     fi
 }
 
@@ -272,6 +317,16 @@ build_zstd_arch() {
     local stage_inc="$build_dir/stage-include"
     [ -d "$sysroot/usr/lib" ] || { echo "FAIL: missing sysroot $sysroot" >&2; exit 1; }
 
+    if [ "$CLEAN_BUILD" -eq 0 ] && [ -f "$sysroot/usr/lib/libzstd.1.dylib" ] && \
+       [ -f "$sysroot/usr/include/zstd.h" ] && [ -f "$sysroot/usr/lib/pkgconfig/libzstd.pc" ]; then
+        local cur_arch
+        cur_arch=$(lipo -archs "$sysroot/usr/lib/libzstd.1.dylib" 2>/dev/null || true)
+        if [ "$cur_arch" = "$clang_arch" ]; then
+            verify_staged_dylib "$sysroot/usr/lib/libzstd.1.dylib" "$clang_arch" "/usr/lib/libzstd.1.dylib" "$sysroot"
+            return 0
+        fi
+    fi
+
     if [ "$CLEAN_BUILD" -eq 1 ]; then
         rm -rf "$build_dir"
     fi
@@ -352,6 +407,16 @@ build_sqlite3_arch() {
     [ -d "$sysroot/usr/lib" ] || { echo "FAIL: missing sysroot $sysroot" >&2; exit 1; }
     [ -f "$SQLITE_SRC/sqlite3.c" ] || { echo "FAIL: missing in-tree $SQLITE_SRC/sqlite3.c" >&2; exit 1; }
 
+    if [ "$CLEAN_BUILD" -eq 0 ] && [ -f "$sysroot/usr/lib/libsqlite3.dylib" ] && \
+       [ -f "$sysroot/usr/include/sqlite3.h" ]; then
+        local cur_arch
+        cur_arch=$(lipo -archs "$sysroot/usr/lib/libsqlite3.dylib" 2>/dev/null || true)
+        if [ "$cur_arch" = "$clang_arch" ]; then
+            verify_staged_dylib "$sysroot/usr/lib/libsqlite3.dylib" "$clang_arch" "/usr/lib/libsqlite3.dylib" "$sysroot"
+            return 0
+        fi
+    fi
+
     if [ "$CLEAN_BUILD" -eq 1 ]; then
         rm -rf "$build_dir"
     fi
@@ -405,6 +470,16 @@ build_curl_arch() {
     local sysroot="$BUILD_ROOT/sysroot-$arch"
     local build_dir="$THIRD_PARTY/curl-${CURL_VER}-build-$arch"
     local stage_dir="$THIRD_PARTY/curl-${CURL_VER}-stage-$arch"
+
+    if [ "$CLEAN_BUILD" -eq 0 ] && [ -f "$sysroot/usr/lib/libcurl.4.dylib" ] && \
+       [ -f "$sysroot/usr/include/curl/curl.h" ]; then
+        local cur_arch
+        cur_arch=$(lipo -archs "$sysroot/usr/lib/libcurl.4.dylib" 2>/dev/null || true)
+        if [ "$cur_arch" = "$clang_arch" ]; then
+            verify_staged_dylib "$sysroot/usr/lib/libcurl.4.dylib" "$clang_arch" "/usr/lib/libcurl.4.dylib" "$sysroot"
+            return 0
+        fi
+    fi
 
     for req in \
         libssl.3.dylib libcrypto.3.dylib \
@@ -516,6 +591,7 @@ build_curl_arch() {
     echo "  OK  [$arch] libcurl.4.dylib linked directly to OpenSSL 3.5 + H2 + H3(QUIC) + c-ares + zstd + zlib"
 }
 
+acquire_lock
 fetch_sources
 
 for a in arm64 amd64; do

@@ -5,7 +5,10 @@
 MK_WERROR = no
 
 all:
-	sh ${.CURDIR}/../../tools/tests/C2-build-libiconv.sh
+	TARGET_ARCH=${TARGET_ARCH} ROOT_SOURCE_DIR=${ROOT_SOURCE_DIR} \
+	ROOT_BINARY_DIR=${ROOT_BINARY_DIR} SYSROOT_DIR=${SYSROOT_DIR} \
+	EDEN_SDKROOT=${EDEN_SDKROOT} TOOLCHAIN=${TOOLCHAIN} \
+	bash ${.CURDIR}/../../tools/tests/legacy/C2-build-libiconv.sh
 
 install realinstall installdirs clean cleandir cleandepend cleanobj obj objlink tags:
 	@:
