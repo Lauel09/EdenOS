@@ -1134,11 +1134,130 @@ int32_t da_perform_mount(const char *bsd_name_in,
     return mount_single_partition(bsd_name, mount_path, args, num_args, status_msg, status_msg_size);
 }
 
-static int32_t unmount_single_partition(const char *bsd_name,
-                                        uint32_t options,
-                                        char *status_msg,
-                                        size_t status_msg_size) {
-    int n_fs = getfsstat(NULL, 0, MNT_NOWAIT);
+static int32_t da_errno_to_return(int err) {
+    switch (err) {
+        case 0:
+            return kDAReturnSuccess;
+        case ENOENT:
+        case ENXIO:
+        case ENODEV:
+            return kDAReturnNotFound;
+        case EBUSY:
+            return kDAReturnBusy;
+        case EACCES:
+        case EPERM:
+            return kDAReturnNotPermitted;
+        case EROFS:
+            return kDAReturnNotWritable;
+        case ENOTTY:
+        case ENOTSUP:
+#if defined(EOPNOTSUPP) && (EOPNOTSUPP != ENOTSUP)
+        case EOPNOTSUPP:
+#endif
+        case EINVAL:
+            return kDAReturnUnsupported;
+        default:
+            return kDAReturnError;
+    }
+}
+
+typedef struct {
+    int (*getfsstat_fn)(struct statfs *buf, int bufsize, int flags);
+    int (*statfs_fn)(const char *path, struct statfs *buf);
+    bool (*resolve_mount_bsd_fn)(const char *mntfromname, const char *mntonname,
+                                 char *out, size_t out_size);
+    int (*unmount_fn)(const char *dir, int flags);
+    int (*rmdir_fn)(const char *path);
+    CFDictionaryRef (*probe_desc_fn)(const char *bsd_name);
+    int (*open_rdev_fn)(const char *path, int oflag);
+    int (*ioctl_eject_fn)(int fd, unsigned long req);
+    int (*close_fn)(int fd);
+} da_eject_unmount_ops_t;
+
+static int da_real_open_rdev(const char *path, int oflag) {
+    return open(path, oflag);
+}
+
+static int da_real_ioctl_eject(int fd, unsigned long req) {
+    return ioctl(fd, req, 0);
+}
+
+static const da_eject_unmount_ops_t kDARealOps = {
+    .getfsstat_fn         = getfsstat,
+    .statfs_fn            = statfs,
+    .resolve_mount_bsd_fn = da_resolve_mount_bsd_name,
+    .unmount_fn           = unmount,
+    .rmdir_fn             = rmdir,
+    .probe_desc_fn        = da_probe_disk_description,
+    .open_rdev_fn         = da_real_open_rdev,
+    .ioctl_eject_fn       = da_real_ioctl_eject,
+    .close_fn             = close,
+};
+
+static const da_eject_unmount_ops_t *g_da_ops = &kDARealOps;
+
+#ifdef DA_UNIT_TEST
+void da_test_set_eject_unmount_ops(const da_eject_unmount_ops_t *ops);
+void da_test_set_eject_unmount_ops(const da_eject_unmount_ops_t *ops) {
+    g_da_ops = ops ? ops : &kDARealOps;
+}
+#endif
+
+static bool da_whole_disk_holds_root_in_mounts(const char *whole,
+                                               const struct statfs *fs_list,
+                                               int got,
+                                               const da_eject_unmount_ops_t *ops) {
+    if (!whole || !whole[0] || !ops) return false;
+
+    for (int i = 0; i < got; i++) {
+        if (strcmp(fs_list[i].f_mntonname, "/") == 0) {
+            char mnt_bsd[64], mw[64];
+            if (ops->resolve_mount_bsd_fn(fs_list[i].f_mntfromname, fs_list[i].f_mntonname,
+                                          mnt_bsd, sizeof(mnt_bsd)) &&
+                da_whole_disk_name(mnt_bsd, mw, sizeof(mw)) &&
+                strcmp(mw, whole) == 0) {
+                return true;
+            }
+        }
+    }
+
+    struct statfs root_sf;
+    memset(&root_sf, 0, sizeof(root_sf));
+    if (ops->statfs_fn("/", &root_sf) == 0) {
+        char root_bsd[64], rw[64];
+        if (ops->resolve_mount_bsd_fn(root_sf.f_mntfromname, "/",
+                                      root_bsd, sizeof(root_bsd)) &&
+            da_whole_disk_name(root_bsd, rw, sizeof(rw)) &&
+            strcmp(rw, whole) == 0) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+static bool da_whole_disk_holds_root(const char *whole, const da_eject_unmount_ops_t *ops) {
+    int n_fs = ops->getfsstat_fn(NULL, 0, MNT_NOWAIT);
+    struct statfs *fs_list = NULL;
+    int got = 0;
+    if (n_fs > 0) {
+        fs_list = (struct statfs *)calloc((size_t)n_fs, sizeof(struct statfs));
+        if (fs_list) {
+            got = ops->getfsstat_fn(fs_list, n_fs * (int)sizeof(struct statfs), MNT_NOWAIT);
+            if (got < 0) got = 0;
+        }
+    }
+    bool is_root = da_whole_disk_holds_root_in_mounts(whole, fs_list, got, ops);
+    free(fs_list);
+    return is_root;
+}
+
+static int32_t unmount_single_partition_ops(const char *bsd_name,
+                                            uint32_t options,
+                                            char *status_msg,
+                                            size_t status_msg_size,
+                                            const da_eject_unmount_ops_t *ops) {
+    int n_fs = ops->getfsstat_fn(NULL, 0, MNT_NOWAIT);
     if (n_fs <= 0) {
         if (status_msg) snprintf(status_msg, status_msg_size, "Disk %s is not mounted", bsd_name);
         return kDAReturnNotMounted;
@@ -1147,11 +1266,11 @@ static int32_t unmount_single_partition(const char *bsd_name,
     struct statfs *fs_list = (struct statfs *)calloc((size_t)n_fs, sizeof(struct statfs));
     if (!fs_list) return kDAReturnNoResources;
 
-    int got = getfsstat(fs_list, n_fs * (int)sizeof(struct statfs), MNT_NOWAIT);
+    int got = ops->getfsstat_fn(fs_list, n_fs * (int)sizeof(struct statfs), MNT_NOWAIT);
     char mnt_path[PATH_MAX] = "";
     for (int i = 0; i < got; i++) {
         char mnt_bsd[64];
-        if (da_resolve_mount_bsd_name(fs_list[i].f_mntfromname, fs_list[i].f_mntonname,
+        if (ops->resolve_mount_bsd_fn(fs_list[i].f_mntfromname, fs_list[i].f_mntonname,
                                       mnt_bsd, sizeof(mnt_bsd)) &&
             strcmp(mnt_bsd, bsd_name) == 0) {
             snprintf(mnt_path, sizeof(mnt_path), "%s", fs_list[i].f_mntonname);
@@ -1165,27 +1284,36 @@ static int32_t unmount_single_partition(const char *bsd_name,
         return kDAReturnNotMounted;
     }
 
+    if (strcmp(mnt_path, "/") == 0) {
+        if (status_msg) {
+            snprintf(status_msg, status_msg_size,
+                     "Disk %s is mounted on / and cannot be unmounted", bsd_name);
+        }
+        return kDAReturnBusy;
+    }
+
     int flags = (options & kDADiskUnmountOptionForce) ? MNT_FORCE : 0;
-    if (unmount(mnt_path, flags) != 0) {
+    if (ops->unmount_fn(mnt_path, flags) != 0) {
         int err = errno;
         if (status_msg) {
             snprintf(status_msg, status_msg_size,
                      "Unmount of %s (%s) failed: %s", bsd_name, mnt_path, strerror(err));
         }
-        return (err == EBUSY) ? kDAReturnBusy : kDAReturnError;
+        return da_errno_to_return(err);
     }
 
     /* Clean up auto-created mountpoint under /Volumes if empty */
     if (strncmp(mnt_path, "/Volumes/", 9) == 0) {
-        rmdir(mnt_path);
+        ops->rmdir_fn(mnt_path);
     }
     return kDAReturnSuccess;
 }
 
-int32_t da_perform_unmount(const char *bsd_name_in,
-                           uint32_t options,
-                           char *status_msg,
-                           size_t status_msg_size) {
+static int32_t da_perform_unmount_ops(const char *bsd_name_in,
+                                      uint32_t options,
+                                      char *status_msg,
+                                      size_t status_msg_size,
+                                      const da_eject_unmount_ops_t *ops) {
     char bsd_name[64];
     if (!da_normalize_bsd_name(bsd_name_in, bsd_name, sizeof(bsd_name))) {
         if (status_msg) snprintf(status_msg, status_msg_size, "Invalid disk name");
@@ -1195,55 +1323,120 @@ int32_t da_perform_unmount(const char *bsd_name_in,
     if ((options & kDADiskUnmountOptionWhole) || da_is_whole_disk_name(bsd_name)) {
         char whole[64];
         da_whole_disk_name(bsd_name, whole, sizeof(whole));
-        int n_fs = getfsstat(NULL, 0, MNT_NOWAIT);
+        int n_fs = ops->getfsstat_fn(NULL, 0, MNT_NOWAIT);
+        struct statfs *fs_list = NULL;
+        int got = 0;
         if (n_fs > 0) {
-            struct statfs *fs_list = (struct statfs *)calloc((size_t)n_fs, sizeof(struct statfs));
-            if (fs_list) {
-                int got = getfsstat(fs_list, n_fs * (int)sizeof(struct statfs), MNT_NOWAIT);
-                for (int i = 0; i < got; i++) {
-                    char mnt_bsd[64], mw[64];
-                    if (da_resolve_mount_bsd_name(fs_list[i].f_mntfromname, fs_list[i].f_mntonname,
-                                                  mnt_bsd, sizeof(mnt_bsd)) &&
-                        da_whole_disk_name(mnt_bsd, mw, sizeof(mw)) &&
-                        strcmp(mw, whole) == 0) {
-                        int32_t r = unmount_single_partition(mnt_bsd, options, status_msg, status_msg_size);
-                        if (r != kDAReturnSuccess && r != kDAReturnNotMounted) {
-                            free(fs_list);
-                            return r;
-                        }
-                    }
+            fs_list = (struct statfs *)calloc((size_t)n_fs, sizeof(struct statfs));
+            if (!fs_list) return kDAReturnNoResources;
+            got = ops->getfsstat_fn(fs_list, n_fs * (int)sizeof(struct statfs), MNT_NOWAIT);
+            if (got < 0) got = 0;
+        }
+
+        /* Refuse the disk that holds / BEFORE unmounting any of its volumes. */
+        if (da_whole_disk_holds_root_in_mounts(whole, fs_list, got, ops)) {
+            free(fs_list);
+            if (status_msg) {
+                snprintf(status_msg, status_msg_size,
+                         "Disk %s contains the root volume and cannot be unmounted", whole);
+            }
+            return kDAReturnBusy;
+        }
+
+        for (int i = 0; i < got; i++) {
+            char mnt_bsd[64], mw[64];
+            if (ops->resolve_mount_bsd_fn(fs_list[i].f_mntfromname, fs_list[i].f_mntonname,
+                                          mnt_bsd, sizeof(mnt_bsd)) &&
+                da_whole_disk_name(mnt_bsd, mw, sizeof(mw)) &&
+                strcmp(mw, whole) == 0) {
+                int32_t r = unmount_single_partition_ops(mnt_bsd, options,
+                                                         status_msg, status_msg_size, ops);
+                if (r != kDAReturnSuccess && r != kDAReturnNotMounted) {
+                    free(fs_list);
+                    return r;
                 }
-                free(fs_list);
             }
         }
+        free(fs_list);
         return kDAReturnSuccess;
     }
 
-    return unmount_single_partition(bsd_name, options, status_msg, status_msg_size);
+    return unmount_single_partition_ops(bsd_name, options, status_msg, status_msg_size, ops);
+}
+
+int32_t da_perform_unmount(const char *bsd_name_in,
+                           uint32_t options,
+                           char *status_msg,
+                           size_t status_msg_size) {
+    return da_perform_unmount_ops(bsd_name_in, options, status_msg, status_msg_size, g_da_ops);
 }
 
 int32_t da_perform_eject(const char *bsd_name_in,
                          uint32_t options,
                          char *status_msg,
                          size_t status_msg_size) {
+    const da_eject_unmount_ops_t *ops = g_da_ops;
     char whole[64];
     if (!da_whole_disk_name(bsd_name_in, whole, sizeof(whole))) {
         if (status_msg) snprintf(status_msg, status_msg_size, "Invalid disk name");
         return kDAReturnBadArgument;
     }
 
-    int32_t rc = da_perform_unmount(whole, kDADiskUnmountOptionWhole, status_msg, status_msg_size);
+    /* Check disk existence and ejectability before unmounting any volumes. */
+    CFDictionaryRef desc = ops->probe_desc_fn(whole);
+    if (!desc) {
+        if (status_msg) snprintf(status_msg, status_msg_size, "Disk %s not found", whole);
+        return kDAReturnNotFound;
+    }
+    bool is_ejectable = (CFDictionaryGetValue(desc, kDADiskDescriptionMediaEjectableKey) == kCFBooleanTrue);
+    CFRelease(desc);
+
+    /* Refuse the disk that holds / before unmounting any of its volumes. */
+    if (da_whole_disk_holds_root(whole, ops)) {
+        if (status_msg) {
+            snprintf(status_msg, status_msg_size,
+                     "Disk %s contains the root volume and cannot be ejected", whole);
+        }
+        return kDAReturnBusy;
+    }
+
+    if (!is_ejectable) {
+        if (status_msg) {
+            snprintf(status_msg, status_msg_size, "Disk %s is not ejectable", whole);
+        }
+        return kDAReturnUnsupported;
+    }
+
+    int32_t rc = da_perform_unmount_ops(whole, kDADiskUnmountOptionWhole,
+                                        status_msg, status_msg_size, ops);
     if (rc != kDAReturnSuccess && rc != kDAReturnNotMounted) {
         return rc;
     }
 
     char rdev[128];
     snprintf(rdev, sizeof(rdev), "/dev/r%s", whole);
-    int fd = open(rdev, O_RDONLY | O_NONBLOCK);
-    if (fd >= 0) {
-        (void)ioctl(fd, DKIOCEJECT, 0);
-        close(fd);
+    int fd = ops->open_rdev_fn(rdev, O_RDONLY | O_NONBLOCK);
+    if (fd < 0) {
+        int err = errno;
+        if (status_msg) {
+            snprintf(status_msg, status_msg_size,
+                     "Failed to open %s for eject: %s", rdev, strerror(err));
+        }
+        return da_errno_to_return(err);
     }
+
+    int io_rc = ops->ioctl_eject_fn(fd, DKIOCEJECT);
+    int io_err = (io_rc != 0) ? errno : 0;
+    ops->close_fn(fd);
+
+    if (io_rc != 0) {
+        if (status_msg) {
+            snprintf(status_msg, status_msg_size,
+                     "Eject of %s failed: %s", rdev, strerror(io_err));
+        }
+        return da_errno_to_return(io_err);
+    }
+
     (void)options;
     return kDAReturnSuccess;
 }
