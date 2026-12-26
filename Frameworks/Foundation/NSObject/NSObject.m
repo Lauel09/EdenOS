@@ -165,8 +165,17 @@ static const char *_NSFindProtocolMethodTypes(Class cls, SEL sel, BOOL isInstanc
     return [NSMethodSignature signatureWithObjCTypes:types];
 }
 
+static BOOL _NSShouldLogCaughtUnrecognizedSelector(void)
+{
+    const char *v = getenv("EDEN_LOG_UNRECOGNIZED_SELECTOR");
+    return (v != NULL && v[0] != '\0' && !(v[0] == '0' && v[1] == '\0'));
+}
+
 static void _NSLogUnrecognizedSelector(NSString *msg)
 {
+    if (!_NSShouldLogCaughtUnrecognizedSelector()) {
+        return;
+    }
     static _Thread_local int in_log = 0;
     if (in_log == 0) {
         in_log = 1;

@@ -193,6 +193,9 @@ int main(int argc, char **argv) {
                      "+[DNRSProbeObj missingClassSel:]: unrecognized selector sent to class 0x") !=
                   NULL,
               "expected caught class selector message logged to stderr before raising", &r);
+    } else {
+        check("nsobj_class_caught_stderr_quiet", r.err[0] == '\0',
+              "expected caught class selector to log nothing by default", &r);
     }
 
     /* 2. NSObject instance method, caught */
@@ -211,6 +214,9 @@ int main(int argc, char **argv) {
                 "-[DNRSProbeObj missingInstanceSel]: unrecognized selector sent to instance 0x") !=
                 NULL,
             "expected caught instance selector message logged to stderr before raising", &r);
+    } else {
+        check("nsobj_inst_caught_stderr_quiet", r.err[0] == '\0',
+              "expected caught instance selector to log nothing by default", &r);
     }
 
     /* 3. NSObject direct +doesNotRecognizeSelector:, caught */
@@ -222,11 +228,12 @@ int main(int argc, char **argv) {
                 r.out,
                 "REASON=+[DNRSProbeObj directClassSel]: unrecognized selector sent to class 0x") !=
                 NULL &&
-            (!expect_caught_log ||
-             strstr(r.err,
-                    "+[DNRSProbeObj directClassSel]: unrecognized selector sent to class 0x") !=
-                 NULL),
-        "expected direct +doesNotRecognizeSelector: reason (and stderr log on EdenOS)", &r);
+            (expect_caught_log
+                 ? strstr(r.err,
+                          "+[DNRSProbeObj directClassSel]: unrecognized selector sent to class "
+                          "0x") != NULL
+                 : r.err[0] == '\0'),
+        "expected direct +doesNotRecognizeSelector: reason and expected stderr mode", &r);
 
     /* 4. NSObject direct -doesNotRecognizeSelector:, caught */
     r = run_isolated(case_nsobj_direct_inst_caught);
@@ -234,11 +241,12 @@ int main(int argc, char **argv) {
           r.exited && r.exit_code == 0 &&
               strstr(r.out, "REASON=-[DNRSProbeObj directInstSel]: unrecognized selector sent to "
                             "instance 0x") != NULL &&
-              (!expect_caught_log ||
-               strstr(r.err,
-                      "-[DNRSProbeObj directInstSel]: unrecognized selector sent to instance 0x") !=
-                   NULL),
-          "expected direct -doesNotRecognizeSelector: reason (and stderr log on EdenOS)", &r);
+              (expect_caught_log
+                   ? strstr(r.err,
+                            "-[DNRSProbeObj directInstSel]: unrecognized selector sent to instance "
+                            "0x") != NULL
+                   : r.err[0] == '\0'),
+          "expected direct -doesNotRecognizeSelector: reason and expected stderr mode", &r);
 
     /* 5. NSObject NULL selector, caught */
     r = run_isolated(case_nsobj_null_sel_caught);
@@ -247,11 +255,12 @@ int main(int argc, char **argv) {
         r.exited && r.exit_code == 0 &&
             strstr(r.out, "REASON=-[DNRSProbeObj (null selector)]: unrecognized selector sent to "
                           "instance 0x") != NULL &&
-            (!expect_caught_log ||
-             strstr(r.err,
-                    "-[DNRSProbeObj (null selector)]: unrecognized selector sent to instance 0x") !=
-                 NULL),
-        "expected (null selector) format", &r);
+            (expect_caught_log
+                 ? strstr(r.err,
+                          "-[DNRSProbeObj (null selector)]: unrecognized selector sent to instance "
+                          "0x") != NULL
+                 : r.err[0] == '\0'),
+        "expected (null selector) format and expected stderr mode", &r);
 
     /* 6. NSObject class method, uncaught */
     r = run_isolated(case_nsobj_class_uncaught);
