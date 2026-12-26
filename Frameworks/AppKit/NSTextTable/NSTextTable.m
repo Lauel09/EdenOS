@@ -7,6 +7,308 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSTextTable.h>
+#import <AppKit/NSTextTableBlock.h>
+#import <AppKit/NSAttributedString.h>
+#import <AppKit/NSColor.h>
+#import <AppKit/NSGraphics.h>
+#import <AppKit/NSGraphicsContext.h>
+#import <AppKit/NSLayoutManager.h>
+#import <AppKit/NSParagraphStyle.h>
+#import <AppKit/NSTextContainer.h>
+#import <AppKit/NSTextStorage.h>
+#import <Foundation/NSArray.h>
+#import <Foundation/NSException.h>
+#import <Foundation/NSString.h>
+#import <stdlib.h>
+
+static CGFloat EdenTableResolveValue(CGFloat value, NSTextBlockValueType type,
+                                     CGFloat referenceWidth) {
+    if (type == NSTextBlockPercentageValueType)
+        return value * referenceWidth / 100.0;
+    return value;
+}
+
+static CGFloat EdenTableResolvedLayerWidth(NSTextBlock *block,
+                                           NSTextBlockLayer layer,
+                                           NSRectEdge edge,
+                                           CGFloat referenceWidth) {
+    CGFloat value = [block widthForLayer:layer edge:edge];
+    if (value <= 0.0)
+        return 0.0;
+    return EdenTableResolveValue(
+        value, [block widthValueTypeForLayer:layer edge:edge], referenceWidth);
+}
+
+static CGFloat EdenTableBlockTotalEdgeInset(NSTextBlock *block, NSRectEdge edge,
+                                            CGFloat referenceWidth) {
+    return EdenTableResolvedLayerWidth(block, NSTextBlockMargin, edge,
+                                       referenceWidth) +
+           EdenTableResolvedLayerWidth(block, NSTextBlockBorder, edge,
+                                       referenceWidth) +
+           EdenTableResolvedLayerWidth(block, NSTextBlockPadding, edge,
+                                       referenceWidth);
+}
+
+static CGFloat EdenTableCellEdgeInset(NSTextTableBlock *block, NSRectEdge edge,
+                                      CGFloat referenceWidth, BOOL collapsed) {
+    CGFloat border = EdenTableResolvedLayerWidth(block, NSTextBlockBorder, edge,
+                                                 referenceWidth);
+    CGFloat padding = EdenTableResolvedLayerWidth(block, NSTextBlockPadding,
+                                                  edge, referenceWidth);
+    if (collapsed)
+        return border * 0.5 + padding;
+    CGFloat margin = EdenTableResolvedLayerWidth(block, NSTextBlockMargin, edge,
+                                                 referenceWidth);
+    return margin + border + padding;
+}
+
+static NSTextTableBlock *EdenTableBlockAtIndex(NSTextStorage *ts,
+                                               NSUInteger idx,
+                                               NSTextTable *table,
+                                               NSRange *outEffectiveRange) {
+    if (ts == nil || idx >= [ts length])
+        return nil;
+    NSRange eff = NSMakeRange(0, 0);
+    NSParagraphStyle *ps = [ts attribute:NSParagraphStyleAttributeName
+                                 atIndex:idx
+                          effectiveRange:&eff];
+    if (outEffectiveRange != NULL)
+        *outEffectiveRange = eff;
+    NSArray *blocks = [ps textBlocks];
+    NSUInteger count = [blocks count];
+    for (NSUInteger i = 0; i < count; i++) {
+        id b = [blocks objectAtIndex:i];
+        if ([b isKindOfClass:[NSTextTableBlock class]] &&
+            [(NSTextTableBlock *)b table] == table)
+            return (NSTextTableBlock *)b;
+    }
+    return nil;
+}
+
+typedef struct {
+    void *tablePtr;
+    void *storagePtr;
+    NSUInteger storageLen;
+    NSUInteger tableStart;
+    NSUInteger tableEnd;
+    void *firstBlockPtr;
+    void *lastBlockPtr;
+    CGFloat refWidth;
+    CGFloat tableWidth;
+    NSUInteger numCols;
+    BOOL collapsed;
+    NSTextTableLayoutAlgorithm algorithm;
+    CGFloat *colWidths;
+    CGFloat *colOffsets;
+} EdenTableColumnCacheEntry;
+
+#define EDEN_TABLE_CACHE_SLOTS 4
+static EdenTableColumnCacheEntry sEdenTableCache[EDEN_TABLE_CACHE_SLOTS];
+static NSUInteger sEdenTableCacheNext = 0;
+
+static EdenTableColumnCacheEntry *
+EdenTableComputeColumns(NSTextTable *table, NSTextStorage *ts,
+                        NSUInteger charIdx, CGFloat refWidth,
+                        CGFloat tableWidth) {
+    NSUInteger tsLen = [ts length];
+    BOOL collapsed = [table collapsesBorders];
+    NSTextTableLayoutAlgorithm alg = [table layoutAlgorithm];
+
+    /* Fast path: check cached column layout for this table & range. */
+    for (NSUInteger i = 0; i < EDEN_TABLE_CACHE_SLOTS; i++) {
+        EdenTableColumnCacheEntry *e = &sEdenTableCache[i];
+        if (e->tablePtr == (void *)table && e->storagePtr == (void *)ts &&
+            e->storageLen == tsLen && e->refWidth == refWidth &&
+            e->tableWidth == tableWidth && e->collapsed == collapsed &&
+            e->algorithm == alg && e->numCols > 0 &&
+            charIdx >= e->tableStart && charIdx < e->tableEnd) {
+            NSTextTableBlock *fb =
+                EdenTableBlockAtIndex(ts, e->tableStart, table, NULL);
+            NSTextTableBlock *lb =
+                EdenTableBlockAtIndex(ts, e->tableEnd - 1, table, NULL);
+            if ((void *)fb == e->firstBlockPtr &&
+                (void *)lb == e->lastBlockPtr)
+                return e;
+        }
+    }
+
+    /* Scan backward and forward to find the contiguous table character range. */
+    NSRange eff = NSMakeRange(0, 0);
+    (void)EdenTableBlockAtIndex(ts, charIdx, table, &eff);
+    NSUInteger tableStart = eff.location;
+    NSUInteger tableEnd = NSMaxRange(eff);
+
+    while (tableStart > 0) {
+        NSRange prevEff = NSMakeRange(0, 0);
+        NSTextTableBlock *prev =
+            EdenTableBlockAtIndex(ts, tableStart - 1, table, &prevEff);
+        if (prev == nil)
+            break;
+        tableStart = prevEff.location;
+    }
+    while (tableEnd < tsLen) {
+        NSRange nextEff = NSMakeRange(0, 0);
+        NSTextTableBlock *next =
+            EdenTableBlockAtIndex(ts, tableEnd, table, &nextEff);
+        if (next == nil)
+            break;
+        tableEnd = NSMaxRange(nextEff);
+    }
+
+    NSUInteger numCols = [table numberOfColumns];
+    /* First pass: determine true column count if numberOfColumns is 0 or
+     * smaller than cell spans. */
+    NSUInteger scan = tableStart;
+    NSTextTableBlock *firstBlock = nil;
+    NSTextTableBlock *lastBlock = nil;
+    while (scan < tableEnd) {
+        NSRange r = NSMakeRange(0, 0);
+        NSTextTableBlock *c = EdenTableBlockAtIndex(ts, scan, table, &r);
+        if (c != nil) {
+            if (firstBlock == nil)
+                firstBlock = c;
+            lastBlock = c;
+            NSInteger sc = [c startingColumn];
+            NSInteger cs = [c columnSpan];
+            if (sc < 0)
+                sc = 0;
+            if (cs < 1)
+                cs = 1;
+            if ((NSUInteger)(sc + cs) > numCols)
+                numCols = (NSUInteger)(sc + cs);
+        }
+        scan = (NSMaxRange(r) > scan) ? NSMaxRange(r) : (scan + 1);
+    }
+    if (numCols == 0)
+        numCols = 1;
+
+    CGFloat *colExplicit = (CGFloat *)calloc(numCols, sizeof(CGFloat));
+    unsigned char *colHasExplicit =
+        (unsigned char *)calloc(numCols, sizeof(unsigned char));
+    CGFloat *colWidths = (CGFloat *)calloc(numCols, sizeof(CGFloat));
+    CGFloat *colOffsets = (CGFloat *)calloc(numCols, sizeof(CGFloat));
+    if (colExplicit == NULL || colHasExplicit == NULL || colWidths == NULL ||
+        colOffsets == NULL) {
+        free(colExplicit);
+        free(colHasExplicit);
+        free(colWidths);
+        free(colOffsets);
+        return NULL;
+    }
+
+    /* Second pass: gather explicit single-column cell widths. */
+    scan = tableStart;
+    while (scan < tableEnd) {
+        NSRange r = NSMakeRange(0, 0);
+        NSTextTableBlock *c = EdenTableBlockAtIndex(ts, scan, table, &r);
+        if (c != nil && [c columnSpan] <= 1) {
+            NSInteger sc = [c startingColumn];
+            if (sc >= 0 && (NSUInteger)sc < numCols) {
+                CGFloat cw = [c valueForDimension:NSTextBlockWidth];
+                if (cw > 0.0) {
+                    CGFloat resolved = EdenTableResolveValue(
+                        cw, [c valueTypeForDimension:NSTextBlockWidth],
+                        tableWidth);
+                    CGFloat insets =
+                        EdenTableCellEdgeInset(c, NSMinXEdge, refWidth,
+                                               collapsed) +
+                        EdenTableCellEdgeInset(c, NSMaxXEdge, refWidth,
+                                               collapsed);
+                    CGFloat outerW = resolved + insets;
+                    if (!colHasExplicit[sc] || outerW > colExplicit[sc]) {
+                        colExplicit[sc] = outerW;
+                        colHasExplicit[sc] = 1;
+                    }
+                }
+            }
+        }
+        scan = (NSMaxRange(r) > scan) ? NSMaxRange(r) : (scan + 1);
+    }
+
+    CGFloat explicitSum = 0.0;
+    NSUInteger autoCount = 0;
+    for (NSUInteger i = 0; i < numCols; i++) {
+        if (colHasExplicit[i])
+            explicitSum += colExplicit[i];
+        else
+            autoCount++;
+    }
+
+    if (autoCount == 0) {
+        if (explicitSum > tableWidth && explicitSum > 0.0) {
+            CGFloat scale = tableWidth / explicitSum;
+            for (NSUInteger i = 0; i < numCols; i++)
+                colWidths[i] = colExplicit[i] * scale;
+        } else if (explicitSum > 0.0) {
+            for (NSUInteger i = 0; i < numCols; i++)
+                colWidths[i] = colExplicit[i];
+        } else {
+            CGFloat equalW = tableWidth / (CGFloat)numCols;
+            for (NSUInteger i = 0; i < numCols; i++)
+                colWidths[i] = equalW;
+        }
+    } else if (explicitSum >= tableWidth && explicitSum > 0.0) {
+        CGFloat equalW = tableWidth / (CGFloat)numCols;
+        CGFloat totalDesired = explicitSum + equalW * (CGFloat)autoCount;
+        CGFloat scale = tableWidth / totalDesired;
+        for (NSUInteger i = 0; i < numCols; i++) {
+            colWidths[i] =
+                (colHasExplicit[i] ? colExplicit[i] : equalW) * scale;
+        }
+    } else {
+        CGFloat remaining = tableWidth - explicitSum;
+        CGFloat autoW = remaining / (CGFloat)autoCount;
+        for (NSUInteger i = 0; i < numCols; i++) {
+            colWidths[i] = colHasExplicit[i] ? colExplicit[i] : autoW;
+        }
+    }
+
+    CGFloat x = 0.0;
+    for (NSUInteger i = 0; i < numCols; i++) {
+        colOffsets[i] = x;
+        x += colWidths[i];
+    }
+
+    free(colExplicit);
+    free(colHasExplicit);
+
+    EdenTableColumnCacheEntry *slot =
+        &sEdenTableCache[sEdenTableCacheNext % EDEN_TABLE_CACHE_SLOTS];
+    sEdenTableCacheNext++;
+    free(slot->colWidths);
+    free(slot->colOffsets);
+    slot->tablePtr = (void *)table;
+    slot->storagePtr = (void *)ts;
+    slot->storageLen = tsLen;
+    slot->tableStart = tableStart;
+    slot->tableEnd = tableEnd;
+    slot->firstBlockPtr = (void *)firstBlock;
+    slot->lastBlockPtr = (void *)lastBlock;
+    slot->refWidth = refWidth;
+    slot->tableWidth = tableWidth;
+    slot->numCols = numCols;
+    slot->collapsed = collapsed;
+    slot->algorithm = alg;
+    slot->colWidths = colWidths;
+    slot->colOffsets = colOffsets;
+    return slot;
+}
+
+static BOOL EdenTableCellIsEmpty(NSTextStorage *ts, NSRange range) {
+    if (ts == nil || range.length == 0)
+        return YES;
+    NSString *str = [ts string];
+    NSUInteger len = [str length];
+    NSUInteger end = NSMaxRange(range);
+    if (end > len)
+        end = len;
+    for (NSUInteger i = range.location; i < end; i++) {
+        unichar ch = [str characterAtIndex:i];
+        if (ch != '\n' && ch != '\r' && ch != 0x2029)
+            return NO;
+    }
+    return YES;
+}
 
 @implementation NSTextTable
 
@@ -68,6 +370,285 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 - (void)setLayoutAlgorithm:(NSTextTableLayoutAlgorithm)algorithm {
     _layoutAlgorithm = algorithm;
+}
+
+- (NSTextStorage *)_validatedTextStorageForBlock:(NSTextTableBlock *)block
+                                   textContainer:(NSTextContainer *)textContainer
+                                  characterRange:(NSRange)range {
+    NSLayoutManager *lm = [textContainer layoutManager];
+    NSTextStorage *ts = [lm textStorage];
+    if (ts == nil || range.location >= [ts length]) {
+        [NSException raise:NSInternalInconsistencyException
+                    format:@"*** table %p has no block at index %lu", self,
+                           (unsigned long)range.location];
+    }
+    NSParagraphStyle *ps = [ts attribute:NSParagraphStyleAttributeName
+                                 atIndex:range.location
+                          effectiveRange:NULL];
+    NSArray *blocks = [ps textBlocks];
+    if (blocks == nil || [blocks indexOfObjectIdenticalTo:block] == NSNotFound) {
+        [NSException raise:NSInternalInconsistencyException
+                    format:@"*** table %p has no block at index %lu", self,
+                           (unsigned long)range.location];
+    }
+    return ts;
+}
+
+- (CGFloat)_resolvedTableWidthInRect:(NSRect)rect {
+    CGFloat refW = rect.size.width;
+    CGFloat tLeft = EdenTableBlockTotalEdgeInset(self, NSMinXEdge, refW);
+    CGFloat tRight = EdenTableBlockTotalEdgeInset(self, NSMaxXEdge, refW);
+    CGFloat avail = refW - tLeft - tRight;
+    if (avail < 0.0)
+        avail = 0.0;
+    CGFloat explicitW = [self valueForDimension:NSTextBlockWidth];
+    if (explicitW > 0.0) {
+        CGFloat resolved = EdenTableResolveValue(
+            explicitW, [self valueTypeForDimension:NSTextBlockWidth], refW);
+        if (resolved < avail)
+            avail = resolved;
+    }
+    return avail;
+}
+
+- (NSRect)rectForBlock:(NSTextTableBlock *)block
+         layoutAtPoint:(NSPoint)point
+                inRect:(NSRect)rect
+         textContainer:(NSTextContainer *)textContainer
+        characterRange:(NSRange)range {
+    NSTextStorage *ts = [self _validatedTextStorageForBlock:block
+                                              textContainer:textContainer
+                                             characterRange:range];
+    CGFloat refW = rect.size.width;
+    CGFloat tLeft = EdenTableBlockTotalEdgeInset(self, NSMinXEdge, refW);
+    CGFloat tTop = EdenTableBlockTotalEdgeInset(self, NSMinYEdge, refW);
+    CGFloat tableW = [self _resolvedTableWidthInRect:rect];
+
+    EdenTableColumnCacheEntry *cols =
+        EdenTableComputeColumns(self, ts, range.location, refW, tableW);
+    NSUInteger numCols = (cols != NULL) ? cols->numCols : 1;
+
+    NSInteger sc = [block startingColumn];
+    NSInteger cs = [block columnSpan];
+    if (sc < 0)
+        sc = 0;
+    if (cs < 1)
+        cs = 1;
+    if ((NSUInteger)sc >= numCols)
+        sc = (NSInteger)(numCols - 1);
+
+    CGFloat colX = (cols != NULL) ? cols->colOffsets[sc] : 0.0;
+    CGFloat cellW = 0.0;
+    if (cols != NULL) {
+        NSUInteger endCol = (NSUInteger)(sc + cs);
+        if (endCol > numCols)
+            endCol = numCols;
+        for (NSUInteger i = (NSUInteger)sc; i < endCol; i++)
+            cellW += cols->colWidths[i];
+    } else {
+        cellW = tableW;
+    }
+
+    CGFloat shift = _collapsesBorders ? 0.5 : 0.0;
+    CGFloat cLeft =
+        EdenTableCellEdgeInset(block, NSMinXEdge, refW, _collapsesBorders);
+    CGFloat cRight =
+        EdenTableCellEdgeInset(block, NSMaxXEdge, refW, _collapsesBorders);
+    CGFloat cTop =
+        EdenTableCellEdgeInset(block, NSMinYEdge, refW, _collapsesBorders);
+
+    CGFloat rowTopOffset = ([block startingRow] == 0) ? (tTop + shift) : 0.0;
+    CGFloat x = rect.origin.x + tLeft + shift + colX + cLeft;
+    CGFloat y = point.y + rowTopOffset + cTop;
+    CGFloat w = cellW - cLeft - cRight;
+    if (w < 0.0)
+        w = 0.0;
+    CGFloat h = NSMaxY(rect) -
+                (point.y + ([block startingRow] == 0 ? tTop : 0.0) + cTop);
+    if (h < 0.0)
+        h = 0.0;
+
+    return NSMakeRect(x, y, w, h);
+}
+
+- (NSRect)boundsRectForBlock:(NSTextTableBlock *)block
+                 contentRect:(NSRect)contentRect
+                      inRect:(NSRect)rect
+               textContainer:(NSTextContainer *)textContainer
+              characterRange:(NSRange)range {
+    NSTextStorage *ts = [self _validatedTextStorageForBlock:block
+                                              textContainer:textContainer
+                                             characterRange:range];
+    CGFloat refW = rect.size.width;
+    CGFloat tLeft = EdenTableBlockTotalEdgeInset(self, NSMinXEdge, refW);
+    CGFloat tableW = [self _resolvedTableWidthInRect:rect];
+
+    EdenTableColumnCacheEntry *cols =
+        EdenTableComputeColumns(self, ts, range.location, refW, tableW);
+    NSUInteger numCols = (cols != NULL) ? cols->numCols : 1;
+
+    NSInteger sc = [block startingColumn];
+    NSInteger cs = [block columnSpan];
+    if (sc < 0)
+        sc = 0;
+    if (cs < 1)
+        cs = 1;
+    if ((NSUInteger)sc >= numCols)
+        sc = (NSInteger)(numCols - 1);
+
+    CGFloat colX = (cols != NULL) ? cols->colOffsets[sc] : 0.0;
+    CGFloat cellW = 0.0;
+    if (cols != NULL) {
+        NSUInteger endCol = (NSUInteger)(sc + cs);
+        if (endCol > numCols)
+            endCol = numCols;
+        for (NSUInteger i = (NSUInteger)sc; i < endCol; i++)
+            cellW += cols->colWidths[i];
+    } else {
+        cellW = tableW;
+    }
+
+    CGFloat shift = _collapsesBorders ? 0.5 : 0.0;
+    CGFloat cTop =
+        EdenTableCellEdgeInset(block, NSMinYEdge, refW, _collapsesBorders);
+    CGFloat cBottom =
+        EdenTableCellEdgeInset(block, NSMaxYEdge, refW, _collapsesBorders);
+
+    CGFloat contentH = contentRect.size.height;
+    CGFloat minH = EdenTableResolveValue(
+        [block valueForDimension:NSTextBlockHeight],
+        [block valueTypeForDimension:NSTextBlockHeight], refW);
+    if (minH > contentH)
+        contentH = minH;
+
+    return NSMakeRect(rect.origin.x + tLeft + shift + colX,
+                      contentRect.origin.y - cTop, cellW,
+                      contentH + cTop + cBottom);
+}
+
+- (void)drawBackgroundForBlock:(NSTextTableBlock *)block
+                     withFrame:(NSRect)frame
+                        inView:(NSView *)view
+                characterRange:(NSRange)range
+                 layoutManager:(NSLayoutManager *)layoutManager {
+    (void)view;
+    if (layoutManager == nil || block == nil)
+        return;
+
+    if (_hidesEmptyCells &&
+        EdenTableCellIsEmpty([layoutManager textStorage], range))
+        return;
+
+    NSGraphicsContext *ctx = [NSGraphicsContext currentContext];
+    if (ctx == nil)
+        return;
+
+    [ctx saveGraphicsState];
+
+    NSColor *bg = [block backgroundColor];
+    if (bg != nil) {
+        [bg setFill];
+        NSRectFillUsingOperation(frame, NSCompositeSourceOver);
+    }
+
+    CGFloat refW = frame.size.width;
+    CGFloat bMinX = EdenTableResolvedLayerWidth(block, NSTextBlockBorder,
+                                                NSMinXEdge, refW);
+    CGFloat bMaxX = EdenTableResolvedLayerWidth(block, NSTextBlockBorder,
+                                                NSMaxXEdge, refW);
+    CGFloat bMinY = EdenTableResolvedLayerWidth(block, NSTextBlockBorder,
+                                                NSMinYEdge, refW);
+    CGFloat bMaxY = EdenTableResolvedLayerWidth(block, NSTextBlockBorder,
+                                                NSMaxYEdge, refW);
+
+    if (_collapsesBorders) {
+        NSColor *minYColor = [block borderColorForEdge:NSMinYEdge];
+        if (bMinY > 0.0 && minYColor != nil) {
+            [minYColor setFill];
+            NSRectFillUsingOperation(
+                NSMakeRect(frame.origin.x - bMinX * 0.5,
+                           frame.origin.y - bMinY * 0.5,
+                           frame.size.width + (bMinX + bMaxX) * 0.5, bMinY),
+                NSCompositeSourceOver);
+        }
+        NSColor *maxYColor = [block borderColorForEdge:NSMaxYEdge];
+        if (bMaxY > 0.0 && maxYColor != nil) {
+            [maxYColor setFill];
+            NSRectFillUsingOperation(
+                NSMakeRect(frame.origin.x - bMinX * 0.5,
+                           NSMaxY(frame) - bMaxY * 0.5,
+                           frame.size.width + (bMinX + bMaxX) * 0.5, bMaxY),
+                NSCompositeSourceOver);
+        }
+        NSColor *minXColor = [block borderColorForEdge:NSMinXEdge];
+        if (bMinX > 0.0 && minXColor != nil) {
+            [minXColor setFill];
+            NSRectFillUsingOperation(
+                NSMakeRect(frame.origin.x - bMinX * 0.5,
+                           frame.origin.y - bMinY * 0.5, bMinX,
+                           frame.size.height + (bMinY + bMaxY) * 0.5),
+                NSCompositeSourceOver);
+        }
+        NSColor *maxXColor = [block borderColorForEdge:NSMaxXEdge];
+        if (bMaxX > 0.0 && maxXColor != nil) {
+            [maxXColor setFill];
+            NSRectFillUsingOperation(
+                NSMakeRect(NSMaxX(frame) - bMaxX * 0.5,
+                           frame.origin.y - bMinY * 0.5, bMaxX,
+                           frame.size.height + (bMinY + bMaxY) * 0.5),
+                NSCompositeSourceOver);
+        }
+    } else {
+        CGFloat mMinX = EdenTableResolvedLayerWidth(block, NSTextBlockMargin,
+                                                    NSMinXEdge, refW);
+        CGFloat mMaxX = EdenTableResolvedLayerWidth(block, NSTextBlockMargin,
+                                                    NSMaxXEdge, refW);
+        CGFloat mMinY = EdenTableResolvedLayerWidth(block, NSTextBlockMargin,
+                                                    NSMinYEdge, refW);
+        CGFloat mMaxY = EdenTableResolvedLayerWidth(block, NSTextBlockMargin,
+                                                    NSMaxYEdge, refW);
+
+        NSRect borderBox = NSMakeRect(frame.origin.x + mMinX,
+                                      frame.origin.y + mMinY,
+                                      frame.size.width - mMinX - mMaxX,
+                                      frame.size.height - mMinY - mMaxY);
+        if (borderBox.size.width > 0.0 && borderBox.size.height > 0.0) {
+            NSColor *minYColor = [block borderColorForEdge:NSMinYEdge];
+            if (bMinY > 0.0 && minYColor != nil) {
+                [minYColor setFill];
+                NSRectFillUsingOperation(
+                    NSMakeRect(borderBox.origin.x, borderBox.origin.y,
+                               borderBox.size.width, bMinY),
+                    NSCompositeSourceOver);
+            }
+            NSColor *maxYColor = [block borderColorForEdge:NSMaxYEdge];
+            if (bMaxY > 0.0 && maxYColor != nil) {
+                [maxYColor setFill];
+                NSRectFillUsingOperation(
+                    NSMakeRect(borderBox.origin.x, NSMaxY(borderBox) - bMaxY,
+                               borderBox.size.width, bMaxY),
+                    NSCompositeSourceOver);
+            }
+            NSColor *minXColor = [block borderColorForEdge:NSMinXEdge];
+            if (bMinX > 0.0 && minXColor != nil) {
+                [minXColor setFill];
+                NSRectFillUsingOperation(
+                    NSMakeRect(borderBox.origin.x, borderBox.origin.y, bMinX,
+                               borderBox.size.height),
+                    NSCompositeSourceOver);
+            }
+            NSColor *maxXColor = [block borderColorForEdge:NSMaxXEdge];
+            if (bMaxX > 0.0 && maxXColor != nil) {
+                [maxXColor setFill];
+                NSRectFillUsingOperation(
+                    NSMakeRect(NSMaxX(borderBox) - bMaxX, borderBox.origin.y,
+                               bMaxX, borderBox.size.height),
+                    NSCompositeSourceOver);
+            }
+        }
+    }
+
+    [ctx restoreGraphicsState];
 }
 
 @end
