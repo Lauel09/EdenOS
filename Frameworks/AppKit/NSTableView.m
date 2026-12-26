@@ -260,9 +260,25 @@ static const NSUInteger kEdenMaxRowViewReusePool = 32;
 }
 
 static char _edenTableViewStyleAssocKey;
+static char _edenTableViewColAutoStyleAssocKey;
 
 - (NSTableViewSelectionHighlightStyle)selectionHighlightStyle {
     return _selectionHighlightStyle;
+}
+
+- (NSTableViewColumnAutoresizingStyle)columnAutoresizingStyle {
+    NSNumber *num = objc_getAssociatedObject(self, &_edenTableViewColAutoStyleAssocKey);
+    if (num != nil)
+        return (NSTableViewColumnAutoresizingStyle)[num unsignedIntegerValue];
+    return _autoresizesAllColumnsToFit ? NSTableViewUniformColumnAutoresizingStyle
+                                       : NSTableViewLastColumnOnlyAutoresizingStyle;
+}
+
+- (void)setColumnAutoresizingStyle:(NSTableViewColumnAutoresizingStyle)style {
+    objc_setAssociatedObject(self, &_edenTableViewColAutoStyleAssocKey,
+                             [NSNumber numberWithUnsignedInteger:style],
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    _autoresizesAllColumnsToFit = (style == NSTableViewUniformColumnAutoresizingStyle);
 }
 
 - (NSTableViewStyle)style {
@@ -791,6 +807,8 @@ static inline CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 
 - (void)setAutoresizesAllColumnsToFit:(BOOL)flag {
     _autoresizesAllColumnsToFit = flag;
+    [self setColumnAutoresizingStyle:flag ? NSTableViewUniformColumnAutoresizingStyle
+                                          : NSTableViewLastColumnOnlyAutoresizingStyle];
 }
 
 - (void)setAllowsMultipleSelection:(BOOL)flag {
@@ -1258,6 +1276,76 @@ static inline CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     }
 }
 
+- (void)_layoutColumnViewsInRowView:(NSTableRowView *)rowView row:(NSInteger)row {
+    (void)row;
+    if (rowView == nil)
+        return;
+
+    NSRect rowRect = [rowView frame];
+    BOOL groupRow = [rowView isGroupRowStyle];
+    BOOL insetPill = [self _usesInsetPillSelection];
+    NSArray *colViews = [rowView _columnViews];
+
+    if (groupRow) {
+        if ([colViews count] > 0) {
+            id obj = [colViews objectAtIndex:0];
+            if ([obj isKindOfClass:[NSView class]]) {
+                CGFloat padX = insetPill ? 12.0 : 8.0;
+                NSRect f = NSMakeRect(padX, 0.0, MAX(0.0, rowRect.size.width - 2.0 * padX), rowRect.size.height);
+                if (!NSEqualRects([(NSView *)obj frame], f)) {
+                    [(NSView *)obj setFrame:f];
+                }
+            }
+        }
+        return;
+    }
+
+    NSTableColumn *outlineCol = nil;
+    if ([self respondsToSelector:@selector(outlineTableColumn)]) {
+        outlineCol = [(id)self outlineTableColumn];
+    }
+
+    NSInteger colCount = (NSInteger)[_tableColumns count];
+    CGFloat x = 0.0;
+    for (NSInteger col = 0; col < colCount; col++) {
+        NSTableColumn *tableColumn = [_tableColumns objectAtIndex:(NSUInteger)col];
+        if ([tableColumn isHidden])
+            continue;
+        CGFloat colW = [tableColumn width] + _intercellSpacing.width;
+        if (col < (NSInteger)[colViews count]) {
+            id obj = [colViews objectAtIndex:(NSUInteger)col];
+            if ([obj isKindOfClass:[NSView class]]) {
+                NSView *cellView = (NSView *)obj;
+                CGFloat cx = x + (_intercellSpacing.width * 0.5);
+                CGFloat cw = MAX(0.0, [tableColumn width]);
+                if (insetPill) {
+                    if (col == 0) {
+                        cx += 10.0;
+                        cw = MAX(0.0, cw - 10.0);
+                    }
+                    if (col == colCount - 1) {
+                        cw = MAX(0.0, cw - 10.0);
+                    }
+                }
+                NSRect f;
+                if (outlineCol != nil && tableColumn == outlineCol) {
+                    /* Preserve NSOutlineView's disclosure/indentation origin.x. */
+                    f = [cellView frame];
+                    CGFloat rightEdge = cx + cw;
+                    f.size.width = MAX(0.0, rightEdge - f.origin.x);
+                    f.size.height = rowRect.size.height;
+                } else {
+                    f = NSMakeRect(cx, 0.0, cw, rowRect.size.height);
+                }
+                if (!NSEqualRects([cellView frame], f)) {
+                    [cellView setFrame:f];
+                }
+            }
+        }
+        x += colW;
+    }
+}
+
 - (void)_layoutVisibleRowViews {
     if (![self _isViewBased] || _inLayoutVisibleRows)
         return;
@@ -1321,6 +1409,7 @@ static inline CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
             if (!NSEqualRects([rv frame], expectedFrame)) {
                 [rv setFrame:expectedFrame];
             }
+            [self _layoutColumnViewsInRowView:rv row:r];
             [self _applyStyleStateToRowView:rv row:r];
         }
     }
@@ -1982,10 +2071,102 @@ static inline CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     [_headerView setNeedsDisplay:YES];
 }
 
+- (void)_resizeColumnsForContainerWidth:(CGFloat)containerW {
+    NSTableViewColumnAutoresizingStyle style = [self columnAutoresizingStyle];
+    if (style == NSTableViewNoColumnAutoresizing)
+        return;
+
+    NSMutableArray *visCols = [NSMutableArray arrayWithCapacity:[_tableColumns count]];
+    CGFloat currentColsW = 0.0;
+    for (NSTableColumn *c in _tableColumns) {
+        if (![c isHidden]) {
+            [visCols addObject:c];
+            currentColsW += [c width];
+        }
+    }
+    NSInteger visCount = (NSInteger)[visCols count];
+    if (visCount == 0)
+        return;
+
+    CGFloat spacingTotal = visCount * _intercellSpacing.width;
+    CGFloat delta = containerW - spacingTotal - currentColsW;
+    if (fabs(delta) < 0.001)
+        return;
+
+    if (style == NSTableViewLastColumnOnlyAutoresizingStyle) {
+        NSTableColumn *c = [visCols objectAtIndex:(NSUInteger)(visCount - 1)];
+        CGFloat minW = [c minWidth];
+        CGFloat maxW = ([c maxWidth] >= minW) ? [c maxWidth] : CGFLOAT_MAX;
+        CGFloat target = MAX(minW, MIN(maxW, [c width] + delta));
+        [c setWidth:target];
+    } else if (style == NSTableViewFirstColumnOnlyAutoresizingStyle) {
+        NSTableColumn *c = [visCols objectAtIndex:0];
+        CGFloat minW = [c minWidth];
+        CGFloat maxW = ([c maxWidth] >= minW) ? [c maxWidth] : CGFLOAT_MAX;
+        CGFloat target = MAX(minW, MIN(maxW, [c width] + delta));
+        [c setWidth:target];
+    } else if (style == NSTableViewSequentialColumnAutoresizingStyle) {
+        CGFloat remaining = delta;
+        for (NSInteger i = visCount - 1; i >= 0 && fabs(remaining) >= 0.001; i--) {
+            NSTableColumn *c = [visCols objectAtIndex:(NSUInteger)i];
+            CGFloat oldW = [c width];
+            CGFloat minW = [c minWidth];
+            CGFloat maxW = ([c maxWidth] >= minW) ? [c maxWidth] : CGFLOAT_MAX;
+            CGFloat target = MAX(minW, MIN(maxW, oldW + remaining));
+            [c setWidth:target];
+            remaining -= (target - oldW);
+        }
+    } else if (style == NSTableViewReverseSequentialColumnAutoresizingStyle) {
+        CGFloat remaining = delta;
+        for (NSInteger i = 0; i < visCount && fabs(remaining) >= 0.001; i++) {
+            NSTableColumn *c = [visCols objectAtIndex:(NSUInteger)i];
+            CGFloat oldW = [c width];
+            CGFloat minW = [c minWidth];
+            CGFloat maxW = ([c maxWidth] >= minW) ? [c maxWidth] : CGFLOAT_MAX;
+            CGFloat target = MAX(minW, MIN(maxW, oldW + remaining));
+            [c setWidth:target];
+            remaining -= (target - oldW);
+        }
+    } else if (style == NSTableViewUniformColumnAutoresizingStyle) {
+        CGFloat remaining = delta;
+        for (NSInteger pass = 0; pass < visCount && fabs(remaining) >= 0.001; pass++) {
+            NSInteger activeCount = 0;
+            for (NSInteger i = 0; i < visCount; i++) {
+                NSTableColumn *c = [visCols objectAtIndex:(NSUInteger)i];
+                CGFloat oldW = [c width];
+                CGFloat minW = [c minWidth];
+                CGFloat maxW = ([c maxWidth] >= minW) ? [c maxWidth] : CGFLOAT_MAX;
+                if ((remaining > 0.0 && oldW < maxW - 0.001) ||
+                    (remaining < 0.0 && oldW > minW + 0.001)) {
+                    activeCount++;
+                }
+            }
+            if (activeCount == 0)
+                break;
+            CGFloat share = remaining / (CGFloat)activeCount;
+            CGFloat applied = 0.0;
+            for (NSInteger i = 0; i < visCount; i++) {
+                NSTableColumn *c = [visCols objectAtIndex:(NSUInteger)i];
+                CGFloat oldW = [c width];
+                CGFloat minW = [c minWidth];
+                CGFloat maxW = ([c maxWidth] >= minW) ? [c maxWidth] : CGFLOAT_MAX;
+                if ((remaining > 0.0 && oldW < maxW - 0.001) ||
+                    (remaining < 0.0 && oldW > minW + 0.001)) {
+                    CGFloat target = MAX(minW, MIN(maxW, oldW + share));
+                    [c setWidth:target];
+                    applied += (target - oldW);
+                }
+            }
+            if (fabs(applied) < 0.0001)
+                break;
+            remaining -= applied;
+        }
+    }
+}
+
 - (void)tile {
     NSRect rect;
 
-    [self sizeLastColumnToFit];
     [self noteNumberOfRowsChanged];
     rect = [_headerView frame];
     rect.size.width = [self frame].size.width;
@@ -2029,12 +2210,14 @@ static inline CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
         }
         lastWidth -= usedW;
 
-        if (lastWidth > 0.0) {
-            [lastVisible setWidth:lastWidth];
-        } else if (lastWidth < 0.0) {
-            [lastVisible setWidth:[lastVisible width] + lastWidth];
-        }
+        CGFloat minW = [lastVisible minWidth];
+        CGFloat maxW = ([lastVisible maxWidth] >= minW) ? [lastVisible maxWidth] : CGFLOAT_MAX;
+        CGFloat clamped = MAX(minW, MIN(maxW, lastWidth));
+        [lastVisible setWidth:clamped];
 
+        if ([self _isViewBased]) {
+            [self _layoutVisibleRowViews];
+        }
         [self setNeedsDisplay:YES];
     }
 }
@@ -2292,32 +2475,23 @@ static inline CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     }
 
     if (sv != nil) {
-        [self sizeLastColumnToFit];
+        [self _resizeColumnsForContainerWidth:[sv bounds].size.width];
         [self tile];
     }
 }
 
 - (void)resizeWithOldSuperviewSize:(NSSize)oldSize {
     (void)oldSize;
+    CGFloat containerW = ([self superview] != nil) ? [[self superview] bounds].size.width : [self frame].size.width;
+
+    [self _resizeColumnsForContainerWidth:containerW];
+
     NSSize size = [self frame].size;
-
-    if ([self superview] != nil && size.width < [[self superview] bounds].size.width) {
-        size.width = [[self superview] bounds].size.width;
+    CGFloat displayW = [self _displayWidthOfColumns];
+    CGFloat targetW = MAX(containerW, displayW);
+    if (fabs(size.width - targetW) > 0.5) {
+        size.width = targetW;
         [self setFrameSize:size];
-    }
-
-    if (_autoresizesAllColumnsToFit) {
-        CGFloat delta = [[self enclosingScrollView] contentSize].width - [self _displayWidthOfColumns];
-        NSInteger count = (NSInteger)[_tableColumns count];
-        if (count > 0) {
-            for (NSInteger i = 0; i < count; ++i) {
-                NSTableColumn *column = [_tableColumns objectAtIndex:(NSUInteger)i];
-                if (![column isHidden])
-                    [column setWidth:[column width] + floor(delta / count)];
-            }
-        }
-    } else {
-        [self sizeLastColumnToFit];
     }
 
     [self tile];
