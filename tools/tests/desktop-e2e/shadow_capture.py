@@ -165,6 +165,16 @@ def capture_drag(q: QMPDriver, out_dir: Path, raw_dir: Path | None) -> FrameImag
     dragged = shot(q, out_dir, "shadow-2x-drag", raw_dir)
     q.button("left", False)
     time.sleep(0.25)
+    # Drag the window back to its starting frame so the following popover and
+    # context-menu shots keep their fixed screen coordinates.
+    q.button("left", True)
+    time.sleep(0.08)
+    for i in range(1, 13):
+        t = i / 12.0
+        q.move_abs(x1 + (x0 - x1) * t, y1 + (y0 - y1) * t)
+        time.sleep(0.025)
+    q.button("left", False)
+    time.sleep(0.35)
     return dragged
 
 
@@ -185,8 +195,10 @@ def capture(q: QMPDriver, out_dir: Path, raw_dir: Path | None, full: bool,
     save_crop(active, out_dir, "shadow-2x-active-on-white", 2, (60, 200, 580, 590))
     save_crop(active, out_dir, "shadow-2x-inactive-on-white", 2, (700, 200, 1220, 590))
     save_dock_closeups(active, out_dir)
+    # Capture the live drag while the active window still owns pointer focus,
+    # before popovers/menus can leave a modal grab or swallowed press behind.
+    capture_drag(q, out_dir, raw_dir)
     if not full:
-        capture_drag(q, out_dir, raw_dir)
         return
 
     logical_click(q, *popover_xy)
@@ -219,8 +231,6 @@ def capture(q: QMPDriver, out_dir: Path, raw_dir: Path | None, full: bool,
     shot(q, out_dir, "shadow-2x-dock-context-menu")
     q.press_esc()
     time.sleep(0.3)
-
-    capture_drag(q, out_dir, raw_dir)
 
 
 def main() -> int:
