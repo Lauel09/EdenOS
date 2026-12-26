@@ -49,7 +49,8 @@ public:
 
 private:
     EdenXHCIPort *fPort;
-    bool fBulkConfigured[64];
+    bool fBulkInConfigured[64];
+    bool fBulkOutConfigured[64];
     UInt16 fIntrConfigured[64];
 };
 

@@ -17,7 +17,8 @@ bool EdenXHCIUSBBus::initWithPort(EdenXHCIPort *port)
 {
     if (!port || !init(NULL)) return false;
     fPort = port;
-    bzero(fBulkConfigured, sizeof(fBulkConfigured));
+    bzero(fBulkInConfigured, sizeof(fBulkInConfigured));
+    bzero(fBulkOutConfigured, sizeof(fBulkOutConfigured));
     bzero(fIntrConfigured, sizeof(fIntrConfigured));
     return true;
 }
@@ -25,7 +26,8 @@ bool EdenXHCIUSBBus::initWithPort(EdenXHCIPort *port)
 void EdenXHCIUSBBus::slotReleased(UInt32 slotId)
 {
     if (slotId >= 64) return;
-    fBulkConfigured[slotId] = false;
+    fBulkInConfigured[slotId] = false;
+    fBulkOutConfigured[slotId] = false;
     fIntrConfigured[slotId] = 0;
 }
 
@@ -41,20 +43,19 @@ IOReturn EdenXHCIUSBBus::UIMOpenPipe(USBDeviceAddress address, UInt8 speed, Endp
             return kIOReturnSuccess;
 
         case kUSBBulk:
-            if (fBulkConfigured[slotId])
-                return kIOReturnSuccess; /* single ring pair per slot, see header note */
             {
-                UInt8 inEp  = (endpoint->direction == kUSBIn)  ? endpoint->number : 0;
-                UInt8 outEp = (endpoint->direction == kUSBOut) ? endpoint->number : 0;
-                /* We only ever see one direction per OpenPipe call, but
-                 * configureBulkEndpoints() wants both at once - the other
-                 * side just won't be usable until/unless it's also opened.
-                 * Real composite devices with only one bulk direction are
-                 * the common case this covers. */
+                bool isIn = (endpoint->direction == kUSBIn);
+                if (isIn ? fBulkInConfigured[slotId] : fBulkOutConfigured[slotId])
+                    return kIOReturnSuccess;
+                UInt8 inEp  = isIn ? endpoint->number : 0;
+                UInt8 outEp = isIn ? 0 : endpoint->number;
                 if (!fPort->configureBulkEndpoints(slotId, inEp, endpoint->maxPacketSize,
                                                     outEp, endpoint->maxPacketSize))
                     return kIOReturnError;
-                fBulkConfigured[slotId] = true;
+                if (isIn)
+                    fBulkInConfigured[slotId] = true;
+                else
+                    fBulkOutConfigured[slotId] = true;
             }
             return kIOReturnSuccess;
 

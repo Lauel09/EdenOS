@@ -391,7 +391,7 @@ UInt8 IOUSBDevice::GetSerialNumberStringIndex(void) { return _descriptor.iSerial
 IOUSBPipe *IOUSBDevice::GetPipeZero(void)
 {
     if (!_pipeZero && _controller) {
-        _pipeZero = IOUSBPipe::ToEndpoint(&_endpointZero, _speed, (USBDeviceAddress)_address, _controller);
+        _pipeZero = IOUSBPipe::ToEndpoint(&_endpointZero, this, _controller, NULL);
     }
     return _pipeZero;
 }

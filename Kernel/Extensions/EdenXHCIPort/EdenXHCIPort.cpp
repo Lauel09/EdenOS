@@ -1605,42 +1605,65 @@ bool EdenXHCIPort::getStringDescriptor(UInt32 slotId, UInt8 index, char *outBuf,
 bool EdenXHCIPort::configureBulkEndpoints(UInt32 slotId, UInt8 inEp, UInt16 inMaxPkt,
                                            UInt8 outEp, UInt16 outMaxPkt)
 {
+    if (inEp == 0 && outEp == 0) return false;
+
     SlotResources &sr = fSlots[slotId];
     XHCIInputContext *ic = (XHCIInputContext *)sr.inputCtxMem->getBytesNoCopy();
     bzero(ic, sizeof(*ic));
 
-    /* DCI = endpoint number * 2 + (dir_in ? 1 : 0); index into ep[] is DCI - 1. */
-    UInt32 inDCI = inEp * 2 + 1;
-    UInt32 outDCI = outEp * 2;
-    UInt32 maxDCI = (inDCI > outDCI) ? inDCI : outDCI;
-
-    ic->control.addFlags = (1U << 0) /* slot */ | (1U << inDCI) | (1U << outDCI);
-
-    /* Copy current slot context forward, bump context entries. */
+    /* Copy current slot context forward, preserving existing context entries. */
     XHCIDeviceContext *dc = (XHCIDeviceContext *)sr.deviceCtxMem->getBytesNoCopy();
     ic->slot = dc->slot;
+
+    UInt32 maxDCI = (dc->slot.dword0 >> SLOT_CTX_ENTRIES_SHIFT) & 0x1FU;
+    UInt32 addFlags = (1U << 0); /* slot context */
+
+    /* DCI = endpoint number * 2 + (dir_in ? 1 : 0); index into ep[] is DCI - 1. */
+    if (inEp != 0) {
+        UInt32 inDCI = (UInt32)inEp * 2U + 1U;
+        if (inDCI > maxDCI) maxDCI = inDCI;
+        addFlags |= (1U << inDCI);
+
+        if (sr.bulkInRingMem) {
+            sr.bulkInRingMem->release();
+            sr.bulkInRingMem = NULL;
+            sr.bulkInRing = NULL;
+        }
+        if (!allocRing(&sr.bulkInRingMem, &sr.bulkInRing, kRingTRBs)) return false;
+        sr.bulkInEnqueue = 0; sr.bulkInCycle = 1;
+        sr.bulkInRing[kRingTRBs - 1].param = sr.bulkInRingMem->getPhysicalAddress();
+        sr.bulkInRing[kRingTRBs - 1].control = TRB_SET_TYPE(TRB_TYPE_LINK) | TRB_TC | TRB_CYCLE;
+
+        ic->ep[inDCI - 1].dword1 = EP_CTX_CERR(3) | (EP_TYPE_BULK_IN << EP_CTX_TYPE_SHIFT) |
+                                   ((UInt32)inMaxPkt << EP_CTX_MAXPKT_SHIFT);
+        ic->ep[inDCI - 1].trDequeuePtr = sr.bulkInRingMem->getPhysicalAddress() | 1;
+        ic->ep[inDCI - 1].avgTrbLen_maxEsitLo = inMaxPkt;
+    }
+
+    if (outEp != 0) {
+        UInt32 outDCI = (UInt32)outEp * 2U;
+        if (outDCI > maxDCI) maxDCI = outDCI;
+        addFlags |= (1U << outDCI);
+
+        if (sr.bulkOutRingMem) {
+            sr.bulkOutRingMem->release();
+            sr.bulkOutRingMem = NULL;
+            sr.bulkOutRing = NULL;
+        }
+        if (!allocRing(&sr.bulkOutRingMem, &sr.bulkOutRing, kRingTRBs)) return false;
+        sr.bulkOutEnqueue = 0; sr.bulkOutCycle = 1;
+        sr.bulkOutRing[kRingTRBs - 1].param = sr.bulkOutRingMem->getPhysicalAddress();
+        sr.bulkOutRing[kRingTRBs - 1].control = TRB_SET_TYPE(TRB_TYPE_LINK) | TRB_TC | TRB_CYCLE;
+
+        ic->ep[outDCI - 1].dword1 = EP_CTX_CERR(3) | (EP_TYPE_BULK_OUT << EP_CTX_TYPE_SHIFT) |
+                                    ((UInt32)outMaxPkt << EP_CTX_MAXPKT_SHIFT);
+        ic->ep[outDCI - 1].trDequeuePtr = sr.bulkOutRingMem->getPhysicalAddress() | 1;
+        ic->ep[outDCI - 1].avgTrbLen_maxEsitLo = outMaxPkt;
+    }
+
+    ic->control.addFlags = addFlags;
     ic->slot.dword0 = (ic->slot.dword0 & ~((UInt32)0x1F << SLOT_CTX_ENTRIES_SHIFT)) |
                       (maxDCI << SLOT_CTX_ENTRIES_SHIFT);
-
-    if (!allocRing(&sr.bulkInRingMem, &sr.bulkInRing, kRingTRBs)) return false;
-    sr.bulkInEnqueue = 0; sr.bulkInCycle = 1;
-    sr.bulkInRing[kRingTRBs - 1].param = sr.bulkInRingMem->getPhysicalAddress();
-    sr.bulkInRing[kRingTRBs - 1].control = TRB_SET_TYPE(TRB_TYPE_LINK) | TRB_TC | TRB_CYCLE;
-
-    if (!allocRing(&sr.bulkOutRingMem, &sr.bulkOutRing, kRingTRBs)) return false;
-    sr.bulkOutEnqueue = 0; sr.bulkOutCycle = 1;
-    sr.bulkOutRing[kRingTRBs - 1].param = sr.bulkOutRingMem->getPhysicalAddress();
-    sr.bulkOutRing[kRingTRBs - 1].control = TRB_SET_TYPE(TRB_TYPE_LINK) | TRB_TC | TRB_CYCLE;
-
-    ic->ep[inDCI - 1].dword1 = EP_CTX_CERR(3) | (EP_TYPE_BULK_IN << EP_CTX_TYPE_SHIFT) |
-                               ((UInt32)inMaxPkt << EP_CTX_MAXPKT_SHIFT);
-    ic->ep[inDCI - 1].trDequeuePtr = sr.bulkInRingMem->getPhysicalAddress() | 1;
-    ic->ep[inDCI - 1].avgTrbLen_maxEsitLo = inMaxPkt;
-
-    ic->ep[outDCI - 1].dword1 = EP_CTX_CERR(3) | (EP_TYPE_BULK_OUT << EP_CTX_TYPE_SHIFT) |
-                                ((UInt32)outMaxPkt << EP_CTX_MAXPKT_SHIFT);
-    ic->ep[outDCI - 1].trDequeuePtr = sr.bulkOutRingMem->getPhysicalAddress() | 1;
-    ic->ep[outDCI - 1].avgTrbLen_maxEsitLo = outMaxPkt;
 
     UInt8 cc = 0;
     UInt32 slotOut = 0;
