@@ -1,4 +1,9 @@
-/* SPDX-License-Identifier: MPL-2.0 */
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
+ */
 /* NSPickerTouchBarItem — Touch Bar item presenting a segmented picker. */
 #ifndef EDEN_NS_PICKER_TOUCH_BAR_ITEM_H
 #define EDEN_NS_PICKER_TOUCH_BAR_ITEM_H

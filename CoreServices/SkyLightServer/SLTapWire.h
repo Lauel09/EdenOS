@@ -1,4 +1,9 @@
-/* SPDX-License-Identifier: MPL-2.0 */
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
+ */
 /* Pure-C event tap registry and flow-control helpers (P1-LIVE-80 slice 3a). */
 #ifndef SL_TAP_WIRE_H
 #define SL_TAP_WIRE_H

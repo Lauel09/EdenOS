@@ -1,5 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: MPL-2.0
+# Contributor name: Siddharth Upadhyay
+# Contributor email: siddharthu333@gmail.com
+# Year: 2026
 # HB-P1-LIVE-80-compositor-math-gate.sh -- P1-LIVE-80 slice 1 host + arm64 HVF
 # gate for exact compositor arithmetic (div255, 8.8 opacity, 2/3-layer kernels)
 # and the reference nine-part shadow model.

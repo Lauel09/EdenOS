@@ -1,7 +1,9 @@
-/* SPDX-License-Identifier: MPL-2.0 */
-/* Contributor name: Siddharth Upadhyay */
-/* Contributor email: siddharthu333@gmail.com */
-/* Year: 2026 */
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
+ */
 /* macOS-SDK-built readback test for NSShadow and NSTextTab values on EdenOS. */
 #import <AppKit/AppKit.h>
 #include <math.h>

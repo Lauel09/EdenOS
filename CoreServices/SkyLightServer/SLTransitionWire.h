@@ -1,4 +1,9 @@
-/* SPDX-License-Identifier: MPL-2.0 */
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
+ */
 /* Pure-C window transition records (P1-LIVE-80 slice 2e). */
 #ifndef SL_TRANSITION_WIRE_H
 #define SL_TRANSITION_WIRE_H

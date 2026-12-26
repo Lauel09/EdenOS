@@ -1,4 +1,9 @@
-/* SPDX-License-Identifier: MPL-2.0 */
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
+ */
 /* NSTextViewportLayoutController — viewport layout driver. */
 #ifndef EDEN_NS_TEXT_VIEWPORT_LAYOUT_CONTROLLER_H
 #define EDEN_NS_TEXT_VIEWPORT_LAYOUT_CONTROLLER_H

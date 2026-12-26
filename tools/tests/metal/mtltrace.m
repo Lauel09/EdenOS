@@ -1,4 +1,9 @@
-/* SPDX-License-Identifier: MPL-2.0 */
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
+ */
 /* Host-only Metal device trace interposer (APP-SHARED-METAL-3 slice 15).
  * Interposes the default/all device getters with a proxy that logs every
  * selector sent and replies with zero/nil values. */

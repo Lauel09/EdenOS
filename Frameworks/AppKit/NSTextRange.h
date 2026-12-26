@@ -1,4 +1,9 @@
-/* SPDX-License-Identifier: MPL-2.0 */
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
+ */
 /* NSTextRange — half-open range between two abstract text locations. */
 #ifndef EDEN_NS_TEXT_RANGE_H
 #define EDEN_NS_TEXT_RANGE_H

@@ -1,4 +1,9 @@
-/* SPDX-License-Identifier: MPL-2.0 */
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
+ */
 /* NSTextLineFragment — one laid-out line of attributed text. */
 #ifndef EDEN_NS_TEXT_LINE_FRAGMENT_H
 #define EDEN_NS_TEXT_LINE_FRAGMENT_H

@@ -1,4 +1,9 @@
-/* SPDX-License-Identifier: MPL-2.0 */
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
+ */
 /*
  * NSTextAlignmentSupport.h -- per-architecture public NSTextAlignment values
  * and the arch-independent archived alignment conversion used by AppKit and

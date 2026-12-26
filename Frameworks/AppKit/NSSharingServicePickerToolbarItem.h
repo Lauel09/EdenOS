@@ -1,4 +1,9 @@
-/* SPDX-License-Identifier: MPL-2.0 */
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
+ */
 /* NSSharingServicePickerToolbarItem — toolbar Share button item. */
 #ifndef EDEN_NS_SHARING_SERVICE_PICKER_TOOLBAR_ITEM_H
 #define EDEN_NS_SHARING_SERVICE_PICKER_TOOLBAR_ITEM_H

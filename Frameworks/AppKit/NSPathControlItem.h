@@ -1,4 +1,9 @@
-/* SPDX-License-Identifier: MPL-2.0 */
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
+ */
 /* NSPathControlItem — one component item of an NSPathControl path. */
 #ifndef EDEN_NS_PATH_CONTROL_ITEM_H
 #define EDEN_NS_PATH_CONTROL_ITEM_H

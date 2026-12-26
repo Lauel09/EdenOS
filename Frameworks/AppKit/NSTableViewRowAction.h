@@ -1,4 +1,9 @@
-/* SPDX-License-Identifier: MPL-2.0 */
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
+ */
 /* NSTableViewRowAction — swipe action descriptor for a table row. */
 #ifndef EDEN_NS_TABLE_VIEW_ROW_ACTION_H
 #define EDEN_NS_TABLE_VIEW_ROW_ACTION_H

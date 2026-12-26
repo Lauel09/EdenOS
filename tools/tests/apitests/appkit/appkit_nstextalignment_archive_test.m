@@ -1,7 +1,9 @@
-/* SPDX-License-Identifier: MPL-2.0 */
-/* Contributor name: Siddharth Upadhyay */
-/* Contributor email: siddharthu333@gmail.com */
-/* Year: 2026 */
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
+ */
 /* Host-made text field cell and paragraph style archives for all five alignments. */
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>

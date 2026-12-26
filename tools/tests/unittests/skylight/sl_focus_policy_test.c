@@ -1,5 +1,10 @@
-/* SPDX-License-Identifier: MPL-2.0
- * Host oracle for SkyLightServer focus decisions in SLFocusPolicy.h.
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
+ */
+/* Host oracle for SkyLightServer focus decisions in SLFocusPolicy.h.
  * Covers helper close across apps, shield/key precedence, helper ordering,
  * and post-unlock focus validity.
  */
