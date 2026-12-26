@@ -191,8 +191,8 @@ int main(void) {
                                    wins, CA_WIN_LIST_MAX);
     EXPECT_EQ(n, 2u, "non-input window list still omits level >= 20 overlay");
 
-    /* Click-through overlay (tooltip / drag-image-like level >= 20 window with
-     * ignoresMouseEvents) must not block input queries to normal windows below. */
+    /* Click-through overlay (level >= 20 window with ignoresMouseEvents, like
+     * a tooltip) must not block input queries to normal windows below. */
     src[3].used = 1;
     src[3].wid = 80u;
     src[3].owner_id = 0xE1u;
@@ -212,11 +212,11 @@ int main(void) {
     EXPECT_EQ(n, 1u, "click-through tooltip window is omitted from input query");
     EXPECT_EQ(wins[0].wid, 50u, "window beneath click-through tooltip remains exposed");
 
-    src[3].level = 21; /* drag-image-like level >= 20 click-through overlay */
+    src[3].level = 21; /* another high-level click-through overlay */
     n = sls_build_win_list_entries(src, 4u, 60u, 1, 1, 300, 200, 1280u, 800u, NULL, 0, 0, NULL,
                                    wins, CA_WIN_LIST_MAX);
     EXPECT_EQ(n, 1u, "click-through level >= 20 overlay is omitted from input query");
-    EXPECT_EQ(wins[0].wid, 50u, "window beneath click-through drag overlay remains exposed");
+    EXPECT_EQ(wins[0].wid, 50u, "window beneath click-through overlay remains exposed");
 
     /* Non-click-through level >= 20 overlay still blocks clicks as before. */
     src[3].ignores_mouse_events = 0;
