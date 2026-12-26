@@ -46,12 +46,14 @@ extern void XHCI_Log(const char *fmt, ...);
 
 class EdenXHCIMassStorageDisk;
 class EdenXHCIUSBBus;
+class IOUSBDevice;
 
 class EdenXHCIPort : public IOService
 {
     OSDeclareDefaultStructors(EdenXHCIPort);
     friend class EdenXHCIMassStorageDisk;
     friend class EdenXHCIUSBBus;
+    friend struct Usb1XhciTestAccess;
 
 public:
     IOService *probe(IOService *provider, SInt32 *score) override;
@@ -59,17 +61,24 @@ public:
     void stop(IOService *provider) override;
     void free() override;
 
-    /* Called by EdenXHCIMassStorageDisk to move data via bulk-only transport. */
-    IOReturn botTransfer(UInt32 slotId,
+    /* Called by EdenXHCIMassStorageDisk to move data via bulk-only transport.
+     * ownerToken ties every phase to the device instance that was enumerated
+     * into fMSC[mscIndex]; a reused slot has a fresh token. */
+    IOReturn botTransfer(UInt32 mscIndex, UInt64 ownerToken,
                          const void *cbwCB, UInt8 cbwLen,
                          UInt32 dataLen, bool dataIn,
                          IOMemoryDescriptor *buffer, UInt64 bufOff);
+
+    /* True if ownerToken is still the live generation of slotId and the slot
+     * is not going away. Used by the IOUSBController UIM shim. */
+    bool slotOwned(UInt32 slotId, UInt64 ownerToken);
 
 private:
     /* One tracked USB device slot that turned out to be Mass Storage. */
     struct MSCDevice {
         bool     valid;
         UInt32   slotId;
+        UInt64   token;          /* slot generation owned by this device */
         UInt8    portNum;        /* 0-based root hub port */
         UInt8    bulkInEp;       /* endpoint number, 1-15 */
         UInt8    bulkOutEp;
@@ -78,6 +87,27 @@ private:
         UInt32   blockSize;
         char     vendor[9];
         char     product[17];
+    };
+
+    /* Per-TRB tracking for chained TDs (offset and byte length within TD). */
+    struct TRBInfo {
+        UInt64 phys;
+        UInt32 off;
+        UInt32 len;
+    };
+
+    /* Per-(slot, dci) Transfer Event FIFO entry. */
+    struct XferEvent {
+        UInt64 param;
+        UInt32 status;
+        UInt32 control;
+        UInt8  cc;
+    };
+    enum { kXferEventQueueCap = 8 };
+    struct XferEventQueue {
+        XferEvent entries[kXferEventQueueCap];
+        UInt8     head;
+        UInt8     count;
     };
 
     /* One tracked interrupt-IN endpoint. A boot HID device often leaves an
@@ -101,6 +131,11 @@ private:
         IOBufferMemoryDescriptor * reportMem;
         volatile UInt8           * reportVirt;
         UInt64                     reportPhys;
+        UInt32                     reportCap;
+        UInt32                     tdReqLen;
+        UInt32                     tdTrbCount;
+        UInt64                     tdLastTrbPhys;
+        TRBInfo                    tdTrbs[64];
     };
 
     IOPCIDevice        * fProvider;
@@ -193,21 +228,33 @@ private:
      * waiter to pick up. This is also the shape a real interrupt handler
      * would take. */
     IOLock              * fEventLock;
-    struct XferCompletion {
-        volatile bool pending;
-        UInt8         cc;
-        UInt64        param;
-        UInt32        status;
-        UInt32        control;
-        UInt32        shortResidual;
-        UInt64        shortTRB;
-    };
-    XferCompletion fXferDone[64][32]; /* [slotId][DCI] */
+    XferEventQueue      * fXferQueues; /* 64 * 32 per-(slot, dci) FIFOs */
+    XferEvent             fLastXferEvent[64][32];
+    bool                  fXferActive[64][32];
+    bool                  fAbortRequested[64][32];
+    /* True once a slot is being torn down (device unplugged): new transfers
+     * must be refused and in-flight transfers aborted before its resources are
+     * freed. Guarded by fEventWaitLock. */
+    bool                  fSlotGoingAway[64];
+    /* Monotonic nonzero generation token assigned whenever a slot is
+     * addressed. Cleared in freeSlotResources(); stale devices holding an old
+     * token are rejected even after the slot number is reused. Guarded by
+     * fEventWaitLock. */
+    UInt64                fSlotToken[64];
+    UInt64                fSlotTokenCounter;
     /* Last command completion (commands are serialized under fCmdLock). */
     volatile UInt64 fCmdDoneParam;
     volatile bool   fCmdDonePending;
     UInt8           fCmdDoneCC;
     UInt32          fCmdDoneSlot;
+
+    /* Orphaned DMA buffers kept alive when an endpoint cancel/reset is not
+     * confirmed by the controller, released only on Disable Slot or controller
+     * reset (prevents late controller DMA into freed memory). */
+    struct OrphanedDmaNode {
+        IOBufferMemoryDescriptor *mem;
+        OrphanedDmaNode          *next;
+    };
 
     /* Per-slot device context + input context + transfer rings (EP0, bulk IN/OUT). */
     struct SlotResources {
@@ -225,12 +272,15 @@ private:
         volatile XHCITRB          * bulkOutRing;
         UInt32                      bulkOutEnqueue;
         UInt8                       bulkOutCycle;
+        OrphanedDmaNode          * orphanedDma;
     };
     SlotResources fSlots[64]; /* index by slot ID, 0 unused */
     UInt8 fSlotRootPort[64];  /* 0-based root hub port for each slot */
+    OrphanedDmaNode * fControllerOrphanedDma;
 
     MSCDevice fMSC[16];
     EdenXHCIMassStorageDisk * fDiskNubs[16];
+    IOUSBDevice * fUSBDevices[64];
 
     InterruptInEndpoint fIntrIn[64][16]; /* [slotId][endpoint number] */
 
@@ -298,12 +348,35 @@ private:
 
     /* Poll the event ring for a Transfer Event on the given slot/endpoint. */
     bool waitTransferEvent(UInt32 slotId, UInt32 epDCI, UInt8 *outCC, UInt32 timeoutMs = 1000,
-                           UInt64 *outParam = NULL);
+                           UInt64 *outParam = NULL, UInt32 *outStatus = NULL,
+                           bool *outAborted = NULL);
+
+    /* Cancel an in-flight transfer on (slotId, dci) and wait for its ring
+     * cleanup (Stop EP + Set TR Dequeue) to complete. */
+    IOReturn abortEndpoint(UInt32 slotId, UInt32 dci);
+    IOReturn abortEndpointOwned(UInt32 slotId, UInt64 ownerToken, UInt32 dci);
+
+    /* Mark a slot as going away (refuse new transfers) and report whether any
+     * transfer is still active on it. Both are guarded by fEventWaitLock. */
+    void markSlotGoingAway(UInt32 slotId);
+    bool anyTransfersActive(UInt32 slotId);
+    bool slotAllowedLocked(UInt32 slotId, UInt64 ownerToken, bool requireOwner) const;
+    UInt64 currentSlotToken(UInt32 slotId);
+    void finishTransfer(UInt32 slotId, UInt32 dci);
+    void releaseSlotNubs(UInt32 slotId);
 
     /* Sole consumer of the event ring: drain all currently-available events
-     * under fEventLock, recording each into fXferDone[][]/fCmdDone* for the
+     * under fEventLock, recording each into fXferQueues/fCmdDone* for the
      * waiter that's looking for it. Safe to call from multiple threads. */
     void serviceEventRing();
+    void clearTransferEvents(UInt32 slotId, UInt32 dci);
+    bool dequeueTransferEvent(UInt32 slotId, UInt32 dci, XferEvent *outEv);
+    UInt32 drainTransferEvents(UInt32 slotId, UInt32 dci, XferEvent *outBuf, UInt32 maxOut);
+    bool evaluateNormalStopEvents(const TRBInfo *trbs, UInt32 trbCount,
+                                  UInt64 lastTRBPhys, UInt32 reqLen,
+                                  const XferEvent *events, UInt32 eventCount,
+                                  bool priorShort, UInt64 priorShortTRB, UInt32 priorShortRes,
+                                  UInt32 *outActual);
 
     void interruptOccurred(IOInterruptEventSource *sender, int count);
     static void interruptOccurredStatic(OSObject *owner, IOInterruptEventSource *sender, int count);
@@ -311,12 +384,26 @@ private:
     /* Configure a single interrupt IN endpoint, reusing the slot's bulk-IN
      * ring fields for the current reconstructed IOUSBController path. */
     bool configureInterruptInEndpoint(UInt32 slotId, UInt8 epNum, UInt16 maxPkt, UInt8 interval);
+    bool configureInterruptInEndpointOwned(UInt32 slotId, UInt64 ownerToken,
+                                           UInt8 epNum, UInt16 maxPkt, UInt8 interval);
+    bool cancelInterruptInEndpoint(UInt32 slotId, UInt8 epNum,
+                                   XferEvent *outEvents = NULL, UInt32 maxEvents = 0,
+                                   UInt32 *outEventCount = NULL);
+    void closeInterruptInEndpoint(UInt32 slotId, UInt8 epNum);
+    void closeInterruptInEndpointOwned(UInt32 slotId, UInt64 ownerToken, UInt8 epNum);
     IOReturn interruptTransfer(UInt32 slotId, UInt8 epNum, IOMemoryDescriptor *buffer,
-                               UInt32 len, UInt32 timeoutMs);
+                               UInt32 len, UInt32 timeoutMs, UInt32 *bytesDoneOut = NULL);
+    IOReturn interruptTransferOwned(UInt32 slotId, UInt64 ownerToken, UInt8 epNum,
+                                    IOMemoryDescriptor *buffer, UInt32 len, UInt32 timeoutMs,
+                                    UInt32 *bytesDoneOut = NULL);
 
     bool enableSlot(UInt32 *outSlotId);
-    void disableSlot(UInt32 slotId);
-    void freeSlotResources(UInt32 slotId);
+    bool disableSlot(UInt32 slotId);
+    void freeSlotResources(UInt32 slotId, bool slotDisabled = false);
+    void retainOrphanedDmaBuffer(UInt32 slotId, IOBufferMemoryDescriptor *mem);
+    void releaseOrphanedDmaBuffers(UInt32 slotId);
+    void migrateSlotOrphanedDmaToController(UInt32 slotId);
+    void releaseAllOrphanedDmaBuffers();
     bool addressDevice(UInt32 slotId, UInt32 port0based, UInt32 routeString,
                        UInt32 speed, UInt16 &maxPacket0,
                        UInt32 parentHubSlot = 0, UInt32 parentPortNum = 0);
@@ -324,15 +411,52 @@ private:
                                   UInt32 speed, UInt16 maxPkt, bool bsr,
                                   UInt32 parentHubSlot, UInt32 parentPortNum);
     bool controlTransfer(UInt32 slotId, const USBSetupPacket &setup,
-                         void *buf, UInt16 len, bool in, UInt16 *done = NULL);
+                         void *buf, UInt16 len, bool in, UInt16 *done = NULL,
+                         UInt32 timeoutMs = 1000, IOReturn *outStatus = NULL);
+    bool controlTransferOwned(UInt32 slotId, UInt64 ownerToken, const USBSetupPacket &setup,
+                              void *buf, UInt16 len, bool in, UInt16 *done = NULL,
+                              UInt32 timeoutMs = 1000, IOReturn *outStatus = NULL);
     bool readDescriptor(UInt32 slotId, const USBSetupPacket &setup, void *buf, UInt16 len);
     bool evaluateEP0MaxPacket(UInt32 slotId, UInt16 maxPkt);
     bool getStringDescriptor(UInt32 slotId, UInt8 index, char *outBuf, UInt32 maxLen);
     bool configureBulkEndpoints(UInt32 slotId, UInt8 inEp, UInt16 inMaxPkt,
                                 UInt8 outEp, UInt16 outMaxPkt);
+    bool configureBulkEndpointsOwned(UInt32 slotId, UInt64 ownerToken,
+                                     UInt8 inEp, UInt16 inMaxPkt,
+                                     UInt8 outEp, UInt16 outMaxPkt);
     bool bulkTransfer(UInt32 slotId, UInt8 epNum, bool in,
-                      IOBufferMemoryDescriptor *xferMem, UInt32 len, UInt32 timeoutMs);
-    void recoverHaltedEndpoint(UInt32 slotId, UInt8 epNum, bool in);
+                      IOBufferMemoryDescriptor *xferMem, UInt32 len, UInt32 timeoutMs,
+                      UInt32 *bytesDoneOut = NULL, IOReturn *outStatus = NULL);
+    bool bulkTransferOwned(UInt32 slotId, UInt64 ownerToken, UInt8 epNum, bool in,
+                           IOBufferMemoryDescriptor *xferMem, UInt32 len, UInt32 timeoutMs,
+                           UInt32 *bytesDoneOut = NULL, IOReturn *outStatus = NULL);
+    bool recoverHaltedEndpoint(UInt32 slotId, UInt8 epNum, bool in);
+    bool recoverHaltedEndpointOwned(UInt32 slotId, UInt64 ownerToken, UInt8 epNum, bool in);
+    bool controlTransferInternal(UInt32 slotId, UInt64 ownerToken, bool requireOwner,
+                                 const USBSetupPacket &setup, void *buf, UInt16 len,
+                                 bool in, UInt16 *done, UInt32 timeoutMs, IOReturn *outStatus);
+    bool configureBulkEndpointsInternal(UInt32 slotId, UInt64 ownerToken, bool requireOwner,
+                                        UInt8 inEp, UInt16 inMaxPkt,
+                                        UInt8 outEp, UInt16 outMaxPkt);
+    bool configureInterruptInEndpointInternal(UInt32 slotId, UInt64 ownerToken,
+                                              bool requireOwner, UInt8 epNum,
+                                              UInt16 maxPkt, UInt8 interval);
+    IOReturn abortEndpointInternal(UInt32 slotId, UInt64 ownerToken, bool requireOwner,
+                                   UInt32 dci);
+    IOReturn interruptTransferInternal(UInt32 slotId, UInt64 ownerToken, bool requireOwner,
+                                       UInt8 epNum, IOMemoryDescriptor *buffer,
+                                       UInt32 len, UInt32 timeoutMs, UInt32 *bytesDoneOut);
+    bool bulkTransferInternal(UInt32 slotId, UInt64 ownerToken, bool requireOwner,
+                              UInt8 epNum, bool in, IOBufferMemoryDescriptor *xferMem,
+                              UInt32 len, UInt32 timeoutMs, UInt32 *bytesDoneOut,
+                              IOReturn *outStatus);
+    bool recoverHaltedEndpointInternal(UInt32 slotId, UInt64 ownerToken, bool requireOwner,
+                                       UInt8 epNum, bool in);
+    bool stopAndDequeueEndpoint(UInt32 slotId, UInt32 dci,
+                                IOBufferMemoryDescriptor *ringMem,
+                                UInt32 enqueue, UInt8 cycle,
+                                XferEvent *outEvents = NULL, UInt32 maxEvents = 0,
+                                UInt32 *outEventCount = NULL);
 
     /* Slot Context Hub/NumberOfPorts/TTT update via Configure Endpoint (only
      * the A0 slot-context flag set, no endpoints touched) so the xHC treats

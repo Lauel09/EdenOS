@@ -57,6 +57,8 @@ EdenXHCIMassStorageDisk::initWithPort(EdenXHCIPort *parent, UInt32 mscIndex)
     fParent = parent;
     fMscIndex = mscIndex;
     fSlotId = parent->fMSC[mscIndex].slotId;
+    fMscToken = parent->fMSC[mscIndex].token;
+    fInvalidated = false;
     fCapacityBlocks = 0;
     fBlockSize = 512;
     strlcpy(fVendorStr, "USB", sizeof(fVendorStr));
@@ -91,6 +93,12 @@ EdenXHCIMassStorageDisk::initWithPort(EdenXHCIPort *parent, UInt32 mscIndex)
     return true;
 }
 
+void
+EdenXHCIMassStorageDisk::invalidate(void)
+{
+    fInvalidated = true;
+}
+
 bool
 EdenXHCIMassStorageDisk::start(IOService *provider)
 {
@@ -114,7 +122,7 @@ bool
 EdenXHCIMassStorageDisk::scsiTestUnitReady()
 {
     UInt8 cdb[6] = { SCSI_TEST_UNIT_READY, 0, 0, 0, 0, 0 };
-    return fParent->botTransfer(fSlotId, cdb, sizeof(cdb), 0, true, NULL, 0) == kIOReturnSuccess;
+    return fParent->botTransfer(fMscIndex, fMscToken, cdb, sizeof(cdb), 0, true, NULL, 0) == kIOReturnSuccess;
 }
 
 bool
@@ -125,7 +133,7 @@ EdenXHCIMassStorageDisk::scsiRequestSense()
         kernel_task, kIODirectionInOut, 18);
     if (!buf) return false;
     bzero(buf->getBytesNoCopy(), 18);
-    IOReturn ret = fParent->botTransfer(fSlotId, cdb, sizeof(cdb), 18, true, buf, 0);
+    IOReturn ret = fParent->botTransfer(fMscIndex, fMscToken, cdb, sizeof(cdb), 18, true, buf, 0);
     buf->release();
     return ret == kIOReturnSuccess;
 }
@@ -136,7 +144,7 @@ EdenXHCIMassStorageDisk::scsiSynchronizeCache10()
     UInt8 cdb[10];
     bzero(cdb, sizeof(cdb));
     cdb[0] = SCSI_SYNCHRONIZE_CACHE;
-    return fParent->botTransfer(fSlotId, cdb, sizeof(cdb), 0, false, NULL, 0) == kIOReturnSuccess;
+    return fParent->botTransfer(fMscIndex, fMscToken, cdb, sizeof(cdb), 0, false, NULL, 0) == kIOReturnSuccess;
 }
 
 bool
@@ -148,7 +156,7 @@ EdenXHCIMassStorageDisk::scsiInquiry()
     if (!buf) return false;
     bzero(buf->getBytesNoCopy(), 36);
 
-    IOReturn ret = fParent->botTransfer(fSlotId, cdb, sizeof(cdb), 36, true, buf, 0);
+    IOReturn ret = fParent->botTransfer(fMscIndex, fMscToken, cdb, sizeof(cdb), 36, true, buf, 0);
     bool ok = (ret == kIOReturnSuccess);
     if (ok) {
         const UInt8 *data = (const UInt8 *)buf->getBytesNoCopy();
@@ -175,7 +183,7 @@ EdenXHCIMassStorageDisk::scsiReadCapacity10()
     if (!buf) return false;
     bzero(buf->getBytesNoCopy(), 8);
 
-    IOReturn ret = fParent->botTransfer(fSlotId, cdb, sizeof(cdb), 8, true, buf, 0);
+    IOReturn ret = fParent->botTransfer(fMscIndex, fMscToken, cdb, sizeof(cdb), 8, true, buf, 0);
     bool ok = (ret == kIOReturnSuccess);
     if (ok) {
         const UInt8 *d = (const UInt8 *)buf->getBytesNoCopy();
@@ -188,11 +196,12 @@ EdenXHCIMassStorageDisk::scsiReadCapacity10()
     return ok;
 }
 
-bool
+IOReturn
 EdenXHCIMassStorageDisk::scsiReadWrite10(UInt64 block, UInt32 nblks,
                                           IOMemoryDescriptor *buffer, UInt64 bufOff, bool write)
 {
-    if (!fParent) return false;
+    if (!fParent || fInvalidated || fMscToken == 0)
+        return kIOReturnNoDevice;
     UInt8 cdb[10];
     bzero(cdb, sizeof(cdb));
     cdb[0] = write ? SCSI_WRITE10 : SCSI_READ10;
@@ -209,13 +218,19 @@ EdenXHCIMassStorageDisk::scsiReadWrite10(UInt64 block, UInt32 nblks,
      * storm). Retry the whole CBW/data/CSW command a few times before
      * surfacing an I/O error - one clean retry almost always succeeds, and
      * this keeps a single flaky block from failing the root mount. */
+    IOReturn ret = kIOReturnIOError;
     for (int attempt = 0; attempt < 4; attempt++) {
-        IOReturn ret = fParent->botTransfer(fSlotId, cdb, sizeof(cdb), dataLen, !write, buffer, bufOff);
-        if (ret == kIOReturnSuccess) return true;
-        XHCI_Log("usbdisk%u BOT %s block=%llu nblks=%u attempt %d failed, retrying",
-                fMscIndex, write ? "write" : "read", block, nblks, attempt);
+        if (fInvalidated || fMscToken == 0)
+            return kIOReturnNoDevice;
+        ret = fParent->botTransfer(fMscIndex, fMscToken, cdb, sizeof(cdb),
+                                   dataLen, !write, buffer, bufOff);
+        if (ret == kIOReturnSuccess) return kIOReturnSuccess;
+        if (ret == kIOReturnNoDevice || fInvalidated)
+            return kIOReturnNoDevice;
+        XHCI_Log("usbdisk%u BOT %s block=%llu nblks=%u attempt %d failed (0x%x), retrying",
+                fMscIndex, write ? "write" : "read", block, nblks, attempt, ret);
     }
-    return false;
+    return (ret == kIOReturnNoDevice) ? kIOReturnNoDevice : kIOReturnIOError;
 }
 
 IOReturn
@@ -234,7 +249,11 @@ EdenXHCIMassStorageDisk::doAsyncReadWrite(IOMemoryDescriptor  * buffer,
      * already-freed context - the null deref (CR2=0x28) seen panicking in
      * IOGUIDPartitionScheme::scan on the first failed read. So every path
      * that calls complete() must return kIOReturnSuccess. */
-    if (!fParent || nblks == 0 || !buffer) {
+    if (fInvalidated || !fParent || fMscToken == 0) {
+        IOStorage::complete(completion, kIOReturnNoDevice, 0);
+        return kIOReturnSuccess;
+    }
+    if (nblks == 0 || !buffer) {
         IOStorage::complete(completion, kIOReturnBadArgument, 0);
         return kIOReturnSuccess;
     }
@@ -260,10 +279,12 @@ EdenXHCIMassStorageDisk::doAsyncReadWrite(IOMemoryDescriptor  * buffer,
 
     bool ok = true;
     UInt64 doneBlks = 0;
+    IOReturn ioerr = kIOReturnSuccess;
     while (doneBlks < nblks) {
         UInt32 chunkBlks = (UInt32)((nblks - doneBlks > maxBlks) ? maxBlks : (nblks - doneBlks));
         UInt64 bufOff = doneBlks * (UInt64)fBlockSize;
-        if (!scsiReadWrite10(block + doneBlks, chunkBlks, buffer, bufOff, isWrite)) {
+        ioerr = scsiReadWrite10(block + doneBlks, chunkBlks, buffer, bufOff, isWrite);
+        if (ioerr != kIOReturnSuccess) {
             ok = false;
             break;
         }
@@ -271,7 +292,8 @@ EdenXHCIMassStorageDisk::doAsyncReadWrite(IOMemoryDescriptor  * buffer,
     }
     buffer->complete();
 
-    IOReturn ret = ok ? kIOReturnSuccess : kIOReturnIOError;
+    IOReturn ret = ok ? kIOReturnSuccess
+                      : ((ioerr == kIOReturnNoDevice) ? kIOReturnNoDevice : kIOReturnIOError);
     IOStorage::complete(completion, ret, ok ? totBytes : 0);
     return kIOReturnSuccess;
 }
@@ -280,12 +302,15 @@ IOReturn
 EdenXHCIMassStorageDisk::doSynchronize(UInt64 block, UInt64 nblks,
                                         IOStorageSynchronizeOptions options)
 {
-    if (!fParent) return kIOReturnNoDevice;
+    if (fInvalidated || !fParent || fMscToken == 0) return kIOReturnNoDevice;
     /* Issue SCSI SYNCHRONIZE CACHE(10); if a stick rejects it (e.g. Illegal
      * Request), clear sense and return success since BOT writes complete
      * synchronously before CSW. */
-    if (!scsiSynchronizeCache10())
+    if (!scsiSynchronizeCache10()) {
+        if (fInvalidated) return kIOReturnNoDevice;
         scsiRequestSense();
+        if (fInvalidated) return kIOReturnNoDevice;
+    }
     return kIOReturnSuccess;
 }
 
@@ -332,7 +357,7 @@ EdenXHCIMassStorageDisk::reportMaxValidBlock(UInt64 *maxBlock)
 IOReturn
 EdenXHCIMassStorageDisk::reportMediaState(bool *mediaPresent, bool *changedState)
 {
-    if (mediaPresent) *mediaPresent = (fParent != NULL && fCapacityBlocks > 0);
+    if (mediaPresent) *mediaPresent = (!fInvalidated && fParent != NULL && fCapacityBlocks > 0);
     if (changedState) *changedState = false;
     return kIOReturnSuccess;
 }

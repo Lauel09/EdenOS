@@ -42,14 +42,19 @@ public:
     virtual IOReturn UIMAbortPipe(USBDeviceAddress address, Endpoint *endpoint) APPLE_KEXT_OVERRIDE;
     virtual IOReturn UIMClearPipeStall(USBDeviceAddress address, Endpoint *endpoint) APPLE_KEXT_OVERRIDE;
 
-    virtual IOReturn UIMDeviceRequest(IOUSBDevRequest *request, USBDeviceAddress address) APPLE_KEXT_OVERRIDE;
+    virtual IOReturn UIMDeviceRequest(IOUSBDevRequest *request, USBDeviceAddress address,
+                                       UInt32 noDataTimeout = 0, UInt32 completionTimeout = 0,
+                                       UInt64 ownerToken = 0) APPLE_KEXT_OVERRIDE;
 
     virtual IOReturn UIMReadWrite(IOMemoryDescriptor *buffer, USBDeviceAddress address,
-                                   Endpoint *endpoint, bool isWrite) APPLE_KEXT_OVERRIDE;
+                                   Endpoint *endpoint, bool isWrite,
+                                   IOByteCount reqCount, IOByteCount *bytesDoneOut,
+                                   UInt32 noDataTimeout = 0, UInt32 completionTimeout = 0) APPLE_KEXT_OVERRIDE;
 
 private:
     EdenXHCIPort *fPort;
-    bool fBulkConfigured[64];
+    bool fBulkInConfigured[64];
+    bool fBulkOutConfigured[64];
     UInt16 fIntrConfigured[64];
 };
 

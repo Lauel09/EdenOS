@@ -171,6 +171,7 @@ IOUSBPipe::InitToEndpoint(const IOUSBEndpointDescriptor *ed, UInt8 speed, USBDev
     _SPEED = speed;
 	_DEVICE = device;
 	_INTERFACE = interface;
+    _endpoint.ownerToken = device ? device->GetControllerToken() : 0;
 	
 	
 	if ( _DEVICE )
@@ -404,9 +405,9 @@ IOUSBPipe::ClearPipeStall(bool withDeviceRequest)
 	
 	if ( _DEVICE->isInactive() )
 	{
-        USBLog(6, "IOUSBPipe[%p]::ClearPipeStall  _DEVICE is inActive(), so returning success", this);
+        USBLog(6, "IOUSBPipe[%p]::ClearPipeStall  _DEVICE is inActive(), returning NoDevice", this);
         USBTrace( kUSBTPipe, kTPPipeClearPipeStall, (uintptr_t)this, _address, _endpoint.number , 4 );
-        return kIOReturnSuccess;
+        return kIOReturnNoDevice;
 	}
 	
 	// Make sure we don't go away and our device doesn't go away
@@ -508,7 +509,7 @@ IOUSBPipe::ClearPipeStall(bool withDeviceRequest)
 		request.pData = NULL;
 		
 		// send the request to pipe zero
-		err = _controller->DeviceRequest(&request, &tap, _address, 0, kUSBDefaultControlNoDataTimeoutMS, kUSBDefaultControlCompletionTimeoutMS);
+		err = _controller->DeviceRequest(&request, &tap, _address, 0, kUSBDefaultControlNoDataTimeoutMS, kUSBDefaultControlCompletionTimeoutMS, _endpoint.ownerToken);
         USBTrace( kUSBTPipe, kTPPipeClearPipeStall, (uintptr_t)this, _address, err , 10 );
 		
     }
@@ -658,6 +659,11 @@ IOUSBPipe::Read(IOMemoryDescriptor *buffer, UInt32 noDataTimeout, UInt32 complet
 IOReturn 
 IOUSBPipe::Read(IOMemoryDescriptor *buffer, UInt32 noDataTimeout, UInt32 completionTimeout, IOByteCount reqCount, IOUSBCompletion *completion, IOByteCount *bytesRead)
 {
+    if (_DEVICE && _DEVICE->isInactive())
+    {
+        if (bytesRead) *bytesRead = 0;
+        return kIOReturnNoDevice;
+    }
 	IOUSBPipeV2		*pipev2 = OSDynamicCast(IOUSBPipeV2, this);
 	
 	if ( pipev2 )
@@ -696,7 +702,7 @@ IOUSBPipe::Read(IOMemoryDescriptor *buffer, UInt32 noDataTimeout, UInt32 complet
 			IOUSBCompletion	tap;
 			
 			if (bytesRead)
-				*bytesRead = reqCount;
+				*bytesRead = 0;
 			
 			// The action of IOUSBSyncCompletion will tell the USL that this is a sync transfer
 			//
@@ -746,6 +752,11 @@ IOUSBPipe::Read(IOMemoryDescriptor *buffer, UInt32 noDataTimeout, UInt32 complet
 IOReturn
 IOUSBPipe::Read(IOMemoryDescriptor *buffer, UInt32 noDataTimeout, UInt32 completionTimeout, IOByteCount reqCount, IOUSBCompletionWithTimeStamp *completionWithTimeStamp, IOByteCount *bytesRead)
 {
+    if (_DEVICE && _DEVICE->isInactive())
+    {
+        if (bytesRead) *bytesRead = 0;
+        return kIOReturnNoDevice;
+    }
     IOReturn                err = kIOReturnSuccess;
     IOUSBControllerV2  *    controllerV2;
     
@@ -784,7 +795,7 @@ IOUSBPipe::Read(IOMemoryDescriptor *buffer, UInt32 noDataTimeout, UInt32 complet
         IOUSBCompletion	tap;
 		
         if (bytesRead)
-            *bytesRead = reqCount;
+            *bytesRead = 0;
 		
         // The action of IOUSBSyncCompletion will tell the USL that this is a sync transfer
         //
@@ -862,6 +873,8 @@ IOUSBPipe::Write(IOMemoryDescriptor *buffer, UInt32 noDataTimeout, UInt32 comple
 IOReturn 
 IOUSBPipe::Write(IOMemoryDescriptor *buffer, UInt32 noDataTimeout, UInt32 completionTimeout, IOByteCount reqCount, IOUSBCompletion *completion)
 {
+    if (_DEVICE && _DEVICE->isInactive())
+        return kIOReturnNoDevice;
 	IOUSBPipeV2		*pipev2 = OSDynamicCast(IOUSBPipeV2, this);
 	
 	if ( pipev2 )
@@ -1230,6 +1243,8 @@ IOUSBPipe::ControlRequest(IOUSBDevRequest *request, UInt32 noDataTimeout, UInt32
 
 	if (request == NULL)
 		return kIOReturnBadArgument;
+    if (_DEVICE && _DEVICE->isInactive())
+        return kIOReturnNoDevice;
 	
 	if ( _DEVICE && request && (_DEVICE->GetVendorID() == kAppleVendorID) && (request->bmRequestType == USBmakebmRequestType(kUSBOut, kUSBVendor, kUSBDevice)) && (request->bRequest == 0x40) && (request->wLength == 0) )
 	{
@@ -1243,7 +1258,7 @@ IOUSBPipe::ControlRequest(IOUSBDevRequest *request, UInt32 noDataTimeout, UInt32
         // fake synchronous operation
         IOUSBCompletion	tap;
 
-        request->wLenDone = request->wLength;
+        request->wLenDone = 0;
 
 		// The action of IOUSBSyncCompletion will tell the USL that this is a sync transfer
 		//
@@ -1251,7 +1266,7 @@ IOUSBPipe::ControlRequest(IOUSBDevRequest *request, UInt32 noDataTimeout, UInt32
         tap.action = &IOUSBSyncCompletion;
         tap.parameter = &request->wLenDone;
 
-        err = _controller->DeviceRequest(request, &tap, _address, _endpoint.number, noDataTimeout, completionTimeout);
+        err = _controller->DeviceRequest(request, &tap, _address, _endpoint.number, noDataTimeout, completionTimeout, _endpoint.ownerToken);
 
     }
     else
@@ -1262,7 +1277,7 @@ IOUSBPipe::ControlRequest(IOUSBDevRequest *request, UInt32 noDataTimeout, UInt32
 			USBTrace(kUSBTPipe,  kTPPipeControlRequestMemDesc, (uintptr_t)this, kIOReturnBadArgument, 0, 2 );
 			return kIOReturnBadArgument;
 		}
-        err = _controller->DeviceRequest(request, completion, _address, _endpoint.number, noDataTimeout, completionTimeout);
+        err = _controller->DeviceRequest(request, completion, _address, _endpoint.number, noDataTimeout, completionTimeout, _endpoint.ownerToken);
     }
 	// USBTrace_End( kUSBTPipe, kTPPipeControlRequest, (uintptr_t)this, err);
 
@@ -1286,6 +1301,8 @@ IOUSBPipe::ControlRequest(IOUSBDevRequestDesc *request, UInt32 noDataTimeout, UI
 	
 	if (request == NULL)
 		return kIOReturnBadArgument;
+    if (_DEVICE && _DEVICE->isInactive())
+        return kIOReturnNoDevice;
 	
 	if ( _DEVICE && request && (_DEVICE->GetVendorID() == kAppleVendorID) && (request->bmRequestType == USBmakebmRequestType(kUSBOut, kUSBVendor, kUSBDevice)) && (request->bRequest == 0x40) && (request->wLength == 0) )
 	{
@@ -1300,7 +1317,7 @@ IOUSBPipe::ControlRequest(IOUSBDevRequestDesc *request, UInt32 noDataTimeout, UI
         // fake synchronous operation
         IOUSBCompletion	tap;
 		
-        request->wLenDone = request->wLength;
+        request->wLenDone = 0;
 		
 		// The action of IOUSBSyncCompletion will tell the USL that this is a sync transfer
 		//
@@ -1308,7 +1325,7 @@ IOUSBPipe::ControlRequest(IOUSBDevRequestDesc *request, UInt32 noDataTimeout, UI
         tap.action = &IOUSBSyncCompletion;
         tap.parameter = &request->wLenDone;
 		
-        err = _controller->DeviceRequest(request, &tap, _address, _endpoint.number, noDataTimeout, completionTimeout);
+        err = _controller->DeviceRequest(request, &tap, _address, _endpoint.number, noDataTimeout, completionTimeout, _endpoint.ownerToken);
 		
 	}
     else
@@ -1319,7 +1336,7 @@ IOUSBPipe::ControlRequest(IOUSBDevRequestDesc *request, UInt32 noDataTimeout, UI
 			USBTrace(kUSBTPipe,  kTPPipeControlRequestMemDesc, (uintptr_t)this, kIOReturnBadArgument, 0, 1 );
 			return kIOReturnBadArgument;
 		}
-        err = _controller->DeviceRequest(request, completion, _address, _endpoint.number, noDataTimeout, completionTimeout);
+        err = _controller->DeviceRequest(request, completion, _address, _endpoint.number, noDataTimeout, completionTimeout, _endpoint.ownerToken);
     }
 	
 	// USBTrace_End( kUSBTPipe, kTPPipeControlRequestMemDesc, (uintptr_t)this, err);
