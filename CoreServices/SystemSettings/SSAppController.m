@@ -1795,6 +1795,33 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
 
 /* ---- Smoke test (host-safe headless; drives every grid behaviour) ---- */
 
+/* Vertical centre (in bitmap pixel rows) of the ink drawn in one column range.
+ * The probe card is filled with a flat colour, so any pixel that differs from
+ * the background sample is text ink. */
+static CGFloat SSRowInkCenterY(const unsigned char *px, NSInteger bpr, NSInteger x0, NSInteger x1,
+                               NSInteger h, const unsigned char bg[3], BOOL *found) {
+    NSInteger minY = h, maxY = -1;
+    for (NSInteger y = 0; y < h; y++) {
+        const unsigned char *row = px + y * bpr;
+        NSInteger hits = 0;
+        for (NSInteger x = x0; x < x1; x++) {
+            const unsigned char *p = row + x * 4;
+            int d = abs((int)p[0] - (int)bg[0]) + abs((int)p[1] - (int)bg[1]) +
+                    abs((int)p[2] - (int)bg[2]);
+            if (d > 90)
+                hits++;
+        }
+        if (hits >= 2) {
+            if (y < minY)
+                minY = y;
+            if (y > maxY)
+                maxY = y;
+        }
+    }
+    *found = (maxY >= minY);
+    return *found ? (CGFloat)(minY + maxY) * 0.5 : 0.0;
+}
+
 - (int)runSmokeTestSync {
     if (!self.window) {
         [self _buildWindow];
@@ -2443,6 +2470,77 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
            darkClickOk ? 1 : 0, noBlankWipeOk ? 1 : 0, (unsigned long)bgWipes);
     if (!firstClickOk)
         fails++;
+
+    /* 17. Issue #100: key/value rows share one centre line: the row builder
+     * must draw both the key and the value with the same centred label view
+     * and identical frame geometry (a NSTextField key draws its text about
+     * 2-3 pt above the row centre on EdenOS AppKit). Host AppKit also lets
+     * us render a sample row offscreen and compare the ink centres. */
+    {
+        BOOL rowCenterOk = NO;
+        BOOL rowViewsOk = NO;
+        CGFloat rowDelta = -1.0;
+        const CGFloat rowW = 500.0, rowH = 40.0, sc = 2.0;
+        SSFlippedView *card = [[SSFlippedView alloc] initWithFrame:NSMakeRect(0, 0, rowW, rowH)];
+        card.fillColor = [NSColor colorWithCalibratedRed:1.0 green:0.0 blue:1.0 alpha:1.0];
+        card.borderColor = nil;
+        card.cornerRadius = 0.0;
+        card.borderWidth = 0.0;
+        SSAddKeyValueRow(card, 0, rowW, @"Model", @"Model", NO);
+        NSArray<NSView *> *rowSubs = [card subviews];
+        if (rowSubs.count == 2) {
+            NSView *k = rowSubs[0], *v = rowSubs[1];
+            rowViewsOk = ([k isKindOfClass:[SSAlignedLabelView class]] &&
+                          [v isKindOfClass:[SSAlignedLabelView class]] &&
+                          fabs(NSMidY([k frame]) - NSMidY([v frame])) < 0.01 &&
+                          fabs([k frame].size.height - [v frame].size.height) < 0.01);
+        }
+        NSInteger pw = (NSInteger)(rowW * sc), ph = (NSInteger)(rowH * sc);
+        NSBitmapImageRep *rep =
+            [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
+                                                    pixelsWide:pw
+                                                    pixelsHigh:ph
+                                                 bitsPerSample:8
+                                               samplesPerPixel:4
+                                                      hasAlpha:YES
+                                                      isPlanar:NO
+                                                colorSpaceName:NSDeviceRGBColorSpace
+                                                  bitmapFormat:0
+                                                   bytesPerRow:0
+                                                  bitsPerPixel:0];
+        if (rep) {
+            [rep setSize:NSMakeSize(rowW, rowH)];
+        }
+        NSGraphicsContext *gctx =
+            rep ? [NSGraphicsContext graphicsContextWithBitmapImageRep:rep] : nil;
+        if (gctx) {
+            [NSGraphicsContext saveGraphicsState];
+            [NSGraphicsContext setCurrentContext:gctx];
+            [card displayRectIgnoringOpacity:NSMakeRect(0, 0, rowW, rowH) inContext:gctx];
+            [NSGraphicsContext restoreGraphicsState];
+            const unsigned char *base = [rep bitmapData];
+            NSInteger bpr = [rep bytesPerRow];
+            if (base && bpr >= pw * 4) {
+                unsigned char bg[3] = {base[0], base[1], base[2]};
+                BOOL lf = NO, vf = NO;
+                CGFloat lc = SSRowInkCenterY(base, bpr, (NSInteger)(16 * sc), (NSInteger)(186 * sc),
+                                             ph, bg, &lf);
+                CGFloat vc = SSRowInkCenterY(base, bpr, (NSInteger)(190 * sc),
+                                             (NSInteger)((rowW - 16) * sc), ph, bg, &vf);
+                if (lf && vf) {
+                    rowDelta = fabs(lc - vc) / sc;
+                    rowCenterOk = (rowDelta <= 1.0);
+                    printf("SS_GUI_SMOKE_ROW_CENTER_SAMPLE label_y=%.2f value_y=%.2f scale=%.1f\n",
+                           (double)(lc / sc), (double)(vc / sc), (double)sc);
+                }
+            }
+        }
+        rowCenterOk = rowCenterOk && rowViewsOk;
+        printf("SS_GUI_SMOKE_ROW_CENTER=%s delta_pt=%.2f same_view=%d\n",
+               rowCenterOk ? "PASS" : "FAIL", (double)rowDelta, rowViewsOk ? 1 : 0);
+        if (!rowCenterOk)
+            fails++;
+    }
 
     printf("SS_GUI_SMOKE_RESULT=%s FAILS=%d\n", (fails == 0) ? "PASS" : "FAIL", fails);
     fflush(stdout);

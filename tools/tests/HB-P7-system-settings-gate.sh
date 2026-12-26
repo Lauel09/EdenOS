@@ -141,6 +141,7 @@ run_host_checks() {
     grep -q "^SS_GUI_SMOKE_KEYBOARD=PASS arrows=1 return=1 escape=1 cmd_f=1$" "$OUT/host-smoke.log"
     grep -q "^SS_GUI_SMOKE_A11Y=PASS labels=1 view_menu=1$" "$OUT/host-smoke.log"
     grep -q "^SS_GUI_SMOKE_FIRST_CLICK=PASS first_mouse=1 light_click=1 dark_click=1 no_blank_wipe=1 wipes=0$" "$OUT/host-smoke.log"
+    grep -q "^SS_GUI_SMOKE_ROW_CENTER=PASS " "$OUT/host-smoke.log"
     grep -q "^SS_GUI_SMOKE_RESULT=PASS FAILS=0$" "$OUT/host-smoke.log"
 
     local host_probe="$OUT/host-probe"
@@ -296,6 +297,7 @@ PY
     check  "GUI shell keyboard grid navigation" "^SS_GUI_SMOKE_KEYBOARD=PASS arrows=1 return=1 escape=1 cmd_f=1$"
     check  "GUI shell accessibility labels + View menu" "^SS_GUI_SMOKE_A11Y=PASS labels=1 view_menu=1$"
     check  "GUI shell 1st grid click Light+Dark zero-blank" "^SS_GUI_SMOKE_FIRST_CLICK=PASS first_mouse=1 light_click=1 dark_click=1 no_blank_wipe=1 wipes=0$"
+    check  "GUI shell issue #100 row label/value centre line" "^SS_GUI_SMOKE_ROW_CENTER=PASS "
     check  "GUI smoke exit code 0" "^GUI_SMOKE_RC=0$"
     check  "Pane 1: About sysctl/statvfs" "PASS  ABOUT_SYSCTL_STATVFS"
     check  "Pane 2: Wallpapers staged & thumbnail" "PASS  WALLPAPER_STAGED_AND_THUMBNAIL"

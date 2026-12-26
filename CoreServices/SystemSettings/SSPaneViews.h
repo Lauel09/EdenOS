@@ -34,6 +34,11 @@
 - (void)setStringValue:(NSString *)str;
 @end
 
+/* Key/value row used by every pane: the key (left) and value (right) must
+ * share one vertical centre line (issue #100). */
+extern void SSAddKeyValueRow(NSView *card, CGFloat y, CGFloat cardW, NSString *key, NSString *value,
+                             BOOL addDivider);
+
 @interface SSAboutPaneController : SSBasePaneController
 @end
 

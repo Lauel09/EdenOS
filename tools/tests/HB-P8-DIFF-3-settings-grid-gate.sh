@@ -72,7 +72,7 @@ smoke_rc=$?
 check host_smoke_exit_0 "$([ "$smoke_rc" = 0 ] && echo PASS || echo "rc=$smoke_rc")"
 for key in WINDOW PANES SEARCH REVERT_TIMER GRID_HITTEST THEME DISPLAY_SCALE \
            PRIVACY_POSTURE RAPID_THEME IDLE_CLICK_FLUSH NAV_HISTORY \
-           COLD_DARK_PAINT PAGE_FIT MIN_SIZE KEYBOARD A11Y FIRST_CLICK RESULT; do
+           COLD_DARK_PAINT PAGE_FIT MIN_SIZE KEYBOARD A11Y FIRST_CLICK ROW_CENTER RESULT; do
     line=$(grep "^SS_GUI_SMOKE_${key}=" "$OUT/host-smoke.log" | tail -n 1)
     val=$(printf '%s' "$line" | sed -n "s/^SS_GUI_SMOKE_${key}=//p")
     case "$val" in

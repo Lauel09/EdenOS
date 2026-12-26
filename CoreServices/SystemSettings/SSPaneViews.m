@@ -108,10 +108,12 @@ static SSAlignedLabelView *SSMakeAlignedLabel(NSRect frame, NSString *text, CGFl
     return lbl;
 }
 
-static void SSAddKeyValueRow(SSFlippedView *card, CGFloat y, CGFloat cardW, NSString *key,
-                             NSString *value, BOOL addDivider) {
-    NSTextField *k = SSMakeLabel(NSMakeRect(16, y + 10, 170, 20), key, 13.0, NSFontWeightRegular,
-                                 [NSColor labelColor]);
+void SSAddKeyValueRow(NSView *card, CGFloat y, CGFloat cardW, NSString *key, NSString *value,
+                      BOOL addDivider) {
+    /* Issue #100: draw both columns with the same centred label view and frame
+     * geometry so the key and the value always share one centre line. */
+    SSAlignedLabelView *k = SSMakeAlignedLabel(NSMakeRect(16, y + 10, 170, 20), key, 13.0,
+                                               NSFontWeightRegular, [NSColor labelColor], 0);
     SSAlignedLabelView *v =
         SSMakeAlignedLabel(NSMakeRect(190, y + 10, cardW - 206, 20), value ?: @"—", 13.0,
                            NSFontWeightRegular, [NSColor secondaryLabelColor], 2);
@@ -1194,10 +1196,10 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
         NSString *selName =
             selected ? [[selected lastPathComponent] stringByDeletingPathExtension] : @"None";
 
-        [root addSubview:SSMakeLabel(NSMakeRect(26, y, 220, 20), @"Desktop Pictures", 13.0,
-                                     NSFontWeightSemibold, [NSColor labelColor])];
+        [root addSubview:SSMakeAlignedLabel(NSMakeRect(26, y, 220, 20), @"Desktop Pictures", 13.0,
+                                            NSFontWeightSemibold, [NSColor labelColor], 0)];
         self.statusLabel =
-            SSMakeAlignedLabel(NSMakeRect(246, y + 2, cardW - 222, 18),
+            SSMakeAlignedLabel(NSMakeRect(246, y, cardW - 222, 20),
                                [NSString stringWithFormat:@"Selected: %@", selName], 11.0,
                                NSFontWeightRegular, [NSColor secondaryLabelColor], 2);
         [self.statusLabel setAutoresizingMask:NSViewWidthSizable];
@@ -1713,8 +1715,8 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
     y += 24.0;
 
     SSFlippedView *volCard = SSMakeCard(NSMakeRect(24, y, cardW, 166));
-    [volCard addSubview:SSMakeLabel(NSMakeRect(16, 14, 150, 20), @"Master Volume", 13.0,
-                                    NSFontWeightRegular, [NSColor labelColor])];
+    [volCard addSubview:SSMakeAlignedLabel(NSMakeRect(16, 14, 150, 20), @"Master Volume", 13.0,
+                                           NSFontWeightRegular, [NSColor labelColor], 0)];
 
     self.volumeReadout = SSMakeAlignedLabel(NSMakeRect(170, 14, cardW - 186, 20), @"", 12.5,
                                             NSFontWeightRegular, [NSColor secondaryLabelColor], 2);
@@ -1898,8 +1900,8 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
     y += 24.0;
 
     SSFlippedView *dnsCard = SSMakeCard(NSMakeRect(24, y, cardW, 136));
-    [dnsCard addSubview:SSMakeLabel(NSMakeRect(16, 16, 124, 20), @"DNS Servers", 13.0,
-                                    NSFontWeightRegular, [NSColor labelColor])];
+    [dnsCard addSubview:SSMakeAlignedLabel(NSMakeRect(16, 13, 124, 24), @"DNS Servers", 13.0,
+                                           NSFontWeightRegular, [NSColor labelColor], 0)];
     self.dnsServersField = [[NSTextField alloc] initWithFrame:NSMakeRect(144, 13, cardW - 160, 24)];
     [self.dnsServersField setStringValue:[[be dnsServers] componentsJoinedByString:@", "]];
     [self.dnsServersField setAutoresizingMask:NSViewWidthSizable];
@@ -1907,8 +1909,8 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
 
     [dnsCard addSubview:SSMakeSeparator(NSMakeRect(16, 46, cardW - 32, 1))];
 
-    [dnsCard addSubview:SSMakeLabel(NSMakeRect(16, 58, 124, 20), @"Search Domains", 13.0,
-                                    NSFontWeightRegular, [NSColor labelColor])];
+    [dnsCard addSubview:SSMakeAlignedLabel(NSMakeRect(16, 55, 124, 24), @"Search Domains", 13.0,
+                                           NSFontWeightRegular, [NSColor labelColor], 0)];
     self.searchDomainsField =
         [[NSTextField alloc] initWithFrame:NSMakeRect(144, 55, cardW - 160, 24)];
     [self.searchDomainsField setStringValue:[[be dnsSearchDomains] componentsJoinedByString:@", "]];
@@ -2066,8 +2068,8 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
 
     [mouseCard addSubview:SSMakeSeparator(NSMakeRect(16, 58, cardW - 32, 1))];
 
-    [mouseCard addSubview:SSMakeLabel(NSMakeRect(16, 68, 200, 20), @"Tracking Speed", 13.0,
-                                      NSFontWeightRegular, [NSColor labelColor])];
+    [mouseCard addSubview:SSMakeAlignedLabel(NSMakeRect(16, 68, 200, 20), @"Tracking Speed", 13.0,
+                                             NSFontWeightRegular, [NSColor labelColor], 0)];
     self.pointerSpeedLabel = SSMakeAlignedLabel(
         NSMakeRect(220, 68, cardW - 236, 20), [NSString stringWithFormat:@"%.2f×", ptrSpeed], 12.5,
         NSFontWeightRegular, [NSColor secondaryLabelColor], 2);
@@ -2092,8 +2094,8 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
     y += 24.0;
 
     SSFlippedView *kbCard = SSMakeCard(NSMakeRect(24, y, cardW, 148));
-    [kbCard addSubview:SSMakeLabel(NSMakeRect(16, 14, 200, 20), @"Key Repeat Rate", 13.0,
-                                   NSFontWeightRegular, [NSColor labelColor])];
+    [kbCard addSubview:SSMakeAlignedLabel(NSMakeRect(16, 14, 200, 20), @"Key Repeat Rate", 13.0,
+                                          NSFontWeightRegular, [NSColor labelColor], 0)];
     self.keyRepeatLabel = SSMakeAlignedLabel(NSMakeRect(220, 14, cardW - 236, 20),
                                              [NSString stringWithFormat:@"%lld ms", keyRepMs], 12.5,
                                              NSFontWeightRegular, [NSColor secondaryLabelColor], 2);
@@ -2111,8 +2113,8 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
 
     [kbCard addSubview:SSMakeSeparator(NSMakeRect(16, 74, cardW - 32, 1))];
 
-    [kbCard addSubview:SSMakeLabel(NSMakeRect(16, 84, 200, 20), @"Delay Until Repeat", 13.0,
-                                   NSFontWeightRegular, [NSColor labelColor])];
+    [kbCard addSubview:SSMakeAlignedLabel(NSMakeRect(16, 84, 200, 20), @"Delay Until Repeat", 13.0,
+                                          NSFontWeightRegular, [NSColor labelColor], 0)];
     self.delayRepeatLabel = SSMakeAlignedLabel(
         NSMakeRect(220, 84, cardW - 236, 20), [NSString stringWithFormat:@"%lld ms", delayMs], 12.5,
         NSFontWeightRegular, [NSColor secondaryLabelColor], 2);
@@ -2541,8 +2543,9 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
 
     NSInteger enabledCount = (aiOn ? 1 : 0) + (locOn ? 1 : 0) + (telOn ? 1 : 0) + (cloudOn ? 1 : 0);
     SSFlippedView *postureCard = SSMakeCard(NSMakeRect(24, y, cardW, 44));
-    NSTextField *postureKey = SSMakeLabel(NSMakeRect(16, 12, 170, 20), @"Privacy Posture", 13.0,
-                                          NSFontWeightRegular, [NSColor labelColor]);
+    SSAlignedLabelView *postureKey =
+        SSMakeAlignedLabel(NSMakeRect(16, 12, 170, 20), @"Privacy Posture", 13.0,
+                           NSFontWeightRegular, [NSColor labelColor], 0);
     self.postureValueLabel = SSMakeAlignedLabel(
         NSMakeRect(190, 12, cardW - 206, 20), [self _postureStringForCount:enabledCount], 13.0,
         NSFontWeightRegular, [NSColor secondaryLabelColor], 2);
