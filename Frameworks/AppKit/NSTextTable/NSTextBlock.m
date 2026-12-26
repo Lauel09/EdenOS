@@ -11,6 +11,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSGraphicsContext.h>
 
+extern void EdenTextTableInvalidateColumnCache(void);
+
 static NSInteger EdenTextBlockLayerSlot(NSTextBlockLayer layer) {
     return layer + 1;
 }
@@ -75,11 +77,13 @@ static CGFloat EdenTextBlockTotalEdgeInset(NSTextBlock *block, NSRectEdge edge,
         }
         for (j = 0; j <= (NSUInteger)NSMaxYEdge; j++)
             _borderColors[j] = nil;
+        EdenTextTableInvalidateColumnCache();
     }
     return self;
 }
 
 - (void)dealloc {
+    EdenTextTableInvalidateColumnCache();
     NSUInteger i;
     [_backgroundColor release];
     for (i = 0; i <= (NSUInteger)NSMaxYEdge; i++)
@@ -182,6 +186,7 @@ static CGFloat EdenTextBlockTotalEdgeInset(NSTextBlock *block, NSRectEdge edge,
 
 - (void)setVerticalAlignment:(NSTextBlockVerticalAlignment)alignment {
     _verticalAlignment = alignment;
+    EdenTextTableInvalidateColumnCache();
 }
 
 - (void)setContentWidth:(CGFloat)width type:(NSTextBlockValueType)type {
@@ -199,6 +204,7 @@ static CGFloat EdenTextBlockTotalEdgeInset(NSTextBlock *block, NSRectEdge edge,
         _contentWidth = value;
         _contentWidthValueType = type;
     }
+    EdenTextTableInvalidateColumnCache();
 }
 
 - (void)setWidth:(CGFloat)value
@@ -212,6 +218,7 @@ static CGFloat EdenTextBlockTotalEdgeInset(NSTextBlock *block, NSRectEdge edge,
         _layerWidths[slot][i] = value;
         _layerValueTypes[slot][i] = type;
     }
+    EdenTextTableInvalidateColumnCache();
 }
 
 - (void)setWidth:(CGFloat)value
@@ -223,6 +230,7 @@ static CGFloat EdenTextBlockTotalEdgeInset(NSTextBlock *block, NSRectEdge edge,
         return;
     _layerWidths[slot][edge] = value;
     _layerValueTypes[slot][edge] = type;
+    EdenTextTableInvalidateColumnCache();
 }
 
 - (NSRect)rectForLayoutAtPoint:(NSPoint)point

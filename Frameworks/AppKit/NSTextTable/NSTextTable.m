@@ -88,6 +88,7 @@ static NSTextTableBlock *EdenTableBlockAtIndex(NSTextStorage *ts,
 }
 
 typedef struct {
+    uint64_t generation;
     void *tablePtr;
     void *storagePtr;
     NSUInteger storageLen;
@@ -108,6 +109,21 @@ typedef struct {
 #define EDEN_TABLE_CACHE_SLOTS 4
 static EdenTableColumnCacheEntry sEdenTableCache[EDEN_TABLE_CACHE_SLOTS];
 static NSUInteger sEdenTableCacheNext = 0;
+static uint64_t sEdenTableCacheGen = 1;
+
+void EdenTextTableInvalidateColumnCache(void) {
+    __atomic_add_fetch(&sEdenTableCacheGen, 1, __ATOMIC_RELAXED);
+}
+
+static void EdenTextTablePurgePointerFromCache(void *tablePtr) {
+    for (NSUInteger i = 0; i < EDEN_TABLE_CACHE_SLOTS; i++) {
+        if (sEdenTableCache[i].tablePtr == tablePtr) {
+            sEdenTableCache[i].tablePtr = NULL;
+            sEdenTableCache[i].generation = 0;
+        }
+    }
+    EdenTextTableInvalidateColumnCache();
+}
 
 static int EdenCompareNSInteger(const void *a, const void *b) {
     NSInteger va = *(const NSInteger *)a;
@@ -180,15 +196,17 @@ EdenTableComputeColumns(NSTextTable *table, NSTextStorage *ts,
     NSUInteger tsLen = [ts length];
     BOOL collapsed = [table collapsesBorders];
     NSTextTableLayoutAlgorithm alg = [table layoutAlgorithm];
+    uint64_t gen = __atomic_load_n(&sEdenTableCacheGen, __ATOMIC_RELAXED);
 
     /* Fast path: check cached column layout for this table & range. */
     for (NSUInteger i = 0; i < EDEN_TABLE_CACHE_SLOTS; i++) {
         EdenTableColumnCacheEntry *e = &sEdenTableCache[i];
-        if (e->tablePtr == (void *)table && e->storagePtr == (void *)ts &&
-            e->storageLen == tsLen && e->refWidth == refWidth &&
-            e->tableWidth == tableWidth && e->collapsed == collapsed &&
-            e->algorithm == alg && e->numCols > 0 &&
-            charIdx >= e->tableStart && charIdx < e->tableEnd) {
+        if (e->generation == gen && e->tablePtr == (void *)table &&
+            e->storagePtr == (void *)ts && e->storageLen == tsLen &&
+            e->refWidth == refWidth && e->tableWidth == tableWidth &&
+            e->collapsed == collapsed && e->algorithm == alg &&
+            e->numCols > 0 && charIdx >= e->tableStart &&
+            charIdx < e->tableEnd) {
             NSTextTableBlock *fb =
                 EdenTableBlockAtIndex(ts, e->tableStart, table, NULL);
             NSTextTableBlock *lb =
@@ -400,6 +418,7 @@ EdenTableComputeColumns(NSTextTable *table, NSTextStorage *ts,
     free(slot->colKeys);
     free(slot->colWidths);
     free(slot->colOffsets);
+    slot->generation = gen;
     slot->tablePtr = (void *)table;
     slot->storagePtr = (void *)ts;
     slot->storageLen = tsLen;
@@ -435,6 +454,11 @@ static BOOL EdenTableCellIsEmpty(NSTextStorage *ts, NSRange range) {
 }
 
 @implementation NSTextTable
+
+- (void)dealloc {
+    EdenTextTablePurgePointerFromCache((void *)self);
+    [super dealloc];
+}
 
 - (id)copyWithZone:(NSZone *)zone {
     NSTextTable *copy = [[NSTextTable allocWithZone:zone] init];
@@ -482,18 +506,22 @@ static BOOL EdenTableCellIsEmpty(NSTextStorage *ts, NSRange range) {
 
 - (void)setNumberOfColumns:(NSUInteger)numberOfColumns {
     _numberOfColumns = numberOfColumns;
+    EdenTextTableInvalidateColumnCache();
 }
 
 - (void)setCollapsesBorders:(BOOL)yorn {
     _collapsesBorders = yorn;
+    EdenTextTableInvalidateColumnCache();
 }
 
 - (void)setHidesEmptyCells:(BOOL)yorn {
     _hidesEmptyCells = yorn;
+    EdenTextTableInvalidateColumnCache();
 }
 
 - (void)setLayoutAlgorithm:(NSTextTableLayoutAlgorithm)algorithm {
     _layoutAlgorithm = algorithm;
+    EdenTextTableInvalidateColumnCache();
 }
 
 - (NSTextStorage *)_validatedTextStorageForBlock:(NSTextTableBlock *)block

@@ -782,6 +782,230 @@ int main(void) {
         check(inkCol2BotRight > 15, "table_draw_glyphs_col2_bottom_rtl");
     }
 
+    /* 11. Column cache invalidation: width, padding, border, column count, and released/reused table */
+    {
+        /* 11a. Change middle cell width to 150 -> 75 / 150 / 75 */
+        NSTextTable *t = [[[NSTextTable alloc] init] autorelease];
+        [t setNumberOfColumns:3];
+        [t setContentWidth:100.0 type:NSTextBlockPercentageValueType];
+        [t setLayoutAlgorithm:NSTextTableAutomaticLayoutAlgorithm];
+
+        NSTextTableBlock *c0 = [[[NSTextTableBlock alloc] initWithTable:t
+                                                            startingRow:0
+                                                                rowSpan:1
+                                                         startingColumn:0
+                                                             columnSpan:1] autorelease];
+        NSTextTableBlock *c1 = [[[NSTextTableBlock alloc] initWithTable:t
+                                                            startingRow:0
+                                                                rowSpan:1
+                                                         startingColumn:1
+                                                             columnSpan:1] autorelease];
+        NSTextTableBlock *c2 = [[[NSTextTableBlock alloc] initWithTable:t
+                                                            startingRow:0
+                                                                rowSpan:1
+                                                         startingColumn:2
+                                                             columnSpan:1] autorelease];
+
+        NSMutableAttributedString *doc = [[[NSMutableAttributedString alloc] init] autorelease];
+        [doc appendAttributedString:makeCellText(@"A\n", c0, font, NSWritingDirectionNatural)];
+        [doc appendAttributedString:makeCellText(@"B\n", c1, font, NSWritingDirectionNatural)];
+        [doc appendAttributedString:makeCellText(@"C\n", c2, font, NSWritingDirectionNatural)];
+
+        NSTextStorage *ts = [[[NSTextStorage alloc] initWithAttributedString:doc] autorelease];
+        NSLayoutManager *lm = [[[NSLayoutManager alloc] init] autorelease];
+        NSTextContainer *tc =
+            [[[NSTextContainer alloc] initWithContainerSize:NSMakeSize(300.0, 500.0)] autorelease];
+        [tc setLineFragmentPadding:0.0];
+        [lm addTextContainer:tc];
+        [ts addLayoutManager:lm];
+        [lm ensureLayoutForTextContainer:tc];
+
+        NSRect b0 = [lm boundsRectForTextBlock:c0 atIndex:0 effectiveRange:NULL];
+        NSRect b1 = [lm boundsRectForTextBlock:c1 atIndex:2 effectiveRange:NULL];
+        NSRect b2 = [lm boundsRectForTextBlock:c2 atIndex:4 effectiveRange:NULL];
+        check(nearPt(b0.size.width, 100.0) && nearPt(b1.size.width, 100.0) &&
+                  nearPt(b2.size.width, 100.0),
+              "cache_inval_initial_100_100_100");
+
+        [c1 setValue:150.0 type:NSTextBlockAbsoluteValueType forDimension:NSTextBlockWidth];
+        NSMutableParagraphStyle *ps1 = [[[NSMutableParagraphStyle alloc] init] autorelease];
+        [ps1 setTextBlocks:[NSArray arrayWithObject:c1]];
+        [ts addAttribute:NSParagraphStyleAttributeName value:ps1 range:NSMakeRange(2, 2)];
+        [lm ensureLayoutForTextContainer:tc];
+
+        b0 = [lm boundsRectForTextBlock:c0 atIndex:0 effectiveRange:NULL];
+        b1 = [lm boundsRectForTextBlock:c1 atIndex:2 effectiveRange:NULL];
+        b2 = [lm boundsRectForTextBlock:c2 atIndex:4 effectiveRange:NULL];
+        check(nearPt(b0.size.width, 75.0) && nearPt(b1.size.width, 150.0) &&
+                  nearPt(b2.size.width, 75.0),
+              "cache_inval_width_middle_75_150_75");
+
+        /* 11b. Change first cell width to 150 (clear middle) -> 150 / 75 / 75 */
+        [c1 setValue:0.0 type:NSTextBlockAbsoluteValueType forDimension:NSTextBlockWidth];
+        [c0 setValue:150.0 type:NSTextBlockAbsoluteValueType forDimension:NSTextBlockWidth];
+        NSMutableParagraphStyle *ps0 = [[[NSMutableParagraphStyle alloc] init] autorelease];
+        [ps0 setTextBlocks:[NSArray arrayWithObject:c0]];
+        [ts addAttribute:NSParagraphStyleAttributeName value:ps0 range:NSMakeRange(0, 2)];
+        [lm ensureLayoutForTextContainer:tc];
+
+        b0 = [lm boundsRectForTextBlock:c0 atIndex:0 effectiveRange:NULL];
+        b1 = [lm boundsRectForTextBlock:c1 atIndex:2 effectiveRange:NULL];
+        b2 = [lm boundsRectForTextBlock:c2 atIndex:4 effectiveRange:NULL];
+        check(nearPt(b0.size.width, 150.0) && nearPt(b1.size.width, 75.0) &&
+                  nearPt(b2.size.width, 75.0),
+              "cache_inval_width_first_150_75_75");
+
+        /* 11c. Change padding on first cell -> outer width grows by 2*padding */
+        [c0 setValue:80.0 type:NSTextBlockAbsoluteValueType forDimension:NSTextBlockWidth];
+        [ts addAttribute:NSParagraphStyleAttributeName value:ps0 range:NSMakeRange(0, 2)];
+        [lm ensureLayoutForTextContainer:tc];
+        [c0 setWidth:15.0 type:NSTextBlockAbsoluteValueType forLayer:NSTextBlockPadding];
+        [ts addAttribute:NSParagraphStyleAttributeName value:ps0 range:NSMakeRange(0, 2)];
+        [lm ensureLayoutForTextContainer:tc];
+
+        b0 = [lm boundsRectForTextBlock:c0 atIndex:0 effectiveRange:NULL];
+        b1 = [lm boundsRectForTextBlock:c1 atIndex:2 effectiveRange:NULL];
+        b2 = [lm boundsRectForTextBlock:c2 atIndex:4 effectiveRange:NULL];
+        check(nearPt(b0.size.width, 110.0) && nearPt(b1.size.width, 95.0) &&
+                  nearPt(b2.size.width, 95.0),
+              "cache_inval_padding_110_95_95");
+
+        /* 11d. Change border on first cell -> outer width grows by 2*border */
+        [c0 setWidth:5.0 type:NSTextBlockAbsoluteValueType forLayer:NSTextBlockBorder];
+        [ts addAttribute:NSParagraphStyleAttributeName value:ps0 range:NSMakeRange(0, 2)];
+        [lm ensureLayoutForTextContainer:tc];
+
+        b0 = [lm boundsRectForTextBlock:c0 atIndex:0 effectiveRange:NULL];
+        b1 = [lm boundsRectForTextBlock:c1 atIndex:2 effectiveRange:NULL];
+        b2 = [lm boundsRectForTextBlock:c2 atIndex:4 effectiveRange:NULL];
+        check(nearPt(b0.size.width, 120.0) && nearPt(b1.size.width, 90.0) &&
+                  nearPt(b2.size.width, 90.0),
+              "cache_inval_border_120_90_90");
+    }
+
+    {
+        /* 11e. Change column count (3 -> 2 while keeping tableStart/End/first/last block identical) */
+        NSTextTable *t = [[[NSTextTable alloc] init] autorelease];
+        [t setNumberOfColumns:3];
+        [t setContentWidth:100.0 type:NSTextBlockPercentageValueType];
+        [t setLayoutAlgorithm:NSTextTableAutomaticLayoutAlgorithm];
+
+        NSTextTableBlock *r0c0 = [[[NSTextTableBlock alloc] initWithTable:t
+                                                              startingRow:0
+                                                                  rowSpan:1
+                                                           startingColumn:0
+                                                               columnSpan:1] autorelease];
+        NSTextTableBlock *r0c1 = [[[NSTextTableBlock alloc] initWithTable:t
+                                                              startingRow:0
+                                                                  rowSpan:1
+                                                           startingColumn:1
+                                                               columnSpan:1] autorelease];
+        NSTextTableBlock *r0c2 = [[[NSTextTableBlock alloc] initWithTable:t
+                                                              startingRow:0
+                                                                  rowSpan:1
+                                                           startingColumn:2
+                                                               columnSpan:1] autorelease];
+        NSTextTableBlock *r1c0 = [[[NSTextTableBlock alloc] initWithTable:t
+                                                              startingRow:1
+                                                                  rowSpan:1
+                                                           startingColumn:0
+                                                               columnSpan:1] autorelease];
+        NSTextTableBlock *r1c1 = [[[NSTextTableBlock alloc] initWithTable:t
+                                                              startingRow:1
+                                                                  rowSpan:1
+                                                           startingColumn:1
+                                                               columnSpan:1] autorelease];
+
+        NSMutableAttributedString *doc = [[[NSMutableAttributedString alloc] init] autorelease];
+        [doc appendAttributedString:makeCellText(@"A\n", r0c0, font, NSWritingDirectionNatural)];
+        [doc appendAttributedString:makeCellText(@"B\n", r0c1, font, NSWritingDirectionNatural)];
+        [doc appendAttributedString:makeCellText(@"C\n", r0c2, font, NSWritingDirectionNatural)];
+        [doc appendAttributedString:makeCellText(@"D\n", r1c0, font, NSWritingDirectionNatural)];
+        [doc appendAttributedString:makeCellText(@"E\n", r1c1, font, NSWritingDirectionNatural)];
+
+        NSTextStorage *ts = [[[NSTextStorage alloc] initWithAttributedString:doc] autorelease];
+        NSLayoutManager *lm = [[[NSLayoutManager alloc] init] autorelease];
+        NSTextContainer *tc =
+            [[[NSTextContainer alloc] initWithContainerSize:NSMakeSize(300.0, 500.0)] autorelease];
+        [tc setLineFragmentPadding:0.0];
+        [lm addTextContainer:tc];
+        [ts addLayoutManager:lm];
+        [lm ensureLayoutForTextContainer:tc];
+
+        NSRect b0 = [lm boundsRectForTextBlock:r0c0 atIndex:0 effectiveRange:NULL];
+        check(nearPt(b0.size.width, 100.0), "cache_inval_colcount_before_100");
+
+        /* Drop column 2 by reassigning r0c2's paragraph to r0c1 and setting numberOfColumns=2 */
+        [t setNumberOfColumns:2];
+        NSMutableParagraphStyle *ps1 = [[[NSMutableParagraphStyle alloc] init] autorelease];
+        [ps1 setTextBlocks:[NSArray arrayWithObject:r0c1]];
+        [ts addAttribute:NSParagraphStyleAttributeName value:ps1 range:NSMakeRange(4, 2)];
+        [lm ensureLayoutForTextContainer:tc];
+
+        b0 = [lm boundsRectForTextBlock:r0c0 atIndex:0 effectiveRange:NULL];
+        NSRect b1 = [lm boundsRectForTextBlock:r0c1 atIndex:2 effectiveRange:NULL];
+        check(nearPt(b0.size.width, 150.0) && nearPt(b1.size.width, 150.0),
+              "cache_inval_colcount_after_150_150");
+    }
+
+    {
+        /* 11f. Released table followed by newly allocated table (heap address reuse) */
+        for (int iter = 0; iter < 8; iter++) {
+            NSAutoreleasePool *inner = [[NSAutoreleasePool alloc] init];
+            NSTextTable *t = [[[NSTextTable alloc] init] autorelease];
+            [t setNumberOfColumns:3];
+            [t setContentWidth:100.0 type:NSTextBlockPercentageValueType];
+            [t setLayoutAlgorithm:NSTextTableAutomaticLayoutAlgorithm];
+
+            NSTextTableBlock *c0 = [[[NSTextTableBlock alloc] initWithTable:t
+                                                                startingRow:0
+                                                                    rowSpan:1
+                                                             startingColumn:0
+                                                                 columnSpan:1] autorelease];
+            NSTextTableBlock *c1 = [[[NSTextTableBlock alloc] initWithTable:t
+                                                                startingRow:0
+                                                                    rowSpan:1
+                                                             startingColumn:1
+                                                                 columnSpan:1] autorelease];
+            NSTextTableBlock *c2 = [[[NSTextTableBlock alloc] initWithTable:t
+                                                                startingRow:0
+                                                                    rowSpan:1
+                                                             startingColumn:2
+                                                                 columnSpan:1] autorelease];
+            if ((iter % 2) == 0) {
+                [c0 setValue:150.0 type:NSTextBlockAbsoluteValueType forDimension:NSTextBlockWidth];
+            }
+
+            NSMutableAttributedString *doc = [[[NSMutableAttributedString alloc] init] autorelease];
+            [doc appendAttributedString:makeCellText(@"A\n", c0, font, NSWritingDirectionNatural)];
+            [doc appendAttributedString:makeCellText(@"B\n", c1, font, NSWritingDirectionNatural)];
+            [doc appendAttributedString:makeCellText(@"C\n", c2, font, NSWritingDirectionNatural)];
+
+            NSTextStorage *ts = [[[NSTextStorage alloc] initWithAttributedString:doc] autorelease];
+            NSLayoutManager *lm = [[[NSLayoutManager alloc] init] autorelease];
+            NSTextContainer *tc = [[[NSTextContainer alloc]
+                initWithContainerSize:NSMakeSize(300.0, 500.0)] autorelease];
+            [tc setLineFragmentPadding:0.0];
+            [lm addTextContainer:tc];
+            [ts addLayoutManager:lm];
+            [lm ensureLayoutForTextContainer:tc];
+
+            NSRect b0 = [lm boundsRectForTextBlock:c0 atIndex:0 effectiveRange:NULL];
+            NSRect b1 = [lm boundsRectForTextBlock:c1 atIndex:2 effectiveRange:NULL];
+            CGFloat exp0 = ((iter % 2) == 0) ? 150.0 : 100.0;
+            CGFloat exp1 = ((iter % 2) == 0) ? 75.0 : 100.0;
+            if (!nearPt(b0.size.width, exp0) || !nearPt(b1.size.width, exp1)) {
+                check(0, "cache_inval_released_reused_table");
+                [inner drain];
+                break;
+            }
+            if (iter == 7) {
+                check(1, "cache_inval_released_reused_table");
+            }
+            [inner drain];
+        }
+    }
+
     printf("SUMMARY appkit_nstexttable_layout_test fails=%d\n", g_fails);
     [pool drain];
     return g_fails ? 1 : 0;

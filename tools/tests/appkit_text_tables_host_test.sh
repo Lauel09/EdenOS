@@ -282,7 +282,13 @@ for t in appkit_nstextblock_layout_test appkit_nstexttable_layout_test; do
         "$ROOT/tools/tests/apitests/appkit/$t.m" \
         -framework AppKit -framework Foundation -framework CoreGraphics \
         -o "$WORK/macos_$t"
-    "$WORK/macos_$t" | grep -E "^(IMAGE |BENCH |CHECK .*: FAIL|SUMMARY )"
+    rc=0
+    "$WORK/macos_$t" > "$WORK/out.log" || rc=$?
+    grep -E "^(IMAGE |BENCH |CHECK .*: FAIL|SUMMARY )" "$WORK/out.log" || true
+    if [ "$rc" -ne 0 ]; then
+        echo "FAIL: macos_$t exited $rc" >&2
+        exit "$rc"
+    fi
 
     echo "=== [EdenOS Classes + ASan/UBSan] $t ==="
     # shellcheck disable=SC2086
@@ -291,6 +297,12 @@ for t in appkit_nstextblock_layout_test appkit_nstexttable_layout_test; do
         "$ROOT/tools/tests/apitests/appkit/$t.m" $OBJS \
         -framework AppKit -framework Foundation -framework CoreGraphics -framework CoreText \
         -o "$WORK/eden_$t"
-    "$WORK/eden_$t" | grep -E "^(IMAGE |BENCH |CHECK .*: FAIL|SUMMARY )"
+    rc=0
+    "$WORK/eden_$t" > "$WORK/out.log" || rc=$?
+    grep -E "^(IMAGE |BENCH |CHECK .*: FAIL|SUMMARY )" "$WORK/out.log" || true
+    if [ "$rc" -ne 0 ]; then
+        echo "FAIL: eden_$t exited $rc" >&2
+        exit "$rc"
+    fi
 done
 echo "TEXT-TABLES-HOST-TEST-PASS"

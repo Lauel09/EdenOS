@@ -886,6 +886,8 @@ static EdenTextBlockRectEntry *EdenFindOrCreateTextBlockEntry(NSLayoutManager *s
    }
 #endif
     // We could probably just invalidate paragraphs from the ones covering the charRange to the end of the dc
+   extern void EdenTextTableInvalidateColumnCache(void);
+   EdenTextTableInvalidateColumnCache();
    _layoutInvalid=YES;
 }
 
