@@ -2631,6 +2631,28 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
     }
 }
 
+-(void)viewDidMoveToSuperview {
+    [super viewDidMoveToSuperview];
+    NSView *superview=[self superview];
+    if([superview isKindOfClass:[NSClipView class]]){
+        NSSize clipSize=[superview bounds].size;
+        NSRect frame=[self frame];
+        BOOL changed=NO;
+        if(clipSize.width>0.0 && frame.size.width!=clipSize.width){
+            frame.size.width=clipSize.width;
+            changed=YES;
+        }
+        if(clipSize.height>0.0 && frame.size.height<clipSize.height){
+            frame.size.height=clipSize.height;
+            changed=YES;
+        }
+        if(changed)
+            [self setFrame:frame];
+        else
+            [self _configureTextContainerSize];
+    }
+}
+
 -(void)resizeWithOldSuperviewSize:(NSSize)oldSize {
     [super resizeWithOldSuperviewSize:oldSize];
     [self sizeToFit];
