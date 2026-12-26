@@ -42,8 +42,8 @@ typedef enum {
 typedef void (*CGPathApplierFunction)(void *info, const CGPathElement *element);
 typedef void (^CGPathApplyBlock)(const CGPathElement *element);
 
-typedef struct O2MutablePath *CGPathRef;
-typedef struct O2MutablePath *CGMutablePathRef;
+typedef struct CGPath *CGPathRef;
+typedef struct CGPath *CGMutablePathRef;
 
 COREGRAPHICS_EXPORT void CGPathRelease(CGPathRef self);
 COREGRAPHICS_EXPORT CGPathRef CGPathRetain(CGPathRef self);

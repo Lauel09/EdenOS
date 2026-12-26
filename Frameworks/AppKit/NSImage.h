@@ -48,6 +48,8 @@ enum {
 };
 typedef NSInteger NSImageSymbolScale;
 
+#define EDEN_IMAGE_SYMBOL_CONFIG_API 1
+
 @interface NSImageSymbolConfiguration : NSObject <NSCopying, NSCoding> {
     CGFloat _pointSize;
     NSFontWeight _weight;
@@ -74,6 +76,7 @@ typedef NSInteger NSImageSymbolScale;
 - (NSImageSymbolScale)scale;
 - (NSColor *)hierarchicalColor;
 - (NSArray *)paletteColors;
+- (NSArray *)colors;
 - (BOOL)prefersMulticolor;
 
 @end

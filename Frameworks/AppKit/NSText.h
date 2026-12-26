@@ -25,13 +25,14 @@ enum {
     NSParagraphSeparatorCharacter = 0x2029
 };
 
-typedef enum {
-    NSLeftTextAlignment,
-    NSRightTextAlignment,
-    NSCenterTextAlignment,
-    NSJustifiedTextAlignment,
-    NSNaturalTextAlignment
-} NSTextAlignment;
+#include "NSTextAlignmentSupport.h"
+enum {
+    NSLeftTextAlignment = NSTextAlignmentLeft,
+    NSRightTextAlignment = NSTextAlignmentRight,
+    NSCenterTextAlignment = NSTextAlignmentCenter,
+    NSJustifiedTextAlignment = NSTextAlignmentJustified,
+    NSNaturalTextAlignment = NSTextAlignmentNatural,
+};
 
 enum {
     NSIllegalTextMovement = 0x00,

@@ -21,7 +21,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @end
 
-typedef NSUInteger NSGlyph;
+typedef unsigned int NSGlyph;
 
 enum {
     NSNullGlyph = 0,

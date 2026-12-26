@@ -11,7 +11,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <Foundation/Foundation.h>
 
-@class NSView;
+@class NSView, NSCursor, NSEvent;
 
 enum {
     NSTrackingMouseEnteredAndExited = (1 << 0),
@@ -30,7 +30,7 @@ enum {
 
 typedef NSUInteger NSTrackingAreaOptions;
 
-@interface NSTrackingArea : NSObject {
+@interface NSTrackingArea : NSObject <NSCopying> {
     NSRect _rect;
     NSTrackingAreaOptions _options;
     id _owner;
@@ -58,8 +58,11 @@ typedef NSUInteger NSTrackingAreaOptions;
 - (NSTrackingAreaOptions)options;
 - (id)owner;
 - (NSDictionary *)userInfo;
+- (NSCursor *)cursor;
+- (void)mouseMoved:(NSEvent *)event;
 
 // undocumented
+- (void *)_userInfo;
 - (id)_initWithRect:(NSRect)rect options:(NSTrackingAreaOptions)options owner:(id)owner userData:(void *)userData retainUserData:(BOOL)retainUserData isToolTip:(BOOL)isToolTip isLegacy:(BOOL)legacy;
 
 //-(void)_setRect:(NSRect)rect;

@@ -195,6 +195,9 @@ static NSLock *_cacheLock=nil;
 
     case NSMiniControlSize:
      return 9.0;
+
+    case NSControlSizeLarge:
+     return 13.0;
    }
 }
 

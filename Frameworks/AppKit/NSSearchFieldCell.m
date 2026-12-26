@@ -127,6 +127,41 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _searchMenuTemplate=menu;
 }
 
+-(NSSize)cellSize {
+   NSControlSize cs = [self controlSize];
+   CGFloat height;
+   CGFloat padding;
+   CGFloat emptyWidth;
+   switch (cs) {
+    case NSSmallControlSize:
+     height = 20.0;
+     padding = 41.0;
+     emptyWidth = 84.0;
+     break;
+    case NSMiniControlSize:
+     height = 16.0;
+     padding = 36.5;
+     emptyWidth = 79.0;
+     break;
+    case NSControlSizeLarge:
+     height = 28.0;
+     padding = 57.5;
+     emptyWidth = 100.0;
+     break;
+    case NSRegularControlSize:
+    default:
+     height = 24.0;
+     padding = 51.5;
+     emptyWidth = 94.0;
+     break;
+   }
+   NSString *value = [self stringValue];
+   if ([value length] == 0)
+      return NSMakeSize(emptyWidth, height);
+   NSSize textSize = [[self attributedStringValue] size];
+   return NSMakeSize(floor(textSize.width + padding), height);
+}
+
 -(NSRect)searchTextRectForBounds:(NSRect)rect {
    return [self titleRectForBounds:rect];
 }

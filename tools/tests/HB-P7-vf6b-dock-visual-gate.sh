@@ -60,9 +60,11 @@ TC="$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xcto
 # Select a working clang-17 Mach-O binary (guards against wrapper scripts).
 CLANG_BIN="$TC/usr/bin/clang"
 if ! file -L "$CLANG_BIN" 2>/dev/null | grep -q "Mach-O"; then
-    if [ -x "$BUILD/llvm-x86_64/bin/clang-17" ]; then
-        CLANG_BIN="$BUILD/llvm-x86_64/bin/clang-17"
-    fi
+    for host_arch in "$(uname -m)" x86_64; do
+        [ -x "$BUILD/llvm-$host_arch/bin/clang-17" ] || continue
+        CLANG_BIN="$BUILD/llvm-$host_arch/bin/clang-17"
+        break
+    done
 fi
 
 SDK_ARM64="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-arm64.sdk"

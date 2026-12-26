@@ -48,7 +48,7 @@ static BOOL _edenSwitchIsDarkAppearance(void) {
 }
 
 - (NSSize)intrinsicContentSize {
-    return NSMakeSize(38.0, 22.0);
+    return NSMakeSize(54.0, 24.0);
 }
 
 - (NSInteger)state {
@@ -119,16 +119,14 @@ static BOOL _edenSwitchIsDarkAppearance(void) {
 
 - (void)drawRect:(NSRect)dirtyRect {
     NSRect b = [self bounds];
-    CGFloat trackW = MIN(b.size.width - 2.0, 38.0);
-    CGFloat trackH = MIN(b.size.height - 2.0, 22.0);
-    if (trackW < 24.0) trackW = b.size.width - 2.0;
-    if (trackH < 14.0) trackH = b.size.height - 2.0;
+    CGFloat trackW = MIN(b.size.width, 54.0);
+    CGFloat trackH = MIN(b.size.height, 24.0);
     if (trackW <= 0.0 || trackH <= 0.0)
         return;
 
     NSRect trackRect = NSMakeRect(
-        floor(b.origin.x + (b.size.width - trackW) * 0.5) + 0.5,
-        floor(b.origin.y + (b.size.height - trackH) * 0.5) + 0.5,
+        floor(b.origin.x + (b.size.width - trackW) * 0.5),
+        floor(b.origin.y + (b.size.height - trackH) * 0.5),
         floor(trackW),
         floor(trackH)
     );

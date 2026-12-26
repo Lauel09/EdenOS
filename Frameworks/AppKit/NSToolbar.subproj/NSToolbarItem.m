@@ -21,6 +21,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSAttributedString.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSGraphicsContext.h>
+#import <Foundation/NSException.h>
 
 NSString * const NSToolbarCustomizeToolbarItemIdentifier=@"NSToolbarCustomizeToolbarItem";
 NSString * const NSToolbarFlexibleSpaceItemIdentifier=@"NSToolbarFlexibleSpaceItem";
@@ -42,6 +43,13 @@ extern NSSize _NSToolbarIconSizeSmall;
 -(NSDictionary *)_labelAttributesForSizeMode:(NSToolbarSizeMode)sizeMode;
 @end
 
+static NSImage *EdenToolbarItemDefaultImage(void) {
+   static NSImage *image = nil;
+   if (image == nil)
+    image = [[NSImage alloc] initWithSize:NSMakeSize(1.0, 1.0)];
+   return image;
+}
+
 @implementation NSToolbarItem
 
 extern NSSize _NSToolbarIconSizeRegular;
@@ -53,7 +61,7 @@ extern NSSize _NSToolbarIconSizeSmall;
 
     [self setLabel:@""];
     [self setPaletteLabel: NSLocalizedStringFromTableInBundle(@"Separator", nil, [NSBundle bundleForClass: [NSToolbarItem class]], @"Describes a toolbar separator item")];
-    [self setEnabled:NO];
+    [self setImage:nil];
 
     size = [self minSize];
     size.width = floor(size.width/2);
@@ -68,7 +76,7 @@ extern NSSize _NSToolbarIconSizeSmall;
 
     [self setLabel:@""];
     [self setPaletteLabel: NSLocalizedStringFromTableInBundle(@"Space", nil, [NSBundle bundleForClass: [NSToolbarItem class]], @"Describes a toolbar space item")];
-    [self setEnabled:NO];
+    [self setImage:nil];
 
     size = [self minSize];
     size.width /= 2;
@@ -83,30 +91,30 @@ extern NSSize _NSToolbarIconSizeSmall;
 
     [self setLabel:@""];
     [self setPaletteLabel: NSLocalizedStringFromTableInBundle(@"Flexible Space", nil, [NSBundle bundleForClass: [NSToolbarItem class]], @"Describes a toolbar flexible space item")];
-    [self setEnabled:NO];
+    [self setImage:nil];
 
     size = [self minSize];
-    size.width /= 2;
+    size.width = floor(size.width / 2.0);
     [self setMinSize:size];
-    [self setMaxSize:NSMakeSize(-1, [self maxSize].height)];
+    [self setMaxSize:NSMakeSize(20000.0, [self maxSize].height)];
 
 
    }
    else if ([_itemIdentifier isEqualToString:NSToolbarShowColorsItemIdentifier]){
     [self setLabel: NSLocalizedStringFromTableInBundle(@"Colors", nil, [NSBundle bundleForClass: [NSToolbarItem class]], @"Reveals a color picker")];
-    [self setPaletteLabel: NSLocalizedStringFromTableInBundle(@"Show Colors", nil, [NSBundle bundleForClass: [NSToolbarItem class]], @"Reveals a color picker")];
+    [self setPaletteLabel: NSLocalizedStringFromTableInBundle(@"Colors", nil, [NSBundle bundleForClass: [NSToolbarItem class]], @"Reveals a color picker")];
     [self setTarget:[NSApplication sharedApplication]];
     [self setAction:@selector(orderFrontColorPanel:)];
     [self setImage:[NSImage imageNamed:NSToolbarShowColorsItemIdentifier]];
-    [self setToolTip: NSLocalizedStringFromTableInBundle(@"Show the Colors panel.", nil, [NSBundle bundleForClass: [NSToolbarItem class]], @"Reveals a color picker")];
+    [self setToolTip: NSLocalizedStringFromTableInBundle(@"Show Color Panel", nil, [NSBundle bundleForClass: [NSToolbarItem class]], @"Reveals a color picker")];
    }
    else if ([_itemIdentifier isEqualToString:NSToolbarShowFontsItemIdentifier]){
     [self setLabel: NSLocalizedStringFromTableInBundle(@"Fonts", nil, [NSBundle bundleForClass: [NSToolbarItem class]], @"Reveals a font picker")];
-    [self setPaletteLabel: NSLocalizedStringFromTableInBundle(@"Show Fonts", nil, [NSBundle bundleForClass: [NSToolbarItem class]], @"Reveals a font picker")];
+    [self setPaletteLabel: NSLocalizedStringFromTableInBundle(@"Fonts", nil, [NSBundle bundleForClass: [NSToolbarItem class]], @"Reveals a font picker")];
     [self setTarget:[NSFontManager sharedFontManager]];
     [self setAction:@selector(orderFrontFontPanel:)];
     [self setImage:[NSImage imageNamed:NSToolbarShowFontsItemIdentifier]];
-    [self setToolTip: NSLocalizedStringFromTableInBundle(@"Show the Fonts panel.", nil, [NSBundle bundleForClass: [NSToolbarItem class]], @"Reveals a font picker")];
+    [self setToolTip: NSLocalizedStringFromTableInBundle(@"Show Font Panel", nil, [NSBundle bundleForClass: [NSToolbarItem class]], @"Reveals a font picker")];
    }
    else if ([_itemIdentifier isEqualToString:NSToolbarCustomizeToolbarItemIdentifier]){
     [self setLabel: NSLocalizedStringFromTableInBundle(@"Customize", nil, [NSBundle bundleForClass: [NSToolbarItem class]], @"Reveals a toolbar customization dialog")];
@@ -118,11 +126,11 @@ extern NSSize _NSToolbarIconSizeSmall;
    }
    else if ([_itemIdentifier isEqualToString:NSToolbarPrintItemIdentifier]){
     [self setLabel: NSLocalizedStringFromTableInBundle(@"Print", nil, [NSBundle bundleForClass: [NSToolbarItem class]], @"")];
-    [self setPaletteLabel: NSLocalizedStringFromTableInBundle(@"Print Document", nil, [NSBundle bundleForClass: [NSToolbarItem class]], @"")];
+    [self setPaletteLabel: NSLocalizedStringFromTableInBundle(@"Print", nil, [NSBundle bundleForClass: [NSToolbarItem class]], @"")];
     [self setTarget:nil];
     [self setAction:@selector(printDocument:)];
     [self setImage:[NSImage imageNamed:NSToolbarPrintItemIdentifier]];
-    [self setToolTip: NSLocalizedStringFromTableInBundle(@"Print this document.", nil, [NSBundle bundleForClass: [NSToolbarItem class]], @"")];
+    [self setToolTip: NSLocalizedStringFromTableInBundle(@"Print", nil, [NSBundle bundleForClass: [NSToolbarItem class]], @"")];
    }
 }
 
@@ -131,23 +139,28 @@ extern NSSize _NSToolbarIconSizeSmall;
    _toolbar=nil;
    _enclosingView=[[NSToolbarItemView alloc] init];
    [_enclosingView setToolbarItem:self];
-   _image=nil;
+   _image=[EdenToolbarItemDefaultImage() retain];
    _label=@"";
-   _paletteLabel=@"";
+   _paletteLabel=nil;
    _target=nil;
    _action=NULL;
    _menuFormRepresentation=nil;
    _view=nil;
-   _minSize=NSZeroSize;
-   _maxSize=NSZeroSize;
+   _minSize=NSMakeSize(32.0, 32.0);
+   _maxSize=NSMakeSize(32.0, 32.0);
    _visibilityPriority=NSToolbarItemVisibilityPriorityStandard;
-   _autovalidates=NO;
+   _autovalidates=YES;
    _isEnabled=YES;
    _navigational=NO;
    _bordered=NO;
    _title=[@"" copy];
+   _tag=-1;
    _possibleLabels=[[NSSet alloc] init];
-   [self _configureAsStandardItemIfNeeded];
+   _style=0;
+   _hidden=NO;
+   _bezelColor=nil;
+   _tintColor=nil;
+   _badge=nil;
 
    return self;
 }
@@ -162,6 +175,9 @@ extern NSSize _NSToolbarIconSizeSmall;
    [_view release];
    [_title release];
    [_possibleLabels release];
+   [_bezelColor release];
+   [_tintColor release];
+   [_badge release];
    [super dealloc];
 }
 
@@ -171,15 +187,22 @@ extern NSSize _NSToolbarIconSizeSmall;
 
    copy->_itemIdentifier=[_itemIdentifier copy];
    copy->_toolbar=nil;
-   copy->_image=[_image copy];
+   copy->_image=[_image retain];
    copy->_label=[_label copy];
    copy->_paletteLabel=[_paletteLabel copy];
+   copy->_toolTip=[_toolTip copy];
    copy->_menuFormRepresentation=[_menuFormRepresentation copy];
    copy->_view=[_view copy];
    copy->_title=[_title copy];
    copy->_possibleLabels=[_possibleLabels copy];
    copy->_navigational=_navigational;
    copy->_bordered=_bordered;
+   copy->_isEnabled=YES;
+   copy->_style=0;
+   copy->_hidden=NO;
+   copy->_bezelColor=nil;
+   copy->_tintColor=nil;
+   copy->_badge=nil;
 
    return copy;
 }
@@ -201,11 +224,13 @@ extern NSSize _NSToolbarIconSizeSmall;
 }
 
 -(NSString *)label {
-   return _label;
+   return _label != nil ? _label : @"";
 }
 
 -(NSString *)paletteLabel {
-   return _paletteLabel;
+   if (_paletteLabel != nil)
+    return _paletteLabel;
+   return _label != nil ? _label : @"";
 }
 
 // By default, this method returns a singleton menu item with item label as the title.  For standard items, the target, action is set.
@@ -271,7 +296,7 @@ extern NSSize _NSToolbarIconSizeSmall;
 
 -(void)setLabel:(NSString *)label {
 // does not forward to view
-   label=[label copy];
+   label = [label != nil ? label : @"" copy];
    [_label release];
    _label=label;
    [self _didChange];
@@ -298,6 +323,9 @@ extern NSSize _NSToolbarIconSizeSmall;
    if(view!=nil){
     _minSize=[_view frame].size;
     _maxSize=[_view frame].size;
+   } else {
+    _minSize=NSZeroSize;
+    _maxSize=NSZeroSize;
    }
    [_enclosingView setSubview:_view];
    [self _didChange];
@@ -333,7 +361,10 @@ extern NSSize _NSToolbarIconSizeSmall;
 }
 
 -(void)setTitle:(NSString *)title {
-   NSString *copy = title ? [title copy] : [@"" copy];
+   if (title == nil)
+    [NSException raise:NSInternalInconsistencyException
+                format:@"Invalid parameter not satisfying: aString != nil"];
+   NSString *copy = [title copy];
    [_title release];
    _title = copy;
    [self _didChange];
@@ -433,6 +464,82 @@ extern NSSize _NSToolbarIconSizeSmall;
    _toolTip=tip;
 }
 
+-(NSInteger)style {
+   return _style;
+}
+
+-(void)setStyle:(NSInteger)style {
+   _style=style;
+   [self _didChange];
+}
+
+-(BOOL)isHidden {
+   return _hidden;
+}
+
+-(void)setHidden:(BOOL)hidden {
+   _hidden=hidden?YES:NO;
+   [self _didChange];
+}
+
+-(BOOL)isVisible {
+   return _toolbar!=nil && !_hidden;
+}
+
+-(BOOL)isCollapsed {
+   return NO;
+}
+
+-(NSColor *)bezelColor {
+   return _bezelColor;
+}
+
+-(void)setBezelColor:(NSColor *)color {
+   color=[color retain];
+   [_bezelColor release];
+   _bezelColor=color;
+   [self _didChange];
+}
+
+-(NSColor *)tintColor {
+   return _tintColor;
+}
+
+-(void)setTintColor:(NSColor *)color {
+   color=[color retain];
+   [_tintColor release];
+   _tintColor=color;
+   [self _didChange];
+}
+
+-(id)badge {
+   return _badge;
+}
+
+-(void)setBadge:(id)badge {
+   if(_badge==badge)
+    return;
+   [badge retain];
+   [_badge release];
+   _badge=badge;
+   [self _didChange];
+}
+
+-(BOOL)validateMenuItem:(NSMenuItem *)menuItem {
+   (void)menuItem;
+   return NO;
+}
+
+-(void)observeValueForKeyPath:(NSString *)keyPath
+                     ofObject:(id)object
+                       change:(NSDictionary *)change
+                      context:(void *)context {
+   (void)keyPath;
+   (void)object;
+   (void)change;
+   (void)context;
+}
+
 -(void)validate
 {
     BOOL enabled = NO;
@@ -511,7 +618,7 @@ extern NSSize _NSToolbarIconSizeSmall;
     case NSToolbarDisplayModeIconAndLabel:
     case NSToolbarDisplayModeDefault:
     default:
-     result.height+=labelSize.height;
+     result.height+=labelSize.height+4.0; // label padding used by drawInRect: and NSToolbarItemView
      if(result.width<labelSize.width)
       result.width=labelSize.width;
      break;

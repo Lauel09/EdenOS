@@ -8,6 +8,9 @@
 #import <Foundation/Foundation.h>
 #import <AppKit/AppKitExport.h>
 #import <AppKit/NSTableCellView.h>
+#import <CoreGraphics/CGAffineTransform.h>
+
+#define EDEN_LAYOUT_ATTRIBUTES_CENTER_API 1
 
 @class NSCollectionView, NSIndexPath;
 
@@ -30,19 +33,25 @@ typedef NS_ENUM(NSInteger, NSCollectionViewScrollDirection) {
     CGFloat _alpha;
     NSInteger _zIndex;
     BOOL _hidden;
+    BOOL _floating;
     NSIndexPath *_indexPath;
     NSCollectionElementCategory _representedElementCategory;
     NSCollectionViewSupplementaryElementKind _representedElementKind;
+    CGAffineTransform _transform;
 }
 
 @property NSRect frame;
 @property NSSize size;
+@property NSPoint center;
+@property NSRect bounds;
 @property CGFloat alpha;
 @property NSInteger zIndex;
 @property (getter=isHidden) BOOL hidden;
+@property (getter=isFloating) BOOL floating;
 @property (retain) NSIndexPath *indexPath;
 @property (readonly) NSCollectionElementCategory representedElementCategory;
 @property (readonly) NSCollectionViewSupplementaryElementKind representedElementKind;
+@property CGAffineTransform transform;
 
 + (instancetype)layoutAttributesForItemWithIndexPath:(NSIndexPath *)indexPath;
 + (instancetype)layoutAttributesForSupplementaryViewOfKind:(NSCollectionViewSupplementaryElementKind)elementKind withIndexPath:(NSIndexPath *)indexPath;

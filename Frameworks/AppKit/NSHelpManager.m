@@ -8,6 +8,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <AppKit/NSHelpManager.h>
 #import <Foundation/NSMapTable.h>
+#import <Foundation/NSException.h>
+#import <Foundation/NSNotificationCenter.h>
 #import <AppKit/NSRaise.h>
 
 @implementation NSHelpManager
@@ -28,7 +30,13 @@ static BOOL _isContextHelpModeActive=NO;
 }
 
 +(void)setContextHelpModeActive:(BOOL)flag {
+   if (_isContextHelpModeActive == flag)
+    return;
    _isContextHelpModeActive=flag;
+   [[NSNotificationCenter defaultCenter]
+       postNotificationName:(flag ? NSContextHelpModeDidActivateNotification
+                                 : NSContextHelpModeDidDeactivateNotification)
+                     object:[NSHelpManager class]];
 }
 
 -init {
@@ -42,19 +50,35 @@ static BOOL _isContextHelpModeActive=NO;
 }
 
 -(NSAttributedString *)contextHelpForObject:object {
+   if (object == nil)
+    [NSException raise:NSInternalInconsistencyException
+                format:@"Invalid parameter not satisfying: object"];
    return NSMapGet(_objectToText,object);
 }
 
 -(void)setContextHelp:(NSAttributedString *)text forObject:object {
+   if (text == nil)
+    [NSException raise:NSInternalInconsistencyException
+                format:@"Invalid parameter not satisfying: attrString"];
+   if (object == nil)
+    [NSException raise:NSInternalInconsistencyException
+                format:@"Invalid parameter not satisfying: object"];
    NSMapInsert(_objectToText,object,text);
 }
 
 -(void)removeContextHelpForObject:object {
+   if (object == nil)
+    [NSException raise:NSInternalInconsistencyException
+                format:@"Invalid parameter not satisfying: object"];
    NSMapRemove(_objectToText,object);
 }
 
--(void)showContextHelpForObject:object locationHint:(NSPoint)hintPoint {
+-(BOOL)showContextHelpForObject:object locationHint:(NSPoint)hintPoint {
+   if (object == nil)
+    [NSException raise:NSInternalInconsistencyException
+                format:@"Invalid parameter not satisfying: object"];
    NSUnimplementedMethod();
+   return NO;
 }
 
 -(void)findString:(NSString *)string inBook:(NSString *)bookName {

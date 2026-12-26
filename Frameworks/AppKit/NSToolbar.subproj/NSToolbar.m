@@ -35,6 +35,7 @@ NSString * const NSToolbarChangeAppearanceNotification = @"__NSToolbarChangeAppe
 
 @interface NSToolbarItem(private)
 -(void)_setToolbar:(NSToolbar *)toolbar;
+-(void)_configureAsStandardItemIfNeeded;
 @end
 
 @implementation NSToolbar
@@ -241,8 +242,11 @@ static BOOL isStandardItemIdentifier(NSString *identifier){
     // The delegate does not get toolbar:itemForItemIdentifier:willBeInsertedIntoToolbar: for the standard items
     BOOL standardItem=isStandardItemIdentifier(identifier);
     
-    if(_delegate==nil || standardItem)
+    if(_delegate==nil || standardItem) {
      item=[[[[self toolbarItemClass] alloc] initWithItemIdentifier:identifier] autorelease];
+     if(standardItem)
+      [item _configureAsStandardItemIfNeeded];
+    }
     else {
      item=[_delegate toolbar:self itemForItemIdentifier:identifier willBeInsertedIntoToolbar:intoToolbar];
     }

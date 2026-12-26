@@ -8,7 +8,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <Foundation/Foundation.h>
 
-@class NSView, NSColor, NSTabView;
+@class NSView, NSColor, NSTabView, NSViewController;
 
 typedef enum {
     NSSelectedTab,
@@ -25,7 +25,10 @@ typedef enum {
     id _initialFirstResponder;
     NSTabState _state;
     NSRect _lastRect;
+    NSViewController *_viewController;
 }
+
++ (instancetype)tabViewItemWithViewController:(NSViewController *)viewController;
 
 - initWithIdentifier:identifier;
 
@@ -39,6 +42,8 @@ typedef enum {
 
 - (void)setLabel:(NSString *)label;
 - (void)setView:(NSView *)view;
+- (NSViewController *)viewController;
+- (void)setViewController:(NSViewController *)viewController;
 - (void)setColor:(NSColor *)color;
 - (void)setInitialFirstResponder:responder;
 

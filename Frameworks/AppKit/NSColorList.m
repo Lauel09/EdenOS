@@ -50,16 +50,17 @@ static NSMutableDictionary *_namedColorLists = nil;
 }
 
 -init {
-    [super init];
-    _isEditable = NO;
-    return self;
+    return [self initWithName:nil];
 }
 
 -initWithName:(NSString *)name fromFile:(NSString *)path
 {
+    self = [super init];
+    if (self == nil)
+        return nil;
     _name = [name copy];
     _path = [path copy];
-    _isEditable = NO;
+    _isEditable = (path == nil);
 
     if (_path != nil) {
         BOOL isDir;
@@ -159,7 +160,7 @@ static NSMutableDictionary *_namedColorLists = nil;
     }
 }
 
--(void)insertColor:(NSColor *)color key:(NSString *)key atIndex:(unsigned)index
+-(void)insertColor:(NSColor *)color key:(NSString *)key atIndex:(NSUInteger)index
 {
     [_colors insertObject:color atIndex:index];
     [_keys insertObject:key atIndex:index];
@@ -195,7 +196,28 @@ static NSMutableDictionary *_namedColorLists = nil;
     [archiver encodeObject:_keys forKey:@"NSKeys"];
     [archiver encodeObject:_colors forKey:@"NSColors"];
     [archiver finishEncoding];
-    [data writeToFile:p atomically:YES];
+    BOOL ok = [data writeToFile:p atomically:YES];
+    [archiver release];
+    [data release];
+    return ok;
+}
+
+-(BOOL)writeToURL:(NSURL *)url error:(NSError **)error {
+    if (url == nil || ![url isFileURL]) {
+        if (error != NULL) {
+            *error = [NSError errorWithDomain:NSCocoaErrorDomain
+                                         code:NSFileWriteUnknownError
+                                     userInfo:nil];
+        }
+        return NO;
+    }
+    BOOL ok = [self writeToFile:[url path]];
+    if (!ok && error != NULL) {
+        *error = [NSError errorWithDomain:NSCocoaErrorDomain
+                                     code:NSFileWriteUnknownError
+                                 userInfo:nil];
+    }
+    return ok;
 }
 
 -(void)removeFile

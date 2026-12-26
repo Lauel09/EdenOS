@@ -9,7 +9,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <CoreGraphics/CGGeometry.h>
 #import <CoreGraphics/CGDataProvider.h>
 
-typedef struct O2ColorSpace *CGColorSpaceRef;
+typedef struct CGColorSpace *CGColorSpaceRef;
 typedef const struct ColorSyncProfile *ColorSyncProfileRef;
 
 typedef enum {

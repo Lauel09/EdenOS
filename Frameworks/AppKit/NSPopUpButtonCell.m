@@ -512,26 +512,55 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(NSSize)cellSize  {
-   NSSize result=[super cellSize];
-   
+   NSFont *font = [self font] ?: [NSFont systemFontOfSize:13.0];
+   CGFloat titleWidth = 0.0;
+   NSArray *items = [_menu itemArray];
+   if ([items count] > 0) {
+      if (_pullsDown) {
+         NSMenuItem *item = [items objectAtIndex:0];
+         titleWidth = [[item title] sizeWithAttributes:@{ NSFontAttributeName : font }].width;
+      } else {
+         for (NSMenuItem *item in items) {
+            NSString *itemTitle = [item title];
+            if ([itemTitle length] == 0)
+               continue;
+            CGFloat width = [itemTitle sizeWithAttributes:@{ NSFontAttributeName : font }].width;
+            if (width > titleWidth)
+               titleWidth = width;
+         }
+      }
+   } else {
+      titleWidth = [[self attributedTitle] size].width;
+   }
+   CGFloat padding;
+   CGFloat height;
    switch([self controlSize]){
-   
-    case NSRegularControlSize:
-     result.height=22;
-     break;
-			
     case NSSmallControlSize:
-     result.height=19;
+     padding = 38.0;
+     height = 20.0;
      break;
-			
     case NSMiniControlSize:
-     result.height=15;
+     padding = 31.0;
+     height = 16.0;
+     break;
+    case NSControlSizeLarge:
+     padding = 56.0;
+     height = 28.0;
+     break;
+    case NSRegularControlSize:
+    default:
+     padding = 45.0;
+     height = 24.0;
      break;
    }
-
-   return result;
+   if (_pullsDown) {
+      if ([self controlSize] == NSRegularControlSize || [self controlSize] == NSControlSizeLarge)
+         padding += 2.0;
+      else
+         padding += 1.0;
+   }
+   return NSMakeSize(floor(titleWidth + padding), height);
 }
-
 -(void)setTitle:(NSString *)title {
    
    if(_pullsDown){

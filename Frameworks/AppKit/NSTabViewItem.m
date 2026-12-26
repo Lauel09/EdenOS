@@ -16,6 +16,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSStringDrawer.h>
 #import <Foundation/NSKeyedArchiver.h>
 #import <AppKit/NSRaise.h>
+#import <AppKit/NSViewController.h>
 
 // not perfect; needs real ellipsis character, will fail to produce a small enough string if
 // char. 1 + @"..." > rect.size.width
@@ -33,6 +34,24 @@ NSString *_NSTruncatedStringWithAttributesInRect(NSString *string, NSDictionary 
 }
 
 @implementation NSTabViewItem
+
++ (instancetype)tabViewItemWithViewController:(NSViewController *)viewController {
+    NSTabViewItem *item = [[[self alloc] initWithIdentifier:[NSString stringWithFormat:@"%p", viewController]] autorelease];
+    [item setViewController:viewController];
+    return item;
+}
+
+- (NSViewController *)viewController {
+    return _viewController;
+}
+
+- (void)setViewController:(NSViewController *)viewController {
+    viewController = [viewController retain];
+    [_viewController release];
+    _viewController = viewController;
+    if (viewController != nil && (_label == nil || [_label length] == 0))
+        [self setLabel:[viewController title]];
+}
 
 -(void)encodeWithCoder:(NSCoder *)coder {
    NSUnimplementedMethod();
@@ -70,6 +89,7 @@ NSString *_NSTruncatedStringWithAttributesInRect(NSString *string, NSDictionary 
    [_label release];
    [_view release];
    [_color release];
+   [_viewController release];
    [super dealloc];
 }
 

@@ -17,6 +17,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     BOOL _isSetOnMouseEntered;
     BOOL _isSetOnMouseExited;
     id _platformCursor;
+    NSInteger _coreCursorType;
 }
 
 + (NSCursor *)currentCursor;
@@ -40,6 +41,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 + (NSCursor *)dragCopyCursor;
 + (NSCursor *)dragLinkCursor;
 + (NSCursor *)operationNotAllowedCursor;
++ (NSCursor *)zoomInCursor;
++ (NSCursor *)zoomOutCursor;
+
+- (NSInteger)_coreCursorType;
 
 + (void)hide;
 + (void)unhide;

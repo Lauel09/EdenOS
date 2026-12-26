@@ -52,6 +52,7 @@ typedef NS_ENUM(NSInteger, NSColorSpaceModel) {
 - (NSInteger)numberOfColorComponents;
 - (NSColorSpaceModel)colorSpaceModel;
 - (NSString *)localizedName;
+- (NSString *)colorSpaceName;
 
 /* SDK NSColorSpace.h:71. */
 + (NSArray<NSColorSpace *> *)availableColorSpacesWithModel:(NSColorSpaceModel)model;

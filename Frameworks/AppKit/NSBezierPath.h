@@ -8,33 +8,37 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSObject.h>
 #import <AppKit/NSFont.h>
 
-@class NSAffineTransform;
+@class NSAffineTransform, NSCoder;
 
-typedef enum {
+typedef NSUInteger NSBezierPathElement;
+enum {
     NSMoveToBezierPathElement,
     NSLineToBezierPathElement,
     NSCurveToBezierPathElement,
     NSClosePathBezierPathElement,
-} NSBezierPathElement;
+};
 
-typedef enum {
+typedef NSUInteger NSLineJoinStyle;
+enum {
     NSMiterLineJoinStyle,
     NSRoundLineJoinStyle,
     NSBevelLineJoinStyle,
-} NSLineJoinStyle;
+};
 
-typedef enum {
+typedef NSUInteger NSLineCapStyle;
+enum {
     NSButtLineCapStyle,
     NSRoundLineCapStyle,
     NSSquareLineCapStyle,
-} NSLineCapStyle;
+};
 
-typedef enum {
+typedef NSUInteger NSWindingRule;
+enum {
     NSNonZeroWindingRule,
     NSEvenOddWindingRule,
-} NSWindingRule;
+};
 
-@interface NSBezierPath : NSObject <NSCopying> {
+@interface NSBezierPath : NSObject <NSCopying, NSCoding> {
     NSUInteger _capacityOfElements;
     NSUInteger _numberOfElements;
     NSUInteger _capacityOfPoints;
@@ -42,15 +46,15 @@ typedef enum {
     uint8_t *_elements;
     CGPoint *_points;
 
-    float _lineWidth;
-    float _miterLimit;
-    float _flatness;
+    CGFloat _lineWidth;
+    CGFloat _miterLimit;
+    CGFloat _flatness;
     NSWindingRule _windingRule;
     NSLineCapStyle _lineCapStyle;
     NSLineJoinStyle _lineJoinStyle;
-    int _dashCount;
-    float *_dashes;
-    float _dashPhase;
+    NSInteger _dashCount;
+    CGFloat *_dashes;
+    CGFloat _dashPhase;
     unsigned _cachesPath : 1;
     unsigned _lineWidthIsDefault : 1;
     unsigned _miterLimitIsDefault : 1;
@@ -65,19 +69,34 @@ typedef enum {
 + (NSBezierPath *)bezierPathWithRect:(NSRect)rect;
 + (NSBezierPath *)bezierPathWithRoundedRect:(NSRect)rect xRadius:(CGFloat)xRadius yRadius:(CGFloat)yRadius;
 
-+ (float)defaultLineWidth;
-+ (float)defaultMiterLimit;
-+ (float)defaultFlatness;
++ (CGFloat)defaultLineWidth;
++ (CGFloat)defaultMiterLimit;
++ (CGFloat)defaultFlatness;
 + (NSWindingRule)defaultWindingRule;
 + (NSLineCapStyle)defaultLineCapStyle;
 + (NSLineJoinStyle)defaultLineJoinStyle;
++ (CGFloat)lineWidth;
++ (CGFloat)miterLimit;
++ (CGFloat)flatness;
++ (NSWindingRule)windingRule;
++ (NSLineCapStyle)lineCapStyle;
++ (NSLineJoinStyle)lineJoinStyle;
 
-+ (void)setDefaultLineWidth:(float)width;
-+ (void)setDefaultMiterLimit:(float)limit;
-+ (void)setDefaultFlatness:(float)flatness;
++ (void)setDefaultLineWidth:(CGFloat)width;
++ (void)setDefaultMiterLimit:(CGFloat)limit;
++ (void)setDefaultFlatness:(CGFloat)flatness;
 + (void)setDefaultWindingRule:(NSWindingRule)rule;
 + (void)setDefaultLineCapStyle:(NSLineCapStyle)style;
 + (void)setDefaultLineJoinStyle:(NSLineJoinStyle)style;
++ (void)setLineWidth:(CGFloat)width;
++ (void)setMiterLimit:(CGFloat)limit;
++ (void)setFlatness:(CGFloat)flatness;
++ (void)setWindingRule:(NSWindingRule)rule;
++ (void)setLineCapStyle:(NSLineCapStyle)style;
++ (void)setLineJoinStyle:(NSLineJoinStyle)style;
++ (BOOL)supportsSecureCoding;
+- (void)encodeWithCoder:(NSCoder *)coder;
+- (instancetype)initWithCoder:(NSCoder *)coder;
 
 + (void)fillRect:(NSRect)rect;
 + (void)strokeRect:(NSRect)rect;
@@ -85,28 +104,28 @@ typedef enum {
 + (void)drawPackedGlyphs:(const char *)packed atPoint:(NSPoint)point;
 + (void)clipRect:(NSRect)rect;
 
-- (float)lineWidth;
-- (float)miterLimit;
-- (float)flatness;
+- (CGFloat)lineWidth;
+- (CGFloat)miterLimit;
+- (CGFloat)flatness;
 - (NSWindingRule)windingRule;
 - (NSLineCapStyle)lineCapStyle;
 - (NSLineJoinStyle)lineJoinStyle;
 
-- (void)getLineDash:(float *)dashes count:(int *)count phase:(float *)phase;
+- (void)getLineDash:(CGFloat *)dashes count:(NSInteger *)count phase:(CGFloat *)phase;
 
 - (BOOL)cachesBezierPath;
 
-- (int)elementCount;
-- (NSBezierPathElement)elementAtIndex:(int)index;
-- (NSBezierPathElement)elementAtIndex:(int)index associatedPoints:(NSPoint *)points;
+- (NSInteger)elementCount;
+- (NSBezierPathElement)elementAtIndex:(NSInteger)index;
+- (NSBezierPathElement)elementAtIndex:(NSInteger)index associatedPoints:(NSPoint *)points;
 
-- (void)setLineWidth:(float)width;
-- (void)setMiterLimit:(float)limit;
-- (void)setFlatness:(float)flatness;
+- (void)setLineWidth:(CGFloat)width;
+- (void)setMiterLimit:(CGFloat)limit;
+- (void)setFlatness:(CGFloat)flatness;
 - (void)setWindingRule:(NSWindingRule)rule;
 - (void)setLineCapStyle:(NSLineCapStyle)style;
 - (void)setLineJoinStyle:(NSLineJoinStyle)style;
-- (void)setLineDash:(const float *)dashes count:(int)count phase:(float)phase;
+- (void)setLineDash:(const CGFloat *)dashes count:(NSInteger)count phase:(CGFloat)phase;
 - (void)setCachesBezierPath:(BOOL)flag;
 
 - (BOOL)isEmpty;
@@ -123,21 +142,21 @@ typedef enum {
 - (void)relativeLineToPoint:(NSPoint)point;
 - (void)relativeCurveToPoint:(NSPoint)point controlPoint1:(NSPoint)cp1 controlPoint2:(NSPoint)cp2;
 
-- (void)appendBezierPathWithPoints:(NSPoint *)points count:(unsigned)count;
+- (void)appendBezierPathWithPoints:(NSPoint *)points count:(NSInteger)count;
 - (void)appendBezierPathWithRect:(NSRect)rect;
 - (void)appendBezierPathWithOvalInRect:(NSRect)rect;
-- (void)appendBezierPathWithArcFromPoint:(NSPoint)point toPoint:(NSPoint)toPoint radius:(float)radius;
+- (void)appendBezierPathWithArcFromPoint:(NSPoint)point toPoint:(NSPoint)toPoint radius:(CGFloat)radius;
 - (void)appendBezierPathWithRoundedRect:(NSRect)rect xRadius:(CGFloat)radius yRadius:(CGFloat)yRadius;
-- (void)appendBezierPathWithArcWithCenter:(NSPoint)center radius:(float)radius startAngle:(float)startAngle endAngle:(float)endAngle;
-- (void)appendBezierPathWithArcWithCenter:(NSPoint)center radius:(float)radius startAngle:(float)startAngle endAngle:(float)endAngle clockwise:(BOOL)clockwise;
+- (void)appendBezierPathWithArcWithCenter:(NSPoint)center radius:(CGFloat)radius startAngle:(CGFloat)startAngle endAngle:(CGFloat)endAngle;
+- (void)appendBezierPathWithArcWithCenter:(NSPoint)center radius:(CGFloat)radius startAngle:(CGFloat)startAngle endAngle:(CGFloat)endAngle clockwise:(BOOL)clockwise;
 - (void)appendBezierPathWithGlyph:(NSGlyph)glyph inFont:(NSFont *)font;
-- (void)appendBezierPathWithGlyphs:(NSGlyph *)glyphs count:(unsigned)count inFont:(NSFont *)font;
+- (void)appendBezierPathWithGlyphs:(NSGlyph *)glyphs count:(NSInteger)count inFont:(NSFont *)font;
 - (void)appendBezierPathWithPackedGlyphs:(const char *)packed;
 - (void)appendBezierPath:(NSBezierPath *)other;
 
 - (void)transformUsingAffineTransform:(NSAffineTransform *)matrix;
 - (void)removeAllPoints;
-- (void)setAssociatedPoints:(NSPoint *)points atIndex:(int)index;
+- (void)setAssociatedPoints:(NSPoint *)points atIndex:(NSInteger)index;
 
 - (NSBezierPath *)bezierPathByFlatteningPath;
 - (NSBezierPath *)bezierPathByReversingPath;

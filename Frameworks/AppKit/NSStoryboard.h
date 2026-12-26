@@ -39,12 +39,15 @@ APPKIT_EXPORT
 
 @end
 
+#define EDEN_STORYBOARD_SEGUE_HANDLERS_API 1
+
 APPKIT_EXPORT
 @interface NSStoryboardSegue : NSObject {
     NSString *_identifier;
     id _sourceController;
     id _destinationController;
     void (^_performHandler)(void);
+    void (^_prepareHandler)(void);
 }
 
 + (instancetype)segueWithIdentifier:(NSStoryboardSegueIdentifier)identifier
@@ -60,6 +63,11 @@ APPKIT_EXPORT
 - (id)sourceController;
 - (id)destinationController;
 - (void)perform;
+
+- (void (^)(void))performHandler;
+- (void)setPerformHandler:(void (^)(void))handler;
+- (void (^)(void))prepareHandler;
+- (void)setPrepareHandler:(void (^)(void))handler;
 
 @end
 
