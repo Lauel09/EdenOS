@@ -186,7 +186,16 @@ if ! sh "$REPO_ROOT/tools/fleet/gui-evidence.sh" check-staged; then
 fi
 
 # 10. A PASS on the scoreboard needs launch, job, soak and render PASS from one scorer run
-if printf '%s\n' "$STAGED" | grep -qx 'Docs/fleet/APP-SCOREBOARD\.md'; then
+#     (a page that is exactly main's, as when main is merged, was checked when it changed there)
+board_from_main() {
+    for c in origin/main MERGE_HEAD; do
+        git merge-base --is-ancestor "$c" origin/main 2>/dev/null || continue
+        [ "$(git rev-parse -q --verify "$c:Docs/fleet/APP-SCOREBOARD.md")" != \
+            "$(git rev-parse -q --verify ":Docs/fleet/APP-SCOREBOARD.md")" ] || return 0
+    done
+    return 1
+}
+if printf '%s\n' "$STAGED" | grep -qx 'Docs/fleet/APP-SCOREBOARD\.md' && ! board_from_main; then
     BOARD=$(mktemp "${TMPDIR:-/tmp}/eden-board.XXXXXX")
     git show ":Docs/fleet/APP-SCOREBOARD.md" > "$BOARD"
     PY=/usr/bin/python3
