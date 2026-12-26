@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import atexit
+import hashlib
 import json
 import os
 import re
@@ -49,6 +50,33 @@ def _load_report(report_dir: Path) -> Tuple[dict, str]:
     rj = json.loads((report_dir / "report.json").read_text(encoding="utf-8", errors="replace"))
     st = (report_dir / "summary.txt").read_text(encoding="utf-8", errors="replace")
     return rj, st
+
+
+def _sha256_file(path: Path) -> str:
+    if not path.is_file():
+        return ""
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _git_head(repo_root: Path) -> Tuple[str, str]:
+    try:
+        full = subprocess.check_output(
+            ["git", "-C", str(repo_root), "rev-parse", "HEAD"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).strip()
+        short = subprocess.check_output(
+            ["git", "-C", str(repo_root), "rev-parse", "--short=12", "HEAD"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).strip()
+        return full, short
+    except Exception:
+        return "", ""
 
 
 def _sanitize_label(raw: str) -> str:
@@ -82,7 +110,7 @@ def run_tool_checks(run_guest, out_dir: Path, has_self_tests: bool) -> Dict[str,
             "/var/tmp/apptrace-tests/t_unimpl 2>&1; echo RC=$?",
             wait_s=20.0,
         )
-        ok = "[EDEN-UNIMPL]" in out and "libapptrace_test::fake_unimpl_api" in out
+        ok = "[EDEN-UNIMPL]" in out and "libApptraceTest::fake_unimplemented_alpha" in out
         record("eden_unimpl", ok, out.replace("\n", " | ")[:240])
     else:
         record("eden_unimpl", True, "header-only macro (skipped live binary probe; pass --self-tests)")
@@ -331,12 +359,20 @@ def run_guest_self_tests(run_guest, out_dir: Path) -> Tuple[List[str], List[Tupl
 
     # 9. Unfinished function
     def v_unimpl(d: Path, _out: str) -> None:
-        rj, _ = _load_report(d)
+        rj, st = _load_report(d)
         _check(
             rj["first_failure"] and rj["first_failure"]["kind"] == "unfinished_function",
             f"got {rj['first_failure']}",
         )
-        _check("libapptrace_test::fake_unimpl_api" in rj["first_failure"]["key"], f"got {rj['first_failure']}")
+        _check(
+            "libApptraceTest::fake_unimplemented_alpha" in rj["first_failure"]["key"],
+            f"got {rj['first_failure']}",
+        )
+        _check(
+            any(g["key"] == "libApptraceTest::fake_unimplemented_beta" for g in rj.get("other_failures", [])),
+            f"second unimpl site missing: {rj.get('other_failures')}",
+        )
+        _check("EDEN_UNIMPL_LOG" in st, "missing EDEN_UNIMPL_LOG limitation note")
 
     exec_case(
         "09_unimpl",
@@ -348,7 +384,10 @@ def run_guest_self_tests(run_guest, out_dir: Path) -> Tuple[List[str], List[Tupl
     def v_hang(d: Path, _out: str) -> None:
         rj, _ = _load_report(d)
         _check(rj["result"] == "hung", f"expected hung, got {rj['result']}")
-        _check(rj["first_failure"] and rj["first_failure"]["kind"] == "hang", f"got {rj['first_failure']}")
+        _check(
+            rj["first_failure"] and rj["first_failure"]["kind"] == "hang_timeout",
+            f"got {rj['first_failure']}",
+        )
         _check(len(rj.get("spindumps", [])) >= 1, "expected at least one spindump")
         sp_file = d / rj["spindumps"][0]["file"]
         _check(sp_file.is_file() and sp_file.stat().st_size > 0, f"spindump missing/empty: {sp_file}")
@@ -374,7 +413,7 @@ def run_guest_self_tests(run_guest, out_dir: Path) -> Tuple[List[str], List[Tupl
         v_child_crash,
     )
 
-    # 12. 50 MB output (non-blocking + size limit reported)
+    # 12. 50 MB output (non-blocking, ordered, size limit reported)
     def v_50mb(d: Path, _out: str) -> None:
         rj, st = _load_report(d)
         _check(rj["result"] == "exited", f"got {rj['result']}")
@@ -382,32 +421,40 @@ def run_guest_self_tests(run_guest, out_dir: Path) -> Tuple[List[str], List[Tupl
         _check(streams["stdout_bytes_total"] >= 50 * 1024 * 1024, f"total bytes < 50MB: {streams}")
         _check(streams["stdout_truncated"] is True, f"expected truncated: {streams}")
         _check(streams["stdout_bytes_dropped"] > 0, f"expected dropped > 0: {streams}")
-        _check("size limit reached" in st, "summary missing size limit notice")
+        _check("size limit" in st.lower() and "truncated" in st.lower(), "summary missing size limit notice")
         _check((d / "stdout.log").stat().st_size < 4 * 1024 * 1024, "stdout.log exceeded cap")
+        prev_num = 0
+        with (d / "stdout.log").open(encoding="utf-8", errors="replace") as f:
+            for line in f:
+                idx = line.find("LINE ")
+                if idx >= 0:
+                    num = int(line[idx + 5 : idx + 12])
+                    _check(num == prev_num + 1, f"out-of-order line: prev={prev_num} cur={num}")
+                    prev_num = num
+        _check(prev_num > 1000, f"too few lines saved before limit: {prev_num}")
 
     exec_case(
         "12_50mb_output",
-        f"/usr/bin/apptrace run --max-output-mb 1 --out /tmp/apptrace-selftest/12_50mb_output {B}/t_big_output",
+        f"/usr/bin/apptrace run --max-output-mb 1 --out /tmp/apptrace-selftest/12_50mb_output {B}/t_output_50mb",
         v_50mb,
         wait_s=60.0,
     )
 
     # 13. apptrace killed in the middle -> summary recovers from disk
-    def v_killed(d: Path, _out: str) -> None:
-        rj, st = _load_report(d)
+    def v_killed(d: Path, out: str) -> None:
         _check((d / "meta.json").is_file(), "meta.json missing after SIGKILL")
         _check((d / "stdout.log").is_file() and (d / "stdout.log").stat().st_size > 0, "stdout.log empty")
-        _check("killed_midrun" in (d / "stderr.log").read_text(errors="replace"), "stderr marker not flushed")
-        _check(rj["result"] in ("still running", "exited", "crashed"), f"unexpected result {rj['result']}")
-        _check("killed_midrun" in st, "summary did not recover streamed failure")
+        _check((d / "processes.jsonl").is_file(), "processes.jsonl missing after SIGKILL")
+        _check("HANG_READY" in (d / "stdout.log").read_text(errors="replace"), "HANG_READY not flushed before kill")
+        _check("Result: still running" in out, f"summary did not report still running: {out[:300]!r}")
 
     exec_case(
         "13_killed_midrun",
-        f"/usr/bin/apptrace run --timeout 30 --out /tmp/apptrace-selftest/13_killed_midrun {B}/t_killed_midrun "
+        f"/usr/bin/apptrace run --timeout 30 --out /tmp/apptrace-selftest/13_killed_midrun {B}/t_hang "
         f">/tmp/apptrace-selftest/13.out 2>&1 & APID=$!; "
         f"sleep 2; kill -9 $APID 2>/dev/null || true; wait $APID 2>/dev/null || true; "
         f"/usr/bin/apptrace summary /tmp/apptrace-selftest/13_killed_midrun; "
-        f"killall -9 t_killed_midrun 2>/dev/null || true",
+        f"killall -9 t_hang 2>/dev/null || true",
         v_killed,
         wait_s=45.0,
     )
@@ -416,7 +463,7 @@ def run_guest_self_tests(run_guest, out_dir: Path) -> Tuple[List[str], List[Tupl
     def v_attach_export(d: Path, out: str) -> None:
         rj, st = _load_report(d)
         _check(rj["mode"] == "attach", f"expected attach, got {rj['mode']}")
-        _check("earlier output is not available" in st.lower(), "attach summary missing earlier-output note")
+        _check("not available" in st.lower() and "before attach" in st.lower(), "attach summary missing earlier-output note")
         _check("file names and personal data" in out.lower(), f"export missing privacy warning: {out!r}")
         zp = d / "export.zip"
         _check(zp.is_file(), "export.zip missing")
@@ -598,6 +645,7 @@ def run_single_app(
 def main() -> int:
     ap = argparse.ArgumentParser(description="Single-boot multi-app apptrace runner for EdenOS")
     ap.add_argument("--repo-root", required=True)
+    ap.add_argument("--sysroot", default="")
     ap.add_argument("--arch", default="arm64")
     ap.add_argument("--img-dir", required=True)
     ap.add_argument("--qmp-pipe", required=True)
@@ -673,12 +721,35 @@ def main() -> int:
             return ""
         return txt[bi + len(bmark) : ei].strip()
 
+    git_full, git_short = _git_head(Path(args.repo_root))
+    sysroot_path = Path(args.sysroot) if args.sysroot else None
+    host_sls_sha = (
+        _sha256_file(sysroot_path / "System/Library/CoreServices/SkyLightServer")
+        if sysroot_path
+        else ""
+    )
+    host_ak_sha = (
+        _sha256_file(sysroot_path / "System/Library/Frameworks/AppKit.framework/Versions/C/AppKit")
+        if sysroot_path
+        else ""
+    )
+
     manifest: Dict[str, object] = {
         "vm_boots": 1,
+        "git_commit": git_full,
+        "git_commit_short": git_short,
         "arch": args.arch,
         "timeout_s": args.timeout_s,
         "deep": args.deep,
         "out_dir": str(out_dir),
+        "checksums": {
+            "host_skylight_server_sha256": host_sls_sha,
+            "host_appkit_sha256": host_ak_sha,
+            "guest_skylight_server_sha256": "",
+            "guest_appkit_sha256": "",
+        },
+        "reports_unreliable": False,
+        "unreliable_reason": "",
         "tool_checks": {},
         "self_tests": {"passed": [], "failed": []},
         "apps": [],
@@ -730,6 +801,31 @@ def main() -> int:
         run_guest("killall -9 alacritty 2>/dev/null || true", wait_s=15.0)
         watcher.pump(0.5)
 
+        # Capture baseline desktop screenshot and verify in-guest binary checksums
+        if qmp is not None:
+            try:
+                qmp.screendump(out_dir / "01-desktop.png", as_png=True)
+            except Exception:
+                pass
+        guest_sums = run_guest(
+            "shasum -a 256 /System/Library/CoreServices/SkyLightServer "
+            "/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit 2>&1 || true",
+            wait_s=15.0,
+        )
+        for ln in guest_sums.splitlines():
+            parts = ln.strip().split()
+            if len(parts) >= 2 and len(parts[0]) == 64:
+                if parts[1].endswith("SkyLightServer"):
+                    manifest["checksums"]["guest_skylight_server_sha256"] = parts[0]
+                elif parts[1].endswith("AppKit"):
+                    manifest["checksums"]["guest_appkit_sha256"] = parts[0]
+        print(
+            f"[apptrace-run] commit={git_short} "
+            f"SkyLightServer={manifest['checksums']['guest_skylight_server_sha256'] or host_sls_sha} "
+            f"AppKit={manifest['checksums']['guest_appkit_sha256'] or host_ak_sha}",
+            flush=True,
+        )
+
         # 3. Mount host shared folder inside guest
         mnt_out = run_guest(
             "mkdir -p /mnt/hostshare && /sbin/mount_virtiofs edenhost /mnt/hostshare 2>&1; "
@@ -750,6 +846,8 @@ def main() -> int:
             manifest["tool_checks"] = run_tool_checks(run_guest, out_dir, has_self_tests=args.self_tests)
 
         # 5. Optional 13 synthetic fault tests + attach/export/--deep inside guest
+        unreliable = False
+        unreliable_reason = ""
         if args.self_tests:
             p_list, f_list = run_guest_self_tests(run_guest, out_dir)
             manifest["self_tests"] = {"passed": p_list, "failed": f_list}
@@ -759,6 +857,15 @@ def main() -> int:
             )
             if f_list:
                 overall_ok = False
+                unreliable = True
+                unreliable_reason = "guest self-tests failed: " + ", ".join(n for n, _ in f_list)
+                manifest["reports_unreliable"] = True
+                manifest["unreliable_reason"] = unreliable_reason
+                print(
+                    f"[apptrace-run] WARNING: {unreliable_reason}; "
+                    f"still collecting app reports, marked UNRELIABLE.",
+                    flush=True,
+                )
 
         # 6. Run apptrace on every chosen app IN TURN inside the same running VM
         app_results: List[dict] = []
@@ -776,6 +883,16 @@ def main() -> int:
                 timeout_s=args.timeout_s,
                 deep=args.deep,
             )
+            res["unreliable"] = unreliable
+            if unreliable:
+                res["unreliable_reason"] = unreliable_reason
+                try:
+                    (Path(res["report_dir"]) / "UNRELIABLE.txt").write_text(
+                        f"WARNING: App report marked UNRELIABLE ({unreliable_reason}).\n",
+                        encoding="utf-8",
+                    )
+                except Exception:
+                    pass
             app_results.append(res)
             if not res["copy_ok"]:
                 overall_ok = False

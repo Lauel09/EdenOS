@@ -377,6 +377,7 @@ mkfifo "${QMP_PIPE}.in" "${QMP_PIPE}.out"
 RUN_RC=0
 set -- \
     --repo-root "$GATE_ROOT" \
+    --sysroot "$EDEN_SYSROOT" \
     --arch "$ARCH" \
     --img-dir "$IMG_DIR" \
     --qmp-pipe "$QMP_PIPE" \

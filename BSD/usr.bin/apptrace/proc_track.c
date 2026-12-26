@@ -9,7 +9,15 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#if defined(__has_include)
+#if __has_include(<libproc.h>)
 #include <libproc.h>
+#elif __has_include(<apple/libproc.h>)
+#include <apple/libproc.h>
+#endif
+#else
+#include <libproc.h>
+#endif
 #include <limits.h>
 #include <poll.h>
 #include <pwd.h>
