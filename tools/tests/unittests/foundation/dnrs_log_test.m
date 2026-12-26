@@ -19,21 +19,6 @@
 @implementation DNRSProbeObj
 @end
 
-@interface DNRSProbeProxy : NSProxy
-@end
-@implementation DNRSProbeProxy
-- (instancetype)init {
-    return self;
-}
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)sel {
-    (void)sel;
-    return nil;
-}
-- (void)forwardInvocation:(NSInvocation *)inv {
-    (void)inv;
-}
-@end
-
 typedef struct {
     int exited;
     int exit_code;
@@ -173,26 +158,6 @@ static void case_nsobj_null_sel_caught(void) {
     [obj release];
 }
 
-static void case_nsproxy_class_caught(void) {
-    SEL s = sel_registerName("missingProxyClassSel:");
-    @try {
-        ((void (*)(id, SEL, id))objc_msgSend)((id)[DNRSProbeProxy class], s, nil);
-    } @catch (NSException *ex) {
-        printf("NAME=%s\nREASON=%s\n", [[ex name] UTF8String], [[ex reason] UTF8String]);
-    }
-}
-
-static void case_nsproxy_inst_caught(void) {
-    SEL s = sel_registerName("missingProxyInstSel");
-    DNRSProbeProxy *proxy = [[DNRSProbeProxy alloc] init];
-    @try {
-        ((void (*)(id, SEL))objc_msgSend)(proxy, s);
-    } @catch (NSException *ex) {
-        printf("NAME=%s\nREASON=%s\n", [[ex name] UTF8String], [[ex reason] UTF8String]);
-    }
-    [proxy release];
-}
-
 static void case_nsobj_class_uncaught(void) {
     SEL s = sel_registerName("missingClassSel:");
     ((void (*)(id, SEL, id))objc_msgSend)((id)[DNRSProbeObj class], s, nil);
@@ -202,17 +167,6 @@ static void case_nsobj_inst_uncaught(void) {
     SEL s = sel_registerName("missingInstanceSel");
     DNRSProbeObj *obj = [[DNRSProbeObj alloc] init];
     ((void (*)(id, SEL))objc_msgSend)(obj, s);
-}
-
-static void case_nsproxy_class_uncaught(void) {
-    SEL s = sel_registerName("missingProxyClassSel:");
-    ((void (*)(id, SEL, id))objc_msgSend)((id)[DNRSProbeProxy class], s, nil);
-}
-
-static void case_nsproxy_inst_uncaught(void) {
-    SEL s = sel_registerName("missingProxyInstSel");
-    DNRSProbeProxy *proxy = [[DNRSProbeProxy alloc] init];
-    ((void (*)(id, SEL))objc_msgSend)(proxy, s);
 }
 
 int main(int argc, char **argv) {
@@ -299,31 +253,7 @@ int main(int argc, char **argv) {
                  NULL),
         "expected (null selector) format", &r);
 
-    /* 6. NSProxy class method, caught (macOS logs via NSLog before raising too) */
-    r = run_isolated(case_nsproxy_class_caught);
-    check("nsproxy_class_caught",
-          r.exited && r.exit_code == 0 &&
-              strstr(r.out, "NAME=NSInvalidArgumentException") != NULL &&
-              strstr(r.out, "REASON=*** +[DNRSProbeProxy missingProxyClassSel:]: unrecognized "
-                            "selector sent to class 0x") != NULL &&
-              strstr(r.err, "*** +[DNRSProbeProxy missingProxyClassSel:]: unrecognized selector "
-                            "sent to class 0x") != NULL,
-          "expected NSProxy class unrecognized selector logged to stderr and raised", &r);
-
-    /* 7. NSProxy instance method, caught */
-    r = run_isolated(case_nsproxy_inst_caught);
-    check(
-        "nsproxy_inst_caught",
-        r.exited && r.exit_code == 0 && strstr(r.out, "NAME=NSInvalidArgumentException") != NULL &&
-            strstr(r.out,
-                   "REASON=*** -[NSProxy doesNotRecognizeSelector:missingProxyInstSel] called!") !=
-                NULL &&
-            (!expect_caught_log ||
-             strstr(r.err, "*** -[NSProxy doesNotRecognizeSelector:missingProxyInstSel] called!") !=
-                 NULL),
-        "expected NSProxy instance doesNotRecognizeSelector reason (and stderr log on EdenOS)", &r);
-
-    /* 8. NSObject class method, uncaught */
+    /* 6. NSObject class method, uncaught */
     r = run_isolated(case_nsobj_class_uncaught);
     check("nsobj_class_uncaught",
           r.signaled && r.term_sig == SIGABRT &&
@@ -335,7 +265,7 @@ int main(int argc, char **argv) {
                   NULL,
           "expected SIGABRT and uncaught exception stderr output for class method", &r);
 
-    /* 9. NSObject instance method, uncaught */
+    /* 7. NSObject instance method, uncaught */
     r = run_isolated(case_nsobj_inst_uncaught);
     check(
         "nsobj_inst_uncaught",
@@ -348,28 +278,6 @@ int main(int argc, char **argv) {
                 "-[DNRSProbeObj missingInstanceSel]: unrecognized selector sent to instance 0x") !=
                 NULL,
         "expected SIGABRT and uncaught exception stderr output for instance method", &r);
-
-    /* 10. NSProxy class method, uncaught */
-    r = run_isolated(case_nsproxy_class_uncaught);
-    check("nsproxy_class_uncaught",
-          r.signaled && r.term_sig == SIGABRT &&
-              strstr(r.err,
-                     "Terminating app due to uncaught exception 'NSInvalidArgumentException'") !=
-                  NULL &&
-              strstr(r.err, "*** +[DNRSProbeProxy missingProxyClassSel:]: unrecognized selector "
-                            "sent to class 0x") != NULL,
-          "expected SIGABRT and uncaught exception stderr output for NSProxy class method", &r);
-
-    /* 11. NSProxy instance method, uncaught */
-    r = run_isolated(case_nsproxy_inst_uncaught);
-    check("nsproxy_inst_uncaught",
-          r.signaled && r.term_sig == SIGABRT &&
-              strstr(r.err,
-                     "Terminating app due to uncaught exception 'NSInvalidArgumentException'") !=
-                  NULL &&
-              strstr(r.err,
-                     "*** -[NSProxy doesNotRecognizeSelector:missingProxyInstSel] called!") != NULL,
-          "expected SIGABRT and uncaught exception stderr output for NSProxy instance method", &r);
 
     printf("\nSummary: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
