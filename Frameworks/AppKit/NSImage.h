@@ -50,6 +50,12 @@ typedef NSInteger NSImageSymbolScale;
 
 #define EDEN_IMAGE_SYMBOL_CONFIG_API 1
 
+enum {
+    NSImageResizingModeTile = 0,
+    NSImageResizingModeStretch = 1,
+};
+typedef NSInteger NSImageResizingMode;
+
 @interface NSImageSymbolConfiguration : NSObject <NSCopying, NSCoding> {
     CGFloat _pointSize;
     NSFontWeight _weight;
@@ -101,6 +107,8 @@ typedef NSInteger NSImageSymbolScale;
     NSString *_symbolName;
     NSImageSymbolConfiguration *_symbolConfiguration;
     NSString *_accessibilityDescription;
+    NSEdgeInsets _capInsets;
+    NSImageResizingMode _resizingMode;
 }
 
 + (NSArray *)imageFileTypes;
@@ -120,6 +128,11 @@ typedef NSInteger NSImageSymbolScale;
 - (NSImageSymbolConfiguration *)symbolConfiguration;
 - (NSString *)accessibilityDescription;
 - (void)setAccessibilityDescription:(NSString *)description;
+
+- (NSEdgeInsets)capInsets;
+- (void)setCapInsets:(NSEdgeInsets)capInsets;
+- (NSImageResizingMode)resizingMode;
+- (void)setResizingMode:(NSImageResizingMode)resizingMode;
 
 - initWithSize:(NSSize)size;
 - initWithData:(NSData *)data;

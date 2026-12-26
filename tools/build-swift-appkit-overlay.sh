@@ -47,7 +47,7 @@ HOST_CLANG=$(eden_find_host_clang)
 SRC_DIR="$ROOT/Libraries/SwiftOverlays/AppKit"
 
 [ -f "$SRC_DIR/AppKit.swift" ] || { echo "FAIL: missing $SRC_DIR/AppKit.swift" >&2; exit 1; }
-[ -f "$SRC_DIR/EdenAppKitCotEditor2P8.swift" ] || { echo "FAIL: missing $SRC_DIR/EdenAppKitCotEditor2P8.swift" >&2; exit 1; }
+[ -f "$SRC_DIR/AppKitAttributesAndResources.swift" ] || { echo "FAIL: missing $SRC_DIR/AppKitAttributesAndResources.swift" >&2; exit 1; }
 [ -f "$SRC_DIR/appkit_force_load.c" ] || { echo "FAIL: missing $SRC_DIR/appkit_force_load.c" >&2; exit 1; }
 
 acquire_lock() {
@@ -111,20 +111,25 @@ verify_dylib() {
 verify_exports() {
     _arch="$1"
     _dylib="$2"
+    _has_dts="${3:-1}"
     _audit_json="$BUILD/app-corpus/audit-${_arch}/coteditor.json"
     if [ ! -f "$_audit_json" ]; then
         _audit_json="$BUILD/app-corpus/audit-arm64/coteditor.json"
     fi
 
-    if ! otool -l "$_dylib" | awk '/cmd LC_REEXPORT_DYLIB/{f=1} f && /name \/System\/Library\/Frameworks\/AppKit\.framework\/Versions\/C\/AppKit/{found=1; exit} END{exit !found}'; then
-        echo "FAIL: [$_arch] libswiftAppKit.dylib missing LC_REEXPORT_DYLIB to AppKit.framework" >&2
+    if otool -l "$_dylib" | awk '/cmd LC_REEXPORT_DYLIB/{f=1; next} /cmd /{f=0} f && /name \/System\/Library\/Frameworks\/AppKit\.framework\/Versions\/C\/AppKit/{found=1; exit} END{exit !found}'; then
+        echo "FAIL: [$_arch] libswiftAppKit.dylib must NOT LC_REEXPORT_DYLIB AppKit.framework (would create a dyld cycle with AppKit)" >&2
+        exit 1
+    fi
+    if ! otool -l "$_dylib" | awk '/cmd LC_LOAD_DYLIB/{f=1; next} /cmd /{f=0} f && /name \/System\/Library\/Frameworks\/AppKit\.framework\/Versions\/C\/AppKit/{found=1; exit} END{exit !found}'; then
+        echo "FAIL: [$_arch] libswiftAppKit.dylib missing LC_LOAD_DYLIB to AppKit.framework" >&2
         exit 1
     fi
 
-    python3 - "$_arch" "$_dylib" "$_audit_json" <<'PY'
+    python3 - "$_arch" "$_dylib" "$_audit_json" "$_has_dts" <<'PY'
 import json, os, subprocess, sys
 
-arch, dylib, audit_json = sys.argv[1:4]
+arch, dylib, audit_json, has_dts = sys.argv[1:5]
 out = subprocess.check_output(["nm", "-gU", dylib], text=True)
 defined = set()
 for line in out.splitlines():
@@ -146,15 +151,19 @@ required_core = [
     "_$sSo7NSEventC6AppKitE10SpecialKeyV8rawValueAESi_tcfC",
     "_$sSo7NSEventC6AppKitE10SpecialKeyV8rawValueSivg",
     "_$sSo7NSEventC6AppKitE10SpecialKeyV13unicodeScalars7UnicodeO0G0Vvg",
-    "_$s10Foundation15AttributeScopesO6AppKitE0dE10AttributesVMn",
-    "_$s10Foundation15AttributeScopesO6AppKitE0dE10AttributesV015ForegroundColorB0OAA19AttributedStringKeyADMc",
-    "_$s10Foundation15AttributeScopesO6AppKitE0dE10AttributesV015BackgroundColorB0OAA19AttributedStringKeyADMc",
-    "_$s10Foundation22AttributeDynamicLookupO6AppKitE13dynamicMemberxs7KeyPathCyAA0B6ScopesOADE0eF10AttributesVxG_tcAA016AttributedStringI0Rzluig",
-    "_$sSo7NSColorC6AppKitE8resourceAB21DeveloperToolsSupport13ColorResourceV_tcfC",
-    "_$sSo7NSImageC6AppKitE8resourceAB21DeveloperToolsSupport13ImageResourceV_tcfC",
 ]
 
-if os.path.isfile(audit_json):
+if has_dts == "1":
+    required_core += [
+        "_$s10Foundation15AttributeScopesO6AppKitE0dE10AttributesVMn",
+        "_$s10Foundation15AttributeScopesO6AppKitE0dE10AttributesV015ForegroundColorB0OAA19AttributedStringKeyADMc",
+        "_$s10Foundation15AttributeScopesO6AppKitE0dE10AttributesV015BackgroundColorB0OAA19AttributedStringKeyADMc",
+        "_$s10Foundation22AttributeDynamicLookupO6AppKitE13dynamicMemberxs7KeyPathCyAA0B6ScopesOADE0eF10AttributesVxG_tcAA016AttributedStringI0Rzluig",
+        "_$sSo7NSColorC6AppKitE8resourceAB21DeveloperToolsSupport13ColorResourceV_tcfC",
+        "_$sSo7NSImageC6AppKitE8resourceAB21DeveloperToolsSupport13ImageResourceV_tcfC",
+    ]
+
+if has_dts == "1" and os.path.isfile(audit_json):
     with open(audit_json) as f:
         d = json.load(f)
     audit_syms = [
@@ -203,43 +212,69 @@ build_arch() {
     [ -d "$_swift_sys" ] || { echo "FAIL: missing $_swift_sys" >&2; exit 1; }
     [ -f "$_appkit_fw" ] || { echo "FAIL: missing $_appkit_fw" >&2; exit 1; }
     [ -f "$_eden_fdn_fw" ] || { echo "FAIL: missing $_eden_fdn_fw" >&2; exit 1; }
-    [ -f "$_dts_fw" ] || { echo "FAIL: missing $_dts_fw" >&2; exit 1; }
     [ -f "$_swift_sys/libswiftCore.dylib" ] || { echo "FAIL: missing $_swift_sys/libswiftCore.dylib" >&2; exit 1; }
+    _has_dts=0
+    if [ -f "$_dts_fw" ]; then
+        _has_dts=1
+    fi
 
     mkdir -p "$_objdir"
-    echo "==> [build-swift-appkit-overlay][$_arch] Building libswiftAppKit.dylib ($_target)"
+    echo "==> [build-swift-appkit-overlay][$_arch] Building libswiftAppKit.dylib ($_target, dts=$_has_dts)"
 
     # shellcheck disable=SC2086
     "$HOST_CLANG" -arch "$_slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 $_cc_extra \
         -c "$SRC_DIR/appkit_force_load.c" -o "$_objdir/appkit_force_load.o"
 
-    # shellcheck disable=SC2086
-    "$SWIFTC_BIN" -O -whole-module-optimization -parse-as-library -enable-library-evolution \
-        -module-name AppKit -import-underlying-module \
-        -target "$_target" -sdk "$SDK" $_swift_extra \
-        -emit-object -o "$_objdir/AppKit.o" \
-        "$SRC_DIR/AppKit.swift" \
-        "$SRC_DIR/EdenAppKitCotEditor2P8.swift"
+    if [ "$_has_dts" -eq 1 ]; then
+        # shellcheck disable=SC2086
+        "$SWIFTC_BIN" -O -whole-module-optimization -parse-as-library -enable-library-evolution \
+            -module-name AppKit -import-underlying-module \
+            -target "$_target" -sdk "$SDK" $_swift_extra \
+            -emit-object -o "$_objdir/AppKit.o" \
+            "$SRC_DIR/AppKit.swift" \
+            "$SRC_DIR/AppKitAttributesAndResources.swift"
 
-    "$HOST_CLANG" -arch "$_slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -dynamiclib \
-        -install_name /usr/lib/swift/libswiftAppKit.dylib \
-        -current_version 2685.10.108 -compatibility_version 1.0.0 \
-        -Wl,-adhoc_codesign \
-        -Wl,-reexport_library,"$_appkit_fw" \
-        "$_objdir/AppKit.o" "$_objdir/appkit_force_load.o" \
-        "$_swift_sys/libswiftCore.dylib" \
-        "$_swift_sys/libswiftObjectiveC.dylib" \
-        "$_swift_sys/libswiftCoreFoundation.dylib" \
-        "$_swift_sys/libswiftCoreGraphics.dylib" \
-        "$_swift_sys/libswiftFoundation.dylib" \
-        "$_eden_fdn_fw" \
-        "$_dts_fw" \
-        -lobjc -lSystem \
-        -o "$_objdir/libswiftAppKit.dylib"
+        "$HOST_CLANG" -arch "$_slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -dynamiclib \
+            -install_name /usr/lib/swift/libswiftAppKit.dylib \
+            -current_version 2685.10.108 -compatibility_version 1.0.0 \
+            -Wl,-adhoc_codesign \
+            "$_appkit_fw" \
+            "$_objdir/AppKit.o" "$_objdir/appkit_force_load.o" \
+            "$_swift_sys/libswiftCore.dylib" \
+            "$_swift_sys/libswiftObjectiveC.dylib" \
+            "$_swift_sys/libswiftCoreFoundation.dylib" \
+            "$_swift_sys/libswiftCoreGraphics.dylib" \
+            "$_swift_sys/libswiftFoundation.dylib" \
+            "$_eden_fdn_fw" \
+            "$_dts_fw" \
+            -lobjc -lSystem \
+            -o "$_objdir/libswiftAppKit.dylib"
+    else
+        # shellcheck disable=SC2086
+        "$SWIFTC_BIN" -O -parse-as-library -enable-library-evolution \
+            -module-name AppKit -import-underlying-module \
+            -target "$_target" -sdk "$SDK" $_swift_extra \
+            -c "$SRC_DIR/AppKit.swift" -o "$_objdir/AppKit.o"
+
+        "$HOST_CLANG" -arch "$_slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -dynamiclib \
+            -install_name /usr/lib/swift/libswiftAppKit.dylib \
+            -current_version 2685.10.108 -compatibility_version 1.0.0 \
+            -Wl,-adhoc_codesign \
+            "$_appkit_fw" \
+            "$_objdir/AppKit.o" "$_objdir/appkit_force_load.o" \
+            "$_swift_sys/libswiftCore.dylib" \
+            "$_swift_sys/libswiftObjectiveC.dylib" \
+            "$_swift_sys/libswiftCoreFoundation.dylib" \
+            "$_swift_sys/libswiftCoreGraphics.dylib" \
+            "$_swift_sys/libswiftFoundation.dylib" \
+            "$_eden_fdn_fw" \
+            -lobjc -lSystem \
+            -o "$_objdir/libswiftAppKit.dylib"
+    fi
 
     rewrite_swift_deps "$_objdir/libswiftAppKit.dylib"
     verify_dylib "$_objdir/libswiftAppKit.dylib" "$_slice_arch" "/usr/lib/swift/libswiftAppKit.dylib"
-    verify_exports "$_arch" "$_objdir/libswiftAppKit.dylib"
+    verify_exports "$_arch" "$_objdir/libswiftAppKit.dylib" "$_has_dts"
 
     echo "==> [build-swift-appkit-overlay][$_arch] Staging into $_swift_sys"
     acquire_lock

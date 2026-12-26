@@ -9,6 +9,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSControl.h>
 #import <AppKit/NSCell.h>
 
+typedef NSUInteger NSSegmentSwitchTracking;
+enum {
+    NSSegmentSwitchTrackingSelectOne = 0,
+    NSSegmentSwitchTrackingSelectAny = 1,
+    NSSegmentSwitchTrackingMomentary = 2,
+    NSSegmentSwitchTrackingMomentaryAccelerator = 3,
+};
+
 enum {
     NSSegmentStyleAutomatic = 0,
     NSSegmentStyleRounded = 1,
@@ -17,13 +25,24 @@ enum {
     NSSegmentStyleTexturedSquare = 4,
     NSSegmentStyleCapsule = 5,
     NSSegmentStyleSmallSquare = 6,
+    NSSegmentStyleSeparated = 8,
 };
 typedef NSInteger NSSegmentStyle;
 
 @interface NSSegmentedControl : NSControl
 
++ (instancetype)segmentedControlWithLabels:(NSArray *)labels
+                              trackingMode:(NSSegmentSwitchTracking)trackingMode
+                                    target:(id)target
+                                    action:(SEL)action;
++ (instancetype)segmentedControlWithImages:(NSArray *)images
+                              trackingMode:(NSSegmentSwitchTracking)trackingMode
+                                    target:(id)target
+                                    action:(SEL)action;
+
 - (NSInteger)segmentCount;
 - (NSSegmentStyle)segmentStyle;
+- (NSSegmentSwitchTracking)trackingMode;
 
 - (NSInteger)tagForSegment:(NSInteger)segment;
 - (NSImage *)imageForSegment:(NSInteger)segment;
@@ -35,10 +54,13 @@ typedef NSInteger NSSegmentStyle;
 - (NSImageScaling)imageScalingForSegment:(NSInteger)segment;
 
 - (NSInteger)selectedSegment;
+- (NSInteger)indexOfSelectedItem;
+- (double)doubleValueForSelectedSegment;
 - (BOOL)isSelectedForSegment:(NSInteger)segment;
 
 - (void)setSegmentCount:(NSInteger)count;
 - (void)setSegmentStyle:(NSSegmentStyle)value;
+- (void)setTrackingMode:(NSSegmentSwitchTracking)trackingMode;
 
 - (void)setTag:(NSInteger)tag forSegment:(NSInteger)segment;
 - (void)setImage:(NSImage *)image forSegment:(NSInteger)segment;
