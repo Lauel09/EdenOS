@@ -1,0 +1,266 @@
+/*
+ * Copyright (c) 2026 EdenOS Contributors.
+ * SPDX-License-Identifier: MIT
+ */
+
+#import <AppKit/AppKit.h>
+#import <math.h>
+#import <stdio.h>
+#import <stdlib.h>
+
+static int g_pass = 0;
+static int g_fail = 0;
+
+static void check_cond(const char *name, int cond) {
+    if (cond) {
+        printf("PASS %s\n", name);
+        g_pass++;
+    } else {
+        printf("FAIL %s\n", name);
+        g_fail++;
+    }
+}
+
+typedef struct {
+    unsigned char c[4];
+} Pixel4;
+
+static NSBitmapImageRep *make_canvas(int ptW, int ptH, int scale) {
+    NSBitmapImageRep *rep =
+        [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
+                                                pixelsWide:ptW * scale
+                                                pixelsHigh:ptH * scale
+                                             bitsPerSample:8
+                                           samplesPerPixel:4
+                                                  hasAlpha:YES
+                                                  isPlanar:NO
+                                            colorSpaceName:NSCalibratedRGBColorSpace
+                                               bytesPerRow:0
+                                              bitsPerPixel:32];
+    [rep setSize:NSMakeSize((CGFloat)ptW, (CGFloat)ptH)];
+    return rep;
+}
+
+static Pixel4 sample_pt(NSBitmapImageRep *rep, int scale, int ptX, int ptY) {
+    int pixW = (int)[rep pixelsWide];
+    int pixH = (int)[rep pixelsHigh];
+    int bpr = (int)[rep bytesPerRow];
+    int bpp = (int)[rep bitsPerPixel] / 8;
+    int px = ptX * scale;
+    int py = pixH - 1 - (ptY * scale);
+    if (px < 0)
+        px = 0;
+    if (px >= pixW)
+        px = pixW - 1;
+    if (py < 0)
+        py = 0;
+    if (py >= pixH)
+        py = pixH - 1;
+
+    Pixel4 out = {{0, 0, 0, 0}};
+    unsigned char *data = [rep bitmapData];
+    if (data != NULL && bpp >= 3) {
+        unsigned char *p = data + (py * bpr) + (px * bpp);
+        out.c[0] = p[0];
+        out.c[1] = p[1];
+        out.c[2] = p[2];
+        out.c[3] = (bpp >= 4) ? p[3] : 255;
+    }
+    return out;
+}
+
+static int pixel_matches(Pixel4 a, Pixel4 b, int tol) {
+    for (int i = 0; i < 3; i++) {
+        int d = (int)a.c[i] - (int)b.c[i];
+        if (d < 0)
+            d = -d;
+        if (d > tol)
+            return 0;
+    }
+    return 1;
+}
+
+static Pixel4 calibrate_color(NSColor *color) {
+    NSBitmapImageRep *rep = make_canvas(16, 16, 1);
+    NSGraphicsContext *ctx = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
+    [NSGraphicsContext saveGraphicsState];
+    [NSGraphicsContext setCurrentContext:ctx];
+    [color setFill];
+    NSRectFill(NSMakeRect(0.0, 0.0, 16.0, 16.0));
+    [ctx flushGraphics];
+    [NSGraphicsContext restoreGraphicsState];
+    Pixel4 px = sample_pt(rep, 1, 8, 8);
+    [rep release];
+    return px;
+}
+
+static NSBitmapImageRep *render_block(int ptW, int ptH, int scale, void (^block)(void)) {
+    NSBitmapImageRep *rep = make_canvas(ptW, ptH, scale);
+    NSGraphicsContext *ctx = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
+    [NSGraphicsContext saveGraphicsState];
+    [NSGraphicsContext setCurrentContext:ctx];
+    [[NSColor whiteColor] setFill];
+    NSRectFill(NSMakeRect(0.0, 0.0, (CGFloat)ptW, (CGFloat)ptH));
+    block();
+    [ctx flushGraphics];
+    [NSGraphicsContext restoreGraphicsState];
+    return rep;
+}
+
+int main(int argc, char **argv) {
+    (void)argc;
+    (void)argv;
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    [NSApplication sharedApplication];
+
+    Pixel4 whitePx = calibrate_color([NSColor whiteColor]);
+    Pixel4 redPx = calibrate_color([NSColor redColor]);
+    Pixel4 greenPx = calibrate_color([NSColor greenColor]);
+    Pixel4 bluePx = calibrate_color([NSColor blueColor]);
+    printf("INFO calibrated: white=(%u,%u,%u) red=(%u,%u,%u) green=(%u,%u,%u) blue=(%u,%u,%u)\n",
+           whitePx.c[0], whitePx.c[1], whitePx.c[2], redPx.c[0], redPx.c[1], redPx.c[2],
+           greenPx.c[0], greenPx.c[1], greenPx.c[2], bluePx.c[0], bluePx.c[1], bluePx.c[2]);
+    check_cond("calibrated_colors_distinct",
+               !pixel_matches(whitePx, redPx, 40) && !pixel_matches(redPx, greenPx, 40) &&
+                   !pixel_matches(greenPx, bluePx, 40) && !pixel_matches(bluePx, whitePx, 40));
+
+    /* ---- Case 1: Flipped NSImage drawn via lockFocus -> drawInRect: ---- */
+    NSImage *flippedImg = [[NSImage alloc] initWithSize:NSMakeSize(64.0, 64.0)];
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    [flippedImg setFlipped:YES];
+#pragma clang diagnostic pop
+    [flippedImg lockFocus];
+    [[NSColor greenColor] setFill];
+    NSRectFill(NSMakeRect(0.0, 0.0, 64.0, 32.0));
+    [[NSColor blueColor] setFill];
+    NSRectFill(NSMakeRect(0.0, 32.0, 64.0, 32.0));
+    [flippedImg unlockFocus];
+
+    for (int s = 1; s <= 2; s++) {
+        NSBitmapImageRep *rep = render_block(80, 80, s, ^{
+            [flippedImg drawInRect:NSMakeRect(8.0, 8.0, 64.0, 64.0)
+                          fromRect:NSZeroRect
+                         operation:NSCompositingOperationSourceOver
+                          fraction:1.0];
+        });
+        Pixel4 tl = sample_pt(rep, s, 24, 56);
+        Pixel4 tr = sample_pt(rep, s, 56, 56);
+        Pixel4 bl = sample_pt(rep, s, 24, 24);
+        Pixel4 br = sample_pt(rep, s, 56, 24);
+        /* Also check bottom-left sub-quadrants (independent of @2x backing scale). */
+        Pixel4 blSub = sample_pt(rep, s, 16, 16);
+        Pixel4 tlSub = sample_pt(rep, s, 16, 36);
+        char key[80];
+        printf("INFO case1_flipped_lockfocus_%dx: tl=(%u,%u,%u) tr=(%u,%u,%u) bl=(%u,%u,%u) "
+               "br=(%u,%u,%u) blSub=(%u,%u,%u) tlSub=(%u,%u,%u)\n",
+               s, tl.c[0], tl.c[1], tl.c[2], tr.c[0], tr.c[1], tr.c[2], bl.c[0], bl.c[1], bl.c[2],
+               br.c[0], br.c[1], br.c[2], blSub.c[0], blSub.c[1], blSub.c[2], tlSub.c[0],
+               tlSub.c[1], tlSub.c[2]);
+        snprintf(key, sizeof(key), "case1_flipped_lockfocus_%dx_nonblank", s);
+        check_cond(key, !pixel_matches(bl, whitePx, 20) || !pixel_matches(blSub, whitePx, 20));
+        snprintf(key, sizeof(key), "case1_flipped_lockfocus_%dx_top_green", s);
+        check_cond(key, pixel_matches(tl, greenPx, 20) && pixel_matches(tr, greenPx, 20));
+        snprintf(key, sizeof(key), "case1_flipped_lockfocus_%dx_bot_blue", s);
+        check_cond(key, pixel_matches(bl, bluePx, 20) && pixel_matches(br, bluePx, 20));
+        [rep release];
+    }
+    [flippedImg release];
+
+    /* ---- Case 2: NSBitmapImageRep + setFlipped:YES -> drawInRect: ---- */
+    NSBitmapImageRep *bmpFlip = make_canvas(64, 64, 1);
+    {
+        NSGraphicsContext *c = [NSGraphicsContext graphicsContextWithBitmapImageRep:bmpFlip];
+        [NSGraphicsContext saveGraphicsState];
+        [NSGraphicsContext setCurrentContext:c];
+        [[NSColor blueColor] setFill];
+        NSRectFill(NSMakeRect(0.0, 0.0, 64.0, 32.0));
+        [[NSColor redColor] setFill];
+        NSRectFill(NSMakeRect(0.0, 32.0, 64.0, 32.0));
+        [c flushGraphics];
+        [NSGraphicsContext restoreGraphicsState];
+    }
+    NSImage *bmpFlipImg = [[NSImage alloc] initWithSize:NSMakeSize(64.0, 64.0)];
+    [bmpFlipImg addRepresentation:bmpFlip];
+    [bmpFlip release];
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    [bmpFlipImg setFlipped:YES];
+#pragma clang diagnostic pop
+
+    for (int s = 1; s <= 2; s++) {
+        NSBitmapImageRep *rep = render_block(80, 80, s, ^{
+            [bmpFlipImg drawInRect:NSMakeRect(8.0, 8.0, 64.0, 64.0)
+                          fromRect:NSZeroRect
+                         operation:NSCompositingOperationSourceOver
+                          fraction:1.0];
+        });
+        Pixel4 tl = sample_pt(rep, s, 24, 56);
+        Pixel4 tr = sample_pt(rep, s, 56, 56);
+        Pixel4 bl = sample_pt(rep, s, 24, 24);
+        Pixel4 br = sample_pt(rep, s, 56, 24);
+        char key[80];
+        printf("INFO case2_bmp_setflipped_%dx: tl=(%u,%u,%u) tr=(%u,%u,%u) bl=(%u,%u,%u) "
+               "br=(%u,%u,%u)\n",
+               s, tl.c[0], tl.c[1], tl.c[2], tr.c[0], tr.c[1], tr.c[2], bl.c[0], bl.c[1], bl.c[2],
+               br.c[0], br.c[1], br.c[2]);
+        snprintf(key, sizeof(key), "case2_bmp_setflipped_%dx_top_blue", s);
+        check_cond(key, pixel_matches(tl, bluePx, 20) && pixel_matches(tr, bluePx, 20));
+        snprintf(key, sizeof(key), "case2_bmp_setflipped_%dx_bot_red", s);
+        check_cond(key, pixel_matches(bl, redPx, 20) && pixel_matches(br, redPx, 20));
+        [rep release];
+    }
+    [bmpFlipImg release];
+
+    /* ---- Case 3: lockFocus on an existing NSBitmapImageRep-backed NSImage ---- */
+    NSBitmapImageRep *seedRep = make_canvas(64, 64, 1);
+    {
+        NSGraphicsContext *c = [NSGraphicsContext graphicsContextWithBitmapImageRep:seedRep];
+        [NSGraphicsContext saveGraphicsState];
+        [NSGraphicsContext setCurrentContext:c];
+        [[NSColor blueColor] setFill];
+        NSRectFill(NSMakeRect(0.0, 0.0, 64.0, 64.0));
+        [c flushGraphics];
+        [NSGraphicsContext restoreGraphicsState];
+    }
+    NSImage *existingBmpImg = [[NSImage alloc] initWithSize:NSMakeSize(64.0, 64.0)];
+    [existingBmpImg addRepresentation:seedRep];
+    [seedRep release];
+
+    [existingBmpImg lockFocus];
+    [[NSColor redColor] setFill];
+    NSRectFill(NSMakeRect(0.0, 32.0, 64.0, 32.0));
+    [existingBmpImg unlockFocus];
+
+    NSUInteger repCountAfterLock = [[existingBmpImg representations] count];
+    printf("INFO case3_existing_bmp_reps_count: %lu\n", (unsigned long)repCountAfterLock);
+    check_cond("case3_existing_bmp_replaces_stale_rep", repCountAfterLock == 1);
+
+    for (int s = 1; s <= 2; s++) {
+        NSBitmapImageRep *rep = render_block(80, 80, s, ^{
+            [existingBmpImg drawInRect:NSMakeRect(8.0, 8.0, 64.0, 64.0)
+                              fromRect:NSZeroRect
+                             operation:NSCompositingOperationSourceOver
+                              fraction:1.0];
+        });
+        Pixel4 tl = sample_pt(rep, s, 24, 56);
+        Pixel4 tr = sample_pt(rep, s, 56, 56);
+        Pixel4 bl = sample_pt(rep, s, 24, 24);
+        Pixel4 br = sample_pt(rep, s, 56, 24);
+        char key[80];
+        printf("INFO case3_existing_bmp_%dx: tl=(%u,%u,%u) tr=(%u,%u,%u) bl=(%u,%u,%u) "
+               "br=(%u,%u,%u)\n",
+               s, tl.c[0], tl.c[1], tl.c[2], tr.c[0], tr.c[1], tr.c[2], bl.c[0], bl.c[1], bl.c[2],
+               br.c[0], br.c[1], br.c[2]);
+        snprintf(key, sizeof(key), "case3_existing_bmp_%dx_top_red", s);
+        check_cond(key, pixel_matches(tl, redPx, 20) && pixel_matches(tr, redPx, 20));
+        snprintf(key, sizeof(key), "case3_existing_bmp_%dx_bot_blue", s);
+        check_cond(key, pixel_matches(bl, bluePx, 20) && pixel_matches(br, bluePx, 20));
+        [rep release];
+    }
+    [existingBmpImg release];
+
+    printf("CHECKS=%d\nFAILS=%d\nAPPKIT-NSIMAGE-LOCKFOCUS-PROBE-DONE\n", g_pass + g_fail, g_fail);
+    [pool release];
+    return g_fail == 0 ? 0 : 1;
+}

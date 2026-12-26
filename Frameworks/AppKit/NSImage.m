@@ -1242,6 +1242,14 @@ static void _edenPopulateSymbolReps(NSImage *image,
       //   [uncached drawAtPoint:rect.origin];
 
       [self unlockFocus];
+      if (uncached != nil) {
+         // Match macOS: lockFocus replaces uncached reps with the cached snapshot
+         // so subsequent drawInRect: renders the lockFocus drawing instead of stale reps.
+         [representation retain];
+         [_representations removeAllObjects];
+         [_representations addObject:representation];
+         [representation release];
+      }
       _cacheIsValid=YES;
    }
 
@@ -1500,10 +1508,11 @@ static void _edenPopulateSymbolReps(NSImage *image,
         BOOL drawFullImage = (NSIsEmptyRect(source) || NSEqualRects(source, fullRect));
         BOOL canCache = drawFullImage && !_isFlipped;
 
-        if (canCache) {
-                // If we're drawing the full image unflipped then we can just draw from a cached rep or a bitmap rep (assuming we have one)
+        if (drawFullImage) {
+                // An NSCachedImageRep from lockFocus already reflects _isFlipped;
+                // an uncached NSBitmapImageRep can be drawn directly only when unflipped.
                 if([any isKindOfClass:[NSCachedImageRep class]] ||
-                   [any isKindOfClass:[NSBitmapImageRep class]]) {
+                   (!_isFlipped && [any isKindOfClass:[NSBitmapImageRep class]])) {
                         cachedRep=any;
                 }
         }
@@ -1526,11 +1535,8 @@ static void _edenPopulateSymbolReps(NSImage *image,
                         // move to the origin of the source rect - remember we've locked focus so we've got a fresh CTM to work with
                         CGContextTranslateCTM(context,-source.origin.x,-source.origin.y);
                 }
-                if (_isFlipped) {
-                        // Flip the CTM so the image is drawn the right way up in the cache
-                        CGContextTranslateCTM(context, 0, uncachedSize.height);
-                        CGContextScaleCTM(context, 1, -1);
-                }
+                // lockFocusOnRepresentation: already flipped the CTM when _isFlipped is YES;
+                // do not flip a second time here.
                 // Draw into the new cache rep
                 [self drawRepresentation:uncached inRect:NSMakeRect(0,0,uncachedSize.width,uncachedSize.height)];
 
