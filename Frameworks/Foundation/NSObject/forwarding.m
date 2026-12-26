@@ -38,8 +38,9 @@ static void OBJCRaiseException(const char *name,const char *format,...) {
 
 id NSObjCGetFastForwardTarget(id object,SEL selector){
    id check=nil;
+   Class cls = object != nil ? object_getClass(object) : Nil;
 
-   if([object respondsToSelector:@selector(forwardingTargetForSelector:)])
+   if(cls != Nil && class_respondsToSelector(cls, @selector(forwardingTargetForSelector:)))
     if((check=[object forwardingTargetForSelector:selector])==object)
      check=nil;
 
@@ -74,9 +75,23 @@ typedef struct _NSForwardFrameX86_64 {
 #endif
 
 void NSObjCForwardInvocation(void *returnValue,id object,SEL selector,va_list arguments){
-   NSMethodSignature *signature=[object methodSignatureForSelector:selector];
-   if(signature==nil)
-    [object doesNotRecognizeSelector:selector];
+   Class objCls = object != nil ? object_getClass(object) : Nil;
+   NSMethodSignature *signature =
+       (objCls != Nil && class_respondsToSelector(objCls, @selector(methodSignatureForSelector:)))
+           ? [object methodSignatureForSelector:selector]
+           : nil;
+   if(signature==nil) {
+    if (objCls != Nil && class_respondsToSelector(objCls, @selector(doesNotRecognizeSelector:)))
+     [object doesNotRecognizeSelector:selector];
+    else
+     [NSException raise:NSInvalidArgumentException
+                 format:@"%c[%s %s]: unrecognized selector sent to %s %p",
+                        (objCls != Nil && class_isMetaClass(objCls)) ? '+' : '-',
+                        objCls != Nil ? class_getName(objCls) : "(null)",
+                        selector != NULL ? sel_getName(selector) : "(null selector)",
+                        (objCls != Nil && class_isMetaClass(objCls)) ? "class" : "instance",
+                        (void *)object];
+   }
    else {
 #if FOUNDATION_DISALLOW_FORWARDING
     Class class = object_getClass(object);
@@ -135,9 +150,23 @@ void NSObjCForwardSlow(NSForwardFrame *frame) {
     SEL selector = (SEL)(uintptr_t)(frame->isStret ? frame->rdx : frame->rsi);
 #endif
 
-    NSMethodSignature *signature = [object methodSignatureForSelector:selector];
+    Class objCls = object != nil ? object_getClass(object) : Nil;
+    NSMethodSignature *signature =
+        (objCls != Nil && class_respondsToSelector(objCls, @selector(methodSignatureForSelector:)))
+            ? [object methodSignatureForSelector:selector]
+            : nil;
     if (signature == nil) {
-        [object doesNotRecognizeSelector:selector];
+        if (objCls != Nil && class_respondsToSelector(objCls, @selector(doesNotRecognizeSelector:))) {
+            [object doesNotRecognizeSelector:selector];
+        } else {
+            [NSException raise:NSInvalidArgumentException
+                        format:@"%c[%s %s]: unrecognized selector sent to %s %p",
+                               (objCls != Nil && class_isMetaClass(objCls)) ? '+' : '-',
+                               objCls != Nil ? class_getName(objCls) : "(null)",
+                               selector != NULL ? sel_getName(selector) : "(null selector)",
+                               (objCls != Nil && class_isMetaClass(objCls)) ? "class" : "instance",
+                               (void *)object];
+        }
         return;
     }
 
