@@ -1587,7 +1587,17 @@ static void _edenPopulateSymbolReps(NSImage *image,
         }
         [[NSGraphicsContext currentContext] setCompositingOperation:operation];
 
+        BOOL useTransparencyLayer = (isVectorRep && cachedRep == any &&
+                                     (fraction != 1.0 || operation != NSCompositeSourceOver));
+        if (useTransparencyLayer) {
+                CGContextBeginTransparencyLayerWithRect(context, rect, NULL);
+        }
+
         [self drawRepresentation: cachedRep inRect:rect];
+
+        if (useTransparencyLayer) {
+                CGContextEndTransparencyLayer(context);
+        }
 
         CGContextRestoreGState(context);
 

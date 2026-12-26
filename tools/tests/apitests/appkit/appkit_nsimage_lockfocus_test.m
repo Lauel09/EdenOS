@@ -79,6 +79,56 @@ static int pixel_matches(Pixel4 a, Pixel4 b, int tol) {
     return 1;
 }
 
+static Pixel4 blend_over_white(Pixel4 fg, double frac) {
+    Pixel4 out;
+    for (int i = 0; i < 3; i++) {
+        double v = (double)fg.c[i] * frac + 255.0 * (1.0 - frac);
+        if (v < 0.0)
+            v = 0.0;
+        if (v > 255.0)
+            v = 255.0;
+        out.c[i] = (unsigned char)(v + 0.5);
+    }
+    out.c[3] = 255;
+    return out;
+}
+
+@interface VectorDrawDelegate : NSObject
+- (void)drawOverlap:(NSCustomImageRep *)rep;
+- (void)drawRightHalf:(NSCustomImageRep *)rep;
+@end
+
+@implementation VectorDrawDelegate
+- (void)drawOverlap:(NSCustomImageRep *)rep {
+    NSSize sz = [rep size];
+    [[NSColor redColor] setFill];
+    NSRectFill(NSMakeRect(0.0, 0.0, sz.width * 0.75, sz.height));
+    [[NSColor blueColor] setFill];
+    NSRectFill(NSMakeRect(sz.width * 0.25, 0.0, sz.width * 0.75, sz.height));
+}
+
+- (void)drawRightHalf:(NSCustomImageRep *)rep {
+    NSSize sz = [rep size];
+    [[NSColor redColor] setFill];
+    NSRectFill(NSMakeRect(sz.width * 0.5, 0.0, sz.width * 0.5, sz.height));
+}
+@end
+
+static NSBitmapImageRep *render_block_clear(int ptW, int ptH, int scale, void (^block)(void)) {
+    NSBitmapImageRep *rep = make_canvas(ptW, ptH, scale);
+    NSGraphicsContext *ctx = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
+    [NSGraphicsContext saveGraphicsState];
+    [NSGraphicsContext setCurrentContext:ctx];
+    CGContextRef cg = [ctx CGContext];
+    CGContextClearRect(cg, CGRectMake(0.0, 0.0, (CGFloat)(ptW * scale), (CGFloat)(ptH * scale)));
+    if (scale != 1)
+        CGContextScaleCTM(cg, (CGFloat)scale, (CGFloat)scale);
+    block();
+    [ctx flushGraphics];
+    [NSGraphicsContext restoreGraphicsState];
+    return rep;
+}
+
 static Pixel4 calibrate_color(NSColor *color) {
     NSBitmapImageRep *rep = make_canvas(16, 16, 1);
     NSGraphicsContext *ctx = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
@@ -351,6 +401,137 @@ int main(int argc, char **argv) {
         check_cond("case4_custom_4x_vector_crisp",
                    pixel_matches(vRedNear, redPx, 30) && pixel_matches(vBlueNear, bluePx, 30));
         [vec4x release];
+        fflush(stdout);
+
+        /* ---- Case 5: Vector rep transparency layer (fraction < 1, Copy, SourceAtop)
+         * Tested at 1x and 2x for both NSCustomImageRep drawSelector and drawingHandler. ---- */
+        VectorDrawDelegate *vdel = [[VectorDrawDelegate alloc] init];
+        Pixel4 redHalf = blend_over_white(redPx, 0.5);
+        Pixel4 blueHalf = blend_over_white(bluePx, 0.5);
+
+        NSImage *overlapSelImg = [[NSImage alloc] initWithSize:NSMakeSize(64.0, 64.0)];
+        NSCustomImageRep *overlapSelRep =
+            [[NSCustomImageRep alloc] initWithDrawSelector:@selector(drawOverlap:) delegate:vdel];
+        [overlapSelRep setSize:NSMakeSize(64.0, 64.0)];
+        [overlapSelImg addRepresentation:overlapSelRep];
+        [overlapSelRep release];
+
+        NSImage *overlapBlockImg = [NSImage
+             imageWithSize:NSMakeSize(64.0, 64.0)
+                   flipped:NO
+            drawingHandler:^BOOL(NSRect dstRect) {
+                [[NSColor redColor] setFill];
+                NSRectFill(NSMakeRect(NSMinX(dstRect), NSMinY(dstRect), NSWidth(dstRect) * 0.75,
+                                      NSHeight(dstRect)));
+                [[NSColor blueColor] setFill];
+                NSRectFill(NSMakeRect(NSMinX(dstRect) + NSWidth(dstRect) * 0.25, NSMinY(dstRect),
+                                      NSWidth(dstRect) * 0.75, NSHeight(dstRect)));
+                return YES;
+            }];
+
+        NSImage *halfSelImg = [[NSImage alloc] initWithSize:NSMakeSize(64.0, 64.0)];
+        NSCustomImageRep *halfSelRep =
+            [[NSCustomImageRep alloc] initWithDrawSelector:@selector(drawRightHalf:) delegate:vdel];
+        [halfSelRep setSize:NSMakeSize(64.0, 64.0)];
+        [halfSelImg addRepresentation:halfSelRep];
+        [halfSelRep release];
+
+        NSImage *halfBlockImg = [NSImage
+             imageWithSize:NSMakeSize(64.0, 64.0)
+                   flipped:NO
+            drawingHandler:^BOOL(NSRect dstRect) {
+                [[NSColor redColor] setFill];
+                NSRectFill(NSMakeRect(NSMinX(dstRect) + NSWidth(dstRect) * 0.5, NSMinY(dstRect),
+                                      NSWidth(dstRect) * 0.5, NSHeight(dstRect)));
+                return YES;
+            }];
+
+        NSImage *overlapImgs[2] = {overlapSelImg, overlapBlockImg};
+        NSImage *halfImgs[2] = {halfSelImg, halfBlockImg};
+        const char *kindNames[2] = {"selector", "handler"};
+
+        for (int k = 0; k < 2; k++) {
+            NSImage *curOverlap = overlapImgs[k];
+            NSImage *curHalf = halfImgs[k];
+            for (int s = 1; s <= 2; s++) {
+                char key[96];
+
+                /* 5a: Overlapping shapes at fraction=0.5 on white must fade as one image */
+                NSBitmapImageRep *fRep = render_block(80, 80, s, ^{
+                    [curOverlap drawInRect:NSMakeRect(8.0, 8.0, 64.0, 64.0)
+                                  fromRect:NSZeroRect
+                                 operation:NSCompositingOperationSourceOver
+                                  fraction:0.5];
+                });
+                Pixel4 pRed = sample_pt(fRep, s, 16, 40);
+                Pixel4 pMid = sample_pt(fRep, s, 40, 40);
+                Pixel4 pBlue = sample_pt(fRep, s, 64, 40);
+                printf("INFO case5_frac_%s_%dx: red=(%u,%u,%u) mid=(%u,%u,%u) blue=(%u,%u,%u)\n",
+                       kindNames[k], s, pRed.c[0], pRed.c[1], pRed.c[2], pMid.c[0], pMid.c[1],
+                       pMid.c[2], pBlue.c[0], pBlue.c[1], pBlue.c[2]);
+                snprintf(key, sizeof(key), "case5_frac_%s_%dx_red", kindNames[k], s);
+                check_cond(key, pixel_matches(pRed, redHalf, 16));
+                snprintf(key, sizeof(key), "case5_frac_%s_%dx_overlap_no_bleed", kindNames[k], s);
+                check_cond(key, pixel_matches(pMid, blueHalf, 16));
+                snprintf(key, sizeof(key), "case5_frac_%s_%dx_blue", kindNames[k], s);
+                check_cond(key, pixel_matches(pBlue, blueHalf, 16));
+                [fRep release];
+
+                /* 5b: Copy operation on opaque green canvas clears transparent half of image */
+                NSBitmapImageRep *cRep = render_block_clear(80, 80, s, ^{
+                    [[NSColor greenColor] setFill];
+                    NSRectFill(NSMakeRect(0.0, 0.0, 80.0, 80.0));
+                    [curHalf drawInRect:NSMakeRect(8.0, 8.0, 64.0, 64.0)
+                               fromRect:NSZeroRect
+                              operation:NSCompositingOperationCopy
+                               fraction:1.0];
+                });
+                Pixel4 cLeft = sample_pt(cRep, s, 24, 40);
+                Pixel4 cRight = sample_pt(cRep, s, 56, 40);
+                Pixel4 cOut = sample_pt(cRep, s, 2, 40);
+                printf("INFO case5_copy_%s_%dx: left=(%u,%u,%u,%u) right=(%u,%u,%u,%u) "
+                       "out=(%u,%u,%u,%u)\n",
+                       kindNames[k], s, cLeft.c[0], cLeft.c[1], cLeft.c[2], cLeft.c[3], cRight.c[0],
+                       cRight.c[1], cRight.c[2], cRight.c[3], cOut.c[0], cOut.c[1], cOut.c[2],
+                       cOut.c[3]);
+                snprintf(key, sizeof(key), "case5_copy_%s_%dx_clears_left", kindNames[k], s);
+                check_cond(key, cLeft.c[3] <= 10);
+                snprintf(key, sizeof(key), "case5_copy_%s_%dx_paints_right", kindNames[k], s);
+                check_cond(key, cRight.c[3] >= 245 && pixel_matches(cRight, redPx, 20));
+                snprintf(key, sizeof(key), "case5_copy_%s_%dx_keeps_outside", kindNames[k], s);
+                check_cond(key, cOut.c[3] >= 245 && pixel_matches(cOut, greenPx, 20));
+                [cRep release];
+
+                /* 5c: SourceAtop onto half-transparent canvas keeps top transparent and paints
+                 * bottom with group-composited vector image */
+                NSBitmapImageRep *aRep = render_block_clear(80, 80, s, ^{
+                    [[NSColor greenColor] setFill];
+                    NSRectFill(NSMakeRect(0.0, 0.0, 80.0, 40.0));
+                    [curOverlap drawInRect:NSMakeRect(8.0, 8.0, 64.0, 64.0)
+                                  fromRect:NSZeroRect
+                                 operation:NSCompositingOperationSourceAtop
+                                  fraction:1.0];
+                });
+                Pixel4 aTopMid = sample_pt(aRep, s, 40, 56);
+                Pixel4 aBotRed = sample_pt(aRep, s, 16, 24);
+                Pixel4 aBotMid = sample_pt(aRep, s, 40, 24);
+                printf("INFO case5_atop_%s_%dx: topMid=(%u,%u,%u,%u) botRed=(%u,%u,%u,%u) "
+                       "botMid=(%u,%u,%u,%u)\n",
+                       kindNames[k], s, aTopMid.c[0], aTopMid.c[1], aTopMid.c[2], aTopMid.c[3],
+                       aBotRed.c[0], aBotRed.c[1], aBotRed.c[2], aBotRed.c[3], aBotMid.c[0],
+                       aBotMid.c[1], aBotMid.c[2], aBotMid.c[3]);
+                snprintf(key, sizeof(key), "case5_atop_%s_%dx_top_clear", kindNames[k], s);
+                check_cond(key, aTopMid.c[3] <= 10);
+                snprintf(key, sizeof(key), "case5_atop_%s_%dx_bot_red", kindNames[k], s);
+                check_cond(key, aBotRed.c[3] >= 245 && pixel_matches(aBotRed, redPx, 20));
+                snprintf(key, sizeof(key), "case5_atop_%s_%dx_bot_overlap_blue", kindNames[k], s);
+                check_cond(key, aBotMid.c[3] >= 245 && pixel_matches(aBotMid, bluePx, 20));
+                [aRep release];
+            }
+        }
+        [overlapSelImg release];
+        [halfSelImg release];
+        [vdel release];
         fflush(stdout);
 
         /* 4b: NSPDFImageRep */
