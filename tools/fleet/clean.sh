@@ -207,6 +207,108 @@ protected_path() {
     return "$hit"
 }
 
+# True when a worktree, or a folder it stands in, is at this path. Those may hold uncommitted
+# work, so only worktree_sweep may remove them.
+holds_worktree() {
+    git -C "$REPO" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p' |
+        awk -v p="$1" '$0 == p || index($0, p "/") == 1 {f=1} END {exit !f}'
+}
+
+# Review and comparison worktrees left in temporary folders: a full source copy each.
+# Removed when idle for WT_IDLE_MIN, with nothing uncommitted, and the commit is on a branch.
+worktree_sweep() {
+    local open_all cmds w top head rest
+    open_all=$(lsof -Fn 2>/dev/null | sed -n 's/^n//p' | sort -u)
+    [ -n "$open_all" ] || return 0
+    cmds=$(ps -axww -o command= 2>/dev/null)
+    git -C "$REPO" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p' |
+    while IFS= read -r w; do
+        case "$w" in /private/tmp/*|/private/var/folders/*) ;; *) continue ;; esac
+        [ -d "$w" ] || continue
+        # tracks and reviews use <folder>/EdenOS beside <folder>/build and <folder>/coord
+        top=$w
+        [ "${w##*/}" != EdenOS ] || top=${w%/*}
+        protected_path "$top" && continue
+        grep -qF -- "${top#/private}" <<< "$cmds" && continue
+        grep -qF -- "$top/" <<< "$open_all" && continue
+        # ctime: a checkout or copy can carry old mtimes
+        [ -z "$(find "$top" -cmin -"${WT_IDLE_MIN:-360}" -print -quit 2>/dev/null)" ] || continue
+        rest=$(git -C "$w" status --porcelain 2>&1) || continue
+        [ -z "$rest" ] || { log "worktree $w is idle but has uncommitted changes, kept"; continue; }
+        head=$(git -C "$w" rev-parse HEAD 2>/dev/null) || continue
+        [ -n "$(git -C "$REPO" for-each-ref --contains "$head" --count=1 refs/heads refs/remotes 2>/dev/null)" ] ||
+            { log "worktree $w has commits on no branch, kept"; continue; }
+        if [ "$DRY" = 1 ]; then echo "would remove worktree $w"; continue; fi
+        git -C "$REPO" worktree remove "$w" 2>/dev/null || continue
+        log "worktree remove $w"
+        [ "$top" != "$w" ] || continue
+        [ ! -L "$top/build" ] || rm -f -- "$top/build"
+        # own evidence or anything unexpected stays
+        [ ! -d "$top/build/evidence" ] || continue
+        [ -n "$(ls -A "$top" 2>/dev/null | grep -vxE 'build|coord')" ] || rmv "$top"
+    done
+}
+
+# git writes a full 5.8 GB source copy for every new worktree (tracks, wt, temporary folders). Share
+# what is the same as in the main checkout, once each. Files are swapped atomically after a byte
+# compare, so readers are safe; a checkout with a file open for writing waits for a later pass.
+# Two checkouts a pass, about a minute each. The mark is in git's worktree folder and goes with it.
+share_sources() {
+    local writing d g n=0
+    [ -f "$FLEET/share-source.py" ] || return 0
+    # one at a time: two runs on one checkout would share a work folder
+    ! pgrep -qf '[Pp]ython.* .*share-source\.py' || return 0
+    writing=$(lsof -Fatn 2>/dev/null | awk '/^f/{a="";t=""} /^a/{a=$0} /^t/{t=$0} /^n/ && t=="tREG" && (a=="aw"||a=="au"){print substr($0,2)}')
+    [ -n "$writing" ] || return 0
+    while IFS= read -r d; do
+        [ "$n" -lt "${SHARE_MAX:-2}" ] || return 0
+        [ "$d" != "$REPO" ] && [ -d "$d" ] || continue
+        g=$(git -C "$d" rev-parse --absolute-git-dir 2>/dev/null) || continue
+        [ ! -e "$g/source-shared" ] && [ ! -e "$g/index.lock" ] || continue
+        grep -qF -- "$d/" <<< "$writing" && continue
+        # still being checked out or edited right now
+        [ -z "$(find "$d" -type f -mmin -5 -print -quit 2>/dev/null)" ] || continue
+        n=$((n + 1))
+        if [ "$DRY" = 1 ]; then echo "would share the source of $d"; continue; fi
+        /usr/bin/python3 "$FLEET/share-source.py" "$REPO" "$d" >> "$FLEET/clean.log" 2>&1 && touch "$g/source-shared"
+    done < <(git -C "$REPO" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p')
+}
+
+# Build and evidence logs reach 350 MB each. APFS compresses them in place, about 14 to 1: same path,
+# content and time, and every program still reads them as before.
+compress_logs() {
+    local open_all f t before
+    [ -x /usr/bin/ditto ] || return 0
+    open_all=$(lsof -Fn 2>/dev/null | sed -n 's/^n//p' | sort -u)
+    [ -n "$open_all" ] || return 0
+    find "$ROOT" "$ROOT"/build/evidence "$ROOT"/build/out "$ROOT"/tracks/*/build/evidence "$ROOT"/tracks/*/build/out \
+        "$OUT" "$FLEET" -maxdepth 3 -type f -name '*.log' -size +5M -mmin +120 ! -flags +compressed \
+        ! -path "$ROOT/tracks/*/EdenOS/*" 2>/dev/null | sort -u |
+    while IFS= read -r f; do
+        grep -qxF -- "$f" <<< "$open_all" && continue
+        if [ "$DRY" = 1 ]; then echo "would compress $f"; continue; fi
+        t="$f.compress-tmp"
+        before=$(stat -f '%i %z %Fm %Fc' "$f")
+        if ditto --hfsCompression "$f" "$t" 2>/dev/null && cmp -s "$f" "$t" &&
+            [ "$(stat -f '%i %z %Fm %Fc' "$f")" = "$before" ]; then
+            mv -f -- "$t" "$f" && log "compressed $f"
+        else
+            rm -f -- "$t"
+        fi
+    done
+}
+
+# One notification every 6 hours while free space stays under ALERT_GB after a full pass.
+alert_low() {
+    local free
+    free=$(($(free_kb) / 1048576))
+    [ "$DRY" != 1 ] && [ "$free" -lt "${ALERT_GB:-60}" ] || return 0
+    [ -z "$(find "$FLEET/.low_space_alert" -mmin -360 2>/dev/null)" ] || return 0
+    touch "$FLEET/.low_space_alert"
+    log "ALERT: $free GiB free after a full pass"
+    osascript -e "display notification \"$free GiB free, and clean.sh has nothing more it may delete. See fleet/clean.log.\" with title \"EdenOS disk space\"" >/dev/null 2>&1 || true
+}
+
 # Everything else of ours left in /private/tmp: anything idle for a day, large files idle for
 # 2 hours, and agent session scratch folders idle for a day.
 tmp_sweep() {
@@ -225,6 +327,7 @@ tmp_sweep() {
         fi
         grep -qF -- "${d#/private}" <<< "$cmds" && continue
         awk -v p="$d" '$0 == p || index($0, p "/") == 1 {f=1; exit} END {exit !f}' <<< "$open_all" && continue
+        holds_worktree "$d" && continue
         protected_path "$d" || rmv "$d"
     done
 }
@@ -550,8 +653,13 @@ for d in /private/tmp/hb-* /private/tmp/HB-* /private/tmp/p[0-9]-* /private/tmp/
     if [ -n "$open_tmp" ] && printf '%s\n' "$open_tmp" | grep -q "^$d/"; then
         continue
     fi
+    holds_worktree "$d" && continue
     rmv "$d"
 done
+worktree_sweep
+share_sources
+compress_logs
 tmp_sweep
 reclaim_to_target
+alert_low
 exit 0
