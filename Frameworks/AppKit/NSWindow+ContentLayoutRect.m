@@ -94,13 +94,6 @@ static BOOL EdenContentLayoutUsesFullFrame(NSUInteger styleMask) {
     return NSMakeRect(0.0, 0.0, _frame.size.width, height);
 }
 
-- (id)valueForKey:(NSString *)key {
-    if ([key isEqualToString:@"contentLayoutRect"]) {
-        return [NSValue valueWithRect:[self contentLayoutRect]];
-    }
-    return [super valueForKey:key];
-}
-
 - (void)_toolbarSizeDidChangeFromOldHeight:(CGFloat)oldHeight {
     NSView *toolbarView = [_toolbar _view];
     NSUInteger mask = [[self contentView] autoresizingMask];
