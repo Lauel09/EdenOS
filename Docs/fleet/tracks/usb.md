@@ -129,8 +129,8 @@ Tracks `IOUSBFamily` and `EdenXHCIPort` transfer-layer defects discovered during
   - `amd64` (`x86_64`): rebuilt from clean object dirs, `plutil -lint` OK, `verify-bin.sh x86_64` PASS (`0` leaks, `0` AVX), `tools/compat/kxld-symcheck --sysroot ../build/sysroot-amd64 --arch x86_64` PASS (`44` kexts verified against kernel).
 - **QEMU USB gates with new disk-removal-during-read test (`usb1-r3-qemu-arm64.log`, `usb1-r3-qemu-amd64.log`):**
   - `HB-L6-usb-xhci-gate.sh` now attaches QMP (`-qmp unix:...`) and gives the USB stick device `id=usbstickdev`. After the normal roundtrip/unmount checks, the probe opens the raw character device (`/dev/rdiskN...`) and reads in a loop; when it prints `HOT-UNPLUG-READY` the host issues QMP `device_del usbstickdev` and expects a clean read error, `[EdenXHCIPort] hotplug: Port N removed slot=1`, `HOT-UNPLUG-PASS` and `0` panics.
-  - `arm64` (HVF): PASS (all 13 checks; `HOT-UNPLUG-PASS iters=258 errno=5`, Port 2 disconnected and slot 1 removed, 0 panics).
-  - `amd64` (TCG): PASS (all 13 checks; `HOT-UNPLUG-PASS iters=61 errno=5`, Port 2 disconnected and slot 1 removed, 0 panics).
+  - `arm64` (HVF): PASS (all 15 checks; `HOT-UNPLUG-PASS iters=258 errno=5`, Port 2 disconnected and slot 1 removed, 0 panics).
+  - `amd64` (TCG): PASS (all 15 checks; `HOT-UNPLUG-PASS iters=61 errno=5`, Port 2 disconnected and slot 1 removed, 0 panics).
   - Before the race fix, the same test panicked on `amd64` (`usb1-r3-qemu-amd64-hotplug-panic.log`, `usb1-r3-qemu-amd64-hotplug-panic.serial.log`): general protection fault in `IOMemoryDescriptor::getPhysicalAddress()` called from `EdenXHCIPort::bulkTransfer` on a ring already freed by `freeSlotResources()` (the going-away check ran after ring `getPhysicalAddress()`, and `freeSlotResources()` had cleared `fSlotGoingAway`). Fixed by checking `fSlotGoingAway` under `fEventWaitLock` before reading or dereferencing ring pointers and keeping the flag set until `addressDevice()` re-arms the slot; `r5f` covers it in the simulator.
 
 ### Untested without physical hardware
