@@ -28,6 +28,7 @@ static void NSLogDefaultCStringFunction(const char *string, unsigned length, BOO
 static NSLogCStringFunc sNSLogCString = NSLogDefaultCStringFunction;
 
 
+#ifndef __APPLE__
 static void NSLogFormat(NSString *format,...) {
    NSString *string;
    va_list   arguments;
@@ -40,9 +41,17 @@ static void NSLogFormat(NSString *format,...) {
 
    [string release];
 }
+#endif
+
+#ifdef __APPLE__
+extern void NSPlatformLogCString(const char *utf8, unsigned length, BOOL withSyslogBanner);
+#endif
 
 static void NSLogDefaultCStringFunction(const char *string, unsigned length, BOOL withSyslogBanner) {
-   NSString *message = [[NSString alloc] initWithBytes:string length:length encoding:[NSString defaultCStringEncoding]];
+#ifdef __APPLE__
+   NSPlatformLogCString(string, length, withSyslogBanner);
+#else
+   NSString *message = [[NSString alloc] initWithBytes:string length:length encoding:NSUTF8StringEncoding];
    if (withSyslogBanner)
    {
       NSString *date=[[NSDate date]
@@ -57,22 +66,49 @@ static void NSLogDefaultCStringFunction(const char *string, unsigned length, BOO
       NSPlatformLogString(message);
    }
    [message release];
+#endif
 }
 
 void NSLogv(NSString *format,va_list arguments) {
+   if (format == nil)
+      return;
+
    NSString *string=NSStringNewWithFormat(format,nil,arguments,NULL);
+   if (string == nil)
+      return;
 
-   NSUInteger length=[string length],byteLength;
-   unichar  unicode[length];
-   char    *bytes;
+   NSUInteger length=[string length];
+   if (length == 0) {
+      [string release];
+      sNSLogCString("", 0, YES);
+      return;
+   }
 
+   unichar stackBuf[256];
+   unichar *unicode = stackBuf;
+   if (length > 256) {
+      unicode = NSZoneMalloc(NULL, length * sizeof(unichar));
+      if (unicode == NULL) {
+         [string release];
+         return;
+      }
+   }
+
+   NSUInteger byteLength = 0;
    [string getCharacters:unicode];
-   bytes=NSString_cStringFromCharacters(unicode,length,YES,&byteLength,NULL,NO);
+   char *bytes = NSUnicodeToUTF8(unicode, length, NO, &byteLength, NULL, YES);
+   if (unicode != stackBuf)
+      NSZoneFree(NULL, unicode);
    [string release];
    if (bytes == NULL) return;
 
-   sNSLogCString(bytes,byteLength,YES);
-   NSZoneFree(NULL,bytes);
+   /* NSUnicodeToUTF8 with zeroTerminate=YES includes the trailing NUL in
+    * byteLength; exclude it so stderr/os_log never emit a NUL byte. */
+   while (byteLength > 0 && bytes[byteLength - 1] == '\0')
+      byteLength--;
+
+   sNSLogCString(bytes, (unsigned)byteLength, YES);
+   NSZoneFree(NULL, bytes);
 }
 
 void NSLog(NSString *format,...) {

@@ -10,9 +10,16 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/Foundation.h>
 #import <Foundation/NSPlatform_darwin.h>
 
+#include <errno.h>
 #include <time.h>
 #import <sys/param.h>
 #include <netdb.h>
+#include <os/log.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/uio.h>
 #include <unistd.h>
 #include <crt_externs.h>
 #import <sys/sysctl.h>
@@ -126,9 +133,134 @@ char **NSPlatform_environ() {
    return *_NSGetEnviron();
 }
 
+static pthread_once_t g_nslog_handle_once = PTHREAD_ONCE_INIT;
+static os_log_t g_nslog_handle = NULL;
+static pthread_mutex_t g_nslog_stderr_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void nslog_init_handle(void) {
+    os_log_t h = os_log_create("", "NSLog");
+    g_nslog_handle = h ? h : OS_LOG_DEFAULT;
+}
+
+static void nslog_writev_all(int fd, struct iovec *iov, int iovcnt) {
+    while (iovcnt > 0) {
+        ssize_t n = writev(fd, iov, iovcnt);
+        if (n < 0) {
+            if (errno == EINTR)
+                continue;
+            /* Silently ignore EBADF (closed stderr), EPIPE, etc. */
+            return;
+        }
+        if (n == 0)
+            return;
+        size_t rem = (size_t)n;
+        while (iovcnt > 0 && rem >= iov->iov_len) {
+            rem -= iov->iov_len;
+            iov++;
+            iovcnt--;
+        }
+        if (iovcnt > 0 && rem > 0) {
+            iov->iov_base = (char *)iov->iov_base + rem;
+            iov->iov_len -= rem;
+        }
+    }
+}
+
+void NSPlatformLogCString(const char *utf8, unsigned length, BOOL withSyslogBanner) {
+    int saved_errno = errno;
+    const char *msg = utf8 ? utf8 : "";
+    if (utf8 == NULL)
+        length = 0;
+    while (length > 0 && msg[length - 1] == '\0')
+        length--;
+
+    /* 1. Forward raw message (without banner) to the unified system log at
+     *    Default level. libsystem_trace enqueues into a lock-free MPSC ring
+     *    and flushes via non-blocking MSG_DONTWAIT, so this never hangs or
+     *    crashes if logd is slow or stopped. */
+    pthread_once(&g_nslog_handle_once, nslog_init_handle);
+    int log_len = (length > 4095u) ? 4095 : (int)length;
+    os_log_with_type(g_nslog_handle, OS_LOG_TYPE_DEFAULT, "%{public}.*s", log_len, msg);
+
+    /* 2. Write banner + raw UTF-8 message + newline to stderr, matching macOS
+     *    across tty, file, pipe, and closed-stderr cases. */
+    char banner[256];
+    int banner_len = 0;
+    if (withSyslogBanner) {
+        struct timespec now;
+        struct tm tm_now;
+        if (clock_gettime(CLOCK_REALTIME, &now) != 0) {
+            now.tv_sec = 0;
+            now.tv_nsec = 0;
+        }
+        localtime_r(&now.tv_sec, &tm_now);
+        uint64_t tid = 0;
+        if (pthread_threadid_np(NULL, &tid) != 0 || tid == 0)
+            tid = (uint64_t)(uintptr_t)pthread_self();
+        const char *prog = getprogname();
+        if (!prog || !*prog)
+            prog = "unknown";
+        banner_len = snprintf(banner, sizeof(banner),
+            "%04d-%02d-%02d %02d:%02d:%02d.%03d %s[%d:%llu] ",
+            tm_now.tm_year + 1900, tm_now.tm_mon + 1, tm_now.tm_mday,
+            tm_now.tm_hour, tm_now.tm_min, tm_now.tm_sec,
+            (int)(now.tv_nsec / 1000000L),
+            prog, (int)getpid(), (unsigned long long)tid);
+        if (banner_len < 0)
+            banner_len = 0;
+        else if ((size_t)banner_len >= sizeof(banner))
+            banner_len = (int)(sizeof(banner) - 1);
+    }
+
+    struct iovec iov[3];
+    int niov = 0;
+    if (banner_len > 0) {
+        iov[niov].iov_base = banner;
+        iov[niov].iov_len = (size_t)banner_len;
+        niov++;
+    }
+    if (length > 0) {
+        iov[niov].iov_base = (void *)msg;
+        iov[niov].iov_len = (size_t)length;
+        niov++;
+    }
+    if (length == 0 || msg[length - 1] != '\n') {
+        static const char nl = '\n';
+        iov[niov].iov_base = (void *)&nl;
+        iov[niov].iov_len = 1;
+        niov++;
+    }
+
+    pthread_mutex_lock(&g_nslog_stderr_lock);
+    nslog_writev_all(STDERR_FILENO, iov, niov);
+    pthread_mutex_unlock(&g_nslog_stderr_lock);
+
+    errno = saved_errno;
+}
+
 void NSPlatformLogString(NSString *string) {
-    // FIXME: zoe 31/7/26 This should use os_log().
-    fprintf(stderr, "%s\n", [string UTF8String]);
+    if (string == nil)
+        return;
+    int saved_errno = errno;
+    const char *utf8 = [string UTF8String];
+    if (utf8 != NULL) {
+        size_t len = strlen(utf8);
+        struct iovec iov[2];
+        int niov = 0;
+        if (len > 0) {
+            iov[niov].iov_base = (void *)utf8;
+            iov[niov].iov_len = len;
+            niov++;
+        }
+        static const char nl = '\n';
+        iov[niov].iov_base = (void *)&nl;
+        iov[niov].iov_len = 1;
+        niov++;
+        pthread_mutex_lock(&g_nslog_stderr_lock);
+        nslog_writev_all(STDERR_FILENO, iov, niov);
+        pthread_mutex_unlock(&g_nslog_stderr_lock);
+    }
+    errno = saved_errno;
 }
 #endif
 
