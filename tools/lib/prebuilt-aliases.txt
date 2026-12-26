@@ -11,11 +11,12 @@ mesa-24.3.4-arm64-adba5136a73f.tar.zst mesa-24.3.4-arm64-48f33141791b.tar.zst
 mesa-24.3.4-amd64-adba5136a73f.tar.zst mesa-24.3.4-amd64-48f33141791b.tar.zst
 # 17d7a2a14 + 2d1a09f52 touched only cctools/ld64 MachOTrie.hpp (>127-byte export terminal writer + reader safety);
 # ICU, math-media/FFmpeg, and PDFium have no reexports or >127-byte export terminals.
-# math-media and PDFium also include fe338eb92's HOST_SDK-only change.
+# math-media and PDFium also include fe338eb92's HOST_SDK-only change; math-media also updates
+# eden_sdk_for_arch() staging fallback to EdenOS.sdk when out/amd64-sdk is absent (archive output unchanged).
 icu-78.3-arm64-dc9f4a87b19d.tar.zst icu-78.3-arm64-5eb1c8698cb3.tar.zst
 icu-78.3-amd64-dc9f4a87b19d.tar.zst icu-78.3-amd64-5eb1c8698cb3.tar.zst
-math-media-ffmpeg-n7.1.2-arm64-5b71e9c61bc1.tar.zst math-media-ffmpeg-n7.1.2-arm64-14e2c9974efc.tar.zst
-math-media-ffmpeg-n7.1.2-amd64-5b71e9c61bc1.tar.zst math-media-ffmpeg-n7.1.2-amd64-14e2c9974efc.tar.zst
+math-media-ffmpeg-n7.1.2-arm64-9c99d087cb59.tar.zst math-media-ffmpeg-n7.1.2-arm64-14e2c9974efc.tar.zst
+math-media-ffmpeg-n7.1.2-amd64-9c99d087cb59.tar.zst math-media-ffmpeg-n7.1.2-amd64-14e2c9974efc.tar.zst
 pdfium-8206-arm64-7194fb0adf9c.tar.zst pdfium-8206-arm64-0b53410b051f.tar.zst
 pdfium-8206-amd64-7194fb0adf9c.tar.zst pdfium-8206-amd64-0b53410b051f.tar.zst
 # amd64: the same llvm-libs script diff applies. Without this line the amd64 build stops.
