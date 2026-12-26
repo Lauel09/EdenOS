@@ -193,6 +193,7 @@ struct swin {
     uint32_t resize_seq;
     int64_t resize_pin_until_ns;
     int menubar_extra;
+    int ignores_mouse_events;
     int32_t backdrop_material;
     int32_t backdrop_appearance;
     float backdrop_blur_radius;
@@ -625,6 +626,7 @@ static void wm_collect_winlist_sources_locked(sls_winlist_source_t out[MAX_WIN])
             .minimized = s->minimized,
             .closed_by_wm = s->closed_by_wm,
             .menubar_extra = s->menubar_extra,
+            .ignores_mouse_events = s->ignores_mouse_events,
             .has_surface = (s->surface != NULL) ? 1 : 0,
             .level = s->level,
             .titled = s->titled,
@@ -646,6 +648,8 @@ static struct swin *dnd_hit_test_locked(int32_t x, int32_t y) {
     for (int i = 0; i < MAX_WIN; i++) {
         struct swin *s = &g_wins[i];
         if (!s->used || !s->onscreen || s->minimized || s->closed_by_wm)
+            continue;
+        if (s->ignores_mouse_events)
             continue;
         if (s->conn == NULL || s->conn->dead || s->conn->drag_port == MACH_PORT_NULL)
             continue;
@@ -1399,6 +1403,8 @@ static int wm_modal_grab_point_in_owner_locked(int32_t x, int32_t y, const struc
     for (int i = 0; i < MAX_WIN; i++) {
         struct swin *w = &g_wins[i];
         if (!w->used || !w->onscreen || w->minimized || w->closed_by_wm)
+            continue;
+        if (w->ignores_mouse_events)
             continue;
         if (w->conn != owner)
             continue;
@@ -3500,6 +3506,11 @@ static void handle_win_set_attrs(mach_port_t reply_port, mach_msg_header_t *h) {
                 changed = 1;
             }
         }
+        if (req->mask & CA_WIN_ATTR_IGNORES_MOUSE_EVENTS) {
+            /* Click-through state affects input routing only, not visual output
+             * or the observable window-list snapshot. */
+            s->ignores_mouse_events = req->ignores_mouse_events ? 1 : 0;
+        }
         int32_t clamped_y =
             sls_clamp_win_y(s->y, s->w, s->h, s->titled, s->menubar_extra, s->level);
         if (clamped_y != s->y) {
@@ -5599,6 +5610,8 @@ static struct swin *wm_hit_test_locked(int px, int py, int *out_part) {
         struct swin *w = &g_wins[i];
         if (!sls_window_is_hittable(w->used, w->onscreen, w->minimized, w->closed_by_wm,
                                     w->surface != NULL))
+            continue;
+        if (w->ignores_mouse_events)
             continue;
         if (shield != NULL && w->level < CA_SHIELDING_WINDOW_LEVEL)
             continue;

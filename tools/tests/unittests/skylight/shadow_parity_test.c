@@ -151,6 +151,34 @@ static void test_transparent_borderless_shape_shadow(void) {
     assert(fabsf(p.std_dev - 8.0f) < 1e-6f && fabsf(p.density - 0.30f) < 1e-6f);
 }
 
+static void test_corner_radius_pixel_override_units(void) {
+    /* Shell surfaces (HSUISurfaceWindow / SystemUIServer) and AppKit publish
+     * corner overrides already multiplied by backingScale. The resolver must
+     * return them verbatim in pixels; only material/default points scale. */
+    sl_backdrop_set_harmony_style(SL_HARMONY_THEME_MODERN, 0);
+    assert(fabsf(sl_backdrop_resolve_corner_radius(SL_BACKDROP_MATERIAL_MENU, 24.0f, 0, 2.0f) -
+                 24.0f) < 1e-4f);
+    assert(fabsf(sl_backdrop_resolve_corner_radius(SL_BACKDROP_MATERIAL_POPOVER, 18.0f, 0, 2.0f) -
+                 18.0f) < 1e-4f);
+    assert(fabsf(sl_backdrop_resolve_corner_radius(SL_BACKDROP_MATERIAL_MENU, -1.0f, 0, 2.0f) -
+                 18.0f) < 1e-4f); /* preset 9pt * 2 */
+    assert(fabsf(sl_backdrop_resolve_corner_radius(SL_BACKDROP_MATERIAL_DOCK, -1.0f, 0, 1.0f) -
+                 16.0f) < 1e-4f);
+    assert(fabsf(sl_backdrop_resolve_corner_radius(SL_BACKDROP_MATERIAL_NONE, -1.0f, 1, 2.0f) -
+                 20.0f) < 1e-4f); /* titled default 10pt * 2 */
+    assert(fabsf(sl_backdrop_resolve_corner_radius(SL_BACKDROP_MATERIAL_NONE, 0.0f, 0, 2.0f)) <
+           1e-4f);
+
+    sl_backdrop_set_harmony_style(SL_HARMONY_THEME_CLASSIC, 0);
+    assert(fabsf(sl_backdrop_resolve_corner_radius(SL_BACKDROP_MATERIAL_MENU, -1.0f, 0, 2.0f) -
+                 10.0f) < 1e-4f); /* Classic 5pt * 2 */
+    assert(fabsf(sl_backdrop_resolve_corner_radius(SL_BACKDROP_MATERIAL_POPOVER, -1.0f, 0, 2.0f) -
+                 12.0f) < 1e-4f); /* Classic 6pt * 2 */
+    assert(fabsf(sl_backdrop_resolve_corner_radius(SL_BACKDROP_MATERIAL_NONE, -1.0f, 1, 1.0f) -
+                 6.0f) < 1e-4f); /* Classic titled default 6pt */
+    sl_backdrop_set_harmony_style(SL_HARMONY_THEME_MODERN, 0);
+}
+
 static void test_alpha_shape_policy(void) {
     /* Shell popovers / Dock menus publish a corner radius: rounded rect path. */
     assert(sl_shadow_uses_alpha_shape(0, 0, 1, 9.0f, 9.0f) == 0);
@@ -829,6 +857,177 @@ static void test_shadow_draw_bounds_and_cache_hits(void) {
     assert(prev_b > prev_l);
 }
 
+/* Regression for reversed left-span clamp in sl_draw_window_shadow_bgra:
+ * dirty strips must touch only pixels inside their own rect and produce the
+ * same pixels as one full-framebuffer draw. */
+static void test_shadow_dirty_strip_confinement(void) {
+    enum { W = 560, H = 460 };
+    uint32_t *full = (uint32_t *)malloc((size_t)W * H * 4u);
+    uint32_t *strip = (uint32_t *)malloc((size_t)W * H * 4u);
+    assert(full != NULL && strip != NULL);
+    fill_bg(full, W, H);
+    int wx = 120, wy = 100, ww = 300, wh = 210;
+    float cr = 24.0f, scale = 2.0f;
+    sl_shadow_params_t p;
+    sl_shadow_default_params_style(SL_SHADOW_STYLE_TITLED, 1, &p);
+    sl_clip_rect_t whole = {0, 0, W, H};
+    sl_draw_window_shadow_bgra((uint8_t *)full, W, H, W * 4u, whole, wx, wy, ww, wh, cr, &p, 1.0f,
+                               scale);
+
+    const sl_clip_rect_t strips[] = {
+        /* Left shadow tail wholly before the left rim cull edge. */
+        {wx - 48, wy + 60, wx - 20, wy + wh - 60},
+        /* Left band crossing into the window's left rim. */
+        {wx - 48, wy + 60, wx + 2, wy + wh - 60},
+        /* Left band plus part of the opaque interior. */
+        {wx - 48, wy + 60, wx + 36, wy + wh - 60},
+        /* Right band/tail. */
+        {wx + ww - 36, wy + 60, wx + ww + 48, wy + wh - 60},
+        /* Top and bottom shadow edges. */
+        {wx + 48, wy - 48, wx + ww - 48, wy + 24},
+        {wx + 48, wy + wh - 24, wx + ww - 48, wy + wh + 48},
+        /* Interior only. */
+        {wx + ww / 2 - 18, wy + 70, wx + ww / 2 + 18, wy + wh - 70},
+        /* Across both left and right edges. */
+        {wx - 48, wy + 70, wx + ww + 48, wy + wh - 70},
+        /* Tight right edge. */
+        {wx + ww - 30, wy + 40, wx + ww + 12, wy + wh - 40},
+    };
+    for (size_t si = 0; si < sizeof(strips) / sizeof(strips[0]); si++) {
+        sl_clip_rect_t s = strips[si];
+        fill_bg(strip, W, H);
+        sl_draw_window_shadow_bgra((uint8_t *)strip, W, H, W * 4u, s, wx, wy, ww, wh, cr, &p, 1.0f,
+                                   scale);
+        for (int y = 0; y < H; y++) {
+            for (int x = 0; x < W; x++) {
+                int inside = (x >= s.x0 && x < s.x1 && y >= s.y0 && y < s.y1);
+                uint32_t want = inside ? full[y * W + x] : 0xff808080u;
+                if (strip[y * W + x] != want) {
+                    fprintf(stderr,
+                            "FAIL shadow strip %zu mismatch at (%d,%d) rect=(%d,%d,%d,%d) "
+                            "got=0x%08x want=0x%08x\n",
+                            si, x, y, s.x0, s.y0, s.x1, s.y1, strip[y * W + x], want);
+                    assert(strip[y * W + x] == want);
+                }
+            }
+        }
+    }
+    free(full);
+    free(strip);
+}
+
+/* Windows partly and fully past every screen edge must not read or write
+ * outside the framebuffer (run under ASan/UBSan) and partial shadows must
+ * still respect dirty-rect confinement. */
+static void test_shadow_partially_and_fully_offscreen_edges(void) {
+    enum { W = 320, H = 240 };
+    uint32_t *fb = (uint32_t *)malloc((size_t)W * H * 4u);
+    assert(fb != NULL);
+    int ww = 180, wh = 120;
+    float cr = 20.0f, scale = 2.0f;
+    sl_shadow_params_t p;
+    sl_shadow_default_params_style(SL_SHADOW_STYLE_TITLED, 1, &p);
+    const struct {
+        int x, y;
+        int visible;
+    } cases[] = {
+        {-40, 40, 1},         /* partly past left */
+        {W - ww + 40, 40, 1}, /* partly past right */
+        {60, -30, 1},         /* partly past top */
+        {60, H - wh + 30, 1}, /* partly past bottom */
+        {-ww - 400, 20, 0},   /* fully past left, beyond shadow support */
+        {W + 400, 20, 0},     /* fully past right */
+        {60, -wh - 400, 0},   /* fully past top */
+        {60, H + 400, 0},     /* fully past bottom */
+        {-ww - 400, -wh - 400, 0},
+        {W + 400, H + 400, 0},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        fill_bg(fb, W, H);
+        sl_clip_rect_t dirty = {0, 0, W, H};
+        sl_draw_window_shadow_bgra((uint8_t *)fb, W, H, W * 4u, dirty, cases[i].x, cases[i].y, ww,
+                                   wh, cr, &p, 1.0f, scale);
+        int changed = 0;
+        for (int j = 0; j < W * H; j++) {
+            if (fb[j] != 0xff808080u)
+                changed++;
+        }
+        if (cases[i].visible)
+            assert(changed > 0);
+        else
+            assert(changed == 0);
+        /* Strip render at an edge must equal the full render inside the strip. */
+        sl_clip_rect_t s = {0, 0, W, H / 2};
+        uint32_t *half = (uint32_t *)malloc((size_t)W * H * 4u);
+        assert(half != NULL);
+        fill_bg(half, W, H);
+        sl_draw_window_shadow_bgra((uint8_t *)half, W, H, W * 4u, s, cases[i].x, cases[i].y, ww, wh,
+                                   cr, &p, 1.0f, scale);
+        for (int y = 0; y < H; y++) {
+            for (int x = 0; x < W; x++) {
+                if (y < s.y1)
+                    assert(half[y * W + x] == fb[y * W + x]);
+                else
+                    assert(half[y * W + x] == 0xff808080u);
+            }
+        }
+        free(half);
+    }
+    free(fb);
+}
+
+/* Partitioning the shadow support into multiple dirty strips and drawing them
+ * sequentially must be bit-identical to a single full draw. */
+static void test_shadow_multi_strip_equals_full_draw(void) {
+    enum { W = 560, H = 460 };
+    uint32_t *full = (uint32_t *)malloc((size_t)W * H * 4u);
+    uint32_t *multi = (uint32_t *)malloc((size_t)W * H * 4u);
+    assert(full != NULL && multi != NULL);
+    fill_bg(full, W, H);
+    fill_bg(multi, W, H);
+    int wx = 130, wy = 110, ww = 280, wh = 200;
+    float cr = 22.0f, scale = 2.0f;
+    sl_shadow_params_t p;
+    sl_shadow_default_params_style(SL_SHADOW_STYLE_TITLED, 1, &p);
+    sl_clip_rect_t bounds;
+    sl_shadow_bounds(&p, scale, wx, wy, ww, wh, &bounds);
+    if (bounds.x0 < 0)
+        bounds.x0 = 0;
+    if (bounds.y0 < 0)
+        bounds.y0 = 0;
+    if (bounds.x1 > W)
+        bounds.x1 = W;
+    if (bounds.y1 > H)
+        bounds.y1 = H;
+    sl_clip_rect_t whole = {0, 0, W, H};
+    sl_draw_window_shadow_bgra((uint8_t *)full, W, H, W * 4u, whole, wx, wy, ww, wh, cr, &p, 1.0f,
+                               scale);
+    /* Top/bottom full-width bands plus middle strips that isolate the left
+     * band, skip the opaque interior, and isolate the right band. */
+    sl_clip_rect_t strips[] = {
+        {bounds.x0, bounds.y0, bounds.x1, wy + 50},
+        {bounds.x0, wy + 50, wx - 20, wy + wh - 50},
+        {wx - 20, wy + 50, wx + ww + 20, wy + wh - 50},
+        {wx + ww + 20, wy + 50, bounds.x1, wy + wh - 50},
+        {bounds.x0, wy + wh - 50, bounds.x1, bounds.y1},
+    };
+    for (size_t i = 0; i < sizeof(strips) / sizeof(strips[0]); i++) {
+        sl_draw_window_shadow_bgra((uint8_t *)multi, W, H, W * 4u, strips[i], wx, wy, ww, wh, cr,
+                                   &p, 1.0f, scale);
+    }
+    for (int y = 0; y < H; y++) {
+        for (int x = 0; x < W; x++) {
+            if (multi[y * W + x] != full[y * W + x]) {
+                fprintf(stderr, "FAIL multi-strip mismatch at (%d,%d) got=0x%08x want=0x%08x\n", x,
+                        y, multi[y * W + x], full[y * W + x]);
+                assert(multi[y * W + x] == full[y * W + x]);
+            }
+        }
+    }
+    free(full);
+    free(multi);
+}
+
 static void fill_bg(uint32_t *fb, int w, int h) {
     for (int i = 0; i < w * h; i++)
         fb[i] = 0xff808080u;
@@ -1018,6 +1217,7 @@ int main(void) {
     test_host_default_has_shadow_and_active();
     test_window_resolution_and_has_shadow_no();
     test_transparent_borderless_shape_shadow();
+    test_corner_radius_pixel_override_units();
     test_alpha_shape_policy();
     test_gaussian_rounded_rect_corners();
     test_alpha_shape_shadow_and_cache();
@@ -1029,6 +1229,9 @@ int main(void) {
     test_menu_rim_follows_rounded_shape();
     test_bounds_from_resolved_params_and_scale();
     test_shadow_draw_bounds_and_cache_hits();
+    test_shadow_dirty_strip_confinement();
+    test_shadow_partially_and_fully_offscreen_edges();
+    test_shadow_multi_strip_equals_full_draw();
     test_sent_shadow_profiles_display_space();
     test_shadow_follows_window_alpha();
     test_outer_and_inner_rim_widths_at_2x();

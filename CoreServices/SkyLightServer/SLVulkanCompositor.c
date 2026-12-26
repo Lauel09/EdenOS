@@ -1594,6 +1594,10 @@ int sl_vk_comp_composite_frame(uint8_t *dst_base, uint32_t dst_stride, const ca_
             w->shadow_density, w->shadow_offset_x, w->shadow_offset_y, w->shadow_flags, &sh_params);
         float cr = sl_backdrop_resolve_corner_radius(
             w->backdrop_material, w->backdrop_corner_radius, w->titled, backing_scale);
+        cr = ca_resolve_window_corner_radius_px(
+            cr, w->backdrop_corner_radius, w->titled, w->opaque, w->backdrop_material,
+            w->menubar_extra, w->level, w->w, w->h, fb_w, fb_h,
+            desk ? desk->theme_family : SL_HARMONY_THEME_MODERN, backing_scale);
         int win_dark = desk->dark_mode;
         if (w->backdrop_appearance == SL_BACKDROP_APPEARANCE_LIGHT)
             win_dark = 0;
@@ -1774,14 +1778,27 @@ int sl_vk_comp_composite_frame(uint8_t *dst_base, uint32_t dst_stride, const ca_
         if (has_backdrop && !blur_on) {
             sl_backdrop_preset_t preset;
             sl_backdrop_get_preset(w->backdrop_material, &preset);
-            float tint_a = (w->backdrop_tint_opacity >= 0.0f)
-                               ? w->backdrop_tint_opacity
-                               : (win_dark ? preset.dark_tint_alpha : preset.light_tint_alpha);
-            float eff_a = tint_a + 0.24f;
-            if (eff_a < 0.72f)
-                eff_a = 0.72f;
-            if (eff_a > 0.94f)
-                eff_a = 0.94f;
+            float tint_a;
+            if (w->backdrop_tint_opacity >= 0.0f) {
+                tint_a = w->backdrop_tint_opacity;
+                if (tint_a < 0.0f)
+                    tint_a = 0.0f;
+                if (tint_a > 1.0f)
+                    tint_a = 1.0f;
+            } else if (w->backdrop_material == SL_BACKDROP_MATERIAL_SIDEBAR ||
+                       w->backdrop_material == SL_BACKDROP_MATERIAL_TITLEBAR) {
+                tint_a = 1.0f;
+            } else if (w->backdrop_material == SL_BACKDROP_MATERIAL_FULLSCREEN_UI) {
+                tint_a = win_dark ? 0.58f : 0.62f;
+            } else {
+                /* Menu / Popover / HUD / Dock: crisp 95-98% elevated surface. */
+                tint_a = (sl_backdrop_get_harmony_theme_family() == SL_HARMONY_THEME_CLASSIC)
+                             ? 0.98f
+                             : (win_dark ? 0.95f : 0.96f);
+            }
+            if (sl_backdrop_get_harmony_high_contrast() &&
+                w->backdrop_material != SL_BACKDROP_MATERIAL_FULLSCREEN_UI)
+                tint_a = 1.0f;
 
             sl_vk_quad_pc_t tr = {0};
             tr.rect[0] = (float)w->x;
@@ -1795,7 +1812,9 @@ int sl_vk_comp_composite_frame(uint8_t *dst_base, uint32_t dst_stride, const ca_
             tr.color[0] = (float)(win_dark ? preset.dark_r : preset.light_r) / 255.0f;
             tr.color[1] = (float)(win_dark ? preset.dark_g : preset.light_g) / 255.0f;
             tr.color[2] = (float)(win_dark ? preset.dark_b : preset.light_b) / 255.0f;
-            tr.color[3] = eff_a;
+            /* Pass unquantized tint opacity; the shader applies window alpha
+             * and software-matching 8-bit quantization once. */
+            tr.color[3] = tint_a;
             tr.extra[0] = 2.0f; /* mode 2: fast Blur-OFF rounded tint */
             record_quad(cmd, g_vk.pipe_blit_sdf, g_vk.dummy_desc, &tr);
         }
@@ -1865,8 +1884,12 @@ int sl_vk_comp_composite_frame(uint8_t *dst_base, uint32_t dst_stride, const ca_
                         sh.rect[1] = (float)sb.y0;
                         sh.rect[2] = (float)ss->w;
                         sh.rect[3] = (float)ss->h;
-                        sh.fb_uv[0] = 1.0f;
-                        sh.fb_uv[1] = 1.0f;
+                        /* quad.vert computes clip-space NDC from fb_uv.xy and
+                         * v_uv from uv_off.xy + unit * fb_uv.zw. The vertex
+                         * stage needs the real framebuffer dimensions; leaving
+                         * these at 1x1 pushes the shadow layer off-screen. */
+                        sh.fb_uv[0] = (float)fb_w;
+                        sh.fb_uv[1] = (float)fb_h;
                         sh.fb_uv[2] = 1.0f;
                         sh.fb_uv[3] = 1.0f;
                         sh.uv_off[3] = w->alpha;

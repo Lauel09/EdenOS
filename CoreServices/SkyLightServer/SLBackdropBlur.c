@@ -139,8 +139,11 @@ float sl_backdrop_resolve_corner_radius(int32_t material, float corner_override,
                                         float scale) {
     if (scale < 1.0f)
         scale = 1.0f;
+    /* Corner overrides arrive in backing pixels (shell windows and AppKit both
+     * publish radius * backingScale). Preset/default radii are in points and
+     * are converted to pixels here. Never scale an override twice. */
     if (corner_override >= 0.0f)
-        return corner_override * scale;
+        return corner_override;
     if (material > SL_BACKDROP_MATERIAL_NONE && material <= SL_BACKDROP_MATERIAL_FULLSCREEN_UI) {
         sl_backdrop_preset_t p;
         sl_backdrop_get_preset(material, &p);
@@ -730,8 +733,10 @@ void sl_backdrop_apply_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h, uint32_
         return;
     }
 
-    float blur_r = (blur_radius_override > 0.0f) ? blur_radius_override : preset.blur_radius;
-    blur_r = sl_clampf(blur_r * scale, 2.0f, 64.0f);
+    /* Blur overrides are backing pixels; presets are in points. */
+    float blur_r =
+        (blur_radius_override > 0.0f) ? blur_radius_override : preset.blur_radius * scale;
+    blur_r = sl_clampf(blur_r, 2.0f, 64.0f);
     /* Quarter-resolution (4x downsampled) separable box blur radius */
     int32_t rad_qtr = (int32_t)lroundf(blur_r * 0.22f);
     if (rad_qtr < 1)
@@ -1706,24 +1711,26 @@ void sl_draw_window_shadow_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h, uin
             spans[0][1] = vis.x1;
             nspans = 1;
         } else {
-            int32_t lx0 = vis.x0;
-            int32_t r0 = wx + ww - inner_keep;
-            int32_t lx1 = wx + inner_keep;
-            if (lx1 < vis.x1)
-                lx1 = vis.x1;
-            if (r0 <= lx1) {
+            int32_t raw_lx1 = wx + inner_keep;
+            int32_t raw_r0 = wx + ww - inner_keep;
+            if (raw_r0 <= raw_lx1) {
                 /* Narrow window: the rim strips meet, so the interior cannot be
                  * skipped without splitting (and double-blending) the row. */
                 spans[0][0] = vis.x0;
                 spans[0][1] = vis.x1;
                 nspans = 1;
             } else {
+                /* Keep both rim spans strictly inside the visible dirty strip:
+                 * [vis.x0, vis.x1). The left span ends at min(raw_lx1, vis.x1)
+                 * and the right span starts at max(raw_r0, vis.x0). */
+                int32_t lx0 = vis.x0;
+                int32_t lx1 = (raw_lx1 < vis.x1) ? raw_lx1 : vis.x1;
                 if (lx1 > lx0) {
                     spans[nspans][0] = lx0;
                     spans[nspans][1] = lx1;
                     nspans++;
                 }
-                int32_t rx0 = r0 > vis.x0 ? r0 : vis.x0;
+                int32_t rx0 = (raw_r0 > vis.x0) ? raw_r0 : vis.x0;
                 if (vis.x1 > rx0) {
                     spans[nspans][0] = rx0;
                     spans[nspans][1] = vis.x1;

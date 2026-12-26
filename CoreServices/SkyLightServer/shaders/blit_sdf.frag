@@ -115,24 +115,40 @@ void main() {
         if ((clip_flags & 1) == 0 && p.y < 0.0) r_eff = 0.0;
         if ((clip_flags & 2) == 0 && p.y > 0.0) r_eff = 0.0;
         float d = rounded_box_sdf(p, half_sz, r_eff);
-        float cov = smoothstep(0.5, -0.5, d);
+        /* Linear AA ramp: matches software clamp(0.5 - d, 0, 1). */
+        float cov = clamp(0.5 - d, 0.0, 1.0);
         if (cov <= 0.001) discard;
         vec4 s = texture(u_tex, v_uv);
-        // Premultiplied SrcOver
-        float a = cov * pc.uv_off.w;
-        out_color = vec4(s.rgb * a, s.a * a);
+        /* Match the software rounded blit's 8-bit mask quantization so both
+         * compositors produce the same premultiplied source for hardware SrcOver. */
+        float op88 = (pc.uv_off.w >= 1.0) ? 256.0 : floor(pc.uv_off.w * 256.0 + 0.5);
+        float mask88 = floor(cov * op88 + 0.5);
+        if (mask88 > op88) mask88 = op88;
+        if (mask88 <= 0.0) discard;
+        vec3 s8 = floor(s.rgb * 255.0 + 0.5);
+        float sa8 = floor(s.a * 255.0 + 0.5);
+        vec3 prem8 = floor(s8 * mask88 / 256.0);
+        float a8 = floor(sa8 * mask88 / 256.0);
+        out_color = vec4(prem8 / 255.0, a8 / 255.0);
         return;
     }
 
     if (mode == 2) {
         // Fast Blur-OFF tinted rounded surface (rim is drawn in mode 4 on top of content)
         float d = rounded_box_sdf(p, half_sz, cr);
-        float cov = smoothstep(0.5, -0.5, d);
+        /* Linear AA ramp: matches software clamp(0.5 - d, 0, 1). */
+        float cov = clamp(0.5 - d, 0.0, 1.0);
         if (cov <= 0.001) discard;
 
-        vec3 col = pc.color.rgb;
-        float a = pc.color.a * pc.uv_off.w;
-        out_color = vec4(col * (a * cov), a * cov);
+        /* Match software straight-alpha tint quantization: effective opacity
+         * -> 8-bit, then per-pixel coverage -> 8-bit, then floor(color*pa/255). */
+        float eff_a = clamp(pc.color.a * pc.uv_off.w, 0.0, 1.0);
+        float a_u8 = floor(eff_a * 255.0 + 0.5);
+        float pa = floor(a_u8 * cov + 0.5);
+        if (pa <= 0.0) discard;
+        vec3 col8 = floor(pc.color.rgb * 255.0 + 0.5);
+        vec3 prem8 = floor(col8 * pa / 255.0 + 0.0001);
+        out_color = vec4(prem8 / 255.0, pa / 255.0);
         return;
     }
 
@@ -202,8 +218,13 @@ void main() {
 
     if (mode == 5) {
         // Premultiplied alpha-shape shadow+rim layer (transparent borderless
-        // windows: NSPopover arrows and other content-shaped shells).
-        vec4 s = texture(u_tex, v_uv);
+        // windows: NSPopover arrows and other content-shaped shells). The
+        // layer is 1:1 with its quad; texelFetch avoids bilinear edge bleed
+        // at the right/bottom boundary and matches the CPU layer exactly.
+        ivec2 tp = ivec2(floor(v_local));
+        ivec2 ts = textureSize(u_tex, 0);
+        if (tp.x < 0 || tp.y < 0 || tp.x >= ts.x || tp.y >= ts.y) discard;
+        vec4 s = texelFetch(u_tex, tp, 0);
         if (s.a <= 0.001) discard;
         out_color = s;
         return;

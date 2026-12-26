@@ -45,19 +45,16 @@ codesign -s - --force "$WORK/ShadowDemo.app" >/dev/null 2>&1 || true
 
 echo "=== [2/5] Stage private sysroot and build 2x image"
 cp -cR "$SRC" "$WORK/sysroot"
+# Keep the Alacritty Dock tile/bundle, but make its executable non-executable
+# only in this private test image so loginwindow does not auto-start it.
+# On slow Vulkan boots its window maps after ShadowDemo and covers the scene;
+# these screenshots do not need a terminal.
+chmod 0644 "$WORK/sysroot/Applications/Alacritty.app/Contents/MacOS/alacritty"
 cp -R "$WORK/ShadowDemo.app" "$WORK/sysroot/Applications/ShadowDemo.app"
 mkdir -p "$WORK/sysroot/usr/local/bin"
 cat > "$WORK/sysroot/usr/local/bin/shadowdemo-run" <<'RUN'
 #!/bin/sh
 while ! /bin/ps -axo command 2>/dev/null | /usr/bin/grep -q '/Dock.app/'; do sleep 1; done
-# Wait for the auto-started Alacritty so ShadowDemo opens in front of it.
-i=0
-while [ "$i" -lt 20 ] && ! /bin/ps -axo command 2>/dev/null | /usr/bin/grep -q '[a]lacritty'; do
-    sleep 1
-    i=$((i + 1))
-done
-# Let Alacritty map its window before ShadowDemo starts so ShadowDemo stays on top.
-sleep 4
 exec /Applications/ShadowDemo.app/Contents/MacOS/ShadowDemo
 RUN
 chmod 755 "$WORK/sysroot/usr/local/bin/shadowdemo-run"
@@ -96,6 +93,10 @@ echo "=== [3/5] Boot software 2x desktop and capture screenshots"
 start_vm "$WORK/img" sw
 python3 "$ROOT/tools/tests/desktop-e2e/shadow_capture.py" \
     --qmp "$WORK/qmp-sw" --serial "$WORK/serial-sw.log" --out "$OUT" --raw "$WORK/raw-sw"
+for f in "$WORK/raw-sw"/*.ppm; do
+    [ -f "$f" ] || continue
+    cp "$f" "$OUT/$(basename "$f")"
+done
 stop_vm
 
 echo "=== [4/5] Boot Vulkan 2x desktop and capture the same window scene"
@@ -116,13 +117,16 @@ PY
 hdiutil detach "$MNT" >/dev/null
 MNT=""
 start_vm "$WORK/img-vk" vk
-python3 "$ROOT/tools/tests/desktop-e2e/shadow_capture.py" --minimal \
+python3 "$ROOT/tools/tests/desktop-e2e/shadow_capture.py" \
     --qmp "$WORK/qmp-vk" --serial "$WORK/serial-vk.log" --out "$WORK/vk-shots" --raw "$WORK/raw-vk"
 for f in "$WORK/vk-shots"/*.png; do
     [ -f "$f" ] || continue
     cp "$f" "$OUT/shadow-2x-vulkan-$(basename "$f" | sed 's/^shadow-2x-//')"
 done
-cp "$WORK/raw-vk/shadow-2x-active-inactive.ppm" "$OUT/shadow-2x-vulkan-active-inactive.ppm"
+for f in "$WORK/raw-vk"/*.ppm; do
+    [ -f "$f" ] || continue
+    cp "$f" "$OUT/shadow-2x-vulkan-$(basename "$f" | sed 's/^shadow-2x-//')"
+done
 grep -q "SLCompositor: backend=vulkan-" "$WORK/serial-vk.log" || {
     echo "FAIL Vulkan backend did not start" >&2
     grep "SLCompositor:" "$WORK/serial-vk.log" | head -3 >&2 || true
@@ -131,7 +135,13 @@ grep -q "SLCompositor: backend=vulkan-" "$WORK/serial-vk.log" || {
 grep "SLCompositor:" "$WORK/serial-vk.log" | head -1
 stop_vm
 
-echo "=== [5/5] Compare software and Vulkan same-window output"
-python3 "$ROOT/tools/tests/desktop-e2e/shadow_compare.py" \
+echo "=== [5/5] Compare software and Vulkan same-scene output"
+python3 "$ROOT/tools/tests/desktop-e2e/shadow_compare.py" --scene windows \
     "$OUT/shadow-2x-active-inactive.ppm" "$OUT/shadow-2x-vulkan-active-inactive.ppm"
+python3 "$ROOT/tools/tests/desktop-e2e/shadow_compare.py" --scene dock \
+    "$OUT/shadow-2x-active-inactive.ppm" "$OUT/shadow-2x-vulkan-active-inactive.ppm"
+python3 "$ROOT/tools/tests/desktop-e2e/shadow_compare.py" --scene menu \
+    "$OUT/shadow-2x-context-menu.ppm" "$OUT/shadow-2x-vulkan-context-menu.ppm"
+python3 "$ROOT/tools/tests/desktop-e2e/shadow_compare.py" --scene popup \
+    "$OUT/shadow-2x-sound-popover.ppm" "$OUT/shadow-2x-vulkan-sound-popover.ppm"
 echo "SHADOW SCREENSHOTS PASS $OUT"

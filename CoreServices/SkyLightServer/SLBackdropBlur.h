@@ -73,7 +73,9 @@ void sl_backdrop_set_harmony_style(int theme_family, int high_contrast);
 int sl_backdrop_get_harmony_theme_family(void);
 int sl_backdrop_get_harmony_high_contrast(void);
 
-/* Resolve effective corner radius for a window given material & override. */
+/* Resolve effective corner radius in backing pixels for a window given
+ * material & override. corner_override >= 0 is already in backing pixels;
+ * material presets and default titled radii are points and scale here. */
 float sl_backdrop_resolve_corner_radius(int32_t material, float corner_override, int titled,
                                         float scale);
 

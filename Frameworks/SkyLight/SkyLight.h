@@ -114,6 +114,9 @@ int SLSGetScreenRectForWindow(CGSConnectionID cid, CGSWindowID wid, void *rect);
 /* Apple: CGSSetWindowAlpha / CGSSetWindowOpacity (host: 0 for wid 0). */
 int SLSSetWindowAlpha(CGSConnectionID cid, CGSWindowID wid, float alpha);
 int SLSSetWindowOpacity(CGSConnectionID cid, CGSWindowID wid, bool isOpaque);
+/* Click-through: when true the server omits this window from input queries
+ * and hit testing so clicks pass to interactive windows beneath it. */
+int SLSSetWindowIgnoresMouseEvents(CGSConnectionID cid, CGSWindowID wid, bool ignores);
 /* Apple: sharing/resolution/autofill. */
 int SLSGetWindowSharingState(CGSConnectionID cid, CGSWindowID wid, int *state);
 int SLSSetWindowSharingState(CGSConnectionID cid, CGSWindowID wid, int state);
@@ -493,6 +496,9 @@ typedef enum SLBackdropAppearance {
     SLBackdropAppearanceDark  = 2
 } SLBackdropAppearance;
 
+/* blurRadius and cornerRadius overrides are in backing pixels (pass <= 0 for
+ * blur to use the material preset; pass cornerRadius < 0 to use the preset
+ * or default radius, or >= 0 for an explicit pixel radius). */
 int SLSWindowSetBackdropMaterial(CGSConnectionID cid, CGSWindowID wid,
                                  int32_t material, int32_t appearance,
                                  float blurRadius, float cornerRadius,

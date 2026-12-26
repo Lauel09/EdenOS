@@ -178,6 +178,13 @@ def capture_drag(q: QMPDriver, out_dir: Path, raw_dir: Path | None) -> FrameImag
     return dragged
 
 
+def bring_shadowdemo_front(q: QMPDriver) -> None:
+    """Click an empty left content area (not a button) to keep ShadowDemo key
+    and frontmost before pointer-sensitive scenes."""
+    logical_click(q, 165.0, 455.0)
+    time.sleep(0.4)
+
+
 def capture(q: QMPDriver, out_dir: Path, raw_dir: Path | None, full: bool,
             serial: Path | None = None) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -186,49 +193,55 @@ def capture(q: QMPDriver, out_dir: Path, raw_dir: Path | None, full: bool,
     # Context menu button centre: (401, 476) bottom-left -> (401, 324) top.
     popover_xy = (239.0, 324.0)
     menu_xy = (401.0, 324.0)
-    time.sleep(0.8)
-    # Bring ShadowDemo above the auto-started Alacritty window by clicking an
-    # empty lower-left content area (not a button).
-    logical_click(q, 165.0, 455.0)
-    time.sleep(0.6)
+    time.sleep(0.4)
+    # Bring ShadowDemo key and frontmost by clicking an empty lower-left content
+    # area (not a button).
+    bring_shadowdemo_front(q)
+    time.sleep(0.3)
     active = shot(q, out_dir, "shadow-2x-active-inactive", raw_dir, keep_ppm=True)
     save_crop(active, out_dir, "shadow-2x-active-on-white", 2, (60, 200, 580, 590))
     save_crop(active, out_dir, "shadow-2x-inactive-on-white", 2, (700, 200, 1220, 590))
     save_dock_closeups(active, out_dir)
     # Capture the live drag while the active window still owns pointer focus,
     # before popovers/menus can leave a modal grab or swallowed press behind.
+    bring_shadowdemo_front(q)
     capture_drag(q, out_dir, raw_dir)
     if not full:
         return
 
+    bring_shadowdemo_front(q)
     logical_click(q, *popover_xy)
-    time.sleep(0.7)
-    shot(q, out_dir, "shadow-2x-nspopover")
+    # AppKit's new popover window may take a couple of frames to present on
+    # the software-rasterized Vulkan compositor.
+    time.sleep(2.0)
+    shot(q, out_dir, "shadow-2x-nspopover", raw_dir)
     logical_click(q, *popover_xy)  # application-defined toggle closes NSPopover
-    time.sleep(0.4)
+    time.sleep(0.5)
 
+    bring_shadowdemo_front(q)
     logical_click(q, *menu_xy)
-    time.sleep(0.7)
-    shot(q, out_dir, "shadow-2x-context-menu")
+    time.sleep(1.2)
+    shot(q, out_dir, "shadow-2x-context-menu", raw_dir)
     q.press_esc()
-    time.sleep(0.4)
+    time.sleep(0.5)
 
     # SystemUIServer status items need real hover motion before the click.
     # The Sound item is centred at logical x=1084 (2x x=2168).
+    bring_shadowdemo_front(q)
     for sx in (1000.0, 1020.0, 1040.0, 1060.0, 1084.0):
         q.move_abs(sx, 13.0)
         time.sleep(0.06)
     time.sleep(0.25)
     logical_click(q, 1084.0, 13.0)
-    time.sleep(0.7)
-    shot(q, out_dir, "shadow-2x-sound-popover")
+    time.sleep(1.5)
+    shot(q, out_dir, "shadow-2x-sound-popover", raw_dir)
     q.press_esc()
-    time.sleep(0.4)
+    time.sleep(0.5)
 
     dock_xy = dock_settings_xy(serial) if serial is not None else (604.0, 756.0)
     logical_click(q, *dock_xy, button="right")  # Dock context menu (Settings tile)
-    time.sleep(0.7)
-    shot(q, out_dir, "shadow-2x-dock-context-menu")
+    time.sleep(1.2)
+    shot(q, out_dir, "shadow-2x-dock-context-menu", raw_dir)
     q.press_esc()
     time.sleep(0.3)
 

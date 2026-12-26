@@ -401,6 +401,11 @@ _appkit_window_logical_to_skylight_local_rect(NSSize logicalSize, double backing
     _level=NSNormalWindowLevel;
     _alphaValue=1.0;
     _isOpaque=YES;
+    _shellBackdropMaterial = 0;
+    _shellBackdropAppearance = 0;
+    _shellBackdropBlurRadiusPt = 0.0f;
+    _shellBackdropCornerRadiusPt = 0.0f;
+    _shellBackdropTintOpacity = -1.0f;
 
     _slsConnection = SLSMainConnectionID();
     _slsWindowID = 0;
@@ -1717,6 +1722,8 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
 
 -(void)setIgnoresMouseEvents:(BOOL)value {
    _ignoresMouseEvents=value;
+   if(_slsConnection != 0 && _slsWindowID != 0)
+       SLSSetWindowIgnoresMouseEvents(_slsConnection, _slsWindowID, value ? true : false);
 }
 
 -(void)setAspectRatio:(NSSize)value {
@@ -4265,6 +4272,19 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
     return (int)_slsConnection;
 }
 
+-(void)_setShellBackdropMaterial:(int)material
+                      appearance:(int)appearance
+                     blurRadiusPt:(float)blurRadiusPt
+                   cornerRadiusPt:(float)cornerRadiusPt
+                      tintOpacity:(float)tintOpacity {
+    _shellBackdropMaterial = material;
+    _shellBackdropAppearance = appearance;
+    _shellBackdropBlurRadiusPt = blurRadiusPt;
+    _shellBackdropCornerRadiusPt = cornerRadiusPt;
+    _shellBackdropTintOpacity = tintOpacity;
+    [self _updateVisualEffectBackdrop];
+}
+
 -(unsigned int)_slsWindowID {
     return (unsigned int)_slsWindowID;
 }
@@ -4311,6 +4331,22 @@ static void _invalidateVEVSubtree(NSView *view) {
     NSVisualEffectView *vev = [NSAppearance _harmonyBackdropBlurEnabled]
         ? _findActiveBehindWindowVEV(_backgroundView)
         : nil;
+    double backingScale = (double)[self backingScaleFactor];
+    if (!(backingScale >= 1.0))
+        backingScale = 1.0;
+    if (backingScale > 4.0)
+        backingScale = 4.0;
+    if (vev == nil && _shellBackdropMaterial > 0) {
+        /* Explicit shell surface (e.g. NSMenuWindow): its backdrop material,
+         * corner radius and shadow all share one rounded shell shape. */
+        float blur = (float)((double)_shellBackdropBlurRadiusPt * backingScale);
+        float corner = (float)((double)_shellBackdropCornerRadiusPt * backingScale);
+        SLSSetWindowOpacity(_slsConnection, _slsWindowID, false);
+        SLSWindowSetBackdropMaterial(_slsConnection, _slsWindowID, _shellBackdropMaterial,
+                                     _shellBackdropAppearance, blur, corner,
+                                     _shellBackdropTintOpacity);
+        return;
+    }
     if (vev != nil) {
         int32_t slMat = SLBackdropMaterialSidebar;
         int32_t slApp = SLBackdropAppearanceAuto;
@@ -4322,6 +4358,9 @@ static void _invalidateVEVSubtree(NSView *view) {
                            blurRadius:&blur
                          cornerRadius:&corner
                           tintOpacity:&tint];
+        /* SkyLight backdrop blur/corner overrides are in backing pixels. */
+        blur = (float)((double)blur * backingScale);
+        corner = (float)((double)corner * backingScale);
         SLSSetWindowOpacity(_slsConnection, _slsWindowID, false);
         SLSWindowSetBackdropMaterial(_slsConnection, _slsWindowID,
                                      slMat, slApp, blur, corner, tint);
@@ -4341,7 +4380,7 @@ static void _invalidateVEVSubtree(NSView *view) {
             double winRadius = HM_CORNER_RADIUS_WINDOW_PT;
             CUIHarmonyThemeFamily family = (CUIHarmonyThemeFamily)[NSAppearance _harmonyThemeFamily];
             CUIHarmonyThemeGetMetric(family, "windowCornerRadius", &winRadius);
-            corner = (float)winRadius;
+            corner = (float)(winRadius * backingScale);
         }
         SLSWindowSetBackdropMaterial(_slsConnection, _slsWindowID,
                                      SLBackdropMaterialNone,
@@ -4471,6 +4510,8 @@ static void _invalidateVEVSubtree(NSView *view) {
     SLSSetWindowAlpha(_slsConnection, _slsWindowID, (float)_alphaValue);
     BOOL effectiveOpaque = _isOpaque && ![self _hasActiveBehindWindowVisualEffectView];
     SLSSetWindowOpacity(_slsConnection, _slsWindowID, effectiveOpaque ? true : false);
+    SLSSetWindowIgnoresMouseEvents(_slsConnection, _slsWindowID,
+                                   _ignoresMouseEvents ? true : false);
     /* NSThemeFrame renders AppKit's native titlebar chrome (traffic lights,
      * dynamic Light/Dark title text, and translucent backdrop integration),
      * so publish title metadata with titled=0 for Dock mini-window tiles

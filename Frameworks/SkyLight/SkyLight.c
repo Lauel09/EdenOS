@@ -356,6 +356,7 @@ struct sls_window {
     double x, y, w, h;
     double alpha;
     bool opaque;
+    bool ignores_mouse_events;
     unsigned long long tags;
     int sublevel;
     int sharing;
@@ -592,6 +593,7 @@ static void sls_sync_win_attrs(CGSConnectionID cid, struct sls_window *w,
     req.alpha = (float)w->alpha;
     req.level = w->level;
     req.opaque = w->opaque ? 1u : 0u;
+    req.ignores_mouse_events = w->ignores_mouse_events ? 1u : 0u;
     sls_win_rpc(c, &req, sizeof(req), CA_MSG_WIN_SET_ATTRS, 0, NULL);
 }
 
@@ -1247,6 +1249,16 @@ int SLSSetWindowOpacity(CGSConnectionID cid, CGSWindowID wid, bool isOpaque)
         return kSLSErrorSuccess;          /* host probe: 0 for wid 0 */
     w->opaque = isOpaque;
     sls_sync_win_attrs(cid, w, CA_WIN_ATTR_OPAQUE);
+    return kSLSErrorSuccess;
+}
+
+int SLSSetWindowIgnoresMouseEvents(CGSConnectionID cid, CGSWindowID wid, bool ignores)
+{
+    struct sls_window *w = sls_find(wid);
+    if (w == NULL)
+        return kSLSErrorSuccess;          /* host probe: 0 for wid 0 */
+    w->ignores_mouse_events = ignores;
+    sls_sync_win_attrs(cid, w, CA_WIN_ATTR_IGNORES_MOUSE_EVENTS);
     return kSLSErrorSuccess;
 }
 

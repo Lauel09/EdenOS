@@ -2905,9 +2905,9 @@ static void composite_window_in_clip_locked(uint8_t *base, size_t bpr, struct ca
     float cr = sl_backdrop_resolve_corner_radius(
         win->backdrop_material, win->backdrop_corner_radius, win->titled, g_disp.backing_scale);
     cr = ca_resolve_window_corner_radius_px(
-        cr, win->backdrop_corner_radius, win->titled, win->menubar_extra, win->level, win->w,
-        win->h, g_disp.width, g_disp.height, desk ? desk->theme_family : SL_HARMONY_THEME_MODERN,
-        g_disp.backing_scale);
+        cr, win->backdrop_corner_radius, win->titled, win->opaque, win->backdrop_material,
+        win->menubar_extra, win->level, win->w, win->h, g_disp.width, g_disp.height,
+        desk ? desk->theme_family : SL_HARMONY_THEME_MODERN, g_disp.backing_scale);
     int alpha_shape = sl_shadow_uses_alpha_shape(win->titled, win->opaque, has_backdrop,
                                                  win->backdrop_corner_radius, cr);
     int eff_dark = (win->backdrop_appearance == SL_BACKDROP_APPEARANCE_LIGHT)  ? 0
@@ -3038,9 +3038,10 @@ static void composite_single_rect_locked(uint8_t *base, size_t bpr, struct ca_cl
                                                      wins[i].backdrop_corner_radius, wins[i].titled,
                                                      g_disp.backing_scale);
         cr = ca_resolve_window_corner_radius_px(
-            cr, wins[i].backdrop_corner_radius, wins[i].titled, wins[i].menubar_extra,
-            wins[i].level, wins[i].w, wins[i].h, g_disp.width, g_disp.height,
-            desk ? desk->theme_family : SL_HARMONY_THEME_MODERN, g_disp.backing_scale);
+            cr, wins[i].backdrop_corner_radius, wins[i].titled, wins[i].opaque,
+            wins[i].backdrop_material, wins[i].menubar_extra, wins[i].level, wins[i].w, wins[i].h,
+            g_disp.width, g_disp.height, desk ? desk->theme_family : SL_HARMONY_THEME_MODERN,
+            g_disp.backing_scale);
         ca_dirty_rect_t safe_occ;
         if (!ca_window_safe_opaque_rect(wins[i].x, wins[i].y, wins[i].w, wins[i].h, wins[i].opaque,
                                         has_backdrop, wins[i].alpha, wins[i].menubar_extra, 1, cr,

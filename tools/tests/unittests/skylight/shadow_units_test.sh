@@ -21,6 +21,14 @@ fi
 # Item 4: real Gaussian blur of the rounded rectangle in software and shader.
 grep -q 'float gaussian_rrect(vec2 p, vec2 half_sz, float r, float s)' "$F"
 grep -q 'shadow = gaussian_rrect(shifted_p, win_h, win_cr, pc.extra.y);' "$F"
+# Software/Vulkan parity: linear rounded-corner AA ramp, 1:1 alpha-shape fetch,
+# and menus advertised as rounded shell surfaces in both renderers.
+grep -q 'float cov = clamp(0.5 - d, 0.0, 1.0);' "$F"
+grep -qF 'float mask88 = floor(cov * op88 + 0.5);' "$F"
+grep -qF 'float pa = floor(a_u8 * cov + 0.5);' "$F"
+grep -q 'vec4 s = texelFetch(u_tex, tp, 0);' "$F"
+grep -q '_setShellBackdropMaterial:SLBackdropMaterialMenu' "$ROOT/Frameworks/AppKit/NSMenu.subproj/NSMenuView.m"
+grep -q '_shellBackdropMaterial > 0' "$ROOT/Frameworks/AppKit/NSWindow.m"
 grep -q 'sl_shadow_gaussian_rrect' "$ROOT/CoreServices/SkyLightServer/SLBackdropBlur.c"
 if grep -q '0.5 \* erfc_approx(ds' "$F" ||
    grep -q '0.5f \* erfcf(z)' "$ROOT/CoreServices/SkyLightServer/SLBackdropBlur.c"; then
