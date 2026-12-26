@@ -12,6 +12,9 @@
 #import <Foundation/NSError.h>
 #import <Foundation/NSException.h>
 #import <Foundation/NSFileManager.h>
+#import <Foundation/FoundationErrors.h>
+#import <Foundation/NSPathUtilities.h>
+#import <Foundation/NSFileCoordinator.h>
 #import <Foundation/NSKeyedArchiver.h>
 #include <stdio.h>
 #include <string.h>
@@ -630,5 +633,162 @@ static void F12FWSetError(NSError **outError, NSError *err) {
 }
 
 + (BOOL)supportsSecureCoding { return YES; }
+
+@end
+
+static NSError *_edenFMFSError(int posixCode, NSString *path) {
+    NSMutableDictionary *info = [NSMutableDictionary dictionary];
+    if (path != nil)
+        [info setObject:path forKey:NSFilePathErrorKey];
+    if (posixCode != 0) {
+        NSError *underlying = [NSError errorWithDomain:NSPOSIXErrorDomain
+                                                  code:posixCode
+                                              userInfo:nil];
+        [info setObject:underlying forKey:NSUnderlyingErrorKey];
+    }
+    NSInteger code = (posixCode == 0 || posixCode == ENOENT)
+                         ? NSFileNoSuchFileError
+                         : NSFileWriteUnknownError;
+    return [NSError errorWithDomain:NSCocoaErrorDomain code:code userInfo:info];
+}
+
+@implementation NSFileManager (EdenMissingFileManagerMethods)
+
+- (NSURL *)homeDirectoryForCurrentUser {
+    return [NSURL fileURLWithPath:NSHomeDirectory() isDirectory:YES];
+}
+
+- (NSURL *)homeDirectoryForUser:(NSString *)userName {
+    NSString *path = NSHomeDirectoryForUser(userName);
+    return path != nil ? [NSURL fileURLWithPath:path isDirectory:YES] : nil;
+}
+
+- (BOOL)trashItemAtURL:(NSURL *)url
+      resultingItemURL:(NSURL **)resultingItemURL
+                 error:(NSError **)error {
+    if (resultingItemURL != NULL)
+        *resultingItemURL = nil;
+    if (url == nil || ![url isFileURL]) {
+        if (error != NULL)
+            *error = _edenFMFSError(0, nil);
+        return NO;
+    }
+    NSString *path = [url path];
+    if (path == nil || ![self fileExistsAtPath:path]) {
+        if (error != NULL)
+            *error = _edenFMFSError(ENOENT, path);
+        return NO;
+    }
+
+    NSString *trashDirectory = [NSHomeDirectory() stringByAppendingPathComponent:@".Trash"];
+    if (![self fileExistsAtPath:trashDirectory]) {
+        NSError *createError = nil;
+        if (![self createDirectoryAtPath:trashDirectory
+             withIntermediateDirectories:YES
+                              attributes:nil
+                                   error:&createError]) {
+            /* Fall back to a per-user temporary trash if HOME is not writable
+             * (for example for a non-GUI service account). */
+            NSString *fallback = [NSTemporaryDirectory()
+                stringByAppendingPathComponent:
+                    [NSString stringWithFormat:@".Trash-%ld", (long)getuid()]];
+            if ([self createDirectoryAtPath:fallback
+                 withIntermediateDirectories:YES
+                                  attributes:nil
+                                       error:NULL]) {
+                trashDirectory = fallback;
+            } else {
+                if (error != NULL)
+                    *error = createError != nil ? createError : _edenFMFSError(0, trashDirectory);
+                return NO;
+            }
+        }
+    }
+
+    NSString *name = [path lastPathComponent];
+    if (name == nil || [name length] == 0)
+        name = @"item";
+    NSString *destination = [trashDirectory stringByAppendingPathComponent:name];
+    if ([self fileExistsAtPath:destination]) {
+        NSString *base = [name stringByDeletingPathExtension];
+        NSString *extension = [name pathExtension];
+        if (base == nil || [base length] == 0)
+            base = name;
+        for (NSUInteger index = 1; index < 100000; index++) {
+            NSString *suffix = [extension length] > 0
+                                   ? [NSString stringWithFormat:@"%@ %lu.%@", base, (unsigned long)index, extension]
+                                   : [NSString stringWithFormat:@"%@ %lu", base, (unsigned long)index];
+            destination = [trashDirectory stringByAppendingPathComponent:suffix];
+            if (![self fileExistsAtPath:destination])
+                break;
+        }
+    }
+
+    if (rename([path fileSystemRepresentation], [destination fileSystemRepresentation]) != 0) {
+        int savedErrno = errno;
+        if (error != NULL)
+            *error = _edenFMFSError(savedErrno, path);
+        return NO;
+    }
+    if (resultingItemURL != NULL)
+        *resultingItemURL = [NSURL fileURLWithPath:destination];
+    return YES;
+}
+
+- (BOOL)replaceItemAtURL:(NSURL *)originalItemURL
+           withItemAtURL:(NSURL *)newItemURL
+          backupItemName:(NSString *)backupItemName
+                 options:(NSFileManagerItemReplacementOptions)options
+        resultingItemURL:(NSURL **)resultingItemURL
+                   error:(NSError **)error {
+    if (resultingItemURL != NULL)
+        *resultingItemURL = nil;
+    if (originalItemURL == nil || ![originalItemURL isFileURL] ||
+        newItemURL == nil || ![newItemURL isFileURL]) {
+        if (error != NULL)
+            *error = _edenFMFSError(0, nil);
+        return NO;
+    }
+    NSString *destinationPath = [originalItemURL path];
+    NSString *sourcePath = [newItemURL path];
+    if (destinationPath == nil || sourcePath == nil ||
+        ![self fileExistsAtPath:destinationPath] || ![self fileExistsAtPath:sourcePath]) {
+        if (error != NULL)
+            *error = _edenFMFSError(ENOENT, destinationPath);
+        return NO;
+    }
+
+    NSString *backupPath = nil;
+    if (backupItemName != nil && [backupItemName length] > 0) {
+        backupPath = [[destinationPath stringByDeletingLastPathComponent]
+            stringByAppendingPathComponent:backupItemName];
+        if ([self fileExistsAtPath:backupPath]) {
+            [self removeItemAtPath:backupPath error:NULL];
+        }
+        if (rename([destinationPath fileSystemRepresentation], [backupPath fileSystemRepresentation]) != 0) {
+            int savedErrno = errno;
+            if (error != NULL)
+                *error = _edenFMFSError(savedErrno, destinationPath);
+            return NO;
+        }
+    }
+
+    if (rename([sourcePath fileSystemRepresentation], [destinationPath fileSystemRepresentation]) != 0) {
+        int savedErrno = errno;
+        if (backupPath != nil)
+            (void)rename([backupPath fileSystemRepresentation], [destinationPath fileSystemRepresentation]);
+        if (error != NULL)
+            *error = _edenFMFSError(savedErrno, sourcePath);
+        return NO;
+    }
+
+    if (backupPath != nil &&
+        (options & NSFileManagerItemReplacementWithoutDeletingBackupItem) == 0) {
+        [self removeItemAtPath:backupPath error:NULL];
+    }
+    if (resultingItemURL != NULL)
+        *resultingItemURL = originalItemURL;
+    return YES;
+}
 
 @end
