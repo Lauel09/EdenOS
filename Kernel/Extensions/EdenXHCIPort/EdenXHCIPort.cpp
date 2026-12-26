@@ -77,6 +77,17 @@ OSDefineMetaClassAndStructors(EdenXHCIPort, IOService);
 
 static volatile thread_t gXHCIQuietThread = THREAD_NULL;
 
+/* RAII hold of one slot's EP0 serialization lock. */
+struct EdenEp0LockGuard {
+    IOLock *lock;
+    explicit EdenEp0LockGuard(IOLock *l) : lock(l) {
+        if (lock) IOLockLock(lock);
+    }
+    ~EdenEp0LockGuard() {
+        if (lock) IOLockUnlock(lock);
+    }
+};
+
 void XHCI_Log(const char *fmt, ...)
 {
     if (gXHCIQuietThread == current_thread()) return;
@@ -346,6 +357,14 @@ bool EdenXHCIPort::start(IOService *provider)
         XHCI_Log("Failed to alloc BOT lock");
         return false;
     }
+    bzero(fEp0Locks, sizeof(fEp0Locks));
+    for (int i = 0; i < 64; i++) {
+        fEp0Locks[i] = IOLockAlloc();
+        if (!fEp0Locks[i]) {
+            XHCI_Log("Failed to alloc EP0 lock %d", i);
+            return false;
+        }
+    }
     fXferQueues = (XferEventQueue *)IOMalloc(64 * 32 * sizeof(XferEventQueue));
     if (!fXferQueues) {
         XHCI_Log("Failed to alloc transfer event queues");
@@ -535,6 +554,9 @@ void EdenXHCIPort::free()
     if (fCmdLock) { IOLockFree(fCmdLock); fCmdLock = NULL; }
     if (fEventLock) { IOLockFree(fEventLock); fEventLock = NULL; }
     if (fBotLock) { IOLockFree(fBotLock); fBotLock = NULL; }
+    for (int i = 0; i < 64; i++) {
+        if (fEp0Locks[i]) { IOLockFree(fEp0Locks[i]); fEp0Locks[i] = NULL; }
+    }
     if (fXferQueues) { IOFree(fXferQueues, 64 * 32 * sizeof(XferEventQueue)); fXferQueues = NULL; }
     if (fBARMap) { fBARMap->release(); fBARMap = NULL; }
     if (fBARDesc) { fBARDesc->release(); fBARDesc = NULL; }
@@ -2058,8 +2080,6 @@ bool EdenXHCIPort::controlTransferInternal(UInt32 slotId, UInt64 ownerToken,
     if (outStatus) *outStatus = kIOReturnError;
     if (timeoutMs == 0) timeoutMs = 1000;
     if (slotId == 0 || slotId >= 64) return false;
-    SlotResources &sr = fSlots[slotId];
-    if (!sr.ep0RingMem) return false;
 
     IOBufferMemoryDescriptor *xferMem = NULL;
     if (len > 0) {
@@ -2074,12 +2094,18 @@ bool EdenXHCIPort::controlTransferInternal(UInt32 slotId, UInt64 ownerToken,
         else bzero(xferMem->getBytesNoCopy(), len);
     }
 
+    /* Only one EP0 user per slot may touch the ring or own fXferActive[slot][1].
+     * Recovery acquires this lock only inside its CLEAR_FEATURE call, so it
+     * can never deadlock with an enclosing bulk/interrupt transfer. */
+    EdenEp0LockGuard ep0Guard(fEp0Locks[slotId]);
     if (fEventWaitLock) {
         IOLockLock(fEventWaitLock);
-        if (!slotAllowedLocked(slotId, ownerToken, requireOwner)) {
+        bool allowed = slotAllowedLocked(slotId, ownerToken, requireOwner);
+        bool hasRing = allowed && fSlots[slotId].ep0RingMem != NULL;
+        if (!allowed || !hasRing) {
             IOLockUnlock(fEventWaitLock);
             if (xferMem) xferMem->release();
-            if (outStatus) *outStatus = kIOReturnNoDevice;
+            if (!allowed && outStatus) *outStatus = kIOReturnNoDevice;
             return false;
         }
         fAbortRequested[slotId][1] = false;
@@ -2089,7 +2115,11 @@ bool EdenXHCIPort::controlTransferInternal(UInt32 slotId, UInt64 ownerToken,
         if (xferMem) xferMem->release();
         if (outStatus) *outStatus = kIOReturnNoDevice;
         return false;
+    } else if (!fSlots[slotId].ep0RingMem) {
+        if (xferMem) xferMem->release();
+        return false;
     }
+    SlotResources &sr = fSlots[slotId];
 
     clearTransferEvents(slotId, 1);
 
@@ -2326,6 +2356,7 @@ bool EdenXHCIPort::configureBulkEndpointsInternal(UInt32 slotId, UInt64 ownerTok
 {
     if (slotId == 0 || slotId >= 64) return false;
     if (inEp == 0 && outEp == 0) return false;
+    EdenEp0LockGuard ep0Guard(fEp0Locks[slotId]);
     if (fEventWaitLock) {
         IOLockLock(fEventWaitLock);
         if (!slotAllowedLocked(slotId, ownerToken, requireOwner) ||
@@ -2431,6 +2462,7 @@ bool EdenXHCIPort::configureInterruptInEndpointInternal(UInt32 slotId, UInt64 ow
                                                         UInt16 maxPkt, UInt8 interval)
 {
     if (slotId == 0 || slotId >= 64 || epNum == 0 || epNum >= 16) return false;
+    EdenEp0LockGuard ep0Guard(fEp0Locks[slotId]);
     if (fEventWaitLock) {
         IOLockLock(fEventWaitLock);
         if (!slotAllowedLocked(slotId, ownerToken, requireOwner) ||
@@ -3194,6 +3226,12 @@ bool EdenXHCIPort::recoverHaltedEndpointInternal(UInt32 slotId, UInt64 ownerToke
     UInt32 dci = (epNum == 0) ? 1U : (in ? (epNum * 2 + 1) : (epNum * 2));
     if (slotId == 0 || slotId >= kMaxSlotIds || dci == 0 || dci >= 32)
         return false;
+
+    /* EP0 recovery itself (Reset EP + Set TR Deq on DCI 1) owns the slot's
+     * EP0 lock. Recovery of another endpoint takes the lock only inside its
+     * CLEAR_FEATURE transfer below, so a recovery launched from inside an
+     * active bulk/interrupt transfer never re-enters the lock it holds. */
+    EdenEp0LockGuard ep0Guard((epNum == 0) ? fEp0Locks[slotId] : NULL);
 
     /* Claim the endpoint active for the whole recovery sequence unless an
      * enclosing transfer (bulk/interrupt) already holds it. This prevents

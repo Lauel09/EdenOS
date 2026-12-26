@@ -150,6 +150,11 @@ private:
     UInt32                fContextSize; /* 32 or 64 bytes/context */
     IOLock              * fCmdLock;
     IOLock              * fBotLock; /* serializes whole CBW/data/CSW transactions */
+    /* Per-slot lock serializing all EP0/slot-control-plane users: normal
+     * control transfers, STALL recovery's EP0 access/CLEAR_FEATURE, and
+     * endpoint configuration. Guards the EP0 ring pointers and ownership of
+     * fXferActive[slot][1]; always taken before fEventWaitLock. */
+    IOLock              * fEp0Locks[64];
 
     /* MSI-driven event ring servicing. doCommand()/waitTransferEvent() still
      * poll serviceEventRing() + IOSleep(1) themselves either way (identical
