@@ -1549,6 +1549,20 @@ static inline void _appendRectToCache(NSLayoutManager *self,NSRect rect){
            if (container == nil) {
                    return;
            }
+    if(_textBlockRectCount>0){
+     EdenTextBlockRectEntry *entries=(EdenTextBlockRectEntry *)_textBlockRects;
+     NSView *view=[container textView];
+     for(NSUInteger bi=0;bi<_textBlockRectCount;bi++){
+      EdenTextBlockRectEntry *e=&entries[bi];
+      if(!e->hasBoundsRect)
+       continue;
+      if(NSIntersectionRange(e->glyphRange,glyphRange).length==0)
+       continue;
+      NSRect frame=NSOffsetRect(e->boundsRect,origin.x,origin.y);
+      NSRange blockCharRange=[self characterRangeForGlyphRange:e->glyphRange actualGlyphRange:NULL];
+      [e->block drawBackgroundWithFrame:frame inView:view characterRange:blockCharRange layoutManager:self];
+     }
+    }
         NSRange          characterRange=[self characterRangeForGlyphRange:glyphRange actualGlyphRange:NULL];
     unsigned         location=characterRange.location;
     unsigned         limit=NSMaxRange(characterRange);
