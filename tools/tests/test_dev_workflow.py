@@ -179,6 +179,24 @@ class TestProvePr(unittest.TestCase):
             self.assertEqual(res2.returncode, 1, res2.stdout + res2.stderr)
             self.assertIn("FAIL [base-fail-proof]", res2.stdout)
 
+    def test_base_run_that_never_reached_the_test_is_no_proof(self):
+        # The temporary base worktree has no ../build, and may lack a command.
+        for cmd in ("test -f src/new.txt || { echo 'no build folder'; exit 1; }",
+                    "sh tools/new-tool.sh"):
+            with self.subTest(cmd=cmd), tempfile.TemporaryDirectory() as td:
+                repo = init_temp_repo(td)
+                (repo / "src" / "new.txt").write_text("x\n", encoding="utf-8")
+                (repo / "tools" / "new-tool.sh").write_text("exit 0\n", encoding="utf-8")
+                run_cmd(["git", "add", "."], cwd=str(repo))
+                run_cmd(["git", "commit", "-m", "change"], cwd=str(repo))
+                res = run_cmd([
+                    "sh", str(repo / "tools" / "dev" / "prove-pr.sh"),
+                    "--base", "base-ref", "--skip-format", "--skip-verify-code",
+                    "--test-cmd", cmd, "--out", str(Path(td) / "out"),
+                ], cwd=str(repo))
+                self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+                self.assertIn("FAIL [base-fail-proof]", res.stdout)
+
     def test_check_format_runs_on_committed_changes_when_nothing_staged(self):
         cf = shutil.which("clang-format")
         if cf is None:

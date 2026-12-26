@@ -505,7 +505,13 @@ elif [ -n "$TEST_CMD" ]; then
             fi
             cleanup_base_wt
 
-            if [ "$BASE_RC" -ne 0 ]; then
+            _val_msg=""
+            if [ "$BASE_RC" -ne 0 ] && ! _val_msg=$(validate_base_log "$BASE_TEST_LOG" "$HEAD_TEST_LOG" 2>&1); then
+                echo "FAIL [base-fail-proof] base run stopped (exit=$BASE_RC) without a test failure: $_val_msg; use --base-log or --exempt-base-fail ($BASE_TEST_LOG)"
+                show_log_tail "$BASE_TEST_LOG"
+                printf -- '- **base-fail-proof**: FAIL (base exit=%d without a test failure, `%s`)\n' "$BASE_RC" "$BASE_TEST_LOG" >> "$SUMMARY"
+                FAILS=$((FAILS + 1))
+            elif [ "$BASE_RC" -ne 0 ]; then
                 EFFECTIVE_BASE_LOG="$BASE_TEST_LOG"
                 echo "PASS [base-fail-proof] failed on base $BASE_REF (exit=$BASE_RC, copied_tests=$COPIED_TESTS, $BASE_TEST_LOG)"
                 printf -- '- **base-fail-proof**: PASS (base `%s`, exit=%d, copied_tests=%d, `%s`)\n' "$BASE_REF" "$BASE_RC" "$COPIED_TESTS" "$BASE_TEST_LOG" >> "$SUMMARY"
