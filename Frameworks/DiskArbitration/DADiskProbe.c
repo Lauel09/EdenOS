@@ -1166,6 +1166,7 @@ typedef struct {
     int (*statfs_fn)(const char *path, struct statfs *buf);
     bool (*resolve_mount_bsd_fn)(const char *mntfromname, const char *mntonname,
                                  char *out, size_t out_size);
+    void *(*calloc_fn)(size_t count, size_t size);
     int (*unmount_fn)(const char *dir, int flags);
     int (*rmdir_fn)(const char *path);
     CFDictionaryRef (*probe_desc_fn)(const char *bsd_name);
@@ -1186,6 +1187,7 @@ static const da_eject_unmount_ops_t kDARealOps = {
     .getfsstat_fn         = getfsstat,
     .statfs_fn            = statfs,
     .resolve_mount_bsd_fn = da_resolve_mount_bsd_name,
+    .calloc_fn            = calloc,
     .unmount_fn           = unmount,
     .rmdir_fn             = rmdir,
     .probe_desc_fn        = da_probe_disk_description,
@@ -1203,19 +1205,68 @@ void da_test_set_eject_unmount_ops(const da_eject_unmount_ops_t *ops) {
 }
 #endif
 
-static bool da_whole_disk_holds_root_in_mounts(const char *whole,
-                                               const struct statfs *fs_list,
-                                               int got,
-                                               const da_eject_unmount_ops_t *ops) {
-    if (!whole || !whole[0] || !ops) return false;
+static int32_t da_snapshot_mounts(const da_eject_unmount_ops_t *ops,
+                                  struct statfs **fs_list_out,
+                                  int *got_out,
+                                  char *status_msg,
+                                  size_t status_msg_size) {
+    *fs_list_out = NULL;
+    *got_out = 0;
+
+    if (!ops || !ops->getfsstat_fn || !ops->calloc_fn) {
+        if (status_msg) {
+            snprintf(status_msg, status_msg_size, "Cannot query mounted filesystems");
+        }
+        return kDAReturnError;
+    }
+
+    int n_fs = ops->getfsstat_fn(NULL, 0, MNT_NOWAIT);
+    if (n_fs <= 0) {
+        if (status_msg) {
+            snprintf(status_msg, status_msg_size,
+                     "Cannot identify root disk: failed to query mounted filesystems");
+        }
+        return kDAReturnError;
+    }
+
+    struct statfs *fs_list = (struct statfs *)ops->calloc_fn((size_t)n_fs, sizeof(struct statfs));
+    if (!fs_list) {
+        if (status_msg) {
+            snprintf(status_msg, status_msg_size,
+                     "Out of memory while verifying root disk");
+        }
+        return kDAReturnNoResources;
+    }
+
+    int got = ops->getfsstat_fn(fs_list, n_fs * (int)sizeof(struct statfs), MNT_NOWAIT);
+    if (got <= 0) {
+        free(fs_list);
+        if (status_msg) {
+            snprintf(status_msg, status_msg_size,
+                     "Cannot identify root disk: failed to read mounted filesystems");
+        }
+        return kDAReturnError;
+    }
+
+    *fs_list_out = fs_list;
+    *got_out = got;
+    return kDAReturnSuccess;
+}
+
+static bool da_find_root_whole_disk_in_mounts(const struct statfs *fs_list,
+                                              int got,
+                                              const da_eject_unmount_ops_t *ops,
+                                              char *root_whole_out,
+                                              size_t root_whole_size) {
+    if (!ops || !root_whole_out || root_whole_size < 8) return false;
+    root_whole_out[0] = '\0';
 
     for (int i = 0; i < got; i++) {
         if (strcmp(fs_list[i].f_mntonname, "/") == 0) {
-            char mnt_bsd[64], mw[64];
+            char mnt_bsd[64];
             if (ops->resolve_mount_bsd_fn(fs_list[i].f_mntfromname, fs_list[i].f_mntonname,
                                           mnt_bsd, sizeof(mnt_bsd)) &&
-                da_whole_disk_name(mnt_bsd, mw, sizeof(mw)) &&
-                strcmp(mw, whole) == 0) {
+                da_whole_disk_name(mnt_bsd, root_whole_out, root_whole_size)) {
                 return true;
             }
         }
@@ -1224,11 +1275,10 @@ static bool da_whole_disk_holds_root_in_mounts(const char *whole,
     struct statfs root_sf;
     memset(&root_sf, 0, sizeof(root_sf));
     if (ops->statfs_fn("/", &root_sf) == 0) {
-        char root_bsd[64], rw[64];
+        char root_bsd[64];
         if (ops->resolve_mount_bsd_fn(root_sf.f_mntfromname, "/",
                                       root_bsd, sizeof(root_bsd)) &&
-            da_whole_disk_name(root_bsd, rw, sizeof(rw)) &&
-            strcmp(rw, whole) == 0) {
+            da_whole_disk_name(root_bsd, root_whole_out, root_whole_size)) {
             return true;
         }
     }
@@ -1236,20 +1286,52 @@ static bool da_whole_disk_holds_root_in_mounts(const char *whole,
     return false;
 }
 
-static bool da_whole_disk_holds_root(const char *whole, const da_eject_unmount_ops_t *ops) {
-    int n_fs = ops->getfsstat_fn(NULL, 0, MNT_NOWAIT);
+/*
+ * Fail-closed check: returns kDAReturnSuccess ONLY if the disk holding "/"
+ * was positively identified AND is different from `whole`.
+ */
+static int32_t da_ensure_not_root_whole_disk_in_mounts(const char *whole,
+                                                       const struct statfs *fs_list,
+                                                       int got,
+                                                       const da_eject_unmount_ops_t *ops,
+                                                       const char *action_verb,
+                                                       char *status_msg,
+                                                       size_t status_msg_size) {
+    char root_whole[64];
+    if (!da_find_root_whole_disk_in_mounts(fs_list, got, ops, root_whole, sizeof(root_whole))) {
+        if (status_msg) {
+            snprintf(status_msg, status_msg_size,
+                     "Cannot identify root disk; refusing to %s %s", action_verb, whole);
+        }
+        return kDAReturnError;
+    }
+
+    if (strcmp(root_whole, whole) == 0) {
+        if (status_msg) {
+            snprintf(status_msg, status_msg_size,
+                     "Disk %s contains the root volume and cannot be %sed", whole, action_verb);
+        }
+        return kDAReturnBusy;
+    }
+
+    return kDAReturnSuccess;
+}
+
+static int32_t da_ensure_not_root_whole_disk(const char *whole,
+                                             const da_eject_unmount_ops_t *ops,
+                                             const char *action_verb,
+                                             char *status_msg,
+                                             size_t status_msg_size) {
     struct statfs *fs_list = NULL;
     int got = 0;
-    if (n_fs > 0) {
-        fs_list = (struct statfs *)calloc((size_t)n_fs, sizeof(struct statfs));
-        if (fs_list) {
-            got = ops->getfsstat_fn(fs_list, n_fs * (int)sizeof(struct statfs), MNT_NOWAIT);
-            if (got < 0) got = 0;
-        }
+    int32_t snap_rc = da_snapshot_mounts(ops, &fs_list, &got, status_msg, status_msg_size);
+    if (snap_rc != kDAReturnSuccess) {
+        return snap_rc;
     }
-    bool is_root = da_whole_disk_holds_root_in_mounts(whole, fs_list, got, ops);
+    int32_t rc = da_ensure_not_root_whole_disk_in_mounts(whole, fs_list, got, ops,
+                                                         action_verb, status_msg, status_msg_size);
     free(fs_list);
-    return is_root;
+    return rc;
 }
 
 static int32_t unmount_single_partition_ops(const char *bsd_name,
@@ -1258,15 +1340,28 @@ static int32_t unmount_single_partition_ops(const char *bsd_name,
                                             size_t status_msg_size,
                                             const da_eject_unmount_ops_t *ops) {
     int n_fs = ops->getfsstat_fn(NULL, 0, MNT_NOWAIT);
-    if (n_fs <= 0) {
+    if (n_fs < 0) {
+        if (status_msg) {
+            snprintf(status_msg, status_msg_size, "Failed to query mounted filesystems");
+        }
+        return kDAReturnError;
+    }
+    if (n_fs == 0) {
         if (status_msg) snprintf(status_msg, status_msg_size, "Disk %s is not mounted", bsd_name);
         return kDAReturnNotMounted;
     }
 
-    struct statfs *fs_list = (struct statfs *)calloc((size_t)n_fs, sizeof(struct statfs));
+    struct statfs *fs_list = (struct statfs *)ops->calloc_fn((size_t)n_fs, sizeof(struct statfs));
     if (!fs_list) return kDAReturnNoResources;
 
     int got = ops->getfsstat_fn(fs_list, n_fs * (int)sizeof(struct statfs), MNT_NOWAIT);
+    if (got < 0) {
+        free(fs_list);
+        if (status_msg) {
+            snprintf(status_msg, status_msg_size, "Failed to read mounted filesystems");
+        }
+        return kDAReturnError;
+    }
     char mnt_path[PATH_MAX] = "";
     for (int i = 0; i < got; i++) {
         char mnt_bsd[64];
@@ -1323,24 +1418,19 @@ static int32_t da_perform_unmount_ops(const char *bsd_name_in,
     if ((options & kDADiskUnmountOptionWhole) || da_is_whole_disk_name(bsd_name)) {
         char whole[64];
         da_whole_disk_name(bsd_name, whole, sizeof(whole));
-        int n_fs = ops->getfsstat_fn(NULL, 0, MNT_NOWAIT);
         struct statfs *fs_list = NULL;
         int got = 0;
-        if (n_fs > 0) {
-            fs_list = (struct statfs *)calloc((size_t)n_fs, sizeof(struct statfs));
-            if (!fs_list) return kDAReturnNoResources;
-            got = ops->getfsstat_fn(fs_list, n_fs * (int)sizeof(struct statfs), MNT_NOWAIT);
-            if (got < 0) got = 0;
+        int32_t snap_rc = da_snapshot_mounts(ops, &fs_list, &got, status_msg, status_msg_size);
+        if (snap_rc != kDAReturnSuccess) {
+            return snap_rc;
         }
 
-        /* Refuse the disk that holds / BEFORE unmounting any of its volumes. */
-        if (da_whole_disk_holds_root_in_mounts(whole, fs_list, got, ops)) {
+        /* Fail closed: refuse if / cannot be identified or lives on `whole` BEFORE unmounting anything. */
+        int32_t root_rc = da_ensure_not_root_whole_disk_in_mounts(
+            whole, fs_list, got, ops, "unmount", status_msg, status_msg_size);
+        if (root_rc != kDAReturnSuccess) {
             free(fs_list);
-            if (status_msg) {
-                snprintf(status_msg, status_msg_size,
-                         "Disk %s contains the root volume and cannot be unmounted", whole);
-            }
-            return kDAReturnBusy;
+            return root_rc;
         }
 
         for (int i = 0; i < got; i++) {
@@ -1391,13 +1481,10 @@ int32_t da_perform_eject(const char *bsd_name_in,
     bool is_ejectable = (CFDictionaryGetValue(desc, kDADiskDescriptionMediaEjectableKey) == kCFBooleanTrue);
     CFRelease(desc);
 
-    /* Refuse the disk that holds / before unmounting any of its volumes. */
-    if (da_whole_disk_holds_root(whole, ops)) {
-        if (status_msg) {
-            snprintf(status_msg, status_msg_size,
-                     "Disk %s contains the root volume and cannot be ejected", whole);
-        }
-        return kDAReturnBusy;
+    /* Fail closed: refuse if / cannot be identified or lives on `whole` BEFORE unmounting anything. */
+    int32_t root_rc = da_ensure_not_root_whole_disk(whole, ops, "eject", status_msg, status_msg_size);
+    if (root_rc != kDAReturnSuccess) {
+        return root_rc;
     }
 
     if (!is_ejectable) {

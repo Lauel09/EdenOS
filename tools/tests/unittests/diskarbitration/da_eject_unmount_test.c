@@ -36,6 +36,11 @@ typedef struct {
     bool root_statfs_ok;
     struct statfs root_statfs;
 
+    bool fail_getfsstat_count;
+    bool fail_getfsstat_fill;
+    bool fail_calloc;
+    bool fail_root_resolve;
+
     bool disk_exists;
     bool disk_ejectable;
 
@@ -82,14 +87,31 @@ static void env_add_mount(const char *from, const char *on) {
 
 static int test_getfsstat(struct statfs *buf, int bufsize, int flags) {
     (void)flags;
-    if (!buf)
+    if (!buf) {
+        if (g_env.fail_getfsstat_count) {
+            errno = EIO;
+            return -1;
+        }
         return g_env.mount_count;
+    }
+    if (g_env.fail_getfsstat_fill) {
+        errno = EIO;
+        return -1;
+    }
     int cap = bufsize / (int)sizeof(struct statfs);
     int n = (g_env.mount_count < cap) ? g_env.mount_count : cap;
     for (int i = 0; i < n; i++) {
         buf[i] = g_env.mounts[i];
     }
     return n;
+}
+
+static void *test_calloc(size_t count, size_t size) {
+    if (g_env.fail_calloc) {
+        errno = ENOMEM;
+        return NULL;
+    }
+    return calloc(count, size);
 }
 
 static int test_statfs(const char *path, struct statfs *buf) {
@@ -107,8 +129,8 @@ static bool test_resolve_mount_bsd(const char *mntfromname, const char *mntonnam
         return true;
     }
     /* Simulate XNU "root_device" resolving to disk0s2 when mounted at "/" */
-    if (mntfromname && strcmp(mntfromname, "root_device") == 0 && mntonname &&
-        strcmp(mntonname, "/") == 0) {
+    if (!g_env.fail_root_resolve && mntfromname && strcmp(mntfromname, "root_device") == 0 &&
+        mntonname && strcmp(mntonname, "/") == 0) {
         snprintf(out, out_size, "disk0s2");
         return true;
     }
@@ -188,6 +210,7 @@ static const da_eject_unmount_ops_t kTestOps = {
     .getfsstat_fn = test_getfsstat,
     .statfs_fn = test_statfs,
     .resolve_mount_bsd_fn = test_resolve_mount_bsd,
+    .calloc_fn = test_calloc,
     .unmount_fn = test_unmount,
     .rmdir_fn = test_rmdir,
     .probe_desc_fn = test_probe_desc,
@@ -350,6 +373,90 @@ int main(void) {
     rc = da_perform_unmount("disk2", 0, msg, sizeof(msg));
     check("unmount_whole_valid_rc", rc == kDAReturnSuccess);
     check("unmount_whole_valid_unmounted_both", g_env.unmount_calls == 2);
+
+    /* 12. Fail closed when root disk cannot be identified (unresolvable root_device + EFI sibling) */
+    env_reset();
+    g_env.disk_ejectable = true;
+    g_env.fail_root_resolve = true;
+    env_add_mount("/dev/disk0s1", "/Volumes/EFI");
+    env_add_mount("root_device", "/");
+    msg[0] = '\0';
+    rc = da_perform_eject("disk0", 0, msg, sizeof(msg));
+    check("eject_unknown_root_refused", rc != kDAReturnSuccess);
+    check("eject_unknown_root_no_unmount", g_env.unmount_calls == 0);
+    check("eject_unknown_root_no_open_ioctl", g_env.open_calls == 0 && g_env.ioctl_calls == 0);
+    check("eject_unknown_root_msg", strstr(msg, "Cannot identify root disk") != NULL);
+
+    msg[0] = '\0';
+    rc = da_perform_unmount("disk0", 0, msg, sizeof(msg));
+    check("unmount_whole_unknown_root_refused", rc != kDAReturnSuccess);
+    check("unmount_whole_unknown_root_no_unmount", g_env.unmount_calls == 0);
+
+    /* 13. Fail closed when statfs("/") fails and "/" is absent from getfsstat */
+    env_reset();
+    g_env.disk_ejectable = true;
+    g_env.root_statfs_ok = false;
+    env_add_mount("/dev/disk0s1", "/Volumes/EFI");
+    msg[0] = '\0';
+    rc = da_perform_eject("disk0", 0, msg, sizeof(msg));
+    check("eject_statfs_fail_refused", rc != kDAReturnSuccess);
+    check("eject_statfs_fail_no_unmount_or_ioctl",
+          g_env.unmount_calls == 0 && g_env.open_calls == 0 && g_env.ioctl_calls == 0);
+
+    msg[0] = '\0';
+    rc = da_perform_unmount("disk0", 0, msg, sizeof(msg));
+    check("unmount_whole_statfs_fail_refused", rc != kDAReturnSuccess);
+    check("unmount_whole_statfs_fail_no_unmount", g_env.unmount_calls == 0);
+
+    /* 14. Fail closed when getfsstat fails on count query or fill query */
+    env_reset();
+    g_env.disk_ejectable = true;
+    g_env.fail_getfsstat_count = true;
+    env_add_mount("/dev/disk0s1", "/Volumes/EFI");
+    env_add_mount("/dev/disk0s2", "/");
+    msg[0] = '\0';
+    rc = da_perform_eject("disk0", 0, msg, sizeof(msg));
+    check("eject_getfsstat_count_fail_refused", rc != kDAReturnSuccess);
+    check("eject_getfsstat_count_fail_untouched",
+          g_env.unmount_calls == 0 && g_env.open_calls == 0 && g_env.ioctl_calls == 0);
+
+    msg[0] = '\0';
+    rc = da_perform_unmount("disk0", 0, msg, sizeof(msg));
+    check("unmount_whole_getfsstat_count_fail_refused", rc != kDAReturnSuccess);
+    check("unmount_whole_getfsstat_count_fail_untouched", g_env.unmount_calls == 0);
+
+    env_reset();
+    g_env.disk_ejectable = true;
+    g_env.fail_getfsstat_fill = true;
+    env_add_mount("/dev/disk0s1", "/Volumes/EFI");
+    env_add_mount("/dev/disk0s2", "/");
+    msg[0] = '\0';
+    rc = da_perform_eject("disk0", 0, msg, sizeof(msg));
+    check("eject_getfsstat_fill_fail_refused", rc != kDAReturnSuccess);
+    check("eject_getfsstat_fill_fail_untouched",
+          g_env.unmount_calls == 0 && g_env.open_calls == 0 && g_env.ioctl_calls == 0);
+
+    msg[0] = '\0';
+    rc = da_perform_unmount("disk0", 0, msg, sizeof(msg));
+    check("unmount_whole_getfsstat_fill_fail_refused", rc != kDAReturnSuccess);
+    check("unmount_whole_getfsstat_fill_fail_untouched", g_env.unmount_calls == 0);
+
+    /* 15. Fail closed when allocation fails */
+    env_reset();
+    g_env.disk_ejectable = true;
+    g_env.fail_calloc = true;
+    env_add_mount("/dev/disk0s1", "/Volumes/EFI");
+    env_add_mount("/dev/disk0s2", "/");
+    msg[0] = '\0';
+    rc = da_perform_eject("disk0", 0, msg, sizeof(msg));
+    check("eject_alloc_fail_rc", rc == kDAReturnNoResources);
+    check("eject_alloc_fail_untouched",
+          g_env.unmount_calls == 0 && g_env.open_calls == 0 && g_env.ioctl_calls == 0);
+
+    msg[0] = '\0';
+    rc = da_perform_unmount("disk0", 0, msg, sizeof(msg));
+    check("unmount_whole_alloc_fail_rc", rc == kDAReturnNoResources);
+    check("unmount_whole_alloc_fail_untouched", g_env.unmount_calls == 0);
 
     printf("SUMMARY: fails=%d\n", g_fails);
     return g_fails == 0 ? 0 : 1;
