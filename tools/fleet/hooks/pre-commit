@@ -197,6 +197,13 @@ if printf '%s\n' "$STAGED" | grep -qx 'Docs/fleet/APP-SCOREBOARD\.md'; then
     rm -f "$BOARD"
 fi
 
+# 12. Advisory anti-cheat & upstream-drift lint (warning-only until calibrated)
+if [ -f "$REPO_ROOT/tools/dev/anti-cheat-lint.py" ]; then
+    PY=/usr/bin/python3
+    [ -x "$PY" ] || PY=python3
+    "$PY" "$REPO_ROOT/tools/dev/anti-cheat-lint.py" --repo "$REPO_ROOT" --staged || true
+fi
+
 if [ "$FAIL" -ne 0 ]; then
     echo "PRE-COMMIT: rejected commit. Fix the issues above and re-stage." >&2
     exit 1
