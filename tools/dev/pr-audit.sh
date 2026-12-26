@@ -25,8 +25,8 @@ else
     DEFAULT_BUILD=$(CDPATH= cd -- "$REPO_ROOT/.." && pwd)/build
 fi
 
-# Ensure common user CLI locations are searchable without hardcoding any username.
-PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+# Ensure common user CLI locations are searchable without overriding caller PATH or hardcoding a username.
+PATH="$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin"
 export PATH
 
 COMMIT=""
