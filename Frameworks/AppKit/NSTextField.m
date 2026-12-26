@@ -14,6 +14,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSCursor.h>
 #import <AppKit/NSPasteboard.h>
 #import <AppKit/NSDragging.h>
+#import <AppKit/NSTableRowView.h>
+#import <AppKit/NSTableView.h>
 #import "NSKeyValueBinding/NSTextFieldBinder.h"
 #import "NSKeyValueBinding/NSObject+BindingSupport.h"
 
@@ -125,7 +127,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(BOOL)acceptsFirstResponder {
-    return YES;
+    return [self isEditable] && [self isEnabled];
 }
 
 -(BOOL)canBecomeKeyView {
@@ -246,8 +248,25 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 -(void)mouseDown:(NSEvent *)event {
    NSTextFieldCell *cell=[self selectedCell];
 
-   if(![cell isEnabled])
+   if(![cell isEnabled] || (![cell isEditable] && ![cell isSelectable])) {
+    [[self nextResponder] mouseDown:event];
     return;
+   }
+
+   NSView *ancestor = [self superview];
+   while (ancestor != nil) {
+    if ([ancestor isKindOfClass:[NSTableRowView class]]) {
+     if (![(NSTableRowView *)ancestor isSelected]) {
+      [[self nextResponder] mouseDown:event];
+      return;
+     }
+     break;
+    }
+    if ([ancestor isKindOfClass:[NSTableView class]]) {
+     break;
+    }
+    ancestor = [ancestor superview];
+   }
 
     if ([[self window] firstResponder] != self) {
         // This will create our editor if needed
