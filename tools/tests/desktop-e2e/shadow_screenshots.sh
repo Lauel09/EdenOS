@@ -118,7 +118,10 @@ MNT=""
 start_vm "$WORK/img-vk" vk
 python3 "$ROOT/tools/tests/desktop-e2e/shadow_capture.py" --minimal \
     --qmp "$WORK/qmp-vk" --serial "$WORK/serial-vk.log" --out "$WORK/vk-shots" --raw "$WORK/raw-vk"
-cp "$WORK/vk-shots/shadow-2x-active-inactive.png" "$OUT/shadow-2x-vulkan-active-inactive.png"
+for f in "$WORK/vk-shots"/*.png; do
+    [ -f "$f" ] || continue
+    cp "$f" "$OUT/shadow-2x-vulkan-$(basename "$f" | sed 's/^shadow-2x-//')"
+done
 cp "$WORK/raw-vk/shadow-2x-active-inactive.ppm" "$OUT/shadow-2x-vulkan-active-inactive.ppm"
 grep -q "SLCompositor: backend=vulkan-" "$WORK/serial-vk.log" || {
     echo "FAIL Vulkan backend did not start" >&2
