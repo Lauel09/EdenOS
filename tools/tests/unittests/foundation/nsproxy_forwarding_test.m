@@ -236,6 +236,9 @@ static void child_slow_proxy(void) {
     BOOL rNo = [p respondsToSelector:@selector(noSuchProxyInstSel)];
     BOOL kind = [p isKindOfClass:[FwdTarget class]];
     BOOL mem = [p isMemberOfClass:[FwdTarget class]];
+    /* Workaround for APP-COTEDITOR-2: @protocol(NSObject) crashes in
+     * libobjc remapProtocolRef on arm64. Restore @protocol(NSObject)
+     * once APP-COTEDITOR-2 is merged. */
     Protocol *nsObjProto = objc_getProtocol("NSObject");
     BOOL conf = (nsObjProto != NULL) && [p conformsToProtocol:nsObjProto];
     printf("SLOW=%s|%ld|%d,%d,%d,%d,%d\n", [s UTF8String], (long)sum, rYes ? 1 : 0, rNo ? 1 : 0,
