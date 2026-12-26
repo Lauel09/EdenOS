@@ -10,7 +10,7 @@ SUBDIR = IOPCIFamily IOStorageFamily IONVMEFamily IOVirtIOFamily \
 	 EdenAHCIPort IOGraphics corecrypto pthread IOHIDFamily \
 	 EdenVirtIOHID EdenXHCIPort IOUSBFamily \
 	 IONetworkingFamily EdenVirtIONet EdenVirtIOConsole IOSurface \
-	 IOAudioFamily IOVirtIOSound EdenIntelHDA IOVirtIOGPU
+	 IOAudioFamily IOVirtIOSound EdenIntelHDA EdenDRMKPI IOVirtIOGPU
 .else
 SUBDIR = AppleAPIC IOACPIFamily IOPCIFamily AppleI386PCI IOStorageFamily IONVMEFamily \
 	 IOVirtIOFamily IOVirtIOBlock IOVirtIOFS EdenFUSE IOATAFamily \
@@ -18,7 +18,7 @@ SUBDIR = AppleAPIC IOACPIFamily IOPCIFamily AppleI386PCI IOStorageFamily IONVMEF
 	 IOGraphics corecrypto pthread IOHIDFamily ApplePS2Controller \
          EdenVirtIOHID EdenXHCIPort IOUSBFamily \
 	 IONetworkingFamily EdenVirtIONet EdenVirtIOConsole IOSurface \
-	 IOAudioFamily IOVirtIOSound EdenIntelHDA IOVirtIOGPU
+	 IOAudioFamily IOVirtIOSound EdenIntelHDA EdenDRMKPI IOVirtIOGPU
 .endif
 
 # All 18 kexts must build on every host; only the prelinked cache is
