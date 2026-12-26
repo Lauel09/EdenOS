@@ -7,6 +7,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSFontManager.h>
+#import <AppKit/NSFontDescriptor.h>
 #import <AppKit/NSFontPanel.h>
 #import <AppKit/NSFont.h>
 #import <AppKit/NSFontFamily.h>
@@ -16,6 +17,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSMenuItem.h>
 #import <AppKit/NSMenu.h>
 #import <AppKit/NSRaise.h>
+
+NSString *const NSFontSetChangedNotification = @"NSFontSetChangedNotification";
 
 @implementation NSFontManager
 
@@ -577,6 +580,290 @@ static Class _fontPanelFactory;
 		valid = [self _canConvertFont: [self selectedFont] toHaveTrait: tag];
 	}
 	return valid;
+}
+
+@end
+
+static NSMutableDictionary *_EdenNamedFontCollections(void) {
+    static NSMutableDictionary *dict = nil;
+    if (dict == nil) {
+        dict = [[NSMutableDictionary alloc] init];
+    }
+    return dict;
+}
+
+static NSArray *_EdenAllAvailableFontDescriptors(void) {
+    NSArray *fontNames = [[NSFontManager sharedFontManager] availableFonts];
+    NSMutableArray *result = [NSMutableArray arrayWithCapacity:[fontNames count]];
+    for (NSString *fontName in fontNames) {
+        NSFontDescriptor *desc = [NSFontDescriptor fontDescriptorWithName:fontName size:0.0f];
+        if (desc != nil) {
+            [result addObject:desc];
+        }
+    }
+    if ([result count] == 0) {
+        NSArray *families = [[NSFontManager sharedFontManager] availableFontFamilies];
+        for (NSString *family in families) {
+            NSFontDescriptor *desc = [NSFontDescriptor fontDescriptorWithFontAttributes:
+                [NSDictionary dictionaryWithObject:family forKey:NSFontFamilyAttribute]];
+            if (desc != nil) {
+                [result addObject:desc];
+            }
+        }
+    }
+    return result;
+}
+
+static BOOL _EdenFontDescriptorMatches(NSFontDescriptor *candidate, NSFontDescriptor *query) {
+    if (candidate == nil || query == nil)
+        return NO;
+    NSString *qName = [query objectForKey:NSFontNameAttribute];
+    NSString *qFamily = [query objectForKey:NSFontFamilyAttribute];
+    NSString *cName = [candidate objectForKey:NSFontNameAttribute];
+    NSString *cFamily = [candidate objectForKey:NSFontFamilyAttribute];
+
+    if (qName != nil) {
+        if (cName != nil && [cName caseInsensitiveCompare:qName] == NSOrderedSame)
+            return YES;
+        return NO;
+    }
+    if (qFamily != nil) {
+        if (cFamily != nil && [cFamily caseInsensitiveCompare:qFamily] == NSOrderedSame)
+            return YES;
+        if (cName != nil && [[cName lowercaseString] hasPrefix:[qFamily lowercaseString]])
+            return YES;
+        return NO;
+    }
+    return YES;
+}
+
+@implementation NSFontCollection
+
+- (id)_initWithQueryDescriptors:(NSArray *)queries exclusions:(NSArray *)exclusions allAvailable:(BOOL)allAvailable {
+    self = [super init];
+    if (self != nil) {
+        _queryDescriptors = [queries copy];
+        _exclusionDescriptors = [exclusions copy];
+        _matchesAllAvailable = allAvailable;
+    }
+    return self;
+}
+
+- (void)dealloc {
+    [_queryDescriptors release];
+    [_exclusionDescriptors release];
+    [super dealloc];
+}
+
++ (NSFontCollection *)fontCollectionWithDescriptors:(NSArray *)queryDescriptors {
+    return [[[self alloc] _initWithQueryDescriptors:queryDescriptors exclusions:nil allAvailable:NO] autorelease];
+}
+
++ (NSFontCollection *)fontCollectionWithAllAvailableDescriptors {
+    return [[[self alloc] _initWithQueryDescriptors:nil exclusions:nil allAvailable:YES] autorelease];
+}
+
++ (NSFontCollection *)fontCollectionWithLocale:(NSLocale *)locale {
+    (void)locale;
+    return [self fontCollectionWithAllAvailableDescriptors];
+}
+
++ (NSFontCollection *)fontCollectionWithName:(NSFontCollectionName)name {
+    return [self fontCollectionWithName:name visibility:NSFontCollectionVisibilityProcess | NSFontCollectionVisibilityUser | NSFontCollectionVisibilityComputer];
+}
+
++ (NSFontCollection *)fontCollectionWithName:(NSFontCollectionName)name visibility:(NSFontCollectionVisibility)visibility {
+    (void)visibility;
+    if (name == nil)
+        return nil;
+    NSFontCollection *stored = [_EdenNamedFontCollections() objectForKey:name];
+    if (stored != nil)
+        return [[stored copy] autorelease];
+    if ([name isEqualToString:@"com.apple.AllFonts"] || [name isEqualToString:@"All Fonts"])
+        return [self fontCollectionWithAllAvailableDescriptors];
+    if ([name isEqualToString:@"com.apple.UserFonts"] ||
+        [name isEqualToString:@"com.apple.Favorites"] ||
+        [name isEqualToString:@"com.apple.Recents"]) {
+        return [self fontCollectionWithDescriptors:[NSArray array]];
+    }
+    return nil;
+}
+
++ (NSArray *)allFontCollectionNames {
+    NSMutableArray *names = [NSMutableArray arrayWithObjects:
+        @"com.apple.AllFonts",
+        @"com.apple.UserFonts",
+        @"com.apple.Favorites",
+        @"com.apple.Recents",
+        nil];
+    for (NSString *customName in [_EdenNamedFontCollections() allKeys]) {
+        if (![names containsObject:customName]) {
+            [names addObject:customName];
+        }
+    }
+    return names;
+}
+
++ (BOOL)showFontCollection:(NSFontCollection *)collection withName:(NSFontCollectionName)name visibility:(NSFontCollectionVisibility)visibility error:(NSError **)error {
+    (void)visibility;
+    (void)error;
+    if (collection == nil || name == nil)
+        return NO;
+    [_EdenNamedFontCollections() setObject:[[collection copy] autorelease] forKey:name];
+    return YES;
+}
+
++ (BOOL)hideFontCollectionWithName:(NSFontCollectionName)name visibility:(NSFontCollectionVisibility)visibility error:(NSError **)error {
+    (void)visibility;
+    (void)error;
+    if (name == nil)
+        return NO;
+    [_EdenNamedFontCollections() removeObjectForKey:name];
+    return YES;
+}
+
+- (id)copyWithZone:(NSZone *)zone {
+    return [[NSFontCollection allocWithZone:zone] _initWithQueryDescriptors:_queryDescriptors
+                                                                 exclusions:_exclusionDescriptors
+                                                               allAvailable:_matchesAllAvailable];
+}
+
+- (id)mutableCopyWithZone:(NSZone *)zone {
+    return [[NSMutableFontCollection allocWithZone:zone] _initWithQueryDescriptors:_queryDescriptors
+                                                                        exclusions:_exclusionDescriptors
+                                                                      allAvailable:_matchesAllAvailable];
+}
+
+- (NSArray *)queryDescriptors {
+    return _queryDescriptors;
+}
+
+- (NSArray *)exclusionDescriptors {
+    return _exclusionDescriptors;
+}
+
+- (NSArray *)matchingDescriptors {
+    return [self matchingDescriptorsWithOptions:nil];
+}
+
+- (NSArray *)matchingDescriptorsWithOptions:(NSDictionary *)options {
+    (void)options;
+    NSArray *all = _EdenAllAvailableFontDescriptors();
+    NSMutableArray *matched = [NSMutableArray array];
+
+    if (_matchesAllAvailable) {
+        [matched addObjectsFromArray:all];
+    } else if (_queryDescriptors != nil) {
+        for (NSFontDescriptor *q in _queryDescriptors) {
+            BOOL foundAny = NO;
+            for (NSFontDescriptor *cand in all) {
+                if (_EdenFontDescriptorMatches(cand, q)) {
+                    if (![matched containsObject:cand])
+                        [matched addObject:cand];
+                    foundAny = YES;
+                }
+            }
+            if (!foundAny && ([q objectForKey:NSFontNameAttribute] != nil || [q objectForKey:NSFontFamilyAttribute] != nil)) {
+                [matched addObject:q];
+            }
+        }
+    }
+
+    if (_exclusionDescriptors != nil && [_exclusionDescriptors count] > 0) {
+        NSMutableArray *filtered = [NSMutableArray arrayWithCapacity:[matched count]];
+        for (NSFontDescriptor *cand in matched) {
+            BOOL excluded = NO;
+            for (NSFontDescriptor *ex in _exclusionDescriptors) {
+                if (_EdenFontDescriptorMatches(cand, ex)) {
+                    excluded = YES;
+                    break;
+                }
+            }
+            if (!excluded)
+                [filtered addObject:cand];
+        }
+        return filtered;
+    }
+
+    return matched;
+}
+
+- (NSArray *)matchingDescriptorsForFamily:(NSString *)familyName {
+    return [self matchingDescriptorsForFamily:familyName options:nil];
+}
+
+- (NSArray *)matchingDescriptorsForFamily:(NSString *)familyName options:(NSDictionary *)options {
+    if (familyName == nil)
+        return [NSArray array];
+    NSFontDescriptor *familyQuery = [NSFontDescriptor fontDescriptorWithFontAttributes:
+        [NSDictionary dictionaryWithObject:familyName forKey:NSFontFamilyAttribute]];
+    NSArray *base = [self matchingDescriptorsWithOptions:options];
+    NSMutableArray *result = [NSMutableArray array];
+    for (NSFontDescriptor *cand in base) {
+        if (_EdenFontDescriptorMatches(cand, familyQuery)) {
+            [result addObject:cand];
+        }
+    }
+    return result;
+}
+
+@end
+
+@implementation NSMutableFontCollection
+
++ (NSMutableFontCollection *)fontCollectionWithDescriptors:(NSArray *)queryDescriptors {
+    return [[[self alloc] _initWithQueryDescriptors:queryDescriptors exclusions:nil allAvailable:NO] autorelease];
+}
+
++ (NSMutableFontCollection *)fontCollectionWithAllAvailableDescriptors {
+    return [[[self alloc] _initWithQueryDescriptors:nil exclusions:nil allAvailable:YES] autorelease];
+}
+
++ (NSMutableFontCollection *)fontCollectionWithLocale:(NSLocale *)locale {
+    (void)locale;
+    return [self fontCollectionWithAllAvailableDescriptors];
+}
+
++ (NSMutableFontCollection *)fontCollectionWithName:(NSFontCollectionName)name {
+    NSFontCollection *base = [NSFontCollection fontCollectionWithName:name];
+    return [[base mutableCopy] autorelease];
+}
+
++ (NSMutableFontCollection *)fontCollectionWithName:(NSFontCollectionName)name visibility:(NSFontCollectionVisibility)visibility {
+    NSFontCollection *base = [NSFontCollection fontCollectionWithName:name visibility:visibility];
+    return [[base mutableCopy] autorelease];
+}
+
+- (void)setQueryDescriptors:(NSArray *)descriptors {
+    NSArray *copy = [descriptors copy];
+    [_queryDescriptors release];
+    _queryDescriptors = copy;
+    _matchesAllAvailable = NO;
+}
+
+- (void)setExclusionDescriptors:(NSArray *)descriptors {
+    NSArray *copy = [descriptors copy];
+    [_exclusionDescriptors release];
+    _exclusionDescriptors = copy;
+}
+
+- (void)addQueryForDescriptors:(NSArray *)descriptors {
+    if (descriptors == nil || [descriptors count] == 0)
+        return;
+    NSMutableArray *updated = [NSMutableArray arrayWithArray:_queryDescriptors ?: [NSArray array]];
+    for (NSFontDescriptor *d in descriptors) {
+        if (![updated containsObject:d])
+            [updated addObject:d];
+    }
+    [self setQueryDescriptors:updated];
+}
+
+- (void)removeQueryForDescriptors:(NSArray *)descriptors {
+    if (descriptors == nil || _queryDescriptors == nil)
+        return;
+    NSMutableArray *updated = [NSMutableArray arrayWithArray:_queryDescriptors];
+    [updated removeObjectsInArray:descriptors];
+    [self setQueryDescriptors:updated];
 }
 
 @end

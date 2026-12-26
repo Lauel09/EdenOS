@@ -8,8 +8,21 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <Foundation/NSObject.h>
 #import <Foundation/NSGeometry.h>
+#import <AppKit/AppKitExport.h>
 
 @class NSArray, NSData, NSPasteboard, NSURL;
+
+APPKIT_EXPORT NSString *const NSImageHintInterpolation;
+APPKIT_EXPORT NSString *const NSImageFrameCount;
+APPKIT_EXPORT NSString *const NSImageCurrentFrame;
+APPKIT_EXPORT NSString *const NSImageCurrentFrameDuration;
+
+APPKIT_EXPORT NSString *const NSImageNameAddTemplate;
+APPKIT_EXPORT NSString *const NSImageNameRemoveTemplate;
+APPKIT_EXPORT NSString *const NSImageNameLockLockedTemplate;
+APPKIT_EXPORT NSString *const NSImageNameLockUnlockedTemplate;
+APPKIT_EXPORT NSString *const NSImageNameMenuOnStateTemplate;
+APPKIT_EXPORT NSString *const NSImageNameFollowLinkFreestandingTemplate;
 
 @interface NSImageRep : NSObject <NSCopying> {
     NSSize _size;

@@ -69,6 +69,7 @@ typedef NSString *NSPasteboardReadingOptionKey;
 
 APPKIT_EXPORT NSPasteboardName const NSPasteboardNameDrag;
 APPKIT_EXPORT NSPasteboardName const NSPasteboardNameFind;
+APPKIT_EXPORT NSPasteboardName const NSPasteboardNameFont;
 APPKIT_EXPORT NSPasteboardName const NSPasteboardNameGeneral;
 APPKIT_EXPORT NSPasteboardReadingOptionKey const NSPasteboardURLReadingFileURLsOnlyKey;
 

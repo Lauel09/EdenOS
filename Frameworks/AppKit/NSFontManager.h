@@ -7,8 +7,11 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <Foundation/Foundation.h>
+#import <AppKit/AppKitExport.h>
 
 @class NSFont, NSFontDescriptor, NSFontPanel;
+
+APPKIT_EXPORT NSString *const NSFontSetChangedNotification;
 
 typedef unsigned NSFontTraitMask;
 
@@ -115,4 +118,52 @@ enum {
 
 @interface NSObject (NSFontManager_delegate)
 - (BOOL)fontManager:sender willIncludeFont:(NSString *)fontName;
+@end
+
+typedef NSString *NSFontCollectionName;
+typedef NSString *NSFontCollectionMatchingOptionKey;
+
+typedef NS_OPTIONS(NSUInteger, NSFontCollectionVisibility) {
+    NSFontCollectionVisibilityProcess = (1UL << 0),
+    NSFontCollectionVisibilityUser = (1UL << 1),
+    NSFontCollectionVisibilityComputer = (1UL << 2),
+};
+
+@interface NSFontCollection : NSObject <NSCopying, NSMutableCopying> {
+    NSArray *_queryDescriptors;
+    NSArray *_exclusionDescriptors;
+    BOOL _matchesAllAvailable;
+}
+
++ (NSFontCollection *)fontCollectionWithDescriptors:(NSArray *)queryDescriptors;
++ (NSFontCollection *)fontCollectionWithAllAvailableDescriptors;
++ (NSFontCollection *)fontCollectionWithLocale:(NSLocale *)locale;
++ (NSFontCollection *)fontCollectionWithName:(NSFontCollectionName)name;
++ (NSFontCollection *)fontCollectionWithName:(NSFontCollectionName)name visibility:(NSFontCollectionVisibility)visibility;
++ (NSArray *)allFontCollectionNames;
++ (BOOL)showFontCollection:(NSFontCollection *)collection withName:(NSFontCollectionName)name visibility:(NSFontCollectionVisibility)visibility error:(NSError **)error;
++ (BOOL)hideFontCollectionWithName:(NSFontCollectionName)name visibility:(NSFontCollectionVisibility)visibility error:(NSError **)error;
+
+- (NSArray *)queryDescriptors;
+- (NSArray *)exclusionDescriptors;
+- (NSArray *)matchingDescriptors;
+- (NSArray *)matchingDescriptorsWithOptions:(NSDictionary *)options;
+- (NSArray *)matchingDescriptorsForFamily:(NSString *)familyName;
+- (NSArray *)matchingDescriptorsForFamily:(NSString *)familyName options:(NSDictionary *)options;
+
+@end
+
+@interface NSMutableFontCollection : NSFontCollection
+
++ (NSMutableFontCollection *)fontCollectionWithDescriptors:(NSArray *)queryDescriptors;
++ (NSMutableFontCollection *)fontCollectionWithAllAvailableDescriptors;
++ (NSMutableFontCollection *)fontCollectionWithLocale:(NSLocale *)locale;
++ (NSMutableFontCollection *)fontCollectionWithName:(NSFontCollectionName)name;
++ (NSMutableFontCollection *)fontCollectionWithName:(NSFontCollectionName)name visibility:(NSFontCollectionVisibility)visibility;
+
+- (void)setQueryDescriptors:(NSArray *)descriptors;
+- (void)setExclusionDescriptors:(NSArray *)descriptors;
+- (void)addQueryForDescriptors:(NSArray *)descriptors;
+- (void)removeQueryForDescriptors:(NSArray *)descriptors;
+
 @end
