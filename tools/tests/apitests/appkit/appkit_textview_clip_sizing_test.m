@@ -334,6 +334,111 @@ int main(void) {
                   "case7_field_editor_clamps_to_max_260");
         }
 
+        /* Case 8: setFrameSize lowers minSize and raises maxSize (height and width) */
+        {
+            /* 8a: 300x200 -> setFrameSize 300x100 lowers minSize; grow to 300x400 + sizeToFit ->
+             * 300x100 */
+            NSTextView *tv = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+            [tv setFont:font];
+            [tv setString:@"Short"];
+            [tv setFrameSize:NSMakeSize(300, 100)];
+            NSSize min1 = [tv minSize];
+            [[tv layoutManager] ensureLayoutForTextContainer:[tv textContainer]];
+            [tv sizeToFit];
+            NSSize fit1 = [tv frame].size;
+            printf("case8a shrink 300x100: min=%.2fx%.2f fit=%.2fx%.2f\n", min1.width, min1.height,
+                   fit1.width, fit1.height);
+            check(fabs(min1.width - 300.0) < 0.5 && fabs(min1.height - 100.0) < 0.5,
+                  "case8a_setframesize_lowers_min_height");
+            check(fabs(fit1.width - 300.0) < 0.5 && fabs(fit1.height - 100.0) < 0.5,
+                  "case8a_sizetofit_keeps_300x100");
+
+            [tv setFrameSize:NSMakeSize(300, 400)];
+            [[tv layoutManager] ensureLayoutForTextContainer:[tv textContainer]];
+            [tv sizeToFit];
+            NSSize fit2 = [tv frame].size;
+            printf("case8a grow 300x400 then sizeToFit: fit=%.2fx%.2f\n", fit2.width, fit2.height);
+            check(fabs(fit2.width - 300.0) < 0.5 && fabs(fit2.height - 100.0) < 0.5,
+                  "case8a_grow_then_sizetofit_returns_to_300x100");
+
+            /* 8b: zero frame -> setFrameSize 300x200 keeps minSize 0x0, maxSize 300x1e7 */
+            NSTextView *tv0 = [[NSTextView alloc] initWithFrame:NSZeroRect];
+            [tv0 setFont:font];
+            [tv0 setString:@"Short"];
+            [tv0 setFrameSize:NSMakeSize(300, 200)];
+            NSSize min0 = [tv0 minSize];
+            NSSize max0 = [tv0 maxSize];
+            [[tv0 layoutManager] ensureLayoutForTextContainer:[tv0 textContainer]];
+            [tv0 sizeToFit];
+            NSSize fit0 = [tv0 frame].size;
+            printf("case8b zero->300x200: min=%.2fx%.2f max=%.2fx%.2f fit=%.2fx%.2f\n", min0.width,
+                   min0.height, max0.width, max0.height, fit0.width, fit0.height);
+            check(fabs(min0.width) < 0.5 && fabs(min0.height) < 0.5, "case8b_zero_keeps_min_0x0");
+            check(fabs(max0.width - 300.0) < 0.5 && max0.height >= 1e6,
+                  "case8b_zero_raises_max_width_to_300");
+            check(fabs(fit0.width - 300.0) < 0.5 && fit0.height >= 10.0 && fit0.height <= 25.0,
+                  "case8b_zero_sizetofit_one_line");
+
+            /* 8c: width shrink/grow with horizontallyResizable = NO */
+            NSTextView *tvW0 = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+            [tvW0 setFont:font];
+            [tvW0 setString:@"Short"];
+            [tvW0 setFrameSize:NSMakeSize(150, 200)];
+            NSSize minW0 = [tvW0 minSize];
+            [tvW0 setFrameSize:NSMakeSize(450, 200)];
+            NSSize maxW0 = [tvW0 maxSize];
+            [[tvW0 layoutManager] ensureLayoutForTextContainer:[tvW0 textContainer]];
+            [tvW0 sizeToFit];
+            NSSize fitW0 = [tvW0 frame].size;
+            printf("case8c hRes=NO: min=%.2fx%.2f max=%.2fx%.2f fit=%.2fx%.2f\n", minW0.width,
+                   minW0.height, maxW0.width, maxW0.height, fitW0.width, fitW0.height);
+            check(fabs(minW0.width - 150.0) < 0.5 && fabs(minW0.height - 200.0) < 0.5,
+                  "case8c_hres_no_shrink_lowers_min_width");
+            check(fabs(maxW0.width - 450.0) < 0.5, "case8c_hres_no_grow_raises_max_width");
+            check(fabs(fitW0.width - 450.0) < 0.5 && fabs(fitW0.height - 200.0) < 0.5,
+                  "case8c_hres_no_sizetofit_keeps_450x200");
+
+            /* 8d: width shrink/grow with horizontallyResizable = YES */
+            NSTextView *tvW1 = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+            [tvW1 setHorizontallyResizable:YES];
+            [tvW1 setFont:font];
+            [tvW1 setString:@"Short"];
+            [tvW1 setFrameSize:NSMakeSize(150, 200)];
+            NSSize minW1 = [tvW1 minSize];
+            [tvW1 setFrameSize:NSMakeSize(450, 200)];
+            NSSize maxW1 = [tvW1 maxSize];
+            [[tvW1 layoutManager] ensureLayoutForTextContainer:[tvW1 textContainer]];
+            [tvW1 sizeToFit];
+            NSSize fitW1 = [tvW1 frame].size;
+            printf("case8d hRes=YES: min=%.2fx%.2f max=%.2fx%.2f fit=%.2fx%.2f\n", minW1.width,
+                   minW1.height, maxW1.width, maxW1.height, fitW1.width, fitW1.height);
+            check(fabs(minW1.width - 150.0) < 0.5 && fabs(minW1.height - 200.0) < 0.5,
+                  "case8d_hres_yes_shrink_lowers_min_width");
+            check(fabs(maxW1.width - 450.0) < 0.5, "case8d_hres_yes_grow_raises_max_width");
+            check(fabs(fitW1.width - 150.0) < 0.5 && fabs(fitW1.height - 200.0) < 0.5,
+                  "case8d_hres_yes_sizetofit_clamps_to_min_150");
+
+            /* 8e: zero frame -> setFrameSize 300x200 with horizontallyResizable = YES */
+            NSTextView *tv0h = [[NSTextView alloc] initWithFrame:NSZeroRect];
+            [tv0h setHorizontallyResizable:YES];
+            [tv0h setFont:font];
+            [tv0h setString:@"Short"];
+            [tv0h setFrameSize:NSMakeSize(300, 200)];
+            NSSize min0h = [tv0h minSize];
+            NSSize max0h = [tv0h maxSize];
+            [[tv0h layoutManager] ensureLayoutForTextContainer:[tv0h textContainer]];
+            [tv0h sizeToFit];
+            NSSize fit0h = [tv0h frame].size;
+            printf("case8e zero->300x200 hRes=YES: min=%.2fx%.2f max=%.2fx%.2f fit=%.2fx%.2f\n",
+                   min0h.width, min0h.height, max0h.width, max0h.height, fit0h.width, fit0h.height);
+            check(fabs(min0h.width) < 0.5 && fabs(min0h.height) < 0.5,
+                  "case8e_zero_hres_yes_keeps_min_0x0");
+            check(fabs(max0h.width - 300.0) < 0.5, "case8e_zero_hres_yes_raises_max_width_300");
+            check(fit0h.width > 10.0 && fit0h.width < 100.0 && fit0h.height >= 10.0 &&
+                      fit0h.height <= 25.0,
+                  "case8e_zero_hres_yes_sizetofit_fits_text");
+        }
+
         printf("SUMMARY appkit_textview_clip_sizing_test fails=%d\n", g_fails);
         printf("FAILS=%d\n", g_fails);
         printf("APPKIT-TEXTVIEW-CLIP-SIZING-PROBE-DONE\n");

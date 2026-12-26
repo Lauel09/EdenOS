@@ -2668,9 +2668,13 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 }
 
 -(void)setFrameSize:(NSSize)size {
-    if(![self isHorizontallyResizable] && size.width>_maxSize.width)
+    if(size.width<_minSize.width)
+        _minSize.width=size.width;
+    if(size.height<_minSize.height)
+        _minSize.height=size.height;
+    if(size.width>_maxSize.width)
         _maxSize.width=size.width;
-    if(![self isVerticallyResizable] && size.height>_maxSize.height)
+    if(size.height>_maxSize.height)
         _maxSize.height=size.height;
     [super setFrameSize:size];
     [self _configureTextContainerSize];

@@ -461,4 +461,31 @@ rc_mach_rcv_port_set_msg(mach_port_t port_set, mach_msg_header_t *inline_buf, si
     return MACH_RCV_TOO_LARGE;
 }
 
+/* Select the faulting thread index from a task_threads() snapshot.
+ * Priority:
+ *   1. Thread whose Mach thread_id matches kcdata TASK_CRASHINFO_CRASHED_THREADID
+ *      (crashed_tid != 0).
+ *   2. Thread whose Mach port matches the EXC_CORPSE_NOTIFY thread_port.
+ *   3. Thread 0 if any threads exist, otherwise -1.
+ */
+static inline int32_t rc_select_faulting_thread(const uint64_t *tids, const mach_port_t *ports,
+                                                uint32_t nthreads, uint64_t crashed_tid,
+                                                mach_port_t thread_port) {
+    if (crashed_tid != 0 && tids != NULL) {
+        for (uint32_t t = 0; t < nthreads; t++) {
+            if (tids[t] == crashed_tid) {
+                return (int32_t)t;
+            }
+        }
+    }
+    if (MACH_PORT_VALID(thread_port) && ports != NULL) {
+        for (uint32_t t = 0; t < nthreads; t++) {
+            if (ports[t] == thread_port) {
+                return (int32_t)t;
+            }
+        }
+    }
+    return nthreads > 0 ? 0 : -1;
+}
+
 #endif /* REPORTCRASH_MACH_H */
