@@ -375,7 +375,12 @@ typedef struct {
 #define USB_HUB_FEAT_PORT_RESET        4
 #define USB_HUB_FEAT_PORT_POWER        8
 #define USB_HUB_FEAT_C_PORT_CONNECTION 16
+#define USB_HUB_FEAT_C_PORT_ENABLE     17
+#define USB_HUB_FEAT_C_PORT_SUSPEND    18
+#define USB_HUB_FEAT_C_PORT_OVER_CURRENT 19
 #define USB_HUB_FEAT_C_PORT_RESET      20
+#define USB_HUB_FEAT_C_PORT_LINK_STATE 22
+#define USB_HUB_FEAT_C_PORT_CONFIG_ERROR 23
 #define USB_HUB_FEAT_C_BH_PORT_RESET   29 /* SS hub: warm-reset change */
 
 /* GET_PORT_STATUS's 4-byte reply: wPortStatus | (wPortChange << 16). Only

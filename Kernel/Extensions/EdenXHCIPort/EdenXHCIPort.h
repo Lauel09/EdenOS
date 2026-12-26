@@ -138,6 +138,27 @@ private:
         TRBInfo                    tdTrbs[64];
     };
 
+    /* One addressed USB hub and its status-change endpoint.  Hub class
+     * control requests still go through controlTransfer() (and therefore the
+     * slot's EP0 lock); this state only tracks the interrupt endpoint and port
+     * topology so hub port connects/disconnects are event-driven. */
+    struct HubController {
+        bool                       valid;
+        UInt32                     slotId;
+        UInt8                      rootPort;   /* 0-based root hub port */
+        UInt32                     routeString;
+        UInt8                      numPorts;
+        UInt8                      intrEp;
+        UInt16                     intrMaxPkt;
+        UInt8                      intrInterval;
+        bool                       superSpeed;
+        UInt8                      depth;
+        UInt8                      parentHubSlot; /* 0 = root-attached */
+        UInt8                      parentPort;    /* 1-based hub port */
+        IOBufferMemoryDescriptor * statusBuf;
+    };
+    HubController fHubs[64];
+
     IOPCIDevice        * fProvider;
     IOMemoryDescriptor * fBARDesc;
     IOMemoryMap         * fBARMap;
@@ -200,6 +221,16 @@ private:
     static void hotplugThread(void *arg, wait_result_t);
     void hotplugLoop();
     void handleRootPortDisconnect(UInt32 port0based, UInt32 portsc);
+    bool tearDownSlot(UInt32 slot);
+    bool serviceHubOnce(UInt32 hubSlotId, UInt32 waitMs);
+    bool handleHubPortChange(UInt32 hubSlotId, UInt8 port1based, bool superSpeed);
+    bool registerHub(UInt32 slotId, UInt32 rootPort0based, UInt32 routeString,
+                     UInt8 numPorts, bool superSpeed, UInt8 intrEp,
+                     UInt16 intrMaxPkt, UInt8 intrInterval, UInt8 depth);
+    void clearHub(UInt32 slotId);
+    void clearHubPortChanges(UInt32 hubSlotId, UInt8 port1based, bool superSpeed,
+                             UInt32 changeBits);
+    bool slotIsUnderHubPort(UInt32 slot, UInt32 hubSlotId, UInt8 port1based);
 
     /* DCBAA: array of 64-bit device-context pointers, index by slot ID (0 unused). */
     IOBufferMemoryDescriptor * fDCBAAMem;
@@ -281,6 +312,9 @@ private:
     };
     SlotResources fSlots[64]; /* index by slot ID, 0 unused */
     UInt8 fSlotRootPort[64];  /* 0-based root hub port for each slot */
+    UInt8 fSlotParentHub[64];  /* enclosing hub slot, 0 if root-attached */
+    UInt8 fSlotParentPort[64]; /* 1-based port on fSlotParentHub, 0 if root */
+    UInt32 fSlotRouteString[64];
     OrphanedDmaNode * fControllerOrphanedDma;
 
     MSCDevice fMSC[16];

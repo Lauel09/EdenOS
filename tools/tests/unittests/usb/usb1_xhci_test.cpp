@@ -21,6 +21,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -97,8 +98,11 @@ struct TestRig {
     bool ok = false;
 
     explicit TestRig(uint16_t btIntrMaxPkt = 16, bool enableHid = true, bool enableBulkOnly = false,
-                     bool enableMsc = false)
-        : sim(btIntrMaxPkt, enableHid, enableBulkOnly, enableMsc) {
+                     bool enableMsc = false, bool enableHub = false,
+                     std::function<void(XHCISim &)> hubSetup = nullptr)
+        : sim(btIntrMaxPkt, enableHid, enableBulkOnly, enableMsc, enableHub) {
+        if (hubSetup)
+            hubSetup(sim);
         gActiveSim = &sim;
         HostDmaSetHooks(dmaAllocThunk, dmaFreeThunk);
 
@@ -2161,6 +2165,12 @@ struct Usb1XhciTestAccess {
         return cleared;
     }
 
+    static bool bulkTransferForTest(EdenXHCIPort *port, uint32_t slot, uint8_t ep, bool in,
+                                    IOBufferMemoryDescriptor *mem, uint32_t len, uint32_t timeoutMs,
+                                    uint32_t *doneOut, IOReturn *statusOut) {
+        return port->bulkTransfer(slot, ep, in, mem, len, timeoutMs, doneOut, statusOut);
+    }
+
     /* Call the private interruptTransfer directly with an explicit timeout so
      * the test can hold an Interrupt-IN transfer in flight across an unplug
      * (IOUSBPipe::Read rejects a non-zero timeout for interrupt pipes). */
@@ -2848,6 +2858,326 @@ static __attribute__((noinline)) void test_r13_unplug_control_and_stall_recovery
     }
 }
 
+static bool waitPortRouteGone(XHCISim &sim, uint8_t port, uint32_t route, int timeoutMs) {
+    int64_t deadline = nowMs() + timeoutMs;
+    while (nowMs() < deadline) {
+        if (sim.slotIdForPortRoute(port, route) == 0)
+            return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return sim.slotIdForPortRoute(port, route) == 0;
+}
+
+static bool waitPortRouteSlot(XHCISim &sim, uint8_t port, uint32_t route, uint32_t *slotOut,
+                              int timeoutMs) {
+    int64_t deadline = nowMs() + timeoutMs;
+    while (nowMs() < deadline) {
+        uint32_t slot = sim.slotIdForPortRoute(port, route);
+        if (slot != 0) {
+            if (slotOut)
+                *slotOut = slot;
+            return true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return false;
+}
+
+static bool waitDiskForRoute(TestRig &rig, uint8_t port, uint32_t route, uint32_t *slotOut,
+                             EdenXHCIMassStorageDisk **diskOut, EdenXHCIMassStorageDisk *exclude,
+                             int timeoutMs) {
+    int64_t deadline = nowMs() + timeoutMs;
+    while (nowMs() < deadline) {
+        uint32_t slot = rig.sim.slotIdForPortRoute(port, route);
+        if (slot != 0) {
+            EdenXHCIMassStorageDisk *disk = nullptr;
+            if (Usb1XhciTestAccess::diskIndexForSlot(rig.port, slot, &disk, exclude) >= 0 &&
+                disk != nullptr) {
+                if (slotOut)
+                    *slotOut = slot;
+                if (diskOut)
+                    *diskOut = disk;
+                return true;
+            }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return false;
+}
+
+static bool waitMscCleared(EdenXHCIPort *port, uint32_t slot, EdenXHCIMassStorageDisk *oldDisk,
+                           int timeoutMs) {
+    int64_t deadline = nowMs() + timeoutMs;
+    while (nowMs() < deadline) {
+        if (Usb1XhciTestAccess::mscSlotCleared(port, slot, oldDisk))
+            return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return Usb1XhciTestAccess::mscSlotCleared(port, slot, oldDisk);
+}
+
+static bool diskRead512(EdenXHCIMassStorageDisk *disk) {
+    IOBufferMemoryDescriptor *buf = IOBufferMemoryDescriptor::withCapacity(512, kIODirectionIn);
+    if (!buf)
+        return false;
+    DiskIOCapture cap;
+    IOStorageCompletion comp{};
+    comp.target = &cap;
+    comp.action = &diskIoCallback;
+    comp.parameter = &cap;
+    IOReturn ret = disk->doAsyncReadWrite(buf, 0, 1, nullptr, &comp);
+    bool ok = (ret == kIOReturnSuccess && cap.called && cap.status == kIOReturnSuccess &&
+               cap.actual == 512);
+    buf->release();
+    return ok;
+}
+
+/* ============================================================================
+ * R14: Nested hub status-change endpoint detects child disconnect/connect.
+ * ============================================================================ */
+static __attribute__((noinline)) void test_r14_nested_hub_hotplug() {
+    printf("=== TEST R14: Nested hub status-change connect/disconnect ===\n");
+    TestRig rig(16, false, false, false, true, [](XHCISim &s) {
+        s.hubAttachHub(0, 3, 4); /* root hub port 3 -> nested hub (route 0x3) */
+        s.hubAttachMsc(0x3, 1);  /* nested hub port 1 -> disk (route 0x13) */
+    });
+    CHECK(rig.ok, "R14 rig init failed");
+    if (!rig.ok)
+        return;
+
+    uint32_t rootHub = rig.sim.slotIdForPortRoute(3, 0);
+    uint32_t nestedHub = rig.sim.slotIdForPortRoute(3, 0x3);
+    uint32_t oldSlot = rig.sim.slotIdForPortRoute(3, 0x13);
+    CHECK(rootHub != 0 && nestedHub != 0 && oldSlot != 0,
+          "R14 nested hub topology not enumerated (root=%u nested=%u disk=%u)", rootHub, nestedHub,
+          oldSlot);
+    if (!rootHub || !nestedHub || !oldSlot)
+        return;
+
+    EdenXHCIMassStorageDisk *oldDisk = nullptr;
+    int oldIdx = Usb1XhciTestAccess::diskIndexForSlot(rig.port, oldSlot, &oldDisk);
+    CHECK(oldIdx >= 0 && oldDisk != nullptr, "R14 disk behind nested hub not published");
+    if (!oldDisk)
+        return;
+    oldDisk->retain();
+    CHECK(diskRead512(oldDisk), "R14 disk behind nested hub read failed before unplug");
+    CHECK(rig.sim.waitUntilInFlight(nestedHub, 3, 1500),
+          "R14 nested hub status-change endpoint was not armed");
+
+    /* Idle: the driver must wait on the status-change endpoint, not poll
+     * GET_PORT_STATUS for hub ports. */
+    uint32_t before = rig.sim.hubPortStatusRequestCount();
+    std::this_thread::sleep_for(std::chrono::milliseconds(700));
+    uint32_t after = rig.sim.hubPortStatusRequestCount();
+    CHECK(after == before, "R14 hub port status polled while idle (%u -> %u)", before, after);
+
+    rig.sim.hubSetConnected(0x3, 1, false);
+    CHECK(waitPortRouteGone(rig.sim, 3, 0x13, 5000),
+          "R14 nested hub port disconnect not detected (disk slot still enabled)");
+    CHECK(waitMscCleared(rig.port, oldSlot, oldDisk, 3000),
+          "R14 nested hub disk nub not cleared on disconnect");
+    CHECK(rig.sim.slotIdForPortRoute(3, 0) == rootHub, "R14 root hub slot lost after child unplug");
+    CHECK(rig.sim.slotIdForPortRoute(3, 0x3) == nestedHub,
+          "R14 nested hub slot lost after its child unplugged");
+
+    rig.sim.hubSetConnected(0x3, 1, true);
+    uint32_t newSlot = 0;
+    EdenXHCIMassStorageDisk *newDisk = nullptr;
+    CHECK(waitDiskForRoute(rig, 3, 0x13, &newSlot, &newDisk, oldDisk, 6000),
+          "R14 reconnect on nested hub port not detected");
+    if (newDisk) {
+        CHECK(newSlot != 0 && newSlot != 0x13, "R14 nested hub disk slot not assigned");
+        CHECK(newSlot == oldSlot, "R14 nested hub replay used slot %u, expected freed slot %u",
+              newSlot, oldSlot);
+        CHECK(diskRead512(newDisk), "R14 reconnected nested hub disk read failed");
+    }
+    CHECK(Usb1XhciTestAccess::xferActive(rig.port, nestedHub, 3) ||
+              rig.sim.waitUntilInFlight(nestedHub, 3, 1500),
+          "R14 nested hub status-change endpoint not re-armed after reconnect");
+    CHECK(rig.sim.dmaAfterFreeCount() == 0, "R14 DMA-after-free count=%u",
+          rig.sim.dmaAfterFreeCount());
+    oldDisk->release();
+}
+
+/* ============================================================================
+ * R15: Two disks on one hub: removing one tears down only that slot and the
+ *      other disk keeps working.
+ * ============================================================================ */
+static __attribute__((noinline)) void test_r15_two_disks_one_hub() {
+    printf("=== TEST R15: Two disks on one hub; remove only one ===\n");
+    TestRig rig(16, false, false, false, true, [](XHCISim &s) {
+        s.hubAttachMsc(0, 1); /* root hub port 1 -> disk A (route 0x1) */
+        s.hubAttachMsc(0, 2); /* root hub port 2 -> disk B (route 0x2) */
+    });
+    CHECK(rig.ok, "R15 rig init failed");
+    if (!rig.ok)
+        return;
+
+    uint32_t rootHub = rig.sim.slotIdForPortRoute(3, 0);
+    uint32_t slotA = 0, slotB = 0;
+    EdenXHCIMassStorageDisk *diskA = nullptr, *diskB = nullptr;
+    bool haveA = waitDiskForRoute(rig, 3, 0x1, &slotA, &diskA, nullptr, 2000);
+    bool haveB = waitDiskForRoute(rig, 3, 0x2, &slotB, &diskB, nullptr, 2000);
+    CHECK(rootHub != 0 && haveA && haveB, "R15 hub topology incomplete (hub=%u A=%d/%u B=%d/%u)",
+          rootHub, (int)haveA, slotA, (int)haveB, slotB);
+    if (!rootHub || !haveA || !haveB)
+        return;
+    diskA->retain();
+    diskB->retain();
+    CHECK(slotA != slotB, "R15 both disks share slot %u", slotA);
+    CHECK(diskRead512(diskA) && diskRead512(diskB), "R15 initial disk reads failed");
+
+    rig.sim.hubSetConnected(0, 1, false);
+    CHECK(waitPortRouteGone(rig.sim, 3, 0x1, 5000), "R15 disk A disconnect not detected");
+    CHECK(waitMscCleared(rig.port, slotA, diskA, 3000), "R15 disk A nub not cleared");
+    CHECK(rig.sim.slotIdForPortRoute(3, 0x2) == slotB,
+          "R15 disk B slot changed/removed when disk A unplugged (got %u want %u)",
+          rig.sim.slotIdForPortRoute(3, 0x2), slotB);
+    CHECK(Usb1XhciTestAccess::diskIndexForSlot(rig.port, slotB, &diskB) >= 0,
+          "R15 disk B nub lost when disk A unplugged");
+    CHECK(diskRead512(diskB), "R15 disk B read failed after disk A unplugged");
+
+    rig.sim.hubSetConnected(0, 1, true);
+    uint32_t newSlotA = 0;
+    EdenXHCIMassStorageDisk *newDiskA = nullptr;
+    CHECK(waitDiskForRoute(rig, 3, 0x1, &newSlotA, &newDiskA, diskA, 6000),
+          "R15 disk A reconnect not detected");
+    if (newDiskA) {
+        CHECK(newSlotA == slotA, "R15 disk A reuse got slot %u want %u", newSlotA, slotA);
+        CHECK(diskRead512(newDiskA), "R15 disk A read failed after reconnect");
+    }
+    CHECK(rig.sim.slotIdForPortRoute(3, 0x2) == slotB,
+          "R15 disk B slot changed after disk A reconnect");
+    CHECK(diskRead512(diskB), "R15 disk B read failed after disk A reconnect");
+    CHECK(rig.sim.slotIdForPortRoute(3, 0) == rootHub, "R15 hub slot changed");
+    CHECK(rig.sim.dmaAfterFreeCount() == 0, "R15 DMA-after-free count=%u",
+          rig.sim.dmaAfterFreeCount());
+    diskA->release();
+    diskB->release();
+}
+
+/* ============================================================================
+ * R16: Whole hub removed while a disk behind it has an in-flight transfer.
+ * ============================================================================ */
+static __attribute__((noinline)) void test_r16_hub_removed_with_busy_disk() {
+    printf("=== TEST R16: Whole hub removed while disk behind it is busy ===\n");
+
+    /* R16a: root port disconnect removes hub and disk subtree together. */
+    {
+        TestRig rig(16, false, false, false, true, [](XHCISim &s) { s.hubAttachMsc(0, 1); });
+        CHECK(rig.ok, "R16a rig init failed");
+        if (!rig.ok)
+            return;
+
+        uint32_t rootHub = rig.sim.slotIdForPortRoute(3, 0);
+        uint32_t diskSlot = 0;
+        EdenXHCIMassStorageDisk *disk = nullptr;
+        bool have = waitDiskForRoute(rig, 3, 0x1, &diskSlot, &disk, nullptr, 2000);
+        CHECK(rootHub != 0 && have, "R16a hub topology incomplete (hub=%u disk=%u)", rootHub,
+              diskSlot);
+        if (!rootHub || !have)
+            return;
+        disk->retain();
+
+        XHCISimReply held;
+        held.data = makePattern(512, 0x41);
+        held.holdUntilReleased = true;
+        rig.sim.enqueueReply(diskSlot, 3, held);
+
+        IOBufferMemoryDescriptor *buf = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
+            kernel_task, kIOMemoryPhysicallyContiguous | kIODirectionInOut, 512,
+            0xFFFFFFFFFFFFFFFFULL);
+        std::atomic<IOReturn> status{kIOReturnError};
+        std::atomic<bool> okResult{true};
+        std::thread reader([&]() {
+            UInt32 done = 0;
+            IOReturn st = kIOReturnError;
+            bool ok = Usb1XhciTestAccess::bulkTransferForTest(rig.port, diskSlot, 1, true, buf, 512,
+                                                              5000, &done, &st);
+            okResult.store(ok);
+            status.store(st);
+        });
+        CHECK(rig.sim.waitUntilInFlight(diskSlot, 3, 1500),
+              "R16a disk transfer never in flight behind hub");
+
+        rig.sim.clearPortCCS(3);
+        reader.join();
+        CHECK(!okResult.load() && status.load() == kIOReturnAborted,
+              "R16a busy disk transfer returned ok=%d status=0x%x (want aborted)",
+              (int)okResult.load(), status.load());
+        CHECK(waitPortRouteGone(rig.sim, 3, 0, 5000), "R16a hub slot not removed");
+        CHECK(waitPortRouteGone(rig.sim, 3, 0x1, 5000), "R16a disk slot behind hub not removed");
+        CHECK(waitMscCleared(rig.port, diskSlot, disk, 3000),
+              "R16a disk behind hub not cleared from fMSC/fDiskNubs");
+        CHECK(rig.sim.dmaAfterFreeCount() == 0, "R16a DMA-after-free count=%u",
+              rig.sim.dmaAfterFreeCount());
+        buf->release();
+        disk->release();
+    }
+
+    /* R16b: nested hub removed from its parent hub port while its child disk
+     * is busy tears down the whole nested subtree, leaving the parent hub. */
+    {
+        TestRig rig(16, false, false, false, true, [](XHCISim &s) {
+            s.hubAttachHub(0, 2, 4); /* root hub port 2 -> nested hub (route 0x2) */
+            s.hubAttachMsc(0x2, 1);  /* nested hub port 1 -> disk (route 0x12) */
+        });
+        CHECK(rig.ok, "R16b rig init failed");
+        if (!rig.ok)
+            return;
+
+        uint32_t rootHub = rig.sim.slotIdForPortRoute(3, 0);
+        uint32_t nestedHub = rig.sim.slotIdForPortRoute(3, 0x2);
+        uint32_t diskSlot = 0;
+        EdenXHCIMassStorageDisk *disk = nullptr;
+        bool have = waitDiskForRoute(rig, 3, 0x12, &diskSlot, &disk, nullptr, 2000);
+        CHECK(rootHub != 0 && nestedHub != 0 && have,
+              "R16b nested topology incomplete (hub=%u nested=%u disk=%u)", rootHub, nestedHub,
+              diskSlot);
+        if (!rootHub || !nestedHub || !have)
+            return;
+        disk->retain();
+
+        XHCISimReply held;
+        held.data = makePattern(512, 0x42);
+        held.holdUntilReleased = true;
+        rig.sim.enqueueReply(diskSlot, 3, held);
+
+        IOBufferMemoryDescriptor *buf = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
+            kernel_task, kIOMemoryPhysicallyContiguous | kIODirectionInOut, 512,
+            0xFFFFFFFFFFFFFFFFULL);
+        std::atomic<IOReturn> status{kIOReturnError};
+        std::atomic<bool> okResult{true};
+        std::thread reader([&]() {
+            UInt32 done = 0;
+            IOReturn st = kIOReturnError;
+            bool ok = Usb1XhciTestAccess::bulkTransferForTest(rig.port, diskSlot, 1, true, buf, 512,
+                                                              5000, &done, &st);
+            okResult.store(ok);
+            status.store(st);
+        });
+        CHECK(rig.sim.waitUntilInFlight(diskSlot, 3, 1500),
+              "R16b nested disk transfer never in flight");
+
+        rig.sim.hubSetConnected(0, 2, false);
+        reader.join();
+        CHECK(!okResult.load() && status.load() == kIOReturnAborted,
+              "R16b busy nested disk transfer returned ok=%d status=0x%x (want aborted)",
+              (int)okResult.load(), status.load());
+        CHECK(waitPortRouteGone(rig.sim, 3, 0x2, 5000), "R16b nested hub slot not removed");
+        CHECK(waitPortRouteGone(rig.sim, 3, 0x12, 5000),
+              "R16b disk slot behind nested hub not removed");
+        CHECK(waitMscCleared(rig.port, diskSlot, disk, 3000),
+              "R16b nested disk not cleared from fMSC/fDiskNubs");
+        CHECK(rig.sim.slotIdForPortRoute(3, 0) == rootHub,
+              "R16b parent hub removed when nested hub unplugged");
+        CHECK(rig.sim.dmaAfterFreeCount() == 0, "R16b DMA-after-free count=%u",
+              rig.sim.dmaAfterFreeCount());
+        buf->release();
+        disk->release();
+    }
+}
+
 int main(int argc, char **argv) {
     if (getenv("USB1_VERBOSE"))
         gHostVerboseLog = true;
@@ -2891,6 +3221,12 @@ int main(int argc, char **argv) {
         test_r12_control_and_stall_recovery_serialize();
     if (which == "r13" || which == "all")
         test_r13_unplug_control_and_stall_recovery();
+    if (which == "r14" || which == "all")
+        test_r14_nested_hub_hotplug();
+    if (which == "r15" || which == "all")
+        test_r15_two_disks_one_hub();
+    if (which == "r16" || which == "all")
+        test_r16_hub_removed_with_busy_disk();
 
     if (gFailures == 0) {
         printf("RESULT [%s]: PASS (0 failures)\n", which.c_str());

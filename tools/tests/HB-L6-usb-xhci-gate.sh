@@ -1,26 +1,29 @@
 #!/bin/bash
 # SPDX-License-Identifier: MPL-2.0
-# HB-L6-usb-xhci-gate.sh -- Dual-arch (arm64 + amd64) cold-boot USB 3.0 xHCI + USB HID + USB Mass Storage gate.
+# HB-L6-usb-xhci-gate.sh -- Dual-arch (arm64 + amd64) cold-boot USB 3.0 xHCI + USB HID + USB Hub + USB Mass Storage gate.
 #
 # Boots QEMU with:
 #   -device qemu-xhci,id=xhci
 #   -device usb-kbd,bus=xhci.0
 #   -device usb-tablet,bus=xhci.0
+#   -device usb-hub,bus=xhci.0,port=4,id=hub0
 #   -drive if=none,id=usbstick,file=...,format=raw
-#   -device usb-storage,bus=xhci.0,drive=usbstick
-#   QMP blockdev-add node usbstick2 (raw second image, attached on demand)
+#   -device usb-storage,bus=xhci.0,port=4.1,drive=usbstick
+#   QMP blockdev-add node usbstick2 (raw second image, attached at hub port 4.2)
 #
 # Proves on both arm64 and amd64:
-#   (a) xHCI controller initializes and enumerates all 3 USB devices cleanly.
+#   (a) xHCI controller initializes and enumerates the hub, HID devices, and
+#       the USB mass-storage stick behind the hub.
 #   (b) USB mass-storage stick mounts, passes 256 KB write/fsync/F_FULLFSYNC
 #       SHA-256 roundtrip across unmount/remount, and unmounts cleanly.
 #   (c) USB keyboard & tablet register as live IOHIDEventService HID services.
-#   (d) Hot-removing the USB disk via QMP while the raw device is being read
-#       tears down the slot cleanly with no kernel panic or hang, the old
-#       /dev/disk node goes away, and a second disk with different size and
-#       contents appears intact and unchanged by a write through the old fd.
-#   (e) 20 further unplug/replug cycles keep publishing the disk (fMSC[] has
-#       only 16 entries).
+#   (d) Hot-removing the USB disk behind the hub via QMP while the raw device
+#       is being read tears down the slot cleanly (hub status-change endpoint)
+#       with no kernel panic or hang, the old /dev/disk node goes away, and a
+#       second disk with different size and contents appears intact and
+#       unchanged by a write through the old fd.
+#   (e) 20 further unplug/replug cycles on the hub keep publishing the disk
+#       (fMSC[] has only 16 entries).
 # Usage: tools/tests/HB-L6-usb-xhci-gate.sh [--arch arm64|amd64|both]
 set -euo pipefail
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
@@ -202,7 +205,7 @@ PYUSB2
     local run_img="$adir/run-root.img"
     rm -f "$run_img"
     cp -c "$img" "$run_img" 2>/dev/null || cp "$img" "$run_img"
-    echo "=== [$arch] Booting cold QEMU with qemu-xhci + usb-kbd + usb-tablet + usb-storage ==="
+    echo "=== [$arch] Booting cold QEMU with qemu-xhci + usb-kbd + usb-tablet + usb-hub + usb-storage ==="
     /usr/bin/python3 -u - "$arch" "$adir/serial.log" "$adir/qemu.log" "$timeout_s" \
         "$fw" "$run_img" "$usb_img" "$usb2_img" "$usb2_size" "$usb2_sha" "$SMP" << 'PYEOF'
 import json, os, re, select, socket, subprocess, sys, time
@@ -226,8 +229,9 @@ if arch == "arm64":
         "-device", "qemu-xhci,id=xhci",
         "-device", "usb-kbd,bus=xhci.0",
         "-device", "usb-tablet,bus=xhci.0",
+        "-device", "usb-hub,bus=xhci.0,port=4,id=hub0",
         "-drive", f"if=none,id=usbstick,file={usb_img},format=raw",
-        "-device", "usb-storage,bus=xhci.0,drive=usbstick,id=usbstickdev",
+        "-device", "usb-storage,bus=xhci.0,port=4.1,drive=usbstick,id=usbstickdev",
         "-qmp", f"unix:{qmp_sock},server=on,wait=off",
         "-device", "virtio-rng-device",
         "-display", "none", "-serial", "stdio", "-monitor", "none", "-no-reboot",
@@ -242,8 +246,9 @@ else:
         "-device", "qemu-xhci,id=xhci",
         "-device", "usb-kbd,bus=xhci.0",
         "-device", "usb-tablet,bus=xhci.0",
+        "-device", "usb-hub,bus=xhci.0,port=4,id=hub0",
         "-drive", f"if=none,id=usbstick,file={usb_img},format=raw",
-        "-device", "usb-storage,bus=xhci.0,drive=usbstick,id=usbstickdev",
+        "-device", "usb-storage,bus=xhci.0,port=4.1,drive=usbstick,id=usbstickdev",
         "-qmp", f"unix:{qmp_sock},server=on,wait=off",
         "-device", "virtio-rng-pci",
         "-display", "none", "-serial", "stdio", "-monitor", "none", "-no-reboot", "-no-shutdown",
@@ -336,7 +341,8 @@ class QMP:
                 return msg["return"]
 
 def qmp_add_second(qmp, dev_id):
-    args = {"driver": "usb-storage", "bus": "xhci.0", "drive": "usbstick2", "id": dev_id}
+    args = {"driver": "usb-storage", "bus": "xhci.0", "port": "4.2",
+            "drive": "usbstick2", "id": dev_id}
     last = None
     for _ in range(40):
         try:
@@ -519,8 +525,10 @@ PYEOF
     check_pat "XHCI-PROBE: SECOND-DISK-UNCHANGED-PASS"       "second disk unchanged by old-fd write"
     check_pat "XHCI-PROBE: SECOND-DISK-PASS"                 "second hot-added disk verified"
     check_pat "XHCI-PROBE: REPLUG-ALL-PASS cycles=20"        "20 unplug/replug cycles passed"
-    check_pat "\\[EdenXHCIPort\\] hotplug: Port [0-9]+ disconnected" "USB hotplug disconnect handled"
-    check_pat "\\[EdenXHCIPort\\] hotplug: Port [0-9]+ removed slot=" "USB disk slot torn down on hotplug"
+    check_pat "\\[EdenXHCIPort\\] slot [0-9]+: .*hub, [0-9]+ downstream ports" "USB hub enumerated"
+    check_pat "\\[EdenXHCIPort\\] hub slot=[0-9]+: status-change endpoint armed" "hub status-change endpoint armed"
+    check_pat "\\[EdenXHCIPort\\] hotplug: Hub slot=[0-9]+ port=[0-9]+ disconnected" "USB hub-port disconnect handled"
+    check_pat "\\[EdenXHCIPort\\] hotplug: Hub slot=[0-9]+ port=[0-9]+ removed slot=" "USB disk slot torn down on hub disconnect"
     check_pat "HB-L6-USB-XHCI-PROBE: PASS"                   "Guest probe overall PASS"
 
     local replug_passes
@@ -532,6 +540,15 @@ PYEOF
         fail=$((fail + 1))
     fi
 
+    local hub_events
+    hub_events=$(grep -acE "\\[EdenXHCIPort\\] hub slot=[0-9]+: port change bitmap=" "$adir/serial.log" || true)
+    if [ "$hub_events" -ge 40 ]; then
+        echo "  [PASS] [$arch] hub status-change endpoint events observed (count=$hub_events)"
+    else
+        echo "  [FAIL] [$arch] expected >=40 hub status-change events, got $hub_events"
+        fail=$((fail + 1))
+    fi
+
     if grep -aqE "panic\(|Kernel Panic|Kernel panic|Debugger called:" "$adir/serial.log"; then
         echo "  [FAIL] [$arch] kernel panic detected"
         fail=$((fail + 1))
@@ -540,7 +557,7 @@ PYEOF
     fi
 
     echo "=== [$arch] Key serial lines ==="
-    grep -aE "\\[EdenXHCIPort\\] (start complete|slot [0-9]+ |usbdisk[0-9]+ init|hotplug:)|EdenXHCIHID:|IOUSBCompositeDriver:|XHCI-PROBE:|HB-L6-USB-XHCI-PROBE:" "$adir/serial.log" | head -n 140 || true
+    grep -aE "\\[EdenXHCIPort\\] (start complete|slot [0-9]+ |usbdisk[0-9]+ init|hub slot|hotplug:)|EdenXHCIHID:|IOUSBCompositeDriver:|XHCI-PROBE:|HB-L6-USB-XHCI-PROBE:" "$adir/serial.log" | head -n 160 || true
 
     return "$fail"
 }
