@@ -21,6 +21,9 @@ APPKIT-nsresponder-gesture | tools/tests/apitests/appkit/nsresponder_gesture_tes
 APPKIT-nsview-touch-types | tools/tests/apitests/appkit/nsview_touch_types_test.m | AppKit Foundation | 120
 APPKIT-nsapplication-appmodal | tools/tests/apitests/appkit/nsapplication_appmodal_test.m | AppKit Foundation | 120
 APPKIT-x8664-link | tools/tests/apitests/appkit/appkit_x8664_link_test.m | AppKit Foundation | 120
+APPKIT-nstextblock-layout | tools/tests/apitests/appkit/appkit_nstextblock_layout_test.m | AppKit Foundation CoreGraphics | 120
+APPKIT-nstexttable-layout | tools/tests/apitests/appkit/appkit_nstexttable_layout_test.m | AppKit Foundation CoreGraphics | 120
+APPKIT-nsgraphicscontext-bitmap-scale | tools/tests/apitests/appkit/appkit_nsgraphicscontext_bitmap_scale_test.m | AppKit Foundation CoreGraphics | 120
 FND-nsprocessinfo | tools/tests/apitests/foundation/nsprocessinfo_test.m | Foundation | 120
 FND-nsoperationqueue-qos | tools/tests/apitests/foundation/nsoperationqueue_qos_test.m | Foundation | 120
 FND-nsprocessinfo-argv | tools/tests/apitests/foundation/nsprocessinfo_argv_test.m | Foundation | 120
