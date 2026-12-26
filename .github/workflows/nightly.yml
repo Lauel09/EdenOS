@@ -4,21 +4,28 @@ name: Nightly from scratch
 # ../build directory with no build cache (SHA-256 verified prebuilt toolchain
 # and upstream dependency archives are downloaded as normal).
 #
+# Prebuilt toolchain scope:
+#   clean-build downloads the pinned prebuilt toolchain (b15bff5, which
+#   predates the ld64 fixes 17d7a2a14 and 2d1a09f52). This workflow does NOT
+#   rebuild or test the current Developer/ toolchain.
+#
 # Jobs:
 #   check-changes - Computes the architecture matrix and stops scheduled runs
 #                   early when main has not changed since the last successful
 #                   arm64 + amd64 clean build.
 #   clean-build   - Clean macOS builds for arm64 and amd64 (replaces the
-#                   previous x86_64-only macbuild.sh job; the broken Linux
-#                   clean-build leg is deferred to the Linux build track).
+#                   previous x86_64-only macbuild.sh job; the Linux
+#                   clean-build leg was removed and nothing replaces it yet).
 #   pipeline      - Portable image + QEMU boot self-test (kept; runs when
 #                   clean-build succeeds, skipped when a scheduled run stops
 #                   early).
 #   gui           - Legacy macOS real-image GUI gate (kept; opt-in via
 #                   workflow_dispatch input run_gui=true so it does not run
 #                   on scheduled runs or standard clean-build dispatches).
-#   report        - Opens or updates a tracking issue when clean-build,
-#                   pipeline, or gui fails on scheduled runs or main.
+#   report        - Opens or updates a tracking issue when check-changes,
+#                   clean-build, pipeline, or gui fails, times out, or is
+#                   cancelled by a timeout on scheduled runs or main (does not
+#                   file an issue for a normal skip or a manual cancel).
 
 on:
   # Runs nightly at 04:00 UTC; check-changes skips the build when main has not
@@ -42,6 +49,9 @@ on:
 
 permissions:
   contents: read
+
+env:
+  TOOLCHAIN_REV: b15bff5
 
 concurrency:
   group: nightly-${{ github.ref }}
@@ -236,12 +246,141 @@ jobs:
           echo "/opt/homebrew/bin" >> "$GITHUB_PATH"
           echo "/opt/homebrew/opt/make/libexec/gnubin" >> "$GITHUB_PATH"
 
+      - name: Check Developer/ commits since pinned toolchain
+        id: toolchain_drift
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.sha }}
+          TOOLCHAIN_REV: ${{ env.TOOLCHAIN_REV }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+
+          repo = os.environ["REPO"]
+          head_sha = os.environ["HEAD_SHA"]
+          pinned = os.environ["TOOLCHAIN_REV"]
+          token = os.environ.get("GH_TOKEN", "")
+          out_path = os.path.join(os.environ["RUNNER_TEMP"], "toolchain-drift.json")
+
+          def api_get(path):
+              url = f"https://api.github.com/{path}"
+              req = urllib.request.Request(
+                  url,
+                  headers={
+                      "Accept": "application/vnd.github+json",
+                      "User-Agent": "edenos-nightly-workflow",
+                      "X-GitHub-Api-Version": "2022-11-28",
+                      **({"Authorization": f"Bearer {token}"} if token else {}),
+                  },
+              )
+              with urllib.request.urlopen(req, timeout=30) as resp:
+                  return json.loads(resp.read().decode("utf-8"))
+
+          result = {
+              "pinned_rev": pinned,
+              "head_sha": head_sha,
+              "merge_base": None,
+              "commits": [],
+              "truncated": False,
+              "error": None,
+          }
+
+          try:
+              cmp_data = api_get(
+                  f"repos/{repo}/compare/{urllib.parse.quote(pinned)}...{urllib.parse.quote(head_sha)}"
+              )
+              merge_base = (cmp_data.get("merge_base_commit") or {}).get("sha")
+              result["merge_base"] = merge_base
+              if not merge_base:
+                  raise RuntimeError("compare response did not include merge_base_commit")
+
+              base_commits = api_get(
+                  f"repos/{repo}/commits?sha={urllib.parse.quote(merge_base)}&path=Developer&per_page=100"
+              )
+              base_shas = {c["sha"] for c in base_commits if isinstance(c, dict) and c.get("sha")}
+              base_shas.add(merge_base)
+
+              newer = []
+              seen = set()
+              found_base = (head_sha == merge_base)
+              for page in range(1, 11):
+                  if found_base:
+                      break
+                  batch = api_get(
+                      f"repos/{repo}/commits?sha={urllib.parse.quote(head_sha)}"
+                      f"&path=Developer&per_page=100&page={page}"
+                  )
+                  if not batch:
+                      break
+                  for c in batch:
+                      sha = c.get("sha", "")
+                      if sha in base_shas:
+                          found_base = True
+                          break
+                      if not sha or sha in seen:
+                          continue
+                      seen.add(sha)
+                      msg = (c.get("commit") or {}).get("message", "")
+                      subject = msg.splitlines()[0].strip() if msg else ""
+                      date = ((c.get("commit") or {}).get("committer") or {}).get("date", "")
+                      newer.append({
+                          "sha": sha,
+                          "short": sha[:9],
+                          "subject": subject,
+                          "date": date,
+                          "url": c.get("html_url", ""),
+                      })
+                  if len(batch) < 100:
+                      break
+
+              if not found_base and newer:
+                  result["truncated"] = True
+              result["commits"] = newer
+          except Exception as exc:
+              result["error"] = str(exc)
+
+          with open(out_path, "w", encoding="utf-8") as fh:
+              json.dump(result, fh, indent=2)
+
+          print(
+              f"Note: nightly downloads prebuilt toolchain {pinned} and does not "
+              "rebuild or test the current Developer/ toolchain."
+          )
+          if result["error"]:
+              print(
+                  f"::warning::Could not list Developer/ commits since prebuilt "
+                  f"toolchain {pinned}: {result['error']}"
+              )
+              sys.exit(0)
+
+          commits = result["commits"]
+          if commits:
+              print(f"Commits touching Developer/ since {pinned} ({len(commits)}):")
+              for item in commits:
+                  print(f"  - {item['short']} {item['subject']} ({item['date']})")
+              short_list = ", ".join(item["short"] for item in commits[:10])
+              extra = f" (+{len(commits) - 10} more)" if len(commits) > 10 else ""
+              print(
+                  f"::warning::Prebuilt toolchain {pinned} predates {len(commits)} "
+                  f"commit(s) touching Developer/ ({short_list}{extra}). "
+                  "Nightly does not rebuild or test the current Developer/ toolchain."
+              )
+          else:
+              print(f"No commits touch Developer/ since {pinned}.")
+          PY
+
       - name: Remove any previous build tree and fetch prebuilt toolchain
         run: |
           t0=$(date +%s)
           rm -rf ../build
           mkdir -p ../build "$RUNNER_TEMP/stage-logs"
-          sh tools/fetch-toolchain.sh --rev b15bff5
+          sh tools/fetch-toolchain.sh --rev "$TOOLCHAIN_REV"
           echo "toolchain_s=$(($(date +%s) - t0))" | tee -a "$RUNNER_TEMP/timings.txt"
 
       - name: Configure CMake (${{ matrix.preset }})
@@ -543,6 +682,7 @@ jobs:
             ${{ runner.temp }}/stage-logs/*.log
             ${{ runner.temp }}/timings.txt
             ${{ runner.temp }}/skipped-targets.json
+            ${{ runner.temp }}/toolchain-drift.json
             ${{ runner.temp }}/sui-neg.log
           if-no-files-found: warn
           retention-days: 14
@@ -612,18 +752,51 @@ jobs:
               with open(timings_path, "r", encoding="utf-8") as fh:
                   timings = [line.strip() for line in fh if line.strip()]
 
+          drift_path = os.path.join(runner_temp, "toolchain-drift.json")
+          drift = None
+          if os.path.isfile(drift_path):
+              with open(drift_path, "r", encoding="utf-8") as fh:
+                  drift = json.load(fh)
+          pinned_rev = (drift or {}).get("pinned_rev") or os.environ.get("TOOLCHAIN_REV", "b15bff5")
+
           lines = [
               f"## Clean build ({arch}) — {'PASSED' if overall == 0 else 'FAILED'}",
               "",
               f"- Commit: `{head_sha[:12]}`",
               f"- Elapsed: `{elapsed}s`",
               "- Build cache: disabled (`../build` wiped, `ccache` disabled; SHA-256 verified prebuilt archives enabled)",
+              f"- Prebuilt toolchain: `{pinned_rev}` (**nightly does not rebuild or test the current `Developer/` toolchain**)",
+              "",
+              "### Prebuilt toolchain scope",
+              "",
+              f"This job downloads prebuilt toolchain `{pinned_rev}` and does **not** rebuild or test the current `Developer/` toolchain.",
+          ]
+
+          if drift is None:
+              lines.append("- `Developer/` commit check did not run.")
+          elif drift.get("error"):
+              lines.append(
+                  f"- Warning: could not query `Developer/` commits since `{pinned_rev}` (`{drift['error']}`)."
+              )
+          elif drift.get("commits"):
+              commits = drift["commits"]
+              lines.append(
+                  f"- **Warning:** `{len(commits)}` commit(s) touch `Developer/` since `{pinned_rev}`:"
+              )
+              for item in commits:
+                  lines.append(f"  - `{item['short']}` {item['subject']}")
+              if drift.get("truncated"):
+                  lines.append("  - *(list truncated at 1000 commits)*")
+          else:
+              lines.append(f"- No commits touch `Developer/` since `{pinned_rev}`.")
+
+          lines.extend([
               "",
               "### Allowed skipped targets",
               "",
               "| Target | Status | Detail |",
               "| --- | --- | --- |",
-          ]
+          ])
 
           default_allowed = [
               "eden-swift-core",
@@ -788,36 +961,127 @@ jobs:
 
   report:
     name: file an issue on failure
-    needs: [clean-build, pipeline, gui]
-    if: always() && (github.event_name == 'schedule' || github.ref == 'refs/heads/main') && (needs.clean-build.result == 'failure' || needs.pipeline.result == 'failure' || needs.gui.result == 'failure')
+    needs: [check-changes, clean-build, pipeline, gui]
+    # GitHub Actions reports a job timeout in needs.<job>.result as 'cancelled'
+    # (or 'failure'), never 'timed_out'. Using !cancelled() skips this job when
+    # the workflow run itself is manually cancelled, while still running when a
+    # needed job fails or hits timeout-minutes. The step below also verifies
+    # via the Actions API that any 'cancelled' job was a timeout rather than a
+    # manual cancellation before opening or commenting on an issue.
+    if: >-
+      always() && !cancelled() &&
+      (github.event_name == 'schedule' || github.ref == 'refs/heads/main') &&
+      (
+        needs.check-changes.result == 'failure' || needs.check-changes.result == 'cancelled' ||
+        needs.clean-build.result == 'failure' || needs.clean-build.result == 'cancelled' ||
+        needs.pipeline.result == 'failure' || needs.pipeline.result == 'cancelled' ||
+        needs.gui.result == 'failure' || needs.gui.result == 'cancelled'
+      )
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read
+      checks: read
       issues: write
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      - name: Open or update the nightly failure issue
+      - name: Classify failures and open or update the nightly failure issue
         env:
           GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RES_CHECK: ${{ needs.check-changes.result }}
+          RES_BUILD: ${{ needs.clean-build.result }}
+          RES_PIPE: ${{ needs.pipeline.result }}
+          RES_GUI: ${{ needs.gui.result }}
         run: |
-          set -eu
-          title="nightly: build or boot failure"
-          existing=$(gh issue list --state open --search "$title in:title" \
-            --json number --jq '.[0].number // empty')
-          body="Nightly run failed: $RUN_URL
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+          import sys
 
-          This workflow runs clean arm64 and amd64 builds from scratch without
-          build cache, then runs the portable image and boot self-test. The
-          artifact logs are attached to the run.
+          repo = os.environ["REPO"]
+          run_id = os.environ["RUN_ID"]
+          run_url = os.environ["RUN_URL"]
+          needs_map = {
+              "check-changes": os.environ["RES_CHECK"],
+              "clean-build": os.environ["RES_BUILD"],
+              "pipeline": os.environ["RES_PIPE"],
+              "gui": os.environ["RES_GUI"],
+          }
 
-          Triage order:
-          1. \`nightly-log-arm64\` / \`nightly-log-amd64\` artifacts -- which architecture and stage failed?
-          2. \`nightly-pipeline-*\` -- did image creation or QEMU boot fail?
-          3. Check the job summary for any unexpected skipped target."
-          if [ -n "$existing" ]; then
-            gh issue comment "$existing" --body "$body"
-          else
-            gh issue create --title "$title" --body "$body"
-          fi
+          def gh_api(path):
+              proc = subprocess.run(
+                  ["gh", "api", path],
+                  capture_output=True,
+                  text=True,
+                  check=True,
+              )
+              return json.loads(proc.stdout)
+
+          problems = []
+          for job in gh_api(f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100").get("jobs", []):
+              name = job.get("name", "")
+              if name == "file an issue on failure":
+                  continue
+              conclusion = job.get("conclusion")
+              if conclusion in ("failure", "timed_out"):
+                  problems.append(f"- `{name}`: `{conclusion}`")
+              elif conclusion == "cancelled":
+                  # Distinguish a job timeout from a manual cancellation using
+                  # GitHub's check-run annotations for this job.
+                  is_timeout = False
+                  try:
+                      anns = gh_api(f"repos/{repo}/check-runs/{job['id']}/annotations")
+                      for ann in anns:
+                          msg = (ann.get("message") or "").lower()
+                          if "exceeded the maximum execution time" in msg or "timed out" in msg:
+                              is_timeout = True
+                              break
+                  except Exception as exc:
+                      print(f"Warning: could not read annotations for job {job['id']}: {exc}", file=sys.stderr)
+                  if is_timeout:
+                      problems.append(f"- `{name}`: `cancelled (timeout)`")
+
+          if not problems:
+              # Fallback: if needs.<job>.result reported 'failure' even though the
+              # jobs API had not reflected a failure yet, still report it.
+              for key, val in needs_map.items():
+                  if val == "failure":
+                      problems.append(f"- `{key}`: `failure`")
+
+          if not problems:
+              print("No failed or timed-out jobs detected (skip or manual cancel); not filing an issue.")
+              sys.exit(0)
+
+          title = "nightly: build or boot failure"
+          existing = subprocess.run(
+              [
+                  "gh", "issue", "list", "--repo", repo, "--state", "open",
+                  "--search", f"{title} in:title",
+                  "--json", "number", "--jq", ".[0].number // empty",
+              ],
+              capture_output=True,
+              text=True,
+              check=True,
+          ).stdout.strip()
+
+          problem_block = "\n".join(problems)
+          body = (
+              f"Nightly run failed: {run_url}\n\n"
+              f"Affected job(s):\n{problem_block}\n\n"
+              "This workflow runs clean arm64 and amd64 builds from scratch without\n"
+              "build cache, then runs the portable image and boot self-test. The\n"
+              "artifact logs are attached to the run.\n\n"
+              "Triage order:\n"
+              "1. `nightly-log-arm64` / `nightly-log-amd64` artifacts -- which architecture and stage failed?\n"
+              "2. `nightly-pipeline-*` -- did image creation or QEMU boot fail?\n"
+              "3. Check the job summary for any unexpected skipped target."
+          )
+
+          if existing:
+              subprocess.run(["gh", "issue", "comment", existing, "--repo", repo, "--body", body], check=True)
+          else:
+              subprocess.run(["gh", "issue", "create", "--repo", repo, "--title", title, "--body", body], check=True)
+          PY
