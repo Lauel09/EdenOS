@@ -56,11 +56,11 @@ Canonical rules for all EdenOS contributors and AI agents. Subdirectory `AGENTS.
 - **PR size (mixed):**
   - **Large, long-lived track PRs** (`track/<name>` in `../tracks/<name>/EdenOS` via `sh tools/fleet/track.sh new <name>`): Intel drivers (GPU, Wi-Fi), Harmony Shell, Bluetooth, Audio, Kernel improvements, Vulkan, and work of that size.
   - **Everything else:** small PRs with one fix or feature, its test, and its parity table, from a fresh branch off `origin/main`.
-  - **Inside a large PR:** one ticket per commit series, each audited separately with `tools/dev/pr-audit.sh` (once available). Merge `origin/main` into it daily; never rebase or force-push.
+  - **Inside a large PR:** one ticket per commit series, each audited separately with `tools/dev/pr-audit.sh`. Merge `origin/main` into it daily; never rebase or force-push.
   - **Side fixes:** a small fix found while working on a large track gets its own small PR, unless it only matters to that track.
   - **Default & ownership:** if unsure, open a small PR. Only the maintainer starts a new large track. The maintainer decides every merge to `main`, large or small.
 - **Test first with real actions:** Write the test, prove it fails before the fix and passes after (keep both logs; real program, no stand-in mocks). Use the quickest test that proves it (host+headless CLI first; pointer script only for hover/drag/click/drawing). On a track branch, `--build-only` + the ticket's own test suffice per commit; the full gate runs with `main` merged before PR merge.
-- **Independent review & ticket status:** Ticket status goes `READY FOR REVIEW`, then `REVIEW PASSED` or `REVIEW FAILED` with reasons; authors never set `DONE` on their own work. Audit code diffs with `tools/dev/pr-audit.sh` (once available, cross-model fresh context) and judge screenshots separately with `render_review.py`.
+- **Independent review & ticket status:** Ticket status goes `READY FOR REVIEW`, then `REVIEW PASSED` or `REVIEW FAILED` with reasons; authors never set `DONE` on their own work. Audit code diffs with `tools/dev/pr-audit.sh` (cross-model fresh context) and judge screenshots separately with `render_review.py`.
 - **Formal PRs & visual images:** Titles use `[COMPONENT] Plain summary` (problem, change, scope, tests; no tool signatures or `Co-Authored-By`). Visual PRs are encouraged to attach before/after images to the PR; never commit images.
 
 ## Desktop UI Rules
