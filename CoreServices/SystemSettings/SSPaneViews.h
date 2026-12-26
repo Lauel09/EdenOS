@@ -17,6 +17,21 @@
 - (instancetype)initWithWidth:(CGFloat)width;
 - (void)updateLayoutForWidth:(CGFloat)width;
 - (void)rebuildUI;
+
+/* Optional in-pane tab sections (Appearance: Theme / Desktop). count <= 1: no strip. */
+- (NSUInteger)tabCount;
+- (NSString *)tabTitleAtIndex:(NSUInteger)index;
+- (NSUInteger)selectedTabIndex;
+- (void)selectTabIndex:(NSUInteger)index;
+@end
+
+/* Cross-SDK pixel-accurate aligned label (shared by panes and the grid). */
+@interface SSAlignedLabelView : NSView
+@property (nonatomic, copy) NSString *text;
+@property (nonatomic, strong) NSFont *font;
+@property (nonatomic, strong) NSColor *textColor;
+@property (nonatomic, assign) NSInteger alignMode; /* 0=left, 1=center, 2=right */
+- (void)setStringValue:(NSString *)str;
 @end
 
 @interface SSAboutPaneController : SSBasePaneController

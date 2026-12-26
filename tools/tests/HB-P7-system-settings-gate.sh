@@ -134,7 +134,12 @@ run_host_checks() {
     grep -q "^SS_GUI_SMOKE_RAPID_THEME=PASS steps=1 reentrant=1 final=1 panes=1$" "$OUT/host-smoke.log"
     grep -q "^SS_GUI_SMOKE_IDLE_CLICK_FLUSH=PASS .*unsuppressed=1$" "$OUT/host-smoke.log"
     grep -q "^SS_GUI_SMOKE_COLD_DARK_PAINT=PASS dark=1 win_app=1 unsuppressed=1 content=1$" "$OUT/host-smoke.log"
-    grep -q "^SS_GUI_SMOKE_SIDEBAR_RATIO=PASS .*right_pane=1$" "$OUT/host-smoke.log"
+    grep -q "^SS_GUI_SMOKE_GRID_HITTEST=PASS$" "$OUT/host-smoke.log"
+    grep -q "^SS_GUI_SMOKE_PAGE_FIT=PASS grid=1 pages=1$" "$OUT/host-smoke.log"
+    grep -q "^SS_GUI_SMOKE_MIN_SIZE=PASS " "$OUT/host-smoke.log"
+    grep -q "^SS_GUI_SMOKE_NAV_HISTORY=PASS .*titles=1 onscreen=1$" "$OUT/host-smoke.log"
+    grep -q "^SS_GUI_SMOKE_KEYBOARD=PASS arrows=1 return=1 escape=1 cmd_f=1$" "$OUT/host-smoke.log"
+    grep -q "^SS_GUI_SMOKE_A11Y=PASS labels=1 view_menu=1$" "$OUT/host-smoke.log"
     grep -q "^SS_GUI_SMOKE_FIRST_CLICK=PASS first_mouse=1 light_click=1 dark_click=1 no_blank_wipe=1 wipes=0$" "$OUT/host-smoke.log"
     grep -q "^SS_GUI_SMOKE_RESULT=PASS FAILS=0$" "$OUT/host-smoke.log"
 
@@ -142,7 +147,7 @@ run_host_checks() {
     /usr/bin/clang -arch arm64 -O2 -fobjc-arc -Wall -Wextra -Wno-deprecated-declarations \
         -mmacosx-version-min=11.0 -isysroot "$APPLE_SDK" \
         -I"$SS_DIR" -I"$ROOT/include" \
-        "$PROBE_SRC" "$SS_DIR/SSTheme.m" "$SS_DIR/SSBackend.m" "$SS_DIR/SSPaneViews.m" "$SS_DIR/SSAppController.m" \
+        "$PROBE_SRC" "$SS_DIR/SSTheme.m" "$SS_DIR/SSBackend.m" "$SS_DIR/SSPaneViews.m" "$SS_DIR/SSGridView.m" "$SS_DIR/SSAppController.m" \
         -framework Cocoa -framework CoreFoundation -framework CoreGraphics \
         -framework CoreAudio -framework SystemConfiguration -framework CoreWLAN \
         -framework IOKit -framework Security -framework ImageIO -framework QuartzCore \
@@ -161,7 +166,7 @@ stage_for_arch() {
     /usr/bin/clang -arch "$clang_arch" -O2 -fobjc-arc -Wall -Wextra -Wno-deprecated-declarations \
         -DEDEN_GUEST=1 -mmacosx-version-min=11.0 -isysroot "$APPLE_SDK" \
         -I"$SS_DIR" -I"$ROOT/include" \
-        "$PROBE_SRC" "$SS_DIR/SSTheme.m" "$SS_DIR/SSBackend.m" "$SS_DIR/SSPaneViews.m" "$SS_DIR/SSAppController.m" \
+        "$PROBE_SRC" "$SS_DIR/SSTheme.m" "$SS_DIR/SSBackend.m" "$SS_DIR/SSPaneViews.m" "$SS_DIR/SSGridView.m" "$SS_DIR/SSAppController.m" \
         -framework Cocoa -framework CoreFoundation -framework CoreGraphics \
         -framework CoreAudio -framework SystemConfiguration -framework CoreWLAN \
         -framework IOKit -framework Security -framework ImageIO -framework QuartzCore \
@@ -274,19 +279,23 @@ PY
 
     forbid "Zero kernel panics" "panic\(|Kernel panic|Debugger called:"
     check  "Zero ReportCrash corpses" "^CRASH_COUNT=0$"
-    check  "GUI shell window + minSize 780x540" "^SS_GUI_SMOKE_WINDOW=PASS"
+    check  "GUI shell grid window 640x495 default" "^SS_GUI_SMOKE_WINDOW=PASS"
     check  "GUI shell all 8 panes + URL scheme" "^SS_GUI_SMOKE_PANES=PASS count=8/8"
     check  "GUI shell live search filter" "^SS_GUI_SMOKE_SEARCH=PASS"
     check  "GUI shell 15s revert timer" "^SS_GUI_SMOKE_REVERT_TIMER=PASS"
-    check  "GUI shell sidebar 8-row hit-test" "^SS_GUI_SMOKE_SIDEBAR_HITTEST=PASS"
+    check  "GUI shell grid 8-tile centre+corner hit-test" "^SS_GUI_SMOKE_GRID_HITTEST=PASS"
     check  "GUI shell immediate external theme sync" "^SS_GUI_SMOKE_THEME=PASS dark_sync=1 light_sync=1"
     check  "GUI shell display scale readback" "^SS_GUI_SMOKE_DISPLAY_SCALE=PASS"
     check  "GUI shell Privacy Posture live toggle" "^SS_GUI_SMOKE_PRIVACY_POSTURE=PASS default_off=1 on_posture=1 off_posture=1$"
     check  "GUI shell rapid Light<->Dark theme stress" "^SS_GUI_SMOKE_RAPID_THEME=PASS steps=1 reentrant=1 final=1 panes=1$"
     check  "GUI shell immediate idle click flush" "^SS_GUI_SMOKE_IDLE_CLICK_FLUSH=PASS .*unsuppressed=1$"
     check  "GUI shell fresh Dark Mode cold paint" "^SS_GUI_SMOKE_COLD_DARK_PAINT=PASS dark=1 win_app=1 unsuppressed=1 content=1$"
-    check  "GUI shell 1x & 2x sidebar width ratio <=32%" "^SS_GUI_SMOKE_SIDEBAR_RATIO=PASS .*right_pane=1$"
-    check  "GUI shell 1st sidebar click Light+Dark zero-blank" "^SS_GUI_SMOKE_FIRST_CLICK=PASS first_mouse=1 light_click=1 dark_click=1 no_blank_wipe=1 wipes=0$"
+    check  "GUI shell page fit: no scrolling, on-screen" "^SS_GUI_SMOKE_PAGE_FIT=PASS grid=1 pages=1$"
+    check  "GUI shell min size fits shortest page" "^SS_GUI_SMOKE_MIN_SIZE=PASS "
+    check  "GUI shell Back/Forward/Show-All history" "^SS_GUI_SMOKE_NAV_HISTORY=PASS"
+    check  "GUI shell keyboard grid navigation" "^SS_GUI_SMOKE_KEYBOARD=PASS arrows=1 return=1 escape=1 cmd_f=1$"
+    check  "GUI shell accessibility labels + View menu" "^SS_GUI_SMOKE_A11Y=PASS labels=1 view_menu=1$"
+    check  "GUI shell 1st grid click Light+Dark zero-blank" "^SS_GUI_SMOKE_FIRST_CLICK=PASS first_mouse=1 light_click=1 dark_click=1 no_blank_wipe=1 wipes=0$"
     check  "GUI smoke exit code 0" "^GUI_SMOKE_RC=0$"
     check  "Pane 1: About sysctl/statvfs" "PASS  ABOUT_SYSCTL_STATVFS"
     check  "Pane 2: Wallpapers staged & thumbnail" "PASS  WALLPAPER_STAGED_AND_THUMBNAIL"
@@ -303,7 +312,7 @@ PY
     check  "Pane 7: Users identity" "PASS  USERS_IDENTITY"
     check  "Pane 7: Users autoLoginUser & eden-auth" "PASS  USERS_AUTOLOGIN_AND_EDEN_AUTH"
     check  "Pane 8: Privacy & Security defaults OFF" "PASS  PRIVACY_OPT_IN_DEFAULTS_OFF"
-    check  "Sidebar 8-row hit-test (1x & 2x)" "PASS  SIDEBAR_8ROW_HITTEST"
+    check  "Grid 8-tile hit-test (1x & 2x + round-trips)" "PASS  GRID_8TILE_HITTEST"
     check  "Probe overall ALL PASS" "HB-P7-SYSTEM-SETTINGS-PROBE: FAILS=0 \(ALL PASS\)"
     check  "Probe exit code 0" "^PROBE_RC=0$"
     return "$fails"

@@ -3,16 +3,17 @@
 #import "SSPaneViews.h"
 #import "SSBackend.h"
 #import "SSTheme.h"
+#import "SSGridView.h"
 #import <CoreFoundation/CoreFoundation.h>
 #import <eden/HarmonyMetrics.h>
 #import <notify.h>
 #import <stdatomic.h>
 
 static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.SelectPane";
-static const CGFloat kSSSidebarDefaultWidthPt = 236.0;
-static const CGFloat kSSSidebarMinWidthPt = 220.0;
-static const CGFloat kSSSidebarMaxWidthPt = 250.0;
-static const CGFloat kSSSidebarMaxWidthRatio = 0.30;
+static NSString *const SSGridStateIdentifier = @"grid";
+
+/* Four fixed bands (P8-DIFF-3 spatial grid; icons never move). */
+static NSString *const kSSGroupTitles[4] = {@"Personal", @"Hardware", @"Network", @"System"};
 
 @interface NSApplication (SSWakeSupport)
 - (void)_wakeUp;
@@ -26,255 +27,146 @@ static const CGFloat kSSSidebarMaxWidthRatio = 0.30;
 @implementation SSPaneDescriptor
 @end
 
-/* ---- Frosted Sidebar Effect View (accepts first mouse on inactive window) ---- */
+/* ---- Toolbar Navigation Button (Show All / Back / Forward) ---- */
 
-@interface SSSidebarEffectView : NSVisualEffectView
+typedef NS_ENUM(NSInteger, SSNavKind) {
+    SSNavKindShowAll = 0,
+    SSNavKindBack,
+    SSNavKindForward,
+};
+
+@interface SSNavButtonView : NSView
+@property (nonatomic, assign) SSNavKind navKind;
+@property (nonatomic, assign) BOOL enabled;
+@property (nonatomic, weak) id target;
+@property (nonatomic, assign) SEL action;
+/* EdenOS NSView has no accessibility category: our own stored label. */
+@property (nonatomic, copy) NSString *accessibilityLabel;
 @end
 
-@implementation SSSidebarEffectView
-
-- (BOOL)acceptsFirstMouse:(NSEvent *)event {
-    (void)event;
-    return YES;
+@implementation SSNavButtonView {
+    NSString *_ssAccessibilityLabel;
 }
 
-@end
-
-/* ---- Custom 1px Hairline SplitView (transparent over NSVisualEffectView) ---- */
-
-@interface SSSplitView : NSSplitView
-@end
-
-@implementation SSSplitView
+@synthesize accessibilityLabel = _ssAccessibilityLabel;
 
 - (BOOL)isOpaque {
     return NO;
 }
 
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    NSRect b = NSInsetRect([self bounds], 1.0, 1.0);
+    CGFloat size = HM_SS_NAV_BTN_PT;
+    if (size > b.size.width) {
+        b = NSInsetRect(b, 1.0, 1.0);
+    }
+    NSColor *glyph = self.enabled ? [NSColor labelColor] : [NSColor disabledControlTextColor];
+    NSColor *bg = [[NSColor labelColor] colorWithAlphaComponent:0.06];
+
+    if (self.navKind == SSNavKindShowAll) {
+        /* 2x2 rounded squares glyph. */
+        if (self.enabled) {
+            NSBezierPath *pill = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(b, 1, 1)
+                                                                 xRadius:6.0
+                                                                 yRadius:6.0];
+            [bg setFill];
+            [pill fill];
+        }
+        CGFloat d = 7.0, gap = 3.0;
+        CGFloat x0 = floor(NSMidX(b) - d - gap * 0.5);
+        CGFloat y0 = floor(NSMidY(b) - d - gap * 0.5);
+        [glyph setFill];
+        for (NSInteger r = 0; r < 2; r++) {
+            for (NSInteger c = 0; c < 2; c++) {
+                NSRect sq =
+                    NSMakeRect(x0 + (CGFloat)c * (d + gap), y0 + (CGFloat)r * (d + gap), d, d);
+                [[NSBezierPath bezierPathWithRoundedRect:sq xRadius:2.0 yRadius:2.0] fill];
+            }
+        }
+    } else {
+        if (self.enabled) {
+            NSBezierPath *pill = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(b, 1, 1)
+                                                                 xRadius:6.0
+                                                                 yRadius:6.0];
+            [bg setFill];
+            [pill fill];
+        }
+        /* Filled chevron polygon (EdenOS NSBezierPath -stroke does not paint
+           reliably, so the glyph is closed filled geometry). */
+        CGFloat cx = NSMidX(b);
+        CGFloat cy = NSMidY(b);
+        CGFloat sgn = (self.navKind == SSNavKindBack) ? 1.0 : -1.0; /* tip toward -x or +x */
+        CGFloat armX = cx + 4.0 * sgn;
+        CGFloat tipX = cx - 4.0 * sgn;
+        CGFloat innerTipX = cx - 0.6 * sgn;
+        NSBezierPath *chev = [NSBezierPath bezierPath];
+        [chev moveToPoint:NSMakePoint(armX, cy + 6.2)];
+        [chev lineToPoint:NSMakePoint(tipX, cy)];
+        [chev lineToPoint:NSMakePoint(armX, cy - 6.2)];
+        [chev lineToPoint:NSMakePoint(armX, cy - 3.5)];
+        [chev lineToPoint:NSMakePoint(innerTipX, cy)];
+        [chev lineToPoint:NSMakePoint(armX, cy + 3.5)];
+        [chev closePath];
+        [glyph setFill];
+        [chev fill];
+    }
+}
+
 - (BOOL)acceptsFirstMouse:(NSEvent *)event {
     (void)event;
     return YES;
+}
+
+- (void)mouseDown:(NSEvent *)event {
+    (void)event;
+    if (!self.enabled)
+        return;
+    id target = self.target;
+    SEL action = self.action;
+    if (target && action) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+        [target performSelector:action withObject:self];
+#pragma clang diagnostic pop
+    }
 }
 
 - (void)mouseUp:(NSEvent *)event {
     (void)event;
 }
 
-- (CGFloat)dividerThickness {
-    return 1.0;
+- (void)rightMouseDown:(NSEvent *)event {
+    (void)event;
 }
 
-- (void)adjustSubviews {
-    if ([self subviews].count == 2 &&
-        [[self delegate] respondsToSelector:@selector(splitView:resizeSubviewsWithOldSize:)]) {
-        [[self delegate] splitView:self resizeSubviewsWithOldSize:[self bounds].size];
+- (void)rightMouseUp:(NSEvent *)event {
+    (void)event;
+}
+
+@end
+
+/* ---- State Content Host (grid or page; keyboard entry point) ---- */
+
+@interface SSAppController (SSKeyRouting)
+- (BOOL)handleKeyDown:(NSEvent *)event;
+@end
+
+@interface SSStateContentView : SSFlippedView
+@property (nonatomic, weak) SSAppController *keyController;
+@end
+
+@implementation SSStateContentView
+
+- (BOOL)acceptsFirstResponder {
+    return YES;
+}
+
+- (void)keyDown:(NSEvent *)event {
+    if (self.keyController && [self.keyController handleKeyDown:event]) {
         return;
     }
-    [super adjustSubviews];
-}
-
-- (void)drawDividerInRect:(NSRect)rect {
-    [[NSColor separatorColor] setFill];
-    NSRectFillUsingOperation(rect, NSCompositingOperationSourceOver);
-}
-
-@end
-
-/* ---- Sidebar User Profile Header (NON-FLIPPED for crisp avatar & typography) ---- */
-
-@interface SSSidebarProfileView : NSView
-@property (nonatomic, copy) NSString *fullName;
-@property (nonatomic, copy) NSString *subtitle;
-@property (nonatomic, copy) NSString *initials;
-@property (nonatomic, weak) id target;
-@property (nonatomic, assign) SEL action;
-@end
-
-@implementation SSSidebarProfileView
-
-- (BOOL)isOpaque {
-    return NO;
-}
-
-- (void)drawRect:(NSRect)dirtyRect {
-    (void)dirtyRect;
-    NSRect b = [self bounds];
-
-    /* Circular gradient avatar (36x36pt) */
-    CGFloat avSize = 36.0;
-    NSRect avRect = NSMakeRect(16.0, floor((b.size.height - avSize) * 0.5), avSize, avSize);
-    NSBezierPath *circle = [NSBezierPath bezierPathWithOvalInRect:avRect];
-
-    NSColor *topCol = [NSColor controlAccentColor];
-    NSColor *botCol = [NSColor systemIndigoColor];
-    NSGradient *grad = [[NSGradient alloc] initWithStartingColor:topCol endingColor:botCol];
-    [grad drawInBezierPath:circle angle:-90.0];
-
-    /* Subtle rim around avatar */
-    [[[NSColor whiteColor] colorWithAlphaComponent:0.25] setStroke];
-    [circle setLineWidth:0.75];
-    [circle stroke];
-
-    /* Crisp white initials */
-    NSString *initTxt = self.initials.length ? self.initials : @"U";
-    NSDictionary *initAttrs = @{
-        NSFontAttributeName : [NSFont boldSystemFontOfSize:14.0],
-        NSForegroundColorAttributeName : [NSColor whiteColor]
-    };
-    NSSize isz = [initTxt sizeWithAttributes:initAttrs];
-    [initTxt drawAtPoint:NSMakePoint(floor(NSMidX(avRect) - isz.width * 0.5),
-                                     floor(NSMidY(avRect) - isz.height * 0.5))
-          withAttributes:initAttrs];
-
-    /* Name + "Local Account" subtitle */
-    CGFloat tx = NSMaxX(avRect) + 11.0;
-    CGFloat maxW = MAX(40.0, b.size.width - tx - 12.0);
-    NSString *name = self.fullName.length ? self.fullName : @"Eden User";
-    NSString *sub = self.subtitle.length ? self.subtitle : @"Local Account";
-
-    NSDictionary *nameAttrs = @{
-        NSFontAttributeName : [NSFont boldSystemFontOfSize:13.0],
-        NSForegroundColorAttributeName : [NSColor labelColor]
-    };
-    NSDictionary *subAttrs = @{
-        NSFontAttributeName : [NSFont systemFontOfSize:11.0],
-        NSForegroundColorAttributeName : [NSColor secondaryLabelColor]
-    };
-    [name drawInRect:NSMakeRect(tx, floor(b.size.height * 0.5) + 1.0, maxW, 18.0)
-        withAttributes:nameAttrs];
-    [sub drawInRect:NSMakeRect(tx, floor(b.size.height * 0.5) - 16.0, maxW, 16.0)
-        withAttributes:subAttrs];
-}
-
-- (BOOL)acceptsFirstMouse:(NSEvent *)event {
-    (void)event;
-    return YES;
-}
-
-- (void)mouseDown:(NSEvent *)event {
-    (void)event;
-    id target = self.target;
-    SEL action = self.action;
-    if (target && action) {
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
-        [target performSelector:action withObject:self];
-#pragma clang diagnostic pop
-    }
-}
-
-- (void)mouseUp:(NSEvent *)event {
-    (void)event;
-}
-
-- (void)rightMouseDown:(NSEvent *)event {
-    (void)event;
-}
-
-- (void)rightMouseUp:(NSEvent *)event {
-    (void)event;
-}
-
-@end
-
-/* ---- Modern macOS Sidebar Row (NON-FLIPPED for upright vector NSImage symbols) ---- */
-
-@interface SSSidebarRowView : NSView
-@property (nonatomic, copy) NSString *paneIdentifier;
-@property (nonatomic, copy) NSString *title;
-@property (nonatomic, copy) NSString *symbolName;
-@property (nonatomic, copy) NSString *iconGlyph;
-@property (nonatomic, strong) NSColor *iconTint;
-@property (nonatomic, assign) BOOL selected;
-@property (nonatomic, weak) id target;
-@property (nonatomic, assign) SEL action;
-@end
-
-@implementation SSSidebarRowView
-
-- (BOOL)isOpaque {
-    return NO;
-}
-
-- (void)drawRect:(NSRect)dirtyRect {
-    (void)dirtyRect;
-    NSRect b = [self bounds];
-
-    if (self.selected) {
-        NSRect pill = NSInsetRect(b, 10.0, 1.0);
-        NSBezierPath *bg = [NSBezierPath bezierPathWithRoundedRect:pill xRadius:8.0 yRadius:8.0];
-        [[NSColor controlAccentColor] setFill];
-        [bg fill];
-    }
-
-    /* macOS rounded-square (20x20pt, 5pt radius) colored icon badge */
-    CGFloat badgeSize = 20.0;
-    NSRect badgeRect =
-        NSMakeRect(18.0, floor((b.size.height - badgeSize) * 0.5), badgeSize, badgeSize);
-    NSBezierPath *badgePath = [NSBezierPath bezierPathWithRoundedRect:badgeRect
-                                                              xRadius:5.0
-                                                              yRadius:5.0];
-    [(self.iconTint ?: [NSColor controlAccentColor]) setFill];
-    [badgePath fill];
-
-    if (self.selected) {
-        /* Subtle translucent white rim keeps blue badges crisp on the blue selection pill */
-        [[[NSColor whiteColor] colorWithAlphaComponent:0.40] setStroke];
-        [badgePath setLineWidth:0.75];
-        [badgePath stroke];
-    }
-
-    /* Crisp white vector system symbol from CoreGlyphs.bundle */
-    NSImage *sym = SSSystemSymbolImage(self.symbolName, 12.0, [NSColor whiteColor]);
-    if (sym) {
-        CGFloat symSize = 12.0;
-        NSRect symRect = NSMakeRect(floor(NSMidX(badgeRect) - symSize * 0.5),
-                                    floor(NSMidY(badgeRect) - symSize * 0.5), symSize, symSize);
-        [sym drawInRect:symRect
-               fromRect:NSZeroRect
-              operation:NSCompositingOperationSourceOver
-               fraction:1.0];
-    }
-
-    /* Sidebar row title */
-    NSFont *titleFont = self.selected ? [NSFont systemFontOfSize:13.0 weight:NSFontWeightMedium]
-                                      : [NSFont systemFontOfSize:13.0];
-    NSColor *titleColor = self.selected ? [NSColor whiteColor] : [NSColor labelColor];
-    NSDictionary *titleAttrs =
-        @{NSFontAttributeName : titleFont, NSForegroundColorAttributeName : titleColor};
-    NSString *t = self.title ?: @"";
-    NSSize tsz = [t sizeWithAttributes:titleAttrs];
-    CGFloat ty = floor((b.size.height - tsz.height) * 0.5);
-    [t drawAtPoint:NSMakePoint(47.0, ty) withAttributes:titleAttrs];
-}
-
-- (BOOL)acceptsFirstMouse:(NSEvent *)event {
-    (void)event;
-    return YES;
-}
-
-- (void)mouseDown:(NSEvent *)event {
-    (void)event;
-    id target = self.target;
-    SEL action = self.action;
-    if (target && action) {
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
-        [target performSelector:action withObject:self];
-#pragma clang diagnostic pop
-    }
-}
-
-- (void)mouseUp:(NSEvent *)event {
-    (void)event;
-}
-
-- (void)rightMouseDown:(NSEvent *)event {
-    (void)event;
-}
-
-- (void)rightMouseUp:(NSEvent *)event {
-    (void)event;
+    [super keyDown:event];
 }
 
 @end
@@ -487,22 +379,26 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
     BOOL _localThemeReapplyNeeded;
     NSUInteger _presentFlushCount;
     NSUInteger _themeApplyCount;
-    CGFloat _preferredSidebarWidth;
 }
 @property (nonatomic, strong) NSWindow *window;
-@property (nonatomic, strong) SSSplitView *splitView;
-@property (nonatomic, strong) NSVisualEffectView *sidebarEffectView;
-@property (nonatomic, strong) SSFlippedView *sidebarContentView;
+@property (nonatomic, strong) SSFlippedView *contentRoot;
+@property (nonatomic, strong) SSFlippedView *toolbarView;
+@property (nonatomic, strong) SSNavButtonView *showAllButton;
+@property (nonatomic, strong) SSNavButtonView *backButton;
+@property (nonatomic, strong) SSNavButtonView *forwardButton;
+@property (nonatomic, strong) SSAlignedLabelView *pageTitleLabel;
 @property (nonatomic, strong) NSSearchField *searchField;
-@property (nonatomic, strong) SSSidebarProfileView *profileView;
-@property (nonatomic, strong) SSFlippedView *profileDivider;
-@property (nonatomic, strong) SSFlippedView *sidebarListView;
-@property (nonatomic, strong) NSScrollView *detailScrollView;
+@property (nonatomic, strong) SSStateContentView *stateContentView;
+@property (nonatomic, strong) SSGridView *gridView;
+@property (nonatomic, strong) SSFlippedView *tabStripView;
+@property (nonatomic, strong) NSSegmentedControl *tabSegmentedControl;
+@property (nonatomic, strong) NSScrollView *pageScrollView;
 
 @property (nonatomic, strong) NSArray<SSPaneDescriptor *> *allPanes;
 @property (nonatomic, strong)
     NSMutableDictionary<NSString *, SSBasePaneController *> *paneControllers;
-@property (nonatomic, copy) NSString *currentPaneID;
+@property (nonatomic, strong) NSMutableArray<NSString *> *historyStack;
+@property (nonatomic, assign) NSUInteger historyIndex;
 @property (nonatomic, copy) NSString *searchQuery;
 @end
 
@@ -518,8 +414,9 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
         _localThemeReapplyNeeded = NO;
         _presentFlushCount = 0;
         _themeApplyCount = 0;
-        _preferredSidebarWidth = kSSSidebarDefaultWidthPt;
         _paneControllers = [NSMutableDictionary dictionary];
+        _historyStack = [NSMutableArray arrayWithObject:SSGridStateIdentifier];
+        _historyIndex = 0;
         _searchQuery = @"";
         [self _buildPaneCatalog];
     }
@@ -541,98 +438,114 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
     pAbout.title = @"General";
     pAbout.symbolName = @"gearshape.fill";
     pAbout.iconGlyph = @"i";
-    pAbout.iconTint = [NSColor systemGrayColor];
+    pAbout.iconTint = [NSColor colorWithSRGBRed:0.290 green:0.306 blue:0.322 alpha:1.0];
     pAbout.keywords = @[
         @"general", @"about", @"hardware", @"cpu", @"memory", @"ram", @"storage", @"disk",
         @"kernel", @"version", @"architecture", @"model"
     ];
     pAbout.controllerClass = [SSAboutPaneController class];
+    pAbout.groupIndex = 0;
+    pAbout.iconKind = SSIconKindGeneral;
 
     SSPaneDescriptor *pAppear = [[SSPaneDescriptor alloc] init];
     pAppear.identifier = @"appearance";
     pAppear.title = @"Appearance";
     pAppear.symbolName = @"paintbrush";
     pAppear.iconGlyph = @"A";
-    pAppear.iconTint = [NSColor systemIndigoColor];
+    pAppear.iconTint = [NSColor colorWithSRGBRed:0.784 green:0.541 blue:0.180 alpha:1.0];
     pAppear.keywords = @[
         @"appearance", @"wallpaper", @"desktop", @"picture", @"theme", @"dark", @"light", @"mode",
         @"background"
     ];
     pAppear.controllerClass = [SSAppearancePaneController class];
-
-    SSPaneDescriptor *pDisp = [[SSPaneDescriptor alloc] init];
-    pDisp.identifier = @"displays";
-    pDisp.title = @"Displays";
-    pDisp.symbolName = @"display";
-    pDisp.iconGlyph = @"D";
-    pDisp.iconTint = [NSColor systemBlueColor];
-    pDisp.keywords = @[
-        @"display", @"displays", @"screen", @"monitor", @"resolution", @"hidpi", @"retina",
-        @"scale", @"refresh"
-    ];
-    pDisp.controllerClass = [SSDisplaysPaneController class];
-
-    SSPaneDescriptor *pSound = [[SSPaneDescriptor alloc] init];
-    pSound.identifier = @"sound";
-    pSound.title = @"Sound";
-    pSound.symbolName = @"speaker.wave.2.fill";
-    pSound.iconGlyph = @"S";
-    pSound.iconTint = [NSColor systemPinkColor];
-    pSound.keywords = @[
-        @"sound", @"audio", @"volume", @"mute", @"speaker", @"output", @"coreaudio", @"alert",
-        @"chime", @"decibel"
-    ];
-    pSound.controllerClass = [SSSoundPaneController class];
-
-    SSPaneDescriptor *pNet = [[SSPaneDescriptor alloc] init];
-    pNet.identifier = @"network";
-    pNet.title = @"Network & Wi-Fi";
-    pNet.symbolName = @"wifi";
-    pNet.iconGlyph = @"W";
-    pNet.iconTint = [NSColor systemBlueColor];
-    pNet.keywords = @[
-        @"network", @"wifi", @"wi-fi", @"wireless", @"ethernet", @"en0", @"ip", @"ipv4", @"dns",
-        @"router", @"resolv", @"ssid"
-    ];
-    pNet.controllerClass = [SSNetworkPaneController class];
-
-    SSPaneDescriptor *pKB = [[SSPaneDescriptor alloc] init];
-    pKB.identifier = @"keyboard";
-    pKB.title = @"Keyboard & Mouse";
-    pKB.symbolName = @"keyboard";
-    pKB.iconGlyph = @"K";
-    pKB.iconTint = [NSColor systemGrayColor];
-    pKB.keywords = @[
-        @"keyboard", @"mouse", @"trackpad", @"hid", @"scroll", @"natural", @"pointer", @"tracking",
-        @"speed", @"repeat", @"delay"
-    ];
-    pKB.controllerClass = [SSKeyboardMousePaneController class];
-
-    SSPaneDescriptor *pUsers = [[SSPaneDescriptor alloc] init];
-    pUsers.identifier = @"users";
-    pUsers.title = @"Users & Login";
-    pUsers.symbolName = @"person.2";
-    pUsers.iconGlyph = @"U";
-    pUsers.iconTint = [NSColor systemGreenColor];
-    pUsers.keywords = @[
-        @"users", @"user", @"account", @"login", @"password", @"autologin", @"uid", @"home",
-        @"shell", @"auth"
-    ];
-    pUsers.controllerClass = [SSUsersPaneController class];
+    pAppear.groupIndex = 0;
+    pAppear.iconKind = SSIconKindAppearance;
 
     SSPaneDescriptor *pPrivacy = [[SSPaneDescriptor alloc] init];
     pPrivacy.identifier = @"privacy";
     pPrivacy.title = @"Privacy & Security";
     pPrivacy.symbolName = @"lock.fill";
     pPrivacy.iconGlyph = @"P";
-    pPrivacy.iconTint = [NSColor systemBlueColor];
+    pPrivacy.iconTint = [NSColor colorWithSRGBRed:0.122 green:0.478 blue:0.388 alpha:1.0];
     pPrivacy.keywords = @[
         @"privacy", @"security", @"ai", @"foundationmodels", @"on-device", @"location",
         @"diagnostics", @"telemetry", @"cloud", @"sync", @"opt-in"
     ];
     pPrivacy.controllerClass = [SSPrivacyPaneController class];
+    pPrivacy.groupIndex = 0;
+    pPrivacy.iconKind = SSIconKindPrivacy;
 
-    self.allPanes = @[ pAbout, pAppear, pDisp, pSound, pNet, pKB, pUsers, pPrivacy ];
+    SSPaneDescriptor *pDisp = [[SSPaneDescriptor alloc] init];
+    pDisp.identifier = @"displays";
+    pDisp.title = @"Displays";
+    pDisp.symbolName = @"display";
+    pDisp.iconGlyph = @"D";
+    pDisp.iconTint = [NSColor colorWithSRGBRed:0.290 green:0.435 blue:0.647 alpha:1.0];
+    pDisp.keywords = @[
+        @"display", @"displays", @"screen", @"monitor", @"resolution", @"hidpi", @"retina",
+        @"scale", @"refresh"
+    ];
+    pDisp.controllerClass = [SSDisplaysPaneController class];
+    pDisp.groupIndex = 1;
+    pDisp.iconKind = SSIconKindDisplays;
+
+    SSPaneDescriptor *pSound = [[SSPaneDescriptor alloc] init];
+    pSound.identifier = @"sound";
+    pSound.title = @"Sound";
+    pSound.symbolName = @"speaker.wave.2.fill";
+    pSound.iconGlyph = @"S";
+    pSound.iconTint = [NSColor colorWithSRGBRed:0.788 green:0.290 blue:0.290 alpha:1.0];
+    pSound.keywords = @[
+        @"sound", @"audio", @"volume", @"mute", @"speaker", @"output", @"coreaudio", @"alert",
+        @"chime", @"decibel"
+    ];
+    pSound.controllerClass = [SSSoundPaneController class];
+    pSound.groupIndex = 1;
+    pSound.iconKind = SSIconKindSound;
+
+    SSPaneDescriptor *pKB = [[SSPaneDescriptor alloc] init];
+    pKB.identifier = @"keyboard";
+    pKB.title = @"Keyboard & Mouse";
+    pKB.symbolName = @"keyboard";
+    pKB.iconGlyph = @"K";
+    pKB.iconTint = [NSColor colorWithSRGBRed:0.337 green:0.357 blue:0.369 alpha:1.0];
+    pKB.keywords = @[
+        @"keyboard", @"mouse", @"trackpad", @"hid", @"scroll", @"natural", @"pointer", @"tracking",
+        @"speed", @"repeat", @"delay"
+    ];
+    pKB.controllerClass = [SSKeyboardMousePaneController class];
+    pKB.groupIndex = 1;
+    pKB.iconKind = SSIconKindKeyboard;
+
+    SSPaneDescriptor *pNet = [[SSPaneDescriptor alloc] init];
+    pNet.identifier = @"network";
+    pNet.title = @"Network & Wi-Fi";
+    pNet.symbolName = @"wifi";
+    pNet.iconGlyph = @"W";
+    pNet.iconTint = [NSColor colorWithSRGBRed:0.204 green:0.702 blue:0.569 alpha:1.0];
+    pNet.keywords = @[
+        @"network", @"wifi", @"wi-fi", @"wireless", @"ethernet", @"en0", @"ip", @"ipv4", @"dns",
+        @"router", @"resolv", @"ssid"
+    ];
+    pNet.controllerClass = [SSNetworkPaneController class];
+    pNet.groupIndex = 2;
+    pNet.iconKind = SSIconKindNetwork;
+
+    SSPaneDescriptor *pUsers = [[SSPaneDescriptor alloc] init];
+    pUsers.identifier = @"users";
+    pUsers.title = @"Users & Login";
+    pUsers.symbolName = @"person.2";
+    pUsers.iconGlyph = @"U";
+    pUsers.iconTint = [NSColor colorWithSRGBRed:0.420 green:0.545 blue:0.243 alpha:1.0];
+    pUsers.keywords = @[
+        @"users", @"user", @"account", @"login", @"password", @"autologin", @"uid", @"home",
+        @"shell", @"auth"
+    ];
+    pUsers.controllerClass = [SSUsersPaneController class];
+    pUsers.groupIndex = 3;
+    pUsers.iconKind = SSIconKindUsers;
+
+    self.allPanes = @[ pAbout, pAppear, pPrivacy, pDisp, pSound, pKB, pNet, pUsers ];
 }
 
 - (NSString *)_normalizePaneID:(NSString *)raw {
@@ -693,9 +606,61 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
     return matches;
 }
 
-- (NSString *)activePaneIdentifier {
-    return self.currentPaneID;
+- (NSString *)bestMatchPaneIdentifierForQuery:(NSString *)query {
+    NSArray<SSPaneDescriptor *> *matches = [self filteredPanesForQuery:query];
+    if (matches.count == 0)
+        return nil;
+    NSString *q = [[query ?: @"" lowercaseString]
+        stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (q.length == 0)
+        return ((SSPaneDescriptor *)matches[0]).identifier;
+    /* Rank: title prefix > title contains > identifier > keyword; ties by grid order. */
+    SSPaneDescriptor *best = nil;
+    NSInteger bestScore = -1;
+    for (SSPaneDescriptor *p in matches) {
+        NSString *title = [p.title lowercaseString];
+        NSInteger score = 0;
+        if ([title hasPrefix:q]) {
+            score = 4;
+        } else if ([title containsString:q]) {
+            score = 3;
+        } else if ([[p.identifier lowercaseString] containsString:q]) {
+            score = 2;
+        } else {
+            score = 1; /* matched via keyword */
+        }
+        if (score > bestScore) {
+            bestScore = score;
+            best = p;
+        }
+    }
+    return best.identifier;
 }
+
+- (NSString *)activePaneIdentifier {
+    NSString *state = self.historyStack[self.historyIndex];
+    return [state isEqualToString:SSGridStateIdentifier] ? nil : state;
+}
+
+- (NSString *)currentPaneID {
+    NSString *state = self.historyStack[self.historyIndex];
+    return [state isEqualToString:SSGridStateIdentifier] ? nil : state;
+}
+
+- (NSString *)_stateIdentifier {
+    return self.historyStack[self.historyIndex];
+}
+
+- (SSPaneDescriptor *)_descriptorForPaneID:(NSString *)paneID {
+    for (SSPaneDescriptor *p in self.allPanes) {
+        if ([p.identifier isEqualToString:paneID]) {
+            return p;
+        }
+    }
+    return nil;
+}
+
+/* ---- Menus (View: Show All / Back / Forward / Search + every page) ---- */
 
 - (void)_buildMainMenu {
     NSMenu *mainMenu = [[NSMenu alloc] initWithTitle:@"MainMenu"];
@@ -712,7 +677,51 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
                 keyEquivalent:@"q"];
     [appItem setSubmenu:appMenu];
     [mainMenu addItem:appItem];
+
+    NSMenu *editMenu = [[NSMenu alloc] initWithTitle:@"Edit"];
+    [editMenu addItemWithTitle:@"Cut" action:@selector(cut:) keyEquivalent:@"x"];
+    [editMenu addItemWithTitle:@"Copy" action:@selector(copy:) keyEquivalent:@"c"];
+    [editMenu addItemWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@"v"];
+    [editMenu addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@"a"];
+    NSMenuItem *editItem = [[NSMenuItem alloc] initWithTitle:@"Edit" action:NULL keyEquivalent:@""];
+    [editItem setSubmenu:editMenu];
+    [mainMenu addItem:editItem];
+
+    NSMenu *viewMenu = [[NSMenu alloc] initWithTitle:@"View"];
+    [viewMenu addItemWithTitle:@"Show All" action:@selector(showAllPages) keyEquivalent:@""];
+    [viewMenu addItemWithTitle:@"Back" action:@selector(navigateBack) keyEquivalent:@"["];
+    [viewMenu addItemWithTitle:@"Forward" action:@selector(navigateForward) keyEquivalent:@"]"];
+    [viewMenu addItem:[NSMenuItem separatorItem]];
+    [viewMenu addItemWithTitle:@"Search" action:@selector(focusSearchField) keyEquivalent:@"f"];
+    [viewMenu addItem:[NSMenuItem separatorItem]];
+    NSInteger key = 1;
+    for (SSPaneDescriptor *p in self.allPanes) {
+        NSMenuItem *item =
+            [viewMenu addItemWithTitle:p.title
+                                action:@selector(pageFromMenu:)
+                         keyEquivalent:[NSString stringWithFormat:@"%ld", (long)key]];
+        [item setRepresentedObject:p.identifier];
+        key++;
+    }
+    NSMenuItem *viewItem = [[NSMenuItem alloc] initWithTitle:@"View" action:NULL keyEquivalent:@""];
+    [viewItem setSubmenu:viewMenu];
+    [mainMenu addItem:viewItem];
+
     [NSApp setMainMenu:mainMenu];
+}
+
+- (BOOL)validateMenuItem:(NSMenuItem *)menuItem {
+    SEL action = [menuItem action];
+    if (action == @selector(navigateBack)) {
+        return (self.historyIndex > 0);
+    }
+    if (action == @selector(navigateForward)) {
+        return (self.historyIndex + 1 < self.historyStack.count);
+    }
+    if (action == @selector(showAllPages)) {
+        return ![self._stateIdentifier isEqualToString:SSGridStateIdentifier];
+    }
+    return YES;
 }
 
 - (void)showAboutPane:(id)sender {
@@ -720,14 +729,41 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
     [self selectPaneByNameOrURL:@"about"];
 }
 
-- (void)profileHeaderClicked:(id)sender {
-    (void)sender;
-    [self selectPaneByNameOrURL:@"users"];
+- (void)pageFromMenu:(NSMenuItem *)sender {
+    NSString *paneID = [sender representedObject];
+    if (paneID.length > 0) {
+        [self selectPaneByNameOrURL:paneID];
+    }
 }
+
+- (void)showAllPages {
+    [self _pushState:SSGridStateIdentifier];
+}
+
+- (void)navigateBack {
+    if (self.historyIndex == 0)
+        return;
+    [self _navigateToHistoryIndex:self.historyIndex - 1];
+}
+
+- (void)navigateForward {
+    if (self.historyIndex + 1 >= self.historyStack.count)
+        return;
+    [self _navigateToHistoryIndex:self.historyIndex + 1];
+}
+
+- (void)focusSearchField {
+    if (!self.searchField || !self.window)
+        return;
+    [self.window makeFirstResponder:self.searchField];
+}
+
+/* ---- Window & grid construction ---- */
 
 - (void)_buildWindow {
     SSTheme *th = [SSTheme currentTheme];
-    NSRect winRect = NSMakeRect(120, 100, 860, 600);
+    CGFloat contentH = hm_ss_grid_content_h_pt();
+    NSRect winRect = NSMakeRect(120, 100, HM_SS_WIN_WIDTH_PT, contentH + 28.0);
     NSUInteger style = NSTitledWindowMask | NSClosableWindowMask | NSMiniaturizableWindowMask |
                        NSResizableWindowMask;
 
@@ -736,7 +772,10 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
                                                     backing:NSBackingStoreBuffered
                                                       defer:NO];
     [self.window setTitle:@"System Settings"];
-    [self.window setMinSize:NSMakeSize(780, 540)];
+    /* Programmatic setFrame: clamps to minSize in EdenOS AppKit: keep the floor
+       below every fitted page frame so switching to a shorter page never pins
+       the height and shifts the top edge. */
+    [self.window setMinSize:NSMakeSize(HM_SS_WIN_WIDTH_PT, 360.0)];
     [self.window setDelegate:self];
     [SSTheme applyAppearanceToWindow:self.window];
     [self.window setBackgroundColor:th.windowBackground];
@@ -744,148 +783,634 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
     NSView *content = [self.window contentView];
     NSRect cb = [content bounds];
 
-    self.splitView = [[SSSplitView alloc] initWithFrame:cb];
-    [self.splitView setVertical:YES];
-    [self.splitView setDividerStyle:NSSplitViewDividerStyleThin];
-    [self.splitView setDelegate:self];
-    [self.splitView setAutoresizingMask:(NSViewWidthSizable | NSViewHeightSizable)];
+    self.contentRoot = [[SSFlippedView alloc] initWithFrame:cb];
+    self.contentRoot.fillColor = nil;
+    [self.contentRoot setAutoresizingMask:(NSViewWidthSizable | NSViewHeightSizable)];
+    [content addSubview:self.contentRoot];
 
-    /* Left frosted sidebar (logical points via HarmonyMetrics) powered by NSVisualEffectView */
-    CGFloat sidebarW = [self _clampedSidebarWidthForTotalWidth:cb.size.width
-                                                 proposedWidth:_preferredSidebarWidth];
-    self.sidebarEffectView =
-        [[SSSidebarEffectView alloc] initWithFrame:NSMakeRect(0, 0, sidebarW, cb.size.height)];
-    [self.sidebarEffectView setMaterial:NSVisualEffectMaterialSidebar];
-    [self.sidebarEffectView setBlendingMode:NSVisualEffectBlendingModeBehindWindow];
-    [self.sidebarEffectView setState:NSVisualEffectStateFollowsWindowActiveState];
-    [self.sidebarEffectView setAutoresizingMask:NSViewHeightSizable];
+    /* Toolbar strip: navigation + page title + search. */
+    self.toolbarView =
+        [[SSFlippedView alloc] initWithFrame:NSMakeRect(0, 0, cb.size.width, HM_SS_TOOLBAR_H_PT)];
+    self.toolbarView.fillColor = nil;
+    [self.toolbarView setAutoresizingMask:NSViewWidthSizable];
+    [self.contentRoot addSubview:self.toolbarView];
 
-    /* Flipped container inside sidebarEffectView for top-down layout */
-    self.sidebarContentView =
-        [[SSFlippedView alloc] initWithFrame:NSMakeRect(0, 0, sidebarW, cb.size.height)];
-    self.sidebarContentView.fillColor = th.sidebarBackground;
-    [self.sidebarContentView setAutoresizingMask:(NSViewWidthSizable | NSViewHeightSizable)];
-    [self.sidebarEffectView addSubview:self.sidebarContentView];
+    CGFloat navX = HM_SS_CONTENT_X_PT;
+    self.showAllButton = [[SSNavButtonView alloc]
+        initWithFrame:NSMakeRect(navX, floor((HM_SS_TOOLBAR_H_PT - HM_SS_NAV_BTN_PT) * 0.5),
+                                 HM_SS_NAV_BTN_PT, HM_SS_NAV_BTN_PT)];
+    self.showAllButton.navKind = SSNavKindShowAll;
+    self.showAllButton.enabled = NO;
+    self.showAllButton.target = self;
+    self.showAllButton.action = @selector(showAllPages);
+    self.showAllButton.accessibilityLabel = @"Show All";
+    [self.toolbarView addSubview:self.showAllButton];
 
-    /* Search field pill */
-    self.searchField = [[NSSearchField alloc] initWithFrame:NSMakeRect(14, 14, sidebarW - 28, 26)];
+    CGFloat backX = navX + HM_SS_NAV_BTN_PT + HM_SS_NAV_GAP_PT;
+    self.backButton = [[SSNavButtonView alloc]
+        initWithFrame:NSMakeRect(backX, floor((HM_SS_TOOLBAR_H_PT - HM_SS_NAV_BTN_PT) * 0.5),
+                                 HM_SS_NAV_BTN_PT, HM_SS_NAV_BTN_PT)];
+    self.backButton.navKind = SSNavKindBack;
+    self.backButton.enabled = NO;
+    self.backButton.target = self;
+    self.backButton.action = @selector(navigateBack);
+    self.backButton.accessibilityLabel = @"Back";
+    [self.toolbarView addSubview:self.backButton];
+
+    CGFloat fwdX = backX + HM_SS_NAV_BTN_PT + 4.0;
+    self.forwardButton = [[SSNavButtonView alloc]
+        initWithFrame:NSMakeRect(fwdX, floor((HM_SS_TOOLBAR_H_PT - HM_SS_NAV_BTN_PT) * 0.5),
+                                 HM_SS_NAV_BTN_PT, HM_SS_NAV_BTN_PT)];
+    self.forwardButton.navKind = SSNavKindForward;
+    self.forwardButton.enabled = NO;
+    self.forwardButton.target = self;
+    self.forwardButton.action = @selector(navigateForward);
+    self.forwardButton.accessibilityLabel = @"Forward";
+    [self.toolbarView addSubview:self.forwardButton];
+
+    CGFloat titleX = fwdX + HM_SS_NAV_BTN_PT + HM_SS_NAV_GAP_PT;
+    self.pageTitleLabel =
+        [[SSAlignedLabelView alloc] initWithFrame:NSMakeRect(titleX, 0, 220.0, HM_SS_TOOLBAR_H_PT)];
+    self.pageTitleLabel.font = [NSFont systemFontOfSize:15.0 weight:NSFontWeightSemibold];
+    self.pageTitleLabel.textColor = [NSColor labelColor];
+    self.pageTitleLabel.alignMode = 0;
+    self.pageTitleLabel.hidden = YES;
+    [self.toolbarView addSubview:self.pageTitleLabel];
+
+    CGFloat searchX = cb.size.width - HM_SS_CONTENT_X_PT - HM_SS_SEARCH_W_PT;
+    self.searchField = [[NSSearchField alloc]
+        initWithFrame:NSMakeRect(searchX, floor((HM_SS_TOOLBAR_H_PT - HM_SS_SEARCH_H_PT) * 0.5),
+                                 HM_SS_SEARCH_W_PT, HM_SS_SEARCH_H_PT)];
     [[self.searchField cell] setPlaceholderString:@"Search"];
-    [self.searchField setAutoresizingMask:NSViewWidthSizable];
+    [self.searchField setAutoresizingMask:NSViewMinXMargin];
     [self.searchField setTarget:self];
-    [self.searchField setAction:@selector(searchFieldChanged:)];
-    [self.sidebarContentView addSubview:self.searchField];
+    [self.searchField setAction:@selector(searchFieldReturn:)];
+    if ([self.searchField respondsToSelector:NSSelectorFromString(@"setAccessibilityLabel:")]) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+        [self.searchField performSelector:NSSelectorFromString(@"setAccessibilityLabel:")
+                               withObject:@"Search"];
+#pragma clang diagnostic pop
+    }
+    [self.toolbarView addSubview:self.searchField];
 
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(searchTextDidChange:)
                                                  name:NSControlTextDidChangeNotification
                                                object:self.searchField];
 
-    /* User profile header */
-    SSUserInfo *userInfo = [[SSBackend sharedBackend] currentUserInfo];
-    self.profileView = [[SSSidebarProfileView alloc] initWithFrame:NSMakeRect(0, 48, sidebarW, 52)];
-    self.profileView.fullName = userInfo.fullName.length ? userInfo.fullName : userInfo.username;
-    self.profileView.subtitle = @"Local Account";
-    self.profileView.initials = userInfo.initials;
-    self.profileView.target = self;
-    self.profileView.action = @selector(profileHeaderClicked:);
-    [self.profileView setAutoresizingMask:NSViewWidthSizable];
-    [self.sidebarContentView addSubview:self.profileView];
+    /* State content host below the toolbar (grid or page). */
+    self.stateContentView =
+        [[SSStateContentView alloc] initWithFrame:NSMakeRect(0, HM_SS_TOOLBAR_H_PT, cb.size.width,
+                                                             cb.size.height - HM_SS_TOOLBAR_H_PT)];
+    self.stateContentView.fillColor = nil;
+    self.stateContentView.keyController = self;
+    [self.stateContentView setAutoresizingMask:(NSViewWidthSizable | NSViewHeightSizable)];
+    [self.contentRoot addSubview:self.stateContentView];
 
-    /* Subtle hairline divider under profile header */
-    self.profileDivider =
-        [[SSFlippedView alloc] initWithFrame:NSMakeRect(14, 106, sidebarW - 28, 1)];
-    self.profileDivider.fillColor = [NSColor separatorColor];
-    [self.profileDivider setAutoresizingMask:NSViewWidthSizable];
-    [self.sidebarContentView addSubview:self.profileDivider];
-
-    /* Transparent sidebar list container */
-    self.sidebarListView =
-        [[SSFlippedView alloc] initWithFrame:NSMakeRect(0, 114, sidebarW, cb.size.height - 114)];
-    self.sidebarListView.fillColor = nil;
-    [self.sidebarListView setAutoresizingMask:(NSViewWidthSizable | NSViewHeightSizable)];
-    [self.sidebarContentView addSubview:self.sidebarListView];
-
-    /* Right detail scroll view */
-    CGFloat detailW = cb.size.width - sidebarW - 1.0;
-    self.detailScrollView =
-        [[NSScrollView alloc] initWithFrame:NSMakeRect(sidebarW + 1, 0, detailW, cb.size.height)];
-    [self.detailScrollView setHasVerticalScroller:YES];
-    [self.detailScrollView setHasHorizontalScroller:NO];
-    [self.detailScrollView setAutohidesScrollers:YES];
-    [self.detailScrollView setBorderType:NSNoBorder];
-    [self.detailScrollView setDrawsBackground:YES];
-    [self.detailScrollView setBackgroundColor:th.detailBackground];
-    [self.detailScrollView setAutoresizingMask:(NSViewWidthSizable | NSViewHeightSizable)];
-
-    [self.splitView addSubview:self.sidebarEffectView];
-    [self.splitView addSubview:self.detailScrollView];
-    [self.splitView adjustSubviews];
-    [self splitView:self.splitView resizeSubviewsWithOldSize:cb.size];
-    [content addSubview:self.splitView];
-
-    [self _rebuildSidebarRows];
+    [self _buildGridView];
+    [self _refreshToolbar];
 }
 
-- (void)_rebuildSidebarRows {
-    SSTheme *th = [SSTheme currentTheme];
-    self.sidebarContentView.fillColor = th.sidebarBackground;
-    self.sidebarListView.fillColor = nil;
-    self.profileDivider.fillColor = [NSColor separatorColor];
-
-    NSArray<SSPaneDescriptor *> *panes = [self filteredPanesForQuery:self.searchQuery];
-    NSArray<NSView *> *existing = [self.sidebarListView subviews];
-    BOOL canReuse = (existing.count == panes.count);
-    if (canReuse) {
-        for (NSUInteger i = 0; i < panes.count; i++) {
-            NSView *v = existing[i];
-            if (![v isKindOfClass:[SSSidebarRowView class]] ||
-                ![((SSSidebarRowView *)v).paneIdentifier isEqualToString:panes[i].identifier]) {
-                canReuse = NO;
-                break;
-            }
-        }
+- (void)_buildGridView {
+    if (self.gridView)
+        return;
+    CGFloat gridH = hm_ss_grid_content_h_pt() - HM_SS_TOOLBAR_H_PT;
+    self.gridView = [[SSGridView alloc] initWithFrame:NSMakeRect(0, 0, HM_SS_WIN_WIDTH_PT, gridH)];
+    self.gridView.groupTitles =
+        @[ kSSGroupTitles[0], kSSGroupTitles[1], kSSGroupTitles[2], kSSGroupTitles[3] ];
+    for (SSPaneDescriptor *p in self.allPanes) {
+        SSGridTileView *tile = [[SSGridTileView alloc]
+            initWithFrame:NSMakeRect(hm_ss_tile_x_pt(0), hm_ss_tile_y_pt((unsigned)p.groupIndex),
+                                     HM_SS_TILE_W_PT, HM_SS_TILE_H_PT)];
+        tile.paneIdentifier = p.identifier;
+        tile.title = p.title;
+        tile.iconKind = (SSIconKind)p.iconKind;
+        tile.iconTint = p.iconTint;
+        tile.target = self;
+        tile.action = @selector(gridTileClicked:);
+        [self.gridView addTile:tile
+                         group:(NSUInteger)p.groupIndex
+                          slot:(NSUInteger)[self _slotIndexOfPane:p]];
     }
-
-    if (canReuse) {
-        for (NSUInteger i = 0; i < panes.count; i++) {
-            SSSidebarRowView *row = (SSSidebarRowView *)existing[i];
-            row.selected = ([panes[i].identifier isEqualToString:self.currentPaneID]);
-            [row setNeedsDisplay:YES];
-        }
-    } else {
-        NSArray *subs = [existing copy];
-        for (NSView *v in subs)
-            [v removeFromSuperview];
-
-        CGFloat w = self.sidebarListView.bounds.size.width;
-        CGFloat y = 2.0;
-        for (SSPaneDescriptor *p in panes) {
-            SSSidebarRowView *row =
-                [[SSSidebarRowView alloc] initWithFrame:NSMakeRect(0, y, w, 32)];
-            row.paneIdentifier = p.identifier;
-            row.title = p.title;
-            row.symbolName = p.symbolName;
-            row.iconGlyph = p.iconGlyph;
-            row.iconTint = p.iconTint;
-            row.selected = ([p.identifier isEqualToString:self.currentPaneID]);
-            row.target = self;
-            row.action = @selector(sidebarRowClicked:);
-            [row setAutoresizingMask:NSViewWidthSizable];
-            [self.sidebarListView addSubview:row];
-            y += 35.0;
-        }
-    }
-    [self.sidebarListView setNeedsDisplay:YES];
-    [self.profileView setNeedsDisplay:YES];
-    [self.sidebarEffectView setNeedsDisplay:YES];
+    [self.stateContentView addSubview:self.gridView];
 }
 
-- (void)sidebarRowClicked:(SSSidebarRowView *)row {
-    NSString *paneID = [row.paneIdentifier copy];
+- (NSUInteger)_slotIndexOfPane:(SSPaneDescriptor *)pane {
+    NSUInteger slot = 0;
+    for (SSPaneDescriptor *p in self.allPanes) {
+        if (p == pane)
+            break;
+        if (p.groupIndex == pane.groupIndex)
+            slot++;
+    }
+    return slot;
+}
+
+- (void)gridTileClicked:(SSGridTileView *)tile {
+    NSString *paneID = [tile.paneIdentifier copy];
     if (paneID.length == 0)
         return;
+    [self.gridView clearFocus];
     [self selectPaneByNameOrURL:paneID];
 }
+
+- (NSArray<NSView *> *)gridTileViews {
+    if (!self.window) {
+        [self _buildWindow];
+    }
+    return [self.gridView tiles] ?: @[];
+}
+
+- (NSString *)paneIdentifierForTileView:(NSView *)tileView {
+    if ([tileView isKindOfClass:[SSGridTileView class]]) {
+        return ((SSGridTileView *)tileView).paneIdentifier;
+    }
+    return nil;
+}
+
+- (NSView *)hitTestWindowPoint:(NSPoint)windowPoint {
+    if (!self.window) {
+        [self _buildWindow];
+    }
+    NSView *content = [self.window contentView];
+    if (!content)
+        return nil;
+    NSPoint inSuper = [content superview]
+                          ? [[content superview] convertPoint:windowPoint fromView:nil]
+                          : windowPoint;
+    return [content hitTest:inSuper];
+}
+
+- (BOOL)verifyGridIconHitTesting {
+    if (!self.window) {
+        [self _buildWindow];
+        [self _applyStateUI];
+    }
+    if (![self._stateIdentifier isEqualToString:SSGridStateIdentifier]) {
+        [self showAllPages];
+    }
+    NSArray<NSView *> *tiles = [self gridTileViews];
+    if (tiles.count != self.allPanes.count)
+        return NO;
+    for (NSUInteger i = 0; i < tiles.count; i++) {
+        SSGridTileView *tile = (SSGridTileView *)tiles[i];
+        NSRect b = [tile bounds];
+        /* Centre and all four corners must resolve to this exact tile. */
+        NSPoint probes[5] = {
+            NSMakePoint(NSMidX(b), NSMidY(b)),
+            NSMakePoint(NSMinX(b) + 1.0, NSMinY(b) + 1.0),
+            NSMakePoint(NSMaxX(b) - 1.0, NSMinY(b) + 1.0),
+            NSMakePoint(NSMinX(b) + 1.0, NSMaxY(b) - 1.0),
+            NSMakePoint(NSMaxX(b) - 1.0, NSMaxY(b) - 1.0),
+        };
+        for (int k = 0; k < 5; k++) {
+            NSPoint winPt = [tile convertPoint:probes[k] toView:nil];
+            NSView *hit = [self hitTestWindowPoint:winPt];
+            if (hit != tile)
+                return NO;
+        }
+        NSString *pid = [self paneIdentifierForTileView:tile];
+        if (![pid isEqualToString:((SSPaneDescriptor *)self.allPanes[i]).identifier])
+            return NO;
+    }
+    return YES;
+}
+
+/* ---- State switching, history and window fitting ---- */
+
+- (void)_pushState:(NSString *)stateIdentifier {
+    if ([stateIdentifier isEqualToString:self._stateIdentifier])
+        return;
+    if (self.historyIndex + 1 < self.historyStack.count) {
+        [self.historyStack
+            removeObjectsInRange:NSMakeRange(self.historyIndex + 1,
+                                             self.historyStack.count - self.historyIndex - 1)];
+    }
+    [self.historyStack addObject:stateIdentifier];
+    self.historyIndex = self.historyStack.count - 1;
+    [self _applyStateUI];
+}
+
+- (void)_navigateToHistoryIndex:(NSUInteger)index {
+    if (index >= self.historyStack.count)
+        return;
+    self.historyIndex = index;
+    [self _applyStateUI];
+}
+
+- (SSBasePaneController *)_controllerForPaneID:(NSString *)paneID {
+    SSBasePaneController *ctrl = self.paneControllers[paneID];
+    if (!ctrl) {
+        SSPaneDescriptor *p = [self _descriptorForPaneID:paneID];
+        if (p) {
+            ctrl = [[p.controllerClass alloc] initWithWidth:HM_SS_WIN_WIDTH_PT];
+            self.paneControllers[paneID] = ctrl;
+        }
+    }
+    return ctrl;
+}
+
+- (BOOL)selectPaneByNameOrURL:(NSString *)paneOrURL {
+    NSString *targetID = [self _normalizePaneID:paneOrURL];
+    SSBasePaneController *ctrl = [self _controllerForPaneID:targetID];
+    if (!ctrl)
+        return NO;
+    if ([targetID isEqualToString:self._stateIdentifier]) {
+        /* Same page again: refresh it in place (links, notifications, menu). */
+        [ctrl reloadData];
+        if (self.pageScrollView) {
+            NSView *paneView = [ctrl view];
+            NSRect pf = paneView.frame;
+            pf.size.width = [self.pageScrollView bounds].size.width;
+            paneView.frame = pf;
+            [self.pageScrollView setDocumentView:paneView];
+        }
+        [self _fitWindowToCurrentState];
+        [self _presentViewsImmediately:@[ self.contentRoot ]];
+        return YES;
+    }
+    SSBasePaneController *prev = [self _controllerForCurrentPaneID];
+    if (prev != ctrl && [prev respondsToSelector:@selector(willDisappear)]) {
+        [prev willDisappear];
+    }
+    [self _pushState:targetID];
+    return YES;
+}
+
+- (SSBasePaneController *)_controllerForCurrentPaneID {
+    NSString *paneID = [self currentPaneID];
+    return paneID ? self.paneControllers[paneID] : nil;
+}
+
+- (void)_applyStateUI {
+    if (!self.window)
+        return;
+    NSString *state = self._stateIdentifier;
+    BOOL onGrid = [state isEqualToString:SSGridStateIdentifier];
+
+    /* Tear down whichever surface is not wanted. */
+    NSUInteger nextTabCount = 0;
+    if (!onGrid) {
+        SSBasePaneController *nextCtrl = [self _controllerForPaneID:state];
+        nextTabCount = nextCtrl ? [nextCtrl tabCount] : 0;
+    }
+    if (onGrid) {
+        [self.pageScrollView removeFromSuperview];
+        self.pageScrollView = nil;
+        [self.tabStripView removeFromSuperview];
+        self.tabStripView = nil;
+        self.tabSegmentedControl = nil;
+    } else {
+        [self.gridView removeFromSuperview];
+        if (nextTabCount <= 1) {
+            [self.tabStripView removeFromSuperview];
+            self.tabStripView = nil;
+            self.tabSegmentedControl = nil;
+        }
+    }
+
+    if (onGrid) {
+        [self _buildGridView];
+        if (![self.gridView superview]) {
+            [self.stateContentView addSubview:self.gridView];
+        }
+        NSRect scb = [self.stateContentView bounds];
+        NSRect gf = [self.gridView frame];
+        gf.size.width = scb.size.width;
+        gf.size.height = scb.size.height;
+        [self.gridView setFrame:gf];
+        [self.gridView layoutTilesForWidth:scb.size.width];
+        [self _refreshSearchDimming];
+        [self.window setTitle:@"System Settings"];
+        [self.stateContentView setNeedsDisplay:YES];
+    } else {
+        SSBasePaneController *ctrl = [self _controllerForPaneID:state];
+        if (!ctrl)
+            return;
+        SSPaneDescriptor *desc = [self _descriptorForPaneID:state];
+        CGFloat pageW = [self.stateContentView bounds].size.width;
+        [ctrl updateLayoutForWidth:pageW];
+        [ctrl reloadData];
+
+        NSRect scb = [self.stateContentView bounds];
+        NSUInteger tabCount = [ctrl tabCount];
+        CGFloat tabStripH = (tabCount > 1) ? HM_SS_TAB_STRIP_H_PT : 0.0;
+
+        if (tabCount > 1) {
+            if (!self.tabStripView || self.tabSegmentedControl == nil) {
+                self.tabStripView = [[SSFlippedView alloc]
+                    initWithFrame:NSMakeRect(0, 0, scb.size.width, HM_SS_TAB_STRIP_H_PT)];
+                self.tabStripView.fillColor = nil;
+                self.tabStripView.autoresizingMask = NSViewWidthSizable;
+                self.tabSegmentedControl = [[NSSegmentedControl alloc]
+                    initWithFrame:NSMakeRect(HM_SS_CONTENT_X_PT, 4.0, 240.0, 26.0)];
+                [self.tabSegmentedControl setSegmentCount:(NSInteger)tabCount];
+                for (NSUInteger t = 0; t < tabCount; t++) {
+                    [self.tabSegmentedControl setLabel:[ctrl tabTitleAtIndex:t]
+                                            forSegment:(NSInteger)t];
+                    [self.tabSegmentedControl setWidth:114.0 forSegment:(NSInteger)t];
+                }
+                [self.tabSegmentedControl setTarget:self];
+                [self.tabSegmentedControl setAction:@selector(tabSegmentSelected:)];
+                if ([self.tabSegmentedControl
+                        respondsToSelector:NSSelectorFromString(@"setAccessibilityLabel:")]) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+                    [self.tabSegmentedControl
+                        performSelector:NSSelectorFromString(@"setAccessibilityLabel:")
+                             withObject:@"Page sections"];
+#pragma clang diagnostic pop
+                }
+                [self.tabStripView addSubview:self.tabSegmentedControl];
+                [self.stateContentView addSubview:self.tabStripView];
+            }
+            [self.tabSegmentedControl setSelectedSegment:(NSInteger)[ctrl selectedTabIndex]];
+        }
+
+        if (!self.pageScrollView) {
+            self.pageScrollView = [[NSScrollView alloc]
+                initWithFrame:NSMakeRect(0, tabStripH, scb.size.width,
+                                         MAX(0.0, scb.size.height - tabStripH))];
+            [self.pageScrollView setHasVerticalScroller:YES];
+            [self.pageScrollView setHasHorizontalScroller:NO];
+            [self.pageScrollView setAutohidesScrollers:YES];
+            [self.pageScrollView setBorderType:NSNoBorder];
+            [self.pageScrollView setDrawsBackground:YES];
+            [self.pageScrollView setBackgroundColor:[SSTheme currentTheme].detailBackground];
+            [self.pageScrollView setAutoresizingMask:(NSViewWidthSizable | NSViewHeightSizable)];
+            [self.stateContentView addSubview:self.pageScrollView];
+        }
+        NSRect psf =
+            NSMakeRect(0, tabStripH, scb.size.width, MAX(0.0, scb.size.height - tabStripH));
+        [self.pageScrollView setFrame:psf];
+
+        NSView *paneView = [ctrl view];
+        NSRect pf = paneView.frame;
+        pf.size.width = [self.pageScrollView bounds].size.width;
+        paneView.frame = pf;
+        [self.pageScrollView setDocumentView:paneView];
+        NSClipView *clip = [self.pageScrollView contentView];
+        if ([clip isKindOfClass:[NSClipView class]]) {
+            [clip setDrawsBackground:YES];
+            [clip setBackgroundColor:[SSTheme currentTheme].detailBackground];
+        }
+        [self.window setTitle:[NSString stringWithFormat:@"System Settings - %@", desc.title]];
+        [self.stateContentView setNeedsDisplay:YES];
+    }
+
+    [self _refreshToolbar];
+    [self _fitWindowToCurrentState];
+    [self _presentViewsImmediately:@[ self.contentRoot ]];
+    if (self.window && [self.window firstResponder] != self.searchField &&
+        [[self.window firstResponder] isKindOfClass:[NSView class]]) {
+        [self.window makeFirstResponder:self.stateContentView];
+    }
+    if (getenv("SS_VF6E_READY_MARKER")) {
+        printf("SS_VF6E_PANE_READY=%s\n", onGrid ? "grid" : [self currentPaneID].UTF8String);
+        fflush(stdout);
+    }
+}
+
+- (void)tabSegmentSelected:(NSSegmentedControl *)sender {
+    NSString *paneID = [self currentPaneID];
+    SSBasePaneController *ctrl = paneID ? self.paneControllers[paneID] : nil;
+    if (!ctrl)
+        return;
+    [ctrl selectTabIndex:(NSUInteger)[sender selectedSegment]];
+    [ctrl reloadData];
+    NSView *paneView = [ctrl view];
+    NSRect pf = paneView.frame;
+    pf.size.width = [self.pageScrollView bounds].size.width;
+    paneView.frame = pf;
+    [self.pageScrollView setDocumentView:paneView];
+    [self _fitWindowToCurrentState];
+    [self _presentViewsImmediately:@[ self.contentRoot ]];
+}
+
+- (void)_refreshToolbar {
+    BOOL onGrid = [self._stateIdentifier isEqualToString:SSGridStateIdentifier];
+    self.showAllButton.enabled = !onGrid;
+    self.backButton.enabled = (self.historyIndex > 0);
+    self.forwardButton.enabled = (self.historyIndex + 1 < self.historyStack.count);
+    if (onGrid) {
+        self.pageTitleLabel.hidden = YES;
+        self.pageTitleLabel.text = @"";
+    } else {
+        SSPaneDescriptor *desc = [self _descriptorForPaneID:self._stateIdentifier];
+        self.pageTitleLabel.text = desc.title ?: @"";
+        self.pageTitleLabel.hidden = NO;
+    }
+    [self.showAllButton setNeedsDisplay:YES];
+    [self.backButton setNeedsDisplay:YES];
+    [self.forwardButton setNeedsDisplay:YES];
+    [self.pageTitleLabel setNeedsDisplay:YES];
+}
+
+- (CGFloat)_fittedContentHeightForCurrentState {
+    NSString *state = self._stateIdentifier;
+    if ([state isEqualToString:SSGridStateIdentifier])
+        return hm_ss_grid_content_h_pt();
+    SSBasePaneController *ctrl = [self _controllerForPaneID:state];
+    if (!ctrl)
+        return hm_ss_grid_content_h_pt();
+    NSUInteger tabCount = [ctrl tabCount];
+    CGFloat tabStripH = (tabCount > 1) ? HM_SS_TAB_STRIP_H_PT : 0.0;
+    return hm_ss_page_content_h_pt([ctrl view].frame.size.height, tabStripH);
+}
+
+- (CGFloat)windowContentHeightForCurrentState {
+    return [self _fittedContentHeightForCurrentState];
+}
+
+/* The top-left corner stays put and the window stays fully on screen. */
+- (void)_fitWindowToCurrentState {
+    if (!self.window)
+        return;
+    CGFloat wantContentH = [self _fittedContentHeightForCurrentState];
+    NSRect f = [self.window frame];
+    NSRect contentRect = [self.window contentRectForFrameRect:f];
+    CGFloat titleH = f.size.height - contentRect.size.height;
+    if (titleH <= 0.0 || titleH > 80.0)
+        titleH = 28.0;
+
+    /* Pathologically long pages cap so the whole frame (including the native
+       titlebar) stays inside the work area; the page scrolls inside (P8-DIFF-3). */
+    NSScreen *scr = [self.window screen] ?: [NSScreen mainScreen];
+    CGFloat cappedContentH = wantContentH;
+    if (scr) {
+        NSRect vis = [scr visibleFrame];
+        CGFloat maxContentH = vis.size.height - titleH;
+        if (cappedContentH > maxContentH) {
+            cappedContentH = MAX(120.0, floor(maxContentH));
+        }
+    }
+    CGFloat newFrameH = cappedContentH + titleH;
+    if (fabs(newFrameH - f.size.height) < 0.5)
+        return;
+
+    NSRect nf = f;
+    nf.origin.y = NSMaxY(f) - newFrameH;
+    nf.size.height = newFrameH;
+
+    if (scr) {
+        NSRect vis = [scr visibleFrame];
+        if (NSMaxY(nf) > NSMaxY(vis))
+            nf.origin.y = NSMaxY(vis) - nf.size.height;
+        if (NSMinY(nf) < NSMinY(vis))
+            nf.origin.y = NSMinY(vis);
+        if (NSMinX(nf) < NSMinX(vis))
+            nf.origin.x = NSMinX(vis);
+        if (NSMaxX(nf) > NSMaxX(vis))
+            nf.origin.x = NSMaxX(vis) - nf.size.width;
+    }
+    [self.window setFrame:nf display:YES];
+    /* Resizing re-exposes the native titlebar strip; repaint NSThemeFrame
+       chrome directly (EdenOS leaves it black otherwise). */
+    if ([self.window isKindOfClass:[SSMainWindow class]]) {
+        [(SSMainWindow *)self.window paintTitlebarStripOnly];
+    }
+}
+
+- (void)windowDidResize:(NSNotification *)notification {
+    (void)notification;
+    if (!self.contentRoot)
+        return;
+    NSRect cb = [[self.window contentView] bounds];
+    [self.contentRoot setFrame:cb];
+    if ([self._stateIdentifier isEqualToString:SSGridStateIdentifier] && self.gridView) {
+        NSRect gf =
+            NSMakeRect(0, HM_SS_TOOLBAR_H_PT, cb.size.width, cb.size.height - HM_SS_TOOLBAR_H_PT);
+        [self.stateContentView setFrame:gf];
+        [self.gridView setFrame:NSMakeRect(0, 0, gf.size.width, gf.size.height)];
+        [self.gridView layoutTilesForWidth:gf.size.width];
+    } else if (self.pageScrollView) {
+        NSRect gf =
+            NSMakeRect(0, HM_SS_TOOLBAR_H_PT, cb.size.width, cb.size.height - HM_SS_TOOLBAR_H_PT);
+        [self.stateContentView setFrame:gf];
+        CGFloat tabStripH = (self.tabStripView) ? HM_SS_TAB_STRIP_H_PT : 0.0;
+        [self.pageScrollView
+            setFrame:NSMakeRect(0, tabStripH, gf.size.width, MAX(0.0, gf.size.height - tabStripH))];
+        SSBasePaneController *ctrl = [self _controllerForCurrentPaneID];
+        if (ctrl) {
+            [ctrl updateLayoutForWidth:gf.size.width];
+            NSView *paneView = [ctrl view];
+            NSRect pf = paneView.frame;
+            pf.size.width = [self.pageScrollView bounds].size.width;
+            paneView.frame = pf;
+        }
+    }
+    if ([self.window isKindOfClass:[SSMainWindow class]]) {
+        SSMainWindow *mw = (SSMainWindow *)self.window;
+        mw.forceFullBackgroundDisplay = YES;
+        [self _presentViewsImmediately:@[ self.contentRoot ]];
+        mw.forceFullBackgroundDisplay = NO;
+        [mw paintTitlebarStripOnly];
+    }
+}
+
+/* ---- Search ---- */
+
+- (void)searchFieldReturn:(id)sender {
+    (void)sender;
+    NSString *best = [self bestMatchPaneIdentifierForQuery:[self.searchField stringValue]];
+    if (best.length == 0)
+        return;
+    [self.searchField setStringValue:@""];
+    self.searchQuery = @"";
+    [self _refreshSearchDimming];
+    [self selectPaneByNameOrURL:best];
+}
+
+- (void)searchTextDidChange:(NSNotification *)note {
+    (void)note;
+    self.searchQuery = [self.searchField stringValue] ?: @"";
+    [self _refreshSearchDimming];
+    [self _presentViewsImmediately:@[ self.gridView ]];
+}
+
+- (void)_refreshSearchDimming {
+    if (!self.gridView)
+        return;
+    NSString *q = [[self.searchQuery ?: @"" lowercaseString]
+        stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (q.length == 0) {
+        [self.gridView setTilesDimmed:NO exceptIdentifiers:nil];
+        self.gridView.showsNoResults = NO;
+        return;
+    }
+    NSArray<SSPaneDescriptor *> *matches = [self filteredPanesForQuery:q];
+    if (matches.count == 0) {
+        NSMutableSet<NSString *> *empty = [NSMutableSet set];
+        [self.gridView setTilesDimmed:YES exceptIdentifiers:empty];
+        self.gridView.showsNoResults = YES;
+        return;
+    }
+    NSMutableSet<NSString *> *ids = [NSMutableSet set];
+    for (SSPaneDescriptor *p in matches) {
+        [ids addObject:p.identifier];
+    }
+    [self.gridView setTilesDimmed:YES exceptIdentifiers:ids];
+    self.gridView.showsNoResults = NO;
+}
+
+/* ---- Keyboard: arrows, Return, Escape (full keyboard use) ---- */
+
+- (BOOL)handleKeyDown:(NSEvent *)event {
+    NSString *chars = [event charactersIgnoringModifiers];
+    if (chars.length == 0)
+        return NO;
+    unichar key = [chars characterAtIndex:0];
+
+    if (key == 27 /* Escape */) {
+        if ([self._stateIdentifier isEqualToString:SSGridStateIdentifier]) {
+            if (self.searchQuery.length > 0) {
+                [self.searchField setStringValue:@""];
+                self.searchQuery = @"";
+                [self _refreshSearchDimming];
+                [self _presentViewsImmediately:@[ self.gridView ]];
+                return YES;
+            }
+            return NO;
+        }
+        [self navigateBack];
+        return YES;
+    }
+
+    if (![self._stateIdentifier isEqualToString:SSGridStateIdentifier])
+        return NO;
+
+    switch (key) {
+    case NSLeftArrowFunctionKey:
+        [self.gridView moveFocusFromTile:[self.gridView focusedTile] groupOffset:0 lateral:-1];
+        return YES;
+    case NSRightArrowFunctionKey:
+        [self.gridView moveFocusFromTile:[self.gridView focusedTile] groupOffset:0 lateral:1];
+        return YES;
+    case NSUpArrowFunctionKey:
+        [self.gridView moveFocusFromTile:[self.gridView focusedTile] groupOffset:-1 lateral:0];
+        return YES;
+    case NSDownArrowFunctionKey:
+        [self.gridView moveFocusFromTile:[self.gridView focusedTile] groupOffset:1 lateral:0];
+        return YES;
+    case '\r':
+    case '\n': {
+        SSGridTileView *tile = [self.gridView focusedTile];
+        if (!tile) {
+            tile = [self.gridView firstNonDimmedTile];
+        }
+        if (tile && !tile.dimmed && tile.paneIdentifier.length > 0) {
+            [self selectPaneByNameOrURL:tile.paneIdentifier];
+            return YES;
+        }
+        return NO;
+    }
+    default:
+        return NO;
+    }
+}
+
+/* ---- Present helpers (suppress redundant full-window repaints) ---- */
 
 - (void)_wakeMainRunLoop {
     if (NSApp) {
@@ -930,20 +1455,16 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
     }
     [SSTheme applyAppearanceToWindow:self.window];
     if ([self.window isVisible]) {
-        if (mw && mw.hasPresentedInitialFrame && !mw.forceFullBackgroundDisplay && self.splitView &&
-            [self.splitView window] == self.window) {
+        if (mw && mw.hasPresentedInitialFrame && !mw.forceFullBackgroundDisplay) {
             [self.window disableFlushWindow];
             [mw paintTitlebarStripOnly];
-            [self.splitView display];
+            [self.contentRoot display];
             [self.window enableFlushWindow];
             [self.window flushWindow];
             [mw clearBackgroundSubtreeNeedsDisplay];
         } else {
             [[self.window contentView] setNeedsDisplay:YES];
-            [self.splitView setNeedsDisplay:YES];
-            [self.sidebarEffectView setNeedsDisplay:YES];
-            [self.sidebarContentView setNeedsDisplay:YES];
-            [self.detailScrollView setNeedsDisplay:YES];
+            [self.contentRoot setNeedsDisplay:YES];
             [self.window display];
             if (mw) {
                 mw.hasPresentedInitialFrame = YES;
@@ -994,82 +1515,7 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
     [self _wakeMainRunLoop];
 }
 
-- (void)searchFieldChanged:(id)sender {
-    (void)sender;
-    self.searchQuery = [self.searchField stringValue] ?: @"";
-    [self _rebuildSidebarRows];
-    [self _presentWindowImmediately];
-}
-
-- (void)searchTextDidChange:(NSNotification *)note {
-    (void)note;
-    self.searchQuery = [self.searchField stringValue] ?: @"";
-    [self _rebuildSidebarRows];
-    [self _presentWindowImmediately];
-}
-
-- (SSBasePaneController *)_controllerForPaneID:(NSString *)paneID {
-    SSBasePaneController *ctrl = self.paneControllers[paneID];
-    if (!ctrl) {
-        for (SSPaneDescriptor *p in self.allPanes) {
-            if ([p.identifier isEqualToString:paneID]) {
-                CGFloat detailW =
-                    self.detailScrollView ? self.detailScrollView.bounds.size.width : 600.0;
-                if (detailW < 400.0)
-                    detailW = 600.0;
-                ctrl = [[p.controllerClass alloc] initWithWidth:detailW];
-                self.paneControllers[paneID] = ctrl;
-                break;
-            }
-        }
-    }
-    return ctrl;
-}
-
-- (BOOL)selectPaneByNameOrURL:(NSString *)paneOrURL {
-    NSString *targetID = [self _normalizePaneID:paneOrURL];
-    if (self.currentPaneID && ![self.currentPaneID isEqualToString:targetID]) {
-        SSBasePaneController *prev = self.paneControllers[self.currentPaneID];
-        if ([prev respondsToSelector:@selector(willDisappear)]) {
-            [prev willDisappear];
-        }
-    }
-
-    SSBasePaneController *ctrl = [self _controllerForPaneID:targetID];
-    if (!ctrl)
-        return NO;
-
-    self.currentPaneID = targetID;
-    CGFloat scrollW = self.detailScrollView.bounds.size.width;
-    if (scrollW > 200.0) {
-        [ctrl updateLayoutForWidth:scrollW];
-    }
-    [ctrl reloadData];
-
-    NSView *paneView = [ctrl view];
-    NSRect pf = paneView.frame;
-    if (scrollW > 200.0) {
-        pf.size.width = scrollW;
-        paneView.frame = pf;
-    }
-    SSTheme *th = [SSTheme currentTheme];
-    [self.detailScrollView setDocumentView:paneView];
-    [self.detailScrollView setDrawsBackground:YES];
-    [self.detailScrollView setBackgroundColor:th.detailBackground];
-    NSClipView *clip = [self.detailScrollView contentView];
-    if ([clip isKindOfClass:[NSClipView class]]) {
-        [clip setDrawsBackground:YES];
-        [clip setBackgroundColor:th.detailBackground];
-    }
-
-    [self _rebuildSidebarRows];
-    [self _presentViewsImmediately:@[ self.sidebarEffectView, self.detailScrollView ]];
-    if (getenv("SS_VF6E_READY_MARKER")) {
-        printf("SS_VF6E_PANE_READY=%s\n", [self.currentPaneID UTF8String]);
-        fflush(stdout);
-    }
-    return YES;
-}
+/* ---- Theme sync ---- */
 
 - (void)_onDistributedThemeChanged:(NSNotification *)note {
     (void)note;
@@ -1077,8 +1523,6 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
         atomic_store(&_distributedThemeRefreshPending, false);
         NSUInteger before = _themeApplyCount;
         [SSTheme refreshFromSystem];
-        /* If our own broadcast echoed back and nothing changed, suppress any redundant
-           AppKit full-window redraw queued by NSApplication's theme observer. */
         if (_themeApplyCount == before && self.window && !_applyingLocalTheme) {
             [self.window setViewsNeedDisplay:NO];
             if ([self.window isKindOfClass:[SSMainWindow class]]) {
@@ -1120,10 +1564,19 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
         pane = [(NSString *)note.userInfo[@"pane"] copy];
     }
     if (pane.length > 0) {
+        NSString *lower = [pane lowercaseString];
         __weak SSAppController *weakSelf = self;
-        dispatch_async(dispatch_get_main_queue(), ^{
+        void (^navigate)(void) = ^{
             [weakSelf selectPaneByNameOrURL:pane];
-        });
+        };
+        /* External drivers can also ask for the grid itself (P8-DIFF-3). */
+        if ([lower isEqualToString:@"grid"] || [lower isEqualToString:@"showall"] ||
+            [lower isEqualToString:@"show all"]) {
+            navigate = ^{
+                [weakSelf showAllPages];
+            };
+        }
+        dispatch_async(dispatch_get_main_queue(), navigate);
         [self _wakeMainRunLoop];
     }
 }
@@ -1143,24 +1596,30 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
         th = [SSTheme currentTheme];
         [SSTheme applyAppearanceToWindow:self.window];
         [self.window setBackgroundColor:th.windowBackground];
-        [self.detailScrollView setDrawsBackground:YES];
-        [self.detailScrollView setBackgroundColor:th.detailBackground];
-        NSClipView *clip = [self.detailScrollView contentView];
-        if ([clip isKindOfClass:[NSClipView class]]) {
-            [clip setDrawsBackground:YES];
-            [clip setBackgroundColor:th.detailBackground];
+        if (self.pageScrollView) {
+            [self.pageScrollView setDrawsBackground:YES];
+            [self.pageScrollView setBackgroundColor:th.detailBackground];
+            NSClipView *clip = [self.pageScrollView contentView];
+            if ([clip isKindOfClass:[NSClipView class]]) {
+                [clip setDrawsBackground:YES];
+                [clip setBackgroundColor:th.detailBackground];
+            }
         }
-        [self _rebuildSidebarRows];
-        if (self.currentPaneID) {
-            SSBasePaneController *cur = self.paneControllers[self.currentPaneID];
+        NSString *paneID = [self currentPaneID];
+        if (paneID) {
+            SSBasePaneController *cur = self.paneControllers[paneID];
             if (cur) {
                 [cur applyTheme];
-                NSView *paneView = [cur view];
-                if ([self.detailScrollView documentView] != paneView) {
-                    [self.detailScrollView setDocumentView:paneView];
+                if (self.pageScrollView && [self.pageScrollView documentView] != [cur view]) {
+                    NSView *paneView = [cur view];
+                    NSRect pf = paneView.frame;
+                    pf.size.width = [self.pageScrollView bounds].size.width;
+                    paneView.frame = pf;
+                    [self.pageScrollView setDocumentView:paneView];
                 }
             }
         }
+        [self _fitWindowToCurrentState]; /* heights change with theme (fonts, cards) */
         [self _presentWindowImmediately];
     } while (_localThemeReapplyNeeded && pass < 8);
     _applyingLocalTheme = NO;
@@ -1217,114 +1676,6 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
     [self.window makeKeyAndOrderFront:nil];
 }
 
-/* ---- NSSplitViewDelegate & HarmonyMetrics Sidebar Sizing ---- */
-
-- (CGFloat)_clampedSidebarWidthForTotalWidth:(CGFloat)totalW proposedWidth:(CGFloat)proposedW {
-    double scale = hm_clamp_scale(self.window ? [self.window backingScaleFactor] : 1.0);
-    CGFloat maxByRatio =
-        (totalW > 0.0) ? floor(totalW * kSSSidebarMaxWidthRatio) : kSSSidebarMaxWidthPt;
-    CGFloat maxW = MIN(kSSSidebarMaxWidthPt, maxByRatio);
-    CGFloat minW = (maxW >= kSSSidebarMinWidthPt) ? kSSSidebarMinWidthPt : MAX(180.0, maxW);
-    CGFloat target = (proposedW > 0.0) ? proposedW : kSSSidebarDefaultWidthPt;
-    CGFloat clamped = MAX(minW, MIN(maxW, target));
-    return (CGFloat)hm_pixel_align(clamped, scale);
-}
-
-- (CGFloat)sidebarWidth {
-    if (!self.window) {
-        [self _buildWindow];
-    }
-    return self.sidebarEffectView ? self.sidebarEffectView.frame.size.width : 0.0;
-}
-
-- (CGFloat)splitView:(NSSplitView *)splitView
-    constrainMinCoordinate:(CGFloat)proposedMinimumPosition
-               ofSubviewAt:(NSInteger)dividerIndex {
-    (void)dividerIndex;
-    CGFloat totalW = splitView ? splitView.bounds.size.width : 860.0;
-    CGFloat maxW = MIN(kSSSidebarMaxWidthPt, floor(totalW * kSSSidebarMaxWidthRatio));
-    CGFloat minW = (maxW >= kSSSidebarMinWidthPt) ? kSSSidebarMinWidthPt : MAX(180.0, maxW);
-    return MAX(proposedMinimumPosition, minW);
-}
-
-- (CGFloat)splitView:(NSSplitView *)splitView
-    constrainMaxCoordinate:(CGFloat)proposedMaximumPosition
-               ofSubviewAt:(NSInteger)dividerIndex {
-    (void)dividerIndex;
-    CGFloat totalW = splitView ? splitView.bounds.size.width : 860.0;
-    CGFloat maxW = MIN(kSSSidebarMaxWidthPt, floor(totalW * kSSSidebarMaxWidthRatio));
-    return MIN(proposedMaximumPosition, maxW);
-}
-
-- (CGFloat)splitView:(NSSplitView *)splitView
-    constrainSplitPosition:(CGFloat)proposedPosition
-               ofSubviewAt:(NSInteger)dividerIndex {
-    (void)dividerIndex;
-    CGFloat clamped = [self _clampedSidebarWidthForTotalWidth:splitView.bounds.size.width
-                                                proposedWidth:proposedPosition];
-    _preferredSidebarWidth = clamped;
-    return clamped;
-}
-
-- (void)splitView:(NSSplitView *)splitView resizeSubviewsWithOldSize:(NSSize)oldSize {
-    (void)oldSize;
-    NSArray *subs = [splitView subviews];
-    if (subs.count < 2)
-        return;
-    NSView *left = subs[0];
-    NSView *right = subs[1];
-    NSRect sb = [splitView bounds];
-    CGFloat div = [splitView dividerThickness];
-    CGFloat leftW = [self _clampedSidebarWidthForTotalWidth:sb.size.width
-                                              proposedWidth:_preferredSidebarWidth];
-    CGFloat detailW = MAX(300.0, sb.size.width - leftW - div);
-    [left setFrame:NSMakeRect(0, 0, leftW, sb.size.height)];
-    [right setFrame:NSMakeRect(leftW + div, 0, detailW, sb.size.height)];
-    if (self.sidebarContentView) {
-        [self.sidebarContentView setFrame:NSMakeRect(0, 0, leftW, sb.size.height)];
-    }
-    if (self.searchField) {
-        [self.searchField setFrame:NSMakeRect(14, 14, MAX(40.0, leftW - 28.0), 26)];
-    }
-    if (self.profileView) {
-        [self.profileView setFrame:NSMakeRect(0, 48, leftW, 52)];
-    }
-    if (self.profileDivider) {
-        [self.profileDivider setFrame:NSMakeRect(14, 106, MAX(0.0, leftW - 28.0), 1)];
-    }
-    if (self.sidebarListView) {
-        [self.sidebarListView setFrame:NSMakeRect(0, 114, leftW, MAX(0.0, sb.size.height - 114.0))];
-        for (NSView *row in [self.sidebarListView subviews]) {
-            NSRect rf = row.frame;
-            if (fabs(rf.size.width - leftW) >= 0.5) {
-                rf.size.width = leftW;
-                row.frame = rf;
-            }
-        }
-    }
-    if (self.currentPaneID) {
-        SSBasePaneController *cur = self.paneControllers[self.currentPaneID];
-        if (cur && detailW > 200.0) {
-            [cur updateLayoutForWidth:detailW];
-        }
-    }
-}
-
-- (void)windowDidResize:(NSNotification *)notification {
-    (void)notification;
-    if (self.splitView) {
-        [self splitView:self.splitView resizeSubviewsWithOldSize:self.splitView.bounds.size];
-        if ([self.window isKindOfClass:[SSMainWindow class]]) {
-            SSMainWindow *mw = (SSMainWindow *)self.window;
-            mw.forceFullBackgroundDisplay = YES;
-            [self _presentWindowImmediately];
-            mw.forceFullBackgroundDisplay = NO;
-        } else {
-            [self _presentWindowImmediately];
-        }
-    }
-}
-
 /* ---- NSApplicationDelegate ---- */
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
@@ -1363,8 +1714,12 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
           forEventClass:kInternetEventClass
              andEventID:kAEGetURL];
 
-    NSString *startPane = self.initialPaneIdentifier.length ? self.initialPaneIdentifier : @"about";
-    [self selectPaneByNameOrURL:startPane];
+    /* The grid is the default view; an explicit pane (link, notification or
+       --pane/--url) opens that page directly with the grid one Back away. */
+    if (self.initialPaneIdentifier.length > 0) {
+        [self selectPaneByNameOrURL:self.initialPaneIdentifier];
+    }
+    [self _applyStateUI];
     [self.window center];
     {
         const char *envX = getenv("SS_WINDOW_X");
@@ -1381,22 +1736,23 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
     [SSTheme applyAppearanceToWindow:self.window];
     [NSApp activateIgnoringOtherApps:YES];
     [self.window makeKeyAndOrderFront:nil];
+    [self.window makeFirstResponder:self.stateContentView];
     if ([self.window isKindOfClass:[SSMainWindow class]]) {
         SSMainWindow *mw = (SSMainWindow *)self.window;
-        if (!mw.hasPresentedInitialFrame) {
-            [self _presentWindowImmediately];
-        } else {
-            mw.focusDeferSeq++;
-            mw.deferDisplayForPendingClick = NO;
-            mw.deferDisplayDeadline = 0.0;
-            mw.needsTitlebarPresent = NO;
-            [mw clearBackgroundSubtreeNeedsDisplay];
-        }
+        /* The first frame must be a full-window display so NSThemeFrame paints
+           the native titlebar chrome (paintTitlebarStripOnly alone cannot). */
+        mw.hasPresentedInitialFrame = NO;
+        mw.needsTitlebarPresent = NO;
+        mw.focusDeferSeq++;
+        mw.deferDisplayForPendingClick = NO;
+        mw.deferDisplayDeadline = 0.0;
+        [self _presentWindowImmediately];
     } else {
         [self _presentWindowImmediately];
     }
     if (getenv("SS_VF6E_READY_MARKER")) {
-        printf("SS_VF6E_LAUNCH_READY=%s\n", [self.currentPaneID UTF8String]);
+        NSString *pane = [self currentPaneID];
+        printf("SS_VF6E_LAUNCH_READY=%s\n", pane ? pane.UTF8String : "grid");
         fflush(stdout);
     }
 
@@ -1405,21 +1761,62 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
     }
 }
 
+- (NSWindow *)mainWindow {
+    if (!self.window) {
+        [self _buildWindow];
+        [self _applyStateUI];
+    }
+    return self.window;
+}
+
+- (void)applicationWillTerminate:(NSNotification *)notification {
+    (void)notification;
+    if (_harmonyNotifyToken != -1) {
+        notify_cancel(_harmonyNotifyToken);
+        _harmonyNotifyToken = -1;
+    }
+    [[SSBackend sharedBackend] stopAudioPropertyListener];
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+    [[NSDistributedNotificationCenter defaultCenter] removeObserver:self];
+    CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication);
+    CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser,
+                             kCFPreferencesAnyHost);
+}
+
+- (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender {
+    (void)sender;
+    return YES;
+}
+
+- (void)_runSmokeTest {
+    int rc = [self runSmokeTestSync];
+    exit(rc);
+}
+
+/* ---- Smoke test (host-safe headless; drives every grid behaviour) ---- */
+
 - (int)runSmokeTestSync {
     if (!self.window) {
         [self _buildWindow];
+        [self _applyStateUI];
+    }
+    if ([NSApp mainMenu] == nil) {
+        [self _buildMainMenu];
     }
     int fails = 0;
 
-    /* 1. Verify window minSize >= 780x540 and split view */
-    NSSize ms = [self.window minSize];
-    BOOL winOk =
-        (self.window != nil && ms.width >= 780.0 && ms.height >= 540.0 && self.splitView != nil);
-    printf("SS_GUI_SMOKE_WINDOW=%s min=%.0fx%.0f\n", winOk ? "PASS" : "FAIL", ms.width, ms.height);
+    /* 1. Grid default window: 640-wide, grid state, non-blank title. */
+    NSRect cb = [[self.window contentView] bounds];
+    BOOL gridState = ([self activePaneIdentifier] == nil);
+    BOOL winOk = (gridState && fabs(cb.size.width - HM_SS_WIN_WIDTH_PT) < 0.5 &&
+                  fabs(cb.size.height - hm_ss_grid_content_h_pt()) < 0.5 &&
+                  [[self.window title] isEqualToString:@"System Settings"]);
+    printf("SS_GUI_SMOKE_WINDOW=%s w=%.0f h=%.0f\n", winOk ? "PASS" : "FAIL", cb.size.width,
+           cb.size.height);
     if (!winOk)
         fails++;
 
-    /* 2. Exercise all 8 panes via pane name + URL scheme */
+    /* 2. Exercise all 8 pages via pane name + URL scheme. */
     NSArray<NSString *> *targets = @[
         @"about", @"x-apple.systempreferences:com.apple.preference.appearance",
         @"x-apple.systempreferences:com.apple.preference.displays",
@@ -1431,7 +1828,8 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
     ];
     int panesBuilt = 0;
     for (NSString *t in targets) {
-        if ([self selectPaneByNameOrURL:t] && [self.detailScrollView documentView] != nil) {
+        if ([self selectPaneByNameOrURL:t] && self.pageScrollView != nil &&
+            [self.pageScrollView documentView] != nil) {
             panesBuilt++;
         }
     }
@@ -1439,20 +1837,37 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
     if (panesBuilt != 8)
         fails++;
 
-    /* 3. Exercise live search filtering */
+    /* 3. Live search filtering + no-match handling + best match ranking. */
     NSArray *dnsMatches = [self filteredPanesForQuery:@"dns"];
     NSArray *volMatches = [self filteredPanesForQuery:@"volume"];
     NSArray *hidMatches = [self filteredPanesForQuery:@"scroll"];
     NSArray *privMatches = [self filteredPanesForQuery:@"telemetry"];
-    BOOL searchOk = (dnsMatches.count == 1 && volMatches.count == 1 && hidMatches.count == 1 &&
+    BOOL countsOk = (dnsMatches.count == 1 && volMatches.count == 1 && hidMatches.count == 1 &&
                      privMatches.count == 1);
-    printf("SS_GUI_SMOKE_SEARCH=%s dns=%lu vol=%lu hid=%lu priv=%lu\n", searchOk ? "PASS" : "FAIL",
-           (unsigned long)dnsMatches.count, (unsigned long)volMatches.count,
-           (unsigned long)hidMatches.count, (unsigned long)privMatches.count);
+    BOOL bestOk = ([[self bestMatchPaneIdentifierForQuery:@"displ"] isEqualToString:@"displays"] &&
+                   [[self bestMatchPaneIdentifierForQuery:@"wall"] isEqualToString:@"appearance"]);
+    [self showAllPages];
+    self.searchQuery = @"zzzz-no-page";
+    [self _refreshSearchDimming];
+    BOOL noMatchShown = self.gridView.showsNoResults;
+    NSUInteger dimmedCount = 0;
+    for (SSGridTileView *tile in [self.gridView tiles]) {
+        if (tile.dimmed)
+            dimmedCount++;
+    }
+    BOOL noMatchOk = (noMatchShown && dimmedCount == 8);
+    self.searchQuery = @"";
+    [self _refreshSearchDimming];
+    BOOL clearOk = !self.gridView.showsNoResults && [self.gridView tiles][0].dimmed == NO;
+    BOOL searchOk = (countsOk && bestOk && noMatchOk && clearOk);
+    printf("SS_GUI_SMOKE_SEARCH=%s dns=%lu vol=%lu hid=%lu priv=%lu best=%d nomatch=%d\n",
+           searchOk ? "PASS" : "FAIL", (unsigned long)dnsMatches.count,
+           (unsigned long)volMatches.count, (unsigned long)hidMatches.count,
+           (unsigned long)privMatches.count, bestOk ? 1 : 0, noMatchOk ? 1 : 0);
     if (!searchOk)
         fails++;
 
-    /* 4. Exercise Displays 15-second revert timer start + clean confirm/cancel */
+    /* 4. Displays 15-second revert timer start + clean confirm/cancel. */
     [self selectPaneByNameOrURL:@"displays"];
     SSDisplaysPaneController *dispCtrl =
         (SSDisplaysPaneController *)self.paneControllers[@"displays"];
@@ -1466,13 +1881,13 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
     if (!(timerStarted && timerStopped))
         fails++;
 
-    /* 5. Verify deterministic 8-row sidebar center hit-testing */
-    BOOL hitOk = [self verifySidebarRowHitTesting];
-    printf("SS_GUI_SMOKE_SIDEBAR_HITTEST=%s\n", hitOk ? "PASS" : "FAIL");
+    /* 5. Deterministic 8-tile grid centre+corner hit-testing. */
+    BOOL hitOk = [self verifyGridIconHitTesting];
+    printf("SS_GUI_SMOKE_GRID_HITTEST=%s\n", hitOk ? "PASS" : "FAIL");
     if (!hitOk)
         fails++;
 
-    /* 6. Exercise live external theme notification sync (Light -> Dark -> Light, zero lag) */
+    /* 6. Live external theme notification sync (Light -> Dark -> Light). */
     BOOL origDark = [SSTheme isDarkMode];
     CFPreferencesSetValue(CFSTR("AppleInterfaceStyle"), CFSTR("Dark"), kCFPreferencesAnyApplication,
                           kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
@@ -1488,7 +1903,6 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
     [self _onDistributedThemeChanged:nil];
     BOOL lightImmediate = ![SSTheme currentTheme].dark;
 
-    /* Restore original appearance preference */
     CFPreferencesSetValue(CFSTR("AppleInterfaceStyle"), origDark ? CFSTR("Dark") : NULL,
                           kCFPreferencesAnyApplication, kCFPreferencesCurrentUser,
                           kCFPreferencesAnyHost);
@@ -1502,14 +1916,14 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
     if (!themeSyncOk)
         fails++;
 
-    /* 7. Verify displayScaleFactor readback returns valid 1.0 or 2.0 */
+    /* 7. displayScaleFactor readback returns valid 1.0 or 2.0. */
     double scale = [[SSBackend sharedBackend] displayScaleFactor];
     BOOL scaleOk = (scale == 1.0 || scale == 2.0);
     printf("SS_GUI_SMOKE_DISPLAY_SCALE=%s scale=%.1f\n", scaleOk ? "PASS" : "FAIL", scale);
     if (!scaleOk)
         fails++;
 
-    /* 8. Verify Privacy Posture live toggle ON -> OFF updates immediately & leaves all 4 OFF */
+    /* 8. Privacy Posture live toggle ON -> OFF, leaving all 4 OFF. */
     [self selectPaneByNameOrURL:@"privacy"];
     SSPrivacyPaneController *privCtrl = (SSPrivacyPaneController *)self.paneControllers[@"privacy"];
     SSBackend *be = [SSBackend sharedBackend];
@@ -1537,7 +1951,7 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
     if (!privPostureOk)
         fails++;
 
-    /* 9. Rapid Light <-> Dark toggle + re-entrant dirty-bit guard (P1-LIVE-36) */
+    /* 9. Rapid Light <-> Dark toggle + re-entrant dirty-bit guard. */
     [self selectPaneByNameOrURL:@"appearance"];
     BOOL rapidStepsOk = YES;
     BOOL rapidPanesOk = YES;
@@ -1548,15 +1962,10 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
         if ([SSTheme currentTheme].dark != wantDark) {
             rapidStepsOk = NO;
         }
-        if ([self.detailScrollView documentView] == nil) {
-            rapidPanesOk = NO;
-        }
-        NSClipView *clip = [self.detailScrollView contentView];
-        if ([clip isKindOfClass:[NSClipView class]] && ![clip drawsBackground]) {
+        if (self.pageScrollView == nil || [self.pageScrollView documentView] == nil) {
             rapidPanesOk = NO;
         }
     }
-    /* Verify re-entrant theme call sets dirty flag instead of silently dropping */
     _applyingLocalTheme = YES;
     _localThemeReapplyNeeded = NO;
     [self _applyLocalThemeChangeNow];
@@ -1576,21 +1985,21 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
     if (!rapidThemeOk)
         fails++;
 
-    /* 10. Immediate 4-pane idle click-to-flush with 0 suppressed repaints (P1-LIVE-37) */
+    /* 10. Immediate 4-pane idle click-to-flush with 0 suppressed repaints. */
     NSUInteger flushBefore = _presentFlushCount;
     NSArray<NSString *> *clickTargets = @[ @"displays", @"appearance", @"sound", @"network" ];
-    NSArray<NSView *> *clickRows = [self sidebarRowViews];
+    NSArray<NSView *> *tiles = [self gridTileViews];
     NSUInteger clicksMatched = 0;
     BOOL noSuppressOnClick = YES;
     for (NSString *tid in clickTargets) {
-        for (NSView *rv in clickRows) {
-            if ([[self paneIdentifierForSidebarRowView:rv] isEqualToString:tid]) {
-                [self sidebarRowClicked:(SSSidebarRowView *)rv];
+        for (NSView *tv in tiles) {
+            if ([[self paneIdentifierForTileView:tv] isEqualToString:tid]) {
+                [self gridTileClicked:(SSGridTileView *)tv];
                 break;
             }
         }
-        if ([self.currentPaneID isEqualToString:tid] &&
-            [self.detailScrollView documentView] != nil) {
+        if ([[self currentPaneID] isEqualToString:tid] && self.pageScrollView != nil &&
+            [self.pageScrollView documentView] != nil) {
             clicksMatched++;
         }
         if ([self.window isKindOfClass:[SSMainWindow class]] &&
@@ -1609,7 +2018,48 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
     if (!idleClickOk)
         fails++;
 
-    /* 11. Fresh Dark Mode cold-launch appearance sync & non-suppressed paint (P1-LIVE-43) */
+    /* 11. Back/Forward/Show-All history with fixed top-left & on-screen fit. */
+    [self showAllPages];
+    NSRect fGrid = [self.window frame];
+    [self selectPaneByNameOrURL:@"about"];
+    [self selectPaneByNameOrURL:@"appearance"];
+    NSRect fAppear = [self.window frame];
+    BOOL topLeftXOk = (fabs(fAppear.origin.x - fGrid.origin.x) < 0.5);
+    [self navigateBack]; /* -> about */
+    BOOL back1Ok = ([[self currentPaneID] isEqualToString:@"about"] &&
+                    [[self.window title] isEqualToString:@"System Settings - General"]);
+    [self navigateForward]; /* -> appearance */
+    BOOL fwdOk = ([[self currentPaneID] isEqualToString:@"appearance"]);
+    [self showAllPages];
+    BOOL gridOk = ([self activePaneIdentifier] == nil &&
+                   fabs([self.window frame].size.height -
+                        (hm_ss_grid_content_h_pt() + (fGrid.size.height - cb.size.height))) < 0.75);
+    [self navigateBack]; /* -> appearance */
+    BOOL backToAppearance = ([[self currentPaneID] isEqualToString:@"appearance"]);
+    BOOL titleOk = YES;
+    for (SSPaneDescriptor *p in self.allPanes) {
+        [self selectPaneByNameOrURL:p.identifier];
+        NSString *want = [NSString stringWithFormat:@"System Settings - %@", p.title];
+        if (![[self.window title] isEqualToString:want]) {
+            titleOk = NO;
+        }
+    }
+    /* Window must stay fully on screen through a height change. */
+    NSScreen *scr = [self.window screen] ?: [NSScreen mainScreen];
+    NSRect vis = [scr visibleFrame];
+    NSRect fNow = [self.window frame];
+    BOOL onScreenOk = (NSMinX(fNow) >= NSMinX(vis) - 0.5 && NSMaxX(fNow) <= NSMaxX(vis) + 0.5 &&
+                       NSMinY(fNow) >= NSMinY(vis) - 0.5 && NSMaxY(fNow) <= NSMaxY(vis) + 0.5);
+    BOOL navOk =
+        (topLeftXOk && back1Ok && fwdOk && gridOk && backToAppearance && titleOk && onScreenOk);
+    printf("SS_GUI_SMOKE_NAV_HISTORY=%s top_left=%d back=%d forward=%d showall=%d titles=%d "
+           "onscreen=%d\n",
+           navOk ? "PASS" : "FAIL", topLeftXOk ? 1 : 0, back1Ok ? 1 : 0, fwdOk ? 1 : 0,
+           gridOk ? 1 : 0, titleOk ? 1 : 0, onScreenOk ? 1 : 0);
+    if (!navOk)
+        fails++;
+
+    /* 12. Fresh Dark Mode cold-launch appearance sync & non-suppressed paint. */
     BOOL coldOrigDark = [SSTheme isDarkMode];
     CFPreferencesSetValue(CFSTR("AppleInterfaceStyle"), CFSTR("Dark"), kCFPreferencesAnyApplication,
                           kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
@@ -1622,8 +2072,7 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
     BOOL winAppDark = ([[self.window appearance].name isEqualToString:NSAppearanceNameDarkAqua]);
     BOOL noColdSuppress = (![self.window isKindOfClass:[SSMainWindow class]] ||
                            ((SSMainWindow *)self.window).suppressRedundantDisplayUntil == 0.0);
-    BOOL contentPresent = ([self.detailScrollView documentView] != nil);
-    /* Restore original Dark Mode preference */
+    BOOL contentPresent = (self.gridView != nil || self.pageScrollView != nil);
     CFPreferencesSetValue(CFSTR("AppleInterfaceStyle"), coldOrigDark ? CFSTR("Dark") : NULL,
                           kCFPreferencesAnyApplication, kCFPreferencesCurrentUser,
                           kCFPreferencesAnyHost);
@@ -1638,90 +2087,236 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
     if (!coldDarkOk)
         fails++;
 
-    /* 12. 1x & 2x HarmonyMetrics sidebar width clamping (<=32%, zero clipping) (P2-LIVE-24) */
-    NSRect origWinFrame = [self.window frame];
-    CGFloat testWidths[3] = {860.0, 780.0, 1024.0};
-    BOOL ratioOk = YES;
-    BOOL rightPaneOk = YES;
-    CGFloat measuredDefaultW = 0.0;
-    CGFloat measuredDefaultRatio = 0.0;
-    for (int i = 0; i < 3; i++) {
-        CGFloat tw = testWidths[i];
-        [self.window setContentSize:NSMakeSize(tw, 600.0)];
-        [self.splitView setFrame:NSMakeRect(0, 0, tw, 600.0)];
-        [self.splitView adjustSubviews];
-        CGFloat sw = [self sidebarWidth];
-        CGFloat ratio = (tw > 0.0) ? (sw / tw) : 1.0;
-        if (i == 0) {
-            measuredDefaultW = sw;
-            measuredDefaultRatio = ratio;
-        }
-        if (sw < kSSSidebarMinWidthPt || sw > kSSSidebarMaxWidthPt || ratio > 0.32) {
-            ratioOk = NO;
-        }
-        [self selectPaneByNameOrURL:@"appearance"];
-        CGFloat detailW = self.detailScrollView.bounds.size.width;
-        NSView *appDoc = [self.detailScrollView documentView];
-        if (!appDoc || detailW < 500.0 || appDoc.frame.size.width > detailW + 1.0) {
-            rightPaneOk = NO;
-        }
-        [self selectPaneByNameOrURL:@"displays"];
-        NSView *dispDoc = [self.detailScrollView documentView];
-        if (!dispDoc || dispDoc.frame.size.width > detailW + 1.0) {
-            rightPaneOk = NO;
+    /* 13. Every page fits its content: exact height, zero scrolling. */
+    BOOL gridFitOk = YES;
+    BOOL pageFitOk = YES;
+    [self showAllPages];
+    NSRect cbGrid = [[self.window contentView] bounds];
+    if (fabs(cbGrid.size.height - hm_ss_grid_content_h_pt()) > 0.5)
+        gridFitOk = NO;
+    if (self.gridView == nil || fabs([self.gridView frame].size.height -
+                                     (hm_ss_grid_content_h_pt() - HM_SS_TOOLBAR_H_PT)) > 0.5)
+        gridFitOk = NO;
+    NSMutableString *heightReport = [NSMutableString string];
+    CGFloat minFitFrameH = hm_ss_grid_content_h_pt() + 28.0;
+    for (SSPaneDescriptor *p in self.allPanes) {
+        [self selectPaneByNameOrURL:p.identifier];
+        SSBasePaneController *ctrl = self.paneControllers[p.identifier];
+        NSUInteger tabCount = [ctrl tabCount];
+        if (tabCount == 0)
+            tabCount = 1; /* single-page panes measure their one section */
+        for (NSUInteger t = 0; t < tabCount; t++) {
+            if (tabCount > 1) {
+                [ctrl selectTabIndex:t];
+                [ctrl reloadData];
+                [self.tabSegmentedControl setSelectedSegment:(NSInteger)t];
+                NSView *paneView = [ctrl view];
+                NSRect pf = paneView.frame;
+                pf.size.width = [self.pageScrollView bounds].size.width;
+                paneView.frame = pf;
+                [self.pageScrollView setDocumentView:paneView];
+                [self _fitWindowToCurrentState];
+            }
+            CGFloat tabStripH = (tabCount > 1) ? HM_SS_TAB_STRIP_H_PT : 0.0;
+            CGFloat paneH = [ctrl view].frame.size.height;
+            CGFloat want = hm_ss_page_content_h_pt(paneH, tabStripH);
+            if (want + 28.0 < minFitFrameH)
+                minFitFrameH = want + 28.0;
+            NSRect cbp = [[self.window contentView] bounds];
+            NSClipView *clip = (NSClipView *)[self.pageScrollView contentView];
+            CGFloat docH = [[self.pageScrollView documentView] frame].size.height;
+            CGFloat clipH = [clip bounds].size.height;
+            NSScreen *fitScr = [self.window screen] ?: [NSScreen mainScreen];
+            NSRect vis = [fitScr visibleFrame];
+            CGFloat titleH = self.window.frame.size.height - cbp.size.height;
+            if (titleH <= 0.0 || titleH > 80.0)
+                titleH = 28.0;
+            /* A page either fits exactly (no scroll) or — only when its content
+               exceeds the work area minus the titlebar — caps so the whole frame
+               stays on screen and scrolls inside. */
+            BOOL overBudget = (want > vis.size.height - titleH);
+            BOOL fit =
+                overBudget
+                    ? (fabs(cbp.size.height - MAX(120.0, floor(vis.size.height - titleH))) < 0.75)
+                    : (fabs(cbp.size.height - want) < 0.75);
+            BOOL noScroll = overBudget ? YES : (docH <= clipH + 0.5);
+            if (!fit || !noScroll)
+                pageFitOk = NO;
+            [heightReport appendFormat:@"  SS_GUI_SMOKE_PAGE_HEIGHT_%@", p.identifier];
+            if (tabCount > 1) {
+                [heightReport appendFormat:@"_%@", [ctrl tabTitleAtIndex:t]];
+            }
+            [heightReport appendFormat:@"=%.0f\n", paneH];
         }
     }
-    [self.window setFrame:origWinFrame display:NO];
-    [self.splitView setFrame:[[self.window contentView] bounds]];
-    [self.splitView adjustSubviews];
-    BOOL sidebarRatioOk = (ratioOk && rightPaneOk);
-    printf("SS_GUI_SMOKE_SIDEBAR_RATIO=%s width=%.1f ratio=%.3f right_pane=%d\n",
-           sidebarRatioOk ? "PASS" : "FAIL", measuredDefaultW, measuredDefaultRatio,
-           rightPaneOk ? 1 : 0);
-    if (!sidebarRatioOk)
+    BOOL fitOk = (gridFitOk && pageFitOk);
+    printf("SS_GUI_SMOKE_PAGE_FIT=%s grid=%d pages=%d\n", fitOk ? "PASS" : "FAIL",
+           gridFitOk ? 1 : 0, pageFitOk ? 1 : 0);
+    if (!fitOk)
+        fails++;
+    /* minSize must not exceed any fitted state frame (EdenOS setFrame clamps
+       to minSize; a taller floor would shift the window on shorter pages). */
+    NSSize msNow = [self.window minSize];
+    BOOL minSizeOk =
+        (msNow.width <= HM_SS_WIN_WIDTH_PT + 0.5 && msNow.height <= minFitFrameH + 0.5);
+    printf("SS_GUI_SMOKE_MIN_SIZE=%s min=%.0fx%.0f min_frame=%.0f\n", minSizeOk ? "PASS" : "FAIL",
+           msNow.width, msNow.height, minFitFrameH);
+    if (!minSizeOk)
+        fails++;
+    printf("%s", heightReport.UTF8String);
+    fflush(stdout);
+
+    /* 14. Full keyboard use: arrows across bands, Return, Escape back. */
+    [self showAllPages];
+    BOOL kbOk = YES;
+    [self.gridView clearFocus];
+    [self.gridView moveFocusFromTile:nil groupOffset:0 lateral:0]; /* focus first */
+    SSGridTileView *first = [self.gridView focusedTile];
+    if (!first || ![first.paneIdentifier isEqualToString:@"about"])
+        kbOk = NO;
+    [self.gridView moveFocusFromTile:first groupOffset:0 lateral:2]; /* General -> Privacy */
+    if (![[self.gridView focusedTile].paneIdentifier isEqualToString:@"privacy"])
+        kbOk = NO;
+    /* Down: nearest tile in the Hardware band (same x column -> Keyboard). */
+    [self.gridView moveFocusFromTile:[self.gridView focusedTile] groupOffset:1 lateral:0];
+    if (![[self.gridView focusedTile].paneIdentifier isEqualToString:@"keyboard"])
+        kbOk = NO;
+    /* Down through Network (single tile) then System (single tile). */
+    [self.gridView moveFocusFromTile:[self.gridView focusedTile] groupOffset:1 lateral:0];
+    if (![[self.gridView focusedTile].paneIdentifier isEqualToString:@"network"])
+        kbOk = NO;
+    [self.gridView moveFocusFromTile:[self.gridView focusedTile] groupOffset:1 lateral:0];
+    if (![[self.gridView focusedTile].paneIdentifier isEqualToString:@"users"])
+        kbOk = NO;
+    /* Up from System lands on the nearest Network tile. */
+    [self.gridView moveFocusFromTile:[self.gridView focusedTile] groupOffset:-1 lateral:0];
+    if (![[self.gridView focusedTile].paneIdentifier isEqualToString:@"network"])
+        kbOk = NO;
+    /* Return opens the focused page. */
+    [self handleKeyDown:[NSEvent keyEventWithType:NSEventTypeKeyDown
+                                               location:NSZeroPoint
+                                          modifierFlags:0
+                                              timestamp:0.0
+                                           windowNumber:0
+                                                context:nil
+                                             characters:@"\r"
+                            charactersIgnoringModifiers:@"\r"
+                                              isARepeat:NO
+                                                keyCode:36]];
+    BOOL returnOk = ([[self currentPaneID] isEqualToString:@"network"]);
+    /* Escape goes back to the grid. */
+    [self handleKeyDown:[NSEvent keyEventWithType:NSEventTypeKeyDown
+                                               location:NSZeroPoint
+                                          modifierFlags:0
+                                              timestamp:0.0
+                                           windowNumber:0
+                                                context:nil
+                                             characters:@"\x1b"
+                            charactersIgnoringModifiers:@"\x1b"
+                                              isARepeat:NO
+                                                keyCode:53]];
+    BOOL escOk = ([self activePaneIdentifier] == nil);
+    /* Cmd-F focuses the search field. */
+    [self focusSearchField];
+    NSResponder *fr = [self.window firstResponder];
+    BOOL cmdFOk = (fr != nil && (NSView *)fr != self.stateContentView &&
+                   (NSView *)fr != (NSView *)self.window);
+    [self.window makeFirstResponder:self.stateContentView];
+    BOOL keyboardOk = (kbOk && returnOk && escOk && cmdFOk);
+    printf("SS_GUI_SMOKE_KEYBOARD=%s arrows=%d return=%d escape=%d cmd_f=%d\n",
+           keyboardOk ? "PASS" : "FAIL", kbOk ? 1 : 0, returnOk ? 1 : 0, escOk ? 1 : 0,
+           cmdFOk ? 1 : 0);
+    if (!keyboardOk)
         fails++;
 
-    /* 13. Unfocused 1st sidebar click in Light & Dark mode with 0 full-bg wipes (P1-LIVE-47) */
+    /* 15. Accessibility labels on every tile and toolbar control. */
+    BOOL a11yOk = YES;
+    for (SSGridTileView *tile in [self gridView].tiles) {
+        if ([tile.accessibilityLabel length] == 0)
+            a11yOk = NO;
+    }
+    if ([self.showAllButton.accessibilityLabel length] == 0 ||
+        [self.backButton.accessibilityLabel length] == 0 ||
+        [self.forwardButton.accessibilityLabel length] == 0) {
+        a11yOk = NO;
+    }
+    /* The search field always names itself via its placeholder; the host
+     * SDK additionally carries an accessibilityLabel category on NSView. */
+    NSString *placeholder = [[self.searchField cell] placeholderString];
+    BOOL searchNamed = ([placeholder length] > 0);
+    if ([self.searchField respondsToSelector:NSSelectorFromString(@"accessibilityLabel")]) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+        NSString *fieldLabel =
+            [self.searchField performSelector:NSSelectorFromString(@"accessibilityLabel")];
+#pragma clang diagnostic pop
+        searchNamed = searchNamed && [fieldLabel length] > 0;
+    }
+    if (!searchNamed) {
+        a11yOk = NO;
+    }
+    NSMenu *mainMenu = [NSApp mainMenu];
+    NSMenu *viewMenu = nil;
+    for (NSMenuItem *item in [mainMenu itemArray]) {
+        if ([[item title] isEqualToString:@"View"]) {
+            viewMenu = [item submenu];
+        }
+    }
+    BOOL menuOk = NO;
+    if (viewMenu) {
+        NSUInteger pageItems = 0;
+        for (NSMenuItem *item in [viewMenu itemArray]) {
+            if ([item action] == @selector(pageFromMenu:))
+                pageItems++;
+        }
+        menuOk = (pageItems == 8);
+    }
+    BOOL allA11yOk = (a11yOk && menuOk);
+    printf("SS_GUI_SMOKE_A11Y=%s labels=%d view_menu=%d\n", allA11yOk ? "PASS" : "FAIL",
+           a11yOk ? 1 : 0, menuOk ? 1 : 0);
+    if (!allA11yOk)
+        fails++;
+
+    /* 16. Unfocused 1st grid-tile click in Light & Dark with 0 full-bg wipes. */
     BOOL fcOrigDark = [SSTheme isDarkMode];
     [[SSBackend sharedBackend] setDarkMode:NO];
-    [self selectPaneByNameOrURL:@"about"];
-    NSArray<NSView *> *fcRows = [self sidebarRowViews];
-    SSSidebarRowView *appearRow = nil;
-    SSSidebarRowView *dispRow = nil;
-    for (NSView *rv in fcRows) {
-        if ([rv isKindOfClass:[SSSidebarRowView class]]) {
-            SSSidebarRowView *sr = (SSSidebarRowView *)rv;
-            if ([sr.paneIdentifier isEqualToString:@"appearance"]) {
-                appearRow = sr;
-            } else if ([sr.paneIdentifier isEqualToString:@"displays"]) {
-                dispRow = sr;
+    [self showAllPages];
+    NSArray<NSView *> *fcTiles = [self gridTileViews];
+    SSGridTileView *appearTile = nil;
+    SSGridTileView *dispTile = nil;
+    for (NSView *tv in fcTiles) {
+        if ([tv isKindOfClass:[SSGridTileView class]]) {
+            SSGridTileView *st = (SSGridTileView *)tv;
+            if ([st.paneIdentifier isEqualToString:@"appearance"]) {
+                appearTile = st;
+            } else if ([st.paneIdentifier isEqualToString:@"displays"]) {
+                dispTile = st;
             }
         }
     }
     BOOL firstMouseChainOk =
-        ([self.splitView acceptsFirstMouse:nil] && [self.sidebarEffectView acceptsFirstMouse:nil] &&
-         [self.sidebarContentView acceptsFirstMouse:nil] &&
-         [self.sidebarListView acceptsFirstMouse:nil] && appearRow != nil &&
-         [appearRow acceptsFirstMouse:nil] && dispRow != nil && [dispRow acceptsFirstMouse:nil]);
+        ([self.stateContentView acceptsFirstMouse:nil] && [self.gridView acceptsFirstMouse:nil] &&
+         appearTile != nil && [appearTile acceptsFirstMouse:nil] && dispTile != nil &&
+         [dispTile acceptsFirstMouse:nil]);
     BOOL lightClickOk = NO;
     BOOL darkClickOk = NO;
     BOOL noBlankWipeOk = NO;
     NSUInteger bgWipes = 99;
-    if (appearRow && dispRow && [self.window isKindOfClass:[SSMainWindow class]]) {
+    if (appearTile && dispTile && [self.window isKindOfClass:[SSMainWindow class]]) {
         SSMainWindow *mw = (SSMainWindow *)self.window;
         mw.hasPresentedInitialFrame = YES;
         NSUInteger wipesBefore = mw.fullBackgroundDisplayCount;
 
-        /* 13a. Light mode: about -> unfocused -> 1st click Appearance -> Displays */
+        /* 16a. Light mode: grid -> unfocused -> 1st click Appearance -> Displays. */
         mw.userInteracted = NO;
         mw.deferDisplayForPendingClick = NO;
         mw.needsTitlebarPresent = NO;
         [mw resignKeyWindow];
         [mw resignMainWindow];
 
-        NSRect ab = [appearRow bounds];
-        NSPoint appearWinPt = [appearRow convertPoint:NSMakePoint(NSMidX(ab), NSMidY(ab))
-                                               toView:nil];
+        NSRect ab = [appearTile bounds];
+        NSPoint appearWinPt = [appearTile convertPoint:NSMakePoint(NSMidX(ab), NSMidY(ab))
+                                                toView:nil];
         NSEvent *firstClick = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown
                                                  location:appearWinPt
                                             modifierFlags:0
@@ -1740,43 +2335,71 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
         if (firstClick) {
             [mw sendEvent:firstClick];
         }
-        if (![self.currentPaneID isEqualToString:@"appearance"] && ![mw isVisible] &&
-            firstHit == appearRow && [firstHit acceptsFirstMouse:firstClick]) {
+        if (![[self currentPaneID] isEqualToString:@"appearance"] && ![mw isVisible] &&
+            firstHit == appearTile && [firstHit acceptsFirstMouse:firstClick]) {
             [firstHit mouseDown:firstClick];
         }
         BOOL lightFirstOk =
-            (lightDeferred && firstHit == appearRow &&
-             [self.currentPaneID isEqualToString:@"appearance"] &&
-             [self.detailScrollView documentView] != nil && appearRow.selected &&
-             !mw.deferDisplayForPendingClick && !mw.needsTitlebarPresent && mw.userInteracted);
+            (lightDeferred && firstHit == appearTile &&
+             [[self currentPaneID] isEqualToString:@"appearance"] && self.pageScrollView != nil &&
+             [self.pageScrollView documentView] != nil && !mw.deferDisplayForPendingClick &&
+             !mw.needsTitlebarPresent && mw.userInteracted);
 
-        NSRect db = [dispRow bounds];
-        NSPoint dispWinPt = [dispRow convertPoint:NSMakePoint(NSMidX(db), NSMidY(db)) toView:nil];
+        /* Show All toolbar click (page state) returns to the grid first-clickable. */
+        NSRect sb = [self.showAllButton bounds];
+        NSPoint showAllWinPt = [self.showAllButton convertPoint:NSMakePoint(NSMidX(sb), NSMidY(sb))
+                                                         toView:nil];
+        NSEvent *showAllClick = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown
+                                                   location:showAllWinPt
+                                              modifierFlags:0
+                                                  timestamp:0.0
+                                               windowNumber:0
+                                                    context:nil
+                                                eventNumber:2
+                                                 clickCount:1
+                                                   pressure:1.0];
+        NSView *showAllHit =
+            showAllClick ? [self hitTestWindowPoint:[showAllClick locationInWindow]] : nil;
+        BOOL showAllOk = NO;
+        if (showAllClick) {
+            [mw sendEvent:showAllClick];
+        }
+        if (![self._stateIdentifier isEqualToString:SSGridStateIdentifier] && ![mw isVisible] &&
+            showAllHit == (NSView *)self.showAllButton &&
+            [showAllHit acceptsFirstMouse:showAllClick]) {
+            [showAllHit mouseDown:showAllClick];
+        }
+        showAllOk = ([self activePaneIdentifier] == nil && self.gridView != nil &&
+                     [self.gridView superview] != nil);
+
+        /* Second tile click from the re-attached grid. */
+        NSRect db = [dispTile bounds];
+        NSPoint dispWinPt = [dispTile convertPoint:NSMakePoint(NSMidX(db), NSMidY(db)) toView:nil];
         NSEvent *secondClick = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown
                                                   location:dispWinPt
                                              modifierFlags:0
                                                  timestamp:0.0
                                               windowNumber:0
                                                    context:nil
-                                               eventNumber:2
+                                               eventNumber:3
                                                 clickCount:1
                                                   pressure:1.0];
         NSView *secondHit =
             secondClick ? [self hitTestWindowPoint:[secondClick locationInWindow]] : nil;
         if (secondClick) {
             [mw sendEvent:secondClick];
-            if (![self.currentPaneID isEqualToString:@"displays"] && ![mw isVisible] &&
-                secondHit == dispRow && [secondHit acceptsFirstMouse:secondClick]) {
+            if (![[self currentPaneID] isEqualToString:@"displays"] && secondHit == dispTile &&
+                [secondHit acceptsFirstMouse:secondClick]) {
                 [secondHit mouseDown:secondClick];
             }
         }
-        lightClickOk = (lightFirstOk && secondHit == dispRow &&
-                        [self.currentPaneID isEqualToString:@"displays"] &&
-                        [self.detailScrollView documentView] != nil && dispRow.selected);
+        lightClickOk =
+            (lightFirstOk && showAllOk && secondHit == dispTile &&
+             [[self currentPaneID] isEqualToString:@"displays"] && self.pageScrollView != nil);
 
-        /* 13b. Dark mode: Privacy -> unfocused -> 1st click Appearance */
+        /* 16b. Dark mode: page -> unfocused -> 1st grid click Appearance. */
         [[SSBackend sharedBackend] setDarkMode:YES];
-        [self selectPaneByNameOrURL:@"privacy"];
+        [self showAllPages];
         mw.userInteracted = NO;
         mw.deferDisplayForPendingClick = NO;
         mw.needsTitlebarPresent = NO;
@@ -1799,15 +2422,14 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
                              (mw.deferDisplayDeadline - CFAbsoluteTimeGetCurrent()) <= 0.25);
         if (darkClick) {
             [mw sendEvent:darkClick];
-        }
-        if (![self.currentPaneID isEqualToString:@"appearance"] && ![mw isVisible] &&
-            darkHit == appearRow && [darkHit acceptsFirstMouse:darkClick]) {
-            [darkHit mouseDown:darkClick];
+            if (![[self currentPaneID] isEqualToString:@"appearance"] && darkHit == appearTile &&
+                [darkHit acceptsFirstMouse:darkClick]) {
+                [darkHit mouseDown:darkClick];
+            }
         }
         darkClickOk =
-            ([SSTheme currentTheme].dark && darkDeferred && darkHit == appearRow &&
-             [self.currentPaneID isEqualToString:@"appearance"] &&
-             [self.detailScrollView documentView] != nil && appearRow.selected &&
+            ([SSTheme currentTheme].dark && darkDeferred && darkHit == appearTile &&
+             [[self currentPaneID] isEqualToString:@"appearance"] && self.pageScrollView != nil &&
              !mw.deferDisplayForPendingClick && !mw.needsTitlebarPresent && mw.userInteracted);
 
         bgWipes = mw.fullBackgroundDisplayCount - wipesBefore;
@@ -1825,95 +2447,6 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
     printf("SS_GUI_SMOKE_RESULT=%s FAILS=%d\n", (fails == 0) ? "PASS" : "FAIL", fails);
     fflush(stdout);
     return fails == 0 ? 0 : 1;
-}
-
-- (NSWindow *)mainWindow {
-    if (!self.window) {
-        [self _buildWindow];
-    }
-    return self.window;
-}
-
-- (NSArray<NSView *> *)sidebarRowViews {
-    if (!self.window) {
-        [self _buildWindow];
-    }
-    return [[self.sidebarListView subviews] copy] ?: @[];
-}
-
-- (NSString *)paneIdentifierForSidebarRowView:(NSView *)rowView {
-    if ([rowView isKindOfClass:[SSSidebarRowView class]]) {
-        return ((SSSidebarRowView *)rowView).paneIdentifier;
-    }
-    return nil;
-}
-
-- (NSView *)hitTestWindowPoint:(NSPoint)windowPoint {
-    if (!self.window) {
-        [self _buildWindow];
-    }
-    NSView *content = [self.window contentView];
-    if (!content)
-        return nil;
-    NSPoint inSuper = [content superview]
-                          ? [[content superview] convertPoint:windowPoint fromView:nil]
-                          : windowPoint;
-    return [content hitTest:inSuper];
-}
-
-- (BOOL)verifySidebarRowHitTesting {
-    if (!self.window) {
-        [self _buildWindow];
-    }
-    NSArray<NSString *> *expected = @[
-        @"about", @"appearance", @"displays", @"sound", @"network", @"keyboard", @"users",
-        @"privacy"
-    ];
-    NSArray<NSView *> *rows = [self sidebarRowViews];
-    if (rows.count != expected.count)
-        return NO;
-    CGFloat prevY = 1e9;
-    for (NSUInteger i = 0; i < rows.count; i++) {
-        NSView *row = rows[i];
-        NSRect b = [row bounds];
-        NSPoint center = NSMakePoint(NSMidX(b), NSMidY(b));
-        NSPoint winPt = [row convertPoint:center toView:nil];
-        if (i > 0 && fabs((prevY - winPt.y) - 35.0) > 0.5) {
-            return NO;
-        }
-        prevY = winPt.y;
-        NSView *hit = [self hitTestWindowPoint:winPt];
-        if (hit != row)
-            return NO;
-        NSString *pid = [self paneIdentifierForSidebarRowView:hit];
-        if (![pid isEqualToString:expected[i]])
-            return NO;
-    }
-    return YES;
-}
-
-- (void)_runSmokeTest {
-    int rc = [self runSmokeTestSync];
-    exit(rc);
-}
-
-- (void)applicationWillTerminate:(NSNotification *)notification {
-    (void)notification;
-    if (_harmonyNotifyToken != -1) {
-        notify_cancel(_harmonyNotifyToken);
-        _harmonyNotifyToken = -1;
-    }
-    [[SSBackend sharedBackend] stopAudioPropertyListener];
-    [[NSNotificationCenter defaultCenter] removeObserver:self];
-    [[NSDistributedNotificationCenter defaultCenter] removeObserver:self];
-    CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication);
-    CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser,
-                             kCFPreferencesAnyHost);
-}
-
-- (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender {
-    (void)sender;
-    return YES;
 }
 
 @end

@@ -61,14 +61,6 @@ static NSView *SSMakeSeparator(NSRect frame) {
 }
 
 /* Cross-SDK pixel-accurate aligned label (avoids Apple SDK vs EdenOS NSTextAlignment enum swap) */
-@interface SSAlignedLabelView : NSView
-@property (nonatomic, copy) NSString *text;
-@property (nonatomic, strong) NSFont *font;
-@property (nonatomic, strong) NSColor *textColor;
-@property (nonatomic, assign) NSInteger alignMode; /* 0=left, 1=center, 2=right */
-- (void)setStringValue:(NSString *)str;
-@end
-
 @implementation SSAlignedLabelView
 
 - (BOOL)isOpaque {
@@ -726,6 +718,24 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
 
 @implementation SSBasePaneController
 
+/* Single-page default: no tab strip (P8-DIFF-3). */
+- (NSUInteger)tabCount {
+    return 0;
+}
+
+- (NSString *)tabTitleAtIndex:(NSUInteger)index {
+    (void)index;
+    return @"";
+}
+
+- (NSUInteger)selectedTabIndex {
+    return 0;
+}
+
+- (void)selectTabIndex:(NSUInteger)index {
+    (void)index;
+}
+
 - (instancetype)initWithWidth:(CGFloat)width {
     self = [super init];
     if (self) {
@@ -880,7 +890,8 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
     y += cardH + 24.0;
 
     NSRect f = root.frame;
-    f.size.height = MAX(y, 540.0);
+    /* Pages size to their content; the app fits the window (P8-DIFF-3). */
+    f.size.height = y;
     root.frame = f;
 }
 
@@ -986,9 +997,26 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
     NSMutableDictionary<NSString *, SSWallpaperTileView *> *tileViewsByPath;
 @property (nonatomic, strong) SSAlignedLabelView *statusLabel;
 @property (nonatomic, strong) NSSwitch *blurSwitch;
+@property (nonatomic, assign) NSUInteger activeTab; /* 0=Theme, 1=Desktop (P8-DIFF-3) */
 @end
 
 @implementation SSAppearancePaneController
+
+- (NSUInteger)tabCount {
+    return 2;
+}
+
+- (NSString *)tabTitleAtIndex:(NSUInteger)index {
+    return (index == 1) ? @"Desktop" : @"Theme";
+}
+
+- (NSUInteger)selectedTabIndex {
+    return self.activeTab;
+}
+
+- (void)selectTabIndex:(NSUInteger)index {
+    self.activeTab = (index < 2) ? index : 0;
+}
 
 - (void)selectLightMode:(id)sender {
     (void)sender;
@@ -1031,228 +1059,239 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
 
     CGFloat w = root.bounds.size.width;
     CGFloat cardW = w - 48.0;
-    CGFloat y = [self addHeaderToView:root
-                                title:@"Appearance"
-                             subtitle:@"Customize EdenOS Harmony theme, accent color, "
-                                      @"translucency, and desktop picture"];
+    CGFloat y = [self
+        addHeaderToView:root
+                  title:@"Appearance"
+               subtitle:(self.activeTab == 0) ? @"Customize EdenOS Harmony theme, accent color, "
+                                                @"and translucency"
+                                              : @"Choose the desktop picture for Harmony"];
 
-    SSTheme *curTheme = [SSTheme currentTheme];
-    BOOL dark = curTheme.dark;
-    NSInteger themeFamily = curTheme.themeFamily;
-    NSInteger accentIdx = curTheme.accentIndex;
-    BOOL blurEnabled = curTheme.backdropBlurEnabled;
+    if (self.activeTab == 0) {
 
-    /* 1. Light / Dark Appearance Card */
-    SSFlippedView *appCard = SSMakeCard(NSMakeRect(24, y, cardW, 108));
-    [appCard addSubview:SSMakeLabel(NSMakeRect(16, 28, 220, 20), @"Appearance", 13.0,
-                                    NSFontWeightMedium, [NSColor labelColor])];
-    [appCard addSubview:SSMakeLabel(NSMakeRect(16, 50, 240, 18),
-                                    dark ? @"Warm obsidian dark palette"
-                                         : @"Warm parchment light palette",
-                                    11.0, NSFontWeightRegular, [NSColor secondaryLabelColor])];
+        SSTheme *curTheme = [SSTheme currentTheme];
+        BOOL dark = curTheme.dark;
+        NSInteger themeFamily = curTheme.themeFamily;
+        NSInteger accentIdx = curTheme.accentIndex;
+        BOOL blurEnabled = curTheme.backdropBlurEnabled;
 
-    CGFloat swatchW = 92.0;
-    CGFloat swatchH = 78.0;
-    SSAppearanceSwatchView *lightSwatch = [[SSAppearanceSwatchView alloc]
-        initWithFrame:NSMakeRect(cardW - 16 - swatchW * 2 - 14, 15, swatchW, swatchH)];
-    lightSwatch.previewDark = NO;
-    lightSwatch.selected = !dark;
-    lightSwatch.title = @"Light";
-    lightSwatch.target = self;
-    lightSwatch.action = @selector(selectLightMode:);
-    [lightSwatch setAutoresizingMask:NSViewMinXMargin];
-    [appCard addSubview:lightSwatch];
+        /* 1. Light / Dark Appearance Card */
+        SSFlippedView *appCard = SSMakeCard(NSMakeRect(24, y, cardW, 108));
+        [appCard addSubview:SSMakeLabel(NSMakeRect(16, 28, 220, 20), @"Appearance", 13.0,
+                                        NSFontWeightMedium, [NSColor labelColor])];
+        [appCard addSubview:SSMakeLabel(NSMakeRect(16, 50, 240, 18),
+                                        dark ? @"Warm obsidian dark palette"
+                                             : @"Warm parchment light palette",
+                                        11.0, NSFontWeightRegular, [NSColor secondaryLabelColor])];
 
-    SSAppearanceSwatchView *darkSwatch = [[SSAppearanceSwatchView alloc]
-        initWithFrame:NSMakeRect(cardW - 16 - swatchW, 15, swatchW, swatchH)];
-    darkSwatch.previewDark = YES;
-    darkSwatch.selected = dark;
-    darkSwatch.title = @"Dark";
-    darkSwatch.target = self;
-    darkSwatch.action = @selector(selectDarkMode:);
-    [darkSwatch setAutoresizingMask:NSViewMinXMargin];
-    [appCard addSubview:darkSwatch];
+        CGFloat swatchW = 92.0;
+        CGFloat swatchH = 78.0;
+        SSAppearanceSwatchView *lightSwatch = [[SSAppearanceSwatchView alloc]
+            initWithFrame:NSMakeRect(cardW - 16 - swatchW * 2 - 14, 15, swatchW, swatchH)];
+        lightSwatch.previewDark = NO;
+        lightSwatch.selected = !dark;
+        lightSwatch.title = @"Light";
+        lightSwatch.target = self;
+        lightSwatch.action = @selector(selectLightMode:);
+        [lightSwatch setAutoresizingMask:NSViewMinXMargin];
+        [appCard addSubview:lightSwatch];
 
-    [root addSubview:appCard];
-    y += 120.0;
+        SSAppearanceSwatchView *darkSwatch = [[SSAppearanceSwatchView alloc]
+            initWithFrame:NSMakeRect(cardW - 16 - swatchW, 15, swatchW, swatchH)];
+        darkSwatch.previewDark = YES;
+        darkSwatch.selected = dark;
+        darkSwatch.title = @"Dark";
+        darkSwatch.target = self;
+        darkSwatch.action = @selector(selectDarkMode:);
+        [darkSwatch setAutoresizingMask:NSViewMinXMargin];
+        [appCard addSubview:darkSwatch];
 
-    /* 2. Harmony Theme Family Card (Modern vs Classic) */
-    SSFlippedView *famCard = SSMakeCard(NSMakeRect(24, y, cardW, 64));
-    [famCard addSubview:SSMakeLabel(NSMakeRect(16, 12, 240, 19), @"Theme Family", 13.0,
-                                    NSFontWeightMedium, [NSColor labelColor])];
-    [famCard addSubview:SSMakeLabel(NSMakeRect(16, 33, MAX(220.0, cardW - 210.0), 17),
-                                    (themeFamily == 1)
-                                        ? @"Beveled chrome, 6pt corners, anchored shelf"
-                                        : @"Unified surfaces, 10pt corners, floating dock",
-                                    11.0, NSFontWeightRegular, [NSColor secondaryLabelColor])];
+        [root addSubview:appCard];
+        y += 120.0;
 
-    NSSegmentedControl *famSeg =
-        [[NSSegmentedControl alloc] initWithFrame:NSMakeRect(cardW - 16 - 176, 18, 176, 28)];
-    [famSeg setSegmentCount:2];
-    [famSeg setLabel:@"Modern" forSegment:0];
-    [famSeg setLabel:@"Classic" forSegment:1];
-    [famSeg setWidth:84.0 forSegment:0];
-    [famSeg setWidth:84.0 forSegment:1];
-    [famSeg setSelectedSegment:(themeFamily == 1 ? 1 : 0)];
-    [famSeg setTarget:self];
-    [famSeg setAction:@selector(selectThemeFamilySegment:)];
-    [famSeg setAutoresizingMask:NSViewMinXMargin];
-    [famCard addSubview:famSeg];
-    [root addSubview:famCard];
-    y += 76.0;
+        /* 2. Harmony Theme Family Card (Modern vs Classic) */
+        SSFlippedView *famCard = SSMakeCard(NSMakeRect(24, y, cardW, 64));
+        [famCard addSubview:SSMakeLabel(NSMakeRect(16, 12, 240, 19), @"Theme Family", 13.0,
+                                        NSFontWeightMedium, [NSColor labelColor])];
+        [famCard addSubview:SSMakeLabel(NSMakeRect(16, 33, MAX(220.0, cardW - 210.0), 17),
+                                        (themeFamily == 1)
+                                            ? @"Beveled chrome, 6pt corners, anchored shelf"
+                                            : @"Unified surfaces, 10pt corners, floating dock",
+                                        11.0, NSFontWeightRegular, [NSColor secondaryLabelColor])];
 
-    /* 3. Eden Accent Color Card (6 Swatches) */
-    SSFlippedView *accCard = SSMakeCard(NSMakeRect(24, y, cardW, 86));
-    [accCard addSubview:SSMakeLabel(NSMakeRect(16, 10, 220, 19), @"Accent Color", 13.0,
-                                    NSFontWeightMedium, [NSColor labelColor])];
+        NSSegmentedControl *famSeg =
+            [[NSSegmentedControl alloc] initWithFrame:NSMakeRect(cardW - 16 - 176, 18, 176, 28)];
+        [famSeg setSegmentCount:2];
+        [famSeg setLabel:@"Modern" forSegment:0];
+        [famSeg setLabel:@"Classic" forSegment:1];
+        [famSeg setWidth:84.0 forSegment:0];
+        [famSeg setWidth:84.0 forSegment:1];
+        [famSeg setSelectedSegment:(themeFamily == 1 ? 1 : 0)];
+        [famSeg setTarget:self];
+        [famSeg setAction:@selector(selectThemeFamilySegment:)];
+        [famSeg setAutoresizingMask:NSViewMinXMargin];
+        [famCard addSubview:famSeg];
+        [root addSubview:famCard];
+        y += 76.0;
 
-    static NSString *const kAccentLabels[6] = {@"Teal",       @"Sage",   @"Amber",
-                                               @"Terracotta", @"Indigo", @"Graphite"};
-    NSArray<NSColor *> *accentColors = @[
-        [NSColor colorWithSRGBRed:0.059 green:0.463 blue:0.431 alpha:1.0], /* Teal #0F766E */
-        [NSColor colorWithSRGBRed:0.247 green:0.384 blue:0.071 alpha:1.0], /* Sage #3F6212 */
-        [NSColor colorWithSRGBRed:0.706 green:0.325 blue:0.035 alpha:1.0], /* Amber #B45309 */
-        [NSColor colorWithSRGBRed:0.761 green:0.255 blue:0.047 alpha:1.0], /* Terracotta #C2410C */
-        [NSColor colorWithSRGBRed:0.216 green:0.188 blue:0.639 alpha:1.0], /* Indigo #3730A3 */
-        [NSColor colorWithSRGBRed:0.267 green:0.251 blue:0.235 alpha:1.0]  /* Graphite #44403C */
-    ];
-    CGFloat swCellW = floor((cardW - 32.0) / 6.0);
-    for (NSInteger i = 0; i < 6; i++) {
-        SSAccentSwatchView *sw = [[SSAccentSwatchView alloc]
-            initWithFrame:NSMakeRect(16.0 + i * swCellW, 32.0, swCellW, 48.0)];
-        sw.swatchColor = accentColors[(NSUInteger)i];
-        sw.title = kAccentLabels[i];
-        sw.selected = (accentIdx == i);
-        sw.accentTag = i;
-        sw.target = self;
-        sw.action = @selector(selectAccentSwatch:);
-        [accCard addSubview:sw];
-    }
-    [root addSubview:accCard];
-    y += 98.0;
+        /* 3. Eden Accent Color Card (6 Swatches) */
+        SSFlippedView *accCard = SSMakeCard(NSMakeRect(24, y, cardW, 86));
+        [accCard addSubview:SSMakeLabel(NSMakeRect(16, 10, 220, 19), @"Accent Color", 13.0,
+                                        NSFontWeightMedium, [NSColor labelColor])];
 
-    /* 4. Opt-In Backdrop Blur Card (OFF by default) */
-    SSFlippedView *blurCard = SSMakeCard(NSMakeRect(24, y, cardW, 64));
-    [blurCard addSubview:SSMakeLabel(NSMakeRect(16, 12, 260, 19), @"Backdrop Blur (Opt-In)", 13.0,
-                                     NSFontWeightMedium, [NSColor labelColor])];
-    [blurCard
-        addSubview:
-            SSMakeLabel(
-                NSMakeRect(16, 33, cardW - 100, 17),
-                blurEnabled
-                    ? @"Frosted translucency enabled behind sidebars, menus, and Dock"
-                    : @"Off by default for crisp legibility and zero compositor blur overhead",
-                11.0, NSFontWeightRegular, [NSColor secondaryLabelColor])];
+        static NSString *const kAccentLabels[6] = {@"Teal",       @"Sage",   @"Amber",
+                                                   @"Terracotta", @"Indigo", @"Graphite"};
+        NSArray<NSColor *> *accentColors = @[
+            [NSColor colorWithSRGBRed:0.059 green:0.463 blue:0.431 alpha:1.0], /* Teal #0F766E */
+            [NSColor colorWithSRGBRed:0.247 green:0.384 blue:0.071 alpha:1.0], /* Sage #3F6212 */
+            [NSColor colorWithSRGBRed:0.706 green:0.325 blue:0.035 alpha:1.0], /* Amber #B45309 */
+            [NSColor colorWithSRGBRed:0.761
+                                green:0.255
+                                 blue:0.047
+                                alpha:1.0], /* Terracotta #C2410C */
+            [NSColor colorWithSRGBRed:0.216 green:0.188 blue:0.639 alpha:1.0], /* Indigo #3730A3 */
+            [NSColor colorWithSRGBRed:0.267 green:0.251 blue:0.235 alpha:1.0] /* Graphite #44403C */
+        ];
+        CGFloat swCellW = floor((cardW - 32.0) / 6.0);
+        for (NSInteger i = 0; i < 6; i++) {
+            SSAccentSwatchView *sw = [[SSAccentSwatchView alloc]
+                initWithFrame:NSMakeRect(16.0 + i * swCellW, 32.0, swCellW, 48.0)];
+            sw.swatchColor = accentColors[(NSUInteger)i];
+            sw.title = kAccentLabels[i];
+            sw.selected = (accentIdx == i);
+            sw.accentTag = i;
+            sw.target = self;
+            sw.action = @selector(selectAccentSwatch:);
+            [accCard addSubview:sw];
+        }
+        [root addSubview:accCard];
+        y += 98.0;
 
-    NSSwitch *blurSw = SSMakeSwitch(NSMakeRect(cardW - 54, 21, 38, 22), blurEnabled, self,
-                                    @selector(toggleBackdropBlur:));
-    [blurCard addSubview:blurSw];
-    self.blurSwitch = blurSw;
-    [root addSubview:blurCard];
-    y += 78.0;
+        /* 4. Opt-In Backdrop Blur Card (OFF by default) */
+        SSFlippedView *blurCard = SSMakeCard(NSMakeRect(24, y, cardW, 64));
+        [blurCard addSubview:SSMakeLabel(NSMakeRect(16, 12, 260, 19), @"Backdrop Blur (Opt-In)",
+                                         13.0, NSFontWeightMedium, [NSColor labelColor])];
+        [blurCard
+            addSubview:
+                SSMakeLabel(
+                    NSMakeRect(16, 33, cardW - 100, 17),
+                    blurEnabled
+                        ? @"Frosted translucency enabled behind sidebars, menus, and Dock"
+                        : @"Off by default for crisp legibility and zero compositor blur overhead",
+                    11.0, NSFontWeightRegular, [NSColor secondaryLabelColor])];
 
-    /* Desktop Pictures section header + rounded aspect-fill wallpaper grid */
-    if (!self.wallpaperPaths) {
-        self.wallpaperPaths = [[SSBackend sharedBackend] availableWallpaperPaths];
-    }
-    NSString *selected = [[SSBackend sharedBackend] selectedWallpaperPath];
-    NSString *selName =
-        selected ? [[selected lastPathComponent] stringByDeletingPathExtension] : @"None";
+        NSSwitch *blurSw = SSMakeSwitch(NSMakeRect(cardW - 54, 21, 38, 22), blurEnabled, self,
+                                        @selector(toggleBackdropBlur:));
+        [blurCard addSubview:blurSw];
+        self.blurSwitch = blurSw;
+        [root addSubview:blurCard];
+        y += 78.0;
+    } else {
+        /* Desktop Pictures section header + rounded aspect-fill wallpaper grid */
+        if (!self.wallpaperPaths) {
+            self.wallpaperPaths = [[SSBackend sharedBackend] availableWallpaperPaths];
+        }
+        NSString *selected = [[SSBackend sharedBackend] selectedWallpaperPath];
+        NSString *selName =
+            selected ? [[selected lastPathComponent] stringByDeletingPathExtension] : @"None";
 
-    [root addSubview:SSMakeLabel(NSMakeRect(26, y, 220, 20), @"Desktop Pictures", 13.0,
-                                 NSFontWeightSemibold, [NSColor labelColor])];
-    self.statusLabel =
-        SSMakeAlignedLabel(NSMakeRect(246, y + 2, cardW - 222, 18),
-                           [NSString stringWithFormat:@"Selected: %@", selName], 11.0,
-                           NSFontWeightRegular, [NSColor secondaryLabelColor], 2);
-    [self.statusLabel setAutoresizingMask:NSViewWidthSizable];
-    [root addSubview:self.statusLabel];
-    y += 26.0;
+        [root addSubview:SSMakeLabel(NSMakeRect(26, y, 220, 20), @"Desktop Pictures", 13.0,
+                                     NSFontWeightSemibold, [NSColor labelColor])];
+        self.statusLabel =
+            SSMakeAlignedLabel(NSMakeRect(246, y + 2, cardW - 222, 18),
+                               [NSString stringWithFormat:@"Selected: %@", selName], 11.0,
+                               NSFontWeightRegular, [NSColor secondaryLabelColor], 2);
+        [self.statusLabel setAutoresizingMask:NSViewWidthSizable];
+        [root addSubview:self.statusLabel];
+        y += 26.0;
 
-    NSUInteger cols = 2;
-    NSUInteger rows = (self.wallpaperPaths.count + cols - 1) / cols;
-    if (rows == 0)
-        rows = 1;
-    CGFloat tileW = floor((cardW - 48.0) / 2.0);
-    CGFloat tileH = 128.0;
-    CGFloat gridCardH = 16.0 + rows * (tileH + 14.0) + 6.0;
+        NSUInteger cols = 2;
+        NSUInteger rows = (self.wallpaperPaths.count + cols - 1) / cols;
+        if (rows == 0)
+            rows = 1;
+        CGFloat tileW = floor((cardW - 48.0) / 2.0);
+        CGFloat tileH = 128.0;
+        CGFloat gridCardH = 16.0 + rows * (tileH + 14.0) + 6.0;
 
-    SSFlippedView *wpCard = SSMakeCard(NSMakeRect(24, y, cardW, gridCardH));
-    if (self.wallpaperPaths.count == 0) {
-        [wpCard addSubview:SSMakeLabel(NSMakeRect(16, 20, cardW - 32, 20),
+        SSFlippedView *wpCard = SSMakeCard(NSMakeRect(24, y, cardW, gridCardH));
+        if (self.wallpaperPaths.count == 0) {
+            [wpCard
+                addSubview:SSMakeLabel(NSMakeRect(16, 20, cardW - 32, 20),
                                        @"No wallpapers found in /System/Library/Desktop Pictures",
                                        12.0, NSFontWeightRegular, [NSColor secondaryLabelColor])];
-    } else {
-        if (!self.thumbnailCache) {
-            self.thumbnailCache = [NSMutableDictionary dictionary];
-        }
-        if (!self.loadingThumbnails) {
-            self.loadingThumbnails = [NSMutableSet set];
-        }
-        self.tileViewsByPath = [NSMutableDictionary dictionary];
-        for (NSUInteger i = 0; i < self.wallpaperPaths.count; i++) {
-            NSString *path = self.wallpaperPaths[i];
-            NSString *title = [[path lastPathComponent] stringByDeletingPathExtension];
-            BOOL isSel = (selected && [selected isEqualToString:path]);
+        } else {
+            if (!self.thumbnailCache) {
+                self.thumbnailCache = [NSMutableDictionary dictionary];
+            }
+            if (!self.loadingThumbnails) {
+                self.loadingThumbnails = [NSMutableSet set];
+            }
+            self.tileViewsByPath = [NSMutableDictionary dictionary];
+            for (NSUInteger i = 0; i < self.wallpaperPaths.count; i++) {
+                NSString *path = self.wallpaperPaths[i];
+                NSString *title = [[path lastPathComponent] stringByDeletingPathExtension];
+                BOOL isSel = (selected && [selected isEqualToString:path]);
 
-            NSUInteger r = i / cols;
-            NSUInteger c = i % cols;
-            CGFloat tx = 16.0 + c * (tileW + 16.0);
-            CGFloat ty = 16.0 + r * (tileH + 14.0);
+                NSUInteger r = i / cols;
+                NSUInteger c = i % cols;
+                CGFloat tx = 16.0 + c * (tileW + 16.0);
+                CGFloat ty = 16.0 + r * (tileH + 14.0);
 
-            SSWallpaperTileView *tile =
-                [[SSWallpaperTileView alloc] initWithFrame:NSMakeRect(tx, ty, tileW, tileH)];
-            NSImage *thumb = self.thumbnailCache[path];
-            tile.thumbnail = thumb;
-            tile.title = title;
-            tile.selected = isSel;
-            tile.tileTag = (NSInteger)i;
-            tile.target = self;
-            tile.action = @selector(selectWallpaperTile:);
-            self.tileViewsByPath[path] = tile;
-            [wpCard addSubview:tile];
+                SSWallpaperTileView *tile =
+                    [[SSWallpaperTileView alloc] initWithFrame:NSMakeRect(tx, ty, tileW, tileH)];
+                NSImage *thumb = self.thumbnailCache[path];
+                tile.thumbnail = thumb;
+                tile.title = title;
+                tile.selected = isSel;
+                tile.tileTag = (NSInteger)i;
+                tile.target = self;
+                tile.action = @selector(selectWallpaperTile:);
+                self.tileViewsByPath[path] = tile;
+                [wpCard addSubview:tile];
 
-            if (!thumb && ![self.loadingThumbnails containsObject:path]) {
-                [self.loadingThumbnails addObject:path];
-                NSString *pathCopy = [path copy];
-                __weak SSAppearancePaneController *weakSelf = self;
-                static dispatch_queue_t sThumbQueue = nil;
-                static dispatch_once_t sThumbOnce;
-                dispatch_once(&sThumbOnce, ^{
-                    dispatch_queue_attr_t attr = dispatch_queue_attr_make_with_qos_class(
-                        DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0);
-                    sThumbQueue = dispatch_queue_create("org.edenos.systemsettings.thumb", attr);
-                });
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(80 * NSEC_PER_MSEC)),
-                               sThumbQueue, ^{
-                                   NSImage *decoded =
-                                       [[SSBackend sharedBackend] thumbnailForWallpaperPath:pathCopy
-                                                                               maxPixelSize:360];
-                                   dispatch_async(dispatch_get_main_queue(), ^{
-                                       SSAppearancePaneController *strongSelf = weakSelf;
-                                       if (!strongSelf)
-                                           return;
-                                       [strongSelf.loadingThumbnails removeObject:pathCopy];
-                                       if (decoded) {
-                                           strongSelf.thumbnailCache[pathCopy] = decoded;
-                                           SSWallpaperTileView *liveTile =
-                                               strongSelf.tileViewsByPath[pathCopy];
-                                           if (liveTile && [liveTile superview] != nil) {
-                                               liveTile.thumbnail = decoded;
-                                               SSPresentWindowForViewNow(liveTile);
+                if (!thumb && ![self.loadingThumbnails containsObject:path]) {
+                    [self.loadingThumbnails addObject:path];
+                    NSString *pathCopy = [path copy];
+                    __weak SSAppearancePaneController *weakSelf = self;
+                    static dispatch_queue_t sThumbQueue = nil;
+                    static dispatch_once_t sThumbOnce;
+                    dispatch_once(&sThumbOnce, ^{
+                        dispatch_queue_attr_t attr = dispatch_queue_attr_make_with_qos_class(
+                            DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0);
+                        sThumbQueue =
+                            dispatch_queue_create("org.edenos.systemsettings.thumb", attr);
+                    });
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(80 * NSEC_PER_MSEC)),
+                                   sThumbQueue, ^{
+                                       NSImage *decoded = [[SSBackend sharedBackend]
+                                           thumbnailForWallpaperPath:pathCopy
+                                                        maxPixelSize:360];
+                                       dispatch_async(dispatch_get_main_queue(), ^{
+                                           SSAppearancePaneController *strongSelf = weakSelf;
+                                           if (!strongSelf)
+                                               return;
+                                           [strongSelf.loadingThumbnails removeObject:pathCopy];
+                                           if (decoded) {
+                                               strongSelf.thumbnailCache[pathCopy] = decoded;
+                                               SSWallpaperTileView *liveTile =
+                                                   strongSelf.tileViewsByPath[pathCopy];
+                                               if (liveTile && [liveTile superview] != nil) {
+                                                   liveTile.thumbnail = decoded;
+                                                   SSPresentWindowForViewNow(liveTile);
+                                               }
                                            }
-                                       }
+                                       });
                                    });
-                               });
+                }
             }
         }
+
+        [root addSubview:wpCard];
+        y += gridCardH + 24.0;
     }
 
-    [root addSubview:wpCard];
-    y += gridCardH + 24.0;
-
     NSRect f = root.frame;
-    f.size.height = MAX(y, 540.0);
+    /* Pages size to their content; the app fits the window (P8-DIFF-3). */
+    f.size.height = y;
     root.frame = f;
 }
 
@@ -1484,24 +1523,50 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
     y += 24.0;
 
     CGFloat modeRowsH = MAX((NSUInteger)1, self.modes.count) * 32.0;
-    CGFloat ctrlH = 14.0 + modeRowsH + 102.0;
+    /* Long mode lists (some hosts expose 80+) scroll inside the card so the
+     * page itself always fits (P8-DIFF-3 grid window resize-to-fit). */
+    const NSUInteger kMaxVisibleModeRows = 6;
+    NSUInteger visibleRows =
+        (self.modes.count > kMaxVisibleModeRows) ? kMaxVisibleModeRows : self.modes.count;
+    if (visibleRows == 0)
+        visibleRows = 1;
+    CGFloat modeListH = (CGFloat)visibleRows * 32.0;
+    CGFloat ctrlH = 14.0 + modeListH + 102.0;
     SSFlippedView *ctrlCard = SSMakeCard(NSMakeRect(24, y, cardW, ctrlH));
 
+    SSFlippedView *modeList =
+        [[SSFlippedView alloc] initWithFrame:NSMakeRect(0, 0, cardW - 32, modeRowsH)];
+    modeList.fillColor = nil;
     for (NSUInteger i = 0; i < self.modes.count; i++) {
         SSDisplayModeInfo *m = self.modes[i];
         BOOL isSel = ((NSInteger)i == self.selectedModeIndex);
         NSButton *rowBtn =
-            [[NSButton alloc] initWithFrame:NSMakeRect(16, 12 + i * 32.0, cardW - 32, 26)];
+            [[NSButton alloc] initWithFrame:NSMakeRect(0, (CGFloat)i * 32.0, cardW - 32, 26)];
         [rowBtn setBezelStyle:NSBezelStyleRounded];
         [rowBtn setTitle:(isSel ? [NSString stringWithFormat:@"✓ %@", [m label]] : [m label])];
         [rowBtn setTag:(NSInteger)i];
         [rowBtn setTarget:self];
         [rowBtn setAction:@selector(selectResolutionRow:)];
         [rowBtn setAutoresizingMask:NSViewWidthSizable];
-        [ctrlCard addSubview:rowBtn];
+        [modeList addSubview:rowBtn];
     }
 
-    CGFloat sepY = 18.0 + modeRowsH;
+    if (self.modes.count > kMaxVisibleModeRows) {
+        NSScrollView *modeScroll =
+            [[NSScrollView alloc] initWithFrame:NSMakeRect(16, 12, cardW - 32, modeListH)];
+        [modeScroll setDocumentView:modeList];
+        [modeScroll setHasVerticalScroller:YES];
+        [modeScroll setHasHorizontalScroller:NO];
+        [modeScroll setAutohidesScrollers:YES];
+        [modeScroll setBorderType:NSNoBorder];
+        [modeScroll setDrawsBackground:NO];
+        [ctrlCard addSubview:modeScroll];
+    } else {
+        [modeList setFrameOrigin:NSMakePoint(16, 12)];
+        [ctrlCard addSubview:modeList];
+    }
+
+    CGFloat sepY = 18.0 + modeListH;
     [ctrlCard addSubview:SSMakeSeparator(NSMakeRect(16, sepY, cardW - 32, 1))];
 
     CGFloat swRowY = sepY + 10.0;
@@ -1535,7 +1600,8 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
     y += ctrlH + 24.0;
 
     NSRect f = root.frame;
-    f.size.height = MAX(y, 540.0);
+    /* Pages size to their content; the app fits the window (P8-DIFF-3). */
+    f.size.height = y;
     root.frame = f;
 }
 
@@ -1697,7 +1763,8 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
     }];
 
     NSRect f = root.frame;
-    f.size.height = MAX(y, 540.0);
+    /* Pages size to their content; the app fits the window (P8-DIFF-3). */
+    f.size.height = y;
     root.frame = f;
 }
 
@@ -1914,7 +1981,8 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
     y += (wifi.available ? 156.0 : 72.0);
 
     NSRect f = root.frame;
-    f.size.height = MAX(y, 540.0);
+    /* Pages size to their content; the app fits the window (P8-DIFF-3). */
+    f.size.height = y;
     root.frame = f;
 }
 
@@ -2064,7 +2132,8 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
     y += 172.0;
 
     NSRect f = root.frame;
-    f.size.height = MAX(y, 540.0);
+    /* Pages size to their content; the app fits the window (P8-DIFF-3). */
+    f.size.height = y;
     root.frame = f;
 }
 
@@ -2281,7 +2350,8 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
     y += 110.0;
 
     NSRect f = root.frame;
-    f.size.height = MAX(y, 540.0);
+    /* Pages size to their content; the app fits the window (P8-DIFF-3). */
+    f.size.height = y;
     root.frame = f;
 }
 
@@ -2483,7 +2553,8 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
     y += 68.0;
 
     NSRect f = root.frame;
-    f.size.height = MAX(y, 540.0);
+    /* Pages size to their content; the app fits the window (P8-DIFF-3). */
+    f.size.height = y;
     root.frame = f;
 }
 

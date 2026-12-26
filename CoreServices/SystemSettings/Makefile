@@ -24,7 +24,7 @@ APP_BUNDLE     := System Settings.app
 OUT_DIR        := $(ROOT)/out/system-settings
 WALLPAPERS_DIR := $(ROOT)/Resources/Wallpapers
 
-SRCS := main.m SSTheme.m SSBackend.m SSPaneViews.m SSAppController.m
+SRCS := main.m SSTheme.m SSBackend.m SSPaneViews.m SSGridView.m SSAppController.m
 
 COMMON_CFLAGS := -O2 -fobjc-arc -Wall -Wextra -Wno-deprecated-declarations \
                  -I"$(ROOT)/include" \

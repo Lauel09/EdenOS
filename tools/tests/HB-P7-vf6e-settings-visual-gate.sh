@@ -411,12 +411,12 @@ try:
         run_cmd("/usr/local/bin/HB-P7-vf6e-driver --scale2x", "scale2x", cmd_tmo)
         pump(0.8)
 
-    # Start in Light Mode and launch System Settings on Appearance pane
+    # Start in Light Mode and launch System Settings on its default grid (P8-DIFF-3)
     run_cmd("/usr/local/bin/HB-P7-vf6e-driver --theme light", "theme_light", cmd_tmo)
     ss_mark = len(sbuf)
     run_cmd(
         "export HOME=/var/root SS_VF6E_READY_MARKER=1; rm -f /tmp/ss-vf6e.log; "
-        "'/System/Applications/System Settings.app/Contents/MacOS/System Settings' --pane appearance 2>/tmp/ss-vf6e.log & "
+        "'/System/Applications/System Settings.app/Contents/MacOS/System Settings' 2>/tmp/ss-vf6e.log & "
         "echo SSPID=$!",
         "launch_ss", cmd_tmo)
 
@@ -431,8 +431,15 @@ try:
             pump(0.25)
         return m in sbuf[start_off:]
 
-    wait_after("SS_VF6E_LAUNCH_READY=appearance", ss_mark, 45 if is_arm else 240)
+    wait_after("SS_VF6E_LAUNCH_READY=grid", ss_mark, 45 if is_arm else 240)
     settle = 2.0 if is_arm else 7.0
+    pump(settle)
+    w0, h0, rgb_lg, png_lg = screendump_png("light-grid")
+
+    # Grid -> Appearance page (live pane switch via SelectPane notification)
+    m_off = len(sbuf)
+    run_cmd("/usr/local/bin/HB-P7-vf6e-driver --pane appearance", "pane_appearance", cmd_tmo)
+    wait_after("SS_VF6E_PANE_READY=appearance", m_off, 25 if is_arm else 120)
     pump(settle)
     w1, h1, rgb_la, png_la = screendump_png("light-appearance")
 
@@ -475,6 +482,13 @@ try:
     pump(settle)
     w5, h5, rgb_ds, png_ds = screendump_png("dark-sound")
 
+    # Dark grid (Show All) -- the default surface in Dark Mode
+    m_off = len(sbuf)
+    run_cmd("/usr/local/bin/HB-P7-vf6e-driver --pane grid", "pane_grid", cmd_tmo)
+    wait_after("SS_VF6E_PANE_READY=grid", m_off, 25 if is_arm else 120)
+    pump(settle)
+    w6, h6, rgb_dg, png_dg = screendump_png("dark-grid")
+
     # Clean shutdown + crash check
     run_cmd(
         "/usr/local/bin/HB-P7-vf6e-driver --theme light; "
@@ -492,31 +506,33 @@ try:
         "fi",
         "crashes", cmd_tmo)
 
-    print(f"  [{arch}] Captured 5 PNGs ({w1}x{h1}):")
-    for p in (png_la, png_lab, png_ld, png_da, png_ds):
+    print(f"  [{arch}] Captured 7 PNGs ({w1}x{h1}):")
+    for p in (png_lg, png_la, png_lab, png_ld, png_da, png_ds, png_dg):
         print(f"    -> {p}")
 
     # --- Quantitative Visual Checks ---
     for tag, (w, h, rgb) in [
+        ("LIGHT_GRID",       (w0, h0, rgb_lg)),
         ("LIGHT_APPEARANCE", (w1, h1, rgb_la)),
         ("LIGHT_ABOUT",      (w2, h2, rgb_lab)),
         ("LIGHT_DISPLAYS",   (w3, h3, rgb_ld)),
         ("DARK_APPEARANCE",  (w4, h4, rgb_da)),
         ("DARK_SOUND",       (w5, h5, rgb_ds)),
+        ("DARK_GRID",        (w6, h6, rgb_dg)),
     ]:
         ml, sl, mc, acc, bk = rect_stats(rgb, w, h, 0.15, 0.12, 0.85, 0.88, step=3)
         check(f"PNG_NONBLANK_{tag}", bk >= 20, f"{w}x{h} mean_luma={ml:.1f} std={sl:.1f} buckets={bk}")
 
-    # Frosted sidebar region (left slice of centered 860x600 window inside 1280x800 logical frame: x=0.17..0.34, y=0.20..0.82)
-    sb_l_luma, sb_l_std, sb_l_ch, sb_l_acc, _ = rect_stats(rgb_la, w1, h1, 0.18, 0.22, 0.34, 0.82, step=2)
-    sb_d_luma, sb_d_std, sb_d_ch, sb_d_acc, _ = rect_stats(rgb_da, w4, h4, 0.18, 0.22, 0.34, 0.82, step=2)
-    check("FROSTED_SIDEBAR_TRANSLUCENCY",
-          (sb_l_std >= 12.0 or sb_l_ch >= 8.0) and (sb_d_std >= 10.0 or sb_d_ch >= 8.0) and (sb_l_luma > sb_d_luma + 35.0),
-          f"light=(L={sb_l_luma:.1f} std={sb_l_std:.1f} ch={sb_l_ch:.1f}) dark=(L={sb_d_luma:.1f} std={sb_d_std:.1f} ch={sb_d_ch:.1f})")
+    # Spatial grid band region (centred 640x495 window; tiles carry the icon tints)
+    sb_l_luma, sb_l_std, sb_l_ch, sb_l_acc, _ = rect_stats(rgb_lg, w0, h0, 0.30, 0.22, 0.70, 0.78, step=2)
+    sb_d_luma, sb_d_std, sb_d_ch, sb_d_acc, _ = rect_stats(rgb_dg, w6, h6, 0.30, 0.22, 0.70, 0.78, step=2)
+    check("GRID_BANDS_AND_ICON_TINTS",
+          (sb_l_std >= 12.0 or sb_l_ch >= 8.0) and (sb_d_std >= 10.0 or sb_d_ch >= 8.0) and (sb_l_luma > sb_d_luma + 35.0) and (sb_l_acc >= 40 and sb_d_acc >= 40),
+          f"light=(L={sb_l_luma:.1f} std={sb_l_std:.1f} ch={sb_l_ch:.1f} acc={sb_l_acc}) dark=(L={sb_d_luma:.1f} std={sb_d_std:.1f} ch={sb_d_ch:.1f} acc={sb_d_acc})")
 
-    # Detail pane Light vs Dark luminance delta (right 2/3 of centered window: x=0.38..0.82, y=0.20..0.82)
-    dt_l_luma, dt_l_std, _, dt_l_acc, _ = rect_stats(rgb_la, w1, h1, 0.38, 0.20, 0.82, 0.82, step=2)
-    dt_d_luma, dt_d_std, _, dt_d_acc, _ = rect_stats(rgb_da, w4, h4, 0.38, 0.20, 0.82, 0.82, step=2)
+    # Detail pane Light vs Dark luminance delta (centred 640-wide page window)
+    dt_l_luma, dt_l_std, _, dt_l_acc, _ = rect_stats(rgb_la, w1, h1, 0.38, 0.22, 0.62, 0.82, step=2)
+    dt_d_luma, dt_d_std, _, dt_d_acc, _ = rect_stats(rgb_da, w4, h4, 0.38, 0.22, 0.62, 0.82, step=2)
     check("LIGHT_VS_DARK_LUMINANCE_DELTA",
           dt_l_luma > dt_d_luma + 50.0,
           f"light_detail_luma={dt_l_luma:.1f} dark_detail_luma={dt_d_luma:.1f} delta={dt_l_luma - dt_d_luma:.1f}")

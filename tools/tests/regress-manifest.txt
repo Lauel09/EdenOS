@@ -239,6 +239,7 @@ tier1 | APP-SHARED-SWIFTCORE-1 | arm64 | sh tools/tests/HB-APP-shared-swiftcore-
 tier1 | APP-VLC-1 | arm64 | sh tools/tests/HB-APP-vlc-1-gate.sh --arch {ARCH}
 tier1 | APP-COTEDITOR-STRINGPROCESSING-1 | arm64 | sh tools/tests/HB-APP-coteditor-stringprocessing-gate.sh --arch {ARCH}
 tier1 | GUI-INTERACT | arm64 | sh tools/tests/HB-GUI-interact-gate.sh --arch {ARCH}
+tier1 | P8-DIFF-3-SETTINGS-GRID | arm64 | sh tools/tests/HB-P8-DIFF-3-settings-grid-gate.sh --arch {ARCH}
 # NSWindow mouse events against macOS. Red until +mouseEventWithType:...windowNumber: stops taking
 # the number for a window pointer.
 tier2 | GUI-MACREF          | arm64 | EDEN_GUI_MACREF=1 sh tools/tests/HB-GUI-interact-gate.sh --arch {ARCH}
