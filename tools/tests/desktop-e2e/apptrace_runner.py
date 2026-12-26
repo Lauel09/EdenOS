@@ -556,7 +556,7 @@ def run_single_app(
     captured_mid_shot = False
     while time.monotonic() < poll_deadline:
         watcher.pump(1.5)
-        if not captured_mid_shot and qmp is not None and (time.monotonic() - t0) >= min(8.0, max(3.0, timeout_s / 2.0)):
+        if not captured_mid_shot and qmp is not None and (time.monotonic() - t0) >= min(4.0, max(2.0, timeout_s / 5.0)):
             try:
                 qmp.screendump(out_dir / f"{app_id}-mid.png", as_png=True)
             except Exception:

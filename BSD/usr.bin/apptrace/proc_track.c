@@ -682,22 +682,41 @@ static void extract_spindump_top_frame(const char *path, char *out, size_t cap) 
     FILE *fp = fopen(path, "r");
     if (!fp) return;
     char line[1024];
+    bool seen_frame = false;
+    size_t best_indent = 0;
     while (fgets(line, sizeof(line), fp)) {
-        /* Look for indented stack frame containing '+' or '0x' after digits/symbols */
         char *p = line;
         while (*p == ' ' || *p == '\t') p++;
+        size_t len = strlen(p);
+        while (len > 0 && (p[len - 1] == '\n' || p[len - 1] == '\r')) p[--len] = '\0';
+
+        if (len == 0) {
+            if (seen_frame) break;
+            continue;
+        }
+        if (strncmp(p, "Binary Images:", 14) == 0) break;
+        if (strncmp(p, "Thread ", 7) == 0 || strstr(p, "Thread_") != NULL) {
+            if (seen_frame) break;
+            continue;
+        }
         if (p == line) continue;
-        /* Skip header lines like "Thread 0x..." */
-        if (strncmp(p, "Thread ", 7) == 0 || strncmp(p, "Process:", 8) == 0 ||
-            strncmp(p, "Call graph:", 11) == 0 || strncmp(p, "Binary Images:", 14) == 0) {
+        if (strncmp(p, "Process:", 8) == 0 || strncmp(p, "Call graph:", 11) == 0) {
             continue;
         }
         /* Match sample/spindump stack frame: has "(in " or " + " or "[0x" */
         if (strstr(p, " + ") || strstr(p, "(in ") || strstr(p, "[0x")) {
-            size_t len = strlen(p);
-            while (len > 0 && (p[len - 1] == '\n' || p[len - 1] == '\r')) p[--len] = '\0';
-            snprintf(out, cap, "%s", p);
-            break;
+            size_t indent = (size_t)(p - line);
+            /* Count tree prefix characters (+, !, :, |, spaces) for /usr/bin/sample too */
+            const char *q = p;
+            while (*q == '+' || *q == '!' || *q == ':' || *q == '|' || *q == ' ') {
+                indent++;
+                q++;
+            }
+            if (!seen_frame || indent >= best_indent) {
+                best_indent = indent;
+                snprintf(out, cap, "%s", p);
+                seen_frame = true;
+            }
         }
     }
     fclose(fp);

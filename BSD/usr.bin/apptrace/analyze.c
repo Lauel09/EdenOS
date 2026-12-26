@@ -351,6 +351,115 @@ static bool is_timeout_kill_sig(const apptrace_session_t *sess, int sig) {
     return (sess->timed_out || sess->interrupted) && (sig == SIGTERM || sig == SIGKILL);
 }
 
+static int signal_from_name(const char *name) {
+    if (!name || !*name) return 0;
+    if (strcmp(name, "SIGSEGV") == 0) return SIGSEGV;
+    if (strcmp(name, "SIGABRT") == 0) return SIGABRT;
+    if (strcmp(name, "SIGBUS") == 0)  return SIGBUS;
+    if (strcmp(name, "SIGILL") == 0)  return SIGILL;
+    if (strcmp(name, "SIGFPE") == 0)  return SIGFPE;
+    if (strcmp(name, "SIGTRAP") == 0) return SIGTRAP;
+    if (strcmp(name, "SIGSYS") == 0)  return SIGSYS;
+    if (strcmp(name, "SIGKILL") == 0) return SIGKILL;
+    if (strcmp(name, "SIGTERM") == 0) return SIGTERM;
+    if (strcmp(name, "SIGPIPE") == 0) return SIGPIPE;
+    if (strcmp(name, "SIGALRM") == 0) return SIGALRM;
+    if (strcmp(name, "SIGQUIT") == 0) return SIGQUIT;
+    if (strcmp(name, "SIGINT") == 0)  return SIGINT;
+    if (strcmp(name, "SIGHUP") == 0)  return SIGHUP;
+    return 0;
+}
+
+static void correlate_crashes_to_procs(apptrace_session_t *sess) {
+    if (!sess) return;
+    for (size_t i = 0; i < sess->crash_count; i++) {
+        const apptrace_crash_t *cr = &sess->crashes[i];
+        if (cr->pid <= 0) continue;
+        int sig = signal_from_name(cr->exception_signal);
+        if (sig <= 0) continue;
+        apptrace_proc_t *p = apptrace_proc_find(sess, cr->pid);
+        if (p && (!p->has_exit_status || p->exit_signal == 0)) {
+            p->has_exit_status = true;
+            p->exit_signal = sig;
+            p->exit_code = -1;
+            p->alive = false;
+            p->exited = true;
+        }
+    }
+}
+
+static void scan_spindumps(fail_list_t *fl, const apptrace_session_t *sess) {
+    for (size_t i = 0; i < sess->spindump_count; i++) {
+        const apptrace_spindump_t *sp = &sess->spindumps[i];
+        if (!sp->rel_path[0]) continue;
+        char full[APPTRACE_PATH_MAX];
+        snprintf(full, sizeof(full), "%s/%s", sess->report_dir, sp->rel_path);
+        FILE *fp = fopen(full, "r");
+        if (!fp) continue;
+
+        int64_t ms = apptrace_parse_iso_utc_ms(sp->timestamp);
+        if (ms <= 0 || (sess->start_wall_ms > 0 && ms < sess->start_wall_ms)) {
+            ms = sess->end_wall_ms > 0 ? sess->end_wall_ms : sess->start_wall_ms;
+        }
+        char sp_ts[40];
+        if (ms > 0) apptrace_format_iso_utc(ms, sp_ts, sizeof(sp_ts));
+        else snprintf(sp_ts, sizeof(sp_ts), "%s", sp->timestamp);
+
+        char line[1024];
+        uint64_t lineno = 0;
+        uint64_t dnr_line = 0, exc_line = 0;
+        char dnr_frame[384] = { 0 };
+        char exc_frame[384] = { 0 };
+        char exc_key[128] = { 0 };
+
+        while (fgets(line, sizeof(line), fp)) {
+            lineno++;
+            char *p = line;
+            while (*p == ' ' || *p == '\t') p++;
+            size_t len = strlen(p);
+            while (len > 0 && (p[len - 1] == '\n' || p[len - 1] == '\r')) p[--len] = '\0';
+            if (len == 0) continue;
+
+            if (!dnr_line && strstr(p, "doesNotRecognizeSelector:")) {
+                dnr_line = lineno;
+                snprintf(dnr_frame, sizeof(dnr_frame), "%s", p);
+            } else if (!exc_line &&
+                       (strstr(p, "objc_exception_throw") ||
+                        strstr(p, "std::__terminate") ||
+                        strstr(p, "__cxxabiv1::failed_throw"))) {
+                exc_line = lineno;
+                snprintf(exc_frame, sizeof(exc_frame), "%s", p);
+                if (strstr(p, "objc_exception_throw")) snprintf(exc_key, sizeof(exc_key), "objc_exception_throw");
+                else if (strstr(p, "std::__terminate")) snprintf(exc_key, sizeof(exc_key), "std::__terminate");
+                else snprintf(exc_key, sizeof(exc_key), "__cxxabiv1::failed_throw");
+            }
+        }
+        fclose(fp);
+
+        if (dnr_line > 0) {
+            char detail[1024];
+            snprintf(detail, sizeof(detail),
+                     "spindump %s (pid=%d) shows thread inside %s%s%s",
+                     sp->filename, (int)sp->pid, dnr_frame,
+                     sp->top_frame[0] ? " -> leaf: " : "",
+                     sp->top_frame);
+            fail_list_add(fl, sess, FAIL_UNRECOGNIZED_SELECTOR, ms, sp_ts,
+                          sp->rel_path, dnr_line, sp->pid,
+                          "doesNotRecognizeSelector: (spindump)", detail);
+        } else if (exc_line > 0) {
+            char detail[1024];
+            snprintf(detail, sizeof(detail),
+                     "spindump %s (pid=%d) shows thread inside %s%s%s",
+                     sp->filename, (int)sp->pid, exc_frame,
+                     sp->top_frame[0] ? " -> leaf: " : "",
+                     sp->top_frame);
+            fail_list_add(fl, sess, FAIL_OBJC_EXCEPTION, ms, sp_ts,
+                          sp->rel_path, exc_line, sp->pid,
+                          exc_key[0] ? exc_key : "exception (spindump)", detail);
+        }
+    }
+}
+
 static void scan_processes_and_crashes(fail_list_t *fl, const apptrace_session_t *sess) {
     if (sess->exec_errno != 0) {
         char detail[512];
@@ -364,10 +473,26 @@ static void scan_processes_and_crashes(fail_list_t *fl, const apptrace_session_t
     for (size_t i = 0; i < sess->crash_count; i++) {
         const apptrace_crash_t *cr = &sess->crashes[i];
         int64_t ms = apptrace_parse_iso_utc_ms(cr->capture_time);
-        if (ms <= 0) ms = sess->end_wall_ms > 0 ? sess->end_wall_ms : sess->start_wall_ms;
+        const apptrace_proc_t *p =
+            cr->pid > 0 ? apptrace_proc_find((apptrace_session_t *)sess, cr->pid) : NULL;
+        int64_t fallback_ms = (p && p->end_wall_ms > 0)
+                                  ? p->end_wall_ms
+                                  : (sess->end_wall_ms > 0 ? sess->end_wall_ms : sess->start_wall_ms);
+        /* ReportCrash captureTime often has 1-second resolution (truncating sub-second ms),
+         * which can sort earlier than sub-second stderr/dyld errors from the same second. */
+        if (ms <= 0 || (sess->start_wall_ms > 0 && ms < sess->start_wall_ms) ||
+            (fallback_ms > 0 && llabs(ms - fallback_ms) < 2000LL && ms < fallback_ms)) {
+            ms = fallback_ms;
+        }
+        char cr_ts[40];
+        if (ms > 0) {
+            apptrace_format_iso_utc(ms, cr_ts, sizeof(cr_ts));
+        } else {
+            snprintf(cr_ts, sizeof(cr_ts), "%s", cr->capture_time);
+        }
 
         if (cr->asi[0]) {
-            classify_message(fl, sess, ms, cr->capture_time, cr->rel_path, 2, cr->pid, cr->asi);
+            classify_message(fl, sess, ms, cr_ts, cr->rel_path, 2, cr->pid, cr->asi);
         }
 
         char key[384];
@@ -386,7 +511,7 @@ static void scan_processes_and_crashes(fail_list_t *fl, const apptrace_session_t
                  cr->top_frame[0] ? ", top frame: " : "",
                  cr->top_frame);
 
-        fail_list_add(fl, sess, FAIL_CRASH_SIGNAL, ms, cr->capture_time,
+        fail_list_add(fl, sess, FAIL_CRASH_SIGNAL, ms, cr_ts,
                       cr->rel_path, 2, cr->pid, key, detail);
     }
 
@@ -635,11 +760,14 @@ int apptrace_write_meta(const apptrace_session_t *sess) {
 int apptrace_generate_report(apptrace_session_t *sess, bool print_to_stdout) {
     if (!sess || !sess->report_dir[0]) return -1;
 
+    correlate_crashes_to_procs(sess);
+
     fail_list_t fl;
     memset(&fl, 0, sizeof(fl));
     scan_timestamped_stream(&fl, sess, "stderr.log");
     scan_timestamped_stream(&fl, sess, "stdout.log");
     scan_syslog_ndjson(&fl, sess);
+    scan_spindumps(&fl, sess);
     scan_processes_and_crashes(&fl, sess);
 
     if (fl.count > 1) {
