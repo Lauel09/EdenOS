@@ -82,91 +82,11 @@ OSDefineMetaClassAndStructors(IOInterruptEventSource,
                                             OSDefineMetaClassAndStructors(IOBlockStorageDevice,
                                                                           IOService)
 
-    /* Minimal stub for EdenXHCIMassStorageDisk so real EdenXHCIPort.cpp links cleanly
- * without pulling in IOStorageFamily. */
-    OSDefineMetaClassAndStructors(
-        EdenXHCIMassStorageDisk,
-        IOBlockStorageDevice) bool EdenXHCIMassStorageDisk::initWithPort(EdenXHCIPort *parent,
-                                                                         UInt32 mscIndex) {
-    fParent = parent;
-    fMscIndex = mscIndex;
-    return IOBlockStorageDevice::init();
-}
-bool EdenXHCIMassStorageDisk::start(IOService *provider) {
-    return IOBlockStorageDevice::start(provider);
-}
-void EdenXHCIMassStorageDisk::stop(IOService *provider) {
-    IOBlockStorageDevice::stop(provider);
-}
-void EdenXHCIMassStorageDisk::free() {
-    IOBlockStorageDevice::free();
-}
-IOReturn EdenXHCIMassStorageDisk::doAsyncReadWrite(IOMemoryDescriptor *, UInt64, UInt64,
-                                                   IOStorageAttributes *, IOStorageCompletion *) {
-    return kIOReturnUnsupported;
-}
-IOReturn EdenXHCIMassStorageDisk::doSynchronize(UInt64, UInt64, IOStorageSynchronizeOptions) {
-    return kIOReturnSuccess;
-}
-IOReturn EdenXHCIMassStorageDisk::doEjectMedia() {
-    return kIOReturnSuccess;
-}
-IOReturn EdenXHCIMassStorageDisk::doFormatMedia(UInt64) {
-    return kIOReturnUnsupported;
-}
-UInt32 EdenXHCIMassStorageDisk::doGetFormatCapacities(UInt64 *, UInt32) const {
-    return 0;
-}
-char *EdenXHCIMassStorageDisk::getVendorString() {
-    return fVendorStr;
-}
-char *EdenXHCIMassStorageDisk::getProductString() {
-    return fProductStr;
-}
-char *EdenXHCIMassStorageDisk::getRevisionString() {
-    return fRevisionStr;
-}
-char *EdenXHCIMassStorageDisk::getAdditionalDeviceInfoString() {
-    return fRevisionStr;
-}
-IOReturn EdenXHCIMassStorageDisk::reportBlockSize(UInt64 *b) {
-    if (b)
-        *b = 512;
-    return kIOReturnSuccess;
-}
-IOReturn EdenXHCIMassStorageDisk::reportEjectability(bool *e) {
-    if (e)
-        *e = true;
-    return kIOReturnSuccess;
-}
-IOReturn EdenXHCIMassStorageDisk::reportMaxValidBlock(UInt64 *m) {
-    if (m)
-        *m = 0;
-    return kIOReturnSuccess;
-}
-IOReturn EdenXHCIMassStorageDisk::reportMediaState(bool *p, bool *c) {
-    if (p)
-        *p = false;
-    if (c)
-        *c = false;
-    return kIOReturnSuccess;
-}
-IOReturn EdenXHCIMassStorageDisk::reportRemovability(bool *r) {
-    if (r)
-        *r = true;
-    return kIOReturnSuccess;
-}
-IOReturn EdenXHCIMassStorageDisk::reportWriteProtection(bool *w) {
-    if (w)
-        *w = false;
-    return kIOReturnSuccess;
-}
-
-/* IOInterruptEventSource wiring to IOPCIDevice */
-IOInterruptEventSource *IOInterruptEventSource::interruptEventSource(OSObject *inOwner,
-                                                                     Action inAction,
-                                                                     IOService *inProvider,
-                                                                     int inIntIndex) {
+    /* IOInterruptEventSource wiring to IOPCIDevice */
+    IOInterruptEventSource *IOInterruptEventSource::interruptEventSource(OSObject *inOwner,
+                                                                         Action inAction,
+                                                                         IOService *inProvider,
+                                                                         int inIntIndex) {
     IOInterruptEventSource *src = new IOInterruptEventSource();
     src->owner = inOwner;
     src->fAction = inAction;

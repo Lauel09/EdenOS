@@ -293,6 +293,7 @@ OSIterator *IOUSBDevice::CreateInterfaceIterator(IOUSBFindInterfaceRequest *requ
 
 IOReturn IOUSBDevice::SetConfiguration(IOService *forClient, UInt8 configValue, bool startInterfaceMatching)
 {
+    if (isInactive()) return kIOReturnNoDevice;
     UInt8 configIndex = 0;
     const IOUSBConfigurationDescriptor *cd = FindConfig(configValue, &configIndex);
     if (!cd) return kIOReturnBadArgument;
@@ -304,7 +305,7 @@ IOReturn IOUSBDevice::SetConfiguration(IOService *forClient, UInt8 configValue, 
     req.wIndex = 0;
     req.wLength = 0;
     req.pData = NULL;
-    IOReturn ret = _controller->DeviceRequest(&req, _address);
+    IOReturn ret = _controller->DeviceRequest(&req, _address, NULL, GetControllerToken());
     if (ret != kIOReturnSuccess) return ret;
 
     _currentConfigValue = configValue;
@@ -376,6 +377,14 @@ IOReturn IOUSBDevice::ResetDevice()
 }
 
 USBDeviceAddress IOUSBDevice::GetAddress(void) { return _address; }
+void IOUSBDevice::SetControllerToken(UInt64 token)
+{
+    if (_expansionData) _expansionData->_controllerToken = token;
+}
+UInt64 IOUSBDevice::GetControllerToken(void) const
+{
+    return _expansionData ? _expansionData->_controllerToken : 0;
+}
 UInt8 IOUSBDevice::GetSpeed(void) { return _speed; }
 IOUSBController *IOUSBDevice::GetBus(void) { return _controller; }
 UInt32 IOUSBDevice::GetBusPowerAvailable(void) { return _busPowerAvailable; }
@@ -403,36 +412,40 @@ IOUSBPipe *IOUSBDevice::MakePipe(const IOUSBEndpointDescriptor *ep)
 
 IOUSBPipe *IOUSBDevice::MakePipe(const IOUSBEndpointDescriptor *ep, IOUSBInterface *interface)
 {
-    if (!ep || !_controller) return NULL;
+    if (!ep || !_controller || isInactive()) return NULL;
     return IOUSBPipe::ToEndpoint(ep, this, _controller, interface);
 }
 
 IOReturn IOUSBDevice::DeviceRequest(IOUSBDevRequest *request, IOUSBCompletion *completion)
 {
+    if (isInactive()) return kIOReturnNoDevice;
     if (!_controller) return kIOReturnNotAttached;
-    return _controller->DeviceRequest(request, _address, completion);
+    return _controller->DeviceRequest(request, _address, completion, GetControllerToken());
 }
 
 IOReturn IOUSBDevice::DeviceRequest(IOUSBDevRequest *request, UInt32 noDataTimeout,
                                      UInt32 completionTimeout, IOUSBCompletion *completion)
 {
+    if (isInactive()) return kIOReturnNoDevice;
     if (!_controller) return kIOReturnNotAttached;
     return _controller->DeviceRequest(request, completion, _address, 0,
-                                      noDataTimeout, completionTimeout);
+                                      noDataTimeout, completionTimeout, GetControllerToken());
 }
 
 IOReturn IOUSBDevice::DeviceRequest(IOUSBDevRequestDesc *request, IOUSBCompletion *completion)
 {
+    if (isInactive()) return kIOReturnNoDevice;
     if (!_controller) return kIOReturnNotAttached;
-    return _controller->DeviceRequest(request, _address, completion);
+    return _controller->DeviceRequest(request, _address, completion, GetControllerToken());
 }
 
 IOReturn IOUSBDevice::DeviceRequest(IOUSBDevRequestDesc *request, UInt32 noDataTimeout,
                                      UInt32 completionTimeout, IOUSBCompletion *completion)
 {
+    if (isInactive()) return kIOReturnNoDevice;
     if (!_controller) return kIOReturnNotAttached;
     return _controller->DeviceRequest(request, completion, _address, 0,
-                                      noDataTimeout, completionTimeout);
+                                      noDataTimeout, completionTimeout, GetControllerToken());
 }
 
 IOReturn IOUSBDevice::GetConfiguration(UInt8 *configNumber)
@@ -451,6 +464,7 @@ IOReturn IOUSBDevice::GetDeviceStatus(USBStatus *status)
 
 IOReturn IOUSBDevice::GetStringDescriptor(UInt8 index, char *buf, int maxLen, UInt16 lang)
 {
+    if (isInactive()) return kIOReturnNoDevice;
     if (!buf || maxLen <= 0) return kIOReturnBadArgument;
     buf[0] = 0;
     if (!index || !_controller) return kIOReturnSuccess;
@@ -464,7 +478,7 @@ IOReturn IOUSBDevice::GetStringDescriptor(UInt8 index, char *buf, int maxLen, UI
     req.wIndex = lang;
     req.wLength = sizeof(raw);
     req.pData = raw;
-    if (_controller->DeviceRequest(&req, _address) != kIOReturnSuccess || raw[0] < 2)
+    if (_controller->DeviceRequest(&req, _address, NULL, GetControllerToken()) != kIOReturnSuccess || raw[0] < 2)
         return kIOReturnSuccess;
 
     /* UTF-16LE -> naive ASCII (high byte dropped), matches this driver's
@@ -505,6 +519,7 @@ void IOUSBDevice::DisplayUserNotification(UInt32 notificationType) { /* no-op */
 
 IOReturn IOUSBDevice::SetFeature(UInt8 feature)
 {
+    if (isInactive()) return kIOReturnNoDevice;
     if (!_controller) return kIOReturnNotAttached;
     IOUSBDevRequest req;
     req.bmRequestType = 0x00;
@@ -513,7 +528,7 @@ IOReturn IOUSBDevice::SetFeature(UInt8 feature)
     req.wIndex = 0;
     req.wLength = 0;
     req.pData = NULL;
-    return _controller->DeviceRequest(&req, _address);
+    return _controller->DeviceRequest(&req, _address, NULL, GetControllerToken());
 }
 
 IOReturn IOUSBDevice::SuspendDevice(bool suspend)
@@ -541,7 +556,7 @@ IOUSBPipeV2 *IOUSBDevice::MakePipe(const IOUSBEndpointDescriptor *ep,
                                    IOUSBSuperSpeedEndpointCompanionDescriptor *sscd,
                                    IOUSBInterface *interface)
 {
-    if (!ep || !_controller) return NULL;
+    if (!ep || !_controller || isInactive()) return NULL;
     return IOUSBPipeV2::ToEndpoint(ep, sscd, this, _controller, interface);
 }
 

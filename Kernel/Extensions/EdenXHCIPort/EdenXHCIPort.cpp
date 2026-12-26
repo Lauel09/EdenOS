@@ -459,6 +459,7 @@ bool EdenXHCIPort::start(IOService *provider)
 
     bzero(fMSC, sizeof(fMSC));
     bzero(fDiskNubs, sizeof(fDiskNubs));
+    bzero(fUSBDevices, sizeof(fUSBDevices));
     bzero(fIntrIn, sizeof(fIntrIn));
     bzero(fSlots, sizeof(fSlots));
     /* 0xFF = unassigned; 0 is a valid root port number. */
@@ -470,6 +471,8 @@ bool EdenXHCIPort::start(IOService *provider)
     bzero(fXferActive, sizeof(fXferActive));
     bzero(fAbortRequested, sizeof(fAbortRequested));
     bzero(fSlotGoingAway, sizeof(fSlotGoingAway));
+    bzero(fSlotToken, sizeof(fSlotToken));
+    fSlotTokenCounter = 0;
 
     fUSBBus = OSTypeAlloc(EdenXHCIUSBBus);
     if (fUSBBus && !fUSBBus->initWithPort(this)) {
@@ -510,6 +513,9 @@ void EdenXHCIPort::free()
     releaseAllOrphanedDmaBuffers();
     for (int i = 0; i < 16; i++) {
         if (fDiskNubs[i]) { fDiskNubs[i]->release(); fDiskNubs[i] = NULL; }
+    }
+    for (int i = 0; i < 64; i++) {
+        if (fUSBDevices[i]) { fUSBDevices[i]->release(); fUSBDevices[i] = NULL; }
     }
     for (int slot = 0; slot < 64; slot++) {
         for (int ep = 0; ep < 16; ep++) {
@@ -1179,15 +1185,30 @@ bool EdenXHCIPort::waitTransferEvent(UInt32 slotId, UInt32 epDCI, UInt8 *outCC, 
 
 IOReturn EdenXHCIPort::abortEndpoint(UInt32 slotId, UInt32 dci)
 {
+    return abortEndpointInternal(slotId, 0, false, dci);
+}
+
+IOReturn EdenXHCIPort::abortEndpointOwned(UInt32 slotId, UInt64 ownerToken, UInt32 dci)
+{
+    return abortEndpointInternal(slotId, ownerToken, true, dci);
+}
+
+IOReturn EdenXHCIPort::abortEndpointInternal(UInt32 slotId, UInt64 ownerToken,
+                                             bool requireOwner, UInt32 dci)
+{
     if (slotId >= 64 || dci == 0 || dci >= 32)
         return kIOReturnBadArgument;
     if (!fEventWaitLock)
-        return kIOReturnNotReady;
+        return requireOwner ? kIOReturnNoDevice : kIOReturnNotReady;
 
     AbsoluteTime deadline = 0;
     clock_interval_to_deadline(2000, kMillisecondScale, &deadline);
 
     IOLockLock(fEventWaitLock);
+    if (requireOwner && !slotAllowedLocked(slotId, ownerToken, true)) {
+        IOLockUnlock(fEventWaitLock);
+        return kIOReturnNoDevice;
+    }
     if (!fXferActive[slotId][dci]) {
         IOLockUnlock(fEventWaitLock);
         /* An idle Interrupt-IN endpoint may still have a persistent TD armed
@@ -1235,6 +1256,95 @@ void EdenXHCIPort::markSlotGoingAway(UInt32 slotId)
     fSlotGoingAway[slotId] = true;
     IOLockWakeup(fEventWaitLock, &fEventWaitChannel, false);
     IOLockUnlock(fEventWaitLock);
+}
+
+bool EdenXHCIPort::slotAllowedLocked(UInt32 slotId, UInt64 ownerToken,
+                                      bool requireOwner) const
+{
+    if (slotId == 0 || slotId >= 64)
+        return false;
+    if (fSlotGoingAway[slotId])
+        return false;
+    if (requireOwner && (ownerToken == 0 || fSlotToken[slotId] != ownerToken))
+        return false;
+    return true;
+}
+
+UInt64 EdenXHCIPort::currentSlotToken(UInt32 slotId)
+{
+    if (!fEventWaitLock || slotId >= 64)
+        return 0;
+    IOLockLock(fEventWaitLock);
+    UInt64 token = fSlotToken[slotId];
+    IOLockUnlock(fEventWaitLock);
+    return token;
+}
+
+bool EdenXHCIPort::slotOwned(UInt32 slotId, UInt64 ownerToken)
+{
+    if (!fEventWaitLock || slotId >= 64 || ownerToken == 0)
+        return false;
+    IOLockLock(fEventWaitLock);
+    bool ok = slotAllowedLocked(slotId, ownerToken, true);
+    IOLockUnlock(fEventWaitLock);
+    return ok;
+}
+
+void EdenXHCIPort::finishTransfer(UInt32 slotId, UInt32 dci)
+{
+    if (!fEventWaitLock || slotId >= 64 || dci == 0 || dci >= 32)
+        return;
+    IOLockLock(fEventWaitLock);
+    fXferActive[slotId][dci] = false;
+    fAbortRequested[slotId][dci] = false;
+    IOLockWakeup(fEventWaitLock, &fEventWaitChannel, false);
+    IOLockUnlock(fEventWaitLock);
+}
+
+/* Detach/terminate every nub published for a slot and remove its MSC table
+ * entries before the slot number can be reused. The per-slot token is
+ * invalidated under the same lock, so any open handle still holding an old
+ * disk/device reaches this generation token mismatch and gets NoDevice even
+ * if termination or final release is delayed by an open file. */
+void EdenXHCIPort::releaseSlotNubs(UInt32 slotId)
+{
+    if (slotId == 0 || slotId >= 64)
+        return;
+    EdenXHCIMassStorageDisk *disks[16];
+    int nDisks = 0;
+    IOUSBDevice *dev = NULL;
+
+    if (fEventWaitLock) IOLockLock(fEventWaitLock);
+    for (int i = 0; i < 16; i++) {
+        bool match = (fMSC[i].valid && fMSC[i].slotId == slotId) ||
+                     (fDiskNubs[i] && fDiskNubs[i]->getSlotId() == slotId);
+        if (!match)
+            continue;
+        if (fDiskNubs[i] && nDisks < 16)
+            disks[nDisks++] = fDiskNubs[i];
+        fDiskNubs[i] = NULL;
+        fMSC[i].valid = false;
+        fMSC[i].token = 0;
+    }
+    if (fUSBDevices[slotId]) {
+        dev = fUSBDevices[slotId];
+        fUSBDevices[slotId] = NULL;
+    }
+    fSlotToken[slotId] = 0;
+    if (fEventWaitLock) IOLockUnlock(fEventWaitLock);
+
+    for (int i = 0; i < nDisks; i++) {
+        EdenXHCIMassStorageDisk *disk = disks[i];
+        disk->invalidate();
+        disk->terminate(kIOServiceRequired);
+        disk->detach(this);
+        disk->release();
+    }
+    if (dev) {
+        dev->terminate(kIOServiceRequired);
+        dev->detach(this);
+        dev->release();
+    }
 }
 
 bool EdenXHCIPort::anyTransfersActive(UInt32 slotId)
@@ -1325,11 +1435,12 @@ void EdenXHCIPort::scanPorts()
  * the ISR now drains that ring same as any other event - but nothing reads
  * PORTSC.CCS on its own initiative from an event alone. Without *something*
  * re-checking CCS after boot, a device plugged in after start() completes is
- * invisible forever. This thread is still the mechanism for that: it
- * periodically re-reads every root port's CCS bit and runs the normal
- * enumeration path on any port that's newly connected and not
- * already occupied. It does not handle removal (tearing down a nub whose
- * device was unplugged) - only new connects/replugs. */
+ * invisible forever. This thread periodically re-reads every root port's CCS
+ * bit and runs the normal enumeration path on any port that's newly connected
+ * and not already occupied. On a CCS drop it also performs full teardown:
+ * marks the slot going away, invalidates the generation token, terminates and
+ * clears the slot's disk/IOUSBDevice nubs, aborts in-flight transfers, then
+ * disables and frees the slot so a replug can safely reuse it. */
 void EdenXHCIPort::hotplugThread(void *arg, wait_result_t)
 {
     EdenXHCIPort *self = (EdenXHCIPort *)arg;
@@ -1417,8 +1528,11 @@ void EdenXHCIPort::handleRootPortDisconnect(UInt32 port0based, UInt32 portsc)
             continue;
 
         /* 1. Mark the slot going away first: no new transfer may start while
-         * we tear it down. */
+         * we tear it down. Then invalidate its generation token, terminate
+         * any disk/IOUSBDevice nub, and drop fMSC[]/fDiskNubs[] entries before
+         * the slot can be reused. */
         markSlotGoingAway((UInt32)slot);
+        releaseSlotNubs((UInt32)slot);
 
         /* 2. Abort every in-flight transfer on the slot: control (EP0) plus
          * every bulk/interrupt IN and OUT endpoint. abortEndpoint() is a
@@ -1698,6 +1812,13 @@ void EdenXHCIPort::freeSlotResources(UInt32 slotId, bool slotDisabled)
 {
     if (slotId == 0 || slotId >= 64) return;
 
+    releaseSlotNubs(slotId);
+    if (fEventWaitLock) {
+        IOLockLock(fEventWaitLock);
+        fSlotToken[slotId] = 0;
+        IOLockUnlock(fEventWaitLock);
+    }
+
     if (fUSBBus) fUSBBus->slotReleased(slotId);
     SlotResources &sr = fSlots[slotId];
     for (int ep = 0; ep < 16; ep++) {
@@ -1799,10 +1920,15 @@ bool EdenXHCIPort::addressDevice(UInt32 slotId, UInt32 port0based, UInt32 routeS
     SlotResources &sr = fSlots[slotId];
     UInt64 mask = 0xFFFFFFFFFFFFFFFFULL;
     fSlotRootPort[slotId] = (UInt8)port0based;
-    /* A re-addressed slot is freshly usable again. */
+    /* A re-addressed slot is freshly usable again, with a new generation
+     * token so objects from any previous occupant of this slot number can
+     * never reach the new device. */
     if (fEventWaitLock) {
         IOLockLock(fEventWaitLock);
         fSlotGoingAway[slotId] = false;
+        fSlotTokenCounter++;
+        if (fSlotTokenCounter == 0) fSlotTokenCounter = 1;
+        fSlotToken[slotId] = fSlotTokenCounter;
         IOLockUnlock(fEventWaitLock);
     }
 
@@ -1910,9 +2036,28 @@ bool EdenXHCIPort::controlTransfer(UInt32 slotId, const USBSetupPacket &setup,
                                     void *buf, UInt16 len, bool in, UInt16 *done,
                                     UInt32 timeoutMs, IOReturn *outStatus)
 {
+    return controlTransferInternal(slotId, 0, false, setup, buf, len, in, done,
+                                   timeoutMs, outStatus);
+}
+
+bool EdenXHCIPort::controlTransferOwned(UInt32 slotId, UInt64 ownerToken,
+                                        const USBSetupPacket &setup, void *buf,
+                                        UInt16 len, bool in, UInt16 *done,
+                                        UInt32 timeoutMs, IOReturn *outStatus)
+{
+    return controlTransferInternal(slotId, ownerToken, true, setup, buf, len, in, done,
+                                   timeoutMs, outStatus);
+}
+
+bool EdenXHCIPort::controlTransferInternal(UInt32 slotId, UInt64 ownerToken,
+                                           bool requireOwner, const USBSetupPacket &setup,
+                                           void *buf, UInt16 len, bool in, UInt16 *done,
+                                           UInt32 timeoutMs, IOReturn *outStatus)
+{
     if (done) *done = 0;
     if (outStatus) *outStatus = kIOReturnError;
     if (timeoutMs == 0) timeoutMs = 1000;
+    if (slotId == 0 || slotId >= 64) return false;
     SlotResources &sr = fSlots[slotId];
     if (!sr.ep0RingMem) return false;
 
@@ -1931,7 +2076,7 @@ bool EdenXHCIPort::controlTransfer(UInt32 slotId, const USBSetupPacket &setup,
 
     if (fEventWaitLock) {
         IOLockLock(fEventWaitLock);
-        if (fSlotGoingAway[slotId]) {
+        if (!slotAllowedLocked(slotId, ownerToken, requireOwner)) {
             IOLockUnlock(fEventWaitLock);
             if (xferMem) xferMem->release();
             if (outStatus) *outStatus = kIOReturnNoDevice;
@@ -1940,6 +2085,10 @@ bool EdenXHCIPort::controlTransfer(UInt32 slotId, const USBSetupPacket &setup,
         fAbortRequested[slotId][1] = false;
         fXferActive[slotId][1] = true;
         IOLockUnlock(fEventWaitLock);
+    } else if (requireOwner) {
+        if (xferMem) xferMem->release();
+        if (outStatus) *outStatus = kIOReturnNoDevice;
+        return false;
     }
 
     clearTransferEvents(slotId, 1);
@@ -2159,7 +2308,37 @@ bool EdenXHCIPort::getStringDescriptor(UInt32 slotId, UInt8 index, char *outBuf,
 bool EdenXHCIPort::configureBulkEndpoints(UInt32 slotId, UInt8 inEp, UInt16 inMaxPkt,
                                            UInt8 outEp, UInt16 outMaxPkt)
 {
+    return configureBulkEndpointsInternal(slotId, 0, false, inEp, inMaxPkt, outEp, outMaxPkt);
+}
+
+bool EdenXHCIPort::configureBulkEndpointsOwned(UInt32 slotId, UInt64 ownerToken,
+                                               UInt8 inEp, UInt16 inMaxPkt,
+                                               UInt8 outEp, UInt16 outMaxPkt)
+{
+    return configureBulkEndpointsInternal(slotId, ownerToken, true, inEp, inMaxPkt,
+                                          outEp, outMaxPkt);
+}
+
+bool EdenXHCIPort::configureBulkEndpointsInternal(UInt32 slotId, UInt64 ownerToken,
+                                                  bool requireOwner, UInt8 inEp,
+                                                  UInt16 inMaxPkt, UInt8 outEp,
+                                                  UInt16 outMaxPkt)
+{
+    if (slotId == 0 || slotId >= 64) return false;
     if (inEp == 0 && outEp == 0) return false;
+    if (fEventWaitLock) {
+        IOLockLock(fEventWaitLock);
+        if (!slotAllowedLocked(slotId, ownerToken, requireOwner) ||
+            !fSlots[slotId].inputCtxMem || !fSlots[slotId].deviceCtxMem) {
+            IOLockUnlock(fEventWaitLock);
+            return false;
+        }
+        fAbortRequested[slotId][1] = false;
+        fXferActive[slotId][1] = true;
+        IOLockUnlock(fEventWaitLock);
+    } else if (requireOwner || !fSlots[slotId].inputCtxMem) {
+        return false;
+    }
 
     SlotResources &sr = fSlots[slotId];
     XHCIInputContext *ic = (XHCIInputContext *)sr.inputCtxMem->getBytesNoCopy();
@@ -2183,7 +2362,7 @@ bool EdenXHCIPort::configureBulkEndpoints(UInt32 slotId, UInt8 inEp, UInt16 inMa
             sr.bulkInRingMem = NULL;
             sr.bulkInRing = NULL;
         }
-        if (!allocRing(&sr.bulkInRingMem, &sr.bulkInRing, kRingTRBs)) return false;
+        if (!allocRing(&sr.bulkInRingMem, &sr.bulkInRing, kRingTRBs)) { finishTransfer(slotId, 1); return false; }
         sr.bulkInEnqueue = 0; sr.bulkInCycle = 1;
         sr.bulkInRing[kRingTRBs - 1].param = sr.bulkInRingMem->getPhysicalAddress();
         sr.bulkInRing[kRingTRBs - 1].control = TRB_SET_TYPE(TRB_TYPE_LINK) | TRB_TC | TRB_CYCLE;
@@ -2204,7 +2383,7 @@ bool EdenXHCIPort::configureBulkEndpoints(UInt32 slotId, UInt8 inEp, UInt16 inMa
             sr.bulkOutRingMem = NULL;
             sr.bulkOutRing = NULL;
         }
-        if (!allocRing(&sr.bulkOutRingMem, &sr.bulkOutRing, kRingTRBs)) return false;
+        if (!allocRing(&sr.bulkOutRingMem, &sr.bulkOutRing, kRingTRBs)) { finishTransfer(slotId, 1); return false; }
         sr.bulkOutEnqueue = 0; sr.bulkOutCycle = 1;
         sr.bulkOutRing[kRingTRBs - 1].param = sr.bulkOutRingMem->getPhysicalAddress();
         sr.bulkOutRing[kRingTRBs - 1].control = TRB_SET_TYPE(TRB_TYPE_LINK) | TRB_TC | TRB_CYCLE;
@@ -2226,14 +2405,45 @@ bool EdenXHCIPort::configureBulkEndpoints(UInt32 slotId, UInt8 inEp, UInt16 inMa
                         &cc, &slotOut, 1000);
     if (!ok || cc != TRB_CC_SUCCESS) {
         XHCI_Log("Configure Endpoint failed slot=%u cc=%u", slotId, cc);
+        finishTransfer(slotId, 1);
         return false;
     }
+    finishTransfer(slotId, 1);
     return true;
 }
 
 bool EdenXHCIPort::configureInterruptInEndpoint(UInt32 slotId, UInt8 epNum,
                                                  UInt16 maxPkt, UInt8 interval)
 {
+    return configureInterruptInEndpointInternal(slotId, 0, false, epNum, maxPkt, interval);
+}
+
+bool EdenXHCIPort::configureInterruptInEndpointOwned(UInt32 slotId, UInt64 ownerToken,
+                                                     UInt8 epNum, UInt16 maxPkt,
+                                                     UInt8 interval)
+{
+    return configureInterruptInEndpointInternal(slotId, ownerToken, true, epNum,
+                                                maxPkt, interval);
+}
+
+bool EdenXHCIPort::configureInterruptInEndpointInternal(UInt32 slotId, UInt64 ownerToken,
+                                                        bool requireOwner, UInt8 epNum,
+                                                        UInt16 maxPkt, UInt8 interval)
+{
+    if (slotId == 0 || slotId >= 64 || epNum == 0 || epNum >= 16) return false;
+    if (fEventWaitLock) {
+        IOLockLock(fEventWaitLock);
+        if (!slotAllowedLocked(slotId, ownerToken, requireOwner) ||
+            !fSlots[slotId].inputCtxMem || !fSlots[slotId].deviceCtxMem) {
+            IOLockUnlock(fEventWaitLock);
+            return false;
+        }
+        fAbortRequested[slotId][1] = false;
+        fXferActive[slotId][1] = true;
+        IOLockUnlock(fEventWaitLock);
+    } else if (requireOwner || !fSlots[slotId].inputCtxMem) {
+        return false;
+    }
     SlotResources &sr = fSlots[slotId];
     XHCIInputContext *ic = (XHCIInputContext *)sr.inputCtxMem->getBytesNoCopy();
     bzero(ic, sizeof(*ic));
@@ -2247,7 +2457,7 @@ bool EdenXHCIPort::configureInterruptInEndpoint(UInt32 slotId, UInt8 epNum,
     if (intr.ringMem) intr.ringMem->release();
     if (intr.reportMem) intr.reportMem->release();
     bzero(&intr, sizeof(intr));
-    if (!allocRing(&intr.ringMem, &intr.ring, kRingTRBs)) return false;
+    if (!allocRing(&intr.ringMem, &intr.ring, kRingTRBs)) { finishTransfer(slotId, 1); return false; }
     intr.cycle = 1;
     intr.ring[kRingTRBs - 1].param = intr.ringMem->getPhysicalAddress();
     intr.ring[kRingTRBs - 1].control = TRB_SET_TYPE(TRB_TYPE_LINK) | TRB_TC | TRB_CYCLE;
@@ -2286,6 +2496,7 @@ bool EdenXHCIPort::configureInterruptInEndpoint(UInt32 slotId, UInt8 epNum,
                         &cc, &slotOut, 1000);
     if (!ok || cc != TRB_CC_SUCCESS) {
         XHCI_Log("Configure interrupt EP failed slot=%u cc=%u", slotId, cc);
+        finishTransfer(slotId, 1);
         return false;
     }
 
@@ -2294,8 +2505,10 @@ bool EdenXHCIPort::configureInterruptInEndpoint(UInt32 slotId, UInt8 epNum,
     intr.reportMem = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
         kernel_task, kIOMemoryPhysicallyContiguous | kIODirectionInOut,
         reportLen, 0xFFFFFFFFFFFFFFFFULL);
-    if (!intr.reportMem)
+    if (!intr.reportMem) {
+        finishTransfer(slotId, 1);
         return false;
+    }
     bzero(intr.reportMem->getBytesNoCopy(), reportLen);
     intr.valid = true;
     intr.slotId = slotId;
@@ -2305,6 +2518,7 @@ bool EdenXHCIPort::configureInterruptInEndpoint(UInt32 slotId, UInt8 epNum,
     intr.reportVirt = (volatile UInt8 *)intr.reportMem->getBytesNoCopy();
     intr.reportPhys = intr.reportMem->getPhysicalAddress();
     intr.reportCap = reportLen;
+    finishTransfer(slotId, 1);
     return true;
 }
 
@@ -2365,31 +2579,81 @@ void EdenXHCIPort::closeInterruptInEndpoint(UInt32 slotId, UInt8 epNum)
     cancelInterruptInEndpoint(slotId, epNum);
 }
 
+void EdenXHCIPort::closeInterruptInEndpointOwned(UInt32 slotId, UInt64 ownerToken, UInt8 epNum)
+{
+    if (slotId == 0 || slotId >= 64 || epNum == 0 || epNum >= 16)
+        return;
+    if (!slotOwned(slotId, ownerToken))
+        return;
+    UInt32 dci = (UInt32)epNum * 2U + 1U;
+    abortEndpointOwned(slotId, ownerToken, dci);
+    if (!slotOwned(slotId, ownerToken))
+        return;
+    bool claimed = false;
+    if (fEventWaitLock) {
+        IOLockLock(fEventWaitLock);
+        if (slotAllowedLocked(slotId, ownerToken, true) && !fXferActive[slotId][dci]) {
+            fAbortRequested[slotId][dci] = false;
+            fXferActive[slotId][dci] = true;
+            claimed = true;
+        }
+        IOLockUnlock(fEventWaitLock);
+    }
+    if (claimed) {
+        cancelInterruptInEndpoint(slotId, epNum);
+        finishTransfer(slotId, dci);
+    }
+}
+
 IOReturn EdenXHCIPort::interruptTransfer(UInt32 slotId, UInt8 epNum,
                                           IOMemoryDescriptor *buffer,
                                           UInt32 len, UInt32 timeoutMs,
                                           UInt32 *bytesDoneOut)
 {
+    return interruptTransferInternal(slotId, 0, false, epNum, buffer, len, timeoutMs,
+                                     bytesDoneOut);
+}
+
+IOReturn EdenXHCIPort::interruptTransferOwned(UInt32 slotId, UInt64 ownerToken, UInt8 epNum,
+                                              IOMemoryDescriptor *buffer, UInt32 len,
+                                              UInt32 timeoutMs, UInt32 *bytesDoneOut)
+{
+    return interruptTransferInternal(slotId, ownerToken, true, epNum, buffer, len, timeoutMs,
+                                     bytesDoneOut);
+}
+
+IOReturn EdenXHCIPort::interruptTransferInternal(UInt32 slotId, UInt64 ownerToken,
+                                                 bool requireOwner, UInt8 epNum,
+                                                 IOMemoryDescriptor *buffer,
+                                                 UInt32 len, UInt32 timeoutMs,
+                                                 UInt32 *bytesDoneOut)
+{
     if (bytesDoneOut) *bytesDoneOut = 0;
-    if (slotId >= 64 || epNum >= 16 || !buffer)
+    if (slotId == 0 || slotId >= 64 || epNum >= 16 || !buffer)
         return kIOReturnBadArgument;
 
     InterruptInEndpoint &intr = fIntrIn[slotId][epNum];
-    if (!intr.valid || !intr.ringMem || !intr.ring)
-        return kIOReturnNotReady;
     UInt32 dci = epNum * 2 + 1;
     UInt32 reqLen = len ? len : (intr.intrMaxPkt ? (UInt32)intr.intrMaxPkt : 8U);
     UInt32 allocLen = reqLen < 8 ? 8 : reqLen;
 
     if (fEventWaitLock) {
         IOLockLock(fEventWaitLock);
-        if (fSlotGoingAway[slotId]) {
+        if (!slotAllowedLocked(slotId, ownerToken, requireOwner)) {
             IOLockUnlock(fEventWaitLock);
             return kIOReturnNoDevice;
+        }
+        if (!intr.valid || !intr.ringMem || !intr.ring) {
+            IOLockUnlock(fEventWaitLock);
+            return kIOReturnNotReady;
         }
         fAbortRequested[slotId][dci] = false;
         fXferActive[slotId][dci] = true;
         IOLockUnlock(fEventWaitLock);
+    } else if (requireOwner) {
+        return kIOReturnNoDevice;
+    } else if (!intr.valid || !intr.ringMem || !intr.ring) {
+        return kIOReturnNotReady;
     }
 
     /* If an armed TD exists for a different request length, cancel it before
@@ -2552,15 +2816,10 @@ IOReturn EdenXHCIPort::interruptTransfer(UInt32 slotId, UInt8 epNum,
     intr.tdTrbCount = 0;
     intr.tdLastTrbPhys = 0;
 
-    if (fEventWaitLock) {
-        IOLockLock(fEventWaitLock);
-        fXferActive[slotId][dci] = false;
-        fAbortRequested[slotId][dci] = false;
-        IOLockWakeup(fEventWaitLock, &fEventWaitChannel, false);
-        IOLockUnlock(fEventWaitLock);
-    }
-    if (!intr.valid || !intr.reportMem)
+    if (!intr.valid || !intr.reportMem) {
+        finishTransfer(slotId, dci);
         return kIOReturnNotReady;
+    }
 
     if (!intr.loggedFirstCompletion) {
         XHCI_Log("intr-in: first completion slot=%u ep=%u cc=%u report=%02x %02x %02x %02x %02x %02x %02x %02x",
@@ -2569,7 +2828,11 @@ IOReturn EdenXHCIPort::interruptTransfer(UInt32 slotId, UInt8 epNum,
         intr.loggedFirstCompletion = true;
     }
     if (cc != TRB_CC_SUCCESS && cc != TRB_CC_SHORT_PACKET) {
-        return (cc == TRB_CC_STALL) ? kIOUSBPipeStalled : kIOReturnIOError;
+        IOReturn err = (cc == TRB_CC_STALL) ? kIOUSBPipeStalled : kIOReturnIOError;
+        if (cc == TRB_CC_STALL)
+            recoverHaltedEndpointInternal(slotId, ownerToken, requireOwner, epNum, true);
+        finishTransfer(slotId, dci);
+        return err;
     }
 
     UInt32 actual = reqLen;
@@ -2601,6 +2864,7 @@ IOReturn EdenXHCIPort::interruptTransfer(UInt32 slotId, UInt8 epNum,
         buffer->writeBytes(0, (const void *)intr.reportVirt, actual);
     if (bytesDoneOut)
         *bytesDoneOut = actual;
+    finishTransfer(slotId, dci);
     return kIOReturnSuccess;
 }
 
@@ -2608,8 +2872,30 @@ bool EdenXHCIPort::bulkTransfer(UInt32 slotId, UInt8 epNum, bool in,
                                  IOBufferMemoryDescriptor *xferMem, UInt32 len, UInt32 timeoutMs,
                                  UInt32 *bytesDoneOut, IOReturn *outStatus)
 {
+    return bulkTransferInternal(slotId, 0, false, epNum, in, xferMem, len, timeoutMs,
+                                bytesDoneOut, outStatus);
+}
+
+bool EdenXHCIPort::bulkTransferOwned(UInt32 slotId, UInt64 ownerToken, UInt8 epNum, bool in,
+                                     IOBufferMemoryDescriptor *xferMem, UInt32 len,
+                                     UInt32 timeoutMs, UInt32 *bytesDoneOut,
+                                     IOReturn *outStatus)
+{
+    return bulkTransferInternal(slotId, ownerToken, true, epNum, in, xferMem, len, timeoutMs,
+                                bytesDoneOut, outStatus);
+}
+
+bool EdenXHCIPort::bulkTransferInternal(UInt32 slotId, UInt64 ownerToken, bool requireOwner,
+                                        UInt8 epNum, bool in, IOBufferMemoryDescriptor *xferMem,
+                                        UInt32 len, UInt32 timeoutMs,
+                                        UInt32 *bytesDoneOut, IOReturn *outStatus)
+{
     if (bytesDoneOut) *bytesDoneOut = 0;
     if (outStatus) *outStatus = kIOReturnError;
+    if (slotId == 0 || slotId >= 64) {
+        if (outStatus) *outStatus = kIOReturnNoDevice;
+        return false;
+    }
     SlotResources &sr = fSlots[slotId];
     UInt32 &enqueue = in ? sr.bulkInEnqueue : sr.bulkOutEnqueue;
     UInt8 &cycle = in ? sr.bulkInCycle : sr.bulkOutCycle;
@@ -2622,7 +2908,7 @@ bool EdenXHCIPort::bulkTransfer(UInt32 slotId, UInt8 epNum, bool in,
      * waiting out the last active transfer. */
     if (fEventWaitLock) {
         IOLockLock(fEventWaitLock);
-        if (fSlotGoingAway[slotId]) {
+        if (!slotAllowedLocked(slotId, ownerToken, requireOwner)) {
             IOLockUnlock(fEventWaitLock);
             if (outStatus) *outStatus = kIOReturnNoDevice;
             return false;
@@ -2637,6 +2923,10 @@ bool EdenXHCIPort::bulkTransfer(UInt32 slotId, UInt8 epNum, bool in,
         fXferActive[slotId][dci] = true;
         IOLockUnlock(fEventWaitLock);
     } else {
+        if (requireOwner) {
+            if (outStatus) *outStatus = kIOReturnNoDevice;
+            return false;
+        }
         ringMem = in ? sr.bulkInRingMem : sr.bulkOutRingMem;
         ring = in ? sr.bulkInRing : sr.bulkOutRing;
         if (!ringMem || !ring || !xferMem) return false;
@@ -2736,7 +3026,8 @@ bool EdenXHCIPort::bulkTransfer(UInt32 slotId, UInt8 epNum, bool in,
                         (unsigned long long)dc->ep[dci - 1].trDequeuePtr,
                         (unsigned long long)ringBase, enqueue, opRead32(XHCI_USBSTS));
                 /* Halted: un-wedge it so the caller's BOT retry can proceed */
-                cancelConfirmed = recoverHaltedEndpoint(slotId, epNum, in);
+                cancelConfirmed = recoverHaltedEndpointInternal(slotId, ownerToken, requireOwner,
+                                                                epNum, in);
             } else {
                 /* Cancel the pending TD on the xHCI ring before the caller frees
                  * its DMA bounce buffer (xHCI §4.6.9 + §4.6.10). */
@@ -2778,17 +3069,14 @@ bool EdenXHCIPort::bulkTransfer(UInt32 slotId, UInt8 epNum, bool in,
         }
         return false;
     }
-    if (fEventWaitLock) {
-        IOLockLock(fEventWaitLock);
-        fXferActive[slotId][dci] = false;
-        fAbortRequested[slotId][dci] = false;
-        IOLockWakeup(fEventWaitLock, &fEventWaitChannel, false);
-        IOLockUnlock(fEventWaitLock);
-    }
     if (cc != TRB_CC_SUCCESS && cc != TRB_CC_SHORT_PACKET) {
         XHCI_Log("bulk transfer failed slot=%u ep=%u in=%d len=%u cc=%u", slotId, epNum, in, len, cc);
+        /* Keep fXferActive set across STALL recovery: recoverHaltedEndpoint
+         * issues Reset Endpoint / ClearFeature / Set TR Dequeue using this
+         * slot's rings and device context, which teardown must not free. */
         if (cc == TRB_CC_STALL)
-            recoverHaltedEndpoint(slotId, epNum, in);
+            recoverHaltedEndpointInternal(slotId, ownerToken, requireOwner, epNum, in);
+        finishTransfer(slotId, dci);
         if (outStatus) *outStatus = (cc == TRB_CC_STALL) ? kIOUSBPipeStalled : kIOReturnIOError;
         return false;
     }
@@ -2816,6 +3104,7 @@ bool EdenXHCIPort::bulkTransfer(UInt32 slotId, UInt8 epNum, bool in,
     }
     if (bytesDoneOut) *bytesDoneOut = actual;
     if (outStatus) *outStatus = kIOReturnSuccess;
+    finishTransfer(slotId, dci);
     return true;
 }
 
@@ -2890,62 +3179,132 @@ bool EdenXHCIPort::stopAndDequeueEndpoint(UInt32 slotId, UInt32 dci,
 
 bool EdenXHCIPort::recoverHaltedEndpoint(UInt32 slotId, UInt8 epNum, bool in)
 {
+    return recoverHaltedEndpointInternal(slotId, 0, false, epNum, in);
+}
+
+bool EdenXHCIPort::recoverHaltedEndpointOwned(UInt32 slotId, UInt64 ownerToken,
+                                              UInt8 epNum, bool in)
+{
+    return recoverHaltedEndpointInternal(slotId, ownerToken, true, epNum, in);
+}
+
+bool EdenXHCIPort::recoverHaltedEndpointInternal(UInt32 slotId, UInt64 ownerToken,
+                                                 bool requireOwner, UInt8 epNum, bool in)
+{
     UInt32 dci = (epNum == 0) ? 1U : (in ? (epNum * 2 + 1) : (epNum * 2));
-    UInt8 cc = 0;
-    UInt32 slotOut = 0;
-    if (slotId >= kMaxSlotIds || !fSlots[slotId].ep0RingMem) return false;
-    bool ok = doCommand(0, 0,
-                        TRB_SET_TYPE(TRB_TYPE_RESET_EP) | TRB_SET_SLOT(slotId) | TRB_SET_EP(dci),
-                        &cc, &slotOut, 1000);
-    XHCI_Log("recover halted EP slot=%u dci=%u: Reset EP ok=%d cc=%u", slotId, dci, ok, cc);
-    bool resetConfirmed = ok && (cc == TRB_CC_SUCCESS);
-    if (!ok)
+    if (slotId == 0 || slotId >= kMaxSlotIds || dci == 0 || dci >= 32)
         return false;
-    if (!resetConfirmed && cc == TRB_CC_CONTEXT_STATE_ERR && fSlots[slotId].deviceCtxMem) {
-        XHCIDeviceContext *dc = (XHCIDeviceContext *)fSlots[slotId].deviceCtxMem->getBytesNoCopy();
-        if ((dc->ep[dci - 1].dword0 & 0x7U) == 3U)
-            resetConfirmed = true;
-    }
-    if (epNum != 0) {
-        /* CLEAR_FEATURE(ENDPOINT_HALT) clears the device-side halt too. */
-        USBSetupPacket clr = { 0x02, 1 /* CLEAR_FEATURE */, 0,
-                               (UInt16)((epNum & USB_EP_ADDR_MASK) | (in ? USB_EP_DIR_IN : 0)), 0 };
-        bool cok = controlTransfer(slotId, clr, NULL, 0, false);
-        XHCI_Log("recover halted EP slot=%u dci=%u: ClearFeature ok=%d", slotId, dci, cok);
-    }
-    /* Advance TR Dequeue Pointer past the halted TRB per xHCI §4.6.8. */
-    bool deqConfirmed = false;
-    if (slotId < 64) {
-        SlotResources &sr = fSlots[slotId];
-        IOBufferMemoryDescriptor *rm = NULL;
-        UInt32 enq = 0;
-        UInt8 cyc = 1;
-        if (epNum == 0) {
-            rm = sr.ep0RingMem;
-            enq = sr.ep0Enqueue;
-            cyc = sr.ep0Cycle;
-        } else if (in && epNum < 16 && fIntrIn[slotId][epNum].valid && fIntrIn[slotId][epNum].ringMem) {
-            rm = fIntrIn[slotId][epNum].ringMem;
-            enq = fIntrIn[slotId][epNum].enqueue;
-            cyc = fIntrIn[slotId][epNum].cycle;
-        } else {
-            rm = in ? sr.bulkInRingMem : sr.bulkOutRingMem;
-            enq = in ? sr.bulkInEnqueue : sr.bulkOutEnqueue;
-            cyc = in ? sr.bulkInCycle   : sr.bulkOutCycle;
+
+    /* Claim the endpoint active for the whole recovery sequence unless an
+     * enclosing transfer (bulk/interrupt) already holds it. This prevents
+     * teardown from freeing the ring/device context underneath a standalone
+     * recovery, such as a ClearPipeStall or CSW-retry path. */
+    bool claimedHere = false;
+    if (fEventWaitLock) {
+        IOLockLock(fEventWaitLock);
+        if (!slotAllowedLocked(slotId, ownerToken, requireOwner) ||
+            !fSlots[slotId].ep0RingMem || !fSlots[slotId].deviceCtxMem) {
+            IOLockUnlock(fEventWaitLock);
+            return false;
         }
-        if (rm) {
-            UInt64 newDeq = (rm->getPhysicalAddress() + (UInt64)enq * sizeof(XHCITRB)) | (cyc ? 1ULL : 0ULL);
-            UInt8 dcc = 0; UInt32 ds = 0;
-            bool dok = doCommand(newDeq, 0,
-                                 TRB_SET_TYPE(TRB_TYPE_SET_TR_DEQ) | TRB_SET_SLOT(slotId) | TRB_SET_EP(dci),
-                                 &dcc, &ds, 1000);
-            XHCI_Log("recover halted EP slot=%u dci=%u: SetTRDeq ok=%d cc=%u", slotId, dci, dok, dcc);
-            deqConfirmed = dok && (dcc == TRB_CC_SUCCESS);
+        if (!fXferActive[slotId][dci]) {
+            fAbortRequested[slotId][dci] = false;
+            fXferActive[slotId][dci] = true;
+            claimedHere = true;
+        }
+        IOLockUnlock(fEventWaitLock);
+    } else if (requireOwner) {
+        return false;
+    }
+
+    bool result = false;
+    bool allowed = true;
+    if (fEventWaitLock) {
+        IOLockLock(fEventWaitLock);
+        allowed = slotAllowedLocked(slotId, ownerToken, requireOwner);
+        IOLockUnlock(fEventWaitLock);
+    }
+
+    if (allowed) {
+        UInt8 cc = 0;
+        UInt32 slotOut = 0;
+        bool ok = doCommand(0, 0,
+                            TRB_SET_TYPE(TRB_TYPE_RESET_EP) | TRB_SET_SLOT(slotId) | TRB_SET_EP(dci),
+                            &cc, &slotOut, 1000);
+        XHCI_Log("recover halted EP slot=%u dci=%u: Reset EP ok=%d cc=%u", slotId, dci, ok, cc);
+        if (ok) {
+            bool resetConfirmed = (cc == TRB_CC_SUCCESS);
+            if (!resetConfirmed && cc == TRB_CC_CONTEXT_STATE_ERR && fSlots[slotId].deviceCtxMem) {
+                XHCIDeviceContext *dc = (XHCIDeviceContext *)fSlots[slotId].deviceCtxMem->getBytesNoCopy();
+                if ((dc->ep[dci - 1].dword0 & 0x7U) == 3U)
+                    resetConfirmed = true;
+            }
+            /* Once the slot is going away or its token is stale, stop issuing
+             * more commands and let teardown reclaim the slot. */
+            if (fEventWaitLock) {
+                IOLockLock(fEventWaitLock);
+                allowed = slotAllowedLocked(slotId, ownerToken, requireOwner);
+                IOLockUnlock(fEventWaitLock);
+            }
+            if (allowed) {
+                if (epNum != 0) {
+                    /* CLEAR_FEATURE(ENDPOINT_HALT) clears the device-side halt too. */
+                    USBSetupPacket clr = { 0x02, 1 /* CLEAR_FEATURE */, 0,
+                                           (UInt16)((epNum & USB_EP_ADDR_MASK) |
+                                                    (in ? USB_EP_DIR_IN : 0)), 0 };
+                    bool cok = controlTransferInternal(slotId, ownerToken, requireOwner,
+                                                       clr, NULL, 0, false, NULL, 1000, NULL);
+                    XHCI_Log("recover halted EP slot=%u dci=%u: ClearFeature ok=%d", slotId, dci, cok);
+                }
+                if (fEventWaitLock) {
+                    IOLockLock(fEventWaitLock);
+                    allowed = slotAllowedLocked(slotId, ownerToken, requireOwner);
+                    IOLockUnlock(fEventWaitLock);
+                }
+                if (allowed) {
+                    /* Advance TR Dequeue Pointer past the halted TRB per xHCI §4.6.8. */
+                    bool deqConfirmed = false;
+                    SlotResources &sr = fSlots[slotId];
+                    IOBufferMemoryDescriptor *rm = NULL;
+                    UInt32 enq = 0;
+                    UInt8 cyc = 1;
+                    if (epNum == 0) {
+                        rm = sr.ep0RingMem;
+                        enq = sr.ep0Enqueue;
+                        cyc = sr.ep0Cycle;
+                    } else if (in && epNum < 16 && fIntrIn[slotId][epNum].valid &&
+                               fIntrIn[slotId][epNum].ringMem) {
+                        rm = fIntrIn[slotId][epNum].ringMem;
+                        enq = fIntrIn[slotId][epNum].enqueue;
+                        cyc = fIntrIn[slotId][epNum].cycle;
+                    } else {
+                        rm = in ? sr.bulkInRingMem : sr.bulkOutRingMem;
+                        enq = in ? sr.bulkInEnqueue : sr.bulkOutEnqueue;
+                        cyc = in ? sr.bulkInCycle   : sr.bulkOutCycle;
+                    }
+                    if (rm) {
+                        UInt64 newDeq = (rm->getPhysicalAddress() +
+                                         (UInt64)enq * sizeof(XHCITRB)) | (cyc ? 1ULL : 0ULL);
+                        UInt8 dcc = 0; UInt32 ds = 0;
+                        bool dok = doCommand(newDeq, 0,
+                                             TRB_SET_TYPE(TRB_TYPE_SET_TR_DEQ) |
+                                             TRB_SET_SLOT(slotId) | TRB_SET_EP(dci),
+                                             &dcc, &ds, 1000);
+                        XHCI_Log("recover halted EP slot=%u dci=%u: SetTRDeq ok=%d cc=%u",
+                                 slotId, dci, dok, dcc);
+                        deqConfirmed = dok && (dcc == TRB_CC_SUCCESS);
+                    }
+                    if (resetConfirmed && deqConfirmed)
+                        ringDoorbell(slotId, dci);
+                    result = resetConfirmed && deqConfirmed;
+                }
+            }
         }
     }
-    if (resetConfirmed && deqConfirmed)
-        ringDoorbell(slotId, dci);
-    return resetConfirmed && deqConfirmed;
+
+    if (claimedHere)
+        finishTransfer(slotId, dci);
+    return result;
 }
 
 bool EdenXHCIPort::markSlotAsHub(UInt32 slotId, UInt8 numPorts, bool multiTT,
@@ -3336,11 +3695,14 @@ bool EdenXHCIPort::enumerateSlotDevice(UInt32 slotId, UInt32 rootPort0based, UIn
          * etc) gets a chance at it. */
         if (!fUSBBus) return false;
 
+        UInt64 devToken = currentSlotToken(slotId);
+        if (devToken == 0) return false;
         IOUSBDevice *dev = fUSBBus->CreateAndConfigureDevice(slotId, (UInt8)speed, devDesc.bMaxPacketSize0);
         if (!dev) {
             XHCI_Log("slot %u: generic IOUSBDevice creation failed", slotId);
             return false;
         }
+        dev->SetControllerToken(devToken);
         if (!dev->attach(this)) {
             dev->release();
             return false;
@@ -3350,6 +3712,9 @@ bool EdenXHCIPort::enumerateSlotDevice(UInt32 slotId, UInt32 rootPort0based, UIn
             dev->release();
             return false;
         }
+        if (fEventWaitLock) IOLockLock(fEventWaitLock);
+        fUSBDevices[slotId] = dev;
+        if (fEventWaitLock) IOLockUnlock(fEventWaitLock);
         /* Do NOT call dev->SetConfiguration() here: IOUSBCompositeDriver
          * (matched below via registerService()) does exactly that as its
          * entire job - "the driver itself essentially just calls
@@ -3374,10 +3739,13 @@ bool EdenXHCIPort::enumerateSlotDevice(UInt32 slotId, UInt32 rootPort0based, UIn
     for (int i = 0; i < 16; i++) if (!fMSC[i].valid) { idx = i; break; }
     if (idx < 0) return false;
 
+    UInt64 mscToken = currentSlotToken(slotId);
+    if (mscToken == 0) return false;
     MSCDevice &m = fMSC[idx];
     bzero(&m, sizeof(m));
     m.valid = true;
     m.slotId = slotId;
+    m.token = mscToken;
     m.portNum = (UInt8)rootPort0based;
     m.bulkInEp = bulkInEp;
     m.bulkOutEp = bulkOutEp;
@@ -3427,23 +3795,42 @@ bool EdenXHCIPort::tryEnumerateMassStorage(UInt32 port0based, UInt32 speed)
     return true;
 }
 
-IOReturn EdenXHCIPort::botTransfer(UInt32 slotId,
+IOReturn EdenXHCIPort::botTransfer(UInt32 mscIndex, UInt64 ownerToken,
                                     const void *cbwCB, UInt8 cbwLen,
                                     UInt32 dataLen, bool dataIn,
                                     IOMemoryDescriptor *buffer, UInt64 bufOff)
 {
-    int idx = -1;
-    for (int i = 0; i < 16; i++) if (fMSC[i].valid && fMSC[i].slotId == slotId) { idx = i; break; }
-    if (idx < 0) return kIOReturnNoDevice;
-    MSCDevice &m = fMSC[idx];
+    if (mscIndex >= 16 || ownerToken == 0)
+        return kIOReturnNoDevice;
+    if (fBotLock) IOLockLock(fBotLock);
+
+    UInt32 slotId = 0;
+    UInt8 bulkInEp = 0, bulkOutEp = 0;
+    bool entryValid = false;
+    if (fEventWaitLock) IOLockLock(fEventWaitLock);
+    if (fMSC[mscIndex].valid && fMSC[mscIndex].token == ownerToken) {
+        UInt32 s = fMSC[mscIndex].slotId;
+        if (s > 0 && s < 64 && fSlotToken[s] == ownerToken && !fSlotGoingAway[s]) {
+            slotId = s;
+            bulkInEp = fMSC[mscIndex].bulkInEp;
+            bulkOutEp = fMSC[mscIndex].bulkOutEp;
+            entryValid = true;
+        }
+    }
+    if (fEventWaitLock) IOLockUnlock(fEventWaitLock);
+    if (!entryValid) {
+        if (fBotLock) IOLockUnlock(fBotLock);
+        return kIOReturnNoDevice;
+    }
 
     /* BOT is a multi-phase transaction sharing one CBW/data/CSW stream:
      * concurrent callers (pagein vs HFS writes) must not interleave phases
      * or the device stalls the next CBW and the endpoint halts for good. */
-    if (fBotLock) IOLockLock(fBotLock);
-
     static UInt32 tag = 1;
     UInt64 mask = 0xFFFFFFFFFFFFFFFFULL;
+    IOReturn result = kIOReturnIOError;
+    bool statusOk = false;
+    bool ok = false;
 
     IOBufferMemoryDescriptor *cbwMem = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
         kernel_task, kIOMemoryPhysicallyContiguous | kIODirectionInOut, sizeof(USBBOTCommandBlockWrapper), mask);
@@ -3462,7 +3849,11 @@ IOReturn EdenXHCIPort::botTransfer(UInt32 slotId,
     cbw->bCBWCBLength = cbwLen;
     bcopy(cbwCB, cbw->CBWCB, cbwLen);
 
-    bool ok = bulkTransfer(slotId, m.bulkOutEp, false, cbwMem, sizeof(*cbw), 2000);
+    IOReturn status = kIOReturnError;
+    ok = bulkTransferOwned(slotId, ownerToken, bulkOutEp, false, cbwMem,
+                           sizeof(*cbw), 2000, NULL, &status);
+    if (!ok && status == kIOReturnNoDevice)
+        result = kIOReturnNoDevice;
 
     if (ok && dataLen > 0) {
         IOBufferMemoryDescriptor *xferMem = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
@@ -3474,20 +3865,27 @@ IOReturn EdenXHCIPort::botTransfer(UInt32 slotId,
         }
         if (!dataIn && buffer) buffer->readBytes(bufOff, xferMem->getBytesNoCopy(), dataLen);
 
-        ok = bulkTransfer(slotId, dataIn ? m.bulkInEp : m.bulkOutEp, dataIn, xferMem, dataLen, 5000);
+        status = kIOReturnError;
+        ok = bulkTransferOwned(slotId, ownerToken, dataIn ? bulkInEp : bulkOutEp, dataIn,
+                               xferMem, dataLen, 5000, NULL, &status);
 
         if (ok && dataIn && buffer) buffer->writeBytes(bufOff, xferMem->getBytesNoCopy(), dataLen);
+        if (!ok && status == kIOReturnNoDevice)
+            result = kIOReturnNoDevice;
         xferMem->release();
     }
 
-    bool statusOk = false;
     if (ok) {
         IOBufferMemoryDescriptor *cswMem = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
             kernel_task, kIOMemoryPhysicallyContiguous | kIODirectionInOut, sizeof(USBBOTCommandStatusWrapper), mask);
         if (cswMem) {
             for (int cswTry = 0; cswTry < 2; cswTry++) {
                 bzero(cswMem->getBytesNoCopy(), sizeof(USBBOTCommandStatusWrapper));
-                if (bulkTransfer(slotId, m.bulkInEp, true, cswMem, sizeof(USBBOTCommandStatusWrapper), 2000)) {
+                IOReturn cswStatus = kIOReturnError;
+                bool cswOk = bulkTransferOwned(slotId, ownerToken, bulkInEp, true,
+                                               cswMem, sizeof(USBBOTCommandStatusWrapper),
+                                               2000, NULL, &cswStatus);
+                if (cswOk) {
                     USBBOTCommandStatusWrapper *csw = (USBBOTCommandStatusWrapper *)cswMem->getBytesNoCopy();
                     statusOk = (csw->dCSWSignature == BOT_CSW_SIGNATURE &&
                                 csw->dCSWTag == thisTag &&
@@ -3497,9 +3895,20 @@ IOReturn EdenXHCIPort::botTransfer(UInt32 slotId,
                                  csw->dCSWSignature, csw->dCSWTag, thisTag, csw->bCSWStatus);
                     break;
                 }
+                /* A stale slot/generation must never touch a replacement
+                 * device; propagate NoDevice without recovery/retry. */
+                if (cswStatus == kIOReturnNoDevice || !slotOwned(slotId, ownerToken)) {
+                    result = kIOReturnNoDevice;
+                    break;
+                }
                 /* BOT §6.7.2: if CSW stalls once, clear halt and retry CSW read. */
-                if (cswTry == 0)
-                    recoverHaltedEndpoint(slotId, m.bulkInEp, true);
+                if (cswTry == 0) {
+                    bool recovered = recoverHaltedEndpointOwned(slotId, ownerToken, bulkInEp, true);
+                    if (!recovered && !slotOwned(slotId, ownerToken)) {
+                        result = kIOReturnNoDevice;
+                        break;
+                    }
+                }
             }
             cswMem->release();
         }
@@ -3507,5 +3916,6 @@ IOReturn EdenXHCIPort::botTransfer(UInt32 slotId,
 
     cbwMem->release();
     if (fBotLock) IOLockUnlock(fBotLock);
-    return statusOk ? kIOReturnSuccess : kIOReturnIOError;
+    if (statusOk) return kIOReturnSuccess;
+    return (result == kIOReturnNoDevice) ? kIOReturnNoDevice : kIOReturnIOError;
 }

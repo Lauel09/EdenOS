@@ -7,7 +7,10 @@
  *   2. USB mass-storage stick (/dev/disk1 or non-root HFS+ /dev/diskN):
  *      mount -> 256 KB write -> fsync + F_FULLFSYNC -> SHA-256 -> unmount ->
  *      remount -> readback -> SHA-256 exact match -> clean unmount.
- *   3. com.apple.iohideventsystem Mach bootstrap check.
+ *   3. Hot-unplug during raw reads: old node disappears; a second hot-added
+ *      disk (different size/content) is verified by size and SHA-256; a write
+ *      through the old raw fd fails and leaves the new disk unchanged; then
+ *      unplug/replug the disk 20 times so fMSC[] cannot leak entries.
  */
 
 #include <errno.h>
@@ -17,6 +20,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/disk.h>
+#include <sys/ioctl.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -67,6 +72,109 @@ static int shasum_file(const char *path, char out[65])
     return (rc == 0 && strlen(out) == 64) ? 0 : -1;
 }
 
+static int hash_raw_disk(const char *raw, uint64_t size, char out[65])
+{
+    if (size == 0 || (size % 512) != 0 || size / 512 > 0xFFFFFFFFULL)
+        return -1;
+    char cmd[512];
+    snprintf(cmd, sizeof(cmd),
+             "dd if='%s' bs=512 count=%llu 2>/dev/null | /usr/bin/shasum -a 256",
+             raw, (unsigned long long)(size / 512));
+    FILE *fp = popen(cmd, "r");
+    if (!fp) return -1;
+    out[0] = 0;
+    if (fscanf(fp, "%64s", out) != 1) {
+        pclose(fp);
+        return -1;
+    }
+    int rc = pclose(fp);
+    return (rc == 0 && strlen(out) == 64) ? 0 : -1;
+}
+
+static int disk_size(const char *path, uint64_t *size_out)
+{
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return -1;
+    uint32_t bs = 0;
+    uint64_t bc = 0;
+    int ok = (ioctl(fd, DKIOCGETBLOCKSIZE, &bs) == 0 &&
+              ioctl(fd, DKIOCGETBLOCKCOUNT, &bc) == 0 && bs > 0);
+    close(fd);
+    if (!ok) return -1;
+    *size_out = (uint64_t)bs * bc;
+    return 0;
+}
+
+static int find_disk_by_size(uint64_t want_size, char *raw_out, size_t raw_sz)
+{
+    for (int d = 0; d < 8; d++) {
+        char raw[32];
+        snprintf(raw, sizeof(raw), "/dev/rdisk%d", d);
+        uint64_t sz = 0;
+        if (disk_size(raw, &sz) == 0 && sz == want_size) {
+            strlcpy(raw_out, raw, raw_sz);
+            return 0;
+        }
+    }
+    return -1;
+}
+
+static int wait_disk_gone(uint64_t want_size, int timeout_ms)
+{
+    int loops = timeout_ms / 50;
+    for (int i = 0; i < loops; i++) {
+        char raw[32];
+        if (find_disk_by_size(want_size, raw, sizeof(raw)) != 0)
+            return 0;
+        usleep(50 * 1000);
+    }
+    return -1;
+}
+
+static int wait_disk_appear(uint64_t want_size, char *raw_out, size_t raw_sz, int timeout_ms)
+{
+    int loops = timeout_ms / 50;
+    for (int i = 0; i < loops; i++) {
+        if (find_disk_by_size(want_size, raw_out, raw_sz) == 0)
+            return 0;
+        usleep(50 * 1000);
+    }
+    return -1;
+}
+
+static int wait_path_gone(const char *path, int timeout_ms)
+{
+    int loops = timeout_ms / 50;
+    struct stat st;
+    for (int i = 0; i < loops; i++) {
+        if (stat(path, &st) != 0)
+            return 0;
+        usleep(50 * 1000);
+    }
+    return -1;
+}
+
+static uint8_t pattern_byte(uint64_t off)
+{
+    return (uint8_t)((off * 131ULL + 17ULL) & 0xFFULL);
+}
+
+static int verify_pattern(const char *raw, uint64_t size, uint64_t off)
+{
+    uint8_t buf[512];
+    int fd = open(raw, O_RDONLY);
+    if (fd < 0) return -1;
+    ssize_t n = pread(fd, buf, sizeof(buf), (off_t)off);
+    close(fd);
+    if (n != (ssize_t)sizeof(buf)) return -1;
+    for (size_t i = 0; i < sizeof(buf); i++) {
+        if (buf[i] != pattern_byte(off + i))
+            return -1;
+    }
+    (void)size;
+    return 0;
+}
+
 static void hot_unplug_alarm(int sig)
 {
     (void)sig;
@@ -79,8 +187,8 @@ static void hot_unplug_alarm(int sig)
 /* Hot-remove the USB disk while the block device is being read. The gate
  * removes the QEMU usb-storage device as soon as READY is printed; the
  * in-flight transfer must be aborted and the read must fail cleanly with no
- * kernel panic or hang. */
-static int test_hot_unplug_read(const char *dev)
+ * kernel panic or hang. The raw fd stays open for the stale-write test. */
+static int test_hot_unplug_read(const char *dev, int *old_fd_out)
 {
     const size_t chunk = 64 * 1024;
     const off_t span = (off_t)16 * 1024 * 1024;
@@ -88,6 +196,7 @@ static int test_hot_unplug_read(const char *dev)
     memset(&sa, 0, sizeof(sa));
     sa.sa_handler = hot_unplug_alarm;
     sigaction(SIGALRM, &sa, NULL);
+    *old_fd_out = -1;
 
     /* Use the raw character device (/dev/rdiskN...) so every pread issues a
      * real USB bulk transfer instead of being served from the block cache. */
@@ -98,7 +207,7 @@ static int test_hot_unplug_read(const char *dev)
     else
         snprintf(raw, sizeof(raw), "/dev/r%s", dev);
 
-    int fd = open(raw, O_RDONLY);
+    int fd = open(raw, O_RDWR);
     if (fd < 0) {
         printf("XHCI-PROBE: HOT-UNPLUG-FAIL open %s errno=%d\n", raw, errno);
         return 1;
@@ -138,14 +247,15 @@ static int test_hot_unplug_read(const char *dev)
     }
     alarm(0);
     free(buf);
-    close(fd);
 
     if (err == 0) {
         printf("XHCI-PROBE: HOT-UNPLUG-FAIL no read error after %lu iterations\n", iters);
+        close(fd);
         return 1;
     }
     printf("XHCI-PROBE: HOT-UNPLUG-PASS iters=%lu errno=%d\n", iters, err);
     fflush(stdout);
+    *old_fd_out = fd;
     return 0;
 }
 
@@ -164,9 +274,15 @@ static int find_usb_disk(char *dev_out, size_t dev_sz)
     return -1;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     int fail = 0;
+    uint64_t second_size = 0;
+    const char *second_sha = NULL;
+    if (argc >= 3) {
+        second_size = strtoull(argv[1], NULL, 0);
+        second_sha = argv[2];
+    }
 
     int n_xhci = count_matching_class("EdenXHCIPort");
     int n_msc  = count_matching_class("EdenXHCIMassStorageDisk");
@@ -266,7 +382,159 @@ int main(void)
                         } else {
                             printf("XHCI-PROBE: USB-MSC-UNMOUNT-PASS\n");
                             fflush(stdout);
-                            fail += test_hot_unplug_read(usb_dev);
+
+                            int old_fd = -1;
+                            fail += test_hot_unplug_read(usb_dev, &old_fd);
+
+                            /* Old /dev/disk and /dev/rdisk partition nodes must go away. */
+                            const char *slash = strrchr(usb_dev, '/');
+                            char old_raw[64];
+                            if (slash)
+                                snprintf(old_raw, sizeof(old_raw), "%.*s/r%s",
+                                         (int)(slash - usb_dev), usb_dev, slash + 1);
+                            else
+                                snprintf(old_raw, sizeof(old_raw), "/dev/r%s", usb_dev);
+                            if (wait_path_gone(usb_dev, 10000) != 0 ||
+                                wait_path_gone(old_raw, 10000) != 0) {
+                                printf("XHCI-PROBE: FAIL old disk node still present (%s / %s)\n",
+                                       usb_dev, old_raw);
+                                fail++;
+                            } else {
+                                printf("XHCI-PROBE: HOT-UNPLUG-NODE-GONE dev=%s raw=%s\n",
+                                       usb_dev, old_raw);
+                                fflush(stdout);
+                            }
+
+                            if (second_size == 0 || !second_sha) {
+                                printf("XHCI-PROBE: FAIL missing second-disk size/sha args\n");
+                                fail++;
+                            } else {
+                                printf("XHCI-PROBE: SECOND-DISK-WAIT\n");
+                                fflush(stdout);
+                                char second_raw[32];
+                                if (wait_disk_appear(second_size, second_raw,
+                                                     sizeof(second_raw), 20000) != 0) {
+                                    printf("XHCI-PROBE: FAIL second disk never appeared\n");
+                                    fail++;
+                                } else {
+                                    uint64_t got_size = 0;
+                                    if (disk_size(second_raw, &got_size) != 0 ||
+                                        got_size != second_size) {
+                                        printf("XHCI-PROBE: FAIL second disk size=%llu want=%llu\n",
+                                               (unsigned long long)got_size,
+                                               (unsigned long long)second_size);
+                                        fail++;
+                                    } else {
+                                        printf("XHCI-PROBE: SECOND-DISK-SIZE-PASS size=%llu\n",
+                                               (unsigned long long)got_size);
+                                    }
+                                    char sha_before[65];
+                                    if (hash_raw_disk(second_raw, second_size, sha_before) != 0 ||
+                                        strcmp(sha_before, second_sha) != 0) {
+                                        printf("XHCI-PROBE: FAIL second disk sha=%s want=%s\n",
+                                               sha_before, second_sha);
+                                        fail++;
+                                    } else {
+                                        printf("XHCI-PROBE: SECOND-DISK-SHA-PASS sha=%s\n",
+                                               sha_before);
+                                    }
+
+                                    /* Write through the raw fd still open on the removed disk. */
+                                    if (old_fd < 0) {
+                                        printf("XHCI-PROBE: FAIL old raw fd missing\n");
+                                        fail++;
+                                    } else {
+                                        uint8_t junk[512];
+                                        memset(junk, 0x5A, sizeof(junk));
+                                        lseek(old_fd, 0, SEEK_SET);
+                                        ssize_t wr = write(old_fd, junk, sizeof(junk));
+                                        int werr = errno;
+                                        if (wr >= 0) {
+                                            printf("XHCI-PROBE: FAIL old-fd write ret=%zd errno=%d\n",
+                                                   wr, werr);
+                                            fail++;
+                                        } else {
+                                            printf("XHCI-PROBE: OLD-FD-WRITE-PASS ret=%zd errno=%d\n",
+                                                   wr, werr);
+                                        }
+                                        close(old_fd);
+                                        old_fd = -1;
+                                    }
+
+                                    usleep(100 * 1000);
+                                    char sha_after[65];
+                                    if (hash_raw_disk(second_raw, second_size, sha_after) != 0 ||
+                                        strcmp(sha_after, second_sha) != 0 ||
+                                        strcmp(sha_after, sha_before) != 0) {
+                                        printf("XHCI-PROBE: FAIL second disk changed sha=%s want=%s\n",
+                                               sha_after, second_sha);
+                                        fail++;
+                                    } else {
+                                        printf("XHCI-PROBE: SECOND-DISK-UNCHANGED-PASS sha=%s\n",
+                                               sha_after);
+                                        printf("XHCI-PROBE: SECOND-DISK-PASS size=%llu sha=%s\n",
+                                               (unsigned long long)second_size, sha_after);
+                                    }
+                                    fflush(stdout);
+
+                                    /* 20 unplug/replug cycles; fMSC[] has only 16 slots. */
+                                    int cycles_ok = 0;
+                                    for (int cycle = 1; cycle <= 20; cycle++) {
+                                        printf("XHCI-PROBE: REPLUG-READY cycle=%d\n", cycle);
+                                        fflush(stdout);
+                                        if (wait_disk_gone(second_size, 15000) != 0) {
+                                            printf("XHCI-PROBE: FAIL cycle=%d disk never removed\n",
+                                                   cycle);
+                                            fail++;
+                                            break;
+                                        }
+                                        printf("XHCI-PROBE: REPLUG-REMOVED cycle=%d\n", cycle);
+                                        fflush(stdout);
+                                        char now_raw[32];
+                                        if (wait_disk_appear(second_size, now_raw,
+                                                             sizeof(now_raw), 20000) != 0) {
+                                            printf("XHCI-PROBE: FAIL cycle=%d disk never reappeared\n",
+                                                   cycle);
+                                            fail++;
+                                            break;
+                                        }
+                                        uint64_t sz = 0;
+                                        uint64_t off2 = 0;
+                                        if (second_size > 512)
+                                            off2 = ((uint64_t)cycle * 4096ULL) %
+                                                   (second_size - 512);
+                                        int ok = (disk_size(now_raw, &sz) == 0 && sz == second_size &&
+                                                  verify_pattern(now_raw, second_size, 0) == 0 &&
+                                                  verify_pattern(now_raw, second_size, off2) == 0);
+                                        if (!ok) {
+                                            printf("XHCI-PROBE: FAIL cycle=%d disk verify size=%llu\n",
+                                                   cycle, (unsigned long long)sz);
+                                            fail++;
+                                            break;
+                                        }
+                                        printf("XHCI-PROBE: REPLUG-PASS cycle=%d raw=%s\n", cycle,
+                                               now_raw);
+                                        fflush(stdout);
+                                        cycles_ok = cycle;
+                                    }
+                                    if (cycles_ok == 20) {
+                                        char final_raw[32];
+                                        char final_sha[65];
+                                        if (wait_disk_appear(second_size, final_raw,
+                                                             sizeof(final_raw), 5000) != 0 ||
+                                            hash_raw_disk(final_raw, second_size, final_sha) != 0 ||
+                                            strcmp(final_sha, second_sha) != 0) {
+                                            printf("XHCI-PROBE: FAIL final disk sha=%s want=%s\n",
+                                                   final_sha, second_sha);
+                                            fail++;
+                                        } else {
+                                            printf("XHCI-PROBE: REPLUG-ALL-PASS cycles=20 sha=%s\n",
+                                                   final_sha);
+                                        }
+                                    }
+                                    fflush(stdout);
+                                }
+                            }
                         }
                     }
                 }

@@ -35,6 +35,7 @@ clang++ -std=c++17 -g -O1 \
     "$USB_SRC/IOUSBPipeV2.cpp" \
     "$XHCI_DIR/EdenXHCIPort.cpp" \
     "$XHCI_DIR/EdenXHCIUSBBus.cpp" \
+    "$XHCI_DIR/EdenXHCIMassStorageDisk.cpp" \
     "$SCRIPT_DIR/host_iokit_runtime.cpp" \
     "$SCRIPT_DIR/xhci_sim.cpp" \
     "$SCRIPT_DIR/usb1_xhci_test.cpp" \
@@ -48,8 +49,8 @@ if [ $# -gt 0 ]; then
 fi
 
 TOTAL_FAIL=0
-TOTAL_CASES=15
-for t in f1 f2 f3 f4 f5 f6 r1 r2 r3 r4 r5 r6 r7 r8 r9; do
+TOTAL_CASES=17
+for t in f1 f2 f3 f4 f5 f6 r1 r2 r3 r4 r5 r6 r7 r8 r9 r10 r11; do
     echo ""
     echo "--------------------------------------------------------------------"
     echo "Running case: $t"

@@ -6,6 +6,8 @@
 #define _HOST_IOKIT_STORAGE_IOBLOCKSTORAGEDEVICE_H
 #include <IOKit/storage/IOMedia.h>
 #include <IOKit/IOMemoryDescriptor.h>
+#define kIOBlockStorageDeviceTypeKey "device-type"
+#define kIOBlockStorageDeviceTypeGeneric "Generic"
 class IOBlockStorageDevice : public IOService {
   OSDeclareDefaultStructors(IOBlockStorageDevice) public
       : virtual IOReturn

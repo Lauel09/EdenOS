@@ -91,7 +91,7 @@ struct RecordedOutTransfer {
 class XHCISim {
   public:
     explicit XHCISim(uint16_t btIntrMaxPkt = 16, bool enableHidPort1 = true,
-                     bool enableBulkOnlyPort2 = false);
+                     bool enableBulkOnlyPort2 = false, bool enableMscPort2 = false);
     ~XHCISim();
 
     void attachToPCI(IOPCIDevice *pci);
@@ -137,6 +137,13 @@ class XHCISim {
     void setDropStopEp(uint32_t slotId, uint32_t dci, bool drop);
     void setDropResetEp(uint32_t slotId, uint32_t dci, bool drop);
     void forceEndpointHalted(uint32_t slotId, uint32_t dci);
+
+    /* Hold one RESET_EP command unprocessed until the test releases it. Used
+     * to observe whether the issuing transfer is still marked active (and
+     * therefore whether teardown must wait before freeing slot resources). */
+    void setHoldResetEp(uint32_t slotId, uint32_t dci);
+    bool waitUntilResetEpHeld(uint32_t timeoutMs);
+    void releaseHeldResetEp();
 
     /* Inspection helpers for assertions */
     uint32_t slotIdForPort(uint8_t port0based) const;
@@ -202,12 +209,22 @@ class XHCISim {
         std::vector<uint8_t> pendingDevFifo;
     };
 
+    struct SimBot {
+        uint8_t state = 0; /* 0=expect CBW, 1=data-in ready, 2=data-out, 3=CSW ready */
+        uint32_t tag = 0;
+        uint32_t dataLen = 0;
+        bool dataIn = false;
+        uint32_t blocks = 4096;
+        std::vector<uint8_t> data;
+    };
+
     struct SimSlot {
         bool enabled = false;
         uint8_t rootPort0 = 0xFF;
         uint8_t speed = 0;
         uint8_t address = 0;
         SimEndpoint ep[32]; /* indexed by DCI 1..31 */
+        SimBot bot;
     };
 
     alignas(64) uint8_t fBar[kBarSize];
@@ -215,7 +232,17 @@ class XHCISim {
     uint16_t fBtIntrMaxPkt;
     bool fEnableHidPort1;
     bool fEnableBulkOnlyPort2;
+    bool fEnableMscPort2;
     std::atomic<bool> fDropDisableSlot{false};
+    bool fHoldResetEp = false;
+    bool fResetEpHeld = false;
+    bool fReleaseHeldResetEp = false;
+    uint32_t fHoldResetSlot = 0;
+    uint32_t fHoldResetDci = 0;
+    uint64_t fHeldResetTrbPhys = 0;
+    uint32_t fHeldResetTrbControl = 0;
+    uint32_t fHeldResetSlot = 0;
+    uint32_t fHeldResetDci = 0;
     uint64_t fSlotDcPhys[kMaxSlots + 1] = {};
 
     std::atomic<bool> fRunning{false};
@@ -263,6 +290,9 @@ class XHCISim {
     void checkPorts();
     void processCommandRing();
     void handleCommand(const XHCITRB &trb, uint64_t trbPhys);
+    void processPendingResetRelease();
+    bool botNextInLocked(uint32_t slotId, std::vector<uint8_t> &out);
+    void botHandleOutLocked(uint32_t slotId, const std::vector<uint8_t> &out);
     void updateDeviceContextEpStateLocked(uint32_t slotId, uint32_t dci, EpState st);
     void processEndpoint(uint32_t slotId, uint32_t dci);
     bool handleControlTD(uint32_t slotId, SimEndpoint &ep, bool forceCompleteOnStop = false);

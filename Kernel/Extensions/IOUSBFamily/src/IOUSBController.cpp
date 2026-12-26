@@ -64,20 +64,22 @@ IOReturn IOUSBController::ClearPipeStall(USBDeviceAddress address, Endpoint *end
 }
 
 IOReturn IOUSBController::DeviceRequest(IOUSBDevRequest *request, USBDeviceAddress address,
-                                         IOUSBCompletion *completion)
+                                         IOUSBCompletion *completion, UInt64 ownerToken)
 {
-    return DeviceRequest(request, completion, address, 0, 0, 0);
+    return DeviceRequest(request, completion, address, 0, 0, 0, ownerToken);
 }
 
 IOReturn IOUSBController::DeviceRequest(IOUSBDevRequest *request, IOUSBCompletion *completion,
                                          USBDeviceAddress address, UInt32 endpointNumber,
-                                         UInt32 noDataTimeout, UInt32 completionTimeout)
+                                         UInt32 noDataTimeout, UInt32 completionTimeout,
+                                         UInt64 ownerToken)
 {
     if (!request) return kIOReturnBadArgument;
     request->wLenDone = 0;
 
     IOLockLock(_reqLock);
-    IOReturn ret = UIMDeviceRequest(request, address, noDataTimeout, completionTimeout);
+    IOReturn ret = UIMDeviceRequest(request, address, noDataTimeout, completionTimeout,
+                                    ownerToken);
     IOLockUnlock(_reqLock);
 
     if (completion && completion->action && completion->action != &IOUSBSyncCompletion) {
@@ -90,14 +92,15 @@ IOReturn IOUSBController::DeviceRequest(IOUSBDevRequest *request, IOUSBCompletio
 }
 
 IOReturn IOUSBController::DeviceRequest(IOUSBDevRequestDesc *request, USBDeviceAddress address,
-                                         IOUSBCompletion *completion)
+                                         IOUSBCompletion *completion, UInt64 ownerToken)
 {
-    return DeviceRequest(request, completion, address, 0, 0, 0);
+    return DeviceRequest(request, completion, address, 0, 0, 0, ownerToken);
 }
 
 IOReturn IOUSBController::DeviceRequest(IOUSBDevRequestDesc *request, IOUSBCompletion *completion,
                                          USBDeviceAddress address, UInt32 endpointNumber,
-                                         UInt32 noDataTimeout, UInt32 completionTimeout)
+                                         UInt32 noDataTimeout, UInt32 completionTimeout,
+                                         UInt64 ownerToken)
 {
     /* IOUSBDevRequestDesc carries an IOMemoryDescriptor* instead of a raw
      * pointer for pData; bounce it through a flat buffer since every UIM
@@ -126,7 +129,7 @@ IOReturn IOUSBController::DeviceRequest(IOUSBDevRequestDesc *request, IOUSBCompl
     flat.wLenDone      = 0;
 
     IOLockLock(_reqLock);
-    ret = UIMDeviceRequest(&flat, address, noDataTimeout, completionTimeout);
+    ret = UIMDeviceRequest(&flat, address, noDataTimeout, completionTimeout, ownerToken);
     IOLockUnlock(_reqLock);
 
     if (flat.wLenDone > len)

@@ -8,6 +8,7 @@
 #   -device usb-tablet,bus=xhci.0
 #   -drive if=none,id=usbstick,file=...,format=raw
 #   -device usb-storage,bus=xhci.0,drive=usbstick
+#   QMP blockdev-add node usbstick2 (raw second image, attached on demand)
 #
 # Proves on both arm64 and amd64:
 #   (a) xHCI controller initializes and enumerates all 3 USB devices cleanly.
@@ -15,7 +16,11 @@
 #       SHA-256 roundtrip across unmount/remount, and unmounts cleanly.
 #   (c) USB keyboard & tablet register as live IOHIDEventService HID services.
 #   (d) Hot-removing the USB disk via QMP while the raw device is being read
-#       tears down the slot cleanly with no kernel panic or hang.
+#       tears down the slot cleanly with no kernel panic or hang, the old
+#       /dev/disk node goes away, and a second disk with different size and
+#       contents appears intact and unchanged by a write through the old fd.
+#   (e) 20 further unplug/replug cycles keep publishing the disk (fMSC[] has
+#       only 16 entries).
 # Usage: tools/tests/HB-L6-usb-xhci-gate.sh [--arch arm64|amd64|both]
 set -euo pipefail
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
@@ -177,16 +182,32 @@ with open(sys.argv[1], "r+b") as f:
         f.write(b"\x83")
 PYUSB
 
+    # 2b. Second raw disk with a different size and deterministic contents,
+    # pre-created but attached only on demand via QMP device_add.
+    local usb2_img="$adir/usbstick2.img"
+    /usr/bin/python3 - "$usb2_img" "$adir/usbstick2.meta" << 'PYUSB2'
+import hashlib, sys
+path, meta = sys.argv[1], sys.argv[2]
+size = 8 * 1024 * 1024
+data = bytes(((i * 131 + 17) & 0xFF) for i in range(size))
+with open(path, "wb") as f:
+    f.write(data)
+with open(meta, "w") as f:
+    f.write("%d %s\n" % (size, hashlib.sha256(data).hexdigest()))
+PYUSB2
+    local usb2_size usb2_sha
+    read -r usb2_size usb2_sha < "$adir/usbstick2.meta"
+
     # 3. Clone a disposable root image for this QEMU run and boot with xHCI + HID + USB MSC
     local run_img="$adir/run-root.img"
     rm -f "$run_img"
     cp -c "$img" "$run_img" 2>/dev/null || cp "$img" "$run_img"
     echo "=== [$arch] Booting cold QEMU with qemu-xhci + usb-kbd + usb-tablet + usb-storage ==="
     /usr/bin/python3 -u - "$arch" "$adir/serial.log" "$adir/qemu.log" "$timeout_s" \
-        "$fw" "$run_img" "$usb_img" "$SMP" << 'PYEOF'
+        "$fw" "$run_img" "$usb_img" "$usb2_img" "$usb2_size" "$usb2_sha" "$SMP" << 'PYEOF'
 import json, os, re, select, socket, subprocess, sys, time
 
-arch, ser_path, qemu_path, timeout_s, fw, img, usb_img, smp = sys.argv[1:9]
+arch, ser_path, qemu_path, timeout_s, fw, img, usb_img, usb2_img, usb2_size, usb2_sha, smp = sys.argv[1:12]
 deadline = time.time() + float(timeout_s)
 qmp_sock = os.path.join(os.path.dirname(ser_path), "qmp.sock")
 try:
@@ -314,11 +335,29 @@ class QMP:
                     raise RuntimeError(str(msg["error"]))
                 return msg["return"]
 
+def qmp_add_second(qmp, dev_id):
+    args = {"driver": "usb-storage", "bus": "xhci.0", "drive": "usbstick2", "id": dev_id}
+    last = None
+    for _ in range(40):
+        try:
+            qmp.cmd({"execute": "device_add", "arguments": args})
+            return True
+        except Exception as exc:
+            last = exc
+            time.sleep(0.05)
+    print(f"[{arch}] SERIAL-FAIL: QMP device_add {dev_id} failed: {last}", flush=True)
+    return False
+
 def wait_probe(start, qmp):
-    """Wait for the probe, hot-unplugging the USB disk as soon as the probe
-    reports it is reading from the device."""
+    """Wait for the probe, driving the disk hot-unplug/replug sequence via QMP:
+    remove the first disk during reads, hot-add the second, then 20 cycles."""
     unplugged = False
     ready_at = None
+    second_added = False
+    del_sent_cycle = 0
+    add_sent_cycle = 0
+    next_gen = 1
+    current_id = "usb2_0"
     panic_re = rb"panic\(|Kernel Panic|Kernel panic|Debugger called:"
     while time.time() < deadline:
         pump(0.01)
@@ -343,6 +382,43 @@ def wait_probe(start, qmp):
                     return -4, unplugged
                 unplugged = True
                 print(f"[{arch}] QMP: device_del usbstickdev sent", flush=True)
+        if unplugged and not second_added and b"XHCI-PROBE: SECOND-DISK-WAIT" in data:
+            if qmp is None:
+                print(f"[{arch}] SERIAL-FAIL: no QMP connection for second disk", flush=True)
+                return -4, unplugged
+            if not qmp_add_second(qmp, current_id):
+                return -4, unplugged
+            second_added = True
+            print(f"[{arch}] QMP: device_add {current_id} (second disk)", flush=True)
+        if second_added:
+            m_ready = re.findall(rb"REPLUG-READY cycle=(\d+)", data)
+            m_removed = re.findall(rb"REPLUG-REMOVED cycle=(\d+)", data)
+            if m_ready:
+                maxr = max(int(x) for x in m_ready)
+                if maxr > del_sent_cycle:
+                    if qmp is None:
+                        print(f"[{arch}] SERIAL-FAIL: no QMP connection for replug", flush=True)
+                        return -4, unplugged
+                    try:
+                        qmp.cmd({"execute": "device_del", "arguments": {"id": current_id}})
+                    except Exception as exc:
+                        print(f"[{arch}] SERIAL-FAIL: QMP device_del {current_id} failed: {exc}", flush=True)
+                        return -4, unplugged
+                    del_sent_cycle = maxr
+                    print(f"[{arch}] QMP: device_del {current_id} (cycle={maxr})", flush=True)
+            if m_removed:
+                maxm = max(int(x) for x in m_removed)
+                if maxm > add_sent_cycle:
+                    if qmp is None:
+                        print(f"[{arch}] SERIAL-FAIL: no QMP connection for replug", flush=True)
+                        return -4, unplugged
+                    new_id = f"usb2_{next_gen}"
+                    next_gen += 1
+                    if not qmp_add_second(qmp, new_id):
+                        return -4, unplugged
+                    current_id = new_id
+                    add_sent_cycle = maxm
+                    print(f"[{arch}] QMP: device_add {new_id} (cycle={maxm})", flush=True)
         if re.search(rb"PROBE_DONE=[0-9]+", data):
             return len(buf), unplugged
         if proc.poll() is not None:
@@ -374,11 +450,19 @@ try:
                 qs = qmp_connect(qmp_sock)
                 if qs is not None:
                     qmp = QMP(qs)
+                    try:
+                        qmp.cmd({"execute": "blockdev-add", "arguments": {
+                            "node-name": "usbstick2",
+                            "driver": "raw",
+                            "file": {"driver": "file", "filename": usb2_img},
+                        }})
+                    except Exception as exc:
+                        print(f"[{arch}] WARN: QMP blockdev-add failed: {exc}", flush=True)
                 else:
                     print(f"[{arch}] WARN: QMP socket {qmp_sock} not reachable", flush=True)
             except Exception as exc:
                 print(f"[{arch}] WARN: QMP connect failed: {exc}", flush=True)
-            send_paced("/usr/local/bin/HB-L6-usb-xhci-probe; echo PROBE_DONE=$?\n")
+            send_paced(f"/usr/local/bin/HB-L6-usb-xhci-probe {usb2_size} {usb2_sha}; echo PROBE_DONE=$?\n")
             pos3, unplugged = wait_probe(pos2, qmp)
             if qmp is not None:
                 try:
@@ -428,9 +512,25 @@ PYEOF
     check_pat "XHCI-PROBE: USB-MSC-UNMOUNT-PASS"             "USB Mass Storage clean unmount"
     check_pat "XHCI-PROBE: HOT-UNPLUG-READY"                 "USB hot-unplug read phase reached"
     check_pat "XHCI-PROBE: HOT-UNPLUG-PASS"                  "USB disk removed during active reads"
+    check_pat "XHCI-PROBE: HOT-UNPLUG-NODE-GONE"             "old USB disk node went away"
+    check_pat "XHCI-PROBE: SECOND-DISK-SIZE-PASS"            "second hot-added disk size matches"
+    check_pat "XHCI-PROBE: SECOND-DISK-SHA-PASS"             "second hot-added disk SHA-256 matches"
+    check_pat "XHCI-PROBE: OLD-FD-WRITE-PASS"                "write through old disk fd failed"
+    check_pat "XHCI-PROBE: SECOND-DISK-UNCHANGED-PASS"       "second disk unchanged by old-fd write"
+    check_pat "XHCI-PROBE: SECOND-DISK-PASS"                 "second hot-added disk verified"
+    check_pat "XHCI-PROBE: REPLUG-ALL-PASS cycles=20"        "20 unplug/replug cycles passed"
     check_pat "\\[EdenXHCIPort\\] hotplug: Port [0-9]+ disconnected" "USB hotplug disconnect handled"
     check_pat "\\[EdenXHCIPort\\] hotplug: Port [0-9]+ removed slot=" "USB disk slot torn down on hotplug"
     check_pat "HB-L6-USB-XHCI-PROBE: PASS"                   "Guest probe overall PASS"
+
+    local replug_passes
+    replug_passes=$(grep -aoE "XHCI-PROBE: REPLUG-PASS cycle=[0-9]+" "$adir/serial.log" | wc -l | tr -d ' ')
+    if [ "$replug_passes" = "20" ]; then
+        echo "  [PASS] [$arch] 20 replug cycles each verified size/pattern (count=$replug_passes)"
+    else
+        echo "  [FAIL] [$arch] expected 20 replug PASS lines, got $replug_passes"
+        fail=$((fail + 1))
+    fi
 
     if grep -aqE "panic\(|Kernel Panic|Kernel panic|Debugger called:" "$adir/serial.log"; then
         echo "  [FAIL] [$arch] kernel panic detected"
@@ -440,7 +540,7 @@ PYEOF
     fi
 
     echo "=== [$arch] Key serial lines ==="
-    grep -aE "\\[EdenXHCIPort\\] (start complete|slot [0-9]+ |usbdisk0 init|hotplug:)|EdenXHCIHID:|IOUSBCompositeDriver:|XHCI-PROBE:|HB-L6-USB-XHCI-PROBE:" "$adir/serial.log" | head -n 70 || true
+    grep -aE "\\[EdenXHCIPort\\] (start complete|slot [0-9]+ |usbdisk[0-9]+ init|hotplug:)|EdenXHCIHID:|IOUSBCompositeDriver:|XHCI-PROBE:|HB-L6-USB-XHCI-PROBE:" "$adir/serial.log" | head -n 140 || true
 
     return "$fail"
 }

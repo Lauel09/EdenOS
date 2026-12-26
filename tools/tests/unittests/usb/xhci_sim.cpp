@@ -11,6 +11,17 @@ static constexpr uint32_t kDbIdle = 0xFFFFFFFFU;
 
 static XHCISim *gActiveSim = nullptr;
 
+static uint32_t rd32le(const uint8_t *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static void wr32le(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)v;
+    p[1] = (uint8_t)(v >> 8);
+    p[2] = (uint8_t)(v >> 16);
+    p[3] = (uint8_t)(v >> 24);
+}
+
 static void simDmaAllocThunk(void *ptr, size_t len) {
     if (gActiveSim)
         gActiveSim->onDmaAlloc(ptr, len);
@@ -26,9 +37,10 @@ static void simLogSyncThunk(void) {
         gActiveSim->syncPorts();
 }
 
-XHCISim::XHCISim(uint16_t btIntrMaxPkt, bool enableHidPort1, bool enableBulkOnlyPort2)
+XHCISim::XHCISim(uint16_t btIntrMaxPkt, bool enableHidPort1, bool enableBulkOnlyPort2,
+                 bool enableMscPort2)
     : fBtIntrMaxPkt(btIntrMaxPkt), fEnableHidPort1(enableHidPort1),
-      fEnableBulkOnlyPort2(enableBulkOnlyPort2) {
+      fEnableBulkOnlyPort2(enableBulkOnlyPort2), fEnableMscPort2(enableMscPort2) {
     memset(fBar, 0, sizeof(fBar));
     initRegisters();
 }
@@ -85,8 +97,9 @@ void XHCISim::initRegisters() {
     uint32_t p0 = XHCI_PORTSC_CCS | XHCI_PORTSC_PP | (3U << 10);
     uint32_t p1 =
         fEnableHidPort1 ? (XHCI_PORTSC_CCS | XHCI_PORTSC_PP | (1U << 10)) : XHCI_PORTSC_PP;
-    uint32_t p2 =
-        fEnableBulkOnlyPort2 ? (XHCI_PORTSC_CCS | XHCI_PORTSC_PP | (3U << 10)) : XHCI_PORTSC_PP;
+    uint32_t p2 = (fEnableBulkOnlyPort2 || fEnableMscPort2)
+                      ? (XHCI_PORTSC_CCS | XHCI_PORTSC_PP | (3U << 10))
+                      : XHCI_PORTSC_PP;
     uint32_t initPorts[kMaxPorts] = {p0, p1, p2, XHCI_PORTSC_PP};
     for (uint32_t p = 0; p < kMaxPorts; p++) {
         uint32_t off = kCapLen + XHCI_PORTREGS_BASE + p * XHCI_PORTREGS_SIZE + XHCI_PORTSC;
@@ -241,6 +254,132 @@ void XHCISim::forceEndpointHalted(uint32_t slotId, uint32_t dci) {
         fSlots[slotId].ep[dci].state = EP_HALTED;
         updateDeviceContextEpStateLocked(slotId, dci, EP_HALTED);
     }
+}
+
+void XHCISim::setHoldResetEp(uint32_t slotId, uint32_t dci) {
+    std::lock_guard<std::mutex> lk(fMtx);
+    fHoldResetEp = true;
+    fResetEpHeld = false;
+    fReleaseHeldResetEp = false;
+    fHoldResetSlot = slotId;
+    fHoldResetDci = dci;
+}
+
+bool XHCISim::waitUntilResetEpHeld(uint32_t timeoutMs) {
+    std::unique_lock<std::mutex> lk(fMtx);
+    return fCv.wait_for(lk, std::chrono::milliseconds(timeoutMs), [&]() { return fResetEpHeld; });
+}
+
+void XHCISim::releaseHeldResetEp() {
+    {
+        std::lock_guard<std::mutex> lk(fMtx);
+        if (fResetEpHeld)
+            fReleaseHeldResetEp = true;
+    }
+    fCv.notify_all();
+}
+
+bool XHCISim::botNextInLocked(uint32_t slotId, std::vector<uint8_t> &out) {
+    SimBot &b = fSlots[slotId].bot;
+    if (b.state == 1) {
+        out = b.data;
+        b.data.clear();
+        b.state = 3;
+        return true;
+    }
+    if (b.state == 3) {
+        out.assign(13, 0);
+        wr32le(out.data(), 0x53425355U); /* "USBS" CSW signature */
+        wr32le(out.data() + 4, b.tag);
+        wr32le(out.data() + 8, 0);
+        out[12] = 0; /* command passed */
+        b.state = 0;
+        b.tag = 0;
+        b.dataLen = 0;
+        b.dataIn = false;
+        return true;
+    }
+    return false;
+}
+
+void XHCISim::botHandleOutLocked(uint32_t slotId, const std::vector<uint8_t> &out) {
+    SimBot &b = fSlots[slotId].bot;
+    if (b.state == 0) {
+        if (out.size() < 31 || rd32le(out.data()) != 0x43425355U)
+            return;
+        b.tag = rd32le(out.data() + 4);
+        b.dataLen = rd32le(out.data() + 8);
+        b.dataIn = (out[12] & 0x80) != 0;
+        uint8_t op = out[15];
+        uint8_t cbLen = out[14] & 0x1F;
+        uint64_t lba = 0;
+        uint32_t nblks = 0;
+        if (cbLen >= 10 && out.size() >= 24) {
+            lba = ((uint64_t)out[17] << 24) | ((uint64_t)out[18] << 16) | ((uint64_t)out[19] << 8) |
+                  out[20];
+            nblks = ((uint32_t)out[22] << 8) | out[23];
+        }
+        if (b.dataLen == 0) {
+            b.state = 3;
+        } else if (b.dataIn) {
+            b.data.assign(b.dataLen, 0);
+            if (op == 0x12 && b.data.size() >= 36) { /* INQUIRY */
+                b.data[0] = 0;
+                b.data[1] = 0x80;
+                b.data[2] = 5;
+                b.data[3] = 2;
+                b.data[4] = 31;
+                memcpy(b.data.data() + 8, "QEMU    ", 8);
+                memcpy(b.data.data() + 16, "QEMU HARDDISK   ", 16);
+            } else if (op == 0x25 && b.data.size() >= 8) { /* READ CAPACITY(10) */
+                uint32_t last = (b.blocks > 0) ? (b.blocks - 1) : 0;
+                b.data[0] = (uint8_t)(last >> 24);
+                b.data[1] = (uint8_t)(last >> 16);
+                b.data[2] = (uint8_t)(last >> 8);
+                b.data[3] = (uint8_t)last;
+                b.data[4] = 0;
+                b.data[5] = 0;
+                b.data[6] = 2;
+                b.data[7] = 0;
+            } else if (op == 0x28) { /* READ(10) */
+                for (size_t i = 0; i < b.data.size(); i++)
+                    b.data[i] = (uint8_t)(((lba * 512ULL + i) * 31ULL + 7ULL) & 0xFFULL);
+            }
+            b.state = 1;
+        } else {
+            b.state = 2; /* expect data-out TD next */
+        }
+    } else if (b.state == 2) {
+        b.state = 3; /* data-out received; CSW ready */
+    }
+}
+
+void XHCISim::processPendingResetRelease() {
+    uint32_t slotId = 0, dci = 0;
+    uint64_t trbPhys = 0;
+    {
+        std::lock_guard<std::mutex> lk(fMtx);
+        if (!fResetEpHeld || !fReleaseHeldResetEp)
+            return;
+        fResetEpHeld = false;
+        fReleaseHeldResetEp = false;
+        slotId = fHeldResetSlot;
+        dci = fHeldResetDci;
+        trbPhys = fHeldResetTrbPhys;
+        if (slotId >= 1 && slotId <= kMaxSlots && dci >= 1 && dci < 32) {
+            SimEndpoint &ep = fSlots[slotId].ep[dci];
+            ep.state = EP_STOPPED;
+            ep.cancelRequested = true;
+            ep.inFlight = false;
+            ep.timerArmed = false;
+            ep.curTdHeadPhys = 0;
+            ep.curTdBytesCopied = 0;
+            updateDeviceContextEpStateLocked(slotId, dci, EP_STOPPED);
+        }
+    }
+    fCv.notify_all();
+    postEvent(trbPhys, (uint32_t)TRB_CC_SUCCESS << 24,
+              TRB_SET_TYPE(TRB_TYPE_CMD_COMPLETION) | TRB_SET_SLOT(slotId));
 }
 
 bool XHCISim::isDmaLive(uint64_t addr) const {
@@ -711,10 +850,20 @@ void XHCISim::handleCommand(const XHCITRB &trb, uint64_t trbPhys) {
 
     case TRB_TYPE_RESET_EP: {
         bool dropped = false;
+        bool held = false;
         {
             std::lock_guard<std::mutex> lk(fMtx);
             recordTraceLocked(TRACE_CMD_RESET_EP, slotId, dci, 0, 0, 0, false);
-            if (slotId >= 1 && slotId <= kMaxSlots && dci >= 1 && dci < 32) {
+            if (fHoldResetEp && slotId == fHoldResetSlot && dci == fHoldResetDci) {
+                held = true;
+                fHoldResetEp = false;
+                fResetEpHeld = true;
+                fReleaseHeldResetEp = false;
+                fHeldResetSlot = slotId;
+                fHeldResetDci = dci;
+                fHeldResetTrbPhys = trbPhys;
+                fHeldResetTrbControl = trb.control;
+            } else if (slotId >= 1 && slotId <= kMaxSlots && dci >= 1 && dci < 32) {
                 SimEndpoint &ep = fSlots[slotId].ep[dci];
                 if (ep.dropResetEp) {
                     dropped = true;
@@ -728,6 +877,10 @@ void XHCISim::handleCommand(const XHCITRB &trb, uint64_t trbPhys) {
                     updateDeviceContextEpStateLocked(slotId, dci, EP_STOPPED);
                 }
             }
+        }
+        if (held) {
+            fCv.notify_all();
+            break;
         }
         if (dropped)
             break;
@@ -913,9 +1066,15 @@ void XHCISim::buildStandardDescriptor(uint8_t port0, uint8_t descType, uint8_t d
             i.bInterfaceNumber = 0;
             i.bAlternateSetting = 0;
             i.bNumEndpoints = 2;
-            i.bInterfaceClass = 0xFF; /* vendor-specific: not MSC, not HID, not hub */
-            i.bInterfaceSubClass = 0xFF;
-            i.bInterfaceProtocol = 0xFF;
+            if (fEnableMscPort2) {
+                i.bInterfaceClass = 0x08;    /* Mass Storage */
+                i.bInterfaceSubClass = 0x06; /* SCSI */
+                i.bInterfaceProtocol = 0x50; /* Bulk-Only */
+            } else {
+                i.bInterfaceClass = 0xFF; /* vendor-specific: not MSC, not HID, not hub */
+                i.bInterfaceSubClass = 0xFF;
+                i.bInterfaceProtocol = 0xFF;
+            }
 
             USBEndpointDescriptor epBulkIn{};
             epBulkIn.bLength = sizeof(epBulkIn);
@@ -1499,12 +1658,19 @@ bool XHCISim::handleNormalTD(uint32_t slotId, uint32_t dci, SimEndpoint &ep,
             ep.replies.pop_front();
             hasReply = true;
         } else if (isIn) {
-            /* Idle IN endpoint with no queued data: keep TD pending in ring! */
-            if (!ep.inFlight) {
-                ep.inFlight = true;
-                fCv.notify_all();
+            std::vector<uint8_t> botData;
+            if (fEnableMscPort2 && fSlots[slotId].rootPort0 == 2 &&
+                botNextInLocked(slotId, botData)) {
+                reply.data = std::move(botData);
+                hasReply = true;
+            } else {
+                /* Idle IN endpoint with no queued data: keep TD pending in ring! */
+                if (!ep.inFlight) {
+                    ep.inFlight = true;
+                    fCv.notify_all();
+                }
+                return false;
             }
-            return false;
         }
     }
 
@@ -1575,6 +1741,8 @@ bool XHCISim::handleNormalTD(uint32_t slotId, uint32_t dci, SimEndpoint &ep,
         }
         {
             std::lock_guard<std::mutex> lk(fMtx);
+            if (fEnableMscPort2 && fSlots[slotId].rootPort0 == 2)
+                botHandleOutLocked(slotId, outBuf);
             fOutTransfers.push_back({slotId, dci, std::move(outBuf)});
         }
         postEvent(td.back().phys, (uint32_t)TRB_CC_SUCCESS << 24,
@@ -1622,6 +1790,7 @@ void XHCISim::controllerLoop() {
         }
 
         checkPorts();
+        processPendingResetRelease();
         processCommandRing();
 
         /* Check doorbells and running endpoints */

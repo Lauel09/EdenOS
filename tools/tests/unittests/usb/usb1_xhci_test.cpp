@@ -38,6 +38,7 @@
 
 #include "EdenXHCIPort.h"
 #include "EdenXHCIUSBBus.h"
+#include "EdenXHCIMassStorageDisk.h"
 #include "xhci_sim.h"
 
 static XHCISim *gActiveSim = nullptr;
@@ -95,8 +96,9 @@ struct TestRig {
 
     bool ok = false;
 
-    explicit TestRig(uint16_t btIntrMaxPkt = 16, bool enableHid = true, bool enableBulkOnly = false)
-        : sim(btIntrMaxPkt, enableHid, enableBulkOnly) {
+    explicit TestRig(uint16_t btIntrMaxPkt = 16, bool enableHid = true, bool enableBulkOnly = false,
+                     bool enableMsc = false)
+        : sim(btIntrMaxPkt, enableHid, enableBulkOnly, enableMsc) {
         gActiveSim = &sim;
         HostDmaSetHooks(dmaAllocThunk, dmaFreeThunk);
 
@@ -122,10 +124,13 @@ struct TestRig {
                     continue;
                 if (dev->GetVendorID() == 0x8087 && dev->GetProductID() == 0x0026) {
                     btDev = dev;
+                    dev->retain(); /* keep test view alive across hot-unplug teardown */
                 } else if (dev->GetVendorID() == 0x0627 && dev->GetProductID() == 0x0001) {
                     hidDev = dev;
+                    dev->retain();
                 } else if (dev->GetVendorID() == 0x0525 && dev->GetProductID() == 0xA4A5) {
                     bulkDev = dev;
+                    dev->retain();
                 }
             }
             it->release();
@@ -326,6 +331,22 @@ static void asyncCallback(void *target, void *parameter, IOReturn status, UInt32
         cap->called = true;
         cap->status = status;
         cap->remaining = remaining;
+    }
+}
+
+struct DiskIOCapture {
+    bool called = false;
+    IOReturn status = kIOReturnError;
+    UInt64 actual = 0xDEADBEEFULL;
+};
+
+static void diskIoCallback(void *target, void *parameter, IOReturn status, UInt64 actual) {
+    (void)target;
+    DiskIOCapture *cap = (DiskIOCapture *)parameter;
+    if (cap) {
+        cap->called = true;
+        cap->status = status;
+        cap->actual = actual;
     }
 }
 
@@ -2065,6 +2086,69 @@ struct Usb1XhciTestAccess {
         xferMem->release();
     }
 
+    static bool recoverHaltedForTest(EdenXHCIPort *port, uint32_t slot, uint8_t ep, bool in) {
+        return port->recoverHaltedEndpoint(slot, ep, in);
+    }
+
+    static bool xferActive(EdenXHCIPort *port, uint32_t slot, uint32_t dci) {
+        bool active = false;
+        if (!port->fEventWaitLock)
+            return false;
+        IOLockLock(port->fEventWaitLock);
+        active = port->fXferActive[slot][dci];
+        IOLockUnlock(port->fEventWaitLock);
+        return active;
+    }
+
+    static bool slotGoingAway(EdenXHCIPort *port, uint32_t slot) {
+        bool going = false;
+        if (!port->fEventWaitLock)
+            return false;
+        IOLockLock(port->fEventWaitLock);
+        going = port->fSlotGoingAway[slot];
+        IOLockUnlock(port->fEventWaitLock);
+        return going;
+    }
+
+    /* Find the disk nub for a slot; returns the MSC entry index or -1. */
+    static int diskIndexForSlot(EdenXHCIPort *port, uint32_t slot,
+                                EdenXHCIMassStorageDisk **diskOut,
+                                EdenXHCIMassStorageDisk *exclude = NULL) {
+        int found = -1;
+        if (diskOut)
+            *diskOut = NULL;
+        if (!port->fEventWaitLock)
+            return -1;
+        IOLockLock(port->fEventWaitLock);
+        for (int i = 0; i < 16; i++) {
+            if (port->fMSC[i].valid && port->fMSC[i].slotId == slot && port->fDiskNubs[i] &&
+                port->fDiskNubs[i] != exclude) {
+                found = i;
+                if (diskOut)
+                    *diskOut = port->fDiskNubs[i];
+                break;
+            }
+        }
+        IOLockUnlock(port->fEventWaitLock);
+        return found;
+    }
+
+    static bool mscSlotCleared(EdenXHCIPort *port, uint32_t slot,
+                               EdenXHCIMassStorageDisk *oldDisk) {
+        bool cleared = true;
+        if (!port->fEventWaitLock)
+            return false;
+        IOLockLock(port->fEventWaitLock);
+        for (int i = 0; i < 16; i++) {
+            if (port->fMSC[i].valid && port->fMSC[i].slotId == slot)
+                cleared = false;
+            if (oldDisk && port->fDiskNubs[i] == oldDisk)
+                cleared = false;
+        }
+        IOLockUnlock(port->fEventWaitLock);
+        return cleared;
+    }
+
     /* Call the private interruptTransfer directly with an explicit timeout so
      * the test can hold an Interrupt-IN transfer in flight across an unplug
      * (IOUSBPipe::Read rejects a non-zero timeout for interrupt pipes). */
@@ -2321,6 +2405,227 @@ static void test_r9_disable_slot_unconfirmed() {
           (unsigned long long)dcPhys);
 }
 
+/* ============================================================================
+ * R10: Old disk object must never reach a new device reusing its slot.
+ *      Unplug a bulk-only MSC disk, plug in a second one that receives the
+ *      same slot, then read/write through the old (still open) object.  Its
+ *      I/O must complete with kIOReturnNoDevice and the new device must
+ *      receive no transfers at all.
+ * ============================================================================ */
+static void test_r10_old_disk_cannot_reach_new_device() {
+    printf("=== TEST R10: Old disk object cannot reach a new device on the same slot ===\n");
+    TestRig rig(16, false, false, true);
+    CHECK(rig.ok, "R10 rig init failed");
+    if (!rig.ok)
+        return;
+
+    uint32_t oldSlot = rig.sim.slotIdForPort(2);
+    CHECK(oldSlot != 0, "R10 no MSC slot on port 2");
+    if (!oldSlot)
+        return;
+
+    EdenXHCIMassStorageDisk *oldDisk = nullptr;
+    int oldIdx = Usb1XhciTestAccess::diskIndexForSlot(rig.port, oldSlot, &oldDisk);
+    CHECK(oldIdx >= 0 && oldDisk != nullptr, "R10 initial MSC disk not published on slot %u",
+          oldSlot);
+    if (!oldDisk)
+        return;
+    oldDisk->retain();
+
+    /* Sanity: I/O through the live object works before unplug. */
+    {
+        IOBufferMemoryDescriptor *buf = IOBufferMemoryDescriptor::withCapacity(512, kIODirectionIn);
+        DiskIOCapture cap;
+        IOStorageCompletion comp{};
+        comp.target = &cap;
+        comp.action = &diskIoCallback;
+        comp.parameter = &cap;
+        IOReturn ret = oldDisk->doAsyncReadWrite(buf, 0, 1, nullptr, &comp);
+        CHECK(ret == kIOReturnSuccess && cap.called && cap.status == kIOReturnSuccess &&
+                  cap.actual == 512,
+              "R10 live disk read failed ret=0x%x called=%d status=0x%x bytes=%llu", ret,
+              (int)cap.called, cap.status, (unsigned long long)cap.actual);
+        buf->release();
+    }
+
+    /* Unplug and wait for teardown + device reset of the old slot. */
+    rig.sim.clearPortCCS(2);
+    CHECK(waitSlotCleaned(rig.sim, 2, 4000), "R10 old slot not cleaned up after unplug");
+    int64_t dl = nowMs() + 3000;
+    bool cleared = false;
+    while (nowMs() < dl) {
+        if (Usb1XhciTestAccess::mscSlotCleared(rig.port, oldSlot, oldDisk)) {
+            cleared = true;
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    CHECK(cleared, "R10 fMSC/fDiskNubs entries not cleared on unplug");
+
+    /* Replug a second disk; the controller hands out the same slot number. */
+    rig.sim.setPortCCS(2);
+    EdenXHCIMassStorageDisk *newDisk = nullptr;
+    uint32_t newSlot = 0;
+    dl = nowMs() + 10000;
+    while (nowMs() < dl) {
+        newSlot = rig.sim.slotIdForPort(2);
+        EdenXHCIMassStorageDisk *cand = nullptr;
+        if (newSlot != 0 &&
+            Usb1XhciTestAccess::diskIndexForSlot(rig.port, newSlot, &cand, oldDisk) >= 0 &&
+            cand != oldDisk) {
+            newDisk = cand;
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    CHECK(newSlot == oldSlot, "R10 second disk got slot %u, expected reused slot %u", newSlot,
+          oldSlot);
+    CHECK(newDisk != nullptr && newDisk != oldDisk,
+          "R10 second disk not published (newDisk=%p oldDisk=%p)", (void *)newDisk,
+          (void *)oldDisk);
+    if (!newDisk) {
+        oldDisk->release();
+        return;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    rig.sim.takeRecordedOutTransfers(); /* discard second disk's init CBWs */
+
+    /* Old object read and write must both fail with NoDevice. */
+    for (int write = 0; write < 2; write++) {
+        IOBufferMemoryDescriptor *buf =
+            IOBufferMemoryDescriptor::withCapacity(512, write ? kIODirectionOut : kIODirectionIn);
+        memset(buf->getBytesNoCopy(), write ? 0xAB : 0x00, 512);
+        DiskIOCapture cap;
+        IOStorageCompletion comp{};
+        comp.target = &cap;
+        comp.action = &diskIoCallback;
+        comp.parameter = &cap;
+        IOReturn ret = oldDisk->doAsyncReadWrite(buf, 0, 1, nullptr, &comp);
+        CHECK(ret == kIOReturnSuccess, "R10 old disk %s accept return 0x%x",
+              write ? "write" : "read", ret);
+        CHECK(cap.called, "R10 old disk %s completion never called", write ? "write" : "read");
+        CHECK(cap.status == kIOReturnNoDevice,
+              "R10 old disk %s completion status 0x%x (want kIOReturnNoDevice)",
+              write ? "write" : "read", cap.status);
+        CHECK(cap.actual == 0, "R10 old disk %s completed %llu bytes", write ? "write" : "read",
+              (unsigned long long)cap.actual);
+        buf->release();
+    }
+
+    auto outs = rig.sim.takeRecordedOutTransfers();
+    CHECK(outs.empty(), "R10 old disk I/O put %zu transfer(s) on the new device", outs.size());
+    CHECK(rig.sim.dmaAfterFreeCount() == 0, "R10 DMA-after-free count=%u",
+          rig.sim.dmaAfterFreeCount());
+
+    /* The new disk itself is still live and usable after the stale calls. */
+    {
+        IOBufferMemoryDescriptor *buf = IOBufferMemoryDescriptor::withCapacity(512, kIODirectionIn);
+        DiskIOCapture cap;
+        IOStorageCompletion comp{};
+        comp.target = &cap;
+        comp.action = &diskIoCallback;
+        comp.parameter = &cap;
+        IOReturn ret = newDisk->doAsyncReadWrite(buf, 0, 1, nullptr, &comp);
+        CHECK(ret == kIOReturnSuccess && cap.called && cap.status == kIOReturnSuccess &&
+                  cap.actual == 512,
+              "R10 new disk read failed ret=0x%x called=%d status=0x%x bytes=%llu", ret,
+              (int)cap.called, cap.status, (unsigned long long)cap.actual);
+        buf->release();
+    }
+    oldDisk->release();
+}
+
+/* ============================================================================
+ * R11: A STALLed transfer must remain active while recoverHaltedEndpoint()
+ *      still uses the ring/device context.  Also covers standalone recovery
+ *      (the CSW-retry / ClearPipeStall path) racing with unplug teardown.
+ * ============================================================================ */
+static void test_r11_stall_recovery_keeps_transfer_active() {
+    printf("=== TEST R11: STALL recovery stays active across unplug ===\n");
+
+    /* R11a: STALL inside bulkTransfer -> recoverHaltedEndpoint held in RESET_EP */
+    {
+        TestRig rig(16, false);
+        CHECK(rig.ok, "R11a rig init failed");
+        if (!rig.ok)
+            return;
+
+        uint32_t slot = rig.btSlot;
+        uint64_t dcPhys = rig.sim.deviceContextPhys(slot);
+        CHECK(dcPhys != 0, "R11a no device context phys");
+        rig.sim.setHoldResetEp(slot, 5);
+
+        XHCISimReply stall;
+        stall.forceCC = TRB_CC_STALL;
+        rig.sim.enqueueReply(slot, 5, stall);
+
+        IOBufferMemoryDescriptor *buf = IOBufferMemoryDescriptor::withCapacity(64, kIODirectionIn);
+        std::atomic<IOReturn> res{kIOReturnError};
+        std::thread reader([&]() {
+            IOByteCount bytesRead = 0;
+            res.store(rig.btBulkIn->Read(buf, 500, 500, 64, kSync, &bytesRead));
+        });
+
+        CHECK(rig.sim.waitUntilResetEpHeld(1500), "R11a STALL never reached RESET_EP recovery");
+        bool active = Usb1XhciTestAccess::xferActive(rig.port, slot, 5);
+        CHECK(active, "R11a bulk transfer marked finished before STALL recovery ended");
+
+        /* Unplug while recovery is still blocked in RESET_EP.  Teardown must
+         * wait for the active transfer instead of freeing its device context. */
+        rig.sim.clearPortCCS(0);
+        int64_t dl = nowMs() + 2000;
+        bool goingAway = false;
+        while (nowMs() < dl) {
+            goingAway = Usb1XhciTestAccess::slotGoingAway(rig.port, slot);
+            if (goingAway)
+                break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        CHECK(goingAway, "R11a hotplug never started slot teardown");
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        CHECK(rig.sim.isDmaLive(dcPhys),
+              "R11a device context freed while STALL recovery still running");
+        bool active2 = Usb1XhciTestAccess::xferActive(rig.port, slot, 5);
+        CHECK(active2, "R11a bulk transfer cleared active while recovery still running");
+
+        rig.sim.releaseHeldResetEp();
+        reader.join();
+        CHECK(res.load() == kIOUSBPipeStalled,
+              "R11a stalled bulk read returned 0x%x (want kIOUSBPipeStalled)", res.load());
+        CHECK(waitSlotCleaned(rig.sim, 0, 4000), "R11a slot not cleaned after recovery");
+        CHECK(rig.sim.dmaAfterFreeCount() == 0, "R11a DMA-after-free count=%u",
+              rig.sim.dmaAfterFreeCount());
+        buf->release();
+    }
+
+    /* R11b: standalone recoverHaltedEndpoint (no enclosing transfer, e.g.
+     * CSW retry in botTransfer or ClearPipeStall) must claim active itself. */
+    {
+        TestRig rig(16, false);
+        CHECK(rig.ok, "R11b rig init failed");
+        if (!rig.ok)
+            return;
+
+        uint32_t slot = rig.btSlot;
+        rig.sim.setHoldResetEp(slot, 5);
+        std::atomic<bool> recoverResult{true};
+        std::thread recoverer([&]() {
+            recoverResult.store(Usb1XhciTestAccess::recoverHaltedForTest(rig.port, slot, 2, true));
+        });
+        CHECK(rig.sim.waitUntilResetEpHeld(1500), "R11b standalone recovery never issued RESET_EP");
+        bool active = Usb1XhciTestAccess::xferActive(rig.port, slot, 5);
+        CHECK(active, "R11b standalone recoverHaltedEndpoint did not mark the endpoint active");
+
+        rig.sim.clearPortCCS(0);
+        std::this_thread::sleep_for(std::chrono::milliseconds(250));
+        rig.sim.releaseHeldResetEp();
+        recoverer.join();
+        CHECK(waitSlotCleaned(rig.sim, 0, 4000), "R11b slot not cleaned after standalone recovery");
+        CHECK(rig.sim.dmaAfterFreeCount() == 0, "R11b DMA-after-free count=%u",
+              rig.sim.dmaAfterFreeCount());
+    }
+}
+
 int main(int argc, char **argv) {
     if (getenv("USB1_VERBOSE"))
         gHostVerboseLog = true;
@@ -2356,6 +2661,10 @@ int main(int argc, char **argv) {
         test_r8_abort_endpoint_timeout();
     if (which == "r9" || which == "all")
         test_r9_disable_slot_unconfirmed();
+    if (which == "r10" || which == "all")
+        test_r10_old_disk_cannot_reach_new_device();
+    if (which == "r11" || which == "all")
+        test_r11_stall_recovery_keeps_transfer_active();
 
     if (gFailures == 0) {
         printf("RESULT [%s]: PASS (0 failures)\n", which.c_str());
