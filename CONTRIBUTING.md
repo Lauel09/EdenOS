@@ -15,14 +15,20 @@ The short version:
   spec in `Docs/specs/`). If no source answers, report `INFO_NEEDED:`
   with what you tried instead of guessing.
 - **Every fix ships with a probe** under `tools/tests/` that pins its
-  behavior, run on the host first, compared per check (never by totals).
+  behavior (`CHECK <key>: <value>` lines), verified on macOS first
+  (either a real Mac or the `macOS reference probes` GitHub Actions job
+  with the macOS version and run link), then on EdenOS, compared per
+  check (never by totals) via `tools/tests/compare-parity.py` or
+  `tools/tests/diff-oracle.sh`.
 - **Host-specific build fixes** are guarded (`.if ${.MAKE.OS} == Darwin`
   / `uname`) so the Linux build stays green, prefixed `macbuild:` in
   the commit message, and logged in `Docs/PROGRESS-archive.md`.
 - **Commits:** one logical change, only after its probe passes. Say what
-  changed, why, and the source of every Apple fact. If an AI tool wrote
-  or reviewed part of it, say which part and how it was tested, and end
-  with `Co-Authored-By: <model name>`.
+  changed, why, and the source of every Apple fact. Do **not** add
+  `Co-Authored-By:` or AI tool signature lines — `AGENTS.md` forbids
+  them and `tools/fleet/hooks/commit-msg` strips them automatically.
+  (If an AI tool wrote or reviewed part of a change, you may note that
+  factually in the PR description without attribution trailers.)
 - **Never commit** build products, images, screenshots, raw logs, or
   reverse-engineering output. Build in `../build`, never in-tree.
 
@@ -35,6 +41,43 @@ a closed one. Read [CONTRIBUTOR-TERMS.md](CONTRIBUTOR-TERMS.md), sign off
 every commit with `git commit -s`, and tick the box in the pull request.
 
 You do not need to agree to anything to use, test, change or fork EdenOS.
+
+## Contributing without a Mac
+
+You do not need a physical Mac to obtain macOS reference outputs for
+command-line probes:
+
+1. **Write the probe** under `tools/tests/` (`.c`, `.m`, `.mm`, `.cpp`,
+   `.cc`, or `.cxx`) printing `CHECK <key>: <value>` lines, and opt it
+   in by adding `/* EDEN-MACOS-REF: <optional clang flags> */` within
+   the first 40 lines.
+2. **Get the macOS reference result from the PR:** opening or updating a
+   PR touching `tools/tests/**` triggers
+   `.github/workflows/macos-reference.yml` (also runnable manually via
+   `workflow_dispatch`). Note that a **first-time contributor's run may
+   wait for a maintainer to approve it** before GitHub Actions starts
+   the job. The job runs each opted-in probe for both `arm64` and
+   `x86_64`, records both in the job summary, and uploads separate raw
+   files (`*.macos-arm64.txt` and `*.macos-x86_64.txt`) as an artifact.
+   Record the exact macOS version/build and run link from the job
+   summary.
+3. **Run the probe in EdenOS before and after your fix**, then generate
+   the per-check comparison table (runs on Linux and macOS with Python
+   stdlib only). **Always compare the same architecture on both sides**
+   (`macos-arm64` against EdenOS `arm64`, or `macos-x86_64` against
+   EdenOS `amd64`/`x86_64`):
+   ```sh
+   python3 tools/tests/compare-parity.py --arch <arm64|x86_64> <probe.macos-<arch>.txt> <eden-before.txt> <eden-after.txt>
+   ```
+   Paste the resulting Markdown table, the macOS version, and the GitHub
+   Actions run link into the PR description.
+
+**Limits:**
+- Changes requiring screenshots, pointer clicks, or keyboard input still
+  need a maintainer or contributor with a Mac.
+- Hardware and driver changes still need real hardware.
+- A full EdenOS build and boot on a Linux PC is **not yet proven**; do
+  not assume or claim that it works end-to-end on Linux.
 
 ## File header
 

@@ -28,7 +28,7 @@ run_host_tests() {
     echo "=== [host] AppKit tracking/sound/accessibility/workspace-config oracles ==="
     for _spec in \
         "appkit_nstrackingarea_test:23" \
-        "appkit_nssound_test:35" \
+        "appkit_nssound_test:37" \
         "appkit_nsaccessibilityelement_test:33" \
         "appkit_nsaccessibilitycustomaction_test:13" \
         "appkit_nsworkspaceopenconfiguration_test:23"; do
@@ -216,7 +216,7 @@ fi
 
 for _spec in \
                 "appkit_nstrackingarea_test:23" \
-        "appkit_nssound_test:35" \
+        "appkit_nssound_test:37" \
         "appkit_nsaccessibilityelement_test:33" \
         "appkit_nsaccessibilitycustomaction_test:13" \
         "appkit_nsworkspaceopenconfiguration_test:23"; do

@@ -29,6 +29,7 @@ extern void _objc_autoreleasePoolPrint(void);
 #import <AppKit/NSStoryboard.h>
 #import <AppKit/NSWindowController.h>
 #import <AppKit/NSViewController.h>
+#import <AppKit/NSPopover.h>
 #import <AppKit/NSScreen.h>
 #import <AppKit/NSColorPanel.h>
 #import <AppKit/NSDisplay.h>
@@ -577,6 +578,13 @@ static void _edenDispatchMenuActionToken(NSApplication *app, int token, SEL acti
     [pool release];
 }
 
+@class NSPopover;
+@interface NSPopover (EdenEventRouting)
++ (void)_edenDismissPopoversForEvent:(NSEvent *)event;
++ (void)_edenNoteFocusedWindow:(NSWindow *)window;
++ (NSWindow *)_edenActivePopoverWindow;
+@end
+
 @implementation NSApplication (EdenWinitCompat)
 static NSApplicationActivationPolicy sEdenActivationPolicy = NSApplicationActivationPolicyRegular;
 - (BOOL)setActivationPolicy:(NSApplicationActivationPolicy)policy {
@@ -670,16 +678,10 @@ static NSUInteger sEdenPresentationOptions = 0;
     if (own != nil) return own;
     return NSApp ? [NSApp effectiveAppearance] : [NSAppearance _systemAppearance];
 }
-- (void)setTabbingMode:(NSInteger)mode { (void)mode; }
-- (NSInteger)tabbingMode { return 0; }
-- (void)setTabbingIdentifier:(NSString *)ident { (void)ident; }
-- (NSString *)tabbingIdentifier { return @""; }
-- (NSArray *)tabbedWindows { return nil; }
 - (void)setTitlebarAppearsTransparent:(BOOL)flag { (void)flag; }
 - (BOOL)titlebarAppearsTransparent { return NO; }
 - (void)setTitleVisibility:(NSInteger)vis { (void)vis; }
 - (NSInteger)titleVisibility { return 0; }
-- (void)setStyleMask:(NSUInteger)styleMask { (void)styleMask; }
 - (void)setMovableByWindowBackground:(BOOL)flag { (void)flag; }
 - (BOOL)isMovableByWindowBackground { return NO; }
 - (void)setRestorable:(BOOL)flag { (void)flag; }
@@ -2890,6 +2892,10 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
     if ([chars length] > 0) {
     /* order is important here, views may want to handle the event before menu*/
 
+        NSWindow *popoverKey = [NSPopover _edenActivePopoverWindow];
+        if (popoverKey != nil && [popoverKey firstResponder] != popoverKey &&
+            [popoverKey performKeyEquivalent:event])
+            return YES;
         if([[self keyWindow] performKeyEquivalent:event])
             return YES;
         if([[self mainWindow] performKeyEquivalent:event])
@@ -3021,9 +3027,12 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
                                   object:self];
                 _isActive = YES;
             }
-            if ([target canBecomeKeyWindow])
+            Class popoverWindowClass = NSClassFromString(@"_EdenPopoverWindow");
+            BOOL isPopoverWindow = (popoverWindowClass != nil &&
+                                    [target isKindOfClass:popoverWindowClass]);
+            if (!isPopoverWindow && [target canBecomeKeyWindow])
                 [target becomeKeyWindow];
-            if ([target canBecomeMainWindow])
+            if (!isPopoverWindow && [target canBecomeMainWindow])
                 [target becomeMainWindow];
             [target displayIfNeeded];
             if (!wasActive) {
@@ -3056,6 +3065,10 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
    if([event type]==NSLeftMouseDown && [self _handleMenuBarMouseDown:event])
     return;
 
+   if([event type]==NSLeftMouseDown || [event type]==NSRightMouseDown ||
+      [event type]==NSOtherMouseDown || [event type]==NSKeyDown)
+    [NSPopover _edenDismissPopoversForEvent:event];
+
    if([event type]==NSLeftMouseDown){
     NSWindow *w=[event window];
     if(w!=nil && w!=_menuBarWindow){
@@ -3065,7 +3078,11 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
       _isActive = YES;
       [[NSNotificationCenter defaultCenter] postNotificationName:NSApplicationDidBecomeActiveNotification object:self];
      }
-     if([w canBecomeKeyWindow] && w!=[self keyWindow]){
+     Class popoverWindowClass = NSClassFromString(@"_EdenPopoverWindow");
+     BOOL isPopoverWindow = (popoverWindowClass != nil && [w isKindOfClass:popoverWindowClass]);
+     if(w==[self keyWindow] || isPopoverWindow || [w canBecomeKeyWindow])
+      [NSPopover _edenNoteFocusedWindow:w];
+     if(!isPopoverWindow && [w canBecomeKeyWindow] && w!=[self keyWindow]){
       [w makeKeyAndOrderFront:self];
      }
     }
@@ -3079,7 +3096,15 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
       return;
    }
 
-   [[event window] sendEvent:event];
+   NSWindow *targetWindow = [event window];
+   NSEventType eventType = [event type];
+   if (eventType == NSKeyDown || eventType == NSKeyUp || eventType == NSFlagsChanged) {
+    NSWindow *popoverKey = [NSPopover _edenActivePopoverWindow];
+    if (popoverKey != nil && [popoverKey firstResponder] != nil &&
+        [popoverKey firstResponder] != popoverKey)
+     targetWindow = popoverKey;
+   }
+   [targetWindow sendEvent:event];
 }
 
 // This method is used by NSWindow
@@ -3215,6 +3240,12 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
 -targetForAction:(SEL)action to:target from:sender {
   if (target == nil)
     {
+      NSWindow *popoverKey = [NSPopover _edenActivePopoverWindow];
+      if (popoverKey != nil) {
+        target = [self _searchForAction:action window:popoverKey];
+        if (target)
+          return target;
+      }
       target = [self _searchForAction:action window:[self keyWindow]];
       if (target)
         return target;
@@ -3471,71 +3502,66 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
 }
 
 -(void)beginSheet:(NSWindow *)sheet modalForWindow:(NSWindow *)window modalDelegate:modalDelegate didEndSelector:(SEL)didEndSelector contextInfo:(void *)contextInfo {
-    NSSheetContext *context=[NSSheetContext sheetContextWithSheet:sheet modalDelegate:modalDelegate didEndSelector:didEndSelector contextInfo:contextInfo frame:[sheet frame]];
-
-    if ([[NSUserDefaults standardUserDefaults] boolForKey: @"NSRunAllSheetsAsModalPanel"]) {
-        // Center the sheet on the window
+    if ([[NSUserDefaults standardUserDefaults] boolForKey:@"NSRunAllSheetsAsModalPanel"]) {
         NSPoint windowCenter = NSMakePoint(NSMidX([window frame]), NSMidY([window frame]));
         NSPoint sheetCenter = NSMakePoint(NSMidX([sheet frame]), NSMidY([sheet frame]));
         NSPoint origin = [sheet frame].origin;
         origin.x += windowCenter.x - sheetCenter.x;
         origin.y += windowCenter.y - sheetCenter.y;
         [sheet setFrameOrigin:origin];
-
-        [sheet _setSheetContext: context];
-        [sheet setLevel: NSModalPanelWindowLevel];
-        NSModalSession session = [self beginModalSessionForWindow: sheet];
-        [context setModalSession: session];
-        while([NSApp runModalSession:session] == NSRunContinuesResponse){
+        NSSheetContext *context = [NSSheetContext sheetContextWithSheet:sheet modalDelegate:modalDelegate didEndSelector:didEndSelector contextInfo:contextInfo frame:[sheet frame]];
+        [sheet _setSheetContext:context];
+        [sheet setLevel:NSModalPanelWindowLevel];
+        NSModalSession session = [self beginModalSessionForWindow:sheet];
+        [context setModalSession:session];
+        while ([NSApp runModalSession:session] == NSRunContinuesResponse) {
             [[NSRunLoop currentRunLoop] runMode:NSModalPanelRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
         }
         [self endModalSession:session];
-    } else {
-        [window _attachSheetContextOrderFrontAndAnimate:context];
+        return;
     }
+    if (sheet == nil || window == nil)
+        return;
+    [window beginSheet:sheet completionHandler:^(NSInteger returnCode) {
+        if (modalDelegate != nil && didEndSelector != NULL &&
+            [modalDelegate respondsToSelector:didEndSelector]) {
+            typedef void (*endfunction_t)(id, SEL, id, NSInteger, void *);
+            ((endfunction_t)[modalDelegate methodForSelector:didEndSelector])(
+                modalDelegate, didEndSelector, sheet, returnCode, contextInfo);
+        }
+    }];
 }
 
-typedef void (*endfunction_t)(id, SEL, id, NSInteger, void *);
 -(void)endSheet:(NSWindow *)sheet returnCode:(int)returnCode {
-
-    if ([[NSUserDefaults standardUserDefaults] boolForKey: @"NSRunAllSheetsAsModalPanel"]) {
-        NSSheetContext* context = [sheet _sheetContext];
-        NSModalSession session = [context modalSession];
-        [session stopModalWithCode: NSRunStoppedResponse];
-        IMP function=[[context modalDelegate] methodForSelector:[context didEndSelector]];
-
-        if(function!=NULL) {
-            ((endfunction_t)function)([context modalDelegate],[context didEndSelector],sheet,returnCode,[context contextInfo]);
-        }
-        [sheet _setSheetContext: nil];
-
-    } else {
-
-   int count=[_windows count];
-
-   while(--count>=0){
-    NSWindow       *check=[_windows objectAtIndex:count];
-    NSSheetContext *context=[check _sheetContext];
-    IMP             function;
-
-    if([context sheet]==sheet){
-     [[context retain] autorelease];
-
-     [check _detachSheetContextAnimateAndOrderOut];
-
-     function=[[context modalDelegate] methodForSelector:[context didEndSelector]];
-
-     if(function!=NULL)
-      ((endfunction_t)function)([context modalDelegate],[context didEndSelector],sheet,returnCode,[context contextInfo]);
-
-     return;
+    NSWindow *parent = [sheet sheetParent];
+    if (parent != nil) {
+        [parent endSheet:sheet returnCode:returnCode];
+        return;
     }
-   }
+    if ([[NSUserDefaults standardUserDefaults] boolForKey:@"NSRunAllSheetsAsModalPanel"]) {
+        NSSheetContext *context = [sheet _sheetContext];
+        NSModalSession session = [context modalSession];
+        [session stopModalWithCode:NSRunStoppedResponse];
+        typedef void (*endfunction_t)(id, SEL, id, NSInteger, void *);
+        IMP function = [[context modalDelegate] methodForSelector:[context didEndSelector]];
+        if (function != NULL) {
+            ((endfunction_t)function)([context modalDelegate], [context didEndSelector],
+                                      sheet, returnCode, [context contextInfo]);
+        }
+        [sheet _setSheetContext:nil];
+        return;
+    }
+    NSArray *windows = [NSArray arrayWithArray:_windows];
+    for (NSWindow *check in windows) {
+        if ([check attachedSheet] == sheet) {
+            [check endSheet:sheet returnCode:returnCode];
+            return;
+        }
     }
 }
 
 -(void)endSheet:(NSWindow *)sheet {
-   [self endSheet:sheet returnCode:0];
+   [self endSheet:sheet returnCode:-1000];
 }
 
 -(void)reportException:(NSException *)exception {
@@ -3823,7 +3849,11 @@ standardAboutPanel] retain];
    if(window == nil)
     return;
    os_unfair_lock_lock(&sWindowsLock);
-   [_windows removeObject:window];
+   /* Avoid removeObject:'s retain/release of the argument: NSWindow -dealloc
+    * reaches here for an object already deallocating. */
+   NSUInteger index = [_windows indexOfObjectIdenticalTo:window];
+   if(index != NSNotFound)
+    [_windows removeObjectAtIndex:index];
    os_unfair_lock_unlock(&sWindowsLock);
 }
 

@@ -48,6 +48,7 @@ extern int proc_name(int pid, void *buffer, uint32_t buffersize);
 #include "SLSpaceWire.h"
 #include "SLWireCheck.h"
 #include "SLRegionWire.h"
+#include "SLFocusPolicy.h"
 
 /* Structured unified logging (libsystem_trace -> /var/run/logd.sock) */
 typedef struct os_log_s *eden_os_log_t;
@@ -261,6 +262,7 @@ static int g_cursor_bh = 0;
 static int g_cursor_hx = 0;
 static int g_cursor_hy = 0;
 static uint32_t g_focused_wid = 0;
+static uint32_t g_key_wid = 0;
 /* P2-LIVE-63: deduplicated focus-change notifyd publisher.
  * Lock order is strictly g_focus_pub_lock -> g_wlock (never reverse). */
 static ca_focus_notify_state_t g_focus_notify_state;
@@ -1039,6 +1041,11 @@ static void wm_collect_switcher_apps_locked(void) {
     }
 }
 
+static void wm_note_focus_key_locked(struct swin *w) {
+    if (w != NULL && !sl_focus_order_is_helper(w->wid, g_key_wid, w->titled, w->level))
+        g_key_wid = w->wid;
+}
+
 static struct sconn *wm_commit_switcher_locked(int require_active) {
     if (require_active && !g_switcher.active)
         return NULL;
@@ -1067,6 +1074,7 @@ static struct sconn *wm_commit_switcher_locked(int require_active) {
     best->onscreen = 1;
     wm_raise_app_windows_locked(best);
     g_focused_wid = best->wid;
+    g_key_wid = best->wid;
     mark_focus_transition_locked(old_fwid, g_focused_wid);
     fprintf(stderr, "W7SKY wm cmd-tab commit wid=%u app=%s\n", best->wid,
             g_switcher_apps[g_switcher.selected]);
@@ -1123,8 +1131,10 @@ static void wm_toggle_zoom_locked(struct swin *w, uint32_t disp_w, uint32_t disp
     }
     w->resize_seq++;
     wm_raise_app_windows_locked(w);
-    if (!w->menubar_extra && w->level < 20)
+    if (!w->menubar_extra && w->level < 20 && wm_active_shield_locked() == NULL) {
         g_focused_wid = w->wid;
+        wm_note_focus_key_locked(w);
+    }
     fprintf(stderr, "W7SKY wm zoom wid=%u zoomed=%d rect=(%d,%d,%d,%d)\n", w->wid, w->zoomed, w->x,
             w->y, w->w, w->h);
 }
@@ -1443,21 +1453,35 @@ static void wm_recompute_focus_locked(void) {
         g_focused_wid = shield->wid;
         return;
     }
-    struct swin *best = NULL;
+    sl_focus_rank_t ranks[MAX_WIN];
+    int32_t mb_h = ca_render_server_get_menubar_height();
     for (int i = 0; i < MAX_WIN; i++) {
-        if (!g_wins[i].used || !g_wins[i].onscreen || g_wins[i].surface == NULL)
-            continue;
-        if (g_wins[i].menubar_extra || g_wins[i].level >= 20)
-            continue;
-        if (!g_wins[i].titled && g_wins[i].y <= 0 && g_wins[i].h > 0 &&
-            g_wins[i].h <= ca_render_server_get_menubar_height() + 4)
-            continue;
-        if (best == NULL || g_wins[i].level > best->level ||
-            (g_wins[i].level == best->level && g_wins[i].z_order > best->z_order)) {
-            best = &g_wins[i];
-        }
+        struct swin *w = &g_wins[i];
+        int eligible =
+            sl_focus_win_recompute_ok(w->used, w->onscreen, w->surface != NULL, w->menubar_extra,
+                                      w->level, w->titled, w->y, w->h, mb_h);
+        ranks[i].wid = w->wid;
+        ranks[i].level = w->level;
+        ranks[i].z_order = w->z_order;
+        ranks[i].eligible = (unsigned char)(eligible ? 1 : 0);
     }
-    g_focused_wid = (best != NULL) ? best->wid : 0;
+    g_focused_wid = sl_focus_pick_normal(ranks, MAX_WIN);
+}
+
+static void wm_apply_order_focus_locked(struct swin *s, uint32_t old_fwid) {
+    struct swin *shield = wm_active_shield_locked();
+    struct swin *kw = g_key_wid ? swin_find(g_key_wid) : NULL;
+    int key_usable =
+        kw != NULL &&
+        sl_focus_win_key_usable(kw->used, kw->onscreen, kw->surface != NULL, kw->menubar_extra,
+                                kw->level, kw->closed_by_wm, kw->minimized);
+    int helper_order = sl_focus_order_is_helper(s->wid, g_key_wid, s->titled, s->level);
+    sl_focus_plan_t plan = sl_focus_plan_order(old_fwid, shield != NULL ? shield->wid : 0u,
+                                               helper_order, g_key_wid, key_usable);
+    if (plan.action == SL_FOCUS_SET)
+        g_focused_wid = plan.focus_wid;
+    else if (plan.action == SL_FOCUS_RECOMPUTE)
+        wm_recompute_focus_locked();
 }
 
 static uint32_t rand32(void) {
@@ -2874,7 +2898,7 @@ static void handle_30242(mach_port_t reply_port, mach_msg_header_t *h, struct sc
     memcpy(&wid, (uint32_t *)h + 17, sizeof(wid));
     pthread_mutex_lock(&g_wlock);
     struct swin *s = swin_find(wid);
-    if (swin_conn_has_rights(s, conn) && w > 0 && ht > 0) {
+    if (s != NULL && w > 0 && ht > 0 && swin_conn_has_rights(s, conn)) {
         y = sls_clamp_win_y(y, w, ht, s->titled, s->menubar_extra, s->level);
         if (s->x != x || s->y != y || s->w != w || s->h != ht) {
             int32_t ox = s->x, oy = s->y, ow = s->w, oh = s->h;
@@ -2917,6 +2941,7 @@ static void handle_30010(mach_port_t reply_port, mach_msg_header_t *h, struct sc
         uint32_t old_fwid = g_focused_wid;
         if (place == 0 || place == 2) {
             /* kCGSOrderOut (macOS 0, legacy 2) */
+            int helper_close = sl_focus_close_is_helper(s->wid, g_key_wid, s->titled, s->level);
             if (s->onscreen && s->surface != NULL) {
                 mark_win_dirty_locked(s);
                 dirty = 1;
@@ -2929,7 +2954,28 @@ static void handle_30010(mach_port_t reply_port, mach_msg_header_t *h, struct sc
                 g_modal_grab_conn = NULL;
                 dismissed_grab_reason = CA_GRAB_DISMISS_WINDOW_CLOSED;
             }
-            wm_recompute_focus_locked();
+            if (helper_close) {
+                struct swin *kw = g_key_wid ? swin_find(g_key_wid) : NULL;
+                struct swin *ofw = old_fwid ? swin_find(old_fwid) : NULL;
+                struct swin *shield = wm_active_shield_locked();
+                int kw_usable = kw != NULL && kw->conn == s->conn &&
+                                sl_focus_win_key_usable(kw->used, kw->onscreen, kw->surface != NULL,
+                                                        kw->menubar_extra, kw->level,
+                                                        kw->closed_by_wm, kw->minimized);
+                sl_focus_plan_t plan = sl_focus_plan_helper_close(
+                    old_fwid, s->wid, (sl_focus_owner_t)(uintptr_t)s->conn,
+                    ofw != NULL ? (sl_focus_owner_t)(uintptr_t)ofw->conn : 0,
+                    shield != NULL ? shield->wid : 0u, g_key_wid,
+                    kw != NULL ? (sl_focus_owner_t)(uintptr_t)kw->conn : 0, kw_usable);
+                if (plan.action == SL_FOCUS_SET)
+                    g_focused_wid = plan.focus_wid;
+                else if (plan.action == SL_FOCUS_RECOMPUTE)
+                    wm_recompute_focus_locked();
+            } else {
+                wm_recompute_focus_locked();
+                if (g_key_wid == s->wid)
+                    g_key_wid = g_focused_wid;
+            }
             mark_focus_transition_locked(old_fwid, g_focused_wid);
             if (old_fwid != g_focused_wid)
                 dirty = 1;
@@ -2962,7 +3008,7 @@ static void handle_30010(mach_port_t reply_port, mach_msg_header_t *h, struct sc
                     if (dismissed_grab_wid != 0u)
                         dismissed_grab_reason = CA_GRAB_DISMISS_SHIELD;
                 }
-                wm_recompute_focus_locked();
+                wm_apply_order_focus_locked(s, old_fwid);
                 if (s->surface != NULL) {
                     mark_win_dirty_locked(s);
                     dirty = 1;
@@ -2996,7 +3042,7 @@ static void handle_30010(mach_port_t reply_port, mach_msg_header_t *h, struct sc
                     }
                     s->z_order = 1;
                 }
-                wm_recompute_focus_locked();
+                wm_apply_order_focus_locked(s, old_fwid);
                 if (s->surface != NULL) {
                     mark_win_dirty_locked(s);
                     dirty = 1;
@@ -3255,6 +3301,8 @@ static void handle_30005(mach_port_t reply_port, mach_msg_header_t *h, struct sc
             if (old_fwid != g_focused_wid)
                 dirty = 1;
         }
+        if (g_key_wid == wid)
+            g_key_wid = g_focused_wid;
     }
     wm_winlist_snapshot_locked(&wl_after);
     int pub_focus = sls_focus_notify_needed_locked();
@@ -4337,6 +4385,7 @@ static void handle_win_activate(mach_port_t reply_port, mach_msg_header_t *h) {
             s->closed_by_wm = 0;
             wm_raise_app_windows_locked(s);
             g_focused_wid = s->wid;
+            g_key_wid = s->wid;
             mark_focus_transition_locked(old_fwid, g_focused_wid);
             dirty = 1;
             target_conn = s->conn;
@@ -4452,12 +4501,37 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h, s
             rep.status = 1000;
             break;
         }
+        if (wm_active_shield_locked() != NULL && s->level < CA_SHIELDING_WINDOW_LEVEL) {
+            g_shield_blocked_events++;
+            break;
+        }
         s->minimized = 0;
         s->onscreen = 1;
         wm_raise_app_windows_locked(s);
         g_focused_wid = s->wid;
+        g_key_wid = s->wid;
         dirty = 1;
         wake_conn = s->conn;
+        break;
+    case CA_WM_ACT_SET_KEY:
+        if (s == NULL) {
+            rep.status = 1000;
+            break;
+        }
+        if (s->onscreen && !s->closed_by_wm && !s->minimized && !s->menubar_extra &&
+            s->level < 20) {
+            struct swin *shield = wm_active_shield_locked();
+            sl_focus_plan_t plan =
+                sl_focus_plan_set_key(old_fwid, shield != NULL ? shield->wid : 0u, s->wid, 1);
+            if (plan.record_key)
+                g_key_wid = plan.key_wid;
+            if (plan.action == SL_FOCUS_SET && g_focused_wid != plan.focus_wid) {
+                g_focused_wid = plan.focus_wid;
+                mark_focus_transition_locked(old_fwid, g_focused_wid);
+                dirty = 1;
+            }
+            wake_conn = s->conn;
+        }
         break;
     case CA_WM_ACT_SET_APP_MENU:
         if (s != NULL && s->conn != NULL) {
@@ -5242,6 +5316,8 @@ static void *cleanup_thread_main(void *arg) {
             wm_clear_window_pointer_state_locked(g_wins[i].wid);
             if (g_focused_wid == g_wins[i].wid)
                 g_focused_wid = 0;
+            if (g_key_wid == g_wins[i].wid)
+                g_key_wid = 0;
             g_wins[i].port = MACH_PORT_NULL;
             g_wins[i].used = 0;
             freed++;
@@ -5808,7 +5884,9 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
                         g_ctl_part = part;
                         suppress_delivery = 1;
                     } else if (part >= WM_PART_RESIZE_L) {
-                        if (!hit->menubar_extra && hit->level < 20) {
+                        if (!hit->menubar_extra && hit->level < 20 &&
+                            wm_active_shield_locked() == NULL) {
+                            wm_note_focus_key_locked(hit);
                             if (hit->wid != g_focused_wid) {
                                 wm_raise_app_windows_locked(hit);
                                 g_focused_wid = hit->wid;
@@ -5836,7 +5914,9 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
                         fprintf(stderr, "W7SKY wm resize-start wid=%u part=%d rect=(%d,%d,%d,%d)\n",
                                 hit->wid, part, hit->x, hit->y, hit->w, hit->h);
                     } else if (part == WM_PART_TITLEBAR) {
-                        if (!hit->menubar_extra && hit->level < 20) {
+                        if (!hit->menubar_extra && hit->level < 20 &&
+                            wm_active_shield_locked() == NULL) {
+                            wm_note_focus_key_locked(hit);
                             if (hit->wid != g_focused_wid) {
                                 wm_raise_app_windows_locked(hit);
                                 g_focused_wid = hit->wid;
@@ -5863,7 +5943,9 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
                         g_grab_wid = hit->wid;
                         g_grab_conn = hit->conn;
                         /* P2-LIVE-39: fresh left_down body click always raises/focuses hit. */
-                        if (!hit->menubar_extra && hit->level < 20) {
+                        if (!hit->menubar_extra && hit->level < 20 &&
+                            wm_active_shield_locked() == NULL) {
+                            wm_note_focus_key_locked(hit);
                             if (hit->wid != g_focused_wid) {
                                 wm_raise_app_windows_locked(hit);
                                 g_focused_wid = hit->wid;
@@ -6468,6 +6550,7 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
                         uint32_t old_fw = g_focused_wid;
                         next_w->z_order = ++g_next_z;
                         g_focused_wid = next_w->wid;
+                        wm_note_focus_key_locked(next_w);
                         mark_win_dirty_locked(next_w);
                         mark_focus_transition_locked(old_fw, g_focused_wid);
                         wake_conn = next_w->conn;

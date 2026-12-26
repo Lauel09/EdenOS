@@ -648,7 +648,9 @@ static void *_edenDragEventThreadMain(void *arg) {
 
 - (id)init {
     if ((self = [super init])) {
-        _registeredWindows = [NSMutableSet new];
+        _registeredWindows =
+            [[NSHashTable hashTableWithOptions:(NSHashTableWeakMemory |
+                                                NSHashTableObjectPointerPersonality)] retain];
         pthread_mutex_init(&_lock, NULL);
         _dragRecvPort = MACH_PORT_NULL;
         _dragThreadStarted = NO;

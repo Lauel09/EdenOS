@@ -91,10 +91,13 @@ grep -q 'SLSSetWindowShadowAndRimParameters(g_cid, g_tip_wid, 10.0, 0.28, 0, 3, 
 grep -q 'g_cid, g_pill_wid, is_classic ? 10.0 : 18.0,' "$DOCK"
 grep -q 'SLSSetWindowShadowAndRimParameters(g_cid, g_ctx_wid, 14.0, 0.32, 0, 5, 1);' "$DOCK"
 grep -q 'SLSSetWindowShadowAndRimParameters(g_cid, g_stack_wid, 18.0, 0.36, 0, 6, 1);' "$DOCK"
-grep -q 'SLSSetWindowShadowAndRimParameters(g_cid, g_pop_wid, 18.0, 0.42, 0, 8, 0);' "$SUI"
-grep -q 'SLSSetWindowShadowAndRimParameters(g_cid, g_menu_wid, 16.0, 0.38, 0, 6, 0);' "$SUI"
-grep -q 'SLSSetWindowShadowAndRimParameters(g_cid, g_submenu_wid, 16.0, 0.38, 0, 6, 0);' "$SUI"
-if grep -qE '(10\.0 \* sc, 0\.28|14\.0 \* sc, 0\.32|18\.0 \* sc_mat, 0\.36|is_classic \? 10\.0 : 18\.0\) \* sc|18\.0 \* sf, 0\.42|16\.0 \* sf, 0\.38|8 \* g_scale_i, 0\)|6 \* g_scale_i, 0\))' "$DOCK" "$SUI"; then
+grep -q 'SLSSetWindowShadowAndRimParameters(g_sui.cid, g_menu_wid, 16.0, 0.38, 0, 6, 0);' "$SUI"
+grep -q 'SLSSetWindowShadowAndRimParameters(g_sui.cid, g_submenu_wid, 16.0, 0.38, 0, 6, 0);' "$SUI"
+# HarmonyShellUI popovers/sheets pass points through the point-named callback.
+HSUI="$ROOT/CoreServices/HarmonyShellUI/HSUISurfaceWindow.m"
+grep -q 'setShadowAndRim(win->ops.ctx, win->wid, stdDevPt, density, 0,' "$HSUI"
+grep -q 'SLSSetWindowShadowAndRimParameters(cid, (CGSWindowID)wid, (CGFloat)stdDevPt,' "$HSUI"
+if grep -qE '(10\.0 \* sc, 0\.28|14\.0 \* sc, 0\.32|18\.0 \* sc_mat, 0\.36|is_classic \? 10\.0 : 18\.0\) \* sc|18\.0 \* sf, 0\.42|16\.0 \* sf, 0\.38|8 \* g_scale_i, 0\)|6 \* g_scale_i, 0\)|stdDevPt \*|offsetYPt \*)' "$DOCK" "$SUI" "$HSUI"; then
     echo "FAIL shadow_units_test: shadow caller still multiplies points by backing scale" >&2
     exit 1
 fi

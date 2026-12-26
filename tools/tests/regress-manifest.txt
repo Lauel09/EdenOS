@@ -41,6 +41,7 @@ tier0 | APPKIT-2-text-alternatives | host | sh tools/tests/HB-APPKIT-2-text-alte
 tier0 | APPKIT-2-dictionary-key-value-pair | host | sh tools/tests/HB-APPKIT-2-dictionary-key-value-pair-gate.sh --host-only
 tier0 | APPKIT-2-collection-image-movie | host | sh tools/tests/HB-APPKIT-2-collection-image-movie-gate.sh --host-only
 tier0 | APPKIT-2-page-tab-window | host | sh tools/tests/HB-APPKIT-2-page-tab-window-gate.sh --host-only
+tier0 | APPKIT-2-panels-sheets-tabbing | host | sh tools/tests/HB-APPKIT-2-panels-sheets-tabbing-gate.sh --host-only
 tier0 | APPKIT-2-sharing-speech-color | host | sh tools/tests/HB-APPKIT-2-sharing-speech-color-gate.sh --host-only
 tier0 | APPKIT-2-text-content | host | sh tools/tests/HB-APPKIT-2-text-content-gate.sh --host-only
 tier0 | APPKIT-2-text-layout | host | sh tools/tests/HB-APPKIT-2-text-layout-gate.sh --host-only
@@ -275,7 +276,7 @@ tier1 | P1-LIVE-62-virtio-scroll-e2e | arm64 | sh tools/tests/HB-P1-LIVE-62-virt
 tier1 | P2-LIVE-63-cfprefsd-leak | arm64 | sh tools/tests/HB-P2-LIVE-63-cfprefsd-leak-gate.sh --arch {ARCH}
 tier1 | P1-LIVE-60-61-appkit | arm64 | sh tools/tests/HB-P1-LIVE-60-61-appkit-gate.sh --arch {ARCH}
 tier1 | P1-LIVE-60-classic | arm64 | sh tools/tests/HB-P1-LIVE-60-classic-gate.sh --arch {ARCH}
-tier0 | UNIT-SUI-UNLOCK-STRIP-P2-LIVE-29 | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/systemuiserver/p2_live29_unlock_strip_test.c -- -ICoreServices/SystemUIServer -std=c11
+tier0 | UNIT-SUI-UNLOCK-STRIP-P2-LIVE-29 | host | sh tools/tests/HB-P2-LIVE-29-unlock-strip-gate.sh --unit-only
 tier1 | P2-LIVE-29-unlock-strip | arm64 | sh tools/tests/HB-P2-LIVE-29-unlock-strip-gate.sh --arch {ARCH}
 tier1 | APP-VLC-8-video-frames | arm64 | sh tools/tests/HB-APP-vlc-8-video-frames-gate.sh --arch {ARCH}
 tier1 | APP-SUBLIME-TEXT-8 | arm64 | sh tools/tests/HB-APP-sublime-text-8-gate.sh --arch {ARCH}
@@ -351,6 +352,7 @@ tier1 | APPKIT-2-text-alternatives | arm64 | sh tools/tests/HB-APPKIT-2-text-alt
 tier1 | APPKIT-2-dictionary-key-value-pair | arm64 | sh tools/tests/HB-APPKIT-2-dictionary-key-value-pair-gate.sh --arch {ARCH}
 tier1 | APPKIT-2-collection-image-movie | arm64 | sh tools/tests/HB-APPKIT-2-collection-image-movie-gate.sh --arch {ARCH}
 tier1 | APPKIT-2-page-tab-window | arm64 | sh tools/tests/HB-APPKIT-2-page-tab-window-gate.sh --arch {ARCH}
+tier1 | APPKIT-2-panels-sheets-tabbing | arm64 | sh tools/tests/HB-APPKIT-2-panels-sheets-tabbing-gate.sh --arch {ARCH}
 tier1 | APPKIT-2-sharing-speech-color | arm64 | sh tools/tests/HB-APPKIT-2-sharing-speech-color-gate.sh --arch {ARCH}
 tier1 | APPKIT-2-text-content | arm64 | sh tools/tests/HB-APPKIT-2-text-content-gate.sh --arch {ARCH}
 tier1 | APPKIT-2-text-layout | arm64 | sh tools/tests/HB-APPKIT-2-text-layout-gate.sh --arch {ARCH}
@@ -417,3 +419,4 @@ tier0 | UNIT-SKYLIGHT-NOTIFY-TOPICS | host | sh tools/fleet/verify-code.sh --asa
 tier0 | UNIT-SKYLIGHT-SHIELD-STATE | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/shield_state_notify_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11
 tier0 | UNIT-SKYLIGHT-WIN-INFO-OWNER | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/win_info_owner_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11
 tier0 | UNIT-COREWLAN-IPC-TIMEOUT | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/corewlan/corewlan_ipc_timeout_test.c -- -IFrameworks/CoreWLAN -std=c11 -lpthread
+tier0 | UNIT-SYSTEMUISERVER | host | sh tools/tests/unittests/systemuiserver/sui_unit_gate.sh

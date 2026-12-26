@@ -27,6 +27,24 @@ extern "C" {
  */
 #define HSUI_OVERLAY_OPENED_TOPIC "org.edenos.harmony.overlayOpened"
 
+/**
+ * SkyLightServer modal input-grab dismissal topic. Its 64-bit state packs
+ * ((uint64_t)reason << 32) | (uint64_t)windowId.
+ */
+#define HSUI_INPUT_GRAB_DISMISSED_TOPIC "org.edenos.skylight.inputGrabDismissed"
+
+/* Modal input-grab flags matching SkyLight.h (kSLSInputGrab*). */
+#define HSUI_INPUT_GRAB_DEFAULT 0u
+#define HSUI_INPUT_GRAB_WINDOW_ONLY (1u << 0)
+
+/* Modal input-grab dismissal reasons matching SkyLight.h (kSLSGrabDismiss*). */
+#define HSUI_GRAB_DISMISS_OUTSIDE_CLICK 1u
+#define HSUI_GRAB_DISMISS_SHIELD 2u
+#define HSUI_GRAB_DISMISS_OWNER_EXIT 3u
+#define HSUI_GRAB_DISMISS_WINDOW_CLOSED 4u
+#define HSUI_GRAB_DISMISS_REPLACED 5u
+#define HSUI_GRAB_DISMISS_SESSION_RESET 6u
+
 typedef enum HSUIOverlayDismissReason {
     HSUI_OVERLAY_DISMISS_MANUAL = 0,
     HSUI_OVERLAY_DISMISS_REPLACED_LOCAL = 1,
@@ -82,6 +100,10 @@ typedef struct HSUIOverlayTransport {
     uint32_t (*getState)(void *context, int token, uint64_t *outState);
     uint32_t (*postTopic)(void *context, const char *topic);
     pid_t (*getPid)(void *context);
+    /* Optional modal input-grab hooks (wired to SLSAcquireInputGrab /
+     * SLSReleaseInputGrab in HSUIOverlayTransportDefault()). */
+    bool (*acquireInputGrab)(void *context, uint32_t windowId, uint32_t grabFlags);
+    void (*releaseInputGrab)(void *context, uint32_t windowId);
 } HSUIOverlayTransport;
 
 typedef struct HSUIOverlayCoordinatorConfig {
@@ -108,6 +130,15 @@ typedef struct HSUIOverlayCoordinatorConfig {
      * shield-state topic lands; NEVER pass "org.edenos.loginwindow.lockScreen".
      */
     const char *shieldStateTopic;
+
+    /**
+     * Optional SkyLight modal input-grab dismissal topic carrying
+     * ((reason << 32) | wid) via notify_get_state(), e.g.
+     * HSUI_INPUT_GRAB_DISMISSED_TOPIC. When non-NULL, compositor dismissal of
+     * the grabbed window automatically dismisses the active overlay on
+     * callbackQueue.
+     */
+    const char *inputGrabDismissedTopic;
 
     /**
      * Optional callback invoked on callbackQueue when lock state transitions.
@@ -167,6 +198,20 @@ void HSUIOverlayCoordinatorUpdateRect(HSUIOverlayCoordinator *coord, uint64_t ov
                                       CGRect screenRectPt);
 
 /**
+ * Acquires a SkyLight modal input grab for the active overlay's window.
+ * Call after showing the window so outside clicks are swallowed by
+ * SkyLightServer without reaching windows underneath.
+ *
+ * Pass HSUI_INPUT_GRAB_DEFAULT (0) for multi-window shell hosts whose own
+ * strip/submenu windows stay inside the grab, or HSUI_INPUT_GRAB_WINDOW_ONLY
+ * (1 << 0) for an app popup that must dismiss on clicks in its own main window.
+ * The coordinator automatically releases the grab when the overlay is
+ * dismissed, replaced, locked, or destroyed.
+ */
+bool HSUIOverlayCoordinatorAcquireInputGrab(HSUIOverlayCoordinator *coord, uint64_t overlayId,
+                                            uint32_t windowId, uint32_t grabFlags);
+
+/**
  * Dismisses the active overlay manually with HSUI_OVERLAY_DISMISS_MANUAL.
  * Pass overlayId == 0 to dismiss whichever overlay is active, or a specific
  * overlayId to dismiss only if it is still the active overlay.
@@ -186,9 +231,9 @@ bool HSUIOverlayCoordinatorHandleEscape(HSUIOverlayCoordinator *coord);
  * overlay with HSUI_OVERLAY_DISMISS_OUTSIDE_CLICK and returns true. Returns
  * false if no overlay is active or the click landed inside the overlay.
  *
- * Open limitation: HarmonyShellUI can only report and dismiss on outside
- * clicks. Click events outside the overlay still reach the application window
- * underneath until the compositor input-grab hook lands in SkyLightServer.
+ * When a modal input grab is acquired via HSUIOverlayCoordinatorAcquireInputGrab
+ * and inputGrabDismissedTopic is configured, SkyLightServer swallows outside
+ * clicks before they reach windows underneath and posts the dismissal topic.
  */
 bool HSUIOverlayCoordinatorHandleOutsideClick(HSUIOverlayCoordinator *coord, CGPoint screenPointPt);
 

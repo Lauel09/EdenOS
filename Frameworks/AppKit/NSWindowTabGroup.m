@@ -1,6 +1,31 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* NSWindowTabGroup implementation. */
 #import "NSWindowTabGroup.h"
+#import "NSWindow.h"
+#import <objc/runtime.h>
+
+static char kEdenWindowTabGroupAssociationKey;
+
+NSWindowTabGroup *_edenWindowGetTabGroup(NSWindow *window) {
+    return objc_getAssociatedObject(window, &kEdenWindowTabGroupAssociationKey);
+}
+
+void _edenWindowSetTabGroup(NSWindow *window, NSWindowTabGroup *group) {
+    objc_setAssociatedObject(window, &kEdenWindowTabGroupAssociationKey, group,
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+static void _edenRefreshTabWindow(NSWindow *window) {
+    NSView *frameView = [[window contentView] superview];
+    if ([frameView respondsToSelector:@selector(_edenApplyTabInset)])
+        [frameView performSelector:@selector(_edenApplyTabInset)];
+    [frameView setNeedsDisplay:YES];
+}
+
+@interface NSWindowTabGroup (EdenPrivate)
+- (void)_edenWindowWillClose:(NSNotification *)note;
+- (void)_edenRefreshAll;
+@end
 
 @implementation NSWindowTabGroup {
     NSString *_identifier;
@@ -32,6 +57,11 @@
 }
 
 - (void)dealloc {
+    for (NSWindow *window in _windows) {
+        [[NSNotificationCenter defaultCenter] removeObserver:self
+                                                        name:NSWindowWillCloseNotification
+                                                      object:window];
+    }
     [_identifier release];
     [_windows release];
     [super dealloc];
@@ -56,8 +86,20 @@
 }
 
 - (void)setSelectedWindow:(NSWindow *)window {
-    if (window == nil || [_windows containsObject:window])
-        _selectedWindow = window;
+    if (window != nil && ![_windows containsObject:window])
+        return;
+    if (window == _selectedWindow)
+        return;
+    NSWindow *old = _selectedWindow;
+    _selectedWindow = window;
+    if (old != nil && window != nil) {
+        [window setFrame:[old frame] display:NO];
+        [old orderOut:nil];
+        [window makeKeyAndOrderFront:nil];
+    } else if (window != nil) {
+        [window makeKeyAndOrderFront:nil];
+    }
+    [self _edenRefreshAll];
 }
 
 - (BOOL)isTabBarEnabled {
@@ -66,6 +108,7 @@
 
 - (void)setTabBarEnabled:(BOOL)enabled {
     _tabBarEnabled = enabled;
+    [self _edenRefreshAll];
 }
 
 - (BOOL)shouldShowTabBarWithOneItem {
@@ -74,6 +117,7 @@
 
 - (void)setShouldShowTabBarWithOneItem:(BOOL)flag {
     _shouldShowTabBarWithOneItem = flag;
+    [self _edenRefreshAll];
 }
 
 - (BOOL)isOverviewVisible {
@@ -82,6 +126,7 @@
 
 - (void)setOverviewVisible:(BOOL)visible {
     _overviewVisible = visible;
+    [self _edenRefreshAll];
 }
 
 - (BOOL)allowsDraggingTabs {
@@ -102,8 +147,15 @@
 
 - (BOOL)isTabBarVisible {
     return _tabBarEnabled &&
-           (_windows.count > 1 ||
-            (_windows.count == 1 && _shouldShowTabBarWithOneItem));
+           ([_windows count] > 1 ||
+            ([_windows count] == 1 && _shouldShowTabBarWithOneItem));
+}
+
+- (void)_edenRefreshAll {
+    NSArray *snapshot = [_windows copy];
+    for (NSWindow *window in snapshot)
+        _edenRefreshTabWindow(window);
+    [snapshot release];
 }
 
 - (void)addWindow:(NSWindow *)window {
@@ -113,28 +165,59 @@
 - (void)insertWindow:(NSWindow *)window atIndex:(NSInteger)index {
     if (window == nil || [_windows containsObject:window])
         return;
+    NSWindowTabGroup *other = _edenWindowGetTabGroup(window);
+    if (other != nil && other != self)
+        [other removeWindow:window];
     if (index < 0)
         index = 0;
     if (index > (NSInteger)_windows.count)
         index = (NSInteger)_windows.count;
     [_windows insertObject:window atIndex:(NSUInteger)index];
-    if (_selectedWindow == nil)
+    _edenWindowSetTabGroup(window, self);
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(_edenWindowWillClose:)
+                                                 name:NSWindowWillCloseNotification
+                                               object:window];
+    if (_selectedWindow == nil) {
         _selectedWindow = window;
+    } else if (window != _selectedWindow) {
+        [window setFrame:[_selectedWindow frame] display:NO];
+        [window orderOut:nil];
+    }
+    [self _edenRefreshAll];
 }
 
 - (void)removeWindow:(NSWindow *)window {
     NSUInteger index = [_windows indexOfObject:window];
     if (index == NSNotFound)
         return;
+    [self retain];
+    [window retain];
+    [[NSNotificationCenter defaultCenter] removeObserver:self
+                                                    name:NSWindowWillCloseNotification
+                                                  object:window];
     [_windows removeObjectAtIndex:index];
+    if (_edenWindowGetTabGroup(window) == self)
+        _edenWindowSetTabGroup(window, nil);
     if (_selectedWindow == window) {
-        if (_windows.count == 0)
+        if ([_windows count] == 0) {
             _selectedWindow = nil;
-        else {
-            NSUInteger next = MIN(index, _windows.count - 1);
+        } else {
+            NSUInteger next = MIN(index, [_windows count] - 1);
             _selectedWindow = [_windows objectAtIndex:next];
+            [_selectedWindow setFrame:[window frame] display:NO];
+            [_selectedWindow makeKeyAndOrderFront:nil];
         }
     }
+    _edenRefreshTabWindow(window);
+    [self _edenRefreshAll];
+    [window release];
+    [self release];
+}
+
+- (void)_edenWindowWillClose:(NSNotification *)note {
+    NSWindow *window = [note object];
+    [self removeWindow:window];
 }
 
 @end

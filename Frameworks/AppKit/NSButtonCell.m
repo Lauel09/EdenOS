@@ -912,6 +912,23 @@ static void drawRoundedBezel(CGContextRef context,CGRect frame){
    frame.origin.x += adjustment.origin.x;
    frame.origin.y += adjustment.origin.y;
 
+   if (_bezelStyle == NSHelpButtonBezelStyle) {
+      CGFloat side = MIN(frame.size.width, frame.size.height);
+      NSRect circle = NSMakeRect(floor(NSMidX(frame) - side * 0.5) + 0.5,
+                                 floor(NSMidY(frame) - side * 0.5) + 0.5,
+                                 side - 1.0, side - 1.0);
+      BOOL dark = _edenButtonCellAppearanceIsDark();
+      NSBezierPath *path = [NSBezierPath bezierPathWithOvalInRect:circle];
+      [(dark ? [NSColor colorWithCalibratedWhite:1.0 alpha:0.10]
+             : [NSColor colorWithCalibratedWhite:0.0 alpha:0.05]) setFill];
+      [path fill];
+      [(dark ? [NSColor colorWithCalibratedWhite:1.0 alpha:0.30]
+             : [NSColor colorWithCalibratedWhite:0.0 alpha:0.26]) setStroke];
+      [path setLineWidth:1.0];
+      [path stroke];
+      return;
+   }
+
    switch(_bezelStyle){
 
     case NSDisclosureBezelStyle:
@@ -1193,6 +1210,25 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize,NSSize frameSize,NSIma
    frame.size.height -= adjustment.size.height;
    frame.origin.x += adjustment.origin.x;
    frame.origin.y += adjustment.origin.y;
+
+   if (_bezelStyle == NSHelpButtonBezelStyle) {
+      CGFloat side = MIN(frame.size.width, frame.size.height);
+      NSFont *glyphFont = [NSFont boldSystemFontOfSize:MAX(12.0, round(side * 0.70))];
+      NSMutableParagraphStyle *ps = [[NSMutableParagraphStyle alloc] init];
+      [ps setAlignment:NSCenterTextAlignment];
+      NSDictionary *attrs = [NSDictionary dictionaryWithObjectsAndKeys:
+          glyphFont, NSFontAttributeName,
+          [NSColor controlTextColor], NSForegroundColorAttributeName,
+          ps, NSParagraphStyleAttributeName, nil];
+      NSAttributedString *mark = [[NSAttributedString alloc] initWithString:@"?" attributes:attrs];
+      NSSize markSize = [mark size];
+      NSRect markRect = NSMakeRect(NSMidX(frame) - markSize.width * 0.5,
+                                   NSMidY(frame) - markSize.height * 0.5,
+                                   markSize.width, markSize.height);
+      [mark _clipAndDrawInRect:markRect];
+      [ps release];
+      return;
+   }
 
    if(_bezelStyle==NSDisclosureBezelStyle)
     ;

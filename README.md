@@ -1,7 +1,14 @@
 # EdenOS
 
-![EdenOS desktop mockup](Docs/assets/desktop-mockup.jpeg)
-*Design mockup of the Harmony desktop.*
+![EdenOS desktop with System Settings open](Docs/assets/desktop-screenshot.png)
+*The Harmony desktop running on EdenOS (development build).*
+
+<p>
+  <img src="Docs/assets/menu-popovers-light.png" width="49%" alt="Sound, Wi-Fi, Date and Time, and Appearance popovers in light mode">
+  <img src="Docs/assets/menu-popovers-dark.png" width="49%" alt="Sound, Wi-Fi, Date and Time, and Appearance popovers in dark mode">
+</p>
+
+*New menu bar popovers in light and dark mode (in development, rendered with sample data).*
 
 EdenOS is an open-source desktop operating system built on Apple's XNU kernel.
 Its goal is to run unmodified Mac apps, on `arm64` and `x86_64`, without the

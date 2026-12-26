@@ -1083,3 +1083,311 @@ incrementally as their gates and missing AppKit semantics land.
   `67a91ee96d5b1bcb915a628066415a9392c12711cc2f9cf7fa5503b4d0c0a836`;
   desktop `HB-GUI-interact-gate.sh --arch arm64 --build-only` PASS, log
   `../build/evidence/slice-12-gui-build-only-arm64.log`.
+
+## Control-gallery review fix round (slice 12/11, commit `608d4d66b`)
+
+- Host macOS 26 probe under the default SDK (no SDK 15 host probe) re-measured
+  every review item; the left-aligned 32 pt title bar from `199ae9bb5` was kept.
+- `NSTextFieldCell`: bezeled height `ceil(text height) + 8` with empty heights
+  24/22/20/24 (regular/small/mini/large); host 13pt=24, 11pt=22, 9pt=19, 36pt=51,
+  3 lines=56. Width rounded/floored +12 with empty width 12 (Inter delta <=1 pt).
+- `NSPopUpButtonCell`: widest item width + 45/38/31/56 pt (pulls-down first item
+  +2/+1), heights 24/20/16/28. Host Alpha 80/73/66/91, widest unselected
+  117x24; guest within 1 pt.
+- `NSProgressIndicator`: spinner intrinsic and fitting 32/16/10/32 (regular/
+  small/mini/large); bar intrinsic `-1 x` 20/12/12/20 and fitting `0 x`
+  20/12/12/20.
+- `NSSearchFieldCell`: empty widths 94/84/79/100, heights 24/20/16/28; text
+  width floor + 51.5/41/36.5/57.5 pt. Host Find 78/67/63/84; guest within 1 pt.
+- Large control size (`NSControlSizeLarge = 3`): push 47x28, pop-up 91x28,
+  search 100x28, checkbox 18x18, segmented 160x28, font 13.
+- `NSButtonCell`: per-bezel-style host metrics for styles 0-15 (5=13x13,
+  6=29x22, 7=27x24, 8=31x25, 10=25x22, 11=35x23, 14=24x24, 15=25x18; empty
+  variants; styles 2-4 mini title 30x13); checkbox/radio empty title has no 6 pt
+  gap (16/14/12/18 box) and title gap is 6 regular/large, 4 small/mini.
+- Gallery probe now prints 237 runtime metrics covering all four control sizes,
+  empty/short/long text, 36 pt font, multi-line, long unselected pop-up items and
+  every bezel style 0-15 with OK/empty titles, compared to host probe output at
+  runtime; gate tolerance 1.0 pt for Inter-vs-SF font widths.
+- Per-region baseline limits in `tools/tests/apitests/appkit/
+  control_gallery_region_limits.conf` (diff pixels / mean / worst channel) from
+  `199ae9bb5`: titlebar 10240/17.443/255, segmented 4300/19.001/171, text_field
+  3068/11.910/232, popup 2238/29.586/226, search 2200/20.762/232, push_default
+  2046/88.678/220, push_normal 2046/20.680/148, disabled_push 2046/17.911/107,
+  progress 1354/55.713/230, checkbox_off 1243/20.654/217, slider 1225/8.586/234,
+  switch_on 978/63.402/243, switch_off 975/9.218/96, checkbox_on 618/17.372/230,
+  radio_on 584/30.223/230, radio_off 452/15.141/217. Intended Harmony styling
+  differences: `push_default` (accent vs host grayscale), `switch_on` (accent
+  track), `progress` (accent bar/track drawn offscreen where host leaves the
+  bar undrawn), plus Harmony palette/Inter typography/rounded plates. Negative
+  check with titlebar diff limit 10239 fails `FAIL diff>10239`.
+- Evidence: host `../build/evidence/slice-12-fix-host.log`; arm64
+  `../build/evidence/slice-12-fix-arm64.log` `APPKIT-2-CONTROL-GALLERY-GATE-
+  ALL-PASS`, 0 metric failures, `CONTROL-GALLERY-DIFF FAILS=0`, guest
+  `FAILS=0`, `diag_reports=0`, AppKit SHA-256
+  `d6192a532df27ff929098b47c5963d84e3c0dc23b1fbb4f018560540aee1a478`;
+  `verify-code.sh --git-diff` ALL PASS (13 files); desktop `--build-only` PASS;
+  shared sysroot AppKit unchanged
+  `67a91ee96d5b1bcb915a628066415a9392c12711cc2f9cf7fa5503b4d0c0a836`.
+
+## Slice 11 panels, popovers, sheets and window tabbing (commit `85ba23789`)
+
+- Host-first probe `tools/tests/apitests/appkit/appkit_slice11_panels_tabs_test.m`
+  (110 checks) and gate `tools/tests/HB-APPKIT-2-panels-sheets-tabbing-gate.sh`
+  (tier0 host + tier1 arm64 `APPKIT-2-panels-sheets-tabbing`).
+- `NSPanel`: defaults and setters for floatingPanel, becomesKeyOnlyIfNeeded,
+  worksWhenModal and cannot become main match host.
+- `NSPopover`: host macOS 26 placement uses a 13 pt inset on all four sides
+  (content 240x160 -> window 266x186, content view frame (13,13,240,160)) and
+  aligns to the requested anchor edge with no overlap (above y=anchor maxY,
+  below y=anchor minY-height, right x=anchor maxX, left x=anchor minX-width
+  flipping right when offscreen). Kept Harmony rounded/arrowed container and
+  transient Escape/resign-key close with delegate notifications.
+- Sheets: `NSWindow beginSheet:completionHandler:` returns immediately, centers
+  on the parent frame (host x=170 y=331), tracks attachedSheet/sheetParent/isSheet,
+  posts WillBegin/DidEnd notifications, invokes completion before DidEnd, default
+  `endSheet:` returns -1000 (host), blocks parent mouse/key events, and legacy
+  `NSApp beginSheet` delegates to it. `NSAlert` layout now matches host macOS 26:
+  width max(260, accessory+32), modal 260x202 (64x64 icon at (20,118)), sheet
+  260x122 (no icon), accessory 300x40 -> 332x258, text fields 220x16 at y=86/60,
+  buttons 110x28 pair at centers 189/71x30, 228x28 single, vertical stack for 3+.
+- Window tabbing: `allowsAutomaticWindowTabbing` (default YES, setter),
+  `userTabbingPreference` (host 26 returns 2), `tabbingMode`/`tabbingIdentifier`,
+  `tabGroup`, `tabbedWindows`, `addTabbedWindow:ordered:`, select next/previous,
+  moveTabToNewWindow, mergeAllWindows, toggleTabBar, toggleTabOverview;
+  `NSWindowTabGroup` swaps frames/order, observes close and keeps one-window
+  group (host); `NSThemeFrame` draws the 28 pt tab bar, insets content and
+  handles tab-bar mouse selection/close/+; removed stale `NSApplication.m`
+  category tabbing and `setStyleMask:` no-op stubs.
+- Evidence: host 110/110 PASS `../build/evidence/slice-11-host.log`; arm64
+  `../build/evidence/slice-11-arm64.log`
+  `APPKIT-2-PANELS-SHEETS-TABBING-GATE-ALL-PASS`, guest checks=110 `FAILS=0`,
+  `diag_reports=0`, image AppKit SHA-256
+  `ee6b6b78457e926e2e6757608242665f3d03959187341fb14f29738296a6bce5`;
+  `verify-code.sh` ALL PASS (8 files), `check-format.sh --staged` PASS, `sh -n`
+  PASS; existing page-tab-window host gate, P8 popover host oracle (71 checks)
+  and sublime alert-sheet host oracle (19 checks) PASS; shared sysroot AppKit
+  unchanged `67a91ee96d5b1bcb915a628066415a9392c12711cc2f9cf7fa5503b4d0c0a836`;
+  desktop `--build-only` PASS; `SkyLightServer.c` untouched; Slice 4 not started;
+  remaining unimplemented methods 1003 (313 public / 690 non-public), remaining
+  colliding classes 85 of 125; public-method work not started; pixel look OPEN.
+
+## Slice 11 review fix round (commit `584ca27af`)
+
+Host macOS 26 measurements encoded by the expanded 181-check probe (was 110;
+contributor header retained):
+
+- `NSAlert`: two buttons + suppression + help is 260x234; suppression switch
+  is 16 pt high at x=22, y=60 and toggles its state; 28x28 help button at
+  (220,194) invokes delegate `alertShowHelp:`; suppression row adds 32 pt.
+  Three or more buttons preserve added top-to-bottom order and move `Cancel`
+  to the bottom (Save/Don't Save/Cancel and Save/Alpha/Beta at y=84/50/16;
+  Cancel/Alpha/Beta -> Alpha/Beta/Cancel); two buttons stack at 260x236
+  (y=50/16) when either width exceeds half the stack width; 3-button height
+  270, 4-button 304.
+- `NSWindow` sheets: `sheets` returns active + queued in order; queued sheets
+  have `sheetParent`/`isSheet=1` with `isVisible=0` and unchanged frame;
+  `endSheet:` invokes completion, posts DidEnd, then posts WillBegin and
+  attaches the next queued sheet; `beginCriticalSheet:` attaches at the front
+  `[critical, active, queued]`, leaves the underlying sheet visible, and
+  ending restores it without WillBegin; parent `close` hides sheets while
+  keeping `attachedSheet`/`sheets`/`sheetParent` and leaving queued handlers
+  uncalled.
+- `NSPopover`: showing does not take `NSApp keyWindow` from the host window or
+  text field; `showRelativeToRect:` while shown moves the same window to the
+  new anchor/edge/content frame without re-posting WillShow/DidShow; nested
+  popovers both stay open; child popover/menu/sheet key handling is guarded in
+  `_EdenPopoverWindow resignKeyWindow` and dismissal notifications; switched
+  to `orderFront:` to match the host key-window measurement.
+- `NSThemeFrame`: tab bar rect is `NSMaxY(contentFrame) - toolbarHeight - 28`
+  below the toolbar, with content inset reduced by toolbar + tab bar and the
+  same rect used for drawing and mouse events.
+- Leaks: associated objects use `OBJC_ASSOCIATION_COPY_NONATOMIC`; the
+  completion handler is copied locally and released explicitly. Tests cover
+  sentinel `dealloc` and custom COPY token copy/dealloc counts on host and
+  arm64.
+- Evidence: host 181/181 PASS `../build/evidence/slice-11-fix-host.log`;
+  arm64 `../build/evidence/slice-11-fix-arm64.log`
+  `APPKIT-2-PANELS-SHEETS-TABBING-GATE-ALL-PASS`, guest checks=181 `FAILS=0`,
+  `diag_reports=0`, AppKit SHA-256
+  `2508c8b50c63b4f164e3b4dbf1502487b32196b8a638af1bf5f851d4a0fb05f8`;
+  `verify-code.sh --git-diff` ALL PASS (6 files, 0 advisory,
+  `../build/evidence/slice-11-fix-verify-code.log`); `check-format.sh
+  --staged` PASS; `sh -n` PASS; shared sysroot AppKit unchanged
+  `67a91ee96d5b1bcb915a628066415a9392c12711cc2f9cf7fa5503b4d0c0a836`.
+- Live proof: private arm64 image at 1x and 2x with six screenshots each
+  (`../build/evidence/slice-11-fix-screenshots/{1x,2x}/{alert-checkbox,alert-three-button,sheet,popover,nested-popover,tabbed-toolbar}.png`,
+  logs `../build/evidence/slice-11-fix-live-{1x,2x}.log` and `-serial.log`).
+- Full `HB-GUI-interact-gate.sh --arch arm64 --fresh` clean run FAIL
+  (`../build/evidence/slice-11-fix-gui-interact-arm64.log`, detailed results
+  and screenshots under `../build/evidence/slice-11-fix-gui-interact-fail/`):
+  2x fails `sound-popover-steady`, `wifi-popover-detector`,
+  `wifi-popover-steady`, `window-drag-steady`, `close-centre`,
+  `audio-exercise` (terminal command lost leading `/`); 1x fails `run-to-end`
+  (known `P1-LIVE-72` dock-tile hit). These match desktop blocker fixes on
+  `track/desktop` commit `055a280df` (HID tablet/mouse race, menu-bar hitbox
+  drift, drag coordinate overwrite), outside this track's allowed files.
+- Remaining unimplemented methods 1003 (313 public / 690 non-public); remaining
+  colliding classes 85 of 125; public-method work not started; pixel look OPEN;
+  amd64 deferred; `SkyLightServer`/Dock/SystemUIServer untouched; Slice 4 not
+  started.
+
+## Slice 11 review follow-up round 2 (popover text fields, window lifetime, merges, full GUI gate)
+
+- Merges: `c5abc12b6` (`cf37e5bd5`) and PR #29 `2680dbc46` (`4fb8999e3`).
+  `c5abc12b6` conflicts were resolved in `SkyLightServer.c` (2 hunks: `struct
+  swin` keeps `sublevel` plus `min_w/min_h/max_w/max_h` and
+  `has_input_rect`/`input_x/input_y/input_w/input_h`; `sls_on_display_modeset`
+  combines the display-state seed/notification plan with
+  `sls_display_geometry_notify_publish`), `NSThemeFrame.m` (imports keep
+  `NSWindowTabGroup`/`NSParagraphStyle` and `NSScreen`) and `NSWindow.m`
+  (`WSWindowTitleHeight = HM_CSD_TITLEBAR_HEIGHT_PT`). PR #29 auto-merged
+  cleanly (`CoreServices/Dock/main.m`, `gui_interact_driver.py`,
+  `gui_probes.py`, `HB-GUI-probes-host-gate.sh`) and passes the build-only gate
+  (`../build/evidence/slice-11-review2-pr29-merge-build-only.log`).
+- Popover text fields (commit `56640e2e9`): host macOS 26 measured
+  `[NSApp keyWindow] == parent`, popover `canBecomeKeyWindow == YES` and
+  `isKeyWindow == YES`; `_EdenPopoverWindow` now honors the key-window
+  semantics while visible/shown, `NSApplication` keeps the parent as
+  `NSApp keyWindow`, skips promoting the popover in mouse handling and
+  `_reconcileSkyLightFocus`, and routes key events, target resolution and
+  command shortcuts to the active visible/shown non-detached popover when it
+  has a non-window first responder (`+[NSPopover _edenActivePopoverWindow]`).
+  Added checks `popover_field_typing_and_cursor` (click field, type `abc`
+  through real host CGEvents / guest synthetic events aimed at the parent
+  window, field contains `abc`, parent first responder empty, cursor drawn),
+  `popover_field_cmd_shortcut` (temporary Edit > Select All menu on host,
+  Cmd+A) and `popover_field_escape_closes`; 199 checks PASS host and arm64
+  (`../build/evidence/slice-11-review2-popoverfield-build-only.log`,
+  `../build/evidence/slice-11-review2-popoverfield-arm64.log`, AppKit SHA-256
+  `535ac75c030833dfff01cbb90ad5df642e0980b96110ee3008beb158d9636c19`).
+- Window leak (commit `994a638ab`, separate): `NSDraggingManager` keeps
+  windows in a weak `NSHashTable` (`NSHashTableWeakMemory |
+  NSHashTableObjectPointerPersonality`) under `_lock`; `-[NSWindow dealloc]`
+  unregisters from the dragging manager. Removed the lifetime-test workaround
+  and added `window_release_dealloc_without_drag_types` and
+  `window_release_dealloc_with_drag_types`; 201 checks PASS host and arm64
+  (`../build/evidence/slice-11-review2-windowleak-build-only.log`,
+  `../build/evidence/slice-11-review2-windowleak-arm64.log`, AppKit SHA-256
+  `ecf8f0bcdb9e27107407c61525136f4b4512281edc47c73a1d3359f20e18ecab`).
+- Old-code proof: detached worktree at `584ca27af` built and ran the current
+  201-check test; all 20 new checks failed (`SUMMARY
+  appkit_slice11_panels_tabs_test fails=20`,
+  `../build/evidence/slice-11-review2-oldfail-arm64.log`); temporary worktree
+  removed.
+- Gate integration: `255c8e6b2` restores clamped centered window titles in
+  `NSThemeFrame` (left alignment from `199ae9bb5` broke the gate's centered
+  title-ink checks for `window-drag-steady` and `close-centre`);
+  `bd012bf8f` prefixes terminal commands with an ignored space in the GUI
+  driver so a dropped first key while Alacritty gains focus cannot strip the
+  leading `/` from `audio-exercise`.
+- Final suites after all changes: host 201/201 PASS
+  (`../build/evidence/slice-11-review2-final-host.log`); arm64 HVF
+  `APPKIT-2-PANELS-SHEETS-TABBING-GATE-ALL-PASS`
+  (`../build/evidence/slice-11-review2-final-arm64.log`, guest checks=201
+  `FAILS=0`, `diag_reports=0`, built/image AppKit SHA-256
+  `ac5db01c17e7f4cd66ebf32ca6e22cebb2ac889a400f8cfb7ddd1be53eed8e07`);
+  `verify-code.sh` ALL PASS (8 files, 0 advisory,
+  `../build/evidence/slice-11-review2-final-verify-code.log`);
+  `check-format.sh` PASS (`../build/evidence/slice-11-review2-final-format.log`);
+  track-local sysroot
+  (`/Users/ariya/eden-os/tracks/ref-upgrade/build/sysroot-arm64`, i.e.
+  `../build/sysroot-arm64` from the repo) AppKit unchanged
+  `67a91ee96d5b1bcb915a628066415a9392c12711cc2f9cf7fa5503b4d0c0a836`.
+  The SkyLight arm64 dylib/header update with
+  `SLSSetWindowSizeLimits`/`SLSSetWindowTitleMetadata`, the `EdenVirtIOHID.kext`
+  rebuild and the kernelcache regeneration were made only under that
+  track-local sysroot (`slice-11-review2-skylight-build.log`,
+  `slice-11-review2-hid-build.log`, `slice-11-review2-kcgen.log`). The shared
+  `/Users/ariya/eden-os/build/sysroot-arm64` was never touched; its AppKit,
+  SkyLight dylib and kernelcache remain the pre-existing 25 Dec artifacts.
+- Full `HB-GUI-interact-gate.sh --arch arm64 --fresh` PASS
+  (`../build/evidence/slice-11-review2-full-gui-gate-2.log`, 399 s):
+  `GUI-INTERACT 2x: PASS`, `GUI-INTERACT 1x: PASS`, `HB-GUI-interact: PASS`,
+  `RC=0`. `pointer-release-flick@2x` and `@1x` PASS with the updated
+  kernelcache and are not known failures; `window-drag-steady`, `close-centre`
+  and `audio-exercise` PASS at both scales. The first run
+  (`../build/evidence/slice-11-review2-full-gui-gate.log`) failed only those
+  three before `255c8e6b2`/`bd012bf8f`.
+- Screenshots: 12 new PNGs at
+  `../build/evidence/slice-11-review2-screenshots/{1x,2x}/{alert-checkbox,alert-three-button,sheet,popover,nested-popover,tabbed-toolbar}.png`
+  (1280x800 and 2560x1600); logs
+  `../build/evidence/slice-11-review2-live-{1x,2x}.log`, `-serial.log` and
+  `../build/evidence/slice-11-review2-liveproof.log` (`PROOF_RC=0`, `GATE-OK`,
+  `SLICE11-LIVE-PROOF-ALL-PASS`).
+- Remaining unimplemented methods 1003 (313 public / 690 non-public); remaining
+  colliding classes 85 of 125; public-method work not started; pixel look OPEN;
+  amd64 deferred; Slice 4 not started; documented `claims.py` claim conflicts
+  remain. PR #13 CI: PASS for code commit `bd012bf8f` (run 51835592229, macos-latest and ubuntu-latest structure jobs green; https://github.com/Lauel09/EdenOS/actions/runs/51835592229).
+
+## Slice 11 review follow-up round 3 — proof-harness menu bar (Step 5)
+
+- The round-2 live proof harness did **not** intentionally omit the menu bar.
+  The external harness `/private/tmp/run_slice11_review2_liveproof.sh` unloaded
+  `com.apple.loginwindow.plist` and killed `loginwindow`, then started
+  `SystemUIServer`/`Dock` by hand from a serial root shell. Without loginwindow
+  completing a graphical session, `CA_DESKTOP_ACT_SESSION_READY` was never
+  posted, so SkyLight stayed in login mode with `session_ready == 0` and
+  shielded the menu bar and menu-bar extras even though `SystemUIServer` had
+  created its strip windows.
+- Fixed the harness for the next run: the private sysroot now stages
+  `/etc/eden-autologin` and `/tmp/eden-no-auto-terminal`; the guest helper no
+  longer unloads or kills loginwindow and instead waits for
+  `/tmp/loginwindow.ready`, `/tmp/systemuiserver.ready` and `/tmp/dock.ready`
+  before running `Slice11Proof`. The harness writes review-3 output paths
+  (`SLICE11_PROOF_TAG`, default `review3`) so the existing round-2 screenshots
+  and logs are not overwritten.
+- Verification of the menu bar in new 1x/2x screenshots is deferred until the
+  machine is free; the harness changes are host-side only and do not alter the
+  built desktop image until that run.
+
+## Slice 11 review follow-up round 3 (steps 0-6)
+
+- Step 0: merged `origin/main` (`c64c80c29`) into `track/ref-upgrade` as
+  `4cc03268e`.
+- Step 1 (`8e74ffafd`): popover routing now sends keys, target resolution and
+  command shortcuts only to the last-focused popover whose parent chain
+  contains `NSApp.keyWindow`; added weak last-focused window tracking in
+  `NSPopover.m` and hooks in `NSApplication.m`/`NSWindow.m`. Host Slice 11
+  oracle 215 checks PASS; build-only gate PASS
+  (`../build/evidence/slice-11-review3-step1-build-only.log`). Old-code
+  `cf086e63d` guest failure proof is deferred until the machine is free.
+- Step 2 (`c399d3685`): `NSSound` now calls `objc_destroyWeak(&_delegate)` in
+  `dealloc`; the NSSound oracle adds the sound-then-delegate lifetime check
+  (37 checks total). Host PASS (`../build/evidence/slice-11-review3-step2-host.log`);
+  build-only gate PASS
+  (`../build/evidence/slice-11-review3-step2-build-only.log`). Weak-storage
+  audit: `NSTrackingArea.m` already destroys `_owner` in `dealloc`;
+  `NSPointerArray.m`/`NSHashTable.m` clear weak slots with
+  `objc_storeWeak(..., nil)` before freeing; the new static weak focus slot in
+  `NSPopover.m` is process-lifetime and cleared with
+  `_edenForgetFocusedWindow:`.
+- Step 3 (`79e0490e5`): the lost leading `/` in Alacritty was not conclusively
+  traced to EdenOS AppKit; the leading-space workaround remains and now cites
+  https://github.com/Lauel09/EdenOS/issues/37. Evidence: round-2 failure
+  screenshot/serial (`../build/evidence/slice-11-fix-gui-interact-fail/`) and
+  passing gate after `bd012bf8f`
+  (`../build/evidence/slice-11-review2-full-gui-gate-2.log`). Build-only gate
+  PASS (`../build/evidence/slice-11-review3-step3-build-only.log`). Live
+  first-key instrumentation remains deferred.
+- Step 4 (`e45f7c140`): `NSToolbarItem` includes the 4 pt label gap in custom
+  item height and `NSToolbarItemView` reserves the label plus that gap (and no
+  gap in IconOnly), so the `Proof Action` button is no longer clipped at the
+  top. Added host-oracle check `toolbar_custom_view_not_clipped`; Slice 11
+  oracle 216 checks PASS (`../build/evidence/slice-11-review3-step4-host.log`);
+  build-only gate PASS
+  (`../build/evidence/slice-11-review3-step4-build-only.log`). New screenshot
+  verification is deferred until the machine is free.
+- Step 5 (see section above): menu-bar omission was not intentional; the
+  harness now uses real loginwindow autologin/session-ready and waits for the
+  loginwindow/SystemUIServer/Dock ready markers. Live proof deferred.
+- Step 6: corrected the sysroot report claims: the changed artifacts live only
+  in the track-local `/Users/ariya/eden-os/tracks/ref-upgrade/build/sysroot-arm64`
+  (`../build/sysroot-arm64` from the repo); the shared
+  `/Users/ariya/eden-os/build/sysroot-arm64` was never touched and retains its
+  25 Dec AppKit/SkyLight/kernelcache artifacts.
+- Deferred until the machine is free: arm64 Slice 11/NSSound suites, old-code
+  `cf086e63d` guest proof, one full fresh
+  `HB-GUI-interact-gate.sh --arch arm64 --fresh`, and new 1x/2x proof
+  screenshots (menu bar visible, toolbar clipping fixed), with every run logged
+  under a separate name.
