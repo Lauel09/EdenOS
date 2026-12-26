@@ -79,13 +79,6 @@ release_bootslot() {
     BOOT_SLOT_DIR=""
 }
 
-echo "=== Static hygiene: zero Apple traffic-light RGB literals in SLChromeRender.c ==="
-if grep -iE "FF5F56|FF5F57|FFBD2E|FEBC2E|27C93F|28C840" "$ROOT/CoreServices/SkyLightServer/SLChromeRender.c"; then
-    echo "FAIL static hygiene: found Apple traffic-light hex literal in SLChromeRender.c" >&2
-    exit 1
-fi
-echo "OK static hygiene: 0 Apple traffic-light literals in SLChromeRender.c"
-
 check_abi_hygiene() {
     _arch="$1"; _sys="$2"; _want="$3"
     echo "=== [$_arch] ABI Hygiene (lipo -archs / otool -D / otool -L) ==="

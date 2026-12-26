@@ -5,6 +5,7 @@ Permission is hereby granted, free of charge, to any person obtaining a copy of 
 The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #import <AppKit/NSGraphicsContext.h>
@@ -64,6 +65,21 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -initWithBitmapImageRep:(NSBitmapImageRep *)imageRep {
+   if(imageRep==nil){
+    [self dealloc];
+    return nil;
+   }
+
+   NSSize size=[imageRep size];
+   NSInteger pixelsWide=[imageRep pixelsWide];
+   NSInteger pixelsHigh=[imageRep pixelsHigh];
+
+   if(pixelsWide<=0 || pixelsHigh<=0 || !(size.width>0.0) || !(size.height>0.0) ||
+      !isfinite(size.width) || !isfinite(size.height)){
+    [self dealloc];
+    return nil;
+   }
+
    CGColorSpaceRef colorSpace=[imageRep CGColorSpace];
    
    if(colorSpace==nil){
@@ -71,17 +87,25 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     return nil;
    }
    
-   _graphicsPort=CGBitmapContextCreate([imageRep bitmapData],[imageRep pixelsWide],[imageRep pixelsHigh],[imageRep bitsPerSample],[imageRep bytesPerRow],colorSpace,[imageRep CGBitmapInfo]);
+   _graphicsPort=CGBitmapContextCreate([imageRep bitmapData],pixelsWide,pixelsHigh,[imageRep bitsPerSample],[imageRep bytesPerRow],colorSpace,[imageRep CGBitmapInfo]);
    
    if(_graphicsPort==nil){
     [self dealloc];
     return nil;
    }
+
+   CGFloat scaleX=(CGFloat)pixelsWide/size.width;
+   CGFloat scaleY=(CGFloat)pixelsHigh/size.height;
+   if(scaleX!=1.0 || scaleY!=1.0)
+    CGContextScaleCTM(_graphicsPort,scaleX,scaleY);
    
    _focusStack=[NSMutableArray new];
    _isDrawingToScreen=YES;
    _isFlipped=NO;
    _deviceDescription=[[NSDictionary dictionaryWithObject:[NSNumber numberWithBool:YES] forKey:NSDeviceIsScreen] copy];
+   _shouldAntialias=YES;
+   _renderingIntent=NSColorRenderingIntentDefault;
+   _compOperation=NSCompositeSourceOver;
    return self;
 }
 

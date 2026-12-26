@@ -427,6 +427,51 @@ static void install_signal_handlers(void) {
     signal(SIGPIPE, SIG_IGN);
 }
 
+static void drain_err_fd(int *fd, char *buf, size_t cap, size_t *len) {
+    if (!fd || *fd < 0 || !buf || cap == 0 || !len) return;
+    char tmp[256];
+    for (;;) {
+        ssize_t n = read(*fd, tmp, sizeof(tmp));
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            if (errno == EAGAIN || errno == EWOULDBLOCK) break;
+            close(*fd);
+            *fd = -1;
+            break;
+        }
+        if (n == 0) {
+            close(*fd);
+            *fd = -1;
+            break;
+        }
+        for (ssize_t i = 0; i < n; i++) {
+            if (tmp[i] == '\n' || tmp[i] == '\r') {
+                if (*len > 0) break;
+                continue;
+            }
+            if (*len + 1 < cap) buf[(*len)++] = tmp[i];
+        }
+        buf[*len] = '\0';
+    }
+}
+
+static bool all_expected_ips_collected(const apptrace_session_t *sess) {
+    for (size_t i = 0; i < sess->proc_count; i++) {
+        const apptrace_proc_t *p = &sess->procs[i];
+        if (!p->exited || !p->has_exit_status) continue;
+        if (!apptrace_signal_expects_ips(p->exit_signal)) continue;
+        bool found = false;
+        for (size_t c = 0; c < sess->crash_count; c++) {
+            if (sess->crashes[c].pid == p->pid) {
+                found = true;
+                break;
+            }
+        }
+        if (!found) return false;
+    }
+    return true;
+}
+
 /* ---- Core session runner (handles both `run` and `attach`) ---- */
 
 static int run_session(apptrace_session_t *sess, pid_t attach_pid) {
@@ -470,7 +515,10 @@ static int run_session(apptrace_session_t *sess, pid_t attach_pid) {
 
     int kq_fd = kqueue();
     int syslog_fd = -1;
-    pid_t syslog_pid = apptrace_syslog_stream_start(&syslog_fd);
+    int syslog_err_fd = -1;
+    char syslog_err_buf[256] = { 0 };
+    size_t syslog_err_len = 0;
+    pid_t syslog_pid = apptrace_syslog_stream_start(&syslog_fd, &syslog_err_fd);
 
     sess->start_wall_ms = apptrace_now_wall_ms();
     sess->start_mono_ms = apptrace_now_mono_ms();
@@ -526,6 +574,7 @@ static int run_session(apptrace_session_t *sess, pid_t attach_pid) {
             close(exec_err_pipe[0]);
             if (kq_fd >= 0) close(kq_fd);
             if (syslog_fd >= 0) close(syslog_fd);
+            if (syslog_err_fd >= 0) close(syslog_err_fd);
 
             dup2(stdout_pipe[1], STDOUT_FILENO);
             dup2(stderr_pipe[1], STDERR_FILENO);
@@ -725,6 +774,10 @@ static int run_session(apptrace_session_t *sess, pid_t attach_pid) {
             if (idx_sys >= 0 && (pfds[idx_sys].revents & (POLLIN | POLLHUP | POLLERR))) {
                 syslog_pipe_drain(&sys_sp, sess);
             }
+            if (syslog_err_fd >= 0) {
+                drain_err_fd(&syslog_err_fd, syslog_err_buf, sizeof(syslog_err_buf),
+                             &syslog_err_len);
+            }
             if (idx_kq >= 0 && (pfds[idx_kq].revents & POLLIN)) {
                 apptrace_proc_drain_kqueue(sess, kq_fd, proc_fp);
             }
@@ -759,22 +812,46 @@ static int run_session(apptrace_session_t *sess, pid_t attach_pid) {
     stream_pipe_drain(&out_sp, sess);
     stream_pipe_drain(&err_sp, sess);
     syslog_pipe_drain(&sys_sp, sess);
+    drain_err_fd(&syslog_err_fd, syslog_err_buf, sizeof(syslog_err_buf), &syslog_err_len);
     apptrace_proc_scan_tree(sess, kq_fd, proc_fp);
     apptrace_proc_drain_kqueue(sess, kq_fd, proc_fp);
 
-    /* Stop live log stream */
+    /* Stop live log stream and capture any early exit failure */
     if (syslog_pid > 0) {
-        (void)kill(syslog_pid, SIGTERM);
         int st = 0;
-        for (int w = 0; w < 20; w++) {
-            if (waitpid(syslog_pid, &st, WNOHANG) == syslog_pid) break;
-            struct timespec ts = { 0, 25 * 1000 * 1000L };
-            nanosleep(&ts, NULL);
+        pid_t wr = waitpid(syslog_pid, &st, WNOHANG);
+        if (wr == syslog_pid) {
+            drain_err_fd(&syslog_err_fd, syslog_err_buf, sizeof(syslog_err_buf), &syslog_err_len);
+            if (WIFEXITED(st) && WEXITSTATUS(st) != 0 && !sess->syslog_available) {
+                if (syslog_err_buf[0]) {
+                    snprintf(sess->syslog_status, sizeof(sess->syslog_status),
+                             "unavailable (%s)", syslog_err_buf);
+                } else {
+                    snprintf(sess->syslog_status, sizeof(sess->syslog_status),
+                             "unavailable (log stream exited %d)", WEXITSTATUS(st));
+                }
+            }
+        } else {
+            (void)kill(syslog_pid, SIGTERM);
+            for (int w = 0; w < 20; w++) {
+                if (waitpid(syslog_pid, &st, WNOHANG) == syslog_pid) break;
+                struct timespec ts = { 0, 25 * 1000 * 1000L };
+                nanosleep(&ts, NULL);
+            }
+            if (waitpid(syslog_pid, &st, WNOHANG) == 0) {
+                (void)kill(syslog_pid, SIGKILL);
+                (void)waitpid(syslog_pid, &st, 0);
+            }
+            drain_err_fd(&syslog_err_fd, syslog_err_buf, sizeof(syslog_err_buf), &syslog_err_len);
+            if (!sess->syslog_available && syslog_err_buf[0] && !sess->syslog_status[0]) {
+                snprintf(sess->syslog_status, sizeof(sess->syslog_status),
+                         "unavailable (%s)", syslog_err_buf);
+            }
         }
-        if (waitpid(syslog_pid, &st, WNOHANG) == 0) {
-            (void)kill(syslog_pid, SIGKILL);
-            (void)waitpid(syslog_pid, &st, 0);
-        }
+    }
+    if (syslog_err_fd >= 0) {
+        close(syslog_err_fd);
+        syslog_err_fd = -1;
     }
 
     sess->end_wall_ms = apptrace_now_wall_ms();
@@ -785,22 +862,48 @@ static int run_session(apptrace_session_t *sess, pid_t attach_pid) {
     /* Backfill system log entries for all tracked PIDs (catches short-lived processes & attach history) */
     apptrace_syslog_backfill(sess, sys_fp);
 
-    /* Collect new .ips crash reports; if any process crashed with signal, wait briefly for ReportCrash */
-    bool any_sig_crash = false;
-    for (size_t i = 0; i < sess->proc_count; i++) {
-        const apptrace_proc_t *p = &sess->procs[i];
-        if (p->exited && p->has_exit_status && p->exit_signal > 0 &&
-            !(sess->timed_out || sess->interrupted)) {
-            any_sig_crash = true;
-            break;
+    if (!sess->syslog_status[0]) {
+        if (sess->syslog_lines > 0) {
+            snprintf(sess->syslog_status, sizeof(sess->syslog_status), "ok");
+        } else if (sess->syslog_available) {
+            snprintf(sess->syslog_status, sizeof(sess->syslog_status),
+                     "ok (0 matching entries)");
+        } else if (syslog_pid < 0) {
+            snprintf(sess->syslog_status, sizeof(sess->syslog_status),
+                     "unavailable (/usr/bin/log not executable)");
+        } else {
+            snprintf(sess->syslog_status, sizeof(sess->syslog_status),
+                     "no entries captured (log stream produced no output)");
         }
     }
-    size_t got_ips = apptrace_ips_collect_new(sess, &ips_before);
-    if (any_sig_crash && got_ips == 0) {
-        for (int tries = 0; tries < 10 && got_ips == 0; tries++) {
+
+    /* Collect new .ips crash reports: wait for one report per crashed process, up to 15s
+     * (overrideable via APPTRACE_IPS_WAIT_MS for deterministic tests). */
+    int ips_wait_ms = APPTRACE_DEFAULT_IPS_WAIT_MS;
+    const char *wait_env = getenv("APPTRACE_IPS_WAIT_MS");
+    if (wait_env && *wait_env) {
+        long v = strtol(wait_env, NULL, 10);
+        if (v >= 0 && v <= 60000) ips_wait_ms = (int)v;
+    }
+    sess->ips_wait_ms = ips_wait_ms;
+
+    bool any_sig_crash = false;
+    if (!(sess->timed_out || sess->interrupted)) {
+        for (size_t i = 0; i < sess->proc_count; i++) {
+            const apptrace_proc_t *p = &sess->procs[i];
+            if (p->exited && p->has_exit_status && apptrace_signal_expects_ips(p->exit_signal)) {
+                any_sig_crash = true;
+                break;
+            }
+        }
+    }
+    (void)apptrace_ips_collect_new(sess, &ips_before);
+    if (any_sig_crash && !all_expected_ips_collected(sess) && ips_wait_ms > 0) {
+        int64_t ips_deadline = apptrace_now_mono_ms() + (int64_t)ips_wait_ms;
+        while (!all_expected_ips_collected(sess) && apptrace_now_mono_ms() < ips_deadline) {
             struct timespec ts = { 0, 150 * 1000 * 1000L };
             nanosleep(&ts, NULL);
-            got_ips = apptrace_ips_collect_new(sess, &ips_before);
+            (void)apptrace_ips_collect_new(sess, &ips_before);
         }
     }
 
@@ -825,6 +928,7 @@ fail_early:
         (void)waitpid(syslog_pid, NULL, 0);
     }
     if (syslog_fd >= 0) close(syslog_fd);
+    if (syslog_err_fd >= 0) close(syslog_err_fd);
     if (kq_fd >= 0) close(kq_fd);
     fclose(out_fp);
     fclose(err_fp);

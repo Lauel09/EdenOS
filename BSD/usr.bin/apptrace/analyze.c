@@ -27,6 +27,8 @@ const char *apptrace_fail_kind_str(apptrace_fail_kind_t kind) {
     case FAIL_MISSING_SYMBOL:       return "missing_symbol";
     case FAIL_UNRECOGNIZED_SELECTOR:return "unrecognized_selector";
     case FAIL_OBJC_EXCEPTION:       return "objc_exception";
+    case FAIL_FATAL_LOG:            return "fatal_log";
+    case FAIL_PRE_CRASH_ERROR:      return "pre_crash_error";
     case FAIL_CRASH_SIGNAL:         return "crash_signal";
     case FAIL_HANG_TIMEOUT:         return "hang_timeout";
     case FAIL_NONZERO_EXIT:         return "nonzero_exit";
@@ -42,6 +44,8 @@ static const char *fail_kind_human(apptrace_fail_kind_t kind) {
     case FAIL_MISSING_SYMBOL:       return "missing symbol";
     case FAIL_UNRECOGNIZED_SELECTOR:return "unrecognized selector";
     case FAIL_OBJC_EXCEPTION:       return "Objective-C exception";
+    case FAIL_FATAL_LOG:            return "fatal log";
+    case FAIL_PRE_CRASH_ERROR:      return "pre-crash error";
     case FAIL_CRASH_SIGNAL:         return "crash signal";
     case FAIL_HANG_TIMEOUT:         return "hang / timeout";
     case FAIL_NONZERO_EXIT:         return "non-zero exit";
@@ -58,7 +62,9 @@ static int fail_kind_tiebreak(apptrace_fail_kind_t kind) {
     case FAIL_MISSING_LIBRARY:       return 2;
     case FAIL_MISSING_SYMBOL:        return 3;
     case FAIL_UNRECOGNIZED_SELECTOR: return 4;
+    case FAIL_FATAL_LOG:             return 4;
     case FAIL_OBJC_EXCEPTION:        return 5;
+    case FAIL_PRE_CRASH_ERROR:       return 6;
     case FAIL_UNFINISHED_FUNCTION:   return 6;
     case FAIL_CRASH_SIGNAL:          return 7;
     case FAIL_HANG_TIMEOUT:          return 8;
@@ -146,13 +152,16 @@ static void extract_selector_key(const char *msg, char *key, size_t cap) {
     if (!key[0]) snprintf(key, cap, "unrecognized selector");
 }
 
-static void classify_message(fail_list_t *fl, const apptrace_session_t *sess,
+static bool is_unsatisfiable_constraint_line(const char *msg);
+static bool is_generic_error_line(const char *msg);
+
+static bool classify_message(fail_list_t *fl, const apptrace_session_t *sess,
                              int64_t wall_ms, const char *ts_str,
                              const char *source_file, uint64_t line_no,
                              pid_t pid_hint, const char *msg) {
-    if (!msg || !*msg) return;
+    if (!msg || !*msg) return false;
     /* Ignore apptrace's own internal marker lines */
-    if (strncmp(msg, "[apptrace] ", 11) == 0) return;
+    if (strncmp(msg, "[apptrace] ", 11) == 0) return false;
 
     /* 1. Unfinished function: [EDEN-UNIMPL] pid=N lib::symbol */
     const char *unimpl = strstr(msg, "[EDEN-UNIMPL]");
@@ -172,7 +181,7 @@ static void classify_message(fail_list_t *fl, const apptrace_session_t *sess,
         if (!key[0]) snprintf(key, sizeof(key), "unknown");
         fail_list_add(fl, sess, FAIL_UNFINISHED_FUNCTION, wall_ms, ts_str,
                       source_file, line_no, pid, key, msg);
-        return;
+        return true;
     }
 
     /* 2. Unrecognized selector (check BEFORE uncaught exception so combined lines
@@ -183,7 +192,7 @@ static void classify_message(fail_list_t *fl, const apptrace_session_t *sess,
         extract_selector_key(msg, key, sizeof(key));
         fail_list_add(fl, sess, FAIL_UNRECOGNIZED_SELECTOR, wall_ms, ts_str,
                       source_file, line_no, pid_hint, key, msg);
-        return;
+        return true;
     }
 
     /* 3. Missing library */
@@ -194,7 +203,7 @@ static void classify_message(fail_list_t *fl, const apptrace_session_t *sess,
         trim_copy(p, strlen(p), key, sizeof(key));
         fail_list_add(fl, sess, FAIL_MISSING_LIBRARY, wall_ms, ts_str,
                       source_file, line_no, pid_hint, key[0] ? key : msg, msg);
-        return;
+        return true;
     }
     if ((strstr(msg, "dlopen(") || strstr(msg, "dyld:")) &&
         (strstr(msg, "image not found") || strstr(msg, "file not found") ||
@@ -213,7 +222,7 @@ static void classify_message(fail_list_t *fl, const apptrace_session_t *sess,
         }
         fail_list_add(fl, sess, FAIL_MISSING_LIBRARY, wall_ms, ts_str,
                       source_file, line_no, pid_hint, key, msg);
-        return;
+        return true;
     }
 
     /* 4. Missing symbol */
@@ -224,7 +233,7 @@ static void classify_message(fail_list_t *fl, const apptrace_session_t *sess,
         trim_copy(p, strlen(p), key, sizeof(key));
         fail_list_add(fl, sess, FAIL_MISSING_SYMBOL, wall_ms, ts_str,
                       source_file, line_no, pid_hint, key[0] ? key : msg, msg);
-        return;
+        return true;
     }
     if (strstr(msg, "missing symbol called") ||
         strstr(msg, "dyld: lazy symbol binding failed: Symbol not found:") ||
@@ -233,10 +242,34 @@ static void classify_message(fail_list_t *fl, const apptrace_session_t *sess,
         trim_copy(msg, strlen(msg), key, sizeof(key));
         fail_list_add(fl, sess, FAIL_MISSING_SYMBOL, wall_ms, ts_str,
                       source_file, line_no, pid_hint, key, msg);
-        return;
+        return true;
     }
 
-    /* 5. Objective-C / C++ uncaught exception */
+    /* 5. Chromium / Electron / V8 FATAL and "Check failed:" assertions */
+    const char *cfatal = strstr(msg, ":FATAL:");
+    const char *chkfail = strstr(msg, "Check failed:");
+    const char *v8fatal = strstr(msg, "# Fatal ");
+    if (cfatal || chkfail || v8fatal) {
+        char key[384];
+        if (cfatal) {
+            const char *p = cfatal + 7;
+            const char *rb = strchr(p, ']');
+            if (rb && rb > p) {
+                trim_copy(p, (size_t)(rb - p), key, sizeof(key));
+            } else {
+                trim_copy(p, strlen(p), key, sizeof(key));
+            }
+        } else if (chkfail) {
+            trim_copy(chkfail, strlen(chkfail), key, sizeof(key));
+        } else {
+            trim_copy(v8fatal, strlen(v8fatal), key, sizeof(key));
+        }
+        fail_list_add(fl, sess, FAIL_FATAL_LOG, wall_ms, ts_str,
+                      source_file, line_no, pid_hint, key[0] ? key : "Check failed", msg);
+        return true;
+    }
+
+    /* 6. Objective-C / C++ uncaught exception */
     const char *exc = strstr(msg, "Terminating app due to uncaught exception");
     if (exc) {
         char key[384];
@@ -249,19 +282,20 @@ static void classify_message(fail_list_t *fl, const apptrace_session_t *sess,
         }
         fail_list_add(fl, sess, FAIL_OBJC_EXCEPTION, wall_ms, ts_str,
                       source_file, line_no, pid_hint, key, msg);
-        return;
+        return true;
     }
     if (strstr(msg, "libc++abi: terminating") || strstr(msg, "An uncaught exception was raised")) {
         char key[384];
         trim_copy(msg, strlen(msg), key, sizeof(key));
         fail_list_add(fl, sess, FAIL_OBJC_EXCEPTION, wall_ms, ts_str,
                       source_file, line_no, pid_hint, key, msg);
-        return;
+        return true;
     }
+    return false;
 }
 
 static void scan_timestamped_stream(fail_list_t *fl, const apptrace_session_t *sess,
-                                    const char *rel_name) {
+                                    const char *rel_name, uint64_t *unsatisfiable_count) {
     char path[APPTRACE_PATH_MAX];
     snprintf(path, sizeof(path), "%s/%s", sess->report_dir, rel_name);
     FILE *fp = fopen(path, "r");
@@ -269,6 +303,14 @@ static void scan_timestamped_stream(fail_list_t *fl, const apptrace_session_t *s
 
     char line[APPTRACE_LINE_CAP];
     uint64_t lineno = 0;
+
+    bool have_prev_err = false;
+    uint64_t prev_err_line = 0;
+    int64_t prev_err_ms = 0;
+    char prev_err_ts[40] = { 0 };
+    char prev_err_msg[1024] = { 0 };
+    bool emitted_pre_crash = false;
+
     while (fgets(line, sizeof(line), fp)) {
         lineno++;
         size_t len = strlen(line);
@@ -295,9 +337,65 @@ static void scan_timestamped_stream(fail_list_t *fl, const apptrace_session_t *s
             }
         }
 
-        classify_message(fl, sess, wall_ms, ts, rel_name, lineno, 0, payload);
+        if (is_unsatisfiable_constraint_line(payload)) {
+            if (unsatisfiable_count) (*unsatisfiable_count)++;
+            continue;
+        }
+
+        if (strstr(payload, "[EDEN-FATAL]") != NULL) {
+            if (have_prev_err && (lineno - prev_err_line <= 3) &&
+                (wall_ms == 0 || prev_err_ms == 0 || llabs(wall_ms - prev_err_ms) <= 2000LL)) {
+                char key[384];
+                trim_copy(prev_err_msg, strlen(prev_err_msg), key, sizeof(key));
+                fail_list_add(fl, sess, FAIL_PRE_CRASH_ERROR, prev_err_ms, prev_err_ts,
+                              rel_name, prev_err_line, 0,
+                              key[0] ? key : "pre-crash error", prev_err_msg);
+                have_prev_err = false;
+                emitted_pre_crash = true;
+            }
+            continue;
+        }
+
+        if (classify_message(fl, sess, wall_ms, ts, rel_name, lineno, 0, payload)) {
+            have_prev_err = false;
+        } else if (is_generic_error_line(payload)) {
+            have_prev_err = true;
+            prev_err_line = lineno;
+            prev_err_ms = wall_ms;
+            snprintf(prev_err_ts, sizeof(prev_err_ts), "%s", ts);
+            trim_copy(payload, strlen(payload), prev_err_msg, sizeof(prev_err_msg));
+        }
     }
     fclose(fp);
+
+    /* If a tracked process crashed with a signal right after a generic error line
+     * (within 2s) and no [EDEN-FATAL] line or higher-priority failure was seen,
+     * promote that pre-crash error. */
+    bool have_primary = false;
+    for (size_t i = 0; i < fl->count; i++) {
+        if (fail_kind_tiebreak(fl->items[i].kind) <= 5) {
+            have_primary = true;
+            break;
+        }
+    }
+    if (have_prev_err && !emitted_pre_crash && !have_primary && sess &&
+        !(sess->timed_out || sess->interrupted)) {
+        for (size_t i = 0; i < sess->proc_count; i++) {
+            const apptrace_proc_t *p = &sess->procs[i];
+            if (p->exited && p->has_exit_status && apptrace_signal_expects_ips(p->exit_signal)) {
+                if (prev_err_ms > 0 && p->end_wall_ms > 0 &&
+                    p->end_wall_ms >= prev_err_ms &&
+                    (p->end_wall_ms - prev_err_ms) <= 2000LL) {
+                    char key[384];
+                    trim_copy(prev_err_msg, strlen(prev_err_msg), key, sizeof(key));
+                    fail_list_add(fl, sess, FAIL_PRE_CRASH_ERROR, prev_err_ms, prev_err_ts,
+                                  rel_name, prev_err_line, p->pid,
+                                  key[0] ? key : "pre-crash error", prev_err_msg);
+                    break;
+                }
+            }
+        }
+    }
 }
 
 static void scan_syslog_ndjson(fail_list_t *fl, const apptrace_session_t *sess) {
@@ -465,6 +563,18 @@ static void scan_spindumps(fail_list_t *fl, const apptrace_session_t *sess) {
     }
 }
 
+static bool session_timed_out_idle(const apptrace_session_t *sess) {
+    if (!sess || !sess->timed_out || sess->spindump_count == 0) return false;
+    pid_t root_pid = sess->proc_count > 0 ? sess->procs[0].pid : 0;
+    for (size_t i = 0; i < sess->spindump_count; i++) {
+        const apptrace_spindump_t *sp = &sess->spindumps[i];
+        if (sp->main_thread_idle && (root_pid <= 0 || sp->pid == 0 || sp->pid == root_pid)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static void scan_processes_and_crashes(fail_list_t *fl, const apptrace_session_t *sess) {
     if (sess->exec_errno != 0) {
         char detail[512];
@@ -550,7 +660,7 @@ static void scan_processes_and_crashes(fail_list_t *fl, const apptrace_session_t
         }
     }
 
-    if (sess->timed_out) {
+    if (sess->timed_out && !session_timed_out_idle(sess)) {
         char detail[1024];
         if (sess->spindump_count > 0) {
             snprintf(detail, sizeof(detail),
@@ -638,11 +748,23 @@ static bool has_ci_word_or_prefix(const char *haystack, const char *needle,
     return false;
 }
 
+static bool is_unsatisfiable_constraint_line(const char *msg) {
+    if (!msg || !*msg) return false;
+    if (has_ci_word_or_prefix(msg, "unsatisfiable constraint", true, false)) return true;
+    if (has_ci_word_or_prefix(msg, "unsatisfiable", true, true) &&
+        has_ci_word_or_prefix(msg, "constraint", true, false)) {
+        return true;
+    }
+    return false;
+}
+
 static bool is_generic_error_line(const char *msg) {
     if (!msg || !*msg) return false;
     if (strncmp(msg, "[apptrace]", 10) == 0) return false;
     /* Ignore benign duplicate Objective-C class load notices */
     if (strstr(msg, "is implemented in both") != NULL) return false;
+    /* AutoLayout unsatisfiable constraint warnings are counted separately */
+    if (is_unsatisfiable_constraint_line(msg)) return false;
 
     if (has_ci_word_or_prefix(msg, "error:", true, false)) return true;
     if (has_ci_word_or_prefix(msg, "[error]", false, false)) return true;
@@ -661,7 +783,6 @@ static bool is_generic_error_line(const char *msg) {
     if (has_ci_word_or_prefix(msg, "operation not permitted", true, true)) return true;
     if (has_ci_word_or_prefix(msg, "no such file", true, true)) return true;
     if (has_ci_word_or_prefix(msg, "assertion", true, true)) return true;
-    if (has_ci_word_or_prefix(msg, "unsatisfiable", true, true)) return true;
     if (has_ci_word_or_prefix(msg, "exception", true, true)) return true;
     return false;
 }
@@ -830,7 +951,9 @@ static bool exited_cleanly_on_its_own(const apptrace_session_t *sess, const char
 
 static const char *determine_result(const apptrace_session_t *sess) {
     if (!sess->finished) return "still running";
-    if (sess->timed_out) return "hung";
+    if (sess->timed_out) {
+        return session_timed_out_idle(sess) ? "still running" : "hung";
+    }
     if (sess->exec_errno != 0) return "crashed";
     if (sess->crash_count > 0) return "crashed";
     for (size_t i = 0; i < sess->proc_count; i++) {
@@ -864,6 +987,11 @@ static bool has_likely_cause_evidence(const apptrace_failure_t *first,
     case FAIL_OBJC_EXCEPTION:
         snprintf(out, cap, "Uncaught exception: %s", first->key);
         return true;
+    case FAIL_FATAL_LOG:
+        snprintf(out, cap, "Fatal error logged: %s", first->key);
+        return true;
+    case FAIL_PRE_CRASH_ERROR:
+        return false;
     case FAIL_CRASH_SIGNAL:
         snprintf(out, cap, "Process terminated by crash signal (%s)", first->key);
         return true;
@@ -973,7 +1101,11 @@ int apptrace_write_meta(const apptrace_session_t *sess) {
     fprintf(fp, "    \"syslog_lines\": %llu,\n", (unsigned long long)sess->syslog_lines);
     fprintf(fp, "    \"syslog_bytes_written\": %llu,\n", (unsigned long long)sess->syslog_bytes_written);
     fprintf(fp, "    \"syslog_truncated\": %s,\n", sess->syslog_truncated ? "true" : "false");
-    fprintf(fp, "    \"syslog_available\": %s\n", sess->syslog_available ? "true" : "false");
+    fprintf(fp, "    \"syslog_available\": %s,\n", sess->syslog_available ? "true" : "false");
+    fputs("    \"syslog_status\": ", fp);
+    apptrace_json_escape_fp(fp, sess->syslog_status);
+    fputs(",\n", fp);
+    fprintf(fp, "    \"ips_wait_ms\": %d\n", sess->ips_wait_ms);
     fputs("  }\n", fp);
     fputs("}\n", fp);
     fclose(fp);
@@ -994,11 +1126,31 @@ int apptrace_generate_report(apptrace_session_t *sess, bool print_to_stdout) {
 
     fail_list_t fl;
     memset(&fl, 0, sizeof(fl));
-    scan_timestamped_stream(&fl, sess, "stderr.log");
-    scan_timestamped_stream(&fl, sess, "stdout.log");
+    uint64_t unsatisfiable_constraints = 0;
+    scan_timestamped_stream(&fl, sess, "stderr.log", &unsatisfiable_constraints);
+    scan_timestamped_stream(&fl, sess, "stdout.log", &unsatisfiable_constraints);
     scan_syslog_ndjson(&fl, sess);
     scan_spindumps(&fl, sess);
     scan_processes_and_crashes(&fl, sess);
+
+    /* Track crashed processes that expected a .ips report but never received one */
+    const apptrace_proc_t *missing_ips[64];
+    size_t missing_ips_count = 0;
+    if (!(sess->timed_out || sess->interrupted)) {
+        for (size_t i = 0; i < sess->proc_count && missing_ips_count < 64; i++) {
+            const apptrace_proc_t *p = &sess->procs[i];
+            if (!p->exited || !p->has_exit_status) continue;
+            if (!apptrace_signal_expects_ips(p->exit_signal)) continue;
+            bool found = false;
+            for (size_t c = 0; c < sess->crash_count; c++) {
+                if (sess->crashes[c].pid == p->pid) {
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) missing_ips[missing_ips_count++] = p;
+        }
+    }
 
     if (fl.count > 1) {
         qsort(fl.items, fl.count, sizeof(fl.items[0]), compare_failures);
@@ -1199,6 +1351,11 @@ int apptrace_generate_report(apptrace_session_t *sess, bool print_to_stdout) {
         }
         fputs("  ],\n", jfp);
 
+        fputs("  \"layout_warnings\": {\n", jfp);
+        fprintf(jfp, "    \"unsatisfiable_constraints\": %llu\n",
+                (unsigned long long)unsatisfiable_constraints);
+        fputs("  },\n", jfp);
+
         fputs("  \"crashes\": [\n", jfp);
         for (size_t i = 0; i < sess->crash_count; i++) {
             const apptrace_crash_t *cr = &sess->crashes[i];
@@ -1209,6 +1366,17 @@ int apptrace_generate_report(apptrace_session_t *sess, bool print_to_stdout) {
             fputs(", \"exception_signal\": ", jfp); apptrace_json_escape_fp(jfp, cr->exception_signal);
             fputs(", \"top_frame\": ", jfp); apptrace_json_escape_fp(jfp, cr->top_frame);
             fprintf(jfp, "}%s\n", i + 1 < sess->crash_count ? "," : "");
+        }
+        fputs("  ],\n", jfp);
+
+        fputs("  \"missing_crash_reports\": [\n", jfp);
+        for (size_t i = 0; i < missing_ips_count; i++) {
+            const apptrace_proc_t *mp = missing_ips[i];
+            fprintf(jfp, "    {\"pid\": %d, \"path\": ", (int)mp->pid);
+            apptrace_json_escape_fp(jfp, mp->path);
+            fputs(", \"signal\": ", jfp);
+            apptrace_json_escape_fp(jfp, apptrace_signal_name(mp->exit_signal));
+            fprintf(jfp, "}%s\n", i + 1 < missing_ips_count ? "," : "");
         }
         fputs("  ],\n", jfp);
 
@@ -1237,7 +1405,10 @@ int apptrace_generate_report(apptrace_session_t *sess, bool print_to_stdout) {
         fprintf(jfp, "    \"stderr_lines\": %llu,\n", (unsigned long long)sess->stderr_lines);
         fprintf(jfp, "    \"stderr_truncated\": %s,\n", sess->stderr_truncated ? "true" : "false");
         fprintf(jfp, "    \"syslog_lines\": %llu,\n", (unsigned long long)sess->syslog_lines);
-        fprintf(jfp, "    \"syslog_truncated\": %s\n", sess->syslog_truncated ? "true" : "false");
+        fprintf(jfp, "    \"syslog_truncated\": %s,\n", sess->syslog_truncated ? "true" : "false");
+        fputs("    \"syslog_status\": ", jfp);
+        apptrace_json_escape_fp(jfp, sess->syslog_status);
+        fputs("\n", jfp);
         fputs("  },\n", jfp);
 
         fputs("  \"limits\": [\n", jfp);
@@ -1253,6 +1424,21 @@ int apptrace_generate_report(apptrace_session_t *sess, bool print_to_stdout) {
         }
         if (sess->syslog_truncated) {
             fputs(",\n    \"syslog size limit reached; excess entries were omitted\"", jfp);
+        }
+        if (sess->syslog_lines == 0 && sess->syslog_status[0]) {
+            char snote[320];
+            snprintf(snote, sizeof(snote), "syslog.ndjson is empty: %s", sess->syslog_status);
+            fputs(",\n    ", jfp);
+            apptrace_json_escape_fp(jfp, snote);
+        }
+        if (missing_ips_count > 0) {
+            char mnote[256];
+            snprintf(mnote, sizeof(mnote),
+                     "%zu crashed process(es) produced no .ips crash report within %.1fs",
+                     missing_ips_count,
+                     (double)(sess->ips_wait_ms > 0 ? sess->ips_wait_ms : APPTRACE_DEFAULT_IPS_WAIT_MS) / 1000.0);
+            fputs(",\n    ", jfp);
+            apptrace_json_escape_fp(jfp, mnote);
         }
         fputs("\n  ]\n", jfp);
         fputs("}\n", jfp);
@@ -1271,7 +1457,10 @@ int apptrace_generate_report(apptrace_session_t *sess, bool print_to_stdout) {
     if (sfp) {
         fprintf(sfp, "apptrace summary (schema v%d)\n", APPTRACE_SCHEMA_VERSION);
         fprintf(sfp, "Result: %s", result_str);
-        if (sess->proc_count > 0 && sess->procs[0].exited && sess->procs[0].has_exit_status) {
+        if (sess->timed_out && session_timed_out_idle(sess)) {
+            fprintf(sfp, " (stopped at %ds timeout; main thread idle in event loop)",
+                    sess->timeout_sec);
+        } else if (sess->proc_count > 0 && sess->procs[0].exited && sess->procs[0].has_exit_status) {
             if (sess->procs[0].exit_signal > 0) {
                 fprintf(sfp, " (signal %d %s)", sess->procs[0].exit_signal,
                         apptrace_signal_name(sess->procs[0].exit_signal));
@@ -1332,6 +1521,12 @@ int apptrace_generate_report(apptrace_session_t *sess, bool print_to_stdout) {
                         fg->first_rel, fg->first_source, (unsigned long long)fg->first_line);
             }
             fputc('\n', sfp);
+        }
+
+        if (unsatisfiable_constraints > 0) {
+            fprintf(sfp, "Layout warnings:\n");
+            fprintf(sfp, "  - %llu unsatisfiable constraint warning(s)\n\n",
+                    (unsigned long long)unsatisfiable_constraints);
         }
 
         fprintf(sfp, "Run metadata:\n");
@@ -1417,15 +1612,25 @@ int apptrace_generate_report(apptrace_session_t *sess, bool print_to_stdout) {
                 (unsigned long long)sess->stderr_lines,
                 (unsigned long long)sess->stderr_bytes_written,
                 sess->stderr_truncated ? " (TRUNCATED: size limit reached)" : "");
-        fprintf(sfp, "  syslog.ndjson: %llu lines%s\n",
+        fprintf(sfp, "  syslog.ndjson: %llu lines%s",
                 (unsigned long long)sess->syslog_lines,
                 sess->syslog_truncated ? " (TRUNCATED: size limit reached)" : "");
+        if (sess->syslog_lines == 0 && sess->syslog_status[0]) {
+            fprintf(sfp, " (%s)", sess->syslog_status);
+        }
+        fputc('\n', sfp);
         fprintf(sfp, "  crashes/:      %zu .ips file(s)\n", sess->crash_count);
         for (size_t i = 0; i < sess->crash_count; i++) {
             fprintf(sfp, "    - %s (pid=%d, %s/%s)\n", sess->crashes[i].rel_path,
                     (int)sess->crashes[i].pid,
                     sess->crashes[i].exception_type[0] ? sess->crashes[i].exception_type : "?",
                     sess->crashes[i].exception_signal[0] ? sess->crashes[i].exception_signal : "?");
+        }
+        for (size_t i = 0; i < missing_ips_count; i++) {
+            const apptrace_proc_t *mp = missing_ips[i];
+            fprintf(sfp, "    - pid=%d (%s): no .ips crash report arrived within %.1fs\n",
+                    (int)mp->pid, apptrace_signal_name(mp->exit_signal),
+                    (double)(sess->ips_wait_ms > 0 ? sess->ips_wait_ms : APPTRACE_DEFAULT_IPS_WAIT_MS) / 1000.0);
         }
         fprintf(sfp, "  spindumps/:    %zu file(s)\n", sess->spindump_count);
         for (size_t i = 0; i < sess->spindump_count; i++) {
@@ -1453,6 +1658,14 @@ int apptrace_generate_report(apptrace_session_t *sess, bool print_to_stdout) {
         if (sess->syslog_truncated) {
             fprintf(sfp, "  - syslog size limit (%llu bytes) reached.\n",
                     (unsigned long long)APPTRACE_DEFAULT_MAX_SYSLOG_BYTES);
+        }
+        if (sess->syslog_lines == 0 && sess->syslog_status[0]) {
+            fprintf(sfp, "  - syslog.ndjson is empty: %s.\n", sess->syslog_status);
+        }
+        if (missing_ips_count > 0) {
+            fprintf(sfp, "  - %zu crashed process(es) produced no .ips crash report within %.1fs.\n",
+                    missing_ips_count,
+                    (double)(sess->ips_wait_ms > 0 ? sess->ips_wait_ms : APPTRACE_DEFAULT_IPS_WAIT_MS) / 1000.0);
         }
         fclose(sfp);
 
@@ -1605,6 +1818,9 @@ static void reload_crashes_and_spindumps(apptrace_session_t *sess) {
             snprintf(sp->filename, sizeof(sp->filename), "%s", de->d_name);
             snprintf(sp->rel_path, sizeof(sp->rel_path), "spindumps/%s", de->d_name);
             snprintf(sp->tool, sizeof(sp->tool), "spindump");
+            char sfull[APPTRACE_PATH_MAX];
+            snprintf(sfull, sizeof(sfull), "%s/%s", sdir, de->d_name);
+            sp->main_thread_idle = apptrace_spindump_main_thread_idle(sfull);
         }
         closedir(d);
     }
@@ -1696,6 +1912,12 @@ int apptrace_cmd_summary(const char *report_dir, bool reanalyze) {
         (void)apptrace_json_get_bool(meta, "stdout_truncated", &sess.stdout_truncated);
         (void)apptrace_json_get_bool(meta, "stderr_truncated", &sess.stderr_truncated);
         (void)apptrace_json_get_bool(meta, "syslog_truncated", &sess.syslog_truncated);
+        (void)apptrace_json_get_bool(meta, "syslog_available", &sess.syslog_available);
+        (void)apptrace_json_get_string(meta, "syslog_status", sess.syslog_status,
+                                       sizeof(sess.syslog_status));
+        if (apptrace_json_get_int64(meta, "ips_wait_ms", &v) && v >= 0) {
+            sess.ips_wait_ms = (int)v;
+        }
         free(meta);
     } else {
         apptrace_collect_system_info(&sess);
