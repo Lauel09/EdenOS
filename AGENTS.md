@@ -60,7 +60,7 @@ Canonical rules for all EdenOS contributors and AI agents. Subdirectory `AGENTS.
   - **Side fixes:** a small fix found while working on a large track gets its own small PR, unless it only matters to that track.
   - **Default & ownership:** if unsure, open a small PR. Only the maintainer starts a new large track. The maintainer decides every merge to `main`, large or small.
 - **Test first with real actions:** Write the test, prove it fails before the fix and passes after (keep both logs; real program, no stand-in mocks). Use the quickest test that proves it (host+headless CLI first; pointer script only for hover/drag/click/drawing). On a track branch, `--build-only` + the ticket's own test suffice per commit; the full gate runs with `main` merged before PR merge.
-- **Independent review & ticket status:** Ticket status goes `READY FOR REVIEW`, then `REVIEW PASSED` or `REVIEW FAILED` with reasons; authors never set `DONE` on their own work. Audit code diffs with `tools/dev/pr-audit.sh` (cross-model fresh context) and judge screenshots separately with `render_review.py`.
+- **Independent review & ticket status:** Ticket status goes `READY FOR REVIEW`, then `REVIEW PASSED` or `REVIEW FAILED` with reasons; authors never set `DONE` on their own work. Audit code diffs with `tools/dev/pr-audit.sh` (fresh context, never the author) and judge screenshots separately with `render_review.py`.
 - **Formal PRs & visual images:** Titles use `[COMPONENT] Plain summary` (problem, change, scope, tests; no tool signatures or `Co-Authored-By`). Visual PRs are encouraged to attach before/after images to the PR; never commit images.
 
 ## Desktop UI Rules

@@ -3,7 +3,7 @@
 # Contributor name: Siddharth Upadhyay
 # Contributor email: siddharthu333@gmail.com
 # Year: 2026
-"""Build a context-budgeted PR audit packet for cross-model review.
+"""Build a context-budgeted PR audit packet for independent review.
 
 Gives the reviewer ONLY:
   1. Relevant ticket text (matched row/section, never whole 150 KB docs),
@@ -750,7 +750,7 @@ AUDIT PACKET: {target_label}
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Build a bounded cross-model PR audit packet.")
+    ap = argparse.ArgumentParser(description="Build a bounded PR audit packet.")
     ap.add_argument("--repo", default=".", help="Git repo/worktree root")
     grp = ap.add_mutually_exclusive_group(required=True)
     grp.add_argument("--commit", help="Single commit SHA/rev to audit")

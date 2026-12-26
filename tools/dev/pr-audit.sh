@@ -4,15 +4,16 @@
 # Contributor email: siddharthu333@gmail.com
 # Year: 2026
 #
-# Cross-model adversarial PR/commit auditor for EdenOS.
-# - Defaults to the OTHER model's CLI (--auditor <claude|agy|gemini|packet-only> overrides).
+# Independent PR/commit auditor for EdenOS.
 # - Gives the reviewer ONLY the ticket, diff, changed functions, and cited upstream ranges.
-# - Prints exact input size (bytes, lines, est. tokens) and records which model audited.
-# - Enforces --timeout (stops auditor process group and exits 2 on expiry).
+# - Reads the review command from the local EDEN_REVIEW_CMD environment variable
+#   (reads the packet on stdin, prints plain text on stdout, runs in an empty temp dir).
+# - If EDEN_REVIEW_CMD is unset, saves the packet, prints NOT REVIEWED, and exits 2.
+# - Enforces --timeout (stops the review process group and exits 2 on expiry).
 # - Exit codes: 0 = explicit VERDICT: PASS with no unreviewed cut diff parts,
 #               1 = explicit VERDICT: FAIL,
-#               2 = INCOMPLETE (NEED_MORE_CONTEXT, empty/refusal/missing/conflicting verdict,
-#                   unreviewed cut diff blocking PASS, timeout, or CLI error).
+#               2 = NOT REVIEWED or INCOMPLETE (NEED_MORE_CONTEXT, empty/refusal/missing/
+#                   conflicting verdict, unreviewed cut diff blocking PASS, timeout, or CLI error).
 set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -25,16 +26,9 @@ else
     DEFAULT_BUILD=$(CDPATH= cd -- "$REPO_ROOT/.." && pwd)/build
 fi
 
-# Ensure common user CLI locations are searchable without overriding caller PATH or hardcoding a username.
-PATH="$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin"
-export PATH
-
 COMMIT=""
 REV_RANGE=""
 STAGED=0
-AUTHOR=""
-AUDITOR=""
-MODEL=""
 UPSTREAM_SRC=""
 TICKET_FILE=""
 TICKET_REV=""
@@ -46,6 +40,15 @@ usage() {
     cat <<'EOF'
 Usage: sh tools/dev/pr-audit.sh (--commit <rev> | --range <base...head> | --staged) [options]
 
+Environment:
+  EDEN_REVIEW_CMD               Local review command (not committed to the repository).
+                                Reads the audit packet on stdin and prints the review
+                                as plain text on stdout. Executed in an empty temporary
+                                directory. The command MUST run without tools or inside
+                                a sandbox, because the packet contains untrusted text.
+                                If unset, the packet is saved, NOT REVIEWED is printed,
+                                and the script exits 2.
+
 Options:
   --commit <rev>                Audit a single commit
   --range <base...head>         Audit a commit range / PR diff
@@ -55,12 +58,8 @@ Options:
   --ticket-rev <rev>            Git rev to read ticket file from (default: <commit>~1 for --commit)
   --upstream-src <dir>          Path to upstream-src (auto-discovered if omitted)
   --extra-context <p:s-e>       Supply reviewer-requested or cut range path:start-end (repeatable)
-  --author <claude|gemini|agy>  Author model family (auto-detected from env if omitted)
-  --auditor <claude|agy|gemini|packet-only>
-                                Override auditor CLI (default: opposite of author model)
-  --model <model-id>            Optional explicit model ID passed to auditor CLI
-  --timeout <sec>               CLI timeout in seconds (default: 240; kills process & exits 2)
-  --out <path>                  Save audit report to path (default: ../build/evidence/pr-audit-*.md)
+  --timeout <sec>               Command timeout in seconds (default: 240; kills process & exits 2)
+  --out <path>                  Save report (or packet if NOT REVIEWED) to path
   -h, --help                    Show this help
 EOF
 }
@@ -84,9 +83,6 @@ while [ "$#" -gt 0 ]; do
         --ticket-rev) TICKET_REV="$2"; shift 2 ;;
         --upstream-src) UPSTREAM_SRC="$2"; shift 2 ;;
         --extra-context) append_packet_arg "--extra-context"; append_packet_arg "$2"; shift 2 ;;
-        --author) AUTHOR="$2"; shift 2 ;;
-        --auditor) AUDITOR="$2"; shift 2 ;;
-        --model) MODEL="$2"; shift 2 ;;
         --timeout) TIMEOUT_S="$2"; shift 2 ;;
         --out) OUT_FILE="$2"; shift 2 ;;
         -h|--help) usage; exit 0 ;;
@@ -104,68 +100,13 @@ if [ "$MODE_COUNT" -ne 1 ]; then
     exit 2
 fi
 
-# 1. Detect author model family if not specified
-if [ -z "$AUTHOR" ]; then
-    if [ -n "${CLAUDECODE:-}" ] || [ -n "${CLAUDE_CODE:-}" ] || [ -n "${CLAUDE_CODE_ENTRYPOINT:-}" ]; then
-        AUTHOR="claude"
-    elif [ -n "${ANTIGRAVITY_CLI:-}" ] || [ -n "${GEMINI_CLI:-}" ] || [ -n "${AGY_SESSION:-}" ] || [ -n "${GOOGLE_GENAI_USE_VERTEXAI:-}" ]; then
-        AUTHOR="gemini"
-    else
-        AUTHOR="unknown"
-    fi
-fi
-
-# 2. Pick opposite auditor CLI by default, with --auditor override
-pick_gemini_cli() {
-    if command -v gemini >/dev/null 2>&1; then
-        echo "gemini"
-    elif command -v agy >/dev/null 2>&1; then
-        echo "agy"
-    else
-        echo ""
-    fi
-}
-
-if [ -z "$AUDITOR" ]; then
-    case "$AUTHOR" in
-        claude)
-            AUDITOR=$(pick_gemini_cli)
-            if [ -z "$AUDITOR" ]; then
-                echo "ERROR: author is claude, but neither 'gemini' nor 'agy' CLI was found on PATH. Pass --auditor claude to override." >&2
-                exit 2
-            fi
-            ;;
-        gemini|agy)
-            if command -v claude >/dev/null 2>&1; then
-                AUDITOR="claude"
-            else
-                echo "ERROR: author is $AUTHOR, but 'claude' CLI was not found on PATH. Pass --auditor agy/gemini to override." >&2
-                exit 2
-            fi
-            ;;
-        *)
-            if command -v claude >/dev/null 2>&1; then
-                AUDITOR="claude"
-            else
-                AUDITOR=$(pick_gemini_cli)
-                [ -z "$AUDITOR" ] && AUDITOR="packet-only"
-            fi
-            ;;
-    esac
-fi
-
-if [ "$AUDITOR" != "packet-only" ] && ! command -v "$AUDITOR" >/dev/null 2>&1; then
-    echo "ERROR: requested auditor CLI '$AUDITOR' not found on PATH" >&2
-    exit 2
-fi
-
-# 3. Build minimal context-budgeted audit packet
-TMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/eden-pr-audit.XXXXXX")
+# 1. Build bounded review packet (ticket + diff + changed functions + cited upstream ranges)
+TMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/pr-audit.XXXXXX")
 trap 'rm -rf "$TMP_DIR"' EXIT INT TERM
-PACKET_FILE="$TMP_DIR/packet.txt"
+PACKET_FILE="$TMP_DIR/packet.md"
 META_FILE="$TMP_DIR/meta.json"
-RAW_OUT="$TMP_DIR/auditor-raw.out"
-ERR_OUT="$TMP_DIR/auditor.err"
+RAW_OUT="$TMP_DIR/raw.out"
+ERR_OUT="$TMP_DIR/raw.err"
 JAIL_DIR="$TMP_DIR/jail"
 mkdir -p "$JAIL_DIR"
 
@@ -188,14 +129,19 @@ fi
 
 "$@"
 
+TICKET_LABEL=$(python3 -c '
+import json, sys
+m = json.load(open(sys.argv[1]))
+print(", ".join(m.get("ticket_ids") or []) or "none")
+' "$META_FILE")
+
 INPUT_SUMMARY=$(python3 -c '
 import json, sys
 m = json.load(open(sys.argv[1]))
-tids = ",".join(m.get("ticket_ids") or []) or "auto"
 cut_n = len(m.get("unreviewed_ranges") or [])
 extra = " | unreviewed_cut={}".format(cut_n) if cut_n else ""
-print("{} bytes ({} lines, ~{} est. tokens) | target={} | files={} | tickets={}{}".format(
-    m["bytes"], m["lines"], m["est_tokens"], m["target"], m["changed_files"], tids, extra
+print("{} bytes ({} lines, ~{} est. tokens) | files={}{}".format(
+    m["bytes"], m["lines"], m["est_tokens"], m["changed_files"], extra
 ))
 ' "$META_FILE")
 
@@ -210,62 +156,36 @@ else
 fi
 
 echo "=== PR AUDIT ==="
-echo "Author model: $AUTHOR"
-echo "Auditor CLI:  $AUDITOR"
-echo "Input size:   $INPUT_SUMMARY"
+echo "Target:      $TARGET_LABEL"
+echo "Ticket:      $TICKET_LABEL"
+echo "Input size:  $INPUT_SUMMARY"
 
-if [ "$AUDITOR" = "packet-only" ]; then
+# 2. Require locally configured EDEN_REVIEW_CMD; otherwise save packet and exit 2
+REVIEW_CMD=$(printf '%s' "${EDEN_REVIEW_CMD:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+if [ -z "$REVIEW_CMD" ]; then
     cp "$PACKET_FILE" "$OUT_FILE"
-    echo "Packet saved: $OUT_FILE (packet-only mode; no model invoked)"
-    exit 0
+    echo "Packet:      $OUT_FILE"
+    echo "NOT REVIEWED: EDEN_REVIEW_CMD is not set"
+    exit 2
 fi
 
-# 4. Invoke chosen auditor CLI in fresh, sandboxed/toolless mode with strict --timeout
-CLI_VER=$("$AUDITOR" --version 2>&1 | head -n 1 || echo "unknown")
-
-PROMPT_FLAG=""
-case "$AUDITOR" in
-    claude)
-        set -- claude -p --tools "" --no-session-persistence --output-format json
-        [ -n "$MODEL" ] && set -- "$@" --model "$MODEL"
-        ;;
-    agy)
-        # Run agy in sandbox + plan mode inside an empty temp jail directory (untrusted packet text).
-        # agy --print requires the prompt as the flag argument (passed via argv by pr_audit_verify.py).
-        set -- agy --sandbox --disable-slash-commands --mode plan --output-format json --print-timeout "${TIMEOUT_S}s"
-        [ -n "$MODEL" ] && set -- "$@" --model "$MODEL"
-        PROMPT_FLAG="-p"
-        ;;
-    gemini)
-        set -- gemini -p ""
-        [ -n "$MODEL" ] && set -- "$@" --model "$MODEL"
-        ;;
-    *)
-        echo "ERROR: unsupported --auditor '$AUDITOR' (use claude, agy, gemini, or packet-only)" >&2
-        exit 2
-        ;;
-esac
-
+# 3. Invoke EDEN_REVIEW_CMD in an empty temporary directory with strict --timeout
 if ! python3 "$SCRIPT_DIR/pr_audit_verify.py" run \
     --timeout "$TIMEOUT_S" \
     --stdin-file "$PACKET_FILE" \
     --stdout-file "$RAW_OUT" \
     --stderr-file "$ERR_OUT" \
     --cwd "$JAIL_DIR" \
-    --prompt-flag="$PROMPT_FLAG" \
-    -- "$@"; then
+    -- sh -c "$REVIEW_CMD"; then
     exit 2
 fi
 
-# 5. Strictly verify verdict, cut-diff completeness, and exact finding quotes
+# 4. Strictly verify verdict, cut-diff completeness, and exact finding quotes
 exec python3 "$SCRIPT_DIR/pr_audit_verify.py" verify \
     --repo "$REPO_ROOT" \
     --meta-json "$META_FILE" \
     --raw-out "$RAW_OUT" \
-    --auditor "$AUDITOR" \
-    --author "$AUTHOR" \
-    --cli-version "$CLI_VER" \
-    --model "$MODEL" \
     --target "$TARGET_LABEL" \
+    --ticket "$TICKET_LABEL" \
     --input-summary "$INPUT_SUMMARY" \
     --out "$OUT_FILE"

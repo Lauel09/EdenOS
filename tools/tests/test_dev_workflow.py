@@ -76,13 +76,13 @@ def init_temp_repo(td: str) -> Path:
     return repo
 
 
-def make_fake_claude(bin_dir: Path, script_body: str) -> Path:
-    """Create a fake `claude` CLI executable in bin_dir."""
+def make_reviewer_cmd(bin_dir: Path, script_body: str, name: str = "reviewer.py") -> str:
+    """Create a plain-text stdin->stdout reviewer script and return its EDEN_REVIEW_CMD."""
     bin_dir.mkdir(parents=True, exist_ok=True)
-    p = bin_dir / "claude"
+    p = bin_dir / name
     p.write_text("#!/usr/bin/env python3\n" + script_body, encoding="utf-8")
     p.chmod(p.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-    return p
+    return f"{sys.executable} {p}"
 
 
 class TestPrAuditPacket(unittest.TestCase):
@@ -175,18 +175,16 @@ class TestPrAuditPacket(unittest.TestCase):
 
 
 class TestPrAuditShell(unittest.TestCase):
-    def _run_with_fake_claude(self, repo: Path, fake_script: str, extra_args=None):
+    def _run_with_reviewer(self, repo: Path, script_body: str, extra_args=None):
         with tempfile.TemporaryDirectory() as td:
             bin_dir = Path(td) / "bin"
-            make_fake_claude(bin_dir, fake_script)
+            review_cmd = make_reviewer_cmd(bin_dir, script_body)
             out_file = Path(td) / "audit.md"
             env = os.environ.copy()
-            env["PATH"] = f"{bin_dir}:{env.get('PATH', '')}"
+            env["EDEN_REVIEW_CMD"] = review_cmd
             cmd = [
                 "sh", str(repo / "tools" / "dev" / "pr-audit.sh"),
                 "--commit", "HEAD",
-                "--author", "gemini",
-                "--auditor", "claude",
                 "--out", str(out_file),
             ] + (extra_args or [])
             res = run_cmd(cmd, cwd=str(repo), env=env)
@@ -202,27 +200,63 @@ class TestPrAuditShell(unittest.TestCase):
         run_cmd(["git", "commit", "-m", "fix add"], cwd=str(repo))
         return repo
 
-    def test_packet_only_prints_input_size_and_model_fields(self):
+    def test_unset_review_cmd_saves_packet_prints_not_reviewed_and_exits_2(self):
         with tempfile.TemporaryDirectory() as td:
             repo = self._make_small_commit_repo(td)
-            out_file = Path(td) / "audit.md"
+            out_file = Path(td) / "packet.md"
+            env = os.environ.copy()
+            env.pop("EDEN_REVIEW_CMD", None)
             res = run_cmd([
                 "sh", str(repo / "tools" / "dev" / "pr-audit.sh"),
                 "--commit", "HEAD",
-                "--author", "gemini",
-                "--auditor", "packet-only",
                 "--out", str(out_file),
-            ], cwd=str(repo))
-            self.assertEqual(res.returncode, 0, res.stderr)
-            self.assertIn("Author model: gemini", res.stdout)
-            self.assertIn("Auditor CLI:  packet-only", res.stdout)
+            ], cwd=str(repo), env=env)
+            self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
+            self.assertIn("NOT REVIEWED", res.stdout)
             self.assertIn("Input size:", res.stdout)
             self.assertIn("bytes (", res.stdout)
             self.assertIn("est. tokens)", res.stdout)
             self.assertTrue(out_file.is_file())
+            pkt = out_file.read_text(encoding="utf-8")
+            self.assertIn("AUDIT PACKET:", pkt)
+            self.assertIn("return a + b", pkt)
+
+    def test_help_states_no_tools_or_sandbox_requirement(self):
+        res = run_cmd(["sh", str(PR_AUDIT), "--help"])
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("EDEN_REVIEW_CMD", res.stdout)
+        self.assertIn("without tools", res.stdout)
+        self.assertIn("sandbox", res.stdout)
+        self.assertIn("untrusted", res.stdout)
+        for removed in ("--author", "--auditor", "--model"):
+            self.assertNotIn(removed, res.stdout)
+
+    def test_review_cmd_runs_in_empty_temp_dir_and_report_has_only_required_fields(self):
+        with tempfile.TemporaryDirectory() as td:
+            repo = self._make_small_commit_repo(td)
+            script = (
+                "import os, sys\n"
+                "cwd = os.getcwd()\n"
+                "assert os.listdir(cwd) == [], f'cwd not empty: {os.listdir(cwd)}'\n"
+                "pkt = sys.stdin.read()\n"
+                "assert 'return a + b' in pkt, 'packet missing from stdin'\n"
+                "print('VERDICT: PASS\\nFINDINGS:\\n- none\\nNEED_MORE_CONTEXT:\\n- none\\nSUMMARY:\\nClean.')\n"
+            )
+            res, report = self._run_with_reviewer(repo, script)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertIn("Result:      PASS", res.stdout)
+            meta_lines = [ln for ln in report.splitlines() if ln.startswith("- **")]
+            self.assertEqual(
+                [ln.split(":**", 1)[0] for ln in meta_lines],
+                ["- **Target", "- **Ticket", "- **Input size", "- **Result", "- **Quote check"],
+                report,
+            )
+            self.assertIn("## Findings", report)
+            for forbidden in ("Author", "Auditor", "Model", "CLI"):
+                self.assertNotIn(forbidden, report)
 
     def test_rejects_missing_target_mode(self):
-        res = run_cmd(["sh", str(PR_AUDIT), "--auditor", "packet-only"])
+        res = run_cmd(["sh", str(PR_AUDIT)])
         self.assertEqual(res.returncode, 2)
         self.assertIn("specify exactly one", res.stderr)
 
@@ -241,12 +275,8 @@ class TestPrAuditShell(unittest.TestCase):
             repo = self._make_small_commit_repo(td)
             for name, reply, want_rc, want_token in cases:
                 with self.subTest(case=name):
-                    script = (
-                        "import json, sys\n"
-                        "if '--version' in sys.argv: print('fake-claude 1.0'); sys.exit(0)\n"
-                        f"print(json.dumps({{'model': 'fake-opus', 'result': {reply!r}}}))\n"
-                    )
-                    res, _ = self._run_with_fake_claude(repo, script)
+                    script = f"import sys\nsys.stdin.read()\nsys.stdout.write({reply!r})\n"
+                    res, _ = self._run_with_reviewer(repo, script)
                     self.assertEqual(res.returncode, want_rc, f"{name}: out={res.stdout} err={res.stderr}")
                     if want_token:
                         self.assertIn(want_token, res.stdout + res.stderr, name)
@@ -256,23 +286,19 @@ class TestPrAuditShell(unittest.TestCase):
             repo = self._make_small_commit_repo(td)
             script = (
                 "import sys\n"
-                "if '--version' in sys.argv: print('fake-claude 1.0'); sys.exit(0)\n"
-                "sys.stderr.write('simulated API failure\\n')\n"
+                "sys.stdin.read()\n"
+                "sys.stderr.write('simulated reviewer failure\\n')\n"
                 "sys.exit(1)\n"
             )
-            res, _ = self._run_with_fake_claude(repo, script)
+            res, _ = self._run_with_reviewer(repo, script)
             self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
             self.assertIn("INCOMPLETE", res.stdout + res.stderr)
 
     def test_timeout_stops_process_and_exits_2(self):
         with tempfile.TemporaryDirectory() as td:
             repo = self._make_small_commit_repo(td)
-            script = (
-                "import sys, time\n"
-                "if '--version' in sys.argv: print('fake-claude 1.0'); sys.exit(0)\n"
-                "time.sleep(30)\n"
-            )
-            res, _ = self._run_with_fake_claude(repo, script, extra_args=["--timeout", "1"])
+            script = "import time\ntime.sleep(30)\n"
+            res, _ = self._run_with_reviewer(repo, script, extra_args=["--timeout", "1"])
             self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
             self.assertIn("INCOMPLETE", res.stdout + res.stderr)
             self.assertIn("timed out", (res.stdout + res.stderr).lower())
@@ -287,18 +313,18 @@ class TestPrAuditShell(unittest.TestCase):
             run_cmd(["git", "commit", "-m", "add big file"], cwd=str(repo))
 
             pass_script = (
-                "import json, sys\n"
-                "if '--version' in sys.argv: print('fake-claude 1.0'); sys.exit(0)\n"
-                "print(json.dumps({'model': 'fake-opus', 'result': 'VERDICT: PASS\\nFINDINGS:\\n- none\\nNEED_MORE_CONTEXT:\\n- none\\nSUMMARY:\\nClean.'}))\n"
+                "import sys\n"
+                "sys.stdin.read()\n"
+                "print('VERDICT: PASS\\nFINDINGS:\\n- none\\nNEED_MORE_CONTEXT:\\n- none\\nSUMMARY:\\nClean.')\n"
             )
             # Without supplying the omitted range, PASS must be blocked (exit 2 + INCOMPLETE + range listed)
-            res1, report1 = self._run_with_fake_claude(repo, pass_script)
+            res1, report1 = self._run_with_reviewer(repo, pass_script)
             self.assertEqual(res1.returncode, 2, res1.stdout + res1.stderr)
             self.assertIn("INCOMPLETE", res1.stdout + report1)
             self.assertIn("src/big.c:", res1.stdout + report1)
 
             # Once supplied via --extra-context covering the omitted tail, PASS exits 0
-            res2, _ = self._run_with_fake_claude(
+            res2, _ = self._run_with_reviewer(
                 repo, pass_script, extra_args=["--extra-context", "src/big.c:250-340"]
             )
             self.assertEqual(res2.returncode, 0, res2.stdout + res2.stderr)
@@ -315,52 +341,14 @@ class TestPrAuditShell(unittest.TestCase):
                 "NEED_MORE_CONTEXT:\n- none\n"
                 "SUMMARY:\nMixed findings.\n"
             )
-            script = (
-                "import json, sys\n"
-                "if '--version' in sys.argv: print('fake-claude 1.0'); sys.exit(0)\n"
-                f"print(json.dumps({{'model': 'fake-opus', 'result': {reply!r}}}))\n"
-            )
-            res, report = self._run_with_fake_claude(repo, script)
+            script = f"import sys\nsys.stdin.read()\nsys.stdout.write({reply!r})\n"
+            res, report = self._run_with_reviewer(repo, script)
             self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
             lines = [ln for ln in report.splitlines() if ln.startswith("- [")]
             self.assertEqual(len(lines), 3, report)
             self.assertNotIn("UNVERIFIED", lines[0])
             self.assertIn("UNVERIFIED", lines[1])
             self.assertIn("UNVERIFIED", lines[2])
-
-    def test_author_claude_defaults_to_sandboxed_agy_and_parses_json(self):
-        with tempfile.TemporaryDirectory() as td:
-            repo = self._make_small_commit_repo(td)
-            bin_dir = Path(td) / "bin"
-            bin_dir.mkdir(parents=True, exist_ok=True)
-            fake_agy = bin_dir / "agy"
-            fake_agy.write_text(
-                "#!/usr/bin/env python3\n"
-                "import json, sys\n"
-                "if '--version' in sys.argv: print('1.6.4-test'); sys.exit(0)\n"
-                "assert '--sandbox' in sys.argv, sys.argv\n"
-                "assert '--mode' in sys.argv and 'plan' in sys.argv, sys.argv\n"
-                "assert '-p' in sys.argv, sys.argv\n"
-                "p_idx = sys.argv.index('-p')\n"
-                "pkt = sys.argv[p_idx + 1]\n"
-                "assert 'return a + b' in pkt, 'packet missing from -p arg'\n"
-                "reply = 'VERDICT: PASS\\nFINDINGS:\\n- none\\nNEED_MORE_CONTEXT:\\n- none\\nSUMMARY:\\nOK.'\n"
-                "print(json.dumps({'status': 'SUCCESS', 'response': reply}))\n",
-                encoding="utf-8",
-            )
-            fake_agy.chmod(fake_agy.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-            out_file = Path(td) / "agy-audit.md"
-            env = os.environ.copy()
-            env["PATH"] = f"{bin_dir}:{env.get('PATH', '')}"
-            res = run_cmd([
-                "sh", str(repo / "tools" / "dev" / "pr-audit.sh"),
-                "--commit", "HEAD",
-                "--author", "claude",
-                "--out", str(out_file),
-            ], cwd=str(repo), env=env)
-            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-            self.assertIn("Auditor CLI:  agy", res.stdout)
-            self.assertIn("Audit status: PASS", res.stdout)
 
 
 class TestProvePr(unittest.TestCase):
