@@ -29,7 +29,20 @@ sys.path.insert(0, str(HERE))
 import audit_real_apps as ara  # noqa: E402
 from stage_real_apps import extract_app_from_dmg  # noqa: E402
 
-BUILD = Path(os.environ.get("BUILD") or HERE.parents[3] / "build")
+
+
+def default_build():
+    """../build beside this checkout, or the main checkout's for a worktree that has none."""
+    own = HERE.parents[3] / "build"
+    if own.is_dir():
+        return own
+    git = subprocess.run(["git", "-C", str(HERE), "rev-parse", "--git-common-dir"],
+                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, universal_newlines=True)
+    shared = (HERE / git.stdout.strip()).resolve().parents[1] / "build" if git.returncode == 0 else own
+    return shared if shared.is_dir() else own
+
+
+BUILD = Path(os.environ.get("BUILD") or default_build())
 CACHE = BUILD / "app-corpus"
 MACHO_MAGIC = {b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf"}
 
