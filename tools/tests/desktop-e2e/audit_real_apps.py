@@ -796,6 +796,12 @@ class HostObjcOracle:
         self.objc.sel_getName.restype = ctypes.c_char_p
         self.objc.objc_copyClassList.argtypes = [ctypes.POINTER(ctypes.c_uint)]
         self.objc.objc_copyClassList.restype = ctypes.POINTER(ctypes.c_void_p)
+        self.objc.class_getInstanceMethod.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        self.objc.class_getInstanceMethod.restype = ctypes.c_void_p
+        self.objc.class_getClassMethod.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        self.objc.class_getClassMethod.restype = ctypes.c_void_p
+        self.objc.sel_registerName.argtypes = [ctypes.c_char_p]
+        self.objc.sel_registerName.restype = ctypes.c_void_p
         self.libc.free.argtypes = [ctypes.c_void_p]
         self.loaded_libs: Set[str] = set()
         self._info: Dict[str, Optional[Dict[str, object]]] = {}
@@ -896,6 +902,21 @@ class HostObjcOracle:
 
     def has_method(self, name: str, selector: str, kind: str) -> bool:
         return self.owner_map(name, kind).get(selector) is not None
+
+    def runtime_confirms(self, kind: str, cls: str, selector: str) -> bool:
+        if kind == "class":
+            return bool(self.objc.objc_getClass(cls.encode("utf-8")))
+        if kind == "selector":
+            return selector in self.selector_universe()
+        cls_ptr = self.objc.objc_getClass(cls.encode("utf-8"))
+        if not cls_ptr:
+            return False
+        sel_ptr = self.objc.sel_registerName(selector.encode("utf-8"))
+        if not sel_ptr:
+            return False
+        if kind == "+":
+            return bool(self.objc.class_getClassMethod(cls_ptr, sel_ptr))
+        return bool(self.objc.class_getInstanceMethod(cls_ptr, sel_ptr))
 
     def selector_universe(self) -> Set[str]:
         if self._selector_universe is not None:
@@ -1230,6 +1251,98 @@ def _first_failure_evidence(
     return out
 
 
+def inherited_is_shadowed(
+    owner: str,
+    selector: str,
+    resolved_pairs: Sequence[Tuple[str, str, str]],
+    app_classes: Dict[str, Dict[str, object]],
+    ed_index: "SysrootObjcIndex",
+) -> bool:
+    for cls, kind, sel in resolved_pairs:
+        if kind != "-" or sel != selector or cls == owner:
+            continue
+        if cls in app_classes:
+            cur = cls
+            seen: Set[str] = set()
+            while cur and cur not in seen and cur in app_classes:
+                seen.add(cur)
+                if "-" + selector in app_classes[cur]["methods"]:
+                    return True
+                cur = str(app_classes[cur].get("super", ""))
+        if ed_index.chain_has(cls, selector, "-") is True:
+            return True
+    return False
+
+
+def candidate_confidence(rec: Dict[str, object]) -> str:
+    if rec["kind"] == "method":
+        if (rec.get("receiver_resolved") or rec.get("observed_evidence")
+                or "direct-send" in rec["sources"]):
+            return "resolved"
+        return "possible"
+    if rec["kind"] == "class":
+        return "confirmed"
+    return "name-only"
+
+
+def finalize_ranked(
+    ranked: Dict[Tuple[str, str, str], Dict[str, object]],
+    verify_host: Optional["HostObjcOracle"] = None,
+) -> Tuple[List[Dict[str, object]], List[str]]:
+    dropped: List[str] = []
+    if verify_host is not None:
+        for key, rec in list(ranked.items()):
+            kind = str(rec["kind"])
+            cls = str(rec["class"])
+            sel = str(rec["selector"])
+            if not verify_host.runtime_confirms(kind, cls, sel):
+                name = (
+                    sel if kind in ("class", "selector")
+                    else f"{rec['method_kind']}[{cls} {sel}]"
+                )
+                dropped.append(name)
+                del ranked[key]
+    out: List[Dict[str, object]] = []
+    for rec in ranked.values():
+        apps = sorted(rec["apps"])
+        confidence = candidate_confidence(rec)
+        name = (
+            rec["selector"] if rec["kind"] == "class"
+            else (rec["selector"] if rec["kind"] == "selector"
+                  else f"{rec['method_kind']}[{rec['class']} {rec['selector']}]")
+        )
+        out.append({
+            "kind": rec["kind"],
+            "class": rec["class"],
+            "method_kind": rec["method_kind"],
+            "selector": rec["selector"],
+            "name": name,
+            "app_count": len(apps),
+            "apps": apps,
+            "sources": sorted(rec["sources"]),
+            "confidence": confidence,
+            "before_first_window": rec["before_first_window"],
+            "observed_evidence": rec["observed_evidence"],
+        })
+    def rank_key(r: Dict[str, object]) -> Tuple[object, ...]:
+        conf = str(r["confidence"])
+        if r["kind"] == "class" or conf == "resolved":
+            tier = 0
+        elif conf == "possible":
+            tier = 1
+        else:
+            tier = 2
+        return (
+            tier,
+            not r["before_first_window"],
+            -int(r["app_count"]),
+            0 if r["kind"] == "class" else 1 if r["kind"] == "method" else 2,
+            str(r["name"]),
+        )
+    out.sort(key=rank_key)
+    return out, sorted(dropped)
+
+
 def run_objc_corpus_audit(
     arch: str,
     build_dir: Path,
@@ -1306,19 +1419,22 @@ def run_objc_corpus_audit(
     ranked: Dict[Tuple[str, str, str], Dict[str, object]] = {}
 
     def add_candidate(kind: str, app: str, cls: str = "", method_kind: str = "",
-                      selector: str = "", source: str = "", pre_window: Optional[bool] = None):
+                      selector: str = "", source: str = "", pre_window: Optional[bool] = None,
+                      resolved: bool = False):
         key = (kind, cls, method_kind + selector)
         rec = ranked.setdefault(key, {
             "kind": kind, "class": cls, "method_kind": method_kind,
             "selector": selector or cls,
             "apps": set(), "sources": set(), "before_first_window": bool(pre_window),
-            "observed_evidence": False,
+            "observed_evidence": False, "receiver_resolved": False,
         })
         rec["apps"].add(app)
         if source:
             rec["sources"].add(source)
         if pre_window:
             rec["before_first_window"] = True
+        if resolved:
+            rec["receiver_resolved"] = True
         return rec
 
     app_reports: List[Dict[str, object]] = []
@@ -1389,7 +1505,8 @@ def run_objc_corpus_audit(
                         missing_methods.add(keym)
                         rec = add_candidate("method", app, cls=owner,
                                             method_kind=kind, selector=sel,
-                                            source="evidence", pre_window=True)
+                                            source="evidence", pre_window=True,
+                                            resolved=True)
                         rec["observed_evidence"] = True
                         rec["before_first_window"] = True
 
@@ -1426,7 +1543,8 @@ def run_objc_corpus_audit(
                 if key not in missing_methods:
                     missing_methods.add(key)
                     add_candidate("method", app, cls=ext, method_kind=kind,
-                                  selector=sel, source=source)
+                                  selector=sel, source=source,
+                                  resolved=(source == "direct-send"))
 
         for cls, kind, sel in sorted(direct_pairs):
             if cls in classes or ed_index.class_exists(cls):
@@ -1470,12 +1588,15 @@ def run_objc_corpus_audit(
                             cur = str(classes[cur].get("super", ""))
                         if implemented:
                             break
-                    if not implemented:
-                        key = (owner, "-", sel)
-                        if key not in missing_methods:
-                            missing_methods.add(key)
-                            add_candidate("method", app, cls=owner, method_kind="-",
-                                          selector=sel, source="inherited")
+                    if implemented:
+                        continue
+                    if inherited_is_shadowed(owner, sel, direct_pairs, classes, ed_index):
+                        continue
+                    key = (owner, "-", sel)
+                    if key not in missing_methods:
+                        missing_methods.add(key)
+                        add_candidate("method", app, cls=owner, method_kind="-",
+                                      selector=sel, source="inherited")
 
         # Name-only selectors: absent from every EdenOS/app ObjC method list but
         # present in the loaded macOS frameworks.
@@ -1506,30 +1627,11 @@ def run_objc_corpus_audit(
             "missing_selectors": sorted(missing_selectors),
         })
 
-    ranked_list = []
-    for rec in ranked.values():
-        apps = sorted(rec["apps"])
-        ranked_list.append({
-            "kind": rec["kind"],
-            "class": rec["class"],
-            "method_kind": rec["method_kind"],
-            "selector": rec["selector"],
-            "name": (
-                rec["selector"] if rec["kind"] == "class"
-                else (rec["selector"] if rec["kind"] == "selector"
-                      else f"{rec['method_kind']}[{rec['class']} {rec['selector']}]")
-            ),
-            "app_count": len(apps),
-            "apps": apps,
-            "sources": sorted(rec["sources"]),
-            "before_first_window": rec["before_first_window"],
-            "observed_evidence": rec["observed_evidence"],
-        })
-    ranked_list.sort(key=lambda r: (
-        not r["before_first_window"], -r["app_count"],
-        0 if r["kind"] == "class" else 1 if r["kind"] == "method" else 2,
-        r["name"],
-    ))
+    verify_host = HostObjcOracle()
+    verify_host.load_libraries([
+        name.split(".")[0] for name in sorted(set(import_libs) | HostObjcOracle.SAFE_HOST_LIBS)
+    ])
+    ranked_list, dropped_from_runtime = finalize_ranked(ranked, verify_host)
 
     report = {
         "schema_version": 1,
@@ -1541,6 +1643,7 @@ def run_objc_corpus_audit(
         "evidence_dirs": [str(p) for p in ev_dirs],
         "apps": app_reports,
         "ranked": ranked_list,
+        "dropped_absent_from_host_runtime": dropped_from_runtime,
     }
     out_path = cache_dir / f"objc-audit-{arch}.json"
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1558,14 +1661,18 @@ def run_objc_corpus_audit(
             f"missing_selectors={len(rep['missing_selectors'])}",
             flush=True,
         )
-    print("  --- top ranked (before-first-window first, then app count; * = observed evidence) ---",
-          flush=True)
+    if dropped_from_runtime:
+        print(f"  dropped {len(dropped_from_runtime)} names absent from host runtime: "
+              f"{', '.join(dropped_from_runtime)}", flush=True)
+    print("  --- top ranked (resolved/observed first, then before-first-window, app count; * = observed; "
+          "[possible] = inherited match) ---", flush=True)
     for i, r in enumerate(ranked_list[:60], 1):
         mark = "PRE" if r["before_first_window"] else "   "
         if r["observed_evidence"]:
             mark += "*"
+        conf = "" if r.get("confidence") in ("resolved", "confirmed") else f" [{r.get('confidence')}]"
         print(
-            f"  {i:3d}. {mark} apps={r['app_count']} {r['kind']} {r['name']} "
+            f"  {i:3d}. {mark} apps={r['app_count']} {r['kind']} {r['name']}{conf} "
             f"[{', '.join(r['apps'])}]",
             flush=True,
         )
