@@ -354,6 +354,10 @@ static char **build_child_env(apptrace_session_t *sess) {
     for (size_t i = 0; i < count; i++) {
         if (strncmp(environ[i], "HOME=", 5) == 0) has_home = true;
         if (strncmp(environ[i], "USER=", 5) == 0) has_user = true;
+        /* Always replace EDEN_LOG_UNRECOGNIZED_SELECTOR so traced apps log caught selectors */
+        if (strncmp(environ[i], "EDEN_LOG_UNRECOGNIZED_SELECTOR=", 31) == 0) {
+            continue;
+        }
         /* If --deep is enabled, replace any pre-existing DYLD_PRINT_* we override */
         if (sess->deep &&
             (strncmp(environ[i], "DYLD_PRINT_LIBRARIES=", 21) == 0 ||
@@ -363,6 +367,9 @@ static char **build_child_env(apptrace_session_t *sess) {
         }
         envp[out++] = strdup(environ[i]);
     }
+
+    envp[out++] = strdup("EDEN_LOG_UNRECOGNIZED_SELECTOR=1");
+    session_add_env_change(sess, "EDEN_LOG_UNRECOGNIZED_SELECTOR", "1");
 
     if (!has_home || !has_user) {
         struct passwd *pw = getpwuid(getuid());
