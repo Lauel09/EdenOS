@@ -32,6 +32,7 @@ original names and attribution.
 | `Libraries/HarfBuzz` (HarfBuzz 14.4.0) | MIT | `Libraries/HarfBuzz/_PROVENANCE`, `Libraries/HarfBuzz/COPYING` |
 | `SystemLibrary/Fonts` (Inter Variable, JetBrains Mono Variable, Source Serif 4 Variable, Liberation 2.1.5, DejaVu 2.37, Noto Sans Symbols 2, Noto Color Emoji COLRv1) | SIL OFL-1.1 / Bitstream Vera & Arev | `SystemLibrary/Fonts/_PROVENANCE` |
 | Mesa 24.3.4 (`Zink`, `Venus` Vulkan 1.3 ICD `libvulkan_virtio.dylib`) & Khronos Vulkan C headers | MIT / Apache-2.0 | `tools/build-upstream-opengl.sh`, `tools/patches/mesa-24.3.4/vn_renderer_eden.c` |
+| GPU driver interface & Intel Gen11 driver (`include/eden/EdenGPUInterface.h`, `Kernel/Extensions/EdenDRMKPI`, `Kernel/Extensions/EdenIntelGfx`, `CoreServices/SkyLightServer/SLDisplayBackend.*`) | MPL-2.0 (audited against MIT/ISC/BSD OpenBSD DRM/i915 & Intel Gen11 PRM) | `Docs/design/intel-gpu-licences.md`; `SPDX-License-Identifier: MPL-2.0` headers |
 | `Frameworks/Foundation`, `Frameworks/CoreFoundation.old`, `Frameworks/CoreServices` | Copyright-notice lists; per-file headers govern | `<dir>/LICENSE.txt` |
 | Eden applications: Atlas (`CoreServices/Filer`), `Applications/Pulse`, `Applications/Beacon` | GPL-3.0-only with the EdenOS app exception | `LICENSES/GPL-3.0.txt`, `LICENSES/EdenOS-app-exception.txt`; file headers |
 | `CoreServices/Filer`: parts of `FilerMain.m` from the ravynOS Filer (Jack Davenport) | BSD-2-Clause | `LICENSES/BSD-2-Clause-Filer.txt` |
