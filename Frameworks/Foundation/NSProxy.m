@@ -8,11 +8,15 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSProxy.h>
 #import <Foundation/NSException.h>
 #import <Foundation/NSInvocation.h>
+#import <Foundation/NSMethodSignature.h>
+#import <Foundation/NSObjCRuntime.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSStringFormatter.h>
 #import <Foundation/NSAutoreleasePool-private.h>
 #import <Foundation/NSRaise.h>
 #import <objc/message.h>
+#import <objc/runtime.h>
+#include <stdio.h>
 
 @interface NSInvocation(private)
 +(NSInvocation *)invocationWithMethodSignature:(NSMethodSignature *)signature arguments:(void *)arguments;
@@ -52,10 +56,50 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    // do nothing?
 }
 
--(void)doesNotRecognizeSelector:(SEL)selector {
-	[NSException raise:NSInvalidArgumentException
-				format:@"%c[%@ %@]: selector not recognized", class_isMetaClass(object_getClass(self))?'+':'-',
-	 NSStringFromClass(object_getClass(self)),NSStringFromSelector(selector)];
+static void _NSProxyLogUnrecognizedSelector(NSString *msg)
+{
+    static _Thread_local int in_log = 0;
+    if (in_log == 0) {
+        in_log = 1;
+        NSLog(@"%@", msg);
+        fflush(stderr);
+        in_log = 0;
+    } else {
+        const char *utf8 = [msg UTF8String];
+        fprintf(stderr, "%s\n", utf8 ? utf8 : "(unrecognized selector)");
+        fflush(stderr);
+    }
+}
+
++ (NSMethodSignature *)methodSignatureForSelector:(SEL)selector
+{
+    if (selector == NULL) {
+        return nil;
+    }
+    Method m = class_getClassMethod(self, selector);
+    if (m == NULL) {
+        return nil;
+    }
+    const char *types = method_getTypeEncoding(m);
+    return types ? [NSMethodSignature signatureWithObjCTypes:types] : nil;
+}
+
++ (void)doesNotRecognizeSelector:(SEL)selector
+{
+    NSString *msg = [NSString stringWithFormat:@"*** +[%s %s]: unrecognized selector sent to class %p",
+                                               self ? class_getName(self) : "(null class)",
+                                               selector ? sel_getName(selector) : "(null selector)",
+                                               self];
+    _NSProxyLogUnrecognizedSelector(msg);
+    [NSException raise:NSInvalidArgumentException format:@"%@", msg];
+}
+
+- (void)doesNotRecognizeSelector:(SEL)selector
+{
+    NSString *msg = [NSString stringWithFormat:@"*** -[NSProxy doesNotRecognizeSelector:%s] called!",
+                                               selector ? sel_getName(selector) : "(null selector)"];
+    _NSProxyLogUnrecognizedSelector(msg);
+    [NSException raise:NSInvalidArgumentException format:@"%@", msg];
 }
 
 

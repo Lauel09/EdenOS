@@ -35,6 +35,7 @@ SOFTWARE.*/
 #import "forwarding.h"
 
 #include <CoreFoundation/CFRuntime.h>
+#include <stdio.h>
 #include <stdlib.h>
 
 /* zoe 2/10/26 - we now use NSObject from Apple's runtime. The remaining functions
@@ -164,22 +165,40 @@ static const char *_NSFindProtocolMethodTypes(Class cls, SEL sel, BOOL isInstanc
     return [NSMethodSignature signatureWithObjCTypes:types];
 }
 
+static void _NSLogUnrecognizedSelector(NSString *msg)
+{
+    static _Thread_local int in_log = 0;
+    if (in_log == 0) {
+        in_log = 1;
+        NSLog(@"%@", msg);
+        fflush(stderr);
+        in_log = 0;
+    } else {
+        const char *utf8 = [msg UTF8String];
+        fprintf(stderr, "%s\n", utf8 ? utf8 : "(unrecognized selector)");
+        fflush(stderr);
+    }
+}
+
 + (void)doesNotRecognizeSelector:(SEL)sel
 {
-    [NSException raise:NSInvalidArgumentException
-                format:@"+[%s %s]: unrecognized selector sent to class %p",
-                       class_getName(self),
-                       sel ? sel_getName(sel) : "<null selector>",
-                       self];
+    NSString *msg = [NSString stringWithFormat:@"+[%s %s]: unrecognized selector sent to class %p",
+                                               self ? class_getName(self) : "(null class)",
+                                               sel ? sel_getName(sel) : "(null selector)",
+                                               self];
+    _NSLogUnrecognizedSelector(msg);
+    [NSException raise:NSInvalidArgumentException format:@"%@", msg];
 }
 
 - (void)doesNotRecognizeSelector:(SEL)sel
 {
-    [NSException raise:NSInvalidArgumentException
-                format:@"-[%s %s]: unrecognized selector sent to instance %p",
-                       class_getName(object_getClass(self)),
-                       sel ? sel_getName(sel) : "<null selector>",
-                       self];
+    Class cls = object_getClass(self);
+    NSString *msg = [NSString stringWithFormat:@"-[%s %s]: unrecognized selector sent to instance %p",
+                                               cls ? class_getName(cls) : "(null class)",
+                                               sel ? sel_getName(sel) : "(null selector)",
+                                               self];
+    _NSLogUnrecognizedSelector(msg);
+    [NSException raise:NSInvalidArgumentException format:@"%@", msg];
 }
 
 +(NSInteger)version {
