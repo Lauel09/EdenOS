@@ -57,14 +57,33 @@ LDFLAGS += -Wl,-reexported_symbols_list,${.CURDIR}/CFNetwork.reexports \
 	${FOUNDATION_LIB}
 .endif
 
-fmwk-install-hook:
+fmwk-install-hook: .PHONY
 .for dir in ${EDEN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/
-	mkdir -p ${dir}
-	rm -rf ${dir}.${FRAMEWORK}.stage.$$$$ ${dir}.${FRAMEWORK}.old.$$$$
-	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${dir}.${FRAMEWORK}.stage.$$$$
-	if [ -e ${dir}${FRAMEWORK}.framework ]; then mv ${dir}${FRAMEWORK}.framework ${dir}.${FRAMEWORK}.old.$$$$; fi
-	mv ${dir}.${FRAMEWORK}.stage.$$$$ ${dir}${FRAMEWORK}.framework
-	rm -rf ${dir}.${FRAMEWORK}.old.$$$$
+	@dir='${dir}'; \
+	fw='${FRAMEWORK}.framework'; \
+	stage="$${dir}.${FRAMEWORK}.stage.$$$$"; \
+	old="$${dir}.${FRAMEWORK}.old.$$$$"; \
+	set -eu; \
+	mkdir -p "$${dir}"; \
+	rm -rf "$${stage}" "$${old}"; \
+	if ! cp -Rf "${.OBJDIR}/$${fw}" "$${stage}"; then \
+		rm -rf "$${stage}"; \
+		exit 1; \
+	fi; \
+	if [ -e "$${dir}$${fw}" ] || [ -L "$${dir}$${fw}" ]; then \
+		if ! mv "$${dir}$${fw}" "$${old}"; then \
+			rm -rf "$${stage}"; \
+			exit 1; \
+		fi; \
+	fi; \
+	if ! mv "$${stage}" "$${dir}$${fw}"; then \
+		if [ -e "$${old}" ] && [ ! -e "$${dir}$${fw}" ]; then \
+			mv "$${old}" "$${dir}$${fw}" || true; \
+		fi; \
+		rm -rf "$${stage}"; \
+		exit 1; \
+	fi; \
+	rm -rf "$${old}"
 .endfor
 
 cfnetwork-reexports: .PHONY

@@ -9,8 +9,10 @@ jsc-2.54.5-arm64-7beba9ff6d33.tar.zst jsc-2.54.5-arm64-1a7de1f9a755.tar.zst
 jsc-2.54.5-amd64-7beba9ff6d33.tar.zst jsc-2.54.5-amd64-1a7de1f9a755.tar.zst
 mesa-24.3.4-arm64-adba5136a73f.tar.zst mesa-24.3.4-arm64-48f33141791b.tar.zst
 mesa-24.3.4-amd64-adba5136a73f.tar.zst mesa-24.3.4-amd64-48f33141791b.tar.zst
-# 17d7a2a14 + 2d1a09f52 touched only cctools/ld64 MachOTrie.hpp (>127-byte export terminal writer + reader safety);
-# ICU, math-media/FFmpeg, and PDFium have no reexports or >127-byte export terminals.
+# 17d7a2a14 + 2d1a09f52 touched only cctools/ld64 MachOTrie.hpp (writer changes only for
+# >127-byte export terminals; reader-only bounds/NUL hardening). Audited all 6 published archives:
+# ICU and PDFium have 0 re-exports; math-media/FFmpeg has 444 re-exports (libavcodec/libavformat)
+# with missing_reexport_nul=0; all 6 archives have max_terminal_bytes=5 (<=127) and valid tries.
 # math-media and PDFium also include fe338eb92's HOST_SDK-only change; math-media also updates
 # eden_sdk_for_arch() staging fallback to EdenOS.sdk when out/amd64-sdk is absent (archive output unchanged).
 icu-78.3-arm64-dc9f4a87b19d.tar.zst icu-78.3-arm64-5eb1c8698cb3.tar.zst
