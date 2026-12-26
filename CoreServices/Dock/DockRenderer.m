@@ -686,8 +686,7 @@ static void dock_overlay_draw_cb(HSUICanvas *canvas, void *userCtx) {
         HSUIRectPt icon_rect = {tx_pt, ty_pt, sz_pt, sz_pt};
         dock_draw_tile_icon_canvas(canvas, theme, t, icon_rect, pressed);
 
-        if (t->is_running && t->kind != DOCK_TILE_STACK_APPS &&
-            t->kind != DOCK_TILE_STACK_DOWNLOADS) {
+        if (dock_layout_tile_shows_running_dot(t->kind, t->is_running)) {
             double dot_y_pt = pill_y_pt + pill_h_pt - (is_classic ? 4.5 : 5.5);
             dock_surface_draw_running_dot(canvas, theme, cx_pt, dot_y_pt);
         }
@@ -868,11 +867,7 @@ void dock_render(void) {
     if (hover_idx >= 0 && hover_idx < tile_count && tiles_snap[hover_idx].name[0] != '\0' &&
         !ctx_open && !stack_open) {
         const dock_tile_t *ht = &tiles_snap[hover_idx];
-        int baseline_y = pill_y + pill_h - hm_pt_to_px(is_classic ? 9.0 : 11.0, sc);
-        int min_ty = hm_pt_to_px(28.0, sc);
-        int ty = baseline_y - ht->draw_size - hm_pt_to_px(2.0, sc);
-        if (ty < min_ty)
-            ty = min_ty;
+        int ty = dock_layout_tile_top_local_px(&metrics_snap, ht->draw_size, 1);
         tip_show = 1;
         tip_text = ht->name;
         tip_anchor_x = ht->local_x;

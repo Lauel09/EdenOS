@@ -455,6 +455,11 @@ void dock_rebuild_tiles_locked(const ca_msg_win_list_rep_t *wl) {
                 if (path_match == 1 || (opid > 0 && g_tiles[j].pid == opid) ||
                     (oapp[0] && dock_title_matches_tile(oapp, &g_tiles[j])) ||
                     (wi->title[0] && dock_title_matches_tile(wi->title, &g_tiles[j]))) {
+                    /* Keep the app's own tile marked running even when its only
+                     * window is minimized (the minimized tile itself draws no dot). */
+                    g_tiles[j].is_running = 1;
+                    if (g_tiles[j].pid <= 0 && opid > 0)
+                        g_tiles[j].pid = opid;
                     if (t->pid <= 0)
                         t->pid = g_tiles[j].pid;
                     if (g_tiles[j].name[0]) {

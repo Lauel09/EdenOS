@@ -211,6 +211,7 @@ static void dock_handle_left_click(int sx, int sy) {
     if (idx >= 0) {
         if (g_tiles[idx].kind == DOCK_TILE_STACK_APPS ||
             g_tiles[idx].kind == DOCK_TILE_STACK_DOWNLOADS) {
+            g_hover_idx = idx;
             stack_kind = g_tiles[idx].kind;
             open_stack = 1;
             arm_wd = 0;
@@ -267,6 +268,7 @@ static void dock_handle_right_click(int sx, int sy) {
     int idx = dock_hit_tile_locked(sx, sy);
     if (idx >= 0 && g_tiles[idx].kind != DOCK_TILE_STACK_APPS &&
         g_tiles[idx].kind != DOCK_TILE_STACK_DOWNLOADS) {
+        g_hover_idx = idx;
         open_idx = idx;
     }
     pthread_mutex_unlock(&g_lock);

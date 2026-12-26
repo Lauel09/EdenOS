@@ -134,6 +134,7 @@ build_plutosvg_and_symbols
 echo "--- [dock_unit_gate] building dock_render_surface_test ---"
 clang $COMMON_OBJC_FLAGS $COMMON_INCS \
     "-I$LZFSE_DIR" \
+    "$DOCK_DIR/DockLayoutMath.c" \
     "$DOCK_DIR/DockSurfaceDraw.c" \
     "$HSUI_DIR/HSUITheme.m" \
     "$HSUI_DIR/HSUICanvas.m" \

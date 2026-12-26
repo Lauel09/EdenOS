@@ -25,6 +25,15 @@ extern "C" {
 #define DOCK_LAYOUT_MIN_WIDTH_PT 160.0
 #define DOCK_LAYOUT_MIN_HEIGHT_PT 128.0
 #define DOCK_LAYOUT_MIN_TILE_TOP_PT HM_TITLEBAR_HEIGHT_PT
+#define DOCK_LAYOUT_POPUP_GAP_PT 10.0
+
+typedef enum dock_tile_kind {
+    DOCK_TILE_PINNED = 0,
+    DOCK_TILE_TRANSIENT = 1,
+    DOCK_TILE_MINIMIZED = 2,
+    DOCK_TILE_STACK_APPS = 3,
+    DOCK_TILE_STACK_DOWNLOADS = 4
+} dock_tile_kind_t;
 
 typedef struct dock_layout_rect {
     int x;
@@ -88,6 +97,23 @@ int dock_layout_in_band(const dock_layout_metrics_t *m, const dock_layout_rect_t
  * Returns tile index [0..count-1] or -1 if outside the active band or on a separator. */
 int dock_layout_hit_tile(const dock_layout_metrics_t *m, const dock_layout_tile_t *tiles, int count,
                          const dock_layout_rect_t *pill_local, int hover_active, int sx, int sy);
+
+/* True iff a tile of the given kind should display the running indicator dot.
+ * Minimized window tiles and folder stacks never draw a running dot; the app's
+ * own pinned or transient tile keeps its running dot. */
+int dock_layout_tile_shows_running_dot(dock_tile_kind_t kind, int is_running);
+
+/* Compute the rendered top Y (in Dock overlay local backing pixels) for a tile
+ * icon of size draw_size_px, matching DockRenderer.m (including the 2pt hover lift
+ * and minimum headroom clamp). */
+int dock_layout_tile_top_local_px(const dock_layout_metrics_t *m, int draw_size_px, int hovered);
+
+/* Place a context menu or stack popover horizontally centered on anchor_x_screen
+ * (clamped within screen margins) and vertically clear of both the Dock pill and
+ * any horizontally overlapping magnified tile icons by DOCK_LAYOUT_POPUP_GAP_PT. */
+void dock_layout_popup_rect(const dock_layout_metrics_t *m, const dock_layout_tile_t *tiles,
+                            int count, int hover_idx, int disp_w, int anchor_x_screen, int popup_w,
+                            int popup_h, dock_layout_rect_t *out_rect);
 
 #ifdef __cplusplus
 }

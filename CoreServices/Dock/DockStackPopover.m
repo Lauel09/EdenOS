@@ -324,6 +324,21 @@ void dock_open_stack(dock_tile_kind_t kind) {
     if (scanned_count > 0)
         memcpy(g_stack_apps, scanned, (size_t)scanned_count * sizeof(scanned[0]));
 
+    dock_compute_layout_locked();
+    dock_layout_tile_t ltiles[DOCK_MAX_TILES];
+    int lcount = g_tile_count;
+    if (lcount > DOCK_MAX_TILES)
+        lcount = DOCK_MAX_TILES;
+    for (int i = 0; i < lcount; i++) {
+        ltiles[i].group = (g_tiles[i].kind == DOCK_TILE_PINNED)      ? 0
+                          : (g_tiles[i].kind == DOCK_TILE_TRANSIENT) ? 1
+                                                                     : 2;
+        ltiles[i].base_x = g_tiles[i].base_x;
+        ltiles[i].local_x = g_tiles[i].local_x;
+        ltiles[i].draw_size = g_tiles[i].draw_size;
+        ltiles[i].scale = g_tiles[i].scale;
+    }
+
     int anchor_x = g_dock_x + g_dock_w - hm_pt_to_px(40.0, sc);
     for (int i = 0; i < g_tile_count; i++) {
         if (g_tiles[i].kind == kind) {
@@ -331,16 +346,11 @@ void dock_open_stack(dock_tile_kind_t kind) {
             break;
         }
     }
-    int margin = hm_pt_to_px(8.0, sc);
-    int px = anchor_x - box_w / 2;
-    if (px + box_w > g_disp_w - margin)
-        px = g_disp_w - box_w - margin;
-    if (px < margin)
-        px = margin;
-    int menubar_h = hm_pt_to_px(HM_MENUBAR_HEIGHT_PT, sc);
-    int py = g_dock_y + g_pill_y_local - box_h - hm_pt_to_px(10.0, sc);
-    if (py < menubar_h + margin)
-        py = menubar_h + margin;
+    dock_layout_rect_t pop_rect;
+    dock_layout_popup_rect(&g_layout_metrics, ltiles, lcount, g_hover_idx, g_disp_w, anchor_x,
+                           box_w, box_h, &pop_rect);
+    int px = pop_rect.x;
+    int py = pop_rect.y;
 
     g_stack_x = px;
     g_stack_y = py;

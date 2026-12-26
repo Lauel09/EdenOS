@@ -88,6 +88,119 @@ double dock_surface_corner_radius_pt(uint32_t surface_kind, const HSUITheme *the
     return hm_shell_surface_corner_radius_pt(surface_kind, dock_hm_family(theme));
 }
 
+static inline double dock_clamp01(double v) {
+    if (v <= 0.0)
+        return 0.0;
+    if (v >= 1.0)
+        return 1.0;
+    return v;
+}
+
+static double dock_rounded_box_sdf(double px, double py, double w, double h, double r) {
+    double hx = w * 0.5;
+    double hy = h * 0.5;
+    double qx = fabs(px - hx) - (hx - r);
+    double qy = fabs(py - hy) - (hy - r);
+    double ox = qx > 0.0 ? qx : 0.0;
+    double oy = qy > 0.0 ? qy : 0.0;
+    double m = qx > qy ? qx : qy;
+    return sqrt(ox * ox + oy * oy) + (m < 0.0 ? m : 0.0) - r;
+}
+
+/* Draw a smooth cosine-tapered Modern top specular rim strictly inside the 1pt
+ * outer border so the highlight stays crisp along the top edge and fades
+ * invisibly down the upper left/right rounded walls without an abrupt cutoff. */
+static void dock_surface_draw_modern_top_rim(HSUICanvas *canvas, HSUIRectPt bounds_pt,
+                                             double radius_pt, HSUIColor top_hi) {
+    if (!canvas || !canvas->pixels || bounds_pt.width <= 0.0 || bounds_pt.height <= 0.0 ||
+        top_hi.a8 == 0) {
+        return;
+    }
+
+    double sc = canvas->scale;
+    int32_t x0 = hm_pt_to_px(bounds_pt.x, sc);
+    int32_t y0 = hm_pt_to_px(bounds_pt.y, sc);
+    int32_t x1 = hm_pt_to_px(bounds_pt.x + bounds_pt.width, sc);
+    int32_t y1 = hm_pt_to_px(bounds_pt.y + bounds_pt.height, sc);
+    int32_t rw = x1 - x0;
+    int32_t rh = y1 - y0;
+
+    int32_t inset_px = (int32_t)ceil(1.0 * sc);
+    if (inset_px < 1)
+        inset_px = 1;
+    int32_t ix0 = x0 + inset_px;
+    int32_t iy0 = y0 + inset_px;
+    int32_t irw = rw - 2 * inset_px;
+    int32_t irh = rh - 2 * inset_px;
+    if (irw <= 0 || irh <= 0)
+        return;
+
+    double rad_px = (isfinite(radius_pt) && radius_pt > 0.0) ? (radius_pt * sc) : 0.0;
+    if (rad_px * 2.0 > (double)rw)
+        rad_px = (double)rw * 0.5;
+    if (rad_px * 2.0 > (double)rh)
+        rad_px = (double)rh * 0.5;
+    double irad = rad_px - (double)inset_px;
+    if (irad < 0.0)
+        irad = 0.0;
+    if (irad * 2.0 > (double)irw)
+        irad = (double)irw * 0.5;
+    if (irad * 2.0 > (double)irh)
+        irad = (double)irh * 0.5;
+
+    int32_t rim_px = (int32_t)floor(sc + 1e-6);
+    if (rim_px < 1)
+        rim_px = 1;
+    if (rim_px * 2 > irh) {
+        rim_px = irh / 2;
+        if (rim_px < 1)
+            rim_px = 1;
+    }
+    double bw_px = (double)rim_px;
+
+    double fade_h = fmin((double)irh * 0.65, irad + 12.0 * sc);
+    if (fade_h < bw_px + 2.0)
+        fade_h = fmin((double)irh, bw_px + 2.0);
+    double fade_span = fmax(1.0, fade_h - bw_px);
+
+    int32_t max_y = (int32_t)ceil(fade_h);
+    if (max_y > irh)
+        max_y = irh;
+    int32_t side_band = (int32_t)ceil(fmax(irad, bw_px)) + 2;
+
+    for (int32_t y = 0; y < max_y; y++) {
+        double fy = (double)y + 0.5;
+        double fade = 1.0;
+        if (fy > bw_px) {
+            double t = dock_clamp01((fy - bw_px) / fade_span);
+            fade = 0.5 * (1.0 + cos(M_PI * t));
+        }
+        if (fade <= 0.002)
+            continue;
+
+        bool top_strip = (fy <= bw_px + 1.5);
+        for (int32_t x = 0; x < irw; x++) {
+            if (!top_strip && x >= side_band && x < irw - side_band) {
+                x = irw - side_band - 1;
+                continue;
+            }
+            double fx = (double)x + 0.5;
+            double sdf = dock_rounded_box_sdf(fx, fy, (double)irw, (double)irh, irad);
+            double outer_cov = dock_clamp01(0.5 - sdf);
+            double inner_cov = dock_clamp01(0.5 - (sdf + bw_px));
+            double ring_cov = outer_cov - inner_cov;
+            if (ring_cov <= 0.001)
+                continue;
+
+            uint8_t pa = (uint8_t)((double)top_hi.a8 * ring_cov * fade + 0.5);
+            if (pa == 0)
+                continue;
+            HSUICanvasPutPixelStraightPx(canvas, ix0 + x, iy0 + y,
+                                         HSUIColorFromRGBA8(top_hi.r8, top_hi.g8, top_hi.b8, pa));
+        }
+    }
+}
+
 void dock_surface_draw_backdrop(HSUICanvas *canvas, const HSUITheme *theme, uint32_t surface_kind,
                                 HSUIRectPt bounds_pt) {
     if (!canvas || !canvas->pixels || !theme || !theme->valid)
@@ -124,50 +237,15 @@ void dock_surface_draw_backdrop(HSUICanvas *canvas, const HSUITheme *theme, uint
                                                                      : (theme->dark ? 0.20 : 0.16));
     HSUICanvasStrokeRoundedRectPt(canvas, bounds_pt, radius, bw, border);
 
-    HSUIRectPt inner = HSUIRectMake(bounds_pt.x + bw, bounds_pt.y + bw, bounds_pt.width - bw * 2.0,
-                                    bounds_pt.height - bw * 2.0);
-    double inner_r = fmax(0.0, radius - bw);
-    if (inner.width > 1.0 && inner.height > 1.0) {
-        bool prev_clip = canvas->hasClip;
-        int32_t prev_cx = canvas->clipX;
-        int32_t prev_cy = canvas->clipY;
-        int32_t prev_cw = canvas->clipW;
-        int32_t prev_ch = canvas->clipH;
-
-        if (!theme->classicBevel) {
-            /* Modern subtle top specular highlight rim inside the rounded outer border. */
-            double hi_h = fmin(bounds_pt.height * 0.45, radius + 4.0);
-            HSUICanvasSetClipRectPt(canvas,
-                                    HSUIRectMake(bounds_pt.x, bounds_pt.y, bounds_pt.width, hi_h));
-            HSUIColor top_hi = HSUIColorFromRGBA8(255, 255, 255, theme->dark ? 44 : 156);
-            HSUICanvasStrokeRoundedRectPt(canvas, inner, inner_r, bw, top_hi);
-        } else {
-            /* Classic DPR-scaled top highlight + bottom shadow along inner horizontal rims
-             * (uniform 1pt across 1x/1.5x/2x, smooth rounded corner tips, no mid-wall flip). */
-            double rim_band = bw * 2.0;
-            if (rim_band > bounds_pt.height * 0.35)
-                rim_band = bounds_pt.height * 0.35;
-            HSUICanvasSetClipRectPt(
-                canvas, HSUIRectMake(bounds_pt.x, bounds_pt.y, bounds_pt.width, rim_band));
-            HSUIColor top_hi = HSUIColorFromRGBA8(255, 255, 255, theme->dark ? 54 : 196);
-            HSUICanvasStrokeRoundedRectPt(canvas, inner, inner_r, bw, top_hi);
-
-            HSUICanvasSetClipRectPt(canvas, HSUIRectMake(bounds_pt.x,
-                                                         bounds_pt.y + bounds_pt.height - rim_band,
-                                                         bounds_pt.width, rim_band));
-            HSUIColor bot_sh = HSUIColorFromRGBA8(0, 0, 0, theme->dark ? 110 : 48);
-            HSUICanvasStrokeRoundedRectPt(canvas, inner, inner_r, bw, bot_sh);
-        }
-
-        if (prev_clip) {
-            canvas->hasClip = true;
-            canvas->clipX = prev_cx;
-            canvas->clipY = prev_cy;
-            canvas->clipW = prev_cw;
-            canvas->clipH = prev_ch;
-        } else {
-            HSUICanvasClearClip(canvas);
-        }
+    if (!theme->classicBevel) {
+        /* Modern smooth top specular highlight rim inside the rounded outer border. */
+        HSUIColor top_hi = HSUIColorFromRGBA8(255, 255, 255, theme->dark ? 44 : 156);
+        dock_surface_draw_modern_top_rim(canvas, bounds_pt, radius, top_hi);
+    } else {
+        /* HarmonyShellUI pixel-aligned rounded Classic bevel (PR #41). */
+        HSUIColor top_hi, bot_sh;
+        HSUIThemeGetClassicBevelColors(theme, &top_hi, &bot_sh);
+        HSUICanvasDrawClassicBevelPt(canvas, bounds_pt, radius, top_hi, bot_sh);
     }
 }
 

@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "DockLayoutMath.h"
 #include "DockSurfaceDraw.h"
 
 /* Base class stub so real PrivateFrameworks/CoreUI/CoreUISymbols.m links on host. */
@@ -228,6 +229,47 @@ static void run_config(double scale, bool dark, CUIHarmonyThemeFamily family, co
     dock_surface_draw_pill(&pill.canvas, &theme);
     check_premul_and_corners(&pill, tag, true);
 
+    if (!is_classic) {
+        /* Verify the Modern top rim highlight fades smoothly down both left and
+         * right edges without an abrupt brightness cliff partway down. */
+        double rad_pt = dock_surface_corner_radius_pt(HM_SHELL_SURFACE_DOCK, &theme);
+        int inset_px = (int)ceil(1.0 * scale);
+        if (inset_px < 1)
+            inset_px = 1;
+        int y_start = (int)ceil(rad_pt * scale) + 1;
+        int y_end = pill.h - (int)ceil(rad_pt * scale) - 2;
+        if (y_end > y_start + 2) {
+            int cols[2] = {inset_px, pill.w - 1 - inset_px};
+            for (int c = 0; c < 2; c++) {
+                int x = cols[c];
+                double max_step = 0.0;
+                double prev_lum = -1.0;
+                double top_lum = 0.0;
+                double bot_lum = 0.0;
+                for (int y = y_start; y <= y_end; y++) {
+                    const uint8_t *p = pill.px + (size_t)y * pill.bpr + (size_t)x * 4u;
+                    double lum = ((double)p[2] + (double)p[1] + (double)p[0]) / 3.0;
+                    if (y == y_start)
+                        top_lum = lum;
+                    if (y == y_end)
+                        bot_lum = lum;
+                    if (prev_lum >= 0.0) {
+                        double step = fabs(lum - prev_lum);
+                        if (step > max_step)
+                            max_step = step;
+                    }
+                    prev_lum = lum;
+                }
+                CHECK(max_step <= 8.0,
+                      "%s: Modern %s rim edge has abrupt cliff (max_step=%.2f top=%.1f bot=%.1f)",
+                      tag, c == 0 ? "left" : "right", max_step, top_lum, bot_lum);
+                CHECK(top_lum >= bot_lum - 0.5,
+                      "%s: Modern %s rim should fade downward (top=%.1f bot=%.1f)", tag,
+                      c == 0 ? "left" : "right", top_lum, bot_lum);
+            }
+        }
+    }
+
     /* 2. Icon overlay surface (checks transparent margin / no grey tile box) */
     img_buf_t icons = img_alloc(pill_w_pt, pill_h_pt + overlay_top_pt, scale);
     uint32_t test_icon[64 * 64];
@@ -261,6 +303,11 @@ static void run_config(double scale, bool dark, CUIHarmonyThemeFamily family, co
         {78, 168, 250, 40, 118, 222, 255, 255, 255, "folder", 0},
     };
     double hovered_cx_pt = 158.0;
+    double min_cx_pt = 0.0;
+    static const dock_tile_kind_t tile_kinds[5] = {
+        DOCK_TILE_PINNED,    DOCK_TILE_PINNED,     DOCK_TILE_PINNED,
+        DOCK_TILE_MINIMIZED, DOCK_TILE_STACK_APPS,
+    };
     for (int i = 0; i < 5; i++) {
         if (i == 3) {
             dock_surface_draw_separator(&icons.canvas, &theme, cursor_x + 2.0, sep_y_pt, sep_h_pt);
@@ -270,13 +317,27 @@ static void run_config(double scale, bool dark, CUIHarmonyThemeFamily family, co
         double iy = baseline_y_pt - sz + ((i == 2) ? 2.0 : ((i == 1) ? -2.0 : 0.0));
         HSUIRectPt ir = HSUIRectMake(cursor_x, iy, sz, sz);
         dock_surface_draw_squircle_icon(&icons.canvas, &theme, ir, i == 2, &styles[i]);
+        double cx_pt = ir.x + ir.width * 0.5;
         if (i == 1) {
-            hovered_cx_pt = ir.x + ir.width * 0.5;
-            dock_surface_draw_running_dot(&icons.canvas, &theme, hovered_cx_pt, dot_y_pt);
+            hovered_cx_pt = cx_pt;
+            if (dock_layout_tile_shows_running_dot(tile_kinds[i], 1))
+                dock_surface_draw_running_dot(&icons.canvas, &theme, cx_pt, dot_y_pt);
             dock_surface_draw_badge(&icons.canvas, &theme, "3", ir.x + ir.width, ir.y);
+        } else if (i == 3) {
+            min_cx_pt = cx_pt;
+            /* Minimized tile with is_running=1 must NOT render a running dot. */
+            if (dock_layout_tile_shows_running_dot(tile_kinds[i], 1))
+                dock_surface_draw_running_dot(&icons.canvas, &theme, cx_pt, dot_y_pt);
         }
         cursor_x += sz + 10.0;
     }
+    int dot_y_px = hm_pt_to_px(dot_y_pt, scale);
+    CHECK(px_alpha(&icons, hm_pt_to_px(hovered_cx_pt, scale), dot_y_px) > 100,
+          "%s: running app tile must draw its running dot (a=%u)", tag,
+          px_alpha(&icons, hm_pt_to_px(hovered_cx_pt, scale), dot_y_px));
+    CHECK(px_alpha(&icons, hm_pt_to_px(min_cx_pt, scale), dot_y_px) == 0,
+          "%s: minimized window tile must NOT draw a running dot (a=%u)", tag,
+          px_alpha(&icons, hm_pt_to_px(min_cx_pt, scale), dot_y_px));
     check_premul_and_corners(&icons, tag, false);
 
     /* 3. Tooltip surface (matches hovered Alacritty icon) */

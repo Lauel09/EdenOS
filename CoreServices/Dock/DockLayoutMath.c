@@ -287,6 +287,71 @@ void dock_layout_compute_tiles(const dock_layout_metrics_t *m, const int *groups
         *out_pill_local = cur_pill;
 }
 
+int dock_layout_tile_shows_running_dot(dock_tile_kind_t kind, int is_running) {
+    if (!is_running)
+        return 0;
+    return (kind == DOCK_TILE_PINNED || kind == DOCK_TILE_TRANSIENT) ? 1 : 0;
+}
+
+int dock_layout_tile_top_local_px(const dock_layout_metrics_t *m, int draw_size_px, int hovered) {
+    if (!m)
+        return 0;
+    double sc = hm_clamp_scale(m->backing_scale);
+    int baseline_y = m->pill_y_local + m->pill_h_px - hm_pt_to_px(m->is_classic ? 9.0 : 11.0, sc);
+    int min_ty = hm_pt_to_px(DOCK_LAYOUT_MIN_TILE_TOP_PT, sc);
+    int lift = hovered ? hm_pt_to_px(2.0, sc) : 0;
+    int ty = baseline_y - draw_size_px - lift;
+    if (ty < min_ty)
+        ty = min_ty;
+    return ty;
+}
+
+void dock_layout_popup_rect(const dock_layout_metrics_t *m, const dock_layout_tile_t *tiles,
+                            int count, int hover_idx, int disp_w, int anchor_x_screen, int popup_w,
+                            int popup_h, dock_layout_rect_t *out_rect) {
+    if (!out_rect)
+        return;
+    memset(out_rect, 0, sizeof(*out_rect));
+    if (!m || popup_w <= 0 || popup_h <= 0)
+        return;
+
+    double sc = hm_clamp_scale(m->backing_scale);
+    int margin = hm_pt_to_px(8.0, sc);
+    int menubar_h = hm_pt_to_px(HM_MENUBAR_HEIGHT_PT, sc);
+
+    int px = anchor_x_screen - popup_w / 2;
+    if (disp_w > 0 && px + popup_w > disp_w - margin)
+        px = disp_w - popup_w - margin;
+    if (px < margin)
+        px = margin;
+
+    int top_local = m->pill_y_local;
+    if (tiles != NULL && count > 0) {
+        int pad_x = hm_pt_to_px(4.0, sc);
+        int pop_l_local = px - m->dock_x - pad_x;
+        int pop_r_local = px + popup_w - m->dock_x + pad_x;
+        for (int i = 0; i < count; i++) {
+            int tile_l = tiles[i].local_x - tiles[i].draw_size / 2;
+            int tile_r = tiles[i].local_x + (tiles[i].draw_size + 1) / 2;
+            if (tile_r >= pop_l_local && tile_l <= pop_r_local) {
+                int tile_top =
+                    dock_layout_tile_top_local_px(m, tiles[i].draw_size, (i == hover_idx));
+                if (tile_top < top_local)
+                    top_local = tile_top;
+            }
+        }
+    }
+
+    int py = m->dock_y + top_local - popup_h - hm_pt_to_px(DOCK_LAYOUT_POPUP_GAP_PT, sc);
+    if (py < menubar_h + margin)
+        py = menubar_h + margin;
+
+    out_rect->x = px;
+    out_rect->y = py;
+    out_rect->w = popup_w;
+    out_rect->h = popup_h;
+}
+
 void dock_layout_compute_input_rect(const dock_layout_metrics_t *m, const dock_layout_tile_t *tiles,
                                     int count, const dock_layout_rect_t *pill_local,
                                     int hover_active, dock_layout_rect_t *out_input_rect) {
@@ -316,14 +381,8 @@ void dock_layout_compute_input_rect(const dock_layout_metrics_t *m, const dock_l
         if (hover_top < top_y)
             top_y = hover_top;
         if (tiles != NULL) {
-            int baseline_y =
-                m->pill_y_local + m->pill_h_px - hm_pt_to_px(m->is_classic ? 9.0 : 11.0, sc);
-            int min_ty = hm_pt_to_px(DOCK_LAYOUT_MIN_TILE_TOP_PT, sc);
-            int lift = hm_pt_to_px(2.0, sc);
             for (int i = 0; i < count; i++) {
-                int ty = baseline_y - tiles[i].draw_size - lift;
-                if (ty < min_ty)
-                    ty = min_ty;
+                int ty = dock_layout_tile_top_local_px(m, tiles[i].draw_size, 1);
                 if (ty < top_y)
                     top_y = ty;
             }

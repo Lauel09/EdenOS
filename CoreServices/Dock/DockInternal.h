@@ -89,14 +89,6 @@
 #define STACK_MAX_W (STACK_PAD_X * 2 + STACK_COLS * STACK_CELL_W)
 #define STACK_MAX_H (STACK_HEADER_H + STACK_PAD_Y * 2 + 3 * STACK_CELL_H)
 
-typedef enum dock_tile_kind {
-    DOCK_TILE_PINNED = 0,
-    DOCK_TILE_TRANSIENT = 1,
-    DOCK_TILE_MINIMIZED = 2,
-    DOCK_TILE_STACK_APPS = 3,
-    DOCK_TILE_STACK_DOWNLOADS = 4
-} dock_tile_kind_t;
-
 typedef struct dock_tile {
     int used;
     dock_tile_kind_t kind;

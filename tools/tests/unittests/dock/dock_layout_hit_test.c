@@ -242,11 +242,117 @@ static void test_hover_anchoring_and_hit_testing(void) {
     }
 }
 
+static void test_popup_clears_magnified_icons(void) {
+    const double scales[] = {1.0, 1.5, 2.0};
+    int groups[] = {0, 0, 0, 0, 1, 2, 2};
+    int n = (int)(sizeof(groups) / sizeof(groups[0]));
+    int seps = dock_layout_count_separators(groups, n);
+
+    for (int classic = 0; classic <= 1; classic++) {
+        for (size_t si = 0; si < sizeof(scales) / sizeof(scales[0]); si++) {
+            double sc = scales[si];
+            int disp_w = (int)llround(1280.0 * sc);
+            int disp_h = (int)llround(800.0 * sc);
+            int min_gap_px = hm_pt_to_px(DOCK_LAYOUT_POPUP_GAP_PT, sc);
+
+            dock_layout_metrics_t m;
+            dock_layout_compute_metrics(disp_w, disp_h, sc, classic, n, seps, &m);
+
+            dock_layout_tile_t rest_tiles[8];
+            dock_layout_rect_t rest_pill, unused_pill;
+            dock_layout_compute_tiles(&m, groups, n, 0, -1, rest_tiles, &rest_pill, &unused_pill);
+
+            /* Case A: context menu over hovered middle tile (idx=2);
+             * Case B: stack popover over hovered rightmost stack tile (idx=n-1). */
+            struct {
+                const char *kind;
+                int idx;
+                double w_pt;
+                double h_pt;
+            } cases[2] = {
+                {"ctx_menu", 2, 224.0, 148.0},
+                {"stack", n - 1, 280.0, 152.0},
+            };
+
+            for (int ci = 0; ci < 2; ci++) {
+                int idx = cases[ci].idx;
+                int hover_lx = rest_tiles[idx].base_x;
+                dock_layout_tile_t hov_tiles[8];
+                dock_layout_rect_t hov_pill, hov_rest;
+                dock_layout_compute_tiles(&m, groups, n, 1, hover_lx, hov_tiles, &hov_pill,
+                                          &hov_rest);
+
+                int pop_w = hm_pt_to_px(cases[ci].w_pt, sc);
+                int pop_h = hm_pt_to_px(cases[ci].h_pt, sc);
+                int anchor_x = m.dock_x + hov_tiles[idx].local_x;
+                dock_layout_rect_t pop;
+                dock_layout_popup_rect(&m, hov_tiles, n, idx, disp_w, anchor_x, pop_w, pop_h, &pop);
+
+                int pop_bottom = pop.y + pop.h;
+                int hov_top_screen =
+                    m.dock_y + dock_layout_tile_top_local_px(&m, hov_tiles[idx].draw_size, 1);
+                int gap = hov_top_screen - pop_bottom;
+                CHECK(gap >= min_gap_px - 1,
+                      "%s clears magnified hovered tile (classic=%d sc=%.1f gap=%d min=%d)",
+                      cases[ci].kind, classic, sc, gap, min_gap_px);
+
+                /* Must also clear every horizontally overlapping neighbor tile */
+                int span_left = pop.x - m.dock_x;
+                int span_right = pop.x + pop.w - m.dock_x;
+                for (int i = 0; i < n; i++) {
+                    int half = hov_tiles[i].draw_size / 2;
+                    if (hov_tiles[i].local_x + half < span_left ||
+                        hov_tiles[i].local_x - half > span_right)
+                        continue;
+                    int t_top = m.dock_y +
+                                dock_layout_tile_top_local_px(&m, hov_tiles[i].draw_size, i == idx);
+                    int n_gap = t_top - pop_bottom;
+                    CHECK(n_gap >= min_gap_px - 1,
+                          "%s clears overlapping tile %d (classic=%d sc=%.1f gap=%d min=%d)",
+                          cases[ci].kind, i, classic, sc, n_gap, min_gap_px);
+                }
+
+                /* And clear the Dock pill itself */
+                int pill_top_screen = m.dock_y + hov_pill.y;
+                CHECK(pill_top_screen - pop_bottom >= min_gap_px - 1,
+                      "%s clears Dock pill (classic=%d sc=%.1f gap=%d min=%d)", cases[ci].kind,
+                      classic, sc, pill_top_screen - pop_bottom, min_gap_px);
+            }
+        }
+    }
+}
+
+static void test_running_dot_policy(void) {
+    /* App tiles show running dot iff running */
+    CHECK(dock_layout_tile_shows_running_dot(DOCK_TILE_PINNED, 1) == 1,
+          "running pinned app shows running dot");
+    CHECK(dock_layout_tile_shows_running_dot(DOCK_TILE_PINNED, 0) == 0,
+          "stopped pinned app hides running dot");
+    CHECK(dock_layout_tile_shows_running_dot(DOCK_TILE_TRANSIENT, 1) == 1,
+          "running transient app shows running dot");
+    CHECK(dock_layout_tile_shows_running_dot(DOCK_TILE_TRANSIENT, 0) == 0,
+          "stopped transient app hides running dot");
+
+    /* Minimized window tiles NEVER show a running dot, even if is_running==1 */
+    CHECK(dock_layout_tile_shows_running_dot(DOCK_TILE_MINIMIZED, 1) == 0,
+          "minimized window tile must not show running dot");
+    CHECK(dock_layout_tile_shows_running_dot(DOCK_TILE_MINIMIZED, 0) == 0,
+          "minimized window tile (is_running=0) must not show running dot");
+
+    /* Folder stacks never show a running dot */
+    CHECK(dock_layout_tile_shows_running_dot(DOCK_TILE_STACK_APPS, 1) == 0,
+          "Applications stack must not show running dot");
+    CHECK(dock_layout_tile_shows_running_dot(DOCK_TILE_STACK_DOWNLOADS, 1) == 0,
+          "Downloads stack must not show running dot");
+}
+
 int main(void) {
     test_separator_counting();
     test_content_sized_pill_and_scales();
     test_input_rect_excludes_empty_space();
     test_hover_anchoring_and_hit_testing();
+    test_popup_clears_magnified_icons();
+    test_running_dot_policy();
 
     printf("dock_layout_hit_test: pass=%d fail=%d\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
