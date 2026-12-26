@@ -21,7 +21,7 @@ Ten unmodified upstream Mac apps on `arm64`, pinned in `tools/tests/desktop-e2e/
 - **Launch:** its own window is visible and responds to a click.
 - **Job:** the job above, driven by real input and checked by its result (file contents, page text), not by a log line.
 - **Soak:** 10 minutes in use with no crash, hang or runaway memory.
-- **Render:** every screenshot of that run is drawn correctly, judged by a separate reviewer that sees only the picture (`render_review.py`). `ERROR` and `?` are not a pass.
+- **Render:** every screenshot of that run is drawn correctly, judged by the user and recorded with `app_scoreboard.py user-check`. `AWAITING_USER_CHECK`, `ERROR` and `?` are not a pass.
 
 ```sh
 /usr/bin/python3 tools/tests/desktop-e2e/app_scoreboard.py fetch
