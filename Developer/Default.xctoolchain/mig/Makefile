@@ -38,8 +38,9 @@ ${TOOLS}/mig: ${.CURDIR}/mig.sh
 .endif
 	chmod ${BINMODE} ${.TARGET}
 
-${.OBJDIR}/y.tab.c ${.OBJDIR}/y.tab.h: ${.CURDIR}/parser.y
+${.OBJDIR}/y.tab.c: ${.CURDIR}/parser.y
 	${YACC} -d -b "${.OBJDIR}/y" ${.ALLSRC}
+${.OBJDIR}/y.tab.h: ${.OBJDIR}/y.tab.c
 
 ${.OBJDIR}/lexxer.yy.c: ${.CURDIR}/lexxer.l ${.OBJDIR}/y.tab.h
 	${LEX} -o ${.TARGET} ${.CURDIR}/lexxer.l

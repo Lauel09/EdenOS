@@ -37,10 +37,11 @@ LDFLAGS = -Wl,-syslibroot,${EDEN_SDKROOT}/usr/lib -umbrella System \
 
 all: ${.OBJDIR}/lib${LIB}.dylib
 
-notify_ipc.h notify_ipcUser.c notify_ipcServer.c: ${.CURDIR}/notify_ipc.defs
+notify_ipcUser.c: ${.CURDIR}/notify_ipc.defs
 	${MIG} ${MIG_FLAGS} -novouchers -header notify_ipc.h \
 		${.CURDIR}/notify_ipc.defs
 	@touch notify_ipc.h notify_ipcUser.c notify_ipcServer.c 2>/dev/null || true
+notify_ipc.h notify_ipcServer.c: notify_ipcUser.c
 
 lib${LIB}.a: notify_ipcUser.c notify_ipc.h
 notify_client.o: notify_ipc.h
