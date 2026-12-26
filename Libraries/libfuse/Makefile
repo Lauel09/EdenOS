@@ -7,22 +7,23 @@ ROOT_BINARY_DIR ?= $(if $(EDEN_BUILD_DIR),$(EDEN_BUILD_DIR),$(abspath $(ROOT_SOU
 TOOLCHAIN_BIN ?= $(ROOT_BINARY_DIR)/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
 EDEN_CC = $(TOOLCHAIN_BIN)/clang
 EDEN_LD = $(TOOLCHAIN_BIN)/ld64.lld
-ARM64_SDK = $(ROOT_BINARY_DIR)/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+ARM64_SDK = $(if $(EDEN_SDKROOT),$(EDEN_SDKROOT),$(ROOT_BINARY_DIR)/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk)
+AMD64_SDK = $(if $(EDEN_SDKROOT),$(EDEN_SDKROOT),$(if $(wildcard $(ROOT_SOURCE_DIR)/out/amd64-sdk/usr/lib/libSystem.B.dylib),$(ROOT_SOURCE_DIR)/out/amd64-sdk,$(ROOT_BINARY_DIR)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk))
 
 ifeq ($(TARGET_ARCH),arm64)
   TRIPLE = aarch64-apple-darwin19
-  SYSROOT = $(ROOT_BINARY_DIR)/sysroot-arm64
+  SYSROOT ?= $(ROOT_BINARY_DIR)/sysroot-arm64
   ARCH_CFLAGS =
   CFLAGS_SYS = --sysroot=$(ARM64_SDK) -isysroot $(ARM64_SDK)
   LDFLAGS_SYS = --sysroot=$(ARM64_SDK) -isysroot $(ARM64_SDK) \
                 -L$(SYSROOT)/usr/lib -L$(ARM64_SDK)/usr/lib/system
 else
   TRIPLE = x86_64-apple-darwin19
-  SYSROOT = $(ROOT_BINARY_DIR)/sysroot-amd64
+  SYSROOT ?= $(ROOT_BINARY_DIR)/sysroot-amd64
   ARCH_CFLAGS = -march=penryn -mno-avx -mno-avx2 -mno-fma
-  CFLAGS_SYS = --sysroot=$(SYSROOT) -isysroot $(SYSROOT) -isystem $(ARM64_SDK)/usr/include
-  LDFLAGS_SYS = --sysroot=$(SYSROOT) -isysroot $(SYSROOT) \
-                -L$(SYSROOT)/usr/lib -L$(SYSROOT)/usr/lib/system
+  CFLAGS_SYS = --sysroot=$(AMD64_SDK) -isysroot $(AMD64_SDK)
+  LDFLAGS_SYS = --sysroot=$(AMD64_SDK) -isysroot $(AMD64_SDK) \
+                -L$(SYSROOT)/usr/lib -L$(AMD64_SDK)/usr/lib/system
 endif
 
 OBJDIR = $(ROOT_BINARY_DIR)/obj-$(TARGET_ARCH)/Libraries/libfuse

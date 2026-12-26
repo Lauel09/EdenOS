@@ -2,7 +2,7 @@
 # B3 helper: build real mandoc 1.14.6 (ISC, LICENSE retained under
 # contrib/mandoc) in a private objdir and install it as /usr/bin/mandoc.
 set -eu
-cd "$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)"
+cd "${ROOT_SOURCE_DIR:-$(CDPATH= cd -- "$(dirname -- "$0")/../../.." && pwd)}"
 ROOT=$PWD
 BUILD=${ROOT_BINARY_DIR:-$ROOT/../build}
 SDK=${EDEN_SDKROOT:-$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk}
@@ -31,7 +31,7 @@ INSTALL_TARGETS	=
 AR		= $AR
 CC		= $CC
 CFLAGS		= $ARCHFLAG --sysroot=$SDK -mmacos-version-min=10.15 -Wno-everything
-LDFLAGS		= $ARCHFLAG --sysroot=$SDK -mmacos-version-min=10.15 -fuse-ld=$LD
+LDFLAGS		= $ARCHFLAG --sysroot=$SDK -mmacos-version-min=10.15 -fuse-ld=$LD -L$SYS/usr/lib
 LDADD		= -lz
 MANDOC_COBJS	= compat_ohash.o compat_reallocarray.o compat_recallocarray.o
 SOELIM_COBJS	= compat_reallocarray.o
