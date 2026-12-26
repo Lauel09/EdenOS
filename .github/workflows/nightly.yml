@@ -271,7 +271,6 @@ jobs:
               "StoreKit",
               "_StoreKit_SwiftUI",
               "AppIntents",
-              "WebKit",
           ]
           allowed_set = set(allowed_order)
 
