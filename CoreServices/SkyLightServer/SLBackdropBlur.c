@@ -1228,6 +1228,18 @@ typedef struct sl_shadow_cache_entry {
     sl_shadow_sample_t *left;
     sl_shadow_sample_t *right;
     sl_shadow_sample_t center;
+    /* Premultiplied shadow colors for the same sample tables.  Rebuilt only
+     * when the shadow parameters or window alpha change, so the per-pixel
+     * draw loop just blends cached integers. */
+    uint32_t *pl_corner[4];
+    uint32_t *pl_top;
+    uint32_t *pl_bottom;
+    uint32_t *pl_left;
+    uint32_t *pl_right;
+    uint32_t pl_center;
+    int pl_valid;
+    float pl_density, pl_rim_density, pl_inner_rim_density, pl_win_a;
+    uint32_t pl_rim_color, pl_inner_rim_color, pl_flags;
 } sl_shadow_cache_entry_t;
 
 static sl_shadow_cache_entry_t g_shadow_cache[SL_SHADOW_CACHE_SLOTS];
@@ -1257,6 +1269,20 @@ static void sl_shadow_cache_free(sl_shadow_cache_entry_t *e) {
     e->left = NULL;
     free(e->right);
     e->right = NULL;
+    for (int i = 0; i < 4; i++) {
+        free(e->pl_corner[i]);
+        e->pl_corner[i] = NULL;
+    }
+    free(e->pl_top);
+    e->pl_top = NULL;
+    free(e->pl_bottom);
+    e->pl_bottom = NULL;
+    free(e->pl_left);
+    e->pl_left = NULL;
+    free(e->pl_right);
+    e->pl_right = NULL;
+    e->pl_center = 0;
+    e->pl_valid = 0;
     e->used = 0;
 }
 
@@ -1380,6 +1406,100 @@ static void sl_shadow_sample_premul(const sl_shadow_sample_t *smp, float win_a,
     *out_b = sb;
     *out_g = sg;
     *out_r = sr;
+}
+
+static inline uint32_t sl_shadow_pack_premul(uint32_t sa, uint32_t sb, uint32_t sg, uint32_t sr) {
+    return (sa << 24) | (sr << 16) | (sg << 8) | sb;
+}
+
+static int sl_shadow_cache_ensure_premul(sl_shadow_cache_entry_t *e, int32_t patch,
+                                         const sl_shadow_params_t *p, float win_a) {
+    if (e == NULL || patch <= 0)
+        return 0;
+    uint32_t flagmask = SL_SHADOW_FLAG_NO_RIM | SL_SHADOW_FLAG_NO_INNER_RIM;
+    if (e->pl_valid && e->pl_win_a == win_a && e->pl_density == p->density &&
+        e->pl_rim_density == p->rim_density && e->pl_inner_rim_density == p->inner_rim_density &&
+        e->pl_rim_color == p->rim_color && e->pl_inner_rim_color == p->inner_rim_color &&
+        e->pl_flags == (p->flags & flagmask))
+        return 1;
+    size_t cc = (size_t)patch * (size_t)patch;
+    int need_alloc = (e->pl_corner[0] == NULL || e->pl_top == NULL || e->pl_bottom == NULL ||
+                      e->pl_left == NULL || e->pl_right == NULL);
+    if (need_alloc) {
+        for (int i = 0; i < 4; i++) {
+            free(e->pl_corner[i]);
+            e->pl_corner[i] = NULL;
+        }
+        free(e->pl_top);
+        e->pl_top = NULL;
+        free(e->pl_bottom);
+        e->pl_bottom = NULL;
+        free(e->pl_left);
+        e->pl_left = NULL;
+        free(e->pl_right);
+        e->pl_right = NULL;
+        for (int i = 0; i < 4; i++) {
+            e->pl_corner[i] = (uint32_t *)malloc(cc * sizeof(uint32_t));
+            if (e->pl_corner[i] == NULL)
+                goto fail;
+        }
+        e->pl_top = (uint32_t *)malloc((size_t)patch * sizeof(uint32_t));
+        e->pl_bottom = (uint32_t *)malloc((size_t)patch * sizeof(uint32_t));
+        e->pl_left = (uint32_t *)malloc((size_t)patch * sizeof(uint32_t));
+        e->pl_right = (uint32_t *)malloc((size_t)patch * sizeof(uint32_t));
+        if (e->pl_top == NULL || e->pl_bottom == NULL || e->pl_left == NULL || e->pl_right == NULL)
+            goto fail;
+    }
+    for (int c = 0; c < 4; c++) {
+        for (size_t i = 0; i < cc; i++) {
+            uint32_t sa = 0, sb = 0, sg = 0, sr = 0;
+            sl_shadow_sample_premul(&e->corner[c][i], win_a, p, &sa, &sb, &sg, &sr);
+            e->pl_corner[c][i] = sl_shadow_pack_premul(sa, sb, sg, sr);
+        }
+    }
+    for (int32_t i = 0; i < patch; i++) {
+        uint32_t sa = 0, sb = 0, sg = 0, sr = 0;
+        sl_shadow_sample_premul(&e->top[i], win_a, p, &sa, &sb, &sg, &sr);
+        e->pl_top[i] = sl_shadow_pack_premul(sa, sb, sg, sr);
+        sa = sb = sg = sr = 0;
+        sl_shadow_sample_premul(&e->bottom[i], win_a, p, &sa, &sb, &sg, &sr);
+        e->pl_bottom[i] = sl_shadow_pack_premul(sa, sb, sg, sr);
+        sa = sb = sg = sr = 0;
+        sl_shadow_sample_premul(&e->left[i], win_a, p, &sa, &sb, &sg, &sr);
+        e->pl_left[i] = sl_shadow_pack_premul(sa, sb, sg, sr);
+        sa = sb = sg = sr = 0;
+        sl_shadow_sample_premul(&e->right[i], win_a, p, &sa, &sb, &sg, &sr);
+        e->pl_right[i] = sl_shadow_pack_premul(sa, sb, sg, sr);
+    }
+    {
+        uint32_t sa = 0, sb = 0, sg = 0, sr = 0;
+        sl_shadow_sample_premul(&e->center, win_a, p, &sa, &sb, &sg, &sr);
+        e->pl_center = sl_shadow_pack_premul(sa, sb, sg, sr);
+    }
+    e->pl_win_a = win_a;
+    e->pl_density = p->density;
+    e->pl_rim_density = p->rim_density;
+    e->pl_inner_rim_density = p->inner_rim_density;
+    e->pl_rim_color = p->rim_color;
+    e->pl_inner_rim_color = p->inner_rim_color;
+    e->pl_flags = p->flags & flagmask;
+    e->pl_valid = 1;
+    return 1;
+fail:
+    for (int i = 0; i < 4; i++) {
+        free(e->pl_corner[i]);
+        e->pl_corner[i] = NULL;
+    }
+    free(e->pl_top);
+    e->pl_top = NULL;
+    free(e->pl_bottom);
+    e->pl_bottom = NULL;
+    free(e->pl_left);
+    e->pl_left = NULL;
+    free(e->pl_right);
+    e->pl_right = NULL;
+    e->pl_valid = 0;
+    return 0;
 }
 
 static void sl_shadow_blend_pixel(uint32_t *drow, int32_t px, const sl_shadow_sample_t *smp,
@@ -1560,48 +1680,148 @@ void sl_draw_window_shadow_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h, uin
         key.mb = mb;
         cache = sl_shadow_cache_acquire(&key, patch, &geom);
     }
+    int use_premul = 0;
+    if (cache != NULL)
+        use_premul = sl_shadow_cache_ensure_premul(cache, patch, &p, win_a);
 
+    /* With an opaque window (alpha 1.0), the shadow is completely hidden
+     * inside the window body beyond the inner-rim width.  Iterate only the
+     * visible ring (shadow bands and inner rim strips) instead of the whole
+     * visual bounds; translucent windows still need the interior pass. */
+    int32_t inner_keep = (int32_t)ceilf(inner_w) + 2;
+    if (inner_keep < 3)
+        inner_keep = 3;
+    int32_t corner_keep = (int32_t)ceilf(cr) + inner_keep;
+    int cull_interior = (win_a >= 0.999f);
     for (int32_t py = vis.y0; py < vis.y1; py++) {
         uint32_t *drow = (uint32_t *)(base + (size_t)py * stride);
-        if (cache != NULL) {
-            int32_t ry = py - expanded.y0;
-            for (int32_t px = vis.x0; px < vis.x1; px++) {
-                int32_t rx = px - expanded.x0;
-                const sl_shadow_sample_t *smp = NULL;
-                if (ry < patch) {
-                    if (rx < patch)
-                        smp = &cache->corner[0][ry * patch + rx];
-                    else if (rx >= ew - patch)
-                        smp = &cache->corner[1][ry * patch + (ew - 1 - rx)];
-                    else
-                        smp = &cache->top[ry];
-                } else if (ry >= eh - patch) {
-                    int32_t iy = eh - 1 - ry;
-                    if (rx < patch)
-                        smp = &cache->corner[2][iy * patch + rx];
-                    else if (rx >= ew - patch)
-                        smp = &cache->corner[3][iy * patch + (ew - 1 - rx)];
-                    else
-                        smp = &cache->bottom[iy];
-                } else if (rx < patch) {
-                    smp = &cache->left[rx];
-                } else if (rx >= ew - patch) {
-                    smp = &cache->right[ew - 1 - rx];
-                } else {
-                    smp = &cache->center;
+        int32_t spans[2][2];
+        int nspans = 0;
+        if (!cull_interior || py < wy + corner_keep || py >= wy + wh - corner_keep) {
+            spans[0][0] = vis.x0;
+            spans[0][1] = vis.x1;
+            nspans = 1;
+        } else {
+            int32_t lx0 = vis.x0;
+            int32_t r0 = wx + ww - inner_keep;
+            int32_t lx1 = wx + inner_keep;
+            if (lx1 < vis.x1)
+                lx1 = vis.x1;
+            if (r0 <= lx1) {
+                /* Narrow window: the rim strips meet, so the interior cannot be
+                 * skipped without splitting (and double-blending) the row. */
+                spans[0][0] = vis.x0;
+                spans[0][1] = vis.x1;
+                nspans = 1;
+            } else {
+                if (lx1 > lx0) {
+                    spans[nspans][0] = lx0;
+                    spans[nspans][1] = lx1;
+                    nspans++;
                 }
-                if (smp->r == 0 && smp->g == 0 &&
-                    (smp->s == 0 || (win_a >= 0.999f && smp->cov == 255)))
-                    continue;
-                sl_shadow_blend_pixel(drow, px, smp, win_a, &p);
+                int32_t rx0 = r0 > vis.x0 ? r0 : vis.x0;
+                if (vis.x1 > rx0) {
+                    spans[nspans][0] = rx0;
+                    spans[nspans][1] = vis.x1;
+                    nspans++;
+                }
+            }
+        }
+        if (use_premul) {
+            int32_t ry = py - expanded.y0;
+            for (int si = 0; si < nspans; si++) {
+                int32_t sx0 = spans[si][0], sx1 = spans[si][1];
+                for (int32_t px = sx0; px < sx1; px++) {
+                    int32_t rx = px - expanded.x0;
+                    uint32_t lp;
+                    if (ry < patch) {
+                        if (rx < patch)
+                            lp = cache->pl_corner[0][ry * patch + rx];
+                        else if (rx >= ew - patch)
+                            lp = cache->pl_corner[1][ry * patch + (ew - 1 - rx)];
+                        else
+                            lp = cache->pl_top[ry];
+                    } else if (ry >= eh - patch) {
+                        int32_t iy = eh - 1 - ry;
+                        if (rx < patch)
+                            lp = cache->pl_corner[2][iy * patch + rx];
+                        else if (rx >= ew - patch)
+                            lp = cache->pl_corner[3][iy * patch + (ew - 1 - rx)];
+                        else
+                            lp = cache->pl_bottom[iy];
+                    } else if (rx < patch) {
+                        lp = cache->pl_left[rx];
+                    } else if (rx >= ew - patch) {
+                        lp = cache->pl_right[ew - 1 - rx];
+                    } else {
+                        lp = cache->pl_center;
+                    }
+                    uint32_t sa = lp >> 24;
+                    if (sa == 0u)
+                        continue;
+                    uint32_t inv = 255u - sa;
+                    uint32_t dst = drow[px];
+                    uint32_t tb = (dst & 0xffu) * inv;
+                    uint32_t tg = ((dst >> 8) & 0xffu) * inv;
+                    uint32_t tr = ((dst >> 16) & 0xffu) * inv;
+                    uint32_t ob = (lp & 0xffu) + ((tb + 1u + (tb >> 8)) >> 8);
+                    uint32_t og = ((lp >> 8) & 0xffu) + ((tg + 1u + (tg >> 8)) >> 8);
+                    uint32_t or_ = ((lp >> 16) & 0xffu) + ((tr + 1u + (tr >> 8)) >> 8);
+                    if (ob > 255u)
+                        ob = 255u;
+                    if (og > 255u)
+                        og = 255u;
+                    if (or_ > 255u)
+                        or_ = 255u;
+                    drow[px] = (255u << 24) | (or_ << 16) | (og << 8) | ob;
+                }
+            }
+        } else if (cache != NULL) {
+            int32_t ry = py - expanded.y0;
+            for (int si = 0; si < nspans; si++) {
+                int32_t sx0 = spans[si][0], sx1 = spans[si][1];
+                for (int32_t px = sx0; px < sx1; px++) {
+                    int32_t rx = px - expanded.x0;
+                    const sl_shadow_sample_t *smp;
+                    if (ry < patch) {
+                        if (rx < patch)
+                            smp = &cache->corner[0][ry * patch + rx];
+                        else if (rx >= ew - patch)
+                            smp = &cache->corner[1][ry * patch + (ew - 1 - rx)];
+                        else
+                            smp = &cache->top[ry];
+                    } else if (ry >= eh - patch) {
+                        int32_t iy = eh - 1 - ry;
+                        if (rx < patch)
+                            smp = &cache->corner[2][iy * patch + rx];
+                        else if (rx >= ew - patch)
+                            smp = &cache->corner[3][iy * patch + (ew - 1 - rx)];
+                        else
+                            smp = &cache->bottom[iy];
+                    } else if (rx < patch) {
+                        smp = &cache->left[rx];
+                    } else if (rx >= ew - patch) {
+                        smp = &cache->right[ew - 1 - rx];
+                    } else {
+                        smp = &cache->center;
+                    }
+                    if (smp->r == 0 && smp->g == 0 &&
+                        (smp->s == 0 || (win_a >= 0.999f && smp->cov == 255)))
+                        continue;
+                    sl_shadow_blend_pixel(drow, px, smp, win_a, &p);
+                }
             }
         } else {
             float fpy = (float)py + 0.5f;
-            for (int32_t px = vis.x0; px < vis.x1; px++) {
-                sl_shadow_sample_t smp = sl_shadow_eval_sample((float)px + 0.5f, fpy, &geom);
-                if (smp.r == 0 && smp.g == 0 && (smp.s == 0 || (win_a >= 0.999f && smp.cov == 255)))
-                    continue;
-                sl_shadow_blend_pixel(drow, px, &smp, win_a, &p);
+            for (int si = 0; si < nspans; si++) {
+                int32_t sx0 = spans[si][0], sx1 = spans[si][1];
+                for (int32_t px = sx0; px < sx1; px++) {
+                    sl_shadow_sample_t smp = sl_shadow_eval_sample((float)px + 0.5f, fpy, &geom);
+                    if (smp.r == 0 && smp.g == 0 &&
+                        (smp.s == 0 || (win_a >= 0.999f && smp.cov == 255)))
+                        continue;
+                    sl_shadow_blend_pixel(drow, px, &smp, win_a, &p);
+                }
             }
         }
     }

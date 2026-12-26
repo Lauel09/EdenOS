@@ -2784,7 +2784,11 @@ sls_build_win_list_entries(const sls_winlist_source_t *src, size_t src_count, ui
             const sls_winlist_source_t *s = &src[i];
             if (!s->used || !s->has_surface || s->closed_by_wm)
                 continue;
-            if (s->menubar_extra || s->level >= 20)
+            /* Input queries with a pointer location must see high-level overlays
+             * (Dock tiles, popups, panels) so apps below them do not claim a
+             * click that SkyLight routes to the overlay. */
+            int include_overlay = for_input && has_query_point && s->level >= 20;
+            if (s->menubar_extra || (s->level >= 20 && !include_overlay))
                 continue;
             if (for_input && has_query_point &&
                 !sls_window_input_rect_contains(query_x, query_y, s->x, s->y, s->has_input_rect,
