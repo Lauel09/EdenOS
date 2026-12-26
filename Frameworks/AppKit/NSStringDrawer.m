@@ -93,7 +93,7 @@ const float NSStringDrawerLargeDimension=1000000.;
    return [_layoutManager usedRectForTextContainer:_textContainer].size;
 }
 
--(void)drawAttributedString:(NSAttributedString *)astring inRect:(NSRect)rect {
+-(void)_drawAttributedStringDirectly:(NSAttributedString *)astring inRect:(NSRect)rect {
    NSRange glyphRange;
 
    [_textContainer setContainerSize:rect.size];
@@ -102,6 +102,17 @@ const float NSStringDrawerLargeDimension=1000000.;
    glyphRange=[_layoutManager glyphRangeForTextContainer:_textContainer];
    [_layoutManager drawBackgroundForGlyphRange:glyphRange atPoint:rect.origin];
    [_layoutManager drawGlyphsForGlyphRange:glyphRange atPoint:rect.origin];
+}
+
+-(void)drawAttributedString:(NSAttributedString *)astring inRect:(NSRect)rect {
+   if (astring != nil && [astring length] > 0) {
+      NSParagraphStyle *ps = [astring attribute:NSParagraphStyleAttributeName atIndex:0 effectiveRange:NULL];
+      if (ps != nil && [ps lineBreakMode] == NSLineBreakByTruncatingTail) {
+         [astring _clipAndDrawInRect:rect truncatingTail:YES];
+         return;
+      }
+   }
+   [self _drawAttributedStringDirectly:astring inRect:rect];
 }
 
 -(void)drawAttributedString:(NSAttributedString *)astring atPoint:(NSPoint)point inSize:(NSSize)maxSize {
@@ -139,23 +150,48 @@ const float NSStringDrawerLargeDimension=1000000.;
 // Draw self in the rect, clipped - add ellipsis if needed 
 -(void)_clipAndDrawInRect:(NSRect)rect truncatingTail:(BOOL)truncateTail
 {
+   if (rect.size.width <= 0.0 || rect.size.height <= 0.0)
+      return;
+
    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
    // In a perfect world, we could use the NSLineBreakByTruncatingTail attribute, but that's not supported for now
    // by Cocotron
    NSAttributedString *string = self;
    NSSize size = [string size];
-   if (truncateTail && size.width > rect.size.width && [string length]) {
-      // Create a "..." attributed string with the attributes of the last char of this string
-      NSDictionary *attributes = [string attributesAtIndex:[string length]-1 effectiveRange:NULL];
-      NSAttributedString *ellipsis = [[[NSAttributedString alloc] initWithString:@"..." attributes:attributes] autorelease];
-      NSAttributedString *clippedTitle = string;
-      do {
-         clippedTitle = [clippedTitle attributedSubstringFromRange:NSMakeRange(0,[clippedTitle length]-1)];
-         NSMutableAttributedString *tmpString = [[clippedTitle mutableCopy] autorelease];
-         [tmpString appendAttributedString:ellipsis];
-         string = tmpString;
+   if (truncateTail && size.width > rect.size.width && [string length] > 0) {
+      NSUInteger len = [string length];
+      NSUInteger lo = 0;
+      NSUInteger hi = len - 1;
+      NSAttributedString *best = nil;
+      NSSize bestSize = NSZeroSize;
+
+      while (lo <= hi) {
+         NSUInteger mid = lo + (hi - lo) / 2;
+         NSUInteger attrIndex = (mid > 0) ? (mid - 1) : 0;
+         NSDictionary *attributes = [string attributesAtIndex:attrIndex effectiveRange:NULL];
+         NSAttributedString *ellipsis = [[[NSAttributedString alloc] initWithString:@"\u2026" attributes:attributes] autorelease];
+         NSMutableAttributedString *candidate = [[[string attributedSubstringFromRange:NSMakeRange(0, mid)] mutableCopy] autorelease];
+         [candidate appendAttributedString:ellipsis];
+         NSSize candidateSize = [candidate size];
+         if (candidateSize.width <= rect.size.width) {
+            best = candidate;
+            bestSize = candidateSize;
+            lo = mid + 1;
+         } else {
+            if (mid == 0)
+               break;
+            hi = mid - 1;
+         }
+      }
+
+      if (best != nil) {
+         string = best;
+         size = bestSize;
+      } else {
+         NSDictionary *attributes = [string attributesAtIndex:0 effectiveRange:NULL];
+         string = [[[NSAttributedString alloc] initWithString:@"\u2026" attributes:attributes] autorelease];
          size = [string size];
-      } while ([clippedTitle length] && size.width > rect.size.width);
+      }
    }
 
    BOOL needsClip = (truncateTail || size.width > rect.size.width + 0.5 || size.height > rect.size.height + 0.5);
@@ -168,7 +204,7 @@ const float NSStringDrawerLargeDimension=1000000.;
       NSSize drawSize = NSMakeSize(MAX(rect.size.width, size.width), MAX(rect.size.height, size.height));
       [[NSStringDrawer sharedStringDrawer] drawAttributedString:string atPoint:rect.origin inSize:drawSize];
    } else {
-      [[NSStringDrawer sharedStringDrawer] drawAttributedString:string inRect:rect];
+      [[NSStringDrawer sharedStringDrawer] _drawAttributedStringDirectly:string inRect:rect];
    }
    if (needsClip && graphicsPort != NULL) {
       CGContextRestoreGState(graphicsPort);
