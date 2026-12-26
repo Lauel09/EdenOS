@@ -698,8 +698,6 @@ static void dock_overlay_draw_cb(HSUICanvas *canvas, void *userCtx) {
 }
 
 void dock_render(void) {
-    dock_sync_window_bounds();
-
     int order_out_ctx = 0;
     HSUISurfaceWindow *ctx_win_out = NULL;
     dock_tile_t tiles_snap[DOCK_MAX_TILES];
@@ -774,6 +772,8 @@ void dock_render(void) {
     pill_win = g_pill_win;
     icon_win = g_icon_win;
     pthread_mutex_unlock(&g_lock);
+
+    dock_sync_window_bounds();
 
     if (order_out_ctx && ctx_win_out)
         (void)HSUISurfaceWindowHide(ctx_win_out);
