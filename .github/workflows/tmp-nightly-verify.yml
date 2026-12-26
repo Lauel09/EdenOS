@@ -73,9 +73,8 @@ jobs:
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
           RES: ${{ needs.case-check-changes-fail.result }}
-          IS_CANCELLED: ${{ cancelled() }}
         run: |
-          echo "needs.result=$RES cancelled()=$IS_CANCELLED"
+          echo "needs.result=$RES"
           gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" --jq '.jobs[] | select(.name=="sim check-changes failure") | {id, name, conclusion}'
 
   case-timeout:
@@ -103,9 +102,8 @@ jobs:
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
           RES: ${{ needs.case-timeout.result }}
-          IS_CANCELLED: ${{ cancelled() }}
         run: |
-          echo "needs.result=$RES cancelled()=$IS_CANCELLED"
+          echo "needs.result=$RES"
           python3 - <<'PY'
           import json, os, subprocess
           repo = os.environ["REPO"]
@@ -126,9 +124,8 @@ jobs:
     steps:
       - env:
           RES: ${{ needs.case-timeout.result }}
-          IS_CANCELLED: ${{ cancelled() }}
         run: |
-          echo "PROBE_ALWAYS: needs.case-timeout.result=$RES cancelled()=$IS_CANCELLED"
+          echo "PROBE_ALWAYS: needs.case-timeout.result=$RES"
 
   case-skip:
     name: sim normal skip
