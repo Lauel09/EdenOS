@@ -368,15 +368,19 @@ def main():
 
     # 17. Delayed .ips (> 1.5s, e.g. ~2.3s like CotEditor) is collected, and missing .ips is reported
     def case_delayed_and_missing_ips(out: Path):
-        # Part A: delayed .ips written ~2.2s after crash (older 1.5s loop missed this)
+        # Part A: delayed .ips written ~2.2s after crash (older 1.5s loop missed this).
+        # Also place a decoy .ips in HOME/Library/Logs/DiagnosticReports to prove
+        # APPTRACE_DIAG_DIR replaces all default DiagnosticReports folders.
         fake_home = out / "home_delayed"
-        diag_dir = fake_home / "Library" / "Logs" / "DiagnosticReports"
-        diag_dir.mkdir(parents=True, exist_ok=True)
+        home_diag = fake_home / "Library" / "Logs" / "DiagnosticReports"
+        home_diag.mkdir(parents=True, exist_ok=True)
+        override_diag = out / "override_diag_delayed"
+        override_diag.mkdir(parents=True, exist_ok=True)
         run_a = out / "delayed"
 
         env_a = os.environ.copy()
         env_a["HOME"] = str(fake_home)
-        env_a["APPTRACE_DIAG_DIR"] = str(diag_dir)
+        env_a["APPTRACE_DIAG_DIR"] = str(override_diag)
         env_a["APPTRACE_IPS_WAIT_MS"] = "6000"
 
         proc = subprocess.Popen(
@@ -403,15 +407,27 @@ def main():
                 break
             time.sleep(0.05)
         check(crashed_pid is not None, "failed to observe t_abort exit in processes.jsonl")
-        # Wait 2.2s (> old 1.5s timeout) before dropping the .ips report
+        # Immediately drop a decoy .ips in HOME's DiagnosticReports (must be ignored)
+        decoy_body = {
+            "pid": crashed_pid,
+            "procName": "t_abort",
+            "captureTime": "2026-12-26 14:50:47.0000 +0000",
+            "exception": {"type": "EXC_CRASH", "signal": "SIGABRT"},
+        }
+        (home_diag / "t_abort-2026-12-26-home-decoy.ips").write_text(
+            json.dumps({"app_name": "t_abort", "bug_type": "309"}) + "\n" + json.dumps(decoy_body) + "\n",
+            encoding="utf-8",
+        )
+        # Wait 2.2s (> old 1.5s timeout) before dropping the fake .ips in APPTRACE_DIAG_DIR
         time.sleep(2.2)
+        fake_name = "t_abort-2026-12-26-fake-delayed.ips"
         ips_body = {
             "pid": crashed_pid,
             "procName": "t_abort",
             "captureTime": "2026-12-26 14:50:49.0000 +0000",
             "exception": {"type": "EXC_CRASH", "signal": "SIGABRT"},
         }
-        ips_path = diag_dir / f"t_abort-2026-12-26-145049.ips"
+        ips_path = override_diag / fake_name
         ips_path.write_text(
             json.dumps({"app_name": "t_abort", "bug_type": "309"}) + "\n" + json.dumps(ips_body) + "\n",
             encoding="utf-8",
@@ -421,17 +437,21 @@ def main():
         rj_a, st_a = load_report(run_a)
         check(len(rj_a["crashes"]) == 1,
               f"expected delayed .ips to be collected, got {rj_a['crashes']}\n{st_a}")
+        check(rj_a["crashes"][0].get("file") == f"crashes/{fake_name}",
+              f"expected fake delayed .ips (crashes/{fake_name}), got {rj_a['crashes'][0]}\n{st_a}")
         check(rj_a.get("missing_crash_reports") == [],
               f"expected no missing_crash_reports, got {rj_a.get('missing_crash_reports')}")
 
-        # Part B: crashed process whose .ips never arrives -> reported clearly
+        # Part B: crashed process whose .ips never arrives in APPTRACE_DIAG_DIR -> reported clearly
         fake_home_b = out / "home_missing"
-        diag_dir_b = fake_home_b / "Library" / "Logs" / "DiagnosticReports"
-        diag_dir_b.mkdir(parents=True, exist_ok=True)
+        home_diag_b = fake_home_b / "Library" / "Logs" / "DiagnosticReports"
+        home_diag_b.mkdir(parents=True, exist_ok=True)
+        override_diag_b = out / "override_diag_missing"
+        override_diag_b.mkdir(parents=True, exist_ok=True)
         run_b = out / "missing"
         env_b = os.environ.copy()
         env_b["HOME"] = str(fake_home_b)
-        env_b["APPTRACE_DIAG_DIR"] = str(diag_dir_b)
+        env_b["APPTRACE_DIAG_DIR"] = str(override_diag_b)
         env_b["APPTRACE_IPS_WAIT_MS"] = "600"
         r_b = run_cmd([apptrace, "run", "--out", str(run_b), str(bindir / "t_abort")], env=env_b)
         check(r_b.returncode == 0, f"missing ips run failed: {r_b.stderr}")
@@ -515,6 +535,71 @@ def main():
         check(rj.get("possible_problems") == [],
               f"unsatisfiable constraints must not pollute possible_problems: {rj.get('possible_problems')}")
 
+        # Part B: synchronous IPC reply inside NSApplication run -> sendEvent: -> SLSCopyWindowProperty
+        # -> mach_msg -> mach_msg_trap MUST be classified as "hung", NOT "still running"
+        ipc_out = out / "sync_ipc_hang"
+        ipc_out.mkdir(parents=True, exist_ok=True)
+        (ipc_out / "spindumps").mkdir(parents=True, exist_ok=True)
+        (ipc_out / "stdout.log").write_text("", encoding="utf-8")
+        (ipc_out / "stderr.log").write_text("", encoding="utf-8")
+        (ipc_out / "syslog.ndjson").write_text("", encoding="utf-8")
+        (ipc_out / "processes.jsonl").write_text(
+            (out / "processes.jsonl").read_text(encoding="utf-8"), encoding="utf-8"
+        )
+        (ipc_out / "meta.json").write_text(
+            (out / "meta.json").read_text(encoding="utf-8"), encoding="utf-8"
+        )
+        (ipc_out / "spindumps" / "spindump-58-timeout-1.txt").write_text(
+            "Date/Time:        2026-12-26 14:20:54.000 +0000\n"
+            "Command:          VLC\n"
+            "Process:          VLC [58]\n"
+            "\n"
+            "  Thread 0x185    82 samples (1-82)    priority 46 (base 46)\n"
+            "  82  start + 24 (VLC + 16000) [0x100003e80]\n"
+            "    82  -[NSApplication run] + 188 (AppKit + 868620) [0x1055a810c]\n"
+            "      82  -[NSApplication sendEvent:] + 120 (AppKit + 873000) [0x1055a9228]\n"
+            "        82  SLSCopyWindowProperty + 96 (SkyLight + 41200) [0x10600a0f0]\n"
+            "          82  mach_msg + 184 (libsystem_kernel.dylib + 41284) [0x102e46144]\n"
+            "            82  mach_msg_trap + 8 (libsystem_kernel.dylib + 102244) [0x102e54f64]\n",
+            encoding="utf-8",
+        )
+        r_ipc = run_cmd([apptrace, "summary", "--reanalyze", str(ipc_out)])
+        check(r_ipc.returncode == 0, f"sync_ipc summary --reanalyze failed: {r_ipc.stderr}")
+        rj_ipc, st_ipc = load_report(ipc_out)
+        check(rj_ipc["result"] == "hung",
+              f"sync IPC reply wait must be 'hung', got {rj_ipc['result']}\n{st_ipc}")
+
+        # Part C: function name merely containing 'poll' or 'select' as substring must NOT match idle
+        sub_out = out / "substring_poll_hang"
+        sub_out.mkdir(parents=True, exist_ok=True)
+        (sub_out / "spindumps").mkdir(parents=True, exist_ok=True)
+        (sub_out / "stdout.log").write_text("", encoding="utf-8")
+        (sub_out / "stderr.log").write_text("", encoding="utf-8")
+        (sub_out / "syslog.ndjson").write_text("", encoding="utf-8")
+        (sub_out / "processes.jsonl").write_text(
+            (out / "processes.jsonl").read_text(encoding="utf-8"), encoding="utf-8"
+        )
+        (sub_out / "meta.json").write_text(
+            (out / "meta.json").read_text(encoding="utf-8"), encoding="utf-8"
+        )
+        (sub_out / "spindumps" / "spindump-58-timeout-1.txt").write_text(
+            "Date/Time:        2026-12-26 14:20:54.000 +0000\n"
+            "Command:          VLC\n"
+            "Process:          VLC [58]\n"
+            "\n"
+            "  Thread 0x185    82 samples (1-82)    priority 46 (base 46)\n"
+            "  82  start + 24 (VLC + 16000) [0x100003e80]\n"
+            "    82  -[NSApplication run] + 188 (AppKit + 868620) [0x1055a810c]\n"
+            "      82  __CFRunLoopRun + 332 (CoreFoundation + 135616) [0x105e151c0]\n"
+            "        82  select_window_item + 44 (VLC + 99200) [0x100018380]\n",
+            encoding="utf-8",
+        )
+        r_sub = run_cmd([apptrace, "summary", "--reanalyze", str(sub_out)])
+        check(r_sub.returncode == 0, f"substring_poll summary --reanalyze failed: {r_sub.stderr}")
+        rj_sub, st_sub = load_report(sub_out)
+        check(rj_sub["result"] == "hung",
+              f"substring 'select_window_item' must be 'hung', got {rj_sub['result']}\n{st_sub}")
+
     # 19. Chromium FATAL + Check failed (VSCodium fixture) -> first_failure at stderr.log:20
     def case_chromium_fatal_check_failed(out: Path):
         out.mkdir(parents=True, exist_ok=True)
@@ -562,6 +647,30 @@ def main():
               f"wrong source location: {ff}")
         check("sandbox_parameters_mac.mm:72" in ff["detail"] and "Check failed" in ff["detail"],
               f"fatal detail missing: {ff}")
+
+        # Part B: V8 "# Fatal " line (e.g. VSCodium CodeRange OOM) -> fatal_log + likely_cause
+        v8_out = out / "v8_fatal"
+        v8_out.mkdir(parents=True, exist_ok=True)
+        (v8_out / "stdout.log").write_text("", encoding="utf-8")
+        (v8_out / "stderr.log").write_text(
+            "2026-12-26T17:52:31.100Z +2.934s # Fatal process out of memory: Failed to reserve virtual memory for CodeRange\n",
+            encoding="utf-8",
+        )
+        (v8_out / "syslog.ndjson").write_text("", encoding="utf-8")
+        (v8_out / "processes.jsonl").write_text(
+            (out / "processes.jsonl").read_text(encoding="utf-8"), encoding="utf-8"
+        )
+        (v8_out / "meta.json").write_text(
+            (out / "meta.json").read_text(encoding="utf-8"), encoding="utf-8"
+        )
+        r_v8 = run_cmd([apptrace, "summary", "--reanalyze", str(v8_out)])
+        check(r_v8.returncode == 0, f"v8_fatal summary --reanalyze failed: {r_v8.stderr}")
+        rj_v8, st_v8 = load_report(v8_out)
+        ff_v8 = rj_v8["first_failure"]
+        check(ff_v8 is not None and ff_v8["kind"] == "fatal_log",
+              f"expected V8 '# Fatal ' to be kind=fatal_log, got {ff_v8}\n{st_v8}")
+        check(rj_v8["likely_cause"] is not None and "CodeRange" in rj_v8["likely_cause"],
+              f"expected likely_cause for V8 fatal log, got {rj_v8['likely_cause']}\n{st_v8}")
 
     # 20. Pre-crash error line (Firefox "Sandbox error:" right before [EDEN-FATAL] SIGSEGV)
     def case_pre_crash_error(out: Path):

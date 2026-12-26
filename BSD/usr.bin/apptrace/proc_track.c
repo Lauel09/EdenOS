@@ -350,7 +350,13 @@ static size_t collect_diag_dirs(const apptrace_session_t *sess, char dirs[][APPT
 
     const char *override_dir = getenv("APPTRACE_DIAG_DIR");
     if (override_dir && *override_dir) {
-        candidates[nc++] = override_dir;
+        char resolved[PATH_MAX];
+        const char *use = override_dir;
+        if (realpath(override_dir, resolved)) use = resolved;
+        if (count < max_dirs) {
+            snprintf(dirs[count++], APPTRACE_PATH_MAX, "%s", use);
+        }
+        return count;
     }
     candidates[nc++] = "/Library/Logs/DiagnosticReports";
     const char *home = getenv("HOME");
@@ -749,17 +755,110 @@ static void extract_spindump_top_frame(const char *path, char *out, size_t cap) 
     fclose(fp);
 }
 
+static void extract_spindump_func_name(const char *line, size_t *out_indent,
+                                       char *out_name, size_t out_sz) {
+    size_t indent = 0;
+    const char *q = line;
+    while (*q == ' ' || *q == '\t' || *q == '+' || *q == '!' || *q == ':' || *q == '|') {
+        indent += (*q == '\t') ? 4 : 1;
+        q++;
+    }
+    *out_indent = indent;
+
+    /* Skip optional leading sample count (digits followed by whitespace). */
+    const char *s = q;
+    if (*s >= '0' && *s <= '9') {
+        while (*s >= '0' && *s <= '9') s++;
+        if (*s == ' ' || *s == '\t') {
+            while (*s == ' ' || *s == '\t') s++;
+        } else {
+            s = q;
+        }
+    }
+
+    const char *end = s + strlen(s);
+    const char *p_in = strstr(s, " (in ");
+    const char *p_plus = strstr(s, " + ");
+    const char *p_addr = strstr(s, " [0x");
+    if (p_in && p_in < end) end = p_in;
+    if (p_plus && p_plus < end) end = p_plus;
+    if (p_addr && p_addr < end) end = p_addr;
+    while (end > s && (end[-1] == ' ' || end[-1] == '\t' || end[-1] == '\r' || end[-1] == '\n')) {
+        end--;
+    }
+
+    size_t n = (size_t)(end - s);
+    if (n >= out_sz) n = out_sz - 1;
+    memcpy(out_name, s, n);
+    out_name[n] = '\0';
+}
+
+static bool is_mach_msg_func(const char *fn) {
+    return strcmp(fn, "mach_msg_trap") == 0 ||
+           strcmp(fn, "mach_msg2_trap") == 0 ||
+           strcmp(fn, "mach_msg") == 0 ||
+           strcmp(fn, "mach_msg2") == 0 ||
+           strcmp(fn, "mach_msg2_internal") == 0 ||
+           strcmp(fn, "mach_msg_overwrite") == 0 ||
+           strcmp(fn, "mach_msg_overwrite_trap") == 0;
+}
+
+static bool is_runloop_mach_wait_func(const char *fn) {
+    return strcmp(fn, "__CFRunLoopServiceMachPort") == 0 ||
+           strcmp(fn, "__CFRunLoopRun") == 0 ||
+           strcmp(fn, "CFRunLoopRunSpecific") == 0 ||
+           strcmp(fn, "ReceiveNextEventCommon") == 0;
+}
+
+static bool is_poll_select_kevent_func(const char *fn) {
+    return strcmp(fn, "kevent") == 0 ||
+           strcmp(fn, "kevent64") == 0 ||
+           strcmp(fn, "kevent_qos") == 0 ||
+           strcmp(fn, "poll") == 0 ||
+           strcmp(fn, "poll$NOCANCEL") == 0 ||
+           strcmp(fn, "poll$UNIX2003") == 0 ||
+           strcmp(fn, "select") == 0 ||
+           strcmp(fn, "select$NOCANCEL") == 0 ||
+           strcmp(fn, "select$UNIX2003") == 0 ||
+           strcmp(fn, "__select") == 0 ||
+           strcmp(fn, "__select_nocancel") == 0 ||
+           strcmp(fn, "pselect") == 0 ||
+           strcmp(fn, "pselect$NOCANCEL") == 0 ||
+           strcmp(fn, "__pselect") == 0 ||
+           strcmp(fn, "__pselect_nocancel") == 0;
+}
+
+static bool is_event_loop_wait_func(const char *fn) {
+    return is_runloop_mach_wait_func(fn) ||
+           strcmp(fn, "CFRunLoopRun") == 0 ||
+           strcmp(fn, "CFRunLoopRunInMode") == 0 ||
+           strcmp(fn, "-[NSRunLoop runMode:beforeDate:]") == 0 ||
+           strcmp(fn, "-[NSApplication nextEventMatchingMask:untilDate:inMode:dequeue:]") == 0 ||
+           strcmp(fn, "RunCurrentEventLoopInMode") == 0 ||
+           strcmp(fn, "uv__io_poll") == 0 ||
+           strcmp(fn, "g_poll") == 0 ||
+           strcmp(fn, "g_main_context_poll") == 0 ||
+           strcmp(fn, "wl_display_dispatch") == 0;
+}
+
 bool apptrace_spindump_main_thread_idle(const char *path) {
     if (!path || !*path) return false;
     FILE *fp = fopen(path, "r");
     if (!fp) return false;
 
-    char line[1024];
-    bool seen_frame = false;
-    bool has_event_loop = false;
-    size_t best_indent = 0;
-    char leaf_frame[512] = { 0 };
+    typedef struct {
+        size_t indent;
+        char func[256];
+    } spin_frame_t;
 
+    spin_frame_t stack[128];
+    size_t depth = 0;
+    spin_frame_t best_stack[128];
+    size_t best_depth = 0;
+    size_t best_indent = 0;
+    bool seen_frame = false;
+
+    char line[1024];
     while (fgets(line, sizeof(line), fp)) {
         char *p = line;
         while (*p == ' ' || *p == '\t') p++;
@@ -780,52 +879,55 @@ bool apptrace_spindump_main_thread_idle(const char *path) {
             continue;
         }
         if (strstr(p, " + ") || strstr(p, "(in ") || strstr(p, "[0x")) {
-            if (strstr(p, "CFRunLoopRunSpecific") ||
-                strstr(p, "__CFRunLoopRun") ||
-                strstr(p, "__CFRunLoopServiceMachPort") ||
-                strstr(p, "CFRunLoopRun") ||
-                strstr(p, "nextEventMatchingMask:") ||
-                strstr(p, "-[NSApplication run]") ||
-                strstr(p, "-[NSRunLoop runMode:") ||
-                strstr(p, "RunCurrentEventLoopInMode")) {
-                has_event_loop = true;
+            size_t indent = 0;
+            char func[256];
+            extract_spindump_func_name(line, &indent, func, sizeof(func));
+            if (!func[0]) continue;
+
+            while (depth > 0 && stack[depth - 1].indent >= indent) {
+                depth--;
             }
-            size_t indent = (size_t)(p - line);
-            const char *q = p;
-            while (*q == '+' || *q == '!' || *q == ':' || *q == '|' || *q == ' ') {
-                indent++;
-                q++;
+            if (depth < 128) {
+                stack[depth].indent = indent;
+                snprintf(stack[depth].func, sizeof(stack[depth].func), "%s", func);
+                depth++;
             }
             if (!seen_frame || indent >= best_indent) {
                 best_indent = indent;
-                snprintf(leaf_frame, sizeof(leaf_frame), "%s", p);
+                best_depth = depth;
+                memcpy(best_stack, stack, depth * sizeof(spin_frame_t));
                 seen_frame = true;
             }
         }
     }
     fclose(fp);
 
-    if (!seen_frame || !has_event_loop || !leaf_frame[0]) return false;
+    if (!seen_frame || best_depth == 0) return false;
 
-    if (strstr(leaf_frame, "__psynch_mutexwait") ||
-        strstr(leaf_frame, "os_unfair_lock") ||
-        strstr(leaf_frame, "__ulock_wait") ||
-        strstr(leaf_frame, "usleep") ||
-        strstr(leaf_frame, "nanosleep") ||
-        strstr(leaf_frame, "__semwait_signal") ||
-        strstr(leaf_frame, "__psynch_cvwait")) {
-        return false;
-    }
+    const char *leaf = best_stack[best_depth - 1].func;
 
-    if (strstr(leaf_frame, "mach_msg_trap") ||
-        strstr(leaf_frame, "mach_msg2_trap") ||
-        strstr(leaf_frame, "mach_msg") ||
-        strstr(leaf_frame, "__CFRunLoopServiceMachPort") ||
-        strstr(leaf_frame, "kevent") ||
-        strstr(leaf_frame, "poll") ||
-        strstr(leaf_frame, "select")) {
+    if (strcmp(leaf, "__CFRunLoopServiceMachPort") == 0) {
         return true;
     }
+
+    if (is_mach_msg_func(leaf)) {
+        size_t idx = best_depth - 1;
+        while (idx > 0 && is_mach_msg_func(best_stack[idx].func)) {
+            idx--;
+        }
+        if (is_mach_msg_func(best_stack[idx].func)) return false;
+        return is_runloop_mach_wait_func(best_stack[idx].func);
+    }
+
+    if (is_poll_select_kevent_func(leaf)) {
+        size_t idx = best_depth - 1;
+        while (idx > 0 && is_poll_select_kevent_func(best_stack[idx].func)) {
+            idx--;
+        }
+        if (is_poll_select_kevent_func(best_stack[idx].func)) return false;
+        return is_event_loop_wait_func(best_stack[idx].func);
+    }
+
     return false;
 }
 

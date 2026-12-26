@@ -245,10 +245,11 @@ static bool classify_message(fail_list_t *fl, const apptrace_session_t *sess,
         return true;
     }
 
-    /* 5. Chromium / Electron FATAL and "Check failed:" assertions */
+    /* 5. Chromium / Electron / V8 FATAL and "Check failed:" assertions */
     const char *cfatal = strstr(msg, ":FATAL:");
     const char *chkfail = strstr(msg, "Check failed:");
-    if (cfatal || chkfail) {
+    const char *v8fatal = strstr(msg, "# Fatal ");
+    if (cfatal || chkfail || v8fatal) {
         char key[384];
         if (cfatal) {
             const char *p = cfatal + 7;
@@ -258,8 +259,10 @@ static bool classify_message(fail_list_t *fl, const apptrace_session_t *sess,
             } else {
                 trim_copy(p, strlen(p), key, sizeof(key));
             }
-        } else {
+        } else if (chkfail) {
             trim_copy(chkfail, strlen(chkfail), key, sizeof(key));
+        } else {
+            trim_copy(v8fatal, strlen(v8fatal), key, sizeof(key));
         }
         fail_list_add(fl, sess, FAIL_FATAL_LOG, wall_ms, ts_str,
                       source_file, line_no, pid_hint, key[0] ? key : "Check failed", msg);
