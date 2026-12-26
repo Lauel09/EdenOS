@@ -66,6 +66,7 @@ typedef enum {
 + (NSFont *)systemFontOfSize:(CGFloat)size;
 + (NSFont *)systemFontOfSize:(CGFloat)fontSize weight:(CGFloat)weight;
 + (NSFont *)monospacedSystemFontOfSize:(CGFloat)fontSize weight:(CGFloat)weight;
++ (NSFont *)monospacedDigitSystemFontOfSize:(CGFloat)fontSize weight:(CGFloat)weight;
 + (NSFont *)titleBarFontOfSize:(CGFloat)size;
 + (NSFont *)toolTipsFontOfSize:(CGFloat)size;
 + (NSFont *)userFontOfSize:(CGFloat)size;
@@ -78,6 +79,7 @@ typedef enum {
 + (NSFont *)fontWithName:(NSString *)name matrix:(const CGFloat *)matrix;
 + (NSFont *)fontWithDescriptor:(NSFontDescriptor *)descriptor size:(CGFloat)size;
 + (NSFont *)fontWithDescriptor:(NSFontDescriptor *)descriptor size:(CGFloat)size textTransform:(NSAffineTransform *)transform;
++ (NSFont *)fontWithDescriptor:(NSFontDescriptor *)descriptor textTransform:(NSAffineTransform *)transform;
 
 + (NSArray *)preferredFontNames;
 + (void)setPreferredFontNames:(NSArray *)fontNames;
@@ -92,6 +94,9 @@ typedef enum {
 - (NSString *)familyName;
 - (NSString *)displayName;
 - (NSFontDescriptor *)fontDescriptor;
+
+- (NSFont *)fontWithSize:(CGFloat)fontSize;
+- (NSSize)advancementForCGGlyph:(CGGlyph)glyph;
 
 - (NSFont *)printerFont;
 - (NSFont *)screenFont;
