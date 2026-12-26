@@ -1600,7 +1600,6 @@ bool EdenXHCIPort::attemptPort(UInt32 port0based)
     if (fPortFailures[p] >= kMaxPortAttempts) {
         XHCI_Log("Port %u: giving up after %u attempts, replug the device to retry",
                 p, fPortFailures[p]);
-        fPortOccupied[p] = false;
         return false;
     }
     fPortRetryWait[p] = (UInt8)((1U << failures) - 1);

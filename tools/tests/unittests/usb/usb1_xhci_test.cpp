@@ -2137,6 +2137,18 @@ struct Usb1XhciTestAccess {
         return port->fSlotParentPort[slot];
     }
 
+    static uint8_t portFailures(EdenXHCIPort *port, uint32_t port0based) {
+        if (port0based >= 64)
+            return 0xFF;
+        return port->fPortFailures[port0based];
+    }
+
+    static bool portOccupied(EdenXHCIPort *port, uint32_t port0based) {
+        if (port0based >= 64)
+            return false;
+        return port->fPortOccupied[port0based];
+    }
+
     /* EP0 ring producer index, used to assert that a second EP0 user waits
      * instead of queuing its own TRBs onto the ring while another holds it. */
     static uint32_t ep0Enqueue(EdenXHCIPort *port, uint32_t slot) {
@@ -3638,6 +3650,61 @@ static __attribute__((noinline)) void test_r21_teardown_failure_recovery() {
     oldDisk->release();
 }
 
+/* ============================================================================
+ * R22: Root-port retry limit. A permanently failing device stops after exactly
+ *      kMaxPortAttempts (6) around the driver's own fPortFailures counter,
+ *      stays quiet for several seconds, and a working device plugged into the
+ *      same port afterwards is found.
+ * ============================================================================ */
+static __attribute__((noinline)) void test_r22_root_port_retry_limit() {
+    printf("=== TEST R22: Root port retry limit and later working device ===\n");
+    TestRig rig(16, false, false, true, false,
+                [](XHCISim &s) { s.setFailEnumerationOnRootPort(2, 100); });
+    CHECK(rig.ok, "R22 rig init failed");
+    if (!rig.ok)
+        return;
+
+    bool reachedSix =
+        waitForFlag(30000, [&]() { return Usb1XhciTestAccess::portFailures(rig.port, 2) >= 6; });
+    uint8_t failuresAtSix = Usb1XhciTestAccess::portFailures(rig.port, 2);
+    CHECK(reachedSix, "R22 port 2 never reached 6 failures (fPortFailures=%u)", failuresAtSix);
+    CHECK(failuresAtSix == 6, "R22 expected exactly 6 fPortFailures, got %u", failuresAtSix);
+    CHECK(Usb1XhciTestAccess::portOccupied(rig.port, 2),
+          "R22 port 2 not occupied after give-up (would retry every pass)");
+
+    /* The failed device remains physically connected: no further attempts for
+     * several hotplug poll passes. */
+    std::this_thread::sleep_for(std::chrono::milliseconds(4000));
+    uint8_t failuresAfterIdle = Usb1XhciTestAccess::portFailures(rig.port, 2);
+    CHECK(failuresAfterIdle == 6,
+          "R22 retried a failed root port after give-up (fPortFailures=%u, want 6)",
+          failuresAfterIdle);
+    CHECK(Usb1XhciTestAccess::portOccupied(rig.port, 2),
+          "R22 port 2 became unoccupied while failed device stayed plugged");
+
+    /* Physically replace it with a working device: unplug resets port state,
+     * then clear the fault and replug. */
+    rig.sim.clearPortCCS(2);
+    bool unplugged = waitForFlag(4000, [&]() {
+        return !Usb1XhciTestAccess::portOccupied(rig.port, 2) &&
+               Usb1XhciTestAccess::portFailures(rig.port, 2) == 0;
+    });
+    CHECK(unplugged, "R22 root port 2 state did not reset on unplug (failures=%u occupied=%d)",
+          Usb1XhciTestAccess::portFailures(rig.port, 2),
+          (int)Usb1XhciTestAccess::portOccupied(rig.port, 2));
+
+    rig.sim.setFailEnumerationOnRootPort(2, 0);
+    rig.sim.setPortCCS(2);
+    uint32_t slot = 0;
+    EdenXHCIMassStorageDisk *disk = nullptr;
+    bool found = waitDiskForRoute(rig, 2, 0, &slot, &disk, nullptr, 6000);
+    CHECK(found, "R22 working device on root port 2 not found after replug");
+    if (found)
+        CHECK(diskRead512(disk), "R22 working disk on root port 2 read failed");
+    CHECK(rig.sim.dmaAfterFreeCount() == 0, "R22 DMA-after-free count=%u",
+          rig.sim.dmaAfterFreeCount());
+}
+
 int main(int argc, char **argv) {
     if (getenv("USB1_VERBOSE"))
         gHostVerboseLog = true;
@@ -3697,6 +3764,8 @@ int main(int argc, char **argv) {
         test_r20_hub_port_retry();
     if (which == "r21" || which == "all")
         test_r21_teardown_failure_recovery();
+    if (which == "r22" || which == "all")
+        test_r22_root_port_retry_limit();
 
     if (gFailures == 0) {
         printf("RESULT [%s]: PASS (0 failures)\n", which.c_str());

@@ -120,6 +120,7 @@ class XHCISim {
     /* Fail the first `attempts` enumeration GET_DESCRIPTOR(device, 8) control
      * requests for `route` with a STALL.  attempts <= 0 clears the fault. */
     void setFailEnumeration(uint32_t route, int attempts);
+    void setFailEnumerationOnRootPort(uint8_t port0based, int attempts);
     uint32_t failedEnumerationAttempts() const;
 
     void attachToPCI(IOPCIDevice *pci);
@@ -296,6 +297,7 @@ class XHCISim {
     std::atomic<uint32_t> fHubPortStatusRequests{0};
     std::atomic<bool> fDropDisableSlot{false};
     uint32_t fFailEnumRoute = 0xFFFFFFFFU;
+    int fFailEnumRootPort = -1;
     int fFailEnumRemaining = 0;
     std::atomic<uint32_t> fFailEnumTriggered{0};
     bool fHoldResetEp = false;

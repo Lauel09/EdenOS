@@ -615,10 +615,26 @@ void XHCISim::setFailEnumeration(uint32_t route, int attempts) {
     std::lock_guard<std::mutex> lk(fMtx);
     if (attempts <= 0) {
         fFailEnumRoute = 0xFFFFFFFFU;
+        fFailEnumRootPort = -1;
         fFailEnumRemaining = 0;
         return;
     }
     fFailEnumRoute = route;
+    fFailEnumRootPort = -1;
+    fFailEnumRemaining = attempts;
+    fFailEnumTriggered.store(0, std::memory_order_release);
+}
+
+void XHCISim::setFailEnumerationOnRootPort(uint8_t port0based, int attempts) {
+    std::lock_guard<std::mutex> lk(fMtx);
+    if (attempts <= 0) {
+        fFailEnumRoute = 0xFFFFFFFFU;
+        fFailEnumRootPort = -1;
+        fFailEnumRemaining = 0;
+        return;
+    }
+    fFailEnumRoute = 0xFFFFFFFFU;
+    fFailEnumRootPort = (int)port0based;
     fFailEnumRemaining = attempts;
     fFailEnumTriggered.store(0, std::memory_order_release);
 }
@@ -1802,7 +1818,9 @@ bool XHCISim::handleControlTD(uint32_t slotId, SimEndpoint &ep, bool forceComple
         }
         if (!hasCustomReply && setup.bRequest == USB_REQ_GET_DESCRIPTOR &&
             (setup.wValue >> 8) == USB_DESC_DEVICE && setup.wLength == 8 &&
-            fFailEnumRemaining > 0 && fFailEnumRoute == fSlots[slotId].routeString) {
+            fFailEnumRemaining > 0 &&
+            ((fFailEnumRootPort >= 0 && fFailEnumRootPort == (int)fSlots[slotId].rootPort0) ||
+             (fFailEnumRootPort < 0 && fFailEnumRoute == fSlots[slotId].routeString))) {
             fFailEnumRemaining--;
             fFailEnumTriggered.fetch_add(1, std::memory_order_acq_rel);
             failEnum = true;
