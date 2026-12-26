@@ -42,6 +42,8 @@ APPKIT_EXPORT NSString *const NSMenuWillSendActionNotification;
 
 - (NSMenu *)supermenu;
 - (NSString *)title;
+- (NSString *)identifier;
+- (void)setIdentifier:(NSString *)identifier;
 - (NSInteger)numberOfItems;
 - (NSArray *)itemArray;
 - (BOOL)autoenablesItems;

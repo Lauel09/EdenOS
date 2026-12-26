@@ -17,10 +17,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSScreen.h>
 #import "NSMenuView.h"
 #import "NSMenuBarView.h"
+#import <objc/runtime.h>
 
 NSString *const NSMenuDidEndTrackingNotification = @"NSMenuDidEndTrackingNotification";
 NSString *const NSMenuDidChangeItemNotification = @"NSMenuDidChangeItemNotification";
 NSString *const NSMenuWillSendActionNotification = @"NSMenuWillSendActionNotification";
+
+static const char kEdenNSMenuIdentifierKey = 0;
 
 @implementation NSMenu
 
@@ -38,6 +41,9 @@ NSString *const NSMenuWillSendActionNotification = @"NSMenuWillSendActionNotific
    [coder encodeObject:_name forKey:@"NSName"];
    [coder encodeObject:_itemArray forKey:@"NSMenuItems"];
    [coder encodeBool:!_autoenablesItems forKey:@"NSNoAutoenable"];
+   NSString *identifier = [self identifier];
+   if (identifier != nil)
+      [coder encodeObject:identifier forKey:@"NSMenuIdentifier"];
 }
 
 -initWithCoder:(NSCoder *)coder {
@@ -50,6 +56,9 @@ NSString *const NSMenuWillSendActionNotification = @"NSMenuWillSendActionNotific
     
     _itemArray=[[NSMutableArray alloc] initWithArray:[keyed decodeObjectForKey:@"NSMenuItems"]];
     _autoenablesItems=![keyed decodeBoolForKey:@"NSNoAutoenable"];    
+    NSString *identifier = [keyed decodeObjectForKey:@"NSMenuIdentifier"];
+    if (identifier != nil)
+       [self setIdentifier:identifier];
    }
    else {
     [NSException raise:NSInvalidArgumentException format:@"%@ can not initWithCoder:%@",[self class], [coder class]];
@@ -92,12 +101,27 @@ NSString *const NSMenuWillSendActionNotification = @"NSMenuWillSendActionNotific
 	
 	copy->_title=[_title copyWithZone:zone];
 	copy->_name=nil;
+	{
+		NSString *identifier=[self identifier];
+		if (identifier != nil)
+			objc_setAssociatedObject(copy, &kEdenNSMenuIdentifierKey,
+				[identifier copyWithZone:zone], OBJC_ASSOCIATION_COPY_NONATOMIC);
+	}
 	copy->_itemArray = [[NSMutableArray alloc] init];
 	for (NSMenuItem *item in _itemArray) {
 		[copy addItem: [[item copyWithZone:zone] autorelease]];
     }
 	
 	return copy;
+}
+
+-(NSString *)identifier {
+   return objc_getAssociatedObject(self, &kEdenNSMenuIdentifierKey);
+}
+
+-(void)setIdentifier:(NSString *)identifier {
+   objc_setAssociatedObject(self, &kEdenNSMenuIdentifierKey, identifier,
+      OBJC_ASSOCIATION_COPY_NONATOMIC);
 }
 
 -(NSMenu *)supermenu {
