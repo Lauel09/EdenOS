@@ -92,7 +92,7 @@ Every first-party app in `P8-APPS-*` must conform to a single **Harmony App Cont
 4. **Vector Iconography, Window Controls, Brand Hygiene & Clean-Room Parity:**
    - **Phosphor Icons (`@phosphor-icons/core`, MIT)** rendered via in-tree `PlutoSVG` (`P8-HARM-1`) at exact `1x`/`2x` Retina scale and tinted with semantic foreground tokens.
    - **Window Buttons:** Round red, yellow, and green window buttons are allowed in both **Harmony Modern** and **Harmony Classic** via shared chrome/theme tokens.
-   - **Brand & Artwork Bans:** Apple logos, Apple app icons, and SF Symbols artwork stay banned. Apple brand names take Eden names (`Finder` -> **Atlas**, `Spotlight` -> **Beacon**; list any other name that needs a decision rather than inventing one).
+   - **Brand & Artwork Bans:** Apple logos, Apple app icons, and SF Symbols artwork stay banned. Apple brand names take Eden names (`Finder` -> **Atlas**, `Spotlight` -> **Beacon**, `QuickLook` -> **Glance** in UI and documents while keeping `QuickLook` API/framework and `quicklookd` daemon names unchanged for Mac app compatibility, `Activity Monitor` -> **Pulse**; list any other name that needs a decision rather than inventing one). Generic names (`Preview`, `Archive Utility`, `Calculator`, `Screenshot`, `Terminal`, `Calendar`, `Contacts`, `Mail`, `Installer`, `DiskImageMounter`) stay as-is.
    - **Approved Generic-Name First-Party Apps & Clean-Room Rule:** **Disk Utility**, **System Information**, **Console**, **TextEdit**, and **Journal** are in scope and keep these generic names. Their layout, menus, shortcuts, sheets, states, and behaviour must match the macOS apps as closely as possible as clean-room rewrites. *Allowed:* using the host macOS app, screenshots (never committed), measurements, the accessibility tree, public documentation and SDK headers, and host comparison. *Not allowed:* disassembly, decompiling, leaked source, or copying nibs, artwork, icons, sounds, or help text from Apple's apps.
 
 ### 2.2 Per-App Idle RAM & CPU Performance Budgets
@@ -145,7 +145,8 @@ Every first-party app in `P8-APPS-*` must conform to a single **Harmony App Cont
   - Render cells via **`O2GlyphCache` (`P8-FONT-1`)** (`CGContextShowGlyphsAtPositions` batched per background-color/style run) using the system monospace font with TrueColor 24-bit foreground/background, eliminating `NSString drawAtPoint:`.
   - **Retire `SysApps/EdenTerminal/`** completely in the same milestone to remove the GPLv2+/GPLv3+ GNUstep Prompt code from the repository.
 
-### 3.2 Preview (`Applications/Preview.app`) & `QuickLook` (`QuickLookThumbnailing` / `QuickLookUI`)
+### 3.2 Preview (`Applications/Preview.app`) & **Glance** (`QuickLookThumbnailing` / `QuickLookUI`)
+**User-Facing Name vs. Compatibility ABI:** In UI and documents the Spacebar preview panel is named **Glance**. Apple's public API, framework (`QuickLook`, `QuickLookThumbnailing`, `QuickLookUI`), and daemon (`quicklookd`) names stay unchanged because unmodified Mac apps link and invoke them.
 **macOS Internal Mechanism:** `QuickLook` splits into two public frameworks (`QuickLookThumbnailing.framework` for async raster thumbnails, `QuickLookUI.framework` for `QLPreviewPanel`/`QLPreviewView`) backed by out-of-process sandboxed XPC generator workers (`quicklookd`) so corrupt PDFs/images never crash Finder/Spotlight/Preview.
 
 **Architecture on EdenOS:**
