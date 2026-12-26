@@ -34,8 +34,8 @@ static void renderSelectionSample(NSAppearanceName appearanceName, NSColor *bgCo
     const size_t W = 240, H = 60;
     unsigned char *buf = calloc(W * H * 4, 1);
     CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-    CGContextRef cg =
-        CGBitmapContextCreate(buf, W, H, 8, W * 4, cs, kCGImageAlphaPremultipliedLast);
+    CGContextRef cg = CGBitmapContextCreate(buf, W, H, 8, W * 4, cs,
+                                            (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
     CGColorSpaceRelease(cs);
 
     NSGraphicsContext *ctx = [NSGraphicsContext graphicsContextWithGraphicsPort:cg flipped:NO];
@@ -156,6 +156,8 @@ int main(void) {
         check(defContrast == 1, "light_default_selected_text_readable");
 
         printf("SUMMARY appkit_selection_blend_test fails=%d\n", g_fails);
+        printf("FAILS=%d\n", g_fails);
+        printf("APPKIT-SELECTION-BLEND-PROBE-DONE\n");
     }
     return g_fails ? 1 : 0;
 }
