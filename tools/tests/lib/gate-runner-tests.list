@@ -24,6 +24,9 @@ APPKIT-x8664-link | tools/tests/apitests/appkit/appkit_x8664_link_test.m | AppKi
 APPKIT-nstextblock-layout | tools/tests/apitests/appkit/appkit_nstextblock_layout_test.m | AppKit Foundation CoreGraphics | 120
 APPKIT-nstexttable-layout | tools/tests/apitests/appkit/appkit_nstexttable_layout_test.m | AppKit Foundation CoreGraphics | 120
 APPKIT-nsgraphicscontext-bitmap-scale | tools/tests/apitests/appkit/appkit_nsgraphicscontext_bitmap_scale_test.m | AppKit Foundation CoreGraphics | 120
+APPKIT-b1-cached-image-rep | tools/tests/apitests/appkit/appkit_b1_cached_image_rep_test.m | AppKit Foundation CoreGraphics | 120
+APPKIT-b1-string-drawer | tools/tests/apitests/appkit/appkit_b1_string_drawer_test.m | AppKit Foundation CoreGraphics | 120
+APPKIT-b1-bitmap-svg | tools/tests/apitests/appkit/appkit_b1_bitmap_svg_test.m | AppKit Foundation | 120
 FND-nsprocessinfo | tools/tests/apitests/foundation/nsprocessinfo_test.m | Foundation | 120
 FND-nsoperationqueue-qos | tools/tests/apitests/foundation/nsoperationqueue_qos_test.m | Foundation | 120
 FND-nsprocessinfo-argv | tools/tests/apitests/foundation/nsprocessinfo_argv_test.m | Foundation | 120
