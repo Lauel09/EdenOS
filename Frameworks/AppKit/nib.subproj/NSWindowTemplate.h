@@ -24,6 +24,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     NSString *_windowTitle;
     NSView *_windowView;
     NSString *_windowAutosave;
+    NSString *_identifier;
 }
+
+- (NSString *)identifier;
+- (void)setIdentifier:(NSString *)identifier;
 
 @end

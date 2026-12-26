@@ -44,6 +44,7 @@
 @end
 
 static const char kEdenWindowToolbarStyleStateKey = 0;
+static const char kEdenWindowIdentifierKey = 0;
 
 @implementation NSWindow (ToolbarStyle)
 
@@ -115,6 +116,19 @@ static const char kEdenWindowToolbarStyleStateKey = 0;
         state->titlebarSeparatorStyle = style;
         [self _edenNotifyToolbarStyleChanged];
     }
+}
+
+@end
+
+@implementation NSWindow (EdenUserInterfaceItemIdentification)
+
+- (NSString *)identifier {
+    return objc_getAssociatedObject(self, &kEdenWindowIdentifierKey);
+}
+
+- (void)setIdentifier:(NSString *)identifier {
+    objc_setAssociatedObject(self, &kEdenWindowIdentifierKey, identifier,
+                             OBJC_ASSOCIATION_COPY_NONATOMIC);
 }
 
 @end
