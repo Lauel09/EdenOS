@@ -14,7 +14,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #include <time.h>
 #import <sys/param.h>
 #include <netdb.h>
-#include <os/log.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -133,13 +132,40 @@ char **NSPlatform_environ() {
    return *_NSGetEnviron();
 }
 
-static pthread_once_t g_nslog_handle_once = PTHREAD_ONCE_INIT;
-static os_log_t g_nslog_handle = NULL;
+extern void _libtrace_log_nslog(const char *msg);
+
 static pthread_mutex_t g_nslog_stderr_lock = PTHREAD_MUTEX_INITIALIZER;
 
-static void nslog_init_handle(void) {
-    os_log_t h = os_log_create("", "NSLog");
-    g_nslog_handle = h ? h : OS_LOG_DEFAULT;
+/* Truncate a UTF-8 byte sequence to at most max_bytes without splitting a
+ * multi-byte UTF-8 code point. */
+static size_t nslog_utf8_truncate_len(const char *s, size_t len, size_t max_bytes) {
+    if (len <= max_bytes)
+        return len;
+    size_t n = max_bytes;
+    while (n > 0 && ((unsigned char)s[n] & 0xC0u) == 0x80u)
+        n--;
+    return n;
+}
+
+void NSPlatformLogSyslogCString(const char *utf8, unsigned length) {
+    int saved_errno = errno;
+    const char *msg = utf8 ? utf8 : "";
+    if (utf8 == NULL)
+        length = 0;
+    while (length > 0 && msg[length - 1] == '\0')
+        length--;
+
+    /* Forward to logd at Default level with empty subsystem/category via
+     * libsystem_trace's non-blocking lock-free MPSC ring, truncated at a
+     * valid UTF-8 character boundary <= 4095 bytes. */
+    size_t log_len = nslog_utf8_truncate_len(msg, (size_t)length, 4095u);
+    char buf[4096];
+    if (log_len > 0)
+        memcpy(buf, msg, log_len);
+    buf[log_len] = '\0';
+    _libtrace_log_nslog(buf);
+
+    errno = saved_errno;
 }
 
 static void nslog_writev_all(int fd, struct iovec *iov, int iovcnt) {
@@ -174,16 +200,8 @@ void NSPlatformLogCString(const char *utf8, unsigned length, BOOL withSyslogBann
     while (length > 0 && msg[length - 1] == '\0')
         length--;
 
-    /* 1. Forward raw message (without banner) to the unified system log at
-     *    Default level. libsystem_trace enqueues into a lock-free MPSC ring
-     *    and flushes via non-blocking MSG_DONTWAIT, so this never hangs or
-     *    crashes if logd is slow or stopped. */
-    pthread_once(&g_nslog_handle_once, nslog_init_handle);
-    int log_len = (length > 4095u) ? 4095 : (int)length;
-    os_log_with_type(g_nslog_handle, OS_LOG_TYPE_DEFAULT, "%{public}.*s", log_len, msg);
-
-    /* 2. Write banner + raw UTF-8 message + newline to stderr, matching macOS
-     *    across tty, file, pipe, and closed-stderr cases. */
+    /* Write banner + raw UTF-8 message + newline to stderr, matching macOS
+     * across tty, file, pipe, and closed-stderr cases. */
     char banner[256];
     int banner_len = 0;
     if (withSyslogBanner) {

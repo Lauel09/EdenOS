@@ -11,6 +11,7 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,6 +22,7 @@
 
 /* CoreFoundation private logging entry point present on macOS and EdenOS. */
 extern void CFLog(int32_t level, CFStringRef format, ...);
+extern void _NSSetLogCStringFunction(void (*)(const char *, unsigned, BOOL));
 
 static int g_pass = 0;
 static int g_fail = 0;
@@ -41,6 +43,76 @@ static void call_nslogv(NSString *fmt, ...) {
     va_start(ap, fmt);
     NSLogv(fmt, ap);
     va_end(ap);
+}
+
+@interface CountingDescObj : NSObject
+@property (nonatomic, assign) int count;
+@property (nonatomic, copy) NSString *label;
+@end
+
+@implementation CountingDescObj
+- (NSString *)description {
+    self.count += 1;
+    return self.label ? self.label : @"CountingDescObj";
+}
+@end
+
+@interface CustomSubString : NSString {
+    NSString *_backing;
+}
+- (instancetype)initWithBacking:(NSString *)s;
+@end
+
+@implementation CustomSubString
+- (instancetype)initWithBacking:(NSString *)s {
+    self = [super init];
+    if (self)
+        _backing = [s copy];
+    return self;
+}
+- (NSUInteger)length {
+    return [_backing length];
+}
+- (unichar)characterAtIndex:(NSUInteger)index {
+    return [_backing characterAtIndex:index];
+}
+@end
+
+static char g_custom_log_buf[1024];
+static int g_custom_log_calls = 0;
+
+static void custom_log_fn(const char *msg, unsigned len, BOOL withBanner) {
+    (void)withBanner;
+    g_custom_log_calls++;
+    size_t n = len < sizeof(g_custom_log_buf) - 1 ? len : sizeof(g_custom_log_buf) - 1;
+    memcpy(g_custom_log_buf, msg, n);
+    g_custom_log_buf[n] = '\0';
+}
+
+static bool is_valid_utf8(const unsigned char *s, size_t len) {
+    size_t i = 0;
+    while (i < len) {
+        unsigned char c = s[i];
+        if (c < 0x80) {
+            i += 1;
+        } else if ((c & 0xE0) == 0xC0) {
+            if (i + 1 >= len || (s[i + 1] & 0xC0) != 0x80)
+                return false;
+            i += 2;
+        } else if ((c & 0xF0) == 0xE0) {
+            if (i + 2 >= len || (s[i + 1] & 0xC0) != 0x80 || (s[i + 2] & 0xC0) != 0x80)
+                return false;
+            i += 3;
+        } else if ((c & 0xF8) == 0xF0) {
+            if (i + 3 >= len || (s[i + 1] & 0xC0) != 0x80 || (s[i + 2] & 0xC0) != 0x80 ||
+                (s[i + 3] & 0xC0) != 0x80)
+                return false;
+            i += 4;
+        } else {
+            return false;
+        }
+    }
+    return true;
 }
 
 static int run_child_mode(const char *mode, int tag) {
@@ -85,6 +157,97 @@ static int run_child_mode(const char *mode, int tag) {
         if (strcmp(mode, "emit-only") == 0) {
             NSLog(@"nslog-emit-%d", tag);
             call_nslogv(@"nslogv-emit-%d-%d", tag, 7);
+            return 0;
+        }
+        if (strcmp(mode, "privacy") == 0) {
+            NSString *rtStr = [NSString stringWithFormat:@"SECRET_RT_%d", tag];
+            NSString *shortRt = [NSString stringWithFormat:@"s%d", tag % 10];
+            char stackBuf[64];
+            snprintf(stackBuf, sizeof(stackBuf), "SECRET_CSTR_%d", tag);
+
+            NSLog(@"priv-const-%d %@", tag, @"CONST_VAL");
+            NSLog(@"priv-rt-%d %@", tag, rtStr);
+            NSLog(@"priv-short-%d %@", tag, shortRt);
+            NSLog(@"priv-num-%d %@", tag, @(12345));
+            NSLog(@"priv-date-%d %@", tag, [NSDate dateWithTimeIntervalSince1970:0]);
+            NSLog(@"priv-cls-%d %@", tag, [NSObject class]);
+            NSLog(@"priv-nil-%d %@", tag, (id)nil);
+
+            NSException *excConst = [NSException exceptionWithName:@"ExcConst"
+                                                            reason:@"EXC_CONST_REASON"
+                                                          userInfo:nil];
+            NSException *excRt =
+                [NSException exceptionWithName:@"ExcRt"
+                                        reason:[NSString stringWithFormat:@"EXC_RT_REASON_%d", tag]
+                                      userInfo:nil];
+            NSLog(@"priv-exc-const-%d %@", tag, excConst);
+            NSLog(@"priv-exc-rt-%d %@", tag, excRt);
+
+            NSError *innerErr = [NSError errorWithDomain:@"InnerDom"
+                                                    code:7
+                                                userInfo:@{
+                                                    @"NSFilePath" : @"/Users/inner_const",
+                                                    NSLocalizedDescriptionKey : [NSString
+                                                        stringWithFormat:@"SECRET_INNER_%d", tag],
+                                                }];
+            NSError *outerErr = [NSError errorWithDomain:@"OuterDom"
+                                                    code:5
+                                                userInfo:@{
+                                                    @"NSFilePath" : @"/Users/outer_const",
+                                                    NSLocalizedDescriptionKey : [NSString
+                                                        stringWithFormat:@"SECRET_OUTER_%d", tag],
+                                                    NSUnderlyingErrorKey : innerErr,
+                                                }];
+            NSLog(@"priv-err-%d %@", tag, outerErr);
+
+            NSLog(@"priv-url-%d %@", tag, [NSURL URLWithString:@"https://secret.example/u"]);
+            NSLog(@"priv-dict-%d %@", tag, @{@"k" : @"SECRET_DICT"});
+            NSLog(@"priv-arr-%d %@", tag, @[ @"SECRET_ARR" ]);
+            NSLog(@"priv-data-%d %@", tag, [@"SECRET_DATA" dataUsingEncoding:NSUTF8StringEncoding]);
+
+            CountingDescObj *customObj = [[CountingDescObj alloc] init];
+            customObj.label = [NSString stringWithFormat:@"SECRET_OBJ_%d", tag];
+            NSLog(@"priv-obj-%d %@", tag, customObj);
+            fprintf(stderr, "DESC_COUNT=%d\n", customObj.count);
+
+            CustomSubString *subStr = [[CustomSubString alloc]
+                initWithBacking:[NSString stringWithFormat:@"SECRET_SUBSTR_%d", tag]];
+            NSLog(@"priv-substr-%d %@", tag, subStr);
+
+            NSLog(@"priv-cstr-lit-%d %s", tag, "LIT_CSTR");
+            NSLog(@"priv-cstr-rt-%d %s", tag, stackBuf);
+            NSLog(@"priv-cstr-null-%d %s", tag, (const char *)NULL);
+
+            NSLog(@"priv-scalars-%d d=%d f=%.2f p=%p", tag, 99, 3.25, (void *)(uintptr_t)0x1234);
+
+            NSLog(@"priv-pos-%1$d %2$@", tag, @"POS_VAL");
+
+            NSString *rtFmt = [NSString stringWithFormat:@"priv-rtfmt-%d %%d", tag];
+            NSLog(rtFmt, 77);
+            return 0;
+        }
+        if (strcmp(mode, "custom-fn") == 0) {
+            NSString *rtStr = [NSString stringWithFormat:@"CUSTOM_FN_SECRET_%d", tag];
+            g_custom_log_calls = 0;
+            g_custom_log_buf[0] = '\0';
+            _NSSetLogCStringFunction(custom_log_fn);
+            NSLog(@"custom-fn-%d %@", tag, rtStr);
+            _NSSetLogCStringFunction(NULL);
+            fprintf(stderr, "CUSTOM_CALLS=%d CUSTOM_MSG=%s\n", g_custom_log_calls,
+                    g_custom_log_buf);
+            return 0;
+        }
+        if (strcmp(mode, "utf8-cut") == 0) {
+            /* Put a 4-byte emoji straddling byte 4095 inside an NSException reason
+             * (which is allowed in syslog even with private_data:off). */
+            NSMutableString *pad = [NSMutableString stringWithCapacity:4200];
+            [pad appendFormat:@"utf8cut-%d-", tag];
+            while ([pad lengthOfBytesUsingEncoding:NSUTF8StringEncoding] < 4093) {
+                [pad appendString:@"X"];
+            }
+            [pad appendString:@"\xF0\x9F\x9A\x80TAIL"];
+            NSException *exc = [NSException exceptionWithName:@"Utf8Cut" reason:pad userInfo:nil];
+            NSLog(@"%@", exc);
             return 0;
         }
     }
@@ -257,6 +420,77 @@ static bool syslog_has_default_level(const char *json_out) {
             strstr(json_out, "\"level\": \"default\"") != NULL);
 }
 
+static bool syslog_has_empty_subsystem_category(const char *json_out) {
+    if (!json_out)
+        return false;
+    bool sub = (strstr(json_out, "\"subsystem\":\"\"") != NULL ||
+                strstr(json_out, "\"subsystem\": \"\"") != NULL);
+    bool cat = (strstr(json_out, "\"category\":\"\"") != NULL ||
+                strstr(json_out, "\"category\": \"\"") != NULL);
+    return sub && cat;
+}
+
+/* Extract the JSON-escaped "message" or "eventMessage" value from the line
+ * containing `marker`, and check it is valid UTF-8 and <= max_bytes. */
+static bool check_json_message_utf8(const char *json_out, const char *marker, size_t max_bytes,
+                                    size_t *out_len) {
+    if (!json_out || !marker)
+        return false;
+    const char *hit = strstr(json_out, marker);
+    if (!hit)
+        return false;
+    /* Find the start of the JSON line containing marker. */
+    const char *line = hit;
+    while (line > json_out && *(line - 1) != '\n')
+        line--;
+    const char *key = strstr(line, "\"message\":\"");
+    size_t klen = 11;
+    if (!key) {
+        key = strstr(line, "\"eventMessage\":\"");
+        klen = 16;
+    }
+    if (!key)
+        return false;
+    const char *p = key + klen;
+    size_t cap = 8192;
+    unsigned char *dec = malloc(cap);
+    if (!dec)
+        return false;
+    size_t dlen = 0;
+    while (*p && *p != '"' && *p != '\n') {
+        if (dlen + 4 >= cap) {
+            cap *= 2;
+            unsigned char *nd = realloc(dec, cap);
+            if (!nd) {
+                free(dec);
+                return false;
+            }
+            dec = nd;
+        }
+        if (*p == '\\' && p[1]) {
+            p++;
+            if (*p == 'n')
+                dec[dlen++] = '\n';
+            else if (*p == 'r')
+                dec[dlen++] = '\r';
+            else if (*p == 't')
+                dec[dlen++] = '\t';
+            else if (*p == '"' || *p == '\\' || *p == '/')
+                dec[dlen++] = (unsigned char)*p;
+            else
+                dec[dlen++] = (unsigned char)*p;
+            p++;
+        } else {
+            dec[dlen++] = (unsigned char)*p++;
+        }
+    }
+    bool ok = is_valid_utf8(dec, dlen) && (max_bytes == 0 || dlen <= max_bytes);
+    if (out_len)
+        *out_len = dlen;
+    free(dec);
+    return ok;
+}
+
 int main(int argc, char **argv) {
     if (argc >= 4 && strcmp(argv[1], "--child") == 0) {
         return run_child_mode(argv[2], atoi(argv[3]));
@@ -266,9 +500,12 @@ int main(int argc, char **argv) {
     }
 
     bool check_syslog = true;
+    bool private_on = false;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--no-syslog") == 0)
             check_syslog = false;
+        if (strcmp(argv[i], "--private-on") == 0)
+            private_on = true;
     }
 
     const char *self_path = argv[0];
@@ -359,7 +596,51 @@ int main(int argc, char **argv) {
           "stderr_cflog", "CFLog writes banner and message to stderr");
     free(err_cflog);
 
-    /* 8. System log verification via /usr/bin/log */
+    /* 8. Privacy matrix (stderr keeps full text; -description called once) */
+    pid_t pid_priv = 0;
+    char *err_priv =
+        spawn_and_capture(self_path, "privacy", token, STDERR_PIPE, &pid_priv, &st, &len);
+    char secret_rt[64], secret_cstr[64], secret_obj[64], secret_sub[64], secret_outer[64],
+        secret_inner[64];
+    snprintf(secret_rt, sizeof(secret_rt), "SECRET_RT_%d", tag);
+    snprintf(secret_cstr, sizeof(secret_cstr), "SECRET_CSTR_%d", tag);
+    snprintf(secret_obj, sizeof(secret_obj), "SECRET_OBJ_%d", tag);
+    snprintf(secret_sub, sizeof(secret_sub), "SECRET_SUBSTR_%d", tag);
+    snprintf(secret_outer, sizeof(secret_outer), "SECRET_OUTER_%d", tag);
+    snprintf(secret_inner, sizeof(secret_inner), "SECRET_INNER_%d", tag);
+    check(WIFEXITED(st) && WEXITSTATUS(st) == 0 && err_priv != NULL &&
+              strstr(err_priv, secret_rt) != NULL && strstr(err_priv, secret_cstr) != NULL &&
+              strstr(err_priv, secret_obj) != NULL && strstr(err_priv, secret_sub) != NULL &&
+              strstr(err_priv, secret_outer) != NULL && strstr(err_priv, secret_inner) != NULL &&
+              strstr(err_priv, "https://secret.example/u") != NULL,
+          "stderr_privacy_full", "stderr keeps full unredacted text for all types");
+    check(err_priv != NULL && strstr(err_priv, "DESC_COUNT=1") != NULL, "description_called_once",
+          "-description called exactly once per %@ argument");
+    free(err_priv);
+
+    /* 9. _NSSetLogCStringFunction */
+    pid_t pid_custom = 0;
+    char *err_custom =
+        spawn_and_capture(self_path, "custom-fn", token, STDERR_PIPE, &pid_custom, &st, &len);
+    char secret_custom[64];
+    snprintf(secret_custom, sizeof(secret_custom), "CUSTOM_FN_SECRET_%d", tag);
+    check(WIFEXITED(st) && WEXITSTATUS(st) == 0 && err_custom != NULL &&
+              strstr(err_custom, "CUSTOM_CALLS=1") != NULL &&
+              strstr(err_custom, secret_custom) != NULL,
+          "custom_log_fn_full_text",
+          "_NSSetLogCStringFunction callback receives full unredacted text");
+    free(err_custom);
+
+    /* 10. UTF-8 4095-byte boundary */
+    pid_t pid_utf8cut = 0;
+    char *err_utf8cut =
+        spawn_and_capture(self_path, "utf8-cut", token, STDERR_PIPE, &pid_utf8cut, &st, &len);
+    check(WIFEXITED(st) && WEXITSTATUS(st) == 0 && err_utf8cut != NULL &&
+              strstr(err_utf8cut, "\xF0\x9F\x9A\x80TAIL") != NULL,
+          "stderr_utf8_cut_full", "stderr keeps full >4095B string with emoji and tail");
+    free(err_utf8cut);
+
+    /* 11. System log verification via /usr/bin/log */
     if (check_syslog) {
         /* Give logd a brief moment to flush async datagrams to disk. */
         usleep(300000);
@@ -369,6 +650,8 @@ int main(int argc, char **argv) {
                   strstr(log_pipe, expect_basic) != NULL && strstr(log_pipe, expect_v) != NULL,
               "syslog_nslog_nslogv",
               "NSLog and NSLogv recorded at Default level with matching pid");
+        check(syslog_has_empty_subsystem_category(log_pipe), "syslog_empty_subsystem_category",
+              "NSLog records empty subsystem and empty category");
         free(log_pipe);
 
         char *log_closed = query_syslog_for_pid(pid_closed);
@@ -382,24 +665,134 @@ int main(int argc, char **argv) {
         char *log_special = query_syslog_for_pid(pid_special);
         check(log_special != NULL && strstr(log_special, expect_pct) != NULL,
               "syslog_percent_literal", "percent signs recorded literally in system log");
-#if defined(EDENOS_GUEST)
-        check(log_special != NULL && strstr(log_special, expect_utf8) != NULL,
-              "syslog_utf8_preserved", "UTF-8 text recorded in system log");
-#else
-        /* On macOS, non-ASCII NSString literals fall back to os_log("%s", ...)
-         * which redacts the payload to "<private>" unless private data is enabled. */
-        check(log_special != NULL &&
-                  (strstr(log_special, expect_utf8) != NULL ||
-                   strstr(log_special, "\"eventMessage\":\"<private>\"") != NULL),
-              "syslog_utf8_preserved", "UTF-8 NSLog entry recorded in system log");
-#endif
+        if (private_on) {
+            check(log_special != NULL && strstr(log_special, expect_utf8) != NULL,
+                  "syslog_nonascii_fmt_private_on",
+                  "non-ASCII format visible in system log when private_data:on");
+        } else {
+            check(log_special != NULL && strstr(log_special, expect_utf8) == NULL &&
+                      (strstr(log_special, "\"eventMessage\":\"<private>\"") != NULL ||
+                       strstr(log_special, "\"message\":\"<private>\"") != NULL),
+                  "syslog_nonascii_fmt_redacted",
+                  "non-ASCII format redacted whole to <private> in system log");
+        }
         free(log_special);
+
+        char *log_priv = query_syslog_for_pid(pid_priv);
+        char p_const[64], p_rt[64], p_short[64], p_num[64], p_cls[64], p_nil[64];
+        char p_excc[64], p_excr[64], p_err[64], p_url[64], p_dict[64], p_arr[64], p_data[64];
+        char p_obj[64], p_sub[64], p_clit[64], p_crt[64], p_cnull[64], p_scal[64];
+        snprintf(p_const, sizeof(p_const), "priv-const-%d CONST_VAL", tag);
+        snprintf(p_rt, sizeof(p_rt), "priv-rt-%d <private>", tag);
+        snprintf(p_short, sizeof(p_short), "priv-short-%d <private>", tag);
+        snprintf(p_num, sizeof(p_num), "priv-num-%d 12345", tag);
+        snprintf(p_cls, sizeof(p_cls), "priv-cls-%d NSObject", tag);
+        snprintf(p_nil, sizeof(p_nil), "priv-nil-%d (null)", tag);
+        snprintf(p_excc, sizeof(p_excc), "priv-exc-const-%d EXC_CONST_REASON", tag);
+        snprintf(p_excr, sizeof(p_excr), "priv-exc-rt-%d EXC_RT_REASON_%d", tag, tag);
+        snprintf(p_err, sizeof(p_err), "priv-err-%d Error Domain=OuterDom Code=5", tag);
+        snprintf(p_url, sizeof(p_url), "priv-url-%d <private>", tag);
+        snprintf(p_dict, sizeof(p_dict), "priv-dict-%d <private>", tag);
+        snprintf(p_arr, sizeof(p_arr), "priv-arr-%d <private>", tag);
+        snprintf(p_data, sizeof(p_data), "priv-data-%d <private>", tag);
+        snprintf(p_obj, sizeof(p_obj), "priv-obj-%d <private>", tag);
+        snprintf(p_sub, sizeof(p_sub), "priv-substr-%d <private>", tag);
+        snprintf(p_clit, sizeof(p_clit), "priv-cstr-lit-%d LIT_CSTR", tag);
+        snprintf(p_crt, sizeof(p_crt), "priv-cstr-rt-%d <private>", tag);
+        snprintf(p_cnull, sizeof(p_cnull), "priv-cstr-null-%d (null)", tag);
+        snprintf(p_scal, sizeof(p_scal), "priv-scalars-%d d=99 f=3.25 p=0x1234", tag);
+
+        /* Always visible regardless of private_data */
+        check(log_priv != NULL && strstr(log_priv, p_const) != NULL &&
+                  strstr(log_priv, p_num) != NULL && strstr(log_priv, "1970") != NULL &&
+                  strstr(log_priv, p_cls) != NULL && strstr(log_priv, p_nil) != NULL &&
+                  strstr(log_priv, p_excc) != NULL && strstr(log_priv, p_excr) != NULL &&
+                  strstr(log_priv, p_clit) != NULL && strstr(log_priv, p_cnull) != NULL &&
+                  strstr(log_priv, p_scal) != NULL,
+              "syslog_privacy_allowed_types",
+              "const NSString, NSNumber, NSDate, Class, nil, NSException, literal/NULL %s, scalars "
+              "visible");
+
+        if (!private_on) {
+            check(log_priv != NULL && strstr(log_priv, p_rt) != NULL &&
+                      strstr(log_priv, secret_rt) == NULL && strstr(log_priv, p_short) != NULL &&
+                      strstr(log_priv, p_crt) != NULL && strstr(log_priv, secret_cstr) == NULL,
+                  "syslog_privacy_runtime_strings_hidden",
+                  "runtime %@, short runtime %@, and stack %s redacted to <private>");
+
+            check(log_priv != NULL && strstr(log_priv, p_url) != NULL &&
+                      strstr(log_priv, p_dict) != NULL && strstr(log_priv, p_arr) != NULL &&
+                      strstr(log_priv, p_data) != NULL && strstr(log_priv, p_obj) != NULL &&
+                      strstr(log_priv, p_sub) != NULL &&
+                      strstr(log_priv, "secret.example") == NULL &&
+                      strstr(log_priv, "SECRET_DICT") == NULL &&
+                      strstr(log_priv, "SECRET_ARR") == NULL &&
+                      strstr(log_priv, "SECRET_DATA") == NULL &&
+                      strstr(log_priv, secret_obj) == NULL && strstr(log_priv, secret_sub) == NULL,
+                  "syslog_privacy_unlisted_objects_hidden",
+                  "NSURL, NSDictionary, NSArray, NSData, custom NSObject and NSString subclass "
+                  "hidden");
+
+            check(log_priv != NULL && strstr(log_priv, p_err) != NULL &&
+                      strstr(log_priv, "outer_const") != NULL &&
+                      strstr(log_priv, "inner_const") != NULL &&
+                      strstr(log_priv, secret_outer) == NULL &&
+                      strstr(log_priv, secret_inner) == NULL,
+                  "syslog_privacy_nserror_redacted",
+                  "NSError keeps constant UserInfo and redacts runtime values including nested "
+                  "errors");
+
+            check(log_priv != NULL && strstr(log_priv, "POS_VAL") == NULL &&
+                      strstr(log_priv, "priv-rtfmt-") == NULL,
+                  "syslog_privacy_pos_and_rtfmt_hidden",
+                  "positional format and runtime format redacted whole");
+        } else {
+            check(
+                log_priv != NULL && strstr(log_priv, secret_rt) != NULL &&
+                    strstr(log_priv, secret_cstr) != NULL && strstr(log_priv, secret_obj) != NULL &&
+                    strstr(log_priv, secret_sub) != NULL &&
+                    strstr(log_priv, secret_outer) != NULL &&
+                    strstr(log_priv, secret_inner) != NULL && strstr(log_priv, "POS_VAL") != NULL &&
+                    strstr(log_priv, "priv-rtfmt-") != NULL,
+                "syslog_privacy_private_on_visible",
+                "private_data:on shows runtime strings, objects, positional and runtime formats");
+        }
+        free(log_priv);
+
+        char *log_custom = query_syslog_for_pid(pid_custom);
+        char p_custom_priv[64];
+        snprintf(p_custom_priv, sizeof(p_custom_priv), "custom-fn-%d <private>", tag);
+        if (!private_on) {
+            check(log_custom != NULL && strstr(log_custom, p_custom_priv) != NULL &&
+                      strstr(log_custom, secret_custom) == NULL,
+                  "syslog_custom_log_fn_still_logged",
+                  "system log still receives redacted entry when _NSSetLogCStringFunction is set");
+        } else {
+            check(log_custom != NULL && strstr(log_custom, secret_custom) != NULL,
+                  "syslog_custom_log_fn_private_on",
+                  "system log receives full entry with _NSSetLogCStringFunction when "
+                  "private_data:on");
+        }
+        free(log_custom);
+
+        char *log_utf8cut = query_syslog_for_pid(pid_utf8cut);
+        char utf8_marker[64];
+        snprintf(utf8_marker, sizeof(utf8_marker), "utf8cut-%d-", tag);
+        size_t cut_len = 0;
+#if defined(EDENOS_GUEST)
+        bool utf8_ok = check_json_message_utf8(log_utf8cut, utf8_marker, 4095, &cut_len);
+        check(utf8_ok && cut_len <= 4095 && strstr(log_utf8cut, "TAIL") == NULL,
+              "syslog_utf8_boundary_truncation",
+              "4095B syslog truncation cuts on UTF-8 character boundary");
+#else
+        bool utf8_ok = check_json_message_utf8(log_utf8cut, utf8_marker, 0, &cut_len);
+        check(utf8_ok && cut_len > 0, "syslog_utf8_boundary_truncation",
+              "syslog UTF-8 message recorded cleanly on macOS");
+#endif
+        free(log_utf8cut);
 
         char *log_cflog = query_syslog_for_pid(pid_cflog);
 #if defined(EDENOS_GUEST)
-        /* CoreFoundation's CFUtilities.c currently logs via asl_send() with
-         * "CFLog Local Time", which libsystem_asl/asl.c clears EVAL_SEND_TRACE
-         * on. Record the comparison result without failing the NSLog suite. */
         bool cflog_in_syslog = (log_cflog != NULL && syslog_has_default_level(log_cflog) &&
                                 strstr(log_cflog, expect_cflog) != NULL);
         printf("INFO syslog_cflog: %s (CFUtilities.c uses ASL with CFLog Local Time)\n",

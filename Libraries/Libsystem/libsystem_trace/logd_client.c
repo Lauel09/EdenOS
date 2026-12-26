@@ -4,13 +4,12 @@
  */
 
 #include <stdarg.h>
+#include "activity.h"
 #include "log_internal.h"
 #include "logd_flusher_wake.h"
 #include "../../../CoreServices/logd/c/elog_wire.h"
-#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <mach-o/dyld.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdbool.h>
@@ -109,7 +108,9 @@ static const elog_policy_page_t *ensure_policy_mapped(void) {
     return p;
 }
 
-__attribute__((visibility("hidden")))
+/* EdenOS-only SPI: exported so Foundation's NSLogv() can query the unified
+ * log private_data policy without duplicating /var/run/logd.policy parsing. */
+__attribute__((visibility("default")))
 bool _libtrace_show_private(const char *subsystem) {
     if (_libtrace_dt_mode())
         return true;
@@ -500,10 +501,17 @@ _libtrace_logd_send(uint8_t source, uint8_t level, uint64_t activity_id,
         0, 0, "", subsystem, category, msg);
 }
 
-/* Foundation's NSLogDefaultCStringFunction now logs directly via os_log(),
- * so libsystem_trace no longer needs to hook _NSSetLogCStringFunction. */
-__attribute__((visibility("hidden")))
+/* EdenOS-only SPI: emit an NSLog message directly to logd at Default level
+ * with empty subsystem and category (matching macOS 26.0), respecting
+ * OS_ACTIVITY_MODE=disable without writing a duplicate stderr line. */
+__attribute__((visibility("default")))
 void
-_libtrace_install_nslog_hook(void)
+_libtrace_log_nslog(const char *msg)
 {
+    if ((os_trace_get_mode() & 256) != 0)
+        return;
+    uint64_t parent_aid = 0;
+    uint64_t aid = os_activity_get_identifier(&_os_activity_current, &parent_aid);
+    (void)_libtrace_logd_send_v2(1 /* OSLog */, 2 /* Default */, aid,
+        parent_aid, 0, 0, 0, "", "", "", msg ? msg : "");
 }
