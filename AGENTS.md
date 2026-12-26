@@ -6,7 +6,7 @@ Canonical rules for all EdenOS contributors and AI agents. Subdirectory `AGENTS.
 ## Core Mission & Non-Negotiables
 - **Real apps decide the work; macOS decides what is correct:**
   1. The goal is unmodified Mac apps that work, scored in `Docs/fleet/APP-SCOREBOARD.md`. Build or extend an API only when a scoreboard app or an open bug needs it, and name that app or bug in the ticket.
-  2. The host macOS is the reference. Every feature or fix gets a test of the exact behavior that **passes on macOS first**, then on EdenOS; compare check by check, not totals. If macOS fails the check too, the test is wrong. `FREEDOM` and Harmony differences are the only exceptions.
+  2. macOS is the reference. Every feature or fix gets a test of the exact behavior that **passes on macOS first** (either on a real Mac or, for opt-in command-line probes, in the `.github/workflows/macos-reference.yml` GitHub Actions job with the exact macOS version and run link), then on EdenOS; compare check by check on the **same architecture** (`arm64` vs `arm64`, or `x86_64`/`amd64` vs `amd64`) via `tools/tests/compare-parity.py` / `tools/tests/diff-oracle.sh`, never by totals. If macOS fails the check too, the test is wrong. `FREEDOM` and Harmony differences are the only exceptions.
   3. Fix the underlying behavior in the smallest correct change. No app-specific workarounds in system code; replace a legacy subsystem instead of extending it.
 - **DONE needs evidence:** a ticket is DONE only with an `arm64` gate log that passes, was produced after the last edit to the files being committed, and tests the behavior the ticket names. List it in `OUTBOX` as `EVIDENCE: <absolute log path>`. A check that cannot fail is not evidence. Close whole tickets: what is left stays open under the same ID. Never write "100%" for a framework.
 - **Dual-arch parity & architecture neutrality (`arm64` + `amd64`):** Every feature, fix, and driver must **compile for both `arm64` and `amd64` (`x86_64`, `-cpu Penryn` baseline, zero AVX/AVX2/FMA)** and pass `verify-bin.sh` on both. **Runtime gates run on `arm64` HVF only; build slots never boot an `amd64` VM.** `amd64` TCG boots happen once a week in the QA slot, or on native `x86_64` CI. This overrides any `--arch both` or dual-arch gate wording elsewhere for gates that start QEMU. Keep `../build/sysroot-arm64` and `../build/sysroot-amd64` strictly isolated. Keep common code free of `#ifdef __aarch64__`/`__x86_64__` hacks (route arch differences through explicit arch hooks), use explicit acquire/release atomics/barriers for ARM64 weak memory ordering, and never hardcode QEMU-only addresses/IRQs/RAM sizes (discover from DT/ACPI/PCI).
@@ -23,7 +23,7 @@ Canonical rules for all EdenOS contributors and AI agents. Subdirectory `AGENTS.
 ## Code Zones & Clean-Room Hygiene
 | Zone | Trees | Rule |
 |---|---|---|
-| Eden-original | `tools/`, `ISO/`, `Kernel/ravynkern/`, `CoreServices/`, `Applications/`, new glue in `Frameworks/` | New files open with the four-line header in `CONTRIBUTING.md` (license, contributor name, contributor email, year); fix Eden code when it conflicts with Apple-faithful code |
+| Eden-original | `tools/`, `ISO/`, `Kernel/ravynkern/`, `CoreServices/`, `Applications/`, new glue in `Frameworks/` | New files open with the four-line header in `CONTRIBUTING.md` (license, contributor name, contributor email, year); Atlas, Pulse and Beacon are `GPL-3.0-only` with `LICENSES/EdenOS-app-exception.txt`, everything else is `MPL-2.0`, and app code must not move into MPL files; fix Eden code when it conflicts with Apple-faithful code |
 | Apple imports (`APSL-2.0`) | `Kernel/xnu`, `Kernel/Extensions`, `Libraries/Libsystem`, `dyld`, `libdispatch`, `Developer/{cctools,mig,ld64}` | Never reformat or bend; smallest guarded fix only; keep license headers |
 | Vendored 3P / FreeBSD | `Developer/Default.xctoolchain/llvm`, `contrib/`, `Libraries/{ICU,zlib,libxml2,...}`, `BSD/` | Minimal delta; build glue in component `Makefile` |
 
@@ -68,6 +68,7 @@ A track is one topic (for example "Refine the desktop") on branch `track/<name>`
 - **App scores** are measured on `track/apps`, and `APP-SCOREBOARD.md` is updated there.
 - **Stay close to `main`:** merge `origin/main` into the branch at least once a day. Never rebase or force-push it.
 - **Pull requests, commits and track documents are formal and factual:** what is broken, what has to change, what is in and out of scope, how it is tested, and the current status. They carry no tool signatures or attribution lines. Titles name the changed components in capitals, then the change in one plain sentence: `[SKYLIGHT][APPKIT] Keep window state in one place`.
+- **Images in pull requests:** PRs affecting visual elements are encouraged to include a before and an after image for smoother review. Attach the images to the pull request; do not commit them.
 - Never commit track work to `main`, and never take a ticket that a track owns from outside that track.
 
 ## Desktop UI Rules

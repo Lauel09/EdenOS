@@ -220,7 +220,7 @@ static int channel_diff_ok(uint32_t a, uint32_t b, int max_delta) {
 
 static void test_blend_span_bgra_parity(void) {
     const int32_t lengths[] = {1, 2, 3, 4, 5, 7, 15, 16, 19, 31, 67};
-    const uint32_t opacities[] = {0u, 1u, 64u, 128u, 200u, 255u};
+    const uint32_t opacities[] = {0u, 1u, 64u, 128u, 200u, 255u, 256u};
     uint32_t src[67];
     uint32_t dst_vec[67];
     uint32_t dst_ref[67];
@@ -265,10 +265,10 @@ static void test_blend_span_bgra_parity(void) {
         opaq_src[i] = 0xff000000u | (uint32_t)(i * 0x010203u);
         dst_t[i] = 0xffabcdefu;
     }
-    ca_blend_span_bgra(dst_t, zero_src, 16, 255u);
+    ca_blend_span_bgra(dst_t, zero_src, 16, 256u);
     for (int i = 0; i < 16; i++)
         assert(dst_t[i] == 0xffabcdefu);
-    ca_blend_span_bgra(dst_t, opaq_src, 16, 255u);
+    ca_blend_span_bgra(dst_t, opaq_src, 16, 256u);
     for (int i = 0; i < 16; i++)
         assert(dst_t[i] == opaq_src[i]);
 }
@@ -362,9 +362,15 @@ static uint32_t ref_blend_straight_over(uint32_t dst, uint32_t sr, uint32_t sg, 
     uint32_t db = dst & 0xffu;
     uint32_t dg = (dst >> 8) & 0xffu;
     uint32_t dr = (dst >> 16) & 0xffu;
-    uint32_t ob = ((sb * sa + db * inv + 128u) * 257u) >> 16;
-    uint32_t og = ((sg * sa + dg * inv + 128u) * 257u) >> 16;
-    uint32_t or_ = ((sr * sa + dr * inv + 128u) * 257u) >> 16;
+    uint32_t ob = ca_div255_u32(sb * sa) + ca_div255_u32(db * inv);
+    uint32_t og = ca_div255_u32(sg * sa) + ca_div255_u32(dg * inv);
+    uint32_t or_ = ca_div255_u32(sr * sa) + ca_div255_u32(dr * inv);
+    if (ob > 255u)
+        ob = 255u;
+    if (og > 255u)
+        og = 255u;
+    if (or_ > 255u)
+        or_ = 255u;
     return (255u << 24) | (or_ << 16) | (og << 8) | ob;
 }
 
@@ -389,9 +395,9 @@ static void test_slice4_darken_and_straight_solid_parity(void) {
             if (sa > 0u) {
                 uint32_t inv = 255u - sa;
                 uint32_t d = dst_ref[i];
-                uint32_t db = (((d & 0xffu) * inv + 128u) * 257u) >> 16;
-                uint32_t dg = ((((d >> 8) & 0xffu) * inv + 128u) * 257u) >> 16;
-                uint32_t dr = ((((d >> 16) & 0xffu) * inv + 128u) * 257u) >> 16;
+                uint32_t db = ca_div255_u32((d & 0xffu) * inv);
+                uint32_t dg = ca_div255_u32(((d >> 8) & 0xffu) * inv);
+                uint32_t dr = ca_div255_u32(((d >> 16) & 0xffu) * inv);
                 dst_ref[i] = (255u << 24) | (dr << 16) | (dg << 8) | db;
             }
             assert(dst_vec[i] == dst_ref[i]);
@@ -410,9 +416,9 @@ static void test_slice4_darken_and_straight_solid_parity(void) {
         if (sa_lut[i] > 0u) {
             uint32_t inv = 255u - (uint32_t)sa_lut[i];
             uint32_t d = dst_ref[i];
-            uint32_t db = (((d & 0xffu) * inv + 128u) * 257u) >> 16;
-            uint32_t dg = ((((d >> 8) & 0xffu) * inv + 128u) * 257u) >> 16;
-            uint32_t dr = ((((d >> 16) & 0xffu) * inv + 128u) * 257u) >> 16;
+            uint32_t db = ca_div255_u32((d & 0xffu) * inv);
+            uint32_t dg = ca_div255_u32(((d >> 8) & 0xffu) * inv);
+            uint32_t dr = ca_div255_u32(((d >> 16) & 0xffu) * inv);
             dst_ref[i] = (255u << 24) | (dr << 16) | (dg << 8) | db;
         }
         assert(dst_vec[i] == dst_ref[i]);
@@ -477,146 +483,6 @@ static void test_slice4_backdrop_tint_rounded_parity(void) {
     assert(memcmp(fb_vec, fb_ref, sizeof(fb_vec)) == 0);
 }
 
-static void ref_two_layer_shadow_scalar(uint8_t *base, uint32_t fb_w, uint32_t fb_h,
-                                        uint32_t stride, ca_dirty_rect_t dirty, int32_t wx,
-                                        int32_t wy, int32_t ww, int32_t wh, float corner_radius,
-                                        int focused, int custom, float std_dev, float density,
-                                        int offset_x, int offset_y, float window_alpha,
-                                        float scale) {
-    float lut[256];
-    for (int i = 0; i < 256; i++) {
-        float t = (float)i / 255.0f;
-        float g = expf(-3.8f * t * t);
-        float fade = 1.0f;
-        if (t > 0.72f) {
-            float u = (1.0f - t) / 0.28f;
-            fade = u * u * (3.0f - 2.0f * u);
-        }
-        lut[i] = g * fade;
-    }
-    float amb_r = (focused ? 38.0f : 28.0f) * scale;
-    float amb_ox = 0.0f;
-    float amb_oy = (focused ? 14.0f : 10.0f) * scale;
-    float amb_a = focused ? 0.30f : 0.15f;
-    float con_r = (focused ? 9.0f : 6.5f) * scale;
-    float con_ox = 0.0f;
-    float con_oy = (focused ? 3.0f : 2.0f) * scale;
-    float con_a = focused ? 0.20f : 0.11f;
-    if (custom) {
-        float sd = ca_clampf(std_dev, 2.0f, 32.0f);
-        float dens = ca_clampf(density, 0.0f, 1.0f);
-        amb_r = ca_clampf(sd * 2.1f, 8.0f, 46.0f) * scale;
-        amb_ox = (float)offset_x * scale;
-        amb_oy = (float)offset_y * scale;
-        amb_a = dens * 0.34f;
-        con_r = ca_clampf(sd * 0.55f, 3.0f, 14.0f) * scale;
-        con_ox = (float)offset_x * 0.25f * scale;
-        con_oy = (float)offset_y * 0.25f * scale;
-        con_a = dens * 0.22f;
-    }
-    int32_t pad_l = (int32_t)ceilf(amb_r + (amb_ox < 0 ? -amb_ox : 0)) + 2;
-    int32_t pad_r = (int32_t)ceilf(amb_r + (amb_ox > 0 ? amb_ox : 0)) + 2;
-    int32_t pad_t = (int32_t)ceilf(amb_r + (amb_oy < 0 ? -amb_oy : 0)) + 2;
-    int32_t pad_b = (int32_t)ceilf(amb_r + (amb_oy > 0 ? amb_oy : 0)) + 2;
-    int32_t vx0 = dirty.x0 > (wx - pad_l) ? dirty.x0 : (wx - pad_l);
-    int32_t vy0 = dirty.y0 > (wy - pad_t) ? dirty.y0 : (wy - pad_t);
-    int32_t vx1 = dirty.x1 < (wx + ww + pad_r) ? dirty.x1 : (wx + ww + pad_r);
-    int32_t vy1 = dirty.y1 < (wy + wh + pad_b) ? dirty.y1 : (wy + wh + pad_b);
-    if (vx0 < 0)
-        vx0 = 0;
-    if (vy0 < 0)
-        vy0 = 0;
-    if (vx1 > (int32_t)fb_w)
-        vx1 = (int32_t)fb_w;
-    if (vy1 > (int32_t)fb_h)
-        vy1 = (int32_t)fb_h;
-    float hw = (float)ww * 0.5f;
-    float hh = (float)wh * 0.5f;
-    float cx = (float)wx + hw;
-    float cy = (float)wy + hh;
-    float cr = ca_clampf(corner_radius, 0.0f, hw < hh ? hw : hh);
-    float inset = 2.0f * scale;
-    float amb_hw = hw > inset ? (hw - inset) : hw;
-    float amb_hh = hh > inset ? (hh - inset) : hh;
-    float amb_cr = cr > inset ? (cr - inset) : cr;
-    float amb_cx = cx + amb_ox;
-    float amb_cy = cy + amb_oy;
-    float con_cx = cx + con_ox;
-    float con_cy = cy + con_oy;
-    float win_a = ca_clampf(window_alpha, 0.0f, 1.0f);
-    float inv_amb_r = 255.0f / amb_r;
-    float inv_con_r = 255.0f / con_r;
-    int32_t con_pad = (int32_t)ceilf(con_r) + 1;
-    int32_t con_x0 = wx + (int32_t)con_ox - con_pad;
-    int32_t con_x1 = wx + ww + (int32_t)con_ox + con_pad;
-    int32_t con_y0 = wy + (int32_t)con_oy - con_pad;
-    int32_t con_y1 = wy + wh + (int32_t)con_oy + con_pad;
-    for (int32_t py = vy0; py < vy1; py++) {
-        uint32_t *drow = (uint32_t *)(base + (size_t)py * stride);
-        float fpy = (float)py + 0.5f;
-        int row_in_win = (py >= wy - 1 && py <= wy + wh);
-        int row_in_con = (py >= con_y0 && py <= con_y1);
-        for (int32_t px = vx0; px < vx1; px++) {
-            uint32_t sa = ca_shadow_eval_pixel_sa(
-                (float)px + 0.5f, fpy, row_in_win, px, wx, ww, cx, cy, hw, hh, cr, amb_cx, amb_cy,
-                amb_hw, amb_hh, amb_cr, amb_r, inv_amb_r, amb_a, row_in_con, con_x0, con_x1, con_cx,
-                con_cy, con_r, inv_con_r, con_a, win_a, lut);
-            if (sa == 0u)
-                continue;
-            uint32_t inv = 255u - sa;
-            uint32_t dst = drow[px];
-            uint32_t db = (((dst & 0xffu) * inv + 128u) * 257u) >> 16;
-            uint32_t dg = ((((dst >> 8) & 0xffu) * inv + 128u) * 257u) >> 16;
-            uint32_t dr = ((((dst >> 16) & 0xffu) * inv + 128u) * 257u) >> 16;
-            drow[px] = (255u << 24) | (dr << 16) | (dg << 8) | db;
-        }
-    }
-}
-
-static void test_slice4_two_layer_shadow_parity(void) {
-    enum { W = 420, H = 340 };
-    uint32_t *fb_vec = (uint32_t *)malloc((size_t)W * H * sizeof(uint32_t));
-    uint32_t *fb_ref = (uint32_t *)malloc((size_t)W * H * sizeof(uint32_t));
-    assert(fb_vec != NULL && fb_ref != NULL);
-
-    struct {
-        int focused;
-        int custom;
-        float sd;
-        float dens;
-        int ox;
-        int oy;
-        float scale;
-        float cr;
-    } cases[3] = {
-        {1, 0, 0.0f, 0.0f, 0, 0, 2.0f, 24.0f},
-        {0, 0, 0.0f, 0.0f, 0, 0, 1.0f, 12.0f},
-        {1, 1, 14.0f, 0.7f, -4, 8, 2.0f, 18.0f},
-    };
-
-    for (int c = 0; c < 3; c++) {
-        for (int i = 0; i < W * H; i++) {
-            uint32_t px = 0xff000000u | (((uint32_t)(i * 17 + 40) & 0xffu) << 16) |
-                          (((uint32_t)(i * 23 + 80) & 0xffu) << 8) |
-                          ((uint32_t)(i * 31 + 120) & 0xffu);
-            fb_vec[i] = px;
-            fb_ref[i] = px;
-        }
-        ca_dirty_rect_t dirty = {0, 0, W, H};
-        ca_draw_two_layer_shadow_bgra((uint8_t *)fb_vec, W, H, W * 4u, dirty, 100, 70, 220, 170,
-                                      cases[c].cr, cases[c].focused, cases[c].custom, cases[c].sd,
-                                      cases[c].dens, cases[c].ox, cases[c].oy, 0.95f,
-                                      cases[c].scale);
-        ref_two_layer_shadow_scalar((uint8_t *)fb_ref, W, H, W * 4u, dirty, 100, 70, 220, 170,
-                                    cases[c].cr, cases[c].focused, cases[c].custom, cases[c].sd,
-                                    cases[c].dens, cases[c].ox, cases[c].oy, 0.95f, cases[c].scale);
-        assert(memcmp(fb_vec, fb_ref, (size_t)W * H * sizeof(uint32_t)) == 0);
-    }
-
-    free(fb_vec);
-    free(fb_ref);
-}
-
 static void test_slice4_rounded_premul_blit_parity(void) {
     enum { W = 128, H = 96 };
     uint32_t dst_vec[W * H];
@@ -651,21 +517,21 @@ static void test_slice4_rounded_premul_blit_parity(void) {
     float hw = (float)rw * 0.5f, hh = (float)rh * 0.5f;
     float cx = (float)rx0 + hw, cy = (float)ry0 + hh;
     int32_t cr_band = (int32_t)ceilf(cr) + 2;
-    uint32_t op_u8 = (uint32_t)(op * 255.0f + 0.5f);
+    uint32_t op88 = ca_opacity_88(op);
     for (int32_t y = clip.y0; y < clip.y1; y++) {
         size_t sy = src_y0 + (size_t)(((int64_t)(y - ry0) * (int64_t)eff_sh) / rh);
         if (sy >= 60)
             sy = 59;
         int in_y = ((y - ry0) < cr_band || (ry0 + rh - 1 - y) < cr_band);
         for (int32_t x = clip.x0; x < clip.x1; x++) {
-            uint32_t mask_u8 = op_u8;
+            uint32_t mask88 = op88;
             if (in_y && ((x - rx0) < cr_band || (rx0 + rw - 1 - x) < cr_band)) {
                 float d = ca_rounded_rect_sdf((float)x + 0.5f, (float)y + 0.5f, cx, cy, hw, hh, cr);
                 float cov = ca_clampf(0.5f - d, 0.0f, 1.0f);
                 if (cov <= 0.002f)
                     continue;
-                mask_u8 = (uint32_t)(cov * op * 255.0f + 0.5f);
-                if (mask_u8 == 0u)
+                mask88 = (uint32_t)lroundf(cov * (float)op88);
+                if (mask88 == 0u)
                     continue;
             }
             uint32_t spx = src_buf[sy * 80 + (size_t)(x - rx0)];
@@ -675,11 +541,11 @@ static void test_slice4_rounded_premul_blit_parity(void) {
             uint32_t sb = spx & 0xffu;
             uint32_t sg = (spx >> 8) & 0xffu;
             uint32_t sr = (spx >> 16) & 0xffu;
-            if (mask_u8 < 255u) {
-                sb = ((sb * mask_u8 + 128u) * 257u) >> 16;
-                sg = ((sg * mask_u8 + 128u) * 257u) >> 16;
-                sr = ((sr * mask_u8 + 128u) * 257u) >> 16;
-                sa = ((sa * mask_u8 + 128u) * 257u) >> 16;
+            if (mask88 < 256u) {
+                sb = (sb * mask88) >> 8;
+                sg = (sg * mask88) >> 8;
+                sr = (sr * mask88) >> 8;
+                sa = (sa * mask88) >> 8;
             }
             if (sa == 0u)
                 continue;
@@ -688,9 +554,9 @@ static void test_slice4_rounded_premul_blit_parity(void) {
             } else {
                 uint32_t inv = 255u - sa;
                 uint32_t d = dst_ref[y * W + x];
-                uint32_t ob = sb + ((((d & 0xffu) * inv + 128u) * 257u) >> 16);
-                uint32_t og = sg + (((((d >> 8) & 0xffu) * inv + 128u) * 257u) >> 16);
-                uint32_t or_ = sr + (((((d >> 16) & 0xffu) * inv + 128u) * 257u) >> 16);
+                uint32_t ob = sb + ca_div255_u32((d & 0xffu) * inv);
+                uint32_t og = sg + ca_div255_u32(((d >> 8) & 0xffu) * inv);
+                uint32_t or_ = sr + ca_div255_u32(((d >> 16) & 0xffu) * inv);
                 if (ob > 255u)
                     ob = 255u;
                 if (og > 255u)
@@ -717,7 +583,6 @@ int main(void) {
     test_dirty_rect_coalescing_no_blowup();
     test_slice4_darken_and_straight_solid_parity();
     test_slice4_backdrop_tint_rounded_parity();
-    test_slice4_two_layer_shadow_parity();
     test_slice4_rounded_premul_blit_parity();
     printf("PASS p1_live67_perf_reset_test\n");
     return 0;

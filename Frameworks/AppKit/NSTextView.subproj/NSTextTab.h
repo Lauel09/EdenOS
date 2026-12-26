@@ -10,23 +10,25 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <AppKit/NSText.h>
 
-typedef enum {
+typedef NSUInteger NSTextTabType;
+enum {
     NSLeftTabStopType = 0,
     NSRightTabStopType,
     NSCenterTabStopType,
     NSDecimalTabStopType
-} NSTextTabType;
+};
 
 APPKIT_EXPORT NSString *NSTabColumnTerminatorsAttributeName;
 
 @interface NSTextTab : NSObject <NSCoding, NSCopying> {
     NSTextTabType _type;
-    float _location;
+    CGFloat _location;
+    NSDictionary *_options;
 }
 
 - (id)initWithTextAlignment:(NSTextAlignment)alignment location:(CGFloat)location options:(NSDictionary *)options;
 
-- initWithType:(NSTextTabType)type location:(float)location;
+- initWithType:(NSTextTabType)type location:(CGFloat)location;
 
 - (NSTextAlignment)alignment;
 
@@ -34,6 +36,6 @@ APPKIT_EXPORT NSString *NSTabColumnTerminatorsAttributeName;
 
 - (NSTextTabType)tabStopType;
 
-- (float)location;
+- (CGFloat)location;
 
 @end

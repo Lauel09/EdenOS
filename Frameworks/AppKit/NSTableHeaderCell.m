@@ -11,6 +11,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @implementation NSTableHeaderCell
 
+- (NSSize)cellSize {
+   NSSize size = [[self attributedStringValue] size];
+   return NSMakeSize(size.width, 28.0);
+}
+
 - (NSRect)sortIndicatorRectForBounds:(NSRect)bounds {
    NSUnimplementedMethod();
    return bounds;

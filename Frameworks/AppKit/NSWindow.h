@@ -17,7 +17,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSDisplay.h>
 #import <ApplicationServices/ApplicationServices.h>
 
-@class NSView, NSViewController, NSEvent, NSColor, NSColorSpace, NSCursor, NSImage, NSScreen, NSText, NSTextView, CGWindow, NSPasteboard, NSSheetContext, NSUndoManager, NSButton, NSButtonCell, NSDrawer, NSDockTile, NSToolbar, NSWindowAnimationContext, NSTrackingArea, NSThemeFrame, NSWindowController, NSMenuItem, CARenderer;
+@class NSView, NSViewController, NSEvent, NSColor, NSColorSpace, NSCursor, NSImage, NSScreen, NSText, NSTextView, CGWindow, NSPasteboard, NSSheetContext, NSUndoManager, NSButton, NSButtonCell, NSDrawer, NSDockTile, NSToolbar, NSWindowAnimationContext, NSTrackingArea, NSThemeFrame, NSWindowController, NSMenuItem, CARenderer, NSWindowTabGroup;
 
 typedef NS_OPTIONS(NSUInteger, NSWindowStyleMask) {
     NSWindowStyleMaskBorderless = 0,
@@ -130,6 +130,18 @@ typedef NSUInteger NSWindowSharingType;
 
 typedef int NSSelectionDirection;
 
+typedef NS_ENUM(NSInteger, NSWindowTabbingMode) {
+    NSWindowTabbingModeAutomatic = 0,
+    NSWindowTabbingModePreferred = 1,
+    NSWindowTabbingModeDisallowed = 2
+};
+
+typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
+    NSWindowUserTabbingPreferenceManual = 0,
+    NSWindowUserTabbingPreferenceAlways = 1,
+    NSWindowUserTabbingPreferenceInFullScreen = 2
+};
+
 APPKIT_EXPORT NSString *const NSWindowDidBecomeKeyNotification;
 APPKIT_EXPORT NSString *const NSWindowDidResignKeyNotification;
 APPKIT_EXPORT NSString *const NSWindowDidBecomeMainNotification;
@@ -151,6 +163,8 @@ APPKIT_EXPORT NSString *const NSWindowDidEnterFullScreenNotification;
 APPKIT_EXPORT NSString *const NSWindowDidExitFullScreenNotification;
 APPKIT_EXPORT NSString *const NSWindowWillEnterFullScreenNotification;
 APPKIT_EXPORT NSString *const NSWindowWillExitFullScreenNotification;
+APPKIT_EXPORT NSString *const NSWindowWillBeginSheetNotification;
+APPKIT_EXPORT NSString *const NSWindowDidEndSheetNotification;
 
 @interface NSWindow : NSResponder <NSAppearanceCustomization> {
     int _number;
@@ -440,6 +454,29 @@ APPKIT_EXPORT NSString *const NSWindowWillExitFullScreenNotification;
 - (NSButton *)standardWindowButton:(NSWindowButton)value;
 - (NSButtonCell *)defaultButtonCell;
 - (NSWindow *)attachedSheet;
+- (NSWindow *)sheetParent;
+- (NSArray *)sheets;
+- (void)beginSheet:(NSWindow *)sheetWindow completionHandler:(void (^)(NSInteger returnCode))handler;
+- (void)beginCriticalSheet:(NSWindow *)sheetWindow completionHandler:(void (^)(NSInteger returnCode))handler;
+- (void)endSheet:(NSWindow *)sheetWindow;
+- (void)endSheet:(NSWindow *)sheetWindow returnCode:(NSInteger)returnCode;
+
++ (BOOL)allowsAutomaticWindowTabbing;
++ (void)setAllowsAutomaticWindowTabbing:(BOOL)flag;
++ (NSWindowUserTabbingPreference)userTabbingPreference;
+- (NSWindowTabbingMode)tabbingMode;
+- (void)setTabbingMode:(NSWindowTabbingMode)mode;
+- (NSString *)tabbingIdentifier;
+- (void)setTabbingIdentifier:(NSString *)identifier;
+- (NSWindowTabGroup *)tabGroup;
+- (NSArray *)tabbedWindows;
+- (void)addTabbedWindow:(NSWindow *)window ordered:(NSWindowOrderingMode)ordered;
+- (void)selectNextTab:(id)sender;
+- (void)selectPreviousTab:(id)sender;
+- (void)moveTabToNewWindow:(id)sender;
+- (void)mergeAllWindows:(id)sender;
+- (void)toggleTabBar:(id)sender;
+- (void)toggleTabOverview:(id)sender;
 
 - (id)windowController;
 - (NSArray *)drawers;
@@ -470,6 +507,10 @@ APPKIT_EXPORT NSString *const NSWindowWillExitFullScreenNotification;
 
 - (NSPoint)convertBaseToScreen:(NSPoint)point;
 - (NSPoint)convertScreenToBase:(NSPoint)point;
+- (NSPoint)convertPointToScreen:(NSPoint)point;
+- (NSPoint)convertPointFromScreen:(NSPoint)point;
+- (NSRect)convertRectToScreen:(NSRect)rect;
+- (NSRect)convertRectFromScreen:(NSRect)rect;
 
 - (NSRect)frameRectForContentRect:(NSRect)rect;
 - (NSRect)contentRectForFrameRect:(NSRect)rect;

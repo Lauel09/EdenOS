@@ -521,12 +521,14 @@ run_guest_arm64() {
     cp -f "$CERTS/ca.der" "$CERTS/ca.pem" "$clone/usr/local/share/hb-l3/"
 
     if [ -x "$BREW_PREFIX/opt/curl/bin/curl" ]; then
+        local closure_list="$WORK/curl-closure.txt"
+        python3 "$ROOT/tools/tests/corpus-cli-100/hb-closure.py" "$BREW_PREFIX/opt/curl/bin/curl" > "$closure_list"
         while IFS= read -r p; do
             [ -n "$p" ] && [ -f "$p" ] || continue
             mkdir -p "$clone$(dirname "$p")"
             cp -fL "$p" "$clone$p"
             chmod 755 "$clone$p"
-        done < <(python3 "$ROOT/tools/tests/corpus-cli-100/hb-closure.py" "$BREW_PREFIX/opt/curl/bin/curl")
+        done < "$closure_list"
     fi
 
     local img_base="$WORK/eden-arm64"

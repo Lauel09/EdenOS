@@ -5,14 +5,19 @@ EdenOS is a collection of components, and each keeps its own license.
 LICENSES.md lists them.
 
 Files written for EdenOS are under the Mozilla Public License 2.0
-(MPL-2.0). The full text is in LICENSES/MPL-2.0.txt. This page is a
-summary. Where it differs from a license text, the license text applies.
+(MPL-2.0), except three applications, which are under the GNU General
+Public License, version 3 only (GPL-3.0). The full texts are in
+LICENSES/MPL-2.0.txt and LICENSES/GPL-3.0.txt. This page is a summary.
+Where it differs from a license text, the license text applies.
 
 You may, without asking:
 
 - use, run, test, study, copy and change EdenOS, privately or at work;
 - share it, sell it, and build other products with it;
-- combine it with code of your own under another license.
+- combine the MPL-2.0 parts with code of your own under another license.
+
+Most of EdenOS: MPL-2.0
+-----------------------
 
 If you distribute an EdenOS file under MPL-2.0, changed or not, in source
 or in compiled form, you must:
@@ -29,13 +34,31 @@ Moving our code into another file does not remove the license.
 Separate files that contain none of our code may stay under your own terms.
 Changes that you never distribute may stay private.
 
-Anyone may bring changes published under MPL-2.0 back into EdenOS. We ask
-everyone who improves EdenOS to send the change to us as a pull request.
-That is a request and not a condition of the license.
+Atlas, Pulse and Beacon: GPL-3.0
+--------------------------------
 
-Under section 5.1 of MPL-2.0, the rights of a person who does not comply
-end. The same section says how they are restored when the person complies.
-To report a possible breach, open an issue in the EdenOS repository.
+These are the files in CoreServices/Filer, Applications/Pulse and
+Applications/Beacon, except imported files that LICENSES.md lists
+separately. If you distribute one of these applications, changed or not,
+you must make the source of the whole application available under GPL-3.0,
+including any new files you added.
+
+LICENSES/EdenOS-app-exception.txt allows these applications to be linked
+and shipped with the system libraries, whatever the license of those
+libraries. The GPL does not apply to other applications that run on EdenOS
+or use its frameworks.
+
+Giving back
+-----------
+
+Anyone may bring changes published under these licenses back into EdenOS.
+We ask everyone who improves EdenOS to send the change to us as a pull
+request. That is a request and not a condition of the licenses.
+
+Under section 5.1 of MPL-2.0 and section 8 of GPL-3.0, the rights of a
+person who does not comply end. The same sections say how they are restored
+when the person complies. To report a possible breach, open an issue in the
+EdenOS repository.
 
 The EdenOS and Harmony names and the EdenOS logo are not covered by
 these licenses. See TRADEMARK.md.

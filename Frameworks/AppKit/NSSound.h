@@ -1,28 +1,57 @@
-/* Copyright (c) 2006-2007 Christopher J. W. Lloyd
+/* SPDX-License-Identifier: MPL-2.0 */
+#import <Foundation/Foundation.h>
+#import <AppKit/AppKitExport.h>
 
-Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+@class NSSound, NSPasteboard, NSURL;
+APPKIT_EXPORT NSString *const NSSoundPboardType;
 
-The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+@protocol NSSoundDelegate <NSObject>
+@optional
+- (void)sound:(NSSound *)sound didFinishPlaying:(BOOL)flag;
+@end
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
-
-#import <Foundation/NSBundle.h>
-
-@interface NSSound : NSObject {
+@interface NSSound : NSObject <NSCopying> {
+    NSString *_name;
+    NSData *_data;
+    NSTimeInterval _duration;
+    float _volume;
+    BOOL _loops;
+    BOOL _playing;
+    NSURL *_url;
+    id _delegate;
 }
 
 + (NSArray *)soundUnfilteredFileTypes;
-
++ (NSArray *)soundUnfilteredTypes;
 + (NSSound *)soundNamed:(NSString *)name;
++ (BOOL)canInitWithPasteboard:(NSPasteboard *)pasteboard;
++ (BOOL)supportsSecureCoding;
++ (NSArray *)readableTypesForPasteboard:(NSPasteboard *)pasteboard;
 
 - (id)initWithContentsOfFile:(NSString *)path byReference:(BOOL)byReference;
 - (id)initWithContentsOfURL:(NSURL *)url byReference:(BOOL)byReference;
+- (id)initWithData:(NSData *)data;
 - (BOOL)setName:(NSString *)name;
+- (NSURL *)url;
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (id)initWithPasteboard:(NSPasteboard *)pasteboard;
+- (id)initWithPasteboardPropertyList:(id)propertyList ofType:(NSString *)type;
+- (id)pasteboardPropertyListForType:(NSString *)type;
+- (NSArray *)writableTypesForPasteboard:(NSPasteboard *)pasteboard;
+- (void)writeToPasteboard:(NSPasteboard *)pasteboard;
 
 - (BOOL)play;
 - (BOOL)pause;
 - (BOOL)resume;
 - (BOOL)stop;
+
+@property float volume;
+@property BOOL loops;
+@property (getter=isPlaying, readonly) BOOL playing;
+@property (readonly, copy) NSString *name;
+@property (readonly) NSTimeInterval duration;
+@property (readonly) NSTimeInterval currentTime;
 
 @end
 

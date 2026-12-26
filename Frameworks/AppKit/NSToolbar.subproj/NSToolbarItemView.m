@@ -54,9 +54,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 -(NSRect)availableRectForSubview
 {
     NSRect rect=[self bounds];
-    CGFloat labelHeight=[_toolbarItem _labelSize].height;
-    rect.size.height -= labelHeight;
-    rect.origin.y += labelHeight + 4; // 4 is Cocotron magic padding (see NSToolbarItem drawInRect:
+    if ([[_toolbarItem toolbar] displayMode] != NSToolbarDisplayModeIconOnly) {
+        // Reserve the label area and the 4 pt gap drawn by NSToolbarItem drawInRect:.
+        CGFloat reserved = [_toolbarItem _labelSize].height + 4.0;
+        rect.size.height -= reserved;
+        rect.origin.y += reserved;
+        if (rect.size.height < 0.0)
+            rect.size.height = 0.0;
+    }
     return rect;
 }
 

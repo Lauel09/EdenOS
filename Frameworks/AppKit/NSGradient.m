@@ -107,9 +107,15 @@ static void evaluate(void *info,const CGFloat *input,CGFloat *output) {
 }
 
 -initWithColors:(NSArray *)colors atLocations:(const CGFloat *)locations colorSpace:(NSColorSpace *)colorSpace {
-   _colorSpace=[[NSColorSpace deviceRGBColorSpace] retain];
+   NSColorSpace *space = (colorSpace != nil) ? colorSpace : [NSColorSpace deviceRGBColorSpace];
+   _colorSpace=[space retain];
    _numberOfColors=[colors count];
    _numberOfComponents=4;
+   if(_numberOfColors <= 0){
+    _components=NULL;
+    _locations=NULL;
+    return self;
+   }
    _components=NSZoneMalloc(NULL,sizeof(CGFloat *)*_numberOfColors);
    _locations=NSZoneMalloc(NULL,sizeof(CGFloat)*_numberOfColors);
    
@@ -239,11 +245,45 @@ static void evaluate(void *info,const CGFloat *input,CGFloat *output) {
 }
 
 -(void)getColor:(NSColor **)color location:(CGFloat *)location atIndex:(NSInteger)index {
+   if (index < 0 || index >= _numberOfColors)
+    [NSException raise:NSRangeException
+                format:@"NSGradient index %ld beyond bounds [0 .. %ld]",
+                       (long)index, (long)_numberOfColors - 1];
    if (location)
     *location=_locations[index];
     
    if (color)
     *color=[NSColor colorWithCalibratedRed:_components[index][0] green:_components[index][1] blue:_components[index][2] alpha:_components[index][3]];
+}
+
+- (id)copyWithZone:(void *)zone {
+   (void)zone;
+   return [self retain];
+}
+
+- (BOOL)isEqual:(id)object {
+   if (self == object)
+    return YES;
+   if (![object isKindOfClass:[NSGradient class]])
+    return NO;
+   NSGradient *other = (NSGradient *)object;
+   if (_numberOfColors != other->_numberOfColors ||
+       _numberOfComponents != other->_numberOfComponents)
+    return NO;
+   if (_colorSpace != other->_colorSpace &&
+       ![_colorSpace isEqual:other->_colorSpace])
+    return NO;
+   NSInteger i;
+   for (i = 0; i < _numberOfColors; i++) {
+    if (_locations[i] != other->_locations[i])
+     return NO;
+    NSInteger j;
+    for (j = 0; j < _numberOfComponents; j++) {
+     if (_components[i][j] != other->_components[i][j])
+      return NO;
+    }
+   }
+   return YES;
 }
 
 -(NSColor *)interpolatedColorAtLocation:(CGFloat)location {

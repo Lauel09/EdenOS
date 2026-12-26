@@ -475,6 +475,15 @@ id NSAccessibilityUnignoredAncestor(id element) {
         _accessibilityFrame = NSZeroRect;
         _accessibilityFrameInParentSpace = NSZeroRect;
         _hasFrameInParentSpace = NO;
+        _accessibilityElement = YES;
+        _accessibilityIdentifier = nil;
+        _accessibilityValue = nil;
+        _accessibilityEnabled = NO;
+        _accessibilityFocused = NO;
+        _accessibilityTitle = nil;
+        _accessibilityHelp = nil;
+        _accessibilityRoleDescription = nil;
+        _accessibilityDocument = nil;
     }
     return self;
 }
@@ -483,31 +492,131 @@ id NSAccessibilityUnignoredAncestor(id element) {
     [_accessibilityRole release];
     [_accessibilityLabel release];
     [_accessibilityChildren release];
+    [_accessibilityIdentifier release];
+    [_accessibilityValue release];
+    [_accessibilityTitle release];
+    [_accessibilityHelp release];
+    [_accessibilityRoleDescription release];
+    [_accessibilityDocument release];
     [super dealloc];
 }
 
+- (NSString *)accessibilityTitle { return _accessibilityTitle; }
+- (void)setAccessibilityTitle:(NSString *)title {
+    if (_accessibilityTitle == title) return;
+    NSString *copy = [title copy];
+    [_accessibilityTitle release];
+    _accessibilityTitle = copy;
+}
+
+- (NSString *)accessibilityHelp { return _accessibilityHelp; }
+- (void)setAccessibilityHelp:(NSString *)help {
+    if (_accessibilityHelp == help) return;
+    NSString *copy = [help copy];
+    [_accessibilityHelp release];
+    _accessibilityHelp = copy;
+}
+
+- (NSString *)accessibilityRoleDescription { return _accessibilityRoleDescription; }
+- (void)setAccessibilityRoleDescription:(NSString *)description {
+    if (_accessibilityRoleDescription == description) return;
+    NSString *copy = [description copy];
+    [_accessibilityRoleDescription release];
+    _accessibilityRoleDescription = copy;
+}
+
+- (id)accessibilityDocument { return _accessibilityDocument; }
+- (void)setAccessibilityDocument:(id)document {
+    if (_accessibilityDocument == document) return;
+    [document retain];
+    [_accessibilityDocument release];
+    _accessibilityDocument = document;
+}
+
+- (BOOL)isAccessibilitySelectorAllowed:(SEL)selector {
+    return selector != NULL && [self respondsToSelector:selector];
+}
+
+- (BOOL)accessibilityPerformPress {
+    [NSException raise:NSInvalidArgumentException
+                format:@"-[%@ accessibilityPerformAction:]: unrecognized selector sent to instance %p",
+                       NSStringFromClass([self class]), self];
+    return NO;
+}
+
 - (NSArray *)accessibilityChildren {
-    if (_accessibilityChildren == nil) {
-        return nil;
-    }
-    return [[_accessibilityChildren copy] autorelease];
+    return _accessibilityChildren;
 }
 
 - (void)setAccessibilityChildren:(NSArray *)children {
-    NSMutableArray *next = (children != nil) ? [children mutableCopy] : nil;
+    if (_accessibilityChildren == children)
+        return;
     [_accessibilityChildren release];
-    _accessibilityChildren = next;
+    _accessibilityChildren = [children retain];
 }
 
 - (void)accessibilityAddChildElement:(NSAccessibilityElement *)childElement {
     if (childElement == nil) {
         return;
     }
-    if (_accessibilityChildren == nil) {
-        _accessibilityChildren = [[NSMutableArray alloc] init];
+    if (![_accessibilityChildren containsObject:childElement]) {
+        NSArray *next;
+        if (_accessibilityChildren == nil)
+            next = [NSArray arrayWithObject:childElement];
+        else
+            next = [_accessibilityChildren arrayByAddingObject:childElement];
+        [_accessibilityChildren release];
+        _accessibilityChildren = [next retain];
     }
-    [_accessibilityChildren addObject:childElement];
     [childElement setAccessibilityParent:self];
+}
+
+- (BOOL)isAccessibilityElement {
+    return _accessibilityElement;
+}
+
+- (void)setAccessibilityElement:(BOOL)value {
+    _accessibilityElement = value;
+}
+
+- (NSString *)accessibilityIdentifier {
+    return _accessibilityIdentifier;
+}
+
+- (void)setAccessibilityIdentifier:(NSString *)identifier {
+    if (_accessibilityIdentifier == identifier)
+        return;
+    NSString *copy = [identifier copy];
+    [_accessibilityIdentifier release];
+    _accessibilityIdentifier = copy;
+}
+
+- (id)accessibilityValue {
+    return _accessibilityValue;
+}
+
+- (void)setAccessibilityValue:(id)value {
+    if (_accessibilityValue == value)
+        return;
+    [value retain];
+    [_accessibilityValue release];
+    _accessibilityValue = value;
+}
+
+- (BOOL)isAccessibilityEnabled {
+    return _accessibilityEnabled;
+}
+
+- (void)setAccessibilityEnabled:(BOOL)enabled {
+    _accessibilityEnabled = enabled;
+}
+
+- (BOOL)isAccessibilityFocused {
+    return _accessibilityFocused;
+}
+
+- (void)setAccessibilityFocused:(BOOL)focused {
+    _accessibilityFocused = focused;
 }
 
 - (NSRect)accessibilityFrame {

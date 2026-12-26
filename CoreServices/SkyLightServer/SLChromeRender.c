@@ -1429,10 +1429,10 @@ void sl_chrome_draw_app_switcher_bgra(uint8_t *base, uint32_t w, uint32_t h, uin
     sl_backdrop_apply_bgra(base, w, h, stride, clip, 0xFFFF0002u, px, py, panel_w, panel_h,
                            SL_BACKDROP_MATERIAL_HUD_WINDOW, dark, 0.0f, hud_cr, -1.0f, 1.0f, sc);
 
-    /* 2. Soft two-layer drop shadow */
-    sl_shadow_params_t hud_sh = {1, 0, 0.0f, 0.0f, 0, 0, 0};
-    sl_draw_two_layer_shadow_bgra(base, w, h, stride, clip, px, py, panel_w, panel_h, hud_cr,
-                                  &hud_sh, 1.0f, sc);
+    sl_shadow_params_t hud_sh;
+    sl_shadow_default_params(1, &hud_sh);
+    sl_draw_window_shadow_bgra(base, w, h, stride, clip, px, py, panel_w, panel_h, hud_cr, &hud_sh,
+                               1.0f, sc);
 
     /* 3. Crisp 1px specular rim */
     sl_draw_specular_rim_bgra(base, w, h, stride, clip, px, py, panel_w, panel_h, hud_cr, dark, 1,

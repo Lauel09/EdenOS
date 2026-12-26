@@ -40,7 +40,17 @@ Please don't submit general questions or support requests to the issue tracker. 
 
 Follow the code of conduct.
 
-New EdenOS files are under MPL-2.0. See [CONTRIBUTING.md](../CONTRIBUTING.md) and the [contributor terms](../CONTRIBUTOR-TERMS.md).
+New EdenOS files are under MPL-2.0, or GPL-3.0 in Atlas, Pulse and Beacon. See [CONTRIBUTING.md](../CONTRIBUTING.md) and the [contributor terms](../CONTRIBUTOR-TERMS.md).
+
+### Parity & pass criteria
+
+Per [AGENTS.md](../AGENTS.md), every behavior change needs a probe under `tools/tests/` emitting `CHECK <key>: <value>` lines that passes on macOS first and then on EdenOS, compared per check (never by totals). macOS reference results are accepted from either a real Mac or the `.github/workflows/macos-reference.yml` GitHub Actions job (include the exact macOS version/build and run link). Commits must not include `Co-Authored-By:` or AI tool trailers (`tools/fleet/hooks/commit-msg` strips them).
+
+### Contributing without a Mac
+
+For command-line probes, add `/* EDEN-MACOS-REF: <optional clang flags> */` in the first 40 lines of the probe and let the PR's `macOS reference probes` job produce the macOS reference output (`*.macos-arm64.txt` and `*.macos-x86_64.txt`) and run link. A first-time contributor's workflow run may wait for a maintainer to approve it before it starts. Run the probe in EdenOS before and after your fix, **compare the same architecture on both sides** (`arm64` vs `arm64`, or `x86_64` vs EdenOS `amd64`), and paste the Markdown table from `python3 tools/tests/compare-parity.py --arch <arm64|x86_64> <macos-<arch>.txt> <eden-before.txt> <eden-after.txt>` into the PR.
+
+Limits: GUI checks (screenshots, clicks, typing) need a maintainer or contributor with a Mac, and hardware changes need real hardware. Full EdenOS build and boot on a Linux PC is not yet proven.
 
 If you have _ever_ seen Apple's proprietary code (not APSL-licensed or other open-source stuff) then you may *not* contribute code to ravynOS. Sorry :( However, you may be able to contribute in other ways!
 

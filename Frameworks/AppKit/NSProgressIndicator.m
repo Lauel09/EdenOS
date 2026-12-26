@@ -15,6 +15,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSKeyedArchiver.h>
 #import <AppKit/NSGraphicsContextFunctions.h>
 #import <AppKit/NSObject+BindingSupport.h>
+#import <CoreAutoLayout/CoreAutoLayout.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <AppKit/NSRaise.h>
 
@@ -106,6 +107,47 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(BOOL)isFlipped {
     return YES;
+}
+
+-(CGFloat)_edenSpinnerSize {
+   switch (_size) {
+    case NSSmallControlSize:
+     return 16.0;
+    case NSMiniControlSize:
+     return 10.0;
+    case NSControlSizeLarge:
+    case NSRegularControlSize:
+    default:
+     return 32.0;
+   }
+}
+
+-(CGFloat)_edenBarHeight {
+   switch (_size) {
+    case NSSmallControlSize:
+    case NSMiniControlSize:
+     return 12.0;
+    case NSControlSizeLarge:
+    case NSRegularControlSize:
+    default:
+     return 20.0;
+   }
+}
+
+-(NSSize)intrinsicContentSize {
+   if (_style == NSProgressIndicatorSpinningStyle) {
+      CGFloat side = [self _edenSpinnerSize];
+      return NSMakeSize(side, side);
+   }
+   return NSMakeSize(NSViewNoIntrinsicMetric, [self _edenBarHeight]);
+}
+
+-(NSSize)fittingSize {
+   if (_style == NSProgressIndicatorSpinningStyle) {
+      CGFloat side = [self _edenSpinnerSize];
+      return NSMakeSize(side, side);
+   }
+   return NSMakeSize(0.0, [self _edenBarHeight]);
 }
 
 -(void)drawIndeterminateCircular {

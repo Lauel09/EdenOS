@@ -109,7 +109,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
        // importsGraph  = (flags2 & 0x10000000)
 
-       _textAlignment   = (flags2 & 0x1c000000) >> 26;
+       _textAlignment =
+           NSTextAlignmentFromArchivedValue((flags2 & 0x1c000000) >> 26);
 
        // layoutDirRTL  = (flags2 & 0x01000000)
        _writingDirection=NSWritingDirectionNatural;
@@ -338,7 +339,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     }
 }
 
--(NSString *)stringValue {
+-(NSString *)_edenStoredStringValue {
     NSString *formatted;
     if (_formatter != nil)
         if ((formatted = [_formatter stringForObjectValue:_objectValue])!=nil)
@@ -354,6 +355,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         return [_objectValue description];
     else
         return @"";
+}
+
+-(NSString *)stringValue {
+    return [self _edenStoredStringValue];
 }
 
 -(int)intValue {
@@ -710,8 +715,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(void)setControlSize:(NSControlSize)size {
    _controlSize = size;
-   [_font release];
-   _font = [[NSFont userFontOfSize:16 - _controlSize*2] retain];
    [(NSControl *)[self controlView] updateCell:self];
 }
 

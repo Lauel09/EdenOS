@@ -14,6 +14,94 @@
 #import <Foundation/NSKeyedArchiver.h>
 #import <Foundation/NSSortDescriptor.h>
 
+@interface NSDictionaryControllerKeyValuePair ()
+- (instancetype)_initEmpty;
+@end
+
+@implementation NSDictionaryControllerKeyValuePair {
+    NSString *_key;
+    id _value;
+    NSString *_localizedKey;
+}
+
+- (instancetype)_initEmpty {
+    self = [super init];
+    return self;
+}
+
+- (instancetype)init {
+    [NSException raise:NSInternalInconsistencyException
+                format:@"-[NSDictionaryControllerKeyValuePair init] must not be called. Use -newObject on the NSDictionaryController."];
+    return nil;
+}
+
+- (void)dealloc {
+    [_key release];
+    [_value release];
+    [_localizedKey release];
+    [super dealloc];
+}
+
+- (NSString *)key {
+    return _key;
+}
+
+- (void)setKey:(NSString *)key {
+    NSString *copied = [key copy];
+    [_key release];
+    _key = copied;
+    [_localizedKey release];
+    _localizedKey = [copied retain];
+}
+
+- (id)value {
+    return _value;
+}
+
+- (void)setValue:(id)value {
+    id copied = [value copy];
+    [_value release];
+    _value = copied;
+}
+
+- (NSString *)localizedKey {
+    return _localizedKey;
+}
+
+- (void)setLocalizedKey:(NSString *)localizedKey {
+    NSString *copied = [localizedKey copy];
+    [_localizedKey release];
+    _localizedKey = copied;
+    [_key release];
+    _key = [copied retain];
+}
+
+- (BOOL)isExplicitlyIncluded {
+    return NO;
+}
+
+- (BOOL)isEqual:(id)other {
+    if (self == other)
+        return YES;
+    if (![other isKindOfClass:[NSDictionaryControllerKeyValuePair class]])
+        return NO;
+    NSDictionaryControllerKeyValuePair *pair = other;
+    BOOL keyEqual = (_key == pair->_key) || [_key isEqual:pair->_key];
+    BOOL localizedEqual = (_localizedKey == pair->_localizedKey) ||
+                          [_localizedKey isEqual:pair->_localizedKey];
+    BOOL valueEqual = (_value == pair->_value) || [_value isEqual:pair->_value];
+    return keyEqual && localizedEqual && valueEqual;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<%@: %p>[key: %@ - value: %@]",
+                                       NSStringFromClass([self class]), self,
+                                       _key ?: @"(null)",
+                                       _value ? [_value description] : @"<<null>>"];
+}
+
+@end
+
 @interface NSDictionaryControllerProxy : NSObject
 {
    id _key;
@@ -130,12 +218,7 @@
 }
 
 -(id)newObject {
-   NSDictionaryControllerProxy *result=[NSDictionaryControllerProxy new];
-   
-   result.key=_initialKey;
-   result.dictionary=_contentDictionary;
-   
-   return result;
+   return [[NSDictionaryControllerKeyValuePair alloc] _initEmpty];
 }
 
 -(NSString *)initialKey {

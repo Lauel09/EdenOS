@@ -10,6 +10,7 @@
  */
 
 #import "UIFoundation.h"
+#include "../../Frameworks/AppKit/NSTextAlignmentSupport.h"
 #import <objc/message.h>
 #include <math.h>
 #include <stdio.h>
@@ -766,7 +767,7 @@ NSString *const UIFoundationParagraphStyleAttributeName     = @"NSParagraphStyle
 - (void)encodeWithCoder:(NSCoder *)coder {
     [coder encodeDouble:(double)_lineSpacing forKey:@"NSLineSpacing"];
     [coder encodeDouble:(double)_paragraphSpacing forKey:@"NSParagraphSpacing"];
-    [coder encodeInteger:(NSInteger)_alignment forKey:@"NSAlignment"];
+    [coder encodeInteger:NSTextAlignmentToArchivedValue(_alignment) forKey:@"NSAlignment"];
     [coder encodeDouble:(double)_headIndent forKey:@"NSHeadIndent"];
     [coder encodeDouble:(double)_tailIndent forKey:@"NSTailIndent"];
     [coder encodeDouble:(double)_firstLineHeadIndent forKey:@"NSFirstLineHeadIndent"];
@@ -783,12 +784,16 @@ NSString *const UIFoundationParagraphStyleAttributeName     = @"NSParagraphStyle
 - (nullable instancetype)initWithCoder:(NSCoder *)coder {
     self = [self init];
     if (!self) return nil;
+    /* Host keyed archives omit a Left (0) NSAlignment and decode it as Left. */
+    _alignment = NSTextAlignmentLeft;
     if ([coder containsValueForKey:@"NSLineSpacing"])
         _lineSpacing = (CGFloat)[coder decodeDoubleForKey:@"NSLineSpacing"];
     if ([coder containsValueForKey:@"NSParagraphSpacing"])
         _paragraphSpacing = (CGFloat)[coder decodeDoubleForKey:@"NSParagraphSpacing"];
     if ([coder containsValueForKey:@"NSAlignment"])
-        _alignment = (NSTextAlignment)[coder decodeIntegerForKey:@"NSAlignment"];
+        _alignment = NSTextAlignmentFromArchivedValue([coder decodeIntegerForKey:@"NSAlignment"]);
+    else if ([coder containsValueForKey:@"Alignment"])
+        _alignment = NSTextAlignmentFromArchivedValue([coder decodeIntegerForKey:@"Alignment"]);
     if ([coder containsValueForKey:@"NSHeadIndent"])
         _headIndent = (CGFloat)[coder decodeDoubleForKey:@"NSHeadIndent"];
     if ([coder containsValueForKey:@"NSTailIndent"])

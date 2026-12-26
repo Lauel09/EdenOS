@@ -20,7 +20,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -init {
    _offset=NSMakeSize(0,0); // what is the default?
-   _color=[[NSColor colorWithCalibratedWhite:0 alpha:1.0/3.0] retain];
+   _color=[[NSColor colorWithCalibratedRed:0 green:0 blue:0 alpha:1.0/3.0] retain];
    _blurRadius=0;
    return self;
 }
@@ -28,6 +28,42 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 -(void)dealloc {
    [_color release];
    [super dealloc];
+}
+
+- (instancetype)initWithShadow:(NSShadow *)shadow {
+   self = [self init];
+   if (self != nil && shadow != nil) {
+      _offset = shadow.shadowOffset;
+      _blurRadius = shadow.shadowBlurRadius;
+      NSColor *color = [shadow.shadowColor copy];
+      [_color release];
+      _color = color;
+   }
+   return self;
+}
+
+- (BOOL)isEqual:(id)object {
+   if (self == object)
+      return YES;
+   if (![object isKindOfClass:[NSShadow class]])
+      return NO;
+   NSShadow *other = (NSShadow *)object;
+   if (_offset.width != other.shadowOffset.width ||
+       _offset.height != other.shadowOffset.height ||
+       _blurRadius != other.shadowBlurRadius)
+      return NO;
+   if (_color == other.shadowColor)
+      return YES;
+   if (_color == nil || other.shadowColor == nil)
+      return NO;
+   return [_color isEqual:other.shadowColor];
+}
+
+- (NSUInteger)hash {
+   NSUInteger hash = (NSUInteger)_offset.width * 31u + (NSUInteger)_offset.height;
+   hash = hash * 31u + (NSUInteger)_blurRadius;
+   hash = hash * 31u + [_color hash];
+   return hash;
 }
 
 -initWithCoder:(NSCoder *)coder {
@@ -55,7 +91,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return _color;
 }
 
--(float)shadowBlurRadius {
+-(CGFloat)shadowBlurRadius {
    return _blurRadius;
 }
 
@@ -69,7 +105,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _color=color;
 }
 
--(void)setShadowBlurRadius:(float)radius {
+-(void)setShadowBlurRadius:(CGFloat)radius {
    _blurRadius=radius;
 }
 

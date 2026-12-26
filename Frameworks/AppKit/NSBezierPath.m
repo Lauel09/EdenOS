@@ -11,18 +11,21 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <ApplicationServices/ApplicationServices.h>
 #import <AppKit/NSGraphicsContext.h>
 #import <Foundation/NSAffineTransform.h>
+#import <Foundation/NSData.h>
+#import <Foundation/NSCoder.h>
+#include <string.h>
 #import <AppKit/NSRaise.h>
 
 @implementation NSBezierPath
 
-static float           _defaultLineWidth=1.0;
-static float           _defaultMiterLimit=10.0;
-static float           _defaultFlatness=0.6;
+static CGFloat         _defaultLineWidth=1.0;
+static CGFloat         _defaultMiterLimit=10.0;
+static CGFloat         _defaultFlatness=0.6;
 static NSWindingRule   _defaultWindingRule=NSNonZeroWindingRule;
 static NSLineCapStyle  _defaultLineCapStyle=NSButtLineCapStyle;
 static NSLineJoinStyle _defaultLineJoinStyle=NSMiterLineJoinStyle;
 
-static BOOL curveIsFlat(float desiredFlatness, CGPoint start, CGPoint cp1, CGPoint cp2, CGPoint end)
+static BOOL curveIsFlat(CGFloat desiredFlatness, CGPoint start, CGPoint cp1, CGPoint cp2, CGPoint end)
 {
         // Roughly compute the furthest distance of the curved path from the line connecting start to end
         double ux = 3.0*cp1.x - 2.0*start.x - end.x; ux *= ux;
@@ -94,6 +97,133 @@ static void CGPathConverter( void* info, const CGPathElement* element )
    return self;
 }
 
+
+static void EdenBezierPutPoint(NSMutableData *data, CGFloat x, CGFloat y) {
+   float fx = (float)x;
+   float fy = (float)y;
+   uint32_t bx;
+   uint32_t by;
+   memcpy(&bx, &fx, sizeof(bx));
+   memcpy(&by, &fy, sizeof(by));
+   bx = ((bx & 0xff) << 24) | ((bx & 0xff00) << 8) | ((bx >> 8) & 0xff00) | ((bx >> 24) & 0xff);
+   by = ((by & 0xff) << 24) | ((by & 0xff00) << 8) | ((by >> 8) & 0xff00) | ((by >> 24) & 0xff);
+   [data appendBytes:&bx length:4];
+   [data appendBytes:&by length:4];
+}
+
+static NSPoint EdenBezierGetPoint(const uint8_t *bytes) {
+   uint32_t bx;
+   uint32_t by;
+   memcpy(&bx, bytes, 4);
+   memcpy(&by, bytes + 4, 4);
+   bx = ((bx & 0xff) << 24) | ((bx & 0xff00) << 8) | ((bx >> 8) & 0xff00) | ((bx >> 24) & 0xff);
+   by = ((by & 0xff) << 24) | ((by & 0xff00) << 8) | ((by >> 8) & 0xff00) | ((by >> 24) & 0xff);
+   float fx;
+   float fy;
+   memcpy(&fx, &bx, sizeof(fx));
+   memcpy(&fy, &by, sizeof(fy));
+   return NSMakePoint((CGFloat)fx, (CGFloat)fy);
+}
+
+-(void)encodeWithCoder:(NSCoder *)coder {
+   if (![coder allowsKeyedCoding]) {
+      [super encodeWithCoder:coder];
+      return;
+   }
+   NSMutableData *segments = [NSMutableData data];
+   NSPoint subpathStart = NSZeroPoint;
+   for (NSInteger i = 0; i < (NSInteger)_numberOfElements; i++) {
+      NSPoint pts[3] = { NSZeroPoint, NSZeroPoint, NSZeroPoint };
+      NSBezierPathElement element = [self elementAtIndex:i associatedPoints:pts];
+      uint8_t type = (uint8_t)element;
+      if (element == NSMoveToBezierPathElement) {
+         subpathStart = pts[0];
+         [segments appendBytes:&type length:1];
+         EdenBezierPutPoint(segments, pts[0].x, pts[0].y);
+      } else if (element == NSLineToBezierPathElement) {
+         [segments appendBytes:&type length:1];
+         EdenBezierPutPoint(segments, pts[0].x, pts[0].y);
+      } else if (element == NSCurveToBezierPathElement) {
+         uint8_t pointType = (uint8_t)NSCurveToBezierPathElement;
+         for (int k = 0; k < 3; k++) {
+            [segments appendBytes:&pointType length:1];
+            EdenBezierPutPoint(segments, pts[k].x, pts[k].y);
+         }
+      } else if (element == NSClosePathBezierPathElement) {
+         [segments appendBytes:&type length:1];
+         EdenBezierPutPoint(segments, subpathStart.x, subpathStart.y);
+      }
+   }
+   [coder encodeObject:segments forKey:@"NSSegments"];
+   if (!_lineWidthIsDefault)
+      [coder encodeDouble:(double)_lineWidth forKey:@"NSLineWidth"];
+   if (!_miterLimitIsDefault)
+      [coder encodeDouble:(double)_miterLimit forKey:@"NSMiterLimit"];
+   if (!_flatnessIsDefault)
+      [coder encodeDouble:(double)_flatness forKey:@"NSFlatness"];
+   if (!_windingRuleIsDefault)
+      [coder encodeInteger:(NSInteger)_windingRule forKey:@"NSWindingRule"];
+   if (!_lineJoinStyleIsDefault)
+      [coder encodeInteger:(NSInteger)_lineJoinStyle forKey:@"NSJoinStyle"];
+   if (!_lineCapStyleIsDefault)
+      [coder encodeInteger:(NSInteger)_lineCapStyle forKey:@"NSCapStyle"];
+}
+
+-(instancetype)initWithCoder:(NSCoder *)coder {
+   self = [self init];
+   if (self == nil)
+      return nil;
+   if (![coder allowsKeyedCoding]) {
+      [self release];
+      return [[NSBezierPath alloc] init];
+   }
+   NSData *segments = [coder decodeObjectForKey:@"NSSegments"];
+   if (segments != nil && [segments length] > 0) {
+      const uint8_t *bytes = (const uint8_t *)[segments bytes];
+      NSUInteger length = [segments length];
+      NSUInteger offset = 0;
+      NSPoint curvePoints[3];
+      int curveCount = 0;
+      while (offset < length) {
+         uint8_t type = bytes[offset++];
+         if (offset + 8 > length)
+            break;
+         NSPoint point = EdenBezierGetPoint(bytes + offset);
+         offset += 8;
+         if (type == NSCurveToBezierPathElement) {
+            curvePoints[curveCount++] = point;
+            if (curveCount == 3) {
+               [self curveToPoint:curvePoints[2]
+                    controlPoint1:curvePoints[0]
+                    controlPoint2:curvePoints[1]];
+               curveCount = 0;
+            }
+         } else {
+            curveCount = 0;
+            if (type == NSMoveToBezierPathElement)
+               [self moveToPoint:point];
+            else if (type == NSLineToBezierPathElement)
+               [self lineToPoint:point];
+            else if (type == NSClosePathBezierPathElement)
+               [self closePath];
+         }
+      }
+   }
+   if ([coder containsValueForKey:@"NSLineWidth"])
+      [self setLineWidth:(CGFloat)[coder decodeDoubleForKey:@"NSLineWidth"]];
+   if ([coder containsValueForKey:@"NSMiterLimit"])
+      [self setMiterLimit:(CGFloat)[coder decodeDoubleForKey:@"NSMiterLimit"]];
+   if ([coder containsValueForKey:@"NSFlatness"])
+      [self setFlatness:(CGFloat)[coder decodeDoubleForKey:@"NSFlatness"]];
+   if ([coder containsValueForKey:@"NSWindingRule"])
+      [self setWindingRule:(NSWindingRule)[coder decodeIntegerForKey:@"NSWindingRule"]];
+   if ([coder containsValueForKey:@"NSJoinStyle"])
+      [self setLineJoinStyle:(NSLineJoinStyle)[coder decodeIntegerForKey:@"NSJoinStyle"]];
+   if ([coder containsValueForKey:@"NSCapStyle"])
+      [self setLineCapStyle:(NSLineCapStyle)[coder decodeIntegerForKey:@"NSCapStyle"]];
+   return self;
+}
+
 -(void)dealloc {
    NSZoneFree(NULL,_elements);
    NSZoneFree(NULL,_points);
@@ -118,7 +248,7 @@ static void CGPathConverter( void* info, const CGPathElement* element )
    if(_dashCount>0){
     int i;
 
-    copy->_dashes=NSZoneMalloc(NULL,sizeof(float)*_dashCount);
+    copy->_dashes=NSZoneMalloc(NULL,sizeof(CGFloat)*_dashCount);
     for(i=0;i<_dashCount;i++)
      copy->_dashes[i]=_dashes[i];
    }
@@ -166,15 +296,15 @@ static void CGPathConverter( void* info, const CGPathElement* element )
    return result;
 }
 
-+(float)defaultLineWidth {
++(CGFloat)defaultLineWidth {
    return _defaultLineWidth;
 }
 
-+(float)defaultMiterLimit {
++(CGFloat)defaultMiterLimit {
    return _defaultMiterLimit;
 }
 
-+(float)defaultFlatness {
++(CGFloat)defaultFlatness {
    return _defaultFlatness;
 }
 
@@ -190,15 +320,15 @@ static void CGPathConverter( void* info, const CGPathElement* element )
    return _defaultLineJoinStyle;
 }
 
-+(void)setDefaultLineWidth:(float)width {
++(void)setDefaultLineWidth:(CGFloat)width {
    _defaultLineWidth=width;
 }
 
-+(void)setDefaultMiterLimit:(float)limit {
++(void)setDefaultMiterLimit:(CGFloat)limit {
    _defaultMiterLimit=limit;
 }
 
-+(void)setDefaultFlatness:(float)flatness {
++(void)setDefaultFlatness:(CGFloat)flatness {
    _defaultFlatness=flatness;
 }
 
@@ -212,6 +342,58 @@ static void CGPathConverter( void* info, const CGPathElement* element )
 
 +(void)setDefaultLineJoinStyle:(NSLineJoinStyle)style {
    _defaultLineJoinStyle=style;
+}
+
++ (CGFloat)lineWidth {
+   return [self defaultLineWidth];
+}
+
++ (CGFloat)miterLimit {
+   return [self defaultMiterLimit];
+}
+
++ (CGFloat)flatness {
+   return [self defaultFlatness];
+}
+
++ (NSWindingRule)windingRule {
+   return [self defaultWindingRule];
+}
+
++ (NSLineCapStyle)lineCapStyle {
+   return [self defaultLineCapStyle];
+}
+
++ (NSLineJoinStyle)lineJoinStyle {
+   return [self defaultLineJoinStyle];
+}
+
++ (void)setLineWidth:(CGFloat)width {
+   [self setDefaultLineWidth:width];
+}
+
++ (void)setMiterLimit:(CGFloat)limit {
+   [self setDefaultMiterLimit:limit];
+}
+
++ (void)setFlatness:(CGFloat)flatness {
+   [self setDefaultFlatness:flatness];
+}
+
++ (void)setWindingRule:(NSWindingRule)rule {
+   [self setDefaultWindingRule:rule];
+}
+
++ (void)setLineCapStyle:(NSLineCapStyle)style {
+   [self setDefaultLineCapStyle:style];
+}
+
++ (void)setLineJoinStyle:(NSLineJoinStyle)style {
+   [self setDefaultLineJoinStyle:style];
+}
+
++ (BOOL)supportsSecureCoding {
+   return YES;
 }
 
 +(void)fillRect:(NSRect)rect {
@@ -262,21 +444,21 @@ static void CGPathConverter( void* info, const CGPathElement* element )
    CGContextClipToRect(context,rect);
 }
 
--(float)lineWidth {
+-(CGFloat)lineWidth {
    if(_lineWidthIsDefault)
     return _defaultLineWidth;
    else
     return _lineWidth;
 }
 
--(float)miterLimit {
+-(CGFloat)miterLimit {
    if(_miterLimitIsDefault)
     return _defaultMiterLimit;
    else
     return _miterLimit;
 }
 
--(float)flatness {
+-(CGFloat)flatness {
    if(_flatnessIsDefault)
     return _defaultFlatness;
    else
@@ -304,7 +486,7 @@ static void CGPathConverter( void* info, const CGPathElement* element )
     return _lineJoinStyle;
 }
 
--(void)getLineDash:(float *)dashes count:(int *)count phase:(float *)phase {
+-(void)getLineDash:(CGFloat *)dashes count:(NSInteger *)count phase:(CGFloat *)phase {
    if(dashes!=NULL){
     int i;
 
@@ -321,18 +503,18 @@ static void CGPathConverter( void* info, const CGPathElement* element )
    return _cachesPath;
 }
 
--(int)elementCount {
-   return _numberOfElements;
+-(NSInteger)elementCount {
+   return (NSInteger)_numberOfElements;
 }
 
--(NSBezierPathElement)elementAtIndex:(int)index {
-   if(index>=_numberOfElements)
-    [NSException raise:NSInvalidArgumentException format:@"index (%d) >= numberOfElements (%d)",index,_numberOfElements];
+-(NSBezierPathElement)elementAtIndex:(NSInteger)index {
+   if(index < 0 || (NSUInteger)index >= _numberOfElements)
+    [NSException raise:NSInvalidArgumentException format:@"index (%ld) >= numberOfElements (%lu)", (long)index, (unsigned long)_numberOfElements];
 
    return _elements[index];
 }
 
-static int numberOfPointsForOperator(int op){
+static NSInteger numberOfPointsForOperator(NSInteger op){
    switch(op){
     case NSMoveToBezierPathElement: return 1;
     case NSLineToBezierPathElement: return 1;
@@ -345,11 +527,11 @@ static int numberOfPointsForOperator(int op){
    return 0;
 }
 
--(NSBezierPathElement)elementAtIndex:(int)index associatedPoints:(NSPoint *)associated {
-   int i,pi=0,pcount;
+-(NSBezierPathElement)elementAtIndex:(NSInteger)index associatedPoints:(NSPoint *)associated {
+   NSInteger i,pi=0,pcount;
 
-   if(index>=_numberOfElements)
-    [NSException raise:NSInvalidArgumentException format:@"index (%d) >= numberOfElements (%d)",index,_numberOfElements];
+   if(index < 0 || (NSUInteger)index >= _numberOfElements)
+    [NSException raise:NSInvalidArgumentException format:@"index (%ld) >= numberOfElements (%lu)", (long)index, (unsigned long)_numberOfElements];
 
    for(i=0;i<index;i++)
     pi+=numberOfPointsForOperator(_elements[i]);
@@ -361,17 +543,17 @@ static int numberOfPointsForOperator(int op){
    return _elements[index];
 }
 
--(void)setLineWidth:(float)width {
+-(void)setLineWidth:(CGFloat)width {
    _lineWidth=width;
    _lineWidthIsDefault=NO;
 }
 
--(void)setMiterLimit:(float)limit {
+-(void)setMiterLimit:(CGFloat)limit {
    _miterLimit=limit;
    _miterLimitIsDefault=NO;
 }
 
--(void)setFlatness:(float)flatness {
+-(void)setFlatness:(CGFloat)flatness {
    _flatness=flatness;
    _flatnessIsDefault=NO;
 }
@@ -391,7 +573,7 @@ static int numberOfPointsForOperator(int op){
    _lineJoinStyleIsDefault=NO;
 }
 
--(void)setLineDash:(const float *)dashes count:(int)count phase:(float)phase {
+-(void)setLineDash:(const CGFloat *)dashes count:(NSInteger)count phase:(CGFloat)phase {
    if(_dashes!=NULL)
     NSZoneFree(NULL,_dashes);
 
@@ -399,9 +581,9 @@ static int numberOfPointsForOperator(int op){
    if(_dashCount==0)
     _dashes=NULL;
    else {
-    int i;
+    NSInteger i;
 
-    _dashes=NSZoneMalloc(NULL,sizeof(float)*_dashCount);
+    _dashes=NSZoneMalloc(NULL,sizeof(CGFloat)*_dashCount);
     for(i=0;i<_dashCount;i++)
      _dashes[i]=dashes[i];
    }
@@ -556,8 +738,7 @@ static int numberOfPointsForOperator(int op){
 
 -(NSPoint)currentPoint {
         if (_numberOfElements < 1) {
-                // Empty path
-                return NSZeroPoint;
+                [NSException raise:NSGenericException format:@"No current point for line"];
         }
         int j = _numberOfElements - 1;
         if (_elements[j] == NSClosePathBezierPathElement) {
@@ -651,11 +832,11 @@ static inline void expandPointCapacity(NSBezierPath *self,unsigned delta){
    [self curveToPoint:point controlPoint1:cp1 controlPoint2:cp2];
 }
 
--(void)appendBezierPathWithPoints:(NSPoint *)points count:(unsigned)count {
+-(void)appendBezierPathWithPoints:(NSPoint *)points count:(NSInteger)count {
         if(count==0)
                 return;
 
-        int i = 0;
+        NSInteger i = 0;
         if([self isEmpty])
                 [self moveToPoint:points[i++]];
 
@@ -755,7 +936,7 @@ static void cgArcFromApply(void *info,const CGPathElement *element) {
    CGPathRelease(path);
 }
 
--(void)appendBezierPathWithArcFromPoint:(NSPoint)point toPoint:(NSPoint)toPoint radius:(float)radius {
+-(void)appendBezierPathWithArcFromPoint:(NSPoint)point toPoint:(NSPoint)toPoint radius:(CGFloat)radius {
    if(_numberOfPoints==0){
     NSLog(@"-[%@ %s] no current point",[self class],_cmd);
     return;
@@ -783,11 +964,11 @@ static inline CGFloat degreesToRadians(CGFloat degrees){
    return degrees*M_PI/180.0;
 }
 
--(void)appendBezierPathWithArcWithCenter:(NSPoint)center radius:(float)radius startAngle:(float)startAngle endAngle:(float)endAngle {
+-(void)appendBezierPathWithArcWithCenter:(NSPoint)center radius:(CGFloat)radius startAngle:(CGFloat)startAngle endAngle:(CGFloat)endAngle {
    [self appendBezierPathWithArcWithCenter:center radius:radius startAngle:startAngle endAngle:endAngle clockwise:NO];
 }
 
--(void)appendBezierPathWithArcWithCenter:(NSPoint)center radius:(float)radius startAngle:(float)startAngle endAngle:(float)endAngle clockwise:(BOOL)clockwise {
+-(void)appendBezierPathWithArcWithCenter:(NSPoint)center radius:(CGFloat)radius startAngle:(CGFloat)startAngle endAngle:(CGFloat)endAngle clockwise:(BOOL)clockwise {
    CGMutablePathRef path=CGPathCreateMutable();
    CGPathAddArc(path,NULL,center.x,center.y,radius,degreesToRadians(startAngle),degreesToRadians(endAngle),clockwise);
    CGPathApply(path,self,cgArcApply);
@@ -826,8 +1007,8 @@ static inline CGFloat degreesToRadians(CGFloat degrees){
         CGFontRelease(cgFont);
 }
 
--(void)appendBezierPathWithGlyphs:(NSGlyph *)glyphs count:(unsigned)count inFont:(NSFont *)font {
-        int i;
+-(void)appendBezierPathWithGlyphs:(NSGlyph *)glyphs count:(NSInteger)count inFont:(NSFont *)font {
+        NSInteger i;
    for (i = 0; i < count; ++i) {
                 [self appendBezierPathWithGlyph:glyphs[i] inFont:font];
         }
@@ -882,11 +1063,11 @@ static inline CGFloat degreesToRadians(CGFloat degrees){
    _numberOfPoints=0;
 }
 
--(void)setAssociatedPoints:(NSPoint *)points atIndex:(int)index {
-   int i,pi=0,pcount;
+-(void)setAssociatedPoints:(NSPoint *)points atIndex:(NSInteger)index {
+   NSInteger i,pi=0,pcount;
 
-   if(index>=_numberOfElements)
-    [NSException raise:NSInvalidArgumentException format:@"index (%d) >= numberOfElements (%d)",index,_numberOfElements];
+   if(index < 0 || (NSUInteger)index >= _numberOfElements)
+    [NSException raise:NSInvalidArgumentException format:@"index (%ld) >= numberOfElements (%lu)", (long)index, (unsigned long)_numberOfElements];
 
    for(i=0;i<index;i++)
     pi+=numberOfPointsForOperator(_elements[i]);
@@ -897,7 +1078,7 @@ static inline CGFloat degreesToRadians(CGFloat degrees){
     _points[pi+i]=points[i];
 }
 
-static NSUInteger doFlattenBezierCurve(float desiredFlatness, CGPoint start, CGPoint cp1, CGPoint cp2, CGPoint end, NSUInteger* index, CGPoint* points)
+static NSUInteger doFlattenBezierCurve(CGFloat desiredFlatness, CGPoint start, CGPoint cp1, CGPoint cp2, CGPoint end, NSUInteger* index, CGPoint* points)
 {
         int count = 0;
         if (curveIsFlat(desiredFlatness, start, cp1, cp2, end) == NO) {
@@ -927,7 +1108,7 @@ static NSUInteger doFlattenBezierCurve(float desiredFlatness, CGPoint start, CGP
 }
 
 // pass nil for points to figure out how large the buffer should be
-static NSUInteger flattenBezierCurve(float desiredFlatness, CGPoint start, CGPoint cp1, CGPoint cp2, CGPoint end, CGPoint* points)
+static NSUInteger flattenBezierCurve(CGFloat desiredFlatness, CGPoint start, CGPoint cp1, CGPoint cp2, CGPoint end, CGPoint* points)
 {
         NSUInteger index = 0;
         return doFlattenBezierCurve( desiredFlatness, start, cp1, cp2, end, &index, points);
@@ -975,7 +1156,8 @@ static NSUInteger flattenBezierCurve(float desiredFlatness, CGPoint start, CGPoi
         // MoveTo are converted to ClosePath if the current path is closed, else to MoveTo
         // ClosePath are converted to MoveTo and the current path is marked as closed
         NSBezierPath *path = (NSBezierPath *)[[self class] bezierPath];
-        [path moveToPoint: [self currentPoint]];
+        if (_numberOfElements > 0)
+                [path moveToPoint: [self currentPoint]];
 
         BOOL closed = NO; // state of current subpath
         BOOL firstMoveDone = NO;

@@ -366,10 +366,19 @@ APPKIT_EXPORT id NSAccessibilityUnignoredAncestor(
     NSString *_accessibilityRole;
     NSString *_accessibilityLabel;
     id _accessibilityParent;
-    NSMutableArray *_accessibilityChildren;
+    NSArray *_accessibilityChildren;
     NSRect _accessibilityFrame;
     NSRect _accessibilityFrameInParentSpace;
     BOOL _hasFrameInParentSpace;
+    BOOL _accessibilityElement;
+    NSString *_accessibilityIdentifier;
+    id _accessibilityValue;
+    BOOL _accessibilityEnabled;
+    BOOL _accessibilityFocused;
+    NSString *_accessibilityTitle;
+    NSString *_accessibilityHelp;
+    NSString *_accessibilityRoleDescription;
+    id _accessibilityDocument;
 }
 
 + (id)accessibilityElementWithRole:(NSString *)role
@@ -384,6 +393,18 @@ APPKIT_EXPORT id NSAccessibilityUnignoredAncestor(
 @property (copy) NSArray *accessibilityChildren;
 @property NSRect accessibilityFrame;
 @property NSRect accessibilityFrameInParentSpace;
+@property (getter=isAccessibilityElement) BOOL accessibilityElement;
+@property (copy) NSString *accessibilityIdentifier;
+@property (strong) id accessibilityValue;
+@property (getter=isAccessibilityEnabled) BOOL accessibilityEnabled;
+@property (getter=isAccessibilityFocused) BOOL accessibilityFocused;
+@property (copy) NSString *accessibilityTitle;
+@property (copy) NSString *accessibilityHelp;
+@property (copy) NSString *accessibilityRoleDescription;
+@property (strong) id accessibilityDocument;
+
+- (BOOL)isAccessibilitySelectorAllowed:(SEL)selector;
+- (BOOL)accessibilityPerformPress;
 
 @end
 

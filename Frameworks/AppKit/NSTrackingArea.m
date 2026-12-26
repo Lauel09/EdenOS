@@ -16,11 +16,22 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
  */
 
 #import <AppKit/NSTrackingArea.h>
+#import <AppKit/NSCursor.h>
 #import <AppKit/NSView.h>
+
+extern id objc_storeWeak(id *location, id object);
+extern id objc_loadWeakRetained(id *location);
+extern void objc_destroyWeak(id *location);
 
 @implementation NSTrackingArea
 
 -(id)initWithRect:(NSRect)rect options:(NSTrackingAreaOptions)options owner:(id)owner userInfo:(NSDictionary *)userInfo {
+ NSTrackingAreaOptions types=NSTrackingMouseEnteredAndExited|NSTrackingMouseMoved|NSTrackingCursorUpdate;
+ NSTrackingAreaOptions active=NSTrackingActiveWhenFirstResponder|NSTrackingActiveInKeyWindow|NSTrackingActiveInActiveApp|NSTrackingActiveAlways;
+ if((options&types)==0)
+  [NSException raise:NSInvalidArgumentException format:@"trackingArea options 0x%lx do not include a type",(unsigned long)options];
+ if((options&active)==0)
+  [NSException raise:NSInvalidArgumentException format:@"trackingArea options 0x%lx do not specify when the tracking area is active",(unsigned long)options];
  return [self _initWithRect:rect options:options owner:owner userData:userInfo retainUserData:YES isToolTip:NO isLegacy:NO];
 }
 
@@ -29,7 +40,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    if(self!=nil){
     _rect=rect;
     _options=options;
-    _owner=[owner retain];
+    objc_storeWeak(&_owner,owner);
     _userData=userData;
     _retainUserData=retainUserData;
     if(_retainUserData)
@@ -48,7 +59,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)dealloc {
-   [_owner release];
+   objc_destroyWeak(&_owner);
    if(_retainUserData)
     [(id)_userData release];
    [super dealloc];
@@ -63,11 +74,34 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(id)owner {
-   return _owner;
+   return [objc_loadWeakRetained(&_owner) autorelease];
+}
+
+-(id)copyWithZone:(NSZone *)zone {
+   (void)zone;
+   NSDictionary *info=[(NSDictionary *)_userData copy];
+   NSTrackingArea *copy=[[[self class] alloc] initWithRect:_rect
+                                                   options:_options
+                                                     owner:[objc_loadWeakRetained(&_owner) autorelease]
+                                                  userInfo:info];
+   [info release];
+   return copy;
 }
 
 -(NSDictionary *)userInfo {
    return (id)_userData;
+}
+
+-(NSCursor *)cursor {
+   return nil;
+}
+
+-(void)mouseMoved:(NSEvent *)event {
+   (void)event;
+}
+
+-(void *)_userInfo {
+   return _userData;
 }
 
 -(NSRect)_rectInWindow {

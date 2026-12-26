@@ -11,9 +11,15 @@ INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
 SUBDIR =
 
 SRCS = \
+    AppKitConstants.m \
     CoreData_/NSPersistentDocument.m \
     CoreData_/_NSManagedProxy.m \
     NSAccessibility.m \
+    NSAccessibilityCustomRotor.m \
+    NSAccessibilityCustomRotorItemResult.m \
+    NSAccessibilityCustomRotorSearchParameters.m \
+    NSAccessibilityCustomChooserItemResult.m \
+    NSAccessibilityCustomChooserSearchPredicate.m \
     NSAccessibilityServer.m \
     NSActionCell.m \
     NSAffineTransform.m \
@@ -30,6 +36,7 @@ SRCS = \
     NSBrowser.m \
     NSBrowserCell.m \
     NSButton.m \
+    NSButtonTouchBarItem.m \
     NSButtonCell.m \
     NSCIImageRep.m \
     NSCachedImageRep.m \
@@ -37,9 +44,13 @@ SRCS = \
     NSCellUndoManager.m \
     NSClickGestureRecognizer.m \
     NSClipView.m \
+    NSCollectionLayoutDecorationItem.m \
     NSCollectionView/NSCollectionView.m \
+    NSCollectionViewGridLayout.m \
     NSCollectionView/NSCollectionViewItem.m \
     NSCollectionView/NSCollectionViewLayout.m \
+    NSCollectionView/NSCollectionViewTransitionLayout.m \
+    NSCollectionView/NSCollectionViewUpdateItem.m \
     NSCollectionView/NSCollectionViewFlowLayout.m \
     NSCollectionView/NSCollectionViewCompositionalLayout.m \
     NSColor.subproj/NSColor.m \
@@ -54,7 +65,9 @@ SRCS = \
     NSColorPicker.subproj/NSColorPickerWheel.m \
     NSColorPicker.subproj/NSColorPickerWheelView.m \
     NSColorSpace.m \
+    NSColorSampler.m \
     NSColorWell.m \
+    NSComboButton.m \
     NSComboBox.m \
     NSComboBoxCell.m \
     NSComboBoxView.m \
@@ -71,6 +84,7 @@ SRCS = \
     NSController/NSUserDefaultsController.m \
     NSController/NSUserDefaultsControllerProxy.m \
     NSController/_NSControllerArray.m \
+    NSUserInterfaceCompressionOptions.m \
     NSCursor.m \
     NSCursorRect.m \
     NSCustomImageRep.m \
@@ -103,6 +117,9 @@ SRCS = \
     NSForm.m \
     NSFormCell.m \
     NSGestureRecognizer.m \
+    NSMagnificationGestureRecognizer.m \
+    NSPressGestureRecognizer.m \
+    NSRotationGestureRecognizer.m \
     NSGlyphGenerator.m \
     NSGlyphInfo.m \
     NSGradient.m \
@@ -137,10 +154,14 @@ SRCS = \
     NSLevelIndicatorCell.m \
     NSMatrix.m \
     NSMeasurementUnit.m \
+    NSMenuItemBadge.m \
+    NSMediaLibraryBrowserController.m \
+    NSMovie.m \
     NSMenu.subproj/NSMenu.m \
     NSMenu.subproj/NSMenuItem.m \
     NSMenu.subproj/NSMenuView.m \
     NSMenu.subproj/NSMenuBarView.m \
+    NSMenuToolbarItem.m \
     NSModalSessionX.m \
     NSMutableAttributedString.m \
     NSMutableParagraphStyle.m \
@@ -151,6 +172,8 @@ SRCS = \
     NSOpenGL/NSOpenGLView.m \
     NSOpenPanel.m \
     NSOutlineView.m \
+    NSPickerTouchBarItem.m \
+    NSPDFInfo.m \
     NSPDFImageRep.m \
     NSPageLayout.m \
     NSPanGestureRecognizer.m \
@@ -159,6 +182,7 @@ SRCS = \
     NSPasteboard.m \
     NSPathCell.m \
     NSPathComponentCell.m \
+    NSPathControlItem.m \
     NSPathControl.m \
     NSPoofAnimation.m \
     NSPopover.m \
@@ -173,6 +197,7 @@ SRCS = \
     NSPrintPanel.m \
     NSPrintProgressPanelController.m \
     NSPrinter.m \
+    NSPressureConfiguration.m \
     NSProgressIndicator.m \
     NSResponder.m \
     NSRuleEditor.m \
@@ -193,11 +218,15 @@ SRCS = \
     NSSegmentedControl/NSSegmentedControl.m \
     NSShadow.m \
     NSSharingService.m \
+    NSSharingServicePickerToolbarItem.m \
     NSSheetContext.m \
+    NSSliderAccessory.m \
+    NSSliderAccessoryBehavior.m \
     NSSlider.m \
     NSSliderCell.m \
     NSSound.m \
     NSSpeechSynthesizer.m \
+    NSSpeechRecognizer.m \
     NSSpellChecker.m \
     NSSpellCheckerTagData.m \
     NSSpellingViewController.m \
@@ -207,28 +236,48 @@ SRCS = \
     NSStackView.m \
     NSStatusBar.m \
     NSStatusItem.m \
+    NSStepperTouchBarItem.m \
     NSStepper.m \
     NSStepperCell.m \
     NSStoryboard.m \
     NSStringDrawer.m \
+    NSStringDrawingContext.m \
     NSStringDrawing.m \
     NSSwitch.m \
     NSSystemInfoPanel/NSSystemInfoPanel.m \
+    NSPageController.m \
     NSTabView.m \
     NSTabViewItem.m \
+    NSTabViewController.m \
     NSTableCellView.m \
     NSTableColumn.m \
     NSTableCornerView.m \
     NSTableRowView.m \
     NSTableHeaderCell.m \
     NSTableHeaderView.m \
+    NSTableViewRowAction.m \
     NSTableView.m \
     NSText.m \
+    NSTextElement.m \
+    NSTextContentManager.m \
+    NSTextContentStorage.m \
+    NSTextListElement.m \
+    NSTextLayoutManager.m \
+    NSTextLayoutFragment.m \
+    NSTextLineFragment.m \
+    NSTextSelectionNavigation.m \
+    NSTextViewportLayoutController.m \
+    NSTextAlternatives.m \
     NSTextAttachment.m \
+    NSTextAttachmentViewProvider.m \
     NSTextAttachmentCell.m \
     NSTextField.m \
     NSTextFieldCell.m \
+    NSTextInsertionIndicator.m \
     NSTextList.m \
+    NSTextCheckingController.m \
+    NSTextRange.m \
+    NSTextSelection.m \
     NSTextTable/NSTextBlock.m \
     NSTextTable/NSTextTable.m \
     NSTextTable/NSTextTableBlock.m \
@@ -249,6 +298,7 @@ SRCS = \
     NSTextView.subproj/NSTypesetter_concrete.m \
     NSTextView.subproj/NSUndoTextOperation.m \
     NSThemeFrame.m \
+    NSTintConfiguration.m \
     NSTitlebarAccessoryViewController.m \
     NSTokenAttachmentCell.m \
     NSTokenField.m \
@@ -280,6 +330,8 @@ SRCS = \
     RTF.subproj/NSRichTextReader.m \
     RTF.subproj/NSRichTextWriter.m \
     NSWindowAnimationContext.m \
+    NSWindowTab.m \
+    NSWindowTabGroup.m \
     NSWindowController.m \
     NSWindowScripting.m \
     NSWorkspace.m \
@@ -310,6 +362,11 @@ HEADERS = \
     CoreData_/NSPersistentDocument.h \
     CoreData_/_NSManagedProxy.h \
     NSAccessibility.h \
+    NSAccessibilityCustomRotor.h \
+    NSAccessibilityCustomRotorItemResult.h \
+    NSAccessibilityCustomRotorSearchParameters.h \
+    NSAccessibilityCustomChooserItemResult.h \
+    NSAccessibilityCustomChooserSearchPredicate.h \
     NSAccessibilityServer.h \
     NSActionCell.h \
     NSAffineTransform.h \
@@ -328,6 +385,7 @@ HEADERS = \
     NSBrowser.h \
     NSBrowserCell.h \
     NSButton.h \
+    NSButtonTouchBarItem.h \
     NSButtonCell.h \
     NSCIImageRep.h \
     NSCachedImageRep.h \
@@ -335,9 +393,13 @@ HEADERS = \
     NSCellUndoManager.h \
     NSClickGestureRecognizer.h \
     NSClipView.h \
+    NSCollectionLayoutDecorationItem.h \
     NSCollectionView/NSCollectionView.h \
+    NSCollectionViewGridLayout.h \
     NSCollectionView/NSCollectionViewItem.h \
     NSCollectionView/NSCollectionViewLayout.h \
+    NSCollectionView/NSCollectionViewTransitionLayout.h \
+    NSCollectionView/NSCollectionViewUpdateItem.h \
     NSCollectionView/NSCollectionViewFlowLayout.h \
     NSCollectionView/NSCollectionViewCompositionalLayout.h \
     NSColor.subproj/NSColor.h \
@@ -353,7 +415,9 @@ HEADERS = \
     NSColorPicker.subproj/NSColorPickerWheel.h \
     NSColorPicker.subproj/NSColorPickerWheelView.h \
     NSColorSpace.h \
+    NSColorSampler.h \
     NSColorWell.h \
+    NSComboButton.h \
     NSComboBox.h \
     NSComboBoxCell.h \
     NSComboBoxView.h \
@@ -404,6 +468,9 @@ HEADERS = \
     NSForm.h \
     NSFormCell.h \
     NSGestureRecognizer.h \
+    NSMagnificationGestureRecognizer.h \
+    NSPressGestureRecognizer.h \
+    NSRotationGestureRecognizer.h \
     NSGlyphGenerator.h \
     NSGlyphInfo.h \
     NSGradient.h \
@@ -437,8 +504,12 @@ HEADERS = \
     NSMatrix.h \
     NSLevelIndicatorCell.h \
     NSMeasurementUnit.h \
+    NSMenuItemBadge.h \
+    NSMediaLibraryBrowserController.h \
+    NSMovie.h \
     NSMenu.subproj/NSMenu.h \
     NSMenu.subproj/NSMenuItem.h \
+    NSMenuToolbarItem.h \
     NSModalSessionX.h \
     NSMutableAttributedString.h \
     NSMutableParagraphStyle.h \
@@ -450,6 +521,8 @@ HEADERS = \
     NSOpenGL/NSOpenGLView.h \
     NSOpenPanel.h \
     NSOutlineView.h \
+    NSPickerTouchBarItem.h \
+    NSPDFInfo.h \
     NSPDFImageRep.h \
     NSPageLayout.h \
     NSPanGestureRecognizer.h \
@@ -458,6 +531,7 @@ HEADERS = \
     NSPasteboard.h \
     NSPathCell.h \
     NSPathComponentCell.h \
+    NSPathControlItem.h \
     NSPathControl.h \
     NSPoofAnimation.h \
     NSPopover.h \
@@ -472,6 +546,7 @@ HEADERS = \
     NSPrintOperation.h \
     NSPrintPanel.h \
     NSPrintProgressPanelController.h \
+    NSPressureConfiguration.h \
     NSProgressIndicator.h \
     NSResponder.h \
     NSRuleEditor.h \
@@ -492,11 +567,15 @@ HEADERS = \
     NSSegmentedControl/NSSegmentedControl.h \
     NSShadow.h \
     NSSharingService.h \
+    NSSharingServicePickerToolbarItem.h \
     NSSheetContext.h \
+    NSSliderAccessory.h \
+    NSSliderAccessoryBehavior.h \
     NSSlider.h \
     NSSliderCell.h \
     NSSound.h \
     NSSpeechSynthesizer.h \
+    NSSpeechRecognizer.h \
     NSSpellChecker.h \
     NSSpellCheckerTagData.h \
     NSSpellProtocol.h \
@@ -508,28 +587,50 @@ HEADERS = \
     NSStatusBar.h \
     NSStatusItem.h \
     NSStatusItem+Private.h \
+    NSStepperTouchBarItem.h \
     NSStepper.h \
     NSStepperCell.h \
     NSStoryboard.h \
     NSStringDrawer.h \
+    NSStringDrawingContext.h \
     NSStringDrawing.h \
     NSSwitch.h \
     NSSystemInfoPanel/NSSystemInfoPanel.h \
+    NSPageController.h \
     NSTabView.h \
     NSTabViewItem.h \
+    NSTabViewController.h \
     NSTableCellView.h \
     NSTableColumn.h \
     NSTableCornerView.h \
     NSTableRowView.h \
     NSTableHeaderCell.h \
     NSTableHeaderView.h \
+    NSTableViewRowAction.h \
     NSTableView.h \
     NSText.h \
+    NSTextAlignmentSupport.h \
+    NSTextElement.h \
+    NSTextParagraph.h \
+    NSTextContentManager.h \
+    NSTextContentStorage.h \
+    NSTextListElement.h \
+    NSTextLayoutManager.h \
+    NSTextLayoutFragment.h \
+    NSTextLineFragment.h \
+    NSTextSelectionNavigation.h \
+    NSTextViewportLayoutController.h \
+    NSTextAlternatives.h \
     NSTextAttachment.h \
+    NSTextAttachmentViewProvider.h \
     NSTextAttachmentCell.h \
     NSTextField.h \
     NSTextFieldCell.h \
+    NSTextInsertionIndicator.h \
     NSTextList.h \
+    NSTextCheckingController.h \
+    NSTextRange.h \
+    NSTextSelection.h \
     NSTextTable/NSTextBlock.h \
     NSTextTable/NSTextTable.h \
     NSTextTable/NSTextTableBlock.h \
@@ -551,6 +652,7 @@ HEADERS = \
     NSTextView.subproj/NSTypesetter_concrete.h \
     NSTextView.subproj/NSUndoTextOperation.h \
     NSThemeFrame.h \
+    NSTintConfiguration.h \
     NSTitlebarAccessoryViewController.h \
     NSTokenAttachmentCell.h \
     NSTokenField.h \
@@ -568,6 +670,7 @@ HEADERS = \
     NSToolbar.subproj/NSTrackingSeparatorToolbarItem.h \
     NSTrackingArea.h \
     NSTreeNode.h \
+    NSUserInterfaceCompressionOptions.h \
     NSUserInterfaceValidation.h \
     NSView.h \
     NSView+AutoLayout.h \
@@ -584,6 +687,8 @@ HEADERS = \
     NSWindowAnimationContext.h \
     RTF.subproj/NSRichTextReader.h \
     RTF.subproj/NSRichTextWriter.h \
+    NSWindowTab.h \
+    NSWindowTabGroup.h \
     NSWindowController.h \
     NSWindowScripting.h \
     NSWorkspace.h \
@@ -606,7 +711,8 @@ HEADERS = \
     nib.subproj/NSNibOutletConnector.h \
     nib.subproj/NSWindowTemplate.h
 
-RESOURCES = Info.plist en.lproj de.lproj fr.lproj \
+RESOURCES_DIRS = en.lproj de.lproj fr.lproj
+RESOURCES_FILES = Info.plist \
 	NSToolbar.subproj/NSToolbarPrintItem.tiff \
 	NSToolbar.subproj/NSToolbarOverflowArrow.tiff \
 	NSToolbar.subproj/NSToolbarShowFontsItem.tiff \

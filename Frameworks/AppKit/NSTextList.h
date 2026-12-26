@@ -7,20 +7,31 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSObject.h>
 
+typedef NSUInteger NSTextListOptions;
 enum {
     NSTextListPrependEnclosingMarker = 0x01
 };
 
-@interface NSTextList : NSObject {
+@interface NSTextList : NSObject <NSCopying, NSSecureCoding> {
     NSString *_markerFormat;
-    unsigned _options;
+    NSTextListOptions _options;
+    NSInteger _startingItemNumber;
 }
 
-- initWithMarkerFormat:(NSString *)format options:(unsigned)options;
+- initWithMarkerFormat:(NSString *)format options:(NSTextListOptions)options;
+- initWithMarkerFormat:(NSString *)format
+                options:(NSTextListOptions)options
+     startingItemNumber:(NSInteger)startingItemNumber;
+- initWithCoder:(NSCoder *)coder;
+- (void)encodeWithCoder:(NSCoder *)coder;
 
 - (NSString *)markerFormat;
-- (unsigned)listOptions;
+- (NSTextListOptions)options;
+- (NSTextListOptions)listOptions;
+- (NSInteger)startingItemNumber;
+- (void)setStartingItemNumber:(NSInteger)startingItemNumber;
+- (BOOL)isOrdered;
 
-- (NSString *)markerForItemNumber:(int)index;
+- (NSString *)markerForItemNumber:(NSInteger)index;
 
 @end

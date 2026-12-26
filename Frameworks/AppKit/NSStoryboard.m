@@ -176,10 +176,9 @@ APPKIT_EXPORT
                                         destination:destination] autorelease];
         }
     }
-    return [NSStoryboardSegue segueWithIdentifier:_identifier
-                                           source:source
-                                      destination:destination
-                                   performHandler:nil];
+    return [[[NSStoryboardSegue alloc] initWithIdentifier:_identifier
+                                                   source:source
+                                              destination:destination] autorelease];
 }
 
 - (void)_performWithSource:(id)source sender:(id)sender {
@@ -566,10 +565,15 @@ APPKIT_EXPORT
                              source:(id)sourceController
                         destination:(id)destinationController
                      performHandler:(void (^)(void))performHandler {
+    if (performHandler == nil) {
+        [NSException raise:NSInternalInconsistencyException
+                    format:@"Invalid parameter not satisfying: %s",
+                           "performHandler != NULL"];
+    }
     NSStoryboardSegue *s = [[[self alloc] initWithIdentifier:identifier
                                                       source:sourceController
                                                  destination:destinationController] autorelease];
-    if (s && performHandler) {
+    if (s) {
         s->_performHandler = [performHandler copy];
     }
     return s;
@@ -578,6 +582,16 @@ APPKIT_EXPORT
 - (instancetype)initWithIdentifier:(NSStoryboardSegueIdentifier)identifier
                             source:(id)sourceController
                        destination:(id)destinationController {
+    if (sourceController == nil) {
+        [NSException raise:NSInternalInconsistencyException
+                    format:@"Invalid parameter not satisfying: %s",
+                           "sourceController"];
+    }
+    if (destinationController == nil) {
+        [NSException raise:NSInternalInconsistencyException
+                    format:@"Invalid parameter not satisfying: %s",
+                           "destinationController"];
+    }
     self = [super init];
     if (!self) return nil;
     _identifier = [identifier copy];
@@ -591,6 +605,7 @@ APPKIT_EXPORT
     [_sourceController release];
     [_destinationController release];
     [_performHandler release];
+    [_prepareHandler release];
     [super dealloc];
 }
 
@@ -598,17 +613,32 @@ APPKIT_EXPORT
 - (id)sourceController { return _sourceController; }
 - (id)destinationController { return _destinationController; }
 
+- (void (^)(void))performHandler { return _performHandler; }
+- (void)setPerformHandler:(void (^)(void))handler {
+    if (_performHandler == handler)
+        return;
+    [_performHandler release];
+    _performHandler = [handler copy];
+}
+
+- (void (^)(void))prepareHandler { return _prepareHandler; }
+- (void)setPrepareHandler:(void (^)(void))handler {
+    if (_prepareHandler == handler)
+        return;
+    [_prepareHandler release];
+    _prepareHandler = [handler copy];
+}
+
 - (void)perform {
     if (_performHandler) {
         _performHandler();
         return;
     }
-    if ([_sourceController isKindOfClass:[NSWindowController class]] &&
-        [_destinationController isKindOfClass:[NSViewController class]]) {
-        [(NSWindowController *)_sourceController setContentViewController:(NSViewController *)_destinationController];
-    } else if ([_destinationController isKindOfClass:[NSWindowController class]]) {
-        [(NSWindowController *)_destinationController showWindow:_sourceController];
-    }
+    [NSException raise:NSInternalInconsistencyException
+                format:@"Could not perform segue with identifier '%@'. "
+                       @"A segue must either have a performHandler or it "
+                       @"must override -perform.",
+                       _identifier];
 }
 
 @end

@@ -14,13 +14,16 @@
 
 @class CAMediaTimingFunction;
 
-@interface NSAnimationContext : NSObject <NSCopying> {
+@interface NSAnimationContext : NSObject {
 }
 
 + (void)beginGrouping;
 + (void)endGrouping;
 
 + (NSAnimationContext *)currentContext;
++ (void)activate;
++ (void)flush;
+- (BOOL)isActive;
 
 + (void)runAnimationGroup:(void (^)(NSAnimationContext *context))changes
         completionHandler:(void (^)(void))completionHandler;

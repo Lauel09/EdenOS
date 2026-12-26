@@ -60,6 +60,10 @@ case "$CMD" in
         echo "Track branch: commits need --build-only and the ticket's own test (AGENTS.md, Tracks)." \
             > "$T/build/gui-gate/paused"
         copy_times
+        # The checkout is a full second copy of the source; clean.sh tries again if this fails
+        if /usr/bin/python3 "$(dirname "$0")/share-source.py" "$MAIN" "$T/EdenOS"; then
+            touch "$(git -C "$T/EdenOS" rev-parse --absolute-git-dir)/source-shared"
+        fi
         echo "track: ready in $T/EdenOS"
         ;;
     times) copy_times ;;

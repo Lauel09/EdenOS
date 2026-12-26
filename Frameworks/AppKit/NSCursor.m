@@ -162,6 +162,9 @@ static NSMutableArray *_cursorStack=nil;
 +(void)initialize {
    if(self==[NSCursor class]){
     _cursorStack=[[NSMutableArray alloc] init];
+    NSCursor *arrow=[self arrowCursor];
+    if(arrow!=nil)
+     [_cursorStack addObject:arrow];
    }
 }
 
@@ -174,17 +177,42 @@ static NSMutableArray *_cursorStack=nil;
 }
 
 -initWithCoder:(NSCoder *)coder {
-   [self dealloc];
-   return [NSNull null];
+   self=[super init];
+   if(self!=nil){
+    _image=[[coder decodeObjectForKey:@"NSImage"] retain];
+    _hotSpot=[coder decodePointForKey:@"NSHotSpot"];
+    _isSetOnMouseEntered=[coder decodeBoolForKey:@"NSIsSetOnMouseEntered"];
+    _isSetOnMouseExited=[coder decodeBoolForKey:@"NSIsSetOnMouseExited"];
+    _platformCursor=NSPlatformCreateCursorImpWithImage(_image,_hotSpot);
+   }
+   return self;
 }
 
 -(void)encodeWithCoder:(NSCoder *)coder {
-   NSUnimplementedMethod();
+   [coder encodeObject:_image forKey:@"NSImage"];
+   [coder encodePoint:_hotSpot forKey:@"NSHotSpot"];
+   [coder encodeBool:_isSetOnMouseEntered forKey:@"NSIsSetOnMouseEntered"];
+   [coder encodeBool:_isSetOnMouseExited forKey:@"NSIsSetOnMouseExited"];
+}
+
++(BOOL)supportsSecureCoding {
+   return YES;
 }
 
 -initWithName:(NSString *)name {
    _platformCursor=NSPlatformCreateCursorImpWithName(name);
+   _coreCursorType=0;
+   if([name isEqualToString:NSStringFromSelector(@selector(pointingHandCursor))])
+    _coreCursorType=13;
+   else if([name isEqualToString:NSStringFromSelector(@selector(zoomInCursor))])
+    _coreCursorType=42;
+   else if([name isEqualToString:NSStringFromSelector(@selector(zoomOutCursor))])
+    _coreCursorType=43;
    return self;
+}
+
+-(NSInteger)_coreCursorType {
+   return _coreCursorType;
 }
 
 +(NSCursor *)arrowCursor {
@@ -340,6 +368,24 @@ static NSMutableArray *_cursorStack=nil;
    return shared;
 }
 
++(NSCursor *)zoomInCursor {
+   static NSCursor *shared=nil;
+
+   if(shared==nil)
+    shared=[[self alloc] initWithName:NSStringFromSelector(_cmd)];
+
+   return shared;
+}
+
++(NSCursor *)zoomOutCursor {
+   static NSCursor *shared=nil;
+
+   if(shared==nil)
+    shared=[[self alloc] initWithName:NSStringFromSelector(_cmd)];
+
+   return shared;
+}
+
 +(void)hide {
    [[NSDisplay currentDisplay] hideCursor];
 }
@@ -402,11 +448,11 @@ static NSMutableArray *_cursorStack=nil;
 }
 
 -(void)mouseEntered:(NSEvent *)event {
-   NSUnimplementedMethod();
+   (void)event;
 }
 
 -(void)mouseExited:(NSEvent *)event {
-   NSUnimplementedMethod();
+   (void)event;
 }
 
 -(void)pop {
@@ -427,7 +473,7 @@ static NSMutableArray *_cursorStack=nil;
 }
 
 +(void)pop {
-   if([_cursorStack count]<2)
+   if([_cursorStack count]<=2)
     return;
 
    [_cursorStack removeLastObject];

@@ -857,19 +857,39 @@ static inline int ca_window_should_force_opaque(int opaque, int has_backdrop) {
     return (opaque != 0 && !has_backdrop) ? 1 : 0;
 }
 
+static inline uint32_t ca_div255_u32(uint32_t t) {
+    return (t + 1u + (t >> 8)) >> 8;
+}
+
+#if defined(__aarch64__)
+static inline uint16x8_t ca_div255_u16_neon(uint16x8_t t) {
+    return vshrq_n_u16(vaddq_u16(t, vaddq_u16(vdupq_n_u16(1u), vshrq_n_u16(t, 8))), 8);
+}
+#endif
+
+static inline uint32_t ca_opacity_88(float opacity) {
+    if (!(opacity > 0.0f))
+        return 0u;
+    if (opacity >= 1.0f)
+        return 256u;
+    return (uint32_t)lroundf(opacity * 256.0f);
+}
+
 static inline uint32_t ca_composite_surface_pixel_bgra(uint32_t dst, uint32_t spx, int force_opaque,
-                                                       uint32_t eff_alpha_u8) {
-    if (eff_alpha_u8 == 0u)
+                                                       uint32_t op88) {
+    if (op88 == 0u)
         return dst;
+    if (op88 > 256u)
+        op88 = 256u;
     uint32_t sb = spx & 0xffu;
     uint32_t sg = (spx >> 8) & 0xffu;
     uint32_t sr = (spx >> 16) & 0xffu;
     uint32_t sa = force_opaque ? 255u : ((spx >> 24) & 0xffu);
-    if (eff_alpha_u8 < 255u) {
-        sb = (sb * eff_alpha_u8 + 127u) / 255u;
-        sg = (sg * eff_alpha_u8 + 127u) / 255u;
-        sr = (sr * eff_alpha_u8 + 127u) / 255u;
-        sa = (sa * eff_alpha_u8 + 127u) / 255u;
+    if (op88 < 256u) {
+        sb = (sb * op88) >> 8;
+        sg = (sg * op88) >> 8;
+        sr = (sr * op88) >> 8;
+        sa = (sa * op88) >> 8;
     }
     if (sa == 0u)
         return dst;
@@ -878,10 +898,10 @@ static inline uint32_t ca_composite_surface_pixel_bgra(uint32_t dst, uint32_t sp
     uint32_t db = dst & 0xffu;
     uint32_t dg = (dst >> 8) & 0xffu;
     uint32_t dr = (dst >> 16) & 0xffu;
-    uint32_t ia = 255u - sa;
-    uint32_t rb = sb + (db * ia + 127u) / 255u;
-    uint32_t rg = sg + (dg * ia + 127u) / 255u;
-    uint32_t rr = sr + (dr * ia + 127u) / 255u;
+    uint32_t inv = 255u - sa;
+    uint32_t rb = sb + ca_div255_u32(db * inv);
+    uint32_t rg = sg + ca_div255_u32(dg * inv);
+    uint32_t rr = sr + ca_div255_u32(dr * inv);
     if (rb > 255u)
         rb = 255u;
     if (rg > 255u)
@@ -993,22 +1013,20 @@ static inline int ca_rect_subtract(ca_dirty_rect_t a, ca_dirty_rect_t b, ca_dirt
     return n;
 }
 
-/* P1-LIVE-67 Slice 3: Vectorized premultiplied BGRA SrcOver span blitter.
- * Matches ca_composite_surface_pixel_bgra(dst, spx, 0, op_u8) bit-for-bit
- * using ARM64 NEON on aarch64 and portable 64-bit SWAR (zero AVX) on x86_64.
- * Fast-skips 4-pixel fully transparent chunks and fast-copies opaque chunks. */
 static inline void ca_blend_span_bgra(uint32_t *dst, const uint32_t *src, int32_t n,
-                                      uint32_t op_u8) {
-    if (dst == NULL || src == NULL || n <= 0 || op_u8 == 0u)
+                                      uint32_t op88) {
+    if (dst == NULL || src == NULL || n <= 0 || op88 == 0u)
         return;
+    if (op88 > 256u)
+        op88 = 256u;
     int32_t i = 0;
 #if defined(__aarch64__)
     static const uint8_t k_alpha_idx[16] = {3, 3, 3, 3, 7, 7, 7, 7, 11, 11, 11, 11, 15, 15, 15, 15};
     const uint8x16_t alpha_tbl = vld1q_u8(k_alpha_idx);
     const uint8x16_t v255 = vdupq_n_u8(255u);
-    const uint16x8_t v128 = vdupq_n_u16(128u);
+    const uint16x8_t v1 = vdupq_n_u16(1u);
     const uint32x4_t alpha_mask = vdupq_n_u32(0xff000000u);
-    const uint16x8_t vop = vdupq_n_u16((uint16_t)(op_u8 > 255u ? 255u : op_u8));
+    const uint16_t op_u16 = (uint16_t)op88;
     for (; i + 4 <= n; i += 4) {
         uint32_t s0 = src[i];
         uint32_t s1 = src[i + 1];
@@ -1016,25 +1034,23 @@ static inline void ca_blend_span_bgra(uint32_t *dst, const uint32_t *src, int32_
         uint32_t s3 = src[i + 3];
         if (((s0 | s1 | s2 | s3) & 0xff000000u) == 0u)
             continue;
-        if (op_u8 >= 255u && ((s0 & s1 & s2 & s3) & 0xff000000u) == 0xff000000u) {
+        if (op88 >= 256u && ((s0 & s1 & s2 & s3) & 0xff000000u) == 0xff000000u) {
             vst1q_u32(dst + i, vld1q_u32(src + i));
             continue;
         }
         uint8x16_t sv = vld1q_u8((const uint8_t *)(src + i));
-        if (op_u8 < 255u) {
-            uint16x8_t slo = vmlaq_u16(v128, vmovl_u8(vget_low_u8(sv)), vop);
-            uint16x8_t shi = vmlaq_u16(v128, vmovl_u8(vget_high_u8(sv)), vop);
-            slo = vshrq_n_u16(vaddq_u16(slo, vshrq_n_u16(slo, 8)), 8);
-            shi = vshrq_n_u16(vaddq_u16(shi, vshrq_n_u16(shi, 8)), 8);
+        if (op88 < 256u) {
+            uint16x8_t slo = vshrq_n_u16(vmulq_n_u16(vmovl_u8(vget_low_u8(sv)), op_u16), 8);
+            uint16x8_t shi = vshrq_n_u16(vmulq_n_u16(vmovl_u8(vget_high_u8(sv)), op_u16), 8);
             sv = vcombine_u8(vmovn_u16(slo), vmovn_u16(shi));
         }
         uint8x16_t sa = vqtbl1q_u8(sv, alpha_tbl);
         uint8x16_t ia = vsubq_u8(v255, sa);
         uint8x16_t dv = vld1q_u8((const uint8_t *)(dst + i));
-        uint16x8_t dlo = vaddq_u16(vmull_u8(vget_low_u8(dv), vget_low_u8(ia)), v128);
-        uint16x8_t dhi = vaddq_u16(vmull_u8(vget_high_u8(dv), vget_high_u8(ia)), v128);
-        dlo = vshrq_n_u16(vaddq_u16(dlo, vshrq_n_u16(dlo, 8)), 8);
-        dhi = vshrq_n_u16(vaddq_u16(dhi, vshrq_n_u16(dhi, 8)), 8);
+        uint16x8_t dlo = vmull_u8(vget_low_u8(dv), vget_low_u8(ia));
+        uint16x8_t dhi = vmull_u8(vget_high_u8(dv), vget_high_u8(ia));
+        dlo = vshrq_n_u16(vaddq_u16(dlo, vaddq_u16(v1, vshrq_n_u16(dlo, 8))), 8);
+        dhi = vshrq_n_u16(vaddq_u16(dhi, vaddq_u16(v1, vshrq_n_u16(dhi, 8))), 8);
         uint8x16_t dscaled = vcombine_u8(vmovn_u16(dlo), vmovn_u16(dhi));
         uint8x16_t out = vqaddq_u8(sv, dscaled);
         out = vreinterpretq_u8_u32(vorrq_u32(vreinterpretq_u32_u8(out), alpha_mask));
@@ -1050,7 +1066,7 @@ static inline void ca_blend_span_bgra(uint32_t *dst, const uint32_t *src, int32_
         uint32_t s3 = src[i + 3];
         if (((s0 | s1 | s2 | s3) & 0xff000000u) == 0u)
             continue;
-        if (op_u8 >= 255u && ((s0 & s1 & s2 & s3) & 0xff000000u) == 0xff000000u) {
+        if (op88 >= 256u && ((s0 & s1 & s2 & s3) & 0xff000000u) == 0xff000000u) {
             dst[i] = s0;
             dst[i + 1] = s1;
             dst[i + 2] = s2;
@@ -1061,48 +1077,40 @@ static inline void ca_blend_span_bgra(uint32_t *dst, const uint32_t *src, int32_
             uint32_t spx = src[i + k];
             if ((spx & 0xff000000u) == 0u)
                 continue;
-            if (op_u8 >= 255u && (spx & 0xff000000u) == 0xff000000u) {
+            if (op88 >= 256u && (spx & 0xff000000u) == 0xff000000u) {
                 dst[i + k] = spx;
                 continue;
             }
-            uint32_t sa_c = (spx >> 24) & 0xffu;
-            uint32_t rb_s = spx & 0x00ff00ffu;
-            uint32_t g_s = (spx >> 8) & 0xffu;
-            if (op_u8 < 255u) {
-                uint32_t t_rb = rb_s * op_u8 + 0x00800080u;
-                rb_s = ((t_rb + ((t_rb >> 8) & 0x00ff00ffu)) >> 8) & 0x00ff00ffu;
-                uint32_t t_g = g_s * op_u8 + 128u;
-                g_s = (t_g + (t_g >> 8)) >> 8;
-                uint32_t t_a = sa_c * op_u8 + 128u;
-                sa_c = (t_a + (t_a >> 8)) >> 8;
-                if (sa_c == 0u)
-                    continue;
-            }
-            if (sa_c >= 255u) {
-                dst[i + k] = 0xff000000u | rb_s | (g_s << 8);
-                continue;
-            }
-            uint32_t d = dst[i + k];
-            uint32_t ia_c = 255u - sa_c;
-            uint32_t t_drb = (d & 0x00ff00ffu) * ia_c + 0x00800080u;
-            uint32_t drb = ((t_drb + ((t_drb >> 8) & 0x00ff00ffu)) >> 8) & 0x00ff00ffu;
-            uint32_t t_dg = ((d >> 8) & 0xffu) * ia_c + 128u;
-            uint32_t dg = (t_dg + (t_dg >> 8)) >> 8;
-            uint32_t ob = (rb_s & 0xffu) + (drb & 0xffu);
-            uint32_t or_ = (rb_s >> 16) + (drb >> 16);
-            uint32_t og = g_s + dg;
-            if (ob > 255u)
-                ob = 255u;
-            if (og > 255u)
-                og = 255u;
-            if (or_ > 255u)
-                or_ = 255u;
-            dst[i + k] = 0xff000000u | (or_ << 16) | (og << 8) | ob;
+            dst[i + k] = ca_composite_surface_pixel_bgra(dst[i + k], spx, 0, op88);
         }
     }
 #endif
     for (; i < n; i++) {
-        dst[i] = ca_composite_surface_pixel_bgra(dst[i], src[i], 0, op_u8);
+        dst[i] = ca_composite_surface_pixel_bgra(dst[i], src[i], 0, op88);
+    }
+}
+
+static inline void ca_blend_2layer_span_bgra(uint32_t *dst, const uint32_t *src_bottom,
+                                             const uint32_t *src_top, int32_t n,
+                                             uint32_t op_bottom88, uint32_t op_top88) {
+    if (dst == NULL || src_bottom == NULL || src_top == NULL || n <= 0)
+        return;
+    for (int32_t i = 0; i < n; i++) {
+        uint32_t px = ca_composite_surface_pixel_bgra(dst[i], src_bottom[i], 0, op_bottom88);
+        dst[i] = ca_composite_surface_pixel_bgra(px, src_top[i], 0, op_top88);
+    }
+}
+
+static inline void ca_blend_3layer_span_bgra(uint32_t *dst, const uint32_t *src_bottom,
+                                             const uint32_t *src_mid, const uint32_t *src_top,
+                                             int32_t n, uint32_t op_bottom88, uint32_t op_mid88,
+                                             uint32_t op_top88) {
+    if (dst == NULL || src_bottom == NULL || src_mid == NULL || src_top == NULL || n <= 0)
+        return;
+    for (int32_t i = 0; i < n; i++) {
+        uint32_t px = ca_composite_surface_pixel_bgra(dst[i], src_bottom[i], 0, op_bottom88);
+        px = ca_composite_surface_pixel_bgra(px, src_mid[i], 0, op_mid88);
+        dst[i] = ca_composite_surface_pixel_bgra(px, src_top[i], 0, op_top88);
     }
 }
 
@@ -1137,28 +1145,21 @@ static inline void ca_blend_solid_span_bgra(uint32_t *dst, int32_t n, uint8_t sr
     uint32_t ia = 255u - (uint32_t)sa;
 #if defined(__aarch64__)
     const uint8x16_t sv = vreinterpretq_u8_u32(vdupq_n_u32(spx));
-    const uint8x8_t via = vdup_n_u8((uint8_t)ia);
-    const uint16x8_t v128 = vdupq_n_u16(128u);
+    const uint8x16_t vov = vdupq_n_u8((uint8_t)ia);
     for (; i + 4 <= n; i += 4) {
         uint8x16_t dv = vld1q_u8((const uint8_t *)(dst + i));
-        uint16x8_t dlo = vaddq_u16(vmull_u8(vget_low_u8(dv), via), v128);
-        uint16x8_t dhi = vaddq_u16(vmull_u8(vget_high_u8(dv), via), v128);
-        dlo = vshrq_n_u16(vaddq_u16(dlo, vshrq_n_u16(dlo, 8)), 8);
-        dhi = vshrq_n_u16(vaddq_u16(dhi, vshrq_n_u16(dhi, 8)), 8);
+        uint16x8_t dlo = ca_div255_u16_neon(vmull_u8(vget_low_u8(dv), vget_low_u8(vov)));
+        uint16x8_t dhi = ca_div255_u16_neon(vmull_u8(vget_high_u8(dv), vget_high_u8(vov)));
         uint8x16_t dscaled = vcombine_u8(vmovn_u16(dlo), vmovn_u16(dhi));
         vst1q_u8((uint8_t *)(dst + i), vqaddq_u8(sv, dscaled));
     }
 #endif
     for (; i < n; i++) {
         uint32_t d = dst[i];
-        uint32_t t_rb = (d & 0x00ff00ffu) * ia + 0x00800080u;
-        uint32_t drb = ((t_rb + ((t_rb >> 8) & 0x00ff00ffu)) >> 8) & 0x00ff00ffu;
-        uint32_t t_ga = ((d >> 8) & 0x00ff00ffu) * ia + 0x00800080u;
-        uint32_t dga = ((t_ga + ((t_ga >> 8) & 0x00ff00ffu)) >> 8) & 0x00ff00ffu;
-        uint32_t ob = (uint32_t)sb + (drb & 0xffu);
-        uint32_t or_ = (uint32_t)sr + (drb >> 16);
-        uint32_t og = (uint32_t)sg + (dga & 0xffu);
-        uint32_t oa = (uint32_t)sa + (dga >> 16);
+        uint32_t ob = (uint32_t)sb + ca_div255_u32((d & 0xffu) * ia);
+        uint32_t og = (uint32_t)sg + ca_div255_u32(((d >> 8) & 0xffu) * ia);
+        uint32_t or_ = (uint32_t)sr + ca_div255_u32(((d >> 16) & 0xffu) * ia);
+        uint32_t oa = (uint32_t)sa + ca_div255_u32(((d >> 24) & 0xffu) * ia);
         if (ob > 255u)
             ob = 255u;
         if (og > 255u)
@@ -1291,8 +1292,6 @@ static inline float ca_clampf(float v, float lo, float hi) {
     return (v < lo) ? lo : ((v > hi) ? hi : v);
 }
 
-/* P1-LIVE-67 Slice 4: Vectorized black-alpha darken span (NEON on arm64, SWAR on amd64).
- * Bit-exact to (((c * (255 - sa) + 128) * 257) >> 16) with alpha forced to 255. */
 static inline void ca_darken_span_bgra(uint32_t *dst, int32_t n, uint32_t sa) {
     if (dst == NULL || n <= 0 || sa == 0u)
         return;
@@ -1310,15 +1309,12 @@ static inline void ca_darken_span_bgra(uint32_t *dst, int32_t n, uint32_t sa) {
     uint32_t inv = 255u - sa;
     int32_t i = 0;
 #if defined(__aarch64__)
-    const uint8x8_t vinv = vdup_n_u8((uint8_t)inv);
-    const uint16x8_t v128 = vdupq_n_u16(128u);
+    const uint8x16_t vinv = vdupq_n_u8((uint8_t)inv);
     const uint32x4_t alpha_mask = vdupq_n_u32(0xff000000u);
     for (; i + 4 <= n; i += 4) {
         uint8x16_t dv = vld1q_u8((const uint8_t *)(dst + i));
-        uint16x8_t dlo = vaddq_u16(vmull_u8(vget_low_u8(dv), vinv), v128);
-        uint16x8_t dhi = vaddq_u16(vmull_u8(vget_high_u8(dv), vinv), v128);
-        dlo = vshrq_n_u16(vaddq_u16(dlo, vshrq_n_u16(dlo, 8)), 8);
-        dhi = vshrq_n_u16(vaddq_u16(dhi, vshrq_n_u16(dhi, 8)), 8);
+        uint16x8_t dlo = ca_div255_u16_neon(vmull_u8(vget_low_u8(dv), vget_low_u8(vinv)));
+        uint16x8_t dhi = ca_div255_u16_neon(vmull_u8(vget_high_u8(dv), vget_high_u8(vinv)));
         uint8x16_t out = vcombine_u8(vmovn_u16(dlo), vmovn_u16(dhi));
         out = vreinterpretq_u8_u32(vorrq_u32(vreinterpretq_u32_u8(out), alpha_mask));
         vst1q_u8((uint8_t *)(dst + i), out);
@@ -1326,23 +1322,19 @@ static inline void ca_darken_span_bgra(uint32_t *dst, int32_t n, uint32_t sa) {
 #endif
     for (; i < n; i++) {
         uint32_t d = dst[i];
-        uint32_t t_rb = (d & 0x00ff00ffu) * inv + 0x00800080u;
-        uint32_t rb = ((t_rb + ((t_rb >> 8) & 0x00ff00ffu)) >> 8) & 0x00ff00ffu;
-        uint32_t t_g = ((d >> 8) & 0xffu) * inv + 128u;
-        uint32_t g = (t_g + (t_g >> 8)) >> 8;
-        dst[i] = 0xff000000u | rb | (g << 8);
+        uint32_t rb = ca_div255_u32((d & 0xffu) * inv);
+        uint32_t g = ca_div255_u32(((d >> 8) & 0xffu) * inv);
+        uint32_t r = ca_div255_u32(((d >> 16) & 0xffu) * inv);
+        dst[i] = 0xff000000u | (r << 16) | (g << 8) | rb;
     }
 }
 
-/* P1-LIVE-67 Slice 4: Vectorized per-pixel-alpha darken span (for vertical shadow strips).
- * Bit-exact to ca_darken_span_bgra for each pixel's sa_buf[i]. */
 static inline void ca_darken_span_lut_bgra(uint32_t *dst, const uint8_t *sa_buf, int32_t n) {
     if (dst == NULL || sa_buf == NULL || n <= 0)
         return;
     int32_t i = 0;
 #if defined(__aarch64__)
     const uint8x16_t v255 = vdupq_n_u8(255u);
-    const uint16x8_t v128 = vdupq_n_u16(128u);
     const uint32x4_t alpha_mask = vdupq_n_u32(0xff000000u);
     for (; i + 4 <= n; i += 4) {
         uint32_t a0 = sa_buf[i];
@@ -1358,14 +1350,11 @@ static inline void ca_darken_span_lut_bgra(uint32_t *dst, const uint8_t *sa_buf,
         uint8x16_t sav = vld1q_u8(sa_arr);
         uint8x16_t inv = vsubq_u8(v255, sav);
         uint8x16_t dv = vld1q_u8((const uint8_t *)(dst + i));
-        uint16x8_t dlo = vaddq_u16(vmull_u8(vget_low_u8(dv), vget_low_u8(inv)), v128);
-        uint16x8_t dhi = vaddq_u16(vmull_u8(vget_high_u8(dv), vget_high_u8(inv)), v128);
-        dlo = vshrq_n_u16(vaddq_u16(dlo, vshrq_n_u16(dlo, 8)), 8);
-        dhi = vshrq_n_u16(vaddq_u16(dhi, vshrq_n_u16(dhi, 8)), 8);
+        uint16x8_t dlo = ca_div255_u16_neon(vmull_u8(vget_low_u8(dv), vget_low_u8(inv)));
+        uint16x8_t dhi = ca_div255_u16_neon(vmull_u8(vget_high_u8(dv), vget_high_u8(inv)));
         uint8x16_t out = vcombine_u8(vmovn_u16(dlo), vmovn_u16(dhi));
         out = vreinterpretq_u8_u32(vorrq_u32(vreinterpretq_u32_u8(out), alpha_mask));
-        uint8x16_t zero_mask = vceqzq_u8(sav);
-        out = vbslq_u8(zero_mask, dv, out);
+        out = vbslq_u8(vceqzq_u8(sav), dv, out);
         vst1q_u8((uint8_t *)(dst + i), out);
     }
 #endif
@@ -1375,16 +1364,13 @@ static inline void ca_darken_span_lut_bgra(uint32_t *dst, const uint8_t *sa_buf,
             continue;
         uint32_t inv = 255u - sa;
         uint32_t d = dst[i];
-        uint32_t t_rb = (d & 0x00ff00ffu) * inv + 0x00800080u;
-        uint32_t rb = ((t_rb + ((t_rb >> 8) & 0x00ff00ffu)) >> 8) & 0x00ff00ffu;
-        uint32_t t_g = ((d >> 8) & 0xffu) * inv + 128u;
-        uint32_t g = (t_g + (t_g >> 8)) >> 8;
-        dst[i] = 0xff000000u | rb | (g << 8);
+        uint32_t rb = ca_div255_u32((d & 0xffu) * inv);
+        uint32_t g = ca_div255_u32(((d >> 8) & 0xffu) * inv);
+        uint32_t r = ca_div255_u32(((d >> 16) & 0xffu) * inv);
+        dst[i] = 0xff000000u | (r << 16) | (g << 8) | rb;
     }
 }
 
-/* P1-LIVE-67 Slice 4: Vectorized straight-alpha solid-color over opaque BGRA span.
- * Bit-exact to SLBackdropBlur.c blend_straight_over_bgra(dst, sr, sg, sb, sa). */
 static inline void ca_blend_straight_solid_span_bgra(uint32_t *dst, int32_t n, uint32_t sr,
                                                      uint32_t sg, uint32_t sb, uint32_t sa) {
     if (dst == NULL || n <= 0 || sa == 0u)
@@ -1402,35 +1388,37 @@ static inline void ca_blend_straight_solid_span_bgra(uint32_t *dst, int32_t n, u
         return;
     }
     uint32_t inv = 255u - sa;
-    uint32_t b_bias = (sb & 0xffu) * sa + 128u;
-    uint32_t g_bias = (sg & 0xffu) * sa + 128u;
-    uint32_t r_bias = (sr & 0xffu) * sa + 128u;
+    uint32_t pb = ca_div255_u32((sb & 0xffu) * sa);
+    uint32_t pg = ca_div255_u32((sg & 0xffu) * sa);
+    uint32_t pr = ca_div255_u32((sr & 0xffu) * sa);
     int32_t i = 0;
 #if defined(__aarch64__)
-    const uint16_t bias_arr[8] = {(uint16_t)b_bias, (uint16_t)g_bias, (uint16_t)r_bias, 0u,
-                                  (uint16_t)b_bias, (uint16_t)g_bias, (uint16_t)r_bias, 0u};
-    const uint16x8_t vbias = vld1q_u16(bias_arr);
-    const uint8x8_t vinv = vdup_n_u8((uint8_t)inv);
+    const uint32_t solid = 0xff000000u | (pr << 16) | (pg << 8) | pb;
+    const uint8x16_t vs = vreinterpretq_u8_u32(vdupq_n_u32(solid));
+    const uint8x16_t vinv = vdupq_n_u8((uint8_t)inv);
     const uint32x4_t alpha_mask = vdupq_n_u32(0xff000000u);
     for (; i + 4 <= n; i += 4) {
         uint8x16_t dv = vld1q_u8((const uint8_t *)(dst + i));
-        uint16x8_t dlo = vmlal_u8(vbias, vget_low_u8(dv), vinv);
-        uint16x8_t dhi = vmlal_u8(vbias, vget_high_u8(dv), vinv);
-        dlo = vshrq_n_u16(vaddq_u16(dlo, vshrq_n_u16(dlo, 8)), 8);
-        dhi = vshrq_n_u16(vaddq_u16(dhi, vshrq_n_u16(dhi, 8)), 8);
-        uint8x16_t out = vcombine_u8(vmovn_u16(dlo), vmovn_u16(dhi));
+        uint16x8_t dlo = ca_div255_u16_neon(vmull_u8(vget_low_u8(dv), vget_low_u8(vinv)));
+        uint16x8_t dhi = ca_div255_u16_neon(vmull_u8(vget_high_u8(dv), vget_high_u8(vinv)));
+        uint8x16_t dscaled = vcombine_u8(vmovn_u16(dlo), vmovn_u16(dhi));
+        uint8x16_t out = vqaddq_u8(vs, dscaled);
         out = vreinterpretq_u8_u32(vorrq_u32(vreinterpretq_u32_u8(out), alpha_mask));
         vst1q_u8((uint8_t *)(dst + i), out);
     }
 #endif
-    uint32_t rb_bias = (r_bias << 16) | b_bias;
     for (; i < n; i++) {
         uint32_t d = dst[i];
-        uint32_t t_rb = (d & 0x00ff00ffu) * inv + rb_bias;
-        uint32_t rb = ((t_rb + ((t_rb >> 8) & 0x00ff00ffu)) >> 8) & 0x00ff00ffu;
-        uint32_t t_g = ((d >> 8) & 0xffu) * inv + g_bias;
-        uint32_t g = (t_g + (t_g >> 8)) >> 8;
-        dst[i] = 0xff000000u | rb | (g << 8);
+        uint32_t ob = pb + ca_div255_u32((d & 0xffu) * inv);
+        uint32_t og = pg + ca_div255_u32(((d >> 8) & 0xffu) * inv);
+        uint32_t or_ = pr + ca_div255_u32(((d >> 16) & 0xffu) * inv);
+        if (ob > 255u)
+            ob = 255u;
+        if (og > 255u)
+            og = 255u;
+        if (or_ > 255u)
+            or_ = 255u;
+        dst[i] = 0xff000000u | (or_ << 16) | (og << 8) | ob;
     }
 }
 
@@ -1517,300 +1505,6 @@ static inline void ca_backdrop_tint_rounded_bgra(uint8_t *base, uint32_t fb_w, u
     }
 }
 
-/* P1-LIVE-67 Slice 4: 1D-decomposed exact two-layer soft window drop shadow.
- * Bit-exact to SLBackdropBlur.c sl_draw_two_layer_shadow_bgra(), collapsing
- * horizontal straight spans to 1 SDF eval + NEON ca_darken_span_bgra and
- * vertical straight strips to 1-time LUT precompute + NEON ca_darken_span_lut_bgra. */
-static inline uint32_t
-ca_shadow_eval_pixel_sa(float fpx, float fpy, int row_in_win, int32_t px, int32_t wx, int32_t ww,
-                        float cx, float cy, float hw, float hh, float cr, float amb_cx,
-                        float amb_cy, float amb_hw, float amb_hh, float amb_cr, float amb_r,
-                        float inv_amb_r, float amb_a, int row_in_con, int32_t con_x0,
-                        int32_t con_x1, float con_cx, float con_cy, float con_r, float inv_con_r,
-                        float con_a, float win_a, const float *lut) {
-    float outer_mask = 1.0f;
-    if (row_in_win && px >= wx - 1 && px <= wx + ww) {
-        float d_win = ca_rounded_rect_sdf(fpx, fpy, cx, cy, hw, hh, cr);
-        if (d_win <= -0.5f)
-            return 0u;
-        if (d_win < 0.5f)
-            outer_mask = d_win + 0.5f;
-    }
-    float d_amb = ca_rounded_rect_sdf(fpx, fpy, amb_cx, amb_cy, amb_hw, amb_hh, amb_cr);
-    float a1 = 0.0f;
-    if (d_amb < amb_r) {
-        if (d_amb <= 0.0f) {
-            a1 = amb_a;
-        } else {
-            float u = d_amb * inv_amb_r;
-            int idx = (int)u;
-            if (idx < 255) {
-                float frac = u - (float)idx;
-                a1 = amb_a * (lut[idx] + frac * (lut[idx + 1] - lut[idx]));
-            }
-        }
-    }
-    float a2 = 0.0f;
-    if (row_in_con && px >= con_x0 && px <= con_x1) {
-        float d_con = ca_rounded_rect_sdf(fpx, fpy, con_cx, con_cy, hw, hh, cr);
-        if (d_con < con_r) {
-            if (d_con <= 0.0f) {
-                a2 = con_a;
-            } else {
-                float u = d_con * inv_con_r;
-                int idx = (int)u;
-                if (idx < 255) {
-                    float frac = u - (float)idx;
-                    a2 = con_a * (lut[idx] + frac * (lut[idx + 1] - lut[idx]));
-                }
-            }
-        }
-    }
-    float a_tot = (a1 + a2 - a1 * a2) * outer_mask * win_a;
-    if (a_tot <= 0.002f)
-        return 0u;
-    uint32_t sa = (uint32_t)(a_tot * 255.0f + 0.5f);
-    if (sa > 255u)
-        sa = 255u;
-    return sa;
-}
-
-static inline void ca_draw_two_layer_shadow_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h,
-                                                 uint32_t stride, ca_dirty_rect_t dirty, int32_t wx,
-                                                 int32_t wy, int32_t ww, int32_t wh,
-                                                 float corner_radius, int focused, int custom,
-                                                 float std_dev, float density, int offset_x,
-                                                 int offset_y, float window_alpha, float scale) {
-    if (base == NULL || ww <= 0 || wh <= 0 || window_alpha <= 0.01f)
-        return;
-    static float s_lut[256];
-    static int s_lut_ready = 0;
-    if (!s_lut_ready) {
-        for (int i = 0; i < 256; i++) {
-            float t = (float)i / 255.0f;
-            float g = expf(-3.8f * t * t);
-            float fade = 1.0f;
-            if (t > 0.72f) {
-                float u = (1.0f - t) / 0.28f;
-                fade = u * u * (3.0f - 2.0f * u);
-            }
-            s_lut[i] = g * fade;
-        }
-        s_lut_ready = 1;
-    }
-    if (scale < 1.0f)
-        scale = 1.0f;
-
-    float amb_r = (focused ? 38.0f : 28.0f) * scale;
-    float amb_ox = 0.0f;
-    float amb_oy = (focused ? 14.0f : 10.0f) * scale;
-    float amb_a = focused ? 0.30f : 0.15f;
-    float con_r = (focused ? 9.0f : 6.5f) * scale;
-    float con_ox = 0.0f;
-    float con_oy = (focused ? 3.0f : 2.0f) * scale;
-    float con_a = focused ? 0.20f : 0.11f;
-
-    if (custom) {
-        if (std_dev <= 0.0f || density <= 0.0f)
-            return;
-        float sd = ca_clampf(std_dev, 2.0f, 32.0f);
-        float dens = ca_clampf(density, 0.0f, 1.0f);
-        amb_r = ca_clampf(sd * 2.1f, 8.0f, 46.0f) * scale;
-        amb_ox = (float)offset_x * scale;
-        amb_oy = (float)offset_y * scale;
-        amb_a = dens * 0.34f;
-        con_r = ca_clampf(sd * 0.55f, 3.0f, 14.0f) * scale;
-        con_ox = (float)offset_x * 0.25f * scale;
-        con_oy = (float)offset_y * 0.25f * scale;
-        con_a = dens * 0.22f;
-    }
-
-    int32_t pad_l = (int32_t)ceilf(amb_r + (amb_ox < 0.0f ? -amb_ox : 0.0f)) + 2;
-    int32_t pad_r = (int32_t)ceilf(amb_r + (amb_ox > 0.0f ? amb_ox : 0.0f)) + 2;
-    int32_t pad_t = (int32_t)ceilf(amb_r + (amb_oy < 0.0f ? -amb_oy : 0.0f)) + 2;
-    int32_t pad_b = (int32_t)ceilf(amb_r + (amb_oy > 0.0f ? amb_oy : 0.0f)) + 2;
-
-    int32_t vx0 = dirty.x0 > (wx - pad_l) ? dirty.x0 : (wx - pad_l);
-    int32_t vy0 = dirty.y0 > (wy - pad_t) ? dirty.y0 : (wy - pad_t);
-    int32_t vx1 = dirty.x1 < (wx + ww + pad_r) ? dirty.x1 : (wx + ww + pad_r);
-    int32_t vy1 = dirty.y1 < (wy + wh + pad_b) ? dirty.y1 : (wy + wh + pad_b);
-    if (vx0 < 0)
-        vx0 = 0;
-    if (vy0 < 0)
-        vy0 = 0;
-    if (vx1 > (int32_t)fb_w)
-        vx1 = (int32_t)fb_w;
-    if (vy1 > (int32_t)fb_h)
-        vy1 = (int32_t)fb_h;
-    if (vx0 >= vx1 || vy0 >= vy1)
-        return;
-
-    float hw = (float)ww * 0.5f;
-    float hh = (float)wh * 0.5f;
-    float cx = (float)wx + hw;
-    float cy = (float)wy + hh;
-    float cr = ca_clampf(corner_radius, 0.0f, hw < hh ? hw : hh);
-
-    float inset = 2.0f * scale;
-    float amb_hw = hw > inset ? (hw - inset) : hw;
-    float amb_hh = hh > inset ? (hh - inset) : hh;
-    float amb_cr = cr > inset ? (cr - inset) : cr;
-    float amb_cx = cx + amb_ox;
-    float amb_cy = cy + amb_oy;
-    float con_cx = cx + con_ox;
-    float con_cy = cy + con_oy;
-
-    int32_t cr_i = (int32_t)ceilf(cr) + 2;
-    int32_t skip_y0 = wy + cr_i;
-    int32_t skip_y1 = wy + wh - cr_i;
-    int32_t mid_skip_x0 = wx + 2;
-    int32_t mid_skip_x1 = wx + ww - 2;
-    int can_mid_skip = (mid_skip_x1 > mid_skip_x0 + 4 && skip_y1 > skip_y0 + 4);
-
-    float win_a = ca_clampf(window_alpha, 0.0f, 1.0f);
-    float inv_amb_r = (amb_r > 0.0f) ? (255.0f / amb_r) : 0.0f;
-    float inv_con_r = (con_r > 0.0f) ? (255.0f / con_r) : 0.0f;
-    int32_t con_pad = (int32_t)ceilf(con_r) + 1;
-    int32_t con_x0 = wx + (int32_t)con_ox - con_pad;
-    int32_t con_x1 = wx + ww + (int32_t)con_ox + con_pad;
-    int32_t con_y0 = wy + (int32_t)con_oy - con_pad;
-    int32_t con_y1 = wy + wh + (int32_t)con_oy + con_pad;
-
-    /* Horizontal flat-span x bounds where qx <= 0 for all three rects. */
-    float fx_lo = cx - (hw - cr);
-    float fx_hi = cx + (hw - cr);
-    float amb_fx_lo = amb_cx - (amb_hw - amb_cr);
-    float amb_fx_hi = amb_cx + (amb_hw - amb_cr);
-    float con_fx_lo = con_cx - (hw - cr);
-    float con_fx_hi = con_cx + (hw - cr);
-    if (amb_fx_lo > fx_lo)
-        fx_lo = amb_fx_lo;
-    if (con_fx_lo > fx_lo)
-        fx_lo = con_fx_lo;
-    if (amb_fx_hi < fx_hi)
-        fx_hi = amb_fx_hi;
-    if (con_fx_hi < fx_hi)
-        fx_hi = con_fx_hi;
-    int32_t flat_x0 = (int32_t)ceilf(fx_lo) + 1;
-    int32_t flat_x1 = (int32_t)floorf(fx_hi) - 1;
-    if (flat_x0 < con_x0)
-        flat_x0 = con_x0;
-    if (flat_x1 > con_x1 + 1)
-        flat_x1 = con_x1 + 1;
-    int has_flat_x = (flat_x1 > flat_x0 + 8);
-
-    /* Vertical flat-strip y bounds where qy <= 0 for all three rects. */
-    float fy_lo = cy - (hh - cr);
-    float fy_hi = cy + (hh - cr);
-    float amb_fy_lo = amb_cy - (amb_hh - amb_cr);
-    float amb_fy_hi = amb_cy + (amb_hh - amb_cr);
-    float con_fy_lo = con_cy - (hh - cr);
-    float con_fy_hi = con_cy + (hh - cr);
-    if (amb_fy_lo > fy_lo)
-        fy_lo = amb_fy_lo;
-    if (con_fy_lo > fy_lo)
-        fy_lo = con_fy_lo;
-    if (amb_fy_hi < fy_hi)
-        fy_hi = amb_fy_hi;
-    if (con_fy_hi < fy_hi)
-        fy_hi = con_fy_hi;
-    int32_t flat_y0 = (int32_t)ceilf(fy_lo) + 1;
-    int32_t flat_y1 = (int32_t)floorf(fy_hi) - 1;
-    if (flat_y0 < skip_y0)
-        flat_y0 = skip_y0;
-    if (flat_y1 > skip_y1)
-        flat_y1 = skip_y1;
-    if (flat_y0 < con_y0)
-        flat_y0 = con_y0;
-    if (flat_y1 > con_y1 + 1)
-        flat_y1 = con_y1 + 1;
-
-    uint8_t left_sa[256];
-    uint8_t right_sa[256];
-    int32_t left_x0 = vx0;
-    int32_t left_x1 = (vx1 < mid_skip_x0) ? vx1 : mid_skip_x0;
-    int32_t right_x0 = (vx0 > mid_skip_x1) ? vx0 : mid_skip_x1;
-    int32_t right_x1 = vx1;
-    int32_t left_n = (left_x1 > left_x0) ? (left_x1 - left_x0) : 0;
-    int32_t right_n = (right_x1 > right_x0) ? (right_x1 - right_x0) : 0;
-    int has_vert_lut = (can_mid_skip && flat_y1 > flat_y0 + 2 && left_n <= 256 && right_n <= 256 &&
-                        vy1 > flat_y0 && vy0 < flat_y1);
-    if (has_vert_lut) {
-        float ref_y = (float)flat_y0 + 0.5f;
-        for (int32_t i = 0; i < left_n; i++) {
-            int32_t px = left_x0 + i;
-            left_sa[i] = (uint8_t)ca_shadow_eval_pixel_sa(
-                (float)px + 0.5f, ref_y, 1, px, wx, ww, cx, cy, hw, hh, cr, amb_cx, amb_cy, amb_hw,
-                amb_hh, amb_cr, amb_r, inv_amb_r, amb_a, 1, con_x0, con_x1, con_cx, con_cy, con_r,
-                inv_con_r, con_a, win_a, s_lut);
-        }
-        for (int32_t i = 0; i < right_n; i++) {
-            int32_t px = right_x0 + i;
-            right_sa[i] = (uint8_t)ca_shadow_eval_pixel_sa(
-                (float)px + 0.5f, ref_y, 1, px, wx, ww, cx, cy, hw, hh, cr, amb_cx, amb_cy, amb_hw,
-                amb_hh, amb_cr, amb_r, inv_amb_r, amb_a, 1, con_x0, con_x1, con_cx, con_cy, con_r,
-                inv_con_r, con_a, win_a, s_lut);
-        }
-    }
-
-    for (int32_t py = vy0; py < vy1; py++) {
-        uint32_t *drow = (uint32_t *)(base + (size_t)py * stride);
-        if (has_vert_lut && py >= flat_y0 && py < flat_y1) {
-            if (left_n > 0)
-                ca_darken_span_lut_bgra(drow + left_x0, left_sa, left_n);
-            if (right_n > 0)
-                ca_darken_span_lut_bgra(drow + right_x0, right_sa, right_n);
-            continue;
-        }
-        float fpy = (float)py + 0.5f;
-        int row_in_mid = can_mid_skip && (py >= skip_y0 && py < skip_y1);
-        int row_in_win = (py >= wy - 1 && py <= wy + wh);
-        int row_in_con = (py >= con_y0 && py <= con_y1);
-        int use_flat_x = (has_flat_x && (py < wy || py >= wy + wh));
-
-        int32_t sx0 = (vx0 > flat_x0) ? vx0 : flat_x0;
-        int32_t sx1 = (vx1 < flat_x1) ? vx1 : flat_x1;
-        if (use_flat_x && sx0 < sx1) {
-            for (int32_t px = vx0; px < sx0; px++) {
-                uint32_t sa = ca_shadow_eval_pixel_sa(
-                    (float)px + 0.5f, fpy, row_in_win, px, wx, ww, cx, cy, hw, hh, cr, amb_cx,
-                    amb_cy, amb_hw, amb_hh, amb_cr, amb_r, inv_amb_r, amb_a, row_in_con, con_x0,
-                    con_x1, con_cx, con_cy, con_r, inv_con_r, con_a, win_a, s_lut);
-                if (sa != 0u)
-                    ca_darken_span_bgra(drow + px, 1, sa);
-            }
-            uint32_t mid_sa = ca_shadow_eval_pixel_sa(
-                (float)sx0 + 0.5f, fpy, row_in_win, sx0, wx, ww, cx, cy, hw, hh, cr, amb_cx, amb_cy,
-                amb_hw, amb_hh, amb_cr, amb_r, inv_amb_r, amb_a, row_in_con, con_x0, con_x1, con_cx,
-                con_cy, con_r, inv_con_r, con_a, win_a, s_lut);
-            if (mid_sa != 0u)
-                ca_darken_span_bgra(drow + sx0, sx1 - sx0, mid_sa);
-            for (int32_t px = sx1; px < vx1; px++) {
-                uint32_t sa = ca_shadow_eval_pixel_sa(
-                    (float)px + 0.5f, fpy, row_in_win, px, wx, ww, cx, cy, hw, hh, cr, amb_cx,
-                    amb_cy, amb_hw, amb_hh, amb_cr, amb_r, inv_amb_r, amb_a, row_in_con, con_x0,
-                    con_x1, con_cx, con_cy, con_r, inv_con_r, con_a, win_a, s_lut);
-                if (sa != 0u)
-                    ca_darken_span_bgra(drow + px, 1, sa);
-            }
-            continue;
-        }
-
-        for (int32_t px = vx0; px < vx1; px++) {
-            if (row_in_mid && px >= mid_skip_x0 && px < mid_skip_x1) {
-                px = mid_skip_x1 - 1;
-                continue;
-            }
-            uint32_t sa = ca_shadow_eval_pixel_sa(
-                (float)px + 0.5f, fpy, row_in_win, px, wx, ww, cx, cy, hw, hh, cr, amb_cx, amb_cy,
-                amb_hw, amb_hh, amb_cr, amb_r, inv_amb_r, amb_a, row_in_con, con_x0, con_x1, con_cx,
-                con_cy, con_r, inv_con_r, con_a, win_a, s_lut);
-            if (sa != 0u)
-                ca_darken_span_bgra(drow + px, 1, sa);
-        }
-    }
-}
-
 /* P1-LIVE-67 Slice 4: Vectorized premultiplied BGRA rounded-corner blitter.
  * Bit-exact to SLBackdropBlur.c sl_blit_iosurface_rounded_cropped_bgra(),
  * routing all non-corner rows and straight middle spans of corner rows through
@@ -1849,7 +1543,7 @@ static inline void ca_blit_rounded_premul_bgra_buf(uint8_t *dst_base, uint32_t d
     int32_t mid_x1 = rx0 + rw - cr_band;
 
     float op = ca_clampf(opacity, 0.0f, 1.0f);
-    uint32_t op_u8 = (uint32_t)(op * 255.0f + 0.5f);
+    uint32_t op88 = ca_opacity_88(op);
     size_t eff_sh = (sh > src_y0 + src_y_bot) ? (sh - src_y0 - src_y_bot) : 1;
     int is_1to1_x = (rw == (int32_t)sw);
     int is_1to1_y = (rh == (int32_t)eff_sh);
@@ -1867,7 +1561,7 @@ static inline void ca_blit_rounded_premul_bgra_buf(uint8_t *dst_base, uint32_t d
         int in_y_corner = in_top_band || in_bot_band;
 
         if (!in_y_corner && is_1to1_x) {
-            ca_blend_span_bgra(drow + clip.x0, srow + (clip.x0 - rx0), clip.x1 - clip.x0, op_u8);
+            ca_blend_span_bgra(drow + clip.x0, srow + (clip.x0 - rx0), clip.x1 - clip.x0, op88);
             continue;
         }
 
@@ -1878,15 +1572,15 @@ static inline void ca_blit_rounded_premul_bgra_buf(uint8_t *dst_base, uint32_t d
                 float cov = ca_clampf(0.5f - d, 0.0f, 1.0f);
                 if (cov <= 0.002f)
                     continue;
-                uint32_t mask_u8 = (uint32_t)(cov * op * 255.0f + 0.5f);
-                if (mask_u8 == 0u)
+                uint32_t mask88 = (uint32_t)lroundf(cov * (float)op88);
+                if (mask88 == 0u)
                     continue;
-                ca_blend_span_bgra(drow + x, srow + (x - rx0), 1, mask_u8);
+                ca_blend_span_bgra(drow + x, srow + (x - rx0), 1, mask88);
             }
             int32_t sx0 = (clip.x0 > mid_x0) ? clip.x0 : mid_x0;
             int32_t sx1 = (clip.x1 < mid_x1) ? clip.x1 : mid_x1;
             if (sx0 < sx1)
-                ca_blend_span_bgra(drow + sx0, srow + (sx0 - rx0), sx1 - sx0, op_u8);
+                ca_blend_span_bgra(drow + sx0, srow + (sx0 - rx0), sx1 - sx0, op88);
             int32_t r_x0 = (mid_x1 > clip.x0) ? mid_x1 : clip.x0;
             if (r_x0 < lx1)
                 r_x0 = lx1;
@@ -1895,10 +1589,10 @@ static inline void ca_blit_rounded_premul_bgra_buf(uint8_t *dst_base, uint32_t d
                 float cov = ca_clampf(0.5f - d, 0.0f, 1.0f);
                 if (cov <= 0.002f)
                     continue;
-                uint32_t mask_u8 = (uint32_t)(cov * op * 255.0f + 0.5f);
-                if (mask_u8 == 0u)
+                uint32_t mask88 = (uint32_t)lroundf(cov * (float)op88);
+                if (mask88 == 0u)
                     continue;
-                ca_blend_span_bgra(drow + x, srow + (x - rx0), 1, mask_u8);
+                ca_blend_span_bgra(drow + x, srow + (x - rx0), 1, mask88);
             }
             continue;
         }
@@ -1906,20 +1600,20 @@ static inline void ca_blit_rounded_premul_bgra_buf(uint8_t *dst_base, uint32_t d
         uint64_t sx_step = ((uint64_t)sw << 16) / (uint64_t)rw;
         uint64_t sx_acc = (uint64_t)(clip.x0 - rx0) * sx_step;
         for (int32_t x = clip.x0; x < clip.x1; x++, sx_acc += sx_step) {
-            uint32_t mask_u8 = op_u8;
+            uint32_t mask88 = op88;
             if (in_y_corner && ((x - rx0) < cr_band || (rx0 + rw - 1 - x) < cr_band)) {
                 float d = ca_rounded_rect_sdf((float)x + 0.5f, (float)y + 0.5f, cx, cy, hw, hh, cr);
                 float cov = ca_clampf(0.5f - d, 0.0f, 1.0f);
                 if (cov <= 0.002f)
                     continue;
-                mask_u8 = (uint32_t)(cov * op * 255.0f + 0.5f);
-                if (mask_u8 == 0u)
+                mask88 = (uint32_t)lroundf(cov * (float)op88);
+                if (mask88 == 0u)
                     continue;
             }
             size_t sx = (size_t)(sx_acc >> 16);
             if (sx >= sw)
                 sx = sw - 1;
-            ca_blend_span_bgra(drow + x, srow + sx, 1, mask_u8);
+            ca_blend_span_bgra(drow + x, srow + sx, 1, mask88);
         }
     }
 }
@@ -2010,7 +1704,7 @@ static inline void ca_blit_rounded_opaque_bgra_buf(
     if (dst_base == NULL || src_base == NULL || clip_x0 >= clip_x1 || clip_y0 >= clip_y1 ||
         rw <= 0 || rh <= 0 || sw == 0u || sh == 0u || sbpr < sw * 4u || opacity <= 0.0f)
         return;
-    uint32_t op_u8 = (opacity >= 1.0f) ? 255u : (uint32_t)(opacity * 255.0f + 0.5f);
+    uint32_t op88 = ca_opacity_88(opacity);
     float r = corner_radius;
     if (r > (float)rw * 0.5f)
         r = (float)rw * 0.5f;
@@ -2041,11 +1735,11 @@ static inline void ca_blit_rounded_opaque_bgra_buf(
         int in_corner_band =
             (cr_band > 0 && ((clip_top_corners && (y - ry0) < cr_band) ||
                              (clip_bottom_corners && (ry0 + rh - 1 - y) < cr_band)));
-        if (!in_corner_band && op_u8 >= 255u && is_1to1_x) {
+        if (!in_corner_band && op88 >= 256u && is_1to1_x) {
             ca_blit_opaque_span_bgra(drow + clip_x0, srow + (clip_x0 - rx0), clip_x1 - clip_x0);
             continue;
         }
-        if (!in_corner_band && op_u8 >= 255u) {
+        if (!in_corner_band && op88 >= 256u) {
             uint64_t acc_x = start_x;
             for (int32_t x = clip_x0; x < clip_x1; x++, acc_x += step_x) {
                 size_t sx = (size_t)(acc_x >> 16);
@@ -2055,7 +1749,7 @@ static inline void ca_blit_rounded_opaque_bgra_buf(
             }
             continue;
         }
-        if (in_corner_band && op_u8 >= 255u && is_1to1_x) {
+        if (in_corner_band && op88 >= 256u && is_1to1_x) {
             int32_t mid_x0 = rx0 + cr_band;
             int32_t mid_x1 = rx0 + rw - cr_band;
             if (mid_x0 < clip_x0)
@@ -2067,14 +1761,14 @@ static inline void ca_blit_rounded_opaque_bgra_buf(
                 int32_t segs[2][2] = {{clip_x0, mid_x0}, {mid_x1, clip_x1}};
                 for (int s = 0; s < 2; s++) {
                     for (int32_t x = segs[s][0]; x < segs[s][1]; x++) {
-                        uint32_t eff_u8 = op_u8;
+                        uint32_t eff88 = op88;
                         float cov = ca_rrect_cov_inline(
                             (float)x + 0.5f, (float)y + 0.5f, (float)rx0, (float)ry0, (float)rw,
                             (float)rh, r, clip_top_corners, clip_bottom_corners);
                         if (cov <= 0.0f)
                             continue;
                         if (cov < 1.0f)
-                            eff_u8 = (uint32_t)((float)op_u8 * cov + 0.5f);
+                            eff88 = (uint32_t)lroundf((float)op88 * cov);
                         size_t sx = (size_t)(x - rx0);
                         if (sx >= sw)
                             sx = sw - 1u;
@@ -2083,13 +1777,13 @@ static inline void ca_blit_rounded_opaque_bgra_buf(
                             continue;
                         uint32_t sa = (spx >> 24) & 0xffu;
                         if (sa > 0u && sa < 255u) {
-                            drow[x] = ca_composite_surface_pixel_bgra(drow[x], spx, 0, eff_u8);
+                            drow[x] = ca_composite_surface_pixel_bgra(drow[x], spx, 0, eff88);
                             continue;
                         }
-                        if (eff_u8 >= 255u) {
+                        if (eff88 >= 256u) {
                             drow[x] = spx | 0xff000000u;
                         } else {
-                            drow[x] = ca_composite_surface_pixel_bgra(drow[x], spx, 1, eff_u8);
+                            drow[x] = ca_composite_surface_pixel_bgra(drow[x], spx, 1, eff88);
                         }
                     }
                 }
@@ -2098,7 +1792,7 @@ static inline void ca_blit_rounded_opaque_bgra_buf(
         }
         uint64_t acc_x = start_x;
         for (int32_t x = clip_x0; x < clip_x1; x++, acc_x += step_x) {
-            uint32_t eff_u8 = op_u8;
+            uint32_t eff88 = op88;
             int in_corner_sq =
                 (in_corner_band && ((x - rx0) < cr_band || (rx0 + rw - 1 - x) < cr_band));
             if (in_corner_sq) {
@@ -2108,7 +1802,7 @@ static inline void ca_blit_rounded_opaque_bgra_buf(
                 if (cov <= 0.0f)
                     continue;
                 if (cov < 1.0f)
-                    eff_u8 = (uint32_t)((float)op_u8 * cov + 0.5f);
+                    eff88 = (uint32_t)lroundf((float)op88 * cov);
             }
             size_t sx = is_1to1_x ? (size_t)(x - rx0) : (size_t)(acc_x >> 16);
             if (sx >= sw)
@@ -2123,14 +1817,14 @@ static inline void ca_blit_rounded_opaque_bgra_buf(
                     continue;
                 uint32_t sa = (spx >> 24) & 0xffu;
                 if (sa > 0u && sa < 255u) {
-                    drow[x] = ca_composite_surface_pixel_bgra(drow[x], spx, 0, eff_u8);
+                    drow[x] = ca_composite_surface_pixel_bgra(drow[x], spx, 0, eff88);
                     continue;
                 }
             }
-            if (eff_u8 >= 255u) {
+            if (eff88 >= 256u) {
                 drow[x] = spx | 0xff000000u;
             } else {
-                drow[x] = ca_composite_surface_pixel_bgra(drow[x], spx, 1, eff_u8);
+                drow[x] = ca_composite_surface_pixel_bgra(drow[x], spx, 1, eff88);
             }
         }
     }
