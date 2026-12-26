@@ -33,6 +33,7 @@
 
 #if INCLUDE_OBJC
 #include <Foundation/NSArray.h>
+#include <objc/runtime.h>
 #endif
 
 
@@ -1014,7 +1015,8 @@ void CFArraySortValues(CFMutableArrayRef array, CFRange range, CFComparatorFunct
     Boolean immutable = false;
     if (CF_IS_OBJC(CFArrayGetTypeID(), array)) {
         BOOL result;
-        result = CF_OBJC_CALLV((NSMutableArray *)array, isKindOfClass:[NSMutableArray class]);
+        Class mutCls = objc_lookUpClass("NSMutableArray");
+        result = mutCls ? CF_OBJC_CALLV((NSMutableArray *)array, isKindOfClass:mutCls) : NO;
         immutable = !result;
     } else if (__kCFArrayImmutable == __CFArrayGetType(array)) {
         immutable = true;
