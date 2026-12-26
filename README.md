@@ -17,7 +17,7 @@
 
 [![Image pipeline](https://img.shields.io/github/actions/workflow/status/Lauel09/EdenOS/real-image.yml?branch=main&label=Image%20pipeline&style=for-the-badge&logo=githubactions&logoColor=white)](https://github.com/Lauel09/EdenOS/actions/workflows/real-image.yml)
 [![License: MPL 2.0](https://img.shields.io/badge/License-MPL_2.0-0161B6?style=for-the-badge&logo=mozilla&logoColor=white)](#license)
-[![Mac apps passing: 1 of 10](https://img.shields.io/badge/Mac_apps-1_of_10-C88A2E?style=for-the-badge&logo=apple&logoColor=white)](Docs/fleet/APP-SCOREBOARD.md)
+[![Mac apps passing: 1 of 10](https://img.shields.io/badge/Mac_apps-1_of_10-C88A2E?style=for-the-badge)](Docs/fleet/APP-SCOREBOARD.md)
 [![Platform: arm64 and x86_64](https://img.shields.io/badge/Platform-arm64_%7C_x86__64-1F7A63?style=for-the-badge)](#supported-platforms)
 
 <img src="https://img.shields.io/github/repo-size/Lauel09/EdenOS?style=flat-square&color=blue" alt="Repo Size">
