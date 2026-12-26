@@ -1140,14 +1140,8 @@ static void hsui_draw_popover_chrome(HSUICanvas *canvas, const HSUITheme *theme,
                                   theme->palette.separator);
 
     if (theme->classicBevel) {
-        double s =
-            (theme->metrics.classicBevelStrength > 0.0) ? theme->metrics.classicBevelStrength : 1.0;
-        HSUIColor topHi = theme->dark
-                              ? HSUIColorScaleAlpha(theme->palette.label, 0.16 * s)
-                              : HSUIColorScaleAlpha(theme->palette.controlBackground, 0.70 * s);
-        HSUIColor botSh = theme->dark
-                              ? HSUIColorScaleAlpha(theme->palette.underPageBackground, 0.85 * s)
-                              : HSUIColorScaleAlpha(theme->palette.separator, 0.70 * s);
+        HSUIColor topHi, botSh;
+        HSUIThemeGetClassicBevelColors(theme, &topHi, &botSh);
         HSUICanvasDrawClassicBevelPt(canvas, bounds, layout->cornerRadiusPt, topHi, botSh);
     }
 }

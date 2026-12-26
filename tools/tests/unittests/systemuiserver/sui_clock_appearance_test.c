@@ -788,10 +788,236 @@ static void test_appearance_popover_controls_and_lock_suppression(void) {
     printf("[PASS] test_appearance_popover_controls_and_lock_suppression\n");
 }
 
+static double pixel_luma(const uint8_t bgra[4]) {
+    return 0.2126 * (double)bgra[2] + 0.7152 * (double)bgra[1] + 0.0722 * (double)bgra[0];
+}
+
+static void assert_bevel_raised_dark(const FakeSurface *s, HSUIRectPt rect, double scale,
+                                     const char *label) {
+    int x0 = (int)floor(rect.x * scale + 0.5);
+    int y0 = (int)floor(rect.y * scale + 0.5);
+    int x1 = (int)floor((rect.x + rect.width) * scale + 0.5);
+    int y1 = (int)floor((rect.y + rect.height) * scale + 0.5);
+    int midX = (x0 + x1) / 2;
+    int insetPx = (int)ceil(1.0 * scale);
+    if (insetPx < 1)
+        insetPx = 1;
+    int bevelPx = (int)floor(scale + 1e-6);
+    if (bevelPx < 1)
+        bevelPx = 1;
+
+    int pyTop = y0 + insetPx;
+    int pyFill = y0 + insetPx + bevelPx + 2;
+    int pyBot = y1 - insetPx - 1;
+
+    uint8_t topPx[4] = {0}, fillPx[4] = {0}, botPx[4] = {0};
+    sample_pixel_bgra(s, midX, pyTop, topPx);
+    sample_pixel_bgra(s, midX, pyFill, fillPx);
+    sample_pixel_bgra(s, midX, pyBot, botPx);
+
+    double topLum = pixel_luma(topPx);
+    double fillLum = pixel_luma(fillPx);
+    double botLum = pixel_luma(botPx);
+
+    if (!(topLum > fillLum + 1.0 && botLum < fillLum - 1.0)) {
+        fprintf(stderr,
+                "FAIL [%s @ %.1fx]: expected raised Classic Dark bevel (top > fill > bot), got "
+                "top=%.2f fill=%.2f bot=%.2f (topRGB=%u,%u,%u fillRGB=%u,%u,%u botRGB=%u,%u,%u)\n",
+                label, scale, topLum, fillLum, botLum, topPx[2], topPx[1], topPx[0], fillPx[2],
+                fillPx[1], fillPx[0], botPx[2], botPx[1], botPx[0]);
+        assert(topLum > fillLum + 1.0);
+        assert(botLum < fillLum - 1.0);
+    }
+}
+
+static void assert_selected_tile_no_bevel(const FakeSurface *s, HSUIRectPt rect, double scale,
+                                          const char *label) {
+    int x0 = (int)floor(rect.x * scale + 0.5);
+    int y0 = (int)floor(rect.y * scale + 0.5);
+    int x1 = (int)floor((rect.x + rect.width) * scale + 0.5);
+    int y1 = (int)floor((rect.y + rect.height) * scale + 0.5);
+    int midX = (x0 + x1) / 2;
+    int insetPx = (int)ceil(1.0 * scale);
+    if (insetPx < 1)
+        insetPx = 1;
+    int bevelPx = (int)floor(scale + 1e-6);
+    if (bevelPx < 1)
+        bevelPx = 1;
+
+    /* Innermost bevel rows (uncovered even by the 1.5pt active border stroke). */
+    int pyTopInner = y0 + insetPx + bevelPx - 1;
+    int pyFill = y0 + insetPx + bevelPx + 2;
+    int pyBotInner = y1 - insetPx - bevelPx;
+
+    uint8_t topPx[4] = {0}, fillPx[4] = {0}, botPx[4] = {0};
+    sample_pixel_bgra(s, midX, pyTopInner, topPx);
+    sample_pixel_bgra(s, midX, pyFill, fillPx);
+    sample_pixel_bgra(s, midX, pyBotInner, botPx);
+
+    int maxTopDiff = abs((int)topPx[0] - (int)fillPx[0]);
+    if (abs((int)topPx[1] - (int)fillPx[1]) > maxTopDiff)
+        maxTopDiff = abs((int)topPx[1] - (int)fillPx[1]);
+    if (abs((int)topPx[2] - (int)fillPx[2]) > maxTopDiff)
+        maxTopDiff = abs((int)topPx[2] - (int)fillPx[2]);
+
+    int maxBotDiff = abs((int)botPx[0] - (int)fillPx[0]);
+    if (abs((int)botPx[1] - (int)fillPx[1]) > maxBotDiff)
+        maxBotDiff = abs((int)botPx[1] - (int)fillPx[1]);
+    if (abs((int)botPx[2] - (int)fillPx[2]) > maxBotDiff)
+        maxBotDiff = abs((int)botPx[2] - (int)fillPx[2]);
+
+    if (maxTopDiff > 1 || maxBotDiff > 1) {
+        fprintf(stderr,
+                "FAIL [%s @ %.1fx]: stray bevel line inside selected tile (topDiff=%d botDiff=%d, "
+                "topRGB=%u,%u,%u fillRGB=%u,%u,%u botRGB=%u,%u,%u)\n",
+                label, scale, maxTopDiff, maxBotDiff, topPx[2], topPx[1], topPx[0], fillPx[2],
+                fillPx[1], fillPx[0], botPx[2], botPx[1], botPx[0]);
+        assert(maxTopDiff <= 1);
+        assert(maxBotDiff <= 1);
+    }
+}
+
+static void test_clock_and_appearance_classic_dark_bevel_and_selected_tiles(void) {
+    FakeWindowBackend fw;
+    memset(&fw, 0, sizeof(fw));
+    HSUISurfaceWindowOps wops = make_window_ops(&fw);
+
+    FakeOverlayBus bus;
+    memset(&bus, 0, sizeof(bus));
+    HSUIOverlayTransport tr = make_overlay_transport(&bus);
+
+    HSUITheme classicDark;
+    assert(HSUIThemeLoadFor(CUIHarmonyThemeFamilyClassic, CUIHarmonyAppearanceDark,
+                            CUIHarmonyAccentSage, false, false, &classicDark));
+    assert(classicDark.classicBevel && classicDark.dark);
+
+    HSUITheme classicLight;
+    assert(HSUIThemeLoadFor(CUIHarmonyThemeFamilyClassic, CUIHarmonyAppearanceLight,
+                            CUIHarmonyAccentSage, false, false, &classicLight));
+    assert(classicLight.classicBevel && !classicLight.dark);
+
+    dispatch_queue_t q = dispatch_queue_create("test.sui.classic_bevel", DISPATCH_QUEUE_SERIAL);
+    SUIPopoverHostConfig hcfg;
+    memset(&hcfg, 0, sizeof(hcfg));
+    hcfg.callbackQueue = q;
+    hcfg.windowOps = &wops;
+    hcfg.overlayTrans = &tr;
+    hcfg.shieldStateTopic = "org.edenos.skylight.shieldStateChanged";
+    hcfg.backingScale = 2.0;
+    hcfg.displayWidthPt = 1280;
+    hcfg.menubarHeightPt = 28;
+    hcfg.initialTheme = &classicDark;
+
+    SUIPopoverHost *host = SUIPopoverHostCreate(&hcfg);
+    assert(host != NULL);
+
+    MockClockBackend mclk;
+    memset(&mclk, 0, sizeof(mclk));
+    mclk.current.tm_year = 2026 - 1900;
+    mclk.current.tm_mon = 11;
+    mclk.current.tm_mday = 26;
+    mclk.current.tm_wday = 6;
+    mclk.current.tm_hour = 10;
+    mclk.current.tm_min = 15;
+    SUIClockBackendOps cbops = {
+        .ctx = &mclk,
+        .getCurrentTime = mock_clock_get_time,
+        .openDateTimeSettings = mock_clock_open_settings,
+    };
+    SUIClockPopoverConfig ccfg = {.backend = &cbops};
+    SUIClockPopover *clkPop = SUIClockPopoverCreate(&ccfg);
+    assert(clkPop != NULL);
+    SUIPopoverProvider clkProv = SUIClockPopoverMakeProvider(clkPop);
+    SUIPopoverHostRegister(host, 4, &clkProv);
+
+    MockAppearBackend ma;
+    memset(&ma, 0, sizeof(ma));
+    ma.dark = true;
+    ma.family = CUIHarmonyThemeFamilyClassic;
+    ma.blur = false;
+    ma.host = host;
+    SUIAppearanceBackendOps abops = {
+        .ctx = &ma,
+        .getState = mock_appear_get_state,
+        .setDarkMode = mock_appear_set_dark,
+        .setThemeFamily = mock_appear_set_family,
+        .setBackdropBlur = mock_appear_set_blur,
+        .openAppearanceSettings = mock_appear_open_settings,
+    };
+    SUIAppearancePopoverConfig acfg = {
+        .backend = &abops,
+        .initialDark = true,
+        .initialFamily = CUIHarmonyThemeFamilyClassic,
+        .initialBlur = false,
+    };
+    SUIAppearancePopover *appPop = SUIAppearancePopoverCreate(&acfg);
+    assert(appPop != NULL);
+    SUIPopoverProvider appProv = SUIAppearancePopoverMakeProvider(appPop);
+    SUIPopoverHostRegister(host, 3, &appProv);
+
+    const double scales[3] = {1.0, 1.5, 2.0};
+    for (int i = 0; i < 3; i++) {
+        double sc = scales[i];
+        SUIPopoverHostSetDisplayMetrics(host, 1280, sc);
+
+        /* 1. Classic Dark: Clock container bevel must be lighter on top, darker on bottom. */
+        SUIPopoverHostApplyTheme(host, &classicDark);
+        assert(SUIPopoverHostOpen(host, 4, 1210));
+        assert(fw.attached != NULL);
+        SUIClockLayout clkLay;
+        assert(SUIClockPopoverGetLastLayout(clkPop, &clkLay));
+        assert_bevel_raised_dark(fw.attached,
+                                 HSUIRectMake(0.0, 0.0, clkLay.widthPt, clkLay.totalHeightPt), sc,
+                                 "Clock container Classic Dark");
+        SUIPopoverHostClose(host);
+
+        /* 2. Classic Dark: Appearance container + unselected tiles raised, selected tiles clean. */
+        ma.dark = true;
+        ma.family = CUIHarmonyThemeFamilyClassic;
+        SUIPopoverHostApplyTheme(host, &classicDark);
+        assert(SUIPopoverHostOpen(host, 3, 1146));
+        assert(fw.attached != NULL);
+        SUIAppearanceLayout appLay;
+        assert(SUIAppearancePopoverGetLastLayout(appPop, &appLay));
+        assert_bevel_raised_dark(fw.attached,
+                                 HSUIRectMake(0.0, 0.0, appLay.widthPt, appLay.totalHeightPt), sc,
+                                 "Appearance container Classic Dark");
+        assert_bevel_raised_dark(fw.attached, appLay.modeCards[0], sc,
+                                 "Appearance Light card (unselected) Classic Dark");
+        assert_bevel_raised_dark(fw.attached, appLay.styleCards[0], sc,
+                                 "Appearance Modern card (unselected) Classic Dark");
+        assert_selected_tile_no_bevel(fw.attached, appLay.modeCards[1], sc,
+                                      "Appearance Dark card (selected) Classic Dark");
+        assert_selected_tile_no_bevel(fw.attached, appLay.styleCards[1], sc,
+                                      "Appearance Classic card (selected) Classic Dark");
+        SUIPopoverHostClose(host);
+
+        /* 3. Classic Light: selected (accent-filled) tiles must have no stray bevel line. */
+        ma.dark = false;
+        ma.family = CUIHarmonyThemeFamilyClassic;
+        SUIPopoverHostApplyTheme(host, &classicLight);
+        assert(SUIPopoverHostOpen(host, 3, 1146));
+        assert(fw.attached != NULL);
+        assert(SUIAppearancePopoverGetLastLayout(appPop, &appLay));
+        assert_selected_tile_no_bevel(fw.attached, appLay.modeCards[0], sc,
+                                      "Appearance Light card (selected) Classic Light");
+        assert_selected_tile_no_bevel(fw.attached, appLay.styleCards[1], sc,
+                                      "Appearance Classic card (selected) Classic Light");
+        SUIPopoverHostClose(host);
+    }
+
+    SUIPopoverHostDestroy(host);
+    SUIClockPopoverDestroy(clkPop);
+    SUIAppearancePopoverDestroy(appPop);
+    dispatch_release(q);
+    printf("[PASS] test_clock_and_appearance_classic_dark_bevel_and_selected_tiles\n");
+}
+
 int main(void) {
     test_clock_calendar_math();
     test_clock_popover_layout_render_and_interactions();
     test_appearance_popover_controls_and_lock_suppression();
+    test_clock_and_appearance_classic_dark_bevel_and_selected_tiles();
     printf("ALL sui_clock_appearance_test PASSED\n");
     return 0;
 }

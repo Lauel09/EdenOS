@@ -101,6 +101,53 @@ HSUIColor HSUIThemeContrastingInk(const HSUITheme *theme, HSUIColor background) 
     return HSUIColorWithAlpha(best, 1.0);
 }
 
+static HSUIColor hsui_scale_color_alpha(HSUIColor c, double factor) {
+    if (factor < 0.0) {
+        factor = 0.0;
+    }
+    if (factor > 1.0) {
+        factor = 1.0;
+    }
+    c.a *= factor;
+    double a255 = c.a * 255.0 + 0.5;
+    if (a255 < 0.0) {
+        a255 = 0.0;
+    }
+    if (a255 > 255.0) {
+        a255 = 255.0;
+    }
+    c.a8 = (uint8_t)a255;
+    return c;
+}
+
+void HSUIThemeGetClassicBevelColors(const HSUITheme *theme, HSUIColor *outTopHighlight,
+                                    HSUIColor *outBottomShadow) {
+    HSUIColor zero = {0};
+    if (!theme) {
+        if (outTopHighlight) {
+            *outTopHighlight = zero;
+        }
+        if (outBottomShadow) {
+            *outBottomShadow = zero;
+        }
+        return;
+    }
+    double s =
+        (theme->metrics.classicBevelStrength > 0.0) ? theme->metrics.classicBevelStrength : 1.0;
+    HSUIColor topHi = theme->dark
+                          ? hsui_scale_color_alpha(theme->palette.label, 0.16 * s)
+                          : hsui_scale_color_alpha(theme->palette.controlBackground, 0.70 * s);
+    HSUIColor botSh = theme->dark
+                          ? hsui_scale_color_alpha(theme->palette.underPageBackground, 0.85 * s)
+                          : hsui_scale_color_alpha(theme->palette.separator, 0.70 * s);
+    if (outTopHighlight) {
+        *outTopHighlight = topHi;
+    }
+    if (outBottomShadow) {
+        *outBottomShadow = botSh;
+    }
+}
+
 /* ---- Default live CoreUI token provider (zero dlopen, direct link) ---- */
 
 static bool hsui_coreui_copy_color(CUIHarmonyThemeFamily family, CUIHarmonyAppearance appearance,
