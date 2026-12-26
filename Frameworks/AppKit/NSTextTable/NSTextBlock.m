@@ -8,7 +8,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <AppKit/NSTextBlock.h>
 #import <AppKit/NSColor.h>
-#import <AppKit/NSRaise.h>
+#import <AppKit/NSGraphics.h>
+#import <AppKit/NSGraphicsContext.h>
 
 static NSInteger EdenTextBlockLayerSlot(NSTextBlockLayer layer) {
     return layer + 1;
@@ -21,6 +22,35 @@ static int EdenTextBlockEdgeInRange(NSRectEdge edge) {
 static int EdenTextBlockDimensionInRange(NSTextBlockDimension dimension) {
     return dimension >= NSTextBlockWidth &&
            dimension <= NSTextBlockMaximumHeight;
+}
+
+static CGFloat EdenTextBlockResolveValue(CGFloat value,
+                                         NSTextBlockValueType type,
+                                         CGFloat referenceWidth) {
+    if (type == NSTextBlockPercentageValueType)
+        return value * referenceWidth / 100.0;
+    return value;
+}
+
+static CGFloat EdenTextBlockResolvedLayerWidth(NSTextBlock *block,
+                                               NSTextBlockLayer layer,
+                                               NSRectEdge edge,
+                                               CGFloat referenceWidth) {
+    CGFloat value = [block widthForLayer:layer edge:edge];
+    if (value <= 0.0)
+        return 0.0;
+    return EdenTextBlockResolveValue(
+        value, [block widthValueTypeForLayer:layer edge:edge], referenceWidth);
+}
+
+static CGFloat EdenTextBlockTotalEdgeInset(NSTextBlock *block, NSRectEdge edge,
+                                           CGFloat referenceWidth) {
+    return EdenTextBlockResolvedLayerWidth(block, NSTextBlockMargin, edge,
+                                           referenceWidth) +
+           EdenTextBlockResolvedLayerWidth(block, NSTextBlockBorder, edge,
+                                           referenceWidth) +
+           EdenTextBlockResolvedLayerWidth(block, NSTextBlockPadding, edge,
+                                           referenceWidth);
 }
 
 @implementation NSTextBlock
@@ -199,23 +229,144 @@ static int EdenTextBlockDimensionInRange(NSTextBlockDimension dimension) {
                         inRect:(NSRect)rect
                  textContainer:(NSTextContainer *)textContainer
                 characterRange:(NSRange)range {
-    NSUnimplementedMethod();
-    return NSZeroRect;
+    (void)textContainer;
+    (void)range;
+    CGFloat refW = rect.size.width;
+    CGFloat left = EdenTextBlockTotalEdgeInset(self, NSMinXEdge, refW);
+    CGFloat right = EdenTextBlockTotalEdgeInset(self, NSMaxXEdge, refW);
+    CGFloat top = EdenTextBlockTotalEdgeInset(self, NSMinYEdge, refW);
+
+    CGFloat x = rect.origin.x + left;
+    CGFloat y = point.y + top;
+
+    CGFloat maxW = rect.size.width - left - right;
+    if (maxW < 0.0)
+        maxW = 0.0;
+
+    CGFloat w = EdenTextBlockResolveValue(
+        [self valueForDimension:NSTextBlockWidth],
+        [self valueTypeForDimension:NSTextBlockWidth], refW);
+    if (w < 0.0)
+        w = 0.0;
+    if (w > maxW)
+        w = maxW;
+
+    CGFloat h = NSMaxY(rect) - y;
+    if (h < 0.0)
+        h = 0.0;
+
+    return NSMakeRect(x, y, w, h);
 }
 
 - (NSRect)boundsRectForContentRect:(NSRect)contentRect
                             inRect:(NSRect)rect
                      textContainer:(NSTextContainer *)textContainer
                     characterRange:(NSRange)range {
-    NSUnimplementedMethod();
-    return NSZeroRect;
+    (void)textContainer;
+    (void)range;
+    CGFloat refW = rect.size.width;
+    CGFloat left = EdenTextBlockTotalEdgeInset(self, NSMinXEdge, refW);
+    CGFloat right = EdenTextBlockTotalEdgeInset(self, NSMaxXEdge, refW);
+    CGFloat top = EdenTextBlockTotalEdgeInset(self, NSMinYEdge, refW);
+    CGFloat bottom = EdenTextBlockTotalEdgeInset(self, NSMaxYEdge, refW);
+
+    CGFloat contentH = contentRect.size.height;
+    CGFloat minH = EdenTextBlockResolveValue(
+        [self valueForDimension:NSTextBlockHeight],
+        [self valueTypeForDimension:NSTextBlockHeight], refW);
+    if (minH > contentH)
+        contentH = minH;
+
+    return NSMakeRect(contentRect.origin.x - left, contentRect.origin.y - top,
+                      contentRect.size.width + left + right,
+                      contentH + top + bottom);
 }
 
 - (void)drawBackgroundWithFrame:(NSRect)frame
                          inView:(NSView *)view
                  characterRange:(NSRange)range
                   layoutManager:(NSLayoutManager *)layoutManager {
-    NSUnimplementedMethod();
+    (void)view;
+    (void)range;
+    if (layoutManager == nil)
+        return;
+
+    NSGraphicsContext *ctx = [NSGraphicsContext currentContext];
+    if (ctx == nil)
+        return;
+
+    [ctx saveGraphicsState];
+
+    if (_backgroundColor != nil) {
+        [_backgroundColor setFill];
+        NSRectFillUsingOperation(frame, NSCompositeSourceOver);
+    }
+
+    CGFloat refW = frame.size.width;
+    CGFloat mMinX = EdenTextBlockResolvedLayerWidth(self, NSTextBlockMargin,
+                                                    NSMinXEdge, refW);
+    CGFloat mMaxX = EdenTextBlockResolvedLayerWidth(self, NSTextBlockMargin,
+                                                    NSMaxXEdge, refW);
+    CGFloat mMinY = EdenTextBlockResolvedLayerWidth(self, NSTextBlockMargin,
+                                                    NSMinYEdge, refW);
+    CGFloat mMaxY = EdenTextBlockResolvedLayerWidth(self, NSTextBlockMargin,
+                                                    NSMaxYEdge, refW);
+
+    NSRect borderBox = NSMakeRect(frame.origin.x + mMinX,
+                                  frame.origin.y + mMinY,
+                                  frame.size.width - mMinX - mMaxX,
+                                  frame.size.height - mMinY - mMaxY);
+
+    if (borderBox.size.width > 0.0 && borderBox.size.height > 0.0) {
+        CGFloat bMinX = EdenTextBlockResolvedLayerWidth(self, NSTextBlockBorder,
+                                                        NSMinXEdge, refW);
+        CGFloat bMaxX = EdenTextBlockResolvedLayerWidth(self, NSTextBlockBorder,
+                                                        NSMaxXEdge, refW);
+        CGFloat bMinY = EdenTextBlockResolvedLayerWidth(self, NSTextBlockBorder,
+                                                        NSMinYEdge, refW);
+        CGFloat bMaxY = EdenTextBlockResolvedLayerWidth(self, NSTextBlockBorder,
+                                                        NSMaxYEdge, refW);
+
+        /* Draw horizontal borders first so vertical borders cover all four
+         * corners, matching macOS AppKit. */
+        NSColor *minYColor = [self borderColorForEdge:NSMinYEdge];
+        if (bMinY > 0.0 && minYColor != nil) {
+            [minYColor setFill];
+            NSRectFillUsingOperation(
+                NSMakeRect(borderBox.origin.x, borderBox.origin.y,
+                           borderBox.size.width, bMinY),
+                NSCompositeSourceOver);
+        }
+
+        NSColor *maxYColor = [self borderColorForEdge:NSMaxYEdge];
+        if (bMaxY > 0.0 && maxYColor != nil) {
+            [maxYColor setFill];
+            NSRectFillUsingOperation(
+                NSMakeRect(borderBox.origin.x, NSMaxY(borderBox) - bMaxY,
+                           borderBox.size.width, bMaxY),
+                NSCompositeSourceOver);
+        }
+
+        NSColor *minXColor = [self borderColorForEdge:NSMinXEdge];
+        if (bMinX > 0.0 && minXColor != nil) {
+            [minXColor setFill];
+            NSRectFillUsingOperation(
+                NSMakeRect(borderBox.origin.x, borderBox.origin.y, bMinX,
+                           borderBox.size.height),
+                NSCompositeSourceOver);
+        }
+
+        NSColor *maxXColor = [self borderColorForEdge:NSMaxXEdge];
+        if (bMaxX > 0.0 && maxXColor != nil) {
+            [maxXColor setFill];
+            NSRectFillUsingOperation(
+                NSMakeRect(NSMaxX(borderBox) - bMaxX, borderBox.origin.y, bMaxX,
+                           borderBox.size.height),
+                NSCompositeSourceOver);
+        }
+    }
+
+    [ctx restoreGraphicsState];
 }
 
 @end
