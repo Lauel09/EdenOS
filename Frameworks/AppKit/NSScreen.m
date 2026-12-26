@@ -100,6 +100,8 @@ static NSDictionary *_edenBuildDeviceDescription(NSSize logicalSize,
 
 @implementation NSScreen
 
+@synthesize minimumRefreshInterval = _minimumRefreshInterval;
+
 -initWithFrame:(NSRect)frame visibleFrame:(NSRect)visibleFrame {
     self = [super init];
     if (self == nil)
@@ -113,6 +115,7 @@ static NSDictionary *_edenBuildDeviceDescription(NSSize logicalSize,
     _maximumExtendedDynamicRangeColorComponentValue = 1.0;
     _maximumReferenceExtendedDynamicRangeColorComponentValue = 0.0;
     _maximumFramesPerSecond = 60;
+    _minimumRefreshInterval = 1.0 / (double)_maximumFramesPerSecond;
     _safeAreaInsets = NSEdgeInsetsZero;
     _deviceDescription = [_edenBuildDeviceDescription(_frame.size, _backingScaleFactor,
                                                       _depth, CGMainDisplayID()) retain];
@@ -177,7 +180,13 @@ static NSDictionary *_edenBuildDeviceDescription(NSSize logicalSize,
     _appkit_screen_logical_frames(_frame, _visibleFrame, resolvedScale, &_frame, &_visibleFrame);
 
     double hz = (mode != NULL) ? CGDisplayModeGetRefreshRate(mode) : 0.0;
-    _maximumFramesPerSecond = (hz >= 1.0 && hz <= 1000.0) ? (NSInteger)llround(hz) : 60;
+    if (hz >= 1.0 && hz <= 1000.0) {
+        _maximumFramesPerSecond = (NSInteger)llround(hz);
+        _minimumRefreshInterval = 1.0 / hz;
+    } else {
+        _maximumFramesPerSecond = 60;
+        _minimumRefreshInterval = 1.0 / (double)_maximumFramesPerSecond;
+    }
     _safeAreaInsets = NSEdgeInsetsZero;
 
     free((void *)_supportedWindowDepths);
@@ -243,6 +252,15 @@ static NSDictionary *_edenBuildDeviceDescription(NSSize logicalSize,
 // FIXME: remove - deprecated from 10.6
 -(CGFloat)userSpaceScaleFactor {
    return 1.0;
+}
+
+-(NSTimeInterval)minimumRefreshInterval {
+    if (_minimumRefreshInterval > 0.0 && isfinite(_minimumRefreshInterval))
+        return _minimumRefreshInterval;
+    NSInteger fps = (_maximumFramesPerSecond >= 1 && _maximumFramesPerSecond <= 1000)
+                        ? _maximumFramesPerSecond
+                        : 60;
+    return 1.0 / (double)fps;
 }
 
 -(BOOL)canRepresentDisplayGamut:(NSDisplayGamut)displayGamut {

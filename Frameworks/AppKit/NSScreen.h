@@ -46,6 +46,7 @@ extern NSString * const NSScreenColorSpaceDidChangeNotification;
 @property(readonly) CGFloat maximumExtendedDynamicRangeColorComponentValue;
 @property(readonly) CGFloat maximumReferenceExtendedDynamicRangeColorComponentValue;
 @property(readonly) NSInteger maximumFramesPerSecond;
+@property(readonly) NSTimeInterval minimumRefreshInterval;
 @property(readonly) NSEdgeInsets safeAreaInsets;
 
 -(NSScreen *)initWithFrame:(NSRect)frame visibleFrame:(NSRect)visibleFrame;

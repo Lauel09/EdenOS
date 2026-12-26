@@ -91,15 +91,38 @@ fmwk-install-hook:
 CS_SUBFW_REL = System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks
 
 # LaunchServices is a real library (registry, shared file lists, and icon cache), not a stub.
+# Apple's LaunchServices (re-exported by CoreServices) also exports NSUserActivity
+# (defined by Foundation in EdenOS). When Foundation is already staged in sysroot
+# or SDK, re-export _OBJC_CLASS_$_NSUserActivity and _OBJC_METACLASS_$_NSUserActivity
+# from Foundation; on clean full builds, Frameworks/Makefile invokes cs-class-reexports
+# once Foundation has been built and installed.
 LS_REL = ${CS_SUBFW_REL}/LaunchServices.framework
 LS_SRCS = ${.CURDIR}/LaunchServices/LSRegistry.c ${.CURDIR}/LaunchServices/LSSharedFileList.c ${.CURDIR}/LaunchServices/LSIconCache.c
+LS_REEXPORTS = ${.CURDIR}/LaunchServices/LaunchServices.reexports
 _stage_launchservices: .PHONY
 	@mkdir -p ${.OBJDIR}
+	@set -e; \
+	_fnd_flags=""; \
+	_fnd_bin=""; \
+	for _cand in \
+	    "${SYSROOT_DIR}/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation" \
+	    "${EDEN_SDKROOT}/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation"; do \
+	    if [ -f "$$_cand" ] && nm -gU "$$_cand" 2>/dev/null | grep -Fq '_OBJC_CLASS_$$_NSUserActivity'; then \
+	        _fnd_bin="$$_cand"; \
+	        break; \
+	    fi; \
+	done; \
+	if [ -n "$$_fnd_bin" ]; then \
+	    _fnd_flags="-Wl,-reexported_symbols_list,${LS_REEXPORTS} $$_fnd_bin"; \
+	elif [ "${CS_CLASS_REEXPORTS:U}" = "yes" ]; then \
+	    echo "cs-class-reexports: Foundation with _OBJC_CLASS_$$_NSUserActivity not found" >&2; \
+	    exit 1; \
+	fi; \
 	${CC} -shared -dylib -arch ${_CS_ARCH} ${_CS_PENRYN_FLAGS} \
 	    --sysroot=${SYSROOT_DIR} -isystem ${EDEN_SDKROOT}/usr/include -mmacos-version-min=${MACOS_VERSION_MIN} \
 	    -I${.CURDIR}/LaunchServices -I${.CURDIR} -F${SYSROOT_DIR}/System/Library/Frameworks \
 	    -L${SYSROOT_DIR}/usr/lib -L${SYSROOT_DIR}/usr/lib/system \
-	    ${LS_SRCS} -framework CoreFoundation ${SYSROOT_DIR}/usr/lib/libSystem.B.dylib \
+	    ${LS_SRCS} -framework CoreFoundation $$_fnd_flags ${SYSROOT_DIR}/usr/lib/libSystem.B.dylib \
 	    -Wl,-install_name,/${LS_REL}/Versions/A/LaunchServices \
 	    -Wl,-current_version,1141.1.0 -Wl,-compatibility_version,1.0.0 \
 	    --ld-path=${LD} -o ${.OBJDIR}/LaunchServices.dylib
@@ -116,6 +139,9 @@ _stage_launchservices: .PHONY
 		ln -sfn Versions/A/LaunchServices "${EDEN_SDKROOT}/${LS_REL}/LaunchServices"; \
 	fi
 
+cs-class-reexports: .PHONY _stage_launchservices
+	nm -m "${SYSROOT_DIR}/${LS_REL}/Versions/A/LaunchServices" | grep -Fq '_OBJC_CLASS_$$_NSUserActivity'
+
 # Stub versions are the host's LC_ID_DYLIB values (B19 probe, 2026-12-14);
 # a matching .version stamp means the staged stub is current, and a dylib
 # with no stamp is a real framework (FSEvents) that must never be replaced.
@@ -125,14 +151,16 @@ _stage_subframework_stubs: .PHONY
 	stage_stub() { \
 	  _name="$$1"; _destfw="$$2"; _install="$$3"; _cur="$$4"; _comp="$$5"; \
 	  _stamp="${.OBJDIR}/stubs/$$_name.version"; \
-	  if [ "$$_name" = "FSEvents" ]; then \
+	  if [ "$$_name" = "FSEvents" ] || [ "$$_name" = "CFNetwork" ]; then \
 	    _real=""; \
+	    _probe_sym="_FSEventStreamCreate"; \
+	    [ "$$_name" = "CFNetwork" ] && _probe_sym="_kCFProxyHostNameKey"; \
 	    _cands="${SYSROOT_DIR}/$$_destfw/Versions/A/$$_name"; \
 	    if [ "$$_sdk_ok" = "1" ]; then \
 	      _cands="$$_cands ${EDEN_SDKROOT}/$$_destfw/Versions/A/$$_name"; \
 	    fi; \
 	    for _cand in $$_cands; do \
-	      if [ -f "$$_cand" ] && nm -gU "$$_cand" 2>/dev/null | grep -q _FSEventStreamCreate; then \
+	      if [ -f "$$_cand" ] && nm -gU "$$_cand" 2>/dev/null | grep -q "$$_probe_sym"; then \
 	        _real="$$_cand"; break; \
 	      fi; \
 	    done; \

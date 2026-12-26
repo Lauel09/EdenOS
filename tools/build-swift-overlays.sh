@@ -578,26 +578,26 @@ build_arch() {
     local appkit_fw="$sysroot/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit"
     [ -f "$appkit_fw" ] || { echo "FAIL: missing $appkit_fw" >&2; exit 1; }
     local dts_fw="$sysroot/System/Library/Frameworks/DeveloperToolsSupport.framework/Versions/A/DeveloperToolsSupport"
-    local appkit_coteditor2_src="$SRC_DIR/AppKit/EdenAppKitCotEditor2P8.swift"
-    local appkit_has_coteditor2=0
+    local appkit_attributes_src="$SRC_DIR/AppKit/AppKitAttributesAndResources.swift"
+    local appkit_has_attributes=0
 
     clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 $cc_extra \
         -c "$SRC_DIR/AppKit/appkit_force_load.c" -o "$objdir/appkit_force_load.o"
 
-    if [ -f "$dts_fw" ] && [ -f "$appkit_coteditor2_src" ]; then
-        appkit_has_coteditor2=1
+    if [ -f "$dts_fw" ] && [ -f "$appkit_attributes_src" ]; then
+        appkit_has_attributes=1
         "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -whole-module-optimization -parse-as-library -enable-library-evolution \
             -module-name AppKit -import-underlying-module \
             -target "$target" -sdk "$SDK" $swift_extra \
             -emit-object -o "$objdir/AppKit.o" \
             "$SRC_DIR/AppKit/AppKit.swift" \
-            "$appkit_coteditor2_src"
+            "$appkit_attributes_src"
 
         clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -dynamiclib \
             -install_name /usr/lib/swift/libswiftAppKit.dylib \
             -current_version 2685.10.108 -compatibility_version 1.0.0 \
             -Wl,-adhoc_codesign \
-            -Wl,-reexport_library,"$appkit_fw" \
+            "$appkit_fw" \
             "$objdir/AppKit.o" "$objdir/appkit_force_load.o" \
             "$swift_sys/libswiftCore.dylib" \
             "$objdir/libswiftObjectiveC.dylib" \
@@ -618,7 +618,7 @@ build_arch() {
             -install_name /usr/lib/swift/libswiftAppKit.dylib \
             -current_version 2685.10.108 -compatibility_version 1.0.0 \
             -Wl,-adhoc_codesign \
-            -Wl,-reexport_library,"$appkit_fw" \
+            "$appkit_fw" \
             "$objdir/AppKit.o" "$objdir/appkit_force_load.o" \
             "$swift_sys/libswiftCore.dylib" \
             "$objdir/libswiftObjectiveC.dylib" \
@@ -961,7 +961,7 @@ build_arch() {
             missing=1
         fi
     done
-    if [ "$appkit_has_coteditor2" -eq 1 ]; then
+    if [ "$appkit_has_attributes" -eq 1 ]; then
         for sym in \
             '_$s10Foundation15AttributeScopesO6AppKitE0dE10AttributesVMn' \
             '_$sSo7NSColorC6AppKitE8resourceAB21DeveloperToolsSupport13ColorResourceV_tcfC' \

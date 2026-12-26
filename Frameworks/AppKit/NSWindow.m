@@ -4419,8 +4419,12 @@ static void _invalidateVEVSubtree(NSView *view) {
     if (slBounds.size.width <= 0.0 || slBounds.size.height <= 0.0)
         return NO;
     double s = (scale >= 1.0 && scale <= 4.0) ? scale : 1.0;
-    NSSize newSize = NSMakeSize((CGFloat)round((double)slBounds.size.width / s),
-                                (CGFloat)round((double)slBounds.size.height / s));
+    /* Keep the logical size in step with the exact physical bounds. Rounding
+     * to whole points at 2x would rebuild a fractional-width window surface
+     * one pixel wider than the SkyLight window (e.g. menus), causing the
+     * surface blit to scale horizontally by a pixel. */
+    NSSize newSize = NSMakeSize((CGFloat)((double)slBounds.size.width / s),
+                                (CGFloat)((double)slBounds.size.height / s));
     if (newSize.width < 1.0 || newSize.height < 1.0)
         return NO;
     NSPoint newOrigin = NSZeroPoint;

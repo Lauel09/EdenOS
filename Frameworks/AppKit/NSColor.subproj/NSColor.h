@@ -8,6 +8,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <Foundation/Foundation.h>
 #import <AppKit/AppKitExport.h>
+#import <AppKit/NSCell.h>
 #import <ApplicationServices/ApplicationServices.h>
 
 @class NSImage;
@@ -19,6 +20,14 @@ typedef NS_ENUM(NSInteger, NSColorType) {
     NSColorTypeComponentBased,
     NSColorTypePattern,
     NSColorTypeCatalog
+};
+
+/* SDK AppKit.framework/Headers/NSCell.h lines 84-89 (values for NSControlTint). */
+enum {
+    NSDefaultControlTint = 0,
+    NSBlueControlTint = 1,
+    NSGraphiteControlTint = 6,
+    NSClearControlTint = 7
 };
 
 APPKIT_EXPORT NSString *const NSControlTintDidChangeNotification;
@@ -95,6 +104,8 @@ APPKIT_EXPORT NSString *const NSSystemColorsDidChangeNotification;
 + (NSColor *)separatorColor;
 + (NSColor *)underPageBackgroundColor;
 + (NSColor *)controlAccentColor;
++ (NSControlTint)currentControlTint;
++ (NSColor *)colorForControlTint:(NSControlTint)controlTint;
 + (NSColor *)selectedContentBackgroundColor;
 + (NSColor *)unemphasizedSelectedContentBackgroundColor;
 + (NSColor *)unemphasizedSelectedTextColor;

@@ -52,6 +52,8 @@ NSString * const NSTextInputContextKeyboardSelectionDidChangeNotification = @"NS
 -(CGAffineTransform)transformToWindow;
 -(CGAffineTransform)transformToLayer;
 -(void)_trackingAreasChanged;
+-(void)_edenRemoveConstraintsReferencingSubtreeFromAncestors:(NSView *)oldSuperview;
+-(void)_edenCleanupAutoLayoutOnDealloc;
 @end
 
 @protocol NSTextInputClient
@@ -209,6 +211,7 @@ static BOOL NSViewLayersEnabled=YES;
 
     // Do this first?
     [self _unbindAllBindings];
+    [self _edenCleanupAutoLayoutOnDealloc];
 
    _window=nil;
    [_menu release];
@@ -1123,6 +1126,17 @@ static BOOL _nsviewIsSuppressingFrameNotif(NSView *view) {
    NSUnimplementedMethod();
 }
 
+static const char kNSViewAllowedTouchTypesKey = 0;
+
+-(NSTouchTypeMask)allowedTouchTypes {
+   NSNumber *val=objc_getAssociatedObject(self,&kNSViewAllowedTouchTypesKey);
+   return val ? [val unsignedIntegerValue] : NSTouchTypeMaskDirect;
+}
+
+-(void)setAllowedTouchTypes:(NSTouchTypeMask)mask {
+   objc_setAssociatedObject(self,&kNSViewAllowedTouchTypesKey,[NSNumber numberWithUnsignedInteger:mask],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
 -(void)setToolTip:(NSString *)string {
    [self removeAllToolTips];
    if(string!=nil && ![string isEqualToString:@""])
@@ -1338,6 +1352,7 @@ static const char kNSViewInputContextKey = 0;
    NSWindow *window=[self window];
 
    [self _deepResignFirstResponder];
+   [self _edenRemoveConstraintsReferencingSubtreeFromAncestors:removeFrom];
    [self _setSuperview:nil];
    [self _setWindow:nil];
 

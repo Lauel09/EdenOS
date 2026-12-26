@@ -15,6 +15,8 @@ Scenes (logical 1280x800 points, measured at 2x):
   dock    -- the Dock pill and its shadow support at the bottom of the screen.
   menu    -- the AppKit context menu (rounded shell panel + shadow).
   popup   -- the Sound menu-bar popover shell (rounded tint + shadow/rim).
+  blur    -- two opt-in backdrop-blur material windows over a high-contrast
+             colour pattern (backend blur-on software-vs-Vulkan comparison).
 """
 from __future__ import annotations
 
@@ -42,6 +44,8 @@ SCENES = {
     "menu": {"boxes": ((295, 200, 585, 380),), "exclude": ()},
     # Sound menu-bar popover (rounded shell + shadow/rim) below the menu bar.
     "popup": {"boxes": ((885, 28, 1275, 350),), "exclude": ()},
+    # Popover + HUD NSVisualEffectView backdrop windows over the pattern scene.
+    "blur": {"boxes": ((510, 310, 750, 650),), "exclude": ()},
 }
 
 
