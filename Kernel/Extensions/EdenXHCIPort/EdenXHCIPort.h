@@ -80,6 +80,13 @@ private:
         char     product[17];
     };
 
+    /* Per-TRB tracking for chained TDs (offset and byte length within TD). */
+    struct TRBInfo {
+        UInt64 phys;
+        UInt32 off;
+        UInt32 len;
+    };
+
     /* One tracked interrupt-IN endpoint. A boot HID device often leaves an
      * interrupt transfer pending until the next state change, so the generic
      * IOUSB synchronous read path needs a persistent TD/buffer across idle
@@ -102,6 +109,10 @@ private:
         volatile UInt8           * reportVirt;
         UInt64                     reportPhys;
         UInt32                     reportCap;
+        UInt32                     tdReqLen;
+        UInt32                     tdTrbCount;
+        UInt64                     tdLastTrbPhys;
+        TRBInfo                    tdTrbs[64];
     };
 
     IOPCIDevice        * fProvider;
@@ -319,6 +330,8 @@ private:
     /* Configure a single interrupt IN endpoint, reusing the slot's bulk-IN
      * ring fields for the current reconstructed IOUSBController path. */
     bool configureInterruptInEndpoint(UInt32 slotId, UInt8 epNum, UInt16 maxPkt, UInt8 interval);
+    bool cancelInterruptInEndpoint(UInt32 slotId, UInt8 epNum);
+    void closeInterruptInEndpoint(UInt32 slotId, UInt8 epNum);
     IOReturn interruptTransfer(UInt32 slotId, UInt8 epNum, IOMemoryDescriptor *buffer,
                                UInt32 len, UInt32 timeoutMs, UInt32 *bytesDoneOut = NULL);
 

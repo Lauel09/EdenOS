@@ -77,9 +77,12 @@ IOReturn EdenXHCIUSBBus::UIMOpenPipe(USBDeviceAddress address, UInt8 speed, Endp
 
 IOReturn EdenXHCIUSBBus::UIMClosePipe(USBDeviceAddress address, Endpoint *endpoint)
 {
-    /* No per-endpoint teardown primitive in EdenXHCIPort short of tearing
-     * down the whole slot - treat as a no-op rather than disturb sibling
-     * endpoints sharing the slot's single bulk/interrupt ring pair. */
+    UInt32 slotId = address;
+    if (slotId >= 64 || !endpoint || !fPort)
+        return kIOReturnSuccess;
+    if (endpoint->transferType == kUSBInterrupt && endpoint->direction == kUSBIn) {
+        fPort->closeInterruptInEndpoint(slotId, endpoint->number);
+    }
     return kIOReturnSuccess;
 }
 

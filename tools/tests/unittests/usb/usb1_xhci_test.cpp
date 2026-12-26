@@ -763,19 +763,24 @@ static void test_f4_stop_deq_before_dma_free() {
         CHECK(memcmp(buf, fresh.data(), 10) == 0, "Control IN follow-up mismatch");
     }
 
-    /* 4c. Interrupt IN timeout followed by late completion */
+    /* 4c. Interrupt IN idle timeout leaves persistent TD/buffer alive so late
+     * completion lands safely and is collected by the next read; changing the
+     * request length cancels (STOP_EP + SET_TR_DEQ) before replacing the
+     * endpoint-owned buffer. */
     {
         rig.sim.clearTrace();
+        auto lateData = makePattern(32, 0xF3);
         XHCISimReply held;
-        held.data = makePattern(32, 0xF3);
+        held.data = lateData;
         held.holdUntilReleased = true;
         rig.sim.enqueueReply(rig.btSlot, 3, held);
 
-        IOBufferMemoryDescriptor *buf = IOBufferMemoryDescriptor::withCapacity(64, kIODirectionIn);
+        IOBufferMemoryDescriptor *buf = IOBufferMemoryDescriptor::withCapacity(128, kIODirectionIn);
         IOByteCount bytesRead = 0;
         IOReturn kr = rig.btIntrIn->Read(buf, 0, 0, 64, kSync, &bytesRead);
         uint64_t dmaAddr = rig.sim.lastTrbParam(rig.btSlot, 3);
-        CHECK(kr != kIOReturnSuccess, "Interrupt IN held read unexpectedly succeeded");
+        CHECK(kr == kIOUSBTransactionTimeout, "Interrupt IN held read expected timeout, got 0x%x",
+              kr);
 
         rig.sim.releaseHeldTransfer(rig.btSlot, 3);
         std::this_thread::sleep_for(std::chrono::milliseconds(30));
@@ -783,21 +788,36 @@ static void test_f4_stop_deq_before_dma_free() {
         CHECK(rig.sim.dmaAfterFreeCount() == 0,
               "Interrupt IN late completion touched freed DMA buffer! count=%u",
               rig.sim.dmaAfterFreeCount());
-        verifyStopDeqBeforeFree("Interrupt-IN timeout", rig.sim.snapshotTrace(), rig.btSlot, 3,
-                                dmaAddr);
+        /* Next read with same length collects the late report intact */
+        kr = rig.btIntrIn->Read(buf, 0, 0, 64, kSync, &bytesRead);
+        CHECK(kr == kIOReturnSuccess && bytesRead == 32 &&
+                  memcmp(buf->getBytesNoCopy(), lateData.data(), 32) == 0,
+              "Interrupt IN next read did not collect late report: kr=0x%x len=%llu", kr,
+              (unsigned long long)bytesRead);
 
-        /* Follow-up Interrupt IN succeeds */
+        /* Re-arm 64B held TD, then request 128B -> must STOP_EP + SET_TR_DEQ
+         * before freeing the old 64B endpoint buffer */
+        rig.sim.clearTrace();
+        XHCISimReply held2;
+        held2.data = makePattern(20, 0xF4);
+        held2.holdUntilReleased = true;
+        rig.sim.enqueueReply(rig.btSlot, 3, held2);
+        kr = rig.btIntrIn->Read(buf, 0, 0, 64, kSync, &bytesRead);
+        dmaAddr = rig.sim.lastTrbParam(rig.btSlot, 3);
+        CHECK(kr == kIOUSBTransactionTimeout, "Interrupt IN 64B re-arm expected timeout");
+
         rig.sim.clearReplies(rig.btSlot, 3);
-        if (rig.btIntrIn->GetPipeStatus() == kIOUSBPipeStalled)
-            rig.btIntrIn->ClearPipeStall(false);
         auto fresh = makePattern(12, 0x55);
         XHCISimReply rep;
         rep.data = fresh;
         rig.sim.enqueueReply(rig.btSlot, 3, rep);
-        kr = rig.btIntrIn->Read(buf, 0, 0, 64, kSync, &bytesRead);
-        CHECK(kr == kIOReturnSuccess, "Interrupt IN follow-up failed: 0x%x", kr);
-        CHECK(memcmp(buf->getBytesNoCopy(), fresh.data(), 12) == 0,
-              "Interrupt IN follow-up mismatch");
+        kr = rig.btIntrIn->Read(buf, 0, 0, 128, kSync, &bytesRead);
+        CHECK(kr == kIOReturnSuccess && bytesRead == 12 &&
+                  memcmp(buf->getBytesNoCopy(), fresh.data(), 12) == 0,
+              "Interrupt IN 128B read after 64B cancel failed: kr=0x%x len=%llu", kr,
+              (unsigned long long)bytesRead);
+        verifyStopDeqBeforeFree("Interrupt-IN resize", rig.sim.snapshotTrace(), rig.btSlot, 3,
+                                dmaAddr);
         buf->release();
     }
 }
