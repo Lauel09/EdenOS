@@ -72,15 +72,16 @@ static void check_true(const char *label, int cond) {
     }
 }
 
-static float resolve_window_cr(int32_t material, float corner_override, int titled,
+static float resolve_window_cr(int32_t material, float corner_override, int titled, int opaque,
                                int menubar_extra, int32_t level, int32_t w, int32_t h,
                                uint32_t disp_w, uint32_t disp_h, uint32_t theme_family,
                                float scale) {
-    float base_cr =
-        (corner_override >= 0.0f) ? (corner_override * (scale < 1.0f ? 1.0f : scale)) : 0.0f;
-    (void)material;
-    return ca_resolve_window_corner_radius_px(base_cr, corner_override, titled, menubar_extra,
-                                              level, w, h, disp_w, disp_h, theme_family, scale);
+    /* Explicit overrides are already in backing pixels; when < 0 the resolver
+     * inherits the shared default titled radius from HarmonyMetrics. */
+    float base_cr = (corner_override >= 0.0f) ? corner_override : 0.0f;
+    return ca_resolve_window_corner_radius_px(base_cr, corner_override, titled, opaque, material,
+                                              menubar_extra, level, w, h, disp_w, disp_h,
+                                              theme_family, scale);
 }
 
 static void composite_window_over_wallpaper(uint32_t *fb, int32_t fb_w, int32_t fb_h, int32_t wx,
@@ -100,7 +101,8 @@ static void composite_window_over_wallpaper(uint32_t *fb, int32_t fb_w, int32_t 
         const uint32_t *srow = src + (size_t)(y - wy) * (size_t)ww;
         uint32_t *drow = fb + (size_t)y * (size_t)fb_w;
         for (int32_t x = x0; x < x1; x++) {
-            drow[x] = ca_composite_surface_pixel_bgra(drow[x], srow[x - wx], force_opaque, 255u);
+            drow[x] = ca_composite_surface_pixel_bgra(drow[x], srow[x - wx], force_opaque,
+                                                      ca_opacity_88(1.0f));
         }
     }
 }
@@ -127,51 +129,94 @@ static void test_shared_predicate(void) {
 }
 
 static void test_corner_radius_resolution(void) {
-    float r1x = resolve_window_cr(SL_BACKDROP_MATERIAL_NONE, -1.0f, 0, 0, 0, 800, 600, 1280u, 800u,
-                                  SL_HARMONY_THEME_MODERN, 1.0f);
+    float r1x = resolve_window_cr(SL_BACKDROP_MATERIAL_NONE, -1.0f, 0, 1, 0, 0, 800, 600, 1280u,
+                                  800u, SL_HARMONY_THEME_MODERN, 1.0f);
     check_near_f32("csd_modern_1x_radius", r1x, (float)HM_CORNER_RADIUS_WINDOW_PT, 0.01f);
 
-    float r2x = resolve_window_cr(SL_BACKDROP_MATERIAL_NONE, -1.0f, 0, 0, 0, 1600, 1200, 2560u,
+    float r2x = resolve_window_cr(SL_BACKDROP_MATERIAL_NONE, -1.0f, 0, 1, 0, 0, 1600, 1200, 2560u,
                                   1600u, SL_HARMONY_THEME_MODERN, 2.0f);
     check_near_f32("csd_modern_2x_radius", r2x, (float)(HM_CORNER_RADIUS_WINDOW_PT * 2.0), 0.01f);
 
-    float r_classic = resolve_window_cr(SL_BACKDROP_MATERIAL_NONE, -1.0f, 0, 0, 0, 800, 600, 1280u,
-                                        800u, SL_HARMONY_THEME_CLASSIC, 1.0f);
+    float r_classic = resolve_window_cr(SL_BACKDROP_MATERIAL_NONE, -1.0f, 0, 1, 0, 0, 800, 600,
+                                        1280u, 800u, SL_HARMONY_THEME_CLASSIC, 1.0f);
     check_near_f32("csd_classic_1x_radius", r_classic, 6.0f, 0.01f);
 
     float r_explicit =
-        resolve_window_cr(SL_BACKDROP_MATERIAL_NONE, (float)HM_CORNER_RADIUS_WINDOW_PT, 0, 0, 0,
+        resolve_window_cr(SL_BACKDROP_MATERIAL_NONE, (float)HM_CORNER_RADIUS_WINDOW_PT, 0, 1, 0, 0,
                           800, 600, 1280u, 800u, SL_HARMONY_THEME_MODERN, 1.0f);
     check_near_f32("csd_explicit_radius", r_explicit, (float)HM_CORNER_RADIUS_WINDOW_PT, 0.01f);
 
     /* Borderless, full-display, menubar extra, and high-level overlay must stay square (0.0f). */
     check_near_f32("borderless_stays_square",
-                   resolve_window_cr(SL_BACKDROP_MATERIAL_NONE, 0.0f, 0, 0, 0, 800, 600, 1280u,
+                   resolve_window_cr(SL_BACKDROP_MATERIAL_NONE, 0.0f, 0, 1, 0, 0, 800, 600, 1280u,
                                      800u, SL_HARMONY_THEME_MODERN, 1.0f),
                    0.0f, 0.01f);
     check_near_f32("fullscreen_stays_square",
                    resolve_window_cr(SL_BACKDROP_MATERIAL_NONE, (float)HM_CORNER_RADIUS_WINDOW_PT,
-                                     1, 0, 0, 1280, 800, 1280u, 800u, SL_HARMONY_THEME_MODERN,
+                                     1, 1, 0, 0, 1280, 800, 1280u, 800u, SL_HARMONY_THEME_MODERN,
                                      1.0f),
                    0.0f, 0.01f);
     check_near_f32("fullscreen_2x_stays_square",
                    resolve_window_cr(SL_BACKDROP_MATERIAL_NONE, (float)HM_CORNER_RADIUS_WINDOW_PT,
-                                     1, 0, 0, 2560, 1600, 2560u, 1600u, SL_HARMONY_THEME_MODERN,
+                                     1, 1, 0, 0, 2560, 1600, 2560u, 1600u, SL_HARMONY_THEME_MODERN,
                                      2.0f),
                    0.0f, 0.01f);
     check_near_f32("menubar_extra_stays_square",
-                   resolve_window_cr(SL_BACKDROP_MATERIAL_NONE, -1.0f, 0, 1, 0, 200, 120, 1280u,
+                   resolve_window_cr(SL_BACKDROP_MATERIAL_NONE, -1.0f, 0, 1, 1, 0, 200, 120, 1280u,
                                      800u, SL_HARMONY_THEME_MODERN, 1.0f),
                    0.0f, 0.01f);
     check_near_f32("overlay_level20_stays_square",
                    resolve_window_cr(SL_BACKDROP_MATERIAL_NONE, (float)HM_CORNER_RADIUS_WINDOW_PT,
-                                     1, 0, 20, 400, 200, 1280u, 800u, SL_HARMONY_THEME_MODERN,
+                                     1, 1, 0, 20, 400, 200, 1280u, 800u, SL_HARMONY_THEME_MODERN,
                                      1.0f),
                    0.0f, 0.01f);
     check_near_f32("overlay_level25_stays_square",
                    resolve_window_cr(SL_BACKDROP_MATERIAL_NONE, (float)HM_CORNER_RADIUS_WINDOW_PT,
-                                     1, 0, 25, 400, 200, 1280u, 800u, SL_HARMONY_THEME_MODERN,
+                                     1, 1, 0, 25, 400, 200, 1280u, 800u, SL_HARMONY_THEME_MODERN,
                                      1.0f),
+                   0.0f, 0.01f);
+}
+
+static void test_shell_surface_corner_radius_resolution(void) {
+    /* The level >= 20 square rule is for AppKit/ordinary windows drawn square.
+     * Borderless non-opaque shell surfaces that publish a real backdrop
+     * material and an explicit rounded-radii in backing pixels (Sound
+     * popover, menu-bar dropdowns, Dock with blur) must keep that radius so
+     * compositor tint, rim and shadow share the IOSurface's rounded shape. */
+    const int32_t shell_mats[] = {SL_BACKDROP_MATERIAL_MENU, SL_BACKDROP_MATERIAL_POPOVER,
+                                  SL_BACKDROP_MATERIAL_HUD_WINDOW, SL_BACKDROP_MATERIAL_DOCK};
+    const int32_t shell_levels[] = {20, 25, 27, 101};
+    for (size_t mi = 0; mi < sizeof(shell_mats) / sizeof(shell_mats[0]); mi++) {
+        for (size_t li = 0; li < sizeof(shell_levels) / sizeof(shell_levels[0]); li++) {
+            for (int theme = 0; theme < 2; theme++) {
+                for (int scale = 1; scale <= 2; scale++) {
+                    float radius_px = (float)(12.0 * scale);
+                    float got = resolve_window_cr(
+                        shell_mats[mi], radius_px, 0, 0, 0, shell_levels[li], 240 * scale,
+                        180 * scale, 1280u * (uint32_t)scale, 800u * (uint32_t)scale,
+                        theme ? SL_HARMONY_THEME_CLASSIC : SL_HARMONY_THEME_MODERN, (float)scale);
+                    char label[96];
+                    snprintf(label, sizeof(label), "shell_mat%d_level%d_theme%d_scale%d", (int)mi,
+                             (int)shell_levels[li], theme, scale);
+                    check_near_f32(label, got, radius_px, 0.01f);
+                }
+            }
+        }
+    }
+    /* A shell surface without an explicit material (Dock blur-OFF chrome path)
+     * keeps the alpha-shape path (cr=0), not a square rounded-rect rim. */
+    check_near_f32("shell_dock_blur_off_no_radius",
+                   resolve_window_cr(SL_BACKDROP_MATERIAL_NONE, 0.0f, 0, 0, 0, 20, 240, 80, 1280u,
+                                     800u, SL_HARMONY_THEME_MODERN, 2.0f),
+                   0.0f, 0.01f);
+    /* Level >= 20 square fallback remains for opaque/titled windows. */
+    check_near_f32("shell_like_but_opaque_level20_square",
+                   resolve_window_cr(SL_BACKDROP_MATERIAL_POPOVER, 24.0f, 0, 1, 0, 101, 240, 180,
+                                     1280u, 800u, SL_HARMONY_THEME_MODERN, 2.0f),
+                   0.0f, 0.01f);
+    check_near_f32("shell_like_but_titled_level20_square",
+                   resolve_window_cr(SL_BACKDROP_MATERIAL_POPOVER, 24.0f, 1, 0, 0, 101, 240, 180,
+                                     1280u, 800u, SL_HARMONY_THEME_MODERN, 2.0f),
                    0.0f, 0.01f);
 }
 
@@ -234,7 +279,7 @@ static void test_csd_corner_compositing_over_wallpaper(void) {
         }
     }
 
-    float cr = resolve_window_cr(SL_BACKDROP_MATERIAL_NONE, -1.0f, 0, 0, 0, ww, wh, 1280u, 800u,
+    float cr = resolve_window_cr(SL_BACKDROP_MATERIAL_NONE, -1.0f, 0, 1, 0, 0, ww, wh, 1280u, 800u,
                                  SL_HARMONY_THEME_MODERN, 1.0f);
     int force_opaque = ca_window_should_force_opaque(1, 0);
     composite_window_over_wallpaper(fb, fb_w, fb_h, wx, wy, ww, wh, surf, cr, force_opaque);
@@ -275,7 +320,7 @@ static void test_csd_corner_compositing_over_wallpaper(void) {
         }
     }
     float cr_panel =
-        resolve_window_cr(SL_BACKDROP_MATERIAL_NONE, (float)HM_CORNER_RADIUS_WINDOW_PT, 1, 0, 25,
+        resolve_window_cr(SL_BACKDROP_MATERIAL_NONE, (float)HM_CORNER_RADIUS_WINDOW_PT, 1, 1, 0, 25,
                           ww, wh, 1280u, 800u, SL_HARMONY_THEME_MODERN, 1.0f);
     check_near_f32("panel_level25_cr_zero", cr_panel, 0.0f, 0.01f);
     composite_window_over_wallpaper(fb, fb_w, fb_h, wx, wy, ww, wh, surf, cr_panel, force_opaque);
@@ -286,8 +331,8 @@ static void test_csd_corner_compositing_over_wallpaper(void) {
     for (int32_t i = 0; i < fb_w * fb_h; i++)
         fb[i] = wallpaper;
     surf[0] = 0xff224466u;
-    float cr_bl = resolve_window_cr(SL_BACKDROP_MATERIAL_NONE, 0.0f, 0, 0, 0, ww, wh, 1280u, 800u,
-                                    SL_HARMONY_THEME_MODERN, 1.0f);
+    float cr_bl = resolve_window_cr(SL_BACKDROP_MATERIAL_NONE, 0.0f, 0, 1, 0, 0, ww, wh, 1280u,
+                                    800u, SL_HARMONY_THEME_MODERN, 1.0f);
     composite_window_over_wallpaper(fb, fb_w, fb_h, wx, wy, ww, wh, surf, cr_bl, force_opaque);
     check_eq_u32("borderless_tl_stays_square", fb[wy * fb_w + wx], 0xff224466u);
 
@@ -298,6 +343,7 @@ static void test_csd_corner_compositing_over_wallpaper(void) {
 int main(void) {
     test_shared_predicate();
     test_corner_radius_resolution();
+    test_shell_surface_corner_radius_resolution();
     test_csd_corner_compositing_over_wallpaper();
     if (g_fails != 0) {
         fprintf(stderr, "titlebar_corners_test: %d failure(s)\n", g_fails);
