@@ -142,6 +142,8 @@ FOUNDATION_EXPORT NSString *NSFileTypeForHFSTypeCode(unsigned int hfsFileTypeCod
 - (const char *)fileSystemRepresentationWithPath:(NSString *)path;
 - (const uint16_t *)fileSystemRepresentationWithPathW:(NSString *)path;
 
+- (id)ubiquityIdentityToken;
+
 @end
 
 @interface NSObject (NSFileManager_handler)
