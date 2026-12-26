@@ -12,6 +12,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -64,6 +65,88 @@ static int shasum_file(const char *path, char out[65])
     }
     int rc = pclose(fp);
     return (rc == 0 && strlen(out) == 64) ? 0 : -1;
+}
+
+static void hot_unplug_alarm(int sig)
+{
+    (void)sig;
+    const char msg[] = "XHCI-PROBE: HOT-UNPLUG-FAIL timeout\n";
+    ssize_t n = write(1, msg, sizeof(msg) - 1);
+    (void)n;
+    _exit(124);
+}
+
+/* Hot-remove the USB disk while the block device is being read. The gate
+ * removes the QEMU usb-storage device as soon as READY is printed; the
+ * in-flight transfer must be aborted and the read must fail cleanly with no
+ * kernel panic or hang. */
+static int test_hot_unplug_read(const char *dev)
+{
+    const size_t chunk = 64 * 1024;
+    const off_t span = (off_t)16 * 1024 * 1024;
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = hot_unplug_alarm;
+    sigaction(SIGALRM, &sa, NULL);
+
+    /* Use the raw character device (/dev/rdiskN...) so every pread issues a
+     * real USB bulk transfer instead of being served from the block cache. */
+    const char *slash = strrchr(dev, '/');
+    char raw[64];
+    if (slash)
+        snprintf(raw, sizeof(raw), "%.*s/r%s", (int)(slash - dev), dev, slash + 1);
+    else
+        snprintf(raw, sizeof(raw), "/dev/r%s", dev);
+
+    int fd = open(raw, O_RDONLY);
+    if (fd < 0) {
+        printf("XHCI-PROBE: HOT-UNPLUG-FAIL open %s errno=%d\n", raw, errno);
+        return 1;
+    }
+    uint8_t *buf = (uint8_t *)malloc(chunk);
+    if (!buf) {
+        printf("XHCI-PROBE: HOT-UNPLUG-FAIL malloc\n");
+        close(fd);
+        return 1;
+    }
+    ssize_t first = pread(fd, buf, chunk, 0);
+    if (first != (ssize_t)chunk) {
+        printf("XHCI-PROBE: HOT-UNPLUG-FAIL initial pread=%zd errno=%d\n", first, errno);
+        free(buf);
+        close(fd);
+        return 1;
+    }
+
+    printf("XHCI-PROBE: HOT-UNPLUG-READY dev=%s\n", raw);
+    fflush(stdout);
+
+    alarm(20);
+    unsigned long iters = 0;
+    int err = 0;
+    off_t off = chunk;
+    for (;;) {
+        ssize_t r = pread(fd, buf, chunk, off);
+        if (r < 0) {
+            err = errno;
+            break;
+        }
+        if (r == 0)
+            off = 0;
+        else
+            off = (off + chunk >= span) ? 0 : off + chunk;
+        iters++;
+    }
+    alarm(0);
+    free(buf);
+    close(fd);
+
+    if (err == 0) {
+        printf("XHCI-PROBE: HOT-UNPLUG-FAIL no read error after %lu iterations\n", iters);
+        return 1;
+    }
+    printf("XHCI-PROBE: HOT-UNPLUG-PASS iters=%lu errno=%d\n", iters, err);
+    fflush(stdout);
+    return 0;
 }
 
 static int find_usb_disk(char *dev_out, size_t dev_sz)
@@ -182,6 +265,8 @@ int main(void)
                             fail++;
                         } else {
                             printf("XHCI-PROBE: USB-MSC-UNMOUNT-PASS\n");
+                            fflush(stdout);
+                            fail += test_hot_unplug_read(usb_dev);
                         }
                     }
                 }

@@ -52,6 +52,7 @@ class EdenXHCIPort : public IOService
     OSDeclareDefaultStructors(EdenXHCIPort);
     friend class EdenXHCIMassStorageDisk;
     friend class EdenXHCIUSBBus;
+    friend struct Usb1XhciTestAccess;
 
 public:
     IOService *probe(IOService *provider, SInt32 *score) override;
@@ -223,6 +224,10 @@ private:
     XferEvent             fLastXferEvent[64][32];
     bool                  fXferActive[64][32];
     bool                  fAbortRequested[64][32];
+    /* True once a slot is being torn down (device unplugged): new transfers
+     * must be refused and in-flight transfers aborted before its resources are
+     * freed. Guarded by fEventWaitLock. */
+    bool                  fSlotGoingAway[64];
     /* Last command completion (commands are serialized under fCmdLock). */
     volatile UInt64 fCmdDoneParam;
     volatile bool   fCmdDonePending;
@@ -334,6 +339,11 @@ private:
     /* Cancel an in-flight transfer on (slotId, dci) and wait for its ring
      * cleanup (Stop EP + Set TR Dequeue) to complete. */
     IOReturn abortEndpoint(UInt32 slotId, UInt32 dci);
+
+    /* Mark a slot as going away (refuse new transfers) and report whether any
+     * transfer is still active on it. Both are guarded by fEventWaitLock. */
+    void markSlotGoingAway(UInt32 slotId);
+    bool anyTransfersActive(UInt32 slotId);
 
     /* Sole consumer of the event ring: drain all currently-available events
      * under fEventLock, recording each into fXferQueues/fCmdDone* for the

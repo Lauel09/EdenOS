@@ -26,8 +26,9 @@ static void simLogSyncThunk(void) {
         gActiveSim->syncPorts();
 }
 
-XHCISim::XHCISim(uint16_t btIntrMaxPkt, bool enableHidPort1)
-    : fBtIntrMaxPkt(btIntrMaxPkt), fEnableHidPort1(enableHidPort1) {
+XHCISim::XHCISim(uint16_t btIntrMaxPkt, bool enableHidPort1, bool enableBulkOnlyPort2)
+    : fBtIntrMaxPkt(btIntrMaxPkt), fEnableHidPort1(enableHidPort1),
+      fEnableBulkOnlyPort2(enableBulkOnlyPort2) {
     memset(fBar, 0, sizeof(fBar));
     initRegisters();
 }
@@ -79,11 +80,14 @@ void XHCISim::initRegisters() {
 
     /* Root hub ports:
      * Port 0: Bluetooth-shaped HS device (speed=3, CCS=1, PP=1)
-     * Port 1: Optional HID keyboard FS device (speed=1, CCS=1, PP=1) */
+     * Port 1: Optional HID keyboard FS device (speed=1, CCS=1, PP=1)
+     * Port 2: Optional bulk-only (no interrupt EP) HS device (speed=3, CCS=1) */
     uint32_t p0 = XHCI_PORTSC_CCS | XHCI_PORTSC_PP | (3U << 10);
     uint32_t p1 =
         fEnableHidPort1 ? (XHCI_PORTSC_CCS | XHCI_PORTSC_PP | (1U << 10)) : XHCI_PORTSC_PP;
-    uint32_t initPorts[kMaxPorts] = {p0, p1, XHCI_PORTSC_PP, XHCI_PORTSC_PP};
+    uint32_t p2 =
+        fEnableBulkOnlyPort2 ? (XHCI_PORTSC_CCS | XHCI_PORTSC_PP | (3U << 10)) : XHCI_PORTSC_PP;
+    uint32_t initPorts[kMaxPorts] = {p0, p1, p2, XHCI_PORTSC_PP};
     for (uint32_t p = 0; p < kMaxPorts; p++) {
         uint32_t off = kCapLen + XHCI_PORTREGS_BASE + p * XHCI_PORTREGS_SIZE + XHCI_PORTSC;
         fPortLogical[p] = initPorts[p];
@@ -334,6 +338,41 @@ void XHCISim::syncPorts() {
     checkPorts();
 }
 
+void XHCISim::clearPortCCS(uint8_t port0based) {
+    if (port0based >= kMaxPorts)
+        return;
+    uint32_t off = kCapLen + XHCI_PORTREGS_BASE + port0based * XHCI_PORTREGS_SIZE + XHCI_PORTSC;
+    {
+        std::lock_guard<std::mutex> lk(fPortMtx);
+        fPortLogical[port0based] &= ~XHCI_PORTSC_CCS;
+        fPortLastBar[port0based] = fPortLogical[port0based];
+        regWrite32(off, fPortLogical[port0based]);
+    }
+}
+
+void XHCISim::setPortCCS(uint8_t port0based) {
+    if (port0based >= kMaxPorts)
+        return;
+    uint32_t off = kCapLen + XHCI_PORTREGS_BASE + port0based * XHCI_PORTREGS_SIZE + XHCI_PORTSC;
+    {
+        std::lock_guard<std::mutex> lk(fPortMtx);
+        fPortLogical[port0based] |= XHCI_PORTSC_CCS;
+        fPortLastBar[port0based] = fPortLogical[port0based];
+        regWrite32(off, fPortLogical[port0based]);
+    }
+}
+
+void XHCISim::setDropDisableSlot(bool drop) {
+    fDropDisableSlot.store(drop, std::memory_order_release);
+}
+
+uint64_t XHCISim::deviceContextPhys(uint32_t slotId) const {
+    std::lock_guard<std::mutex> lk(fMtx);
+    if (slotId < 1 || slotId > kMaxSlots)
+        return 0;
+    return fSlotDcPhys[slotId];
+}
+
 void XHCISim::checkPorts() {
     std::lock_guard<std::mutex> lk(fPortMtx);
     for (uint32_t p = 0; p < kMaxPorts; p++) {
@@ -473,10 +512,16 @@ void XHCISim::handleCommand(const XHCITRB &trb, uint64_t trbPhys) {
     }
 
     case TRB_TYPE_DISABLE_SLOT: {
+        if (fDropDisableSlot.load(std::memory_order_acquire)) {
+            /* Simulate an unconfirmed Disable Slot: leave the slot enabled and
+             * post no command completion so doCommand() times out. */
+            break;
+        }
         {
             std::lock_guard<std::mutex> lk(fMtx);
             if (slotId >= 1 && slotId <= kMaxSlots) {
                 fSlots[slotId] = SimSlot{};
+                fSlotDcPhys[slotId] = 0;
             }
         }
         postEvent(trbPhys, (uint32_t)TRB_CC_SUCCESS << 24,
@@ -512,6 +557,7 @@ void XHCISim::handleCommand(const XHCITRB &trb, uint64_t trbPhys) {
                     dc->slot = ic->slot;
                     dc->ep[0] = ic->ep[0];
                     dc->ep[0].dword0 = (dc->ep[0].dword0 & ~0x7U) | (uint32_t)EP_RUNNING;
+                    fSlotDcPhys[slotId] = dcPhys;
                 }
             }
         }
@@ -774,6 +820,15 @@ void XHCISim::buildStandardDescriptor(uint8_t port0, uint8_t descType, uint8_t d
             d.bMaxPacketSize0 = 64;
             d.idVendor = 0x8087;
             d.idProduct = 0x0026;
+        } else if (port0 == 2) {
+            /* Bulk-only device (no interrupt endpoint) to exercise the
+             * unplug teardown of a slot that has only bulk endpoints. */
+            d.bDeviceClass = 0x00; /* per-interface */
+            d.bDeviceSubClass = 0x00;
+            d.bDeviceProtocol = 0x00;
+            d.bMaxPacketSize0 = 64;
+            d.idVendor = 0x0525;
+            d.idProduct = 0xA4A5;
         } else {
             d.bDeviceClass = 0x00;
             d.bDeviceSubClass = 0x00;
@@ -839,6 +894,51 @@ void XHCISim::buildStandardDescriptor(uint8_t port0, uint8_t descType, uint8_t d
             append(&c, sizeof(c));
             append(&i, sizeof(i));
             append(&epIntr, sizeof(epIntr));
+            append(&epBulkIn, sizeof(epBulkIn));
+            append(&epBulkOut, sizeof(epBulkOut));
+        } else if (port0 == 2) {
+            /* Bulk-only device: Config (9) + Interface (9) + 2 Endpoints (2*7=14) */
+            USBConfigDescriptor c{};
+            c.bLength = sizeof(c);
+            c.bDescriptorType = USB_DESC_CONFIGURATION;
+            c.wTotalLength = 9 + 9 + 7 * 2;
+            c.bNumInterfaces = 1;
+            c.bConfigurationValue = 1;
+            c.bmAttributes = 0x80;
+            c.bMaxPower = 50;
+
+            USBInterfaceDescriptor i{};
+            i.bLength = sizeof(i);
+            i.bDescriptorType = 4;
+            i.bInterfaceNumber = 0;
+            i.bAlternateSetting = 0;
+            i.bNumEndpoints = 2;
+            i.bInterfaceClass = 0xFF; /* vendor-specific: not MSC, not HID, not hub */
+            i.bInterfaceSubClass = 0xFF;
+            i.bInterfaceProtocol = 0xFF;
+
+            USBEndpointDescriptor epBulkIn{};
+            epBulkIn.bLength = sizeof(epBulkIn);
+            epBulkIn.bDescriptorType = 5;
+            epBulkIn.bEndpointAddress = 0x81; /* EP1 IN */
+            epBulkIn.bmAttributes = 0x02;     /* Bulk */
+            epBulkIn.wMaxPacketSize = 512;
+            epBulkIn.bInterval = 0;
+
+            USBEndpointDescriptor epBulkOut{};
+            epBulkOut.bLength = sizeof(epBulkOut);
+            epBulkOut.bDescriptorType = 5;
+            epBulkOut.bEndpointAddress = 0x01; /* EP1 OUT */
+            epBulkOut.bmAttributes = 0x02;     /* Bulk */
+            epBulkOut.wMaxPacketSize = 512;
+            epBulkOut.bInterval = 0;
+
+            auto append = [&](const void *p, size_t n) {
+                const uint8_t *b = (const uint8_t *)p;
+                out.insert(out.end(), b, b + n);
+            };
+            append(&c, sizeof(c));
+            append(&i, sizeof(i));
             append(&epBulkIn, sizeof(epBulkIn));
             append(&epBulkOut, sizeof(epBulkOut));
         } else {

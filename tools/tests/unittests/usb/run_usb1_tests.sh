@@ -48,8 +48,8 @@ if [ $# -gt 0 ]; then
 fi
 
 TOTAL_FAIL=0
-TOTAL_CASES=10
-for t in f1 f2 f3 f4 f5 f6 r1 r2 r3 r4; do
+TOTAL_CASES=15
+for t in f1 f2 f3 f4 f5 f6 r1 r2 r3 r4 r5 r6 r7 r8 r9; do
     echo ""
     echo "--------------------------------------------------------------------"
     echo "Running case: $t"

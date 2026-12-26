@@ -14,6 +14,8 @@
 #   (b) USB mass-storage stick mounts, passes 256 KB write/fsync/F_FULLFSYNC
 #       SHA-256 roundtrip across unmount/remount, and unmounts cleanly.
 #   (c) USB keyboard & tablet register as live IOHIDEventService HID services.
+#   (d) Hot-removing the USB disk via QMP while the raw device is being read
+#       tears down the slot cleanly with no kernel panic or hang.
 # Usage: tools/tests/HB-L6-usb-xhci-gate.sh [--arch arm64|amd64|both]
 set -euo pipefail
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
@@ -182,10 +184,15 @@ PYUSB
     echo "=== [$arch] Booting cold QEMU with qemu-xhci + usb-kbd + usb-tablet + usb-storage ==="
     /usr/bin/python3 -u - "$arch" "$adir/serial.log" "$adir/qemu.log" "$timeout_s" \
         "$fw" "$run_img" "$usb_img" "$SMP" << 'PYEOF'
-import os, re, select, subprocess, sys, time
+import json, os, re, select, socket, subprocess, sys, time
 
 arch, ser_path, qemu_path, timeout_s, fw, img, usb_img, smp = sys.argv[1:9]
 deadline = time.time() + float(timeout_s)
+qmp_sock = os.path.join(os.path.dirname(ser_path), "qmp.sock")
+try:
+    os.unlink(qmp_sock)
+except FileNotFoundError:
+    pass
 
 if arch == "arm64":
     qemu_argv = [
@@ -199,7 +206,8 @@ if arch == "arm64":
         "-device", "usb-kbd,bus=xhci.0",
         "-device", "usb-tablet,bus=xhci.0",
         "-drive", f"if=none,id=usbstick,file={usb_img},format=raw",
-        "-device", "usb-storage,bus=xhci.0,drive=usbstick",
+        "-device", "usb-storage,bus=xhci.0,drive=usbstick,id=usbstickdev",
+        "-qmp", f"unix:{qmp_sock},server=on,wait=off",
         "-device", "virtio-rng-device",
         "-display", "none", "-serial", "stdio", "-monitor", "none", "-no-reboot",
     ]
@@ -214,7 +222,8 @@ else:
         "-device", "usb-kbd,bus=xhci.0",
         "-device", "usb-tablet,bus=xhci.0",
         "-drive", f"if=none,id=usbstick,file={usb_img},format=raw",
-        "-device", "usb-storage,bus=xhci.0,drive=usbstick",
+        "-device", "usb-storage,bus=xhci.0,drive=usbstick,id=usbstickdev",
+        "-qmp", f"unix:{qmp_sock},server=on,wait=off",
         "-device", "virtio-rng-pci",
         "-display", "none", "-serial", "stdio", "-monitor", "none", "-no-reboot", "-no-shutdown",
     ]
@@ -267,6 +276,84 @@ def wait_for(pat, start=0):
             return -3
     return -1
 
+def qmp_connect(path, timeout=10.0):
+    dl = time.time() + timeout
+    while time.time() < dl:
+        s = None
+        try:
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            s.settimeout(3.0)
+            s.connect(path)
+            return s
+        except OSError:
+            if s is not None:
+                s.close()
+            time.sleep(0.05)
+    return None
+
+class QMP:
+    def __init__(self, sock):
+        self.sock = sock
+        self.buf = b""
+        self.readline()
+        self.cmd({"execute": "qmp_capabilities"})
+    def readline(self):
+        while b"\n" not in self.buf:
+            chunk = self.sock.recv(65536)
+            if not chunk:
+                raise RuntimeError("QMP closed")
+            self.buf += chunk
+        line, self.buf = self.buf.split(b"\n", 1)
+        return json.loads(line.decode("utf-8", "replace"))
+    def cmd(self, obj):
+        self.sock.sendall((json.dumps(obj) + "\n").encode())
+        while True:
+            msg = self.readline()
+            if "return" in msg or "error" in msg:
+                if "error" in msg:
+                    raise RuntimeError(str(msg["error"]))
+                return msg["return"]
+
+def wait_probe(start, qmp):
+    """Wait for the probe, hot-unplugging the USB disk as soon as the probe
+    reports it is reading from the device."""
+    unplugged = False
+    ready_at = None
+    panic_re = rb"panic\(|Kernel Panic|Kernel panic|Debugger called:"
+    while time.time() < deadline:
+        pump(0.01)
+        data = bytes(buf[start:])
+        if re.search(panic_re, data):
+            t_p = time.time() + 2.0
+            while time.time() < t_p:
+                pump(0.1)
+            print(f"[{arch}] SERIAL-FAIL: kernel panic detected during hot-unplug", flush=True)
+            return -2, unplugged
+        if not unplugged and b"XHCI-PROBE: HOT-UNPLUG-READY" in data:
+            if ready_at is None:
+                ready_at = time.time()
+            if qmp is None:
+                print(f"[{arch}] SERIAL-FAIL: no QMP connection for hot-unplug", flush=True)
+                return -4, unplugged
+            if time.time() - ready_at >= 0.05:
+                try:
+                    qmp.cmd({"execute": "device_del", "arguments": {"id": "usbstickdev"}})
+                except Exception as exc:
+                    print(f"[{arch}] SERIAL-FAIL: QMP device_del failed: {exc}", flush=True)
+                    return -4, unplugged
+                unplugged = True
+                print(f"[{arch}] QMP: device_del usbstickdev sent", flush=True)
+        if re.search(rb"PROBE_DONE=[0-9]+", data):
+            return len(buf), unplugged
+        if proc.poll() is not None:
+            pump(0.0)
+            data = bytes(buf[start:])
+            if re.search(rb"PROBE_DONE=[0-9]+", data):
+                return len(buf), unplugged
+            print(f"[{arch}] SERIAL-FAIL: QEMU exited early (rc={proc.returncode})", flush=True)
+            return -3, unplugged
+    return -1, unplugged
+
 rc = 0
 try:
     pos = wait_for(rb"login:")
@@ -282,8 +369,22 @@ try:
             rc = 1
         else:
             time.sleep(0.3)
+            qmp = None
+            try:
+                qs = qmp_connect(qmp_sock)
+                if qs is not None:
+                    qmp = QMP(qs)
+                else:
+                    print(f"[{arch}] WARN: QMP socket {qmp_sock} not reachable", flush=True)
+            except Exception as exc:
+                print(f"[{arch}] WARN: QMP connect failed: {exc}", flush=True)
             send_paced("/usr/local/bin/HB-L6-usb-xhci-probe; echo PROBE_DONE=$?\n")
-            pos3 = wait_for(rb"PROBE_DONE=[0-9]+", pos2)
+            pos3, unplugged = wait_probe(pos2, qmp)
+            if qmp is not None:
+                try:
+                    qmp.sock.close()
+                except Exception:
+                    pass
             if pos3 < 0:
                 print(f"[{arch}] SERIAL-FAIL: probe timed out (rc={pos3})", flush=True)
                 rc = 1
@@ -325,6 +426,10 @@ PYEOF
     check_pat "EdenXHCIPointingService=1"                   "USB Tablet live IOHIDEventService"
     check_pat "XHCI-PROBE: USB-MSC-ROUNDTRIP-PASS"           "USB Mass Storage SHA-256 roundtrip"
     check_pat "XHCI-PROBE: USB-MSC-UNMOUNT-PASS"             "USB Mass Storage clean unmount"
+    check_pat "XHCI-PROBE: HOT-UNPLUG-READY"                 "USB hot-unplug read phase reached"
+    check_pat "XHCI-PROBE: HOT-UNPLUG-PASS"                  "USB disk removed during active reads"
+    check_pat "\\[EdenXHCIPort\\] hotplug: Port [0-9]+ disconnected" "USB hotplug disconnect handled"
+    check_pat "\\[EdenXHCIPort\\] hotplug: Port [0-9]+ removed slot=" "USB disk slot torn down on hotplug"
     check_pat "HB-L6-USB-XHCI-PROBE: PASS"                   "Guest probe overall PASS"
 
     if grep -aqE "panic\(|Kernel Panic|Kernel panic|Debugger called:" "$adir/serial.log"; then
@@ -335,7 +440,7 @@ PYEOF
     fi
 
     echo "=== [$arch] Key serial lines ==="
-    grep -aE "\\[EdenXHCIPort\\] (start complete|slot [0-9]+ |usbdisk0 init)|EdenXHCIHID:|IOUSBCompositeDriver:|XHCI-PROBE:|HB-L6-USB-XHCI-PROBE:" "$adir/serial.log" | head -n 60 || true
+    grep -aE "\\[EdenXHCIPort\\] (start complete|slot [0-9]+ |usbdisk0 init|hotplug:)|EdenXHCIHID:|IOUSBCompositeDriver:|XHCI-PROBE:|HB-L6-USB-XHCI-PROBE:" "$adir/serial.log" | head -n 70 || true
 
     return "$fail"
 }

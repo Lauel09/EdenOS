@@ -87,10 +87,16 @@ struct TestRig {
     IOUSBPipe *hidIntrIn = nullptr;
     uint32_t hidSlot = 0;
 
+    IOUSBDevice *bulkDev = nullptr;
+    IOUSBInterface *bulkIntf = nullptr;
+    IOUSBPipe *bulkBulkIn = nullptr;
+    IOUSBPipe *bulkBulkOut = nullptr;
+    uint32_t bulkSlot = 0;
+
     bool ok = false;
 
-    explicit TestRig(uint16_t btIntrMaxPkt = 16, bool enableHid = true)
-        : sim(btIntrMaxPkt, enableHid) {
+    explicit TestRig(uint16_t btIntrMaxPkt = 16, bool enableHid = true, bool enableBulkOnly = false)
+        : sim(btIntrMaxPkt, enableHid, enableBulkOnly) {
         gActiveSim = &sim;
         HostDmaSetHooks(dmaAllocThunk, dmaFreeThunk);
 
@@ -118,6 +124,8 @@ struct TestRig {
                     btDev = dev;
                 } else if (dev->GetVendorID() == 0x0627 && dev->GetProductID() == 0x0001) {
                     hidDev = dev;
+                } else if (dev->GetVendorID() == 0x0525 && dev->GetProductID() == 0xA4A5) {
+                    bulkDev = dev;
                 }
             }
             it->release();
@@ -197,6 +205,45 @@ struct TestRig {
             }
         }
 
+        if (enableBulkOnly) {
+            if (!bulkDev) {
+                fprintf(stderr, "  [RIG] bulk-only device 0x0525:0xA4A5 not enumerated!\n");
+                return;
+            }
+            bulkSlot = bulkDev->GetAddress();
+            if (bulkDev->SetConfiguration(bulkDev, 1, true) != kIOReturnSuccess) {
+                fprintf(stderr, "  [RIG] bulkDev->SetConfiguration(1) failed!\n");
+                return;
+            }
+            bulkIntf = findFirstInterface(bulkDev);
+            if (!bulkIntf) {
+                fprintf(stderr, "  [RIG] bulkIntf not found!\n");
+                return;
+            }
+            bulkIntf->open(bulkDev);
+            {
+                IOUSBFindEndpointRequest req{};
+                req.type = kUSBBulk;
+                req.direction = kUSBIn;
+                req.maxPacketSize = 0;
+                req.interval = 0;
+                bulkBulkIn = bulkIntf->FindNextPipe(nullptr, &req);
+            }
+            {
+                IOUSBFindEndpointRequest req{};
+                req.type = kUSBBulk;
+                req.direction = kUSBOut;
+                req.maxPacketSize = 0;
+                req.interval = 0;
+                bulkBulkOut = bulkIntf->FindNextPipe(nullptr, &req);
+            }
+            if (!bulkBulkIn || !bulkBulkOut) {
+                fprintf(stderr, "  [RIG] missing bulk-only pipes: in=%p out=%p\n",
+                        (void *)bulkBulkIn, (void *)bulkBulkOut);
+                return;
+            }
+        }
+
         ok = true;
     }
 
@@ -218,6 +265,10 @@ struct TestRig {
     }
 
     ~TestRig() {
+        if (bulkIntf) {
+            bulkIntf->close(bulkDev);
+            bulkIntf->stop(bulkDev);
+        }
         if (hidIntf) {
             hidIntf->close(hidDev);
             hidIntf->stop(hidDev);
@@ -239,10 +290,14 @@ struct TestRig {
             hidIntf->release();
         if (btIntf)
             btIntf->release();
+        if (bulkIntf)
+            bulkIntf->release();
         if (hidDev)
             hidDev->release();
         if (btDev)
             btDev->release();
+        if (bulkDev)
+            bulkDev->release();
         if (port)
             port->release();
         if (pci)
@@ -1881,6 +1936,391 @@ static void test_r4_chained_td_single_short_event() {
     }
 }
 
+/* ============================================================================
+ * Usb1XhciTestAccess: direct tests of private EdenXHCIPort internals that are
+ * hard to drive deterministically through the simulator alone. EdenXHCIPort
+ * declares this struct a friend for exactly this purpose.
+ * ============================================================================ */
+struct Usb1XhciTestAccess {
+    /* Item 2: evaluateNormalStopEvents must not report the full request length
+     * for a STOPPED / STOPPED_SHORT_PACKET event whose TRB is not in the
+     * current TD. */
+    static void testEvalStopEvents(EdenXHCIPort *port) {
+        using TRBInfo = EdenXHCIPort::TRBInfo;
+        using XferEvent = EdenXHCIPort::XferEvent;
+
+        {
+            TRBInfo trbs[1] = {{0x1000, 0, 512}};
+            XferEvent evs[1] = {{0x9000, ((uint32_t)TRB_CC_STOPPED << 24) | 0, 0, TRB_CC_STOPPED}};
+            UInt32 actual = 0xFFFFFFFF;
+            bool completed =
+                port->evaluateNormalStopEvents(trbs, 1, 0x1000, 512, evs, 1, false, 0, 0, &actual);
+            CHECK(!completed, "r7a STOPPED-not-in-TD should not complete");
+            CHECK(actual == 0, "r7a STOPPED-not-in-TD reported %u bytes (want 0)", actual);
+        }
+        {
+            TRBInfo trbs[1] = {{0x1000, 0, 512}};
+            XferEvent evs[1] = {{0x9000, ((uint32_t)TRB_CC_STOPPED_SHORT_PACKET << 24) | 40, 0,
+                                 TRB_CC_STOPPED_SHORT_PACKET}};
+            UInt32 actual = 0xFFFFFFFF;
+            bool completed =
+                port->evaluateNormalStopEvents(trbs, 1, 0x1000, 512, evs, 1, false, 0, 0, &actual);
+            CHECK(!completed, "r7b STOPPED_SHORT_PACKET-not-in-TD should not complete");
+            CHECK(actual == 0, "r7b STOPPED_SHORT_PACKET-not-in-TD reported %u bytes (want 0)",
+                  actual);
+        }
+        {
+            /* Sanity: a STOPPED event for a TRB in the TD still reports partial bytes. */
+            TRBInfo trbs[2] = {{0x1000, 0, 64}, {0x1010, 64, 64}};
+            XferEvent evs[1] = {{0x1010, ((uint32_t)TRB_CC_STOPPED << 24) | 16, 0, TRB_CC_STOPPED}};
+            UInt32 actual = 0;
+            bool completed =
+                port->evaluateNormalStopEvents(trbs, 2, 0x1010, 128, evs, 1, false, 0, 0, &actual);
+            CHECK(!completed, "r7c STOPPED-in-TD should not complete");
+            CHECK(actual == 112, "r7c STOPPED-in-TD reported %u bytes (want 112)", actual);
+        }
+        {
+            /* Sanity: a STOPPED_SHORT_PACKET event for a TRB in the TD reports EDTLA. */
+            TRBInfo trbs[1] = {{0x1000, 0, 64}};
+            XferEvent evs[1] = {{0x1000, ((uint32_t)TRB_CC_STOPPED_SHORT_PACKET << 24) | 20, 0,
+                                 TRB_CC_STOPPED_SHORT_PACKET}};
+            UInt32 actual = 0;
+            bool completed =
+                port->evaluateNormalStopEvents(trbs, 1, 0x1000, 64, evs, 1, false, 0, 0, &actual);
+            CHECK(!completed, "r7d STOPPED_SHORT_PACKET-in-TD should not complete");
+            CHECK(actual == 20, "r7d STOPPED_SHORT_PACKET-in-TD reported %u bytes (want 20)",
+                  actual);
+        }
+    }
+
+    /* Item 4: abortEndpoint must return an error when its 2-second wait ends
+     * with the transfer still active, and must not clear the active flag. */
+    static void testAbortEndpointTimeout(EdenXHCIPort *port, uint32_t slot) {
+        const uint32_t dci = 5; /* bulk-IN DCI, idle on this slot */
+        if (!port->fEventWaitLock) {
+            CHECK(false, "r8 no fEventWaitLock");
+            return;
+        }
+        IOLockLock(port->fEventWaitLock);
+        port->fXferActive[slot][dci] = true;
+        port->fAbortRequested[slot][dci] = false;
+        IOLockUnlock(port->fEventWaitLock);
+
+        int64_t t0 = nowMs();
+        IOReturn r = port->abortEndpoint(slot, dci);
+        int64_t elapsed = nowMs() - t0;
+
+        CHECK(r == kIOReturnTimeout,
+              "r8 abortEndpoint with stuck transfer returned 0x%x (want kIOReturnTimeout)", r);
+        CHECK(elapsed >= 1500, "r8 abortEndpoint wait ended in %lldms (expected >= 1500ms)",
+              (long long)elapsed);
+
+        IOLockLock(port->fEventWaitLock);
+        bool stillActive = port->fXferActive[slot][dci];
+        port->fXferActive[slot][dci] = false;
+        port->fAbortRequested[slot][dci] = false;
+        IOLockUnlock(port->fEventWaitLock);
+        CHECK(stillActive, "r8 abortEndpoint cleared fXferActive even though it failed");
+    }
+
+    /* Item 1 (refuse new transfers): once a slot is marked going-away, a new
+     * transfer must be refused before touching any ring/DMA state. */
+    static void testRefuseNewTransfer(EdenXHCIPort *port, uint32_t slot) {
+        IOLockLock(port->fEventWaitLock);
+        port->fSlotGoingAway[slot] = true;
+        IOLockUnlock(port->fEventWaitLock);
+
+        IOBufferMemoryDescriptor *xferMem = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
+            kernel_task, kIOMemoryPhysicallyContiguous | kIODirectionInOut, 64,
+            0xFFFFFFFFFFFFFFFFULL);
+        UInt32 done = 0xFFFFFFFF;
+        IOReturn status = kIOReturnError;
+        bool ok = port->bulkTransfer(slot, 2, true, xferMem, 64, 100, &done, &status);
+        CHECK(!ok, "r5e going-away bulkTransfer unexpectedly succeeded");
+        CHECK(status == kIOReturnNoDevice,
+              "r5e going-away bulkTransfer status 0x%x (want kIOReturnNoDevice)", status);
+        CHECK(done == 0, "r5e going-away bulkTransfer reported %u bytes", done);
+        xferMem->release();
+
+        IOLockLock(port->fEventWaitLock);
+        port->fSlotGoingAway[slot] = false;
+        IOLockUnlock(port->fEventWaitLock);
+    }
+
+    /* Item 6 regression (live hot-unplug race): once teardown has disabled the
+     * slot and freed its rings, a new transfer on that slot must still be
+     * refused with NoDevice before it can touch the released descriptors, not
+     * fall through to a NULL/generic error. */
+    static void testRefuseAfterTeardown(EdenXHCIPort *port, uint32_t slot) {
+        IOBufferMemoryDescriptor *xferMem = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
+            kernel_task, kIOMemoryPhysicallyContiguous | kIODirectionInOut, 64,
+            0xFFFFFFFFFFFFFFFFULL);
+        UInt32 done = 0xFFFFFFFF;
+        IOReturn status = kIOReturnError;
+        bool ok = port->bulkTransfer(slot, 2, true, xferMem, 64, 100, &done, &status);
+        CHECK(!ok, "r5f post-teardown bulkTransfer unexpectedly succeeded");
+        CHECK(status == kIOReturnNoDevice,
+              "r5f post-teardown bulkTransfer status 0x%x (want kIOReturnNoDevice)", status);
+        CHECK(done == 0, "r5f post-teardown bulkTransfer reported %u bytes", done);
+        xferMem->release();
+    }
+
+    /* Call the private interruptTransfer directly with an explicit timeout so
+     * the test can hold an Interrupt-IN transfer in flight across an unplug
+     * (IOUSBPipe::Read rejects a non-zero timeout for interrupt pipes). */
+    static IOReturn interruptTransferForTest(EdenXHCIPort *port, uint32_t slot, uint8_t ep,
+                                             IOMemoryDescriptor *buffer, uint32_t len,
+                                             uint32_t timeoutMs, uint32_t *done) {
+        return port->interruptTransfer(slot, ep, buffer, len, timeoutMs, done);
+    }
+};
+
+static bool waitSlotCleaned(XHCISim &sim, uint8_t port, int timeoutMs) {
+    int64_t deadline = nowMs() + timeoutMs;
+    while (nowMs() < deadline) {
+        if (sim.slotIdForPort(port) == 0)
+            return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return sim.slotIdForPort(port) == 0;
+}
+
+/* ============================================================================
+ * R5: Unplug during active transfers (bulk IN, bulk OUT, control, interrupt
+ *     IN) plus a new transfer refused while the slot is going away.
+ * ============================================================================ */
+static void test_r5_unplug_during_transfers() {
+    printf("=== TEST R5: Unplug during active transfers ===\n");
+
+    /* R5a: bulk IN in flight at unplug */
+    {
+        TestRig rig(16, true);
+        CHECK(rig.ok, "R5a rig init failed");
+        if (!rig.ok)
+            return;
+        XHCISimReply held;
+        held.data = makePattern(64, 0xA1);
+        held.holdUntilReleased = true;
+        rig.sim.enqueueReply(rig.btSlot, 5, held);
+
+        IOBufferMemoryDescriptor *buf = IOBufferMemoryDescriptor::withCapacity(64, kIODirectionIn);
+        std::atomic<IOReturn> res{kIOReturnError};
+        IOByteCount bytesRead = 0;
+        std::thread reader(
+            [&]() { res.store(rig.btBulkIn->Read(buf, 2000, 2000, 64, kSync, &bytesRead)); });
+        CHECK(rig.sim.waitUntilInFlight(rig.btSlot, 5, 1000), "R5a bulk IN never in-flight");
+        rig.sim.clearPortCCS(0);
+        reader.join();
+        CHECK(res.load() == kIOReturnAborted,
+              "R5a bulk IN during unplug returned 0x%x (want kIOReturnAborted)", res.load());
+        CHECK(waitSlotCleaned(rig.sim, 0, 3000), "R5a slot not cleaned up after unplug");
+        CHECK(rig.sim.dmaAfterFreeCount() == 0, "R5a DMA-after-free count=%u",
+              rig.sim.dmaAfterFreeCount());
+        buf->release();
+    }
+
+    /* R5b: bulk OUT in flight at unplug */
+    {
+        TestRig rig(16, true);
+        CHECK(rig.ok, "R5b rig init failed");
+        if (!rig.ok)
+            return;
+        XHCISimReply held;
+        held.holdUntilReleased = true;
+        rig.sim.enqueueReply(rig.btSlot, 4, held); /* EP2 OUT -> DCI 4 */
+
+        IOBufferMemoryDescriptor *buf = IOBufferMemoryDescriptor::withCapacity(64, kIODirectionOut);
+        memset(buf->getBytesNoCopy(), 0x5A, 64);
+        std::atomic<IOReturn> res{kIOReturnError};
+        std::thread writer(
+            [&]() { res.store(rig.btBulkOut->Write(buf, 2000, 2000, 32, nullptr)); });
+        CHECK(rig.sim.waitUntilInFlight(rig.btSlot, 4, 1000), "R5b bulk OUT never in-flight");
+        rig.sim.clearPortCCS(0);
+        writer.join();
+        CHECK(res.load() == kIOReturnAborted,
+              "R5b bulk OUT during unplug returned 0x%x (want kIOReturnAborted)", res.load());
+        CHECK(waitSlotCleaned(rig.sim, 0, 3000), "R5b slot not cleaned up after unplug");
+        CHECK(rig.sim.dmaAfterFreeCount() == 0, "R5b DMA-after-free count=%u",
+              rig.sim.dmaAfterFreeCount());
+        buf->release();
+    }
+
+    /* R5c: control transfer in flight at unplug */
+    {
+        TestRig rig(16, true);
+        CHECK(rig.ok, "R5c rig init failed");
+        if (!rig.ok)
+            return;
+        XHCISimReply held;
+        held.data = makePattern(8, 0xC1);
+        held.holdUntilReleased = true;
+        rig.sim.enqueueReply(rig.btSlot, 1, held);
+
+        uint8_t cbuf[8] = {};
+        std::atomic<IOReturn> res{kIOReturnError};
+        std::thread ctl([&]() {
+            IOUSBDevRequest req{};
+            req.bmRequestType = 0xC0;
+            req.bRequest = 0x09;
+            req.wLength = sizeof(cbuf);
+            req.pData = cbuf;
+            res.store(rig.btDev->DeviceRequest(&req, 2000, 2000, nullptr));
+        });
+        CHECK(rig.sim.waitUntilInFlight(rig.btSlot, 1, 1000), "R5c control never in-flight");
+        rig.sim.clearPortCCS(0);
+        ctl.join();
+        CHECK(res.load() == kIOReturnAborted,
+              "R5c control during unplug returned 0x%x (want kIOReturnAborted)", res.load());
+        CHECK(waitSlotCleaned(rig.sim, 0, 3000), "R5c slot not cleaned up after unplug");
+        CHECK(rig.sim.dmaAfterFreeCount() == 0, "R5c DMA-after-free count=%u",
+              rig.sim.dmaAfterFreeCount());
+    }
+
+    /* R5d: interrupt IN in flight at unplug */
+    {
+        TestRig rig(16, true);
+        CHECK(rig.ok, "R5d rig init failed");
+        if (!rig.ok)
+            return;
+        XHCISimReply held;
+        held.data = makePattern(16, 0xD1);
+        held.holdUntilReleased = true;
+        rig.sim.enqueueReply(rig.btSlot, 3, held);
+
+        IOBufferMemoryDescriptor *buf = IOBufferMemoryDescriptor::withCapacity(32, kIODirectionIn);
+        std::atomic<IOReturn> res{kIOReturnError};
+        uint32_t done = 0;
+        std::thread reader([&]() {
+            res.store(Usb1XhciTestAccess::interruptTransferForTest(rig.port, rig.btSlot, 1, buf, 32,
+                                                                   2000, &done));
+        });
+        CHECK(rig.sim.waitUntilInFlight(rig.btSlot, 3, 1000), "R5d interrupt IN never in-flight");
+        rig.sim.clearPortCCS(0);
+        reader.join();
+        CHECK(res.load() == kIOReturnAborted,
+              "R5d interrupt IN during unplug returned 0x%x (want kIOReturnAborted)", res.load());
+        CHECK(waitSlotCleaned(rig.sim, 0, 3000), "R5d slot not cleaned up after unplug");
+        CHECK(rig.sim.dmaAfterFreeCount() == 0, "R5d DMA-after-free count=%u",
+              rig.sim.dmaAfterFreeCount());
+        buf->release();
+    }
+
+    /* R5e: a new transfer started on a going-away slot is refused */
+    {
+        TestRig rig(16, true);
+        CHECK(rig.ok, "R5e rig init failed");
+        if (!rig.ok)
+            return;
+        Usb1XhciTestAccess::testRefuseNewTransfer(rig.port, rig.btSlot);
+    }
+
+    /* R5f: a new transfer on the slot after teardown completed is still
+     * refused as NoDevice (slot stays going-away until re-addressed) */
+    {
+        TestRig rig(16, true);
+        CHECK(rig.ok, "R5f rig init failed");
+        if (!rig.ok)
+            return;
+        rig.sim.clearPortCCS(0);
+        CHECK(waitSlotCleaned(rig.sim, 0, 3000), "R5f slot not torn down");
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        Usb1XhciTestAccess::testRefuseAfterTeardown(rig.port, rig.btSlot);
+    }
+}
+
+/* ============================================================================
+ * R6: Unplug cleans up a slot that has only bulk endpoints (no interrupt EP).
+ * ============================================================================ */
+static void test_r6_bulk_only_slot_unplug() {
+    printf("=== TEST R6: Unplug cleans up a bulk-only slot (no interrupt endpoint) ===\n");
+    TestRig rig(16, true, true);
+    CHECK(rig.ok, "R6 rig init failed");
+    if (!rig.ok)
+        return;
+
+    uint32_t slot = rig.bulkSlot;
+    CHECK(slot != 0, "R6 bulk-only slot not found");
+    if (!slot)
+        return;
+    CHECK(rig.sim.slotIdForPort(2) == slot, "R6 bulk-only slot/port mismatch");
+
+    rig.sim.clearPortCCS(2);
+    CHECK(waitSlotCleaned(rig.sim, 2, 3000),
+          "R6 bulk-only slot %u not cleaned up after unplug (still enabled=%u)", slot,
+          rig.sim.slotIdForPort(2));
+    CHECK(rig.sim.dmaAfterFreeCount() == 0, "R6 DMA-after-free count=%u",
+          rig.sim.dmaAfterFreeCount());
+}
+
+/* ============================================================================
+ * R7: evaluateNormalStopEvents byte counting for stale STOPPED events.
+ * ============================================================================ */
+static void test_r7_eval_stop_events() {
+    printf("=== TEST R7: evaluateNormalStopEvents stale STOPPED byte counting ===\n");
+    TestRig rig(16, false);
+    CHECK(rig.ok, "R7 rig init failed");
+    if (!rig.ok)
+        return;
+    Usb1XhciTestAccess::testEvalStopEvents(rig.port);
+}
+
+/* ============================================================================
+ * R8: abortEndpoint returns an error when its wait ends with a transfer still
+ *     active (and does not free anything that transfer uses).
+ * ============================================================================ */
+static void test_r8_abort_endpoint_timeout() {
+    printf("=== TEST R8: abortEndpoint timeout returns an error ===\n");
+    TestRig rig(16, false);
+    CHECK(rig.ok, "R8 rig init failed");
+    if (!rig.ok)
+        return;
+    Usb1XhciTestAccess::testAbortEndpointTimeout(rig.port, rig.btSlot);
+}
+
+/* ============================================================================
+ * R9: Unconfirmed Disable Slot keeps the device context and rings alive until
+ *     controller reset.
+ * ============================================================================ */
+static void test_r9_disable_slot_unconfirmed() {
+    printf("=== TEST R9: Unconfirmed Disable Slot keeps device context until reset ===\n");
+    TestRig rig(16, false);
+    CHECK(rig.ok, "R9 rig init failed");
+    if (!rig.ok)
+        return;
+
+    uint32_t slot = rig.btSlot;
+    uint64_t dcPhys = rig.sim.deviceContextPhys(slot);
+    CHECK(dcPhys != 0, "R9 device context phys not captured");
+    CHECK(rig.sim.isDmaLive(dcPhys), "R9 device context not live before unplug");
+
+    rig.sim.setDropDisableSlot(true);
+    rig.sim.clearPortCCS(0);
+
+    /* Disable Slot's doCommand waits its full 1000ms when dropped, and the
+     * hotplug poll adds up to ~500ms; wait generously. */
+    std::this_thread::sleep_for(std::chrono::milliseconds(2500));
+
+    CHECK(rig.sim.isDmaLive(dcPhys),
+          "R9 device context 0x%llx freed despite unconfirmed Disable Slot",
+          (unsigned long long)dcPhys);
+    CHECK(rig.sim.dmaAfterFreeCount() == 0, "R9 DMA-after-free count=%u",
+          rig.sim.dmaAfterFreeCount());
+
+    /* Controller reset reclaims the retained buffers. */
+    rig.sim.setDropDisableSlot(false);
+    rig.btIntf->close(rig.btDev);
+    rig.btIntf->stop(rig.btDev);
+    rig.btIntf->release();
+    rig.btIntf = nullptr;
+    HostPrepareShutdown();
+    rig.port->stop(rig.pci);
+    HostJoinKernelThreads();
+    rig.port->release();
+    rig.port = nullptr;
+    CHECK(!rig.sim.isDmaLive(dcPhys), "R9 device context 0x%llx leaked after controller reset",
+          (unsigned long long)dcPhys);
+}
+
 int main(int argc, char **argv) {
     if (getenv("USB1_VERBOSE"))
         gHostVerboseLog = true;
@@ -1906,6 +2346,16 @@ int main(int argc, char **argv) {
         test_r3_unconfirmed_cancel_retains_dma();
     if (which == "r4" || which == "all")
         test_r4_chained_td_single_short_event();
+    if (which == "r5" || which == "all")
+        test_r5_unplug_during_transfers();
+    if (which == "r6" || which == "all")
+        test_r6_bulk_only_slot_unplug();
+    if (which == "r7" || which == "all")
+        test_r7_eval_stop_events();
+    if (which == "r8" || which == "all")
+        test_r8_abort_endpoint_timeout();
+    if (which == "r9" || which == "all")
+        test_r9_disable_slot_unconfirmed();
 
     if (gFailures == 0) {
         printf("RESULT [%s]: PASS (0 failures)\n", which.c_str());

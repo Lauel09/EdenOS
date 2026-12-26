@@ -461,13 +461,15 @@ bool EdenXHCIPort::start(IOService *provider)
     bzero(fDiskNubs, sizeof(fDiskNubs));
     bzero(fIntrIn, sizeof(fIntrIn));
     bzero(fSlots, sizeof(fSlots));
-    bzero(fSlotRootPort, sizeof(fSlotRootPort));
+    /* 0xFF = unassigned; 0 is a valid root port number. */
+    memset(fSlotRootPort, 0xFF, sizeof(fSlotRootPort));
     bzero(fPortOccupied, sizeof(fPortOccupied));
     bzero(fPortFailures, sizeof(fPortFailures));
     bzero(fPortRetryWait, sizeof(fPortRetryWait));
     bzero(fPortEmptyHub, sizeof(fPortEmptyHub));
     bzero(fXferActive, sizeof(fXferActive));
     bzero(fAbortRequested, sizeof(fAbortRequested));
+    bzero(fSlotGoingAway, sizeof(fSlotGoingAway));
 
     fUSBBus = OSTypeAlloc(EdenXHCIUSBBus);
     if (fUSBBus && !fUSBBus->initWithPort(this)) {
@@ -991,8 +993,18 @@ bool EdenXHCIPort::evaluateNormalStopEvents(const TRBInfo *trbs, UInt32 trbCount
                 completedActual = (res <= reqLen) ? (reqLen - res) : 0;
             }
         } else if (ev.cc == TRB_CC_STOPPED_SHORT_PACKET) {
-            /* xHCI §4.6.9 / §6.4.2.1: TRB Transfer Length carries EDTLA (bytes transferred). */
-            partialActual = (res <= reqLen) ? res : reqLen;
+            /* xHCI §4.6.9 / §6.4.2.1: TRB Transfer Length carries EDTLA (bytes
+             * transferred). Only meaningful if the event belongs to the current
+             * TD; a stale event proves nothing about this TD. */
+            bool inTd = false;
+            for (UInt32 i = 0; i < trbCount; i++) {
+                if (trbs[i].phys == ev.param) {
+                    inTd = true;
+                    break;
+                }
+            }
+            if (inTd)
+                partialActual = (res <= reqLen) ? res : reqLen;
         } else if (ev.cc == TRB_CC_STOPPED) {
             bool matched = false;
             for (UInt32 i = 0; i < trbCount; i++) {
@@ -1003,8 +1015,12 @@ bool EdenXHCIPort::evaluateNormalStopEvents(const TRBInfo *trbs, UInt32 trbCount
                     break;
                 }
             }
+            /* A STOPPED event for a TRB not in the current TD proves nothing
+             * about how many bytes this TD transferred: leave partialActual
+             * (0, or the bytes already proven by an earlier event) untouched
+             * instead of reporting the full request length. */
             if (!matched)
-                partialActual = (res <= reqLen) ? (reqLen - res) : 0;
+                ; /* no-op: keep partialActual as-is */
         }
     }
 
@@ -1199,8 +1215,42 @@ IOReturn EdenXHCIPort::abortEndpoint(UInt32 slotId, UInt32 dci)
             slice = deadline;
         IOLockSleepDeadline(fEventWaitLock, &fEventWaitChannel, slice, THREAD_UNINT);
     }
+    bool quiesced = !fXferActive[slotId][dci];
     IOLockUnlock(fEventWaitLock);
+    if (!quiesced) {
+        /* The transfer never drained within the wait window. Report the
+         * failure so the caller keeps whatever that transfer uses (rings,
+         * device context, DMA buffers) instead of freeing them under it. */
+        XHCI_Log("abortEndpoint: slot=%u dci=%u still active after wait", slotId, dci);
+        return kIOReturnTimeout;
+    }
     return kIOReturnSuccess;
+}
+
+void EdenXHCIPort::markSlotGoingAway(UInt32 slotId)
+{
+    if (!fEventWaitLock || slotId >= 64)
+        return;
+    IOLockLock(fEventWaitLock);
+    fSlotGoingAway[slotId] = true;
+    IOLockWakeup(fEventWaitLock, &fEventWaitChannel, false);
+    IOLockUnlock(fEventWaitLock);
+}
+
+bool EdenXHCIPort::anyTransfersActive(UInt32 slotId)
+{
+    if (!fEventWaitLock || slotId >= 64)
+        return false;
+    bool active = false;
+    IOLockLock(fEventWaitLock);
+    for (UInt32 dci = 1; dci < 32; dci++) {
+        if (fXferActive[slotId][dci]) {
+            active = true;
+            break;
+        }
+    }
+    IOLockUnlock(fEventWaitLock);
+    return active;
 }
 
 void EdenXHCIPort::scanPorts()
@@ -1360,21 +1410,42 @@ void EdenXHCIPort::handleRootPortDisconnect(UInt32 port0based, UInt32 portsc)
     XHCI_Log("hotplug: Port %u disconnected, portsc=%08x", port0based, portsc);
 
     for (int slot = 1; slot < 64; slot++) {
-        bool slotOnPort = false;
-        for (int ep = 1; ep < 16; ep++) {
-            if (fIntrIn[slot][ep].valid && fIntrIn[slot][ep].rootPort == port0based) {
-                slotOnPort = true;
-                abortEndpoint((UInt32)slot, (UInt32)ep * 2U + 1U);
-                fIntrIn[slot][ep].valid = false;
-                fIntrIn[slot][ep].tdOutstanding = false;
-            }
+        /* Match the slot by its recorded root port rather than scanning
+         * interrupt endpoints, so slots that carry only bulk endpoints (e.g.
+         * a mass-storage disk) are torn down too. */
+        if (fSlotRootPort[slot] != (UInt8)port0based)
+            continue;
+
+        /* 1. Mark the slot going away first: no new transfer may start while
+         * we tear it down. */
+        markSlotGoingAway((UInt32)slot);
+
+        /* 2. Abort every in-flight transfer on the slot: control (EP0) plus
+         * every bulk/interrupt IN and OUT endpoint. abortEndpoint() is a
+         * no-op for idle endpoints and cancels an armed interrupt-IN TD. */
+        bool allQuiesced = true;
+        for (UInt32 dci = 1; dci < 32; dci++) {
+            if (abortEndpoint((UInt32)slot, dci) != kIOReturnSuccess)
+                allQuiesced = false;
         }
-        if (slotOnPort) {
-            bool disabled = disableSlot((UInt32)slot);
-            freeSlotResources((UInt32)slot, disabled);
-            XHCI_Log("hotplug: Port %u removed generic interrupt slot=%u",
-                    port0based, slot);
+
+        /* 3. Wait until no transfer is active. */
+        if (allQuiesced && anyTransfersActive((UInt32)slot))
+            allQuiesced = false;
+
+        if (!allQuiesced) {
+            /* A transfer could not be cancelled within the abort window. Leave
+             * the slot marked going-away (refusing new transfers) and defer
+             * resource release to controller reset; do not free anything that
+             * a still-active transfer uses. */
+            XHCI_Log("hotplug: Port %u slot=%u teardown incomplete, deferring to reset",
+                     port0based, slot);
+            continue;
         }
+
+        bool disabled = disableSlot((UInt32)slot);
+        freeSlotResources((UInt32)slot, disabled);
+        XHCI_Log("hotplug: Port %u removed slot=%u", port0based, slot);
     }
 }
 
@@ -1631,12 +1702,19 @@ void EdenXHCIPort::freeSlotResources(UInt32 slotId, bool slotDisabled)
     SlotResources &sr = fSlots[slotId];
     for (int ep = 0; ep < 16; ep++) {
         InterruptInEndpoint &intr = fIntrIn[slotId][ep];
-        bool wasOutstanding = intr.tdOutstanding;
         intr.valid = false;
         intr.tdOutstanding = false;
-        if (intr.ringMem) { intr.ringMem->release(); intr.ringMem = NULL; intr.ring = NULL; }
+        if (intr.ringMem) {
+            /* When Disable Slot is unconfirmed the controller may still walk
+             * this endpoint's ring; keep it alive until reset. */
+            if (!slotDisabled)
+                retainOrphanedDmaBuffer(slotId, intr.ringMem);
+            intr.ringMem->release();
+            intr.ringMem = NULL;
+            intr.ring = NULL;
+        }
         if (intr.reportMem) {
-            if (!slotDisabled && wasOutstanding)
+            if (!slotDisabled)
                 retainOrphanedDmaBuffer(slotId, intr.reportMem);
             intr.reportMem->release();
             intr.reportMem = NULL;
@@ -1647,22 +1725,65 @@ void EdenXHCIPort::freeSlotResources(UInt32 slotId, bool slotDisabled)
     }
     if (slotDisabled)
         releaseOrphanedDmaBuffers(slotId);
-    else
-        migrateSlotOrphanedDmaToController(slotId);
-    if (sr.deviceCtxMem) { sr.deviceCtxMem->release(); sr.deviceCtxMem = NULL; }
-    if (sr.inputCtxMem)  { sr.inputCtxMem->release();  sr.inputCtxMem = NULL; }
-    if (sr.ep0RingMem)  { sr.ep0RingMem->release();  sr.ep0RingMem = NULL; sr.ep0Ring = NULL; }
-    if (sr.bulkInRingMem) {
-        sr.bulkInRingMem->release();
-        sr.bulkInRingMem = NULL;
-        sr.bulkInRing = NULL;
-    }
-    if (sr.bulkOutRingMem) {
-        sr.bulkOutRingMem->release();
-        sr.bulkOutRingMem = NULL;
-        sr.bulkOutRing = NULL;
-    }
+
+    /* Clear the DCBAA entry BEFORE releasing or detaching the device context,
+     * so the controller can never follow a stale pointer into freed memory. */
     fDCBAA[slotId] = 0;
+
+    if (slotDisabled) {
+        if (sr.deviceCtxMem) { sr.deviceCtxMem->release(); sr.deviceCtxMem = NULL; }
+        if (sr.inputCtxMem)  { sr.inputCtxMem->release();  sr.inputCtxMem = NULL; }
+        if (sr.ep0RingMem)  { sr.ep0RingMem->release();  sr.ep0RingMem = NULL; sr.ep0Ring = NULL; }
+        if (sr.bulkInRingMem) {
+            sr.bulkInRingMem->release();
+            sr.bulkInRingMem = NULL;
+            sr.bulkInRing = NULL;
+        }
+        if (sr.bulkOutRingMem) {
+            sr.bulkOutRingMem->release();
+            sr.bulkOutRingMem = NULL;
+            sr.bulkOutRing = NULL;
+        }
+    } else {
+        /* Disable Slot was not confirmed: the controller may still reference
+         * the device context and rings. Keep them alive until controller
+         * reset, exactly like the orphaned DMA buffers. */
+        if (sr.deviceCtxMem) {
+            retainOrphanedDmaBuffer(slotId, sr.deviceCtxMem);
+            sr.deviceCtxMem->release();
+            sr.deviceCtxMem = NULL;
+        }
+        if (sr.inputCtxMem) {
+            retainOrphanedDmaBuffer(slotId, sr.inputCtxMem);
+            sr.inputCtxMem->release();
+            sr.inputCtxMem = NULL;
+        }
+        if (sr.ep0RingMem) {
+            retainOrphanedDmaBuffer(slotId, sr.ep0RingMem);
+            sr.ep0RingMem->release();
+            sr.ep0RingMem = NULL;
+            sr.ep0Ring = NULL;
+        }
+        if (sr.bulkInRingMem) {
+            retainOrphanedDmaBuffer(slotId, sr.bulkInRingMem);
+            sr.bulkInRingMem->release();
+            sr.bulkInRingMem = NULL;
+            sr.bulkInRing = NULL;
+        }
+        if (sr.bulkOutRingMem) {
+            retainOrphanedDmaBuffer(slotId, sr.bulkOutRingMem);
+            sr.bulkOutRingMem->release();
+            sr.bulkOutRingMem = NULL;
+            sr.bulkOutRing = NULL;
+        }
+        migrateSlotOrphanedDmaToController(slotId);
+    }
+
+    /* The slot no longer maps to its root port. fSlotGoingAway stays set
+     * until addressDevice() re-arms the slot: leaving it set closes the
+     * window where a racing/new transfer could pass the check after the
+     * rings have been released and touch a freed descriptor. */
+    fSlotRootPort[slotId] = 0xFF;
 }
 
 /* Bring up the default control endpoint and assign the device address. The
@@ -1678,6 +1799,12 @@ bool EdenXHCIPort::addressDevice(UInt32 slotId, UInt32 port0based, UInt32 routeS
     SlotResources &sr = fSlots[slotId];
     UInt64 mask = 0xFFFFFFFFFFFFFFFFULL;
     fSlotRootPort[slotId] = (UInt8)port0based;
+    /* A re-addressed slot is freshly usable again. */
+    if (fEventWaitLock) {
+        IOLockLock(fEventWaitLock);
+        fSlotGoingAway[slotId] = false;
+        IOLockUnlock(fEventWaitLock);
+    }
 
     sr.deviceCtxMem = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
         kernel_task, kIOMemoryPhysicallyContiguous | kIODirectionInOut,
@@ -1804,6 +1931,12 @@ bool EdenXHCIPort::controlTransfer(UInt32 slotId, const USBSetupPacket &setup,
 
     if (fEventWaitLock) {
         IOLockLock(fEventWaitLock);
+        if (fSlotGoingAway[slotId]) {
+            IOLockUnlock(fEventWaitLock);
+            if (xferMem) xferMem->release();
+            if (outStatus) *outStatus = kIOReturnNoDevice;
+            return false;
+        }
         fAbortRequested[slotId][1] = false;
         fXferActive[slotId][1] = true;
         IOLockUnlock(fEventWaitLock);
@@ -2250,6 +2383,10 @@ IOReturn EdenXHCIPort::interruptTransfer(UInt32 slotId, UInt8 epNum,
 
     if (fEventWaitLock) {
         IOLockLock(fEventWaitLock);
+        if (fSlotGoingAway[slotId]) {
+            IOLockUnlock(fEventWaitLock);
+            return kIOReturnNoDevice;
+        }
         fAbortRequested[slotId][dci] = false;
         fXferActive[slotId][dci] = true;
         IOLockUnlock(fEventWaitLock);
@@ -2474,21 +2611,38 @@ bool EdenXHCIPort::bulkTransfer(UInt32 slotId, UInt8 epNum, bool in,
     if (bytesDoneOut) *bytesDoneOut = 0;
     if (outStatus) *outStatus = kIOReturnError;
     SlotResources &sr = fSlots[slotId];
-    IOBufferMemoryDescriptor *ringMem = in ? sr.bulkInRingMem : sr.bulkOutRingMem;
-    volatile XHCITRB *ring = in ? sr.bulkInRing : sr.bulkOutRing;
     UInt32 &enqueue = in ? sr.bulkInEnqueue : sr.bulkOutEnqueue;
     UInt8 &cycle = in ? sr.bulkInCycle : sr.bulkOutCycle;
     UInt32 dci = in ? (epNum * 2 + 1) : (epNum * 2);
-    if (!ringMem || !ring || !xferMem) return false;
-    UInt64 ringBase = ringMem->getPhysicalAddress();
-    UInt64 base = xferMem->getPhysicalAddress();
+    IOBufferMemoryDescriptor *ringMem;
+    volatile XHCITRB *ring;
 
+    /* Refuse a going-away slot before touching any ring/DMA descriptor:
+     * handleRootPortDisconnect() may already have freed the rings after
+     * waiting out the last active transfer. */
     if (fEventWaitLock) {
         IOLockLock(fEventWaitLock);
+        if (fSlotGoingAway[slotId]) {
+            IOLockUnlock(fEventWaitLock);
+            if (outStatus) *outStatus = kIOReturnNoDevice;
+            return false;
+        }
+        ringMem = in ? sr.bulkInRingMem : sr.bulkOutRingMem;
+        ring = in ? sr.bulkInRing : sr.bulkOutRing;
+        if (!ringMem || !ring || !xferMem) {
+            IOLockUnlock(fEventWaitLock);
+            return false;
+        }
         fAbortRequested[slotId][dci] = false;
         fXferActive[slotId][dci] = true;
         IOLockUnlock(fEventWaitLock);
+    } else {
+        ringMem = in ? sr.bulkInRingMem : sr.bulkOutRingMem;
+        ring = in ? sr.bulkInRing : sr.bulkOutRing;
+        if (!ringMem || !ring || !xferMem) return false;
     }
+    UInt64 ringBase = ringMem->getPhysicalAddress();
+    UInt64 base = xferMem->getPhysicalAddress();
 
     clearTransferEvents(slotId, dci);
 

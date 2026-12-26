@@ -90,7 +90,8 @@ struct RecordedOutTransfer {
 
 class XHCISim {
   public:
-    explicit XHCISim(uint16_t btIntrMaxPkt = 16, bool enableHidPort1 = true);
+    explicit XHCISim(uint16_t btIntrMaxPkt = 16, bool enableHidPort1 = true,
+                     bool enableBulkOnlyPort2 = false);
     ~XHCISim();
 
     void attachToPCI(IOPCIDevice *pci);
@@ -102,6 +103,20 @@ class XHCISim {
      * or any GET_STATUS/custom request when queue is non-empty. */
     void enqueueReply(uint32_t slotId, uint32_t dci, const XHCISimReply &reply);
     void clearReplies(uint32_t slotId, uint32_t dci);
+
+    /* Simulate a physical unplug (or replug) of a root-hub port by clearing
+     * (or setting) PORTSC.CCS, which the driver's hotplug poll thread notices. */
+    void clearPortCCS(uint8_t port0based);
+    void setPortCCS(uint8_t port0based);
+
+    /* Fault injection: drop DISABLE_SLOT command completions so the driver's
+     * Disable Slot goes unconfirmed (disabling a slot while transfers are
+     * active or while the controller is wedged). */
+    void setDropDisableSlot(bool drop);
+
+    /* Physical address of a slot's device context (DCBAA entry), captured at
+     * Address Device time, for DMA-lifetime assertions. */
+    uint64_t deviceContextPhys(uint32_t slotId) const;
 
     /* Wait until an in-flight transfer is parked on holdUntilReleased, or release it. */
     bool waitUntilInFlight(uint32_t slotId, uint32_t dci, uint32_t timeoutMs);
@@ -199,6 +214,9 @@ class XHCISim {
     IOPCIDevice *fPci = nullptr;
     uint16_t fBtIntrMaxPkt;
     bool fEnableHidPort1;
+    bool fEnableBulkOnlyPort2;
+    std::atomic<bool> fDropDisableSlot{false};
+    uint64_t fSlotDcPhys[kMaxSlots + 1] = {};
 
     std::atomic<bool> fRunning{false};
     std::atomic<bool> fPerformRawDmaOnFreed{true};
