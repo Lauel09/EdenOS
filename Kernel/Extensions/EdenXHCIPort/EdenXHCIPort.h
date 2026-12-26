@@ -333,7 +333,8 @@ private:
                                   UInt32 speed, UInt16 maxPkt, bool bsr,
                                   UInt32 parentHubSlot, UInt32 parentPortNum);
     bool controlTransfer(UInt32 slotId, const USBSetupPacket &setup,
-                         void *buf, UInt16 len, bool in, UInt16 *done = NULL);
+                         void *buf, UInt16 len, bool in, UInt16 *done = NULL,
+                         UInt32 timeoutMs = 1000);
     bool readDescriptor(UInt32 slotId, const USBSetupPacket &setup, void *buf, UInt16 len);
     bool evaluateEP0MaxPacket(UInt32 slotId, UInt16 maxPkt);
     bool getStringDescriptor(UInt32 slotId, UInt8 index, char *outBuf, UInt32 maxLen);

@@ -105,11 +105,13 @@ public:
     virtual IOReturn UIMAbortPipe(USBDeviceAddress address, Endpoint *endpoint) = 0;
     virtual IOReturn UIMClearPipeStall(USBDeviceAddress address, Endpoint *endpoint) = 0;
 
-    virtual IOReturn UIMDeviceRequest(IOUSBDevRequest *request, USBDeviceAddress address) = 0;
+    virtual IOReturn UIMDeviceRequest(IOUSBDevRequest *request, USBDeviceAddress address,
+                                       UInt32 noDataTimeout = 0, UInt32 completionTimeout = 0) = 0;
 
     virtual IOReturn UIMReadWrite(IOMemoryDescriptor *buffer, USBDeviceAddress address,
                                    Endpoint *endpoint, bool isWrite,
-                                   IOByteCount reqCount, IOByteCount *bytesDoneOut) = 0;
+                                   IOByteCount reqCount, IOByteCount *bytesDoneOut,
+                                   UInt32 noDataTimeout = 0, UInt32 completionTimeout = 0) = 0;
 
 protected:
     IOLock *_reqLock;

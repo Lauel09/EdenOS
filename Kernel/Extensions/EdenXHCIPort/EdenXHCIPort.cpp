@@ -930,7 +930,12 @@ bool EdenXHCIPort::waitTransferEvent(UInt32 slotId, UInt32 epDCI, UInt8 *outCC, 
                                      UInt64 *outParam, UInt32 *outStatus)
 {
     if (slotId >= 64 || epDCI >= 32) return false;
-    for (UInt32 waited = 0; waited < timeoutMs; waited++) {
+    AbsoluteTime endDeadline = 0;
+    clock_interval_to_deadline(timeoutMs, kMillisecondScale, &endDeadline);
+    AbsoluteTime nextDoorbell = 0;
+    clock_interval_to_deadline(50, kMillisecondScale, &nextDoorbell);
+
+    for (;;) {
         serviceEventRing();
         IOLockLock(fEventLock);
         bool found = fXferDone[slotId][epDCI].pending;
@@ -942,25 +947,35 @@ bool EdenXHCIPort::waitTransferEvent(UInt32 slotId, UInt32 epDCI, UInt8 *outCC, 
         }
         IOLockUnlock(fEventLock);
         if (found) return true;
+
+        AbsoluteTime now = 0;
+        clock_get_uptime(&now);
+        if (now >= endDeadline)
+            return false;
+
         /* Defend against a lost doorbell: real hardware intermittently
          * strands a Running endpoint whose queued TD never gets sampled (the
          * single doorbell we rang at submit time raced the TRB store, so the
          * controller saw an empty ring and went idle). Periodically re-ring
          * the doorbell for this endpoint so the controller re-examines the
          * ring. Harmless if the transfer is already progressing. */
-        if (waited && (waited % 50) == 0)
+        if (now >= nextDoorbell) {
             ringDoorbell(slotId, epDCI);
+            clock_interval_to_deadline(50, kMillisecondScale, &nextDoorbell);
+        }
+
         if (fInterruptsEnabled) {
-            AbsoluteTime deadline;
-            clock_interval_to_deadline(1, kMillisecondScale, &deadline);
+            AbsoluteTime sliceDeadline = 0;
+            clock_interval_to_deadline(1, kMillisecondScale, &sliceDeadline);
+            if (sliceDeadline > endDeadline)
+                sliceDeadline = endDeadline;
             IOLockLock(fEventWaitLock);
-            IOLockSleepDeadline(fEventWaitLock, &fEventWaitChannel, deadline, THREAD_UNINT);
+            IOLockSleepDeadline(fEventWaitLock, &fEventWaitChannel, sliceDeadline, THREAD_UNINT);
             IOLockUnlock(fEventWaitLock);
         } else {
             IOSleep(1);
         }
     }
-    return false;
 }
 
 void EdenXHCIPort::scanPorts()
@@ -1455,9 +1470,11 @@ bool EdenXHCIPort::sendAddressDeviceCommand(UInt32 slotId, UInt32 port0based, UI
 }
 
 bool EdenXHCIPort::controlTransfer(UInt32 slotId, const USBSetupPacket &setup,
-                                    void *buf, UInt16 len, bool in, UInt16 *done)
+                                    void *buf, UInt16 len, bool in, UInt16 *done,
+                                    UInt32 timeoutMs)
 {
     if (done) *done = 0;
+    if (timeoutMs == 0) timeoutMs = 1000;
     SlotResources &sr = fSlots[slotId];
     if (!sr.ep0RingMem) return false;
 
@@ -1508,7 +1525,7 @@ bool EdenXHCIPort::controlTransfer(UInt32 slotId, const USBSetupPacket &setup,
     bool ok;
     for (;;) {
         UInt64 eventTRB = 0;
-        ok = waitTransferEvent(slotId, 1, &cc, 1000, &eventTRB);
+        ok = waitTransferEvent(slotId, 1, &cc, timeoutMs, &eventTRB);
         if (!ok || eventTRB == statusTRBPhys)
             break;
         if ((eventTRB == setupTRBPhys || (dataTRBPhys && eventTRB == dataTRBPhys)) &&

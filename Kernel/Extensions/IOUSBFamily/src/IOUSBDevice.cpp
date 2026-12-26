@@ -416,7 +416,9 @@ IOReturn IOUSBDevice::DeviceRequest(IOUSBDevRequest *request, IOUSBCompletion *c
 IOReturn IOUSBDevice::DeviceRequest(IOUSBDevRequest *request, UInt32 noDataTimeout,
                                      UInt32 completionTimeout, IOUSBCompletion *completion)
 {
-    return DeviceRequest(request, completion);
+    if (!_controller) return kIOReturnNotAttached;
+    return _controller->DeviceRequest(request, completion, _address, 0,
+                                      noDataTimeout, completionTimeout);
 }
 
 IOReturn IOUSBDevice::DeviceRequest(IOUSBDevRequestDesc *request, IOUSBCompletion *completion)
@@ -428,7 +430,9 @@ IOReturn IOUSBDevice::DeviceRequest(IOUSBDevRequestDesc *request, IOUSBCompletio
 IOReturn IOUSBDevice::DeviceRequest(IOUSBDevRequestDesc *request, UInt32 noDataTimeout,
                                      UInt32 completionTimeout, IOUSBCompletion *completion)
 {
-    return DeviceRequest(request, completion);
+    if (!_controller) return kIOReturnNotAttached;
+    return _controller->DeviceRequest(request, completion, _address, 0,
+                                      noDataTimeout, completionTimeout);
 }
 
 IOReturn IOUSBDevice::GetConfiguration(UInt8 *configNumber)
