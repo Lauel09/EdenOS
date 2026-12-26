@@ -10,6 +10,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <math.h>
 #import <objc/runtime.h>
 #import <AppKit/NSLayoutManager.h>
+#import <AppKit/NSTextBlock.h>
 #import <AppKit/NSGlyphGenerator.h>
 #import <AppKit/NSTypesetter.h>
 #import <AppKit/NSTextContainer.h>
@@ -46,6 +47,15 @@ typedef struct {
 typedef struct {
    int _xxxNeedSomething;
 } NSInvalidFragment;
+
+typedef struct {
+   NSTextBlock *block;
+   NSRange glyphRange;
+   NSRect layoutRect;
+   NSRect boundsRect;
+   BOOL hasLayoutRect;
+   BOOL hasBoundsRect;
+} EdenTextBlockRectEntry;
 
 // Forward declaration
 @interface NSLayoutManager()
@@ -97,6 +107,9 @@ static inline NSGlyphFragment *fragmentAtGlyphIndex(NSLayoutManager *self,unsign
    _rectCacheCapacity=16;
    _rectCacheCount=0;
    _rectCache=NSZoneMalloc(NULL,sizeof(NSRect)*_rectCacheCapacity);
+   _textBlockRects=NULL;
+   _textBlockRectCount=0;
+   _textBlockRectCapacity=0;
    }
    else {
     [NSException raise:NSInvalidArgumentException format:@"-[%@ %s] is not implemented for coder %@",[self class], sel_getName(_cmd),coder];
@@ -114,7 +127,18 @@ static inline NSGlyphFragment *fragmentAtGlyphIndex(NSLayoutManager *self,unsign
    _rectCacheCapacity=16;
    _rectCacheCount=0;
    _rectCache=NSZoneMalloc(NULL,sizeof(NSRect)*_rectCacheCapacity);
+   _textBlockRects=NULL;
+   _textBlockRectCount=0;
+   _textBlockRectCapacity=0;
    return self;
+}
+
+-(void)_clearTextBlockRects {
+   EdenTextBlockRectEntry *entries=(EdenTextBlockRectEntry *)_textBlockRects;
+   NSUInteger i;
+   for(i=0;i<_textBlockRectCount;i++)
+    [entries[i].block release];
+   _textBlockRectCount=0;
 }
 
 -(void)dealloc {
@@ -126,6 +150,9 @@ static inline NSGlyphFragment *fragmentAtGlyphIndex(NSLayoutManager *self,unsign
    NSFreeRangeEntries(_glyphFragments);
    NSFreeRangeEntries(_invalidFragments);
    NSZoneFree(NULL,_rectCache);
+   [self _clearTextBlockRects];
+   if(_textBlockRects!=NULL)
+    NSZoneFree(NULL,_textBlockRects);
    [super dealloc];
 }
 
@@ -274,6 +301,8 @@ static inline NSGlyphFragment *fragmentAtGlyphIndex(NSLayoutManager *self,unsign
 #endif
 
    NSRange characterRange=[self characterRangeForGlyphRange:glyphRange actualGlyphRange:NULL];
+   if (characterRange.length == 0)
+      return 0;
    NSFont *font=[self _fontForGlyphRange:glyphRange];
    unichar buffer[characterRange.length];
 
@@ -490,6 +519,7 @@ static inline NSGlyphFragment *fragmentAtGlyphIndex(NSLayoutManager *self,unsign
 #endif
 
     NSResetRangeEntries(_glyphFragments);
+    [self _clearTextBlockRects];
     [_typesetter layoutGlyphsInLayoutManager:self startingAtGlyphIndex:0 maxNumberOfLineFragments:0 nextGlyphIndex:NULL];
     _layoutInvalid=NO;
 
@@ -701,6 +731,121 @@ static inline NSGlyphFragment *fragmentAtGlyphIndex(NSLayoutManager *self,unsign
    _extraLineFragmentTextContainer=container;
 }
 
+static EdenTextBlockRectEntry *EdenFindOrCreateTextBlockEntry(NSLayoutManager *self, NSTextBlock *block, NSRange glyphRange) {
+   EdenTextBlockRectEntry *entries=(EdenTextBlockRectEntry *)self->_textBlockRects;
+   /* Search backward first since setLayoutRect:/setBoundsRect: usually pair on the latest entries. */
+   for(NSUInteger i=self->_textBlockRectCount;i>0;i--){
+    EdenTextBlockRectEntry *e=&entries[i-1];
+    if(e->block==block && NSEqualRanges(e->glyphRange,glyphRange))
+     return e;
+   }
+   if(self->_textBlockRectCount>=self->_textBlockRectCapacity){
+    NSUInteger newCap=(self->_textBlockRectCapacity==0)?16:(self->_textBlockRectCapacity*2);
+    entries=(EdenTextBlockRectEntry *)NSZoneRealloc(NULL,entries,sizeof(EdenTextBlockRectEntry)*newCap);
+    self->_textBlockRects=entries;
+    self->_textBlockRectCapacity=newCap;
+   }
+   EdenTextBlockRectEntry *e=&entries[self->_textBlockRectCount++];
+   e->block=[block retain];
+   e->glyphRange=glyphRange;
+   e->layoutRect=NSZeroRect;
+   e->boundsRect=NSZeroRect;
+   e->hasLayoutRect=NO;
+   e->hasBoundsRect=NO;
+   return e;
+}
+
+-(void)setLayoutRect:(NSRect)rect forTextBlock:(NSTextBlock *)block glyphRange:(NSRange)glyphRange {
+   if(block==nil)
+    return;
+   EdenTextBlockRectEntry *e=EdenFindOrCreateTextBlockEntry(self,block,glyphRange);
+   e->layoutRect=rect;
+   e->hasLayoutRect=YES;
+}
+
+-(void)setBoundsRect:(NSRect)rect forTextBlock:(NSTextBlock *)block glyphRange:(NSRange)glyphRange {
+   if(block==nil)
+    return;
+   EdenTextBlockRectEntry *e=EdenFindOrCreateTextBlockEntry(self,block,glyphRange);
+   e->boundsRect=rect;
+   e->hasBoundsRect=YES;
+}
+
+-(NSRect)layoutRectForTextBlock:(NSTextBlock *)block glyphRange:(NSRange)glyphRange {
+   if(block==nil)
+    return NSZeroRect;
+   [self validateGlyphsAndLayoutForGlyphRange:glyphRange];
+   EdenTextBlockRectEntry *entries=(EdenTextBlockRectEntry *)_textBlockRects;
+   for(NSUInteger i=0;i<_textBlockRectCount;i++){
+    if(entries[i].block==block && entries[i].hasLayoutRect && NSEqualRanges(entries[i].glyphRange,glyphRange))
+     return entries[i].layoutRect;
+   }
+   return [self layoutRectForTextBlock:block atIndex:glyphRange.location effectiveRange:NULL];
+}
+
+-(NSRect)boundsRectForTextBlock:(NSTextBlock *)block glyphRange:(NSRange)glyphRange {
+   if(block==nil)
+    return NSZeroRect;
+   [self validateGlyphsAndLayoutForGlyphRange:glyphRange];
+   EdenTextBlockRectEntry *entries=(EdenTextBlockRectEntry *)_textBlockRects;
+   for(NSUInteger i=0;i<_textBlockRectCount;i++){
+    if(entries[i].block==block && entries[i].hasBoundsRect && NSEqualRanges(entries[i].glyphRange,glyphRange))
+     return entries[i].boundsRect;
+   }
+   return [self boundsRectForTextBlock:block atIndex:glyphRange.location effectiveRange:NULL];
+}
+
+-(NSRect)layoutRectForTextBlock:(NSTextBlock *)block atIndex:(NSUInteger)glyphIndex effectiveRange:(NSRangePointer)effectiveGlyphRange {
+   if(effectiveGlyphRange!=NULL)
+    *effectiveGlyphRange=NSMakeRange(NSNotFound,0);
+   if(block==nil)
+    return NSZeroRect;
+   [self validateGlyphsAndLayoutForGlyphRange:NSMakeRange(glyphIndex,1)];
+   EdenTextBlockRectEntry *entries=(EdenTextBlockRectEntry *)_textBlockRects;
+   for(NSUInteger i=0;i<_textBlockRectCount;i++){
+    if(entries[i].block==block && entries[i].hasLayoutRect && NSLocationInRange(glyphIndex,entries[i].glyphRange)){
+     if(effectiveGlyphRange!=NULL)
+      *effectiveGlyphRange=entries[i].glyphRange;
+     return entries[i].layoutRect;
+    }
+   }
+   return NSZeroRect;
+}
+
+-(NSRect)boundsRectForTextBlock:(NSTextBlock *)block atIndex:(NSUInteger)glyphIndex effectiveRange:(NSRangePointer)effectiveGlyphRange {
+   if(effectiveGlyphRange!=NULL)
+    *effectiveGlyphRange=NSMakeRange(NSNotFound,0);
+   if(block==nil)
+    return NSZeroRect;
+   [self validateGlyphsAndLayoutForGlyphRange:NSMakeRange(glyphIndex,1)];
+   EdenTextBlockRectEntry *entries=(EdenTextBlockRectEntry *)_textBlockRects;
+   for(NSUInteger i=0;i<_textBlockRectCount;i++){
+    if(entries[i].block==block && entries[i].hasBoundsRect && NSLocationInRange(glyphIndex,entries[i].glyphRange)){
+     if(effectiveGlyphRange!=NULL)
+      *effectiveGlyphRange=entries[i].glyphRange;
+     return entries[i].boundsRect;
+    }
+   }
+   return NSZeroRect;
+}
+
+-(void)_shiftLineFragmentsInGlyphRange:(NSRange)glyphRange deltaY:(CGFloat)deltaY {
+   if(deltaY==0.0 || glyphRange.length==0)
+    return;
+   NSRange range;
+   NSGlyphFragment *fragment;
+   NSRangeEnumerator state=NSRangeEntryEnumerator(_glyphFragments);
+   while(NSNextRangeEnumeratorEntry(&state,&range,(void **)&fragment)){
+    if(NSMaxRange(range)<=glyphRange.location)
+     continue;
+    if(range.location>=NSMaxRange(glyphRange))
+     break;
+    fragment->rect.origin.y+=deltaY;
+    fragment->usedRect.origin.y+=deltaY;
+    fragment->location.y+=deltaY;
+   }
+}
+
 
 
 -(void)invalidateGlyphsForCharacterRange:(NSRange)charRange changeInLength:(int)delta actualCharacterRange:(NSRangePointer)actualRange {
@@ -741,6 +886,8 @@ static inline NSGlyphFragment *fragmentAtGlyphIndex(NSLayoutManager *self,unsign
    }
 #endif
     // We could probably just invalidate paragraphs from the ones covering the charRange to the end of the dc
+   extern void EdenTextTableInvalidateColumnCache(void);
+   EdenTextTableInvalidateColumnCache();
    _layoutInvalid=YES;
 }
 
@@ -886,12 +1033,16 @@ static inline NSGlyphFragment *fragmentAtGlyphIndex(NSLayoutManager *self,unsign
 
    [self validateGlyphsAndLayoutForContainer:container];
 
-   *fraction=0;
+   if(fraction!=NULL)
+    *fraction=0;
 
    state=NSRangeEntryEnumerator(_glyphFragments);
 
+   BOOL hasBlocks=(_textBlockRectCount>0);
+   BOOL foundBlockCandidate=NO;
+
    while(NSNextRangeEnumeratorEntry(&state,&range,(void **)&fragment)){
-    if(point.y<NSMinY(fragment->rect)){
+    if(!hasBlocks && point.y<NSMinY(fragment->rect)){
      if(endOfFragment>0){
 // if we're at the end of a line we want to back up before the newline
 // This is a very ugly way to do it
@@ -934,11 +1085,13 @@ static inline NSGlyphFragment *fragmentAtGlyphIndex(NSLayoutManager *self,unsign
         glyphRect.size.width=advancement.width;
 
         if(point.x>=NSMinX(glyphRect) && point.x<=NSMaxX(glyphRect)){
-         *fraction=(point.x-glyphRect.origin.x)/glyphRect.size.width;
-            if (ltor == NO) {
-                // Right-to-left is flipped horizontally
-                *fraction = 1. - *fraction;
-            }
+         if(fraction!=NULL){
+          *fraction=(point.x-glyphRect.origin.x)/glyphRect.size.width;
+          if (ltor == NO) {
+              // Right-to-left is flipped horizontally
+              *fraction = 1. - *fraction;
+          }
+         }
 #if DEBUG_glyphIndexForPoint_inTextContainer_fractionOfDistanceThroughGlyph
             NSLog(@"found the glyph - returning: %u", range.location+order[i]);
 #endif
@@ -951,7 +1104,21 @@ static inline NSGlyphFragment *fragmentAtGlyphIndex(NSLayoutManager *self,unsign
       }
      }
         // We're on a line with fragments, but no inside a segment - that's still a candidate
-
+        if(hasBlocks){
+         if(point.x>=NSMinX(fragment->rect) && point.x<=NSMaxX(fragment->rect)){
+          unsigned cand=NSMaxRange(range);
+          if(cand>range.location && [[_textStorage string] characterAtIndex:cand-1]=='\n')
+           cand--;
+          result=cand;
+          foundBlockCandidate=YES;
+         } else if(!foundBlockCandidate){
+          if (point.x < NSMinX(fragment->rect)) {
+              result = fragment->leftToRight ? range.location : NSMaxRange(range);
+          } else if (point.x > NSMaxX(fragment->rect)) {
+              result = fragment->leftToRight ? NSMaxRange(range) : range.location;
+          }
+         }
+        } else {
         // For the cases we hit a line at the left or right of all fragments
         if (point.x < NSMinX(fragment->rect)) {
             if (fragment->leftToRight) {
@@ -965,6 +1132,7 @@ static inline NSGlyphFragment *fragmentAtGlyphIndex(NSLayoutManager *self,unsign
             } else {
                 result=range.location;
             }
+        }
         }
         endOfFragment=NSMaxRange(range);
     }
@@ -1321,6 +1489,8 @@ static inline void _appendRectToCache(NSLayoutManager *self,NSRect rect){
         CGContextRef context=NSCurrentGraphicsPort();
         CGGlyph     *cgGlyphs=(CGGlyph *)glyphs;
         int          cgGlyphsLength=length/2;
+        if (cgGlyphsLength <= 0)
+            return;
     CGSize advances[cgGlyphsLength];
     [font getAdvancements:advances forPackedGlyphs:cgGlyphs length:cgGlyphsLength];
 
@@ -1385,6 +1555,20 @@ static inline void _appendRectToCache(NSLayoutManager *self,NSRect rect){
            if (container == nil) {
                    return;
            }
+    if(_textBlockRectCount>0){
+     EdenTextBlockRectEntry *entries=(EdenTextBlockRectEntry *)_textBlockRects;
+     NSView *view=[container textView];
+     for(NSUInteger bi=0;bi<_textBlockRectCount;bi++){
+      EdenTextBlockRectEntry *e=&entries[bi];
+      if(!e->hasBoundsRect)
+       continue;
+      if(NSIntersectionRange(e->glyphRange,glyphRange).length==0)
+       continue;
+      NSRect frame=NSOffsetRect(e->boundsRect,origin.x,origin.y);
+      NSRange blockCharRange=[self characterRangeForGlyphRange:e->glyphRange actualGlyphRange:NULL];
+      [e->block drawBackgroundWithFrame:frame inView:view characterRange:blockCharRange layoutManager:self];
+     }
+    }
         NSRange          characterRange=[self characterRangeForGlyphRange:glyphRange actualGlyphRange:NULL];
     unsigned         location=characterRange.location;
     unsigned         limit=NSMaxRange(characterRange);

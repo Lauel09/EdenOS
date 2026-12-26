@@ -8,6 +8,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <AppKit/NSTextBlock.h>
 
+@class NSTextTableBlock;
+
 typedef enum : NSUInteger {
     NSTextTableAutomaticLayoutAlgorithm = 0,
     NSTextTableFixedLayoutAlgorithm = 1
@@ -30,11 +32,21 @@ typedef enum : NSUInteger {
 - (void)setHidesEmptyCells:(BOOL)yorn;
 - (void)setLayoutAlgorithm:(NSTextTableLayoutAlgorithm)algorithm;
 
-#if 0
--(NSRect)boundsRectForBlock:(NSTextTableBlock *)block contentRect:(NSRect)contentRect inRect:(NSRect)rect textContainer:(NSTextContainer *)textContainer characterRange:(NSRange)range;
--(NSRect)rectForBlock:(NSTextTableBlock *)block layoutAtPoint:(NSPoint)point inRect:(NSRect)rect textContainer:(NSTextContainer *)textContainer characterRange:(NSRange)range;
+- (NSRect)rectForBlock:(NSTextTableBlock *)block
+         layoutAtPoint:(NSPoint)point
+                inRect:(NSRect)rect
+         textContainer:(NSTextContainer *)textContainer
+        characterRange:(NSRange)range;
+- (NSRect)boundsRectForBlock:(NSTextTableBlock *)block
+                 contentRect:(NSRect)contentRect
+                      inRect:(NSRect)rect
+               textContainer:(NSTextContainer *)textContainer
+              characterRange:(NSRange)range;
 
--(void)drawBackgroundForBlock:(NSTextTableBlock *)block withFrame:(NSRect)frame inView:(NSView *)view characterRange:(NSRange)range layoutManager:(NSLayoutManager *)layoutManager;
-#endif
+- (void)drawBackgroundForBlock:(NSTextTableBlock *)block
+                     withFrame:(NSRect)frame
+                        inView:(NSView *)view
+                characterRange:(NSRange)range
+                 layoutManager:(NSLayoutManager *)layoutManager;
 
 @end

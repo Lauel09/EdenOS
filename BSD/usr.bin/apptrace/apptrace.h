@@ -19,6 +19,7 @@
 #define APPTRACE_SCHEMA_VERSION 1
 #define APPTRACE_DEFAULT_MAX_STREAM_BYTES (16ULL * 1024ULL * 1024ULL)
 #define APPTRACE_DEFAULT_MAX_SYSLOG_BYTES (16ULL * 1024ULL * 1024ULL)
+#define APPTRACE_DEFAULT_IPS_WAIT_MS 15000
 #define APPTRACE_UNIMPL_LIMIT_NOTE \
     "Only stubs using EDEN_UNIMPL_LOG ([EDEN-UNIMPL]) are detected; stubs that do not use this macro are not seen."
 #define APPTRACE_ATTACH_LIMIT_NOTE \
@@ -39,6 +40,8 @@ typedef enum {
     FAIL_MISSING_SYMBOL,
     FAIL_UNRECOGNIZED_SELECTOR,
     FAIL_OBJC_EXCEPTION,
+    FAIL_FATAL_LOG,
+    FAIL_PRE_CRASH_ERROR,
     FAIL_CRASH_SIGNAL,
     FAIL_HANG_TIMEOUT,
     FAIL_NONZERO_EXIT,
@@ -101,6 +104,7 @@ typedef struct {
     char tool[32];
     char timestamp[40];
     char top_frame[512];
+    bool main_thread_idle;
 } apptrace_spindump_t;
 
 typedef struct {
@@ -175,6 +179,8 @@ typedef struct {
     uint64_t syslog_bytes_written;
     bool syslog_truncated;
     bool syslog_available;
+    char syslog_status[256];
+    int ips_wait_ms;
 
     apptrace_proc_t *procs;
     size_t proc_count;
@@ -228,9 +234,11 @@ void apptrace_ips_snapshot_init(apptrace_ips_snapshot_t *snap);
 void apptrace_ips_snapshot_free(apptrace_ips_snapshot_t *snap);
 void apptrace_ips_snapshot_take(apptrace_ips_snapshot_t *snap);
 size_t apptrace_ips_collect_new(apptrace_session_t *sess, const apptrace_ips_snapshot_t *before);
+bool apptrace_signal_expects_ips(int sig);
 
+bool apptrace_spindump_main_thread_idle(const char *path);
 bool apptrace_run_spindump(apptrace_session_t *sess, pid_t pid, const char *reason);
-pid_t apptrace_syslog_stream_start(int *out_fd);
+pid_t apptrace_syslog_stream_start(int *out_fd, int *out_err_fd);
 void apptrace_syslog_backfill(apptrace_session_t *sess, FILE *syslog_fp);
 bool apptrace_syslog_line_matches(const apptrace_session_t *sess, const char *line, pid_t *out_pid);
 
