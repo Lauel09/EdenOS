@@ -346,10 +346,9 @@ static void sui_clock_draw(void *ctx, HSUICanvas *canvas, const HSUITheme *theme
     HSUICanvasFillRoundedRectPt(canvas, bounds, layout.cornerRadiusPt, bg);
 
     if (theme->classicBevel && theme->metrics.classicBevelStrength > 0.0) {
-        double s = theme->metrics.classicBevelStrength;
-        HSUICanvasDrawClassicBevelPt(canvas, bounds, layout.cornerRadiusPt,
-                                     HSUIColorWithAlpha(theme->palette.windowBackground, 0.35 * s),
-                                     HSUIColorWithAlpha(theme->palette.separator, 0.55 * s));
+        HSUIColor topHi, botSh;
+        HSUIThemeGetClassicBevelColors(theme, &topHi, &botSh);
+        HSUICanvasDrawClassicBevelPt(canvas, bounds, layout.cornerRadiusPt, topHi, botSh);
     }
 
     double borderW = theme->metrics.borderWidth > 0.0 ? theme->metrics.borderWidth : 1.0;

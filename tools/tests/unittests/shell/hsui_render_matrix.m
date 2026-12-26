@@ -228,6 +228,207 @@ static bool render_variant(const char *outDir, CUIHarmonyThemeFamily family,
     return true;
 }
 
+static bool render_menu_and_bevel_variant(const char *outDir, CUIHarmonyThemeFamily family,
+                                          CUIHarmonyAppearance appearance, double scale,
+                                          const char *tag) {
+    HSUITheme theme;
+    bool loaded = HSUIThemeLoadFor(family, appearance, CUIHarmonyAccentTeal, false, false, &theme);
+    if (!loaded || !theme.valid) {
+        fprintf(stderr, "FAIL: HSUIThemeLoadFor failed for %s\n", tag);
+        return false;
+    }
+
+    /* Panel A: Plain menu with NO checkmarks or icons, plus separators. */
+    HSUIPopoverItem plainItems[8];
+    memset(plainItems, 0, sizeof(plainItems));
+    plainItems[0].kind = HSUIControlKindMenuRow;
+    plainItems[0].itemId = 1;
+    plainItems[0].label = "Open";
+    plainItems[0].shortcutText = "⌘O";
+    plainItems[0].enabled = true;
+
+    plainItems[1].kind = HSUIControlKindMenuRow;
+    plainItems[1].itemId = 2;
+    plainItems[1].label = "Show in Finder";
+    plainItems[1].enabled = true;
+
+    plainItems[2].kind = HSUIControlKindSeparator;
+    plainItems[2].itemId = 3;
+
+    plainItems[3].kind = HSUIControlKindMenuRow;
+    plainItems[3].itemId = 4;
+    plainItems[3].label = "Keep in Dock";
+    plainItems[3].enabled = true;
+
+    plainItems[4].kind = HSUIControlKindMenuRow;
+    plainItems[4].itemId = 5;
+    plainItems[4].label = "Open at Login";
+    plainItems[4].enabled = true;
+
+    plainItems[5].kind = HSUIControlKindSeparator;
+    plainItems[5].itemId = 6;
+
+    plainItems[6].kind = HSUIControlKindMenuRow;
+    plainItems[6].itemId = 7;
+    plainItems[6].label = "Options";
+    plainItems[6].enabled = true;
+    plainItems[6].hasSubmenu = true;
+
+    plainItems[7].kind = HSUIControlKindMenuRow;
+    plainItems[7].itemId = 8;
+    plainItems[7].label = "Quit";
+    plainItems[7].shortcutText = "⌘Q";
+    plainItems[7].enabled = true;
+    plainItems[7].destructive = true;
+
+    /* Panel B: Menu with a checkmark so the leading column MUST remain reserved. */
+    HSUIPopoverItem checkedItems[4];
+    memset(checkedItems, 0, sizeof(checkedItems));
+    checkedItems[0].kind = HSUIControlKindMenuRow;
+    checkedItems[0].itemId = 11;
+    checkedItems[0].label = "Small";
+    checkedItems[0].enabled = true;
+
+    checkedItems[1].kind = HSUIControlKindMenuRow;
+    checkedItems[1].itemId = 12;
+    checkedItems[1].label = "Medium";
+    checkedItems[1].enabled = true;
+    checkedItems[1].checked = true;
+
+    checkedItems[2].kind = HSUIControlKindSeparator;
+    checkedItems[2].itemId = 13;
+
+    checkedItems[3].kind = HSUIControlKindMenuRow;
+    checkedItems[3].itemId = 14;
+    checkedItems[3].label = "Large";
+    checkedItems[3].enabled = true;
+
+    HSUILayoutResult plainLayout, checkedLayout;
+    if (!HSUIPopoverLayoutCompute(&theme, HM_SHELL_SURFACE_MENU, 210.0, plainItems, 8,
+                                  &plainLayout) ||
+        !HSUIPopoverLayoutCompute(&theme, HM_SHELL_SURFACE_MENU, 180.0, checkedItems, 4,
+                                  &checkedLayout)) {
+        fprintf(stderr, "FAIL: HSUIPopoverLayoutCompute failed for %s\n", tag);
+        return false;
+    }
+
+    const double marginPt = 16.0;
+    const double colGapPt = 16.0;
+    const double bevelColWPt = 180.0;
+    const double totalWPt = marginPt + plainLayout.widthPt + colGapPt + checkedLayout.widthPt +
+                            colGapPt + bevelColWPt + marginPt;
+    double maxPanelH = plainLayout.totalHeightPt;
+    if (checkedLayout.totalHeightPt > maxPanelH) {
+        maxPanelH = checkedLayout.totalHeightPt;
+    }
+    if (230.0 > maxPanelH) {
+        maxPanelH = 230.0;
+    }
+    const double totalHPt = maxPanelH + 2.0 * marginPt;
+
+    const int32_t widthPx = hm_pt_to_px(totalWPt, scale);
+    const int32_t heightPx = hm_pt_to_px(totalHPt, scale);
+    const size_t bytesPerRow = (size_t)widthPx * 4u;
+    uint8_t *pixels = (uint8_t *)calloc(bytesPerRow * (size_t)heightPx, 1u);
+    if (!pixels) {
+        return false;
+    }
+
+    HSUICanvas canvas;
+    if (!HSUICanvasInit(&canvas, pixels, widthPx, heightPx, bytesPerRow, scale)) {
+        free(pixels);
+        return false;
+    }
+
+    HSUIColor bg = theme.palette.underPageBackground;
+    double shift = theme.dark ? -0.05 : -0.06;
+    uint8_t br = (uint8_t)llround(fmax(0.0, fmin(1.0, bg.r + shift)) * 255.0);
+    uint8_t bgc = (uint8_t)llround(fmax(0.0, fmin(1.0, bg.g + shift)) * 255.0);
+    uint8_t bb = (uint8_t)llround(fmax(0.0, fmin(1.0, bg.b + shift)) * 255.0);
+    HSUICanvasClear(&canvas, HSUIColorFromRGBA8(br, bgc, bb, 255));
+
+    /* Draw Panel A (plain no-icon menu). */
+    {
+        int32_t pw = hm_pt_to_px(plainLayout.widthPt, scale);
+        int32_t ph = hm_pt_to_px(plainLayout.totalHeightPt, scale);
+        size_t pbpr = (size_t)pw * 4u;
+        uint8_t *pbuf = (uint8_t *)calloc(pbpr * (size_t)ph, 1u);
+        assert(pbuf != NULL);
+        HSUICanvas pc;
+        assert(HSUICanvasInit(&pc, pbuf, pw, ph, pbpr, scale));
+        HSUIControlsState st;
+        HSUIControlsStateInit(&st);
+        st.hoveredIndex = 1; /* Highlight "Show in Finder" directly above separator 1 */
+        assert(HSUIControlsDraw(&pc, &theme, plainItems, &plainLayout, &st));
+        HSUICanvasBlitPremulBGRA(
+            &canvas,
+            HSUIRectMake(marginPt, marginPt, plainLayout.widthPt, plainLayout.totalHeightPt), pbuf,
+            pw, ph, pbpr, 1.0);
+        free(pbuf);
+    }
+
+    /* Draw Panel B (checked menu). */
+    {
+        int32_t cw = hm_pt_to_px(checkedLayout.widthPt, scale);
+        int32_t ch = hm_pt_to_px(checkedLayout.totalHeightPt, scale);
+        size_t cbpr = (size_t)cw * 4u;
+        uint8_t *cbuf = (uint8_t *)calloc(cbpr * (size_t)ch, 1u);
+        assert(cbuf != NULL);
+        HSUICanvas cc;
+        assert(HSUICanvasInit(&cc, cbuf, cw, ch, cbpr, scale));
+        HSUIControlsState st;
+        HSUIControlsStateInit(&st);
+        st.hoveredIndex = 3; /* Highlight "Large" directly below separator */
+        assert(HSUIControlsDraw(&cc, &theme, checkedItems, &checkedLayout, &st));
+        double cx = marginPt + plainLayout.widthPt + colGapPt;
+        HSUICanvasBlitPremulBGRA(
+            &canvas, HSUIRectMake(cx, marginPt, checkedLayout.widthPt, checkedLayout.totalHeightPt),
+            cbuf, cw, ch, cbpr, 1.0);
+        free(cbuf);
+    }
+
+    /* Draw Panel C: Classic bevel showcase at radii 12pt, 6pt, and 0pt (including fractional origin). */
+    {
+        double bx = marginPt + plainLayout.widthPt + colGapPt + checkedLayout.widthPt + colGapPt;
+        HSUIColor fillCol = theme.palette.controlBackground;
+        HSUIColor borderCol = theme.palette.separator;
+        HSUIColor hiCol = HSUIColorFromRGBA8(255, 255, 255, theme.dark ? 75 : 225);
+        HSUIColor shCol = HSUIColorFromRGBA8(0, 0, 0, theme.dark ? 160 : 95);
+
+        HSUIRectPt card1 = HSUIRectMake(bx + 0.5, marginPt + 0.5, bevelColWPt - 1.0, 68.0);
+        HSUICanvasFillRoundedRectPt(&canvas, card1, 14.0, fillCol);
+        HSUICanvasStrokeRoundedRectPt(&canvas, card1, 14.0, 1.0, borderCol);
+        HSUICanvasDrawClassicBevelPt(&canvas, card1, 14.0, hiCol, shCol);
+        HSUICanvasDrawText(&canvas, card1, "Bevel r=14pt", 12.0, HSUIFontStyleSemibold,
+                           HSUITextAlignCenter, theme.palette.label, false, NULL, NULL);
+
+        HSUIRectPt card2 = HSUIRectMake(bx + 1.0, marginPt + 82.5, bevelColWPt - 2.0, 62.0);
+        HSUICanvasFillRoundedRectPt(&canvas, card2, 6.0, fillCol);
+        HSUICanvasDrawClassicBevelPt(&canvas, card2, 6.0, hiCol, shCol);
+        HSUICanvasStrokeRoundedRectPt(&canvas, card2, 6.0, 1.0, borderCol);
+        HSUICanvasDrawText(&canvas, card2, "Bevel r=6pt (pre-stroke)", 11.5, HSUIFontStyleRegular,
+                           HSUITextAlignCenter, theme.palette.label, false, NULL, NULL);
+
+        HSUIRectPt card3 = HSUIRectMake(bx + 0.5, marginPt + 158.5, bevelColWPt - 1.0, 56.0);
+        HSUICanvasFillRoundedRectPt(&canvas, card3, 0.0, fillCol);
+        HSUICanvasStrokeRoundedRectPt(&canvas, card3, 0.0, 1.0, borderCol);
+        HSUICanvasDrawClassicBevelPt(&canvas, card3, 0.0, hiCol, shCol);
+        HSUICanvasDrawText(&canvas, card3, "Bevel r=0pt", 12.0, HSUIFontStyleRegular,
+                           HSUITextAlignCenter, theme.palette.label, false, NULL, NULL);
+    }
+
+    char outPath[1024];
+    snprintf(outPath, sizeof(outPath), "%s/hsui_fixes_%s.png", outDir, tag);
+    bool wrote = write_bgra_png(outPath, pixels, widthPx, heightPx, bytesPerRow);
+    free(pixels);
+    if (!wrote) {
+        fprintf(stderr, "FAIL: write_bgra_png failed for %s\n", outPath);
+        return false;
+    }
+    printf("RENDERED %s (%dx%d px @ %.1fx)\n", outPath, widthPx, heightPx, scale);
+    return true;
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         const char *outDir =
@@ -272,14 +473,17 @@ int main(int argc, char **argv) {
                     snprintf(tag, sizeof(tag), "%s_%s_%s", families[f].familyTag,
                              appearances[a].appTag, scales[s].scaleTag);
                     if (!render_variant(outDir, families[f].family, appearances[a].appearance,
-                                        scales[s].scale, tag)) {
+                                        scales[s].scale, tag) ||
+                        !render_menu_and_bevel_variant(outDir, families[f].family,
+                                                       appearances[a].appearance, scales[s].scale,
+                                                       tag)) {
                         return 1;
                     }
-                    count++;
+                    count += 2;
                 }
             }
         }
-        printf("PASS hsui_render_matrix: %d/12 variants rendered\n", count);
+        printf("PASS hsui_render_matrix: %d/24 variants rendered\n", count);
     }
     return 0;
 }
