@@ -342,12 +342,16 @@ void apptrace_proc_signal_all(const apptrace_session_t *sess, int sig) {
 static size_t collect_diag_dirs(const apptrace_session_t *sess, char dirs[][APPTRACE_PATH_MAX],
                                 size_t max_dirs) {
     size_t count = 0;
-    const char *candidates[5];
+    const char *candidates[6];
     char user_home_dir[APPTRACE_PATH_MAX];
     char pw_home_dir[APPTRACE_PATH_MAX];
     char target_home_dir[APPTRACE_PATH_MAX];
     size_t nc = 0;
 
+    const char *override_dir = getenv("APPTRACE_DIAG_DIR");
+    if (override_dir && *override_dir) {
+        candidates[nc++] = override_dir;
+    }
     candidates[nc++] = "/Library/Logs/DiagnosticReports";
     const char *home = getenv("HOME");
     if (home && *home) {
@@ -441,8 +445,8 @@ static bool ips_snapshot_has(const apptrace_ips_snapshot_t *snap, const char *pa
 
 void apptrace_ips_snapshot_take(apptrace_ips_snapshot_t *snap) {
     if (!snap) return;
-    char dirs[4][APPTRACE_PATH_MAX];
-    size_t ndirs = collect_diag_dirs(NULL, dirs, 4);
+    char dirs[6][APPTRACE_PATH_MAX];
+    size_t ndirs = collect_diag_dirs(NULL, dirs, 6);
     for (size_t d = 0; d < ndirs; d++) {
         DIR *dir = opendir(dirs[d]);
         if (!dir) continue;
@@ -572,10 +576,28 @@ static bool session_has_crash_file(const apptrace_session_t *sess, const char *f
     return false;
 }
 
+bool apptrace_signal_expects_ips(int sig) {
+    switch (sig) {
+    case SIGILL:
+    case SIGTRAP:
+    case SIGABRT:
+#ifdef SIGEMT
+    case SIGEMT:
+#endif
+    case SIGFPE:
+    case SIGBUS:
+    case SIGSEGV:
+    case SIGSYS:
+        return true;
+    default:
+        return false;
+    }
+}
+
 size_t apptrace_ips_collect_new(apptrace_session_t *sess, const apptrace_ips_snapshot_t *before) {
     if (!sess) return 0;
-    char dirs[4][APPTRACE_PATH_MAX];
-    size_t ndirs = collect_diag_dirs(sess, dirs, 4);
+    char dirs[6][APPTRACE_PATH_MAX];
+    size_t ndirs = collect_diag_dirs(sess, dirs, 6);
     size_t added = 0;
 
     char crash_dir[APPTRACE_PATH_MAX];
@@ -727,6 +749,86 @@ static void extract_spindump_top_frame(const char *path, char *out, size_t cap) 
     fclose(fp);
 }
 
+bool apptrace_spindump_main_thread_idle(const char *path) {
+    if (!path || !*path) return false;
+    FILE *fp = fopen(path, "r");
+    if (!fp) return false;
+
+    char line[1024];
+    bool seen_frame = false;
+    bool has_event_loop = false;
+    size_t best_indent = 0;
+    char leaf_frame[512] = { 0 };
+
+    while (fgets(line, sizeof(line), fp)) {
+        char *p = line;
+        while (*p == ' ' || *p == '\t') p++;
+        size_t len = strlen(p);
+        while (len > 0 && (p[len - 1] == '\n' || p[len - 1] == '\r')) p[--len] = '\0';
+
+        if (len == 0) {
+            if (seen_frame) break;
+            continue;
+        }
+        if (strncmp(p, "Binary Images:", 14) == 0) break;
+        if (strncmp(p, "Thread ", 7) == 0 || strstr(p, "Thread_") != NULL) {
+            if (seen_frame) break;
+            continue;
+        }
+        if (p == line) continue;
+        if (strncmp(p, "Process:", 8) == 0 || strncmp(p, "Call graph:", 11) == 0) {
+            continue;
+        }
+        if (strstr(p, " + ") || strstr(p, "(in ") || strstr(p, "[0x")) {
+            if (strstr(p, "CFRunLoopRunSpecific") ||
+                strstr(p, "__CFRunLoopRun") ||
+                strstr(p, "__CFRunLoopServiceMachPort") ||
+                strstr(p, "CFRunLoopRun") ||
+                strstr(p, "nextEventMatchingMask:") ||
+                strstr(p, "-[NSApplication run]") ||
+                strstr(p, "-[NSRunLoop runMode:") ||
+                strstr(p, "RunCurrentEventLoopInMode")) {
+                has_event_loop = true;
+            }
+            size_t indent = (size_t)(p - line);
+            const char *q = p;
+            while (*q == '+' || *q == '!' || *q == ':' || *q == '|' || *q == ' ') {
+                indent++;
+                q++;
+            }
+            if (!seen_frame || indent >= best_indent) {
+                best_indent = indent;
+                snprintf(leaf_frame, sizeof(leaf_frame), "%s", p);
+                seen_frame = true;
+            }
+        }
+    }
+    fclose(fp);
+
+    if (!seen_frame || !has_event_loop || !leaf_frame[0]) return false;
+
+    if (strstr(leaf_frame, "__psynch_mutexwait") ||
+        strstr(leaf_frame, "os_unfair_lock") ||
+        strstr(leaf_frame, "__ulock_wait") ||
+        strstr(leaf_frame, "usleep") ||
+        strstr(leaf_frame, "nanosleep") ||
+        strstr(leaf_frame, "__semwait_signal") ||
+        strstr(leaf_frame, "__psynch_cvwait")) {
+        return false;
+    }
+
+    if (strstr(leaf_frame, "mach_msg_trap") ||
+        strstr(leaf_frame, "mach_msg2_trap") ||
+        strstr(leaf_frame, "mach_msg") ||
+        strstr(leaf_frame, "__CFRunLoopServiceMachPort") ||
+        strstr(leaf_frame, "kevent") ||
+        strstr(leaf_frame, "poll") ||
+        strstr(leaf_frame, "select")) {
+        return true;
+    }
+    return false;
+}
+
 bool apptrace_run_spindump(apptrace_session_t *sess, pid_t pid, const char *reason) {
     if (!sess || pid <= 0) return false;
     if (kill(pid, 0) != 0) return false;
@@ -793,46 +895,70 @@ bool apptrace_run_spindump(apptrace_session_t *sess, pid_t pid, const char *reas
     snprintf(sp->tool, sizeof(sp->tool), "%s", used_tool);
     apptrace_format_iso_utc(apptrace_now_wall_ms(), sp->timestamp, sizeof(sp->timestamp));
     extract_spindump_top_frame(full, sp->top_frame, sizeof(sp->top_frame));
+    sp->main_thread_idle = apptrace_spindump_main_thread_idle(full);
     return true;
 }
 
 /* ---- System log (/usr/bin/log stream + backfill) ---- */
 
-pid_t apptrace_syslog_stream_start(int *out_fd) {
+static const char *syslog_bin_path(void) {
+    const char *env = getenv("APPTRACE_LOG_BIN");
+    return (env && *env) ? env : "/usr/bin/log";
+}
+
+pid_t apptrace_syslog_stream_start(int *out_fd, int *out_err_fd) {
     if (out_fd) *out_fd = -1;
-    if (access("/usr/bin/log", X_OK) != 0) return -1;
+    if (out_err_fd) *out_err_fd = -1;
+    const char *log_bin = syslog_bin_path();
+    if (access(log_bin, X_OK) != 0) return -1;
 
     int pipefd[2];
+    int errfd[2];
     if (pipe(pipefd) != 0) return -1;
+    if (pipe(errfd) != 0) {
+        close(pipefd[0]);
+        close(pipefd[1]);
+        return -1;
+    }
 
     pid_t pid = fork();
     if (pid < 0) {
         close(pipefd[0]);
         close(pipefd[1]);
+        close(errfd[0]);
+        close(errfd[1]);
         return -1;
     }
     if (pid == 0) {
         close(pipefd[0]);
+        close(errfd[0]);
         dup2(pipefd[1], STDOUT_FILENO);
+        dup2(errfd[1], STDERR_FILENO);
         close(pipefd[1]);
+        close(errfd[1]);
         int devnull = open("/dev/null", O_RDWR);
         if (devnull >= 0) {
             dup2(devnull, STDIN_FILENO);
-            dup2(devnull, STDERR_FILENO);
             if (devnull > 2) close(devnull);
         }
         char *argv[] = {
-            (char *)"/usr/bin/log", (char *)"stream", (char *)"--style", (char *)"ndjson",
+            (char *)log_bin, (char *)"stream", (char *)"--style", (char *)"ndjson",
             (char *)"--level", (char *)"debug", NULL
         };
-        execv("/usr/bin/log", argv);
+        execv(log_bin, argv);
         _exit(127);
     }
 
     close(pipefd[1]);
+    close(errfd[1]);
     int flags = fcntl(pipefd[0], F_GETFL, 0);
     if (flags >= 0) fcntl(pipefd[0], F_SETFL, flags | O_NONBLOCK);
+    int eflags = fcntl(errfd[0], F_GETFL, 0);
+    if (eflags >= 0) fcntl(errfd[0], F_SETFL, eflags | O_NONBLOCK);
     if (out_fd) *out_fd = pipefd[0];
+    else close(pipefd[0]);
+    if (out_err_fd) *out_err_fd = errfd[0];
+    else close(errfd[0]);
     return pid;
 }
 
@@ -883,7 +1009,14 @@ static void hash_set_add(hash_set_t *hs, uint64_t h) {
 
 void apptrace_syslog_backfill(apptrace_session_t *sess, FILE *syslog_fp) {
     if (!sess || !syslog_fp || sess->syslog_truncated) return;
-    if (access("/usr/bin/log", X_OK) != 0) return;
+    const char *log_bin = syslog_bin_path();
+    if (access(log_bin, X_OK) != 0) {
+        if (!sess->syslog_status[0]) {
+            snprintf(sess->syslog_status, sizeof(sess->syslog_status),
+                     "unavailable (%s not found)", log_bin);
+        }
+        return;
+    }
     if (sess->proc_count == 0) return;
 
     fflush(syslog_fp);
@@ -910,7 +1043,13 @@ void apptrace_syslog_backfill(apptrace_session_t *sess, FILE *syslog_fp) {
         if (pid <= 0) continue;
 
         int pipefd[2];
+        int errfd[2];
         if (pipe(pipefd) != 0) continue;
+        if (pipe(errfd) != 0) {
+            close(pipefd[0]);
+            close(pipefd[1]);
+            continue;
+        }
 
         char pred[64];
         snprintf(pred, sizeof(pred), "processID == %d", (int)pid);
@@ -919,35 +1058,44 @@ void apptrace_syslog_backfill(apptrace_session_t *sess, FILE *syslog_fp) {
         if (child < 0) {
             close(pipefd[0]);
             close(pipefd[1]);
+            close(errfd[0]);
+            close(errfd[1]);
             continue;
         }
         if (child == 0) {
             close(pipefd[0]);
+            close(errfd[0]);
             dup2(pipefd[1], STDOUT_FILENO);
+            dup2(errfd[1], STDERR_FILENO);
             close(pipefd[1]);
+            close(errfd[1]);
             int devnull = open("/dev/null", O_RDWR);
             if (devnull >= 0) {
                 dup2(devnull, STDIN_FILENO);
-                dup2(devnull, STDERR_FILENO);
                 if (devnull > 2) close(devnull);
             }
             char *argv[] = {
-                (char *)"/usr/bin/log", (char *)"show",
+                (char *)log_bin, (char *)"show",
                 (char *)"--predicate", pred,
                 (char *)"--start", sess->start_local_log,
                 (char *)"--style", (char *)"ndjson",
                 (char *)"--info", (char *)"--debug",
                 NULL
             };
-            execv("/usr/bin/log", argv);
+            execv(log_bin, argv);
             _exit(127);
         }
         close(pipefd[1]);
+        close(errfd[1]);
         int pflags = fcntl(pipefd[0], F_GETFL, 0);
         if (pflags >= 0) fcntl(pipefd[0], F_SETFL, pflags | O_NONBLOCK);
+        int eflags = fcntl(errfd[0], F_GETFL, 0);
+        if (eflags >= 0) fcntl(errfd[0], F_SETFL, eflags | O_NONBLOCK);
 
         char *linebuf = (char *)malloc(APPTRACE_LINE_CAP);
         size_t line_len = 0;
+        char errbuf[256] = { 0 };
+        size_t errlen = 0;
         int64_t deadline = apptrace_now_mono_ms() + 3000LL;
         bool timed_out = false;
         bool eof = false;
@@ -958,15 +1106,33 @@ void apptrace_syslog_backfill(apptrace_session_t *sess, FILE *syslog_fp) {
                 timed_out = true;
                 break;
             }
-            struct pollfd pfd = { pipefd[0], POLLIN, 0 };
+            struct pollfd pfds[2] = {
+                { pipefd[0], POLLIN, 0 },
+                { errfd[0], POLLIN, 0 },
+            };
             int wait_ms = (int)(deadline - now);
             if (wait_ms > 100) wait_ms = 100;
-            int pr = poll(&pfd, 1, wait_ms);
+            int pr = poll(pfds, 2, wait_ms);
             if (pr < 0) {
                 if (errno == EINTR) continue;
                 break;
             }
             if (pr == 0) continue;
+
+            if (pfds[1].revents & (POLLIN | POLLHUP | POLLERR)) {
+                char eb[256];
+                ssize_t ne = read(errfd[0], eb, sizeof(eb));
+                for (ssize_t k = 0; k < ne; k++) {
+                    if (eb[k] == '\n' || eb[k] == '\r') {
+                        if (errlen > 0) break;
+                        continue;
+                    }
+                    if (errlen + 1 < sizeof(errbuf)) errbuf[errlen++] = eb[k];
+                }
+                errbuf[errlen] = '\0';
+            }
+
+            if (!(pfds[0].revents & (POLLIN | POLLHUP | POLLERR))) continue;
 
             char rbuf[8192];
             for (;;) {
@@ -1014,13 +1180,43 @@ void apptrace_syslog_backfill(apptrace_session_t *sess, FILE *syslog_fp) {
             }
         }
 
+        /* Drain any remaining stderr line */
+        for (;;) {
+            char eb[256];
+            ssize_t ne = read(errfd[0], eb, sizeof(eb));
+            if (ne <= 0) break;
+            for (ssize_t k = 0; k < ne; k++) {
+                if (eb[k] == '\n' || eb[k] == '\r') {
+                    if (errlen > 0) break;
+                    continue;
+                }
+                if (errlen + 1 < sizeof(errbuf)) errbuf[errlen++] = eb[k];
+            }
+            errbuf[errlen] = '\0';
+        }
+
         free(linebuf);
         close(pipefd[0]);
+        close(errfd[0]);
         if (timed_out) {
             (void)kill(child, SIGKILL);
         }
         int st = 0;
         (void)waitpid(child, &st, 0);
+        if (!timed_out && WIFEXITED(st) && WEXITSTATUS(st) == 0) {
+            sess->syslog_available = true;
+        } else if (!sess->syslog_available && !sess->syslog_status[0]) {
+            if (errbuf[0]) {
+                snprintf(sess->syslog_status, sizeof(sess->syslog_status),
+                         "unavailable (%s)", errbuf);
+            } else if (timed_out) {
+                snprintf(sess->syslog_status, sizeof(sess->syslog_status),
+                         "unavailable (log show timed out)");
+            } else if (WIFEXITED(st)) {
+                snprintf(sess->syslog_status, sizeof(sess->syslog_status),
+                         "unavailable (log show exited %d)", WEXITSTATUS(st));
+            }
+        }
     }
 
     fflush(syslog_fp);

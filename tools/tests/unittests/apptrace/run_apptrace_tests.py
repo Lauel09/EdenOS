@@ -54,6 +54,9 @@ def main():
     bindir = Path(args.bindir).resolve()
     work = Path(args.workdir) if args.workdir else Path(tempfile.mkdtemp(prefix="apptrace-suite-"))
     work.mkdir(parents=True, exist_ok=True)
+    # Keep synthetic crash tests fast when macOS does not generate a .ips;
+    # case 17 explicitly overrides APPTRACE_IPS_WAIT_MS to test delayed/missing .ips.
+    os.environ.setdefault("APPTRACE_IPS_WAIT_MS", "300")
 
     passed = []
     failed = []
@@ -363,6 +366,269 @@ def main():
         check("stdout.log:2" in st and "stderr.log:4" in st,
               f"summary missing file:line citations:\n{st}")
 
+    # 17. Delayed .ips (> 1.5s, e.g. ~2.3s like CotEditor) is collected, and missing .ips is reported
+    def case_delayed_and_missing_ips(out: Path):
+        # Part A: delayed .ips written ~2.2s after crash (older 1.5s loop missed this)
+        fake_home = out / "home_delayed"
+        diag_dir = fake_home / "Library" / "Logs" / "DiagnosticReports"
+        diag_dir.mkdir(parents=True, exist_ok=True)
+        run_a = out / "delayed"
+
+        env_a = os.environ.copy()
+        env_a["HOME"] = str(fake_home)
+        env_a["APPTRACE_DIAG_DIR"] = str(diag_dir)
+        env_a["APPTRACE_IPS_WAIT_MS"] = "6000"
+
+        proc = subprocess.Popen(
+            [apptrace, "run", "--out", str(run_a), str(bindir / "t_abort")],
+            env=env_a,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        crashed_pid = None
+        deadline = time.monotonic() + 4.0
+        while time.monotonic() < deadline:
+            plog = run_a / "processes.jsonl"
+            if plog.is_file():
+                for ln in plog.read_text(encoding="utf-8", errors="replace").splitlines():
+                    if '"event":"exit"' in ln:
+                        try:
+                            obj = json.loads(ln)
+                            crashed_pid = int(obj["pid"])
+                        except Exception:
+                            pass
+                        break
+            if crashed_pid:
+                break
+            time.sleep(0.05)
+        check(crashed_pid is not None, "failed to observe t_abort exit in processes.jsonl")
+        # Wait 2.2s (> old 1.5s timeout) before dropping the .ips report
+        time.sleep(2.2)
+        ips_body = {
+            "pid": crashed_pid,
+            "procName": "t_abort",
+            "captureTime": "2026-12-26 14:50:49.0000 +0000",
+            "exception": {"type": "EXC_CRASH", "signal": "SIGABRT"},
+        }
+        ips_path = diag_dir / f"t_abort-2026-12-26-145049.ips"
+        ips_path.write_text(
+            json.dumps({"app_name": "t_abort", "bug_type": "309"}) + "\n" + json.dumps(ips_body) + "\n",
+            encoding="utf-8",
+        )
+        _, err_a = proc.communicate(timeout=15)
+        check(proc.returncode == 0, f"delayed ips run failed: {err_a}")
+        rj_a, st_a = load_report(run_a)
+        check(len(rj_a["crashes"]) == 1,
+              f"expected delayed .ips to be collected, got {rj_a['crashes']}\n{st_a}")
+        check(rj_a.get("missing_crash_reports") == [],
+              f"expected no missing_crash_reports, got {rj_a.get('missing_crash_reports')}")
+
+        # Part B: crashed process whose .ips never arrives -> reported clearly
+        fake_home_b = out / "home_missing"
+        diag_dir_b = fake_home_b / "Library" / "Logs" / "DiagnosticReports"
+        diag_dir_b.mkdir(parents=True, exist_ok=True)
+        run_b = out / "missing"
+        env_b = os.environ.copy()
+        env_b["HOME"] = str(fake_home_b)
+        env_b["APPTRACE_DIAG_DIR"] = str(diag_dir_b)
+        env_b["APPTRACE_IPS_WAIT_MS"] = "600"
+        r_b = run_cmd([apptrace, "run", "--out", str(run_b), str(bindir / "t_abort")], env=env_b)
+        check(r_b.returncode == 0, f"missing ips run failed: {r_b.stderr}")
+        rj_b, st_b = load_report(run_b)
+        missing = rj_b.get("missing_crash_reports", [])
+        check(len(missing) == 1, f"expected 1 missing crash report, got {missing}")
+        check("no .ips crash report" in st_b.lower() or "missing report" in st_b.lower(),
+              f"summary did not mention missing .ips report:\n{st_b}")
+
+    # 18. Idle-in-event-loop timeout (VLC spindump fixture) -> "still running", NOT "hung"
+    def case_vlc_idle_still_running(out: Path):
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "spindumps").mkdir(parents=True, exist_ok=True)
+        (out / "stdout.log").write_text("", encoding="utf-8")
+        # Include 143 unsatisfiable constraint lines (real VLC stderr pattern)
+        vlc_lines = [
+            f"2026-12-26T14:20:24.{i:03d}Z +4.{i:03d}s CoreAutoLayout: unsatisfiable constraint 0x100{i:x} (priority=1000)"
+            for i in range(143)
+        ]
+        (out / "stderr.log").write_text("\n".join(vlc_lines) + "\n", encoding="utf-8")
+        (out / "syslog.ndjson").write_text("", encoding="utf-8")
+        (out / "processes.jsonl").write_text(
+            '{"event":"start","pid":58,"ppid":56,"is_root":true,"path":"/Applications/VLC.app/Contents/MacOS/VLC","start_time":"2026-12-26T14:20:19.679Z","start_wall_ms":1798294819679}\n'
+            '{"event":"exit","pid":58,"ppid":56,"is_root":true,"path":"/Applications/VLC.app/Contents/MacOS/VLC","end_time":"2026-12-26T14:21:00.157Z","end_wall_ms":1798294860157,"has_exit_status":true,"exit_code":-1,"exit_signal":15,"signal_name":"SIGTERM"}\n',
+            encoding="utf-8",
+        )
+        # Real VLC timeout spindump main thread waiting in CFRunLoopServiceMachPort -> mach_msg_trap
+        (out / "spindumps" / "spindump-58-timeout-1.txt").write_text(
+            "Date/Time:        2026-12-26 14:20:54.000 +0000\n"
+            "Command:          VLC\n"
+            "Process:          VLC [58]\n"
+            "\n"
+            "  Thread 0x185    82 samples (1-82)    priority 46 (base 46)\n"
+            "  82  start + 24 (VLC + 16000) [0x100003e80]\n"
+            "    82  -[NSApplication run] + 188 (AppKit + 868620) [0x1055a810c]\n"
+            "      82  -[NSApplication nextEventMatchingMask:untilDate:inMode:dequeue:] + 88 (AppKit + 872288) [0x1055a8f60]\n"
+            "        82  -[NSRunLoop runMode:beforeDate:] + 104 (Foundation + 1489660) [0x1061bbafc]\n"
+            "          82  CFRunLoopRunSpecific + 276 (CoreFoundation + 139224) [0x105e15fd8]\n"
+            "            82  __CFRunLoopRun + 332 (CoreFoundation + 135616) [0x105e151c0]\n"
+            "              82  __CFRunLoopServiceMachPort + 68 (CoreFoundation + 134796) [0x105e14e8c]\n"
+            "                82  mach_msg + 184 (libsystem_kernel.dylib + 41284) [0x102e46144]\n"
+            "                  82  mach_msg_trap + 8 (libsystem_kernel.dylib + 102244) [0x102e54f64]\n",
+            encoding="utf-8",
+        )
+        (out / "meta.json").write_text(
+            json.dumps({
+                "schema_version": 1,
+                "mode": "run",
+                "deep": False,
+                "timeout_sec": 35,
+                "max_stream_bytes": 16777216,
+                "finished": True,
+                "interrupted": False,
+                "timed_out": True,
+                "exec_errno": 0,
+                "system": {"product": "macOS", "version": "26.3.1", "build": "25D2128", "commit": "test", "arch": "arm64", "uname": "Darwin"},
+                "app": {"name": "VLC", "path": "/Applications/VLC.app", "executable": "/Applications/VLC.app/Contents/MacOS/VLC", "bundle_id": "org.videolan.vlc", "short_version": "3.0.24", "bundle_version": ""},
+                "cwd": "/",
+                "start_time": "2026-12-26T14:20:19.679Z",
+                "start_wall_ms": 1798294819679,
+                "end_time": "2026-12-26T14:21:00.157Z",
+                "end_wall_ms": 1798294860157,
+            }),
+            encoding="utf-8",
+        )
+        r = run_cmd([apptrace, "summary", "--reanalyze", str(out)])
+        check(r.returncode == 0, f"summary --reanalyze failed: {r.stderr}")
+        rj, st = load_report(out)
+        check(rj["result"] == "still running",
+              f"idle VLC at timeout must be 'still running', got {rj['result']}\n{st}")
+        check(rj["first_failure"] is None,
+              f"idle VLC must not report hang_timeout as first_failure: {rj['first_failure']}")
+        check(rj["likely_cause"] is None,
+              f"idle VLC must not guess likely_cause: {rj['likely_cause']}")
+        # Item 6: 143 unsatisfiable constraint warnings counted separately, not in possible_problems
+        lw = rj.get("layout_warnings", {})
+        check(lw.get("unsatisfiable_constraints") == 143,
+              f"expected 143 unsatisfiable_constraints, got {lw}")
+        check("143" in st and "unsatisfiable constraint" in st.lower(),
+              f"summary missing separate unsatisfiable constraint count:\n{st}")
+        check(rj.get("possible_problems") == [],
+              f"unsatisfiable constraints must not pollute possible_problems: {rj.get('possible_problems')}")
+
+    # 19. Chromium FATAL + Check failed (VSCodium fixture) -> first_failure at stderr.log:20
+    def case_chromium_fatal_check_failed(out: Path):
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "stdout.log").write_text("", encoding="utf-8")
+        (out / "stderr.log").write_text(
+            "2026-12-26T17:52:31.150Z +2.984s some info line\n"
+            "2026-12-26T17:52:31.153Z +2.987s [58:1226/175231.153049:FATAL:content/browser/sandbox_parameters_mac.mm:72] Check failed: . : Input/output error (5)\n",
+            encoding="utf-8",
+        )
+        (out / "syslog.ndjson").write_text("", encoding="utf-8")
+        (out / "processes.jsonl").write_text(
+            '{"event":"start","pid":58,"ppid":56,"is_root":true,"path":"/Applications/VSCodium.app/Contents/MacOS/VSCodium","start_time":"2026-12-26T17:52:28.166Z","start_wall_ms":1798307548166}\n'
+            '{"event":"exit","pid":58,"ppid":56,"is_root":true,"path":"/Applications/VSCodium.app/Contents/MacOS/VSCodium","end_time":"2026-12-26T17:52:31.154Z","end_wall_ms":1798307551154,"has_exit_status":true,"exit_code":-1,"exit_signal":5,"signal_name":"SIGTRAP"}\n',
+            encoding="utf-8",
+        )
+        (out / "meta.json").write_text(
+            json.dumps({
+                "schema_version": 1,
+                "mode": "run",
+                "deep": False,
+                "timeout_sec": 35,
+                "max_stream_bytes": 16777216,
+                "finished": True,
+                "interrupted": False,
+                "timed_out": False,
+                "exec_errno": 0,
+                "system": {"product": "macOS", "version": "26.3.1", "build": "25D2128", "commit": "test", "arch": "arm64", "uname": "Darwin"},
+                "app": {"name": "VSCodium", "path": "/Applications/VSCodium.app", "executable": "/Applications/VSCodium.app/Contents/MacOS/VSCodium", "bundle_id": "com.vscodium", "short_version": "1.143.17232", "bundle_version": ""},
+                "cwd": "/",
+                "start_time": "2026-12-26T17:52:28.166Z",
+                "start_wall_ms": 1798307548166,
+                "end_time": "2026-12-26T17:52:31.706Z",
+                "end_wall_ms": 1798307551706,
+            }),
+            encoding="utf-8",
+        )
+        r = run_cmd([apptrace, "summary", "--reanalyze", str(out)])
+        check(r.returncode == 0, f"summary --reanalyze failed: {r.stderr}")
+        rj, st = load_report(out)
+        check(rj["result"] == "crashed", f"expected crashed, got {rj['result']}")
+        ff = rj["first_failure"]
+        check(ff is not None and ff["kind"] == "fatal_log",
+              f"expected first_failure kind=fatal_log, got {ff}\n{st}")
+        check(ff["source_file"] == "stderr.log" and ff["source_line"] == 2,
+              f"wrong source location: {ff}")
+        check("sandbox_parameters_mac.mm:72" in ff["detail"] and "Check failed" in ff["detail"],
+              f"fatal detail missing: {ff}")
+
+    # 20. Pre-crash error line (Firefox "Sandbox error:" right before [EDEN-FATAL] SIGSEGV)
+    def case_pre_crash_error(out: Path):
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "stdout.log").write_text("", encoding="utf-8")
+        (out / "stderr.log").write_text(
+            "2026-12-26T14:03:49.857Z +3.512s Sandbox error: \n"
+            "2026-12-26T14:03:49.857Z +3.512s [EDEN-FATAL] signal=SIGSEGV(11) addr=0x0\n",
+            encoding="utf-8",
+        )
+        (out / "syslog.ndjson").write_text("", encoding="utf-8")
+        (out / "processes.jsonl").write_text(
+            '{"event":"start","pid":60,"ppid":58,"is_root":true,"path":"/Applications/Firefox.app/Contents/MacOS/firefox","start_time":"2026-12-26T14:03:46.345Z","start_wall_ms":1798293826345}\n'
+            '{"event":"exit","pid":60,"ppid":58,"is_root":true,"path":"/Applications/Firefox.app/Contents/MacOS/firefox","end_time":"2026-12-26T14:03:49.900Z","end_wall_ms":1798293829900,"has_exit_status":true,"exit_code":-1,"exit_signal":11,"signal_name":"SIGSEGV"}\n',
+            encoding="utf-8",
+        )
+        (out / "meta.json").write_text(
+            json.dumps({
+                "schema_version": 1,
+                "mode": "run",
+                "deep": False,
+                "timeout_sec": 35,
+                "max_stream_bytes": 16777216,
+                "finished": True,
+                "interrupted": False,
+                "timed_out": False,
+                "exec_errno": 0,
+                "system": {"product": "macOS", "version": "26.3.1", "build": "25D2128", "commit": "test", "arch": "arm64", "uname": "Darwin"},
+                "app": {"name": "Firefox", "path": "/Applications/Firefox.app", "executable": "/Applications/Firefox.app/Contents/MacOS/firefox", "bundle_id": "org.mozilla.firefox", "short_version": "162.0.1", "bundle_version": ""},
+                "cwd": "/",
+                "start_time": "2026-12-26T14:03:46.345Z",
+                "start_wall_ms": 1798293826345,
+                "end_time": "2026-12-26T14:03:50.000Z",
+                "end_wall_ms": 1798293830000,
+            }),
+            encoding="utf-8",
+        )
+        r = run_cmd([apptrace, "summary", "--reanalyze", str(out)])
+        check(r.returncode == 0, f"summary --reanalyze failed: {r.stderr}")
+        rj, st = load_report(out)
+        check(rj["result"] == "crashed", f"expected crashed, got {rj['result']}")
+        ff = rj["first_failure"]
+        check(ff is not None and ff["kind"] == "pre_crash_error",
+              f"expected first_failure kind=pre_crash_error, got {ff}\n{st}")
+        check(ff["source_file"] == "stderr.log" and ff["source_line"] == 1,
+              f"wrong source location: {ff}")
+        check("Sandbox error:" in ff["detail"], f"Sandbox error missing: {ff}")
+
+    # 21. Empty syslog.ndjson clearly states why (logd unavailable vs reachable with 0 entries)
+    def case_syslog_status_reporting(out: Path):
+        out.mkdir(parents=True, exist_ok=True)
+        # Fake /usr/bin/log that fails to connect to logd
+        fake_log = out / "fake_log_fail.sh"
+        fake_log.write_text("#!/bin/sh\necho 'log stream: cannot connect to logd' >&2\nexit 1\n", encoding="utf-8")
+        fake_log.chmod(0o755)
+        run_fail = out / "run_fail"
+        env = os.environ.copy()
+        env["APPTRACE_LOG_BIN"] = str(fake_log)
+        r = run_cmd([apptrace, "run", "--out", str(run_fail), str(bindir / "t_normal_exit")], env=env)
+        check(r.returncode == 0, f"run with failing log binary failed: {r.stderr}")
+        rj, st = load_report(run_fail)
+        sstat = rj["streams"].get("syslog_status", "")
+        check("cannot connect to logd" in sstat.lower() or "unavailable" in sstat.lower(),
+              f"expected syslog_status to explain logd failure, got {sstat!r}\n{st}")
+        check("cannot connect to logd" in st.lower() or "unavailable" in st.lower(),
+              f"summary did not explain why syslog.ndjson is empty:\n{st}")
+
     run_case("01_normal_exit", case_normal_exit)
     run_case("02_error_exit", case_error_exit)
     run_case("03_abort", case_abort)
@@ -379,6 +645,11 @@ def main():
     run_case("14_attach_and_export", case_attach_and_export)
     run_case("15_deep_dyld", case_deep_flag)
     run_case("16_possible_problems_exit0", case_possible_problems_exit0)
+    run_case("17_delayed_and_missing_ips", case_delayed_and_missing_ips)
+    run_case("18_vlc_idle_still_running", case_vlc_idle_still_running)
+    run_case("19_chromium_fatal_check_failed", case_chromium_fatal_check_failed)
+    run_case("20_pre_crash_error", case_pre_crash_error)
+    run_case("21_syslog_status_reporting", case_syslog_status_reporting)
 
     print(f"\nSUMMARY: {len(passed)} passed, {len(failed)} failed (workdir: {work})")
     if failed:
