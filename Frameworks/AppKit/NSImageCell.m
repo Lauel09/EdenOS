@@ -14,6 +14,83 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <ApplicationServices/ApplicationServices.h>
 #import <AppKit/NSGraphicsContext.h>
 #import <Foundation/NSKeyedArchiver.h>
+#import <AppKit/NSBitmapImageRep.h>
+#import <objc/runtime.h>
+
+
+static const char kEdenImageAlignmentRectKey = 0;
+
+@implementation NSImage (EdenMissingImageMethods)
+
++(NSArray *)imageTypes {
+   return [NSArray arrayWithObjects:
+      @"public.png", @"public.jpeg", @"public.tiff", @"com.compuserve.gif",
+      @"com.adobe.pdf", @"public.svg-image", @"public.heic", @"public.avif",
+      @"org.webmproject.webp", @"com.apple.icns", @"com.microsoft.bmp",
+      @"public.pbm", nil];
+}
+
+-(NSRect)alignmentRect {
+   NSValue *value = objc_getAssociatedObject(self, &kEdenImageAlignmentRectKey);
+   if (value != nil)
+      return [value rectValue];
+   return NSMakeRect(0.0, 0.0, [self size].width, [self size].height);
+}
+
+-(void)setAlignmentRect:(NSRect)rect {
+   objc_setAssociatedObject(self, &kEdenImageAlignmentRectKey,
+      [NSValue valueWithRect:rect], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+-(NSImageRep *)bestRepresentationForRect:(NSRect)rect context:(NSGraphicsContext *)context hints:(NSDictionary *)hints {
+   NSArray *reps = [self representations];
+   NSUInteger count = [reps count];
+   if (count == 0)
+      return nil;
+   if (NSIsEmptyRect(rect))
+      rect = NSMakeRect(0.0, 0.0, [self size].width, [self size].height);
+   NSImageRep *best = nil;
+   CGFloat bestDistance = CGFLOAT_MAX;
+   for (NSUInteger i = 0; i < count; i++) {
+      NSImageRep *rep = [reps objectAtIndex:i];
+      NSSize repPixels = NSMakeSize((CGFloat)[rep pixelsWide], (CGFloat)[rep pixelsHigh]);
+      if (repPixels.width <= 0.0 || repPixels.height <= 0.0)
+         repPixels = [rep size];
+      CGFloat distance = fabs(repPixels.width - rect.size.width) + fabs(repPixels.height - rect.size.height);
+      if (best == nil || distance < bestDistance) {
+         best = rep;
+         bestDistance = distance;
+      }
+   }
+   return best;
+}
+
+-(CGImageRef)CGImageForProposedRect:(NSRect *)proposedDestRect context:(NSGraphicsContext *)context hints:(NSDictionary *)hints {
+   NSRect proposed = proposedDestRect != NULL ? *proposedDestRect : NSZeroRect;
+   NSImageRep *rep = [self bestRepresentationForRect:proposed context:context hints:hints];
+   if ([rep isKindOfClass:[NSBitmapImageRep class]]) {
+      CGImageRef image = [(NSBitmapImageRep *)rep CGImage];
+      return image != NULL ? CGImageRetain(image) : NULL;
+   }
+   return NULL;
+}
+
+-(void)drawInRect:(NSRect)rect fromRect:(NSRect)source operation:(NSCompositingOperation)operation fraction:(CGFloat)fraction respectFlipped:(BOOL)respectFlipped hints:(NSDictionary *)hints {
+   [self drawInRect:rect fromRect:source operation:operation fraction:fraction];
+}
+
+-(void)lockFocusFlipped:(BOOL)flipped {
+   BOOL previous = _isFlipped;
+   _isFlipped = flipped;
+   [self lockFocus];
+   _isFlipped = previous;
+}
+
++(NSImage *)imageWithSystemSymbolName:(NSString *)symbolName variableValue:(CGFloat)value accessibilityDescription:(NSString *)description {
+   return [self imageWithSystemSymbolName:symbolName accessibilityDescription:description];
+}
+
+@end
 
 @implementation NSImageCell
 
