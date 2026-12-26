@@ -1847,6 +1847,9 @@ bool EdenXHCIPort::controlTransfer(UInt32 slotId, const USBSetupPacket &setup,
         ok = waitTransferEvent(slotId, 1, &cc, timeoutMs, &eventTRB, &evStatus, &aborted);
         if (!ok)
             break;
+        if (eventTRB != setupTRBPhys && eventTRB != statusTRBPhys &&
+            (!dataTRBPhys || eventTRB != dataTRBPhys))
+            continue;
         if (dataTRBPhys && eventTRB == dataTRBPhys && cc == TRB_CC_SHORT_PACKET) {
             sawDataShort = true;
             dataShortRes = evStatus & 0xFFFFFFU;
@@ -2337,14 +2340,26 @@ IOReturn EdenXHCIPort::interruptTransfer(UInt32 slotId, UInt8 epNum,
         ok = waitTransferEvent(slotId, dci, &cc, timeoutMs, &eventTRB, &evStatus, &aborted);
         if (!ok)
             break;
-        if (cc == TRB_CC_SHORT_PACKET && !sawShort) {
+        /* Ignore stale Transfer Events from an older TD (such as the trailing
+         * second event on the last TRB of a previous chained TD). */
+        bool matchesCurrentTD = (eventTRB == intr.tdLastTrbPhys);
+        for (UInt32 i = 0; !matchesCurrentTD && i < intr.tdTrbCount; i++) {
+            if (intr.tdTrbs[i].phys == eventTRB)
+                matchesCurrentTD = true;
+        }
+        if (!matchesCurrentTD)
+            continue;
+        if (cc == TRB_CC_SHORT_PACKET) {
             sawShort = true;
             shortTRB = eventTRB;
             shortRes = evStatus & 0xFFFFFFU;
+            /* Complete immediately on a Short Packet event on any TRB of the
+             * current TD (QEMU hcd-xhci.c xhci_xfer_report sends one event). */
+            break;
         }
         if (eventTRB == intr.tdLastTrbPhys)
             break;
-        if (cc != TRB_CC_SUCCESS && cc != TRB_CC_SHORT_PACKET)
+        if (cc != TRB_CC_SUCCESS)
             break;
     }
     if (!ok) {
@@ -2518,14 +2533,26 @@ bool EdenXHCIPort::bulkTransfer(UInt32 slotId, UInt8 epNum, bool in,
         ok = waitTransferEvent(slotId, dci, &cc, timeoutMs, &eventTRB, &evStatus, &aborted);
         if (!ok)
             break;
-        if (cc == TRB_CC_SHORT_PACKET && !sawShort) {
+        /* Ignore stale Transfer Events from an older TD (such as the trailing
+         * second event on the last TRB of a previous chained TD). */
+        bool matchesCurrentTD = (eventTRB == lastTRBPhys);
+        for (UInt32 i = 0; !matchesCurrentTD && i < trbCount; i++) {
+            if (trbs[i].phys == eventTRB)
+                matchesCurrentTD = true;
+        }
+        if (!matchesCurrentTD)
+            continue;
+        if (cc == TRB_CC_SHORT_PACKET) {
             sawShort = true;
             shortTRB = eventTRB;
             shortRes = evStatus & 0xFFFFFFU;
+            /* Complete immediately on a Short Packet event on any TRB of the
+             * current TD (QEMU hcd-xhci.c xhci_xfer_report sends one event). */
+            break;
         }
         if (eventTRB == lastTRBPhys)
             break;
-        if (cc != TRB_CC_SUCCESS && cc != TRB_CC_SHORT_PACKET)
+        if (cc != TRB_CC_SUCCESS)
             break;
     }
     if (!ok) {
