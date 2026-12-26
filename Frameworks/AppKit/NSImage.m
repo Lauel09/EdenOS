@@ -1182,32 +1182,41 @@ static void _edenPopulateSymbolReps(NSImage *image,
 
 -(NSData *)TIFFRepresentationUsingCompression:(NSTIFFCompression)compression factor:(float)factor {
    NSMutableArray *bitmaps=[NSMutableArray array];
+   NSArray        *reps=[NSArray arrayWithArray:_representations];
+   BOOL            hasUncached=([self _bestUncachedRepresentationForDevice:nil]!=nil);
 
-        for(NSImageRep *check in _representations){
+        for(NSImageRep *check in reps){
                 if([check isKindOfClass:[NSBitmapImageRep class]]) {
                         [bitmaps addObject:check];
                 } else if([check isKindOfClass:[NSCachedImageRep class]]) {
-                        // We don't use the general case else we get flipped results for flipped images since lockFocusOnRepresentation is flipping and the Cache content
-                        // is already flipped
+                        if(hasUncached)
+                                continue;
+                        // Focus directly on the cached rep instead of [self lockFocus]
+                        // so _representations is neither mutated nor cleared.
                         NSRect r = { .origin = NSZeroPoint, .size = check.size };
-                        [self lockFocus];
+                        [self lockFocusOnRepresentation:check];
                         NSBitmapImageRep *image = [[NSBitmapImageRep alloc] initWithFocusedViewRect: r];
                         [self unlockFocus];
 
-                        [bitmaps addObject:image];
-                        [image release];
+                        if(image!=nil){
+                                [bitmaps addObject:image];
+                                [image release];
+                        }
                 } else {
                         NSSize size=[check size];
+                        if(size.width<=0 || size.height<=0)
+                                size=[self size];
+                        if(size.width<=0 || size.height<=0)
+                                continue;
                         NSBitmapImageRep *image=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:size.width pixelsHigh:size.height bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:32];
 
                         [self lockFocusOnRepresentation:image];
-     // we should probably use -draw here but not all reps implement it, or not?
-                        [check draw];
+                        [check drawInRect:NSMakeRect(0,0,size.width,size.height)];
                         [self unlockFocus];
 
                         [bitmaps addObject:image];
                         [image release];
-    }
+                }
 
    }
 
@@ -1242,6 +1251,14 @@ static void _edenPopulateSymbolReps(NSImage *image,
       //   [uncached drawAtPoint:rect.origin];
 
       [self unlockFocus];
+      if (uncached != nil) {
+         // Match macOS: lockFocus replaces uncached reps with the cached snapshot
+         // so subsequent drawInRect: renders the lockFocus drawing instead of stale reps.
+         [representation retain];
+         [_representations removeAllObjects];
+         [_representations addObject:representation];
+         [representation release];
+      }
       _cacheIsValid=YES;
    }
 
@@ -1498,12 +1515,17 @@ static void _edenPopulateSymbolReps(NSImage *image,
    CGContextRef       context;
         NSRect fullRect = { .origin = NSZeroPoint, .size = self.size };
         BOOL drawFullImage = (NSIsEmptyRect(source) || NSEqualRects(source, fullRect));
-        BOOL canCache = drawFullImage && !_isFlipped;
+        BOOL isVectorRep = ([any isKindOfClass:[NSPDFImageRep class]] ||
+                            [any isKindOfClass:[NSEPSImageRep class]] ||
+                            [any isKindOfClass:[NSCustomImageRep class]]);
+        BOOL canCache = drawFullImage && !_isFlipped && !isVectorRep;
 
-        if (canCache) {
-                // If we're drawing the full image unflipped then we can just draw from a cached rep or a bitmap rep (assuming we have one)
+        if (drawFullImage) {
+                // An NSCachedImageRep from lockFocus already reflects _isFlipped;
+                // uncached bitmap and vector reps can be drawn directly when unflipped,
+                // preserving resolution-independent rendering at arbitrary scale factors.
                 if([any isKindOfClass:[NSCachedImageRep class]] ||
-                   [any isKindOfClass:[NSBitmapImageRep class]]) {
+                   (!_isFlipped && ([any isKindOfClass:[NSBitmapImageRep class]] || isVectorRep))) {
                         cachedRep=any;
                 }
         }
@@ -1526,11 +1548,8 @@ static void _edenPopulateSymbolReps(NSImage *image,
                         // move to the origin of the source rect - remember we've locked focus so we've got a fresh CTM to work with
                         CGContextTranslateCTM(context,-source.origin.x,-source.origin.y);
                 }
-                if (_isFlipped) {
-                        // Flip the CTM so the image is drawn the right way up in the cache
-                        CGContextTranslateCTM(context, 0, uncachedSize.height);
-                        CGContextScaleCTM(context, 1, -1);
-                }
+                // lockFocusOnRepresentation: already flipped the CTM when _isFlipped is YES;
+                // do not flip a second time here.
                 // Draw into the new cache rep
                 [self drawRepresentation:uncached inRect:NSMakeRect(0,0,uncachedSize.width,uncachedSize.height)];
 
@@ -1568,7 +1587,17 @@ static void _edenPopulateSymbolReps(NSImage *image,
         }
         [[NSGraphicsContext currentContext] setCompositingOperation:operation];
 
+        BOOL useTransparencyLayer = (isVectorRep && cachedRep == any &&
+                                     (fraction != 1.0 || operation != NSCompositeSourceOver));
+        if (useTransparencyLayer) {
+                CGContextBeginTransparencyLayerWithRect(context, rect, NULL);
+        }
+
         [self drawRepresentation: cachedRep inRect:rect];
+
+        if (useTransparencyLayer) {
+                CGContextEndTransparencyLayer(context);
+        }
 
         CGContextRestoreGState(context);
 
