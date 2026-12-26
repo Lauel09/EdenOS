@@ -419,3 +419,25 @@ tier0 | UNIT-SKYLIGHT-WIN-INFO-OWNER | host | sh tools/fleet/verify-code.sh --as
 tier0 | UNIT-COREWLAN-IPC-TIMEOUT | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/corewlan/corewlan_ipc_timeout_test.c -- -IFrameworks/CoreWLAN -std=c11 -lpthread
 tier1 | SKYLIGHT-input-grab-rect-live | arm64 | sh tools/tests/HB-SKYLIGHT-input-grab-rect-live-gate.sh --arch {ARCH}
 tier0 | UNIT-SYSTEMUISERVER | host | sh tools/tests/unittests/systemuiserver/sui_unit_gate.sh
+
+# --- Framework fixes for reference applications (shared single-boot runner) ---
+tier0 | FND-foundation-bootstrap | host | sh tools/tests/HB-FND-foundation-bootstrap-gate.sh --host-only
+tier1 | APPKIT-nscolor-control-tint | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-nscolor-control-tint
+tier1 | APPKIT-nscell-sendaction | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-nscell-sendaction
+tier1 | APPKIT-nssegmentedcontrol | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-nssegmentedcontrol
+tier1 | APPKIT-autolayout-weak-items | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-autolayout-weak-items
+tier1 | APPKIT-swift-reexport-symbols | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-swift-reexport-symbols
+tier1 | APPKIT-modern-additions | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-modern-additions
+tier1 | APPKIT-nsworkspace-filetype-icon | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-nsworkspace-filetype-icon
+tier1 | APPKIT-nsscreen-refresh-interval | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-nsscreen-refresh-interval
+tier1 | APPKIT-nsimage-capinsets | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-nsimage-capinsets
+tier1 | APPKIT-nsresponder-gesture | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-nsresponder-gesture
+tier1 | APPKIT-nsview-touch-types | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-nsview-touch-types
+tier1 | APPKIT-x8664-link | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-x8664-link
+tier1 | FND-nsprocessinfo | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} FND-nsprocessinfo
+tier1 | FND-nsoperationqueue-qos | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} FND-nsoperationqueue-qos
+tier1 | FND-nsprocessinfo-argv | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} FND-nsprocessinfo-argv
+tier1 | FND-symbol-parity | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} FND-symbol-parity
+tier1 | FND-nsfilemanager-ubiquity | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} FND-nsfilemanager-ubiquity
+tier1 | CF-cfurl-bridge | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} CF-cfurl-bridge
+tier1 | CORESERVICES-nsuseractivity-reexport | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} CORESERVICES-nsuseractivity-reexport
