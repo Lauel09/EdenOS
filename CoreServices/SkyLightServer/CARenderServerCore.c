@@ -3028,7 +3028,13 @@ static void composite_single_rect_locked(uint8_t *base, size_t bpr, struct ca_cl
     exposed[0] = (ca_dirty_rect_t){dirty.x0, dirty.y0, dirty.x1, dirty.y1};
     size_t occ_idx = 0;
     int has_occ = 0;
-    for (size_t rev = nwins; rev > 0; rev--) {
+    /* Opt-in backdrop blur samples a padded ROI around a blurred window.  An
+     * opaque window above that blurred window can overlap the ROI outside the
+     * blurred window frame; conservative occlusion culling would skip drawing
+     * the lower background/source there before compositing the blurred window,
+     * feeding stale pixels into the blur.  Disable the shortcut while blur is
+     * enabled so the backdrop source remains exact. */
+    for (size_t rev = nwins; rev > 0 && !sl_backdrop_blur_is_enabled(); rev--) {
         size_t i = rev - 1;
         if (wins[i].menubar_extra || wins[i].surface == NULL)
             continue;
@@ -3254,6 +3260,42 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq, uint32_t *out_cr
                 }
                 if (c.x0 < c.x1 && c.y0 < c.y1)
                     clips[nclips++] = c;
+            }
+        }
+        /* A backdrop-blurred window samples a padded ROI around its frame, and
+         * its filtered result depends on the full padded ROI, not just the
+         * damaged sub-rect.  Expand each dirty clip that touches a blurred
+         * window so the software compositor redraws clean lower-layer
+         * background across the whole ROI instead of sampling stale pixels
+         * left by windows above it (outside the clip) from earlier frames.
+         * Repeat expansion to a fixed point: expanding for one blurred window
+         * can pull in another blurred window already checked in the pass. */
+        if (nclips > 0 && sl_backdrop_blur_is_enabled()) {
+            int32_t tb_h = ca_scaled_titlebar_h(g_disp.backing_scale);
+            ca_blur_clip_target_t targets[64];
+            size_t ntargets = 0;
+            for (size_t wi = 0; wi < nwins && ntargets < 64; wi++) {
+                const ca_window_snapshot_t *w = &wins[wi];
+                if (w->menubar_extra || w->w <= 0 || w->h <= 0 ||
+                    w->backdrop_material <= SL_BACKDROP_MATERIAL_NONE ||
+                    w->backdrop_material > SL_BACKDROP_MATERIAL_FULLSCREEN_UI)
+                    continue;
+                int32_t fx = w->x;
+                int32_t fy = w->titled ? (w->y - tb_h) : w->y;
+                int32_t fw = w->w;
+                int32_t fh = w->titled ? (w->h + tb_h) : w->h;
+                float blur_r = sl_backdrop_resolve_blur_radius(
+                    w->backdrop_material, w->backdrop_blur_radius, g_disp.backing_scale);
+                int32_t pad = sl_backdrop_blur_pad(blur_r);
+                targets[ntargets].frame = (ca_dirty_rect_t){fx, fy, fx + fw, fy + fh};
+                targets[ntargets].roi =
+                    (ca_dirty_rect_t){fx - pad, fy - pad, fx + fw + pad, fy + fh + pad};
+                ntargets++;
+            }
+            for (int i = 0; i < nclips; i++) {
+                ca_dirty_rect_t c = {clips[i].x0, clips[i].y0, clips[i].x1, clips[i].y1};
+                (void)ca_blur_clip_expand(&c, targets, ntargets, CA_BLUR_CLIP_MAX_PASSES);
+                clips[i] = clip_intersect(full, (struct ca_clip){c.x0, c.y0, c.x1, c.y1});
             }
         }
         if (nclips > 0) {

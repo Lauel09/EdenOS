@@ -7,6 +7,9 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#ifndef EDEN_APPKIT_NSVIEW_H
+#define EDEN_APPKIT_NSVIEW_H
+
 // Reviewed for API completeness against 10.6.
 
 #import <AppKit/NSResponder.h>
@@ -62,6 +65,20 @@ enum {
     NSViewLayerContentsRedrawBeforeViewResize
 };
 typedef NSInteger NSViewLayerContentsRedrawPolicy;
+
+typedef NS_ENUM(NSInteger, NSTouchType) {
+    NSTouchTypeDirect = 0,
+    NSTouchTypeIndirect = 1
+};
+
+typedef NS_OPTIONS(NSUInteger, NSTouchTypeMask) {
+    NSTouchTypeMaskDirect = (1UL << NSTouchTypeDirect),
+    NSTouchTypeMaskIndirect = (1UL << NSTouchTypeIndirect)
+};
+
+static inline NSTouchTypeMask NSTouchTypeMaskFromType(NSTouchType type) {
+    return (1UL << type);
+}
 
 APPKIT_EXPORT NSString *const NSViewFrameDidChangeNotification;
 APPKIT_EXPORT NSString *const NSViewBoundsDidChangeNotification;
@@ -229,6 +246,7 @@ APPKIT_EXPORT NSString *const NSTextInputContextKeyboardSelectionDidChangeNotifi
 - (void)setAcceptsTouchEvents:(BOOL)accepts;
 - (BOOL)wantsRestingTouches;
 - (void)setWantsRestingTouches:(BOOL)wants;
+@property NSTouchTypeMask allowedTouchTypes;
 
 - (BOOL)performKeyEquivalent:(NSEvent *)event;
 - (BOOL)performMnemonic:(NSString *)string;
@@ -412,3 +430,5 @@ APPKIT_EXPORT NSString *const NSTextInputContextKeyboardSelectionDidChangeNotifi
 @interface NSObject (NSView_toolTipOwner)
 - (NSString *)view:(NSView *)view stringForToolTip:(NSToolTipTag)tag point:(NSPoint)point userData:(void *)data;
 @end
+
+#endif /* EDEN_APPKIT_NSVIEW_H */

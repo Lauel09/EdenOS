@@ -17,6 +17,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSPlatform_win32.h>
 #endif
 #import <objc/runtime.h>
+#import <Foundation/NSLock.h>
+#import <Foundation/NSException.h>
+#include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 #include <sys/sysctl.h>
 #include <sys/time.h>
@@ -25,7 +29,66 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import "NSDarwinString.h"
 #import "NSString_cString.h"
 
-@implementation NSProcessInfo
+@class _NSProcessInfoActivityToken;
+
+@interface NSProcessInfo (EdenActivityPrivate)
+- (void)_endActivityToken:(_NSProcessInfoActivityToken *)token;
+@end
+
+@interface _NSProcessInfoActivityToken : NSObject {
+  @public
+    NSProcessInfo *_owner;
+    NSActivityOptions _options;
+    NSString *_reason;
+    BOOL _ended;
+}
+- (instancetype)initWithOwner:(NSProcessInfo *)owner
+                      options:(NSActivityOptions)options
+                       reason:(NSString *)reason;
+@end
+
+@implementation _NSProcessInfoActivityToken
+
+- (instancetype)initWithOwner:(NSProcessInfo *)owner
+                      options:(NSActivityOptions)options
+                       reason:(NSString *)reason {
+    self = [super init];
+    if (self != nil) {
+        _owner = owner;
+        _options = options;
+        _reason = [reason copy];
+        _ended = NO;
+    }
+    return self;
+}
+
+- (void)dealloc {
+    if (!_ended && _owner != nil) {
+        [_owner _endActivityToken:self];
+    }
+    [_reason release];
+    _reason = nil;
+    [super dealloc];
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<%@: %p options=0x%llx reason=%@>",
+                                      NSStringFromClass([self class]),
+                                      (void *)self,
+                                      (unsigned long long)_options,
+                                      _reason != nil ? _reason : @""];
+}
+
+@end
+
+@implementation NSProcessInfo {
+    NSInteger _suddenTerminationDisableCount;
+    NSInteger _automaticTerminationDisableCount;
+    BOOL _automaticTerminationSupportEnabled;
+    void **_activeActivities;
+    NSUInteger _activeActivityCount;
+    NSUInteger _activeActivityCapacity;
+}
 
 int                 NSProcessInfoArgc=0;
 const char * const *NSProcessInfoArgv=NULL;
@@ -52,6 +115,12 @@ const char * const *NSProcessInfoArgv=NULL;
    _processName=nil;
    _counter=0;
    _counterLock=[NSLock new];
+   _suddenTerminationDisableCount=1;
+   _automaticTerminationDisableCount=0;
+   _automaticTerminationSupportEnabled=NO;
+   _activeActivities=NULL;
+   _activeActivityCount=0;
+   _activeActivityCapacity=0;
    return self;
 }
 
@@ -255,13 +324,198 @@ const char * const *NSProcessInfoArgv=NULL;
      [self processIdentifier],0,0,[self incrementCounter]);
 }
 
+-(void)_registerActivityLocked:(_NSProcessInfoActivityToken *)token {
+   if(_activeActivityCount>=_activeActivityCapacity){
+      NSUInteger newCap=_activeActivityCapacity==0 ? 8 : _activeActivityCapacity*2;
+      void **newBuf=(void **)realloc(_activeActivities,newCap*sizeof(void *));
+      if(newBuf==NULL)
+         return;
+      _activeActivities=newBuf;
+      _activeActivityCapacity=newCap;
+   }
+   _activeActivities[_activeActivityCount++]=(void *)token;
+}
+
+-(void)_unregisterActivityLocked:(_NSProcessInfoActivityToken *)token {
+   for(NSUInteger i=0;i<_activeActivityCount;i++){
+      if(_activeActivities[i]==(void *)token){
+         _activeActivities[i]=_activeActivities[_activeActivityCount-1];
+         _activeActivityCount--;
+         return;
+      }
+   }
+}
+
+-(void)_endActivityToken:(_NSProcessInfoActivityToken *)token {
+   if(token==nil)
+      return;
+   [_counterLock lock];
+   if(!token->_ended){
+      token->_ended=YES;
+      [self _unregisterActivityLocked:token];
+      if((token->_options & NSActivitySuddenTerminationDisabled)!=0 &&
+         _suddenTerminationDisableCount>0){
+         _suddenTerminationDisableCount--;
+      }
+      if((token->_options & NSActivityAutomaticTerminationDisabled)!=0 &&
+         _automaticTerminationDisableCount>0){
+         _automaticTerminationDisableCount--;
+      }
+   }
+   [_counterLock unlock];
+}
+
+-(id<NSObject>)beginActivityWithOptions:(NSActivityOptions)options reason:(NSString *)reason {
+   _NSProcessInfoActivityToken *token=[[_NSProcessInfoActivityToken alloc]
+       initWithOwner:self options:options reason:reason];
+   if(token==nil)
+      return nil;
+
+   [_counterLock lock];
+   [self _registerActivityLocked:token];
+   if((options & NSActivitySuddenTerminationDisabled)!=0)
+      _suddenTerminationDisableCount++;
+   if((options & NSActivityAutomaticTerminationDisabled)!=0)
+      _automaticTerminationDisableCount++;
+   [_counterLock unlock];
+
+   return [token autorelease];
+}
+
+-(void)endActivity:(id<NSObject>)activity {
+   if(activity==nil)
+      return;
+   if(![activity isKindOfClass:[_NSProcessInfoActivityToken class]])
+      return;
+   [self _endActivityToken:(_NSProcessInfoActivityToken *)activity];
+}
+
+-(void)performActivityWithOptions:(NSActivityOptions)options
+                           reason:(NSString *)reason
+                       usingBlock:(void (^)(void))block {
+   if(reason==nil || [reason length]==0){
+      [NSException raise:NSInvalidArgumentException
+                  format:@"Cannot begin activity without reason string or empty reason string"];
+   }
+   id<NSObject> token=[[self beginActivityWithOptions:options reason:reason] retain];
+   @try {
+      if(block!=NULL)
+         block();
+   } @finally {
+      [self endActivity:token];
+      [token release];
+   }
+}
+
+-(NSProcessInfoThermalState)thermalState {
+   return NSProcessInfoThermalStateNominal;
+}
+
+-(BOOL)isLowPowerModeEnabled {
+   return NO;
+}
+
+-(void)disableSuddenTermination {
+   [_counterLock lock];
+   _suddenTerminationDisableCount++;
+   [_counterLock unlock];
+}
+
+-(void)enableSuddenTermination {
+   [_counterLock lock];
+   if(_suddenTerminationDisableCount>0)
+      _suddenTerminationDisableCount--;
+   [_counterLock unlock];
+}
+
+-(void)disableAutomaticTermination:(NSString *)reason {
+   (void)reason;
+   [_counterLock lock];
+   _automaticTerminationDisableCount++;
+   [_counterLock unlock];
+}
+
+-(void)enableAutomaticTermination:(NSString *)reason {
+   (void)reason;
+   [_counterLock lock];
+   if(_automaticTerminationDisableCount>0)
+      _automaticTerminationDisableCount--;
+   [_counterLock unlock];
+}
+
+-(BOOL)automaticTerminationSupportEnabled {
+   /* macOS returns NO for this readback in a non-NSApplication process. */
+   return NO;
+}
+
+-(void)setAutomaticTerminationSupportEnabled:(BOOL)flag {
+   (void)flag;
+}
+
+-(void)dealloc {
+   [_counterLock lock];
+   free(_activeActivities);
+   _activeActivities=NULL;
+   _activeActivityCount=0;
+   _activeActivityCapacity=0;
+   [_counterLock unlock];
+   [_environment release];
+   [_arguments release];
+   [_hostName release];
+   [_processName release];
+   [_counterLock release];
+   [super dealloc];
+}
+
 @end
 
 int __NSConstantStringClassReference[24];
 
+static char **_NSProcessInfoArgvStorage = NULL;
+static int    _NSProcessInfoArgcStorage = 0;
+
+static void _NSSnapshotProcessArgv(int argc, const char *argv[]) {
+   char **oldStorage = _NSProcessInfoArgvStorage;
+   int    oldCount = _NSProcessInfoArgcStorage;
+   char **newStorage = NULL;
+   int    count = 0;
+
+   if (argv != NULL && argc > 0) {
+      while (count < argc && argv[count] != NULL) {
+         count++;
+      }
+      if (count > 0) {
+         newStorage = (char **)calloc((size_t)count + 1, sizeof(char *));
+         if (newStorage != NULL) {
+            for (int i = 0; i < count; i++) {
+               newStorage[i] = strdup(argv[i]);
+               if (newStorage[i] == NULL) {
+                  count = i;
+                  break;
+               }
+            }
+            newStorage[count] = NULL;
+         } else {
+            count = 0;
+         }
+      }
+   }
+
+   _NSProcessInfoArgvStorage = newStorage;
+   _NSProcessInfoArgcStorage = count;
+   NSProcessInfoArgc = count;
+   NSProcessInfoArgv = (const char *const *)newStorage;
+
+   if (oldStorage != NULL) {
+      for (int i = 0; i < oldCount; i++) {
+         free(oldStorage[i]);
+      }
+      free(oldStorage);
+   }
+}
+
 FOUNDATION_EXPORT void __NSInitializeProcess(int argc,const char *argv[]) {
-   NSProcessInfoArgc=argc;
-   NSProcessInfoArgv=argv;
+   _NSSnapshotProcessArgv(argc, argv);
 #if !defined(APPLE_RUNTIME_4)
     OBJCInitializeProcess();
 #endif
