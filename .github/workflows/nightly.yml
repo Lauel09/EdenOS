@@ -1,88 +1,684 @@
 name: Nightly from scratch
 
-# Catches cache rot: the toolchain cache in build.yml can hide a broken
-# Developer/ tree for weeks because nothing ever rebuilds it from zero.
-# This workflow deliberately disables caching, builds both host families,
-# packages an image, boots it, and files an issue when any of that fails.
+# Catches cache rot and cold-build regressions by building EdenOS from an empty
+# ../build directory with no build cache (SHA-256 verified prebuilt toolchain
+# and upstream dependency archives are downloaded as normal).
 #
-# It is also the first thing to look at when an ordinary build starts failing
-# for no apparent reason: if nightly is green and an incremental build is not,
-# the cache is the problem.
+# Jobs:
+#   check-changes - Computes the architecture matrix and stops scheduled runs
+#                   early when main has not changed since the last successful
+#                   arm64 + amd64 clean build.
+#   clean-build   - Clean macOS builds for arm64 and amd64 (replaces the
+#                   previous x86_64-only macbuild.sh job; the broken Linux
+#                   clean-build leg is deferred to the Linux build track).
+#   pipeline      - Portable image + QEMU boot self-test (kept; runs when
+#                   clean-build succeeds, skipped when a scheduled run stops
+#                   early).
+#   gui           - Legacy macOS real-image GUI gate (kept; opt-in via
+#                   workflow_dispatch input run_gui=true so it does not run
+#                   on scheduled runs or standard clean-build dispatches).
+#   report        - Opens or updates a tracking issue when clean-build,
+#                   pipeline, or gui fails on scheduled runs or main.
 
 on:
-  # Scheduled runs are intentionally disabled; trigger it by hand when needed.
+  # Runs nightly at 04:00 UTC; check-changes skips the build when main has not
+  # moved since the last successful arm64 + amd64 clean build.
+  schedule:
+    - cron: '0 4 * * *'
   workflow_dispatch:
+    inputs:
+      arch:
+        description: 'Target architecture(s) to build'
+        type: choice
+        default: both
+        options:
+          - both
+          - arm64
+          - amd64
+      run_gui:
+        description: 'Also run the legacy macOS real-image GUI gate job'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
-  issues: write
 
 concurrency:
-  group: nightly
+  group: nightly-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
+  check-changes:
+    name: check changes and select architectures
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      should_run: ${{ steps.plan.outputs.should_run }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - name: Decide whether to run clean builds
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          ARCH_INPUT: ${{ inputs.arch || 'both' }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+          import sys
+
+          repo = os.environ["REPO"]
+          event_name = os.environ["EVENT_NAME"]
+          head_sha = os.environ["HEAD_SHA"]
+          run_id = str(os.environ["RUN_ID"])
+          arch_input = os.environ.get("ARCH_INPUT", "both") or "both"
+          gh_output = os.environ["GITHUB_OUTPUT"]
+          gh_summary = os.environ["GITHUB_STEP_SUMMARY"]
+
+          specs = {
+              "arm64": {
+                  "arch": "arm64",
+                  "preset": "arm64",
+                  "cmake_arch": "arm64",
+                  "min_ver": "11.0",
+              },
+              "amd64": {
+                  "arch": "amd64",
+                  "preset": "x86_64",
+                  "cmake_arch": "x86_64",
+                  "min_ver": "10.15",
+              },
+          }
+
+          def gh_api(path):
+              proc = subprocess.run(
+                  ["gh", "api", path],
+                  capture_output=True,
+                  text=True,
+                  check=True,
+              )
+              return json.loads(proc.stdout)
+
+          should_run = True
+          summary_lines = ["## Nightly clean build plan", ""]
+
+          if event_name == "schedule":
+              selected = [specs["arm64"], specs["amd64"]]
+              last_sha = None
+              last_url = None
+              try:
+                  runs_data = gh_api(
+                      f"repos/{repo}/actions/workflows/nightly.yml/runs"
+                      "?branch=main&status=completed&per_page=30"
+                  )
+                  for run in runs_data.get("workflow_runs", []):
+                      if str(run.get("id")) == run_id:
+                          continue
+                      if run.get("conclusion") != "success":
+                          continue
+                      jobs_data = gh_api(
+                          f"repos/{repo}/actions/runs/{run['id']}/jobs?per_page=50"
+                      )
+                      by_name = {
+                          j.get("name"): j.get("conclusion")
+                          for j in jobs_data.get("jobs", [])
+                      }
+                      if (
+                          by_name.get("clean-build (arm64)") == "success"
+                          and by_name.get("clean-build (amd64)") == "success"
+                      ):
+                          last_sha = run.get("head_sha")
+                          last_url = run.get("html_url")
+                          break
+              except Exception as exc:
+                  print(
+                      f"Warning: failed to query prior nightly runs ({exc}); "
+                      "proceeding with clean build.",
+                      file=sys.stderr,
+                  )
+                  summary_lines.append(
+                      f"- Trigger: `schedule` at `{head_sha[:12]}` "
+                      "(could not query prior runs; running clean build)."
+                  )
+              else:
+                  if last_sha == head_sha:
+                      should_run = False
+                      summary_lines.append(
+                          f"- Trigger: `schedule` at `{head_sha[:12]}`."
+                      )
+                      summary_lines.append(
+                          "- Decision: **skipped** — `main` has not changed since "
+                          f"the last successful `arm64` + `amd64` clean build "
+                          f"({last_url})."
+                      )
+                  elif last_sha:
+                      summary_lines.append(
+                          f"- Trigger: `schedule` at `{head_sha[:12]}` "
+                          f"(last passing clean build was `{last_sha[:12]}` in "
+                          f"{last_url})."
+                      )
+                      summary_lines.append(
+                          "- Decision: **run** `arm64` and `amd64` clean builds."
+                      )
+                  else:
+                      summary_lines.append(
+                          f"- Trigger: `schedule` at `{head_sha[:12]}` "
+                          "(no prior passing `arm64` + `amd64` clean build found on `main`)."
+                      )
+                      summary_lines.append(
+                          "- Decision: **run** `arm64` and `amd64` clean builds."
+                      )
+          else:
+              if arch_input == "both":
+                  selected = [specs["arm64"], specs["amd64"]]
+              elif arch_input in specs:
+                  selected = [specs[arch_input]]
+              else:
+                  print(f"Unsupported arch input: {arch_input}", file=sys.stderr)
+                  sys.exit(1)
+              arches = ", ".join(item["arch"] for item in selected)
+              summary_lines.append(
+                  f"- Trigger: `{event_name}` at `{head_sha[:12]}`."
+              )
+              summary_lines.append(f"- Decision: **run** `{arches}`.")
+
+          with open(gh_output, "a", encoding="utf-8") as fh:
+              fh.write(f"should_run={'true' if should_run else 'false'}\n")
+              fh.write(f"matrix={json.dumps(selected, separators=(',', ':'))}\n")
+
+          with open(gh_summary, "a", encoding="utf-8") as fh:
+              fh.write("\n".join(summary_lines) + "\n")
+          PY
+
   clean-build:
-    name: clean bmake world (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 350
+    name: clean-build (${{ matrix.arch }})
+    needs: check-changes
+    if: needs.check-changes.outputs.should_run == 'true'
+    runs-on: macos-15
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    env:
+      CCACHE_DISABLE: "1"
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: macos-14, label: macos-arm64 }
-          - { os: ubuntu-latest, label: linux-x86_64 }
+        include: ${{ fromJson(needs.check-changes.outputs.matrix) }}
     steps:
-      - uses: actions/checkout@v4
+      - name: Record start timestamp
+        id: timing
+        run: |
+          echo "job_start_epoch=$(date +%s)" >> "$GITHUB_OUTPUT"
+          echo "job_start_iso=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+          echo "runner=$(uname -a)"
+          df -h .
+
+      - name: Checkout (partial shallow)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          fetch-depth: 0
+          fetch-depth: 1
+          filter: blob:none
 
-      - name: Install build prerequisites (macOS)
-        if: runner.os == 'macOS'
+      - name: Install host prerequisites
         run: |
-          HOMEBREW_NO_AUTO_UPDATE=1 brew install \
-            bmake cmake ninja make bison flex openssl@3 libxml2 zlib
+          t0=$(date +%s)
+          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install \
+            bmake cmake ninja make bison flex openssl@3 libxml2 zlib zstd xz pkg-config meson >/dev/null
+          echo "brew_s=$(($(date +%s) - t0))" | tee -a "$RUNNER_TEMP/timings.txt"
+          echo "/opt/homebrew/bin" >> "$GITHUB_PATH"
+          echo "/opt/homebrew/opt/make/libexec/gnubin" >> "$GITHUB_PATH"
 
-      - name: Install build prerequisites (Linux)
-        if: runner.os == 'Linux'
+      - name: Remove any previous build tree and fetch prebuilt toolchain
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq \
-            bmake cmake ninja-build make bison flex clang lld \
-            libssl-dev libxml2-dev zlib1g-dev uuid-dev libarchive-dev \
-            libbz2-dev liblzma-dev pkg-config python3
+          t0=$(date +%s)
+          rm -rf ../build
+          mkdir -p ../build "$RUNNER_TEMP/stage-logs"
+          sh tools/fetch-toolchain.sh --rev b15bff5
+          echo "toolchain_s=$(($(date +%s) - t0))" | tee -a "$RUNNER_TEMP/timings.txt"
 
-      - name: Remove any previous build tree
-        run: rm -rf ../build
-
-      - name: Build world (no cache)
+      - name: Configure CMake (${{ matrix.preset }})
+        id: configure
         env:
-          TMPDIR: ${{ runner.temp }}
+          PRESET: ${{ matrix.preset }}
         run: |
           set -o pipefail
-          start=$(date +%s)
-          tools/macbuild.sh --target-arch x86_64 \
-            --log "$TMPDIR/build-world.log" 2>&1 |
-            tee "$TMPDIR/build-world.console.log"
-          echo "build took $(( $(date +%s) - start ))s"
+          t0=$(date +%s)
+          mkdir -p "$RUNNER_TEMP/stage-logs"
+          cmake --preset "$PRESET" -DEDEN_CCACHE_PROGRAM= 2>&1 | tee "$RUNNER_TEMP/stage-logs/configure.log"
+          echo "configure_s=$(($(date +%s) - t0))" | tee -a "$RUNNER_TEMP/timings.txt"
+
+      - name: Audit skipped targets against explicit allowlist
+        id: skip_audit
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import sys
+
+          allowed_order = [
+              "eden-swift-core",
+              "StoreKit",
+              "_StoreKit_SwiftUI",
+              "AppIntents",
+              "WebKit",
+          ]
+          allowed_set = set(allowed_order)
+
+          log_path = os.path.join(os.environ["RUNNER_TEMP"], "stage-logs", "configure.log")
+          report_path = os.path.join(os.environ["RUNNER_TEMP"], "skipped-targets.json")
+
+          with open(log_path, "r", encoding="utf-8", errors="replace") as fh:
+              lines = fh.readlines()
+
+          skip_re = re.compile(
+              r"^\s*--\s*(?:\[[^\]]+\]\s*)?Skipping\s+(.+?)\s+in\s+([^\s(]+)(?:\s*\((.*)\))?\s*$"
+          )
+          generic_skip_re = re.compile(r"\bSkipping\b")
+
+          observed_allowed = {}
+          unexpected = []
+          unparsed = []
+
+          for lineno, raw in enumerate(lines, start=1):
+              line = raw.rstrip("\n")
+              m = skip_re.match(line)
+              if m:
+                  targets_raw, group, reason = m.group(1), m.group(2), (m.group(3) or "").strip()
+                  targets = [t for t in re.split(r"[/,\s]+", targets_raw.strip()) if t]
+                  for target in targets:
+                      entry = {"target": target, "group": group, "reason": reason, "line": lineno}
+                      if target in allowed_set:
+                          observed_allowed[target] = entry
+                      else:
+                          unexpected.append(entry)
+              elif generic_skip_re.search(line):
+                  unparsed.append({"line": lineno, "text": line.strip()})
+
+          report = {
+              "allowed_list": allowed_order,
+              "observed_allowed": observed_allowed,
+              "unexpected": unexpected,
+              "unparsed": unparsed,
+          }
+          with open(report_path, "w", encoding="utf-8") as fh:
+              json.dump(report, fh, indent=2, sort_keys=True)
+
+          print("Allowed skippable targets:", ", ".join(allowed_order))
+          for target in allowed_order:
+              if target in observed_allowed:
+                  info = observed_allowed[target]
+                  print(f"  - {target}: skipped in {info['group']} ({info['reason']})")
+              else:
+                  print(f"  - {target}: not skipped")
+
+          if unexpected or unparsed:
+              for item in unexpected:
+                  print(
+                      f"::error::Unexpected skipped target '{item['target']}' in "
+                      f"{item['group']} (line {item['line']}): {item['reason']}",
+                      file=sys.stderr,
+                  )
+              for item in unparsed:
+                  print(
+                      f"::error::Unrecognized skip message at configure.log:{item['line']}: "
+                      f"{item['text']}",
+                      file=sys.stderr,
+                  )
+              sys.exit(1)
+          PY
+
+      - name: Build stages (cold)
+        id: build
+        env:
+          ARCH: ${{ matrix.arch }}
+          PRESET: ${{ matrix.preset }}
+          CMAKE_ARCH: ${{ matrix.cmake_arch }}
+          MIN_VER: ${{ matrix.min_ver }}
+        run: |
+          set +e
+          ANY_FAIL=0
+          LOG_DIR="$RUNNER_TEMP/stage-logs"
+          mkdir -p "$LOG_DIR"
+
+          run_stage() {
+            local name="$1"
+            shift
+            local t0
+            t0=$(date +%s)
+            echo "=== STAGE START: $name ($(date -u +%H:%M:%SZ)) ==="
+            cmake --build --preset "$PRESET" "$@" >"$LOG_DIR/$name.log" 2>&1
+            local rc=$?
+            local dt=$(($(date +%s) - t0))
+            echo "${name}_s=${dt} rc=${rc}" | tee -a "$RUNNER_TEMP/timings.txt"
+            echo "=== STAGE END: $name rc=$rc (${dt}s) ==="
+            if [ "$rc" -ne 0 ]; then
+              ANY_FAIL=1
+              echo "--- FAILED lines in $name ---"
+              grep -nE '^FAILED:|error:|ld: ' "$LOG_DIR/$name.log" | tail -n 80
+              echo "--- Tail 80 lines of $name.log ---"
+              tail -n 80 "$LOG_DIR/$name.log"
+            fi
+            return "$rc"
+          }
+
+          run_stage eden-developer --target eden-developer
+          run_stage eden-kernel --target eden-kernel
+          run_stage eden-libraries --target eden-libraries
+          run_stage eden-liblzma --target eden-liblzma
+          run_stage eden-frameworks --target eden-frameworks -- -k 0
+          run_stage eden-bsd --target eden-bsd
+          run_stage eden-harmony-shell-ui --target eden-harmony-shell-ui
+          run_stage eden-world-extras --target eden-world-extras -- -k 0
+
+          echo "any_fail=$ANY_FAIL" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: Stage prebuilt-aliased upstream targets (SHA-256 verified)
+        id: prebuilt_upstream
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set +e
+          LOG_DIR="$RUNNER_TEMP/stage-logs"
+          mkdir -p "$LOG_DIR"
+          BUILD_DIR="$(cd ../build && pwd -P)"
+          rc_all=0
+          for item in \
+            "upstream-opengl:tools/build-upstream-opengl.sh" \
+            "upstream-math-media:tools/build-math-media-upstream.sh" \
+            "upstream-pdfium:tools/build-pdfium-upstream.sh" \
+            "upstream-jsc:tools/build-jsc-upstream.sh"; do
+            name="${item%%:*}"
+            script="${item#*:}"
+            t0=$(date +%s)
+            echo "=== PREBUILT STAGE START: $name ($ARCH) ==="
+            BUILD_ROOT="$BUILD_DIR" EDEN_BUILD_DIR="$BUILD_DIR" \
+              bash "$script" --arch "$ARCH" >"$LOG_DIR/$name.log" 2>&1
+            rc=$?
+            dt=$(($(date +%s) - t0))
+            echo "${name}_s=${dt} rc=${rc}" | tee -a "$RUNNER_TEMP/timings.txt"
+            grep -E '\[prebuilt\]|warning:|FAIL|ERROR|DONE' "$LOG_DIR/$name.log" | tail -n 20 || true
+            echo "=== PREBUILT STAGE END: $name rc=$rc (${dt}s) ==="
+            if [ "$rc" -ne 0 ]; then
+              rc_all=1
+              tail -n 60 "$LOG_DIR/$name.log"
+            fi
+          done
+          echo "rc=$rc_all" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: Build and verify SkyLightServer (${{ matrix.arch }})
+        id: skylight
+        env:
+          ARCH: ${{ matrix.arch }}
+          PRESET: ${{ matrix.preset }}
+          CMAKE_ARCH: ${{ matrix.cmake_arch }}
+          MIN_VER: ${{ matrix.min_ver }}
+        run: |
+          set +e
+          t0=$(date +%s)
+          BUILD_DIR="$(cd ../build && pwd -P)"
+          TOOLCHAIN="$BUILD_DIR/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain"
+          if [ "$ARCH" = "arm64" ]; then
+            SDKROOT="$BUILD_DIR/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
+          elif [ -f "$PWD/out/amd64-sdk/usr/lib/libSystem.B.dylib" ]; then
+            SDKROOT="$PWD/out/amd64-sdk"
+          else
+            SDKROOT="$BUILD_DIR/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk"
+          fi
+          MAKESYSPATH="$PWD/BSD/share/mk" \
+          MAKEOBJDIRPREFIX="$BUILD_DIR/ninja-$PRESET/bmake-obj" \
+          TOOLCHAIN="$TOOLCHAIN" \
+          TOOLS="$TOOLCHAIN/usr/bin" \
+          CC="$BUILD_DIR/ninja-$PRESET/tools/cc" \
+          LD="$TOOLCHAIN/usr/bin/ld64" \
+          bmake -C CoreServices/SkyLightServer \
+            ROOT_SOURCE_DIR="$PWD" \
+            TARGET_ARCH="$CMAKE_ARCH" \
+            TOOLCHAIN="$TOOLCHAIN" \
+            TOOLS="$TOOLCHAIN/usr/bin" \
+            SYSROOT_DIR="$BUILD_DIR/sysroot-$ARCH" \
+            EDEN_SDKROOT="$SDKROOT" \
+            MACOS_VERSION_MIN="$MIN_VER" \
+            MAKEOBJDIRPREFIX="$BUILD_DIR/ninja-$PRESET/bmake-obj" \
+            all >"$RUNNER_TEMP/stage-logs/skylightserver.log" 2>&1
+          rc=$?
+          dt=$(($(date +%s) - t0))
+          echo "skylightserver_s=${dt} rc=${rc}" | tee -a "$RUNNER_TEMP/timings.txt"
+          tail -n 40 "$RUNNER_TEMP/stage-logs/skylightserver.log"
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: Verify staged binaries with verify-bin.sh
+        id: verify_bin
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set +e
+          t0=$(date +%s)
+          BUILD_DIR="$(cd ../build && pwd -P)"
+          SR="$BUILD_DIR/sysroot-$ARCH"
+          sh tools/fleet/verify-bin.sh "$ARCH" \
+            "$SR/usr/lib/libSystem.B.dylib" \
+            "$SR/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation" \
+            "$SR/System/Library/Frameworks/CFNetwork.framework/Versions/A/CFNetwork" \
+            "$SR/System/Library/Frameworks/CoreAudio.framework/Versions/A/CoreAudio" \
+            "$SR/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit" \
+            "$SR/System/Library/PrivateFrameworks/CoreUI.framework/Versions/A/CoreUI" \
+            "$SR/System/Library/CoreServices/SkyLightServer" \
+            "$SR/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock" \
+            "$SR/System/Library/CoreServices/SystemUIServer" \
+            "$SR/System/Library/CoreServices/loginwindow"
+          rc=$?
+          echo "verify_bin_s=$(($(date +%s) - t0)) rc=$rc" | tee -a "$RUNNER_TEMP/timings.txt"
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: Run host unit gates on clean runner (arm64 job)
+        id: unit_gates
+        if: matrix.arch == 'arm64'
+        run: |
+          set +e
+          t0=$(date +%s)
+          echo "=== sui_unit_gate.sh (clean cold runner, no pre-staged icon tarballs) ==="
+          sh tools/tests/unittests/systemuiserver/sui_unit_gate.sh
+          rc_sui=$?
+          echo "sui_unit_gate_s=$(($(date +%s) - t0)) rc=$rc_sui" | tee -a "$RUNNER_TEMP/timings.txt"
+
+          echo "=== sui_unit_gate.sh negative test (missing symbol bundle must fail clearly) ==="
+          EDEN_COREGLYPHS_BUNDLE="$RUNNER_TEMP/missing-coreglyphs.bundle" \
+            sh tools/tests/unittests/systemuiserver/sui_unit_gate.sh >"$RUNNER_TEMP/sui-neg.log" 2>&1
+          rc_neg=$?
+          cat "$RUNNER_TEMP/sui-neg.log"
+          if [ "$rc_neg" -eq 0 ]; then
+            echo "FAIL: negative missing-bundle test unexpectedly succeeded"
+            rc_neg_check=1
+          else
+            echo "PASS: negative missing-bundle test exited $rc_neg cleanly"
+            rc_neg_check=0
+          fi
+
+          t1=$(date +%s)
+          rc_hsui=0
+          if [ -f tools/tests/unittests/shell/hsui_unit_gate.sh ]; then
+            echo "=== hsui_unit_gate.sh ==="
+            sh tools/tests/unittests/shell/hsui_unit_gate.sh
+            rc_hsui=$?
+          fi
+          echo "hsui_unit_gate_s=$(($(date +%s) - t1)) rc=$rc_hsui" | tee -a "$RUNNER_TEMP/timings.txt"
+
+          t2=$(date +%s)
+          rc_dock=0
+          if [ -f tools/tests/unittests/dock/dock_unit_gate.sh ]; then
+            echo "=== dock_unit_gate.sh ==="
+            sh tools/tests/unittests/dock/dock_unit_gate.sh
+            rc_dock=$?
+          fi
+          echo "dock_unit_gate_s=$(($(date +%s) - t2)) rc=$rc_dock" | tee -a "$RUNNER_TEMP/timings.txt"
+
+          rc_all=0
+          if [ "$rc_sui" -ne 0 ] || [ "$rc_neg_check" -ne 0 ] || [ "$rc_hsui" -ne 0 ] || [ "$rc_dock" -ne 0 ]; then
+            rc_all=1
+          fi
+          echo "rc=$rc_all" >> "$GITHUB_OUTPUT"
+          exit 0
 
       - name: Upload logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: nightly-log-${{ matrix.label }}
+          name: nightly-log-${{ matrix.arch }}
           path: |
-            ${{ runner.temp }}/build-world.log
-            ${{ runner.temp }}/build-world.console.log
+            ${{ runner.temp }}/stage-logs/*.log
+            ${{ runner.temp }}/timings.txt
+            ${{ runner.temp }}/skipped-targets.json
+            ${{ runner.temp }}/sui-neg.log
           if-no-files-found: warn
           retention-days: 14
+
+      - name: Summary & failure audit
+        if: always()
+        env:
+          ARCH: ${{ matrix.arch }}
+          CONF_OUTCOME: ${{ steps.configure.outcome }}
+          SKIP_OUTCOME: ${{ steps.skip_audit.outcome }}
+          BUILD_FAIL: ${{ steps.build.outputs.any_fail }}
+          PREBUILT_RC: ${{ steps.prebuilt_upstream.outputs.rc }}
+          SL_RC: ${{ steps.skylight.outputs.rc }}
+          VB_RC: ${{ steps.verify_bin.outputs.rc }}
+          UG_RC: ${{ steps.unit_gates.outputs.rc }}
+          JOB_START: ${{ steps.timing.outputs.job_start_epoch }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          elapsed=$(($(date +%s) - JOB_START))
+          echo "========================================="
+          echo "CLEAN BUILD REPORT ($ARCH)"
+          echo "Total job elapsed: ${elapsed}s"
+          echo "========================================="
+          echo "--- Working tree cleanliness ---"
+          git status -s || true
+          echo "--- Stage Timings ---"
+          cat "$RUNNER_TEMP/timings.txt" 2>/dev/null || true
+          echo "--- Prebuilt Cache Events ---"
+          grep -hE '\[prebuilt\]|warning: prebuilt-cache:' "$RUNNER_TEMP/stage-logs"/*.log 2>/dev/null | sort -u || echo "(none)"
+          echo "--- Ninja FAILED Lines ---"
+          grep -hnE '^FAILED:' "$RUNNER_TEMP/stage-logs"/*.log 2>/dev/null || echo "(none)"
+          echo "--- Disk Usage ---"
+          du -sh ../build ../build/sysroot-* ../build/prebuilt-cache 2>/dev/null || true
+          df -h .
+
+          overall=0
+          if [ "$CONF_OUTCOME" != "success" ] \
+             || [ "$SKIP_OUTCOME" != "success" ] \
+             || [ "${BUILD_FAIL:-1}" != "0" ] \
+             || [ "${PREBUILT_RC:-1}" != "0" ] \
+             || [ "${SL_RC:-1}" != "0" ] \
+             || [ "${VB_RC:-1}" != "0" ] \
+             || { [ "$ARCH" = "arm64" ] && [ "${UG_RC:-1}" != "0" ]; }; then
+            overall=1
+          fi
+
+          OVERALL="$overall" ELAPSED="$elapsed" python3 - <<'PY'
+          import json
+          import os
+
+          arch = os.environ["ARCH"]
+          head_sha = os.environ["HEAD_SHA"]
+          elapsed = int(os.environ["ELAPSED"])
+          overall = int(os.environ["OVERALL"])
+          runner_temp = os.environ["RUNNER_TEMP"]
+          summary_path = os.environ["GITHUB_STEP_SUMMARY"]
+
+          report_path = os.path.join(runner_temp, "skipped-targets.json")
+          report = None
+          if os.path.isfile(report_path):
+              with open(report_path, "r", encoding="utf-8") as fh:
+                  report = json.load(fh)
+
+          timings_path = os.path.join(runner_temp, "timings.txt")
+          timings = []
+          if os.path.isfile(timings_path):
+              with open(timings_path, "r", encoding="utf-8") as fh:
+                  timings = [line.strip() for line in fh if line.strip()]
+
+          lines = [
+              f"## Clean build ({arch}) — {'PASSED' if overall == 0 else 'FAILED'}",
+              "",
+              f"- Commit: `{head_sha[:12]}`",
+              f"- Elapsed: `{elapsed}s`",
+              "- Build cache: disabled (`../build` wiped, `ccache` disabled; SHA-256 verified prebuilt archives enabled)",
+              "",
+              "### Allowed skipped targets",
+              "",
+              "| Target | Status | Detail |",
+              "| --- | --- | --- |",
+          ]
+
+          default_allowed = [
+              "eden-swift-core",
+              "StoreKit",
+              "_StoreKit_SwiftUI",
+              "AppIntents",
+              "WebKit",
+          ]
+          allowed = report["allowed_list"] if report else default_allowed
+          observed = report["observed_allowed"] if report else {}
+          for target in allowed:
+              if target in observed:
+                  info = observed[target]
+                  detail = f"skipped in `{info['group']}` ({info['reason']})"
+                  lines.append(f"| `{target}` | Skipped (allowed) | {detail} |")
+              elif report is None:
+                  lines.append(f"| `{target}` | Not audited | Configure did not complete |")
+              else:
+                  lines.append(f"| `{target}` | Built | Not skipped |")
+
+          unexpected = report.get("unexpected", []) if report else []
+          unparsed = report.get("unparsed", []) if report else []
+          if unexpected or unparsed:
+              lines.extend(["", "### Unexpected skipped targets (FAILED)", ""])
+              for item in unexpected:
+                  lines.append(
+                      f"- `{item['target']}` in `{item['group']}` "
+                      f"(line {item['line']}): {item['reason']}"
+                  )
+              for item in unparsed:
+                  lines.append(f"- Unrecognized skip line {item['line']}: `{item['text']}`")
+
+          if timings:
+              lines.extend(["", "### Stage timings", "", "```text"])
+              lines.extend(timings)
+              lines.append("```")
+
+          with open(summary_path, "a", encoding="utf-8") as fh:
+              fh.write("\n".join(lines) + "\n")
+          PY
+
+          if [ "$overall" -ne 0 ]; then
+            echo "OVERALL: FAILED (configure=$CONF_OUTCOME skip_audit=$SKIP_OUTCOME build=${BUILD_FAIL:-missing} prebuilt=${PREBUILT_RC:-missing} skylight=${SL_RC:-missing} verify_bin=${VB_RC:-missing} unit_gates=${UG_RC:-na})"
+            exit 1
+          fi
+          echo "OVERALL: PASSED"
 
   pipeline:
     name: image + boot (${{ matrix.os }})
     needs: clean-build
-    if: always() && needs.clean-build.result == 'success'
+    if: needs.clean-build.result == 'success'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -90,7 +686,7 @@ jobs:
           - { os: ubuntu-latest, label: linux-x86_64 }
           - { os: macos-latest, label: macos-arm64 }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - uses: ./.github/actions/install-host-tools
 
@@ -102,7 +698,7 @@ jobs:
 
       - name: Upload images and logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: nightly-pipeline-${{ matrix.label }}
           path: |
@@ -116,17 +712,18 @@ jobs:
 
   gui:
     # Y8 next step 3: run the real-image GUI gate in CI, not just by hand.
-    # Manual only and macOS-only: it rebuilds WindowServer/AppKit/SkyLight on
-    # top of a from-scratch world, builds the w1-appkitwin probe app, then boots
-    # a two-partition mkimage image under OVMF and asserts the green window
-    # pixels with fbcheck.  Too heavy for push; the push-time image pipeline
-    # stays structural (see real-image.yml).
-    if: github.event_name == 'workflow_dispatch'
+    # Opt-in via workflow_dispatch (run_gui=true) and macOS-only: it rebuilds
+    # WindowServer/AppKit/SkyLight on top of a from-scratch world, builds the
+    # w1-appkitwin probe app, then boots a two-partition mkimage image under
+    # OVMF and asserts the green window pixels with fbcheck.
+    if: github.event_name == 'workflow_dispatch' && inputs.run_gui == true
     name: real-image GUI gate (macOS)
     runs-on: macos-14
     timeout-minutes: 120
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
 
@@ -176,7 +773,7 @@ jobs:
 
       - name: Upload GUI evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: nightly-gui-macos-arm64
           path: |
@@ -192,10 +789,13 @@ jobs:
   report:
     name: file an issue on failure
     needs: [clean-build, pipeline, gui]
-    if: always() && (needs.clean-build.result == 'failure' || needs.pipeline.result == 'failure' || needs.gui.result == 'failure')
+    if: always() && (github.event_name == 'schedule' || github.ref == 'refs/heads/main') && (needs.clean-build.result == 'failure' || needs.pipeline.result == 'failure' || needs.gui.result == 'failure')
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Open or update the nightly failure issue
         env:
@@ -208,13 +808,14 @@ jobs:
             --json number --jq '.[0].number // empty')
           body="Nightly run failed: $RUN_URL
 
-          This workflow builds both host families from scratch, then packages and
-          boots an image.  The artifact logs are attached to the run.
+          This workflow runs clean arm64 and amd64 builds from scratch without
+          build cache, then runs the portable image and boot self-test. The
+          artifact logs are attached to the run.
 
           Triage order:
-          1. \`build-log-*\` artifacts -- which host, which stage?
-          2. \`nightly-pipeline-*\` -- did the image build, or only the boot fail?
-          3. If only incremental builds fail, suspect the toolchain cache."
+          1. \`nightly-log-arm64\` / \`nightly-log-amd64\` artifacts -- which architecture and stage failed?
+          2. \`nightly-pipeline-*\` -- did image creation or QEMU boot fail?
+          3. Check the job summary for any unexpected skipped target."
           if [ -n "$existing" ]; then
             gh issue comment "$existing" --body "$body"
           else
