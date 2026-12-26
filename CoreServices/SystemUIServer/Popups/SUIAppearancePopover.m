@@ -349,11 +349,10 @@ static void sui_appear_draw_card(HSUICanvas *canvas, const HSUITheme *theme, HSU
         fill = HSUIColorWithAlpha(theme->palette.selectedContentBackground, 0.28);
     HSUICanvasFillRoundedRectPt(canvas, rect, rad, fill);
 
-    if (theme->classicBevel && theme->metrics.classicBevelStrength > 0.0) {
-        double s = theme->metrics.classicBevelStrength;
-        HSUICanvasDrawClassicBevelPt(canvas, rect, rad,
-                                     HSUIColorWithAlpha(theme->palette.windowBackground, 0.35 * s),
-                                     HSUIColorWithAlpha(theme->palette.separator, 0.50 * s));
+    if (!active && theme->classicBevel && theme->metrics.classicBevelStrength > 0.0) {
+        HSUIColor topHi, botSh;
+        HSUIThemeGetClassicBevelColors(theme, &topHi, &botSh);
+        HSUICanvasDrawClassicBevelPt(canvas, rect, rad, topHi, botSh);
     }
 
     HSUIColor border = active ? theme->palette.accent : theme->palette.separator;
@@ -419,10 +418,9 @@ static void sui_appear_draw(void *ctx, HSUICanvas *canvas, const HSUITheme *them
     HSUICanvasFillRoundedRectPt(canvas, bounds, layout.cornerRadiusPt, bg);
 
     if (theme->classicBevel && theme->metrics.classicBevelStrength > 0.0) {
-        double s = theme->metrics.classicBevelStrength;
-        HSUICanvasDrawClassicBevelPt(canvas, bounds, layout.cornerRadiusPt,
-                                     HSUIColorWithAlpha(theme->palette.windowBackground, 0.35 * s),
-                                     HSUIColorWithAlpha(theme->palette.separator, 0.55 * s));
+        HSUIColor topHi, botSh;
+        HSUIThemeGetClassicBevelColors(theme, &topHi, &botSh);
+        HSUICanvasDrawClassicBevelPt(canvas, bounds, layout.cornerRadiusPt, topHi, botSh);
     }
 
     double borderW = theme->metrics.borderWidth > 0.0 ? theme->metrics.borderWidth : 1.0;

@@ -147,6 +147,15 @@ HSUIColor HSUIColorWithAlpha(HSUIColor c, double alpha);
 HSUIColor HSUIThemeContrastingInk(const HSUITheme *theme, HSUIColor background);
 
 /*
+ * Compute the semantic top-highlight and bottom-shadow colors for Classic
+ * raised bevels from theme->palette and theme->metrics.classicBevelStrength.
+ * Keeps Light and Dark Classic bevels consistent across HSUIControls and
+ * custom popovers.
+ */
+void HSUIThemeGetClassicBevelColors(const HSUITheme *theme, HSUIColor *outTopHighlight,
+                                    HSUIColor *outBottomShadow);
+
+/*
  * Read current system Harmony preferences (SkyLight + org.edenos.Harmony prefs).
  * Always initializes backdropBlurEnabled to false unless explicitly opted in.
  */

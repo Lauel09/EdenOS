@@ -475,17 +475,134 @@ void HSUICanvasDrawHairlineV(HSUICanvas *canvas, double xPt, double yPt, double 
 
 void HSUICanvasDrawClassicBevelPt(HSUICanvas *canvas, HSUIRectPt rect, double radiusPt,
                                   HSUIColor topHighlight, HSUIColor bottomShadow) {
-    if (!canvas || rect.width <= 2.0 || rect.height <= 2.0) {
+    if (!canvas || !canvas->pixels || rect.width <= 0.0 || rect.height <= 0.0 ||
+        (topHighlight.a8 == 0 && bottomShadow.a8 == 0)) {
         return;
     }
-    double inset = radiusPt > 1.0 ? radiusPt : 1.0;
-    if (inset * 2.0 >= rect.width) {
-        inset = 1.0;
+
+    double sc = canvas->scale;
+    int32_t x0 = hm_pt_to_px(rect.x, sc);
+    int32_t y0 = hm_pt_to_px(rect.y, sc);
+    int32_t x1 = hm_pt_to_px(rect.x + rect.width, sc);
+    int32_t y1 = hm_pt_to_px(rect.y + rect.height, sc);
+    int32_t rw = x1 - x0;
+    int32_t rh = y1 - y0;
+
+    /* Inset strictly clears a 1pt outer border at every scale (1px @1x, 2px @1.5x/2x). */
+    int32_t insetPx = (int32_t)ceil(1.0 * sc);
+    if (insetPx < 1) {
+        insetPx = 1;
     }
-    HSUICanvasDrawHairlineH(canvas, rect.x + inset, rect.y + 1.0 / canvas->scale,
-                            rect.width - inset * 2.0, topHighlight);
-    HSUICanvasDrawHairlineH(canvas, rect.x + inset, rect.y + rect.height - 2.0 / canvas->scale,
-                            rect.width - inset * 2.0, bottomShadow);
+    int32_t ix0 = x0 + insetPx;
+    int32_t iy0 = y0 + insetPx;
+    int32_t irw = rw - 2 * insetPx;
+    int32_t irh = rh - 2 * insetPx;
+    if (irw <= 0 || irh <= 0) {
+        return;
+    }
+
+    double radPx = (isfinite(radiusPt) && radiusPt > 0.0) ? (radiusPt * sc) : 0.0;
+    if (radPx * 2.0 > (double)rw) {
+        radPx = (double)rw * 0.5;
+    }
+    if (radPx * 2.0 > (double)rh) {
+        radPx = (double)rh * 0.5;
+    }
+    double irad = radPx - (double)insetPx;
+    if (irad < 0.0) {
+        irad = 0.0;
+    }
+    if (irad * 2.0 > (double)irw) {
+        irad = (double)irw * 0.5;
+    }
+    if (irad * 2.0 > (double)irh) {
+        irad = (double)irh * 0.5;
+    }
+
+    /* Integer device-pixel bevel thickness keeps straight top/bottom bands razor-sharp
+     * without vertical sub-pixel smear (1px @1x/1.5x, 2px @2x, 3px @3x, 4px @4x). */
+    int32_t bevelPx = (int32_t)floor(sc + 1e-6);
+    if (bevelPx < 1) {
+        bevelPx = 1;
+    }
+    if (bevelPx * 2 > irh) {
+        bevelPx = irh / 2;
+        if (bevelPx < 1) {
+            bevelPx = 1;
+        }
+    }
+    double bwPx = (double)bevelPx;
+
+    int32_t cx0, cy0, cx1, cy1;
+    hsui_canvas_clip_bounds(canvas, &cx0, &cy0, &cx1, &cy1);
+    int32_t xStart = hsui_max_i32(0, cx0 - ix0);
+    int32_t yStart = hsui_max_i32(0, cy0 - iy0);
+    int32_t xEnd = hsui_min_i32(irw, cx1 - ix0);
+    int32_t yEnd = hsui_min_i32(irh, cy1 - iy0);
+    if (xStart >= xEnd || yStart >= yEnd) {
+        return;
+    }
+
+    double cx = (double)irw * 0.5;
+    double cy = (double)irh * 0.5;
+    double innerHalfW = cx - irad;
+    double innerHalfH = cy - irad;
+
+    /* Skip interior middle rows that cannot intersect either top or bottom bevel arcs. */
+    int32_t bandH = (int32_t)ceil(fmax(bwPx, irad)) + 1;
+    int32_t topMaxY = hsui_min_i32(irh, bandH);
+    int32_t botMinY = hsui_max_i32(0, irh - bandH);
+
+    for (int32_t y = yStart; y < yEnd; y++) {
+        if (y >= topMaxY && y < botMinY) {
+            y = botMinY - 1;
+            continue;
+        }
+        double fy = (double)y + 0.5;
+        double sy = fy - cy;
+        double qy = fabs(sy) - innerHalfH;
+        for (int32_t x = xStart; x < xEnd; x++) {
+            double fx = (double)x + 0.5;
+            double sx = fx - cx;
+            double qx = fabs(sx) - innerHalfW;
+
+            double ny = 0.0;
+            if (qx > 0.0 && qy > 0.0) {
+                /* Rounded corner quadrant: radial outward normal tapers highlight/shadow smoothly. */
+                double len = sqrt(qx * qx + qy * qy);
+                if (len > 1e-9) {
+                    ny = (sy < 0.0 ? -qy : qy) / len;
+                }
+            } else if (qy >= qx) {
+                /* Straight top or bottom edge (including 45-degree miter when irad == 0). */
+                ny = (sy < 0.0) ? -1.0 : 1.0;
+            } else {
+                /* Straight vertical left/right edge carries no top/bottom bevel. */
+                continue;
+            }
+
+            HSUIColor col = (ny < 0.0) ? topHighlight : bottomShadow;
+            if (col.a8 == 0) {
+                continue;
+            }
+
+            double sdf = hsui_rounded_box_sdf(fx, fy, (double)irw, (double)irh, irad);
+            double outerCov = hsui_clamp01(0.5 - sdf);
+            double innerCov = hsui_clamp01(0.5 - (sdf + bwPx));
+            double ringCov = outerCov - innerCov;
+            if (ringCov <= 0.001) {
+                continue;
+            }
+
+            double weight = (ny < 0.0) ? -ny : ny;
+            uint8_t pa = (uint8_t)((double)col.a8 * ringCov * weight + 0.5);
+            if (pa == 0) {
+                continue;
+            }
+            hsui_put_straight_unchecked(canvas->pixels, canvas->bytesPerRow, ix0 + x, iy0 + y,
+                                        col.r8, col.g8, col.b8, pa);
+        }
+    }
 }
 
 /* Distance from point (px, py) to segment (ax, ay)-(bx, by). */

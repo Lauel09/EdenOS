@@ -394,6 +394,15 @@ bool HSUIPopoverLayoutCompute(const HSUITheme *theme, uint32_t surfaceKind, doub
     outLayout->paddingYPt = padY;
     outLayout->itemCount = itemCount;
 
+    bool hasMenuLeadingCol = false;
+    for (size_t i = 0; i < itemCount; i++) {
+        if (items[i].kind == HSUIControlKindMenuRow &&
+            (items[i].checked || (items[i].symbolName && items[i].symbolName[0] != '\0'))) {
+            hasMenuLeadingCol = true;
+            break;
+        }
+    }
+
     double y = padY;
     for (size_t i = 0; i < itemCount; i++) {
         const HSUIPopoverItem *src = &items[i];
@@ -431,10 +440,11 @@ bool HSUIPopoverLayoutCompute(const HSUITheme *theme, uint32_t surfaceKind, doub
         }
 
         case HSUIControlKindSeparator: {
-            double rowH = HM_SPACING_SM_PT + 1.0;
+            double lineH = 1.0;
+            double rowH = HM_SPACING_SM_PT + lineH;
             dst->interactive = false;
             dst->framePt = HSUIRectMake(padX, y, contentW, rowH);
-            dst->primaryRectPt = HSUIRectMake(padX, y + rowH * 0.5, contentW, 1.0);
+            dst->primaryRectPt = HSUIRectMake(padX, y + (rowH - lineH) * 0.5, contentW, lineH);
             dst->hitRectPt = HSUIRectMake(0, 0, 0, 0);
             y += rowH + gap;
             break;
@@ -517,9 +527,12 @@ bool HSUIPopoverLayoutCompute(const HSUITheme *theme, uint32_t surfaceKind, doub
             double leftX = padX + insetX;
             double rightX = padX + contentW - insetX;
 
-            double leadSlot = theme->metrics.bodyFontSize + unit;
-            dst->iconRectPt = HSUIRectMake(leftX, y + (rowH - leadSlot) * 0.5, leadSlot, leadSlot);
-            leftX += leadSlot + HM_SPACING_SM_PT;
+            if (hasMenuLeadingCol) {
+                double leadSlot = theme->metrics.bodyFontSize + unit;
+                dst->iconRectPt =
+                    HSUIRectMake(leftX, y + (rowH - leadSlot) * 0.5, leadSlot, leadSlot);
+                leftX += leadSlot + HM_SPACING_SM_PT;
+            }
 
             if (src->hasSubmenu) {
                 double chevSz = theme->metrics.captionFontSize;
@@ -1127,9 +1140,8 @@ static void hsui_draw_popover_chrome(HSUICanvas *canvas, const HSUITheme *theme,
                                   theme->palette.separator);
 
     if (theme->classicBevel) {
-        HSUIColor topHi =
-            HSUIColorScaleAlpha(theme->palette.controlBackground, theme->dark ? 0.25 : 0.70);
-        HSUIColor botSh = HSUIColorScaleAlpha(theme->palette.separator, 0.85);
+        HSUIColor topHi, botSh;
+        HSUIThemeGetClassicBevelColors(theme, &topHi, &botSh);
         HSUICanvasDrawClassicBevelPt(canvas, bounds, layout->cornerRadiusPt, topHi, botSh);
     }
 }
@@ -1257,12 +1269,14 @@ static void hsui_draw_menu_row(HSUICanvas *canvas, const HSUITheme *theme,
         secFg = hsui_disabled_color(secFg, item->enabled);
     }
 
-    if (item->symbolName && item->symbolName[0] != '\0') {
-        double cx = li->iconRectPt.x + li->iconRectPt.width * 0.5;
-        double cy = li->iconRectPt.y + li->iconRectPt.height * 0.5;
-        (void)HSUICanvasDrawSymbol(canvas, cx, cy, item->symbolName, bodyPt, fg);
-    } else if (item->checked) {
-        HSUICanvasDrawCheckmarkPt(canvas, li->iconRectPt, fg);
+    if (li->iconRectPt.width > 0.0) {
+        if (item->symbolName && item->symbolName[0] != '\0') {
+            double cx = li->iconRectPt.x + li->iconRectPt.width * 0.5;
+            double cy = li->iconRectPt.y + li->iconRectPt.height * 0.5;
+            (void)HSUICanvasDrawSymbol(canvas, cx, cy, item->symbolName, bodyPt, fg);
+        } else if (item->checked) {
+            HSUICanvasDrawCheckmarkPt(canvas, li->iconRectPt, fg);
+        }
     }
 
     if (item->label && item->label[0] != '\0') {
@@ -1314,9 +1328,13 @@ static void hsui_draw_text_field(HSUICanvas *canvas, const HSUITheme *theme,
     }
 
     if (theme->classicBevel) {
-        HSUICanvasDrawClassicBevelPt(canvas, box, ctrlR,
-                                     HSUIColorScaleAlpha(theme->palette.separator, 0.70),
-                                     HSUIColorScaleAlpha(theme->palette.underPageBackground, 0.50));
+        HSUIColor topSh = theme->dark
+                              ? HSUIColorScaleAlpha(theme->palette.underPageBackground, 0.75)
+                              : HSUIColorScaleAlpha(theme->palette.separator, 0.70);
+        HSUIColor botHi = theme->dark
+                              ? HSUIColorScaleAlpha(theme->palette.label, 0.12)
+                              : HSUIColorScaleAlpha(theme->palette.underPageBackground, 0.50);
+        HSUICanvasDrawClassicBevelPt(canvas, box, ctrlR, topSh, botHi);
     }
 
     double textPadX = HM_SPACING_SM_PT;
@@ -1449,10 +1467,18 @@ bool HSUIControlsDraw(HSUICanvas *canvas, const HSUITheme *theme, const HSUIPopo
             break;
         }
 
-        case HSUIControlKindSeparator:
-            HSUICanvasDrawHairlineH(canvas, li->primaryRectPt.x, li->primaryRectPt.y,
-                                    li->primaryRectPt.width, theme->palette.separator);
+        case HSUIControlKindSeparator: {
+            int32_t x0 = hm_pt_to_px(li->primaryRectPt.x, canvas->scale);
+            int32_t x1 = hm_pt_to_px(li->primaryRectPt.x + li->primaryRectPt.width, canvas->scale);
+            int32_t yTop = hm_pt_to_px(li->framePt.y, canvas->scale);
+            int32_t yBot = hm_pt_to_px(li->framePt.y + li->framePt.height, canvas->scale);
+            int32_t yLine = (yBot > yTop) ? ((yTop + yBot - 1) / 2)
+                                          : hm_pt_to_px(li->primaryRectPt.y, canvas->scale);
+            if (x1 > x0) {
+                HSUICanvasFillRectPx(canvas, x0, yLine, x1 - x0, 1, theme->palette.separator);
+            }
             break;
+        }
 
         case HSUIControlKindSwitch:
             hsui_draw_switch(canvas, theme, item, li, isFocused);
