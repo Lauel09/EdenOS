@@ -27,6 +27,9 @@ esac
 sub=$(printf '%s' "$h" | /usr/bin/cut -c1-2 2>/dev/null) || sub=00
 
 base=/var/folders/$sub/$h
-mkdir -p "$base/T" "$base/C" 2>/dev/null || true
-chmod 0700 "$base" "$base/T" "$base/C" 2>/dev/null || true
+umask 022
+mkdir -p "$base/0" "$base/T" "$base/C" 2>/dev/null || true
+chmod 0755 /var/folders 2>/dev/null || true
+chmod 1777 "/var/folders/$sub" 2>/dev/null || true
+chmod 0700 "$base" "$base/0" "$base/T" "$base/C" 2>/dev/null || true
 printf '%s\n' "$base/T/"

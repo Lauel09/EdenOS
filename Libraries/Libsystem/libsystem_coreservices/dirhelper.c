@@ -64,8 +64,11 @@ mkdir_moded(const char *path, mode_t mode)
 {
 	struct stat st;
 	if (mkdir(path, mode) == 0) { (void)chmod(path, mode); return 0; }
-	if (errno == EEXIST && stat(path, &st) == 0 && S_ISDIR(st.st_mode))
+	if (errno == EEXIST && stat(path, &st) == 0 && S_ISDIR(st.st_mode)) {
+		if (st.st_uid == geteuid() && (st.st_mode & 07777) != mode)
+			(void)chmod(path, mode);
 		return 0;
+	}
 	return -1;
 }
 
@@ -108,19 +111,19 @@ build_dir(int which, char *path, size_t pathlen, const char *relative)
 	}
 	if (n >= pathlen) { errno = ENOMEM; return NULL; }
 
-	/* Create tree lazily at 0700 (leaf last requested only, plus base). */
-	if (mkdir_moded(base, 0755) != 0 && errno != EEXIST)
+	/* Create tree lazily: base 0755, sticky shared bucket 01777, user 0700. */
+	if (mkdir_moded(base, 0755) != 0)
 		return NULL;
 	(void)created;
 	snprintf(built, sizeof(built), "%s/%c%c", base, hash[0], hash[1]);
-	if (mkdir_moded(built, 0700) != 0 && errno != EEXIST)
+	if (mkdir_moded(built, 01777) != 0)
 		return NULL;
 	snprintf(built, sizeof(built), "%s/%c%c/%s", base, hash[0], hash[1], hash);
-	if (mkdir_moded(built, 0700) != 0 && errno != EEXIST)
+	if (mkdir_moded(built, 0700) != 0)
 		return NULL;
 	snprintf(built, sizeof(built), "%s/%c%c/%s/%c", base, hash[0], hash[1], hash,
 	    suffix_ch[which]);
-	if (mkdir_moded(built, 0700) != 0 && errno != EEXIST)
+	if (mkdir_moded(built, 0700) != 0)
 		return NULL;
 	return path;
 }
