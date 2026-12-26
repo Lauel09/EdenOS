@@ -402,12 +402,15 @@ int main(void) {
 
         NSRange effO = NSMakeRange(0, 0), effI = NSMakeRange(0, 0);
         NSRect ol = [lm layoutRectForTextBlock:outer atIndex:0 effectiveRange:&effO];
+        NSRect ob = [lm boundsRectForTextBlock:outer atIndex:0 effectiveRange:NULL];
         NSRect il = [lm layoutRectForTextBlock:inner atIndex:0 effectiveRange:&effI];
         NSRect ib = [lm boundsRectForTextBlock:inner atIndex:0 effectiveRange:NULL];
         NSRect l0 = [lm lineFragmentRectForGlyphAtIndex:0 effectiveRange:NULL];
         NSRect l1 = [lm lineFragmentRectForGlyphAtIndex:20 effectiveRange:NULL];
 
         check(rectNear(ol, NSMakeRect(20.0, 20.0, 260.0, 480.0)), "nested_outer_layout_rect");
+        check(rectNear(ob, NSMakeRect(0.0, 10.0, 300.0, 2.0 * lh + 40.0)),
+              "nested_outer_bounds_rect");
         check(rectNear(il, NSMakeRect(30.0, 30.0, 240.0, 470.0)), "nested_inner_layout_rect");
         check(rectNear(ib, NSMakeRect(20.0, 20.0, 260.0, 2.0 * lh + 20.0)),
               "nested_inner_bounds_rect");
@@ -415,9 +418,175 @@ int main(void) {
         check(rectNear(l1, NSMakeRect(30.0, 30.0 + lh, 240.0, lh)), "nested_line1_rect");
         check(effO.location == 0 && effO.length == [ts length], "nested_outer_effective_range");
         check(effI.location == 0 && effI.length == [ts length], "nested_inner_effective_range");
+
+        /* Multi-paragraph nested block: Outer1 + Inner + After (matches macOS bottom bounds) */
+        NSTextBlock *o2 = [[[NSTextBlock alloc] init] autorelease];
+        [o2 setContentWidth:100.0 type:NSTextBlockPercentageValueType];
+        [o2 setWidth:10.0 type:NSTextBlockAbsoluteValueType forLayer:NSTextBlockMargin];
+        [o2 setWidth:2.0 type:NSTextBlockAbsoluteValueType forLayer:NSTextBlockBorder];
+        [o2 setWidth:5.0 type:NSTextBlockAbsoluteValueType forLayer:NSTextBlockPadding];
+        NSTextBlock *i2 = [[[NSTextBlock alloc] init] autorelease];
+        [i2 setContentWidth:100.0 type:NSTextBlockPercentageValueType];
+        [i2 setWidth:8.0 type:NSTextBlockAbsoluteValueType forLayer:NSTextBlockMargin];
+        [i2 setWidth:1.0 type:NSTextBlockAbsoluteValueType forLayer:NSTextBlockBorder];
+        [i2 setWidth:4.0 type:NSTextBlockAbsoluteValueType forLayer:NSTextBlockPadding];
+
+        NSMutableAttributedString *ndoc = [[[NSMutableAttributedString alloc] init] autorelease];
+        [ndoc
+            appendAttributedString:makeBlockText(@"Outer1\n", [NSArray arrayWithObject:o2], font)];
+        [ndoc appendAttributedString:makeBlockText(@"Inner\n",
+                                                   [NSArray arrayWithObjects:o2, i2, nil], font)];
+        [ndoc appendAttributedString:makeBlockText(@"After\n", nil, font)];
+        NSTextStorage *ts2 = [[[NSTextStorage alloc] initWithAttributedString:ndoc] autorelease];
+        NSLayoutManager *lm2 = [[[NSLayoutManager alloc] init] autorelease];
+        NSTextContainer *tc2 =
+            [[[NSTextContainer alloc] initWithContainerSize:NSMakeSize(400.0, 500.0)] autorelease];
+        [tc2 setLineFragmentPadding:0.0];
+        [lm2 addTextContainer:tc2];
+        [ts2 addLayoutManager:lm2];
+        [lm2 ensureLayoutForTextContainer:tc2];
+
+        NSRect o2b = [lm2 boundsRectForTextBlock:o2 atIndex:0 effectiveRange:NULL];
+        NSRect i2b = [lm2 boundsRectForTextBlock:i2 atIndex:7 effectiveRange:NULL];
+        NSRect afterLine = [lm2 lineFragmentRectForGlyphAtIndex:13 effectiveRange:NULL];
+        check(rectNear(o2b, NSMakeRect(0.0, 0.0, 400.0, 2.0 * lh + 47.0)),
+              "nested_multi_outer_bounds_rect");
+        check(rectNear(i2b, NSMakeRect(17.0, 17.0 + lh, 366.0, lh + 26.0)),
+              "nested_multi_inner_bounds_rect");
+        check(nearPt(afterLine.origin.y, 2.0 * lh + 47.0), "nested_multi_after_y");
     }
 
-    printf("SUMMARY fails=%d\n", g_fails);
+    /* 5. Real text drawing (drawGlyphsForGlyphRange:) inside a block (wrapped, bold, RTL) */
+    {
+        NSTextBlock *b = [[[NSTextBlock alloc] init] autorelease];
+        [b setContentWidth:100.0 type:NSTextBlockPercentageValueType];
+        [b setWidth:6.0 type:NSTextBlockAbsoluteValueType forLayer:NSTextBlockPadding];
+        [b setBackgroundColor:[NSColor colorWithCalibratedRed:0.95 green:0.95 blue:0.95 alpha:1.0]];
+
+        NSFont *boldFont = [NSFont fontWithName:@"Helvetica-Bold" size:12.0];
+        if (boldFont == nil)
+            boldFont = font;
+
+        NSMutableParagraphStyle *psL = [[[NSMutableParagraphStyle alloc] init] autorelease];
+        [psL setTextBlocks:[NSArray arrayWithObject:b]];
+        NSMutableParagraphStyle *psR = [[[NSMutableParagraphStyle alloc] init] autorelease];
+        [psR setTextBlocks:[NSArray arrayWithObject:b]];
+        [psR setBaseWritingDirection:NSWritingDirectionRightToLeft];
+
+        NSMutableAttributedString *doc = [[[NSMutableAttributedString alloc] init] autorelease];
+        [doc appendAttributedString:
+                 [[[NSAttributedString alloc]
+                     initWithString:@"Bold wrapped text inside a text block for glyph drawing\n"
+                         attributes:[NSDictionary
+                                        dictionaryWithObjectsAndKeys:boldFont, NSFontAttributeName,
+                                                                     [NSColor blackColor],
+                                                                     NSForegroundColorAttributeName,
+                                                                     psL,
+                                                                     NSParagraphStyleAttributeName,
+                                                                     nil]] autorelease]];
+        [doc appendAttributedString:[[[NSAttributedString alloc]
+                                        initWithString:@"RTL line\n"
+                                            attributes:[NSDictionary
+                                                           dictionaryWithObjectsAndKeys:
+                                                               font, NSFontAttributeName,
+                                                               [NSColor blackColor],
+                                                               NSForegroundColorAttributeName, psR,
+                                                               NSParagraphStyleAttributeName, nil]]
+                                        autorelease]];
+
+        NSTextStorage *ts = [[[NSTextStorage alloc] initWithAttributedString:doc] autorelease];
+        NSLayoutManager *lm = [[[NSLayoutManager alloc] init] autorelease];
+        NSTextContainer *tc =
+            [[[NSTextContainer alloc] initWithContainerSize:NSMakeSize(160.0, 200.0)] autorelease];
+        [tc setLineFragmentPadding:0.0];
+        [lm addTextContainer:tc];
+        [ts addLayoutManager:lm];
+        [lm ensureLayoutForTextContainer:tc];
+
+        NSInteger w = 160, h = 100;
+        NSBitmapImageRep *rep =
+            [[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
+                                                     pixelsWide:w
+                                                     pixelsHigh:h
+                                                  bitsPerSample:8
+                                                samplesPerPixel:4
+                                                       hasAlpha:YES
+                                                       isPlanar:NO
+                                                 colorSpaceName:NSCalibratedRGBColorSpace
+                                                   bitmapFormat:0
+                                                    bytesPerRow:w * 4
+                                                   bitsPerPixel:32] autorelease];
+        [rep setSize:NSMakeSize(160.0, 100.0)];
+        NSGraphicsContext *ctx = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
+        [NSGraphicsContext saveGraphicsState];
+        [NSGraphicsContext setCurrentContext:ctx];
+        CGContextRef cg = [ctx CGContext];
+        CGContextSetRGBFillColor(cg, 1.0, 1.0, 1.0, 1.0);
+        CGContextFillRect(cg, CGRectMake(0, 0, 160.0, 100.0));
+        CGContextTranslateCTM(cg, 0, 100.0);
+        CGContextScaleCTM(cg, 1.0, -1.0);
+        NSRange allGlyphs = NSMakeRange(0, [lm numberOfGlyphs]);
+        [lm drawBackgroundForGlyphRange:allGlyphs atPoint:NSZeroPoint];
+        [lm drawGlyphsForGlyphRange:allGlyphs atPoint:NSZeroPoint];
+        [NSGraphicsContext restoreGraphicsState];
+
+        const unsigned char *px = [rep bitmapData];
+        int darkCount = 0;
+        for (NSInteger y = 6; y < 80; y++) {
+            for (NSInteger x = 6; x < 154; x++) {
+                const unsigned char *p = px + (y * w + x) * 4;
+                if (p[0] < 120 && p[1] < 120 && p[2] < 120)
+                    darkCount++;
+            }
+        }
+        check(darkCount > 50, "block_draw_glyphs_has_ink");
+    }
+
+    /* 6. Ordinary paragraph RTL baseWritingDirection alignment parity with macOS */
+    {
+        NSTextAlignment aligns[4] = {NSTextAlignmentNatural, NSTextAlignmentLeft,
+                                     NSTextAlignmentRight, NSTextAlignmentCenter};
+        const char *anames[4] = {"natural", "left", "right", "center"};
+        for (int dir = 0; dir < 2; dir++) {
+            NSWritingDirection wd =
+                (dir == 0) ? NSWritingDirectionLeftToRight : NSWritingDirectionRightToLeft;
+            for (int a = 0; a < 4; a++) {
+                NSMutableParagraphStyle *ps = [[[NSMutableParagraphStyle alloc] init] autorelease];
+                [ps setBaseWritingDirection:wd];
+                [ps setAlignment:aligns[a]];
+                NSDictionary *attrs =
+                    [NSDictionary dictionaryWithObjectsAndKeys:font, NSFontAttributeName, ps,
+                                                               NSParagraphStyleAttributeName, nil];
+                NSTextStorage *ts = [[[NSTextStorage alloc] initWithString:@"Hello"
+                                                                attributes:attrs] autorelease];
+                NSLayoutManager *lm = [[[NSLayoutManager alloc] init] autorelease];
+                NSTextContainer *tc = [[[NSTextContainer alloc]
+                    initWithContainerSize:NSMakeSize(300.0, 100.0)] autorelease];
+                [tc setLineFragmentPadding:0.0];
+                [lm addTextContainer:tc];
+                [ts addLayoutManager:lm];
+                [lm ensureLayoutForTextContainer:tc];
+                NSRect used = [lm lineFragmentUsedRectForGlyphAtIndex:0 effectiveRange:NULL];
+                int ok = 0;
+                if (a == 0) {
+                    ok = (dir == 0) ? nearPt(used.origin.x, 0.0)
+                                    : (used.origin.x > 200.0 && nearPt(NSMaxX(used), 300.0));
+                } else if (a == 1) {
+                    ok = nearPt(used.origin.x, 0.0);
+                } else if (a == 2) {
+                    ok = (used.origin.x > 200.0 && nearPt(NSMaxX(used), 300.0));
+                } else {
+                    ok = (used.origin.x > 100.0 && used.origin.x < 160.0);
+                }
+                char cname[64];
+                snprintf(cname, sizeof(cname), "plain_para_%s_%s", dir == 0 ? "ltr" : "rtl",
+                         anames[a]);
+                check(ok, cname);
+            }
+        }
+    }
+
+    printf("SUMMARY appkit_nstextblock_layout_test fails=%d\n", g_fails);
     [pool drain];
     return g_fails ? 1 : 0;
 }

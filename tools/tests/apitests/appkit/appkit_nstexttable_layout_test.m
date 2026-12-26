@@ -570,7 +570,219 @@ int main(void) {
         check(ms < 5000.0, "table_1000_rows_under_5s");
     }
 
-    printf("SUMMARY fails=%d\n", g_fails);
+    /* 10. Huge, negative, and overflowing row/column spans and starting indices */
+    {
+        struct {
+            const char *name;
+            NSInteger sr;
+            NSInteger rs;
+            NSInteger sc;
+            NSInteger cs;
+        } spanCases[] = {
+            {"span_huge_row_1e9", 0, 1000000000, 0, 1},
+            {"span_overflow_row_1shl61", 0, (NSInteger)(1LL << 61), 0, 1},
+            {"span_huge_col_1e9", 0, 1, 0, 1000000000},
+            {"span_overflow_col_1shl61", 0, 1, 0, (NSInteger)(1LL << 61)},
+            {"span_negative_all", -5, -3, -2, -4},
+            {"span_huge_start_row", 1000000000, 1, 0, 1},
+            {"span_huge_start_col", 0, 1, 1000000000, 1},
+            {"span_max_row_overflow", NSIntegerMax - 2, 10, 0, 1},
+            {"span_max_col_overflow", 0, 1, NSIntegerMax - 2, 10},
+        };
+        for (size_t i = 0; i < sizeof(spanCases) / sizeof(spanCases[0]); i++) {
+            NSTextTable *tbl = [[[NSTextTable alloc] init] autorelease];
+            [tbl setNumberOfColumns:2];
+            NSTextTableBlock *c0 =
+                [[[NSTextTableBlock alloc] initWithTable:tbl
+                                             startingRow:spanCases[i].sr
+                                                 rowSpan:spanCases[i].rs
+                                          startingColumn:spanCases[i].sc
+                                              columnSpan:spanCases[i].cs] autorelease];
+            NSTextTableBlock *c1 = [[[NSTextTableBlock alloc] initWithTable:tbl
+                                                                startingRow:0
+                                                                    rowSpan:1
+                                                             startingColumn:1
+                                                                 columnSpan:1] autorelease];
+            NSMutableAttributedString *doc = [[[NSMutableAttributedString alloc] init] autorelease];
+            [doc appendAttributedString:makeCellText(@"A\n", c0, font, NSWritingDirectionNatural)];
+            [doc appendAttributedString:makeCellText(@"B\n", c1, font, NSWritingDirectionNatural)];
+            NSTextStorage *ts = [[[NSTextStorage alloc] initWithAttributedString:doc] autorelease];
+            NSLayoutManager *lm = [[[NSLayoutManager alloc] init] autorelease];
+            NSTextContainer *tc = [[[NSTextContainer alloc]
+                initWithContainerSize:NSMakeSize(400.0, 500.0)] autorelease];
+            [tc setLineFragmentPadding:0.0];
+            [lm addTextContainer:tc];
+            [ts addLayoutManager:lm];
+            [lm ensureLayoutForTextContainer:tc];
+            NSRect b0 = [lm boundsRectForTextBlock:c0 atIndex:0 effectiveRange:NULL];
+            NSRect b1 = [lm boundsRectForTextBlock:c1 atIndex:2 effectiveRange:NULL];
+            int ok = isfinite(b0.origin.x) && isfinite(b0.origin.y) && b0.size.width > 0.0 &&
+                     b0.size.height >= lh - 0.01 && isfinite(b1.origin.x) &&
+                     isfinite(b1.origin.y) && b1.size.width > 0.0 && b1.size.height >= lh - 0.01;
+            check(ok, spanCases[i].name);
+        }
+    }
+
+    /* 11. Percentage and absolute table width minus outer horizontal margins/border/padding */
+    {
+        for (int isPct = 0; isPct <= 1; isPct++) {
+            NSTextTable *tbl = [[[NSTextTable alloc] init] autorelease];
+            [tbl setNumberOfColumns:2];
+            [tbl setContentWidth:(isPct ? 80.0 : 200.0)
+                            type:(isPct ? NSTextBlockPercentageValueType
+                                        : NSTextBlockAbsoluteValueType)];
+            [tbl setWidth:10.0 type:NSTextBlockAbsoluteValueType forLayer:NSTextBlockMargin];
+            [tbl setWidth:2.0 type:NSTextBlockAbsoluteValueType forLayer:NSTextBlockBorder];
+            [tbl setWidth:4.0 type:NSTextBlockAbsoluteValueType forLayer:NSTextBlockPadding];
+            NSTextTableBlock *c0 = [[[NSTextTableBlock alloc] initWithTable:tbl
+                                                                startingRow:0
+                                                                    rowSpan:1
+                                                             startingColumn:0
+                                                                 columnSpan:1] autorelease];
+            NSTextTableBlock *c1 = [[[NSTextTableBlock alloc] initWithTable:tbl
+                                                                startingRow:0
+                                                                    rowSpan:1
+                                                             startingColumn:1
+                                                                 columnSpan:1] autorelease];
+            NSMutableAttributedString *doc = [[[NSMutableAttributedString alloc] init] autorelease];
+            [doc appendAttributedString:makeCellText(@"A\n", c0, font, NSWritingDirectionNatural)];
+            [doc appendAttributedString:makeCellText(@"B\n", c1, font, NSWritingDirectionNatural)];
+            NSTextStorage *ts = [[[NSTextStorage alloc] initWithAttributedString:doc] autorelease];
+            NSLayoutManager *lm = [[[NSLayoutManager alloc] init] autorelease];
+            NSTextContainer *tc = [[[NSTextContainer alloc]
+                initWithContainerSize:NSMakeSize(400.0, 500.0)] autorelease];
+            [tc setLineFragmentPadding:0.0];
+            [lm addTextContainer:tc];
+            [ts addLayoutManager:lm];
+            [lm ensureLayoutForTextContainer:tc];
+            NSRect b0 = [lm boundsRectForTextBlock:c0 atIndex:0 effectiveRange:NULL];
+            NSRect b1 = [lm boundsRectForTextBlock:c1 atIndex:2 effectiveRange:NULL];
+            CGFloat wantCellW = isPct ? 144.0 : 84.0;
+            check(rectNear(b0, NSMakeRect(16.0, 16.0, wantCellW, lh)) &&
+                      rectNear(b1, NSMakeRect(16.0 + wantCellW, 16.0, wantCellW, lh)),
+                  isPct ? "table_pct_width_minus_outer_insets"
+                        : "table_abs_width_minus_outer_insets");
+        }
+    }
+
+    /* 12. drawGlyphsForGlyphRange: with real text (wrapped, bold, RTL, middle & bottom valign) */
+    {
+        NSTextTable *tbl = [[[NSTextTable alloc] init] autorelease];
+        [tbl setNumberOfColumns:3];
+        [tbl setCollapsesBorders:YES];
+        [tbl setLayoutAlgorithm:NSTextTableFixedLayoutAlgorithm];
+
+        NSTextTableBlock *c0 = [[[NSTextTableBlock alloc] initWithTable:tbl
+                                                            startingRow:0
+                                                                rowSpan:1
+                                                         startingColumn:0
+                                                             columnSpan:1] autorelease];
+        NSTextTableBlock *c1 = [[[NSTextTableBlock alloc] initWithTable:tbl
+                                                            startingRow:0
+                                                                rowSpan:1
+                                                         startingColumn:1
+                                                             columnSpan:1] autorelease];
+        NSTextTableBlock *c2 = [[[NSTextTableBlock alloc] initWithTable:tbl
+                                                            startingRow:0
+                                                                rowSpan:1
+                                                         startingColumn:2
+                                                             columnSpan:1] autorelease];
+        NSTextTableBlock *cells[3] = {c0, c1, c2};
+        for (int i = 0; i < 3; i++) {
+            [cells[i] setWidth:1.0 type:NSTextBlockAbsoluteValueType forLayer:NSTextBlockBorder];
+            [cells[i] setWidth:4.0 type:NSTextBlockAbsoluteValueType forLayer:NSTextBlockPadding];
+            [cells[i] setBackgroundColor:[NSColor whiteColor]];
+            [cells[i] setBorderColor:[NSColor colorWithCalibratedRed:0.7
+                                                               green:0.7
+                                                                blue:0.7
+                                                               alpha:1.0]];
+        }
+        [c0 setVerticalAlignment:NSTextBlockTopAlignment];
+        [c1 setVerticalAlignment:NSTextBlockMiddleAlignment];
+        [c2 setVerticalAlignment:NSTextBlockBottomAlignment];
+
+        NSFont *boldFont = [NSFont fontWithName:@"Helvetica-Bold" size:12.0];
+        if (boldFont == nil)
+            boldFont = font;
+
+        NSMutableAttributedString *doc = [[[NSMutableAttributedString alloc] init] autorelease];
+        [doc appendAttributedString:
+                 makeCellText(@"Long wrapped bold text that spans multiple lines in column zero\n",
+                              c0, boldFont, NSWritingDirectionNatural)];
+        [doc appendAttributedString:makeCellText(@"Middle\n", c1, font, NSWritingDirectionNatural)];
+        [doc appendAttributedString:makeCellText(@"RTL Bot\n", c2, font,
+                                                 NSWritingDirectionRightToLeft)];
+
+        NSTextStorage *ts = [[[NSTextStorage alloc] initWithAttributedString:doc] autorelease];
+        NSLayoutManager *lm = [[[NSLayoutManager alloc] init] autorelease];
+        NSTextContainer *tc =
+            [[[NSTextContainer alloc] initWithContainerSize:NSMakeSize(300.0, 200.0)] autorelease];
+        [tc setLineFragmentPadding:0.0];
+        [lm addTextContainer:tc];
+        [ts addLayoutManager:lm];
+        [lm ensureLayoutForTextContainer:tc];
+
+        NSRect b0 = [lm boundsRectForTextBlock:c0 atIndex:0 effectiveRange:NULL];
+        NSInteger w = 300, h = (NSInteger)ceil(b0.size.height) + 10;
+        if (h < 60)
+            h = 60;
+        NSBitmapImageRep *rep =
+            [[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
+                                                     pixelsWide:w
+                                                     pixelsHigh:h
+                                                  bitsPerSample:8
+                                                samplesPerPixel:4
+                                                       hasAlpha:YES
+                                                       isPlanar:NO
+                                                 colorSpaceName:NSCalibratedRGBColorSpace
+                                                   bitmapFormat:0
+                                                    bytesPerRow:w * 4
+                                                   bitsPerPixel:32] autorelease];
+        [rep setSize:NSMakeSize((CGFloat)w, (CGFloat)h)];
+        NSGraphicsContext *baseCtx = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
+        CGContextRef cg = [baseCtx CGContext];
+        CGContextSetRGBFillColor(cg, 1.0, 1.0, 1.0, 1.0);
+        CGContextFillRect(cg, CGRectMake(0, 0, (CGFloat)w, (CGFloat)h));
+        CGContextTranslateCTM(cg, 0, (CGFloat)h);
+        CGContextScaleCTM(cg, 1.0, -1.0);
+        NSGraphicsContext *ctx = [NSGraphicsContext graphicsContextWithCGContext:cg flipped:YES];
+        [NSGraphicsContext saveGraphicsState];
+        [NSGraphicsContext setCurrentContext:ctx];
+        NSRange allGlyphs = NSMakeRange(0, [lm numberOfGlyphs]);
+        [lm drawBackgroundForGlyphRange:allGlyphs atPoint:NSZeroPoint];
+        [lm drawGlyphsForGlyphRange:allGlyphs atPoint:NSZeroPoint];
+        [NSGraphicsContext restoreGraphicsState];
+
+        const unsigned char *px = [rep bitmapData];
+        int inkCol0 = 0, inkCol1Mid = 0, inkCol2BotRight = 0;
+        NSInteger rowH = (NSInteger)floor(b0.size.height);
+        for (NSInteger y = 3; y < rowH - 3 && y < h; y++) {
+            for (NSInteger x = 3; x < 97; x++) {
+                const unsigned char *p = px + (y * w + x) * 4;
+                if (p[0] < 100 && p[1] < 100 && p[2] < 100)
+                    inkCol0++;
+            }
+            if (y >= rowH / 4 && y <= (rowH * 3) / 4) {
+                for (NSInteger x = 103; x < 197; x++) {
+                    const unsigned char *p = px + (y * w + x) * 4;
+                    if (p[0] < 100 && p[1] < 100 && p[2] < 100)
+                        inkCol1Mid++;
+                }
+            }
+            if (y >= (rowH * 2) / 3) {
+                for (NSInteger x = 240; x < 297; x++) {
+                    const unsigned char *p = px + (y * w + x) * 4;
+                    if (p[0] < 100 && p[1] < 100 && p[2] < 100)
+                        inkCol2BotRight++;
+                }
+            }
+        }
+        check(inkCol0 > 80, "table_draw_glyphs_col0_wrapped_bold");
+        check(inkCol1Mid > 15, "table_draw_glyphs_col1_middle");
+        check(inkCol2BotRight > 15, "table_draw_glyphs_col2_bottom_rtl");
+    }
+
+    printf("SUMMARY appkit_nstexttable_layout_test fails=%d\n", g_fails);
     [pool drain];
     return g_fails ? 1 : 0;
 }
