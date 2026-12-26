@@ -156,6 +156,43 @@ float sl_backdrop_resolve_corner_radius(int32_t material, float corner_override,
     return 0.0f;
 }
 
+float sl_backdrop_resolve_blur_radius(int32_t material, float blur_radius_override, float scale) {
+    if (scale < 1.0f)
+        scale = 1.0f;
+    /* Blur overrides are backing pixels; presets are in points. Never scale an
+     * override twice. */
+    float blur_r = blur_radius_override;
+    if (!(blur_r > 0.0f)) {
+        sl_backdrop_preset_t p;
+        sl_backdrop_get_preset(material, &p);
+        blur_r = p.blur_radius * scale;
+    }
+    if (blur_r < 2.0f)
+        blur_r = 2.0f;
+    if (blur_r > 64.0f)
+        blur_r = 64.0f;
+    return blur_r;
+}
+
+int32_t sl_backdrop_blur_quarter_radius(float blur_r) {
+    /* Quarter-resolution (4x downsampled) separable box blur radius */
+    int32_t rad_qtr = (int32_t)lroundf(blur_r * 0.22f);
+    if (rad_qtr < 1)
+        rad_qtr = 1;
+    if (rad_qtr > 20)
+        rad_qtr = 20;
+    return rad_qtr;
+}
+
+int32_t sl_backdrop_blur_pad(float blur_r) {
+    int32_t pad = (int32_t)ceilf(blur_r * 1.5f);
+    if (pad < 8)
+        pad = 8;
+    if (pad > 72)
+        pad = 72;
+    return pad;
+}
+
 static float sl_shadow_effective_stdev(float std_dev, float scale);
 
 float sl_shadow_outer_rim_width_px(float scale) {
@@ -733,22 +770,9 @@ void sl_backdrop_apply_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h, uint32_
         return;
     }
 
-    /* Blur overrides are backing pixels; presets are in points. */
-    float blur_r =
-        (blur_radius_override > 0.0f) ? blur_radius_override : preset.blur_radius * scale;
-    blur_r = sl_clampf(blur_r, 2.0f, 64.0f);
-    /* Quarter-resolution (4x downsampled) separable box blur radius */
-    int32_t rad_qtr = (int32_t)lroundf(blur_r * 0.22f);
-    if (rad_qtr < 1)
-        rad_qtr = 1;
-    if (rad_qtr > 20)
-        rad_qtr = 20;
-
-    int32_t pad = (int32_t)ceilf(blur_r * 1.5f);
-    if (pad < 8)
-        pad = 8;
-    if (pad > 72)
-        pad = 72;
+    float blur_r = sl_backdrop_resolve_blur_radius(material, blur_radius_override, scale);
+    int32_t rad_qtr = sl_backdrop_blur_quarter_radius(blur_r);
+    int32_t pad = sl_backdrop_blur_pad(blur_r);
 
     /* Padded source ROI clamped strictly to framebuffer (zero edge bleed). */
     int32_t rx0 = vis.x0 - pad;

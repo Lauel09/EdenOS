@@ -1,0 +1,35 @@
+name: Pull request text
+
+# Fails when a pull request text is over 250 words or lacks a heading of
+# .github/PULL_REQUEST_TEMPLATE.md. Editing the text runs the check again.
+#
+# Uses pull_request (never pull_request_target) with read-only access. The text
+# is read from the event file and never placed in a shell command.
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-text-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pr-text:
+    name: pull request text
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Test the checker
+        run: python3 -I tools/tests/test_check_pr_text.py
+
+      - name: Check the text
+        run: python3 -I tools/dev/check-pr-text.py --event "$GITHUB_EVENT_PATH"

@@ -47,11 +47,12 @@ static int findColorBounds(NSBitmapImageRep *rep, int tr, int tg, int tb, int sc
                            NSRect *outPt) {
     NSInteger w = [rep pixelsWide];
     NSInteger h = [rep pixelsHigh];
+    NSInteger bpr = [rep bytesPerRow];
     const unsigned char *p = [rep bitmapData];
     NSInteger minX = w, minY = h, maxX = -1, maxY = -1, count = 0;
     for (NSInteger y = 0; y < h; y++) {
         for (NSInteger x = 0; x < w; x++) {
-            const unsigned char *px = p + (y * w + x) * 4;
+            const unsigned char *px = p + y * bpr + x * 4;
             if (abs((int)px[0] - tr) <= 4 && abs((int)px[1] - tg) <= 4 &&
                 abs((int)px[2] - tb) <= 4) {
                 if (x < minX)
@@ -160,6 +161,8 @@ int main(void) {
         NSRect inRect = NSMakeRect(5.0, 10.0, 400.0, 300.0);
         NSPoint pt = NSMakePoint(15.0, 25.0);
 
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wnonnull"
         NSRect r0 = [b rectForLayoutAtPoint:pt
                                      inRect:inRect
                               textContainer:nil
@@ -257,6 +260,7 @@ int main(void) {
                                    characterRange:NSMakeRange(0, 1)];
         check(rectNear(lNarrow, NSMakeRect(10.0, 10.0, 380.0, 290.0)),
               "rect_for_layout_narrow_clamped");
+#pragma clang diagnostic pop
     }
 
     /* 3. Offscreen 1x and 2x background + 4-edge border drawing */
@@ -531,10 +535,11 @@ int main(void) {
         [NSGraphicsContext restoreGraphicsState];
 
         const unsigned char *px = [rep bitmapData];
+        NSInteger bpr = [rep bytesPerRow];
         int darkCount = 0;
         for (NSInteger y = 6; y < 80; y++) {
             for (NSInteger x = 6; x < 154; x++) {
-                const unsigned char *p = px + (y * w + x) * 4;
+                const unsigned char *p = px + y * bpr + x * 4;
                 if (p[0] < 120 && p[1] < 120 && p[2] < 120)
                     darkCount++;
             }
@@ -587,6 +592,8 @@ int main(void) {
     }
 
     printf("SUMMARY appkit_nstextblock_layout_test fails=%d\n", g_fails);
+    printf("FAILS=%d\n", g_fails);
+    printf("APPKIT-NSTEXTBLOCK-LAYOUT-PROBE-DONE\n");
     [pool drain];
     return g_fails ? 1 : 0;
 }

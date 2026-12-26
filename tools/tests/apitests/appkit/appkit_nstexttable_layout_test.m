@@ -63,12 +63,15 @@ static CGFloat measurePlainLineHeight(NSFont *font) {
 static int countColorPixels(NSBitmapImageRep *rep, int tr, int tg, int tb) {
     NSInteger w = [rep pixelsWide];
     NSInteger h = [rep pixelsHigh];
+    NSInteger bpr = [rep bytesPerRow];
     const unsigned char *p = [rep bitmapData];
     int count = 0;
-    for (NSInteger i = 0; i < w * h; i++) {
-        const unsigned char *px = p + i * 4;
-        if (abs((int)px[0] - tr) <= 4 && abs((int)px[1] - tg) <= 4 && abs((int)px[2] - tb) <= 4)
-            count++;
+    for (NSInteger y = 0; y < h; y++) {
+        for (NSInteger x = 0; x < w; x++) {
+            const unsigned char *px = p + y * bpr + x * 4;
+            if (abs((int)px[0] - tr) <= 4 && abs((int)px[1] - tg) <= 4 && abs((int)px[2] - tb) <= 4)
+                count++;
+        }
     }
     return count;
 }
@@ -104,10 +107,13 @@ int main(void) {
         BOOL threw = NO;
         NSString *exName = nil;
         @try {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wnonnull"
             (void)[cell rectForLayoutAtPoint:NSZeroPoint
                                       inRect:NSMakeRect(0, 0, 200, 200)
                                textContainer:nil
                               characterRange:NSMakeRange(0, 1)];
+#pragma clang diagnostic pop
         } @catch (NSException *ex) {
             threw = YES;
             exName = [ex name];
@@ -754,24 +760,25 @@ int main(void) {
         [NSGraphicsContext restoreGraphicsState];
 
         const unsigned char *px = [rep bitmapData];
+        NSInteger bpr = [rep bytesPerRow];
         int inkCol0 = 0, inkCol1Mid = 0, inkCol2BotRight = 0;
         NSInteger rowH = (NSInteger)floor(b0.size.height);
         for (NSInteger y = 3; y < rowH - 3 && y < h; y++) {
             for (NSInteger x = 3; x < 97; x++) {
-                const unsigned char *p = px + (y * w + x) * 4;
+                const unsigned char *p = px + y * bpr + x * 4;
                 if (p[0] < 100 && p[1] < 100 && p[2] < 100)
                     inkCol0++;
             }
             if (y >= rowH / 4 && y <= (rowH * 3) / 4) {
                 for (NSInteger x = 103; x < 197; x++) {
-                    const unsigned char *p = px + (y * w + x) * 4;
+                    const unsigned char *p = px + y * bpr + x * 4;
                     if (p[0] < 100 && p[1] < 100 && p[2] < 100)
                         inkCol1Mid++;
                 }
             }
             if (y >= (rowH * 2) / 3) {
                 for (NSInteger x = 240; x < 297; x++) {
-                    const unsigned char *p = px + (y * w + x) * 4;
+                    const unsigned char *p = px + y * bpr + x * 4;
                     if (p[0] < 100 && p[1] < 100 && p[2] < 100)
                         inkCol2BotRight++;
                 }
@@ -1007,6 +1014,8 @@ int main(void) {
     }
 
     printf("SUMMARY appkit_nstexttable_layout_test fails=%d\n", g_fails);
+    printf("FAILS=%d\n", g_fails);
+    printf("APPKIT-NSTEXTTABLE-LAYOUT-PROBE-DONE\n");
     [pool drain];
     return g_fails ? 1 : 0;
 }

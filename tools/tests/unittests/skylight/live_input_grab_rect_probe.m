@@ -32,6 +32,7 @@
  */
 
 #import <AppKit/AppKit.h>
+#import <AppKit/NSToolTipWindow.h>
 #import <CoreFoundation/CoreFoundation.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <IOSurface/IOSurfaceRef.h>
@@ -369,6 +370,7 @@ static int run_unit_mode(void) {
     if (self != nil) {
         _label = [label copy];
         _fillColor = [color retain];
+        [self registerForDraggedTypes:[NSArray arrayWithObject:NSPasteboardTypeString]];
     }
     return self;
 }
@@ -396,6 +398,26 @@ static int run_unit_mode(void) {
     probe_log("CLICK target=%s wid=%ld loc=(%.1f,%.1f) frame=(%.1f,%.1f,%.1f,%.1f)\n",
               [_label UTF8String], (long)[w windowNumber], (double)loc.x, (double)loc.y,
               (double)f.origin.x, (double)f.origin.y, (double)f.size.width, (double)f.size.height);
+}
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
+    (void)sender;
+    NSWindow *w = [self window];
+    probe_log("DRAG target=%s wid=%ld event=enter\n", [_label UTF8String], (long)[w windowNumber]);
+    return NSDragOperationCopy;
+}
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)sender {
+    (void)sender;
+    return NSDragOperationCopy;
+}
+- (BOOL)prepareForDragOperation:(id<NSDraggingInfo>)sender {
+    (void)sender;
+    return YES;
+}
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
+    (void)sender;
+    NSWindow *w = [self window];
+    probe_log("DRAG target=%s wid=%ld event=drop\n", [_label UTF8String], (long)[w windowNumber]);
+    return YES;
 }
 @end
 
@@ -455,6 +477,38 @@ static int run_unit_mode(void) {
 }
 @end
 
+@interface TipTrigger : NSObject
+- (void)tick:(NSTimer *)timer;
+@end
+
+@implementation TipTrigger
+- (void)tick:(NSTimer *)timer {
+    (void)timer;
+    if (access("/tmp/p_b_tip.cmd", F_OK) == 0) {
+        unlink("/tmp/p_b_tip.cmd");
+        NSToolTipWindow *tip = [NSToolTipWindow sharedToolTipWindow];
+        [tip setToolTip:@"Click-through tooltip"];
+        [tip orderFront:nil];
+        NSRect f = [tip frame];
+        CGFloat screenH = 800.0;
+        NSArray *screens = [NSScreen screens];
+        if ([screens count] > 0)
+            screenH = [[screens objectAtIndex:0] frame].size.height;
+        double qx = f.origin.x + f.size.width * 0.5;
+        double qy = screenH - (f.origin.y + f.size.height * 0.5);
+        probe_log("TOOLTIP_SHOW wid=%ld frame=(%.1f,%.1f,%.1f,%.1f) qmp=(%.1f,%.1f)\n",
+                  (long)[tip windowNumber], (double)f.origin.x, (double)f.origin.y,
+                  (double)f.size.width, (double)f.size.height, qx, qy);
+    }
+    if (access("/tmp/p_b_tip_hide.cmd", F_OK) == 0) {
+        unlink("/tmp/p_b_tip_hide.cmd");
+        NSToolTipWindow *tip = [NSToolTipWindow sharedToolTipWindow];
+        [tip orderOut:nil];
+        probe_log("TOOLTIP_HIDE\n");
+    }
+}
+@end
+
 static ProbeWindow *make_probe_window(NSRect frame, NSInteger level, NSString *label,
                                       NSColor *color) {
     ProbeWindow *win = [[ProbeWindow alloc] initWithContentRect:frame
@@ -495,10 +549,17 @@ static int run_app_b_mode(void) {
                                    selector:@selector(tick:)
                                    userInfo:nil
                                     repeats:YES];
+    TipTrigger *tipTrig = [[TipTrigger alloc] init];
+    [NSTimer scheduledTimerWithTimeInterval:0.03
+                                     target:tipTrig
+                                   selector:@selector(tick:)
+                                   userInfo:nil
+                                    repeats:YES];
     [app run];
     [winB orderOut:nil];
     [winB release];
     [mon release];
+    [tipTrig release];
     [pool release];
     return 0;
 }
@@ -518,6 +579,12 @@ static int run_app_a_grab_mode(uint32_t flags) {
                                                                         green:0.45
                                                                          blue:0.15
                                                                         alpha:1.0]);
+    /* Click-through window owned by the grab owner, over B_main and away from
+     * A_main/A_popup.  It must not count as an owner window for modal grabs. */
+    ProbeWindow *winGhost =
+        make_probe_window(NSMakeRect(640.0, 250.0, 180.0, 100.0), NSFloatingWindowLevel, @"A_ghost",
+                          [NSColor colorWithCalibratedRed:0.45 green:0.25 blue:0.70 alpha:1.0]);
+    [winGhost setIgnoresMouseEvents:YES];
     usleep(120000);
 
     int dismissTok = NOTIFY_TOKEN_INVALID;
@@ -544,8 +611,10 @@ static int run_app_a_grab_mode(uint32_t flags) {
     [app run];
     if (dismissTok != NOTIFY_TOKEN_INVALID)
         (void)notify_cancel(dismissTok);
+    [winGhost orderOut:nil];
     [winPopup orderOut:nil];
     [winMain orderOut:nil];
+    [winGhost release];
     [winPopup release];
     [winMain release];
     [mon release];
@@ -582,6 +651,62 @@ static int run_app_a_rect_mode(void) {
     [mon release];
     [pool release];
     return (rc == 0) ? 0 : 1;
+}
+
+static int run_app_a_clickthrough_mode(void) {
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    NSApplication *app = [NSApplication sharedApplication];
+    [app setActivationPolicy:NSApplicationActivationPolicyRegular];
+    [app finishLaunching];
+
+    ProbeWindow *winGhost =
+        make_probe_window(NSMakeRect(640.0, 250.0, 180.0, 100.0), NSFloatingWindowLevel, @"A_ghost",
+                          [NSColor colorWithCalibratedRed:0.45 green:0.25 blue:0.70 alpha:1.0]);
+    [winGhost setIgnoresMouseEvents:YES];
+    usleep(120000);
+    probe_log("READY_CT pid=%d ghost_wid=%ld\n", (int)getpid(), (long)[winGhost windowNumber]);
+
+    ProbeMonitor *mon = [[ProbeMonitor alloc] initWithDismissToken:NOTIFY_TOKEN_INVALID
+                                                           grabWid:0u
+                                                           hasGrab:NO];
+    [NSTimer scheduledTimerWithTimeInterval:0.03
+                                     target:mon
+                                   selector:@selector(tick:)
+                                   userInfo:nil
+                                    repeats:YES];
+    [app run];
+    [winGhost orderOut:nil];
+    [winGhost release];
+    [mon release];
+    [pool release];
+    return 0;
+}
+
+static int run_drag_source_mode(int x, int y) {
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    (void)[NSApplication sharedApplication];
+    NSPasteboard *pb = [NSPasteboard pasteboardWithName:NSPasteboardNameDrag];
+    [pb clearContents];
+    NSPasteboardItem *item = [[[NSPasteboardItem alloc] init] autorelease];
+    [item setString:@"click-through-drag" forType:NSPasteboardTypeString];
+    BOOL wrote = [pb writeObjects:[NSArray arrayWithObject:item]];
+    CGSConnectionID cid = SLSMainConnectionID();
+    uint32_t sid = 0;
+    int rc = (cid != 0 && wrote) ? SLSDragBegin(cid, 0, "Apple CFPasteboard drag", 1u, x, y, NULL,
+                                                48, 48, 24, 24, &sid)
+                                 : -1;
+    probe_log("DRAG_SOURCE begin rc=%d sid=%u at=(%d,%d) wrote=%d\n", rc, sid, x, y, wrote ? 1 : 0);
+    usleep(500000);
+    int drop_rc = (sid != 0) ? SLSDragDrop(cid, sid, x, y) : -1;
+    probe_log("DRAG_SOURCE drop rc=%d\n", drop_rc);
+    usleep(700000);
+    SLSDragState st;
+    memset(&st, 0, sizeof(st));
+    int qrc = SLSDragQueryState(cid, &st);
+    probe_log("DRAG_SOURCE state q=%d active=%u target_wid=%u accepted_op=%u events_sent=%u\n", qrc,
+              st.active, st.target_wid, st.accepted_op, st.events_sent);
+    [pool release];
+    return (rc == 0 && drop_rc == 0) ? 0 : 1;
 }
 
 static int run_shield_mode(void) {
@@ -657,6 +782,7 @@ int main(int argc, char **argv) {
     const char *log_path = NULL;
     const char *topic = NULL;
     uint32_t flags = 0u;
+    int drag_x = 0, drag_y = 0;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--mode") == 0 && i + 1 < argc) {
@@ -667,11 +793,18 @@ int main(int argc, char **argv) {
             flags = (uint32_t)strtoul(argv[++i], NULL, 0);
         } else if (strcmp(argv[i], "--topic") == 0 && i + 1 < argc) {
             topic = argv[++i];
+        } else if (strcmp(argv[i], "--x") == 0 && i + 1 < argc) {
+            drag_x = atoi(argv[++i]);
+        } else if (strcmp(argv[i], "--y") == 0 && i + 1 < argc) {
+            drag_y = atoi(argv[++i]);
         }
     }
 
     if (mode == NULL) {
-        fprintf(stderr, "usage: %s --mode <unit|app_b|app_a_grab|app_a_rect|shield|notify_state>\n",
+        fprintf(stderr,
+                "usage: %s --mode "
+                "<unit|app_b|app_a_grab|app_a_rect|app_a_clickthrough|drag_source|shield|"
+                "notify_state>\n",
                 argv[0]);
         return 2;
     }
@@ -696,6 +829,10 @@ int main(int argc, char **argv) {
         rc = run_app_a_grab_mode(flags);
     } else if (strcmp(mode, "app_a_rect") == 0) {
         rc = run_app_a_rect_mode();
+    } else if (strcmp(mode, "app_a_clickthrough") == 0) {
+        rc = run_app_a_clickthrough_mode();
+    } else if (strcmp(mode, "drag_source") == 0) {
+        rc = run_drag_source_mode(drag_x, drag_y);
     } else if (strcmp(mode, "shield") == 0) {
         rc = run_shield_mode();
     } else if (strcmp(mode, "notify_state") == 0) {
