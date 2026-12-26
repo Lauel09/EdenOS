@@ -17,8 +17,94 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSView.h>
 #import <AppKit/NSGraphicsContextFunctions.h>
 #import <ApplicationServices/ApplicationServices.h>
+#include <stdlib.h>
+#include <string.h>
 
 const float NSStringDrawerLargeDimension=1000000.;
+
+static NSAttributedString *_truncateSingleParagraphTail(NSAttributedString *para, CGFloat maxWidth) {
+   NSUInteger len = [para length];
+   if (len == 0)
+      return para;
+   NSSize size = [para size];
+   if (size.width <= maxWidth)
+      return para;
+
+   /* Collect composed character sequence (grapheme cluster) end boundaries so
+    * truncation never cuts inside surrogate pairs, regional indicator flags,
+    * compound emoji, or base + combining accent sequences. */
+   NSString *raw = [para string];
+   NSUInteger stackBounds[128];
+   NSUInteger cap = 128;
+   NSUInteger *bounds = stackBounds;
+   NSUInteger count = 0;
+   bounds[count++] = 0;
+
+   NSUInteger pos = 0;
+   while (pos < len) {
+      NSRange seq = [raw rangeOfComposedCharacterSequenceAtIndex:pos];
+      NSUInteger next = NSMaxRange(seq);
+      if (next <= pos)
+         next = pos + 1;
+      if (next > len)
+         next = len;
+      if (count >= cap) {
+         NSUInteger newCap = cap * 2;
+         NSUInteger *grown = (NSUInteger *)malloc(newCap * sizeof(NSUInteger));
+         if (grown == NULL) {
+            if (bounds != stackBounds)
+               free(bounds);
+            return para;
+         }
+         memcpy(grown, bounds, count * sizeof(NSUInteger));
+         if (bounds != stackBounds)
+            free(bounds);
+         bounds = grown;
+         cap = newCap;
+      }
+      bounds[count++] = next;
+      pos = next;
+   }
+
+   NSAttributedString *best = nil;
+   if (count >= 2) {
+      NSUInteger lo = 0;
+      NSUInteger hi = count - 2;
+      while (lo <= hi) {
+         NSUInteger mid = lo + (hi - lo) / 2;
+         NSUInteger cutLen = bounds[mid];
+         NSUInteger attrIndex = (cutLen > 0) ? (cutLen - 1) : 0;
+         NSDictionary *attributes = [para attributesAtIndex:attrIndex effectiveRange:NULL];
+         NSAttributedString *ellipsis =
+            [[[NSAttributedString alloc] initWithString:@"\u2026" attributes:attributes] autorelease];
+         NSMutableAttributedString *candidate =
+            [[[para attributedSubstringFromRange:NSMakeRange(0, cutLen)] mutableCopy] autorelease];
+         [candidate appendAttributedString:ellipsis];
+         NSSize candidateSize = [candidate size];
+         if (candidateSize.width <= maxWidth) {
+            best = candidate;
+            lo = mid + 1;
+         } else {
+            if (mid == 0)
+               break;
+            hi = mid - 1;
+         }
+      }
+   }
+
+   if (bounds != stackBounds)
+      free(bounds);
+
+   if (best != nil)
+      return best;
+
+   NSDictionary *attributes = [para attributesAtIndex:0 effectiveRange:NULL];
+   return [[[NSAttributedString alloc] initWithString:@"\u2026" attributes:attributes] autorelease];
+}
+
+@interface NSAttributedString (NSStringDrawerPrivate)
+-(void)_clipAndDrawInRect:(NSRect)rect truncatingTail:(BOOL)truncateTail respectParagraphLineBreakMode:(BOOL)respectMode;
+@end
 
 @implementation NSStringDrawer
 
@@ -106,9 +192,23 @@ const float NSStringDrawerLargeDimension=1000000.;
 
 -(void)drawAttributedString:(NSAttributedString *)astring inRect:(NSRect)rect {
    if (astring != nil && [astring length] > 0) {
-      NSParagraphStyle *ps = [astring attribute:NSParagraphStyleAttributeName atIndex:0 effectiveRange:NULL];
-      if (ps != nil && [ps lineBreakMode] == NSLineBreakByTruncatingTail) {
-         [astring _clipAndDrawInRect:rect truncatingTail:YES];
+      NSUInteger len = [astring length];
+      NSUInteger pos = 0;
+      BOOL anyTruncateTail = NO;
+      while (pos < len) {
+         NSRange effRange = NSMakeRange(0, 0);
+         NSParagraphStyle *ps = [astring attribute:NSParagraphStyleAttributeName
+                                           atIndex:pos
+                                    effectiveRange:&effRange];
+         if (ps != nil && [ps lineBreakMode] == NSLineBreakByTruncatingTail) {
+            anyTruncateTail = YES;
+            break;
+         }
+         NSUInteger next = NSMaxRange(effRange);
+         pos = (next > pos) ? next : (pos + 1);
+      }
+      if (anyTruncateTail) {
+         [astring _clipAndDrawInRect:rect truncatingTail:YES respectParagraphLineBreakMode:YES];
          return;
       }
    }
@@ -147,8 +247,7 @@ const float NSStringDrawerLargeDimension=1000000.;
 
 @implementation NSAttributedString(NSStringDrawer)
 
-// Draw self in the rect, clipped - add ellipsis if needed 
--(void)_clipAndDrawInRect:(NSRect)rect truncatingTail:(BOOL)truncateTail
+-(void)_clipAndDrawInRect:(NSRect)rect truncatingTail:(BOOL)truncateTail respectParagraphLineBreakMode:(BOOL)respectMode
 {
    if (rect.size.width <= 0.0 || rect.size.height <= 0.0)
       return;
@@ -157,43 +256,75 @@ const float NSStringDrawerLargeDimension=1000000.;
    // In a perfect world, we could use the NSLineBreakByTruncatingTail attribute, but that's not supported for now
    // by Cocotron
    NSAttributedString *string = self;
-   NSSize size = [string size];
-   if (truncateTail && size.width > rect.size.width && [string length] > 0) {
-      NSUInteger len = [string length];
-      NSUInteger lo = 0;
-      NSUInteger hi = len - 1;
-      NSAttributedString *best = nil;
-      NSSize bestSize = NSZeroSize;
+   NSUInteger totalLen = [string length];
 
-      while (lo <= hi) {
-         NSUInteger mid = lo + (hi - lo) / 2;
-         NSUInteger attrIndex = (mid > 0) ? (mid - 1) : 0;
-         NSDictionary *attributes = [string attributesAtIndex:attrIndex effectiveRange:NULL];
-         NSAttributedString *ellipsis = [[[NSAttributedString alloc] initWithString:@"\u2026" attributes:attributes] autorelease];
-         NSMutableAttributedString *candidate = [[[string attributedSubstringFromRange:NSMakeRange(0, mid)] mutableCopy] autorelease];
-         [candidate appendAttributedString:ellipsis];
-         NSSize candidateSize = [candidate size];
-         if (candidateSize.width <= rect.size.width) {
-            best = candidate;
-            bestSize = candidateSize;
-            lo = mid + 1;
-         } else {
-            if (mid == 0)
+   if (truncateTail && totalLen > 0) {
+      NSString *raw = [string string];
+      NSMutableAttributedString *rebuilt = nil;
+      NSUInteger pos = 0;
+      BOOL anyChanged = NO;
+
+      while (pos < totalLen) {
+         NSUInteger paraStart = pos;
+         NSUInteger contentsEnd = pos;
+         while (contentsEnd < totalLen) {
+            unichar ch = [raw characterAtIndex:contentsEnd];
+            if (ch == '\n' || ch == '\r' || ch == 0x2028 || ch == 0x2029)
                break;
-            hi = mid - 1;
+            contentsEnd++;
          }
+         NSUInteger paraEnd = contentsEnd;
+         if (paraEnd < totalLen) {
+            unichar ch = [raw characterAtIndex:paraEnd];
+            paraEnd++;
+            if (ch == '\r' && paraEnd < totalLen && [raw characterAtIndex:paraEnd] == '\n')
+               paraEnd++;
+         }
+
+         NSRange contentRange = NSMakeRange(paraStart, contentsEnd - paraStart);
+         NSRange termRange = NSMakeRange(contentsEnd, paraEnd - contentsEnd);
+
+         BOOL shouldTruncatePara = YES;
+         if (respectMode && contentRange.length > 0) {
+            NSParagraphStyle *ps = [string attribute:NSParagraphStyleAttributeName
+                                             atIndex:contentRange.location
+                                      effectiveRange:NULL];
+            if (ps == nil || [ps lineBreakMode] != NSLineBreakByTruncatingTail)
+               shouldTruncatePara = NO;
+         }
+
+         NSAttributedString *paraPiece =
+            (contentRange.length > 0)
+               ? [string attributedSubstringFromRange:contentRange]
+               : nil;
+         NSAttributedString *finalPara = paraPiece;
+         if (paraPiece != nil && shouldTruncatePara) {
+            finalPara = _truncateSingleParagraphTail(paraPiece, rect.size.width);
+            if (finalPara != paraPiece)
+               anyChanged = YES;
+         }
+
+         if (paraStart == 0 && paraEnd == totalLen) {
+            if (finalPara != nil && anyChanged)
+               string = finalPara;
+            break;
+         }
+
+         if (rebuilt == nil)
+            rebuilt = [[[NSMutableAttributedString alloc] init] autorelease];
+         if (finalPara != nil)
+            [rebuilt appendAttributedString:finalPara];
+         if (termRange.length > 0)
+            [rebuilt appendAttributedString:[string attributedSubstringFromRange:termRange]];
+
+         pos = paraEnd;
       }
 
-      if (best != nil) {
-         string = best;
-         size = bestSize;
-      } else {
-         NSDictionary *attributes = [string attributesAtIndex:0 effectiveRange:NULL];
-         string = [[[NSAttributedString alloc] initWithString:@"\u2026" attributes:attributes] autorelease];
-         size = [string size];
-      }
+      if (rebuilt != nil && anyChanged)
+         string = rebuilt;
    }
 
+   NSSize size = [string size];
    BOOL needsClip = (truncateTail || size.width > rect.size.width + 0.5 || size.height > rect.size.height + 0.5);
    CGContextRef graphicsPort = needsClip ? NSCurrentGraphicsPort() : NULL;
    if (needsClip && graphicsPort != NULL) {
@@ -210,6 +341,12 @@ const float NSStringDrawerLargeDimension=1000000.;
       CGContextRestoreGState(graphicsPort);
    }
    [pool drain];
+}
+
+// Draw self in the rect, clipped - add ellipsis if needed 
+-(void)_clipAndDrawInRect:(NSRect)rect truncatingTail:(BOOL)truncateTail
+{
+   [self _clipAndDrawInRect:rect truncatingTail:truncateTail respectParagraphLineBreakMode:NO];
 }
 
 -(void)_clipAndDrawInRect:(NSRect)rect

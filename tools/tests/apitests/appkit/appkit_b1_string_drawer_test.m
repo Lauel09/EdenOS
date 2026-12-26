@@ -18,9 +18,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+static int g_checks = 0;
 static int g_fails = 0;
 
 static void check_cond(const char *name, int cond) {
+    g_checks++;
     printf("CHECK %s: %s\n", name, cond ? "PASS" : "FAIL");
     if (!cond)
         g_fails++;
@@ -334,7 +336,290 @@ int main(int argc, char **argv) {
 
     [repTrunc release];
 
-    printf("SUMMARY: fails=%d\n", g_fails);
+    /* ---- 5. Per-paragraph tail truncation (multiline & trailing newline) ---- */
+    NSRect multiRect = NSMakeRect(20.0, 10.0, 120.0, 60.0);
+    int mrLeftPx = (int)(multiRect.origin.x * scale);
+    int mrRightPx = (int)((multiRect.origin.x + multiRect.size.width) * scale);
+    NSDictionary *multiAttrs = make_attrs(NSTextAlignmentLeft, NSLineBreakByTruncatingTail);
+
+    for (int asAttr = 0; asAttr <= 1; asAttr++) {
+        const char *kind = asAttr ? "attr" : "str";
+
+        /* Helper lambda-style measurement via NSBitmapImageRep horizontal bands. */
+        NSString *cases[3] = {@"Wide first paragraph that definitely overflows\nSecond line",
+                              @"First line\nWide second paragraph that definitely overflows",
+                              @"Wide first paragraph that definitely overflows\n"};
+        const char *cnames[3] = {"wide1_line2", "line1_wide2", "wide1_trailnl"};
+        int expectedBands[3] = {2, 2, 1};
+
+        for (int ci = 0; ci < 3; ci++) {
+            NSBitmapImageRep *mrep = make_white_canvas(200, 80, scale);
+            NSGraphicsContext *mctx = [NSGraphicsContext graphicsContextWithBitmapImageRep:mrep];
+            [NSGraphicsContext saveGraphicsState];
+            [NSGraphicsContext setCurrentContext:mctx];
+            CGContextScaleCTM([mctx CGContext], (CGFloat)scale, (CGFloat)scale);
+            if (asAttr) {
+                NSAttributedString *as =
+                    [[[NSAttributedString alloc] initWithString:cases[ci]
+                                                     attributes:multiAttrs] autorelease];
+                [as drawInRect:multiRect];
+            } else {
+                [cases[ci] drawInRect:multiRect withAttributes:multiAttrs];
+            }
+            [mctx flushGraphics];
+            [NSGraphicsContext restoreGraphicsState];
+
+            InkBox mbox = measure_ink(mrep, multiRect, scale);
+            int w = (int)[mrep pixelsWide];
+            int h = (int)[mrep pixelsHigh];
+            int bpr = (int)[mrep bytesPerRow];
+            const uint8_t *base = [mrep bitmapData];
+            const uint8_t *bg = base;
+
+            int bandCount = 0;
+            int bandInk[8] = {0};
+            int bandMinX[8] = {0};
+            int bandMaxX[8] = {0};
+            int inBand = 0;
+            int blankGap = 0;
+            for (int row = 0; row < h; row++) {
+                const uint8_t *rp = base + (size_t)row * (size_t)bpr;
+                int rowInk = 0;
+                int rMinX = 1 << 20, rMaxX = -1;
+                for (int x = 0; x < w; x++) {
+                    int dr = abs((int)rp[x * 4 + 0] - (int)bg[0]);
+                    int dg = abs((int)rp[x * 4 + 1] - (int)bg[1]);
+                    int db = abs((int)rp[x * 4 + 2] - (int)bg[2]);
+                    int d = dr > dg ? (dr > db ? dr : db) : (dg > db ? dg : db);
+                    if (d > 24) {
+                        rowInk++;
+                        if (x < rMinX)
+                            rMinX = x;
+                        if (x > rMaxX)
+                            rMaxX = x;
+                    }
+                }
+                if (rowInk > 0) {
+                    if (!inBand) {
+                        if (bandCount < 8) {
+                            bandInk[bandCount] = 0;
+                            bandMinX[bandCount] = 1 << 20;
+                            bandMaxX[bandCount] = -1;
+                        }
+                        inBand = 1;
+                    }
+                    blankGap = 0;
+                    if (bandCount < 8) {
+                        bandInk[bandCount] += rowInk;
+                        if (rMinX < bandMinX[bandCount])
+                            bandMinX[bandCount] = rMinX;
+                        if (rMaxX > bandMaxX[bandCount])
+                            bandMaxX[bandCount] = rMaxX;
+                    }
+                } else if (inBand) {
+                    blankGap++;
+                    if (blankGap >= 2 * scale) {
+                        bandCount++;
+                        inBand = 0;
+                        blankGap = 0;
+                    }
+                }
+            }
+            if (inBand)
+                bandCount++;
+
+            printf(
+                "INFO multi_%s_%s: bands=%d outside=%d b0=(ink=%d x=%d..%d) b1=(ink=%d x=%d..%d)\n",
+                kind, cnames[ci], bandCount, mbox.outsideInk, bandCount > 0 ? bandInk[0] : 0,
+                bandCount > 0 ? bandMinX[0] : -1, bandCount > 0 ? bandMaxX[0] : -1,
+                bandCount > 1 ? bandInk[1] : 0, bandCount > 1 ? bandMinX[1] : -1,
+                bandCount > 1 ? bandMaxX[1] : -1);
+
+            char key[96];
+            snprintf(key, sizeof(key), "multi_%s_%s_band_count", kind, cnames[ci]);
+            check_cond(key, bandCount == expectedBands[ci] && mbox.outsideInk == 0);
+            snprintf(key, sizeof(key), "multi_%s_%s_line1_in_rect", kind, cnames[ci]);
+            check_cond(key, bandCount >= 1 && bandInk[0] > 20 && bandMinX[0] >= mrLeftPx - 2 &&
+                                bandMaxX[0] <= mrRightPx + 2);
+            if (expectedBands[ci] == 2) {
+                snprintf(key, sizeof(key), "multi_%s_%s_line2_in_rect", kind, cnames[ci]);
+                check_cond(key, bandCount >= 2 && bandInk[1] > 20 && bandMinX[1] >= mrLeftPx - 2 &&
+                                    bandMaxX[1] <= mrRightPx + 2);
+            }
+            [mrep release];
+        }
+    }
+
+    /* ---- 6. Never cut inside a composed character (emoji, flags, combining accents) ---- */
+    {
+        NSDictionary *tAttrs = make_attrs(NSTextAlignmentLeft, NSLineBreakByTruncatingTail);
+        NSDictionary *cAttrs = make_attrs(NSTextAlignmentLeft, NSLineBreakByClipping);
+
+        struct ClusterCase {
+            const char *name;
+            NSString *fullStr;
+            NSArray *validPrefixes;
+            NSArray *invalidMidCuts;
+        };
+
+        NSString *emojiStr =
+            @"\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600";
+        NSArray *emojiValid = [NSArray
+            arrayWithObjects:
+                @"", @"\U0001F600", @"\U0001F600\U0001F600", @"\U0001F600\U0001F600\U0001F600",
+                @"\U0001F600\U0001F600\U0001F600\U0001F600",
+                @"\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600",
+                @"\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600",
+                @"\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600\U0001F600", nil];
+        /* Odd UTF-16 cuts inside surrogate pairs. */
+        NSMutableArray *emojiInvalid = [NSMutableArray array];
+        for (NSUInteger odd = 1; odd < [emojiStr length]; odd += 2) {
+            [emojiInvalid addObject:[emojiStr substringToIndex:odd]];
+        }
+
+        NSString *skinStr = @"\U0001F44D\U0001F3FD\U0001F44D\U0001F3FD\U0001F44D\U0001F3FD"
+                            @"\U0001F44D\U0001F3FD\U0001F44D\U0001F3FD\U0001F44D\U0001F3FD";
+        NSMutableArray *skinValid = [NSMutableArray array];
+        NSMutableArray *skinInvalid = [NSMutableArray array];
+        for (NSUInteger i = 0; i < [skinStr length]; i += 4) {
+            [skinValid addObject:[skinStr substringToIndex:i]];
+            [skinInvalid
+                addObject:[skinStr substringToIndex:i + 2]]; /* bare thumbs-up without skin tone */
+        }
+
+        NSString *flagStr = @"\U0001F1FA\U0001F1F8\U0001F1EC\U0001F1E7\U0001F1EF\U0001F1F5"
+                            @"\U0001F1EB\U0001F1F7\U0001F1E9\U0001F1EA\U0001F1E8\U0001F1E6";
+        NSMutableArray *flagValid = [NSMutableArray array];
+        NSMutableArray *flagInvalid = [NSMutableArray array];
+        for (NSUInteger i = 0; i < [flagStr length]; i += 4) {
+            [flagValid addObject:[flagStr substringToIndex:i]];
+            [flagInvalid addObject:[flagStr substringToIndex:i + 2]]; /* lone regional indicator */
+            [flagInvalid addObject:[flagStr substringToIndex:i + 1]]; /* unpaired high surrogate */
+            [flagInvalid
+                addObject:[flagStr substringToIndex:i + 3]]; /* RI + unpaired high surrogate */
+        }
+
+        NSString *accentStr =
+            @"e\u0301a\u0308o\u0302u\u0300n\u0303c\u0327e\u0301a\u0308o\u0302u\u0300";
+        NSMutableArray *accentValid = [NSMutableArray array];
+        NSMutableArray *accentInvalid = [NSMutableArray array];
+        for (NSUInteger i = 0; i < [accentStr length]; i += 2) {
+            [accentValid addObject:[accentStr substringToIndex:i]];
+            [accentInvalid
+                addObject:[accentStr
+                              substringToIndex:i + 1]]; /* bare base without combining accent */
+        }
+
+        struct ClusterCase ccases[4] = {
+            {"emoji_surrogate", emojiStr, emojiValid, emojiInvalid},
+            {"emoji_skintone", skinStr, skinValid, skinInvalid},
+            {"flags_ri", flagStr, flagValid, flagInvalid},
+            {"combining_accents", accentStr, accentValid, accentInvalid},
+        };
+
+        for (int ci = 0; ci < 4; ci++) {
+            CGFloat fullW = [ccases[ci].fullStr sizeWithAttributes:cAttrs].width;
+            int sweepSteps = 0;
+            int badSteps = 0;
+            int outsideAny = 0;
+            int worstValidDiff = 0;
+            CGFloat step = (fullW > 40.0) ? ((fullW - 24.0) / 10.0) : 3.0;
+            if (step < 2.0)
+                step = 2.0;
+
+            for (CGFloat w = 22.0; w < fullW - 2.0; w += step) {
+                sweepSteps++;
+                NSRect tRect = NSMakeRect(10.0, 6.0, w, 26.0);
+                NSBitmapImageRep *tr = make_white_canvas(240, 38, scale);
+                NSGraphicsContext *tc = [NSGraphicsContext graphicsContextWithBitmapImageRep:tr];
+                [NSGraphicsContext saveGraphicsState];
+                [NSGraphicsContext setCurrentContext:tc];
+                CGContextScaleCTM([tc CGContext], (CGFloat)scale, (CGFloat)scale);
+                [ccases[ci].fullStr drawInRect:tRect withAttributes:tAttrs];
+                [tc flushGraphics];
+                [NSGraphicsContext restoreGraphicsState];
+
+                InkBox tb = measure_ink(tr, tRect, scale);
+                if (tb.outsideInk > 0)
+                    outsideAny++;
+
+                size_t nBytes = (size_t)[tr bytesPerRow] * (size_t)[tr pixelsHigh];
+                const uint8_t *pTr = [tr bitmapData];
+
+                int bestV = 1 << 30;
+                for (NSUInteger vi = 0; vi < [ccases[ci].validPrefixes count]; vi++) {
+                    NSString *cand = [[ccases[ci].validPrefixes objectAtIndex:vi]
+                        stringByAppendingString:@"\u2026"];
+                    NSBitmapImageRep *vr = make_white_canvas(240, 38, scale);
+                    NSGraphicsContext *vc =
+                        [NSGraphicsContext graphicsContextWithBitmapImageRep:vr];
+                    [NSGraphicsContext saveGraphicsState];
+                    [NSGraphicsContext setCurrentContext:vc];
+                    CGContextScaleCTM([vc CGContext], (CGFloat)scale, (CGFloat)scale);
+                    [cand drawInRect:tRect withAttributes:cAttrs];
+                    [vc flushGraphics];
+                    [NSGraphicsContext restoreGraphicsState];
+
+                    int d = 0;
+                    const uint8_t *pV = [vr bitmapData];
+                    for (size_t bi = 0; bi < nBytes; bi += 4) {
+                        if (abs((int)pTr[bi] - (int)pV[bi]) > 24 ||
+                            abs((int)pTr[bi + 1] - (int)pV[bi + 1]) > 24 ||
+                            abs((int)pTr[bi + 2] - (int)pV[bi + 2]) > 24)
+                            d++;
+                    }
+                    if (d < bestV)
+                        bestV = d;
+                    [vr release];
+                }
+
+                int bestInv = 1 << 30;
+                for (NSUInteger ii = 0; ii < [ccases[ci].invalidMidCuts count]; ii++) {
+                    NSString *cand = [[ccases[ci].invalidMidCuts objectAtIndex:ii]
+                        stringByAppendingString:@"\u2026"];
+                    NSBitmapImageRep *ir = make_white_canvas(240, 38, scale);
+                    NSGraphicsContext *ic =
+                        [NSGraphicsContext graphicsContextWithBitmapImageRep:ir];
+                    [NSGraphicsContext saveGraphicsState];
+                    [NSGraphicsContext setCurrentContext:ic];
+                    CGContextScaleCTM([ic CGContext], (CGFloat)scale, (CGFloat)scale);
+                    [cand drawInRect:tRect withAttributes:cAttrs];
+                    [ic flushGraphics];
+                    [NSGraphicsContext restoreGraphicsState];
+
+                    int d = 0;
+                    const uint8_t *pI = [ir bitmapData];
+                    for (size_t bi = 0; bi < nBytes; bi += 4) {
+                        if (abs((int)pTr[bi] - (int)pI[bi]) > 24 ||
+                            abs((int)pTr[bi + 1] - (int)pI[bi + 1]) > 24 ||
+                            abs((int)pTr[bi + 2] - (int)pI[bi + 2]) > 24)
+                            d++;
+                    }
+                    if (d < bestInv)
+                        bestInv = d;
+                    [ir release];
+                }
+
+                if (bestV > worstValidDiff)
+                    worstValidDiff = bestV;
+                if (bestV > 0 && bestInv <= bestV) {
+                    printf("INFO cluster_%s_mismatch: w=%.1f bestValid=%d bestInvalid=%d\n",
+                           ccases[ci].name, (double)w, bestV, bestInv);
+                    badSteps++;
+                }
+                [tr release];
+            }
+
+            printf("INFO cluster_%s: steps=%d badSteps=%d outside=%d worstValidDiff=%d\n",
+                   ccases[ci].name, sweepSteps, badSteps, outsideAny, worstValidDiff);
+            char key[96];
+            snprintf(key, sizeof(key), "cluster_%s_never_splits", ccases[ci].name);
+            check_cond(key,
+                       sweepSteps > 0 && badSteps == 0 && outsideAny == 0 && worstValidDiff <= 40);
+        }
+    }
+
+    printf("CHECKS=%d\nFAILS=%d\nAPPKIT-B1-STRING-DRAWER-PROBE-DONE\n", g_checks, g_fails);
     [pool drain];
     return g_fails == 0 ? 0 : 1;
 }

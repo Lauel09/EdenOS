@@ -17,9 +17,11 @@
 #include <stdio.h>
 #include <string.h>
 
+static int g_checks = 0;
 static int g_fails = 0;
 
 static void check_cond(const char *name, int cond) {
+    g_checks++;
     printf("CHECK %s: %s\n", name, cond ? "PASS" : "FAIL");
     if (!cond)
         g_fails++;
@@ -95,7 +97,7 @@ int main(int argc, char **argv) {
                pngRep != nil && [pngRep pixelsWide] == 1 && [pngRep pixelsHigh] == 1);
     [pngRep release];
 
-    printf("SUMMARY: fails=%d\n", g_fails);
+    printf("CHECKS=%d\nFAILS=%d\nAPPKIT-B1-BITMAP-SVG-PROBE-DONE\n", g_checks, g_fails);
     [pool drain];
     return g_fails == 0 ? 0 : 1;
 }
