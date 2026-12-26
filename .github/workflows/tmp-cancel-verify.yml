@@ -1,0 +1,29 @@
+name: tmp-cancel-verify
+
+on:
+  push:
+    branches:
+      - track/nightly-clean-build
+
+permissions:
+  contents: read
+
+jobs:
+  wait-for-cancel:
+    name: sim manual cancel target
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: sleep 180
+
+  report-on-manual-cancel:
+    name: report (manual cancel - must be skipped)
+    needs: [wait-for-cancel]
+    if: >-
+      always() && !cancelled() &&
+      (needs.wait-for-cancel.result == 'failure' || needs.wait-for-cancel.result == 'cancelled')
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo "ERROR: report should NOT run on manual cancel"
+          exit 1
