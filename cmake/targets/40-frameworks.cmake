@@ -97,7 +97,7 @@ eden_add_framework_node(IOSurface           A CoreFoundation Foundation)
 eden_add_framework_node(SkyLight            A CoreFoundation Foundation IOSurface)
 eden_add_framework_node(OpenGL              A CoreFoundation Foundation IOSurface)
 eden_add_framework_node(ColorSync           A CoreFoundation)
-eden_add_framework_node(CoreAudio           A CoreFoundation)
+eden_add_framework_node(CoreAudio           A CoreFoundation Foundation)
 eden_add_framework_node(AudioToolbox        A CoreAudio CoreFoundation)
 eden_add_framework_node(AudioUnit           A AudioToolbox)
 # Onyx2D links libdav1d (staged by AudioToolbox) and lcms2 (by ColorSync).
