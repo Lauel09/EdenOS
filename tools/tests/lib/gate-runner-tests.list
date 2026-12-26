@@ -19,6 +19,7 @@ APPKIT-nsscreen-refresh-interval | tools/tests/apitests/appkit/nsscreen_refresh_
 APPKIT-nsimage-capinsets | tools/tests/apitests/appkit/nsimage_capinsets_test.m | AppKit Foundation CoreGraphics | 120
 APPKIT-nsresponder-gesture | tools/tests/apitests/appkit/nsresponder_gesture_test.m | AppKit Foundation | 120
 APPKIT-nsview-touch-types | tools/tests/apitests/appkit/nsview_touch_types_test.m | AppKit Foundation | 120
+APPKIT-nsapplication-appmodal | tools/tests/apitests/appkit/nsapplication_appmodal_test.m | AppKit Foundation | 120
 APPKIT-x8664-link | tools/tests/apitests/appkit/appkit_x8664_link_test.m | AppKit Foundation | 120
 FND-nsprocessinfo | tools/tests/apitests/foundation/nsprocessinfo_test.m | Foundation | 120
 FND-nsoperationqueue-qos | tools/tests/apitests/foundation/nsoperationqueue_qos_test.m | Foundation | 120

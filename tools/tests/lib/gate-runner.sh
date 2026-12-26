@@ -120,7 +120,7 @@ fw_flags_for() {
 lang_flags_for() {
     case "$1" in
         *.m|*.mm)
-            if grep -q '__weak' "$1" 2>/dev/null; then
+            if grep -qE '__weak|@property[^;]*[[, ]weak[ ,)]' "$1" 2>/dev/null; then
                 printf '%s' "-fobjc-exceptions -fobjc-arc"
             else
                 printf '%s' "-fobjc-exceptions"
