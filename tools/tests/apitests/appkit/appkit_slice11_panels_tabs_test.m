@@ -2206,8 +2206,19 @@ int main(void) {
                                                              backing:NSBackingStoreBuffered
                                                                defer:NO];
             [helper setReleasedWhenClosed:NO];
-            [helper setLevel:NSPopUpMenuWindowLevel];
+            /* 101 is macOS NSPopUpMenuWindowLevel; EdenOS's enum aliases the
+             * CGWindowLevelKey (11), so pin the level to cover server >=20. */
+            [helper setLevel:101];
             [helper orderFront:nil];
+            slice11PumpEvents(0.1);
+            BOOL helperVisibleKeepsKey = ([NSApp keyWindow] == helperParent);
+            [helperParent makeFirstResponder:helperParentField];
+            slice11SendKey(helperParent, @"v", 9, 0);
+            BOOL helperVisibleTyping = helperVisibleKeepsKey &&
+                                       [[helperParentField stringValue] isEqualToString:@"v"] &&
+                                       [[helperOtherField stringValue] length] == 0;
+            check("helper_window_visible_keeps_key_window", helperVisibleTyping);
+            [helperParentField setStringValue:@""];
             [helper orderOut:nil];
             slice11PumpEvents(0.1);
             BOOL helperKeepsKey = ([NSApp keyWindow] == helperParent);

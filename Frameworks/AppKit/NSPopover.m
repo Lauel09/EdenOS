@@ -699,6 +699,7 @@ static NSRect _edenClampPopoverFrame(NSRect frame, NSRect visFrame) {
                                                               styleMask:NSBorderlessWindowMask
                                                                 backing:NSBackingStoreBuffered
                                                                   defer:NO];
+        [_popoverWindow setReleasedWhenClosed:NO];
         [(id)_popoverWindow setOwnerPopover:self];
         [_popoverWindow setOpaque:NO];
         [_popoverWindow setHasShadow:YES];

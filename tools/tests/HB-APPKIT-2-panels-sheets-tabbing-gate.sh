@@ -25,7 +25,7 @@ WORK_DIR=$(mktemp -d "${OUT_BASE:?}/private.XXXXXX")
 run_host_tests() {
     _cc=$(command -v clang)
     echo "=== [host] AppKit panels, popovers, sheets and tabbing oracle ==="
-    for _spec in "appkit_slice11_panels_tabs_test:224"; do
+    for _spec in "appkit_slice11_panels_tabs_test:225"; do
         _name=${_spec%%:*}
         _want=${_spec##*:}
         "$_cc" -fobjc-arc -Wall -Wextra -framework Foundation -framework AppKit \
@@ -49,6 +49,28 @@ run_host_tests() {
             return 1
         }
     done
+    echo "=== [host] SkyLight focus policy oracle ==="
+    _foc="sl_focus_policy_test"
+    "$_cc" -Wall -Wextra -I"$ROOT/CoreServices/SkyLightServer" \
+        "$ROOT/tools/tests/unittests/skylight/$_foc.c" -o "$OUT_BASE/$_foc-host" \
+        > "$OUT_BASE/$_foc-build.log" 2>&1 || {
+        cat "$OUT_BASE/$_foc-build.log" >&2
+        return 1
+    }
+    "$OUT_BASE/$_foc-host" > "$OUT_BASE/$_foc-host.log" 2>&1 || {
+        cat "$OUT_BASE/$_foc-host.log" >&2
+        return 1
+    }
+    _fchecks=$(grep -c "^CHECK " "$OUT_BASE/$_foc-host.log" || true)
+    echo "HOST $_foc checks=$_fchecks"
+    [ "$_fchecks" -eq 15 ] || {
+        echo "FAIL: $_foc expected 15 checks, got $_fchecks" >&2
+        return 1
+    }
+    grep -q "^SUMMARY $_foc fails=0$" "$OUT_BASE/$_foc-host.log" || {
+        echo "FAIL: $_foc summary mismatch" >&2
+        return 1
+    }
     echo "CHECK host-appkit-2-panels-sheets-tabbing: PASS"
 }
 
@@ -246,7 +268,7 @@ else
     FAILS=$((FAILS + 1))
 fi
 
-for _spec in "appkit_slice11_panels_tabs_test:224"; do
+for _spec in "appkit_slice11_panels_tabs_test:225"; do
     _name=${_spec%%:*}
     _want=${_spec##*:}
     echo "=== APPKIT-2-PANELS-SHEETS-TABBING-GUEST: $_name ==="
@@ -259,6 +281,9 @@ for _spec in "appkit_slice11_panels_tabs_test:224"; do
     [ "$RC" -eq 0 ] || { cat /tmp/$_name.err; FAILS=$((FAILS + 1)); }
     [ "$CHECKS" -eq "$_want" ] || FAILS=$((FAILS + 1))
     grep -q "^SUMMARY $_name fails=0$" /tmp/$_name.out || FAILS=$((FAILS + 1))
+    OVERREL=$(cat /tmp/$_name.out /tmp/$_name.err 2>/dev/null | grep -c 'overreleased' || true)
+    echo "APPKIT-2-PANELS-SHEETS-TABBING-GUEST $_name overrelease_count=$OVERREL"
+    [ "$OVERREL" -eq 0 ] || FAILS=$((FAILS + 1))
 done
 
 CORPSES=$(ls /Library/Logs/DiagnosticReports/*.crash /tmp/*.crash 2>/dev/null | wc -l | tr -d ' ')
@@ -407,8 +432,15 @@ finally:
     ser.close()
 PYEOF
 
-    gate_assert_serial_clean "$_out/serial.log"
+    _overrel=$(grep -c 'overreleased' "$_out/serial.log" || true)
+    echo "APPKIT-2-PANELS-SHEETS-TABBING-GUEST serial_overrelease_count=$_overrel"
     grep -E "^(CHECK |PASS |FAIL |SUMMARY |APPKIT-2-PANELS-SHEETS-TABBING-GUEST)" "$_out/serial.log" || true
+    if [ "$_overrel" -ne 0 ]; then
+        grep 'overreleased' "$_out/serial.log" >&2 || true
+        cleanup_gate
+        gate_die "[$_arch] guest serial contains $_overrel overreleased warnings"
+    fi
+    gate_assert_serial_clean "$_out/serial.log"
     if ! grep -q "GATE-OK" "$_out/serial.log" 2>/dev/null; then
         echo "FAIL [$_arch] missing GATE-OK in $_out/serial.log" >&2
         tail -n 80 "$_out/serial.log" >&2

@@ -3849,7 +3849,11 @@ standardAboutPanel] retain];
    if(window == nil)
     return;
    os_unfair_lock_lock(&sWindowsLock);
-   [_windows removeObject:window];
+   /* Avoid removeObject:'s retain/release of the argument: NSWindow -dealloc
+    * reaches here for an object already deallocating. */
+   NSUInteger index = [_windows indexOfObjectIdenticalTo:window];
+   if(index != NSNotFound)
+    [_windows removeObjectAtIndex:index];
    os_unfair_lock_unlock(&sWindowsLock);
 }
 
