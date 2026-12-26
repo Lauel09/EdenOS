@@ -35,7 +35,7 @@
 ---
 
 <p align="center">
-  <img width="1000" alt="EdenOS desktop with System Settings open" src="Docs/assets/desktop-screenshot.png">
+  <img width="1000" alt="EdenOS desktop with the Applications stack open above the Dock" src="Docs/assets/desktop-screenshot.png">
 </p>
 
 <p align="center"><sub>The Harmony desktop running on EdenOS (development build)</sub></p>

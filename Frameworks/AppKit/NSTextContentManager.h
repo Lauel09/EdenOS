@@ -1,4 +1,9 @@
-/* SPDX-License-Identifier: MPL-2.0 */
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
+ */
 /* NSTextContentManager — owner of text content elements and layout managers. */
 #ifndef EDEN_NS_TEXT_CONTENT_MANAGER_H
 #define EDEN_NS_TEXT_CONTENT_MANAGER_H

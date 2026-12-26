@@ -1,4 +1,9 @@
-/* SPDX-License-Identifier: MPL-2.0 */
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
+ */
 /* NSPDFInfo — value object describing a PDF export. */
 #ifndef EDEN_NS_PDF_INFO_H
 #define EDEN_NS_PDF_INFO_H

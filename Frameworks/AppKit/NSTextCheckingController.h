@@ -1,4 +1,9 @@
-/* SPDX-License-Identifier: MPL-2.0 */
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
+ */
 /* NSTextCheckingController — bridge between a text client and spell checking. */
 #ifndef EDEN_NS_TEXT_CHECKING_CONTROLLER_H
 #define EDEN_NS_TEXT_CHECKING_CONTROLLER_H

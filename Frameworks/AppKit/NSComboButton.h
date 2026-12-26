@@ -1,4 +1,9 @@
-/* SPDX-License-Identifier: MPL-2.0 */
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
+ */
 /* NSComboButton — push button with a primary action and a pull-down menu. */
 #ifndef EDEN_NS_COMBO_BUTTON_H
 #define EDEN_NS_COMBO_BUTTON_H

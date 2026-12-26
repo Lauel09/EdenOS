@@ -1,4 +1,9 @@
-/* SPDX-License-Identifier: MPL-2.0 */
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
+ */
 /* NSAccessibilityCustomChooserItemResult — result item for a custom chooser. */
 #ifndef EDEN_NS_ACCESSIBILITY_CUSTOM_CHOOSER_ITEM_RESULT_H
 #define EDEN_NS_ACCESSIBILITY_CUSTOM_CHOOSER_ITEM_RESULT_H

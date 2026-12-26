@@ -1,7 +1,9 @@
-/* SPDX-License-Identifier: MPL-2.0 */
-/* Contributor name: Siddharth Upadhyay */
-/* Contributor email: siddharthu333@gmail.com */
-/* Year: 2026 */
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
+ */
 /* Compile-time enum value checks for both arm64 and x86_64, AppKit and macOS SDK. */
 #import <AppKit/AppKit.h>
 

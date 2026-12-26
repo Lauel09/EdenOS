@@ -1,4 +1,9 @@
-/* SPDX-License-Identifier: MPL-2.0 */
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
+ */
 /* NSMediaLibraryBrowserController — state for the floating media browser panel. */
 #ifndef EDEN_NS_MEDIA_LIBRARY_BROWSER_CONTROLLER_H
 #define EDEN_NS_MEDIA_LIBRARY_BROWSER_CONTROLLER_H

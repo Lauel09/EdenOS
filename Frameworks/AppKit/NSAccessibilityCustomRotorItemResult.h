@@ -1,4 +1,9 @@
-/* SPDX-License-Identifier: MPL-2.0 */
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
+ */
 /* NSAccessibilityCustomRotorItemResult — one result from a rotor search. */
 #ifndef EDEN_NS_ACCESSIBILITY_CUSTOM_ROTOR_ITEM_RESULT_H
 #define EDEN_NS_ACCESSIBILITY_CUSTOM_ROTOR_ITEM_RESULT_H
