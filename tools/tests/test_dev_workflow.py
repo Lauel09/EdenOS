@@ -3,14 +3,11 @@
 # Contributor name: Siddharth Upadhyay
 # Contributor email: siddharthu333@gmail.com
 # Year: 2026
-"""Unit tests for Phase 2 dev workflow tools: prove-pr.sh, pr_audit_packet.py, pr-audit.sh."""
+"""Unit tests for dev workflow tool prove-pr.sh."""
 
-import json
 import os
 import shutil
-import stat
 import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -18,8 +15,6 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TOOLS_DEV = REPO_ROOT / "tools" / "dev"
 PROVE_PR = TOOLS_DEV / "prove-pr.sh"
-PR_AUDIT = TOOLS_DEV / "pr-audit.sh"
-PR_AUDIT_PACKET = TOOLS_DEV / "pr_audit_packet.py"
 
 
 def run_cmd(cmd, cwd=None, env=None):
@@ -41,24 +36,19 @@ def init_temp_repo(td: str) -> Path:
     run_cmd(["git", "config", "user.name", "Test User"], cwd=str(repo))
     run_cmd(["git", "config", "user.email", "test@example.com"], cwd=str(repo))
 
-    # Copy minimal tools needed by prove-pr.sh and pr_audit_packet.py
+    # Copy minimal tools needed by prove-pr.sh
     (repo / "tools" / "dev").mkdir(parents=True)
     (repo / "tools" / "fleet").mkdir(parents=True)
     (repo / "tools" / "tests").mkdir(parents=True)
     for rel in [
         "tools/dev/anti-cheat-lint.py",
         "tools/dev/prove-pr.sh",
-        "tools/dev/pr-audit.sh",
-        "tools/dev/pr_audit_packet.py",
         "tools/fleet/check-format.sh",
         "tools/tests/compare-parity.py",
     ]:
         src = REPO_ROOT / rel
         if src.is_file():
             shutil.copy2(src, repo / rel)
-    verify_src = REPO_ROOT / "tools" / "dev" / "pr_audit_verify.py"
-    if verify_src.is_file():
-        shutil.copy2(verify_src, repo / "tools" / "dev" / "pr_audit_verify.py")
     cf_cfg = REPO_ROOT / ".clang-format"
     if cf_cfg.is_file():
         shutil.copy2(cf_cfg, repo / ".clang-format")
@@ -74,281 +64,6 @@ def init_temp_repo(td: str) -> Path:
     run_cmd(["git", "commit", "-m", "base commit"], cwd=str(repo))
     run_cmd(["git", "branch", "base-ref"], cwd=str(repo))
     return repo
-
-
-def make_reviewer_cmd(bin_dir: Path, script_body: str, name: str = "reviewer.py") -> str:
-    """Create a plain-text stdin->stdout reviewer script and return its EDEN_REVIEW_CMD."""
-    bin_dir.mkdir(parents=True, exist_ok=True)
-    p = bin_dir / name
-    p.write_text("#!/usr/bin/env python3\n" + script_body, encoding="utf-8")
-    p.chmod(p.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-    return f"{sys.executable} {p}"
-
-
-class TestPrAuditPacket(unittest.TestCase):
-    def test_enclosing_function_extraction_not_whole_file(self):
-        sys.path.insert(0, str(TOOLS_DEV))
-        import pr_audit_packet as pap
-
-        lines = [f"// header {i}" for i in range(1, 20)]
-        lines += [
-            "static int helper_a(int x) {",
-            "    return x + 1;",
-            "}",
-            "",
-            "int target_func(int y) {",
-            "    int z = y * 2;",
-            "    return z + 3;",
-            "}",
-            "",
-            "int untouched_func(int w) {",
-            "    return w - 5;",
-            "}",
-        ]
-        src = "\n".join(lines) + "\n"
-        fns = pap.extract_enclosing_functions(src, [(25, 1)], "sample.c")
-        self.assertEqual(len(fns), 1)
-        start, end, snippet = fns[0]
-        self.assertIn("target_func", snippet)
-        self.assertNotIn("helper_a", snippet)
-        self.assertNotIn("untouched_func", snippet)
-        self.assertLess(end - start, 10)
-
-    def test_bluetooth_packets_extract_precommit_tickets_and_stay_bounded(self):
-        for sha, expected_ticket, expected_upstream in [
-            ("4be40f999", "BT-1", "ng_ubt"),
-            ("da153959a", "BT-2", "Apache NimBLE"),
-        ]:
-            chk = run_cmd(["git", "cat-file", "-e", f"{sha}^{{commit}}"])
-            if chk.returncode != 0:
-                self.skipTest(f"commit {sha} not in local git object store")
-            with tempfile.TemporaryDirectory() as td:
-                pkt_path = Path(td) / f"{sha}.md"
-                meta_path = Path(td) / f"{sha}.json"
-                res = run_cmd([
-                    "python3", str(PR_AUDIT_PACKET),
-                    "--repo", str(REPO_ROOT),
-                    "--commit", sha,
-                    "--out", str(pkt_path),
-                    "--meta-json", str(meta_path),
-                ])
-                self.assertEqual(res.returncode, 0, res.stderr)
-                pkt = pkt_path.read_text(encoding="utf-8")
-                meta = json.loads(meta_path.read_text(encoding="utf-8"))
-                self.assertIn(expected_ticket, meta["ticket_ids"])
-                self.assertIn(expected_upstream, pkt)
-                self.assertGreater(meta["bytes"], 1000)
-                self.assertGreater(meta["lines"], 50)
-                self.assertIn("ticket says port, code is original", pkt)
-                self.assertNotIn("\ndiff --git ", pkt)
-                rules_part = pkt.split("AUDIT PACKET:", 1)[0]
-                self.assertNotIn("ng_ubt", rules_part)
-                self.assertNotIn("NimBLE", rules_part)
-
-    def test_extra_context_extracts_exact_range_in_temp_repo(self):
-        with tempfile.TemporaryDirectory() as td:
-            repo = init_temp_repo(td)
-            (repo / "src" / "math_util.py").write_text(
-                "def add(a, b):\n    return a + b\n", encoding="utf-8"
-            )
-            run_cmd(["git", "add", "src/math_util.py"], cwd=str(repo))
-            run_cmd(["git", "commit", "-m", "fix add"], cwd=str(repo))
-
-            pkt_path = Path(td) / "pkt.md"
-            meta_path = Path(td) / "meta.json"
-            res = run_cmd([
-                "python3", str(PR_AUDIT_PACKET),
-                "--repo", str(repo),
-                "--commit", "HEAD",
-                "--extra-context", "README.md:5-12",
-                "--out", str(pkt_path),
-                "--meta-json", str(meta_path),
-            ])
-            self.assertEqual(res.returncode, 0, res.stderr)
-            pkt = pkt_path.read_text(encoding="utf-8")
-            self.assertIn("### Extra Context: `README.md:5-12`", pkt)
-            extra_sec = pkt.split("## 6. Requested Extra Context", 1)[1]
-            self.assertIn("5: line 5", extra_sec)
-            self.assertIn("12: line 12", extra_sec)
-            self.assertNotIn("4: line 4", extra_sec)
-            self.assertNotIn("13: line 13", extra_sec)
-
-
-class TestPrAuditShell(unittest.TestCase):
-    def _run_with_reviewer(self, repo: Path, script_body: str, extra_args=None):
-        with tempfile.TemporaryDirectory() as td:
-            bin_dir = Path(td) / "bin"
-            review_cmd = make_reviewer_cmd(bin_dir, script_body)
-            out_file = Path(td) / "audit.md"
-            env = os.environ.copy()
-            env["EDEN_REVIEW_CMD"] = review_cmd
-            cmd = [
-                "sh", str(repo / "tools" / "dev" / "pr-audit.sh"),
-                "--commit", "HEAD",
-                "--out", str(out_file),
-            ] + (extra_args or [])
-            res = run_cmd(cmd, cwd=str(repo), env=env)
-            report = out_file.read_text(encoding="utf-8") if out_file.is_file() else ""
-            return res, report
-
-    def _make_small_commit_repo(self, td: str) -> Path:
-        repo = init_temp_repo(td)
-        (repo / "src" / "math_util.py").write_text(
-            "def add(a, b):\n    return a + b\n", encoding="utf-8"
-        )
-        run_cmd(["git", "add", "src/math_util.py"], cwd=str(repo))
-        run_cmd(["git", "commit", "-m", "fix add"], cwd=str(repo))
-        return repo
-
-    def test_unset_review_cmd_saves_packet_prints_not_reviewed_and_exits_2(self):
-        with tempfile.TemporaryDirectory() as td:
-            repo = self._make_small_commit_repo(td)
-            out_file = Path(td) / "packet.md"
-            env = os.environ.copy()
-            env.pop("EDEN_REVIEW_CMD", None)
-            res = run_cmd([
-                "sh", str(repo / "tools" / "dev" / "pr-audit.sh"),
-                "--commit", "HEAD",
-                "--out", str(out_file),
-            ], cwd=str(repo), env=env)
-            self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
-            self.assertIn("NOT REVIEWED", res.stdout)
-            self.assertIn("Input size:", res.stdout)
-            self.assertIn("bytes (", res.stdout)
-            self.assertIn("est. tokens)", res.stdout)
-            self.assertTrue(out_file.is_file())
-            pkt = out_file.read_text(encoding="utf-8")
-            self.assertIn("AUDIT PACKET:", pkt)
-            self.assertIn("return a + b", pkt)
-
-    def test_help_states_no_tools_or_sandbox_requirement(self):
-        res = run_cmd(["sh", str(PR_AUDIT), "--help"])
-        self.assertEqual(res.returncode, 0, res.stderr)
-        self.assertIn("EDEN_REVIEW_CMD", res.stdout)
-        self.assertIn("without tools", res.stdout)
-        self.assertIn("sandbox", res.stdout)
-        self.assertIn("untrusted", res.stdout)
-        for removed in ("--author", "--auditor", "--model"):
-            self.assertNotIn(removed, res.stdout)
-
-    def test_review_cmd_runs_in_empty_temp_dir_and_report_has_only_required_fields(self):
-        with tempfile.TemporaryDirectory() as td:
-            repo = self._make_small_commit_repo(td)
-            script = (
-                "import os, sys\n"
-                "cwd = os.getcwd()\n"
-                "assert os.listdir(cwd) == [], f'cwd not empty: {os.listdir(cwd)}'\n"
-                "pkt = sys.stdin.read()\n"
-                "assert 'return a + b' in pkt, 'packet missing from stdin'\n"
-                "print('VERDICT: PASS\\nFINDINGS:\\n- none\\nNEED_MORE_CONTEXT:\\n- none\\nSUMMARY:\\nClean.')\n"
-            )
-            res, report = self._run_with_reviewer(repo, script)
-            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-            self.assertIn("Result:      PASS", res.stdout)
-            meta_lines = [ln for ln in report.splitlines() if ln.startswith("- **")]
-            self.assertEqual(
-                [ln.split(":**", 1)[0] for ln in meta_lines],
-                ["- **Target", "- **Ticket", "- **Input size", "- **Result", "- **Quote check"],
-                report,
-            )
-            self.assertIn("## Findings", report)
-            for forbidden in ("Author", "Auditor", "Model", "CLI"):
-                self.assertNotIn(forbidden, report)
-
-    def test_rejects_missing_target_mode(self):
-        res = run_cmd(["sh", str(PR_AUDIT)])
-        self.assertEqual(res.returncode, 2)
-        self.assertIn("specify exactly one", res.stderr)
-
-    def test_verdict_exit_codes_and_markdown_wrappers(self):
-        cases = [
-            ("explicit pass", "VERDICT: PASS\nFINDINGS:\n- none\nNEED_MORE_CONTEXT:\n- none\nSUMMARY:\nClean.\n", 0, None),
-            ("markdown pass", "**VERDICT: PASS**\nFINDINGS:\n- none\nNEED_MORE_CONTEXT:\n- none\nSUMMARY:\nClean.\n", 0, None),
-            ("markdown fail", "**VERDICT: FAIL**\nFINDINGS:\n- [correctness-or-safety-bug] src/math_util.py:2 | quote: \"return a + b\" — Demo.\nNEED_MORE_CONTEXT:\n- none\nSUMMARY:\nFail.\n", 1, None),
-            ("need more context", "VERDICT: NEED_MORE_CONTEXT\nFINDINGS:\n- none\nNEED_MORE_CONTEXT:\n- src/math_util.py:1-2\nSUMMARY:\nNeed lines.\n", 2, "INCOMPLETE"),
-            ("empty reply", "", 2, "INCOMPLETE"),
-            ("refusal without verdict", "I cannot audit this change because of policy.\n", 2, "INCOMPLETE"),
-            ("missing verdict", "FINDINGS:\n- none\nSUMMARY:\nLooks okay.\n", 2, "INCOMPLETE"),
-            ("conflicting verdicts", "VERDICT: PASS\nVERDICT: FAIL\nSUMMARY:\nConfused.\n", 2, "INCOMPLETE"),
-        ]
-        with tempfile.TemporaryDirectory() as td:
-            repo = self._make_small_commit_repo(td)
-            for name, reply, want_rc, want_token in cases:
-                with self.subTest(case=name):
-                    script = f"import sys\nsys.stdin.read()\nsys.stdout.write({reply!r})\n"
-                    res, _ = self._run_with_reviewer(repo, script)
-                    self.assertEqual(res.returncode, want_rc, f"{name}: out={res.stdout} err={res.stderr}")
-                    if want_token:
-                        self.assertIn(want_token, res.stdout + res.stderr, name)
-
-    def test_cli_error_exits_2_incomplete(self):
-        with tempfile.TemporaryDirectory() as td:
-            repo = self._make_small_commit_repo(td)
-            script = (
-                "import sys\n"
-                "sys.stdin.read()\n"
-                "sys.stderr.write('simulated reviewer failure\\n')\n"
-                "sys.exit(1)\n"
-            )
-            res, _ = self._run_with_reviewer(repo, script)
-            self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
-            self.assertIn("INCOMPLETE", res.stdout + res.stderr)
-
-    def test_timeout_stops_process_and_exits_2(self):
-        with tempfile.TemporaryDirectory() as td:
-            repo = self._make_small_commit_repo(td)
-            script = "import time\ntime.sleep(30)\n"
-            res, _ = self._run_with_reviewer(repo, script, extra_args=["--timeout", "1"])
-            self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
-            self.assertIn("INCOMPLETE", res.stdout + res.stderr)
-            self.assertIn("timed out", (res.stdout + res.stderr).lower())
-
-    def test_cut_diff_blocks_pass_until_supplied_via_extra_context(self):
-        with tempfile.TemporaryDirectory() as td:
-            repo = init_temp_repo(td)
-            # Create a 340-line new file (> MAX_DIFF_LINES_PER_FILE=260)
-            big_lines = [f"int v_{i} = {i};" for i in range(1, 341)]
-            (repo / "src" / "big.c").write_text("\n".join(big_lines) + "\n", encoding="utf-8")
-            run_cmd(["git", "add", "src/big.c"], cwd=str(repo))
-            run_cmd(["git", "commit", "-m", "add big file"], cwd=str(repo))
-
-            pass_script = (
-                "import sys\n"
-                "sys.stdin.read()\n"
-                "print('VERDICT: PASS\\nFINDINGS:\\n- none\\nNEED_MORE_CONTEXT:\\n- none\\nSUMMARY:\\nClean.')\n"
-            )
-            # Without supplying the omitted range, PASS must be blocked (exit 2 + INCOMPLETE + range listed)
-            res1, report1 = self._run_with_reviewer(repo, pass_script)
-            self.assertEqual(res1.returncode, 2, res1.stdout + res1.stderr)
-            self.assertIn("INCOMPLETE", res1.stdout + report1)
-            self.assertIn("src/big.c:", res1.stdout + report1)
-
-            # Once supplied via --extra-context covering the omitted tail, PASS exits 0
-            res2, _ = self._run_with_reviewer(
-                repo, pass_script, extra_args=["--extra-context", "src/big.c:250-340"]
-            )
-            self.assertEqual(res2.returncode, 0, res2.stdout + res2.stderr)
-
-    def test_quote_verification_marks_mismatched_and_missing_quotes_unverified(self):
-        with tempfile.TemporaryDirectory() as td:
-            repo = self._make_small_commit_repo(td)
-            reply = (
-                "VERDICT: FAIL\n"
-                "FINDINGS:\n"
-                "- [correctness-or-safety-bug] src/math_util.py:2 | quote: \"return a + b\" — Verified real line.\n"
-                "- [correctness-or-safety-bug] src/math_util.py:2 | quote: \"return a * 999\" — Hallucinated quote.\n"
-                "- [scope-or-rule-violation] src/math_util.py:1 — Missing quote entirely.\n"
-                "NEED_MORE_CONTEXT:\n- none\n"
-                "SUMMARY:\nMixed findings.\n"
-            )
-            script = f"import sys\nsys.stdin.read()\nsys.stdout.write({reply!r})\n"
-            res, report = self._run_with_reviewer(repo, script)
-            self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
-            lines = [ln for ln in report.splitlines() if ln.startswith("- [")]
-            self.assertEqual(len(lines), 3, report)
-            self.assertNotIn("UNVERIFIED", lines[0])
-            self.assertIn("UNVERIFIED", lines[1])
-            self.assertIn("UNVERIFIED", lines[2])
 
 
 class TestProvePr(unittest.TestCase):
