@@ -3028,7 +3028,13 @@ static void composite_single_rect_locked(uint8_t *base, size_t bpr, struct ca_cl
     exposed[0] = (ca_dirty_rect_t){dirty.x0, dirty.y0, dirty.x1, dirty.y1};
     size_t occ_idx = 0;
     int has_occ = 0;
-    for (size_t rev = nwins; rev > 0; rev--) {
+    /* Opt-in backdrop blur samples a padded ROI around a blurred window.  An
+     * opaque window above that blurred window can overlap the ROI outside the
+     * blurred window frame; conservative occlusion culling would skip drawing
+     * the lower background/source there before compositing the blurred window,
+     * feeding stale pixels into the blur.  Disable the shortcut while blur is
+     * enabled so the backdrop source remains exact. */
+    for (size_t rev = nwins; rev > 0 && !sl_backdrop_blur_is_enabled(); rev--) {
         size_t i = rev - 1;
         if (wins[i].menubar_extra || wins[i].surface == NULL)
             continue;
@@ -3254,6 +3260,46 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq, uint32_t *out_cr
                 }
                 if (c.x0 < c.x1 && c.y0 < c.y1)
                     clips[nclips++] = c;
+            }
+        }
+        /* A backdrop-blurred window samples a padded ROI around its frame, and
+         * its filtered result depends on the full padded ROI, not just the
+         * damaged sub-rect.  Expand each dirty clip that touches a blurred
+         * window so the software compositor redraws clean lower-layer
+         * background across the whole ROI instead of sampling stale pixels
+         * left by windows above it (outside the clip) from earlier frames. */
+        if (nclips > 0 && sl_backdrop_blur_is_enabled()) {
+            int32_t tb_h = ca_scaled_titlebar_h(g_disp.backing_scale);
+            for (int i = 0; i < nclips; i++) {
+                struct ca_clip c = clips[i];
+                for (size_t wi = 0; wi < nwins; wi++) {
+                    const ca_window_snapshot_t *w = &wins[wi];
+                    if (w->menubar_extra || w->w <= 0 || w->h <= 0 ||
+                        w->backdrop_material <= SL_BACKDROP_MATERIAL_NONE ||
+                        w->backdrop_material > SL_BACKDROP_MATERIAL_FULLSCREEN_UI)
+                        continue;
+                    int32_t fx = w->x;
+                    int32_t fy = w->titled ? (w->y - tb_h) : w->y;
+                    int32_t fw = w->w;
+                    int32_t fh = w->titled ? (w->h + tb_h) : w->h;
+                    struct ca_clip wframe = {fx, fy, fx + fw, fy + fh};
+                    struct ca_clip hit = clip_intersect(c, wframe);
+                    if (hit.x0 >= hit.x1 || hit.y0 >= hit.y1)
+                        continue;
+                    float blur_r = sl_backdrop_resolve_blur_radius(
+                        w->backdrop_material, w->backdrop_blur_radius, g_disp.backing_scale);
+                    int32_t pad = sl_backdrop_blur_pad(blur_r);
+                    struct ca_clip roi = {fx - pad, fy - pad, fx + fw + pad, fy + fh + pad};
+                    if (roi.x0 < c.x0)
+                        c.x0 = roi.x0;
+                    if (roi.y0 < c.y0)
+                        c.y0 = roi.y0;
+                    if (roi.x1 > c.x1)
+                        c.x1 = roi.x1;
+                    if (roi.y1 > c.y1)
+                        c.y1 = roi.y1;
+                }
+                clips[i] = clip_intersect(full, c);
             }
         }
         if (nclips > 0) {

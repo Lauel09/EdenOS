@@ -2799,9 +2799,9 @@ sls_build_win_list_entries(const sls_winlist_source_t *src, size_t src_count, ui
             const sls_winlist_source_t *s = &src[i];
             if (!s->used || !s->has_surface || s->closed_by_wm)
                 continue;
-            /* Click-through windows (ignoresMouseEvents, tooltips, drag-image
-             * overlays) must never block input queries to windows beneath them,
-             * including high-level overlays at level >= 20. */
+            /* Click-through windows (ignoresMouseEvents, tooltips) must never
+             * block input queries to windows beneath them, including
+             * high-level overlays at level >= 20. */
             if (for_input && s->ignores_mouse_events)
                 continue;
             /* Input queries with a pointer location must see high-level overlays
