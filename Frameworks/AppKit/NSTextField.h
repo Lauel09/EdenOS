@@ -7,6 +7,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSControl.h>
+#import <AppKit/NSTextFieldCell.h>
 
 @interface NSTextField : NSControl {
     id _delegate;
@@ -34,4 +35,19 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 - (void)setTitleWithMnemonic:(NSString *)value;
 
++ (instancetype)labelWithString:(NSString *)stringValue;
++ (instancetype)textFieldWithString:(NSString *)stringValue;
+- (void)setBezelStyle:(NSTextFieldBezelStyle)style;
+
+@end
+
+@interface NSControl (EdenModernControlProperties)
+- (NSLineBreakMode)lineBreakMode;
+- (void)setLineBreakMode:(NSLineBreakMode)mode;
+- (BOOL)isHighlighted;
+- (void)setHighlighted:(BOOL)flag;
+- (id)representedObject;
+- (void)setRepresentedObject:(id)object;
+- (BOOL)usesSingleLineMode;
+- (void)setUsesSingleLineMode:(BOOL)flag;
 @end

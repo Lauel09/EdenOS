@@ -8,6 +8,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <sys/param.h>
 #import <AppKit/NSTextFieldCell.h>
+#import <AppKit/NSTextField.h>
+#import <AppKit/NSControl.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSAttributedString.h>
 #import <AppKit/NSStringDrawing.h>
@@ -21,8 +23,93 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSParagraphStyle.h>
 #import <AppKit/NSStringDrawer.h>
 #import <Foundation/NSKeyedArchiver.h>
+#import <objc/runtime.h>
 #import <AppKit/NSObject+BindingSupport.h>
 #import <AppKit/NSRaise.h>
+
+
+static const char kEdenControlLineBreakModeKey = 0;
+static const char kEdenControlHighlightedKey = 0;
+static const char kEdenControlRepresentedObjectKey = 0;
+static const char kEdenControlUsesSingleLineModeKey = 0;
+
+@implementation NSControl (EdenModernControlProperties)
+
+-(NSLineBreakMode)lineBreakMode {
+   NSNumber *value = objc_getAssociatedObject(self, &kEdenControlLineBreakModeKey);
+   return value != nil ? (NSLineBreakMode)[value integerValue] : NSLineBreakByWordWrapping;
+}
+
+-(void)setLineBreakMode:(NSLineBreakMode)mode {
+   objc_setAssociatedObject(self, &kEdenControlLineBreakModeKey,
+      [NSNumber numberWithInteger:mode], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   [self setNeedsDisplay:YES];
+}
+
+-(BOOL)isHighlighted {
+   NSNumber *value = objc_getAssociatedObject(self, &kEdenControlHighlightedKey);
+   return value != nil ? [value boolValue] : NO;
+}
+
+-(void)setHighlighted:(BOOL)flag {
+   objc_setAssociatedObject(self, &kEdenControlHighlightedKey,
+      [NSNumber numberWithBool:flag], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   [self setNeedsDisplay:YES];
+}
+
+-(id)representedObject {
+   return objc_getAssociatedObject(self, &kEdenControlRepresentedObjectKey);
+}
+
+-(void)setRepresentedObject:(id)object {
+   objc_setAssociatedObject(self, &kEdenControlRepresentedObjectKey, object,
+      OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+-(BOOL)usesSingleLineMode {
+   NSNumber *value = objc_getAssociatedObject(self, &kEdenControlUsesSingleLineModeKey);
+   return value != nil ? [value boolValue] : NO;
+}
+
+-(void)setUsesSingleLineMode:(BOOL)flag {
+   objc_setAssociatedObject(self, &kEdenControlUsesSingleLineModeKey,
+      [NSNumber numberWithBool:flag], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   [self setNeedsDisplay:YES];
+}
+
+@end
+
+@implementation NSTextField (EdenModernTextFieldFactories)
+
++ (instancetype)labelWithString:(NSString *)stringValue {
+   NSTextField *field = [[[self alloc] initWithFrame:NSMakeRect(0.0, 0.0, 0.0, 0.0)] autorelease];
+   [field setStringValue:(stringValue != nil ? stringValue : @"")];
+   [field setEditable:NO];
+   [field setSelectable:NO];
+   [field setBordered:NO];
+   [field setBezeled:NO];
+   [field setDrawsBackground:NO];
+   [field sizeToFit];
+   return field;
+}
+
++ (instancetype)textFieldWithString:(NSString *)stringValue {
+   NSTextField *field = [[[self alloc] initWithFrame:NSMakeRect(0.0, 0.0, 0.0, 0.0)] autorelease];
+   [field setStringValue:(stringValue != nil ? stringValue : @"")];
+   [field setEditable:YES];
+   [field setSelectable:YES];
+   [field setBezeled:YES];
+   [field setDrawsBackground:YES];
+   [field sizeToFit];
+   return field;
+}
+
+- (void)setBezelStyle:(NSTextFieldBezelStyle)style {
+   [[self cell] setBezelStyle:style];
+   [self setNeedsDisplay:YES];
+}
+
+@end
 
 @implementation NSTextFieldCell
 
