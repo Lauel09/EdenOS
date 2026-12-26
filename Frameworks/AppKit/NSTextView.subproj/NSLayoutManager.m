@@ -301,6 +301,8 @@ static inline NSGlyphFragment *fragmentAtGlyphIndex(NSLayoutManager *self,unsign
 #endif
 
    NSRange characterRange=[self characterRangeForGlyphRange:glyphRange actualGlyphRange:NULL];
+   if (characterRange.length == 0)
+      return 0;
    NSFont *font=[self _fontForGlyphRange:glyphRange];
    unichar buffer[characterRange.length];
 
@@ -1485,6 +1487,8 @@ static inline void _appendRectToCache(NSLayoutManager *self,NSRect rect){
         CGContextRef context=NSCurrentGraphicsPort();
         CGGlyph     *cgGlyphs=(CGGlyph *)glyphs;
         int          cgGlyphsLength=length/2;
+        if (cgGlyphsLength <= 0)
+            return;
     CGSize advances[cgGlyphsLength];
     [font getAdvancements:advances forPackedGlyphs:cgGlyphs length:cgGlyphsLength];
 

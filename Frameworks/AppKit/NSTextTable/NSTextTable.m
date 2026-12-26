@@ -20,6 +20,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSException.h>
 #import <Foundation/NSString.h>
 #import <stdlib.h>
+#import <stdint.h>
+#import <string.h>
 
 static CGFloat EdenTableResolveValue(CGFloat value, NSTextBlockValueType type,
                                      CGFloat referenceWidth) {
@@ -98,6 +100,7 @@ typedef struct {
     NSUInteger numCols;
     BOOL collapsed;
     NSTextTableLayoutAlgorithm algorithm;
+    NSInteger *colKeys;
     CGFloat *colWidths;
     CGFloat *colOffsets;
 } EdenTableColumnCacheEntry;
@@ -105,6 +108,70 @@ typedef struct {
 #define EDEN_TABLE_CACHE_SLOTS 4
 static EdenTableColumnCacheEntry sEdenTableCache[EDEN_TABLE_CACHE_SLOTS];
 static NSUInteger sEdenTableCacheNext = 0;
+
+static int EdenCompareNSInteger(const void *a, const void *b) {
+    NSInteger va = *(const NSInteger *)a;
+    NSInteger vb = *(const NSInteger *)b;
+    if (va < vb)
+        return -1;
+    if (va > vb)
+        return 1;
+    return 0;
+}
+
+static NSInteger EdenSafeSpanEnd(NSInteger start, NSInteger span) {
+    if (span < 1)
+        span = 1;
+    NSInteger delta = span - 1;
+    if (start > 0 && delta > NSIntegerMax - start)
+        return NSIntegerMax;
+    if (start < 0 && start < NSIntegerMin + 1 && delta == 0)
+        return start;
+    if (start < 0) {
+        /* start + delta cannot overflow above NSIntegerMax since start < 0 */
+        return start + delta;
+    }
+    return start + delta;
+}
+
+static NSUInteger EdenFindColKeyIndex(const NSInteger *keys, NSUInteger count,
+                                      NSInteger key) {
+    NSUInteger lo = 0, hi = count;
+    while (lo < hi) {
+        NSUInteger mid = lo + (hi - lo) / 2;
+        if (keys[mid] < key)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    if (lo < count && keys[lo] == key)
+        return lo;
+    return (count > 0) ? (count - 1) : 0;
+}
+
+static void EdenFindColSpanIndices(const EdenTableColumnCacheEntry *cols,
+                                   NSInteger sc, NSInteger cs,
+                                   NSUInteger *outStart, NSUInteger *outEnd) {
+    if (cols == NULL || cols->numCols == 0) {
+        *outStart = 0;
+        *outEnd = 0;
+        return;
+    }
+    NSUInteger startIdx = EdenFindColKeyIndex(cols->colKeys, cols->numCols, sc);
+    NSInteger endKey = EdenSafeSpanEnd(sc, cs);
+    /* Largest index whose key <= endKey (at least startIdx). */
+    NSUInteger lo = startIdx, hi = cols->numCols;
+    while (lo < hi) {
+        NSUInteger mid = lo + (hi - lo) / 2;
+        if (cols->colKeys[mid] <= endKey)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    NSUInteger endIdx = (lo > startIdx) ? (lo - 1) : startIdx;
+    *outStart = startIdx;
+    *outEnd = endIdx;
+}
 
 static EdenTableColumnCacheEntry *
 EdenTableComputeColumns(NSTextTable *table, NSTextStorage *ts,
@@ -155,12 +222,19 @@ EdenTableComputeColumns(NSTextTable *table, NSTextStorage *ts,
         tableEnd = NSMaxRange(nextEff);
     }
 
-    NSUInteger numCols = [table numberOfColumns];
-    /* First pass: determine true column count if numberOfColumns is 0 or
-     * smaller than cell spans. */
+    /* First pass: collect startingColumn values from cells that actually exist.
+     * Memory is bounded strictly by the number of cells present, never by
+     * untrusted startingColumn / columnSpan / numberOfColumns values. */
+    NSUInteger keyCap = 16;
+    NSUInteger keyCount = 0;
+    NSInteger *rawKeys = (NSInteger *)malloc(sizeof(NSInteger) * keyCap);
+    if (rawKeys == NULL)
+        return NULL;
+
     NSUInteger scan = tableStart;
     NSTextTableBlock *firstBlock = nil;
     NSTextTableBlock *lastBlock = nil;
+    NSUInteger cellCount = 0;
     while (scan < tableEnd) {
         NSRange r = NSMakeRange(0, 0);
         NSTextTableBlock *c = EdenTableBlockAtIndex(ts, scan, table, &r);
@@ -168,33 +242,82 @@ EdenTableComputeColumns(NSTextTable *table, NSTextStorage *ts,
             if (firstBlock == nil)
                 firstBlock = c;
             lastBlock = c;
-            NSInteger sc = [c startingColumn];
-            NSInteger cs = [c columnSpan];
-            if (sc < 0)
-                sc = 0;
-            if (cs < 1)
-                cs = 1;
-            if ((NSUInteger)(sc + cs) > numCols)
-                numCols = (NSUInteger)(sc + cs);
+            cellCount++;
+            if (keyCount >= keyCap) {
+                if (keyCap > SIZE_MAX / (2 * sizeof(NSInteger))) {
+                    free(rawKeys);
+                    return NULL;
+                }
+                keyCap *= 2;
+                NSInteger *grown =
+                    (NSInteger *)realloc(rawKeys, sizeof(NSInteger) * keyCap);
+                if (grown == NULL) {
+                    free(rawKeys);
+                    return NULL;
+                }
+                rawKeys = grown;
+            }
+            rawKeys[keyCount++] = [c startingColumn];
         }
         scan = (NSMaxRange(r) > scan) ? NSMaxRange(r) : (scan + 1);
     }
-    if (numCols == 0)
-        numCols = 1;
 
+    /* Include declared columns [0 .. declaredCols-1] when bounded reasonably
+     * relative to existing cells so partially-filled rows still divide by
+     * numberOfColumns (e.g. a 3-column table with 2 cells in row 0). */
+    NSUInteger declaredCols = [table numberOfColumns];
+    NSUInteger maxDeclared = (cellCount <= 4096) ? (cellCount + 64) : cellCount;
+    if (maxDeclared > 4096)
+        maxDeclared = 4096;
+    if (declaredCols > 0 && declaredCols <= maxDeclared) {
+        if (keyCount + declaredCols > keyCap) {
+            NSUInteger need = keyCount + declaredCols;
+            if (need > SIZE_MAX / sizeof(NSInteger)) {
+                free(rawKeys);
+                return NULL;
+            }
+            NSInteger *grown =
+                (NSInteger *)realloc(rawKeys, sizeof(NSInteger) * need);
+            if (grown == NULL) {
+                free(rawKeys);
+                return NULL;
+            }
+            rawKeys = grown;
+            keyCap = need;
+        }
+        for (NSUInteger i = 0; i < declaredCols; i++)
+            rawKeys[keyCount++] = (NSInteger)i;
+    }
+
+    if (keyCount == 0) {
+        rawKeys[keyCount++] = 0;
+    }
+
+    qsort(rawKeys, keyCount, sizeof(NSInteger), EdenCompareNSInteger);
+    NSUInteger numCols = 0;
+    for (NSUInteger i = 0; i < keyCount; i++) {
+        if (numCols == 0 || rawKeys[i] != rawKeys[numCols - 1])
+            rawKeys[numCols++] = rawKeys[i];
+    }
+
+    NSInteger *colKeys = (NSInteger *)malloc(sizeof(NSInteger) * numCols);
     CGFloat *colExplicit = (CGFloat *)calloc(numCols, sizeof(CGFloat));
     unsigned char *colHasExplicit =
         (unsigned char *)calloc(numCols, sizeof(unsigned char));
     CGFloat *colWidths = (CGFloat *)calloc(numCols, sizeof(CGFloat));
     CGFloat *colOffsets = (CGFloat *)calloc(numCols, sizeof(CGFloat));
-    if (colExplicit == NULL || colHasExplicit == NULL || colWidths == NULL ||
-        colOffsets == NULL) {
+    if (colKeys == NULL || colExplicit == NULL || colHasExplicit == NULL ||
+        colWidths == NULL || colOffsets == NULL) {
+        free(rawKeys);
+        free(colKeys);
         free(colExplicit);
         free(colHasExplicit);
         free(colWidths);
         free(colOffsets);
         return NULL;
     }
+    memcpy(colKeys, rawKeys, sizeof(NSInteger) * numCols);
+    free(rawKeys);
 
     /* Second pass: gather explicit single-column cell widths. */
     scan = tableStart;
@@ -202,23 +325,22 @@ EdenTableComputeColumns(NSTextTable *table, NSTextStorage *ts,
         NSRange r = NSMakeRange(0, 0);
         NSTextTableBlock *c = EdenTableBlockAtIndex(ts, scan, table, &r);
         if (c != nil && [c columnSpan] <= 1) {
-            NSInteger sc = [c startingColumn];
-            if (sc >= 0 && (NSUInteger)sc < numCols) {
-                CGFloat cw = [c valueForDimension:NSTextBlockWidth];
-                if (cw > 0.0) {
-                    CGFloat resolved = EdenTableResolveValue(
-                        cw, [c valueTypeForDimension:NSTextBlockWidth],
-                        tableWidth);
-                    CGFloat insets =
-                        EdenTableCellEdgeInset(c, NSMinXEdge, refWidth,
-                                               collapsed) +
-                        EdenTableCellEdgeInset(c, NSMaxXEdge, refWidth,
-                                               collapsed);
-                    CGFloat outerW = resolved + insets;
-                    if (!colHasExplicit[sc] || outerW > colExplicit[sc]) {
-                        colExplicit[sc] = outerW;
-                        colHasExplicit[sc] = 1;
-                    }
+            NSUInteger colIdx =
+                EdenFindColKeyIndex(colKeys, numCols, [c startingColumn]);
+            CGFloat cw = [c valueForDimension:NSTextBlockWidth];
+            if (cw > 0.0) {
+                CGFloat resolved = EdenTableResolveValue(
+                    cw, [c valueTypeForDimension:NSTextBlockWidth],
+                    tableWidth);
+                CGFloat insets =
+                    EdenTableCellEdgeInset(c, NSMinXEdge, refWidth,
+                                           collapsed) +
+                    EdenTableCellEdgeInset(c, NSMaxXEdge, refWidth,
+                                           collapsed);
+                CGFloat outerW = resolved + insets;
+                if (!colHasExplicit[colIdx] || outerW > colExplicit[colIdx]) {
+                    colExplicit[colIdx] = outerW;
+                    colHasExplicit[colIdx] = 1;
                 }
             }
         }
@@ -275,6 +397,7 @@ EdenTableComputeColumns(NSTextTable *table, NSTextStorage *ts,
     EdenTableColumnCacheEntry *slot =
         &sEdenTableCache[sEdenTableCacheNext % EDEN_TABLE_CACHE_SLOTS];
     sEdenTableCacheNext++;
+    free(slot->colKeys);
     free(slot->colWidths);
     free(slot->colOffsets);
     slot->tablePtr = (void *)table;
@@ -289,6 +412,7 @@ EdenTableComputeColumns(NSTextTable *table, NSTextStorage *ts,
     slot->numCols = numCols;
     slot->collapsed = collapsed;
     slot->algorithm = alg;
+    slot->colKeys = colKeys;
     slot->colWidths = colWidths;
     slot->colOffsets = colOffsets;
     return slot;
@@ -405,6 +529,9 @@ static BOOL EdenTableCellIsEmpty(NSTextStorage *ts, NSRange range) {
     if (explicitW > 0.0) {
         CGFloat resolved = EdenTableResolveValue(
             explicitW, [self valueTypeForDimension:NSTextBlockWidth], refW);
+        resolved -= (tLeft + tRight);
+        if (resolved < 0.0)
+            resolved = 0.0;
         if (resolved < avail)
             avail = resolved;
     }
@@ -426,27 +553,17 @@ static BOOL EdenTableCellIsEmpty(NSTextStorage *ts, NSRange range) {
 
     EdenTableColumnCacheEntry *cols =
         EdenTableComputeColumns(self, ts, range.location, refW, tableW);
-    NSUInteger numCols = (cols != NULL) ? cols->numCols : 1;
 
-    NSInteger sc = [block startingColumn];
-    NSInteger cs = [block columnSpan];
-    if (sc < 0)
-        sc = 0;
-    if (cs < 1)
-        cs = 1;
-    if ((NSUInteger)sc >= numCols)
-        sc = (NSInteger)(numCols - 1);
-
-    CGFloat colX = (cols != NULL) ? cols->colOffsets[sc] : 0.0;
-    CGFloat cellW = 0.0;
-    if (cols != NULL) {
-        NSUInteger endCol = (NSUInteger)(sc + cs);
-        if (endCol > numCols)
-            endCol = numCols;
-        for (NSUInteger i = (NSUInteger)sc; i < endCol; i++)
+    CGFloat colX = 0.0;
+    CGFloat cellW = tableW;
+    if (cols != NULL && cols->numCols > 0) {
+        NSUInteger startIdx = 0, endIdx = 0;
+        EdenFindColSpanIndices(cols, [block startingColumn], [block columnSpan],
+                               &startIdx, &endIdx);
+        colX = cols->colOffsets[startIdx];
+        cellW = 0.0;
+        for (NSUInteger i = startIdx; i <= endIdx && i < cols->numCols; i++)
             cellW += cols->colWidths[i];
-    } else {
-        cellW = tableW;
     }
 
     CGFloat shift = _collapsesBorders ? 0.5 : 0.0;
@@ -485,27 +602,17 @@ static BOOL EdenTableCellIsEmpty(NSTextStorage *ts, NSRange range) {
 
     EdenTableColumnCacheEntry *cols =
         EdenTableComputeColumns(self, ts, range.location, refW, tableW);
-    NSUInteger numCols = (cols != NULL) ? cols->numCols : 1;
 
-    NSInteger sc = [block startingColumn];
-    NSInteger cs = [block columnSpan];
-    if (sc < 0)
-        sc = 0;
-    if (cs < 1)
-        cs = 1;
-    if ((NSUInteger)sc >= numCols)
-        sc = (NSInteger)(numCols - 1);
-
-    CGFloat colX = (cols != NULL) ? cols->colOffsets[sc] : 0.0;
-    CGFloat cellW = 0.0;
-    if (cols != NULL) {
-        NSUInteger endCol = (NSUInteger)(sc + cs);
-        if (endCol > numCols)
-            endCol = numCols;
-        for (NSUInteger i = (NSUInteger)sc; i < endCol; i++)
+    CGFloat colX = 0.0;
+    CGFloat cellW = tableW;
+    if (cols != NULL && cols->numCols > 0) {
+        NSUInteger startIdx = 0, endIdx = 0;
+        EdenFindColSpanIndices(cols, [block startingColumn], [block columnSpan],
+                               &startIdx, &endIdx);
+        colX = cols->colOffsets[startIdx];
+        cellW = 0.0;
+        for (NSUInteger i = startIdx; i <= endIdx && i < cols->numCols; i++)
             cellW += cols->colWidths[i];
-    } else {
-        cellW = tableW;
     }
 
     CGFloat shift = _collapsesBorders ? 0.5 : 0.0;

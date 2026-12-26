@@ -481,7 +481,7 @@ static void loadGlyphAndCharacterCacheForLocation(NSTypesetter_concrete *self,un
                         if(!NSLocationInRange(_nextGlyphLocation,_glyphCacheRange))
                                 loadGlyphAndCharacterCacheForLocation(self,_nextGlyphLocation);
 
-                        int nextChar=_characterCache[glyphIndex-_glyphCacheRange.location];
+                        int nextChar=_characterCache[_nextGlyphLocation-_glyphCacheRange.location];
             if ([[NSCharacterSet newlineCharacterSet] characterIsMember:nextChar]) {
 #if DEBUG_GETLINEFRAGMENTRECT
                 NSLog(@"and at the end of the line...");
@@ -871,16 +871,69 @@ static void loadGlyphAndCharacterCacheForLocation(NSTypesetter_concrete *self,un
    _lineBreakMode=[_currentParagraphStyle lineBreakMode];
 }
 
+#import <stdlib.h>
+#import <stdint.h>
+#import <string.h>
+
 typedef struct {
     NSTextTableBlock *block;
     NSRange charRange;
     NSInteger startingRow;
-    NSInteger rowSpan;
+    NSInteger endRow;
+    NSUInteger startRowIdx;
+    NSUInteger endRowIdx;
     NSRect layoutRect;
     NSRect contentRect;
     NSRect boundsRect;
     NSInteger nextInRow;
 } EdenTypesetterTableCell;
+
+static int EdenTypesetterCompareNSInteger(const void *a, const void *b) {
+    NSInteger va = *(const NSInteger *)a;
+    NSInteger vb = *(const NSInteger *)b;
+    if (va < vb)
+        return -1;
+    if (va > vb)
+        return 1;
+    return 0;
+}
+
+static NSInteger EdenTypesetterSafeRowEnd(NSInteger start, NSInteger span) {
+    if (span < 1)
+        span = 1;
+    NSInteger delta = span - 1;
+    if (start > 0 && delta > NSIntegerMax - start)
+        return NSIntegerMax;
+    return start + delta;
+}
+
+static NSUInteger EdenTypesetterFindRowIdx(const NSInteger *rows,
+                                           NSUInteger count, NSInteger key) {
+    NSUInteger lo = 0, hi = count;
+    while (lo < hi) {
+        NSUInteger mid = lo + (hi - lo) / 2;
+        if (rows[mid] < key)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    return (lo < count) ? lo : (count - 1);
+}
+
+static NSUInteger EdenTypesetterFindRowEndIdx(const NSInteger *rows,
+                                              NSUInteger count,
+                                              NSUInteger startIdx,
+                                              NSInteger endKey) {
+    NSUInteger lo = startIdx, hi = count;
+    while (lo < hi) {
+        NSUInteger mid = lo + (hi - lo) / 2;
+        if (rows[mid] <= endKey)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    return (lo > startIdx) ? (lo - 1) : startIdx;
+}
 
 static CGFloat EdenTypesetterResolveBlockInset(NSTextBlock *block,
                                                NSRectEdge edge,
@@ -959,14 +1012,15 @@ static CGFloat EdenTypesetterResolveBlockInset(NSTextBlock *block,
                 atDepth:(NSUInteger)depth
                  inRect:(NSRect)inRect
                     atY:(CGFloat)startY {
+    NSRect fallbackBox = NSMakeRect(inRect.origin.x, startY, inRect.size.width,
+                                    MAX(0.0, NSMaxY(inRect) - startY));
     NSUInteger cap = 16;
     NSUInteger cellCount = 0;
     EdenTypesetterTableCell *cells =
         (EdenTypesetterTableCell *)malloc(sizeof(EdenTypesetterTableCell) * cap);
     if (cells == NULL)
-        return startY;
+        return [self _layoutGlyphSubrange:tableRange inRect:fallbackBox];
 
-    NSInteger maxRow = 0;
     NSUInteger pos = tableRange.location;
     NSUInteger limit = NSMaxRange(tableRange);
 
@@ -989,29 +1043,31 @@ static CGFloat EdenTypesetterResolveBlockInset(NSTextBlock *block,
                 segEnd - cells[cellCount - 1].charRange.location;
         } else {
             if (cellCount >= cap) {
+                if (cap > SIZE_MAX / (2 * sizeof(EdenTypesetterTableCell))) {
+                    free(cells);
+                    return [self _layoutGlyphSubrange:tableRange
+                                               inRect:fallbackBox];
+                }
                 cap *= 2;
                 EdenTypesetterTableCell *grown =
                     (EdenTypesetterTableCell *)realloc(
                         cells, sizeof(EdenTypesetterTableCell) * cap);
                 if (grown == NULL) {
                     free(cells);
-                    return startY;
+                    return [self _layoutGlyphSubrange:tableRange
+                                               inRect:fallbackBox];
                 }
                 cells = grown;
             }
             NSInteger sr = [blk startingRow];
             NSInteger rs = [blk rowSpan];
-            if (sr < 0)
-                sr = 0;
-            if (rs < 1)
-                rs = 1;
-            if (sr + rs - 1 > maxRow)
-                maxRow = sr + rs - 1;
             EdenTypesetterTableCell *c = &cells[cellCount++];
             c->block = blk;
             c->charRange = NSMakeRange(pos, segEnd - pos);
             c->startingRow = sr;
-            c->rowSpan = rs;
+            c->endRow = EdenTypesetterSafeRowEnd(sr, rs);
+            c->startRowIdx = 0;
+            c->endRowIdx = 0;
             c->layoutRect = NSZeroRect;
             c->contentRect = NSZeroRect;
             c->boundsRect = NSZeroRect;
@@ -1020,7 +1076,28 @@ static CGFloat EdenTypesetterResolveBlockInset(NSTextBlock *block,
         pos = segEnd;
     }
 
-    NSUInteger numRows = (NSUInteger)(maxRow + 1);
+    if (cellCount == 0) {
+        free(cells);
+        return startY;
+    }
+
+    /* Compress row indices strictly to the cells that exist (O(cellCount)). */
+    NSInteger *uniqueRows =
+        (NSInteger *)malloc(sizeof(NSInteger) * cellCount);
+    if (uniqueRows == NULL) {
+        free(cells);
+        return [self _layoutGlyphSubrange:tableRange inRect:fallbackBox];
+    }
+    for (NSUInteger i = 0; i < cellCount; i++)
+        uniqueRows[i] = cells[i].startingRow;
+    qsort(uniqueRows, cellCount, sizeof(NSInteger),
+          EdenTypesetterCompareNSInteger);
+    NSUInteger numRows = 0;
+    for (NSUInteger i = 0; i < cellCount; i++) {
+        if (numRows == 0 || uniqueRows[i] != uniqueRows[numRows - 1])
+            uniqueRows[numRows++] = uniqueRows[i];
+    }
+
     NSInteger *rowHead = (NSInteger *)malloc(sizeof(NSInteger) * numRows);
     NSInteger *rowTail = (NSInteger *)malloc(sizeof(NSInteger) * numRows);
     CGFloat *rowTopY = (CGFloat *)malloc(sizeof(CGFloat) * (numRows + 1));
@@ -1028,11 +1105,12 @@ static CGFloat EdenTypesetterResolveBlockInset(NSTextBlock *block,
     if (rowHead == NULL || rowTail == NULL || rowTopY == NULL ||
         rowBottomY == NULL) {
         free(cells);
+        free(uniqueRows);
         free(rowHead);
         free(rowTail);
         free(rowTopY);
         free(rowBottomY);
-        return startY;
+        return [self _layoutGlyphSubrange:tableRange inRect:fallbackBox];
     }
 
     for (NSUInteger r = 0; r < numRows; r++) {
@@ -1043,22 +1121,22 @@ static CGFloat EdenTypesetterResolveBlockInset(NSTextBlock *block,
     }
     rowTopY[numRows] = startY;
 
-    for (NSUInteger i = 0; i < cellCount; i++) {
-        NSInteger r = cells[i].startingRow;
-        if (rowHead[r] < 0) {
-            rowHead[r] = (NSInteger)i;
-            rowTail[r] = (NSInteger)i;
-        } else {
-            cells[rowTail[r]].nextInRow = (NSInteger)i;
-            rowTail[r] = (NSInteger)i;
-        }
-    }
-
     BOOL hasMultiRowSpan = NO;
     for (NSUInteger i = 0; i < cellCount; i++) {
-        if (cells[i].rowSpan > 1) {
+        NSUInteger rIdx =
+            EdenTypesetterFindRowIdx(uniqueRows, numRows, cells[i].startingRow);
+        NSUInteger rEndIdx = EdenTypesetterFindRowEndIdx(
+            uniqueRows, numRows, rIdx, cells[i].endRow);
+        cells[i].startRowIdx = rIdx;
+        cells[i].endRowIdx = rEndIdx;
+        if (rEndIdx > rIdx)
             hasMultiRowSpan = YES;
-            break;
+        if (rowHead[rIdx] < 0) {
+            rowHead[rIdx] = (NSInteger)i;
+            rowTail[rIdx] = (NSInteger)i;
+        } else {
+            cells[rowTail[rIdx]].nextInRow = (NSInteger)i;
+            rowTail[rIdx] = (NSInteger)i;
         }
     }
 
@@ -1092,14 +1170,14 @@ static CGFloat EdenTypesetterResolveBlockInset(NSTextBlock *block,
                                                  textContainer:_container
                                                 characterRange:c->charRange];
 
-            if (c->rowSpan == 1 && NSMaxY(c->boundsRect) > botY)
+            if (c->endRowIdx == r && NSMaxY(c->boundsRect) > botY)
                 botY = NSMaxY(c->boundsRect);
         }
 
         if (hasMultiRowSpan) {
             for (NSUInteger i = 0; i < cellCount; i++) {
-                if (cells[i].rowSpan > 1 &&
-                    (NSUInteger)(cells[i].startingRow + cells[i].rowSpan - 1) == r) {
+                if (cells[i].endRowIdx > cells[i].startRowIdx &&
+                    cells[i].endRowIdx == r) {
                     if (NSMaxY(cells[i].boundsRect) > botY)
                         botY = NSMaxY(cells[i].boundsRect);
                 }
@@ -1112,7 +1190,7 @@ static CGFloat EdenTypesetterResolveBlockInset(NSTextBlock *block,
 
     for (NSUInteger i = 0; i < cellCount; i++) {
         EdenTypesetterTableCell *c = &cells[i];
-        NSUInteger rEnd = (NSUInteger)(c->startingRow + c->rowSpan - 1);
+        NSUInteger rEnd = c->endRowIdx;
         if (rEnd >= numRows)
             rEnd = numRows - 1;
         CGFloat finalH = rowBottomY[rEnd] - c->boundsRect.origin.y;
@@ -1150,6 +1228,7 @@ static CGFloat EdenTypesetterResolveBlockInset(NSTextBlock *block,
     CGFloat finalY = rowBottomY[numRows - 1] + tableBottom;
 
     free(cells);
+    free(uniqueRows);
     free(rowHead);
     free(rowTail);
     free(rowTopY);
@@ -1262,12 +1341,40 @@ static CGFloat EdenTypesetterResolveBlockInset(NSTextBlock *block,
                                           atDepth:(depth + 1)
                                            inRect:childInRect
                                               atY:blkLayoutRect.origin.y];
-                CGFloat contentH = endY - blkLayoutRect.origin.y;
+                /* Match macOS: compute a non-table block's contentRect from
+                 * the union of line fragment rects within its glyph range,
+                 * then advance curY past max(endY, NSMaxY(blkBoundsRect)). */
+                BOOL haveLineSpan = NO;
+                CGFloat contentMinY = blkLayoutRect.origin.y;
+                CGFloat contentMaxY = blkLayoutRect.origin.y;
+                NSUInteger gi = blkRange.location;
+                NSUInteger gEnd = NSMaxRange(blkRange);
+                while (gi < gEnd) {
+                    NSRange effLine = NSMakeRange(0, 0);
+                    NSRect lfr = [_layoutManager lineFragmentRectForGlyphAtIndex:gi
+                                                                  effectiveRange:&effLine];
+                    if (lfr.size.height > 0.0) {
+                        if (!haveLineSpan) {
+                            contentMinY = lfr.origin.y;
+                            contentMaxY = NSMaxY(lfr);
+                            haveLineSpan = YES;
+                        } else {
+                            if (lfr.origin.y < contentMinY)
+                                contentMinY = lfr.origin.y;
+                            if (NSMaxY(lfr) > contentMaxY)
+                                contentMaxY = NSMaxY(lfr);
+                        }
+                    }
+                    NSUInteger nextG = NSMaxRange(effLine);
+                    gi = (nextG > gi) ? nextG : (gi + 1);
+                }
+                CGFloat contentH = haveLineSpan ? (contentMaxY - contentMinY)
+                                                : (endY - blkLayoutRect.origin.y);
                 if (contentH <= 0.0)
                     contentH = (_fontDefaultLineHeight > 0.0) ? _fontDefaultLineHeight : 12.0;
 
                 NSRect contentRect =
-                    NSMakeRect(blkLayoutRect.origin.x, blkLayoutRect.origin.y,
+                    NSMakeRect(blkLayoutRect.origin.x, contentMinY,
                                childInRect.size.width, contentH);
                 NSRect blkBoundsRect =
                     [blk boundsRectForContentRect:contentRect
@@ -1298,7 +1405,7 @@ static CGFloat EdenTypesetterResolveBlockInset(NSTextBlock *block,
                 [_layoutManager setBoundsRect:blkBoundsRect
                                  forTextBlock:blk
                                    glyphRange:blkRange];
-                curY = NSMaxY(blkBoundsRect);
+                curY = MAX(endY, NSMaxY(blkBoundsRect));
                 pos = blkEnd;
             }
         }
