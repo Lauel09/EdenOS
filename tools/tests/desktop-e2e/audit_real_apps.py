@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MPL-2.0
-"""Dual-arch (arm64 + amd64) dynamic library & undefined-symbol auditor for real macOS apps
-against EdenOS sysroots (<build-dir>/sysroot-{arm64,amd64}).
+"""Dual-arch (arm64 + amd64) dynamic library, undefined-symbol, and Objective-C
+class/method auditor for real macOS apps against EdenOS sysroots
+(<build-dir>/sysroot-{arm64,amd64}).
 
 Audits Alacritty.app (from the target sysroot) plus staged unmodified universal
 Hex Fiend.app and MacVim.app (from <build-dir>/desktop-e2e-cache/apps/):
@@ -19,6 +20,7 @@ Hex Fiend.app and MacVim.app (from <build-dir>/desktop-e2e-cache/apps/):
 from __future__ import annotations
 
 import argparse
+import ctypes
 import json
 import os
 import plistlib
@@ -523,11 +525,1067 @@ def run_audit_for_arch(arch: str, build_dir: Path, cache_dir: Path) -> Dict[str,
     return report
 
 
+# ---------------------------------------------------------------------------
+# Objective-C class / method audit
+# ---------------------------------------------------------------------------
+
+OBJC_CLASS_PREFIX = "_OBJC_CLASS_$_"
+OBJC_IFACE_RE = re.compile(
+    r"^\s*@interface\s+([^\s(:]+)(?:\s*\([^)]*\))?"
+    r"(?:\s*:\s*([^\s<]+))?(?:\s*<([^>]*)>)?"
+)
+OBJC_METHOD_LINE_RE = re.compile(
+    r"^\s+(?:0x([0-9A-Fa-f]+)\s+)?([+-])\[([^\s\]]+)\s+([^\]]+)\]"
+)
+OBJC_SELREF_LINE_RE = re.compile(r'^\s*0x[0-9A-Fa-f]+\s+"(.*)"\s*$')
+MACHO_MAGICS = {b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf"}
+
+
+def is_macho_file(path: Path) -> bool:
+    try:
+        if path.is_symlink() or not path.is_file():
+            return False
+        with open(path, "rb") as f:
+            return f.read(4) in MACHO_MAGICS
+    except OSError:
+        return False
+
+
+def macho_files(bundle: Path):
+    for p in sorted(bundle.rglob("*")):
+        if is_macho_file(p):
+            yield p
+
+
+def parse_objc_dump(text: str) -> Dict[str, Dict[str, object]]:
+    """Parse `dyld_info -objc` output into classes -> super/protocols/methods."""
+    classes: Dict[str, Dict[str, object]] = {}
+    method_imps: List[Tuple[int, str, str, str]] = []
+
+    def entry(name: str) -> Dict[str, object]:
+        return classes.setdefault(
+            name, {"super": "", "protocols": set(), "methods": set()}
+        )
+
+    for line in text.splitlines():
+        m = OBJC_IFACE_RE.match(line)
+        if m:
+            name, sup, protos = m.group(1), m.group(2) or "", m.group(3) or ""
+            if name.startswith("@"):
+                continue
+            rec = entry(name)
+            if sup:
+                rec["super"] = sup
+            if protos:
+                rec["protocols"].update(p.strip() for p in protos.split(",") if p.strip())
+            continue
+        m = OBJC_METHOD_LINE_RE.match(line)
+        if m:
+            addr_hex, kind, cls, selector = m.groups()
+            rec = entry(cls)
+            rec["methods"].add(kind + selector)
+            if addr_hex:
+                method_imps.append((int(addr_hex, 16), kind, cls, selector))
+    if method_imps:
+        classes["__method_imps__"] = method_imps
+    return classes
+
+
+def separate_objc_metadata(parsed: Dict[str, Dict[str, object]]):
+    imps = parsed.pop("__method_imps__", [])
+    return parsed, imps
+
+
+def parse_otool_superclasses(bin_path: Path, slice_arch: str) -> Dict[str, str]:
+    """Read class superclass names from `otool -ov` (more reliable across bindings)."""
+    res = run(["/usr/bin/otool", "-ov", "-arch", slice_arch, str(bin_path)])
+    out: Dict[str, str] = {}
+    if res.returncode != 0:
+        return out
+    in_classlist = False
+    block_lines: List[str] = []
+
+    def flush_block():
+        if not block_lines:
+            return
+        name = ""
+        sup = ""
+        for ln in block_lines:
+            if not name:
+                mn = re.match(r"^ {8}name\s+(?:0x[0-9A-Fa-f]+\s+)?(\S+)\s*$", ln)
+                if mn:
+                    name = mn.group(1)
+            if not sup:
+                ms = re.match(r"^ {4}superclass\s+(?:0x[0-9A-Fa-f]+\s+)?(\S+)", ln)
+                if ms:
+                    tok = ms.group(1)
+                    if tok.startswith(OBJC_CLASS_PREFIX):
+                        sup = tok[len(OBJC_CLASS_PREFIX):]
+            if name and sup:
+                break
+        if name:
+            out[name] = sup
+
+    for line in res.stdout.splitlines():
+        if line.startswith("Contents of ("):
+            flush_block()
+            block_lines = []
+            in_classlist = "__objc_classlist" in line
+            continue
+        if not in_classlist:
+            continue
+        if re.match(r"^[0-9A-Fa-f]{8,}\s+", line):
+            flush_block()
+            block_lines = [line]
+        elif block_lines:
+            block_lines.append(line)
+    flush_block()
+    return out
+
+
+def fix_superclasses_with_otool(bin_path: Path, slice_arch: str,
+                                classes: Dict[str, Dict[str, object]]) -> None:
+    otool_supers = parse_otool_superclasses(bin_path, slice_arch)
+    for name, meta in classes.items():
+        sup = otool_supers.get(name)
+        if sup:
+            meta["super"] = sup
+        else:
+            cur = str(meta.get("super", ""))
+            if cur in ("(null)",) or cur.startswith("_OBJC_"):
+                meta["super"] = ""
+
+
+def objc_selector_refs(bin_path: Path, slice_arch: str) -> Set[str]:
+    selectors: Set[str] = set()
+    for seg in ("__DATA", "__DATA_CONST", "__DATA_DIRTY"):
+        res = run(
+            ["/usr/bin/dyld_info", "-section", seg, "__objc_selrefs",
+             "-arch", slice_arch, str(bin_path)]
+        )
+        if res.returncode != 0:
+            continue
+        for line in res.stdout.splitlines():
+            m = OBJC_SELREF_LINE_RE.match(line)
+            if m:
+                selectors.add(m.group(1))
+        if selectors:
+            break
+    return selectors
+
+
+def scan_binary_objc(bin_path: Path, slice_arch: str) -> Dict[str, object]:
+    archs = lipo_archs(bin_path)
+    if slice_arch not in archs:
+        return {"classes": {}, "method_imps": [], "class_imports": set(),
+                "selectors": set(), "import_libs": set(), "slice_missing": True}
+    res = run(["/usr/bin/dyld_info", "-objc", "-arch", slice_arch, str(bin_path)])
+    parsed = parse_objc_dump(res.stdout) if res.returncode == 0 else {}
+    classes, method_imps = separate_objc_metadata(parsed)
+    if classes:
+        fix_superclasses_with_otool(bin_path, slice_arch, classes)
+    imports = parse_imports(bin_path, slice_arch)
+    class_imports: Set[str] = set()
+    import_libs: Set[str] = set()
+    for sym, lib, _weak in imports:
+        if lib:
+            import_libs.add(lib)
+        if sym.startswith(OBJC_CLASS_PREFIX):
+            class_imports.add(sym[len(OBJC_CLASS_PREFIX):])
+    for meta in classes.values():
+        sup = str(meta.get("super", ""))
+        if sup and sup not in classes and not sup.startswith("_OBJC_") and sup != "(null)":
+            class_imports.add(sup)
+    selectors = objc_selector_refs(bin_path, slice_arch)
+    return {
+        "classes": classes,
+        "method_imps": method_imps,
+        "class_imports": class_imports,
+        "selectors": selectors,
+        "import_libs": import_libs,
+        "slice_missing": False,
+    }
+
+
+class SysrootObjcIndex:
+    """Objective-C classes and methods implemented by a sysroot's libraries."""
+
+    def __init__(self, sysroot: Path, slice_arch: str) -> None:
+        self.sysroot = sysroot
+        self.slice_arch = slice_arch
+        self.classes: Dict[str, Dict[str, object]] = {}
+        roots = [
+            sysroot / "System/Library/Frameworks",
+            sysroot / "System/Library/PrivateFrameworks",
+            sysroot / "usr/lib",
+            sysroot / "System/Library/CoreServices",
+        ]
+        for root in roots:
+            if not root.is_dir():
+                continue
+            for p in sorted(root.rglob("*")):
+                if not is_macho_file(p):
+                    continue
+                res = run(["/usr/bin/dyld_info", "-objc", "-arch", slice_arch, str(p)])
+                if res.returncode != 0 or "@interface" not in res.stdout:
+                    continue
+                parsed, _imps = separate_objc_metadata(parse_objc_dump(res.stdout))
+                fix_superclasses_with_otool(p, slice_arch, parsed)
+                for name, meta in parsed.items():
+                    rec = self.classes.setdefault(
+                        name, {"super": "", "protocols": set(), "methods": set(),
+                               "libraries": set()}
+                    )
+                    if meta.get("super"):
+                        rec["super"] = meta["super"]
+                    rec["protocols"].update(meta.get("protocols", set()))
+                    rec["methods"].update(meta.get("methods", set()))
+                    try:
+                        rec["libraries"].add(str(p.relative_to(sysroot)))
+                    except ValueError:
+                        pass
+
+    def class_exists(self, name: str) -> bool:
+        return name in self.classes
+
+    def chain_has(self, name: str, selector: str, kind: str) -> Optional[bool]:
+        seen: Set[str] = set()
+        cur = name
+        found_class = False
+        while cur and cur not in seen:
+            seen.add(cur)
+            meta = self.classes.get(cur)
+            if meta is None:
+                return False if found_class else None
+            found_class = True
+            if kind + selector in meta.get("methods", set()):
+                return True
+            cur = str(meta.get("super", ""))
+        return False if found_class else None
+
+    def all_selectors(self) -> Set[str]:
+        out: Set[str] = set()
+        for meta in self.classes.values():
+            for m in meta.get("methods", set()):
+                if len(m) > 1:
+                    out.add(m[1:])
+        return out
+
+
+class HostObjcOracle:
+    """macOS host runtime oracle for classes, methods, and superclass chains."""
+
+    def __init__(self) -> None:
+        self.objc = ctypes.CDLL("/usr/lib/libobjc.A.dylib")
+        self.libc = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+        self.objc.objc_getClass.argtypes = [ctypes.c_char_p]
+        self.objc.objc_getClass.restype = ctypes.c_void_p
+        self.objc.class_getName.argtypes = [ctypes.c_void_p]
+        self.objc.class_getName.restype = ctypes.c_char_p
+        self.objc.class_getSuperclass.argtypes = [ctypes.c_void_p]
+        self.objc.class_getSuperclass.restype = ctypes.c_void_p
+        self.objc.object_getClass.argtypes = [ctypes.c_void_p]
+        self.objc.object_getClass.restype = ctypes.c_void_p
+        self.objc.class_copyMethodList.argtypes = [
+            ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint)
+        ]
+        self.objc.class_copyMethodList.restype = ctypes.POINTER(ctypes.c_void_p)
+        self.objc.method_getName.argtypes = [ctypes.c_void_p]
+        self.objc.method_getName.restype = ctypes.c_void_p
+        self.objc.sel_getName.argtypes = [ctypes.c_void_p]
+        self.objc.sel_getName.restype = ctypes.c_char_p
+        self.objc.objc_copyClassList.argtypes = [ctypes.POINTER(ctypes.c_uint)]
+        self.objc.objc_copyClassList.restype = ctypes.POINTER(ctypes.c_void_p)
+        self.libc.free.argtypes = [ctypes.c_void_p]
+        self.loaded_libs: Set[str] = set()
+        self._info: Dict[str, Optional[Dict[str, object]]] = {}
+        self._owner_maps: Dict[Tuple[str, str], Dict[str, str]] = {}
+        self._selector_universe: Optional[Set[str]] = None
+        self._load_library_name("Foundation")
+        self._load_library_name("AppKit")
+
+    def _load_library_name(self, name: str) -> bool:
+        if name in self.loaded_libs:
+            return True
+        for base in ("/System/Library/Frameworks", "/System/Library/PrivateFrameworks",
+                     "/usr/lib"):
+            candidates = [f"{base}/{name}.framework/{name}", f"{base}/{name}.dylib"]
+            for path in candidates:
+                try:
+                    ctypes.CDLL(path)
+                    self.loaded_libs.add(name)
+                    return True
+                except OSError:
+                    pass
+        return False
+
+    SAFE_HOST_LIBS = {
+        "AppKit", "Foundation", "CoreFoundation", "QuartzCore", "CoreGraphics",
+        "CoreText", "CoreData", "CoreImage", "CoreMedia", "CoreVideo",
+        "AVFoundation", "AVKit", "Metal", "MetalKit", "ModelIO", "SceneKit",
+        "SpriteKit", "GameController", "PDFKit", "QuickLook", "QuickLookUI",
+        "QuickLookThumbnailing", "InputMethodKit", "Carbon", "ApplicationServices",
+        "CoreServices", "IOKit", "SystemConfiguration", "StoreKit", "os",
+        "UniformTypeIdentifiers", "UserNotifications", "Intents", "CoreSpotlight",
+        "CoreLocation", "MapKit", "Contacts", "EventKit", "OSLog", "Cocoa",
+        "AudioToolbox", "AudioUnit", "CoreMIDI", "MediaPlayer", "MediaAccessibility",
+    }
+
+    def load_libraries(self, names: Sequence[str]) -> None:
+        for name in sorted(set(names)):
+            short = name.split(".")[0]
+            if short in self.SAFE_HOST_LIBS:
+                self._load_library_name(short)
+
+    def _methods_of(self, cls_ptr: ctypes.c_void_p) -> Set[str]:
+        out: Set[str] = set()
+        if not cls_ptr:
+            return out
+        count = ctypes.c_uint(0)
+        methods = self.objc.class_copyMethodList(cls_ptr, ctypes.byref(count))
+        if methods:
+            for i in range(count.value):
+                sel = self.objc.method_getName(methods[i])
+                name = self.objc.sel_getName(sel)
+                if name:
+                    out.add(name.decode("utf-8", "replace"))
+            self.libc.free(methods)
+        return out
+
+    def info(self, name: str) -> Optional[Dict[str, object]]:
+        if name in self._info:
+            return self._info[name]
+        cls = self.objc.objc_getClass(name.encode("utf-8"))
+        if not cls:
+            self._info[name] = None
+            return None
+        sup_ptr = self.objc.class_getSuperclass(cls)
+        sup = ""
+        if sup_ptr:
+            sup_name = self.objc.class_getName(sup_ptr)
+            if sup_name:
+                sup = sup_name.decode("utf-8", "replace")
+        methods: Set[str] = set()
+        for sel in self._methods_of(cls):
+            methods.add("-" + sel)
+        meta = self.objc.object_getClass(cls)
+        for sel in self._methods_of(meta):
+            methods.add("+" + sel)
+        rec = {"super": sup, "methods": methods}
+        self._info[name] = rec
+        return rec
+
+    def owner_map(self, name: str, kind: str) -> Dict[str, str]:
+        key = (name, kind)
+        if key in self._owner_maps:
+            return self._owner_maps[key]
+        result: Dict[str, str] = {}
+        seen: Set[str] = set()
+        cur = name
+        while cur and cur not in seen:
+            seen.add(cur)
+            inf = self.info(cur)
+            if inf is None:
+                break
+            for m in inf["methods"]:
+                if m.startswith(kind):
+                    result.setdefault(m[1:], cur)
+            cur = str(inf.get("super", ""))
+        self._owner_maps[key] = result
+        return result
+
+    def has_method(self, name: str, selector: str, kind: str) -> bool:
+        return self.owner_map(name, kind).get(selector) is not None
+
+    def selector_universe(self) -> Set[str]:
+        if self._selector_universe is not None:
+            return self._selector_universe
+        out: Set[str] = set()
+        count = ctypes.c_uint(0)
+        classes = self.objc.objc_copyClassList(ctypes.byref(count))
+        if classes:
+            for i in range(count.value):
+                inf = self.info(self.objc.class_getName(classes[i]).decode("utf-8", "replace"))
+                if inf:
+                    for m in inf["methods"]:
+                        out.add(m[1:])
+            self.libc.free(classes)
+        self._selector_universe = out
+        return out
+
+
+def _dyld_info_objc_stubs(bin_path: Path, slice_arch: str) -> Dict[int, str]:
+    """Map __TEXT,__objc_stubs addresses to the selector each stub dispatches."""
+    res = run(["/usr/bin/dyld_info", "-section", "__TEXT", "__objc_stubs",
+               "-arch", slice_arch, str(bin_path)])
+    stubs: Dict[int, str] = {}
+    if res.returncode != 0:
+        return stubs
+    stub_addr: Optional[int] = None
+    for line in res.stdout.splitlines():
+        s = line.strip()
+        if s.startswith("_objc_msgSend$"):
+            stub_addr = None
+            continue
+        m = re.match(r"^(0x[0-9A-Fa-f]+)\s+", s)
+        if m and stub_addr is None:
+            stub_addr = int(m.group(1), 16)
+        msel = re.search(r';\s*selector\s+"(.*)"\s*$', s)
+        if msel and stub_addr is not None:
+            stubs[stub_addr] = msel.group(1)
+            stub_addr = None
+    return stubs
+
+
+def _dyld_info_class_fixups(bin_path: Path, slice_arch: str) -> Dict[int, str]:
+    """Map pointer-slot addresses bound to _OBJC_CLASS_$_Class to the class name."""
+    res = run(["/usr/bin/dyld_info", "-fixups", "-arch", slice_arch, str(bin_path)])
+    out: Dict[int, str] = {}
+    if res.returncode != 0:
+        return out
+    for line in res.stdout.splitlines():
+        parts = line.split()
+        if len(parts) < 5 or parts[3] != "bind":
+            continue
+        target = parts[4].split("/")[-1]
+        if target.startswith(OBJC_CLASS_PREFIX):
+            try:
+                out[int(parts[2], 16)] = target[len(OBJC_CLASS_PREFIX):]
+            except ValueError:
+                pass
+    return out
+
+
+def _dyld_info_function_starts(bin_path: Path, slice_arch: str) -> Set[int]:
+    res = run(["/usr/bin/dyld_info", "-function_starts", "-arch", slice_arch,
+               str(bin_path)])
+    out: Set[int] = set()
+    if res.returncode != 0:
+        return out
+    for line in res.stdout.splitlines():
+        tok = line.strip().split()
+        if tok and tok[0].startswith("0x"):
+            try:
+                out.add(int(tok[0], 16))
+            except ValueError:
+                pass
+    return out
+
+
+def _llvm_objdump_path() -> Optional[str]:
+    candidates = [
+        "/Library/Developer/CommandLineTools/usr/bin/llvm-objdump",
+        "/usr/bin/llvm-objdump",
+    ]
+    for c in candidates:
+        if os.path.isfile(c) and os.access(c, os.X_OK):
+            return c
+    res = run(["xcrun", "--find", "llvm-objdump"])
+    if res.returncode == 0 and res.stdout.strip():
+        return res.stdout.strip()
+    return None
+
+
+def _reg_alias(reg: str) -> Optional[str]:
+    reg = reg.strip()
+    if reg in ("xzr", "wzr", "sp", "wsp"):
+        return None
+    m = re.match(r"^[xw](\d+)$", reg)
+    if not m:
+        return None
+    return "x" + m.group(1)
+
+
+def resolve_direct_sends(bin_path: Path, slice_arch: str,
+                         method_imps: Sequence[Tuple[int, str, str, str]]) -> Set[Tuple[str, str, str]]:
+    """Resolve objc_msgSend / alloc-init calls whose receiver class is in a register."""
+    if slice_arch != "arm64":
+        return set()
+    stubs = _dyld_info_objc_stubs(bin_path, slice_arch)
+    if not stubs:
+        return set()
+    objdump = _llvm_objdump_path()
+    if not objdump:
+        return set()
+    class_fixups = _dyld_info_class_fixups(bin_path, slice_arch)
+    func_starts = _dyld_info_function_starts(bin_path, slice_arch)
+    imp_owner = {addr: (kind, cls) for addr, kind, cls, _sel in method_imps}
+    proc = subprocess.Popen(
+        [objdump, "--macho", "--arch=arm64", "--disassemble", "--no-show-raw-insn",
+         str(bin_path)],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+        encoding="utf-8", errors="replace", bufsize=1,
+    )
+    assert proc.stdout is not None
+    regs: Dict[str, Tuple[str, str]] = {}
+    found: Set[Tuple[str, str, str]] = set()
+    for line in proc.stdout:
+        m = re.match(r"^([0-9A-Fa-f]+):\s+(.*)$", line)
+        if not m:
+            continue
+        addr = int(m.group(1), 16)
+        text = m.group(2).strip()
+        if addr in func_starts:
+            regs.clear()
+            owner = imp_owner.get(addr)
+            if owner is not None:
+                kind, cls = owner
+                regs["x0"] = ("instance" if kind == "-" else "class", cls)
+        insn, _, comment = text.partition(";")
+        parts = insn.strip().split()
+        if not parts:
+            continue
+        op = parts[0]
+        ops = parts[1:]
+        if op == "bl" or op == "b":
+            if op == "bl" and ops:
+                try:
+                    target = int(ops[0].rstrip(","), 16)
+                except ValueError:
+                    target = -1
+                if target in stubs:
+                    sel = stubs[target]
+                    recv = regs.get("x0")
+                    if recv is not None:
+                        kind = "+" if recv[0] == "class" else "-"
+                        found.add((recv[1], kind, sel))
+                    ret = None
+                    if recv is not None:
+                        if recv[0] == "class" and sel in ("alloc", "allocWithZone:"):
+                            ret = ("instance", recv[1])
+                        elif recv[0] == "class" and sel in ("new",):
+                            ret = ("instance", recv[1])
+                        elif recv[0] == "instance" and sel.startswith("init"):
+                            ret = ("instance", recv[1])
+                    for r in list(regs):
+                        if r != "x29" and int(r[1:]) <= 18:
+                            regs.pop(r, None)
+                    if ret is not None:
+                        regs["x0"] = ret
+                    continue
+                symm = re.search(r"symbol stub for:\s*(\S+)", comment)
+                recv = regs.get("x0")
+                ret = None
+                if symm:
+                    sym = symm.group(1)
+                    if sym in ("_objc_alloc", "_objc_allocWithZone", "_objc_opt_new"):
+                        if recv is not None and recv[0] == "class":
+                            ret = ("instance", recv[1])
+                    elif sym in ("_objc_retain", "_objc_retainAutoreleasedReturnValue",
+                                 "_objc_autoreleaseReturnValue", "_objc_unsafeClaimAutoreleasedReturnValue"):
+                        ret = recv
+                for r in list(regs):
+                    if r != "x29" and int(r[1:]) <= 18:
+                        regs.pop(r, None)
+                if ret is not None:
+                    regs["x0"] = ret
+                continue
+            if op == "b":
+                regs.clear()
+                continue
+        if op == "ret":
+            regs.clear()
+            continue
+        if op == "adrp" and len(ops) >= 2:
+            dst = _reg_alias(ops[0].rstrip(","))
+            mc = re.search(r";\s*(0x[0-9A-Fa-f]+)", comment)
+            if dst and mc:
+                regs[dst] = ("addr", int(mc.group(1), 16))
+            elif dst:
+                regs.pop(dst, None)
+            continue
+        if op in ("add", "sub") and len(ops) >= 3:
+            dst = _reg_alias(ops[0].rstrip(","))
+            src = _reg_alias(ops[1].rstrip(","))
+            imm = None
+            for tok in ops[2:]:
+                tok = tok.rstrip(",")
+                if tok.startswith("#"):
+                    try:
+                        imm = int(tok[1:], 0)
+                    except ValueError:
+                        imm = None
+            if dst:
+                if src and imm is not None and regs.get(src, ("", ""))[0] == "addr":
+                    val = regs[src][1] + (imm if op == "add" else -imm)
+                    regs[dst] = ("addr", val)
+                else:
+                    regs.pop(dst, None)
+            continue
+        if op in ("ldr", "ldur", "ldrb", "ldrsw", "ldrh") and len(ops) >= 2:
+            dst = _reg_alias(ops[0].rstrip(","))
+            mem = " ".join(ops[1:])
+            base = None
+            imm = 0
+            mb = re.match(r"\[(x\d+)(?:,\s*#(-?0x[0-9A-Fa-f]+|-?\d+))?\]", mem)
+            if mb:
+                base = mb.group(1)
+                if mb.group(2):
+                    try:
+                        imm = int(mb.group(2), 0)
+                    except ValueError:
+                        imm = 0
+            if dst:
+                val = None
+                if base and base in regs and regs[base][0] == "addr":
+                    slot = regs[base][1] + imm
+                    if slot in class_fixups:
+                        val = ("class", class_fixups[slot])
+                if val is not None:
+                    regs[dst] = val
+                else:
+                    regs.pop(dst, None)
+                if mem.endswith("!") or re.search(r"\[\s*x\d+\s*\],\s*#", mem) and base:
+                    # post/pre-index writeback changes the base value
+                    if not (base and base in regs and regs[base][0] == "addr" and val is not None):
+                        pass
+            continue
+        if op in ("mov", "orr") and len(ops) >= 2:
+            dst = _reg_alias(ops[0].rstrip(","))
+            src_tok = ops[1].rstrip(",")
+            src = _reg_alias(src_tok)
+            if dst:
+                if src and src in regs:
+                    regs[dst] = regs[src]
+                else:
+                    regs.pop(dst, None)
+            continue
+        if op in ("ldp", "ldnp"):
+            for tok in ops[:2]:
+                dst = _reg_alias(tok.rstrip(","))
+                if dst:
+                    regs.pop(dst, None)
+            continue
+        # Any other instruction that writes a general register invalidates it.
+        if ops:
+            dst = _reg_alias(ops[0].rstrip(","))
+            if dst and not op.startswith(("cmp", "cmn", "tst", "cbz", "cbnz", "tbz", "tbnz",
+                                         "b.", "str", "stp", "stur", "st", "br", "blr")):
+                regs.pop(dst, None)
+    proc.wait()
+    return found
+
+
+def _swift_objc_display_name(runtime_name: str) -> Optional[str]:
+    """Map a Swift ObjC runtime class name like _TtC9CotEditor22Foo to Module.Foo."""
+    if not runtime_name.startswith("_TtC"):
+        return None
+    i = 4
+    parts: List[str] = []
+    while i < len(runtime_name):
+        j = i
+        while j < len(runtime_name) and runtime_name[j].isdigit():
+            j += 1
+        if j == i:
+            return ".".join(parts) if parts else None
+        n = int(runtime_name[i:j])
+        part = runtime_name[j:j + n]
+        if len(part) != n:
+            return None
+        parts.append(part)
+        i = j + n
+    return ".".join(parts) if parts else None
+
+
+def _first_failure_evidence(
+    evidence_dirs: Optional[Sequence[Path]],
+) -> Dict[str, List[Dict[str, str]]]:
+    """Collect selectors/classes named in apptrace first failure reports."""
+    out: Dict[str, List[Dict[str, str]]] = defaultdict(list)
+    if evidence_dirs is None:
+        return out
+    if isinstance(evidence_dirs, Path):
+        evidence_dirs = [evidence_dirs]
+    seen_reports: Set[Path] = set()
+    for evidence_dir in evidence_dirs:
+        if not evidence_dir.is_dir():
+            continue
+        for rep in sorted(evidence_dir.glob("apptrace-*/*/report.json")):
+            resolved = rep.resolve()
+            if resolved in seen_reports:
+                continue
+            seen_reports.add(resolved)
+            app = rep.parent.name
+            try:
+                obj = json.loads(rep.read_text(encoding="utf-8", errors="replace"))
+            except (OSError, ValueError):
+                continue
+            ff = obj.get("first_failure") or {}
+            key = str(ff.get("key", "")).strip()
+            detail = str(ff.get("detail", "")).strip()
+            m = re.match(r"^([+-])\[([^\s\]]+)\s+([^\]]+)\]$", key)
+            if m:
+                out[app].append({
+                    "kind": "method", "method_kind": m.group(1),
+                    "class": m.group(2), "selector": m.group(3),
+                    "raw": key, "source": str(rep),
+                })
+                continue
+            m = re.search(r"_OBJC_CLASS_\$_([A-Za-z_]\w*)", key + " " + detail)
+            if m:
+                out[app].append({
+                    "kind": "class", "class": m.group(1), "selector": "",
+                    "raw": key, "source": str(rep),
+                })
+    return out
+
+
+def run_objc_corpus_audit(
+    arch: str,
+    build_dir: Path,
+    cache_dir: Path,
+    corpus_dir: Optional[Path] = None,
+    evidence_dirs: Optional[Sequence[Path]] = None,
+) -> Dict[str, object]:
+    slice_arch = "arm64" if arch == "arm64" else "x86_64"
+    sysroot = build_dir / f"sysroot-{arch}"
+    corpus = corpus_dir or (build_dir / "app-corpus" / "apps")
+    if not sysroot.is_dir():
+        raise RuntimeError(f"Sysroot not found: {sysroot}")
+    if not corpus.is_dir():
+        raise RuntimeError(f"App corpus not found: {corpus}")
+
+    ed_index = SysrootObjcIndex(sysroot, slice_arch)
+    host = HostObjcOracle()
+    if isinstance(evidence_dirs, Path):
+        evidence_dirs = [evidence_dirs]
+    ev_dirs = [Path(p) for p in (evidence_dirs or []) if Path(p).is_dir()]
+    evidence = _first_failure_evidence(ev_dirs)
+
+    apps_raw: List[Dict[str, object]] = []
+    import_libs: Set[str] = set()
+    for app_dir in sorted(corpus.iterdir()):
+        if not app_dir.is_dir():
+            continue
+        bundles = sorted(p for p in app_dir.iterdir() if p.suffix == ".app")
+        if not bundles:
+            continue
+        bundle = bundles[0]
+        app_id = app_dir.name
+        classes: Dict[str, Dict[str, object]] = {}
+        class_imports: Set[str] = set()
+        selectors: Set[str] = set()
+        binary_infos: List[Dict[str, object]] = []
+        for bin_path in macho_files(bundle):
+            info = scan_binary_objc(bin_path, slice_arch)
+            if info.get("slice_missing"):
+                continue
+            import_libs.update(info.get("import_libs", set()))
+            class_imports.update(info.get("class_imports", set()))
+            selectors.update(info.get("selectors", set()))
+            classes_bin = info.get("classes", {})
+            for name, meta in classes_bin.items():
+                rec = classes.setdefault(
+                    name, {"super": "", "protocols": set(), "methods": set()}
+                )
+                if meta.get("super"):
+                    rec["super"] = meta["super"]
+                rec["protocols"].update(meta.get("protocols", set()))
+                rec["methods"].update(meta.get("methods", set()))
+            binary_infos.append({
+                "path": bin_path,
+                "method_imps": info.get("method_imps", []),
+                "has_objc": bool(classes_bin or info.get("class_imports")
+                                 or info.get("selectors")),
+            })
+        apps_raw.append({
+            "id": app_id,
+            "bundle": bundle,
+            "classes": classes,
+            "class_imports": class_imports,
+            "selectors": selectors,
+            "binaries": binary_infos,
+        })
+        if not classes and not class_imports and not selectors:
+            continue
+
+    host.load_libraries(import_libs)
+    host_universe = host.selector_universe()
+    ed_selectors = ed_index.all_selectors()
+
+    ranked: Dict[Tuple[str, str, str], Dict[str, object]] = {}
+
+    def add_candidate(kind: str, app: str, cls: str = "", method_kind: str = "",
+                      selector: str = "", source: str = "", pre_window: Optional[bool] = None):
+        key = (kind, cls, method_kind + selector)
+        rec = ranked.setdefault(key, {
+            "kind": kind, "class": cls, "method_kind": method_kind,
+            "selector": selector or cls,
+            "apps": set(), "sources": set(), "before_first_window": bool(pre_window),
+            "observed_evidence": False,
+        })
+        rec["apps"].add(app)
+        if source:
+            rec["sources"].add(source)
+        if pre_window:
+            rec["before_first_window"] = True
+        return rec
+
+    app_reports: List[Dict[str, object]] = []
+    for raw in apps_raw:
+        app = str(raw["id"])
+        classes = raw["classes"]
+        class_imports = raw["class_imports"]
+        selectors = raw["selectors"]
+        binary_infos = raw["binaries"]
+        missing_classes: Set[str] = set()
+        missing_methods: Set[Tuple[str, str, str]] = set()
+        missing_selectors: Set[str] = set()
+        direct_pairs: Set[Tuple[str, str, str]] = set()
+
+        # Missing classes (dyld binds class symbols before main / first window).
+        for cname in sorted(class_imports):
+            if cname in classes:
+                continue
+            if not ed_index.class_exists(cname):
+                missing_classes.add(cname)
+                add_candidate("class", app, cls=cname, pre_window=True)
+
+        # Class-qualified APIs observed as first failures in apptrace reports.
+        # Evidence classes are runtime names: Swift module-qualified names for
+        # Swift classes, and KVONotifying_* wrappers for KVO subclasses.
+        swift_display_to_runtime: Dict[str, str] = {}
+        for cname in classes:
+            disp = _swift_objc_display_name(cname)
+            if disp:
+                swift_display_to_runtime[disp] = cname
+        for ev in evidence.get(app, []):
+            if ev.get("kind") == "class":
+                cname = ev.get("class", "")
+                if cname and cname not in classes and not ed_index.class_exists(cname):
+                    missing_classes.add(cname)
+                    rec = add_candidate("class", app, cls=cname, source="evidence",
+                                        pre_window=True)
+                    rec["observed_evidence"] = True
+            elif ev.get("kind") == "method":
+                cls = ev.get("class", "")
+                kind = ev.get("method_kind", "-")
+                sel = ev.get("selector", "")
+                # Runtime KVO subclasses are named KVONotifying_<real class>.
+                if cls.startswith("KVONotifying_"):
+                    cls = cls[len("KVONotifying_"):]
+                if cls not in classes:
+                    mapped = swift_display_to_runtime.get(cls)
+                    if mapped:
+                        cls = mapped
+                seen_ev: Set[str] = set()
+                cur_ev = cls
+                while cur_ev and cur_ev not in seen_ev and cur_ev in classes:
+                    seen_ev.add(cur_ev)
+                    if kind + sel in classes[cur_ev]["methods"]:
+                        cur_ev = ""
+                        break
+                    cur_ev = str(classes[cur_ev].get("super", ""))
+                target_cls = cur_ev
+                if target_cls and target_cls not in classes and ed_index.class_exists(target_cls):
+                    # Attribute to the macOS framework class that actually
+                    # supplies the selector, not merely the first external base.
+                    owner = target_cls
+                    host_owner = host.owner_map(target_cls, kind).get(sel)
+                    if host_owner and ed_index.class_exists(host_owner):
+                        owner = host_owner
+                    if ed_index.chain_has(owner, sel, kind) is False:
+                        keym = (owner, kind, sel)
+                        missing_methods.add(keym)
+                        rec = add_candidate("method", app, cls=owner,
+                                            method_kind=kind, selector=sel,
+                                            source="evidence", pre_window=True)
+                        rec["observed_evidence"] = True
+                        rec["before_first_window"] = True
+
+        # Resolve direct sends from disassembly where receiver class is known.
+        for bi in binary_infos:
+            if not bi.get("has_objc"):
+                continue
+            for cls, kind, sel in resolve_direct_sends(
+                bi["path"], slice_arch, bi["method_imps"]
+            ):
+                direct_pairs.add((cls, kind, sel))
+
+        def check_method(cls: str, kind: str, sel: str, source: str):
+            # Walk app classes first.
+            seen: Set[str] = set()
+            cur = cls
+            while cur and cur not in seen and cur in classes:
+                seen.add(cur)
+                meta = classes[cur]
+                if kind + sel in meta["methods"]:
+                    return
+                cur = str(meta.get("super", ""))
+            ext = cur
+            if ext in classes:
+                return
+            if not ext:
+                return
+            if not ed_index.class_exists(ext):
+                return
+            if ed_index.chain_has(ext, sel, kind) is False:
+                if source == "direct-send" and not host.has_method(ext, sel, kind):
+                    return
+                key = (ext, kind, sel)
+                if key not in missing_methods:
+                    missing_methods.add(key)
+                    add_candidate("method", app, cls=ext, method_kind=kind,
+                                  selector=sel, source=source)
+
+        for cls, kind, sel in sorted(direct_pairs):
+            if cls in classes or ed_index.class_exists(cls):
+                check_method(cls, kind, sel, "direct-send")
+
+        # Inherited-method candidates for app subclasses: macOS says the
+        # superclass chain provides a selector used by the app, EdenOS does not.
+        external_bases = set()
+        for cname, meta in classes.items():
+            cur = str(meta.get("super", ""))
+            seen = set()
+            while cur and cur not in seen:
+                seen.add(cur)
+                if cur not in classes:
+                    external_bases.add(cur)
+                    break
+                cur = str(classes[cur].get("super", ""))
+        for base in sorted(external_bases):
+            if not ed_index.class_exists(base) and host.info(base) is None:
+                continue
+            owners = host.owner_map(base, "-")
+            if not owners:
+                continue
+            for sel in selectors:
+                owner = owners.get(sel)
+                if not owner or owner in classes:
+                    continue
+                if not ed_index.class_exists(owner):
+                    continue
+                if ed_index.chain_has(owner, sel, "-") is False:
+                    # Skip if every app class derived from base implements it.
+                    implemented = False
+                    for cname, meta in classes.items():
+                        cur = cname
+                        seen2 = set()
+                        while cur and cur not in seen2 and cur in classes:
+                            seen2.add(cur)
+                            if "-" + sel in classes[cur]["methods"]:
+                                implemented = True
+                                break
+                            cur = str(classes[cur].get("super", ""))
+                        if implemented:
+                            break
+                    if not implemented:
+                        key = (owner, "-", sel)
+                        if key not in missing_methods:
+                            missing_methods.add(key)
+                            add_candidate("method", app, cls=owner, method_kind="-",
+                                          selector=sel, source="inherited")
+
+        # Name-only selectors: absent from every EdenOS/app ObjC method list but
+        # present in the loaded macOS frameworks.
+        app_own_selectors: Set[str] = set()
+        for meta in classes.values():
+            for m in meta["methods"]:
+                if len(m) > 1:
+                    app_own_selectors.add(m[1:])
+        for sel in sorted(selectors):
+            if sel in ed_selectors or sel in app_own_selectors:
+                continue
+            if sel not in host_universe:
+                continue
+            missing_selectors.add(sel)
+            add_candidate("selector", app, selector=sel, source="name-only")
+
+        app_reports.append({
+            "id": app,
+            "app_path": str(raw["bundle"]),
+            "objc_classes_defined": len(classes),
+            "objc_class_imports": len(class_imports),
+            "objc_selectors_referenced": len(selectors),
+            "missing_classes": sorted(missing_classes),
+            "missing_methods": [
+                {"class": c, "method_kind": k, "selector": s}
+                for c, k, s in sorted(missing_methods)
+            ],
+            "missing_selectors": sorted(missing_selectors),
+        })
+
+    ranked_list = []
+    for rec in ranked.values():
+        apps = sorted(rec["apps"])
+        ranked_list.append({
+            "kind": rec["kind"],
+            "class": rec["class"],
+            "method_kind": rec["method_kind"],
+            "selector": rec["selector"],
+            "name": (
+                rec["selector"] if rec["kind"] == "class"
+                else (rec["selector"] if rec["kind"] == "selector"
+                      else f"{rec['method_kind']}[{rec['class']} {rec['selector']}]")
+            ),
+            "app_count": len(apps),
+            "apps": apps,
+            "sources": sorted(rec["sources"]),
+            "before_first_window": rec["before_first_window"],
+            "observed_evidence": rec["observed_evidence"],
+        })
+    ranked_list.sort(key=lambda r: (
+        not r["before_first_window"], -r["app_count"],
+        0 if r["kind"] == "class" else 1 if r["kind"] == "method" else 2,
+        r["name"],
+    ))
+
+    report = {
+        "schema_version": 1,
+        "generated_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "arch": arch,
+        "slice_arch": slice_arch,
+        "sysroot": str(sysroot),
+        "corpus_dir": str(corpus),
+        "evidence_dirs": [str(p) for p in ev_dirs],
+        "apps": app_reports,
+        "ranked": ranked_list,
+    }
+    out_path = cache_dir / f"objc-audit-{arch}.json"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+
+    print(f"=== Objective-C Corpus Audit [{arch} / {slice_arch}] -> {out_path} ===",
+          flush=True)
+    for rep in app_reports:
+        print(
+            f"  {rep['id']}: classes={rep['objc_classes_defined']} "
+            f"class_imports={rep['objc_class_imports']} "
+            f"selectors={rep['objc_selectors_referenced']} "
+            f"missing_classes={len(rep['missing_classes'])} "
+            f"missing_methods={len(rep['missing_methods'])} "
+            f"missing_selectors={len(rep['missing_selectors'])}",
+            flush=True,
+        )
+    print("  --- top ranked (before-first-window first, then app count; * = observed evidence) ---",
+          flush=True)
+    for i, r in enumerate(ranked_list[:60], 1):
+        mark = "PRE" if r["before_first_window"] else "   "
+        if r["observed_evidence"]:
+            mark += "*"
+        print(
+            f"  {i:3d}. {mark} apps={r['app_count']} {r['kind']} {r['name']} "
+            f"[{', '.join(r['apps'])}]",
+            flush=True,
+        )
+    return report
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Audit real macOS apps against EdenOS dual-arch sysroots")
     ap.add_argument("--arch", choices=["arm64", "amd64", "both"], default="both")
     ap.add_argument("--build-dir", default=str(DEFAULT_BUILD_DIR))
     ap.add_argument("--cache-dir", default=str(DEFAULT_CACHE_DIR))
+    ap.add_argument("--objc", action="store_true",
+                    help="also audit Objective-C classes/methods across --corpus-dir")
+    ap.add_argument("--objc-only", action="store_true",
+                    help="run only the Objective-C corpus audit")
+    ap.add_argument("--corpus-dir", default=None,
+                    help="app corpus directory (default: <build-dir>/app-corpus/apps)")
+    ap.add_argument("--evidence-dir", action="append", default=None,
+                    help="runtime evidence directory for observed first failures "
+                         "(repeatable)")
     args = ap.parse_args()
 
     build_dir = Path(args.build_dir).resolve()
@@ -535,7 +1593,18 @@ def main() -> int:
     arches = ["arm64", "amd64"] if args.arch == "both" else [args.arch]
 
     for a in arches:
-        run_audit_for_arch(a, build_dir, cache_dir)
+        if not args.objc_only:
+            run_audit_for_arch(a, build_dir, cache_dir)
+        if args.objc or args.objc_only:
+            run_objc_corpus_audit(
+                a, build_dir, cache_dir,
+                corpus_dir=Path(args.corpus_dir).resolve() if args.corpus_dir else None,
+                evidence_dirs=[
+                    Path(d).resolve() for d in (
+                        args.evidence_dir or [str(build_dir / "evidence")]
+                    )
+                ],
+            )
     print("AUDIT_REAL_APPS PASS")
     return 0
 
