@@ -22,6 +22,15 @@
 #import <AppKit/NSScreen.h>
 #import <AppKit/NSApplication.h>
 #import <CoreUI/HarmonyTheme.h>
+#import <SkyLight/SkyLight.h>
+
+@interface NSWindow (EdenShellBackdrop)
+- (void)_setShellBackdropMaterial:(int)material
+                      appearance:(int)appearance
+                     blurRadiusPt:(float)blurRadiusPt
+                   cornerRadiusPt:(float)cornerRadiusPt
+                      tintOpacity:(float)tintOpacity;
+@end
 
 static const CGFloat NSMenuViewTopMargin = 2.0;
 static const CGFloat NSMenuViewBottomMargin = 2.0;
@@ -335,8 +344,19 @@ static NSString *NSMenuViewKeyDisplay(NSMenuItem *item) {
     _menuView = view;
     [self setContentView:view];
     [self setLevel:NSPopUpMenuWindowLevel];
-    [self setOpaque:YES];
+    /* MenuView draws a rounded panel; publish the same shell material and
+     * corner radius to the compositor so the tint, content clip, outer rim
+     * and drop shadow share one rounded shape instead of a square outline. */
+    [self setOpaque:NO];
     [self setHasShadow:YES];
+    CUIHarmonyThemeFamily family = (CUIHarmonyThemeFamily)[NSAppearance _harmonyThemeFamily];
+    double menuRadius = 9.0;
+    CUIHarmonyThemeGetMetric(family, "menuCornerRadius", &menuRadius);
+    [self _setShellBackdropMaterial:SLBackdropMaterialMenu
+                         appearance:SLBackdropAppearanceAuto
+                       blurRadiusPt:0.0f
+                     cornerRadiusPt:(float)menuRadius
+                        tintOpacity:-1.0f];
     return self;
 }
 

@@ -181,15 +181,15 @@ static bool hsui_sls_set_backdrop_material(void *ctx, uint32_t wid, int32_t mate
                                         cornerRadiusPx, tintOpacity) == kSLSErrorSuccess;
 }
 
-static bool hsui_sls_set_shadow_and_rim(void *ctx, uint32_t wid, double stdDevPx, double density,
-                                        int32_t offsetXPx, int32_t offsetYPx, int32_t flags) {
+static bool hsui_sls_set_shadow_and_rim(void *ctx, uint32_t wid, double stdDevPt, double density,
+                                        int32_t offsetXPt, int32_t offsetYPt, int32_t flags) {
     (void)ctx;
     CGSConnectionID cid = hsui_sls_cid();
     if (cid == 0 || wid == 0) {
         return false;
     }
-    return SLSSetWindowShadowAndRimParameters(cid, (CGSWindowID)wid, (CGFloat)stdDevPx,
-                                              (CGFloat)density, offsetXPx, offsetYPx,
+    return SLSSetWindowShadowAndRimParameters(cid, (CGSWindowID)wid, (CGFloat)stdDevPt,
+                                              (CGFloat)density, offsetXPt, offsetYPt,
                                               flags) == kSLSErrorSuccess;
 }
 
@@ -379,8 +379,8 @@ static void hsui_apply_material_locked(HSUISurfaceWindow *win) {
             density = 0.30;
             offsetYPt = 4.0;
         }
-        (void)win->ops.setShadowAndRim(win->ops.ctx, win->wid, stdDevPt * scale, density, 0,
-                                       hm_pt_to_px(offsetYPt, scale), 0);
+        (void)win->ops.setShadowAndRim(win->ops.ctx, win->wid, stdDevPt, density, 0,
+                                       (int32_t)lround(offsetYPt), 0);
     }
 }
 

@@ -180,6 +180,11 @@ APPKIT_EXPORT NSString *const NSWindowDidEndSheetNotification;
     void *_ioSurface;
     unsigned int _slsWindowID;
     int _slsConnection;
+    int _shellBackdropMaterial;
+    int _shellBackdropAppearance;
+    float _shellBackdropBlurRadiusPt;
+    float _shellBackdropCornerRadiusPt;
+    float _shellBackdropTintOpacity;
     NSString *bundleID;
 
     NSRect _frame;

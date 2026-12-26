@@ -47,11 +47,13 @@ EOF
 
 STRICT=0
 MODE="files"
+DO_ASAN=0
 BASE_REF=""
 ASAN_SRC=""
 COMPDB_ARCH="arm64"
 COMPDB_PATH=""
 USE_COMPDB=1
+POS_FILES=""
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -68,7 +70,7 @@ while [ $# -gt 0 ]; do
             fi
             ;;
         --asan)
-            MODE="asan"
+            DO_ASAN=1
             [ $# -ge 2 ] || { echo "ERROR: --asan requires a source file" >&2; exit 2; }
             ASAN_SRC="$2"
             shift 2
@@ -78,14 +80,15 @@ while [ $# -gt 0 ]; do
         -h|--help) usage; exit 0 ;;
         --) shift; break ;;
         -*) echo "ERROR: unknown option '$1'" >&2; usage >&2; exit 2 ;;
-        *)  break ;;
+        *)  POS_FILES="${POS_FILES}${POS_FILES:+
+}$1"; shift ;;
     esac
 done
 
 # --------------------------------------------------------------------------
 # Mode: --asan (host AddressSanitizer + UndefinedBehaviorSanitizer)
 # --------------------------------------------------------------------------
-if [ "$MODE" = "asan" ]; then
+if [ "$DO_ASAN" -eq 1 ]; then
     [ -f "$ASAN_SRC" ] || { echo "ERROR: source not found: $ASAN_SRC" >&2; exit 2; }
     TMP_BIN="/tmp/eden-verify-asan-$$"
     trap 'rm -f "$TMP_BIN"' EXIT INT TERM
@@ -102,7 +105,12 @@ if [ "$MODE" = "asan" ]; then
     UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 \
         "$TMP_BIN"
     echo "VERIFY-CODE (ASan/UBSan): PASS ($ASAN_SRC)"
-    exit 0
+    rm -f "$TMP_BIN"
+    trap - EXIT INT TERM
+    # Continue to cppcheck if files or --git-diff were also requested.
+    if [ "$MODE" = "files" ] && [ -z "$POS_FILES" ]; then
+        exit 0
+    fi
 fi
 
 # --------------------------------------------------------------------------
@@ -124,15 +132,27 @@ if [ "$MODE" = "git-diff" ]; then
             | sed "s|^|$REPO/|" >> "$TMP_LIST"
     fi
 else
-    if [ $# -eq 0 ]; then
+    if [ "$DO_ASAN" -eq 0 ]; then
+        for f in "$@"; do
+            POS_FILES="${POS_FILES}${POS_FILES:+
+}$f"
+        done
+    fi
+    if [ -z "$POS_FILES" ]; then
         usage >&2
         exit 2
     fi
-    for f in "$@"; do
+    printf '%s\n' "$POS_FILES" | while IFS= read -r f; do
+        [ -n "$f" ] || continue
         case "$f" in
-            /*) printf '%s\n' "$f" >> "$TMP_LIST" ;;
-            *)  printf '%s\n' "$REPO/$f" >> "$TMP_LIST" ;;
+            /*) RESOLVED="$f" ;;
+            *)  RESOLVED="$REPO/$f" ;;
         esac
+        if [ ! -f "$RESOLVED" ]; then
+            echo "ERROR: file not found: $f" >&2
+            exit 2
+        fi
+        printf '%s\n' "$RESOLVED" >> "$TMP_LIST"
     done
 fi
 

@@ -184,14 +184,15 @@ static bool dock_ops_chrome_set_backdrop(void *ctx, uint32_t wid, int32_t materi
                                         cornerRadiusPx, tintOpacity) == kSLSErrorSuccess;
 }
 
-static bool dock_ops_chrome_set_shadow(void *ctx, uint32_t wid, double stdDevPx, double density,
-                                       int32_t offsetXPx, int32_t offsetYPx, int32_t flags) {
+/* Shadow parameters arrive in points from HarmonyShellUI; SkyLight scales them. */
+static bool dock_ops_chrome_set_shadow(void *ctx, uint32_t wid, double stdDevPt, double density,
+                                       int32_t offsetXPt, int32_t offsetYPt, int32_t flags) {
     (void)ctx;
     CGSConnectionID cid = dock_ops_cid();
     if (cid == 0 || wid == 0)
         return false;
-    return SLSSetWindowShadowAndRimParameters(cid, (CGSWindowID)wid, (CGFloat)stdDevPx,
-                                              (CGFloat)density, offsetXPx, offsetYPx,
+    return SLSSetWindowShadowAndRimParameters(cid, (CGSWindowID)wid, (CGFloat)stdDevPt,
+                                              (CGFloat)density, offsetXPt, offsetYPt,
                                               flags) == kSLSErrorSuccess;
 }
 

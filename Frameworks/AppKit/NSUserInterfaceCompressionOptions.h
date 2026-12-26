@@ -1,4 +1,9 @@
-/* SPDX-License-Identifier: MPL-2.0 */
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
+ */
 /* NSUserInterfaceCompressionOptions — immutable set of compression options
  * with set algebra over standard and custom identifiers. */
 #ifndef EDEN_NS_USER_INTERFACE_COMPRESSION_OPTIONS_H

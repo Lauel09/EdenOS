@@ -1,7 +1,9 @@
-/* SPDX-License-Identifier: MPL-2.0 */
-/* Contributor name: Siddharth Upadhyay */
-/* Contributor email: siddharthu333@gmail.com */
-/* Year: 2026 */
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
+ */
 /* Host-parity probe for NSWindow panels, popover placement, sheets and tabbing. */
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>

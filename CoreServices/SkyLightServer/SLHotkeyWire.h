@@ -1,4 +1,9 @@
-/* SPDX-License-Identifier: MPL-2.0 */
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
+ */
 /* Pure-C hotkey registry, symbolic hotkey table and match helpers
  * (P1-LIVE-80 slice 2g). */
 #ifndef SL_HOTKEY_WIRE_H

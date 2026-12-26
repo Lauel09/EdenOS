@@ -1,5 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: MPL-2.0
+# Contributor name: Siddharth Upadhyay
+# Contributor email: siddharthu333@gmail.com
+# Year: 2026
 # HB-METAL-3-apisurface-gate.sh -- APP-SHARED-METAL-3 host + arm64 HVF
 # gate for the Metal selector coverage scanner and scoreboard app scan.
 set -eu

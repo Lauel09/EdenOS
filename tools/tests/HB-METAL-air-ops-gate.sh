@@ -1,5 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: MPL-2.0
+# Contributor name: Siddharth Upadhyay
+# Contributor email: siddharthu333@gmail.com
+# Year: 2026
 # HB-METAL-air-ops-gate.sh -- APP-SHARED-METAL-3 host + arm64 HVF
 # gate for the shared Metal shader corpus through mslc/Iridium on EdenOS.
 set -eu

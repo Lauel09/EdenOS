@@ -1,4 +1,9 @@
-/* SPDX-License-Identifier: MPL-2.0 */
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
+ */
 /* NSMenuItemBadge — menu item badge value with count or custom text. */
 #ifndef EDEN_NS_MENU_ITEM_BADGE_H
 #define EDEN_NS_MENU_ITEM_BADGE_H

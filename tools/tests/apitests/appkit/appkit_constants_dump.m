@@ -1,4 +1,9 @@
-/* SPDX-License-Identifier: MPL-2.0 */
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
+ */
 /* Dump the values of AppKit data constants named in a TSV file.
  * Usage: constants_dump names.tsv [dylib] > values.tsv */
 #import <Foundation/Foundation.h>

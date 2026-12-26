@@ -10,6 +10,8 @@ layout(push_constant) uniform QuadPC {
     vec4 uv_off;    // uv_off_x, uv_off_y, half_texel_x, half_texel_y
     vec4 color;     // offset_scale, unused, unused, unused
     vec4 extra;     // unused
+    vec4 rim;
+    vec4 colors;
 } pc;
 
 layout(location = 0) in vec2 v_uv;

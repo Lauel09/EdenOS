@@ -39,6 +39,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (id)initWithContentRect:(NSRect)contentRect styleMask:(unsigned int)styleMask backing:(unsigned)backing defer:(BOOL)defer
 {
     [super initWithContentRect:contentRect styleMask:styleMask backing:backing defer:defer];
+    /* Tooltips are informational overlays and must never intercept clicks. */
+    [self setIgnoresMouseEvents:YES];
     _textField = [[NSTextField alloc] initWithFrame:contentRect]; // Will be adjusted later.
     [_textField setFrameOrigin:NSMakePoint(2., -3.)]; // Should be (0., 0.).
     [_textField setFont:[NSFont toolTipsFontOfSize:0.]];

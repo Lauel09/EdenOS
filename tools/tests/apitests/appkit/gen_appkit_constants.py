@@ -1,5 +1,8 @@
-# SPDX-License-Identifier: MPL-2.0
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
+# Contributor name: Siddharth Upadhyay
+# Contributor email: siddharthu333@gmail.com
+# Year: 2026
 """Generate AppKitConstants.m from a host values.tsv.
 
 Usage:

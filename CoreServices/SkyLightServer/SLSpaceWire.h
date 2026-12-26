@@ -1,4 +1,9 @@
-/* SPDX-License-Identifier: MPL-2.0 */
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
+ */
 /* Pure-C Spaces table, membership and wire routines (P1-LIVE-80 slice 2h).
  * Values follow the host-measured window-server Spaces behaviour. */
 #ifndef SL_SPACE_WIRE_H

@@ -31,9 +31,16 @@ typedef struct sl_backdrop_preset {
     float dark_tint_alpha;
 } sl_backdrop_preset_t;
 
+typedef enum sl_shadow_style {
+    SL_SHADOW_STYLE_NONE = 0,
+    SL_SHADOW_STYLE_TITLED = 1,
+    SL_SHADOW_STYLE_BORDERLESS_PANEL = 2
+} sl_shadow_style_t;
+
 typedef struct sl_shadow_params {
     int focused;
     int custom;
+    int style; /* sl_shadow_style_t */
     float std_dev;
     float density;
     int32_t offset_x;
@@ -66,7 +73,9 @@ void sl_backdrop_set_harmony_style(int theme_family, int high_contrast);
 int sl_backdrop_get_harmony_theme_family(void);
 int sl_backdrop_get_harmony_high_contrast(void);
 
-/* Resolve effective corner radius for a window given material & override. */
+/* Resolve effective corner radius in backing pixels for a window given
+ * material & override. corner_override >= 0 is already in backing pixels;
+ * material presets and default titled radii are points and scale here. */
 float sl_backdrop_resolve_corner_radius(int32_t material, float corner_override, int titled,
                                         float scale);
 
@@ -86,14 +95,90 @@ void sl_backdrop_apply_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h, uint32_
                             float tint_opacity_override, float window_alpha, float scale);
 
 void sl_shadow_default_params(int focused, sl_shadow_params_t *out);
+void sl_shadow_default_params_style(int style, int focused, sl_shadow_params_t *out);
+int sl_shadow_resolve_window(int focused, int titled, int opaque, int has_backdrop, int custom,
+                             float std_dev, float density, int32_t offset_x, int32_t offset_y,
+                             int32_t flags, sl_shadow_params_t *out);
+void sl_shadow_get_margins_params(const sl_shadow_params_t *params, float scale, int32_t *out_l,
+                                  int32_t *out_r, int32_t *out_t, int32_t *out_b);
+float sl_shadow_support_extent_px(const sl_shadow_params_t *params, float scale);
+void sl_shadow_bounds(const sl_shadow_params_t *params, float scale, int32_t wx, int32_t wy,
+                      int32_t ww, int32_t wh, sl_clip_rect_t *out);
+void sl_shadow_get_cache_stats(uint64_t *out_hits, uint64_t *out_misses);
 void sl_shadow_merge_override(sl_shadow_params_t *dst, const sl_shadow_params_t *src,
                               uint32_t field_mask);
 int32_t sl_shadow_radius_px(float std_dev, float scale);
+float sl_shadow_sigma_px(float std_dev, float scale);
+float sl_shadow_outer_rim_width_px(float scale);
+float sl_shadow_inner_rim_width_px(float scale);
+
+/* Non-opaque borderless windows take their shadow/rim silhouette from the
+ * content alpha channel.  Shell popovers and Dock menus publish a known
+ * corner radius (backdrop material or corner override) and keep the rounded
+ * rectangle path instead. */
+static inline int sl_shadow_uses_alpha_shape(int titled, int opaque, int has_backdrop,
+                                             float backdrop_corner_override, float resolved_cr) {
+    if (titled || opaque)
+        return 0;
+    if (has_backdrop || backdrop_corner_override > 0.5f || resolved_cr > 0.5f)
+        return 0;
+    return 1;
+}
 
 void sl_draw_window_shadow_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h, uint32_t stride,
                                 sl_clip_rect_t dirty, int32_t wx, int32_t wy, int32_t ww,
                                 int32_t wh, float corner_radius, const sl_shadow_params_t *params,
                                 float window_alpha, float scale);
+
+/* Hash of the surface alpha channel used as the alpha-shape cache key.  RGB
+ * changes (typing, blinking caret) keep the same hash; alpha-shape changes
+ * produce a different hash. */
+uint64_t sl_alpha_shape_hash(const uint8_t *surface_bgra, uint32_t surface_stride,
+                             int32_t surface_w, int32_t surface_h);
+
+/* Alpha-shadow cache lifecycle and memory accounting.  At most one entry per
+ * window id; closed/unshown windows are evicted with the live id list; total
+ * payload is capped at 96 MB with oldest-first eviction while the entry being
+ * used remains valid even if it alone exceeds the limit. */
+#define SL_ALPHA_SHADOW_CACHE_LIMIT_BYTES (96u * 1024u * 1024u)
+size_t sl_alpha_shadow_cache_bytes(void);
+size_t sl_alpha_shadow_cache_entry_count(void);
+void sl_alpha_shadow_cache_evict_except(const uint32_t *live_wids, size_t live_count);
+void sl_alpha_shadow_cache_drop_layer(uint32_t shape_id, uint64_t shape_hash);
+
+/* Shape-following shadow + rim drawn from a BGRA window surface's alpha
+ * channel (alpha byte at offset 3).  surface_w/surface_h are the actual
+ * IOSurface dimensions and are mapped onto the window rectangle exactly like
+ * the content blit.  The blurred mask/rim cache is keyed by the alpha-shape
+ * hash (not content_rev), window geometry, surface size and shadow parameters.
+ * Returns without work when no shadow pixel intersects dirty and the screen. */
+void sl_draw_window_shadow_alpha_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h, uint32_t stride,
+                                      sl_clip_rect_t dirty, int32_t wx, int32_t wy, int32_t ww,
+                                      int32_t wh, const sl_shadow_params_t *params,
+                                      float window_alpha, float scale, const uint8_t *window_bgra,
+                                      uint32_t window_stride, int32_t surface_w, int32_t surface_h,
+                                      uint32_t shape_id);
+
+/* Build the premultiplied BGRA shadow+rim layer for the Vulkan compositor.
+ * Returns 1 and a caller-freed buffer covering the expanded shadow bounds;
+ * out_ml/out_mt are the left/top distances from the window origin.  shape_hash
+ * is sl_alpha_shape_hash() of the same surface; the cached layer is reused
+ * while the alpha shape and blending parameters are unchanged. */
+int sl_render_window_shadow_alpha_layer(int32_t ww, int32_t wh, const sl_shadow_params_t *params,
+                                        float window_alpha, float scale, const uint8_t *window_bgra,
+                                        uint32_t window_stride, int32_t surface_w,
+                                        int32_t surface_h, uint64_t shape_hash, uint32_t shape_id,
+                                        uint32_t **out_bgra, int32_t *out_w, int32_t *out_h,
+                                        int32_t *out_ml, int32_t *out_mt);
+
+/* Vulkan upload path: build the premultiplied layer without retaining a full
+ * CPU copy in the alpha-shadow cache after return.  The caller frees the
+ * returned layer after uploading it to the shadow texture. */
+int sl_render_window_shadow_alpha_layer_transient(
+    int32_t ww, int32_t wh, const sl_shadow_params_t *params, float window_alpha, float scale,
+    const uint8_t *window_bgra, uint32_t window_stride, int32_t surface_w, int32_t surface_h,
+    uint64_t shape_hash, uint32_t shape_id, uint32_t **out_bgra, int32_t *out_w, int32_t *out_h,
+    int32_t *out_ml, int32_t *out_mt);
 
 /* Premultiplied-safe BGRA IOSurface blitter with smooth sub-pixel AA SDF
  * rounded corner clipping (zero dark corner halos). */

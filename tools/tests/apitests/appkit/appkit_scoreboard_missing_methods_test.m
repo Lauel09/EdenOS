@@ -1,7 +1,9 @@
-/* SPDX-License-Identifier: MPL-2.0 */
-/* Contributor name: Siddharth Upadhyay */
-/* Contributor email: siddharthu333@gmail.com */
-/* Year: 2026 */
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
+ */
 /* Host-first checks for scoreboard-used missing AppKit selectors. */
 #import <AppKit/AppKit.h>
 #import <Foundation/Foundation.h>

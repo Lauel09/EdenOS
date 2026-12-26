@@ -1,4 +1,9 @@
-/* SPDX-License-Identifier: MPL-2.0 */
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
+ */
 /* Pure-C request validation rules for SkyLightServer's window wire routines.
  * Values follow the host-measured window-server facts (P1-LIVE-80 slice 2a). */
 #ifndef SL_WIRE_CHECK_H

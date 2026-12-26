@@ -44,6 +44,7 @@ typedef struct ca_window_snapshot {
     int32_t shadow_offset_x;
     int32_t shadow_offset_y;
     int32_t shadow_flags;
+    uint32_t content_rev;
     char title[CA_TITLE_MAX];
     IOSurfaceRef surface; /* retained by collector, released by compositor */
 } ca_window_snapshot_t;
@@ -158,6 +159,11 @@ int ca_damage_has_pending(void);
 /* Compute full visual bounding box of a window (including titlebar, border, shadow). */
 void ca_window_visual_bounds(int32_t x, int32_t y, int32_t w, int32_t h, int titled,
                              ca_dirty_rect_t *out);
+
+/* Visual bounds from resolved shadow parameters (points scaled internally). */
+struct sl_shadow_params;
+void ca_window_visual_bounds_shadow(int32_t x, int32_t y, int32_t w, int32_t h, int titled,
+                                    const struct sl_shadow_params *shadow, ca_dirty_rect_t *out);
 
 /* Extended visual bounds including shadows for untitled/backdrop windows. */
 void ca_window_visual_bounds_ex(int32_t x, int32_t y, int32_t w, int32_t h, int titled,
@@ -1624,18 +1630,30 @@ static inline void ca_blit_rounded_premul_bgra_buf(uint8_t *dst_base, uint32_t d
 #define CA_CSD_CORNER_COMPOSITING_V1 1
 
 /* APP-SUBLIME-TEXT-12: Resolve rounded-corner radius in physical pixels for
- * compositing normal CSD/SSD windows. Preserves explicit corner_override >= 0
- * (e.g. NSBorderlessWindowMask = 0.0f) and keeps fullscreen windows, menubar
- * extras, and high-level overlays (level >= 20) square. Normal CSD windows
- * with no explicit override (< 0) inherit the shared HarmonyMetrics radius
- * (HM_CORNER_RADIUS_WINDOW_PT in Modern, 6.0pt in Classic). */
+ * compositing CSD/SSD windows and shell surfaces. Preserves explicit
+ * corner_override >= 0 (e.g. NSBorderlessWindowMask = 0.0f) and keeps
+ * fullscreen windows, menubar extras, and ordinary high-level overlays
+ * (level >= 20) square. Borderless non-opaque shell surfaces (menus,
+ * popovers, Dock with blur) that publish a real backdrop material and a
+ * rounded-corner override are drawn rounded inside their IOSurface, so their
+ * compositor tint/rim/shadow must use that same radius instead of the square
+ * app-panel fallback. Normal CSD windows with no explicit override (< 0)
+ * inherit the shared HarmonyMetrics radius (HM_CORNER_RADIUS_WINDOW_PT in
+ * Modern, 6.0pt in Classic). */
 static inline float ca_resolve_window_corner_radius_px(float base_cr, float corner_override,
-                                                       int titled, int menubar_extra, int32_t level,
-                                                       int32_t w, int32_t h, uint32_t disp_w,
-                                                       uint32_t disp_h, uint32_t theme_family,
-                                                       float backing_scale) {
+                                                       int titled, int opaque, int32_t material,
+                                                       int menubar_extra, int32_t level, int32_t w,
+                                                       int32_t h, uint32_t disp_w, uint32_t disp_h,
+                                                       uint32_t theme_family, float backing_scale) {
     if (menubar_extra != 0)
         return 0.0f;
+    int shell_surface =
+        (titled == 0 && opaque == 0 && corner_override > 0.5f &&
+         material > SL_BACKDROP_MATERIAL_NONE && material <= SL_BACKDROP_MATERIAL_FULLSCREEN_UI)
+            ? 1
+            : 0;
+    if (shell_surface)
+        return base_cr;
     int is_borderless =
         (corner_override >= 0.0f && corner_override <= 0.5f && base_cr <= 0.5f) ? 1 : 0;
     int is_titled = (titled != 0 || corner_override > 0.5f || base_cr > 0.5f ||
@@ -2646,6 +2664,7 @@ typedef struct sls_winlist_source {
     int has_surface;
     int32_t level;
     int titled;
+    int ignores_mouse_events;
     uint64_t z_order;
     const char *title;
     const char *app_name;
@@ -2733,6 +2752,8 @@ sls_build_win_list_entries(const sls_winlist_source_t *src, size_t src_count, ui
                     continue;
                 if (s->owner_id == 0u || s->owner_id != grab->owner_id)
                     continue;
+                if (for_input && s->ignores_mouse_events)
+                    continue;
                 if ((grab->flags & CA_INPUT_GRAB_WINDOW_ONLY) != 0u && s->wid != grab->wid)
                     continue;
                 if (!s->has_surface && s->wid != grab->wid)
@@ -2778,7 +2799,16 @@ sls_build_win_list_entries(const sls_winlist_source_t *src, size_t src_count, ui
             const sls_winlist_source_t *s = &src[i];
             if (!s->used || !s->has_surface || s->closed_by_wm)
                 continue;
-            if (s->menubar_extra || s->level >= 20)
+            /* Click-through windows (ignoresMouseEvents, tooltips, drag-image
+             * overlays) must never block input queries to windows beneath them,
+             * including high-level overlays at level >= 20. */
+            if (for_input && s->ignores_mouse_events)
+                continue;
+            /* Input queries with a pointer location must see high-level overlays
+             * (Dock tiles, popups, panels) so apps below them do not claim a
+             * click that SkyLight routes to the overlay. */
+            int include_overlay = for_input && has_query_point && s->level >= 20;
+            if (s->menubar_extra || (s->level >= 20 && !include_overlay))
                 continue;
             if (for_input && has_query_point &&
                 !sls_window_input_rect_contains(query_x, query_y, s->x, s->y, s->has_input_rect,

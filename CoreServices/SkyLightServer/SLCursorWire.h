@@ -1,4 +1,9 @@
-/* SPDX-License-Identifier: MPL-2.0 */
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
+ */
 /* Pure-C registered cursor wire records (P1-LIVE-80 slice 2d).
  * Request and reply layouts follow the host-measured cursor image routines. */
 #ifndef SL_CURSOR_WIRE_H
