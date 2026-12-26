@@ -7,7 +7,7 @@
 #
 # Usage:
 #   sh tools/tests/desktop-e2e/app-score.sh --host-ref
-#   sh tools/tests/desktop-e2e/app-score.sh <id> --arch arm64 [--soak-s <sec>] [--out <dir>] [--keep-pngs <dir>] [--reference-dir <dir>]
+#   sh tools/tests/desktop-e2e/app-score.sh <id> --arch arm64 [--soak-s <sec>] [--out <dir>] [--keep-pngs <dir>]
 set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
@@ -19,14 +19,13 @@ ARCH="arm64"
 SOAK_S="600"
 OUT_DIR=""
 KEEP_PNGS=""
-REFERENCE_DIR=""
 HOST_REF=0
 
 usage() {
     cat <<'EOF'
 Usage:
   sh tools/tests/desktop-e2e/app-score.sh --host-ref
-  sh tools/tests/desktop-e2e/app-score.sh [--app <id> | <id>] [--arch arm64] [--soak-s <sec>] [--out <dir>] [--keep-pngs <dir>] [--reference-dir <dir>] [--host-ref]
+  sh tools/tests/desktop-e2e/app-score.sh [--app <id> | <id>] [--arch arm64] [--soak-s <sec>] [--out <dir>] [--keep-pngs <dir>] [--host-ref]
 EOF
 }
 
@@ -75,15 +74,6 @@ while [ "$#" -gt 0 ]; do
             ;;
         --keep-pngs=*)
             KEEP_PNGS="${1#--keep-pngs=}"
-            shift
-            ;;
-        --reference-dir)
-            [ "$#" -ge 2 ] || gate_die "--reference-dir requires a directory"
-            REFERENCE_DIR="$2"
-            shift 2
-            ;;
-        --reference-dir=*)
-            REFERENCE_DIR="${1#--reference-dir=}"
             shift
             ;;
         --host-ref)
@@ -293,9 +283,6 @@ set -- \
     --qmp-pipe "$QMP_PIPE"
 if [ -n "$DRIVER_AUDIO_FLAG" ]; then
     set -- "$@" "$DRIVER_AUDIO_FLAG"
-fi
-if [ -n "$REFERENCE_DIR" ]; then
-    set -- "$@" --reference-dir "$REFERENCE_DIR"
 fi
 "$PY" -u "$SCRIPT_DIR/app_score_driver.py" "$@" || SCORE_RC=$?
 

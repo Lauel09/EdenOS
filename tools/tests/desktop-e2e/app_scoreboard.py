@@ -5,6 +5,8 @@
   app_scoreboard.py fetch [--app ID]
   app_scoreboard.py audit [--app ID] [--arch arm64|amd64] [--sysroot DIR]
   app_scoreboard.py check-board [--board FILE]   # does every counted app have the evidence?
+  app_scoreboard.py user-check --app ID --result PASS|FAIL
+      # the user's own answer after looking at the screenshots of the last run
 
 The audit is static: 0 gaps means dyld should bind every library and symbol, NOT that the
 app works. Launch, job and soak results need a live run (Docs/fleet/APP-SCOREBOARD.md).
@@ -159,11 +161,25 @@ def check_board(text, evidence):
     return problems
 
 
+def user_check(app, answer, evidence):
+    """Record what the user saw in the screenshots of the last run. A new run resets it."""
+    path = Path(evidence) / f"app-score-{app}" / "result.json"
+    result = json.loads(path.read_text(encoding="utf-8"))
+    if result.get("app_id") != app:
+        raise ValueError(f"{path} belongs to {result.get('app_id')}")
+    if result.get("render") not in ("AWAITING_USER_CHECK", "PASS", "FAIL"):
+        raise ValueError(f"{path} has no screenshots to judge (render={result.get('render')})")
+    result["render"] = answer
+    path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=["fetch", "audit", "check-board"])
+    ap.add_argument("cmd", choices=["fetch", "audit", "check-board", "user-check"])
     ap.add_argument("--board", type=Path, default=HERE.parents[2] / "Docs/fleet/APP-SCOREBOARD.md")
     ap.add_argument("--app")
+    ap.add_argument("--result", choices=["PASS", "FAIL"])
     ap.add_argument("--arch", choices=["arm64", "amd64"], default="arm64")
     ap.add_argument("--sysroot", type=Path)
     a = ap.parse_args()
@@ -172,6 +188,15 @@ def main():
         for p in problems:
             print(f"SCOREBOARD: {p}")
         return 1 if problems else 0
+    if a.cmd == "user-check":
+        if not a.app or not a.result:
+            ap.error("user-check needs --app and --result")
+        try:
+            print(f"{a.app}: render={a.result} saved in {user_check(a.app, a.result, BUILD / 'evidence')}")
+        except (OSError, ValueError) as e:
+            print(f"{a.app}: not saved: {e}")
+            return 1
+        return 0
     apps = [x for x in json.loads((HERE / "apps.json").read_text())["apps"] if a.app in (None, x["id"])]
     if not apps:
         ap.error(f"unknown app {a.app}")
