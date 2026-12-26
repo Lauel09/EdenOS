@@ -1,4 +1,9 @@
-/* SPDX-License-Identifier: MPL-2.0 */
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
+ */
 /* Metal protocol selector coverage scanner (APP-SHARED-METAL-3 slice 14).
  * Reads the protocol method lists, reports which EdenMTL* classes implement
  * each selector, and optionally scans Mach-O images for __objc_selrefs. */

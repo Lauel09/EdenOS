@@ -1,4 +1,9 @@
-/* SPDX-License-Identifier: MPL-2.0 */
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
+ */
 /* NSColorSampler — screen color sampling session. */
 #ifndef EDEN_NS_COLOR_SAMPLER_H
 #define EDEN_NS_COLOR_SAMPLER_H

@@ -1,5 +1,10 @@
-/* SPDX-License-Identifier: MPL-2.0
- * Pure-C focus decisions for SkyLightServer, shared with host tests.
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
+ */
+/* Pure-C focus decisions for SkyLightServer, shared with host tests.
  * Normal windows are levels < 20; shielding windows live at
  * CA_SHIELDING_WINDOW_LEVEL (LoginWindow lock screen).
  */

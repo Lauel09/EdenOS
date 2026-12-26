@@ -1,4 +1,9 @@
-/* SPDX-License-Identifier: MPL-2.0 */
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
+ */
 /* NSPageController — page-based navigation view controller. */
 #ifndef EDEN_NS_PAGE_CONTROLLER_H
 #define EDEN_NS_PAGE_CONTROLLER_H

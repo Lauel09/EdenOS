@@ -1,5 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: MPL-2.0
+# Contributor name: Siddharth Upadhyay
+# Contributor email: siddharthu333@gmail.com
+# Year: 2026
 # HB-P1-LIVE-80-wire-validate-gate.sh -- P1-LIVE-80 slice 2a host + arm64 HVF
 # gate for SkyLight window wire request validation and error codes.
 set -eu

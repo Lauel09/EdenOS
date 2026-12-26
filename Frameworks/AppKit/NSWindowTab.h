@@ -1,4 +1,9 @@
-/* SPDX-License-Identifier: MPL-2.0 */
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
+ */
 /* NSWindowTab — per-window tab title, tooltip, icon and accessory state. */
 #ifndef EDEN_NS_WINDOW_TAB_H
 #define EDEN_NS_WINDOW_TAB_H

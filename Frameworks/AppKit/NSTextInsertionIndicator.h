@@ -1,4 +1,9 @@
-/* SPDX-License-Identifier: MPL-2.0 */
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
+ */
 /* NSTextInsertionIndicator — text insertion caret view. */
 #ifndef EDEN_NS_TEXT_INSERTION_INDICATOR_H
 #define EDEN_NS_TEXT_INSERTION_INDICATOR_H

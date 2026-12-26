@@ -1,4 +1,9 @@
-/* SPDX-License-Identifier: MPL-2.0 */
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
+ */
 /* Default symbolic hotkey table (P1-LIVE-80 slice 2g): measured macOS defaults. */
 #ifndef SL_HOTKEY_DEFAULTS_H
 #define SL_HOTKEY_DEFAULTS_H

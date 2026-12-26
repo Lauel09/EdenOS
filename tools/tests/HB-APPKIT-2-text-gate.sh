@@ -1,5 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: MPL-2.0
+# Contributor name: Siddharth Upadhyay
+# Contributor email: siddharthu333@gmail.com
+# Year: 2026
 # HB-APPKIT-2-text-gate.sh -- APP-SHARED-APPKIT-1 host + arm64 HVF
 # gate for ported per-class AppKit text/compression value tests
 # (NSTextRange, NSTextSelection, NSUserInterfaceCompressionOptions).

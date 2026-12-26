@@ -1,5 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: MPL-2.0
+# Contributor name: Siddharth Upadhyay
+# Contributor email: siddharthu333@gmail.com
+# Year: 2026
 # HB-METAL-3-mtltrace-gate.sh -- APP-SHARED-METAL-3 slice 15 host trace
 # interposer probe plus arm64/amd64 cross-build verification (no VM boot).
 set -eu

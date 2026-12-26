@@ -1,4 +1,9 @@
-/* SPDX-License-Identifier: MPL-2.0 */
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
+ */
 /* NSPressGestureRecognizer — press-and-hold gesture recognizer. */
 #ifndef EDEN_NS_PRESS_GESTURE_RECOGNIZER_H
 #define EDEN_NS_PRESS_GESTURE_RECOGNIZER_H
