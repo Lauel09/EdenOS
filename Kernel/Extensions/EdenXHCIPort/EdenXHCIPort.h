@@ -101,6 +101,15 @@ private:
         IOBufferMemoryDescriptor * reportMem;
         volatile UInt8           * reportVirt;
         UInt64                     reportPhys;
+        UInt32                     reportCap;
+        UInt32                     armedLen;
+        UInt64                     armedLastTRB;
+        struct {
+            UInt64 phys;
+            UInt32 off;
+            UInt32 len;
+        } armedTRBs[64];
+        UInt32                     armedTRBCount;
     };
 
     IOPCIDevice        * fProvider;

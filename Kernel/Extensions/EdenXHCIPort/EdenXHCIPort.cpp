@@ -1739,7 +1739,6 @@ bool EdenXHCIPort::configureInterruptInEndpoint(UInt32 slotId, UInt8 epNum,
 
     UInt32 reportLen = maxPkt ? maxPkt : 8;
     if (reportLen < 8) reportLen = 8;
-    if (reportLen > 64) reportLen = 64;
     intr.reportMem = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
         kernel_task, kIOMemoryPhysicallyContiguous | kIODirectionInOut,
         reportLen, 0xFFFFFFFFFFFFFFFFULL);
@@ -1750,79 +1749,11 @@ bool EdenXHCIPort::configureInterruptInEndpoint(UInt32 slotId, UInt8 epNum,
     intr.slotId = slotId;
     intr.rootPort = fSlotRootPort[slotId];
     intr.intrEp = epNum & 0x0fU;
-    intr.intrMaxPkt = (UInt16)reportLen;
+    intr.intrMaxPkt = maxPkt ? maxPkt : 8;
     intr.reportVirt = (volatile UInt8 *)intr.reportMem->getBytesNoCopy();
     intr.reportPhys = intr.reportMem->getPhysicalAddress();
+    intr.reportCap = reportLen;
     return true;
-}
-
-IOReturn EdenXHCIPort::interruptTransfer(UInt32 slotId, UInt8 epNum,
-                                          IOMemoryDescriptor *buffer,
-                                          UInt32 len, UInt32 timeoutMs,
-                                          UInt32 *bytesDoneOut)
-{
-    if (bytesDoneOut) *bytesDoneOut = 0;
-    if (slotId >= 64 || epNum >= 16 || !buffer)
-        return kIOReturnBadArgument;
-
-    InterruptInEndpoint &intr = fIntrIn[slotId][epNum];
-    if (!intr.valid || !intr.reportMem)
-        return kIOReturnNotReady;
-    UInt32 dci = epNum * 2 + 1;
-    UInt32 armedLen = intr.intrMaxPkt ? intr.intrMaxPkt : 8;
-    UInt32 reportLen = armedLen;
-    if (len && reportLen > len)
-        reportLen = len;
-
-    if (!intr.tdOutstanding) {
-        IOLockLock(fEventLock);
-        fXferDone[slotId][dci].pending = false;
-        fXferDone[slotId][dci].cc = 0;
-        fXferDone[slotId][dci].param = 0;
-        fXferDone[slotId][dci].status = 0;
-        fXferDone[slotId][dci].control = 0;
-        fXferDone[slotId][dci].shortResidual = 0;
-        fXferDone[slotId][dci].shortTRB = 0;
-        IOLockUnlock(fEventLock);
-
-        bzero((void *)intr.reportVirt, armedLen);
-        pushTRB(intr.ring, intr.enqueue, intr.cycle, kRingTRBs,
-                intr.reportPhys, armedLen,
-                TRB_SET_TYPE(TRB_TYPE_NORMAL) | TRB_ISP | TRB_IOC);
-        ringDoorbell(slotId, dci);
-        intr.tdOutstanding = true;
-        if (!intr.loggedPollArm) {
-            XHCI_Log("intr-in: armed slot=%u dci=%u ep=%u report=%016llx",
-                    slotId, dci, epNum, (unsigned long long)intr.reportPhys);
-            intr.loggedPollArm = true;
-        }
-    }
-
-    UInt8 cc = 0;
-    UInt32 evStatus = 0;
-    if (!waitTransferEvent(slotId, dci, &cc, timeoutMs, NULL, &evStatus))
-        return kIOUSBTransactionTimeout; /* still armed; caller will poll again */
-    if (!intr.valid || !intr.reportVirt)
-        return kIOReturnNotReady;
-
-    intr.tdOutstanding = false;
-    if (!intr.loggedFirstCompletion) {
-        XHCI_Log("intr-in: first completion slot=%u ep=%u cc=%u report=%02x %02x %02x %02x %02x %02x %02x %02x",
-                slotId, epNum, cc, intr.reportVirt[0], intr.reportVirt[1], intr.reportVirt[2], intr.reportVirt[3],
-                intr.reportVirt[4], intr.reportVirt[5], intr.reportVirt[6], intr.reportVirt[7]);
-        intr.loggedFirstCompletion = true;
-    }
-    if (cc != TRB_CC_SUCCESS && cc != TRB_CC_SHORT_PACKET)
-        return kIOReturnIOError;
-    UInt32 residual = evStatus & 0xFFFFFFU;
-    UInt32 actual = (residual <= armedLen) ? (armedLen - residual) : 0;
-    if (actual > reportLen)
-        actual = reportLen;
-    if (actual > 0)
-        buffer->writeBytes(0, (void *)intr.reportVirt, actual);
-    if (bytesDoneOut)
-        *bytesDoneOut = actual;
-    return kIOReturnSuccess;
 }
 
 /* A Normal TRB's Transfer Length is only a 17-bit field in TRB.status
@@ -1836,6 +1767,157 @@ IOReturn EdenXHCIPort::interruptTransfer(UInt32 slotId, UInt8 epNum,
  * (observed as garbage CSW signature bytes - literal code bytes from
  * unrelated memory - and a kernel panic soon after). */
 #define kMaxTRBTransferBytes 0x10000U
+
+IOReturn EdenXHCIPort::interruptTransfer(UInt32 slotId, UInt8 epNum,
+                                          IOMemoryDescriptor *buffer,
+                                          UInt32 len, UInt32 timeoutMs,
+                                          UInt32 *bytesDoneOut)
+{
+    if (bytesDoneOut) *bytesDoneOut = 0;
+    if (slotId >= 64 || epNum >= 16 || !buffer)
+        return kIOReturnBadArgument;
+
+    InterruptInEndpoint &intr = fIntrIn[slotId][epNum];
+    if (!intr.valid || !intr.ringMem || !intr.ring)
+        return kIOReturnNotReady;
+    UInt32 dci = epNum * 2 + 1;
+    UInt32 reqLen = len ? len : (intr.intrMaxPkt ? (UInt32)intr.intrMaxPkt : 8U);
+
+    if (!intr.tdOutstanding) {
+        if (!intr.reportMem || intr.reportCap < reqLen) {
+            UInt32 allocLen = reqLen < 8 ? 8 : reqLen;
+            IOBufferMemoryDescriptor *newMem =
+                IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
+                    kernel_task, kIOMemoryPhysicallyContiguous | kIODirectionInOut,
+                    allocLen, 0xFFFFFFFFFFFFFFFFULL);
+            if (!newMem)
+                return kIOReturnNoMemory;
+            if (intr.reportMem)
+                intr.reportMem->release();
+            intr.reportMem = newMem;
+            intr.reportVirt = (volatile UInt8 *)newMem->getBytesNoCopy();
+            intr.reportPhys = newMem->getPhysicalAddress();
+            intr.reportCap = allocLen;
+        }
+
+        IOLockLock(fEventLock);
+        fXferDone[slotId][dci].pending = false;
+        fXferDone[slotId][dci].cc = 0;
+        fXferDone[slotId][dci].param = 0;
+        fXferDone[slotId][dci].status = 0;
+        fXferDone[slotId][dci].control = 0;
+        fXferDone[slotId][dci].shortResidual = 0;
+        fXferDone[slotId][dci].shortTRB = 0;
+        IOLockUnlock(fEventLock);
+
+        bzero((void *)intr.reportVirt, reqLen);
+
+        UInt64 ringBase = intr.ringMem->getPhysicalAddress();
+        UInt64 base = intr.reportPhys;
+        intr.armedTRBCount = 0;
+        intr.armedLastTRB = 0;
+        intr.armedLen = reqLen;
+
+        UInt32 remaining = reqLen;
+        UInt32 offset = 0;
+        do {
+            UInt32 chunk = remaining;
+            if (chunk > kMaxTRBTransferBytes) chunk = kMaxTRBTransferBytes;
+            /* xHCI §4.11.7.1: a single TRB data buffer must not cross a 64KB boundary. */
+            UInt32 boundaryRem = 0x10000U - (UInt32)((base + offset) & 0xFFFFU);
+            if (chunk > boundaryRem) chunk = boundaryRem;
+            bool isLast = (offset + chunk >= reqLen);
+            UInt64 trbPhys = ringBase + (UInt64)intr.enqueue * sizeof(XHCITRB);
+            if (intr.armedTRBCount < 64) {
+                intr.armedTRBs[intr.armedTRBCount].phys = trbPhys;
+                intr.armedTRBs[intr.armedTRBCount].off = offset;
+                intr.armedTRBs[intr.armedTRBCount].len = chunk;
+                intr.armedTRBCount++;
+            }
+            intr.armedLastTRB = trbPhys;
+            UInt32 flags = TRB_SET_TYPE(TRB_TYPE_NORMAL) | TRB_ISP |
+                           (isLast ? TRB_IOC : TRB_CH);
+            pushTRB(intr.ring, intr.enqueue, intr.cycle, kRingTRBs,
+                    base + offset, chunk, flags);
+            offset += chunk;
+            remaining -= chunk;
+        } while (remaining > 0);
+
+        ringDoorbell(slotId, dci);
+        intr.tdOutstanding = true;
+        if (!intr.loggedPollArm) {
+            XHCI_Log("intr-in: armed slot=%u dci=%u ep=%u len=%u report=%016llx",
+                    slotId, dci, epNum, reqLen, (unsigned long long)intr.reportPhys);
+            intr.loggedPollArm = true;
+        }
+    }
+
+    UInt8 cc = 0;
+    UInt64 eventTRB = 0;
+    UInt32 evStatus = 0;
+    bool ok = false;
+    for (;;) {
+        ok = waitTransferEvent(slotId, dci, &cc, timeoutMs, &eventTRB, &evStatus);
+        if (!ok || eventTRB == intr.armedLastTRB)
+            break;
+        if (cc != TRB_CC_SUCCESS && cc != TRB_CC_SHORT_PACKET)
+            break;
+    }
+    if (!ok)
+        return kIOUSBTransactionTimeout; /* still armed; caller will poll again */
+    if (!intr.valid || !intr.reportVirt)
+        return kIOReturnNotReady;
+
+    intr.tdOutstanding = false;
+    if (!intr.loggedFirstCompletion) {
+        XHCI_Log("intr-in: first completion slot=%u ep=%u cc=%u report=%02x %02x %02x %02x %02x %02x %02x %02x",
+                slotId, epNum, cc, intr.reportVirt[0], intr.reportVirt[1], intr.reportVirt[2], intr.reportVirt[3],
+                intr.reportVirt[4], intr.reportVirt[5], intr.reportVirt[6], intr.reportVirt[7]);
+        intr.loggedFirstCompletion = true;
+    }
+    if (cc != TRB_CC_SUCCESS && cc != TRB_CC_SHORT_PACKET)
+        return kIOReturnIOError;
+
+    UInt32 armedLen = intr.armedLen;
+    UInt32 actual = armedLen;
+    if (cc == TRB_CC_SHORT_PACKET) {
+        UInt64 shortTRB = 0;
+        UInt32 shortRes = 0;
+        IOLockLock(fEventLock);
+        shortTRB = fXferDone[slotId][dci].shortTRB;
+        shortRes = fXferDone[slotId][dci].shortResidual;
+        IOLockUnlock(fEventLock);
+        if (shortTRB == 0) {
+            shortTRB = eventTRB;
+            shortRes = evStatus & 0xFFFFFFU;
+        }
+        bool matched = false;
+        for (UInt32 i = 0; i < intr.armedTRBCount; i++) {
+            if (intr.armedTRBs[i].phys == shortTRB) {
+                UInt32 gotInTrb = (shortRes <= intr.armedTRBs[i].len)
+                                      ? (intr.armedTRBs[i].len - shortRes)
+                                      : 0;
+                actual = intr.armedTRBs[i].off + gotInTrb;
+                matched = true;
+                break;
+            }
+        }
+        if (!matched) {
+            UInt32 res = evStatus & 0xFFFFFFU;
+            actual = (res <= armedLen) ? (armedLen - res) : 0;
+        }
+    } else {
+        UInt32 res = evStatus & 0xFFFFFFU;
+        actual = (res <= armedLen) ? (armedLen - res) : 0;
+    }
+    if (actual > reqLen)
+        actual = reqLen;
+    if (actual > 0)
+        buffer->writeBytes(0, (void *)intr.reportVirt, actual);
+    if (bytesDoneOut)
+        *bytesDoneOut = actual;
+    return kIOReturnSuccess;
+}
 
 bool EdenXHCIPort::bulkTransfer(UInt32 slotId, UInt8 epNum, bool in,
                                  IOBufferMemoryDescriptor *xferMem, UInt32 len, UInt32 timeoutMs,
