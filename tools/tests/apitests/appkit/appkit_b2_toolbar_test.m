@@ -56,6 +56,15 @@ static NSImage *makeSolidImage(NSSize size, NSColor *color) {
     return img;
 }
 
+static NSImage *makeLockFocusImage(NSSize size, NSColor *color) {
+    NSImage *img = [[NSImage alloc] initWithSize:size];
+    [img lockFocus];
+    [color setFill];
+    NSRectFill(NSMakeRect(0.0, 0.0, size.width, size.height));
+    [img unlockFocus];
+    return img;
+}
+
 @interface B2ActionTarget : NSObject
 @property (nonatomic, assign) int count;
 @property (nonatomic, strong) id lastSender;
@@ -79,7 +88,10 @@ static NSImage *makeSolidImage(NSSize size, NSColor *color) {
 
 - (NSArray<NSToolbarItemIdentifier> *)toolbarAllowedItemIdentifiers:(NSToolbar *)toolbar {
     (void)toolbar;
-    return @[ @"viewBtn", @"volGroup", @"firstAid", @"eraseDisabled", @"infoItem" ];
+    return @[
+        @"viewBtn", @"volGroup", @"firstAid", @"eraseDisabled", @"infoItem",
+        NSToolbarSpaceItemIdentifier, @"lockFocusItem"
+    ];
 }
 
 - (NSArray<NSToolbarItemIdentifier> *)toolbarDefaultItemIdentifiers:(NSToolbar *)toolbar {
@@ -160,6 +172,21 @@ static NSImage *makeSolidImage(NSSize size, NSColor *color) {
                                                                             green:0.15
                                                                              blue:0.9
                                                                             alpha:1.0]);
+        item.autovalidates = NO;
+        item.enabled = YES;
+        item.target = self.target;
+        item.action = @selector(toolbarAction:);
+        return item;
+    }
+
+    if ([itemIdentifier isEqualToString:@"lockFocusItem"]) {
+        NSToolbarItem *item = [[NSToolbarItem alloc] initWithItemIdentifier:itemIdentifier];
+        item.label = @"Partition";
+        item.paletteLabel = @"Partition";
+        item.image = makeLockFocusImage(NSMakeSize(28, 28), [NSColor colorWithSRGBRed:0.95
+                                                                                green:0.05
+                                                                                 blue:0.95
+                                                                                alpha:1.0]);
         item.autovalidates = NO;
         item.enabled = YES;
         item.target = self.target;
@@ -267,6 +294,16 @@ static void addPixel(PixelBox *b, int x, int y, int r, int g, int bl) {
     b->sumB += bl;
 }
 
+static NSView *findItemViewerAtX(NSView *toolbarView, CGFloat x) {
+    for (NSView *sv in toolbarView.subviews) {
+        NSString *cls = NSStringFromClass([sv class]);
+        if ([cls containsString:@"ToolbarItemViewer"] && x >= NSMinX(sv.frame) &&
+            x <= NSMaxX(sv.frame))
+            return sv;
+    }
+    return nil;
+}
+
 static void runRenderChecks(NSView *toolbarView, CGFloat scale, const char *tag) {
     char name[128];
     NSBitmapImageRep *rep = renderViewToBitmap(toolbarView, scale);
@@ -281,11 +318,13 @@ static void runRenderChecks(NSView *toolbarView, CGFloat scale, const char *tag)
     NSInteger pw = [rep pixelsWide];
     NSInteger ph = [rep pixelsHigh];
 
-    PixelBox redBox, strongGreenBox, dimGreenBox, blueBox;
+    PixelBox redBox, strongGreenBox, dimGreenBox, blueBox, orangeBox, orangeLabelBox;
     initBox(&redBox);
     initBox(&strongGreenBox);
     initBox(&dimGreenBox);
     initBox(&blueBox);
+    initBox(&orangeBox);
+    initBox(&orangeLabelBox);
 
     /* Track green pixels per column so we can split enabled (firstAid) from disabled (eraseDisabled). */
     int *greenCols = (int *)calloc((size_t)pw, sizeof(int));
@@ -295,7 +334,9 @@ static void runRenderChecks(NSView *toolbarView, CGFloat scale, const char *tag)
             int r = row[x * bpp + 0];
             int g = row[x * bpp + 1];
             int b = row[x * bpp + 2];
-            if (r > g + 50 && r > b + 50)
+            if (r > g + 40 && b > g + 40)
+                addPixel(&orangeBox, (int)x, (int)y, r, g, b);
+            else if (r > g + 50 && r > b + 50)
                 addPixel(&redBox, (int)x, (int)y, r, g, b);
             else if (b > r + 50 && b > g + 50)
                 addPixel(&blueBox, (int)x, (int)y, r, g, b);
@@ -338,10 +379,63 @@ static void runRenderChecks(NSView *toolbarView, CGFloat scale, const char *tag)
         }
     }
 
+    /* Locate label text under lockFocusItem ("Partition"), strictly to the right of infoItem.
+     * Sample local background luminance from an empty spot to the right of the last item
+     * (avoiding the bottom 1pt toolbar separator line) so both light macOS labels and EdenOS
+     * labels are detected reliably. */
+    if (orangeBox.count > 0 && blueBox.count > 0) {
+        int searchLeft = blueBox.maxX + (int)(16 * scale);
+        int searchTop =
+            (strongGreenBox.count > 0 ? strongGreenBox.maxY : orangeBox.maxY) + (int)(2 * scale);
+        int searchBottom = ph - (int)(2 * scale);
+        if (searchTop < 0)
+            searchTop = 0;
+        if (searchBottom > ph)
+            searchBottom = ph;
+        int bgX = pw - (int)(4 * scale);
+        if (bgX < 0)
+            bgX = 0;
+        int bgY = (searchTop + searchBottom) / 2;
+        if (bgY >= ph)
+            bgY = ph - 1;
+        const unsigned char *bgRow = data + bgY * bpr;
+        int bgA = (bpp >= 4) ? bgRow[bgX * bpp + 3] : 255;
+        int bgLuma = (bgRow[bgX * bpp + 0] + bgRow[bgX * bpp + 1] + bgRow[bgX * bpp + 2]) / 3;
+        int thresh = bgLuma - 15;
+        for (NSInteger y = searchTop; y < searchBottom; y++) {
+            const unsigned char *row = data + y * bpr;
+            for (NSInteger x = searchLeft; x < pw; x++) {
+                int r = row[x * bpp + 0];
+                int g = row[x * bpp + 1];
+                int b = row[x * bpp + 2];
+                int a = (bpp >= 4) ? row[x * bpp + 3] : 255;
+                int luma = (r + g + b) / 3;
+                int isLabelPx = (bgA < 128) ? (a > 24 && abs(r - g) < 30 && abs(g - b) < 30)
+                                            : (luma < thresh && abs(r - g) < 30 && abs(g - b) < 30);
+                if (isLabelPx)
+                    addPixel(&orangeLabelBox, (int)x, (int)y, r, g, b);
+            }
+        }
+    }
+
     double redCY = redBox.count ? ((redBox.minY + redBox.maxY) * 0.5 / scale) : -1.0;
     double greenCY =
         strongGreenBox.count ? ((strongGreenBox.minY + strongGreenBox.maxY) * 0.5 / scale) : -1.0;
     double blueCY = blueBox.count ? ((blueBox.minY + blueBox.maxY) * 0.5 / scale) : -1.0;
+    double orangeCX = orangeBox.count ? ((orangeBox.minX + orangeBox.maxX) * 0.5 / scale) : -1.0;
+    double orangeCY = orangeBox.count ? ((orangeBox.minY + orangeBox.maxY) * 0.5 / scale) : -1.0;
+    double orangeW = orangeBox.count ? ((orangeBox.maxX - orangeBox.minX + 1) / scale) : 0.0;
+    double orangeH = orangeBox.count ? ((orangeBox.maxY - orangeBox.minY + 1) / scale) : 0.0;
+    double orangeLabelCX =
+        orangeLabelBox.count ? ((orangeLabelBox.minX + orangeLabelBox.maxX) * 0.5 / scale) : -1.0;
+    BOOL haveLabelCX = (orangeLabelBox.count > 0);
+    if (!haveLabelCX && orangeBox.count > 0) {
+        NSView *viewer = findItemViewerAtX(toolbarView, (CGFloat)orangeCX);
+        if (viewer != nil) {
+            orangeLabelCX = NSMidX(viewer.frame);
+            haveLabelCX = YES;
+        }
+    }
     double greenW =
         strongGreenBox.count ? ((strongGreenBox.maxX - strongGreenBox.minX + 1) / scale) : 0.0;
     double greenH =
@@ -350,9 +444,22 @@ static void runRenderChecks(NSView *toolbarView, CGFloat scale, const char *tag)
     double dimAvgR = dimGreenBox.count ? (dimGreenBox.sumR / dimGreenBox.count) : 0.0;
 
     printf("INFO %s: red(%d cy=%.1f) green(%d w=%.1f h=%.1f cy=%.1f avgR=%.1f) dimGreen(%d "
-           "avgR=%.1f) blue(%d cy=%.1f)\n",
+           "avgR=%.1f) blue(%d cy=%.1f) lockFocus(%d w=%.1f h=%.1f cx=%.1f cy=%.1f labelCX=%.1f "
+           "dx=%.2f)\n",
            tag, redBox.count, redCY, strongGreenBox.count, greenW, greenH, greenCY, enabledAvgR,
-           dimGreenBox.count, dimAvgR, blueBox.count, blueCY);
+           dimGreenBox.count, dimAvgR, blueBox.count, blueCY, orangeBox.count, orangeW, orangeH,
+           orangeCX, orangeCY, orangeLabelCX, fabs(orangeCX - orangeLabelCX));
+
+    snprintf(name, sizeof(name), "%s_lockfocus_icon_rendered", tag);
+    check(orangeBox.count > 0 && orangeW >= 18.0 && orangeW <= 36.0 && orangeH >= 18.0 &&
+              orangeH <= 36.0,
+          name);
+
+    snprintf(name, sizeof(name), "%s_lockfocus_icon_centered_on_label", tag);
+    check(orangeBox.count > 0 && haveLabelCX && fabs(orangeCX - orangeLabelCX) <= 1.0, name);
+
+    snprintf(name, sizeof(name), "%s_lockfocus_icon_aligned_y", tag);
+    check(orangeBox.count > 0 && strongGreenBox.count > 0 && fabs(orangeCY - greenCY) <= 1.5, name);
 
     snprintf(name, sizeof(name), "%s_red_custom_view_rendered", tag);
     check(redBox.count > 0, name);
@@ -458,6 +565,8 @@ int main(void) {
                         backing:NSBackingStoreBuffered
                           defer:NO];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+        if ([win respondsToSelector:@selector(setToolbarStyle:)])
+            win.toolbarStyle = NSWindowToolbarStyleExpanded;
         [win setToolbar:toolbar];
         [toolbar validateVisibleItems];
         [win setFrame:NSMakeRect(100, 100, 800, 260) display:YES];
