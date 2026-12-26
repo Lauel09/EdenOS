@@ -1632,7 +1632,11 @@ void sl_draw_window_shadow_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h, uin
         pad = mb;
     if (pad < 1)
         pad = 1;
-    int32_t patch = (int32_t)ceilf(cr) + pad + (int32_t)ceilf(inner_w);
+    /* The cached corner patch must cover the full Gaussian tails from the
+     * window edges; otherwise the constant edge strips (left/right/top/bottom)
+     * join the corners in a region where the 2D blur is still varying. */
+    int32_t tail = (stdev > 0.001f) ? (int32_t)ceilf(stdev * 3.0f) : 0;
+    int32_t patch = (int32_t)ceilf(cr) + pad + (int32_t)ceilf(inner_w) + tail;
 
     sl_clip_rect_t screen = {0, 0, (int32_t)fb_w, (int32_t)fb_h};
     sl_clip_rect_t vis = sl_clip_intersect(sl_clip_intersect(dirty, expanded), screen);
