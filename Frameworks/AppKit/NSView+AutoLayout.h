@@ -77,6 +77,8 @@ typedef NS_ENUM(NSInteger, NSUserInterfaceLayoutDirection) {
 - (void)_edenLayoutGuidesDidChange;
 - (void)_edenLiveResizeToSize:(NSSize)newSize;
 - (void)_edenTeardownLayoutEngine;
+- (void)_edenRemoveConstraintsReferencingSubtreeFromAncestors:(NSView *)oldSuperview;
+- (void)_edenCleanupAutoLayoutOnDealloc;
 - (NSISEngine *)_edenLayoutEngine;
 
 @end

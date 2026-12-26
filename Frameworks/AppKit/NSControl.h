@@ -20,6 +20,7 @@ APPKIT_EXPORT NSString *const NSControlTextDidEndEditingNotification;
 @interface NSControl : NSView {
     id _cell;
     NSText *_currentEditor;
+    NSEventMask _actionMask;
 }
 
 + (Class)cellClass;
@@ -98,6 +99,7 @@ APPKIT_EXPORT NSString *const NSControlTextDidEndEditingNotification;
 - (void)updateCellInside:(NSCell *)cell;
 
 - (void)performClick:sender;
+- (NSInteger)sendActionOn:(NSEventMask)mask;
 - (BOOL)sendAction:(SEL)action to:target;
 
 - (NSText *)currentEditor;

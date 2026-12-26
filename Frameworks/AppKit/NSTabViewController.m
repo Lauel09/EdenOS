@@ -7,12 +7,17 @@
 /* NSTabViewController implementation. */
 #import "NSTabViewController.h"
 #import "NSTabViewItem.h"
+#import "NSTabView.h"
+#import <AppKit/NSToolbarItem.h>
 #import <AppKit/NSViewController+Hosting.h>
 
 @implementation NSTabViewController {
     NSMutableArray *_items;
     NSInteger _selectedIndex;
     NSTabViewControllerTabStyle _tabStyle;
+    NSTabView *_tabView;
+    NSUInteger _transitionOptions;
+    BOOL _canPropagateSelectedChildViewControllerTitle;
 }
 
 - (instancetype)initWithNibName:(NSString *)nibName bundle:(NSBundle *)bundle {
@@ -21,6 +26,9 @@
         _items = [[NSMutableArray alloc] init];
         _selectedIndex = -1;
         _tabStyle = NSTabViewControllerTabStyleSegmentedControlOnTop;
+        _transitionOptions = 4096; /* NSViewControllerTransitionAllowUserInteraction */
+        _canPropagateSelectedChildViewControllerTitle = YES;
+        _tabView = nil;
     }
     return self;
 }
@@ -35,8 +43,26 @@
 }
 
 - (void)dealloc {
+    [_tabView setDelegate:nil];
+    [_tabView release];
     [_items release];
     [super dealloc];
+}
+
+/* Rebuild the backing NSTabView from the accumulated items while preserving
+ * the selected index.  Called when the tab view is created lazily on view
+ * load or supplied with -setTabView:, and whenever items change. */
+- (void)_edenReloadTabView {
+    if (_tabView == nil)
+        return;
+    NSInteger target = _selectedIndex;
+    while ([_tabView numberOfTabViewItems] > 0)
+        [_tabView removeTabViewItem:[_tabView tabViewItemAtIndex:0]];
+    for (NSTabViewItem *item in _items)
+        [_tabView addTabViewItem:item];
+    if (target >= 0 && target < (NSInteger)_items.count)
+        [_tabView selectTabViewItemAtIndex:(int)target];
+    _selectedIndex = (target >= 0 && target < (NSInteger)_items.count) ? target : -1;
 }
 
 - (NSTabViewControllerTabStyle)tabStyle {
@@ -45,6 +71,45 @@
 
 - (void)setTabStyle:(NSTabViewControllerTabStyle)style {
     _tabStyle = style;
+}
+
+- (NSTabView *)tabView {
+    if (_tabView == nil) {
+        _tabView = [[NSTabView alloc] initWithFrame:NSMakeRect(0.0, 0.0, 480.0, 320.0)];
+        [_tabView setDelegate:self];
+        [self _edenReloadTabView];
+    }
+    return _tabView;
+}
+
+- (void)setTabView:(NSTabView *)tabView {
+    if (_tabView == tabView)
+        return;
+    [_tabView setDelegate:nil];
+    [_tabView release];
+    _tabView = [tabView retain];
+    [_tabView setDelegate:self];
+    [self _edenReloadTabView];
+}
+
+- (NSUInteger)transitionOptions {
+    return _transitionOptions;
+}
+
+- (void)setTransitionOptions:(NSUInteger)options {
+    _transitionOptions = options;
+}
+
+- (BOOL)canPropagateSelectedChildViewControllerTitle {
+    return _canPropagateSelectedChildViewControllerTitle;
+}
+
+- (void)setCanPropagateSelectedChildViewControllerTitle:(BOOL)flag {
+    _canPropagateSelectedChildViewControllerTitle = flag;
+}
+
+- (void)loadView {
+    [self setView:[self tabView]];
 }
 
 - (NSArray<NSTabViewItem *> *)tabViewItems {
@@ -70,6 +135,8 @@
                            (long)index, (unsigned long)count];
     }
     _selectedIndex = index;
+    if (_tabView != nil && index >= 0 && index < [_tabView numberOfTabViewItems])
+        [_tabView selectTabViewItemAtIndex:(int)index];
 }
 
 - (void)addTabViewItem:(NSTabViewItem *)item {
@@ -97,6 +164,7 @@
         if (index > (NSInteger)_items.count)
             index = (NSInteger)_items.count;
         [_items insertObject:item atIndex:(NSUInteger)index];
+        [self _edenReloadTabView];
         return;
     }
     [_items insertObject:item atIndex:(NSUInteger)index];
@@ -106,6 +174,7 @@
         [self addChildViewController:item.viewController];
     if (_selectedIndex < 0)
         _selectedIndex = 0;
+    [self _edenReloadTabView];
 }
 
 - (void)removeTabViewItem:(NSTabViewItem *)item {
@@ -129,6 +198,7 @@
         if (_selectedIndex >= (NSInteger)_items.count)
             _selectedIndex = (NSInteger)_items.count - 1;
     }
+    [self _edenReloadTabView];
 }
 
 - (NSTabViewItem *)tabViewItemForViewController:(NSViewController *)viewController {
@@ -137,6 +207,46 @@
             return item;
     }
     return nil;
+}
+
+- (BOOL)tabView:(NSTabView *)tabView shouldSelectTabViewItem:(NSTabViewItem *)tabViewItem {
+    (void)tabView;
+    (void)tabViewItem;
+    return YES;
+}
+
+- (void)tabView:(NSTabView *)tabView willSelectTabViewItem:(NSTabViewItem *)tabViewItem {
+    (void)tabView;
+    (void)tabViewItem;
+}
+
+- (void)tabView:(NSTabView *)tabView didSelectTabViewItem:(NSTabViewItem *)tabViewItem {
+    (void)tabView;
+    NSUInteger idx = tabViewItem ? [_items indexOfObjectIdenticalTo:tabViewItem] : NSNotFound;
+    _selectedIndex = (idx == NSNotFound) ? -1 : (NSInteger)idx;
+}
+
+- (NSToolbarItem *)toolbar:(NSToolbar *)toolbar
+     itemForItemIdentifier:(NSString *)itemIdentifier
+ willBeInsertedIntoToolbar:(BOOL)flag {
+    (void)toolbar;
+    (void)flag;
+    return [[[NSToolbarItem alloc] initWithItemIdentifier:itemIdentifier] autorelease];
+}
+
+- (NSArray *)toolbarDefaultItemIdentifiers:(NSToolbar *)toolbar {
+    (void)toolbar;
+    return [NSArray array];
+}
+
+- (NSArray *)toolbarAllowedItemIdentifiers:(NSToolbar *)toolbar {
+    (void)toolbar;
+    return [NSArray array];
+}
+
+- (NSArray *)toolbarSelectableItemIdentifiers:(NSToolbar *)toolbar {
+    (void)toolbar;
+    return [NSArray array];
 }
 
 @end
