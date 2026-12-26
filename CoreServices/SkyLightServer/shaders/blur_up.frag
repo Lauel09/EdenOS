@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
+// Contributor name: Siddharth Upadhyay
+// Contributor email: siddharthu333@gmail.com
+// Year: 2026
 // blur_up.frag -- Pass 2c (Opt-In Blur ON only): fixed-point bilinear 4x
 // upsample with fused vibrancy saturation, appearance calibration, Light/Dark
 // translucent tint, and AA SDF corner clip matching SLBackdropBlur.c.

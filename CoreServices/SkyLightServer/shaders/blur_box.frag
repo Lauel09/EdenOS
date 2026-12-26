@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
+// Contributor name: Siddharth Upadhyay
+// Contributor email: siddharthu333@gmail.com
+// Year: 2026
 // blur_box.frag -- Pass 2b (Opt-In Blur ON only): edge-clamped separable box
 // blur pass with fixed-point rounding matching SLBackdropBlur.c box_blur_*_rgb.
 #version 450

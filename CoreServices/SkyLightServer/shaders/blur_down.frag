@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
+// Contributor name: Siddharth Upadhyay
+// Contributor email: siddharthu333@gmail.com
+// Year: 2026
 // blur_down.frag -- Pass 2a (Opt-In Blur ON only): exact 4x4 box downsample
 // matching SLBackdropBlur.c downsample_4x_rgb (quarter-resolution RGB source).
 #version 450

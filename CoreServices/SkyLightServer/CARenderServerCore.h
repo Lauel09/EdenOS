@@ -92,6 +92,54 @@ typedef struct ca_dirty_rect {
     int32_t x0, y0, x1, y1;
 } ca_dirty_rect_t;
 
+/* Padded backdrop-blur source expansion for a damaged clip.  Each target has
+ * the window frame that triggers expansion and the padded blur ROI the clip
+ * must cover once it touches that window.  Expansion is repeated to a fixed
+ * point because one target's ROI can pull in another target that was already
+ * visited in the same pass. */
+#define CA_BLUR_CLIP_MAX_PASSES 128
+typedef struct ca_blur_clip_target {
+    ca_dirty_rect_t frame;
+    ca_dirty_rect_t roi;
+} ca_blur_clip_target_t;
+
+static inline int ca_blur_clip_expand(ca_dirty_rect_t *clip, const ca_blur_clip_target_t *targets,
+                                      size_t ntargets, int max_passes) {
+    if (clip == NULL)
+        return 0;
+    if (max_passes < 1)
+        max_passes = 1;
+    for (int pass = 0; pass < max_passes; pass++) {
+        int changed = 0;
+        for (size_t i = 0; i < ntargets; i++) {
+            const ca_blur_clip_target_t *t = &targets[i];
+            int hit = clip->x0 < t->frame.x1 && t->frame.x0 < clip->x1 && clip->y0 < t->frame.y1 &&
+                      t->frame.y0 < clip->y1;
+            if (!hit)
+                continue;
+            if (t->roi.x0 < clip->x0) {
+                clip->x0 = t->roi.x0;
+                changed = 1;
+            }
+            if (t->roi.y0 < clip->y0) {
+                clip->y0 = t->roi.y0;
+                changed = 1;
+            }
+            if (t->roi.x1 > clip->x1) {
+                clip->x1 = t->roi.x1;
+                changed = 1;
+            }
+            if (t->roi.y1 > clip->y1) {
+                clip->y1 = t->roi.y1;
+                changed = 1;
+            }
+        }
+        if (!changed)
+            return 1;
+    }
+    return 0;
+}
+
 typedef struct ca_server_stats {
     uint32_t active_windows;
     uint32_t active_surfaces;
