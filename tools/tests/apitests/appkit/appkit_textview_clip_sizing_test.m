@@ -208,7 +208,135 @@ int main(void) {
             check(fabs(after.height - 200.0) < 0.5, "case4_not_vresiz_keeps_height_200");
         }
 
+        /* Case 5: standalone 300x200 view respects initial minSize, minSize 0x0, and maxSize */
+        {
+            NSMutableString *s60 = [NSMutableString string];
+            for (int i = 0; i < 60; i++) {
+                [s60 appendFormat:@"Line %02d\n", i + 1];
+            }
+
+            NSTextView *tv = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+            NSSize initMin = [tv minSize];
+            printf("case5 standalone init min=%.2fx%.2f\n", initMin.width, initMin.height);
+            check(fabs(initMin.width - 300.0) < 0.5 && fabs(initMin.height - 200.0) < 0.5,
+                  "case5_standalone_init_minsize_300x200");
+
+            [tv setFont:font];
+            [tv setString:@"Short"];
+            [[tv layoutManager] ensureLayoutForTextContainer:[tv textContainer]];
+            [tv sizeToFit];
+            NSSize f1 = [tv frame].size;
+            printf("case5 standalone short sizeToFit=%.2fx%.2f\n", f1.width, f1.height);
+            check(fabs(f1.width - 300.0) < 0.5 && fabs(f1.height - 200.0) < 0.5,
+                  "case5_standalone_short_stays_300x200");
+
+            [tv setMinSize:NSMakeSize(0, 0)];
+            [[tv layoutManager] ensureLayoutForTextContainer:[tv textContainer]];
+            [tv sizeToFit];
+            NSSize f2 = [tv frame].size;
+            printf("case5 standalone min 0x0 short=%.2fx%.2f\n", f2.width, f2.height);
+            check(fabs(f2.width - 300.0) < 0.5 && f2.height >= 10.0 && f2.height <= 25.0,
+                  "case5_standalone_min0_shrinks_to_one_line");
+
+            NSTextView *tvMax = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+            [tvMax setFont:font];
+            [tvMax setMaxSize:NSMakeSize(300, 250)];
+            [tvMax setString:s60];
+            [[tvMax layoutManager] ensureLayoutForTextContainer:[tvMax textContainer]];
+            [tvMax sizeToFit];
+            NSSize f3 = [tvMax frame].size;
+            printf("case5 standalone max 300x250 60L=%.2fx%.2f\n", f3.width, f3.height);
+            check(fabs(f3.width - 300.0) < 0.5 && fabs(f3.height - 250.0) < 0.5,
+                  "case5_standalone_max_300x250_clamps_60_lines");
+
+            NSTextView *tvGrow = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+            [tvGrow setFont:font];
+            [tvGrow setString:s60];
+            [[tvGrow layoutManager] ensureLayoutForTextContainer:[tvGrow textContainer]];
+            [tvGrow sizeToFit];
+            NSSize f4 = [tvGrow frame].size;
+            printf("case5 standalone default max 60L=%.2fx%.2f\n", f4.width, f4.height);
+            check(fabs(f4.width - 300.0) < 0.5 && f4.height > 600.0,
+                  "case5_standalone_default_max_grows_60_lines");
+        }
+
+        /* Case 6: NSTextView inside a plain NSView (not an NSClipView) */
+        {
+            NSMutableString *s60 = [NSMutableString string];
+            for (int i = 0; i < 60; i++) {
+                [s60 appendFormat:@"Line %02d\n", i + 1];
+            }
+
+            NSView *parent = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 500, 400)];
+            NSTextView *tv = [[NSTextView alloc] initWithFrame:NSMakeRect(10, 10, 300, 200)];
+            [tv setFont:font];
+            [tv setString:@"Short"];
+            [parent addSubview:tv];
+            [[tv layoutManager] ensureLayoutForTextContainer:[tv textContainer]];
+            [tv sizeToFit];
+            NSSize f1 = [tv frame].size;
+            printf("case6 plain NSView short=%.2fx%.2f\n", f1.width, f1.height);
+            check(fabs(f1.width - 300.0) < 0.5 && fabs(f1.height - 200.0) < 0.5,
+                  "case6_plain_nsview_short_stays_300x200");
+
+            [tv setMinSize:NSMakeSize(0, 0)];
+            [[tv layoutManager] ensureLayoutForTextContainer:[tv textContainer]];
+            [tv sizeToFit];
+            NSSize f2 = [tv frame].size;
+            printf("case6 plain NSView min 0x0 short=%.2fx%.2f\n", f2.width, f2.height);
+            check(fabs(f2.width - 300.0) < 0.5 && f2.height >= 10.0 && f2.height <= 25.0,
+                  "case6_plain_nsview_min0_shrinks_to_one_line");
+
+            [tv setMaxSize:NSMakeSize(300, 250)];
+            [tv setString:s60];
+            [[tv layoutManager] ensureLayoutForTextContainer:[tv textContainer]];
+            [tv sizeToFit];
+            NSSize f3 = [tv frame].size;
+            printf("case6 plain NSView max 300x250 60L=%.2fx%.2f\n", f3.width, f3.height);
+            check(fabs(f3.width - 300.0) < 0.5 && fabs(f3.height - 250.0) < 0.5,
+                  "case6_plain_nsview_max_300x250_clamps_60_lines");
+        }
+
+        /* Case 7: field editor respects minSize and maxSize on both axes */
+        {
+            NSTextView *fe = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 200, 24)];
+            [fe setFieldEditor:YES];
+            [fe setFont:font];
+            [fe setString:@"Hi"];
+            [[fe layoutManager] ensureLayoutForTextContainer:[fe textContainer]];
+            [fe sizeToFit];
+            NSSize f1 = [fe frame].size;
+            printf("case7 fieldEditor short=%.2fx%.2f\n", f1.width, f1.height);
+            check(fabs(f1.width - 200.0) < 0.5 && fabs(f1.height - 24.0) < 0.5,
+                  "case7_field_editor_short_stays_200x24");
+
+            [fe setHorizontallyResizable:YES];
+            [fe setVerticallyResizable:YES];
+            [fe setMinSize:NSMakeSize(120, 20)];
+            [fe setMaxSize:NSMakeSize(260, 40)];
+            [[fe textContainer] setContainerSize:NSMakeSize(1e7, 1e7)];
+            [[fe textContainer] setWidthTracksTextView:NO];
+            [fe setString:@"Hi"];
+            [[fe layoutManager] ensureLayoutForTextContainer:[fe textContainer]];
+            [fe sizeToFit];
+            NSSize f2 = [fe frame].size;
+            printf("case7 fieldEditor hRes min 120x20 short=%.2fx%.2f\n", f2.width, f2.height);
+            check(fabs(f2.width - 120.0) < 0.5 && fabs(f2.height - 20.0) < 0.5,
+                  "case7_field_editor_clamps_to_min_120x20");
+
+            [fe setString:@"A very long single-line string that easily exceeds two hundred sixty "
+                          @"points in width for field editor clamping"];
+            [[fe layoutManager] ensureLayoutForTextContainer:[fe textContainer]];
+            [fe sizeToFit];
+            NSSize f3 = [fe frame].size;
+            printf("case7 fieldEditor hRes max 260x40 long=%.2fx%.2f\n", f3.width, f3.height);
+            check(fabs(f3.width - 260.0) < 0.5 && fabs(f3.height - 20.0) < 0.5,
+                  "case7_field_editor_clamps_to_max_260");
+        }
+
         printf("SUMMARY appkit_textview_clip_sizing_test fails=%d\n", g_fails);
+        printf("FAILS=%d\n", g_fails);
+        printf("APPKIT-TEXTVIEW-CLIP-SIZING-PROBE-DONE\n");
     }
     return g_fails ? 1 : 0;
 }
