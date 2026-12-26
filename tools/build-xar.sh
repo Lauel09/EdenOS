@@ -23,14 +23,20 @@ fi
 export PATH="${BREW_PREFIX:+$BREW_PREFIX/bin:}/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
-BUILD_ROOT=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
+BUILD_ROOT=$(CDPATH= cd -- "${BUILD_ROOT:-$ROOT/../build}" && pwd -P)
 UPSTREAM_DIR="$BUILD_ROOT/upstream-src"
 XAR_REPO_DIR="$UPSTREAM_DIR/xar"
 XAR_SRC="$XAR_REPO_DIR/xar"
 HOST_SDK=${HOST_SDK:-$(eden_find_sdk)}
 PRIVATE_INC="$ROOT/Developer/EdenOS.sdk/usr/include/Private"
 ARM64_SDK_DIR="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
-AMD64_SDK_DIR="$ROOT/out/amd64-sdk"
+if [ -n "${EDEN_SDKROOT:-}" ] && [ -d "$EDEN_SDKROOT" ]; then
+    AMD64_SDK_DIR="$EDEN_SDKROOT"
+elif [ -d "$ROOT/out/amd64-sdk" ]; then
+    AMD64_SDK_DIR="$ROOT/out/amd64-sdk"
+else
+    AMD64_SDK_DIR="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk"
+fi
 
 XAR_REPO="https://github.com/apple-oss-distributions/xar.git"
 

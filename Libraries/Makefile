@@ -25,10 +25,13 @@ SUBDIR_DEPEND_libpmenergy = Libsystem
 SUBDIR_DEPEND_libpmsample = Libsystem libpmenergy
 SUBDIR_DEPEND_libaprutil = Libsystem
 SUBDIR_DEPEND_../CoreServices/WindowServer/libinput = ../CoreServices/WindowServer/mtdev ../CoreServices/WindowServer/libevdev MiscLibs
+# objc4 includes <unwind.h> and links libc++; dyld links -upward-lcompiler_rt.
+all_subdir_${DIRPRFX}objc4: libunwind libcxx_dylib
+all_subdir_${DIRPRFX}dyld: compiler_rt
 # ICU links libc++ and compiler-rt, which the Libraries `all' target builds.
-all_subdir_ICU: libcxx_dylib compiler_rt
+all_subdir_${DIRPRFX}ICU: libcxx_dylib compiler_rt
 # CoreText links the static HarfBuzz, which is C++.
-all_subdir_HarfBuzz: libcxx_dylib
+all_subdir_${DIRPRFX}HarfBuzz: libcxx_dylib
 
 # Don't try to link Foundation or System
 MK_OBJC_RUNTIME = no
@@ -244,7 +247,7 @@ compiler_rt: runtime libunwind libcxx
 # the Libsystem subtree links its umbrella dylib.  The individual libsystem_*
 # sub-libraries compiler_rt used to link are built by that subtree and are not
 # available yet; the libSystem TBD carries the same symbols.
-Libsystem: compiler_rt libcxx
+Libsystem all_subdir_${DIRPRFX}Libsystem: compiler_rt libcxx
 
 # We want a combined libc++ and libc++abi as our dylib. It needs libSystem
 # for _dlopen and _dlsym. We do not link directly to libdyld.

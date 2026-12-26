@@ -22,19 +22,31 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 import plistlib
 import re
 import shutil
 import struct
+import subprocess
 import sys
 import tarfile
+import urllib.error
+import urllib.request
 import zlib
 from pathlib import Path
 from typing import Dict, List, Set, Tuple
 
 HSYM_MAGIC = 0x4D595348  # 'HSYM'
 HSYM_VERSION = 1
+
+PHOSPHOR_TARBALL_NAME = "phosphor-core-2.1.1.tgz"
+PHOSPHOR_TARBALL_URL = "https://registry.npmjs.org/@phosphor-icons/core/-/core-2.1.1.tgz"
+PHOSPHOR_TARBALL_SHA256 = "313332be6190b724da24107addd781799b48bf76b13963f24501112ffe1baadd"
+
+LUCIDE_TARBALL_NAME = "lucide-static-1.91.0.tgz"
+LUCIDE_TARBALL_URL = "https://registry.npmjs.org/lucide-static/-/lucide-static-1.91.0.tgz"
+LUCIDE_TARBALL_SHA256 = "98e0b4bf2995f4fcf356442c6dc6e66980c4d5d45f71a2635d01be1a0b327b5d"
 
 PHOSPHOR_WEIGHTS = ("thin", "light", "regular", "bold", "fill", "duotone")
 
@@ -909,24 +921,96 @@ def minify_svg(svg: str, is_duotone: bool = False, is_lucide: bool = False) -> b
     return svg.encode("utf-8")
 
 
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _fetch_verified_tarball(url: str, dest: Path, expected_sha256: str) -> Path:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.is_file():
+        got = _sha256_file(dest)
+        if got != expected_sha256:
+            raise RuntimeError(
+                f"SHA-256 mismatch for cached tarball {dest}: got {got}, expected {expected_sha256}"
+            )
+        return dest
+
+    tmp = dest.parent / f".{dest.name}.tmp.{os.getpid()}"
+    try:
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "EdenOS-stage-system-symbols/2"})
+            with urllib.request.urlopen(req, timeout=60) as resp, open(tmp, "wb") as out:
+                shutil.copyfileobj(resp, out)
+        except (urllib.error.URLError, OSError):
+            subprocess.run(
+                ["curl", "-fsSL", "--retry", "3", "-o", str(tmp), url],
+                check=True,
+            )
+        got = _sha256_file(tmp)
+        if got != expected_sha256:
+            raise RuntimeError(
+                f"SHA-256 mismatch downloading {url}: got {got}, expected {expected_sha256}"
+            )
+        os.replace(tmp, dest)
+    except Exception:
+        if tmp.exists():
+            tmp.unlink(missing_ok=True)
+        raise
+    return dest
+
+
+def _extract_tarball_atomic(tarball: Path, dest: Path) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp_dir = dest.parent / f".{dest.name}.tmp.{os.getpid()}"
+    if tmp_dir.exists():
+        shutil.rmtree(tmp_dir)
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        with tarfile.open(tarball, "r:gz") as tf:
+            tf.extractall(path=tmp_dir)
+        if dest.exists():
+            shutil.rmtree(tmp_dir)
+        else:
+            os.replace(tmp_dir, dest)
+    except Exception:
+        if tmp_dir.exists():
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+        raise
+
+
 def ensure_phosphor_dir(build_dir: Path) -> Path:
     dest = build_dir / "third_party" / "phosphor-core-2.1.1"
     assets = dest / "package" / "assets"
     if assets.is_dir():
         return assets
-    tarball = build_dir / "third_party" / "tarballs" / "phosphor-core-2.1.1.tgz"
-    if not tarball.is_file():
-        raise FileNotFoundError(f"Missing pre-downloaded Phosphor tarball: {tarball}")
-    dest.mkdir(parents=True, exist_ok=True)
-    with tarfile.open(tarball, "r:gz") as tf:
-        tf.extractall(path=dest)
+    tarball = _fetch_verified_tarball(
+        PHOSPHOR_TARBALL_URL,
+        build_dir / "third_party" / "tarballs" / PHOSPHOR_TARBALL_NAME,
+        PHOSPHOR_TARBALL_SHA256,
+    )
+    _extract_tarball_atomic(tarball, dest)
+    if not assets.is_dir():
+        raise FileNotFoundError(f"Phosphor assets missing after extraction: {assets}")
     return assets
 
 
 def ensure_lucide_dir(build_dir: Path) -> Path:
-    icons = build_dir / "third_party" / "lucide-icons" / "lucide-static-1.91.0" / "package" / "icons"
+    dest = build_dir / "third_party" / "lucide-icons" / "lucide-static-1.91.0"
+    icons = dest / "package" / "icons"
+    if icons.is_dir():
+        return icons
+    tarball = _fetch_verified_tarball(
+        LUCIDE_TARBALL_URL,
+        build_dir / "third_party" / "tarballs" / LUCIDE_TARBALL_NAME,
+        LUCIDE_TARBALL_SHA256,
+    )
+    _extract_tarball_atomic(tarball, dest)
     if not icons.is_dir():
-        raise FileNotFoundError(f"Missing Lucide icons dir: {icons}")
+        raise FileNotFoundError(f"Lucide icons missing after extraction: {icons}")
     return icons
 
 
@@ -1137,7 +1221,7 @@ def main() -> int:
     args = ap.parse_args()
 
     root = Path(__file__).resolve().parent.parent
-    build_dir = root.parent / "build"
+    build_dir = Path(os.environ["EDEN_BUILD_DIR"]) if os.environ.get("EDEN_BUILD_DIR") else (root.parent / "build")
 
     pack_bytes, smap, stats = build_pack(root, build_dir)
     if stats["pack_bytes"] >= 1024 * 1024:
