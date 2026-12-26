@@ -2100,6 +2100,18 @@ struct Usb1XhciTestAccess {
         return active;
     }
 
+    /* EP0 ring producer index, used to assert that a second EP0 user waits
+     * instead of queuing its own TRBs onto the ring while another holds it. */
+    static uint32_t ep0Enqueue(EdenXHCIPort *port, uint32_t slot) {
+        uint32_t enq = 0;
+        if (!port->fEventWaitLock || slot >= 64)
+            return 0;
+        IOLockLock(port->fEventWaitLock);
+        enq = port->fSlots[slot].ep0Enqueue;
+        IOLockUnlock(port->fEventWaitLock);
+        return enq;
+    }
+
     static bool slotGoingAway(EdenXHCIPort *port, uint32_t slot) {
         bool going = false;
         if (!port->fEventWaitLock)
@@ -2167,6 +2179,20 @@ static bool waitSlotCleaned(XHCISim &sim, uint8_t port, int timeoutMs) {
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
     return sim.slotIdForPort(port) == 0;
+}
+
+static bool waitForCommand(XHCISim &sim, SimTraceKind kind, uint32_t slot, uint32_t dci,
+                           int timeoutMs) {
+    int64_t deadline = nowMs() + timeoutMs;
+    while (nowMs() < deadline) {
+        auto trace = sim.snapshotTrace();
+        for (const auto &e : trace) {
+            if (e.kind == kind && e.slotId == slot && e.dci == dci)
+                return true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return false;
 }
 
 /* ============================================================================
@@ -2626,6 +2652,202 @@ static void test_r11_stall_recovery_keeps_transfer_active() {
     }
 }
 
+/* ============================================================================
+ * R12: A normal control request and a STALL recovery must serialize on EP0.
+ *      While the control request holds EP0, recovery inside a stalled bulk
+ *      transfer must wait instead of queuing CLEAR_FEATURE onto the same ring.
+ * ============================================================================ */
+static __attribute__((noinline)) void test_r12_control_and_stall_recovery_serialize() {
+    printf("=== TEST R12: control request and STALL recovery serialize on EP0 ===\n");
+    TestRig rig(16, false);
+    CHECK(rig.ok, "R12 rig init failed");
+    if (!rig.ok)
+        return;
+
+    uint32_t slot = rig.btSlot;
+    XHCISimReply stall;
+    stall.forceCC = TRB_CC_STALL;
+    rig.sim.enqueueReply(slot, 5, stall);
+
+    std::vector<uint8_t> reply = makePattern(8, 0x5A);
+    XHCISimReply held;
+    held.data = reply;
+    held.holdUntilReleased = true;
+    rig.sim.enqueueReply(slot, 1, held);
+
+    uint8_t cbuf[8] = {};
+    std::atomic<IOReturn> ctlRes{kIOReturnError};
+    std::thread ctl([&]() {
+        IOUSBDevRequest req{};
+        req.bmRequestType = 0xC0;
+        req.bRequest = 0x09;
+        req.wLength = sizeof(cbuf);
+        req.pData = cbuf;
+        ctlRes.store(rig.btDev->DeviceRequest(&req, 1500, 1500, nullptr));
+    });
+
+    CHECK(rig.sim.waitUntilInFlight(slot, 1, 2000), "R12 control request never in flight");
+    uint32_t enqBefore = Usb1XhciTestAccess::ep0Enqueue(rig.port, slot);
+
+    IOBufferMemoryDescriptor *buf = IOBufferMemoryDescriptor::withCapacity(64, kIODirectionIn);
+    std::atomic<IOReturn> bulkRes{kIOReturnError};
+    std::thread bulk([&]() {
+        IOByteCount bytesRead = 0;
+        bulkRes.store(rig.btBulkIn->Read(buf, 4000, 4000, 64, kSync, &bytesRead));
+    });
+
+    CHECK(waitForCommand(rig.sim, TRACE_CMD_RESET_EP, slot, 5, 2000),
+          "R12 STALL recovery never issued RESET_EP for the bulk endpoint");
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+
+    uint32_t enqDuring = Usb1XhciTestAccess::ep0Enqueue(rig.port, slot);
+    CHECK(enqDuring == enqBefore,
+          "R12 recovery queued EP0 TRBs while control request held EP0 (%u -> %u)", enqBefore,
+          enqDuring);
+    CHECK(Usb1XhciTestAccess::xferActive(rig.port, slot, 1),
+          "R12 EP0 active flag cleared while control request still owned EP0");
+
+    rig.sim.releaseHeldTransfer(slot, 1);
+    ctl.join();
+    bulk.join();
+
+    CHECK(ctlRes.load() == kIOReturnSuccess, "R12 control request returned 0x%x", ctlRes.load());
+    CHECK(memcmp(cbuf, reply.data(), reply.size()) == 0, "R12 control request data corrupted");
+    CHECK(bulkRes.load() == kIOUSBPipeStalled,
+          "R12 stalled bulk read returned 0x%x (want kIOUSBPipeStalled)", bulkRes.load());
+    CHECK(rig.sim.dmaAfterFreeCount() == 0, "R12 DMA-after-free count=%u",
+          rig.sim.dmaAfterFreeCount());
+    buf->release();
+}
+
+/* ============================================================================
+ * R13: Unplug while a control request and STALL recovery both wait on EP0.
+ *      R13a has the control request holding EP0 and recovery waiting.
+ *      R13b lets recovery finish first while the control request is still
+ *      active, catching a shared active flag cleared by the first finisher.
+ * ============================================================================ */
+static __attribute__((noinline)) void test_r13_unplug_control_and_stall_recovery() {
+    printf("=== TEST R13: unplug while control request and STALL recovery wait ===\n");
+
+    /* R13a: control request holds EP0; recovery waits for it; unplug both. */
+    {
+        TestRig rig(16, false);
+        CHECK(rig.ok, "R13a rig init failed");
+        if (!rig.ok)
+            return;
+
+        uint32_t slot = rig.btSlot;
+        XHCISimReply stall;
+        stall.forceCC = TRB_CC_STALL;
+        rig.sim.enqueueReply(slot, 5, stall);
+        XHCISimReply held;
+        held.data = makePattern(8, 0x6B);
+        held.holdUntilReleased = true;
+        rig.sim.enqueueReply(slot, 1, held);
+
+        uint8_t cbuf[8] = {};
+        std::atomic<IOReturn> ctlRes{kIOReturnError};
+        std::thread ctl([&]() {
+            IOUSBDevRequest req{};
+            req.bmRequestType = 0xC0;
+            req.bRequest = 0x09;
+            req.wLength = sizeof(cbuf);
+            req.pData = cbuf;
+            ctlRes.store(rig.btDev->DeviceRequest(&req, 3000, 3000, nullptr));
+        });
+        CHECK(rig.sim.waitUntilInFlight(slot, 1, 2000), "R13a control request never in flight");
+        uint32_t enqBefore = Usb1XhciTestAccess::ep0Enqueue(rig.port, slot);
+
+        IOBufferMemoryDescriptor *buf = IOBufferMemoryDescriptor::withCapacity(64, kIODirectionIn);
+        std::atomic<IOReturn> bulkRes{kIOReturnError};
+        std::thread bulk([&]() {
+            IOByteCount bytesRead = 0;
+            bulkRes.store(rig.btBulkIn->Read(buf, 4000, 4000, 64, kSync, &bytesRead));
+        });
+        CHECK(waitForCommand(rig.sim, TRACE_CMD_RESET_EP, slot, 5, 2000),
+              "R13a recovery never issued RESET_EP");
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        CHECK(Usb1XhciTestAccess::ep0Enqueue(rig.port, slot) == enqBefore,
+              "R13a recovery touched EP0 while control request held it");
+        CHECK(Usb1XhciTestAccess::xferActive(rig.port, slot, 1),
+              "R13a EP0 active flag cleared while control request still waited");
+
+        rig.sim.clearPortCCS(0);
+        ctl.join();
+        bulk.join();
+        CHECK(ctlRes.load() == kIOReturnAborted,
+              "R13a control request during unplug returned 0x%x (want kIOReturnAborted)",
+              ctlRes.load());
+        CHECK(rig.sim.dmaAfterFreeCount() == 0, "R13a DMA-after-free count=%u",
+              rig.sim.dmaAfterFreeCount());
+        CHECK(waitSlotCleaned(rig.sim, 0, 4000), "R13a slot not cleaned up after unplug");
+        buf->release();
+    }
+
+    /* R13b: recovery's CLEAR_FEATURE finishes first; the following control
+     * request must still own EP0 active across recovery teardown and unplug. */
+    {
+        TestRig rig(16, false);
+        CHECK(rig.ok, "R13b rig init failed");
+        if (!rig.ok)
+            return;
+
+        uint32_t slot = rig.btSlot;
+        XHCISimReply stall;
+        stall.forceCC = TRB_CC_STALL;
+        rig.sim.enqueueReply(slot, 5, stall);
+        XHCISimReply heldRecovery;
+        heldRecovery.holdUntilReleased = true;
+        rig.sim.enqueueReply(slot, 1, heldRecovery);
+
+        IOBufferMemoryDescriptor *buf = IOBufferMemoryDescriptor::withCapacity(64, kIODirectionIn);
+        std::atomic<IOReturn> bulkRes{kIOReturnError};
+        std::thread bulk([&]() {
+            IOByteCount bytesRead = 0;
+            bulkRes.store(rig.btBulkIn->Read(buf, 4000, 4000, 64, kSync, &bytesRead));
+        });
+        CHECK(rig.sim.waitUntilInFlight(slot, 1, 2000),
+              "R13b recovery CLEAR_FEATURE never reached EP0");
+
+        std::vector<uint8_t> reply = makePattern(8, 0x7C);
+        XHCISimReply heldControl;
+        heldControl.data = reply;
+        heldControl.holdUntilReleased = true;
+        rig.sim.enqueueReply(slot, 1, heldControl);
+
+        uint8_t cbuf[8] = {};
+        std::atomic<IOReturn> ctlRes{kIOReturnError};
+        std::thread ctl([&]() {
+            IOUSBDevRequest req{};
+            req.bmRequestType = 0xC0;
+            req.bRequest = 0x09;
+            req.wLength = sizeof(cbuf);
+            req.pData = cbuf;
+            ctlRes.store(rig.btDev->DeviceRequest(&req, 2000, 2000, nullptr));
+        });
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
+        rig.sim.releaseHeldTransfer(slot, 1);
+        bulk.join();
+        CHECK(bulkRes.load() == kIOUSBPipeStalled,
+              "R13b stalled bulk read returned 0x%x (want kIOUSBPipeStalled)", bulkRes.load());
+        CHECK(rig.sim.waitUntilInFlight(slot, 1, 2000),
+              "R13b control request never became in flight");
+        CHECK(Usb1XhciTestAccess::xferActive(rig.port, slot, 1),
+              "R13b EP0 active flag was cleared by the earlier recovery finisher");
+
+        rig.sim.clearPortCCS(0);
+        ctl.join();
+        CHECK(ctlRes.load() == kIOReturnAborted,
+              "R13b control request during unplug returned 0x%x (want kIOReturnAborted)",
+              ctlRes.load());
+        CHECK(rig.sim.dmaAfterFreeCount() == 0, "R13b DMA-after-free count=%u",
+              rig.sim.dmaAfterFreeCount());
+        CHECK(waitSlotCleaned(rig.sim, 0, 4000), "R13b slot not cleaned up after unplug");
+        buf->release();
+    }
+}
+
 int main(int argc, char **argv) {
     if (getenv("USB1_VERBOSE"))
         gHostVerboseLog = true;
@@ -2665,6 +2887,10 @@ int main(int argc, char **argv) {
         test_r10_old_disk_cannot_reach_new_device();
     if (which == "r11" || which == "all")
         test_r11_stall_recovery_keeps_transfer_active();
+    if (which == "r12" || which == "all")
+        test_r12_control_and_stall_recovery_serialize();
+    if (which == "r13" || which == "all")
+        test_r13_unplug_control_and_stall_recovery();
 
     if (gFailures == 0) {
         printf("RESULT [%s]: PASS (0 failures)\n", which.c_str());
