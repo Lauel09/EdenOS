@@ -13,6 +13,18 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSArray, NSMutableArray, NSOperation, NSCondition, NSThread;
 
+#ifndef _NSQUALITYOFSERVICE_DEFINED
+#define _NSQUALITYOFSERVICE_DEFINED
+enum {
+    NSQualityOfServiceUserInteractive = 0x21,
+    NSQualityOfServiceUserInitiated = 0x19,
+    NSQualityOfServiceUtility = 0x11,
+    NSQualityOfServiceBackground = 0x09,
+    NSQualityOfServiceDefault = -1
+};
+typedef NSInteger NSQualityOfService;
+#endif
+
 enum {
     NSOperationQueueDefaultMaxConcurrentOperationCount = -1
 };
@@ -59,6 +71,11 @@ enum {
 
 - (NSInteger)maxConcurrentOperationCount;
 - (void)setMaxConcurrentOperationCount:(NSInteger)count;
+
+#pragma mark Managing Quality of Service
+
+- (NSQualityOfService)qualityOfService;
+- (void)setQualityOfService:(NSQualityOfService)qualityOfService;
 
 #pragma mark Managing the Queue Name
 

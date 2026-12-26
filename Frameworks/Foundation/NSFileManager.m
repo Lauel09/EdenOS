@@ -441,6 +441,10 @@ stringByAppendingPathComponent:[files objectAtIndex:x]] paths:paths];
    return NULL;
 }
 
+-(id)ubiquityIdentityToken {
+   return nil;
+}
+
 
 @end
 

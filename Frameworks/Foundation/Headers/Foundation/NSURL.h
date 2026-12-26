@@ -54,6 +54,7 @@ FOUNDATION_EXPORT NSString *const NSFileExtensionHidden;
 - (NSString *)resourceSpecifier;
 
 - (BOOL)isFileURL;
+- (BOOL)isFileReferenceURL;
 
 - (BOOL)getFileSystemRepresentation:(char *)buffer maxLength:(NSUInteger)maxLength;
 - (BOOL)checkResourceIsReachableAndReturnError:(NSError **)error;
