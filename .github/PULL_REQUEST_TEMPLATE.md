@@ -3,6 +3,9 @@
 <!-- One logical change. What defect or gap does this close, in one or
      two sentences? Link the issue/log line that nominated it. -->
 
+<!-- Link the issue: "Fixes #N" if this pull request completes it,
+     "Part of #N" if more work remains. -->
+
 ## Sources for every Apple fact
 
 <!-- Name the source for each ABI/layout/constant/behavior claim, per
