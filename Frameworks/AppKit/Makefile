@@ -327,6 +327,7 @@ SRCS = \
     NSVisualEffectView.m \
     NSWindow-Drag.m \
     NSWindow.m \
+    NSWindow+ContentLayoutRect.m \
     NSWindow+ToolbarStyle.m \
     RTF.subproj/NSRichTextReader.m \
     RTF.subproj/NSRichTextWriter.m \
