@@ -10,6 +10,7 @@
 #   -drive if=none,id=usbstick,file=...,format=raw
 #   -device usb-storage,bus=xhci.0,port=4.1,drive=usbstick
 #   QMP blockdev-add node usbstick2 (raw second image, attached at hub port 4.2)
+#   QMP blockdev-add node usbroot (raw 4 MB image, attached/detached on root port 3)
 #
 # Proves on both arm64 and amd64:
 #   (a) xHCI controller initializes and enumerates the hub, HID devices, and
@@ -24,6 +25,8 @@
 #       unchanged by a write through the old fd.
 #   (e) 20 further unplug/replug cycles on the hub keep publishing the disk
 #       (fMSC[] has only 16 entries).
+#   (f) Root-port hot-unplug during active raw reads, old node/fd handling,
+#       replacement disk verification, and 20 root-port unplug/replug cycles.
 # Usage: tools/tests/HB-L6-usb-xhci-gate.sh [--arch arm64|amd64|both]
 set -euo pipefail
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
@@ -51,8 +54,8 @@ OUT="${GATE_OUT:-$ROOT/../out/HB-L6-usb-xhci-gate}"
 FW_ARM64="${LADDER_FW:-/opt/homebrew/share/qemu/edk2-aarch64-code.fd}"
 FW_AMD64="${OVMF_CODE:-/opt/homebrew/share/qemu/edk2-x86_64-code.fd}"
 SMP="${XHCI_SMP:-2}"
-ARM64_TIMEOUT="${XHCI_TIMEOUT:-240}"
-AMD64_TIMEOUT="${XHCI_AMD64_TIMEOUT:-420}"
+ARM64_TIMEOUT="${XHCI_TIMEOUT:-360}"
+AMD64_TIMEOUT="${XHCI_AMD64_TIMEOUT:-600}"
 
 mkdir -p "$OUT" "$COORD"
 
@@ -201,16 +204,32 @@ PYUSB2
     local usb2_size usb2_sha
     read -r usb2_size usb2_sha < "$adir/usbstick2.meta"
 
+    # 2c. Root-port disk image (4 MB deterministic contents), attached on demand.
+    local usbroot_img="$adir/usbroot.img"
+    /usr/bin/python3 - "$usbroot_img" "$adir/usbroot.meta" << 'PYROOT'
+import hashlib, sys
+path, meta = sys.argv[1], sys.argv[2]
+size = 4 * 1024 * 1024
+data = bytes(((i * 131 + 17) & 0xFF) for i in range(size))
+with open(path, "wb") as f:
+    f.write(data)
+with open(meta, "w") as f:
+    f.write("%d %s\n" % (size, hashlib.sha256(data).hexdigest()))
+PYROOT
+    local root_size root_sha
+    read -r root_size root_sha < "$adir/usbroot.meta"
+
     # 3. Clone a disposable root image for this QEMU run and boot with xHCI + HID + USB MSC
     local run_img="$adir/run-root.img"
     rm -f "$run_img"
     cp -c "$img" "$run_img" 2>/dev/null || cp "$img" "$run_img"
     echo "=== [$arch] Booting cold QEMU with qemu-xhci + usb-kbd + usb-tablet + usb-hub + usb-storage ==="
     /usr/bin/python3 -u - "$arch" "$adir/serial.log" "$adir/qemu.log" "$timeout_s" \
-        "$fw" "$run_img" "$usb_img" "$usb2_img" "$usb2_size" "$usb2_sha" "$SMP" << 'PYEOF'
+        "$fw" "$run_img" "$usb_img" "$usb2_img" "$usb2_size" "$usb2_sha" \
+        "$usbroot_img" "$root_size" "$root_sha" "$SMP" << 'PYEOF'
 import json, os, re, select, socket, subprocess, sys, time
 
-arch, ser_path, qemu_path, timeout_s, fw, img, usb_img, usb2_img, usb2_size, usb2_sha, smp = sys.argv[1:12]
+arch, ser_path, qemu_path, timeout_s, fw, img, usb_img, usb2_img, usb2_size, usb2_sha, usbroot_img, root_size, root_sha, smp = sys.argv[1:15]
 deadline = time.time() + float(timeout_s)
 qmp_sock = os.path.join(os.path.dirname(ser_path), "qmp.sock")
 try:
@@ -354,9 +373,23 @@ def qmp_add_second(qmp, dev_id):
     print(f"[{arch}] SERIAL-FAIL: QMP device_add {dev_id} failed: {last}", flush=True)
     return False
 
+def qmp_add_root(qmp, dev_id):
+    args = {"driver": "usb-storage", "bus": "xhci.0", "port": "3",
+            "drive": "usbroot", "id": dev_id}
+    last = None
+    for _ in range(40):
+        try:
+            qmp.cmd({"execute": "device_add", "arguments": args})
+            return True
+        except Exception as exc:
+            last = exc
+            time.sleep(0.05)
+    print(f"[{arch}] SERIAL-FAIL: QMP root device_add {dev_id} failed: {last}", flush=True)
+    return False
+
 def wait_probe(start, qmp):
-    """Wait for the probe, driving the disk hot-unplug/replug sequence via QMP:
-    remove the first disk during reads, hot-add the second, then 20 cycles."""
+    """Wait for the probe, driving the hub-port hot-unplug/replug sequence and
+    then the root-port hot-unplug/replug sequence via QMP."""
     unplugged = False
     ready_at = None
     second_added = False
@@ -364,6 +397,14 @@ def wait_probe(start, qmp):
     add_sent_cycle = 0
     next_gen = 1
     current_id = "usb2_0"
+    root_added = False
+    root_unplugged = False
+    root_ready_at = None
+    root_second_added = False
+    root_del_sent_cycle = 0
+    root_add_sent_cycle = 0
+    root_next_gen = 1
+    current_root_id = "root_0"
     panic_re = rb"panic\(|Kernel Panic|Kernel panic|Debugger called:"
     while time.time() < deadline:
         pump(0.01)
@@ -374,6 +415,14 @@ def wait_probe(start, qmp):
                 pump(0.1)
             print(f"[{arch}] SERIAL-FAIL: kernel panic detected during hot-unplug", flush=True)
             return -2, unplugged
+        if not root_added and b"XHCI-PROBE: ROOT-DISK-WAIT" in data:
+            if qmp is None:
+                print(f"[{arch}] SERIAL-FAIL: no QMP connection for root disk", flush=True)
+                return -4, unplugged
+            if not qmp_add_root(qmp, current_root_id):
+                return -4, unplugged
+            root_added = True
+            print(f"[{arch}] QMP: device_add {current_root_id} (root disk)", flush=True)
         if not unplugged and b"XHCI-PROBE: HOT-UNPLUG-READY" in data:
             if ready_at is None:
                 ready_at = time.time()
@@ -397,8 +446,8 @@ def wait_probe(start, qmp):
             second_added = True
             print(f"[{arch}] QMP: device_add {current_id} (second disk)", flush=True)
         if second_added:
-            m_ready = re.findall(rb"REPLUG-READY cycle=(\d+)", data)
-            m_removed = re.findall(rb"REPLUG-REMOVED cycle=(\d+)", data)
+            m_ready = re.findall(rb"XHCI-PROBE: REPLUG-READY cycle=(\d+)", data)
+            m_removed = re.findall(rb"XHCI-PROBE: REPLUG-REMOVED cycle=(\d+)", data)
             if m_ready:
                 maxr = max(int(x) for x in m_ready)
                 if maxr > del_sent_cycle:
@@ -411,7 +460,7 @@ def wait_probe(start, qmp):
                         print(f"[{arch}] SERIAL-FAIL: QMP device_del {current_id} failed: {exc}", flush=True)
                         return -4, unplugged
                     del_sent_cycle = maxr
-                    print(f"[{arch}] QMP: device_del {current_id} (cycle={maxr})", flush=True)
+                    print(f"[{arch}] QMP: device_del {current_id} (hub cycle={maxr})", flush=True)
             if m_removed:
                 maxm = max(int(x) for x in m_removed)
                 if maxm > add_sent_cycle:
@@ -424,7 +473,61 @@ def wait_probe(start, qmp):
                         return -4, unplugged
                     current_id = new_id
                     add_sent_cycle = maxm
-                    print(f"[{arch}] QMP: device_add {new_id} (cycle={maxm})", flush=True)
+                    print(f"[{arch}] QMP: device_add {new_id} (hub cycle={maxm})", flush=True)
+        if root_added and not root_unplugged and b"XHCI-PROBE: ROOT-HOT-UNPLUG-READY" in data:
+            if root_ready_at is None:
+                root_ready_at = time.time()
+            if qmp is None:
+                print(f"[{arch}] SERIAL-FAIL: no QMP connection for root unplug", flush=True)
+                return -4, unplugged
+            if time.time() - root_ready_at >= 0.05:
+                try:
+                    qmp.cmd({"execute": "device_del", "arguments": {"id": current_root_id}})
+                except Exception as exc:
+                    print(f"[{arch}] SERIAL-FAIL: QMP root device_del failed: {exc}", flush=True)
+                    return -4, unplugged
+                root_unplugged = True
+                print(f"[{arch}] QMP: device_del {current_root_id} (root hot-unplug)", flush=True)
+        if root_unplugged and not root_second_added and b"XHCI-PROBE: ROOT-SECOND-WAIT" in data:
+            if qmp is None:
+                print(f"[{arch}] SERIAL-FAIL: no QMP connection for root replug", flush=True)
+                return -4, unplugged
+            new_root_id = f"root_{root_next_gen}"
+            root_next_gen += 1
+            if not qmp_add_root(qmp, new_root_id):
+                return -4, unplugged
+            current_root_id = new_root_id
+            root_second_added = True
+            print(f"[{arch}] QMP: device_add {new_root_id} (root replug)", flush=True)
+        if root_second_added:
+            rm_ready = re.findall(rb"XHCI-PROBE: ROOT-REPLUG-READY cycle=(\d+)", data)
+            rm_removed = re.findall(rb"XHCI-PROBE: ROOT-REPLUG-REMOVED cycle=(\d+)", data)
+            if rm_ready:
+                maxr = max(int(x) for x in rm_ready)
+                if maxr > root_del_sent_cycle:
+                    if qmp is None:
+                        print(f"[{arch}] SERIAL-FAIL: no QMP connection for root cycle", flush=True)
+                        return -4, unplugged
+                    try:
+                        qmp.cmd({"execute": "device_del", "arguments": {"id": current_root_id}})
+                    except Exception as exc:
+                        print(f"[{arch}] SERIAL-FAIL: QMP root device_del {current_root_id} failed: {exc}", flush=True)
+                        return -4, unplugged
+                    root_del_sent_cycle = maxr
+                    print(f"[{arch}] QMP: device_del {current_root_id} (root cycle={maxr})", flush=True)
+            if rm_removed:
+                maxm = max(int(x) for x in rm_removed)
+                if maxm > root_add_sent_cycle:
+                    if qmp is None:
+                        print(f"[{arch}] SERIAL-FAIL: no QMP connection for root cycle", flush=True)
+                        return -4, unplugged
+                    new_id = f"root_{root_next_gen}"
+                    root_next_gen += 1
+                    if not qmp_add_root(qmp, new_id):
+                        return -4, unplugged
+                    current_root_id = new_id
+                    root_add_sent_cycle = maxm
+                    print(f"[{arch}] QMP: device_add {new_id} (root cycle={maxm})", flush=True)
         if re.search(rb"PROBE_DONE=[0-9]+", data):
             return len(buf), unplugged
         if proc.poll() is not None:
@@ -462,13 +565,18 @@ try:
                             "driver": "raw",
                             "file": {"driver": "file", "filename": usb2_img},
                         }})
+                        qmp.cmd({"execute": "blockdev-add", "arguments": {
+                            "node-name": "usbroot",
+                            "driver": "raw",
+                            "file": {"driver": "file", "filename": usbroot_img},
+                        }})
                     except Exception as exc:
                         print(f"[{arch}] WARN: QMP blockdev-add failed: {exc}", flush=True)
                 else:
                     print(f"[{arch}] WARN: QMP socket {qmp_sock} not reachable", flush=True)
             except Exception as exc:
                 print(f"[{arch}] WARN: QMP connect failed: {exc}", flush=True)
-            send_paced(f"/usr/local/bin/HB-L6-usb-xhci-probe {usb2_size} {usb2_sha}; echo PROBE_DONE=$?\n")
+            send_paced(f"/usr/local/bin/HB-L6-usb-xhci-probe {usb2_size} {usb2_sha} {root_size} {root_sha}; echo PROBE_DONE=$?\n")
             pos3, unplugged = wait_probe(pos2, qmp)
             if qmp is not None:
                 try:
@@ -529,14 +637,31 @@ PYEOF
     check_pat "\\[EdenXHCIPort\\] hub slot=[0-9]+: status-change endpoint armed" "hub status-change endpoint armed"
     check_pat "\\[EdenXHCIPort\\] hotplug: Hub slot=[0-9]+ port=[0-9]+ disconnected" "USB hub-port disconnect handled"
     check_pat "\\[EdenXHCIPort\\] hotplug: Hub slot=[0-9]+ port=[0-9]+ removed slot=" "USB disk slot torn down on hub disconnect"
+    check_pat "XHCI-PROBE: ROOT-HOT-UNPLUG-READY"            "root-port hot-unplug read phase reached"
+    check_pat "XHCI-PROBE: ROOT-HOT-UNPLUG-PASS"             "root-port disk removed during active reads"
+    check_pat "XHCI-PROBE: ROOT-HOT-UNPLUG-NODE-GONE"        "old root-port disk node went away"
+    check_pat "XHCI-PROBE: ROOT-OLD-FD-WRITE-PASS"           "write through old root fd failed"
+    check_pat "XHCI-PROBE: ROOT-SECOND-PASS"                 "root-port replacement disk verified"
+    check_pat "XHCI-PROBE: ROOT-REPLUG-ALL-PASS cycles=20"   "20 root-port unplug/replug cycles passed"
+    check_pat "\\[EdenXHCIPort\\] hotplug: Port [0-9]+ disconnected" "root-port disconnect handled"
+    check_pat "\\[EdenXHCIPort\\] hotplug: Port [0-9]+ removed slot=" "USB disk slot torn down on root-port disconnect"
     check_pat "HB-L6-USB-XHCI-PROBE: PASS"                   "Guest probe overall PASS"
 
     local replug_passes
     replug_passes=$(grep -aoE "XHCI-PROBE: REPLUG-PASS cycle=[0-9]+" "$adir/serial.log" | wc -l | tr -d ' ')
     if [ "$replug_passes" = "20" ]; then
-        echo "  [PASS] [$arch] 20 replug cycles each verified size/pattern (count=$replug_passes)"
+        echo "  [PASS] [$arch] 20 hub replug cycles each verified size/pattern (count=$replug_passes)"
     else
-        echo "  [FAIL] [$arch] expected 20 replug PASS lines, got $replug_passes"
+        echo "  [FAIL] [$arch] expected 20 hub replug PASS lines, got $replug_passes"
+        fail=$((fail + 1))
+    fi
+
+    local root_replug_passes
+    root_replug_passes=$(grep -aoE "XHCI-PROBE: ROOT-REPLUG-PASS cycle=[0-9]+" "$adir/serial.log" | wc -l | tr -d ' ')
+    if [ "$root_replug_passes" = "20" ]; then
+        echo "  [PASS] [$arch] 20 root-port replug cycles each verified size/pattern (count=$root_replug_passes)"
+    else
+        echo "  [FAIL] [$arch] expected 20 root-port replug PASS lines, got $root_replug_passes"
         fail=$((fail + 1))
     fi
 

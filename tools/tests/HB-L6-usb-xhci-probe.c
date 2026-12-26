@@ -188,6 +188,77 @@ static void hot_unplug_alarm(int sig)
  * removes the QEMU usb-storage device as soon as READY is printed; the
  * in-flight transfer must be aborted and the read must fail cleanly with no
  * kernel panic or hang. The raw fd stays open for the stale-write test. */
+static void root_unplug_alarm(int sig)
+{
+    (void)sig;
+    const char msg[] = "XHCI-PROBE: ROOT-HOT-UNPLUG-FAIL timeout\n";
+    ssize_t n = write(1, msg, sizeof(msg) - 1);
+    (void)n;
+    _exit(124);
+}
+
+static int test_root_hot_unplug_read(const char *raw, int *old_fd_out)
+{
+    const size_t chunk = 64 * 1024;
+    const off_t span = (off_t)16 * 1024 * 1024;
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = root_unplug_alarm;
+    sigaction(SIGALRM, &sa, NULL);
+    *old_fd_out = -1;
+
+    int fd = open(raw, O_RDWR);
+    if (fd < 0) {
+        printf("XHCI-PROBE: ROOT-HOT-UNPLUG-FAIL open %s errno=%d\n", raw, errno);
+        return 1;
+    }
+    uint8_t *buf = (uint8_t *)malloc(chunk);
+    if (!buf) {
+        printf("XHCI-PROBE: ROOT-HOT-UNPLUG-FAIL malloc\n");
+        close(fd);
+        return 1;
+    }
+    ssize_t first = pread(fd, buf, chunk, 0);
+    if (first != (ssize_t)chunk) {
+        printf("XHCI-PROBE: ROOT-HOT-UNPLUG-FAIL initial pread=%zd errno=%d\n", first, errno);
+        free(buf);
+        close(fd);
+        return 1;
+    }
+
+    printf("XHCI-PROBE: ROOT-HOT-UNPLUG-READY dev=%s\n", raw);
+    fflush(stdout);
+
+    alarm(20);
+    unsigned long iters = 0;
+    int err = 0;
+    off_t off = chunk;
+    for (;;) {
+        ssize_t r = pread(fd, buf, chunk, off);
+        if (r < 0) {
+            err = errno;
+            break;
+        }
+        if (r == 0)
+            off = 0;
+        else
+            off = (off + chunk >= span) ? 0 : off + chunk;
+        iters++;
+    }
+    alarm(0);
+    free(buf);
+
+    if (err == 0) {
+        printf("XHCI-PROBE: ROOT-HOT-UNPLUG-FAIL no read error after %lu iterations\n", iters);
+        close(fd);
+        return 1;
+    }
+    printf("XHCI-PROBE: ROOT-HOT-UNPLUG-PASS iters=%lu errno=%d\n", iters, err);
+    fflush(stdout);
+    *old_fd_out = fd;
+    return 0;
+}
+
 static int test_hot_unplug_read(const char *dev, int *old_fd_out)
 {
     const size_t chunk = 64 * 1024;
@@ -279,9 +350,15 @@ int main(int argc, char **argv)
     int fail = 0;
     uint64_t second_size = 0;
     const char *second_sha = NULL;
+    uint64_t root_size = 0;
+    const char *root_sha = NULL;
     if (argc >= 3) {
         second_size = strtoull(argv[1], NULL, 0);
         second_sha = argv[2];
+    }
+    if (argc >= 5) {
+        root_size = strtoull(argv[3], NULL, 0);
+        root_sha = argv[4];
     }
 
     int n_xhci = count_matching_class("EdenXHCIPort");
@@ -539,6 +616,118 @@ int main(int argc, char **argv)
                     }
                 }
                 free(buf);
+            }
+        }
+    }
+
+    /* Root-port hot-unplug and replug phase (in addition to the hub phase). */
+    if (root_size != 0 && root_sha) {
+        printf("XHCI-PROBE: ROOT-PHASE\n");
+        printf("XHCI-PROBE: ROOT-DISK-WAIT\n");
+        fflush(stdout);
+        char root_raw[32];
+        if (wait_disk_appear(root_size, root_raw, sizeof(root_raw), 20000) != 0) {
+            printf("XHCI-PROBE: ROOT-FAIL root disk never appeared\n");
+            fail++;
+        } else {
+            uint64_t sz = 0;
+            char sha[65];
+            if (disk_size(root_raw, &sz) != 0 || sz != root_size) {
+                printf("XHCI-PROBE: ROOT-FAIL size=%llu want=%llu\n",
+                       (unsigned long long)sz, (unsigned long long)root_size);
+                fail++;
+            } else if (hash_raw_disk(root_raw, root_size, sha) != 0 ||
+                       strcmp(sha, root_sha) != 0) {
+                printf("XHCI-PROBE: ROOT-FAIL sha=%s want=%s\n", sha, root_sha);
+                fail++;
+            } else {
+                printf("XHCI-PROBE: ROOT-DISK-PASS size=%llu\n",
+                       (unsigned long long)sz);
+                int root_fd = -1;
+                fail += test_root_hot_unplug_read(root_raw, &root_fd);
+                if (wait_path_gone(root_raw, 10000) != 0) {
+                    printf("XHCI-PROBE: ROOT-FAIL old root node still present %s\n", root_raw);
+                    fail++;
+                } else {
+                    printf("XHCI-PROBE: ROOT-HOT-UNPLUG-NODE-GONE dev=%s\n", root_raw);
+                }
+                if (root_fd < 0) {
+                    printf("XHCI-PROBE: ROOT-FAIL old raw fd missing\n");
+                    fail++;
+                } else {
+                    uint8_t junk[512];
+                    memset(junk, 0xA5, sizeof(junk));
+                    lseek(root_fd, 0, SEEK_SET);
+                    ssize_t wr = write(root_fd, junk, sizeof(junk));
+                    int werr = errno;
+                    if (wr >= 0) {
+                        printf("XHCI-PROBE: ROOT-FAIL old-fd write ret=%zd errno=%d\n", wr, werr);
+                        fail++;
+                    } else {
+                        printf("XHCI-PROBE: ROOT-OLD-FD-WRITE-PASS ret=%zd errno=%d\n", wr, werr);
+                    }
+                    close(root_fd);
+                }
+                fflush(stdout);
+
+                printf("XHCI-PROBE: ROOT-SECOND-WAIT\n");
+                fflush(stdout);
+                char root_now[32];
+                if (wait_disk_appear(root_size, root_now, sizeof(root_now), 20000) != 0) {
+                    printf("XHCI-PROBE: ROOT-FAIL replacement root disk never appeared\n");
+                    fail++;
+                } else {
+                    uint64_t rsz = 0;
+                    char rsha[65];
+                    if (disk_size(root_now, &rsz) != 0 || rsz != root_size ||
+                        hash_raw_disk(root_now, root_size, rsha) != 0 ||
+                        strcmp(rsha, root_sha) != 0) {
+                        printf("XHCI-PROBE: ROOT-FAIL replacement root disk mismatch\n");
+                        fail++;
+                    } else {
+                        printf("XHCI-PROBE: ROOT-SECOND-PASS size=%llu sha=%s\n",
+                               (unsigned long long)rsz, rsha);
+                    }
+                    fflush(stdout);
+
+                    int root_cycles_ok = 0;
+                    for (int cycle = 1; cycle <= 20; cycle++) {
+                        printf("XHCI-PROBE: ROOT-REPLUG-READY cycle=%d\n", cycle);
+                        fflush(stdout);
+                        if (wait_disk_gone(root_size, 15000) != 0) {
+                            printf("XHCI-PROBE: ROOT-FAIL cycle=%d disk never removed\n", cycle);
+                            fail++;
+                            break;
+                        }
+                        printf("XHCI-PROBE: ROOT-REPLUG-REMOVED cycle=%d\n", cycle);
+                        fflush(stdout);
+                        char r2[32];
+                        if (wait_disk_appear(root_size, r2, sizeof(r2), 20000) != 0) {
+                            printf("XHCI-PROBE: ROOT-FAIL cycle=%d disk never reappeared\n",
+                                   cycle);
+                            fail++;
+                            break;
+                        }
+                        uint64_t rsz2 = 0;
+                        char rsha2[65];
+                        int ok = (disk_size(r2, &rsz2) == 0 && rsz2 == root_size &&
+                                  hash_raw_disk(r2, root_size, rsha2) == 0 &&
+                                  strcmp(rsha2, root_sha) == 0 &&
+                                  verify_pattern(r2, root_size, 0) == 0);
+                        if (!ok) {
+                            printf("XHCI-PROBE: ROOT-FAIL cycle=%d verify size=%llu\n", cycle,
+                                   (unsigned long long)rsz2);
+                            fail++;
+                            break;
+                        }
+                        printf("XHCI-PROBE: ROOT-REPLUG-PASS cycle=%d raw=%s\n", cycle, r2);
+                        fflush(stdout);
+                        root_cycles_ok = cycle;
+                    }
+                    if (root_cycles_ok == 20)
+                        printf("XHCI-PROBE: ROOT-REPLUG-ALL-PASS cycles=20\n");
+                    fflush(stdout);
+                }
             }
         }
     }

@@ -97,6 +97,7 @@ class XHCISim {
         HUB_DEV_BULK = 3,
         HUB_DEV_BT = 4,
         HUB_DEV_HID = 5,
+        HUB_DEV_HUB_SS = 6,
     };
 
     explicit XHCISim(uint16_t btIntrMaxPkt = 16, bool enableHidPort1 = true,
@@ -107,9 +108,19 @@ class XHCISim {
     /* Hub topology on root port 3 (route 0).  hubAttach* are called before
      * start() to describe devices wired behind the hub (including a nested
      * hub); hubSetConnected toggles a device on a hub port at runtime. */
-    void hubAttachMsc(uint32_t hubRoute, uint8_t port1based);
-    void hubAttachHub(uint32_t hubRoute, uint8_t port1based, uint8_t numPorts);
+    void hubAttachMsc(uint32_t hubRoute, uint8_t port1based, uint32_t blocks = 4096);
+    void hubAttachHub(uint32_t hubRoute, uint8_t port1based, uint8_t numPorts,
+                      bool superSpeed = false);
+    void hubReplaceMsc(uint32_t hubRoute, uint8_t port1based, uint32_t blocks);
+    void setRootHubSuperSpeed(bool superSpeed);
     void hubSetConnected(uint32_t hubRoute, uint8_t port1based, bool connected);
+    void hubSetPortChanges(uint32_t hubRoute, uint8_t port1based, uint16_t changeBits);
+    void hubSetHubChanges(uint32_t hubRoute, uint8_t changeBits);
+
+    /* Fail the first `attempts` enumeration GET_DESCRIPTOR(device, 8) control
+     * requests for `route` with a STALL.  attempts <= 0 clears the fault. */
+    void setFailEnumeration(uint32_t route, int attempts);
+    uint32_t failedEnumerationAttempts() const;
 
     void attachToPCI(IOPCIDevice *pci);
     void start();
@@ -166,6 +177,13 @@ class XHCISim {
     uint32_t slotIdForPort(uint8_t port0based) const;
     uint32_t slotIdForPortRoute(uint8_t port0based, uint32_t route) const;
     uint32_t hubPortStatusRequestCount() const;
+    uint16_t hubPortChangeBits(uint32_t hubRoute, uint8_t port1based) const;
+    uint8_t hubHubChangeBits(uint32_t hubRoute) const;
+    uint32_t hubClearPortFeatureCount(uint32_t hubRoute, uint8_t port1based,
+                                      uint16_t feature) const;
+    uint32_t hubClearHubFeatureCount(uint32_t hubRoute, uint16_t feature) const;
+    uint32_t hubGetHubStatusCount(uint32_t hubRoute) const;
+    uint32_t hubStatusEventCount(uint32_t hubRoute) const;
     uint32_t endpointState(uint32_t slotId,
                            uint32_t dci) const; /* 0=disabled,1=running,2=halted,3=stopped */
     uint32_t lastTrbLength(uint32_t slotId, uint32_t dci) const;
@@ -251,12 +269,19 @@ class XHCISim {
         bool connected = false;
         bool enabled = false;
         bool powered = false;
-        uint16_t changeBits = 0; /* high word: bit0 C_CONNECTION, bit1 C_ENABLE, bit4 C_RESET */
+        uint16_t changeBits = 0; /* high word: C_CONNECTION, C_ENABLE, C_RESET, SS bits */
         uint8_t deviceKind = HUB_DEV_NONE;
+        uint32_t blocks = 4096;
+        uint32_t clearFeatureCounts[32] = {};
     };
 
     struct SimHubInfo {
         uint8_t numPorts = 0;
+        bool superSpeed = false;
+        uint8_t hubChangeBits = 0; /* bit0 local power change, bit1 overcurrent change */
+        uint32_t hubClearFeatureCounts[32] = {};
+        uint32_t hubGetStatusCount = 0;
+        uint32_t statusEvents = 0;
         SimHubPort ports[33]; /* 1-based */
     };
 
@@ -270,6 +295,9 @@ class XHCISim {
     std::unordered_map<uint32_t, SimHubInfo> fHubs; /* keyed by hub route string */
     std::atomic<uint32_t> fHubPortStatusRequests{0};
     std::atomic<bool> fDropDisableSlot{false};
+    uint32_t fFailEnumRoute = 0xFFFFFFFFU;
+    int fFailEnumRemaining = 0;
+    std::atomic<uint32_t> fFailEnumTriggered{0};
     bool fHoldResetEp = false;
     bool fResetEpHeld = false;
     bool fReleaseHeldResetEp = false;
@@ -335,6 +363,7 @@ class XHCISim {
     bool handleNormalTD(uint32_t slotId, uint32_t dci, SimEndpoint &ep,
                         bool forceCompleteOnStop = false);
     uint8_t deviceKindForSlotLocked(uint32_t slotId) const;
+    uint32_t mscBlocksForRouteLocked(uint32_t route) const;
     static uint32_t hubChildRoute(uint32_t hubRoute, uint8_t port1based);
     uint32_t hubChangeBitmapLocked(uint32_t hubRoute) const;
     bool handleHubClassRequestLocked(uint32_t slotId, const USBSetupPacket &setup,

@@ -49,8 +49,8 @@ if [ $# -gt 0 ]; then
 fi
 
 TOTAL_FAIL=0
-TOTAL_CASES=22
-for t in f1 f2 f3 f4 f5 f6 r1 r2 r3 r4 r5 r6 r7 r8 r9 r10 r11 r12 r13 r14 r15 r16; do
+TOTAL_CASES=27
+for t in f1 f2 f3 f4 f5 f6 r1 r2 r3 r4 r5 r6 r7 r8 r9 r10 r11 r12 r13 r14 r15 r16 r17 r18 r19 r20 r21; do
     echo ""
     echo "--------------------------------------------------------------------"
     echo "Running case: $t"

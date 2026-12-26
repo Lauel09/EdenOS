@@ -44,7 +44,7 @@ OSDefineMetaClassAndStructors(EdenXHCIPort, IOService);
 #define kAssignedAddrKey "assigned-addresses"
 #define kMaxSlotIds 64
 #define kMaxPortAttempts 6
-#define kEmptyHubRetryPolls 20
+#define kTeardownRetryPolls 4
 #define kRingTRBs   256   /* TRBs per ring segment, last one reserved for LINK */
 
 #define XHCI_DMA_LOG(name, mem) \
@@ -490,10 +490,11 @@ bool EdenXHCIPort::start(IOService *provider)
     bzero(fPortOccupied, sizeof(fPortOccupied));
     bzero(fPortFailures, sizeof(fPortFailures));
     bzero(fPortRetryWait, sizeof(fPortRetryWait));
-    bzero(fPortEmptyHub, sizeof(fPortEmptyHub));
     bzero(fXferActive, sizeof(fXferActive));
     bzero(fAbortRequested, sizeof(fAbortRequested));
     bzero(fSlotGoingAway, sizeof(fSlotGoingAway));
+    bzero(fSlotTeardownPending, sizeof(fSlotTeardownPending));
+    bzero(fSlotTeardownRetryWait, sizeof(fSlotTeardownRetryWait));
     bzero(fSlotToken, sizeof(fSlotToken));
     fSlotTokenCounter = 0;
 
@@ -1481,6 +1482,8 @@ void EdenXHCIPort::hotplugThread(void *arg, wait_result_t)
 void EdenXHCIPort::hotplugLoop()
 {
     while (fHotplugRunning) {
+        retryPendingTeardowns();
+
         for (UInt32 p = 0; p < fMaxPorts && p < 64; p++) {
             UInt32 portsc = portRead32(p, XHCI_PORTSC);
             bool connected = (portsc & XHCI_PORTSC_CCS) != 0;
@@ -1491,16 +1494,16 @@ void EdenXHCIPort::hotplugLoop()
                 fPortOccupied[p] = false;   /* allow a future replug on this port */
                 fPortFailures[p] = 0;
                 fPortRetryWait[p] = 0;
-                fPortEmptyHub[p] = false;
                 continue;
             }
             if (fPortOccupied[p]) continue;
+            if (rootPortHasPendingTeardown(p)) continue;
             if (fPortRetryWait[p]) {
                 fPortRetryWait[p]--;
                 continue;
             }
 
-            if (!fPortFailures[p] && !fPortEmptyHub[p])
+            if (!fPortFailures[p])
                 XHCI_Log("hotplug: Port %u connected, portsc=%08x speed=%u",
                         p, portsc, XHCI_PORTSC_SPEED(portsc));
             attemptPort(p);
@@ -1522,14 +1525,67 @@ void EdenXHCIPort::hotplugLoop()
     }
 }
 
+bool EdenXHCIPort::rootPortHasPendingTeardown(UInt32 port0based)
+{
+    for (UInt32 s = 1; s < 64; s++) {
+        if (fSlotTeardownPending[s] && fSlotRootPort[s] == (UInt8)port0based)
+            return true;
+    }
+    return false;
+}
+
+bool EdenXHCIPort::routeIsUnderHubPort(UInt32 slotRoute, UInt32 hubRoute, UInt8 port1based)
+{
+    int nib = 0;
+    while (nib < 5 && ((hubRoute >> (nib * 4)) & 0xF) != 0)
+        nib++;
+    if (nib >= 5)
+        return false;
+    UInt32 shift = (UInt32)(nib + 1) * 4U;
+    UInt32 mask = (shift >= 20U) ? 0xFFFFFU : ((1U << shift) - 1U);
+    UInt32 childPrefix = hubRoute | ((UInt32)(port1based & 0xF) << (nib * 4));
+    return (slotRoute & mask) == (childPrefix & mask);
+}
+
+bool EdenXHCIPort::anyPendingTeardownUnderHubPort(UInt32 rootPort0based,
+                                                  UInt32 hubRouteString,
+                                                  UInt8 port1based)
+{
+    for (UInt32 s = 1; s < 64; s++) {
+        if (!fSlotTeardownPending[s])
+            continue;
+        if (fSlotRootPort[s] != (UInt8)rootPort0based)
+            continue;
+        if (routeIsUnderHubPort(fSlotRouteString[s], hubRouteString, port1based))
+            return true;
+    }
+    return false;
+}
+
+bool EdenXHCIPort::retryPendingTeardowns()
+{
+    bool any = false;
+    for (UInt32 slot = 1; slot < 64 && fHotplugRunning; slot++) {
+        if (!fSlotTeardownPending[slot])
+            continue;
+        if (fSlotTeardownRetryWait[slot]) {
+            fSlotTeardownRetryWait[slot]--;
+            continue;
+        }
+        any = true;
+        if (tearDownSlot(slot)) {
+            XHCI_Log("hotplug: pending teardown slot=%u complete", slot);
+        }
+    }
+    return any;
+}
+
 bool EdenXHCIPort::attemptPort(UInt32 port0based)
 {
     UInt32 p = port0based;
     UInt8 failures = fPortFailures[p];
-    bool wasEmptyHub = fPortEmptyHub[p];
-    if (failures || wasEmptyHub)
+    if (failures)
         gXHCIQuietThread = current_thread();
-    fPortEmptyHub[p] = false;
     fPortOccupied[p] = true;
     bool ok = resetAndEnumeratePort(p);
     gXHCIQuietThread = THREAD_NULL;
@@ -1537,21 +1593,14 @@ bool EdenXHCIPort::attemptPort(UInt32 port0based)
     if (ok) {
         if (failures)
             XHCI_Log("Port %u: enumerated after %u failed attempts", p, failures);
-        else if (wasEmptyHub)
-            XHCI_Log("Port %u: hub device enumerated", p);
         fPortFailures[p] = 0;
         return true;
-    }
-    if (fPortEmptyHub[p]) {
-        fPortFailures[p] = 0;
-        fPortRetryWait[p] = kEmptyHubRetryPolls;
-        fPortOccupied[p] = false;
-        return false;
     }
     fPortFailures[p] = failures + 1;
     if (fPortFailures[p] >= kMaxPortAttempts) {
         XHCI_Log("Port %u: giving up after %u attempts, replug the device to retry",
                 p, fPortFailures[p]);
+        fPortOccupied[p] = false;
         return false;
     }
     fPortRetryWait[p] = (UInt8)((1U << failures) - 1);
@@ -1618,6 +1667,12 @@ bool EdenXHCIPort::serviceHubOnce(UInt32 hubSlotId, UInt32 waitMs)
     if (!h.valid || !h.statusBuf || h.intrEp == 0)
         return false;
 
+    /* Advance bounded enumeration retries whose backing teardown (if any) has
+     * finished; no GET_PORT_STATUS is issued for an idle port. */
+    serviceHubRetries(hubSlotId);
+    if (!fHubs[hubSlotId].valid || !h.statusBuf)
+        return false;
+
     UInt32 statusLen = h.intrMaxPkt ? h.intrMaxPkt : 8;
     UInt32 done = 0;
     IOReturn r = interruptTransfer(hubSlotId, h.intrEp, h.statusBuf, statusLen, waitMs, &done);
@@ -1644,14 +1699,127 @@ bool EdenXHCIPort::serviceHubOnce(UInt32 hubSlotId, UInt32 waitMs)
     bool progress = false;
     UInt8 numPorts = h.numPorts;
     bool superSpeed = h.superSpeed;
+    if (bitmap & 1ULL) {
+        if (handleHubLocalStatusChange(hubSlotId))
+            progress = true;
+    }
     for (UInt8 port = 1; port <= numPorts; port++) {
         if (!(bitmap & (1ULL << port)))
             continue;
         if (handleHubPortChange(hubSlotId, port, superSpeed))
             progress = true;
     }
-    if (bitmap & 1ULL)
-        XHCI_Log("hub slot=%u: hub-local status change reported", hubSlotId);
+    return progress;
+}
+
+bool EdenXHCIPort::handleHubLocalStatusChange(UInt32 hubSlotId)
+{
+    if (hubSlotId == 0 || hubSlotId >= 64 || !fHubs[hubSlotId].valid)
+        return false;
+    UInt32 status = 0;
+    if (!hubGetHubStatus(hubSlotId, &status))
+        return false;
+    UInt32 change = (status >> 16) & 0xFFFFU;
+    if (change & (1U << USB_HUB_FEAT_C_HUB_LOCAL_POWER))
+        hubClearHubFeature(hubSlotId, USB_HUB_FEAT_C_HUB_LOCAL_POWER);
+    if (change & (1U << USB_HUB_FEAT_C_HUB_OVER_CURRENT))
+        hubClearHubFeature(hubSlotId, USB_HUB_FEAT_C_HUB_OVER_CURRENT);
+    XHCI_Log("hub slot=%u: hub-local status=%08x change=%04x cleared",
+             hubSlotId, status, (unsigned)change);
+    return true;
+}
+
+void EdenXHCIPort::scheduleHubPortRetry(UInt32 hubSlotId, UInt8 port1based)
+{
+    if (hubSlotId == 0 || hubSlotId >= 64 || !fHubs[hubSlotId].valid)
+        return;
+    HubController &h = fHubs[hubSlotId];
+    if (port1based < 1 || port1based > h.numPorts)
+        return;
+    HubPortState &ps = h.ports[port1based];
+    if (ps.failures < 255)
+        ps.failures++;
+    if (ps.failures >= kMaxPortAttempts) {
+        XHCI_Log("Hub slot=%u port=%u: giving up after %u attempts, replug the device to retry",
+                 hubSlotId, port1based, ps.failures);
+        ps.retryPending = false;
+        ps.retryWait = 0;
+    } else {
+        ps.retryPending = true;
+        ps.retryWait = (UInt8)((1U << (ps.failures - 1)) - 1);
+    }
+}
+
+void EdenXHCIPort::clearHubPortRetry(UInt32 hubSlotId, UInt8 port1based)
+{
+    if (hubSlotId == 0 || hubSlotId >= 64)
+        return;
+    HubController &h = fHubs[hubSlotId];
+    if (port1based < 1 || port1based > 32)
+        return;
+    h.ports[port1based].failures = 0;
+    h.ports[port1based].retryWait = 0;
+    h.ports[port1based].retryPending = false;
+}
+
+bool EdenXHCIPort::serviceHubRetries(UInt32 hubSlotId)
+{
+    if (hubSlotId == 0 || hubSlotId >= 64 || !fHubs[hubSlotId].valid)
+        return false;
+    HubController &h = fHubs[hubSlotId];
+    bool progress = false;
+    for (UInt8 port = 1; port <= h.numPorts; port++) {
+        HubPortState &ps = h.ports[port];
+        if (!ps.retryPending)
+            continue;
+        if (ps.retryWait > 0) {
+            ps.retryWait--;
+            continue;
+        }
+        UInt32 rootPort = h.rootPort;
+        UInt32 route = h.routeString;
+        bool superSpeed = h.superSpeed;
+        UInt8 depth = h.depth;
+        if (anyPendingTeardownUnderHubPort(rootPort, route, port))
+            continue;
+
+        UInt32 status = 0;
+        if (!hubGetPortStatus(hubSlotId, port, &status))
+            continue;
+        if (!(status & USB_PORTSTATUS_CONNECTION)) {
+            clearHubPortChanges(hubSlotId, port, superSpeed, status);
+            clearHubPortRetry(hubSlotId, port);
+            progress = true;
+            continue;
+        }
+        bool hasChild = false;
+        for (UInt32 s = 1; s < 64; s++) {
+            if (fSlotParentHub[s] == (UInt8)hubSlotId && fSlotParentPort[s] == port) {
+                hasChild = true;
+                break;
+            }
+        }
+        if (hasChild) {
+            clearHubPortChanges(hubSlotId, port, superSpeed, status);
+            clearHubPortRetry(hubSlotId, port);
+            progress = true;
+            continue;
+        }
+        UInt8 failedBefore = ps.failures;
+        XHCI_Log("Hub slot=%u port=%u: retrying enumeration (%u failed attempt(s))",
+                 hubSlotId, port, failedBefore);
+        bool ok = enumerateHubPort(hubSlotId, rootPort, route, port, superSpeed, depth);
+        if (ok) {
+            if (failedBefore)
+                XHCI_Log("Hub slot=%u port=%u: enumerated after %u failed attempts",
+                         hubSlotId, port, failedBefore);
+            clearHubPortRetry(hubSlotId, port);
+            progress = true;
+        } else {
+            scheduleHubPortRetry(hubSlotId, port);
+            clearHubPortChanges(hubSlotId, port, superSpeed, status);
+        }
+    }
     return progress;
 }
 
@@ -1667,6 +1835,7 @@ bool EdenXHCIPort::handleHubPortChange(UInt32 hubSlotId, UInt8 port1based, bool 
     if (!hubGetPortStatus(hubSlotId, port1based, &status))
         return false;
     bool connected = (status & USB_PORTSTATUS_CONNECTION) != 0;
+    bool connChange = (status & USB_PORTCHANGE_C_CONNECTION) != 0;
 
     bool hasDirectChild = false;
     for (UInt32 s = 1; s < 64; s++) {
@@ -1677,21 +1846,67 @@ bool EdenXHCIPort::handleHubPortChange(UInt32 hubSlotId, UInt8 port1based, bool 
     }
 
     if (connected) {
+        if (hasDirectChild && !connChange) {
+            /* Already enumerated and no replacement was signalled; just
+             * acknowledge the port change. */
+            clearHubPortChanges(hubSlotId, port1based, superSpeed, status);
+            return true;
+        }
+        if (connChange) {
+            /* C_PORT_CONNECTION while connected means the old device is gone
+             * (fast replug between status reads): tear down everything under
+             * this port before enumerating whatever is attached now. */
+            UInt32 targets[64];
+            int nTargets = 0;
+            for (UInt32 s = 1; s < 64; s++) {
+                if (slotIsUnderHubPort(s, hubSlotId, port1based))
+                    targets[nTargets++] = s;
+            }
+            for (int i = 0; i < nTargets; i++) {
+                UInt32 s = targets[i];
+                if (tearDownSlot(s))
+                    XHCI_Log("hotplug: Hub slot=%u port=%u removed slot=%u", hubSlotId,
+                             port1based, s);
+                else
+                    XHCI_Log("hotplug: Hub slot=%u port=%u slot=%u teardown incomplete, deferring retry",
+                             hubSlotId, port1based, s);
+            }
+            hasDirectChild = false;
+            for (UInt32 s = 1; s < 64; s++) {
+                if (fSlotParentHub[s] == (UInt8)hubSlotId && fSlotParentPort[s] == port1based) {
+                    hasDirectChild = true;
+                    break;
+                }
+            }
+        }
         if (hasDirectChild) {
-            /* Already enumerated; just acknowledge the port change. */
+            clearHubPortChanges(hubSlotId, port1based, superSpeed, status);
+            return true;
+        }
+        if (anyPendingTeardownUnderHubPort(rootPort, route, port1based)) {
+            /* Do not hand a new device the route while the previous occupant is
+             * still only marked going-away; retry enumeration once it drains. */
+            HubPortState &ps = fHubs[hubSlotId].ports[port1based];
+            ps.retryPending = true;
+            ps.retryWait = 0;
             clearHubPortChanges(hubSlotId, port1based, superSpeed, status);
             return true;
         }
         XHCI_Log("hotplug: Hub slot=%u port=%u connected, status=%08x",
                  hubSlotId, port1based, status);
         bool ok = enumerateHubPort(hubSlotId, rootPort, route, port1based, superSpeed, depth);
-        if (!ok)
+        if (ok) {
+            clearHubPortRetry(hubSlotId, port1based);
+        } else {
+            scheduleHubPortRetry(hubSlotId, port1based);
             clearHubPortChanges(hubSlotId, port1based, superSpeed, status);
+        }
         return true;
     }
 
     XHCI_Log("hotplug: Hub slot=%u port=%u disconnected, status=%08x",
              hubSlotId, port1based, status);
+    clearHubPortRetry(hubSlotId, port1based);
     UInt32 targets[64];
     int nTargets = 0;
     for (UInt32 s = 1; s < 64; s++) {
@@ -1703,7 +1918,7 @@ bool EdenXHCIPort::handleHubPortChange(UInt32 hubSlotId, UInt8 port1based, bool 
         if (tearDownSlot(s))
             XHCI_Log("hotplug: Hub slot=%u port=%u removed slot=%u", hubSlotId, port1based, s);
         else
-            XHCI_Log("hotplug: Hub slot=%u port=%u slot=%u teardown incomplete, deferring to reset",
+            XHCI_Log("hotplug: Hub slot=%u port=%u slot=%u teardown incomplete, deferring retry",
                      hubSlotId, port1based, s);
     }
     clearHubPortChanges(hubSlotId, port1based, superSpeed, status);
@@ -1774,8 +1989,18 @@ bool EdenXHCIPort::tearDownSlot(UInt32 slot)
     /* 3. Wait until no transfer is active. */
     if (allQuiesced && anyTransfersActive(slot))
         allQuiesced = false;
-    if (!allQuiesced)
+    if (!allQuiesced) {
+        /* Detach the live parent link now so the port is not blocked by a
+         * half-torn-down slot, but keep root port/route recorded and retry
+         * the teardown from the hotplug loop once the transfer drains. */
+        fSlotParentHub[slot] = 0;
+        fSlotParentPort[slot] = 0;
+        clearHub(slot);
+        fSlotTeardownPending[slot] = true;
+        fSlotTeardownRetryWait[slot] = kTeardownRetryPolls;
+        XHCI_Log("hotplug: slot=%u teardown incomplete, parent detached, will retry", slot);
         return false;
+    }
 
     bool disabled = disableSlot(slot);
     freeSlotResources(slot, disabled);
@@ -2056,6 +2281,8 @@ void EdenXHCIPort::freeSlotResources(UInt32 slotId, bool slotDisabled)
     if (fEventWaitLock) {
         IOLockLock(fEventWaitLock);
         fSlotToken[slotId] = 0;
+        fSlotTeardownPending[slotId] = false;
+        fSlotTeardownRetryWait[slotId] = 0;
         IOLockUnlock(fEventWaitLock);
     }
 
@@ -2171,6 +2398,8 @@ bool EdenXHCIPort::addressDevice(UInt32 slotId, UInt32 port0based, UInt32 routeS
     if (fEventWaitLock) {
         IOLockLock(fEventWaitLock);
         fSlotGoingAway[slotId] = false;
+        fSlotTeardownPending[slotId] = false;
+        fSlotTeardownRetryWait[slotId] = 0;
         fSlotTokenCounter++;
         if (fSlotTokenCounter == 0) fSlotTokenCounter = 1;
         fSlotToken[slotId] = fSlotTokenCounter;
@@ -3734,6 +3963,23 @@ bool EdenXHCIPort::hubGetPortStatus(UInt32 slotId, UInt8 port1based, UInt32 *out
     return true;
 }
 
+bool EdenXHCIPort::hubGetHubStatus(UInt32 slotId, UInt32 *outStatus)
+{
+    USBSetupPacket setup = { USB_HUB_REQTYPE_GET_HUB_STATUS, 0 /* GET_STATUS */,
+        0, 0, 4 };
+    UInt32 status = 0;
+    if (!controlTransfer(slotId, setup, &status, 4, true)) return false;
+    if (outStatus) *outStatus = status;
+    return true;
+}
+
+bool EdenXHCIPort::hubClearHubFeature(UInt32 slotId, UInt16 feature)
+{
+    USBSetupPacket setup = { USB_HUB_REQTYPE_CLEAR_HUB_FEAT, 1 /* CLEAR_FEATURE */,
+        feature, 0, 0 };
+    return controlTransfer(slotId, setup, NULL, 0, false);
+}
+
 bool EdenXHCIPort::enumerateHubPort(UInt32 hubSlotId, UInt32 rootPort0based, UInt32 hubRouteString,
                                      UInt8 port1based, bool superSpeedHub, int depth)
 {
@@ -3894,9 +4140,8 @@ bool EdenXHCIPort::enumerateSlotDevice(UInt32 slotId, UInt32 rootPort0based, UIn
      * before it will forward traffic to the hub's downstream ports at all -
      * without it, Address Device for any device behind the hub fails with
      * cc=4 (USB Transaction Error) even though the hub's own control
-     * transfers all work fine. We never use it for actual interrupt
-     * transfers (still polling GetPortStatus directly), just configuring it
-     * is what real hubs expect. */
+     * transfers all work fine. This is the same endpoint used for the USB
+     * status-change bitmap. */
     UInt8 hubIntrEp = 0;
     UInt16 hubIntrMaxPkt = 0;
     UInt8 hubIntrInterval = 0;
@@ -3963,19 +4208,18 @@ bool EdenXHCIPort::enumerateSlotDevice(UInt32 slotId, UInt32 rootPort0based, UIn
             hubSetPortFeature(slotId, p, USB_HUB_FEAT_PORT_POWER);
         IOSleep(powerGoodMs);
 
-        bool anyUseful = false;
-        bool anyConnected = false;
         for (UInt8 p = 1; p <= numPorts; p++) {
             UInt32 portStatus = 0;
-            if (!hubGetPortStatus(slotId, p, &portStatus) || (portStatus & USB_PORTSTATUS_CONNECTION))
-                anyConnected = true;
-            if (enumerateHubPort(slotId, rootPort0based, routeString, p, superSpeedHub, depth)) {
-                anyUseful = true;
-            }
+            bool statusOk = hubGetPortStatus(slotId, p, &portStatus);
+            bool ok = enumerateHubPort(slotId, rootPort0based, routeString, p, superSpeedHub,
+                                       depth);
+            if (!ok && statusOk && (portStatus & USB_PORTSTATUS_CONNECTION))
+                scheduleHubPortRetry(slotId, p);
         }
-        if (depth == 0 && !anyConnected)
-            fPortEmptyHub[rootPort0based] = true;
-        return anyUseful;
+        /* A working hub is valuable even when empty or when its only child
+         * failed to enumerate: keep its slot and status-change endpoint
+         * registered so later connections and bounded retries are observed. */
+        return true;
     }
 
     /* Not a hub: walk descriptors for a Mass Storage / SCSI / Bulk-Only

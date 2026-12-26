@@ -22,6 +22,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
@@ -2104,6 +2105,38 @@ struct Usb1XhciTestAccess {
         return active;
     }
 
+    static void setXferActiveForTest(EdenXHCIPort *port, uint32_t slot, uint32_t dci, bool active) {
+        if (!port->fEventWaitLock || slot == 0 || slot >= 64 || dci == 0 || dci >= 32)
+            return;
+        IOLockLock(port->fEventWaitLock);
+        port->fXferActive[slot][dci] = active;
+        if (!active)
+            port->fAbortRequested[slot][dci] = false;
+        IOLockWakeup(port->fEventWaitLock, &port->fEventWaitChannel, false);
+        IOLockUnlock(port->fEventWaitLock);
+    }
+
+    static bool teardownPending(EdenXHCIPort *port, uint32_t slot) {
+        if (!port->fEventWaitLock || slot == 0 || slot >= 64)
+            return false;
+        IOLockLock(port->fEventWaitLock);
+        bool pending = port->fSlotTeardownPending[slot];
+        IOLockUnlock(port->fEventWaitLock);
+        return pending;
+    }
+
+    static uint8_t slotParentHub(EdenXHCIPort *port, uint32_t slot) {
+        if (slot == 0 || slot >= 64)
+            return 0xFF;
+        return port->fSlotParentHub[slot];
+    }
+
+    static uint8_t slotParentPort(EdenXHCIPort *port, uint32_t slot) {
+        if (slot == 0 || slot >= 64)
+            return 0xFF;
+        return port->fSlotParentPort[slot];
+    }
+
     /* EP0 ring producer index, used to assert that a second EP0 user waits
      * instead of queuing its own TRBs onto the ring while another holds it. */
     static uint32_t ep0Enqueue(EdenXHCIPort *port, uint32_t slot) {
@@ -2932,6 +2965,27 @@ static bool diskRead512(EdenXHCIMassStorageDisk *disk) {
     return ok;
 }
 
+static uint64_t diskCapacityBlocks(EdenXHCIMassStorageDisk *disk) {
+    if (!disk)
+        return 0;
+    UInt64 blockSize = 0, maxBlock = 0;
+    if (disk->reportBlockSize(&blockSize) != kIOReturnSuccess || blockSize == 0)
+        return 0;
+    if (disk->reportMaxValidBlock(&maxBlock) != kIOReturnSuccess)
+        return 0;
+    return maxBlock + 1;
+}
+
+static bool waitForFlag(int timeoutMs, std::function<bool()> pred) {
+    int64_t deadline = nowMs() + timeoutMs;
+    while (nowMs() < deadline) {
+        if (pred())
+            return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return pred();
+}
+
 /* ============================================================================
  * R14: Nested hub status-change endpoint detects child disconnect/connect.
  * ============================================================================ */
@@ -3178,6 +3232,412 @@ static __attribute__((noinline)) void test_r16_hub_removed_with_busy_disk() {
     }
 }
 
+/* ============================================================================
+ * R17: Fast replug of a disk behind a hub (x1): C_PORT_CONNECTION while the
+ *      port is still connected must tear down the old child and enumerate the
+ *      new one. Also covers a different disk and a replug during a transfer.
+ * ============================================================================ */
+static __attribute__((noinline)) void test_r17_fast_replug() {
+    printf("=== TEST R17: Fast replug behind hub (same/different disk, busy) ===\n");
+
+    /* R17a: x1 fast replug (disconnect+connect between polls). */
+    {
+        auto rigStorage = std::make_unique<TestRig>(16, false, false, false, true, [](XHCISim &s) {
+            s.hubAttachMsc(0, 1, 4096);
+            s.hubAttachMsc(0, 2, 4096);
+        });
+        TestRig &rig = *rigStorage;
+        CHECK(rig.ok, "R17a rig init failed");
+        if (!rig.ok)
+            return;
+        uint32_t oldSlot = 0;
+        EdenXHCIMassStorageDisk *oldDisk = nullptr;
+        bool have = waitDiskForRoute(rig, 3, 0x1, &oldSlot, &oldDisk, nullptr, 2000);
+        CHECK(have, "R17a no disk");
+        if (!have)
+            return;
+        oldDisk->retain();
+        CHECK(diskRead512(oldDisk), "R17a initial read failed");
+
+        rig.sim.hubSetConnected(0, 1, false);
+        rig.sim.hubSetConnected(0, 1, true);
+        uint32_t newSlot = 0;
+        EdenXHCIMassStorageDisk *newDisk = nullptr;
+        bool fresh = waitDiskForRoute(rig, 3, 0x1, &newSlot, &newDisk, oldDisk, 6000);
+        CHECK(fresh, "R17a replugged disk never enumerated again");
+        CHECK(!fresh || newDisk != oldDisk, "R17a same disk object returned");
+        CHECK(!fresh || diskRead512(newDisk), "R17a new disk unreadable");
+        CHECK(!diskRead512(oldDisk), "R17a old disk object still readable after replug");
+        CHECK(rig.sim.dmaAfterFreeCount() == 0, "R17a DMA-after-free count=%u",
+              rig.sim.dmaAfterFreeCount());
+        oldDisk->release();
+    }
+
+    /* R17b: fast replug with a different-capacity disk. */
+    {
+        auto rigStorage = std::make_unique<TestRig>(16, false, false, false, true,
+                                                    [](XHCISim &s) { s.hubAttachMsc(0, 1, 4096); });
+        TestRig &rig = *rigStorage;
+        CHECK(rig.ok, "R17b rig init failed");
+        if (!rig.ok)
+            return;
+        uint32_t oldSlot = 0;
+        EdenXHCIMassStorageDisk *oldDisk = nullptr;
+        bool have = waitDiskForRoute(rig, 3, 0x1, &oldSlot, &oldDisk, nullptr, 2000);
+        CHECK(have && diskCapacityBlocks(oldDisk) == 4096,
+              "R17b initial disk missing/capacity=%llu",
+              (unsigned long long)diskCapacityBlocks(oldDisk));
+        if (!have)
+            return;
+        oldDisk->retain();
+
+        rig.sim.hubReplaceMsc(0, 1, 8192);
+        uint32_t newSlot = 0;
+        EdenXHCIMassStorageDisk *newDisk = nullptr;
+        bool fresh = waitDiskForRoute(rig, 3, 0x1, &newSlot, &newDisk, oldDisk, 6000);
+        CHECK(fresh, "R17b different disk never enumerated");
+        CHECK(!fresh || diskCapacityBlocks(newDisk) == 8192, "R17b new capacity=%llu want 8192",
+              (unsigned long long)diskCapacityBlocks(newDisk));
+        CHECK(!fresh || diskRead512(newDisk), "R17b new different disk read failed");
+        CHECK(!diskRead512(oldDisk), "R17b old disk still readable");
+        CHECK(rig.sim.dmaAfterFreeCount() == 0, "R17b DMA-after-free count=%u",
+              rig.sim.dmaAfterFreeCount());
+        oldDisk->release();
+    }
+
+    /* R17c: fast replug while a bulk transfer on the old disk is in flight. */
+    {
+        auto rigStorage = std::make_unique<TestRig>(16, false, false, false, true,
+                                                    [](XHCISim &s) { s.hubAttachMsc(0, 1, 4096); });
+        TestRig &rig = *rigStorage;
+        CHECK(rig.ok, "R17c rig init failed");
+        if (!rig.ok)
+            return;
+        uint32_t oldSlot = 0;
+        EdenXHCIMassStorageDisk *oldDisk = nullptr;
+        bool have = waitDiskForRoute(rig, 3, 0x1, &oldSlot, &oldDisk, nullptr, 2000);
+        CHECK(have, "R17c initial disk missing");
+        if (!have)
+            return;
+        oldDisk->retain();
+
+        XHCISimReply held;
+        held.data = makePattern(512, 0x47);
+        held.holdUntilReleased = true;
+        rig.sim.enqueueReply(oldSlot, 3, held);
+
+        IOBufferMemoryDescriptor *buf = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
+            kernel_task, kIOMemoryPhysicallyContiguous | kIODirectionInOut, 512,
+            0xFFFFFFFFFFFFFFFFULL);
+        std::atomic<IOReturn> status{kIOReturnError};
+        std::atomic<bool> okResult{true};
+        std::thread reader([&]() {
+            UInt32 done = 0;
+            IOReturn st = kIOReturnError;
+            bool ok = Usb1XhciTestAccess::bulkTransferForTest(rig.port, oldSlot, 1, true, buf, 512,
+                                                              5000, &done, &st);
+            okResult.store(ok);
+            status.store(st);
+        });
+        CHECK(rig.sim.waitUntilInFlight(oldSlot, 3, 1500),
+              "R17c old disk transfer never in flight");
+        rig.sim.hubReplaceMsc(0, 1, 8192);
+        reader.join();
+        CHECK(!okResult.load() && status.load() == kIOReturnAborted,
+              "R17c old busy transfer returned ok=%d status=0x%x (want aborted)",
+              (int)okResult.load(), status.load());
+
+        uint32_t newSlot = 0;
+        EdenXHCIMassStorageDisk *newDisk = nullptr;
+        bool fresh = waitDiskForRoute(rig, 3, 0x1, &newSlot, &newDisk, oldDisk, 8000);
+        CHECK(fresh, "R17c replacement disk not enumerated after busy replug");
+        CHECK(!fresh || diskCapacityBlocks(newDisk) == 8192,
+              "R17c replacement capacity=%llu want 8192",
+              (unsigned long long)diskCapacityBlocks(newDisk));
+        CHECK(!fresh || diskRead512(newDisk), "R17c replacement disk read failed");
+        CHECK(!diskRead512(oldDisk), "R17c old disk still readable");
+        CHECK(rig.sim.dmaAfterFreeCount() == 0, "R17c DMA-after-free count=%u",
+              rig.sim.dmaAfterFreeCount());
+        buf->release();
+        oldDisk->release();
+    }
+}
+
+/* ============================================================================
+ * R18: Empty nested hub stays registered (x2), and a hub whose only device
+ *      fails to enumerate stays registered too.
+ * ============================================================================ */
+static __attribute__((noinline)) void test_r18_empty_nested_hub() {
+    printf("=== TEST R18: Empty nested hub + hub whose only device fails ===\n");
+
+    /* R18a: x2 disk plugged into a nested hub that was empty at boot. */
+    {
+        auto rigStorage = std::make_unique<TestRig>(16, false, false, false, true, [](XHCISim &s) {
+            s.hubAttachMsc(0, 2);
+            s.hubAttachHub(0, 1, 4);
+            s.hubAttachMsc(0x1, 3);
+            s.hubSetConnected(0x1, 3, false);
+        });
+        TestRig &rig = *rigStorage;
+        CHECK(rig.ok, "R18a rig init failed");
+        if (!rig.ok)
+            return;
+        uint32_t rootHub = rig.sim.slotIdForPortRoute(3, 0);
+        uint32_t nestedHub = rig.sim.slotIdForPortRoute(3, 0x1);
+        uint32_t b = 0;
+        EdenXHCIMassStorageDisk *db = nullptr;
+        bool haveB = waitDiskForRoute(rig, 3, 0x2, &b, &db, nullptr, 2000);
+        CHECK(rootHub != 0 && nestedHub != 0 && haveB,
+              "R18a topology incomplete (root=%u nested=%u sibling=%d)", rootHub, nestedHub,
+              (int)haveB);
+        if (!rootHub || !nestedHub || !haveB)
+            return;
+
+        rig.sim.hubSetConnected(0x1, 3, true);
+        uint32_t n = 0;
+        EdenXHCIMassStorageDisk *d = nullptr;
+        bool found = waitDiskForRoute(rig, 3, 0x31, &n, &d, nullptr, 8000);
+        CHECK(found, "R18a disk in formerly empty nested hub never found");
+        if (found)
+            CHECK(diskRead512(d), "R18a new nested disk unreadable");
+        CHECK(rig.sim.dmaAfterFreeCount() == 0, "R18a DMA-after-free count=%u",
+              rig.sim.dmaAfterFreeCount());
+    }
+
+    /* R18b: root hub's only device fails its initial enumeration; the hub
+     * must remain registered and its status-change endpoint armed. */
+    {
+        auto rigStorage = std::make_unique<TestRig>(16, false, false, false, true, [](XHCISim &s) {
+            s.setFailEnumeration(0x1, 100);
+            s.hubAttachMsc(0, 1, 4096);
+        });
+        TestRig &rig = *rigStorage;
+        CHECK(rig.ok, "R18b rig init failed");
+        if (!rig.ok)
+            return;
+        uint32_t hubSlot = rig.sim.slotIdForPortRoute(3, 0);
+        CHECK(hubSlot != 0, "R18b hub slot freed when its only device failed to enumerate");
+        CHECK(rig.sim.waitUntilInFlight(hubSlot, 3, 2000),
+              "R18b hub status-change endpoint not armed");
+        waitForFlag(3000, [&]() { return rig.sim.failedEnumerationAttempts() >= 1; });
+        CHECK(rig.sim.failedEnumerationAttempts() >= 1,
+              "R18b fault injection never observed (attempts=%u)",
+              rig.sim.failedEnumerationAttempts());
+        CHECK(rig.sim.slotIdForPortRoute(3, 0x1) == 0,
+              "R18b failed child unexpectedly left an enabled slot");
+
+        rig.sim.setFailEnumeration(0x1, 0);
+        uint32_t slot = 0;
+        EdenXHCIMassStorageDisk *disk = nullptr;
+        bool recovered = waitDiskForRoute(rig, 3, 0x1, &slot, &disk, nullptr, 8000);
+        CHECK(recovered, "R18b hub's only device never retried after fault cleared");
+        if (recovered)
+            CHECK(diskRead512(disk), "R18b recovered disk read failed");
+        CHECK(rig.sim.slotIdForPortRoute(3, 0) == hubSlot, "R18b hub slot changed");
+    }
+}
+
+/* ============================================================================
+ * R19: SuperSpeed hub clears C_PORT_LINK_STATE (25) / C_PORT_CONFIG_ERROR (26)
+ *      / C_PORT_BH_RESET (29) with no repeated status events; bitmap bit 0
+ *      (hub-local status) is read and cleared exactly once.
+ * ============================================================================ */
+static __attribute__((noinline)) void test_r19_ss_hub_changes_and_local_status() {
+    printf("=== TEST R19: SuperSpeed hub change bits + hub-local status once ===\n");
+    TestRig rig(16, false, false, false, true, [](XHCISim &s) {
+        s.setRootHubSuperSpeed(true);
+        s.hubAttachMsc(0, 1, 4096);
+    });
+    CHECK(rig.ok, "R19 rig init failed");
+    if (!rig.ok)
+        return;
+
+    uint32_t hubSlot = rig.sim.slotIdForPortRoute(3, 0);
+    uint32_t diskSlot = 0;
+    EdenXHCIMassStorageDisk *disk = nullptr;
+    bool have = waitDiskForRoute(rig, 3, 0x1, &diskSlot, &disk, nullptr, 3000);
+    CHECK(hubSlot != 0 && have, "R19 SuperSpeed hub/disk not enumerated (hub=%u disk=%u)", hubSlot,
+          diskSlot);
+    if (!hubSlot || !have)
+        return;
+    disk->retain();
+    CHECK(diskRead512(disk), "R19 disk read before change injection failed");
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+
+    /* Inject the SS-only port changes without C_PORT_CONNECTION: the port is
+     * still connected with a live child, so they must only be acknowledged. */
+    rig.sim.hubSetPortChanges(0, 1, (1U << 5) | (1U << 6) | (1U << 7));
+    bool cleared = waitForFlag(4000, [&]() {
+        return rig.sim.hubPortChangeBits(0, 1) == 0 &&
+               rig.sim.hubClearPortFeatureCount(0, 1, USB_HUB_FEAT_C_PORT_LINK_STATE) >= 1 &&
+               rig.sim.hubClearPortFeatureCount(0, 1, USB_HUB_FEAT_C_PORT_CONFIG_ERROR) >= 1 &&
+               rig.sim.hubClearPortFeatureCount(0, 1, USB_HUB_FEAT_C_BH_PORT_RESET) >= 1;
+    });
+    CHECK(cleared, "R19 SS change bits not cleared (bits=%04x link=%u cfg=%u bh=%u)",
+          rig.sim.hubPortChangeBits(0, 1),
+          rig.sim.hubClearPortFeatureCount(0, 1, USB_HUB_FEAT_C_PORT_LINK_STATE),
+          rig.sim.hubClearPortFeatureCount(0, 1, USB_HUB_FEAT_C_PORT_CONFIG_ERROR),
+          rig.sim.hubClearPortFeatureCount(0, 1, USB_HUB_FEAT_C_BH_PORT_RESET));
+    CHECK(rig.sim.hubClearPortFeatureCount(0, 1, 22) == 0 &&
+              rig.sim.hubClearPortFeatureCount(0, 1, 23) == 0,
+          "R19 wrong old feature numbers 22/23 were sent");
+    CHECK(rig.sim.slotIdForPortRoute(3, 0x1) == diskSlot,
+          "R19 SS link-state change tore down live child");
+    CHECK(diskRead512(disk), "R19 disk read after SS change clear failed");
+
+    uint32_t eventsAfterClear = rig.sim.hubStatusEventCount(0);
+    std::this_thread::sleep_for(std::chrono::milliseconds(600));
+    CHECK(rig.sim.hubStatusEventCount(0) == eventsAfterClear,
+          "R19 repeated status events after clearing SS change bits (%u -> %u)", eventsAfterClear,
+          rig.sim.hubStatusEventCount(0));
+
+    /* Bitmap bit 0: hub-local status change. Each of local-power and
+     * over-current change must be read once and cleared once. */
+    for (uint16_t bit = 0; bit <= 1; bit++) {
+        uint32_t getsBefore = rig.sim.hubGetHubStatusCount(0);
+        uint32_t eventsBefore = rig.sim.hubStatusEventCount(0);
+        uint32_t clearsBefore = rig.sim.hubClearHubFeatureCount(0, bit);
+        rig.sim.hubSetHubChanges(0, (uint8_t)(1U << bit));
+        bool done = waitForFlag(4000, [&]() {
+            return rig.sim.hubHubChangeBits(0) == 0 &&
+                   rig.sim.hubGetHubStatusCount(0) > getsBefore &&
+                   rig.sim.hubClearHubFeatureCount(0, bit) > clearsBefore;
+        });
+        CHECK(done, "R19 hub-local change bit %u not cleared (bits=%02x gets=%u clears=%u)", bit,
+              rig.sim.hubHubChangeBits(0), rig.sim.hubGetHubStatusCount(0) - getsBefore,
+              rig.sim.hubClearHubFeatureCount(0, bit) - clearsBefore);
+        CHECK(rig.sim.hubGetHubStatusCount(0) - getsBefore == 1,
+              "R19 hub status read %u times for change bit %u (want 1)",
+              rig.sim.hubGetHubStatusCount(0) - getsBefore, bit);
+        CHECK(rig.sim.hubStatusEventCount(0) - eventsBefore == 1,
+              "R19 hub-local status event reported %u times for bit %u (want 1)",
+              rig.sim.hubStatusEventCount(0) - eventsBefore, bit);
+        uint32_t settleEvents = rig.sim.hubStatusEventCount(0);
+        uint32_t settleGets = rig.sim.hubGetHubStatusCount(0);
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        CHECK(rig.sim.hubStatusEventCount(0) == settleEvents &&
+                  rig.sim.hubGetHubStatusCount(0) == settleGets,
+              "R19 hub-local status bit %u kept repeating (events %u->%u gets %u->%u)", bit,
+              settleEvents, rig.sim.hubStatusEventCount(0), settleGets,
+              rig.sim.hubGetHubStatusCount(0));
+    }
+    CHECK(rig.sim.dmaAfterFreeCount() == 0, "R19 DMA-after-free count=%u",
+          rig.sim.dmaAfterFreeCount());
+    disk->release();
+}
+
+/* ============================================================================
+ * R20: A device behind a hub that fails its first enumeration is retried with
+ *      the same bounded attempt count as a root port.
+ * ============================================================================ */
+static __attribute__((noinline)) void test_r20_hub_port_retry() {
+    printf("=== TEST R20: Bounded retries for device behind hub ===\n");
+
+    /* R20a: fails twice, then succeeds on a retry. */
+    {
+        auto rigStorage = std::make_unique<TestRig>(16, false, false, false, true, [](XHCISim &s) {
+            s.setFailEnumeration(0x1, 2);
+            s.hubAttachMsc(0, 1, 4096);
+        });
+        TestRig &rig = *rigStorage;
+        CHECK(rig.ok, "R20a rig init failed");
+        if (!rig.ok)
+            return;
+        uint32_t slot = 0;
+        EdenXHCIMassStorageDisk *disk = nullptr;
+        bool ok = waitDiskForRoute(rig, 3, 0x1, &slot, &disk, nullptr, 9000);
+        CHECK(ok, "R20a device behind hub not retried after failed enumeration");
+        CHECK(rig.sim.failedEnumerationAttempts() == 2,
+              "R20a failed enumeration attempts=%u (want 2)", rig.sim.failedEnumerationAttempts());
+        if (ok)
+            CHECK(diskRead512(disk), "R20a retried disk read failed");
+        CHECK(rig.sim.dmaAfterFreeCount() == 0, "R20a DMA-after-free count=%u",
+              rig.sim.dmaAfterFreeCount());
+    }
+
+    /* R20b: permanent failure stops at the same 6-attempt limit as root ports. */
+    {
+        auto rigStorage = std::make_unique<TestRig>(16, false, false, false, true, [](XHCISim &s) {
+            s.setFailEnumeration(0x1, 100);
+            s.hubAttachMsc(0, 1, 4096);
+        });
+        TestRig &rig = *rigStorage;
+        CHECK(rig.ok, "R20b rig init failed");
+        if (!rig.ok)
+            return;
+        bool gaveUp =
+            waitForFlag(14000, [&]() { return rig.sim.failedEnumerationAttempts() >= 6; });
+        CHECK(gaveUp, "R20b did not reach retry limit (attempts=%u)",
+              rig.sim.failedEnumerationAttempts());
+        std::this_thread::sleep_for(std::chrono::milliseconds(800));
+        CHECK(rig.sim.failedEnumerationAttempts() == 6, "R20b attempts=%u after give-up (want 6)",
+              rig.sim.failedEnumerationAttempts());
+        CHECK(rig.sim.slotIdForPortRoute(3, 0x1) == 0,
+              "R20b failed child slot present after give-up");
+        uint32_t hubSlot = rig.sim.slotIdForPortRoute(3, 0);
+        CHECK(hubSlot != 0 && rig.sim.waitUntilInFlight(hubSlot, 3, 1500),
+              "R20b hub or its status-change endpoint lost");
+        CHECK(rig.sim.dmaAfterFreeCount() == 0, "R20b DMA-after-free count=%u",
+              rig.sim.dmaAfterFreeCount());
+    }
+}
+
+/* ============================================================================
+ * R21: tearDownSlot() failure detaches the old slot's parent link, retries
+ *      teardown, and does not make the hub port ignore a later device.
+ * ============================================================================ */
+static __attribute__((noinline)) void test_r21_teardown_failure_recovery() {
+    printf("=== TEST R21: tearDownSlot failure recovery and later device ===\n");
+    TestRig rig(16, false, false, false, true, [](XHCISim &s) { s.hubAttachMsc(0, 1, 4096); });
+    CHECK(rig.ok, "R21 rig init failed");
+    if (!rig.ok)
+        return;
+    uint32_t hubSlot = rig.sim.slotIdForPortRoute(3, 0);
+    uint32_t oldSlot = 0;
+    EdenXHCIMassStorageDisk *oldDisk = nullptr;
+    bool have = waitDiskForRoute(rig, 3, 0x1, &oldSlot, &oldDisk, nullptr, 2000);
+    CHECK(hubSlot != 0 && have, "R21 topology incomplete (hub=%u disk=%u)", hubSlot, oldSlot);
+    if (!hubSlot || !have)
+        return;
+    oldDisk->retain();
+    CHECK(diskRead512(oldDisk), "R21 initial read failed");
+
+    /* Hold an otherwise unused endpoint active so abortEndpoint() times out
+     * and tearDownSlot() fails for this first unplug. */
+    Usb1XhciTestAccess::setXferActiveForTest(rig.port, oldSlot, 12, true);
+    rig.sim.hubSetConnected(0, 1, false);
+    bool pending =
+        waitForFlag(7000, [&]() { return Usb1XhciTestAccess::teardownPending(rig.port, oldSlot); });
+    CHECK(pending, "R21 teardown failure not tracked as pending");
+    CHECK(Usb1XhciTestAccess::slotParentHub(rig.port, oldSlot) == 0 &&
+              Usb1XhciTestAccess::slotParentPort(rig.port, oldSlot) == 0,
+          "R21 failed slot kept parent link %u:%u",
+          Usb1XhciTestAccess::slotParentHub(rig.port, oldSlot),
+          Usb1XhciTestAccess::slotParentPort(rig.port, oldSlot));
+    CHECK(rig.sim.slotIdForPortRoute(3, 0x1) == oldSlot,
+          "R21 slot was freed despite incomplete teardown");
+    CHECK(!diskRead512(oldDisk), "R21 old disk still readable after teardown");
+
+    /* A new device arrives while the old slot is still pending. */
+    rig.sim.hubReplaceMsc(0, 1, 8192);
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    Usb1XhciTestAccess::setXferActiveForTest(rig.port, oldSlot, 12, false);
+
+    uint32_t newSlot = 0;
+    EdenXHCIMassStorageDisk *newDisk = nullptr;
+    bool fresh = waitDiskForRoute(rig, 3, 0x1, &newSlot, &newDisk, oldDisk, 10000);
+    CHECK(fresh, "R21 hub port ignored later device after teardown failure");
+    CHECK(!fresh || diskCapacityBlocks(newDisk) == 8192, "R21 later disk capacity=%llu want 8192",
+          (unsigned long long)diskCapacityBlocks(newDisk));
+    CHECK(!fresh || diskRead512(newDisk), "R21 later disk read failed");
+    CHECK(!Usb1XhciTestAccess::teardownPending(rig.port, oldSlot),
+          "R21 pending teardown never completed");
+    CHECK(rig.sim.slotIdForPortRoute(3, 0) == hubSlot, "R21 hub slot changed/lost");
+    CHECK(rig.sim.dmaAfterFreeCount() == 0, "R21 DMA-after-free count=%u",
+          rig.sim.dmaAfterFreeCount());
+    oldDisk->release();
+}
+
 int main(int argc, char **argv) {
     if (getenv("USB1_VERBOSE"))
         gHostVerboseLog = true;
@@ -3227,6 +3687,16 @@ int main(int argc, char **argv) {
         test_r15_two_disks_one_hub();
     if (which == "r16" || which == "all")
         test_r16_hub_removed_with_busy_disk();
+    if (which == "r17" || which == "all")
+        test_r17_fast_replug();
+    if (which == "r18" || which == "all")
+        test_r18_empty_nested_hub();
+    if (which == "r19" || which == "all")
+        test_r19_ss_hub_changes_and_local_status();
+    if (which == "r20" || which == "all")
+        test_r20_hub_port_retry();
+    if (which == "r21" || which == "all")
+        test_r21_teardown_failure_recovery();
 
     if (gFailures == 0) {
         printf("RESULT [%s]: PASS (0 failures)\n", which.c_str());

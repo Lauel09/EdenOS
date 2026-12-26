@@ -517,19 +517,21 @@ uint32_t XHCISim::hubChildRoute(uint32_t hubRoute, uint8_t port1based) {
     return 0;
 }
 
-void XHCISim::hubAttachMsc(uint32_t hubRoute, uint8_t port1based) {
+void XHCISim::hubAttachMsc(uint32_t hubRoute, uint8_t port1based, uint32_t blocks) {
     std::lock_guard<std::mutex> lk(fMtx);
     auto it = fHubs.find(hubRoute);
     if (it == fHubs.end() || port1based < 1 || port1based > it->second.numPorts)
         return;
     SimHubPort &p = it->second.ports[port1based];
     p.deviceKind = HUB_DEV_MSC;
+    p.blocks = blocks;
     p.connected = true;
     p.enabled = false;
     p.changeBits |= 0x0001; /* C_PORT_CONNECTION */
 }
 
-void XHCISim::hubAttachHub(uint32_t hubRoute, uint8_t port1based, uint8_t numPorts) {
+void XHCISim::hubAttachHub(uint32_t hubRoute, uint8_t port1based, uint8_t numPorts,
+                           bool superSpeed) {
     std::lock_guard<std::mutex> lk(fMtx);
     auto it = fHubs.find(hubRoute);
     if (it == fHubs.end() || port1based < 1 || port1based > it->second.numPorts)
@@ -544,7 +546,31 @@ void XHCISim::hubAttachHub(uint32_t hubRoute, uint8_t port1based, uint8_t numPor
         return;
     SimHubInfo child;
     child.numPorts = numPorts;
+    child.superSpeed = superSpeed;
     fHubs[childRoute] = child;
+}
+
+void XHCISim::hubReplaceMsc(uint32_t hubRoute, uint8_t port1based, uint32_t blocks) {
+    {
+        std::lock_guard<std::mutex> lk(fMtx);
+        auto it = fHubs.find(hubRoute);
+        if (it == fHubs.end() || port1based < 1 || port1based > it->second.numPorts)
+            return;
+        SimHubPort &p = it->second.ports[port1based];
+        p.deviceKind = HUB_DEV_MSC;
+        p.blocks = blocks;
+        p.connected = true;
+        p.enabled = false;
+        p.changeBits |= 0x0001; /* C_PORT_CONNECTION */
+    }
+    fCv.notify_all();
+}
+
+void XHCISim::setRootHubSuperSpeed(bool superSpeed) {
+    std::lock_guard<std::mutex> lk(fMtx);
+    auto it = fHubs.find(0);
+    if (it != fHubs.end())
+        it->second.superSpeed = superSpeed;
 }
 
 void XHCISim::hubSetConnected(uint32_t hubRoute, uint8_t port1based, bool connected) {
@@ -561,6 +587,93 @@ void XHCISim::hubSetConnected(uint32_t hubRoute, uint8_t port1based, bool connec
         p.changeBits |= 0x0001; /* C_PORT_CONNECTION */
     }
     fCv.notify_all();
+}
+
+void XHCISim::hubSetPortChanges(uint32_t hubRoute, uint8_t port1based, uint16_t changeBits) {
+    {
+        std::lock_guard<std::mutex> lk(fMtx);
+        auto it = fHubs.find(hubRoute);
+        if (it == fHubs.end() || port1based < 1 || port1based > it->second.numPorts)
+            return;
+        it->second.ports[port1based].changeBits |= changeBits;
+    }
+    fCv.notify_all();
+}
+
+void XHCISim::hubSetHubChanges(uint32_t hubRoute, uint8_t changeBits) {
+    {
+        std::lock_guard<std::mutex> lk(fMtx);
+        auto it = fHubs.find(hubRoute);
+        if (it == fHubs.end())
+            return;
+        it->second.hubChangeBits |= changeBits;
+    }
+    fCv.notify_all();
+}
+
+void XHCISim::setFailEnumeration(uint32_t route, int attempts) {
+    std::lock_guard<std::mutex> lk(fMtx);
+    if (attempts <= 0) {
+        fFailEnumRoute = 0xFFFFFFFFU;
+        fFailEnumRemaining = 0;
+        return;
+    }
+    fFailEnumRoute = route;
+    fFailEnumRemaining = attempts;
+    fFailEnumTriggered.store(0, std::memory_order_release);
+}
+
+uint32_t XHCISim::failedEnumerationAttempts() const {
+    return fFailEnumTriggered.load(std::memory_order_acquire);
+}
+
+uint16_t XHCISim::hubPortChangeBits(uint32_t hubRoute, uint8_t port1based) const {
+    std::lock_guard<std::mutex> lk(fMtx);
+    auto it = fHubs.find(hubRoute);
+    if (it == fHubs.end() || port1based < 1 || port1based > it->second.numPorts)
+        return 0;
+    return it->second.ports[port1based].changeBits;
+}
+
+uint8_t XHCISim::hubHubChangeBits(uint32_t hubRoute) const {
+    std::lock_guard<std::mutex> lk(fMtx);
+    auto it = fHubs.find(hubRoute);
+    if (it == fHubs.end())
+        return 0;
+    return it->second.hubChangeBits;
+}
+
+uint32_t XHCISim::hubClearPortFeatureCount(uint32_t hubRoute, uint8_t port1based,
+                                           uint16_t feature) const {
+    std::lock_guard<std::mutex> lk(fMtx);
+    auto it = fHubs.find(hubRoute);
+    if (it == fHubs.end() || port1based < 1 || port1based > it->second.numPorts || feature >= 32)
+        return 0;
+    return it->second.ports[port1based].clearFeatureCounts[feature];
+}
+
+uint32_t XHCISim::hubClearHubFeatureCount(uint32_t hubRoute, uint16_t feature) const {
+    std::lock_guard<std::mutex> lk(fMtx);
+    auto it = fHubs.find(hubRoute);
+    if (it == fHubs.end() || feature >= 32)
+        return 0;
+    return it->second.hubClearFeatureCounts[feature];
+}
+
+uint32_t XHCISim::hubGetHubStatusCount(uint32_t hubRoute) const {
+    std::lock_guard<std::mutex> lk(fMtx);
+    auto it = fHubs.find(hubRoute);
+    if (it == fHubs.end())
+        return 0;
+    return it->second.hubGetStatusCount;
+}
+
+uint32_t XHCISim::hubStatusEventCount(uint32_t hubRoute) const {
+    std::lock_guard<std::mutex> lk(fMtx);
+    auto it = fHubs.find(hubRoute);
+    if (it == fHubs.end())
+        return 0;
+    return it->second.statusEvents;
 }
 
 uint32_t XHCISim::slotIdForPortRoute(uint8_t port0based, uint32_t route) const {
@@ -583,8 +696,9 @@ uint8_t XHCISim::deviceKindForSlotLocked(uint32_t slotId) const {
     uint8_t port0 = fSlots[slotId].rootPort0;
     uint32_t route = fSlots[slotId].routeString;
     if (port0 == 3 && fEnableHubPort3) {
-        if (fHubs.find(route) != fHubs.end())
-            return HUB_DEV_HUB;
+        auto hit = fHubs.find(route);
+        if (hit != fHubs.end())
+            return hit->second.superSpeed ? HUB_DEV_HUB_SS : HUB_DEV_HUB;
         int hi = -1;
         for (int nib = 0; nib < 5; nib++) {
             if (((route >> (nib * 4)) & 0xF) != 0)
@@ -608,11 +722,31 @@ uint8_t XHCISim::deviceKindForSlotLocked(uint32_t slotId) const {
     return HUB_DEV_NONE;
 }
 
+uint32_t XHCISim::mscBlocksForRouteLocked(uint32_t route) const {
+    if (route == 0)
+        return 4096;
+    int hi = -1;
+    for (int nib = 0; nib < 5; nib++) {
+        if (((route >> (nib * 4)) & 0xF) != 0)
+            hi = nib;
+    }
+    if (hi < 0)
+        return 4096;
+    uint8_t port = (uint8_t)((route >> (hi * 4)) & 0xF);
+    uint32_t parentRoute = route & ~(0xFU << (hi * 4));
+    auto it = fHubs.find(parentRoute);
+    if (it == fHubs.end() || port < 1 || port > it->second.numPorts)
+        return 4096;
+    return it->second.ports[port].blocks;
+}
+
 uint32_t XHCISim::hubChangeBitmapLocked(uint32_t hubRoute) const {
     auto it = fHubs.find(hubRoute);
     if (it == fHubs.end())
         return 0;
     uint32_t bitmap = 0;
+    if (it->second.hubChangeBits != 0)
+        bitmap |= 1U; /* hub-local status change (bitmap bit 0) */
     for (uint8_t p = 1; p <= it->second.numPorts; p++) {
         if (it->second.ports[p].changeBits != 0)
             bitmap |= (1U << p);
@@ -798,6 +932,8 @@ void XHCISim::handleCommand(const XHCITRB &trb, uint64_t trbPhys) {
             sl.speed = (uint8_t)((ic->slot.dword0 >> SLOT_CTX_SPEED_SHIFT) & 0xF);
             sl.routeString = ic->slot.dword0 & 0xFFFFFU;
             sl.address = (uint8_t)slotId;
+            if (deviceKindForSlotLocked(slotId) == HUB_DEV_MSC)
+                sl.bot.blocks = mscBlocksForRouteLocked(sl.routeString);
 
             SimEndpoint &ep0 = sl.ep[1];
             ep0.epType = EP_TYPE_CONTROL;
@@ -1114,13 +1250,15 @@ void XHCISim::buildStandardDescriptor(uint8_t port0, uint8_t devKind, uint8_t de
             d.bMaxPacketSize0 = 64;
             d.idVendor = 0x46f4;
             d.idProduct = 0x0001;
-        } else if (devKind == HUB_DEV_HUB) {
+        } else if (devKind == HUB_DEV_HUB || devKind == HUB_DEV_HUB_SS) {
             d.bDeviceClass = 0x09; /* Hub */
             d.bDeviceSubClass = 0x00;
-            d.bDeviceProtocol = 0x00; /* USB2 hub */
+            d.bDeviceProtocol = (devKind == HUB_DEV_HUB_SS) ? 0x03 : 0x00;
+            if (devKind == HUB_DEV_HUB_SS)
+                d.bcdUSB = 0x0300;
             d.bMaxPacketSize0 = 64;
             d.idVendor = 0x0409;
-            d.idProduct = 0x55aa;
+            d.idProduct = (devKind == HUB_DEV_HUB_SS) ? 0x55ab : 0x55aa;
         } else {
             d.bDeviceClass = 0x00;
             d.bDeviceSubClass = 0x00;
@@ -1231,8 +1369,8 @@ void XHCISim::buildStandardDescriptor(uint8_t port0, uint8_t devKind, uint8_t de
             append(&i, sizeof(i));
             append(&epBulkIn, sizeof(epBulkIn));
             append(&epBulkOut, sizeof(epBulkOut));
-        } else if (devKind == HUB_DEV_HUB) {
-            /* USB2 hub: Config (9) + Interface (9) + 1 Interrupt IN (7) = 25 */
+        } else if (devKind == HUB_DEV_HUB || devKind == HUB_DEV_HUB_SS) {
+            /* Hub: Config (9) + Interface (9) + 1 Interrupt IN (7) = 25 */
             USBConfigDescriptor c{};
             c.bLength = sizeof(c);
             c.bDescriptorType = USB_DESC_CONFIGURATION;
@@ -1317,17 +1455,44 @@ bool XHCISim::handleHubClassRequestLocked(uint32_t slotId, const USBSetupPacket 
     SimHubInfo &hub = hit->second;
 
     /* GET_DESCRIPTOR(hub) */
-    if (setup.bmRequestType == 0xA0 && setup.bRequest == USB_REQ_GET_DESCRIPTOR &&
-        (setup.wValue >> 8) == 0x29) {
-        uint8_t d[9] = {};
-        d[0] = sizeof(d);
-        d[1] = 0x29;
-        d[2] = hub.numPorts;
-        d[3] = 0x00;
-        d[4] = 0x00; /* wHubCharacteristics */
-        d[5] = 1;    /* bPwrOn2PwrGood */
-        d[6] = 0;    /* bHubContrCurrent */
-        out.assign(d, d + sizeof(d));
+    if (setup.bmRequestType == 0xA0 && setup.bRequest == USB_REQ_GET_DESCRIPTOR) {
+        uint8_t descType = (uint8_t)(setup.wValue >> 8);
+        if (descType == 0x2A) {
+            uint8_t d[12] = {};
+            d[0] = sizeof(d);
+            d[1] = 0x2A;
+            d[2] = hub.numPorts;
+            d[3] = 0x00;
+            d[4] = 0x00; /* wHubCharacteristics */
+            d[5] = 1;    /* bPwrOn2PwrGood */
+            d[6] = 0;    /* bHubContrCurrent */
+            out.assign(d, d + sizeof(d));
+            return true;
+        }
+        if (descType == 0x29) {
+            uint8_t d[9] = {};
+            d[0] = sizeof(d);
+            d[1] = 0x29;
+            d[2] = hub.numPorts;
+            d[3] = 0x00;
+            d[4] = 0x00; /* wHubCharacteristics */
+            d[5] = 1;    /* bPwrOn2PwrGood */
+            d[6] = 0;    /* bHubContrCurrent */
+            out.assign(d, d + sizeof(d));
+            return true;
+        }
+        return false;
+    }
+    /* GET_STATUS(hub device): wHubStatus | (wHubChange << 16) */
+    if (setup.bmRequestType == 0xA0 && setup.bRequest == 0) {
+        hub.hubGetStatusCount++;
+        uint16_t status = 0;
+        uint16_t change = hub.hubChangeBits;
+        out.resize(4);
+        out[0] = (uint8_t)(status & 0xFF);
+        out[1] = (uint8_t)(status >> 8);
+        out[2] = (uint8_t)(change & 0xFF);
+        out[3] = (uint8_t)(change >> 8);
         return true;
     }
     /* GET_STATUS(port) */
@@ -1339,10 +1504,11 @@ bool XHCISim::handleHubClassRequestLocked(uint32_t slotId, const USBSetupPacket 
         fHubPortStatusRequests.fetch_add(1, std::memory_order_acq_rel);
         uint16_t status = 0;
         if (p.powered)
-            status |= (1U << 8);
+            status |= hub.superSpeed ? (1U << 9) : (1U << 8);
         if (p.connected) {
-            status |= 0x0001;     /* CONNECTION */
-            status |= (1U << 10); /* HIGH_SPEED */
+            status |= 0x0001; /* CONNECTION */
+            if (!hub.superSpeed)
+                status |= (1U << 10); /* HIGH_SPEED */
         }
         if (p.enabled)
             status |= 0x0002; /* ENABLE */
@@ -1352,6 +1518,21 @@ bool XHCISim::handleHubClassRequestLocked(uint32_t slotId, const USBSetupPacket 
         out[1] = (uint8_t)(status >> 8);
         out[2] = (uint8_t)(change & 0xFF);
         out[3] = (uint8_t)(change >> 8);
+        return true;
+    }
+    /* SET_HUB_DEPTH (SuperSpeed hub class request) */
+    if (setup.bmRequestType == 0x20 && setup.bRequest == USB_REQ_SET_HUB_DEPTH)
+        return true;
+    /* CLEAR_FEATURE / SET_FEATURE(hub device): local power / over-current */
+    if (setup.bmRequestType == 0x20 && (setup.bRequest == 1 || setup.bRequest == 3)) {
+        uint16_t feature = setup.wValue;
+        if (feature < 32) {
+            if (setup.bRequest == 1) {
+                hub.hubClearFeatureCounts[feature]++;
+                if (feature <= 1)
+                    hub.hubChangeBits &= (uint8_t)~(1U << feature);
+            }
+        }
         return true;
     }
     /* SET_FEATURE(port) / CLEAR_FEATURE(port) */
@@ -1374,12 +1555,24 @@ bool XHCISim::handleHubClassRequestLocked(uint32_t slotId, const USBSetupPacket 
                 /* no-op */
             }
         } else {
+            if (feature < 32)
+                p.clearFeatureCounts[feature]++;
             if (feature == 8) {
                 p.powered = false;
-            } else if (feature >= 16 && feature <= 31) {
-                p.changeBits &= (uint16_t)~(1U << (feature - 16));
             } else if (feature == 2) { /* PORT_ENABLE */
                 p.enabled = false;
+            } else {
+                int bit = -1;
+                if (feature >= 16 && feature <= 20)
+                    bit = feature - 16;
+                else if (feature == 29) /* C_PORT_BH_RESET */
+                    bit = 5;
+                else if (feature == 25) /* C_PORT_LINK_STATE */
+                    bit = 6;
+                else if (feature == 26) /* C_PORT_CONFIG_ERROR */
+                    bit = 7;
+                if (bit >= 0)
+                    p.changeBits &= (uint16_t)~(1U << bit);
             }
         }
         return true;
@@ -1470,6 +1663,7 @@ bool XHCISim::handleControlTD(uint32_t slotId, SimEndpoint &ep, bool forceComple
                 ((setup.bmRequestType & 0x60) != 0 || setup.bRequest != USB_REQ_GET_DESCRIPTOR);
             if (!ep.streamActive && customEligible && !ep.replies.empty() &&
                 ep.replies.front().packetDelayMs > 0) {
+                /* unchanged streaming setup; fault injection handled below */
                 ep.activeStreamReply = ep.replies.front();
                 ep.replies.pop_front();
                 ep.streamActive = true;
@@ -1554,6 +1748,7 @@ bool XHCISim::handleControlTD(uint32_t slotId, SimEndpoint &ep, bool forceComple
     }
 
     bool hasCustomReply = false;
+    bool failEnum = false;
     XHCISimReply reply{};
     uint8_t port0 = 0;
     uint8_t devKind = HUB_DEV_NONE;
@@ -1605,11 +1800,30 @@ bool XHCISim::handleControlTD(uint32_t slotId, SimEndpoint &ep, bool forceComple
             ep.replies.pop_front();
             hasCustomReply = true;
         }
+        if (!hasCustomReply && setup.bRequest == USB_REQ_GET_DESCRIPTOR &&
+            (setup.wValue >> 8) == USB_DESC_DEVICE && setup.wLength == 8 &&
+            fFailEnumRemaining > 0 && fFailEnumRoute == fSlots[slotId].routeString) {
+            fFailEnumRemaining--;
+            fFailEnumTriggered.fetch_add(1, std::memory_order_acq_rel);
+            failEnum = true;
+        }
     }
 
     /* Ready to complete: advance dequeue pointer now */
     ep.deqPtr = curDeq;
     ep.ccs = curCCS;
+
+    if (failEnum) {
+        {
+            std::lock_guard<std::mutex> lk(fMtx);
+            ep.state = EP_HALTED;
+            updateDeviceContextEpStateLocked(slotId, 1, EP_HALTED);
+        }
+        uint64_t evPtr = hasData ? dataPhys : statusPhys;
+        postEvent(evPtr, ((uint32_t)TRB_CC_STALL << 24) | dataLen,
+                  TRB_SET_TYPE(TRB_TYPE_TRANSFER_EVENT) | TRB_SET_SLOT(slotId) | TRB_SET_EP(1));
+        return true;
+    }
 
     if (hasCustomReply && reply.forceCC != 0) {
         if (reply.forceCC == TRB_CC_STALL) {
@@ -1626,7 +1840,8 @@ bool XHCISim::handleControlTD(uint32_t slotId, SimEndpoint &ep, bool forceComple
     std::vector<uint8_t> payload;
     if (hasCustomReply) {
         payload = reply.data;
-    } else if (devKind == HUB_DEV_HUB && (setup.bmRequestType & 0x60) == 0x20) {
+    } else if ((devKind == HUB_DEV_HUB || devKind == HUB_DEV_HUB_SS) &&
+               (setup.bmRequestType & 0x60) == 0x20) {
         std::lock_guard<std::mutex> lk(fMtx);
         handleHubClassRequestLocked(slotId, setup, payload);
     } else if (setup.bRequest == USB_REQ_GET_DESCRIPTOR) {
@@ -1907,13 +2122,17 @@ bool XHCISim::handleNormalTD(uint32_t slotId, uint32_t dci, SimEndpoint &ep,
             std::vector<uint8_t> devData;
             bool haveDevData = false;
             uint8_t kind = deviceKindForSlotLocked(slotId);
-            if (kind == HUB_DEV_HUB && dci == 3) {
-                uint32_t bitmap = hubChangeBitmapLocked(fSlots[slotId].routeString);
+            if ((kind == HUB_DEV_HUB || kind == HUB_DEV_HUB_SS) && dci == 3) {
+                uint32_t hubRoute = fSlots[slotId].routeString;
+                uint32_t bitmap = hubChangeBitmapLocked(hubRoute);
                 if (bitmap != 0) {
                     devData.resize(2);
                     devData[0] = (uint8_t)(bitmap & 0xFF);
                     devData[1] = (uint8_t)((bitmap >> 8) & 0xFF);
                     haveDevData = true;
+                    auto it = fHubs.find(hubRoute);
+                    if (it != fHubs.end())
+                        it->second.statusEvents++;
                 }
             } else if (kind == HUB_DEV_MSC && botNextInLocked(slotId, devData)) {
                 haveDevData = true;
