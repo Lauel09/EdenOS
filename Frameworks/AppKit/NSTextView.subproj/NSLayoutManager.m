@@ -1538,7 +1538,7 @@ static inline void _appendRectToCache(NSLayoutManager *self,NSRect rect){
     NSRect fill=rectArray[i];
     fill.origin.x+=origin.x;
     fill.origin.y+=origin.y;
-    NSRectFill(fill);
+    NSRectFillUsingOperation(fill,NSCompositeSourceOver);
    }
 }
 
