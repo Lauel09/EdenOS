@@ -89,9 +89,11 @@ Every first-party app in `P8-APPS-*` must conform to a single **Harmony App Cont
 3. **Backdrop Blur Policy (Performance-First):**
    - **Backdrop blur is OFF by default** across all first-party apps (solid semantic surfaces on `F6F5F1`/`141716` with subtle elevation borders, avoiding expensive full-window Gaussian passes on software/TCG and low-VRAM VirtIO-GPU).
    - When the user explicitly enables `isBackdropBlurEnabled` (`SSTheme.h`) in `SystemSettings`, `NSVisualEffectView` opts in cleanly via `SkyLightServer` blur material.
-4. **Vector Iconography & Brand Hygiene:**
+4. **Vector Iconography, Window Controls, Brand Hygiene & Clean-Room Parity:**
    - **Phosphor Icons (`@phosphor-icons/core`, MIT)** rendered via in-tree `PlutoSVG` (`P8-HARM-1`) at exact `1x`/`2x` Retina scale and tinted with semantic foreground tokens.
-   - **Zero Apple Trademarks or Traffic Lights:** Window controls use Harmony's geometric glyph buttons (close/minimize/zoom), never red/yellow/green traffic lights; app names, bundle IDs (`org.edenos.*`), and UI copy contain zero Apple brand marks.
+   - **Window Buttons:** Round red, yellow, and green window buttons are allowed in both **Harmony Modern** and **Harmony Classic** via shared chrome/theme tokens.
+   - **Brand & Artwork Bans:** Apple logos, Apple app icons, and SF Symbols artwork stay banned. Apple brand names take Eden names (`Finder` -> **Atlas**, `Spotlight` -> **Beacon**; list any other name that needs a decision rather than inventing one).
+   - **Approved Generic-Name First-Party Apps & Clean-Room Rule:** **Disk Utility**, **System Information**, **Console**, **TextEdit**, and **Journal** are in scope and keep these generic names. Their layout, menus, shortcuts, sheets, states, and behaviour must match the macOS apps as closely as possible as clean-room rewrites. *Allowed:* using the host macOS app, screenshots (never committed), measurements, the accessibility tree, public documentation and SDK headers, and host comparison. *Not allowed:* disassembly, decompiling, leaked source, or copying nibs, artwork, icons, sounds, or help text from Apple's apps.
 
 ### 2.2 Per-App Idle RAM & CPU Performance Budgets
 
@@ -283,7 +285,7 @@ Every `P8-APPS-N` build slot must pass **all** gates below on both **`arm64` (HV
      2. **Harmony Modern — Dark** (`#141716` ground, `#34B391` Sage accent, backdrop blur OFF)
      3. **Harmony Classic — Light**
      4. **Harmony Classic — Dark**
-   - Visually inspect every screenshot against Harmony standards: crisp Retina typography, Phosphor vector icons (zero blurry bitmaps), zero clipping/overlap, zero Apple traffic lights/trademarks, and at least **2 critique-and-fix passes** on any UI defect before sign-off.
+   - Visually inspect every screenshot against Harmony standards: crisp Retina typography, Phosphor vector icons (zero blurry bitmaps), zero clipping/overlap, zero Apple logos/app icons/SF Symbols artwork (round red/yellow/green window buttons are allowed in Modern and Classic), and at least **2 critique-and-fix passes** on any UI defect before sign-off.
 3. **Resource & License Audit Gate:**
    - Measure idle RSS (`ps -o rss=`) and 5-second idle CPU (`%cpu == 0.0`) for each launched app against the Section 2.2 budget table.
    - Verify `SPDX-License-Identifier` headers and zero GPL/AGPL symbols across all new `contrib/` and `Applications/` targets.
