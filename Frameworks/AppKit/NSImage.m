@@ -1182,32 +1182,41 @@ static void _edenPopulateSymbolReps(NSImage *image,
 
 -(NSData *)TIFFRepresentationUsingCompression:(NSTIFFCompression)compression factor:(float)factor {
    NSMutableArray *bitmaps=[NSMutableArray array];
+   NSArray        *reps=[NSArray arrayWithArray:_representations];
+   BOOL            hasUncached=([self _bestUncachedRepresentationForDevice:nil]!=nil);
 
-        for(NSImageRep *check in _representations){
+        for(NSImageRep *check in reps){
                 if([check isKindOfClass:[NSBitmapImageRep class]]) {
                         [bitmaps addObject:check];
                 } else if([check isKindOfClass:[NSCachedImageRep class]]) {
-                        // We don't use the general case else we get flipped results for flipped images since lockFocusOnRepresentation is flipping and the Cache content
-                        // is already flipped
+                        if(hasUncached)
+                                continue;
+                        // Focus directly on the cached rep instead of [self lockFocus]
+                        // so _representations is neither mutated nor cleared.
                         NSRect r = { .origin = NSZeroPoint, .size = check.size };
-                        [self lockFocus];
+                        [self lockFocusOnRepresentation:check];
                         NSBitmapImageRep *image = [[NSBitmapImageRep alloc] initWithFocusedViewRect: r];
                         [self unlockFocus];
 
-                        [bitmaps addObject:image];
-                        [image release];
+                        if(image!=nil){
+                                [bitmaps addObject:image];
+                                [image release];
+                        }
                 } else {
                         NSSize size=[check size];
+                        if(size.width<=0 || size.height<=0)
+                                size=[self size];
+                        if(size.width<=0 || size.height<=0)
+                                continue;
                         NSBitmapImageRep *image=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:size.width pixelsHigh:size.height bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:32];
 
                         [self lockFocusOnRepresentation:image];
-     // we should probably use -draw here but not all reps implement it, or not?
-                        [check draw];
+                        [check drawInRect:NSMakeRect(0,0,size.width,size.height)];
                         [self unlockFocus];
 
                         [bitmaps addObject:image];
                         [image release];
-    }
+                }
 
    }
 
@@ -1506,13 +1515,17 @@ static void _edenPopulateSymbolReps(NSImage *image,
    CGContextRef       context;
         NSRect fullRect = { .origin = NSZeroPoint, .size = self.size };
         BOOL drawFullImage = (NSIsEmptyRect(source) || NSEqualRects(source, fullRect));
-        BOOL canCache = drawFullImage && !_isFlipped;
+        BOOL isVectorRep = ([any isKindOfClass:[NSPDFImageRep class]] ||
+                            [any isKindOfClass:[NSEPSImageRep class]] ||
+                            [any isKindOfClass:[NSCustomImageRep class]]);
+        BOOL canCache = drawFullImage && !_isFlipped && !isVectorRep;
 
         if (drawFullImage) {
                 // An NSCachedImageRep from lockFocus already reflects _isFlipped;
-                // an uncached NSBitmapImageRep can be drawn directly only when unflipped.
+                // uncached bitmap and vector reps can be drawn directly when unflipped,
+                // preserving resolution-independent rendering at arbitrary scale factors.
                 if([any isKindOfClass:[NSCachedImageRep class]] ||
-                   (!_isFlipped && [any isKindOfClass:[NSBitmapImageRep class]])) {
+                   (!_isFlipped && ([any isKindOfClass:[NSBitmapImageRep class]] || isVectorRep))) {
                         cachedRep=any;
                 }
         }

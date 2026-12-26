@@ -260,6 +260,130 @@ int main(int argc, char **argv) {
     }
     [existingBmpImg release];
 
+    /* ---- Case 4: Vector image (NSPDFImageRep + NSCustomImageRep):
+     * draw 1x -> TIFFRepresentation -> verify original rep kept -> draw 4x crisp ---- */
+    {
+        NSMutableData *pdfData = [NSMutableData data];
+        CGDataConsumerRef consumer = CGDataConsumerCreateWithCFData((CFMutableDataRef)pdfData);
+        CGRect mediaBox = CGRectMake(0.0, 0.0, 16.0, 16.0);
+        CGContextRef pdfCtx = CGPDFContextCreate(consumer, &mediaBox, NULL);
+        if (pdfCtx != NULL) {
+            CGPDFContextBeginPage(pdfCtx, NULL);
+            CGContextSetRGBFillColor(pdfCtx, 0.0, 0.0, 1.0, 1.0);
+            CGContextFillRect(pdfCtx, mediaBox);
+            CGContextSetRGBFillColor(pdfCtx, 1.0, 0.0, 0.0, 1.0);
+            CGContextMoveToPoint(pdfCtx, 0.0, 0.0);
+            CGContextAddLineToPoint(pdfCtx, 16.0, 0.0);
+            CGContextAddLineToPoint(pdfCtx, 16.0, 16.0);
+            CGContextClosePath(pdfCtx);
+            CGContextFillPath(pdfCtx);
+            CGPDFContextEndPage(pdfCtx);
+            CGPDFContextClose(pdfCtx);
+            CGContextRelease(pdfCtx);
+        }
+        CGDataConsumerRelease(consumer);
+
+        NSPDFImageRep *pdfRep = [NSPDFImageRep imageRepWithData:pdfData];
+        NSImage *pdfImg = [[NSImage alloc] initWithSize:NSMakeSize(16.0, 16.0)];
+        if (pdfRep != nil)
+            [pdfImg addRepresentation:pdfRep];
+
+        /* Draw at 1x */
+        NSBitmapImageRep *pdf1x = render_block(16, 16, 1, ^{
+            [pdfImg drawInRect:NSMakeRect(0.0, 0.0, 16.0, 16.0)
+                      fromRect:NSZeroRect
+                     operation:NSCompositingOperationSourceOver
+                      fraction:1.0];
+        });
+        [pdf1x release];
+
+        /* Call TIFFRepresentation and verify NSPDFImageRep is preserved */
+        NSData *pdfTiff = [pdfImg TIFFRepresentation];
+        NSArray *pdfRepsAfter = [pdfImg representations];
+        BOOL hasPdfRepAfter = NO;
+        for (NSImageRep *r in pdfRepsAfter) {
+            if ([r isKindOfClass:[NSPDFImageRep class]])
+                hasPdfRepAfter = YES;
+        }
+        printf("INFO case4_pdf: tiffBytes=%lu repsCount=%lu hasPdfRep=%d\n",
+               (unsigned long)[pdfTiff length], (unsigned long)[pdfRepsAfter count],
+               hasPdfRepAfter ? 1 : 0);
+        check_cond("case4_pdf_tiff_nonempty", pdfTiff != nil && [pdfTiff length] > 0);
+        check_cond("case4_pdf_keeps_pdf_rep", hasPdfRepAfter && [pdfRepsAfter count] == 1);
+
+        /* Draw at 4x (64x64) and verify diagonal sharpness 1px off the 4x diagonal */
+        NSBitmapImageRep *pdf4x = render_block(64, 64, 1, ^{
+            [pdfImg drawInRect:NSMakeRect(0.0, 0.0, 64.0, 64.0)
+                      fromRect:NSZeroRect
+                     operation:NSCompositingOperationSourceOver
+                      fraction:1.0];
+        });
+        Pixel4 pRedNear = sample_pt(pdf4x, 1, 34, 30);
+        Pixel4 pBlueNear = sample_pt(pdf4x, 1, 30, 34);
+        Pixel4 pRedFar = sample_pt(pdf4x, 1, 48, 16);
+        Pixel4 pBlueFar = sample_pt(pdf4x, 1, 16, 48);
+        printf("INFO case4_pdf_4x: redNear=(%u,%u,%u) blueNear=(%u,%u,%u) redFar=(%u,%u,%u) "
+               "blueFar=(%u,%u,%u)\n",
+               pRedNear.c[0], pRedNear.c[1], pRedNear.c[2], pBlueNear.c[0], pBlueNear.c[1],
+               pBlueNear.c[2], pRedFar.c[0], pRedFar.c[1], pRedFar.c[2], pBlueFar.c[0],
+               pBlueFar.c[1], pBlueFar.c[2]);
+        check_cond("case4_pdf_4x_vector_crisp",
+                   pixel_matches(pRedNear, redPx, 30) && pixel_matches(pBlueNear, bluePx, 30) &&
+                       pixel_matches(pRedFar, redPx, 30) && pixel_matches(pBlueFar, bluePx, 30));
+        [pdf4x release];
+        [pdfImg release];
+
+        /* Also verify NSCustomImageRep (imageWithSize:flipped:drawingHandler:) */
+        NSImage *vecImg =
+            [NSImage imageWithSize:NSMakeSize(16.0, 16.0)
+                           flipped:NO
+                    drawingHandler:^BOOL(NSRect dstRect) {
+                        [[NSColor blueColor] setFill];
+                        NSRectFill(dstRect);
+                        NSBezierPath *tri = [NSBezierPath bezierPath];
+                        [tri moveToPoint:NSMakePoint(NSMinX(dstRect), NSMinY(dstRect))];
+                        [tri lineToPoint:NSMakePoint(NSMaxX(dstRect), NSMinY(dstRect))];
+                        [tri lineToPoint:NSMakePoint(NSMaxX(dstRect), NSMaxY(dstRect))];
+                        [tri closePath];
+                        [[NSColor redColor] setFill];
+                        [tri fill];
+                        return YES;
+                    }];
+        NSBitmapImageRep *vec1x = render_block(16, 16, 1, ^{
+            [vecImg drawInRect:NSMakeRect(0.0, 0.0, 16.0, 16.0)
+                      fromRect:NSZeroRect
+                     operation:NSCompositingOperationSourceOver
+                      fraction:1.0];
+        });
+        [vec1x release];
+        NSData *vecTiff = [vecImg TIFFRepresentation];
+        NSArray *vecRepsAfter = [vecImg representations];
+        BOOL hasCustomRepAfter = NO;
+        for (NSImageRep *r in vecRepsAfter) {
+            if ([r isKindOfClass:[NSCustomImageRep class]])
+                hasCustomRepAfter = YES;
+        }
+        printf("INFO case4_custom: tiffBytes=%lu repsCount=%lu hasCustomRep=%d\n",
+               (unsigned long)[vecTiff length], (unsigned long)[vecRepsAfter count],
+               hasCustomRepAfter ? 1 : 0);
+        check_cond("case4_custom_tiff_nonempty", vecTiff != nil && [vecTiff length] > 0);
+        check_cond("case4_custom_keeps_rep", hasCustomRepAfter && [vecRepsAfter count] == 1);
+
+        NSBitmapImageRep *vec4x = render_block(64, 64, 1, ^{
+            [vecImg drawInRect:NSMakeRect(0.0, 0.0, 64.0, 64.0)
+                      fromRect:NSZeroRect
+                     operation:NSCompositingOperationSourceOver
+                      fraction:1.0];
+        });
+        Pixel4 vRedNear = sample_pt(vec4x, 1, 34, 30);
+        Pixel4 vBlueNear = sample_pt(vec4x, 1, 30, 34);
+        printf("INFO case4_custom_4x: redNear=(%u,%u,%u) blueNear=(%u,%u,%u)\n", vRedNear.c[0],
+               vRedNear.c[1], vRedNear.c[2], vBlueNear.c[0], vBlueNear.c[1], vBlueNear.c[2]);
+        check_cond("case4_custom_4x_vector_crisp",
+                   pixel_matches(vRedNear, redPx, 30) && pixel_matches(vBlueNear, bluePx, 30));
+        [vec4x release];
+    }
+
     printf("CHECKS=%d\nFAILS=%d\nAPPKIT-NSIMAGE-LOCKFOCUS-PROBE-DONE\n", g_pass + g_fail, g_fail);
     [pool release];
     return g_fail == 0 ? 0 : 1;
