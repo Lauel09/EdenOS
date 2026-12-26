@@ -8,14 +8,50 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <AppKit/NSSegmentedControl.h>
 #import <AppKit/NSSegmentedCell.h>
+#import <AppKit/NSApplication.h>
 
 @interface NSSegmentedCell (PrivateToControlView)
 - (void)_wasDrawnWithFrame:(NSRect)cellFrame inView:(NSView *)controlView;
+- (double)doubleValueForSelectedSegment;
 @end
 
 @implementation NSSegmentedControl
 +(Class)cellClass {
 	return [NSSegmentedCell class];
+}
+
++(instancetype)segmentedControlWithLabels:(NSArray *)labels
+                             trackingMode:(NSSegmentSwitchTracking)trackingMode
+                                   target:(id)target
+                                   action:(SEL)action {
+   NSSegmentedControl *ctrl = [[[self alloc] initWithFrame:NSZeroRect] autorelease];
+   NSInteger count = (NSInteger)[labels count];
+   [ctrl setSegmentCount:count];
+   for (NSInteger i = 0; i < count; i++) {
+      [ctrl setLabel:[labels objectAtIndex:i] forSegment:i];
+   }
+   [ctrl setTrackingMode:trackingMode];
+   [ctrl setTarget:target];
+   [ctrl setAction:action];
+   [ctrl sizeToFit];
+   return ctrl;
+}
+
++(instancetype)segmentedControlWithImages:(NSArray *)images
+                             trackingMode:(NSSegmentSwitchTracking)trackingMode
+                                   target:(id)target
+                                   action:(SEL)action {
+   NSSegmentedControl *ctrl = [[[self alloc] initWithFrame:NSZeroRect] autorelease];
+   NSInteger count = (NSInteger)[images count];
+   [ctrl setSegmentCount:count];
+   for (NSInteger i = 0; i < count; i++) {
+      [ctrl setImage:[images objectAtIndex:i] forSegment:i];
+   }
+   [ctrl setTrackingMode:trackingMode];
+   [ctrl setTarget:target];
+   [ctrl setAction:action];
+   [ctrl sizeToFit];
+   return ctrl;
 }
 
 -(NSInteger)segmentCount {
@@ -24,6 +60,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(NSSegmentStyle)segmentStyle {
    return [_cell segmentStyle];
+}
+
+-(NSSegmentSwitchTracking)trackingMode {
+   return [_cell trackingMode];
 }
 
 -(NSInteger)tagForSegment:(NSInteger)segment {
@@ -62,6 +102,18 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return [_cell selectedSegment];
 }
 
+-(NSInteger)indexOfSelectedItem {
+   return [_cell selectedSegment];
+}
+
+-(double)doubleValueForSelectedSegment {
+   if ([self trackingMode] != NSSegmentSwitchTrackingMomentaryAccelerator) {
+      [NSException raise:NSGenericException
+                  format:@"-doubleValueForSelectedSegment is only valid for trackingMode=NSSegmentSwitchTrackingMomentaryAccelerator"];
+   }
+   return [_cell doubleValueForSelectedSegment];
+}
+
 -(BOOL)isSelectedForSegment:(NSInteger)segment {
    return [_cell isSelectedForSegment:segment];
 }
@@ -72,6 +124,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(void)setSegmentStyle:(NSSegmentStyle)value {
    [_cell setSegmentStyle:value];
+   [self setNeedsDisplay:YES];
+}
+
+-(void)setTrackingMode:(NSSegmentSwitchTracking)trackingMode {
+   [_cell setTrackingMode:trackingMode];
    [self setNeedsDisplay:YES];
 }
 
@@ -130,6 +187,55 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    [self setNeedsDisplay:YES];
 }
 
+-(void)performClick:(id)sender {
+   (void)sender;
+   if ([self window] == nil) {
+      [super performClick:nil];
+      return;
+   }
+   NSInteger count = [_cell segmentCount];
+   if (count <= 0)
+      return;
+   [[self retain] autorelease];
+   [[_cell retain] autorelease];
+   NSInteger seg = [self selectedSegment];
+   if (seg < 0 || seg >= count)
+      seg = 0;
+   NSRect b = [self bounds];
+   CGFloat segW = b.size.width / (CGFloat)count;
+   NSPoint local = NSMakePoint(((CGFloat)seg + 0.5) * segW, b.size.height * 0.5);
+   NSPoint winPt = [self convertPoint:local toView:nil];
+   NSInteger winNum = [[self window] windowNumber];
+   NSEvent *down = [NSEvent mouseEventWithType:NSLeftMouseDown
+                                      location:winPt
+                                 modifierFlags:0
+                                     timestamp:0
+                                  windowNumber:winNum
+                                       context:nil
+                                   eventNumber:0
+                                    clickCount:1
+                                      pressure:1.0f];
+   NSEvent *up = [NSEvent mouseEventWithType:NSLeftMouseUp
+                                    location:winPt
+                               modifierFlags:0
+                                   timestamp:0
+                                windowNumber:winNum
+                                     context:nil
+                                 eventNumber:1
+                                  clickCount:1
+                                    pressure:0.0f];
+   [NSApp postEvent:up atStart:YES];
+   [self mouseDown:down];
+}
+
+-(void)mouseDown:(NSEvent *)event {
+   if (![self isEnabled])
+      return;
+   [[self retain] autorelease];
+   [[_cell retain] autorelease];
+   [_cell trackMouse:event inRect:[self bounds] ofView:self untilMouseUp:[[_cell class] prefersTrackingUntilMouseUp]];
+}
+
 -(void)drawRect:(NSRect)rect {
    [super drawRect:rect];
    [_cell _wasDrawnWithFrame:rect inView:self];
@@ -164,7 +270,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 -(NSInteger)selectedTag
 {
 	NSInteger selectedSegment = [_cell selectedSegment];
-	NSInteger tag = -1;
+	NSInteger tag = 0;
 	if (selectedSegment != -1) {
 		tag = [_cell tagForSegment: selectedSegment];
 	}

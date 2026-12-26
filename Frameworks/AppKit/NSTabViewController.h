@@ -13,6 +13,7 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+@class NSTabView;
 @class NSTabViewItem;
 
 typedef NS_ENUM(NSInteger, NSTabViewControllerTabStyle) {
@@ -25,6 +26,9 @@ typedef NS_ENUM(NSInteger, NSTabViewControllerTabStyle) {
 @interface NSTabViewController : NSViewController
 
 @property NSTabViewControllerTabStyle tabStyle;
+@property (nullable, strong) NSTabView *tabView;
+@property NSUInteger transitionOptions;
+@property BOOL canPropagateSelectedChildViewControllerTitle;
 @property (copy) NSArray<NSTabViewItem *> *tabViewItems;
 @property NSInteger selectedTabViewItemIndex;
 

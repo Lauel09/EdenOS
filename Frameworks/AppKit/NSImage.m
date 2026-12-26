@@ -651,6 +651,22 @@ static void _edenPopulateSymbolReps(NSImage *image,
    _accessibilityDescription = description;
 }
 
+- (NSEdgeInsets)capInsets {
+   return _capInsets;
+}
+
+- (void)setCapInsets:(NSEdgeInsets)capInsets {
+   _capInsets = capInsets;
+}
+
+- (NSImageResizingMode)resizingMode {
+   return _resizingMode;
+}
+
+- (void)setResizingMode:(NSImageResizingMode)resizingMode {
+   _resizingMode = resizingMode;
+}
+
 -(void)encodeWithCoder:(NSCoder *)coder {
    if([coder isKindOfClass:[NSKeyedArchiver class]]) {
         NSKeyedArchiver *keyed = (NSKeyedArchiver *)coder;
@@ -686,6 +702,8 @@ static void _edenPopulateSymbolReps(NSImage *image,
     _name=nil;
     _size=NSMakeSize(0,0);
     _representations=[NSMutableArray new];
+    _capInsets=NSEdgeInsetsZero;
+    _resizingMode=NSImageResizingModeStretch;
 
     [_representations addObject:rep];
     return self;
@@ -700,6 +718,8 @@ static void _edenPopulateSymbolReps(NSImage *image,
    _name=nil;
    _size=size;
    _representations=[NSMutableArray new];
+   _capInsets=NSEdgeInsetsZero;
+   _resizingMode=NSImageResizingModeStretch;
    return self;
 }
 
@@ -728,6 +748,8 @@ static void _edenPopulateSymbolReps(NSImage *image,
         _name=nil;
     _size=NSMakeSize(0,0);
         _representations=[NSMutableArray new];
+        _capInsets=NSEdgeInsetsZero;
+        _resizingMode=NSImageResizingModeStretch;
 
         [_representations addObjectsFromArray:reps];
 
@@ -745,6 +767,8 @@ static void _edenPopulateSymbolReps(NSImage *image,
    _name=nil;
    _size=NSMakeSize(0,0);
    _representations=[NSMutableArray new];
+   _capInsets=NSEdgeInsetsZero;
+   _resizingMode=NSImageResizingModeStretch;
 
    [_representations addObjectsFromArray:reps];
 
@@ -1320,10 +1344,114 @@ static void _edenPopulateSymbolReps(NSImage *image,
    [self drawInRect:NSMakeRect(point.x,point.y,size.width,size.height) fromRect:source operation:operation fraction:fraction];
 }
 
+-(BOOL)_edenDrawNineSlicedInRect:(NSRect)rect operation:(NSCompositingOperation)operation fraction:(CGFloat)fraction {
+    NSSize imgSize = [self size];
+    if (imgSize.width <= 0.0 || imgSize.height <= 0.0 || rect.size.width <= 0.0 || rect.size.height <= 0.0)
+        return NO;
+
+    CGFloat capL = MAX(0.0, _capInsets.left);
+    CGFloat capR = MAX(0.0, _capInsets.right);
+    CGFloat capB = MAX(0.0, _capInsets.bottom);
+    CGFloat capT = MAX(0.0, _capInsets.top);
+    if (capL == 0.0 && capR == 0.0 && capB == 0.0 && capT == 0.0)
+        return NO;
+    if (capL + capR >= imgSize.width || capB + capT >= imgSize.height)
+        return NO;
+
+    CGFloat dstL = capL, dstR = capR;
+    if (dstL + dstR > rect.size.width) {
+        CGFloat s = rect.size.width / (dstL + dstR);
+        dstL *= s;
+        dstR *= s;
+    }
+    CGFloat dstB = capB, dstT = capT;
+    if (dstB + dstT > rect.size.height) {
+        CGFloat s = rect.size.height / (dstB + dstT);
+        dstB *= s;
+        dstT *= s;
+    }
+
+    CGContextRef context = NSCurrentGraphicsPort();
+    NSImageRep *rep = [self _bestUncachedFallbackCachedRepresentationForDevice:nil size:rect.size];
+    CGImageRef cgImg = [rep isKindOfClass:[NSBitmapImageRep class]] ? [(NSBitmapImageRep *)rep CGImage] : NULL;
+    if (context == NULL || cgImg == NULL)
+        return NO;
+
+    CGFloat pxW = (CGFloat)CGImageGetWidth(cgImg);
+    CGFloat pxH = (CGFloat)CGImageGetHeight(cgImg);
+    CGFloat sxScale = pxW / imgSize.width;
+    CGFloat syScale = pxH / imgSize.height;
+
+    CGFloat srcX[3] = { 0.0, capL * sxScale, (imgSize.width - capR) * sxScale };
+    CGFloat srcW[3] = { capL * sxScale, (imgSize.width - capL - capR) * sxScale, capR * sxScale };
+    CGFloat dstX[3] = { rect.origin.x, rect.origin.x + dstL, rect.origin.x + rect.size.width - dstR };
+    CGFloat dstW[3] = { dstL, rect.size.width - dstL - dstR, dstR };
+
+    CGFloat srcY[3] = { (imgSize.height - capB) * syScale, capT * syScale, 0.0 };
+    CGFloat srcH[3] = { capB * syScale, (imgSize.height - capB - capT) * syScale, capT * syScale };
+    CGFloat dstY[3] = { rect.origin.y, rect.origin.y + dstB, rect.origin.y + rect.size.height - dstT };
+    CGFloat dstH[3] = { dstB, rect.size.height - dstB - dstT, dstT };
+    if (_isFlipped) {
+        /* Match NSImage -isFlipped: mirror the slice rows vertically inside rect. */
+        for (int row = 0; row < 3; row++) {
+            dstY[row] = rect.origin.y + rect.size.height - (dstY[row] - rect.origin.y) - dstH[row];
+        }
+    }
+    CGFloat tileW = imgSize.width - capL - capR;
+    CGFloat tileH = imgSize.height - capB - capT;
+
+    CGContextSaveGState(context);
+    if (CGContextSupportsGlobalAlpha(context))
+        CGContextSetAlpha(context, fraction);
+    [[NSGraphicsContext currentContext] setCompositingOperation:operation];
+
+    for (int row = 0; row < 3; row++) {
+        if (srcH[row] <= 0.0 || dstH[row] <= 0.0)
+            continue;
+        for (int col = 0; col < 3; col++) {
+            if (srcW[col] <= 0.0 || dstW[col] <= 0.0)
+                continue;
+            CGRect crop = CGRectMake(srcX[col], srcY[row], srcW[col], srcH[row]);
+            CGImageRef slice = CGImageCreateWithImageInRect(cgImg, crop);
+            if (slice == NULL)
+                continue;
+            CGRect dRect = CGRectMake(dstX[col], dstY[row], dstW[col], dstH[row]);
+            if (_resizingMode == NSImageResizingModeTile && (col == 1 || row == 1)) {
+                CGFloat stepX = (col == 1 && tileW > 0.0) ? tileW : dRect.size.width;
+                CGFloat stepY = (row == 1 && tileH > 0.0) ? tileH : dRect.size.height;
+                CGContextSaveGState(context);
+                CGContextClipToRect(context, dRect);
+                for (CGFloat ty = dRect.origin.y; ty < dRect.origin.y + dRect.size.height; ty += stepY) {
+                    for (CGFloat tx = dRect.origin.x; tx < dRect.origin.x + dRect.size.width; tx += stepX) {
+                        CGContextDrawImage(context, CGRectMake(tx, ty, stepX, stepY), slice);
+                    }
+                }
+                CGContextRestoreGState(context);
+            } else {
+                CGContextDrawImage(context, dRect, slice);
+            }
+            CGImageRelease(slice);
+        }
+    }
+
+    CGContextRestoreGState(context);
+    return YES;
+}
+
 -(void)drawInRect:(NSRect)rect fromRect:(NSRect)source operation:(NSCompositingOperation)operation fraction:(CGFloat)fraction {
 
         // Keep a lid on any intermediate allocations while producing caches
         NSAutoreleasePool *pool=[NSAutoreleasePool new];
+
+        if (_capInsets.top > 0.0 || _capInsets.left > 0.0 || _capInsets.bottom > 0.0 || _capInsets.right > 0.0) {
+            NSRect capFullRect = { .origin = NSZeroPoint, .size = self.size };
+            if (NSIsEmptyRect(source) || NSEqualRects(source, capFullRect)) {
+                if ([self _edenDrawNineSlicedInRect:rect operation:operation fraction:fraction]) {
+                    [pool release];
+                    return;
+                }
+            }
+        }
 
         if (_symbolName != nil && NSIsEmptyRect(source)) {
             CGContextRef ctx = NSCurrentGraphicsPort();
