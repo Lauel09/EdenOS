@@ -253,11 +253,20 @@ def main() -> int:
     ap.add_argument("--out", required=True)
     ap.add_argument("--raw", default="")
     ap.add_argument("--minimal", action="store_true", help="only active/inactive frame")
+    ap.add_argument("--scene", choices=("full", "blur"), default="full",
+                    help="blur captures only the opt-in backdrop-blur pattern scene")
     ap.add_argument("--timeout", type=float, default=90.0)
     args = ap.parse_args()
     q = QMPDriver.connect_unix(args.qmp)
     wait_ready(Path(args.serial), args.timeout)
     raw = Path(args.raw) if args.raw else None
+    if args.scene == "blur":
+        out_dir = Path(args.out)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        time.sleep(1.0)
+        shot(q, out_dir, "shadow-2x-blur", raw, keep_ppm=True)
+        print("CAPTURE PASS", args.out)
+        return 0
     capture(q, Path(args.out), raw, not args.minimal, Path(args.serial))
     print("CAPTURE PASS", args.out)
     return 0

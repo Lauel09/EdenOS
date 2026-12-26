@@ -4,7 +4,7 @@
  * Implements:
  *   Pass 0: Dirty-rect damage culling & scissoring (up to 8 rects)
  *   Pass 1: Pre-baked resident wallpaper VkImage + opaque windows
- *   Pass 2: Opt-in 2-pass Dual-Kawase backdrop blur (OFF by default: 0 bytes)
+ *   Pass 2: Opt-in radius-derived separable backdrop blur (OFF by default: 0 bytes)
  *   Pass 3: Analytical SDF rounded corners, two-layer drop shadow, 1px hairline
  *           & 1px inner specular rim in premultiplied SrcOver
  *   Pass 4: Zero-copy SET_SCANOUT_BLOB + fence wait (when VirtIO blob active)
@@ -126,8 +126,9 @@ static struct {
     VkRenderPass rp_clear;
 
     VkPipeline pipe_blit_sdf;
-    VkPipeline pipe_kawase_down;
-    VkPipeline pipe_kawase_up;
+    VkPipeline pipe_blur_down;
+    VkPipeline pipe_blur_box;
+    VkPipeline pipe_blur_up;
 
     /* Main render target (full resolution) + linear readback staging buffer */
     sl_vk_rt_t main_rt;
@@ -152,12 +153,12 @@ static struct {
     VkImageView dummy_view;
     VkDescriptorSet dummy_desc;
 
-    /* Opt-in Dual-Kawase blur pyramid (lazily allocated ONLY when Blur ON) */
-    sl_vk_rt_t blur_half;
+    /* Opt-in radius-derived separable blur targets (lazily allocated ONLY when Blur ON) */
     sl_vk_rt_t blur_quarter;
+    sl_vk_rt_t blur_quarter_tmp;
     VkDescriptorSet main_desc;
-    VkDescriptorSet blur_half_desc;
     VkDescriptorSet blur_quarter_desc;
+    VkDescriptorSet blur_quarter_tmp_desc;
     int blur_targets_ready;
 
     /* Generation/LRU IOSurface texture cache */
@@ -355,49 +356,45 @@ static int create_rt(sl_vk_rt_t *rt, uint32_t w, uint32_t h, VkImageUsageFlags e
 }
 
 static void destroy_blur_targets(void) {
-    destroy_rt(&g_vk.blur_half);
     destroy_rt(&g_vk.blur_quarter);
+    destroy_rt(&g_vk.blur_quarter_tmp);
     g_vk.blur_targets_ready = 0;
     g_vk.stats.blur_buffer_bytes = 0;
 }
 
 static int ensure_blur_targets(void) {
-    uint32_t hw = (g_vk.main_rt.w + 1u) / 2u;
-    uint32_t hh = (g_vk.main_rt.h + 1u) / 2u;
-    uint32_t qw = (hw + 1u) / 2u;
-    uint32_t qh = (hh + 1u) / 2u;
-    if (hw == 0)
-        hw = 1;
-    if (hh == 0)
-        hh = 1;
+    uint32_t qw = (g_vk.main_rt.w + 3u) / 4u;
+    uint32_t qh = (g_vk.main_rt.h + 3u) / 4u;
     if (qw == 0)
         qw = 1;
     if (qh == 0)
         qh = 1;
 
-    if (g_vk.blur_targets_ready && g_vk.blur_half.w == hw && g_vk.blur_half.h == hh &&
-        g_vk.blur_quarter.w == qw && g_vk.blur_quarter.h == qh) {
+    if (g_vk.blur_targets_ready && g_vk.blur_quarter.w == qw && g_vk.blur_quarter.h == qh &&
+        g_vk.blur_quarter_tmp.w == qw && g_vk.blur_quarter_tmp.h == qh) {
         return 1;
     }
 
     destroy_blur_targets();
-    if (!create_rt(&g_vk.blur_half, hw, hh, 0) || !create_rt(&g_vk.blur_quarter, qw, qh, 0)) {
+    if (!create_rt(&g_vk.blur_quarter, qw, qh, 0) ||
+        !create_rt(&g_vk.blur_quarter_tmp, qw, qh, 0)) {
         destroy_blur_targets();
         return 0;
     }
-
-    if (g_vk.blur_half_desc == VK_NULL_HANDLE)
-        g_vk.blur_half_desc = alloc_and_bind_image_desc(g_vk.blur_half.view);
-    else
-        update_image_desc(g_vk.blur_half_desc, g_vk.blur_half.view);
 
     if (g_vk.blur_quarter_desc == VK_NULL_HANDLE)
         g_vk.blur_quarter_desc = alloc_and_bind_image_desc(g_vk.blur_quarter.view);
     else
         update_image_desc(g_vk.blur_quarter_desc, g_vk.blur_quarter.view);
 
+    if (g_vk.blur_quarter_tmp_desc == VK_NULL_HANDLE)
+        g_vk.blur_quarter_tmp_desc = alloc_and_bind_image_desc(g_vk.blur_quarter_tmp.view);
+    else
+        update_image_desc(g_vk.blur_quarter_tmp_desc, g_vk.blur_quarter_tmp.view);
+
     g_vk.blur_targets_ready = 1;
-    g_vk.stats.blur_buffer_bytes = g_vk.blur_half.alloc_bytes + g_vk.blur_quarter.alloc_bytes;
+    g_vk.stats.blur_buffer_bytes =
+        g_vk.blur_quarter.alloc_bytes + g_vk.blur_quarter_tmp.alloc_bytes;
     return 1;
 }
 
@@ -1310,10 +1307,11 @@ int sl_vk_comp_init(uint32_t width, uint32_t height, io_connect_t gpu_conn) {
 
     if (!create_pipeline(kSLVkShaderBlitSdfFrag, kSLVkShaderBlitSdfFragSize, 1,
                          &g_vk.pipe_blit_sdf) ||
-        !create_pipeline(kSLVkShaderKawaseDownFrag, kSLVkShaderKawaseDownFragSize, 0,
-                         &g_vk.pipe_kawase_down) ||
-        !create_pipeline(kSLVkShaderKawaseUpFrag, kSLVkShaderKawaseUpFragSize, 1,
-                         &g_vk.pipe_kawase_up))
+        !create_pipeline(kSLVkShaderBlurDownFrag, kSLVkShaderBlurDownFragSize, 0,
+                         &g_vk.pipe_blur_down) ||
+        !create_pipeline(kSLVkShaderBlurBoxFrag, kSLVkShaderBlurBoxFragSize, 0,
+                         &g_vk.pipe_blur_box) ||
+        !create_pipeline(kSLVkShaderBlurUpFrag, kSLVkShaderBlurUpFragSize, 1, &g_vk.pipe_blur_up))
         goto fail;
 
     /* 1x1 white dummy texture */
@@ -1578,7 +1576,7 @@ int sl_vk_comp_composite_frame(uint8_t *dst_base, uint32_t dst_stride, const ca_
         }
     }
 
-    /* Pass 2 & Pass 3: Per-window back-to-front opt-in Dual-Kawase blur or fast tint,
+    /* Pass 2 & Pass 3: Per-window back-to-front opt-in separable box blur or fast tint,
      * drop shadow, titlebar, analytical SDF rounded-corner IOSurface blit, and
      * 1px outer hairline + 1px inner specular rim. */
     for (size_t i = 0; i < nwins && i < 64; i++) {
@@ -1608,167 +1606,170 @@ int sl_vk_comp_composite_frame(uint8_t *dst_base, uint32_t dst_stride, const ca_
         int32_t top_y = w->titled ? (w->y - tb_h) : w->y;
         int32_t full_h = w->titled ? (w->h + tb_h) : w->h;
 
-        /* Opt-in Pass 2: Dual-Kawase 2-pass blur ONLY when EDEN_BACKDROP_BLUR=1,
-         * tightly scissored to (window ∩ dirty_union) expanded by Dual-Kawase halo. */
+        /* Opt-in Pass 2: radius-derived 4x-downsampled separable box blur ONLY
+         * when EDEN_BACKDROP_BLUR=1, tightly scissored per window. */
         if (has_backdrop && blur_on && ensure_blur_targets()) {
             int32_t ix0 = w->x > ux0 ? w->x : ux0;
             int32_t iy0 = top_y > uy0 ? top_y : uy0;
             int32_t ix1 = (w->x + w->w) < ux1 ? (w->x + w->w) : ux1;
             int32_t iy1 = (top_y + full_h) < uy1 ? (top_y + full_h) : uy1;
             if (ix0 < ix1 && iy0 < iy1) {
-                int32_t halo = (int32_t)(16.0f * (backing_scale >= 1.0f ? backing_scale : 1.0f));
-                int32_t bx0 = ix0 - halo;
-                if (bx0 < 0)
-                    bx0 = 0;
-                int32_t by0 = iy0 - halo;
-                if (by0 < 0)
-                    by0 = 0;
-                int32_t bx1 = ix1 + halo;
-                if (bx1 > (int32_t)fb_w)
-                    bx1 = (int32_t)fb_w;
-                int32_t by1 = iy1 + halo;
-                if (by1 > (int32_t)fb_h)
-                    by1 = (int32_t)fb_h;
+                float blur_r = sl_backdrop_resolve_blur_radius(
+                    w->backdrop_material, w->backdrop_blur_radius, backing_scale);
+                int32_t rad_qtr = sl_backdrop_blur_quarter_radius(blur_r);
+                int32_t pad = sl_backdrop_blur_pad(blur_r);
 
-                int32_t hx0 = bx0 / 2;
-                int32_t hy0 = by0 / 2;
-                int32_t hx1 = (bx1 + 1) / 2;
-                int32_t hy1 = (by1 + 1) / 2;
-                if (hx1 > (int32_t)g_vk.blur_half.w)
-                    hx1 = (int32_t)g_vk.blur_half.w;
-                if (hy1 > (int32_t)g_vk.blur_half.h)
-                    hy1 = (int32_t)g_vk.blur_half.h;
-                if (hx1 <= hx0)
-                    hx1 = hx0 + 1;
-                if (hy1 <= hy0)
-                    hy1 = hy0 + 1;
+                int32_t rx0 = ix0 - pad;
+                if (rx0 < 0)
+                    rx0 = 0;
+                int32_t ry0 = iy0 - pad;
+                if (ry0 < 0)
+                    ry0 = 0;
+                int32_t rx1 = ix1 + pad;
+                if (rx1 > (int32_t)fb_w)
+                    rx1 = (int32_t)fb_w;
+                int32_t ry1 = iy1 + pad;
+                if (ry1 > (int32_t)fb_h)
+                    ry1 = (int32_t)fb_h;
+                int32_t rw = rx1 - rx0;
+                int32_t rh = ry1 - ry0;
+                int32_t dw = (rw + 3) / 4;
+                int32_t dh = (rh + 3) / 4;
+                if (dw > (int32_t)g_vk.blur_quarter.w)
+                    dw = (int32_t)g_vk.blur_quarter.w;
+                if (dh > (int32_t)g_vk.blur_quarter.h)
+                    dh = (int32_t)g_vk.blur_quarter.h;
 
-                int32_t qx0 = hx0 / 2;
-                int32_t qy0 = hy0 / 2;
-                int32_t qx1 = (hx1 + 1) / 2;
-                int32_t qy1 = (hy1 + 1) / 2;
-                if (qx1 > (int32_t)g_vk.blur_quarter.w)
-                    qx1 = (int32_t)g_vk.blur_quarter.w;
-                if (qy1 > (int32_t)g_vk.blur_quarter.h)
-                    qy1 = (int32_t)g_vk.blur_quarter.h;
-                if (qx1 <= qx0)
-                    qx1 = qx0 + 1;
-                if (qy1 <= qy0)
-                    qy1 = qy0 + 1;
+                if (rw > 0 && rh > 0 && dw > 0 && dh > 0) {
+                    VkRect2D sc_q = {{0, 0}, {(uint32_t)dw, (uint32_t)dh}};
+                    VkViewport vp_qfull = {
+                        0, 0, (float)g_vk.blur_quarter.w, (float)g_vk.blur_quarter.h, 0, 1};
 
-                VkRect2D sc_h = {{hx0, hy0}, {(uint32_t)(hx1 - hx0), (uint32_t)(hy1 - hy0)}};
-                VkRect2D sc_q = {{qx0, qy0}, {(uint32_t)(qx1 - qx0), (uint32_t)(qy1 - qy0)}};
+                    vkCmdEndRenderPass(cmd);
+                    cmd_image_barrier(
+                        cmd, g_vk.main_rt.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                        VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
+                        VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
 
-                vkCmdEndRenderPass(cmd);
+                    /* Pass 2a: exact 4x4 box downsample of the padded source ROI.
+                     * The target may still be read by the previous window's upsample
+                     * pass, so wait for fragment reads before discarding it. */
+                    cmd_image_barrier(
+                        cmd, g_vk.blur_quarter.image, VK_IMAGE_LAYOUT_UNDEFINED,
+                        VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_ACCESS_SHADER_READ_BIT,
+                        VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                        VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
+                    VkRenderPassBeginInfo brp = {0};
+                    brp.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+                    brp.renderPass = g_vk.rp_load;
+                    brp.framebuffer = g_vk.blur_quarter.fb;
+                    brp.renderArea = sc_q;
+                    vkCmdBeginRenderPass(cmd, &brp, VK_SUBPASS_CONTENTS_INLINE);
+                    vkCmdSetViewport(cmd, 0, 1, &vp_qfull);
+                    vkCmdSetScissor(cmd, 0, 1, &sc_q);
+                    sl_vk_quad_pc_t bp = {0};
+                    bp.rect[2] = (float)dw;
+                    bp.rect[3] = (float)dh;
+                    bp.fb_uv[0] = (float)g_vk.blur_quarter.w;
+                    bp.fb_uv[1] = (float)g_vk.blur_quarter.h;
+                    bp.uv_off[0] = (float)rx0;
+                    bp.uv_off[1] = (float)ry0;
+                    bp.uv_off[2] = (float)rx1;
+                    bp.uv_off[3] = (float)ry1;
+                    record_quad(cmd, g_vk.pipe_blur_down, g_vk.main_desc, &bp);
+                    vkCmdEndRenderPass(cmd);
 
-                /* Transition main_rt -> SHADER_READ_ONLY_OPTIMAL */
-                cmd_image_barrier(cmd, g_vk.main_rt.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                                  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                                  VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
-                                  VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-                                  VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+                    /* Pass 2b: 2x separable box blur (H,V,H,V) at quarter res. */
+                    sl_vk_rt_t *src_rt = &g_vk.blur_quarter;
+                    sl_vk_rt_t *dst_rt = &g_vk.blur_quarter_tmp;
+                    VkDescriptorSet src_desc = g_vk.blur_quarter_desc;
+                    VkDescriptorSet dst_desc = g_vk.blur_quarter_tmp_desc;
+                    for (int p = 0; p < 4; p++) {
+                        cmd_image_barrier(
+                            cmd, src_rt->image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                            VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
+                            VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+                        cmd_image_barrier(cmd, dst_rt->image, VK_IMAGE_LAYOUT_UNDEFINED,
+                                          VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                                          VK_ACCESS_SHADER_READ_BIT,
+                                          VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                                          VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                                          VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
+                        brp.framebuffer = dst_rt->fb;
+                        vkCmdBeginRenderPass(cmd, &brp, VK_SUBPASS_CONTENTS_INLINE);
+                        vkCmdSetViewport(cmd, 0, 1, &vp_qfull);
+                        vkCmdSetScissor(cmd, 0, 1, &sc_q);
+                        bp = (sl_vk_quad_pc_t){0};
+                        bp.rect[2] = (float)dw;
+                        bp.rect[3] = (float)dh;
+                        bp.fb_uv[0] = (float)dst_rt->w;
+                        bp.fb_uv[1] = (float)dst_rt->h;
+                        bp.uv_off[0] = (float)dw;
+                        bp.uv_off[1] = (float)dh;
+                        bp.uv_off[2] = (float)rad_qtr;
+                        bp.uv_off[3] = (float)(p & 1);
+                        record_quad(cmd, g_vk.pipe_blur_box, src_desc, &bp);
+                        vkCmdEndRenderPass(cmd);
+                        sl_vk_rt_t *tmp_rt = src_rt;
+                        src_rt = dst_rt;
+                        dst_rt = tmp_rt;
+                        VkDescriptorSet tmp_desc = src_desc;
+                        src_desc = dst_desc;
+                        dst_desc = tmp_desc;
+                    }
+                    cmd_image_barrier(cmd, src_rt->image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                      VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                                      VK_ACCESS_SHADER_READ_BIT,
+                                      VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                                      VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+                    cmd_image_barrier(
+                        cmd, g_vk.main_rt.image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                        VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_ACCESS_SHADER_READ_BIT,
+                        VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                        VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
 
-                /* Downsample main -> blur_half (tightly scissored to halo-expanded window ROI) */
-                cmd_image_barrier(cmd, g_vk.blur_half.image, VK_IMAGE_LAYOUT_UNDEFINED,
-                                  VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 0,
-                                  VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
-                                  VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-                                  VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
-                VkRenderPassBeginInfo drp = {0};
-                drp.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
-                drp.renderPass = g_vk.rp_load;
-                drp.framebuffer = g_vk.blur_half.fb;
-                drp.renderArea = sc_h;
-                vkCmdBeginRenderPass(cmd, &drp, VK_SUBPASS_CONTENTS_INLINE);
-                VkViewport vp_h = {0, 0, (float)g_vk.blur_half.w, (float)g_vk.blur_half.h, 0, 1};
-                vkCmdSetViewport(cmd, 0, 1, &vp_h);
-                vkCmdSetScissor(cmd, 0, 1, &sc_h);
-                sl_vk_quad_pc_t kd = {0};
-                kd.rect[2] = (float)g_vk.blur_half.w;
-                kd.rect[3] = (float)g_vk.blur_half.h;
-                kd.fb_uv[0] = (float)g_vk.blur_half.w;
-                kd.fb_uv[1] = (float)g_vk.blur_half.h;
-                kd.fb_uv[2] = 1.0f;
-                kd.fb_uv[3] = 1.0f;
-                kd.uv_off[2] = 0.5f / (float)fb_w;
-                kd.uv_off[3] = 0.5f / (float)fb_h;
-                kd.color[0] = 2.0f;
-                record_quad(cmd, g_vk.pipe_kawase_down, g_vk.main_desc, &kd);
-                vkCmdEndRenderPass(cmd);
+                    vkCmdBeginRenderPass(cmd, &rpbi, VK_SUBPASS_CONTENTS_INLINE);
+                    vkCmdSetViewport(cmd, 0, 1, &vp_full);
+                    vkCmdSetScissor(cmd, 0, 1, &sc_union);
 
-                /* Downsample blur_half -> blur_quarter */
-                cmd_image_barrier(
-                    cmd, g_vk.blur_half.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
-                    VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-                    VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
-                cmd_image_barrier(cmd, g_vk.blur_quarter.image, VK_IMAGE_LAYOUT_UNDEFINED,
-                                  VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 0,
-                                  VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
-                                  VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-                                  VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
-                drp.framebuffer = g_vk.blur_quarter.fb;
-                drp.renderArea = sc_q;
-                vkCmdBeginRenderPass(cmd, &drp, VK_SUBPASS_CONTENTS_INLINE);
-                VkViewport vp_q = {0, 0, (float)g_vk.blur_quarter.w, (float)g_vk.blur_quarter.h,
-                                   0, 1};
-                vkCmdSetViewport(cmd, 0, 1, &vp_q);
-                vkCmdSetScissor(cmd, 0, 1, &sc_q);
-                kd.rect[2] = (float)g_vk.blur_quarter.w;
-                kd.rect[3] = (float)g_vk.blur_quarter.h;
-                kd.fb_uv[0] = (float)g_vk.blur_quarter.w;
-                kd.fb_uv[1] = (float)g_vk.blur_quarter.h;
-                kd.uv_off[2] = 0.5f / (float)g_vk.blur_half.w;
-                kd.uv_off[3] = 0.5f / (float)g_vk.blur_half.h;
-                kd.color[0] = 2.5f;
-                record_quad(cmd, g_vk.pipe_kawase_down, g_vk.blur_half_desc, &kd);
-                vkCmdEndRenderPass(cmd);
+                    sl_backdrop_preset_t preset;
+                    sl_backdrop_get_preset(w->backdrop_material, &preset);
+                    float tint_a =
+                        (w->backdrop_tint_opacity >= 0.0f)
+                            ? w->backdrop_tint_opacity
+                            : (win_dark ? preset.dark_tint_alpha : preset.light_tint_alpha);
 
-                /* Upsample blur_quarter -> main_rt with fused vibrancy + tint + SDF clip */
-                cmd_image_barrier(
-                    cmd, g_vk.blur_quarter.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
-                    VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-                    VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
-                cmd_image_barrier(cmd, g_vk.main_rt.image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                                  VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                                  VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
-                                  VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-                                  VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
-
-                vkCmdBeginRenderPass(cmd, &rpbi, VK_SUBPASS_CONTENTS_INLINE);
-                vkCmdSetViewport(cmd, 0, 1, &vp_full);
-                vkCmdSetScissor(cmd, 0, 1, &sc_union);
-
-                sl_backdrop_preset_t preset;
-                sl_backdrop_get_preset(w->backdrop_material, &preset);
-                float tint_a = (w->backdrop_tint_opacity >= 0.0f)
-                                   ? w->backdrop_tint_opacity
-                                   : (win_dark ? preset.dark_tint_alpha : preset.light_tint_alpha);
-
-                sl_vk_quad_pc_t ku = {0};
-                ku.rect[0] = (float)w->x;
-                ku.rect[1] = (float)top_y;
-                ku.rect[2] = (float)w->w;
-                ku.rect[3] = (float)full_h;
-                ku.fb_uv[0] = (float)fb_w;
-                ku.fb_uv[1] = (float)fb_h;
-                ku.fb_uv[2] = (float)w->w / (float)fb_w;
-                ku.fb_uv[3] = (float)full_h / (float)fb_h;
-                ku.uv_off[0] = (float)w->x / (float)fb_w;
-                ku.uv_off[1] = (float)top_y / (float)fb_h;
-                ku.uv_off[2] = cr;
-                ku.uv_off[3] = w->alpha;
-                ku.color[0] = (float)(win_dark ? preset.dark_r : preset.light_r) / 255.0f;
-                ku.color[1] = (float)(win_dark ? preset.dark_g : preset.light_g) / 255.0f;
-                ku.color[2] = (float)(win_dark ? preset.dark_b : preset.light_b) / 255.0f;
-                ku.color[3] = tint_a;
-                ku.extra[0] = 1.5f / (float)g_vk.blur_quarter.w;
-                ku.extra[1] = 1.5f / (float)g_vk.blur_quarter.h;
-                ku.extra[2] = preset.saturation;
-                ku.extra[3] = 1.0f; /* apply vibrancy + tint + SDF */
-                record_quad(cmd, g_vk.pipe_kawase_up, g_vk.blur_quarter_desc, &ku);
-                g_vk.stats.blur_passes++;
+                    sl_vk_quad_pc_t ku = {0};
+                    ku.rect[0] = (float)w->x;
+                    ku.rect[1] = (float)top_y;
+                    ku.rect[2] = (float)w->w;
+                    ku.rect[3] = (float)full_h;
+                    ku.fb_uv[0] = (float)fb_w;
+                    ku.fb_uv[1] = (float)fb_h;
+                    ku.fb_uv[2] = (float)w->w / (float)fb_w;
+                    ku.fb_uv[3] = (float)full_h / (float)fb_h;
+                    ku.uv_off[0] = (float)w->x / (float)fb_w;
+                    ku.uv_off[1] = (float)top_y / (float)fb_h;
+                    ku.uv_off[2] = cr;
+                    ku.uv_off[3] = w->alpha;
+                    ku.color[0] = (float)(win_dark ? preset.dark_r : preset.light_r) / 255.0f;
+                    ku.color[1] = (float)(win_dark ? preset.dark_g : preset.light_g) / 255.0f;
+                    ku.color[2] = (float)(win_dark ? preset.dark_b : preset.light_b) / 255.0f;
+                    ku.color[3] = tint_a;
+                    ku.extra[0] = preset.saturation;
+                    ku.extra[1] = (float)(win_dark ? 1 : 0);
+                    ku.extra[2] = (float)rx0;
+                    ku.extra[3] = (float)ry0;
+                    ku.rim[0] = (float)dw;
+                    ku.rim[1] = (float)dh;
+                    record_quad(cmd, g_vk.pipe_blur_up, src_desc, &ku);
+                    g_vk.stats.blur_passes++;
+                }
             }
         }
 
@@ -2117,10 +2118,12 @@ void sl_vk_comp_destroy(void) {
             vkFreeMemory(g_vk.device, g_vk.dummy_mem, NULL);
         if (g_vk.pipe_blit_sdf != VK_NULL_HANDLE)
             vkDestroyPipeline(g_vk.device, g_vk.pipe_blit_sdf, NULL);
-        if (g_vk.pipe_kawase_down != VK_NULL_HANDLE)
-            vkDestroyPipeline(g_vk.device, g_vk.pipe_kawase_down, NULL);
-        if (g_vk.pipe_kawase_up != VK_NULL_HANDLE)
-            vkDestroyPipeline(g_vk.device, g_vk.pipe_kawase_up, NULL);
+        if (g_vk.pipe_blur_down != VK_NULL_HANDLE)
+            vkDestroyPipeline(g_vk.device, g_vk.pipe_blur_down, NULL);
+        if (g_vk.pipe_blur_box != VK_NULL_HANDLE)
+            vkDestroyPipeline(g_vk.device, g_vk.pipe_blur_box, NULL);
+        if (g_vk.pipe_blur_up != VK_NULL_HANDLE)
+            vkDestroyPipeline(g_vk.device, g_vk.pipe_blur_up, NULL);
         if (g_vk.rp_load != VK_NULL_HANDLE)
             vkDestroyRenderPass(g_vk.device, g_vk.rp_load, NULL);
         if (g_vk.rp_clear != VK_NULL_HANDLE)
