@@ -85,7 +85,14 @@ IOReturn EdenXHCIUSBBus::UIMClosePipe(USBDeviceAddress address, Endpoint *endpoi
 
 IOReturn EdenXHCIUSBBus::UIMAbortPipe(USBDeviceAddress address, Endpoint *endpoint)
 {
-    return kIOReturnSuccess;
+    UInt32 slotId = address;
+    if (slotId >= 64 || !endpoint || !fPort)
+        return kIOReturnBadArgument;
+    UInt32 dci = (endpoint->transferType == kUSBControl)
+                     ? 1U
+                     : ((UInt32)endpoint->number * 2U +
+                        (endpoint->direction == kUSBIn ? 1U : 0U));
+    return fPort->abortEndpoint(slotId, dci);
 }
 
 IOReturn EdenXHCIUSBBus::UIMClearPipeStall(USBDeviceAddress address, Endpoint *endpoint)
@@ -124,9 +131,11 @@ IOReturn EdenXHCIUSBBus::UIMDeviceRequest(IOUSBDevRequest *request, USBDeviceAdd
     bool in = (request->bmRequestType & 0x80) != 0;
     UInt32 timeoutMs = resolveTimeoutMs(noDataTimeout, completionTimeout, 1000);
     UInt16 actual = 0;
-    bool ok = fPort->controlTransfer(slotId, setup, request->pData, request->wLength, in, &actual, timeoutMs);
+    IOReturn status = kIOReturnError;
+    bool ok = fPort->controlTransfer(slotId, setup, request->pData, request->wLength, in,
+                                     &actual, timeoutMs, &status);
     request->wLenDone = ok ? actual : 0;
-    return ok ? kIOReturnSuccess : kIOReturnError;
+    return ok ? kIOReturnSuccess : status;
 }
 
 IOReturn EdenXHCIUSBBus::UIMReadWrite(IOMemoryDescriptor *buffer, USBDeviceAddress address,
@@ -168,7 +177,9 @@ IOReturn EdenXHCIUSBBus::UIMReadWrite(IOMemoryDescriptor *buffer, USBDeviceAddre
 
     UInt32 timeoutMs = resolveTimeoutMs(noDataTimeout, completionTimeout, 5000);
     UInt32 actual = 0;
-    bool ok = fPort->bulkTransfer(slotId, endpoint->number, !isWrite, bounce, len, timeoutMs, &actual);
+    IOReturn status = kIOReturnError;
+    bool ok = fPort->bulkTransfer(slotId, endpoint->number, !isWrite, bounce, len, timeoutMs,
+                                  &actual, &status);
 
     if (ok && !isWrite && actual > 0)
         buffer->writeBytes(0, bounce->getBytesNoCopy(), actual);
@@ -177,5 +188,5 @@ IOReturn EdenXHCIUSBBus::UIMReadWrite(IOMemoryDescriptor *buffer, USBDeviceAddre
         *bytesDoneOut = actual;
 
     bounce->release();
-    return ok ? kIOReturnSuccess : kIOReturnError;
+    return ok ? kIOReturnSuccess : status;
 }

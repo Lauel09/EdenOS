@@ -204,6 +204,8 @@ private:
         UInt64        shortTRB;
     };
     XferCompletion fXferDone[64][32]; /* [slotId][DCI] */
+    bool           fXferActive[64][32];
+    bool           fAbortRequested[64][32];
     /* Last command completion (commands are serialized under fCmdLock). */
     volatile UInt64 fCmdDoneParam;
     volatile bool   fCmdDonePending;
@@ -299,7 +301,12 @@ private:
 
     /* Poll the event ring for a Transfer Event on the given slot/endpoint. */
     bool waitTransferEvent(UInt32 slotId, UInt32 epDCI, UInt8 *outCC, UInt32 timeoutMs = 1000,
-                           UInt64 *outParam = NULL, UInt32 *outStatus = NULL);
+                           UInt64 *outParam = NULL, UInt32 *outStatus = NULL,
+                           bool *outAborted = NULL);
+
+    /* Cancel an in-flight transfer on (slotId, dci) and wait for its ring
+     * cleanup (Stop EP + Set TR Dequeue) to complete. */
+    IOReturn abortEndpoint(UInt32 slotId, UInt32 dci);
 
     /* Sole consumer of the event ring: drain all currently-available events
      * under fEventLock, recording each into fXferDone[][]/fCmdDone* for the
@@ -326,7 +333,7 @@ private:
                                   UInt32 parentHubSlot, UInt32 parentPortNum);
     bool controlTransfer(UInt32 slotId, const USBSetupPacket &setup,
                          void *buf, UInt16 len, bool in, UInt16 *done = NULL,
-                         UInt32 timeoutMs = 1000);
+                         UInt32 timeoutMs = 1000, IOReturn *outStatus = NULL);
     bool readDescriptor(UInt32 slotId, const USBSetupPacket &setup, void *buf, UInt16 len);
     bool evaluateEP0MaxPacket(UInt32 slotId, UInt16 maxPkt);
     bool getStringDescriptor(UInt32 slotId, UInt8 index, char *outBuf, UInt32 maxLen);
@@ -334,7 +341,7 @@ private:
                                 UInt8 outEp, UInt16 outMaxPkt);
     bool bulkTransfer(UInt32 slotId, UInt8 epNum, bool in,
                       IOBufferMemoryDescriptor *xferMem, UInt32 len, UInt32 timeoutMs,
-                      UInt32 *bytesDoneOut = NULL);
+                      UInt32 *bytesDoneOut = NULL, IOReturn *outStatus = NULL);
     void recoverHaltedEndpoint(UInt32 slotId, UInt8 epNum, bool in);
     bool stopAndDequeueEndpoint(UInt32 slotId, UInt32 dci,
                                 IOBufferMemoryDescriptor *ringMem,
