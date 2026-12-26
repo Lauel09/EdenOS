@@ -9,7 +9,6 @@
 #import <AppKit/NSWindow-Private.h>
 #import <AppKit/NSToolbar.h>
 #import <AppKit/NSView.h>
-#import <Foundation/NSValue.h>
 #import <CoreGraphics/CGWindow.h>
 
 @interface NSToolbar (EdenContentLayoutRectPrivate)
@@ -26,44 +25,6 @@ static BOOL EdenContentLayoutUsesFullFrame(NSUInteger styleMask) {
 }
 
 @implementation NSWindow (EdenContentLayoutRect)
-
-+ (NSRect)frameRectForContentRect:(NSRect)contentRect styleMask:(unsigned)styleMask {
-    if (EdenContentLayoutUsesFullFrame(styleMask)) {
-        return contentRect;
-    }
-    return CGOutsetRectForNativeWindowBorder(contentRect, styleMask);
-}
-
-+ (NSRect)contentRectForFrameRect:(NSRect)frameRect styleMask:(unsigned)styleMask {
-    if (EdenContentLayoutUsesFullFrame(styleMask)) {
-        return frameRect;
-    }
-    return CGInsetRectForNativeWindowBorder(frameRect, styleMask);
-}
-
-- (NSRect)frameRectForContentRect:(NSRect)contentRect {
-    unsigned styleMask = [self styleMask];
-    NSRect result = EdenContentLayoutUsesFullFrame(styleMask)
-                        ? contentRect
-                        : CGOutsetRectForNativeWindowBorder(contentRect, styleMask);
-    if (!EdenContentLayoutUsesFullFrame(styleMask) && _toolbar != nil &&
-        [_toolbar _view] != nil && ![[_toolbar _view] isHidden]) {
-        result.size.height += [[_toolbar _view] frame].size.height;
-    }
-    return result;
-}
-
-- (NSRect)contentRectForFrameRect:(NSRect)frameRect {
-    unsigned styleMask = [self styleMask];
-    NSRect result = EdenContentLayoutUsesFullFrame(styleMask)
-                        ? frameRect
-                        : CGInsetRectForNativeWindowBorder(frameRect, styleMask);
-    if (!EdenContentLayoutUsesFullFrame(styleMask) && _toolbar != nil &&
-        [_toolbar _view] != nil && ![[_toolbar _view] isHidden]) {
-        result.size.height -= [[_toolbar _view] frame].size.height;
-    }
-    return result;
-}
 
 - (NSRect)contentLayoutRect {
     unsigned styleMask = [self styleMask];
@@ -92,35 +53,6 @@ static BOOL EdenContentLayoutUsesFullFrame(NSUInteger styleMask) {
         height = 0.0;
     }
     return NSMakeRect(0.0, 0.0, _frame.size.width, height);
-}
-
-- (void)_toolbarSizeDidChangeFromOldHeight:(CGFloat)oldHeight {
-    NSView *toolbarView = [_toolbar _view];
-    NSUInteger mask = [[self contentView] autoresizingMask];
-    NSRect frame = [self frame];
-    BOOL fullSizeContent = EdenContentLayoutUsesFullFrame([self styleMask]);
-
-    [_toolbar layoutFrameSizeWithWidth:NSWidth([[self _backgroundView] bounds])];
-    CGFloat newHeight = (_toolbar == nil) ? 0.0 : [_toolbar visibleHeight];
-    CGFloat contentHeightDelta = newHeight - oldHeight;
-
-    if (!fullSizeContent) {
-        frame.size.height += contentHeightDelta;
-        frame.origin.y -= contentHeightDelta;
-    }
-
-    NSPoint toolbarOrigin;
-    NSRect backgroundBounds = [self _backgroundView].bounds;
-    toolbarOrigin.x = backgroundBounds.origin.x;
-    toolbarOrigin.y = NSMaxY([[self contentView] frame]) -
-                     (fullSizeContent ? newHeight : contentHeightDelta);
-    [toolbarView setFrameOrigin:toolbarOrigin];
-
-    if (!fullSizeContent) {
-        [[self contentView] setAutoresizingMask:NSViewNotSizable];
-        [self setFrame:frame display:NO animate:NO];
-        [[self contentView] setAutoresizingMask:mask];
-    }
 }
 
 @end
