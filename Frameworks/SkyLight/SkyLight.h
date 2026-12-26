@@ -100,7 +100,9 @@ int SLSSetWindowTags(CGSConnectionID cid, CGSWindowID wid,
                      const unsigned long long *tags, unsigned int mask);
 int SLSClearWindowTags(CGSConnectionID cid, CGSWindowID wid,
                        const unsigned long long *tags, unsigned int mask);
-/* Apple: CGSSetWindowShadowAndRimParameters. */
+/* Apple: CGSSetWindowShadowAndRimParameters.
+ * stdDev, offsetX and offsetY are in points; the server scales them by the
+ * window's backing scale. Callers must pass points, never pixels. */
 int SLSSetWindowShadowAndRimParameters(CGSConnectionID cid, CGSWindowID wid,
         CGFloat stdDev, CGFloat density, int offsetX, int offsetY, int flags);
 /* Apple: CGSCopyWindowProperty / CGSSetWindowProperty. */
@@ -112,6 +114,9 @@ int SLSGetScreenRectForWindow(CGSConnectionID cid, CGSWindowID wid, void *rect);
 /* Apple: CGSSetWindowAlpha / CGSSetWindowOpacity (host: 0 for wid 0). */
 int SLSSetWindowAlpha(CGSConnectionID cid, CGSWindowID wid, float alpha);
 int SLSSetWindowOpacity(CGSConnectionID cid, CGSWindowID wid, bool isOpaque);
+/* Click-through: when true the server omits this window from input queries
+ * and hit testing so clicks pass to interactive windows beneath it. */
+int SLSSetWindowIgnoresMouseEvents(CGSConnectionID cid, CGSWindowID wid, bool ignores);
 /* Apple: sharing/resolution/autofill. */
 int SLSGetWindowSharingState(CGSConnectionID cid, CGSWindowID wid, int *state);
 int SLSSetWindowSharingState(CGSConnectionID cid, CGSWindowID wid, int state);
@@ -163,6 +168,9 @@ typedef void *CGSRegionEnumeratorRef;
 
 int SLSNewRegionWithRect(const CGRect *rect, CGSRegionRef *outRegion);
 int SLSNewEmptyRegion(CGSRegionRef *outRegion);
+int SLSRegionCreateWithBytes(const void *bytes, size_t length, CGSRegionRef *outRegion);
+const void *SLSRegionGetDataBytePtr(CGSRegionRef region);
+size_t SLSRegionGetDataLength(CGSRegionRef region);
 int SLSReleaseRegion(CGSRegionRef region);
 int SLSRegionRetain(CGSRegionRef region);
 int SLSRegionIsEmpty(CGSRegionRef region);
@@ -488,6 +496,9 @@ typedef enum SLBackdropAppearance {
     SLBackdropAppearanceDark  = 2
 } SLBackdropAppearance;
 
+/* blurRadius and cornerRadius overrides are in backing pixels (pass <= 0 for
+ * blur to use the material preset; pass cornerRadius < 0 to use the preset
+ * or default radius, or >= 0 for an explicit pixel radius). */
 int SLSWindowSetBackdropMaterial(CGSConnectionID cid, CGSWindowID wid,
                                  int32_t material, int32_t appearance,
                                  float blurRadius, float cornerRadius,

@@ -8,6 +8,8 @@ layout(push_constant) uniform QuadPC {
     vec4 uv_off;    // uv_off_x, uv_off_y, corner_radius, alpha
     vec4 color;     // r, g, b, a (premultiplied or tint)
     vec4 extra;     // mode, param0, param1, param2
+    vec4 rim;       // outer_density, inner_density, outer_width_px, inner_width_px
+    vec4 colors;    // packed outer RGB, packed inner RGB, rim flags, 0
 } pc;
 
 layout(location = 0) out vec2 v_uv;

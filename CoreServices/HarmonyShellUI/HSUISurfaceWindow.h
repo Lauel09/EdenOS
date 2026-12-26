@@ -57,8 +57,9 @@ typedef struct HSUISurfaceWindowOps {
     bool (*flushWindow)(void *ctx, uint32_t wid, int32_t wPx, int32_t hPx);
     bool (*setBackdropMaterial)(void *ctx, uint32_t wid, int32_t material, int32_t appearance,
                                 float blurRadiusPx, float cornerRadiusPx, float tintOpacity);
-    bool (*setShadowAndRim)(void *ctx, uint32_t wid, double stdDevPx, double density,
-                            int32_t offsetXPx, int32_t offsetYPx, int32_t flags);
+    /* stdDevPt, offsetXPt and offsetYPt are points; SkyLight scales them. */
+    bool (*setShadowAndRim)(void *ctx, uint32_t wid, double stdDevPt, double density,
+                            int32_t offsetXPt, int32_t offsetYPt, int32_t flags);
     bool (*createSurface)(void *ctx, int32_t wPx, int32_t hPx, void **outSurfaceHandle,
                           size_t *outBytesPerRow);
     void (*releaseSurface)(void *ctx, void *surfaceHandle);

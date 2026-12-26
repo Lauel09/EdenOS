@@ -96,7 +96,7 @@ int main(void) {
               "win_list reply + max trailer <= 4096 bytes");
 
     /* CA_WIN_LIST_FOR_INPUT with query point respects input_rect without altering frame. */
-    sls_winlist_source_t src[2];
+    sls_winlist_source_t src[4];
     memset(src, 0, sizeof(src));
     /* Bottom window (app B): (100, 100, 500, 400) */
     src[0].used = 1;
@@ -155,6 +155,83 @@ int main(void) {
                                    wins, CA_WIN_LIST_MAX);
     EXPECT_EQ(n, 2u, "for_input without query point keeps top window for capture sync");
     EXPECT_EQ(wins[1].wid, 60u, "top window present without query point");
+
+    /* High-level overlay (Dock-style, level >= 20) with an input_rect: an input query
+     * at a point inside its input_rect includes it as topmost so normal windows beneath
+     * do not claim clicks routed to the overlay. Outside the input_rect it is omitted. */
+    src[2].used = 1;
+    src[2].wid = 70u;
+    src[2].owner_id = 0xD1u;
+    src[2].owner_pid = 300;
+    src[2].x = 0;
+    src[2].y = 300;
+    src[2].w = 1280;
+    src[2].h = 200;
+    src[2].has_input_rect = 1;
+    src[2].input_x = 10;
+    src[2].input_y = 10;
+    src[2].input_w = 200;
+    src[2].input_h = 100;
+    src[2].onscreen = 1;
+    src[2].has_surface = 1;
+    src[2].level = 21;
+    src[2].z_order = 10u;
+
+    n = sls_build_win_list_entries(src, 3u, 60u, 1, 1, 150, 350, 1280u, 800u, NULL, 0, 0, NULL,
+                                   wins, CA_WIN_LIST_MAX);
+    EXPECT_EQ(n, 3u, "input query inside overlay input_rect includes overlay");
+    EXPECT_EQ(wins[2].wid, 70u, "overlay is topmost in level-sorted input list");
+    EXPECT_EQ(wins[2].level, 21, "overlay keeps its high level");
+
+    n = sls_build_win_list_entries(src, 3u, 60u, 1, 1, 150, 450, 1280u, 800u, NULL, 0, 0, NULL,
+                                   wins, CA_WIN_LIST_MAX);
+    EXPECT_EQ(n, 2u, "input query outside overlay input_rect omits overlay");
+
+    n = sls_build_win_list_entries(src, 3u, 60u, 0, 0, 150, 350, 1280u, 800u, NULL, 0, 0, NULL,
+                                   wins, CA_WIN_LIST_MAX);
+    EXPECT_EQ(n, 2u, "non-input window list still omits level >= 20 overlay");
+
+    /* Click-through overlay (tooltip / drag-image-like level >= 20 window with
+     * ignoresMouseEvents) must not block input queries to normal windows below. */
+    src[3].used = 1;
+    src[3].wid = 80u;
+    src[3].owner_id = 0xE1u;
+    src[3].owner_pid = 400;
+    src[3].x = 100;
+    src[3].y = 100;
+    src[3].w = 500;
+    src[3].h = 400;
+    src[3].onscreen = 1;
+    src[3].has_surface = 1;
+    src[3].level = 101; /* tooltip-like popup */
+    src[3].ignores_mouse_events = 1;
+    src[3].z_order = 20u;
+
+    n = sls_build_win_list_entries(src, 4u, 60u, 1, 1, 300, 200, 1280u, 800u, NULL, 0, 0, NULL,
+                                   wins, CA_WIN_LIST_MAX);
+    EXPECT_EQ(n, 1u, "click-through tooltip window is omitted from input query");
+    EXPECT_EQ(wins[0].wid, 50u, "window beneath click-through tooltip remains exposed");
+
+    src[3].level = 21; /* drag-image-like level >= 20 click-through overlay */
+    n = sls_build_win_list_entries(src, 4u, 60u, 1, 1, 300, 200, 1280u, 800u, NULL, 0, 0, NULL,
+                                   wins, CA_WIN_LIST_MAX);
+    EXPECT_EQ(n, 1u, "click-through level >= 20 overlay is omitted from input query");
+    EXPECT_EQ(wins[0].wid, 50u, "window beneath click-through drag overlay remains exposed");
+
+    /* Non-click-through level >= 20 overlay still blocks clicks as before. */
+    src[3].ignores_mouse_events = 0;
+    n = sls_build_win_list_entries(src, 4u, 60u, 1, 1, 300, 200, 1280u, 800u, NULL, 0, 0, NULL,
+                                   wins, CA_WIN_LIST_MAX);
+    EXPECT_EQ(n, 2u, "interactive overlay remains in input query");
+    EXPECT_EQ(wins[1].wid, 80u, "interactive overlay is topmost at query point");
+
+    /* Click-through also applies to ordinary windows below level 20. */
+    src[1].ignores_mouse_events = 1;
+    n = sls_build_win_list_entries(src, 3u, 60u, 1, 1, 150, 200, 1280u, 800u, NULL, 0, 0, NULL,
+                                   wins, CA_WIN_LIST_MAX);
+    EXPECT_EQ(n, 1u, "click-through normal window is omitted from input query");
+    EXPECT_EQ(wins[0].wid, 50u, "click-through normal window exposes window beneath");
+    src[1].ignores_mouse_events = 0;
 
     if (g_fails == 0)
         printf("input_rect_test: PASS\n");
