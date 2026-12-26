@@ -546,11 +546,6 @@ static BOOL EdenTableCellIsEmpty(NSTextStorage *ts, NSRange range) {
     [ctx saveGraphicsState];
 
     NSColor *bg = [block backgroundColor];
-    if (bg != nil) {
-        [bg setFill];
-        NSRectFillUsingOperation(frame, NSCompositeSourceOver);
-    }
-
     CGFloat refW = frame.size.width;
     CGFloat bMinX = EdenTableResolvedLayerWidth(block, NSTextBlockBorder,
                                                 NSMinXEdge, refW);
@@ -562,6 +557,10 @@ static BOOL EdenTableCellIsEmpty(NSTextStorage *ts, NSRange range) {
                                                 NSMaxYEdge, refW);
 
     if (_collapsesBorders) {
+        if (bg != nil) {
+            [bg setFill];
+            NSRectFillUsingOperation(frame, NSCompositeSourceOver);
+        }
         NSColor *minYColor = [block borderColorForEdge:NSMinYEdge];
         if (bMinY > 0.0 && minYColor != nil) {
             [minYColor setFill];
@@ -613,6 +612,10 @@ static BOOL EdenTableCellIsEmpty(NSTextStorage *ts, NSRange range) {
                                       frame.size.width - mMinX - mMaxX,
                                       frame.size.height - mMinY - mMaxY);
         if (borderBox.size.width > 0.0 && borderBox.size.height > 0.0) {
+            if (bg != nil) {
+                [bg setFill];
+                NSRectFillUsingOperation(borderBox, NSCompositeSourceOver);
+            }
             NSColor *minYColor = [block borderColorForEdge:NSMinYEdge];
             if (bMinY > 0.0 && minYColor != nil) {
                 [minYColor setFill];
