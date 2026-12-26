@@ -49,7 +49,11 @@ KNOWN = {"unzoom-position": "P2-LIVE-41"}
 
 def metrics():
     text = (Path(__file__).resolve().parents[3] / "include/eden/HarmonyMetrics.h").read_text()
-    return {k: float(v) for k, v in re.findall(r"#define HM_CSD_(\w+)_PT\s+([\d.]+)", text)}
+    out = {k: float(v) for k, v in re.findall(r"#define HM_CSD_(\w+)_PT\s+([\d.]+)", text)}
+    out.update({k: float(v) for k, v in re.findall(r"#define HM_(\w+)_PT\s+([\d.]+)", text)
+                if k in ("TITLEBAR_HEIGHT", "MENUBAR_HEIGHT")})
+    out.update({k: float(v) for k, v in re.findall(r"#define HM_SS_(\w+)_PT\s+([\d.]+)", text)})
+    return out
 
 
 def cpu_ticks():
@@ -307,15 +311,32 @@ class Desktop(Probes):
     # --- speed ---------------------------------------------------------------
     def speed(self):
         ox, oy = self.org
-        detail = (ox + 251, oy + 41, ox + 851, oy + 616)
-        rows = [oy + 196, oy + 266, oy + 301, oy + 336, oy + 371, oy + 406, oy + 161, oy + 231]
+        m = self.m
+        # Settings opens as a fixed spatial grid (P8-DIFF-3): tiles live at
+        # HarmonyMetrics positions; opening one resizes the window so its
+        # top-left stays put, so tile coordinates stay valid throughout.
+        tb, bar_h = m["TOOLBAR_H"], m["TITLEBAR_HEIGHT"]
+        tile_w, tile_h = m["TILE_W"], m["TILE_H"]
+        gap = m["TILE_GAP_X"]
+        band_h, line, label_h = m["GRID_BAND_H"], m["GRID_HAIRLINE"], m["GROUP_LABEL_H"]
+        grid_x = lambda slot: ox + m["CONTENT_X"] + slot * (tile_w + gap) + tile_w / 2
+        grid_y = lambda band: oy + bar_h + tb + band * (band_h + line) + label_h + tile_h / 2
+        bands = [0, 0, 0, 1, 1, 1, 2, 3]
+        slots = [0, 1, 2, 0, 1, 2, 0, 0]
+        tiles = [(grid_x(sl), grid_y(bd)) for bd, sl in zip(bands, slots)]
+        show_all = (ox + m["CONTENT_X"] + m["NAV_BTN"] / 2, oy + bar_h + tb / 2)
+        detail = (ox + 24, oy + bar_h + 4, ox + m["WIN_WIDTH"] - 24, oy + bar_h + 560)
 
         def panes():
             out = []
-            for y in rows * 2:
-                self.glide(ox + 121, y, 3)
-                out.append(self.latency(self.tap, detail))
-                time.sleep(0.1)
+            for _ in range(2):
+                for (tx, ty) in tiles:
+                    self.glide(tx, ty, 3)
+                    out.append(self.latency(self.tap, detail))
+                    time.sleep(0.1)
+                    self.glide(*show_all, 3)
+                    out.append(self.latency(self.tap, detail))
+                    time.sleep(0.1)
             return out
 
         def menus():

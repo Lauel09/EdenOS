@@ -9,22 +9,30 @@
 @property (nonatomic, strong) NSColor *iconTint;
 @property (nonatomic, strong) NSArray<NSString *> *keywords;
 @property (nonatomic, assign) Class controllerClass;
+/* P8-DIFF-3 spatial grid placement (fixed; icons never move). */
+@property (nonatomic, assign) NSInteger groupIndex; /* band, 0..3 */
+@property (nonatomic, assign) NSInteger iconKind;   /* SSIconKind */
 @end
 
-@interface SSAppController : NSObject <NSApplicationDelegate, NSWindowDelegate, NSSplitViewDelegate>
+@interface SSAppController : NSObject <NSApplicationDelegate, NSWindowDelegate>
 
 @property (nonatomic, copy) NSString *initialPaneIdentifier;
 @property (nonatomic, assign) BOOL smokeTestMode;
 
 - (BOOL)selectPaneByNameOrURL:(NSString *)paneOrURL;
 - (NSArray<SSPaneDescriptor *> *)filteredPanesForQuery:(NSString *)query;
-- (NSString *)activePaneIdentifier;
+- (NSString *)bestMatchPaneIdentifierForQuery:(NSString *)query;
+- (NSString *)activePaneIdentifier; /* nil while the grid is showing */
 - (NSWindow *)mainWindow;
-- (CGFloat)sidebarWidth;
-- (NSArray<NSView *> *)sidebarRowViews;
-- (NSString *)paneIdentifierForSidebarRowView:(NSView *)rowView;
+- (NSArray<NSView *> *)gridTileViews; /* reading order across the four bands */
+- (NSString *)paneIdentifierForTileView:(NSView *)tileView;
 - (NSView *)hitTestWindowPoint:(NSPoint)windowPoint;
-- (BOOL)verifySidebarRowHitTesting;
+- (BOOL)verifyGridIconHitTesting;
+- (void)showAllPages;
+- (void)navigateBack;
+- (void)navigateForward;
+- (void)focusSearchField;
+- (CGFloat)windowContentHeightForCurrentState;
 - (int)runSmokeTestSync;
 
 @end
