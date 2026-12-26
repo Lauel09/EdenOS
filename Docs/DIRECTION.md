@@ -36,6 +36,9 @@ A later group does not take work away from an earlier one.
 - **A desktop of its own.** Harmony and its window server, SkyLightServer, are
   written for EdenOS and follow the Mac model. They do not use Wayland or X11.
 - **macOS is the test.** A behaviour is measured on macOS first, then on EdenOS.
+- **Desktop first.** EdenOS follows the Mac where it works well on a computer, not
+  where it copies the phone. System Settings opens as a grid that shows every
+  page at once, in every theme. It is not a scrolling sidebar.
 - **The owner is in charge.** No telemetry, no upsells, no block on the apps or
   drivers the owner chooses to run.
 
