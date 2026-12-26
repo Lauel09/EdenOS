@@ -67,6 +67,3 @@ never count as parity.
       of vendored (APSL/BSD/Apache) code
 - [ ] No build products, images, screenshots, or raw logs committed
 - [ ] License notices preserved (`LICENSES.md` map stays accurate)
-- [ ] No `Co-Authored-By:` or AI tool attribution trailers in commits
-      (`AGENTS.md` forbids them and `tools/fleet/hooks/commit-msg`
-      strips them; note any AI assistance factually above if relevant)
