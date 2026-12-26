@@ -16,7 +16,7 @@ Tracks `IOUSBFamily` and `EdenXHCIPort` transfer-layer defects discovered during
 ## Work items
 | # | Ticket | Problem | Required work | Status |
 |---|---|---|---|---|
-| 1 | `USB-1` | `IOUSBFamily` / `EdenXHCIPort` transfer layer drops actual lengths, truncates Interrupt-IN to one packet, ignores timeouts, frees timed-out DMA bounce buffers without Stop EP + Set TR Deq, has a no-op `UIMAbortPipe`, stalls pipes on timeout, and blocks independent bulk IN/OUT pipe setup | Fix all seven transfer-layer defects below across `IOUSBFamily` and `EdenXHCIPort` and preserve data across timeouts/stops/short packets (blocks `BT-1` on real hardware) | READY FOR REVIEW |
+| 1 | `USB-1` | `IOUSBFamily` / `EdenXHCIPort` transfer layer drops actual lengths, truncates Interrupt-IN to one packet, ignores timeouts, frees timed-out DMA bounce buffers without Stop EP + Set TR Deq, has a no-op `UIMAbortPipe`, stalls pipes on timeout, and blocks independent bulk IN/OUT pipe setup | Fix all seven transfer-layer defects below across `IOUSBFamily` and `EdenXHCIPort` and preserve data across timeouts/stops/short packets (blocks `BT-1` on real hardware) | ACCEPTED, AWAITING HARDWARE TEST |
 
 ## Detailed findings for `USB-1` (line numbers on `2d660422a`)
 
@@ -108,6 +108,15 @@ Tracks `IOUSBFamily` and `EdenXHCIPort` transfer-layer defects discovered during
   - Booted `arm64` QEMU with `qemu-xhci` + `usb-kbd` as the sole keyboard (no `virtio-keyboard-pci`), opened `EdenXHCIKeyboardService` directly via `IOHIDEventServiceUserClient` (`IOSharedDataQueue`), and injected 16 real key presses and 16 releases (letters `e`, `d`, `e`, `n`, space, digits `1`, `2`, `Shift_L` + `a` chord, `Return`, 2-key rollover `q` down / `w` down / `q` up / `w` up, `Backspace`, `Tab`, `Up`, `Escape`).
   - Result: `32/32` events received (`16` presses `down=1`, `16` releases `down=0`) in exact order with `0` dropped events and `0` kernel panics/`SIGSEGV`.
 - **Desktop gate:** desktop did not come up, cause unknown, not tested on the base branch. Track branch uses `build/gui-gate/paused` and `HB-GUI-interact-gate.sh --arch arm64 --build-only`.
+- **Laptop USB image (`P1-HW-1`, built from `ed91032ca`):**
+  - Built via `HB-P1-HW-1-laptop-usb-build-gate.sh` (`P1_HW_1_OUT=tracks/usb/artifacts/p1-hw-1-laptop-usb`, log `usb1-p1-hw-1-build-gate.log`): PASS (including negative truncated-image and GPT-corruption checks).
+  - Image path: `tracks/usb/artifacts/p1-hw-1-laptop-usb/usb.img` (`tracks/amd64-boot/artifacts` left untouched).
+  - Size: `665845760` bytes (`635 MiB`, GPT + FAT32 ESP `RAVYNUSB` + `400 MiB` `ravyn/root.img`, `boot-args=rd=md0`).
+  - SHA-256: `95adf9e1e58ca03da5d83a05c8b63681955979cf40d6a7a14c519b202fb69329`.
+  - In-image kext match (extracted from `usb.img` ESP `::/System/Library/Extensions/` and verified byte-for-byte with `cmp` and `shasum -a 256` against `../build/sysroot-amd64` built from `ed91032ca`):
+    - `EdenXHCIPort`: `cbc7942061c5a99502d0c932ffde31e5e1fbed5fcba4ac8fb0bedec2427829d5` (`194296` bytes), `Info.plist`: `df2e556182066b7e1569118b36712bac16c4ce442fb33b142e45b64951b471fe`.
+    - `IOUSBFamily`: `197dc37922187d5ddcd145d300761520c9c62b9557d68e509c514abe144eaf19` (`215328` bytes), `Info.plist`: `f97f3df172b436ddb29d536d27a4712990ee1aa0987226799cb0dcbe009ecfc1`.
+  - QEMU `amd64` emulated USB-stick boot (`usb1-p1-hw-1-qemu-boot.log`, `usb1-p1-hw-1-loader.log`): booted a CoW copy of `usb.img` on `qemu-xhci` (`usb-storage`, `bootindex=0`, `q35`, `Skylake-Client`, `8G`, `4` vCPUs, OVMF). OVMF booted `BOOTX64.EFI`, staged `49` kexts and the `400 MiB` `rd=md0` ramdisk, wrote `\ravyn\loader.log` (`191` lines), XNU `x86_64` probed `EdenXHCIPort` (`pci1b36,d`) and enumerated the USB stick (`slot 1`, SuperSpeed, `bulkIn=ep1(1024)` / `bulkOut=ep2(1024)`, `usbdisk0` `1300480` x `512` B), mounted `md0`, started `launchd[1]`, reached `login:` at `35.2s`, and brought `WindowServer` to `A0WS-READY` (`0` panics/`SIGSEGV`). Original `usb.img` SHA-256 verified unchanged afterward.
 
 ### Untested without physical hardware
 - Real Intel AX201 (`8087:0026`) USB Bluetooth traffic (multi-packet 257-byte HCI events, ACL bulk transfers, firmware download and re-enumeration).
@@ -120,3 +129,4 @@ Tracks `IOUSBFamily` and `EdenXHCIPort` transfer-layer defects discovered during
 - `USB-1` (rebased onto `track/amd64-boot` `2d660422a` on `track/usb`): Removed outdated `track/laptop-usb` note, re-verified all six findings and line numbers against `2d660422a`, and began baseline testing and implementation.
 - `USB-1` (round 1, commits `2dfa9d77b`..`28577cdc7`): Implemented F1–F6 and Finding #7; ASan+UBSan tests `f1`–`f6` and dual-arch `HB-L6-usb-xhci-gate.sh` passed.
 - `USB-1` (round 2, commits `5651b18eb`..`ceed02190`): Fixed persistent Interrupt-IN TD across idle timeouts, preserved completed/partial data on Stop Endpoint, retained DMA buffers on unconfirmed cancel, completed chained TDs on first short-packet event and ignored stale events; all 10 ASan+UBSan tests (`f1`–`f6`, `r1`–`r4`), dual-arch kext build/link, dual-arch `HB-L6-usb-xhci-gate.sh`, and live QEMU USB keyboard press/release verification (`32/32`) passed. Recorded Finding #7, Bluetooth follow-up, and desktop gate status. Status: `READY FOR REVIEW`.
+- `USB-1` (accepted at `ed91032ca`): Review accepted; status set to `ACCEPTED, AWAITING HARDWARE TEST`. Built laptop USB image via `HB-P1-HW-1-laptop-usb-build-gate.sh` (`tracks/usb/artifacts/p1-hw-1-laptop-usb/usb.img`, `665845760` bytes, SHA-256 `95adf9e1e58ca03da5d83a05c8b63681955979cf40d6a7a14c519b202fb69329`), confirmed `EdenXHCIPort` and `IOUSBFamily` inside the image match `ed91032ca` byte-for-byte, and booted a copy in QEMU `amd64` from `qemu-xhci` (`usb-storage`) through `BOOTX64.EFI`, `EdenXHCIPort`/`usbdisk0`, `md0` mount, `launchd`, `login:` (`35.2s`), and `WindowServer` (`A0WS-READY`, `0` panics).
