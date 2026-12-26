@@ -12,7 +12,7 @@ Adds hardware graphics, starting with Intel integrated graphics.
 ## Work items
 | # | Ticket | Problem | Required work | Status |
 |---|---|---|---|---|
-| 1 | `GPU-1` | The licences of the possible source files are only partly checked | Check every file of the OpenBSD `drm` and `i915` drivers that would be imported | OPEN |
+| 1 | `GPU-1` | The licences of the possible source files are only partly checked | Audit every file to be imported for the PR #8 route: FreeBSD `drm-kmod` + FreeBSD `LinuxKPI` + BSD/MIT subset of `WTLIntelGfx` first (excluding GPL-only and PolyForm NC files), with OpenBSD `drm`/`i915` as fallback | OPEN (reopened: rewrite `intel-gpu-licences.md` and `gpu1_licence_audit.sh` against pinned `drm-kmod`, `freebsd-src` LinuxKPI, `WTLIntelGfx`, and `openbsd-src`) |
 | 2 | `GPU-2` | No common kernel interface for GPU drivers | Design one for memory, command submission, synchronization and display, usable for Intel, Nvidia and Apple GPUs | OPEN |
 | 3 | `GPU-6` | `CARenderServerCore.c` opens `IOVirtIOGPU` directly for display modes, screen updates and the hardware cursor | Move these calls behind the display part of the `GPU-2` interface, implement it in `IOVirtIOGPU` first, and keep the firmware framebuffer as a fallback. The desktop must behave as before in the VM | OPEN |
 | 4 | `GPU-3` | No Intel display driver | Port mode setting for Ice Lake (`8086:8A56`), then brightness | OPEN |
