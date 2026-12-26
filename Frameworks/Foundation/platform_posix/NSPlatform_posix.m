@@ -126,12 +126,21 @@ static struct passwd *_pwEnt(void) {
 -(NSArray *)arguments {
     extern int                NSProcessInfoArgc;
     extern const char *const *NSProcessInfoArgv;
-    NSMutableArray *result=[NSMutableArray array];
+    NSMutableArray *result = [NSMutableArray array];
     int             i;
 
-    for(i=0;i<NSProcessInfoArgc;i++) {
-        NSString *s = [NSString stringWithCString:NSProcessInfoArgv[i]]; 
-        [result addObject:s];
+    if (NSProcessInfoArgv == NULL || NSProcessInfoArgc <= 0) {
+        return result;
+    }
+
+    for (i = 0; i < NSProcessInfoArgc; i++) {
+        if (NSProcessInfoArgv[i] == NULL) {
+            break;
+        }
+        NSString *s = [NSString stringWithCString:NSProcessInfoArgv[i]];
+        if (s != nil) {
+            [result addObject:s];
+        }
     }
 
     return result;

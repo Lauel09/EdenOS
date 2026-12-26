@@ -631,6 +631,19 @@ CF_INLINE Boolean __CFIsObjCObject(const void *cf) {
 - (CFAbsoluteTime)_nextDaylightSavingTimeTransitionAfterAbsoluteTime:(CFAbsoluteTime)at;
 - (BOOL)getCString:(char *)buffer maxLength:(NSUInteger)maxLength encoding:(NSUInteger)encoding;
 - (BOOL)_getCString:(char *)buffer maxLength:(NSUInteger)maxLength encoding:(CFStringEncoding)encoding;
+- (id)absoluteURL;
+- (id)scheme;
+- (id)host;
+- (id)port;
+- (id)user;
+- (id)password;
+- (id)parameterString;
+- (id)query;
+- (id)fragment;
+- (BOOL)isFileReferenceURL;
+- (id)localizedDescription;
+- (id)localizedFailureReason;
+- (id)localizedRecoverySuggestion;
 @end
 
 /* Return the result of the ObjC message so CF accessors on Foundation
@@ -643,10 +656,11 @@ CF_INLINE Boolean __CFIsObjCObject(const void *cf) {
             return (rettype)[(id)obj __VA_ARGS__]; \
         } \
     } while(0)
+#define CF_OBJC_CALLV(obj, ...) ([(id)(obj) __VA_ARGS__])
 #else
 #define CF_OBJC_FUNCDISPATCHV(typeID, rettype, obj, ...) do { } while(0)
-#endif
 #define CF_OBJC_CALLV(obj, ...) (0)
+#endif
 
 /* The toll-free bridging faces are Foundation classes, and dyld may run
  * Foundation's initializer (and its CFSetupFoundationBridging call) before

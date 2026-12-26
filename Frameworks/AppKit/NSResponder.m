@@ -319,6 +319,30 @@ static SEL _appkit_default_command_for_event(NSEvent *event) {
    [_nextResponder performSelector:_cmd withObject:event];
 }
 
+-(void)swipeWithEvent:(NSEvent *)event {
+   [_nextResponder performSelector:_cmd withObject:event];
+}
+
+-(void)magnifyWithEvent:(NSEvent *)event {
+   [_nextResponder performSelector:_cmd withObject:event];
+}
+
+-(void)rotateWithEvent:(NSEvent *)event {
+   [_nextResponder performSelector:_cmd withObject:event];
+}
+
+-(void)beginGestureWithEvent:(NSEvent *)event {
+   [_nextResponder performSelector:_cmd withObject:event];
+}
+
+-(void)endGestureWithEvent:(NSEvent *)event {
+   [_nextResponder performSelector:_cmd withObject:event];
+}
+
+-(void)smartMagnifyWithEvent:(NSEvent *)event {
+   [_nextResponder performSelector:_cmd withObject:event];
+}
+
 -(void)noop:sender {
 }
 

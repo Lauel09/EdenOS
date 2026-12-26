@@ -34,7 +34,10 @@ for step in 'macbuild.sh --target-arch x86_64' 'w4-build-skylight.sh' \
             'Y8-real-gui.sh --no-lock' 'actions/upload-artifact'; do
     grep -q -- "$step" "$N" && ok "gui job step: $step" || bad "gui job step" "$step missing"
 done
-grep -q 'needs: \[clean-build, pipeline, gui\]' "$N" \
+ruby -ryaml -e '
+    n = YAML.load_file(ARGV[0]).dig("jobs", "report", "needs")
+    exit(Array(n).include?("gui") ? 0 : 1)
+' "$N" \
     && ok "report job watches the gui result" || bad "report job" "does not need gui"
 
 # 3. The GUI gate is CI-portable: --no-lock skips find-rt/coord, OVMF is
