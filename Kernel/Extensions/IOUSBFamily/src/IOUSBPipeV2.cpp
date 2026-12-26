@@ -136,6 +136,8 @@ IOUSBPipeV2::Read(UInt32 streamID, IOMemoryDescriptor *buffer,
         err = controllerV2->ReadStream(streamID, buffer, _address, &_endpoint, done,
                                        noDataTimeout, completionTimeout, reqCount);
     }
+    if (!completion && err && err != kIOUSBTransactionTimeout && err != kIOReturnAborted && _expansionData)
+        _CORRECTSTATUS = kIOUSBPipeStalled;
     if (err == kIOUSBPipeStalled && _expansionData)
         _CORRECTSTATUS = kIOUSBPipeStalled;
     return err;
@@ -173,6 +175,8 @@ IOUSBPipeV2::Write(UInt32 streamID, IOMemoryDescriptor *buffer,
         err = controllerV2->WriteStream(streamID, buffer, _address, &_endpoint, done,
                                         noDataTimeout, completionTimeout, reqCount);
     }
+    if (!completion && err && err != kIOUSBTransactionTimeout && err != kIOReturnAborted && _expansionData)
+        _CORRECTSTATUS = kIOUSBPipeStalled;
     if (err == kIOUSBPipeStalled && _expansionData)
         _CORRECTSTATUS = kIOUSBPipeStalled;
     return err;

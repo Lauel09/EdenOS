@@ -1630,7 +1630,7 @@ bool EdenXHCIPort::controlTransfer(UInt32 slotId, const USBSetupPacket &setup,
             /* Cancel the in-flight TD on EP0 before freeing xferMem so the
              * controller cannot DMA into released memory on a late reply. */
             stopAndDequeueEndpoint(slotId, 1, sr.ep0RingMem, sr.ep0Enqueue, sr.ep0Cycle);
-            if (outStatus) *outStatus = aborted ? kIOReturnAborted : kIOReturnError;
+            if (outStatus) *outStatus = aborted ? kIOReturnAborted : kIOUSBTransactionTimeout;
         } else {
             UInt8 rcc = 0;
             doCommand(0, 0, TRB_SET_TYPE(TRB_TYPE_RESET_EP) | TRB_SET_SLOT(slotId) | TRB_SET_EP(1),
@@ -1638,7 +1638,7 @@ bool EdenXHCIPort::controlTransfer(UInt32 slotId, const USBSetupPacket &setup,
             doCommand((ep0Base + (UInt64)sr.ep0Enqueue * sizeof(XHCITRB)) | (sr.ep0Cycle ? 1ULL : 0ULL), 0,
                       TRB_SET_TYPE(TRB_TYPE_SET_TR_DEQ) | TRB_SET_SLOT(slotId) | TRB_SET_EP(1),
                       &rcc, NULL, 1000);
-            if (outStatus) *outStatus = kIOReturnError;
+            if (outStatus) *outStatus = (cc == TRB_CC_STALL) ? kIOUSBPipeStalled : kIOReturnIOError;
         }
         if (fEventWaitLock) {
             IOLockLock(fEventWaitLock);
@@ -2013,7 +2013,7 @@ IOReturn EdenXHCIPort::interruptTransfer(UInt32 slotId, UInt8 epNum,
     }
     if (cc != TRB_CC_SUCCESS && cc != TRB_CC_SHORT_PACKET) {
         bounce->release();
-        return kIOReturnIOError;
+        return (cc == TRB_CC_STALL) ? kIOUSBPipeStalled : kIOReturnIOError;
     }
 
     UInt32 actual = reqLen;
@@ -2164,7 +2164,7 @@ bool EdenXHCIPort::bulkTransfer(UInt32 slotId, UInt8 epNum, bool in,
                  * its DMA bounce buffer (xHCI §4.6.9 + §4.6.10). */
                 stopAndDequeueEndpoint(slotId, dci, ringMem, enqueue, cycle);
             }
-            if (outStatus) *outStatus = kIOReturnError;
+            if (outStatus) *outStatus = kIOUSBTransactionTimeout;
         }
         if (fEventWaitLock) {
             IOLockLock(fEventWaitLock);
@@ -2186,7 +2186,7 @@ bool EdenXHCIPort::bulkTransfer(UInt32 slotId, UInt8 epNum, bool in,
         XHCI_Log("bulk transfer failed slot=%u ep=%u in=%d len=%u cc=%u", slotId, epNum, in, len, cc);
         if (cc == TRB_CC_STALL)
             recoverHaltedEndpoint(slotId, epNum, in);
-        if (outStatus) *outStatus = kIOReturnError;
+        if (outStatus) *outStatus = (cc == TRB_CC_STALL) ? kIOUSBPipeStalled : kIOReturnIOError;
         return false;
     }
 
@@ -2293,7 +2293,7 @@ bool EdenXHCIPort::stopAndDequeueEndpoint(UInt32 slotId, UInt32 dci,
 
 void EdenXHCIPort::recoverHaltedEndpoint(UInt32 slotId, UInt8 epNum, bool in)
 {
-    UInt32 dci = in ? (epNum * 2 + 1) : (epNum * 2);
+    UInt32 dci = (epNum == 0) ? 1U : (in ? (epNum * 2 + 1) : (epNum * 2));
     UInt8 cc = 0;
     UInt32 slotOut = 0;
     if (slotId >= kMaxSlotIds || !fSlots[slotId].ep0RingMem) return;
@@ -2301,17 +2301,32 @@ void EdenXHCIPort::recoverHaltedEndpoint(UInt32 slotId, UInt8 epNum, bool in)
                         TRB_SET_TYPE(TRB_TYPE_RESET_EP) | TRB_SET_SLOT(slotId) | TRB_SET_EP(dci),
                         &cc, &slotOut, 1000);
     XHCI_Log("recover halted EP slot=%u dci=%u: Reset EP ok=%d cc=%u", slotId, dci, ok, cc);
-    /* CLEAR_FEATURE(ENDPOINT_HALT) clears the device-side halt too. */
-    USBSetupPacket clr = { 0x02, 1 /* CLEAR_FEATURE */, 0,
-                           (UInt16)((epNum & USB_EP_ADDR_MASK) | (in ? USB_EP_DIR_IN : 0)), 0 };
-    bool cok = controlTransfer(slotId, clr, NULL, 0, false);
-    XHCI_Log("recover halted EP slot=%u dci=%u: ClearFeature ok=%d", slotId, dci, cok);
+    if (epNum != 0) {
+        /* CLEAR_FEATURE(ENDPOINT_HALT) clears the device-side halt too. */
+        USBSetupPacket clr = { 0x02, 1 /* CLEAR_FEATURE */, 0,
+                               (UInt16)((epNum & USB_EP_ADDR_MASK) | (in ? USB_EP_DIR_IN : 0)), 0 };
+        bool cok = controlTransfer(slotId, clr, NULL, 0, false);
+        XHCI_Log("recover halted EP slot=%u dci=%u: ClearFeature ok=%d", slotId, dci, cok);
+    }
     /* Advance TR Dequeue Pointer past the halted TRB per xHCI §4.6.8. */
     if (slotId < 64) {
         SlotResources &sr = fSlots[slotId];
-        IOBufferMemoryDescriptor *rm = in ? sr.bulkInRingMem : sr.bulkOutRingMem;
-        UInt32 enq = in ? sr.bulkInEnqueue : sr.bulkOutEnqueue;
-        UInt8 cyc  = in ? sr.bulkInCycle   : sr.bulkOutCycle;
+        IOBufferMemoryDescriptor *rm = NULL;
+        UInt32 enq = 0;
+        UInt8 cyc = 1;
+        if (epNum == 0) {
+            rm = sr.ep0RingMem;
+            enq = sr.ep0Enqueue;
+            cyc = sr.ep0Cycle;
+        } else if (in && epNum < 16 && fIntrIn[slotId][epNum].valid && fIntrIn[slotId][epNum].ringMem) {
+            rm = fIntrIn[slotId][epNum].ringMem;
+            enq = fIntrIn[slotId][epNum].enqueue;
+            cyc = fIntrIn[slotId][epNum].cycle;
+        } else {
+            rm = in ? sr.bulkInRingMem : sr.bulkOutRingMem;
+            enq = in ? sr.bulkInEnqueue : sr.bulkOutEnqueue;
+            cyc = in ? sr.bulkInCycle   : sr.bulkOutCycle;
+        }
         if (rm) {
             UInt64 newDeq = (rm->getPhysicalAddress() + (UInt64)enq * sizeof(XHCITRB)) | (cyc ? 1ULL : 0ULL);
             UInt8 dcc = 0; UInt32 ds = 0;
