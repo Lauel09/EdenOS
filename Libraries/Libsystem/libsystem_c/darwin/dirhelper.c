@@ -129,8 +129,13 @@ mkdir_moded(const char *path, mode_t mode)
 		(void)chmod(path, mode);
 		return 0;
 	}
-	if (errno == EEXIST && stat(path, &st) == 0 && S_ISDIR(st.st_mode))
+	if (errno == EEXIST && stat(path, &st) == 0 && S_ISDIR(st.st_mode)) {
+		/* Repair modes on directories this euid owns (e.g. an old
+		 * 0700 shared bucket); leave root-owned shared dirs alone. */
+		if (st.st_uid == geteuid() && (st.st_mode & 07777) != mode)
+			(void)chmod(path, mode);
 		return 0;
+	}
 	return -1;
 }
 
@@ -183,16 +188,19 @@ _dirhelper(int which, char *path, size_t pathlen)
 		return NULL;
 	}
 
-	/* Create the tree lazily, 0700 at the user's hash and leaf directories. */
-	if (mkdir_moded(base, 0755) != 0 && errno != EEXIST)
+	/*
+	 * Create the tree lazily: /var/folders is root-owned 0755, the 2-char
+	 * shared buckets are root-owned sticky 01777 (macOS relies on a root
+	 * dirhelper service to create each 0700 user subtree; EdenOS has no
+	 * privileged dirhelper, so the shared bucket lets each user create
+	 * only its own hash subtree), and the user's hash/leaf dirs are 0700.
+	 */
+	if (mkdir_moded(base, 0755) != 0)
 		return NULL;
 	n = snprintf(built_path, sizeof(built_path), "%s/%c%c", base, sub[0], sub[1]);
 	if (n >= sizeof(built_path)) { errno = ENAMETOOLONG; return NULL; }
-	if (mkdir_moded(built_path, 0700) != 0 && errno != EEXIST) {
-		/* A5's eden-userdirs may already have created it at 0700. */
-		if (errno != EEXIST)
-			return NULL;
-	}
+	if (mkdir_moded(built_path, 01777) != 0)
+		return NULL;
 	n = snprintf(built_path, sizeof(built_path), "%s/%c%c/%s", base,
 	    sub[0], sub[1], hash);
 	if (n >= sizeof(built_path)) { errno = ENAMETOOLONG; return NULL; }

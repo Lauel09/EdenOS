@@ -525,6 +525,20 @@ stage_minimal_root() {
         [ -e "$STAGE/root/$link" ] || ln -s "$target" "$STAGE/root/$link"
     done
     chmod 1777 "$STAGE/root/private/tmp"
+    # Apple /var/folders shape: root-owned 0755 base plus the shared 2-char
+    # bucket directories (00..ff).  The buckets are root-owned sticky 01777:
+    # macOS uses a root dirhelper service to create each user's 0700 subtree,
+    # while EdenOS has no privileged dirhelper, so each user must be able to
+    # create only its own 0700 hash/{0,T,C} subtree under the shared bucket.
+    mkdir -p "$STAGE/root/private/var/folders" || die "cannot create /var/folders"
+    chmod 755 "$STAGE/root/private/var/folders"
+    for _vf_hi in 0 1 2 3 4 5 6 7 8 9 a b c d e f; do
+        for _vf_lo in 0 1 2 3 4 5 6 7 8 9 a b c d e f; do
+            _vf_dir="$STAGE/root/private/var/folders/$_vf_hi$_vf_lo"
+            mkdir -p "$_vf_dir" || die "cannot create $_vf_dir"
+            chmod 1777 "$_vf_dir"
+        done
+    done
     chmod 775 "$STAGE/root/private/var/run" "$STAGE/root/Applications"
     chmod 755 "$STAGE/root/private/var/vm" "$STAGE/root/private/var/log" \
         "$STAGE/root/private/var/db/launchd.db" \
