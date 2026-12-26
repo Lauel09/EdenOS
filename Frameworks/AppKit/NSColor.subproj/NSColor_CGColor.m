@@ -7,11 +7,134 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSColor_CGColor.h>
+#import <AppKit/NSAppearance.h>
+#import <AppKit/NSColorSpace.h>
+#import <Foundation/NSGeometry.h>
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSGraphicsContextFunctions.h>
 #import <ApplicationServices/ApplicationServices.h>
 
 #import <AppKit/conversions.h>
+
+
+/* Dynamic colors created by +colorWithName:dynamicProvider: resolve through the
+ * provider using the current drawing appearance, matching the macOS laziness:
+ * creating the color does not invoke the provider. */
+@interface NSColor_EdenDynamicColor : NSColor {
+@private
+   NSString *_edenName;
+   NSColor *(^_edenProvider)(NSAppearance *);
+}
+- initWithName:(NSString *)name provider:(NSColor *(^)(NSAppearance *))provider;
+@end
+
+@implementation NSColor_EdenDynamicColor
+
+-initWithName:(NSString *)name provider:(NSColor *(^)(NSAppearance *))provider {
+   self = [super init];
+   if (self != nil) {
+      _edenName = [(name != nil ? name : [[NSUUID UUID] UUIDString]) copy];
+      _edenProvider = provider ? (NSColor *(^)(NSAppearance *))Block_copy(provider) : NULL;
+   }
+   return self;
+}
+
+-(void)dealloc {
+   [_edenName release];
+   if (_edenProvider != NULL)
+      Block_release(_edenProvider);
+   [super dealloc];
+}
+
+-(NSColor *)_edenResolvedColor {
+   NSColor *color = nil;
+   if (_edenProvider != NULL) {
+      NSAppearance *appearance = [NSAppearance currentDrawingAppearance];
+      color = _edenProvider(appearance);
+   }
+   if (color == nil)
+      color = [NSColor colorWithGenericGamma22White:0.5 alpha:1.0];
+   return color;
+}
+
+-(NSString *)colorSpaceName {
+   return NSNamedColorSpace;
+}
+
+-(NSInteger)numberOfComponents {
+   return [[self _edenResolvedColor] numberOfComponents];
+}
+
+-(void)getComponents:(CGFloat *)components {
+   [[self _edenResolvedColor] getComponents:components];
+}
+
+-(CGFloat)alphaComponent {
+   return [[self _edenResolvedColor] alphaComponent];
+}
+
+-(NSColor *)colorUsingColorSpaceName:(NSString *)space device:(NSDictionary *)device {
+   NSColor *resolved = [self _edenResolvedColor];
+   if (space == nil)
+      return resolved;
+   NSColor *converted = [resolved colorUsingColorSpaceName:space device:device];
+   return converted ? converted : resolved;
+}
+
+-(NSString *)description {
+   return [NSString stringWithFormat:@"Catalog color: #$customDynamic %@", _edenName];
+}
+
+-(BOOL)isEqual:(id)other {
+   if (self == other)
+      return YES;
+   if ([other isKindOfClass:[NSColor_EdenDynamicColor class]])
+      return [_edenName isEqualToString:((NSColor_EdenDynamicColor *)other)->_edenName];
+   return NO;
+}
+
+@end
+
+@implementation NSColor (EdenMissingColorMethods)
+
++(NSColor *)colorWithWhite:(CGFloat)white alpha:(CGFloat)alpha {
+   return [self colorWithGenericGamma22White:white alpha:alpha];
+}
+
++(NSColor *)colorWithHue:(CGFloat)hue saturation:(CGFloat)saturation brightness:(CGFloat)brightness alpha:(CGFloat)alpha {
+   float red, green, blue;
+   NSColorHSBToRGB((float)hue, (float)saturation, (float)brightness, &red, &green, &blue);
+   return [self colorWithSRGBRed:red green:green blue:blue alpha:alpha];
+}
+
++(NSColor *)colorWithColorSpace:(NSColorSpace *)space hue:(CGFloat)hue saturation:(CGFloat)saturation brightness:(CGFloat)brightness alpha:(CGFloat)alpha {
+   if (space == nil || [space colorSpaceModel] != NSColorSpaceModelRGB)
+      [NSException raise:NSInvalidArgumentException
+                  format:@"*** Invalid color space argument %@ in colorWithColorSpace:hue:saturation:brightness:alpha:.",
+                         space != nil ? space : (id)@"(null)"];
+   CGFloat components[4];
+   float red, green, blue;
+   NSColorHSBToRGB((float)hue, (float)saturation, (float)brightness, &red, &green, &blue);
+   components[0] = red;
+   components[1] = green;
+   components[2] = blue;
+   components[3] = alpha;
+   return [self colorWithColorSpace:space components:components count:4];
+}
+
++(NSColor *)colorWithName:(NSString *)colorName dynamicProvider:(NSColor *(^)(NSAppearance *))dynamicProvider {
+   return [[[NSColor_EdenDynamicColor alloc] initWithName:colorName provider:dynamicProvider] autorelease];
+}
+
++(NSColor *)quaternarySystemFillColor {
+   return [self colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.0275];
+}
+
++(NSColor *)secondarySystemFillColor {
+   return [self colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.0784];
+}
+
+@end
 
 @implementation NSColor_CGColor
 
