@@ -217,20 +217,34 @@ holds_worktree() {
 # Review and comparison worktrees left in temporary folders: a full source copy each.
 # Removed when idle for WT_IDLE_MIN, with nothing uncommitted, and the commit is on a branch.
 worktree_sweep() {
-    local open_all cmds w top head rest
+    local open_all cmds tmp_root w top cand head rest
     open_all=$(lsof -Fn 2>/dev/null | sed -n 's/^n//p' | sort -u)
     [ -n "$open_all" ] || return 0
     cmds=$(ps -axww -o command= 2>/dev/null)
+    tmp_root=$(cd "${TMPDIR:-/tmp}" 2>/dev/null && pwd -P) || tmp_root=""
+    tmp_root=${tmp_root%/}
     git -C "$REPO" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p' |
     while IFS= read -r w; do
         case "$w" in /private/tmp/*|/private/var/folders/*) ;; *) continue ;; esac
         [ -d "$w" ] || continue
-        # tracks and reviews use <folder>/EdenOS beside <folder>/build and <folder>/coord
+        # tracks and reviews use <folder>/EdenOS beside <folder>/build and <folder>/coord;
+        # never promote top to /private/tmp or a TMPDIR root
         top=$w
-        [ "${w##*/}" != EdenOS ] || top=${w%/*}
+        if [ "${w##*/}" = EdenOS ]; then
+            cand=${w%/*}
+            case "$cand" in
+                ""|/|/tmp|/private/tmp) ;;
+                *)
+                    if [ "$cand" != "$tmp_root" ] &&
+                        [[ ! "$cand" =~ ^(/private)?/var/folders/[^/]+/[^/]+/T$ ]]; then
+                        top=$cand
+                    fi
+                    ;;
+            esac
+        fi
         protected_path "$top" && continue
         grep -qF -- "${top#/private}" <<< "$cmds" && continue
-        grep -qF -- "$top/" <<< "$open_all" && continue
+        awk -v p="$top" '$0 == p || index($0, p "/") == 1 {f=1; exit} END {exit !f}' <<< "$open_all" && continue
         # ctime: a checkout or copy can carry old mtimes
         [ -z "$(find "$top" -cmin -"${WT_IDLE_MIN:-360}" -print -quit 2>/dev/null)" ] || continue
         rest=$(git -C "$w" status --porcelain 2>&1) || continue
@@ -242,10 +256,13 @@ worktree_sweep() {
         git -C "$REPO" worktree remove "$w" 2>/dev/null || continue
         log "worktree remove $w"
         [ "$top" != "$w" ] || continue
+        # own evidence (real build dir, not a shared symlink) or anything unexpected stays
+        if [ ! -L "$top/build" ] && [ -d "$top/build/evidence" ]; then
+            continue
+        fi
+        [ -z "$(ls -A "$top" 2>/dev/null | grep -vxE 'build|coord')" ] || continue
         [ ! -L "$top/build" ] || rm -f -- "$top/build"
-        # own evidence or anything unexpected stays
-        [ ! -d "$top/build/evidence" ] || continue
-        [ -n "$(ls -A "$top" 2>/dev/null | grep -vxE 'build|coord')" ] || rmv "$top"
+        rmv "$top"
     done
 }
 
