@@ -392,6 +392,19 @@ extension FoundationEssentials.CharacterSet {
     self = _eden_make_charset(_eden_cs_register_nscharset(m))
   }
 
+  @_silgen_name("$s10Foundation12CharacterSetV6remove12charactersInySS_tF")
+  public mutating func remove(charactersIn aString: String) {
+    let ns = _eden_cs_resolve_nscharset(_eden_read_charset_handle(self))
+    let m = _eden_cs_mutable_copy(ns)
+    let nsStr = _eden_cs_make_nsstring(aString)
+    typealias _RemoveStrFn = @convention(c) (AnyObject, Selector, AnyObject) -> Void
+    if let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "objc_msgSend") {
+      let fn = unsafeBitCast(sym, to: _RemoveStrFn.self)
+      fn(m, sel_registerName("removeCharactersInString:"), nsStr)
+    }
+    self = _eden_make_charset(_eden_cs_register_nscharset(m))
+  }
+
   @_silgen_name("$s10Foundation12CharacterSetV6insert12charactersInySNys7UnicodeO6ScalarVG_tF")
   public mutating func insert(charactersIn range: ClosedRange<Unicode.Scalar>) {
     let ns = _eden_cs_resolve_nscharset(_eden_read_charset_handle(self))
