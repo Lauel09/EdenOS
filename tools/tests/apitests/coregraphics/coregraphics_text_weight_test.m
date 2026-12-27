@@ -12,6 +12,7 @@
  * EdenOS (Onyx2D), then checks total ink, edge midtone, stem FWHM and line
  * width per pixel size, weight, polarity and font smoothing mode.
  */
+#import <Foundation/Foundation.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <CoreText/CoreText.h>
 #import <CoreFoundation/CoreFoundation.h>
@@ -246,9 +247,61 @@ static double measure_fwhm(CGFontRef base, int wght, int px, int dark, int r, in
     return fwhm;
 }
 
+/* Hex Fiend large-file regression: CTFontCreateForString returns a KTFont
+ * toll-free NSFont bridge; -set and -setInContext: must exist so apps do not
+ * abort with NSInvalidArgumentException. */
+@interface NSObject (EdenKTFontSetProbe)
+- (void)set;
+- (void)setInContext:(id)context;
+@end
+
+static void check_kfont_set_fallback(void) {
+    @autoreleasepool {
+        int ok = 0;
+        int hasSelectors = 0;
+        CTFontRef base = CTFontCreateWithName(CFSTR(".AppleSystemUIFontMonospaced"), 12.0, NULL);
+        const UniChar chars[1] = {0x2603};
+        CFStringRef string = CFStringCreateWithCharacters(kCFAllocatorDefault, chars, 1);
+        if (base != NULL && string != NULL) {
+            CTFontRef fallback = CTFontCreateForString(base, string, CFRangeMake(0, 1));
+            if (fallback != NULL) {
+                id obj = (id)fallback;
+                hasSelectors = [obj respondsToSelector:@selector(set)] &&
+                               [obj respondsToSelector:@selector(setInContext:)];
+                if (hasSelectors) {
+#if defined(EDENOS_GUEST)
+                    @try {
+                        [obj set];
+                        [obj setInContext:nil];
+                        ok = 1;
+                    } @catch (NSException *exception) {
+                        (void)exception;
+                        ok = 0;
+                    }
+#else
+                    ok = 1;
+#endif
+                }
+                CFRelease(fallback);
+            }
+        }
+        if (string != NULL) {
+            CFRelease(string);
+        }
+        if (base != NULL) {
+            CFRelease(base);
+        }
+        printf("CHECK kfont_set_fallback: %s (selectors=%d)\n", ok ? "PASS" : "FAIL", hasSelectors);
+        if (!ok) {
+            g_fails++;
+        }
+    }
+}
+
 int main(int argc, char **argv) {
     const char *font_path = argc > 1 ? argv[1] : "/System/Library/Fonts/InterVariable.ttf";
     int ok = 0;
+    check_kfont_set_fallback();
     CGFontRef base = load_font(font_path, &ok);
     if (!base) {
         fprintf(stderr, "FAIL: cannot load Inter font at %s\n", font_path);
