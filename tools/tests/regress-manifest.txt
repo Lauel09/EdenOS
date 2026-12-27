@@ -449,6 +449,7 @@ tier1 | FND-nslog-syslog | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARC
 tier1 | CF-cfurl-bridge | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} CF-cfurl-bridge
 tier1 | CF-cfurl-enumerator | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} CF-cfurl-enumerator
 tier1 | CORESERVICES-nsuseractivity-reexport | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} CORESERVICES-nsuseractivity-reexport
+tier1 | CORESERVICES-fsref-cfbridge | arm64 | sh tools/tests/HB-CORESERVICES-fsref-bridge-gate.sh --arch {ARCH}
 tier1 | CG-gstate-restore | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} CG-gstate-restore
 tier1 | OBJC-protoref-dataconst | arm64 | sh tools/tests/HB-OBJC-protoref-dataconst-gate.sh --arch {ARCH}
 tier1 | LIBSYSTEM-vm-region | arm64 | sh tools/tests/HB-LIBSYSTEM-vm-region-gate.sh --arch {ARCH}
