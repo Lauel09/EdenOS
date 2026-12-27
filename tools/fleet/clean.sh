@@ -212,6 +212,21 @@ quick_sweep() {
                 protected_path "$f" || rmv "$f"
             done
         done < <(find "$tmp_root" -mindepth 1 -maxdepth 1 -type d -user "$(id -u)" ! -name 'com.apple.*' ! -name 'claude-*' 2>/dev/null)
+        # Idle VM images in Claude session scratchpads after 6 hours (images only, never other files).
+        local claude_age=${CLAUDE_SCRATCH_AGE_MIN:-360}
+        for d in "$tmp_root"/claude-*/s/*/scratchpad; do
+            [ -d "$d" ] && [ ! -L "$d" ] || continue
+            protected_path "$d" && continue
+            [ -f "$d/.persistent-vm" ] && continue
+            find "$d" -type f -user "$(id -u)" \( -name '*.img' -o -name '*.qcow2' -o -name '*.hfs' \) -mmin +"$claude_age" 2>/dev/null |
+            while IFS= read -r f; do
+                is_staging_root "$f" && continue
+                has_persistent_vm "$f" && continue
+                grep -qxF -- "$f" <<< "$open_all" && continue
+                grep -qF -- "${f%/*}" <<< "$cmds" && continue
+                protected_path "$f" || rmv "$f"
+            done
+        done
     fi
     tmp=${USER_TMP_SWEEP_ROOT:-$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null || true)}
     tmp=${tmp%/}
@@ -220,7 +235,7 @@ quick_sweep() {
     user_tmp=$(cd "$tmp" 2>/dev/null && pwd -P) || user_tmp="$tmp"
     # Sweep idle VM images anywhere in user temp (including opencode/). Images only:
     # keep logs, builds, worktrees, open files, running commands, keep.txt, .persistent-vm.
-    find "$user_tmp" -maxdepth 5 \( -path "$user_tmp/com.apple.*" -o -path "$user_tmp/claude-*" -o -name '.git' -o -name 'node_modules' -o -name 'EdenOS' \) -prune -o \
+    find "$user_tmp" -maxdepth 10 \( -path "$user_tmp/com.apple.*" -o -path "$user_tmp/claude-*" -o -name '.git' -o -name 'node_modules' -o -name 'EdenOS' \) -prune -o \
         -type f -user "$(id -u)" \( -name '*.img' -o -name '*.qcow2' -o -name '*.hfs' \) -print 2>/dev/null |
     while IFS= read -r f; do
         is_staging_root "$f" && continue
@@ -509,6 +524,75 @@ alert_low() {
     notify_user "EdenOS disk space" "$free GiB free, and clean.sh has nothing more it may delete. See fleet/clean.log."
 }
 
+# When free space drops more than DROP_ALERT_GB (default 10 GiB) within DROP_WINDOW_MIN
+# (default 15 min), log the five folders that grew most during that window.
+track_free_drop() {
+    [ "$DRY" != 1 ] || return 0
+    local now_s cur_kb win_min win_s thresh_gb thresh_kb hist stamp peak_kb drop_kb
+    local tmp_root user_tmp raw_ut roots line
+    now_s=$(date +%s)
+    cur_kb=$(free_kb)
+    win_min=${DROP_WINDOW_MIN:-15}
+    win_s=$((win_min * 60))
+    thresh_gb=${DROP_ALERT_GB:-10}
+    thresh_kb=$((thresh_gb * 1048576))
+    hist="$FLEET/.free_history"
+    stamp="$FLEET/.drop_alert_stamp"
+
+    peak_kb=$cur_kb
+    if [ -f "$hist" ]; then
+        local cutoff=$((now_s - win_s)) keep_cutoff=$((now_s - win_s - 300))
+        local tmp_hist="$hist.tmp.$$"
+        awk -v cut="$keep_cutoff" '$1 >= cut { print $1, $2 }' "$hist" > "$tmp_hist" 2>/dev/null || true
+        mv -f "$tmp_hist" "$hist" 2>/dev/null || true
+        peak_kb=$(awk -v cut="$cutoff" -v cur="$cur_kb" 'BEGIN { m = cur } $1 >= cut && $2 > m { m = $2 } END { print m }' "$hist" 2>/dev/null || echo "$cur_kb")
+    fi
+    printf '%s %s\n' "$now_s" "$cur_kb" >> "$hist"
+
+    drop_kb=$((peak_kb - cur_kb))
+    [ "$drop_kb" -gt "$thresh_kb" ] || return 0
+    [ -z "$(find "$stamp" -mmin -"$win_min" 2>/dev/null)" ] || return 0
+    touch "$stamp"
+
+    log "DROP: free space fell $((drop_kb / 1048576)) GiB in ${win_min}m (from $((peak_kb / 1048576)) GiB to $((cur_kb / 1048576)) GiB); top growing folders:"
+    if [ -n "${DROP_WATCH_ROOTS:-}" ]; then
+        roots="$DROP_WATCH_ROOTS"
+    else
+        tmp_root=${TMP_SWEEP_ROOT:-/private/tmp}
+        raw_ut=${USER_TMP_SWEEP_ROOT:-$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null || true)}
+        raw_ut=${raw_ut%/}
+        user_tmp=$(cd "$raw_ut" 2>/dev/null && pwd -P) || user_tmp="$raw_ut"
+        roots="$tmp_root:$user_tmp:$ROOT/build:$ROOT/tracks"
+    fi
+    while IFS= read -r line; do
+        [ -n "$line" ] && log "$line"
+    done < <(python3 -c '
+import os, sys
+roots = [r for r in sys.argv[1].split(":") if r and os.path.isdir(r)]
+cutoff = float(sys.argv[2])
+skip = {".git", "node_modules", "EdenOS"}
+totals = {}
+for root in roots:
+    root = os.path.realpath(root)
+    for dp, dns, fns in os.walk(root):
+        dns[:] = [d for d in dns if d not in skip and not d.startswith("com.apple.")]
+        rel = os.path.relpath(dp, root)
+        bucket = root if rel == "." else os.path.join(root, *rel.split(os.sep)[:2])
+        for fn in fns:
+            p = os.path.join(dp, fn)
+            try:
+                st = os.lstat(p)
+            except OSError:
+                continue
+            if st.st_mtime >= cutoff:
+                sz = st.st_blocks * 512 if st.st_blocks > 0 else st.st_size
+                if sz > 0:
+                    totals[bucket] = totals.get(bucket, 0) + sz
+for idx, (folder, b) in enumerate(sorted(totals.items(), key=lambda kv: kv[1], reverse=True)[:5], 1):
+    print(f"DROP top #{idx}: +{b / 1048576.0:.1f} MiB {folder}")
+' "$roots" "$((now_s - win_s))")
+}
+
 # Everything else of ours left in /private/tmp: anything idle for a day, large files idle for
 # 2 hours, and agent session scratch folders idle for a day.
 tmp_sweep() {
@@ -560,6 +644,7 @@ if acquire_lock "$QUICK_LOCK"; then
     quick_sweep
     track_sweep
     alert_urgent
+    track_free_drop
     [ "$DRY" = 1 ] || [ "$QUICK" != 1 ] || log "quick pass done (free=$(( $(free_kb) / 1048576 )) GiB)"
     release_lock "$QUICK_LOCK"
     HELD_QUICK_LOCK=0

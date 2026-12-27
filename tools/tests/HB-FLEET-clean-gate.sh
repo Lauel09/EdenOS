@@ -38,7 +38,7 @@ seq 1 5000 > "$X/EdenOS/file.txt"
 G add . && G commit -qm base
 
 # Extract functions under test from clean.sh so no real folder is ever swept
-for fn in file_mtime full_pass_due short_of_target protected_path holds_worktree has_persistent_vm is_staging_root dir_private_bytes notify_user alert_urgent quick_sweep track_sweep tmp_sweep full_tmp_sweep reclaim_to_target share_sources list_merged_tracks; do
+for fn in file_mtime full_pass_due short_of_target protected_path holds_worktree has_persistent_vm is_staging_root dir_private_bytes notify_user alert_urgent track_free_drop quick_sweep track_sweep tmp_sweep full_tmp_sweep reclaim_to_target share_sources list_merged_tracks; do
     sed -n "/^$fn() {/,/^}/p" "$FL/clean.sh"
 done > "$X/fn.sh"
 
@@ -362,6 +362,64 @@ sh "$FL/../mkimage.sh" --arch x86_64 --format iso --root "$X/mk-link-root" \
     -o "$X/mk-link.iso" --backend python --no-checksum >/dev/null 2>&1 || true
 check mkimage-symlink-root-iso-built [ -s "$X/mk-link.iso" ]
 check mkimage-symlink-root-caller-unmodified [ -L "$X/mk-real-root/rel.txt" ]
+
+# --- 13. user_tmp sweep reaches depth 6 (opencode/evidence-appfix/...) and depth 8 ---
+mkdir -p "$X/utmp-deep/opencode/evidence-appfix/89/after-gate-out/arm64" \
+         "$X/utmp-deep/opencode/d2/d3/d4/d5/d6/d7"
+echo img6 > "$X/utmp-deep/opencode/evidence-appfix/89/after-gate-out/arm64/gate.img"
+echo log6 > "$X/utmp-deep/opencode/evidence-appfix/89/after-gate-out/arm64/gate.log"
+echo img8 > "$X/utmp-deep/opencode/d2/d3/d4/d5/d6/d7/deep.img"
+echo log8 > "$X/utmp-deep/opencode/d2/d3/d4/d5/d6/d7/deep.log"
+find "$X/utmp-deep" -exec touch -t 202601010000 {} +
+DRY=0
+TMP_SWEEP_ROOT="$X/empty-tmp" USER_TMP_SWEEP_ROOT="$X/utmp-deep" quick_sweep
+check utmp-depth6-img-removed gone "$X/utmp-deep/opencode/evidence-appfix/89/after-gate-out/arm64/gate.img"
+check utmp-depth6-log-kept [ -f "$X/utmp-deep/opencode/evidence-appfix/89/after-gate-out/arm64/gate.log" ]
+check utmp-depth8-img-removed gone "$X/utmp-deep/opencode/d2/d3/d4/d5/d6/d7/deep.img"
+check utmp-depth8-log-kept [ -f "$X/utmp-deep/opencode/d2/d3/d4/d5/d6/d7/deep.log" ]
+
+# --- 14. Sweep idle images in /private/tmp/claude-*/s/*/scratchpad after 6 hours (images only) ---
+mkdir -p "$X/tmp-claude/claude-501/s/sess1/scratchpad/sub" \
+         "$X/tmp-claude/claude-501/s/sess2/scratchpad" \
+         "$X/tmp-claude/claude-501/other"
+echo oldimg > "$X/tmp-claude/claude-501/s/sess1/scratchpad/sub/stale.img"
+echo notes  > "$X/tmp-claude/claude-501/s/sess1/scratchpad/sub/notes.txt"
+echo fresh  > "$X/tmp-claude/claude-501/s/sess2/scratchpad/recent.img"
+echo other  > "$X/tmp-claude/claude-501/other/outside.img"
+touch -t 202601010000 \
+    "$X/tmp-claude/claude-501/s/sess1/scratchpad/sub/stale.img" \
+    "$X/tmp-claude/claude-501/s/sess1/scratchpad/sub/notes.txt" \
+    "$X/tmp-claude/claude-501/other/outside.img"
+touch "$X/tmp-claude/claude-501/s/sess2/scratchpad/recent.img"
+DRY=0
+TMP_SWEEP_ROOT="$X/tmp-claude" USER_TMP_SWEEP_ROOT="$X/empty-tmp" quick_sweep
+check claude-scratchpad-old-img-removed gone "$X/tmp-claude/claude-501/s/sess1/scratchpad/sub/stale.img"
+check claude-scratchpad-other-file-kept [ -f "$X/tmp-claude/claude-501/s/sess1/scratchpad/sub/notes.txt" ]
+check claude-scratchpad-fresh-img-kept [ -f "$X/tmp-claude/claude-501/s/sess2/scratchpad/recent.img" ]
+check claude-outside-scratchpad-kept [ -f "$X/tmp-claude/claude-501/other/outside.img" ]
+
+# --- 15. Log top 5 growing folders when free space drops >10 GiB in 15 minutes ---
+if declare -F track_free_drop >/dev/null 2>&1; then
+    rm -f "$FLEET/.free_history" "$FLEET/.drop_alert_stamp" "$X/drop.log"
+    mkdir -p "$X/drop-root/f1" "$X/drop-root/f2" "$X/drop-root/f3" \
+             "$X/drop-root/f4" "$X/drop-root/f5" "$X/drop-root/f6"
+    dd if=/dev/zero of="$X/drop-root/f1/a.bin" bs=1024 count=600 2>/dev/null
+    dd if=/dev/zero of="$X/drop-root/f2/a.bin" bs=1024 count=500 2>/dev/null
+    dd if=/dev/zero of="$X/drop-root/f3/a.bin" bs=1024 count=400 2>/dev/null
+    dd if=/dev/zero of="$X/drop-root/f4/a.bin" bs=1024 count=300 2>/dev/null
+    dd if=/dev/zero of="$X/drop-root/f5/a.bin" bs=1024 count=200 2>/dev/null
+    dd if=/dev/zero of="$X/drop-root/f6/a.bin" bs=1024 count=100 2>/dev/null
+    : > "$X/log"
+    # Seed a 100 GiB sample 5 min ago, then drop to 85 GiB (>10 GiB drop in <=15 min)
+    printf '%s %s\n' "$(( $(date +%s) - 300 ))" "$((100 * 1048576))" > "$FLEET/.free_history"
+    FAKE_FREE_KB=$((85 * 1048576)) DROP_WATCH_ROOTS="$X/drop-root" track_free_drop
+    check drop-alert-logged grep -qF "DROP:" "$X/log"
+    check drop-top5-includes-f1 grep -qF "$X/drop-root/f1" "$X/log"
+    check drop-top5-includes-f5 grep -qF "$X/drop-root/f5" "$X/log"
+    check drop-top5-excludes-f6 sh -c '! grep -qF "$1" "$2"' _ "$X/drop-root/f6" "$X/log"
+else
+    check track-free-drop-defined false
+fi
 
 # --- 4. List merged, clean, idle tracks (list only, never delete) ---
 if declare -F list_merged_tracks >/dev/null 2>&1; then
