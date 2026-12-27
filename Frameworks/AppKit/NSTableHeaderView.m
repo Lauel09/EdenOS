@@ -11,6 +11,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSTableColumn.h>
 #import <AppKit/NSCell.h>
 #import <AppKit/NSGraphics.h>
+#import <AppKit/NSGraphicsStyle.h>
 #import <AppKit/NSCursor.h>
 #import <AppKit/NSWindow.h>
 #import <AppKit/NSScrollView.h>
@@ -59,18 +60,19 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 -(NSRect)headerRectOfColumn:(int)column {
     NSArray *tableColumns = [_tableView tableColumns];
     NSRect headerRect = _bounds;
-    NSSize spacing = [_tableView intercellSpacing];
 
-    if (column < 0 || column >= [[_tableView tableColumns] count]) {
+    if (column < 0 || column >= (int)[tableColumns count]) {
         [NSException raise:NSInternalInconsistencyException
-                    format:@"headerRectOfColumn: invalid index %d (valid {%d, %d})",
-            column, 0, [tableColumns count]];
+                    format:@"headerRectOfColumn: invalid index %d (valid {%d, %lu})",
+            column, 0, (unsigned long)[tableColumns count]];
     }
 
-    headerRect.size.width = [[tableColumns objectAtIndex:column--] width] + spacing.width;
-    while (column >= 0)
-        headerRect.origin.x += [[tableColumns objectAtIndex:column--] width] + spacing.width;
-    
+    NSRect colRect = [_tableView rectOfColumn:column];
+    if (NSIsEmptyRect(colRect))
+        return NSZeroRect;
+
+    headerRect.origin.x = colRect.origin.x;
+    headerRect.size.width = colRect.size.width;
     return headerRect;
 }
 
@@ -86,24 +88,21 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)drawRect:(NSRect)rect {
+    (void)rect;
     NSArray *tableColumns = [_tableView tableColumns];
-    int i, count = [tableColumns count];
-    NSRect columnRect = _bounds;
-    NSSize spacing = [_tableView intercellSpacing];
+    int i, count = (int)[tableColumns count];
 
-    // fixes a bizarre drawing bug i couldn't otherwise track down;
-    // uncomment to notice a 1-pixel wide white line just inside
-    // the NSDrawButton bezel of the rightmost NSTableHeaderCell
-   // NSDrawButton(_bounds, _bounds);
+    [[self graphicsStyle] drawTableViewCornerInRect:_bounds];
 
     for (i = 0; i < count; ++i) {
-        NSTableColumn *column = [tableColumns objectAtIndex:i];
-        
-        columnRect.size.width = [column width] + spacing.width;
-        [[column headerCell] setHighlighted:[_tableView isColumnSelected:[[_tableView tableColumns] indexOfObject:column]]];
+        NSTableColumn *column = [tableColumns objectAtIndex:(NSUInteger)i];
+        if ([column isHidden])
+            continue;
+
+        NSRect columnRect = [self headerRectOfColumn:i];
+        [[column headerCell] setHighlighted:[_tableView isColumnSelected:i]];
         [[column headerCell] setControlView:self];
-        [[column headerCell] drawWithFrame:columnRect inView:self];        
-        columnRect.origin.x += [column width] + spacing.width;
+        [[column headerCell] drawWithFrame:columnRect inView:self];
     }
 }
 
