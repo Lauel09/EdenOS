@@ -225,18 +225,18 @@ main(int argc, char *argv[])
 			stored = auth->pw_passwd;
 		else if (pw->pw_passwd != NULL)
 			stored = pw->pw_passwd;
-		if (stored != NULL && stored[0] != '\0') {
-			if (stored[0] == '*' || stored[0] == '!') {
-				sleep(1);
-				fprintf(stderr, "su: Sorry\n");
-				return (1);
-			}
-			given = getpass("Password: ");
-			if (!verify_with_eden_auth(target, given != NULL ? given : "")) {
-				sleep(1);
-				fprintf(stderr, "su: Sorry\n");
-				return (1);
-			}
+		/* Non-root callers need a real, unlocked password hash. */
+		if (stored == NULL || stored[0] == '\0' ||
+		    stored[0] == '*' || stored[0] == '!') {
+			sleep(1);
+			fprintf(stderr, "su: Sorry\n");
+			return (1);
+		}
+		given = getpass("Password: ");
+		if (!verify_with_eden_auth(target, given != NULL ? given : "")) {
+			sleep(1);
+			fprintf(stderr, "su: Sorry\n");
+			return (1);
 		}
 	}
 
