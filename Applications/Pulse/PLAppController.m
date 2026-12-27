@@ -1079,6 +1079,12 @@ static uint64_t PLCurrentRSSBytes(void) {
 
 #pragma mark - User Actions (Tabs, Search, Quit/Force Quit, Inspector, Menu)
 
+- (void)_takeBaselineSamples {
+    [self _sampleAndUpdateUIForce:YES];
+    usleep(80000);
+    [self _sampleAndUpdateUIForce:YES];
+}
+
 - (void)selectTab:(PLTabIndex)tab {
     if (tab < PLTabCPU || tab > PLTabNetwork) {
         return;
@@ -1089,17 +1095,7 @@ static uint64_t PLCurrentRSSBytes(void) {
     self.summaryView.activeTab = tab;
     [self _updateWindowTitle];
     [self _rebuildColumnsForActiveTab];
-    /* Take two quick baseline samples so CPU deltas and graphs are live on first paint. */
-    [self _sampleAndUpdateUIForce:YES];
-    usleep(80000);
-    [self _sampleAndUpdateUIForce:YES];
-    if (self.initialSelectRow >= 0 &&
-        (NSUInteger)self.initialSelectRow < self.displayedRowKeys.count) {
-        [self.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)self.initialSelectRow]
-                    byExtendingSelection:NO];
-        self.initialSelectRow = -1;
-        [self _updateToolbarButtonStates];
-    }
+    [self _takeBaselineSamples];
 }
 
 - (void)onTabChanged:(id)sender {
@@ -1120,17 +1116,7 @@ static uint64_t PLCurrentRSSBytes(void) {
 
 - (void)onRefreshNow:(id)sender {
     (void)sender;
-    /* Take two quick baseline samples so CPU deltas and graphs are live on first paint. */
-    [self _sampleAndUpdateUIForce:YES];
-    usleep(80000);
-    [self _sampleAndUpdateUIForce:YES];
-    if (self.initialSelectRow >= 0 &&
-        (NSUInteger)self.initialSelectRow < self.displayedRowKeys.count) {
-        [self.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)self.initialSelectRow]
-                    byExtendingSelection:NO];
-        self.initialSelectRow = -1;
-        [self _updateToolbarButtonStates];
-    }
+    [self _takeBaselineSamples];
 }
 
 - (void)onQuitProcess:(id)sender {
@@ -1157,17 +1143,7 @@ static uint64_t PLCurrentRSSBytes(void) {
             [e setInformativeText:err];
             [e runModal];
         } else {
-            /* Take two quick baseline samples so CPU deltas and graphs are live on first paint. */
-    [self _sampleAndUpdateUIForce:YES];
-    usleep(80000);
-    [self _sampleAndUpdateUIForce:YES];
-    if (self.initialSelectRow >= 0 &&
-        (NSUInteger)self.initialSelectRow < self.displayedRowKeys.count) {
-        [self.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)self.initialSelectRow]
-                    byExtendingSelection:NO];
-        self.initialSelectRow = -1;
-        [self _updateToolbarButtonStates];
-    }
+            [self _takeBaselineSamples];
         }
     } else if (resp == NSAlertSecondButtonReturn) {
         if (![PLMetricsCollector forceTerminateProcessWithPID:sel.pid error:&err] && err.length > 0) {
@@ -1176,17 +1152,7 @@ static uint64_t PLCurrentRSSBytes(void) {
             [e setInformativeText:err];
             [e runModal];
         } else {
-            /* Take two quick baseline samples so CPU deltas and graphs are live on first paint. */
-    [self _sampleAndUpdateUIForce:YES];
-    usleep(80000);
-    [self _sampleAndUpdateUIForce:YES];
-    if (self.initialSelectRow >= 0 &&
-        (NSUInteger)self.initialSelectRow < self.displayedRowKeys.count) {
-        [self.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)self.initialSelectRow]
-                    byExtendingSelection:NO];
-        self.initialSelectRow = -1;
-        [self _updateToolbarButtonStates];
-    }
+            [self _takeBaselineSamples];
         }
     }
 }
@@ -1199,17 +1165,7 @@ static uint64_t PLCurrentRSSBytes(void) {
     }
     NSString *err = nil;
     [PLMetricsCollector forceTerminateProcessWithPID:sel.pid error:&err];
-    /* Take two quick baseline samples so CPU deltas and graphs are live on first paint. */
-    [self _sampleAndUpdateUIForce:YES];
-    usleep(80000);
-    [self _sampleAndUpdateUIForce:YES];
-    if (self.initialSelectRow >= 0 &&
-        (NSUInteger)self.initialSelectRow < self.displayedRowKeys.count) {
-        [self.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)self.initialSelectRow]
-                    byExtendingSelection:NO];
-        self.initialSelectRow = -1;
-        [self _updateToolbarButtonStates];
-    }
+    [self _takeBaselineSamples];
 }
 
 - (void)_refreshInspectorIfVisible {
@@ -1406,17 +1362,7 @@ static uint64_t PLCurrentRSSBytes(void) {
     if (pl_idle_window_is_drawable(hasWin, visible, mini)) {
         [self _startRefreshTimer];
         if (pl_idle_consume_deferred_on_reveal(&_idleState, hasWin, visible, mini)) {
-            /* Take two quick baseline samples so CPU deltas and graphs are live on first paint. */
-    [self _sampleAndUpdateUIForce:YES];
-    usleep(80000);
-    [self _sampleAndUpdateUIForce:YES];
-    if (self.initialSelectRow >= 0 &&
-        (NSUInteger)self.initialSelectRow < self.displayedRowKeys.count) {
-        [self.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)self.initialSelectRow]
-                    byExtendingSelection:NO];
-        self.initialSelectRow = -1;
-        [self _updateToolbarButtonStates];
-    }
+            [self _takeBaselineSamples];
         }
     }
 }
@@ -1435,17 +1381,7 @@ static uint64_t PLCurrentRSSBytes(void) {
 - (void)windowDidDeminiaturize:(NSNotification *)notification {
     (void)notification;
     [self _startRefreshTimer];
-    /* Take two quick baseline samples so CPU deltas and graphs are live on first paint. */
-    [self _sampleAndUpdateUIForce:YES];
-    usleep(80000);
-    [self _sampleAndUpdateUIForce:YES];
-    if (self.initialSelectRow >= 0 &&
-        (NSUInteger)self.initialSelectRow < self.displayedRowKeys.count) {
-        [self.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)self.initialSelectRow]
-                    byExtendingSelection:NO];
-        self.initialSelectRow = -1;
-        [self _updateToolbarButtonStates];
-    }
+    [self _takeBaselineSamples];
 }
 
 - (void)windowWillClose:(NSNotification *)notification {
@@ -1462,17 +1398,7 @@ static uint64_t PLCurrentRSSBytes(void) {
 - (void)applicationDidUnhide:(NSNotification *)notification {
     (void)notification;
     [self _startRefreshTimer];
-    /* Take two quick baseline samples so CPU deltas and graphs are live on first paint. */
-    [self _sampleAndUpdateUIForce:YES];
-    usleep(80000);
-    [self _sampleAndUpdateUIForce:YES];
-    if (self.initialSelectRow >= 0 &&
-        (NSUInteger)self.initialSelectRow < self.displayedRowKeys.count) {
-        [self.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)self.initialSelectRow]
-                    byExtendingSelection:NO];
-        self.initialSelectRow = -1;
-        [self _updateToolbarButtonStates];
-    }
+    [self _takeBaselineSamples];
 }
 
 - (void)_onSystemThemeChanged:(NSNotification *)notification {
@@ -1509,10 +1435,7 @@ static uint64_t PLCurrentRSSBytes(void) {
         _harmonyNotifyToken = token;
     }
 
-    /* Take two quick baseline samples so CPU deltas and graphs are live on first paint. */
-    [self _sampleAndUpdateUIForce:YES];
-    usleep(80000);
-    [self _sampleAndUpdateUIForce:YES];
+    [self _takeBaselineSamples];
     if (self.initialSelectRow >= 0 &&
         (NSUInteger)self.initialSelectRow < self.displayedRowKeys.count) {
         [self.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)self.initialSelectRow]
