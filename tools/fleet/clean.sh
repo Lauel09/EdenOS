@@ -262,8 +262,9 @@ quick_sweep() {
         protected_path "$d" || rmv "$d"
     done
 }
-# Track workspaces (tracks/*/build) keep their own evidence/gate/vm-img images, ~7 GB per run.
-# Only images go; logs and screenshots stay.
+# Track workspaces (tracks/*/build, tracks/*/out, tracks/*/EdenOS/out) keep their own
+# evidence/gate/vm-img/out images. Only images go; logs, artifacts, .A4-image-cache and
+# screenshots stay.
 track_sweep() {
     local root age open_all cmds f d dirs=()
     root=$(cd "$FLEET/.." && pwd) || return 0
@@ -274,12 +275,13 @@ track_sweep() {
     [ -n "$open_all" ] || return 0
     cmds=$(ps -axww -o command= 2>/dev/null)
     for d in "$root"/tracks/*/build/evidence "$root"/tracks/*/build/out \
-             "$root"/tracks/*/build/gate-* "$root"/tracks/*/build/vm-img-*; do
+             "$root"/tracks/*/build/gate-* "$root"/tracks/*/build/vm-img-* \
+             "$root"/tracks/*/out "$root"/tracks/*/EdenOS/out; do
         [ -d "$d" ] && dirs+=("$d")
     done
     if [ "${#dirs[@]}" -gt 0 ]; then
-        find "${dirs[@]}" -type f \
-            \( -name '*.img' -o -name '*.qcow2' -o -name '*.hfs' \) -mmin +"$age" 2>/dev/null |
+        find "${dirs[@]}" \( -name artifacts -o -name '.A4-image-cache' \) -prune -o -type f \
+            \( -name '*.img' -o -name '*.qcow2' -o -name '*.hfs' \) -mmin +"$age" -print 2>/dev/null |
         while IFS= read -r f; do
             is_staging_root "$f" && continue
             has_persistent_vm "$f" && continue

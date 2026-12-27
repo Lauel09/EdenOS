@@ -421,6 +421,78 @@ else
     check track-free-drop-defined false
 fi
 
+# --- 16. track_sweep sweeps tracks/*/out and tracks/*/EdenOS/out idle images only ---
+# Keeps logs/screenshots, open files, running commands, keep.txt, .persistent-vm,
+# tracks/*/artifacts, and .A4-image-cache.
+mkdir -p \
+    "$X/tracks/t-out/out/nested/deep" \
+    "$X/tracks/t-out/out/persist" \
+    "$X/tracks/t-out/out/.A4-image-cache" \
+    "$X/tracks/t-out/EdenOS/out" \
+    "$X/tracks/t-out2/out" \
+    "$X/tracks/t-out2/EdenOS/out/nested" \
+    "$X/tracks/t-out2/EdenOS/out/persist/child" \
+    "$X/tracks/t-out2/EdenOS/out/.A4-image-cache/cache" \
+    "$X/tracks/t-out-open/out" \
+    "$X/tracks/t-out-cmd/out/busy-dir" \
+    "$X/tracks/t-out-keep/out" \
+    "$X/tracks/t-out-art/artifacts/nested"
+printf 't-out-keep\n' >> "$X/fleet/keep.txt"
+for f in \
+    "$X/tracks/t-out/out/gate.img" \
+    "$X/tracks/t-out/out/nested/disk.qcow2" \
+    "$X/tracks/t-out/out/nested/deep/fixture.hfs" \
+    "$X/tracks/t-out/out/run.log" \
+    "$X/tracks/t-out/out/screen.png" \
+    "$X/tracks/t-out/out/persist/.persistent-vm" \
+    "$X/tracks/t-out/out/persist/disk.img" \
+    "$X/tracks/t-out/out/.A4-image-cache/keep-cache.img" \
+    "$X/tracks/t-out/EdenOS/out/old.hfs" \
+    "$X/tracks/t-out2/out/gate2.img" \
+    "$X/tracks/t-out2/EdenOS/out/gate3.img" \
+    "$X/tracks/t-out2/EdenOS/out/nested/boot.qcow2" \
+    "$X/tracks/t-out2/EdenOS/out/serial.log" \
+    "$X/tracks/t-out2/EdenOS/out/persist/.persistent-vm" \
+    "$X/tracks/t-out2/EdenOS/out/persist/child/nested.img" \
+    "$X/tracks/t-out2/EdenOS/out/.A4-image-cache/cache/keep-cache2.qcow2" \
+    "$X/tracks/t-out-open/out/open.img" \
+    "$X/tracks/t-out-cmd/out/busy-dir/busy.img" \
+    "$X/tracks/t-out-keep/out/kept.img" \
+    "$X/tracks/t-out-art/artifacts/keep-art.img" \
+    "$X/tracks/t-out-art/artifacts/nested/keep-art.hfs"; do
+    echo data > "$f"
+done
+find "$X/tracks"/t-out* -exec touch -t 202601010000 {} +
+OPEN_TARGET="$X/tracks/t-out-open/out/open.img" python3 -c 'import os, time; f=open(os.environ["OPEN_TARGET"],"rb"); time.sleep(30)' >/dev/null 2>&1 &
+PIDS+=("$!")
+python3 -c 'import time; time.sleep(30)' "$X/tracks/t-out-cmd/out/busy-dir" >/dev/null 2>&1 &
+PIDS+=("$!")
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+    lsof -Fn 2>/dev/null | grep -qF "$X/tracks/t-out-open/out/open.img" && break
+    sleep 0.1
+done
+DRY=0
+track_sweep
+check out-img-removed gone "$X/tracks/t-out/out/gate.img"
+check out-qcow2-removed gone "$X/tracks/t-out/out/nested/disk.qcow2"
+check out-hfs-removed gone "$X/tracks/t-out/out/nested/deep/fixture.hfs"
+check out-edenos-out-img-removed gone "$X/tracks/t-out/EdenOS/out/old.hfs"
+check out-second-img-removed gone "$X/tracks/t-out2/out/gate2.img"
+check edenos-out-img-removed gone "$X/tracks/t-out2/EdenOS/out/gate3.img"
+check edenos-out-qcow2-removed gone "$X/tracks/t-out2/EdenOS/out/nested/boot.qcow2"
+check out-log-kept [ -f "$X/tracks/t-out/out/run.log" ]
+check out-png-kept [ -f "$X/tracks/t-out/out/screen.png" ]
+check edenos-out-log-kept [ -f "$X/tracks/t-out2/EdenOS/out/serial.log" ]
+check out-persistent-kept [ -f "$X/tracks/t-out/out/persist/disk.img" ]
+check edenos-out-persistent-child-kept [ -f "$X/tracks/t-out2/EdenOS/out/persist/child/nested.img" ]
+check out-open-img-kept [ -f "$X/tracks/t-out-open/out/open.img" ]
+check out-cmd-img-kept [ -f "$X/tracks/t-out-cmd/out/busy-dir/busy.img" ]
+check out-keep-txt-img-kept [ -f "$X/tracks/t-out-keep/out/kept.img" ]
+check artifacts-img-kept [ -f "$X/tracks/t-out-art/artifacts/keep-art.img" ]
+check artifacts-hfs-kept [ -f "$X/tracks/t-out-art/artifacts/nested/keep-art.hfs" ]
+check a4-cache-img-kept [ -f "$X/tracks/t-out/out/.A4-image-cache/keep-cache.img" ]
+check edenos-a4-cache-img-kept [ -f "$X/tracks/t-out2/EdenOS/out/.A4-image-cache/cache/keep-cache2.qcow2" ]
+
 # --- 4. List merged, clean, idle tracks (list only, never delete) ---
 if declare -F list_merged_tracks >/dev/null 2>&1; then
     # merged-idle: ancestor of main, clean, old mtime -> MUST be listed, MUST NOT be deleted
