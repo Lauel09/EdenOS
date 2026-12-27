@@ -8,6 +8,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <sys/param.h>
 #import <AppKit/NSTextFieldCell.h>
+#import <AppKit/NSTextField.h>
+#import <AppKit/NSControl.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSAttributedString.h>
 #import <AppKit/NSStringDrawing.h>
@@ -21,8 +23,97 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSParagraphStyle.h>
 #import <AppKit/NSStringDrawer.h>
 #import <Foundation/NSKeyedArchiver.h>
+#import <objc/runtime.h>
 #import <AppKit/NSObject+BindingSupport.h>
 #import <AppKit/NSRaise.h>
+
+
+static const char kEdenCellUsesSingleLineModeKey = 0;
+
+@implementation NSCell (EdenModernSingleLineMode)
+
+-(BOOL)usesSingleLineMode {
+   NSNumber *value = objc_getAssociatedObject(self, &kEdenCellUsesSingleLineModeKey);
+   return value != nil ? [value boolValue] : NO;
+}
+
+-(void)setUsesSingleLineMode:(BOOL)flag {
+   objc_setAssociatedObject(self, &kEdenCellUsesSingleLineModeKey,
+      [NSNumber numberWithBool:flag], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+@end
+
+@implementation NSControl (EdenModernControlProperties)
+
+-(NSLineBreakMode)lineBreakMode {
+   return [[self cell] lineBreakMode];
+}
+
+-(void)setLineBreakMode:(NSLineBreakMode)mode {
+   [[self cell] setLineBreakMode:mode];
+   [self setNeedsDisplay:YES];
+}
+
+-(BOOL)isHighlighted {
+   return [[self cell] isHighlighted];
+}
+
+-(void)setHighlighted:(BOOL)flag {
+   [[self cell] setHighlighted:flag];
+   [self setNeedsDisplay:YES];
+}
+
+-(id)representedObject {
+   return [[self cell] representedObject];
+}
+
+-(void)setRepresentedObject:(id)object {
+   [[self cell] setRepresentedObject:object];
+}
+
+-(BOOL)usesSingleLineMode {
+   return [[self cell] usesSingleLineMode];
+}
+
+-(void)setUsesSingleLineMode:(BOOL)flag {
+   [[self cell] setUsesSingleLineMode:flag];
+   [self setNeedsDisplay:YES];
+}
+
+@end
+
+@implementation NSTextField (EdenModernTextFieldFactories)
+
++ (instancetype)labelWithString:(NSString *)stringValue {
+   NSTextField *field = [[[self alloc] initWithFrame:NSMakeRect(0.0, 0.0, 0.0, 0.0)] autorelease];
+   [field setStringValue:(stringValue != nil ? stringValue : @"")];
+   [field setEditable:NO];
+   [field setSelectable:NO];
+   [field setBordered:NO];
+   [field setBezeled:NO];
+   [field setDrawsBackground:NO];
+   [field sizeToFit];
+   return field;
+}
+
++ (instancetype)textFieldWithString:(NSString *)stringValue {
+   NSTextField *field = [[[self alloc] initWithFrame:NSMakeRect(0.0, 0.0, 0.0, 0.0)] autorelease];
+   [field setStringValue:(stringValue != nil ? stringValue : @"")];
+   [field setEditable:YES];
+   [field setSelectable:YES];
+   [field setBezeled:YES];
+   [field setDrawsBackground:YES];
+   [field sizeToFit];
+   return field;
+}
+
+- (void)setBezelStyle:(NSTextFieldBezelStyle)style {
+   [[self cell] setBezelStyle:style];
+   [self setNeedsDisplay:YES];
+}
+
+@end
 
 @implementation NSTextFieldCell
 
