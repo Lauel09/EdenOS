@@ -38,7 +38,7 @@ seq 1 5000 > "$X/EdenOS/file.txt"
 G add . && G commit -qm base
 
 # Extract functions under test from clean.sh so no real folder is ever swept
-for fn in file_mtime full_pass_due short_of_target protected_path quick_sweep track_sweep share_sources list_merged_tracks; do
+for fn in file_mtime full_pass_due short_of_target protected_path holds_worktree has_persistent_vm dir_private_bytes notify_user alert_urgent quick_sweep track_sweep tmp_sweep full_tmp_sweep reclaim_to_target share_sources list_merged_tracks; do
     sed -n "/^$fn() {/,/^}/p" "$FL/clean.sh"
 done > "$X/fn.sh"
 
@@ -112,6 +112,12 @@ mkdir -p \
     "$X/tracks/t-keep/build/gate-arm64" \
     "$X/tracks/t-cmd/build/vm-img-arm64" \
     "$X/tmp/random-shadow.ABC123/img" \
+    "$X/tmp/claude-501/session" \
+    "$X/tmp/eden-desktop-persist/arm64" \
+    "$X/tmp/eden-desktop-persist/amd64" \
+    "$X/tmp/eden-ephemeral/arm64" \
+    "$X/tmp/old-persist-dir" \
+    "$X/tmp/old-unmarked-dir" \
     "$X/tmp/open-tmp-dir" \
     "$X/tmp/keep-tmp-dir" \
     "$X/tmp/cmd-tmp-dir"
@@ -129,6 +135,14 @@ for f in \
     "$X/tracks/t-keep/build/gate-arm64/kept.img" \
     "$X/tracks/t-cmd/build/vm-img-arm64/busy.img" \
     "$X/tmp/random-shadow.ABC123/img/guest.img" \
+    "$X/tmp/claude-501/session/claude.img" \
+    "$X/tmp/eden-desktop-persist/arm64/.persistent-vm" \
+    "$X/tmp/eden-desktop-persist/arm64/desktop.img" \
+    "$X/tmp/eden-desktop-persist/amd64/ephemeral.img" \
+    "$X/tmp/eden-ephemeral/arm64/desktop.img" \
+    "$X/tmp/old-persist-dir/.persistent-vm" \
+    "$X/tmp/old-persist-dir/saved.img" \
+    "$X/tmp/old-unmarked-dir/stale.img" \
     "$X/tmp/open-tmp-dir/open.hfs" \
     "$X/tmp/random-shadow.ABC123/run.log" \
     "$X/tmp/random-shadow.ABC123/shot.png" \
@@ -164,13 +178,142 @@ check gate-open-img-kept [ -f "$X/tracks/t1/build/gate-open/open.img" ]
 check gate-keep-txt-kept [ -f "$X/tracks/t-keep/build/gate-arm64/kept.img" ]
 check vm-img-cmd-kept [ -f "$X/tracks/t-cmd/build/vm-img-arm64/busy.img" ]
 
-TMP_SWEEP_ROOT="$X/tmp" quick_sweep
+mkdir -p "$X/empty-tmp"
+TMP_SWEEP_ROOT="$X/tmp" USER_TMP_SWEEP_ROOT="$X/empty-tmp" quick_sweep
 check tmp-any-folder-img-removed gone "$X/tmp/random-shadow.ABC123/img/guest.img"
+check tmp-claude-skipped [ -f "$X/tmp/claude-501/session/claude.img" ]
+check tmp-persistent-quick-kept [ -f "$X/tmp/eden-desktop-persist/arm64/desktop.img" ]
+check tmp-unmarked-sibling-quick-removed gone "$X/tmp/eden-desktop-persist/amd64/ephemeral.img"
+check tmp-unmarked-eden-quick-removed gone "$X/tmp/eden-ephemeral/arm64/desktop.img"
 check tmp-log-kept [ -f "$X/tmp/random-shadow.ABC123/run.log" ]
 check tmp-png-kept [ -f "$X/tmp/random-shadow.ABC123/shot.png" ]
 check tmp-open-img-kept [ -f "$X/tmp/open-tmp-dir/open.hfs" ]
 check tmp-keep-txt-kept [ -f "$X/tmp/keep-tmp-dir/protected.img" ]
 check tmp-cmd-kept [ -f "$X/tmp/cmd-tmp-dir/active.img" ]
+
+# Full-pass /private/tmp sweeps must also skip persistent VMs while removing unmarked dirs
+# (re-backdate after quick_sweep deleted images inside those dirs, updating dir mtime)
+find "$X/tmp" -exec touch -t 202601010000 {} +
+TMP_SWEEP_ROOT="$X/tmp" full_tmp_sweep
+check full-eden-persistent-kept [ -f "$X/tmp/eden-desktop-persist/arm64/desktop.img" ]
+check full-eden-ephemeral-removed gone "$X/tmp/eden-ephemeral"
+
+find "$X/tmp" -exec touch -t 202601010000 {} +
+TMP_SWEEP_ROOT="$X/tmp" tmp_sweep
+check full-tmp-persistent-kept [ -f "$X/tmp/old-persist-dir/saved.img" ]
+check full-tmp-unmarked-removed gone "$X/tmp/old-unmarked-dir"
+
+check eden-desktop-writes-persistent-marker grep -q '\.persistent-vm' "$FL/../qemu/eden-desktop.sh"
+check eden-desktop-clears-persistent-on-rebuild grep -q 'rm -f "\$PERSISTENT_MARK"' "$FL/../qemu/eden-desktop.sh"
+
+# --- 5. User temp (DARWIN_USER_TEMP_DIR) including opencode/ image sweep ---
+mkdir -p \
+    "$X/usertmp/opencode/old-run/worktree" \
+    "$X/usertmp/opencode/active-run" \
+    "$X/usertmp/opencode/open-run" \
+    "$X/usertmp/opencode/cmd-run" \
+    "$X/usertmp/opencode/keep-usertmp" \
+    "$X/usertmp/opencode/persist-vm"
+printf 'keep-usertmp\n' >> "$X/fleet/keep.txt"
+for f in \
+    "$X/usertmp/opencode/old-run/guest.img" \
+    "$X/usertmp/opencode/old-run/boot.qcow2" \
+    "$X/usertmp/opencode/old-run/root.hfs" \
+    "$X/usertmp/opencode/old-run/run.log" \
+    "$X/usertmp/opencode/old-run/worktree/file.txt" \
+    "$X/usertmp/opencode/active-run/busy.img" \
+    "$X/usertmp/opencode/open-run/open.img" \
+    "$X/usertmp/opencode/cmd-run/cmd.img" \
+    "$X/usertmp/opencode/keep-usertmp/kept.img" \
+    "$X/usertmp/opencode/persist-vm/.persistent-vm" \
+    "$X/usertmp/opencode/persist-vm/saved.img"; do
+    echo data > "$f"
+done
+find "$X/usertmp" -exec touch -t 202601010000 {} +
+echo fresh > "$X/usertmp/opencode/active-run/run.log"
+OPEN_TARGET="$X/usertmp/opencode/open-run/open.img" python3 -c 'import os, time; f=open(os.environ["OPEN_TARGET"],"rb"); time.sleep(30)' >/dev/null 2>&1 &
+PIDS+=("$!")
+python3 -c 'import time; time.sleep(30)' "$X/usertmp/opencode/cmd-run" >/dev/null 2>&1 &
+PIDS+=("$!")
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+    lsof -Fn 2>/dev/null | grep -qF "$X/usertmp/opencode/open-run/open.img" && break
+    sleep 0.1
+done
+TMP_SWEEP_ROOT="$X/empty-tmp" USER_TMP_SWEEP_ROOT="$X/usertmp" quick_sweep
+check usertmp-opencode-img-removed gone "$X/usertmp/opencode/old-run/guest.img"
+check usertmp-opencode-qcow2-removed gone "$X/usertmp/opencode/old-run/boot.qcow2"
+check usertmp-opencode-hfs-removed gone "$X/usertmp/opencode/old-run/root.hfs"
+check usertmp-opencode-log-kept [ -f "$X/usertmp/opencode/old-run/run.log" ]
+check usertmp-opencode-worktree-kept [ -f "$X/usertmp/opencode/old-run/worktree/file.txt" ]
+check usertmp-opencode-active-sibling-kept [ -f "$X/usertmp/opencode/active-run/busy.img" ]
+check usertmp-opencode-open-kept [ -f "$X/usertmp/opencode/open-run/open.img" ]
+check usertmp-opencode-cmd-kept [ -f "$X/usertmp/opencode/cmd-run/cmd.img" ]
+check usertmp-opencode-keep-txt-kept [ -f "$X/usertmp/opencode/keep-usertmp/kept.img" ]
+check usertmp-opencode-persistent-kept [ -f "$X/usertmp/opencode/persist-vm/saved.img" ]
+
+# --- 6. Cache trim: ATTR_CMNEXT_PRIVATESIZE + once-a-day throttle ---
+if declare -F dir_private_bytes >/dev/null 2>&1; then
+    mkdir -p "$X/build/ccache" "$X/tracks/t-clone/build/ccache" "$X/tracks/t-priv/build/ccache"
+    dd if=/dev/zero of="$X/build/ccache/shared.o" bs=1048576 count=2 2>/dev/null
+    cp -c "$X/build/ccache/shared.o" "$X/tracks/t-clone/build/ccache/shared.o"
+    dd if=/dev/zero of="$X/tracks/t-priv/build/ccache/own.o" bs=1048576 count=2 2>/dev/null
+    clone_priv=$(dir_private_bytes "$X/tracks/t-clone/build/ccache")
+    own_priv=$(dir_private_bytes "$X/tracks/t-priv/build/ccache")
+    check ccache-cloned-private-zero [ "${clone_priv:-999}" -eq 0 ]
+    check ccache-own-private-nonzero [ "${own_priv:-0}" -ge 2097152 ]
+    FAKE_FREE_KB=$((10 * 1048576))
+    rm -f "$FLEET/.ccache_trim"
+    DRY=1
+    out_trim=$(CCACHE_MIN_PRIVATE_MB=1 reclaim_to_target)
+    check ccache-trim-skips-cloned sh -c '! printf "%s\n" "$1" | grep -qF t-clone' _ "$out_trim"
+    check ccache-trim-includes-private grep -qF t-priv <<< "$out_trim"
+    # 2-hour-old stamp must still block trimming (once a day = 1440 min, not 10 min)
+    touch -t "$(python3 -c 'import time; print(time.strftime("%Y%m%d%H%M", time.localtime(time.time()-7200)))')" "$FLEET/.ccache_trim"
+    out_trim_2h=$(CCACHE_MIN_PRIVATE_MB=1 reclaim_to_target)
+    check ccache-trim-throttled-daily sh -c '! printf "%s\n" "$1" | grep -qF "would trim"' _ "$out_trim_2h"
+    DRY=0
+else
+    check dir-private-bytes-defined false
+fi
+
+# --- 7. Separate lock: image cleanup runs even while slow full lock is held ---
+mkdir -p "$X/fleet/.clean_full_lock" "$X/tmp-lock/idle-gate"
+python3 -c 'import time; time.sleep(30)' >/dev/null 2>&1 &
+LOCK_PID=$!
+PIDS+=("$LOCK_PID")
+echo "$LOCK_PID" > "$X/fleet/.clean_full_lock/pid"
+echo data > "$X/tmp-lock/idle-gate/stale.img"
+find "$X/tmp-lock" -exec touch -t 202601010000 {} +
+FLEET_DIR="$X/fleet" LANE_DIR="$X/EdenOS" TMP_SWEEP_ROOT="$X/tmp-lock" USER_TMP_SWEEP_ROOT="$X/empty-tmp" \
+    bash "$FL/clean.sh" --quick >/dev/null 2>&1 || true
+check full-lock-separate grep -q '\.clean_full_lock' "$FL/clean.sh"
+check quick-not-blocked-by-full-lock gone "$X/tmp-lock/idle-gate/stale.img"
+rm -rf "$X/fleet/.clean_full_lock"
+
+# --- 8. Below 40 GiB free: 1-min idle sweep + urgent notification ---
+mkdir -p "$X/tmp-urgent/recent-vm" "$X/tracks/t1/build/gate-urgent"
+echo data > "$X/tmp-urgent/recent-vm/disk.img"
+echo data > "$X/tracks/t1/build/gate-urgent/disk.img"
+two_min_ago=$(python3 -c 'import time; print(time.strftime("%Y%m%d%H%M.%S", time.localtime(time.time()-130)))')
+touch -t "$two_min_ago" "$X/tmp-urgent/recent-vm/disk.img" "$X/tmp-urgent/recent-vm" "$X/tracks/t1/build/gate-urgent/disk.img" "$X/tracks/t1/build/gate-urgent"
+FAKE_FREE_KB=$((35 * 1048576))
+START_KB=$FAKE_FREE_KB
+TMP_SWEEP_ROOT="$X/tmp-urgent" USER_TMP_SWEEP_ROOT="$X/empty-tmp" quick_sweep
+track_sweep
+check urgent-tmp-1min-removed gone "$X/tmp-urgent/recent-vm/disk.img"
+check urgent-track-1min-removed gone "$X/tracks/t1/build/gate-urgent/disk.img"
+if declare -F alert_urgent >/dev/null 2>&1; then
+    rm -f "$FLEET/.urgent_space_alert" "$X/urgent-notified"
+    notify_user() { printf '%s: %s\n' "$1" "$2" > "$X/urgent-notified"; }
+    alert_urgent
+    check urgent-notification-sent [ -s "$X/urgent-notified" ]
+else
+    check alert-urgent-defined false
+fi
+
+# --- 9. mkimage.sh uses cp -cR with fallback; eden-desktop.sh skips desktop.img ---
+check mkimage-uses-cp-cR grep -q 'cp -cR' "$FL/../mkimage.sh"
+check eden-desktop-uses-low-disk-sidecars grep -q -- '--low-disk-sidecars' "$FL/../qemu/eden-desktop.sh"
 
 # --- 4. List merged, clean, idle tracks (list only, never delete) ---
 if declare -F list_merged_tracks >/dev/null 2>&1; then
