@@ -97,14 +97,14 @@ static void fill_bg(CGContextRef ctx, int w, int h, int dark) {
     CGContextFillRect(ctx, CGRectMake(0, 0, w, h));
 }
 
-static uint8_t *render_text(CGFontRef base, int wght, int px, int dark, int smooth,
-                            const char *text, int *out_w, int *out_h, int *out_bpr,
+static uint8_t *render_text(CGFontRef base, int wght, int px, int dark, int r, int g, int b,
+                            int smooth, const char *text, int *out_w, int *out_h, int *out_bpr,
                             double *out_width) {
     double opsz = px < 14 ? 14.0 : (px > 32 ? 32.0 : (double)px);
     CTFontRef font = make_font(base, (double)wght, opsz, px);
     if (!font)
         return NULL;
-    CGFloat comps[4] = {dark ? 1.0 : 0.0, dark ? 1.0 : 0.0, dark ? 1.0 : 0.0, 1.0};
+    CGFloat comps[4] = {r / 255.0, g / 255.0, b / 255.0, 1.0};
     CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
     CGColorRef fgc = CGColorCreate(cs, comps);
     CTLineRef line = make_line(font, fgc, text);
@@ -169,9 +169,11 @@ static void measure_ink_edge(const uint8_t *buf, int w, int h, int dark, double 
     *out_edge = mid_n ? mid / mid_n : 0.0;
 }
 
-static double measure_fwhm(CGFontRef base, int wght, int px, int dark, int smooth) {
+static double measure_fwhm(CGFontRef base, int wght, int px, int dark, int r, int g, int b,
+                           int smooth) {
     int W = 0, H = 0, bpr = 0;
-    uint8_t *buf = render_text(base, wght, px, dark, smooth, "HHHHHHHHHH", &W, &H, &bpr, NULL);
+    uint8_t *buf =
+        render_text(base, wght, px, dark, r, g, b, smooth, "HHHHHHHHHH", &W, &H, &bpr, NULL);
     if (!buf)
         return 0.0;
     int yMin = H, yMax = -1;
@@ -262,17 +264,17 @@ int main(int argc, char **argv) {
         int wght = r->bold ? 700 : 400;
         int W = 0, H = 0, bpr = 0;
         double width = 0.0, ink = 0.0, edge = 0.0;
-        uint8_t *buf =
-            render_text(base, wght, r->px, r->dark, r->smooth, kSample, &W, &H, &bpr, &width);
+        uint8_t *buf = render_text(base, wght, r->px, r->dark, r->r, r->g, r->b, r->smooth, kSample,
+                                   &W, &H, &bpr, &width);
         if (!buf) {
             printf("CHECK tw_%d_%s_%s_%s: FAIL render\n", r->px, r->bold ? "bold" : "regular",
-                   r->dark ? "dark" : "light", r->smooth ? "on" : "off");
+                   r->fg, r->smooth ? "on" : "off");
             g_fails++;
             continue;
         }
         measure_ink_edge(buf, W, H, r->dark, &ink, &edge);
         free(buf);
-        double fwhm = measure_fwhm(base, wght, r->px, r->dark, r->smooth);
+        double fwhm = measure_fwhm(base, wght, r->px, r->dark, r->r, r->g, r->b, r->smooth);
         double ink_rel = fabs(ink - r->ink) / r->ink;
         double edge_abs = fabs(edge - r->edge);
         double fwhm_abs = fabs(fwhm - r->fwhm);
@@ -293,8 +295,7 @@ int main(int argc, char **argv) {
             g_fails++;
         printf("CHECK tw_%d_%s_%s_%s: %s ink=%.1f mac=%.1f rel=%+.2f%% edge=%.3f mac=%.3f "
                "fwhm=%.3f mac=%.3f width=%.2f mac=%.2f\n",
-               r->px, r->bold ? "bold" : "regular", r->dark ? "dark" : "light",
-               r->smooth ? "on" : "off",
+               r->px, r->bold ? "bold" : "regular", r->fg, r->smooth ? "on" : "off",
                (ink_ok && edge_ok && fwhm_ok && width_ok) ? "PASS" : "FAIL", ink, r->ink,
                (ink / r->ink - 1.0) * 100.0, edge, r->edge, fwhm, r->fwhm, width, r->width);
     }
