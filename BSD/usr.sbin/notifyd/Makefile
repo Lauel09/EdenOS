@@ -27,15 +27,17 @@ LDFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-fuse-ld=${LD} -L${EDEN_SDKROOT}/usr/lib/system
 LDADD = -lbsm
 
-notify_ipc.h notify_ipcServer.c notify_ipcServer.h: ${LIBNOTIFY}/notify_ipc.defs
+notify_ipcServer.c: ${LIBNOTIFY}/notify_ipc.defs
 	${MIG} ${MIG_FLAGS} -novouchers -user /dev/null -header notify_ipc.h \
 		-sheader notify_ipcServer.h -server notify_ipcServer.c \
 		${LIBNOTIFY}/notify_ipc.defs
+notify_ipc.h notify_ipcServer.h: notify_ipcServer.c
 
-notifyServer.c notifyServer.h: ${EDEN_SDKROOT}/usr/include/mach/notify.defs
+notifyServer.c: ${EDEN_SDKROOT}/usr/include/mach/notify.defs
 	${MIG} ${MIG_FLAGS} -user /dev/null -header /dev/null \
 		-sheader notifyServer.h -server notifyServer.c \
 		${EDEN_SDKROOT}/usr/include/mach/notify.defs
+notifyServer.h: notifyServer.c
 
 notifyd.o notify_proc.o service.o pathwatch.o timer.o: notify_ipc.h \
 	notify_ipcServer.h notifyServer.h

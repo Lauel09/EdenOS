@@ -15,7 +15,7 @@ LDFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 # A9 sprint 6: logger/notifyutil promoted to real BSD leaf Makefiles (Z5
 # request) so `bmake world` builds and installs them; bsdtar is /usr/bin/tar;
 # man/mandoc render the tools' man pages.
-SUBDIR = awk basename bsdtar cmp codesign comm cut dirname ditto du env false find fold fs_usage grep head \
+SUBDIR = apptrace awk basename bsdtar cmp codesign comm cut dirname ditto du env false find fold fs_usage grep head \
          diff hexdump id install join killall latency log logger lsbom man md5 mkbom mkfifo nc nice nl notifyutil paste \
          patch pkgbuild powermetrics printenv printf productbuild rev sc_usage security sed shasum sort spindump split stat strings sw_vers \
          sysdiagnose tail tee time touch tr true uname uniq wc which xargs xattr xxd yes

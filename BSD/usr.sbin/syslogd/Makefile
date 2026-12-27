@@ -39,10 +39,11 @@ LDFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-fuse-ld=${LD}
 LDADD = -lbsm
 
-asl_ipc.h asl_ipcServer.c asl_ipcServer.h: ${ASLCOMMON}/asl_ipc.defs
+asl_ipcServer.c: ${ASLCOMMON}/asl_ipc.defs
 	${MIG} ${MIG_FLAGS} -user /dev/null -header asl_ipc.h \
 		-sheader asl_ipcServer.h -server asl_ipcServer.c \
 		${ASLCOMMON}/asl_ipc.defs
+asl_ipc.h asl_ipcServer.h: asl_ipcServer.c
 
 ${SRCS:N*Server.c:S/.c$/.o/}: asl_ipc.h asl_ipcServer.h
 

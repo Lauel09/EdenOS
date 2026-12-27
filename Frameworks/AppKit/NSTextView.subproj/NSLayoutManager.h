@@ -10,7 +10,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSFont.h>
 
 @class NSTextStorage, NSGlyphGenerator, NSTypesetter, NSTextContainer, NSTextView, NSRulerView;
-@class NSWindow, NSColor, NSCell;
+@class NSWindow, NSColor, NSCell, NSTextBlock;
 
 typedef enum {
     NSGlyphInscribeBase,
@@ -42,6 +42,10 @@ typedef enum {
 
     unsigned _rectCacheCapacity, _rectCacheCount;
     NSRect *_rectCache;
+
+    void *_textBlockRects;
+    NSUInteger _textBlockRectCount;
+    NSUInteger _textBlockRectCapacity;
 }
 
 - init;
@@ -97,6 +101,13 @@ typedef enum {
 - (void)setLocation:(NSPoint)location forStartOfGlyphRange:(NSRange)glyphRange;
 
 - (void)setExtraLineFragmentRect:(NSRect)fragmentRect usedRect:(NSRect)usedRect textContainer:(NSTextContainer *)container;
+
+- (void)setLayoutRect:(NSRect)rect forTextBlock:(NSTextBlock *)block glyphRange:(NSRange)glyphRange;
+- (void)setBoundsRect:(NSRect)rect forTextBlock:(NSTextBlock *)block glyphRange:(NSRange)glyphRange;
+- (NSRect)layoutRectForTextBlock:(NSTextBlock *)block glyphRange:(NSRange)glyphRange;
+- (NSRect)boundsRectForTextBlock:(NSTextBlock *)block glyphRange:(NSRange)glyphRange;
+- (NSRect)layoutRectForTextBlock:(NSTextBlock *)block atIndex:(NSUInteger)glyphIndex effectiveRange:(NSRangePointer)effectiveGlyphRange;
+- (NSRect)boundsRectForTextBlock:(NSTextBlock *)block atIndex:(NSUInteger)glyphIndex effectiveRange:(NSRangePointer)effectiveGlyphRange;
 
 - (void)invalidateGlyphsForCharacterRange:(NSRange)charRange changeInLength:(int)delta actualCharacterRange:(NSRangePointer)actualCharRange;
 - (void)invalidateLayoutForCharacterRange:(NSRange)charRange isSoft:(BOOL)isSoft actualCharacterRange:(NSRangePointer)actualCharRange;

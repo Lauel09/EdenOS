@@ -199,6 +199,31 @@ run_host_tests() {
         return 1
     fi
 
+    echo "=== [host] Text block and text table layout and drawing oracles ==="
+    for _spec in \
+        "appkit_nstextblock_layout_test:42" \
+        "appkit_nstexttable_layout_test:48"; do
+        _name=${_spec%%:*}
+        _want=${_spec##*:}
+        if ! "$_cc" -fno-objc-arc -Wall -Wextra -Wno-deprecated-declarations -Wno-nonnull \
+            -framework Foundation -framework AppKit -framework CoreGraphics \
+            "$ROOT/tools/tests/apitests/appkit/$_name.m" \
+            -o "$OUT_BASE/$_name-host" \
+            > "$OUT_BASE/$_name-build.log" 2>&1; then
+            cat "$OUT_BASE/$_name-build.log" >&2
+            return 1
+        fi
+        "$OUT_BASE/$_name-host" > "$OUT_BASE/$_name-host.log" 2>&1
+        _rc=$?
+        _checks=$(grep -c "^CHECK " "$OUT_BASE/$_name-host.log" || true)
+        echo "HOST $_name rc=$_rc checks=$_checks"
+        if [ "$_rc" -ne 0 ] || [ "$_checks" -ne "$_want" ] ||
+            ! grep -q "^SUMMARY $_name fails=0$" "$OUT_BASE/$_name-host.log"; then
+            grep "^CHECK .*: FAIL$\|^SUMMARY " "$OUT_BASE/$_name-host.log" >&2 || true
+            return 1
+        fi
+    done
+
     echo "=== [host] Enum values compile-time check (arm64 and x86_64 macOS SDK) ==="
     for _ha in arm64 x86_64; do
         if xcrun --sdk macosx clang -arch "$_ha" -isysroot "$_host_sdk" \
@@ -366,6 +391,28 @@ build_arch() {
             tail -n 60 "$_out/build-probe-$_arch.log" >&2
             rm -rf "$_work"
             gate_die "[$_arch] $_extra_name probe build failed"
+        fi
+        chmod 755 "$_sys/usr/local/bin/$_probe"
+        _probes="$_probes $_sys/usr/local/bin/$_probe"
+    done
+    echo "=== [$_arch] Compiling NSTextBlock and NSTextTable layout probes ==="
+    for _layout_name in appkit_nstextblock_layout_test appkit_nstexttable_layout_test; do
+        _probe="HB-APPKIT-2-abi-encodings-$_layout_name-probe"
+        if ! "$TC/usr/bin/clang" -arch "$_ta" --target="$_tr" -O2 -Wall -Wextra -fno-objc-arc -DEDEN_GUEST_BUILD=1 \
+            -Wno-deprecated-declarations -Wno-missing-method-return-type -Wno-ignored-pragmas -Wno-nullability-completeness -Wno-nonnull \
+            $_extra_cflags --sysroot="$_sdk" -mmacosx-version-min=10.15 \
+            --ld-path="$TC/usr/bin/ld64" \
+            -I"$ROOT" -I"$ROOT/Frameworks" -I"$ROOT/PrivateFrameworks" \
+            -isystem "$_sys/usr/include" \
+            -L"$_sdk/usr/lib/system" -L"$_sys/usr/lib" \
+            -F"$_sys/System/Library/Frameworks" \
+            -F"$_sys/System/Library/PrivateFrameworks" \
+            "$ROOT/tools/tests/apitests/appkit/$_layout_name.m" \
+            -framework AppKit -framework Foundation -framework CoreFoundation -framework CoreGraphics -lobjc -lSystem \
+            -o "$_sys/usr/local/bin/$_probe" >> "$_out/build-probe-$_arch.log" 2>&1; then
+            tail -n 60 "$_out/build-probe-$_arch.log" >&2
+            rm -rf "$_work"
+            gate_die "[$_arch] $_layout_name probe build failed"
         fi
         chmod 755 "$_sys/usr/local/bin/$_probe"
         _probes="$_probes $_sys/usr/local/bin/$_probe"
@@ -564,6 +611,28 @@ if [ "$SCORE_MISSING_CHECKS" -ne 74 ]; then
     FAILS=$((FAILS + 1))
 fi
 grep -q "^SUMMARY appkit_scoreboard_missing_methods_test fails=0$" /tmp/appkit_scoreboard_missing_methods_test.out || FAILS=$((FAILS + 1))
+
+for _spec in \
+        "appkit_nstextblock_layout_test:42" \
+        "appkit_nstexttable_layout_test:48"; do
+    _name=${_spec%%:*}
+    _want=${_spec##*:}
+    /usr/local/bin/HB-APPKIT-2-abi-encodings-$_name-probe > /tmp/$_name.out 2>/tmp/$_name.err
+    _lrc=$?
+    _lchecks=$(grep -c "^CHECK " /tmp/$_name.out 2>/dev/null || true)
+    echo "APPKIT-2-ABI-ENCODINGS-GUEST $_name rc=$_lrc checks=$_lchecks"
+    if [ "$_lrc" -ne 0 ]; then
+        grep "^CHECK .*: FAIL$" /tmp/$_name.out || true
+        grep "^SUMMARY " /tmp/$_name.out || true
+        cat /tmp/$_name.err 2>/dev/null || true
+        FAILS=$((FAILS + 1))
+    fi
+    if [ "$_lchecks" -ne "$_want" ]; then
+        echo "APPKIT-2-ABI-ENCODINGS-GUEST $_name expected_checks=$_want"
+        FAILS=$((FAILS + 1))
+    fi
+    grep -q "^SUMMARY $_name fails=0$" /tmp/$_name.out || FAILS=$((FAILS + 1))
+done
 
 CORPSES=$(ls /Library/Logs/DiagnosticReports/*.crash /tmp/*.crash 2>/dev/null | wc -l | tr -d ' ')
 echo "APPKIT-2-ABI-ENCODINGS-GUEST diag_reports=$CORPSES"

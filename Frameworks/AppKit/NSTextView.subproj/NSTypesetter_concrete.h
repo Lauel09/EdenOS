@@ -54,6 +54,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     NSRange _wordWrapRange;
     float _wordWrapWidth;
     NSGlyph _wordWrapPreviousGlyph;
+
+    BOOL _hasBlockBounds;
+    NSRect _blockLayoutRect;
+    NSUInteger _blockGlyphLimit;
 }
 
 @end

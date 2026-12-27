@@ -661,6 +661,38 @@ cleanup:
     }
 }
 
+static void test_select_faulting_thread(void) {
+    /* Reproduces VSCodium crash: 24 threads, EXC_CORPSE_NOTIFY arrives with
+     * thread_port of thread 0 (id=388, last thread to exit), while kcdata
+     * TASK_CRASHINFO_CRASHED_THREADID identifies thread 22 (id=426). */
+    uint64_t tids[24];
+    mach_port_t ports[24];
+    for (uint32_t i = 0; i < 24u; i++) {
+        tids[i] = 388u + i;
+        ports[i] = (mach_port_t)(0x1000u + i);
+    }
+    tids[22] = 426u;
+
+    check("faulting-thread-crashed-tid-beats-thread-port",
+          rc_select_faulting_thread(tids, ports, 24u, 426u, ports[0]) == 22);
+
+    /* When crashed_tid is 0 (absent), fall back to thread_port. */
+    check("faulting-thread-fallback-to-thread-port",
+          rc_select_faulting_thread(tids, ports, 24u, 0u, ports[5]) == 5);
+
+    /* When crashed_tid is non-zero but not found in tids, fall back to thread_port. */
+    check("faulting-thread-unmatched-tid-fallback-to-port",
+          rc_select_faulting_thread(tids, ports, 24u, 99999u, ports[7]) == 7);
+
+    /* When neither matches, fall back to thread 0. */
+    check("faulting-thread-fallback-to-zero",
+          rc_select_faulting_thread(tids, ports, 24u, 99999u, MACH_PORT_NULL) == 0);
+
+    /* Empty thread list returns -1. */
+    check("faulting-thread-empty-returns-neg1",
+          rc_select_faulting_thread(tids, ports, 0u, 426u, ports[0]) == -1);
+}
+
 int main(void) {
     test_valid_2405();
     test_valid_2406();
@@ -668,6 +700,7 @@ int main(void) {
     test_invalid_and_port_extraction();
     test_descriptor_counts_and_oversized();
     test_port_set_oversized_drain_regression();
+    test_select_faulting_thread();
 
     if (g_fails == 0) {
         printf("PASS: reportcrash_mach_test (FAILS=0)\n");
