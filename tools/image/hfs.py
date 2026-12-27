@@ -364,6 +364,7 @@ def _collect_staging_tree(
     gid: int,
     volume_name: str,
     extra_files: Sequence[Tuple[str, bytes, int]] = (),
+    owners: Optional[Dict[str, Tuple[int, int]]] = None,
 ) -> Tuple[StagedEntry, List[StagedEntry]]:
     root_entry = StagedEntry(
         rel_path="",
@@ -395,6 +396,9 @@ def _collect_staging_tree(
                 fmode = stat.S_IFMT(lst.st_mode)
                 imode = stat.S_IMODE(lst.st_mode)
                 rel = f"{parent.rel_path}/{name}" if parent.rel_path else name
+                entry_uid, entry_gid = (
+                    owners.get(rel, (uid, gid)) if owners else (uid, gid)
+                )
                 if fmode == stat.S_IFDIR:
                     entry = StagedEntry(
                         rel_path=rel,
@@ -402,8 +406,8 @@ def _collect_staging_tree(
                         is_dir=True,
                         is_symlink=False,
                         mode=imode or 0o755,
-                        uid=uid,
-                        gid=gid,
+                        uid=entry_uid,
+                        gid=entry_gid,
                         cnid=next_cnid,
                         parent_cnid=parent.cnid,
                     )
@@ -420,8 +424,8 @@ def _collect_staging_tree(
                         is_dir=False,
                         is_symlink=True,
                         mode=imode,
-                        uid=uid,
-                        gid=gid,
+                        uid=entry_uid,
+                        gid=entry_gid,
                         data=target_bytes,
                         cnid=next_cnid,
                         parent_cnid=parent.cnid,
@@ -437,8 +441,8 @@ def _collect_staging_tree(
                         is_dir=False,
                         is_symlink=False,
                         mode=imode,
-                        uid=uid,
-                        gid=gid,
+                        uid=entry_uid,
+                        gid=entry_gid,
                         data=data,
                         cnid=next_cnid,
                         parent_cnid=parent.cnid,
@@ -782,6 +786,7 @@ def build_hfs_volume(
     timestamp: int = DEFAULT_HFS_TIMESTAMP,
     extra_files: Sequence[Tuple[str, bytes, int]] = (),
     force_fragments: int = 0,
+    owners: Optional[Dict[str, Tuple[int, int]]] = None,
 ) -> bytes:
     """Build a standalone HFSX (default) or HFS+ volume byte image.
 
@@ -796,7 +801,7 @@ def build_hfs_volume(
         raise HFSFormatError("block_size must divide 8192-byte catalog node size")
 
     root_entry, all_entries = _collect_staging_tree(
-        root_dir, uid, gid, volume_name, extra_files=extra_files
+        root_dir, uid, gid, volume_name, extra_files=extra_files, owners=owners
     )
 
     # Compute data blocks needed for all regular files and symlinks
@@ -1118,6 +1123,29 @@ def build_hfs_volume(
     return bytes(vol)
 
 
+
+
+def load_owners_file(path: Path) -> Dict[str, Tuple[int, int]]:
+    """Load '<uid> <gid> <relative path>' lines for image ownership overrides."""
+    owners: Dict[str, Tuple[int, int]] = {}
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split(None, 2)
+        if len(parts) != 3:
+            raise HFSFormatError(f"invalid owners line: {raw!r}")
+        try:
+            uid_v, gid_v = int(parts[0], 10), int(parts[1], 10)
+        except ValueError as exc:
+            raise HFSFormatError(f"invalid owners line: {raw!r}") from exc
+        rel = parts[2].lstrip("/")
+        if not rel or uid_v < 0 or gid_v < 0:
+            raise HFSFormatError(f"invalid owners line: {raw!r}")
+        owners[rel] = (uid_v, gid_v)
+    return owners
+
+
 def write_hfs_image(
     output_path: Path,
     root_dir: Optional[Path] = None,
@@ -1133,6 +1161,7 @@ def write_hfs_image(
     timestamp: int = DEFAULT_HFS_TIMESTAMP,
     extra_files: Sequence[Tuple[str, bytes, int]] = (),
     force_fragments: int = 0,
+    owners: Optional[Dict[str, Tuple[int, int]]] = None,
 ) -> Dict[str, int]:
     """Write a complete MBR-partitioned (0xAF Apple_HFS) or bare HFS+/HFSX image."""
     if partition not in ("mbr", "none"):
@@ -1157,6 +1186,7 @@ def write_hfs_image(
         timestamp=timestamp,
         extra_files=extra_files,
         force_fragments=force_fragments,
+        owners=owners,
     )
     assert len(vol_bytes) % SECTOR_SIZE == 0
     part_sectors = len(vol_bytes) // SECTOR_SIZE
@@ -1662,6 +1692,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         metavar="N",
         help="split files of >=N allocation blocks into 10 extents to exercise the extents-overflow B-tree (test only; default 0)",
     )
+    p_build.add_argument(
+        "--owners-file",
+        type=Path,
+        default=None,
+        help="file of '<uid> <gid> <relative path>' ownership overrides for staged entries",
+    )
 
     p_verify = sub.add_parser("verify", help="Verify an HFS+/HFSX image and print summary")
     p_verify.add_argument("image", type=Path, help="Path to HFS+/HFSX image")
@@ -1680,6 +1716,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             free_headroom_bytes=args.free_mb * 1024 * 1024,
             case_sensitive=not args.hfsplus,
             force_fragments=args.force_fragments,
+            owners=(load_owners_file(args.owners_file) if args.owners_file else None),
         )
         print(
             f"hfs: wrote {args.output} ({info['image_bytes']} bytes, "

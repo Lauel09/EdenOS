@@ -120,23 +120,50 @@ sha1_final(sha1_ctx *c, unsigned char out[20])
 
 static char built_path[1024];
 
+/*
+ * Create or validate one directory.  The predictable /var/folders buckets are
+ * world-writable (1777), so an existing entry must be a real directory (lstat,
+ * never stat: a planted symlink must not be followed) owned by the caller.
+ * Shared ancestors (/var/folders and the two-character buckets) are root-owned
+ * in the image and may only be root-owned or caller-owned here.  A foreign
+ * directory or a symlink fails instead of being adopted or chmod'ed.
+ */
 static int
-mkdir_moded(const char *path, mode_t mode)
+ensure_dir(const char *path, mode_t mode, int shared)
 {
 	struct stat st;
 
 	if (mkdir(path, mode) == 0) {
+		if (chmod(path, mode) != 0)
+			return -1;
+		if (lstat(path, &st) != 0)
+			return -1;
+		if (!S_ISDIR(st.st_mode) || st.st_uid != geteuid()) {
+			errno = EACCES;
+			return -1;
+		}
+		return 0;
+	}
+	if (errno != EEXIST)
+		return -1;
+	if (lstat(path, &st) != 0)
+		return -1;
+	if (!S_ISDIR(st.st_mode)) {
+		errno = EEXIST;
+		return -1;
+	}
+	if (shared) {
+		if (st.st_uid != 0 && st.st_uid != geteuid()) {
+			errno = EACCES;
+			return -1;
+		}
+	} else if (st.st_uid != geteuid()) {
+		errno = EACCES;
+		return -1;
+	}
+	if (st.st_uid == geteuid() && (st.st_mode & 07777) != mode)
 		(void)chmod(path, mode);
-		return 0;
-	}
-	if (errno == EEXIST && stat(path, &st) == 0 && S_ISDIR(st.st_mode)) {
-		/* Repair modes on directories this euid owns (e.g. an old
-		 * 0700 shared bucket); leave root-owned shared dirs alone. */
-		if (st.st_uid == geteuid() && (st.st_mode & 07777) != mode)
-			(void)chmod(path, mode);
-		return 0;
-	}
-	return -1;
+	return 0;
 }
 
 /*
@@ -195,22 +222,22 @@ _dirhelper(int which, char *path, size_t pathlen)
 	 * privileged dirhelper, so the shared bucket lets each user create
 	 * only its own hash subtree), and the user's hash/leaf dirs are 0700.
 	 */
-	if (mkdir_moded(base, 0755) != 0)
+	if (ensure_dir(base, 0755, 1) != 0)
 		return NULL;
 	n = snprintf(built_path, sizeof(built_path), "%s/%c%c", base, sub[0], sub[1]);
 	if (n >= sizeof(built_path)) { errno = ENAMETOOLONG; return NULL; }
-	if (mkdir_moded(built_path, 01777) != 0)
+	if (ensure_dir(built_path, 01777, 1) != 0)
 		return NULL;
 	n = snprintf(built_path, sizeof(built_path), "%s/%c%c/%s", base,
 	    sub[0], sub[1], hash);
 	if (n >= sizeof(built_path)) { errno = ENAMETOOLONG; return NULL; }
-	if (mkdir_moded(built_path, 0700) != 0 && errno != EEXIST)
+	if (ensure_dir(built_path, 0700, 0) != 0)
 		return NULL;
 	for (i = 0; i < 3; i++) {
 		n = snprintf(built_path, sizeof(built_path), "%s/%c%c/%s/%c",
 		    base, sub[0], sub[1], hash, suffix[i]);
 		if (n >= sizeof(built_path)) { errno = ENAMETOOLONG; return NULL; }
-		if (mkdir_moded(built_path, 0700) != 0 && errno != EEXIST)
+		if (ensure_dir(built_path, 0700, 0) != 0)
 			return NULL;
 	}
 

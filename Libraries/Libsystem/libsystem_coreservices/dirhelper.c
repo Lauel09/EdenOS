@@ -59,17 +59,31 @@ _set_user_dir_suffix(const char *suffix)
 	return 1;
 }
 
+/*
+ * Create or validate one directory without following symlinks: predictable
+ * 1777 buckets can be attacked with planted symlinks or foreign-owned dirs.
+ * lstat() must show a real directory owned by the caller (or root for the
+ * shared /var/folders ancestors); reject everything else.
+ */
 static int
-mkdir_moded(const char *path, mode_t mode)
+ensure_dir(const char *path, mode_t mode, int shared)
 {
 	struct stat st;
-	if (mkdir(path, mode) == 0) { (void)chmod(path, mode); return 0; }
-	if (errno == EEXIST && stat(path, &st) == 0 && S_ISDIR(st.st_mode)) {
-		if (st.st_uid == geteuid() && (st.st_mode & 07777) != mode)
-			(void)chmod(path, mode);
+	if (mkdir(path, mode) == 0) {
+		if (chmod(path, mode) != 0) return -1;
+		if (lstat(path, &st) != 0) return -1;
+		if (!S_ISDIR(st.st_mode) || st.st_uid != geteuid()) { errno = EACCES; return -1; }
 		return 0;
 	}
-	return -1;
+	if (errno != EEXIST) return -1;
+	if (lstat(path, &st) != 0) return -1;
+	if (!S_ISDIR(st.st_mode)) { errno = EEXIST; return -1; }
+	if (shared) {
+		if (st.st_uid != 0 && st.st_uid != geteuid()) { errno = EACCES; return -1; }
+	} else if (st.st_uid != geteuid()) { errno = EACCES; return -1; }
+	if (st.st_uid == geteuid() && (st.st_mode & 07777) != mode)
+		(void)chmod(path, mode);
+	return 0;
 }
 
 static char *
@@ -112,18 +126,18 @@ build_dir(int which, char *path, size_t pathlen, const char *relative)
 	if (n >= pathlen) { errno = ENOMEM; return NULL; }
 
 	/* Create tree lazily: base 0755, sticky shared bucket 01777, user 0700. */
-	if (mkdir_moded(base, 0755) != 0)
+	if (ensure_dir(base, 0755, 1) != 0)
 		return NULL;
 	(void)created;
 	snprintf(built, sizeof(built), "%s/%c%c", base, hash[0], hash[1]);
-	if (mkdir_moded(built, 01777) != 0)
+	if (ensure_dir(built, 01777, 1) != 0)
 		return NULL;
 	snprintf(built, sizeof(built), "%s/%c%c/%s", base, hash[0], hash[1], hash);
-	if (mkdir_moded(built, 0700) != 0)
+	if (ensure_dir(built, 0700, 0) != 0)
 		return NULL;
 	snprintf(built, sizeof(built), "%s/%c%c/%s/%c", base, hash[0], hash[1], hash,
 	    suffix_ch[which]);
-	if (mkdir_moded(built, 0700) != 0)
+	if (ensure_dir(built, 0700, 0) != 0)
 		return NULL;
 	return path;
 }
