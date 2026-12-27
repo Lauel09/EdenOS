@@ -307,3 +307,40 @@ enum {
 @end
 
 APPKIT_EXPORT unsigned NSEventMaskFromType(NSEventType type);
+
+typedef NS_OPTIONS(NSUInteger, NSTouchPhase) {
+    NSTouchPhaseBegan = 1U << 0,
+    NSTouchPhaseMoved = 1U << 1,
+    NSTouchPhaseStationary = 1U << 2,
+    NSTouchPhaseEnded = 1U << 3,
+    NSTouchPhaseCancelled = 1U << 4,
+    NSTouchPhaseTouching = NSTouchPhaseBegan | NSTouchPhaseMoved | NSTouchPhaseStationary,
+    NSTouchPhaseAny = NSUIntegerMax
+};
+
+@class NSView;
+
+@interface NSTouch : NSObject <NSCopying> {
+    id<NSObject, NSCopying> _identity;
+    NSTouchPhase _phase;
+    NSPoint _normalizedPosition;
+    BOOL _resting;
+    id _device;
+    NSSize _deviceSize;
+    NSInteger _type;
+    NSPoint _location;
+    NSPoint _previousLocation;
+}
+
+@property (readonly, strong) id<NSObject, NSCopying> identity;
+@property (readonly) NSTouchPhase phase;
+@property (readonly) NSPoint normalizedPosition;
+@property (readonly, getter=isResting) BOOL resting;
+@property (readonly, strong) id device;
+@property (readonly) NSSize deviceSize;
+@property (readonly) NSInteger type;
+
+- (NSPoint)locationInView:(NSView *)view;
+- (NSPoint)previousLocationInView:(NSView *)view;
+
+@end

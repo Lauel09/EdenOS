@@ -789,6 +789,7 @@ NSString * const NSApplicationWillBecomeActiveNotification=@"NSApplicationWillBe
 NSString * const NSApplicationDidBecomeActiveNotification=@"NSApplicationDidBecomeActiveNotification";
 NSString * const NSApplicationWillResignActiveNotification=@"NSApplicationWillResignActiveNotification";
 NSString * const NSApplicationDidResignActiveNotification=@"NSApplicationDidResignActiveNotification";
+APPKIT_EXPORT NSString * const NSWorkspaceDidDeactivateApplicationNotification=@"NSWorkspaceDidDeactivateApplicationNotification";
 
 NSString * const NSApplicationWillUpdateNotification=@"NSApplicationWillUpdateNotification";
 NSString * const NSApplicationDidUpdateNotification=@"NSApplicationDidUpdateNotification";
@@ -3016,6 +3017,14 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
             [[NSNotificationCenter defaultCenter]
                 postNotificationName:NSApplicationDidResignActiveNotification
                               object:self];
+            NSRunningApplication *curApp = [NSRunningApplication currentApplication];
+            NSDictionary *wsInfo = (curApp != nil)
+                ? [NSDictionary dictionaryWithObject:curApp forKey:NSWorkspaceApplicationKey]
+                : nil;
+            [[[NSWorkspace sharedWorkspace] notificationCenter]
+                postNotificationName:NSWorkspaceDidDeactivateApplicationNotification
+                              object:[NSWorkspace sharedWorkspace]
+                            userInfo:wsInfo];
         }
     } else if (shouldFocusWid != 0) {
         NSWindow *target = [self windowWithWindowNumber:(NSInteger)shouldFocusWid];
@@ -3348,7 +3357,38 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
 }
 
 -(void)deactivate {
-   NSUnimplementedMethod();
+   BOOL wasActive = _isActive;
+   if (wasActive) {
+       [[NSNotificationCenter defaultCenter]
+           postNotificationName:NSApplicationWillResignActiveNotification
+                         object:self];
+       _isActive = NO;
+   }
+   NSWindow *oldKey = [[self keyWindow] retain];
+   NSWindow *oldMain = [[self mainWindow] retain];
+   if (oldKey != nil) {
+       [self _setKeyWindow:nil];
+       [oldKey resignKeyWindow];
+   }
+   if (oldMain != nil) {
+       [self _setMainWindow:nil];
+       [oldMain resignMainWindow];
+   }
+   [oldKey release];
+   [oldMain release];
+   if (wasActive) {
+       [[NSNotificationCenter defaultCenter]
+           postNotificationName:NSApplicationDidResignActiveNotification
+                         object:self];
+   }
+   NSRunningApplication *curApp = [NSRunningApplication currentApplication];
+   NSDictionary *wsInfo = (curApp != nil)
+       ? [NSDictionary dictionaryWithObject:curApp forKey:NSWorkspaceApplicationKey]
+       : nil;
+   [[[NSWorkspace sharedWorkspace] notificationCenter]
+       postNotificationName:NSWorkspaceDidDeactivateApplicationNotification
+                     object:[NSWorkspace sharedWorkspace]
+                   userInfo:wsInfo];
 }
 
 -(NSWindow *)modalWindow {
@@ -3889,6 +3929,14 @@ standardAboutPanel] retain];
         [self postEvent: appKitEvent atStart: YES];
 
         [[NSNotificationCenter defaultCenter] postNotificationName:NSApplicationDidResignActiveNotification object:self];
+        NSRunningApplication *curApp = [NSRunningApplication currentApplication];
+        NSDictionary *wsInfo = (curApp != nil)
+            ? [NSDictionary dictionaryWithObject:curApp forKey:NSWorkspaceApplicationKey]
+            : nil;
+        [[[NSWorkspace sharedWorkspace] notificationCenter]
+            postNotificationName:NSWorkspaceDidDeactivateApplicationNotification
+                          object:[NSWorkspace sharedWorkspace]
+                        userInfo:wsInfo];
     }
 }
 
