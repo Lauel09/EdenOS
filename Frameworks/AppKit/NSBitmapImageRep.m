@@ -180,6 +180,7 @@ NSString* NSImageCompressionFactor = @"NSImageCompressionFactor";
     _bytesPerRow=bytesPerRow;
    else
     _bytesPerRow=(_bitsPerPixel*_pixelsWide+7)/8;
+   _bytesPerPlane=_bytesPerRow*_pixelsHigh;
 
    _freeWhenDone=NO;
    if(planes==NULL)
@@ -381,6 +382,7 @@ NSString* NSImageCompressionFactor = @"NSImageCompressionFactor";
 
    _bitsPerPixel=CGImageGetBitsPerPixel(_cgImage);
    _bytesPerRow=CGImageGetBytesPerRow(_cgImage);
+   _bytesPerPlane=_bytesPerRow*_pixelsHigh;
    _freeWhenDone=NO;
 
 //   [self createBitmapIfNeeded];

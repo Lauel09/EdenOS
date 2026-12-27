@@ -284,8 +284,9 @@ build_arch() {
         _extra_cflags="-march=penryn -mno-sse4.2 -mno-popcnt -mno-avx -mno-avx2 -mno-fma -mno-f16c -mno-avx512f -mno-bmi2 -Wno-incompatible-sysroot"
         _base_sys="$BUILD/sysroot-amd64"
         _base_sdk="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk"
-        [ -d "$_base_sdk" ] || _base_sdk="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-amd64.sdk"
-        [ -d "$_base_sdk" ] || _base_sdk="$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-amd64.sdk"
+        [ -d "$_base_sdk/usr/include" ] || _base_sdk="$BUILD/sdk-edenos-amd64"
+        [ -d "$_base_sdk/usr/include" ] || _base_sdk="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-amd64.sdk"
+        [ -d "$_base_sdk/usr/include" ] || _base_sdk="$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-amd64.sdk"
     fi
     if [ "$_arch" = "arm64" ]; then
         _mka="arm64"
@@ -306,8 +307,75 @@ build_arch() {
     cp -cR "$_base_sys" "$_sys" 2>/dev/null || cp -R "$_base_sys" "$_sys"
     cp -cR "$_base_sdk" "$_sdk" 2>/dev/null || cp -R "$_base_sdk" "$_sdk"
     if [ -d "$_sys/usr/lib/swift" ]; then
+        if [ -L "$_sdk/usr/lib/swift" ]; then
+            rm -f "$_sdk/usr/lib/swift"
+        fi
         mkdir -p "$_sdk/usr/lib/swift"
+        rm -f "$_sdk/usr/lib/swift"/*.tbd 2>/dev/null || true
         cp -Rn "$_sys/usr/lib/swift/." "$_sdk/usr/lib/swift/" 2>/dev/null || true
+    fi
+    _arm_sdk_inc="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk/usr/include"
+    if [ ! -f "$_sdk/usr/include/unicode/udat.h" ]; then
+        if [ -d "$_arm_sdk_inc/unicode" ]; then
+            mkdir -p "$_sdk/usr/include"
+            rm -rf "$_sdk/usr/include/unicode"
+            cp -R "$_arm_sdk_inc/unicode" "$_sdk/usr/include/unicode"
+        elif [ -d "$_sys/usr/include/unicode" ]; then
+            mkdir -p "$_sdk/usr/include"
+            rm -rf "$_sdk/usr/include/unicode"
+            cp -R "$_sys/usr/include/unicode" "$_sdk/usr/include/unicode"
+        fi
+    fi
+    if [ "$_arch" = "amd64" ] && [ -d "$_arm_sdk_inc" ]; then
+        if ! grep -q "__BRIDGEOS_UNAVAILABLE" "$_sdk/usr/include/Availability.h" 2>/dev/null; then
+            rm -f "$_sdk/usr/include"/Availability*.h
+            cp "$_arm_sdk_inc"/Availability*.h "$_sdk/usr/include/" 2>/dev/null || true
+        fi
+        if ! grep -q "OBJC2_UNAVAILABLE" "$_sdk/usr/include/objc/objc-api.h" 2>/dev/null; then
+            rm -rf "$_sdk/usr/include/objc"
+            cp -R "$_arm_sdk_inc/objc" "$_sdk/usr/include/objc"
+        fi
+        if [ -f "$_sdk/usr/include/malloc/_malloc_type.h" ] && [ -d "$_arm_sdk_inc/malloc" ]; then
+            rm -rf "$_sdk/usr/include/malloc"
+            cp -R "$_arm_sdk_inc/malloc" "$_sdk/usr/include/malloc"
+        fi
+        if [ ! -f "$_sdk/usr/include/sys/fbio.h" ] && [ -f "$_arm_sdk_inc/sys/fbio.h" ]; then
+            if [ -L "$_sdk/usr/include/sys" ]; then
+                _sys_target=$(readlink "$_sdk/usr/include/sys")
+                rm -f "$_sdk/usr/include/sys"
+                cp -R "$_sys_target" "$_sdk/usr/include/sys"
+            fi
+            cp "$_arm_sdk_inc/sys/fbio.h" "$_sdk/usr/include/sys/fbio.h"
+        fi
+        if [ -L "$_sdk/System/Library/Frameworks/OpenGL.framework" ] && [ -d "$_sys/System/Library/Frameworks/OpenGL.framework/Headers" ]; then
+            rm -f "$_sdk/System/Library/Frameworks/OpenGL.framework"
+            cp -cR "$_sys/System/Library/Frameworks/OpenGL.framework" "$_sdk/System/Library/Frameworks/OpenGL.framework" 2>/dev/null || \
+                cp -R "$_sys/System/Library/Frameworks/OpenGL.framework" "$_sdk/System/Library/Frameworks/OpenGL.framework"
+        fi
+        _arm_iokit="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk/System/Library/Frameworks/IOKit.framework"
+        if [ ! -f "$_sdk/System/Library/Frameworks/IOKit.framework/PrivateHeaders/hidobjc/hidobjcbase.h" ] && [ -d "$_arm_iokit/Headers" ]; then
+            if [ -L "$_sdk/System/Library/Frameworks/IOKit.framework" ]; then
+                rm -f "$_sdk/System/Library/Frameworks/IOKit.framework"
+                cp -cR "$_sys/System/Library/Frameworks/IOKit.framework" "$_sdk/System/Library/Frameworks/IOKit.framework" 2>/dev/null || \
+                    cp -R "$_sys/System/Library/Frameworks/IOKit.framework" "$_sdk/System/Library/Frameworks/IOKit.framework"
+            fi
+            mkdir -p "$_sdk/System/Library/Frameworks/IOKit.framework/Versions/A/Headers"
+            cp -R "$_arm_iokit/Headers/." "$_sdk/System/Library/Frameworks/IOKit.framework/Versions/A/Headers/"
+            if [ -d "$_arm_iokit/PrivateHeaders" ]; then
+                mkdir -p "$_sdk/System/Library/Frameworks/IOKit.framework/Versions/A/PrivateHeaders"
+                cp -R "$_arm_iokit/PrivateHeaders/." "$_sdk/System/Library/Frameworks/IOKit.framework/Versions/A/PrivateHeaders/"
+                ln -sf Versions/A/PrivateHeaders "$_sdk/System/Library/Frameworks/IOKit.framework/PrivateHeaders"
+            fi
+        fi
+        if [ ! -e "$_sdk/usr/lib/system/libCrashReporterClient.dylib" ] && [ -d "$_sys/usr/lib/system" ]; then
+            if [ -L "$_sdk/usr/lib/system" ]; then
+                _syslib_target=$(readlink "$_sdk/usr/lib/system")
+                rm -f "$_sdk/usr/lib/system"
+                cp -R "$_syslib_target" "$_sdk/usr/lib/system"
+            fi
+            mkdir -p "$_sdk/usr/lib/system"
+            cp -R "$_sys/usr/lib/system/." "$_sdk/usr/lib/system/" 2>/dev/null || true
+        fi
     fi
     for _sd in "obj-swift-foundation-$_arch" "obj-swift-overlays-$_arch"; do
         if [ ! -e "$_work/$_sd" ]; then
@@ -353,6 +421,7 @@ build_arch() {
             set -- "$@" TARGET_ARCH=arm64 SYSROOT_DIR="$_sys" EDEN_SDKROOT="$_sdk" RAVYN_SDKROOT="$_sdk" \
                 MAKEOBJDIRPREFIX="$_obj" HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++
             bmake -C "$ROOT/Frameworks/Foundation" "$@" -j4 all &&
+            bmake -C "$ROOT/Frameworks/QuartzCore" "$@" -j4 all &&
             bmake -C "$ROOT/Frameworks/SkyLight" "$@" -j4 all &&
             bmake -C "$ROOT/Frameworks/AppKit" "$@" -j4 all &&
             bmake -C "$ROOT/PrivateFrameworks/UIFoundation" "$@" -j4 all
@@ -360,6 +429,9 @@ build_arch() {
             bmake -C "$ROOT" TARGET_ARCH=x86_64 EDEN_SDKROOT="$_sdk" RAVYN_SDKROOT="$_sdk" SYSROOT_DIR="$_sys" \
                 MAKEOBJDIRPREFIX="$_obj" SKIP_STAGE_DEPS=1 CC="$_work/tools/clang-$_arch" \
                 CXX="$_work/tools/clang++-$_arch" -j4 TOP_SUBDIR="Frameworks/Foundation" all &&
+            bmake -C "$ROOT" TARGET_ARCH=x86_64 EDEN_SDKROOT="$_sdk" RAVYN_SDKROOT="$_sdk" SYSROOT_DIR="$_sys" \
+                MAKEOBJDIRPREFIX="$_obj" SKIP_STAGE_DEPS=1 CC="$_work/tools/clang-$_arch" \
+                CXX="$_work/tools/clang++-$_arch" -j4 TOP_SUBDIR="Frameworks/QuartzCore" all &&
             bmake -C "$ROOT" TARGET_ARCH=x86_64 EDEN_SDKROOT="$_sdk" RAVYN_SDKROOT="$_sdk" SYSROOT_DIR="$_sys" \
                 MAKEOBJDIRPREFIX="$_obj" SKIP_STAGE_DEPS=1 CC="$_work/tools/clang-$_arch" \
                 CXX="$_work/tools/clang++-$_arch" -j4 TOP_SUBDIR="Frameworks/SkyLight" all &&

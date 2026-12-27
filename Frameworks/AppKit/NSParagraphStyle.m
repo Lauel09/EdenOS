@@ -63,27 +63,27 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -initWithCoder:(NSCoder *)coder {
    if([coder allowsKeyedCoding]){
-           _writingDirection = [coder decodeIntForKey: @"BaseWritingDirection"];
-           _paragraphSpacing = [coder decodeFloatForKey: @"ParagraphSpacing"];
-           _paragraphSpacingBefore = [coder decodeFloatForKey: @"ParagraphSpacingBefore"];
+           _writingDirection = [coder decodeIntegerForKey: @"BaseWritingDirection"];
+           _paragraphSpacing = [coder decodeDoubleForKey: @"ParagraphSpacing"];
+           _paragraphSpacingBefore = [coder decodeDoubleForKey: @"ParagraphSpacingBefore"];
            _textBlocks = [[coder decodeObjectForKey: @"Blocks"] retain];
            _textLists = [coder decodeObjectForKey: @"Lists"];
-           _headerLevel = [coder decodeIntForKey: @"HeaderLevel"];
-           _firstLineHeadIndent = [coder decodeFloatForKey: @"FirstLineHeadIndent"];
-           _headIndent = [coder decodeFloatForKey: @"HeadIndent"];
-           _tailIndent = [coder decodeFloatForKey: @"TailIndent"];
+           _headerLevel = [coder decodeIntegerForKey: @"HeaderLevel"];
+           _firstLineHeadIndent = [coder decodeDoubleForKey: @"FirstLineHeadIndent"];
+           _headIndent = [coder decodeDoubleForKey: @"HeadIndent"];
+           _tailIndent = [coder decodeDoubleForKey: @"TailIndent"];
            if ([coder containsValueForKey:@"NSAlignment"])
             _alignment = NSTextAlignmentFromArchivedValue(
                 [coder decodeIntegerForKey:@"NSAlignment"]);
            else
             _alignment = NSTextAlignmentFromArchivedValue(
                 [coder decodeIntForKey:@"Alignment"]);
-           _lineBreakMode = [coder decodeIntForKey: @"LineBreakMode"];
-           _minimumLineHeight = [coder decodeFloatForKey: @"MinimumLineHeight"];
-           _maximumLineHeight = [coder decodeFloatForKey: @"MaximumLineHeight"];
-           _lineHeightMultiple = [coder decodeFloatForKey: @"LineHeightMultiple"];
-           _lineSpacing = [coder decodeFloatForKey: @"LineSpacing"];
-           _defaultTabInterval = [coder decodeFloatForKey: @"DefaultTabInterval"];
+           _lineBreakMode = [coder decodeIntegerForKey: @"LineBreakMode"];
+           _minimumLineHeight = [coder decodeDoubleForKey: @"MinimumLineHeight"];
+           _maximumLineHeight = [coder decodeDoubleForKey: @"MaximumLineHeight"];
+           _lineHeightMultiple = [coder decodeDoubleForKey: @"LineHeightMultiple"];
+           _lineSpacing = [coder decodeDoubleForKey: @"LineSpacing"];
+           _defaultTabInterval = [coder decodeDoubleForKey: @"DefaultTabInterval"];
            _tabStops = [[coder decodeObjectForKey: @"Tabs"] retain];
            _hyphenationFactor = [coder decodeFloatForKey: @"HyphenationFactor"];
            _tighteningFactorForTruncation = [coder decodeFloatForKey: @"TighteningFactor"];
@@ -126,23 +126,23 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)encodeWithCoder:(NSCoder *)coder
 {
         if ([coder isKindOfClass: [NSKeyedArchiver class]]) {
-                [coder encodeInt: _writingDirection forKey: @"BaseWritingDirection"];
-                [coder encodeFloat: _paragraphSpacing forKey: @"ParagraphSpacing"];
-                [coder encodeFloat: _paragraphSpacingBefore forKey: @"ParagraphSpacingBefore"];
+                [coder encodeInteger: _writingDirection forKey: @"BaseWritingDirection"];
+                [coder encodeDouble: _paragraphSpacing forKey: @"ParagraphSpacing"];
+                [coder encodeDouble: _paragraphSpacingBefore forKey: @"ParagraphSpacingBefore"];
                 [coder encodeObject: _textBlocks forKey: @"Blocks"];
                 [coder encodeObject: _textLists forKey: @"Lists"];
-                [coder encodeInt: _headerLevel forKey: @"HeaderLevel"];
-                [coder encodeFloat: _firstLineHeadIndent forKey: @"FirstLineHeadIndent"];
-                [coder encodeFloat: _headIndent forKey: @"HeadIndent"];
-                [coder encodeFloat: _tailIndent forKey: @"TailIndent"];
+                [coder encodeInteger: _headerLevel forKey: @"HeaderLevel"];
+                [coder encodeDouble: _firstLineHeadIndent forKey: @"FirstLineHeadIndent"];
+                [coder encodeDouble: _headIndent forKey: @"HeadIndent"];
+                [coder encodeDouble: _tailIndent forKey: @"TailIndent"];
                 [coder encodeInteger: NSTextAlignmentToArchivedValue(_alignment)
                               forKey: @"NSAlignment"];
-                [coder encodeInt: _lineBreakMode forKey: @"LineBreakMode"];
-                [coder encodeFloat: _minimumLineHeight forKey: @"MinimumLineHeight"];
-                [coder encodeFloat: _maximumLineHeight forKey: @"MaximumLineHeight"];
-                [coder encodeFloat: _lineHeightMultiple forKey: @"LineHeightMultiple"];
-                [coder encodeFloat: _lineSpacing forKey: @"LineSpacing"];
-                [coder encodeFloat: _defaultTabInterval forKey: @"DefaultTabInterval"];
+                [coder encodeInteger: _lineBreakMode forKey: @"LineBreakMode"];
+                [coder encodeDouble: _minimumLineHeight forKey: @"MinimumLineHeight"];
+                [coder encodeDouble: _maximumLineHeight forKey: @"MaximumLineHeight"];
+                [coder encodeDouble: _lineHeightMultiple forKey: @"LineHeightMultiple"];
+                [coder encodeDouble: _lineSpacing forKey: @"LineSpacing"];
+                [coder encodeDouble: _defaultTabInterval forKey: @"DefaultTabInterval"];
                 [coder encodeObject: _tabStops forKey: @"Tabs"];
                 [coder encodeFloat: _hyphenationFactor forKey: @"HyphenationFactor"];
                 [coder encodeFloat: _tighteningFactorForTruncation forKey: @"TighteningFactor"];
@@ -182,11 +182,11 @@ static inline id mutableCopyWithZone(NSParagraphStyle *self,NSZone *zone){
    return _writingDirection;
 }
 
--(float)paragraphSpacing {
+-(CGFloat)paragraphSpacing {
    return _paragraphSpacing;
 }
 
--(float)paragraphSpacingBefore {
+-(CGFloat)paragraphSpacingBefore {
    return _paragraphSpacingBefore;
 }
 
@@ -198,19 +198,19 @@ static inline id mutableCopyWithZone(NSParagraphStyle *self,NSZone *zone){
    return _textLists;
 }
 
--(int)headerLevel {
+-(NSInteger)headerLevel {
    return _headerLevel;
 }
 
--(float)firstLineHeadIndent {
+-(CGFloat)firstLineHeadIndent {
    return _firstLineHeadIndent;
 }
 
--(float)headIndent {
+-(CGFloat)headIndent {
    return _headIndent;
 }
 
--(float)tailIndent {
+-(CGFloat)tailIndent {
    return _tailIndent;
 }
 
@@ -222,23 +222,23 @@ static inline id mutableCopyWithZone(NSParagraphStyle *self,NSZone *zone){
    return _lineBreakMode;
 }
 
--(float)minimumLineHeight {
+-(CGFloat)minimumLineHeight {
    return _minimumLineHeight;
 }
 
--(float)maximumLineHeight {
+-(CGFloat)maximumLineHeight {
    return _maximumLineHeight;
 }
 
--(float)lineHeightMultiple {
+-(CGFloat)lineHeightMultiple {
    return _lineHeightMultiple;
 }
 
--(float)lineSpacing {
+-(CGFloat)lineSpacing {
    return _lineSpacing;
 }
 
--(float)defaultTabInterval {
+-(CGFloat)defaultTabInterval {
    return _defaultTabInterval;
 }
 
@@ -306,16 +306,16 @@ static inline id mutableCopyWithZone(NSParagraphStyle *self,NSZone *zone){
         }
         [tabsString appendString: @")"];
 
-        return [NSString stringWithFormat: @"Alignment %d, LineSpacing %f, ParagraphSpacing %f, "
+        return [NSString stringWithFormat: @"Alignment %ld, LineSpacing %f, ParagraphSpacing %f, "
             @"ParagraphSpacingBefore %f, HeadIndent %f, TailIndent %f, FirstLineHeadIndent %f, "
-            @"LineHeight %f/%f, LineHeightMultiple %f, LineBreakMode %d, Tabs %@, "
-            @"DefaultTabInterval %f, Blocks %@, Lists %@, BaseWritingDirection %d, "
-            @"HyphenationFactor %f, TighteningFactor %f, HeaderLevel %d",
-            _alignment, _lineSpacing, _paragraphSpacing,
+            @"LineHeight %f/%f, LineHeightMultiple %f, LineBreakMode %lu, Tabs %@, "
+            @"DefaultTabInterval %f, Blocks %@, Lists %@, BaseWritingDirection %ld, "
+            @"HyphenationFactor %f, TighteningFactor %f, HeaderLevel %ld",
+            (long)_alignment, _lineSpacing, _paragraphSpacing,
             _paragraphSpacingBefore, _headIndent, _tailIndent, _firstLineHeadIndent,
-            _minimumLineHeight, _maximumLineHeight, _lineHeightMultiple, _lineBreakMode, tabsString,
-            _defaultTabInterval, _textBlocks, _textLists, _writingDirection,
-            _hyphenationFactor, _tighteningFactorForTruncation, _headerLevel];
+            _minimumLineHeight, _maximumLineHeight, _lineHeightMultiple, (unsigned long)_lineBreakMode, tabsString,
+            _defaultTabInterval, _textBlocks, _textLists, (long)_writingDirection,
+            _hyphenationFactor, _tighteningFactorForTruncation, (long)_headerLevel];
 }
 
 @end
