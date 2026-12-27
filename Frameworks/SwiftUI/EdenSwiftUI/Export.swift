@@ -1510,33 +1510,66 @@ extension ListStyle where Self == BorderedListStyle {
 public struct List<SelectionValue: Hashable, Content: View>: View, _LayoutNodeConvertible {
     public typealias Body = Never
     public let content: Content
+    private let _selectionProvider: () -> Set<SelectionValue>
 
     public init(selection: Binding<Set<SelectionValue>>?, @ViewBuilder content: () -> Content) {
-        _ = selection
+        self._selectionProvider = { selection?.wrappedValue ?? [] }
         self.content = content()
     }
 
     public init(selection: Binding<SelectionValue?>?, @ViewBuilder content: () -> Content) {
-        _ = selection
+        self._selectionProvider = {
+            guard let value = selection?.wrappedValue else { return [] }
+            return [value]
+        }
         self.content = content()
     }
 
     @_disfavoredOverload
     public init(selection: Binding<SelectionValue>, @ViewBuilder content: () -> Content) {
-        _ = selection
+        self._selectionProvider = { [selection.wrappedValue] }
         self.content = content()
     }
 
     public var body: Never { fatalError() }
 
     public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
-        resolveViewToLayoutNode(content, environment: environment)
+        var next = environment
+        next._edenSelectionSet = Set(_selectionProvider().map { AnyHashable($0) })
+        return resolveViewToLayoutNode(content, environment: next)
     }
 }
 
 extension List where SelectionValue == Never {
     public init(@ViewBuilder content: () -> Content) {
+        self._selectionProvider = { [] }
         self.content = content()
+    }
+}
+
+/// Internal hook used by `.contextMenu(forSelectionType:menu:primaryAction:)`
+/// so selection-aware menus receive the list's live selection.
+protocol _EdenSelectionContextMenuHost {
+    func _edenSelectionMenuNode(
+        environment: EnvironmentValues,
+        items: (Set<AnyHashable>) -> [MenuItemModel],
+        primaryAction: ((Set<AnyHashable>) -> Void)?
+    ) -> LayoutNode
+}
+
+extension List: _EdenSelectionContextMenuHost {
+    func _edenSelectionMenuNode(
+        environment: EnvironmentValues,
+        items: (Set<AnyHashable>) -> [MenuItemModel],
+        primaryAction: ((Set<AnyHashable>) -> Void)?
+    ) -> LayoutNode {
+        let selected = Set(_selectionProvider().map { AnyHashable($0) })
+        let contentNode = resolveViewToLayoutNode(content, environment: environment)
+        let menuItems = items(selected)
+        let primary: (() -> Void)? = primaryAction.map { handler in
+            { handler(selected) }
+        }
+        return .contextMenu(items: menuItems, primaryAction: primary, contentNode)
     }
 }
 
@@ -2838,8 +2871,7 @@ public struct ButtonMenuStyle: MenuStyle {
     public init() {}
 
     public func makeBody(configuration: Configuration) -> some View {
-        _ = configuration
-        return EmptyView()
+        _EdenMenuStyleBody(configuration: configuration, kind: .button)
     }
 }
 
@@ -2988,7 +3020,25 @@ public struct Menu<Label: View, Content: View>: View, _LayoutNodeConvertible {
     public var body: Never { fatalError() }
 
     public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
-        resolveViewToLayoutNode(label, environment: environment)
+        let labelNode = resolveViewToLayoutNode(label, environment: environment)
+        let contentNode = resolveViewToLayoutNode(content, environment: environment)
+        if let renderer = environment._edenMenuStyleRenderer {
+            let configuration = MenuStyleConfiguration(
+                label: MenuStyleConfiguration.Label { env in
+                    resolveViewToLayoutNode(label, environment: env)
+                },
+                content: MenuStyleConfiguration.Content { env in
+                    resolveViewToLayoutNode(content, environment: env)
+                }
+            )
+            return renderer(configuration, environment)
+        }
+        return .menu(
+            label: labelNode,
+            items: contentNode._edenMenuItems(),
+            primaryAction: primaryAction,
+            style: .automatic
+        )
     }
 }
 
@@ -3005,18 +3055,31 @@ extension Menu where Label == Text {
 
 extension View {
     public func menuStyle<S: MenuStyle>(_ style: S) -> some View {
-        _ = style
-        return self
+        _ModifiedView(content: self) { content, env in
+            var next = env
+            next._edenMenuStyleRenderer = { configuration, styleEnv in
+                let body = style.makeBody(configuration: configuration)
+                return resolveViewToLayoutNode(body, environment: styleEnv)
+            }
+            return resolveViewToLayoutNode(content, environment: next)
+        }
     }
 
     public func menuOrder(_ order: MenuOrder) -> some View {
-        _ = order
-        return self
+        _ModifiedView(content: self) { content, env in
+            var next = env
+            next._edenMenuOrderRaw = order._edenRawValue
+            return resolveViewToLayoutNode(content, environment: next)
+        }
     }
 
     public func contextMenu<MenuItems: View>(@ViewBuilder menuItems: () -> MenuItems) -> some View {
-        _ = menuItems()
-        return self
+        let menuView = menuItems()
+        return _ModifiedView(content: self) { content, env in
+            let contentNode = resolveViewToLayoutNode(content, environment: env)
+            let itemNode = resolveViewToLayoutNode(menuView, environment: env)
+            return .contextMenu(items: itemNode._edenMenuItems(), primaryAction: nil, contentNode)
+        }
     }
 
     public func contextMenu<I: Hashable, M: View>(
@@ -3024,10 +3087,28 @@ extension View {
         @ViewBuilder menu: @escaping (Set<I>) -> M,
         primaryAction: ((Set<I>) -> Void)? = nil
     ) -> some View {
-        _ = itemType
-        _ = menu
-        _ = primaryAction
-        return self
+        _ModifiedView(content: self) { content, env in
+            let itemBuilder: (Set<AnyHashable>) -> [MenuItemModel] = { selected in
+                let typed = Set(selected.compactMap { $0.base as? I })
+                return resolveViewToLayoutNode(menu(typed), environment: env)._edenMenuItems()
+            }
+            let primaryBuilder: ((Set<AnyHashable>) -> Void)? = primaryAction.map { handler in
+                { selected in
+                    handler(Set(selected.compactMap { $0.base as? I }))
+                }
+            }
+            if let host = content as? any _EdenSelectionContextMenuHost {
+                return host._edenSelectionMenuNode(
+                    environment: env,
+                    items: itemBuilder,
+                    primaryAction: primaryBuilder
+                )
+            }
+            let empty = Set<AnyHashable>()
+            let contentNode = resolveViewToLayoutNode(content, environment: env)
+            let action: (() -> Void)? = primaryBuilder.map { handler in { handler(empty) } }
+            return .contextMenu(items: itemBuilder(empty), primaryAction: action, contentNode)
+        }
     }
 }
 
