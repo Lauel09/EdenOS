@@ -324,7 +324,8 @@ class Desktop(Probes):
         bands = [0, 0, 0, 1, 1, 1, 2, 3]
         slots = [0, 1, 2, 0, 1, 2, 0, 0]
         tiles = [(grid_x(sl), grid_y(bd)) for bd, sl in zip(bands, slots)]
-        show_all = (ox + m["CONTENT_X"] + m["NAV_BTN"] / 2, oy + bar_h + tb / 2)
+        show_all = (ox + m["CONTENT_X"] + 2 * m["NAV_BTN"] + m["NAV_GAP"] + m["SHOW_ALL_W"] / 2,
+                    oy + bar_h + tb / 2)
         detail = (ox + 24, oy + bar_h + 4, ox + m["WIN_WIDTH"] - 24, oy + bar_h + 560)
 
         def panes():

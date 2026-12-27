@@ -6,7 +6,7 @@
 
 /* ---- Shared UI Helper Functions ---- */
 
-static NSFont *SSFont(CGFloat size, NSFontWeight weight) {
+NSFont *SSUIFont(CGFloat size, NSFontWeight weight) {
     static NSMutableDictionary<NSString *, NSFont *> *sFontCache = nil;
     if (!sFontCache) {
         sFontCache = [NSMutableDictionary dictionary];
@@ -37,7 +37,7 @@ static NSTextField *SSMakeLabel(NSRect frame, NSString *text, CGFloat fontSize, 
     [tf setEditable:NO];
     [tf setSelectable:NO];
     [tf setStringValue:(text ?: @"")];
-    [tf setFont:SSFont(fontSize, weight)];
+    [tf setFont:SSUIFont(fontSize, weight)];
     [tf setTextColor:(color ?: [NSColor labelColor])];
     return tf;
 }
@@ -79,7 +79,7 @@ static NSView *SSMakeSeparator(NSRect frame) {
     if (s.length == 0)
         return;
     NSDictionary *attrs = @{
-        NSFontAttributeName : self.font ?: SSFont(13.0, NSFontWeightRegular),
+        NSFontAttributeName : self.font ?: SSUIFont(13.0, NSFontWeightRegular),
         NSForegroundColorAttributeName : self.textColor ?: [NSColor labelColor]
     };
     NSSize sz = [s sizeWithAttributes:attrs];
@@ -102,7 +102,7 @@ static SSAlignedLabelView *SSMakeAlignedLabel(NSRect frame, NSString *text, CGFl
                                               NSInteger alignMode) {
     SSAlignedLabelView *lbl = [[SSAlignedLabelView alloc] initWithFrame:frame];
     lbl.text = text ?: @"";
-    lbl.font = SSFont(fontSize, weight);
+    lbl.font = SSUIFont(fontSize, weight);
     lbl.textColor = color ?: [NSColor labelColor];
     lbl.alignMode = alignMode;
     return lbl;
@@ -324,7 +324,7 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
     [circle stroke];
 
     NSDictionary *attrs = @{
-        NSFontAttributeName : SSFont(b.size.height * 0.40, NSFontWeightSemibold),
+        NSFontAttributeName : SSUIFont(b.size.height * 0.40, NSFontWeightSemibold),
         NSForegroundColorAttributeName : [NSColor whiteColor]
     };
     NSString *txt = self.initials.length ? self.initials : @"U";
@@ -528,7 +528,7 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
     NSString *lbl = self.title ?: (self.previewDark ? @"Dark" : @"Light");
     NSDictionary *attrs = @{
         NSFontAttributeName :
-            SSFont(12.0, self.selected ? NSFontWeightSemibold : NSFontWeightRegular),
+            SSUIFont(12.0, self.selected ? NSFontWeightSemibold : NSFontWeightRegular),
         NSForegroundColorAttributeName :
             (self.selected ? [NSColor labelColor] : [NSColor secondaryLabelColor])
     };
@@ -665,7 +665,7 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
     NSString *lbl = self.title ?: @"Wallpaper";
     NSDictionary *attrs = @{
         NSFontAttributeName :
-            SSFont(12.0, self.selected ? NSFontWeightSemibold : NSFontWeightRegular),
+            SSUIFont(12.0, self.selected ? NSFontWeightSemibold : NSFontWeightRegular),
         NSForegroundColorAttributeName :
             (self.selected ? [NSColor labelColor] : [NSColor secondaryLabelColor])
     };
@@ -801,24 +801,17 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
     [[self.rootView superview] setNeedsDisplay:YES];
 }
 
-- (CGFloat)addHeaderToView:(SSFlippedView *)container
-                     title:(NSString *)title
-                  subtitle:(NSString *)subtitle {
+- (CGFloat)addIntroToView:(SSFlippedView *)container subtitle:(NSString *)subtitle {
+    /* The page name is shown once, in the toolbar; the content starts with
+       its one-line description instead of repeating the title. */
+    if (subtitle.length == 0)
+        return 24.0;
     CGFloat w = container.bounds.size.width;
-    NSTextField *t = SSMakeLabel(NSMakeRect(24, 18, w - 48, 28), title, 20.0, NSFontWeightSemibold,
-                                 [NSColor labelColor]);
-    [t setAutoresizingMask:NSViewWidthSizable];
-    [container addSubview:t];
-
-    CGFloat y = 52.0;
-    if (subtitle.length > 0) {
-        NSTextField *s = SSMakeLabel(NSMakeRect(24, 48, w - 48, 18), subtitle, 11.5,
-                                     NSFontWeightRegular, [NSColor secondaryLabelColor]);
-        [s setAutoresizingMask:NSViewWidthSizable];
-        [container addSubview:s];
-        y = 76.0;
-    }
-    return y;
+    NSTextField *s = SSMakeLabel(NSMakeRect(24, 16, w - 48, 18), subtitle, 11.5,
+                                 NSFontWeightRegular, [NSColor secondaryLabelColor]);
+    [s setAutoresizingMask:NSViewWidthSizable];
+    [container addSubview:s];
+    return 44.0;
 }
 
 - (void)clearRootSubviews {
@@ -945,7 +938,7 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
     NSString *lbl = self.title ?: @"";
     NSDictionary *attrs = @{
         NSFontAttributeName :
-            SSFont(10.5, self.selected ? NSFontWeightSemibold : NSFontWeightRegular),
+            SSUIFont(10.5, self.selected ? NSFontWeightSemibold : NSFontWeightRegular),
         NSForegroundColorAttributeName :
             (self.selected ? [NSColor labelColor] : [NSColor secondaryLabelColor])
     };
@@ -1060,11 +1053,10 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
     CGFloat w = root.bounds.size.width;
     CGFloat cardW = w - 48.0;
     CGFloat y = [self
-        addHeaderToView:root
-                  title:@"Appearance"
-               subtitle:(self.activeTab == 0) ? @"Customize EdenOS Harmony theme, accent color, "
-                                                @"and translucency"
-                                              : @"Choose the desktop picture for Harmony"];
+        addIntroToView:root
+              subtitle:(self.activeTab == 0) ? @"Customize EdenOS Harmony theme, accent color, "
+                                               @"and translucency"
+                                             : @"Choose the desktop picture for Harmony"];
 
     if (self.activeTab == 0) {
 
@@ -1449,9 +1441,8 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
     CGFloat w = root.bounds.size.width;
     CGFloat cardW = w - 48.0;
     CGFloat y = [self
-        addHeaderToView:root
-                  title:@"Displays"
-               subtitle:@"Resolution, HiDPI Retina scaling, and safe 15-second mode confirmation"];
+        addIntroToView:root
+              subtitle:@"Resolution, HiDPI Retina scaling, and safe 15-second mode confirmation"];
 
     if (self.isRevertTimerActive) {
         SSFlippedView *banner = [[SSFlippedView alloc] initWithFrame:NSMakeRect(24, y, cardW, 78)];
@@ -1676,9 +1667,8 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
     CGFloat w = root.bounds.size.width;
     CGFloat cardW = w - 48.0;
     CGFloat y =
-        [self addHeaderToView:root
-                        title:@"Sound"
-                     subtitle:@"Output devices, master volume, mute, and live CoreAudio HAL sync"];
+        [self addIntroToView:root
+                    subtitle:@"Output devices, master volume, mute, and live CoreAudio HAL sync"];
 
     SSBackend *be = [SSBackend sharedBackend];
     NSArray<SSAudioDeviceInfo *> *devs = [be outputAudioDevices];
@@ -1858,9 +1848,8 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
     CGFloat w = root.bounds.size.width;
     CGFloat cardW = w - 48.0;
     CGFloat y =
-        [self addHeaderToView:root
-                        title:@"Network & Wi-Fi"
-                     subtitle:@"Active interfaces, atomic SystemConfiguration DNS, and CoreWLAN"];
+        [self addIntroToView:root
+                    subtitle:@"Active interfaces, atomic SystemConfiguration DNS, and CoreWLAN"];
 
     SSBackend *be = [SSBackend sharedBackend];
     NSArray<SSNetInterfaceInfo *> *ifaces = [be activeNetworkInterfaces];
@@ -2039,9 +2028,8 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
     CGFloat w = root.bounds.size.width;
     CGFloat cardW = w - 48.0;
     CGFloat y = [self
-        addHeaderToView:root
-                  title:@"Keyboard & Mouse"
-               subtitle:@"Live IOKit HID pointer tracking, scrolling, and key repeat settings"];
+        addIntroToView:root
+              subtitle:@"Live IOKit HID pointer tracking, scrolling, and key repeat settings"];
 
     SSBackend *be = [SSBackend sharedBackend];
     BOOL natScroll = [be isNaturalScrollingEnabled];
@@ -2285,10 +2273,8 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
     CGFloat w = root.bounds.size.width;
     CGFloat cardW = w - 48.0;
     CGFloat y = [self
-        addHeaderToView:root
-                  title:@"Users & Login Options"
-               subtitle:
-                   @"Account identity, password management via eden-auth, and automatic login"];
+        addIntroToView:root
+              subtitle:@"Account identity, password management via eden-auth, and automatic login"];
 
     SSBackend *be = [SSBackend sharedBackend];
     self.userInfo = [be currentUserInfo];
@@ -2456,11 +2442,10 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
 
     CGFloat w = root.bounds.size.width;
     CGFloat cardW = w - 48.0;
-    CGFloat y = [self
-        addHeaderToView:root
-                  title:@"Privacy & Security"
-               subtitle:@"Opt-in by default — all AI, location, telemetry, and cloud services "
-                        @"stay off unless you enable them"];
+    CGFloat y =
+        [self addIntroToView:root
+                    subtitle:@"Opt-in by default — all AI, location, telemetry, and cloud services "
+                             @"stay off unless you enable them"];
 
     SSBackend *be = [SSBackend sharedBackend];
     BOOL aiOn = [be isLocalAIEnabled];

@@ -25,6 +25,9 @@
 - (void)selectTabIndex:(NSUInteger)index;
 @end
 
+/* One UI font helper for every label, header, tile and control text. */
+extern NSFont *SSUIFont(CGFloat size, NSFontWeight weight);
+
 /* Cross-SDK pixel-accurate aligned label (shared by panes and the grid). */
 @interface SSAlignedLabelView : NSView
 @property (nonatomic, copy) NSString *text;
