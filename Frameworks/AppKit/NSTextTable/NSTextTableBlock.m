@@ -92,4 +92,37 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     return _columnSpan;
 }
 
+- (NSRect)rectForLayoutAtPoint:(NSPoint)point
+                        inRect:(NSRect)rect
+                 textContainer:(NSTextContainer *)textContainer
+                characterRange:(NSRange)range {
+    return [_table rectForBlock:self
+                  layoutAtPoint:point
+                         inRect:rect
+                  textContainer:textContainer
+                 characterRange:range];
+}
+
+- (NSRect)boundsRectForContentRect:(NSRect)contentRect
+                            inRect:(NSRect)rect
+                     textContainer:(NSTextContainer *)textContainer
+                    characterRange:(NSRange)range {
+    return [_table boundsRectForBlock:self
+                          contentRect:contentRect
+                               inRect:rect
+                        textContainer:textContainer
+                       characterRange:range];
+}
+
+- (void)drawBackgroundWithFrame:(NSRect)frame
+                         inView:(NSView *)view
+                 characterRange:(NSRange)range
+                  layoutManager:(NSLayoutManager *)layoutManager {
+    [_table drawBackgroundForBlock:self
+                         withFrame:frame
+                            inView:view
+                    characterRange:range
+                     layoutManager:layoutManager];
+}
+
 @end
