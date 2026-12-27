@@ -1,0 +1,139 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Contributor name: Siddharth Upadhyay */
+/* Contributor email: siddharthu333@gmail.com */
+/* Year: 2026 */
+/* GitHub #149 host regression tests:
+ *  - short/wide panel (Dock/tooltip) shadows use the nine-slice cache
+ *  - large resized windows share one canonical shadow cache entry
+ *  - live-resize blits stay 1:1 and anchored to the fixed edge (no stretch)
+ */
+#include <assert.h>
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "../../../../CoreServices/SkyLightServer/SLBackdropBlur.c"
+#include "../../../../CoreServices/SkyLightServer/CARenderServerCore.h"
+
+static int g_fails = 0;
+
+static void check(const char *name, int cond) {
+    printf("CHECK %s: %s\n", name, cond ? "PASS" : "FAIL");
+    if (!cond)
+        g_fails++;
+}
+
+static void reset_shadow_cache(void) {
+    for (int i = 0; i < SL_SHADOW_CACHE_SLOTS; i++)
+        sl_shadow_cache_free(&g_shadow_cache[i]);
+    g_shadow_cache_clock = 1;
+    g_shadow_cache_hits = 0;
+    g_shadow_cache_misses = 0;
+}
+
+static void test_short_wide_shadow_uses_cache(void) {
+    const int W = 2560, H = 1600;
+    uint8_t *fb = (uint8_t *)calloc((size_t)W * (size_t)H * 4u, 1u);
+    assert(fb != NULL);
+    sl_shadow_params_t p;
+    sl_shadow_default_params_style(SL_SHADOW_STYLE_BORDERLESS_PANEL, 1, &p);
+    sl_clip_rect_t dirty = {0, 0, W, H};
+    reset_shadow_cache();
+    sl_draw_window_shadow_bgra(fb, W, H, W * 4, dirty, 806, 1448, 884, 132, 20.0f, &p, 1.0f, 2.0f);
+    uint64_t h1 = 0, m1 = 0;
+    sl_shadow_get_cache_stats(&h1, &m1);
+    sl_draw_window_shadow_bgra(fb, W, H, W * 4, dirty, 806, 1448, 884, 132, 20.0f, &p, 1.0f, 2.0f);
+    uint64_t h2 = 0, m2 = 0;
+    sl_shadow_get_cache_stats(&h2, &m2);
+    /* Before the fix this Dock-sized window missed use_cache entirely
+     * (eh < patch*2), giving 0 hits / 0 misses and a per-pixel fallback. */
+    check("short_wide_shadow_cache_built", m1 == 1);
+    check("short_wide_shadow_cache_hit", h2 >= h1 + 1 && m2 == m1);
+    free(fb);
+}
+
+static void test_large_resize_reuses_canonical_shadow(void) {
+    const int W = 2560, H = 1600;
+    uint8_t *fb = (uint8_t *)calloc((size_t)W * (size_t)H * 4u, 1u);
+    assert(fb != NULL);
+    sl_shadow_params_t p;
+    sl_shadow_default_params_style(SL_SHADOW_STYLE_TITLED, 1, &p);
+    sl_clip_rect_t dirty = {0, 0, W, H};
+    reset_shadow_cache();
+    sl_draw_window_shadow_bgra(fb, W, H, W * 4, dirty, 200, 100, 1800, 1200, 20.0f, &p, 1.0f, 2.0f);
+    uint64_t h1 = 0, m1 = 0;
+    sl_shadow_get_cache_stats(&h1, &m1);
+    sl_draw_window_shadow_bgra(fb, W, H, W * 4, dirty, 200, 100, 1840, 1200, 20.0f, &p, 1.0f, 2.0f);
+    sl_draw_window_shadow_bgra(fb, W, H, W * 4, dirty, 200, 100, 1800, 1240, 20.0f, &p, 1.0f, 2.0f);
+    uint64_t h2 = 0, m2 = 0;
+    sl_shadow_get_cache_stats(&h2, &m2);
+    check("large_resize_shadow_single_build", m1 == 1 && m2 == 1);
+    check("large_resize_shadow_cache_hits", h2 >= h1 + 2);
+    free(fb);
+}
+
+static void test_resize_blit_anchor_no_stretch(void) {
+    const int32_t wx = 320, wy = 120, ww = 1920, wh = 1224;
+    const int32_t sw = 1600, sh = 1000;
+    struct {
+        int part;
+        int expect_r;
+        int expect_b;
+    } cases[] = {
+        {WM_PART_RESIZE_R, 0, 0},  {WM_PART_RESIZE_B, 0, 0},  {WM_PART_RESIZE_L, 1, 0},
+        {WM_PART_RESIZE_T, 0, 1},  {WM_PART_RESIZE_TL, 1, 1}, {WM_PART_RESIZE_TR, 0, 1},
+        {WM_PART_RESIZE_BL, 1, 0}, {WM_PART_RESIZE_BR, 0, 0}, {0, 0, 0},
+    };
+    int ok_dims = 1, ok_anchor = 1;
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        int32_t x = 0, y = 0, w = 0, h = 0;
+        ca_resize_blit_rect(wx, wy, ww, wh, sw, sh, cases[i].part, &x, &y, &w, &h);
+        if (w != sw || h != sh)
+            ok_dims = 0;
+        int32_t ex = wx + (cases[i].expect_r ? (ww - sw) : 0);
+        int32_t ey = wy + (cases[i].expect_b ? (wh - sh) : 0);
+        if (x != ex || y != ey || x < wx || y < wy || x + w > wx + ww || y + h > wy + wh)
+            ok_anchor = 0;
+    }
+    check("resize_blit_preserves_surface_size", ok_dims);
+    check("resize_blit_anchors_fixed_edge", ok_anchor);
+}
+
+static void test_blur_apply_deterministic(void) {
+    const int W = 256, H = 192;
+    uint8_t *a = (uint8_t *)malloc((size_t)W * (size_t)H * 4u);
+    uint8_t *b = (uint8_t *)malloc((size_t)W * (size_t)H * 4u);
+    assert(a != NULL && b != NULL);
+    for (int y = 0; y < H; y++) {
+        for (int x = 0; x < W; x++) {
+            uint32_t px = (255u << 24) | ((uint32_t)(40 + (y * 160) / H) << 16) |
+                          ((uint32_t)(70 + (x * 120) / W) << 8) | (uint32_t)(90 + ((x + y) % 80));
+            memcpy(a + ((size_t)y * W + x) * 4u, &px, 4u);
+            memcpy(b + ((size_t)y * W + x) * 4u, &px, 4u);
+        }
+    }
+    uint8_t src_px[4];
+    memcpy(src_px, a + ((size_t)96 * W + 96) * 4u, 4u);
+    sl_clip_rect_t dirty = {0, 0, W, H};
+    sl_backdrop_apply_bgra(a, W, H, W * 4, dirty, 7, 24, 24, 200, 140,
+                           SL_BACKDROP_MATERIAL_HUD_WINDOW, 0, 18.0f, 20.0f, 0.3f, 1.0f, 2.0f);
+    sl_backdrop_apply_bgra(b, W, H, W * 4, dirty, 7, 24, 24, 200, 140,
+                           SL_BACKDROP_MATERIAL_HUD_WINDOW, 0, 18.0f, 20.0f, 0.3f, 1.0f, 2.0f);
+    check("blur_optimized_path_deterministic", memcmp(a, b, (size_t)W * H * 4u) == 0);
+    /* The blurred interior must differ from the sharp source. */
+    check("blur_optimized_path_changes_pixels",
+          memcmp(a + ((size_t)96 * W + 96) * 4u, src_px, 4u) != 0);
+    free(a);
+    free(b);
+}
+
+int main(void) {
+    test_short_wide_shadow_uses_cache();
+    test_large_resize_reuses_canonical_shadow();
+    test_resize_blit_anchor_no_stretch();
+    test_blur_apply_deterministic();
+    printf("SUMMARY: FAILS=%d\n", g_fails);
+    return g_fails == 0 ? 0 : 1;
+}

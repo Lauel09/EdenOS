@@ -1943,6 +1943,7 @@ size_t sls_collect_visible_windows(ca_window_snapshot_t *out, size_t max_count) 
             out[n].focused = (g_wins[i].wid == g_focused_wid);
             out[n].zoomed = g_wins[i].zoomed;
             out[n].resizing = g_wins[i].live_resizing;
+            out[n].resize_part = (g_wins[i].wid == g_resize_wid) ? g_resize_part : 0;
             out[n].dragging = (g_wins[i].wid == g_drag_wid) ? 1 : 0;
             out[n].menubar_extra = g_wins[i].menubar_extra;
             out[n].traffic_hover = (g_wins[i].wid == g_hover_traffic_wid) ? 1 : 0;
@@ -4256,23 +4257,25 @@ static void handle_win_list(mach_port_t reply_port, mach_msg_header_t *h) {
 }
 
 /* Raise all onscreen normal windows belonging to s->conn, placing s strictly topmost
- * among normal windows (< 20) and normalizing any normal-level drift. */
+ * among normal windows (< 20).  Normal-level drift (some clients derive window levels
+ * from a different SDK enum) is canonicalized to level 0 instead of being propagated:
+ * propagating a drifted level made every raised app non-zero, which broke CSD edge
+ * resize and titlebar hit-testing for normal windows (GitHub #149). */
 static void wm_raise_app_windows_locked(struct swin *s) {
     if (s == NULL)
         return;
     if (!s->menubar_extra && s->level < 20) {
-        int max_normal_level = 0;
         for (int i = 0; i < MAX_WIN; i++) {
-            const struct swin *w = &g_wins[i];
+            struct swin *w = &g_wins[i];
             if (!w->used || !w->onscreen || w->minimized || w->closed_by_wm)
                 continue;
             if (w->menubar_extra || w->level >= 20)
                 continue;
-            if (w->level > max_normal_level)
-                max_normal_level = w->level;
+            if (w->level != 0) {
+                w->level = 0;
+                mark_win_dirty_locked(w);
+            }
         }
-        if (s->level < max_normal_level)
-            s->level = max_normal_level;
         if (s->conn != NULL) {
             for (int i = 0; i < MAX_WIN; i++) {
                 struct swin *w = &g_wins[i];
@@ -4282,8 +4285,6 @@ static void wm_raise_app_windows_locked(struct swin *s) {
                     continue;
                 if (w->menubar_extra || w->level >= 20)
                     continue;
-                if (w->level < s->level)
-                    w->level = s->level;
                 w->z_order = ++g_next_z;
                 mark_win_dirty_locked(w);
             }

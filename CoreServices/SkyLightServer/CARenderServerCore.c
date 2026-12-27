@@ -2966,25 +2966,44 @@ static void composite_window_in_clip_locked(uint8_t *base, size_t bpr, struct ca
     if (clip.x0 < clip.x1 && clip.y0 < clip.y1) {
         int32_t crop_top = 0;
         int32_t crop_bot = 0;
+        int32_t surf_w = win->w;
         int32_t surf_h = win->h;
-        if (win->surface != NULL)
+        if (win->surface != NULL) {
+            surf_w = (int32_t)IOSurfaceGetWidth(win->surface);
             surf_h = (int32_t)IOSurfaceGetHeight(win->surface);
+        }
         ca_alacritty_surface_crop(win->titled, surf_h, win->title, g_disp.backing_scale, &crop_top,
                                   &crop_bot);
-        int force_opaque = ca_window_should_force_opaque(win->opaque, has_backdrop);
-        if (cr > 0.5f || crop_top > 0 || crop_bot > 0) {
-            if (force_opaque) {
-                blit_iosurface_rounded_cropped_opaque_bgra(
-                    base, (uint32_t)bpr, clip, win->x, win->y, win->w, win->h, win->surface,
-                    win->alpha, cr, win->titled ? 0 : 1, 1, crop_top, crop_bot);
+        /* While a live resize is in flight the WM has already applied the new
+         * frame, but the client may still be presenting the previous backing
+         * surface.  macOS lays the content out at its old size (anchored to
+         * the fixed edge) rather than stretching it to the new frame.  Blit
+         * the stale surface 1:1 for that brief window; the next client flush
+         * replaces it with the matching-size surface. */
+        int32_t blit_x = win->x, blit_y = win->y, blit_w = win->w, blit_h = win->h;
+        if (win->surface != NULL && crop_top == 0 && crop_bot == 0 &&
+            (surf_w != win->w || surf_h != win->h)) {
+            ca_resize_blit_rect(win->x, win->y, win->w, win->h, surf_w, surf_h, win->resize_part,
+                                &blit_x, &blit_y, &blit_w, &blit_h);
+            struct ca_clip br = {blit_x, blit_y, blit_x + blit_w, blit_y + blit_h};
+            clip = clip_intersect(clip, br);
+        }
+        if (clip.x0 < clip.x1 && clip.y0 < clip.y1) {
+            int force_opaque = ca_window_should_force_opaque(win->opaque, has_backdrop);
+            if (cr > 0.5f || crop_top > 0 || crop_bot > 0) {
+                if (force_opaque) {
+                    blit_iosurface_rounded_cropped_opaque_bgra(
+                        base, (uint32_t)bpr, clip, blit_x, blit_y, blit_w, blit_h, win->surface,
+                        win->alpha, cr, win->titled ? 0 : 1, 1, crop_top, crop_bot);
+                } else {
+                    blit_iosurface_rounded_cropped_premul_bgra(
+                        base, (uint32_t)bpr, clip, blit_x, blit_y, blit_w, blit_h, win->surface,
+                        win->alpha, cr, win->titled ? 0 : 1, 1, crop_top, crop_bot);
+                }
             } else {
-                blit_iosurface_rounded_cropped_premul_bgra(
-                    base, (uint32_t)bpr, clip, win->x, win->y, win->w, win->h, win->surface,
-                    win->alpha, cr, win->titled ? 0 : 1, 1, crop_top, crop_bot);
+                blit_iosurface_ref_ex_bgra(base, (uint32_t)bpr, clip, blit_x, blit_y, blit_w,
+                                           blit_h, win->surface, win->alpha, force_opaque);
             }
-        } else {
-            blit_iosurface_ref_ex_bgra(base, (uint32_t)bpr, clip, win->x, win->y, win->w, win->h,
-                                       win->surface, win->alpha, force_opaque);
         }
     }
 

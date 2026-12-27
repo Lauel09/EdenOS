@@ -28,6 +28,7 @@ typedef struct ca_window_snapshot {
     int focused;
     int zoomed;
     int resizing;
+    int resize_part;
     int dragging;
     int menubar_extra;
     int traffic_hover;
@@ -341,6 +342,27 @@ static inline int ca_should_use_fast_sw_shadow(int interactive_drag_resize, floa
 #define WM_RESIZE_EDGE 6
 #define WM_RESIZE_CORNER 12
 #endif
+
+/* GitHub #149: during a live resize the server frame can be larger or smaller
+ * than the client's still-stale IOSurface.  Blit the stale surface 1:1 (never
+ * stretch it) anchored to the edge opposite the dragged resize part. */
+static inline void ca_resize_blit_rect(int32_t wx, int32_t wy, int32_t ww, int32_t wh,
+                                       int32_t surf_w, int32_t surf_h, int32_t resize_part,
+                                       int32_t *out_x, int32_t *out_y, int32_t *out_w,
+                                       int32_t *out_h) {
+    int anchor_right = (resize_part == WM_PART_RESIZE_L || resize_part == WM_PART_RESIZE_TL ||
+                        resize_part == WM_PART_RESIZE_BL);
+    int anchor_bottom = (resize_part == WM_PART_RESIZE_T || resize_part == WM_PART_RESIZE_TL ||
+                         resize_part == WM_PART_RESIZE_TR);
+    if (out_w != NULL)
+        *out_w = surf_w;
+    if (out_h != NULL)
+        *out_h = surf_h;
+    if (out_x != NULL)
+        *out_x = wx + (anchor_right ? (ww - surf_w) : 0);
+    if (out_y != NULL)
+        *out_y = wy + (anchor_bottom ? (wh - surf_h) : 0);
+}
 
 /* P1-LIVE-72: Compute effective per-window min/max pixel limits (falling back
  * to WM_MIN_WIN_W/H when the app has not specified a minimum, and leaving max

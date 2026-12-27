@@ -335,6 +335,7 @@ tier1 | APP-SHARED-KEYCHAIN-1 | arm64 | sh tools/tests/HB-APP-shared-keychain-ga
 tier1 | APP-COTEDITOR-FOUNDATION-7 | arm64 | sh tools/tests/HB-APP-coteditor-foundation-link-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-DARWIN-NOTIFY-1 | arm64 | sh tools/tests/HB-APP-shared-darwin-notify-gate.sh --arch {ARCH}
 tier1 | P1-LIVE-67-cpu-perf | arm64 | sh tools/tests/HB-P1-LIVE-67-cpu-perf-gate.sh --arch {ARCH}
+tier1 | P1-LIVE-149-desktop-perf | arm64 | sh tools/tests/HB-P1-LIVE-149-desktop-perf-gate.sh --arch {ARCH}
 tier1 | P1-LIVE-80-compositor-math | arm64 | sh tools/tests/HB-P1-LIVE-80-compositor-math-gate.sh --arch {ARCH}
 tier1 | P1-LIVE-80-wire-validate | arm64 | sh tools/tests/HB-P1-LIVE-80-wire-validate-gate.sh --arch {ARCH}
 tier1 | APPKIT-1-constants | arm64 | sh tools/tests/HB-APPKIT-1-constants-gate.sh --arch {ARCH}
@@ -467,3 +468,4 @@ tier1 | APPKIT-group-c-firefox | arm64 | sh tools/tests/HB-APPKIT-group-c-firefo
 tier1 | QUARTZCORE-calayer-firefox-props | arm64 | sh tools/tests/HB-QUARTZCORE-calayer-firefox-props-gate.sh --arch {ARCH}
 tier1 | QUARTZCORE-catransaction-commit-handler | arm64 | sh tools/tests/HB-QUARTZCORE-catransaction-commit-handler-gate.sh --arch {ARCH}
 tier1 | APP-VSCODIUM-5-sandbox-check | arm64 | sh tools/tests/HB-APP-VSCODIUM-5-sandbox-check-gate.sh --arch {ARCH}
+tier0 | UNIT-P1-LIVE-149-DESKTOP-PERF | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/desktop/p1_live149_desktop_perf_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11 -framework IOSurface -framework CoreFoundation -lm
