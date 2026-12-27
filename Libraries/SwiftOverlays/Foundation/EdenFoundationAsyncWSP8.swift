@@ -100,16 +100,16 @@ private func _eden_p8_make_nsurl(_ u: FoundationEssentials.URL) -> NSURL {
     if absStr.hasPrefix("file:") {
       let p = _eden_p8_make_nsstring(u.path)
       if let res = fn(cls, sel_registerName("fileURLWithPath:"), p)?.takeUnretainedValue() {
-        return res
+        return Unmanaged.passRetained(res).takeRetainedValue()
       }
     }
     let abs = _eden_p8_make_nsstring(absStr)
     if let res = fn(cls, sel_registerName("URLWithString:"), abs)?.takeUnretainedValue() {
-      return res
+      return Unmanaged.passRetained(res).takeRetainedValue()
     }
     let p = _eden_p8_make_nsstring(u.path)
     if let res = fn(cls, sel_registerName("fileURLWithPath:"), p)?.takeUnretainedValue() {
-      return res
+      return Unmanaged.passRetained(res).takeRetainedValue()
     }
     let allocFn = unsafeBitCast(sym, to: _AllocFn.self)
     let initFn = unsafeBitCast(sym, to: _InitFn.self)

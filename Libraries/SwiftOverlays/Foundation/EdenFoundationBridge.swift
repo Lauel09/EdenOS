@@ -12,6 +12,9 @@ internal func _eden_nsstring_utf8_bytes(_ str: AnyObject, _ outLen: UnsafeMutabl
 @_silgen_name("eden_nsurl_from_file_path")
 internal func _eden_nsurl_from_file_path(_ utf8: UnsafePointer<UInt8>, _ len: Int, _ isDir: Int32) -> AnyObject
 
+@_silgen_name("eden_nsurl_from_absolute_string")
+internal func _eden_nsurl_from_absolute_string(_ utf8: UnsafePointer<UInt8>, _ len: Int) -> AnyObject?
+
 @_silgen_name("eden_nserror_code")
 internal func _eden_nserror_code(_ err: AnyObject) -> Int
 
@@ -71,6 +74,14 @@ public func _eden_convertNSErrorToError(_ error: AnyObject?) -> Error {
 extension URL {
     @_silgen_name("$s10Foundation3URLV19_bridgeToObjectiveCSo5NSURLCyF")
     public func _eden_url_bridgeToObjectiveC() -> AnyObject {
+        if !self.isFileURL {
+            let bytes = Array(self.absoluteString.utf8)
+            if let url = bytes.withUnsafeBufferPointer({ buf in
+                _eden_nsurl_from_absolute_string(buf.baseAddress!, buf.count)
+            }) {
+                return url
+            }
+        }
         let p = self.path
         return p.utf8.withContiguousStorageIfAvailable { buf in
             _eden_nsurl_from_file_path(buf.baseAddress!, buf.count, self.hasDirectoryPath ? 1 : 0)
