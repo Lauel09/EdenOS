@@ -30,8 +30,8 @@ check() {
     esac
 }
 
-# 1. Host ASan/UBSan unit test for MenuActionDispatch.h
-gate_info "Running host ASan/UBSan unit test for MenuActionDispatch.h"
+# 1. Host ASan/UBSan unit test for SUIAppMenuStore
+gate_info "Running host ASan/UBSan unit test for SUIAppMenuStore"
 UNIT_SRC="$ROOT/tools/tests/unittests/systemuiserver/p1_live63_menu_dispatch_test.c"
 if sh "$ROOT/tools/fleet/verify-code.sh" --asan "$UNIT_SRC"; then
     check "host-unit-asan" "PASS"

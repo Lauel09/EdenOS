@@ -57,49 +57,76 @@
 #include "Popups/SUIWiFiPopover.h"
 #include "Popups/SUIClockPopover.h"
 #include "Popups/SUIAppearancePopover.h"
-#include "MenuActionDispatch.h"
 
 typedef struct sui_menu_row {
-    char label[40];
-    char shortcut[16];
+    char label[SUI_MENU_NODE_TITLE_MAX];
+    char shortcut[32];
     int is_sep;
     int has_submenu;
     int enabled;
+    int state;        /* 0=off, 1=checkmark, -1=mixed dash */
+    int indentation;  /* indentationLevel */
+    uint32_t uid;     /* AppKit item UID (0 for Eden system menu / fallback) */
+    int32_t node_idx; /* index into published app_menu_entry->nodes (-1 if synthetic) */
 } sui_menu_row_t;
 
+typedef struct sui_menu_level {
+    CGSWindowID wid;
+    IOSurfaceRef surf;
+    int surf_w;
+    int surf_h;
+    int x, y, w, h;
+    int open;
+    int32_t parent_node_idx;
+    uint32_t menu_uid;
+    int parent_row_idx;
+    sui_menu_row_t *rows;
+    int row_count;
+    int row_cap;
+    int hover_row;
+    int open_child_row;
+    int content_h;
+    int scroll_y;
+    int scrollable;
+} sui_menu_level_t;
+
 typedef struct sui_menubar_title {
-    char title[32];
+    char title[64];
     int x;
     int w;
+    int32_t node_idx; /* -1 for Eden system menu / fallback */
+    uint32_t menu_uid;
 } sui_menubar_title_t;
 
 static eden_back_buffer_t g_back; /* guarded by g_sui.lock */
 
-/* Interactive top-level menu bar dropdown & submenu state */
-static CGSWindowID g_menu_wid = 0;
-static IOSurfaceRef g_menu_surf = NULL;
-static int g_menu_surf_h = 0;
-static CGSWindowID g_submenu_wid = 0;
-static IOSurfaceRef g_submenu_surf = NULL;
-static int g_submenu_surf_h = 0;
+/* Left menu bar overlay window (transparent over SkyLight frosted glass) */
+static CGSWindowID g_leftbar_wid = 0;
+static IOSurfaceRef g_leftbar_surf = NULL;
+static int g_leftbar_surf_w = 0;
+static int g_leftbar_surf_h = 0;
+
+/* Multi-level dynamic dropdown & submenu stack */
+static sui_menu_level_t g_levels[SUI_MAX_MENU_DEPTH];
+static int g_open_depth = 0;
 static sui_menubar_title_t g_mb_titles[SUI_MAX_MENUBAR_TITLES];
 static int g_mb_title_count = 0;
+static int32_t g_mb_active_pid = 0;
 static char g_mb_active_app[64] = "Atlas";
 static char g_mb_active_menu[256] = "File   Edit   View   Window   Help";
 static int g_active_menu_idx = -1;
-static int g_menu_hover_row = -1;
-static int g_active_submenu_row = -1;
-static int g_submenu_hover_row = -1;
-static int g_menu_x = 0, g_menu_y = SUI_STRIP_H, g_menu_w = SUI_MENU_W, g_menu_h = 0;
-static int g_submenu_x = 0, g_submenu_y = SUI_STRIP_H, g_submenu_w = SUI_SUBMENU_W, g_submenu_h = 0;
-static sui_menu_row_t g_menu_rows[SUI_MAX_MENU_ROWS];
-static int g_menu_row_count = 0;
-static sui_menu_row_t g_submenu_rows[5];
-static int g_submenu_row_count = 0;
 static int g_menu_pressed_idx = -1; /* top-level menu index pressed on mouse-down */
 static int g_menu_opened_on_down = 0;
 static uint32_t g_menu_switch_count = 0;
 static uint32_t g_menu_flicker_order_outs = 0;
+
+/* Submenu hover delay & diagonal safe-zone state */
+static uint64_t g_sub_timer_gen = 0;
+static int g_diag_anchor_x = 0;
+static int g_diag_anchor_y = 0;
+static int g_diag_active = 0;
+static int g_diag_level = -1;
+
 static SUIMenuGrabState g_menu_grab = {
     .activeMenuIdx = -1,
     .hoverScrubbedIdx = -1,
@@ -119,11 +146,15 @@ static int sui_popover_anchor_x_locked(uint32_t kind);
 static bool sui_hid_usage_to_utf8(uint32_t usage, uint32_t mods, char out[4]);
 
 /* Forward declarations */
-static void sui_close_submenu_locked(void);
+static void sui_render_leftbar_locked(void);
+static void sui_close_levels_from_locked(int from_lvl);
 static void sui_close_menu_internal_locked(int count_dismiss, int release_grab,
                                            int reset_grab_state);
 static void sui_open_or_scrub_menu_locked(int idx, int is_scrub);
+static void sui_open_child_level_locked(int parent_lvl, int row_idx);
 static void sui_open_submenu_locked(int row_idx);
+static void sui_render_level_locked(int lvl);
+static int sui_ensure_level_window_locked(int lvl);
 static void sui_reap_item_by_id_locked(uint32_t item_id);
 static IOSurfaceRef sui_create_surface(int w_px, int h_px);
 static int sui_sls_set_surface(uint32_t wid, IOSurfaceRef surf);
@@ -742,6 +773,71 @@ static void sui_draw_shift_glyph_pt(uint8_t *base, size_t bpr, int W_px, int H_p
     sui_stroke_box_pt(base, bpr, W_px, H_px, x_pt + 2, gy + 4, 5, 5, r, g, b, a);
 }
 
+static void sui_draw_control_glyph_pt(uint8_t *base, size_t bpr, int W_px, int H_px, int x_pt,
+                                      int box_y_pt, int box_h_pt, uint8_t r, uint8_t g, uint8_t b,
+                                      uint8_t a) {
+    /* 9x6 pt upward caret (⌃ U+2303) centered vertically */
+    int gy = box_y_pt + (box_h_pt - 7) / 2;
+    fill_rect_pt(base, bpr, W_px, H_px, x_pt + 4, gy, 1, 1, r, g, b, a);
+    fill_rect_pt(base, bpr, W_px, H_px, x_pt + 3, gy + 1, 1, 1, r, g, b, a);
+    fill_rect_pt(base, bpr, W_px, H_px, x_pt + 5, gy + 1, 1, 1, r, g, b, a);
+    fill_rect_pt(base, bpr, W_px, H_px, x_pt + 2, gy + 2, 1, 1, r, g, b, a);
+    fill_rect_pt(base, bpr, W_px, H_px, x_pt + 6, gy + 2, 1, 1, r, g, b, a);
+    fill_rect_pt(base, bpr, W_px, H_px, x_pt + 1, gy + 3, 1, 1, r, g, b, a);
+    fill_rect_pt(base, bpr, W_px, H_px, x_pt + 7, gy + 3, 1, 1, r, g, b, a);
+    fill_rect_pt(base, bpr, W_px, H_px, x_pt, gy + 4, 1, 1, r, g, b, a);
+    fill_rect_pt(base, bpr, W_px, H_px, x_pt + 8, gy + 4, 1, 1, r, g, b, a);
+}
+
+static void sui_draw_option_glyph_pt(uint8_t *base, size_t bpr, int W_px, int H_px, int x_pt,
+                                     int box_y_pt, int box_h_pt, uint8_t r, uint8_t g, uint8_t b,
+                                     uint8_t a) {
+    /* 9x7 pt Option switch glyph (⌥ U+2325) */
+    int gy = box_y_pt + (box_h_pt - 7) / 2;
+    fill_rect_pt(base, bpr, W_px, H_px, x_pt, gy, 3, 1, r, g, b, a);
+    fill_rect_pt(base, bpr, W_px, H_px, x_pt + 5, gy, 4, 1, r, g, b, a);
+    fill_rect_pt(base, bpr, W_px, H_px, x_pt + 2, gy + 1, 1, 1, r, g, b, a);
+    fill_rect_pt(base, bpr, W_px, H_px, x_pt + 3, gy + 2, 1, 1, r, g, b, a);
+    fill_rect_pt(base, bpr, W_px, H_px, x_pt + 3, gy + 3, 1, 1, r, g, b, a);
+    fill_rect_pt(base, bpr, W_px, H_px, x_pt + 4, gy + 4, 1, 1, r, g, b, a);
+    fill_rect_pt(base, bpr, W_px, H_px, x_pt + 5, gy + 5, 1, 1, r, g, b, a);
+    fill_rect_pt(base, bpr, W_px, H_px, x_pt + 5, gy + 6, 4, 1, r, g, b, a);
+}
+
+static void sui_draw_checkmark_pt(uint8_t *base, size_t bpr, int W_px, int H_px, int x_pt,
+                                  int box_y_pt, int box_h_pt, uint8_t r, uint8_t g, uint8_t b,
+                                  uint8_t a) {
+    /* Crisp 9x8 pt checkmark with left edge at x_pt (10 pt) */
+    int gy = box_y_pt + (box_h_pt - 8) / 2;
+    fill_rect_pt(base, bpr, W_px, H_px, x_pt + 0, gy + 4, 2, 1, r, g, b, a);
+    fill_rect_pt(base, bpr, W_px, H_px, x_pt + 1, gy + 5, 2, 1, r, g, b, a);
+    fill_rect_pt(base, bpr, W_px, H_px, x_pt + 2, gy + 6, 2, 1, r, g, b, a);
+    fill_rect_pt(base, bpr, W_px, H_px, x_pt + 3, gy + 5, 2, 1, r, g, b, a);
+    fill_rect_pt(base, bpr, W_px, H_px, x_pt + 4, gy + 4, 2, 1, r, g, b, a);
+    fill_rect_pt(base, bpr, W_px, H_px, x_pt + 5, gy + 3, 2, 1, r, g, b, a);
+    fill_rect_pt(base, bpr, W_px, H_px, x_pt + 6, gy + 2, 2, 1, r, g, b, a);
+    fill_rect_pt(base, bpr, W_px, H_px, x_pt + 7, gy + 1, 2, 1, r, g, b, a);
+    fill_rect_pt(base, bpr, W_px, H_px, x_pt + 8, gy + 0, 1, 1, r, g, b, a);
+}
+
+static void sui_draw_mixed_dash_pt(uint8_t *base, size_t bpr, int W_px, int H_px, int x_pt,
+                                   int box_y_pt, int box_h_pt, uint8_t r, uint8_t g, uint8_t b,
+                                   uint8_t a) {
+    int gy = box_y_pt + box_h_pt / 2;
+    fill_rect_pt(base, bpr, W_px, H_px, x_pt + 1, gy - 1, 7, 2, r, g, b, a);
+}
+
+static void sui_draw_scroll_chevron_pt(uint8_t *base, size_t bpr, int W_px, int H_px, int cx_pt,
+                                       int box_y_pt, int box_h_pt, int up, uint8_t r, uint8_t g,
+                                       uint8_t b, uint8_t a) {
+    int gy = box_y_pt + (box_h_pt - 5) / 2;
+    for (int i = 0; i < 4; i++) {
+        int y = up ? (gy + i) : (gy + 4 - i);
+        fill_rect_pt(base, bpr, W_px, H_px, cx_pt - i, y, 2, 1, r, g, b, a);
+        fill_rect_pt(base, bpr, W_px, H_px, cx_pt + i - 1, y, 2, 1, r, g, b, a);
+    }
+}
+
 static int sui_measure_shortcut_pt(const char *s, float pt_size) {
     if (!s || !s[0])
         return 0;
@@ -752,6 +848,12 @@ static int sui_measure_shortcut_pt(const char *s, float pt_size) {
             w += 11;
             p += 3;
         } else if (p[0] == 0xE2 && p[1] == 0x87 && p[2] == 0xA7) {
+            w += 11;
+            p += 3;
+        } else if (p[0] == 0xE2 && p[1] == 0x8C && p[2] == 0x83) {
+            w += 11;
+            p += 3;
+        } else if (p[0] == 0xE2 && p[1] == 0x8C && p[2] == 0xA5) {
             w += 11;
             p += 3;
         } else {
@@ -776,6 +878,14 @@ static void sui_draw_shortcut_pt(uint8_t *base, size_t bpr, int W_px, int H_px, 
             p += 3;
         } else if (p[0] == 0xE2 && p[1] == 0x87 && p[2] == 0xA7) {
             sui_draw_shift_glyph_pt(base, bpr, W_px, H_px, cx, box_y_pt, box_h_pt, r, g, b, a);
+            cx += 11;
+            p += 3;
+        } else if (p[0] == 0xE2 && p[1] == 0x8C && p[2] == 0x83) {
+            sui_draw_control_glyph_pt(base, bpr, W_px, H_px, cx, box_y_pt, box_h_pt, r, g, b, a);
+            cx += 11;
+            p += 3;
+        } else if (p[0] == 0xE2 && p[1] == 0x8C && p[2] == 0xA5) {
+            sui_draw_option_glyph_pt(base, bpr, W_px, H_px, cx, box_y_pt, box_h_pt, r, g, b, a);
             cx += 11;
             p += 3;
         } else {
@@ -929,26 +1039,23 @@ void sui_apply_window_materials_locked(void) {
         return;
     int32_t app = g_sui.dark_mode ? SLBackdropAppearanceDark : SLBackdropAppearanceLight;
     float sf = (float)g_sui.scale_i;
-    float menu_rad = ((g_sui.harmony_family == CUIHarmonyThemeFamilyClassic) ? 4.0f : 9.0f) * sf;
+    float menu_rad = ((g_sui.harmony_family == CUIHarmonyThemeFamilyClassic) ? 4.0f : 10.0f) * sf;
     float blur_r = (g_sui.harmony_blur ? 24.0f : 0.0f) * sf;
 
-    if (g_menu_wid != 0) {
-        (void)SLSWindowSetBackdropMaterial(g_sui.cid, g_menu_wid, SLBackdropMaterialMenu, app,
-                                           blur_r, menu_rad, -1.0f);
-        (void)SLSSetWindowShadowAndRimParameters(g_sui.cid, g_menu_wid, 16.0, 0.38, 0, 6, 0);
-    }
-    if (g_submenu_wid != 0) {
-        (void)SLSWindowSetBackdropMaterial(g_sui.cid, g_submenu_wid, SLBackdropMaterialMenu, app,
-                                           blur_r, menu_rad, -1.0f);
-        (void)SLSSetWindowShadowAndRimParameters(g_sui.cid, g_submenu_wid, 16.0, 0.38, 0, 6, 0);
+    for (int i = 0; i < SUI_MAX_MENU_DEPTH; i++) {
+        if (g_levels[i].wid != 0) {
+            (void)SLSWindowSetBackdropMaterial(g_sui.cid, g_levels[i].wid, SLBackdropMaterialMenu,
+                                               app, blur_r, menu_rad, -1.0f);
+            (void)SLSSetWindowShadowAndRimParameters(g_sui.cid, g_levels[i].wid, 16.0, 0.38, 0, 6,
+                                                     0);
+        }
     }
 }
 
-/* Resize menu/submenu window bounds + IOSurface tightly to exact menu height so
- * the compositor's frosted glass, drop shadow, and 1px specular rim hug tightly. */
-static int sui_ensure_menu_surface_locked(CGSWindowID wid, IOSurfaceRef *io_surf, int *io_surf_h,
-                                          int x, int y, int w, int h) {
-    if (wid == 0 || !io_surf || !io_surf_h || w <= 0 || h <= 0)
+/* Resize menu/submenu/leftbar window bounds + IOSurface tightly to exact dimensions. */
+static int sui_ensure_menu_surface_locked(CGSWindowID wid, IOSurfaceRef *io_surf, int *io_surf_w,
+                                          int *io_surf_h, int x, int y, int w, int h) {
+    if (wid == 0 || !io_surf || !io_surf_w || !io_surf_h || w <= 0 || h <= 0)
         return -1;
     int w_px = (int)hm_pt_to_px((double)w, g_sui.scale);
     int h_px = (int)hm_pt_to_px((double)h, g_sui.scale);
@@ -960,12 +1067,13 @@ static int sui_ensure_menu_surface_locked(CGSWindowID wid, IOSurfaceRef *io_surf
         (void)SLSSetWindowShape(g_sui.cid, wid, (float)x_px, (float)y_px, rgn);
         SLSReleaseRegion(rgn);
     }
-    if (!*io_surf || *io_surf_h != h) {
+    if (!*io_surf || *io_surf_w != w || *io_surf_h != h) {
         IOSurfaceRef ns = sui_create_surface(w_px, h_px);
         if (ns && sui_sls_set_surface(wid, ns) == 0) {
             if (*io_surf)
                 CFRelease(*io_surf);
             *io_surf = ns;
+            *io_surf_w = w;
             *io_surf_h = h;
         } else if (ns) {
             CFRelease(ns);
@@ -974,7 +1082,7 @@ static int sui_ensure_menu_surface_locked(CGSWindowID wid, IOSurfaceRef *io_surf
             return -1;
         }
     }
-    return (*io_surf != NULL && *io_surf_h == h) ? 0 : -1;
+    return (*io_surf != NULL && *io_surf_w == w && *io_surf_h == h) ? 0 : -1;
 }
 
 /* ---- SkyLightServer IPC helpers ---- */
@@ -1184,15 +1292,16 @@ void sui_write_ready_locked(void) {
         return;
     uint32_t open_surf = ((g_active_menu_idx >= 0) ? 1u : 0u) +
                          ((g_sui.active_popover != SUI_POPOVER_NONE) ? 1u : 0u);
+    int active_sub_row = (g_open_depth > 1) ? g_levels[0].open_child_row : -1;
     fprintf(f,
             "ready=1 pid=%d x=%d y=0 w=%d h=%d disp_w=%d disp_h=%d dark=%d locked=%d scale=%.1f "
             "popover=%u menu=%d submenu=%d open_surfaces=%u hover_builtin=%d hover_item=%d "
             "clock=\"%s\" net=%d wifi=%d ipv4=\"%s\" vol=%.2f muted=%d\n",
             (int)getpid(), g_sui.strip_x, g_sui.strip_w, SUI_STRIP_H, g_sui.disp_w, g_sui.disp_h,
             g_sui.dark_mode, g_sui.locked ? 1 : 0, g_sui.scale, g_sui.active_popover,
-            g_active_menu_idx, g_active_submenu_row, open_surf, g_sui.hover_builtin,
-            g_sui.hover_item_id, g_sui.clock_str, g_sui.net_up, g_sui.wifi_up, g_sui.ipv4_str,
-            g_sui.audio_vol, g_sui.audio_muted);
+            g_active_menu_idx, active_sub_row, open_surf, g_sui.hover_builtin, g_sui.hover_item_id,
+            g_sui.clock_str, g_sui.net_up, g_sui.wifi_up, g_sui.ipv4_str, g_sui.audio_vol,
+            g_sui.audio_muted);
     for (int i = 0; i < g_mb_title_count; i++) {
         fprintf(f, "menubar[%d]=%s cx=%d cy=%d x=%d w=%d\n", i, g_mb_titles[i].title,
                 g_mb_titles[i].x + g_mb_titles[i].w / 2, SUI_STRIP_H / 2, g_mb_titles[i].x,
@@ -1237,7 +1346,8 @@ void sui_render_locked(void) {
 
 /* ---- Top-Level Menu Bar Model, Dropdown & Submenu State Machine ---- */
 
-static int sui_query_wm_active_menu(char *out_app, size_t app_sz, char *out_menu, size_t menu_sz) {
+static int sui_query_wm_active_menu(int32_t *out_pid, char *out_app, size_t app_sz, char *out_menu,
+                                    size_t menu_sz) {
     if (g_sui.carender == MACH_PORT_NULL)
         return -1;
     mach_port_t reply = MACH_PORT_NULL;
@@ -1259,6 +1369,8 @@ static int sui_query_wm_active_menu(char *out_app, size_t app_sz, char *out_menu
     if (mach_msg(&u.req.header, MACH_SEND_MSG | MACH_RCV_MSG | MACH_SEND_TIMEOUT | MACH_RCV_TIMEOUT,
                  sizeof(u.req), sizeof(u), reply, 200, MACH_PORT_NULL) == KERN_SUCCESS &&
         u.rep.status == 0) {
+        if (out_pid)
+            *out_pid = u.rep.active_pid;
         if (out_app && app_sz > 0) {
             const char *a = u.rep.active_app[0] ? u.rep.active_app : "Atlas";
             strncpy(out_app, a, app_sz - 1);
@@ -1276,111 +1388,257 @@ static int sui_query_wm_active_menu(char *out_app, size_t app_sz, char *out_menu
     return rc;
 }
 
+static void sui_draw_menubar_text_pt(uint8_t *base, size_t bpr, int W_px, int H_px, int x_pt,
+                                     int box_y_pt, int box_h_pt, const char *s, int bold, uint8_t r,
+                                     uint8_t g, uint8_t b, uint8_t a) {
+    if (!s || !s[0] || a == 0)
+        return;
+    if (!g_gfx.has_ct) {
+        draw_text_fallback(base, bpr, W_px, H_px, x_pt, box_y_pt, box_h_pt, s, r, g, b, a, bold);
+        return;
+    }
+    sui_ct_font_t font = bold ? g_gfx.font_mb_bold : g_gfx.font_mb_reg;
+    if (!font)
+        font = sui_pick_font((float)HM_FONT_MENUBAR_PT, bold);
+    if (!font) {
+        draw_text_fallback(base, bpr, W_px, H_px, x_pt, box_y_pt, box_h_pt, s, r, g, b, a, bold);
+        return;
+    }
+
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    sui_cg_ctx_t ctx = g_gfx.CGBitmapContextCreate(base, (size_t)W_px, (size_t)H_px, 8, bpr,
+                                                   g_gfx.rgb_cs, SUI_CGBITMAP_BGRA_PREMUL);
+    if (!ctx) {
+        [pool release];
+        draw_text_fallback(base, bpr, W_px, H_px, x_pt, box_y_pt, box_h_pt, s, r, g, b, a, bold);
+        return;
+    }
+    int sc = (g_sui.scale_i > 1) ? g_sui.scale_i : 1;
+    if (g_gfx.CGContextSetAllowsAntialiasing)
+        g_gfx.CGContextSetAllowsAntialiasing(ctx, true);
+    if (g_gfx.CGContextSetShouldAntialias)
+        g_gfx.CGContextSetShouldAntialias(ctx, true);
+    if (g_gfx.CGContextSetAllowsFontSmoothing)
+        g_gfx.CGContextSetAllowsFontSmoothing(ctx, true);
+    if (g_gfx.CGContextSetShouldSmoothFonts)
+        g_gfx.CGContextSetShouldSmoothFonts(ctx, true);
+
+    CGFloat rgba[4] = {(CGFloat)r / 255.0, (CGFloat)g / 255.0, (CGFloat)b / 255.0,
+                       (CGFloat)a / 255.0};
+    sui_cg_color_t color = g_gfx.CGColorCreate(g_gfx.rgb_cs, rgba);
+    CFStringRef cfStr = CFStringCreateWithCString(kCFAllocatorDefault, s, kCFStringEncodingUTF8);
+    if (cfStr && color) {
+        const void *keys[2] = {g_gfx.kCTFontAttr, g_gfx.kCTFgColorAttr};
+        const void *vals[2] = {font, color};
+        CFDictionaryRef attrs =
+            CFDictionaryCreate(kCFAllocatorDefault, keys, vals, 2, &kCFTypeDictionaryKeyCallBacks,
+                               &kCFTypeDictionaryValueCallBacks);
+        CFAttributedStringRef attrStr =
+            attrs ? CFAttributedStringCreate(kCFAllocatorDefault, cfStr, attrs) : NULL;
+        sui_ct_line_t line = attrStr ? g_gfx.CTLineCreateWithAttributedString(attrStr) : NULL;
+        if (line) {
+            CGFloat capH = g_gfx.CTFontGetCapHeight
+                               ? g_gfx.CTFontGetCapHeight(font)
+                               : ((CGFloat)HM_FONT_MENUBAR_PT * (CGFloat)sc * 0.72);
+            CGFloat box_bottom_cg = (CGFloat)H_px - (CGFloat)((box_y_pt + box_h_pt) * sc);
+            CGFloat baseline_y =
+                floor(box_bottom_cg + ((CGFloat)(box_h_pt * sc) - capH) * 0.5 + 0.5);
+            if (g_gfx.CGContextTranslateCTM)
+                g_gfx.CGContextTranslateCTM(ctx, (CGFloat)(x_pt * sc), baseline_y);
+            if (g_gfx.CGContextSetTextMatrix) {
+                sui_cg_affine_t id = {1, 0, 0, 1, 0, 0};
+                g_gfx.CGContextSetTextMatrix(ctx, id);
+            }
+            if (g_gfx.CGContextSetTextPosition)
+                g_gfx.CGContextSetTextPosition(ctx, 0.0, 0.0);
+            g_gfx.CTLineDraw(line, ctx);
+            CFRelease(line);
+        }
+        if (attrStr)
+            CFRelease(attrStr);
+        if (attrs)
+            CFRelease(attrs);
+    }
+    if (cfStr)
+        CFRelease(cfStr);
+    if (color)
+        g_gfx.CGColorRelease(color);
+    g_gfx.CGContextRelease(ctx);
+    [pool release];
+}
+
+/* Draw Eden geometric leaf/diamond emblem centered inside [x..x+w, 0..SUI_STRIP_H] */
+static void sui_draw_eden_emblem_pt(uint8_t *base, size_t bpr, int W_px, int H_px, int cx_pt,
+                                    int cy_pt, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+    if (sui_draw_symbol_pt(base, bpr, W_px, H_px, cx_pt, cy_pt, "leaf.fill", 14.0, r, g, b, a))
+        return;
+    /* Crisp geometric diamond-leaf fallback (12x12 pt, Harmony identity, zero Apple artwork) */
+    int sc = g_sui.scale_i;
+    int cx = cx_pt * sc;
+    int cy = cy_pt * sc;
+    int rad = 6 * sc;
+    for (int dy = -rad; dy <= rad; dy++) {
+        int span = rad - abs(dy);
+        for (int dx = -span; dx <= span; dx++)
+            sui_put_px(base, bpr, W_px, H_px, cx + dx, cy + dy, r, g, b, a);
+    }
+}
+
+static void sui_render_leftbar_locked(void) {
+    if (g_leftbar_wid == 0 || g_sui.locked)
+        return;
+    int W = (g_sui.strip_x > 0 && g_sui.strip_x <= g_sui.disp_w) ? g_sui.strip_x : g_sui.disp_w;
+    int H = SUI_STRIP_H;
+    if (W <= 0 || H <= 0)
+        return;
+    if (sui_ensure_menu_surface_locked(g_leftbar_wid, &g_leftbar_surf, &g_leftbar_surf_w,
+                                       &g_leftbar_surf_h, 0, 0, W, H) != 0)
+        return;
+    if (IOSurfaceLock(g_leftbar_surf, 0, NULL) != KERN_SUCCESS)
+        return;
+    uint8_t *surf_base = (uint8_t *)IOSurfaceGetBaseAddress(g_leftbar_surf);
+    size_t bpr = IOSurfaceGetBytesPerRow(g_leftbar_surf);
+    int W_px = (int)IOSurfaceGetWidth(g_leftbar_surf);
+    int H_px = (int)IOSurfaceGetHeight(g_leftbar_surf);
+    if (!surf_base || bpr == 0 || W_px <= 0 || H_px <= 0) {
+        IOSurfaceUnlock(g_leftbar_surf, 0, NULL);
+        return;
+    }
+    uint8_t *base = eden_back_buffer_begin(&g_back, bpr * (size_t)H_px);
+    if (!base) {
+        IOSurfaceUnlock(g_leftbar_surf, 0, NULL);
+        return;
+    }
+
+    uint8_t fg_r = g_sui.dark_mode ? 245 : 22;
+    uint8_t fg_g = g_sui.dark_mode ? 248 : 26;
+    uint8_t fg_b = g_sui.dark_mode ? 255 : 34;
+    uint8_t acc_r = 15, acc_g = 118, acc_b = 110;
+    sui_get_accent_rgb(&acc_r, &acc_g, &acc_b);
+
+    /* Active menu bar capsule pill: 24 pt tall (3 pt top/bottom inset), full capsule r=12 pt */
+    if (g_active_menu_idx >= 0 && g_active_menu_idx < g_mb_title_count) {
+        const sui_menubar_title_t *t = &g_mb_titles[g_active_menu_idx];
+        if (t->w > 0) {
+            fill_rounded_rect_pt(base, bpr, W_px, H_px, t->x, 3, t->w, H - 6, 12.0f, acc_r, acc_g,
+                                 acc_b, 225);
+        }
+    }
+
+    for (int i = 0; i < g_mb_title_count; i++) {
+        const sui_menubar_title_t *t = &g_mb_titles[i];
+        if (t->w <= 0)
+            continue;
+        int active = (i == g_active_menu_idx);
+        uint8_t tr = active ? 255 : fg_r;
+        uint8_t tg = active ? 255 : fg_g;
+        uint8_t tb = active ? 255 : fg_b;
+        if (i == 0) {
+            sui_draw_eden_emblem_pt(base, bpr, W_px, H_px, t->x + t->w / 2, H / 2, tr, tg, tb, 245);
+        } else {
+            int bold = (i == 1);
+            int tw = sui_measure_menubar_text_pt(t->title, bold);
+            int tx = t->x + (t->w - tw) / 2;
+            if (tx < t->x + 2)
+                tx = t->x + 2;
+            sui_draw_menubar_text_pt(base, bpr, W_px, H_px, tx, 0, H, t->title, bold, tr, tg, tb,
+                                     250);
+        }
+    }
+
+    eden_back_buffer_end(&g_back, surf_base, bpr * (size_t)H_px);
+    IOSurfaceUnlock(g_leftbar_surf, 0, NULL);
+    sui_sls_flush(g_leftbar_wid, W, H);
+}
+
 void sui_sync_menubar_titles_locked(void) {
+    int32_t pid_buf = g_mb_active_pid;
     char app_buf[64] = "Atlas";
     char menu_buf[256] = "File   Edit   View   Window   Help";
-    if (sui_query_wm_active_menu(app_buf, sizeof(app_buf), menu_buf, sizeof(menu_buf)) == 0) {
+    if (sui_query_wm_active_menu(&pid_buf, app_buf, sizeof(app_buf), menu_buf, sizeof(menu_buf)) ==
+        0) {
+        g_mb_active_pid = pid_buf;
         strncpy(g_mb_active_app, app_buf, sizeof(g_mb_active_app) - 1);
         g_mb_active_app[sizeof(g_mb_active_app) - 1] = '\0';
         strncpy(g_mb_active_menu, menu_buf, sizeof(g_mb_active_menu) - 1);
         g_mb_active_menu[sizeof(g_mb_active_menu) - 1] = '\0';
     }
 
-    const int pad_xs = (int)HM_SPACING_XS_PT;
-    const int gap_lg = (int)HM_SPACING_LG_PT;
-    const int min_hit = (int)HM_MIN_HIT_TARGET_PT;
+    /* macOS 26.0 measured horizontal padding: ~10 pt each side, adjacent hitboxes abut (gap = 0) */
+    const int pad_x = 10;
+    const int min_hit = 28;
+    int max_x = (g_sui.strip_x > 0) ? g_sui.strip_x : g_sui.disp_w;
 
     g_mb_title_count = 0;
-    /* Index 0: Eden Leaf menu mark (matches CARenderServerCore.c x=2..26 pt) */
-    snprintf(g_mb_titles[g_mb_title_count].title, sizeof(g_mb_titles[0].title), "EdenOS");
-    g_mb_titles[g_mb_title_count].x = 2;
-    g_mb_titles[g_mb_title_count].w = (24 >= min_hit) ? 24 : min_hit;
-    g_mb_title_count++;
+    memset(g_mb_titles, 0, sizeof(g_mb_titles));
 
-    /* Index 1: Active application menu (matches CARenderServerCore.c cur_x=28, +HM_SPACING_LG_PT gap) */
-    int cur_x = (int)HM_MENUBAR_HEIGHT_PT;
-    const char *app = g_mb_active_app[0] ? g_mb_active_app : "Atlas";
-    int app_w = sui_measure_menubar_text_pt(app, 1);
-    if (app_w <= 0)
-        app_w = (int)strlen(app) * 7;
-    int app_box_w = app_w + pad_xs * 2;
-    if (app_box_w < min_hit)
-        app_box_w = min_hit;
-    int app_x = cur_x - 2;
-    int eden_end = g_mb_titles[0].x + g_mb_titles[0].w;
-    if (app_x < eden_end)
-        app_x = eden_end;
-    snprintf(g_mb_titles[g_mb_title_count].title, sizeof(g_mb_titles[0].title), "%.31s", app);
-    g_mb_titles[g_mb_title_count].x = app_x;
-    g_mb_titles[g_mb_title_count].w = app_box_w;
-    g_mb_title_count++;
-    cur_x += app_w + gap_lg;
+    /* Index 0: Eden system menu mark (macOS 26.0: x=10, w=34 -> app title begins at x=44) */
+    snprintf(g_mb_titles[0].title, sizeof(g_mb_titles[0].title), "EdenOS");
+    g_mb_titles[0].x = 10;
+    g_mb_titles[0].w = 34;
+    g_mb_titles[0].node_idx = -1;
+    g_mb_titles[0].menu_uid = 0;
+    g_mb_title_count = 1;
 
-    /* Index 2..N: Measure actual CoreText prefix & token widths using the exact
-     * Inter-Medium menubar font so hit boxes align with CARenderServerCore.c
-     * across Atlas, Alacritty, and System Settings at both 1x and 2x Retina. */
-    const char *menu_str =
-        g_mb_active_menu[0] ? g_mb_active_menu : "File   Edit   View   Window   Help";
-    int menu_base_x = cur_x;
-    const char *p = menu_str;
-    while (*p && g_mb_title_count < SUI_MAX_MENUBAR_TITLES) {
-        while (*p == ' ')
-            p++;
-        if (!*p)
-            break;
-        const char *start = p;
-        while (*p) {
-            if (p[0] == ' ' && p[1] == ' ')
-                break;
-            p++;
-        }
-        size_t len = (size_t)(p - start);
-        while (len > 0 && start[len - 1] == ' ')
-            len--;
-        if (len > 0) {
-            if (len >= sizeof(g_mb_titles[0].title))
-                len = sizeof(g_mb_titles[0].title) - 1;
-            memcpy(g_mb_titles[g_mb_title_count].title, start, len);
-            g_mb_titles[g_mb_title_count].title[len] = '\0';
-
-            int prefix_w = 0;
-            size_t plen = (size_t)(start - menu_str);
-            if (plen > 0) {
-                char pbuf[256];
-                if (plen >= sizeof(pbuf))
-                    plen = sizeof(pbuf) - 1;
-                memcpy(pbuf, menu_str, plen);
-                pbuf[plen] = '\0';
-                prefix_w = sui_measure_menubar_text_pt(pbuf, 0);
-            }
-            int tw = sui_measure_menubar_text_pt(g_mb_titles[g_mb_title_count].title, 0);
+    int cur_x = 44;
+    const sui_app_menu_entry_t *entry =
+        sui_menu_store_find(&g_sui.app_menus, g_mb_active_pid, g_mb_active_app);
+    int32_t top_nodes[SUI_MAX_MENUBAR_TITLES];
+    int top_n = 0;
+    if (entry != NULL && entry->node_count > 0) {
+        top_n = sui_menu_collect_visible_children(entry, -1, false, top_nodes,
+                                                  SUI_MAX_MENUBAR_TITLES - 1);
+    }
+    if (entry != NULL && top_n > 0) {
+        for (int k = 0; k < top_n && g_mb_title_count < SUI_MAX_MENUBAR_TITLES; k++) {
+            const sui_app_menu_node_t *nd = &entry->nodes[top_nodes[k]];
+            int bold = (k == 0);
+            const char *title = nd->title[0] ? nd->title : (bold ? g_mb_active_app : "Menu");
+            if (bold && (!title || title[0] == '\0'))
+                title = "Atlas";
+            int tw = sui_measure_menubar_text_pt(title, bold);
             if (tw <= 0)
-                tw = (int)len * 7;
-
-            int tx = menu_base_x + prefix_w - pad_xs;
-            int tw_box = tw + pad_xs * 2;
-            if (tw_box < min_hit)
-                tw_box = min_hit;
-            int prev_end =
-                g_mb_titles[g_mb_title_count - 1].x + g_mb_titles[g_mb_title_count - 1].w;
-            if (tx < prev_end) {
-                int d = prev_end - tx;
-                tx = prev_end;
-                if (tw_box > d + pad_xs)
-                    tw_box -= d;
-                if (tw_box < min_hit)
-                    tw_box = min_hit;
-            }
-            if (g_sui.strip_x > 0 && tx + tw_box > g_sui.strip_x) {
-                tw_box = g_sui.strip_x - tx;
-                if (tw_box < 0)
-                    tw_box = 0;
-            }
-            g_mb_titles[g_mb_title_count].x = tx;
-            g_mb_titles[g_mb_title_count].w = tw_box;
+                tw = (int)strlen(title) * 7;
+            int box_w = tw + pad_x * 2;
+            if (box_w < min_hit)
+                box_w = min_hit;
+            if (cur_x >= max_x)
+                break;
+            if (cur_x + box_w > max_x)
+                box_w = max_x - cur_x;
+            sui_menubar_title_t *dst = &g_mb_titles[g_mb_title_count];
+            snprintf(dst->title, sizeof(dst->title), "%.63s", title);
+            dst->x = cur_x;
+            dst->w = box_w;
+            dst->node_idx = top_nodes[k];
+            dst->menu_uid = nd->uid;
+            cur_x += box_w;
+            g_mb_title_count++;
+        }
+    } else {
+        /* App has not published an NSMenu tree: show ONLY its name (zero fabricated menus). */
+        const char *app = g_mb_active_app[0] ? g_mb_active_app : "Atlas";
+        int app_w = sui_measure_menubar_text_pt(app, 1);
+        if (app_w <= 0)
+            app_w = (int)strlen(app) * 7;
+        int app_box_w = app_w + pad_x * 2;
+        if (app_box_w < min_hit)
+            app_box_w = min_hit;
+        if (cur_x + app_box_w > max_x)
+            app_box_w = max_x - cur_x;
+        if (app_box_w > 0) {
+            snprintf(g_mb_titles[g_mb_title_count].title, sizeof(g_mb_titles[0].title), "%.63s",
+                     app);
+            g_mb_titles[g_mb_title_count].x = cur_x;
+            g_mb_titles[g_mb_title_count].w = app_box_w;
+            g_mb_titles[g_mb_title_count].node_idx = -1;
+            g_mb_titles[g_mb_title_count].menu_uid = 0;
+            cur_x += app_box_w;
             g_mb_title_count++;
         }
     }
+
+    sui_render_leftbar_locked();
 }
 
 static int sui_hit_menubar_title_locked(int sx, int sy) {
@@ -1393,225 +1651,310 @@ static int sui_hit_menubar_title_locked(int sx, int sy) {
     return -1;
 }
 
-static void sui_populate_menu_rows_locked(int idx) {
-    g_menu_row_count = 0;
-    memset(g_menu_rows, 0, sizeof(g_menu_rows));
-    const char *title = (idx >= 0 && idx < g_mb_title_count) ? g_mb_titles[idx].title : "Menu";
-
-    if (idx == 0) {
-        static const sui_menu_row_t kEdenMenu[] = {
-            {"About This Eden", "", 0, 0, 1},
-            {"", "", 1, 0, 0},
-            {"System Settings...", "\xE2\x8C\x98,", 0, 0, 1},
-            {"Recent Items", "", 0, 1, 1},
-            {"", "", 1, 0, 0},
-            {"Sleep", "", 0, 0, 1},
-            {"Restart...", "", 0, 0, 1},
-            {"Shut Down...", "", 0, 0, 1},
-            {"", "", 1, 0, 0},
-            {"Lock Screen", "", 0, 0, 1},
-            {"Log Out", "", 0, 0, 1},
-        };
-        g_menu_row_count = (int)(sizeof(kEdenMenu) / sizeof(kEdenMenu[0]));
-        memcpy(g_menu_rows, kEdenMenu, sizeof(kEdenMenu));
-    } else if (idx == 1) {
-        snprintf(g_menu_rows[0].label, sizeof(g_menu_rows[0].label), "About %.24s", title);
-        g_menu_rows[0].enabled = 1;
-        g_menu_rows[1].is_sep = 1;
-        snprintf(g_menu_rows[2].label, sizeof(g_menu_rows[2].label), "Settings...");
-        snprintf(g_menu_rows[2].shortcut, sizeof(g_menu_rows[2].shortcut), "\xE2\x8C\x98,");
-        g_menu_rows[2].enabled = 1;
-        snprintf(g_menu_rows[3].label, sizeof(g_menu_rows[3].label), "Services");
-        g_menu_rows[3].has_submenu = 1;
-        g_menu_rows[3].enabled = 1;
-        g_menu_rows[4].is_sep = 1;
-        snprintf(g_menu_rows[5].label, sizeof(g_menu_rows[5].label), "Hide %.24s", title);
-        snprintf(g_menu_rows[5].shortcut, sizeof(g_menu_rows[5].shortcut), "\xE2\x8C\x98H");
-        g_menu_rows[5].enabled = 1;
-        snprintf(g_menu_rows[6].label, sizeof(g_menu_rows[6].label), "Quit %.24s", title);
-        snprintf(g_menu_rows[6].shortcut, sizeof(g_menu_rows[6].shortcut), "\xE2\x8C\x98Q");
-        g_menu_rows[6].enabled = 1;
-        g_menu_row_count = 7;
-    } else if (strcasecmp(title, "File") == 0) {
-        static const sui_menu_row_t kFile[] = {
-            {"New Window", "\xE2\x8C\x98N", 0, 0, 1},
-            {"New Tab", "\xE2\x8C\x98T", 0, 0, 1},
-            {"Open...", "\xE2\x8C\x98O", 0, 0, 1},
-            {"Open Recent", "", 0, 1, 1},
-            {"", "", 1, 0, 0},
-            {"Close Window", "\xE2\x8C\x98W", 0, 0, 1},
-        };
-        g_menu_row_count = (int)(sizeof(kFile) / sizeof(kFile[0]));
-        memcpy(g_menu_rows, kFile, sizeof(kFile));
-    } else if (strcasecmp(title, "Edit") == 0) {
-        static const sui_menu_row_t kEdit[] = {
-            {"Undo", "\xE2\x8C\x98Z", 0, 0, 1},
-            {"Redo", "\xE2\x87\xA7\xE2\x8C\x98Z", 0, 0, 0},
-            {"", "", 1, 0, 0},
-            {"Cut", "\xE2\x8C\x98X", 0, 0, 1},
-            {"Copy",
-             "\xE2\x8C\x98"
-             "C",
-             0, 0, 1},
-            {"Paste", "\xE2\x8C\x98V", 0, 0, 1},
-            {"Select All",
-             "\xE2\x8C\x98"
-             "A",
-             0, 0, 1},
-            {"", "", 1, 0, 0},
-            {"Find", "", 0, 1, 1},
-        };
-        g_menu_row_count = (int)(sizeof(kEdit) / sizeof(kEdit[0]));
-        memcpy(g_menu_rows, kEdit, sizeof(kEdit));
-    } else if (strcasecmp(title, "View") == 0) {
-        static const sui_menu_row_t kView[] = {
-            {"as Icons",
-             "\xE2\x8C\x98"
-             "1",
-             0, 0, 1},
-            {"as List",
-             "\xE2\x8C\x98"
-             "2",
-             0, 0, 1},
-            {"Sort By", "", 0, 1, 1},
-            {"", "", 1, 0, 0},
-            {"Show Path Bar", "", 0, 0, 1},
-            {"Enter Full Screen", "", 0, 0, 1},
-        };
-        g_menu_row_count = (int)(sizeof(kView) / sizeof(kView[0]));
-        memcpy(g_menu_rows, kView, sizeof(kView));
-    } else if (strcasecmp(title, "Window") == 0) {
-        static const sui_menu_row_t kWin[] = {
-            {"Minimize", "\xE2\x8C\x98M", 0, 0, 1}, {"Zoom", "", 0, 0, 1},
-            {"Move & Resize", "", 0, 1, 1},         {"", "", 1, 0, 0},
-            {"Bring All to Front", "", 0, 0, 1},
-        };
-        g_menu_row_count = (int)(sizeof(kWin) / sizeof(kWin[0]));
-        memcpy(g_menu_rows, kWin, sizeof(kWin));
-    } else {
-        static const sui_menu_row_t kHelp[] = {
-            {"EdenOS Help", "", 0, 0, 1},
-            {"Keyboard Shortcuts", "", 0, 0, 1},
-            {"", "", 1, 0, 0},
-            {"Release Notes", "", 0, 0, 1},
-        };
-        g_menu_row_count = (int)(sizeof(kHelp) / sizeof(kHelp[0]));
-        memcpy(g_menu_rows, kHelp, sizeof(kHelp));
-    }
-
-    int h = SUI_MENU_PAD_Y * 2;
-    for (int i = 0; i < g_menu_row_count; i++)
-        h += g_menu_rows[i].is_sep ? 9 : SUI_MENU_ROW_H;
-    if (h > SUI_MENU_H)
-        h = SUI_MENU_H;
-    g_menu_w = SUI_MENU_W;
-    g_menu_h = h;
+static int sui_level_reserve_rows(sui_menu_level_t *lv, int count) {
+    if (count <= lv->row_cap)
+        return 0;
+    int cap = lv->row_cap ? lv->row_cap : 32;
+    while (cap < count)
+        cap *= 2;
+    sui_menu_row_t *nr = (sui_menu_row_t *)realloc(lv->rows, (size_t)cap * sizeof(sui_menu_row_t));
+    if (!nr)
+        return -1;
+    lv->rows = nr;
+    lv->row_cap = cap;
+    return 0;
 }
 
-static void sui_populate_submenu_rows_locked(const char *parent_label) {
-    g_submenu_row_count = 0;
-    memset(g_submenu_rows, 0, sizeof(g_submenu_rows));
-    if (parent_label && strcasecmp(parent_label, "Recent Items") == 0) {
-        snprintf(g_submenu_rows[0].label, sizeof(g_submenu_rows[0].label), "Alacritty.app");
-        snprintf(g_submenu_rows[1].label, sizeof(g_submenu_rows[1].label), "TextEdit.app");
-        snprintf(g_submenu_rows[2].label, sizeof(g_submenu_rows[2].label), "SystemSettings.app");
-        g_submenu_rows[0].enabled = g_submenu_rows[1].enabled = g_submenu_rows[2].enabled = 1;
-        g_submenu_row_count = 3;
-    } else if (parent_label && strcasecmp(parent_label, "Find") == 0) {
-        snprintf(g_submenu_rows[0].label, sizeof(g_submenu_rows[0].label), "Find...");
-        snprintf(g_submenu_rows[0].shortcut, sizeof(g_submenu_rows[0].shortcut),
-                 "\xE2\x8C\x98"
-                 "F");
-        snprintf(g_submenu_rows[1].label, sizeof(g_submenu_rows[1].label), "Find Next");
-        snprintf(g_submenu_rows[1].shortcut, sizeof(g_submenu_rows[1].shortcut), "\xE2\x8C\x98G");
-        snprintf(g_submenu_rows[2].label, sizeof(g_submenu_rows[2].label), "Find Previous");
-        g_submenu_rows[0].enabled = g_submenu_rows[1].enabled = g_submenu_rows[2].enabled = 1;
-        g_submenu_row_count = 3;
-    } else if (parent_label && strcasecmp(parent_label, "Sort By") == 0) {
-        snprintf(g_submenu_rows[0].label, sizeof(g_submenu_rows[0].label), "Name");
-        snprintf(g_submenu_rows[1].label, sizeof(g_submenu_rows[1].label), "Date Modified");
-        snprintf(g_submenu_rows[2].label, sizeof(g_submenu_rows[2].label), "Size");
-        g_submenu_rows[0].enabled = g_submenu_rows[1].enabled = g_submenu_rows[2].enabled = 1;
-        g_submenu_row_count = 3;
-    } else {
-        snprintf(g_submenu_rows[0].label, sizeof(g_submenu_rows[0].label), "Default Item 1");
-        snprintf(g_submenu_rows[1].label, sizeof(g_submenu_rows[1].label), "Default Item 2");
-        snprintf(g_submenu_rows[2].label, sizeof(g_submenu_rows[2].label), "Clear Menu");
-        g_submenu_rows[0].enabled = g_submenu_rows[1].enabled = g_submenu_rows[2].enabled = 1;
-        g_submenu_row_count = 3;
+static int sui_ensure_level_window_locked(int lvl) {
+    if (lvl < 0 || lvl >= SUI_MAX_MENU_DEPTH || g_sui.cid == 0)
+        return -1;
+    if (g_levels[lvl].wid != 0)
+        return 0;
+    CGRect r = CGRectMake(0, 0, SUI_MENU_W * g_sui.scale_i, SUI_MENU_H * g_sui.scale_i);
+    CGSRegionRef rgn = NULL;
+    if (SLSNewRegionWithRect(&r, &rgn) != kSLSErrorSuccess || !rgn)
+        return -1;
+    CGSWindowID wid = 0;
+    if (SLSNewWindow(g_sui.cid, 2, (float)(4 * g_sui.scale_i),
+                     (float)((SUI_STRIP_H + 1) * g_sui.scale_i), rgn, &wid) == kSLSErrorSuccess &&
+        wid != 0) {
+        g_levels[lvl].wid = wid;
+        sui_sls_set_attrs(wid, CA_WIN_ATTR_LEVEL | CA_WIN_ATTR_OPAQUE, 27 + lvl, 0);
+        SLSOrderWindow(g_sui.cid, wid, kCGSOrderOut, 0);
+        sui_apply_window_materials_locked();
     }
-    int h = SUI_MENU_PAD_Y * 2 + g_submenu_row_count * SUI_MENU_ROW_H;
-    if (h > SUI_SUBMENU_H)
-        h = SUI_SUBMENU_H;
-    g_submenu_w = SUI_SUBMENU_W;
-    g_submenu_h = h;
+    SLSReleaseRegion(rgn);
+    return (g_levels[lvl].wid != 0) ? 0 : -1;
 }
 
-static int sui_menu_row_y_locked(int row_idx) {
+static void sui_compute_level_geometry_locked(int lvl, int anchor_x, int anchor_y,
+                                              int flip_left_x) {
+    sui_menu_level_t *lv = &g_levels[lvl];
+    int max_w = 160;
+    int content_h = SUI_MENU_PAD_Y * 2;
+    for (int i = 0; i < lv->row_count; i++) {
+        const sui_menu_row_t *r = &lv->rows[i];
+        if (r->is_sep) {
+            content_h += SUI_MENU_SEP_H;
+            continue;
+        }
+        content_h += SUI_MENU_ROW_H;
+        int tw = sui_measure_text_pt(r->label, 13.0f, 0);
+        int right_w = 16;
+        if (r->has_submenu) {
+            right_w = 28;
+        } else if (r->shortcut[0]) {
+            right_w = sui_measure_shortcut_pt(r->shortcut, 12.0f) + 28;
+        }
+        int row_w = SUI_MENU_TITLE_X + r->indentation * 12 + tw + right_w + 14;
+        if (row_w > max_w)
+            max_w = row_w;
+    }
+    int limit_w = g_sui.disp_w - 32;
+    if (limit_w < 180)
+        limit_w = 180;
+    if (max_w > limit_w)
+        max_w = limit_w;
+    if (content_h < SUI_MENU_PAD_Y * 2 + SUI_MENU_ROW_H)
+        content_h = SUI_MENU_PAD_Y * 2 + SUI_MENU_ROW_H;
+
+    int max_h = g_sui.disp_h - (SUI_STRIP_H + 1) - 8;
+    if (max_h < 120)
+        max_h = 120;
+
+    lv->w = max_w;
+    lv->content_h = content_h;
+    if (content_h > max_h) {
+        lv->scrollable = 1;
+        lv->h = max_h;
+        lv->y = SUI_STRIP_H + 1;
+        int max_scroll = lv->content_h - (lv->h - 2 * SUI_MENU_SCROLL_BTN_H);
+        if (max_scroll < 0)
+            max_scroll = 0;
+        if (lv->scroll_y < 0)
+            lv->scroll_y = 0;
+        if (lv->scroll_y > max_scroll)
+            lv->scroll_y = max_scroll;
+    } else {
+        lv->scrollable = 0;
+        lv->h = content_h;
+        lv->scroll_y = 0;
+        int y = anchor_y;
+        if (y + lv->h > g_sui.disp_h - 8)
+            y = g_sui.disp_h - lv->h - 8;
+        if (y < SUI_STRIP_H + 1)
+            y = SUI_STRIP_H + 1;
+        lv->y = y;
+    }
+
+    int x = anchor_x;
+    if (x + lv->w > g_sui.disp_w - 4) {
+        if (flip_left_x >= 0)
+            x = flip_left_x - lv->w;
+        else
+            x = g_sui.disp_w - lv->w - 4;
+    }
+    if (x < 4)
+        x = 4;
+    lv->x = x;
+}
+
+static int sui_populate_level_from_entry_locked(sui_menu_level_t *lv,
+                                                const sui_app_menu_entry_t *entry,
+                                                int32_t parent_node_idx) {
+    lv->row_count = 0;
+    lv->parent_node_idx = parent_node_idx;
+    lv->menu_uid = (parent_node_idx >= 0 && (uint32_t)parent_node_idx < entry->node_count)
+                       ? entry->nodes[parent_node_idx].uid
+                       : 0;
+
+    int32_t child_buf[SUI_MAX_MENU_ROWS];
+    int n = sui_menu_collect_visible_children(entry, parent_node_idx, false, child_buf,
+                                              SUI_MAX_MENU_ROWS);
+    if (n <= 0)
+        return 0;
+    if (sui_level_reserve_rows(lv, n) != 0)
+        return -1;
+
+    for (int i = 0; i < n; i++) {
+        const sui_app_menu_node_t *nd = &entry->nodes[child_buf[i]];
+        sui_menu_row_t *r = &lv->rows[i];
+        memset(r, 0, sizeof(*r));
+        snprintf(r->label, sizeof(r->label), "%s", nd->title);
+        r->is_sep = (nd->flags & SUI_MENU_NODE_SEPARATOR) ? 1 : 0;
+        r->has_submenu = (nd->flags & SUI_MENU_NODE_HAS_SUBMENU) ? 1 : 0;
+        r->enabled = (nd->flags & SUI_MENU_NODE_ENABLED) ? 1 : 0;
+        r->state = nd->state;
+        r->indentation = (int)nd->indentation;
+        r->uid = nd->uid;
+        r->node_idx = child_buf[i];
+        if (!r->is_sep && !r->has_submenu && nd->key_equiv[0]) {
+            sui_menu_format_shortcut(nd->key_equiv, nd->key_mod_mask, r->shortcut,
+                                     sizeof(r->shortcut));
+        }
+    }
+    lv->row_count = n;
+    return n;
+}
+
+static int sui_populate_eden_system_menu_locked(sui_menu_level_t *lv, int idx) {
+    lv->row_count = 0;
+    lv->parent_node_idx = -1;
+    lv->menu_uid = 0;
+    if (idx != 0)
+        return 0;
+
+    typedef struct {
+        const char *label;
+        const char *shortcut;
+        int is_sep;
+        int has_submenu;
+        int enabled;
+    } syn_row_t;
+
+    static const syn_row_t kEdenMenu[] = {
+        {"About This Eden", "", 0, 0, 1},
+        {"", "", 1, 0, 0},
+        {"System Settings...", "\xE2\x8C\x98,", 0, 0, 1},
+        {"Recent Items", "", 0, 1, 1},
+        {"", "", 1, 0, 0},
+        {"Sleep", "", 0, 0, 1},
+        {"Restart...", "", 0, 0, 1},
+        {"Shut Down...", "", 0, 0, 1},
+        {"", "", 1, 0, 0},
+        {"Lock Screen", "", 0, 0, 1},
+        {"Log Out", "", 0, 0, 1},
+    };
+    int count = (int)(sizeof(kEdenMenu) / sizeof(kEdenMenu[0]));
+    if (sui_level_reserve_rows(lv, count) != 0)
+        return 0;
+    for (int i = 0; i < count; i++) {
+        sui_menu_row_t *r = &lv->rows[i];
+        memset(r, 0, sizeof(*r));
+        snprintf(r->label, sizeof(r->label), "%s", kEdenMenu[i].label);
+        snprintf(r->shortcut, sizeof(r->shortcut), "%s", kEdenMenu[i].shortcut);
+        r->is_sep = kEdenMenu[i].is_sep;
+        r->has_submenu = kEdenMenu[i].has_submenu;
+        r->enabled = kEdenMenu[i].enabled;
+        r->node_idx = -1;
+    }
+    lv->row_count = count;
+    return count;
+}
+
+static int sui_populate_eden_sub_rows_locked(sui_menu_level_t *lv, const char *parent_label) {
+    lv->row_count = 0;
+    lv->parent_node_idx = -1;
+    lv->menu_uid = 0;
+    if (!parent_label || strcasecmp(parent_label, "Recent Items") != 0)
+        return 0;
+    if (sui_level_reserve_rows(lv, 3) != 0)
+        return 0;
+    memset(lv->rows, 0, 3 * sizeof(sui_menu_row_t));
+    snprintf(lv->rows[0].label, sizeof(lv->rows[0].label), "Alacritty.app");
+    snprintf(lv->rows[1].label, sizeof(lv->rows[1].label), "TextEdit.app");
+    snprintf(lv->rows[2].label, sizeof(lv->rows[2].label), "SystemSettings.app");
+    for (int i = 0; i < 3; i++) {
+        lv->rows[i].enabled = 1;
+        lv->rows[i].node_idx = -1;
+    }
+    lv->row_count = 3;
+    return 3;
+}
+
+static int sui_level_row_y_locked(const sui_menu_level_t *lv, int row_idx) {
     int y = SUI_MENU_PAD_Y;
-    for (int i = 0; i < row_idx && i < g_menu_row_count; i++)
-        y += g_menu_rows[i].is_sep ? 9 : SUI_MENU_ROW_H;
+    for (int i = 0; i < row_idx && i < lv->row_count; i++)
+        y += lv->rows[i].is_sep ? SUI_MENU_SEP_H : SUI_MENU_ROW_H;
+    if (lv->scrollable)
+        y = y + SUI_MENU_SCROLL_BTN_H - lv->scroll_y;
     return y;
 }
 
-static int sui_hit_menu_row_locked(int sx, int sy) {
-    if (g_active_menu_idx < 0)
+static int sui_hit_level_row_locked(int lvl, int sx, int sy) {
+    if (lvl < 0 || lvl >= g_open_depth || !g_levels[lvl].open)
         return -1;
-    if (sx < g_menu_x || sx >= g_menu_x + g_menu_w || sy < g_menu_y || sy >= g_menu_y + g_menu_h)
+    const sui_menu_level_t *lv = &g_levels[lvl];
+    if (sx < lv->x || sx >= lv->x + lv->w || sy < lv->y || sy >= lv->y + lv->h)
         return -1;
-    int ly = sy - g_menu_y;
+    int ly = sy - lv->y;
+    int top_clip = lv->scrollable ? SUI_MENU_SCROLL_BTN_H : 0;
+    int bot_clip = lv->scrollable ? (lv->h - SUI_MENU_SCROLL_BTN_H) : lv->h;
+    if (ly < top_clip || ly >= bot_clip)
+        return -1;
+    int cy = ly - top_clip + lv->scroll_y;
     int y = SUI_MENU_PAD_Y;
-    for (int i = 0; i < g_menu_row_count; i++) {
-        int rh = g_menu_rows[i].is_sep ? 9 : SUI_MENU_ROW_H;
-        if (ly >= y && ly < y + rh)
-            return g_menu_rows[i].is_sep ? -1 : i;
+    for (int i = 0; i < lv->row_count; i++) {
+        int rh = lv->rows[i].is_sep ? SUI_MENU_SEP_H : SUI_MENU_ROW_H;
+        if (cy >= y && cy < y + rh)
+            return lv->rows[i].is_sep ? -1 : i;
         y += rh;
     }
     return -1;
 }
 
-static int sui_hit_submenu_row_locked(int sx, int sy) {
-    if (g_active_submenu_row < 0)
-        return -1;
-    if (sx < g_submenu_x || sx >= g_submenu_x + g_submenu_w || sy < g_submenu_y ||
-        sy >= g_submenu_y + g_submenu_h)
-        return -1;
-    int ly = sy - g_submenu_y - SUI_MENU_PAD_Y;
-    if (ly < 0)
-        return -1;
-    int r = ly / SUI_MENU_ROW_H;
-    return (r >= 0 && r < g_submenu_row_count) ? r : -1;
+static int sui_point_in_level_locked(int lvl, int sx, int sy) {
+    if (lvl < 0 || lvl >= g_open_depth || !g_levels[lvl].open)
+        return 0;
+    const sui_menu_level_t *lv = &g_levels[lvl];
+    return (sx >= lv->x && sx < lv->x + lv->w && sy >= lv->y && sy < lv->y + lv->h);
 }
 
-static void sui_render_menu_rows_surface(IOSurfaceRef surf, CGSWindowID wid, int W, int H,
-                                         const sui_menu_row_t *rows, int row_count, int hover_row,
-                                         int active_sub_row) {
-    if (!surf || wid == 0 || W <= 0 || H <= 0)
+static void sui_ensure_row_visible_locked(sui_menu_level_t *lv, int row_idx) {
+    if (!lv->scrollable || row_idx < 0 || row_idx >= lv->row_count)
         return;
-    if (IOSurfaceLock(surf, 0, NULL) != KERN_SUCCESS)
+    int ry = SUI_MENU_PAD_Y;
+    for (int i = 0; i < row_idx; i++)
+        ry += lv->rows[i].is_sep ? SUI_MENU_SEP_H : SUI_MENU_ROW_H;
+    int rh = lv->rows[row_idx].is_sep ? SUI_MENU_SEP_H : SUI_MENU_ROW_H;
+    int view_h = lv->h - 2 * SUI_MENU_SCROLL_BTN_H;
+    if (ry < lv->scroll_y)
+        lv->scroll_y = ry;
+    else if (ry + rh > lv->scroll_y + view_h)
+        lv->scroll_y = ry + rh - view_h;
+    int max_scroll = lv->content_h - view_h;
+    if (max_scroll < 0)
+        max_scroll = 0;
+    if (lv->scroll_y < 0)
+        lv->scroll_y = 0;
+    if (lv->scroll_y > max_scroll)
+        lv->scroll_y = max_scroll;
+}
+
+static void sui_render_level_locked(int lvl) {
+    if (lvl < 0 || lvl >= SUI_MAX_MENU_DEPTH || !g_levels[lvl].open)
         return;
-    uint8_t *base = (uint8_t *)IOSurfaceGetBaseAddress(surf);
-    size_t bpr = IOSurfaceGetBytesPerRow(surf);
-    int W_px = (int)IOSurfaceGetWidth(surf);
-    int H_px = (int)IOSurfaceGetHeight(surf);
-    if (!base || bpr == 0 || W_px <= 0 || H_px <= 0) {
-        IOSurfaceUnlock(surf, 0, NULL);
+    sui_menu_level_t *lv = &g_levels[lvl];
+    if (lv->wid == 0 || lv->w <= 0 || lv->h <= 0)
+        return;
+    if (sui_ensure_menu_surface_locked(lv->wid, &lv->surf, &lv->surf_w, &lv->surf_h, lv->x, lv->y,
+                                       lv->w, lv->h) != 0)
+        return;
+    if (IOSurfaceLock(lv->surf, 0, NULL) != KERN_SUCCESS)
+        return;
+    uint8_t *surf_base = (uint8_t *)IOSurfaceGetBaseAddress(lv->surf);
+    size_t bpr = IOSurfaceGetBytesPerRow(lv->surf);
+    int W_px = (int)IOSurfaceGetWidth(lv->surf);
+    int H_px = (int)IOSurfaceGetHeight(lv->surf);
+    if (!surf_base || bpr == 0 || W_px <= 0 || H_px <= 0) {
+        IOSurfaceUnlock(lv->surf, 0, NULL);
         return;
     }
 
-    /* Transparent surface over SkyLight SLBackdropMaterialMenu frosted glass */
-    base = eden_back_buffer_begin(&g_back, bpr * (size_t)H_px);
+    uint8_t *base = eden_back_buffer_begin(&g_back, bpr * (size_t)H_px);
     if (!base) {
-        IOSurfaceUnlock(surf, 0, NULL);
+        IOSurfaceUnlock(lv->surf, 0, NULL);
         return;
     }
 
+    int W = lv->w;
+    int H = lv->h;
     uint8_t fg_r = g_sui.dark_mode ? 255 : 18;
     uint8_t fg_g = g_sui.dark_mode ? 255 : 22;
     uint8_t fg_b = g_sui.dark_mode ? 255 : 30;
-    uint8_t dim_r = g_sui.dark_mode ? 172 : 92;
-    uint8_t dim_g = g_sui.dark_mode ? 178 : 98;
-    uint8_t dim_b = g_sui.dark_mode ? 190 : 110;
+    uint8_t dim_r = g_sui.dark_mode ? 156 : 112;
+    uint8_t dim_g = g_sui.dark_mode ? 162 : 118;
+    uint8_t dim_b = g_sui.dark_mode ? 174 : 128;
     uint8_t key_r = g_sui.dark_mode ? 186 : 82;
     uint8_t key_g = g_sui.dark_mode ? 192 : 90;
     uint8_t key_b = g_sui.dark_mode ? 206 : 104;
@@ -1622,173 +1965,159 @@ static void sui_render_menu_rows_surface(IOSurfaceRef surf, CGSWindowID wid, int
     uint8_t acc_r = 15, acc_g = 118, acc_b = 110;
     sui_get_accent_rgb(&acc_r, &acc_g, &acc_b);
 
-    int y = SUI_MENU_PAD_Y;
-    for (int i = 0; i < row_count; i++) {
-        if (rows[i].is_sep) {
-            fill_rect_pt(base, bpr, W_px, H_px, 12, y + 4, W - 24, 1, sep_r, sep_g, sep_b, sep_a);
-            y += 9;
+    int top_clip = lv->scrollable ? SUI_MENU_SCROLL_BTN_H : 0;
+    int bot_clip = lv->scrollable ? (H - SUI_MENU_SCROLL_BTN_H) : H;
+
+    int y = SUI_MENU_PAD_Y + top_clip - lv->scroll_y;
+    for (int i = 0; i < lv->row_count; i++) {
+        const sui_menu_row_t *r = &lv->rows[i];
+        int rh = r->is_sep ? SUI_MENU_SEP_H : SUI_MENU_ROW_H;
+        if (y + rh <= top_clip) {
+            y += rh;
             continue;
         }
-        int en = rows[i].enabled;
-        int hov = en && (i == hover_row || i == active_sub_row);
+        if (y >= bot_clip)
+            break;
+
+        if (r->is_sep) {
+            /* Exact macOS 26.0 separator: 11 pt tall, 1 pt centered hairline at y+5 */
+            fill_rect_pt(base, bpr, W_px, H_px, 12, y + 5, W - 24, 1, sep_r, sep_g, sep_b, sep_a);
+            y += rh;
+            continue;
+        }
+
+        int en = r->enabled;
+        int hov = en && (i == lv->hover_row || i == lv->open_child_row);
         if (hov) {
-            fill_rounded_rect_pt(base, bpr, W_px, H_px, 5, y + 1, W - 10, SUI_MENU_ROW_H - 2, 5.0f,
-                                 acc_r, acc_g, acc_b, 245);
+            /* Exact macOS 26.0 highlight: 24 pt tall, 5 pt L/R inset, r=6 pt */
+            fill_rounded_rect_pt(base, bpr, W_px, H_px, SUI_MENU_HIGHLIGHT_INSET, y,
+                                 W - SUI_MENU_HIGHLIGHT_INSET * 2, SUI_MENU_ROW_H, 6.0f, acc_r,
+                                 acc_g, acc_b, 245);
         }
         uint8_t tr = hov ? 255 : (en ? fg_r : dim_r);
         uint8_t tg = hov ? 255 : (en ? fg_g : dim_g);
         uint8_t tb = hov ? 255 : (en ? fg_b : dim_b);
-        uint8_t ta = en ? 255 : 195;
-        sui_draw_text_pt(base, bpr, W_px, H_px, 14, y, SUI_MENU_ROW_H, rows[i].label, 13.0f, 0, tr,
+        uint8_t ta = en ? 255 : 175;
+
+        if (r->state == 1) {
+            sui_draw_checkmark_pt(base, bpr, W_px, H_px, SUI_MENU_CHECK_X, y, SUI_MENU_ROW_H, tr,
+                                  tg, tb, ta);
+        } else if (r->state < 0) {
+            sui_draw_mixed_dash_pt(base, bpr, W_px, H_px, SUI_MENU_CHECK_X, y, SUI_MENU_ROW_H, tr,
+                                   tg, tb, ta);
+        }
+
+        int title_x = SUI_MENU_TITLE_X + r->indentation * 12;
+        sui_draw_text_pt(base, bpr, W_px, H_px, title_x, y, SUI_MENU_ROW_H, r->label, 13.0f, 0, tr,
                          tg, tb, ta);
-        if (rows[i].has_submenu) {
-            if (!sui_draw_symbol_pt(base, bpr, W_px, H_px, W - 16, y + SUI_MENU_ROW_H / 2,
-                                    "chevron.right", 12.5, tr, tg, tb, ta)) {
-                sui_draw_text_pt(base, bpr, W_px, H_px, W - 18, y, SUI_MENU_ROW_H, ">", 12.0f, 1,
-                                 tr, tg, tb, ta);
+
+        if (r->has_submenu) {
+            /* Chevron right edge at W - 18 pt */
+            int chev_cx = W - SUI_MENU_CHEVRON_R - 3;
+            if (!sui_draw_symbol_pt(base, bpr, W_px, H_px, chev_cx, y + SUI_MENU_ROW_H / 2,
+                                    "chevron.right", 12.0, tr, tg, tb, ta)) {
+                sui_draw_text_pt(base, bpr, W_px, H_px, W - SUI_MENU_CHEVRON_R - 6, y,
+                                 SUI_MENU_ROW_H, ">", 12.0f, 1, tr, tg, tb, ta);
             }
-        } else if (rows[i].shortcut[0]) {
-            int kw = sui_measure_shortcut_pt(rows[i].shortcut, 12.0f);
+        } else if (r->shortcut[0]) {
+            int kw = sui_measure_shortcut_pt(r->shortcut, 12.0f);
             uint8_t kr = hov ? 255 : (en ? key_r : dim_r);
             uint8_t kg = hov ? 255 : (en ? key_g : dim_g);
             uint8_t kb = hov ? 255 : (en ? key_b : dim_b);
-            sui_draw_shortcut_pt(base, bpr, W_px, H_px, W - 14 - kw, y, SUI_MENU_ROW_H,
-                                 rows[i].shortcut, 12.0f, kr, kg, kb, hov ? 235 : ta);
+            sui_draw_shortcut_pt(base, bpr, W_px, H_px, W - 14 - kw, y, SUI_MENU_ROW_H, r->shortcut,
+                                 12.0f, kr, kg, kb, hov ? 235 : ta);
         }
-        y += SUI_MENU_ROW_H;
+        y += rh;
     }
 
-    eden_back_buffer_end(&g_back, IOSurfaceGetBaseAddress(surf), bpr * (size_t)H_px);
-    IOSurfaceUnlock(surf, 0, NULL);
-    sui_sls_flush(wid, W, H);
+    if (lv->scrollable) {
+        int max_scroll = lv->content_h - (H - 2 * SUI_MENU_SCROLL_BTN_H);
+        if (lv->scroll_y > 0) {
+            sui_draw_scroll_chevron_pt(base, bpr, W_px, H_px, W / 2, 0, SUI_MENU_SCROLL_BTN_H, 1,
+                                       fg_r, fg_g, fg_b, 210);
+        }
+        if (lv->scroll_y < max_scroll) {
+            sui_draw_scroll_chevron_pt(base, bpr, W_px, H_px, W / 2, H - SUI_MENU_SCROLL_BTN_H,
+                                       SUI_MENU_SCROLL_BTN_H, 0, fg_r, fg_g, fg_b, 210);
+        }
+    }
+
+    eden_back_buffer_end(&g_back, surf_base, bpr * (size_t)H_px);
+    IOSurfaceUnlock(lv->surf, 0, NULL);
+    sui_sls_flush(lv->wid, W, H);
     sui_write_ready_locked();
 }
 
 void sui_render_menu_locked(void) {
-    if (g_menu_wid == 0 || g_active_menu_idx < 0)
-        return;
-    if (sui_ensure_menu_surface_locked(g_menu_wid, &g_menu_surf, &g_menu_surf_h, g_menu_x, g_menu_y,
-                                       g_menu_w, g_menu_h) != 0)
-        return;
-    sui_render_menu_rows_surface(g_menu_surf, g_menu_wid, g_menu_w, g_menu_h, g_menu_rows,
-                                 g_menu_row_count, g_menu_hover_row, g_active_submenu_row);
+    if (g_open_depth > 0)
+        sui_render_level_locked(0);
 }
 
 void sui_render_submenu_locked(void) {
-    if (g_submenu_wid == 0 || g_active_submenu_row < 0)
-        return;
-    if (sui_ensure_menu_surface_locked(g_submenu_wid, &g_submenu_surf, &g_submenu_surf_h,
-                                       g_submenu_x, g_submenu_y, g_submenu_w, g_submenu_h) != 0)
-        return;
-    sui_render_menu_rows_surface(g_submenu_surf, g_submenu_wid, g_submenu_w, g_submenu_h,
-                                 g_submenu_rows, g_submenu_row_count, g_submenu_hover_row, -1);
+    for (int i = 1; i < g_open_depth; i++)
+        sui_render_level_locked(i);
 }
 
-static void sui_close_submenu_locked(void) {
-    if (g_active_submenu_row < 0)
+static void sui_close_levels_from_locked(int from_lvl) {
+    if (from_lvl < 0)
+        from_lvl = 0;
+    if (from_lvl >= g_open_depth)
         return;
-    g_active_submenu_row = -1;
-    g_submenu_hover_row = -1;
-    if (g_submenu_wid != 0)
-        SLSOrderWindow(g_sui.cid, g_submenu_wid, kCGSOrderOut, 0);
+    g_sub_timer_gen++;
+    if (g_diag_level >= from_lvl - 1)
+        g_diag_active = 0;
+    for (int i = g_open_depth - 1; i >= from_lvl; i--) {
+        if (g_levels[i].open && g_levels[i].wid != 0)
+            SLSOrderWindow(g_sui.cid, g_levels[i].wid, kCGSOrderOut, 0);
+        g_levels[i].open = 0;
+        g_levels[i].hover_row = -1;
+        g_levels[i].open_child_row = -1;
+        g_levels[i].scroll_y = 0;
+        g_levels[i].scrollable = 0;
+    }
+    g_open_depth = from_lvl;
+    if (from_lvl > 0) {
+        g_levels[from_lvl - 1].open_child_row = -1;
+        sui_render_level_locked(from_lvl - 1);
+    }
 }
 
 static void sui_close_menu_internal_locked(int count_dismiss, int release_grab,
                                            int reset_grab_state) {
-    int was_open = (g_active_menu_idx >= 0 || g_active_submenu_row >= 0);
-    sui_close_submenu_locked();
+    int was_open = (g_active_menu_idx >= 0 || g_open_depth > 0);
+    sui_close_levels_from_locked(1);
+    if (g_open_depth > 0 && g_levels[0].wid != 0) {
+        if (release_grab && g_sui.cid != 0)
+            (void)SLSReleaseInputGrab(g_sui.cid, g_levels[0].wid);
+        SLSOrderWindow(g_sui.cid, g_levels[0].wid, kCGSOrderOut, 0);
+    }
+    g_levels[0].open = 0;
+    g_levels[0].hover_row = -1;
+    g_levels[0].open_child_row = -1;
+    g_levels[0].scroll_y = 0;
+    g_open_depth = 0;
     g_active_menu_idx = -1;
-    g_menu_hover_row = -1;
     g_menu_pressed_idx = -1;
     g_menu_opened_on_down = 0;
+    g_sub_timer_gen++;
+    g_diag_active = 0;
     if (reset_grab_state)
         SUIMenuGrabStateOnExplicitClose(&g_menu_grab);
-    if (was_open && g_menu_wid != 0) {
-        if (release_grab && g_sui.cid != 0)
-            (void)SLSReleaseInputGrab(g_sui.cid, g_menu_wid);
-        SLSOrderWindow(g_sui.cid, g_menu_wid, kCGSOrderOut, 0);
-    }
     if (was_open && count_dismiss)
         g_sui.dismiss_count++;
-    if (was_open)
+    if (was_open) {
+        sui_render_leftbar_locked();
         sui_write_ready_locked();
+    }
 }
 
 void sui_close_menu_locked(int count_dismiss) {
     sui_close_menu_internal_locked(count_dismiss, 1, 1);
 }
 
-static int sui_hid_emit_key_event(uint32_t usage_page, uint32_t usage, int down, void *ctx) {
-    IOHIDEventSystemClientRef client = (IOHIDEventSystemClientRef)ctx;
-    if (!client)
-        return 0;
-    uint64_t ts = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
-    IOHIDEventRef ev = IOHIDEventCreateKeyboardEvent(kCFAllocatorDefault, ts, usage_page, usage,
-                                                     down ? true : false, 0);
-    if (!ev)
-        return 0;
-    IOHIDEventSystemClientDispatchEvent(client, ev);
-    CFRelease(ev);
-    usleep(8000);
-    return 1;
-}
-
-static pid_t sui_query_wm_active_pid(void) {
-    if (g_sui.carender == MACH_PORT_NULL)
-        return 0;
-    mach_port_t reply = MACH_PORT_NULL;
-    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS)
-        return 0;
-    union {
-        ca_msg_wm_query_req_t req;
-        ca_msg_wm_query_rep_t rep;
-        uint8_t pad[sizeof(ca_msg_wm_query_rep_t) + 64];
-    } u;
-    memset(&u, 0, sizeof(u));
-    u.req.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
-    u.req.header.msgh_size = sizeof(u.req);
-    u.req.header.msgh_remote_port = g_sui.carender;
-    u.req.header.msgh_local_port = reply;
-    u.req.header.msgh_id = CA_MSG_WM_QUERY;
-    u.req.wid = 0;
-    pid_t pid = 0;
-    if (mach_msg(&u.req.header, MACH_SEND_MSG | MACH_RCV_MSG | MACH_SEND_TIMEOUT | MACH_RCV_TIMEOUT,
-                 sizeof(u.req), sizeof(u), reply, 200, MACH_PORT_NULL) == KERN_SUCCESS &&
-        u.rep.status == 0) {
-        pid = (pid_t)u.rep.active_pid;
-    }
-    mach_port_destroy(mach_task_self(), reply);
-    return pid;
-}
-
-static int sui_post_appkit_menu_action(const char *selector_name) {
-    if (!selector_name || !selector_name[0])
-        return -1;
-    const char *notif_name = NULL;
-    if (strcmp(selector_name, "performZoom:") == 0) {
-        notif_name = "org.edenos.appkit.menuAction.performZoom";
-    } else if (strcmp(selector_name, "arrangeInFront:") == 0) {
-        notif_name = "org.edenos.appkit.menuAction.arrangeInFront";
-    } else {
-        return -1;
-    }
-    pid_t active_pid = sui_query_wm_active_pid();
-    int tok = 0;
-    if (notify_register_check(notif_name, &tok) == NOTIFY_STATUS_OK) {
-        (void)notify_set_state(tok, (uint64_t)(active_pid > 0 ? active_pid : 0));
-        (void)notify_post(notif_name);
-        (void)notify_cancel(tok);
-    } else {
-        (void)notify_post(notif_name);
-    }
-    fprintf(stderr, "SYSTEMUISERVER: dispatched AppKit menuAction '%s' to pid=%d\n", selector_name,
-            (int)active_pid);
-    fflush(stderr);
-    return 0;
-}
-
 static int sui_execute_menu_action(int menu_idx, const char *label, const char *shortcut,
                                    int is_submenu) {
+    (void)shortcut;
     if (!label || !label[0])
         return -1;
     static const char *const kSystemSettingsPaths[] = {
@@ -1813,7 +2142,7 @@ static int sui_execute_menu_action(int menu_idx, const char *label, const char *
             fprintf(stderr, "SYSTEMUISERVER: posted Lock Screen notification\n");
             return 0;
         }
-    } else if (is_submenu) {
+    } else if (is_submenu && menu_idx == 0) {
         if (strcmp(label, "SystemSettings.app") == 0 || strcmp(label, "System Settings.app") == 0) {
             return sui_launch_or_focus_settings(kSystemSettingsPaths);
         }
@@ -1821,79 +2150,184 @@ static int sui_execute_menu_action(int menu_idx, const char *label, const char *
             return sui_spawn_app_async(kAlacrittyPaths);
         }
     }
-
-    if (!is_submenu) {
-        if (strcmp(label, "Zoom") == 0) {
-            return sui_post_appkit_menu_action("performZoom:");
-        }
-        if (strcmp(label, "Bring All to Front") == 0) {
-            return sui_post_appkit_menu_action("arrangeInFront:");
-        }
-    }
-
-    sui_menu_hid_action_t act;
-    if (sui_menu_lookup_hid_action(menu_idx, label, shortcut, is_submenu, &act)) {
-        pthread_mutex_lock(&g_sui.lock);
-        IOHIDEventSystemClientRef client = g_sui.hid_client;
-        if (client != NULL)
-            CFRetain(client);
-        pthread_mutex_unlock(&g_sui.lock);
-        if (client == NULL) {
-            fprintf(stderr, "SYSTEMUISERVER: menu action '%s' skipped (no HID client)\n", label);
-            return -1;
-        }
-        g_sui.dispatching_synth_key = 1;
-        int ok = sui_menu_dispatch_hid_sequence(&act, sui_hid_emit_key_event, client);
-        g_sui.dispatching_synth_key = 0;
-        CFRelease(client);
-        fprintf(stderr,
-                "SYSTEMUISERVER: dispatched menu action '%s' -> hid_usage=0x%02x mods=0x%x\n",
-                label, act.usage, act.mods);
-        fflush(stderr);
-        return ok ? 0 : -1;
-    }
     return 0;
 }
 
-static void sui_open_submenu_locked(int row_idx) {
+static int sui_point_in_triangle(int px, int py, int ax, int ay, int bx, int by, int cx, int cy) {
+    int64_t d1 = (int64_t)(px - bx) * (int64_t)(ay - by) - (int64_t)(ax - bx) * (int64_t)(py - by);
+    int64_t d2 = (int64_t)(px - cx) * (int64_t)(by - cy) - (int64_t)(bx - cx) * (int64_t)(py - cy);
+    int64_t d3 = (int64_t)(px - ax) * (int64_t)(cy - ay) - (int64_t)(cx - ax) * (int64_t)(py - ay);
+    int has_neg = (d1 < 0) || (d2 < 0) || (d3 < 0);
+    int has_pos = (d1 > 0) || (d2 > 0) || (d3 > 0);
+    return !(has_neg && has_pos);
+}
+
+static int sui_point_in_diag_safe_zone_locked(int sx, int sy) {
+    if (!g_diag_active || g_diag_level < 0 || g_diag_level + 1 >= g_open_depth)
+        return 0;
+    const sui_menu_level_t *parent = &g_levels[g_diag_level];
+    const sui_menu_level_t *child = &g_levels[g_diag_level + 1];
+    if (!parent->open || !child->open)
+        return 0;
+    int edge_x = (child->x >= parent->x) ? child->x : (child->x + child->w);
+    return sui_point_in_triangle(sx, sy, g_diag_anchor_x, g_diag_anchor_y, edge_x, child->y - 6,
+                                 edge_x, child->y + child->h + 6);
+}
+
+static int sui_first_enabled_row_locked(const sui_menu_level_t *lv) {
+    for (int i = 0; i < lv->row_count; i++) {
+        if (!lv->rows[i].is_sep && lv->rows[i].enabled)
+            return i;
+    }
+    return -1;
+}
+
+static int sui_step_enabled_row_locked(const sui_menu_level_t *lv, int cur, int dir) {
+    if (lv->row_count <= 0)
+        return -1;
+    int idx = cur;
+    for (int step = 0; step < lv->row_count; step++) {
+        if (idx < 0)
+            idx = (dir > 0) ? 0 : (lv->row_count - 1);
+        else
+            idx = (idx + dir + lv->row_count) % lv->row_count;
+        if (!lv->rows[idx].is_sep && lv->rows[idx].enabled)
+            return idx;
+    }
+    return -1;
+}
+
+static void sui_schedule_submenu_open_locked(int parent_lvl, int row_idx) {
+    if (g_sui.ui_queue == NULL)
+        return;
+    uint64_t gen = ++g_sub_timer_gen;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(150 * NSEC_PER_MSEC)), g_sui.ui_queue,
+                   ^{
+                       NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+                       pthread_mutex_lock(&g_sui.lock);
+                       if (!g_sui.stop && !g_sui.locked && g_sub_timer_gen == gen &&
+                           parent_lvl >= 0 && parent_lvl < g_open_depth &&
+                           g_levels[parent_lvl].open && g_levels[parent_lvl].hover_row == row_idx) {
+                           sui_open_child_level_locked(parent_lvl, row_idx);
+                       }
+                       pthread_mutex_unlock(&g_sui.lock);
+                       [pool release];
+                   });
+}
+
+static void sui_schedule_submenu_close_locked(int parent_lvl, int new_hover_row, int delay_ms) {
+    if (g_sui.ui_queue == NULL)
+        return;
+    uint64_t gen = ++g_sub_timer_gen;
+    dispatch_after(
+        dispatch_time(DISPATCH_TIME_NOW, (int64_t)delay_ms * (int64_t)NSEC_PER_MSEC),
+        g_sui.ui_queue, ^{
+            NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+            pthread_mutex_lock(&g_sui.lock);
+            if (!g_sui.stop && !g_sui.locked && g_sub_timer_gen == gen && parent_lvl >= 0 &&
+                parent_lvl < g_open_depth && g_levels[parent_lvl].open) {
+                g_diag_active = 0;
+                sui_menu_level_t *plv = &g_levels[parent_lvl];
+                if (new_hover_row >= 0 && new_hover_row < plv->row_count &&
+                    plv->rows[new_hover_row].has_submenu && plv->rows[new_hover_row].enabled) {
+                    sui_close_levels_from_locked(parent_lvl + 1);
+                    sui_open_child_level_locked(parent_lvl, new_hover_row);
+                } else {
+                    sui_close_levels_from_locked(parent_lvl + 1);
+                    sui_render_level_locked(parent_lvl);
+                }
+            }
+            pthread_mutex_unlock(&g_sui.lock);
+            [pool release];
+        });
+}
+
+static void sui_open_child_level_locked(int parent_lvl, int row_idx) {
     if (g_sui.locked)
         return;
-    if (g_active_menu_idx < 0 || row_idx < 0 || row_idx >= g_menu_row_count) {
-        sui_close_submenu_locked();
+    if (parent_lvl < 0 || parent_lvl >= g_open_depth || parent_lvl + 1 >= SUI_MAX_MENU_DEPTH) {
         return;
     }
-    if (!g_menu_rows[row_idx].has_submenu) {
-        sui_close_submenu_locked();
+    sui_menu_level_t *parent = &g_levels[parent_lvl];
+    if (!parent->open || row_idx < 0 || row_idx >= parent->row_count) {
+        sui_close_levels_from_locked(parent_lvl + 1);
         return;
     }
-    if (g_submenu_wid == 0)
+    const sui_menu_row_t *row = &parent->rows[row_idx];
+    if (!row->has_submenu || !row->enabled) {
+        sui_close_levels_from_locked(parent_lvl + 1);
+        return;
+    }
+    if (parent->open_child_row == row_idx && g_open_depth > parent_lvl + 1 &&
+        g_levels[parent_lvl + 1].open) {
+        return;
+    }
+    if (sui_ensure_level_window_locked(parent_lvl + 1) != 0)
         return;
 
-    sui_populate_submenu_rows_locked(g_menu_rows[row_idx].label);
-    int sx = g_menu_x + g_menu_w - 4;
-    if (sx + g_submenu_w > g_sui.disp_w - 8)
-        sx = g_menu_x - g_submenu_w + 4;
-    if (sx < 4)
-        sx = 4;
-    int sy = g_menu_y + sui_menu_row_y_locked(row_idx) - SUI_MENU_PAD_Y;
-    if (sy + g_submenu_h > g_sui.disp_h - 8)
-        sy = g_sui.disp_h - g_submenu_h - 8;
-    if (sy < SUI_STRIP_H)
-        sy = SUI_STRIP_H;
+    /* Close any grandchildren first */
+    if (g_open_depth > parent_lvl + 2)
+        sui_close_levels_from_locked(parent_lvl + 2);
 
-    int already_open = (g_active_submenu_row >= 0);
-    g_active_submenu_row = row_idx;
-    g_submenu_hover_row = -1;
-    g_submenu_x = sx;
-    g_submenu_y = sy;
+    sui_menu_level_t *child = &g_levels[parent_lvl + 1];
+    int populated = 0;
+    if (row->node_idx >= 0) {
+        const sui_app_menu_entry_t *entry =
+            sui_menu_store_find(&g_sui.app_menus, g_mb_active_pid, g_mb_active_app);
+        if (entry != NULL) {
+            if (row->uid != 0)
+                (void)sui_menu_store_send_will_open(entry, row->uid);
+            populated = sui_populate_level_from_entry_locked(child, entry, row->node_idx);
+            if (populated <= 0) {
+                if (sui_level_reserve_rows(child, 1) == 0) {
+                    memset(&child->rows[0], 0, sizeof(child->rows[0]));
+                    snprintf(child->rows[0].label, sizeof(child->rows[0].label), "No Items");
+                    child->rows[0].enabled = 0;
+                    child->rows[0].node_idx = -1;
+                    child->row_count = 1;
+                    populated = 1;
+                }
+            }
+        }
+    }
+    if (populated <= 0) {
+        populated = sui_populate_eden_sub_rows_locked(child, row->label);
+    }
+    if (populated <= 0) {
+        return;
+    }
+
+    int row_y = sui_level_row_y_locked(parent, row_idx);
+    int anchor_x = parent->x + parent->w - 4;
+    int anchor_y = parent->y + row_y - SUI_MENU_PAD_Y;
+    int flip_left_x = parent->x + 4;
+    child->scroll_y = 0;
+    sui_compute_level_geometry_locked(parent_lvl + 1, anchor_x, anchor_y, flip_left_x);
+
+    int was_open = child->open;
+    child->open = 1;
+    child->hover_row = -1;
+    child->open_child_row = -1;
+    parent->open_child_row = row_idx;
+    if (g_open_depth <= parent_lvl + 1)
+        g_open_depth = parent_lvl + 2;
+
+    g_diag_anchor_x = g_cur_x;
+    g_diag_anchor_y = g_cur_y;
+    g_diag_level = parent_lvl;
+    g_diag_active = 1;
 
     CGPoint pt =
-        CGPointMake((CGFloat)(g_submenu_x * g_sui.scale_i), (CGFloat)(g_submenu_y * g_sui.scale_i));
-    SLSMoveWindow(g_sui.cid, g_submenu_wid, &pt);
-    sui_render_submenu_locked();
-    if (!already_open)
-        SLSOrderWindow(g_sui.cid, g_submenu_wid, kCGSOrderAbove, 0);
-    sui_render_menu_locked();
+        CGPointMake((CGFloat)(child->x * g_sui.scale_i), (CGFloat)(child->y * g_sui.scale_i));
+    SLSMoveWindow(g_sui.cid, child->wid, &pt);
+    sui_render_level_locked(parent_lvl + 1);
+    if (!was_open)
+        SLSOrderWindow(g_sui.cid, child->wid, kCGSOrderAbove, 0);
+    sui_render_level_locked(parent_lvl);
+}
+
+static void sui_open_submenu_locked(int row_idx) {
+    sui_open_child_level_locked(0, row_idx);
 }
 
 static void sui_open_or_scrub_menu_locked(int idx, int is_scrub) {
@@ -1901,49 +2335,155 @@ static void sui_open_or_scrub_menu_locked(int idx, int is_scrub) {
         return;
     if (g_mb_title_count == 0)
         sui_sync_menubar_titles_locked();
-    if (idx < 0 || idx >= g_mb_title_count || g_menu_wid == 0)
+    if (idx < 0 || idx >= g_mb_title_count)
+        return;
+    if (sui_ensure_level_window_locked(0) != 0)
         return;
 
     /* Strict mutual exclusion: opening any top-level menu closes any open status popover */
     if (g_sui.active_popover != SUI_POPOVER_NONE)
         sui_close_popover_locked();
 
-    int was_open = (g_active_menu_idx >= 0);
+    int was_open = (g_open_depth > 0 && g_levels[0].open);
     if (was_open && g_active_menu_idx == idx)
         return;
 
-    /* Dismiss any open submenu when switching top-level menus */
-    sui_close_submenu_locked();
+    /* Dismiss any open submenus when switching top-level menus */
+    sui_close_levels_from_locked(1);
 
     g_active_menu_idx = idx;
+    g_sub_timer_gen++;
+    g_diag_active = 0;
     if (g_menu_grab.activeGrabId == 0 || g_menu_grab.activeMenuIdx != idx)
         SUIMenuGrabStateOnExternalOpen(&g_menu_grab, idx, false);
-    sui_populate_menu_rows_locked(idx);
-    g_menu_hover_row = -1;
 
-    int mx = g_mb_titles[idx].x;
-    if (mx + g_menu_w > g_sui.disp_w - 8)
-        mx = g_sui.disp_w - g_menu_w - 8;
-    if (mx < 4)
-        mx = 4;
-    g_menu_x = mx;
-    g_menu_y = SUI_STRIP_H + 2;
+    sui_menu_level_t *lv0 = &g_levels[0];
+    int populated = 0;
+    if (idx == 0) {
+        populated = sui_populate_eden_system_menu_locked(lv0, 0);
+    } else if (g_mb_titles[idx].node_idx >= 0) {
+        const sui_app_menu_entry_t *entry =
+            sui_menu_store_find(&g_sui.app_menus, g_mb_active_pid, g_mb_active_app);
+        if (entry != NULL) {
+            if (g_mb_titles[idx].menu_uid != 0)
+                (void)sui_menu_store_send_will_open(entry, g_mb_titles[idx].menu_uid);
+            populated = sui_populate_level_from_entry_locked(lv0, entry, g_mb_titles[idx].node_idx);
+        }
+    }
+    if (populated <= 0) {
+        /* App has no published menu for this title: do not fabricate a fake dropdown. */
+        if (was_open)
+            sui_close_menu_locked(0);
+        else
+            g_active_menu_idx = -1;
+        return;
+    }
 
-    /* Atomic zero-flicker switch: resize/render + move in place without ordering out g_menu_wid */
-    sui_render_menu_locked();
-    CGPoint pt =
-        CGPointMake((CGFloat)(g_menu_x * g_sui.scale_i), (CGFloat)(g_menu_y * g_sui.scale_i));
-    SLSMoveWindow(g_sui.cid, g_menu_wid, &pt);
+    lv0->hover_row = -1;
+    lv0->open_child_row = -1;
+    lv0->scroll_y = 0;
+
+    /* Exact macOS 26.0 dropdown anchor: x = barItem.x - 4 pt, y = barHeight + 1 pt */
+    sui_compute_level_geometry_locked(0, g_mb_titles[idx].x - 4, SUI_STRIP_H + 1, -1);
+    lv0->open = 1;
+    g_open_depth = 1;
+
+    /* Atomic zero-flicker switch: resize/render + move in place without ordering out lv0->wid */
+    sui_render_level_locked(0);
+    CGPoint pt = CGPointMake((CGFloat)(lv0->x * g_sui.scale_i), (CGFloat)(lv0->y * g_sui.scale_i));
+    SLSMoveWindow(g_sui.cid, lv0->wid, &pt);
     if (!was_open) {
-        SLSOrderWindow(g_sui.cid, g_menu_wid, kCGSOrderAbove, 0);
+        SLSOrderWindow(g_sui.cid, lv0->wid, kCGSOrderAbove, 0);
         if (g_sui.cid != 0)
-            (void)SLSAcquireInputGrab(g_sui.cid, g_menu_wid, kSLSInputGrabDefault);
+            (void)SLSAcquireInputGrab(g_sui.cid, lv0->wid, kSLSInputGrabDefault);
     } else if (is_scrub) {
         g_menu_switch_count++;
     }
-    fprintf(stderr, "SYSTEMUISERVER: %s menu idx=%d title='%s' rect=(%d,%d %dx%d)\n",
-            was_open ? "scrubbed" : "opened", idx, g_mb_titles[idx].title, g_menu_x, g_menu_y,
-            g_menu_w, g_menu_h);
+    sui_render_leftbar_locked();
+    fprintf(stderr, "SYSTEMUISERVER: %s menu idx=%d title='%s' rect=(%d,%d %dx%d) rows=%d\n",
+            was_open ? "scrubbed" : "opened", idx, g_mb_titles[idx].title, lv0->x, lv0->y, lv0->w,
+            lv0->h, lv0->row_count);
+}
+
+/* Live-refresh open app menu levels when the app publishes updated state (e.g., willOpen). */
+static void sui_refresh_open_app_menus_locked(void) {
+    if (g_open_depth <= 0 || g_active_menu_idx <= 0 || g_active_menu_idx >= g_mb_title_count)
+        return;
+    const sui_app_menu_entry_t *entry =
+        sui_menu_store_find(&g_sui.app_menus, g_mb_active_pid, g_mb_active_app);
+    if (!entry || entry->node_count == 0)
+        return;
+
+    for (int lvl = 0; lvl < g_open_depth; lvl++) {
+        sui_menu_level_t *lv = &g_levels[lvl];
+        int32_t matched_idx = -1;
+        if (lv->menu_uid != 0) {
+            for (uint32_t i = 0; i < entry->node_count; i++) {
+                if (entry->nodes[i].uid == lv->menu_uid) {
+                    matched_idx = (int32_t)i;
+                    break;
+                }
+            }
+        }
+        if (matched_idx < 0 && lvl == 0 && g_mb_titles[g_active_menu_idx].node_idx >= 0) {
+            matched_idx = g_mb_titles[g_active_menu_idx].node_idx;
+        }
+        if (matched_idx < 0) {
+            if (lvl == 0)
+                sui_close_menu_locked(0);
+            else
+                sui_close_levels_from_locked(lvl);
+            break;
+        }
+        int prev_hover = lv->hover_row;
+        int prev_child = lv->open_child_row;
+        int prev_scroll = lv->scroll_y;
+        int n = sui_populate_level_from_entry_locked(lv, entry, matched_idx);
+        if (n <= 0)
+            continue;
+        lv->scroll_y = prev_scroll;
+        lv->hover_row = (prev_hover >= 0 && prev_hover < lv->row_count &&
+                         lv->rows[prev_hover].enabled && !lv->rows[prev_hover].is_sep)
+                            ? prev_hover
+                            : -1;
+        lv->open_child_row =
+            (prev_child >= 0 && prev_child < lv->row_count && lv->rows[prev_child].has_submenu)
+                ? prev_child
+                : -1;
+        int anchor_x = lv->x;
+        int anchor_y = lv->y;
+        int flip_x = (lvl > 0) ? (g_levels[lvl - 1].x + 4) : -1;
+        sui_compute_level_geometry_locked(lvl, anchor_x, anchor_y, flip_x);
+        CGPoint pt =
+            CGPointMake((CGFloat)(lv->x * g_sui.scale_i), (CGFloat)(lv->y * g_sui.scale_i));
+        SLSMoveWindow(g_sui.cid, lv->wid, &pt);
+        sui_render_level_locked(lvl);
+    }
+}
+
+/* Dispatch activation for a leaf row: app-published items go over Mach IPC to the app's
+ * main thread; synthetic Eden/fallback items fill out_* for sui_execute_menu_action. */
+static void sui_prepare_row_activation_locked(int lvl, int row_idx, char *out_label, size_t lsz,
+                                              char *out_sc, size_t scsz, int *out_menu_idx,
+                                              int *out_is_sub) {
+    if (lvl < 0 || lvl >= g_open_depth)
+        return;
+    const sui_menu_row_t *r = &g_levels[lvl].rows[row_idx];
+    if (r->uid != 0) {
+        const sui_app_menu_entry_t *entry =
+            sui_menu_store_find(&g_sui.app_menus, g_mb_active_pid, g_mb_active_app);
+        if (entry != NULL) {
+            (void)sui_menu_store_send_activate(entry, r->uid);
+            fprintf(stderr, "SYSTEMUISERVER: activated app menu item uid=%u title='%s'\n", r->uid,
+                    r->label);
+            return;
+        }
+    }
+    *out_menu_idx = g_active_menu_idx;
+    *out_is_sub = (lvl > 0) ? 1 : 0;
+    snprintf(out_label, lsz, "%s", r->label);
+    snprintf(out_sc, scsz, "%s", r->shortcut);
+    fprintf(stderr, "SYSTEMUISERVER: activated synthetic menu item='%s'\n", out_label);
 }
 
 void sui_close_popover_locked(void) {
@@ -1966,11 +2506,9 @@ void sui_close_popover_locked(void) {
 
 void sui_dismiss_all_locked(void) {
     uint32_t prev_pop = g_sui.active_popover;
-    int any = (g_active_menu_idx >= 0 || g_active_submenu_row >= 0 || prev_pop != SUI_POPOVER_NONE);
+    int any = (g_active_menu_idx >= 0 || g_open_depth > 0 || prev_pop != SUI_POPOVER_NONE);
     g_sui.hover_builtin = 0;
     g_sui.hover_item_id = 0;
-    g_menu_hover_row = -1;
-    g_submenu_hover_row = -1;
     sui_close_menu_locked(0);
     if (prev_pop != SUI_POPOVER_NONE) {
         g_sui.active_popover = SUI_POPOVER_NONE;
@@ -1998,6 +2536,8 @@ void sui_set_locked_locked(int locked) {
         /* Set locked BEFORE dismissing so any reentrant open during dismissal is refused. */
         g_sui.locked = true;
         sui_dismiss_all_locked();
+        if (g_leftbar_wid != 0 && g_sui.cid != 0)
+            SLSOrderWindow(g_sui.cid, g_leftbar_wid, kCGSOrderOut, 0);
         SUIStatusStripSnapshot clean_snap;
         SUIStatusStripClientItem clients[SUI_MAX_CLIENT_ITEMS];
         sui_build_strip_snapshot_locked(&clean_snap, clients, true);
@@ -2021,6 +2561,10 @@ void sui_set_locked_locked(int locked) {
             SUIStatusStripLayout layout = SUIStatusStripGetLayout(g_sui.status_strip);
             if (layout.widthPt > 0.0)
                 sui_sync_strip_layout_locked(&layout);
+        }
+        if (g_leftbar_wid != 0 && g_sui.cid != 0) {
+            sui_render_leftbar_locked();
+            SLSOrderWindow(g_sui.cid, g_leftbar_wid, kCGSOrderAbove, 0);
         }
         sui_write_ready_locked();
         fprintf(
@@ -2210,8 +2754,110 @@ static void *sui_ipc_thread(void *arg) {
         if (h->msgh_id == MACH_NOTIFY_DEAD_NAME) {
             mach_dead_name_notification_t *dn = (mach_dead_name_notification_t *)h;
             pthread_mutex_lock(&g_sui.lock);
+            if (sui_menu_store_reap_dead_port(&g_sui.app_menus, dn->not_port) > 0) {
+                sui_sync_menubar_titles_locked();
+            }
             sui_reap_dead_port_locked(dn->not_port);
             pthread_mutex_unlock(&g_sui.lock);
+        } else if (h->msgh_id == SUI_MSG_APP_MENU_PUBLISH) {
+            sui_msg_app_menu_publish_req_t *req = (sui_msg_app_menu_publish_req_t *)h;
+            sui_msg_app_menu_publish_rep_t rep;
+            memset(&rep, 0, sizeof(rep));
+            rep.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0);
+            rep.header.msgh_size = sizeof(rep);
+            rep.header.msgh_remote_port = h->msgh_remote_port;
+            rep.header.msgh_id = SUI_MSG_APP_MENU_PUBLISH + 100;
+            rep.generation = req->generation;
+            rep.status = -1;
+
+            const sui_app_menu_node_t *nodes = (const sui_app_menu_node_t *)req->nodes_ool.address;
+            uint32_t expected_sz = req->node_count * (uint32_t)sizeof(sui_app_menu_node_t);
+            if (req->node_count <= SUI_MENU_MAX_NODES &&
+                (req->node_count == 0 || (nodes != NULL && req->nodes_ool.size >= expected_sz))) {
+                pthread_mutex_lock(&g_sui.lock);
+                rep.status = sui_menu_store_publish(&g_sui.app_menus, req->pid, req->generation,
+                                                    req->callback_port.name, g_sui.dead_port,
+                                                    req->app_name, nodes, req->node_count);
+                if (rep.status == 0) {
+                    sui_sync_menubar_titles_locked();
+                    if (g_open_depth > 0 && req->pid == g_mb_active_pid)
+                        sui_refresh_open_app_menus_locked();
+                }
+                pthread_mutex_unlock(&g_sui.lock);
+            } else if (req->callback_port.name != MACH_PORT_NULL) {
+                mach_port_deallocate(mach_task_self(), req->callback_port.name);
+            }
+            if (req->nodes_ool.address != NULL && req->nodes_ool.size > 0) {
+                (void)vm_deallocate(mach_task_self(), (vm_address_t)req->nodes_ool.address,
+                                    (vm_size_t)req->nodes_ool.size);
+            }
+            if (rep.header.msgh_remote_port != MACH_PORT_NULL) {
+                mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL,
+                         MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+            }
+        } else if (h->msgh_id == SUI_MSG_APP_MENU_UNREGISTER) {
+            sui_msg_app_menu_unreg_req_t *req = (sui_msg_app_menu_unreg_req_t *)h;
+            sui_msg_app_menu_unreg_rep_t rep;
+            memset(&rep, 0, sizeof(rep));
+            rep.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0);
+            rep.header.msgh_size = sizeof(rep);
+            rep.header.msgh_remote_port = h->msgh_remote_port;
+            rep.header.msgh_id = SUI_MSG_APP_MENU_UNREGISTER + 100;
+            pthread_mutex_lock(&g_sui.lock);
+            rep.status = sui_menu_store_unregister(&g_sui.app_menus, req->pid);
+            if (req->pid == g_mb_active_pid && g_open_depth > 0)
+                sui_close_menu_locked(0);
+            sui_sync_menubar_titles_locked();
+            pthread_mutex_unlock(&g_sui.lock);
+            if (rep.header.msgh_remote_port != MACH_PORT_NULL) {
+                mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL,
+                         MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+            }
+        } else if (h->msgh_id == SUI_MSG_APP_MENU_QUERY_TREE) {
+            sui_msg_app_menu_query_req_t *req = (sui_msg_app_menu_query_req_t *)h;
+            sui_msg_app_menu_query_rep_t rep;
+            memset(&rep, 0, sizeof(rep));
+            rep.header.msgh_bits =
+                MACH_MSGH_BITS_COMPLEX | MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0);
+            rep.header.msgh_size = sizeof(rep);
+            rep.header.msgh_remote_port = h->msgh_remote_port;
+            rep.header.msgh_id = SUI_MSG_APP_MENU_QUERY_TREE + 100;
+            rep.body.msgh_descriptor_count = 1;
+            rep.nodes_ool.type = MACH_MSG_OOL_DESCRIPTOR;
+            rep.nodes_ool.copy = MACH_MSG_VIRTUAL_COPY;
+            rep.nodes_ool.deallocate = TRUE;
+            rep.status = -1;
+
+            sui_app_menu_node_t *copy_buf = NULL;
+            vm_size_t copy_sz = 0;
+            pthread_mutex_lock(&g_sui.lock);
+            int32_t qpid = (req->pid > 0) ? req->pid : g_mb_active_pid;
+            const sui_app_menu_entry_t *entry = sui_menu_store_find(
+                &g_sui.app_menus, qpid, (req->pid > 0) ? NULL : g_mb_active_app);
+            if (entry != NULL) {
+                rep.status = 0;
+                rep.active_pid = entry->pid;
+                rep.generation = entry->generation;
+                rep.node_count = entry->node_count;
+                snprintf(rep.app_name, sizeof(rep.app_name), "%s", entry->app_name);
+                if (entry->node_count > 0 && entry->nodes != NULL) {
+                    copy_sz = (vm_size_t)entry->node_count * sizeof(sui_app_menu_node_t);
+                    vm_address_t addr = 0;
+                    if (vm_allocate(mach_task_self(), &addr, copy_sz, VM_FLAGS_ANYWHERE) ==
+                        KERN_SUCCESS) {
+                        copy_buf = (sui_app_menu_node_t *)addr;
+                        memcpy(copy_buf, entry->nodes, copy_sz);
+                        rep.nodes_ool.address = copy_buf;
+                        rep.nodes_ool.size = (mach_msg_size_t)copy_sz;
+                    }
+                }
+            }
+            pthread_mutex_unlock(&g_sui.lock);
+            if (mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL,
+                         MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL) != KERN_SUCCESS &&
+                copy_buf != NULL) {
+                (void)vm_deallocate(mach_task_self(), (vm_address_t)copy_buf, copy_sz);
+            }
         } else if (h->msgh_id == SUI_MSG_ADD_ITEM || h->msgh_id == SUI_MSG_ADD_ITEM_EX) {
             sui_msg_add_rep_t rep;
             memset(&rep, 0, sizeof(rep));
@@ -2392,22 +3038,22 @@ static void *sui_ipc_thread(void *arg) {
             sui_sync_menubar_titles_locked();
             rep.status = 0;
             rep.active_menu_idx = g_active_menu_idx;
-            rep.active_submenu_row = g_active_submenu_row;
+            rep.active_submenu_row = (g_open_depth > 1) ? g_levels[0].open_child_row : -1;
             rep.active_popover = g_sui.active_popover;
-            rep.open_surface_count = ((g_active_menu_idx >= 0) ? 1u : 0u) +
+            rep.open_surface_count = ((g_open_depth > 0) ? 1u : 0u) +
                                      ((g_sui.active_popover != SUI_POPOVER_NONE) ? 1u : 0u);
             rep.menu_switch_count = g_menu_switch_count;
             rep.menu_flicker_order_outs = g_menu_flicker_order_outs;
             rep.dismiss_count = g_sui.dismiss_count;
             rep.menubar_title_count = (uint32_t)g_mb_title_count;
-            rep.menu_popup_x = g_menu_x;
-            rep.menu_popup_y = g_menu_y;
-            rep.menu_popup_w = g_menu_w;
-            rep.menu_popup_h = g_menu_h;
-            rep.submenu_popup_x = g_submenu_x;
-            rep.submenu_popup_y = g_submenu_y;
-            rep.submenu_popup_w = g_submenu_w;
-            rep.submenu_popup_h = g_submenu_h;
+            rep.menu_popup_x = g_levels[0].x;
+            rep.menu_popup_y = g_levels[0].y;
+            rep.menu_popup_w = g_levels[0].w;
+            rep.menu_popup_h = g_levels[0].h;
+            rep.submenu_popup_x = g_levels[1].x;
+            rep.submenu_popup_y = g_levels[1].y;
+            rep.submenu_popup_w = g_levels[1].w;
+            rep.submenu_popup_h = g_levels[1].h;
             for (int i = 0; i < g_mb_title_count && i < SUI_MAX_MENUBAR_TITLES; i++) {
                 rep.menubar_x[i] = g_mb_titles[i].x;
                 rep.menubar_w[i] = g_mb_titles[i].w;
@@ -2472,7 +3118,7 @@ static void *sui_ipc_thread(void *arg) {
                     pthread_mutex_lock(&g_sui.lock);
                     if (!g_sui.locked) {
                         allowed = 1;
-                        if (g_active_menu_idx >= 0 || g_active_submenu_row >= 0)
+                        if (g_open_depth > 0)
                             sui_close_menu_locked(0);
                         anchor_x = sui_popover_anchor_x_locked(kind);
                     }
@@ -2523,9 +3169,9 @@ static void *sui_ipc_thread(void *arg) {
                 sui_render_locked();
                 if (g_sui.active_popover != SUI_POPOVER_NONE)
                     redraw_host = 1;
-                if (g_active_menu_idx >= 0)
+                if (g_open_depth > 0)
                     sui_render_menu_locked();
-                if (g_active_submenu_row >= 0)
+                if (g_open_depth > 1)
                     sui_render_submenu_locked();
                 pthread_mutex_unlock(&g_sui.lock);
                 if (redraw_host && g_sui.popover_host != NULL)
@@ -2556,8 +3202,9 @@ static void *sui_ipc_thread(void *arg) {
                 pthread_mutex_unlock(&g_sui.lock);
             } else if (req->action == SUI_ACT_OPEN_SUBMENU) {
                 pthread_mutex_lock(&g_sui.lock);
-                if (!g_sui.locked && g_active_menu_idx >= 0 && (int)req->arg1 >= 0 &&
-                    (int)req->arg1 < g_menu_row_count && g_menu_rows[req->arg1].has_submenu) {
+                if (!g_sui.locked && g_open_depth > 0 && (int)req->arg1 >= 0 &&
+                    (int)req->arg1 < g_levels[0].row_count &&
+                    g_levels[0].rows[req->arg1].has_submenu) {
                     sui_open_submenu_locked((int)req->arg1);
                 } else {
                     rep.status = -1;
@@ -2568,27 +3215,26 @@ static void *sui_ipc_thread(void *arg) {
                 sui_dismiss_all_locked();
                 pthread_mutex_unlock(&g_sui.lock);
             } else if (req->action == SUI_ACT_ACTIVATE_MENU_ROW) {
-                char act_label[40] = "";
-                char act_shortcut[16] = "";
+                char act_label[SUI_MENU_NODE_TITLE_MAX] = "";
+                char act_shortcut[32] = "";
                 int act_menu = -1;
+                int act_sub = 0;
                 pthread_mutex_lock(&g_sui.lock);
                 int row = (int)req->arg1;
-                if (!g_sui.locked && g_active_menu_idx >= 0 && row >= 0 && row < g_menu_row_count &&
-                    !g_menu_rows[row].is_sep && g_menu_rows[row].enabled &&
-                    !g_menu_rows[row].has_submenu) {
-                    act_menu = g_active_menu_idx;
-                    strncpy(act_label, g_menu_rows[row].label, sizeof(act_label) - 1);
-                    act_label[sizeof(act_label) - 1] = '\0';
-                    strncpy(act_shortcut, g_menu_rows[row].shortcut, sizeof(act_shortcut) - 1);
-                    act_shortcut[sizeof(act_shortcut) - 1] = '\0';
-                    fprintf(stderr, "SYSTEMUISERVER: ipc activated menu item='%s'\n", act_label);
+                if (!g_sui.locked && g_open_depth > 0 && row >= 0 && row < g_levels[0].row_count &&
+                    !g_levels[0].rows[row].is_sep && g_levels[0].rows[row].enabled &&
+                    !g_levels[0].rows[row].has_submenu) {
+                    sui_prepare_row_activation_locked(0, row, act_label, sizeof(act_label),
+                                                      act_shortcut, sizeof(act_shortcut), &act_menu,
+                                                      &act_sub);
                     sui_close_menu_locked(1);
                 } else {
                     rep.status = -1;
                 }
                 pthread_mutex_unlock(&g_sui.lock);
                 if (act_menu >= 0 && act_label[0])
-                    rep.status = sui_execute_menu_action(act_menu, act_label, act_shortcut, 0);
+                    rep.status =
+                        sui_execute_menu_action(act_menu, act_label, act_shortcut, act_sub);
             } else {
                 rep.status = -1;
             }
@@ -2700,22 +3346,125 @@ static void sui_hid_cb_impl(IOHIDEventRef event) {
             }
             return;
         }
-        /* Escape key (HID Usage 0x29) dismisses any open menu, submenu, and popover cleanly */
-        if (usage == 0x29) {
-            pthread_mutex_lock(&g_sui.lock);
-            if (!g_sui.locked)
-                sui_dismiss_all_locked();
-            pthread_mutex_unlock(&g_sui.lock);
+        /* Keyboard navigation when a menu is open (exact macOS 26.0 behaviour) */
+        char act_label[SUI_MENU_NODE_TITLE_MAX] = "";
+        char act_shortcut[32] = "";
+        int act_menu_idx = -1;
+        int act_is_sub = 0;
+        pthread_mutex_lock(&g_sui.lock);
+        if (!g_sui.locked && g_open_depth > 0) {
+            sui_menu_level_t *top = &g_levels[g_open_depth - 1];
+            if (usage == 0x29) { /* Escape: close one submenu level at a time */
+                if (g_open_depth > 1)
+                    sui_close_levels_from_locked(g_open_depth - 1);
+                else
+                    sui_close_menu_locked(1);
+            } else if (usage == 0x51 || usage == 0x52) { /* Down / Up */
+                int dir = (usage == 0x51) ? 1 : -1;
+                int next = sui_step_enabled_row_locked(top, top->hover_row, dir);
+                if (next >= 0) {
+                    top->hover_row = next;
+                    sui_ensure_row_visible_locked(top, next);
+                    sui_render_level_locked(g_open_depth - 1);
+                }
+            } else if (usage == 0x4F) { /* Right */
+                int hr = top->hover_row;
+                if (hr >= 0 && hr < top->row_count && top->rows[hr].has_submenu &&
+                    top->rows[hr].enabled) {
+                    sui_open_child_level_locked(g_open_depth - 1, hr);
+                    if (g_open_depth > 1) {
+                        sui_menu_level_t *child = &g_levels[g_open_depth - 1];
+                        int first = sui_first_enabled_row_locked(child);
+                        if (first >= 0) {
+                            child->hover_row = first;
+                            sui_render_level_locked(g_open_depth - 1);
+                        }
+                    }
+                } else if (g_mb_title_count > 1 && g_active_menu_idx >= 0) {
+                    int next_idx = (g_active_menu_idx + 1) % g_mb_title_count;
+                    sui_open_or_scrub_menu_locked(next_idx, 1);
+                    if (g_open_depth > 0) {
+                        int first = sui_first_enabled_row_locked(&g_levels[0]);
+                        if (first >= 0) {
+                            g_levels[0].hover_row = first;
+                            sui_render_level_locked(0);
+                        }
+                    }
+                }
+            } else if (usage == 0x50) { /* Left */
+                if (g_open_depth > 1) {
+                    sui_close_levels_from_locked(g_open_depth - 1);
+                } else if (g_mb_title_count > 1 && g_active_menu_idx >= 0) {
+                    int prev_idx = (g_active_menu_idx - 1 + g_mb_title_count) % g_mb_title_count;
+                    sui_open_or_scrub_menu_locked(prev_idx, 1);
+                    if (g_open_depth > 0) {
+                        int first = sui_first_enabled_row_locked(&g_levels[0]);
+                        if (first >= 0) {
+                            g_levels[0].hover_row = first;
+                            sui_render_level_locked(0);
+                        }
+                    }
+                }
+            } else if (usage == 0x28 || usage == 0x58) { /* Return / Keypad Enter */
+                int hr = top->hover_row;
+                if (hr >= 0 && hr < top->row_count && !top->rows[hr].is_sep &&
+                    top->rows[hr].enabled) {
+                    if (top->rows[hr].has_submenu) {
+                        sui_open_child_level_locked(g_open_depth - 1, hr);
+                        if (g_open_depth > 1) {
+                            sui_menu_level_t *child = &g_levels[g_open_depth - 1];
+                            int first = sui_first_enabled_row_locked(child);
+                            if (first >= 0) {
+                                child->hover_row = first;
+                                sui_render_level_locked(g_open_depth - 1);
+                            }
+                        }
+                    } else {
+                        sui_prepare_row_activation_locked(
+                            g_open_depth - 1, hr, act_label, sizeof(act_label), act_shortcut,
+                            sizeof(act_shortcut), &act_menu_idx, &act_is_sub);
+                        sui_close_menu_locked(1);
+                    }
+                }
+            }
+        } else if (!g_sui.locked && usage == 0x29) {
+            sui_dismiss_all_locked();
         }
+        pthread_mutex_unlock(&g_sui.lock);
+        if (act_menu_idx >= 0 && act_label[0])
+            (void)sui_execute_menu_action(act_menu_idx, act_label, act_shortcut, act_is_sub);
         return;
     }
 
     if (etype == kIOHIDEventTypeScroll) {
+        double dy = IOHIDEventGetDoubleValue(event, kIOHIDEventFieldScrollY);
         if (g_sui.popover_host != NULL && SUIPopoverHostGetActiveKind(g_sui.popover_host) != 0) {
-            double dy = IOHIDEventGetDoubleValue(event, kIOHIDEventFieldScrollY);
             (void)SUIPopoverHostHandleScroll(g_sui.popover_host, (double)g_cur_x, (double)g_cur_y,
                                              dy);
+            return;
         }
+        pthread_mutex_lock(&g_sui.lock);
+        if (!g_sui.locked && g_open_depth > 0) {
+            for (int lvl = g_open_depth - 1; lvl >= 0; lvl--) {
+                if (sui_point_in_level_locked(lvl, g_cur_x, g_cur_y) && g_levels[lvl].scrollable) {
+                    sui_menu_level_t *lv = &g_levels[lvl];
+                    int max_scroll = lv->content_h - (lv->h - 2 * SUI_MENU_SCROLL_BTN_H);
+                    if (max_scroll < 0)
+                        max_scroll = 0;
+                    int next_scroll = lv->scroll_y - (int)llround(dy * 24.0);
+                    if (next_scroll < 0)
+                        next_scroll = 0;
+                    if (next_scroll > max_scroll)
+                        next_scroll = max_scroll;
+                    if (next_scroll != lv->scroll_y) {
+                        lv->scroll_y = next_scroll;
+                        sui_render_level_locked(lvl);
+                    }
+                    break;
+                }
+            }
+        }
+        pthread_mutex_unlock(&g_sui.lock);
         return;
     }
 
@@ -2782,8 +3531,7 @@ static void sui_hid_cb_impl(IOHIDEventRef event) {
         if (g_sui.popover_host != NULL && SUIPopoverHostGetActiveKind(g_sui.popover_host) != 0)
             SUIPopoverHostClose(g_sui.popover_host);
         pthread_mutex_lock(&g_sui.lock);
-        if (g_active_menu_idx >= 0 || g_active_submenu_row >= 0 ||
-            g_sui.active_popover != SUI_POPOVER_NONE)
+        if (g_open_depth > 0 || g_sui.active_popover != SUI_POPOVER_NONE)
             sui_dismiss_all_locked();
         pthread_mutex_unlock(&g_sui.lock);
         return;
@@ -2805,39 +3553,54 @@ static void sui_hid_cb_impl(IOHIDEventRef event) {
     }
 
     if (left_up) {
-        char act_label[40] = "";
-        char act_shortcut[16] = "";
+        char act_label[SUI_MENU_NODE_TITLE_MAX] = "";
+        char act_shortcut[32] = "";
         int act_menu_idx = -1;
         int act_is_sub = 0;
         pthread_mutex_lock(&g_sui.lock);
-        if (g_active_menu_idx >= 0) {
-            int sub_r = sui_hit_submenu_row_locked(g_cur_x, g_cur_y);
-            int menu_r = sui_hit_menu_row_locked(g_cur_x, g_cur_y);
+        if (g_open_depth > 0) {
+            int hit_lvl = -1;
+            for (int lvl = g_open_depth - 1; lvl >= 0; lvl--) {
+                if (sui_point_in_level_locked(lvl, g_cur_x, g_cur_y)) {
+                    hit_lvl = lvl;
+                    break;
+                }
+            }
             int mb_idx = sui_hit_menubar_title_locked(g_cur_x, g_cur_y);
-            if (sub_r >= 0) {
-                if (g_submenu_rows[sub_r].enabled) {
-                    act_menu_idx = g_active_menu_idx;
-                    act_is_sub = 1;
-                    strncpy(act_label, g_submenu_rows[sub_r].label, sizeof(act_label) - 1);
-                    act_label[sizeof(act_label) - 1] = '\0';
-                    strncpy(act_shortcut, g_submenu_rows[sub_r].shortcut, sizeof(act_shortcut) - 1);
-                    act_shortcut[sizeof(act_shortcut) - 1] = '\0';
-                    fprintf(stderr, "SYSTEMUISERVER: activated submenu item='%s'\n", act_label);
+            if (hit_lvl >= 0) {
+                sui_menu_level_t *lv = &g_levels[hit_lvl];
+                int r = sui_hit_level_row_locked(hit_lvl, g_cur_x, g_cur_y);
+                if (r >= 0) {
+                    if (!lv->rows[r].enabled) {
+                        /* Disabled item: no-op and keep menu open (macOS 26.0 behaviour). */
+                    } else if (lv->rows[r].has_submenu) {
+                        sui_open_child_level_locked(hit_lvl, r);
+                    } else {
+                        sui_prepare_row_activation_locked(hit_lvl, r, act_label, sizeof(act_label),
+                                                          act_shortcut, sizeof(act_shortcut),
+                                                          &act_menu_idx, &act_is_sub);
+                        sui_close_menu_locked(1);
+                    }
+                } else if (lv->scrollable) {
+                    int ly = g_cur_y - lv->y;
+                    int max_scroll = lv->content_h - (lv->h - 2 * SUI_MENU_SCROLL_BTN_H);
+                    if (max_scroll < 0)
+                        max_scroll = 0;
+                    if (ly < SUI_MENU_SCROLL_BTN_H && lv->scroll_y > 0) {
+                        lv->scroll_y -= SUI_MENU_ROW_H * 3;
+                        if (lv->scroll_y < 0)
+                            lv->scroll_y = 0;
+                        sui_render_level_locked(hit_lvl);
+                    } else if (ly >= lv->h - SUI_MENU_SCROLL_BTN_H && lv->scroll_y < max_scroll) {
+                        lv->scroll_y += SUI_MENU_ROW_H * 3;
+                        if (lv->scroll_y > max_scroll)
+                            lv->scroll_y = max_scroll;
+                        sui_render_level_locked(hit_lvl);
+                    }
                 }
-                sui_close_menu_locked(1);
-            } else if (menu_r >= 0 && !g_menu_rows[menu_r].has_submenu) {
-                if (g_menu_rows[menu_r].enabled) {
-                    act_menu_idx = g_active_menu_idx;
-                    strncpy(act_label, g_menu_rows[menu_r].label, sizeof(act_label) - 1);
-                    act_label[sizeof(act_label) - 1] = '\0';
-                    strncpy(act_shortcut, g_menu_rows[menu_r].shortcut, sizeof(act_shortcut) - 1);
-                    act_shortcut[sizeof(act_shortcut) - 1] = '\0';
-                    fprintf(stderr, "SYSTEMUISERVER: activated menu item='%s'\n", act_label);
-                }
-                sui_close_menu_locked(1);
             } else if (mb_idx >= 0 && mb_idx == g_menu_pressed_idx && g_menu_opened_on_down) {
                 /* Click-release on the title that just opened the menu: keep menu open */
-            } else if (mb_idx < 0 && menu_r < 0 && sub_r < 0 && g_menu_pressed_idx >= 0) {
+            } else if (mb_idx < 0 && g_menu_pressed_idx >= 0) {
                 sui_close_menu_locked(1);
             }
             g_menu_pressed_idx = -1;
@@ -2851,33 +3614,53 @@ static void sui_hid_cb_impl(IOHIDEventRef event) {
 
     if (!left_down) {
         pthread_mutex_lock(&g_sui.lock);
-        if (g_active_menu_idx >= 0) {
+        if (g_open_depth > 0) {
             int mb_idx = sui_hit_menubar_title_locked(g_cur_x, g_cur_y);
             if (mb_idx >= 0 && mb_idx != g_active_menu_idx) {
                 SUIMenuGrabStateOnExternalOpen(&g_menu_grab, mb_idx, true);
                 sui_open_or_scrub_menu_locked(mb_idx, 1);
-            } else if (g_active_submenu_row >= 0 && g_cur_x >= g_submenu_x &&
-                       g_cur_x < g_submenu_x + g_submenu_w && g_cur_y >= g_submenu_y &&
-                       g_cur_y < g_submenu_y + g_submenu_h) {
-                SUIMenuGrabStateClearHoverScrub(&g_menu_grab);
-                int sr = sui_hit_submenu_row_locked(g_cur_x, g_cur_y);
-                if (sr != g_submenu_hover_row) {
-                    g_submenu_hover_row = sr;
-                    sui_render_submenu_locked();
-                }
             } else {
-                int mr = sui_hit_menu_row_locked(g_cur_x, g_cur_y);
-                if (mr >= 0)
+                int hit_lvl = -1;
+                for (int lvl = g_open_depth - 1; lvl >= 0; lvl--) {
+                    if (sui_point_in_level_locked(lvl, g_cur_x, g_cur_y)) {
+                        hit_lvl = lvl;
+                        break;
+                    }
+                }
+                if (hit_lvl >= 0) {
                     SUIMenuGrabStateClearHoverScrub(&g_menu_grab);
-                if (mr != g_menu_hover_row) {
-                    g_menu_hover_row = mr;
-                    if (mr >= 0 && g_menu_rows[mr].has_submenu) {
-                        sui_open_submenu_locked(mr);
-                    } else if (mr >= 0 && g_active_submenu_row >= 0) {
-                        sui_close_submenu_locked();
-                        sui_render_menu_locked();
-                    } else {
-                        sui_render_menu_locked();
+                    if (g_diag_active && hit_lvl > g_diag_level)
+                        g_diag_active = 0;
+                    sui_menu_level_t *lv = &g_levels[hit_lvl];
+                    int r = sui_hit_level_row_locked(hit_lvl, g_cur_x, g_cur_y);
+                    int eff_r = (r >= 0 && lv->rows[r].enabled) ? r : -1;
+                    if (eff_r != lv->hover_row) {
+                        if (g_diag_active && hit_lvl == g_diag_level &&
+                            eff_r != lv->open_child_row &&
+                            sui_point_in_diag_safe_zone_locked(g_cur_x, g_cur_y)) {
+                            /* Diagonal safe-zone toward child submenu: keep submenu open ~200 ms */
+                            sui_schedule_submenu_close_locked(hit_lvl, eff_r, 200);
+                        } else {
+                            g_diag_active = 0;
+                            g_sub_timer_gen++;
+                            lv->hover_row = eff_r;
+                            if (eff_r >= 0 && lv->rows[eff_r].has_submenu) {
+                                if (lv->open_child_row != eff_r) {
+                                    if (g_open_depth > hit_lvl + 1)
+                                        sui_close_levels_from_locked(hit_lvl + 1);
+                                    sui_schedule_submenu_open_locked(hit_lvl, eff_r);
+                                }
+                            } else if (g_open_depth > hit_lvl + 1) {
+                                sui_close_levels_from_locked(hit_lvl + 1);
+                            }
+                            sui_render_level_locked(hit_lvl);
+                        }
+                    }
+                } else {
+                    sui_menu_level_t *deep = &g_levels[g_open_depth - 1];
+                    if (deep->hover_row >= 0) {
+                        deep->hover_row = -1;
+                        sui_render_level_locked(g_open_depth - 1);
                     }
                 }
             }
@@ -2910,68 +3693,72 @@ static void sui_hid_cb_impl(IOHIDEventRef event) {
     }
 
     {
-        char act_label[40] = "";
-        char act_shortcut[16] = "";
+        char act_label[SUI_MENU_NODE_TITLE_MAX] = "";
+        char act_shortcut[32] = "";
         int act_menu_idx = -1;
         int act_is_sub = 0;
         int menu_handled = 0;
         pthread_mutex_lock(&g_sui.lock);
-        if (g_active_menu_idx >= 0) {
-            int sub_r = sui_hit_submenu_row_locked(g_cur_x, g_cur_y);
-            if (sub_r >= 0) {
-                if (g_submenu_rows[sub_r].enabled) {
-                    act_menu_idx = g_active_menu_idx;
-                    act_is_sub = 1;
-                    strncpy(act_label, g_submenu_rows[sub_r].label, sizeof(act_label) - 1);
-                    act_label[sizeof(act_label) - 1] = '\0';
-                    strncpy(act_shortcut, g_submenu_rows[sub_r].shortcut, sizeof(act_shortcut) - 1);
-                    act_shortcut[sizeof(act_shortcut) - 1] = '\0';
-                    fprintf(stderr, "SYSTEMUISERVER: clicked submenu item='%s'\n", act_label);
+        if (g_open_depth > 0) {
+            int hit_lvl = -1;
+            for (int lvl = g_open_depth - 1; lvl >= 0; lvl--) {
+                if (sui_point_in_level_locked(lvl, g_cur_x, g_cur_y)) {
+                    hit_lvl = lvl;
+                    break;
                 }
-                sui_close_menu_locked(1);
+            }
+            if (hit_lvl >= 0) {
+                sui_menu_level_t *lv = &g_levels[hit_lvl];
+                int r = sui_hit_level_row_locked(hit_lvl, g_cur_x, g_cur_y);
+                if (r >= 0) {
+                    if (!lv->rows[r].enabled) {
+                        /* Disabled item click: keep menu open and do nothing. */
+                    } else if (lv->rows[r].has_submenu) {
+                        sui_open_child_level_locked(hit_lvl, r);
+                    } else {
+                        sui_prepare_row_activation_locked(hit_lvl, r, act_label, sizeof(act_label),
+                                                          act_shortcut, sizeof(act_shortcut),
+                                                          &act_menu_idx, &act_is_sub);
+                        sui_close_menu_locked(1);
+                    }
+                } else if (lv->scrollable) {
+                    int ly = g_cur_y - lv->y;
+                    int max_scroll = lv->content_h - (lv->h - 2 * SUI_MENU_SCROLL_BTN_H);
+                    if (max_scroll < 0)
+                        max_scroll = 0;
+                    if (ly < SUI_MENU_SCROLL_BTN_H && lv->scroll_y > 0) {
+                        lv->scroll_y -= SUI_MENU_ROW_H * 3;
+                        if (lv->scroll_y < 0)
+                            lv->scroll_y = 0;
+                        sui_render_level_locked(hit_lvl);
+                    } else if (ly >= lv->h - SUI_MENU_SCROLL_BTN_H && lv->scroll_y < max_scroll) {
+                        lv->scroll_y += SUI_MENU_ROW_H * 3;
+                        if (lv->scroll_y > max_scroll)
+                            lv->scroll_y = max_scroll;
+                        sui_render_level_locked(hit_lvl);
+                    }
+                }
                 menu_handled = 1;
             } else {
-                int menu_r = sui_hit_menu_row_locked(g_cur_x, g_cur_y);
-                if (menu_r >= 0) {
-                    if (g_menu_rows[menu_r].has_submenu) {
-                        sui_open_submenu_locked(menu_r);
-                    } else {
-                        if (g_menu_rows[menu_r].enabled) {
-                            act_menu_idx = g_active_menu_idx;
-                            strncpy(act_label, g_menu_rows[menu_r].label, sizeof(act_label) - 1);
-                            act_label[sizeof(act_label) - 1] = '\0';
-                            strncpy(act_shortcut, g_menu_rows[menu_r].shortcut,
-                                    sizeof(act_shortcut) - 1);
-                            act_shortcut[sizeof(act_shortcut) - 1] = '\0';
-                            fprintf(stderr, "SYSTEMUISERVER: clicked menu item='%s'\n", act_label);
-                        }
-                        sui_close_menu_locked(1);
+                int mb_idx = sui_hit_menubar_title_locked(g_cur_x, g_cur_y);
+                uint64_t now_ns = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+                SUIMenuClickTarget target =
+                    (mb_idx >= 0) ? SUI_MENU_CLICK_TITLE : SUI_MENU_CLICK_OUTSIDE;
+                SUIMenuGrabAction act =
+                    SUIMenuGrabStateOnMouseDown(&g_menu_grab, target, mb_idx, now_ns);
+                if (act == SUI_MENU_GRAB_ACTION_KEEP_OPEN_REGRAB && mb_idx >= 0) {
+                    g_menu_pressed_idx = mb_idx;
+                    g_menu_opened_on_down = 1;
+                    if (mb_idx != g_active_menu_idx)
+                        sui_open_or_scrub_menu_locked(mb_idx, 1);
+                    if (g_sui.cid != 0 && g_levels[0].wid != 0) {
+                        (void)SLSAcquireInputGrab(g_sui.cid, g_levels[0].wid, kSLSInputGrabDefault);
                     }
                     menu_handled = 1;
                 } else {
-                    int mb_idx = sui_hit_menubar_title_locked(g_cur_x, g_cur_y);
-                    uint64_t now_ns = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
-                    SUIMenuClickTarget target =
-                        (mb_idx >= 0) ? SUI_MENU_CLICK_TITLE : SUI_MENU_CLICK_OUTSIDE;
-                    SUIMenuGrabAction act =
-                        SUIMenuGrabStateOnMouseDown(&g_menu_grab, target, mb_idx, now_ns);
-                    if (act == SUI_MENU_GRAB_ACTION_KEEP_OPEN_REGRAB && mb_idx >= 0) {
-                        /* Clicked another title or a hover-scrubbed title: keep/switch open and
-                         * re-acquire SkyLight's modal input grab because the left-menubar hit
-                         * falls outside SystemUIServer's windows. */
-                        g_menu_pressed_idx = mb_idx;
-                        g_menu_opened_on_down = 1;
-                        if (mb_idx != g_active_menu_idx)
-                            sui_open_or_scrub_menu_locked(mb_idx, 1);
-                        if (g_sui.cid != 0 && g_menu_wid != 0) {
-                            (void)SLSAcquireInputGrab(g_sui.cid, g_menu_wid, kSLSInputGrabDefault);
-                        }
+                    sui_close_menu_internal_locked(1, 1, 0);
+                    if (mb_idx >= 0 || g_cur_y >= SUI_STRIP_H || g_cur_x < g_sui.strip_x)
                         menu_handled = 1;
-                    } else {
-                        sui_close_menu_internal_locked(1, 1, 0);
-                        if (mb_idx >= 0 || g_cur_y >= SUI_STRIP_H || g_cur_x < g_sui.strip_x)
-                            menu_handled = 1;
-                    }
                 }
             }
         }
@@ -2988,7 +3775,7 @@ static void sui_hid_cb_impl(IOHIDEventRef event) {
             sui_sync_menubar_titles_locked();
             int mb_idx = sui_hit_menubar_title_locked(g_cur_x, g_cur_y);
             uint64_t now_ns = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
-            if (mb_idx >= 0 && g_menu_wid != 0) {
+            if (mb_idx >= 0) {
                 SUIMenuGrabAction act =
                     SUIMenuGrabStateOnMouseDown(&g_menu_grab, SUI_MENU_CLICK_TITLE, mb_idx, now_ns);
                 if (act == SUI_MENU_GRAB_ACTION_OPEN_NEW) {
@@ -3079,7 +3866,7 @@ static void sui_hid_cb_impl(IOHIDEventRef event) {
             pthread_mutex_lock(&g_sui.lock);
             if (!g_sui.locked) {
                 allowed = 1;
-                if (g_active_menu_idx >= 0 || g_active_submenu_row >= 0)
+                if (g_open_depth > 0)
                     sui_close_menu_locked(0);
                 anchor_x = sui_popover_anchor_x_locked(target_pop);
             }
@@ -3139,9 +3926,13 @@ static int sui_sync_display_geometry_locked(int new_w_px, int new_h_px, double n
                                               g_sui.scale);
 
     if (scale_changed) {
-        /* Force menu & submenu surfaces to reallocate at the new scale on next open */
-        g_menu_surf_h = 0;
-        g_submenu_surf_h = 0;
+        /* Force leftbar & menu surfaces to reallocate at the new scale on next render */
+        g_leftbar_surf_w = 0;
+        g_leftbar_surf_h = 0;
+        for (int i = 0; i < SUI_MAX_MENU_DEPTH; i++) {
+            g_levels[i].surf_w = 0;
+            g_levels[i].surf_h = 0;
+        }
         sui_gfx_reload_fonts_locked();
         sui_invalidate_sym_cache_locked();
         sui_apply_window_materials_locked();
@@ -3382,43 +4173,22 @@ int sui_server_bootstrap_windows(void) {
         (void)SUIStatusStripOrderAbove(g_sui.status_strip);
     }
 
-    /* Create reusable top-level menu dropdown & submenu windows (ordered out until clicked) */
+    /* Create left menu bar window (level 26, ordered above) + level-0 menu dropdown window */
     {
-        CGRect menuR = CGRectMake(0, 0, SUI_MENU_W * g_sui.scale_i, SUI_MENU_H * g_sui.scale_i);
-        CGSRegionRef mrgn = NULL;
-        if (SLSNewRegionWithRect(&menuR, &mrgn) == kSLSErrorSuccess && mrgn) {
-            if (SLSNewWindow(g_sui.cid, 2, (float)(4 * g_sui.scale_i),
-                             (float)((SUI_STRIP_H + 2) * g_sui.scale_i), mrgn,
-                             &g_menu_wid) == kSLSErrorSuccess &&
-                g_menu_wid != 0) {
-                g_menu_surf =
-                    sui_create_surface(SUI_MENU_W * g_sui.scale_i, SUI_MENU_H * g_sui.scale_i);
-                g_menu_surf_h = SUI_MENU_H;
-                if (g_menu_surf && sui_sls_set_surface(g_menu_wid, g_menu_surf) == 0) {
-                    sui_sls_set_attrs(g_menu_wid, CA_WIN_ATTR_LEVEL | CA_WIN_ATTR_OPAQUE, 27, 0);
-                    SLSOrderWindow(g_sui.cid, g_menu_wid, kCGSOrderOut, 0);
-                }
+        int lb_w = (g_sui.strip_x > 0) ? g_sui.strip_x : g_sui.disp_w;
+        if (lb_w < 200)
+            lb_w = 200;
+        CGRect lbR = CGRectMake(0, 0, lb_w * g_sui.scale_i, SUI_STRIP_H * g_sui.scale_i);
+        CGSRegionRef lbrgn = NULL;
+        if (SLSNewRegionWithRect(&lbR, &lbrgn) == kSLSErrorSuccess && lbrgn) {
+            if (SLSNewWindow(g_sui.cid, 2, 0.0f, 0.0f, lbrgn, &g_leftbar_wid) == kSLSErrorSuccess &&
+                g_leftbar_wid != 0) {
+                sui_sls_set_attrs(g_leftbar_wid, CA_WIN_ATTR_LEVEL | CA_WIN_ATTR_OPAQUE, 26, 0);
+                SLSOrderWindow(g_sui.cid, g_leftbar_wid, kCGSOrderAbove, 0);
             }
-            SLSReleaseRegion(mrgn);
+            SLSReleaseRegion(lbrgn);
         }
-        CGRect subR =
-            CGRectMake(0, 0, SUI_SUBMENU_W * g_sui.scale_i, SUI_SUBMENU_H * g_sui.scale_i);
-        CGSRegionRef srgn = NULL;
-        if (SLSNewRegionWithRect(&subR, &srgn) == kSLSErrorSuccess && srgn) {
-            if (SLSNewWindow(g_sui.cid, 2, (float)(200 * g_sui.scale_i),
-                             (float)((SUI_STRIP_H + 2) * g_sui.scale_i), srgn,
-                             &g_submenu_wid) == kSLSErrorSuccess &&
-                g_submenu_wid != 0) {
-                g_submenu_surf = sui_create_surface(SUI_SUBMENU_W * g_sui.scale_i,
-                                                    SUI_SUBMENU_H * g_sui.scale_i);
-                g_submenu_surf_h = SUI_SUBMENU_H;
-                if (g_submenu_surf && sui_sls_set_surface(g_submenu_wid, g_submenu_surf) == 0) {
-                    sui_sls_set_attrs(g_submenu_wid, CA_WIN_ATTR_LEVEL | CA_WIN_ATTR_OPAQUE, 27, 0);
-                    SLSOrderWindow(g_sui.cid, g_submenu_wid, kCGSOrderOut, 0);
-                }
-            }
-            SLSReleaseRegion(srgn);
-        }
+        (void)sui_ensure_level_window_locked(0);
     }
 
     /* Initialize HarmonyShellUI popover host with SkyLight's stateful lock-shield
@@ -3540,10 +4310,9 @@ static void sui_handle_harmony_notify(void) {
     sui_apply_window_materials_locked();
     if (!g_sui.locked) {
         sui_render_locked();
-        if (g_active_menu_idx >= 0)
-            sui_render_menu_locked();
-        if (g_active_submenu_row >= 0)
-            sui_render_submenu_locked();
+        sui_render_leftbar_locked();
+        for (int lvl = 0; lvl < g_open_depth; lvl++)
+            sui_render_level_locked(lvl);
     }
     pthread_mutex_unlock(&g_sui.lock);
 
@@ -3580,14 +4349,17 @@ static void sui_handle_display_geometry_notify(void) {
 static void sui_handle_menubar_notify(void) {
     if (g_sui.stop)
         return;
+    int32_t cur_pid = 0;
     char cur_app[64] = "";
     char cur_menu[256] = "";
-    if (sui_query_wm_active_menu(cur_app, sizeof(cur_app), cur_menu, sizeof(cur_menu)) != 0)
+    if (sui_query_wm_active_menu(&cur_pid, cur_app, sizeof(cur_app), cur_menu, sizeof(cur_menu)) !=
+        0)
         return;
 
     pthread_mutex_lock(&g_sui.lock);
-    if (strcmp(cur_app, g_mb_active_app) != 0 || strcmp(cur_menu, g_mb_active_menu) != 0) {
-        if (g_active_menu_idx >= 0)
+    if (cur_pid != g_mb_active_pid || strcmp(cur_app, g_mb_active_app) != 0 ||
+        strcmp(cur_menu, g_mb_active_menu) != 0) {
+        if (g_open_depth > 0)
             sui_close_menu_locked(0);
         sui_sync_menubar_titles_locked();
         sui_write_ready_locked();
@@ -3605,15 +4377,15 @@ static void sui_handle_grab_dismiss_notify(int token) {
     uint32_t wid = CA_GRAB_DISMISS_WID(state);
 
     pthread_mutex_lock(&g_sui.lock);
-    if (g_menu_wid != 0 && wid == (uint32_t)g_menu_wid) {
+    if (g_levels[0].wid != 0 && wid == (uint32_t)g_levels[0].wid) {
         bool reacquire_grab = false;
         uint64_t now_ns = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
         SUIMenuGrabAction act = SUIMenuGrabStateOnGrabDismiss(
             &g_menu_grab, (reason == CA_GRAB_DISMISS_OUTSIDE_CLICK), now_ns, &reacquire_grab);
         if (act == SUI_MENU_GRAB_ACTION_CLOSE) {
             sui_close_menu_internal_locked(1, 0, 0);
-        } else if (reacquire_grab && g_active_menu_idx >= 0 && g_sui.cid != 0) {
-            (void)SLSAcquireInputGrab(g_sui.cid, g_menu_wid, kSLSInputGrabDefault);
+        } else if (reacquire_grab && g_open_depth > 0 && g_sui.cid != 0) {
+            (void)SLSAcquireInputGrab(g_sui.cid, g_levels[0].wid, kSLSInputGrabDefault);
         }
     }
     pthread_mutex_unlock(&g_sui.lock);
@@ -4076,24 +4848,31 @@ void sui_server_shutdown(void) {
     }
 
     pthread_mutex_lock(&g_sui.lock);
-    if (g_submenu_wid != 0) {
-        SLSOrderWindow(g_sui.cid, g_submenu_wid, kCGSOrderOut, 0);
-        g_submenu_wid = 0;
+    if (g_leftbar_wid != 0) {
+        SLSOrderWindow(g_sui.cid, g_leftbar_wid, kCGSOrderOut, 0);
+        g_leftbar_wid = 0;
     }
-    if (g_submenu_surf) {
-        CFRelease(g_submenu_surf);
-        g_submenu_surf = NULL;
+    if (g_leftbar_surf) {
+        CFRelease(g_leftbar_surf);
+        g_leftbar_surf = NULL;
     }
-    if (g_menu_wid != 0) {
-        if (g_active_menu_idx >= 0 && g_sui.cid != 0)
-            (void)SLSReleaseInputGrab(g_sui.cid, g_menu_wid);
-        SLSOrderWindow(g_sui.cid, g_menu_wid, kCGSOrderOut, 0);
-        g_menu_wid = 0;
+    for (int lvl = SUI_MAX_MENU_DEPTH - 1; lvl >= 0; lvl--) {
+        if (g_levels[lvl].wid != 0) {
+            if (lvl == 0 && g_open_depth > 0 && g_sui.cid != 0)
+                (void)SLSReleaseInputGrab(g_sui.cid, g_levels[0].wid);
+            SLSOrderWindow(g_sui.cid, g_levels[lvl].wid, kCGSOrderOut, 0);
+            g_levels[lvl].wid = 0;
+        }
+        if (g_levels[lvl].surf) {
+            CFRelease(g_levels[lvl].surf);
+            g_levels[lvl].surf = NULL;
+        }
+        free(g_levels[lvl].rows);
+        g_levels[lvl].rows = NULL;
+        g_levels[lvl].row_count = 0;
+        g_levels[lvl].row_cap = 0;
     }
-    if (g_menu_surf) {
-        CFRelease(g_menu_surf);
-        g_menu_surf = NULL;
-    }
+    g_open_depth = 0;
     if (g_sui.status_strip != NULL) {
         SUIStatusStripDestroy(g_sui.status_strip);
         g_sui.status_strip = NULL;
