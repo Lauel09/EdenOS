@@ -434,8 +434,11 @@ int main(void) {
 }
 WINLIST_EOF
 mkdir -p "$STAGE_ROOT/usr/local/bin"
+EDEN_TC="${EDEN_TC:-$GATE_BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain}"
+EDEN_SDK="${EDEN_SDK:-$GATE_BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-${ARCH}.sdk}"
 if MACOSX_DEPLOYMENT_TARGET= "$EDEN_TC/usr/bin/clang" \
     --target=aarch64-apple-darwin19 --sysroot="$EDEN_SDK" -mmacos-version-min=11.0 -O2 \
+    --ld-path="$EDEN_TC/usr/bin/ld64" \
     -I"$GATE_ROOT/CoreServices/SkyLightServer" \
     -o "$STAGE_ROOT/usr/local/bin/apptrace-winlist" "$WINLIST_SRC" \
     -L"$EDEN_SDK/usr/lib" -lSystem >/dev/null 2>&1; then
