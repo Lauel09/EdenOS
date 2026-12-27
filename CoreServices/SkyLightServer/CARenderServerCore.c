@@ -35,7 +35,10 @@ _Static_assert(HM_WIN_LEVEL_SHIELD == CA_SHIELDING_WINDOW_LEVEL,
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/fbio.h>
+#include <grp.h>
+#include <poll.h>
 #include <pwd.h>
+#include <sys/wait.h>
 #include <notify.h>
 #include <mach/mach_time.h>
 
@@ -1955,25 +1958,40 @@ static void fill_solid_bgra(uint8_t *base, uint32_t stride, struct ca_clip clip,
     }
 }
 
-/* ---- #150 (3): user desktop wallpaper from com.apple.desktop prefs ----
- * The compositor runs as root, so resolve the logged-in user's home first.
- * The binary prefs plist is decoded with the shared bplist00 codec and the
- * selected PNG/JPEG is aspect-filled into the BGRA cache. System Settings
- * notifies this compositor over notifyd when the selection changes; the
- * notification fd is registered with the idle kqueue so there is zero
- * polling. The same prefs load at startup makes the wallpaper survive a
- * reboot. */
+/* ---- #150 (3): user desktop wallpaper decoded out-of-process ------------
+ * SkyLightServer runs as root, so it never opens the user's wallpaper prefs
+ * or decodes an image itself.  A background thread drops to the logged-in
+ * user's uid/gid, runs /usr/libexec/eden-wallpaper, and receives finished
+ * BGRA pixels over a pipe.  g_ca_lock is only taken briefly to swap in the
+ * completed buffer, never during file reads or image decoding. */
 #define WP_NOTIFY_TOPIC "com.apple.desktop.pictureChanged"
-static char g_wp_cached_user[64];
-static char g_wp_cached_home[384];
-static long long g_wp_pref_mtime_ns;
-static long long g_wp_pref_size;
-static int g_wp_pref_seen;
-static char g_wp_applied_path[1024];
+#define WP_HELPER_BIN "/usr/libexec/eden-wallpaper"
+#define WP_REPLY_MAGIC 0x4C445057u /* "WPDL" */
+#define WP_REPLY_VERSION 1u
+#define WP_STATUS_OK 0u
+#define WP_HELPER_TIMEOUT_MS 15000
+
+typedef struct {
+    uint32_t magic;
+    uint32_t version;
+    uint32_t status;
+    uint32_t width;
+    uint32_t height;
+} wp_reply_t;
+
 static int g_wp_notify_fd = -1;
 static int g_wp_notify_token = NOTIFY_TOKEN_INVALID;
+static pthread_mutex_t g_wp_state_lock = PTHREAD_MUTEX_INITIALIZER;
+static int g_wp_busy;
+static int g_wp_pending;
+static uint32_t g_wp_req_w;
+static uint32_t g_wp_req_h;
 
-static void wallpaper_pref_path(char *out, size_t cap) {
+static void wallpaper_request_async(uint32_t w, uint32_t h);
+static void ensure_wallpaper_cache_locked(uint32_t w, uint32_t h);
+
+static void wp_resolve_pref_and_user(char *pref_out, size_t pref_cap, char *user_out,
+                                     size_t user_cap, uid_t *uid_out, gid_t *gid_out) {
     char user[64] = "eden";
     FILE *fp = fopen("/etc/eden-login-user", "r");
     if (fp != NULL) {
@@ -1991,155 +2009,237 @@ static void wallpaper_pref_path(char *out, size_t cap) {
         }
         fclose(fp);
     }
-    if (strcmp(user, g_wp_cached_user) != 0 || !g_wp_cached_home[0]) {
-        char home[384] = "";
-        struct passwd *pw = getpwnam(user);
-        if (pw != NULL && pw->pw_dir && pw->pw_dir[0])
-            snprintf(home, sizeof(home), "%s", pw->pw_dir);
-        if (!home[0]) {
-            pw = getpwnam("eden");
-            if (pw != NULL && pw->pw_dir && pw->pw_dir[0])
-                snprintf(home, sizeof(home), "%s", pw->pw_dir);
+    char home[384] = "";
+    uid_t uid = 501;
+    gid_t gid = 20;
+    struct passwd pwd, *res = NULL;
+    char pwbuf[4096];
+    if (getpwnam_r(user, &pwd, pwbuf, sizeof(pwbuf), &res) == 0 && res != NULL) {
+        uid = res->pw_uid;
+        gid = res->pw_gid;
+        if (res->pw_dir != NULL && res->pw_dir[0]) {
+            snprintf(home, sizeof(home), "%s", res->pw_dir);
+            if (uid != 0 && strcmp(home, "/var/root") == 0)
+                snprintf(home, sizeof(home), "/Users/%s", user);
         }
-        if (!home[0])
-            snprintf(home, sizeof(home), "/Users/eden");
-        snprintf(g_wp_cached_user, sizeof(g_wp_cached_user), "%s", user);
-        snprintf(g_wp_cached_home, sizeof(g_wp_cached_home), "%s", home);
     }
-    snprintf(out, cap, "%s/Library/Preferences/com.apple.desktop.plist", g_wp_cached_home);
+    if (!home[0])
+        snprintf(home, sizeof(home), "/Users/%s", user);
+    if (user_out != NULL && user_cap > 0)
+        snprintf(user_out, user_cap, "%s", user);
+    if (uid_out != NULL)
+        *uid_out = uid;
+    if (gid_out != NULL)
+        *gid_out = gid;
+    if (pref_out != NULL && pref_cap > 0)
+        snprintf(pref_out, pref_cap, "%s/Library/Preferences/com.apple.desktop.plist", home);
 }
 
-static int wallpaper_xml_extract(const char *buf, char *out, size_t cap) {
-    static const char *const keys[2] = {"EdenDesktopPicture", "ImageFilePath"};
-    out[0] = '\0';
-    for (int k = 0; k < 2 && !out[0]; k++) {
-        char kpat[96];
-        snprintf(kpat, sizeof(kpat), "<key>%s</key>", keys[k]);
-        const char *p = strstr(buf, kpat);
-        if (!p)
-            continue;
-        p = strstr(p + strlen(kpat), "<string>");
-        if (!p)
-            continue;
-        p += 8;
-        const char *e = strstr(p, "</string>");
-        if (!e)
-            continue;
-        size_t n = (size_t)(e - p);
-        if (n >= cap)
-            n = cap - 1;
-        size_t j = 0;
-        for (size_t i = 0; i < n && j + 1 < cap; i++) {
-            if (strncmp(p + i, "&amp;", 5) == 0) {
-                out[j++] = '&';
-                i += 4;
-            } else if (strncmp(p + i, "&lt;", 4) == 0) {
-                out[j++] = '<';
-                i += 3;
-            } else if (strncmp(p + i, "&gt;", 4) == 0) {
-                out[j++] = '>';
-                i += 3;
-            } else {
-                out[j++] = p[i];
-            }
-        }
-        out[j] = '\0';
-    }
-    return out[0] ? 1 : 0;
+static long long wp_mono_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000LL + (long long)ts.tv_nsec / 1000000LL;
 }
 
-static int wallpaper_read_selected_from_file(const char *path, char *out, size_t cap) {
-    out[0] = '\0';
-    int fd = open(path, O_RDONLY);
-    if (fd < 0)
-        return 0;
-    struct stat st;
-    if (fstat(fd, &st) != 0 || st.st_size <= 0 || st.st_size > 4 * 1024 * 1024) {
-        close(fd);
-        return 0;
-    }
-    size_t len = (size_t)st.st_size;
-    uint8_t *buf = (uint8_t *)malloc(len + 1);
-    if (!buf) {
-        close(fd);
-        return 0;
-    }
+/* Read exactly len bytes from a pipe before deadline_ms; never blocks inside
+ * g_ca_lock (caller does not hold it). */
+static int wp_read_exact(int fd, void *buf, size_t len, long long deadline_ms) {
+    uint8_t *p = (uint8_t *)buf;
     size_t got = 0;
     while (got < len) {
-        ssize_t r = read(fd, buf + got, len - got);
-        if (r < 0) {
+        long long now = wp_mono_ms();
+        if (now >= deadline_ms)
+            return 0;
+        int timeout = (int)(deadline_ms - now);
+        if (timeout > 500)
+            timeout = 500;
+        struct pollfd pfd;
+        pfd.fd = fd;
+        pfd.events = POLLIN;
+        pfd.revents = 0;
+        int pr = poll(&pfd, 1, timeout);
+        if (pr < 0) {
             if (errno == EINTR)
                 continue;
-            break;
+            return 0;
         }
-        if (r == 0)
-            break;
-        got += (size_t)r;
+        if (pr == 0)
+            continue;
+        if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) {
+            /* Drain any bytes still buffered before reporting EOF. */
+            ssize_t n = read(fd, p + got, len - got);
+            if (n > 0) {
+                got += (size_t)n;
+                continue;
+            }
+            return 0;
+        }
+        ssize_t n = read(fd, p + got, len - got);
+        if (n < 0) {
+            if (errno == EINTR)
+                continue;
+            return 0;
+        }
+        if (n == 0)
+            return 0;
+        got += (size_t)n;
     }
-    close(fd);
-    if (got == 0) {
-        free(buf);
+    return 1;
+}
+
+/* Run the helper as the logged-in user and fill out_bgra (caller-owned,
+ * width*height pixels).  Returns 1 only for a complete validated reply. */
+static int wp_fetch_pixels(const char *pref, const char *user, uid_t uid, gid_t gid, uint32_t w,
+                           uint32_t h, uint32_t *out_bgra) {
+    if (access(WP_HELPER_BIN, X_OK) != 0)
+        return 0;
+    int pfd[2];
+    if (pipe(pfd) != 0)
+        return 0;
+    char wstr[24], hstr[24];
+    snprintf(wstr, sizeof(wstr), "%u", w);
+    snprintf(hstr, sizeof(hstr), "%u", h);
+    char *argv[] = {(char *)WP_HELPER_BIN, (char *)"--width", wstr, (char *)"--height", hstr,
+                    (char *)"--pref",      (char *)pref,      NULL};
+    char *envp[] = {(char *)"PATH=/usr/bin:/bin", NULL};
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(pfd[0]);
+        close(pfd[1]);
         return 0;
     }
-    buf[got] = '\0';
-    bp_node_t *root = NULL;
-    if (bp_decode(buf, got, &root) == 0 && root != NULL) {
-        const char *found = NULL;
-        if (root->type == BP_DICT) {
-            const bp_node_t *n = bp_dict_get(root, "EdenDesktopPicture");
-            if (n && n->type == BP_STRING)
-                found = n->u.str.utf8;
-            if (!found || !found[0]) {
-                const bp_node_t *bg = bp_dict_get(root, "Background");
-                if (bg && bg->type == BP_DICT) {
-                    const bp_node_t *def = bp_dict_get(bg, "default");
-                    if (def && def->type == BP_DICT) {
-                        const bp_node_t *img = bp_dict_get(def, "ImageFilePath");
-                        if (!img)
-                            img = bp_dict_get(def, "NewImageFilePath");
-                        if (img && img->type == BP_STRING)
-                            found = img->u.str.utf8;
-                    }
-                }
-            }
-            if (found && found[0])
-                snprintf(out, cap, "%s", found);
+    if (pid == 0) {
+        close(pfd[0]);
+        if (dup2(pfd[1], STDOUT_FILENO) == -1)
+            _exit(127);
+        if (pfd[1] != STDOUT_FILENO)
+            close(pfd[1]);
+        int devnull_r = open("/dev/null", O_RDONLY);
+        if (devnull_r >= 0) {
+            (void)dup2(devnull_r, STDIN_FILENO);
+            if (devnull_r > STDERR_FILENO)
+                close(devnull_r);
         }
-        bp_free(root);
-    } else if (root != NULL) {
-        bp_free(root);
+        int devnull_w = open("/dev/null", O_WRONLY);
+        if (devnull_w >= 0) {
+            (void)dup2(devnull_w, STDERR_FILENO);
+            if (devnull_w > STDERR_FILENO)
+                close(devnull_w);
+        }
+        if (getuid() == 0) {
+            gid_t groups[1] = {gid};
+            (void)setgroups(1, groups);
+            if (setgid(gid) != 0 || setuid(uid) != 0)
+                _exit(126);
+        }
+        execve(WP_HELPER_BIN, argv, envp);
+        _exit(127);
     }
-    if (!out[0] && memchr(buf, '<', got) != NULL)
-        (void)wallpaper_xml_extract((const char *)buf, out, cap);
-    free(buf);
-    return out[0] ? 1 : 0;
-}
 
-static void wallpaper_bake_selected_locked(const char *selected) {
-    if (!g_disp.wallpaper_cache || g_disp.wallpaper_w == 0 || g_disp.wallpaper_h == 0)
-        return;
+    close(pfd[1]);
+    long long deadline = wp_mono_ms() + WP_HELPER_TIMEOUT_MS;
+    wp_reply_t rep;
+    memset(&rep, 0, sizeof(rep));
     int ok = 0;
-    if (selected && selected[0] && access(selected, R_OK) == 0) {
-        ok = sl_chrome_bake_wallpaper_from_file(selected, g_disp.wallpaper_cache,
-                                                g_disp.wallpaper_w, g_disp.wallpaper_h);
-    }
-    if (!ok)
-        sl_chrome_bake_twilight_wallpaper(g_disp.wallpaper_cache, g_disp.wallpaper_w,
-                                          g_disp.wallpaper_h);
-    snprintf(g_wp_applied_path, sizeof(g_wp_applied_path), "%s", ok ? selected : "");
+    if (wp_read_exact(pfd[0], &rep, sizeof(rep), deadline) && rep.magic == WP_REPLY_MAGIC &&
+        rep.version == WP_REPLY_VERSION && rep.status == WP_STATUS_OK && rep.width == w &&
+        rep.height == h &&
+        wp_read_exact(pfd[0], out_bgra, (size_t)w * (size_t)h * sizeof(uint32_t), deadline))
+        ok = 1;
+    close(pfd[0]);
+    /* SkyLightServer ignores SIGCHLD (children are auto-reaped), so waitpid
+     * would fail with ECHILD.  A complete validated frame is sufficient: the
+     * helper writes the payload before exiting, and its own alarm(12s) bounds
+     * any stuck decode before our 15s deadline. */
+    (void)pid;
+    (void)user;
+    return ok;
 }
 
-static void wallpaper_snapshot_pref_locked(const char *pref, struct stat *out_st, int *have) {
-    *have = (stat(pref, out_st) == 0);
-    if (*have) {
-        g_wp_pref_mtime_ns = (long long)out_st->st_mtimespec.tv_sec * 1000000000LL +
-                             (long long)out_st->st_mtimespec.tv_nsec;
-        g_wp_pref_size = (long long)out_st->st_size;
-    } else {
-        g_wp_pref_mtime_ns = 0;
-        g_wp_pref_size = 0;
+static void wp_install_result(uint32_t w, uint32_t h, uint32_t *buf) {
+    if (buf == NULL || w == 0 || h == 0)
+        return;
+    uint32_t *old = NULL;
+    int swapped = 0;
+    pthread_mutex_lock(&g_ca_lock);
+    if (g_disp.wallpaper_cache != NULL && g_disp.wallpaper_w == w && g_disp.wallpaper_h == h) {
+        old = g_disp.wallpaper_cache;
+        g_disp.wallpaper_cache = buf;
+        if (sl_vk_comp_is_active())
+            (void)sl_vk_comp_upload_wallpaper(buf, w, h);
+        swapped = 1;
     }
-    g_wp_pref_seen = 1;
+    pthread_mutex_unlock(&g_ca_lock);
+    if (swapped) {
+        free(old);
+        ca_damage_mark_full();
+        ca_damage_notify();
+    } else {
+        free(buf);
+    }
+}
+
+static void wp_fetch_one(uint32_t w, uint32_t h) {
+    if (w == 0 || h == 0 || (uint64_t)w * (uint64_t)h > 64ULL * 1024ULL * 1024ULL)
+        return;
+    uint32_t *buf = (uint32_t *)calloc((size_t)w * (size_t)h, sizeof(uint32_t));
+    if (buf == NULL)
+        return;
+    char pref[512] = "";
+    char user[64] = "";
+    uid_t uid = 501;
+    gid_t gid = 20;
+    wp_resolve_pref_and_user(pref, sizeof(pref), user, sizeof(user), &uid, &gid);
+    int ok = wp_fetch_pixels(pref, user, uid, gid, w, h, buf);
+    if (!ok)
+        sl_chrome_bake_twilight_wallpaper(buf, w, h);
+    wp_install_result(w, h, buf);
+}
+
+static void *wp_worker_main(void *arg) {
+    (void)arg;
+    for (;;) {
+        pthread_mutex_lock(&g_wp_state_lock);
+        uint32_t w = g_wp_req_w;
+        uint32_t h = g_wp_req_h;
+        g_wp_pending = 0;
+        pthread_mutex_unlock(&g_wp_state_lock);
+
+        wp_fetch_one(w, h);
+
+        pthread_mutex_lock(&g_wp_state_lock);
+        if (!g_wp_pending) {
+            g_wp_busy = 0;
+            pthread_mutex_unlock(&g_wp_state_lock);
+            return NULL;
+        }
+        pthread_mutex_unlock(&g_wp_state_lock);
+    }
+}
+
+static void wallpaper_request_async(uint32_t w, uint32_t h) {
+    if (w == 0 || h == 0)
+        return;
+    pthread_mutex_lock(&g_wp_state_lock);
+    g_wp_req_w = w;
+    g_wp_req_h = h;
+    if (g_wp_busy) {
+        g_wp_pending = 1;
+        pthread_mutex_unlock(&g_wp_state_lock);
+        return;
+    }
+    g_wp_busy = 1;
+    g_wp_pending = 0;
+    pthread_mutex_unlock(&g_wp_state_lock);
+    pthread_t th;
+    if (pthread_create(&th, NULL, wp_worker_main, NULL) == 0) {
+        pthread_detach(th);
+    } else {
+        pthread_mutex_lock(&g_wp_state_lock);
+        g_wp_busy = 0;
+        pthread_mutex_unlock(&g_wp_state_lock);
+    }
 }
 
 /* Atmospheric twilight mountain horizon wallpaper (P7-VF6c), cached once per
@@ -2150,7 +2250,7 @@ static void ensure_wallpaper_cache_locked(uint32_t w, uint32_t h) {
     if (g_disp.wallpaper_cache != NULL && g_disp.wallpaper_w == w && g_disp.wallpaper_h == h)
         return;
     free(g_disp.wallpaper_cache);
-    g_disp.wallpaper_cache = (uint32_t *)malloc((size_t)w * (size_t)h * sizeof(uint32_t));
+    g_disp.wallpaper_cache = (uint32_t *)calloc((size_t)w * (size_t)h, sizeof(uint32_t));
     if (g_disp.wallpaper_cache == NULL) {
         g_disp.wallpaper_w = 0;
         g_disp.wallpaper_h = 0;
@@ -2158,45 +2258,8 @@ static void ensure_wallpaper_cache_locked(uint32_t w, uint32_t h) {
     }
     g_disp.wallpaper_w = w;
     g_disp.wallpaper_h = h;
-    char pref[512];
-    wallpaper_pref_path(pref, sizeof(pref));
-    char selected[1024];
-    (void)wallpaper_read_selected_from_file(pref, selected, sizeof(selected));
-    wallpaper_bake_selected_locked(selected);
-    struct stat st;
-    int have = 0;
-    wallpaper_snapshot_pref_locked(pref, &st, &have);
-}
-
-static int wallpaper_reload_locked(int reread) {
-    if (!g_disp.wallpaper_cache || g_disp.wallpaper_w == 0 || g_disp.wallpaper_h == 0)
-        return 0;
-    char pref[512];
-    wallpaper_pref_path(pref, sizeof(pref));
-    struct stat st;
-    int have = (stat(pref, &st) == 0);
-    long long mt = 0, sz = 0;
-    if (have) {
-        mt = (long long)st.st_mtimespec.tv_sec * 1000000000LL + (long long)st.st_mtimespec.tv_nsec;
-        sz = (long long)st.st_size;
-    }
-    if (!reread && g_wp_pref_seen && mt == g_wp_pref_mtime_ns && sz == g_wp_pref_size)
-        return 0;
-    g_wp_pref_seen = 1;
-    g_wp_pref_mtime_ns = mt;
-    g_wp_pref_size = sz;
-    char selected[1024];
-    selected[0] = '\0';
-    if (have)
-        (void)wallpaper_read_selected_from_file(pref, selected, sizeof(selected));
-    if (strcmp(selected, g_wp_applied_path) == 0)
-        return 0;
-    wallpaper_bake_selected_locked(selected);
-    if (sl_vk_comp_is_active()) {
-        (void)sl_vk_comp_upload_wallpaper(g_disp.wallpaper_cache, g_disp.wallpaper_w,
-                                          g_disp.wallpaper_h);
-    }
-    return 1;
+    sl_chrome_bake_twilight_wallpaper(g_disp.wallpaper_cache, w, h);
+    wallpaper_request_async(w, h);
 }
 
 static void wallpaper_notify_setup_locked(void) {
@@ -2222,11 +2285,13 @@ static void wallpaper_notify_refresh(void) {
         uint32_t fired = 0;
         (void)read(g_wp_notify_fd, &fired, sizeof(fired));
     }
+    uint32_t w = 0, h = 0;
     pthread_mutex_lock(&g_ca_lock);
-    if (wallpaper_reload_locked(1))
-        ca_damage_mark_full();
+    w = g_disp.width;
+    h = g_disp.height;
     pthread_mutex_unlock(&g_ca_lock);
-    ca_damage_notify();
+    if (w > 0 && h > 0)
+        wallpaper_request_async(w, h);
 }
 
 static void draw_desktop_wallpaper_bgra(uint8_t *base, uint32_t w, uint32_t h, uint32_t stride,

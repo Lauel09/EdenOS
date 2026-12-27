@@ -221,6 +221,7 @@ struct sconn {
     char menu_items[CA_MENU_ITEMS_MAX];
     uint32_t owner_id;
     int app_registered;
+    int32_t activation_policy; /* -1 until AppKit reports an explicit policy */
     sl_app_registration_t app_reg;
     sl_notify_interests_t conn_notify;
     sl_notify_interests_t proc_notify;
@@ -1623,6 +1624,7 @@ static void handle_40202(mach_port_t reply_port, unsigned int req_bits, struct s
         conn = calloc(1, sizeof(*conn));
         if (conn != NULL) {
             conn->refcnt = 1; /* owned by handle_40202 until handed off */
+            conn->activation_policy = -1;
             pthread_mutex_lock(&g_wlock);
             conn->owner_id = g_next_owner_id++;
             pthread_mutex_unlock(&g_wlock);
@@ -4435,6 +4437,7 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h, s
     memset(&rep, 0, sizeof(rep));
     int dirty = 0;
     int pub_winlist = 0;
+    int pub_winlist_force = 0;
     int pub_menubar = 0;
     struct sconn *wake_conn = NULL;
     uint32_t dismissed_grab_wid = 0u;
@@ -4650,6 +4653,18 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h, s
             wm_mark_switcher_dirty_locked();
         dirty = 1;
         break;
+    case CA_WM_ACT_SET_ACTIVATION_POLICY:
+        if (conn == NULL || req->w < 0 || req->w > 2) {
+            rep.status = 1001;
+            break;
+        }
+        if (conn->activation_policy != (int32_t)req->w) {
+            conn->activation_policy = (int32_t)req->w;
+            /* Dock rebuilds its tiles on window-list changes; publish one so
+             * runtime setActivationPolicy: updates tile visibility promptly. */
+            pub_winlist_force = 1;
+        }
+        break;
     case CA_WM_ACT_SET_CURSOR_SHAPE: {
         int hw_cur = ca_render_server_hw_cursor_available();
         if (!hw_cur)
@@ -4841,7 +4856,7 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h, s
         rep.height = (uint32_t)s->h;
     }
     wm_winlist_snapshot_locked(&wl_after);
-    pub_winlist = sls_winlist_snapshot_changed(&wl_before, &wl_after);
+    pub_winlist = sls_winlist_snapshot_changed(&wl_before, &wl_after) || pub_winlist_force;
     int pub_focus = sls_focus_notify_needed_locked();
     int pub_shield = sls_shield_notify_needed_locked();
     pthread_mutex_unlock(&g_wlock);
@@ -5050,6 +5065,27 @@ static void handle_win_set_input_rect(mach_port_t reply_port, mach_msg_header_t 
     }
     pthread_mutex_unlock(&g_wlock);
     send_win_reply(reply_port, CA_MSG_WIN_SET_INPUT_RECT, &rep);
+}
+
+static void handle_app_policy_query(mach_port_t reply_port, mach_msg_header_t *h) {
+    ca_msg_app_policy_req_t *req = (ca_msg_app_policy_req_t *)h;
+    ca_msg_app_policy_rep_t rep;
+    memset(&rep, 0, sizeof(rep));
+    rep.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0);
+    rep.header.msgh_size = sizeof(rep);
+    rep.header.msgh_remote_port = reply_port;
+    rep.header.msgh_id = CA_MSG_APP_POLICY_QUERY + 100;
+    rep.status = 0;
+    rep.policy = -1;
+    pthread_mutex_lock(&g_wlock);
+    for (struct sconn *c = g_conns; c != NULL; c = c->next) {
+        if (!c->dead && c->pid == (pid_t)req->pid) {
+            rep.policy = c->activation_policy;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_wlock);
+    (void)ca_send_mach_reply(&rep.header, sizeof(rep), "W6SKY");
 }
 
 static void handle_drag_begin(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
@@ -7988,6 +8024,9 @@ static void dispatch(mach_msg_header_t *h, struct sconn *conn) {
         break;
     case CA_MSG_WIN_SET_INPUT_RECT:
         handle_win_set_input_rect(reply_port, h);
+        break;
+    case CA_MSG_APP_POLICY_QUERY:
+        handle_app_policy_query(reply_port, h);
         break;
     default:
         if (ca_render_server_dispatch(h))

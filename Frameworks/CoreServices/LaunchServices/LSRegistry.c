@@ -816,6 +816,15 @@ OSStatus LSOpenFromURLSpec(const LSLaunchURLSpec *inLaunchSpec,
                 }
             }
         }
+        if (!matched_path[0]) {
+            for (size_t i = 0; i < g_entry_count; i++) {
+                if (g_entries[i].data_alt) {
+                    snprintf(matched_path, sizeof(matched_path), "%s", g_entries[i].path);
+                    snprintf(matched_exec, sizeof(matched_exec), "%s", g_entries[i].executable);
+                    break;
+                }
+            }
+        }
         pthread_mutex_unlock(&g_ls_mu);
 
         if (!matched_path[0]) return kLSApplicationNotFoundErr;
@@ -897,7 +906,9 @@ OSStatus LSCanURLAcceptURL(CFURLRef inItemURL, CFURLRef inTargetURL,
         const char *ext = path_extension(item_path);
         if (ext && strlist_contains_ci(&entry.extensions, ext)) {
             *outAcceptsItem = true;
-        } else if (!ext && entry.data_owner) {
+        } else if (!ext && (entry.data_owner || entry.data_alt)) {
+            *outAcceptsItem = true;
+        } else if (entry.data_alt) {
             *outAcceptsItem = true;
         }
     } else {
@@ -943,7 +954,7 @@ CFArrayRef LSCopyApplicationURLsForURL(CFURLRef inURL, LSRolesMask inRoleMask) {
         bool match = false;
         if (is_file) {
             if (ext) match = strlist_contains_ci(&g_entries[i].extensions, ext);
-            if (!match && !ext) match = g_entries[i].data_owner;
+            if (!match && !ext) match = g_entries[i].data_owner || g_entries[i].data_alt;
         } else {
             match = strlist_contains_ci(&g_entries[i].schemes, scheme);
         }

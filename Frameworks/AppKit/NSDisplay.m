@@ -44,6 +44,7 @@ SOFTWARE. */
 #import <SkyLight/SkyLight.h>
 #import <CoreFoundation/CoreFoundation.h>
 #include "../../CoreServices/SkyLightServer/CARenderProto.h"
+#include <eden/HarmonyMetrics.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
@@ -358,11 +359,19 @@ static NSImage *W10SymbolImage(NSString *symbolName, CGFloat pointSize, NSColor 
 }
 
 - (void)drawInteriorWithFrame:(NSRect)cellFrame inView:(NSView *)controlView {
-    (void)controlView;
     CGFloat iconSz = 16.0;
     NSRect ir = NSMakeRect(cellFrame.origin.x + 5.0,
                            floor(cellFrame.origin.y + (cellFrame.size.height - iconSz) * 0.5),
                            iconSz, iconSz);
+    CGContextRef iconCtx = [[NSGraphicsContext currentContext] graphicsPort];
+    BOOL flipIcon = (controlView != nil && [controlView isFlipped] && iconCtx != NULL);
+    if (flipIcon) {
+        /* Icons are authored in a y-up coordinate system; mirror around the
+         * glyph rect so folder/.. /app icons stay upright in a flipped table. */
+        CGContextSaveGState(iconCtx);
+        CGContextTranslateCTM(iconCtx, 0.0, 2.0 * ir.origin.y + ir.size.height);
+        CGContextScaleCTM(iconCtx, 1.0, -1.0);
+    }
     if (self.w10IconKind == 1) { /* folder */
         [[NSColor systemBlueColor] setFill];
         NSBezierPath *back = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(ir.origin.x, ir.origin.y + 7.0, 8.0, 7.0) xRadius:1.5 yRadius:1.5];
@@ -405,13 +414,13 @@ static NSImage *W10SymbolImage(NSString *symbolName, CGFloat pointSize, NSColor 
         NSRectFill(NSMakeRect(page.origin.x + 2.5, page.origin.y + 7.0, 7.0, 1.2));
         NSRectFill(NSMakeRect(page.origin.x + 2.5, page.origin.y + 10.0, 4.5, 1.2));
     }
+    if (flipIcon)
+        CGContextRestoreGState(iconCtx);
 
     CGFloat textX = NSMaxX(ir) + 7.0;
     CGFloat availW = NSMaxX(cellFrame) - textX - 4.0;
     if (availW <= 4.0)
         return;
-    NSRect textRect = NSMakeRect(textX, cellFrame.origin.y,
-                                 availW, cellFrame.size.height);
     NSString *val = [self stringValue] ?: @"";
     NSFont *font = [self font] ?: [NSFont systemFontOfSize:13.0];
     NSColor *fg = [self textColor] ?: [NSColor labelColor];
@@ -422,6 +431,11 @@ static NSImage *W10SymbolImage(NSString *symbolName, CGFloat pointSize, NSColor 
         NSForegroundColorAttributeName : fg,
         NSParagraphStyleAttributeName : ps
     };
+    NSSize textSize = [val sizeWithAttributes:attrs];
+    CGFloat textY = cellFrame.origin.y;
+    if (textSize.height > 0.0 && textSize.height < cellFrame.size.height)
+        textY += floor((cellFrame.size.height - textSize.height) * 0.5);
+    NSRect textRect = NSMakeRect(textX, textY, availW, cellFrame.size.height - (textY - cellFrame.origin.y));
     [val drawInRect:textRect withAttributes:attrs];
     [ps release];
 }
@@ -491,8 +505,14 @@ static NSImage *W10SymbolImage(NSString *symbolName, CGFloat pointSize, NSColor 
 - (void)drawRect:(NSRect)dirtyRect {
     (void)dirtyRect;
     NSRect b = [self bounds];
+    /* Match the panel's rounded bottom/top-left corners; the sidebar fills the
+     * full height on the left edge, so keep only its left corners rounded. */
+    CGFloat radius = HM_CORNER_RADIUS_WINDOW_PT;
     [[NSColor controlBackgroundColor] setFill];
-    NSRectFill(b);
+    NSBezierPath *bg = [NSBezierPath bezierPathWithRoundedRect:b xRadius:radius yRadius:radius];
+    [bg fill];
+    if (b.size.width > radius)
+        NSRectFill(NSMakeRect(radius, 0.0, b.size.width - radius, b.size.height));
     [[NSColor separatorColor] setFill];
     NSRectFill(NSMakeRect(b.size.width - 1.0, 0.0, 1.0, b.size.height));
 
@@ -513,21 +533,32 @@ static NSImage *W10SymbolImage(NSString *symbolName, CGFloat pointSize, NSColor 
             NSRect ir = NSMakeRect(row.origin.x + 8.0,
                                    floor(row.origin.y + (row.size.height - 16.0) * 0.5),
                                    16.0, 16.0);
-            [sym drawInRect:ir fromRect:NSZeroRect
-                  operation:NSCompositingOperationSourceOver fraction:1.0];
+            CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
+            if (ctx != NULL) {
+                CGContextSaveGState(ctx);
+                CGContextTranslateCTM(ctx, 0.0, 2.0 * ir.origin.y + ir.size.height);
+                CGContextScaleCTM(ctx, 1.0, -1.0);
+                [sym drawInRect:ir fromRect:NSZeroRect
+                      operation:NSCompositingOperationSourceOver fraction:1.0];
+                CGContextRestoreGState(ctx);
+            } else {
+                [sym drawInRect:ir fromRect:NSZeroRect
+                      operation:NSCompositingOperationSourceOver fraction:1.0];
+            }
             textX = NSMaxX(ir) + 7.0;
         }
+        NSColor *textColor = [NSColor labelColor];
         NSDictionary *attrs = @{
             NSFontAttributeName : [NSFont systemFontOfSize:13.0],
-            NSForegroundColorAttributeName : selected ? [NSColor labelColor]
-                                                       : [NSColor labelColor]
+            NSForegroundColorAttributeName : textColor
         };
-        NSRect tr = NSMakeRect(textX, row.origin.y,
-                               NSMaxX(row) - textX - 4.0, row.size.height);
         NSMutableParagraphStyle *ps = [[NSMutableParagraphStyle alloc] init];
         [ps setLineBreakMode:NSLineBreakByTruncatingTail];
         NSMutableDictionary *mattrs = [attrs mutableCopy];
         [mattrs setObject:ps forKey:NSParagraphStyleAttributeName];
+        NSSize textSize = [_titles[i] sizeWithAttributes:mattrs];
+        CGFloat textY = row.origin.y + floor((row.size.height - textSize.height) * 0.5);
+        NSRect tr = NSMakeRect(textX, textY, NSMaxX(row) - textX - 4.0, textSize.height);
         [_titles[i] drawInRect:tr withAttributes:mattrs];
         [mattrs release];
         [ps release];
@@ -547,6 +578,36 @@ static NSImage *W10SymbolImage(NSString *symbolName, CGFloat pointSize, NSColor 
         [_target performSelector:_action withObject:_paths[(NSUInteger)idx]];
 #pragma clang diagnostic pop
     }
+}
+
+@end
+
+/* Rounded panel surface.  The window is non-opaque so SkyLight derives both
+ * the rounded clip and the alpha-shape drop shadow from this opaque rounded
+ * background; the old square full-window fill is replaced. */
+@interface W10PanelContentView : NSView
+@end
+
+@implementation W10PanelContentView
+
+- (BOOL)isOpaque {
+    return NO;
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    NSRect b = [self bounds];
+    CGFloat radius = HM_CORNER_RADIUS_WINDOW_PT;
+    NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:b xRadius:radius yRadius:radius];
+    [[NSColor windowBackgroundColor] setFill];
+    [p fill];
+    [[NSColor separatorColor] setStroke];
+    NSRect strokeRect = NSInsetRect(b, 0.5, 0.5);
+    NSBezierPath *strokePath = [NSBezierPath bezierPathWithRoundedRect:strokeRect
+                                                               xRadius:radius
+                                                               yRadius:radius];
+    [strokePath setLineWidth:1.0];
+    [strokePath stroke];
 }
 
 @end
@@ -590,7 +651,13 @@ static NSImage *W10SymbolImage(NSString *symbolName, CGFloat pointSize, NSColor 
                      styleMask:NSWindowStyleMaskBorderless
                        backing:NSBackingStoreBuffered
                          defer:NO];
-    NSView *content = [self contentView];
+    [self setOpaque:NO];
+    [self setBackgroundColor:[NSColor clearColor]];
+    W10PanelContentView *panelContent =
+        [[W10PanelContentView alloc] initWithFrame:NSMakeRect(0, 0, 640, 420)];
+    [self setContentView:panelContent];
+    NSView *content = panelContent;
+    [panelContent release];
     NSScrollView *scroll;
     NSTableColumn *column;
 
@@ -911,9 +978,7 @@ static NSImage *W10SymbolImage(NSString *symbolName, CGFloat pointSize, NSColor 
     NSArray *names;
     NSUInteger i, count;
     BOOL allowFiles = _saveMode || ![_client isKindOfClass:[NSOpenPanel class]] || [(NSOpenPanel *)_client canChooseFiles];
-    /* Save panels always hide dotfiles (Hex Fiend sets showsHiddenFiles:YES on
-     * its save panel, but macOS never lists hidden files there). */
-    BOOL showHidden = !_saveMode && [_client respondsToSelector:@selector(showsHiddenFiles)] &&
+    BOOL showHidden = [_client respondsToSelector:@selector(showsHiddenFiles)] &&
                       [_client showsHiddenFiles];
 
     directory = [directory stringByStandardizingPath];
@@ -954,7 +1019,6 @@ static NSImage *W10SymbolImage(NSString *symbolName, CGFloat pointSize, NSColor 
     if (path.length == 0)
         return;
     [self loadDirectory:path];
-    [_nameField setStringValue:@""];
 }
 
 - (void)whereChanged:(id)sender {
@@ -963,7 +1027,6 @@ static NSImage *W10SymbolImage(NSString *symbolName, CGFloat pointSize, NSColor 
     NSString *path = [it representedObject];
     if ([path isKindOfClass:[NSString class]] && [path length] > 0) {
         [self loadDirectory:path];
-        [_nameField setStringValue:@""];
     }
 }
 
@@ -1010,7 +1073,14 @@ static NSImage *W10SymbolImage(NSString *symbolName, CGFloat pointSize, NSColor 
     NSInteger row = [_table selectedRow];
     if (row < 0 || row >= (NSInteger)[_entries count])
         return;
-    [_nameField setStringValue:[_entries objectAtIndex:(NSUInteger)row]];
+    NSString *entry = [_entries objectAtIndex:(NSUInteger)row];
+    if ([entry isEqualToString:@".."])
+        return;
+    BOOL isDir = NO;
+    NSString *full = [_directory stringByAppendingPathComponent:entry];
+    if ([[NSFileManager defaultManager] fileExistsAtPath:full isDirectory:&isDir] && isDir)
+        return;
+    [_nameField setStringValue:entry];
 }
 
 - (void)tableDoubleClick:(id)sender {
@@ -1024,7 +1094,6 @@ static NSImage *W10SymbolImage(NSString *symbolName, CGFloat pointSize, NSColor 
     path=[[_directory stringByAppendingPathComponent:name] stringByStandardizingPath];
     if([[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&isDir] && isDir){
         [self loadDirectory:path];
-        [_nameField setStringValue:@""];
     } else {
         [_nameField setStringValue:name];
         [self accept:nil];
@@ -1145,11 +1214,22 @@ static NSImage *W10SymbolImage(NSString *symbolName, CGFloat pointSize, NSColor 
             return;
         }
         [self loadDirectory:path];
-        [_nameField setStringValue:@""];
         return;
     }
     if (!_saveMode && (!exists || !canChooseFiles))
         return;
+    if (_saveMode && exists && !isDir) {
+        NSAlert *alert = [[NSAlert alloc] init];
+        [alert setMessageText:[NSString stringWithFormat:@"A file named \u201c%@\u201d already exists. Do you want to replace it?",
+                                                         [path lastPathComponent]]];
+        [alert setInformativeText:@"Replacing it will overwrite its current contents."];
+        [alert addButtonWithTitle:@"Replace"];
+        [alert addButtonWithTitle:@"Cancel"];
+        NSInteger choice = [alert runModal];
+        [alert release];
+        if (choice != NSAlertFirstButtonReturn)
+            return;
+    }
 
     [_client _setFilename:path];
     if (!_saveMode)

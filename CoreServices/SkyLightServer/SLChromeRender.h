@@ -36,10 +36,6 @@ void sl_chrome_warmup(void);
  * buffer (matches /Users/ariya/eden-os/desktop-mockup.jpeg, zero banding). */
 void sl_chrome_bake_twilight_wallpaper(uint32_t *dst_bgra, uint32_t w, uint32_t h);
 
-/* Decode a user-selected image (PNG/JPEG) aspect-filled into dst_bgra. */
-int sl_chrome_bake_wallpaper_from_file(const char *path, uint32_t *dst_bgra, uint32_t w,
-                                       uint32_t h);
-
 /* Draw cached Retina CoreText text vertically centered in [box_y, box_y+box_h]
  * and horizontally aligned within [box_x, box_x+box_w], with automatic
  * ellipsis truncation and zero per-frame CoreText shaping on cache hits.

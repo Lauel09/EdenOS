@@ -707,6 +707,14 @@ if [ "$NEED_STAGE" -eq 1 ]; then
         mkdir -p "$STAGE_ROOT"
         cp -a "$SYSROOT/." "$STAGE_ROOT/"
     fi
+    # macOS clonefile/cp strips setuid/setgid bits; restore them so newly
+    # installed setuid utilities such as su keep their privilege mode.
+    (cd "$SYSROOT" && find . -perm -4000 -print) | while IFS= read -r _sp; do
+        chmod u+s "$STAGE_ROOT/$_sp" 2>/dev/null || true
+    done
+    (cd "$SYSROOT" && find . -perm -2000 -print) | while IFS= read -r _sp; do
+        chmod g+s "$STAGE_ROOT/$_sp" 2>/dev/null || true
+    done
 
     # Strip gate-only autorun commands and internal test harnesses from /Applications (P0-LIVE-5)
     rm -f "$STAGE_ROOT/usr/local/share/gate-cmds.sh"

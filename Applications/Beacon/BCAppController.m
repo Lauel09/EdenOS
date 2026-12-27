@@ -433,7 +433,7 @@ static const CGFloat kBCTopBarHeight = 68.0;
 static const CGFloat kBCFooterHeight = 32.0;
 
 - (BOOL)isOpaque {
-    return YES;
+    return NO;
 }
 
 - (void)drawRect:(NSRect)dirtyRect {
@@ -441,6 +441,18 @@ static const CGFloat kBCFooterHeight = 32.0;
     NSRect b = self.bounds;
     CGFloat w = NSWidth(b);
     CGFloat h = NSHeight(b);
+    CGFloat radius = HM_CORNER_RADIUS_WINDOW_PT;
+
+    /* Clip the whole surface to the rounded Spotlight-style shell so the
+     * corners stay transparent for SkyLight's alpha-shape shadow. */
+    CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
+    if (ctx != NULL) {
+        CGContextSaveGState(ctx);
+        NSBezierPath *clipPath = [NSBezierPath bezierPathWithRoundedRect:b
+                                                                 xRadius:radius
+                                                                 yRadius:radius];
+        [clipPath addClip];
+    }
 
     /* Base Harmony surface (heavy backdrop blur intentionally OFF) */
     [[self.theme windowBackground] setFill];
@@ -514,6 +526,9 @@ static const CGFloat kBCFooterHeight = 32.0;
     };
     [@"On-Demand  |  Local Only" drawInRect:NSMakeRect(w - 184.0, 7.0, 168.0, 16.0)
                              withAttributes:footRightAttrs];
+
+    if (ctx != NULL)
+        CGContextRestoreGState(ctx);
 }
 
 @end
@@ -676,6 +691,7 @@ static const CGFloat kBCFooterHeight = 32.0;
     [self.window setReleasedWhenClosed:NO];
     [self.window setOpaque:NO];
     [self.window setBackgroundColor:[NSColor clearColor]];
+    [self.window setHasShadow:YES];
 
     NSRect contentBounds = NSMakeRect(0.0, 0.0, winW, winH);
     self.rootView = [[BCRootView alloc] initWithFrame:contentBounds];

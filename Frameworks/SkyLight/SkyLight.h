@@ -452,6 +452,11 @@ void SLSGetFocusCacheStats(SLSFocusCacheStats *outStats);
 
 int SLSSetDockRect(CGSConnectionID cid, CGRect dockRect);
 int SLSSetAppearanceMode(CGSConnectionID cid, int darkMode);
+/* Current NSApplicationActivationPolicy for an app process (0 regular,
+ * 1 accessory, 2 prohibited).  SLSGetApplicationActivationPolicy returns
+ * kSLSErrorSuccess with *outPolicy == -1 when the app has not set one. */
+int SLSSetApplicationActivationPolicy(CGSConnectionID cid, int policy);
+int SLSGetApplicationActivationPolicy(CGSConnectionID cid, pid_t pid, int *outPolicy);
 int SLSGetCompositorStats(CGSConnectionID cid, uint64_t *outFrames,
                           uint64_t *outP99Us, uint32_t *outLastDirtyRects,
                           uint32_t *outMaxDirtyRects,

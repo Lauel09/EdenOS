@@ -39,10 +39,6 @@ extern void CGContextSetTextPosition(CGContextRef c, CGFloat x, CGFloat y);
 extern void CGContextSetBlendMode(CGContextRef c, int mode);
 extern void CGContextDrawImage(CGContextRef c, CGRect rect, CGImageRef image);
 extern void CGContextSetInterpolationQuality(CGContextRef c, int quality);
-typedef struct _O2ImageSource *CGImageSourceRef;
-extern CGImageSourceRef CGImageSourceCreateWithURL(CFURLRef url, CFDictionaryRef options);
-extern CGImageRef CGImageSourceCreateImageAtIndex(CGImageSourceRef src, size_t index,
-                                                  CFDictionaryRef options);
 extern void CGImageRelease(CGImageRef image);
 extern size_t CGImageGetWidth(CGImageRef image);
 extern size_t CGImageGetHeight(CGImageRef image);
@@ -349,58 +345,6 @@ void sl_chrome_bake_twilight_wallpaper(uint32_t *dst_bgra, uint32_t w, uint32_t 
     free(glow_x);
     free(vig_x);
     free(wisp_x);
-}
-
-/* Decode a user-selected PNG/JPEG desktop picture and bake it aspect-filled
- * into a w*h BGRA cache (uint32_t 0xAARRGGBB little-endian, matching scanout).
- * Returns 1 on success, 0 to let the caller keep the procedural wallpaper. */
-int sl_chrome_bake_wallpaper_from_file(const char *path, uint32_t *dst_bgra, uint32_t w,
-                                       uint32_t h) {
-    if (!path || !path[0] || !dst_bgra || w == 0 || h == 0)
-        return 0;
-    CFURLRef url = CFURLCreateFromFileSystemRepresentation(kCFAllocatorDefault, (const UInt8 *)path,
-                                                           (CFIndex)strlen(path), false);
-    if (!url)
-        return 0;
-    CGImageSourceRef src = CGImageSourceCreateWithURL(url, NULL);
-    CFRelease(url);
-    if (!src)
-        return 0;
-    CGImageRef img = CGImageSourceCreateImageAtIndex(src, 0, NULL);
-    CFRelease(src);
-    if (!img)
-        return 0;
-    size_t iw = CGImageGetWidth(img);
-    size_t ih = CGImageGetHeight(img);
-    if (iw == 0 || ih == 0) {
-        CGImageRelease(img);
-        return 0;
-    }
-    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-    CGContextRef ctx =
-        cs ? CGBitmapContextCreate(
-                 dst_bgra, (size_t)w, (size_t)h, 8, (size_t)w * 4u, cs,
-                 (CGBitmapInfo)(kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little))
-           : NULL;
-    if (cs)
-        CGColorSpaceRelease(cs);
-    if (!ctx) {
-        CGImageRelease(img);
-        return 0;
-    }
-    double scale = fmax((double)w / (double)iw, (double)h / (double)ih);
-    double dw = (double)iw * scale;
-    double dh = (double)ih * scale;
-    double dx = ((double)w - dw) * 0.5;
-    double dy = ((double)h - dh) * 0.5;
-    CGContextSetInterpolationQuality(ctx, 3 /* high */);
-    CGContextDrawImage(ctx, CGRectMake((CGFloat)dx, (CGFloat)dy, (CGFloat)dw, (CGFloat)dh), img);
-    CGContextRelease(ctx);
-    CGImageRelease(img);
-    /* Ensure an opaque desktop even for PNGs with alpha. */
-    for (uint32_t i = 0; i < (uint64_t)w * (uint64_t)h; i++)
-        dst_bgra[i] |= 0xFF000000u;
-    return 1;
 }
 
 /* ============================================================================
