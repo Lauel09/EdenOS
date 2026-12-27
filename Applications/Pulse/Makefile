@@ -20,7 +20,7 @@ APP_BUNDLE  := Pulse.app
 OUT_DIR     := $(ROOT)/out/pulse
 ICONS_DIR   := $(ROOT)/Resources/HarmonyIcons
 
-SRCS        := PLMetrics.m PLAppController.m
+SRCS        := PLMetrics.m PLThemeAndViews.m PLAppController.m
 
 COMMON_CFLAGS := -O2 -fobjc-arc -Wall -Wextra -Werror -Wno-deprecated-declarations \
                  -I"$(ROOT)/include" \
