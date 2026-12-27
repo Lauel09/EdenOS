@@ -27,15 +27,15 @@ compile_arch() {
     gate_arch_vars "$_arch"
     _out="$GATE_OUT/$_arch"
     mkdir -p "$_out"
+    _sdk="$EDEN_SDK"
     if [ "$_arch" = "arm64" ]; then
         _target="aarch64-apple-darwin"
         _extra=""
-        _sdk="$EDEN_SDK"
     else
         _target="x86_64-apple-darwin"
         _extra="-march=penryn -mno-avx -mno-avx2 -mno-fma"
-        _sdk="$GATE_BUILD/sdk-edenos-amd64"
-        [ -d "$_sdk" ] || _sdk="$EDEN_SYSROOT"
+        _x86_sdk="$GATE_BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-x86_64.sdk"
+        [ ! -f "$_x86_sdk/usr/include/stdarg.h" ] || _sdk="$_x86_sdk"
     fi
     "$GATE_TC/usr/bin/clang" -target "$_target" $_extra -O2 -Wall -Wno-deprecated-declarations \
         -Wno-missing-method-return-type -Wno-ignored-pragmas -Wno-nullability-completeness \
