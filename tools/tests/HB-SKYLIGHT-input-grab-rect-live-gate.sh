@@ -301,7 +301,7 @@ try:
 
     if pump_until(r"LOGINWINDOW: login screen ready", timeout_s=30.0, start_pos=0):
         unlock_pos = len(buf)
-        qmp.type_text("eden")
+        qmp.type_text("edenpass")
         time.sleep(0.2)
         qmp.press_return()
         pump_until(r"LOGINWINDOW: desktop session ready", timeout_s=25.0, start_pos=unlock_pos)

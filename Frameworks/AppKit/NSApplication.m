@@ -51,6 +51,7 @@ extern void _objc_autoreleasePoolPrint(void);
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import <CoreFoundation/CoreFoundation.h>
+#import <SkyLight/SkyLight.h>
 #import <CoreUI/HarmonyTheme.h>
 #import <dispatch/dispatch.h>
 #import <notify.h>
@@ -598,6 +599,9 @@ static NSApplicationActivationPolicy sEdenActivationPolicy = NSApplicationActiva
         return NO;
     }
     sEdenActivationPolicy = policy;
+    CGSConnectionID cid = SLSMainConnectionID();
+    if (cid != 0)
+        (void)SLSSetApplicationActivationPolicy(cid, (int)policy);
     return YES;
 }
 - (NSApplicationActivationPolicy)activationPolicy { return sEdenActivationPolicy; }

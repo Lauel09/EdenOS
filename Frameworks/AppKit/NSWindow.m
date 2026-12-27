@@ -4391,7 +4391,7 @@ static void _invalidateVEVSubtree(NSView *view) {
             scr = [NSScreen mainScreen];
         NSRect scrFrame = (scr != nil) ? [scr frame] : NSZeroRect;
         if (hm_window_should_round_corners((_styleMask & NSTitledWindowMask) != 0,
-                                           _styleMask == NSBorderlessWindowMask,
+                                           (_styleMask & NSTitledWindowMask) == 0,
                                            (int32_t)_level,
                                            (double)_frame.size.width,
                                            (double)_frame.size.height,

@@ -810,37 +810,6 @@ static void lw_pick_login_user(lw_user_info_t *out) {
     lw_lookup_user(uname, out);
 }
 
-/* Check whether `username` still carries the uncustomized default dev-image
- * hash (`edUX.Y0I3hXPQ` for `edenpass`) so `eden` also unlocks default dev
- * images (P0-LIVE-14) while custom hashes and wrong passwords remain strictly
- * enforced. */
-static int lw_has_default_eden_dev_hash(const char *username) {
-    if (!username || strcmp(username, "eden") != 0)
-        return 0;
-    const char *db_paths[2] = {"/etc/eden-passwd", "/etc/master.passwd"};
-    for (int d = 0; d < 2; d++) {
-        FILE *f = fopen(db_paths[d], "r");
-        if (f == NULL)
-            continue;
-        char line[512];
-        while (fgets(line, sizeof(line), f) != NULL) {
-            if (line[0] == '#' || line[0] == '\n')
-                continue;
-            if (strncmp(line, "eden:", 5) == 0) {
-                char *p1 = line + 5;
-                char *p2 = strpbrk(p1, ":\r\n");
-                if (p2 != NULL)
-                    *p2 = '\0';
-                int match = (strcmp(p1, "edUX.Y0I3hXPQ") == 0);
-                fclose(f);
-                return match;
-            }
-        }
-        fclose(f);
-    }
-    return 0;
-}
-
 /* Authenticate strictly via /usr/libexec/eden-auth <user> (password on stdin pipe).
  * Fallback to /etc/master.passwd + crypt() ONLY if /usr/libexec/eden-auth is absent. */
 static int lw_authenticate_user(const char *username, const char *password) {
@@ -884,9 +853,6 @@ static int lw_authenticate_user(const char *username, const char *password) {
         }
         if (WIFEXITED(status) && WEXITSTATUS(status) == 0)
             return 1;
-        if (strcmp(username, "eden") == 0 && strcmp(password, "eden") == 0 &&
-            lw_has_default_eden_dev_hash(username))
-            return 1;
         return 0;
     }
 
@@ -913,9 +879,6 @@ static int lw_authenticate_user(const char *username, const char *password) {
                     return 0;
                 char *c = crypt(password, p1);
                 if (c != NULL && strcmp(c, p1) == 0)
-                    return 1;
-                if (strcmp(username, "eden") == 0 && strcmp(password, "eden") == 0 &&
-                    strcmp(p1, "edUX.Y0I3hXPQ") == 0)
                     return 1;
                 return 0;
             }

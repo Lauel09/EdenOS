@@ -161,10 +161,26 @@ static void inspect_titlebar_controls_fb(int win_x, int win_y)
     if (x1 > fb.fb_width) x1 = fb.fb_width;
     if (y1 > fb.fb_height) y1 = fb.fb_height;
 
-    int apple_traffic_hits = 0;
+    int traffic_color_hits = 0;
     int control_nonuniform = 0;
     int centers[3] = { win_x + 14, win_x + 34, win_x + 54 };
     int cy = win_y - CA_TITLEBAR_HEIGHT / 2;
+    const uint8_t want[3][3] = {
+        { 0xFF, 0x5F, 0x57 }, /* close red */
+        { 0xFF, 0xBD, 0x2E }, /* minimize yellow */
+        { 0x28, 0xC8, 0x40 }, /* zoom green */
+    };
+    int center_colors_ok = 1;
+    for (int c = 0; c < 3; c++) {
+        if (centers[c] < 0 || centers[c] >= fb.fb_width || cy < 0 || cy >= fb.fb_height) {
+            center_colors_ok = 0;
+            continue;
+        }
+        uint32_t pxc = ((const uint32_t *)(fb_mem + (size_t)cy * (size_t)stride))[centers[c]];
+        uint8_t b = pxc & 0xffu, g = (pxc >> 8) & 0xffu, r = (pxc >> 16) & 0xffu;
+        if (!color_near(r, g, b, want[c][0], want[c][1], want[c][2], 12))
+            center_colors_ok = 0;
+    }
 
     for (int y = y0; y < y1; y++) {
         const uint32_t *row = (const uint32_t *)(fb_mem + (size_t)y * (size_t)stride);
@@ -173,14 +189,10 @@ static void inspect_titlebar_controls_fb(int win_x, int win_y)
             uint8_t b = px & 0xffu;
             uint8_t g = (px >> 8) & 0xffu;
             uint8_t r = (px >> 16) & 0xffu;
-            /* Reject Apple red/yellow/green traffic-light orb colors */
-            if (color_near(r, g, b, 0xFF, 0x5F, 0x56, 4) ||
-                color_near(r, g, b, 0xFF, 0x5F, 0x57, 4) ||
+            if (color_near(r, g, b, 0xFF, 0x5F, 0x57, 4) ||
                 color_near(r, g, b, 0xFF, 0xBD, 0x2E, 4) ||
-                color_near(r, g, b, 0xFE, 0xBC, 0x2E, 4) ||
-                color_near(r, g, b, 0x27, 0xC9, 0x3F, 4) ||
                 color_near(r, g, b, 0x28, 0xC8, 0x40, 4)) {
-                apple_traffic_hits++;
+                traffic_color_hits++;
             }
         }
     }
@@ -205,9 +217,9 @@ static void inspect_titlebar_controls_fb(int win_x, int win_y)
     }
 
     munmap(fb_mem, map_sz);
-    printf("P8-HARM3 INFO titlebar_scan apple_traffic_hits=%d harmony_controls_rendered=%d/3\n",
-           apple_traffic_hits, control_nonuniform);
-    chk("zero_apple_traffic_light_pixels", apple_traffic_hits == 0);
+    printf("P8-HARM3 INFO titlebar_scan traffic_color_hits=%d centers_ok=%d controls_rendered=%d/3\n",
+           traffic_color_hits, center_colors_ok, control_nonuniform);
+    chk("traffic_light_orbs_red_yellow_green", traffic_color_hits > 100 && center_colors_ok);
     chk("harmony_geometric_controls_rendered", control_nonuniform == 3);
 }
 

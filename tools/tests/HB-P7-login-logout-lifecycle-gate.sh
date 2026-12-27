@@ -390,7 +390,7 @@ stage_guest_script() {
     local sysroot="$1" arch_tag="$2"
     mkdir -p "$sysroot/usr/local/bin" "$sysroot/etc" "$sysroot/tmp"
     printf 'eden\n' > "$sysroot/etc/eden-login-user"
-    printf 'eden:edUX.Y0I3hXPQ:501:20::0:0:Eden User:/var/root:/bin/zsh\n' > "$sysroot/etc/eden-passwd"
+    printf 'eden:$pbkdf2-sha512$100000$6f1d7f0a9c2b4e51a3d8c6b2e9f40a17$71eec8726646192572984f52f36a9b28a6865bbb7ef4ba10ea9ba320059eaf4a:501:20::0:0:Eden User:/var/root:/bin/zsh\n' > "$sysroot/etc/eden-passwd"
     # Stage /tmp/eden-force-login ONLY during image creation (cleaned right after mkimage.sh)
     touch "$sysroot/tmp/eden-force-login"
     TEMP_FORCE_LOGIN="$sysroot/tmp/eden-force-login"
@@ -417,6 +417,21 @@ while [ \$i -lt 180 ]; do
     i=\$((i + 1))
 done
 echo "INITIAL-STATUS: \$ST"
+
+# ------------------------------------------------------------------
+# #152: PBKDF2-SHA512 hash ships in the image and rejects extra chars
+# ------------------------------------------------------------------
+EXTRA_OK=0
+if grep -q '^eden:\$pbkdf2-sha512\$' /etc/master.passwd && \
+   printf 'edenpass\n' | /usr/libexec/eden-auth eden >/dev/null 2>&1 && \
+   ! printf 'edenpasszzz\n' | /usr/libexec/eden-auth eden >/dev/null 2>&1; then
+    EXTRA_OK=1
+fi
+if [ "\$EXTRA_OK" -eq 1 ]; then
+    echo "P7T10-CHECK-AUTH_EXTRA_CHARS_REJECTED=PASS"
+else
+    echo "P7T10-CHECK-AUTH_EXTRA_CHARS_REJECTED=FAIL"
+fi
 
 # ------------------------------------------------------------------
 # a. AUTH_BAD_PASSWORD_REJECTED
@@ -542,8 +557,8 @@ if [ "\$C1_OK" -eq 1 ]; then
     ALIVE_WHILE_LOCKED=0
     kill -0 "\$USER_APP_PID" 2>/dev/null && ALIVE_WHILE_LOCKED=1
 
-    # Verify P0-LIVE-14: valid password "eden" unlocks Lock Screen cleanly
-    GOOD_UL=\$(\$PROBE --cmd "UNLOCK eden" 2>&1 || true)
+    # Verify P0-LIVE-14: valid password "edenpass" unlocks Lock Screen cleanly
+    GOOD_UL=\$(\$PROBE --cmd "UNLOCK edenpass" 2>&1 || true)
     echo "GOOD-UNLOCK-REPLY: \$GOOD_UL"
     i=0
     while [ \$i -lt 100 ]; do
@@ -612,7 +627,7 @@ if [ "\$LOCK_OK" -eq 1 ]; then
     NALIVE_LOCKED=0
     kill -0 "\$USER_APP_PID" 2>/dev/null && NALIVE_LOCKED=1
 
-    NGOOD_UL=\$(\$PROBE --cmd "UNLOCK eden" 2>&1 || true)
+    NGOOD_UL=\$(\$PROBE --cmd "UNLOCK edenpass" 2>&1 || true)
     echo "NOTIFY-UNLOCK-REPLY: \$NGOOD_UL"
     i=0
     while [ \$i -lt 100 ]; do
@@ -948,7 +963,7 @@ run_arch() {
         printf "  PASS  [%s] Zero kernel panics\n" "$arch_tag"
     fi
 
-    for chk in AUTH_BAD_PASSWORD_REJECTED LOGIN_CYCLE_1 LOCK_AND_UNLOCK LOCK_SHIELDS_SYSTEMUISERVER NOTIFY_LOCK_AND_UNLOCK LOGOUT_ZERO_ZOMBIES LOGIN_CYCLE_2 HIDPI_RENDER_AND_STATUS_REDRAW; do
+    for chk in AUTH_EXTRA_CHARS_REJECTED AUTH_BAD_PASSWORD_REJECTED LOGIN_CYCLE_1 LOCK_AND_UNLOCK LOCK_SHIELDS_SYSTEMUISERVER NOTIFY_LOCK_AND_UNLOCK LOGOUT_ZERO_ZOMBIES LOGIN_CYCLE_2 HIDPI_RENDER_AND_STATUS_REDRAW; do
         local line
         line=$(grep -a "P7T10-CHECK-${chk}=" "$ser" 2>/dev/null | tail -n 1 | tr -d '\r' || true)
         if echo "$line" | grep -q "=PASS"; then

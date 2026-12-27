@@ -173,7 +173,7 @@ Keep the `.display-mode` file and the `--preset` option. Without them the script
 
 ### Step 3: Use the Desktop
 
-The downloaded build logs in automatically. The user is `eden` and the password is `eden`.
+The downloaded build logs in automatically. The user is `eden` and the password is `edenpass`.
 
 This build leaves out third-party apps and has known problems. The [release page](https://github.com/Lauel09/EdenOS/releases/tag/desktop-fleet-20261224) lists them.
 
@@ -232,7 +232,7 @@ The output goes to `../build`, next to your checkout.
 sh tools/qemu/eden-desktop.sh
 ```
 
-Log in as `eden` with the password `eden`.
+Log in as `eden` with the password `edenpass`.
 
 | Option | What it does |
 | --- | --- |

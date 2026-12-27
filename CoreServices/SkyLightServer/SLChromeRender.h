@@ -14,18 +14,18 @@
 #include "SLBackdropBlur.h"
 
 typedef enum sl_text_style {
-    SL_TEXT_STYLE_TITLEBAR_FOCUSED   = 0, /* 13pt SemiBold */
+    SL_TEXT_STYLE_TITLEBAR_FOCUSED = 0,   /* 13pt SemiBold */
     SL_TEXT_STYLE_TITLEBAR_UNFOCUSED = 1, /* 13pt SemiBold (muted color) */
-    SL_TEXT_STYLE_HUD_SELECTED       = 2, /* 12.5pt SemiBold */
-    SL_TEXT_STYLE_HUD_REGULAR        = 3, /* 12.5pt Medium */
-    SL_TEXT_STYLE_MENUBAR_BOLD       = 4, /* 13pt SemiBold */
-    SL_TEXT_STYLE_MENUBAR_REGULAR    = 5, /* 13pt Medium */
+    SL_TEXT_STYLE_HUD_SELECTED = 2,       /* 12.5pt SemiBold */
+    SL_TEXT_STYLE_HUD_REGULAR = 3,        /* 12.5pt Medium */
+    SL_TEXT_STYLE_MENUBAR_BOLD = 4,       /* 13pt SemiBold */
+    SL_TEXT_STYLE_MENUBAR_REGULAR = 5,    /* 13pt Medium */
 } sl_text_style_t;
 
 typedef enum sl_text_align {
-    SL_TEXT_ALIGN_LEFT   = 0,
+    SL_TEXT_ALIGN_LEFT = 0,
     SL_TEXT_ALIGN_CENTER = 1,
-    SL_TEXT_ALIGN_RIGHT  = 2,
+    SL_TEXT_ALIGN_RIGHT = 2,
 } sl_text_align_t;
 
 /* Pre-warm CoreText fonts and CoreUI vector symbols once at server startup so
@@ -40,34 +40,26 @@ void sl_chrome_bake_twilight_wallpaper(uint32_t *dst_bgra, uint32_t w, uint32_t 
  * and horizontally aligned within [box_x, box_x+box_w], with automatic
  * ellipsis truncation and zero per-frame CoreText shaping on cache hits.
  * Returns the rendered text advance width in pixels. */
-int sl_chrome_draw_text_bgra(uint8_t *base, uint32_t stride, sl_clip_rect_t clip,
-                             const char *utf8, sl_text_style_t style,
-                             int box_x, int box_y, int box_w, int box_h,
-                             sl_text_align_t align,
-                             uint8_t r, uint8_t g, uint8_t b, uint8_t a,
+int sl_chrome_draw_text_bgra(uint8_t *base, uint32_t stride, sl_clip_rect_t clip, const char *utf8,
+                             sl_text_style_t style, int box_x, int box_y, int box_w, int box_h,
+                             sl_text_align_t align, uint8_t r, uint8_t g, uint8_t b, uint8_t a,
                              float backing_scale);
 
-/* Draw an original EdenOS Harmony 16x16pt geometric window control
- * (button_kind: 1=Close 'x', 2=Minimize '-', 3=Maximize/Zoom) with clean
- * always-visible idle glyphs, hairline rim, and semantic hover tinting.
- * Zero Apple traffic-light colors. */
-void sl_chrome_draw_harmony_control_bgra(uint8_t *base, uint32_t stride,
-                                         sl_clip_rect_t clip,
-                                         int cx, int cy,
-                                         int button_kind, int focused,
-                                         int hovered, int dark_mode,
-                                         uint32_t theme_family,
-                                         uint32_t accent_color,
-                                         int high_contrast,
+/* Draw a modern 12pt circular macOS Lion-Catalina traffic light
+ * (button_kind: 1=Close red, 2=Minimize yellow, 3=Zoom green) with
+ * hover/pressed glyphs and Light/Dark inactive states. */
+void sl_chrome_draw_harmony_control_bgra(uint8_t *base, uint32_t stride, sl_clip_rect_t clip,
+                                         int cx, int cy, int button_kind, int focused, int hovered,
+                                         int pressed, int dark_mode, uint32_t theme_family,
+                                         uint32_t accent_color, int high_contrast,
                                          float backing_scale);
 
 /* Draw the Cmd+Tab app switcher HUD with SLBackdropMaterialHUDWindow,
  * Harmony rounded corners, hairline specular rim, two-layer drop shadow,
  * squircle app tiles with CoreUI vector symbols, selection pill, and
  * cached CoreText app labels. */
-void sl_chrome_draw_app_switcher_bgra(uint8_t *base, uint32_t w, uint32_t h,
-                                      uint32_t stride, sl_clip_rect_t clip,
-                                      const ca_desktop_snapshot_t *desk,
+void sl_chrome_draw_app_switcher_bgra(uint8_t *base, uint32_t w, uint32_t h, uint32_t stride,
+                                      sl_clip_rect_t clip, const ca_desktop_snapshot_t *desk,
                                       float backing_scale);
 
 #endif /* _SL_CHROME_RENDER_H_ */

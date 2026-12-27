@@ -2979,6 +2979,41 @@ int SLSSetAppearanceMode(CGSConnectionID cid, int darkMode)
                                     darkMode ? 1 : 0, 0, NULL);
 }
 
+int SLSSetApplicationActivationPolicy(CGSConnectionID cid, int policy)
+{
+    if (policy < 0 || policy > 2)
+        return kSLSErrorIllegalArgument;
+    return SLSWindowPerformWMAction(cid, 0, CA_WM_ACT_SET_ACTIVATION_POLICY,
+                                    (int32_t)policy, 0, NULL);
+}
+
+int SLSGetApplicationActivationPolicy(CGSConnectionID cid, pid_t pid, int *outPolicy)
+{
+    if (pid <= 0 || outPolicy == NULL)
+        return kSLSErrorIllegalArgument;
+    mach_port_t target = MACH_PORT_NULL;
+    struct sls_conn *c = sls_any_conn(cid);
+    if (c != NULL && c->port[0] != MACH_PORT_NULL)
+        target = c->port[0];
+    else if (sls_service_lookup())
+        target = sls_service_port;
+    if (target == MACH_PORT_NULL)
+        return kSLSErrorFailure;
+    ca_msg_app_policy_req_t req;
+    struct {
+        ca_msg_app_policy_rep_t rep;
+        mach_msg_trailer_t trailer;
+    } rbuf;
+    memset(&req, 0, sizeof(req));
+    req.pid = (int32_t)pid;
+    if (sls_raw_rpc(target, &req, sizeof(req), CA_MSG_APP_POLICY_QUERY,
+                    &rbuf, sizeof(rbuf)) != kSLSErrorSuccess ||
+        rbuf.rep.status != 0)
+        return kSLSErrorFailure;
+    *outPolicy = rbuf.rep.policy;
+    return kSLSErrorSuccess;
+}
+
 int SLSGetCompositorStats(CGSConnectionID cid, uint64_t *outFrames,
                           uint64_t *outP99Us, uint32_t *outLastDirtyRects,
                           uint32_t *outMaxDirtyRects,

@@ -132,7 +132,7 @@ static NSString *FLFormatDateValue(NSDate *date) {
         self.iconCategory = FLIconCategoryExecutable;
     } else {
         self.kind = ext.length > 0 ? [[ext uppercaseString] stringByAppendingString:@" Document"] : @"Document";
-        self.symbolName = @"doc";
+        self.symbolName = @"doc.text";
         self.iconCategory = FLIconCategoryDocument;
     }
 }

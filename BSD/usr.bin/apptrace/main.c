@@ -69,6 +69,22 @@ static void sanitize_name(const char *in, char *out, size_t cap) {
     }
 }
 
+static bool apptrace_dir_writable(const char *path) {
+    return (path && path[0] && access(path, W_OK | X_OK) == 0);
+}
+
+static void apptrace_home_logs_dir(char *out, size_t cap) {
+    const char *home = getenv("HOME");
+    if (!home || !home[0]) {
+        struct passwd *pw = getpwuid(getuid());
+        if (pw && pw->pw_dir && pw->pw_dir[0])
+            home = pw->pw_dir;
+    }
+    if (!home || !home[0])
+        home = "/tmp";
+    snprintf(out, cap, "%s/Library/Logs/apptrace", home);
+}
+
 static void make_default_report_dir(const char *app_name, char *out, size_t cap) {
     char safe[128];
     sanitize_name(app_name, safe, sizeof(safe));
@@ -77,7 +93,17 @@ static void make_default_report_dir(const char *app_name, char *out, size_t cap)
     localtime_r(&now, &tm_loc);
     char ts[32];
     strftime(ts, sizeof(ts), "%Y%m%d-%H%M%S", &tm_loc);
-    snprintf(out, cap, "apptrace-%s-%s-%d", safe, ts, (int)getpid());
+    char name[256];
+    snprintf(name, sizeof(name), "apptrace-%s-%s-%d", safe, ts, (int)getpid());
+    /* #133: fall back to ~/Library/Logs/apptrace when cwd is read-only
+       (e.g. launching from /Applications). */
+    if (apptrace_dir_writable(".")) {
+        snprintf(out, cap, "%s", name);
+    } else {
+        char base[APPTRACE_PATH_MAX];
+        apptrace_home_logs_dir(base, sizeof(base));
+        snprintf(out, cap, "%s/%s", base, name);
+    }
 }
 
 static void session_add_env_change(apptrace_session_t *sess, const char *key, const char *val) {
@@ -475,6 +501,19 @@ static bool all_expected_ips_collected(const apptrace_session_t *sess) {
 /* ---- Core session runner (handles both `run` and `attach`) ---- */
 
 static int run_session(apptrace_session_t *sess, pid_t attach_pid) {
+    if (apptrace_mkdir_p(sess->report_dir, 0755) != 0) {
+        /* #133: default report location falls back under ~/Library/Logs/apptrace. */
+        if (sess->report_dir_auto && sess->report_dir[0] != '/') {
+            char base[APPTRACE_PATH_MAX];
+            apptrace_home_logs_dir(base, sizeof(base));
+            (void)apptrace_mkdir_p(base, 0755);
+            char fb[APPTRACE_PATH_MAX];
+            snprintf(fb, sizeof(fb), "%s/%s", base, sess->report_dir);
+            if (apptrace_mkdir_p(fb, 0755) == 0) {
+                snprintf(sess->report_dir, sizeof(sess->report_dir), "%s", fb);
+            }
+        }
+    }
     if (apptrace_mkdir_p(sess->report_dir, 0755) != 0) {
         fprintf(stderr, "apptrace: cannot create report directory %s: %s\n",
                 sess->report_dir, strerror(errno));
@@ -1029,6 +1068,7 @@ static int cmd_run(int argc, char **argv) {
     if (out_dir && *out_dir) {
         snprintf(sess.report_dir, sizeof(sess.report_dir), "%s", out_dir);
     } else {
+        sess.report_dir_auto = true;
         make_default_report_dir(sess.app.name, sess.report_dir, sizeof(sess.report_dir));
     }
 
@@ -1084,6 +1124,7 @@ static int cmd_attach(int argc, char **argv) {
     if (out_dir && *out_dir) {
         snprintf(sess.report_dir, sizeof(sess.report_dir), "%s", out_dir);
     } else {
+        sess.report_dir_auto = true;
         make_default_report_dir(name_hint, sess.report_dir, sizeof(sess.report_dir));
     }
 
