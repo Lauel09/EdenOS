@@ -27,6 +27,7 @@
 #include <HarmonyShellUI/HSUITheme.h>
 
 #include "StatusBarIPC.h"
+#include "SUIAppMenuStore.h"
 #include "SUIClockTimer.h"
 #include "SUIStatusStrip.h"
 
@@ -44,8 +45,15 @@ extern "C" {
 #define SUI_SUBMENU_W 196
 #define SUI_SUBMENU_H 160
 #define SUI_MENU_ROW_H 24
-#define SUI_MENU_PAD_Y 7
-#define SUI_MAX_MENU_ROWS 16
+#define SUI_MENU_SEP_H 11
+#define SUI_MENU_PAD_Y 5
+#define SUI_MENU_HIGHLIGHT_INSET 5
+#define SUI_MENU_CHECK_X 10
+#define SUI_MENU_TITLE_X 26
+#define SUI_MENU_CHEVRON_R 18
+#define SUI_MENU_SCROLL_BTN_H 18
+#define SUI_MAX_MENU_DEPTH 6
+#define SUI_MAX_MENU_ROWS 512
 
 typedef struct SUIPopoverHost SUIPopoverHost;
 typedef struct SUISoundPopover SUISoundPopover;
@@ -82,6 +90,7 @@ typedef struct SUIAppState {
 
     sui_client_item_t items[SUI_MAX_CLIENT_ITEMS];
     uint32_t next_item_id;
+    sui_app_menu_store_t app_menus;
 
     mach_port_t carender;
     mach_port_t dead_port;

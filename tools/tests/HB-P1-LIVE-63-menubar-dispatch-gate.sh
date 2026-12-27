@@ -1,8 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: MPL-2.0
-# HB-P1-LIVE-63-menubar-dispatch-gate.sh — Verify SystemUIServer menu bar action
-# dispatch (File -> Open..., Edit -> Copy, File -> Close Window) to frontmost
-# unmodified Hex Fiend 2.18.1 on arm64 HVF, plus host ASan/UBSan unit tests.
+# HB-P1-LIVE-63-menubar-dispatch-gate.sh — Verify SystemUIServer app-menu Mach IPC
+# dispatch (Hex Fiend: File -> New opens a new window, disabled item does nothing)
+# on arm64 HVF, plus host ASan/UBSan unit tests.
 set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -30,8 +30,8 @@ check() {
     esac
 }
 
-# 1. Host ASan/UBSan unit test for MenuActionDispatch.h
-gate_info "Running host ASan/UBSan unit test for MenuActionDispatch.h"
+# 1. Host ASan/UBSan unit test for SUIAppMenuStore
+gate_info "Running host ASan/UBSan unit test for SUIAppMenuStore"
 UNIT_SRC="$ROOT/tools/tests/unittests/systemuiserver/p1_live63_menu_dispatch_test.c"
 if sh "$ROOT/tools/fleet/verify-code.sh" --asan "$UNIT_SRC"; then
     check "host-unit-asan" "PASS"
@@ -116,18 +116,19 @@ all_ok = True
 q = None
 try:
     q = QMPDriver.connect_pipe(qmp_prefix)
-    m_boot, _ = wait_for(r"W6SKY .* create wid=\d+ bounds=0,168,800,632", timeout=70.0)
+    m_boot, _ = wait_for(r"W6SKY \d+ create wid=\d+ bounds=0,(\d+),800,(\d+)", timeout=70.0)
     if not report("desktop-boot", m_boot is not None):
         sys.exit(1)
     time.sleep(2.0)
 
-    # Focus Alacritty directly (bounds=0,168,800,632)
-    q.click(300, 400)
+    # Focus Alacritty directly (centered at x=240..1040, y=172..800; y=200 stays above Hex Fiend)
+    alacritty_x, alacritty_y = 400, 200
+    q.click(alacritty_x, alacritty_y)
     time.sleep(0.5)
 
-    # Launch unmodified Hex Fiend and dump /tmp/systemuiserver.ready once Hex Fiend is frontmost
+    # Launch unmodified Hex Fiend and dump /tmp/systemuiserver.ready once File menu is active
     mark_launch = len(read_serial())
-    q.type_text('(sleep 8; echo "SUI_READY_BEGIN"; cat /tmp/systemuiserver.ready; echo "SUI_READY_END") >/dev/console 2>&1 &\n')
+    q.type_text('(i=0; while [ $i -lt 60 ]; do grep -q "menubar\\[2\\]=File " /tmp/systemuiserver.ready 2>/dev/null && break; sleep 0.5; i=$((i+1)); done; echo "SUI_READY_BEGIN"; cat /tmp/systemuiserver.ready; echo "SUI_READY_END") >/dev/console 2>&1 &\n')
     time.sleep(0.3)
     q.type_text('"/Applications/Hex Fiend.app/Contents/MacOS/Hex Fiend" >/dev/console 2>&1 &\n')
 
@@ -144,45 +145,44 @@ try:
     q.click(hf_x, hf_y)
     time.sleep(0.8)
 
-    m_ready, ready_txt = wait_for(r"SUI_READY_BEGIN[\s\S]*?SUI_READY_END", timeout=20.0, start_pos=mark_launch)
+    m_ready, ready_txt = wait_for(r"SUI_READY_BEGIN[\s\S]*?SUI_READY_END", timeout=35.0, start_pos=mark_launch)
     ready_block = m_ready.group(0) if m_ready else ""
     m_file = re.search(r"menubar\[2\]=File\s+cx=(\d+)", ready_block)
     m_edit = re.search(r"menubar\[3\]=Edit\s+cx=(\d+)", ready_block)
     x_file = int(m_file.group(1)) if m_file else 120
-    x_edit = int(m_edit.group(1)) if m_edit else 154
-    all_ok &= report("menubar-ready", bool(m_file and m_edit), f"File_cx={x_file} Edit_cx={x_edit}")
+    x_edit = int(m_edit.group(1)) if m_edit else 185
+    all_ok &= report("menubar-ready", bool(m_file) and bool(m_edit), f"File_cx={x_file},Edit_cx={x_edit}")
 
-    # (a) Click File -> Open... and verify W10FilePanel opens (new window created)
-    mark_open = len(read_serial())
-    q.click(x_file, 14)
-    time.sleep(0.7)
-    q.click(x_file + 20, 97)
-    m_panel, open_txt = wait_for(r"W6SKY \d+ create wid=(\d+) bounds=\d+,\d+,\d+,\d+", timeout=10.0, start_pos=mark_open)
-    panel_wid = m_panel.group(1) if m_panel else ""
-    all_ok &= report("file-open-panel", m_panel is not None, f"panel_wid={panel_wid}" if panel_wid else "no panel window")
+    # (a) Click File -> New and verify a second Hex Fiend window is created via AppKit Mach IPC
+    mark_new = len(read_serial())
+    q.click(x_file, 15)
+    time.sleep(0.8)
+    # Row 0 ('New') center: bar(30) + gap(1) + pad(4) + 11 = 46
+    q.click(x_file + 24, 46)
+    m_new_win, _ = wait_for(r"W6SKY \d+ create wid=(\d+) bounds=\d+,\d+,\d+,\d+", timeout=12.0, start_pos=mark_new)
+    new_wid = m_new_win.group(1) if m_new_win else ""
+    all_ok &= report("file-new-window", m_new_win is not None and new_wid != hf_wid,
+                     f"new_wid={new_wid}" if new_wid else "no new window")
     time.sleep(0.8)
 
-    # Dismiss open panel with Escape so Hex Fiend main window is active again
+    # (b) Open Edit menu, click Row 0 ('Undo', disabled on empty document), and verify it does nothing
+    mark_dis = len(read_serial())
+    q.click(x_edit, 15)
+    time.sleep(0.8)
+    # Row 0 ('Undo') center: bar(30) + gap(1) + pad(4) + 11 = 46 (disabled on empty doc)
+    q.click(x_edit + 24, 46)
+    time.sleep(1.0)
+    dis_txt = read_serial()[mark_dis:]
+    dis_created_win = bool(re.search(r"W6SKY \d+ create wid=\d+", dis_txt))
+    all_ok &= report("disabled-item-noop", not dis_created_win,
+                     "no window created" if not dis_created_win else "unexpected window created")
+
+    # Dismiss Edit menu with Escape
     q.tap_key("esc")
-    time.sleep(1.0)
+    time.sleep(0.6)
 
-    # (b) Click Edit -> Copy
-    q.click(x_edit, 14)
-    time.sleep(0.7)
-    q.click(x_edit + 20, 130)
-    time.sleep(1.0)
-
-    # (c) Click File -> Close Window
-    mark_close = len(read_serial())
-    q.click(x_file, 14)
-    time.sleep(0.7)
-    q.click(x_file + 20, 154)
-    time.sleep(1.5)
-    close_txt = read_serial()[mark_close:]
-
-    # (d) Refocus Alacritty, test unmodified lowercase typing (proves no stuck Cmd/Shift),
-    # and dump /tmp/systemuiserver.log + .ips count to console.
-    q.click(300, 400)
+    # (c) Refocus Alacritty, test unmodified lowercase typing, and inspect /tmp/systemuiserver.log
+    q.click(alacritty_x, alacritty_y)
     time.sleep(0.6)
     mark_diag = len(read_serial())
     q.type_text('echo "MODIFIER_OK_abc123" >/dev/console\n')
@@ -190,18 +190,44 @@ try:
     all_ok &= report("no-stuck-modifiers", m_mod is not None)
 
     mark_log = len(read_serial())
-    q.type_text('echo "SUILOG_BEGIN" >/dev/console; cat /tmp/systemuiserver.log >/dev/console; echo "SUILOG_END" >/dev/console; echo "IPS_COUNT=$(ls /Library/Logs/DiagnosticReports/*.ips /Users/*/Library/Logs/DiagnosticReports/*.ips 2>/dev/null | wc -l | tr -d " ")" >/dev/console\n')
+    q.type_text('echo "SUILOG_BEGIN" >/dev/console; cat /tmp/systemuiserver.log >/dev/console; echo "SUILOG_END" >/dev/console; echo "ALAC_READY_BEGIN" >/dev/console; cat /tmp/systemuiserver.ready >/dev/console; echo "ALAC_READY_END" >/dev/console\n')
     m_suilog, _ = wait_for(r"SUILOG_BEGIN[\s\S]*?SUILOG_END", timeout=15.0, start_pos=mark_log)
     suilog = m_suilog.group(0) if m_suilog else ""
-    m_ips, _ = wait_for(r"IPS_COUNT=(\d+)", timeout=8.0, start_pos=mark_log)
+    m_alac_ready, _ = wait_for(r"ALAC_READY_BEGIN[\s\S]*?ALAC_READY_END", timeout=10.0, start_pos=mark_log)
+    alac_ready = m_alac_ready.group(0) if m_alac_ready else ""
+
+    has_new_ipc = bool(re.search(r"SYSTEMUISERVER: activated app menu item uid=\d+ title='New'", suilog))
+    has_dis_ipc = bool(re.search(r"SYSTEMUISERVER: activated app menu item uid=\d+ title='Undo'", suilog))
+    all_ok &= report("dispatch-file-new-ipc", has_new_ipc)
+    all_ok &= report("disabled-not-activated", not has_dis_ipc)
+
+    # (d) Open Alacritty's app menu (winit 0.30 NSMenuItem -init + setServicesMenu:),
+    # verify its rows open, and click Quit alacritty to confirm clean exit.
+    m_alac_cx = re.search(r"menubar\[1\]=Alacritty\s+cx=(\d+)", alac_ready)
+    x_alac = int(m_alac_cx.group(1)) if m_alac_cx else 66
+    mark_alac = len(read_serial())
+    q.type_text('(trap "" HUP; i=0; while [ $i -lt 40 ]; do L=$(grep "opened menu idx=1 title=.Alacritty." /tmp/systemuiserver.log 2>/dev/null | tail -n 1); [ -n "$L" ] && break; sleep 0.25; i=$((i+1)); done; echo "ALAC_OPEN=$L"; i=0; while [ $i -lt 40 ]; do grep -q "activated app menu item uid=.*title=.Quit" /tmp/systemuiserver.log 2>/dev/null && break; sleep 0.25; i=$((i+1)); done; sleep 1.0; echo "ALAC_QUIT_BEGIN"; grep "activated app menu item uid=.*title=.Quit" /tmp/systemuiserver.log 2>/dev/null | tail -n 1; echo "ALAC_ALIVE=$(ps -ax 2>/dev/null | grep -i "[a]lacritty" | wc -l | tr -d " ")"; echo "IPS_COUNT=$(ls /Library/Logs/DiagnosticReports/*.ips /Users/*/Library/Logs/DiagnosticReports/*.ips 2>/dev/null | wc -l | tr -d " ")"; echo "ALAC_QUIT_END") </dev/null >/dev/console 2>&1 &\n')
+    time.sleep(0.5)
+    q.click(x_alac, 15)
+    m_alac_open, _ = wait_for(r"ALAC_OPEN=.*rect=\((\d+),(\d+)\s+(\d+)x(\d+)\)\s+rows=(\d+)", timeout=12.0, start_pos=mark_alac)
+    alac_rows = int(m_alac_open.group(5)) if m_alac_open else 0
+    all_ok &= report("alacritty-menu-open", m_alac_open is not None and alac_rows >= 6,
+                     f"rows={alac_rows}" if m_alac_open else "menu did not open")
+
+    if m_alac_open:
+        rx, ry, rw, rh = int(m_alac_open.group(1)), int(m_alac_open.group(2)), int(m_alac_open.group(3)), int(m_alac_open.group(4))
+        q.click(rx + rw // 2, ry + rh - 15)
+
+    m_alac_quit, _ = wait_for(r"ALAC_QUIT_BEGIN[\s\S]*?ALAC_QUIT_END", timeout=15.0, start_pos=mark_alac)
+    alac_quit_block = m_alac_quit.group(0) if m_alac_quit else ""
+    has_alac_quit_ipc = bool(re.search(r"SYSTEMUISERVER: activated app menu item uid=\d+ title='Quit alacritty'", alac_quit_block))
+    m_alac_alive = re.search(r"ALAC_ALIVE=(\d+)", alac_quit_block)
+    alac_alive = int(m_alac_alive.group(1)) if m_alac_alive else -1
+    m_ips = re.search(r"IPS_COUNT=(\d+)", alac_quit_block)
     ips_count = int(m_ips.group(1)) if m_ips else -1
 
-    has_open_disp = bool(re.search(r"SYSTEMUISERVER: dispatched menu action 'Open\.\.\.' -> hid_usage=0x12 mods=0x1", suilog))
-    has_copy_disp = bool(re.search(r"SYSTEMUISERVER: dispatched menu action 'Copy' -> hid_usage=0x06 mods=0x1", suilog))
-    has_close_disp = bool(re.search(r"SYSTEMUISERVER: dispatched menu action 'Close Window' -> hid_usage=0x1a mods=0x1", suilog))
-    all_ok &= report("dispatch-file-open", has_open_disp)
-    all_ok &= report("dispatch-edit-copy", has_copy_disp)
-    all_ok &= report("dispatch-file-close", has_close_disp)
+    all_ok &= report("alacritty-quit-ipc", has_alac_quit_ipc)
+    all_ok &= report("alacritty-quit-clean", alac_alive == 0, f"alive={alac_alive}")
     all_ok &= report("zero-ips-crashes", ips_count == 0, f"ips={ips_count}")
 
     if not all_ok:
