@@ -47,3 +47,4 @@ APPKIT-nsimage-lockfocus | tools/tests/apitests/appkit/appkit_nsimage_lockfocus_
 CG-gstate-restore | tools/tests/apitests/coregraphics/cgcontext_gstate_restore_test.m | CoreGraphics Foundation | 120
 FND-nsinvocation-struct | tools/tests/apitests/foundation/nsinvocation_struct_return_test.m | Foundation | 120
 APPKIT-nswindow-content-layout-rect | tools/tests/apitests/appkit/nswindow_content_layout_rect_test.m | AppKit Foundation | 120
+APPKIT-nsmenu-context-menu-plugins | tools/tests/apitests/appkit/nsmenu_allows_context_menu_plugins_test.m | AppKit Foundation | 120

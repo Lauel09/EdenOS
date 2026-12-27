@@ -7,6 +7,7 @@
 /* NSMenuToolbarItem implementation. */
 #import "NSMenuToolbarItem.h"
 #import <AppKit/NSMenu.h>
+#import <objc/runtime.h>
 
 @implementation NSMenuToolbarItem
 
@@ -41,6 +42,26 @@
 
 - (void)setShowsIndicator:(BOOL)showsIndicator {
     _showsIndicator = showsIndicator ? YES : NO;
+}
+
+@end
+
+/* NSMenu property implemented here as a category while NSMenu.m is being
+ * reworked on another track. macOS defaults allowsContextMenuPlugIns to YES. */
+static const char kEdenNSMenuAllowsContextMenuPlugInsKey = 0;
+
+@implementation NSMenu (EdenAllowsContextMenuPlugIns)
+
+- (BOOL)allowsContextMenuPlugIns {
+    NSNumber *value =
+        objc_getAssociatedObject(self, &kEdenNSMenuAllowsContextMenuPlugInsKey);
+    return value != nil ? [value boolValue] : YES;
+}
+
+- (void)setAllowsContextMenuPlugIns:(BOOL)flag {
+    objc_setAssociatedObject(self, &kEdenNSMenuAllowsContextMenuPlugInsKey,
+                             [NSNumber numberWithBool:flag],
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 @end

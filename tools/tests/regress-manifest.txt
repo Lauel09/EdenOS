@@ -456,3 +456,4 @@ tier1 | LIBSYSTEM-vm-region | arm64 | sh tools/tests/HB-LIBSYSTEM-vm-region-gate
 tier1 | KERNEL-vm-map-jit | arm64 | sh tools/tests/HB-KERNEL-vm-map-jit-gate.sh --arch {ARCH}
 tier1 | FND-nsinvocation-struct | both | sh tools/tests/lib/gate-runner.sh --arch {ARCH} FND-nsinvocation-struct
 tier1 | APPKIT-nswindow-content-layout-rect | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-nswindow-content-layout-rect
+tier1 | APPKIT-nsmenu-context-menu-plugins | arm64 | sh tools/tests/HB-APPKIT-nsmenu-context-menu-plugins-gate.sh --arch {ARCH}
