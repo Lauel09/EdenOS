@@ -264,44 +264,38 @@
     CUIHarmonyAccent accent = (CUIHarmonyAccent)[NSAppearance _harmonyAccent];
 
     if (_groupRowStyle) {
-        /* Crisp lightweight Harmony tinted section header — zero heavy Gaussian blur by default. */
-        double r = 0.965, g = 0.961, b = 0.945, a = 1.0;
-        BOOL isDark = (appCode == CUIHarmonyAppearanceDark);
-        const char *tok = _floating ? "titlebarBackgroundColor" : "windowBackgroundColor";
-        if (CUIHarmonyThemeCopyColor(family, appCode, accent, tok, &r, &g, &b, &a)) {
-            [[NSColor colorWithSRGBRed:(CGFloat)r green:(CGFloat)g blue:(CGFloat)b
-                                 alpha:_floating ? 0.97 : (CGFloat)a] setFill];
-        } else {
-            [[NSColor windowBackgroundColor] setFill];
+        NSView *sv = [self superview];
+        NSTableViewStyle effStyle = NSTableViewStylePlain;
+        if ([sv isKindOfClass:[NSTableView class]]) {
+            effStyle = [(NSTableView *)sv effectiveStyle];
         }
-        NSRectFillUsingOperation(bounds, NSCompositeSourceOver);
+        BOOL isSourceList = (effStyle == NSTableViewStyleSourceList ||
+                             _selectionHighlightStyle == NSTableViewSelectionHighlightStyleSourceList);
 
-        /* Subtle botanical/surface elevation tint so group headers never blend into alternating rows. */
-        [[NSColor colorWithSRGBRed:(isDark ? 0.20 : 0.12)
-                             green:(isDark ? 0.70 : 0.48)
-                              blue:(isDark ? 0.57 : 0.39)
-                             alpha:(isDark ? 0.08 : 0.045)] setFill];
-        NSRectFillUsingOperation(bounds, NSCompositeSourceOver);
-
-        if (CUIHarmonyThemeSupportsClassicBevel(family)) {
-            /* Harmony Classic subtle top satin highlight. */
-            [[NSColor colorWithCalibratedWhite:1.0
-                                         alpha:(isDark ? 0.06 : 0.45)] setFill];
-            NSRectFillUsingOperation(NSMakeRect(bounds.origin.x, bounds.origin.y, bounds.size.width, 1.0),
-                                     NSCompositeSourceOver);
+        if (_floating) {
+            double r = 0.965, g = 0.961, b = 0.945, a = 1.0;
+            const char *tok = isSourceList ? "titlebarBackgroundColor" : "windowBackgroundColor";
+            if (CUIHarmonyThemeCopyColor(family, appCode, accent, tok, &r, &g, &b, &a)) {
+                [[NSColor colorWithSRGBRed:(CGFloat)r green:(CGFloat)g blue:(CGFloat)b
+                                     alpha:0.97] setFill];
+            } else {
+                [[NSColor windowBackgroundColor] setFill];
+            }
+            NSRectFillUsingOperation(bounds, NSCompositeSourceOver);
         }
 
-        /* Crisp top (for non-first group rows) & bottom hairline dividers. */
+        if (isSourceList) {
+            /* Source-list group rows have transparent backgrounds and no hairlines. */
+            return;
+        }
+
+        /* Plain/Inset/FullWidth group rows have a 1 pt bottom separator using Harmony separatorColor. */
         double sr = 0.0, sg = 0.0, sb = 0.0, sa = 0.14;
         if (CUIHarmonyThemeCopyColor(family, appCode, accent, "separatorColor", &sr, &sg, &sb, &sa)) {
             [[NSColor colorWithSRGBRed:(CGFloat)sr green:(CGFloat)sg blue:(CGFloat)sb
-                                 alpha:(CGFloat)MAX(sa, isDark ? 0.20 : 0.14)] setFill];
+                                 alpha:(CGFloat)sa] setFill];
         } else {
             [[NSColor separatorColor] setFill];
-        }
-        if (_rowIndex > 0 && !_floating) {
-            NSRectFillUsingOperation(NSMakeRect(bounds.origin.x, bounds.origin.y, bounds.size.width, 1.0),
-                                     NSCompositeSourceOver);
         }
         NSRectFillUsingOperation(NSMakeRect(bounds.origin.x, bounds.origin.y + bounds.size.height - 1.0,
                                             bounds.size.width, 1.0),

@@ -45,14 +45,17 @@ to-sysroot: ${PROG}
 	cp -f ${PROG} ${SYSROOT_DIR}/bin/
 
 
-builtins.c builtins.h: ${.CURDIR}/mkbuiltins ${SRCS:N*builtins.*}
+builtins.c: ${.CURDIR}/mkbuiltins ${SRCS:N*builtins.*}
 	${.CURDIR}/mkbuiltins ${.CURDIR}
+builtins.h: builtins.c
 
-syntax.c syntax.h: mksyntax
+syntax.c: mksyntax
 	${.OBJDIR}/mksyntax
+syntax.h: syntax.c
 
-nodes.c nodes.h: mknodes
+nodes.c: mknodes
 	${.OBJDIR}/mknodes ${.CURDIR}/nodetypes ${.CURDIR}/nodes.c.pat
+nodes.h: nodes.c
 
 token.h: ${.CURDIR}/mktokens
 	${.CURDIR}/mktokens

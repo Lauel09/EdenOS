@@ -56,61 +56,71 @@ typedef NS_ENUM(NSInteger, SSNavKind) {
 
 - (void)drawRect:(NSRect)dirtyRect {
     (void)dirtyRect;
-    NSRect b = NSInsetRect([self bounds], 1.0, 1.0);
-    CGFloat size = HM_SS_NAV_BTN_PT;
-    if (size > b.size.width) {
-        b = NSInsetRect(b, 1.0, 1.0);
-    }
-    NSColor *glyph = self.enabled ? [NSColor labelColor] : [NSColor disabledControlTextColor];
-    NSColor *bg = [[NSColor labelColor] colorWithAlphaComponent:0.06];
+    NSRect b = [self bounds];
+    NSColor *glyph = self.enabled ? [NSColor labelColor] : [NSColor tertiaryLabelColor];
+    NSColor *border = [NSColor separatorColor];
+    NSColor *fill = [NSColor controlBackgroundColor];
 
     if (self.navKind == SSNavKindShowAll) {
-        /* 2x2 rounded squares glyph. */
-        if (self.enabled) {
-            NSBezierPath *pill = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(b, 1, 1)
-                                                                 xRadius:6.0
-                                                                 yRadius:6.0];
-            [bg setFill];
-            [pill fill];
-        }
-        CGFloat d = 7.0, gap = 3.0;
-        CGFloat x0 = floor(NSMidX(b) - d - gap * 0.5);
-        CGFloat y0 = floor(NSMidY(b) - d - gap * 0.5);
-        [glyph setFill];
-        for (NSInteger r = 0; r < 2; r++) {
-            for (NSInteger c = 0; c < 2; c++) {
-                NSRect sq =
-                    NSMakeRect(x0 + (CGFloat)c * (d + gap), y0 + (CGFloat)r * (d + gap), d, d);
-                [[NSBezierPath bezierPathWithRoundedRect:sq xRadius:2.0 yRadius:2.0] fill];
-            }
-        }
-    } else {
-        if (self.enabled) {
-            NSBezierPath *pill = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(b, 1, 1)
-                                                                 xRadius:6.0
-                                                                 yRadius:6.0];
-            [bg setFill];
-            [pill fill];
-        }
-        /* Filled chevron polygon (EdenOS NSBezierPath -stroke does not paint
-           reliably, so the glyph is closed filled geometry). */
-        CGFloat cx = NSMidX(b);
-        CGFloat cy = NSMidY(b);
-        CGFloat sgn = (self.navKind == SSNavKindBack) ? 1.0 : -1.0; /* tip toward -x or +x */
-        CGFloat armX = cx + 4.0 * sgn;
-        CGFloat tipX = cx - 4.0 * sgn;
-        CGFloat innerTipX = cx - 0.6 * sgn;
-        NSBezierPath *chev = [NSBezierPath bezierPath];
-        [chev moveToPoint:NSMakePoint(armX, cy + 6.2)];
-        [chev lineToPoint:NSMakePoint(tipX, cy)];
-        [chev lineToPoint:NSMakePoint(armX, cy - 6.2)];
-        [chev lineToPoint:NSMakePoint(armX, cy - 3.5)];
-        [chev lineToPoint:NSMakePoint(innerTipX, cy)];
-        [chev lineToPoint:NSMakePoint(armX, cy + 3.5)];
-        [chev closePath];
-        [glyph setFill];
-        [chev fill];
+        /* Text pill ("Show All"). */
+        NSRect pill = NSInsetRect(b, 0.5, 0.5);
+        NSBezierPath *outer = [NSBezierPath bezierPathWithRoundedRect:pill xRadius:6.0 yRadius:6.0];
+        [border setFill];
+        [outer fill];
+        NSBezierPath *inner = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(pill, 1.0, 1.0)
+                                                              xRadius:5.0
+                                                              yRadius:5.0];
+        [fill setFill];
+        [inner fill];
+        NSString *title = self.accessibilityLabel ?: @"Show All";
+        NSDictionary *attrs = @{
+            NSFontAttributeName : SSUIFont(13.0, NSFontWeightMedium),
+            NSForegroundColorAttributeName : glyph
+        };
+        NSSize tsz = [title sizeWithAttributes:attrs];
+        [title drawAtPoint:NSMakePoint(floor(NSMidX(b) - tsz.width * 0.5),
+                                       floor(NSMidY(b) - tsz.height * 0.5))
+            withAttributes:attrs];
+        return;
     }
+
+    /* Joined Back/Forward segment: each view paints its half of one rounded
+       pill; the forward half draws the single divider at the join. */
+    CGFloat fullW = 2.0 * HM_SS_NAV_BTN_PT;
+    CGFloat fullX = (self.navKind == SSNavKindBack) ? 0.0 : -HM_SS_NAV_BTN_PT;
+    NSRect full = NSMakeRect(fullX + 0.5, 0.5, fullW - 1.0, b.size.height - 1.0);
+    NSBezierPath *outer = [NSBezierPath bezierPathWithRoundedRect:full xRadius:6.0 yRadius:6.0];
+    [border setFill];
+    [outer fill];
+    NSBezierPath *inner = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(full, 1.0, 1.0)
+                                                          xRadius:5.0
+                                                          yRadius:5.0];
+    [fill setFill];
+    [inner fill];
+
+    if (self.navKind == SSNavKindForward) {
+        [border setFill];
+        NSRectFill(NSMakeRect(0.0, 5.0, 1.0, b.size.height - 10.0));
+    }
+
+    /* Filled chevron polygon (EdenOS NSBezierPath -stroke does not paint
+       reliably, so the glyph is closed filled geometry). */
+    CGFloat cx = NSMidX(b);
+    CGFloat cy = NSMidY(b);
+    CGFloat sgn = (self.navKind == SSNavKindBack) ? 1.0 : -1.0; /* tip toward -x or +x */
+    CGFloat armX = cx + 4.0 * sgn;
+    CGFloat tipX = cx - 4.0 * sgn;
+    CGFloat innerTipX = cx - 0.6 * sgn;
+    NSBezierPath *chev = [NSBezierPath bezierPath];
+    [chev moveToPoint:NSMakePoint(armX, cy + 6.2)];
+    [chev lineToPoint:NSMakePoint(tipX, cy)];
+    [chev lineToPoint:NSMakePoint(armX, cy - 6.2)];
+    [chev lineToPoint:NSMakePoint(armX, cy - 3.5)];
+    [chev lineToPoint:NSMakePoint(innerTipX, cy)];
+    [chev lineToPoint:NSMakePoint(armX, cy + 3.5)];
+    [chev closePath];
+    [glyph setFill];
+    [chev fill];
 }
 
 - (BOOL)acceptsFirstMouse:(NSEvent *)event {
@@ -142,6 +152,55 @@ typedef NS_ENUM(NSInteger, SSNavKind) {
 
 - (void)rightMouseUp:(NSEvent *)event {
     (void)event;
+}
+
+@end
+
+/* ---- Unified two-row header pieces ---- */
+
+/* Row 2 of the continuous title-bar area: same fill as NSThemeFrame's
+ * titlebar, with the one separator line below both rows. */
+@interface SSToolbarView : SSFlippedView
+@end
+
+@implementation SSToolbarView
+
+- (BOOL)isOpaque {
+    return YES;
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    NSRect b = [self bounds];
+    [[SSTheme titlebarBackgroundColor] setFill];
+    NSRectFill(b);
+    [[NSColor separatorColor] setFill];
+    NSRectFill(NSMakeRect(0.0, floor(b.size.height - 1.0), b.size.width, 1.0));
+}
+
+@end
+
+/* Covers NSThemeFrame's own 1pt titlebar rule so rows 1 and 2 read as one
+ * continuous header; the only line is the toolbar's bottom rule. Sits below
+ * the content view in z-order and has no part in hit-testing. */
+@interface SSTitlebarSeamView : NSView
+@end
+
+@implementation SSTitlebarSeamView
+
+- (BOOL)isOpaque {
+    return YES;
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    [[SSTheme titlebarBackgroundColor] setFill];
+    NSRectFill([self bounds]);
+}
+
+- (NSView *)hitTest:(NSPoint)point {
+    (void)point;
+    return nil;
 }
 
 @end
@@ -382,11 +441,11 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
 }
 @property (nonatomic, strong) NSWindow *window;
 @property (nonatomic, strong) SSFlippedView *contentRoot;
-@property (nonatomic, strong) SSFlippedView *toolbarView;
+@property (nonatomic, strong) SSToolbarView *toolbarView;
 @property (nonatomic, strong) SSNavButtonView *showAllButton;
 @property (nonatomic, strong) SSNavButtonView *backButton;
 @property (nonatomic, strong) SSNavButtonView *forwardButton;
-@property (nonatomic, strong) SSAlignedLabelView *pageTitleLabel;
+@property (nonatomic, strong) SSTitlebarSeamView *titlebarSeamView;
 @property (nonatomic, strong) NSSearchField *searchField;
 @property (nonatomic, strong) SSStateContentView *stateContentView;
 @property (nonatomic, strong) SSGridView *gridView;
@@ -788,28 +847,18 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
     [self.contentRoot setAutoresizingMask:(NSViewWidthSizable | NSViewHeightSizable)];
     [content addSubview:self.contentRoot];
 
-    /* Toolbar strip: navigation + page title + search. */
+    /* Header row 2 (below native titlebar row 1): joined Back/Forward,
+       Show All text button, Search on the right. No page title here. */
     self.toolbarView =
-        [[SSFlippedView alloc] initWithFrame:NSMakeRect(0, 0, cb.size.width, HM_SS_TOOLBAR_H_PT)];
+        [[SSToolbarView alloc] initWithFrame:NSMakeRect(0, 0, cb.size.width, HM_SS_TOOLBAR_H_PT)];
     self.toolbarView.fillColor = nil;
     [self.toolbarView setAutoresizingMask:NSViewWidthSizable];
     [self.contentRoot addSubview:self.toolbarView];
 
     CGFloat navX = HM_SS_CONTENT_X_PT;
-    self.showAllButton = [[SSNavButtonView alloc]
-        initWithFrame:NSMakeRect(navX, floor((HM_SS_TOOLBAR_H_PT - HM_SS_NAV_BTN_PT) * 0.5),
-                                 HM_SS_NAV_BTN_PT, HM_SS_NAV_BTN_PT)];
-    self.showAllButton.navKind = SSNavKindShowAll;
-    self.showAllButton.enabled = NO;
-    self.showAllButton.target = self;
-    self.showAllButton.action = @selector(showAllPages);
-    self.showAllButton.accessibilityLabel = @"Show All";
-    [self.toolbarView addSubview:self.showAllButton];
-
-    CGFloat backX = navX + HM_SS_NAV_BTN_PT + HM_SS_NAV_GAP_PT;
+    CGFloat btnY = floor((HM_SS_TOOLBAR_H_PT - HM_SS_NAV_BTN_PT) * 0.5);
     self.backButton = [[SSNavButtonView alloc]
-        initWithFrame:NSMakeRect(backX, floor((HM_SS_TOOLBAR_H_PT - HM_SS_NAV_BTN_PT) * 0.5),
-                                 HM_SS_NAV_BTN_PT, HM_SS_NAV_BTN_PT)];
+        initWithFrame:NSMakeRect(navX, btnY, HM_SS_NAV_BTN_PT, HM_SS_NAV_BTN_PT)];
     self.backButton.navKind = SSNavKindBack;
     self.backButton.enabled = NO;
     self.backButton.target = self;
@@ -817,10 +866,9 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
     self.backButton.accessibilityLabel = @"Back";
     [self.toolbarView addSubview:self.backButton];
 
-    CGFloat fwdX = backX + HM_SS_NAV_BTN_PT + 4.0;
-    self.forwardButton = [[SSNavButtonView alloc]
-        initWithFrame:NSMakeRect(fwdX, floor((HM_SS_TOOLBAR_H_PT - HM_SS_NAV_BTN_PT) * 0.5),
-                                 HM_SS_NAV_BTN_PT, HM_SS_NAV_BTN_PT)];
+    self.forwardButton =
+        [[SSNavButtonView alloc] initWithFrame:NSMakeRect(navX + HM_SS_NAV_BTN_PT, btnY,
+                                                          HM_SS_NAV_BTN_PT, HM_SS_NAV_BTN_PT)];
     self.forwardButton.navKind = SSNavKindForward;
     self.forwardButton.enabled = NO;
     self.forwardButton.target = self;
@@ -828,14 +876,15 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
     self.forwardButton.accessibilityLabel = @"Forward";
     [self.toolbarView addSubview:self.forwardButton];
 
-    CGFloat titleX = fwdX + HM_SS_NAV_BTN_PT + HM_SS_NAV_GAP_PT;
-    self.pageTitleLabel =
-        [[SSAlignedLabelView alloc] initWithFrame:NSMakeRect(titleX, 0, 220.0, HM_SS_TOOLBAR_H_PT)];
-    self.pageTitleLabel.font = [NSFont systemFontOfSize:15.0 weight:NSFontWeightSemibold];
-    self.pageTitleLabel.textColor = [NSColor labelColor];
-    self.pageTitleLabel.alignMode = 0;
-    self.pageTitleLabel.hidden = YES;
-    [self.toolbarView addSubview:self.pageTitleLabel];
+    CGFloat showAllX = navX + 2.0 * HM_SS_NAV_BTN_PT + HM_SS_NAV_GAP_PT;
+    self.showAllButton = [[SSNavButtonView alloc]
+        initWithFrame:NSMakeRect(showAllX, btnY, HM_SS_SHOW_ALL_W_PT, HM_SS_NAV_BTN_PT)];
+    self.showAllButton.navKind = SSNavKindShowAll;
+    self.showAllButton.enabled = NO;
+    self.showAllButton.target = self;
+    self.showAllButton.action = @selector(showAllPages);
+    self.showAllButton.accessibilityLabel = @"Show All";
+    [self.toolbarView addSubview:self.showAllButton];
 
     CGFloat searchX = cb.size.width - HM_SS_CONTENT_X_PT - HM_SS_SEARCH_W_PT;
     self.searchField = [[NSSearchField alloc]
@@ -868,8 +917,32 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
     [self.stateContentView setAutoresizingMask:(NSViewWidthSizable | NSViewHeightSizable)];
     [self.contentRoot addSubview:self.stateContentView];
 
+    /* Cover NSThemeFrame's own titlebar rule with the titlebar fill so row 1
+       (traffic lights + centred title) and row 2 flow as one header area. */
+    NSView *frameView = [content superview];
+    if (frameView) {
+        self.titlebarSeamView = [[SSTitlebarSeamView alloc] initWithFrame:NSZeroRect];
+        [frameView addSubview:self.titlebarSeamView positioned:NSWindowBelow relativeTo:content];
+        [self _positionTitlebarSeam];
+    }
+
     [self _buildGridView];
     [self _refreshToolbar];
+}
+
+- (void)_positionTitlebarSeam {
+    if (!self.window || !self.titlebarSeamView)
+        return;
+    NSView *content = [self.window contentView];
+    NSView *frameView = [content superview];
+    if (!frameView)
+        return;
+    NSRect cf = [content frame];
+    NSRect seam = NSMakeRect(0.0, NSMaxY(cf), NSWidth([frameView bounds]), 1.0);
+    if (!NSEqualRects(seam, [self.titlebarSeamView frame])) {
+        [self.titlebarSeamView setFrame:seam];
+        [self.titlebarSeamView setNeedsDisplay:YES];
+    }
 }
 
 - (void)_buildGridView {
@@ -1155,7 +1228,8 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
             [clip setDrawsBackground:YES];
             [clip setBackgroundColor:[SSTheme currentTheme].detailBackground];
         }
-        [self.window setTitle:[NSString stringWithFormat:@"System Settings - %@", desc.title]];
+        /* Page name lives only in the window title (no toolbar/page header). */
+        [self.window setTitle:desc.title ?: @"System Settings"];
         [self.stateContentView setNeedsDisplay:YES];
     }
 
@@ -1193,18 +1267,11 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
     self.showAllButton.enabled = !onGrid;
     self.backButton.enabled = (self.historyIndex > 0);
     self.forwardButton.enabled = (self.historyIndex + 1 < self.historyStack.count);
-    if (onGrid) {
-        self.pageTitleLabel.hidden = YES;
-        self.pageTitleLabel.text = @"";
-    } else {
-        SSPaneDescriptor *desc = [self _descriptorForPaneID:self._stateIdentifier];
-        self.pageTitleLabel.text = desc.title ?: @"";
-        self.pageTitleLabel.hidden = NO;
-    }
     [self.showAllButton setNeedsDisplay:YES];
     [self.backButton setNeedsDisplay:YES];
     [self.forwardButton setNeedsDisplay:YES];
-    [self.pageTitleLabel setNeedsDisplay:YES];
+    [self.toolbarView setNeedsDisplay:YES];
+    [self.titlebarSeamView setNeedsDisplay:YES];
 }
 
 - (CGFloat)_fittedContentHeightForCurrentState {
@@ -1276,6 +1343,8 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
     (void)notification;
     if (!self.contentRoot)
         return;
+    [self _positionTitlebarSeam];
+    [self.toolbarView setNeedsDisplay:YES];
     NSRect cb = [[self.window contentView] bounds];
     [self.contentRoot setFrame:cb];
     if ([self._stateIdentifier isEqualToString:SSGridStateIdentifier] && self.gridView) {
@@ -1596,6 +1665,8 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
         th = [SSTheme currentTheme];
         [SSTheme applyAppearanceToWindow:self.window];
         [self.window setBackgroundColor:th.windowBackground];
+        [self.titlebarSeamView setNeedsDisplay:YES];
+        [self.toolbarView setNeedsDisplay:YES];
         if (self.pageScrollView) {
             [self.pageScrollView setDrawsBackground:YES];
             [self.pageScrollView setBackgroundColor:th.detailBackground];
@@ -1791,6 +1862,20 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
 - (void)_runSmokeTest {
     int rc = [self runSmokeTestSync];
     exit(rc);
+}
+
+static BOOL SSViewTreeHasPageTitle(NSView *view, NSString *title) {
+    for (NSView *sub in [view subviews]) {
+        if ([sub isKindOfClass:[NSTextField class]]) {
+            NSTextField *tf = (NSTextField *)sub;
+            if ([[tf stringValue] isEqualToString:title] && [[tf font] pointSize] >= 19.0) {
+                return YES;
+            }
+        }
+        if (SSViewTreeHasPageTitle(sub, title))
+            return YES;
+    }
+    return NO;
 }
 
 /* ---- Smoke test (host-safe headless; drives every grid behaviour) ---- */
@@ -2054,7 +2139,7 @@ static CGFloat SSRowInkCenterY(const unsigned char *px, NSInteger bpr, NSInteger
     BOOL topLeftXOk = (fabs(fAppear.origin.x - fGrid.origin.x) < 0.5);
     [self navigateBack]; /* -> about */
     BOOL back1Ok = ([[self currentPaneID] isEqualToString:@"about"] &&
-                    [[self.window title] isEqualToString:@"System Settings - General"]);
+                    [[self.window title] isEqualToString:@"General"]);
     [self navigateForward]; /* -> appearance */
     BOOL fwdOk = ([[self currentPaneID] isEqualToString:@"appearance"]);
     [self showAllPages];
@@ -2064,13 +2149,24 @@ static CGFloat SSRowInkCenterY(const unsigned char *px, NSInteger bpr, NSInteger
     [self navigateBack]; /* -> appearance */
     BOOL backToAppearance = ([[self currentPaneID] isEqualToString:@"appearance"]);
     BOOL titleOk = YES;
+    BOOL singleNameOk = YES;
+    BOOL toolbarHasNoPageTitle = YES;
+    for (NSView *sv in [self.toolbarView subviews]) {
+        if (sv == self.searchField)
+            continue;
+        if ([sv isKindOfClass:[SSAlignedLabelView class]] || [sv isKindOfClass:[NSTextField class]])
+            toolbarHasNoPageTitle = NO;
+    }
     for (SSPaneDescriptor *p in self.allPanes) {
         [self selectPaneByNameOrURL:p.identifier];
-        NSString *want = [NSString stringWithFormat:@"System Settings - %@", p.title];
-        if (![[self.window title] isEqualToString:want]) {
+        if (![[self.window title] isEqualToString:p.title])
             titleOk = NO;
+        SSBasePaneController *ctrl = [self _controllerForPaneID:p.identifier];
+        if (ctrl && SSViewTreeHasPageTitle([ctrl view], p.title)) {
+            singleNameOk = NO; /* page header repeated the window title */
         }
     }
+    titleOk = titleOk && singleNameOk && toolbarHasNoPageTitle;
     /* Window must stay fully on screen through a height change. */
     NSScreen *scr = [self.window screen] ?: [NSScreen mainScreen];
     NSRect vis = [scr visibleFrame];
@@ -2541,6 +2637,68 @@ static CGFloat SSRowInkCenterY(const unsigned char *px, NSInteger bpr, NSInteger
         if (!rowCenterOk)
             fails++;
     }
+
+    /* 18. Two-row continuous header: native titlebar row 1 (lights + centred
+       title), toolbar row 2 (joined Back/Forward, Show All text, Search right),
+       no page title in toolbar, seam cover over the native rule. */
+    [self showAllPages];
+    NSRect headerCb = [[self.window contentView] bounds];
+    NSRect headerFrame = [self.window frame];
+    CGFloat titlebarRowH = headerFrame.size.height - headerCb.size.height;
+    NSRect backF = [self.backButton frame];
+    NSRect fwdF = [self.forwardButton frame];
+    NSRect showF = [self.showAllButton frame];
+    NSRect searchF = [self.searchField frame];
+    BOOL twoRows =
+        (titlebarRowH >= 20.0 && titlebarRowH <= 36.0 &&
+         fabs(NSHeight([self.toolbarView frame]) - HM_SS_TOOLBAR_H_PT) < 0.5 &&
+         fabs(NSMinY([self.toolbarView frame]) - NSMinY([self.contentRoot bounds])) < 0.5);
+    BOOL joined =
+        (fabs(NSMaxX(backF) - NSMinX(fwdF)) < 0.5 &&
+         fabs(NSWidth(backF) - HM_SS_NAV_BTN_PT) < 0.5 &&
+         fabs(NSHeight(backF) - NSHeight(fwdF)) < 0.5 && fabs(NSMinY(backF) - NSMinY(fwdF)) < 0.5);
+    BOOL showAllOk = ([self.showAllButton.accessibilityLabel isEqualToString:@"Show All"] &&
+                      fabs(NSWidth(showF) - HM_SS_SHOW_ALL_W_PT) < 0.5 &&
+                      fabs(NSMinX(showF) - (NSMaxX(fwdF) + HM_SS_NAV_GAP_PT)) < 0.5);
+    BOOL searchRightOk = (fabs(NSMaxX(searchF) - (NSWidth(headerCb) - HM_SS_CONTENT_X_PT)) < 0.5 &&
+                          NSMinX(searchF) > NSMaxX(showF));
+    BOOL noToolbarTitle = YES;
+    for (NSView *sv in [self.toolbarView subviews]) {
+        if (sv == self.searchField)
+            continue;
+        if ([sv isKindOfClass:[SSAlignedLabelView class]] || [sv isKindOfClass:[NSTextField class]])
+            noToolbarTitle = NO;
+    }
+    NSView *headerContentView = [self.window contentView];
+    NSView *headerFrameView = [headerContentView superview];
+    NSRect seamF = [self.titlebarSeamView frame];
+    BOOL seamOk =
+        (self.titlebarSeamView != nil && self.titlebarSeamView.superview == headerFrameView &&
+         fabs(NSWidth(seamF) - NSWidth([headerFrameView bounds])) < 0.5 &&
+         fabs(NSMinY(seamF) - NSMaxY([headerContentView frame])) < 0.5 &&
+         fabs(NSHeight(seamF) - 1.0) < 0.5);
+    BOOL headerOk = (twoRows && joined && showAllOk && searchRightOk && noToolbarTitle && seamOk);
+    printf("SS_GUI_SMOKE_HEADER=%s rows=2 joined=%d showall=1 search=1 no_title=%d seam=%d\n",
+           headerOk ? "PASS" : "FAIL", joined ? 1 : 0, noToolbarTitle ? 1 : 0, seamOk ? 1 : 0);
+    if (!headerOk)
+        fails++;
+
+    /* 19. One UI font throughout (weighted and plain factories agree). */
+    NSFont *uiReg = SSUIFont(13.0, NSFontWeightRegular);
+    NSFont *uiSemi = SSUIFont(13.0, NSFontWeightSemibold);
+    NSFont *plainFont = [NSFont systemFontOfSize:13.0];
+    NSFont *weightedFont = [NSFont systemFontOfSize:13.0 weight:NSFontWeightSemibold];
+    NSString *famReg = [uiReg familyName] ?: @"";
+    NSString *famSemi = [uiSemi familyName] ?: @"";
+    NSString *famPlain = [plainFont familyName] ?: @"";
+    NSString *famWeighted = [weightedFont familyName] ?: @"";
+    BOOL uiFontOk = (uiReg != nil && uiSemi != nil && plainFont != nil && weightedFont != nil &&
+                     [famReg isEqualToString:famSemi] && [famReg isEqualToString:famPlain] &&
+                     [famReg isEqualToString:famWeighted] && ![famReg hasPrefix:@"Liberation"] &&
+                     ![famReg hasPrefix:@"Helvetica"]);
+    printf("SS_GUI_SMOKE_UI_FONT=%s family=%s\n", uiFontOk ? "PASS" : "FAIL", famReg.UTF8String);
+    if (!uiFontOk)
+        fails++;
 
     printf("SS_GUI_SMOKE_RESULT=%s FAILS=%d\n", (fails == 0) ? "PASS" : "FAIL", fails);
     fflush(stdout);

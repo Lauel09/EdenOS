@@ -130,27 +130,31 @@ extern "C" {
 
 /* Shared grid & page window width: opening a page changes only the height. */
 #define HM_SS_WIN_WIDTH_PT 640.0
-/* Toolbar strip carrying navigation, page title and search. */
+/* Toolbar row 2 of the unified two-row header (navigation + search). */
 #define HM_SS_TOOLBAR_H_PT 44.0
 #define HM_SS_SEARCH_W_PT 240.0
 #define HM_SS_SEARCH_H_PT 26.0
 #define HM_SS_NAV_BTN_PT 28.0
 #define HM_SS_NAV_GAP_PT 8.0
+#define HM_SS_SHOW_ALL_W_PT 74.0
 /* Optional in-page tab strip (pages whose content exceeds the fit budget). */
 #define HM_SS_TAB_STRIP_H_PT 34.0
-/* Grid: four fixed bands (Personal, Hardware, Network, System), 1px hairlines. */
+/* Grid: four bands (group names kept for accessibility, no visible label),
+   8 equal 75pt columns (20 + 8*75 + 20 = 640), alternating tints + hairlines. */
 #define HM_SS_GRID_BANDS_N 4
+#define HM_SS_GRID_COLS_N 8
 #define HM_SS_GRID_BAND_H_PT 112.0
 #define HM_SS_GRID_HAIRLINE_PT 1.0
-/* Group label strip at the band's top-left; tiles start below it. */
-#define HM_SS_GROUP_LABEL_H_PT 22.0
-/* Tiles: 20 + 5*108 + 4*15 + 20 = 640 (five slots per row; pages never move). */
+#define HM_SS_GROUP_LABEL_H_PT 0.0
 #define HM_SS_CONTENT_X_PT 20.0
-#define HM_SS_TILE_W_PT 108.0
-#define HM_SS_TILE_H_PT 84.0
-#define HM_SS_TILE_GAP_X_PT 15.0
+#define HM_SS_GRID_COL_W_PT 75.0
+#define HM_SS_TILE_W_PT 75.0
+#define HM_SS_TILE_H_PT 112.0
+#define HM_SS_TILE_GAP_X_PT 0.0
 #define HM_SS_TILE_ICON_PT 56.0
-#define HM_SS_TILE_TITLE_H_PT 16.0
+#define HM_SS_TILE_ICON_TOP_PT 12.0
+#define HM_SS_TILE_TITLE_H_PT 30.0
+#define HM_SS_TILE_TITLE_LINE_H_PT 13.0
 /* Page body padding around pane cards. */
 #define HM_SS_PAGE_PAD_BOTTOM_PT 24.0
 #define HM_SS_FOCUS_RING_PT 2.0
@@ -164,8 +168,8 @@ static inline double hm_ss_page_content_h_pt(double pane_h, double tab_strip_h) 
     return HM_SS_TOOLBAR_H_PT + tab_strip_h + pane_h + HM_SS_PAGE_PAD_BOTTOM_PT;
 }
 
-static inline double hm_ss_tile_x_pt(unsigned slot) {
-    return HM_SS_CONTENT_X_PT + (double)slot * (HM_SS_TILE_W_PT + HM_SS_TILE_GAP_X_PT);
+static inline double hm_ss_tile_x_pt(unsigned column) {
+    return HM_SS_CONTENT_X_PT + (double)column * HM_SS_GRID_COL_W_PT;
 }
 
 static inline double hm_ss_band_y_pt(unsigned band) {
@@ -173,7 +177,11 @@ static inline double hm_ss_band_y_pt(unsigned band) {
 }
 
 static inline double hm_ss_tile_y_pt(unsigned band) {
-    return hm_ss_band_y_pt(band) + HM_SS_GROUP_LABEL_H_PT;
+    return hm_ss_band_y_pt(band);
+}
+
+static inline double hm_ss_tile_label_y_pt(unsigned band) {
+    return hm_ss_tile_y_pt(band) + HM_SS_TILE_ICON_TOP_PT + HM_SS_TILE_ICON_PT + 4.0;
 }
 
 /* ==========================================================================

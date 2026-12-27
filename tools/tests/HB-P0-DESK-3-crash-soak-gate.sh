@@ -547,23 +547,24 @@ try:
                 # 2) Drive >= 36 interactive QMP events across all 4 apps
                 # Click through System Settings grid tiles, toolbar and page (P8-DIFF-3).
                 # SS_WINDOW_X/Y=320/137 pins the frame at logical left=320, top=140
-                # (2x px: left=640, top=280); tiles 108x84 at x=788+slot*246, bands +226px.
-                show_all = (708, 380)      # toolbar Show All (top-left stays fixed)
+                # (2x px: left=640, top=280); 8 equal 75pt columns (centres at
+                # 755+col*150px), 112pt bands (+226px), first tile row y=536px.
+                show_all = (882, 380)      # toolbar Show All (top-left stays fixed)
                 grid_tiles = [
-                    (788, 552),            # Personal: General
-                    (1034, 552),           # Personal: Appearance
-                    (1280, 552),           # Personal: Privacy & Security
-                    (788, 778),            # Hardware: Displays
-                    (1034, 778),           # Hardware: Sound
-                    (1280, 778),          # Hardware: Keyboard & Mouse
-                    (788, 1004),          # Network: Network & Wi-Fi
-                    (788, 1230),          # System: Users & Login
+                    (755, 536),            # Personal: General
+                    (905, 536),            # Personal: Appearance
+                    (1055, 536),           # Personal: Privacy & Security
+                    (755, 762),            # Hardware: Displays
+                    (905, 762),            # Hardware: Sound
+                    (1055, 762),           # Hardware: Keyboard & Mouse
+                    (755, 988),            # Network: Network & Wi-Fi
+                    (755, 1214),           # System: Users & Login
                 ]
                 for (tx, ty) in grid_tiles:
                     qmp.click(tx, ty, "left"); actions += 1
                     qmp.click(*show_all, "left"); actions += 1
                 # Right-click & scroll inside the open Appearance page
-                qmp.click(1034, 552, "left"); actions += 1
+                qmp.click(905, 536, "left"); actions += 1
                 qmp.click(880, 460, "right"); actions += 1
                 qmp.scroll(880, 460, "wheel-down"); actions += 1
                 qmp.scroll(880, 460, "wheel-up"); actions += 1
