@@ -31,6 +31,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSTrackingSeparatorToolbarItem.h>
 #import <AppKit/NSImage.h>
 #import <AppKit/NSMenu.h>
+#include <eden/HarmonyMetrics.h>
 
 @interface NSToolbar (Private)
 -(NSArray *)_itemsWithIdentifiers:(NSArray*)identifiers;
@@ -124,7 +125,17 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    BOOL      notSpace[count];
    BOOL      visible[count];
    NSSize    overflowSize=[self overflowImageSizeWithMargins];
-   CGFloat   leftMargin=5,rightMargin=5;
+   NSWindow *win = [_toolbar _window];
+   NSWindowToolbarStyle tbStyle = win ? [win toolbarStyle] : NSWindowToolbarStyleAutomatic;
+   /* In a full-size-content/fullscreen window the toolbar occupies the titlebar
+    * band, so start items after the window buttons as macOS does. */
+   BOOL overlapsTitlebar = (win != nil &&
+       (([win styleMask] & (NSWindowStyleMaskFullSizeContentView | NSWindowStyleMaskFullScreen)) != 0));
+   CGFloat leftMargin = overlapsTitlebar
+       ? (HM_CSD_CONTROL_INSET_PT + 3.0 * HM_CSD_CONTROL_SIZE_PT +
+          2.0 * HM_CSD_CONTROL_GAP_PT + HM_SPACING_SM_PT)
+       : 5.0;
+   CGFloat rightMargin=5;
    CGFloat   consumedWidth=leftMargin+rightMargin,resultHeight=overflowSize.height;
    NSInteger totalNonSpace=0,totalVisibleNonSpace=0;
    NSInteger totalVisible=0;
@@ -226,8 +237,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     }
    }
 
-   NSWindow *win = [_toolbar _window];
-   NSWindowToolbarStyle tbStyle = win ? [win toolbarStyle] : NSWindowToolbarStyleAutomatic;
    if (tbStyle == NSWindowToolbarStyleUnified) {
     resultHeight = MAX(resultHeight, 52.0);
    } else if (tbStyle == NSWindowToolbarStyleUnifiedCompact) {
