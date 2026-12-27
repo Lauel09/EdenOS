@@ -35,6 +35,7 @@ OUT_DIR=""
 VERIFY_TOOLS=0
 SELF_TESTS=0
 KEEP_IMG=0
+ALLOW_OUTDATED=0
 DRY_RUN=0
 
 usage() {
@@ -53,6 +54,8 @@ Options:
   --self-tests          Stage & run the 13 synthetic fault cases + attach/export inside
                         the same VM boot and validate reports on the host
   --keep-img            Keep temporary staged disk image directory after exit
+  --allow-outdated      Run although a framework is older than its source (the
+                        result is then not evidence for the current source)
   --dry-run             Resolve apps and print execution plan without booting QEMU
   -h, --help            Show this help message
 EOF
@@ -117,6 +120,10 @@ while [ "$#" -gt 0 ]; do
             KEEP_IMG=1
             shift
             ;;
+        --allow-outdated)
+            ALLOW_OUTDATED=1
+            shift
+            ;;
         --dry-run)
             DRY_RUN=1
             shift
@@ -173,9 +180,20 @@ gate_arch_vars "$ARCH"
 
 [ -x "$EDEN_SYSROOT/usr/bin/apptrace" ] || gate_die "apptrace not built in sysroot: $EDEN_SYSROOT/usr/bin/apptrace"
 
+# An app result from outdated frameworks sends people after bugs that are already fixed.
+FRESH_RC=0
+FRESH_OUT=$("$PY" -I "$SCRIPT_DIR/framework_freshness.py" --repo "$GATE_ROOT" --sysroot "$EDEN_SYSROOT") || FRESH_RC=$?
+printf '%s\n' "$FRESH_OUT"
+if [ "$FRESH_RC" -ne 0 ]; then
+    [ "$FRESH_RC" -eq 1 ] || gate_die "Could not check whether the frameworks are current"
+    [ "$ALLOW_OUTDATED" -eq 1 ] || gate_die "Rebuild the frameworks above, or pass --allow-outdated"
+    gate_info "WARN: running with outdated frameworks (--allow-outdated)"
+fi
+
 STAMP=$(date -u +%Y%m%d-%H%M%S)
 OUT_DIR="${OUT_DIR:-/tmp/eden-apptrace-${STAMP}-$$}"
 mkdir -p "$OUT_DIR"
+printf '%s\n' "$FRESH_OUT" > "$OUT_DIR/framework-freshness.log"
 OUT_DIR=$(CDPATH= cd -- "$OUT_DIR" && pwd -P)
 
 WORK_TMP="/tmp/eden-apptrace-work-${ARCH}-$$"
@@ -372,6 +390,79 @@ if [ "$SELF_TESTS" -eq 1 ]; then
     mkdir -p "$STAGE_ROOT/var/tmp/apptrace-tests"
     cp -R "$TEST_BINDIR/." "$STAGE_ROOT/var/tmp/apptrace-tests/"
     gate_info "Staged synthetic fault tests into /var/tmp/apptrace-tests"
+fi
+
+# Build and stage the SkyLightServer window-list probe for window_shown reporting
+WINLIST_SRC="$WORK_TMP/apptrace-winlist.c"
+cat > "$WINLIST_SRC" << 'WINLIST_EOF'
+#include <mach/mach.h>
+#include <servers/bootstrap.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "CARenderProto.h"
+
+int main(void) {
+    mach_port_t srv = MACH_PORT_NULL;
+    kern_return_t kr = bootstrap_look_up(bootstrap_port, CA_RENDER_SERVICE_NAME, &srv);
+    if (kr != KERN_SUCCESS || srv == MACH_PORT_NULL) {
+        printf("WINDOWS=0 ERR=bootstrap(%d)\n", kr);
+        return 1;
+    }
+    mach_port_t reply = MACH_PORT_NULL;
+    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS) {
+        mach_port_deallocate(mach_task_self(), srv);
+        printf("WINDOWS=0 ERR=alloc\n");
+        return 1;
+    }
+    ca_msg_win_list_req_t req;
+    memset(&req, 0, sizeof(req));
+    req.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
+    req.header.msgh_size = sizeof(req);
+    req.header.msgh_remote_port = srv;
+    req.header.msgh_local_port = reply;
+    req.header.msgh_id = CA_MSG_WIN_LIST;
+
+    struct {
+        ca_msg_win_list_rep_t rep;
+        mach_msg_trailer_t trailer;
+    } rbuf;
+    memset(&rbuf, 0, sizeof(rbuf));
+
+    uint32_t n = 0;
+    if (mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(req), 0,
+                 MACH_PORT_NULL, 2500, MACH_PORT_NULL) == KERN_SUCCESS &&
+        mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(rbuf),
+                 reply, 2500, MACH_PORT_NULL) == KERN_SUCCESS &&
+        rbuf.rep.header.msgh_id == CA_MSG_WIN_LIST + 100 &&
+        rbuf.rep.status == 0) {
+        n = rbuf.rep.count;
+        if (n > CA_WIN_LIST_MAX) n = CA_WIN_LIST_MAX;
+        for (uint32_t i = 0; i < n; i++) {
+            const ca_win_info_t *wi = &rbuf.rep.wins[i];
+            printf("WIN wid=%u pid=%d onscreen=%u w=%d h=%d app=%s title=%s\n",
+                   wi->wid, wi->owner_pid, wi->onscreen, wi->w, wi->h,
+                   wi->app_name, wi->title);
+        }
+    }
+    mach_port_destroy(mach_task_self(), reply);
+    mach_port_deallocate(mach_task_self(), srv);
+    printf("WINDOWS=%u\n", n);
+    return 0;
+}
+WINLIST_EOF
+mkdir -p "$STAGE_ROOT/usr/local/bin"
+EDEN_TC="${EDEN_TC:-$GATE_BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain}"
+EDEN_SDK="${EDEN_SDK:-$GATE_BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-${ARCH}.sdk}"
+if MACOSX_DEPLOYMENT_TARGET= "$EDEN_TC/usr/bin/clang" \
+    --target=aarch64-apple-darwin19 --sysroot="$EDEN_SDK" -mmacos-version-min=11.0 -O2 \
+    --ld-path="$EDEN_TC/usr/bin/ld64" \
+    -I"$GATE_ROOT/CoreServices/SkyLightServer" \
+    -o "$STAGE_ROOT/usr/local/bin/apptrace-winlist" "$WINLIST_SRC" \
+    -L"$EDEN_SDK/usr/lib" -lSystem >/dev/null 2>&1; then
+    chmod 755 "$STAGE_ROOT/usr/local/bin/apptrace-winlist"
+else
+    gate_info "WARN: failed to build apptrace-winlist probe (window_shown will be unavailable)"
 fi
 
 EDEN_SYSROOT_ARM64="$STAGE_ROOT" sh "$GATE_ROOT/tools/qemu/eden-desktop.sh" \

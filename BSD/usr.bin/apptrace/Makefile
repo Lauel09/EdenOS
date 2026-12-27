@@ -15,6 +15,7 @@ CFLAGS += --sysroot=${EDEN_SDKROOT} -std=c11 -O2 -Wall -Wextra -Wno-nullability-
           -D_DARWIN_C_SOURCE \
           -DEDEN_BUILD_COMMIT=\"${EDEN_BUILD_COMMIT}\" \
           -I${.CURDIR}/../../../include \
+          -I${ROOT_SOURCE_DIR}/Libraries/zlib \
           -I${EDEN_SDKROOT}/usr/include \
           -I${SYSROOT_DIR}/usr/include \
           -iframework ${SYSROOT_DIR}/System/Library/Frameworks \

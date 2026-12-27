@@ -337,6 +337,57 @@ static int cmp_cstr(const void *a, const void *b) {
     return strcmp(*(const char *const *)a, *(const char *const *)b);
 }
 
+typedef struct {
+    char *rel;
+    uint32_t uid;
+    uint32_t gid;
+} OwnerOverride;
+
+static OwnerOverride *g_owner_map = NULL;
+static size_t g_owner_count = 0;
+static const char *g_owner_root = NULL;
+
+static void load_owners_file(const char *path) {
+    FILE *fp = fopen(path, "r");
+    if (!fp) die_msg("cannot read --owners-file");
+    char line[PATH_MAX + 64];
+    while (fgets(line, sizeof(line), fp)) {
+        char *p = line;
+        while (*p == ' ' || *p == '\t') p++;
+        if (*p == '#' || *p == '\n' || *p == '\r' || *p == '\0') continue;
+        char *end = NULL;
+        unsigned long uid = strtoul(p, &end, 10);
+        if (end == p) die_msg("invalid owners line");
+        p = end;
+        while (*p == ' ' || *p == '\t') p++;
+        unsigned long gid = strtoul(p, &end, 10);
+        if (end == p) die_msg("invalid owners line");
+        p = end;
+        while (*p == ' ' || *p == '\t') p++;
+        size_t n = strlen(p);
+        while (n > 0 && (p[n-1] == '\n' || p[n-1] == '\r')) p[--n] = '\0';
+        while (*p == '/') p++;
+        if (!*p) die_msg("invalid owners line path");
+        g_owner_map = xrealloc(g_owner_map, (g_owner_count + 1) * sizeof(*g_owner_map));
+        g_owner_map[g_owner_count].rel = xstrdup(p);
+        g_owner_map[g_owner_count].uid = (uint32_t)uid;
+        g_owner_map[g_owner_count].gid = (uint32_t)gid;
+        g_owner_count++;
+    }
+    fclose(fp);
+}
+
+static void owner_override_for(const char *rel, uint32_t *uid, uint32_t *gid) {
+    if (!rel || !g_owner_count) return;
+    for (size_t i = 0; i < g_owner_count; i++) {
+        if (strcmp(g_owner_map[i].rel, rel) == 0) {
+            *uid = g_owner_map[i].uid;
+            *gid = g_owner_map[i].gid;
+            return;
+        }
+    }
+}
+
 static void walk_dir(const char *host_dir, StagedEntry *parent,
                      EntryVec *all_entries, uint32_t *next_cnid,
                      uint32_t uid, uint32_t gid) {
@@ -359,7 +410,8 @@ static void walk_dir(const char *host_dir, StagedEntry *parent,
     }
     closedir(dp);
 
-    qsort(names, nlen, sizeof(char *), cmp_cstr);
+    if (nlen > 1)
+        qsort(names, nlen, sizeof(char *), cmp_cstr);
 
     size_t dir_len = strlen(host_dir);
     for (size_t i = 0; i < nlen; i++) {
@@ -369,6 +421,17 @@ static void walk_dir(const char *host_dir, StagedEntry *parent,
         memcpy(child_path, host_dir, dir_len);
         child_path[dir_len] = '/';
         memcpy(child_path + dir_len + 1, name, nl + 1);
+
+        uint32_t entry_uid = uid;
+        uint32_t entry_gid = gid;
+        if (g_owner_root) {
+            size_t rl = strlen(g_owner_root);
+            if (strncmp(child_path, g_owner_root, rl) == 0) {
+                const char *rel = child_path + rl;
+                while (*rel == '/') rel++;
+                owner_override_for(rel, &entry_uid, &entry_gid);
+            }
+        }
 
         struct stat st;
         if (lstat(child_path, &st) != 0) {
@@ -383,8 +446,8 @@ static void walk_dir(const char *host_dir, StagedEntry *parent,
             e->name = names[i];
             e->is_dir = true;
             e->mode = imode ? imode : 0755u;
-            e->uid = uid;
-            e->gid = gid;
+            e->uid = entry_uid;
+            e->gid = entry_gid;
             e->cnid = (*next_cnid)++;
             e->parent_cnid = parent->cnid;
             parent->valence++;
@@ -403,8 +466,8 @@ static void walk_dir(const char *host_dir, StagedEntry *parent,
             e->name = names[i];
             e->is_symlink = true;
             e->mode = imode;
-            e->uid = uid;
-            e->gid = gid;
+            e->uid = entry_uid;
+            e->gid = entry_gid;
             e->logical_size = (uint64_t)r;
             e->inline_data = xmalloc((size_t)r);
             memcpy(e->inline_data, linkbuf, (size_t)r);
@@ -422,8 +485,8 @@ static void walk_dir(const char *host_dir, StagedEntry *parent,
             e->host_path = child_path;
             e->name = names[i];
             e->mode = imode;
-            e->uid = uid;
-            e->gid = gid;
+            e->uid = entry_uid;
+            e->gid = entry_gid;
             e->logical_size = (uint64_t)st.st_size;
             e->cnid = (*next_cnid)++;
             e->parent_cnid = parent->cnid;
@@ -617,6 +680,8 @@ static uint8_t *build_btree(const BTItem *leaf_items, size_t n_leaves,
     if (n_leaves == 0) {
         total_nodes = min_total_nodes > 2u ? min_total_nodes : 2u;
     } else {
+        if (leaf_items == NULL)
+            die_msg("missing leaf items");
         /* 1. Group leaf items into leaf nodes */
         GroupSpan *lgroups = NULL;
         size_t n_lg = 0, cap_lg = 0;
@@ -977,6 +1042,7 @@ static int cmd_build(int argc, char **argv) {
     int64_t free_mb = 16;
     bool case_sensitive = true;
     int force_fragments = 0;
+    const char *owners_file = NULL;
 
     for (int i = 0; i < argc; i++) {
         if ((strcmp(argv[i], "-o") == 0 || strcmp(argv[i], "--output") == 0) && i + 1 < argc) {
@@ -996,6 +1062,8 @@ static int cmd_build(int argc, char **argv) {
             case_sensitive = false;
         } else if (strcmp(argv[i], "--force-fragments") == 0 && i + 1 < argc) {
             force_fragments = atoi(argv[++i]);
+        } else if (strcmp(argv[i], "--owners-file") == 0 && i + 1 < argc) {
+            owners_file = argv[++i];
         } else {
             fprintf(stderr, "hfs: unknown or incomplete option: %s\n", argv[i]);
             return 2;
@@ -1038,7 +1106,10 @@ static int cmd_build(int argc, char **argv) {
         }
         uint16_t rm = (uint16_t)(st_root.st_mode & 07777u);
         root->mode = rm ? rm : 0755u;
+        g_owner_root = root_dir;
+        if (owners_file) load_owners_file(owners_file);
         walk_dir(root_dir, root, &all, &next_cnid, 0u, 0u);
+        g_owner_root = NULL;
     }
 
     /* Pre-encode UTF-16BE NFD names and count files/dirs/data blocks */

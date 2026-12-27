@@ -29,9 +29,12 @@ to-sysroot: ${PROG}
 	cp -f ${.CURDIR}/../eden-loadagents \
 		${SYSROOT_DIR}/usr/libexec/eden-loadagents
 	chmod 0555 ${SYSROOT_DIR}/usr/libexec/eden-loadagents
-	# A5: Apple-shaped per-user /var/folders layout and TMPDIR source.
-	cp -f ${.CURDIR}/../eden-userdirs \
-		${SYSROOT_DIR}/usr/libexec/eden-userdirs
+	# A5/C63: Apple-shaped per-user /var/folders layout and TMPDIR source.
+	# Built from C so every component is validated with lstat() and ownership.
+	${CC} ${CFLAGS} ${LDFLAGS} ${.CURDIR}/../eden-userdirs.c \
+		-o ${SYSROOT_DIR}/usr/libexec/eden-userdirs
 	chmod 0555 ${SYSROOT_DIR}/usr/libexec/eden-userdirs
+	cp -f ${.CURDIR}/../eden-userdirs.plist \
+		${SYSROOT_DIR}/System/Library/LaunchDaemons/org.eden.userdirs.plist
 
 .include <bsd.prog.mk>

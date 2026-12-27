@@ -3022,6 +3022,7 @@ static void handle_30010(mach_port_t reply_port, mach_msg_header_t *h, struct sc
                 mark_focus_transition_locked(old_fwid, g_focused_wid);
                 if (old_fwid != g_focused_wid)
                     dirty = 1;
+                fprintf(stderr, "W7SKY wm show wid=%u place=1\n", s->wid);
             }
         } else if (place == -1) {
             /* kCGSOrderBelow / orderBack (P2-LIVE-60: never unminimize implicitly) */

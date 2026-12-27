@@ -15,6 +15,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSKeyedArchiver.h>
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSRaise.h>
+#import <objc/runtime.h>
 
 @implementation NSResponder
 
@@ -343,6 +344,14 @@ static SEL _appkit_default_command_for_event(NSEvent *event) {
    [_nextResponder performSelector:_cmd withObject:event];
 }
 
+-(void)tabletProximity:(NSEvent *)event {
+   [_nextResponder performSelector:_cmd withObject:event];
+}
+
+-(void)quickLookWithEvent:(NSEvent *)event {
+   [_nextResponder performSelector:_cmd withObject:event];
+}
+
 -(void)noop:sender {
 }
 
@@ -373,6 +382,36 @@ static SEL _appkit_default_command_for_event(NSEvent *event) {
 }
 
 -(void)invalidateRestorableState {
+}
+
+@end
+
+static const void *kEdenUserActivityKey = &kEdenUserActivityKey;
+
+@implementation NSResponder (EdenFirefoxGroupA)
+
+-(id)userActivity {
+   return objc_getAssociatedObject(self, kEdenUserActivityKey);
+}
+
+-(void)setUserActivity:(id)userActivity {
+   objc_setAssociatedObject(self, kEdenUserActivityKey, userActivity, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+-(void)updateUserActivityState:(id)userActivity {
+   (void)userActivity;
+}
+
+-(void)restoreUserActivityState:(id)userActivity {
+   (void)userActivity;
+}
+
+-(NSArray *)accessibilityCustomActions {
+   return nil;
+}
+
+-(NSArray *)accessibilityCustomContent {
+   return nil;
 }
 
 @end

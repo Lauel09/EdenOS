@@ -490,6 +490,18 @@ dereference_symlinks() {
     [ "$_skipped" = 0 ] || log "skipped $_skipped symlink(s) that pointed outside the staged root"
 }
 
+# Per-user /var/folders hash (matches dirhelper.c and BSD/libexec/eden-userdirs.c).
+folder_hash_for_uid() {
+    _fh_seed="ravyn-user-$1"
+    if command -v shasum >/dev/null 2>&1; then
+        printf '%s' "$_fh_seed" | shasum | cut -c1-20
+    elif command -v sha1sum >/dev/null 2>&1; then
+        printf '%s' "$_fh_seed" | sha1sum | cut -c1-20
+    else
+        "$PYTHON" -c 'import hashlib,sys; print(hashlib.sha1(sys.argv[1].encode()).hexdigest()[:20])' "$_fh_seed"
+    fi
+}
+
 # A bare sysroot is not a bootable root volume: xnu-boot.sh adds the standard
 # Darwin directory/symlink skeleton and the user databases before staging.
 # --format real must do the same, or launchd starts but getty never appears
@@ -525,17 +537,58 @@ stage_minimal_root() {
         [ -e "$STAGE/root/$link" ] || ln -s "$target" "$STAGE/root/$link"
     done
     chmod 1777 "$STAGE/root/private/tmp"
+    for f in passwd group master.passwd shells profile zprofile zshrc hosts services protocols resolv.conf; do
+        [ -f "$SCRIPT_DIR/../BSD/etc/$f" ] &&
+            cp -f "$SCRIPT_DIR/../BSD/etc/$f" "$STAGE/root/private/etc/$f"
+    done
+    chmod 600 "$STAGE/root/private/etc/master.passwd" 2>/dev/null || true
+    # Apple /var/folders shape: root-owned 0755 base plus the shared 2-char
+    # bucket directories (00..ff).  The buckets are root-owned sticky 01777:
+    # macOS uses a root dirhelper service to create each user's 0700 subtree,
+    # while EdenOS has no privileged dirhelper, so each user must be able to
+    # create only its own 0700 hash/{0,T,C} subtree under the shared bucket.
+    mkdir -p "$STAGE/root/private/var/folders" || die "cannot create /var/folders"
+    chmod 755 "$STAGE/root/private/var/folders"
+    for _vf_hi in 0 1 2 3 4 5 6 7 8 9 a b c d e f; do
+        for _vf_lo in 0 1 2 3 4 5 6 7 8 9 a b c d e f; do
+            _vf_dir="$STAGE/root/private/var/folders/$_vf_hi$_vf_lo"
+            mkdir -p "$_vf_dir" || die "cannot create $_vf_dir"
+            chmod 1777 "$_vf_dir"
+        done
+    done
+    # Create root's and every existing user's 0700 tree as root (image
+    # ownership comes from the owners manifest, since the HFS writer runs
+    # unprivileged on the host) before any user can log in.
+    : > "$STAGE/root-owners.txt"
+    _vf_seen=" 0 "
+    for _vf_pw in "$STAGE/root/private/etc/master.passwd" \
+        "$STAGE/root/private/etc/passwd" \
+        "$STAGE/root/private/etc/eden-passwd"; do
+        [ -f "$_vf_pw" ] || continue
+        while IFS=: read -r _vf_name _vf_pass _vf_uid _vf_gid _vf_rest; do
+            case "$_vf_uid" in ''|*[!0-9]*) continue ;; esac
+            case "$_vf_seen" in *" $_vf_uid "*) continue ;; esac
+            _vf_seen="$_vf_seen$_vf_uid "
+            case "$_vf_gid" in ''|*[!0-9]*) _vf_gid=0 ;; esac
+            _vf_hash=$(folder_hash_for_uid "$_vf_uid")
+            [ -n "$_vf_hash" ] || die "cannot hash uid $_vf_uid for /var/folders"
+            _vf_sub=$(printf '%s' "$_vf_hash" | cut -c1-2)
+            _vf_user="$STAGE/root/private/var/folders/$_vf_sub/$_vf_hash"
+            mkdir -p "$_vf_user/0" "$_vf_user/T" "$_vf_user/C" ||
+                die "cannot create /var/folders tree for uid $_vf_uid"
+            chmod 0700 "$_vf_user" "$_vf_user/0" "$_vf_user/T" "$_vf_user/C"
+            for _vf_leaf in "$_vf_user" "$_vf_user/0" "$_vf_user/T" "$_vf_user/C"; do
+                _vf_rel=${_vf_leaf#"$STAGE/root/"}
+                printf '%s %s %s\n' "$_vf_uid" "$_vf_gid" "$_vf_rel" >> "$STAGE/root-owners.txt"
+            done
+        done < "$_vf_pw"
+    done
     chmod 775 "$STAGE/root/private/var/run" "$STAGE/root/Applications"
     chmod 755 "$STAGE/root/private/var/vm" "$STAGE/root/private/var/log" \
         "$STAGE/root/private/var/db/launchd.db" \
         "$STAGE/root/private/var/db/launchd.db/com.apple.launchd" \
         "$STAGE/root/Users" "$STAGE/root/Library/Preferences" \
         "$STAGE/root/System/Library/LaunchAgents"
-    for f in passwd group master.passwd shells profile zprofile zshrc hosts services protocols resolv.conf; do
-        [ -f "$SCRIPT_DIR/../BSD/etc/$f" ] &&
-            cp -f "$SCRIPT_DIR/../BSD/etc/$f" "$STAGE/root/private/etc/$f"
-    done
-    chmod 600 "$STAGE/root/private/etc/master.passwd" 2>/dev/null || true
     # Gate-only test jobs (W1's WindowServer draw proof, etc.) are installed
     # by xnu-boot --test-job for specific gates; they are not part of a
     # production root volume.  Leaving org.eden.d16ws-app in a real image
@@ -549,7 +602,15 @@ stage_root() {
     [ -n "$(ls -A "$ROOT_DIR" 2>/dev/null)" ] || die "staging root is empty: $ROOT_DIR"
     # Copy the tree so --kernel can add to it without touching the caller's
     # directory, and so a partially written root cannot produce a torn image.
-    cp -R "$ROOT_DIR/." "$STAGE/root/" || die "failed to copy $ROOT_DIR"
+    # Resolve ROOT_DIR first so a symlinked root is copied as a directory, not a link.
+    # Use APFS copy-on-write (cp -cR) on the same volume, falling back to cp -R.
+    _root_real=$(cd "$ROOT_DIR" && pwd -P) || die "cannot resolve staging root: $ROOT_DIR"
+    rm -rf "$STAGE/root"
+    if ! cp -cR "$_root_real" "$STAGE/root" 2>/dev/null; then
+        rm -rf "$STAGE/root"
+        mkdir -p "$STAGE/root"
+        cp -R "$_root_real/." "$STAGE/root/" || die "failed to copy $ROOT_DIR"
+    fi
     if [ "$REAL" = 1 ]; then stage_minimal_root; fi
     if [ -n "$KERNEL" ]; then
         [ -f "$KERNEL" ] || die "kernel not found: $KERNEL"
@@ -1079,6 +1140,14 @@ run_hfs() {
     esac
 }
 
+run_hfs_root() {
+    if [ -f "$STAGE/root-owners.txt" ]; then
+        run_hfs build "$@" --owners-file "$STAGE/root-owners.txt"
+    else
+        run_hfs build "$@"
+    fi
+}
+
 
 # Build a single bootable disk: MBR with a FAT16 ESP (0x0B) and an Apple_HFS
 # root (0xAF), using only the pure-Python writers (no root, no mount).
@@ -1090,7 +1159,7 @@ write_hfs_root() {
     out=$1
     case ${EDEN_HFS:-native} in native|c|denim) ;; *) [ -n "${PYTHON:-}" ] || die "--format hfs needs python3" ;; esac
     normalize_mtimes
-    run_hfs build -o "$out" \
+    run_hfs_root -o "$out" \
         --root "$STAGE/root" --partition mbr --label "$VOLUME_ID" \
         --free-mb "$HFS_FREE_MB" ||
         die "HFS+ root writer failed"
@@ -1107,7 +1176,7 @@ write_real() {
         run_fat build "$STAGE/esp" \
             -o "$base.esp.img" --no-gpt --label EFIBOOT --timestamp "$EPOCH" ||
             die "FAT16 ESP writer failed"
-        run_hfs build -o "$base.hfs.img" \
+        run_hfs_root -o "$base.hfs.img" \
             --root "$STAGE/root" --partition mbr --label "$VOLUME_ID" \
             --free-mb "$HFS_FREE_MB" ||
             die "two-drive HFS root writer failed"
@@ -1120,7 +1189,7 @@ write_real() {
         die "FAT16 ESP writer failed"
 
     # hfs.py stores symlinks as slnk entries; cp -R above preserved them.
-    run_hfs build -o "$STAGE/root.hfs" \
+    run_hfs_root -o "$STAGE/root.hfs" \
         --root "$STAGE/root" --partition none --label "$VOLUME_ID" \
         --free-mb "$HFS_FREE_MB" ||
         die "HFS+ root writer failed"
@@ -1142,7 +1211,7 @@ write_real() {
         "$MKHFS_BIN" wrap-mbr "$STAGE/root.hfs" -o "$base.hfs.img" ||
             die "two-drive HFS MBR wrap failed"
     else
-        run_hfs build -o "$base.hfs.img" \
+        run_hfs_root -o "$base.hfs.img" \
             --root "$STAGE/root" --partition mbr --label "$VOLUME_ID" \
             --free-mb "$HFS_FREE_MB" ||
             die "two-drive HFS root writer failed"

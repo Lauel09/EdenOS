@@ -364,6 +364,50 @@ static void json_write_escaped(FILE *fp, const char *s) {
     fputc('"', fp);
 }
 
+static bool rc_path_is_within(const char *path, const char *root) {
+    if (!path || !root || root[0] == '\0')
+        return false;
+    size_t rlen = strlen(root);
+    while (rlen > 1 && root[rlen - 1] == '/')
+        rlen--;
+    if (strncmp(path, root, rlen) != 0)
+        return false;
+    return path[rlen] == '\0' || path[rlen] == '/';
+}
+
+static int ensure_user_dir_owned(const char *home_dir, const char *path, uid_t uid, gid_t gid,
+                                 mode_t mode) {
+    char tmp[1024];
+    size_t len = strlen(path);
+    if (len == 0 || len >= sizeof(tmp))
+        return -1;
+    memcpy(tmp, path, len + 1);
+    bool is_root_proc = (geteuid() == 0);
+    size_t hlen = home_dir ? strlen(home_dir) : 0;
+    while (hlen > 1 && home_dir[hlen - 1] == '/')
+        hlen--;
+
+    for (size_t i = 1; i <= len; i++) {
+        if (i < len && tmp[i] != '/')
+            continue;
+        char saved = tmp[i];
+        tmp[i] = '\0';
+        bool under_home = rc_path_is_within(tmp, home_dir);
+        bool is_home = under_home && (strlen(tmp) == hlen);
+        mode_t m = under_home ? (is_home ? 0750 : mode) : 0755;
+        if (mkdir(tmp, m) == 0) {
+            (void)chmod(tmp, m);
+            if (under_home && is_root_proc) {
+                (void)chown(tmp, uid, gid);
+            }
+        } else if (errno != EEXIST) {
+            return -1;
+        }
+        tmp[i] = saved;
+    }
+    return 0;
+}
+
 static int ensure_dir_mode(const char *path, mode_t mode) {
     char tmp[1024];
     size_t len = strlen(path);
@@ -908,7 +952,7 @@ static void unwind_thread(task_t task_port, struct captured_thread *ct, CSSymbol
                           const struct loaded_image *imgs, size_t nimgs) {
     if (!ct->have_ts)
         return;
-    uint64_t pcs[MAX_FRAMES];
+    uint64_t pcs[MAX_FRAMES] = {0};
     uint32_t npcs = 0;
 
 #if defined(__aarch64__) || defined(__arm64__)
@@ -1206,6 +1250,7 @@ static void write_crash_report(task_t task_port, thread_t thread_port, exception
     if (tkr == KERN_SUCCESS && raw_threads && raw_tcnt > 0) {
         nthreads = raw_tcnt > MAX_THREADS_CLAMP ? MAX_THREADS_CLAMP : raw_tcnt;
         threads = calloc(nthreads, sizeof(*threads));
+        uint64_t *thread_tids = threads ? calloc(nthreads, sizeof(*thread_tids)) : NULL;
         if (threads) {
             for (uint32_t t = 0; t < nthreads; t++) {
                 thread_t th = raw_threads[t];
@@ -1217,6 +1262,9 @@ static void write_crash_report(task_t task_port, thread_t thread_port, exception
                 if (thread_info(th, THREAD_IDENTIFIER_INFO, (thread_info_t)&idinfo, &idcnt) ==
                     KERN_SUCCESS) {
                     ct->tid = idinfo.thread_id;
+                    if (thread_tids) {
+                        thread_tids[t] = ct->tid;
+                    }
                 }
 
                 if (meta.pid > 0 && ct->tid != 0) {
@@ -1229,36 +1277,38 @@ static void write_crash_report(task_t task_port, thread_t thread_port, exception
                     }
                 }
 
-                if (faulting_idx < 0 && ((meta.crashed_tid != 0 && ct->tid == meta.crashed_tid) ||
-                                         (MACH_PORT_VALID(thread_port) && th == thread_port))) {
-                    faulting_idx = (int32_t)t;
-                    ct->triggered = true;
-                }
-
 #if defined(__aarch64__) || defined(__arm64__)
                 mach_msg_type_number_t ts_cnt = ARM_THREAD_STATE64_COUNT;
                 ct->have_ts = (thread_get_state(th, ARM_THREAD_STATE64, (thread_state_t)&ct->ts,
                                                 &ts_cnt) == KERN_SUCCESS);
-                if (ct->triggered) {
-                    mach_msg_type_number_t es_cnt = ARM_EXCEPTION_STATE64_COUNT;
-                    ct->have_es =
-                        (thread_get_state(th, ARM_EXCEPTION_STATE64, (thread_state_t)&ct->es,
-                                          &es_cnt) == KERN_SUCCESS);
-                }
 #elif defined(__x86_64__)
                 mach_msg_type_number_t ts_cnt = x86_THREAD_STATE64_COUNT;
                 ct->have_ts = (thread_get_state(th, x86_THREAD_STATE64, (thread_state_t)&ct->ts,
                                                 &ts_cnt) == KERN_SUCCESS);
-                if (ct->triggered) {
-                    mach_msg_type_number_t es_cnt = x86_EXCEPTION_STATE64_COUNT;
-                    ct->have_es =
-                        (thread_get_state(th, x86_EXCEPTION_STATE64, (thread_state_t)&ct->es,
-                                          &es_cnt) == KERN_SUCCESS);
-                }
 #endif
                 unwind_thread(task_port, ct, sym, imgs, nimgs);
             }
+
+            faulting_idx = rc_select_faulting_thread(thread_tids, raw_threads, nthreads,
+                                                     meta.crashed_tid, thread_port);
+            if (faulting_idx >= 0) {
+                struct captured_thread *fct = &threads[faulting_idx];
+                thread_t fth = raw_threads[faulting_idx];
+                fct->triggered = true;
+#if defined(__aarch64__) || defined(__arm64__)
+                mach_msg_type_number_t es_cnt = ARM_EXCEPTION_STATE64_COUNT;
+                fct->have_es =
+                    (thread_get_state(fth, ARM_EXCEPTION_STATE64, (thread_state_t)&fct->es,
+                                      &es_cnt) == KERN_SUCCESS);
+#elif defined(__x86_64__)
+                mach_msg_type_number_t es_cnt = x86_EXCEPTION_STATE64_COUNT;
+                fct->have_es =
+                    (thread_get_state(fth, x86_EXCEPTION_STATE64, (thread_state_t)&fct->es,
+                                      &es_cnt) == KERN_SUCCESS);
+#endif
+            }
         }
+        free(thread_tids);
         for (mach_msg_type_number_t t = 0; t < raw_tcnt; t++) {
             (void)mach_port_deallocate(mach_task_self(), raw_threads[t]);
         }
@@ -1315,19 +1365,24 @@ static void write_crash_report(task_t task_port, thread_t thread_port, exception
      * uid != 0 -> ~<user>/Library/Logs/DiagnosticReports (fallback system dir). */
     char dest_dir[768];
     bool chown_user = false;
+    gid_t target_gid = meta.has_gid ? meta.gid : 0;
     snprintf(dest_dir, sizeof(dest_dir), "%s", SYSTEM_CRASH_DIR);
     if (meta.has_uid && meta.uid != 0) {
         struct passwd *pw = getpwuid(meta.uid);
         if (pw && pw->pw_dir && pw->pw_dir[0] == '/') {
+            if (!meta.has_gid)
+                target_gid = pw->pw_gid;
             char user_dir[768];
             snprintf(user_dir, sizeof(user_dir), "%s/Library/Logs/DiagnosticReports", pw->pw_dir);
-            if (ensure_dir_mode(user_dir, 0755) == 0) {
+            if (ensure_user_dir_owned(pw->pw_dir, user_dir, meta.uid, target_gid, 0700) == 0) {
                 snprintf(dest_dir, sizeof(dest_dir), "%s", user_dir);
                 chown_user = true;
             }
         }
     }
-    (void)ensure_dir_mode(dest_dir, 0755);
+    if (!chown_user) {
+        (void)ensure_dir_mode(dest_dir, 0755);
+    }
 
     time_t now = time(NULL);
     struct tm tm_now;
@@ -1603,7 +1658,7 @@ static void write_crash_report(task_t task_port, thread_t thread_port, exception
 
     (void)chmod(tmp_path, 0644);
     if (chown_user) {
-        (void)chown(tmp_path, meta.uid, meta.has_gid ? meta.gid : 0);
+        (void)chown(tmp_path, meta.uid, target_gid);
     }
     if (rename(tmp_path, final_path) != 0) {
         (void)unlink(tmp_path);

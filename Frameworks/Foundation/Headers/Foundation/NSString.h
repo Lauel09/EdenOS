@@ -145,6 +145,10 @@ FOUNDATION_EXPORT const NSUInteger NSMaximumStringLength;
 /* Host: NSString -containsString: (10.10). */
 - (BOOL)containsString:(NSString *)string;
 - (BOOL)isNSCFConstantString__;
+- (BOOL)localizedCaseInsensitiveContainsString:(NSString *)string;
+- (NSString *)localizedLowercaseString;
+- (NSString *)localizedUppercaseString;
+- (NSString *)localizedCapitalizedString;
 
 - (NSRange)rangeOfCharacterFromSet:(NSCharacterSet *)set options:(NSStringCompareOptions)options range:(NSRange)range;
 - (NSRange)rangeOfCharacterFromSet:(NSCharacterSet *)set options:(NSStringCompareOptions)options;

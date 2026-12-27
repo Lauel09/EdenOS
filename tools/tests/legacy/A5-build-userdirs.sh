@@ -10,7 +10,8 @@ TC=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoo
 CC=$TC/usr/bin/clang
 
 mkdir -p "$BUILD/sysroot/usr/libexec" "$BUILD/sysroot/usr/bin"
-cp -f "$ROOT/BSD/libexec/eden-userdirs" "$BUILD/sysroot/usr/libexec/eden-userdirs"
+"$CC" -O2 -std=gnu17 --sysroot="$SDK" -mmacos-version-min=10.15 \
+    -o "$BUILD/sysroot/usr/libexec/eden-userdirs" "$ROOT/BSD/libexec/eden-userdirs.c" -lSystem
 chmod 0555 "$BUILD/sysroot/usr/libexec/eden-userdirs"
 
 "$CC" -O2 -std=gnu17 --sysroot="$SDK" -mmacos-version-min=10.15 \

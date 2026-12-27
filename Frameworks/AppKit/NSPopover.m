@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #import <AppKit/NSPopover.h>
+#import <objc/runtime.h>
 #import <AppKit/NSAppearance.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSBezierPath.h>
@@ -160,6 +161,7 @@ static NSRect _edenClampPopoverFrame(NSRect frame, NSRect visFrame) {
     CGFloat r = kEdenPopoverCornerRadius;
     CGFloat ai = kEdenPopoverArrowHeight;
     CGFloat halfBase = kEdenPopoverArrowBase * 0.5;
+    BOOL hideArrow = (_ownerPopover != nil && [(id)_ownerPopover shouldHideAnchor]);
 
     NSRect c = NSInsetRect(card, 0.5, 0.5);
     CGFloat minX = NSMinX(c);
@@ -171,7 +173,7 @@ static NSRect _edenClampPopoverFrame(NSRect frame, NSRect visFrame) {
      * instead of sitting on top of it as a separate stroked triangle. */
     NSBezierPath *path = [NSBezierPath bezierPath];
     [path moveToPoint:NSMakePoint(minX + r, maxY)];
-    if (_arrowEdge == NSMaxYEdge) {
+    if (!hideArrow && _arrowEdge == NSMaxYEdge) {
         CGFloat cx = _arrowOffset;
         if (cx < minX + r + halfBase) cx = minX + r + halfBase;
         if (cx > maxX - r - halfBase) cx = maxX - r - halfBase;
@@ -185,7 +187,7 @@ static NSRect _edenClampPopoverFrame(NSRect frame, NSRect visFrame) {
                                  startAngle:90.0
                                    endAngle:0.0
                                   clockwise:YES];
-    if (_arrowEdge == NSMaxXEdge) {
+    if (!hideArrow && _arrowEdge == NSMaxXEdge) {
         CGFloat cy = _arrowOffset;
         if (cy < minY + r + halfBase) cy = minY + r + halfBase;
         if (cy > maxY - r - halfBase) cy = maxY - r - halfBase;
@@ -199,7 +201,7 @@ static NSRect _edenClampPopoverFrame(NSRect frame, NSRect visFrame) {
                                  startAngle:0.0
                                    endAngle:-90.0
                                   clockwise:YES];
-    if (_arrowEdge == NSMinYEdge) {
+    if (!hideArrow && _arrowEdge == NSMinYEdge) {
         CGFloat cx = _arrowOffset;
         if (cx < minX + r + halfBase) cx = minX + r + halfBase;
         if (cx > maxX - r - halfBase) cx = maxX - r - halfBase;
@@ -213,7 +215,7 @@ static NSRect _edenClampPopoverFrame(NSRect frame, NSRect visFrame) {
                                  startAngle:-90.0
                                    endAngle:-180.0
                                   clockwise:YES];
-    if (_arrowEdge == NSMinXEdge) {
+    if (!hideArrow && _arrowEdge == NSMinXEdge) {
         CGFloat cy = _arrowOffset;
         if (cy < minY + r + halfBase) cy = minY + r + halfBase;
         if (cy > maxY - r - halfBase) cy = maxY - r - halfBase;
@@ -985,6 +987,24 @@ static NSRect _edenClampPopoverFrame(NSRect frame, NSRect visFrame) {
             if (anchor != nil && [popover _isWindow:target inSheetChainOf:anchor])
                 [popover performClose:nil];
         }
+    }
+}
+
+@end
+
+static const void *kEdenShouldHideAnchorKey = &kEdenShouldHideAnchorKey;
+
+@implementation NSPopover (EdenFirefoxGroupC)
+
+- (BOOL)shouldHideAnchor {
+    NSNumber *v = objc_getAssociatedObject(self, kEdenShouldHideAnchorKey);
+    return v != nil ? [v boolValue] : NO;
+}
+
+- (void)setShouldHideAnchor:(BOOL)hide {
+    objc_setAssociatedObject(self, kEdenShouldHideAnchorKey, @(hide), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (_popoverWindow != nil) {
+        [[_popoverWindow contentView] setNeedsDisplay:YES];
     }
 }
 

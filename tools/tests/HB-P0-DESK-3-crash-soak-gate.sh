@@ -7,7 +7,7 @@
 #   - Boots live desktop at 2x Retina (2560x1600@32bpp stride=10240 scale=2.0).
 #   - Launches Atlas.app, System Settings.app, HB-L5-StoryboardGate.app, and Alacritty.app.
 #   - Sends >= 36 interactive QMP actions (pointer moves, left/right clicks on
-#     sidebar items/controls/menus/panes, window focus switches, titlebar drags,
+#     grid tiles/toolbar/pages/menus, window focus switches, titlebar drags,
 #     scroll wheel events, and keystrokes) across all 4 apps.
 #   - Verifies all 4 apps remain alive and responsive (FAILS=0, CORPSES=0,
 #     0 SIGSEGV/SIGABRT/SIGBUS, 0 kernel panics).
@@ -255,7 +255,7 @@ sleep 3
 PID_AT=\$!
 sleep 3
 
-"/System/Applications/System Settings.app/Contents/MacOS/System Settings" >/tmp/settings.log 2>&1 &
+SS_WINDOW_X=320 SS_WINDOW_Y=137 "/System/Applications/System Settings.app/Contents/MacOS/System Settings" >/tmp/settings.log 2>&1 &
 PID_SS=\$!
 sleep 4
 
@@ -545,17 +545,30 @@ try:
                 qmp.screendump_png(os.path.join(out, "soak-2x-light.png"))
 
                 # 2) Drive >= 36 interactive QMP events across all 4 apps
-                # Click through System Settings sidebar panes & controls
-                for (cx, cy) in [
-                    (360, 260), (360, 340), (360, 420), (360, 500),
-                    (360, 580), (360, 660), (880, 340), (880, 460),
-                    (1040, 460), (880, 580),
-                ]:
-                    qmp.click(cx, cy, "left"); actions += 1
-                # Right-click & scroll inside Settings
-                qmp.click(880, 400, "right"); actions += 1
-                qmp.scroll(880, 400, "wheel-down"); actions += 1
-                qmp.scroll(880, 400, "wheel-up"); actions += 1
+                # Click through System Settings grid tiles, toolbar and page (P8-DIFF-3).
+                # SS_WINDOW_X/Y=320/137 pins the frame at logical left=320, top=140
+                # (2x px: left=640, top=280); 8 equal 75pt columns (centres at
+                # 755+col*150px), 112pt bands (+226px), first tile row y=536px.
+                show_all = (882, 380)      # toolbar Show All (top-left stays fixed)
+                grid_tiles = [
+                    (755, 536),            # Personal: General
+                    (905, 536),            # Personal: Appearance
+                    (1055, 536),           # Personal: Privacy & Security
+                    (755, 762),            # Hardware: Displays
+                    (905, 762),            # Hardware: Sound
+                    (1055, 762),           # Hardware: Keyboard & Mouse
+                    (755, 988),            # Network: Network & Wi-Fi
+                    (755, 1214),           # System: Users & Login
+                ]
+                for (tx, ty) in grid_tiles:
+                    qmp.click(tx, ty, "left"); actions += 1
+                    qmp.click(*show_all, "left"); actions += 1
+                # Right-click & scroll inside the open Appearance page
+                qmp.click(905, 536, "left"); actions += 1
+                qmp.click(880, 460, "right"); actions += 1
+                qmp.scroll(880, 460, "wheel-down"); actions += 1
+                qmp.scroll(880, 460, "wheel-up"); actions += 1
+                qmp.click(*show_all, "left"); actions += 1
 
                 # Switch focus to Atlas sidebar & file list, left + right clicks + scrolls
                 for (cx, cy) in [

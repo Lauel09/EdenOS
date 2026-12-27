@@ -391,6 +391,33 @@ NSString *const NSAccessibilityRoleDescription(NSString *role, NSString *subrole
     return role;
 }
 
+NSString *NSAccessibilityRoleDescriptionForUIElement(id element) {
+    if (element == nil)
+        return nil;
+
+    if ([element respondsToSelector:@selector(accessibilityRoleDescription)]) {
+        NSString *desc = [element accessibilityRoleDescription];
+        if (desc != nil && [desc length] > 0)
+            return desc;
+    }
+
+    NSString *role = nil;
+    NSString *subrole = nil;
+    if ([element respondsToSelector:@selector(accessibilityRole)]) {
+        role = [element accessibilityRole];
+    } else if ([element respondsToSelector:@selector(accessibilityAttributeValue:)]) {
+        role = [element accessibilityAttributeValue:NSAccessibilityRoleAttribute];
+    }
+
+    if ([element respondsToSelector:@selector(accessibilitySubrole)]) {
+        subrole = [element accessibilitySubrole];
+    } else if ([element respondsToSelector:@selector(accessibilityAttributeValue:)]) {
+        subrole = [element accessibilityAttributeValue:NSAccessibilitySubroleAttribute];
+    }
+
+    return NSAccessibilityRoleDescription(role, subrole);
+}
+
 id NSAccessibilityUnignoredAncestor(id element) {
     id cur = element;
     int depth = 0;

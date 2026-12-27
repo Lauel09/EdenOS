@@ -14,6 +14,155 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <ApplicationServices/ApplicationServices.h>
 #import <AppKit/NSGraphicsContext.h>
 #import <Foundation/NSKeyedArchiver.h>
+#import <AppKit/NSBitmapImageRep.h>
+#import <objc/runtime.h>
+
+
+static const char kEdenImageAlignmentRectKey = 0;
+
+@interface EdenImageFocusView : NSView {
+   BOOL _flipped;
+}
+- (id)initWithFlipped:(BOOL)flipped;
+@end
+
+@implementation EdenImageFocusView
+- (id)initWithFlipped:(BOOL)flipped {
+   self = [super init];
+   if (self != nil)
+      _flipped = flipped;
+   return self;
+}
+- (BOOL)isFlipped {
+   return _flipped;
+}
+@end
+
+
+@implementation NSImage (EdenMissingImageMethods)
+
++(NSArray *)imageTypes {
+   return [NSArray arrayWithObjects:
+      @"public.png", @"public.jpeg", @"public.tiff", @"com.compuserve.gif",
+      @"com.adobe.pdf", @"public.svg-image", @"public.heic", @"public.avif",
+      @"org.webmproject.webp", @"com.apple.icns", @"com.microsoft.bmp",
+      @"public.pbm", nil];
+}
+
+-(NSRect)alignmentRect {
+   NSValue *value = objc_getAssociatedObject(self, &kEdenImageAlignmentRectKey);
+   if (value != nil)
+      return [value rectValue];
+   return NSMakeRect(0.0, 0.0, [self size].width, [self size].height);
+}
+
+-(void)setAlignmentRect:(NSRect)rect {
+   objc_setAssociatedObject(self, &kEdenImageAlignmentRectKey,
+      [NSValue valueWithRect:rect], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+-(NSImageRep *)bestRepresentationForRect:(NSRect)rect context:(NSGraphicsContext *)context hints:(NSDictionary *)hints {
+   NSArray *reps = [self representations];
+   NSUInteger count = [reps count];
+   if (count == 0)
+      return nil;
+   if (NSIsEmptyRect(rect))
+      rect = NSMakeRect(0.0, 0.0, [self size].width, [self size].height);
+   NSImageRep *best = nil;
+   CGFloat bestDistance = CGFLOAT_MAX;
+   for (NSUInteger i = 0; i < count; i++) {
+      NSImageRep *rep = [reps objectAtIndex:i];
+      NSSize repPixels = NSMakeSize((CGFloat)[rep pixelsWide], (CGFloat)[rep pixelsHigh]);
+      if (repPixels.width <= 0.0 || repPixels.height <= 0.0)
+         repPixels = [rep size];
+      CGFloat distance = fabs(repPixels.width - rect.size.width) + fabs(repPixels.height - rect.size.height);
+      if (best == nil || distance < bestDistance) {
+         best = rep;
+         bestDistance = distance;
+      }
+   }
+   return best;
+}
+
+-(CGImageRef)CGImageForProposedRect:(NSRect *)proposedDestRect context:(NSGraphicsContext *)context hints:(NSDictionary *)hints {
+   NSRect proposed = proposedDestRect != NULL ? *proposedDestRect : NSZeroRect;
+   NSImageRep *rep = [self bestRepresentationForRect:proposed context:context hints:hints];
+   if (rep == nil)
+      return NULL;
+   if ([rep isKindOfClass:[NSBitmapImageRep class]]) {
+      /* NSBitmapImageRep -CGImage returns an autoreleased CGImage. */
+      return [(NSBitmapImageRep *)rep CGImage];
+   }
+   /* Non-bitmap (PDF/EPS/vector/custom) representations have no CGImage of
+    * their own: rasterize the selected representation into a bitmap and
+    * return that bitmap's autoreleased CGImage. */
+   NSSize size = [rep size];
+   if (size.width <= 0.0 || size.height <= 0.0)
+      size = [self size];
+   int width = (int)ceil(size.width);
+   int height = (int)ceil(size.height);
+   if (width <= 0 || height <= 0)
+      return NULL;
+   NSBitmapImageRep *canvas = [[[NSBitmapImageRep alloc]
+       initWithBitmapDataPlanes:NULL
+                     pixelsWide:width
+                     pixelsHigh:height
+                  bitsPerSample:8
+                samplesPerPixel:4
+                       hasAlpha:YES
+                       isPlanar:NO
+                 colorSpaceName:NSDeviceRGBColorSpace
+                    bytesPerRow:0
+                   bitsPerPixel:0] autorelease];
+   if (canvas == nil)
+      return NULL;
+   NSGraphicsContext *bitmapContext = [NSGraphicsContext graphicsContextWithBitmapImageRep:canvas];
+   if (bitmapContext == nil)
+      return NULL;
+   [NSGraphicsContext saveGraphicsState];
+   [NSGraphicsContext setCurrentContext:bitmapContext];
+   [rep drawInRect:NSMakeRect(0.0, 0.0, size.width, size.height)];
+   [NSGraphicsContext restoreGraphicsState];
+   return [canvas CGImage];
+}
+
+-(void)drawInRect:(NSRect)rect fromRect:(NSRect)source operation:(NSCompositingOperation)operation fraction:(CGFloat)fraction respectFlipped:(BOOL)respectFlipped hints:(NSDictionary *)hints {
+   NSGraphicsContext *graphicsContext = [NSGraphicsContext currentContext];
+   if (respectFlipped && graphicsContext != nil && [graphicsContext isFlipped]) {
+      CGContextRef context = [graphicsContext graphicsPort];
+      CGContextSaveGState(context);
+      CGContextTranslateCTM(context, 0.0, rect.origin.y * 2.0 + rect.size.height);
+      CGContextScaleCTM(context, 1.0, -1.0);
+      [self drawInRect:rect fromRect:source operation:operation fraction:fraction];
+      CGContextRestoreGState(context);
+      return;
+   }
+   [self drawInRect:rect fromRect:source operation:operation fraction:fraction];
+}
+
+-(void)lockFocusFlipped:(BOOL)flipped {
+   BOOL previous = _isFlipped;
+   _isFlipped = flipped;
+   [self lockFocus];
+   _isFlipped = previous;
+   /* NSImage's lockFocus pushes the image itself as the focus view, so once
+    * the image flag is restored the context no longer reports the requested
+    * flipped state.  Replace it with a view carrying the locked state; the
+    * matching unlockFocus pops it again. */
+   NSGraphicsContext *context = [NSGraphicsContext currentContext];
+   NSMutableArray *focusStack = [context focusStack];
+   if ([focusStack count] > 0) {
+      EdenImageFocusView *view = [[[EdenImageFocusView alloc] initWithFlipped:flipped] autorelease];
+      [focusStack removeLastObject];
+      [focusStack addObject:view];
+   }
+}
+
++(NSImage *)imageWithSystemSymbolName:(NSString *)symbolName variableValue:(CGFloat)value accessibilityDescription:(NSString *)description {
+   return [self imageWithSystemSymbolName:symbolName accessibilityDescription:description];
+}
+
+@end
 
 @implementation NSImageCell
 

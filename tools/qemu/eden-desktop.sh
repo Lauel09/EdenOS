@@ -357,6 +357,7 @@ DISK_IMG="$IMG_DIR/desktop.img"
 ESP_IMG="$IMG_DIR/desktop.esp.img"
 HFS_IMG="$IMG_DIR/desktop.hfs.img"
 MODE_STAMP="$IMG_DIR/.display-mode"
+PERSISTENT_MARK="$IMG_DIR/.persistent-vm"
 REQ_DISPLAY_MODE="${RES_W}x${RES_H}@${HIDPI}x"
 
 # --------------------------------------------------------------------------
@@ -647,6 +648,9 @@ fi
 [ -d "$SYSROOT" ]  || die "sysroot not found: $SYSROOT"
 
 mkdir -p "$IMG_DIR"
+if [ "$PERSISTENT" -eq 1 ]; then
+    : > "$PERSISTENT_MARK"
+fi
 if [ -n "$SERIAL_LOG" ]; then
     mkdir -p "$(dirname -- "$SERIAL_LOG")"
 fi
@@ -752,13 +756,17 @@ PY
 
     printf '[eden-desktop] Building %s desktop disk image in %s...\n' "$ARCH" "$IMG_DIR" >&2
     rm -f "$DISK_IMG" "$ESP_IMG" "$HFS_IMG" "$MODE_STAMP"
+    if [ "$PERSISTENT" -eq 0 ]; then
+        rm -f "$PERSISTENT_MARK"
+    fi
     if [ -n "$BOOT_ARGS" ]; then
-        sh "$REPO/tools/mkimage.sh" --arch "$MKA" --format real --hfs-free-mb 1536 \
+        sh "$REPO/tools/mkimage.sh" --arch "$MKA" --format real --low-disk-sidecars --hfs-free-mb 1536 \
             --root "$STAGE_ROOT" --boot-args "$BOOT_ARGS" -o "$DISK_IMG" >&2
     else
-        sh "$REPO/tools/mkimage.sh" --arch "$MKA" --format real --hfs-free-mb 1536 \
+        sh "$REPO/tools/mkimage.sh" --arch "$MKA" --format real --low-disk-sidecars --hfs-free-mb 1536 \
             --root "$STAGE_ROOT" -o "$DISK_IMG" >&2
     fi
+    rm -f "$DISK_IMG" "$DISK_IMG.sha256"
     printf '%s\n' "$REQ_DISPLAY_MODE" > "$MODE_STAMP"
     rm -rf "$STAGE_ROOT"
     STAGE_ROOT=""

@@ -638,3 +638,92 @@ unsigned NSEventMaskFromType(NSEventType type){
    return 1<<type;
 }
 
+@implementation NSTouch
+
+- (id)init {
+    self = [super init];
+    if (self != nil) {
+        _identity = [[NSNumber numberWithUnsignedLongLong:(unsigned long long)(uintptr_t)self] retain];
+        _phase = NSTouchPhaseStationary;
+        _normalizedPosition = NSZeroPoint;
+        _resting = NO;
+        _device = nil;
+        _deviceSize = NSZeroSize;
+        _type = NSTouchTypeIndirect;
+        _location = NSZeroPoint;
+        _previousLocation = NSZeroPoint;
+    }
+    return self;
+}
+
+- (void)dealloc {
+    [_identity release];
+    [_device release];
+    [super dealloc];
+}
+
+- (id)copyWithZone:(NSZone *)zone {
+    NSTouch *copy = [[NSTouch allocWithZone:zone] init];
+    if (copy != nil) {
+        [copy->_identity release];
+        copy->_identity = [_identity copyWithZone:zone];
+        copy->_phase = _phase;
+        copy->_normalizedPosition = _normalizedPosition;
+        copy->_resting = _resting;
+        copy->_device = [_device retain];
+        copy->_deviceSize = _deviceSize;
+        copy->_type = _type;
+        copy->_location = _location;
+        copy->_previousLocation = _previousLocation;
+    }
+    return copy;
+}
+
+- (id<NSObject, NSCopying>)identity {
+    return _identity;
+}
+
+- (NSTouchPhase)phase {
+    return _phase;
+}
+
+- (NSPoint)normalizedPosition {
+    return _normalizedPosition;
+}
+
+- (BOOL)isResting {
+    return _resting;
+}
+
+- (id)device {
+    return _device;
+}
+
+- (NSSize)deviceSize {
+    return _deviceSize;
+}
+
+- (NSInteger)type {
+    return _type;
+}
+
+- (NSPoint)locationInView:(NSView *)view {
+    if (view == nil)
+        return _location;
+    NSRect bounds = [view bounds];
+    if (_location.x != 0.0 || _location.y != 0.0)
+        return _location;
+    return NSMakePoint(bounds.origin.x + _normalizedPosition.x * bounds.size.width,
+                       bounds.origin.y + _normalizedPosition.y * bounds.size.height);
+}
+
+- (NSPoint)previousLocationInView:(NSView *)view {
+    if (view == nil)
+        return _previousLocation;
+    if (_previousLocation.x != 0.0 || _previousLocation.y != 0.0)
+        return _previousLocation;
+    return [self locationInView:view];
+}
+
+@end
+

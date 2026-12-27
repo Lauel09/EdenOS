@@ -23,7 +23,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     _size.height=1e7;
     _textView=[keyed decodeObjectForKey:@"NSTextView"];
     _layoutManager=[keyed decodeObjectForKey:@"NSLayoutManager"];
-    _lineFragmentPadding=0;
+    _lineFragmentPadding=5.0;
 
        int flags = [coder decodeIntForKey: @"NSTCFlags"];
        _widthTracksTextView = (flags & 1) != 0;
@@ -39,7 +39,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _size=size;
    _textView=nil;
    _layoutManager=nil;
-   _lineFragmentPadding=0;
+   _lineFragmentPadding=5.0;
    _widthTracksTextView=YES;
    _heightTracksTextView=YES;
    return self;
@@ -70,7 +70,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return _layoutManager;
 }
 
--(float)lineFragmentPadding {
+-(CGFloat)lineFragmentPadding {
    return _lineFragmentPadding;
 }
 
@@ -177,8 +177,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     }
 }
 
--(void)setLineFragmentPadding:(float)padding {
-   _lineFragmentPadding=padding;
+-(void)setLineFragmentPadding:(CGFloat)padding {
+   if(_lineFragmentPadding!=padding){
+    _lineFragmentPadding=padding;
+    [_layoutManager textContainerChangedGeometry:self];
+   }
 }
 
 -(BOOL)isSimpleRectangularTextContainer {
@@ -197,8 +200,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     NSRect result=proposed;
 
     // We don't want to render outside of our rect
-    r.origin.x += _lineFragmentPadding;
-    r.size.width -= _lineFragmentPadding;
     result=NSIntersectionRect(r, result);
 
    if(sweep!=NSLineSweepRight || movement!=NSLineMovesDown)

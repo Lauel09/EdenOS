@@ -353,16 +353,3 @@ vm_purgable_control(
 	           control,
 	           state);
 }
-
-kern_return_t
-vm_copy(
-	vm_map_t                target_task,
-	vm_address_t            source_address,
-	vm_size_t               size,
-	vm_address_t            dest_address)
-{
-	return mach_vm_copy(target_task,
-	           (mach_vm_address_t) source_address,
-	           (mach_vm_size_t) size,
-	           (mach_vm_address_t) dest_address);
-}
