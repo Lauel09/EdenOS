@@ -1930,17 +1930,15 @@ static void clearNeedsDisplay(NSView *self){
        }
        clearRectsBeingRedrawn(self);
 
-       // Layer-backed views composite independently of their ancestors, so a
-       // dirty subview only needs to redraw itself.  Non-layered views must
-       // also invalidate the opaque ancestor that paints underneath them.
-       if (_layer == nil) {
-            NSView *opaqueAncestor = [self opaqueAncestor];
-            if (opaqueAncestor == nil)
-                 opaqueAncestor = [[self window] _backgroundView];
-            if (opaqueAncestor != nil && opaqueAncestor != self) {
-                 NSRect dirtyRect = [self convertRect:rect toView:opaqueAncestor];
-                 [opaqueAncestor setNeedsDisplayInRect:dirtyRect];
-            }
+       // An opaque layer-backed view has its own pixels and needs no ancestor
+       // redraw.  See-through views must invalidate what is behind them within
+       // the changed area so their translucent pixels are not painted twice.
+       NSView *opaqueAncestor = [self opaqueAncestor];
+       if (opaqueAncestor == nil)
+            opaqueAncestor = [[self window] _backgroundView];
+       if (opaqueAncestor != nil && opaqueAncestor != self) {
+            NSRect dirtyRect = [self convertRect:rect toView:opaqueAncestor];
+            [opaqueAncestor setNeedsDisplayInRect:dirtyRect];
        }
    }
 
@@ -2339,7 +2337,7 @@ NSRect _appkit_align_rect_with_options(NSRect rect, NSAlignmentOptions options) 
 }
 
 -(void)displayRect:(NSRect)rect {
-   if (_layer != nil) {
+   if (_layer != nil && [self isOpaque]) {
       [self displayRectIgnoringOpacity:rect];
       return;
    }

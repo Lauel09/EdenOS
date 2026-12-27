@@ -7,12 +7,14 @@
  *
  * With --small-view, a small layer-backed subview inside a layer-backed
  * content view changes its drawn contents and must redraw only itself; the
- * host macOS run is the reference.  Otherwise creates a window whose content
- * view is backed by a CALayer subclass that publishes red (frame 1) and green
- * (frame 2) contents from -display.  Each frame is requested only through
- * -[CALayer setNeedsDisplayInRect:], the same path Sublime Text's OpenGLLayer
- * uses from its CVDisplayLink callback.  A host QMP driver verifies the
- * on-screen pixels; markers coordinate frames.
+ * host macOS run is the reference.  With --color-test, a non-opaque
+ * layer-backed view fills itself with 50% red over an opaque white view and
+ * must keep the same on-screen colour across six redraws.  Otherwise creates
+ * a window whose content view is backed by a CALayer subclass that publishes
+ * red (frame 1) and green (frame 2) contents from -display.  Each frame is
+ * requested only through -[CALayer setNeedsDisplayInRect:], the same path
+ * Sublime Text's OpenGLLayer uses from its CVDisplayLink callback.  A host
+ * QMP driver verifies the on-screen pixels; markers coordinate frames.
  */
 
 #import <AppKit/AppKit.h>
@@ -167,6 +169,10 @@ static int gSmallViewOtherDraws = 0;
 
 @implementation SmallViewRedrawProbe
 
+- (BOOL)isOpaque {
+    return _probeRole == 1;
+}
+
 - (void)drawRect:(NSRect)rect {
     if (_probeRole == 0) {
         gSmallViewContentDraws++;
@@ -272,9 +278,141 @@ static int run_small_view_redraw_test(void) {
     }
 }
 
+static int gColorBaseDraws = 0;
+static int gColorRedDraws = 0;
+
+@interface ColorBaseView : NSView
+@end
+
+@implementation ColorBaseView
+
+- (BOOL)isOpaque {
+    return YES;
+}
+
+- (void)drawRect:(NSRect)rect {
+    gColorBaseDraws++;
+    [[NSColor whiteColor] setFill];
+    NSRectFill(rect);
+}
+
+@end
+
+@interface ColorRedView : NSView
+@end
+
+@implementation ColorRedView
+
+- (BOOL)isOpaque {
+    return NO;
+}
+
+- (void)drawRect:(NSRect)rect {
+    gColorRedDraws++;
+    [[NSColor colorWithCalibratedRed:1.0 green:0.0 blue:0.0 alpha:0.5] setFill];
+    NSRectFillUsingOperation(rect, NSCompositeSourceOver);
+}
+
+@end
+
+static int run_color_redraw_test(void) {
+    @autoreleasepool {
+        gColorBaseDraws = 0;
+        gColorRedDraws = 0;
+        unlink("/tmp/calayer-color-initial.ready");
+        unlink("/tmp/calayer-color-geom");
+        unlink("/tmp/calayer-color-go");
+        unlink("/tmp/calayer-color-done.ready");
+        unlink("/tmp/calayer-color-exit");
+
+        NSApplication *app = [NSApplication sharedApplication];
+        [app setActivationPolicy:NSApplicationActivationPolicyRegular];
+        [app finishLaunching];
+
+        NSRect contentRect = NSMakeRect(240.0, 220.0, 320.0, 240.0);
+        NSWindow *win = [[NSWindow alloc]
+            initWithContentRect:contentRect
+                      styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable)
+                        backing:NSBackingStoreBuffered
+                          defer:NO];
+        [win setTitle:@"CALayer Color Redraw"];
+
+        ColorBaseView *base =
+            [[ColorBaseView alloc] initWithFrame:NSMakeRect(0.0, 0.0, 320.0, 240.0)];
+        [base setWantsLayer:YES];
+        [win setContentView:base];
+
+        ColorRedView *red =
+            [[ColorRedView alloc] initWithFrame:NSMakeRect(120.0, 90.0, 80.0, 60.0)];
+        [red setWantsLayer:YES];
+        [base addSubview:red];
+
+        [win makeKeyAndOrderFront:nil];
+        pump_run_loop(0.4);
+        [win displayIfNeeded];
+        pump_run_loop(0.1);
+
+        NSRect redInWindow = [red convertRect:[red bounds] toView:nil];
+        NSPoint center =
+            [win convertBaseToScreen:NSMakePoint(NSMidX(redInWindow), NSMidY(redInWindow))];
+        FILE *geom = fopen("/tmp/calayer-color-geom", "w");
+        if (geom != NULL) {
+            fprintf(geom, "GEOM %.1f %.1f\n", (double)center.x, (double)center.y);
+            fclose(geom);
+        }
+        write_marker("/tmp/calayer-color-initial.ready");
+
+        NSTimeInterval deadline = [NSDate timeIntervalSinceReferenceDate] + 30.0;
+        while (!marker_exists("/tmp/calayer-color-go") &&
+               [NSDate timeIntervalSinceReferenceDate] < deadline) {
+            pump_run_loop(0.05);
+        }
+
+        int fails = 0;
+        if (!marker_exists("/tmp/calayer-color-go")) {
+            fails++;
+        }
+        int redraws = 0;
+        for (int i = 0; i < 6; i++) {
+            int before = gColorRedDraws;
+            [red setNeedsDisplay:YES];
+            for (int tries = 0; tries < 100 && gColorRedDraws == before; tries++) {
+                pump_run_loop(0.05);
+                [win displayIfNeeded];
+            }
+            if (gColorRedDraws == before) {
+                fails++;
+                break;
+            }
+            redraws++;
+        }
+        pump_run_loop(0.1);
+        printf("COLOR_REDRAWS=%d\n", redraws);
+        printf("COLOR_BASE_DRAWS=%d\n", gColorBaseDraws);
+        printf("COLOR_RED_DRAWS=%d\n", gColorRedDraws);
+        fflush(stdout);
+        write_marker("/tmp/calayer-color-done.ready");
+
+        deadline = [NSDate timeIntervalSinceReferenceDate] + 30.0;
+        while (!marker_exists("/tmp/calayer-color-exit") &&
+               [NSDate timeIntervalSinceReferenceDate] < deadline) {
+            pump_run_loop(0.05);
+        }
+        printf("CHECKS=1\nFAILS=%d\nHB-APP-CALAYER-COLOR-DONE\n", fails);
+        fflush(stdout);
+        [win close];
+        [red release];
+        [base release];
+        [win release];
+        return fails ? 1 : 0;
+    }
+}
+
 int main(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "--small-view") == 0)
         return run_small_view_redraw_test();
+    if (argc > 1 && strcmp(argv[1], "--color-test") == 0)
+        return run_color_redraw_test();
     (void)argc;
     (void)argv;
     @autoreleasepool {
