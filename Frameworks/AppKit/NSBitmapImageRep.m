@@ -70,6 +70,8 @@ NSString* NSImageCompressionFactor = @"NSImageCompressionFactor";
 +(NSData *)TIFFRepresentationOfImageRepsInArray:(NSArray *)array usingCompression:(NSTIFFCompression)compression factor:(float)factor {
    NSMutableData        *result=[NSMutableData data];
    CGImageDestinationRef dest=CGImageDestinationCreateWithData((CFMutableDataRef)result,(CFStringRef)@"public.tiff",[array count],NULL);
+   if(dest==NULL)
+    return nil;
 
    for(NSBitmapImageRep *bitmap in array){
     CGImageDestinationAddImage(dest,[bitmap CGImage],NULL);
@@ -93,17 +95,22 @@ NSString* NSImageCompressionFactor = @"NSImageCompressionFactor";
 }
 
 +(BOOL)canInitWithData:(NSData *)data {
+   if(data==nil || [data length]==0)
+    return NO;
    CGImageSourceRef imageSource=CGImageSourceCreateWithData((CFDataRef)data,nil);
-   BOOL result=(imageSource!=NULL)?YES:NO;
+   if(imageSource==NULL)
+    return NO;
    CFRelease(imageSource);
-   return result;
+   return YES;
 }
 
 +(NSArray *)imageRepsWithData:(NSData *)data {
+   if(data==nil || [data length]==0)
+    return nil;
    NSMutableArray *result=[NSMutableArray array];
    CGImageSourceRef imageSource=CGImageSourceCreateWithData((CFDataRef)data,nil);
 
-   if(imageSource==nil)
+   if(imageSource==NULL)
     return nil;
 
    size_t i,count=CGImageSourceGetCount(imageSource);
@@ -223,9 +230,13 @@ NSString* NSImageCompressionFactor = @"NSImageCompressionFactor";
 
 
 -initWithData:(NSData *)data {
+   if(data==nil || [data length]==0){
+    [self dealloc];
+    return nil;
+   }
    CGImageSourceRef imageSource=CGImageSourceCreateWithData((CFDataRef)data,nil);
 
-   if(imageSource==nil){
+   if(imageSource==NULL){
     [self dealloc];
     return nil;
    }
@@ -613,6 +624,8 @@ NSString* NSImageCompressionFactor = @"NSImageCompressionFactor";
         }
     }
    CGImageDestinationRef dest=CGImageDestinationCreateWithData((CFMutableDataRef)result,uti,1,(CFDictionaryRef)CGProperties);
+   if(dest==NULL)
+    return nil;
 
    CGImageDestinationAddImage(dest,[self CGImage],(CFDictionaryRef)CGProperties);
 
