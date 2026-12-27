@@ -538,7 +538,41 @@ static const CGFloat kBCFooterHeight = 32.0;
 }
 
 - (BOOL)canBecomeMainWindow {
+    return NO;
+}
+
+- (BOOL)isMovableByWindowBackground {
     return YES;
+}
+
+/* Spotlight-style panel: no zoom/fullscreen/minimize affordances even via menu,
+ * keyboard, or double-click on the background. */
+- (void)performZoom:(id)sender {
+    (void)sender;
+}
+
+- (void)zoom:(id)sender {
+    (void)sender;
+}
+
+- (void)toggleFullScreen:(id)sender {
+    (void)sender;
+}
+
+- (void)performMiniaturize:(id)sender {
+    (void)sender;
+}
+
+- (void)miniaturize:(id)sender {
+    (void)sender;
+}
+
+- (void)resignKeyWindow {
+    BOOL wasVisible = [self isVisible];
+    [super resignKeyWindow];
+    if (wasVisible && [self isVisible] && self.keyHandler) {
+        [self.keyHandler dismissPanel];
+    }
 }
 
 - (void)sendEvent:(NSEvent *)event {
@@ -629,15 +663,19 @@ static const CGFloat kBCFooterHeight = 32.0;
         hm_pixel_align(NSMinY(screenFrame) + (NSHeight(screenFrame) - winH) * 0.62, scale);
     NSRect frame = NSMakeRect(originX, originY, winW, winH);
 
-    NSWindowStyleMask mask = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable;
+    /* Spotlight-like panel: borderless so the window server never draws a
+     * titlebar/traffic lights and there is no zoom/full-screen control. */
+    NSWindowStyleMask mask = NSWindowStyleMaskBorderless;
     self.window = [[BCPanelWindow alloc] initWithContentRect:frame
                                                    styleMask:mask
                                                      backing:NSBackingStoreBuffered
                                                        defer:NO];
-    self.window.title = @"Beacon";
+    self.window.title = @"";
     self.window.keyHandler = self;
     [self.window setLevel:NSFloatingWindowLevel];
     [self.window setReleasedWhenClosed:NO];
+    [self.window setOpaque:NO];
+    [self.window setBackgroundColor:[NSColor clearColor]];
 
     NSRect contentBounds = NSMakeRect(0.0, 0.0, winW, winH);
     self.rootView = [[BCRootView alloc] initWithFrame:contentBounds];
@@ -755,11 +793,25 @@ static const CGFloat kBCFooterHeight = 32.0;
                                  (void)token;
                                  [weakSelf togglePanel];
                              });
+
+    /* Clicking outside the panel (another app or the desktop) deactivates us;
+     * dismiss like Spotlight. */
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(handleAppResignedActive:)
+                                                 name:NSApplicationDidResignActiveNotification
+                                               object:nil];
 }
 
 - (void)handleSystemThemeNotification:(NSNotification *)note {
     (void)note;
     [self refreshThemeIfChanged];
+}
+
+- (void)handleAppResignedActive:(NSNotification *)note {
+    (void)note;
+    if (self.window && [self.window isVisible]) {
+        [self dismissPanel];
+    }
 }
 
 - (void)refreshThemeIfChanged {
@@ -1373,7 +1425,7 @@ int main(int argc, const char *argv[]) {
         }
 
         NSApplication *app = [NSApplication sharedApplication];
-        [app setActivationPolicy:NSApplicationActivationPolicyRegular];
+        [app setActivationPolicy:NSApplicationActivationPolicyAccessory];
         BCAppController *controller = [[BCAppController alloc] init];
         [app setDelegate:controller];
         [app run];

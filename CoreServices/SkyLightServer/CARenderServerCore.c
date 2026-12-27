@@ -31,10 +31,15 @@ _Static_assert(HM_WIN_LEVEL_SHIELD == CA_SHIELDING_WINDOW_LEVEL,
 #include <pthread.h>
 #include <sys/event.h>
 #include <sys/time.h>
+#include <sys/stat.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/fbio.h>
+#include <pwd.h>
+#include <notify.h>
 #include <mach/mach_time.h>
+
+#include "../cfprefsd/bplist.h"
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOSurface/IOSurfaceRef.h>
@@ -1950,6 +1955,193 @@ static void fill_solid_bgra(uint8_t *base, uint32_t stride, struct ca_clip clip,
     }
 }
 
+/* ---- #150 (3): user desktop wallpaper from com.apple.desktop prefs ----
+ * The compositor runs as root, so resolve the logged-in user's home first.
+ * The binary prefs plist is decoded with the shared bplist00 codec and the
+ * selected PNG/JPEG is aspect-filled into the BGRA cache. System Settings
+ * notifies this compositor over notifyd when the selection changes; the
+ * notification fd is registered with the idle kqueue so there is zero
+ * polling. The same prefs load at startup makes the wallpaper survive a
+ * reboot. */
+#define WP_NOTIFY_TOPIC "com.apple.desktop.pictureChanged"
+static char g_wp_cached_user[64];
+static char g_wp_cached_home[384];
+static long long g_wp_pref_mtime_ns;
+static long long g_wp_pref_size;
+static int g_wp_pref_seen;
+static char g_wp_applied_path[1024];
+static int g_wp_notify_fd = -1;
+static int g_wp_notify_token = NOTIFY_TOKEN_INVALID;
+
+static void wallpaper_pref_path(char *out, size_t cap) {
+    char user[64] = "eden";
+    FILE *fp = fopen("/etc/eden-login-user", "r");
+    if (fp != NULL) {
+        char line[64];
+        if (fgets(line, sizeof(line), fp) != NULL) {
+            char *p = line;
+            while (*p == ' ' || *p == '\t')
+                p++;
+            char *e = p;
+            while (*e && *e != '\r' && *e != '\n' && *e != ' ' && *e != '\t')
+                e++;
+            *e = '\0';
+            if (*p)
+                snprintf(user, sizeof(user), "%s", p);
+        }
+        fclose(fp);
+    }
+    if (strcmp(user, g_wp_cached_user) != 0 || !g_wp_cached_home[0]) {
+        char home[384] = "";
+        struct passwd *pw = getpwnam(user);
+        if (pw != NULL && pw->pw_dir && pw->pw_dir[0])
+            snprintf(home, sizeof(home), "%s", pw->pw_dir);
+        if (!home[0]) {
+            pw = getpwnam("eden");
+            if (pw != NULL && pw->pw_dir && pw->pw_dir[0])
+                snprintf(home, sizeof(home), "%s", pw->pw_dir);
+        }
+        if (!home[0])
+            snprintf(home, sizeof(home), "/Users/eden");
+        snprintf(g_wp_cached_user, sizeof(g_wp_cached_user), "%s", user);
+        snprintf(g_wp_cached_home, sizeof(g_wp_cached_home), "%s", home);
+    }
+    snprintf(out, cap, "%s/Library/Preferences/com.apple.desktop.plist", g_wp_cached_home);
+}
+
+static int wallpaper_xml_extract(const char *buf, char *out, size_t cap) {
+    static const char *const keys[2] = {"EdenDesktopPicture", "ImageFilePath"};
+    out[0] = '\0';
+    for (int k = 0; k < 2 && !out[0]; k++) {
+        char kpat[96];
+        snprintf(kpat, sizeof(kpat), "<key>%s</key>", keys[k]);
+        const char *p = strstr(buf, kpat);
+        if (!p)
+            continue;
+        p = strstr(p + strlen(kpat), "<string>");
+        if (!p)
+            continue;
+        p += 8;
+        const char *e = strstr(p, "</string>");
+        if (!e)
+            continue;
+        size_t n = (size_t)(e - p);
+        if (n >= cap)
+            n = cap - 1;
+        size_t j = 0;
+        for (size_t i = 0; i < n && j + 1 < cap; i++) {
+            if (strncmp(p + i, "&amp;", 5) == 0) {
+                out[j++] = '&';
+                i += 4;
+            } else if (strncmp(p + i, "&lt;", 4) == 0) {
+                out[j++] = '<';
+                i += 3;
+            } else if (strncmp(p + i, "&gt;", 4) == 0) {
+                out[j++] = '>';
+                i += 3;
+            } else {
+                out[j++] = p[i];
+            }
+        }
+        out[j] = '\0';
+    }
+    return out[0] ? 1 : 0;
+}
+
+static int wallpaper_read_selected_from_file(const char *path, char *out, size_t cap) {
+    out[0] = '\0';
+    int fd = open(path, O_RDONLY);
+    if (fd < 0)
+        return 0;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || st.st_size <= 0 || st.st_size > 4 * 1024 * 1024) {
+        close(fd);
+        return 0;
+    }
+    size_t len = (size_t)st.st_size;
+    uint8_t *buf = (uint8_t *)malloc(len + 1);
+    if (!buf) {
+        close(fd);
+        return 0;
+    }
+    size_t got = 0;
+    while (got < len) {
+        ssize_t r = read(fd, buf + got, len - got);
+        if (r < 0) {
+            if (errno == EINTR)
+                continue;
+            break;
+        }
+        if (r == 0)
+            break;
+        got += (size_t)r;
+    }
+    close(fd);
+    if (got == 0) {
+        free(buf);
+        return 0;
+    }
+    buf[got] = '\0';
+    bp_node_t *root = NULL;
+    if (bp_decode(buf, got, &root) == 0 && root != NULL) {
+        const char *found = NULL;
+        if (root->type == BP_DICT) {
+            const bp_node_t *n = bp_dict_get(root, "EdenDesktopPicture");
+            if (n && n->type == BP_STRING)
+                found = n->u.str.utf8;
+            if (!found || !found[0]) {
+                const bp_node_t *bg = bp_dict_get(root, "Background");
+                if (bg && bg->type == BP_DICT) {
+                    const bp_node_t *def = bp_dict_get(bg, "default");
+                    if (def && def->type == BP_DICT) {
+                        const bp_node_t *img = bp_dict_get(def, "ImageFilePath");
+                        if (!img)
+                            img = bp_dict_get(def, "NewImageFilePath");
+                        if (img && img->type == BP_STRING)
+                            found = img->u.str.utf8;
+                    }
+                }
+            }
+            if (found && found[0])
+                snprintf(out, cap, "%s", found);
+        }
+        bp_free(root);
+    } else if (root != NULL) {
+        bp_free(root);
+    }
+    if (!out[0] && memchr(buf, '<', got) != NULL)
+        (void)wallpaper_xml_extract((const char *)buf, out, cap);
+    free(buf);
+    return out[0] ? 1 : 0;
+}
+
+static void wallpaper_bake_selected_locked(const char *selected) {
+    if (!g_disp.wallpaper_cache || g_disp.wallpaper_w == 0 || g_disp.wallpaper_h == 0)
+        return;
+    int ok = 0;
+    if (selected && selected[0] && access(selected, R_OK) == 0) {
+        ok = sl_chrome_bake_wallpaper_from_file(selected, g_disp.wallpaper_cache,
+                                                g_disp.wallpaper_w, g_disp.wallpaper_h);
+    }
+    if (!ok)
+        sl_chrome_bake_twilight_wallpaper(g_disp.wallpaper_cache, g_disp.wallpaper_w,
+                                          g_disp.wallpaper_h);
+    snprintf(g_wp_applied_path, sizeof(g_wp_applied_path), "%s", ok ? selected : "");
+}
+
+static void wallpaper_snapshot_pref_locked(const char *pref, struct stat *out_st, int *have) {
+    *have = (stat(pref, out_st) == 0);
+    if (*have) {
+        g_wp_pref_mtime_ns = (long long)out_st->st_mtimespec.tv_sec * 1000000000LL +
+                             (long long)out_st->st_mtimespec.tv_nsec;
+        g_wp_pref_size = (long long)out_st->st_size;
+    } else {
+        g_wp_pref_mtime_ns = 0;
+        g_wp_pref_size = 0;
+    }
+    g_wp_pref_seen = 1;
+}
+
 /* Atmospheric twilight mountain horizon wallpaper (P7-VF6c), cached once per
  * display resolution so dirty-rect wallpaper redraws are a pure memcpy. */
 static void ensure_wallpaper_cache_locked(uint32_t w, uint32_t h) {
@@ -1966,7 +2158,75 @@ static void ensure_wallpaper_cache_locked(uint32_t w, uint32_t h) {
     }
     g_disp.wallpaper_w = w;
     g_disp.wallpaper_h = h;
-    sl_chrome_bake_twilight_wallpaper(g_disp.wallpaper_cache, w, h);
+    char pref[512];
+    wallpaper_pref_path(pref, sizeof(pref));
+    char selected[1024];
+    (void)wallpaper_read_selected_from_file(pref, selected, sizeof(selected));
+    wallpaper_bake_selected_locked(selected);
+    struct stat st;
+    int have = 0;
+    wallpaper_snapshot_pref_locked(pref, &st, &have);
+}
+
+static int wallpaper_reload_locked(int reread) {
+    if (!g_disp.wallpaper_cache || g_disp.wallpaper_w == 0 || g_disp.wallpaper_h == 0)
+        return 0;
+    char pref[512];
+    wallpaper_pref_path(pref, sizeof(pref));
+    struct stat st;
+    int have = (stat(pref, &st) == 0);
+    long long mt = 0, sz = 0;
+    if (have) {
+        mt = (long long)st.st_mtimespec.tv_sec * 1000000000LL + (long long)st.st_mtimespec.tv_nsec;
+        sz = (long long)st.st_size;
+    }
+    if (!reread && g_wp_pref_seen && mt == g_wp_pref_mtime_ns && sz == g_wp_pref_size)
+        return 0;
+    g_wp_pref_seen = 1;
+    g_wp_pref_mtime_ns = mt;
+    g_wp_pref_size = sz;
+    char selected[1024];
+    selected[0] = '\0';
+    if (have)
+        (void)wallpaper_read_selected_from_file(pref, selected, sizeof(selected));
+    if (strcmp(selected, g_wp_applied_path) == 0)
+        return 0;
+    wallpaper_bake_selected_locked(selected);
+    if (sl_vk_comp_is_active()) {
+        (void)sl_vk_comp_upload_wallpaper(g_disp.wallpaper_cache, g_disp.wallpaper_w,
+                                          g_disp.wallpaper_h);
+    }
+    return 1;
+}
+
+static void wallpaper_notify_setup_locked(void) {
+    if (g_wp_notify_fd >= 0 || g_kq_fd < 0)
+        return;
+    int fd = -1;
+    int tok = NOTIFY_TOKEN_INVALID;
+    if (notify_register_file_descriptor(WP_NOTIFY_TOPIC, &fd, 0, &tok) != NOTIFY_STATUS_OK ||
+        fd < 0)
+        return;
+    struct kevent ev;
+    EV_SET(&ev, (uintptr_t)fd, EVFILT_READ, EV_ADD | EV_CLEAR, 0, 0, NULL);
+    if (kevent(g_kq_fd, &ev, 1, NULL, 0, NULL) != 0) {
+        close(fd);
+        return;
+    }
+    g_wp_notify_fd = fd;
+    g_wp_notify_token = tok;
+}
+
+static void wallpaper_notify_refresh(void) {
+    if (g_wp_notify_fd >= 0) {
+        uint32_t fired = 0;
+        (void)read(g_wp_notify_fd, &fired, sizeof(fired));
+    }
+    pthread_mutex_lock(&g_ca_lock);
+    if (wallpaper_reload_locked(1))
+        ca_damage_mark_full();
+    pthread_mutex_unlock(&g_ca_lock);
+    ca_damage_notify();
 }
 
 static void draw_desktop_wallpaper_bgra(uint8_t *base, uint32_t w, uint32_t h, uint32_t stride,
@@ -2298,19 +2558,23 @@ static void draw_window_chrome_bgra(uint8_t *base, uint32_t stride, struct ca_cl
                         high_contrast ? 96 : (has_backdrop ? 26 : 36));
     }
 
-    /* 3. EdenOS Harmony 16x16pt geometric window controls (x, -, zoom)
-     *    with always-visible idle glyphs and semantic per-button hover tinting. */
+    /* 3. Lion-Catalina 12pt traffic lights (red/yellow/green circles) with
+     *    hover/pressed glyphs and Light/Dark inactive states. */
     int btn_cy = tb_y + tb_h / 2;
+    int any_hover = (win->hover_button != 0);
     sl_clip_rect_t sl_tb_clip = {tb_clip.x0, tb_clip.y0, tb_clip.x1, tb_clip.y1};
-    sl_chrome_draw_harmony_control_bgra(
-        base, stride, sl_tb_clip, x + 14 * smul, btn_cy, 1, win->focused, (win->hover_button == 1),
-        dark_mode, theme_family, accent_color, high_contrast, g_disp.backing_scale);
-    sl_chrome_draw_harmony_control_bgra(
-        base, stride, sl_tb_clip, x + 34 * smul, btn_cy, 2, win->focused, (win->hover_button == 2),
-        dark_mode, theme_family, accent_color, high_contrast, g_disp.backing_scale);
-    sl_chrome_draw_harmony_control_bgra(
-        base, stride, sl_tb_clip, x + 54 * smul, btn_cy, 3, win->focused, (win->hover_button == 3),
-        dark_mode, theme_family, accent_color, high_contrast, g_disp.backing_scale);
+    sl_chrome_draw_harmony_control_bgra(base, stride, sl_tb_clip, x + 14 * smul, btn_cy, 1,
+                                        win->focused, any_hover, (win->pressed_button == 1),
+                                        dark_mode, theme_family, accent_color, high_contrast,
+                                        g_disp.backing_scale);
+    sl_chrome_draw_harmony_control_bgra(base, stride, sl_tb_clip, x + 34 * smul, btn_cy, 2,
+                                        win->focused, any_hover, (win->pressed_button == 2),
+                                        dark_mode, theme_family, accent_color, high_contrast,
+                                        g_disp.backing_scale);
+    sl_chrome_draw_harmony_control_bgra(base, stride, sl_tb_clip, x + 54 * smul, btn_cy, 3,
+                                        win->focused, any_hover, (win->pressed_button == 3),
+                                        dark_mode, theme_family, accent_color, high_contrast,
+                                        g_disp.backing_scale);
 
     /* 4. Crisp cached Retina CoreText centered title with ellipsis truncation */
     const char *title = (win->title[0] != '\0') ? win->title : "Window";
@@ -3526,6 +3790,7 @@ int ca_render_server_composite_and_present(uint32_t *out_present_seq, uint32_t *
  * in kqueue at ~0% CPU when idle. */
 void ca_render_server_run_compositor_loop(void) {
     ca_damage_init();
+    wallpaper_notify_setup_locked();
     mach_timebase_info_data_t tb = {1, 1};
     (void)mach_timebase_info(&tb);
     if (tb.numer == 0)
@@ -3561,6 +3826,11 @@ void ca_render_server_run_compositor_loop(void) {
         int nev = kevent(kq, NULL, 0, &ev, 1, NULL);
         if (nev < 0 && errno == EINTR)
             continue;
+        if (nev > 0 && g_wp_notify_fd >= 0 && ev.filter == EVFILT_READ &&
+            ev.ident == (uintptr_t)g_wp_notify_fd) {
+            wallpaper_notify_refresh();
+            continue;
+        }
     }
 }
 

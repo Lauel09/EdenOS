@@ -279,8 +279,8 @@ static void hw_start_dma_stream(ca_device_entry_t *hw) {
     if (!hw || hw->fd < 0 || hw->hw_started) return;
 
     if (hw->play_mapped && hw->play_dma_ring && hw->play_ring_bytes > 0U) {
-        /* Pre-fill 2 silent periods so DMA starts cleanly with 0 underruns */
-        uint32_t prefill = hw->play_period_bytes * 2U;
+        /* Pre-fill 4 silent periods so DMA starts cleanly with 0 underruns */
+        uint32_t prefill = hw->play_period_bytes * 4U;
         if (prefill > hw->play_ring_bytes) prefill = hw->play_ring_bytes;
         memset(hw->play_dma_ring, 0, prefill);
         eden_audio_commit_t cm;

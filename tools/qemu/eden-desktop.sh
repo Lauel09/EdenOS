@@ -726,8 +726,13 @@ if [ "$NEED_STAGE" -eq 1 ]; then
     if [ ! -f "$STAGE_ROOT/etc/eden-login-user" ]; then
         printf 'eden\n' > "$STAGE_ROOT/etc/eden-login-user"
     fi
+    _eden_default_pbkdf2='$pbkdf2-sha512$100000$6f1d7f0a9c2b4e51a3d8c6b2e9f40a17$71eec8726646192572984f52f36a9b28a6865bbb7ef4ba10ea9ba320059eaf4a'
     if [ ! -f "$STAGE_ROOT/etc/eden-passwd" ]; then
-        printf 'eden:edUX.Y0I3hXPQ:501:20::0:0:Eden User:/var/root:/bin/zsh\n' > "$STAGE_ROOT/etc/eden-passwd"
+        printf 'eden:%s:501:20::0:0:Eden User:/Users/eden:/bin/zsh\n' "$_eden_default_pbkdf2" > "$STAGE_ROOT/etc/eden-passwd"
+    elif grep -q '^eden:edUX\.Y0I3hXPQ:' "$STAGE_ROOT/etc/eden-passwd"; then
+        # Upgrade the legacy 8-character DES dev default to PBKDF2-SHA512.
+        _tmp_pw="$STAGE_ROOT/etc/eden-passwd.tmp.$$"
+        sed "s|^eden:edUX\\.Y0I3hXPQ:|eden:${_eden_default_pbkdf2}:|" "$STAGE_ROOT/etc/eden-passwd" > "$_tmp_pw" && mv -f "$_tmp_pw" "$STAGE_ROOT/etc/eden-passwd"
     fi
 
     if [ "$AUTOLOGIN" -eq 1 ]; then

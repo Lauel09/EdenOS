@@ -19,6 +19,57 @@ static bool dock_min_exists_cb(const char *path, void *ctx) {
     return (path && path[0] && access(path, F_OK) == 0);
 }
 
+static bool dock_bundle_plist_is_background(const char *bundle_path) {
+    if (!bundle_path || !bundle_path[0])
+        return false;
+    char plist_path[384];
+    snprintf(plist_path, sizeof(plist_path), "%s/Contents/Info.plist", bundle_path);
+    FILE *fp = fopen(plist_path, "r");
+    if (!fp)
+        return false;
+    char buf[8192];
+    size_t got = fread(buf, 1, sizeof(buf) - 1, fp);
+    fclose(fp);
+    buf[got] = '\0';
+    static const char *const keys[2] = {"LSUIElement", "LSBackgroundOnly"};
+    for (int k = 0; k < 2; k++) {
+        char kpat[64];
+        snprintf(kpat, sizeof(kpat), "<key>%s</key>", keys[k]);
+        const char *p = buf;
+        while ((p = strstr(p, kpat)) != NULL) {
+            p += strlen(kpat);
+            while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')
+                p++;
+            if (strncmp(p, "<true", 5) == 0)
+                return true;
+            if (strncmp(p, "<string>1</string>", 19) == 0 ||
+                strncmp(p, "<string>YES</string>", 20) == 0 ||
+                strncmp(p, "<string>true</string>", 21) == 0 ||
+                strncmp(p, "<integer>1</integer>", 21) == 0)
+                return true;
+        }
+    }
+    return false;
+}
+
+static bool dock_pid_is_background_app(pid_t pid) {
+    if (pid <= 0 || !g_proc_pidpath_fn)
+        return false;
+    char exe[512];
+    if (dock_min_pidpath_cb(pid, exe, sizeof(exe), NULL) <= 0)
+        return false;
+    const char *marker = strstr(exe, "/Contents/MacOS/");
+    if (!marker)
+        return false;
+    char bundle[384];
+    size_t blen = (size_t)(marker - exe);
+    if (blen >= sizeof(bundle))
+        return false;
+    memcpy(bundle, exe, blen);
+    bundle[blen] = '\0';
+    return dock_bundle_plist_is_background(bundle);
+}
+
 /* Window-ID -> (PID, app_name) owner cache populated from CA_MSG_WM_QUERY.
  * AppKit client-side-decorated windows omit SLSSetWindowTitle so wi->title is empty;
  * tracking focused_wid -> (active_pid, active_app) groups them accurately under their app. */
@@ -308,6 +359,10 @@ void dock_rebuild_tiles_locked(const ca_msg_win_list_rep_t *wl) {
                 }
             }
 
+            /* #151: LSUIElement / LSBackgroundOnly panels (e.g. Beacon) get no Dock tile. */
+            if (opid > 0 && dock_pid_is_background_app(opid))
+                continue;
+
             int matched = 0;
             for (int j = 0; j < g_tile_count; j++) {
                 if (g_tiles[j].kind != DOCK_TILE_PINNED && g_tiles[j].kind != DOCK_TILE_TRANSIENT)
@@ -354,16 +409,23 @@ void dock_rebuild_tiles_locked(const ca_msg_win_list_rep_t *wl) {
             pid_t wpid =
                 opid > 0 ? opid : dock_find_pid_for_app(eff_name, NULL, bpath, sizeof(bpath));
             if (!bpath[0]) {
-                char cand[256];
-                snprintf(cand, sizeof(cand), "/Applications/%s.app", eff_name);
-                if (access(cand, F_OK) == 0) {
-                    strncpy(bpath, cand, sizeof(bpath) - 1);
-                } else {
-                    snprintf(cand, sizeof(cand), "/usr/local/share/%s.app", eff_name);
-                    if (access(cand, F_OK) == 0)
+                static const char *const app_dirs[] = {
+                    "/Applications", "/System/Applications", "/System/Library/CoreServices",
+                    "/Applications/Utilities", "/usr/local/share"};
+                for (size_t di = 0; di < sizeof(app_dirs) / sizeof(app_dirs[0]); di++) {
+                    char cand[256];
+                    snprintf(cand, sizeof(cand), "%s/%s.app", app_dirs[di], eff_name);
+                    if (access(cand, F_OK) == 0) {
                         strncpy(bpath, cand, sizeof(bpath) - 1);
+                        break;
+                    }
                 }
             }
+            /* #151: also filter by resolved PID or bundle path when SkyLight
+             * did not report owner_pid (e.g. panel launched from a shell). */
+            if ((wpid > 0 && dock_pid_is_background_app(wpid)) ||
+                (bpath[0] && dock_bundle_plist_is_background(bpath)))
+                continue;
             for (int j = 0; j < g_tile_count; j++) {
                 if (g_tiles[j].kind != DOCK_TILE_PINNED && g_tiles[j].kind != DOCK_TILE_TRANSIENT)
                     continue;
@@ -422,6 +484,9 @@ void dock_rebuild_tiles_locked(const ca_msg_win_list_rep_t *wl) {
                     }
                 }
             }
+            /* #151: never create minimized tiles for background-only panels. */
+            if (opid > 0 && dock_pid_is_background_app(opid))
+                continue;
             dock_tile_t *t = &g_tiles[g_tile_count++];
             memset(t, 0, sizeof(*t));
             t->used = 1;
@@ -504,6 +569,11 @@ void dock_rebuild_tiles_locked(const ca_msg_win_list_rep_t *wl) {
                     dock_icon_entry_t *ic = dock_load_icon_locked(t->app_path);
                     t->icon_src = ic ? ic->source_kind : 0;
                 }
+            }
+            if ((t->pid > 0 && dock_pid_is_background_app(t->pid)) ||
+                (t->app_path[0] && dock_bundle_plist_is_background(t->app_path))) {
+                g_tile_count--;
+                continue;
             }
             dock_format_minimized_label(wi->title, t->app_name, t->name, sizeof(t->name));
         }

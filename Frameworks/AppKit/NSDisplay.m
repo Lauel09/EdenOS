@@ -287,10 +287,11 @@ static NSImage *W10CursorImage(const uint8_t *rgba, int w, int h) {
 
 
 /* File panels: the directory browser behind -[NSDisplay openPanel:...] and
- * -[NSDisplay savePanel:...].  One reusable panel: path field, entry table,
- * name field, Open/Save and Cancel.  It runs modally for the runModalFor...
- * API and as a real sheet (NSApp beginSheet:) for the beginSheetFor...
- * API, so the client's didEndSelector runs on the main thread. */
+ * -[NSDisplay savePanel:...].  Styled like the macOS save/open panel: a
+ * borderless panel (no title bar or traffic lights), sidebar of favorite
+ * places, icon rows, filename field at the top and Cancel/primary buttons at
+ * the bottom right.  It runs modally for runModalFor... and as a sheet for
+ * beginSheetFor... so the client's didEndSelector runs on the main thread. */
 
 @interface NSSavePanel (W10PanelPrivate)
 - (void)_setFilename:(NSString *)filename;
@@ -301,7 +302,255 @@ static NSImage *W10CursorImage(const uint8_t *rgba, int w, int h) {
 - (void)_setFilenames:(NSArray *)filenames;
 @end
 
-/* NSTableView's data source/delegate are informal protocols here. */
+static NSImage *W10SymbolImage(NSString *symbolName, CGFloat pointSize, NSColor *tintColor) {
+    if (!symbolName || symbolName.length == 0)
+        return nil;
+    if (![NSImage respondsToSelector:@selector(imageWithSystemSymbolName:accessibilityDescription:)])
+        return nil;
+    NSImage *base = [NSImage imageWithSystemSymbolName:symbolName
+                              accessibilityDescription:symbolName];
+    if (!base)
+        return nil;
+    if ([base respondsToSelector:@selector(imageWithSymbolConfiguration:)]) {
+        NSImageSymbolConfiguration *cfg =
+            [NSImageSymbolConfiguration configurationWithPointSize:pointSize
+                                                            weight:NSFontWeightMedium];
+        if (tintColor) {
+            SEL hierSel = NSSelectorFromString(@"configurationWithHierarchicalColor:");
+            if ([NSImageSymbolConfiguration respondsToSelector:hierSel]) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+                NSImageSymbolConfiguration *colorCfg =
+                    [NSImageSymbolConfiguration performSelector:hierSel withObject:tintColor];
+#pragma clang diagnostic pop
+                if (colorCfg) {
+                    SEL applySel = NSSelectorFromString(@"configurationByApplyingConfiguration:");
+                    if ([cfg respondsToSelector:applySel]) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+                        NSImageSymbolConfiguration *merged =
+                            [cfg performSelector:applySel withObject:colorCfg];
+#pragma clang diagnostic pop
+                        if (merged)
+                            cfg = merged;
+                    }
+                }
+            }
+        }
+        NSImage *configured = [base imageWithSymbolConfiguration:cfg];
+        if (configured)
+            return configured;
+    }
+    return base;
+}
+
+/* Table name cell with a small vector folder/document glyph. */
+@interface W10NameCell : NSTextFieldCell
+@property (nonatomic, assign) int w10IconKind; /* 0 doc, 1 folder, 2 parent, 3 app */
+@end
+
+@implementation W10NameCell
+
+- (id)copyWithZone:(NSZone *)zone {
+    W10NameCell *copy = [super copyWithZone:zone];
+    copy.w10IconKind = self.w10IconKind;
+    return copy;
+}
+
+- (void)drawInteriorWithFrame:(NSRect)cellFrame inView:(NSView *)controlView {
+    (void)controlView;
+    CGFloat iconSz = 16.0;
+    NSRect ir = NSMakeRect(cellFrame.origin.x + 5.0,
+                           floor(cellFrame.origin.y + (cellFrame.size.height - iconSz) * 0.5),
+                           iconSz, iconSz);
+    if (self.w10IconKind == 1) { /* folder */
+        [[NSColor systemBlueColor] setFill];
+        NSBezierPath *back = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(ir.origin.x, ir.origin.y + 7.0, 8.0, 7.0) xRadius:1.5 yRadius:1.5];
+        [back fill];
+        NSColor *front = [NSColor colorWithCalibratedRed:0.28 green:0.68 blue:0.98 alpha:1.0];
+        [front setFill];
+        NSBezierPath *body = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(ir.origin.x, ir.origin.y + 2.0, 16.0, 10.0) xRadius:2.0 yRadius:2.0];
+        [body fill];
+    } else if (self.w10IconKind == 3) { /* application */
+        NSBezierPath *sq = [NSBezierPath bezierPathWithRoundedRect:ir xRadius:4.0 yRadius:4.0];
+        [[NSColor controlAccentColor] setFill];
+        [sq fill];
+        [[NSColor whiteColor] setFill];
+        NSBezierPath *dot = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(ir.origin.x + 5.0, ir.origin.y + 5.0, 6.0, 6.0)];
+        [dot fill];
+    } else if (self.w10IconKind == 2) { /* parent folder */
+        [[NSColor secondaryLabelColor] setFill];
+        NSBezierPath *arrow = [NSBezierPath bezierPath];
+        [arrow moveToPoint:NSMakePoint(ir.origin.x + 3.0, ir.origin.y + 11.0)];
+        [arrow lineToPoint:NSMakePoint(ir.origin.x + 8.0, ir.origin.y + 15.0)];
+        [arrow lineToPoint:NSMakePoint(ir.origin.x + 13.0, ir.origin.y + 11.0)];
+        [arrow lineToPoint:NSMakePoint(ir.origin.x + 13.0, ir.origin.y + 8.0)];
+        [arrow lineToPoint:NSMakePoint(ir.origin.x + 9.0, ir.origin.y + 11.0)];
+        [arrow lineToPoint:NSMakePoint(ir.origin.x + 9.0, ir.origin.y + 2.0)];
+        [arrow lineToPoint:NSMakePoint(ir.origin.x + 7.0, ir.origin.y + 2.0)];
+        [arrow lineToPoint:NSMakePoint(ir.origin.x + 7.0, ir.origin.y + 11.0)];
+        [arrow lineToPoint:NSMakePoint(ir.origin.x + 3.0, ir.origin.y + 8.0)];
+        [arrow closePath];
+        [arrow fill];
+    } else { /* document */
+        NSRect page = NSMakeRect(ir.origin.x + 2.0, ir.origin.y + 1.0, 12.0, 14.0);
+        [[NSColor whiteColor] setFill];
+        NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:page xRadius:1.5 yRadius:1.5];
+        [p fill];
+        [[NSColor separatorColor] setStroke];
+        [p setLineWidth:1.0];
+        [p stroke];
+        [[NSColor controlAccentColor] setFill];
+        NSRectFill(NSMakeRect(page.origin.x + 2.5, page.origin.y + 4.0, 7.0, 1.2));
+        NSRectFill(NSMakeRect(page.origin.x + 2.5, page.origin.y + 7.0, 7.0, 1.2));
+        NSRectFill(NSMakeRect(page.origin.x + 2.5, page.origin.y + 10.0, 4.5, 1.2));
+    }
+
+    CGFloat textX = NSMaxX(ir) + 7.0;
+    CGFloat availW = NSMaxX(cellFrame) - textX - 4.0;
+    if (availW <= 4.0)
+        return;
+    NSRect textRect = NSMakeRect(textX, cellFrame.origin.y,
+                                 availW, cellFrame.size.height);
+    NSString *val = [self stringValue] ?: @"";
+    NSFont *font = [self font] ?: [NSFont systemFontOfSize:13.0];
+    NSColor *fg = [self textColor] ?: [NSColor labelColor];
+    NSMutableParagraphStyle *ps = [[NSMutableParagraphStyle alloc] init];
+    [ps setLineBreakMode:NSLineBreakByTruncatingTail];
+    NSDictionary *attrs = @{
+        NSFontAttributeName : font,
+        NSForegroundColorAttributeName : fg,
+        NSParagraphStyleAttributeName : ps
+    };
+    [val drawInRect:textRect withAttributes:attrs];
+    [ps release];
+}
+
+@end
+
+/* Sidebar with favorite locations. */
+@interface W10SidebarView : NSView {
+    NSArray *_titles;
+    NSArray *_paths;
+    NSArray *_symbols;
+    NSString *_currentPath;
+    id _target;
+    SEL _action;
+}
+- (id)initWithFrame:(NSRect)frame
+             titles:(NSArray *)titles
+              paths:(NSArray *)paths
+            symbols:(NSArray *)symbols;
+- (void)setCurrentPath:(NSString *)path;
+- (void)setTarget:(id)target action:(SEL)action;
+@end
+
+@implementation W10SidebarView
+
+- (id)initWithFrame:(NSRect)frame
+             titles:(NSArray *)titles
+              paths:(NSArray *)paths
+            symbols:(NSArray *)symbols {
+    self = [super initWithFrame:frame];
+    if (self) {
+        _titles = [titles copy];
+        _paths = [paths copy];
+        _symbols = [symbols copy];
+        _currentPath = [@"" copy];
+    }
+    return self;
+}
+
+- (void)dealloc {
+    [_titles release];
+    [_paths release];
+    [_symbols release];
+    [_currentPath release];
+    [super dealloc];
+}
+
+- (BOOL)isFlipped {
+    return YES;
+}
+
+- (void)setCurrentPath:(NSString *)path {
+    NSString *norm = [path stringByStandardizingPath];
+    if (!norm) norm = @"";
+    if (![_currentPath isEqualToString:norm]) {
+        [_currentPath release];
+        _currentPath = [norm copy];
+        [self setNeedsDisplay:YES];
+    }
+}
+
+- (void)setTarget:(id)target action:(SEL)action {
+    _target = target;
+    _action = action;
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    NSRect b = [self bounds];
+    [[NSColor controlBackgroundColor] setFill];
+    NSRectFill(b);
+    [[NSColor separatorColor] setFill];
+    NSRectFill(NSMakeRect(b.size.width - 1.0, 0.0, 1.0, b.size.height));
+
+    CGFloat top = 12.0;
+    CGFloat rowH = 30.0;
+    for (NSUInteger i = 0; i < _titles.count; i++) {
+        NSRect row = NSMakeRect(8.0, top + (CGFloat)i * rowH, b.size.width - 16.0, 26.0);
+        BOOL selected = [(_paths[i]) isEqualToString:_currentPath];
+        if (selected) {
+            NSBezierPath *rp = [NSBezierPath bezierPathWithRoundedRect:row xRadius:6.0 yRadius:6.0];
+            [[[NSColor controlAccentColor] colorWithAlphaComponent:0.18] setFill];
+            [rp fill];
+        }
+        NSColor *tint = selected ? [NSColor controlAccentColor] : [NSColor secondaryLabelColor];
+        NSImage *sym = W10SymbolImage(_symbols[i], 15.0, tint);
+        CGFloat textX = row.origin.x + 10.0;
+        if (sym) {
+            NSRect ir = NSMakeRect(row.origin.x + 8.0,
+                                   floor(row.origin.y + (row.size.height - 16.0) * 0.5),
+                                   16.0, 16.0);
+            [sym drawInRect:ir fromRect:NSZeroRect
+                  operation:NSCompositingOperationSourceOver fraction:1.0];
+            textX = NSMaxX(ir) + 7.0;
+        }
+        NSDictionary *attrs = @{
+            NSFontAttributeName : [NSFont systemFontOfSize:13.0],
+            NSForegroundColorAttributeName : selected ? [NSColor labelColor]
+                                                       : [NSColor labelColor]
+        };
+        NSRect tr = NSMakeRect(textX, row.origin.y,
+                               NSMaxX(row) - textX - 4.0, row.size.height);
+        NSMutableParagraphStyle *ps = [[NSMutableParagraphStyle alloc] init];
+        [ps setLineBreakMode:NSLineBreakByTruncatingTail];
+        NSMutableDictionary *mattrs = [attrs mutableCopy];
+        [mattrs setObject:ps forKey:NSParagraphStyleAttributeName];
+        [_titles[i] drawInRect:tr withAttributes:mattrs];
+        [mattrs release];
+        [ps release];
+    }
+}
+
+- (void)mouseDown:(NSEvent *)event {
+    NSPoint p = [self convertPoint:[event locationInWindow] fromView:nil];
+    CGFloat top = 12.0;
+    CGFloat rowH = 30.0;
+    NSInteger idx = (NSInteger)floor((p.y - top) / rowH);
+    if (idx < 0 || (NSUInteger)idx >= _paths.count)
+        return;
+    if (_target && _action) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+        [_target performSelector:_action withObject:_paths[(NSUInteger)idx]];
+#pragma clang diagnostic pop
+    }
+}
+
+@end
+
 @interface W10FilePanel : NSPanel {
 @public
     NSSavePanel *_client;
@@ -309,11 +558,14 @@ static NSImage *W10CursorImage(const uint8_t *rgba, int w, int h) {
     BOOL _isSheet;
     NSString *_directory;
     NSMutableArray *_entries;
-    NSTextField *_pathField;
     NSTextField *_nameField;
+    NSTextField *_nameLabel;
     NSTableView *_table;
     NSButton *_okButton;
     NSButton *_cancelButton;
+    W10SidebarView *_sidebar;
+    NSPopUpButton *_whereButton;
+    NSArray *_sidebarPaths;
     BOOL _readyToLog;
     int _result;
     id _sheetDelegate;
@@ -334,8 +586,8 @@ static NSImage *W10CursorImage(const uint8_t *rgba, int w, int h) {
 
 - (id)initWithClient:(NSSavePanel *)client saveMode:(BOOL)save
            directory:(NSString *)directory file:(NSString *)file {
-    [super initWithContentRect:NSMakeRect(100, 100, 560, 360)
-                     styleMask:NSTitledWindowMask | NSResizableWindowMask
+    [super initWithContentRect:NSMakeRect(100, 100, 640, 420)
+                     styleMask:NSWindowStyleMaskBorderless
                        backing:NSBackingStoreBuffered
                          defer:NO];
     NSView *content = [self contentView];
@@ -349,24 +601,70 @@ static NSImage *W10CursorImage(const uint8_t *rgba, int w, int h) {
     _result = NSCancelButton;
 
     [self setTitle:save ? @"Save" : @"Open"];
+    [self setHasShadow:YES];
+    [self setMovableByWindowBackground:YES];
 
-    _pathField = [[NSTextField alloc] initWithFrame:NSMakeRect(12, 324, 536, 24)];
-    [_pathField setEditable:NO];
-    [_pathField setBezeled:YES];
-    [content addSubview:_pathField];
+    /* macOS-style header: label + filename field on top. */
+    _nameLabel = [[NSTextField alloc] initWithFrame:NSMakeRect(160, 376, 80, 20)];
+    [_nameLabel setStringValue:save ? @"Save As:" : @"Name:"];
+    [_nameLabel setEditable:NO];
+    [_nameLabel setBordered:NO];
+    [_nameLabel setBezeled:NO];
+    [_nameLabel setDrawsBackground:NO];
+    [_nameLabel setAlignment:NSTextAlignmentRight];
+    [_nameLabel setFont:[NSFont systemFontOfSize:13.0]];
+    [_nameLabel setTextColor:[NSColor secondaryLabelColor]];
+    [content addSubview:_nameLabel];
 
-    scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(12, 64, 536, 252)];
+    _nameField = [[NSTextField alloc] initWithFrame:NSMakeRect(248, 372, 372, 26)];
+    [_nameField setEditable:YES];
+    [_nameField setBezeled:YES];
+    [_nameField setTarget:self];
+    [_nameField setAction:@selector(accept:)];
+    [_nameField setFont:[NSFont systemFontOfSize:13.0]];
+    [content addSubview:_nameField];
+
+    /* Sidebar favorites. */
+    NSArray *titles = @[ @"Desktop", @"Documents", @"Downloads", @"Home", @"Applications", @"EdenOS" ];
+    _sidebarPaths = [@[
+        [NSHomeDirectory() stringByAppendingPathComponent:@"Desktop"],
+        [NSHomeDirectory() stringByAppendingPathComponent:@"Documents"],
+        [NSHomeDirectory() stringByAppendingPathComponent:@"Downloads"],
+        NSHomeDirectory(),
+        @"/Applications",
+        @"/"
+    ] retain];
+    NSArray *symbols = @[ @"desktopcomputer", @"doc.text", @"arrow.down.circle", @"house",
+                          @"app.badge", @"externaldrive" ];
+    _sidebar = [[W10SidebarView alloc] initWithFrame:NSMakeRect(0, 0, 148, 420)
+                                              titles:titles
+                                               paths:_sidebarPaths
+                                             symbols:symbols];
+    [_sidebar setTarget:self action:@selector(sidebarClicked:)];
+    [content addSubview:_sidebar];
+
+    /* File list to the right of the sidebar. */
+    scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(160, 58, 460, 304)];
     [scroll setHasVerticalScroller:YES];
+    [scroll setHasHorizontalScroller:NO];
     [scroll setBorderType:NSBezelBorder];
     _table = [[NSTableView alloc] initWithFrame:[[scroll contentView] bounds]];
     column = [[NSTableColumn alloc] initWithIdentifier:@"name"];
-    [column setWidth:500];
+    [column setWidth:444];
+    W10NameCell *nameCell = [[W10NameCell alloc] initTextCell:@""];
+    [nameCell setEditable:NO];
+    [nameCell setFont:[NSFont systemFontOfSize:13.0]];
+    [nameCell setLineBreakMode:NSLineBreakByTruncatingTail];
+    [column setDataCell:nameCell];
+    [nameCell release];
     [_table addTableColumn:column];
     [column release];
     [_table setDataSource:self];
     [_table setDelegate:self];
     [_table setTarget:self];
     [_table setDoubleAction:@selector(tableDoubleClick:)];
+    [_table setRowHeight:24.0];
+    [_table setAllowsEmptySelection:YES];
     if (!save && [client isKindOfClass:[NSOpenPanel class]]) {
         [_table setAllowsMultipleSelection:[(NSOpenPanel *)client allowsMultipleSelection]];
     }
@@ -374,21 +672,24 @@ static NSImage *W10CursorImage(const uint8_t *rgba, int w, int h) {
     [content addSubview:scroll];
     [scroll release];
 
-    _nameField = [[NSTextField alloc] initWithFrame:NSMakeRect(12, 20, 380, 24)];
-    [_nameField setEditable:YES];
-    [_nameField setBezeled:YES];
-    [_nameField setTarget:self];
-    [_nameField setAction:@selector(accept:)];
-    [content addSubview:_nameField];
+    /* Footer: Where popup and Cancel / Save (primary rightmost). */
+    NSTextField *whereLabel = [[NSTextField alloc] initWithFrame:NSMakeRect(160, 19, 48, 18)];
+    [whereLabel setStringValue:@"Where:"];
+    [whereLabel setEditable:NO];
+    [whereLabel setBordered:NO];
+    [whereLabel setBezeled:NO];
+    [whereLabel setDrawsBackground:NO];
+    [whereLabel setFont:[NSFont systemFontOfSize:13.0]];
+    [whereLabel setTextColor:[NSColor labelColor]];
+    [content addSubview:whereLabel];
+    [whereLabel release];
 
-    _okButton = [[NSButton alloc] initWithFrame:NSMakeRect(410, 16, 68, 28)];
-    [_okButton setTitle:save ? @"Save" : @"Open"];
-    [_okButton setTarget:self];
-    [_okButton setAction:@selector(accept:)];
-    [_okButton setBezelStyle:NSRoundedBezelStyle];
-    [content addSubview:_okButton];
+    _whereButton = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(210, 14, 252, 28) pullsDown:NO];
+    [_whereButton setTarget:self];
+    [_whereButton setAction:@selector(whereChanged:)];
+    [content addSubview:_whereButton];
 
-    _cancelButton = [[NSButton alloc] initWithFrame:NSMakeRect(482, 16, 66, 28)];
+    _cancelButton = [[NSButton alloc] initWithFrame:NSMakeRect(474, 14, 72, 28)];
     [_cancelButton setTitle:@"Cancel"];
     [_cancelButton setTarget:self];
     [_cancelButton setAction:@selector(cancel:)];
@@ -396,14 +697,36 @@ static NSImage *W10CursorImage(const uint8_t *rgba, int w, int h) {
     [_cancelButton setKeyEquivalent:@"\033"];
     [content addSubview:_cancelButton];
 
+    _okButton = [[NSButton alloc] initWithFrame:NSMakeRect(554, 14, 72, 28)];
+    [_okButton setTitle:save ? @"Save" : @"Open"];
+    [_okButton setTarget:self];
+    [_okButton setAction:@selector(accept:)];
+    [_okButton setBezelStyle:NSRoundedBezelStyle];
+    [content addSubview:_okButton];
+
     [self setDefaultButtonCell:[_okButton cell]];
     [_client _setActiveW10Panel:self];
     [self loadDirectory:([directory length] > 0) ? directory : NSHomeDirectory()];
-    if ([file length] > 0)
-        [_nameField setStringValue:file];
+    if ([file length] > 0) {
+        NSString *initial = file;
+        if (save && [initial pathExtension].length == 0) {
+            NSString *pext = [self _preferredExtensionForSave];
+            if (pext.length > 0)
+                initial = [initial stringByAppendingPathExtension:pext];
+        }
+        [_nameField setStringValue:initial];
+    }
     [self makeFirstResponder:_nameField];
     _readyToLog = YES;
     return self;
+}
+
+- (BOOL)canBecomeKeyWindow {
+    return YES;
+}
+
+- (BOOL)canBecomeMainWindow {
+    return NO;
 }
 
 - (NSPoint)_qmpPointInWindow:(NSPoint)p {
@@ -453,11 +776,14 @@ static NSImage *W10CursorImage(const uint8_t *rgba, int w, int h) {
     [_client release];
     [_directory release];
     [_entries release];
-    [_pathField release];
     [_nameField release];
+    [_nameLabel release];
     [_table release];
     [_okButton release];
     [_cancelButton release];
+    [_sidebar release];
+    [_whereButton release];
+    [_sidebarPaths release];
     [super dealloc];
 }
 
@@ -522,19 +848,78 @@ static NSImage *W10CursorImage(const uint8_t *rgba, int w, int h) {
     return NO;
 }
 
+/* Preferred extension for save panels whose document type declares one.
+ * Returns nil when the client allows arbitrary/extensionless names (Hex Fiend). */
+- (NSString *)_preferredExtensionForSave {
+    if ([_client respondsToSelector:@selector(requiredFileType)]) {
+        NSString *rt = [_client requiredFileType];
+        if (rt.length > 0) {
+            if ([rt hasPrefix:@"."])
+                rt = [rt substringFromIndex:1];
+            if (rt.length > 0 && [rt rangeOfString:@"/"].location == NSNotFound)
+                return rt;
+        }
+    }
+    NSArray *allowed = [_client respondsToSelector:@selector(allowedContentTypes)]
+                           ? [_client allowedContentTypes]
+                           : nil;
+    for (id item in allowed) {
+        NSString *pext = nil;
+        if ([item isKindOfClass:[NSString class]]) {
+            pext = (NSString *)item;
+        } else if ([item respondsToSelector:@selector(preferredFilenameExtension)]) {
+            pext = [item performSelector:@selector(preferredFilenameExtension)];
+        }
+        if (pext.length == 0)
+            continue;
+        if ([pext rangeOfString:@"."].location != NSNotFound)
+            continue;
+        if ([pext isEqualToString:@"*"])
+            continue;
+        return pext;
+    }
+    return nil;
+}
+
+- (void)syncWhereButton {
+    [_whereButton removeAllItems];
+    NSArray *titles = @[ @"Desktop", @"Documents", @"Downloads", @"Home", @"Applications", @"EdenOS" ];
+    NSInteger selected = -1;
+    for (NSUInteger i = 0; i < titles.count; i++) {
+        [_whereButton addItemWithTitle:titles[i]];
+        NSMenuItem *it = [_whereButton itemAtIndex:(NSInteger)i];
+        [it setRepresentedObject:_sidebarPaths[i]];
+        if ([_sidebarPaths[i] isEqualToString:_directory]) {
+            selected = (NSInteger)i;
+        }
+    }
+    if (selected < 0) {
+        NSString *label = [_directory lastPathComponent];
+        if (label.length == 0)
+            label = _directory;
+        [_whereButton addItemWithTitle:label];
+        NSMenuItem *it = [_whereButton lastItem];
+        [it setRepresentedObject:_directory];
+        selected = (NSInteger)titles.count;
+    }
+    [_whereButton selectItemAtIndex:selected];
+}
+
 - (void)loadDirectory:(NSString *)directory {
     NSMutableArray *dirs = [NSMutableArray array];
     NSMutableArray *files = [NSMutableArray array];
     NSArray *names;
     NSUInteger i, count;
     BOOL allowFiles = _saveMode || ![_client isKindOfClass:[NSOpenPanel class]] || [(NSOpenPanel *)_client canChooseFiles];
-    BOOL showHidden = [_client respondsToSelector:@selector(showsHiddenFiles)] && [_client showsHiddenFiles];
+    /* Save panels always hide dotfiles (Hex Fiend sets showsHiddenFiles:YES on
+     * its save panel, but macOS never lists hidden files there). */
+    BOOL showHidden = !_saveMode && [_client respondsToSelector:@selector(showsHiddenFiles)] &&
+                      [_client showsHiddenFiles];
 
     directory = [directory stringByStandardizingPath];
     [directory retain];
     [_directory release];
     _directory = directory;
-    [_pathField setStringValue:_directory];
 
     names = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:_directory
                                                                error:NULL];
@@ -558,11 +943,28 @@ static NSImage *W10CursorImage(const uint8_t *rgba, int w, int h) {
     [_entries addObjectsFromArray:[dirs sortedArrayUsingSelector:@selector(caseInsensitiveCompare:)]];
     [_entries addObjectsFromArray:[files sortedArrayUsingSelector:@selector(caseInsensitiveCompare:)]];
     [_table reloadData];
-    /* The rows changed meaning: keep no stale selection, or a click on the
-     * same row index fires no selection change and the name field stays empty. */
     [_table deselectAll:nil];
+    [_sidebar setCurrentPath:_directory];
+    [self syncWhereButton];
     if (_readyToLog)
         [self _logGeometry];
+}
+
+- (void)sidebarClicked:(NSString *)path {
+    if (path.length == 0)
+        return;
+    [self loadDirectory:path];
+    [_nameField setStringValue:@""];
+}
+
+- (void)whereChanged:(id)sender {
+    (void)sender;
+    NSMenuItem *it = [_whereButton selectedItem];
+    NSString *path = [it representedObject];
+    if ([path isKindOfClass:[NSString class]] && [path length] > 0) {
+        [self loadDirectory:path];
+        [_nameField setStringValue:@""];
+    }
 }
 
 - (NSInteger)numberOfRowsInTableView:(NSTableView *)tableView {
@@ -573,7 +975,38 @@ static NSImage *W10CursorImage(const uint8_t *rgba, int w, int h) {
     return [_entries objectAtIndex:(NSUInteger)row];
 }
 
+- (void)tableView:(NSTableView *)tableView
+    willDisplayCell:(id)cell
+     forTableColumn:(NSTableColumn *)tableColumn
+                row:(NSInteger)row {
+    (void)tableView;
+    (void)tableColumn;
+    if (![cell isKindOfClass:[W10NameCell class]])
+        return;
+    if (row < 0 || row >= (NSInteger)[_entries count])
+        return;
+    W10NameCell *nc = (W10NameCell *)cell;
+    NSString *name = [_entries objectAtIndex:(NSUInteger)row];
+    int kind = 0;
+    if ([name isEqualToString:@".."]) {
+        kind = 2;
+    } else {
+        NSString *full = [_directory stringByAppendingPathComponent:name];
+        BOOL isDir = NO;
+        [[NSFileManager defaultManager] fileExistsAtPath:full isDirectory:&isDir];
+        if (isDir) {
+            kind = ([[name pathExtension] caseInsensitiveCompare:@"app"] == NSOrderedSame) ? 3 : 1;
+        } else {
+            kind = 0;
+        }
+    }
+    nc.w10IconKind = kind;
+    BOOL selected = [tableView isRowSelected:(int)row];
+    [nc setTextColor:selected ? [NSColor whiteColor] : [NSColor labelColor]];
+}
+
 - (void)tableViewSelectionDidChange:(NSNotification *)note {
+    (void)note;
     NSInteger row = [_table selectedRow];
     if (row < 0 || row >= (NSInteger)[_entries count])
         return;
@@ -685,6 +1118,11 @@ static NSImage *W10CursorImage(const uint8_t *rgba, int w, int h) {
         }
         return;
     }
+    if (_saveMode && [name pathExtension].length == 0) {
+        NSString *pext = [self _preferredExtensionForSave];
+        if (pext.length > 0)
+            name = [name stringByAppendingPathExtension:pext];
+    }
     if ([name isAbsolutePath])
         path = name;
     else
@@ -751,7 +1189,8 @@ static NSImage *W10CursorImage(const uint8_t *rgba, int w, int h) {
     _sheetDelegate = delegate;
     _sheetSelector = selector;
     _sheetInfo = info;
-    [self setStyleMask:NSDocModalWindowMask];
+    /* Keep the borderless style: NSApp marks the window as a sheet via
+     * NSDocModalWindowMask, which is also chromeless in NSThemeFrame. */
     [NSApp beginSheet:self modalForWindow:window modalDelegate:self
        didEndSelector:@selector(_sheetDidEnd:returnCode:contextInfo:) contextInfo:NULL];
     [self _logGeometry];
