@@ -1262,10 +1262,13 @@ static void _edenPopulateSymbolReps(NSImage *image,
       _cacheIsValid=YES;
    }
 
+   NSGraphicsContext *prevContext = [NSGraphicsContext currentContext];
    if([representation isKindOfClass:[NSCachedImageRep class]])
     context=[NSGraphicsContext graphicsContextWithWindow:[(NSCachedImageRep *)representation window]];
    else if([representation isKindOfClass:[NSBitmapImageRep class]])
     context=[NSGraphicsContext graphicsContextWithBitmapImageRep:(NSBitmapImageRep *)representation];
+   if ([NSGraphicsContext currentContext] != prevContext)
+    [NSGraphicsContext setCurrentContext:prevContext];
 
    if(context==nil){
     [NSException raise:NSInvalidArgumentException format:@"NSImageRep %@ can not be lockFocus'd"];
@@ -1511,6 +1514,10 @@ static void _edenPopulateSymbolReps(NSImage *image,
             }
         }
    NSImageRep        *any=[[[self _bestUncachedFallbackCachedRepresentationForDevice:nil size:rect.size] retain] autorelease];
+   if (any == nil) {
+    [pool release];
+    return;
+   }
    NSImageRep        *cachedRep=nil;
    CGContextRef       context;
         NSRect fullRect = { .origin = NSZeroPoint, .size = self.size };
