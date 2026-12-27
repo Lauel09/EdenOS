@@ -260,6 +260,9 @@ open class NSHostingView<Content: View>: NSView {
     }
 
     open override func mouseDown(with event: NSEvent) {
+        if dialogOverlay != nil {
+            return
+        }
         let pt = convert(event.locationInWindow, from: nil)
         if latestDisplayList.items.isEmpty {
             flushGraphNow()
@@ -564,13 +567,19 @@ final class EdenTextUndoManager: UndoManager {
     }
 
     override func undo() {
-        guard let entry = undoEntries.popLast() else { return }
+        guard let entry = undoEntries.popLast() else {
+            super.undo()
+            return
+        }
         entry.undo()
         redoEntries.append(entry)
     }
 
     override func redo() {
-        guard let entry = redoEntries.popLast() else { return }
+        guard let entry = redoEntries.popLast() else {
+            super.redo()
+            return
+        }
         entry.redo()
         undoEntries.append(entry)
     }
@@ -581,7 +590,7 @@ final class EdenTextUndoManager: UndoManager {
     }
 
     override func registerUndo(withTarget target: Any, selector: Selector, object anObject: Any?) {
-        _ = (target, selector, anObject)
+        super.registerUndo(withTarget: target, selector: selector, object: anObject)
     }
 
 }
@@ -747,7 +756,7 @@ final class EdenDialogOverlayView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        _ = event
+        super.mouseDown(with: event)
     }
 
     override func draw(_ dirtyRect: NSRect) {
