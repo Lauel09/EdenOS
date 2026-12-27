@@ -341,6 +341,56 @@ static NSMutableArray *_cursorStack=nil;
    return shared;
 }
 
++(NSCursor *)IBeamCursorForVerticalLayout {
+   static NSCursor *shared=nil;
+
+   if(shared==nil)
+    shared=[[self alloc] initWithName:NSStringFromSelector(_cmd)];
+
+   return shared;
+}
+
++(NSCursor *)columnResizeCursor {
+   static NSCursor *shared=nil;
+
+   if(shared==nil)
+    shared=[[self alloc] initWithName:NSStringFromSelector(_cmd)];
+
+   return shared;
+}
+
++(NSCursor *)rowResizeCursor {
+   static NSCursor *shared=nil;
+
+   if(shared==nil)
+    shared=[[self alloc] initWithName:NSStringFromSelector(_cmd)];
+
+   return shared;
+}
+
++(NSCursor *)busyButClickableCursor {
+   static NSCursor *shared=nil;
+
+   if(shared==nil)
+    shared=[[self alloc] initWithName:NSStringFromSelector(_cmd)];
+
+   return shared;
+}
+
++(NSCursor *)frameResizeCursorFromPosition:(NSUInteger)position inDirections:(NSUInteger)directions {
+   static NSMutableDictionary *cache=nil;
+   if(cache==nil)
+    cache=[[NSMutableDictionary alloc] init];
+   NSString *key=[NSString stringWithFormat:@"frameResizeCursor:%lu:%lu",(unsigned long)position,(unsigned long)directions];
+   NSCursor *shared=[cache objectForKey:key];
+   if(shared==nil){
+    shared=[[[self alloc] initWithName:key] autorelease];
+    if(shared!=nil)
+     [cache setObject:shared forKey:key];
+   }
+   return shared;
+}
+
 +(NSCursor *)dragCopyCursor {
    static NSCursor *shared=nil;
 

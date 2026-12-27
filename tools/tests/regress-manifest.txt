@@ -462,4 +462,5 @@ tier1 | APPKIT-nsmenuitem-badge | arm64 | sh tools/tests/HB-APPKIT-nsmenuitem-ba
 tier1 | CORESERVICES-fsref-thread | arm64 | sh tools/tests/HB-CORESERVICES-fsref-thread-gate.sh --arch {ARCH}
 tier1 | APPKIT-nswindow-titlebar-group-a | arm64 | sh tools/tests/HB-APPKIT-nswindow-titlebar-group-a-gate.sh --arch {ARCH}
 tier1 | APPKIT-group-a-firefox | arm64 | sh tools/tests/HB-APPKIT-group-a-firefox-gate.sh --arch {ARCH}
+tier1 | APPKIT-group-c-firefox | arm64 | sh tools/tests/HB-APPKIT-group-c-firefox-gate.sh --arch {ARCH}
 tier1 | QUARTZCORE-calayer-firefox-props | arm64 | sh tools/tests/HB-QUARTZCORE-calayer-firefox-props-gate.sh --arch {ARCH}
