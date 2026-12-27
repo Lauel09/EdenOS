@@ -374,6 +374,76 @@ if [ "$SELF_TESTS" -eq 1 ]; then
     gate_info "Staged synthetic fault tests into /var/tmp/apptrace-tests"
 fi
 
+# Build and stage the SkyLightServer window-list probe for window_shown reporting
+WINLIST_SRC="$WORK_TMP/apptrace-winlist.c"
+cat > "$WINLIST_SRC" << 'WINLIST_EOF'
+#include <mach/mach.h>
+#include <servers/bootstrap.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "CARenderProto.h"
+
+int main(void) {
+    mach_port_t srv = MACH_PORT_NULL;
+    kern_return_t kr = bootstrap_look_up(bootstrap_port, CA_RENDER_SERVICE_NAME, &srv);
+    if (kr != KERN_SUCCESS || srv == MACH_PORT_NULL) {
+        printf("WINDOWS=0 ERR=bootstrap(%d)\n", kr);
+        return 1;
+    }
+    mach_port_t reply = MACH_PORT_NULL;
+    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS) {
+        mach_port_deallocate(mach_task_self(), srv);
+        printf("WINDOWS=0 ERR=alloc\n");
+        return 1;
+    }
+    ca_msg_win_list_req_t req;
+    memset(&req, 0, sizeof(req));
+    req.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
+    req.header.msgh_size = sizeof(req);
+    req.header.msgh_remote_port = srv;
+    req.header.msgh_local_port = reply;
+    req.header.msgh_id = CA_MSG_WIN_LIST;
+
+    struct {
+        ca_msg_win_list_rep_t rep;
+        mach_msg_trailer_t trailer;
+    } rbuf;
+    memset(&rbuf, 0, sizeof(rbuf));
+
+    uint32_t n = 0;
+    if (mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(req), 0,
+                 MACH_PORT_NULL, 2500, MACH_PORT_NULL) == KERN_SUCCESS &&
+        mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(rbuf),
+                 reply, 2500, MACH_PORT_NULL) == KERN_SUCCESS &&
+        rbuf.rep.header.msgh_id == CA_MSG_WIN_LIST + 100 &&
+        rbuf.rep.status == 0) {
+        n = rbuf.rep.count;
+        if (n > CA_WIN_LIST_MAX) n = CA_WIN_LIST_MAX;
+        for (uint32_t i = 0; i < n; i++) {
+            const ca_win_info_t *wi = &rbuf.rep.wins[i];
+            printf("WIN wid=%u pid=%d onscreen=%u w=%d h=%d app=%s title=%s\n",
+                   wi->wid, wi->owner_pid, wi->onscreen, wi->w, wi->h,
+                   wi->app_name, wi->title);
+        }
+    }
+    mach_port_destroy(mach_task_self(), reply);
+    mach_port_deallocate(mach_task_self(), srv);
+    printf("WINDOWS=%u\n", n);
+    return 0;
+}
+WINLIST_EOF
+mkdir -p "$STAGE_ROOT/usr/local/bin"
+if MACOSX_DEPLOYMENT_TARGET= "$EDEN_TC/usr/bin/clang" \
+    --target=aarch64-apple-darwin19 --sysroot="$EDEN_SDK" -mmacos-version-min=11.0 -O2 \
+    -I"$GATE_ROOT/CoreServices/SkyLightServer" \
+    -o "$STAGE_ROOT/usr/local/bin/apptrace-winlist" "$WINLIST_SRC" \
+    -L"$EDEN_SDK/usr/lib" -lSystem >/dev/null 2>&1; then
+    chmod 755 "$STAGE_ROOT/usr/local/bin/apptrace-winlist"
+else
+    gate_info "WARN: failed to build apptrace-winlist probe (window_shown will be unavailable)"
+fi
+
 EDEN_SYSROOT_ARM64="$STAGE_ROOT" sh "$GATE_ROOT/tools/qemu/eden-desktop.sh" \
     --arch "$ARCH" \
     --autologin \
