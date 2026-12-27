@@ -10,18 +10,18 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSEvent.h>
 
 @interface NSEvent_mouse : NSEvent {
-    int _clickCount;
-    double _deltaX;
-    double _deltaY;
+    NSInteger _clickCount;
+    CGFloat _deltaX;
+    CGFloat _deltaY;
     NSInteger _trackingNumber;
     NSInteger _serial;
     void *_userData;
     NSInteger _buttonNumber;
 }
 
-- initWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(unsigned)modifierFlags window:(NSWindow *)window clickCount:(int)clickCount deltaX:(float)deltaX deltaY:(float)deltaY;
+- initWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(NSEventModifierFlags)modifierFlags window:(NSWindow *)window clickCount:(NSInteger)clickCount deltaX:(CGFloat)deltaX deltaY:(CGFloat)deltaY;
 
-- initWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(unsigned)modifierFlags window:(NSWindow *)window deltaY:(float)deltaY;
+- initWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(NSEventModifierFlags)modifierFlags window:(NSWindow *)window deltaY:(CGFloat)deltaY;
 
 - initWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(NSUInteger)modifierFlags timestamp:(NSTimeInterval)timestamp windowNumber:(NSInteger)windowNumber context:(NSGraphicsContext *)context eventNumber:(NSInteger)eventNumber trackingNumber:(NSInteger)tracking userData:(void *)userData;
 
@@ -47,10 +47,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - initWithLocation:(NSPoint)location
      modifierFlags:(NSUInteger)flags
             window:(NSWindow *)window
-            deltaX:(float)deltaX
-            deltaY:(float)deltaY
-    scrollingDeltaX:(double)scrollingDeltaX
-    scrollingDeltaY:(double)scrollingDeltaY
+            deltaX:(CGFloat)deltaX
+            deltaY:(CGFloat)deltaY
+    scrollingDeltaX:(CGFloat)scrollingDeltaX
+    scrollingDeltaY:(CGFloat)scrollingDeltaY
    preciseScrolling:(BOOL)precise
              phase:(NSEventPhase)phase
      momentumPhase:(NSEventPhase)momentumPhase
@@ -58,6 +58,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 @end
 
 NSEvent *EdenNSEventCreateScrollEvent(NSPoint location, NSUInteger modifierFlags, NSWindow *window,
-                                       float deltaX, float deltaY, double scrollingDeltaX,
-                                       double scrollingDeltaY, BOOL precise, NSEventPhase phase,
+                                       CGFloat deltaX, CGFloat deltaY, CGFloat scrollingDeltaX,
+                                       CGFloat scrollingDeltaY, BOOL precise, NSEventPhase phase,
                                        NSEventPhase momentumPhase, BOOL directionInverted);

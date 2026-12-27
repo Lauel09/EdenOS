@@ -10,17 +10,17 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSNotificationCenter, NSNotification, NSArray, NSMutableArray;
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSPostingStyle) {
     NSPostWhenIdle = 1,
     NSPostASAP,
     NSPostNow
-} NSPostingStyle;
+};
 
-typedef enum {
+typedef NS_OPTIONS(NSUInteger, NSNotificationCoalescing) {
     NSNotificationNoCoalescing = 0x00,
     NSNotificationCoalescingOnName = 0x01,
     NSNotificationCoalescingOnSender = 0x02
-} NSNotificationCoalescing;
+};
 
 @interface NSNotificationQueue : NSObject {
     NSNotificationCenter *_center;

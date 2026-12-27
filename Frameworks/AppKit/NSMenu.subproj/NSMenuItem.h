@@ -21,7 +21,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     NSString *_keyEquivalent;
     NSEventModifierFlags _keyEquivalentModifierMask;
     NSString *_mnemonic;
-    unsigned _mnemonicLocation;
+    NSUInteger _mnemonicLocation;
     NSMenu *_submenu;
     NSInteger _tag;
     NSInteger _indentationLevel;
@@ -69,7 +69,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (NSString *)title;
 - (NSAttributedString *)attributedTitle;
 - (NSString *)mnemonic;
-- (unsigned)mnemonicLocation;
+- (NSUInteger)mnemonicLocation;
 - target;
 - (SEL)action;
 - (NSInteger)indentationLevel;
@@ -101,7 +101,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)setTitle:(NSString *)title;
 - (void)setAttributedTitle:(NSAttributedString *)title;
 - (void)setTitleWithMnemonic:(NSString *)mnemonic;
-- (void)setMnemonicLocation:(unsigned)location;
+- (void)setMnemonicLocation:(NSUInteger)location;
 - (void)setTarget:target;
 - (void)setAction:(SEL)action;
 - (void)setIndentationLevel:(NSInteger)indentationLevel;

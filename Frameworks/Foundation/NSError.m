@@ -20,12 +20,12 @@ NSString * const NSWINSOCKErrorDomain=@"NSWINSOCKErrorDomain";
 NSString * const NSWin32ErrorDomain=@"NSWin32ErrorDomain";
 NSString * const NSCocoaErrorDomain=@"NSCocoaErrorDomain";
 
-NSString * const NSUnderlyingErrorKey=@"NSUnderlyingErrorKey";
-NSString * const NSLocalizedDescriptionKey=@"NSLocalizedDescriptionKey";
-NSString * const NSLocalizedFailureReasonErrorKey=@"NSLocalizedFailureReasonErrorKey";
-NSString * const NSLocalizedRecoveryOptionsErrorKey=@"NSLocalizedRecoveryOptionsErrorKey";
-NSString * const NSLocalizedRecoverySuggestionErrorKey=@"NSLocalizedRecoverySuggestionErrorKey";
-NSString * const NSRecoveryAttempterErrorKey=@"NSRecoveryAttempterErrorKey";
+NSString * const NSUnderlyingErrorKey=@"NSUnderlyingError";
+NSString * const NSLocalizedDescriptionKey=@"NSLocalizedDescription";
+NSString * const NSLocalizedFailureReasonErrorKey=@"NSLocalizedFailureReason";
+NSString * const NSLocalizedRecoveryOptionsErrorKey=@"NSLocalizedRecoveryOptions";
+NSString * const NSLocalizedRecoverySuggestionErrorKey=@"NSLocalizedRecoverySuggestion";
+NSString * const NSRecoveryAttempterErrorKey=@"NSRecoveryAttempter";
 
 @implementation NSError
 

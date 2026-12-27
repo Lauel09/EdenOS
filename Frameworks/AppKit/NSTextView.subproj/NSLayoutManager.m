@@ -254,16 +254,16 @@ static inline NSGlyphFragment *fragmentAtGlyphIndex(NSLayoutManager *self,unsign
    [container setLayoutManager:self];
 }
 
--(void)insertGlyph:(NSGlyph)glyph atGlyphIndex:(unsigned)glyphIndex characterIndex:(unsigned)characterIndex {
+-(void)insertGlyph:(NSGlyph)glyph atGlyphIndex:(NSUInteger)glyphIndex characterIndex:(NSUInteger)characterIndex {
 }
 
--(void)replaceGlyphAtIndex:(unsigned)glyphIndex withGlyph:(NSGlyph)glyph {
+-(void)replaceGlyphAtIndex:(NSUInteger)glyphIndex withGlyph:(NSGlyph)glyph {
 }
 
 -(void)deleteGlyphsInRange:(NSRange)glyphRange {
 }
 
--(void)setCharacterIndex:(unsigned)characterIndex forGlyphAtIndex:(unsigned)glyphIndex {
+-(void)setCharacterIndex:(NSUInteger)characterIndex forGlyphAtIndex:(NSUInteger)glyphIndex {
 }
 
 -(void)setNotShownAttribute:(BOOL)notShown forGlyphAtIndex:(unsigned)glyphIndex {
@@ -293,7 +293,7 @@ static inline NSGlyphFragment *fragmentAtGlyphIndex(NSLayoutManager *self,unsign
 
 #define DEBUG_LM_LAYOUT 0
 
--(unsigned)getGlyphs:(NSGlyph *)glyphs range:(NSRange)glyphRange {
+-(NSUInteger)getGlyphs:(NSGlyph *)glyphs range:(NSRange)glyphRange {
 
 #if DEBUG_LM_LAYOUT
     NSLog(@"getGlyphs: %p range: %@", glyphs, NSStringFromRange(glyphRange));
@@ -310,7 +310,7 @@ static inline NSGlyphFragment *fragmentAtGlyphIndex(NSLayoutManager *self,unsign
    [font _getNSGlyphs:glyphs forCharacters:buffer length:characterRange.length];
 
 #if DEBUG_getGlyphs_range
-    NSLog(@"returning %u", glyphRange.length);
+    NSLog(@"returning %lu", (unsigned long)glyphRange.length);
 #endif
 
     return glyphRange.length;
@@ -364,7 +364,7 @@ static inline NSGlyphFragment *fragmentAtGlyphIndex(NSLayoutManager *self,unsign
     return result;
 }
 
--(unsigned)getGlyphsInRange:(NSRange)range glyphs:(NSGlyph *)glyphs characterIndexes:(unsigned *)charIndexes glyphInscriptions:(NSGlyphInscription *)inscriptions elasticBits:(BOOL *)elasticBits {
+-(NSUInteger)getGlyphsInRange:(NSRange)range glyphs:(NSGlyph *)glyphs characterIndexes:(NSUInteger *)charIndexes glyphInscriptions:(NSGlyphInscription *)inscriptions elasticBits:(BOOL *)elasticBits {
 
 #if DEBUG_LM_LAYOUT
     NSLog(@"getGlyphsInRange: %@ glyphs: p characterIndexes: %p glyphInscriptions: %p elasticBits: %p",
@@ -378,7 +378,7 @@ static inline NSGlyphFragment *fragmentAtGlyphIndex(NSLayoutManager *self,unsign
     return [self getGlyphsInRange:range glyphs:glyphs characterIndexes:charIndexes glyphInscriptions:inscriptions elasticBits:elasticBits bidiLevels:NULL];
 }
 
--(unsigned)getGlyphsInRange:(NSRange)range glyphs:(NSGlyph *)glyphs characterIndexes:(unsigned *)charIndexes glyphInscriptions:(NSGlyphInscription *)inscriptions elasticBits:(BOOL *)elasticBits bidiLevels:(unsigned char *)bidiLevels {
+-(NSUInteger)getGlyphsInRange:(NSRange)range glyphs:(NSGlyph *)glyphs characterIndexes:(NSUInteger *)charIndexes glyphInscriptions:(NSGlyphInscription *)inscriptions elasticBits:(BOOL *)elasticBits bidiLevels:(unsigned char *)bidiLevels {
 
 #if DEBUG_LM_LAYOUT
     NSLog(@"getGlyphsInRange: %@ glyphs: p characterIndexes: %p glyphInscriptions: %p elasticBits: %p bidiLevels: %p",
@@ -390,7 +390,7 @@ static inline NSGlyphFragment *fragmentAtGlyphIndex(NSLayoutManager *self,unsign
           bidiLevels);
 #endif
 
-    unsigned result  = 0;
+    NSUInteger result = 0;
     if (glyphs) {
         result = [self getGlyphs:glyphs range:range];
     }
@@ -1287,7 +1287,7 @@ static EdenTextBlockRectEntry *EdenFindOrCreateTextBlockEntry(NSLayoutManager *s
    glyphRange=[self validateGlyphsAndLayoutForGlyphRange:glyphRange];
   {
    NSRect      result=NSZeroRect;
-   unsigned    i,rectCount=0;
+   NSUInteger  i,rectCount=0;
    NSRect * rects=[self rectArrayForGlyphRange:glyphRange withinSelectedGlyphRange:NSMakeRange(NSNotFound,0)
      inTextContainer:container rectCount:&rectCount];
 
@@ -1313,7 +1313,7 @@ static inline void _appendRectToCache(NSLayoutManager *self,NSRect rect){
    self->_rectCache[self->_rectCacheCount++]=rect;
 }
 
--(NSRect *)rectArrayForGlyphRange:(NSRange)glyphRange withinSelectedGlyphRange:(NSRange)selGlyphRange inTextContainer:(NSTextContainer *)container rectCount:(unsigned *)rectCount {
+-(NSRect *)rectArrayForGlyphRange:(NSRange)glyphRange withinSelectedGlyphRange:(NSRange)selGlyphRange inTextContainer:(NSTextContainer *)container rectCount:(NSUInteger *)rectCount {
 
 #if DEBUG_LM_LAYOUT
     NSLog(@"rectArrayForGlyphRange: %@ withinSelectedGlyphRange: %@ inTextContainer: %@ rectCount: %p",
@@ -1459,7 +1459,7 @@ static inline void _appendRectToCache(NSLayoutManager *self,NSRect rect){
    return glyphRange;
 }
 
--(NSRect *)rectArrayForCharacterRange:(NSRange)characterRange withinSelectedCharacterRange:(NSRange)selectedCharRange inTextContainer:(NSTextContainer *)container rectCount:(unsigned *)rectCount {
+-(NSRect *)rectArrayForCharacterRange:(NSRange)characterRange withinSelectedCharacterRange:(NSRange)selectedCharRange inTextContainer:(NSTextContainer *)container rectCount:(NSUInteger *)rectCount {
 
 #if DEBUG_LM_LAYOUT
     NSLog(@"rectArrayForCharacterRange: %@ withinSelectedCharacterRange: %@ inTextContainer: %@ rectCount: %p",
@@ -1490,10 +1490,10 @@ static inline void _appendRectToCache(NSLayoutManager *self,NSRect rect){
 
 #define DEBUG_LM_DRAWING 0
 
--(void)showPackedGlyphs:(char *)glyphs length:(unsigned)length glyphRange:(NSRange)glyphRange atPoint:(NSPoint)point font:(NSFont *)font color:(NSColor *)color printingAdjustment:(NSSize)printingAdjustment {
+-(void)showPackedGlyphs:(char *)glyphs length:(NSUInteger)length glyphRange:(NSRange)glyphRange atPoint:(NSPoint)point font:(NSFont *)font color:(NSColor *)color printingAdjustment:(NSSize)printingAdjustment {
 
 #if DEBUG_LM_DRAWING
-    NSLog(@"showPackedGlyphs: %p length: %d glyphRange: %@ atPoint: %@ font: %@ color: %@ printingAdjustment: %@", glyphs, length, NSStringFromRange(glyphRange), NSStringFromPoint(point), font, color, NSStringFromSize(printingAdjustment));
+    NSLog(@"showPackedGlyphs: %p length: %lu glyphRange: %@ atPoint: %@ font: %@ color: %@ printingAdjustment: %@", glyphs, (unsigned long)length, NSStringFromRange(glyphRange), NSStringFromPoint(point), font, color, NSStringFromSize(printingAdjustment));
 #define DEBUG_LM_SHOWPACKEDGLYPHS 0
 #endif
 
@@ -1526,7 +1526,7 @@ static inline void _appendRectToCache(NSLayoutManager *self,NSRect rect){
    NSColor    *selectedColor=[[textView selectedTextAttributes] objectForKey:NSBackgroundColorAttributeName];
    NSRange     range;
    NSRect * rectArray;
-   unsigned    i,rectCount=0;
+   NSUInteger  i,rectCount=0;
 
    if(textView==nil)
     return;
@@ -1640,7 +1640,7 @@ static inline void _appendRectToCache(NSLayoutManager *self,NSRect rect){
      effectiveRange=NSIntersectionRange(characterRange,effectiveRange);
 
      if(color!=nil){
-      unsigned         i,rectCount;
+      NSUInteger    i,rectCount;
       NSRect *      rects=[self rectArrayForCharacterRange:effectiveRange withinSelectedCharacterRange:NSMakeRange(NSNotFound,0) inTextContainer:container rectCount:&rectCount];
 
       [color setFill];
@@ -1677,7 +1677,7 @@ static inline void _appendRectToCache(NSLayoutManager *self,NSRect rect){
 #define DEBUG_LM_DRAWUNDERLINEFORGLYPHRANGE 0
 #endif
 
-    unsigned i,rectCount;
+    NSUInteger i,rectCount;
         NSRange characterRange = [self characterRangeForGlyphRange: glyphRange actualGlyphRange:NULL];
     BOOL             isFlipped = [[NSGraphicsContext currentContext] isFlipped];
         NSTextContainer* container = [self textContainerForGlyphAtIndex: glyphRange.location effectiveRange: NULL];
@@ -1758,7 +1758,7 @@ static inline void _appendRectToCache(NSLayoutManager *self,NSRect rect){
 #define DEBUG_LM_DRAWSTRIKETHROUGHFORGLYPHRANGE 0
 #endif
 
-    unsigned i,rectCount;
+    NSUInteger i,rectCount;
         NSRange characterRange = [self characterRangeForGlyphRange: glyphRange actualGlyphRange:NULL];
     BOOL             isFlipped=[[NSGraphicsContext currentContext] isFlipped];
         NSTextContainer* container = [self textContainerForGlyphAtIndex: glyphRange.location effectiveRange: NULL];
@@ -1816,7 +1816,7 @@ static inline void _appendRectToCache(NSLayoutManager *self,NSRect rect){
                 // Don't draw anything if we aren't editing
                 return;
         }
-    unsigned i,rectCount;
+    NSUInteger i,rectCount;
         NSRange characterRange = [self characterRangeForGlyphRange: glyphRange actualGlyphRange:NULL];
     BOOL             isFlipped=[[NSGraphicsContext currentContext] isFlipped];
     float            usedHeight=[self usedRectForTextContainer:container].size.height;

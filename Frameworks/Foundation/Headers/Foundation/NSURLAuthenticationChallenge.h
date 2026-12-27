@@ -15,19 +15,19 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 @interface NSURLAuthenticationChallenge : NSObject {
     NSURLProtectionSpace *_protectionSpace;
     NSURLCredential *_proposedCredential;
-    int _failureCount;
+    NSInteger _failureCount;
     NSURLResponse *_failureResponse;
     NSError *_error;
     id _sender;
 }
 
-- initWithProtectionSpace:(NSURLProtectionSpace *)space proposedCredential:(NSURLCredential *)credential previousFailureCount:(int)failureCount failureResponse:(NSURLResponse *)failureResponse error:(NSError *)error sender:(id<NSURLAuthenticationChallengeSender>)sender;
+- initWithProtectionSpace:(NSURLProtectionSpace *)space proposedCredential:(NSURLCredential *)credential previousFailureCount:(NSInteger)failureCount failureResponse:(NSURLResponse *)failureResponse error:(NSError *)error sender:(id<NSURLAuthenticationChallengeSender>)sender;
 
 - initWithAuthenticationChallenge:(NSURLAuthenticationChallenge *)challenge sender:(id<NSURLAuthenticationChallengeSender>)sender;
 
 - (NSURLProtectionSpace *)protectionSpace;
 - (NSURLCredential *)proposedCredential;
-- (NSUInteger)previousFailureCount;
+- (NSInteger)previousFailureCount;
 - (NSURLResponse *)failureResponse;
 - (NSError *)error;
 - (id<NSURLAuthenticationChallengeSender>)sender;

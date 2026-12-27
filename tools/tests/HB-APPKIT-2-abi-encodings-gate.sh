@@ -17,7 +17,7 @@ set -eu
 gate_init "APPKIT-2-abi-encodings" "$@"
 
 ROOT="$GATE_ROOT"
-BUILD="$GATE_BUILD"
+BUILD="${EDEN_BUILD:-$GATE_BUILD}"
 TC="$GATE_TC"
 OUT_BASE="$GATE_OUT"
 mkdir -p "$OUT_BASE"
@@ -131,6 +131,30 @@ run_host_tests() {
         return 1
     }
 
+    echo "=== [host] macOS SDK ABI parity test (scroll/paragraph/table/print/bitmap) ==="
+    "$_cc" -arch "$_host_arch" -isysroot "$_host_sdk" -mmacosx-version-min=11.0 \
+        -fobjc-arc -Wall -Wextra -Wno-deprecated-declarations \
+        "$ROOT/tools/tests/apitests/appkit/appkit_abi_sdk_parity_test.m" \
+        -framework AppKit -framework Foundation \
+        -o "$OUT_BASE/appkit_abi_sdk_parity_test-host" \
+        > "$OUT_BASE/appkit_abi_sdk_parity_test-build.log" 2>&1 || {
+        cat "$OUT_BASE/appkit_abi_sdk_parity_test-build.log" >&2
+        return 1
+    }
+    "$OUT_BASE/appkit_abi_sdk_parity_test-host" \
+        > "$OUT_BASE/appkit_abi_sdk_parity_test-host.log" 2>&1
+    _parity_rc=$?
+    _parity_checks=$(grep -c "^CHECK " "$OUT_BASE/appkit_abi_sdk_parity_test-host.log" || true)
+    echo "HOST appkit_abi_sdk_parity_test rc=$_parity_rc checks=$_parity_checks"
+    if [ "$_parity_rc" -ne 0 ] || [ "$_parity_checks" -ne 36 ] ||
+        ! grep -q "^SUMMARY appkit_abi_sdk_parity_test fails=0$" \
+            "$OUT_BASE/appkit_abi_sdk_parity_test-host.log"; then
+        cat "$OUT_BASE/appkit_abi_sdk_parity_test-host.log" >&2
+        return 1
+    fi
+    grep "^VAL " "$OUT_BASE/appkit_abi_sdk_parity_test-host.log" > "$OUT_BASE/appkit_abi_sdk_parity_test-host.vals"
+    echo "CHECK host-appkit-abi-sdk-parity: PASS"
+
     echo "=== [host] NSTextAlignment archive and drawing oracles ==="
     _align_fixtures="$OUT_BASE/align-fixtures"
     rm -rf "$_align_fixtures"
@@ -202,7 +226,7 @@ run_host_tests() {
     echo "=== [host] Text block and text table layout and drawing oracles ==="
     for _spec in \
         "appkit_nstextblock_layout_test:42" \
-        "appkit_nstexttable_layout_test:48"; do
+        "appkit_nstexttable_layout_test:56"; do
         _name=${_spec%%:*}
         _want=${_spec##*:}
         if ! "$_cc" -fno-objc-arc -Wall -Wextra -Wno-deprecated-declarations -Wno-nonnull \
@@ -260,6 +284,8 @@ build_arch() {
         _extra_cflags="-march=penryn -mno-sse4.2 -mno-popcnt -mno-avx -mno-avx2 -mno-fma -mno-f16c -mno-avx512f -mno-bmi2 -Wno-incompatible-sysroot"
         _base_sys="$BUILD/sysroot-amd64"
         _base_sdk="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk"
+        [ -d "$_base_sdk" ] || _base_sdk="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-amd64.sdk"
+        [ -d "$_base_sdk" ] || _base_sdk="$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-amd64.sdk"
     fi
     if [ "$_arch" = "arm64" ]; then
         _mka="arm64"
@@ -279,6 +305,19 @@ build_arch() {
     echo "=== [$_arch] Cloning shared sysroot and SDK into private copies ==="
     cp -cR "$_base_sys" "$_sys" 2>/dev/null || cp -R "$_base_sys" "$_sys"
     cp -cR "$_base_sdk" "$_sdk" 2>/dev/null || cp -R "$_base_sdk" "$_sdk"
+    if [ -d "$_sys/usr/lib/swift" ]; then
+        mkdir -p "$_sdk/usr/lib/swift"
+        cp -Rn "$_sys/usr/lib/swift/." "$_sdk/usr/lib/swift/" 2>/dev/null || true
+    fi
+    for _sd in "obj-swift-foundation-$_arch" "obj-swift-overlays-$_arch"; do
+        if [ ! -e "$_work/$_sd" ]; then
+            if [ -d "$BUILD/$_sd" ]; then
+                ln -s "$BUILD/$_sd" "$_work/$_sd"
+            elif [ -d "$ROOT/../../build/$_sd" ]; then
+                ln -s "$ROOT/../../build/$_sd" "$_work/$_sd"
+            fi
+        fi
+    done
 
     _ccache=$(command -v ccache 2>/dev/null || true)
     for _tool in clang clang++; do
@@ -292,7 +331,7 @@ build_arch() {
         chmod +x "$_work/tools/$_tool-$_arch"
     done
 
-    echo "=== [$_arch] Building Frameworks/AppKit from the working tree into private sysroot ==="
+    echo "=== [$_arch] Building Frameworks/Foundation, Frameworks/AppKit, and PrivateFrameworks/UIFoundation into private sysroot ==="
     if ! (
         if [ "$_arch" = "amd64" ] && [ -d "$ROOT/out/amd64-bringup/bin" ]; then
             export PATH="$ROOT/out/amd64-bringup/bin:$PATH"
@@ -313,9 +352,17 @@ build_arch() {
             unset SUBDIR
             set -- "$@" TARGET_ARCH=arm64 SYSROOT_DIR="$_sys" EDEN_SDKROOT="$_sdk" RAVYN_SDKROOT="$_sdk" \
                 MAKEOBJDIRPREFIX="$_obj" HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++
+            bmake -C "$ROOT/Frameworks/Foundation" "$@" -j4 all &&
+            bmake -C "$ROOT/Frameworks/SkyLight" "$@" -j4 all &&
             bmake -C "$ROOT/Frameworks/AppKit" "$@" -j4 all &&
             bmake -C "$ROOT/PrivateFrameworks/UIFoundation" "$@" -j4 all
         else
+            bmake -C "$ROOT" TARGET_ARCH=x86_64 EDEN_SDKROOT="$_sdk" RAVYN_SDKROOT="$_sdk" SYSROOT_DIR="$_sys" \
+                MAKEOBJDIRPREFIX="$_obj" SKIP_STAGE_DEPS=1 CC="$_work/tools/clang-$_arch" \
+                CXX="$_work/tools/clang++-$_arch" -j4 TOP_SUBDIR="Frameworks/Foundation" all &&
+            bmake -C "$ROOT" TARGET_ARCH=x86_64 EDEN_SDKROOT="$_sdk" RAVYN_SDKROOT="$_sdk" SYSROOT_DIR="$_sys" \
+                MAKEOBJDIRPREFIX="$_obj" SKIP_STAGE_DEPS=1 CC="$_work/tools/clang-$_arch" \
+                CXX="$_work/tools/clang++-$_arch" -j4 TOP_SUBDIR="Frameworks/SkyLight" all &&
             bmake -C "$ROOT" TARGET_ARCH=x86_64 EDEN_SDKROOT="$_sdk" RAVYN_SDKROOT="$_sdk" SYSROOT_DIR="$_sys" \
                 MAKEOBJDIRPREFIX="$_obj" SKIP_STAGE_DEPS=1 CC="$_work/tools/clang-$_arch" \
                 CXX="$_work/tools/clang++-$_arch" -j4 TOP_SUBDIR="Frameworks/AppKit" all &&
@@ -326,7 +373,7 @@ build_arch() {
     ) > "$_out/build-$_arch.log" 2>&1; then
         tail -n 60 "$_out/build-$_arch.log" >&2
         rm -rf "$_work"
-        gate_die "[$_arch] AppKit/UIFoundation build failed"
+        gate_die "[$_arch] Foundation/AppKit/UIFoundation build failed"
     fi
 
     _ak="$_sys/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit"
@@ -348,6 +395,27 @@ build_arch() {
     printf '%s\n' "$_built_sha" > "$_out/expected-appkit.sha"
     echo "APPKIT-2-ABI-ENCODINGS-BUILD [$_arch] appkit_sha=$_built_sha"
     gate_verify_bin "$_arch" "$_ak"
+    _fd="$_sys/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation"
+    [ -f "$_fd" ] && gate_verify_bin "$_arch" "$_fd"
+
+    if [ "$_arch" = "arm64" ]; then
+        echo "=== [arm64] Running full ABI parity audit (methods + exported constants) ==="
+        if ! python3 "$ROOT/tools/tests/abi_parity_audit.py" \
+            --sysroot "$_sys" --mode all \
+            --method-allowlist "$ROOT/tools/tests/abi-encoding.allowlist" \
+            --const-allowlist "$ROOT/tools/tests/abi-constants.allowlist" \
+            --save-methods "$_out/abi-methods-mismatches.tsv" \
+            --save-constants "$_out/abi-constants-mismatches.tsv" \
+            > "$_out/abi-parity-audit.log" 2>&1; then
+            cat "$_out/abi-parity-audit.log" >&2
+            [ -s "$_out/abi-methods-mismatches.tsv" ] && head -n 40 "$_out/abi-methods-mismatches.tsv" >&2
+            [ -s "$_out/abi-constants-mismatches.tsv" ] && head -n 40 "$_out/abi-constants-mismatches.tsv" >&2
+            rm -rf "$_work"
+            gate_die "[arm64] ABI parity audit failed (method or constant mismatches found)"
+        fi
+        cat "$_out/abi-parity-audit.log"
+        echo "CHECK arm64-abi-parity-audit: PASS"
+    fi
 
     echo "=== [$_arch] Cross-compiling EdenOS text-block/text-table/help-manager/toolbar-item probes ==="
     mkdir -p "$_sys/usr/local/bin" "$_sys/usr/local/share"
@@ -446,6 +514,24 @@ build_arch() {
     fi
     chmod 755 "$_sys/usr/local/bin/$_sdk_probe"
     _probes="$_probes $_sys/usr/local/bin/$_sdk_probe"
+
+    echo "=== [$_arch] Compiling macOS SDK ABI parity probe (scroll/paragraph/table/print/bitmap) ==="
+    _parity_probe="HB-APPKIT-2-abi-encodings-abi-sdk-parity-probe"
+    if ! xcrun --sdk macosx clang -arch "$_sdk_arch" -isysroot "$_host_sdk" \
+        -mmacosx-version-min=11.0 -fobjc-arc -Wall -Wextra -Wno-deprecated-declarations \
+        "$ROOT/tools/tests/apitests/appkit/appkit_abi_sdk_parity_test.m" \
+        -framework AppKit -framework Foundation \
+        -o "$_sys/usr/local/bin/$_parity_probe" >> "$_out/build-sdk-probe-$_arch.log" 2>&1; then
+        tail -n 60 "$_out/build-sdk-probe-$_arch.log" >&2
+        rm -rf "$_work"
+        gate_die "[$_arch] macOS SDK ABI parity probe build failed"
+    fi
+    chmod 755 "$_sys/usr/local/bin/$_parity_probe"
+    _probes="$_probes $_sys/usr/local/bin/$_parity_probe"
+    if [ -f "$OUT_BASE/appkit_abi_sdk_parity_test-host.vals" ]; then
+        cp "$OUT_BASE/appkit_abi_sdk_parity_test-host.vals" \
+            "$_sys/usr/local/share/appkit_abi_sdk_parity_test-host.vals"
+    fi
     # shellcheck disable=SC2086
     gate_verify_bin "$_arch" $_probes
     echo "CHECK $_arch-build-verify: PASS"
@@ -565,6 +651,29 @@ if [ "$SDK_CHECKS" -ne 20 ]; then
 fi
 grep -q "^SUMMARY appkit_nsshadow_nstexttab_sdk_test fails=0$" /tmp/appkit_nsshadow_nstexttab_sdk_test.out || FAILS=$((FAILS + 1))
 
+/usr/local/bin/HB-APPKIT-2-abi-encodings-abi-sdk-parity-probe > /tmp/appkit_abi_sdk_parity_test.out 2>/tmp/appkit_abi_sdk_parity_test.err
+PARITY_RC=$?
+PARITY_CHECKS=$(grep -c "^CHECK " /tmp/appkit_abi_sdk_parity_test.out 2>/dev/null || true)
+echo "APPKIT-2-ABI-ENCODINGS-GUEST appkit_abi_sdk_parity_test rc=$PARITY_RC checks=$PARITY_CHECKS"
+if [ "$PARITY_RC" -ne 0 ] || [ "$PARITY_CHECKS" -ne 36 ] ||
+    ! grep -q "^SUMMARY appkit_abi_sdk_parity_test fails=0$" /tmp/appkit_abi_sdk_parity_test.out; then
+    cat /tmp/appkit_abi_sdk_parity_test.out /tmp/appkit_abi_sdk_parity_test.err 2>/dev/null || true
+    FAILS=$((FAILS + 1))
+fi
+grep "^VAL " /tmp/appkit_abi_sdk_parity_test.out > /tmp/appkit_abi_sdk_parity_test-guest.vals 2>/dev/null || true
+if [ -f /usr/local/share/appkit_abi_sdk_parity_test-host.vals ]; then
+    if diff -u /usr/local/share/appkit_abi_sdk_parity_test-host.vals /tmp/appkit_abi_sdk_parity_test-guest.vals > /tmp/appkit_abi_sdk_parity_test.diff 2>&1; then
+        echo "CHECK guest-abi-sdk-parity-matches-macos: PASS"
+    else
+        echo "CHECK guest-abi-sdk-parity-matches-macos: FAIL"
+        cat /tmp/appkit_abi_sdk_parity_test.diff 2>/dev/null || true
+        FAILS=$((FAILS + 1))
+    fi
+else
+    echo "CHECK guest-abi-sdk-parity-matches-macos: FAIL (missing host vals)"
+    FAILS=$((FAILS + 1))
+fi
+
 /usr/local/bin/HB-APPKIT-2-abi-encodings-appkit_nstextalignment_archive_test-probe /usr/local/share/align-fixtures > /tmp/appkit_nstextalignment_archive_test.out 2>/tmp/appkit_nstextalignment_archive_test.err
 ALIGN_ARCHIVE_RC=$?
 ALIGN_ARCHIVE_CHECKS=$(grep -c "^CHECK " /tmp/appkit_nstextalignment_archive_test.out 2>/dev/null || true)
@@ -614,7 +723,7 @@ grep -q "^SUMMARY appkit_scoreboard_missing_methods_test fails=0$" /tmp/appkit_s
 
 for _spec in \
         "appkit_nstextblock_layout_test:42" \
-        "appkit_nstexttable_layout_test:48"; do
+        "appkit_nstexttable_layout_test:56"; do
     _name=${_spec%%:*}
     _want=${_spec##*:}
     /usr/local/bin/HB-APPKIT-2-abi-encodings-$_name-probe > /tmp/$_name.out 2>/tmp/$_name.err

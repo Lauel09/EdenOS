@@ -19,7 +19,7 @@ enum {
     NSChangeBackgroundCellMask = 0x08,
 };
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSButtonType) {
     NSMomentaryLightButton = 0,
     NSPushOnPushOffButton = 1,
     NSToggleButton = 2,
@@ -31,9 +31,9 @@ typedef enum {
     // deprecated values
     NSMomentaryPushButton = 0,
     NSMomentaryLight = 7
-} NSButtonType;
+};
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSBezelStyle) {
     NSRoundedBezelStyle = 1,
     NSRegularSquareBezelStyle = 2,
     NSThickSquareBezelStyle = 3,
@@ -49,15 +49,15 @@ typedef enum {
     NSRecessedBezelStyle = 13,
     NSRoundedDisclosureBezelStyle = 14,
     NSInlineBezelStyle = 15,
-} NSBezelStyle;
+};
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSGradientType) {
     NSGradientNone = 0,
     NSGradientConcaveWeak = 1,
     NSGradientConcaveStrong = 2,
     NSGradientConvexWeak = 3,
     NSGradientConvexStrong = 4,
-} NSGradientType;
+};
 
 @interface NSButtonCell : NSActionCell {
     NSImage *_normalImage;
@@ -70,7 +70,7 @@ typedef enum {
     BOOL _isTransparent;
     BOOL _imageDimsWhenDisabled;
     NSString *_keyEquivalent;
-    unsigned _keyEquivalentModifierMask;
+    NSUInteger _keyEquivalentModifierMask;
     BOOL _showsBorderOnlyWhileMouseInside;
     NSSound *_sound;
     NSGradientType _gradientType;
@@ -88,10 +88,10 @@ typedef enum {
 - (NSImage *)alternateImage;
 - (NSAttributedString *)attributedTitle;
 - (NSAttributedString *)attributedAlternateTitle;
-- (int)highlightsBy;
-- (int)showsStateBy;
+- (NSUInteger)highlightsBy;
+- (NSUInteger)showsStateBy;
 - (BOOL)imageDimsWhenDisabled;
-- (unsigned)keyEquivalentModifierMask;
+- (NSUInteger)keyEquivalentModifierMask;
 - (NSBezelStyle)bezelStyle;
 - (BOOL)showsBorderOnlyWhileMouseInside;
 - (NSSound *)sound;
@@ -110,10 +110,10 @@ typedef enum {
 - (void)setAlternateImage:(NSImage *)image;
 - (void)setAttributedTitle:(NSAttributedString *)title;
 - (void)setAttributedAlternateTitle:(NSAttributedString *)title;
-- (void)setHighlightsBy:(int)type;
-- (void)setShowsStateBy:(int)type;
+- (void)setHighlightsBy:(NSUInteger)type;
+- (void)setShowsStateBy:(NSUInteger)type;
 - (void)setImageDimsWhenDisabled:(BOOL)flag;
-- (void)setKeyEquivalentModifierMask:(unsigned)mask;
+- (void)setKeyEquivalentModifierMask:(NSUInteger)mask;
 - (void)setBezelStyle:(NSBezelStyle)bezelStyle;
 - (void)setButtonType:(NSButtonType)buttonType;
 - (void)setShowsBorderOnlyWhileMouseInside:(BOOL)show;

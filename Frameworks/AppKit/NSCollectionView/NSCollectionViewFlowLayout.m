@@ -9,8 +9,8 @@
 #import <AppKit/NSCollectionView.h>
 #import <math.h>
 
-NSCollectionViewSupplementaryElementKind const NSCollectionElementKindSectionHeader = @"NSCollectionElementKindSectionHeader";
-NSCollectionViewSupplementaryElementKind const NSCollectionElementKindSectionFooter = @"NSCollectionElementKindSectionFooter";
+NSCollectionViewSupplementaryElementKind const NSCollectionElementKindSectionHeader = @"UICollectionElementKindSectionHeader";
+NSCollectionViewSupplementaryElementKind const NSCollectionElementKindSectionFooter = @"UICollectionElementKindSectionFooter";
 
 @implementation NSCollectionViewFlowLayout
 

@@ -73,10 +73,10 @@ NSString *const NSAppearanceNameAqua = @"NSAppearanceNameAqua";
 NSString *const NSAppearanceNameDarkAqua = @"NSAppearanceNameDarkAqua";
 NSString *const NSAppearanceNameVibrantDark = @"NSAppearanceNameVibrantDark";
 NSString *const NSAppearanceNameVibrantLight = @"NSAppearanceNameVibrantLight";
-NSString *const NSAppearanceNameAccessibilityHighContrastAqua = @"NSAppearanceNameAccessibilityHighContrastAqua";
-NSString *const NSAppearanceNameAccessibilityHighContrastDarkAqua = @"NSAppearanceNameAccessibilityHighContrastDarkAqua";
-NSString *const NSAppearanceNameAccessibilityHighContrastVibrantLight = @"NSAppearanceNameAccessibilityHighContrastVibrantLight";
-NSString *const NSAppearanceNameAccessibilityHighContrastVibrantDark = @"NSAppearanceNameAccessibilityHighContrastVibrantDark";
+NSString *const NSAppearanceNameAccessibilityHighContrastAqua = @"NSAppearanceNameAccessibilityAqua";
+NSString *const NSAppearanceNameAccessibilityHighContrastDarkAqua = @"NSAppearanceNameAccessibilityDarkAqua";
+NSString *const NSAppearanceNameAccessibilityHighContrastVibrantLight = @"NSAppearanceNameAccessibilityVibrantLight";
+NSString *const NSAppearanceNameAccessibilityHighContrastVibrantDark = @"NSAppearanceNameAccessibilityVibrantDark";
 
 typedef struct _EdenAppearanceTLS {
     NSAppearance *explicitAppearance;
@@ -3702,7 +3702,7 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
    [[NSApp windows] makeObjectsPerformSelector:@selector(displayIfNeeded)];
 }
 
--(NSEvent *)nextEventMatchingMask:(unsigned int)mask untilDate:(NSDate *)untilDate inMode:(NSString *)mode dequeue:(BOOL)dequeue {
+-(NSEvent *)nextEventMatchingMask:(NSUInteger)mask untilDate:(NSDate *)untilDate inMode:(NSString *)mode dequeue:(BOOL)dequeue {
    NSEvent *nextEvent=nil;
    BOOL wasRunning=_isRunning;
 
@@ -3772,7 +3772,7 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
    return [result autorelease];
 }
 
--(void)discardEventsMatchingMask:(unsigned)mask beforeEvent:(NSEvent *)event {
+-(void)discardEventsMatchingMask:(NSUInteger)mask beforeEvent:(NSEvent *)event {
    [_display discardEventsMatchingMask:mask beforeEvent:event];
 }
 
@@ -3986,11 +3986,12 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
    }
    [window makeKeyAndOrderFront:self];
 
-   return session;
+   return (NSModalSession)session;
 }
 
--(int)runModalSession:(NSModalSession)session {
-    while([session stopCode]==NSRunContinuesResponse) {
+-(NSInteger)runModalSession:(NSModalSession)session {
+    NSModalSessionX *modalSession = (NSModalSessionX *)session;
+    while([modalSession stopCode]==NSRunContinuesResponse) {
         NSAutoreleasePool *pool=[NSAutoreleasePool new];
         /* A past untilDate makes nextEventMatchingMask: return nil at once, and the
          * caller's runMode: then sleeps with no HID input source registered, so the
@@ -4007,7 +4008,7 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
         NSWindow          *window=[event window];
 
         // in theory this could get weird, but all we want is the ESC-cancel keybinding, afaik NSApp doesn't respond to any other doCommandBySelectors...
-        if([event type]==NSKeyDown && window == [session modalWindow]) {
+        if([event type]==NSKeyDown && window == [modalSession modalWindow]) {
             if([window performKeyEquivalent:event]) {
                 [pool release];
                 continue;
@@ -4015,23 +4016,23 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
             [self interpretKeyEvents:[NSArray arrayWithObject:event]];
         }
 
-        if(window==[session modalWindow] || [window worksWhenModal])
+        if(window==[modalSession modalWindow] || [window worksWhenModal])
             [self sendEvent:event];
         else if([event type]==NSLeftMouseDown)
-            [[session modalWindow] makeKeyAndOrderFront:self];
+            [[modalSession modalWindow] makeKeyAndOrderFront:self];
         else {
             // We need to preserve some events which are not processed in the modal loop and requeue them.
             // The particular case we need to handle is mouse down. run modal. then actually receive the mouse up when the modal is done.
             // So we know this works in Cocoa, save the mouse up here.
             // We don't want to save mouse moved or such.
             // There is kind of adhoc, probably a better way to do it, find out which combinations should work (e.g. mouse enter, do we get mouse exit?)
-            if([[session unprocessedEvents] count]==0){
+            if([[modalSession unprocessedEvents] count]==0){
 
                 switch([event type]){
 
                     case NSLeftMouseUp:
                     case NSRightMouseUp:
-                        [session addUnprocessedEvent: event];
+                        [modalSession addUnprocessedEvent: event];
                         break;
 
                     default:
@@ -4044,21 +4045,22 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
     }
 
 
-    return [session stopCode];
+    return [modalSession stopCode];
 }
 
 -(void)endModalSession:(NSModalSession)session {
-    if(session!=[_modalStack lastObject])
-        [NSException raise:NSInvalidArgumentException format:@"-[%@ %s] modal session %@ is not the current one %@",[self class],sel_getName(_cmd),session,[_modalStack lastObject]];
+    NSModalSessionX *modalSession = (NSModalSessionX *)session;
+    if(modalSession!=[_modalStack lastObject])
+        [NSException raise:NSInvalidArgumentException format:@"-[%@ %s] modal session %@ is not the current one %@",[self class],sel_getName(_cmd),modalSession,[_modalStack lastObject]];
 
-    for(NSEvent *requeue in [session unprocessedEvents]){
+    for(NSEvent *requeue in [modalSession unprocessedEvents]){
         [self postEvent:requeue atStart:YES];
     }
 
     [_modalStack removeLastObject];
 }
 
--(void)stopModalWithCode:(int)code {
+-(void)stopModalWithCode:(NSInteger)code {
     // This should silently ignore any attempt to end a session when there is none.
    [[_modalStack lastObject] stopModalWithCode:code];
    [self _wakeUp];
@@ -4068,7 +4070,7 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
    NSWindow *window=[values objectForKey:@"NSWindow"];
 
    NSModalSession session=[self beginModalSessionForWindow:window];
-   int result;
+   NSInteger result;
 
    while((result=[NSApp runModalSession:session])==NSRunContinuesResponse){
     //NSDate *date = [NSDate dateWithTimeIntervalSinceNow:0.1];
@@ -4083,7 +4085,7 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
    [values setObject:[NSNumber numberWithInteger:result] forKey:@"result"];
 }
 
--(int)runModalForWindow:(NSWindow *)window {
+-(NSInteger)runModalForWindow:(NSWindow *)window {
    NSMutableDictionary *values=[NSMutableDictionary dictionary];
 
    [values setObject:window forKey:@"NSWindow"];
@@ -4153,7 +4155,7 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
     }];
 }
 
--(void)endSheet:(NSWindow *)sheet returnCode:(int)returnCode {
+-(void)endSheet:(NSWindow *)sheet returnCode:(NSInteger)returnCode {
     NSWindow *parent = [sheet sheetParent];
     if (parent != nil) {
         [parent endSheet:sheet returnCode:returnCode];
@@ -4161,7 +4163,7 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
     }
     if ([[NSUserDefaults standardUserDefaults] boolForKey:@"NSRunAllSheetsAsModalPanel"]) {
         NSSheetContext *context = [sheet _sheetContext];
-        NSModalSession session = [context modalSession];
+        NSModalSessionX *session = (NSModalSessionX *)[context modalSession];
         [session stopModalWithCode:NSRunStoppedResponse];
         typedef void (*endfunction_t)(id, SEL, id, NSInteger, void *);
         IMP function = [[context modalDelegate] methodForSelector:[context didEndSelector]];
@@ -4193,14 +4195,14 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
    [_windows makeObjectsPerformSelector:@selector(_flashWindow)];
 }
 
--(int)requestUserAttention:(NSRequestUserAttentionType)attentionType {
+-(NSInteger)requestUserAttention:(NSRequestUserAttentionType)attentionType {
    [_attentionTimer invalidate];
    _attentionTimer=[NSTimer scheduledTimerWithTimeInterval:3 target:self selector:@selector(_attentionTimer:) userInfo:nil repeats:YES];
 
    return 0;
 }
 
--(void)cancelUserAttentionRequest:(int)requestNumber {
+-(void)cancelUserAttentionRequest:(NSInteger)requestNumber {
    NSUnimplementedMethod();
 }
 

@@ -381,7 +381,7 @@ static const char kEdenCellUsesSingleLineModeKey = 0;
    [super editWithFrame:frame inView:view editor:editor delegate:delegate event:event];
 }
 
--(void)selectWithFrame:(NSRect)frame inView:(NSView *)view editor:(NSText *)editor delegate:(id)delegate start:(int)location length:(int)length {
+-(void)selectWithFrame:(NSRect)frame inView:(NSView *)view editor:(NSText *)editor delegate:(id)delegate start:(NSInteger)location length:(NSInteger)length {
    frame=[self _editorRectForBounds:frame];
    [super selectWithFrame:frame inView:view editor:editor delegate:delegate start:location length:length];
 }

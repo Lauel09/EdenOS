@@ -86,7 +86,7 @@ FOUNDATION_EXPORT NSString *const NSNetServicesErrorDomain;
 - (NSString *)hostName;
 - (NSString *)name;
 - (NSString *)type;
-- (int)port;
+- (NSInteger)port;
 
 - (NSString *)protocolSpecificInformation;
 - (void)setProtocolSpecificInformation:(NSString *)specificInformation;

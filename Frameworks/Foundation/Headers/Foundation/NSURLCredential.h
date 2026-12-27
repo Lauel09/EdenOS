@@ -8,7 +8,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSObject.h>
 #import <Security/Security.h>
 
-typedef int NSURLCredentialPersistence;
+typedef NS_ENUM(NSUInteger, NSURLCredentialPersistence) {
+    NSURLCredentialPersistenceNone = 0,
+    NSURLCredentialPersistenceForSession = 1,
+    NSURLCredentialPersistencePermanent = 2,
+    NSURLCredentialPersistenceSynchronizable = 3,
+};
 
 @interface NSURLCredential : NSObject <NSCopying> {
     NSString *_user;

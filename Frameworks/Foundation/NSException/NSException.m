@@ -28,7 +28,7 @@ NSString * const NSRangeException=@"NSRangeException";
 NSString * const NSMallocException=@"NSMallocException";
 
 NSString * const NSParseErrorException=@"NSParseErrorException";
-NSString * const NSInconsistentArchiveException=@"NSInconsistentArchiveException";
+NSString * const NSInconsistentArchiveException=@"NSArchiverArchiveInconsistency";
 
 
 static NSUncaughtExceptionHandler *uncaughtExceptionHandler = NULL;
