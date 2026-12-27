@@ -45,13 +45,13 @@ Canonical rules for all EdenOS contributors and AI agents. Subdirectory `AGENTS.
 
 ## App Compatibility Loop
 One app, one milestone, one worktree from the newest `origin/main` (`sh tools/fleet/track.sh new <app>-<milestone>`).
-1. **Look first:** `/usr/bin/python3 tools/tests/desktop-e2e/audit_real_apps.py --objc-only` lists missing classes and methods in about a minute (`[possible]` entries are guesses). Run `claims.py search <method>`; if another branch already has the fix, bring that commit over.
-2. **Run ahead with temporary stubs:** when the app stops on something missing, add a stub that logs its name and returns nil or zero, then run again. Stop at 15-20 stubs, or sooner if the app no longer gets further. Failures after a stub may only be side effects of it.
-3. **Write them all in one go:** replace every stub with real behavior, grouped by class, with one macOS comparison test per class. Drop any stub the app turns out not to need.
-4. **Run and debug** until the app gets past them, commit, then repeat from step 2 until the milestone works.
-5. **Finish:** run the batch checks once, open one PR, stop. Commit locally as often as useful; push only for the PR. **No temporary stub may remain in the PR:** list anything unfinished under Known gaps.
+1. **Look first:** scan with `/usr/bin/python3 tools/tests/desktop-e2e/audit_real_apps.py --objc-only`, and run `claims.py search <method>`. Bring over finished fixes from other branches.
+2. **Stub ahead:** add temporary stubs that log their name and return nil or zero, until 15-20 are missing or the app gets no further.
+3. **Write them all in one go:** real behavior, with one macOS comparison test per class.
+4. **Run, debug, commit.** Repeat from step 2 until the milestone works.
+5. **Finish:** run the batch checks once, open one PR, stop. No temporary stub stays in the PR.
 
-A fault shared by several apps (a class implemented in two frameworks, layers not updating) comes before single methods. `apptrace-run.sh` refuses frameworks older than their source: rebuild them, and never use an `--allow-outdated` run as evidence. The tracer's last screenshot is taken after the app is closed, so judge windows from one taken while it runs.
+Rebuild outdated frameworks; `--allow-outdated` runs are not evidence. Judge windows from a screenshot taken while the app runs.
 
 ## Build, Verification & Fast Commands
 - **Always use `ccache`** (`../build/ccache`). Use `tools/build/eden-toolchain.mk` or CMake+Ninja (`cmake --build --preset <arm64|x86_64> --target <T>`), stamp via `tools/build/gen-buildstamp.sh`, and run AppKit builds under `lockf -k ../build/appkit-build.lock`. Never leave build products in source trees.
@@ -62,7 +62,7 @@ A fault shared by several apps (a class implemented in two frameworks, layers no
 - **Live debugging & GUI (`earzu-qemu-mcp`):** Inspect crashes/panics via `sh tools/qemu/eden-debug.sh` (LLDB/JSON `.ips`). For GUI verification, stage via `sh tools/qemu/eden-desktop.sh --arch <arm64|amd64> --autologin --reuse-img --prepare-img --print-mcp-args`, drive with `qemu_boot` (`auto_tablet: false`, `max_runtime_s: 300`) → `qemu_wait_serial` → `qemu_screenshot(wait_stable: true)` (2x Light/Dark + multi-res) → real input → `qemu_serial` (`0` panics/`SIGSEGV`) → `qemu_stop(force: true)`. Wrap boots in `timeout` and poll for terminal markers instead of blind `sleep`.
 
 ## Pull Requests, Tracks & Claims
-- **File claims:** Claim your ticket and files before editing via `python3 ../fleet/claims.py take --owner <name> --track <track> --ticket <id> <paths...>` (in `../fleet/gemini-desk/claims.json`; check `claims.py list`). Never modify files claimed by another active session or take a ticket owned by another track; commit by exact path. Release your claims when you finish. A claim also ends when its work is combined into `track/app-compat` or `main`, or after 2 hours without activity; claims with uncommitted changes stay. Do not write a workaround because a file is claimed: check `claims.py list` again, then report the blocker.
+- **File claims:** Claim your ticket and files before editing via `python3 ../fleet/claims.py take --owner <name> --track <track> --ticket <id> <paths...>` (in `../fleet/gemini-desk/claims.json`; check `claims.py list`). Never modify files claimed by another active session or take a ticket owned by another track; commit by exact path. Release claims when you finish; they also end once combined, or after 2 idle hours with nothing uncommitted. If a file is claimed, report it; do not work around it.
 - **One ticket at a time:** Work one ticket at a time; a failed review is fixed first.
 - **Batches:** 3-5 finished fixes are combined and checked together.
   - **Each fix:** `arm64` build, one test that fails before and passes after, comparison with macOS, and one affected app if an app needed it. A screenshot only if something looks different.
@@ -70,8 +70,7 @@ A fault shared by several apps (a class implemented in two frameworks, layers no
   - **Exception:** kernel, loginwindow, SkyLightServer, and disk-writing changes keep the full checks on every fix.
 - **PR size (mixed):**
   - **Large, long-lived track PRs** (`track/<name>` in `../tracks/<name>/EdenOS` via `sh tools/fleet/track.sh new <name>`): Intel drivers (GPU, Wi-Fi), Harmony Shell, Bluetooth, Audio, Kernel improvements, Vulkan, and work of that size.
-  - **App work: one PR per app at a time, for one milestone.** A milestone is something a user can see, for example "the window opens and shows text" or "a video plays". It should take hours, not days, and be good enough for others to build on. Start from the newest `origin/main`, merge when the milestone works, and open the next PR for the next milestone.
-  - **No PR per method or class.** A fix that an app needs goes into that app's PR. A shared fix that several apps need goes first, in the PR of the app that is closest to its milestone.
+  - **App work:** one PR per app at a time, for one milestone a user can see ("the window opens and shows text", "a video plays"). Hours, not days. No PR per method or class; shared fixes go in the PR of the app that needs them first.
   - **Everything else:** one PR per batch, with a test and parity table for each fix. A single urgent fix may have its own small PR from a fresh branch off `origin/main`.
   - **Inside a large PR:** one ticket per commit series, each reviewed separately. Merge `origin/main` into it daily; never rebase or force-push.
   - **Side fixes:** a small fix found while working on a large track goes into the next batch, unless it only matters to that track.
