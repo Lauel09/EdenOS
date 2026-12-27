@@ -231,6 +231,7 @@ class Desktop(Probes):
         x, y = self.org[0] + self.width / 2, self.org[1]
         self.title_box = (x - 80, y + 4, x + 80, y + self.m["TITLEBAR_HEIGHT"] - 4)
         self.title_ref = self.title_ink()
+        self.body_ref = self.grid_crop()
 
     def title_shown(self):
         now = self.title_ink()
@@ -243,9 +244,22 @@ class Desktop(Probes):
         return bytes(paper - v > 60 for v in px)
 
     def covers_edge(self):
-        """True if a plain window surface, not the wallpaper, is beside the normal window."""
+        """True if the right edge is covered by a plain window surface, not the wallpaper.
+        The grid paints neutral alternating band tints across the full zoomed width."""
         px = self.crop(self.frame(), (W - 18, 300, W - 6, 640))
-        return all(max(px[i::3]) - min(px[i::3]) < 6 for i in range(3))
+        if any(max(px[i::3]) - min(px[i::3]) >= 48 for i in range(3)):
+            return False
+        return all(max(px[i:i + 3]) - min(px[i:i + 3]) < 48
+                   for i in range(0, len(px), 3))
+
+    def window_chrome_boxes(self):
+        """Three plain titlebar patches inside the 640pt grid window, clear of title/buttons."""
+        ox, oy = self.org
+        return (
+            (ox + 100, oy + 6, ox + 170, oy + 24),
+            (ox + 180, oy + 6, ox + 250, oy + 24),
+            (ox + 410, oy + 6, ox + 480, oy + 24),
+        )
 
     def settle(self, quiet=0.9, timeout=5):
         """Waits until the screen stops changing."""
@@ -320,8 +334,47 @@ class Desktop(Probes):
         self.locate()
         print(f"  Settings wid={self.wid} origin={self.org}", flush=True)
 
+    def wait_alacritty_window(self):
+        """Waits for Alacritty's own 800x628 window to be created and shown (at 2x it can
+        appear after Settings)."""
+        s = self.scale
+        m = self.wait_log(
+            rf"W6SKY \d+ create wid=(\d+) bounds=0,{172 * s},{800 * s},{628 * s}\b", 0, 20)
+        if not m:
+            raise RuntimeError("Alacritty window did not appear")
+        if not self.wait_log(rf"W7SKY wm show wid={m.group(1)}\b", 0, 20):
+            raise RuntimeError("Alacritty window did not appear")
+
+    def raise_settings(self):
+        """Clicks Settings in the Dock to bring its window back in front of Alacritty."""
+        sx, sy = dock_tile_pos(self.dock_layout(), "System Settings")
+        self.glide(*PARK)
+        time.sleep(0.2)
+        self.press(sx, sy)
+        self.glide(*PARK)
+
+    def grid_box(self):
+        ox, oy = self.org
+        m = self.m
+        grid_h = (m["GRID_BANDS_N"] * m["GRID_BAND_H"] +
+                  (m["GRID_BANDS_N"] - 1) * m["GRID_HAIRLINE"])
+        top = oy + m["TITLEBAR_HEIGHT"] + m["TOOLBAR_H"]
+        return ox + 4, top + 4, ox + self.width - 4, top + grid_h - 4
+
+    def grid_crop(self):
+        return self.crop(self.frame(), self.grid_box(), 4)
+
+    def settings_front(self):
+        """True when the Settings grid matches the pixels captured when it was opened."""
+        return not crop_differs(self.grid_crop(), self.body_ref, 4)
+
     # --- speed ---------------------------------------------------------------
     def speed(self):
+        self.wait_alacritty_window()
+        self.settle(quiet=0.5, timeout=5)
+        self.raise_settings()
+        if not self.until(lambda: self.settings_front() and self.title_shown(), 2.0):
+            raise RuntimeError("Settings is covered")
         ox, oy = self.org
         m = self.m
         # Settings opens as a fixed spatial grid (P8-DIFF-3): tiles live at
@@ -537,12 +590,7 @@ class Desktop(Probes):
         )
 
         # 4. Window drag chrome steadiness (horizontal drag dx in [0, 30], dy = 0)
-        ox, oy = self.org
-        win_boxes = (
-            (ox + 115, oy + 6, ox + 185, oy + 24),
-            (ox + 560, oy + 6, ox + 640, oy + 24),
-            (ox + 680, oy + 6, ox + 750, oy + 24),
-        )
+        win_boxes = self.window_chrome_boxes()
 
         def win_crops():
             frame = self.frame()
@@ -576,11 +624,7 @@ class Desktop(Probes):
 
         # Steadiness during live horizontal drag
         ox, oy = self.org
-        win_boxes = (
-            (ox + 115, oy + 6, ox + 185, oy + 24),
-            (ox + 560, oy + 6, ox + 640, oy + 24),
-            (ox + 680, oy + 6, ox + 750, oy + 24),
-        )
+        win_boxes = self.window_chrome_boxes()
         drag_x, drag_y = ox + self.width / 2, oy + 14
         self.glide(drag_x, drag_y)
         self.q.button("left", True)
