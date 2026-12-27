@@ -19,13 +19,18 @@ else ifneq ($(filter $(ARCH),amd64 x86_64),)
   OBJ_ARCH := amd64
   TARGET_TRIPLE := x86_64-apple-darwin19
   ARCH_FLAGS := -arch x86_64 -march=penryn -mno-avx -mno-avx2 -mno-fma
-  ifneq ($(wildcard $(ROOT_DIR)/out/amd64-sdk/usr/lib/libSystem.B.dylib),)
-    SDKROOT ?= $(ROOT_DIR)/out/amd64-sdk
-  else
-    SDKROOT ?= $(BUILD_ROOT)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk
-  endif
+  SDKROOT ?= $(if $(EDEN_SDKROOT),$(EDEN_SDKROOT),$(BUILD_ROOT)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk)
 else
   $(error Unsupported ARCH=$(ARCH); use arm64, amd64, or x86_64)
+endif
+
+ifneq ($(filter $(ARCH),amd64 x86_64),)
+ifeq ($(strip $(SDKROOT)),)
+$(error speexdsp: amd64 SDK missing (refusing to fall back to arm64))
+endif
+ifeq ($(wildcard $(SDKROOT)/usr/include),)
+$(error speexdsp: amd64 SDK missing or empty at '$(SDKROOT)' (refusing to fall back to arm64))
+endif
 endif
 
 SYSROOT_DIR ?= $(BUILD_ROOT)/sysroot-$(OBJ_ARCH)
@@ -85,16 +90,18 @@ install: all
 	cp -f $(OBJ_DIR)/$(LIBNAME) $(SYSROOT_DIR)/usr/lib/$(LIBNAME)
 	ln -sf $(LIBNAME) $(SYSROOT_DIR)/usr/lib/libspeexdsp.dylib
 	cp -f $(CURDIR)/include/speex/*.h $(SYSROOT_DIR)/usr/include/speex/
-	@if [ -d "$(SDKROOT)" ]; then \
-		sdk_real=$$(cd "$(SDKROOT)" && pwd -P); \
-		if [ "$(OBJ_ARCH)" = "arm64" ] || ! printf '%s\n' "$$sdk_real" | grep -q "arm64"; then \
+	@_sdk_rc=0; \
+	sh "$(ROOT_DIR)/tools/lib/sdk-guard.sh" "$(SDKROOT)" "$(OBJ_ARCH)" "speexdsp" || _sdk_rc=$$?; \
+	if [ "$$_sdk_rc" -eq 1 ]; then exit 1; fi; \
+	_sdk_ok=0; \
+	if [ "$$_sdk_rc" -eq 0 ]; then _sdk_ok=1; fi; \
+		if [ "$$_sdk_ok" = "1" ]; then \
 			mkdir -p "$(SDKROOT)/usr/lib" "$(SDKROOT)/usr/include/speex"; \
 			cp -f "$(OBJ_DIR)/$(STATICLIB)" "$(SDKROOT)/usr/lib/$(STATICLIB)"; \
 			cp -f "$(OBJ_DIR)/$(LIBNAME)" "$(SDKROOT)/usr/lib/$(LIBNAME)"; \
 			ln -sf "$(LIBNAME)" "$(SDKROOT)/usr/lib/libspeexdsp.dylib"; \
 			cp -f "$(CURDIR)/include/speex/"*.h "$(SDKROOT)/usr/include/speex/"; \
-		fi; \
-	fi
+		fi;
 
 clean:
 	rm -rf $(OBJ_DIR)

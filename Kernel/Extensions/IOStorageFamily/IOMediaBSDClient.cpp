@@ -387,11 +387,24 @@ bool IOMediaBSDClient::terminate(IOOptionBits options)
         minor = gIOMediaBSDClientGlobals.getMinors()->getMinor(minorID);
 
         // Remove the minor from the minor table.  If an open is still
-        // outstanding, we mark the minor as obsolete for removal when
-        // the close comes in later.
+        // outstanding, remove the /dev names immediately (an unplugged
+        // disk must disappear from /dev even while an old fd stays open;
+        // the open vnode continues to reference the obsolete minor and
+        // its I/O fails through the terminated driver) and mark the minor
+        // obsolete for table removal when the close comes in later.
 
         if ( minor->bdevOpen || minor->cdevOpen )
         {
+            if ( minor->cdevNode )
+            {
+                devfs_remove( minor->cdevNode );
+                minor->cdevNode = NULL;
+            }
+            if ( minor->bdevNode )
+            {
+                devfs_remove( minor->bdevNode );
+                minor->bdevNode = NULL;
+            }
             gIOMediaBSDClientGlobals.getMinors()->obsolete(minorID);
         }
         else
@@ -3654,8 +3667,8 @@ void MinorTable::remove(UInt32 minorID)
 
     // Release the resources retained in the minor slot and zero it.
 
-    devfs_remove(_table[minorID].cdevNode);
-    devfs_remove(_table[minorID].bdevNode);
+    if ( _table[minorID].cdevNode )  devfs_remove(_table[minorID].cdevNode);
+    if ( _table[minorID].bdevNode )  devfs_remove(_table[minorID].bdevNode);
     IODelete(_table[minorID].name, char, strlen(_table[minorID].name) + 1);
     _table[minorID].client->release();             // (release client)
     _table[minorID].media->release();              // (release media)

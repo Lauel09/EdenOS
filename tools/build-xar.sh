@@ -122,6 +122,10 @@ build_arch() {
         clang_arch="x86_64"
         extra_flags="-mno-avx -mno-avx2"
         sdk_dir="$AMD64_SDK_DIR"
+        if [ -L "$sdk_dir" ] || [ ! -d "$sdk_dir/usr/include" ]; then
+            echo "FAIL: amd64 SDK missing or symlinked at $sdk_dir (refusing to fall back to arm64)" >&2
+            exit 1
+        fi
     fi
 
     local sysroot="$BUILD_ROOT/sysroot-${arch}"

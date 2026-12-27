@@ -51,6 +51,15 @@ SDK_DIR      ?= $(if $(EDEN_SDKROOT),$(EDEN_SDKROOT),$(_DEFAULT_SDK))
 ARCH_CFLAGS  := -mno-avx -mno-avx2
 endif
 
+ifeq ($(TARGET_ARCH),amd64)
+ifeq ($(strip $(SDK_DIR)),)
+$(error libedentelemetry: amd64 SDK missing (refusing to fall back to arm64))
+endif
+ifeq ($(wildcard $(SDK_DIR)/usr/include),)
+$(error libedentelemetry: amd64 SDK missing or empty at '$(SDK_DIR)' (refusing to fall back to arm64))
+endif
+endif
+
 OBJ_DIR   := $(BUILD)/obj-libedentelemetry-$(TARGET_ARCH)
 OUT_DYLIB := $(OBJ_DIR)/libedentelemetry.dylib
 

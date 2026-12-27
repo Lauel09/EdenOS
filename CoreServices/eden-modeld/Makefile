@@ -17,7 +17,7 @@ ifeq ($(ARCH),arm64)
   LINK_DIRS := -L$(SYSROOT_DIR)/usr/lib -Wl,-syslibroot,$(SDK_ARM64) -Wl,-L$(SYSROOT_DIR)/usr/lib -Wl,-search_paths_first
 else ifeq ($(ARCH),amd64)
   SYSROOT_DIR := $(BUILD_DIR)/sysroot-amd64
-  SDK_AMD64 := $(EDEN_ROOT)/out/amd64-sdk
+  SDK_AMD64 := $(if $(EDEN_SDKROOT),$(EDEN_SDKROOT),$(BUILD_DIR)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk)
   OBJ_DIR := $(BUILD_DIR)/obj/eden-modeld-amd64
   TARGET_FLAGS := --target=x86_64-apple-darwin21 -mmacos-version-min=11.0 \
                   --sysroot=$(SDK_AMD64) -isysroot $(SDK_AMD64) \
@@ -27,7 +27,7 @@ else ifeq ($(ARCH),amd64)
                -Wl,-syslibroot,$(SDK_AMD64) -Wl,-L$(SYSROOT_DIR)/usr/lib -Wl,-search_paths_first
 else ifeq ($(ARCH),x86_64)
   SYSROOT_DIR := $(BUILD_DIR)/sysroot-amd64
-  SDK_AMD64 := $(EDEN_ROOT)/out/amd64-sdk
+  SDK_AMD64 := $(if $(EDEN_SDKROOT),$(EDEN_SDKROOT),$(BUILD_DIR)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk)
   OBJ_DIR := $(BUILD_DIR)/obj/eden-modeld-amd64
   TARGET_FLAGS := --target=x86_64-apple-darwin21 -mmacos-version-min=11.0 \
                   --sysroot=$(SDK_AMD64) -isysroot $(SDK_AMD64) \
@@ -37,6 +37,15 @@ else ifeq ($(ARCH),x86_64)
                -Wl,-syslibroot,$(SDK_AMD64) -Wl,-L$(SYSROOT_DIR)/usr/lib -Wl,-search_paths_first
 else
   $(error Unsupported ARCH=$(ARCH); use arm64 or amd64)
+endif
+
+ifneq ($(filter $(ARCH),amd64 x86_64),)
+ifeq ($(strip $(SDK_AMD64)),)
+$(error eden-modeld: amd64 SDK missing (refusing to fall back to arm64))
+endif
+ifeq ($(wildcard $(SDK_AMD64)/usr/include),)
+$(error eden-modeld: amd64 SDK missing or empty at '$(SDK_AMD64)' (refusing to fall back to arm64))
+endif
 endif
 
 CXX := $(TC)/clang++

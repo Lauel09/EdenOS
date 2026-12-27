@@ -26,10 +26,19 @@ ifeq ($(_SYS_ARCH),arm64)
   ARCH_CAPS :=
 else
   TRIPLE    ?= x86_64-apple-darwin19
-  _DEF_SDK  := $(if $(wildcard $(ROOT)/out/amd64-sdk/usr/lib/libSystem.B.dylib),$(ROOT)/out/amd64-sdk,$(BUILD)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk)
+  _DEF_SDK  := $(BUILD)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk
   SDK       ?= $(if $(EDEN_SDKROOT),$(EDEN_SDKROOT),$(_DEF_SDK))
   SYSROOT   ?= $(if $(SYSROOT_DIR),$(SYSROOT_DIR),$(BUILD)/sysroot-amd64)
   ARCH_CAPS := -mno-avx -mno-avx2 -mno-fma
+endif
+
+ifeq ($(_SYS_ARCH),amd64)
+ifeq ($(strip $(SDK)),)
+$(error VulkanMetal: amd64 SDK missing (refusing to fall back to arm64))
+endif
+ifeq ($(wildcard $(SDK)/usr/include),)
+$(error VulkanMetal: amd64 SDK missing or empty at '$(SDK)' (refusing to fall back to arm64))
+endif
 endif
 
 BUILD_DIR ?= $(BUILD)/vk-$(VK_ARCH)/vkmetal-build

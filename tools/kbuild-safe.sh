@@ -8,7 +8,7 @@ set -ex
 eden_toolchain_init amd64 "${REPO}" "${BUILD}"
 
 TC="${BUILD}/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain"
-SDK="${BUILD}/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk"
+SDK="${EDEN_SDKROOT:-${BUILD}/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk}"
 GMAKE_BIN=$(command -v gmake 2>/dev/null || command -v make)
 HOST_CC_BIN=${HOST_CC:-$(eden_find_host_clang)}
 HOST_CXX_BIN=${HOST_CXX:-$(eden_find_host_clangxx)}

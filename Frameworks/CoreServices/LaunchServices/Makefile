@@ -17,19 +17,16 @@ fmwk-install-hook:
 	mkdir -p ${SYSROOT_DIR}/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks
 	rm -rf ${SYSROOT_DIR}/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/${FRAMEWORK}.framework
 	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${SYSROOT_DIR}/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/
-	@if [ -d "${EDEN_SDKROOT}" ]; then \
-		sdk_real=$$(cd "${EDEN_SDKROOT}" && pwd -P); \
-		_sdk_ok=0; \
-		case "${_LS_ARCH}" in \
-			arm64) printf '%s\n' "$$sdk_real" | grep -qE 'amd64|x86_64' || _sdk_ok=1 ;; \
-			*)     printf '%s\n' "$$sdk_real" | grep -qE 'arm64|aarch64' || _sdk_ok=1 ;; \
-		esac; \
+	@_sdk_rc=0; \
+	sh "${ROOT_SOURCE_DIR}/tools/lib/sdk-guard.sh" "${EDEN_SDKROOT}" "${_LS_ARCH}" "LaunchServices" || _sdk_rc=$$?; \
+	if [ "$$_sdk_rc" -eq 1 ]; then exit 1; fi; \
+	_sdk_ok=0; \
+	if [ "$$_sdk_rc" -eq 0 ]; then _sdk_ok=1; fi; \
 		if [ "$$_sdk_ok" = "1" ]; then \
 			mkdir -p "${EDEN_SDKROOT}/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks"; \
 			rm -rf "${EDEN_SDKROOT}/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/${FRAMEWORK}.framework"; \
 			cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework "${EDEN_SDKROOT}/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/"; \
-		fi; \
-	fi
+		fi;
 
 .include <rvn.framework.mk>
 

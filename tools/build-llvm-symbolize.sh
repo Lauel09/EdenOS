@@ -154,11 +154,10 @@ build_arch() {
         _extra_flags=""
     else
         _triple="x86_64-apple-darwin19"
-        [ -d "$ROOT/out/amd64-sdk" ] && _sdk="$ROOT/out/amd64-sdk"
         _extra_flags="-mno-avx -mno-avx2 -mno-fma -mno-f16c"
     fi
 
-    [ -d "$_sdk" ] || { echo "FAIL: missing SDK $_sdk" >&2; exit 1; }
+    [ -d "$_sdk/usr/include" ] || { echo "FAIL: missing SDK $_sdk" >&2; exit 1; }
     [ -d "$_sysroot" ] || { echo "FAIL: missing sysroot $_sysroot" >&2; exit 1; }
 
     _out="$BUILD/llvm-symbolize-$_arch"

@@ -72,7 +72,10 @@ void
 i386_start_cpu(int lapic_id, __unused int cpu_num )
 {
 	LAPIC_WRITE_ICR(lapic_id, LAPIC_ICR_DM_INIT);
-	delay(100);
+	delay(10000);
+	LAPIC_WRITE_ICR(lapic_id,
+	    LAPIC_ICR_DM_STARTUP | (REAL_MODE_BOOTSTRAP_OFFSET >> 12));
+	delay(200);
 	LAPIC_WRITE_ICR(lapic_id,
 	    LAPIC_ICR_DM_STARTUP | (REAL_MODE_BOOTSTRAP_OFFSET >> 12));
 }

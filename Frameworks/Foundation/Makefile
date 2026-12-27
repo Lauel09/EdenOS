@@ -418,7 +418,7 @@ ACFLAGS = -mmacos-version-min=${MACOS_VERSION_MIN}
 # to link against Foundation and libobjc :)  Like macOS's Foundation, this
 # re-exports libobjc and CoreFoundation (clients of @"" need CF's
 # __CFConstantStringClassReference through -framework Foundation alone).
-LDFLAGS = --sysroot=${EDEN_SDKROOT} -Wl,-current_version,1677.104.0 \
+LDFLAGS = --sysroot=${EDEN_SDKROOT} -Wl,-ignore_auto_link -Wl,-current_version,1677.104.0 \
 	-Wl,-compatibility_version,300.0.0 -Xlinker -reexport-lobjc \
 	-F${SYSROOT_DIR}/System/Library/Frameworks \
 	-F${SYSROOT_DIR}/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks \
@@ -453,7 +453,11 @@ _SWIFT_FDN_SYSROOT_PARENT := ${SYSROOT_DIR:H:tA}
 _SWIFT_FDN_SYSROOT_PARENT = ${ROOT_BINARY_DIR}
 .endif
 .if !defined(SWIFT_FDN_PAYLOAD) || empty(SWIFT_FDN_PAYLOAD)
-.if exists(${ROOT_BINARY_DIR}/obj-swift-foundation-${SWIFT_FDN_ARCH}/libswiftFoundationPayload.a)
+.if exists(${ROOT_BINARY_DIR}/obj-${SWIFT_FDN_ARCH}/swift-foundation/libswiftFoundationPayload.a)
+SWIFT_FDN_PAYLOAD = ${ROOT_BINARY_DIR}/obj-${SWIFT_FDN_ARCH}/swift-foundation/libswiftFoundationPayload.a
+.elif exists(${_SWIFT_FDN_SYSROOT_PARENT}/obj-${SWIFT_FDN_ARCH}/swift-foundation/libswiftFoundationPayload.a)
+SWIFT_FDN_PAYLOAD = ${_SWIFT_FDN_SYSROOT_PARENT}/obj-${SWIFT_FDN_ARCH}/swift-foundation/libswiftFoundationPayload.a
+.elif exists(${ROOT_BINARY_DIR}/obj-swift-foundation-${SWIFT_FDN_ARCH}/libswiftFoundationPayload.a)
 SWIFT_FDN_PAYLOAD = ${ROOT_BINARY_DIR}/obj-swift-foundation-${SWIFT_FDN_ARCH}/libswiftFoundationPayload.a
 .elif exists(${_SWIFT_FDN_SYSROOT_PARENT}/obj-swift-foundation-${SWIFT_FDN_ARCH}/libswiftFoundationPayload.a)
 SWIFT_FDN_PAYLOAD = ${_SWIFT_FDN_SYSROOT_PARENT}/obj-swift-foundation-${SWIFT_FDN_ARCH}/libswiftFoundationPayload.a

@@ -129,33 +129,6 @@ void EdenXHCIPointingService::postWheel(SInt32 dz)
 #endif /* RAVYN_W2_MODERN_HID */
 
 /* =========================================================================
- * Bitfield extraction helpers for HID Report Protocol packets
- * ========================================================================= */
-
-static UInt32 extractUnsignedBits(const UInt8 *buf, UInt32 bufLen, UInt32 bitOff, UInt32 bitCount)
-{
-    if (bitCount == 0 || bitCount > 32) return 0;
-    UInt32 val = 0;
-    for (UInt32 i = 0; i < bitCount; i++) {
-        UInt32 b = bitOff + i;
-        UInt32 byteIdx = b >> 3;
-        if (byteIdx >= bufLen) break;
-        if (buf[byteIdx] & (1U << (b & 7U)))
-            val |= (1U << i);
-    }
-    return val;
-}
-
-static SInt32 extractSignedBits(const UInt8 *buf, UInt32 bufLen, UInt32 bitOff, UInt32 bitCount)
-{
-    UInt32 raw = extractUnsignedBits(buf, bufLen, bitOff, bitCount);
-    if (bitCount > 0 && bitCount < 32 && (raw & (1U << (bitCount - 1)))) {
-        raw |= (~0U << bitCount);
-    }
-    return (SInt32)raw;
-}
-
-/* =========================================================================
  * EdenXHCIHIDDriver
  * ========================================================================= */
 
@@ -176,12 +149,14 @@ bool EdenXHCIHIDDriver::init(OSDictionary *propTable)
     fProtocol = 0;
     fIsKeyboard = false;
     fIsPointer = false;
+    bzero(&fKbdLayout, sizeof(fKbdLayout));
     bzero(&fPtrLayout, sizeof(fPtrLayout));
     fPrevMod = 0;
     bzero(fPrevKeys, sizeof(fPrevKeys));
     fPrevButtons = 0;
     fPrevX = -1;
     fPrevY = -1;
+    fLoggedFirstPtrReport = false;
     fPollRunning = false;
 #if RAVYN_W2_MODERN_HID
     fKeyboardService = NULL;
@@ -202,145 +177,45 @@ void EdenXHCIHIDDriver::free()
 
 void EdenXHCIHIDDriver::parseReportDescriptor(const UInt8 *desc, UInt32 len)
 {
-    UInt32 usagePage = 0;
-    UInt32 reportSize = 0;
-    UInt32 reportCount = 0;
-    SInt32 logMin = 0;
-    SInt32 logMax = 0;
-    UInt8  reportId = 0;
-    bool   hasReportId = false;
-    UInt32 bitOff = 0;
+    RavynHIDParsedDescriptor parsed;
+    bzero(&parsed, sizeof(parsed));
+    parsed.isKeyboard = fIsKeyboard;
+    parsed.isPointer  = fIsPointer;
+    parsed.kbd        = fKbdLayout;
+    parsed.ptr        = fPtrLayout;
 
-    UInt32 localUsages[16];
-    UInt32 localUsageCount = 0;
-    UInt32 localUsageMin = 0;
-    UInt32 localUsageMax = 0;
-    bool   hasUsageRange = false;
+    ravyn_hid_parse_report_descriptor(desc, len, &parsed);
 
-    UInt32 i = 0;
-    while (i < len) {
-        UInt8 hdr = desc[i++];
-        if (hdr == 0xFE) {
-            /* Long item */
-            if (i + 2 > len) break;
-            UInt8 dataSz = desc[i];
-            i += 2 + dataSz;
-            continue;
-        }
-        UInt8 szCode = hdr & 0x03;
-        UInt8 dataLen = (szCode == 3) ? 4 : szCode;
-        UInt8 itemType = (hdr >> 2) & 0x03; /* 0=Main, 1=Global, 2=Local */
-        UInt8 itemTag  = (hdr >> 4) & 0x0F;
-        if (i + dataLen > len) break;
-
-        UInt32 uval = 0;
-        for (UInt8 b = 0; b < dataLen; b++)
-            uval |= ((UInt32)desc[i + b] << (b * 8));
-        SInt32 sval = (SInt32)uval;
-        if (dataLen == 1 && (uval & 0x80)) sval = (SInt32)(uval | 0xFFFFFF00U);
-        else if (dataLen == 2 && (uval & 0x8000)) sval = (SInt32)(uval | 0xFFFF0000U);
-        i += dataLen;
-
-        if (itemType == 1) {
-            /* Global items */
-            switch (itemTag) {
-                case 0x0: usagePage = uval; break;
-                case 0x1: logMin = sval; break;
-                case 0x2: logMax = sval; break;
-                case 0x7: reportSize = uval; break;
-                case 0x8: reportId = (UInt8)uval; hasReportId = true; break;
-                case 0x9: reportCount = uval; break;
-                default: break;
-            }
-        } else if (itemType == 2) {
-            /* Local items */
-            switch (itemTag) {
-                case 0x0:
-                    if (localUsageCount < 16) localUsages[localUsageCount++] = uval;
-                    break;
-                case 0x1: localUsageMin = uval; hasUsageRange = true; break;
-                case 0x2: localUsageMax = uval; hasUsageRange = true; break;
-                default: break;
-            }
-        } else if (itemType == 0) {
-            /* Main items */
-            if (itemTag == 0xA /* Collection */) {
-                if (usagePage == 0x01 /* Generic Desktop */ && localUsageCount > 0) {
-                    if (localUsages[0] == 0x06 /* Keyboard */) fIsKeyboard = true;
-                    else if (localUsages[0] == 0x02 /* Mouse */ || localUsages[0] == 0x01 /* Pointer */) fIsPointer = true;
-                }
-            } else if (itemTag == 0x8 /* Input */) {
-                bool isConst = (uval & 0x01) != 0;
-                bool isRel   = (uval & 0x04) != 0;
-                UInt32 totalBits = reportSize * reportCount;
-
-                if (!isConst) {
-                    if (usagePage == 0x09 /* Button */ && !fPtrLayout.btnBitCount) {
-                        fPtrLayout.btnBitOff = (UInt16)bitOff;
-                        fPtrLayout.btnBitCount = (UInt16)reportCount;
-                        fPtrLayout.valid = true;
-                        if (hasReportId) { fPtrLayout.hasReportId = true; fPtrLayout.reportId = reportId; }
-                    } else if (usagePage == 0x01 /* Generic Desktop */) {
-                        for (UInt32 f = 0; f < reportCount; f++) {
-                            UInt32 u = (f < localUsageCount) ? localUsages[f]
-                                     : (hasUsageRange ? (localUsageMin + f) : 0);
-                            UInt32 fieldOff = bitOff + f * reportSize;
-                            if (u == 0x30 /* X */) {
-                                fPtrLayout.xBitOff = (UInt16)fieldOff;
-                                fPtrLayout.xBitSize = (UInt16)reportSize;
-                                fPtrLayout.xLogMin = logMin;
-                                fPtrLayout.xLogMax = logMax;
-                                fPtrLayout.isAbsolute = !isRel;
-                                fPtrLayout.valid = true;
-                                fIsPointer = true;
-                                if (hasReportId) { fPtrLayout.hasReportId = true; fPtrLayout.reportId = reportId; }
-                            } else if (u == 0x31 /* Y */) {
-                                fPtrLayout.yBitOff = (UInt16)fieldOff;
-                                fPtrLayout.yBitSize = (UInt16)reportSize;
-                                fPtrLayout.yLogMin = logMin;
-                                fPtrLayout.yLogMax = logMax;
-                                fPtrLayout.isAbsolute = !isRel;
-                                fPtrLayout.valid = true;
-                                fIsPointer = true;
-                            } else if (u == 0x38 /* Wheel */) {
-                                fPtrLayout.hasWheel = true;
-                                fPtrLayout.wheelBitOff = (UInt16)fieldOff;
-                                fPtrLayout.wheelBitSize = (UInt16)reportSize;
-                            }
-                        }
-                    } else if (usagePage == 0x07 /* Keyboard/Keypad */) {
-                        fIsKeyboard = true;
-                    }
-                }
-                bitOff += totalBits;
-            }
-            /* Main item clears all local state per HID 1.11 §6.2.2.8. */
-            localUsageCount = 0;
-            hasUsageRange = false;
-        }
-    }
+    fIsKeyboard = parsed.isKeyboard;
+    fIsPointer  = parsed.isPointer;
+    fKbdLayout  = parsed.kbd;
+    fPtrLayout  = parsed.ptr;
 }
 
 bool EdenXHCIHIDDriver::fetchAndParseReportDescriptor()
 {
     if (!fDevice) return false;
-    UInt8 descBuf[256];
-    bzero(descBuf, sizeof(descBuf));
+    const UInt32 kMaxDescLen = 4096;
+    UInt8 *descBuf = (UInt8 *)IOMalloc(kMaxDescLen);
+    if (!descBuf) return false;
+    bzero(descBuf, kMaxDescLen);
 
     IOUSBDevRequest req;
     req.bmRequestType = 0x81; /* IN | Standard | Interface */
     req.bRequest      = kUSBRqGetDescriptor;
     req.wValue        = (0x22U << 8) | 0; /* HID Report Descriptor */
     req.wIndex        = fIfNum;
-    req.wLength       = sizeof(descBuf);
+    req.wLength       = kMaxDescLen;
     req.pData         = descBuf;
     req.wLenDone      = 0;
 
+    bool ok = false;
     if (fDevice->DeviceRequest(&req) == kIOReturnSuccess && req.wLenDone > 0) {
         parseReportDescriptor(descBuf, req.wLenDone);
-        return true;
+        ok = true;
     }
-    return false;
+    IOFree(descBuf, kMaxDescLen);
+    return ok;
 }
 
 bool EdenXHCIHIDDriver::start(IOService *provider)
@@ -370,6 +245,17 @@ bool EdenXHCIHIDDriver::start(IOService *provider)
     else if (fProtocol == 2) fIsPointer = true;
 
     fetchAndParseReportDescriptor();
+
+    /* Default Boot Keyboard layout fallback if Report Descriptor didn't populate keys. */
+    if (fIsKeyboard && !fKbdLayout.valid) {
+        fKbdLayout.valid = true;
+        fKbdLayout.hasReportId = false;
+        fKbdLayout.hasMod = true;
+        fKbdLayout.modBitOff = 0;
+        fKbdLayout.hasKeys = true;
+        fKbdLayout.keyBitOff = 16;
+        fKbdLayout.keyCount = 6;
+    }
 
     /* Default Boot Mouse layout fallback if Report Descriptor didn't populate axes. */
     if (fIsPointer && !fPtrLayout.valid) {
@@ -401,17 +287,22 @@ bool EdenXHCIHIDDriver::start(IOService *provider)
         fDevice->DeviceRequest(&idleReq);
     }
 
-    /* Use Boot Protocol only for Boot Keyboards; keep Report Protocol for
-     * tablets/mice so QEMU usb-tablet 16-bit absolute coordinates work. */
-    if (fIsKeyboard && fSubClass == 1 && fProtocol == 1) {
+    /* Use Boot Protocol only for pure Boot Keyboards without Report IDs.
+     * For all other Boot-subclass interfaces (mice, tablets, combo dongles),
+     * explicitly switch back to Report Protocol (1) because UEFI firmware
+     * leaves Boot-subclass devices in Boot Protocol (0), which omits Report IDs. */
+    if (fSubClass == 1) {
+        bool useBootProto = (fIsKeyboard && !fIsPointer &&
+                             !fKbdLayout.hasReportId && fProtocol == 1);
         IOUSBDevRequest protoReq;
-        protoReq.bmRequestType = 0x21;
+        protoReq.bmRequestType = 0x21; /* OUT | Class | Interface */
         protoReq.bRequest      = kHIDRqSetProtocol;
-        protoReq.wValue        = kHIDBootProtocolValue;
+        protoReq.wValue        = useBootProto ? kHIDBootProtocolValue : 1 /* Report Protocol */;
         protoReq.wIndex        = fIfNum;
         protoReq.wLength       = 0;
         protoReq.pData         = NULL;
-        fDevice->DeviceRequest(&protoReq);
+        IOReturn pr = fDevice->DeviceRequest(&protoReq);
+        XHCI_HID_Log("if=%u: SET_PROTOCOL(%u) -> 0x%x", fIfNum, protoReq.wValue, pr);
     }
 
     /* Locate Interrupt-IN pipe. */
@@ -449,21 +340,35 @@ bool EdenXHCIHIDDriver::start(IOService *provider)
 
 #if RAVYN_W2_MODERN_HID
     /* Publish kIOHIDDeviceUsagePairsKey on this provider before starting
-     * IOHIDEventService, matching EdenVirtIOHID's exact IOHIDFamily contract. */
+     * IOHIDEventService, including both keyboard and mouse on combo interfaces. */
     {
-        OSDictionary *pair = OSDictionary::withCapacity(4);
-        OSArray *pairs = OSArray::withCapacity(1);
-        if (pair && pairs) {
-            pair->setObject(kIOHIDDeviceUsagePageKey,
-                OSNumber::withNumber((uint64_t)kHIDPage_GenericDesktop, 32));
-            pair->setObject(kIOHIDDeviceUsageKey,
-                OSNumber::withNumber(fIsKeyboard ? (uint64_t)kHIDUsage_GD_Keyboard
-                                                 : (uint64_t)kHIDUsage_GD_Mouse, 32));
-            pairs->setObject(pair);
+        OSArray *pairs = OSArray::withCapacity(2);
+        if (pairs) {
+            if (fIsKeyboard) {
+                OSDictionary *pair = OSDictionary::withCapacity(4);
+                if (pair) {
+                    pair->setObject(kIOHIDDeviceUsagePageKey,
+                        OSNumber::withNumber((uint64_t)kHIDPage_GenericDesktop, 32));
+                    pair->setObject(kIOHIDDeviceUsageKey,
+                        OSNumber::withNumber((uint64_t)kHIDUsage_GD_Keyboard, 32));
+                    pairs->setObject(pair);
+                    pair->release();
+                }
+            }
+            if (fIsPointer) {
+                OSDictionary *pair = OSDictionary::withCapacity(4);
+                if (pair) {
+                    pair->setObject(kIOHIDDeviceUsagePageKey,
+                        OSNumber::withNumber((uint64_t)kHIDPage_GenericDesktop, 32));
+                    pair->setObject(kIOHIDDeviceUsageKey,
+                        OSNumber::withNumber((uint64_t)kHIDUsage_GD_Mouse, 32));
+                    pairs->setObject(pair);
+                    pair->release();
+                }
+            }
             setProperty(kIOHIDDeviceUsagePairsKey, pairs);
+            pairs->release();
         }
-        OSSafeReleaseNULL(pair);
-        OSSafeReleaseNULL(pairs);
     }
 
     if (fIsKeyboard) {
@@ -479,9 +384,11 @@ bool EdenXHCIHIDDriver::start(IOService *provider)
             fInterface->close(this);
             return false;
         }
-        XHCI_HID_Log("IOHIDEventService keyboard published vid=%04x pid=%04x prod='%s' ep=%u(%u)",
-                     vid, pid, prodStr, fIntrPipe->GetEndpointNumber(), fMaxPktSize);
-    } else if (fIsPointer) {
+        XHCI_HID_Log("IOHIDEventService keyboard published vid=%04x pid=%04x prod='%s' ep=%u(%u) rid=%d",
+                     vid, pid, prodStr, fIntrPipe->GetEndpointNumber(), fMaxPktSize,
+                     fKbdLayout.hasReportId ? (int)fKbdLayout.reportId : -1);
+    }
+    if (fIsPointer) {
         fPointingService = new EdenXHCIPointingService;
         if (!fPointingService || !fPointingService->init()) {
             XHCI_HID_Log("failed to alloc EdenXHCIPointingService");
@@ -494,9 +401,10 @@ bool EdenXHCIHIDDriver::start(IOService *provider)
             fInterface->close(this);
             return false;
         }
-        XHCI_HID_Log("IOHIDEventService pointing (%s) published vid=%04x pid=%04x prod='%s' ep=%u(%u) max=(%d,%d)",
+        XHCI_HID_Log("IOHIDEventService pointing (%s) published vid=%04x pid=%04x prod='%s' ep=%u(%u) rid=%d max=(%d,%d)",
                      fPtrLayout.isAbsolute ? "tablet" : "mouse",
                      vid, pid, prodStr, fIntrPipe->GetEndpointNumber(), fMaxPktSize,
+                     fPtrLayout.hasReportId ? (int)fPtrLayout.reportId : -1,
                      (int)fPtrLayout.xLogMax, (int)fPtrLayout.yLogMax);
     }
 #endif
@@ -531,9 +439,30 @@ bool EdenXHCIHIDDriver::willTerminate(IOService *provider, IOOptionBits options)
 
 void EdenXHCIHIDDriver::handleKeyboardReport(const UInt8 *data, UInt32 len)
 {
-    if (len < 8) return;
-    UInt8 mod = data[0];
-    const UInt8 *keys = data + 2;
+    if (!fKbdLayout.valid || len == 0) return;
+
+    const UInt8 *payload = data;
+    UInt32 payloadLen = len;
+    if (fKbdLayout.hasReportId) {
+        if (data[0] != fKbdLayout.reportId || len < 2) return;
+        payload = data + 1;
+        payloadLen = len - 1;
+    }
+
+    UInt8 mod = 0;
+    if (fKbdLayout.hasMod) {
+        mod = (UInt8)ravyn_hid_extract_unsigned_bits(payload, payloadLen,
+                                                     fKbdLayout.modBitOff, 8);
+    }
+
+    UInt8 keys[RAVYN_HID_MAX_KEYS];
+    bzero(keys, sizeof(keys));
+    UInt32 keyCount = fKbdLayout.hasKeys ? fKbdLayout.keyCount : 0;
+    if (keyCount > RAVYN_HID_MAX_KEYS) keyCount = RAVYN_HID_MAX_KEYS;
+    for (UInt32 i = 0; i < keyCount; i++) {
+        keys[i] = (UInt8)ravyn_hid_extract_unsigned_bits(payload, payloadLen,
+                                                         fKbdLayout.keyBitOff + i * 8, 8);
+    }
 
     /* Modifier bits 0..7 map directly to HID usages 0xE0..0xE7. */
     UInt8 modDiff = mod ^ fPrevMod;
@@ -549,14 +478,14 @@ void EdenXHCIHIDDriver::handleKeyboardReport(const UInt8 *data, UInt32 len)
     fPrevMod = mod;
 
     /* Rollover error (0x01 in all slots): ignore without dropping held keys. */
-    if (keys[0] == 0x01) return;
+    if (keyCount > 0 && keys[0] == 0x01) return;
 
     /* Key-up for any key in fPrevKeys not in keys. */
-    for (int i = 0; i < 6; i++) {
+    for (UInt32 i = 0; i < keyCount; i++) {
         UInt8 k = fPrevKeys[i];
         if (k < 4) continue;
         bool stillDown = false;
-        for (int j = 0; j < 6; j++) if (keys[j] == k) { stillDown = true; break; }
+        for (UInt32 j = 0; j < keyCount; j++) if (keys[j] == k) { stillDown = true; break; }
         if (!stillDown) {
 #if RAVYN_W2_MODERN_HID
             if (fKeyboardService) fKeyboardService->postHidKey(k, false);
@@ -565,23 +494,34 @@ void EdenXHCIHIDDriver::handleKeyboardReport(const UInt8 *data, UInt32 len)
     }
 
     /* Key-down for any key in keys not in fPrevKeys. */
-    for (int i = 0; i < 6; i++) {
+    for (UInt32 i = 0; i < keyCount; i++) {
         UInt8 k = keys[i];
         if (k < 4) continue;
         bool wasDown = false;
-        for (int j = 0; j < 6; j++) if (fPrevKeys[j] == k) { wasDown = true; break; }
+        for (UInt32 j = 0; j < keyCount; j++) if (fPrevKeys[j] == k) { wasDown = true; break; }
         if (!wasDown) {
 #if RAVYN_W2_MODERN_HID
             if (fKeyboardService) fKeyboardService->postHidKey(k, true);
 #endif
         }
     }
-    bcopy(keys, fPrevKeys, 6);
+    bcopy(keys, fPrevKeys, keyCount);
 }
 
 void EdenXHCIHIDDriver::handlePointerReport(const UInt8 *data, UInt32 len)
 {
     if (!fPtrLayout.valid || len == 0) return;
+
+    if (!fLoggedFirstPtrReport) {
+        fLoggedFirstPtrReport = true;
+        XHCI_HID_Log("if=%u: first ptr report len=%u bytes=%02x %02x %02x %02x %02x %02x %02x %02x (expect rid=%d/%u)",
+                     fIfNum, len,
+                     len > 0 ? data[0] : 0, len > 1 ? data[1] : 0,
+                     len > 2 ? data[2] : 0, len > 3 ? data[3] : 0,
+                     len > 4 ? data[4] : 0, len > 5 ? data[5] : 0,
+                     len > 6 ? data[6] : 0, len > 7 ? data[7] : 0,
+                     fPtrLayout.hasReportId ? 1 : 0, fPtrLayout.reportId);
+    }
 
     const UInt8 *payload = data;
     UInt32 payloadLen = len;
@@ -591,19 +531,19 @@ void EdenXHCIHIDDriver::handlePointerReport(const UInt8 *data, UInt32 len)
         payloadLen = len - 1;
     }
 
-    UInt32 buttons = extractUnsignedBits(payload, payloadLen,
-                                         fPtrLayout.btnBitOff, fPtrLayout.btnBitCount);
+    UInt32 buttons = ravyn_hid_extract_unsigned_bits(payload, payloadLen,
+                                                     fPtrLayout.btnBitOff, fPtrLayout.btnBitCount);
     SInt32 wheel = 0;
     if (fPtrLayout.hasWheel) {
-        wheel = extractSignedBits(payload, payloadLen,
-                                  fPtrLayout.wheelBitOff, fPtrLayout.wheelBitSize);
+        wheel = ravyn_hid_extract_signed_bits(payload, payloadLen,
+                                              fPtrLayout.wheelBitOff, fPtrLayout.wheelBitSize);
     }
 
     if (fPtrLayout.isAbsolute) {
-        SInt32 x = (SInt32)extractUnsignedBits(payload, payloadLen,
-                                               fPtrLayout.xBitOff, fPtrLayout.xBitSize);
-        SInt32 y = (SInt32)extractUnsignedBits(payload, payloadLen,
-                                               fPtrLayout.yBitOff, fPtrLayout.yBitSize);
+        SInt32 x = (SInt32)ravyn_hid_extract_unsigned_bits(payload, payloadLen,
+                                                           fPtrLayout.xBitOff, fPtrLayout.xBitSize);
+        SInt32 y = (SInt32)ravyn_hid_extract_unsigned_bits(payload, payloadLen,
+                                                           fPtrLayout.yBitOff, fPtrLayout.yBitSize);
         if (x != fPrevX || y != fPrevY || buttons != fPrevButtons) {
             fPrevX = x;
             fPrevY = y;
@@ -614,10 +554,10 @@ void EdenXHCIHIDDriver::handlePointerReport(const UInt8 *data, UInt32 len)
 #endif
         }
     } else {
-        SInt32 dx = extractSignedBits(payload, payloadLen,
-                                      fPtrLayout.xBitOff, fPtrLayout.xBitSize);
-        SInt32 dy = extractSignedBits(payload, payloadLen,
-                                      fPtrLayout.yBitOff, fPtrLayout.yBitSize);
+        SInt32 dx = ravyn_hid_extract_signed_bits(payload, payloadLen,
+                                                  fPtrLayout.xBitOff, fPtrLayout.xBitSize);
+        SInt32 dy = ravyn_hid_extract_signed_bits(payload, payloadLen,
+                                                  fPtrLayout.yBitOff, fPtrLayout.yBitSize);
         if (dx != 0 || dy != 0 || buttons != fPrevButtons) {
             fPrevButtons = buttons;
 #if RAVYN_W2_MODERN_HID
@@ -651,10 +591,12 @@ void EdenXHCIHIDDriver::pollLoop()
             const UInt8 *data = (const UInt8 *)fReportBuf->getBytesNoCopy();
             if (fIsKeyboard)
                 handleKeyboardReport(data, fMaxPktSize);
-            else if (fIsPointer)
+            if (fIsPointer)
                 handlePointerReport(data, fMaxPktSize);
         } else if (ret == kIOUSBTransactionTimeout) {
             errStreak = 0;
+        } else if (ret == kIOReturnNotReady) {
+            break;
         } else {
             errStreak++;
             if (errStreak >= 5) {

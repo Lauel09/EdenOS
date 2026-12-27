@@ -232,11 +232,13 @@ MK
     if [ -z "$sdk_dir" ]; then
         if [ "$arch" = "arm64" ]; then
             sdk_dir="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
-        elif [ -d "$ROOT/out/amd64-sdk" ]; then
-            sdk_dir="$ROOT/out/amd64-sdk"
         else
-            sdk_dir="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk"
+            sdk_dir="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk"
         fi
+    fi
+    if [ "$arch" = "amd64" ] && { [ -L "$sdk_dir" ] || [ ! -d "$sdk_dir/usr/include" ]; }; then
+        echo "FAIL: amd64 SDK missing or symlinked at $sdk_dir (refusing to fall back to arm64)" >&2
+        exit 1
     fi
     if [ -d "$sdk_dir" ]; then
         install_framework "$sdk_dir/System/Library/Frameworks" "$final_dylib" "$norm_stage" "$arch"

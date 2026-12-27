@@ -15,9 +15,12 @@ RESOURCES_FILES = Info.plist
 CFLAGS = -I${.CURDIR} -I${.CURDIR}/Headers -I${.CURDIR}/.. \
          -F${SYSROOT_DIR}/System/Library/Frameworks \
          -I${EDEN_SDKROOT}/usr/include \
-         -I${EDEN_SDKROOT}/../EdenOS.sdk/usr/include \
          -std=c11 -fblocks -Wall -Wextra -Wno-four-char-constants \
          -Wno-nullability-completeness
+
+.if defined(TARGET_ARCH) && "${TARGET_ARCH}" == "arm64"
+CFLAGS += -I${EDEN_SDKROOT}/../EdenOS.sdk/usr/include
+.endif
 
 LDFLAGS = -Wl,-syslibroot,${SYSROOT_DIR} \
           -F${SYSROOT_DIR}/System/Library/Frameworks \

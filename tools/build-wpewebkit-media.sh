@@ -246,14 +246,8 @@ ensure_sysroot_prereqs() {
             _cand="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk/usr/lib/libz.1.dylib"
             [ -f "$_cand" ] && _sdk_libz="$_cand"
         else
-            for _cand in \
-                "$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk/usr/lib/libz.1.dylib" \
-                "$ROOT/out/amd64-sdk/usr/lib/libz.1.dylib"; do
-                if [ -f "$_cand" ]; then
-                    _sdk_libz="$_cand"
-                    break
-                fi
-            done
+            _cand="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk/usr/lib/libz.1.dylib"
+            [ -f "$_cand" ] && _sdk_libz="$_cand"
         fi
         if [ -n "$_sdk_libz" ]; then
             echo "=== [$_arch] Auto-staging libz.1.dylib from $_sdk_libz -> $_sysroot/usr/lib ==="

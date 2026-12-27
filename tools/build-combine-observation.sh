@@ -7,12 +7,13 @@
 #   - /usr/lib/swift/libswiftDispatch.dylib (augmented with DispatchQueue: Combine.Scheduler ABI)
 #
 # Usage:
-#   tools/build-combine-observation.sh [--arch arm64|amd64|both]
+#   tools/build-combine-observation.sh [--arch arm64|amd64|both] [--module-only]
 
 set -eu
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)/lib/toolchain-env.sh"
 
 ARCH_MODE="both"
+MODULE_ONLY=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --arch)
@@ -23,8 +24,11 @@ while [ $# -gt 0 ]; do
         --arch=*)
             ARCH_MODE="${1#--arch=}"
             ;;
+        --module-only)
+            MODULE_ONLY=1
+            ;;
         -h|--help)
-            echo "Usage: $0 [--arch arm64|amd64|both]"
+            echo "Usage: $0 [--arch arm64|amd64|both] [--module-only]"
             exit 0
             ;;
         *)
@@ -45,15 +49,47 @@ PARENT=$(CDPATH= cd -- "$ROOT/.." && pwd -P)
 BUILD="${EDEN_BUILD_DIR:-$PARENT/build}"
 LOCK="${EDEN_BUILDLOCK:-$PARENT/coord/buildlock}"
 SDK="${SDK:-$(eden_find_sdk)}"
-SWIFT_SRC="$BUILD/swift-src"
-OBS_SRC="$SWIFT_SRC/swift/stdlib/public/Observation/Sources/Observation"
+SWIFT_TAG="swift-6.2-RELEASE"
+SWIFT_COMMIT="1ff1cc1170617ab23ab74aa8b741c8daca1903f6"
+SWIFT_URL="https://github.com/swiftlang/swift.git"
+SWIFT_SRC="${EDEN_SWIFT_SRC:-}"
+if [ -z "$SWIFT_SRC" ] || [ ! -d "$SWIFT_SRC/stdlib/public/Observation/Sources/Observation" ]; then
+    SWIFT_SRC=""
+    _cand="$BUILD/swift-src/swift"
+    if [ -d "$_cand/stdlib/public/Observation/Sources/Observation" ]; then
+        SWIFT_SRC="$_cand"
+    fi
+fi
+if [ "$MODULE_ONLY" -eq 0 ] && { [ -z "$SWIFT_SRC" ] || [ ! -d "$SWIFT_SRC/stdlib/public/Observation/Sources/Observation" ]; }; then
+    if [ "${EDEN_OFFLINE:-0}" = "1" ]; then
+        echo "FAIL: missing upstream Swift Observation sources (set EDEN_SWIFT_SRC; EDEN_OFFLINE=1)" >&2
+        exit 1
+    fi
+    command -v git >/dev/null 2>&1 || { echo "FAIL: git not found to clone Swift sources" >&2; exit 1; }
+    mkdir -p "$BUILD/swift-src"
+    echo "==> [build-combine-observation] Cloning $SWIFT_TAG into $BUILD/swift-src/swift"
+    git clone --depth 1 --branch "$SWIFT_TAG" "$SWIFT_URL" "$BUILD/swift-src/swift" || exit 1
+    SWIFT_SRC="$BUILD/swift-src/swift"
+fi
+if [ "$MODULE_ONLY" -eq 0 ] && [ -d "$SWIFT_SRC/stdlib/public/Observation/Sources/Observation" ]; then
+    _swift_got=$(git -C "$SWIFT_SRC" rev-parse HEAD 2>/dev/null || true)
+    if [ "$_swift_got" != "$SWIFT_COMMIT" ]; then
+        echo "FAIL: [build-combine-observation] Swift source commit mismatch at $SWIFT_SRC: got '${_swift_got:-none}', expected $SWIFT_COMMIT ($SWIFT_TAG)" >&2
+        exit 1
+    fi
+fi
+[ -n "$SWIFT_SRC" ] || SWIFT_SRC="$BUILD/swift-src/swift"
+SWIFT_BUILD="$BUILD/swift-src/build-core"
+OBS_SRC="$SWIFT_SRC/stdlib/public/Observation/Sources/Observation"
 OBS_GLUE="$ROOT/Libraries/SwiftOverlays/Observation"
 DISPATCH_OVERLAY="$ROOT/Libraries/SwiftOverlays/Dispatch"
 COMBINE_ROOT="$ROOT/Frameworks/Combine"
 OC_SRC="$COMBINE_ROOT/OpenCombine/Sources"
 SHIM_SRC="$COMBINE_ROOT/EdenCombineShims"
 
-[ -d "$OBS_SRC" ] || { echo "FAIL: missing Apple OSS Observation sources at $OBS_SRC" >&2; exit 1; }
+if [ "$MODULE_ONLY" -eq 0 ]; then
+    [ -d "$OBS_SRC" ] || { echo "FAIL: missing Apple OSS Observation sources at $OBS_SRC" >&2; exit 1; }
+fi
 [ -d "$OC_SRC/OpenCombine" ] || { echo "FAIL: missing vendored OpenCombine sources at $OC_SRC" >&2; exit 1; }
 
 acquire_lock() {
@@ -117,7 +153,7 @@ build_arch() {
     sysroot="$BUILD/sysroot-$arch"
     objdir="$BUILD/obj-combine-observation-$arch"
     sdk_stage="$BUILD/sdk-edenos-$arch"
-    core_build="$SWIFT_SRC/build-core-$arch"
+    core_build="$SWIFT_BUILD-$arch"
 
     if [ "$arch" = "arm64" ]; then
         slice_arch="arm64"
@@ -136,10 +172,44 @@ build_arch() {
     [ -d "$swift_sys" ] || { echo "FAIL: missing $swift_sys" >&2; exit 1; }
     [ -f "$swift_sys/libswiftCore.dylib" ] || { echo "FAIL: missing $swift_sys/libswiftCore.dylib" >&2; exit 1; }
     [ -f "$swift_sys/libswift_Concurrency.dylib" ] || { echo "FAIL: missing $swift_sys/libswift_Concurrency.dylib" >&2; exit 1; }
-    [ -f "$eden_fdn_fw" ] || { echo "FAIL: missing $eden_fdn_fw" >&2; exit 1; }
+    if [ "$MODULE_ONLY" -eq 0 ]; then
+        [ -f "$eden_fdn_fw" ] || { echo "FAIL: missing $eden_fdn_fw" >&2; exit 1; }
+        [ -f "$swift_sys/libswiftFoundation.dylib" ] || { echo "FAIL: missing $swift_sys/libswiftFoundation.dylib" >&2; exit 1; }
+    fi
 
     rm -rf "$objdir"
     mkdir -p "$objdir"
+    local oc_core_files
+    oc_core_files=$(find "$OC_SRC/OpenCombine" -name '*.swift' | sort)
+    if [ "$MODULE_ONLY" -eq 1 ]; then
+        echo "==> [build-combine-observation][$arch] Building Combine Swift module only ($target)"
+        "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -wmo -parse-as-library -enable-library-evolution \
+            -swift-version 5 \
+            -module-name Combine \
+            -module-alias OpenCombine=Combine \
+            -target "$target" -sdk "$SDK" $swift_extra \
+            -I "$OC_SRC/COpenCombineHelpers/include" \
+            -emit-module -emit-module-path "$objdir/Combine.swiftmodule" \
+            -emit-module-interface-path "$objdir/Combine.swiftinterface" \
+            -c $oc_core_files "$SHIM_SRC/Publishers.CombineLatest.swift" "$SHIM_SRC/Publishers.Merge.swift" \
+            -o "$objdir/CombineCore.o"
+
+        local combine_fw_dir="$sysroot/System/Library/Frameworks/Combine.framework"
+        local combine_mod_sys="$combine_fw_dir/Versions/A/Modules/Combine.swiftmodule"
+        local combine_mod_sdk="$sdk_stage/System/Library/Frameworks/Combine.framework/Versions/A/Modules/Combine.swiftmodule"
+        mkdir -p "$combine_mod_sys" "$combine_mod_sdk" "$combine_fw_dir/Versions/A/Resources"
+        cp -f "$objdir/Combine.swiftmodule" "$combine_mod_sys/${slice_arch}-apple-macos.swiftmodule"
+        cp -f "$objdir/Combine.swiftinterface" "$combine_mod_sys/${slice_arch}-apple-macos.swiftinterface"
+        cp -f "$objdir/Combine.swiftmodule" "$combine_mod_sdk/${slice_arch}-apple-macos.swiftmodule"
+        cp -f "$objdir/Combine.swiftinterface" "$combine_mod_sdk/${slice_arch}-apple-macos.swiftinterface"
+        cp -f "$COMBINE_ROOT/Info.plist" "$combine_fw_dir/Versions/A/Resources/Info.plist"
+        ln -sfn A "$combine_fw_dir/Versions/Current"
+        ln -sfn Versions/Current/Resources "$combine_fw_dir/Resources"
+        ln -sfn Versions/Current/Modules "$combine_fw_dir/Modules"
+        echo "BUILD-COMBINE-MODULE-PASS [$arch]"
+        return 0
+    fi
+    [ -d "$core_build/include" ] || { echo "FAIL: [$arch] missing $core_build/include (run tools/build-swift-core.sh first)" >&2; exit 1; }
     echo "==> [build-combine-observation][$arch] Building Observation + Combine ($target)"
 
     # ------------------------------------------------------------------
@@ -151,18 +221,18 @@ build_arch() {
     clang++ -std=c++17 -arch "$slice_arch" -mmacosx-version-min=14.0 -isysroot "$SDK" -O2 $cc_extra \
         -D__STDC_CONSTANT_MACROS -D__STDC_FORMAT_MACROS -D__STDC_LIMIT_MACROS \
         -DSWIFT_TARGET_OS_DARWIN=1 -DSWIFT_THREADING_DARWIN=1 \
-        -I"$SWIFT_SRC/swift/stdlib/public/SwiftShims" \
-        -I"$SWIFT_SRC/swift/stdlib/include" \
-        -I"$SWIFT_SRC/swift/include" \
+        -I"$SWIFT_SRC/stdlib/public/SwiftShims" \
+        -I"$SWIFT_SRC/stdlib/include" \
+        -I"$SWIFT_SRC/include" \
         -I"$core_build/include" \
         -c "$OBS_SRC/Locking.cpp" -o "$objdir/Locking.o"
 
     clang++ -std=c++17 -arch "$slice_arch" -mmacosx-version-min=14.0 -isysroot "$SDK" -O2 $cc_extra \
         -D__STDC_CONSTANT_MACROS -D__STDC_FORMAT_MACROS -D__STDC_LIMIT_MACROS \
         -DSWIFT_TARGET_OS_DARWIN=1 -DSWIFT_THREADING_DARWIN=1 \
-        -I"$SWIFT_SRC/swift/stdlib/public/SwiftShims" \
-        -I"$SWIFT_SRC/swift/stdlib/include" \
-        -I"$SWIFT_SRC/swift/include" \
+        -I"$SWIFT_SRC/stdlib/public/SwiftShims" \
+        -I"$SWIFT_SRC/stdlib/include" \
+        -I"$SWIFT_SRC/include" \
         -I"$core_build/include" \
         -c "$OBS_SRC/ThreadLocal.cpp" -o "$objdir/ThreadLocal.o"
 
@@ -209,8 +279,7 @@ build_arch() {
         -c "$OC_SRC/COpenCombineHelpers/COpenCombineHelpers.cpp" \
         -o "$objdir/COpenCombineHelpers.o"
 
-    local oc_core_files oc_fdn_files
-    oc_core_files=$(find "$OC_SRC/OpenCombine" -name '*.swift' | sort)
+    local oc_fdn_files
     oc_fdn_files=$(find "$OC_SRC/OpenCombineFoundation" -name '*.swift' ! -name 'URLSession.swift' | sort)
 
     "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -wmo -parse-as-library -enable-library-evolution \
@@ -274,7 +343,7 @@ build_arch() {
         -target "$target" -sdk "$SDK" $swift_extra \
         -I "$objdir" -I "$OC_SRC/COpenCombineHelpers/include" \
         -c "$DISPATCH_OVERLAY/Dispatch.swift" \
-           "$SHIM_SRC/DispatchQueueSchedulerABI.swift" \
+           "$DISPATCH_OVERLAY/DispatchCombineScheduler.swift" \
         -o "$objdir/DispatchWithCombine.o"
 
     clang -arch "$slice_arch" -mmacosx-version-min=14.0 -isysroot "$SDK" -dynamiclib \
@@ -337,6 +406,16 @@ build_arch() {
         release_lock
         trap - EXIT
     fi
+
+    # Relink Foundation.framework now that the real Combine.framework replaces
+    # the temporary link stub used for the first Foundation pass.
+    echo "==> [build-combine-observation][$arch] Relinking Foundation with Combine.framework present"
+    EDEN_BUILD_DIR="$BUILD" \
+    BUILD_ROOT="$BUILD" \
+    EDEN_SYSROOT="$sysroot" \
+    EDEN_BUILDLOCK="$LOCK" \
+    SDK="$SDK" \
+        sh "$ROOT/tools/build-swift-foundation-overlay.sh" --arch "$arch" --relink-only
 
     # ------------------------------------------------------------------
     # 5. Symbol Parity & Binary Hygiene Audit (8 Observation + 24 Combine + Dispatch Scheduler)

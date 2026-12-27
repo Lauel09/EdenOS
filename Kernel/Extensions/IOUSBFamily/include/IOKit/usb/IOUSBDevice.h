@@ -130,6 +130,7 @@ protected:
 		UInt32					_wakeUSB3PowerAllocated;			// how much extra "USB3" power during wake did we already give our client
 		bool					_attachedToEnclosureAndUsingExtraWakePower;
 		bool					_deviceIsOnThunderbolt;					// Will be set if all our upstream hubs are on Thunderbolt
+		UInt64					_controllerToken;						// port-assigned generation token for this device
 
     };
     ExpansionData * _expansionData;
@@ -248,6 +249,8 @@ public:
         returns the bus address of the device
     */
     virtual USBDeviceAddress GetAddress(void);
+    void SetControllerToken(UInt64 token);
+    UInt64 GetControllerToken(void) const;
     
     /*!
         @function GetSpeed

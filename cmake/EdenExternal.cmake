@@ -5,8 +5,63 @@
 
 include(CMakeParseArguments)
 
-find_program(EDEN_HOST_CC clang REQUIRED NO_CMAKE_FIND_ROOT_PATH)
-find_program(EDEN_HOST_CXX clang++ REQUIRED NO_CMAKE_FIND_ROOT_PATH)
+# Host helper compilers must be native to this host (Darwin: lipo-validated
+# arm64 slice; Linux: host-native ELF), separate from the target compiler
+# wrappers (CC/CXX/EDEN_CC).  Keep explicit --target on the target wrappers.
+set(_eden_host_cc_candidates "")
+set(_eden_host_cxx_candidates "")
+if(DEFINED ENV{EDEN_HOST_CC} AND NOT "$ENV{EDEN_HOST_CC}" STREQUAL "")
+    list(APPEND _eden_host_cc_candidates "$ENV{EDEN_HOST_CC}")
+endif()
+if(DEFINED ENV{EDEN_HOST_CXX} AND NOT "$ENV{EDEN_HOST_CXX}" STREQUAL "")
+    list(APPEND _eden_host_cxx_candidates "$ENV{EDEN_HOST_CXX}")
+endif()
+if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
+    list(APPEND _eden_host_cc_candidates /usr/bin/clang)
+    list(APPEND _eden_host_cxx_candidates /usr/bin/clang++)
+endif()
+find_program(_eden_found_host_cc NAMES clang clang-17 NO_CMAKE_FIND_ROOT_PATH)
+find_program(_eden_found_host_cxx NAMES clang++ clang++-17 NO_CMAKE_FIND_ROOT_PATH)
+if(_eden_found_host_cc)
+    list(APPEND _eden_host_cc_candidates "${_eden_found_host_cc}")
+endif()
+if(_eden_found_host_cxx)
+    list(APPEND _eden_host_cxx_candidates "${_eden_found_host_cxx}")
+endif()
+
+set(_eden_host_cc_ok FALSE)
+if(EDEN_HOST_CC)
+    _eden_binary_is_host_runnable("${EDEN_HOST_CC}" _eden_host_cc_ok)
+endif()
+if(NOT _eden_host_cc_ok)
+    foreach(_cand IN LISTS _eden_host_cc_candidates)
+        _eden_binary_is_host_runnable("${_cand}" _eden_host_cc_ok)
+        if(_eden_host_cc_ok)
+            set(EDEN_HOST_CC "${_cand}" CACHE FILEPATH "Native host C compiler" FORCE)
+            break()
+        endif()
+    endforeach()
+endif()
+if(NOT _eden_host_cc_ok)
+    message(FATAL_ERROR "No host-runnable clang found for HOST_CC (checked ${_eden_host_cc_candidates})")
+endif()
+
+set(_eden_host_cxx_ok FALSE)
+if(EDEN_HOST_CXX)
+    _eden_binary_is_host_runnable("${EDEN_HOST_CXX}" _eden_host_cxx_ok)
+endif()
+if(NOT _eden_host_cxx_ok)
+    foreach(_cand IN LISTS _eden_host_cxx_candidates)
+        _eden_binary_is_host_runnable("${_cand}" _eden_host_cxx_ok)
+        if(_eden_host_cxx_ok)
+            set(EDEN_HOST_CXX "${_cand}" CACHE FILEPATH "Native host C++ compiler" FORCE)
+            break()
+        endif()
+    endforeach()
+endif()
+if(NOT _eden_host_cxx_ok)
+    message(FATAL_ERROR "No host-runnable clang++ found for HOST_CXX (checked ${_eden_host_cxx_candidates})")
+endif()
 
 option(EDEN_FORCE_REBUILD_STAGES
     "Force rebuilding bmake stages even when staged outputs already exist"
@@ -74,6 +129,8 @@ function(eden_add_bmake_stage TARGET_NAME)
         "MAKEOBJDIRPREFIX=${CMAKE_BINARY_DIR}/bmake-obj"
         "HOST_CC=${EDEN_HOST_CC}"
         "HOST_CXX=${EDEN_HOST_CXX}"
+        "CC_FOR_BUILD=${EDEN_HOST_CC}"
+        "BUILD_CC=${EDEN_HOST_CC}"
         "LLVM_VERSION_MAJOR=${EDEN_LLVM_MAJOR}"
         "LLVM_VERSION_MINOR=${EDEN_LLVM_MINOR}"
         "LLVM_VERSION_PATCH=${EDEN_LLVM_PATCH}"

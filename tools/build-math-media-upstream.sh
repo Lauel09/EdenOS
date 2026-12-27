@@ -119,6 +119,7 @@ run_meson() {
 }
 
 eden_sdk_for_arch() {
+    local sdk=""
     if [ "$1" = "amd64" ]; then
         if [ -f "$ROOT/out/amd64-sdk/usr/lib/libSystem.B.dylib" ]; then
             echo "$ROOT/out/amd64-sdk"

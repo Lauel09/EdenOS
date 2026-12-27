@@ -5,12 +5,13 @@
 # built directly from swift-foundation + in-tree Libraries/SwiftOverlays/Foundation/ bridges.
 #
 # Usage:
-#   tools/build-swift-foundation-overlay.sh [--arch arm64|amd64|both]
+#   tools/build-swift-foundation-overlay.sh [--arch arm64|amd64|both] [--relink-only]
 
 set -eu
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)/lib/toolchain-env.sh"
 
 ARCH_MODE="both"
+RELINK_ONLY=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --arch)
@@ -21,8 +22,11 @@ while [ $# -gt 0 ]; do
         --arch=*)
             ARCH_MODE="${1#--arch=}"
             ;;
+        --relink-only)
+            RELINK_ONLY=1
+            ;;
         -h|--help)
-            echo "Usage: $0 [--arch arm64|amd64|both]"
+            echo "Usage: $0 [--arch arm64|amd64|both] [--relink-only]"
             exit 0
             ;;
         *)
@@ -63,6 +67,7 @@ if git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
 fi
 
 SWIFT_FOUNDATION_TAG="${EDEN_SWIFT_FOUNDATION_TAG:-swift-6.2-RELEASE}"
+SWIFT_FOUNDATION_COMMIT="${EDEN_SWIFT_FOUNDATION_COMMIT:-a1c611f6ecc0164b5a489f23013e5c637e9e5cd1}"
 SWIFT_FOUNDATION_URL="${EDEN_SWIFT_FOUNDATION_URL:-https://github.com/swiftlang/swift-foundation.git}"
 
 if [ -n "${EDEN_SWIFT_FOUNDATION_SRC:-}" ] && [ -d "${EDEN_SWIFT_FOUNDATION_SRC}/Sources/FoundationEssentials" ]; then
@@ -81,6 +86,11 @@ else
     mkdir -p "$SWIFT_SRC"
     echo "==> [build-swift-foundation-overlay] Cloning swift-foundation ($SWIFT_FOUNDATION_TAG) into $SF_ROOT"
     git clone --depth 1 --branch "$SWIFT_FOUNDATION_TAG" "$SWIFT_FOUNDATION_URL" "$SF_ROOT"
+fi
+_fdn_got=$(git -C "$SF_ROOT" rev-parse HEAD 2>/dev/null || true)
+if [ "$_fdn_got" != "$SWIFT_FOUNDATION_COMMIT" ]; then
+    echo "FAIL: [build-swift-foundation-overlay] swift-foundation commit mismatch at $SF_ROOT: got '${_fdn_got:-none}', expected $SWIFT_FOUNDATION_COMMIT ($SWIFT_FOUNDATION_TAG)" >&2
+    exit 1
 fi
 SF_SRC="$SF_ROOT/Sources"
 
@@ -217,6 +227,57 @@ REGEX_EOF
     printf '"%s"\n' "$SRC_DIR/EdenFoundationBridge.swift" >> "$out_rsp"
 }
 
+ensure_initial_combine_stub() {
+    local arch="$1"
+    local slice_arch="$2"
+    local sysroot="$3"
+    local objdir="$4"
+    local payload_archive="$5"
+    local combine_bin="$sysroot/System/Library/Frameworks/Combine.framework/Versions/A/Combine"
+
+    if [ -f "$combine_bin" ]; then
+        return 0
+    fi
+    local combine_fw_dir
+    combine_fw_dir=$(dirname "$(dirname "$(dirname "$combine_bin")")")
+    local combine_mod="$combine_fw_dir/Modules"
+    [ -d "$combine_mod/Combine.swiftmodule" ] || {
+        echo "FAIL: [$arch] missing Combine module at $combine_mod/Combine.swiftmodule" >&2
+        exit 1
+    }
+    local syms="$objdir/combine_stub_syms.txt"
+    local asm="$objdir/combine_stub.s"
+    local stub_obj="$objdir/combine_stub.o"
+    nm -u "$payload_archive" 2>/dev/null | awk '{print $NF}' | \
+        grep -E '^_\$s.*7Combine|^_\$s.*Combine.*Tl' | sort -u > "$syms" || true
+    [ -s "$syms" ] || { echo "FAIL: [$arch] no Combine symbols found in $payload_archive for initial link stub" >&2; exit 1; }
+    {
+        echo ".text"
+        printf '.globl __eden_combine_link_stub\n__eden_combine_link_stub:\n\tret\n'
+        while IFS= read -r _sym; do
+            case "$_sym" in
+                _\$s*)
+                    printf '.globl %s\n%s:\n\tret\n' "$_sym" "$_sym"
+                    ;;
+            esac
+        done < "$syms"
+    } > "$asm"
+    echo "==> [build-swift-foundation-overlay][$arch] Creating temporary Combine link stub ($(wc -l < "$syms" | tr -d ' ') symbols) for first Foundation link"
+    clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" \
+        -c "$asm" -o "$stub_obj"
+    mkdir -p "$(dirname "$combine_bin")" "$combine_fw_dir/Versions/A/Resources"
+    clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -dynamiclib \
+        -install_name /System/Library/Frameworks/Combine.framework/Versions/A/Combine \
+        -current_version 1.0.0 -compatibility_version 1.0.0 \
+        -Wl,-adhoc_codesign \
+        "$stub_obj" \
+        -lSystem \
+        -o "$combine_bin"
+    ln -sfn A "$combine_fw_dir/Versions/Current"
+    ln -sfn Versions/Current/Resources "$combine_fw_dir/Resources"
+    ln -sfn Versions/Current/Modules "$combine_fw_dir/Modules"
+}
+
 relink_foundation_framework() {
     local arch="$1"
     local slice_arch="$2"
@@ -257,22 +318,13 @@ relink_foundation_framework() {
     else
         bmake_arch="x86_64"
         target_triple="x86_64-apple-darwin"
-        local base_sdk=""
-        for _cand in \
-            "${EDEN_SDKROOT:-}" \
-            "$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk" \
-            "$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-amd64.sdk" \
-            "$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-x86_64.sdk" \
-            "$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
-        do
-            if [ -n "$_cand" ] && [ -d "$_cand/usr/include" ]; then
-                base_sdk="$_cand"
-                break
-            fi
-        done
+        local base_sdk="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk"
+        if [ -n "${EDEN_SDKROOT:-}" ] && [ -d "${EDEN_SDKROOT}/usr/include" ] && [ ! -L "$EDEN_SDKROOT" ]; then
+            base_sdk="$EDEN_SDKROOT"
+        fi
         if [ -n "${EDEN_SDKROOT:-}" ] && [ -d "${EDEN_SDKROOT}/usr/include" ] && [ ! -L "$EDEN_SDKROOT" ]; then
             eden_sdkroot="$EDEN_SDKROOT"
-        elif [ -n "$base_sdk" ]; then
+        elif [ -d "$base_sdk/usr/include" ] && [ ! -L "$base_sdk" ]; then
             eden_sdkroot="$objdir/eden-sdk-amd64"
             mkdir -p "$eden_sdkroot/System/Library/Frameworks" "$eden_sdkroot/usr"
             ln -sfn "$base_sdk/usr/include" "$eden_sdkroot/usr/include"
@@ -290,7 +342,8 @@ relink_foundation_framework() {
                     "$eden_sdkroot/System/Library/Frameworks/System.framework"
             fi
         else
-            eden_sdkroot="$BUILD/sdk-edenos-amd64"
+            echo "FAIL: amd64 SDK missing or symlinked at $BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk (refusing to fall back to arm64)" >&2
+            exit 1
         fi
     fi
     [ -d "$eden_sdkroot/usr/include" ] || { echo "FAIL: missing EdenOS SDK at $eden_sdkroot" >&2; exit 1; }
@@ -335,6 +388,10 @@ EOF
     echo "==> [build-swift-foundation-overlay][$arch] Relinking Foundation.framework with Swift Foundation payload"
     acquire_lock
     trap release_lock EXIT
+    # Force ld64 to relink: the Swift payload archive is passed via
+    # SWIFT_FDN_PAYLOAD rather than a Makefile prerequisite, so an existing
+    # framework binary from an earlier base build would look up to date.
+    rm -rf "$makeobjdirprefix$ROOT/Frameworks/Foundation/Foundation.framework"
     MAKESYSPATH="$ROOT/BSD/share/mk" \
     MAKEOBJDIRPREFIX="$makeobjdirprefix" \
     CC="$cc_wrap" \
@@ -396,6 +453,52 @@ build_arch() {
     do
         [ -f "$swift_sys/$_req_swift_lib" ] || { echo "FAIL: [$arch] missing $swift_sys/$_req_swift_lib (run tools/build-swift-overlays.sh --base-only --arch $arch first)" >&2; exit 1; }
     done
+
+    local combine_mod="$sysroot/System/Library/Frameworks/Combine.framework/Versions/A/Modules"
+    if [ "$RELINK_ONLY" -eq 1 ]; then
+        local payload_archive="$objdir/libswiftFoundationPayload.a"
+        [ -f "$payload_archive" ] || { echo "FAIL: [$arch] missing $payload_archive for --relink-only" >&2; exit 1; }
+        [ -f "$objdir/foundation_force_load.o" ] || { echo "FAIL: [$arch] missing $objdir/foundation_force_load.o for --relink-only" >&2; exit 1; }
+        relink_foundation_framework "$arch" "$slice_arch" "$sysroot" "$objdir" "$payload_archive" "$cc_extra"
+        [ -f "$eden_fdn_fw" ] || { echo "FAIL: missing $eden_fdn_fw after relink" >&2; exit 1; }
+        verify_dylib "$eden_fdn_fw" "$slice_arch" "/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation"
+        if otool -L "$eden_fdn_fw" | tail -n +2 | grep -qE "libswiftFoundation\.dylib|libswiftDispatch\.dylib"; then
+            echo "FAIL: [$arch] circular dependency in Foundation.framework:" >&2
+            otool -L "$eden_fdn_fw" >&2
+            exit 1
+        fi
+        if ! otool -L "$eden_fdn_fw" | grep -q 'Combine.framework/Versions/A/Combine'; then
+            echo "FAIL: [$arch] Foundation.framework relink did not link Combine.framework" >&2
+            otool -L "$eden_fdn_fw" >&2
+            exit 1
+        fi
+        if ! otool -L "$eden_fdn_fw" | grep -q 'libswift_Concurrency.dylib'; then
+            echo "FAIL: [$arch] Foundation.framework relink missing libswift_Concurrency.dylib" >&2
+            otool -L "$eden_fdn_fw" >&2
+            exit 1
+        fi
+        clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -dynamiclib \
+            -install_name /usr/lib/swift/libswiftFoundation.dylib \
+            -current_version 1.0.0 -compatibility_version 1.0.0 \
+            -Wl,-adhoc_codesign \
+            -Wl,-reexport_library,"$eden_fdn_fw" \
+            "$objdir/foundation_force_load.o" \
+            -lSystem \
+            -o "$objdir/libswiftFoundation.dylib"
+        rewrite_swift_deps "$objdir/libswiftFoundation.dylib"
+        verify_dylib "$objdir/libswiftFoundation.dylib" "$slice_arch" "/usr/lib/swift/libswiftFoundation.dylib"
+        acquire_lock
+        trap release_lock EXIT
+        cp -f "$objdir/libswiftFoundation.dylib" "$swift_sys/libswiftFoundation.dylib"
+        release_lock
+        trap - EXIT
+        echo "BUILD-SWIFT-FOUNDATION-RELINK-PASS [$arch]"
+        return 0
+    fi
+    if [ ! -d "$combine_mod/Combine.swiftmodule" ]; then
+        echo "FAIL: [$arch] missing Combine module at $combine_mod/Combine.swiftmodule (run tools/build-combine-observation.sh --module-only --arch $arch first)" >&2
+        exit 1
+    fi
 
     mkdir -p "$objdir"
     echo "==> [build-swift-foundation-overlay][$arch] Building FoundationEssentials + ObjC bridges ($target)"
@@ -592,6 +695,7 @@ build_arch() {
         "$objdir/EdenFoundationCotEditor5P8.o" \
         "$objdir/EdenFoundationCotEditor6P8.o"
 
+    ensure_initial_combine_stub "$arch" "$slice_arch" "$sysroot" "$objdir" "$payload_archive"
     relink_foundation_framework "$arch" "$slice_arch" "$sysroot" "$objdir" "$payload_archive" "$cc_extra"
 
     [ -f "$eden_fdn_fw" ] || { echo "FAIL: missing $eden_fdn_fw after relink" >&2; exit 1; }

@@ -344,6 +344,11 @@ tsc_init(void)
 		uint64_t         refFreq;
 
 		refFreq = EFI_get_frequency("ARTFrequency");
+		if (refFreq == 0 && N != 0 && M != 0 && infop->cpuid_max_basic >= 0x15) {
+			uint32_t reg[4];
+			do_cpuid(0x15, reg);
+			refFreq = reg[ecx];
+		}
 		if (refFreq == 0) {
 			/*
 			 * Intel Scalable Processor (Xeon-SP) CPUs use a different
@@ -372,6 +377,16 @@ tsc_init(void)
 			M = 1;
 		}
 		tscFreq = refFreq * N / M;
+		if (tsc_leafp->numerator == 0 || tsc_leafp->denominator == 0) {
+			uint64_t measured = EFI_get_frequency("TSCFrequency");
+
+			if (measured == 0) {
+				measured = pit_measure_tsc_freq();
+			}
+			if (measured != 0) {
+				tscFreq = measured;
+			}
+		}
 		busFreq = tscFreq;              /* bus is APIC frequency */
 
 		kprintf(" ART: Frequency = %6d.%06dMHz, N/M = %lld/%llu\n",

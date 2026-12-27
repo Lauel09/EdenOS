@@ -6,7 +6,11 @@
 # headers as its subframework) and Foundation.  The rest depend on AppKit or
 # graphics frameworks that are still deferred; add them back one at a time.
 .if defined(FMWK_SUBDIR) && !empty(FMWK_SUBDIR)
+.if "${FMWK_SUBDIR}" == "cf-class-reexports" || "${FMWK_SUBDIR}" == "cs-class-reexports"
+SUBDIR =
+.else
 SUBDIR = ${FMWK_SUBDIR}
+.endif
 .else
 SUBDIR = CoreFoundation
 SUBDIR += Security
@@ -71,9 +75,14 @@ SUBDIR += DeviceCheck
 SUBDIR += OSAKit
 .endif
 
+.if defined(FMWK_SUBDIR) && ("${FMWK_SUBDIR}" == "cf-class-reexports" || "${FMWK_SUBDIR}" == "cs-class-reexports")
+all: ${FMWK_SUBDIR}
+.else
 all: ${SUBDIR}
 .if !defined(FMWK_SUBDIR) || empty(FMWK_SUBDIR)
 all: .WAIT cf-class-reexports cs-class-reexports
+.endif
+.endif
 
 # Post-link steps (see CoreFoundation/Makefile and CoreServices/Makefile):
 # CF and CoreServices/LaunchServices re-export ObjC classes Foundation defines,
@@ -83,7 +92,6 @@ cf-class-reexports: ${SUBDIR}
 
 cs-class-reexports: ${SUBDIR}
 	${MAKE} -C ${.CURDIR}/CoreServices CS_CLASS_REEXPORTS=yes cs-class-reexports
-.endif
 
 .if !defined(FMWK_SUBDIR) || empty(FMWK_SUBDIR)
 SUBDIR_PARALLEL=

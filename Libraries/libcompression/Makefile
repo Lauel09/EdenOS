@@ -13,11 +13,20 @@ TC_BIN := $(BUILD_ROOT)/Developer/Platforms/EdenOS.platform/Developer/Toolchains
 ifeq ($(ARCH),amd64)
   CLANG_ARCH := x86_64
   EXTRA_CFLAGS := -mno-avx -mno-avx2
-  SDK_DIR ?= $(ROOT)/out/amd64-sdk
+  SDK_DIR ?= $(if $(EDEN_SDKROOT),$(EDEN_SDKROOT),$(BUILD_ROOT)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk)
 else
   CLANG_ARCH := arm64
   EXTRA_CFLAGS :=
   SDK_DIR ?= $(BUILD_ROOT)/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+endif
+
+ifeq ($(ARCH),amd64)
+ifeq ($(strip $(SDK_DIR)),)
+$(error libcompression: amd64 SDK missing (refusing to fall back to arm64))
+endif
+ifeq ($(wildcard $(SDK_DIR)/usr/include),)
+$(error libcompression: amd64 SDK missing or empty at '$(SDK_DIR)' (refusing to fall back to arm64))
+endif
 endif
 
 ifeq ($(HOST_OS),Darwin)

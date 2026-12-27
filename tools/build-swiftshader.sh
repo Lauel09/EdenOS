@@ -109,17 +109,11 @@ build_arch() {
         extra_cpu_flags=""
     else
         triple="x86_64-apple-darwin19"
-        if [ -n "${SDK_AMD64:-}" ]; then
-            sdk="$SDK_AMD64"
-        elif [ -d "$EDEN_ROOT/out/amd64-sdk" ]; then
-            sdk="$EDEN_ROOT/out/amd64-sdk"
-        else
-            sdk="$EDEN_SDKROOT"
-        fi
+        sdk="${SDK_AMD64:-$EDEN_SDKROOT}"
         extra_cpu_flags="-mno-avx -mno-avx2 -mno-fma -mno-f16c"
     fi
 
-    [ -d "$sdk" ] || { echo "ERROR: SDK not found at $sdk" >&2; exit 1; }
+    [ -d "$sdk/usr/include" ] || { echo "ERROR: SDK not found at $sdk" >&2; exit 1; }
 
     local vk_root="$BUILD_ROOT/vk-$vk_arch"
     local glslang_build="$vk_root/glslang-build"

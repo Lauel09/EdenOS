@@ -24,6 +24,7 @@
 #include <sys/fbio.h>
 #include <sys/fbdev.h>
 #include <miscfs/devfs/devfs.h>
+#include <libkern/OSAtomic.h>
 
 #include <pexpert/pexpert.h>      /* PE_current_console */
 #include <vm/vm_map.h>            /* vm_map_enter_mem_object */
@@ -35,6 +36,9 @@
 
 int fbdev_major = -1;
 static void *fbdev_node = NULL;
+#if defined(__x86_64__)
+static volatile UInt32 fbdev_owns_screen = 0;
+#endif
 
 /*
  * Geometry validity for the discovered GOP mode. IOGOPFramebuffer stores
@@ -136,6 +140,11 @@ static int
 fbdev_close(__unused dev_t dev, __unused int flags,
             __unused int devtype, __unused struct proc *p)
 {
+#if defined(__x86_64__)
+	if (OSCompareAndSwap(1, 0, &fbdev_owns_screen)) {
+		initialize_screen(NULL, kPETextScreen);
+	}
+#endif
 	return 0;
 }
 
@@ -251,6 +260,11 @@ out:
 		if (retvalp != NULL) {
 			*retvalp = map_addr;
 		}
+#if defined(__x86_64__)
+		if ((prot & VM_PROT_WRITE) && OSCompareAndSwap(0, 1, &fbdev_owns_screen)) {
+			initialize_screen(NULL, kPEDisableScreen);
+		}
+#endif
 		ravyn_klog(KLOG_INFO, "fbdev: mapped fb base=0x%llx size=%lu at 0x%llx",
 		    (unsigned long long)video.v_baseAddr,
 		    (unsigned long)map_size,

@@ -105,6 +105,10 @@
 #include <pexpert/pexpert.h>
 #include <sys/kdebug.h>
 
+#if defined(__x86_64__)
+#include <i386/postcode.h>
+#endif
+
 #include "iso_font.c"
 #if !CONFIG_EMBEDDED
 #include "progress_meter_data.c"
@@ -124,6 +128,9 @@ void noroot_icon_test(void);
 
 extern int       disableConsoleOutput;
 static boolean_t gc_enabled     = FALSE;
+static boolean_t gc_panic_console = FALSE;
+static boolean_t gc_panic_muted = FALSE;
+static uint32_t gc_panic_full = 0;
 static boolean_t gc_initialized = FALSE;
 static boolean_t vm_initialized = FALSE;
 
@@ -149,6 +156,17 @@ static unsigned char *gc_buffer_tab_stops;
 static uint32_t gc_buffer_columns;
 static uint32_t gc_buffer_rows;
 static uint32_t gc_buffer_size;
+static boolean_t gc_buffer_static = FALSE;
+
+/* Static fallback backing store for gc_buffer during early boot (before
+ * vm_initialized) and panic takeover, so scrolling never reads VRAM back.
+ * 32768 cells covers up to 256x128 (well above 1920x1080 @ 8x16 = 240x67). */
+#define GC_STATIC_BUFFER_CELLS 32768U
+#define GC_STATIC_BUFFER_COLS  512U
+static unsigned char gc_static_attributes[GC_STATIC_BUFFER_CELLS];
+static unsigned char gc_static_characters[GC_STATIC_BUFFER_CELLS];
+static unsigned char gc_static_colorcodes[GC_STATIC_BUFFER_CELLS];
+static unsigned char gc_static_tab_stops[GC_STATIC_BUFFER_COLS];
 
 #if defined(__i386__) || defined(__x86_64__)
 decl_simple_lock_data(static, vcputc_lock);
@@ -333,7 +351,7 @@ static void
 gc_clear_screen(unsigned int xx, unsigned int yy, int top, unsigned int bottom,
 		int which)
 {
-	if (!gc_buffer_size) return;
+	if (!gc_buffer_size && !gc_panic_console) return;
 
 	if ( xx < gc_buffer_columns && yy < gc_buffer_rows && bottom <= gc_buffer_rows )
 	{
@@ -390,6 +408,8 @@ gc_enable( boolean_t enable )
 	s = splhigh( );
 	VCPUTC_LOCK_LOCK( );
 
+	boolean_t buffer_was_static = FALSE;
+
 	if ( gc_buffer_size )
 	{
 		buffer_attributes = gc_buffer_attributes;
@@ -399,6 +419,7 @@ gc_enable( boolean_t enable )
 		buffer_columns    = gc_buffer_columns;
 		buffer_rows       = gc_buffer_rows;
 		buffer_size       = gc_buffer_size;
+		buffer_was_static = gc_buffer_static;
 
 		gc_buffer_attributes = NULL;
 		gc_buffer_characters = NULL;
@@ -407,14 +428,18 @@ gc_enable( boolean_t enable )
 		gc_buffer_columns    = 0;
 		gc_buffer_rows       = 0;
 		gc_buffer_size       = 0;
+		gc_buffer_static     = FALSE;
 
 		VCPUTC_LOCK_UNLOCK( );
 		splx( s );
 
-		kfree( buffer_attributes, buffer_size );
-		kfree( buffer_characters, buffer_size );
-		kfree( buffer_colorcodes, buffer_size );
-		kfree( buffer_tab_stops,  buffer_columns );
+		if ( !buffer_was_static )
+		{
+			kfree( buffer_attributes, buffer_size );
+			kfree( buffer_characters, buffer_size );
+			kfree( buffer_colorcodes, buffer_size );
+			kfree( buffer_tab_stops,  buffer_columns );
+		}
 	}
 	else
 	{
@@ -424,6 +449,16 @@ gc_enable( boolean_t enable )
 
 	if ( enable )
 	{
+		boolean_t use_static = FALSE;
+
+		buffer_attributes = NULL;
+		buffer_characters = NULL;
+		buffer_colorcodes = NULL;
+		buffer_tab_stops  = NULL;
+		buffer_columns    = 0;
+		buffer_rows       = 0;
+		buffer_size       = 0;
+
 		if ( vm_initialized )
 		{
 			buffer_columns = vinfo.v_columns;
@@ -465,6 +500,32 @@ gc_enable( boolean_t enable )
 			}
 		}
 
+		if ( buffer_size == 0 && vinfo.v_columns > 0 && vinfo.v_rows > 0 )
+		{
+			uint32_t cols = vinfo.v_columns;
+			uint32_t rows = vinfo.v_rows;
+			if ( cols > GC_STATIC_BUFFER_COLS )
+				cols = GC_STATIC_BUFFER_COLS;
+			if ( cols > 0 && rows > (GC_STATIC_BUFFER_CELLS / cols) )
+				rows = GC_STATIC_BUFFER_CELLS / cols;
+			if ( cols > 0 && rows > 0 )
+			{
+				buffer_columns    = cols;
+				buffer_rows       = rows;
+				buffer_size       = cols * rows;
+				buffer_attributes = gc_static_attributes;
+				buffer_characters = gc_static_characters;
+				buffer_colorcodes = gc_static_colorcodes;
+				buffer_tab_stops  = gc_static_tab_stops;
+				use_static        = TRUE;
+
+				memset( buffer_attributes, ATTR_NONE, buffer_size );
+				memset( buffer_characters, ' ', buffer_size );
+				memset( buffer_colorcodes, COLOR_CODE_SET( 0, COLOR_FOREGROUND, TRUE ), buffer_size );
+				memset( buffer_tab_stops, 0, buffer_columns );
+			}
+		}
+
 		s = splhigh( );
 		VCPUTC_LOCK_LOCK( );
 
@@ -475,12 +536,16 @@ gc_enable( boolean_t enable )
 		gc_buffer_columns    = buffer_columns;
 		gc_buffer_rows       = buffer_rows;
 		gc_buffer_size       = buffer_size;
+		gc_buffer_static     = use_static;
 
 		gc_reset_screen();
 
 		VCPUTC_LOCK_UNLOCK( );
 		splx( s );
 
+#if defined(__x86_64__)
+		pd_boot_mark_stop();
+#endif
 		gc_ops.clear_screen(gc_x, gc_y, 0, vinfo.v_rows, 2);
 		gc_ops.show_cursor(gc_x, gc_y);
 
@@ -1150,7 +1215,7 @@ gc_scroll_down(int num, unsigned int top, unsigned int bottom)
 static void 
 gc_scroll_up(int num, unsigned int top, unsigned int bottom)
 {
-	if (!gc_buffer_size) return;
+	if (!gc_buffer_size && !gc_panic_console) return;
 
 	if ( bottom <= gc_buffer_rows )
 	{
@@ -1293,7 +1358,7 @@ gc_update_color(int color, boolean_t fore)
 void
 vcputc(__unused int l, __unused int u, int c)
 {
-	if ( gc_initialized && gc_enabled )
+	if ( gc_initialized && gc_enabled && !gc_panic_muted )
 	{
 		spl_t s;
 
@@ -1770,68 +1835,19 @@ vc_reverse_cursor(unsigned int xx, unsigned int yy)
 }
 
 static void 
-vc_scroll_down(int num, unsigned int scrreg_top, unsigned int scrreg_bottom)
+vc_scroll_down(__unused int num, __unused unsigned int scrreg_top,
+               __unused unsigned int scrreg_bottom)
 {
-	uint32_t *from, *to,  linelongs, i, line, rowline, rowscanline;
-
-	if(!vinfo.v_depth)
-		return;
-
-	linelongs = vinfo.v_rowbytes * (ISO_CHAR_HEIGHT >> 2);
-	rowline = vinfo.v_rowbytes >> 2;
-	rowscanline = vinfo.v_rowscanbytes >> 2;
-
-	to = (uint32_t *) vinfo.v_baseaddr + (linelongs * scrreg_bottom)
-		- (rowline - rowscanline);
-	from = to - (linelongs * num);	/* handle multiple line scroll (Michel Pollet) */
-
-	i = (scrreg_bottom - scrreg_top) - num;
-
-	while (i-- > 0) {
-		for (line = 0; line < ISO_CHAR_HEIGHT; line++) {
-			/*
-			 * Only copy what is displayed
-			 */
-			video_scroll_down(from, 
-					(from-(vinfo.v_rowscanbytes >> 2)), 
-					to);
-
-			from -= rowline;
-			to -= rowline;
-		}
-	}
+	/* Never read back from write-combined VRAM; scrolling is performed
+	 * write-only from gc_buffer_* in gc_scroll_down(). */
 }
 
 static void 
-vc_scroll_up(int num, unsigned int scrreg_top, unsigned int scrreg_bottom)
+vc_scroll_up(__unused int num, __unused unsigned int scrreg_top,
+             __unused unsigned int scrreg_bottom)
 {
-	uint32_t *from, *to, linelongs, i, line, rowline, rowscanline;
-
-	if(!vinfo.v_depth)
-		return;
-
-	linelongs = vinfo.v_rowbytes * (ISO_CHAR_HEIGHT >> 2);
-	rowline = vinfo.v_rowbytes >> 2;
-	rowscanline = vinfo.v_rowscanbytes >> 2;
-
-	to = (uint32_t *) vinfo.v_baseaddr + (scrreg_top * linelongs);
-	from = to + (linelongs * num);	/* handle multiple line scroll (Michel Pollet) */
-
-	i = (scrreg_bottom - scrreg_top) - num;
-
-	while (i-- > 0) {
-		for (line = 0; line < ISO_CHAR_HEIGHT; line++) {
-			/*
-			 * Only copy what is displayed
-			 */
-			video_scroll_up(from, 
-					(from+(vinfo.v_rowscanbytes >> 2)), 
-					to);
-
-			from += rowline;
-			to += rowline;
-		}
-	}
+	/* Never read back from write-combined VRAM; scrolling is performed
+	 * write-only from gc_buffer_* in gc_scroll_up(). */
 }
 
 static void
@@ -2788,6 +2804,80 @@ vc_initialize(__unused struct vc_info * vinfo_p)
 	else if (!vc_uiscale)              vc_uiscale = 1;
 }
 
+#if defined(__x86_64__)
+void vc_panic_takeover(void);
+void vc_panic_screen_trim(void);
+
+void
+vc_panic_takeover(void)
+{
+	if (gc_enabled || gc_panic_console || !gc_initialized || console_is_serial() ||
+	    vinfo.v_baseaddr == 0 || vinfo.v_depth != 32) {
+		return;
+	}
+	gc_panic_console = TRUE;
+	vc_progress_enable = FALSE;
+	pd_boot_mark_stop();
+
+	{
+		uint32_t cols = vinfo.v_columns;
+		uint32_t rows = vinfo.v_rows;
+		if (cols > GC_STATIC_BUFFER_COLS)
+			cols = GC_STATIC_BUFFER_COLS;
+		if (cols > 0 && rows > (GC_STATIC_BUFFER_CELLS / cols))
+			rows = GC_STATIC_BUFFER_CELLS / cols;
+		if (cols > 0 && rows > 0) {
+			gc_buffer_columns    = cols;
+			gc_buffer_rows       = rows;
+			gc_buffer_size       = cols * rows;
+			gc_buffer_attributes = gc_static_attributes;
+			gc_buffer_characters = gc_static_characters;
+			gc_buffer_colorcodes = gc_static_colorcodes;
+			gc_buffer_tab_stops  = gc_static_tab_stops;
+			gc_buffer_static     = TRUE;
+			memset(gc_buffer_attributes, ATTR_NONE, gc_buffer_size);
+			memset(gc_buffer_characters, ' ', gc_buffer_size);
+			memset(gc_buffer_colorcodes, COLOR_CODE_SET(0, COLOR_FOREGROUND, TRUE), gc_buffer_size);
+			memset(gc_buffer_tab_stops, 0, gc_buffer_columns);
+		} else {
+			gc_buffer_attributes = NULL;
+			gc_buffer_characters = NULL;
+			gc_buffer_colorcodes = NULL;
+			gc_buffer_tab_stops  = NULL;
+			gc_buffer_columns    = 0;
+			gc_buffer_rows       = 0;
+			gc_buffer_size       = 0;
+			gc_buffer_static     = FALSE;
+		}
+	}
+
+	gc_reset_vt100();
+	gc_x = gc_y = 0;
+	gc_ops.clear_screen(0, 0, 0, vinfo.v_rows, 2);
+	gc_enabled = TRUE;
+	disableConsoleOutput = FALSE;
+}
+
+void
+vc_panic_screen_trim(void)
+{
+	static const char hint[] =
+	    "\n(boot with pd_panic_full=1 to show the full panic report here)\n";
+
+	if (gc_panic_full || gc_panic_muted) {
+		return;
+	}
+	if (gc_initialized && gc_enabled) {
+		for (const char *c = hint; *c != '\0'; c++) {
+			gc_hide_cursor(gc_x, gc_y);
+			gc_putchar(*c);
+			gc_show_cursor(gc_x, gc_y);
+		}
+	}
+	gc_panic_muted = TRUE;
+}
+#endif
+
 void
 initialize_screen(PE_Video * boot_vinfo, unsigned int op)
 {
@@ -2860,7 +2950,7 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
 		{
 		    if (makeMapping)
 		    {
-			    unsigned int flags = VM_WIMG_IO;
+			    unsigned int flags = VM_WIMG_WCOMB;
 				if (boot_vinfo->v_length != 0)
 					newMapSize = (unsigned int) round_page(boot_vinfo->v_length);
 				else
@@ -2960,6 +3050,15 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
 			break;
 
 		case kPEDisableScreen:
+#if !defined(XNU_TARGET_OS_BRIDGE)
+			vc_progress_set( FALSE, 0 );
+#if !CONFIG_EMBEDDED
+			vc_enable_progressmeter( FALSE );
+#endif
+#endif /* !defined(XNU_TARGET_OS_BRIDGE) */
+#if defined(__x86_64__)
+			pd_boot_mark_stop();
+#endif
             if (gc_acquired) 
             {
                 gc_pause( TRUE, graphics_now );
@@ -3042,6 +3141,7 @@ void
 vcattach(void)
 {
 	vm_initialized = TRUE;
+	PE_parse_boot_argn("pd_panic_full", &gc_panic_full, sizeof(gc_panic_full));
 
 #if !CONFIG_EMBEDDED
         const boot_args * bootargs  = (typeof(bootargs)) PE_state.bootArgs;

@@ -37,6 +37,9 @@ public:
         UInt8  transferType;   /* kUSBControl / kUSBBulk / kUSBInterrupt / kUSBIsoc */
         UInt16 maxPacketSize;
         UInt8  interval;
+        /* Port-assigned generation token of the device that created this
+         * pipe; lets the controller reject a stale device after slot reuse. */
+        UInt64 ownerToken;
     };
 
     virtual bool init(OSDictionary *propTable) APPLE_KEXT_OVERRIDE;
@@ -53,15 +56,17 @@ public:
     virtual IOReturn ClearPipeStall(USBDeviceAddress address, Endpoint *endpoint);
 
     virtual IOReturn DeviceRequest(IOUSBDevRequest *request, USBDeviceAddress address,
-                                    IOUSBCompletion *completion = 0);
+                                    IOUSBCompletion *completion = 0, UInt64 ownerToken = 0);
     virtual IOReturn DeviceRequest(IOUSBDevRequest *request, IOUSBCompletion *completion,
                                     USBDeviceAddress address, UInt32 endpointNumber,
-                                    UInt32 noDataTimeout, UInt32 completionTimeout);
+                                    UInt32 noDataTimeout, UInt32 completionTimeout,
+                                    UInt64 ownerToken = 0);
     virtual IOReturn DeviceRequest(IOUSBDevRequestDesc *request, USBDeviceAddress address,
-                                    IOUSBCompletion *completion = 0);
+                                    IOUSBCompletion *completion = 0, UInt64 ownerToken = 0);
     virtual IOReturn DeviceRequest(IOUSBDevRequestDesc *request, IOUSBCompletion *completion,
                                     USBDeviceAddress address, UInt32 endpointNumber,
-                                    UInt32 noDataTimeout, UInt32 completionTimeout);
+                                    UInt32 noDataTimeout, UInt32 completionTimeout,
+                                    UInt64 ownerToken = 0);
 
     virtual IOReturn Read(IOMemoryDescriptor *buffer, USBDeviceAddress address,
                            Endpoint *endpoint, IOUSBCompletion *completion = 0);
@@ -105,10 +110,14 @@ public:
     virtual IOReturn UIMAbortPipe(USBDeviceAddress address, Endpoint *endpoint) = 0;
     virtual IOReturn UIMClearPipeStall(USBDeviceAddress address, Endpoint *endpoint) = 0;
 
-    virtual IOReturn UIMDeviceRequest(IOUSBDevRequest *request, USBDeviceAddress address) = 0;
+    virtual IOReturn UIMDeviceRequest(IOUSBDevRequest *request, USBDeviceAddress address,
+                                       UInt32 noDataTimeout = 0, UInt32 completionTimeout = 0,
+                                       UInt64 ownerToken = 0) = 0;
 
     virtual IOReturn UIMReadWrite(IOMemoryDescriptor *buffer, USBDeviceAddress address,
-                                   Endpoint *endpoint, bool isWrite) = 0;
+                                   Endpoint *endpoint, bool isWrite,
+                                   IOByteCount reqCount, IOByteCount *bytesDoneOut,
+                                   UInt32 noDataTimeout = 0, UInt32 completionTimeout = 0) = 0;
 
 protected:
     IOLock *_reqLock;

@@ -88,7 +88,11 @@ all: ${PLATFORM_DIR} ${TOOLS}/unifdef .EXEC
 	ln -sf Versions/A/PrivateHeaders ${EDEN_SDKROOT}/System/Library/Frameworks/Kernel.framework/PrivateHeaders
 	# Compatibility symlinks
 	ln -sf EdenOS.platform ${ROOT_BINARY_DIR}/Developer/Platforms/MacOSX.platform
+.if "${TARGET_ARCH}" == "x86_64" || "${TARGET_ARCH}" == "amd64"
+	ln -sf EdenOS-amd64.sdk ${ROOT_BINARY_DIR}/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk
+.else
 	ln -sf EdenOS.sdk ${ROOT_BINARY_DIR}/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk
+.endif
 	# Seed only files the SDK does not have yet.  39 seed headers (stdio.h,
 	# grp.h, unistd.h, rpc/...) are older FreeBSD-era copies that Libsystem
 	# later replaces with Apple's; a blind `cp -Rf` here put them back on every

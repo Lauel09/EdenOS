@@ -130,7 +130,7 @@ gate_arch_vars() {
             EDEN_ARCH="amd64"
             EDEN_TRIPLE="x86_64-apple-darwin"
             EDEN_SYSROOT="$GATE_BUILD/sysroot-amd64"
-            EDEN_SDK="$GATE_BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk"
+            EDEN_SDK="$GATE_BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk"
             EDEN_CFLAGS="-target x86_64-apple-darwin -arch x86_64 -march=penryn -mno-avx -mno-avx2 -mno-fma -mmacosx-version-min=10.15 -isysroot $EDEN_SYSROOT"
             ;;
         *)

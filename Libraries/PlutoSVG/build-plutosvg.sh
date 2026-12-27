@@ -15,9 +15,13 @@ resolve_sdk() {
     _arch="$1"
     _sdks="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs"
     if [ "$_arch" = "amd64" ]; then
-        for _cand in "$_sdks/EdenOS.sdk" "$_sdks/ravynOS-x86_64.sdk" "$_sdks/ravynOS-arm64.sdk"; do
-            [ -d "$_cand" ] && { printf '%s\n' "$_cand"; return 0; }
-        done
+        _cand="$_sdks/EdenOS-amd64.sdk"
+        if [ -d "$_cand/usr/include" ]; then
+            printf '%s\n' "$_cand"
+            return 0
+        fi
+        echo "error: amd64 SDK missing at $_cand (refusing to fall back to arm64)" >&2
+        return 1
     else
         for _cand in "$_sdks/ravynOS-arm64-H10.sdk" "$_sdks/ravynOS-arm64.sdk" "$_sdks/EdenOS-arm64.sdk"; do
             [ -d "$_cand" ] && { printf '%s\n' "$_cand"; return 0; }
