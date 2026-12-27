@@ -15,7 +15,7 @@
 #define CA_RENDER_SERVICE_NAME "com.apple.CARenderServer"
 
 /* Desktop GUI layout constants */
-#define CA_MENUBAR_HEIGHT 26
+#define CA_MENUBAR_HEIGHT 30
 #define CA_TITLEBAR_HEIGHT 26
 #define CA_TITLE_MAX 64
 #define CA_APP_NAME_MAX 56

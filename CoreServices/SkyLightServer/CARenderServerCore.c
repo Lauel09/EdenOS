@@ -2399,51 +2399,54 @@ static void draw_menubar_bgra(uint8_t *base, uint32_t w, uint32_t h, uint32_t st
             fill_solid_bgra(base, stride, bar, 0, mb_h - 1, (int)w, 1, 0, 0, 0, 26);
     }
 
-    /* Small geometric EdenOS diamond accent mark (Eden Teal + Terracotta) */
-    int ecx = 14 * smul, ecy = mb_h / 2;
-    int rad = 5 * smul;
-    for (int dy = -rad; dy <= rad; dy++) {
-        int span = rad - (dy < 0 ? -dy : dy);
-        for (int dx = -span; dx <= span; dx++) {
-            if (dy <= 0)
-                put_pixel_bgra(base, stride, bar, ecx + dx, ecy + dy, 31, 122, 99, 255);
-            else
-                put_pixel_bgra(base, stride, bar, ecx + dx, ecy + dy, 184, 74, 57, 255);
-        }
-    }
-
-    int right_limit = (int)w - 64 * smul;
-    if (right_limit < 120 * smul)
-        right_limit = (int)w;
-    struct ca_clip menu_clip =
-        clip_intersect(bar, (struct ca_clip){26 * smul, 0, right_limit, mb_h});
-    sl_clip_rect_t sl_menu_clip = {menu_clip.x0, menu_clip.y0, menu_clip.x1, menu_clip.y1};
-
-    /* Active-application left-side menu bar: SemiBold App Name + Medium App Menus */
-    const char *app_name = "EdenOS";
-    if (desk != NULL && desk->active_app[0] != '\0')
-        app_name = desk->active_app;
-    else if (desk != NULL && desk->active_title[0] != '\0')
-        app_name = desk->active_title;
-    int cur_x = 28 * smul;
-    uint8_t tr = dark ? 244 : 18, tg = dark ? 246 : 24, tb = dark ? 252 : 34;
-    uint8_t mr = dark ? 214 : 38, mg = dark ? 220 : 46, mb_ = dark ? 232 : 58;
-    int app_w = sl_chrome_draw_text_bgra(
-        base, stride, sl_menu_clip, app_name, SL_TEXT_STYLE_MENUBAR_BOLD, cur_x, 0,
-        right_limit - cur_x, mb_h, SL_TEXT_ALIGN_LEFT, tr, tg, tb, 244, g_disp.backing_scale);
-    cur_x += (app_w > 0 ? app_w : (int)strlen(app_name) * 7 * smul) + 16 * smul;
-
-    const char *menus = (desk != NULL && desk->active_menu[0] != '\0')
-                            ? desk->active_menu
-                            : "File   Edit   View   Window   Help";
-    if (cur_x < right_limit - 20 * smul) {
-        (void)sl_chrome_draw_text_bgra(
-            base, stride, sl_menu_clip, menus, SL_TEXT_STYLE_MENUBAR_REGULAR, cur_x, 0,
-            right_limit - cur_x, mb_h, SL_TEXT_ALIGN_LEFT, mr, mg, mb_, 232, g_disp.backing_scale);
-    }
-
-    /* Right-aligned live HH:MM fallback clock (skipped when SystemUIServer owns right strip) */
+    /* When SystemUIServer owns the menu bar (has_status_bar == 1), it draws both
+     * the left app/menu titles (with active capsule pills) and the right status strip
+     * over this frosted-glass backdrop. Draw fallback left-bar & clock only when
+     * SystemUIServer is not attached. */
     if (desk == NULL || !desk->has_status_bar) {
+        /* Small geometric EdenOS diamond accent mark (Eden Teal + Terracotta) */
+        int ecx = 27 * smul, ecy = mb_h / 2;
+        int rad = 5 * smul;
+        for (int dy = -rad; dy <= rad; dy++) {
+            int span = rad - (dy < 0 ? -dy : dy);
+            for (int dx = -span; dx <= span; dx++) {
+                if (dy <= 0)
+                    put_pixel_bgra(base, stride, bar, ecx + dx, ecy + dy, 31, 122, 99, 255);
+                else
+                    put_pixel_bgra(base, stride, bar, ecx + dx, ecy + dy, 184, 74, 57, 255);
+            }
+        }
+
+        int right_limit = (int)w - 64 * smul;
+        if (right_limit < 120 * smul)
+            right_limit = (int)w;
+        struct ca_clip menu_clip =
+            clip_intersect(bar, (struct ca_clip){44 * smul, 0, right_limit, mb_h});
+        sl_clip_rect_t sl_menu_clip = {menu_clip.x0, menu_clip.y0, menu_clip.x1, menu_clip.y1};
+
+        /* Active-application left-side menu bar: SemiBold App Name + Medium App Menus */
+        const char *app_name = "EdenOS";
+        if (desk != NULL && desk->active_app[0] != '\0')
+            app_name = desk->active_app;
+        else if (desk != NULL && desk->active_title[0] != '\0')
+            app_name = desk->active_title;
+        int cur_x = 44 * smul;
+        uint8_t tr = dark ? 244 : 18, tg = dark ? 246 : 24, tb = dark ? 252 : 34;
+        uint8_t mr = dark ? 214 : 38, mg = dark ? 220 : 46, mb_ = dark ? 232 : 58;
+        int app_w = sl_chrome_draw_text_bgra(
+            base, stride, sl_menu_clip, app_name, SL_TEXT_STYLE_MENUBAR_BOLD, cur_x, 0,
+            right_limit - cur_x, mb_h, SL_TEXT_ALIGN_LEFT, tr, tg, tb, 244, g_disp.backing_scale);
+        cur_x += (app_w > 0 ? app_w : (int)strlen(app_name) * 7 * smul) + 16 * smul;
+
+        const char *menus = (desk != NULL && desk->active_menu[0] != '\0') ? desk->active_menu : "";
+        if (menus[0] != '\0' && cur_x < right_limit - 20 * smul) {
+            (void)sl_chrome_draw_text_bgra(base, stride, sl_menu_clip, menus,
+                                           SL_TEXT_STYLE_MENUBAR_REGULAR, cur_x, 0,
+                                           right_limit - cur_x, mb_h, SL_TEXT_ALIGN_LEFT, mr, mg,
+                                           mb_, 232, g_disp.backing_scale);
+        }
+
+        /* Right-aligned live HH:MM fallback clock */
         char clock_buf[16];
         time_t now = time(NULL);
         struct tm tm_now;

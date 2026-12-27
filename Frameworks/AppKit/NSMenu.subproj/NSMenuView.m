@@ -32,13 +32,13 @@
                       tintOpacity:(float)tintOpacity;
 @end
 
-static const CGFloat NSMenuViewTopMargin = 2.0;
-static const CGFloat NSMenuViewBottomMargin = 2.0;
-static const CGFloat NSMenuViewRowHeight = 22.0;
-static const CGFloat NSMenuViewSeparatorHeight = 10.0;
-static const CGFloat NSMenuViewGutterWidth = 20.0;
-static const CGFloat NSMenuViewRightMargin = 20.0;
-static const CGFloat NSMenuViewKeyGap = 18.0;
+static const CGFloat NSMenuViewTopMargin = 5.0;
+static const CGFloat NSMenuViewBottomMargin = 5.0;
+static const CGFloat NSMenuViewRowHeight = 24.0;
+static const CGFloat NSMenuViewSeparatorHeight = 11.0;
+static const CGFloat NSMenuViewGutterWidth = 26.0;
+static const CGFloat NSMenuViewRightMargin = 14.0;
+static const CGFloat NSMenuViewKeyGap = 24.0;
 
 static NSColor *NSMenuViewSelectionColor(void) {
     return [NSColor selectedContentBackgroundColor];
@@ -206,27 +206,27 @@ static NSString *NSMenuViewKeyDisplay(NSMenuItem *item) {
 }
 
 -(void)drawCheckmarkInRect:(NSRect)rect color:(NSColor *)color {
-    CGFloat x = NSMinX(rect) + 5.0;
+    CGFloat x = NSMinX(rect) + 10.5;
     CGFloat y = NSMinY(rect) + NSHeight(rect) * 0.5;
     NSBezierPath *path = [NSBezierPath bezierPath];
     [path moveToPoint:NSMakePoint(x, y)];
-    [path lineToPoint:NSMakePoint(x + 3.0, y - 4.0)];
-    [path lineToPoint:NSMakePoint(x + 9.0, y + 4.0)];
+    [path lineToPoint:NSMakePoint(x + 3.0, y - 3.5)];
+    [path lineToPoint:NSMakePoint(x + 8.5, y + 4.0)];
     [path setLineWidth:1.5];
     [color setStroke];
     [path stroke];
 }
 
 -(void)drawSubmenuArrowInRect:(NSRect)rect color:(NSColor *)color {
-    CGFloat x = NSMaxX(rect) - 12.0;
+    CGFloat x = NSMaxX(rect) - 18.0;
     CGFloat y = NSMinY(rect) + NSHeight(rect) * 0.5;
     NSBezierPath *path = [NSBezierPath bezierPath];
-    [path moveToPoint:NSMakePoint(x, y + 4.0)];
-    [path lineToPoint:NSMakePoint(x + 5.0, y)];
-    [path lineToPoint:NSMakePoint(x, y - 4.0)];
-    [path closePath];
-    [color setFill];
-    [path fill];
+    [path moveToPoint:NSMakePoint(x - 4.0, y + 4.0)];
+    [path lineToPoint:NSMakePoint(x, y)];
+    [path lineToPoint:NSMakePoint(x - 4.0, y - 4.0)];
+    [path setLineWidth:1.5];
+    [color setStroke];
+    [path stroke];
 }
 
 -(void)drawRect:(NSRect)rect {
@@ -266,8 +266,8 @@ static NSString *NSMenuViewKeyDisplay(NSMenuItem *item) {
             CGFloat y = NSMinY(row) + NSHeight(row) * 0.5;
             [[NSColor separatorColor] setStroke];
             NSBezierPath *line = [NSBezierPath bezierPath];
-            [line moveToPoint:NSMakePoint(NSMenuViewGutterWidth, y)];
-            [line lineToPoint:NSMakePoint(NSMaxX(bounds) - NSMenuViewRightMargin, y)];
+            [line moveToPoint:NSMakePoint(12.0, y)];
+            [line lineToPoint:NSMakePoint(NSMaxX(bounds) - 12.0, y)];
             [line setLineWidth:1.0];
             [line stroke];
             continue;
@@ -279,10 +279,10 @@ static NSString *NSMenuViewKeyDisplay(NSMenuItem *item) {
 
         if (selected) {
             [NSMenuViewSelectionColor() setFill];
-            NSRect selRect = NSInsetRect(row, 4.0, 1.0);
+            NSRect selRect = NSInsetRect(row, 5.0, 0.0);
             NSBezierPath *selPath = [NSBezierPath bezierPathWithRoundedRect:selRect
-                                                                    xRadius:(CGFloat)ctrlRadius
-                                                                    yRadius:(CGFloat)ctrlRadius];
+                                                                    xRadius:6.0
+                                                                    yRadius:6.0];
             [selPath fill];
             textColor = [NSColor alternateSelectedControlTextColor];
         } else if (enabled) {
