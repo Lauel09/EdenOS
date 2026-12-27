@@ -3416,9 +3416,17 @@ static void handle_win_set_surface(mach_port_t reply_port, mach_msg_header_t *h)
     if (old_surf != surf)
         s->content_rev++;
     if (surf != NULL) {
-        if (s->resize_blit_latched && (int32_t)IOSurfaceGetWidth(surf) == s->w &&
-            (int32_t)IOSurfaceGetHeight(surf) == s->h) {
-            s->resize_blit_latched = 0;
+        /* End the 1:1 stale-surface window once the first new-size surface
+         * arrives after a resize, whatever its scale (a 1x surface on a 2x
+         * screen is half the window size, never equal to it). */
+        if (s->resize_blit_latched) {
+            int new_size = (old_surf == NULL);
+            if (old_surf != NULL && (IOSurfaceGetWidth(surf) != IOSurfaceGetWidth(old_surf) ||
+                                     IOSurfaceGetHeight(surf) != IOSurfaceGetHeight(old_surf))) {
+                new_size = 1;
+            }
+            if (new_size)
+                s->resize_blit_latched = 0;
         }
         s->resize_pin_until_ns = 0;
         rep.surface_id = (uint32_t)IOSurfaceGetID(surf);
@@ -3498,8 +3506,6 @@ static void handle_win_set_attrs(mach_port_t reply_port, mach_msg_header_t *h) {
              * canonicalize one level into another here. */
             if (s->level != req->level) {
                 s->level = req->level;
-                if (s->level >= 25 && s->y < ca_render_server_get_menubar_height())
-                    s->menubar_extra = 1;
                 changed = 1;
                 level_changed = 1;
             }

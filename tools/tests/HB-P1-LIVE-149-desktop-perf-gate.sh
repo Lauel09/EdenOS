@@ -192,7 +192,9 @@ cat > "$_wq_src" << 'CEOF'
 
 #define CA_RENDER_SERVICE_NAME "com.apple.CARenderServer"
 #define CA_MSG_WIN_GET_STATE 50115
+#define CA_MSG_WIN_SET_ATTRS 50111
 #define CA_MSG_WIN_LIST 50121
+#define CA_WIN_ATTR_MENUBAR_EXTRA (1u << 4)
 #define CA_TITLE_MAX 64
 #define CA_WIN_LIST_MAX 24
 #define CA_APP_NAME_MAX 56
@@ -247,7 +249,7 @@ static mach_port_t render_service(void) {
     return srv;
 }
 
-static int winlist_mode(void) {
+static int winlist_mode(int input, int32_t qx, int32_t qy) {
     mach_port_t srv = render_service();
     if (srv == MACH_PORT_NULL) return 6;
     mach_port_t reply = MACH_PORT_NULL;
@@ -260,6 +262,9 @@ static int winlist_mode(void) {
     req.header.msgh_remote_port = srv;
     req.header.msgh_local_port = reply;
     req.header.msgh_id = CA_MSG_WIN_LIST;
+    req.flags = input ? 3u : 0u;
+    req.query_x = qx;
+    req.query_y = qy;
     kern_return_t kr = mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(req), 0,
                                 MACH_PORT_NULL, 2000, MACH_PORT_NULL);
     if (kr != KERN_SUCCESS) { mach_port_destroy(mach_task_self(), reply); return 8; }
@@ -361,6 +366,39 @@ static uint32_t spawn_window(void *h, uint32_t cid, int32_t x, int32_t y, int32_
     return wid;
 }
 
+typedef struct {
+    mach_msg_header_t header;
+    uint32_t wid, mask;
+    float alpha;
+    int32_t level;
+    uint32_t opaque, ignores_mouse_events;
+} win_set_attrs_req_t;
+
+static void set_menubar_extra(uint32_t wid, int me) {
+    mach_port_t srv = render_service();
+    if (srv == MACH_PORT_NULL) return;
+    mach_port_t reply = MACH_PORT_NULL;
+    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS)
+        return;
+    win_set_attrs_req_t req;
+    memset(&req, 0, sizeof(req));
+    req.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
+    req.header.msgh_size = sizeof(req);
+    req.header.msgh_remote_port = srv;
+    req.header.msgh_local_port = reply;
+    req.header.msgh_id = CA_MSG_WIN_SET_ATTRS;
+    req.wid = wid;
+    req.mask = CA_WIN_ATTR_MENUBAR_EXTRA;
+    req.opaque = me ? 1u : 0u;
+    if (mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(req), 0, MACH_PORT_NULL,
+                 2000, MACH_PORT_NULL) == KERN_SUCCESS) {
+        uint64_t rbuf[16];
+        (void)mach_msg((mach_msg_header_t *)rbuf, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(rbuf),
+                       reply, 2000, MACH_PORT_NULL);
+    }
+    mach_port_destroy(mach_task_self(), reply);
+}
+
 static int spawn_mode(void) {
     void *h = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY);
     if (!h) return 1;
@@ -370,21 +408,88 @@ static int spawn_mode(void) {
     IOSurfaceRef alertSurf = make_probe_surface(200, 100, 0);
     IOSurfaceRef panelSurf = make_probe_surface(200, 100, 0);
     IOSurfaceRef scaleSurf = make_probe_surface(120, 80, 1);
-    if (!alertSurf || !panelSurf || !scaleSurf) return 3;
+    IOSurfaceRef resizeSurf = make_probe_surface(120, 80, 1);
+    if (!alertSurf || !panelSurf || !scaleSurf || !resizeSurf) return 3;
     /* Alert-like modal (level 8) and floating panel (level 3) over normal apps. */
     uint32_t alert = spawn_window(h, cid, 40, 120, 200, 100, 8, "AlertProbe", alertSurf);
     uint32_t panel = spawn_window(h, cid, 40, 240, 200, 100, 3, "PanelProbe", panelSurf);
     /* 240x160 window with a 120x80 (1x) surface on the 2x screen: must scale. */
     uint32_t scale = spawn_window(h, cid, 40, 600, 240, 160, 0, "Scale1xProbe", scaleSurf);
-    printf("SPAWN_READY alert=%u panel=%u scale=%u\n", alert, panel, scale);
+    uint32_t resize = spawn_window(h, cid, 40, 800, 240, 160, 0, "Resize1xProbe", resizeSurf);
+    printf("SPAWN_READY alert=%u panel=%u scale=%u resize=%u\n", alert, panel, scale, resize);
+    fflush(stdout);
+    typedef int (*get_bounds_fn)(uint32_t, uint32_t, void *);
+    typedef int (*set_surface_fn)(uint32_t, uint32_t, IOSurfaceRef);
+    typedef int (*flush_fn)(uint32_t, uint32_t, const void *, CGRect);
+    get_bounds_fn getBounds = (get_bounds_fn)dlsym(h, "SLSGetWindowBounds");
+    set_surface_fn setSurface = (set_surface_fn)dlsym(h, "SLSSetWindowSurface");
+    flush_fn flushWin = (flush_fn)dlsym(h, "SLSFlushWindow");
+    int last_w = 240, last_h = 160;
+    for (;;) {
+        CGRect b;
+        if (resize != 0 && getBounds && setSurface && flushWin &&
+            getBounds(cid, resize, &b) == 0) {
+            int rw = (int)b.size.width, rh = (int)b.size.height;
+            if (rw != last_w || rh != last_h) {
+                last_w = rw;
+                last_h = rh;
+                IOSurfaceRef ns = make_probe_surface(rw / 2 > 0 ? rw / 2 : rw,
+                                                     rh / 2 > 0 ? rh / 2 : rh, 1);
+                if (ns) {
+                    (void)setSurface(cid, resize, ns);
+                    (void)flushWin(cid, resize, NULL, CGRectMake(0.0, 0.0, (double)rw, (double)rh));
+                    CFRelease(ns);
+                }
+            }
+        }
+        usleep(20000);
+    }
+    return 0;
+}
+
+static int top_mode(void) {
+    void *h = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY);
+    if (!h) return 1;
+    sls_main_conn_fn mainConn = (sls_main_conn_fn)dlsym(h, "SLSMainConnectionID");
+    if (!mainConn) return 2;
+    uint32_t cid = mainConn();
+    IOSurfaceRef popupSurf = make_probe_surface(300, 120, 0);
+    IOSurfaceRef saverSurf = make_probe_surface(1280, 800, 0);
+    IOSurfaceRef barSurf = make_probe_surface(200, 52, 0);
+    if (!popupSurf || !saverSurf || !barSurf) return 3;
+    /* Create at y=0 with strip height so level 101 is set while y=0, then
+     * grow to a popup-sized 300x120 frame still at y=0. */
+    uint32_t popup = spawn_window(h, cid, 600, 0, 300, 52, 101, "Popup101Probe", popupSurf);
+    typedef int (*new_region_fn)(const CGRect *, const void **);
+    typedef int (*release_region_fn)(const void *);
+    typedef int (*set_shape_fn)(uint32_t, uint32_t, float, float, const void *);
+    new_region_fn newRegion = (new_region_fn)dlsym(h, "SLSNewRegionWithRect");
+    release_region_fn relRegion = (release_region_fn)dlsym(h, "SLSReleaseRegion");
+    set_shape_fn setShape = (set_shape_fn)dlsym(h, "SLSSetWindowShape");
+    if (newRegion && relRegion && setShape && popup != 0) {
+        CGRect pr = CGRectMake(0.0, 0.0, 300.0, 120.0);
+        const void *rgn = NULL;
+        if (newRegion(&pr, &rgn) == 0 && rgn != NULL) {
+            (void)setShape(cid, popup, 600.0f, 0.0f, rgn);
+            relRegion(rgn);
+        }
+    }
+    uint32_t bar = spawn_window(h, cid, 2200, 0, 200, 52, 26, "MenuBarExtraProbe", barSurf);
+    set_menubar_extra(bar, 1);
+    uint32_t saver =
+        spawn_window(h, cid, 0, 0, 2560, 1600, 1000, "ScreenSaver1000Probe", saverSurf);
+    printf("TOP_READY popup=%u bar=%u saver=%u\n", popup, bar, saver);
     fflush(stdout);
     for (;;) sleep(60);
     return 0;
 }
 
 int main(int argc, char **argv) {
-    if (argc > 1 && strcmp(argv[1], "--winlist") == 0) return winlist_mode();
+    if (argc > 1 && strcmp(argv[1], "--winlist") == 0) return winlist_mode(0, 0, 0);
+    if (argc > 3 && strcmp(argv[1], "--hitlist") == 0)
+        return winlist_mode(1, atoi(argv[2]), atoi(argv[3]));
     if (argc > 1 && strcmp(argv[1], "--spawn-test") == 0) return spawn_mode();
+    if (argc > 1 && strcmp(argv[1], "--top-test") == 0) return top_mode();
     const char *needle = (argc > 1) ? argv[1] : "System Settings";
     void *h = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY);
     if (!h) return 1;
@@ -824,8 +929,10 @@ try:
     probe_pid = int(sm.group(1)) if sm else 0
     time.sleep(0.9)
 
-    def winlist(tag):
-        chunk = run_guest_cmd("/usr/local/bin/p1_live_149_query --winlist", tag, timeout_s=12.0)
+    def winlist(tag, hit=None):
+        cmd = ("/usr/local/bin/p1_live_149_query --winlist" if hit is None else
+               f"/usr/local/bin/p1_live_149_query --hitlist {int(hit[0])} {int(hit[1])}")
+        chunk = run_guest_cmd(cmd, tag, timeout_s=12.0)
         entries = []
         for line in chunk.splitlines():
             m = re.search(
@@ -864,27 +971,80 @@ try:
            f"panel0={panel0 and panel0['level']} panel1={panel1 and panel1['level']} "
            f"focused_normal={focused_normal} normal_idxs={normal_idxs} "
            f"alert_idx={alert1 and alert1['idx']} panel_idx={panel1 and panel1['idx']}")
+    def is_rgb(c, r, g, b):
+        return abs(c[0] - r) < 50 and abs(c[1] - g) < 50 and abs(c[2] - b) < 50
+
+    def quadrants_fill(ppm_path, rect):
+        img = load_ppm(ppm_path)
+        def sample(px, py):
+            off = py * img.width * 3 + px * 3
+            return (img.rgb[off], img.rgb[off + 1], img.rgb[off + 2])
+        sx, sy, sw_, sh_ = rect
+        pts = [sample(sx + sw_ // 4, sy + sh_ // 4),
+               sample(sx + (3 * sw_) // 4, sy + sh_ // 4),
+               sample(sx + sw_ // 4, sy + (3 * sh_) // 4),
+               sample(sx + (3 * sw_) // 4, sy + (3 * sh_) // 4)]
+        return (is_rgb(pts[0], 255, 0, 0) and is_rgb(pts[1], 0, 255, 0) and
+                is_rgb(pts[2], 0, 0, 255) and is_rgb(pts[3], 255, 255, 0)), pts
+
     scale = by1.get("Scale1xProbe") or by0.get("Scale1xProbe")
     scale_ppm = out / "shots" / "scale_1x.ppm"
     qmp.execute("screendump", {"filename": str(scale_ppm)})
     if scale:
-        img = load_ppm(scale_ppm)
-        def sample(px, py):
-            off = py * img.width * 3 + px * 3
-            return (img.rgb[off], img.rgb[off + 1], img.rgb[off + 2])
-        sx, sy, sw_, sh_ = scale["x"], scale["y"], scale["w"], scale["h"]
-        p_tl = sample(sx + sw_ // 4, sy + sh_ // 4)
-        p_tr = sample(sx + (3 * sw_) // 4, sy + sh_ // 4)
-        p_bl = sample(sx + sw_ // 4, sy + (3 * sh_) // 4)
-        p_br = sample(sx + (3 * sw_) // 4, sy + (3 * sh_) // 4)
-        def is_rgb(c, r, g, b):
-            return abs(c[0] - r) < 50 and abs(c[1] - g) < 50 and abs(c[2] - b) < 50
-        scaled = (is_rgb(p_tl, 255, 0, 0) and is_rgb(p_tr, 0, 255, 0) and
-                  is_rgb(p_bl, 0, 0, 255) and is_rgb(p_br, 255, 255, 0))
+        scaled, pts = quadrants_fill(scale_ppm, (scale["x"], scale["y"], scale["w"], scale["h"]))
         report("scale_1x_surface_on_2x_screen", bool(scaled),
-               f"rect=({sx},{sy},{sw_},{sh_}) tl={p_tl} tr={p_tr} bl={p_bl} br={p_br}")
+               f"rect=({scale['x']},{scale['y']},{scale['w']},{scale['h']}) pts={pts}")
     else:
         report("scale_1x_surface_on_2x_screen", False, "Scale1xProbe missing from WINLIST")
+
+    # Resize the 1x probe with a right-edge drag; its new surface arrives at
+    # half the 2x window size and must scale to fill the window afterwards.
+    rw0 = by1.get("Resize1xProbe") or by0.get("Resize1xProbe")
+    rw1 = None
+    if rw0:
+        erx = rw0["x"] / SCALE + rw0["w"] / SCALE - 1.5
+        ery = rw0["y"] / SCALE + rw0["h"] / SCALE * 0.5
+        qmp.move_abs(erx, ery, sw=W, sh=H); time.sleep(0.15)
+        qmp.button("left", True); time.sleep(0.08)
+        for i in range(1, 13):
+            qmp.move_abs(erx + i * 8.0, ery, sw=W, sh=H); time.sleep(0.02)
+        qmp.button("left", False); time.sleep(0.8)
+        qmp.move_abs(*PARK, sw=W, sh=H); time.sleep(0.2)
+        rw1 = next((e for e in winlist("P149_RW") if e["title"] == "Resize1xProbe"), None)
+    rw_ppm = out / "shots" / "resize_1x.ppm"
+    qmp.execute("screendump", {"filename": str(rw_ppm)})
+    if rw0 and rw1 and rw1["w"] >= rw0["w"] + 100:
+        fills, pts = quadrants_fill(rw_ppm, (rw1["x"], rw1["y"], rw1["w"], rw1["h"]))
+        report("resize_1x_surface_fills_window_after_resize", bool(fills),
+               f"old_w={rw0['w']} new_w={rw1['w']} pts={pts}")
+    else:
+        report("resize_1x_surface_fills_window_after_resize", False,
+               f"rw0={rw0} rw1={rw1}")
+
+    # Top-of-screen probes: popup level 101 and full-screen level 1000 at y=0
+    # must stay normal high-level windows, while explicit menubar extras
+    # (probe and SystemUIServer's real menu bar) keep menubar_extra handling.
+    run_guest_cmd(
+        "/usr/local/bin/p1_live_149_query --top-test >/tmp/p149_top.log 2>&1 & "
+        "echo P149_TOP_PID=$!", "P149_TOP", timeout_s=12.0)
+    time.sleep(0.8)
+    hit_popup = winlist("P149_HIT0", hit=(700, 30))
+    hit_bar = winlist("P149_HIT1", hit=(2250, 20))
+    hit_menu = winlist("P149_HIT2", hit=(10, 20))
+    popup_e = next((e for e in hit_popup if e["title"] == "Popup101Probe"), None)
+    saver_e = next((e for e in hit_popup if e["title"] == "ScreenSaver1000Probe"), None)
+    bar_leak = any(e["title"] == "MenuBarExtraProbe" for e in hit_bar)
+    saver_bar = next((e for e in hit_bar if e["title"] == "ScreenSaver1000Probe"), None)
+    menu_leak = any(e["app"] == "SystemUIServer" and e["onscreen"] == 1 for e in hit_menu)
+    saver_menu = next((e for e in hit_menu if e["title"] == "ScreenSaver1000Probe"), None)
+    report("popup_and_screensaver_not_menubar_extra",
+           bool(popup_e and popup_e["level"] == 101 and popup_e["y"] == 0 and saver_e and
+                saver_e["level"] == 1000 and saver_e["y"] == 0 and saver_bar and saver_menu and
+                not bar_leak and not menu_leak),
+           f"popup={popup_e and (popup_e['level'], popup_e['y'])} "
+           f"saver={saver_e and (saver_e['level'], saver_e['y'])} "
+           f"saver_bar={bool(saver_bar)} saver_menu={bool(saver_menu)} "
+           f"explicit_bar_leak={bar_leak} real_menubar_leak={menu_leak}")
 finally:
     try: run_guest_cmd("killall 'System Settings' Atlas p1_live_149_query 2>/dev/null || true", "CLEANUP", timeout_s=8.0)
     except Exception: pass
