@@ -2906,3 +2906,24 @@ static NSTextInputContext *s_currentInputContext = nil;
    return NO;
 }
 @end
+
+@implementation NSView (EdenFirefoxGroupA)
+
+-(void)willOpenMenu:(NSMenu *)menu withEvent:(NSEvent *)event {
+   (void)menu;
+   (void)event;
+}
+
+-(void)didCloseMenu:(NSMenu *)menu withEvent:(NSEvent *)event {
+   (void)menu;
+   (void)event;
+}
+
+-(void)showContextMenuForSelection:(id)sender {
+   NSResponder *next = [self nextResponder];
+   if (next && [next respondsToSelector:_cmd]) {
+      [next performSelector:_cmd withObject:sender];
+   }
+}
+
+@end
