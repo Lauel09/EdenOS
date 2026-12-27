@@ -17,6 +17,7 @@ SRCS= \
 	CAGradientLayer.m \
 	CAKeyframeAnimation.m \
 	CALayer.m \
+	CALayer+EdenFirefox.m \
 	CALayerHost.m \
 	CAMetalLayer.m \
 	CAOpenGLLayer.m \

@@ -42,7 +42,16 @@ FND-dnrs-log | tools/tests/unittests/foundation/dnrs_log_test.m | Foundation | 1
 CF-cfurl-bridge | tools/tests/apitests/corefoundation/cfurl_bridge_test.m | CoreFoundation Foundation | 120
 CF-cfurl-enumerator | tools/tests/apitests/corefoundation/cfurl_enumerator_test.c | CoreFoundation | 120
 CORESERVICES-nsuseractivity-reexport | tools/tests/apitests/coreservices/nsuseractivity_reexport_test.m | CoreServices Foundation | 120
+CORESERVICES-fsref-cfbridge | tools/tests/apitests/coreservices/fsref_coreservices_bridge_test.c | CoreServices CoreFoundation | 120
 APPKIT-nsimage-lockfocus | tools/tests/apitests/appkit/appkit_nsimage_lockfocus_test.m | AppKit Foundation CoreGraphics | 120
 CG-gstate-restore | tools/tests/apitests/coregraphics/cgcontext_gstate_restore_test.m | CoreGraphics Foundation | 120
 FND-nsinvocation-struct | tools/tests/apitests/foundation/nsinvocation_struct_return_test.m | Foundation | 120
 APPKIT-nswindow-content-layout-rect | tools/tests/apitests/appkit/nswindow_content_layout_rect_test.m | AppKit Foundation | 120
+APPKIT-nsmenu-context-menu-plugins | tools/tests/apitests/appkit/nsmenu_allows_context_menu_plugins_test.m | AppKit Foundation | 120
+APPKIT-nsmenu-layout-direction | tools/tests/apitests/appkit/nsmenu_user_interface_layout_direction_test.m | AppKit Foundation | 120
+APPKIT-nsmenuitem-badge | tools/tests/apitests/appkit/nsmenuitem_badge_test.m | AppKit Foundation | 120
+CORESERVICES-fsref-thread | tools/tests/apitests/coreservices/fsref_registry_thread_test.c | CoreServices CoreFoundation | 120
+APPKIT-nswindow-titlebar-group-a | tools/tests/apitests/appkit/nswindow_titlebar_group_a_test.m | AppKit QuartzCore CoreGraphics Foundation | 120
+APPKIT-group-a-firefox | tools/tests/apitests/appkit/appkit_group_a_firefox_test.m | AppKit Foundation | 120
+APPKIT-group-c-firefox | tools/tests/apitests/appkit/appkit_group_c_firefox_test.m | AppKit Foundation | 120
+QUARTZCORE-calayer-firefox-props | tools/tests/apitests/quartzcore/calayer_firefox_props_test.m | QuartzCore Foundation | 120

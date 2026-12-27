@@ -4622,6 +4622,16 @@ static char kEdenWindowSnapshotDisableCountKey;
 
 @end
 
+@implementation NSWindow (EdenTitlebarLayoutDirection)
+
+-(NSUserInterfaceLayoutDirection)windowTitlebarLayoutDirection {
+    if (NSApp != nil && [NSApp respondsToSelector:@selector(userInterfaceLayoutDirection)])
+        return [NSApp userInterfaceLayoutDirection];
+    return NSUserInterfaceLayoutDirectionLeftToRight;
+}
+
+@end
+
 void CGNativeBorderFrameWidthsForStyle(unsigned styleMask,CGFloat *top,CGFloat *left,
                                        CGFloat *bottom,CGFloat *right);
 

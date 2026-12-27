@@ -1605,6 +1605,15 @@ static const char kNSViewInputContextKey = 0;
    return _wantsLayer;
 }
 
+-(BOOL)wantsUpdateLayer {
+   return [self methodForSelector:@selector(drawRect:)] ==
+          [NSView instanceMethodForSelector:@selector(drawRect:)];
+}
+
+-(void)updateLayer {
+   // Subclasses override to update backing layer properties instead of drawRect:.
+}
+
 static const char kNSViewClipsToBoundsKey = 0;
 
 -(BOOL)clipsToBounds {
@@ -2343,16 +2352,32 @@ NSRect _appkit_align_rect_with_options(NSRect rect, NSAlignmentOptions options) 
            CGContextClipToRects(graphicsPort, rects, rectsCount);
 
       // [_window dirtyRect:[self convertRect:rect toView:nil]];
-       if (_layer != nil) {
-           configureLayerGeometry(self);
-           [_layer _renderSelfInContext:graphicsPort];
-       }
-
+       BOOL useUpdateLayer = (_layer != nil && [self wantsUpdateLayer]);
        if ([NSGraphicsContext inQuartzDebugMode]) {
+           if (_layer != nil) {
+               configureLayerGeometry(self);
+               [_layer _renderSelfInContext:graphicsPort];
+           }
            [[NSColor yellowColor] set];
            NSRectFill(rect);
        }
-      else {
+       else if (useUpdateLayer) {
+           NSAppearance *eff = [self effectiveAppearance];
+           if (eff != nil) {
+               [eff performAsCurrentDrawingAppearance:^{
+                   [self updateLayer];
+               }];
+           } else {
+               [self updateLayer];
+           }
+           configureLayerGeometry(self);
+           [_layer _renderSelfInContext:graphicsPort];
+       }
+       else {
+           if (_layer != nil) {
+               configureLayerGeometry(self);
+               [_layer _renderSelfInContext:graphicsPort];
+           }
            NSAppearance *eff = [self effectiveAppearance];
            if (eff != nil) {
                [eff performAsCurrentDrawingAppearance:^{
@@ -2452,12 +2477,24 @@ NSRect _appkit_align_rect_with_options(NSRect rect, NSAlignmentOptions options) 
    [self setUpGState];
 
    NSAppearance *eff = [self effectiveAppearance];
-   if (eff != nil) {
-      [eff performAsCurrentDrawingAppearance:^{
-         [self drawRect:drawRect];
-      }];
+   if (_layer != nil && [self wantsUpdateLayer]) {
+      if (eff != nil) {
+         [eff performAsCurrentDrawingAppearance:^{
+            [self updateLayer];
+         }];
+      } else {
+         [self updateLayer];
+      }
+      configureLayerGeometry(self);
+      [_layer _renderSelfInContext:graphicsPort];
    } else {
-      [self drawRect:drawRect];
+      if (eff != nil) {
+         [eff performAsCurrentDrawingAppearance:^{
+            [self drawRect:drawRect];
+         }];
+      } else {
+         [self drawRect:drawRect];
+      }
    }
 
    CGContextRestoreGState(graphicsPort);
@@ -2868,4 +2905,25 @@ static NSTextInputContext *s_currentInputContext = nil;
    }
    return NO;
 }
+@end
+
+@implementation NSView (EdenFirefoxGroupA)
+
+-(void)willOpenMenu:(NSMenu *)menu withEvent:(NSEvent *)event {
+   (void)menu;
+   (void)event;
+}
+
+-(void)didCloseMenu:(NSMenu *)menu withEvent:(NSEvent *)event {
+   (void)menu;
+   (void)event;
+}
+
+-(void)showContextMenuForSelection:(id)sender {
+   NSResponder *next = [self nextResponder];
+   if (next && [next respondsToSelector:_cmd]) {
+      [next performSelector:_cmd withObject:sender];
+   }
+}
+
 @end
