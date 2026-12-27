@@ -73,9 +73,10 @@ public struct EnvironmentObject<ObjectType: ObservableObject> {
     }
 
     public var projectedValue: Binding<ObjectType> {
+        var current = _store
         return Binding(
-            get: { self.wrappedValue },
-            set: { _ in }
+            get: { current ?? self.wrappedValue },
+            set: { current = $0 }
         )
     }
 
@@ -148,7 +149,20 @@ public struct RoundedBorderTextFieldStyle: TextFieldStyle {
     public init() {}
 
     public func _body(configuration: TextField<_Label>) -> some View {
-        return configuration
+        _ModifiedView(content: configuration) { content, environment in
+            let node = resolveViewToLayoutNode(content, environment: environment)
+            let padded = LayoutNode.padding(
+                EdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6),
+                node
+            )
+            let border = LayoutNode.shape(
+                .roundedRectangle(cornerRadius: 5),
+                fill: Color(storage: .semantic(.windowBackground, opacity: 1.0)),
+                stroke: Color(storage: .semantic(.border, opacity: 1.0)),
+                lineWidth: 1
+            )
+            return .background(background: border, child: padded)
+        }
     }
 }
 
@@ -426,9 +440,10 @@ public struct NSApplicationDelegateAdaptor<Delegate: NSObject & NSApplicationDel
     }
 
     public var projectedValue: Binding<Delegate> {
+        let box = _box
         return Binding(
             get: { self.wrappedValue },
-            set: { _ in }
+            set: { box.delegate = $0 }
         )
     }
 }

@@ -1607,7 +1607,7 @@ public struct _TextFieldStyleLabel: View, _LayoutNodeConvertible {
     public typealias Body = Never
     fileprivate let _builder: (EnvironmentValues) -> LayoutNode
 
-    fileprivate init(_builder: @escaping (EnvironmentValues) -> LayoutNode) {
+    public init(_builder: @escaping (EnvironmentValues) -> LayoutNode) {
         self._builder = _builder
     }
 
