@@ -707,10 +707,16 @@ static void lw_lookup_user(const char *username, lw_user_info_t *out) {
     memset(out, 0, sizeof(*out));
     strncpy(out->username, username ? username : "root", sizeof(out->username) - 1);
     strncpy(out->gecos, out->username, sizeof(out->gecos) - 1);
-    strncpy(out->home, "/var/root", sizeof(out->home) - 1);
+    if (strcmp(out->username, "root") == 0) {
+        strncpy(out->home, "/var/root", sizeof(out->home) - 1);
+        out->uid = 0;
+        out->gid = 0;
+    } else {
+        snprintf(out->home, sizeof(out->home), "/Users/%s", out->username);
+        out->uid = 501;
+        out->gid = 20;
+    }
     strncpy(out->shell, "/bin/zsh", sizeof(out->shell) - 1);
-    out->uid = (strcmp(out->username, "root") == 0) ? 0 : 501;
-    out->gid = (strcmp(out->username, "root") == 0) ? 0 : 20;
 
     /* Check /etc/eden-passwd first (authoritative local user DB) */
     FILE *f = fopen("/etc/eden-passwd", "r");
@@ -748,8 +754,12 @@ static void lw_lookup_user(const char *username, lw_user_info_t *out) {
                     out->gecos[sizeof(out->gecos) - 1] = '\0';
                 }
                 if (fields[8] && fields[8][0]) {
-                    strncpy(out->home, fields[8], sizeof(out->home) - 1);
-                    out->home[sizeof(out->home) - 1] = '\0';
+                    /* Legacy dev /etc/eden-passwd entries may list /var/root for
+                     * non-root users; prefer /Users/<username> unless root. */
+                    if (out->uid == 0 || strcmp(fields[8], "/var/root") != 0) {
+                        strncpy(out->home, fields[8], sizeof(out->home) - 1);
+                        out->home[sizeof(out->home) - 1] = '\0';
+                    }
                 }
                 if (fields[9] && fields[9][0]) {
                     strncpy(out->shell, fields[9], sizeof(out->shell) - 1);
@@ -1780,18 +1790,63 @@ static void write_ready_marker(const char *path, const char *user, uint32_t dw, 
     fclose(f);
 }
 
+static void lw_ensure_dir_owned(const char *path, mode_t mode, uid_t uid, gid_t gid) {
+    if (mkdir(path, mode) == 0) {
+        (void)chmod(path, mode);
+        if (geteuid() == 0) {
+            (void)chown(path, uid, gid);
+        }
+    }
+}
+
+static void lw_ensure_user_home(const lw_user_info_t *uinfo) {
+    if (!uinfo || uinfo->home[0] != '/')
+        return;
+
+    /* Ensure parent directory (e.g. /Users) exists as 0755 root:0. */
+    char parent[256];
+    snprintf(parent, sizeof(parent), "%s", uinfo->home);
+    char *slash = strrchr(parent, '/');
+    if (slash && slash != parent) {
+        *slash = '\0';
+        (void)mkdir(parent, 0755);
+    }
+
+    /* Home directory and standard macOS 26.0 folders and modes. */
+    lw_ensure_dir_owned(uinfo->home, 0750, uinfo->uid, uinfo->gid);
+
+    static const struct {
+        const char *rel;
+        mode_t mode;
+    } kHomeDirs[] = {
+        {"Desktop", 0700},
+        {"Documents", 0700},
+        {"Downloads", 0700},
+        {"Library", 0700},
+        {"Library/Application Support", 0700},
+        {"Library/Caches", 0700},
+        {"Library/Logs", 0700},
+        {"Library/Logs/DiagnosticReports", 0700},
+        {"Library/Preferences", 0700},
+        {"Movies", 0700},
+        {"Music", 0700},
+        {"Pictures", 0700},
+        {"Public", 0755},
+        {"Public/Drop Box", 0733},
+    };
+    char buf[512];
+    for (size_t i = 0; i < sizeof(kHomeDirs) / sizeof(kHomeDirs[0]); i++) {
+        int n = snprintf(buf, sizeof(buf), "%s/%s", uinfo->home, kHomeDirs[i].rel);
+        if (n > 0 && (size_t)n < sizeof(buf)) {
+            lw_ensure_dir_owned(buf, kHomeDirs[i].mode, uinfo->uid, uinfo->gid);
+        }
+    }
+}
+
 static pid_t spawn_session_agent(const char *path, const char *log_path,
                                  const lw_user_info_t *uinfo) {
     if (access(path, X_OK) != 0)
         return -1;
-
-    posix_spawn_file_actions_t fa;
-    posix_spawn_file_actions_init(&fa);
-    posix_spawn_file_actions_addopen(&fa, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
-    posix_spawn_file_actions_addopen(&fa, STDOUT_FILENO, log_path, O_WRONLY | O_CREAT | O_APPEND,
-                                     0644);
-    posix_spawn_file_actions_addopen(&fa, STDERR_FILENO, log_path, O_WRONLY | O_CREAT | O_APPEND,
-                                     0644);
 
     char user_env[96], log_env[96], home_env[160];
     snprintf(user_env, sizeof(user_env), "USER=%s", uinfo ? uinfo->username : "root");
@@ -1808,6 +1863,58 @@ static pid_t spawn_session_agent(const char *path, const char *log_path,
                     "LANG=en_US.UTF-8",
                     "PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
                     NULL};
+
+    if (uinfo && uinfo->uid != 0 && geteuid() == 0) {
+        int log_fd = open(log_path, O_WRONLY | O_CREAT | O_APPEND, 0644);
+        if (log_fd >= 0) {
+            (void)fchown(log_fd, uinfo->uid, uinfo->gid);
+        }
+        pid_t pid = fork();
+        if (pid == 0) {
+            (void)setpgid(0, 0);
+            int devnull = open("/dev/null", O_RDONLY);
+            if (devnull >= 0) {
+                (void)dup2(devnull, STDIN_FILENO);
+                if (devnull > STDERR_FILENO)
+                    close(devnull);
+            }
+            if (log_fd >= 0) {
+                (void)dup2(log_fd, STDOUT_FILENO);
+                (void)dup2(log_fd, STDERR_FILENO);
+                if (log_fd > STDERR_FILENO)
+                    close(log_fd);
+            }
+            (void)initgroups(uinfo->username, (int)uinfo->gid);
+            if (setgid(uinfo->gid) != 0 || setuid(uinfo->uid) != 0) {
+                _exit(126);
+            }
+            if (uinfo->home[0] == '/') {
+                (void)chdir(uinfo->home);
+            }
+            execve(path, argv, envp);
+            _exit(127);
+        }
+        if (log_fd >= 0)
+            close(log_fd);
+        if (pid > 0) {
+            fprintf(stderr, "LOGINWINDOW: launched session agent %s pid=%d uid=%u\n", path,
+                    (int)pid, (unsigned)uinfo->uid);
+            LW_LOG_INFO("launched session agent %s pid=%d uid=%u", path, (int)pid,
+                        (unsigned)uinfo->uid);
+            return pid;
+        }
+        fprintf(stderr, "LOGINWINDOW: failed to fork %s errno=%d\n", path, errno);
+        return -1;
+    }
+
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_addopen(&fa, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
+    posix_spawn_file_actions_addopen(&fa, STDOUT_FILENO, log_path, O_WRONLY | O_CREAT | O_APPEND,
+                                     0644);
+    posix_spawn_file_actions_addopen(&fa, STDERR_FILENO, log_path, O_WRONLY | O_CREAT | O_APPEND,
+                                     0644);
+
     posix_spawnattr_t attr;
     posix_spawnattr_init(&attr);
     posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETPGROUP);
@@ -2157,6 +2264,7 @@ int main(int argc, char **argv) {
         }
 
         /* ---- Phase 2: Active Desktop Session ---- */
+        lw_ensure_user_home(&uinfo);
         pthread_mutex_lock(&g_state_mu);
         g_session_cycle++;
         g_state = LW_STATE_SESSION;

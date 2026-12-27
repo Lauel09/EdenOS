@@ -7,3 +7,4 @@
 nobody:*:-2:-2::0:0:Unprivileged User:/var/empty:/usr/bin/false
 root::0:0::0:0:System Administrator:/var/root:/bin/zsh
 daemon:*:1:1::0:0:System Services:/var/root:/usr/bin/false
+eden:edUX.Y0I3hXPQ:501:20::0:0:Eden User:/Users/eden:/bin/zsh

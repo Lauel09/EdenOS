@@ -219,15 +219,17 @@ static inline bool eden_ai_prefs_save(const eden_ai_prefs_t *p) {
     if (eden_ai_prefs_save_file(EDEN_AI_PREFS_SYSTEM_PATH, p)) {
         return true;
     }
-    const char *home = getenv("HOME");
-    if (home && *home) {
-        char d1[1024], d2[1024], upath[1024];
-        snprintf(d1, sizeof(d1), "%s/Library", home);
-        snprintf(d2, sizeof(d2), "%s/Library/Preferences", home);
-        snprintf(upath, sizeof(upath), "%s/Library/Preferences/org.edenos.ai.plist", home);
-        mkdir(d1, 0755);
-        mkdir(d2, 0755);
-        return eden_ai_prefs_save_file(upath, p);
+    if (geteuid() != 0) {
+        const char *home = getenv("HOME");
+        if (home && *home) {
+            char d1[1024], d2[1024], upath[1024];
+            snprintf(d1, sizeof(d1), "%s/Library", home);
+            snprintf(d2, sizeof(d2), "%s/Library/Preferences", home);
+            snprintf(upath, sizeof(upath), "%s/Library/Preferences/org.edenos.ai.plist", home);
+            mkdir(d1, 0700);
+            mkdir(d2, 0700);
+            return eden_ai_prefs_save_file(upath, p);
+        }
     }
     return false;
 }
