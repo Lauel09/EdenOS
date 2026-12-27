@@ -1350,12 +1350,14 @@ static void O2InitGlyphCacheShards(void) {
 }
 
 static void O2InitDualPolarityLUTs(void) {
+   /* Measured against CoreGraphics/CoreText InterVariable output: a half
+      covered pixel maps to ~50% ink in both polarities. */
    static const double kBeta[2][4] = {
-    { 0.86, 0.78, 0.70, 0.62 },
-    { 1.72, 1.66, 1.60, 1.50 }
+    { 0.40, 0.40, 0.40, 0.40 },
+    { 1.865, 1.865, 1.865, 1.865 }
    };
-   static const double kFgEnd[2] = { 0.11, 0.96 };
-   static const double kBgEnd[2] = { 0.96, 0.11 };
+   static const double kFgEnd[2] = { 0.0, 1.0 };
+   static const double kBgEnd[2] = { 1.0, 0.0 };
    int i,p,s;
 
    for(i=0;i<256;i++){
@@ -1522,12 +1524,28 @@ static BOOL O2GlyphSnapshotCopyFrom(O2GlyphSnapshot *snap,const O2GlyphCacheSlot
    return YES;
 }
 
-static double O2TrueTypeDarkenEm1000(double ppem) {
-   if(ppem<=10.0) return 325.0;
-   if(ppem<=16.0) return 325.0-((ppem-10.0)/6.0)*100.0;
-   if(ppem<=28.0) return 225.0-((ppem-16.0)/12.0)*100.0;
-   if(ppem<42.0)  return 125.0-((ppem-28.0)/14.0)*125.0;
-   return 0.0;
+static double O2TrueTypeDarkenEm1000(double ppem,BOOL darkPolarity) {
+   /* Fitted stem thickening (thousandths of em) from macOS ink measurements.
+      Dark text needs more dilation at small sizes than dark-on-light text. */
+   static const double kLight[][2] = {
+    { 11.0, 75.0 }, { 13.0, 205.0 }, { 15.0, 180.0 }, { 17.0, 195.0 },
+    { 24.0, 150.0 }, { 26.0, 155.0 }, { 30.0, 165.0 }, { 42.0, 170.0 },
+    { 64.0, 135.0 }
+   };
+   static const double kDark[][2] = {
+    { 11.0, 330.0 }, { 13.0, 495.0 }, { 15.0, 470.0 }, { 17.0, 470.0 },
+    { 24.0, 360.0 }, { 26.0, 345.0 }, { 30.0, 300.0 }, { 42.0, 215.0 },
+    { 64.0, 135.0 }
+   };
+   const double (*pts)[2]=darkPolarity?kDark:kLight;
+   const int n=(int)(sizeof(kLight)/sizeof(kLight[0]));
+   int i;
+   if(ppem<=pts[0][0]) return pts[0][1];
+   if(ppem>=pts[n-1][0]) return pts[n-1][1];
+   for(i=1;i<n && ppem>pts[i][0];i++)
+    ;
+   double t=(ppem-pts[i-1][0])/(pts[i][0]-pts[i-1][0]);
+   return pts[i-1][1]+t*(pts[i][1]-pts[i-1][1]);
 }
 
 static BOOL O2GlyphCacheLookupOrRender(O2Font_freetype *font,
@@ -1559,7 +1577,7 @@ static BOOL O2GlyphCacheLookupOrRender(O2Font_freetype *font,
 
    BOOL antialias=(key->raster_flags & 0x01u)!=0;
    unsigned darkenMode=(key->raster_flags>>1)&0x07u;
-   BOOL isCFF=O2FontFreeTypeIsCFF(font);
+   BOOL darkPolarity=(key->raster_flags & 0x20u)!=0;
    uint8_t phase=key->subpixel_x_phase & 7u;
 
    uint8_t *renderedBuf=NULL;
@@ -1608,11 +1626,11 @@ static BOOL O2GlyphCacheLookupOrRender(O2Font_freetype *font,
     FT_GlyphSlot slot=face->glyph;
     if(slot->format==FT_GLYPH_FORMAT_OUTLINE){
      FT_Pos dx_26_6=0,dy_26_6=0;
-     if(!isCFF && antialias && darkenMode>0){
+     if(antialias && darkenMode>0){
       static const double kMult[5]={ 0.0, 0.55, 0.85, 1.00, 1.25 };
       double ms=(darkenMode<5)?kMult[darkenMode]:1.00;
       double ppem=(double)key->px_size_y_26_6/64.0;
-      double dEm=O2TrueTypeDarkenEm1000(ppem);
+      double dEm=O2TrueTypeDarkenEm1000(ppem,darkPolarity);
       if(dEm>0.0 && ms>0.0){
        dx_26_6=(FT_Pos)(llround(ms*(dEm/10000.0)*ppem*64.0*0.5)*2);
        dy_26_6=dx_26_6/3;
@@ -1925,8 +1943,12 @@ static BOOL O2PrepareFastGlyphBatch(O2Context_builtin *self,O2GState *gState,O2F
    int style=gState->_fontSmoothingStyle;
    int lutStyle=0;
    unsigned darkenMode=0;
+   BOOL darkPolarity=((54u*out->fgR8+183u*out->fgG8+19u*out->fgB8)>>8)>=128u;
    if(effectiveAntialias){
-    if(!effectiveSmooth || style==0){
+    if(!effectiveSmooth){
+     lutStyle=0;
+     darkenMode=0;
+    } else if(style==0){
      lutStyle=0;
      darkenMode=1;
     } else if(style==1){
@@ -1941,7 +1963,7 @@ static BOOL O2PrepareFastGlyphBatch(O2Context_builtin *self,O2GState *gState,O2F
     }
    }
    out->lutStyle=lutStyle;
-   out->rasterFlags=(uint8_t)((effectiveAntialias?1u:0u)|((darkenMode&7u)<<1)|(FT_HAS_COLOR(O2FontFreeTypeFace(font))?0x10u:0u));
+   out->rasterFlags=(uint8_t)((effectiveAntialias?1u:0u)|((darkenMode&7u)<<1)|(darkPolarity?0x20u:0u)|(FT_HAS_COLOR(O2FontFreeTypeFace(font))?0x10u:0u));
 
    O2ColorRef bgColor=O2ContextGetFontSmoothingBackgroundColor(self);
    if(bgColor!=nil){

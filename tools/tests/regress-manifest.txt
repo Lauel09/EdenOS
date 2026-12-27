@@ -82,6 +82,7 @@ tier1 | P8-APPKIT-3b-storyboard | both | sh tools/tests/HB-P8-APPKIT-3b-storyboa
 tier1 | P8-FONT-3-harfbuzz  | both | sh tools/tests/HB-P8-FONT-3-coretext-harfbuzz-gate.sh --arch {ARCH}
 tier1 | P0-LIVE-2-o2font    | both | sh tools/tests/HB-P0-LIVE-2-o2font-gate.sh --arch {ARCH}
 tier1 | P8-FONT-4-appkit    | both | sh tools/tests/HB-P8-FONT-4-appkit-typography-gate.sh --arch {ARCH}
+tier1 | CG-text-weight       | arm64 | sh tools/tests/HB-CG-text-weight-gate.sh --arch {ARCH}
 tier1 | P0-LIVE-1-swap-xts  | both | sh tools/tests/HB-P0-LIVE-1-swap-jetsam-gate.sh --arch {ARCH}
 tier1 | P7-T9-menubar-sui   | both | sh tools/tests/HB-P7-menubar-statusitem-gate.sh --arch {ARCH}
 tier1 | P7-T10-login-logout | both | bash tools/tests/HB-P7-login-logout-lifecycle-gate.sh --arch {ARCH}
