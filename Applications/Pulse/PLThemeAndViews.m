@@ -16,25 +16,47 @@ static NSColor *PLHex(uint32_t hex, CGFloat alpha) {
                                alpha:alpha];
 }
 
-NSFont *PLTabularFont(CGFloat size, NSFontWeight weight) {
-    static NSMutableDictionary<NSString *, NSFont *> *sCache = nil;
-    if (!sCache) {
-        sCache = [NSMutableDictionary dictionaryWithCapacity:8];
+NSFont *PLSystemFont(CGFloat size, NSFontWeight weight) {
+    static NSMutableDictionary<NSString *, NSFont *> *sSysCache = nil;
+    if (!sSysCache) {
+        sSysCache = [NSMutableDictionary dictionaryWithCapacity:12];
     }
-    NSString *key = [NSString stringWithFormat:@"%.2f_%.2f", (double)size, (double)weight];
-    NSFont *cached = sCache[key];
+    CGFloat intSz = round(size);
+    NSString *key = [NSString stringWithFormat:@"s_%.0f_%.2f", (double)intSz, (double)weight];
+    NSFont *cached = sSysCache[key];
+    if (cached) {
+        return cached;
+    }
+    NSFont *f = [NSFont systemFontOfSize:intSz weight:weight];
+    if (!f) {
+        f = [NSFont systemFontOfSize:intSz];
+    }
+    if (f) {
+        sSysCache[key] = f;
+    }
+    return f;
+}
+
+NSFont *PLTabularFont(CGFloat size, NSFontWeight weight) {
+    static NSMutableDictionary<NSString *, NSFont *> *sTabCache = nil;
+    if (!sTabCache) {
+        sTabCache = [NSMutableDictionary dictionaryWithCapacity:8];
+    }
+    CGFloat intSz = round(size);
+    NSString *key = [NSString stringWithFormat:@"t_%.0f_%.2f", (double)intSz, (double)weight];
+    NSFont *cached = sTabCache[key];
     if (cached) {
         return cached;
     }
     NSFont *f = nil;
     if ([NSFont respondsToSelector:@selector(monospacedDigitSystemFontOfSize:weight:)]) {
-        f = [NSFont monospacedDigitSystemFontOfSize:size weight:weight];
+        f = [NSFont monospacedDigitSystemFontOfSize:intSz weight:weight];
     }
     if (!f) {
-        f = [NSFont systemFontOfSize:size weight:weight];
+        f = PLSystemFont(intSz, weight);
     }
     if (f) {
-        sCache[key] = f;
+        sTabCache[key] = f;
     }
     return f;
 }
@@ -129,35 +151,39 @@ static BOOL sPLCachedPrefsMissing = NO;
         [NSAppearance appearanceNamed:(dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua)];
 
     if (dark) {
-        t.toolbarTop = PLHex(inactive ? 0x2F2F31u : 0x3A3A3Cu, 1.0);
-        t.toolbarBottom = PLHex(inactive ? 0x28282Au : 0x2D2D2Fu, 1.0);
-        t.toolbarBorder = PLHex(0x1A1A1Cu, 1.0);
-        t.toolbarBtnBg = PLHex(inactive ? 0x38383Au : 0x4A4A4Cu, 1.0);
+        t.toolbarTop = PLHex(inactive ? 0x2F2F31u : 0x3C3C3Eu, 1.0);
+        t.toolbarBottom = PLHex(inactive ? 0x272729u : 0x2E2E30u, 1.0);
+        t.toolbarBorder = PLHex(0x18181Au, 1.0);
+        t.titleText = PLHex(inactive ? 0x8A8A8Eu : 0xE6E6E8u, 1.0);
+        t.toolbarBtnBg = PLHex(inactive ? 0x38383Au : 0x4E4E50u, 1.0);
         t.toolbarBtnBorder = PLHex(0x1E1E20u, 1.0);
-        t.toolbarBtnGlyph = PLHex(inactive ? 0x88888Cu : 0xE6E6E8u, 1.0);
-        t.toolbarBtnDisabledGlyph = PLHex(0x636366u, 1.0);
+        t.toolbarBtnGlyph = PLHex(inactive ? 0x86868Au : 0xEBEBEDu, 1.0);
+        t.toolbarBtnDisabledGlyph = PLHex(0x6C6C70u, 1.0);
 
-        t.tabSelectedBg = PLHex(inactive ? 0x48484Au : 0x5E5E60u, 1.0);
+        t.tabSelectedBg = PLHex(inactive ? 0x4A4A4Cu : 0x636366u, 1.0);
         t.tabSelectedText = PLHex(inactive ? 0xB8B8BCu : 0xFFFFFFu, 1.0);
-        t.tabUnselectedBg = PLHex(inactive ? 0x343436u : 0x4A4A4Cu, 1.0);
-        t.tabUnselectedText = PLHex(inactive ? 0x8A8A8Eu : 0xDCDCE0u, 1.0);
-        t.tabBorder = PLHex(0x202022u, 1.0);
+        t.tabUnselectedTop = PLHex(inactive ? 0x3A3A3Cu : 0x4C4C4Eu, 1.0);
+        t.tabUnselectedBottom = PLHex(inactive ? 0x343436u : 0x444446u, 1.0);
+        t.tabUnselectedText = PLHex(inactive ? 0x8A8A8Eu : 0xE0E0E4u, 1.0);
+        t.tabBorder = PLHex(0x1E1E20u, 1.0);
 
-        t.headerBg = PLHex(0x28282Au, 1.0);
-        t.headerBorder = PLHex(0x3C3C3Eu, 1.0);
-        t.headerText = PLHex(0xAEAEB2u, 1.0);
+        t.headerTop = PLHex(0x2D2D2Fu, 1.0);
+        t.headerBottom = PLHex(0x262628u, 1.0);
+        t.headerDivider = PLHex(0x424244u, 1.0);
+        t.headerBorder = PLHex(0x3A3A3Cu, 1.0);
+        t.headerText = PLHex(0xB8B8BCu, 1.0);
         t.headerActiveText = PLHex(0xFFFFFFu, 1.0);
 
         t.rowEvenBg = PLHex(0x1E1E1Eu, 1.0);
         t.rowOddBg = PLHex(0x262628u, 1.0);
         t.rowSelectedBg = PLHex(inactive ? 0x3F3F41u : 0x0A60FFu, 1.0);
-        t.primaryText = PLHex(0xE8E8EAu, 1.0);
+        t.primaryText = PLHex(0xEAEAEAu, 1.0);
         t.secondaryText = PLHex(0x9A9A9Eu, 1.0);
 
         t.bottomBg = PLHex(0x2A2A2Cu, 1.0);
         t.bottomCardBg = PLHex(0x1E1E1Eu, 1.0);
-        t.bottomCardBorder = PLHex(0x464648u, 1.0);
-        t.bottomDivider = PLHex(0x3A3A3Cu, 1.0);
+        t.bottomCardBorder = PLHex(0x4C4C4Eu, 1.0);
+        t.bottomDivider = PLHex(0x3C3C3Eu, 1.0);
 
         t.cpuSystemColor = PLHex(0xFF453Au, 1.0);
         t.cpuUserColor = PLHex(0x0A84FFu, 1.0);
@@ -165,41 +191,45 @@ static BOOL sPLCachedPrefsMissing = NO;
         t.memMidColor = PLHex(0xFFD60Au, 1.0);
         t.memHighColor = PLHex(0xFF453Au, 1.0);
     } else {
-        t.toolbarTop = PLHex(inactive ? 0xF3F3F3u : 0xE8E6E8u, 1.0);
-        t.toolbarBottom = PLHex(inactive ? 0xEAEAEAu : 0xD2D0D2u, 1.0);
-        t.toolbarBorder = PLHex(0xB4B2B4u, 1.0);
-        t.toolbarBtnBg = PLHex(inactive ? 0xF5F5F5u : 0xF2F2F2u, 1.0);
+        t.toolbarTop = PLHex(inactive ? 0xF5F5F5u : 0xEBE9EBu, 1.0);
+        t.toolbarBottom = PLHex(inactive ? 0xECECECu : 0xD3D1D3u, 1.0);
+        t.toolbarBorder = PLHex(0xB2B0B2u, 1.0);
+        t.titleText = PLHex(inactive ? 0x8C8C8Eu : 0x262626u, 1.0);
+        t.toolbarBtnBg = PLHex(inactive ? 0xF7F7F7u : 0xF6F6F6u, 1.0);
         t.toolbarBtnBorder = PLHex(0xBEBCBEu, 1.0);
-        t.toolbarBtnGlyph = PLHex(inactive ? 0x8E8E93u : 0x4A4A4Au, 1.0);
-        t.toolbarBtnDisabledGlyph = PLHex(0xB4B4B8u, 1.0);
+        t.toolbarBtnGlyph = PLHex(inactive ? 0x909094u : 0x4E4E4Eu, 1.0);
+        t.toolbarBtnDisabledGlyph = PLHex(0xAEAEB2u, 1.0);
 
-        t.tabSelectedBg = PLHex(inactive ? 0xA8A8AAu : 0x686768u, 1.0);
+        t.tabSelectedBg = PLHex(inactive ? 0xA8A8AAu : 0x6C6B6Cu, 1.0);
         t.tabSelectedText = PLHex(0xFFFFFFu, 1.0);
-        t.tabUnselectedBg = PLHex(inactive ? 0xF5F5F5u : 0xF2F2F2u, 1.0);
-        t.tabUnselectedText = PLHex(inactive ? 0x88888Au : 0x333333u, 1.0);
-        t.tabBorder = PLHex(0xB8B6B8u, 1.0);
+        t.tabUnselectedTop = PLHex(inactive ? 0xF8F8F8u : 0xFCFCFCu, 1.0);
+        t.tabUnselectedBottom = PLHex(inactive ? 0xF0F0F0u : 0xECECECu, 1.0);
+        t.tabUnselectedText = PLHex(inactive ? 0x8A8A8Cu : 0x2C2C2Cu, 1.0);
+        t.tabBorder = PLHex(0xB4B2B4u, 1.0);
 
-        t.headerBg = PLHex(0xFFFFFFu, 1.0);
-        t.headerBorder = PLHex(0xD8D8D8u, 1.0);
-        t.headerText = PLHex(0x3C3C3Cu, 1.0);
+        t.headerTop = PLHex(0xFFFFFFu, 1.0);
+        t.headerBottom = PLHex(0xF6F6F6u, 1.0);
+        t.headerDivider = PLHex(0xCACACAu, 1.0);
+        t.headerBorder = PLHex(0xB8B8B8u, 1.0);
+        t.headerText = PLHex(0x363636u, 1.0);
         t.headerActiveText = PLHex(0x111111u, 1.0);
 
         t.rowEvenBg = PLHex(0xFFFFFFu, 1.0);
         t.rowOddBg = PLHex(0xF5F5F5u, 1.0);
         t.rowSelectedBg = PLHex(inactive ? 0xDCDCDCu : 0x0063E1u, 1.0);
         t.primaryText = PLHex(0x1A1A1Au, 1.0);
-        t.secondaryText = PLHex(0x666666u, 1.0);
+        t.secondaryText = PLHex(0x606060u, 1.0);
 
         t.bottomBg = PLHex(0xECECECu, 1.0);
         t.bottomCardBg = PLHex(0xFFFFFFu, 1.0);
-        t.bottomCardBorder = PLHex(0xCFCFCFu, 1.0);
-        t.bottomDivider = PLHex(0xE2E2E2u, 1.0);
+        t.bottomCardBorder = PLHex(0xB0B0B0u, 1.0);
+        t.bottomDivider = PLHex(0xD2D2D2u, 1.0);
 
-        t.cpuSystemColor = PLHex(0xE03131u, 1.0);
+        t.cpuSystemColor = PLHex(0xE02826u, 1.0);
         t.cpuUserColor = PLHex(0x007AFFu, 1.0);
         t.memLowColor = PLHex(0x2B9E48u, 1.0);
         t.memMidColor = PLHex(0xD99B00u, 1.0);
-        t.memHighColor = PLHex(0xE03131u, 1.0);
+        t.memHighColor = PLHex(0xE02826u, 1.0);
     }
     return t;
 }
@@ -208,17 +238,22 @@ static BOOL sPLCachedPrefsMissing = NO;
 
 /* Original vector Eden icons (14x14 pt), zero heap allocation, crisp at 1x/2x. */
 void PLDrawRowIcon(PLRowIconKind kind, NSRect r, BOOL dark) {
-    CGFloat x = r.origin.x;
-    CGFloat y = r.origin.y;
+    if (kind == PLRowIconNone) {
+        return;
+    }
+    CGFloat x = floor(r.origin.x);
+    CGFloat y = floor(r.origin.y);
     if (kind == PLRowIconPulse) {
         NSBezierPath *bg = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(x + 1, y + 1, 12, 12)
                                                            xRadius:2.5
                                                            yRadius:2.5];
-        [PLHex(0x182622u, 1.0) setFill];
+        [PLHex(0x162420u, 1.0) setFill];
         [bg fill];
         [PLHex(0x34B391u, 1.0) setStroke];
         NSBezierPath *w = [NSBezierPath bezierPath];
         [w setLineWidth:1.3];
+        [w setLineJoinStyle:NSLineJoinStyleRound];
+        [w setLineCapStyle:NSLineCapStyleRound];
         [w moveToPoint:NSMakePoint(x + 2.2, y + 7.0)];
         [w lineToPoint:NSMakePoint(x + 4.8, y + 7.0)];
         [w lineToPoint:NSMakePoint(x + 6.2, y + 3.4)];
@@ -226,18 +261,28 @@ void PLDrawRowIcon(PLRowIconKind kind, NSRect r, BOOL dark) {
         [w lineToPoint:NSMakePoint(x + 9.4, y + 7.0)];
         [w lineToPoint:NSMakePoint(x + 11.8, y + 7.0)];
         [w stroke];
+    } else if (kind == PLRowIconSystemUI) {
+        NSBezierPath *box =
+            [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(x + 1.5, y + 1.5, 11, 11)
+                                            xRadius:2.0
+                                            yRadius:2.0];
+        [PLHex(dark ? 0x2B3A4Au : 0xDDE8F6u, 1.0) setFill];
+        [box fill];
+        [PLHex(dark ? 0x5B86B4u : 0x4A6FA5u, 1.0) setStroke];
+        [box setLineWidth:1.0];
+        [box stroke];
+        [PLHex(dark ? 0x5B86B4u : 0x4A6FA5u, 1.0) setFill];
+        NSRectFill(NSMakeRect(x + 2.0, y + 2.0, 10.0, 2.5));
     } else if (kind == PLRowIconApp) {
         NSBezierPath *box =
             [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(x + 1.5, y + 1.5, 11, 11)
-                                            xRadius:2.2
-                                            yRadius:2.2];
-        [PLHex(dark ? 0x34495Eu : 0xE8EEF5u, 1.0) setFill];
+                                            xRadius:2.5
+                                            yRadius:2.5];
+        [PLHex(dark ? 0x26443Au : 0xDDF0E8u, 1.0) setFill];
         [box fill];
-        [PLHex(dark ? 0x6C92B8u : 0x4A6FA5u, 1.0) setStroke];
+        [PLHex(dark ? 0x34B391u : 0x1F7A63u, 1.0) setStroke];
         [box setLineWidth:1.0];
         [box stroke];
-        [PLHex(dark ? 0x6C92B8u : 0x4A6FA5u, 1.0) setFill];
-        NSRectFill(NSMakeRect(x + 2.0, y + 2.0, 10.0, 2.5));
     } else if (kind == PLRowIconNetwork) {
         NSBezierPath *ring =
             [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(x + 1.5, y + 1.5, 11, 11)];
@@ -253,20 +298,10 @@ void PLDrawRowIcon(PLRowIconKind kind, NSRect r, BOOL dark) {
         [line moveToPoint:NSMakePoint(x + 7.0, y + 2.0)];
         [line lineToPoint:NSMakePoint(x + 7.0, y + 12.0)];
         [line stroke];
-    } else {
-        NSBezierPath *doc =
-            [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(x + 2.5, y + 1.5, 9, 11)
-                                            xRadius:1.2
-                                            yRadius:1.2];
-        [PLHex(dark ? 0x3A3A3Cu : 0xF7F7F7u, 1.0) setFill];
-        [doc fill];
-        [PLHex(dark ? 0x7A7A7Eu : 0xADADADu, 1.0) setStroke];
-        [doc setLineWidth:1.0];
-        [doc stroke];
     }
 }
 
-/* ---- Catalina Toolbar Button (original Eden vector glyphs) ---- */
+/* ---- Catalina Toolbar Button (crisp vector glyphs, solid 8-tooth gear) ---- */
 
 @interface PLToolbarButton ()
 @property (nonatomic, assign) BOOL pressed;
@@ -290,7 +325,7 @@ void PLDrawRowIcon(PLRowIconKind kind, NSRect r, BOOL dark) {
 
     NSColor *bg = t.toolbarBtnBg;
     if (self.pressed && self.isEnabled) {
-        bg = t.dark ? PLHex(0x5E5E60u, 1.0) : PLHex(0xDAD8DAu, 1.0);
+        bg = t.dark ? PLHex(0x626264u, 1.0) : PLHex(0xD8D6D8u, 1.0);
     }
     [bg setFill];
     [pill fill];
@@ -299,11 +334,10 @@ void PLDrawRowIcon(PLRowIconKind kind, NSRect r, BOOL dark) {
     [pill stroke];
 
     NSColor *fg = self.isEnabled ? t.toolbarBtnGlyph : t.toolbarBtnDisabledGlyph;
-    CGFloat cx = NSMidX(self.bounds);
-    CGFloat cy = NSMidY(self.bounds);
+    CGFloat cx = floor(NSMidX(self.bounds)) + 0.5;
+    CGFloat cy = floor(NSMidY(self.bounds)) + 0.5;
 
     if (self.glyph == PLToolbarGlyphQuit) {
-        /* Octagon badge with X */
         CGFloat rad = 5.8;
         CGFloat d = rad * 0.42;
         NSBezierPath *oct = [NSBezierPath bezierPath];
@@ -319,14 +353,25 @@ void PLDrawRowIcon(PLRowIconKind kind, NSRect r, BOOL dark) {
         [fg setFill];
         [oct fill];
 
-        [bg setStroke];
-        NSBezierPath *x = [NSBezierPath bezierPath];
-        [x setLineWidth:1.8];
-        [x moveToPoint:NSMakePoint(cx - 2.6, cy - 2.6)];
-        [x lineToPoint:NSMakePoint(cx + 2.6, cy + 2.6)];
-        [x moveToPoint:NSMakePoint(cx - 2.6, cy + 2.6)];
-        [x lineToPoint:NSMakePoint(cx + 2.6, cy - 2.6)];
-        [x stroke];
+        [bg setFill];
+        /* Two crisp filled diagonal bars for the 'x' inside the stop octagon */
+        const CGFloat a = 2.6;
+        const CGFloat w = 0.85;
+        NSBezierPath *bar1 = [NSBezierPath bezierPath];
+        [bar1 moveToPoint:NSMakePoint(cx - a - w, cy - a + w)];
+        [bar1 lineToPoint:NSMakePoint(cx - a + w, cy - a - w)];
+        [bar1 lineToPoint:NSMakePoint(cx + a + w, cy + a - w)];
+        [bar1 lineToPoint:NSMakePoint(cx + a - w, cy + a + w)];
+        [bar1 closePath];
+        [bar1 fill];
+
+        NSBezierPath *bar2 = [NSBezierPath bezierPath];
+        [bar2 moveToPoint:NSMakePoint(cx - a + w, cy + a + w)];
+        [bar2 lineToPoint:NSMakePoint(cx - a - w, cy + a - w)];
+        [bar2 lineToPoint:NSMakePoint(cx + a - w, cy - a - w)];
+        [bar2 lineToPoint:NSMakePoint(cx + a + w, cy - a + w)];
+        [bar2 closePath];
+        [bar2 fill];
     } else if (self.glyph == PLToolbarGlyphInfo) {
         NSBezierPath *circ =
             [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(cx - 5.8, cy - 5.8, 11.6, 11.6)];
@@ -337,27 +382,48 @@ void PLDrawRowIcon(PLRowIconKind kind, NSRect r, BOOL dark) {
         NSRectFill(NSMakeRect(cx - 0.9, cy - 3.3, 1.8, 4.4));
         NSRectFill(NSMakeRect(cx - 0.9, cy + 2.1, 1.8, 1.6));
     } else {
-        /* Actions gear + small disclosure chevron */
-        CGFloat gx = cx - 4.0;
-        [fg setStroke];
-        NSBezierPath *ring =
-            [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(gx - 3.2, cy - 3.2, 6.4, 6.4)];
-        [ring setLineWidth:1.8];
-        [ring stroke];
-        for (int k = 0; k < 8; k++) {
-            double a = (double)k * (M_PI / 4.0);
-            NSBezierPath *tooth = [NSBezierPath bezierPath];
-            [tooth setLineWidth:1.7];
-            [tooth moveToPoint:NSMakePoint(gx + (CGFloat)cos(a) * 3.5, cy + (CGFloat)sin(a) * 3.5)];
-            [tooth lineToPoint:NSMakePoint(gx + (CGFloat)cos(a) * 5.6, cy + (CGFloat)sin(a) * 5.6)];
-            [tooth stroke];
+        /* Crisp solid 8-tooth gear + filled downward disclosure triangle */
+        CGFloat gx = cx - 4.5;
+        NSBezierPath *gear = [NSBezierPath bezierPath];
+        const int teeth = 8;
+        const CGFloat rOuter = 5.8;
+        const CGFloat rInner = 4.1;
+        for (int k = 0; k < teeth; k++) {
+            double base = (double)k * (2.0 * M_PI / (double)teeth);
+            double a0 = base - 0.16;
+            double a1 = base + 0.16;
+            double a2 = base + (M_PI / (double)teeth) - 0.16;
+            double a3 = base + (M_PI / (double)teeth) + 0.16;
+            NSPoint p0 = NSMakePoint(gx + (CGFloat)cos(a0) * rOuter, cy + (CGFloat)sin(a0) * rOuter);
+            NSPoint p1 = NSMakePoint(gx + (CGFloat)cos(a1) * rOuter, cy + (CGFloat)sin(a1) * rOuter);
+            NSPoint p2 = NSMakePoint(gx + (CGFloat)cos(a2) * rInner, cy + (CGFloat)sin(a2) * rInner);
+            NSPoint p3 = NSMakePoint(gx + (CGFloat)cos(a3) * rInner, cy + (CGFloat)sin(a3) * rInner);
+            if (k == 0) {
+                [gear moveToPoint:p0];
+            } else {
+                [gear lineToPoint:p0];
+            }
+            [gear lineToPoint:p1];
+            [gear lineToPoint:p2];
+            [gear lineToPoint:p3];
         }
-        NSBezierPath *chev = [NSBezierPath bezierPath];
-        [chev setLineWidth:1.3];
-        [chev moveToPoint:NSMakePoint(cx + 4.0, cy + 1.5)];
-        [chev lineToPoint:NSMakePoint(cx + 6.5, cy - 1.3)];
-        [chev lineToPoint:NSMakePoint(cx + 9.0, cy + 1.5)];
-        [chev stroke];
+        [gear closePath];
+        [fg setFill];
+        [gear fill];
+
+        NSBezierPath *hole =
+            [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(gx - 2.0, cy - 2.0, 4.0, 4.0)];
+        [bg setFill];
+        [hole fill];
+
+        /* Crisp filled disclosure triangle */
+        NSBezierPath *tri = [NSBezierPath bezierPath];
+        [tri moveToPoint:NSMakePoint(cx + 4.5, cy + 1.5)];
+        [tri lineToPoint:NSMakePoint(cx + 9.5, cy + 1.5)];
+        [tri lineToPoint:NSMakePoint(cx + 7.0, cy - 2.0)];
+        [tri closePath];
+        [fg setFill];
+        [tri fill];
     }
 }
 
@@ -377,7 +443,7 @@ void PLDrawRowIcon(PLRowIconKind kind, NSRect r, BOOL dark) {
 
 @end
 
-/* ---- Catalina 5-Tab Segmented Pill Control ---- */
+/* ---- Catalina 5-Tab Segmented Pill Control (pixel-exact centered labels) ---- */
 
 @implementation PLTabBarControl
 
@@ -398,9 +464,12 @@ void PLDrawRowIcon(PLRowIconKind kind, NSRect r, BOOL dark) {
     [NSGraphicsContext saveGraphicsState];
     [outer addClip];
 
-    [t.tabUnselectedBg setFill];
-    NSRectFill(bounds);
+    NSGradient *unselectedGrad =
+        [[NSGradient alloc] initWithStartingColor:t.tabUnselectedBottom
+                                      endingColor:t.tabUnselectedTop];
+    [unselectedGrad drawInRect:bounds angle:90.0];
 
+    NSFont *font = PLSystemFont(12.0, NSFontWeightRegular);
     CGFloat segW = bounds.size.width / (CGFloat)n;
     for (NSUInteger i = 0; i < n; i++) {
         CGFloat x0 = floor(bounds.origin.x + (CGFloat)i * segW);
@@ -417,18 +486,15 @@ void PLDrawRowIcon(PLRowIconKind kind, NSRect r, BOOL dark) {
             NSRectFill(NSMakeRect(x0, bounds.origin.y, 1.0, bounds.size.height));
         }
 
-        NSMutableParagraphStyle *ps = [[NSMutableParagraphStyle alloc] init];
-        ps.alignment = NSTextAlignmentCenter;
         NSDictionary *attrs = @{
-            NSFontAttributeName : [NSFont systemFontOfSize:12.0 weight:NSFontWeightRegular],
+            NSFontAttributeName : font,
             NSForegroundColorAttributeName : sel ? t.tabSelectedText : t.tabUnselectedText,
-            NSParagraphStyleAttributeName : ps
         };
         NSString *title = self.titles[i];
         NSSize tsz = [title sizeWithAttributes:attrs];
+        CGFloat tx = floor(segRect.origin.x + (segRect.size.width - tsz.width) * 0.5);
         CGFloat ty = floor(segRect.origin.y + (segRect.size.height - tsz.height) * 0.5);
-        [title drawInRect:NSMakeRect(segRect.origin.x, ty, segRect.size.width, tsz.height + 1.0)
-            withAttributes:attrs];
+        [title drawAtPoint:NSMakePoint(tx, ty) withAttributes:attrs];
     }
 
     [NSGraphicsContext restoreGraphicsState];
@@ -462,7 +528,28 @@ void PLDrawRowIcon(PLRowIconKind kind, NSRect r, BOOL dark) {
 
 @end
 
-/* ---- Catalina Toolbar Gradient Bar ---- */
+/* ---- Catalina Search Field with visible "Search" hint ---- */
+
+@implementation PLSearchField
+
+- (void)drawRect:(NSRect)dirtyRect {
+    [super drawRect:dirtyRect];
+    if (self.stringValue.length == 0 && self.window.firstResponder != self.currentEditor) {
+        NSDictionary *attrs = @{
+            NSFontAttributeName : PLSystemFont(12.0, NSFontWeightRegular),
+            NSForegroundColorAttributeName : PLHex(0x8E8E93u, 1.0),
+        };
+        NSString *hint = @"Search";
+        NSSize sz = [hint sizeWithAttributes:attrs];
+        CGFloat tx = floor(self.bounds.origin.x + 24.0);
+        CGFloat ty = floor((self.bounds.size.height - sz.height) * 0.5);
+        [hint drawAtPoint:NSMakePoint(tx, ty) withAttributes:attrs];
+    }
+}
+
+@end
+
+/* ---- Catalina Unified 54pt Titlebar + Toolbar Gradient ---- */
 
 @implementation PLToolbarView
 
@@ -477,13 +564,71 @@ void PLDrawRowIcon(PLRowIconKind kind, NSRect r, BOOL dark) {
     NSGradient *grad = [[NSGradient alloc] initWithStartingColor:t.toolbarBottom
                                                      endingColor:t.toolbarTop];
     [grad drawInRect:b angle:90.0];
+
+    /* Top subtle highlight + crisp bottom chrome divider */
     [t.toolbarBorder setFill];
     NSRectFill(NSMakeRect(0.0, 0.0, b.size.width, 1.0));
+
+    /* Centered unclipped window title in the top 24pt band */
+    if (self.windowTitleText.length > 0 && b.size.height >= 48.0) {
+        NSDictionary *attrs = @{
+            NSFontAttributeName : PLSystemFont(13.0, NSFontWeightRegular),
+            NSForegroundColorAttributeName : t.titleText,
+        };
+        NSSize tsz = [self.windowTitleText sizeWithAttributes:attrs];
+        CGFloat tx = floor((b.size.width - tsz.width) * 0.5);
+        CGFloat ty = floor(b.size.height - 22.0 + (20.0 - tsz.height) * 0.5);
+        [self.windowTitleText drawAtPoint:NSMakePoint(MAX(74.0, tx), ty) withAttributes:attrs];
+    }
 }
 
 @end
 
-/* ---- Catalina Table Header Cell (22pt + Sort Chevron) ---- */
+/* ---- Catalina Crisp Alternating-Row NSTableView ---- */
+
+@implementation PLTableView
+
+- (void)drawBackgroundInClipRect:(NSRect)clipRect {
+    PLTheme *t = self.theme ?: [PLTheme themeForDark:NO inactive:NO];
+    [t.rowEvenBg setFill];
+    NSRectFill(clipRect);
+
+    CGFloat rh = self.rowHeight;
+    if (rh < 1.0) {
+        rh = 18.0;
+    }
+    NSInteger firstRow = (NSInteger)floor(clipRect.origin.y / rh);
+    if (firstRow < 0) {
+        firstRow = 0;
+    }
+    NSInteger lastRow = (NSInteger)ceil(NSMaxY(clipRect) / rh);
+    [t.rowOddBg setFill];
+    for (NSInteger r = firstRow; r <= lastRow; r++) {
+        if ((r & 1) == 1) {
+            NSRectFill(NSMakeRect(clipRect.origin.x, (CGFloat)r * rh, clipRect.size.width, rh));
+        }
+    }
+}
+
+- (void)highlightSelectionInClipRect:(NSRect)clipRect {
+    NSIndexSet *sel = [self selectedRowIndexes];
+    if (sel.count == 0) {
+        return;
+    }
+    PLTheme *t = self.theme ?: [PLTheme themeForDark:NO inactive:NO];
+    [t.rowSelectedBg setFill];
+    [sel enumerateIndexesUsingBlock:^(NSUInteger idx, BOOL *stop) {
+        (void)stop;
+        NSRect rr = [self rectOfRow:(NSInteger)idx];
+        if (NSIntersectsRect(rr, clipRect)) {
+            NSRectFill(rr);
+        }
+    }];
+}
+
+@end
+
+/* ---- Catalina Table Header Cell (22pt, crisp "|" dividers, right-aligned chev) ---- */
 
 @implementation PLTableHeaderCell
 
@@ -495,55 +640,63 @@ void PLDrawRowIcon(PLRowIconKind kind, NSRect r, BOOL dark) {
 - (void)drawWithFrame:(NSRect)cellFrame inView:(NSView *)controlView {
     (void)controlView;
     PLTheme *t = self.theme ?: [PLTheme themeForDark:NO inactive:NO];
-    [t.headerBg setFill];
-    NSRectFill(cellFrame);
+    NSGradient *grad = [[NSGradient alloc] initWithStartingColor:t.headerBottom
+                                                     endingColor:t.headerTop];
+    [grad drawInRect:cellFrame angle:90.0];
 
-    /* Subtle bottom + right divider */
+    /* Crisp full-height "|" divider on right edge + bottom border */
     [t.headerBorder setFill];
     NSRectFill(NSMakeRect(cellFrame.origin.x, NSMaxY(cellFrame) - 1.0, cellFrame.size.width, 1.0));
-    NSRectFill(
-        NSMakeRect(NSMaxX(cellFrame) - 1.0, cellFrame.origin.y + 3.0, 1.0, cellFrame.size.height - 6.0));
+    [t.headerDivider setFill];
+    NSRectFill(NSMakeRect(NSMaxX(cellFrame) - 1.0, cellFrame.origin.y, 1.0, cellFrame.size.height));
 
-    CGFloat rightPad = self.sortActive ? 16.0 : 6.0;
-    NSRect textRect = NSMakeRect(cellFrame.origin.x + 6.0, cellFrame.origin.y + 3.0,
-                                 MAX(4.0, cellFrame.size.width - 6.0 - rightPad),
-                                 MAX(10.0, cellFrame.size.height - 5.0));
-
-    NSMutableParagraphStyle *ps = [[NSMutableParagraphStyle alloc] init];
-    ps.alignment = self.alignment;
-    ps.lineBreakMode = NSLineBreakByTruncatingTail;
-    NSFont *font =
-        [NSFont systemFontOfSize:11.0 weight:(self.sortActive ? NSFontWeightSemibold : NSFontWeightRegular)];
+    NSFont *font = PLSystemFont(11.0, self.sortActive ? NSFontWeightSemibold : NSFontWeightRegular);
     NSDictionary *attrs = @{
         NSFontAttributeName : font,
         NSForegroundColorAttributeName : self.sortActive ? t.headerActiveText : t.headerText,
-        NSParagraphStyleAttributeName : ps
     };
     NSString *title = self.stringValue ?: @"";
-    [title drawInRect:textRect withAttributes:attrs];
+    NSSize tsz = [title sizeWithAttributes:attrs];
 
-    if (self.sortActive && cellFrame.size.width >= 24.0) {
-        CGFloat cx = NSMaxX(cellFrame) - 9.0;
-        CGFloat cy = NSMidY(cellFrame);
-        NSBezierPath *tri = [NSBezierPath bezierPath];
-        if (self.sortAscending) {
-            [tri moveToPoint:NSMakePoint(cx - 3.5, cy + 2.0)];
-            [tri lineToPoint:NSMakePoint(cx, cy - 2.0)];
-            [tri lineToPoint:NSMakePoint(cx + 3.5, cy + 2.0)];
-        } else {
-            [tri moveToPoint:NSMakePoint(cx - 3.5, cy - 2.0)];
-            [tri lineToPoint:NSMakePoint(cx, cy + 2.0)];
-            [tri lineToPoint:NSMakePoint(cx + 3.5, cy - 2.0)];
+    CGFloat rightPad = self.sortActive ? 22.0 : 14.0;
+    if (self.isLastColumn && self.rightAligned) {
+        rightPad += 16.0;
+    }
+    CGFloat ty = floor(cellFrame.origin.y + (cellFrame.size.height - tsz.height) * 0.5);
+    CGFloat tx = cellFrame.origin.x + 8.0;
+    if (self.rightAligned) {
+        tx = floor(NSMaxX(cellFrame) - rightPad - tsz.width);
+        if (tx < cellFrame.origin.x + 4.0) {
+            tx = cellFrame.origin.x + 4.0;
         }
-        [tri closePath];
-        [t.headerText setFill];
-        [tri fill];
+    }
+    [title drawAtPoint:NSMakePoint(tx, ty) withAttributes:attrs];
+
+    if (self.sortActive && cellFrame.size.width >= 26.0) {
+        CGFloat cx = floor(NSMaxX(cellFrame) - 9.0) + 0.5;
+        CGFloat cy = floor(NSMidY(cellFrame)) + 0.5;
+        NSBezierPath *chev = [NSBezierPath bezierPath];
+        [chev setLineWidth:1.25];
+        [chev setLineCapStyle:NSLineCapStyleRound];
+        [chev setLineJoinStyle:NSLineJoinStyleRound];
+        /* Note: NSTableHeaderView is flipped (y grows downward) */
+        if (self.sortAscending) {
+            [chev moveToPoint:NSMakePoint(cx - 3.0, cy + 1.5)];
+            [chev lineToPoint:NSMakePoint(cx, cy - 1.5)];
+            [chev lineToPoint:NSMakePoint(cx + 3.0, cy + 1.5)];
+        } else {
+            [chev moveToPoint:NSMakePoint(cx - 3.0, cy - 1.5)];
+            [chev lineToPoint:NSMakePoint(cx, cy + 1.5)];
+            [chev lineToPoint:NSMakePoint(cx + 3.0, cy - 1.5)];
+        }
+        [t.headerText setStroke];
+        [chev stroke];
     }
 }
 
 @end
 
-/* ---- Process Name Cell with 14x14 Eden Icon ---- */
+/* ---- Process Name Cell (12pt crisp integer text + optional Eden icon) ---- */
 
 @implementation PLProcessNameCell
 
@@ -555,33 +708,85 @@ void PLDrawRowIcon(PLRowIconKind kind, NSRect r, BOOL dark) {
 }
 
 - (void)drawInteriorWithFrame:(NSRect)cellFrame inView:(NSView *)controlView {
-    CGFloat iconSize = 14.0;
-    CGFloat ix = cellFrame.origin.x + 5.0;
-    CGFloat iy = floor(cellFrame.origin.y + (cellFrame.size.height - iconSize) * 0.5);
-    PLDrawRowIcon(self.iconKind, NSMakeRect(ix, iy, iconSize, iconSize), self.darkMode);
+    (void)controlView;
+    CGFloat iconSlot = 22.0;
+    if (self.iconKind != PLRowIconNone) {
+        CGFloat iconSize = 14.0;
+        CGFloat ix = floor(cellFrame.origin.x + 6.0);
+        CGFloat iy = floor(cellFrame.origin.y + (cellFrame.size.height - iconSize) * 0.5);
+        PLDrawRowIcon(self.iconKind, NSMakeRect(ix, iy, iconSize, iconSize), self.darkMode);
+    }
 
-    NSRect textFrame = cellFrame;
-    textFrame.origin.x += iconSize + 9.0;
-    textFrame.size.width = MAX(0.0, textFrame.size.width - (iconSize + 9.0));
-    textFrame.origin.y += 1.0;
-    [super drawInteriorWithFrame:textFrame inView:controlView];
+    NSString *str = self.stringValue ?: @"";
+    NSFont *font = self.font ?: PLSystemFont(12.0, NSFontWeightRegular);
+    NSColor *color = self.textColor ?: [NSColor blackColor];
+    NSDictionary *attrs = @{
+        NSFontAttributeName : font,
+        NSForegroundColorAttributeName : color,
+    };
+    NSSize tsz = [str sizeWithAttributes:attrs];
+    CGFloat tx = floor(cellFrame.origin.x + iconSlot + 2.0);
+    CGFloat ty = floor(cellFrame.origin.y + (cellFrame.size.height - tsz.height) * 0.5);
+    CGFloat maxW = MAX(0.0, cellFrame.size.width - iconSlot - 6.0);
+
+    [NSGraphicsContext saveGraphicsState];
+    NSRectClip(NSMakeRect(tx, cellFrame.origin.y, maxW, cellFrame.size.height));
+    [str drawAtPoint:NSMakePoint(tx, ty) withAttributes:attrs];
+    [NSGraphicsContext restoreGraphicsState];
 }
 
 @end
 
-/* ---- Catalina 115pt Bottom Summary Panel with Rolling Graphs ---- */
+/* ---- Right/Left-Aligned Crisp Tabular Cell ---- */
 
-static const NSUInteger kPLGraphCap = 60;
+@implementation PLNumericCell
+
+- (id)copyWithZone:(NSZone *)zone {
+    PLNumericCell *copy = [super copyWithZone:zone];
+    copy.rightAligned = self.rightAligned;
+    copy.isLastColumn = self.isLastColumn;
+    return copy;
+}
+
+- (void)drawInteriorWithFrame:(NSRect)cellFrame inView:(NSView *)controlView {
+    (void)controlView;
+    NSString *str = self.stringValue ?: @"";
+    NSFont *font = self.font ?: PLTabularFont(12.0, NSFontWeightRegular);
+    NSColor *color = self.textColor ?: [NSColor blackColor];
+    NSDictionary *attrs = @{
+        NSFontAttributeName : font,
+        NSForegroundColorAttributeName : color,
+    };
+    NSSize tsz = [str sizeWithAttributes:attrs];
+    CGFloat ty = floor(cellFrame.origin.y + (cellFrame.size.height - tsz.height) * 0.5);
+    CGFloat rightPad = self.isLastColumn ? 30.0 : 14.0;
+    CGFloat tx = self.rightAligned ? floor(NSMaxX(cellFrame) - rightPad - tsz.width)
+                                   : floor(cellFrame.origin.x + 8.0);
+    if (tx < cellFrame.origin.x + 4.0) {
+        tx = cellFrame.origin.x + 4.0;
+    }
+
+    [NSGraphicsContext saveGraphicsState];
+    NSRectClip(cellFrame);
+    [str drawAtPoint:NSMakePoint(tx, ty) withAttributes:attrs];
+    [NSGraphicsContext restoreGraphicsState];
+}
+
+@end
+
+/* ---- Catalina 115pt Bottom Summary Panel with Area Waveform Graphs ---- */
+
+static const NSUInteger kPLGraphCap = 90;
 
 @interface PLSummaryPanelView () {
-    double _cpuSysHist[60];
-    double _cpuUsrHist[60];
-    double _memHist[60];
-    double _energyHist[60];
-    double _diskReadHist[60];
-    double _diskWriteHist[60];
-    double _netInHist[60];
-    double _netOutHist[60];
+    double _cpuSysHist[90];
+    double _cpuUsrHist[90];
+    double _memHist[90];
+    double _energyHist[90];
+    double _diskReadHist[90];
+    double _diskWriteHist[90];
+    double _netInHist[90];
+    double _netOutHist[90];
     NSUInteger _histHead;
     NSUInteger _histCount;
 }
@@ -631,44 +836,44 @@ static const NSUInteger kPLGraphCap = 60;
               rect:(NSRect)r
              theme:(PLTheme *)t {
     NSDictionary *lAttrs = @{
-        NSFontAttributeName : [NSFont systemFontOfSize:11.0 weight:NSFontWeightRegular],
-        NSForegroundColorAttributeName : t.primaryText
+        NSFontAttributeName : PLSystemFont(11.0, NSFontWeightRegular),
+        NSForegroundColorAttributeName : t.primaryText,
     };
-    NSMutableParagraphStyle *rps = [[NSMutableParagraphStyle alloc] init];
-    rps.alignment = NSTextAlignmentRight;
     NSDictionary *vAttrs = @{
         NSFontAttributeName : PLTabularFont(11.0, NSFontWeightRegular),
         NSForegroundColorAttributeName : valColor ?: t.primaryText,
-        NSParagraphStyleAttributeName : rps
     };
-    [label drawInRect:NSMakeRect(r.origin.x, r.origin.y, r.size.width * 0.62, r.size.height)
-        withAttributes:lAttrs];
-    [val drawInRect:NSMakeRect(r.origin.x + r.size.width * 0.50, r.origin.y, r.size.width * 0.50,
-                               r.size.height)
-        withAttributes:vAttrs];
+    NSSize lsz = [label sizeWithAttributes:lAttrs];
+    NSSize vsz = [val sizeWithAttributes:vAttrs];
+    CGFloat ly = floor(r.origin.y + (r.size.height - lsz.height) * 0.5);
+    CGFloat vy = floor(r.origin.y + (r.size.height - vsz.height) * 0.5);
+    [label drawAtPoint:NSMakePoint(floor(r.origin.x), ly) withAttributes:lAttrs];
+    [val drawAtPoint:NSMakePoint(floor(NSMaxX(r) - vsz.width - 4.0), vy) withAttributes:vAttrs];
 }
 
-- (void)_drawStackedGraphInRect:(NSRect)r
-                          title:(NSString *)title
-                         seriesA:(const double *)a
-                         colorA:(NSColor *)colA
-                         seriesB:(const double *)b
-                         colorB:(NSColor *)colB
-                       maxScale:(double)maxScale
-                          theme:(PLTheme *)t {
+- (void)_drawAreaGraphInRect:(NSRect)r
+                       title:(NSString *)title
+                     seriesA:(const double *)a
+                      colorA:(NSColor *)colA
+                     seriesB:(const double *)b
+                      colorB:(NSColor *)colB
+                    maxScale:(double)maxScale
+                       theme:(PLTheme *)t {
     NSDictionary *tAttrs = @{
-        NSFontAttributeName : [NSFont systemFontOfSize:9.5 weight:NSFontWeightMedium],
-        NSForegroundColorAttributeName : t.secondaryText
+        NSFontAttributeName : PLSystemFont(10.0, NSFontWeightSemibold),
+        NSForegroundColorAttributeName : t.secondaryText,
     };
     NSSize tsz = [title sizeWithAttributes:tAttrs];
     CGFloat tx = floor(r.origin.x + (r.size.width - tsz.width) * 0.5);
-    [title drawAtPoint:NSMakePoint(MAX(r.origin.x, tx), NSMaxY(r) - 14.0) withAttributes:tAttrs];
+    CGFloat ty = floor(NSMaxY(r) - tsz.height - 2.0);
+    [title drawAtPoint:NSMakePoint(MAX(r.origin.x, tx), ty) withAttributes:tAttrs];
+
+    CGFloat ruleY = floor(ty - 3.0);
+    [t.bottomDivider setFill];
+    NSRectFill(NSMakeRect(r.origin.x + 2.0, ruleY, MAX(4.0, r.size.width - 4.0), 1.0));
 
     NSRect gr = NSMakeRect(r.origin.x + 2.0, r.origin.y + 2.0, MAX(10.0, r.size.width - 4.0),
-                           MAX(10.0, r.size.height - 20.0));
-    [t.bottomDivider setFill];
-    NSRectFill(NSMakeRect(gr.origin.x, NSMaxY(gr), gr.size.width, 1.0));
-
+                           MAX(10.0, ruleY - r.origin.y - 4.0));
     if (_histCount == 0) {
         return;
     }
@@ -685,27 +890,57 @@ static const NSUInteger kPLGraphCap = 60;
         }
     }
 
-    CGFloat barW = gr.size.width / (CGFloat)kPLGraphCap;
+    /* Smooth Catalina-style stacked polygon/area graph anchored at bottom-right */
+    CGFloat step = gr.size.width / (CGFloat)(kPLGraphCap - 1);
     NSUInteger pad = kPLGraphCap - _histCount;
+
+    if (b) {
+        NSBezierPath *totArea = [NSBezierPath bezierPath];
+        NSBezierPath *totLine = [NSBezierPath bezierPath];
+        CGFloat xFirst = gr.origin.x + (CGFloat)pad * step;
+        [totArea moveToPoint:NSMakePoint(xFirst, gr.origin.y)];
+        for (NSUInteger i = 0; i < _histCount; i++) {
+            double vt = [self _histVal:a offsetFromOldest:i] + [self _histVal:b offsetFromOldest:i];
+            CGFloat x = gr.origin.x + (CGFloat)(pad + i) * step;
+            CGFloat y = gr.origin.y + (CGFloat)MIN(1.0, MAX(0.0, vt / scale)) * gr.size.height;
+            [totArea lineToPoint:NSMakePoint(x, y)];
+            if (i == 0) {
+                [totLine moveToPoint:NSMakePoint(x, y)];
+            } else {
+                [totLine lineToPoint:NSMakePoint(x, y)];
+            }
+        }
+        [totArea lineToPoint:NSMakePoint(NSMaxX(gr), gr.origin.y)];
+        [totArea closePath];
+        [[colB colorWithAlphaComponent:0.55] setFill];
+        [totArea fill];
+        [colB setStroke];
+        [totLine setLineWidth:1.2];
+        [totLine stroke];
+    }
+
+    NSBezierPath *aArea = [NSBezierPath bezierPath];
+    NSBezierPath *aLine = [NSBezierPath bezierPath];
+    CGFloat xFirst = gr.origin.x + (CGFloat)pad * step;
+    [aArea moveToPoint:NSMakePoint(xFirst, gr.origin.y)];
     for (NSUInteger i = 0; i < _histCount; i++) {
         double va = [self _histVal:a offsetFromOldest:i];
-        double vb = b ? [self _histVal:b offsetFromOldest:i] : 0.0;
-        CGFloat x = gr.origin.x + (CGFloat)(pad + i) * barW;
-        CGFloat ha = (CGFloat)MIN(1.0, MAX(0.0, va / scale)) * gr.size.height;
-        CGFloat hb = (CGFloat)MIN(1.0, MAX(0.0, vb / scale)) * gr.size.height;
-        if (ha + hb > gr.size.height) {
-            hb = MAX(0.0, gr.size.height - ha);
-        }
-        CGFloat w = MAX(1.0, ceil(barW));
-        if (ha >= 0.5) {
-            [colA setFill];
-            NSRectFill(NSMakeRect(x, gr.origin.y, w, ha));
-        }
-        if (b && hb >= 0.5) {
-            [colB setFill];
-            NSRectFill(NSMakeRect(x, gr.origin.y + ha, w, hb));
+        CGFloat x = gr.origin.x + (CGFloat)(pad + i) * step;
+        CGFloat y = gr.origin.y + (CGFloat)MIN(1.0, MAX(0.0, va / scale)) * gr.size.height;
+        [aArea lineToPoint:NSMakePoint(x, y)];
+        if (i == 0) {
+            [aLine moveToPoint:NSMakePoint(x, y)];
+        } else {
+            [aLine lineToPoint:NSMakePoint(x, y)];
         }
     }
+    [aArea lineToPoint:NSMakePoint(NSMaxX(gr), gr.origin.y)];
+    [aArea closePath];
+    [[colA colorWithAlphaComponent:0.75] setFill];
+    [aArea fill];
+    [colA setStroke];
+    [aLine setLineWidth:1.2];
+    [aLine stroke];
 }
 
 - (void)drawRect:(NSRect)dirtyRect {
@@ -715,15 +950,15 @@ static const NSUInteger kPLGraphCap = 60;
     [t.bottomBg setFill];
     NSRectFill(b);
 
-    /* Top border separating table from bottom summary area */
     [t.headerBorder setFill];
     NSRectFill(NSMakeRect(0.0, NSMaxY(b) - 1.0, b.size.width, 1.0));
 
-    CGFloat cardW = MIN(MAX(560.0, b.size.width - 160.0), b.size.width - 28.0);
-    CGFloat cardX = floor((b.size.width - cardW) * 0.5);
-    NSRect card = NSMakeRect(cardX, 11.0, cardW, b.size.height - 23.0);
+    CGFloat marginX = (b.size.width >= 760.0) ? floor((b.size.width - 570.0) * 0.5) : 16.0;
+    marginX = MAX(16.0, MIN(120.0, marginX));
+    NSRect card = NSMakeRect(marginX + 0.5, 11.5, b.size.width - marginX * 2.0 - 1.0,
+                             b.size.height - 24.0);
 
-    NSBezierPath *box = [NSBezierPath bezierPathWithRoundedRect:card xRadius:5.0 yRadius:5.0];
+    NSBezierPath *box = [NSBezierPath bezierPathWithRoundedRect:card xRadius:4.0 yRadius:4.0];
     [t.bottomCardBg setFill];
     [box fill];
     [t.bottomCardBorder setStroke];
@@ -731,17 +966,19 @@ static const NSUInteger kPLGraphCap = 60;
     [box stroke];
 
     CGFloat colW = floor(card.size.width / 3.0);
-    NSRect leftCol = NSMakeRect(card.origin.x + 12.0, card.origin.y + 8.0, colW - 22.0,
+    CGFloat padX = 12.0;
+    NSRect leftCol = NSMakeRect(card.origin.x + padX, card.origin.y + 8.0, colW - padX * 2.0,
                                 card.size.height - 16.0);
-    NSRect midCol = NSMakeRect(card.origin.x + colW + 8.0, card.origin.y + 6.0, colW - 16.0,
-                               card.size.height - 12.0);
-    NSRect rightCol = NSMakeRect(card.origin.x + colW * 2.0 + 12.0, card.origin.y + 8.0,
-                                 card.size.width - colW * 2.0 - 24.0, card.size.height - 16.0);
+    NSRect midCol = NSMakeRect(card.origin.x + colW + 8.0, card.origin.y + 4.0, colW - 16.0,
+                               card.size.height - 8.0);
+    NSRect rightCol = NSMakeRect(card.origin.x + colW * 2.0 + padX, card.origin.y + 8.0,
+                                 card.size.width - colW * 2.0 - padX * 2.0, card.size.height - 16.0);
 
     [t.bottomDivider setFill];
-    NSRectFill(NSMakeRect(card.origin.x + colW, card.origin.y + 8.0, 1.0, card.size.height - 16.0));
     NSRectFill(
-        NSMakeRect(card.origin.x + colW * 2.0, card.origin.y + 8.0, 1.0, card.size.height - 16.0));
+        NSMakeRect(floor(card.origin.x + colW), card.origin.y + 6.0, 1.0, card.size.height - 12.0));
+    NSRectFill(NSMakeRect(floor(card.origin.x + colW * 2.0), card.origin.y + 6.0, 1.0,
+                          card.size.height - 12.0));
 
     PLSystemSnapshot *s = self.snapshot;
     CGFloat rowH = 18.0;
@@ -757,21 +994,21 @@ static const NSUInteger kPLGraphCap = 60;
         [self _drawKVRow:@"User:"
                    value:[NSString stringWithFormat:@"%.2f%%", s ? s.cpuUserPercent : 0.0]
               valueColor:t.cpuUserColor
-                    rect:NSMakeRect(leftCol.origin.x, topY - 22.0, leftCol.size.width, rowH)
+                    rect:NSMakeRect(leftCol.origin.x, topY - 21.0, leftCol.size.width, rowH)
                    theme:t];
         [self _drawKVRow:@"Idle:"
                    value:[NSString stringWithFormat:@"%.2f%%", s ? s.cpuIdlePercent : 100.0]
               valueColor:t.primaryText
-                    rect:NSMakeRect(leftCol.origin.x, topY - 44.0, leftCol.size.width, rowH)
+                    rect:NSMakeRect(leftCol.origin.x, topY - 42.0, leftCol.size.width, rowH)
                    theme:t];
-        [self _drawStackedGraphInRect:midCol
-                                title:@"CPU LOAD"
-                              seriesA:_cpuSysHist
-                               colorA:t.cpuSystemColor
-                              seriesB:_cpuUsrHist
-                               colorB:t.cpuUserColor
-                             maxScale:100.0
-                                theme:t];
+        [self _drawAreaGraphInRect:midCol
+                             title:@"CPU LOAD"
+                           seriesA:_cpuSysHist
+                            colorA:t.cpuSystemColor
+                           seriesB:_cpuUsrHist
+                            colorB:t.cpuUserColor
+                          maxScale:100.0
+                             theme:t];
         [self _drawKVRow:@"Threads:"
                    value:[NSString stringWithFormat:@"%lu",
                                                     (unsigned long)(s ? s.totalThreadCount : 0)]
@@ -781,7 +1018,7 @@ static const NSUInteger kPLGraphCap = 60;
         [self _drawKVRow:@"Processes:"
                    value:[NSString stringWithFormat:@"%lu", (unsigned long)(s ? s.processCount : 0)]
               valueColor:t.primaryText
-                    rect:NSMakeRect(rightCol.origin.x, topY - 22.0, rightCol.size.width, rowH)
+                    rect:NSMakeRect(rightCol.origin.x, topY - 21.0, rightCol.size.width, rowH)
                    theme:t];
         break;
     }
@@ -811,14 +1048,14 @@ static const NSUInteger kPLGraphCap = 60;
               valueColor:t.primaryText
                     rect:NSMakeRect(leftCol.origin.x, topY - 54.0, leftCol.size.width, rowH)
                    theme:t];
-        [self _drawStackedGraphInRect:midCol
-                                title:@"MEMORY PRESSURE"
-                              seriesA:_memHist
-                               colorA:pCol
-                              seriesB:NULL
-                               colorB:nil
-                             maxScale:100.0
-                                theme:t];
+        [self _drawAreaGraphInRect:midCol
+                             title:@"MEMORY PRESSURE"
+                           seriesA:_memHist
+                            colorA:pCol
+                           seriesB:NULL
+                            colorB:nil
+                          maxScale:100.0
+                             theme:t];
         [self _drawKVRow:@"App Memory:"
                    value:[PLMetricsCollector formatBytes:s ? s.memAppBytes : 0]
               valueColor:t.primaryText
@@ -827,12 +1064,12 @@ static const NSUInteger kPLGraphCap = 60;
         [self _drawKVRow:@"Wired Memory:"
                    value:[PLMetricsCollector formatBytes:s ? s.memWiredBytes : 0]
               valueColor:t.primaryText
-                    rect:NSMakeRect(rightCol.origin.x, topY - 22.0, rightCol.size.width, rowH)
+                    rect:NSMakeRect(rightCol.origin.x, topY - 21.0, rightCol.size.width, rowH)
                    theme:t];
         [self _drawKVRow:@"Compressed:"
                    value:[PLMetricsCollector formatBytes:s ? s.memCompressedBytes : 0]
               valueColor:t.primaryText
-                    rect:NSMakeRect(rightCol.origin.x, topY - 44.0, rightCol.size.width, rowH)
+                    rect:NSMakeRect(rightCol.origin.x, topY - 42.0, rightCol.size.width, rowH)
                    theme:t];
         break;
     }
@@ -848,21 +1085,21 @@ static const NSUInteger kPLGraphCap = 60;
                              stringWithFormat:@"%llu",
                                               (unsigned long long)(s ? s.totalInterruptWakeups : 0)]
               valueColor:t.primaryText
-                    rect:NSMakeRect(leftCol.origin.x, topY - 22.0, leftCol.size.width, rowH)
+                    rect:NSMakeRect(leftCol.origin.x, topY - 21.0, leftCol.size.width, rowH)
                    theme:t];
         [self _drawKVRow:@"Wake Ups/sec:"
                    value:[NSString stringWithFormat:@"%.1f", s ? s.idleWakeupsPerSec : 0.0]
               valueColor:t.primaryText
-                    rect:NSMakeRect(leftCol.origin.x, topY - 44.0, leftCol.size.width, rowH)
+                    rect:NSMakeRect(leftCol.origin.x, topY - 42.0, leftCol.size.width, rowH)
                    theme:t];
-        [self _drawStackedGraphInRect:midCol
-                                title:@"ENERGY ACTIVITY"
-                              seriesA:_energyHist
-                               colorA:t.memLowColor
-                              seriesB:NULL
-                               colorB:nil
-                             maxScale:100.0
-                                theme:t];
+        [self _drawAreaGraphInRect:midCol
+                             title:@"ENERGY ACTIVITY"
+                           seriesA:_energyHist
+                            colorA:t.memLowColor
+                           seriesB:NULL
+                            colorB:nil
+                          maxScale:100.0
+                             theme:t];
         [self _drawKVRow:@"CPU Active:"
                    value:[NSString stringWithFormat:@"%.1f%%", s ? s.cpuTotalPercent : 0.0]
               valueColor:t.primaryText
@@ -871,7 +1108,7 @@ static const NSUInteger kPLGraphCap = 60;
         [self _drawKVRow:@"Processes:"
                    value:[NSString stringWithFormat:@"%lu", (unsigned long)(s ? s.processCount : 0)]
               valueColor:t.primaryText
-                    rect:NSMakeRect(rightCol.origin.x, topY - 22.0, rightCol.size.width, rowH)
+                    rect:NSMakeRect(rightCol.origin.x, topY - 21.0, rightCol.size.width, rowH)
                    theme:t];
         break;
     }
@@ -896,14 +1133,14 @@ static const NSUInteger kPLGraphCap = 60;
               valueColor:t.primaryText
                     rect:NSMakeRect(leftCol.origin.x, topY - 54.0, leftCol.size.width, rowH)
                    theme:t];
-        [self _drawStackedGraphInRect:midCol
-                                title:@"DISK ACTIVITY"
-                              seriesA:_diskReadHist
-                               colorA:t.cpuUserColor
-                              seriesB:_diskWriteHist
-                               colorB:t.cpuSystemColor
-                             maxScale:0.0
-                                theme:t];
+        [self _drawAreaGraphInRect:midCol
+                             title:@"DISK ACTIVITY"
+                           seriesA:_diskReadHist
+                            colorA:t.cpuUserColor
+                           seriesB:_diskWriteHist
+                            colorB:t.cpuSystemColor
+                          maxScale:0.0
+                             theme:t];
         [self _drawKVRow:@"Volume Used:"
                    value:[PLMetricsCollector formatBytes:s ? s.diskUsedBytes : 0]
               valueColor:t.primaryText
@@ -912,7 +1149,7 @@ static const NSUInteger kPLGraphCap = 60;
         [self _drawKVRow:@"Volume Free:"
                    value:[PLMetricsCollector formatBytes:s ? s.diskFreeBytes : 0]
               valueColor:t.primaryText
-                    rect:NSMakeRect(rightCol.origin.x, topY - 22.0, rightCol.size.width, rowH)
+                    rect:NSMakeRect(rightCol.origin.x, topY - 21.0, rightCol.size.width, rowH)
                    theme:t];
         break;
     }
@@ -939,14 +1176,14 @@ static const NSUInteger kPLGraphCap = 60;
               valueColor:t.cpuSystemColor
                     rect:NSMakeRect(leftCol.origin.x, topY - 54.0, leftCol.size.width, rowH)
                    theme:t];
-        [self _drawStackedGraphInRect:midCol
-                                title:@"NETWORK ACTIVITY"
-                              seriesA:_netInHist
-                               colorA:t.cpuUserColor
-                              seriesB:_netOutHist
-                               colorB:t.cpuSystemColor
-                             maxScale:0.0
-                                theme:t];
+        [self _drawAreaGraphInRect:midCol
+                             title:@"NETWORK ACTIVITY"
+                           seriesA:_netInHist
+                            colorA:t.cpuUserColor
+                           seriesB:_netOutHist
+                            colorB:t.cpuSystemColor
+                          maxScale:0.0
+                             theme:t];
         [self _drawKVRow:@"Data Recv/sec:"
                    value:[PLMetricsCollector formatRateBytesPerSec:s ? s.netBytesInPerSec : 0.0]
               valueColor:t.primaryText
@@ -955,13 +1192,13 @@ static const NSUInteger kPLGraphCap = 60;
         [self _drawKVRow:@"Data Sent/sec:"
                    value:[PLMetricsCollector formatRateBytesPerSec:s ? s.netBytesOutPerSec : 0.0]
               valueColor:t.primaryText
-                    rect:NSMakeRect(rightCol.origin.x, topY - 22.0, rightCol.size.width, rowH)
+                    rect:NSMakeRect(rightCol.origin.x, topY - 21.0, rightCol.size.width, rowH)
                    theme:t];
         [self _drawKVRow:@"Interfaces:"
                    value:[NSString stringWithFormat:@"%lu",
                                                     (unsigned long)(s ? s.interfaces.count : 0)]
               valueColor:t.primaryText
-                    rect:NSMakeRect(rightCol.origin.x, topY - 44.0, rightCol.size.width, rowH)
+                    rect:NSMakeRect(rightCol.origin.x, topY - 42.0, rightCol.size.width, rowH)
                    theme:t];
         break;
     }

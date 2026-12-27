@@ -20,7 +20,7 @@ static const CGFloat kPLDefaultW = 800.0;
 static const CGFloat kPLDefaultH = 600.0;
 static const CGFloat kPLMinW = 640.0;
 static const CGFloat kPLMinH = 420.0;
-static const CGFloat kPLToolbarH = 30.0;
+static const CGFloat kPLToolbarH = 32.0;
 static const CGFloat kPLHeaderH = 22.0;
 static const CGFloat kPLRowH = 18.0;
 static const CGFloat kPLBottomH = 115.0;
@@ -41,48 +41,48 @@ typedef struct {
 } PLColSpec;
 
 static const PLColSpec kCPUCols[] = {
-    {"name", "Process Name", 190.0, 100.0, NO, NO},
-    {"cpu", "% CPU", 68.0, 50.0, YES, YES},
-    {"cputime", "CPU Time", 76.0, 56.0, YES, YES},
-    {"threads", "Threads", 60.0, 48.0, YES, YES},
-    {"idlewkups", "Idle Wake Ups", 92.0, 66.0, YES, YES},
-    {"pid", "PID", 54.0, 44.0, YES, NO},
-    {"user", "User", 80.0, 54.0, NO, NO},
+    {"name", "Process Name", 310.0, 120.0, NO, NO},
+    {"cpu", "% CPU", 74.0, 56.0, YES, YES},
+    {"cputime", "CPU Time", 84.0, 62.0, YES, YES},
+    {"threads", "Threads", 68.0, 52.0, YES, YES},
+    {"idlewkups", "Idle Wake Ups", 104.0, 74.0, YES, YES},
+    {"pid", "PID", 60.0, 48.0, YES, NO},
+    {"user", "User", 96.0, 60.0, NO, NO},
 };
 
 static const PLColSpec kMemCols[] = {
-    {"name", "Process Name", 210.0, 100.0, NO, NO},
-    {"mem", "Memory", 86.0, 62.0, YES, YES},
-    {"wired", "Wired", 82.0, 58.0, YES, YES},
-    {"threads", "Threads", 64.0, 48.0, YES, YES},
-    {"pid", "PID", 58.0, 44.0, YES, NO},
-    {"user", "User", 96.0, 54.0, NO, NO},
+    {"name", "Process Name", 360.0, 120.0, NO, NO},
+    {"mem", "Memory", 96.0, 68.0, YES, YES},
+    {"wired", "Wired", 90.0, 64.0, YES, YES},
+    {"threads", "Threads", 74.0, 52.0, YES, YES},
+    {"pid", "PID", 64.0, 48.0, YES, NO},
+    {"user", "User", 112.0, 64.0, NO, NO},
 };
 
 static const PLColSpec kEnergyCols[] = {
-    {"name", "Process Name", 174.0, 100.0, NO, NO},
-    {"cputime", "CPU Time", 72.0, 54.0, YES, YES},
-    {"idlewkups", "Idle Wake Ups", 92.0, 66.0, YES, YES},
-    {"intwkups", "Interrupt Wake Ups", 112.0, 74.0, YES, YES},
-    {"cpu", "% CPU", 60.0, 48.0, YES, YES},
-    {"pid", "PID", 50.0, 42.0, YES, NO},
-    {"user", "User", 72.0, 52.0, NO, NO},
+    {"name", "Process Name", 240.0, 110.0, NO, NO},
+    {"cputime", "CPU Time", 92.0, 72.0, YES, YES},
+    {"idlewkups", "Idle Wake Ups", 102.0, 72.0, YES, YES},
+    {"intwkups", "Interrupt Wake Ups", 124.0, 84.0, YES, YES},
+    {"cpu", "% CPU", 72.0, 54.0, YES, YES},
+    {"pid", "PID", 58.0, 46.0, YES, NO},
+    {"user", "User", 92.0, 58.0, NO, NO},
 };
 
 static const PLColSpec kDiskCols[] = {
-    {"name", "Process Name", 272.0, 120.0, NO, NO},
-    {"diskread", "Bytes Read", 112.0, 76.0, YES, YES},
-    {"diskwrite", "Bytes Written", 112.0, 76.0, YES, YES},
-    {"pid", "PID", 70.0, 48.0, YES, NO},
-    {"user", "User", 114.0, 64.0, NO, NO},
+    {"name", "Process Name", 360.0, 120.0, NO, NO},
+    {"diskread", "Bytes Read", 116.0, 78.0, YES, YES},
+    {"diskwrite", "Bytes Written", 116.0, 78.0, YES, YES},
+    {"pid", "PID", 72.0, 48.0, YES, NO},
+    {"user", "User", 116.0, 64.0, NO, NO},
 };
 
 static const PLColSpec kNetCols[] = {
-    {"ifname", "Interface", 170.0, 90.0, NO, NO},
-    {"pktin", "Packets In", 115.0, 76.0, YES, YES},
-    {"pktout", "Packets Out", 115.0, 76.0, YES, YES},
-    {"bytesin", "Data Received", 130.0, 86.0, YES, YES},
-    {"bytesout", "Data Sent", 130.0, 86.0, YES, YES},
+    {"ifname", "Interface", 250.0, 96.0, NO, NO},
+    {"pktin", "Packets In", 124.0, 78.0, YES, YES},
+    {"pktout", "Packets Out", 124.0, 78.0, YES, YES},
+    {"bytesin", "Data Received", 140.0, 88.0, YES, YES},
+    {"bytesout", "Data Sent", 140.0, 88.0, YES, YES},
 };
 
 static const PLColSpec *PLSpecsForTab(PLTabIndex tab, NSUInteger *outCount, const char **outDefSort) {
@@ -154,9 +154,9 @@ static uint64_t PLCurrentRSSBytes(void) {
 @property (nonatomic, strong) PLToolbarButton *infoButton;
 @property (nonatomic, strong) PLToolbarButton *actionsButton;
 @property (nonatomic, strong) PLTabBarControl *tabBar;
-@property (nonatomic, strong) NSSearchField *searchField;
+@property (nonatomic, strong) PLSearchField *searchField;
 @property (nonatomic, strong) NSScrollView *scrollView;
-@property (nonatomic, strong) NSTableView *tableView;
+@property (nonatomic, strong) PLTableView *tableView;
 @property (nonatomic, strong) PLSummaryPanelView *summaryView;
 
 @property (nonatomic, strong) NSPanel *inspectorPanel;
@@ -239,11 +239,12 @@ static uint64_t PLCurrentRSSBytes(void) {
     if (!self.window) {
         return;
     }
-    if (self.activeTab == PLTabNetwork) {
-        [self.window setTitle:@"Pulse (Network Interfaces)"];
-    } else {
-        [self.window setTitle:[NSString stringWithFormat:@"Pulse (%@)", [self _filterDisplayName]]];
-    }
+    NSString *title = (self.activeTab == PLTabNetwork)
+                          ? @"Pulse (Network Interfaces)"
+                          : [NSString stringWithFormat:@"Pulse (%@)", [self _filterDisplayName]];
+    [self.window setTitle:title];
+    self.toolbarView.windowTitleText = title;
+    [self.toolbarView setNeedsDisplay:YES];
 }
 
 - (void)_setupMainMenu {
@@ -298,7 +299,6 @@ static uint64_t PLCurrentRSSBytes(void) {
                                                   defer:NO];
     [self.window setMinSize:NSMakeSize(kPLMinW, kPLMinH)];
     [self.window setDelegate:self];
-    [self _updateWindowTitle];
 
     NSView *content = [self.window contentView];
     [content setAutoresizesSubviews:NO];
@@ -342,17 +342,18 @@ static uint64_t PLCurrentRSSBytes(void) {
     self.tabBar.action = @selector(onTabChanged:);
     [self.toolbarView addSubview:self.tabBar];
 
-    self.searchField = [[NSSearchField alloc] initWithFrame:NSZeroRect];
+    self.searchField = [[PLSearchField alloc] initWithFrame:NSZeroRect];
+    self.searchField.theme = self.theme;
     if ([self.searchField respondsToSelector:@selector(setPlaceholderString:)]) {
         [self.searchField setPlaceholderString:@"Search"];
     }
-    [self.searchField setFont:[NSFont systemFontOfSize:12.0]];
+    [self.searchField setFont:PLSystemFont(12.0, NSFontWeightRegular)];
     [self.searchField setDelegate:self];
     [self.searchField setTarget:self];
     [self.searchField setAction:@selector(onSearchChanged:)];
     [self.toolbarView addSubview:self.searchField];
 
-    /* Standard NSTableView inside NSScrollView */
+    /* Standard NSTableView subclass inside NSScrollView */
     self.scrollView = [[NSScrollView alloc] initWithFrame:NSZeroRect];
     [self.scrollView setHasVerticalScroller:YES];
     [self.scrollView setHasHorizontalScroller:NO];
@@ -360,7 +361,8 @@ static uint64_t PLCurrentRSSBytes(void) {
     [self.scrollView setBorderType:NSNoBorder];
     [self.scrollView setDrawsBackground:YES];
 
-    self.tableView = [[NSTableView alloc] initWithFrame:NSZeroRect];
+    self.tableView = [[PLTableView alloc] initWithFrame:NSZeroRect];
+    self.tableView.theme = self.theme;
     if ([self.tableView respondsToSelector:@selector(setStyle:)]) {
         [self.tableView setStyle:NSTableViewStylePlain];
     }
@@ -372,7 +374,7 @@ static uint64_t PLCurrentRSSBytes(void) {
     [self.tableView setAllowsMultipleSelection:NO];
     [self.tableView setAllowsEmptySelection:YES];
     if ([self.tableView respondsToSelector:@selector(setColumnAutoresizingStyle:)]) {
-        [self.tableView setColumnAutoresizingStyle:NSTableViewUniformColumnAutoresizingStyle];
+        [self.tableView setColumnAutoresizingStyle:NSTableViewFirstColumnOnlyAutoresizingStyle];
     }
     [self.tableView setDataSource:self];
     [self.tableView setDelegate:self];
@@ -390,6 +392,7 @@ static uint64_t PLCurrentRSSBytes(void) {
     self.summaryView.activeTab = self.activeTab;
     [content addSubview:self.summaryView];
 
+    [self _updateWindowTitle];
     [self _rebuildColumnsForActiveTab];
     [self _applyThemeNow];
     [self _layoutSubviews];
@@ -418,7 +421,8 @@ static uint64_t PLCurrentRSSBytes(void) {
         [col setEditable:NO];
 
         PLTableHeaderCell *hc = [[PLTableHeaderCell alloc] initTextCell:title];
-        hc.alignment = specs[i].rightAlign ? NSTextAlignmentRight : NSTextAlignmentLeft;
+        hc.rightAligned = specs[i].rightAlign;
+        hc.isLastColumn = (i + 1 == count);
         hc.theme = self.theme;
         hc.sortActive = [ident isEqualToString:activeSortKey];
         hc.sortAscending = activeSortAsc;
@@ -430,15 +434,16 @@ static uint64_t PLCurrentRSSBytes(void) {
 
         if (i == 0) {
             PLProcessNameCell *nc = [[PLProcessNameCell alloc] initTextCell:@""];
-            [nc setFont:[NSFont systemFontOfSize:11.5 weight:NSFontWeightRegular]];
+            [nc setFont:PLSystemFont(12.0, NSFontWeightRegular)];
             [nc setLineBreakMode:NSLineBreakByTruncatingTail];
             [nc setDrawsBackground:NO];
             [col setDataCell:nc];
         } else {
-            NSTextFieldCell *tc = [[NSTextFieldCell alloc] initTextCell:@""];
-            [tc setFont:specs[i].rightAlign ? PLTabularFont(11.0, NSFontWeightRegular)
-                                            : [NSFont systemFontOfSize:11.0 weight:NSFontWeightRegular]];
-            [tc setAlignment:specs[i].rightAlign ? NSTextAlignmentRight : NSTextAlignmentLeft];
+            PLNumericCell *tc = [[PLNumericCell alloc] initTextCell:@""];
+            tc.rightAligned = specs[i].rightAlign;
+            tc.isLastColumn = (i + 1 == count);
+            [tc setFont:specs[i].rightAlign ? PLTabularFont(12.0, NSFontWeightRegular)
+                                            : PLSystemFont(12.0, NSFontWeightRegular)];
             [tc setLineBreakMode:NSLineBreakByTruncatingTail];
             [tc setDrawsBackground:NO];
             [col setDataCell:tc];
@@ -449,7 +454,50 @@ static uint64_t PLCurrentRSSBytes(void) {
 
     self.displayedRowKeys = @[];
     self.formattedRows = @[];
-    [self.tableView sizeLastColumnToFit];
+    [self _fitColumnsToTableWidth];
+}
+
+- (void)_fitColumnsToTableWidth {
+    NSArray<NSTableColumn *> *cols = [self.tableView tableColumns];
+    if (cols.count < 2) {
+        return;
+    }
+    CGFloat availW = [self.scrollView contentSize].width;
+    if (availW < 320.0) {
+        availW = [self.scrollView frame].size.width;
+    }
+    if (availW < 320.0) {
+        availW = kPLDefaultW;
+    }
+    /* Reserve 16pt on the right for the scroll view corner / scroller track so right-aligned
+     * headers in the last column (e.g. Network's "Data Sent") are never clipped by the corner view. */
+    CGFloat spacing = [self.tableView intercellSpacing].width * (CGFloat)cols.count + 16.0;
+    CGFloat otherSum = 0.0;
+    for (NSUInteger i = 1; i < cols.count; i++) {
+        otherSum += cols[i].width;
+    }
+    NSTableColumn *firstCol = cols[0];
+    CGFloat targetFirst = floor(availW - otherSum - spacing);
+    if (targetFirst < firstCol.minWidth) {
+        /* Proportionally shrink non-name columns slightly at minimum window width */
+        CGFloat excess = firstCol.minWidth - targetFirst;
+        CGFloat shrinkable = 0.0;
+        for (NSUInteger i = 1; i < cols.count; i++) {
+            shrinkable += MAX(0.0, cols[i].width - cols[i].minWidth);
+        }
+        if (shrinkable > 1.0) {
+            CGFloat ratio = MIN(1.0, excess / shrinkable);
+            otherSum = 0.0;
+            for (NSUInteger i = 1; i < cols.count; i++) {
+                CGFloat delta = floor(MAX(0.0, cols[i].width - cols[i].minWidth) * ratio);
+                [cols[i] setWidth:MAX(cols[i].minWidth, cols[i].width - delta)];
+                otherSum += cols[i].width;
+            }
+        }
+        targetFirst = MAX(firstCol.minWidth, floor(availW - otherSum - spacing));
+    }
+    [firstCol setWidth:targetFirst];
+    [self.tableView tile];
 }
 
 - (void)_updateHeaderSortIndicators {
@@ -479,9 +527,9 @@ static uint64_t PLCurrentRSSBytes(void) {
     CGFloat bw = MAX(kPLMinW, cb.size.width);
     CGFloat bh = MAX(240.0, cb.size.height);
 
-    /* Top toolbar */
+    /* Unified 54pt Catalina titlebar + toolbar */
     [self.toolbarView setFrame:NSMakeRect(0.0, bh - kPLToolbarH, bw, kPLToolbarH)];
-    CGFloat btnY = floor((kPLToolbarH - 22.0) * 0.5);
+    CGFloat btnY = 5.0;
     [self.quitButton setFrame:NSMakeRect(8.0, btnY, 28.0, 22.0)];
     [self.infoButton setFrame:NSMakeRect(42.0, btnY, 28.0, 22.0)];
     [self.actionsButton setFrame:NSMakeRect(76.0, btnY, 36.0, 22.0)];
@@ -490,7 +538,7 @@ static uint64_t PLCurrentRSSBytes(void) {
     CGFloat searchX = bw - 8.0 - searchW;
     [self.searchField setFrame:NSMakeRect(searchX, btnY, searchW, 22.0)];
 
-    CGFloat tabW = MIN(335.0, MAX(250.0, searchX - 132.0));
+    CGFloat tabW = MIN(340.0, MAX(250.0, searchX - 132.0));
     CGFloat tabX = floor((bw - tabW) * 0.5);
     if (tabX < 120.0) {
         tabX = 120.0;
@@ -507,7 +555,7 @@ static uint64_t PLCurrentRSSBytes(void) {
     CGFloat tableH = MAX(80.0, bh - kPLToolbarH - kPLBottomH);
     [self.scrollView setFrame:NSMakeRect(0.0, kPLBottomH, bw, tableH)];
     [self.scrollView tile];
-    [self.tableView sizeLastColumnToFit];
+    [self _fitColumnsToTableWidth];
 }
 
 - (void)_applyThemeNow {
@@ -529,6 +577,8 @@ static uint64_t PLCurrentRSSBytes(void) {
     self.infoButton.theme = t;
     self.actionsButton.theme = t;
     self.tabBar.theme = t;
+    self.searchField.theme = t;
+    self.tableView.theme = t;
     self.summaryView.theme = t;
     [self.scrollView setBackgroundColor:t.rowEvenBg];
     [self.tableView setBackgroundColor:t.rowEvenBg];
@@ -931,10 +981,16 @@ static uint64_t PLCurrentRSSBytes(void) {
             nc.iconKind = PLRowIconNetwork;
         } else {
             PLProcessInfo *p = self.displayedRows[(NSUInteger)row];
-            PLRowIconKind kind = PLRowIconDaemon;
+            PLRowIconKind kind = PLRowIconNone;
             if (p.pid == getpid() || [p.name isEqualToString:@"Pulse"]) {
                 kind = PLRowIconPulse;
-            } else if (p.uid != 0 && p.name.length > 0 && isupper((unsigned char)[p.name characterAtIndex:0])) {
+            } else if ([p.name isEqualToString:@"Dock"] ||
+                       [p.name isEqualToString:@"SkyLightServer"] ||
+                       [p.name isEqualToString:@"SystemUIServer"] ||
+                       [p.name isEqualToString:@"loginwindow"]) {
+                kind = PLRowIconSystemUI;
+            } else if (p.uid != 0 && p.name.length > 0 &&
+                       isupper((unsigned char)[p.name characterAtIndex:0])) {
                 kind = PLRowIconApp;
             }
             nc.iconKind = kind;
@@ -1025,6 +1081,9 @@ static uint64_t PLCurrentRSSBytes(void) {
     self.summaryView.activeTab = tab;
     [self _updateWindowTitle];
     [self _rebuildColumnsForActiveTab];
+    /* Take two quick baseline samples so CPU deltas and graphs are live on first paint. */
+    [self _sampleAndUpdateUIForce:YES];
+    usleep(80000);
     [self _sampleAndUpdateUIForce:YES];
 }
 
@@ -1046,6 +1105,9 @@ static uint64_t PLCurrentRSSBytes(void) {
 
 - (void)onRefreshNow:(id)sender {
     (void)sender;
+    /* Take two quick baseline samples so CPU deltas and graphs are live on first paint. */
+    [self _sampleAndUpdateUIForce:YES];
+    usleep(80000);
     [self _sampleAndUpdateUIForce:YES];
 }
 
@@ -1073,7 +1135,10 @@ static uint64_t PLCurrentRSSBytes(void) {
             [e setInformativeText:err];
             [e runModal];
         } else {
-            [self _sampleAndUpdateUIForce:YES];
+            /* Take two quick baseline samples so CPU deltas and graphs are live on first paint. */
+    [self _sampleAndUpdateUIForce:YES];
+    usleep(80000);
+    [self _sampleAndUpdateUIForce:YES];
         }
     } else if (resp == NSAlertSecondButtonReturn) {
         if (![PLMetricsCollector forceTerminateProcessWithPID:sel.pid error:&err] && err.length > 0) {
@@ -1082,7 +1147,10 @@ static uint64_t PLCurrentRSSBytes(void) {
             [e setInformativeText:err];
             [e runModal];
         } else {
-            [self _sampleAndUpdateUIForce:YES];
+            /* Take two quick baseline samples so CPU deltas and graphs are live on first paint. */
+    [self _sampleAndUpdateUIForce:YES];
+    usleep(80000);
+    [self _sampleAndUpdateUIForce:YES];
         }
     }
 }
@@ -1095,6 +1163,9 @@ static uint64_t PLCurrentRSSBytes(void) {
     }
     NSString *err = nil;
     [PLMetricsCollector forceTerminateProcessWithPID:sel.pid error:&err];
+    /* Take two quick baseline samples so CPU deltas and graphs are live on first paint. */
+    [self _sampleAndUpdateUIForce:YES];
+    usleep(80000);
     [self _sampleAndUpdateUIForce:YES];
 }
 
@@ -1292,7 +1363,10 @@ static uint64_t PLCurrentRSSBytes(void) {
     if (pl_idle_window_is_drawable(hasWin, visible, mini)) {
         [self _startRefreshTimer];
         if (pl_idle_consume_deferred_on_reveal(&_idleState, hasWin, visible, mini)) {
-            [self _sampleAndUpdateUIForce:YES];
+            /* Take two quick baseline samples so CPU deltas and graphs are live on first paint. */
+    [self _sampleAndUpdateUIForce:YES];
+    usleep(80000);
+    [self _sampleAndUpdateUIForce:YES];
         }
     }
 }
@@ -1311,6 +1385,9 @@ static uint64_t PLCurrentRSSBytes(void) {
 - (void)windowDidDeminiaturize:(NSNotification *)notification {
     (void)notification;
     [self _startRefreshTimer];
+    /* Take two quick baseline samples so CPU deltas and graphs are live on first paint. */
+    [self _sampleAndUpdateUIForce:YES];
+    usleep(80000);
     [self _sampleAndUpdateUIForce:YES];
 }
 
@@ -1328,6 +1405,9 @@ static uint64_t PLCurrentRSSBytes(void) {
 - (void)applicationDidUnhide:(NSNotification *)notification {
     (void)notification;
     [self _startRefreshTimer];
+    /* Take two quick baseline samples so CPU deltas and graphs are live on first paint. */
+    [self _sampleAndUpdateUIForce:YES];
+    usleep(80000);
     [self _sampleAndUpdateUIForce:YES];
 }
 
@@ -1365,6 +1445,9 @@ static uint64_t PLCurrentRSSBytes(void) {
         _harmonyNotifyToken = token;
     }
 
+    /* Take two quick baseline samples so CPU deltas and graphs are live on first paint. */
+    [self _sampleAndUpdateUIForce:YES];
+    usleep(80000);
     [self _sampleAndUpdateUIForce:YES];
     if (self.forcedInactive) {
         [self.window orderFrontRegardless];

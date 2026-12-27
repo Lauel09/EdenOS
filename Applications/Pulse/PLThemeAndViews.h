@@ -24,10 +24,11 @@ typedef NS_ENUM(NSInteger, PLToolbarGlyph) {
 };
 
 typedef NS_ENUM(NSInteger, PLRowIconKind) {
-    PLRowIconPulse = 0,
-    PLRowIconApp = 1,
-    PLRowIconDaemon = 2,
-    PLRowIconNetwork = 3,
+    PLRowIconNone = 0,
+    PLRowIconPulse = 1,
+    PLRowIconApp = 2,
+    PLRowIconSystemUI = 3,
+    PLRowIconNetwork = 4,
 };
 
 @interface PLTheme : NSObject
@@ -38,6 +39,7 @@ typedef NS_ENUM(NSInteger, PLRowIconKind) {
 @property (nonatomic, strong) NSColor *toolbarTop;
 @property (nonatomic, strong) NSColor *toolbarBottom;
 @property (nonatomic, strong) NSColor *toolbarBorder;
+@property (nonatomic, strong) NSColor *titleText;
 @property (nonatomic, strong) NSColor *toolbarBtnBg;
 @property (nonatomic, strong) NSColor *toolbarBtnBorder;
 @property (nonatomic, strong) NSColor *toolbarBtnGlyph;
@@ -45,11 +47,14 @@ typedef NS_ENUM(NSInteger, PLRowIconKind) {
 
 @property (nonatomic, strong) NSColor *tabSelectedBg;
 @property (nonatomic, strong) NSColor *tabSelectedText;
-@property (nonatomic, strong) NSColor *tabUnselectedBg;
+@property (nonatomic, strong) NSColor *tabUnselectedTop;
+@property (nonatomic, strong) NSColor *tabUnselectedBottom;
 @property (nonatomic, strong) NSColor *tabUnselectedText;
 @property (nonatomic, strong) NSColor *tabBorder;
 
-@property (nonatomic, strong) NSColor *headerBg;
+@property (nonatomic, strong) NSColor *headerTop;
+@property (nonatomic, strong) NSColor *headerBottom;
+@property (nonatomic, strong) NSColor *headerDivider;
 @property (nonatomic, strong) NSColor *headerBorder;
 @property (nonatomic, strong) NSColor *headerText;
 @property (nonatomic, strong) NSColor *headerActiveText;
@@ -77,9 +82,9 @@ typedef NS_ENUM(NSInteger, PLRowIconKind) {
 + (instancetype)themeForDark:(BOOL)dark inactive:(BOOL)inactive;
 @end
 
-void PLDrawRowIcon(PLRowIconKind kind, NSRect rect, BOOL dark);
-
 NSFont *PLTabularFont(CGFloat size, NSFontWeight weight);
+NSFont *PLSystemFont(CGFloat size, NSFontWeight weight);
+void PLDrawRowIcon(PLRowIconKind kind, NSRect rect, BOOL dark);
 
 @interface PLToolbarButton : NSControl
 @property (nonatomic, assign) PLToolbarGlyph glyph;
@@ -92,7 +97,16 @@ NSFont *PLTabularFont(CGFloat size, NSFontWeight weight);
 @property (nonatomic, strong) PLTheme *theme;
 @end
 
+@interface PLSearchField : NSSearchField
+@property (nonatomic, strong) PLTheme *theme;
+@end
+
 @interface PLToolbarView : NSView
+@property (nonatomic, strong) PLTheme *theme;
+@property (nonatomic, copy) NSString *windowTitleText;
+@end
+
+@interface PLTableView : NSTableView
 @property (nonatomic, strong) PLTheme *theme;
 @end
 
@@ -100,11 +114,18 @@ NSFont *PLTabularFont(CGFloat size, NSFontWeight weight);
 @property (nonatomic, strong) PLTheme *theme;
 @property (nonatomic, assign) BOOL sortActive;
 @property (nonatomic, assign) BOOL sortAscending;
+@property (nonatomic, assign) BOOL rightAligned;
+@property (nonatomic, assign) BOOL isLastColumn;
 @end
 
 @interface PLProcessNameCell : NSTextFieldCell
 @property (nonatomic, assign) PLRowIconKind iconKind;
 @property (nonatomic, assign) BOOL darkMode;
+@end
+
+@interface PLNumericCell : NSTextFieldCell
+@property (nonatomic, assign) BOOL rightAligned;
+@property (nonatomic, assign) BOOL isLastColumn;
 @end
 
 @interface PLSummaryPanelView : NSView
