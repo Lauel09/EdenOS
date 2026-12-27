@@ -121,7 +121,18 @@ static int eden_vk_icd_is_venus(void)
     return 0;
 }
 
-static EGLDisplay eden_ensure_egl_display(void)
+/* softpipe tops out at OpenGL 3.3 / GLSL 3.30, so Mesa rejects a 4.1 Core
+ * context request and CGL falls back to 3.3.  macOS returns a 4.1 Core context
+ * for kCGLOGLPVersion_GL4_Core; raise softpipe's advertised ceiling before the
+ * EGL display is initialized because st_api_query_versions() reads the
+ * overrides once when the frontend screen is created. */
+static void eden_softpipe_enable_gl41(void)
+{
+    setenv("MESA_GL_VERSION_OVERRIDE", "4.1", 0);
+    setenv("MESA_GLSL_VERSION_OVERRIDE", "410", 0);
+}
+
+static EGLDisplay eden_ensure_egl_display(int want_gl41_core)
 {
     pthread_mutex_lock(&g_egl_init_lock);
     if (g_egl_initialized && g_egl_display != EGL_NO_DISPLAY) {
@@ -137,6 +148,7 @@ static EGLDisplay eden_ensure_egl_display(void)
     const char *user_drv = getenv("GALLIUM_DRIVER");
     int forced_default = 0;
     int has_venus = eden_vk_icd_is_venus();
+    int use_softpipe = 0;
     if (!user_drv || !user_drv[0]) {
         if (has_venus) {
             setenv("GALLIUM_DRIVER", "zink", 1);
@@ -144,13 +156,18 @@ static EGLDisplay eden_ensure_egl_display(void)
             setenv("GALLIUM_DRIVER", "softpipe", 1);
             if (!getenv("LIBGL_ALWAYS_SOFTWARE"))
                 setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1);
+            use_softpipe = 1;
         }
         forced_default = 1;
     } else if (strcmp(user_drv, "zink") == 0 && !has_venus) {
         const char *user_sw = getenv("LIBGL_ALWAYS_SOFTWARE");
         if (!user_sw || !user_sw[0])
             setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1);
+    } else if (strcmp(user_drv, "softpipe") == 0) {
+        use_softpipe = 1;
     }
+    if (want_gl41_core && use_softpipe)
+        eden_softpipe_enable_gl41();
 
     EGLDisplay dpy = eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, NULL, NULL);
     EGLint maj = 0, min = 0;
@@ -160,6 +177,8 @@ static EGLDisplay eden_ensure_egl_display(void)
             setenv("GALLIUM_DRIVER", "softpipe", 1);
             if (!getenv("LIBGL_ALWAYS_SOFTWARE"))
                 setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1);
+            if (want_gl41_core)
+                eden_softpipe_enable_gl41();
             dpy = eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, NULL, NULL);
             if (dpy == EGL_NO_DISPLAY || !eglInitialize(dpy, &maj, &min)) {
                 pthread_mutex_unlock(&g_egl_init_lock);
@@ -347,13 +366,14 @@ CGLError CGLCreateContext(CGLPixelFormatObj pixelFormat, CGLContextObj share,
     if (!result)
         return kCGLBadAddress;
 
-    EGLDisplay dpy = eden_ensure_egl_display();
+    EdenGLPixelFormat *pf = (EdenGLPixelFormat *)pixelFormat;
+    int profile = pf ? pf->profile : kCGLOGLPVersion_Legacy;
+    EGLDisplay dpy = eden_ensure_egl_display(profile == kCGLOGLPVersion_GL4_Core);
     if (dpy == EGL_NO_DISPLAY)
         return kCGLBadDisplay;
 
     eglBindAPI(EGL_OPENGL_API);
 
-    EdenGLPixelFormat *pf = (EdenGLPixelFormat *)pixelFormat;
     int depth_bits = (pf && pf->depth_size > 0) ? pf->depth_size : 24;
     int stencil_bits = (pf && pf->stencil_size > 0) ? pf->stencil_size : 0;
 
@@ -386,7 +406,6 @@ CGLError CGLCreateContext(CGLPixelFormatObj pixelFormat, CGLContextObj share,
 
     EGLContext share_egl = share ? ((EdenGLContext *)share)->egl_ctx : EGL_NO_CONTEXT;
     EGLContext egl_ctx = EGL_NO_CONTEXT;
-    int profile = pf ? pf->profile : kCGLOGLPVersion_Legacy;
 
     if (profile == kCGLOGLPVersion_GL4_Core) {
         const EGLint attr41[] = {
