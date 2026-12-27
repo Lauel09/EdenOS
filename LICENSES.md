@@ -22,6 +22,7 @@ original names and attribution.
 | dtrace_ctf | APSL-1.1 / CDDL-1.0 / LGPL-2.0 (per file) | `Developer/Default.xctoolchain/_PROVENANCE` |
 | unifdef, xar | BSD-2-Clause / BSD-3-Clause | `Developer/Default.xctoolchain/_PROVENANCE` |
 | ravynOS.sdk headers (copyfile, CarbonHeaders, availability.h) | APSL-2.0 / Apache-2.0 | `Developer/ravynOS.sdk/_PROVENANCE` |
+| NVMe recovery port (`Kernel/Extensions/IONVMEFamily/NVMeRecovery.c`, from FreeBSD `sys/dev/nvme/nvme_qpair.c`) | BSD-2-Clause (Intel Corporation notice kept in file) | `Kernel/Extensions/IONVMEFamily/_PROVENANCE` |
 | ISO loader / image assembly (`ISO/`) | BSD-3-Clause | `ISO/LICENSE` |
 | BSD userland & libraries (`BSD/`) | BSD-2-Clause (FreeBSD lineage, per-file headers govern) | `SPDX-License-Identifier` comments in sources |
 | `GNU/bin/bash` (+ readline) | GPL-3.0 | `GNU/bin/bash/COPYING` |

@@ -1,0 +1,15 @@
+* Imported from GitHub: freebsd/freebsd-src.git
+* Commit: 23ad750008374f8906f1afb68acc1d2a2a24a5c5 (sys/dev/nvme)
+- NVMeRecovery.c (SPDX:BSD-2-Clause; Intel Corporation notice kept in file)
+  Ported logic: nvme_qpair_timeout() (sys/dev/nvme/nvme_qpair.c:834),
+  nvme_abort_complete(), nvme_qpair_submit_tracker() timeout deadline,
+  and the reset completion that fails outstanding commands.
+  Modified: plain C state machine, no kernel locks, callouts or taskqueues;
+  device access goes through the nvme_recovery_ops hooks.
+- NVMeRecovery.h (EdenOS-written header describing the ported API;
+  SPDX:MPL-2.0 header per CONTRIBUTING.md)
+
+Not yet in the kext: IONVMEController.cpp does not call NVMeRecovery.c and
+the Makefile SRCS list is unchanged. The stuck-command test is host-only.
+Not ported in this change: nvme_ctrlr.c reset sequence, nvme_qpair.c queue
+construction, nvme_pci.c, nvme_ns.c, nvme_util.c, nvme_sysctl.c.
