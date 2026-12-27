@@ -1603,6 +1603,84 @@ static BOOL appkit_system_owns_menubar(void) {
     return best;
 }
 
+/* Resolve the AppKit window under the HID pointer for both pointer and scroll
+ * events, using SkyLight window hit-testing when available. */
+static BOOL appkit_hid_lookup_window(AppKitHIDState *st, NSApplication *app,
+                                     double backingScale, BOOL haveSL,
+                                     BOOL shieldActive, BOOL processOwnsShield,
+                                     BOOL blockOnOtherDrag, uint32_t activeCapture,
+                                     BOOL allowKeyFallback, NSPoint screenPt,
+                                     NSWindow **outWin, uint32_t *outTargetWid,
+                                     AppKitSkyLightWinInfo *slWins, uint32_t *outSlCount,
+                                     BOOL *outHaveList) {
+    NSWindow *win = nil;
+    BOOL deliver = NO;
+    uint32_t targetWid = 0;
+    uint32_t slCount = 0;
+    BOOL haveList = NO;
+    if(haveSL) {
+        haveList = appkit_ca_query_windows_at_point(st, st->curX, st->curY,
+                                                    backingScale, (activeCapture == 0),
+                                                    slWins, &slCount);
+        if(shieldActive && !processOwnsShield) {
+            deliver = NO;
+        } else if(blockOnOtherDrag) {
+            deliver = NO;
+        } else if(haveList) {
+            BOOL (^ownsWid)(uint32_t) = ^BOOL(uint32_t wid) {
+                NSWindow *owned = [app windowWithWindowNumber:(NSInteger)wid];
+                return (owned != nil && owned != app->_menuBarWindow);
+            };
+            deliver = _appkit_should_deliver_pointer(st->curX, st->curY, backingScale,
+                                                     shieldActive, processOwnsShield,
+                                                     activeCapture, slWins, slCount,
+                                                     ownsWid, &targetWid);
+            if(deliver && targetWid != 0) {
+                win = [app windowWithWindowNumber:(NSInteger)targetWid];
+                if(win == nil)
+                    deliver = NO;
+            } else if(!deliver && activeCapture == 0 &&
+                      !_appkit_win_list_has_grab_blocker(slWins, slCount) &&
+                      (st->curY >= (double)CA_MENUBAR_HEIGHT * backingScale || processOwnsShield)) {
+                NSWindow *popup = [app _highLevelPopupWindowAtScreenPoint:screenPt];
+                if(popup != nil) {
+                    win = popup;
+                    targetWid = (uint32_t)[popup windowNumber];
+                    deliver = YES;
+                }
+            }
+        }
+    } else {
+        win = [app _windowForScreenPoint:screenPt];
+        if(win == nil && allowKeyFallback)
+            win = [app keyWindow];
+        if(win == nil && allowKeyFallback)
+            win = [app mainWindow];
+        deliver = (win != nil);
+    }
+    if(outWin) *outWin = win;
+    if(outTargetWid) *outTargetWid = targetWid;
+    if(outSlCount) *outSlCount = slCount;
+    if(outHaveList) *outHaveList = haveList;
+    return deliver;
+}
+
+static BOOL appkit_hid_natural_scroll_enabled(void) {
+    CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser,
+                             kCFPreferencesAnyHost);
+    CFPropertyListRef pv = CFPreferencesCopyValue(CFSTR("com.apple.swipescrolldirection"),
+                                                  kCFPreferencesAnyApplication,
+                                                  kCFPreferencesCurrentUser,
+                                                  kCFPreferencesAnyHost);
+    BOOL enabled = YES;
+    if(pv != nil) {
+        if(CFGetTypeID(pv) == CFBooleanGetTypeID())
+            enabled = CFBooleanGetValue((CFBooleanRef)pv) ? YES : NO;
+        CFRelease(pv);
+    }
+    return enabled;
+}
+
 static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHIDEventRef event) {
     (void)target;
     (void)sender;
@@ -1684,46 +1762,23 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
         int btnTransition = (((prev ^ btnMask) & 3) != 0);
 
         NSWindow *win = nil;
-        BOOL deliver = NO;
         AppKitSkyLightWinInfo slWins[CA_WIN_LIST_MAX];
         uint32_t slCount = 0;
         BOOL haveList = NO;
         uint32_t targetWid = 0;
-
+        uint32_t activeCapture = ((prev & 3) != 0) ? st->capturedWinNum : 0;
+        BOOL dragElsewhere = ((prev & 3) != 0 && st->capturedWinNum == 0);
+        BOOL deliver = appkit_hid_lookup_window(st, app, backingScale, haveSL,
+                                                shieldActive, processOwnsShield,
+                                                dragElsewhere, activeCapture, NO,
+                                                screenPt, &win, &targetWid,
+                                                slWins, &slCount, &haveList);
         if (haveSL) {
-            uint32_t activeCapture = ((prev & 3) != 0) ? st->capturedWinNum : 0;
-            haveList = appkit_ca_query_windows_at_point(st, st->curX, st->curY,
-                                                        backingScale, (activeCapture == 0),
-                                                        slWins, &slCount);
             if (shieldActive && !processOwnsShield) {
                 st->capturedWinNum = 0;
-                deliver = NO;
-            } else if ((prev & 3) != 0 && st->capturedWinNum == 0) {
+            } else if (dragElsewhere) {
                 /* The press went to another app, so its drag and release do too. */
-                deliver = NO;
             } else if (haveList) {
-                BOOL (^ownsWid)(uint32_t) = ^BOOL(uint32_t wid) {
-                    NSWindow *owned = [app windowWithWindowNumber:(NSInteger)wid];
-                    return (owned != nil && owned != app->_menuBarWindow);
-                };
-                deliver = _appkit_should_deliver_pointer(st->curX, st->curY, backingScale,
-                                                         shieldActive, processOwnsShield,
-                                                         activeCapture, slWins, slCount,
-                                                         ownsWid, &targetWid);
-                if (deliver && targetWid != 0) {
-                    win = [app windowWithWindowNumber:(NSInteger)targetWid];
-                    if (win == nil)
-                        deliver = NO;
-                } else if (!deliver && activeCapture == 0 &&
-                           !_appkit_win_list_has_grab_blocker(slWins, slCount) &&
-                           (st->curY >= (double)CA_MENUBAR_HEIGHT * backingScale || processOwnsShield)) {
-                    NSWindow *popup = [app _highLevelPopupWindowAtScreenPoint:screenPt];
-                    if (popup != nil) {
-                        win = popup;
-                        targetWid = (uint32_t)[popup windowNumber];
-                        deliver = YES;
-                    }
-                }
                 if (!(prev & 3) && (btnMask & 3)) {
                     st->capturedWinNum = deliver ? targetWid : 0;
                 } else if ((btnMask & 3) == 0) {
@@ -1731,11 +1786,7 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
                 }
             } else {
                 st->capturedWinNum = 0;
-                deliver = NO;
             }
-        } else {
-            win = [app _windowForScreenPoint:screenPt];
-            deliver = (win != nil);
         }
 
         if (haveSL && btnTransition) {
@@ -1971,49 +2022,15 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
                                                          &screenPt);
 
             NSWindow *win = nil;
-            BOOL deliver = NO;
             AppKitSkyLightWinInfo slWins[CA_WIN_LIST_MAX];
             uint32_t slCount = 0;
             BOOL haveList = NO;
             uint32_t targetWid = 0;
-
-            if(haveSL) {
-                haveList = appkit_ca_query_windows_at_point(st, st->curX, st->curY,
-                                                            backingScale, YES, slWins, &slCount);
-                if(shieldActive && !processOwnsShield) {
-                    deliver = NO;
-                } else if(haveList) {
-                    BOOL (^ownsWid)(uint32_t) = ^BOOL(uint32_t wid) {
-                        NSWindow *owned = [app windowWithWindowNumber:(NSInteger)wid];
-                        return (owned != nil && owned != app->_menuBarWindow);
-                    };
-                    deliver = _appkit_should_deliver_pointer(st->curX, st->curY, backingScale,
-                                                             shieldActive, processOwnsShield,
-                                                             0, slWins, slCount,
-                                                             ownsWid, &targetWid);
-                    if(deliver && targetWid != 0) {
-                        win = [app windowWithWindowNumber:(NSInteger)targetWid];
-                        if(win == nil)
-                            deliver = NO;
-                    } else if(!deliver && !_appkit_win_list_has_grab_blocker(slWins, slCount) &&
-                              (st->curY >= (double)CA_MENUBAR_HEIGHT * backingScale ||
-                               processOwnsShield)) {
-                        NSWindow *popup = [app _highLevelPopupWindowAtScreenPoint:screenPt];
-                        if(popup != nil) {
-                            win = popup;
-                            targetWid = (uint32_t)[popup windowNumber];
-                            deliver = YES;
-                        }
-                    }
-                }
-            } else {
-                win = [app _windowForScreenPoint:screenPt];
-                if(win == nil)
-                    win = [app keyWindow];
-                if(win == nil)
-                    win = [app mainWindow];
-                deliver = (win != nil);
-            }
+            BOOL deliver = appkit_hid_lookup_window(st, app, backingScale, haveSL,
+                                                    shieldActive, processOwnsShield,
+                                                    NO, 0, YES, screenPt,
+                                                    &win, &targetWid, slWins,
+                                                    &slCount, &haveList);
 
             if(deliver && win != nil) {
                 NSPoint loc = NSMakePoint(screenPt.x - [win frame].origin.x,
@@ -2034,7 +2051,8 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
                     scrollFields.scrolling_delta_x, scrollFields.scrolling_delta_y,
                     scrollFields.has_precise_deltas ? YES : NO,
                     (NSEventPhase)scrollFields.phase,
-                    (NSEventPhase)scrollFields.momentum_phase);
+                    (NSEventPhase)scrollFields.momentum_phase,
+                    appkit_hid_natural_scroll_enabled());
                 if(e != nil) {
                     [disp postEvent:e atStart:NO];
                     posted = YES;

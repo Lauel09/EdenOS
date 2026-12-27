@@ -81,15 +81,15 @@ static NSInteger _defaultButtonNumberForMouseType(NSEventType type) {
    return self;
 }
 
-- (float)deltaX {
+- (double)deltaX {
         return _deltaX;
 }
 
-- (float)deltaY {
+- (double)deltaY {
         return _deltaY;
 }
 
--(float)deltaZ {
+-(double)deltaZ {
         return 0.0;
 }
 
@@ -167,7 +167,8 @@ static NSInteger _defaultButtonNumberForMouseType(NSEventType type) {
     scrollingDeltaY:(double)scrollingDeltaY
    preciseScrolling:(BOOL)precise
              phase:(NSEventPhase)phase
-     momentumPhase:(NSEventPhase)momentumPhase {
+     momentumPhase:(NSEventPhase)momentumPhase
+ directionInverted:(BOOL)directionInverted {
     self = [super initWithType:NSScrollWheel
                       location:location
                  modifierFlags:flags
@@ -181,6 +182,7 @@ static NSInteger _defaultButtonNumberForMouseType(NSEventType type) {
         _hasPreciseScrollingDeltas = precise;
         _scrollPhase = phase;
         _scrollMomentumPhase = momentumPhase;
+        _directionInvertedFromDevice = directionInverted;
     }
     return self;
 }
@@ -205,12 +207,16 @@ static NSInteger _defaultButtonNumberForMouseType(NSEventType type) {
     return _scrollMomentumPhase;
 }
 
+- (BOOL)isDirectionInvertedFromDevice {
+    return _directionInvertedFromDevice;
+}
+
 @end
 
 NSEvent *EdenNSEventCreateScrollEvent(NSPoint location, NSUInteger modifierFlags, NSWindow *window,
                                        float deltaX, float deltaY, double scrollingDeltaX,
                                        double scrollingDeltaY, BOOL precise, NSEventPhase phase,
-                                       NSEventPhase momentumPhase) {
+                                       NSEventPhase momentumPhase, BOOL directionInverted) {
     NSEvent_scroll *event = [[NSEvent_scroll alloc] initWithLocation:location
                                                        modifierFlags:modifierFlags
                                                               window:window
@@ -220,6 +226,7 @@ NSEvent *EdenNSEventCreateScrollEvent(NSPoint location, NSUInteger modifierFlags
                                                       scrollingDeltaY:scrollingDeltaY
                                                      preciseScrolling:precise
                                                                phase:phase
-                                                       momentumPhase:momentumPhase];
+                                                       momentumPhase:momentumPhase
+                                                    directionInverted:directionInverted];
     return [event autorelease];
 }

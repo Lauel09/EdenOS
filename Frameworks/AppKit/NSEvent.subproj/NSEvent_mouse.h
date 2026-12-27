@@ -11,8 +11,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @interface NSEvent_mouse : NSEvent {
     int _clickCount;
-    float _deltaX;
-    float _deltaY;
+    double _deltaX;
+    double _deltaY;
     NSInteger _trackingNumber;
     NSInteger _serial;
     void *_userData;
@@ -41,6 +41,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     BOOL _hasPreciseScrollingDeltas;
     NSEventPhase _scrollPhase;
     NSEventPhase _scrollMomentumPhase;
+    BOOL _directionInvertedFromDevice;
 }
 
 - initWithLocation:(NSPoint)location
@@ -52,10 +53,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     scrollingDeltaY:(double)scrollingDeltaY
    preciseScrolling:(BOOL)precise
              phase:(NSEventPhase)phase
-     momentumPhase:(NSEventPhase)momentumPhase;
+     momentumPhase:(NSEventPhase)momentumPhase
+ directionInverted:(BOOL)directionInverted;
 @end
 
 NSEvent *EdenNSEventCreateScrollEvent(NSPoint location, NSUInteger modifierFlags, NSWindow *window,
                                        float deltaX, float deltaY, double scrollingDeltaX,
                                        double scrollingDeltaY, BOOL precise, NSEventPhase phase,
-                                       NSEventPhase momentumPhase);
+                                       NSEventPhase momentumPhase, BOOL directionInverted);

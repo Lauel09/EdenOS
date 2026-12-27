@@ -33,6 +33,9 @@ APPKIT_SRC="$ROOT/Frameworks/AppKit/NSApplication.m"
 WRAPPER_SRC="$ROOT/Frameworks/AppKit/NSEvent.subproj/NSEvent_mouse.m"
 UNIT_SRC="$ROOT/tools/tests/unittests/appkit/scroll_event_test.c"
 PHASE_SRC="$ROOT/tools/tests/apitests/appkit/scroll_event_phase_test.m"
+SCROLL_SRC="$ROOT/Frameworks/AppKit/NSScrollView.m"
+VIEW_SRC="$ROOT/Frameworks/AppKit/NSView.m"
+EVENT_HDR="$ROOT/Frameworks/AppKit/NSEvent.subproj/NSEvent.h"
 
 # 1. Source guards for the root cause and the precise-phase event subclass.
 if grep -q 'kIOHIDEventTypeScroll' "$APPKIT_SRC" && \
@@ -44,10 +47,26 @@ else
 fi
 if grep -q 'NSEvent_scroll' "$WRAPPER_SRC" && \
    grep -q 'scrollingDeltaY' "$WRAPPER_SRC" && \
-   grep -q 'momentumPhase' "$WRAPPER_SRC"; then
+   grep -q 'momentumPhase' "$WRAPPER_SRC" && \
+   grep -q 'isDirectionInvertedFromDevice' "$WRAPPER_SRC"; then
     check "source-precise-scroll-subclass" "PASS"
 else
     check "source-precise-scroll-subclass" "FAIL"
+fi
+if grep -q -- '- (double)deltaX;' "$EVENT_HDR" && \
+   grep -q -- '- (double)deltaY;' "$EVENT_HDR" && \
+   grep -q -- '- (double)deltaZ;' "$EVENT_HDR" && \
+   ! grep -q -- '- (float)delta[XYZ];' "$EVENT_HDR"; then
+    check "source-delta-cgfloat-abi" "PASS"
+else
+    check "source-delta-cgfloat-abi" "FAIL"
+fi
+if grep -q 'setLineScroll:10.0' "$SCROLL_SRC" && \
+   ! grep -q 'LineScroll \* 3\.0' "$SCROLL_SRC" && \
+   ! grep -q 'LineScroll\]\*3' "$VIEW_SRC"; then
+    check "source-line-scroll-distance" "PASS"
+else
+    check "source-line-scroll-distance" "FAIL"
 fi
 
 # 2. Host ASan/UBSan unit test on the IOHID -> NSEvent mapping.
@@ -63,13 +82,17 @@ HOST_OUT="${TMPDIR:-/tmp}/hb-live147-host"
 mkdir -p "$HOST_OUT"
 HOST_SDK=$(xcrun --show-sdk-path)
 if xcrun clang -arch arm64 -mmacosx-version-min=15.0 -isysroot "$HOST_SDK" \
-        -I"$ROOT/include" -framework AppKit -framework Foundation \
+        -I"$ROOT/include" -framework AppKit -framework CoreGraphics -framework Foundation \
         "$PHASE_SRC" -o "$HOST_OUT/scroll_event_phase_host" > "$HOST_OUT/build.log" 2>&1 && \
    "$HOST_OUT/scroll_event_phase_host" > "$HOST_OUT/host.checks" 2>&1 && \
-   grep -q 'SCROLL_EVENT_PHASE_CHECK=PASS FAILS=0' "$HOST_OUT/host.checks"; then
+   grep -q 'SCROLL_EVENT_PHASE_CHECK=PASS FAILS=0' "$HOST_OUT/host.checks" && \
+   grep -q 'SCROLL_WHEEL_DISTANCE_CHECK=PASS FAILS=0' "$HOST_OUT/host.checks"; then
+    grep '^CHECK ' "$HOST_OUT/host.checks" > "$HOST_OUT/host.lines"
     check "host-macos-phase-parity" "PASS"
+    check "host-macos-distance-parity" "PASS"
 else
     check "host-macos-phase-parity" "FAIL"
+    check "host-macos-distance-parity" "FAIL"
 fi
 
 # 4. Binary hygiene on requested architectures where present.
@@ -112,6 +135,7 @@ cat > "$PROBE_SRC" <<'PROBEEOF'
 #import <Foundation/Foundation.h>
 #include <eden/ScrollEvent.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 static NSScrollView *gScrollView = nil;
 
@@ -133,10 +157,11 @@ static NSScrollView *gScrollView = nil;
 }
 - (void)scrollWheel:(NSEvent *)event {
     NSRect before = [[self enclosingScrollView].contentView bounds];
-    printf("PROBE_EVENT dx=%.3f dy=%.3f sdx=%.3f sdy=%.3f precise=%d phase=%lu momentum=%lu\n",
+    printf("PROBE_EVENT dx=%.3f dy=%.3f sdx=%.3f sdy=%.3f precise=%d phase=%lu momentum=%lu inv=%d\n",
            [event deltaX], [event deltaY], [event scrollingDeltaX], [event scrollingDeltaY],
            [event hasPreciseScrollingDeltas] ? 1 : 0,
-           (unsigned long)[event phase], (unsigned long)[event momentumPhase]);
+           (unsigned long)[event phase], (unsigned long)[event momentumPhase],
+           [event isDirectionInvertedFromDevice] ? 1 : 0);
     fflush(stdout);
     [super scrollWheel:event];
     NSRect after = [[self enclosingScrollView].contentView bounds];
@@ -147,10 +172,11 @@ static NSScrollView *gScrollView = nil;
 @implementation ProbeScrollView
 - (void)scrollWheel:(NSEvent *)event {
     NSRect before = [[self contentView] bounds];
-    printf("PROBE_EVENT dx=%.3f dy=%.3f sdx=%.3f sdy=%.3f precise=%d phase=%lu momentum=%lu\n",
+    printf("PROBE_EVENT dx=%.3f dy=%.3f sdx=%.3f sdy=%.3f precise=%d phase=%lu momentum=%lu inv=%d\n",
            [event deltaX], [event deltaY], [event scrollingDeltaX], [event scrollingDeltaY],
            [event hasPreciseScrollingDeltas] ? 1 : 0,
-           (unsigned long)[event phase], (unsigned long)[event momentumPhase]);
+           (unsigned long)[event phase], (unsigned long)[event momentumPhase],
+           [event isDirectionInvertedFromDevice] ? 1 : 0);
     fflush(stdout);
     [super scrollWheel:event];
     NSRect after = [[self contentView] bounds];
@@ -165,25 +191,30 @@ static NSScrollView *gScrollView = nil;
 @end
 @implementation ProbeWindow
 - (void)keyDown:(NSEvent *)event {
+    if ([[event charactersIgnoringModifiers] isEqualToString:@"q"]) {
+        fflush(stdout);
+        exit(0);
+    }
     if ([[event charactersIgnoringModifiers] isEqualToString:@"p"]) {
         NSPoint loc = NSMakePoint(100, 100);
         NSEvent *e1 = EdenNSEventCreateScrollEvent(loc, 0, self, -6.0f, -6.0f, -60.0, -60.0,
-                                                   YES, NSEventPhaseChanged, NSEventPhaseNone);
-        printf("PROBE_SYNTH_GETTERS precise=%d sdx=%.2f sdy=%.2f dx=%.2f dy=%.2f phase=%lu\n",
+                                                   YES, NSEventPhaseChanged, NSEventPhaseNone, YES);
+        printf("PROBE_SYNTH_GETTERS precise=%d sdx=%.2f sdy=%.2f dx=%.2f dy=%.2f phase=%lu inv=%d\n",
                [e1 hasPreciseScrollingDeltas] ? 1 : 0, [e1 scrollingDeltaX], [e1 scrollingDeltaY],
-               [e1 deltaX], [e1 deltaY], (unsigned long)[e1 phase]);
+               [e1 deltaX], [e1 deltaY], (unsigned long)[e1 phase],
+               [e1 isDirectionInvertedFromDevice] ? 1 : 0);
         fflush(stdout);
         [gScrollView scrollWheel:e1];
         NSEvent *e2 = EdenNSEventCreateScrollEvent(loc, 0, self, 0.0f, 0.0f, 0.0, 0.0,
-                                                   YES, NSEventPhaseEnded, NSEventPhaseNone);
-        printf("PROBE_SYNTH_END phase=%lu momentum=%lu\n", (unsigned long)[e2 phase],
-               (unsigned long)[e2 momentumPhase]);
+                                                   YES, NSEventPhaseEnded, NSEventPhaseNone, NO);
+        printf("PROBE_SYNTH_END phase=%lu momentum=%lu inv=%d\n", (unsigned long)[e2 phase],
+               (unsigned long)[e2 momentumPhase], [e2 isDirectionInvertedFromDevice] ? 1 : 0);
         fflush(stdout);
         [gScrollView scrollWheel:e2];
         NSEvent *e3 = EdenNSEventCreateScrollEvent(loc, 0, self, 0.0f, -3.0f, 0.0, -30.0,
-                                                   YES, NSEventPhaseNone, NSEventPhaseBegan);
-        printf("PROBE_SYNTH_MOMENTUM phase=%lu momentum=%lu\n", (unsigned long)[e3 phase],
-               (unsigned long)[e3 momentumPhase]);
+                                                   YES, NSEventPhaseNone, NSEventPhaseBegan, YES);
+        printf("PROBE_SYNTH_MOMENTUM phase=%lu momentum=%lu inv=%d\n", (unsigned long)[e3 phase],
+               (unsigned long)[e3 momentumPhase], [e3 isDirectionInvertedFromDevice] ? 1 : 0);
         fflush(stdout);
         [gScrollView scrollWheel:e3];
         return;
@@ -236,11 +267,11 @@ _CC="$GATE_BUILD/ninja-arm64/tools/cc"
 }
 "$_CC" -arch arm64 -isysroot "$EDEN_SDK" -mmacosx-version-min=10.15 \
     -I"$ROOT" -I"$ROOT/include" -I"$ROOT/Frameworks" -I"$ROOT/PrivateFrameworks" \
-    -framework AppKit -framework Foundation \
+    -framework AppKit -framework CoreGraphics -framework Foundation \
     -Wl,-syslibroot,"$EDEN_SYSROOT" -L"$EDEN_SYSROOT/usr/lib/swift" \
     -o "$PHASE_BIN" "$PHASE_SRC" > "$WORKDIR/phase-build.log" 2>&1 || {
     tail -n 30 "$WORKDIR/phase-build.log" >&2
-    gate_die "phase test cross-compile failed"
+    gate_die "phase/distance test cross-compile failed"
 }
 gate_verify_bin "arm64" "$PROBE_BIN"
 gate_verify_bin "arm64" "$PHASE_BIN"
@@ -251,20 +282,22 @@ chmod 755 "$STAGE_PROBE" "$STAGE_PHASE"
 
 gate_info "Booting arm64 HVF VM via eden-desktop.sh for scroll wheel + precise/phase checks"
 set +e
-python3 - "$ROOT" "$EDEN_SYSROOT" "$IMG_DIR" "$SERIAL_LOG" "$QMP_PREFIX" "$HOST_OUT/host.checks" <<'PYEOF'
+python3 - "$ROOT" "$EDEN_SYSROOT" "$IMG_DIR" "$SERIAL_LOG" "$QMP_PREFIX" "$HOST_OUT/host.lines" <<'PYEOF'
 import os
 import re
 import subprocess
 import sys
 import time
 
-root, sysroot_dir, img_dir, serial_log, qmp_prefix, host_checks_path = sys.argv[1:7]
+root, sysroot_dir, img_dir, serial_log, qmp_prefix, host_lines_path = sys.argv[1:7]
 sys.path.insert(0, os.path.join(root, "tools", "tests", "desktop-e2e"))
 from qmp_driver import QMPDriver
 
 SW, SH = 1280.0, 800.0
-host_checks = [ln.strip() for ln in open(host_checks_path, errors="replace")
+host_checks = [ln.strip() for ln in open(host_lines_path, errors="replace")
                if ln.startswith("CHECK ")]
+phase_host_checks = host_checks[:15]
+distance_host_checks = host_checks[15:]
 vm_env = os.environ.copy()
 vm_env["EDEN_SYSROOT_ARM64"] = sysroot_dir
 vm_env["EDEN_QEMU_REL_MOUSE"] = "1"
@@ -329,9 +362,16 @@ try:
     phase_txt = console_capture("/usr/local/bin/live147_scroll_phase", "PHASE")
     guest_checks = [ln.strip() for ln in phase_txt.replace("\r", "").splitlines()
                     if ln.startswith("CHECK ")]
+    markers = ("SCROLL_EVENT_PHASE_CHECK=PASS FAILS=0" in phase_txt and
+               "SCROLL_WHEEL_DISTANCE_CHECK=PASS FAILS=0" in phase_txt)
+    phase_guest = guest_checks[:15]
+    dist_guest = guest_checks[15:]
     all_ok &= report("guest-phase-macos-parity",
-                     guest_checks == host_checks and len(guest_checks) >= 15,
-                     f"checks={len(guest_checks)}/{len(host_checks)}")
+                     markers and phase_guest == phase_host_checks and len(host_checks) >= 24,
+                     f"checks={len(phase_guest)}/{len(phase_host_checks)}")
+    all_ok &= report("guest-distance-macos-parity",
+                     markers and dist_guest == distance_host_checks and len(host_checks) >= 24,
+                     f"checks={len(dist_guest)}/{len(distance_host_checks)}")
 
     mark = len(read_serial())
     launch_txt = console_capture("/usr/local/bin/live147_scroll_probe > /dev/console 2>&1 &",
@@ -366,7 +406,7 @@ try:
         ev, before, after = next_event_origin(mark)
         ok_up = (ev is not None and "dy=-1.000" in ev and "sdy=-1.000" in ev and
                  "precise=0" in ev and "phase=0" in ev and "momentum=0" in ev and
-                 before is not None and after > before)
+                 "inv=1" in ev and before is not None and abs((after - before) - 10.0) < 0.05)
         all_ok &= report("wheel-up-delivers-nevent", ok_up,
                          f"event={ev} origin={before}->{after}")
         mark = len(read_serial())
@@ -374,7 +414,7 @@ try:
         ev, before, after = next_event_origin(mark)
         ok_down = (ev is not None and "dy=1.000" in ev and "sdy=1.000" in ev and
                    "precise=0" in ev and "phase=0" in ev and "momentum=0" in ev and
-                   before is not None and after < before)
+                   "inv=1" in ev and before is not None and abs((after - before) + 10.0) < 0.05)
         all_ok &= report("wheel-down-reverses-direction", ok_down,
                          f"event={ev} origin={before}->{after}")
 
@@ -388,9 +428,46 @@ try:
                       "sdy=-60.00" in m_getters.group(0) and
                       "dy=-6.00" in m_getters.group(0) and
                       "phase=4" in m_getters.group(0) and
+                      "inv=1" in m_getters.group(0) and
                       m_end is not None and "phase=8" in m_end.group(0) and
-                      m_mom is not None and "momentum=1" in m_mom.group(0))
+                      "inv=0" in m_end.group(0) and
+                      m_mom is not None and "momentum=1" in m_mom.group(0) and
+                      "inv=1" in m_mom.group(0))
         all_ok &= report("precise-phase-momentum-events", ok_precise)
+
+        def relaunch_probe(tag):
+            mark = len(read_serial())
+            console_capture("killall live147_scroll_probe 2>/dev/null; "
+                            "/usr/local/bin/live147_scroll_probe > /dev/console 2>&1 &",
+                            tag, timeout=15.0)
+            ready, _ = wait_for(r"PROBE_READY", timeout=15.0, start_pos=mark)
+            if ready is not None:
+                time.sleep(1.0)
+                q.move_abs(450, 400, sw=SW, sh=SH)
+                time.sleep(0.4)
+            return ready is not None
+
+        q.tap_key("q")
+        time.sleep(0.8)
+        console_capture("/usr/bin/defaults write NSGlobalDomain com.apple.swipescrolldirection -bool NO",
+                        "PREFOFF", timeout=15.0)
+        ready_off = relaunch_probe("PROBE2")
+        mark = len(read_serial())
+        wheel("wheel-up")
+        ev, before, after = next_event_origin(mark)
+        ok_pref_off = ready_off and ev is not None and "inv=0" in ev
+        all_ok &= report("natural-scroll-setting-off", ok_pref_off, f"event={ev}")
+        q.tap_key("q")
+        time.sleep(0.8)
+        console_capture("/usr/bin/defaults write NSGlobalDomain com.apple.swipescrolldirection -bool YES",
+                        "PREFON", timeout=15.0)
+        ready_on = relaunch_probe("PROBE3")
+        mark = len(read_serial())
+        wheel("wheel-up")
+        ev, before, after = next_event_origin(mark)
+        ok_pref_on = ready_on and ev is not None and "inv=1" in ev
+        all_ok &= report("natural-scroll-setting-on", ok_pref_on, f"event={ev}")
+        q.tap_key("q")
     sys.exit(0 if all_ok else 1)
 finally:
     if q is not None:

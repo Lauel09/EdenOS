@@ -293,8 +293,8 @@
     /* Do not schedule work on a window that is already running -dealloc:
      * retaining a deallocating object cannot keep it alive, and the delayed
      * perform would later message freed memory (Atlas window-close crash,
-     * issue #146). A nil newWindow (window teardown) or deallocating
-     * oldWindow has no backdrop left to refresh. */
+     * issue #146). A nil newWindow still leaves oldWindow eligible while it
+     * is alive; only a deallocating oldWindow is skipped. */
     if (oldWindow != nil && oldWindow != newWindow &&
         ![oldWindow _isDeallocating]) {
         /* Defer re-evaluation until after _window has been updated in _setWindow: */
