@@ -550,9 +550,9 @@ void SSDrawSettingsIcon(NSRect iconRect, SSIconKind kind, NSColor *tint) {
                     SSIconFillSolidGradient(key, keyTop, keyBottom, -90.0);
                 }
             } else {
-                const CGFloat keyW = 5.4, gap = 1.3;
+                const CGFloat keyW = 4.0, gap = 1.15;
                 const CGFloat smallTotal = 3.0 * keyW + 2.0 * gap;
-                const CGFloat spaceW = 15.0;
+                const CGFloat spaceW = 9.0;
                 const CGFloat total = smallTotal * 2.0 + spaceW + 2.0 * gap;
                 CGFloat startX = x0 + 28.0 - total * 0.5;
                 for (NSInteger side = 0; side < 2; side++) {
@@ -760,14 +760,15 @@ static NSArray<NSString *> *SSWrapTileTitle(NSString *title, NSDictionary *attrs
     };
     NSArray<NSString *> *lines = SSWrapTileTitle(t, attrs, b.size.width - 2.0);
     CGFloat lineH = HM_SS_TILE_TITLE_LINE_H_PT;
-    CGFloat totalH = (CGFloat)lines.count * lineH;
     NSRect labelBox = NSMakeRect(NSMinX(b), NSMinY(b) + 7.0, b.size.width, 34.0);
-    CGFloat bottomY = floor(NSMinY(labelBox) + (labelBox.size.height - totalH) * 0.5);
+    /* Top-align the first line on every tile, as Mavericks does; a second line
+       sits directly beneath it instead of shifting single-line labels down. */
+    CGFloat firstLineY = floor(NSMaxY(labelBox) - lineH - 4.0);
     for (NSUInteger i = 0; i < lines.count; i++) {
         NSString *line = lines[i];
         NSSize sz = [line sizeWithAttributes:attrs];
         CGFloat x = floor(NSMidX(labelBox) - sz.width * 0.5);
-        CGFloat y = bottomY + (CGFloat)(lines.count - 1 - i) * lineH;
+        CGFloat y = firstLineY - (CGFloat)i * lineH;
         [line drawAtPoint:NSMakePoint(x, y) withAttributes:attrs];
     }
 }
