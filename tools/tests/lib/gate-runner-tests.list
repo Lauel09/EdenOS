@@ -49,3 +49,4 @@ FND-nsinvocation-struct | tools/tests/apitests/foundation/nsinvocation_struct_re
 APPKIT-nswindow-content-layout-rect | tools/tests/apitests/appkit/nswindow_content_layout_rect_test.m | AppKit Foundation | 120
 APPKIT-nsmenu-context-menu-plugins | tools/tests/apitests/appkit/nsmenu_allows_context_menu_plugins_test.m | AppKit Foundation | 120
 APPKIT-nsmenu-layout-direction | tools/tests/apitests/appkit/nsmenu_user_interface_layout_direction_test.m | AppKit Foundation | 120
+APPKIT-nsmenuitem-badge | tools/tests/apitests/appkit/nsmenuitem_badge_test.m | AppKit Foundation | 120

@@ -6,6 +6,39 @@
  */
 /* NSMenuItemBadge implementation. */
 #import "NSMenuItemBadge.h"
+#import <AppKit/NSMenuItem.h>
+#import <objc/runtime.h>
+
+/* NSMenuItem's badge and userKeyEquivalent properties are implemented here as a
+ * category while NSMenuItem.m is being reworked on another track. Firefox sets
+ * badge (to nil or an NSMenuItemBadge) and reads userKeyEquivalent while
+ * creating and validating its native menus. */
+@interface NSMenuItem (EdenMenuItemBadge)
+- (NSMenuItemBadge *)badge;
+- (void)setBadge:(NSMenuItemBadge *)badge;
+- (NSString *)userKeyEquivalent;
+@end
+
+static const char kEdenNSMenuItemBadgeKey = 0;
+
+@implementation NSMenuItem (EdenMenuItemBadge)
+
+- (NSMenuItemBadge *)badge {
+    return objc_getAssociatedObject(self, &kEdenNSMenuItemBadgeKey);
+}
+
+- (void)setBadge:(NSMenuItemBadge *)badge {
+    objc_setAssociatedObject(self, &kEdenNSMenuItemBadgeKey, badge,
+                             OBJC_ASSOCIATION_COPY_NONATOMIC);
+}
+
+- (NSString *)userKeyEquivalent {
+    /* macOS reports the user's System Settings override here, which is empty
+     * unless one has been assigned; the developer key equivalent is separate. */
+    return @"";
+}
+
+@end
 
 @implementation NSMenuItemBadge {
     NSInteger _itemCount;

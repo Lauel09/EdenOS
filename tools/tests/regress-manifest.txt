@@ -458,3 +458,4 @@ tier1 | FND-nsinvocation-struct | both | sh tools/tests/lib/gate-runner.sh --arc
 tier1 | APPKIT-nswindow-content-layout-rect | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-nswindow-content-layout-rect
 tier1 | APPKIT-nsmenu-context-menu-plugins | arm64 | sh tools/tests/HB-APPKIT-nsmenu-context-menu-plugins-gate.sh --arch {ARCH}
 tier1 | APPKIT-nsmenu-layout-direction | arm64 | sh tools/tests/HB-APPKIT-nsmenu-layout-direction-gate.sh --arch {ARCH}
+tier1 | APPKIT-nsmenuitem-badge | arm64 | sh tools/tests/HB-APPKIT-nsmenuitem-badge-gate.sh --arch {ARCH}
