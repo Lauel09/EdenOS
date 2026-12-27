@@ -160,16 +160,24 @@ def verify_sublime_job_result(
     orig_text: str,
     saved_text: Optional[str],
     window_visible: bool,
+    before_frame: Optional[FrameImage],
+    after_frame: Optional[FrameImage],
+    min_screen_diff: float = 0.001,
 ) -> Tuple[bool, str]:
     if not window_visible:
         return False, "Sublime Text window not visible"
+    if before_frame is None or after_frame is None:
+        return False, "missing before/after screen captures after typing"
+    diff = before_frame.diff_ratio(after_frame, step=2)["diff_ratio"]
+    if diff < min_screen_diff:
+        return False, f"screen did not change after typing (diff={diff:.6f} < {min_screen_diff})"
     if saved_text is None:
         return False, f"fixture file {SUBLIME_FILE} missing after save"
     if saved_text == orig_text:
         return False, "fixture file unchanged after edit+Cmd+S"
     if SUBLIME_EDIT_TOKEN not in saved_text:
         return False, f"edited token {SUBLIME_EDIT_TOKEN!r} missing from saved file ({saved_text!r})"
-    return True, f"folder file edited with {SUBLIME_EDIT_TOKEN!r} and persisted on disk"
+    return True, f"folder file edited with {SUBLIME_EDIT_TOKEN!r} and persisted on disk + screen diff={diff:.4f}"
 
 
 _SAFE_PRINTF_BYTES = frozenset(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz._:/=<>- ")
@@ -508,15 +516,26 @@ def run_host_ref(repo_root: Path) -> int:
         st_file.write_text(SUBLIME_ORIG_TEXT, encoding="utf-8")
         orig_st = st_file.read_text(encoding="utf-8")
         st_file.write_text(orig_st + SUBLIME_EDIT_TOKEN + "\n", encoding="utf-8")
-        ok4, msg4 = verify_sublime_job_result(orig_st, st_file.read_text(encoding="utf-8"), window_visible=True)
-        bad4_unch, _ = verify_sublime_job_result(orig_st, orig_st, window_visible=True)
-        bad4_miss, _ = verify_sublime_job_result(orig_st, None, window_visible=True)
-        bad4_win, _ = verify_sublime_job_result(orig_st, st_file.read_text(encoding="utf-8"), window_visible=False)
-        if ok4 and not bad4_unch and not bad4_miss and not bad4_win:
+        ok4, msg4 = verify_sublime_job_result(
+            orig_st, st_file.read_text(encoding="utf-8"), True, frame_a, frame_b
+        )
+        bad4_unch, _ = verify_sublime_job_result(orig_st, orig_st, True, frame_a, frame_b)
+        bad4_miss, _ = verify_sublime_job_result(orig_st, None, True, frame_a, frame_b)
+        bad4_win, _ = verify_sublime_job_result(
+            orig_st, st_file.read_text(encoding="utf-8"), False, frame_a, frame_b
+        )
+        bad4_static, _ = verify_sublime_job_result(
+            orig_st, st_file.read_text(encoding="utf-8"), True, frame_a, frame_a
+        )
+        bad4_noframes, _ = verify_sublime_job_result(
+            orig_st, st_file.read_text(encoding="utf-8"), True, None, None
+        )
+        if ok4 and not bad4_unch and not bad4_miss and not bad4_win and not bad4_static and not bad4_noframes:
             print(f"  PASS  HOST_REF_JOB[sublime-text] ({msg4})")
         else:
             print(
-                f"  FAIL  HOST_REF_JOB[sublime-text] ok={ok4} unch={bad4_unch} miss={bad4_miss} win={bad4_win}"
+                f"  FAIL  HOST_REF_JOB[sublime-text] ok={ok4} unch={bad4_unch} miss={bad4_miss} "
+                f"win={bad4_win} static={bad4_static} noframes={bad4_noframes}"
             )
             fails += 1
 
@@ -1314,9 +1333,14 @@ def run_live_score(args: argparse.Namespace) -> int:
                 print(f"  [{app_id}] JOB={'PASS' if job_ok else 'FAIL'} ({job_msg})", flush=True)
 
             elif app_id == "sublime-text":
-                # Click editor pane (right of sidebar), type token, Cmd+S
+                # Click editor pane (right of sidebar), capture the pre-typing screen,
+                # type token, Cmd+S, then require the screen itself to change.
                 qmp.click(sw * 0.55, sh * 0.45, sw=sw, sh=sh)
                 watcher.pump(1.0)
+                _, img_before = qmp.screendump(png_dir / "03-job-before.png", as_png=True)
+                write_checkpoint(
+                    img_before, png_dir / "03-job-before.png", meta={"app": app_id, "step": "before_typing"}
+                )
                 qmp.press_return()
                 watcher.pump(0.3)
                 qmp.type_text(SUBLIME_EDIT_TOKEN)
@@ -1337,7 +1361,10 @@ def run_live_score(args: argparse.Namespace) -> int:
                 _, img_after = qmp.screendump(png_dir / "03-job-saved.png", as_png=True)
                 write_checkpoint(img_after, png_dir / "03-job-saved.png", meta={"app": app_id, "step": "saved"})
                 win_vis = img_desk.diff_ratio(img_after, step=2)["diff_ratio"] > 0.005
-                job_ok, job_msg = verify_sublime_job_result(SUBLIME_ORIG_TEXT, saved_text, window_visible=win_vis)
+                job_ok, job_msg = verify_sublime_job_result(
+                    SUBLIME_ORIG_TEXT, saved_text, window_visible=win_vis,
+                    before_frame=img_before, after_frame=img_after,
+                )
                 if not job_ok:
                     _, job_ips, _ = check_guest_crashes()
                     job_log = run_guest(f"tail -n 30 {app_log} 2>/dev/null || true", wait_s=15.0)

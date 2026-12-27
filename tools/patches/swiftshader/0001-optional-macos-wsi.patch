@@ -1,0 +1,82 @@
+SwiftShader: let macOS builds leave out the Cocoa/Metal window code.
+
+CMake linked Cocoa, Quartz and Metal on every Apple build. EdenOS builds with
+SWIFTSHADER_BUILD_WSI_MACOS=OFF, so those are now only used when it is on.
+Made against SwiftShader 8c473a111d30c193683b93600b6f571940800d08.
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 0ef4a68..dba6e42 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -1,4 +1,4 @@
+-﻿# Copyright 2020 The SwiftShader Authors. All Rights Reserved.
++# Copyright 2020 The SwiftShader Authors. All Rights Reserved.
+ #
+ # Licensed under the Apache License, Version 2.0 (the "License");
+ # you may not use this file except in compliance with the License.
+@@ -180,6 +180,8 @@ if(LINUX)
+     option_if_not_defined(SWIFTSHADER_BUILD_WSI_WAYLAND "Build the Wayland WSI support" TRUE)
+     option_if_not_defined(SWIFTSHADER_BUILD_WSI_DIRECTFB "Build the DirectFB WSI support" FALSE)
+     option_if_not_defined(SWIFTSHADER_BUILD_WSI_D2D "Build the Direct-to-Display WSI support" FALSE)
++elseif(APPLE)
++    option_if_not_defined(SWIFTSHADER_BUILD_WSI_MACOS "Build the macOS/Metal WSI support" TRUE)
+ endif()
+ 
+ option_if_not_defined(SWIFTSHADER_BUILD_PVR "Build the PowerVR examples" FALSE)
+@@ -788,12 +790,16 @@ elseif(LINUX)
+ elseif(FUCHSIA)
+     set(OS_LIBS zircon)
+ elseif(APPLE)
+-    find_library(COCOA_FRAMEWORK Cocoa)
+-    find_library(QUARTZ_FRAMEWORK Quartz)
+-    find_library(CORE_FOUNDATION_FRAMEWORK CoreFoundation)
+-    find_library(IOSURFACE_FRAMEWORK IOSurface)
+-    find_library(METAL_FRAMEWORK Metal)
+-    set(OS_LIBS "${COCOA_FRAMEWORK}" "${QUARTZ_FRAMEWORK}" "${CORE_FOUNDATION_FRAMEWORK}" "${IOSURFACE_FRAMEWORK}" "${METAL_FRAMEWORK}")
++    if(SWIFTSHADER_BUILD_WSI_MACOS)
++        find_library(COCOA_FRAMEWORK Cocoa)
++        find_library(QUARTZ_FRAMEWORK Quartz)
++        find_library(CORE_FOUNDATION_FRAMEWORK CoreFoundation)
++        find_library(IOSURFACE_FRAMEWORK IOSurface)
++        find_library(METAL_FRAMEWORK Metal)
++        set(OS_LIBS "${COCOA_FRAMEWORK}" "${QUARTZ_FRAMEWORK}" "${CORE_FOUNDATION_FRAMEWORK}" "${IOSURFACE_FRAMEWORK}" "${METAL_FRAMEWORK}")
++    else()
++        set(OS_LIBS "")
++    endif()
+ endif()
+ 
+ ###########################################################
+@@ -850,8 +856,10 @@ elseif(LINUX)
+         endif()
+     endif(SWIFTSHADER_BUILD_WSI_D2D)
+ elseif(APPLE)
+-    target_compile_definitions(vk_base INTERFACE "VK_USE_PLATFORM_MACOS_MVK")
+-    target_compile_definitions(vk_base INTERFACE "VK_USE_PLATFORM_METAL_EXT")
++    if(SWIFTSHADER_BUILD_WSI_MACOS)
++        target_compile_definitions(vk_base INTERFACE "VK_USE_PLATFORM_MACOS_MVK")
++        target_compile_definitions(vk_base INTERFACE "VK_USE_PLATFORM_METAL_EXT")
++    endif()
+ elseif(FUCHSIA)
+     target_compile_definitions(vk_base INTERFACE "VK_USE_PLATFORM_FUCHSIA")
+ else()
+diff --git a/src/WSI/CMakeLists.txt b/src/WSI/CMakeLists.txt
+index 4d5463e..1f02594 100644
+--- a/src/WSI/CMakeLists.txt
++++ b/src/WSI/CMakeLists.txt
+@@ -64,10 +64,12 @@ elseif(LINUX)
+         )
+     endif()
+ elseif(APPLE)
+-    list(APPEND WSI_SRC_FILES
+-        MetalSurface.mm
+-        MetalSurface.hpp
+-    )
++    if(SWIFTSHADER_BUILD_WSI_MACOS)
++        list(APPEND WSI_SRC_FILES
++            MetalSurface.mm
++            MetalSurface.hpp
++        )
++    endif()
+ endif()
+ 
+ set(WSI_COMPILE_OPTIONS "")
