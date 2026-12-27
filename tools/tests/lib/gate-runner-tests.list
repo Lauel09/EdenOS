@@ -39,3 +39,4 @@ CF-cfurl-bridge | tools/tests/apitests/corefoundation/cfurl_bridge_test.m | Core
 CORESERVICES-nsuseractivity-reexport | tools/tests/apitests/coreservices/nsuseractivity_reexport_test.m | CoreServices Foundation | 120
 APPKIT-nsimage-lockfocus | tools/tests/apitests/appkit/appkit_nsimage_lockfocus_test.m | AppKit Foundation CoreGraphics | 120
 CG-gstate-restore | tools/tests/apitests/coregraphics/cgcontext_gstate_restore_test.m | CoreGraphics Foundation | 120
+FND-nsinvocation-struct | tools/tests/apitests/foundation/nsinvocation_struct_return_test.m | Foundation | 120
