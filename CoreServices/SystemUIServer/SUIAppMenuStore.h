@@ -48,9 +48,16 @@ int sui_menu_store_reap_dead_port(sui_app_menu_store_t *store, mach_port_t dead_
 const sui_app_menu_entry_t *sui_menu_store_find(const sui_app_menu_store_t *store, int32_t pid,
                                                 const char *app_name);
 
+/* Validate a received SUI_MSG_APP_MENU_PUBLISH Mach message before accessing
+ * its descriptors or OOL payload. Checks complex bit, msgh_size, descriptor
+ * count/types, OOL size bounds, and audit_pid > 0. Returns 0 on success. */
+int sui_menu_validate_publish_msg(const void *raw_msg, size_t buf_size, int32_t audit_pid,
+                                  const sui_msg_app_menu_publish_req_t **out_req);
+
 /* Async one-way callbacks to AppKit process (0ms/short timeout, never blocks UI). */
 int sui_menu_store_send_activate(const sui_app_menu_entry_t *entry, uint32_t item_uid);
 int sui_menu_store_send_will_open(const sui_app_menu_entry_t *entry, uint32_t menu_uid);
+int sui_menu_store_send_did_close(const sui_app_menu_entry_t *entry, uint32_t menu_uid);
 
 /* Format (key_equiv, key_mod_mask) into macOS 26.0 shortcut string (⌃⌥⇧⌘ + Key). */
 void sui_menu_format_shortcut(const char *key_equiv, uint32_t mod_mask, char *out, size_t out_sz);

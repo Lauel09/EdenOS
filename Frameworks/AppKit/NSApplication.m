@@ -2448,16 +2448,6 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
    [_mainMenu autorelease];
    _mainMenu=[menu retain];
 
-   // ensure we have an "Apple" (application) menu when none was provided
-   if(_mainMenu != nil && [_mainMenu numberOfItems] == 0) {
-     NSString *appName = [[NSProcessInfo processInfo] processName];
-     NSMenuItem *appleMenuItem = [[NSMenuItem new] autorelease];
-     [appleMenuItem setTitle:appName];
-     NSMenu *appleMenu = [[[NSMenu alloc] initApplicationMenu:appName] autorelease];
-     [appleMenuItem setSubmenu:appleMenu];
-     [_mainMenu insertItem:appleMenuItem atIndex:0];
-   }
-
    for(i=0;i<count;i++){
     NSWindow *window=[_windows objectAtIndex:i];
 
@@ -2550,13 +2540,47 @@ static mach_port_t s_app_menu_cb_port = MACH_PORT_NULL;
 static mach_port_t s_app_menu_sui_port = MACH_PORT_NULL;
 static pthread_t s_app_menu_cb_thread;
 static int s_app_menu_cb_started = 0;
+static int s_app_menu_sui_ready_tok = -1;
 static volatile uint32_t s_app_menu_generation = 0;
+static volatile uint32_t s_eden_next_menu_item_uid = 0;
+static char kEdenMenuItemUIDKey;
 static BOOL s_app_menu_sync_pending = NO;
+static volatile int s_app_menu_retry_pending = 0;
+static uint32_t s_app_menu_retry_ms = 250;
 static dispatch_queue_t s_app_menu_publish_queue = NULL;
 static dispatch_once_t s_app_menu_publish_once;
 static _EdenMenuUIDEntry *s_app_menu_uid_map = NULL;
 static uint32_t s_app_menu_uid_count = 0;
 static uint32_t s_app_menu_uid_cap = 0;
+
+static uint32_t _eden_menu_item_lifetime_uid(NSMenuItem *item) {
+    if (item == nil)
+        return 0;
+    NSNumber *num = (NSNumber *)objc_getAssociatedObject(item, &kEdenMenuItemUIDKey);
+    if (num != nil)
+        return [num unsignedIntValue];
+    uint32_t uid = __sync_add_and_fetch(&s_eden_next_menu_item_uid, 1);
+    if (uid == 0)
+        uid = __sync_add_and_fetch(&s_eden_next_menu_item_uid, 1);
+    objc_setAssociatedObject(item, &kEdenMenuItemUIDKey, [NSNumber numberWithUnsignedInt:uid],
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return uid;
+}
+
+static void _eden_schedule_menu_retry(uint32_t delay_ms) {
+    if (!__sync_bool_compare_and_swap(&s_app_menu_retry_pending, 0, 1))
+        return;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)delay_ms * (int64_t)NSEC_PER_MSEC),
+                   dispatch_get_main_queue(), ^{
+                       __sync_lock_release(&s_app_menu_retry_pending);
+                       NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+                       if (NSApp != nil)
+                           [NSApp _publishMainMenuToSystemUIServer];
+                       [pool release];
+                   });
+    if (NSApp != nil)
+        [NSApp _wakeUp];
+}
 
 static NSString *_eden_app_display_name(void) {
     NSBundle *mb = [NSBundle mainBundle];
@@ -2611,8 +2635,7 @@ static BOOL _eden_menu_belongs_to(NSMenu *menu, NSMenu *root) {
 
 static void _eden_serialize_menu_recursive(NSMenu *menu, int32_t parent_idx, BOOL is_main_bar,
                                            int depth, sui_app_menu_node_t *nodes,
-                                           uint32_t *node_count, uint32_t max_nodes,
-                                           uint32_t *next_uid) {
+                                           uint32_t *node_count, uint32_t max_nodes) {
     if (menu == nil || depth > 12)
         return;
     NSArray *items = [menu itemArray];
@@ -2631,7 +2654,7 @@ static void _eden_serialize_menu_recursive(NSMenu *menu, int32_t parent_idx, BOO
         sui_app_menu_node_t *nd = &nodes[idx];
         memset(nd, 0, sizeof(*nd));
 
-        uint32_t uid = (*next_uid)++;
+        uint32_t uid = _eden_menu_item_lifetime_uid(item);
         nd->uid = uid;
         nd->parent_idx = parent_idx;
         nd->first_child_idx = -1;
@@ -2689,8 +2712,7 @@ static void _eden_serialize_menu_recursive(NSMenu *menu, int32_t parent_idx, BOO
         _eden_uid_map_add(uid, item, sub);
 
         if (sub != nil) {
-            _eden_serialize_menu_recursive(sub, idx, NO, depth + 1, nodes, node_count, max_nodes,
-                                           next_uid);
+            _eden_serialize_menu_recursive(sub, idx, NO, depth + 1, nodes, node_count, max_nodes);
         }
     }
 }
@@ -2701,6 +2723,8 @@ static void *_eden_app_menu_cb_loop(void *arg) {
         mach_msg_header_t header;
         sui_msg_app_menu_activate_t act;
         sui_msg_app_menu_will_open_t will_open;
+        sui_msg_app_menu_did_close_t did_close;
+        mach_dead_name_notification_t dead_name;
         unsigned char raw[256];
     } buf;
     for (;;) {
@@ -2731,6 +2755,29 @@ static void *_eden_app_menu_cb_loop(void *arg) {
             });
             if (NSApp != nil)
                 [NSApp _wakeUp];
+        } else if (buf.header.msgh_id == SUI_MSG_APP_MENU_DID_CLOSE) {
+            uint32_t uid = buf.did_close.menu_uid;
+            uint32_t gen = buf.did_close.generation;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+                if (NSApp != nil)
+                    [NSApp _handleSystemMenuDidCloseUID:uid generation:gen];
+                [pool release];
+            });
+            if (NSApp != nil)
+                [NSApp _wakeUp];
+        } else if (buf.header.msgh_id == MACH_NOTIFY_DEAD_NAME) {
+            mach_port_t dead = buf.dead_name.not_port;
+            if (s_app_menu_publish_queue != NULL) {
+                dispatch_async(s_app_menu_publish_queue, ^{
+                    if (s_app_menu_sui_port != MACH_PORT_NULL && s_app_menu_sui_port == dead) {
+                        mach_port_deallocate(mach_task_self(), s_app_menu_sui_port);
+                        s_app_menu_sui_port = MACH_PORT_NULL;
+                    }
+                    s_app_menu_retry_ms = 250;
+                    _eden_schedule_menu_retry(300);
+                });
+            }
         }
     }
     return NULL;
@@ -2753,8 +2800,7 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
 }
 
 -(void)_handleSystemMenuActivateUID:(uint32_t)uid generation:(uint32_t)gen {
-    if (gen != 0 && gen != s_app_menu_generation)
-        return;
+    (void)gen;
     NSMenuItem *item = nil;
     for (uint32_t i = 0; i < s_app_menu_uid_count; i++) {
         if (s_app_menu_uid_map[i].uid == uid) {
@@ -2776,8 +2822,7 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
 }
 
 -(void)_handleSystemMenuWillOpenUID:(uint32_t)uid generation:(uint32_t)gen {
-    if (gen != 0 && gen != s_app_menu_generation)
-        return;
+    (void)gen;
     NSMenu *targetMenu = nil;
     for (uint32_t i = 0; i < s_app_menu_uid_count; i++) {
         if (s_app_menu_uid_map[i].uid == uid) {
@@ -2792,6 +2837,23 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
             [targetMenu update];
         }
         [self _publishMainMenuToSystemUIServer];
+    }
+}
+
+-(void)_handleSystemMenuDidCloseUID:(uint32_t)uid generation:(uint32_t)gen {
+    (void)gen;
+    NSMenu *targetMenu = nil;
+    for (uint32_t i = 0; i < s_app_menu_uid_count; i++) {
+        if (s_app_menu_uid_map[i].uid == uid) {
+            targetMenu = [[s_app_menu_uid_map[i].submenu retain] autorelease];
+            break;
+        }
+    }
+    if (targetMenu != nil) {
+        id del = [targetMenu delegate];
+        if (del != nil && [del respondsToSelector:@selector(menuDidClose:)]) {
+            [del menuDidClose:targetMenu];
+        }
     }
 }
 
@@ -2821,9 +2883,7 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
 
     _eden_uid_map_clear();
     uint32_t node_count = 0;
-    uint32_t next_uid = 1;
-    _eden_serialize_menu_recursive(_mainMenu, -1, YES, 0, nodes, &node_count, SUI_MENU_MAX_NODES,
-                                   &next_uid);
+    _eden_serialize_menu_recursive(_mainMenu, -1, YES, 0, nodes, &node_count, SUI_MENU_MAX_NODES);
     uint32_t gen = __sync_add_and_fetch(&s_app_menu_generation, 1);
 
     char app_name_buf[SUI_MENU_APP_NAME_MAX];
@@ -2843,6 +2903,26 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
     dispatch_once(&s_app_menu_publish_once, ^{
         s_app_menu_publish_queue =
             dispatch_queue_create("org.edenos.appkit.menuPublish", DISPATCH_QUEUE_SERIAL);
+        (void)notify_register_dispatch("org.edenos.systemuiserver.ready",
+                                       &s_app_menu_sui_ready_tok, s_app_menu_publish_queue,
+                                       ^(int tok) {
+                                           (void)tok;
+                                           if (s_app_menu_sui_port != MACH_PORT_NULL) {
+                                               mach_port_deallocate(mach_task_self(),
+                                                                    s_app_menu_sui_port);
+                                               s_app_menu_sui_port = MACH_PORT_NULL;
+                                           }
+                                           s_app_menu_retry_ms = 250;
+                                           dispatch_async(dispatch_get_main_queue(), ^{
+                                               NSAutoreleasePool *pool =
+                                                   [[NSAutoreleasePool alloc] init];
+                                               if (NSApp != nil)
+                                                   [NSApp _publishMainMenuToSystemUIServer];
+                                               [pool release];
+                                           });
+                                           if (NSApp != nil)
+                                               [NSApp _wakeUp];
+                                       });
     });
 
     char *app_name_copy = strdup(app_name_buf);
@@ -2856,9 +2936,17 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
         }
         if (s_app_menu_sui_port == MACH_PORT_NULL) {
             mach_port_t srv = MACH_PORT_NULL;
-            if (bootstrap_look_up(bootstrap_port, EDEN_SUI_SERVICE_NAME, &srv) == KERN_SUCCESS)
+            if (bootstrap_look_up(bootstrap_port, EDEN_SUI_SERVICE_NAME, &srv) == KERN_SUCCESS) {
                 s_app_menu_sui_port = srv;
+                mach_port_t prev = MACH_PORT_NULL;
+                (void)mach_port_request_notification(mach_task_self(), s_app_menu_sui_port,
+                                                     MACH_NOTIFY_DEAD_NAME, 0, cb,
+                                                     MACH_MSG_TYPE_MAKE_SEND_ONCE, &prev);
+                if (prev != MACH_PORT_NULL)
+                    mach_port_deallocate(mach_task_self(), prev);
+            }
         }
+        kern_return_t kr = KERN_FAILURE;
         if (s_app_menu_sui_port != MACH_PORT_NULL) {
             sui_msg_app_menu_publish_req_t req;
             memset(&req, 0, sizeof(req));
@@ -2886,12 +2974,21 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
             if (app_name_copy)
                 strncpy(req.app_name, app_name_copy, SUI_MENU_APP_NAME_MAX - 1);
 
-            kern_return_t kr = mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
-                                        sizeof(req), 0, MACH_PORT_NULL, 200, MACH_PORT_NULL);
+            kr = mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(req), 0,
+                          MACH_PORT_NULL, 200, MACH_PORT_NULL);
             if (kr == MACH_SEND_INVALID_DEST || kr == MACH_SEND_INVALID_RIGHT) {
                 mach_port_deallocate(mach_task_self(), s_app_menu_sui_port);
                 s_app_menu_sui_port = MACH_PORT_NULL;
             }
+        }
+        if (kr == KERN_SUCCESS) {
+            s_app_menu_retry_ms = 250;
+        } else {
+            uint32_t delay = s_app_menu_retry_ms;
+            if (s_app_menu_retry_ms < 2000)
+                s_app_menu_retry_ms = (s_app_menu_retry_ms * 2 <= 2000) ? (s_app_menu_retry_ms * 2)
+                                                                        : 2000;
+            _eden_schedule_menu_retry(delay);
         }
         free(nodes);
         free(app_name_copy);
@@ -4134,6 +4231,34 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
    NSMenu *old = _appleMenu;
    _appleMenu = [menu retain];
    [old release];
+
+   if (_appleMenu != nil && _mainMenu != nil) {
+      BOOL alreadyInMain = NO;
+      NSArray *topItems = [_mainMenu itemArray];
+      for (NSUInteger i = 0; i < [topItems count]; i++) {
+         NSMenuItem *it = [topItems objectAtIndex:i];
+         if ([it submenu] == _appleMenu) {
+            alreadyInMain = YES;
+            break;
+         }
+      }
+      if (!alreadyInMain) {
+         if ([topItems count] > 0) {
+            NSMenuItem *first = [topItems objectAtIndex:0];
+            NSMenu *firstSub = [first submenu];
+            if (firstSub != nil && [[firstSub _name] isEqualToString:@"NSAppleMenu"]) {
+               [first setSubmenu:_appleMenu];
+               [self _scheduleMenuBarSync];
+               return;
+            }
+         }
+         NSMenuItem *appleItem = [[NSMenuItem new] autorelease];
+         [appleItem setTitle:_eden_app_display_name()];
+         [appleItem setSubmenu:_appleMenu];
+         [_mainMenu insertItem:appleItem atIndex:0];
+      }
+      [self _scheduleMenuBarSync];
+   }
 }
 
 -(void)setDockMenu:(NSMenu *)menu {

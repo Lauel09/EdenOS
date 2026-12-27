@@ -26,6 +26,7 @@
 /* One-way callbacks from SystemUIServer -> AppKit callback port */
 #define SUI_MSG_APP_MENU_ACTIVATE 60310
 #define SUI_MSG_APP_MENU_WILL_OPEN 60311
+#define SUI_MSG_APP_MENU_DID_CLOSE 60312
 
 #define SUI_MENU_NODE_TITLE_MAX 128
 #define SUI_MENU_NODE_KEY_MAX 16
@@ -119,5 +120,12 @@ typedef struct sui_msg_app_menu_will_open {
     uint32_t menu_uid;
     uint32_t generation;
 } sui_msg_app_menu_will_open_t;
+
+/* SystemUIServer -> AppKit: menu/submenu closed (paired 1:1 with willOpen) */
+typedef struct sui_msg_app_menu_did_close {
+    mach_msg_header_t header;
+    uint32_t menu_uid;
+    uint32_t generation;
+} sui_msg_app_menu_did_close_t;
 
 #endif /* _EDEN_APP_MENU_IPC_H_ */

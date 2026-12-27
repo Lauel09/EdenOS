@@ -89,6 +89,10 @@ int sui_menu_store_publish(sui_app_menu_store_t *store, int32_t pid, uint32_t ge
             return -1;
         }
         memcpy(copy, nodes, (size_t)node_count * sizeof(sui_app_menu_node_t));
+        for (uint32_t i = 0; i < node_count; i++) {
+            copy[i].title[SUI_MENU_NODE_TITLE_MAX - 1] = '\0';
+            copy[i].key_equiv[SUI_MENU_NODE_KEY_MAX - 1] = '\0';
+        }
     }
 
     sui_app_menu_entry_t *e = &store->entries[slot];
@@ -175,6 +179,40 @@ const sui_app_menu_entry_t *sui_menu_store_find(const sui_app_menu_store_t *stor
     return NULL;
 }
 
+int sui_menu_validate_publish_msg(const void *raw_msg, size_t buf_size, int32_t audit_pid,
+                                  const sui_msg_app_menu_publish_req_t **out_req) {
+    if (out_req)
+        *out_req = NULL;
+    if (!raw_msg || buf_size < sizeof(sui_msg_app_menu_publish_req_t) || audit_pid <= 0)
+        return -1;
+
+    const mach_msg_header_t *hdr = (const mach_msg_header_t *)raw_msg;
+    if ((hdr->msgh_bits & MACH_MSGH_BITS_COMPLEX) == 0)
+        return -1;
+    if (hdr->msgh_size < sizeof(sui_msg_app_menu_publish_req_t) || hdr->msgh_size > buf_size)
+        return -1;
+
+    const sui_msg_app_menu_publish_req_t *req = (const sui_msg_app_menu_publish_req_t *)raw_msg;
+    if (req->body.msgh_descriptor_count != 2)
+        return -1;
+    if (req->callback_port.type != MACH_MSG_PORT_DESCRIPTOR)
+        return -1;
+    if (req->nodes_ool.type != MACH_MSG_OOL_DESCRIPTOR)
+        return -1;
+    if (req->node_count > SUI_MENU_MAX_NODES)
+        return -1;
+
+    uint64_t expected_sz = (uint64_t)req->node_count * (uint64_t)sizeof(sui_app_menu_node_t);
+    if (req->node_count > 0) {
+        if (req->nodes_ool.address == NULL || (uint64_t)req->nodes_ool.size < expected_sz)
+            return -1;
+    }
+
+    if (out_req)
+        *out_req = req;
+    return 0;
+}
+
 int sui_menu_store_send_activate(const sui_app_menu_entry_t *entry, uint32_t item_uid) {
     if (!entry || !entry->used || entry->callback_port == MACH_PORT_NULL || item_uid == 0)
         return -1;
@@ -200,6 +238,22 @@ int sui_menu_store_send_will_open(const sui_app_menu_entry_t *entry, uint32_t me
     msg.header.msgh_size = sizeof(msg);
     msg.header.msgh_remote_port = entry->callback_port;
     msg.header.msgh_id = SUI_MSG_APP_MENU_WILL_OPEN;
+    msg.menu_uid = menu_uid;
+    msg.generation = entry->generation;
+    kern_return_t kr = mach_msg(&msg.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(msg), 0,
+                                MACH_PORT_NULL, 50, MACH_PORT_NULL);
+    return (kr == KERN_SUCCESS) ? 0 : -1;
+}
+
+int sui_menu_store_send_did_close(const sui_app_menu_entry_t *entry, uint32_t menu_uid) {
+    if (!entry || !entry->used || entry->callback_port == MACH_PORT_NULL || menu_uid == 0)
+        return -1;
+    sui_msg_app_menu_did_close_t msg;
+    memset(&msg, 0, sizeof(msg));
+    msg.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0);
+    msg.header.msgh_size = sizeof(msg);
+    msg.header.msgh_remote_port = entry->callback_port;
+    msg.header.msgh_id = SUI_MSG_APP_MENU_DID_CLOSE;
     msg.menu_uid = menu_uid;
     msg.generation = entry->generation;
     kern_return_t kr = mach_msg(&msg.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(msg), 0,

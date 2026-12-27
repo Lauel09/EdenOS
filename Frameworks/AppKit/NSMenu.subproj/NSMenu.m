@@ -18,6 +18,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import "NSMenuView.h"
 #import "NSMenuBarView.h"
 #import <objc/runtime.h>
+#include <eden/HarmonyMetrics.h>
 
 NSString *const NSMenuDidEndTrackingNotification = @"NSMenuDidEndTrackingNotification";
 NSString *const NSMenuDidChangeItemNotification = @"NSMenuDidChangeItemNotification";
@@ -548,7 +549,7 @@ BOOL itemIsEnabled(NSMenuItem *item) {
 
 -(CGFloat)menuBarHeight {
    if([NSApp mainMenu]==self)
-    return 24.0;
+    return HM_MENUBAR_HEIGHT_PT;
    return 0.0;
 }
 
@@ -703,11 +704,11 @@ static BOOL _menuBarVisible=YES;
     return NO;
 
    NSMenuBarView *barView=[[[NSMenuBarView alloc] initWithMenu:self] autorelease];
-   [barView setFrameSize:NSMakeSize([[NSScreen mainScreen] frame].size.width, 24.0)];
+   [barView setFrameSize:NSMakeSize([[NSScreen mainScreen] frame].size.width, HM_MENUBAR_HEIGHT_PT)];
    NSRect itemRect=[barView rectForMenuAtIndex:index];
    CGFloat screenHeight=[[NSScreen mainScreen] frame].size.height;
    [window setFrameTopLeftPoint:NSMakePoint(NSMinX(itemRect)+4.0,
-                                            screenHeight-24.0)];
+                                            screenHeight-HM_MENUBAR_HEIGHT_PT)];
    [window orderFront:nil];
    return [submenu _trackWindow:window];
 }

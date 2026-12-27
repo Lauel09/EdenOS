@@ -103,6 +103,81 @@ int main(void) {
     assert(sui_menu_store_unregister(&store, 4242) == 0);
     assert(sui_menu_store_find(&store, 4242, "Hex Fiend") == NULL);
 
+    /* 6. Malformed publish message validation (Review #4) */
+    sui_msg_app_menu_publish_req_t req;
+    const sui_msg_app_menu_publish_req_t *validated = NULL;
+    memset(&req, 0, sizeof(req));
+    req.header.msgh_bits = MACH_MSGH_BITS_COMPLEX | MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0);
+    req.header.msgh_size = sizeof(req);
+    req.header.msgh_id = SUI_MSG_APP_MENU_PUBLISH;
+    req.body.msgh_descriptor_count = 2;
+    req.callback_port.type = MACH_MSG_PORT_DESCRIPTOR;
+    req.nodes_ool.type = MACH_MSG_OOL_DESCRIPTOR;
+    req.nodes_ool.address = nodes;
+    req.nodes_ool.size = (mach_msg_size_t)(2 * sizeof(sui_app_menu_node_t));
+    req.node_count = 2;
+    assert(sui_menu_validate_publish_msg(&req, sizeof(req), 4242, &validated) == 0);
+    assert(validated == &req);
+
+    /* Non-complex message must be rejected */
+    sui_msg_app_menu_publish_req_t bad = req;
+    bad.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0);
+    assert(sui_menu_validate_publish_msg(&bad, sizeof(bad), 4242, &validated) != 0);
+
+    /* Truncated msgh_size must be rejected */
+    bad = req;
+    bad.header.msgh_size = sizeof(mach_msg_header_t);
+    assert(sui_menu_validate_publish_msg(&bad, sizeof(bad), 4242, &validated) != 0);
+
+    /* Wrong descriptor count must be rejected */
+    bad = req;
+    bad.body.msgh_descriptor_count = 1;
+    assert(sui_menu_validate_publish_msg(&bad, sizeof(bad), 4242, &validated) != 0);
+    bad.body.msgh_descriptor_count = 3;
+    assert(sui_menu_validate_publish_msg(&bad, sizeof(bad), 4242, &validated) != 0);
+
+    /* Wrong descriptor types must be rejected */
+    bad = req;
+    bad.callback_port.type = MACH_MSG_OOL_DESCRIPTOR;
+    assert(sui_menu_validate_publish_msg(&bad, sizeof(bad), 4242, &validated) != 0);
+    bad = req;
+    bad.nodes_ool.type = MACH_MSG_PORT_DESCRIPTOR;
+    assert(sui_menu_validate_publish_msg(&bad, sizeof(bad), 4242, &validated) != 0);
+
+    /* Truncated OOL buffer / NULL address / excessive node_count must be rejected */
+    bad = req;
+    bad.nodes_ool.size = sizeof(sui_app_menu_node_t) - 1;
+    assert(sui_menu_validate_publish_msg(&bad, sizeof(bad), 4242, &validated) != 0);
+    bad = req;
+    bad.nodes_ool.address = NULL;
+    assert(sui_menu_validate_publish_msg(&bad, sizeof(bad), 4242, &validated) != 0);
+    bad = req;
+    bad.node_count = SUI_MENU_MAX_NODES + 1;
+    assert(sui_menu_validate_publish_msg(&bad, sizeof(bad), 4242, &validated) != 0);
+
+    /* Invalid audit_pid must be rejected */
+    assert(sui_menu_validate_publish_msg(&req, sizeof(req), 0, &validated) != 0);
+    assert(sui_menu_validate_publish_msg(&req, sizeof(req), -1, &validated) != 0);
+
+    /* 7. Non-NUL-terminated strings are forced NUL-terminated on publish */
+    sui_app_menu_node_t unterminated;
+    memset(&unterminated, 'A', sizeof(unterminated));
+    unterminated.uid = 999;
+    unterminated.parent_idx = -1;
+    unterminated.first_child_idx = -1;
+    unterminated.next_sibling_idx = -1;
+    unterminated.flags = SUI_MENU_NODE_ENABLED;
+    char unterminated_app[SUI_MENU_APP_NAME_MAX + 8];
+    memset(unterminated_app, 'B', sizeof(unterminated_app) - 1);
+    unterminated_app[sizeof(unterminated_app) - 1] = '\0';
+    assert(sui_menu_store_publish(&store, 7777, 1, MACH_PORT_NULL, MACH_PORT_NULL, unterminated_app,
+                                  &unterminated, 1) == 0);
+    e = sui_menu_store_find(&store, 7777, NULL);
+    assert(e != NULL);
+    assert(e->app_name[SUI_MENU_APP_NAME_MAX - 1] == '\0');
+    assert(e->nodes[0].title[SUI_MENU_NODE_TITLE_MAX - 1] == '\0');
+    assert(e->nodes[0].key_equiv[SUI_MENU_NODE_KEY_MAX - 1] == '\0');
+
     sui_menu_store_destroy(&store);
     puts("PASS: SUIAppMenuStore unit tests");
     return 0;

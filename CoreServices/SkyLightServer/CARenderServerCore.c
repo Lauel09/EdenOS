@@ -2438,10 +2438,8 @@ static void draw_menubar_bgra(uint8_t *base, uint32_t w, uint32_t h, uint32_t st
             right_limit - cur_x, mb_h, SL_TEXT_ALIGN_LEFT, tr, tg, tb, 244, g_disp.backing_scale);
         cur_x += (app_w > 0 ? app_w : (int)strlen(app_name) * 7 * smul) + 16 * smul;
 
-        const char *menus = (desk != NULL && desk->active_menu[0] != '\0')
-                                ? desk->active_menu
-                                : "File   Edit   View   Window   Help";
-        if (cur_x < right_limit - 20 * smul) {
+        const char *menus = (desk != NULL && desk->active_menu[0] != '\0') ? desk->active_menu : "";
+        if (menus[0] != '\0' && cur_x < right_limit - 20 * smul) {
             (void)sl_chrome_draw_text_bgra(base, stride, sl_menu_clip, menus,
                                            SL_TEXT_STYLE_MENUBAR_REGULAR, cur_x, 0,
                                            right_limit - cur_x, mb_h, SL_TEXT_ALIGN_LEFT, mr, mg,

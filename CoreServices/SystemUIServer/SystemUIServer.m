@@ -79,6 +79,8 @@ typedef struct sui_menu_level {
     int open;
     int32_t parent_node_idx;
     uint32_t menu_uid;
+    uint32_t will_open_uid;
+    int32_t will_open_pid;
     int parent_row_idx;
     sui_menu_row_t *rows;
     int row_count;
@@ -113,7 +115,7 @@ static sui_menubar_title_t g_mb_titles[SUI_MAX_MENUBAR_TITLES];
 static int g_mb_title_count = 0;
 static int32_t g_mb_active_pid = 0;
 static char g_mb_active_app[64] = "Atlas";
-static char g_mb_active_menu[256] = "File   Edit   View   Window   Help";
+static char g_mb_active_menu[256] = "";
 static int g_active_menu_idx = -1;
 static int g_menu_pressed_idx = -1; /* top-level menu index pressed on mouse-down */
 static int g_menu_opened_on_down = 0;
@@ -1377,8 +1379,7 @@ static int sui_query_wm_active_menu(int32_t *out_pid, char *out_app, size_t app_
             out_app[app_sz - 1] = '\0';
         }
         if (out_menu && menu_sz > 0) {
-            const char *m =
-                u.rep.active_menu[0] ? u.rep.active_menu : "File   Edit   View   Window   Help";
+            const char *m = u.rep.active_menu[0] ? u.rep.active_menu : "";
             strncpy(out_menu, m, menu_sz - 1);
             out_menu[menu_sz - 1] = '\0';
         }
@@ -1554,7 +1555,7 @@ static void sui_render_leftbar_locked(void) {
 void sui_sync_menubar_titles_locked(void) {
     int32_t pid_buf = g_mb_active_pid;
     char app_buf[64] = "Atlas";
-    char menu_buf[256] = "File   Edit   View   Window   Help";
+    char menu_buf[256] = "";
     if (sui_query_wm_active_menu(&pid_buf, app_buf, sizeof(app_buf), menu_buf, sizeof(menu_buf)) ==
         0) {
         g_mb_active_pid = pid_buf;
@@ -1563,6 +1564,13 @@ void sui_sync_menubar_titles_locked(void) {
         strncpy(g_mb_active_menu, menu_buf, sizeof(g_mb_active_menu) - 1);
         g_mb_active_menu[sizeof(g_mb_active_menu) - 1] = '\0';
     }
+
+    sui_menubar_title_t prev_titles[SUI_MAX_MENUBAR_TITLES];
+    int prev_count = g_mb_title_count;
+    if (prev_count > SUI_MAX_MENUBAR_TITLES)
+        prev_count = SUI_MAX_MENUBAR_TITLES;
+    if (prev_count > 0)
+        memcpy(prev_titles, g_mb_titles, (size_t)prev_count * sizeof(sui_menubar_title_t));
 
     /* macOS 26.0 measured horizontal padding: ~10 pt each side, adjacent hitboxes abut (gap = 0) */
     const int pad_x = 10;
@@ -1638,7 +1646,17 @@ void sui_sync_menubar_titles_locked(void) {
         }
     }
 
-    sui_render_leftbar_locked();
+    int changed = (g_leftbar_surf == NULL || prev_count != g_mb_title_count);
+    for (int i = 0; !changed && i < g_mb_title_count; i++) {
+        if (prev_titles[i].x != g_mb_titles[i].x || prev_titles[i].w != g_mb_titles[i].w ||
+            strcmp(prev_titles[i].title, g_mb_titles[i].title) != 0) {
+            changed = 1;
+        }
+    }
+    if (changed) {
+        sui_render_leftbar_locked();
+        sui_write_ready_locked();
+    }
 }
 
 static int sui_hit_menubar_title_locked(int sx, int sy) {
@@ -2058,6 +2076,17 @@ void sui_render_submenu_locked(void) {
         sui_render_level_locked(i);
 }
 
+static void sui_level_send_did_close_locked(sui_menu_level_t *lv) {
+    if (!lv || lv->will_open_uid == 0)
+        return;
+    const sui_app_menu_entry_t *entry =
+        sui_menu_store_find(&g_sui.app_menus, lv->will_open_pid, NULL);
+    if (entry != NULL)
+        (void)sui_menu_store_send_did_close(entry, lv->will_open_uid);
+    lv->will_open_uid = 0;
+    lv->will_open_pid = 0;
+}
+
 static void sui_close_levels_from_locked(int from_lvl) {
     if (from_lvl < 0)
         from_lvl = 0;
@@ -2067,6 +2096,7 @@ static void sui_close_levels_from_locked(int from_lvl) {
     if (g_diag_level >= from_lvl - 1)
         g_diag_active = 0;
     for (int i = g_open_depth - 1; i >= from_lvl; i--) {
+        sui_level_send_did_close_locked(&g_levels[i]);
         if (g_levels[i].open && g_levels[i].wid != 0)
             SLSOrderWindow(g_sui.cid, g_levels[i].wid, kCGSOrderOut, 0);
         g_levels[i].open = 0;
@@ -2086,6 +2116,7 @@ static void sui_close_menu_internal_locked(int count_dismiss, int release_grab,
                                            int reset_grab_state) {
     int was_open = (g_active_menu_idx >= 0 || g_open_depth > 0);
     sui_close_levels_from_locked(1);
+    sui_level_send_did_close_locked(&g_levels[0]);
     if (g_open_depth > 0 && g_levels[0].wid != 0) {
         if (release_grab && g_sui.cid != 0)
             (void)SLSReleaseInputGrab(g_sui.cid, g_levels[0].wid);
@@ -2270,13 +2301,18 @@ static void sui_open_child_level_locked(int parent_lvl, int row_idx) {
         sui_close_levels_from_locked(parent_lvl + 2);
 
     sui_menu_level_t *child = &g_levels[parent_lvl + 1];
+    sui_level_send_did_close_locked(child);
     int populated = 0;
     if (row->node_idx >= 0) {
         const sui_app_menu_entry_t *entry =
             sui_menu_store_find(&g_sui.app_menus, g_mb_active_pid, g_mb_active_app);
         if (entry != NULL) {
-            if (row->uid != 0)
-                (void)sui_menu_store_send_will_open(entry, row->uid);
+            if (row->uid != 0) {
+                if (sui_menu_store_send_will_open(entry, row->uid) == 0) {
+                    child->will_open_uid = row->uid;
+                    child->will_open_pid = entry->pid;
+                }
+            }
             populated = sui_populate_level_from_entry_locked(child, entry, row->node_idx);
             if (populated <= 0) {
                 if (sui_level_reserve_rows(child, 1) == 0) {
@@ -2348,8 +2384,10 @@ static void sui_open_or_scrub_menu_locked(int idx, int is_scrub) {
     if (was_open && g_active_menu_idx == idx)
         return;
 
-    /* Dismiss any open submenus when switching top-level menus */
+    /* Dismiss any open submenus and notify previous top-level menu on switch */
     sui_close_levels_from_locked(1);
+    if (was_open)
+        sui_level_send_did_close_locked(&g_levels[0]);
 
     g_active_menu_idx = idx;
     g_sub_timer_gen++;
@@ -2365,8 +2403,12 @@ static void sui_open_or_scrub_menu_locked(int idx, int is_scrub) {
         const sui_app_menu_entry_t *entry =
             sui_menu_store_find(&g_sui.app_menus, g_mb_active_pid, g_mb_active_app);
         if (entry != NULL) {
-            if (g_mb_titles[idx].menu_uid != 0)
-                (void)sui_menu_store_send_will_open(entry, g_mb_titles[idx].menu_uid);
+            if (g_mb_titles[idx].menu_uid != 0) {
+                if (sui_menu_store_send_will_open(entry, g_mb_titles[idx].menu_uid) == 0) {
+                    lv0->will_open_uid = g_mb_titles[idx].menu_uid;
+                    lv0->will_open_pid = entry->pid;
+                }
+            }
             populated = sui_populate_level_from_entry_locked(lv0, entry, g_mb_titles[idx].node_idx);
         }
     }
@@ -2730,6 +2772,21 @@ static void sui_reap_dead_port_locked(mach_port_t dead_port) {
         sui_render_locked();
 }
 
+static int32_t sui_msg_sender_pid(const mach_msg_header_t *h, size_t buf_sz) {
+    if (!h || h->msgh_size > buf_sz)
+        return -1;
+    mach_msg_size_t off = (h->msgh_size + 3u) & ~3u;
+    if ((size_t)off + sizeof(mach_msg_audit_trailer_t) > buf_sz)
+        return -1;
+    const mach_msg_audit_trailer_t *tr =
+        (const mach_msg_audit_trailer_t *)((const unsigned char *)h + off);
+    if (tr->msgh_trailer_type != MACH_MSG_TRAILER_FORMAT_0 ||
+        tr->msgh_trailer_size < sizeof(mach_msg_audit_trailer_t))
+        return -1;
+    /* Darwin audit_token_t layout: val[5] is sender PID */
+    return (int32_t)tr->msgh_audit.val[5];
+}
+
 static void *sui_ipc_thread(void *arg) {
     mach_port_t svc = *(mach_port_t *)arg;
     mach_port_t pset = MACH_PORT_NULL;
@@ -2739,17 +2796,20 @@ static void *sui_ipc_thread(void *arg) {
     if (g_sui.dead_port != MACH_PORT_NULL)
         (void)mach_port_move_member(mach_task_self(), g_sui.dead_port, pset);
 
+    const mach_msg_option_t rcv_opts = MACH_RCV_MSG | MACH_RCV_TIMEOUT |
+                                       MACH_RCV_TRAILER_TYPE(MACH_MSG_TRAILER_FORMAT_0) |
+                                       MACH_RCV_TRAILER_ELEMENTS(MACH_RCV_TRAILER_AUDIT);
     unsigned char buf[4096];
     while (!g_sui.stop) {
         mach_msg_header_t *h = (mach_msg_header_t *)buf;
         memset(buf, 0, sizeof(buf));
-        kern_return_t kr =
-            mach_msg(h, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(buf), pset, 200, MACH_PORT_NULL);
+        kern_return_t kr = mach_msg(h, rcv_opts, 0, sizeof(buf), pset, 200, MACH_PORT_NULL);
         if (kr == MACH_RCV_TIMED_OUT)
             continue;
         if (kr != KERN_SUCCESS)
             break;
 
+        int32_t sender_pid = sui_msg_sender_pid(h, sizeof(buf));
         NSAutoreleasePool *ipc_pool = [[NSAutoreleasePool alloc] init];
         if (h->msgh_id == MACH_NOTIFY_DEAD_NAME) {
             mach_dead_name_notification_t *dn = (mach_dead_name_notification_t *)h;
@@ -2760,55 +2820,99 @@ static void *sui_ipc_thread(void *arg) {
             sui_reap_dead_port_locked(dn->not_port);
             pthread_mutex_unlock(&g_sui.lock);
         } else if (h->msgh_id == SUI_MSG_APP_MENU_PUBLISH) {
-            sui_msg_app_menu_publish_req_t *req = (sui_msg_app_menu_publish_req_t *)h;
             sui_msg_app_menu_publish_rep_t rep;
             memset(&rep, 0, sizeof(rep));
             rep.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0);
             rep.header.msgh_size = sizeof(rep);
             rep.header.msgh_remote_port = h->msgh_remote_port;
             rep.header.msgh_id = SUI_MSG_APP_MENU_PUBLISH + 100;
-            rep.generation = req->generation;
             rep.status = -1;
 
-            const sui_app_menu_node_t *nodes = (const sui_app_menu_node_t *)req->nodes_ool.address;
-            uint32_t expected_sz = req->node_count * (uint32_t)sizeof(sui_app_menu_node_t);
-            if (req->node_count <= SUI_MENU_MAX_NODES &&
-                (req->node_count == 0 || (nodes != NULL && req->nodes_ool.size >= expected_sz))) {
+            const sui_msg_app_menu_publish_req_t *req = NULL;
+            if (sui_menu_validate_publish_msg(h, sizeof(buf), sender_pid, &req) == 0) {
+                rep.generation = req->generation;
+                char safe_app_name[SUI_MENU_APP_NAME_MAX];
+                memcpy(safe_app_name, req->app_name, SUI_MENU_APP_NAME_MAX);
+                safe_app_name[SUI_MENU_APP_NAME_MAX - 1] = '\0';
+
+                const sui_app_menu_node_t *nodes =
+                    (const sui_app_menu_node_t *)req->nodes_ool.address;
                 pthread_mutex_lock(&g_sui.lock);
-                rep.status = sui_menu_store_publish(&g_sui.app_menus, req->pid, req->generation,
+                rep.status = sui_menu_store_publish(&g_sui.app_menus, sender_pid, req->generation,
                                                     req->callback_port.name, g_sui.dead_port,
-                                                    req->app_name, nodes, req->node_count);
+                                                    safe_app_name, nodes, req->node_count);
                 if (rep.status == 0) {
-                    sui_sync_menubar_titles_locked();
-                    if (g_open_depth > 0 && req->pid == g_mb_active_pid)
-                        sui_refresh_open_app_menus_locked();
+                    int is_active = (sender_pid == g_mb_active_pid) ||
+                                    (g_mb_active_pid <= 0 && safe_app_name[0] != '\0' &&
+                                     strcasecmp(safe_app_name, g_mb_active_app) == 0);
+                    if (is_active) {
+                        sui_sync_menubar_titles_locked();
+                        if (g_open_depth > 0)
+                            sui_refresh_open_app_menus_locked();
+                    }
                 }
                 pthread_mutex_unlock(&g_sui.lock);
-            } else if (req->callback_port.name != MACH_PORT_NULL) {
-                mach_port_deallocate(mach_task_self(), req->callback_port.name);
-            }
-            if (req->nodes_ool.address != NULL && req->nodes_ool.size > 0) {
-                (void)vm_deallocate(mach_task_self(), (vm_address_t)req->nodes_ool.address,
-                                    (vm_size_t)req->nodes_ool.size);
+
+                if (req->nodes_ool.address != NULL && req->nodes_ool.size > 0) {
+                    (void)vm_deallocate(mach_task_self(), (vm_address_t)req->nodes_ool.address,
+                                        (vm_size_t)req->nodes_ool.size);
+                }
+            } else {
+                /* Safely clean up descriptors only if message is actually complex and sized. */
+                if ((h->msgh_bits & MACH_MSGH_BITS_COMPLEX) != 0 &&
+                    h->msgh_size >= sizeof(mach_msg_header_t) + sizeof(mach_msg_body_t)) {
+                    const mach_msg_body_t *body = (const mach_msg_body_t *)(h + 1);
+                    const uint8_t *p = (const uint8_t *)(body + 1);
+                    const uint8_t *end = (const uint8_t *)h +
+                                         (h->msgh_size < sizeof(buf) ? h->msgh_size : sizeof(buf));
+                    for (mach_msg_size_t di = 0; di < body->msgh_descriptor_count && di < 8; di++) {
+                        if (p + sizeof(mach_msg_type_descriptor_t) > end)
+                            break;
+                        const mach_msg_type_descriptor_t *td =
+                            (const mach_msg_type_descriptor_t *)p;
+                        if (td->type == MACH_MSG_PORT_DESCRIPTOR &&
+                            p + sizeof(mach_msg_port_descriptor_t) <= end) {
+                            const mach_msg_port_descriptor_t *pd =
+                                (const mach_msg_port_descriptor_t *)p;
+                            if (pd->name != MACH_PORT_NULL)
+                                mach_port_deallocate(mach_task_self(), pd->name);
+                            p += sizeof(mach_msg_port_descriptor_t);
+                        } else if (td->type == MACH_MSG_OOL_DESCRIPTOR &&
+                                   p + sizeof(mach_msg_ool_descriptor_t) <= end) {
+                            const mach_msg_ool_descriptor_t *od =
+                                (const mach_msg_ool_descriptor_t *)p;
+                            if (od->address != NULL && od->size > 0)
+                                (void)vm_deallocate(mach_task_self(), (vm_address_t)od->address,
+                                                    (vm_size_t)od->size);
+                            p += sizeof(mach_msg_ool_descriptor_t);
+                        } else {
+                            break;
+                        }
+                    }
+                }
             }
             if (rep.header.msgh_remote_port != MACH_PORT_NULL) {
                 mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL,
                          MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
             }
         } else if (h->msgh_id == SUI_MSG_APP_MENU_UNREGISTER) {
-            sui_msg_app_menu_unreg_req_t *req = (sui_msg_app_menu_unreg_req_t *)h;
             sui_msg_app_menu_unreg_rep_t rep;
             memset(&rep, 0, sizeof(rep));
             rep.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0);
             rep.header.msgh_size = sizeof(rep);
             rep.header.msgh_remote_port = h->msgh_remote_port;
             rep.header.msgh_id = SUI_MSG_APP_MENU_UNREGISTER + 100;
-            pthread_mutex_lock(&g_sui.lock);
-            rep.status = sui_menu_store_unregister(&g_sui.app_menus, req->pid);
-            if (req->pid == g_mb_active_pid && g_open_depth > 0)
-                sui_close_menu_locked(0);
-            sui_sync_menubar_titles_locked();
-            pthread_mutex_unlock(&g_sui.lock);
+            rep.status = -1;
+            if (h->msgh_size >= sizeof(sui_msg_app_menu_unreg_req_t) && sender_pid > 0) {
+                pthread_mutex_lock(&g_sui.lock);
+                rep.status = sui_menu_store_unregister(&g_sui.app_menus, sender_pid);
+                if (sender_pid == g_mb_active_pid) {
+                    if (g_open_depth > 0)
+                        sui_close_menu_locked(0);
+                    sui_sync_menubar_titles_locked();
+                }
+                pthread_mutex_unlock(&g_sui.lock);
+            }
             if (rep.header.msgh_remote_port != MACH_PORT_NULL) {
                 mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL,
                          MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
@@ -4709,6 +4813,7 @@ void sui_server_start_services(mach_port_t svc) {
     if (g_svc_port_storage != MACH_PORT_NULL) {
         pthread_create(&ipc_th, NULL, sui_ipc_thread, &g_svc_port_storage);
         pthread_detach(ipc_th);
+        (void)notify_post("org.edenos.systemuiserver.ready");
     }
 
     IOHIDEventSystemClientRef hid = IOHIDEventSystemClientCreateWithType(
