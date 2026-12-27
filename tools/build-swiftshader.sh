@@ -21,6 +21,7 @@ THIRD_PARTY="$BUILD_ROOT/third_party"
 . "$EDEN_ROOT/tools/lib/toolchain-env.sh"
 . "$EDEN_ROOT/tools/lib/prebuilt-cache.sh"
 
+# Full hashes: servers refuse to fetch a commit by its short name.
 GLSLANG_REPO="${GLSLANG_REPO:-https://github.com/KhronosGroup/glslang.git}"
 GLSLANG_REV="${GLSLANG_REV:-3bd74a3775e0a65710cbc2d40e9e5e1fc9046342}"
 GLSLANG_SRC="${GLSLANG_SRC:-$THIRD_PARTY/glslang}"
@@ -28,6 +29,7 @@ GLSLANG_SRC="${GLSLANG_SRC:-$THIRD_PARTY/glslang}"
 SWIFTSHADER_REPO="${SWIFTSHADER_REPO:-https://swiftshader.googlesource.com/SwiftShader}"
 SWIFTSHADER_REV="${SWIFTSHADER_REV:-8c473a111d30c193683b93600b6f571940800d08}"
 SWIFTSHADER_SRC="${SWIFTSHADER_SRC:-$THIRD_PARTY/SwiftShader}"
+SWIFTSHADER_PATCH_DIR="$EDEN_ROOT/tools/patches/swiftshader"
 
 CMAKE_BIN="${CMAKE_BIN:-$(command -v cmake || true)}"
 NINJA_BIN="${NINJA_BIN:-$(command -v ninja || true)}"
@@ -95,6 +97,17 @@ fetch_repo() {
     fi
 }
 
+apply_patches() {
+    local dest="$1" patch
+    for patch in "$SWIFTSHADER_PATCH_DIR"/*.patch; do
+        if git -C "$dest" apply -R --check "$patch" 2>/dev/null; then
+            continue # already applied
+        fi
+        echo "[patch] ${patch##*/}"
+        git -C "$dest" apply "$patch" || { echo "ERROR: ${patch##*/} does not apply to $dest" >&2; exit 1; }
+    done
+}
+
 build_arch() {
     local arch="$1"
     unset EDEN_SYSROOT EDEN_SDKROOT
@@ -109,11 +122,17 @@ build_arch() {
         extra_cpu_flags=""
     else
         triple="x86_64-apple-darwin19"
-        sdk="${SDK_AMD64:-$EDEN_SDKROOT}"
+        if [ -n "${SDK_AMD64:-}" ]; then
+            sdk="$SDK_AMD64"
+        elif [ -d "$EDEN_ROOT/out/amd64-sdk" ]; then
+            sdk="$EDEN_ROOT/out/amd64-sdk"
+        else
+            sdk="$EDEN_SDKROOT"
+        fi
         extra_cpu_flags="-mno-avx -mno-avx2 -mno-fma -mno-f16c"
     fi
 
-    [ -d "$sdk/usr/include" ] || { echo "ERROR: SDK not found at $sdk" >&2; exit 1; }
+    [ -d "$sdk" ] || { echo "ERROR: SDK not found at $sdk" >&2; exit 1; }
 
     local vk_root="$BUILD_ROOT/vk-$vk_arch"
     local glslang_build="$vk_root/glslang-build"
@@ -199,13 +218,14 @@ stage_sysroot() {
     fi
 }
 
-RECIPE=$(prebuilt_recipe_hash "@$EDEN_ROOT/tools/build-swiftshader.sh" "$GLSLANG_REV" "$SWIFTSHADER_REV")
-pkg_name() { prebuilt_pkg_name swiftshader "$(printf %.7s "$SWIFTSHADER_REV")" "$1" "$RECIPE"; }
+RECIPE=$(prebuilt_recipe_hash "@$EDEN_ROOT/tools/build-swiftshader.sh" "@$SWIFTSHADER_PATCH_DIR" "$GLSLANG_REV" "$SWIFTSHADER_REV")
+pkg_name() { prebuilt_pkg_name swiftshader "${SWIFTSHADER_REV:0:7}" "$1" "$RECIPE"; }
 
 prebuilt_restore_arches "$BUILD_ROOT" pkg_name $ARCHES
 if [ -n "$PREBUILT_TODO" ]; then
     fetch_repo "glslang" "$GLSLANG_REPO" "$GLSLANG_REV" "$GLSLANG_SRC"
     fetch_repo "SwiftShader" "$SWIFTSHADER_REPO" "$SWIFTSHADER_REV" "$SWIFTSHADER_SRC"
+    apply_patches "$SWIFTSHADER_SRC"
 fi
 for arch in $PREBUILT_TODO; do
     build_arch "$arch"
