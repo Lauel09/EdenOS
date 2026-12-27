@@ -36,6 +36,8 @@ struct __CFURLEnumerator {
     CFURLEnumeratorOptions _options;
     Boolean _mountedVolume;
     Boolean _skipDir;
+    Boolean _errorReturned;
+    int _openErrno;
     CFIndex _level;
     DIR* _dirp;
     struct dirent _entry;
@@ -96,6 +98,8 @@ CFURLEnumeratorCreateForDirectoryURL(CFAllocatorRef alloc,
     ref->_rootURL = COND_RETAIN(directoryURL);
     ref->_mountedVolume = false;
     ref->_skipDir = false;
+    ref->_errorReturned = false;
+    ref->_openErrno = 0;
     ref->_level = 1;
     memset(&ref->_entry, 0, sizeof(ref->_entry));
 
@@ -105,6 +109,8 @@ CFURLEnumeratorCreateForDirectoryURL(CFAllocatorRef alloc,
         CFStringGetCString(path, pathbuf, PATH_MAX - 1, kCFStringEncodingUTF8);
         ref->_path = path;
         ref->_dirp = opendir(pathbuf);
+        if (!ref->_dirp)
+            ref->_openErrno = errno;
     }
     
     return (CFURLEnumeratorRef)ref;
@@ -205,8 +211,21 @@ CFURLEnumeratorGetNextURL(CFURLEnumeratorRef enumerator,
                                          error);
     }
     
-    if (!enumerator->_dirp)
+    if (!enumerator->_dirp) {
+        /* macOS reports an open failure once, then ends the enumeration. */
+        if (ref->_errorReturned)
+            return kCFURLEnumeratorEnd;
+        ref->_errorReturned = true;
+        if (error) {
+            CFIndex code = 256; /* NSFileReadUnknownError */
+            if (ref->_openErrno == ENOENT)
+                code = 260; /* NSFileReadNoSuchFileError */
+            else if (ref->_openErrno == EACCES || ref->_openErrno == EPERM)
+                code = 257; /* NSFileReadNoPermissionError */
+            *error = CFErrorCreate(ref->_alloc, kCFErrorDomainCocoa, code, NULL);
+        }
         return kCFURLEnumeratorError;
+    }
 
     struct dirent *d;
     do {
