@@ -448,3 +448,5 @@ tier1 | CF-cfurl-bridge | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH
 tier1 | CORESERVICES-nsuseractivity-reexport | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} CORESERVICES-nsuseractivity-reexport
 tier1 | CG-gstate-restore | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} CG-gstate-restore
 tier1 | OBJC-protoref-dataconst | arm64 | sh tools/tests/HB-OBJC-protoref-dataconst-gate.sh --arch {ARCH}
+tier1 | LIBSYSTEM-vm-region | arm64 | sh tools/tests/HB-LIBSYSTEM-vm-region-gate.sh --arch {ARCH}
+tier1 | KERNEL-vm-map-jit | arm64 | sh tools/tests/HB-KERNEL-vm-map-jit-gate.sh --arch {ARCH}
