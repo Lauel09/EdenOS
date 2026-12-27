@@ -819,6 +819,10 @@ if [ "$USE_ROOT" = 1 ]; then
         if [ -d "$SYSROOT/System/Library/LaunchDaemons" ]; then
             cp -RP "$SYSROOT/System/Library/LaunchDaemons/." \
                 "$ROOT_STAGE/System/Library/LaunchDaemons/"
+            # This test job starts the old WindowServer.app, which draws over
+            # SkyLightServer. mkimage.sh leaves it out of real images too.
+            [ "$LAPTOP" = 0 ] ||
+                rm -f "$ROOT_STAGE/System/Library/LaunchDaemons"/org.eden.d16ws*.plist
         fi
         if [ -d "$SYSROOT/private/etc" ]; then
             cp -RP "$SYSROOT/private/etc/." "$ROOT_STAGE/private/etc/"
