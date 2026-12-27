@@ -20,6 +20,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 @interface NSToolbarItem(private)
 -(void)drawInRect:(NSRect)bounds highlighted:(BOOL)highlighted;
 -(NSSize)_labelSize;
+-(CGFloat)_standardLabelHeight;
 @end
 
 @interface NSToolbar (private)
@@ -54,31 +55,32 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 -(NSRect)availableRectForSubview
 {
     NSRect rect=[self bounds];
+    CGFloat topMargin = 3.0;
     if ([[_toolbarItem toolbar] displayMode] != NSToolbarDisplayModeIconOnly) {
-        // Reserve the label area and the 4 pt gap drawn by NSToolbarItem drawInRect:.
-        CGFloat reserved = [_toolbarItem _labelSize].height + 4.0;
-        rect.size.height -= reserved;
+        // Reserve the shared label baseline margin (6 pt), standard label height, and 3 pt gap.
+        CGFloat reserved = 6.0 + [_toolbarItem _standardLabelHeight] + 3.0;
         rect.origin.y += reserved;
-        if (rect.size.height < 0.0)
-            rect.size.height = 0.0;
+        rect.size.height -= (reserved + topMargin);
+    } else {
+        rect.origin.y += topMargin;
+        rect.size.height -= (topMargin * 2.0);
     }
+    if (rect.size.height < 0.0)
+        rect.size.height = 0.0;
     return rect;
 }
 
 -(void)setFrame:(NSRect)frame {
     [super setFrame:frame];
     if ([_toolbarItem view] != nil) {
-        // Fix up the item viewWe 
         NSView *view = [_toolbarItem view];
-        // Center the subview within the bounds
         NSRect availableRect = [self availableRectForSubview];
         NSRect viewRect = [view frame];
-        
-        // Center the subview within the available bounds
-        viewRect.origin.x=NSMinX(availableRect) + (NSWidth(availableRect) - NSWidth(viewRect)) / 2.f;
-        // Align top
-        viewRect.origin.y=NSMinY(availableRect);
-        [view setFrame: viewRect];
+
+        // Center the subview horizontally and vertically on the shared control axis.
+        viewRect.origin.x = floor(NSMinX(availableRect) + (NSWidth(availableRect) - NSWidth(viewRect)) * 0.5);
+        viewRect.origin.y = floor(NSMinY(availableRect) + (NSHeight(availableRect) - NSHeight(viewRect)) * 0.5);
+        [view setFrame:viewRect];
     }
 }
 -(NSView *)view {
