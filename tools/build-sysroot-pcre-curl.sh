@@ -31,8 +31,7 @@ THIRD_PARTY="$BUILD_ROOT/third_party"
 TARBALL_DIR="$THIRD_PARTY/tarballs"
 HOST_SDK=${HOST_SDK:-$(eden_find_sdk)}
 EDEN_SDK_ARM64="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
-EDEN_SDK_AMD64="$ROOT/out/amd64-sdk"
-EDEN_SDK_AMD64_PLATFORM="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk"
+EDEN_SDK_AMD64="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk"
 JOBS=${JOBS:-$(sysctl -n hw.ncpu 2>/dev/null || echo 8)}
 
 PCRE_VER="${PCRE_VER:-8.45}"
@@ -217,9 +216,6 @@ stage_headers_to_sdks() {
     fi
     if [ "$arch" = "amd64" ] && [ -d "$EDEN_SDK_AMD64/usr/include" ]; then
         cp -Rf "$src_inc/"* "$EDEN_SDK_AMD64/usr/include/"
-    fi
-    if [ "$arch" = "amd64" ] && [ -d "$EDEN_SDK_AMD64_PLATFORM/usr/include" ]; then
-        cp -Rf "$src_inc/"* "$EDEN_SDK_AMD64_PLATFORM/usr/include/"
     fi
 }
 

@@ -443,6 +443,7 @@ check_mk_sdk "Libraries/VulkanMetal/Makefile" Libraries/VulkanMetal SDK
 check_mk_sdk "Libraries/libcompression/Makefile" Libraries/libcompression SDK_DIR
 check_mk_sdk "PrivateFrameworks/CoreSymbolication/Makefile" PrivateFrameworks/CoreSymbolication SDK_DIR
 check_mk_sdk "Services/coreaudiod/Makefile" Services/coreaudiod SDKROOT
+check_mk_sdk "contrib/lzfse/Makefile" contrib/lzfse SDKROOT
 check_mk_sdk "contrib/speexdsp/Makefile" contrib/speexdsp SDKROOT
 check_mk_sdk "SysApps/mDNSResponder/Makefile" SysApps/mDNSResponder MDNS_SDKROOT
 check_mk_sdk "CoreServices/fseventsd/Makefile" CoreServices/fseventsd SDK_DIR
@@ -450,6 +451,7 @@ check_mk_sdk "CoreServices/usernoted/Makefile" CoreServices/usernoted SDK_DIR
 check_mk_sdk "Frameworks/FoundationModels/Makefile" Frameworks/FoundationModels SDK_AMD64
 check_mk_sdk "CoreServices/eden-modeld/Makefile" CoreServices/eden-modeld SDK_AMD64
 check_mk_sdk "BSD/usr.bin/eden-ai-ctl/Makefile" BSD/usr.bin/eden-ai-ctl SDK_AMD64
+check_mk_sdk "Libraries/libfuse/Makefile" Libraries/libfuse AMD64_SDK
 check_mk_sdk "Libraries/libedentelemetry/Makefile" Libraries/libedentelemetry SDK_DIR
 check_mk_sdk "PrivateFrameworks/ktrace/Makefile" PrivateFrameworks/ktrace SDK_DIR
 
@@ -471,6 +473,13 @@ if grep -Hn 'out/amd64-sdk' \
     grep -Hn 'out/amd64-sdk' "$GATE_ROOT"/tools/build-*.sh "$GATE_ROOT"/tools/lib/toolchain-env.sh 2>/dev/null | grep -v '^[^:]*:[0-9]*:[[:space:]]*#' | head -n 10
 else
     pass "production build scripts have no out/amd64-sdk fallback"
+fi
+# build-net-crypto-upstream.sh names EdenOS.sdk only for its arm64 case.
+_old_sdk=$(grep -n 'SDKs/EdenOS\.sdk' "$GATE_ROOT"/tools/build-*.sh | grep -v '/build-net-crypto-upstream\.sh:' || true)
+if [ -n "$_old_sdk" ]; then
+    fail "build scripts use the old amd64 SDK name EdenOS.sdk: $(printf '%s' "$_old_sdk" | tr '\n' ' ')"
+else
+    pass "build scripts have no old amd64 SDK name EdenOS.sdk"
 fi
 if grep -q 'SDK=\$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64\.sdk' \
         "$GATE_ROOT/.github/workflows/nightly.yml"; then

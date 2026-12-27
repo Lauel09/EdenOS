@@ -70,6 +70,8 @@ ${_SK_SHIM_OBJ}: ${.CURDIR}/Makefile
 		'__attribute__((visibility("hidden"))) const uint64_t _sk_urlerr_mn[8] __asm__("_$$s10Foundation8URLErrorVMn") = {0};' \
 		'__attribute__((visibility("hidden"))) void _sk_dec_fmt_init(void) __asm__("_$$sSo9NSDecimala10FoundationE11FormatStyleV8CurrencyV4code6localeAGSS_AC6LocaleVtcfC");' \
 		'void _sk_dec_fmt_init(void) {}' \
+		'/* Swift 6.3 with a macOS 26 SDK autolinks swiftSpatial, which StoreKit does not use. */' \
+		'__attribute__((visibility("hidden"))) char _sk_no_spatial __asm__("__swift_FORCE_LOAD_$$_swiftSpatial") = 0;' \
 		> ${_SK_SHIM_C}
 	${CC} -O2 ${_SK_CC_EXTRA} -mmacos-version-min=${MACOS_VERSION_MIN} -I${EDEN_SDKROOT}/usr/include -c ${_SK_SHIM_C} -o ${.TARGET}
 

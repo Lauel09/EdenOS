@@ -127,8 +127,9 @@ if [ "$COMPILE" = 1 ]; then
     fi
     run "$OUT/build.log" cmake --preset "$PRESET"
     # A first build has no outside libraries yet, so it is always a full one.
-    [ -e "$SYSROOT/usr/lib/libWPEWebKit-2.0.dylib" ] &&
-        [ -e "$SYSROOT/usr/lib/swift/libswiftCore.dylib" ] || FULL=1
+    [ -e "$SYSROOT/System/Library/Frameworks/SwiftUI.framework" ] || FULL=1
+    # WebKit is built for arm64 only.
+    [ "$ARCH" != arm64 ] || [ -e "$SYSROOT/usr/lib/libWPEWebKit-2.0.dylib" ] || FULL=1
     [ "$FULL" = 0 ] || OWN="$OWN desktop"
     # shellcheck disable=SC2086
     run "$OUT/build.log" cmake --build --preset "$PRESET" --target $OWN

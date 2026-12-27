@@ -131,7 +131,7 @@ eden_add_script_target(eden-swift-appkit-overlay
     SCRIPT build-swift-appkit-overlay.sh
     STAMP_NAME swift-appkit-overlay
     COMMENT "Staging Swift AppKit overlay (105/105 CotEditor symbols)"
-    DEPENDS eden-desktop-developertoolssupport
+    DEPENDS eden-desktop-developertoolssupport eden-swift-overlays
 )
 eden_add_script_target(eden-attributegraph
     SCRIPT build-attributegraph.sh
@@ -176,6 +176,8 @@ if(EDEN_TARGET_ARCH STREQUAL "arm64")
     if(NOT EXISTS "${EDEN_SYSROOT}/usr/lib/libWPEWebKit-2.0.dylib")
         add_dependencies(WebKit eden-wpewebkit)
     endif()
+    # The Swift WebKit overlay links WebKit.framework.
+    add_dependencies(eden-swift-overlays WebKit)
 endif()
 
 add_custom_target(desktop

@@ -170,15 +170,6 @@ verify_dylibs() {
     fi
 }
 
-resolve_arch_sdk() {
-    local arch="$1"
-    if [ "$arch" = "amd64" ] && [ -f "$ROOT/out/amd64-sdk/usr/lib/libSystem.B.dylib" ]; then
-        printf '%s\n' "$ROOT/out/amd64-sdk"
-    else
-        printf '%s\n' "$EDEN_SDKROOT"
-    fi
-}
-
 build_arch() {
     local arch="$1"
     unset EDEN_SYSROOT EDEN_SDKROOT
@@ -187,7 +178,7 @@ build_arch() {
 
     local CC="$EDEN_CC" CXX="$EDEN_CXX" AR="$EDEN_AR" RANLIB="$EDEN_RANLIB"
     local clang_arch="$EDEN_CLANG_ARCH" cmake_proc="$EDEN_CLANG_ARCH" sysroot="$EDEN_SYSROOT"
-    local sdk="$(resolve_arch_sdk "$arch")"
+    local sdk="$EDEN_SDKROOT"
     local extra_flags=""
     if [ "$arch" = "amd64" ]; then
         extra_flags="-mno-avx -mno-avx2 -mno-fma -mno-f16c"
@@ -402,7 +393,7 @@ stage_sdk_from_sysroot() {
     unset EDEN_SYSROOT EDEN_SDKROOT
     eden_toolchain_init "$arch"
     local sysroot="$EDEN_SYSROOT"
-    local sdk="$(resolve_arch_sdk "$arch")"
+    local sdk="$EDEN_SDKROOT"
     [ -d "$sdk" ] || return 0
     mkdir -p "$sdk/usr/lib" "$sdk/usr/include"
     cp -a "$sysroot/usr/lib"/libsharpyuv*.dylib "$sysroot/usr/lib"/libwebp*.dylib \

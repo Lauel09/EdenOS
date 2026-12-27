@@ -91,11 +91,7 @@ eden_sdk_for_arch() {
     if [ -n "${EDEN_SDKROOT:-}" ] && [ "$ARCH_MODE" != "both" ]; then
         echo "$EDEN_SDKROOT"
     elif [ "$1" = "amd64" ]; then
-        if [ -f "$ROOT/out/amd64-sdk/usr/lib/libSystem.B.dylib" ]; then
-            echo "$ROOT/out/amd64-sdk"
-        else
-            sdk="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk"
-        fi
+        sdk="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk"
         if [ -L "$sdk" ] || [ ! -d "$sdk/usr/include" ]; then
             echo "FAIL: amd64 SDK missing or symlinked at $sdk (refusing to fall back to arm64)" >&2
             exit 1
