@@ -35,6 +35,7 @@ OUT_DIR=""
 VERIFY_TOOLS=0
 SELF_TESTS=0
 KEEP_IMG=0
+ALLOW_OUTDATED=0
 DRY_RUN=0
 
 usage() {
@@ -53,6 +54,8 @@ Options:
   --self-tests          Stage & run the 13 synthetic fault cases + attach/export inside
                         the same VM boot and validate reports on the host
   --keep-img            Keep temporary staged disk image directory after exit
+  --allow-outdated      Run although a framework is older than its source (the
+                        result is then not evidence for the current source)
   --dry-run             Resolve apps and print execution plan without booting QEMU
   -h, --help            Show this help message
 EOF
@@ -117,6 +120,10 @@ while [ "$#" -gt 0 ]; do
             KEEP_IMG=1
             shift
             ;;
+        --allow-outdated)
+            ALLOW_OUTDATED=1
+            shift
+            ;;
         --dry-run)
             DRY_RUN=1
             shift
@@ -173,9 +180,20 @@ gate_arch_vars "$ARCH"
 
 [ -x "$EDEN_SYSROOT/usr/bin/apptrace" ] || gate_die "apptrace not built in sysroot: $EDEN_SYSROOT/usr/bin/apptrace"
 
+# An app result from outdated frameworks sends people after bugs that are already fixed.
+FRESH_RC=0
+FRESH_OUT=$("$PY" -I "$SCRIPT_DIR/framework_freshness.py" --repo "$GATE_ROOT" --sysroot "$EDEN_SYSROOT") || FRESH_RC=$?
+printf '%s\n' "$FRESH_OUT"
+if [ "$FRESH_RC" -ne 0 ]; then
+    [ "$FRESH_RC" -eq 1 ] || gate_die "Could not check whether the frameworks are current"
+    [ "$ALLOW_OUTDATED" -eq 1 ] || gate_die "Rebuild the frameworks above, or pass --allow-outdated"
+    gate_info "WARN: running with outdated frameworks (--allow-outdated)"
+fi
+
 STAMP=$(date -u +%Y%m%d-%H%M%S)
 OUT_DIR="${OUT_DIR:-/tmp/eden-apptrace-${STAMP}-$$}"
 mkdir -p "$OUT_DIR"
+printf '%s\n' "$FRESH_OUT" > "$OUT_DIR/framework-freshness.log"
 OUT_DIR=$(CDPATH= cd -- "$OUT_DIR" && pwd -P)
 
 WORK_TMP="/tmp/eden-apptrace-work-${ARCH}-$$"
