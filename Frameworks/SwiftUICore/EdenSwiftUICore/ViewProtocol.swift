@@ -771,7 +771,15 @@ public struct Text: View, Equatable, Sendable, _LayoutNodeConvertible {
             resolvedFont = resolvedFont.weight(w)
         }
         let resolvedColor = colorOverride ?? environment.foregroundColor ?? .primary
-        return .text(string, font: resolvedFont, color: resolvedColor, alignment: .leading, lineLimit: nil)
+        return .text(
+            string,
+            font: resolvedFont,
+            color: resolvedColor,
+            alignment: environment.multilineTextAlignment,
+            lineLimit: environment.lineLimit,
+            truncationMode: environment.truncationMode,
+            reservesSpace: false
+        )
     }
 }
 
@@ -2275,5 +2283,29 @@ extension View {
         _ = scale
         _ = isEnabled
         return self
+    }
+
+    public func multilineTextAlignment(_ alignment: TextAlignment) -> _ModifiedView<Self> {
+        _ModifiedView(content: self) { content, env in
+            var next = env
+            next.multilineTextAlignment = alignment
+            return resolveViewToLayoutNode(content, environment: next)
+        }
+    }
+
+    public func truncationMode(_ mode: Text.TruncationMode) -> _ModifiedView<Self> {
+        _ModifiedView(content: self) { content, env in
+            var next = env
+            next.truncationMode = mode
+            return resolveViewToLayoutNode(content, environment: next)
+        }
+    }
+
+    public func lineLimit(_ number: Int?) -> _ModifiedView<Self> {
+        _ModifiedView(content: self) { content, env in
+            var next = env
+            next.lineLimit = number
+            return resolveViewToLayoutNode(content, environment: next)
+        }
     }
 }

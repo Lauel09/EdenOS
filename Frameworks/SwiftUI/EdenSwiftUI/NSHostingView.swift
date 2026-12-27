@@ -283,7 +283,7 @@ open class NSHostingView<Content: View>: NSView {
     /// Returns all currently rendered Text strings in the DisplayList.
     public func renderedTexts() -> [String] {
         latestDisplayList.items.compactMap { item in
-            if case .text(let str, _, _, _) = item.primitive {
+            if case .text(let str, _, _, _, _, _) = item.primitive {
                 return str
             }
             return nil

@@ -3854,14 +3854,16 @@ extension View {
     }
 
     public func lineLimit(_ number: Int, reservesSpace: Bool) -> some View {
-        _ = number
-        _ = reservesSpace
-        return self
+        _ModifiedView(content: self) { content, env in
+            var next = env
+            next.lineLimit = number
+            let node = resolveViewToLayoutNode(content, environment: next)
+            return node._edenReservingTextLinesSpace(reservesSpace)
+        }
     }
 
     public func lineLimit(_ limit: ClosedRange<Int>) -> some View {
-        _ = limit
-        return self
+        lineLimit(limit.upperBound)
     }
 
     public func monospacedDigit() -> some View {
@@ -3887,5 +3889,27 @@ extension View {
     public func onExitCommand(perform action: (() -> Void)?) -> some View {
         _ = action
         return self
+    }
+}
+
+
+private extension LayoutNode {
+    func _edenReservingTextLinesSpace(_ reserves: Bool) -> LayoutNode {
+        switch self {
+        case .text(let str, let font, let color, let alignment, let lineLimit, let truncationMode, _):
+            return .text(
+                str,
+                font: font,
+                color: color,
+                alignment: alignment,
+                lineLimit: lineLimit,
+                truncationMode: truncationMode,
+                reservesSpace: reserves
+            )
+        case .group(let children):
+            return .group(children.map { $0._edenReservingTextLinesSpace(reserves) })
+        default:
+            return self
+        }
     }
 }

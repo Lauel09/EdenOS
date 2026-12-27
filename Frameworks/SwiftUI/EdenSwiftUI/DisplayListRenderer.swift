@@ -178,8 +178,18 @@ public final class DisplayListRenderer {
                 }
                 ctx.restoreGState()
 
-            case .text(let string, let font, let color, let alignment):
-                drawText(string, font: font, color: color, alignment: alignment, in: rect, ctx: ctx, displayScale: scale)
+            case .text(let string, let font, let color, let alignment, let lineLimit, let truncationMode):
+                drawText(
+                    string,
+                    font: font,
+                    color: color,
+                    alignment: alignment,
+                    lineLimit: lineLimit,
+                    truncationMode: truncationMode,
+                    in: rect,
+                    ctx: ctx,
+                    displayScale: scale
+                )
 
             case .symbolImage(let name, let pointSize, let color):
                 drawSymbol(name: name, pointSize: pointSize, color: color, in: rect, ctx: ctx)
@@ -216,45 +226,69 @@ public final class DisplayListRenderer {
         _ = pressedIdentifier
     }
 
-    private func drawText(_ string: String, font: Font, color: ResolvedRGBA, alignment: TextAlignment, in rect: CGRect, ctx: CGContext, displayScale: CGFloat) {
+    private func drawText(
+        _ string: String,
+        font: Font,
+        color: ResolvedRGBA,
+        alignment: TextAlignment,
+        lineLimit: Int?,
+        truncationMode: Text.TruncationMode,
+        in rect: CGRect,
+        ctx: CGContext,
+        displayScale: CGFloat
+    ) {
         guard !string.isEmpty else { return }
+        let layout = TextLineBreaker.layout(
+            string,
+            font: font,
+            maxWidth: rect.width.isFinite && rect.width > 0 ? rect.width : nil,
+            lineLimit: lineLimit,
+            truncationMode: truncationMode
+        )
+        guard !layout.lines.isEmpty else { return }
         let nsFont = HarmonyBridge.nsFont(for: font)
-        let run = HarmonyBridge.shapeText(string, nsFont: nsFont, pointSize: font.size)
-        guard let cgFontPtr = run.cgFontPtr, !run.glyphs.isEmpty else { return }
+        let metricRun = HarmonyBridge.shapeText("Ag", nsFont: nsFont, pointSize: font.size)
+        let blockHeight = CGFloat(layout.lines.count) * layout.lineHeight
+        let blockTop = rect.minY + max(0, (rect.height - blockHeight) * 0.5)
+        for (index, line) in layout.lines.enumerated() {
+            guard !line.isEmpty else { continue }
+            let run = HarmonyBridge.shapeText(line, nsFont: nsFont, pointSize: font.size)
+            guard let cgFontPtr = run.cgFontPtr, !run.glyphs.isEmpty else { continue }
+            let lineOriginY = blockTop + CGFloat(index) * layout.lineHeight
 
-        let drawX: CGFloat
-        switch alignment {
-        case .leading:
-            drawX = rect.minX
-        case .center:
-            drawX = rect.minX + max(0, (rect.width - run.totalWidth) * 0.5)
-        case .trailing:
-            drawX = rect.maxX - run.totalWidth
-        @unknown default:
-            drawX = rect.minX
-        }
-        let lineHeight = max(run.ascender - run.descender, run.pointSize)
-        let baselineY = rect.minY + (rect.height - lineHeight) * 0.5 + run.ascender
-        let snappedX = floor(drawX * displayScale) / displayScale
-        let snappedY = floor(baselineY * displayScale) / displayScale
+            let drawX: CGFloat
+            switch alignment {
+            case .leading:
+                drawX = rect.minX
+            case .center:
+                drawX = rect.minX + max(0, (rect.width - run.totalWidth) * 0.5)
+            case .trailing:
+                drawX = rect.maxX - run.totalWidth
+            @unknown default:
+                drawX = rect.minX
+            }
+            let baselineY = lineOriginY + metricRun.ascender
+            let snappedX = floor(drawX * displayScale) / displayScale
+            let snappedY = floor(baselineY * displayScale) / displayScale
 
-        run.glyphs.withUnsafeBufferPointer { glyphBuf in
-            run.advances.withUnsafeBufferPointer { advBuf in
-                eden_cg_draw_glyphs(
-                    ctx,
-                    cgFontPtr,
-                    run.pointSize,
-                    color.red,
-                    color.green,
-                    color.blue,
-                    color.alpha,
-                    snappedX,
-                    snappedY,
-                    1,
-                    glyphBuf.baseAddress!,
-                    advBuf.baseAddress!,
-                    run.glyphs.count
-                )
+            run.glyphs.withUnsafeBufferPointer { glyphBuf in
+                run.advances.withUnsafeBufferPointer { advBuf in
+                    eden_cg_draw_glyphs(
+                        ctx,
+                        cgFontPtr,
+                        run.pointSize,
+                        color.red,
+                        color.green,
+                        color.blue,
+                        color.alpha,
+                        snappedX,
+                        snappedY,
+                        1,
+                        glyphBuf.baseAddress!,
+                        advBuf.baseAddress!,
+                        run.glyphs.count
+                    )
+                }
             }
         }
     }

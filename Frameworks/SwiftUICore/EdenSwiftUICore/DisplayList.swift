@@ -8,6 +8,28 @@ import CoreGraphics
 
 public protocol TextMeasurerDelegate: AnyObject {
     func measureText(_ string: String, font: Font, maxWidth: CGFloat?) -> CGSize
+    func measureText(
+        _ string: String,
+        font: Font,
+        maxWidth: CGFloat?,
+        lineLimit: Int?,
+        truncationMode: Text.TruncationMode,
+        reservesSpace: Bool
+    ) -> CGSize
+}
+
+public extension TextMeasurerDelegate {
+    func measureText(
+        _ string: String,
+        font: Font,
+        maxWidth: CGFloat?,
+        lineLimit: Int?,
+        truncationMode: Text.TruncationMode,
+        reservesSpace: Bool
+    ) -> CGSize {
+        _ = (lineLimit, truncationMode, reservesSpace)
+        return measureText(string, font: font, maxWidth: maxWidth)
+    }
 }
 
 public final class TextMeasurerRegistry {
@@ -33,7 +55,7 @@ public struct DisplayList {
         case colorFill(ResolvedRGBA)
         case shape(ClipShapeKind, fill: ResolvedRGBA?, stroke: ResolvedRGBA?, lineWidth: CGFloat)
         case material(Material, cornerRadius: CGFloat, colorScheme: ColorScheme, backdropBlurEnabled: Bool)
-        case text(String, font: Font, color: ResolvedRGBA, alignment: TextAlignment)
+        case text(String, font: Font, color: ResolvedRGBA, alignment: TextAlignment, lineLimit: Int?, truncationMode: Text.TruncationMode)
         case symbolImage(name: String, pointSize: CGFloat, color: ResolvedRGBA)
         case divider(ResolvedRGBA)
         case buttonChrome(style: ButtonStyleKind, colorScheme: ColorScheme, accent: ResolvedRGBA, fill: ResolvedRGBA, border: ResolvedRGBA, isPressed: Bool)
@@ -87,7 +109,7 @@ public struct DisplayList {
 public indirect enum LayoutNode {
     case empty
     case group([LayoutNode])
-    case text(String, font: Font, color: Color, alignment: TextAlignment, lineLimit: Int?)
+    case text(String, font: Font, color: Color, alignment: TextAlignment, lineLimit: Int?, truncationMode: Text.TruncationMode, reservesSpace: Bool)
     case symbolImage(name: String, pointSize: CGFloat, color: Color, resizable: Bool)
     case colorFill(Color)
     case material(Material, cornerRadius: CGFloat)
@@ -162,9 +184,16 @@ public indirect enum LayoutNode {
             guard let first = children.first else { return .zero }
             return first.measure(proposal: proposal, environment: environment)
 
-        case .text(let str, let font, _, _, _):
+        case .text(let str, let font, _, _, let lineLimit, let truncationMode, let reservesSpace):
             if let measurer = TextMeasurerRegistry.delegate {
-                return measurer.measureText(str, font: font, maxWidth: propW)
+                return measurer.measureText(
+                    str,
+                    font: font,
+                    maxWidth: propW,
+                    lineLimit: lineLimit,
+                    truncationMode: truncationMode,
+                    reservesSpace: reservesSpace
+                )
             }
             let approxCharW = font.size * 0.56
             let w = min(propW ?? .greatestFiniteMagnitude, max(1, CGFloat(str.count) * approxCharW))
@@ -314,8 +343,18 @@ public indirect enum LayoutNode {
                 c.render(in: rect, environment: environment, into: &list)
             }
 
-        case .text(let str, let font, let color, let alignment, _):
-            list.append(.text(str, font: font, color: color.resolve(in: cs), alignment: alignment), frame: rect)
+        case .text(let str, let font, let color, let alignment, let lineLimit, let truncationMode, _):
+            list.append(
+                .text(
+                    str,
+                    font: font,
+                    color: color.resolve(in: cs),
+                    alignment: alignment,
+                    lineLimit: lineLimit,
+                    truncationMode: truncationMode
+                ),
+                frame: rect
+            )
 
         case .symbolImage(let name, let pointSize, let color, _):
             list.append(.symbolImage(name: name, pointSize: pointSize, color: color.resolve(in: cs)), frame: rect)
