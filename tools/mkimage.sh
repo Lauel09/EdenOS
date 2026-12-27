@@ -549,7 +549,15 @@ stage_root() {
     [ -n "$(ls -A "$ROOT_DIR" 2>/dev/null)" ] || die "staging root is empty: $ROOT_DIR"
     # Copy the tree so --kernel can add to it without touching the caller's
     # directory, and so a partially written root cannot produce a torn image.
-    cp -R "$ROOT_DIR/." "$STAGE/root/" || die "failed to copy $ROOT_DIR"
+    # Resolve ROOT_DIR first so a symlinked root is copied as a directory, not a link.
+    # Use APFS copy-on-write (cp -cR) on the same volume, falling back to cp -R.
+    _root_real=$(cd "$ROOT_DIR" && pwd -P) || die "cannot resolve staging root: $ROOT_DIR"
+    rm -rf "$STAGE/root"
+    if ! cp -cR "$_root_real" "$STAGE/root" 2>/dev/null; then
+        rm -rf "$STAGE/root"
+        mkdir -p "$STAGE/root"
+        cp -R "$_root_real/." "$STAGE/root/" || die "failed to copy $ROOT_DIR"
+    fi
     if [ "$REAL" = 1 ]; then stage_minimal_root; fi
     if [ -n "$KERNEL" ]; then
         [ -f "$KERNEL" ] || die "kernel not found: $KERNEL"
