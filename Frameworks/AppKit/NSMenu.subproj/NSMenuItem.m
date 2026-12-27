@@ -119,6 +119,10 @@ static const char kEdenNSMenuItemAXValueKey = 0;
    return self;
 }
 
+-init {
+   return [self initWithTitle:@"NSMenuItem" action:NULL keyEquivalent:@""];
+}
+
 -(void)dealloc {
    if (_view != nil) {
       [_view _setEnclosingMenuItem:nil];

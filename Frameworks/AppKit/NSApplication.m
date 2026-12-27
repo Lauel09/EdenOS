@@ -492,6 +492,7 @@ static NSRunningApplication *sCurrentRunningApp = nil;
 
 static char kEdenAppAppearanceKey;
 static char kEdenAppDockMenuKey;
+static char kEdenAppServicesMenuKey;
 static char kEdenWindowAppearanceKey;
 static char kEdenViewAppearanceKey;
 
@@ -805,6 +806,7 @@ NSString * const NSApplicationLaunchUserNotificationKey=@"NSApplicationLaunchUse
 
 @interface NSMenu(private)
 -(NSMenu *)_menuWithName:(NSString *)name;
+-(void)_setMenuName:(NSString *)name;
 @end
 
 @interface NSDockTile(private)
@@ -2774,9 +2776,13 @@ static void *_eden_app_menu_cb_loop(void *arg) {
                         mach_port_deallocate(mach_task_self(), s_app_menu_sui_port);
                         s_app_menu_sui_port = MACH_PORT_NULL;
                     }
+                    if (dead != MACH_PORT_NULL)
+                        mach_port_deallocate(mach_task_self(), dead);
                     s_app_menu_retry_ms = 250;
                     _eden_schedule_menu_retry(300);
                 });
+            } else if (dead != MACH_PORT_NULL) {
+                mach_port_deallocate(mach_task_self(), dead);
             }
         }
     }
@@ -4266,11 +4272,18 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
 }
 
 -(NSMenu *)servicesMenu {
+   NSMenu *menu = objc_getAssociatedObject(self, &kEdenAppServicesMenuKey);
+   if (menu != nil)
+      return menu;
    return [[NSApp mainMenu] _menuWithName:@"_NSServicesMenu"];
 }
 
 -(void)setServicesMenu:(NSMenu *)menu {
-   NSUnimplementedMethod();
+   objc_setAssociatedObject(self, &kEdenAppServicesMenuKey, menu, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   if (menu != nil)
+      [menu _setMenuName:@"_NSServicesMenu"];
+   if (_mainMenu != nil)
+      [self _scheduleMenuBarSync];
 }
 
 -servicesProvider {

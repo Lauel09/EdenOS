@@ -190,16 +190,44 @@ try:
     all_ok &= report("no-stuck-modifiers", m_mod is not None)
 
     mark_log = len(read_serial())
-    q.type_text('echo "SUILOG_BEGIN" >/dev/console; cat /tmp/systemuiserver.log >/dev/console; echo "SUILOG_END" >/dev/console; echo "IPS_COUNT=$(ls /Library/Logs/DiagnosticReports/*.ips /Users/*/Library/Logs/DiagnosticReports/*.ips 2>/dev/null | wc -l | tr -d " ")" >/dev/console\n')
+    q.type_text('echo "SUILOG_BEGIN" >/dev/console; cat /tmp/systemuiserver.log >/dev/console; echo "SUILOG_END" >/dev/console; echo "ALAC_READY_BEGIN" >/dev/console; cat /tmp/systemuiserver.ready >/dev/console; echo "ALAC_READY_END" >/dev/console\n')
     m_suilog, _ = wait_for(r"SUILOG_BEGIN[\s\S]*?SUILOG_END", timeout=15.0, start_pos=mark_log)
     suilog = m_suilog.group(0) if m_suilog else ""
-    m_ips, _ = wait_for(r"IPS_COUNT=(\d+)", timeout=8.0, start_pos=mark_log)
-    ips_count = int(m_ips.group(1)) if m_ips else -1
+    m_alac_ready, _ = wait_for(r"ALAC_READY_BEGIN[\s\S]*?ALAC_READY_END", timeout=10.0, start_pos=mark_log)
+    alac_ready = m_alac_ready.group(0) if m_alac_ready else ""
 
     has_new_ipc = bool(re.search(r"SYSTEMUISERVER: activated app menu item uid=\d+ title='New'", suilog))
     has_dis_ipc = bool(re.search(r"SYSTEMUISERVER: activated app menu item uid=\d+ title='Undo'", suilog))
     all_ok &= report("dispatch-file-new-ipc", has_new_ipc)
     all_ok &= report("disabled-not-activated", not has_dis_ipc)
+
+    # (d) Open Alacritty's app menu (winit 0.30 NSMenuItem -init + setServicesMenu:),
+    # verify its rows open, and click Quit alacritty to confirm clean exit.
+    m_alac_cx = re.search(r"menubar\[1\]=Alacritty\s+cx=(\d+)", alac_ready)
+    x_alac = int(m_alac_cx.group(1)) if m_alac_cx else 66
+    mark_alac = len(read_serial())
+    q.type_text('(trap "" HUP; i=0; while [ $i -lt 40 ]; do L=$(grep "opened menu idx=1 title=.Alacritty." /tmp/systemuiserver.log 2>/dev/null | tail -n 1); [ -n "$L" ] && break; sleep 0.25; i=$((i+1)); done; echo "ALAC_OPEN=$L"; i=0; while [ $i -lt 40 ]; do grep -q "activated app menu item uid=.*title=.Quit" /tmp/systemuiserver.log 2>/dev/null && break; sleep 0.25; i=$((i+1)); done; sleep 1.0; echo "ALAC_QUIT_BEGIN"; grep "activated app menu item uid=.*title=.Quit" /tmp/systemuiserver.log 2>/dev/null | tail -n 1; echo "ALAC_ALIVE=$(ps -ax 2>/dev/null | grep -i "[a]lacritty" | wc -l | tr -d " ")"; echo "IPS_COUNT=$(ls /Library/Logs/DiagnosticReports/*.ips /Users/*/Library/Logs/DiagnosticReports/*.ips 2>/dev/null | wc -l | tr -d " ")"; echo "ALAC_QUIT_END") </dev/null >/dev/console 2>&1 &\n')
+    time.sleep(0.5)
+    q.click(x_alac, 15)
+    m_alac_open, _ = wait_for(r"ALAC_OPEN=.*rect=\((\d+),(\d+)\s+(\d+)x(\d+)\)\s+rows=(\d+)", timeout=12.0, start_pos=mark_alac)
+    alac_rows = int(m_alac_open.group(5)) if m_alac_open else 0
+    all_ok &= report("alacritty-menu-open", m_alac_open is not None and alac_rows >= 6,
+                     f"rows={alac_rows}" if m_alac_open else "menu did not open")
+
+    if m_alac_open:
+        rx, ry, rw, rh = int(m_alac_open.group(1)), int(m_alac_open.group(2)), int(m_alac_open.group(3)), int(m_alac_open.group(4))
+        q.click(rx + rw // 2, ry + rh - 15)
+
+    m_alac_quit, _ = wait_for(r"ALAC_QUIT_BEGIN[\s\S]*?ALAC_QUIT_END", timeout=15.0, start_pos=mark_alac)
+    alac_quit_block = m_alac_quit.group(0) if m_alac_quit else ""
+    has_alac_quit_ipc = bool(re.search(r"SYSTEMUISERVER: activated app menu item uid=\d+ title='Quit alacritty'", alac_quit_block))
+    m_alac_alive = re.search(r"ALAC_ALIVE=(\d+)", alac_quit_block)
+    alac_alive = int(m_alac_alive.group(1)) if m_alac_alive else -1
+    m_ips = re.search(r"IPS_COUNT=(\d+)", alac_quit_block)
+    ips_count = int(m_ips.group(1)) if m_ips else -1
+
+    all_ok &= report("alacritty-quit-ipc", has_alac_quit_ipc)
+    all_ok &= report("alacritty-quit-clean", alac_alive == 0, f"alive={alac_alive}")
     all_ok &= report("zero-ips-crashes", ips_count == 0, f"ips={ips_count}")
 
     if not all_ok:
