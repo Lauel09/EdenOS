@@ -58,99 +58,8 @@ extension Button {
     }
 }
 
-// MARK: - ViewModifier Protocol & ModifiedContent (Tier-1 ABI)
-
-public struct _ViewModifier_Content<Modifier: ViewModifier>: View, _LayoutNodeConvertible {
-    public typealias Body = Never
-    fileprivate let _builder: (EnvironmentValues) -> LayoutNode
-
-    fileprivate init(_builder: @escaping (EnvironmentValues) -> LayoutNode) {
-        self._builder = _builder
-    }
-
-    public var body: Never { fatalError() }
-
-    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
-        _builder(environment)
-    }
-}
-
-public protocol ViewModifier {
-    associatedtype Body: View
-    typealias Content = _ViewModifier_Content<Self>
-    @ViewBuilder func body(content: Self.Content) -> Self.Body
-    static func _makeView(
-        modifier: _GraphValue<Self>,
-        inputs: _ViewInputs,
-        body: @escaping (_Graph, _ViewInputs) -> _ViewOutputs
-    ) -> _ViewOutputs
-    static func _makeViewList(
-        modifier: _GraphValue<Self>,
-        inputs: _ViewListInputs,
-        body: @escaping (_Graph, _ViewListInputs) -> _ViewListOutputs
-    ) -> _ViewListOutputs
-    static func _viewListCount(
-        inputs: _ViewListCountInputs,
-        body: (_ViewListCountInputs) -> Int?
-    ) -> Int?
-}
-
-extension ViewModifier {
-    public static func _makeView(
-        modifier: _GraphValue<Self>,
-        inputs: _ViewInputs,
-        body: @escaping (_Graph, _ViewInputs) -> _ViewOutputs
-    ) -> _ViewOutputs {
-        _ = modifier
-        return body(_Graph(), inputs)
-    }
-
-    public static func _makeViewList(
-        modifier: _GraphValue<Self>,
-        inputs: _ViewListInputs,
-        body: @escaping (_Graph, _ViewListInputs) -> _ViewListOutputs
-    ) -> _ViewListOutputs {
-        _ = modifier
-        return body(_Graph(), inputs)
-    }
-
-    public static func _viewListCount(
-        inputs: _ViewListCountInputs,
-        body: (_ViewListCountInputs) -> Int?
-    ) -> Int? {
-        body(inputs)
-    }
-}
-
-@frozen
-public struct ModifiedContent<Content, Modifier> {
-    public var content: Content
-    public var modifier: Modifier
-
-    @inlinable
-    public init(content: Content, modifier: Modifier) {
-        self.content = content
-        self.modifier = modifier
-    }
-}
-
-extension ModifiedContent: View, _LayoutNodeConvertible where Content: View, Modifier: ViewModifier {
-    public typealias Body = Never
-    public var body: Never { fatalError() }
-
-    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
-        let wrapped = _ViewModifier_Content<Modifier> { env in
-            resolveViewToLayoutNode(content, environment: env)
-        }
-        return resolveViewToLayoutNode(modifier.body(content: wrapped), environment: environment)
-    }
-}
-
-extension View {
-    public func modifier<T: ViewModifier>(_ modifier: T) -> ModifiedContent<Self, T> {
-        ModifiedContent(content: self, modifier: modifier)
-    }
-}
+// ViewModifier, _ViewModifier_Content, ModifiedContent, and View.modifier(_:)
+// are defined in SwiftUICore (with @_originallyDefinedIn(module: "SwiftUI")).
 
 // MARK: - Representable SPI Supporting Types
 
@@ -358,71 +267,7 @@ extension NSViewControllerRepresentable where Coordinator == Void {
 
 // MARK: - Internal SwiftUI ViewModifier ABI Types
 
-@frozen
-public struct _FrameLayout: ViewModifier {
-    public let width: CGFloat?
-    public let height: CGFloat?
-    public let alignment: Alignment
-
-    public init(width: CGFloat? = nil, height: CGFloat? = nil, alignment: Alignment = .center) {
-        self.width = width
-        self.height = height
-        self.alignment = alignment
-    }
-
-    public func body(content: Content) -> some View {
-        content.frame(width: width, height: height, alignment: alignment)
-    }
-}
-
-@frozen
-public struct _PaddingLayout: ViewModifier {
-    public var edges: Edge.Set
-    public var insets: EdgeInsets?
-
-    public init(edges: Edge.Set = .all, insets: EdgeInsets?) {
-        self.edges = edges
-        self.insets = insets
-    }
-
-    public func body(content: Content) -> some View {
-        if let insets {
-            content.padding(insets)
-        } else {
-            content.padding(edges, nil)
-        }
-    }
-}
-
-@frozen
-public struct _ClipEffect<ClipShape: Shape>: ViewModifier {
-    public var shape: ClipShape
-    public var antialiased: Bool
-
-    public init(shape: ClipShape, antialiased: Bool = true) {
-        self.shape = shape
-        self.antialiased = antialiased
-    }
-
-    public func body(content: Content) -> some View {
-        content.clipShape(shape)
-    }
-}
-
-@frozen
-public struct _OverlayModifier<Overlay: View>: ViewModifier {
-    public var overlay: Overlay
-    public var alignment: Alignment
-
-    public init(overlay: Overlay, alignment: Alignment = .center) {
-        self.overlay = overlay
-        self.alignment = alignment
-    }
-
-    public func body(content: Content) -> some View {
-        content.overlay(alignment: alignment) { overlay }
-    }
-}
+// _FrameLayout, _PaddingLayout, _ClipEffect, _OverlayModifier, and _EnvironmentKeyTransformModifier are defined in SwiftUICore.
 
 @frozen
 public struct _BackgroundModifier<Background: View>: ViewModifier {
@@ -442,9 +287,12 @@ public struct _BackgroundModifier<Background: View>: ViewModifier {
 @frozen
 public struct _BackgroundStyleModifier<Style: ShapeStyle>: ViewModifier {
     public var style: Style
+    public var ignoresSafeAreaEdges: Edge.Set
 
-    public init(style: Style) {
+    @inlinable
+    public init(style: Style, ignoresSafeAreaEdges: Edge.Set = .all) {
         self.style = style
+        self.ignoresSafeAreaEdges = ignoresSafeAreaEdges
     }
 
     public func body(content: Content) -> some View {
@@ -468,24 +316,6 @@ public struct _EnvironmentKeyWritingModifier<Value>: ViewModifier {
 
     public func body(content: Content) -> some View {
         content.environment(keyPath, value)
-    }
-}
-
-@frozen
-public struct _EnvironmentKeyTransformModifier<Value>: ViewModifier {
-    public var keyPath: WritableKeyPath<EnvironmentValues, Value>
-    public var transform: (inout Value) -> Void
-
-    public init(
-        keyPath: WritableKeyPath<EnvironmentValues, Value>,
-        transform: @escaping (inout Value) -> Void
-    ) {
-        self.keyPath = keyPath
-        self.transform = transform
-    }
-
-    public func body(content: Content) -> some View {
-        content
     }
 }
 
@@ -547,46 +377,7 @@ public struct _FixedSizeLayout: ViewModifier {
     }
 }
 
-@frozen
-public struct _FlexFrameLayout: ViewModifier {
-    public var minWidth: CGFloat?
-    public var idealWidth: CGFloat?
-    public var maxWidth: CGFloat?
-    public var minHeight: CGFloat?
-    public var idealHeight: CGFloat?
-    public var maxHeight: CGFloat?
-    public var alignment: Alignment
-
-    public init(
-        minWidth: CGFloat? = nil,
-        idealWidth: CGFloat? = nil,
-        maxWidth: CGFloat? = nil,
-        minHeight: CGFloat? = nil,
-        idealHeight: CGFloat? = nil,
-        maxHeight: CGFloat? = nil,
-        alignment: Alignment = .center
-    ) {
-        self.minWidth = minWidth
-        self.idealWidth = idealWidth
-        self.maxWidth = maxWidth
-        self.minHeight = minHeight
-        self.idealHeight = idealHeight
-        self.maxHeight = maxHeight
-        self.alignment = alignment
-    }
-
-    public func body(content: Content) -> some View {
-        content.frame(
-            minWidth: minWidth,
-            idealWidth: idealWidth,
-            maxWidth: maxWidth,
-            minHeight: minHeight,
-            idealHeight: idealHeight,
-            maxHeight: maxHeight,
-            alignment: alignment
-        )
-    }
-}
+// _FlexFrameLayout is defined in SwiftUICore.
 
 @frozen
 public struct _SaturationEffect: ViewModifier, Equatable {
@@ -620,37 +411,59 @@ public struct _AspectRatioLayout: ViewModifier {
 
 @available(macOS 11.0, *)
 @usableFromInline
-internal final class UserDefaultLocation<Value> {
-    @usableFromInline internal let getter: () -> Value
-    @usableFromInline internal let setter: (Value) -> Void
-
+internal final class UserDefaultLocation<Value>: AnyLocation<Value>, @unchecked Sendable {
     @usableFromInline
+    internal var wasRead: Bool = false
+    private let getter: () -> Value
+    private let setter: (Value) -> Void
+
     internal init(getter: @escaping () -> Value, setter: @escaping (Value) -> Void) {
         self.getter = getter
         self.setter = setter
+        super.init()
+    }
+
+    @usableFromInline
+    internal override func get() -> Value {
+        wasRead = true
+        return getter()
+    }
+
+    @usableFromInline
+    internal override func set(_ value: Value, transaction: Transaction) {
+        _ = transaction
+        setter(value)
+    }
+
+    @usableFromInline
+    internal func update() -> (Value, Bool) {
+        (getter(), false)
+    }
+
+    @usableFromInline
+    internal static func == (lhs: UserDefaultLocation<Value>, rhs: UserDefaultLocation<Value>) -> Bool {
+        lhs === rhs
     }
 }
 
-@available(macOS 11.0, *)
 @frozen
+@available(macOS 11.0, *)
 @propertyWrapper
 public struct AppStorage<Value> {
     @usableFromInline
     internal var location: UserDefaultLocation<Value>
 
-    @usableFromInline
-    internal init(getter: @escaping () -> Value, setter: @escaping (Value) -> Void) {
-        self.location = UserDefaultLocation(getter: getter, setter: setter)
+    private init(getter: @escaping () -> Value, setter: @escaping (Value) -> Void) {
+        self.location = UserDefaultLocation<Value>(getter: getter, setter: setter)
     }
 
     public var wrappedValue: Value {
-        get { location.getter() }
-        nonmutating set { location.setter(newValue) }
+        get { location.get() }
+        nonmutating set { location.set(newValue, transaction: Transaction()) }
     }
 
     public var projectedValue: Binding<Value> {
-        let location = self.location
-        return Binding<Value>(get: location.getter, set: location.setter)
+        Binding<Value>(transaction: Transaction(), location: location, _value: location.get())
     }
 
     public init(wrappedValue: Value, _ key: String, store: UserDefaults? = nil) where Value == Bool {
@@ -801,12 +614,14 @@ extension AppStorage where Value: ExpressibleByNilLiteral {
 
 // MARK: - @FocusState & FocusState.Binding
 
+@frozen
 @available(macOS 12.0, *)
 @propertyWrapper
 public struct FocusState<Value> where Value: Hashable {
+    @frozen
     @propertyWrapper
     public struct Binding {
-        private let _binding: SwiftUICore.Binding<Value>
+        private var _binding: SwiftUICore.Binding<Value>
 
         internal init(_binding: SwiftUICore.Binding<Value>) {
             self._binding = _binding
@@ -822,28 +637,34 @@ public struct FocusState<Value> where Value: Hashable {
         }
     }
 
-    private let box: StateBox<Value>
+    @usableFromInline
+    internal var value: Value
+    @usableFromInline
+    internal var location: AnyLocation<Value>?
+    @usableFromInline
+    internal var resetValue: Value
 
     public init() where Value == Bool {
-        self.box = StateBox(initialValue: false, host: nil)
+        self.value = false
+        self.location = StateBoxLocation(initialValue: false)
+        self.resetValue = false
     }
 
     public init<T>() where Value == T?, T: Hashable {
-        self.box = StateBox(initialValue: nil, host: nil)
+        self.value = nil
+        self.location = StateBoxLocation(initialValue: nil)
+        self.resetValue = nil
     }
 
     public var wrappedValue: Value {
-        get { box.value }
-        nonmutating set { box.value = newValue }
+        get { location?.get() ?? value }
+        nonmutating set { location?.set(newValue, transaction: Transaction()) }
     }
 
     public var projectedValue: FocusState<Value>.Binding {
-        let b = box
+        let loc = location ?? StateBoxLocation(initialValue: value)
         return FocusState<Value>.Binding(
-            _binding: SwiftUICore.Binding<Value>(
-                get: { b.value },
-                set: { b.value = $0 }
-            )
+            _binding: SwiftUICore.Binding<Value>(transaction: Transaction(), location: loc, _value: loc.get())
         )
     }
 }
@@ -3194,6 +3015,7 @@ public struct NSHostingSizingOptions: OptionSet, Sendable {
     public static var standardBounds: NSHostingSizingOptions { [.minSize, .intrinsicContentSize, .maxSize] }
 }
 
+@frozen
 public struct SafeAreaRegions: OptionSet, Sendable {
     public let rawValue: UInt
     public init(rawValue: UInt) { self.rawValue = rawValue }
@@ -3389,49 +3211,81 @@ extension View {
 
 // MARK: - LazyState, Bindable, TextSelectability, Namespace & Focus ABI
 
-@propertyWrapper
-public struct LazyState<Value> {
-    public enum Storage {
-        case value(Value)
-        case thunk(() -> Value)
+private final class LazyStateLocation<Value>: AnyLocation<Value>, @unchecked Sendable {
+    var storage: LazyState<Value>.Storage
+
+    init(_ storage: LazyState<Value>.Storage) {
+        self.storage = storage
+        super.init()
     }
 
-    private final class Box {
-        var storage: Storage
-        init(_ storage: Storage) { self.storage = storage }
-        var resolved: Value {
-            get {
-                switch storage {
-                case .value(let v): return v
-                case .thunk(let f):
-                    let v = f()
-                    storage = .value(v)
-                    return v
-                }
-            }
-            set {
-                storage = .value(newValue)
-            }
+    override func get() -> Value {
+        switch storage {
+        case .value(let v):
+            return v
+        case .thunk(let f):
+            let v = f()
+            storage = .value(v)
+            return v
         }
     }
 
-    private let _box: Box
+    override func set(_ value: Value, transaction: Transaction) {
+        _ = transaction
+        storage = .value(value)
+    }
+}
 
-    public init(wrappedValue: @autoclosure @escaping () -> Value) {
-        self._box = Box(.thunk(wrappedValue))
+@propertyWrapper
+@frozen
+public struct LazyState<Value> {
+    @frozen
+    public enum Storage {
+        case thunk(() -> Value)
+        case value(Value)
+    }
+
+    @usableFromInline
+    var _storage: Storage
+
+    @usableFromInline
+    var _location: AnyLocation<Value>?
+
+    public init(wrappedValue thunk: @autoclosure @escaping () -> Value) {
+        self._storage = .thunk(thunk)
+        self._location = LazyStateLocation(.thunk(thunk))
     }
 
     public var wrappedValue: Value {
-        get { _box.resolved }
-        nonmutating set { _box.resolved = newValue }
+        get {
+            if let loc = _location {
+                return loc.get()
+            }
+            switch _storage {
+            case .thunk(let f): return f()
+            case .value(let v): return v
+            }
+        }
+        nonmutating set {
+            _location?.set(newValue, transaction: Transaction())
+        }
     }
 
     public var projectedValue: Binding<Value> {
-        let box = _box
-        return Binding<Value>(
-            get: { box.resolved },
-            set: { box.resolved = $0 }
-        )
+        if let loc = _location {
+            return Binding<Value>(
+                get: { loc.get() },
+                set: { loc.set($0, transaction: Transaction()) }
+            )
+        }
+        return Binding<Value>.constant(wrappedValue)
+    }
+}
+
+extension LazyState where Value: ExpressibleByNilLiteral {
+    @inlinable
+    public init() {
+        self.init(wrappedValue: nil)
     }
 }
 
@@ -3485,20 +3339,26 @@ extension TextSelectability where Self == DisabledTextSelectability {
     public static var disabled: DisabledTextSelectability { DisabledTextSelectability() }
 }
 
+@frozen
 @propertyWrapper
 public struct Namespace: Sendable {
+    @frozen
     public struct ID: Hashable, Sendable {
-        private let rawValue: Int
-        internal init(rawValue: Int) { self.rawValue = rawValue }
+        @usableFromInline
+        internal var id: Int
+        @inlinable
+        internal init(id: Int) { self.id = id }
     }
 
-    private let _id: ID
+    @usableFromInline
+    internal var id: Int
 
+    @inlinable
     public init() {
-        self._id = ID(rawValue: 1)
+        self.id = 0
     }
 
-    public var wrappedValue: ID { _id }
+    public var wrappedValue: ID { ID(id: id) }
 }
 
 public struct ResetFocusAction {
@@ -3509,11 +3369,13 @@ public struct ResetFocusAction {
     }
 }
 
+@frozen
 @propertyWrapper
 public struct AccessibilityFocusState<Value: Hashable> {
+    @frozen
     @propertyWrapper
     public struct Binding {
-        private let _binding: SwiftUICore.Binding<Value>
+        private var _binding: SwiftUICore.Binding<Value>
 
         internal init(_binding: SwiftUICore.Binding<Value>) {
             self._binding = _binding
@@ -3527,25 +3389,52 @@ public struct AccessibilityFocusState<Value: Hashable> {
         public var projectedValue: AccessibilityFocusState<Value>.Binding { self }
     }
 
-    private let box: StateBox<Value>
+    @usableFromInline
+    internal var technologies: AccessibilityTechnologies? = nil
+    @usableFromInline
+    internal var value: Value
+    @usableFromInline
+    internal var location: AnyLocation<Value>?
+    @usableFromInline
+    internal var resetValue: Value
 
     public init() where Value == Bool {
-        self.box = StateBox(initialValue: false, host: nil)
+        self.technologies = nil
+        self.value = false
+        self.location = StateBoxLocation(initialValue: false)
+        self.resetValue = false
+    }
+
+    public init(for technologies: AccessibilityTechnologies) where Value == Bool {
+        self.technologies = technologies
+        self.value = false
+        self.location = StateBoxLocation(initialValue: false)
+        self.resetValue = false
     }
 
     public init<T>() where Value == T?, T: Hashable {
-        self.box = StateBox(initialValue: nil, host: nil)
+        self.technologies = nil
+        self.value = nil
+        self.location = StateBoxLocation(initialValue: nil)
+        self.resetValue = nil
+    }
+
+    public init<T>(for technologies: AccessibilityTechnologies) where Value == T?, T: Hashable {
+        self.technologies = technologies
+        self.value = nil
+        self.location = StateBoxLocation(initialValue: nil)
+        self.resetValue = nil
     }
 
     public var wrappedValue: Value {
-        get { box.value }
-        nonmutating set { box.value = newValue }
+        get { location?.get() ?? value }
+        nonmutating set { location?.set(newValue, transaction: Transaction()) }
     }
 
     public var projectedValue: AccessibilityFocusState<Value>.Binding {
-        let b = box
+        let loc = location ?? StateBoxLocation(initialValue: value)
         return AccessibilityFocusState<Value>.Binding(
-            _binding: SwiftUICore.Binding<Value>(get: { b.value }, set: { b.value = $0 })
+            _binding: SwiftUICore.Binding<Value>(transaction: Transaction(), location: loc, _value: loc.get())
         )
     }
 }
@@ -3724,6 +3613,7 @@ extension TabViewStyle where Self == TabBarOnlyTabViewStyle {
     public static var tabBarOnly: TabBarOnlyTabViewStyle { TabBarOnlyTabViewStyle() }
 }
 
+@frozen
 public enum VerticalEdge: Int8, CaseIterable, Codable, Hashable, Sendable {
     case top
     case bottom
@@ -3836,6 +3726,7 @@ public struct TransitionProperties: Sendable {
     public init(hasMotion: Bool = true) { self.hasMotion = hasMotion }
 }
 
+@frozen
 public enum TransitionPhase: Equatable, Hashable, Sendable {
     case willAppear
     case identity
@@ -3900,9 +3791,19 @@ public struct OpacityTransition: Transition {
     }
 }
 
+@usableFromInline
+internal class AnyTransitionBox {
+    @usableFromInline
+    internal init() {}
+}
+
+@frozen
 public struct AnyTransition {
+    fileprivate let box: AnyTransitionBox
+
     public init<T: Transition>(_ transition: T) {
         _ = transition
+        self.box = AnyTransitionBox()
     }
 }
 

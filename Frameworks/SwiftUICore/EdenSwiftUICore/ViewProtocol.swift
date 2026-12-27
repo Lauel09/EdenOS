@@ -185,8 +185,25 @@ private func _edenInjectEnvironmentProperties<V>(of view: inout V, environment: 
 }
 
 public func resolveViewToLayoutNode<V: View>(_ view: V, environment: EnvironmentValues) -> LayoutNode {
+    let depth = ActiveEvaluationContext.resolveDepth
+    if depth >= 64 {
+        let recent = ActiveEvaluationContext.resolveTrace.suffix(12).joined(separator: " -> ")
+        fputs("[SwiftUI] resolveViewToLayoutNode depth limit (\(depth)) at \(V.self); recent: \(recent)\n", stderr)
+        return .empty
+    }
+    ActiveEvaluationContext.resolveDepth = depth + 1
+    ActiveEvaluationContext.resolveTrace.append(String(describing: V.self))
+    defer {
+        ActiveEvaluationContext.resolveDepth = depth
+        if !ActiveEvaluationContext.resolveTrace.isEmpty {
+            ActiveEvaluationContext.resolveTrace.removeLast()
+        }
+    }
     if let convertible = view as? _LayoutNodeConvertible {
         return convertible._makeLayoutNode(environment: environment)
+    }
+    if V.Body.self == Never.self {
+        return .empty
     }
     let prevPath = ActiveEvaluationContext.currentPath
     let prevSlot = ActiveEvaluationContext.stateSlotIndex
@@ -209,9 +226,9 @@ public func resolveViewToLayoutNode<V: View>(_ view: V, environment: Environment
 
 // MARK: - EmptyView, TupleView, ConditionalContent, AnyView, Group, ForEach
 
+@frozen
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
-@frozen
 public struct EmptyView: View, _LayoutNodeConvertible {
     public typealias Body = Never
     public init() {}
@@ -219,9 +236,9 @@ public struct EmptyView: View, _LayoutNodeConvertible {
     public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode { .empty }
 }
 
+@frozen
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
-@frozen
 public struct TupleView<T>: View, _LayoutNodeConvertible {
     public typealias Body = Never
     public var value: T
@@ -292,24 +309,59 @@ extension _ConditionalContent: _LayoutNodeConvertible where TrueContent: View, F
 
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+@usableFromInline
+internal class AnyViewStorageBase {
+    @usableFromInline
+    internal init() {}
+    internal func makeLayoutNode(environment: EnvironmentValues) -> LayoutNode { .empty }
+}
+
+private final class ClosureAnyViewStorage: AnyViewStorageBase {
+    let builder: (EnvironmentValues) -> LayoutNode
+    init(_ builder: @escaping (EnvironmentValues) -> LayoutNode) {
+        self.builder = builder
+        super.init()
+    }
+    override func makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        builder(environment)
+    }
+}
+
+@frozen
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public struct AnyView: View, _LayoutNodeConvertible {
     public typealias Body = Never
-    private let builder: (EnvironmentValues) -> LayoutNode
+    @usableFromInline
+    internal var storage: AnyViewStorageBase
 
     public init<V: View>(_ view: V) {
-        self.builder = { env in resolveViewToLayoutNode(view, environment: env) }
+        self.storage = ClosureAnyViewStorage { env in resolveViewToLayoutNode(view, environment: env) }
+    }
+
+    @_alwaysEmitIntoClient public init<V: View>(erasing view: V) {
+        self.init(view)
+    }
+
+    public init?(_fromValue value: Any) {
+        if let v = value as? any View {
+            self.storage = ClosureAnyViewStorage { env in _resolveExistentialView(v, environment: env) }
+        } else {
+            return nil
+        }
     }
 
     public var body: Never { fatalError() }
-    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode { builder(environment) }
+    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        storage.makeLayoutNode(environment: environment)
+    }
 }
 
+@frozen
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
-@frozen
 public struct Group<Content> {
-    @usableFromInline
-    internal var content: Content
+    public let content: Content
 }
 
 @available(macOS 10.15, *)
@@ -438,44 +490,57 @@ public struct ViewBuilder {
 
 // MARK: - Primitive Views (Text, Image, Color, Spacer, Divider, Shapes, Button)
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 @usableFromInline
-internal final class AnyTextStorage: @unchecked Sendable {
-    @usableFromInline let string: String
-    @usableFromInline init(_ string: String) { self.string = string }
+internal class AnyTextStorage: @unchecked Sendable {
+    @usableFromInline
+    internal init() {}
+    internal var resolvedString: String { "" }
 }
 
-@usableFromInline
-internal final class AnyTextModifier: @unchecked Sendable, Equatable {
-    @usableFromInline static func == (lhs: AnyTextModifier, rhs: AnyTextModifier) -> Bool { lhs === rhs }
+private final class StringTextStorage: AnyTextStorage, @unchecked Sendable {
+    let value: String
+    init(_ value: String) {
+        self.value = value
+        super.init()
+    }
+    override var resolvedString: String { value }
 }
 
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+@usableFromInline
+internal class AnyTextModifier: @unchecked Sendable {
+    @usableFromInline
+    internal init() {}
+}
+
 @frozen
-public struct Text: View, _LayoutNodeConvertible, Equatable, Sendable {
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public struct Text: View, Equatable, Sendable, _LayoutNodeConvertible {
     public typealias Body = Never
 
     @usableFromInline
     @frozen
-    internal enum Storage: Equatable, Sendable {
+    internal enum Storage: Equatable, @unchecked Sendable {
         case verbatim(String)
         case anyTextStorage(AnyTextStorage)
 
-        @usableFromInline internal static func == (lhs: Storage, rhs: Storage) -> Bool {
+        @usableFromInline
+        internal static func == (lhs: Text.Storage, rhs: Text.Storage) -> Bool {
             switch (lhs, rhs) {
-            case (.verbatim(let a), .verbatim(let b)):
-                return a == b
-            case (.anyTextStorage(let a), .anyTextStorage(let b)):
-                return a === b || a.string == b.string
-            default:
-                return false
+            case (.verbatim(let a), .verbatim(let b)): return a == b
+            case (.anyTextStorage(let a), .anyTextStorage(let b)): return a.resolvedString == b.resolvedString
+            default: return false
             }
         }
     }
 
     @usableFromInline
     @frozen
-    internal enum Modifier: Equatable, Sendable {
+    internal enum Modifier: Equatable, @unchecked Sendable {
         case color(Color?)
         case font(Font?)
         case italic
@@ -486,7 +551,8 @@ public struct Text: View, _LayoutNodeConvertible, Equatable, Sendable {
         case rounded
         case anyTextModifier(AnyTextModifier)
 
-        @usableFromInline internal static func == (lhs: Modifier, rhs: Modifier) -> Bool {
+        @usableFromInline
+        internal static func == (lhs: Text.Modifier, rhs: Text.Modifier) -> Bool {
             switch (lhs, rhs) {
             case (.color(let a), .color(let b)): return a == b
             case (.font(let a), .font(let b)): return a == b
@@ -496,7 +562,7 @@ public struct Text: View, _LayoutNodeConvertible, Equatable, Sendable {
             case (.tracking(let a), .tracking(let b)): return a == b
             case (.baseline(let a), .baseline(let b)): return a == b
             case (.rounded, .rounded): return true
-            case (.anyTextModifier(let a), .anyTextModifier(let b)): return a == b
+            case (.anyTextModifier(let a), .anyTextModifier(let b)): return a === b
             default: return false
             }
         }
@@ -525,9 +591,16 @@ public struct Text: View, _LayoutNodeConvertible, Equatable, Sendable {
     }
 
     @usableFromInline
-    internal var storage: Storage
+    internal var storage: Text.Storage
     @usableFromInline
-    internal var modifiers: [Modifier] = []
+    internal var modifiers: [Text.Modifier] = []
+
+    public var string: String {
+        switch storage {
+        case .verbatim(let s): return s
+        case .anyTextStorage(let box): return box.resolvedString
+        }
+    }
 
     @_disfavoredOverload
     public init<S: StringProtocol>(_ content: S) {
@@ -548,13 +621,14 @@ public struct Text: View, _LayoutNodeConvertible, Equatable, Sendable {
         comment: StaticString? = nil
     ) {
         _ = comment
-        let base = key.resolvedString
+        let resolved: String
         if let b = bundle {
-            let localized = b.localizedString(forKey: key.key, value: base, table: tableName)
-            self.storage = .verbatim(localized == key.key ? base : localized)
+            let localized = b.localizedString(forKey: key.key, value: key.resolvedString, table: tableName)
+            resolved = localized == key.key ? key.resolvedString : localized
         } else {
-            self.storage = .verbatim(base)
+            resolved = key.resolvedString
         }
+        self.storage = .anyTextStorage(StringTextStorage(resolved))
         self.modifiers = []
     }
 
@@ -564,16 +638,9 @@ public struct Text: View, _LayoutNodeConvertible, Equatable, Sendable {
         self.modifiers = []
     }
 
-    internal var resolvedString: String {
-        switch storage {
-        case .verbatim(let string):
-            return string
-        case .anyTextStorage(let storage):
-            return storage.string
-        }
+    public static func == (lhs: Text, rhs: Text) -> Bool {
+        lhs.storage == rhs.storage && lhs.modifiers == rhs.modifiers
     }
-
-    public var string: String { resolvedString }
 
     public var body: Never { fatalError() }
 
@@ -602,8 +669,7 @@ public struct Text: View, _LayoutNodeConvertible, Equatable, Sendable {
 
     @available(macOS 13.0, *)
     public func italic(_ isActive: Bool) -> Text {
-        guard isActive else { return self }
-        return italic()
+        isActive ? italic() : self
     }
 
     public func monospacedDigit() -> Text {
@@ -615,12 +681,6 @@ public struct Text: View, _LayoutNodeConvertible, Equatable, Sendable {
     public func kerning(_ kerning: CGFloat) -> Text {
         var copy = self
         copy.modifiers.append(.kerning(kerning))
-        return copy
-    }
-
-    public func tracking(_ tracking: CGFloat) -> Text {
-        var copy = self
-        copy.modifiers.append(.tracking(tracking))
         return copy
     }
 
@@ -694,44 +754,24 @@ public struct Text: View, _LayoutNodeConvertible, Equatable, Sendable {
         return self
     }
 
-    public static func == (lhs: Text, rhs: Text) -> Bool {
-        lhs.storage == rhs.storage && lhs.modifiers == rhs.modifiers
-    }
-
     public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
-        var explicitFont: Font? = nil
-        var explicitColor: Color? = nil
-        var explicitWeight: Font.Weight? = nil
-        var kerning: CGFloat = 0
-        for modifier in modifiers {
-            switch modifier {
-            case .color(let color):
-                explicitColor = color
-            case .font(let font):
-                explicitFont = font
-            case .italic:
-                break
-            case .weight(let weight):
-                explicitWeight = weight
-            case .kerning(let value):
-                kerning = value
-            case .tracking, .baseline, .rounded, .anyTextModifier:
-                break
+        var fontOverride: Font? = nil
+        var colorOverride: Color? = nil
+        var weightOverride: Font.Weight? = nil
+        for mod in modifiers {
+            switch mod {
+            case .font(let f): fontOverride = f
+            case .color(let c): colorOverride = c
+            case .weight(let w): weightOverride = w
+            default: break
             }
         }
-        _ = kerning
-        var resolvedFont = explicitFont ?? environment.font ?? .body
-        if let explicitWeight {
-            resolvedFont = resolvedFont.weight(explicitWeight)
+        var resolvedFont = fontOverride ?? environment.font ?? .body
+        if let w = weightOverride {
+            resolvedFont = resolvedFont.weight(w)
         }
-        let resolvedColor = explicitColor ?? environment.foregroundColor ?? .primary
-        return .text(
-            resolvedString,
-            font: resolvedFont,
-            color: resolvedColor,
-            alignment: environment.multilineTextAlignment,
-            lineLimit: environment.lineLimit
-        )
+        let resolvedColor = colorOverride ?? environment.foregroundColor ?? .primary
+        return .text(string, font: resolvedFont, color: resolvedColor, alignment: .leading, lineLimit: nil)
     }
 }
 
@@ -739,19 +779,29 @@ public struct Text: View, _LayoutNodeConvertible, Equatable, Sendable {
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 extension LocalizedStringKey.StringInterpolation {
     public mutating func appendInterpolation(_ text: Text) {
-        appendInterpolation(text.string)
+        segments.append(text.string)
+        keySegments.append("%@")
     }
 }
 
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 @usableFromInline
-internal final class AnyImageProviderBox: @unchecked Sendable {
-    @usableFromInline let source: Image.Source
-    @usableFromInline let imageObject: AnyObject?
-    @usableFromInline let isResizable: Bool
-    @usableFromInline let renderingSize: CGFloat?
-    @usableFromInline let capInsets: EdgeInsets
-    @usableFromInline let resizingMode: Image.ResizingMode
-    @usableFromInline let symbolRenderingModeValue: SymbolRenderingMode?
+internal class AnyImageProviderBox: @unchecked Sendable {
+    @usableFromInline
+    internal init() {}
+    internal func makeLayoutNode(environment: EnvironmentValues) -> LayoutNode { .empty }
+    internal func isEqual(to other: AnyImageProviderBox) -> Bool { self === other }
+}
+
+private final class SystemImageProviderBox: AnyImageProviderBox, @unchecked Sendable {
+    let source: Image.Source
+    let imageObject: AnyObject?
+    let isResizable: Bool
+    let renderingSize: CGFloat?
+    let capInsets: EdgeInsets
+    let resizingMode: Image.ResizingMode
+    let symbolRenderingModeValue: SymbolRenderingMode?
 
     init(
         source: Image.Source,
@@ -769,13 +819,27 @@ internal final class AnyImageProviderBox: @unchecked Sendable {
         self.capInsets = capInsets
         self.resizingMode = resizingMode
         self.symbolRenderingModeValue = symbolRenderingModeValue
+        super.init()
+    }
+
+    override func makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        switch source {
+        case .systemName(let name):
+            let pointSize = renderingSize ?? max(16, (environment.font ?? .body).size * 1.15)
+            return .symbolImage(name: name, pointSize: pointSize, color: environment.foregroundColor ?? .primary, resizable: isResizable)
+        }
+    }
+
+    override func isEqual(to other: AnyImageProviderBox) -> Bool {
+        guard let rhs = other as? SystemImageProviderBox else { return false }
+        return source == rhs.source && isResizable == rhs.isResizable && renderingSize == rhs.renderingSize && capInsets == rhs.capInsets && resizingMode == rhs.resizingMode
     }
 }
 
+@frozen
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
-@frozen
-public struct Image: View, _LayoutNodeConvertible, Equatable, Sendable {
+public struct Image: View, Equatable, Sendable, _LayoutNodeConvertible {
     public typealias Body = Never
 
     public enum Scale: Hashable, CaseIterable, Sendable {
@@ -796,24 +860,24 @@ public struct Image: View, _LayoutNodeConvertible, Equatable, Sendable {
     @usableFromInline
     internal var provider: AnyImageProviderBox
 
-    internal var source: Source { provider.source }
-    internal var imageObject: AnyObject? { provider.imageObject }
-    internal var isResizable: Bool { provider.isResizable }
-    internal var renderingSize: CGFloat? { provider.renderingSize }
-    internal var capInsets: EdgeInsets { provider.capInsets }
-    internal var resizingMode: ResizingMode { provider.resizingMode }
-    internal var symbolRenderingModeValue: SymbolRenderingMode? { provider.symbolRenderingModeValue }
-
-    public init(systemName: String) {
-        self.provider = AnyImageProviderBox(source: .systemName(systemName))
+    internal var imageObject: AnyObject? {
+        (provider as? SystemImageProviderBox)?.imageObject
     }
 
     internal init(provider: AnyImageProviderBox) {
         self.provider = provider
     }
 
+    public init(systemName: String) {
+        self.provider = SystemImageProviderBox(source: .systemName(systemName))
+    }
+
     public init(anyImage object: AnyObject) {
-        self.provider = AnyImageProviderBox(source: .systemName("photo"), imageObject: object)
+        self.provider = SystemImageProviderBox(source: .systemName("photo"), imageObject: object)
+    }
+
+    public static func == (lhs: Image, rhs: Image) -> Bool {
+        lhs.provider.isEqual(to: rhs.provider)
     }
 
     public var body: Never { fatalError() }
@@ -822,43 +886,38 @@ public struct Image: View, _LayoutNodeConvertible, Equatable, Sendable {
         capInsets: EdgeInsets = EdgeInsets(),
         resizingMode: Image.ResizingMode = .stretch
     ) -> Image {
-        Image(provider: AnyImageProviderBox(
-            source: provider.source,
-            imageObject: provider.imageObject,
-            isResizable: true,
-            renderingSize: provider.renderingSize,
-            capInsets: capInsets,
-            resizingMode: resizingMode,
-            symbolRenderingModeValue: provider.symbolRenderingModeValue
-        ))
+        if let box = provider as? SystemImageProviderBox {
+            return Image(provider: SystemImageProviderBox(
+                source: box.source,
+                imageObject: box.imageObject,
+                isResizable: true,
+                renderingSize: box.renderingSize,
+                capInsets: capInsets,
+                resizingMode: resizingMode,
+                symbolRenderingModeValue: box.symbolRenderingModeValue
+            ))
+        }
+        return self
     }
 
     @available(macOS 12.0, *)
     public func symbolRenderingMode(_ mode: SymbolRenderingMode?) -> Image {
-        Image(provider: AnyImageProviderBox(
-            source: provider.source,
-            imageObject: provider.imageObject,
-            isResizable: provider.isResizable,
-            renderingSize: provider.renderingSize,
-            capInsets: provider.capInsets,
-            resizingMode: provider.resizingMode,
-            symbolRenderingModeValue: mode
-        ))
-    }
-
-    public static func == (lhs: Image, rhs: Image) -> Bool {
-        lhs.provider === rhs.provider ||
-            (lhs.provider.source == rhs.provider.source &&
-             lhs.provider.isResizable == rhs.provider.isResizable &&
-             lhs.provider.renderingSize == rhs.provider.renderingSize)
+        if let box = provider as? SystemImageProviderBox {
+            return Image(provider: SystemImageProviderBox(
+                source: box.source,
+                imageObject: box.imageObject,
+                isResizable: box.isResizable,
+                renderingSize: box.renderingSize,
+                capInsets: box.capInsets,
+                resizingMode: box.resizingMode,
+                symbolRenderingModeValue: mode
+            ))
+        }
+        return self
     }
 
     public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
-        switch provider.source {
-        case .systemName(let name):
-            let pointSize = provider.renderingSize ?? max(16, (environment.font ?? .body).size * 1.15)
-            return .symbolImage(name: name, pointSize: pointSize, color: environment.foregroundColor ?? .primary, resizable: provider.isResizable)
-        }
+        provider.makeLayoutNode(environment: environment)
     }
 }
 
@@ -875,13 +934,14 @@ extension Color: _LayoutNodeConvertible {
     }
 }
 
+@frozen
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
-@frozen
 public struct Spacer: View, _LayoutNodeConvertible {
     public typealias Body = Never
     public var minLength: CGFloat?
 
+    @inlinable
     public init(minLength: CGFloat? = nil) {
         self.minLength = minLength
     }
@@ -981,9 +1041,9 @@ extension Shape {
     }
 }
 
+@frozen
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
-@frozen
 public struct Rectangle: InsettableShape, _ClipShapeProvider, _LayoutNodeConvertible {
     @frozen
     public struct _Inset: InsettableShape, Sendable {
@@ -1009,50 +1069,60 @@ public struct Rectangle: InsettableShape, _ClipShapeProvider, _LayoutNodeConvert
     public func stroke(_ color: Color, lineWidth: CGFloat = 1) -> _StrokedShapeView { _StrokedShapeView(kind: .rectangle, stroke: color, lineWidth: lineWidth) }
 }
 
+@frozen
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public struct RoundedRectangle: InsettableShape, _ClipShapeProvider, _LayoutNodeConvertible {
+    @frozen
     public struct _Inset: InsettableShape, Sendable {
         public typealias Body = Never
-        public var cornerRadius: CGFloat
-        public var style: RoundedCornerStyle
+        public var base: RoundedRectangle
         public var amount: CGFloat
-        public init(cornerRadius: CGFloat = 0, style: RoundedCornerStyle = .circular, amount: CGFloat = 0) {
-            self.cornerRadius = cornerRadius
-            self.style = style
+        @inlinable
+        public init(base: RoundedRectangle, amount: CGFloat) {
+            self.base = base
             self.amount = amount
         }
         public var body: Never { fatalError() }
         public func path(in rect: CGRect) -> Path {
-            Path(roundedRect: rect.insetBy(dx: amount, dy: amount), cornerRadius: max(0, cornerRadius - amount), style: style)
+            Path(roundedRect: rect.insetBy(dx: amount, dy: amount), cornerRadius: max(0, base.cornerSize.width - amount), style: base.style)
         }
         public func inset(by amount: CGFloat) -> RoundedRectangle._Inset {
-            RoundedRectangle._Inset(cornerRadius: cornerRadius, style: style, amount: self.amount + amount)
+            RoundedRectangle._Inset(base: base, amount: self.amount + amount)
         }
     }
     public func inset(by amount: CGFloat) -> RoundedRectangle._Inset {
-        RoundedRectangle._Inset(cornerRadius: cornerRadius, style: style, amount: amount)
+        RoundedRectangle._Inset(base: self, amount: amount)
     }
     public typealias Body = Never
-    public let cornerRadius: CGFloat
-    public let style: RoundedCornerStyle
-    public init(cornerRadius: CGFloat, style: RoundedCornerStyle = .circular) {
-        self.cornerRadius = cornerRadius
+    public var cornerSize: CGSize
+    public var style: RoundedCornerStyle
+    public var cornerRadius: CGFloat { cornerSize.width }
+    @inlinable
+    public init(cornerSize: CGSize, style: RoundedCornerStyle = .continuous) {
+        self.cornerSize = cornerSize
+        self.style = style
+    }
+    @inlinable
+    public init(cornerRadius: CGFloat, style: RoundedCornerStyle = .continuous) {
+        self.cornerSize = CGSize(width: cornerRadius, height: cornerRadius)
         self.style = style
     }
     public var body: Never { fatalError() }
-    public func path(in rect: CGRect) -> Path { Path(roundedRect: rect, cornerRadius: cornerRadius, style: style) }
-    public var _clipShapeKind: ClipShapeKind { .roundedRectangle(cornerRadius: cornerRadius) }
+    public func path(in rect: CGRect) -> Path { Path(roundedRect: rect, cornerSize: cornerSize, style: style) }
+    public var _clipShapeKind: ClipShapeKind { .roundedRectangle(cornerRadius: cornerSize.width) }
     public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
-        .shape(.roundedRectangle(cornerRadius: cornerRadius), fill: environment.foregroundColor ?? .primary, stroke: nil, lineWidth: 0)
+        .shape(.roundedRectangle(cornerRadius: cornerSize.width), fill: environment.foregroundColor ?? .primary, stroke: nil, lineWidth: 0)
     }
-    public func fill(_ color: Color) -> _FilledShapeView { _FilledShapeView(kind: .roundedRectangle(cornerRadius: cornerRadius), fill: color) }
-    public func stroke(_ color: Color, lineWidth: CGFloat = 1) -> _StrokedShapeView { _StrokedShapeView(kind: .roundedRectangle(cornerRadius: cornerRadius), stroke: color, lineWidth: lineWidth) }
+    public func fill(_ color: Color) -> _FilledShapeView { _FilledShapeView(kind: .roundedRectangle(cornerRadius: cornerSize.width), fill: color) }
+    public func stroke(_ color: Color, lineWidth: CGFloat = 1) -> _StrokedShapeView { _StrokedShapeView(kind: .roundedRectangle(cornerRadius: cornerSize.width), stroke: color, lineWidth: lineWidth) }
 }
 
+@frozen
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public struct Circle: InsettableShape, _ClipShapeProvider, _LayoutNodeConvertible {
+    @frozen
     public struct _Inset: InsettableShape, Sendable {
         public typealias Body = Never
         public var amount: CGFloat
@@ -1076,13 +1146,18 @@ public struct Circle: InsettableShape, _ClipShapeProvider, _LayoutNodeConvertibl
     public func stroke(_ color: Color, lineWidth: CGFloat = 1) -> _StrokedShapeView { _StrokedShapeView(kind: .circle, stroke: color, lineWidth: lineWidth) }
 }
 
+@frozen
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public struct Capsule: Shape, _ClipShapeProvider, _LayoutNodeConvertible {
     public typealias Body = Never
-    public init() {}
+    public var style: RoundedCornerStyle
+    @inlinable
+    public init(style: RoundedCornerStyle = .continuous) {
+        self.style = style
+    }
     public var body: Never { fatalError() }
-    public func path(in rect: CGRect) -> Path { Path(roundedRect: rect, cornerRadius: min(rect.width, rect.height) * 0.5) }
+    public func path(in rect: CGRect) -> Path { Path(roundedRect: rect, cornerRadius: min(rect.width, rect.height) * 0.5, style: style) }
     public var _clipShapeKind: ClipShapeKind { .capsule }
     public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
         .shape(.capsule, fill: environment.foregroundColor ?? .primary, stroke: nil, lineWidth: 0)
@@ -1121,6 +1196,7 @@ public struct _ShapeView<Content: Shape, Style: ShapeStyle>: View, _LayoutNodeCo
     public var style: Style
     public var fillStyle: FillStyle
 
+    @inlinable
     public init(shape: Content, style: Style, fillStyle: FillStyle = FillStyle()) {
         self.shape = shape
         self.style = style
@@ -1195,7 +1271,8 @@ public struct GeometryReader<Content: View>: View, _LayoutNodeConvertible {
 @frozen
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
-public struct _HStackLayout {
+public struct _HStackLayout: _VariadicView_UnaryViewRoot {
+    public typealias Body = Never
     public var alignment: VerticalAlignment
     public var spacing: CGFloat?
 
@@ -1206,12 +1283,11 @@ public struct _HStackLayout {
     }
 }
 
-extension _HStackLayout: _VariadicView_Root {}
-
 @frozen
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
-public struct _VStackLayout {
+public struct _VStackLayout: _VariadicView_UnaryViewRoot {
+    public typealias Body = Never
     public var alignment: HorizontalAlignment
     public var spacing: CGFloat?
 
@@ -1222,12 +1298,11 @@ public struct _VStackLayout {
     }
 }
 
-extension _VStackLayout: _VariadicView_Root {}
-
 @frozen
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
-public struct _ZStackLayout {
+public struct _ZStackLayout: _VariadicView_UnaryViewRoot {
+    public typealias Body = Never
     public var alignment: Alignment
 
     @inlinable
@@ -1236,11 +1311,14 @@ public struct _ZStackLayout {
     }
 }
 
-extension _ZStackLayout: _VariadicView_Root {}
-
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public enum _VariadicView {
+    public typealias Root = _VariadicView_Root
+    public typealias ViewRoot = _VariadicView_ViewRoot
+    public typealias UnaryViewRoot = _VariadicView_UnaryViewRoot
+    public typealias MultiViewRoot = _VariadicView_MultiViewRoot
+
     public struct Children: RandomAccessCollection {
         public typealias Element = AnyView
         public typealias Index = Int
@@ -1277,6 +1355,14 @@ public protocol _VariadicView_Root {
 extension _VariadicView_Root {
     public static var _viewListOptions: Int { 0 }
 }
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public protocol _VariadicView_UnaryViewRoot: _VariadicView_ViewRoot {}
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public protocol _VariadicView_MultiViewRoot: _VariadicView_ViewRoot {}
 
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
@@ -1526,7 +1612,7 @@ extension Layout where Self.Cache == Void {
 @frozen
 @available(macOS 13.0, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
-public struct _LayoutRoot<L: Layout>: _VariadicView_ViewRoot {
+public struct _LayoutRoot<L: Layout>: _VariadicView_UnaryViewRoot {
     public typealias Body = Never
     public var layout: L
 
@@ -1595,17 +1681,21 @@ private func flattenGroupChildren(_ node: LayoutNode) -> [LayoutNode] {
     }
 }
 
+@frozen
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
-@frozen
-public struct VStack<Content>: View, _LayoutNodeConvertible where Content: View {
+public struct VStack<Content: View>: View, _LayoutNodeConvertible {
     public typealias Body = Never
     @usableFromInline
     internal var _tree: _VariadicView.Tree<_VStackLayout, Content>
 
+    public var alignment: HorizontalAlignment { _tree.root.alignment }
+    public var spacing: CGFloat { _tree.root.spacing ?? 8 }
+    public var content: Content { _tree.content }
+
     @inlinable
     public init(alignment: HorizontalAlignment = .center, spacing: CGFloat? = nil, @ViewBuilder content: () -> Content) {
-        _tree = _VariadicView.Tree(_VStackLayout(alignment: alignment, spacing: spacing)) {
+        _tree = .init(_VStackLayout(alignment: alignment, spacing: spacing)) {
             content()
         }
     }
@@ -1618,17 +1708,21 @@ public struct VStack<Content>: View, _LayoutNodeConvertible where Content: View 
     }
 }
 
+@frozen
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
-@frozen
-public struct HStack<Content>: View, _LayoutNodeConvertible where Content: View {
+public struct HStack<Content: View>: View, _LayoutNodeConvertible {
     public typealias Body = Never
     @usableFromInline
     internal var _tree: _VariadicView.Tree<_HStackLayout, Content>
 
+    public var alignment: VerticalAlignment { _tree.root.alignment }
+    public var spacing: CGFloat { _tree.root.spacing ?? 8 }
+    public var content: Content { _tree.content }
+
     @inlinable
     public init(alignment: VerticalAlignment = .center, spacing: CGFloat? = nil, @ViewBuilder content: () -> Content) {
-        _tree = _VariadicView.Tree(_HStackLayout(alignment: alignment, spacing: spacing)) {
+        _tree = .init(_HStackLayout(alignment: alignment, spacing: spacing)) {
             content()
         }
     }
@@ -1641,17 +1735,20 @@ public struct HStack<Content>: View, _LayoutNodeConvertible where Content: View 
     }
 }
 
+@frozen
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
-@frozen
-public struct ZStack<Content>: View, _LayoutNodeConvertible where Content: View {
+public struct ZStack<Content: View>: View, _LayoutNodeConvertible {
     public typealias Body = Never
     @usableFromInline
     internal var _tree: _VariadicView.Tree<_ZStackLayout, Content>
 
+    public var alignment: Alignment { _tree.root.alignment }
+    public var content: Content { _tree.content }
+
     @inlinable
     public init(alignment: Alignment = .center, @ViewBuilder content: () -> Content) {
-        _tree = _VariadicView.Tree(_ZStackLayout(alignment: alignment)) {
+        _tree = .init(_ZStackLayout(alignment: alignment)) {
             content()
         }
     }
@@ -1683,45 +1780,321 @@ public struct _ModifiedView<Content: View>: View, _LayoutNodeConvertible {
     }
 }
 
+// MARK: - ViewModifier Protocol & ModifiedContent (Tier-1 ABI)
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public struct _ViewModifier_Content<Modifier: ViewModifier>: View, _LayoutNodeConvertible {
+    public typealias Body = Never
+    fileprivate let _builder: (EnvironmentValues) -> LayoutNode
+
+    fileprivate init(_builder: @escaping (EnvironmentValues) -> LayoutNode) {
+        self._builder = _builder
+    }
+
+    public var body: Never { fatalError() }
+
+    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        _builder(environment)
+    }
+}
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public protocol ViewModifier {
+    associatedtype Body: View
+    typealias Content = _ViewModifier_Content<Self>
+    @ViewBuilder func body(content: Self.Content) -> Self.Body
+    static func _makeView(
+        modifier: _GraphValue<Self>,
+        inputs: _ViewInputs,
+        body: @escaping (_Graph, _ViewInputs) -> _ViewOutputs
+    ) -> _ViewOutputs
+    static func _makeViewList(
+        modifier: _GraphValue<Self>,
+        inputs: _ViewListInputs,
+        body: @escaping (_Graph, _ViewListInputs) -> _ViewListOutputs
+    ) -> _ViewListOutputs
+    static func _viewListCount(
+        inputs: _ViewListCountInputs,
+        body: (_ViewListCountInputs) -> Int?
+    ) -> Int?
+}
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+extension ViewModifier {
+    public static func _makeView(
+        modifier: _GraphValue<Self>,
+        inputs: _ViewInputs,
+        body: @escaping (_Graph, _ViewInputs) -> _ViewOutputs
+    ) -> _ViewOutputs {
+        _ = modifier
+        return body(_Graph(), inputs)
+    }
+
+    public static func _makeViewList(
+        modifier: _GraphValue<Self>,
+        inputs: _ViewListInputs,
+        body: @escaping (_Graph, _ViewListInputs) -> _ViewListOutputs
+    ) -> _ViewListOutputs {
+        _ = modifier
+        return body(_Graph(), inputs)
+    }
+
+    public static func _viewListCount(
+        inputs: _ViewListCountInputs,
+        body: (_ViewListCountInputs) -> Int?
+    ) -> Int? {
+        body(inputs)
+    }
+}
+
+@frozen
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public struct ModifiedContent<Content, Modifier> {
+    public var content: Content
+    public var modifier: Modifier
+
+    @inlinable
+    public init(content: Content, modifier: Modifier) {
+        self.content = content
+        self.modifier = modifier
+    }
+}
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+extension ModifiedContent: View, _LayoutNodeConvertible where Content: View, Modifier: ViewModifier {
+    public typealias Body = Never
+    public var body: Never { fatalError() }
+
+    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        let wrapped = _ViewModifier_Content<Modifier> { env in
+            resolveViewToLayoutNode(content, environment: env)
+        }
+        return resolveViewToLayoutNode(modifier.body(content: wrapped), environment: environment)
+    }
+}
+
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 extension View {
-    public func padding(_ insets: EdgeInsets) -> _ModifiedView<Self> {
-        _ModifiedView(content: self) { content, env in
-            .padding(insets, resolveViewToLayoutNode(content, environment: env))
+    @inlinable
+    public func modifier<T: ViewModifier>(_ modifier: T) -> ModifiedContent<Self, T> {
+        ModifiedContent(content: self, modifier: modifier)
+    }
+}
+
+@frozen
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public struct _ClipEffect<ClipShape: Shape>: ViewModifier {
+    public var shape: ClipShape
+    public var style: FillStyle
+
+    @inlinable
+    public init(shape: ClipShape, style: FillStyle = FillStyle()) {
+        self.shape = shape
+        self.style = style
+    }
+
+    public init(shape: ClipShape, antialiased: Bool = true) {
+        self.shape = shape
+        self.style = FillStyle(antialiased: antialiased)
+    }
+
+    public func body(content: Content) -> some View {
+        _ModifiedView(content: content) { c, env in
+            .clip(shape._clipShapeKind, resolveViewToLayoutNode(c, environment: env))
         }
     }
+}
 
-    public func padding(_ edges: Edge.Set = .all, _ length: CGFloat? = nil) -> some View {
-        let v = length ?? 16
-        let insets = EdgeInsets(
-            top: edges.contains(.top) ? v : 0,
-            leading: edges.contains(.leading) ? v : 0,
-            bottom: edges.contains(.bottom) ? v : 0,
-            trailing: edges.contains(.trailing) ? v : 0
-        )
-        return padding(insets)
+@frozen
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public struct _OverlayModifier<Overlay: View>: ViewModifier {
+    public var overlay: Overlay
+    public var alignment: Alignment
+
+    @inlinable
+    public init(overlay: Overlay, alignment: Alignment = .center) {
+        self.overlay = overlay
+        self.alignment = alignment
     }
 
+    public func body(content: Content) -> some View {
+        _ModifiedView(content: content) { base, env in
+            .overlay(
+                overlay: resolveViewToLayoutNode(overlay, environment: env),
+                child: resolveViewToLayoutNode(base, environment: env)
+            )
+        }
+    }
+}
+
+@frozen
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public struct _EnvironmentKeyTransformModifier<Value>: ViewModifier {
+    public var keyPath: WritableKeyPath<EnvironmentValues, Value>
+    public var transform: (inout Value) -> Void
+
+    @inlinable
+    public init(
+        keyPath: WritableKeyPath<EnvironmentValues, Value>,
+        transform: @escaping (inout Value) -> Void
+    ) {
+        self.keyPath = keyPath
+        self.transform = transform
+    }
+
+    public func body(content: Content) -> some View {
+        _ModifiedView(content: content) { base, env in
+            var next = env
+            transform(&next[keyPath: keyPath])
+            return resolveViewToLayoutNode(base, environment: next)
+        }
+    }
+}
+
+@frozen
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public struct _PaddingLayout: ViewModifier {
+    public var edges: Edge.Set
+    public var insets: EdgeInsets?
+
+    @inlinable
+    public init(edges: Edge.Set = .all, insets: EdgeInsets?) {
+        self.edges = edges
+        self.insets = insets
+    }
+
+    public func body(content: Content) -> some View {
+        let effective: EdgeInsets
+        if let insets {
+            effective = EdgeInsets(
+                top: edges.contains(.top) ? insets.top : 0,
+                leading: edges.contains(.leading) ? insets.leading : 0,
+                bottom: edges.contains(.bottom) ? insets.bottom : 0,
+                trailing: edges.contains(.trailing) ? insets.trailing : 0
+            )
+        } else {
+            let v: CGFloat = 16
+            effective = EdgeInsets(
+                top: edges.contains(.top) ? v : 0,
+                leading: edges.contains(.leading) ? v : 0,
+                bottom: edges.contains(.bottom) ? v : 0,
+                trailing: edges.contains(.trailing) ? v : 0
+            )
+        }
+        return _ModifiedView(content: content) { c, env in
+            .padding(effective, resolveViewToLayoutNode(c, environment: env))
+        }
+    }
+}
+
+@frozen
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public struct _FrameLayout: ViewModifier {
+    public let width: CGFloat?
+    public let height: CGFloat?
+    public let alignment: Alignment
+
+    public init(width: CGFloat? = nil, height: CGFloat? = nil, alignment: Alignment = .center) {
+        self.width = width
+        self.height = height
+        self.alignment = alignment
+    }
+
+    public func body(content: Content) -> some View {
+        _ModifiedView(content: content) { c, env in
+            .frame(
+                width: width, height: height,
+                minWidth: nil, maxWidth: nil, minHeight: nil, maxHeight: nil,
+                alignment: alignment,
+                child: resolveViewToLayoutNode(c, environment: env)
+            )
+        }
+    }
+}
+
+@frozen
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public struct _FlexFrameLayout: ViewModifier {
+    public var minWidth: CGFloat?
+    public var idealWidth: CGFloat?
+    public var maxWidth: CGFloat?
+    public var minHeight: CGFloat?
+    public var idealHeight: CGFloat?
+    public var maxHeight: CGFloat?
+    public var alignment: Alignment
+
+    public init(
+        minWidth: CGFloat? = nil,
+        idealWidth: CGFloat? = nil,
+        maxWidth: CGFloat? = nil,
+        minHeight: CGFloat? = nil,
+        idealHeight: CGFloat? = nil,
+        maxHeight: CGFloat? = nil,
+        alignment: Alignment = .center
+    ) {
+        self.minWidth = minWidth
+        self.idealWidth = idealWidth
+        self.maxWidth = maxWidth
+        self.minHeight = minHeight
+        self.idealHeight = idealHeight
+        self.maxHeight = maxHeight
+        self.alignment = alignment
+    }
+
+    public func body(content: Content) -> some View {
+        _ModifiedView(content: content) { c, env in
+            .frame(
+                width: nil, height: nil,
+                minWidth: minWidth, maxWidth: maxWidth,
+                minHeight: minHeight, maxHeight: maxHeight,
+                alignment: alignment,
+                child: resolveViewToLayoutNode(c, environment: env)
+            )
+        }
+    }
+}
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+extension View {
+    @inlinable
+    public func padding(_ insets: EdgeInsets) -> some View {
+        modifier(_PaddingLayout(insets: insets))
+    }
+
+    @inlinable
+    public func padding(_ edges: Edge.Set = .all, _ length: CGFloat? = nil) -> some View {
+        let insets = length.map { EdgeInsets(top: $0, leading: $0, bottom: $0, trailing: $0) }
+        return modifier(_PaddingLayout(edges: edges, insets: insets))
+    }
+
+    @inlinable
     public func padding(_ length: CGFloat) -> some View {
         padding(.all, length)
     }
 
+    @inlinable
     public func frame(
         width: CGFloat? = nil,
         height: CGFloat? = nil,
         alignment: Alignment = .center
     ) -> some View {
-        _ModifiedView(content: self) { content, env in
-            .frame(
-                width: width, height: height,
-                minWidth: nil, maxWidth: nil, minHeight: nil, maxHeight: nil,
-                alignment: alignment,
-                child: resolveViewToLayoutNode(content, environment: env)
-            )
-        }
+        modifier(_FrameLayout(width: width, height: height, alignment: alignment))
     }
 
+    @inlinable
     public func frame(
         minWidth: CGFloat? = nil,
         idealWidth: CGFloat? = nil,
@@ -1730,18 +2103,16 @@ extension View {
         idealHeight: CGFloat? = nil,
         maxHeight: CGFloat? = nil,
         alignment: Alignment = .center
-    ) -> _ModifiedView<Self> {
-        _ = idealWidth
-        _ = idealHeight
-        return _ModifiedView(content: self) { content, env in
-            .frame(
-                width: nil, height: nil,
-                minWidth: minWidth, maxWidth: maxWidth,
-                minHeight: minHeight, maxHeight: maxHeight,
-                alignment: alignment,
-                child: resolveViewToLayoutNode(content, environment: env)
-            )
-        }
+    ) -> some View {
+        modifier(_FlexFrameLayout(
+            minWidth: minWidth,
+            idealWidth: idealWidth,
+            maxWidth: maxWidth,
+            minHeight: minHeight,
+            idealHeight: idealHeight,
+            maxHeight: maxHeight,
+            alignment: alignment
+        ))
     }
 
     public func font(_ font: Font?) -> _ModifiedView<Self> {
@@ -1808,25 +2179,14 @@ extension View {
         }
     }
 
+    @inlinable
     public func overlay<V: View>(alignment: Alignment = .center, @ViewBuilder content: () -> V) -> some View {
-        _ = alignment
-        let ov = content()
-        return _ModifiedView(content: self) { base, env in
-            .overlay(
-                overlay: resolveViewToLayoutNode(ov, environment: env),
-                child: resolveViewToLayoutNode(base, environment: env)
-            )
-        }
+        modifier(_OverlayModifier(overlay: content(), alignment: alignment))
     }
 
+    @inlinable
     public func overlay<Overlay: View>(_ overlay: Overlay, alignment: Alignment = .center) -> some View {
-        _ = alignment
-        return _ModifiedView(content: self) { base, env in
-            .overlay(
-                overlay: resolveViewToLayoutNode(overlay, environment: env),
-                child: resolveViewToLayoutNode(base, environment: env)
-            )
-        }
+        modifier(_OverlayModifier(overlay: overlay, alignment: alignment))
     }
 
     public func cornerRadius(_ radius: CGFloat) -> _ModifiedView<Self> {
@@ -1835,16 +2195,14 @@ extension View {
         }
     }
 
+    @inlinable
     public func clipShape<S: Shape>(_ shape: S, style: FillStyle = FillStyle()) -> some View {
-        _ = style
-        return _ModifiedView(content: self) { content, env in
-            .clip(shape._clipShapeKind, resolveViewToLayoutNode(content, environment: env))
-        }
+        modifier(_ClipEffect(shape: shape, style: style))
     }
 
+    @inlinable
     public func disabled(_ disabled: Bool) -> some View {
-        _ = disabled
-        return self
+        modifier(_EnvironmentKeyTransformModifier(keyPath: \.isEnabled, transform: { $0 = $0 && !disabled }))
     }
 
     public func shadow(color: Color = Color.black.opacity(0.18), radius: CGFloat, x: CGFloat = 0, y: CGFloat = 0) -> _ModifiedView<Self> {

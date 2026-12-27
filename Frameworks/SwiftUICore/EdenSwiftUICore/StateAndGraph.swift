@@ -16,6 +16,8 @@ public final class ActiveEvaluationContext {
     nonisolated(unsafe) static var currentPath: [String] = []
     nonisolated(unsafe) static var currentEnvironment: EnvironmentValues = EnvironmentValues()
     nonisolated(unsafe) static var stateSlotIndex: Int = 0
+    nonisolated(unsafe) static var resolveDepth: Int = 0
+    nonisolated(unsafe) static var resolveTrace: [String] = []
 }
 
 public protocol AnyViewGraphHost: AnyObject {
@@ -45,12 +47,43 @@ public final class StateBox<Value>: @unchecked Sendable {
     }
 }
 
-// MARK: - @State & @Binding & @ObservedObject & @StateObject
+// MARK: - AnyLocation (SDK-Compatible @State / @Binding / @FocusState Backing)
 
-private final class StateSlotAnchor<Value>: @unchecked Sendable {
-    var boundBox: StateBox<Value>?
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+open class AnyLocationBase: @unchecked Sendable {
+    public init() {}
+}
 
-    func activeBox(initialValue: () -> Value, fallback: StateBox<Value>) -> StateBox<Value> {
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+open class AnyLocation<Value>: AnyLocationBase, @unchecked Sendable {
+    public override init() {
+        super.init()
+    }
+
+    open func get() -> Value {
+        fatalError("AnyLocation.get() must be overridden")
+    }
+
+    open func set(_ value: Value, transaction: Transaction) {
+        _ = (value, transaction)
+        fatalError("AnyLocation.set(_:transaction:) must be overridden")
+    }
+}
+
+public final class StateBoxLocation<Value>: AnyLocation<Value>, @unchecked Sendable {
+    private let fallbackBox: StateBox<Value>
+    private var boundBox: StateBox<Value>?
+    private let initialValue: () -> Value
+
+    public init(initialValue: Value) {
+        self.initialValue = { initialValue }
+        self.fallbackBox = StateBox(initialValue: initialValue, host: nil)
+        super.init()
+    }
+
+    private var activeBox: StateBox<Value> {
         if let host = ActiveEvaluationContext.currentHost {
             if let bound = boundBox, bound.host === host {
                 return bound
@@ -65,31 +98,43 @@ private final class StateSlotAnchor<Value>: @unchecked Sendable {
         if let bound = boundBox {
             return bound
         }
-        return fallback
+        return fallbackBox
+    }
+
+    public override func get() -> Value {
+        activeBox.value
+    }
+
+    public override func set(_ value: Value, transaction: Transaction) {
+        _ = transaction
+        activeBox.value = value
     }
 }
 
-@usableFromInline
-internal class AnyLocation<Value> {
-    @usableFromInline var getter: () -> Value
-    @usableFromInline var setter: (Value, Transaction) -> Void
+public final class ClosureLocation<Value>: AnyLocation<Value>, @unchecked Sendable {
+    private let getter: () -> Value
+    private let setter: (Value, Transaction) -> Void
 
-    init(get: @escaping () -> Value, set: @escaping (Value, Transaction) -> Void) {
+    public init(get: @escaping () -> Value, set: @escaping (Value, Transaction) -> Void) {
         self.getter = get
         self.setter = set
+        super.init()
     }
 
-    convenience init(get: @escaping () -> Value, set: @escaping (Value) -> Void) {
-        self.init(get: get, set: { value, _ in set(value) })
+    public override func get() -> Value {
+        getter()
     }
 
-    func get() -> Value { getter() }
-    func set(_ value: Value, transaction: Transaction) { setter(value, transaction) }
+    public override func set(_ value: Value, transaction: Transaction) {
+        setter(value, transaction)
+    }
 }
 
+// MARK: - @State & @Binding & @ObservedObject & @StateObject
+
+@frozen
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
-@frozen
 @propertyWrapper
 public struct State<Value> {
     @usableFromInline
@@ -99,79 +144,69 @@ public struct State<Value> {
 
     public init(wrappedValue value: Value) {
         self._value = value
-        let anchor = StateSlotAnchor<Value>()
-        let fallback = StateBox(initialValue: value, host: nil)
-        self._location = AnyLocation(
-            get: { anchor.activeBox(initialValue: { value }, fallback: fallback).value },
-            set: { newValue, _ in anchor.activeBox(initialValue: { value }, fallback: fallback).value = newValue }
-        )
+        self._location = StateBoxLocation(initialValue: value)
     }
 
+    @_alwaysEmitIntoClient
     public init(initialValue value: Value) {
-        self.init(wrappedValue: value)
+        self._value = value
+        self._location = nil
     }
 
     public var wrappedValue: Value {
         get {
-            if let location = _location {
-                return location.get()
+            if let loc = _location {
+                return loc.get()
             }
             return _value
         }
         nonmutating set {
-            if let location = _location {
-                location.set(newValue, transaction: Transaction())
-            }
+            _location?.set(newValue, transaction: Transaction())
         }
     }
 
     public var projectedValue: Binding<Value> {
-        if let location = _location {
-            return Binding(
-                get: { location.get() },
-                set: { location.set($0, transaction: Transaction()) }
-            )
+        if let loc = _location {
+            return Binding(transaction: Transaction(), location: loc, _value: loc.get())
         }
-        let value = _value
-        return Binding(get: { value }, set: { _ in })
+        let fallback = StateBoxLocation(initialValue: _value)
+        return Binding(transaction: Transaction(), location: fallback, _value: _value)
     }
 }
 
+@frozen
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
-@frozen
 @propertyWrapper
 @dynamicMemberLookup
 public struct Binding<Value> {
     public var transaction: Transaction
-    @usableFromInline
-    internal var location: AnyLocation<Value>
-    @usableFromInline
-    internal var _value: Value
+    public var location: AnyLocation<Value>
+    public var _value: Value
+
+    public init(transaction: Transaction, location: AnyLocation<Value>, _value: Value) {
+        self.transaction = transaction
+        self.location = location
+        self._value = _value
+    }
 
     public init(get: @escaping () -> Value, set: @escaping (Value) -> Void) {
-        let loc = AnyLocation(get: get, set: set)
+        let loc = ClosureLocation<Value>(get: get, set: { value, _ in set(value) })
         self.transaction = Transaction()
         self.location = loc
         self._value = get()
     }
 
     public init(get: @escaping () -> Value, set: @escaping (Value, Transaction) -> Void) {
-        let loc = AnyLocation(get: get, set: set)
+        let loc = ClosureLocation<Value>(get: get, set: set)
         self.transaction = Transaction()
         self.location = loc
         self._value = get()
     }
 
     public static func constant(_ value: Value) -> Binding<Value> {
-        let loc = AnyLocation(get: { value }, set: { _, _ in })
-        return Binding(transaction: Transaction(), location: loc, value: value)
-    }
-
-    private init(transaction: Transaction, location: AnyLocation<Value>, value: Value) {
-        self.transaction = transaction
-        self.location = location
-        self._value = value
+        let loc = ClosureLocation<Value>(get: { value }, set: { _, _ in })
+        return Binding(transaction: Transaction(), location: loc, _value: value)
     }
 
     public var wrappedValue: Value {
@@ -182,15 +217,16 @@ public struct Binding<Value> {
     public var projectedValue: Binding<Value> { self }
 
     public subscript<Subject>(dynamicMember keyPath: WritableKeyPath<Value, Subject>) -> Binding<Subject> {
-        let base = self
+        let baseLoc = self.location
+        let baseTransaction = self.transaction
         return Binding<Subject>(
-            get: { base.wrappedValue[keyPath: keyPath] },
+            get: { baseLoc.get()[keyPath: keyPath] },
             set: { newValue, tx in
-                var root = base.wrappedValue
+                var root = baseLoc.get()
                 root[keyPath: keyPath] = newValue
-                base.location.set(root, transaction: tx)
+                baseLoc.set(root, transaction: tx)
             }
-        ).transaction(base.transaction)
+        ).transaction(baseTransaction)
     }
 
     public func transaction(_ transaction: Transaction) -> Binding<Value> {
@@ -251,15 +287,16 @@ extension Binding: Collection where Value: MutableCollection {
     }
 
     public subscript(position: Binding<Value>.Index) -> Binding<Value>.Element {
-        let base = self
+        let baseLoc = self.location
+        let baseTransaction = self.transaction
         return Binding<Value.Element>(
-            get: { base.wrappedValue[position] },
+            get: { baseLoc.get()[position] },
             set: { newValue, tx in
-                var collection = base.wrappedValue
+                var collection = baseLoc.get()
                 collection[position] = newValue
-                base.location.set(collection, transaction: tx)
+                baseLoc.set(collection, transaction: tx)
             }
-        ).transaction(base.transaction)
+        ).transaction(baseTransaction)
     }
 }
 
@@ -279,9 +316,9 @@ extension Binding: BidirectionalCollection where Value: BidirectionalCollection,
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 extension Binding: RandomAccessCollection where Value: MutableCollection, Value: RandomAccessCollection {}
 
+@frozen
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
-@frozen
 @propertyWrapper
 public struct ObservedObject<ObjectType: ObservableObject> {
     @usableFromInline

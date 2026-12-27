@@ -9,9 +9,9 @@ import Darwin
 
 // MARK: - Edge & EdgeInsets
 
+@frozen
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
-@frozen
 public enum Edge: Int8, CaseIterable, Hashable, Sendable {
     case top
     case leading
@@ -37,9 +37,10 @@ public enum Edge: Int8, CaseIterable, Hashable, Sendable {
     }
 }
 
+@frozen
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
-@frozen public struct EdgeInsets: Equatable, Hashable, Sendable {
+public struct EdgeInsets: Equatable, Hashable, Sendable {
     public var top: CGFloat
     public var leading: CGFloat
     public var bottom: CGFloat
@@ -65,12 +66,14 @@ public enum Edge: Int8, CaseIterable, Hashable, Sendable {
 
 // MARK: - Axis
 
+@frozen
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public enum Axis: Int8, CaseIterable, Hashable, Sendable {
     case horizontal
     case vertical
 
+    @frozen
     public struct Set: OptionSet, Hashable, Sendable {
         public let rawValue: Int8
         public init(rawValue: Int8) { self.rawValue = rawValue }
@@ -103,34 +106,6 @@ public protocol AlignmentID {
     static func defaultValue(in context: ViewDimensions) -> CGFloat
 }
 
-@frozen public struct AlignmentKey: Hashable, Comparable {
-    private let bits: UInt
-
-    public init(_ id: any AlignmentID.Type) {
-        self.bits = UInt(bitPattern: ObjectIdentifier(id))
-    }
-
-    private init(bits: UInt) {
-        self.bits = bits
-    }
-
-    public static func < (lhs: AlignmentKey, rhs: AlignmentKey) -> Bool {
-        lhs.bits < rhs.bits
-    }
-
-    public static func == (lhs: AlignmentKey, rhs: AlignmentKey) -> Bool {
-        lhs.bits == rhs.bits
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(bits)
-    }
-}
-
-extension AlignmentKey {
-    fileprivate var bitsValue: UInt { bits }
-}
-
 private struct _EdenHorizontalLeadingID: AlignmentID {
     static func defaultValue(in context: ViewDimensions) -> CGFloat { 0 }
 }
@@ -156,19 +131,54 @@ private struct _EdenVerticalLastBaselineID: AlignmentID {
     static func defaultValue(in context: ViewDimensions) -> CGFloat { context.height * 0.5 }
 }
 
+@frozen
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
-@frozen public struct HorizontalAlignment: Equatable, Hashable, Sendable {
+public struct AlignmentKey: Hashable, Comparable, Sendable {
+    @usableFromInline
+    internal let bits: UInt
+
+    @inlinable
+    internal init(bits: UInt) {
+        self.bits = bits
+    }
+
+    public init(_ id: any AlignmentID.Type) {
+        self.bits = UInt(bitPattern: ObjectIdentifier(id))
+    }
+
+    public static func < (lhs: AlignmentKey, rhs: AlignmentKey) -> Bool {
+        lhs.bits < rhs.bits
+    }
+}
+
+@frozen
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+public struct HorizontalAlignment: Equatable, Hashable, Sendable {
     public let key: AlignmentKey
+
+    public init(key: AlignmentKey) {
+        self.key = key
+    }
 
     public init(_ id: any AlignmentID.Type) {
         self.key = AlignmentKey(id)
     }
 
+    public init(fraction: CGFloat) {
+        if fraction <= 0.0 {
+            self.key = AlignmentKey(bits: 0)
+        } else if fraction >= 1.0 {
+            self.key = AlignmentKey(bits: 2)
+        } else {
+            self.key = AlignmentKey(bits: 1)
+        }
+    }
+
     public var fraction: CGFloat {
-        let bits = key.bitsValue
-        if bits == AlignmentKey(_EdenHorizontalLeadingID.self).bitsValue { return 0.0 }
-        if bits == AlignmentKey(_EdenHorizontalTrailingID.self).bitsValue { return 1.0 }
+        if key == AlignmentKey(_EdenHorizontalTrailingID.self) || key.bits == 2 { return 1.0 }
+        if key == AlignmentKey(_EdenHorizontalLeadingID.self) || key.bits == 0 { return 0.0 }
         return 0.5
     }
 
@@ -177,19 +187,33 @@ private struct _EdenVerticalLastBaselineID: AlignmentID {
     public static let trailing = HorizontalAlignment(_EdenHorizontalTrailingID.self)
 }
 
+@frozen
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
-@frozen public struct VerticalAlignment: Equatable, Hashable, Sendable {
+public struct VerticalAlignment: Equatable, Hashable, Sendable {
     public let key: AlignmentKey
+
+    public init(key: AlignmentKey) {
+        self.key = key
+    }
 
     public init(_ id: any AlignmentID.Type) {
         self.key = AlignmentKey(id)
     }
 
+    public init(fraction: CGFloat) {
+        if fraction <= 0.0 {
+            self.key = AlignmentKey(bits: 0)
+        } else if fraction >= 1.0 {
+            self.key = AlignmentKey(bits: 2)
+        } else {
+            self.key = AlignmentKey(bits: 1)
+        }
+    }
+
     public var fraction: CGFloat {
-        let bits = key.bitsValue
-        if bits == AlignmentKey(_EdenVerticalTopID.self).bitsValue { return 0.0 }
-        if bits == AlignmentKey(_EdenVerticalBottomID.self).bitsValue { return 1.0 }
+        if key == AlignmentKey(_EdenVerticalBottomID.self) || key.bits == 2 { return 1.0 }
+        if key == AlignmentKey(_EdenVerticalTopID.self) || key.bits == 0 { return 0.0 }
         return 0.5
     }
 
@@ -200,9 +224,10 @@ private struct _EdenVerticalLastBaselineID: AlignmentID {
     public static let lastTextBaseline = VerticalAlignment(_EdenVerticalLastBaselineID.self)
 }
 
+@frozen
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
-@frozen public struct Alignment: Equatable, Hashable, Sendable {
+public struct Alignment: Equatable, Hashable, Sendable {
     public var horizontal: HorizontalAlignment
     public var vertical: VerticalAlignment
 
@@ -222,6 +247,7 @@ private struct _EdenVerticalLastBaselineID: AlignmentID {
     public static let bottomTrailing = Alignment(horizontal: .trailing, vertical: .bottom)
 }
 
+@frozen
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public enum TextAlignment: Hashable, CaseIterable, Sendable {
@@ -230,9 +256,10 @@ public enum TextAlignment: Hashable, CaseIterable, Sendable {
     case trailing
 }
 
+@frozen
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
-@frozen public struct UnitPoint: Equatable, Hashable, Sendable {
+public struct UnitPoint: Equatable, Hashable, Sendable {
     public var x: CGFloat
     public var y: CGFloat
 
@@ -253,9 +280,10 @@ public enum TextAlignment: Hashable, CaseIterable, Sendable {
     public static let bottomTrailing = UnitPoint(x: 1, y: 1)
 }
 
+@frozen
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
-@frozen public struct Angle: Equatable, Hashable, Comparable, Sendable {
+public struct Angle: Equatable, Hashable, Comparable, Sendable {
     public var radians: Double
     public var degrees: Double {
         get { radians * 180.0 / .pi }
@@ -275,6 +303,7 @@ public enum TextAlignment: Hashable, CaseIterable, Sendable {
 
 // MARK: - ProposedViewSize
 
+@frozen
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public struct ProposedViewSize: Equatable, Hashable, Sendable {
@@ -328,6 +357,18 @@ public enum RoundedCornerStyle: Hashable, Sendable {
 
 // MARK: - Transaction & Animation
 
+@usableFromInline
+internal class AnimationBoxBase: @unchecked Sendable {
+    var duration: Double
+    var curve: Animation.Curve
+
+    init(duration: Double, curve: Animation.Curve) {
+        self.duration = duration
+        self.curve = curve
+    }
+}
+
+@frozen
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public struct Animation: Equatable, Hashable, Sendable {
@@ -339,20 +380,41 @@ public struct Animation: Equatable, Hashable, Sendable {
         case spring(response: Double, dampingFraction: Double)
     }
 
-    public var duration: Double
-    public var curve: Curve
+    @usableFromInline
+    internal var box: AnimationBoxBase
+
+    public var duration: Double {
+        get { box.duration }
+        set { box = AnimationBoxBase(duration: newValue, curve: box.curve) }
+    }
+
+    public var curve: Curve {
+        get { box.curve }
+        set { box = AnimationBoxBase(duration: box.duration, curve: newValue) }
+    }
 
     public init(duration: Double = 0.25, curve: Curve = .easeInOut) {
-        self.duration = duration
-        self.curve = curve
+        self.box = AnimationBoxBase(duration: duration, curve: curve)
+    }
+
+    public static func == (lhs: Animation, rhs: Animation) -> Bool {
+        lhs.box.duration == rhs.box.duration && lhs.box.curve == rhs.box.curve
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(box.duration)
+        hasher.combine(box.curve)
     }
 
     public static let `default` = Animation(duration: 0.25, curve: .easeInOut)
-    public static var linear: Animation { Animation(duration: 0.25, curve: .linear) }
+    public static var linear: Animation { Animation(duration: 0.35, curve: .linear) }
     public static func linear(duration: Double) -> Animation { Animation(duration: duration, curve: .linear) }
-    public static func easeIn(duration: Double = 0.25) -> Animation { Animation(duration: duration, curve: .easeIn) }
-    public static func easeOut(duration: Double = 0.25) -> Animation { Animation(duration: duration, curve: .easeOut) }
-    public static func easeInOut(duration: Double = 0.25) -> Animation { Animation(duration: duration, curve: .easeInOut) }
+    public static var easeIn: Animation { Animation(duration: 0.35, curve: .easeIn) }
+    public static func easeIn(duration: Double = 0.35) -> Animation { Animation(duration: duration, curve: .easeIn) }
+    public static var easeOut: Animation { Animation(duration: 0.35, curve: .easeOut) }
+    public static func easeOut(duration: Double = 0.35) -> Animation { Animation(duration: duration, curve: .easeOut) }
+    public static var easeInOut: Animation { Animation(duration: 0.35, curve: .easeInOut) }
+    public static func easeInOut(duration: Double = 0.35) -> Animation { Animation(duration: duration, curve: .easeInOut) }
     public static func spring(
         response: Double = 0.55,
         dampingFraction: Double = 0.825,
@@ -381,54 +443,66 @@ public struct AnimationCompletionCriteria: Hashable, Sendable {
     public static var removed: AnimationCompletionCriteria { AnimationCompletionCriteria(rawValue: 1) }
 }
 
-@usableFromInline
 @frozen
-internal struct PropertyList {
+public struct PropertyList: CustomStringConvertible, @unchecked Sendable {
     @usableFromInline
-    final class Element: @unchecked Sendable {
+    internal final class Element: @unchecked Sendable {
         var animation: Animation?
-        var disablesAnimations: Bool = false
+        var disablesAnimations: Bool
 
-        init(animation: Animation? = nil) {
+        init(animation: Animation? = nil, disablesAnimations: Bool = false) {
             self.animation = animation
+            self.disablesAnimations = disablesAnimations
         }
     }
 
     @usableFromInline
-    internal var elements: Element?
+    internal var elements: PropertyList.Element?
 
-    @usableFromInline
-    init() {
+    @inlinable
+    public init() {
         self.elements = nil
     }
 
-    @usableFromInline
-    var isEmpty: Bool { elements == nil }
+    @inlinable
+    public var isEmpty: Bool {
+        elements === nil
+    }
+
+    public var description: String {
+        elements == nil ? "[]" : "[TransactionProperties]"
+    }
 }
 
+@frozen
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
-@frozen
 public struct Transaction: Sendable {
-    @usableFromInline
-    internal var plist: PropertyList
+    public var plist: PropertyList
 
+    @inlinable
     public init() {
         self.plist = PropertyList()
     }
 
-    public init(animation: Animation?) {
-        self.plist = PropertyList()
-        self.animation = animation
+    public init(animation: Animation? = nil) {
+        if let animation {
+            var p = PropertyList()
+            p.elements = PropertyList.Element(animation: animation, disablesAnimations: false)
+            self.plist = p
+        } else {
+            self.plist = PropertyList()
+        }
     }
 
     public var animation: Animation? {
         get { plist.elements?.animation }
         set {
-            if let element = plist.elements {
-                element.animation = newValue
-            } else if newValue != nil {
-                plist.elements = PropertyList.Element(animation: newValue)
+            let prevDisables = plist.elements?.disablesAnimations ?? false
+            if newValue == nil && !prevDisables {
+                plist.elements = nil
+            } else {
+                plist.elements = PropertyList.Element(animation: newValue, disablesAnimations: prevDisables)
             }
         }
     }
@@ -436,12 +510,11 @@ public struct Transaction: Sendable {
     public var disablesAnimations: Bool {
         get { plist.elements?.disablesAnimations ?? false }
         set {
-            if let element = plist.elements {
-                element.disablesAnimations = newValue
-            } else if newValue {
-                let element = PropertyList.Element()
-                element.disablesAnimations = true
-                plist.elements = element
+            let prevAnim = plist.elements?.animation
+            if prevAnim == nil && !newValue {
+                plist.elements = nil
+            } else {
+                plist.elements = PropertyList.Element(animation: prevAnim, disablesAnimations: newValue)
             }
         }
     }
@@ -479,14 +552,20 @@ public func withTransaction<Result>(_ transaction: Transaction, _ body: () throw
 // MARK: - Font
 
 @usableFromInline
-internal final class AnyFontBox: @unchecked Sendable {
-    let size: CGFloat
-    let weight: Font.Weight
-    let design: Font.Design
-    let isMonospacedDigit: Bool
-    let customName: String?
+internal class AnyFontBox: @unchecked Sendable {
+    var size: CGFloat
+    var weight: Font.Weight
+    var design: Font.Design
+    var isMonospacedDigit: Bool
+    var customName: String?
 
-    init(size: CGFloat, weight: Font.Weight, design: Font.Design, isMonospacedDigit: Bool, customName: String?) {
+    init(
+        size: CGFloat,
+        weight: Font.Weight,
+        design: Font.Design,
+        isMonospacedDigit: Bool,
+        customName: String?
+    ) {
         self.size = size
         self.weight = weight
         self.design = design
@@ -495,24 +574,39 @@ internal final class AnyFontBox: @unchecked Sendable {
     }
 }
 
+@frozen
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
-@frozen
 public struct Font: Equatable, Hashable, Sendable {
     @frozen
     public struct Weight: Equatable, Hashable, Sendable {
-        public let rawValue: Int
-        public init(rawValue: Int) { self.rawValue = rawValue }
+        public var value: CGFloat
 
-        public static let ultraLight = Weight(rawValue: 100)
-        public static let thin = Weight(rawValue: 200)
-        public static let light = Weight(rawValue: 300)
-        public static let regular = Weight(rawValue: 400)
-        public static let medium = Weight(rawValue: 500)
-        public static let semibold = Weight(rawValue: 600)
-        public static let bold = Weight(rawValue: 700)
-        public static let heavy = Weight(rawValue: 800)
-        public static let black = Weight(rawValue: 900)
+        public init(value: CGFloat) { self.value = value }
+
+        public var rawValue: Int {
+            switch value {
+            case ..<(-0.7): return 100
+            case ..<(-0.5): return 200
+            case ..<(-0.2): return 300
+            case ..<0.15: return 400
+            case ..<0.26: return 500
+            case ..<0.35: return 600
+            case ..<0.48: return 700
+            case ..<0.59: return 800
+            default: return 900
+            }
+        }
+
+        public static let ultraLight = Weight(value: -0.8)
+        public static let thin = Weight(value: -0.6)
+        public static let light = Weight(value: -0.4)
+        public static let regular = Weight(value: 0.0)
+        public static let medium = Weight(value: 0.23)
+        public static let semibold = Weight(value: 0.3)
+        public static let bold = Weight(value: 0.4)
+        public static let heavy = Weight(value: 0.56)
+        public static let black = Weight(value: 0.62)
     }
 
     public enum Design: Equatable, Hashable, Sendable {
@@ -539,47 +633,49 @@ public struct Font: Equatable, Hashable, Sendable {
     @usableFromInline
     internal var provider: AnyFontBox
 
-    internal init(provider: AnyFontBox) {
-        self.provider = provider
-    }
-
     public var size: CGFloat {
         get { provider.size }
-        set {
-            provider = AnyFontBox(size: newValue, weight: provider.weight, design: provider.design, isMonospacedDigit: provider.isMonospacedDigit, customName: provider.customName)
-        }
+        set { provider = AnyFontBox(size: newValue, weight: provider.weight, design: provider.design, isMonospacedDigit: provider.isMonospacedDigit, customName: provider.customName) }
     }
 
     public var weight: Weight {
         get { provider.weight }
-        set {
-            provider = AnyFontBox(size: provider.size, weight: newValue, design: provider.design, isMonospacedDigit: provider.isMonospacedDigit, customName: provider.customName)
-        }
+        set { provider = AnyFontBox(size: provider.size, weight: newValue, design: provider.design, isMonospacedDigit: provider.isMonospacedDigit, customName: provider.customName) }
     }
 
     public var design: Design {
         get { provider.design }
-        set {
-            provider = AnyFontBox(size: provider.size, weight: provider.weight, design: newValue, isMonospacedDigit: provider.isMonospacedDigit, customName: provider.customName)
-        }
+        set { provider = AnyFontBox(size: provider.size, weight: provider.weight, design: newValue, isMonospacedDigit: provider.isMonospacedDigit, customName: provider.customName) }
     }
 
     public var isMonospacedDigit: Bool {
         get { provider.isMonospacedDigit }
-        set {
-            provider = AnyFontBox(size: provider.size, weight: provider.weight, design: provider.design, isMonospacedDigit: newValue, customName: provider.customName)
-        }
+        set { provider = AnyFontBox(size: provider.size, weight: provider.weight, design: provider.design, isMonospacedDigit: newValue, customName: provider.customName) }
     }
 
     public var customName: String? {
         get { provider.customName }
-        set {
-            provider = AnyFontBox(size: provider.size, weight: provider.weight, design: provider.design, isMonospacedDigit: provider.isMonospacedDigit, customName: newValue)
-        }
+        set { provider = AnyFontBox(size: provider.size, weight: provider.weight, design: provider.design, isMonospacedDigit: provider.isMonospacedDigit, customName: newValue) }
     }
 
     public init(size: CGFloat, weight: Weight = .regular, design: Design = .default, isMonospacedDigit: Bool = false, customName: String? = nil) {
         self.provider = AnyFontBox(size: size, weight: weight, design: design, isMonospacedDigit: isMonospacedDigit, customName: customName)
+    }
+
+    public static func == (lhs: Font, rhs: Font) -> Bool {
+        lhs.provider.size == rhs.provider.size &&
+        lhs.provider.weight == rhs.provider.weight &&
+        lhs.provider.design == rhs.provider.design &&
+        lhs.provider.isMonospacedDigit == rhs.provider.isMonospacedDigit &&
+        lhs.provider.customName == rhs.provider.customName
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(provider.size)
+        hasher.combine(provider.weight)
+        hasher.combine(provider.design)
+        hasher.combine(provider.isMonospacedDigit)
+        hasher.combine(provider.customName)
     }
 
     public init(_ font: CTFont) {
@@ -639,29 +735,17 @@ public struct Font: Equatable, Hashable, Sendable {
     }
 
     public func weight(_ weight: Weight) -> Font {
-        Font(size: provider.size, weight: weight, design: provider.design, isMonospacedDigit: provider.isMonospacedDigit, customName: provider.customName)
+        var copy = self
+        copy.weight = weight
+        return copy
     }
 
     public func bold() -> Font { weight(.bold) }
 
     public func monospacedDigit() -> Font {
-        Font(size: provider.size, weight: provider.weight, design: provider.design, isMonospacedDigit: true, customName: provider.customName)
-    }
-
-    public static func == (lhs: Font, rhs: Font) -> Bool {
-        lhs.provider.size == rhs.provider.size &&
-        lhs.provider.weight == rhs.provider.weight &&
-        lhs.provider.design == rhs.provider.design &&
-        lhs.provider.isMonospacedDigit == rhs.provider.isMonospacedDigit &&
-        lhs.provider.customName == rhs.provider.customName
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(provider.size)
-        hasher.combine(provider.weight)
-        hasher.combine(provider.design)
-        hasher.combine(provider.isMonospacedDigit)
-        hasher.combine(provider.customName)
+        var copy = self
+        copy.isMonospacedDigit = true
+        return copy
     }
 }
 
@@ -721,17 +805,17 @@ public final class ColorResolutionRegistry {
 public protocol ShapeStyle {}
 
 @usableFromInline
-internal final class AnyColorBox: @unchecked Sendable {
+internal class AnyColorBox: @unchecked Sendable {
     let storage: Color.Storage
 
-    init(_ storage: Color.Storage) {
+    init(storage: Color.Storage) {
         self.storage = storage
     }
 }
 
+@frozen
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
-@frozen
 public struct Color: Equatable, Hashable, Sendable, ShapeStyle {
     public enum Storage: Equatable, Hashable, Sendable {
         case rgba(ResolvedRGBA)
@@ -741,10 +825,10 @@ public struct Color: Equatable, Hashable, Sendable, ShapeStyle {
     @usableFromInline
     internal var provider: AnyColorBox
 
-    internal var storage: Storage { provider.storage }
+    public var storage: Storage { provider.storage }
 
     public init(storage: Storage) {
-        self.provider = AnyColorBox(storage)
+        self.provider = AnyColorBox(storage: storage)
     }
 
     public static func == (lhs: Color, rhs: Color) -> Bool {
@@ -788,7 +872,7 @@ public struct Color: Equatable, Hashable, Sendable, ShapeStyle {
             g = Self.linearToSRGB(green)
             b = Self.linearToSRGB(blue)
         }
-        self.provider = AnyColorBox(.rgba(ResolvedRGBA(red: CGFloat(r), green: CGFloat(g), blue: CGFloat(b), alpha: CGFloat(opacity))))
+        self.provider = AnyColorBox(storage: .rgba(ResolvedRGBA(red: CGFloat(r), green: CGFloat(g), blue: CGFloat(b), alpha: CGFloat(opacity))))
     }
 
     public init(
@@ -826,12 +910,12 @@ public struct Color: Equatable, Hashable, Sendable, ShapeStyle {
             default: (r, g, b) = (v, p, q)
             }
         }
-        self.provider = AnyColorBox(.rgba(ResolvedRGBA(red: CGFloat(r), green: CGFloat(g), blue: CGFloat(b), alpha: CGFloat(opacity))))
+        self.provider = AnyColorBox(storage: .rgba(ResolvedRGBA(red: CGFloat(r), green: CGFloat(g), blue: CGFloat(b), alpha: CGFloat(opacity))))
     }
 
     @_disfavoredOverload
     public init(red: Double, green: Double, blue: Double, opacity: Double = 1.0) {
-        self.provider = AnyColorBox(.rgba(ResolvedRGBA(red: CGFloat(red), green: CGFloat(green), blue: CGFloat(blue), alpha: CGFloat(opacity))))
+        self.provider = AnyColorBox(storage: .rgba(ResolvedRGBA(red: CGFloat(red), green: CGFloat(green), blue: CGFloat(blue), alpha: CGFloat(opacity))))
     }
 
     @_disfavoredOverload
@@ -958,6 +1042,7 @@ public struct Color: Equatable, Hashable, Sendable, ShapeStyle {
     public static let harmonySecondarySurface = Color(storage: .semantic(.secondarySurface, opacity: 1.0))
     public static let harmonyBorder = Color(storage: .semantic(.border, opacity: 1.0))
 }
+
 // MARK: - Material
 
 @available(macOS 10.15, *)
@@ -1181,53 +1266,45 @@ extension CGFloat: _FormatSpecifiable {
     public var _specifier: String { "%lf" }
 }
 
+@frozen
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
-@frozen public struct LocalizedStringKey: Equatable, ExpressibleByStringInterpolation {
-    internal var key: String
-    internal var hasFormatting: Bool = false
-    private var arguments: [FormatArgument]
-
+public struct LocalizedStringKey: Equatable, ExpressibleByStringLiteral, ExpressibleByStringInterpolation {
     @usableFromInline
     internal struct FormatArgument: Equatable {
-        @usableFromInline internal var value: String
-        @usableFromInline internal var specifier: String
-
-        @usableFromInline internal init(value: String, specifier: String) {
-            self.value = value
-            self.specifier = specifier
-        }
-
-        @usableFromInline
-        internal static func == (lhs: FormatArgument, rhs: FormatArgument) -> Bool {
-            lhs.value == rhs.value && lhs.specifier == rhs.specifier
-        }
+        internal var value: String
     }
 
     public struct StringInterpolation: StringInterpolationProtocol {
         internal var segments: [String] = []
-        internal var arguments: [FormatArgument] = []
+        internal var keySegments: [String] = []
+        internal var formatArguments: [FormatArgument] = []
 
         public init(literalCapacity: Int, interpolationCount: Int) {
             segments.reserveCapacity(literalCapacity > 0 ? interpolationCount * 2 + 1 : interpolationCount)
-            arguments.reserveCapacity(interpolationCount)
+            keySegments.reserveCapacity(interpolationCount * 2 + 1)
+            formatArguments.reserveCapacity(interpolationCount)
         }
 
         public mutating func appendLiteral(_ literal: String) {
             segments.append(literal)
+            keySegments.append(literal)
         }
 
         public mutating func appendInterpolation(_ string: String) {
-            segments.append("%@")
-            arguments.append(FormatArgument(value: string, specifier: "%@"))
+            segments.append(string)
+            keySegments.append("%@")
+            formatArguments.append(FormatArgument(value: string))
         }
 
         public mutating func appendInterpolation<Subject: _FormatSpecifiable>(
             _ subject: Subject,
             specifier: String
         ) {
-            segments.append(specifier)
-            arguments.append(FormatArgument(value: String(describing: subject), specifier: specifier))
+            let formatted = String(describing: subject)
+            segments.append(formatted)
+            keySegments.append(specifier)
+            formatArguments.append(FormatArgument(value: formatted))
         }
 
         public mutating func appendInterpolation<Subject: _FormatSpecifiable>(_ subject: Subject) {
@@ -1239,24 +1316,60 @@ extension CGFloat: _FormatSpecifiable {
             _ input: F.FormatInput,
             format: F
         ) where F.FormatInput: Equatable, F.FormatOutput == String {
-            segments.append("%@")
-            arguments.append(FormatArgument(value: format.format(input), specifier: "%@"))
+            let formatted = format.format(input)
+            segments.append(formatted)
+            keySegments.append("%@")
+            formatArguments.append(FormatArgument(value: formatted))
         }
 
         public mutating func appendInterpolation<T>(_ value: T) {
-            segments.append("%@")
-            arguments.append(FormatArgument(value: String(describing: value), specifier: "%@"))
-        }
-
-        internal func makeLocalizedStringKey() -> LocalizedStringKey {
-            return LocalizedStringKey(key: segments.joined(), hasFormatting: !arguments.isEmpty, arguments: arguments)
+            let formatted = String(describing: value)
+            segments.append(formatted)
+            keySegments.append("%@")
+            formatArguments.append(FormatArgument(value: formatted))
         }
     }
 
-    internal init(key: String, hasFormatting: Bool, arguments: [FormatArgument]) {
-        self.key = key
-        self.hasFormatting = hasFormatting
-        self.arguments = arguments
+    public var key: String
+    @usableFromInline
+    internal var hasFormatting: Bool = false
+    @usableFromInline
+    internal var arguments: [FormatArgument]
+
+    public var resolvedString: String {
+        guard hasFormatting, !arguments.isEmpty else { return key }
+        var result = ""
+        var argIndex = 0
+        var i = key.startIndex
+        while i < key.endIndex {
+            let c = key[i]
+            if c == "%", argIndex < arguments.count {
+                let next = key.index(after: i)
+                if next < key.endIndex {
+                    let spec = key[next]
+                    if spec == "%" {
+                        result.append("%")
+                        i = key.index(after: next)
+                        continue
+                    }
+                    result.append(arguments[argIndex].value)
+                    argIndex += 1
+                    // Skip format specifier characters (e.g. @, lld, lf, d, f)
+                    var end = next
+                    while end < key.endIndex && (key[end] == "l" || key[end] == "." || key[end].isNumber) {
+                        end = key.index(after: end)
+                    }
+                    if end < key.endIndex {
+                        end = key.index(after: end)
+                    }
+                    i = end
+                    continue
+                }
+            }
+            result.append(c)
+            i = key.index(after: i)
+        }
+        return result
     }
 
     public init(_ value: String) {
@@ -1272,55 +1385,9 @@ extension CGFloat: _FormatSpecifiable {
     }
 
     public init(stringInterpolation: LocalizedStringKey.StringInterpolation) {
-        self = stringInterpolation.makeLocalizedStringKey()
-    }
-
-    public var resolvedString: String {
-        if arguments.isEmpty {
-            return key
-        }
-        var result = ""
-        var argumentIndex = 0
-        let scalars = Array(key.unicodeScalars)
-        var i = 0
-        while i < scalars.count {
-            let scalar = scalars[i]
-            if scalar != "%" || i + 1 >= scalars.count {
-                result.unicodeScalars.append(scalar)
-                i += 1
-                continue
-            }
-            let next = scalars[i + 1]
-            if next == "%" {
-                result.append("%")
-                i += 2
-                continue
-            }
-            var j = i + 1
-            while j < scalars.count {
-                let value = scalars[j].value
-                let isASCIILetter = (value >= 65 && value <= 90) || (value >= 97 && value <= 122)
-                if isASCIILetter || scalars[j] == "@" {
-                    break
-                }
-                j += 1
-            }
-            if j < scalars.count {
-                if argumentIndex < arguments.count {
-                    result.append(arguments[argumentIndex].value)
-                    argumentIndex += 1
-                }
-                i = j + 1
-            } else {
-                result.unicodeScalars.append(scalar)
-                i += 1
-            }
-        }
-        while argumentIndex < arguments.count {
-            result.append(arguments[argumentIndex].value)
-            argumentIndex += 1
-        }
-        return result
+        self.key = stringInterpolation.keySegments.joined()
+        self.hasFormatting = !stringInterpolation.formatArguments.isEmpty
+        self.arguments = stringInterpolation.formatArguments
     }
 
     public static func == (lhs: LocalizedStringKey, rhs: LocalizedStringKey) -> Bool {
@@ -1351,9 +1418,9 @@ extension MutableCollection {
 
 // MARK: - Environment & Accessibility Supporting Types
 
+@frozen
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
-@frozen
 public enum Visibility: Hashable, CaseIterable, Sendable {
     case automatic
     case visible
@@ -1462,6 +1529,7 @@ public struct AccessibilityTextContentType: Equatable, Hashable, Sendable {
     public static let wordProcessing = AccessibilityTextContentType(rawValue: "wordProcessing")
 }
 
+@frozen
 @available(macOS 12.0, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public enum AccessibilityHeadingLevel: UInt, Equatable, Hashable, Sendable {
@@ -1600,10 +1668,29 @@ public enum LayoutDirectionBehavior: Hashable, Sendable {
     }
 }
 
+@usableFromInline
+internal struct FixedRoundedRect: Equatable, Sendable {
+    var rect: CGRect
+    var cornerSize: CGSize
+    var style: RoundedCornerStyle
+}
+
+@usableFromInline
+internal struct StrokedPath: Equatable, Sendable {
+    var path: Path
+}
+
+@usableFromInline
+internal struct TrimmedPath: Equatable, Sendable {
+    var path: Path
+    var from: CGFloat
+    var to: CGFloat
+}
+
 @frozen
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
-public struct Path: Equatable, Sendable {
+public struct Path: Equatable, @unchecked Sendable {
     @frozen
     public enum Element: Equatable, Sendable {
         case move(to: CGPoint)
@@ -1613,24 +1700,49 @@ public struct Path: Equatable, Sendable {
         case closeSubpath
     }
 
-    private var elements: [Element] = []
+    @usableFromInline
+    internal final class PathBox: Equatable, @unchecked Sendable {
+        internal var elements: [Element]
 
-    public init() {}
+        internal init(elements: [Element] = []) {
+            self.elements = elements
+        }
+
+        @usableFromInline
+        internal static func == (lhs: Path.PathBox, rhs: Path.PathBox) -> Bool {
+            lhs.elements == rhs.elements
+        }
+    }
+
+    @usableFromInline
+    @frozen
+    internal enum Storage: Equatable {
+        case empty
+        case rect(CGRect)
+        case ellipse(CGRect)
+        indirect case roundedRect(FixedRoundedRect)
+        indirect case stroked(StrokedPath)
+        indirect case trimmed(TrimmedPath)
+        case path(Path.PathBox)
+    }
+
+    @usableFromInline
+    internal var storage: Path.Storage
+
+    public init() {
+        self.storage = .empty
+    }
 
     public init(_ rect: CGRect) {
-        self.init()
-        addRect(rect)
+        self.storage = rect.isEmpty ? .empty : .rect(rect)
     }
 
     public init(ellipseIn rect: CGRect) {
-        self.init()
-        addEllipse(in: rect)
+        self.storage = rect.isEmpty ? .empty : .ellipse(rect)
     }
 
     public init(roundedRect rect: CGRect, cornerSize: CGSize, style: RoundedCornerStyle = .continuous) {
-        _ = cornerSize
-        _ = style
-        self.init(rect)
+        self.storage = rect.isEmpty ? .empty : .roundedRect(FixedRoundedRect(rect: rect, cornerSize: cornerSize, style: style))
     }
 
     public init(roundedRect rect: CGRect, cornerRadius: CGFloat, style: RoundedCornerStyle = .continuous) {
@@ -1643,11 +1755,63 @@ public struct Path: Equatable, Sendable {
         self = path
     }
 
+    private var resolvedElements: [Element] {
+        switch storage {
+        case .empty:
+            return []
+        case .rect(let r), .ellipse(let r):
+            return Self.rectElements(r)
+        case .roundedRect(let rr):
+            return Self.rectElements(rr.rect)
+        case .stroked(let s):
+            return s.path.resolvedElements
+        case .trimmed(let t):
+            return t.path.resolvedElements
+        case .path(let box):
+            return box.elements
+        }
+    }
+
+    private static func rectElements(_ rect: CGRect) -> [Element] {
+        [
+            .move(to: CGPoint(x: rect.minX, y: rect.minY)),
+            .line(to: CGPoint(x: rect.maxX, y: rect.minY)),
+            .line(to: CGPoint(x: rect.maxX, y: rect.maxY)),
+            .line(to: CGPoint(x: rect.minX, y: rect.maxY)),
+            .closeSubpath,
+        ]
+    }
+
+    private mutating func ensureMutableBox() -> PathBox {
+        if case .path(let box) = storage {
+            let copy = PathBox(elements: box.elements)
+            storage = .path(copy)
+            return copy
+        }
+        let box = PathBox(elements: resolvedElements)
+        storage = .path(box)
+        return box
+    }
+
     public var isEmpty: Bool {
-        elements.isEmpty
+        switch storage {
+        case .empty: return true
+        case .path(let box): return box.elements.isEmpty
+        default: return false
+        }
     }
 
     public var boundingRect: CGRect {
+        switch storage {
+        case .empty:
+            return .null
+        case .rect(let r), .ellipse(let r):
+            return r
+        case .roundedRect(let rr):
+            return rr.rect
+        default:
+            break
+        }
         var minX = CGFloat.greatestFiniteMagnitude
         var minY = CGFloat.greatestFiniteMagnitude
         var maxX = -CGFloat.greatestFiniteMagnitude
@@ -1662,7 +1826,7 @@ public struct Path: Equatable, Sendable {
             if p.y > maxY { maxY = p.y }
         }
 
-        for el in elements {
+        for el in resolvedElements {
             switch el {
             case .move(let p), .line(let p):
                 include(p)
@@ -1679,23 +1843,23 @@ public struct Path: Equatable, Sendable {
     }
 
     public mutating func move(to p: CGPoint) {
-        elements.append(.move(to: p))
+        ensureMutableBox().elements.append(.move(to: p))
     }
 
     public mutating func addLine(to p: CGPoint) {
-        elements.append(.line(to: p))
+        ensureMutableBox().elements.append(.line(to: p))
     }
 
     public mutating func addQuadCurve(to p: CGPoint, control cp: CGPoint) {
-        elements.append(.quadCurve(to: p, control: cp))
+        ensureMutableBox().elements.append(.quadCurve(to: p, control: cp))
     }
 
     public mutating func addCurve(to p: CGPoint, control1 cp1: CGPoint, control2 cp2: CGPoint) {
-        elements.append(.curve(to: p, control1: cp1, control2: cp2))
+        ensureMutableBox().elements.append(.curve(to: p, control1: cp1, control2: cp2))
     }
 
     public mutating func closeSubpath() {
-        elements.append(.closeSubpath)
+        ensureMutableBox().elements.append(.closeSubpath)
     }
 
     public mutating func addRect(_ rect: CGRect, transform: CGAffineTransform = .identity) {
@@ -1726,7 +1890,7 @@ public struct Path: Equatable, Sendable {
     }
 
     public func forEach(_ body: (Path.Element) -> Void) {
-        for el in elements {
+        for el in resolvedElements {
             body(el)
         }
     }

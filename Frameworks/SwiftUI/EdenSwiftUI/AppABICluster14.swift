@@ -143,7 +143,9 @@ public struct NavigationSplitView<Sidebar: View, Content: View, Detail: View>: V
 
 // MARK: Grid, GridRow, GridLayout & Grid Modifiers
 
-public struct GridLayout: Layout {
+@frozen
+public struct GridLayout: Layout, _VariadicView_UnaryViewRoot {
+    public typealias Body = Never
     public var alignment: Alignment
     public var horizontalSpacing: CGFloat?
     public var verticalSpacing: CGFloat?
@@ -168,23 +170,30 @@ public struct GridLayout: Layout {
     }
 }
 
+@frozen
 public struct Grid<Content: View>: View, _LayoutNodeConvertible {
     public typealias Body = Never
-    public let alignment: Alignment
-    public let horizontalSpacing: CGFloat?
-    public let verticalSpacing: CGFloat?
-    public let content: Content
+    @usableFromInline
+    internal var _tree: _VariadicView.Tree<GridLayout, Content>
 
+    public var alignment: Alignment { _tree.root.alignment }
+    public var horizontalSpacing: CGFloat? { _tree.root.horizontalSpacing }
+    public var verticalSpacing: CGFloat? { _tree.root.verticalSpacing }
+    public var content: Content { _tree.content }
+
+    @inlinable
     public init(
         alignment: Alignment = .center,
         horizontalSpacing: CGFloat? = nil,
         verticalSpacing: CGFloat? = nil,
         @ViewBuilder content: () -> Content
     ) {
-        self.alignment = alignment
-        self.horizontalSpacing = horizontalSpacing
-        self.verticalSpacing = verticalSpacing
-        self.content = content()
+        let root = GridLayout(
+            alignment: alignment,
+            horizontalSpacing: horizontalSpacing,
+            verticalSpacing: verticalSpacing
+        )
+        _tree = .init(root) { content() }
     }
 
     public var body: Never { fatalError() }
@@ -196,6 +205,7 @@ public struct Grid<Content: View>: View, _LayoutNodeConvertible {
     }
 }
 
+@frozen
 public struct GridRow<Content: View>: View, _LayoutNodeConvertible {
     public typealias Body = Never
     public let alignment: VerticalAlignment?
@@ -220,22 +230,39 @@ public struct GridRow<Content: View>: View, _LayoutNodeConvertible {
 
 @frozen
 public struct _GridAnchorModifier: ViewModifier {
-    public var anchor: UnitPoint?
-    public init(anchor: UnitPoint?) { self.anchor = anchor }
+    @usableFromInline
+    internal var anchor: UnitPoint
+    @inlinable
+    internal init(anchor: UnitPoint) { self.anchor = anchor }
+    public init(anchor: UnitPoint?) { self.anchor = anchor ?? .center }
     public func body(content: Content) -> some View { content }
 }
 
 @frozen
 public struct _GridCellSizeModifier: ViewModifier {
-    public var count: Int
-    public init(count: Int) { self.count = count }
+    @usableFromInline
+    internal var count: Int
+    @usableFromInline
+    internal var axis: Axis
+    @inlinable
+    internal init(count: Int, axis: Axis) {
+        self.count = count
+        self.axis = axis
+    }
+    public init(count: Int) {
+        self.count = count
+        self.axis = .horizontal
+    }
     public func body(content: Content) -> some View { content }
 }
 
 @frozen
 public struct _GridAlignmentModifier: ViewModifier {
-    public var alignment: HorizontalAlignment
-    public init(alignment: HorizontalAlignment) { self.alignment = alignment }
+    @usableFromInline
+    internal var alignment: AlignmentKey
+    @inlinable
+    internal init(alignment: AlignmentKey) { self.alignment = alignment }
+    public init(alignment: HorizontalAlignment) { self.alignment = alignment.key }
     public func body(content: Content) -> some View { content }
 }
 
@@ -486,11 +513,13 @@ extension TimelineView: View, _LayoutNodeConvertible where Content: View {
     }
 }
 
+@frozen
 public struct IDView<Content: View, ID: Hashable>: View, _LayoutNodeConvertible {
     public typealias Body = Never
-    public let content: Content
-    public let id: ID
+    public var content: Content
+    public var id: ID
 
+    @inlinable
     public init(_ content: Content, id: ID) {
         self.content = content
         self.id = id
@@ -503,13 +532,15 @@ public struct IDView<Content: View, ID: Hashable>: View, _LayoutNodeConvertible 
     }
 }
 
+@frozen
 public struct SubscriptionView<PublisherType: Publisher, Content: View>: View, _LayoutNodeConvertible
 where PublisherType.Failure == Never {
     public typealias Body = Never
-    public let content: Content
-    public let publisher: PublisherType
-    public let action: (PublisherType.Output) -> Void
+    public var content: Content
+    public var publisher: PublisherType
+    public var action: (PublisherType.Output) -> Void
 
+    @inlinable
     public init(content: Content, publisher: PublisherType, action: @escaping (PublisherType.Output) -> Void) {
         self.content = content
         self.publisher = publisher
@@ -825,34 +856,73 @@ public struct ShadowStyle: Equatable, Hashable, Sendable {
     }
 }
 
-public struct _ShadowShapeStyle<Base: ShapeStyle>: ShapeStyle {
-    public let base: Base
-    public let style: ShadowStyle
-    public init(base: Base, style: ShadowStyle) {
-        self.base = base
+@frozen
+public struct _ShadowShapeStyle<Style: ShapeStyle>: ShapeStyle {
+    @usableFromInline
+    internal var style: Style
+    @usableFromInline
+    internal var shadowStyle: ShadowStyle
+    @inlinable
+    internal init(style: Style, shadowStyle: ShadowStyle) {
         self.style = style
+        self.shadowStyle = shadowStyle
+    }
+    public init(base: Style, style: ShadowStyle) {
+        self.style = base
+        self.shadowStyle = style
     }
 }
 
-public struct _OpacityShapeStyle<Base: ShapeStyle>: ShapeStyle {
-    public let base: Base
-    public let opacity: Double
-    public init(base: Base, opacity: Double) {
-        self.base = base
+@frozen
+public struct _OpacityShapeStyle<Style: ShapeStyle>: ShapeStyle {
+    public var style: Style
+    public var opacity: Float
+    @inlinable
+    public init(style: Style, opacity: Float) {
+        self.style = style
         self.opacity = opacity
     }
+    public init(base: Style, opacity: Double) {
+        self.style = base
+        self.opacity = Float(opacity)
+    }
 }
 
+@frozen
 public struct FillShapeView<Content: Shape, Style: ShapeStyle, Background: View>: View, _LayoutNodeConvertible {
     public typealias Body = Never
-    public var shape: Content
-    public var style: Style
-    public var background: Background
+    @usableFromInline
+    internal typealias ViewType = ModifiedContent<_ShapeView<Content, Style>, _BackgroundModifier<Background>>
+    @usableFromInline
+    internal var view: ViewType
 
-    public init(shape: Content, style: Style, background: Background) {
-        self.shape = shape
-        self.style = style
-        self.background = background
+    @_alwaysEmitIntoClient
+    public var shape: Content {
+        get { view.content.shape }
+        set { view.content.shape = newValue }
+    }
+    @_alwaysEmitIntoClient
+    public var style: Style {
+        get { view.content.style }
+        set { view.content.style = newValue }
+    }
+    @_alwaysEmitIntoClient
+    public var fillStyle: FillStyle {
+        get { view.content.fillStyle }
+        set { view.content.fillStyle = newValue }
+    }
+    @_alwaysEmitIntoClient
+    public var background: Background {
+        get { view.modifier.background }
+        set { view.modifier.background = newValue }
+    }
+
+    @_alwaysEmitIntoClient
+    public init(shape: Content, style: Style, fillStyle: FillStyle = FillStyle(), background: Background) {
+        view = .init(
+            content: _ShapeView(shape: shape, style: style, fillStyle: fillStyle),
+            modifier: .init(background: background)
+        )
     }
 
     public var body: Never { fatalError() }
@@ -862,22 +932,55 @@ public struct FillShapeView<Content: Shape, Style: ShapeStyle, Background: View>
     }
 }
 
+@frozen
 public struct FillShapeStyle: ShapeStyle, Equatable, Hashable, Sendable {
     public init() {}
 }
 
+@frozen
 public struct StrokeShapeView<Content: Shape, Style: ShapeStyle, Background: View>: View, _LayoutNodeConvertible {
     public typealias Body = Never
-    public var shape: Content
-    public var style: Style
-    public var strokeStyle: StrokeStyle
-    public var background: Background
+    @usableFromInline
+    internal typealias ViewType = ModifiedContent<_ShapeView<_StrokedShape<Content>, Style>, _BackgroundModifier<Background>>
+    @usableFromInline
+    internal var view: ViewType
 
-    public init(shape: Content, style: Style, strokeStyle: StrokeStyle = StrokeStyle(), background: Background) {
-        self.shape = shape
-        self.style = style
-        self.strokeStyle = strokeStyle
-        self.background = background
+    @_alwaysEmitIntoClient
+    public var shape: Content {
+        get { view.content.shape.shape }
+        set { view.content.shape.shape = newValue }
+    }
+    @_alwaysEmitIntoClient
+    public var style: Style {
+        get { view.content.style }
+        set { view.content.style = newValue }
+    }
+    @_alwaysEmitIntoClient
+    public var strokeStyle: StrokeStyle {
+        get { view.content.shape.style }
+        set { view.content.shape.style = newValue }
+    }
+    @_alwaysEmitIntoClient
+    public var isAntialiased: Bool {
+        get { view.content.fillStyle.isAntialiased }
+        set { view.content.fillStyle.isAntialiased = newValue }
+    }
+    @_alwaysEmitIntoClient
+    public var background: Background {
+        get { view.modifier.background }
+        set { view.modifier.background = newValue }
+    }
+
+    @_alwaysEmitIntoClient
+    public init(shape: Content, style: Style, strokeStyle: StrokeStyle = StrokeStyle(), isAntialiased: Bool = true, background: Background) {
+        view = .init(
+            content: _ShapeView(
+                shape: _StrokedShape(shape: shape, style: strokeStyle),
+                style: style,
+                fillStyle: FillStyle(antialiased: isAntialiased)
+            ),
+            modifier: .init(background: background)
+        )
     }
 
     public var body: Never { fatalError() }
@@ -887,18 +990,50 @@ public struct StrokeShapeView<Content: Shape, Style: ShapeStyle, Background: Vie
     }
 }
 
-public struct StrokeBorderShapeView<Content: Shape, Style: ShapeStyle, Background: View>: View, _LayoutNodeConvertible {
+@frozen
+public struct StrokeBorderShapeView<Content: InsettableShape, Style: ShapeStyle, Background: View>: View, _LayoutNodeConvertible {
     public typealias Body = Never
+    @usableFromInline
+    internal typealias ViewType = ModifiedContent<_ShapeView<_StrokedShape<Content.InsetShape>, Style>, _BackgroundModifier<Background>>
     public var shape: Content
-    public var style: Style
-    public var strokeStyle: StrokeStyle
-    public var background: Background
+    @usableFromInline
+    internal var view: ViewType
 
-    public init(shape: Content, style: Style, strokeStyle: StrokeStyle = StrokeStyle(), background: Background) {
+    @_alwaysEmitIntoClient
+    public var style: Style {
+        get { view.content.style }
+        set { view.content.style = newValue }
+    }
+    @_alwaysEmitIntoClient
+    public var strokeStyle: StrokeStyle {
+        get { view.content.shape.style }
+        set { view.content.shape.style = newValue }
+    }
+    @_alwaysEmitIntoClient
+    public var isAntialiased: Bool {
+        get { view.content.fillStyle.isAntialiased }
+        set { view.content.fillStyle.isAntialiased = newValue }
+    }
+    @_alwaysEmitIntoClient
+    public var background: Background {
+        get { view.modifier.background }
+        set { view.modifier.background = newValue }
+    }
+
+    @_alwaysEmitIntoClient
+    public init(shape: Content, style: Style, strokeStyle: StrokeStyle = StrokeStyle(), isAntialiased: Bool = true, background: Background) {
         self.shape = shape
-        self.style = style
-        self.strokeStyle = strokeStyle
-        self.background = background
+        view = .init(
+            content: _ShapeView(
+                shape: _StrokedShape(
+                    shape: shape.inset(by: strokeStyle.lineWidth * 0.5),
+                    style: strokeStyle
+                ),
+                style: style,
+                fillStyle: FillStyle(antialiased: isAntialiased)
+            ),
+            modifier: .init(background: background)
+        )
     }
 
     public var body: Never { fatalError() }
@@ -926,6 +1061,7 @@ public struct ViewDimensions: Equatable, Sendable {
     }
 }
 
+@frozen
 public struct BackgroundStyle: ShapeStyle, Equatable, Hashable, Sendable {
     public init() {}
 }
@@ -934,6 +1070,7 @@ public struct SeparatorShapeStyle: ShapeStyle, Equatable, Hashable, Sendable {
     public init() {}
 }
 
+@frozen
 public struct PlaceholderTextShapeStyle: ShapeStyle, Equatable, Hashable, Sendable {
     public init() {}
 }
@@ -942,10 +1079,17 @@ public struct WindowBackgroundShapeStyle: ShapeStyle, Equatable, Hashable, Senda
     public init() {}
 }
 
-public struct HierarchicalShapeStyleModifier: ViewModifier {
-    public let level: Int
-    public init(level: Int = 0) { self.level = level }
-    public func body(content: Content) -> some View { content }
+@frozen
+public struct HierarchicalShapeStyleModifier<Base: ShapeStyle>: ShapeStyle {
+    @usableFromInline
+    internal var base: Base
+    @usableFromInline
+    internal var level: Int
+    @_alwaysEmitIntoClient
+    internal init(base: Base, level: Int) {
+        self.base = base
+        self.level = level
+    }
 }
 
 public enum BlendMode: Hashable, CaseIterable, Sendable {
