@@ -4159,6 +4159,31 @@ public struct TagValueTraitKey<V: Hashable>: _ViewTraitKey {
     public static var defaultValue: Value { .untagged }
 }
 
+internal protocol _EdenTagTraitExtractor {
+    static func _edenExtractTag(from value: Any) -> AnyHashable?
+}
+
+internal func _edenUnwrapOptionalTag(_ value: Any) -> AnyHashable? {
+    let mirror = Mirror(reflecting: value)
+    if mirror.displayStyle == .optional {
+        guard let child = mirror.children.first?.value else { return nil }
+        return _edenUnwrapOptionalTag(child)
+    }
+    return value as? AnyHashable
+}
+
+extension TagValueTraitKey: _EdenTagTraitExtractor {
+    internal static func _edenExtractTag(from value: Any) -> AnyHashable? {
+        guard let typed = value as? Value else { return nil }
+        switch typed {
+        case .untagged:
+            return nil
+        case .tagged(let raw):
+            return _edenUnwrapOptionalTag(raw)
+        }
+    }
+}
+
 public struct TransitionTraitKey: _ViewTraitKey {
     public static var defaultValue: AnyTransition? { nil }
 }

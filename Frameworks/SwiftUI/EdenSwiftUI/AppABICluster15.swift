@@ -498,7 +498,13 @@ public struct _TraitWritingModifier<Trait: _ViewTraitKey>: ViewModifier {
     }
 
     public func body(content: Content) -> some View {
-        content
+        let extracted = (Trait.self as? any _EdenTagTraitExtractor.Type)?
+            ._edenExtractTag(from: value)
+        return _ModifiedView(content: content) { view, environment in
+            let node = resolveViewToLayoutNode(view, environment: environment)
+            guard let extracted else { return node }
+            return .tag(extracted, node)
+        }
     }
 }
 
@@ -514,7 +520,16 @@ public struct _TagTraitWritingModifier<TagValue: Hashable>: ViewModifier {
     }
 
     public func body(content: Content) -> some View {
-        content
+        let mirror = Mirror(reflecting: tag)
+        let isNilOptional = mirror.displayStyle == .optional && mirror.children.isEmpty
+        let extracted: AnyHashable? = (isNilOptional && !includeOptional)
+            ? nil
+            : _edenUnwrapOptionalTag(tag)
+        return _ModifiedView(content: content) { view, environment in
+            let node = resolveViewToLayoutNode(view, environment: environment)
+            guard let extracted else { return node }
+            return .tag(extracted, node)
+        }
     }
 }
 

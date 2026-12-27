@@ -457,6 +457,17 @@ extension View {
             .tag(AnyHashable(tag), resolveViewToLayoutNode(content, environment: env))
         }
     }
+
+    public func tag<V: Hashable>(_ tag: V, includeOptional: Bool) -> some View {
+        let mirror = Mirror(reflecting: tag)
+        let isNilOptional = mirror.displayStyle == .optional && mirror.children.isEmpty
+        let encoded = (isNilOptional && !includeOptional) ? nil : _edenUnwrapOptionalTag(tag)
+        return _ModifiedView(content: self) { content, env in
+            let node = resolveViewToLayoutNode(content, environment: env)
+            guard let encoded else { return node }
+            return .tag(encoded, node)
+        }
+    }
 }
 
 // MARK: ControlGroup, OutlineGroup, TimelineView, IDView, SubscriptionView, ContentUnavailableView
