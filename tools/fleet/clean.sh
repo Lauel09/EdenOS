@@ -277,14 +277,13 @@ track_sweep() {
     for d in "$root"/tracks/*/build/evidence "$root"/tracks/*/build/out \
              "$root"/tracks/*/build/gate-* "$root"/tracks/*/build/vm-img-* \
              "$root"/tracks/*/build/*-img "$root"/tracks/*/build/*-img-* \
-             "$root"/tracks/*/build/images "$root"/tracks/*/build/image-work \
              "$root"/tracks/*/build/*-out "$root"/tracks/*/build/*-out[0-9]* \
              "$root"/tracks/*/build/manual-check-* \
              "$root"/tracks/*/out "$root"/tracks/*/EdenOS/out; do
         [ -d "$d" ] && dirs+=("$d")
     done
     if [ "${#dirs[@]}" -gt 0 ]; then
-        find "${dirs[@]}" \( -name artifacts -o -name '.A4-image-cache' \) -prune -o -type f \
+        find "${dirs[@]}" \( -name artifacts -o -name images -o -name '.A4-image-cache' \) -prune -o -type f \
             \( -name '*.img' -o -name '*.qcow2' -o -name '*.hfs' \) -mmin +"$age" -print 2>/dev/null |
         while IFS= read -r f; do
             is_staging_root "$f" && continue
@@ -317,10 +316,10 @@ reclaim_to_target() {
 
     # 1. idle disk images anywhere in a build folder (gate and live-check images)
     find "$ROOT"/build "$ROOT"/tracks/*/build \
-        \( -name app-corpus -o -name third_party -o -name last-good -o -name ccache \
+        \( -name app-corpus -o -name third_party -o -name last-good -o -name ccache -o -name images \
            -o -name Developer -o -name 'llvm-*' -o -name 'obj*' -o -name 'ninja-*' -o -name 'sysroot*' \) -prune -o \
         -type f \( -name '*.img' -o -name '*.qcow2' -o -name '*.hfs' \) \
-        \( -path '*/img/*' -o -path '*/img[0-9]*/*' -o -path '*/img-*/*' -o -path '*/*-img/*' -o -path '*/images/*' \) \
+        \( -path '*/img/*' -o -path '*/img[0-9]*/*' -o -path '*/img-*/*' -o -path '*/*-img/*' \) \
         -mmin +30 -print 2>/dev/null |
     while IFS= read -r f; do
         is_staging_root "$f" && continue

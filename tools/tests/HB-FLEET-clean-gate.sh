@@ -562,7 +562,7 @@ track_sweep
 check ext-debug-img-removed gone "$X/tracks/t-ext/build/debug-img/desktop.hfs.img"
 check ext-debug-img-log-kept [ -f "$X/tracks/t-ext/build/debug-img/run.log" ]
 check ext-out-img-removed gone "$X/tracks/t-ext/build/test148-out2/img/desktop.hfs.img"
-check ext-images-removed gone "$X/tracks/t-ext/build/images/amd64/edenos-amd64.img"
+check ext-images-deliverable-kept [ -f "$X/tracks/t-ext/build/images/amd64/edenos-amd64.img" ]
 check ext-manual-check-removed gone "$X/tracks/t-ext/build/manual-check-after/img/desktop.hfs.img"
 check ext-persist-img-kept [ -f "$X/tracks/t-ext/build/persist-img/saved.img" ]
 
@@ -570,6 +570,7 @@ FAKE_FREE_KB=$((10 * 1048576))
 START_KB=$FAKE_FREE_KB
 reclaim_to_target
 check reclaim-manual-check-img-removed gone "$X/build/manual-check-1227/main-img/desktop.hfs.img"
+check reclaim-images-deliverable-kept [ -f "$X/tracks/t-ext/build/images/amd64/edenos-amd64.img" ]
 
 TMP_SWEEP_ROOT="$X/empty-tmp" USER_TMP_SWEEP_ROOT="$X/utmp-full" tmp_sweep
 check tmp-sweep-opencode-stale-removed gone "$X/utmp-full/opencode/stale-cache"
