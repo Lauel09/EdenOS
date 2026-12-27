@@ -24,6 +24,7 @@ extern void _objc_autoreleasePoolPrint(void);
 #import <AppKit/NSMenu.h>
 #import <AppKit/NSMenuItem.h>
 #import <AppKit/NSEvent.h>
+#import <AppKit/NSEvent_mouse.h>
 #import <AppKit/NSModalSessionX.h>
 #import <AppKit/NSNibLoading.h>
 #import <AppKit/NSStoryboard.h>
@@ -62,6 +63,7 @@ extern void _objc_autoreleasePoolPrint(void);
 #include <sys/socket.h>
 #include <stdlib.h>
 #include <unistd.h>
+#include <eden/ScrollEvent.h>
 
 const double NSAppKitVersionNumber = 2575.60;
 NSString *const NSAppearanceNameAqua = @"NSAppearanceNameAqua";
@@ -1939,6 +1941,105 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
                                charactersIgnoringModifiers:charsIg
                                                  isARepeat:NO
                                                    keyCode:kc];
+                    [disp postEvent:e atStart:NO];
+                    posted = YES;
+                }
+            }
+        }
+    } else if(type == kIOHIDEventTypeScroll) {
+        double sx = IOHIDEventGetDoubleValue(event, kIOHIDEventFieldScrollX);
+        double sy = IOHIDEventGetDoubleValue(event, kIOHIDEventFieldScrollY);
+        int isPixels = (int)IOHIDEventGetIntegerValue(event, kIOHIDEventFieldScrollIsPixels);
+        uint32_t options = (uint32_t)IOHIDEventGetEventFlags(event);
+        eden_scroll_event_fields_t scrollFields;
+        eden_scroll_decode(sx, sy, isPixels, options, &scrollFields);
+        if(scrollFields.deliver) {
+            if(!st->curInitialized) {
+                st->curX = dispW * 0.5;
+                st->curY = dispH * 0.5;
+                st->curInitialized = YES;
+            }
+            BOOL shieldActive = NO;
+            double backingScale = 1.0;
+            BOOL processOwnsShield = [app _ownsShieldingWindow];
+            BOOL haveSL = appkit_ca_query_stats(st, &shieldActive, &backingScale);
+            if(!haveSL || backingScale < 1.0) {
+                NSScreen *ms = [NSScreen mainScreen];
+                backingScale = (ms != nil) ? (double)[ms backingScaleFactor] : 1.0;
+                if(backingScale < 1.0)
+                    backingScale = 1.0;
+            }
+
+            NSPoint screenPt = NSZeroPoint;
+            _appkit_hid_physical_to_logical_screen_point(st->curX, st->curY, dispH, backingScale,
+                                                         &screenPt);
+
+            NSWindow *win = nil;
+            BOOL deliver = NO;
+            AppKitSkyLightWinInfo slWins[CA_WIN_LIST_MAX];
+            uint32_t slCount = 0;
+            BOOL haveList = NO;
+            uint32_t targetWid = 0;
+
+            if(haveSL) {
+                haveList = appkit_ca_query_windows_at_point(st, st->curX, st->curY,
+                                                            backingScale, YES, slWins, &slCount);
+                if(shieldActive && !processOwnsShield) {
+                    deliver = NO;
+                } else if(haveList) {
+                    BOOL (^ownsWid)(uint32_t) = ^BOOL(uint32_t wid) {
+                        NSWindow *owned = [app windowWithWindowNumber:(NSInteger)wid];
+                        return (owned != nil && owned != app->_menuBarWindow);
+                    };
+                    deliver = _appkit_should_deliver_pointer(st->curX, st->curY, backingScale,
+                                                             shieldActive, processOwnsShield,
+                                                             0, slWins, slCount,
+                                                             ownsWid, &targetWid);
+                    if(deliver && targetWid != 0) {
+                        win = [app windowWithWindowNumber:(NSInteger)targetWid];
+                        if(win == nil)
+                            deliver = NO;
+                    } else if(!deliver && !_appkit_win_list_has_grab_blocker(slWins, slCount) &&
+                              (st->curY >= (double)CA_MENUBAR_HEIGHT * backingScale ||
+                               processOwnsShield)) {
+                        NSWindow *popup = [app _highLevelPopupWindowAtScreenPoint:screenPt];
+                        if(popup != nil) {
+                            win = popup;
+                            targetWid = (uint32_t)[popup windowNumber];
+                            deliver = YES;
+                        }
+                    }
+                }
+            } else {
+                win = [app _windowForScreenPoint:screenPt];
+                if(win == nil)
+                    win = [app keyWindow];
+                if(win == nil)
+                    win = [app mainWindow];
+                deliver = (win != nil);
+            }
+
+            if(deliver && win != nil) {
+                NSPoint loc = NSMakePoint(screenPt.x - [win frame].origin.x,
+                                          screenPt.y - [win frame].origin.y);
+                if(haveSL && haveList && targetWid != 0) {
+                    for(uint32_t i = 0; i < slCount; i++) {
+                        if(slWins[i].wid == targetWid && slWins[i].w > 0 && slWins[i].h > 0) {
+                            _appkit_hid_physical_to_logical_window_point(
+                                st->curX, st->curY, (double)slWins[i].x, (double)slWins[i].y,
+                                (double)slWins[i].h, backingScale, &loc);
+                            break;
+                        }
+                    }
+                }
+                NSEvent *e = EdenNSEventCreateScrollEvent(
+                    loc, st->modFlags, win,
+                    scrollFields.delta_x, scrollFields.delta_y,
+                    scrollFields.scrolling_delta_x, scrollFields.scrolling_delta_y,
+                    scrollFields.has_precise_deltas ? YES : NO,
+                    (NSEventPhase)scrollFields.phase,
+                    (NSEventPhase)scrollFields.momentum_phase);
+                if(e != nil) {
                     [disp postEvent:e atStart:NO];
                     posted = YES;
                 }

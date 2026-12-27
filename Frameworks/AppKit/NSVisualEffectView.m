@@ -29,6 +29,10 @@
                      tintOpacity:(float *)outTint;
 @end
 
+@interface NSObject (EdenVisualEffectDeallocState)
+- (BOOL)_isDeallocating;
+@end
+
 @implementation NSVisualEffectView
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -286,7 +290,13 @@
 - (void)viewWillMoveToWindow:(NSWindow *)newWindow {
     NSWindow *oldWindow = [self window];
     [super viewWillMoveToWindow:newWindow];
-    if (oldWindow != nil && oldWindow != newWindow) {
+    /* Do not schedule work on a window that is already running -dealloc:
+     * retaining a deallocating object cannot keep it alive, and the delayed
+     * perform would later message freed memory (Atlas window-close crash,
+     * issue #146). A nil newWindow (window teardown) or deallocating
+     * oldWindow has no backdrop left to refresh. */
+    if (oldWindow != nil && oldWindow != newWindow &&
+        ![oldWindow _isDeallocating]) {
         /* Defer re-evaluation until after _window has been updated in _setWindow: */
         [oldWindow performSelector:@selector(_updateVisualEffectBackdrop)
                         withObject:nil
