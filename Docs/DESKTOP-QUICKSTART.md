@@ -43,7 +43,7 @@ sh tools/qemu/eden-desktop.sh --arch amd64 --preset 1920x1080
 
 ## Logging In & Desktop Shortcuts
 
-- **Interactive Login (default):** `loginwindow` presents the graphical login screen. Sign in with username **`eden`** and password **`eden`** (or `root` on the serial console).
+- **Interactive Login (default):** `loginwindow` presents the graphical login screen. Sign in with username **`eden`** and password **`edenpass`** (or `root` on the serial console).
 - **Skip Login Screen:** Pass `--autologin` to boot straight into the desktop session (`eden.autologin=1`). Pass `--interactive` to explicitly require the login screen.
 - **Smooth Mouse & Keyboard:** The launcher attaches `virtio-keyboard-pci`, `virtio-tablet-pci` (absolute pointer — no mouse-grab traps), and `virtio-mouse-pci`.
 - **Key Shortcuts:**

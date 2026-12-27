@@ -647,6 +647,8 @@ static NSString *SSCleanLegacyOSName(NSString *s, NSString *fallback) {
                       object:nil
                     userInfo:@{@"ImageFilePath" : path}
           deliverImmediately:YES];
+    /* Wake SkyLightServer's idle kqueue so the new wallpaper renders immediately. */
+    notify_post("com.apple.desktop.pictureChanged");
     return synced ? YES : YES;
 }
 
@@ -1125,7 +1127,9 @@ static NSString *SSCleanLegacyOSName(NSString *s, NSString *fallback) {
         free(state);
         return NO;
     }
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(280 * NSEC_PER_MSEC)),
+    /* The chime lasts 250ms; keep the device running well past that so
+     * startup latency and the final fade-out are never truncated. */
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(600 * NSEC_PER_MSEC)),
                    dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
                        AudioDeviceStop(dev, procID);
                        AudioDeviceDestroyIOProcID(dev, procID);

@@ -7,4 +7,4 @@
 nobody:*:-2:-2::0:0:Unprivileged User:/var/empty:/usr/bin/false
 root::0:0::0:0:System Administrator:/var/root:/bin/zsh
 daemon:*:1:1::0:0:System Services:/var/root:/usr/bin/false
-eden:edUX.Y0I3hXPQ:501:20::0:0:Eden User:/Users/eden:/bin/zsh
+eden:$pbkdf2-sha512$100000$6f1d7f0a9c2b4e51a3d8c6b2e9f40a17$71eec8726646192572984f52f36a9b28a6865bbb7ef4ba10ea9ba320059eaf4a:501:20::0:0:Eden User:/Users/eden:/bin/zsh

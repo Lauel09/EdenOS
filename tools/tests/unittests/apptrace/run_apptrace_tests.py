@@ -21,10 +21,11 @@ import zipfile
 from pathlib import Path
 
 
-def run_cmd(cmd, env=None, timeout=60):
+def run_cmd(cmd, env=None, timeout=60, cwd=None):
     return subprocess.run(
         cmd,
         env=env,
+        cwd=cwd,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
@@ -961,6 +962,31 @@ def main():
               and "chmod 0777 /Users/eden" not in runner_src,
               "apptrace_runner.py must not chmod 0777 /Users/eden")
 
+    # 26. #133: default report dir falls back to ~/Library/Logs/apptrace when cwd is unwritable
+    def case_unwritable_cwd_fallback(out: Path):
+        out.mkdir(parents=True, exist_ok=True)
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            return
+        ro = out / "readonly"
+        home = out / "home"
+        ro.mkdir()
+        home.mkdir()
+        os.chmod(ro, 0o555)
+        try:
+            env = os.environ.copy()
+            env["HOME"] = str(home)
+            r = run_cmd([apptrace, "run", "--timeout", "10", str(bindir / "t_normal_exit")],
+                        env=env, cwd=str(ro))
+            check(r.returncode == 0, f"apptrace exit {r.returncode}: {r.stderr}")
+            log_root = home / "Library" / "Logs" / "apptrace"
+            reports = list(log_root.glob("apptrace-*"))
+            check(len(reports) == 1 and reports[0].is_dir(),
+                  f"expected fallback report under {log_root}, got {reports}; stderr={r.stderr}")
+            check((reports[0] / "report.json").is_file(),
+                  f"fallback report missing report.json: {reports[0]}")
+        finally:
+            os.chmod(ro, 0o755)
+
     run_case("01_normal_exit", case_normal_exit)
     run_case("02_error_exit", case_error_exit)
     run_case("03_abort", case_abort)
@@ -986,6 +1012,7 @@ def main():
     run_case("23_full_crash_stack_frames", case_full_crash_stack_frames)
     run_case("24_crash_ranks_above_missing_image", case_crash_ranks_above_missing_image)
     run_case("25_runner_window_list_and_desktop_flag", case_runner_window_list_and_desktop_flag)
+    run_case("26_unwritable_cwd_fallback", case_unwritable_cwd_fallback)
 
     print(f"\nSUMMARY: {len(passed)} passed, {len(failed)} failed (workdir: {work})")
     if failed:
