@@ -1,4 +1,8 @@
 #import <QuartzCore/CALayer.h>
+#import <Foundation/NSRunLoop.h>
+#import <Foundation/NSThread.h>
+#import <objc/message.h>
+#import <objc/runtime.h>
 #import <QuartzCore/CAAnimation.h>
 #import <QuartzCore/CALayerContext.h>
 #import <QuartzCore/CATransaction.h>
@@ -29,6 +33,114 @@ static BOOL CATransform3DIsAffineTransform(CATransform3D t) {
    return t.m13==0 && t.m14==0 && t.m23==0 && t.m24==0 &&
           t.m31==0 && t.m32==0 && t.m33==1 && t.m34==0 &&
           t.m43==0 && t.m44==1;
+}
+
+
+static const char kEdenLayerDisplayPendingKey;
+
+@interface CALayer (EdenLayerDisplayPrivate)
+- (void)_edenScheduleDisplay;
+- (void)_edenDisplayScheduled;
+- (void)_edenMarkHostDirtyOnMain;
+@end
+
+/* Layer contents are rendered directly by AppKit's NSView into the window
+ * backing store, so a dirty layer must display itself and mark its host view
+ * dirty.  The view is not linked from CALayer, so look it up through the
+ * application's window list (the window's content view is checked first). */
+static BOOL eden_layer_is_ancestor(CALayer *ancestor, CALayer *layer) {
+    for (CALayer *cursor = layer; cursor != nil; cursor = [cursor superlayer]) {
+        if (cursor == ancestor)
+            return YES;
+    }
+    return NO;
+}
+
+static id eden_find_host_view_in_subtree(id view, CALayer *layer) {
+    if (view == nil)
+        return nil;
+    id viewLayer = ((id (*)(id, SEL))objc_msgSend)(view, sel_registerName("layer"));
+    if (viewLayer != nil && eden_layer_is_ancestor((CALayer *)viewLayer, layer))
+        return view;
+    NSArray *subviews = ((id (*)(id, SEL))objc_msgSend)(view, sel_registerName("subviews"));
+    NSUInteger count = [subviews count];
+    for (NSUInteger i = 0; i < count; i++) {
+        id found = eden_find_host_view_in_subtree([subviews objectAtIndex:i], layer);
+        if (found != nil)
+            return found;
+    }
+    return nil;
+}
+
+static id eden_layer_host_view(CALayer *layer) {
+    Class appClass = NSClassFromString(@"NSApplication");
+    if (appClass == Nil)
+        return nil;
+    id app = ((id (*)(id, SEL))objc_msgSend)((id)appClass,
+                                             sel_registerName("sharedApplication"));
+    if (app == nil)
+        return nil;
+    NSArray *windows = ((NSArray * (*)(id, SEL))objc_msgSend)(app, sel_registerName("windows"));
+    NSUInteger count = [windows count];
+    for (NSUInteger i = 0; i < count; i++) {
+        id win = [windows objectAtIndex:i];
+        id content = ((id (*)(id, SEL))objc_msgSend)(win, sel_registerName("contentView"));
+        id found = eden_find_host_view_in_subtree(content, layer);
+        if (found != nil)
+            return found;
+    }
+    return nil;
+}
+
+static void eden_layer_mark_host_dirty(CALayer *layer) {
+    id view = eden_layer_host_view(layer);
+    if (view != nil) {
+        ((void (*)(id, SEL, BOOL))objc_msgSend)(view, sel_registerName("setNeedsDisplay:"), YES);
+    }
+}
+
+static void eden_layer_request_host_redraw(CALayer *layer) {
+    if ([NSThread isMainThread]) {
+        eden_layer_mark_host_dirty(layer);
+    } else {
+        [layer performSelectorOnMainThread:@selector(_edenMarkHostDirtyOnMain)
+                                withObject:nil
+                             waitUntilDone:NO];
+    }
+}
+
+@implementation CALayer (EdenLayerDisplayPrivate)
+- (void)_edenMarkHostDirtyOnMain {
+    eden_layer_mark_host_dirty(self);
+}
+- (void)_edenDisplayScheduled {
+    objc_setAssociatedObject(self, &kEdenLayerDisplayPendingKey, nil,
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [self displayIfNeeded];
+    eden_layer_request_host_redraw(self);
+}
+- (void)_edenScheduleDisplay {
+    if (objc_getAssociatedObject(self, &kEdenLayerDisplayPendingKey) != nil)
+        return;
+    objc_setAssociatedObject(self, &kEdenLayerDisplayPendingKey,
+                             [NSNumber numberWithBool:YES],
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    CALayer *layer = self;
+    CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{
+        [layer _edenDisplayScheduled];
+    });
+    CFRunLoopWakeUp(CFRunLoopGetMain());
+}
+@end
+
+static void eden_layer_schedule_display(CALayer *layer) {
+    if ([NSThread isMainThread]) {
+        [layer _edenScheduleDisplay];
+    } else {
+        [layer performSelectorOnMainThread:@selector(_edenScheduleDisplay)
+                                withObject:nil
+                             waitUntilDone:NO];
+    }
 }
 
 @implementation CALayer
@@ -206,9 +318,12 @@ static BOOL CATransform3DIsAffineTransform(CATransform3D t) {
 }
 
 -(void)setContents:(id)value {
+   BOOL changed=(_contents!=value);
    value=[value retain];
    [_contents release];
    _contents=value;
+   if(changed)
+    eden_layer_request_host_redraw(self);
 }
 
 -(NSString *)contentsGravity {
@@ -562,8 +677,10 @@ static BOOL CATransform3DIsAffineTransform(CATransform3D t) {
 }
 
 -(void)displayIfNeeded {
-   if (_needsDisplay)
+   if (_needsDisplay) {
+    _needsDisplay=NO;
     [self display];
+   }
 }
 
 -(void)drawInContext:(CGContextRef)context {
@@ -796,11 +913,13 @@ static BOOL CATransform3DIsAffineTransform(CATransform3D t) {
 
 -(void)setNeedsDisplay {
    _needsDisplay=YES;
+   eden_layer_schedule_display(self);
 }
 
 -(void)setNeedsDisplayInRect:(CGRect)rect {
    (void)rect;
    _needsDisplay=YES;
+   eden_layer_schedule_display(self);
 }
 
 -(void)setNeedsLayout {

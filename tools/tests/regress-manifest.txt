@@ -447,3 +447,4 @@ tier1 | FND-nslog-syslog | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARC
 tier1 | CF-cfurl-bridge | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} CF-cfurl-bridge
 tier1 | CORESERVICES-nsuseractivity-reexport | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} CORESERVICES-nsuseractivity-reexport
 tier1 | APP-SUBLIME-GLSL410 | arm64 | sh tools/tests/HB-APP-sublime-glsl410-gate.sh --arch {ARCH}
+tier1 | APP-CALAYER-TWO-FRAME | arm64 | sh tools/tests/HB-APP-calayer-display-gate.sh --arch {ARCH}
