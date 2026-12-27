@@ -464,3 +464,5 @@ tier1 | APPKIT-nswindow-titlebar-group-a | arm64 | sh tools/tests/HB-APPKIT-nswi
 tier1 | APPKIT-group-a-firefox | arm64 | sh tools/tests/HB-APPKIT-group-a-firefox-gate.sh --arch {ARCH}
 tier1 | APPKIT-group-c-firefox | arm64 | sh tools/tests/HB-APPKIT-group-c-firefox-gate.sh --arch {ARCH}
 tier1 | QUARTZCORE-calayer-firefox-props | arm64 | sh tools/tests/HB-QUARTZCORE-calayer-firefox-props-gate.sh --arch {ARCH}
+tier1 | QUARTZCORE-catransaction-commit-handler | arm64 | sh tools/tests/HB-QUARTZCORE-catransaction-commit-handler-gate.sh --arch {ARCH}
+tier1 | APP-VSCODIUM-5-sandbox-check | arm64 | sh tools/tests/HB-APP-VSCODIUM-5-sandbox-check-gate.sh --arch {ARCH}
