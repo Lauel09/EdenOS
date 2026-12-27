@@ -73,8 +73,13 @@ LcallIMP:
 	.p2align	2
 	.globl	_NSobjc_msgSendvStret
 _NSobjc_msgSendvStret:
+	.cfi_startproc
 	stp	x29, x30, [sp, #-96]!
+	.cfi_def_cfa_offset 96
+	.cfi_offset x30, -88
+	.cfi_offset x29, -96
 	mov	x29, sp
+	.cfi_def_cfa_register x29
 	str	x0, [sp, #16]		// result
 	str	x1, [sp, #24]		// target
 	str	x2, [sp, #32]		// sel
@@ -88,7 +93,6 @@ _NSobjc_msgSendvStret:
 	mov	w3, #11
 	bl	_lookUpImpOrForward
 	str	x0, [sp, #56]
-	cbz	x0, Lstret_done
 	ldr	x9, [sp, #48]
 	ldr	x10, [sp, #40]
 	ldp	x0, x1, [x9]
@@ -117,7 +121,7 @@ _NSobjc_msgSendvStret:
 	b.ls	Lstret_loaded
 	ldr	x7, [x9, #56]
 Lstret_loaded:
-	ldr	x8, [sp, #16]		// indirect result register
+	ldr	x8, [x29, #16]		// indirect result register
 	cmp	x10, #64
 	b.ls	Lstret_call
 	sub	x11, x10, #64
@@ -135,11 +139,20 @@ Lstret_copy:
 	b	Lstret_copy
 Lstret_call:
 	ldr	x16, [x29, #56]
+	cbz	x16, Lstret_forward
 	blr	x16
+	b	Lstret_done
+Lstret_forward:
+	// nil IMP (missing or forwarded selector): invoke the forwarding
+	// handler with the marshalled args and x8 result pointer, as
+	// NSobjc_msgSendv does. Call so the normal return path can restore
+	// this frame; CFI lets exceptions unwind through it.
+	bl	__objc_msgForward
 Lstret_done:
 	mov	sp, x29
 	ldp	x29, x30, [sp], #96
 	ret
+	.cfi_endproc
 
 // NSobjc_msgSendvHFA4D(result, target, sel, argSize, frame): invoke a method
 // returning one to four doubles (the AAPCS64 HFA case, including NSRect).
@@ -149,8 +162,13 @@ Lstret_done:
 	.p2align	2
 	.globl	_NSobjc_msgSendvHFA4D
 _NSobjc_msgSendvHFA4D:
+	.cfi_startproc
 	stp	x29, x30, [sp, #-96]!
+	.cfi_def_cfa_offset 96
+	.cfi_offset x30, -88
+	.cfi_offset x29, -96
 	mov	x29, sp
+	.cfi_def_cfa_register x29
 	str	x0, [sp, #16]
 	str	x1, [sp, #24]
 	str	x2, [sp, #32]
@@ -164,7 +182,6 @@ _NSobjc_msgSendvHFA4D:
 	mov	w3, #11
 	bl	_lookUpImpOrForward
 	str	x0, [sp, #56]
-	cbz	x0, Lhfa_done
 	ldr	x9, [sp, #48]
 	ldr	x10, [sp, #40]
 	ldp	x0, x1, [x9]
@@ -210,11 +227,20 @@ Lhfa_copy:
 	b	Lhfa_copy
 Lhfa_call:
 	ldr	x16, [x29, #56]
+	cbz	x16, Lhfa_forward
 	blr	x16
+	b	Lhfa_store
+Lhfa_forward:
+	// nil IMP (missing or forwarded selector): forward with the marshalled
+	// args. The slow forwarder fills d0..d3 (NSObjCForwardSlow HFA path),
+	// just like a real HFA-returning method; fall through to store them.
+	ldr	x8, [x29, #16]
+	bl	__objc_msgForward
+Lhfa_store:
 	ldr	x9, [x29, #16]
 	stp	d0, d1, [x9]
 	stp	d2, d3, [x9, #16]
-Lhfa_done:
 	mov	sp, x29
 	ldp	x29, x30, [sp], #96
 	ret
+	.cfi_endproc

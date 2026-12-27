@@ -111,8 +111,12 @@ msg3:           .asciz  "making call\n"
 	.p2align	4
 	.globl	_NSobjc_msgSendvStret
 _NSobjc_msgSendvStret:
+	.cfi_startproc
 	pushq	%rbp
+	.cfi_def_cfa_offset 16
+	.cfi_offset %rbp, -16
 	movq	%rsp, %rbp
+	.cfi_def_cfa_register %rbp
 	subq	$80, %rsp
 	movq	%rdi, -8(%rbp)		// result
 	movq	%rsi, -16(%rbp)		// target
@@ -127,8 +131,6 @@ _NSobjc_msgSendvStret:
 	movl	$11, %ecx
 	callq	_lookUpImpOrForward
 	movq	%rax, -48(%rbp)
-	testq	%rax, %rax
-	jz	Lstret_done
 	movq	-32(%rbp), %rax
 	cmpq	$40, %rax
 	jbe	Lstret_precall
@@ -163,8 +165,18 @@ Lstret_precall:
 	movq	32(%r11), %r9
 Lstret_call:
 	movq	-48(%rbp), %r10
+	testq	%r10, %r10
+	jz	Lstret_forward
 	xorl	%eax, %eax
 	callq	*%r10
+	jmp	Lstret_done
+Lstret_forward:
+	// nil IMP (missing or forwarded selector): use the x86_64 stret
+	// forwarder, which expects the hidden result pointer in rdi.
+	xorl	%eax, %eax
+	callq	__objc_msgForward_stret
 Lstret_done:
 	leave
+	.cfi_def_cfa %rsp, 8
 	ret
+	.cfi_endproc
