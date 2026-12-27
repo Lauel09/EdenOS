@@ -2976,13 +2976,13 @@ static void composite_window_in_clip_locked(uint8_t *base, size_t bpr, struct ca
                                   &crop_bot);
         /* While a live resize is in flight the WM has already applied the new
          * frame, but the client may still be presenting the previous backing
-         * surface.  macOS lays the content out at its old size (anchored to
-         * the fixed edge) rather than stretching it to the new frame.  Blit
-         * the stale surface 1:1 for that brief window; the next client flush
-         * replaces it with the matching-size surface. */
+         * surface during the latched live-resize window (resize start through
+         * mouse-up until the first new-size surface).  Lay the stale surface
+         * out 1:1 anchored to the fixed edge for that window; every other
+         * surface/window size mismatch keeps normal scaling. */
         int32_t blit_x = win->x, blit_y = win->y, blit_w = win->w, blit_h = win->h;
         if (win->surface != NULL && crop_top == 0 && crop_bot == 0 &&
-            (surf_w != win->w || surf_h != win->h)) {
+            ca_use_resize_blit_1to1(win->resize_blit, win->w, win->h, surf_w, surf_h)) {
             ca_resize_blit_rect(win->x, win->y, win->w, win->h, surf_w, surf_h, win->resize_part,
                                 &blit_x, &blit_y, &blit_w, &blit_h);
             struct ca_clip br = {blit_x, blit_y, blit_x + blit_w, blit_y + blit_h};

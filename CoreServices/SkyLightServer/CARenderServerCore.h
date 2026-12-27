@@ -28,6 +28,7 @@ typedef struct ca_window_snapshot {
     int focused;
     int zoomed;
     int resizing;
+    int resize_blit;
     int resize_part;
     int dragging;
     int menubar_extra;
@@ -343,9 +344,18 @@ static inline int ca_should_use_fast_sw_shadow(int interactive_drag_resize, floa
 #define WM_RESIZE_CORNER 12
 #endif
 
-/* GitHub #149: during a live resize the server frame can be larger or smaller
- * than the client's still-stale IOSurface.  Blit the stale surface 1:1 (never
- * stretch it) anchored to the edge opposite the dragged resize part. */
+/* GitHub #149: a stale-surface 1:1 blit is allowed only while a live resize
+ * latch is armed (from resize start through mouse-up until the first new-size
+ * surface arrives) and the surface dimensions differ from the window frame.
+ * Outside that window (e.g. a 1x surface on a 2x screen) the normal scaling
+ * blit stays in effect. */
+static inline int ca_use_resize_blit_1to1(int resize_blit, int32_t ww, int32_t wh, int32_t surf_w,
+                                          int32_t surf_h) {
+    return resize_blit && (surf_w != ww || surf_h != wh);
+}
+
+/* Blit the stale surface 1:1 anchored to the edge opposite the dragged resize
+ * part (anchor part is latched so it survives mouse-up). */
 static inline void ca_resize_blit_rect(int32_t wx, int32_t wy, int32_t ww, int32_t wh,
                                        int32_t surf_w, int32_t surf_h, int32_t resize_part,
                                        int32_t *out_x, int32_t *out_y, int32_t *out_w,
@@ -1715,13 +1725,13 @@ static inline float ca_resolve_window_corner_radius_px(float base_cr, float corn
                                                        int menubar_extra, int32_t level, int32_t w,
                                                        int32_t h, uint32_t disp_w, uint32_t disp_h,
                                                        uint32_t theme_family, float backing_scale) {
+    (void)material;
     if (menubar_extra != 0)
         return 0.0f;
-    int shell_surface =
-        (titled == 0 && opaque == 0 && corner_override > 0.5f &&
-         material > SL_BACKDROP_MATERIAL_NONE && material <= SL_BACKDROP_MATERIAL_FULLSCREEN_UI)
-            ? 1
-            : 0;
+    /* Shell surfaces (Dock pill, tooltips, popovers, menus) publish their
+     * corner radius even with blur off (material None), so they keep the
+     * cached rounded-rect shadow path instead of the alpha-shape path. */
+    int shell_surface = (titled == 0 && opaque == 0 && corner_override > 0.5f) ? 1 : 0;
     if (shell_surface)
         return base_cr;
     int is_borderless =

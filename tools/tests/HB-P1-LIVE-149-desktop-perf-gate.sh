@@ -180,14 +180,22 @@ cat > "$_wq_src" << 'CEOF'
 #import <Foundation/Foundation.h>
 #include <mach/mach.h>
 #include <servers/bootstrap.h>
+#include <CoreGraphics/CoreGraphics.h>
+#include <IOSurface/IOSurface.h>
 #include <dlfcn.h>
 #include <stdint.h>
+#include <stdbool.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #define CA_RENDER_SERVICE_NAME "com.apple.CARenderServer"
 #define CA_MSG_WIN_GET_STATE 50115
+#define CA_MSG_WIN_LIST 50121
 #define CA_TITLE_MAX 64
+#define CA_WIN_LIST_MAX 24
+#define CA_APP_NAME_MAX 56
 
 typedef uint32_t (*sls_main_conn_fn)(void);
 typedef int (*sls_query_wm_fn)(uint32_t cid, uint32_t *outFocusedWid, uint32_t *outWinCount,
@@ -209,7 +217,174 @@ typedef struct {
     mach_msg_trailer_t trailer;
 } win_state_rep_t;
 
+typedef struct {
+    mach_msg_header_t header;
+    uint32_t flags;
+    int32_t query_x;
+    int32_t query_y;
+} win_list_req_t;
+typedef struct {
+    uint32_t wid;
+    int32_t x, y, w, h;
+    int32_t level;
+    uint32_t onscreen, minimized, focused, titled;
+    char title[CA_TITLE_MAX];
+    int32_t owner_pid;
+    char app_name[CA_APP_NAME_MAX];
+} win_info_t;
+typedef struct {
+    mach_msg_header_t header;
+    int32_t status;
+    uint32_t count;
+    uint32_t focused_wid;
+    win_info_t wins[CA_WIN_LIST_MAX];
+} win_list_rep_t;
+
+static mach_port_t render_service(void) {
+    mach_port_t srv = MACH_PORT_NULL;
+    if (bootstrap_look_up(bootstrap_port, CA_RENDER_SERVICE_NAME, &srv) != KERN_SUCCESS)
+        return MACH_PORT_NULL;
+    return srv;
+}
+
+static int winlist_mode(void) {
+    mach_port_t srv = render_service();
+    if (srv == MACH_PORT_NULL) return 6;
+    mach_port_t reply = MACH_PORT_NULL;
+    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS)
+        return 7;
+    win_list_req_t req;
+    memset(&req, 0, sizeof(req));
+    req.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
+    req.header.msgh_size = sizeof(req);
+    req.header.msgh_remote_port = srv;
+    req.header.msgh_local_port = reply;
+    req.header.msgh_id = CA_MSG_WIN_LIST;
+    kern_return_t kr = mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(req), 0,
+                                MACH_PORT_NULL, 2000, MACH_PORT_NULL);
+    if (kr != KERN_SUCCESS) { mach_port_destroy(mach_task_self(), reply); return 8; }
+    struct { win_list_rep_t rep; mach_msg_trailer_t trailer; } r;
+    memset(&r, 0, sizeof(r));
+    kr = mach_msg(&r.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(r), reply, 2000,
+                  MACH_PORT_NULL);
+    mach_port_destroy(mach_task_self(), reply);
+    if (kr != KERN_SUCCESS) return 9;
+    printf("WINLIST_COUNT %u focused=%u\n", r.rep.count, r.rep.focused_wid);
+    for (uint32_t i = 0; i < r.rep.count && i < CA_WIN_LIST_MAX; i++) {
+        const win_info_t *w = &r.rep.wins[i];
+        printf("WINLIST idx=%u wid=%u level=%d focused=%u onscreen=%u rect=%d,%d,%d,%d|%s|%s\n",
+               i, w->wid, w->level, w->focused, w->onscreen, w->x, w->y, w->w, w->h,
+               w->title, w->app_name);
+    }
+    return 0;
+}
+
+static IOSurfaceRef make_probe_surface(int w, int h, int quad) {
+    CFMutableDictionaryRef props = CFDictionaryCreateMutable(
+        kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    if (!props) return NULL;
+    int bpe = 4, bpr = w * 4, pf = (int)0x42475241;
+    CFNumberRef nw = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &w);
+    CFNumberRef nh = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &h);
+    CFNumberRef nbpe = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &bpe);
+    CFNumberRef nbpr = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &bpr);
+    CFNumberRef npf = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &pf);
+    CFDictionarySetValue(props, CFSTR("IOSurfaceWidth"), nw);
+    CFDictionarySetValue(props, CFSTR("IOSurfaceHeight"), nh);
+    CFDictionarySetValue(props, CFSTR("IOSurfaceBytesPerElement"), nbpe);
+    CFDictionarySetValue(props, CFSTR("IOSurfaceBytesPerRow"), nbpr);
+    CFDictionarySetValue(props, CFSTR("IOSurfacePixelFormat"), npf);
+    IOSurfaceRef s = IOSurfaceCreate(props);
+    CFRelease(nw); CFRelease(nh); CFRelease(nbpe); CFRelease(nbpr); CFRelease(npf);
+    CFRelease(props);
+    if (!s) return NULL;
+    if (IOSurfaceLock(s, 0, NULL) == KERN_SUCCESS) {
+        uint8_t *base = (uint8_t *)IOSurfaceGetBaseAddress(s);
+        size_t stride = IOSurfaceGetBytesPerRow(s);
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                uint8_t b = 0, g = 0, rr = 0, a = 255;
+                if (quad) {
+                    int right = (x >= w / 2), bottom = (y >= h / 2);
+                    if (!right && !bottom) { rr = 255; g = 0; b = 0; }
+                    else if (right && !bottom) { rr = 0; g = 255; b = 0; }
+                    else if (!right && bottom) { rr = 0; g = 0; b = 255; }
+                    else { rr = 255; g = 255; b = 0; }
+                } else {
+                    rr = 255; g = 128; b = 0;
+                }
+                uint8_t *px = base + (size_t)y * stride + (size_t)x * 4;
+                px[0] = b; px[1] = g; px[2] = rr; px[3] = a;
+            }
+        }
+        IOSurfaceUnlock(s, 0, NULL);
+    }
+    return s;
+}
+
+static uint32_t spawn_window(void *h, uint32_t cid, int32_t x, int32_t y, int32_t w, int32_t ht,
+                             int level, const char *title, IOSurfaceRef surf) {
+    typedef int (*new_region_fn)(const CGRect *, const void **);
+    typedef int (*release_region_fn)(const void *);
+    typedef int (*new_window_fn)(uint32_t, int, float, float, const void *, uint32_t *);
+    typedef int (*set_level_fn)(uint32_t, uint32_t, int);
+    typedef int (*set_surface_fn)(uint32_t, uint32_t, IOSurfaceRef);
+    typedef int (*set_opacity_fn)(uint32_t, uint32_t, bool);
+    typedef int (*set_title_meta_fn)(uint32_t, uint32_t, const void *);
+    typedef int (*order_fn)(uint32_t, uint32_t, int, uint32_t);
+    typedef int (*flush_fn)(uint32_t, uint32_t, const void *, CGRect);
+    new_region_fn newRegion = (new_region_fn)dlsym(h, "SLSNewRegionWithRect");
+    release_region_fn relRegion = (release_region_fn)dlsym(h, "SLSReleaseRegion");
+    new_window_fn newWindow = (new_window_fn)dlsym(h, "SLSNewWindow");
+    set_level_fn setLevel = (set_level_fn)dlsym(h, "SLSSetWindowLevel");
+    set_surface_fn setSurface = (set_surface_fn)dlsym(h, "SLSSetWindowSurface");
+    set_opacity_fn setOpacity = (set_opacity_fn)dlsym(h, "SLSSetWindowOpacity");
+    set_title_meta_fn setTitle = (set_title_meta_fn)dlsym(h, "SLSSetWindowTitleMetadata");
+    order_fn orderWin = (order_fn)dlsym(h, "SLSOrderWindow");
+    flush_fn flushWin = (flush_fn)dlsym(h, "SLSFlushWindow");
+    if (!newRegion || !relRegion || !newWindow || !setLevel || !setSurface || !setOpacity ||
+        !setTitle || !orderWin || !flushWin) return 0;
+    CGRect rect = CGRectMake(0.0, 0.0, (double)w, (double)ht);
+    const void *rgn = NULL;
+    if (newRegion(&rect, &rgn) != 0 || rgn == NULL) return 0;
+    uint32_t wid = 0;
+    int rc = newWindow(cid, 2, (float)x, (float)y, rgn, &wid);
+    relRegion(rgn);
+    if (rc != 0 || wid == 0) return 0;
+    (void)setOpacity(cid, wid, true);
+    (void)setSurface(cid, wid, surf);
+    CFStringRef t = CFStringCreateWithCString(kCFAllocatorDefault, title, kCFStringEncodingUTF8);
+    if (t) { (void)setTitle(cid, wid, t); CFRelease(t); }
+    (void)setLevel(cid, wid, level);
+    (void)orderWin(cid, wid, 1, 0);
+    (void)flushWin(cid, wid, NULL, CGRectMake(0.0, 0.0, (double)w, (double)ht));
+    return wid;
+}
+
+static int spawn_mode(void) {
+    void *h = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY);
+    if (!h) return 1;
+    sls_main_conn_fn mainConn = (sls_main_conn_fn)dlsym(h, "SLSMainConnectionID");
+    if (!mainConn) return 2;
+    uint32_t cid = mainConn();
+    IOSurfaceRef alertSurf = make_probe_surface(200, 100, 0);
+    IOSurfaceRef panelSurf = make_probe_surface(200, 100, 0);
+    IOSurfaceRef scaleSurf = make_probe_surface(120, 80, 1);
+    if (!alertSurf || !panelSurf || !scaleSurf) return 3;
+    /* Alert-like modal (level 8) and floating panel (level 3) over normal apps. */
+    uint32_t alert = spawn_window(h, cid, 40, 120, 200, 100, 8, "AlertProbe", alertSurf);
+    uint32_t panel = spawn_window(h, cid, 40, 240, 200, 100, 3, "PanelProbe", panelSurf);
+    /* 240x160 window with a 120x80 (1x) surface on the 2x screen: must scale. */
+    uint32_t scale = spawn_window(h, cid, 40, 600, 240, 160, 0, "Scale1xProbe", scaleSurf);
+    printf("SPAWN_READY alert=%u panel=%u scale=%u\n", alert, panel, scale);
+    fflush(stdout);
+    for (;;) sleep(60);
+    return 0;
+}
+
 int main(int argc, char **argv) {
+    if (argc > 1 && strcmp(argv[1], "--winlist") == 0) return winlist_mode();
+    if (argc > 1 && strcmp(argv[1], "--spawn-test") == 0) return spawn_mode();
     const char *needle = (argc > 1) ? argv[1] : "System Settings";
     void *h = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY);
     if (!h) return 1;
@@ -226,9 +401,8 @@ int main(int argc, char **argv) {
         printf("WIN_NONE focused=%u app=%s\n", fwid, app);
         return 5;
     }
-    mach_port_t srv = MACH_PORT_NULL;
-    if (bootstrap_look_up(bootstrap_port, CA_RENDER_SERVICE_NAME, &srv) != KERN_SUCCESS ||
-        srv == MACH_PORT_NULL) return 6;
+    mach_port_t srv = render_service();
+    if (srv == MACH_PORT_NULL) return 6;
     mach_port_t reply = MACH_PORT_NULL;
     if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS)
         return 7;
@@ -255,7 +429,8 @@ int main(int argc, char **argv) {
 }
 CEOF
 xcrun clang -arch arm64 -mmacosx-version-min=15.0 -isysroot "$HOST_SDK" -O2 \
-    -Wno-deprecated-declarations -framework Foundation "$_wq_src" -o "$_wq_bin"
+    -Wno-deprecated-declarations -framework Foundation -framework IOSurface \
+    "$_wq_src" -o "$_wq_bin"
 gate_verify_bin "arm64" "$_wq_bin"
 cp -f "$_wq_bin" "$_sys/usr/local/bin/p1_live_149_query"
 chmod +x "$_sys/usr/local/bin/p1_live_149_query"
@@ -638,8 +813,80 @@ try:
     # Final screenshot of resized state for evidence.
     time.sleep(0.4)
     qmp.screendump(str(out / "shots" / "after_resize.png"))
+
+    # 7. Stacking bands (#149 review): a modal alert (level 8) and a floating
+    # panel (level 3) keep their real levels and stay above normal windows after
+    # another app is raised. Also verify a 1x surface in a 2x window scales.
+    spawn_chunk = run_guest_cmd(
+        "/usr/local/bin/p1_live_149_query --spawn-test >/tmp/p149_spawn.log 2>&1 & "
+        "echo P149_SPAWN_PID=$!", "P149_SPAWN", timeout_s=12.0)
+    sm = re.search(r"P149_SPAWN_PID=(\d+)", spawn_chunk)
+    probe_pid = int(sm.group(1)) if sm else 0
+    time.sleep(0.9)
+
+    def winlist(tag):
+        chunk = run_guest_cmd("/usr/local/bin/p1_live_149_query --winlist", tag, timeout_s=12.0)
+        entries = []
+        for line in chunk.splitlines():
+            m = re.search(
+                r"WINLIST idx=(\d+) wid=(\d+) level=(-?\d+) focused=(\d+) onscreen=(\d+) "
+                r"rect=(-?\d+),(-?\d+),(-?\d+),(-?\d+)\|(.*?)\|(.*)$", line)
+            if m:
+                entries.append({"idx": int(m.group(1)), "wid": int(m.group(2)),
+                                "level": int(m.group(3)), "focused": int(m.group(4)),
+                                "onscreen": int(m.group(5)),
+                                "x": int(m.group(6)), "y": int(m.group(7)),
+                                "w": int(m.group(8)), "h": int(m.group(9)),
+                                "title": m.group(10), "app": m.group(11)})
+        return entries
+
+    before = winlist("P149_WL0")
+    by0 = {e["title"]: e for e in before}
+    dock_click("System Settings")
+    time.sleep(0.7)
+    after = winlist("P149_WL1")
+    by1 = {e["title"]: e for e in after}
+    alert0, panel0 = by0.get("AlertProbe"), by0.get("PanelProbe")
+    alert1, panel1 = by1.get("AlertProbe"), by1.get("PanelProbe")
+    normal_idxs = [e["idx"] for e in after
+                   if e["level"] == 0 and e["title"] not in
+                   ("AlertProbe", "PanelProbe", "Scale1xProbe")]
+    focused_normal = any(e["focused"] == 1 and e["level"] == 0 for e in after)
+    kept_levels = (alert0 is not None and alert0["level"] == 8 and alert1 is not None and
+                   alert1["level"] == 8 and panel0 is not None and panel0["level"] == 3 and
+                   panel1 is not None and panel1["level"] == 3)
+    above_normal = bool(alert1 and panel1 and normal_idxs and
+                        alert1["idx"] > max(normal_idxs) and
+                        panel1["idx"] > max(normal_idxs))
+    report("alert_and_floating_panel_keep_levels",
+           bool(probe_pid and kept_levels and focused_normal and above_normal),
+           f"alert0={alert0 and alert0['level']} alert1={alert1 and alert1['level']} "
+           f"panel0={panel0 and panel0['level']} panel1={panel1 and panel1['level']} "
+           f"focused_normal={focused_normal} normal_idxs={normal_idxs} "
+           f"alert_idx={alert1 and alert1['idx']} panel_idx={panel1 and panel1['idx']}")
+    scale = by1.get("Scale1xProbe") or by0.get("Scale1xProbe")
+    scale_ppm = out / "shots" / "scale_1x.ppm"
+    qmp.execute("screendump", {"filename": str(scale_ppm)})
+    if scale:
+        img = load_ppm(scale_ppm)
+        def sample(px, py):
+            off = py * img.width * 3 + px * 3
+            return (img.rgb[off], img.rgb[off + 1], img.rgb[off + 2])
+        sx, sy, sw_, sh_ = scale["x"], scale["y"], scale["w"], scale["h"]
+        p_tl = sample(sx + sw_ // 4, sy + sh_ // 4)
+        p_tr = sample(sx + (3 * sw_) // 4, sy + sh_ // 4)
+        p_bl = sample(sx + sw_ // 4, sy + (3 * sh_) // 4)
+        p_br = sample(sx + (3 * sw_) // 4, sy + (3 * sh_) // 4)
+        def is_rgb(c, r, g, b):
+            return abs(c[0] - r) < 50 and abs(c[1] - g) < 50 and abs(c[2] - b) < 50
+        scaled = (is_rgb(p_tl, 255, 0, 0) and is_rgb(p_tr, 0, 255, 0) and
+                  is_rgb(p_bl, 0, 0, 255) and is_rgb(p_br, 255, 255, 0))
+        report("scale_1x_surface_on_2x_screen", bool(scaled),
+               f"rect=({sx},{sy},{sw_},{sh_}) tl={p_tl} tr={p_tr} bl={p_bl} br={p_br}")
+    else:
+        report("scale_1x_surface_on_2x_screen", False, "Scale1xProbe missing from WINLIST")
 finally:
-    try: run_guest_cmd("killall 'System Settings' Atlas 2>/dev/null || true", "CLEANUP", timeout_s=8.0)
+    try: run_guest_cmd("killall 'System Settings' Atlas p1_live_149_query 2>/dev/null || true", "CLEANUP", timeout_s=8.0)
     except Exception: pass
     try: qmp.quit()
     except Exception: pass

@@ -190,6 +190,11 @@ struct swin {
     int minimized;
     int zoomed;
     int live_resizing;
+    /* GitHub #149: 1:1 stale-surface resize blit stays latched from the start
+     * of a live resize until the first new-size surface arrives, including
+     * after mouse-up so the fixed anchor edge is preserved. */
+    int resize_blit_latched;
+    int resize_blit_part;
     uint32_t resize_seq;
     int64_t resize_pin_until_ns;
     int menubar_extra;
@@ -1943,7 +1948,10 @@ size_t sls_collect_visible_windows(ca_window_snapshot_t *out, size_t max_count) 
             out[n].focused = (g_wins[i].wid == g_focused_wid);
             out[n].zoomed = g_wins[i].zoomed;
             out[n].resizing = g_wins[i].live_resizing;
-            out[n].resize_part = (g_wins[i].wid == g_resize_wid) ? g_resize_part : 0;
+            out[n].resize_blit = g_wins[i].resize_blit_latched;
+            out[n].resize_part = g_wins[i].resize_blit_latched
+                                     ? g_wins[i].resize_blit_part
+                                     : ((g_wins[i].wid == g_resize_wid) ? g_resize_part : 0);
             out[n].dragging = (g_wins[i].wid == g_drag_wid) ? 1 : 0;
             out[n].menubar_extra = g_wins[i].menubar_extra;
             out[n].traffic_hover = (g_wins[i].wid == g_hover_traffic_wid) ? 1 : 0;
@@ -2954,8 +2962,10 @@ static void handle_30010(mach_port_t reply_port, mach_msg_header_t *h, struct sc
                 dirty = 1;
             }
             s->onscreen = 0;
-            if (g_resize_wid == s->wid)
+            if (g_resize_wid == s->wid) {
                 s->live_resizing = 0;
+                s->resize_blit_latched = 0;
+            }
             wm_clear_window_pointer_state_locked(s->wid);
             if (sls_modal_grab_on_window_hidden(&g_modal_grab, s->wid, &dismissed_grab_wid)) {
                 g_modal_grab_conn = NULL;
@@ -3406,6 +3416,10 @@ static void handle_win_set_surface(mach_port_t reply_port, mach_msg_header_t *h)
     if (old_surf != surf)
         s->content_rev++;
     if (surf != NULL) {
+        if (s->resize_blit_latched && (int32_t)IOSurfaceGetWidth(surf) == s->w &&
+            (int32_t)IOSurfaceGetHeight(surf) == s->h) {
+            s->resize_blit_latched = 0;
+        }
         s->resize_pin_until_ns = 0;
         rep.surface_id = (uint32_t)IOSurfaceGetID(surf);
         rep.width = (uint32_t)IOSurfaceGetWidth(surf);
@@ -3479,11 +3493,11 @@ static void handle_win_set_attrs(mach_port_t reply_port, mach_msg_header_t *h) {
             changed = 1;
         }
         if (req->mask & CA_WIN_ATTR_LEVEL) {
-            /* Normalize AppKit NSNormalWindowLevel (kCGNormalWindowLevelKey == 4)
-             * to kCGNormalWindowLevel (0) so AppKit and native windows share Z-order level 0. */
-            int norm_level = (req->level == 4) ? 0 : req->level;
-            if (s->level != norm_level) {
-                s->level = norm_level;
+            /* Keep the real window level (normal 0, floating 3, modal 8, negative,
+             * menu/status/popup >= 20).  AppKit sends real levels now; never
+             * canonicalize one level into another here. */
+            if (s->level != req->level) {
+                s->level = req->level;
                 if (s->level >= 25 && s->y < ca_render_server_get_menubar_height())
                     s->menubar_extra = 1;
                 changed = 1;
@@ -4256,46 +4270,34 @@ static void handle_win_list(mach_port_t reply_port, mach_msg_header_t *h) {
     (void)ca_send_mach_reply(&rep.header, sizeof(rep), "W6SKY");
 }
 
-/* Raise all onscreen normal windows belonging to s->conn, placing s strictly topmost
- * among normal windows (< 20).  Normal-level drift (some clients derive window levels
- * from a different SDK enum) is canonicalized to level 0 instead of being propagated:
- * propagating a drifted level made every raised app non-zero, which broke CSD edge
- * resize and titlebar hit-testing for normal windows (GitHub #149). */
+/* Raise all onscreen same-level (normal 0, floating 3, modal 8, ...) windows
+ * belonging to s->conn, placing s strictly topmost among windows at s->level.
+ * Levels are never rewritten: floating panels (3), alerts/modals (8), popups
+ * and negative levels keep their stacking band, so raising another app's
+ * normal windows never pulls an alert or floating panel below normal. */
 static void wm_raise_app_windows_locked(struct swin *s) {
     if (s == NULL)
         return;
-    if (!s->menubar_extra && s->level < 20) {
+    if (!s->menubar_extra && s->level < 20 && s->conn != NULL) {
         for (int i = 0; i < MAX_WIN; i++) {
             struct swin *w = &g_wins[i];
-            if (!w->used || !w->onscreen || w->minimized || w->closed_by_wm)
+            if (!w->used || w == s || w->conn != s->conn)
                 continue;
-            if (w->menubar_extra || w->level >= 20)
+            if (!w->onscreen || w->minimized || w->closed_by_wm)
                 continue;
-            if (w->level != 0) {
-                w->level = 0;
-                mark_win_dirty_locked(w);
-            }
-        }
-        if (s->conn != NULL) {
-            for (int i = 0; i < MAX_WIN; i++) {
-                struct swin *w = &g_wins[i];
-                if (!w->used || w == s || w->conn != s->conn)
-                    continue;
-                if (!w->onscreen || w->minimized || w->closed_by_wm)
-                    continue;
-                if (w->menubar_extra || w->level >= 20)
-                    continue;
-                w->z_order = ++g_next_z;
-                mark_win_dirty_locked(w);
-            }
+            if (w->menubar_extra || w->level != s->level)
+                continue;
+            w->z_order = ++g_next_z;
+            mark_win_dirty_locked(w);
         }
     }
     s->z_order = ++g_next_z;
     mark_win_dirty_locked(s);
 }
 
-/* Verify focused normal window s is strictly topmost among onscreen normal windows;
- * if another normal window drifted above it, re-raise s and return 1. */
+/* Verify focused window s is strictly topmost among onscreen windows in its own
+ * level band; if a same-level window sits above it, re-raise s and return 1.
+ * Higher bands (floating panels 3, modal alerts 8, popups) are legitimately above. */
 static int wm_ensure_focused_topmost_locked(struct swin *s) {
     if (s == NULL || !s->onscreen || s->minimized || s->closed_by_wm || s->menubar_extra ||
         s->level >= 20)
@@ -4304,9 +4306,9 @@ static int wm_ensure_focused_topmost_locked(struct swin *s) {
         const struct swin *w = &g_wins[i];
         if (!w->used || w == s || !w->onscreen || w->minimized || w->closed_by_wm)
             continue;
-        if (w->menubar_extra || w->level >= 20 || w->surface == NULL)
+        if (w->menubar_extra || w->surface == NULL || w->level != s->level)
             continue;
-        if (w->level > s->level || (w->level == s->level && w->z_order >= s->z_order)) {
+        if (w->z_order >= s->z_order) {
             wm_raise_app_windows_locked(s);
             return 1;
         }
@@ -4468,8 +4470,10 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h, s
         }
         s->onscreen = 0;
         s->minimized = 1;
-        if (g_resize_wid == s->wid)
+        if (g_resize_wid == s->wid) {
             s->live_resizing = 0;
+            s->resize_blit_latched = 0;
+        }
         wm_clear_window_pointer_state_locked(s->wid);
         if (sls_modal_grab_on_window_hidden(&g_modal_grab, s->wid, &dismissed_grab_wid)) {
             g_modal_grab_conn = NULL;
@@ -5923,6 +5927,8 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
                         g_resize_orig_w = hit->w;
                         g_resize_orig_h = hit->h;
                         hit->live_resizing = 1;
+                        hit->resize_blit_latched = 1;
+                        hit->resize_blit_part = part;
                         mark_win_dirty_locked(hit);
                         dirty = 1;
                         suppress_delivery = 1;
@@ -6585,8 +6591,10 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
                     mark_win_dirty_locked(cur);
                     cur->onscreen = 0;
                     cur->minimized = 1;
-                    if (g_resize_wid == cur->wid)
+                    if (g_resize_wid == cur->wid) {
                         cur->live_resizing = 0;
+                        cur->resize_blit_latched = 0;
+                    }
                     wm_clear_window_pointer_state_locked(cur->wid);
                     wm_recompute_focus_locked();
                     mark_focus_transition_locked(old_fw, g_focused_wid);
@@ -6605,8 +6613,10 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
                             !g_wins[i].menubar_extra && g_wins[i].level < 20) {
                             mark_win_dirty_locked(&g_wins[i]);
                             g_wins[i].onscreen = 0;
-                            if (g_resize_wid == g_wins[i].wid)
+                            if (g_resize_wid == g_wins[i].wid) {
                                 g_wins[i].live_resizing = 0;
+                                g_wins[i].resize_blit_latched = 0;
+                            }
                             wm_clear_window_pointer_state_locked(g_wins[i].wid);
                         }
                     }

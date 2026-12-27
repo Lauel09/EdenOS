@@ -101,6 +101,48 @@ static void test_resize_blit_anchor_no_stretch(void) {
     check("resize_blit_anchors_fixed_edge", ok_anchor);
 }
 
+static void test_resize_blit_scope(void) {
+    /* 1:1 stale blit only while the live-resize latch is armed. */
+    check("resize_blit_live_stale_is_1to1", ca_use_resize_blit_1to1(1, 1920, 1224, 1840, 1224));
+    /* A 1x surface (960x612) in a 2x-sized window (1920x1224) outside a live
+     * resize must take the slot scaling path, never the 1:1 crop path. */
+    check("resize_blit_1x_surface_on_2x_screen_scales",
+          !ca_use_resize_blit_1to1(0, 1920, 1224, 960, 612));
+    /* First matching new-size surface ends the 1:1 window. */
+    check("resize_blit_matching_surface_clears_1to1",
+          !ca_use_resize_blit_1to1(1, 1920, 1224, 1920, 1224));
+    /* Latched anchor part still applies after mouse-up (right edge drag). */
+    int32_t x = 0, y = 0, w = 0, h = 0;
+    ca_resize_blit_rect(320, 116, 2080, 1224, 1920, 1224, WM_PART_RESIZE_R, &x, &y, &w, &h);
+    check("resize_blit_anchor_after_mouseup", x == 320 && y == 116 && w == 1920 && h == 1224);
+}
+
+static void test_dock_shell_shadow_cache(void) {
+    /* Blur OFF (material None) Dock pill still publishes its corner radius. */
+    float corner = sl_backdrop_resolve_corner_radius(SL_BACKDROP_MATERIAL_NONE, 24.0f, 0, 2.0f);
+    float cr = ca_resolve_window_corner_radius_px(corner, corner, 0, 0, SL_BACKDROP_MATERIAL_NONE,
+                                                  0, HM_WIN_LEVEL_DOCK, 884, 132, 2560, 1600,
+                                                  SL_HARMONY_THEME_MODERN, 2.0f);
+    check("dock_shell_material_none_keeps_corner", cr > 0.5f);
+    check("dock_shell_uses_rounded_shadow_not_alpha_shape",
+          !sl_shadow_uses_alpha_shape(0, 0, 0, corner, cr));
+    const int W = 2560, H = 1600;
+    uint8_t *fb = (uint8_t *)calloc((size_t)W * (size_t)H * 4u, 1u);
+    assert(fb != NULL);
+    sl_shadow_params_t p;
+    sl_shadow_default_params_style(SL_SHADOW_STYLE_BORDERLESS_PANEL, 1, &p);
+    sl_clip_rect_t dirty = {0, 0, W, H};
+    reset_shadow_cache();
+    /* Dock pill widths during a hover sweep. */
+    sl_draw_window_shadow_bgra(fb, W, H, W * 4, dirty, 838, 1448, 884, 132, cr, &p, 1.0f, 2.0f);
+    sl_draw_window_shadow_bgra(fb, W, H, W * 4, dirty, 807, 1448, 935, 132, cr, &p, 1.0f, 2.0f);
+    sl_draw_window_shadow_bgra(fb, W, H, W * 4, dirty, 806, 1448, 940, 132, cr, &p, 1.0f, 2.0f);
+    uint64_t h = 0, m = 0;
+    sl_shadow_get_cache_stats(&h, &m);
+    check("dock_hover_pill_shadow_cache_single_build", m == 1 && h >= 2);
+    free(fb);
+}
+
 static void test_blur_apply_deterministic(void) {
     const int W = 256, H = 192;
     uint8_t *a = (uint8_t *)malloc((size_t)W * (size_t)H * 4u);
@@ -133,6 +175,8 @@ int main(void) {
     test_short_wide_shadow_uses_cache();
     test_large_resize_reuses_canonical_shadow();
     test_resize_blit_anchor_no_stretch();
+    test_resize_blit_scope();
+    test_dock_shell_shadow_cache();
     test_blur_apply_deterministic();
     printf("SUMMARY: FAILS=%d\n", g_fails);
     return g_fails == 0 ? 0 : 1;

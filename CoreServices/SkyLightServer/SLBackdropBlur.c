@@ -1975,18 +1975,16 @@ void sl_draw_window_shadow_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h, uin
         key.mt = mt;
         key.mb = mb;
         /* Corner samples near a window corner depend only on the local corner
-         * geometry once the window is wider/taller than the blur support, so
-         * all such windows (and every intermediate size during a live resize)
-         * can share one cache entry.  Small windows keep exact dimensions. */
+         * geometry once that axis is longer than the blur support, so all such
+         * windows (and every intermediate size during a live resize) can share
+         * one cache entry.  Canonicalize width and height independently: a
+         * short-wide Dock pill keeps its exact height but shares one cached
+         * shadow across hover-magnified widths, and tooltips share across text
+         * widths.  An axis shorter than the support keeps its exact length. */
         int32_t canon_ww = (int32_t)ceilf(stdev * 4.0f) + ml + mr + (int32_t)ceilf(cr * 2.0f) + 32;
         int32_t canon_wh = (int32_t)ceilf(stdev * 4.0f) + mt + mb + (int32_t)ceilf(cr * 2.0f) + 32;
-        if (ww >= canon_ww && wh >= canon_wh) {
-            key.ew = ml + mr + canon_ww;
-            key.eh = mt + mb + canon_wh;
-        } else {
-            key.ew = ew;
-            key.eh = eh;
-        }
+        key.ew = (ww >= canon_ww) ? (ml + mr + canon_ww) : ew;
+        key.eh = (wh >= canon_wh) ? (mt + mb + canon_wh) : eh;
         cache = sl_shadow_cache_acquire(&key, patch_x, patch_y, &geom);
     }
     int use_premul = 0;
