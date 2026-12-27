@@ -51,3 +51,4 @@ APPKIT-nsmenu-context-menu-plugins | tools/tests/apitests/appkit/nsmenu_allows_c
 APPKIT-nsmenu-layout-direction | tools/tests/apitests/appkit/nsmenu_user_interface_layout_direction_test.m | AppKit Foundation | 120
 APPKIT-nsmenuitem-badge | tools/tests/apitests/appkit/nsmenuitem_badge_test.m | AppKit Foundation | 120
 CORESERVICES-fsref-thread | tools/tests/apitests/coreservices/fsref_registry_thread_test.c | CoreServices CoreFoundation | 120
+APPKIT-nswindow-titlebar-group-a | tools/tests/apitests/appkit/nswindow_titlebar_group_a_test.m | AppKit QuartzCore CoreGraphics Foundation | 120
