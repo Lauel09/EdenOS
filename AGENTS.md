@@ -27,6 +27,7 @@ Rules for all EdenOS contributors and AI agents. `Kernel/`, `CoreServices/SkyLig
 
 ## Upstream Code
 - Never rewrite commodity engines, protocols, drivers, codecs, crypto/auth or math/DSP when a permissive upstream exists (`MIT`, `BSD`, `Apache-2.0`, `MPL-2.0`, `ISC`, approved dynamic `LGPL-2.1`; never GPL/AGPL). Link what is in `Libraries/` or `contrib/`; no duplicates.
+- **Import only what we build.** Copy the sources and headers our build uses, plus the license. Leave out upstream tests, docs, examples, `configure` files and code for other systems, and list what you left out in `_PROVENANCE`.
 - **Port means port.** If an issue says "port" or "based on" and the source is not on disk, write `INFO_NEEDED` and stop. Never write a replacement, even when the maintainer is away. "Modeled on", "clean-room" and "reference only" are not ports.
 - A plan that replaces a named upstream with own code says so at the top.
 - "Compared with", "audited" or "parity" needs the upstream repo, commit, file and line.
@@ -63,7 +64,7 @@ One app, one milestone, one worktree from the newest `origin/main` (`sh tools/fl
 4. **Run, debug, commit.** Repeat from step 2 until the milestone works.
 5. **Finish:** merge the newest `origin/main`, run the batch checks once, open one PR, stop. No temporary stub stays in the PR.
 
-Rebuild outdated frameworks; `--allow-outdated` runs are not evidence. Judge windows from a screenshot taken while the app runs.
+Rebuild outdated frameworks; `--allow-outdated` runs are not evidence. Judge windows from a screenshot taken while the app runs. An error message or a mostly empty window is a failure, even if nothing crashed.
 
 ## Build & Test
 - **Build:** always use `ccache` (`../build/ccache`), with `tools/build/eden-toolchain.mk` or CMake+Ninja (`cmake --build --preset <arm64|x86_64> --target <T>`). Stamp with `tools/build/gen-buildstamp.sh`. Build AppKit under `lockf -k ../build/appkit-build.lock`. Leave no build products in source trees.
@@ -72,7 +73,7 @@ Rebuild outdated frameworks; `--allow-outdated` runs are not evidence. Judge win
 - **Static checks:** `sh tools/fleet/verify-code.sh <changed-files>` (`--asan <test.c>` for host ASan/UBSan) and `sh tools/fleet/verify-bin.sh <arm64|amd64> <binary>`. Snapshot a shared sysroot when needed: `sh tools/fleet/slot-sysroot.sh create <slot> <arm64|amd64>`.
 - **Test first:** prove the test fails before the fix and passes after; keep both logs. Use the real program, no mocks, and the quickest test that proves it: host and headless CLI first, pointer scripts only for hover, drag, click or drawing.
 - **Where tests go:** `tools/tests/apitests/` must pass on macOS (no `FREEDOM` differences); `tools/tests/unittests/` holds EdenOS-only, Harmony UI and `FREEDOM` tests. New gates source `tools/tests/lib/gate-common.sh` and print `CHECK <key>: <val>`.
-- **Keep tests small:** one small test per bug. New VM tests use `gate_vm_image` and `tools/tests/lib/eden_vm.py` for start, login, commands, screenshots and shutdown, and hold only their own checks (example: `HB-APP-calayer-display-gate.sh`). Never copy that setup. Move an old gate over only when you must change it anyway.
+- **Keep tests small:** one small test per bug, usually under 100 lines. Add to an existing test file before making a new one. For app work, the proof is the real app doing its job in the VM, not more test files. New VM tests use `gate_vm_image` and `tools/tests/lib/eden_vm.py` for start, login, commands, screenshots and shutdown, and hold only their own checks (example: `HB-APP-calayer-display-gate.sh`). Never copy that setup. Move an old gate over only when you must change it anyway.
 - **Regressions:** register them in `tools/tests/regress-manifest.txt`; run `sh tools/tests/eden-regress.sh --tier <tier0|tier1|tier2> --arch arm64`. While the nightly `arm64` run is red, fix it before new features.
 - **Crashes and panics:** `sh tools/qemu/eden-debug.sh` (LLDB, JSON `.ips`).
 - **Live GUI (`earzu-qemu-mcp`):** stage with `sh tools/qemu/eden-desktop.sh --arch <arm64|amd64> --autologin --reuse-img --prepare-img --print-mcp-args`, then `qemu_boot` (`auto_tablet: false`, `max_runtime_s: 300`) → `qemu_wait_serial` → `qemu_screenshot(wait_stable: true)` (2x Light/Dark + multi-res) → real input → `qemu_serial` (`0` panics/`SIGSEGV`) → `qemu_stop(force: true)`. Wrap boots in `timeout`; poll for markers, no blind `sleep`.

@@ -3,7 +3,8 @@ MAN =
 MK_WERROR = no
 MK_PIE = no
 .PATH: ${.CURDIR}/Popups
-SRCS = main.m SUIAppState.m SUIClockTimer.c SUIMenuGrabState.c SUIStatusStrip.m SUIPopoverHost.m \
+SRCS = main.m SUIAppState.m SUIClockTimer.c SUIMenuGrabState.c SUIAppMenuStore.c \
+	SUIStatusStrip.m SUIPopoverHost.m \
 	SUISoundPopover.m SUIWiFiPopover.m SUIClockPopover.m SUIAppearancePopover.m \
 	SystemUIServer.m
 CFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \

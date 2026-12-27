@@ -1483,10 +1483,10 @@ void sl_chrome_warmup(void) {
     pthread_mutex_lock(&g_text_lock);
     init_fonts_locked();
     /* Prime CoreText/Onyx2D glyph rasterizer for both SemiBold and Medium faces once at startup */
-    (void)get_or_render_text_locked("EdenOS File Edit View Window Help", SL_TEXT_STYLE_MENUBAR_BOLD,
-                                    280, 26, 24, 28, 36, 240, 1.0f);
-    (void)get_or_render_text_locked("File   Edit   View   Window   Help",
-                                    SL_TEXT_STYLE_MENUBAR_REGULAR, 280, 26, 38, 46, 58, 232, 1.0f);
+    (void)get_or_render_text_locked("EdenOS", SL_TEXT_STYLE_MENUBAR_BOLD, 280, 26, 24, 28, 36, 240,
+                                    1.0f);
+    (void)get_or_render_text_locked("00:00", SL_TEXT_STYLE_MENUBAR_REGULAR, 280, 26, 38, 46, 58,
+                                    232, 1.0f);
     pthread_mutex_unlock(&g_text_lock);
 
     static const char *kWarmSyms[] = {"folder.fill", "terminal",        "gearshape.fill", "safari",
