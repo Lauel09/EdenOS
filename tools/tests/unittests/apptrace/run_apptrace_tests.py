@@ -738,6 +738,229 @@ def main():
         check("cannot connect to logd" in st.lower() or "unavailable" in st.lower(),
               f"summary did not explain why syslog.ndjson is empty:\n{st}")
 
+    # 22. Mostly-idle main thread (MacVim fixture: 74/83 samples in mach_msg, 9 deeper samples busy) -> "still running"
+    def case_mostly_idle_still_running(out: Path):
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "spindumps").mkdir(parents=True, exist_ok=True)
+        (out / "stdout.log").write_text("", encoding="utf-8")
+        (out / "stderr.log").write_text("", encoding="utf-8")
+        (out / "syslog.ndjson").write_text("", encoding="utf-8")
+        (out / "processes.jsonl").write_text(
+            '{"event":"start","pid":291,"ppid":289,"is_root":true,"path":"/Applications/MacVim.app/Contents/MacOS/MacVim","start_time":"2026-12-27T04:54:00.000Z","start_wall_ms":1798347240000}\n'
+            '{"event":"exit","pid":291,"ppid":289,"is_root":true,"path":"/Applications/MacVim.app/Contents/MacOS/MacVim","end_time":"2026-12-27T04:54:35.000Z","end_wall_ms":1798347275000,"has_exit_status":true,"exit_code":-1,"exit_signal":15,"signal_name":"SIGTERM"}\n',
+            encoding="utf-8",
+        )
+        (out / "spindumps" / "spindump-291-timeout-1.txt").write_text(
+            "Date/Time:        2026-12-27 04:54:30 +0000\n"
+            "Process:          MacVim [291]\n"
+            "\n"
+            "  Thread 0x374    83 samples (1-83)\n"
+            "    83  start + 4 (libdyld.dylib + 12964) [0x1031ef2a4]\n"
+            "      83  NSApplicationMain + 1584 (AppKit + 168808) [0x101bc1368]\n"
+            "        83  -[NSApplication run] + 460 (AppKit + 142452) [0x101bbac74]\n"
+            "          83  -[NSRunLoop _runMode:beforeDate:] + 448 (Foundation + 1566424) [0x100f7e6d8]\n"
+            "            74  CFRunLoopRunSpecific + 576 (CoreFoundation + 912708) [0x1022c6d44]\n"
+            "              74  __CFRunLoopRun + 1688 (CoreFoundation + 915696) [0x1022c78f0]\n"
+            "                74  __CFRunLoopServiceMachPort + 280 (CoreFoundation + 950540) [0x1022d010c]\n"
+            "                  74  mach_msg + 80 (libsystem_kernel.dylib + 98832) [0x103080210]\n"
+            "                    74  mach_msg_trap + 8 (libsystem_kernel.dylib + 104436) [0x1030817f4]\n"
+            "            9  -[NSRunLoop _orderedPerforms] + 560 (Foundation + 1564496) [0x100f7df50]\n"
+            "              9  -[NSWindow displayIfNeeded] + 548 (AppKit + 1977884) [0x101d7ae1c]\n"
+            "                9  -[NSView displayRect:] + 288 (AppKit + 1863256) [0x101d5ee58]\n"
+            "                  9  -[MMCoreTextView drawRect:] + 700 (MacVim + 164268) [0x1006f81ac]\n"
+            "                    9  free + 816 (libsystem_malloc.dylib + 180040) [0x102fa3f48]\n"
+            "                      9  szone_free_definite_size + 272 (libsystem_malloc.dylib + 38128) [0x102f814f0]\n",
+            encoding="utf-8",
+        )
+        (out / "meta.json").write_text(
+            json.dumps({
+                "schema_version": 1, "mode": "run", "deep": False, "timeout_sec": 30,
+                "max_stream_bytes": 16777216, "finished": True, "interrupted": False,
+                "timed_out": True, "exec_errno": 0,
+                "system": {"product": "macOS", "version": "26.3.1", "build": "25D2128", "commit": "test", "arch": "arm64", "uname": "Darwin"},
+                "app": {"name": "MacVim", "path": "/Applications/MacVim.app", "executable": "/Applications/MacVim.app/Contents/MacOS/MacVim", "bundle_id": "org.vim.MacVim", "short_version": "9.1", "bundle_version": ""},
+                "cwd": "/",
+                "start_time": "2026-12-27T04:54:00.000Z", "start_wall_ms": 1798347240000,
+                "end_time": "2026-12-27T04:54:35.000Z", "end_wall_ms": 1798347275000,
+            }),
+            encoding="utf-8",
+        )
+        r = run_cmd([apptrace, "summary", "--reanalyze", str(out)])
+        check(r.returncode == 0, f"summary --reanalyze failed: {r.stderr}")
+        rj, st = load_report(out)
+        check(rj["result"] == "still running",
+              f"74/83 idle samples must be 'still running', got {rj['result']}\n{st}")
+        check(rj["first_failure"] is None, f"mostly idle must not report hang_timeout: {rj['first_failure']}")
+
+        # Part B: mostly busy (9 idle / 74 busy) must still be "hung"
+        busy_out = out / "mostly_busy"
+        busy_out.mkdir(parents=True, exist_ok=True)
+        (busy_out / "spindumps").mkdir(parents=True, exist_ok=True)
+        (busy_out / "stdout.log").write_text("", encoding="utf-8")
+        (busy_out / "stderr.log").write_text("", encoding="utf-8")
+        (busy_out / "syslog.ndjson").write_text("", encoding="utf-8")
+        (busy_out / "processes.jsonl").write_text((out / "processes.jsonl").read_text(), encoding="utf-8")
+        (busy_out / "meta.json").write_text((out / "meta.json").read_text(), encoding="utf-8")
+        (busy_out / "spindumps" / "spindump-291-timeout-1.txt").write_text(
+            "Date/Time:        2026-12-27 04:54:30 +0000\n"
+            "Process:          MacVim [291]\n"
+            "\n"
+            "  Thread 0x374    83 samples (1-83)\n"
+            "    83  start + 4 (libdyld.dylib + 12964) [0x1031ef2a4]\n"
+            "      83  -[NSApplication run] + 460 (AppKit + 142452) [0x101bbac74]\n"
+            "        9  CFRunLoopRunSpecific + 576 (CoreFoundation + 912708) [0x1022c6d44]\n"
+            "          9  __CFRunLoopServiceMachPort + 280 (CoreFoundation + 950540) [0x1022d010c]\n"
+            "            9  mach_msg + 80 (libsystem_kernel.dylib + 98832) [0x103080210]\n"
+            "              9  mach_msg_trap + 8 (libsystem_kernel.dylib + 104436) [0x1030817f4]\n"
+            "        74  -[MMCoreTextView drawRect:] + 700 (MacVim + 164268) [0x1006f81ac]\n"
+            "          74  busy_spin_loop + 16 (MacVim + 170000) [0x1006f9810]\n",
+            encoding="utf-8",
+        )
+        r_b = run_cmd([apptrace, "summary", "--reanalyze", str(busy_out)])
+        check(r_b.returncode == 0, f"busy summary --reanalyze failed: {r_b.stderr}")
+        rj_b, st_b = load_report(busy_out)
+        check(rj_b["result"] == "hung",
+              f"9/83 idle samples must be 'hung', got {rj_b['result']}\n{st_b}")
+
+    # 23. Full crash stacks (not truncated to 1 or 12 frames) in report.json and summary.txt
+    def case_full_crash_stack_frames(out: Path):
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "crashes").mkdir(parents=True, exist_ok=True)
+        (out / "stdout.log").write_text("", encoding="utf-8")
+        (out / "stderr.log").write_text("", encoding="utf-8")
+        (out / "syslog.ndjson").write_text("", encoding="utf-8")
+        (out / "processes.jsonl").write_text(
+            '{"event":"start","pid":965,"ppid":963,"is_root":true,"path":"/Applications/CotEditor.app/Contents/MacOS/CotEditor","start_time":"2026-12-27T04:58:31.398Z","start_wall_ms":1798347511398}\n'
+            '{"event":"exit","pid":965,"ppid":963,"is_root":true,"path":"/Applications/CotEditor.app/Contents/MacOS/CotEditor","end_time":"2026-12-27T04:58:32.575Z","end_wall_ms":1798347512575,"has_exit_status":true,"exit_code":-1,"exit_signal":11,"signal_name":"SIGSEGV"}\n',
+            encoding="utf-8",
+        )
+        frames = [
+            {"imageOffset": 1000 + i * 16, "imageIndex": i % 2, "symbol": f"test_frame_fn_{i}", "symbolLocation": i * 4}
+            for i in range(20)
+        ]
+        ips_body = {
+            "pid": 965,
+            "procName": "CotEditor",
+            "captureTime": "2026-12-27 04:58:32.0000 +0000",
+            "exception": {"type": "EXC_BAD_ACCESS", "signal": "SIGSEGV"},
+            "faultingThread": 0,
+            "threads": [
+                {"id": 2471, "triggered": True, "frames": frames},
+            ],
+            "usedImages": [
+                {"name": "CotEditor", "path": "/Applications/CotEditor.app/Contents/MacOS/CotEditor"},
+                {"name": "AppKit", "path": "/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit"},
+            ],
+        }
+        (out / "crashes" / "CotEditor-2026-12-27-045832.ips").write_text(
+            json.dumps({"app_name": "CotEditor", "bug_type": "309"}) + "\n" + json.dumps(ips_body) + "\n",
+            encoding="utf-8",
+        )
+        (out / "meta.json").write_text(
+            json.dumps({
+                "schema_version": 1, "mode": "run", "deep": False, "timeout_sec": 30,
+                "max_stream_bytes": 16777216, "finished": True, "interrupted": False,
+                "timed_out": False, "exec_errno": 0,
+                "system": {"product": "macOS", "version": "26.3.1", "build": "25D2128", "commit": "test", "arch": "arm64", "uname": "Darwin"},
+                "app": {"name": "CotEditor", "path": "/Applications/CotEditor.app", "executable": "/Applications/CotEditor.app/Contents/MacOS/CotEditor", "bundle_id": "com.coteditor.CotEditor", "short_version": "7.2.1", "bundle_version": "863"},
+                "cwd": "/",
+                "start_time": "2026-12-27T04:58:31.398Z", "start_wall_ms": 1798347511398,
+                "end_time": "2026-12-27T04:58:33.139Z", "end_wall_ms": 1798347513139,
+            }),
+            encoding="utf-8",
+        )
+        r = run_cmd([apptrace, "summary", "--reanalyze", str(out)])
+        check(r.returncode == 0, f"summary --reanalyze failed: {r.stderr}")
+        rj, st = load_report(out)
+        check(len(rj["crashes"]) == 1, f"expected 1 crash, got {rj['crashes']}")
+        cframes = rj["crashes"][0].get("frames", [])
+        check(len(cframes) == 20, f"expected all 20 crash frames, got {len(cframes)}: {cframes}")
+        check("test_frame_fn_0" in cframes[0] and "test_frame_fn_19" in cframes[19],
+              f"expected first and last frames in report.json: {cframes[0]} .. {cframes[-1]}")
+        check("test_frame_fn_19" in st, f"expected full crash stack (frame 19) in summary.txt:\n{st}")
+
+    # 24. Crash ranks above missing-image warning (CotEditor fixture)
+    def case_crash_ranks_above_missing_image(out: Path):
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "stdout.log").write_text("", encoding="utf-8")
+        (out / "stderr.log").write_text(
+            "2026-12-27T04:58:32.064Z +0.666s 2026-12-27 04:58:32.064 CotEditor[965:2471] Could not find image named 'gear'\n"
+            "2026-12-27T04:58:32.127Z +0.729s 2026-12-27 04:58:32.127 CotEditor[965:2471] Could not find image named 'applescript.fill'\n"
+            "2026-12-27T04:58:32.574Z +1.176s [EDEN-FATAL] signal=SIGSEGV(11) addr=0x0\n"
+            "2026-12-27T04:58:32.574Z +1.176s [EDEN-FATAL] frame 0 SwiftUI+0x5198\n",
+            encoding="utf-8",
+        )
+        (out / "syslog.ndjson").write_text("", encoding="utf-8")
+        (out / "processes.jsonl").write_text(
+            '{"event":"start","pid":965,"ppid":963,"is_root":true,"path":"/Applications/CotEditor.app/Contents/MacOS/CotEditor","start_time":"2026-12-27T04:58:31.398Z","start_wall_ms":1798347511398}\n'
+            '{"event":"exit","pid":965,"ppid":963,"is_root":true,"path":"/Applications/CotEditor.app/Contents/MacOS/CotEditor","end_time":"2026-12-27T04:58:32.575Z","end_wall_ms":1798347512575,"has_exit_status":true,"exit_code":-1,"exit_signal":11,"signal_name":"SIGSEGV"}\n',
+            encoding="utf-8",
+        )
+        (out / "meta.json").write_text(
+            json.dumps({
+                "schema_version": 1, "mode": "run", "deep": False, "timeout_sec": 30,
+                "max_stream_bytes": 16777216, "finished": True, "interrupted": False,
+                "timed_out": False, "exec_errno": 0,
+                "system": {"product": "macOS", "version": "26.3.1", "build": "25D2128", "commit": "test", "arch": "arm64", "uname": "Darwin"},
+                "app": {"name": "CotEditor", "path": "/Applications/CotEditor.app", "executable": "/Applications/CotEditor.app/Contents/MacOS/CotEditor", "bundle_id": "com.coteditor.CotEditor", "short_version": "7.2.1", "bundle_version": "863"},
+                "cwd": "/",
+                "start_time": "2026-12-27T04:58:31.398Z", "start_wall_ms": 1798347511398,
+                "end_time": "2026-12-27T04:58:33.139Z", "end_wall_ms": 1798347513139,
+            }),
+            encoding="utf-8",
+        )
+        r = run_cmd([apptrace, "summary", "--reanalyze", str(out)])
+        check(r.returncode == 0, f"summary --reanalyze failed: {r.stderr}")
+        rj, st = load_report(out)
+        check(rj["result"] == "crashed", f"expected crashed, got {rj['result']}")
+        ff = rj["first_failure"]
+        check(ff is not None and ff["kind"] == "crash_signal",
+              f"crash must rank above missing-image warning, got {ff}\n{st}")
+        check("Could not find image" not in ff["detail"],
+              f"missing-image warning must not be first_failure: {ff}")
+
+    # 25. Runner helpers: window-list parsing, identical-desktop screenshot flag, no /Users/eden chmod
+    def case_runner_window_list_and_desktop_flag(out: Path):
+        out.mkdir(parents=True, exist_ok=True)
+        e2e_dir = Path(__file__).resolve().parents[2] / "desktop-e2e"
+        if str(e2e_dir) not in sys.path:
+            sys.path.insert(0, str(e2e_dir))
+        import apptrace_runner as ar  # type: ignore
+
+        sample_wl = (
+            "WIN wid=1 pid=18 onscreen=1 w=1280 h=24 app=SystemUIServer title=MenuBar\n"
+            "WIN wid=2 pid=19 onscreen=1 w=600 h=64 app=Dock title=Dock\n"
+            "WIN wid=263 pid=81 onscreen=1 w=800 h=628 app=sublime_text title=hello.txt\n"
+            "WIN wid=264 pid=81 onscreen=0 w=800 h=628 app=sublime_text title=hidden\n"
+            "WIN wid=265 pid=81 onscreen=1 w=0 h=0 app=sublime_text title=zero\n"
+            "WINDOWS=5\n"
+        )
+        matched = ar.parse_window_list_output(sample_wl, tracked_pids={81})
+        check(len(matched) == 1 and matched[0]["wid"] == 263 and matched[0]["app"] == "sublime_text",
+              f"expected single visible app window wid=263, got {matched}")
+        unmatched = ar.parse_window_list_output(sample_wl, tracked_pids={999})
+        check(unmatched == [], f"expected no windows for pid 999, got {unmatched}")
+
+        desk = out / "01-desktop.png"
+        mid = out / "app-mid.png"
+        end = out / "app-end.png"
+        desk.write_bytes(b"PNG-DESKTOP-BASELINE-BYTES")
+        mid.write_bytes(b"PNG-DESKTOP-BASELINE-BYTES")
+        end.write_bytes(b"PNG-DESKTOP-BASELINE-BYTES")
+        same = ar.evaluate_screenshots(desk, mid, end)
+        check(same["screenshot_identical_to_desktop"] is True,
+              f"expected identical desktop screenshot to be flagged True: {same}")
+
+        end.write_bytes(b"PNG-APP-WINDOW-DRAWN-BYTES")
+        diff = ar.evaluate_screenshots(desk, mid, end)
+        check(diff["screenshot_identical_to_desktop"] is False,
+              f"expected changed screenshot to be False: {diff}")
+
+        runner_src = (e2e_dir / "apptrace_runner.py").read_text(encoding="utf-8")
+        check("chmod 0777 {shlex.quote(eden_home)}" not in runner_src
+              and "chmod 0777 /Users/eden" not in runner_src,
+              "apptrace_runner.py must not chmod 0777 /Users/eden")
+
     run_case("01_normal_exit", case_normal_exit)
     run_case("02_error_exit", case_error_exit)
     run_case("03_abort", case_abort)
@@ -759,6 +982,10 @@ def main():
     run_case("19_chromium_fatal_check_failed", case_chromium_fatal_check_failed)
     run_case("20_pre_crash_error", case_pre_crash_error)
     run_case("21_syslog_status_reporting", case_syslog_status_reporting)
+    run_case("22_mostly_idle_still_running", case_mostly_idle_still_running)
+    run_case("23_full_crash_stack_frames", case_full_crash_stack_frames)
+    run_case("24_crash_ranks_above_missing_image", case_crash_ranks_above_missing_image)
+    run_case("25_runner_window_list_and_desktop_flag", case_runner_window_list_and_desktop_flag)
 
     print(f"\nSUMMARY: {len(passed)} passed, {len(failed)} failed (workdir: {work})")
     if failed:

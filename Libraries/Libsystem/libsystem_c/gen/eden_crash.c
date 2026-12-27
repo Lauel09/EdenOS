@@ -3,7 +3,7 @@
  * EdenOS crash diagnostics.
  *
  * Installed for every process from libsystem_c: on a fatal signal, print the
- * signal name, fault address and up to 12 stack frames (image+offset) to
+ * signal name, fault address and up to 64 stack frames (image+offset) to
  * stderr (the serial console in the guest), once per process, then re-raise
  * the signal with its default disposition.
  */
@@ -15,7 +15,7 @@
 #include <sys/ucontext.h>
 #include <unistd.h>
 
-#define EDEN_CRASH_FRAMES 12
+#define EDEN_CRASH_FRAMES 64
 #define EDEN_CRASH_ALTSTACK_SIZE (64 * 1024)
 #define EDEN_CRASH_MAX_STACK ((uintptr_t)16 * 1024 * 1024)
 

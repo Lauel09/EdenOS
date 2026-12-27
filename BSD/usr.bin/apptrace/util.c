@@ -595,7 +595,12 @@ void apptrace_free_session(apptrace_session_t *sess) {
         free(sess->redacted_env_keys);
     }
     free(sess->procs);
-    free(sess->crashes);
+    if (sess->crashes) {
+        for (size_t i = 0; i < sess->crash_count; i++) {
+            apptrace_free_crash(&sess->crashes[i]);
+        }
+        free(sess->crashes);
+    }
     free(sess->spindumps);
     memset(sess, 0, sizeof(*sess));
 }
