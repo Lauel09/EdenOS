@@ -134,8 +134,8 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
         _usesFontPanel=YES;
 
         _isFieldEditor=NO;
-        _maxSize=[self bounds].size;
-        _minSize=NSMakeSize(0,0);
+        _minSize=[self bounds].size;
+        _maxSize=NSMakeSize([self bounds].size.width, 1e7);
 
         _isHorizontallyResizable = ((flags & 0x01) != 0);
         _isVerticallyResizable = ((flags & 0x02) != 0);
@@ -196,7 +196,8 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
     _textAlignment=NSLeftTextAlignment;
     _insertionPointColor=[[NSColor blackColor] copy];
     _isFieldEditor=NO;
-    _maxSize=[self bounds].size;
+    _minSize=[self bounds].size;
+    _maxSize=NSMakeSize([self bounds].size.width, 1e7);
     _isHorizontallyResizable=NO;
     _isVerticallyResizable=YES;
     _selectedRanges=[[NSMutableArray alloc] init];
@@ -233,7 +234,9 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 -initWithFrame:(NSRect)frame {
     NSTextStorage   *storage=[[NSTextStorage new] autorelease];
     NSLayoutManager *layout=[[NSLayoutManager new] autorelease];
-    NSTextContainer *container=[[[NSTextContainer alloc] initWithContainerSize:frame.size] autorelease];
+    NSTextContainer *container=[[[NSTextContainer alloc] initWithContainerSize:NSMakeSize(frame.size.width, 1e7)] autorelease];
+    [container setWidthTracksTextView:YES];
+    [container setHeightTracksTextView:NO];
 
     [storage addLayoutManager:layout];
     [layout addTextContainer:container];
@@ -2362,20 +2365,26 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 
 -(void)setHorizontallyResizable:(BOOL)flag {
     _isHorizontallyResizable=flag;
-    [_textContainer setWidthTracksTextView:flag];
 }
 
 -(void)setVerticallyResizable:(BOOL)flag {
     _isVerticallyResizable=flag;
-    [_textContainer setHeightTracksTextView:flag];
 }
 
 -(void)setMaxSize:(NSSize)size {
     _maxSize=size;
+    if(_minSize.width>_maxSize.width)
+        _minSize.width=_maxSize.width;
+    if(_minSize.height>_maxSize.height)
+        _minSize.height=_maxSize.height;
 }
 
 -(void)setMinSize:(NSSize)size {
     _minSize=size;
+    if(_maxSize.width<_minSize.width)
+        _maxSize.width=_minSize.width;
+    if(_maxSize.height<_minSize.height)
+        _maxSize.height=_minSize.height;
 }
 
 
@@ -2412,29 +2421,24 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
     size.width+=_textContainerInset.width*2;
     size.height+=_textContainerInset.height*2;
 
-    if(![self isHorizontallyResizable])
+    if(![self isHorizontallyResizable]) {
         size.width=[self frame].size.width;
-    else
-        size.width=MAX([self frame].size.width,size.width);
-
-    if(![self isVerticallyResizable])
-        size.height=[self frame].size.height;
-    else {
-
-        NSClipView *clipView=(NSClipView *)[self superview];
-
-        if([clipView isKindOfClass:[NSClipView class]]){
-            // if we're in a clip view we should at be at least as big as the clip view
-            if(size.height<[clipView bounds].size.height)
-                size.height=[clipView bounds].size.height;
-            if(size.width<[clipView bounds].size.width)
-                size.width=[clipView bounds].size.width;
-        }
-        else {
-            // we should at least be our frame size if we're not in a clip view
-            size.height=MAX([self frame].size.height,size.height);
-        }
+    } else {
+        if(size.width<_minSize.width)
+            size.width=_minSize.width;
+        if(size.width>_maxSize.width)
+            size.width=_maxSize.width;
     }
+
+    if(![self isVerticallyResizable]) {
+        size.height=[self frame].size.height;
+    } else {
+        if(size.height<_minSize.height)
+            size.height=_minSize.height;
+        if(size.height>_maxSize.height)
+            size.height=_maxSize.height;
+    }
+
     if([self isHorizontallyResizable] || [self isVerticallyResizable])
         [self setFrameSize:size];
 }
@@ -2631,8 +2635,30 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
     }
 }
 
+-(void)viewDidMoveToSuperview {
+    [super viewDidMoveToSuperview];
+    NSView *superview=[self superview];
+    if([superview isKindOfClass:[NSClipView class]]){
+        NSSize clipSize=[superview bounds].size;
+        [self setMinSize:clipSize];
+        NSRect frame=[self frame];
+        if(![self isHorizontallyResizable] && clipSize.width>0.0 && frame.size.width!=clipSize.width){
+            frame.size.width=clipSize.width;
+            [self setFrame:frame];
+        } else {
+            [self _configureTextContainerSize];
+        }
+        if([self isHorizontallyResizable] || [self isVerticallyResizable])
+            [self sizeToFit];
+    }
+}
+
 -(void)resizeWithOldSuperviewSize:(NSSize)oldSize {
     [super resizeWithOldSuperviewSize:oldSize];
+    NSView *superview=[self superview];
+    if([superview isKindOfClass:[NSClipView class]]){
+        [self setMinSize:[superview bounds].size];
+    }
     [self sizeToFit];
 }
 
@@ -2642,6 +2668,14 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 }
 
 -(void)setFrameSize:(NSSize)size {
+    if(size.width<_minSize.width)
+        _minSize.width=size.width;
+    if(size.height<_minSize.height)
+        _minSize.height=size.height;
+    if(size.width>_maxSize.width)
+        _maxSize.width=size.width;
+    if(size.height>_maxSize.height)
+        _maxSize.height=size.height;
     [super setFrameSize:size];
     [self _configureTextContainerSize];
 }

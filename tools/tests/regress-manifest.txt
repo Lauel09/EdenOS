@@ -82,6 +82,7 @@ tier1 | P8-APPKIT-3b-storyboard | both | sh tools/tests/HB-P8-APPKIT-3b-storyboa
 tier1 | P8-FONT-3-harfbuzz  | both | sh tools/tests/HB-P8-FONT-3-coretext-harfbuzz-gate.sh --arch {ARCH}
 tier1 | P0-LIVE-2-o2font    | both | sh tools/tests/HB-P0-LIVE-2-o2font-gate.sh --arch {ARCH}
 tier1 | P8-FONT-4-appkit    | both | sh tools/tests/HB-P8-FONT-4-appkit-typography-gate.sh --arch {ARCH}
+tier1 | CG-text-weight       | arm64 | sh tools/tests/HB-CG-text-weight-gate.sh --arch {ARCH}
 tier1 | P0-LIVE-1-swap-xts  | both | sh tools/tests/HB-P0-LIVE-1-swap-jetsam-gate.sh --arch {ARCH}
 tier1 | P7-T9-menubar-sui   | both | sh tools/tests/HB-P7-menubar-statusitem-gate.sh --arch {ARCH}
 tier1 | P7-T10-login-logout | both | bash tools/tests/HB-P7-login-logout-lifecycle-gate.sh --arch {ARCH}
@@ -239,6 +240,7 @@ tier1 | APP-SHARED-SWIFTCORE-1 | arm64 | sh tools/tests/HB-APP-shared-swiftcore-
 tier1 | APP-VLC-1 | arm64 | sh tools/tests/HB-APP-vlc-1-gate.sh --arch {ARCH}
 tier1 | APP-COTEDITOR-STRINGPROCESSING-1 | arm64 | sh tools/tests/HB-APP-coteditor-stringprocessing-gate.sh --arch {ARCH}
 tier1 | GUI-INTERACT | arm64 | sh tools/tests/HB-GUI-interact-gate.sh --arch {ARCH}
+tier1 | P8-DIFF-3-SETTINGS-GRID | arm64 | sh tools/tests/HB-P8-DIFF-3-settings-grid-gate.sh --arch {ARCH}
 # NSWindow mouse events against macOS. Red until +mouseEventWithType:...windowNumber: stops taking
 # the number for a window pointer.
 tier2 | GUI-MACREF          | arm64 | EDEN_GUI_MACREF=1 sh tools/tests/HB-GUI-interact-gate.sh --arch {ARCH}
@@ -445,4 +447,22 @@ tier1 | FND-symbol-parity | arm64 | sh tools/tests/lib/gate-runner.sh --arch {AR
 tier1 | FND-nsfilemanager-ubiquity | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} FND-nsfilemanager-ubiquity
 tier1 | FND-nslog-syslog | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} FND-nslog-syslog
 tier1 | CF-cfurl-bridge | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} CF-cfurl-bridge
+tier1 | CF-cfurl-enumerator | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} CF-cfurl-enumerator
 tier1 | CORESERVICES-nsuseractivity-reexport | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} CORESERVICES-nsuseractivity-reexport
+tier1 | CORESERVICES-fsref-cfbridge | arm64 | sh tools/tests/HB-CORESERVICES-fsref-bridge-gate.sh --arch {ARCH}
+tier1 | CG-gstate-restore | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} CG-gstate-restore
+tier1 | OBJC-protoref-dataconst | arm64 | sh tools/tests/HB-OBJC-protoref-dataconst-gate.sh --arch {ARCH}
+tier1 | LIBSYSTEM-vm-region | arm64 | sh tools/tests/HB-LIBSYSTEM-vm-region-gate.sh --arch {ARCH}
+tier1 | KERNEL-vm-map-jit | arm64 | sh tools/tests/HB-KERNEL-vm-map-jit-gate.sh --arch {ARCH}
+tier1 | FND-nsinvocation-struct | both | sh tools/tests/lib/gate-runner.sh --arch {ARCH} FND-nsinvocation-struct
+tier1 | APPKIT-nswindow-content-layout-rect | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-nswindow-content-layout-rect
+tier1 | APPKIT-nsmenu-context-menu-plugins | arm64 | sh tools/tests/HB-APPKIT-nsmenu-context-menu-plugins-gate.sh --arch {ARCH}
+tier1 | APPKIT-nsmenu-layout-direction | arm64 | sh tools/tests/HB-APPKIT-nsmenu-layout-direction-gate.sh --arch {ARCH}
+tier1 | APPKIT-nsmenuitem-badge | arm64 | sh tools/tests/HB-APPKIT-nsmenuitem-badge-gate.sh --arch {ARCH}
+tier1 | CORESERVICES-fsref-thread | arm64 | sh tools/tests/HB-CORESERVICES-fsref-thread-gate.sh --arch {ARCH}
+tier1 | APPKIT-nswindow-titlebar-group-a | arm64 | sh tools/tests/HB-APPKIT-nswindow-titlebar-group-a-gate.sh --arch {ARCH}
+tier1 | APPKIT-group-a-firefox | arm64 | sh tools/tests/HB-APPKIT-group-a-firefox-gate.sh --arch {ARCH}
+tier1 | APPKIT-group-c-firefox | arm64 | sh tools/tests/HB-APPKIT-group-c-firefox-gate.sh --arch {ARCH}
+tier1 | QUARTZCORE-calayer-firefox-props | arm64 | sh tools/tests/HB-QUARTZCORE-calayer-firefox-props-gate.sh --arch {ARCH}
+tier1 | QUARTZCORE-catransaction-commit-handler | arm64 | sh tools/tests/HB-QUARTZCORE-catransaction-commit-handler-gate.sh --arch {ARCH}
+tier1 | APP-VSCODIUM-5-sandbox-check | arm64 | sh tools/tests/HB-APP-VSCODIUM-5-sandbox-check-gate.sh --arch {ARCH}

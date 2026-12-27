@@ -30,14 +30,11 @@ static uint64_t gNextO2FontID = 1;
    if ( error ) {
      NSLog(@"error initializing FreeType %d",error);
    } else {
-     /* Enable upstream FreeType CFF stem darkening (Adobe engine) without
-        enabling autofitter vertical emboldening that shifts TTF cap-height
-        centering; TrueType Dark-Mode stem darkening is handled in linear-light
-        compositing via O2BlitCachedGlyph respecting CGContextSetFontSmoothingStyle. */
-     FT_Bool noDarkening = 0;
-     FT_Int darkeningParams[8] = { 500, 325, 1000, 225, 1667, 150, 2333, 0 };
+     /* Stem darkening is calibrated in O2Context_builtin for all outlines,
+        including CFF; disable the FreeType CFF engine darkening so CFF does
+        not double-thicken relative to macOS. */
+     FT_Bool noDarkening = 1;
      FT_Property_Set(freeTypeLibrary, "cff", "no-stem-darkening", &noDarkening);
-     FT_Property_Set(freeTypeLibrary, "cff", "darkening-parameters", darkeningParams);
    }
   }
 }

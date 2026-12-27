@@ -149,6 +149,10 @@ const float WSWindowEdgePad = 2;
 -(void)_autovalidateVisibleItems;
 @end
 
+static BOOL EdenContentLayoutUsesFullFrame(NSUInteger styleMask) {
+    return (styleMask & (NSWindowStyleMaskFullSizeContentView | NSWindowStyleMaskFullScreen)) != 0;
+}
+
 @interface NSWindow ()
 
 - (NSRect) zoomedFrame;
@@ -260,10 +264,16 @@ static char kWindowContentViewControllerKey;
 }
 
 +(NSRect)frameRectForContentRect:(NSRect)contentRect styleMask:(unsigned)styleMask {
+   if (EdenContentLayoutUsesFullFrame(styleMask)) {
+      return contentRect;
+   }
    return CGOutsetRectForNativeWindowBorder(contentRect,styleMask);
 }
 
 +(NSRect)contentRectForFrameRect:(NSRect)frameRect styleMask:(unsigned)styleMask {
+   if (EdenContentLayoutUsesFullFrame(styleMask)) {
+      return frameRect;
+   }
    return CGInsetRectForNativeWindowBorder(frameRect,styleMask);
 }
 
@@ -1636,28 +1646,31 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
 }
 
 -(void)_toolbarSizeDidChangeFromOldHeight:(CGFloat)oldHeight {
-   CGFloat    newHeight,contentHeightDelta;
-   NSView    *toolbarView=[_toolbar _view];
+   NSView *toolbarView=[_toolbar _view];
    NSUInteger mask=[[self contentView] autoresizingMask];
-   NSRect     frame=[self frame];
+   NSRect frame=[self frame];
+   BOOL fullSizeContent=EdenContentLayoutUsesFullFrame([self styleMask]);
 
    [_toolbar layoutFrameSizeWithWidth:NSWidth([[self _backgroundView] bounds])];
-   newHeight=(_toolbar==nil)?0:[_toolbar visibleHeight];
-   contentHeightDelta=newHeight-oldHeight;
+   CGFloat newHeight=(_toolbar==nil)?0.0:[_toolbar visibleHeight];
+   CGFloat contentHeightDelta=newHeight-oldHeight;
 
-   frame.size.height+=contentHeightDelta;
-   frame.origin.y-=contentHeightDelta;
+   if (!fullSizeContent) {
+      frame.size.height+=contentHeightDelta;
+      frame.origin.y-=contentHeightDelta;
+   }
 
    NSPoint toolbarOrigin;
    NSRect backgroundBounds=[self _backgroundView].bounds;
    toolbarOrigin.x=backgroundBounds.origin.x;
-   toolbarOrigin.y=NSMaxY([[self contentView] frame])-contentHeightDelta;
+   toolbarOrigin.y=NSMaxY([[self contentView] frame])-(fullSizeContent?newHeight:contentHeightDelta);
    [toolbarView setFrameOrigin:toolbarOrigin];
 
-   [[self contentView] setAutoresizingMask:NSViewNotSizable];
-   [self setFrame:frame display:NO animate:NO];
-
-   [[self contentView] setAutoresizingMask:mask];
+   if (!fullSizeContent) {
+      [[self contentView] setAutoresizingMask:NSViewNotSizable];
+      [self setFrame:frame display:NO animate:NO];
+      [[self contentView] setAutoresizingMask:mask];
+   }
 }
 
 -(void)setToolbar:(NSToolbar *)toolbar {
@@ -2392,20 +2405,26 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
 }
 
 -(NSRect)frameRectForContentRect:(NSRect)contentRect {
-   NSRect result=CGOutsetRectForNativeWindowBorder(contentRect,[self styleMask]);
-
-   if([_toolbar _view]!=nil && ![[_toolbar _view] isHidden])
-    result.size.height+=[[_toolbar _view] frame].size.height;
-
-    return result;
+   unsigned styleMask=[self styleMask];
+   NSRect result=EdenContentLayoutUsesFullFrame(styleMask)
+                     ? contentRect
+                     : CGOutsetRectForNativeWindowBorder(contentRect,styleMask);
+   if (!EdenContentLayoutUsesFullFrame(styleMask) && _toolbar!=nil &&
+       [_toolbar _view]!=nil && ![[_toolbar _view] isHidden]) {
+      result.size.height+=[[_toolbar _view] frame].size.height;
+   }
+   return result;
 }
 
 -(NSRect)contentRectForFrameRect:(NSRect)frameRect {
-   NSRect result=CGInsetRectForNativeWindowBorder(frameRect,[self styleMask]);
-
-   if([_toolbar _view]!=nil && ![[_toolbar _view] isHidden])
-    result.size.height-=[[_toolbar _view] frame].size.height;
-
+   unsigned styleMask=[self styleMask];
+   NSRect result=EdenContentLayoutUsesFullFrame(styleMask)
+                     ? frameRect
+                     : CGInsetRectForNativeWindowBorder(frameRect,styleMask);
+   if (!EdenContentLayoutUsesFullFrame(styleMask) && _toolbar!=nil &&
+       [_toolbar _view]!=nil && ![[_toolbar _view] isHidden]) {
+      result.size.height-=[[_toolbar _view] frame].size.height;
+   }
    return result;
 }
 
@@ -4599,6 +4618,16 @@ static char kEdenWindowSnapshotDisableCountKey;
     if ([_delegate respondsToSelector:@selector(window:didDecodeRestorableState:)]) {
         [_delegate window:self didDecodeRestorableState:coder];
     }
+}
+
+@end
+
+@implementation NSWindow (EdenTitlebarLayoutDirection)
+
+-(NSUserInterfaceLayoutDirection)windowTitlebarLayoutDirection {
+    if (NSApp != nil && [NSApp respondsToSelector:@selector(userInterfaceLayoutDirection)])
+        return [NSApp userInterfaceLayoutDirection];
+    return NSUserInterfaceLayoutDirectionLeftToRight;
 }
 
 @end

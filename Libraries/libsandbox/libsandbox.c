@@ -21,6 +21,7 @@
 
 #include <ctype.h>
 #include <errno.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -43,6 +44,15 @@ struct sb_blob_header {
 	uint32_t source_len;
 	uint32_t param_count;
 };
+
+/* Process-wide answer for libsystem_sandbox: sandbox_check(self, NULL, 0). */
+static _Atomic int sb_applied;
+
+int
+eden_sandbox_is_applied(void)
+{
+	return atomic_load_explicit(&sb_applied, memory_order_acquire);
+}
 
 static void
 sb_set_error(char **errorbuf, const char *msg)
@@ -328,6 +338,7 @@ sandbox_apply_container(sandbox_profile_t *profile, const char *container)
 		return -1;
 	}
 	/* EdenOS FREEDOM policy: never lock down owner file/process access. */
+	atomic_store_explicit(&sb_applied, 1, memory_order_release);
 	return 0;
 }
 

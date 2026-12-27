@@ -1296,7 +1296,7 @@ typedef struct {
    uint32_t var_coords_hash;  /* FNV-1a of FT_Fixed[num_axis], 0 for static faces */
    uint16_t glyph_id;         /* CGGlyph */
    uint8_t  subpixel_x_phase; /* 0, 1, 2, 3 (in 1/4-px increments; 0 when unpositioned) */
-   uint8_t  raster_flags;     /* bit0: AA, bit1..3: darken_style (0..4), bit4: color */
+   uint8_t  raster_flags;     /* bit0: AA, bit1..3: darken_style (0..4), bit4: color, bit5..7: smoothing level (0..4) */
 } O2GlyphCacheKey;
 
 _Static_assert(sizeof(O2GlyphCacheKey) == 24, "O2GlyphCacheKey must be 24 bytes");
@@ -1338,10 +1338,7 @@ static uint64_t        gO2GlyphCacheClock = 1;
 static size_t          gO2GlyphCacheBytes = 0;
 
 static pthread_once_t  gO2LutOnce = PTHREAD_ONCE_INIT;
-static uint16_t        gSrgb8ToLin12[256];
-static uint8_t         gLin12ToSrgb8[4096];
-static uint8_t         gLinearCovLUT[2][4][256];
-static uint8_t         gPreBlendSrgbCovLUT[2][4][256];
+static uint8_t         gSrgbCovLUT[256];
 
 static void O2InitGlyphCacheShards(void) {
    unsigned i;
@@ -1349,56 +1346,20 @@ static void O2InitGlyphCacheShards(void) {
     pthread_mutex_init(&gO2GlyphShardLocks[i],NULL);
 }
 
-static void O2InitDualPolarityLUTs(void) {
-   static const double kBeta[2][4] = {
-    { 0.86, 0.78, 0.70, 0.62 },
-    { 1.72, 1.66, 1.60, 1.50 }
-   };
-   static const double kFgEnd[2] = { 0.11, 0.96 };
-   static const double kBgEnd[2] = { 0.96, 0.11 };
-   int i,p,s;
+static void O2InitSrgbCovLUT(void) {
+   /* CoreGraphics grayscale text blends coverage directly in sRGB space;
+      a coverage gamma of 0.92 fits measured Inter 11-64 px ink across
+      black, grey, red and blue without a brightness threshold. */
+   static const double kGamma = 0.92;
+   int i;
 
    for(i=0;i<256;i++){
-    double c=(double)i/255.0;
-    int q=(int)llround(c*c*4095.0);
-    if(q<0) q=0;
-    if(q>4095) q=4095;
-    gSrgb8ToLin12[i]=(uint16_t)q;
-   }
-   for(i=0;i<4096;i++){
-    double v=(double)i/4095.0;
-    int q=(int)llround(sqrt(v)*255.0);
+    double t=(double)i/255.0;
+    double cov=(i==0)?0.0:((i==255)?1.0:pow(t,kGamma));
+    int q=(int)llround(255.0*cov);
     if(q<0) q=0;
     if(q>255) q=255;
-    gLin12ToSrgb8[i]=(uint8_t)q;
-   }
-   for(p=0;p<2;p++){
-    double F=kFgEnd[p];
-    double B=kBgEnd[p];
-    double F2=F*F;
-    double B2=B*B;
-    double denom=F-B;
-    for(s=0;s<4;s++){
-     double beta=kBeta[p][s];
-     for(i=0;i<256;i++){
-      double t=(double)i/255.0;
-      double tLin=(i==0)?0.0:((i==255)?1.0:pow(t,beta));
-      int linQ=(int)llround(255.0*tLin);
-      if(linQ<0) linQ=0;
-      if(linQ>255) linQ=255;
-      gLinearCovLUT[p][s][i]=(uint8_t)linQ;
-
-      double linMix=tLin*F2+(1.0-tLin)*B2;
-      if(linMix<0.0) linMix=0.0;
-      double aSrgb=(sqrt(linMix)-B)/denom;
-      if(aSrgb<0.0) aSrgb=0.0;
-      if(aSrgb>1.0) aSrgb=1.0;
-      int srgbQ=(int)llround(255.0*aSrgb);
-      if(srgbQ<0) srgbQ=0;
-      if(srgbQ>255) srgbQ=255;
-      gPreBlendSrgbCovLUT[p][s][i]=(uint8_t)srgbQ;
-     }
-    }
+    gSrgbCovLUT[i]=(uint8_t)q;
    }
 }
 
@@ -1522,12 +1483,54 @@ static BOOL O2GlyphSnapshotCopyFrom(O2GlyphSnapshot *snap,const O2GlyphCacheSlot
    return YES;
 }
 
-static double O2TrueTypeDarkenEm1000(double ppem) {
-   if(ppem<=10.0) return 325.0;
-   if(ppem<=16.0) return 325.0-((ppem-10.0)/6.0)*100.0;
-   if(ppem<=28.0) return 225.0-((ppem-16.0)/12.0)*100.0;
-   if(ppem<42.0)  return 125.0-((ppem-28.0)/14.0)*125.0;
-   return 0.0;
+static unsigned O2FontSmoothingLevel(uint32_t r,uint32_t g,uint32_t b) {
+   /* Five macOS font-smoothing levels by text brightness (thresholds
+      100/165/208/241), with rounded Rec.709 luma so red and blue match
+      the measured second level. */
+   uint32_t lum=(54u*r+183u*g+19u*b+128u)>>8;
+   if(lum<100u) return 0u;
+   if(lum<165u) return 1u;
+   if(lum<208u) return 2u;
+   if(lum<241u) return 3u;
+   return 4u;
+}
+
+static double O2TrueTypeDarkenEm1000(double ppem,unsigned smoothingLevel) {
+   /* Fitted stem thickening (ten-thousandths of an em) from macOS ink
+      measurements at each text-brightness smoothing level. Light text on
+      dark needs more dilation at small sizes than dark text on light. */
+   static const double kLevels[5][2][9] = {
+    { /* 0: luma 0-99 */
+     { 11.0, 13.0, 15.0, 17.0, 24.0, 26.0, 30.0, 42.0, 64.0 },
+     { 156.0, 156.0, 177.0, 156.0, 189.0, 186.0, 183.0, 183.0, 149.0 }
+    },
+    { /* 1: luma 100-164 */
+     { 11.0, 13.0, 15.0, 17.0, 24.0, 26.0, 30.0, 42.0, 64.0 },
+     { 242.0, 229.0, 239.0, 229.0, 267.0, 271.0, 265.0, 226.0, 149.0 }
+    },
+    { /* 2: luma 165-207 */
+     { 11.0, 13.0, 15.0, 17.0, 24.0, 26.0, 30.0, 42.0, 64.0 },
+     { 298.0, 301.0, 302.0, 304.0, 346.0, 343.0, 317.0, 226.0, 149.0 }
+    },
+    { /* 3: luma 208-240 */
+     { 11.0, 13.0, 15.0, 17.0, 24.0, 26.0, 30.0, 42.0, 64.0 },
+     { 356.0, 348.0, 364.0, 358.0, 397.0, 367.0, 308.0, 226.0, 144.0 }
+    },
+    { /* 4: luma 241-255 */
+     { 11.0, 13.0, 15.0, 17.0, 24.0, 26.0, 30.0, 42.0, 64.0 },
+     { 440.0, 420.0, 448.0, 432.0, 397.0, 367.0, 317.0, 226.0, 149.0 }
+    }
+   };
+   unsigned lvl=(smoothingLevel<5u)?smoothingLevel:4u;
+   const double *px=kLevels[lvl][0];
+   const double *em=kLevels[lvl][1];
+   int i;
+   if(ppem<=px[0]) return em[0];
+   if(ppem>=px[8]) return em[8];
+   for(i=1;i<9 && ppem>px[i];i++)
+    ;
+   double t=(ppem-px[i-1])/(px[i]-px[i-1]);
+   return em[i-1]+t*(em[i]-em[i-1]);
 }
 
 static BOOL O2GlyphCacheLookupOrRender(O2Font_freetype *font,
@@ -1559,7 +1562,7 @@ static BOOL O2GlyphCacheLookupOrRender(O2Font_freetype *font,
 
    BOOL antialias=(key->raster_flags & 0x01u)!=0;
    unsigned darkenMode=(key->raster_flags>>1)&0x07u;
-   BOOL isCFF=O2FontFreeTypeIsCFF(font);
+   unsigned smoothingLevel=(key->raster_flags>>5)&0x07u;
    uint8_t phase=key->subpixel_x_phase & 7u;
 
    uint8_t *renderedBuf=NULL;
@@ -1608,11 +1611,11 @@ static BOOL O2GlyphCacheLookupOrRender(O2Font_freetype *font,
     FT_GlyphSlot slot=face->glyph;
     if(slot->format==FT_GLYPH_FORMAT_OUTLINE){
      FT_Pos dx_26_6=0,dy_26_6=0;
-     if(!isCFF && antialias && darkenMode>0){
+     if(antialias && darkenMode>0){
       static const double kMult[5]={ 0.0, 0.55, 0.85, 1.00, 1.25 };
       double ms=(darkenMode<5)?kMult[darkenMode]:1.00;
       double ppem=(double)key->px_size_y_26_6/64.0;
-      double dEm=O2TrueTypeDarkenEm1000(ppem);
+      double dEm=O2TrueTypeDarkenEm1000(ppem,smoothingLevel);
       if(dEm>0.0 && ms>0.0){
        dx_26_6=(FT_Pos)(llround(ms*(dEm/10000.0)*ppem*64.0*0.5)*2);
        dy_26_6=dx_26_6/3;
@@ -1737,8 +1740,7 @@ static BOOL O2GlyphCacheLookupOrRender(O2Font_freetype *font,
 static void O2BlitCachedGlyph(O2Surface *surface,O2ClipMask *clipMask,int vpx,int vpy,int vpw,int vph,
                               const O2GlyphSnapshot *g,int dstX0,int dstY0,
                               uint32_t fgR8,uint32_t fgG8,uint32_t fgB8,uint32_t fgA255,
-                              uint32_t globalAlpha255,int lutStyle,
-                              BOOL hasSmoothingBg,uint32_t smoothingBgLum) {
+                              uint32_t globalAlpha255) {
    if(g->width<=0 || g->rows<=0 || g->buffer==NULL)
     return;
    int xMin=MAX(vpx,dstX0);
@@ -1751,11 +1753,7 @@ static void O2BlitCachedGlyph(O2Surface *surface,O2ClipMask *clipMask,int vpx,in
    O2argb8u tmpRow[O2_SPAN_CHUNK];
    uint8_t  maskRow[O2_SPAN_CHUNK];
 
-   pthread_once(&gO2LutOnce,O2InitDualPolarityLUTs);
-   uint32_t fgLin12_R=gSrgb8ToLin12[fgR8];
-   uint32_t fgLin12_G=gSrgb8ToLin12[fgG8];
-   uint32_t fgLin12_B=gSrgb8ToLin12[fgB8];
-   uint32_t lumFg=(54u*fgR8+183u*fgG8+19u*fgB8)>>8;
+   pthread_once(&gO2LutOnce,O2InitSrgbCovLUT);
 
    for(int y=yMin;y<yMax;y++){
     int srcY=y-dstY0;
@@ -1806,37 +1804,20 @@ static void O2BlitCachedGlyph(O2Surface *surface,O2ClipMask *clipMask,int vpx,in
        if(effA==0) continue;
 
        O2argb8u d=dst[c];
+       uint32_t cov=(gSrgbCovLUT[rawCov]*effA+127u)/255u;
+       if(cov==0) continue;
        if(d.a==255u){
-        uint32_t lumBg=(54u*d.r+183u*d.g+19u*d.b)>>8;
-        int polarity=(lumFg>lumBg)?1:0;
-        uint32_t ca=(gLinearCovLUT[polarity][lutStyle][rawCov]*effA+127u)/255u;
-        if(ca==0) continue;
-        uint32_t inv=255u-ca;
-        dst[c].r=gLin12ToSrgb8[(fgLin12_R*ca+gSrgb8ToLin12[d.r]*inv+127u)/255u];
-        dst[c].g=gLin12ToSrgb8[(fgLin12_G*ca+gSrgb8ToLin12[d.g]*inv+127u)/255u];
-        dst[c].b=gLin12ToSrgb8[(fgLin12_B*ca+gSrgb8ToLin12[d.b]*inv+127u)/255u];
+        uint32_t inv=255u-cov;
+        dst[c].r=(uint8_t)((fgR8*cov+d.r*inv+127u)/255u);
+        dst[c].g=(uint8_t)((fgG8*cov+d.g*inv+127u)/255u);
+        dst[c].b=(uint8_t)((fgB8*cov+d.b*inv+127u)/255u);
         dst[c].a=255u;
        } else {
-        uint32_t lumBg;
-        if(hasSmoothingBg){
-         lumBg=smoothingBgLum;
-        } else if(d.a>=128u){
-         uint32_t halfA=d.a>>1;
-         uint32_t ur=(d.r*255u+halfA)/d.a; if(ur>255u) ur=255u;
-         uint32_t ug=(d.g*255u+halfA)/d.a; if(ug>255u) ug=255u;
-         uint32_t ub=(d.b*255u+halfA)/d.a; if(ub>255u) ub=255u;
-         lumBg=(54u*ur+183u*ug+19u*ub)>>8;
-        } else {
-         lumBg=(lumFg>128u)?30u:235u;
-        }
-        int polarity=(lumFg>lumBg)?1:0;
-        uint32_t sa=(gPreBlendSrgbCovLUT[polarity][lutStyle][rawCov]*effA+127u)/255u;
-        if(sa==0) continue;
-        uint32_t sr=(fgR8*sa+127u)/255u;
-        uint32_t sg=(fgG8*sa+127u)/255u;
-        uint32_t sb=(fgB8*sa+127u)/255u;
-        uint32_t inv=255u-sa;
-        dst[c].a=(uint8_t)(sa+(d.a*inv+127u)/255u);
+        uint32_t sr=(fgR8*cov+127u)/255u;
+        uint32_t sg=(fgG8*cov+127u)/255u;
+        uint32_t sb=(fgB8*cov+127u)/255u;
+        uint32_t inv=255u-cov;
+        dst[c].a=(uint8_t)(cov+(d.a*inv+127u)/255u);
         dst[c].r=(uint8_t)(sr+(d.r*inv+127u)/255u);
         dst[c].g=(uint8_t)(sg+(d.g*inv+127u)/255u);
         dst[c].b=(uint8_t)(sb+(d.b*inv+127u)/255u);
@@ -1876,11 +1857,8 @@ typedef struct {
    O2ClipMask *clipMask;
    uint32_t    fgR8,fgG8,fgB8,fgA255,globalAlpha255;
    int32_t     sizeX26_6,sizeY26_6;
-   int         lutStyle;
    uint8_t     rasterFlags;
    BOOL        effectiveSubpixelPos;
-   BOOL        hasSmoothingBg;
-   uint32_t    smoothingBgLum;
 } O2FastGlyphBatchParams;
 
 static BOOL O2PrepareFastGlyphBatch(O2Context_builtin *self,O2GState *gState,O2Font_freetype *font,
@@ -1923,36 +1901,20 @@ static BOOL O2PrepareFastGlyphBatch(O2Context_builtin *self,O2GState *gState,O2F
    out->effectiveSubpixelPos=effectiveAntialias && O2ContextAllowsFontSubpixelPositioning(self) && gState->_shouldSubpixelPositionFonts;
 
    int style=gState->_fontSmoothingStyle;
-   int lutStyle=0;
    unsigned darkenMode=0;
+   unsigned smoothingLevel=0;
    if(effectiveAntialias){
-    if(!effectiveSmooth || style==0){
-     lutStyle=0;
-     darkenMode=1;
-    } else if(style==1){
-     lutStyle=1;
-     darkenMode=2;
-    } else if(style==3){
-     lutStyle=3;
-     darkenMode=4;
+    if(!effectiveSmooth){
+     darkenMode=0;
     } else {
-     lutStyle=2;
-     darkenMode=3;
+     smoothingLevel=O2FontSmoothingLevel(out->fgR8,out->fgG8,out->fgB8);
+     if(style==0) darkenMode=1;
+     else if(style==1) darkenMode=2;
+     else if(style==3) darkenMode=4;
+     else darkenMode=3;
     }
    }
-   out->lutStyle=lutStyle;
-   out->rasterFlags=(uint8_t)((effectiveAntialias?1u:0u)|((darkenMode&7u)<<1)|(FT_HAS_COLOR(O2FontFreeTypeFace(font))?0x10u:0u));
-
-   O2ColorRef bgColor=O2ContextGetFontSmoothingBackgroundColor(self);
-   if(bgColor!=nil){
-    uint32_t br=0,bg=0,bb=0;
-    O2ExtractColorRGBA8(bgColor,surfaceSpace,&br,&bg,&bb,NULL);
-    out->hasSmoothingBg=YES;
-    out->smoothingBgLum=(54u*br+183u*bg+19u*bb)>>8;
-   } else {
-    out->hasSmoothingBg=NO;
-    out->smoothingBgLum=0;
-   }
+   out->rasterFlags=(uint8_t)((effectiveAntialias?1u:0u)|((darkenMode&7u)<<1)|(FT_HAS_COLOR(O2FontFreeTypeFace(font))?0x10u:0u)|((smoothingLevel&7u)<<5));
    return YES;
 }
 
@@ -2030,7 +1992,7 @@ static inline void O2QuantizeSubpixelX(double fx,BOOL subpixelPos,int *outIx,uin
         int dstY0=(int)floor(fy+0.5)-snap.top;
         O2BlitCachedGlyph(bp.targetSurface,bp.clipMask,self->_vpx,self->_vpy,self->_vpwidth,self->_vpheight,
                           &snap,dstX0,dstY0,bp.fgR8,bp.fgG8,bp.fgB8,bp.fgA255,
-                          bp.globalAlpha255,bp.lutStyle,bp.hasSmoothingBg,bp.smoothingBgLum);
+                          bp.globalAlpha255);
        }
        O2GlyphSnapshotRelease(&snap);
       }
@@ -2146,7 +2108,7 @@ static inline void O2QuantizeSubpixelX(double fx,BOOL subpixelPos,int *outIx,uin
         int dstY0=(int)floor(fy+0.5)-snap.top;
         O2BlitCachedGlyph(bp.targetSurface,bp.clipMask,self->_vpx,self->_vpy,self->_vpwidth,self->_vpheight,
                           &snap,dstX0,dstY0,bp.fgR8,bp.fgG8,bp.fgB8,bp.fgA255,
-                          bp.globalAlpha255,bp.lutStyle,bp.hasSmoothingBg,bp.smoothingBgLum);
+                          bp.globalAlpha255);
        }
        O2GlyphSnapshotRelease(&snap);
       }

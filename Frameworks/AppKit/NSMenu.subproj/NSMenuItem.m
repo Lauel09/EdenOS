@@ -13,6 +13,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSView.h>
 #import <Foundation/NSKeyedArchiver.h>
+#import <objc/runtime.h>
 
 @interface NSView (EdenEnclosingMenuItem)
 -(void)_setEnclosingMenuItem:(NSMenuItem *)item;
@@ -21,6 +22,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 @implementation NSMenuItem
 
 static BOOL _usesUserKeyEquivalents=NO;
+static const char kEdenNSMenuItemIdentifierKey = 0;
 
 +(BOOL)usesUserKeyEquivalents {
    return _usesUserKeyEquivalents;
@@ -44,6 +46,9 @@ static BOOL _usesUserKeyEquivalents=NO;
    [coder encodeObject: _target forKey: @"NSTarget"];
    [coder encodeObject:_image forKey: @"NSImage"];
    [coder encodeBool:_hidden forKey: @"NSIsHidden"];
+   NSString *identifier = [self identifier];
+   if (identifier != nil)
+      [coder encodeObject:identifier forKey:@"NSMenuItemIdentifier"];
 }
 
 -initWithCoder:(NSCoder *)coder {
@@ -66,6 +71,9 @@ static BOOL _usesUserKeyEquivalents=NO;
     _tag=[keyed decodeIntForKey:@"NSTag"];
     _hidden = [keyed decodeBoolForKey:@"NSIsHidden"];
     _image = [[coder decodeObjectForKey:@"NSImage"] retain];
+    NSString *identifier = [keyed decodeObjectForKey:@"NSMenuItemIdentifier"];
+    if (identifier != nil)
+        [self setIdentifier:identifier];
    if([keyed decodeBoolForKey:@"NSIsSeparator"]){
      [_title release];
      _title=nil;
@@ -128,6 +136,12 @@ static BOOL _usesUserKeyEquivalents=NO;
 
     copy->_title=[_title copyWithZone:zone];
     copy->_atitle=[_atitle copyWithZone:zone];
+    {
+        NSString *identifier=[self identifier];
+        if (identifier != nil)
+            objc_setAssociatedObject(copy, &kEdenNSMenuItemIdentifierKey,
+                [identifier copyWithZone:zone], OBJC_ASSOCIATION_COPY_NONATOMIC);
+    }
     copy->_submenu=[_submenu copyWithZone:zone];
     if (_target == _submenu)
         copy->_target = copy->_submenu;
@@ -140,6 +154,15 @@ static BOOL _usesUserKeyEquivalents=NO;
     copy->_view=nil;
     copy->_toolTip=[_toolTip copyWithZone:zone];
     return copy;
+}
+
+-(NSString *)identifier {
+   return objc_getAssociatedObject(self, &kEdenNSMenuItemIdentifierKey);
+}
+
+-(void)setIdentifier:(NSString *)identifier {
+   objc_setAssociatedObject(self, &kEdenNSMenuItemIdentifierKey, identifier,
+      OBJC_ASSOCIATION_COPY_NONATOMIC);
 }
 
 -(NSMenu *)menu {

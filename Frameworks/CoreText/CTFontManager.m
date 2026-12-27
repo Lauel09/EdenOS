@@ -10,6 +10,7 @@
 #include <errno.h>
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 #include <unistd.h>
 
 const CFStringRef kCTFontManagerBundleIdentifier = (CFStringRef)@"CTFontManagerBundleIdentifier";
@@ -20,6 +21,7 @@ const CFStringRef kCTFontManagerRegisteredFontsChangedNotification = (CFStringRe
 static NSMutableArray *sRegisteredURLs;      // font file paths, process scope
 static NSMutableArray *sRegisteredGraphics;  // NSValue-wrapped CGFontRef
 static NSMutableDictionary *sAutoActivation; // bundle id or @"" -> NSNumber
+static NSSet *sInstalledFamilyNames;         // exact family names of installed font files
 
 /* CTFontManager takes CFURLRef, but Foundation's NSURL is not toll-free
    bridged with CoreFoundation's CFURL here, and a CFString is not an
@@ -260,10 +262,62 @@ static NSArray *fontDirectories(void) {
         nil];
 }
 
+
+NSArray *_EdenCopyInstalledFontPaths(void);
+
+/* True when an installed or process-registered font file actually carries
+   this exact family name. Alias tables must not replace a real app font. */
+static bool exactInstalledOrRegisteredFamily(NSString *family) {
+    if (family == nil) return false;
+    if (sInstalledFamilyNames == nil) {
+        NSMutableSet *families = [[NSMutableSet alloc] init];
+        for (NSString *path in _EdenCopyInstalledFontPaths()) {
+            NSData *data = [[NSData alloc] initWithContentsOfFile:path];
+            if (data == nil) continue;
+            unsigned *offsets = NULL;
+            int count = faceOffsets((CFDataRef)data, &offsets);
+            for (int i = 0; i < count; i++) {
+                CFStringRef fam = copyFamilyName((CFDataRef)data, offsets[i]);
+                if (fam) {
+                    [families addObject:(id)fam];
+                    CFRelease(fam);
+                }
+            }
+            free(offsets);
+            [data release];
+        }
+        sInstalledFamilyNames = [families copy];
+        [families release];
+    }
+    if ([sInstalledFamilyNames containsObject:family]) return true;
+    initState();
+    for (NSString *path in sRegisteredURLs) {
+        NSData *data = [[NSData alloc] initWithContentsOfFile:path];
+        if (data == nil) continue;
+        unsigned *offsets = NULL;
+        int count = faceOffsets((CFDataRef)data, &offsets);
+        bool match = false;
+        for (int i = 0; i < count; i++) {
+            CFStringRef fam = copyFamilyName((CFDataRef)data, offsets[i]);
+            if (fam) {
+                if (CFEqual(fam, (CFStringRef)family)) match = true;
+                CFRelease(fam);
+            }
+            if (match) break;
+        }
+        free(offsets);
+        [data release];
+        if (match) return true;
+    }
+    return false;
+}
+
 /* macOS system font families map onto the installed substitutes; the
-   Onyx2D font lookup applies the same table. */
+   Onyx2D font lookup applies the same table. An exact installed/registered
+   family always wins over a substitute; "inter" matches only exactly. */
 static NSString *canonicalFamilyName(NSString *family) {
     if (family == nil) return nil;
+    if (exactInstalledOrRegisteredFamily(family)) return family;
     NSString *normalized = [[family lowercaseString] stringByReplacingOccurrencesOfString:@" " withString:@""];
     normalized = [normalized stringByReplacingOccurrencesOfString:@"-" withString:@""];
     static const struct { const char *prefix; const char *substitute; } table[] = {
@@ -276,19 +330,23 @@ static NSString *canonicalFamilyName(NSString *family) {
         { "monaco", "JetBrains Mono" },
         { "sfmono", "JetBrains Mono" },
         { "andalemono", "JetBrains Mono" },
-        { "interdisplay", "Inter Display" },
-        { ".sfnsdisplay", "Inter Display" },
-        { ".sfuidisplay", "Inter Display" },
-        { ".applesystemuifont", "Inter" },
-        { ".sfns", "Inter" },
-        { ".sfui", "Inter" },
-        { "sfpro", "Inter" },
-        { "sanfrancisco", "Inter" },
-        { "systemui", "Inter" },
-        { "uisansserif", "Inter" },
-        { "sansserif", "Inter" },
-        { "lucidagrande", "Inter" },
-        { "geneva", "Inter" },
+        { "interdisplay", "Inter Variable" },
+        { ".sfnsdisplay", "Inter Variable" },
+        { ".sfuidisplay", "Inter Variable" },
+        /* EdenOS ships InterVariable.ttf, whose family name is "Inter Variable".
+           Without this the descriptor lookup for "Inter" misses and CTFont
+           falls back to Helvetica/Liberation Sans for weighted UI fonts. */
+        { "inter", "Inter Variable" },
+        { ".applesystemuifont", "Inter Variable" },
+        { ".sfns", "Inter Variable" },
+        { ".sfui", "Inter Variable" },
+        { "sfpro", "Inter Variable" },
+        { "sanfrancisco", "Inter Variable" },
+        { "systemui", "Inter Variable" },
+        { "uisansserif", "Inter Variable" },
+        { "sansserif", "Inter Variable" },
+        { "lucidagrande", "Inter Variable" },
+        { "geneva", "Inter Variable" },
         { "helvetica", "Liberation Sans" },
         { "arial", "Liberation Sans" },
         { "nimbussans", "Liberation Sans" },
@@ -310,7 +368,13 @@ static NSString *canonicalFamilyName(NSString *family) {
         { "notosanssymbols", "Noto Sans Symbols 2" },
     };
     for (size_t i = 0; i < sizeof(table) / sizeof(table[0]); i++) {
-        if ([normalized hasPrefix:[NSString stringWithUTF8String:table[i].prefix]])
+        const char *prefix = table[i].prefix;
+        if (strcmp(prefix, "inter") == 0) {
+            if ([normalized isEqualToString:@"inter"])
+                return [NSString stringWithUTF8String:table[i].substitute];
+            continue;
+        }
+        if ([normalized hasPrefix:[NSString stringWithUTF8String:prefix]])
             return [NSString stringWithUTF8String:table[i].substitute];
     }
     return family;

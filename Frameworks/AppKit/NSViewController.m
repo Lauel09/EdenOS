@@ -9,6 +9,7 @@
 
 static char kVCStoryboardKey;
 static char kVCViewLoadedKey;
+static char kVCIdentifierKey;
 
 @implementation NSViewController
 
@@ -20,6 +21,13 @@ static char kVCViewLoadedKey;
    return self;
 }
 
+-(void)encodeWithCoder:(NSCoder *)coder {
+   [super encodeWithCoder:coder];
+   NSString *identifier = [self identifier];
+   if (identifier != nil && [coder allowsKeyedCoding])
+      [coder encodeObject:identifier forKey:@"NSReuseIdentifierKey"];
+}
+
 -initWithCoder:(NSCoder *)coder {
    id custom=[NSStoryboard _invokeActiveCreatorWithCoder:coder];
    if(custom!=nil){
@@ -28,6 +36,11 @@ static char kVCViewLoadedKey;
    }
    if((self=[super initWithCoder:coder])!=nil){
     if([coder allowsKeyedCoding]){
+     NSString *identifier=[coder decodeObjectForKey:@"NSReuseIdentifierKey"];
+     if(identifier==nil)
+      identifier=[coder decodeObjectForKey:@"NSUserInterfaceItemIdentifier"];
+     if(identifier!=nil)
+      [self setIdentifier:identifier];
      _nibName=[[coder decodeObjectForKey:@"NSNibName"] copy];
      _title=[[coder decodeObjectForKey:@"NSTitle"] copy];
      NSString *bundleIdentifier=[coder decodeObjectForKey:@"NSNibBundleIdentifier"];
@@ -54,6 +67,15 @@ static char kVCViewLoadedKey;
    [_title release];
    [_view release];
    [super dealloc];
+}
+
+-(NSString *)identifier {
+   return objc_getAssociatedObject(self, &kVCIdentifierKey);
+}
+
+-(void)setIdentifier:(NSString *)identifier {
+   objc_setAssociatedObject(self, &kVCIdentifierKey, identifier,
+      OBJC_ASSOCIATION_COPY_NONATOMIC);
 }
 
 -(NSString *)nibName {

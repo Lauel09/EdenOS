@@ -645,6 +645,12 @@ static void loadGlyphAndCharacterCacheForLocation(NSTypesetter_concrete *self,un
                 }
 
                 int blankCount = 0;
+                CGFloat pad = [_container lineFragmentPadding];
+                NSRect unpaddedFull = _fullLineRect;
+                unpaddedFull.origin.x -= pad;
+                unpaddedFull.size.width += 2.0 * pad;
+                unpaddedFull.size.height = _scanRect.size.height;
+
                 for(i=0;i<count;i++){
 
                         NSRange range=[_glyphRangesInLine rangeAtIndex:i];
@@ -711,20 +717,32 @@ static void loadGlyphAndCharacterCacheForLocation(NSTypesetter_concrete *self,un
                                         backRect.size.width-=alignmentDelta;
                                 }
                         }
-                        if(_hasBlockBounds && i+1==count && advanceScanRect) {
-                                [_layoutManager setLineFragmentRect:_fullLineRect forGlyphRange:range usedRect:usedRect];
-                        } else if(i+1<count || !advanceScanRect || endOfString) {
-#if DEBUG_GETLINEFRAGMENTRECT
-                NSLog(@"setting fragment rect");
-#endif
-                                [_layoutManager setLineFragmentRect:usedRect forGlyphRange:range usedRect:usedRect];
-                        } else {
-                                // Last rect
-#if DEBUG_GETLINEFRAGMENTRECT
-                NSLog(@"setting last fragment rect");
-#endif
-                                [_layoutManager setLineFragmentRect:backRect forGlyphRange:range usedRect:usedRect];
+                        /* Include lineFragmentPadding in usedRect: left padding on first fragment,
+                         * right padding on last fragment. Glyphs stay at location.x. */
+                        if (i == 0) {
+                                usedRect.origin.x -= pad;
+                                usedRect.size.width += pad;
                         }
+                        if (i + 1 == count) {
+                                usedRect.size.width += pad;
+                        }
+
+                        NSRect fragmentRect;
+                        if (count == 1) {
+                                fragmentRect = unpaddedFull;
+                        } else if (i == 0) {
+                                fragmentRect = usedRect;
+                                fragmentRect.origin.x = unpaddedFull.origin.x;
+                                fragmentRect.size.width = NSMaxX(usedRect) - unpaddedFull.origin.x;
+                        } else if (i + 1 == count) {
+                                fragmentRect = usedRect;
+                                CGFloat remW = NSMaxX(unpaddedFull) - usedRect.origin.x;
+                                if (remW > fragmentRect.size.width)
+                                        fragmentRect.size.width = remW;
+                        } else {
+                                fragmentRect = usedRect;
+                        }
+                        [_layoutManager setLineFragmentRect:fragmentRect forGlyphRange:range usedRect:usedRect];
                         [_layoutManager setLocation:location forStartOfGlyphRange:range];
                 }
                 // Some cleaning after we're done with the current line

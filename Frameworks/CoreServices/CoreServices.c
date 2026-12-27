@@ -478,85 +478,39 @@ OSStatus UCConvertSecondsToCFAbsoluteTime(UInt32 seconds, CFAbsoluteTime *outAbs
 }
 
 /* =========================================================================
- * CarbonCore File Manager: FSRef intern table + FSPathMakeRefWithOptions +
+ * CarbonCore File Manager: FSRef bridge + FSPathMakeRefWithOptions +
  * FSGetCatalogInfo + FSCopyObjectSync
  * ========================================================================= */
-#define EDEN_FSREF_MAGIC 0x45444652U /* 'EDFR' */
+#define EDEN_FSREF_F32_MAGIC "EDF32FS1"
 #define EDEN_FSREF_FLAG_NOFOLLOW 0x01U
+#define EDEN_FSREF_FLAGS_OFFSET 24
 
-typedef struct {
-    uint32_t magic;
-    uint32_t slot;
-    uint64_t ino;
-    uint32_t dev;
-    uint32_t flags;
-    char     inline_path[56];
-} eden_fsref_t;
-
-_Static_assert(sizeof(eden_fsref_t) == 80, "eden_fsref_t must fit exactly in FSRef");
-
-static pthread_mutex_t s_fsref_lock = PTHREAD_MUTEX_INITIALIZER;
-static char **s_fsref_paths = NULL;
-static uint32_t s_fsref_count = 0;
-static uint32_t s_fsref_cap = 0;
-
-static uint32_t fsref_intern_path(const char *path)
-{
-    pthread_mutex_lock(&s_fsref_lock);
-    for (uint32_t i = 0; i < s_fsref_count; i++) {
-        if (s_fsref_paths[i] != NULL && strcmp(s_fsref_paths[i], path) == 0) {
-            pthread_mutex_unlock(&s_fsref_lock);
-            return i + 1; /* 1-based slot */
-        }
-    }
-    if (s_fsref_count >= s_fsref_cap) {
-        uint32_t newCap = s_fsref_cap ? s_fsref_cap * 2 : 64;
-        char **grown = (char **)realloc(s_fsref_paths, (size_t)newCap * sizeof(char *));
-        if (grown == NULL) {
-            pthread_mutex_unlock(&s_fsref_lock);
-            return 0;
-        }
-        s_fsref_paths = grown;
-        s_fsref_cap = newCap;
-    }
-    char *dup = strdup(path);
-    if (dup == NULL) {
-        pthread_mutex_unlock(&s_fsref_lock);
-        return 0;
-    }
-    uint32_t idx = s_fsref_count++;
-    s_fsref_paths[idx] = dup;
-    pthread_mutex_unlock(&s_fsref_lock);
-    return idx + 1;
-}
+extern Boolean _CFURLGetFSRefFromPath(const char *path, uint64_t dev, uint64_t ino, FSRef *fsRef);
 
 static int fsref_extract_path(const FSRef *ref, char *outBuf, size_t outLen, uint32_t *outFlags)
 {
     if (ref == NULL || outBuf == NULL || outLen == 0) {
         return -50;
     }
-    eden_fsref_t internal;
-    memcpy(&internal, ref->hidden, sizeof(internal));
-    if (internal.magic != EDEN_FSREF_MAGIC) {
+    if (memcmp(ref->hidden, EDEN_FSREF_F32_MAGIC, 8) != 0) {
         return -43; /* fnfErr */
     }
+    uint32_t flags = 0;
+    memcpy(&flags, ref->hidden + EDEN_FSREF_FLAGS_OFFSET, sizeof(flags));
+    CFURLRef url = CFURLCreateFromFSRef(kCFAllocatorDefault, ref);
+    if (url == NULL) {
+        return -43;
+    }
+    Boolean ok = CFURLGetFileSystemRepresentation(url, true, (UInt8 *)outBuf, (CFIndex)outLen);
+    CFRelease(url);
+    if (!ok) {
+        outBuf[0] = '\0';
+        return -43;
+    }
     if (outFlags != NULL) {
-        *outFlags = internal.flags;
+        *outFlags = flags;
     }
-    if (internal.slot > 0) {
-        pthread_mutex_lock(&s_fsref_lock);
-        if (internal.slot <= s_fsref_count && s_fsref_paths[internal.slot - 1] != NULL) {
-            strlcpy(outBuf, s_fsref_paths[internal.slot - 1], outLen);
-            pthread_mutex_unlock(&s_fsref_lock);
-            return 0;
-        }
-        pthread_mutex_unlock(&s_fsref_lock);
-    }
-    if (internal.inline_path[0] != '\0') {
-        strlcpy(outBuf, internal.inline_path, outLen);
-        return 0;
-    }
-    return -43;
+    return 0;
 }
 
 static OSStatus errno_to_osstatus(int e)
@@ -624,17 +578,12 @@ OSStatus FSPathMakeRefWithOptions(const UInt8 *path, OptionBits options, FSRef *
         }
     }
 
-    eden_fsref_t internal;
-    memset(&internal, 0, sizeof(internal));
-    internal.magic = EDEN_FSREF_MAGIC;
-    internal.slot  = fsref_intern_path(canonical);
-    internal.ino   = (uint64_t)st.st_ino;
-    internal.dev   = (uint32_t)st.st_dev;
-    internal.flags = noFollow ? EDEN_FSREF_FLAG_NOFOLLOW : 0;
-    if (strlen(canonical) < sizeof(internal.inline_path)) {
-        strlcpy(internal.inline_path, canonical, sizeof(internal.inline_path));
+    if (!_CFURLGetFSRefFromPath(canonical, (uint64_t)st.st_dev,
+                                (uint64_t)st.st_ino, ref)) {
+        return -36; /* ioErr */
     }
-    memcpy(ref->hidden, &internal, sizeof(internal));
+    uint32_t flags = noFollow ? EDEN_FSREF_FLAG_NOFOLLOW : 0;
+    memcpy(ref->hidden + EDEN_FSREF_FLAGS_OFFSET, &flags, sizeof(flags));
 
     if (isDirectory != NULL) {
         *isDirectory = S_ISDIR(st.st_mode) ? 1 : 0;

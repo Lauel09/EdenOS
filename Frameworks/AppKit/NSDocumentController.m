@@ -15,6 +15,23 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSWindowController.h>
 #import <AppKit/NSRaise.h>
+#import <AppKit/NSWorkspace.h>
+#import <CoreServices/CoreServices.h>
+#import <Foundation/NSFileManager.h>
+#import <Foundation/NSTask.h>
+#include <limits.h>
+#include <stdlib.h>
+
+/* CoreServices.h re-exports LaunchServices; declare the APIs used here that
+ * Apple exposes in LaunchServices.h (EdenOS implements them in LSRegistry.c). */
+extern CFURLRef LSCopyDefaultApplicationURLForURL(CFURLRef inURL,
+                                                  LSRolesMask inRoleMask,
+                                                  CFErrorRef *outError);
+extern CFArrayRef LSCopyApplicationURLsForURL(CFURLRef inURL,
+                                              LSRolesMask inRoleMask);
+extern CFArrayRef LSCopyApplicationURLsForBundleIdentifier(
+    CFStringRef inBundleIdentifier, CFErrorRef *outError);
+#define EDEN_WS_ROLES_ALL ((LSRolesMask)0xFFFFFFFFu)
 
 @interface NSDocument(private)
 -(void)_setUntitledNumber:(int)number;
@@ -748,6 +765,121 @@ static BOOL actionIsDocumentController(SEL selector){
 -(BOOL)reviewUnsavedDocumentsWithAlertTitle:(NSString *)title cancellable:(BOOL)cancellable {
    NSUnimplementedMethod();
    return 0;
+}
+
+@end
+
+static NSString *_edenWSMissingContentTypeIdentifier(id contentType) {
+   if (contentType == nil)
+      return nil;
+   if ([contentType isKindOfClass:[NSString class]])
+      return (NSString *)contentType;
+   if ([contentType respondsToSelector:@selector(identifier)]) {
+      id identifier = [contentType performSelector:@selector(identifier)];
+      if ([identifier isKindOfClass:[NSString class]])
+         return (NSString *)identifier;
+   }
+   return nil;
+}
+
+static NSString *_edenWSMissingExtensionForContentType(NSString *identifier) {
+   NSDictionary *extensions = [NSDictionary dictionaryWithObjectsAndKeys:
+      @"txt", @"public.plain-text",
+      @"txt", @"public.utf8-plain-text",
+      @"html", @"public.html",
+      @"png", @"public.png",
+      @"jpg", @"public.jpeg",
+      @"tiff", @"public.tiff",
+      @"pdf", @"com.adobe.pdf",
+      @"png", @"public.image",
+      @"mp3", @"public.audio",
+      @"mov", @"public.movie",
+      @"mp4", @"public.mpeg-4",
+      @"mp3", @"public.mp3",
+      @"zip", @"public.zip-archive",
+      @"zip", @"public.archive",
+      nil];
+   return [extensions objectForKey:identifier];
+}
+
+@implementation NSWorkspace (EdenMissingWorkspaceMethods)
+
+- (NSArray *)URLsForApplicationsToOpenURL:(NSURL *)url {
+   if (url == nil)
+      return [NSArray array];
+   CFArrayRef applications =
+       LSCopyApplicationURLsForURL((CFURLRef)url, EDEN_WS_ROLES_ALL);
+   if (applications == NULL)
+      return [NSArray array];
+   /* CFArray/CFURL are toll-free bridged; transfer the +1 ownership to the
+    * autorelease pool as the -Copy return contract requires. */
+   return [(NSArray *)applications autorelease];
+}
+
+- (NSURL *)URLForApplicationToOpenURL:(NSURL *)url {
+   if (url == nil)
+      return nil;
+   CFURLRef application =
+       LSCopyDefaultApplicationURLForURL((CFURLRef)url, EDEN_WS_ROLES_ALL, NULL);
+   return application != NULL ? [(NSURL *)application autorelease] : nil;
+}
+
+- (NSURL *)URLForApplicationToOpenContentType:(id)contentType {
+   NSString *identifier = _edenWSMissingContentTypeIdentifier(contentType);
+   if (identifier == nil || [identifier length] == 0)
+      return nil;
+   CFStringRef handler = LSCopyDefaultRoleHandlerForContentType(
+       (CFStringRef)identifier, EDEN_WS_ROLES_ALL);
+   if (handler != NULL) {
+      CFArrayRef applications =
+          LSCopyApplicationURLsForBundleIdentifier(handler, NULL);
+      CFRelease(handler);
+      if (applications != NULL) {
+         NSURL *result = nil;
+         if (CFArrayGetCount(applications) > 0)
+            result = [(NSURL *)CFRetain(CFArrayGetValueAtIndex(applications, 0))
+                autorelease];
+         CFRelease(applications);
+         if (result != nil)
+            return result;
+      }
+   }
+   NSString *extension = _edenWSMissingExtensionForContentType(identifier);
+   if (extension == nil || [extension length] == 0)
+      return nil;
+   NSURL *probe = [NSURL fileURLWithPath:
+       [@"/.eden-content-type-probe." stringByAppendingString:extension]];
+   return [self URLForApplicationToOpenURL:probe];
+}
+
+- (NSImage *)iconForContentType:(id)contentType {
+   NSString *identifier = _edenWSMissingContentTypeIdentifier(contentType);
+   return [self iconForFileType:identifier];
+}
+
+- (void)activateFileViewerSelectingURLs:(NSArray *)urls {
+   if ([urls count] == 0)
+      return;
+   NSMutableArray *arguments = [NSMutableArray array];
+   for (id item in urls) {
+      if (![item isKindOfClass:[NSURL class]])
+         continue;
+      NSString *path = [(NSURL *)item path];
+      if (path == nil || [path length] == 0)
+         continue;
+      [arguments addObject:@"-R"];
+      [arguments addObject:path];
+   }
+   if ([arguments count] == 0)
+      return;
+   NSTask *task = [[[NSTask alloc] init] autorelease];
+   [task setLaunchPath:@"/usr/bin/open"];
+   [task setArguments:arguments];
+   @try {
+      [task launch];
+   } @catch (id exception) {
+      (void)exception;
+   }
 }
 
 @end

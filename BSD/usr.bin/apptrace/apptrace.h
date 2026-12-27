@@ -87,12 +87,15 @@ typedef struct {
     char rel_path[320];
     char proc_name[256];
     pid_t pid;
+    int crashing_thread;
     char exception_type[128];
     char exception_signal[64];
     char exception_subtype[256];
     char termination_indicator[256];
     char asi[512];
     char top_frame[512];
+    char **frames;
+    size_t frame_count;
     char capture_time[64];
 } apptrace_crash_t;
 
@@ -233,6 +236,8 @@ bool apptrace_proc_get_info(pid_t pid, pid_t *out_ppid, char *out_path, size_t p
 void apptrace_ips_snapshot_init(apptrace_ips_snapshot_t *snap);
 void apptrace_ips_snapshot_free(apptrace_ips_snapshot_t *snap);
 void apptrace_ips_snapshot_take(apptrace_ips_snapshot_t *snap);
+void apptrace_parse_ips_details(const char *data, apptrace_crash_t *cr);
+void apptrace_free_crash(apptrace_crash_t *cr);
 size_t apptrace_ips_collect_new(apptrace_session_t *sess, const apptrace_ips_snapshot_t *before);
 bool apptrace_signal_expects_ips(int sig);
 

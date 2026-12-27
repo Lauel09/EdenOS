@@ -9,6 +9,7 @@
 #import "SSTheme.h"
 #import "SSBackend.h"
 #import "SSPaneViews.h"
+#import <eden/HarmonyMetrics.h>
 
 #include <math.h>
 #include <net/if.h>
@@ -370,53 +371,60 @@ int main(int argc, const char *argv[]) {
                     defAI ? 1 : 0, defLoc ? 1 : 0, defTel ? 1 : 0, defCloud ? 1 : 0]);
 #endif
 
-        /* 9. Sidebar 8-Row Visual-Center Hit-Testing (1x & 2x + Resize) */
-        printf("=== [9/9] Sidebar 8-Row Visual-Center Hit-Testing ===\n");
+        /* 9. Grid 8-Tile Fixed-Position Hit-Testing (1x & 2x + state round-trips) */
+        printf("=== [9/9] Grid 8-Tile Fixed-Position Hit-Testing ===\n");
         [NSApplication sharedApplication];
         SSAppController *appCtrl = [[SSAppController alloc] init];
         NSWindow *win = [appCtrl mainWindow];
         [appCtrl selectPaneByNameOrURL:@"about"];
+        [appCtrl showAllPages];
+        /* Reading order across the four bands (P8-DIFF-3 spatial grid). */
         NSArray<NSString *> *wantPanes = @[
-            @"about", @"appearance", @"displays", @"sound",
-            @"network", @"keyboard", @"users", @"privacy"
+            @"about", @"appearance", @"privacy", @"displays",
+            @"sound", @"keyboard", @"network", @"users"
         ];
+        int bandOf[8] = {0, 0, 0, 1, 1, 1, 2, 3};
+        int slotOf[8] = {0, 1, 2, 0, 1, 2, 0, 0};
         int exactHits = 0;
         int exactSelects = 0;
         int scaleHits2x = 0;
-        BOOL pitchOk = YES;
-        NSArray<NSView *> *rows = [appCtrl sidebarRowViews];
-        CGFloat prevWinY = 1e9;
-        for (NSUInteger i = 0; i < wantPanes.count && i < rows.count; i++) {
-            NSArray<NSView *> *curRows = [appCtrl sidebarRowViews];
-            if (i >= curRows.count) {
-                pitchOk = NO;
+        BOOL frameOk = YES;
+        for (NSUInteger i = 0; i < wantPanes.count; i++) {
+            NSArray<NSView *> *curTiles = [appCtrl gridTileViews];
+            if (i >= curTiles.count) {
+                frameOk = NO;
                 break;
             }
-            NSView *row = curRows[i];
+            NSView *row = curTiles[i];
             NSRect b = [row bounds];
+            NSRect fr = [row frame];
+            /* Fixed positions: every tile sits exactly where HarmonyMetrics says. */
+            if (fabs(fr.origin.x - hm_ss_tile_x_pt((unsigned)slotOf[i])) > 0.5 ||
+                fabs(fr.origin.y - hm_ss_tile_y_pt((unsigned)bandOf[i])) > 0.5 ||
+                fabs(fr.size.width - HM_SS_TILE_W_PT) > 0.5 ||
+                fabs(fr.size.height - HM_SS_TILE_H_PT) > 0.5) {
+                frameOk = NO;
+            }
+
             NSPoint center = NSMakePoint(NSMidX(b), NSMidY(b));
             NSPoint winPt = [row convertPoint:center toView:nil];
-            if (i > 0 && fabs((prevWinY - winPt.y) - 35.0) > 0.5) {
-                pitchOk = NO;
-            }
-            prevWinY = winPt.y;
 
             NSView *hit1x = [appCtrl hitTestWindowPoint:winPt];
-            NSString *pid1x = [appCtrl paneIdentifierForSidebarRowView:hit1x];
+            NSString *pid1x = [appCtrl paneIdentifierForTileView:hit1x];
             if (hit1x == row && [pid1x isEqualToString:wantPanes[i]]) {
                 exactHits++;
             }
 
-            /* Verify 2x backing-scale pixel-rounded center maps back to the exact same row */
+            /* Verify 2x backing-scale pixel-rounded center maps back to the exact tile */
             NSPoint winPt2x = NSMakePoint(floor(winPt.x * 2.0 + 0.5) / 2.0,
                                           floor(winPt.y * 2.0 + 0.5) / 2.0);
             NSView *hit2x = [appCtrl hitTestWindowPoint:winPt2x];
-            NSString *pid2x = [appCtrl paneIdentifierForSidebarRowView:hit2x];
+            NSString *pid2x = [appCtrl paneIdentifierForTileView:hit2x];
             if (hit2x == row && [pid2x isEqualToString:wantPanes[i]]) {
                 scaleHits2x++;
             }
 
-            /* Exercise acceptsFirstMouse + mouseDown + mouseUp and drain main queue */
+            /* Exercise acceptsFirstMouse + mouseDown + mouseUp, then return to the grid */
             if ([hit1x acceptsFirstMouse:nil]) {
                 [hit1x mouseDown:nil];
                 [hit1x mouseUp:nil];
@@ -425,18 +433,23 @@ int main(int argc, const char *argv[]) {
             if ([[appCtrl activePaneIdentifier] isEqualToString:wantPanes[i]]) {
                 exactSelects++;
             }
+            [appCtrl showAllPages];
         }
-        /* Verify hit-testing stays exact after window resize */
-        [win setContentSize:NSMakeSize(960.0, 720.0)];
-        BOOL resizeHitOk = [appCtrl verifySidebarRowHitTesting];
-        [win setContentSize:NSMakeSize(860.0, 600.0)];
-        BOOL restoreHitOk = [appCtrl verifySidebarRowHitTesting];
-        BOOL sidebarOk = (rows.count == 8 && pitchOk && exactHits == 8 && scaleHits2x == 8 &&
-                          exactSelects == 8 && resizeHitOk && restoreHitOk);
-        check_item(sidebarOk, "SIDEBAR_8ROW_HITTEST",
-                   [NSString stringWithFormat:@"rows=%lu pitch=%d hit1x=%d/8 hit2x=%d/8 sel=%d/8 resize=%d/%d",
-                    (unsigned long)rows.count, pitchOk ? 1 : 0, exactHits, scaleHits2x,
-                    exactSelects, resizeHitOk ? 1 : 0, restoreHitOk ? 1 : 0]);
+        /* Hit-testing stays exact after full state and theme round-trips. */
+        BOOL roundTripHitOk = YES;
+        for (NSString *pane in wantPanes) {
+            [appCtrl selectPaneByNameOrURL:pane];
+            [appCtrl showAllPages];
+        }
+        roundTripHitOk = [appCtrl verifyGridIconHitTesting];
+        BOOL gridOk = (frameOk && exactHits == 8 && scaleHits2x == 8 &&
+                       exactSelects == 8 && roundTripHitOk);
+        (void)win;
+        check_item(gridOk, "GRID_8TILE_HITTEST",
+                   [NSString stringWithFormat:@"tiles=8 frames=%d hit1x=%d/8 hit2x=%d/8 "
+                                             @"sel=%d/8 roundtrip=%d",
+                    frameOk ? 1 : 0, exactHits, scaleHits2x, exactSelects,
+                    roundTripHitOk ? 1 : 0]);
 
         printf("HB-P7-SYSTEM-SETTINGS-PROBE: FAILS=%d (%s)\n",
                g_fails, g_fails == 0 ? "ALL PASS" : "FAILED");

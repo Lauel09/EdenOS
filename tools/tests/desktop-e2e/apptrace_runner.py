@@ -79,6 +79,139 @@ def _git_head(repo_root: Path) -> Tuple[str, str]:
         return "", ""
 
 
+_WIN_LINE_RE = re.compile(
+    r"^WIN\s+wid=(\d+)\s+pid=(-?\d+)\s+onscreen=(\d+)\s+w=(-?\d+)\s+h=(-?\d+)\s+app=(.*?)\s+title=(.*)$"
+)
+_SYSTEM_WINDOW_APPS = {
+    "Dock",
+    "SystemUIServer",
+    "loginwindow",
+    "SkyLightServer",
+    "WindowServer",
+}
+
+
+def parse_window_list_output(
+    output: str,
+    tracked_pids: Optional[set] = None,
+    baseline_pids: Optional[set] = None,
+) -> List[dict]:
+    """Parse apptrace-winlist output and return visible windows belonging to the traced app."""
+    wins: List[dict] = []
+    seen_wids = set()
+    for raw in output.splitlines():
+        m = _WIN_LINE_RE.match(raw.strip())
+        if not m:
+            continue
+        wid = int(m.group(1))
+        pid = int(m.group(2))
+        onscreen = int(m.group(3)) != 0
+        w = int(m.group(4))
+        h = int(m.group(5))
+        app_name = m.group(6).strip()
+        title = m.group(7).strip()
+        if not onscreen or w <= 0 or h <= 0:
+            continue
+        if tracked_pids:
+            if pid not in tracked_pids:
+                continue
+        else:
+            if baseline_pids and pid in baseline_pids:
+                continue
+            if app_name in _SYSTEM_WINDOW_APPS:
+                continue
+        if wid in seen_wids:
+            continue
+        seen_wids.add(wid)
+        wins.append(
+            {
+                "wid": wid,
+                "pid": pid,
+                "onscreen": onscreen,
+                "w": w,
+                "h": h,
+                "app": app_name,
+                "title": title,
+            }
+        )
+    return wins
+
+
+def evaluate_screenshots(
+    desktop_png: Optional[Path],
+    mid_png: Optional[Path],
+    end_png: Optional[Path],
+) -> dict:
+    """Compare app screenshots against the empty-desktop baseline and flag identical captures."""
+    desktop_sha = _sha256_file(desktop_png) if desktop_png else ""
+    mid_sha = _sha256_file(mid_png) if mid_png else ""
+    end_sha = _sha256_file(end_png) if end_png else ""
+    captured = [s for s in (mid_sha, end_sha) if s]
+    identical: Optional[bool]
+    if not desktop_sha or not captured:
+        identical = None
+    else:
+        identical = all(s == desktop_sha for s in captured)
+    return {
+        "desktop_sha256": desktop_sha,
+        "mid_sha256": mid_sha,
+        "end_sha256": end_sha,
+        "mid_identical_to_desktop": bool(desktop_sha and mid_sha and mid_sha == desktop_sha),
+        "end_identical_to_desktop": bool(desktop_sha and end_sha and end_sha == desktop_sha),
+        "screenshot_identical_to_desktop": identical,
+    }
+
+
+def _collect_guest_pids(run_guest) -> set:
+    out = run_guest("ps -axo pid= 2>/dev/null || true", wait_s=15.0)
+    pids = set()
+    for tok in out.split():
+        if tok.isdigit():
+            pids.add(int(tok))
+    return pids
+
+
+def reset_vm_state_between_apps(run_guest, baseline_pids: set) -> None:
+    """Reset per-app guest state without rebooting or altering /Users/eden ownership/modes."""
+    # Kill any leftover uid 501 user processes not part of the baseline desktop session.
+    ps_out = run_guest("ps -axo pid=,uid=,comm= 2>/dev/null || true", wait_s=15.0)
+    kill_pids: List[int] = []
+    for ln in ps_out.splitlines():
+        parts = ln.strip().split(None, 2)
+        if len(parts) < 3 or not parts[0].isdigit() or not parts[1].isdigit():
+            continue
+        pid = int(parts[0])
+        uid = int(parts[1])
+        comm = os.path.basename(parts[2].strip())
+        if uid != 501 or pid <= 1 or pid in baseline_pids:
+            continue
+        if comm in _SYSTEM_WINDOW_APPS or comm in ("cfprefsd", "hidd", "launchd", "sh", "zsh", "bash"):
+            continue
+        kill_pids.append(pid)
+    if kill_pids:
+        pids_str = " ".join(str(p) for p in kill_pids)
+        run_guest(f"kill -9 {pids_str} 2>/dev/null || true", wait_s=15.0)
+
+    # Clear crash reports, temp apptrace output, and app-created data under /Users/eden
+    # while leaving /Users/eden and its standard macOS directories (and their ownership/modes) intact.
+    reset_cmd = (
+        "rm -f /Library/Logs/DiagnosticReports/*.ips "
+        "/Users/eden/Library/Logs/DiagnosticReports/*.ips 2>/dev/null || true; "
+        "rm -rf /tmp/apptrace-out/* /tmp/apptrace-agent-*.plist /tmp/apptrace-agent-*.log 2>/dev/null || true; "
+        "if [ -d /Users/eden ]; then "
+        "  rm -rf /Users/eden/Library/Preferences/* "
+        "         '/Users/eden/Library/Application Support/'* "
+        "         /Users/eden/Library/Caches/* "
+        "         '/Users/eden/Library/Saved Application State/'* "
+        "         /Users/eden/.vscode-oss /Users/eden/.config /Users/eden/.cache "
+        "         /Users/eden/.mozilla /Users/eden/.local 2>/dev/null || true; "
+        "fi; "
+        "killall cfprefsd 2>/dev/null || true; "
+        "echo RESET_OK"
+    )
+    run_guest(reset_cmd, wait_s=20.0)
+
+
 def _sanitize_label(raw: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "-", raw).strip("-") or "app"
 
@@ -532,6 +665,7 @@ def run_single_app(
     out_dir: Path,
     timeout_s: int,
     deep: bool,
+    baseline_pids: Optional[set] = None,
 ) -> dict:
     """Run /usr/bin/apptrace on one unmodified app inside the already-running VM
     via gui/501 (uniformly for every app, zero app-specific code)."""
@@ -563,8 +697,8 @@ def run_single_app(
     plist_xml = " ".join(ln.strip() for ln in plist_raw.splitlines() if ln.strip())
 
     boot_out = run_guest(
-        f"mkdir -p {shlex.quote(eden_home)} /tmp/apptrace-out; "
-        f"chmod 0777 {shlex.quote(eden_home)} /tmp/apptrace-out 2>/dev/null || true; "
+        f"mkdir -p /tmp/apptrace-out; "
+        f"chmod 0777 /tmp/apptrace-out 2>/dev/null || true; "
         f"rm -rf {shlex.quote(guest_out)} {shlex.quote(done_file)} {shlex.quote(agent_log)}; "
         f": > {shlex.quote(agent_log)}; chmod 0666 {shlex.quote(agent_log)}; "
         f"printf '%s' {shlex.quote(plist_xml)} > {shlex.quote(plist_path)}; "
@@ -579,13 +713,23 @@ def run_single_app(
     poll_deadline = time.monotonic() + timeout_s + 55.0
     apptrace_rc: Optional[int] = None
     captured_mid_shot = False
+    mid_png = out_dir / f"{app_id}-mid.png"
+    end_png = out_dir / f"{app_id}-end.png"
+    winlist_samples: List[str] = []
     while time.monotonic() < poll_deadline:
         watcher.pump(1.5)
-        if not captured_mid_shot and qmp is not None and (time.monotonic() - t0) >= min(4.0, max(2.0, timeout_s / 5.0)):
-            try:
-                qmp.screendump(out_dir / f"{app_id}-mid.png", as_png=True)
-            except Exception:
-                pass
+        if not captured_mid_shot and (time.monotonic() - t0) >= min(4.0, max(2.0, timeout_s / 5.0)):
+            if qmp is not None:
+                try:
+                    qmp.screendump(mid_png, as_png=True)
+                except Exception:
+                    pass
+            wl_out = run_guest(
+                "test -x /usr/local/bin/apptrace-winlist && /usr/local/bin/apptrace-winlist 2>&1 || true",
+                wait_s=15.0,
+            )
+            if wl_out:
+                winlist_samples.append(wl_out)
             captured_mid_shot = True
         st = run_guest(
             f"test -f {shlex.quote(done_file)} && cat {shlex.quote(done_file)} || echo __WAIT__",
@@ -596,9 +740,16 @@ def run_single_app(
             apptrace_rc = int(m.group(1)) if m else -1
             break
 
+    wl_end = run_guest(
+        "test -x /usr/local/bin/apptrace-winlist && /usr/local/bin/apptrace-winlist 2>&1 || true",
+        wait_s=15.0,
+    )
+    if wl_end:
+        winlist_samples.append(wl_end)
+
     if qmp is not None:
         try:
-            qmp.screendump(out_dir / f"{app_id}-end.png", as_png=True)
+            qmp.screendump(end_png, as_png=True)
         except Exception:
             pass
 
@@ -633,6 +784,17 @@ def run_single_app(
         pids_str = " ".join(str(p) for p in lingering_pids)
         run_guest(f"kill -9 {pids_str} 2>/dev/null || true", wait_s=10.0)
 
+    tracked_pid_set = set(lingering_pids)
+    combined_winlist = "\n".join(winlist_samples)
+    matched_windows = parse_window_list_output(
+        combined_winlist,
+        tracked_pids=tracked_pid_set if tracked_pid_set else None,
+        baseline_pids=baseline_pids,
+    )
+    window_shown = len(matched_windows) > 0
+    shot_info = evaluate_screenshots(out_dir / "01-desktop.png", mid_png, end_png)
+    screenshot_identical = shot_info["screenshot_identical_to_desktop"]
+
     summary_path = host_report_dir / "summary.txt"
     report_json_path = host_report_dir / "report.json"
     summary_text = summary_path.read_text(encoding="utf-8", errors="replace") if summary_path.is_file() else ""
@@ -645,9 +807,15 @@ def run_single_app(
 
     print(
         f"\n--- [{app_id}] command-to-report: {elapsed_s:.2f}s "
-        f"(apptrace_rc={apptrace_rc}, copy={'OK' if 'COPY_OK' in cp_out else 'FAIL'}) ---",
+        f"(apptrace_rc={apptrace_rc}, copy={'OK' if 'COPY_OK' in cp_out else 'FAIL'}, "
+        f"window_shown={window_shown}, windows={len(matched_windows)}) ---",
         flush=True,
     )
+    if screenshot_identical is True:
+        print(
+            f"  [FLAG] [{app_id}] screenshot is identical to the empty desktop (01-desktop.png)",
+            flush=True,
+        )
     if summary_text:
         print(summary_text.rstrip(), flush=True)
     else:
@@ -664,6 +832,10 @@ def run_single_app(
         "result": report_obj.get("result", ""),
         "first_failure": report_obj.get("first_failure"),
         "likely_cause": report_obj.get("likely_cause"),
+        "window_shown": window_shown,
+        "windows": matched_windows,
+        "screenshot_identical_to_desktop": screenshot_identical,
+        "screenshots": shot_info,
     }
 
 
@@ -825,6 +997,7 @@ def main() -> int:
 
         run_guest("killall -9 alacritty 2>/dev/null || true", wait_s=15.0)
         watcher.pump(0.5)
+        baseline_pids = _collect_guest_pids(run_guest)
 
         # Capture baseline desktop screenshot and verify in-guest binary checksums
         if qmp is not None:
@@ -895,10 +1068,11 @@ def main() -> int:
         # 6. Run apptrace on every chosen app IN TURN inside the same running VM
         app_results: List[dict] = []
         for idx, app in enumerate(apps, 1):
+            reset_vm_state_between_apps(run_guest, baseline_pids)
             app_timeout = int(app.get("timeout_s") or args.timeout_s)
             print(
                 f"[apptrace-run] ({idx}/{len(apps)}) tracing {app['id']} "
-                f"(timeout={app_timeout}s) in live VM (no reboot)...",
+                f"(timeout={app_timeout}s) in live VM (clean state, no reboot)...",
                 flush=True,
             )
             res = run_single_app(
@@ -909,6 +1083,7 @@ def main() -> int:
                 out_dir=out_dir,
                 timeout_s=app_timeout,
                 deep=args.deep,
+                baseline_pids=baseline_pids,
             )
             res["timeout_s"] = app_timeout
             res["unreliable"] = unreliable

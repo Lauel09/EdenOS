@@ -3,6 +3,8 @@
  *   1. CTFontCreateForString / CTFontCreateForStringWithLanguage fallback
  *      (P1-LIVE-51 Hex Fiend blank hex/ASCII pane & [EDEN-UNIMPL] spam)
  *   2. CTFontDescriptorIsSystemUIFont (vscodium missing CoreText symbol)
+ *   3. Exact installed/registered family lookup before system aliases
+ *      (registered "Inter" and "Inter Tight" must not map to Inter Variable)
  */
 
 #include <CoreFoundation/CoreFoundation.h>
@@ -11,6 +13,10 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#include "coretext_inter_fixtures.inc"
 
 extern bool CTFontDescriptorIsSystemUIFont(CTFontDescriptorRef descriptor);
 
@@ -61,6 +67,92 @@ static void check_uifont_type(const char *name, CTFontUIFontType type, bool expe
         CFRelease(f);
     }
     record_check(name, ok, got ? 1 : 0);
+}
+
+static bool write_fixture_font(const char *path, const unsigned char *data, size_t len) {
+    FILE *f = fopen(path, "wb");
+    if (!f) {
+        return false;
+    }
+    size_t wrote = fwrite(data, 1, len, f);
+    fclose(f);
+    return wrote == len;
+}
+
+static bool font_family_matches(CTFontRef font, CFStringRef expected_family,
+                                CFStringRef expected_ps) {
+    if (!font) {
+        return false;
+    }
+    CFStringRef family = CTFontCopyFamilyName(font);
+    CFStringRef ps = CTFontCopyPostScriptName(font);
+    bool ok = family && ps && CFEqual(family, expected_family) && CFEqual(ps, expected_ps);
+    if (family) {
+        CFRelease(family);
+    }
+    if (ps) {
+        CFRelease(ps);
+    }
+    return ok;
+}
+
+/* Register two test fonts in the process scope: family "Inter" and family
+ * "Inter Tight" (starts with "Inter"). Each request must return its own face. */
+static void check_registered_inter_families(void) {
+    char path_inter[128], path_inter_tight[128];
+    snprintf(path_inter, sizeof(path_inter), "/tmp/eden-ctfont-%ld-inter.ttf", (long)getpid());
+    snprintf(path_inter_tight, sizeof(path_inter_tight), "/tmp/eden-ctfont-%ld-inter-tight.ttf",
+             (long)getpid());
+    bool wrote_inter = write_fixture_font(path_inter, kCTInterTestFont, sizeof(kCTInterTestFont));
+    bool wrote_inter_tight =
+        write_fixture_font(path_inter_tight, kCTInterTightTestFont, sizeof(kCTInterTightTestFont));
+    CFURLRef url_inter =
+        wrote_inter ? CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8 *)path_inter,
+                                                              (CFIndex)strlen(path_inter), false)
+                    : NULL;
+    CFURLRef url_inter_tight =
+        wrote_inter_tight
+            ? CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8 *)path_inter_tight,
+                                                      (CFIndex)strlen(path_inter_tight), false)
+            : NULL;
+    bool reg_inter =
+        url_inter && CTFontManagerRegisterFontsForURL(url_inter, kCTFontManagerScopeProcess, NULL);
+    bool reg_inter_tight =
+        url_inter_tight &&
+        CTFontManagerRegisterFontsForURL(url_inter_tight, kCTFontManagerScopeProcess, NULL);
+
+    CTFontRef font_inter = reg_inter ? CTFontCreateWithName(CFSTR("Inter"), 13.0, NULL) : NULL;
+    CTFontRef font_inter_tight =
+        reg_inter_tight ? CTFontCreateWithName(CFSTR("Inter Tight"), 13.0, NULL) : NULL;
+    bool inter_ok = font_family_matches(font_inter, CFSTR("Inter"), CFSTR("InterTest-Regular"));
+    bool inter_tight_ok = font_family_matches(font_inter_tight, CFSTR("Inter Tight"),
+                                              CFSTR("InterTightTest-Regular"));
+    record_check("family_registered_inter_exact", inter_ok, inter_ok ? 1 : 0);
+    record_check("family_registered_inter_prefix", inter_tight_ok, inter_tight_ok ? 1 : 0);
+    if (font_inter) {
+        CFRelease(font_inter);
+    }
+    if (font_inter_tight) {
+        CFRelease(font_inter_tight);
+    }
+    if (reg_inter) {
+        CTFontManagerUnregisterFontsForURL(url_inter, kCTFontManagerScopeProcess, NULL);
+    }
+    if (reg_inter_tight) {
+        CTFontManagerUnregisterFontsForURL(url_inter_tight, kCTFontManagerScopeProcess, NULL);
+    }
+    if (url_inter) {
+        CFRelease(url_inter);
+    }
+    if (url_inter_tight) {
+        CFRelease(url_inter_tight);
+    }
+    if (wrote_inter) {
+        remove(path_inter);
+    }
+    if (wrote_inter_tight) {
+        remove(path_inter_tight);
+    }
 }
 
 int main(void) {
@@ -314,6 +406,9 @@ int main(void) {
     CFRelease(udict);
 
     CFRelease(base);
+
+    /* Part 3: exact registered family lookup before system alias substitution */
+    check_registered_inter_families();
 
     printf("CHECKS=%d\n", g_checks);
     printf("FAILS=%d\n", g_fails);

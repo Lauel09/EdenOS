@@ -15,6 +15,53 @@ static const char *skipTypeQualifiers(const char *type) {
     return type;
 }
 
+#if defined(__arm64__)
+static int countDoubleHFA(const char **type, int *count) {
+    const char *p = *type;
+    while (*p) {
+        if (*p == '"') {
+            p++;
+            while (*p && *p != '"') p++;
+            if (*p == '"') p++;
+            continue;
+        }
+        if (*p >= '0' && *p <= '9') {
+            p++;
+            continue;
+        }
+        if (*p == '{') {
+            p++;
+            while (*p && *p != '=' && *p != '}') p++;
+            if (*p == '=') p++;
+            while (*p && *p != '}') {
+                if (!countDoubleHFA(&p, count)) return 0;
+            }
+            if (*p != '}') return 0;
+            p++;
+            *type = p;
+            return 1;
+        }
+        if (*p == 'd') {
+            (*count)++;
+            p++;
+            *type = p;
+            return 1;
+        }
+        return 0;
+    }
+    return 0;
+}
+
+static int isDoubleHFA(const char *type, int *count) {
+    if (type == NULL || type[0] != '{') return 0;
+    *count = 0;
+    const char *p = type;
+    if (!countDoubleHFA(&p, count)) return 0;
+    return *p == '\0' && *count >= 1 && *count <= 4;
+}
+
+#endif
+
 static void OBJCRaiseException(const char *name,const char *format,...) {
     va_list arguments;
 
@@ -38,8 +85,9 @@ static void OBJCRaiseException(const char *name,const char *format,...) {
 
 id NSObjCGetFastForwardTarget(id object,SEL selector){
    id check=nil;
+   Class cls = object != nil ? object_getClass(object) : Nil;
 
-   if([object respondsToSelector:@selector(forwardingTargetForSelector:)])
+   if(cls != Nil && class_respondsToSelector(cls, @selector(forwardingTargetForSelector:)))
     if((check=[object forwardingTargetForSelector:selector])==object)
      check=nil;
 
@@ -74,9 +122,23 @@ typedef struct _NSForwardFrameX86_64 {
 #endif
 
 void NSObjCForwardInvocation(void *returnValue,id object,SEL selector,va_list arguments){
-   NSMethodSignature *signature=[object methodSignatureForSelector:selector];
-   if(signature==nil)
-    [object doesNotRecognizeSelector:selector];
+   Class objCls = object != nil ? object_getClass(object) : Nil;
+   NSMethodSignature *signature =
+       (objCls != Nil && class_respondsToSelector(objCls, @selector(methodSignatureForSelector:)))
+           ? [object methodSignatureForSelector:selector]
+           : nil;
+   if(signature==nil) {
+    if (objCls != Nil && class_respondsToSelector(objCls, @selector(doesNotRecognizeSelector:)))
+     [object doesNotRecognizeSelector:selector];
+    else
+     [NSException raise:NSInvalidArgumentException
+                 format:@"%c[%s %s]: unrecognized selector sent to %s %p",
+                        (objCls != Nil && class_isMetaClass(objCls)) ? '+' : '-',
+                        objCls != Nil ? class_getName(objCls) : "(null)",
+                        selector != NULL ? sel_getName(selector) : "(null selector)",
+                        (objCls != Nil && class_isMetaClass(objCls)) ? "class" : "instance",
+                        (void *)object];
+   }
    else {
 #if FOUNDATION_DISALLOW_FORWARDING
     Class class = object_getClass(object);
@@ -135,9 +197,23 @@ void NSObjCForwardSlow(NSForwardFrame *frame) {
     SEL selector = (SEL)(uintptr_t)(frame->isStret ? frame->rdx : frame->rsi);
 #endif
 
-    NSMethodSignature *signature = [object methodSignatureForSelector:selector];
+    Class objCls = object != nil ? object_getClass(object) : Nil;
+    NSMethodSignature *signature =
+        (objCls != Nil && class_respondsToSelector(objCls, @selector(methodSignatureForSelector:)))
+            ? [object methodSignatureForSelector:selector]
+            : nil;
     if (signature == nil) {
-        [object doesNotRecognizeSelector:selector];
+        if (objCls != Nil && class_respondsToSelector(objCls, @selector(doesNotRecognizeSelector:))) {
+            [object doesNotRecognizeSelector:selector];
+        } else {
+            [NSException raise:NSInvalidArgumentException
+                        format:@"%c[%s %s]: unrecognized selector sent to %s %p",
+                               (objCls != Nil && class_isMetaClass(objCls)) ? '+' : '-',
+                               objCls != Nil ? class_getName(objCls) : "(null)",
+                               selector != NULL ? sel_getName(selector) : "(null selector)",
+                               (objCls != Nil && class_isMetaClass(objCls)) ? "class" : "instance",
+                               (void *)object];
+        }
         return;
     }
 
@@ -221,10 +297,18 @@ void NSObjCForwardSlow(NSForwardFrame *frame) {
 #if defined(__arm64__)
     if (retType[0] == 'f' || retType[0] == 'd') {
         [invocation getReturnValue:&frame->retQ[0]];
-    } else if (retSize <= sizeof(frame->retX)) {
-        [invocation getReturnValue:&frame->retX[0]];
-    } else if (frame->x[8] != 0) {
-        [invocation getReturnValue:(void *)(uintptr_t)frame->x[8]];
+    } else {
+        int hfaCount = 0;
+        if (isDoubleHFA(retType, &hfaCount)) {
+            double values[4] = {0.0, 0.0, 0.0, 0.0};
+            [invocation getReturnValue:values];
+            for (int i = 0; i < hfaCount; i++)
+                memcpy(&frame->retQ[i][0], &values[i], sizeof(double));
+        } else if (retSize <= sizeof(frame->retX)) {
+            [invocation getReturnValue:&frame->retX[0]];
+        } else if (frame->x[8] != 0) {
+            [invocation getReturnValue:(void *)(uintptr_t)frame->x[8]];
+        }
     }
 #elif defined(__x86_64__)
     if (frame->isStret) {

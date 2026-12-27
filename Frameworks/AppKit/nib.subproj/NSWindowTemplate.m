@@ -11,7 +11,44 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSScreen.h>
 #import <AppKit/NSWindow-Private.h>
 
+@interface NSWindow (EdenIdentifierAdditions)
+- (void)setIdentifier:(NSString *)identifier;
+@end
+
 @implementation NSWindowTemplate
+
+-(NSString *)identifier {
+   return _identifier;
+}
+
+-(void)setIdentifier:(NSString *)identifier {
+   if (_identifier != identifier) {
+      NSString *copy = [identifier copy];
+      [_identifier release];
+      _identifier = copy;
+   }
+}
+
+-(void)encodeWithCoder:(NSCoder *)coder {
+   if ([coder allowsKeyedCoding]) {
+      [coder encodeSize:_maxSize forKey:@"NSMaxSize"];
+      [coder encodeSize:_minSize forKey:@"NSMinSize"];
+      [coder encodeRect:_screenRect forKey:@"NSScreenRect"];
+      [coder encodeObject:_viewClass forKey:@"NSViewClass"];
+      [coder encodeInt:_wtFlags forKey:@"NSWTFlags"];
+      [coder encodeInt:_windowBacking forKey:@"NSWindowBacking"];
+      [coder encodeObject:_windowClass forKey:@"NSWindowClass"];
+      [coder encodeRect:_windowRect forKey:@"NSWindowRect"];
+      [coder encodeInt:_windowStyleMask forKey:@"NSWindowStyleMask"];
+      [coder encodeObject:_windowTitle forKey:@"NSWindowTitle"];
+      [coder encodeObject:_windowView forKey:@"NSWindowView"];
+      [coder encodeObject:_windowAutosave forKey:@"NSFrameAutosaveName"];
+      [coder encodeObject:_identifier forKey:@"NSUserInterfaceItemIdentifier"];
+   }
+   else {
+      [NSException raise:NSInvalidArgumentException format:@"%@ can not encodeWithCoder:%@",[self class],[coder class]];
+   }
+}
 
 -initWithCoder:(NSCoder *)coder {
    if([coder allowsKeyedCoding]){
@@ -29,6 +66,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     _windowTitle=[[keyed decodeObjectForKey:@"NSWindowTitle"] retain];
     _windowView=[[keyed decodeObjectForKey:@"NSWindowView"] retain];
    _windowAutosave=[[keyed decodeObjectForKey:@"NSFrameAutosaveName"] retain];
+   {
+    NSString *identifier=[keyed decodeObjectForKey:@"NSUserInterfaceItemIdentifier"];
+    if(identifier!=nil)
+     [self setIdentifier:identifier];
+   }
 
     if ([NSScreen mainScreen])
       _windowRect.origin.y -= _screenRect.size.height - [[NSScreen mainScreen] frame].size.height;
@@ -45,6 +87,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    [_windowTitle release];
    [_windowView release];
    [_windowAutosave release];
+   [_identifier release];
    [super dealloc];
 }
 
@@ -80,6 +123,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
    if([_windowAutosave length]>0)
     [result _setFrameAutosaveNameNoIO:_windowAutosave];
+
+   if(_identifier!=nil)
+    [result setIdentifier:_identifier];
 
    [self release];
    return result;

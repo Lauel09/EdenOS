@@ -350,7 +350,7 @@ pid_t find_largest_process_vm_map_entries(void);
  * vm_map_copyout.
  */
 
-#if CONFIG_EMBEDDED
+#if CONFIG_EMBEDDED && !defined(ARM64_BOARD_CONFIG_QEMU_VIRT)
 
 /*
  * The "used_for_jit" flag was copied from OLD to NEW in vm_map_entry_copy().
@@ -364,7 +364,7 @@ MACRO_BEGIN                                             \
 	(NEW)->pmap_cs_associated = FALSE;                              \
 MACRO_END
 
-#else /* CONFIG_EMBEDDED */
+#else /* CONFIG_EMBEDDED && !defined(ARM64_BOARD_CONFIG_QEMU_VIRT) */
 
 /*
  * The "used_for_jit" flag was copied from OLD to NEW in vm_map_entry_copy().
@@ -2454,13 +2454,13 @@ StartAgain:;
 		map_locked = TRUE;
 
 		if (entry_for_jit) {
-#if CONFIG_EMBEDDED
+#if CONFIG_EMBEDDED && !defined(ARM64_BOARD_CONFIG_QEMU_VIRT)
 			if (map->jit_entry_exists) {
 				result = KERN_INVALID_ARGUMENT;
 				goto BailOut;
 			}
 			random_address = TRUE;
-#endif /* CONFIG_EMBEDDED */
+#endif /* CONFIG_EMBEDDED && !defined(ARM64_BOARD_CONFIG_QEMU_VIRT) */
 		}
 
 		if (random_address) {
@@ -4335,11 +4335,11 @@ vm_map_enter_mem_object_helper(
 					 */
 					assert(!copy_entry->needs_copy);
 				}
-#if !CONFIG_EMBEDDED
+#if !CONFIG_EMBEDDED || defined(ARM64_BOARD_CONFIG_QEMU_VIRT)
 				if (copy_entry->used_for_jit) {
 					vmk_remap_flags.vmkf_map_jit = TRUE;
 				}
-#endif /* !CONFIG_EMBEDDED */
+#endif /* !CONFIG_EMBEDDED || defined(ARM64_BOARD_CONFIG_QEMU_VIRT) */
 				kr = vm_map_enter(target_map,
 				    &copy_addr,
 				    copy_size,
@@ -15743,9 +15743,9 @@ vm_map_entry_insert(
 		new_entry->superpage_size = FALSE;
 	}
 	if (used_for_jit) {
-#if CONFIG_EMBEDDED
+#if CONFIG_EMBEDDED && !defined(ARM64_BOARD_CONFIG_QEMU_VIRT)
 		if (!(map->jit_entry_exists))
-#endif /* CONFIG_EMBEDDED */
+#endif /* CONFIG_EMBEDDED && !defined(ARM64_BOARD_CONFIG_QEMU_VIRT) */
 		{
 			new_entry->used_for_jit = TRUE;
 			map->jit_entry_exists = TRUE;
