@@ -379,6 +379,14 @@ static NSLock *_cacheLock=nil;
 
 +(NSFont *)monospacedDigitSystemFontOfSize:(CGFloat)fontSize weight:(CGFloat)weight {
    CGFloat sz = (fontSize <= 0.0) ? 13.0 : fontSize;
+   NSString *cacheKey = [NSString stringWithFormat:@"monodigit_%.3f_%.3f", (double)sz, (double)weight];
+   [_cacheLock lock];
+   NSFont *cached = [_uiFontCache objectForKey:cacheKey];
+   [_cacheLock unlock];
+   if (cached != nil) {
+      return cached;
+   }
+
    NSDictionary *traits = [NSDictionary dictionaryWithObject:[NSNumber numberWithDouble:(double)weight]
                                                       forKey:(id)kCTFontWeightTrait];
    NSDictionary *attrs = [NSDictionary dictionaryWithObjectsAndKeys:@".AppleSystemUIFont", (id)kCTFontFamilyNameAttribute, traits, (id)kCTFontTraitsAttribute, nil];
@@ -400,7 +408,14 @@ static NSLock *_cacheLock=nil;
    }
    if (font == nil)
       font = [self monospacedSystemFontOfSize:sz weight:weight];
-   return font ? font : [self systemFontOfSize:sz];
+   if (font == nil)
+      font = [self systemFontOfSize:sz];
+   if (font != nil) {
+      [_cacheLock lock];
+      [_uiFontCache setObject:font forKey:cacheKey];
+      [_cacheLock unlock];
+   }
+   return font;
 }
 
 +(NSFont *)titleBarFontOfSize:(CGFloat)size {

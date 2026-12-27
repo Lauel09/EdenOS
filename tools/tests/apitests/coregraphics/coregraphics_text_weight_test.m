@@ -25,15 +25,15 @@
 
 static const char *kSample = "The quick brown fox jumps over the lazy dog. M";
 
-/* Tolerances derived from the host measurements in text_weight_macos_ref.h:
- * ink: FreeType unhinted outlines vs CoreGraphics edge coverage differ by up
- *   to 5.7% in total area at 13 px; +2.3% margin for phase/rounding = 8%.
+/* Tolerances derived from the host measurements in text_weight_macos_ref.h
+ * and tightened after the issue #173 smoothing refit:
+ * ink: fitted smoothing leaves <=5.6% ink deviation on these rows; 7%.
  * width: CoreText/HarfBuzz advance rounding differs by <=0.2 px; 0.25 px.
- * FWHM: subpixel 1/8-pixel phase quantization gives <=0.45 px; 0.50 px.
+ * FWHM: refitted stem darkening leaves <=0.25 px on these rows; 0.25 px.
  * edge: midtone coverage noise in a single 8-bit render is <=0.09; 0.10. */
-#define INK_REL_TOL 0.08
+#define INK_REL_TOL 0.07
 #define WIDTH_ABS_TOL 0.25
-#define FWHM_ABS_TOL 0.50
+#define FWHM_ABS_TOL 0.25
 #define EDGE_ABS_TOL 0.10
 
 static int g_fails = 0;
