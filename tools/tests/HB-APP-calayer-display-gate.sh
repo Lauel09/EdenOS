@@ -23,10 +23,11 @@
 set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+GATE_OUT_ENV="${GATE_OUT:-}"
 . "$SCRIPT_DIR/lib/gate-common.sh"
 
 GATE_OUT_DEFAULT="/tmp/eden-gate-APP-CALAYER-TWO-FRAME"
-GATE_OUT="${GATE_OUT:-$GATE_OUT_DEFAULT}"
+GATE_OUT="${GATE_OUT_ENV:-$GATE_OUT_DEFAULT}"
 gate_init "APP-CALAYER-TWO-FRAME" "$@"
 
 PROBE_SRC="$GATE_ROOT/tools/tests/apitests/quartzcore/app_calayer_two_frame_test.m"
