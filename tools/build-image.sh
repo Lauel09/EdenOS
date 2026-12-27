@@ -53,7 +53,7 @@ run() { # LOG COMMAND...
     exit 1
 }
 
-# EdenOS's own code; the outside libraries are in the "desktop" target.
+# EdenOS's own code; the outside libraries are in the "desktop-base" target.
 OWN="eden-frameworks eden-harmony-shell-ui eden-app-pulse eden-app-beacon
 eden-app-system-settings eden-app-atlas eden-ipconfigd eden-mdnsresponder eden-fseventsd
 eden-usernoted eden-coreaudiod eden-loginwindow eden-dock eden-systemuiserver
@@ -127,16 +127,23 @@ if [ "$COMPILE" = 1 ]; then
     fi
     run "$OUT/build.log" cmake --preset "$PRESET"
     # A first build has no outside libraries yet, so it is always a full one.
-    [ -e "$SYSROOT/System/Library/Frameworks/SwiftUI.framework" ] || FULL=1
+    [ -e "$BUILD/ninja-$PRESET/stamps/swift-appkit-overlay.stamp" ] || FULL=1
     # WebKit is built for arm64 only.
     [ "$ARCH" != arm64 ] || [ -e "$SYSROOT/usr/lib/libWPEWebKit-2.0.dylib" ] || FULL=1
-    [ "$FULL" = 0 ] || OWN="$OWN desktop"
+    [ "$FULL" = 0 ] || OWN="$OWN desktop-base"
     # shellcheck disable=SC2086
     run "$OUT/build.log" cmake --build --preset "$PRESET" --target $OWN
+    # Newer macOS SDKs can break SwiftUI; nothing in the image needs it.
+    if [ "$FULL" = 1 ] &&
+        ! cmake --build --preset "$PRESET" --target eden-swiftui >> "$OUT/build.log" 2>&1; then
+        echo "build-image: warning: SwiftUI did not build and is not in the image (see $OUT/build.log)" >&2
+    fi
     make_tools
     run "$OUT/build.log" build_folder CoreServices/SkyLightServer "$SAFE"
     run "$OUT/build.log" build_hidd
     run "$OUT/build.log" build_laptop_log
+    run "$OUT/build.log" env EDEN_BUILD_DIR="$BUILD" EDEN_SDKROOT="$SDK" \
+        bash tools/build-desktop-services.sh "$ARCH"
     if [ "$ARCH" = amd64 ]; then
         # Start clean: a renamed driver left behind would claim the same device twice.
         # System.kext comes from the kernel build above.

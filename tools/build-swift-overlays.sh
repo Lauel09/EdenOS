@@ -477,6 +477,7 @@ build_arch() {
     EDEN_BUILDLOCK="$LOCK" \
     SDK="$SDK" \
         sh "$ROOT/tools/build-swift-foundation-overlay.sh" --arch "$arch"
+    fi # DESKTOP_ONLY: Layers A and B are already staged
 
     local eden_fdn_fw="$sysroot/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation"
     local swift_fdn_dylib="$swift_sys/libswiftFoundation.dylib"
@@ -836,7 +837,6 @@ build_arch() {
     fi
     release_lock
     trap - EXIT
-    fi
 
     # Verify required symbols are exported
     echo "==> [build-swift-overlays][$arch] Verifying exported symbols"
