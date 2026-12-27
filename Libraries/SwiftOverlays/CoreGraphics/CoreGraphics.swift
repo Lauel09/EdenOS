@@ -33,6 +33,39 @@ private func _c_CGContextAddCurveToPoint(
   _ y: CGFloat
 )
 
+@_silgen_name("CGContextAddArc")
+private func _c_CGContextAddArc(
+  _ c: CGContext,
+  _ x: CGFloat,
+  _ y: CGFloat,
+  _ radius: CGFloat,
+  _ startAngle: CGFloat,
+  _ endAngle: CGFloat,
+  _ clockwise: Int32
+)
+
+@_silgen_name("CGPathAddQuadCurveToPoint")
+private func _c_CGPathAddQuadCurveToPoint(
+  _ path: CGMutablePath,
+  _ m: UnsafePointer<CGAffineTransform>?,
+  _ cpx: CGFloat,
+  _ cpy: CGFloat,
+  _ x: CGFloat,
+  _ y: CGFloat
+)
+
+@_silgen_name("CGPathAddCurveToPoint")
+private func _c_CGPathAddCurveToPoint(
+  _ path: CGMutablePath,
+  _ m: UnsafePointer<CGAffineTransform>?,
+  _ cp1x: CGFloat,
+  _ cp1y: CGFloat,
+  _ cp2x: CGFloat,
+  _ cp2y: CGFloat,
+  _ x: CGFloat,
+  _ y: CGFloat
+)
+
 @_silgen_name("CGPathAddPath")
 private func _c_CGPathAddPath(
   _ path1: CGMutablePath,
@@ -171,6 +204,24 @@ extension CGContext {
     )
   }
 
+  public func addArc(
+    center: CGPoint,
+    radius: CGFloat,
+    startAngle: CGFloat,
+    endAngle: CGFloat,
+    clockwise: Bool
+  ) {
+    _c_CGContextAddArc(
+      self,
+      center.x,
+      center.y,
+      radius,
+      startAngle,
+      endAngle,
+      clockwise ? 1 : 0
+    )
+  }
+
   public func move(to point: CGPoint) {
     __moveTo(x: point.x, y: point.y)
   }
@@ -237,6 +288,36 @@ extension CGMutablePath {
   public func addLine(to point: CGPoint, transform: CGAffineTransform = .identity) {
     withUnsafePointer(to: transform) { t in
       _c_CGPathAddLineToPoint(self, t, point.x, point.y)
+    }
+  }
+
+  public func addQuadCurve(
+    to point: CGPoint,
+    control: CGPoint,
+    transform: CGAffineTransform = .identity
+  ) {
+    withUnsafePointer(to: transform) { t in
+      _c_CGPathAddQuadCurveToPoint(self, t, control.x, control.y, point.x, point.y)
+    }
+  }
+
+  public func addCurve(
+    to point: CGPoint,
+    control1: CGPoint,
+    control2: CGPoint,
+    transform: CGAffineTransform
+  ) {
+    withUnsafePointer(to: transform) { t in
+      _c_CGPathAddCurveToPoint(
+        self,
+        t,
+        control1.x,
+        control1.y,
+        control2.x,
+        control2.y,
+        point.x,
+        point.y
+      )
     }
   }
 
