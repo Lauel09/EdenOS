@@ -23,7 +23,10 @@ static void _ensureCachedWindowContextScale(NSWindow *window) {
    if (scale <= 1.0)
       return;
 
+   NSGraphicsContext *prevContext = [NSGraphicsContext currentContext];
    CGContextRef ctx = [window cgContext];
+   if ([NSGraphicsContext currentContext] != prevContext)
+      [NSGraphicsContext setCurrentContext:prevContext];
    if (ctx == NULL)
       return;
 
