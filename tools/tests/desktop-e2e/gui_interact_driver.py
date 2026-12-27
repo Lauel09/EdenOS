@@ -844,7 +844,7 @@ class Desktop(Probes):
         n_unlock = len(self.log())
         self.press(640, 538)  # lockscreen password pill center (1280x800 logical)
         time.sleep(0.2)
-        self.q.type_text("wrongpass" if break_login else "eden")
+        self.q.type_text("wrongpass" if break_login else "edenpass")
         self.q.press_return()
         unlocked = self.wait_log(r"LOGINWINDOW: screen unlocked user=eden", n_unlock, 6) is not None
         time.sleep(0.8)
@@ -857,7 +857,7 @@ class Desktop(Probes):
             n_rec = len(self.log())
             self.press(640, 538)
             time.sleep(0.2)
-            self.q.type_text("eden")
+            self.q.type_text("edenpass")
             self.q.press_return()
             self.wait_log(r"LOGINWINDOW: screen unlocked user=eden", n_rec, 6)
             time.sleep(0.8)

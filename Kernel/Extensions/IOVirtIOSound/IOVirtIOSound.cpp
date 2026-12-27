@@ -236,6 +236,7 @@ private:
     bool                      sendStreamCmd(int streamId, uint32_t code);
     void                      postEventBuffers(void);
     void                      submitTxPeriodLocked(void);
+    void                      submitTxCommittedLocked(void);
     void                      submitRxPeriodLocked(void);
     void                      recalcRingGeometry(void);
 
@@ -711,6 +712,12 @@ void IOVirtIOSoundDevice::submitTxPeriodLocked(void)
 {
     if (!fPlayRunning || fPlayStreamId < 0 || fPlayInFlight >= VSND_MAX_INFLIGHT)
         return;
+    /* Never queue a descriptor whose period has not been committed to the
+     * ring yet: QEMU reads the ring asynchronously, so submitting ahead of
+     * the writer caused stale/duplicated periods and distorted alert audio. */
+    if ((uint64_t)(fPlayInFlight + 1U) * (uint64_t)fPeriodBytes >
+        (uint64_t)fPlayBufferedBytes)
+        return;
 
     uint32_t slot = fPlaySubmitPeriod % fNumPeriods;
     uint64_t xferOff   = (uint64_t)((uintptr_t)&fMeta->txXfer[slot]   - (uintptr_t)fMeta);
@@ -739,6 +746,15 @@ void IOVirtIOSoundDevice::submitTxPeriodLocked(void)
     if (fTransport.addDescChainFree(&fTxQ, chain, 3) >= 0) {
         fPlaySubmitPeriod = (fPlaySubmitPeriod + 1U) % fNumPeriods;
         fPlayInFlight++;
+    }
+}
+
+void IOVirtIOSoundDevice::submitTxCommittedLocked(void)
+{
+    while (fPlayRunning && fPlayInFlight < VSND_MAX_INFLIGHT &&
+           (uint64_t)(fPlayInFlight + 1U) * (uint64_t)fPeriodBytes <=
+               (uint64_t)fPlayBufferedBytes) {
+        submitTxPeriodLocked();
     }
 }
 
@@ -1214,6 +1230,7 @@ IOReturn IOVirtIOSoundDevice::writePlayback(const void *data, size_t bytes, size
     size_t rem = bytes;
     size_t totalDone = 0;
 
+    bool notify_tx = false;
     IOInterruptState istate = IOSimpleLockLockDisableInterrupt(fIoLock);
     uint32_t freeSpace = (fRingBytes > fPlayBufferedBytes) ? (fRingBytes - fPlayBufferedBytes) : 0;
     if (fPlayRunning && rem > freeSpace) {
@@ -1234,7 +1251,15 @@ IOReturn IOVirtIOSoundDevice::writePlayback(const void *data, size_t bytes, size
         totalDone += chunk;
     }
     OSSynchronizeIO();
+    if (fPlayRunning) {
+        uint32_t before = fPlayInFlight;
+        submitTxCommittedLocked();
+        if (fPlayInFlight != before)
+            notify_tx = true;
+    }
     IOSimpleLockUnlockEnableInterrupt(fIoLock, istate);
+    if (notify_tx)
+        fTransport.notify(&fTxQ);
 
     if (written)
         *written = totalDone;
@@ -1298,6 +1323,7 @@ IOMemoryDescriptor *IOVirtIOSoundDevice::getRingMem(uint32_t dir, uint32_t *outR
 
 IOReturn IOVirtIOSoundDevice::commitRing(uint32_t dir, uint32_t bytes, eden_audio_commit_t *outCommit)
 {
+    bool notify_tx = false;
     IOInterruptState istate = IOSimpleLockLockDisableInterrupt(fIoLock);
     if (dir == EDEN_AUDIO_DIR_CAPTURE) {
         uint32_t consume = (bytes <= fCapBufferedBytes) ? bytes : fCapBufferedBytes;
@@ -1326,7 +1352,15 @@ IOReturn IOVirtIOSoundDevice::commitRing(uint32_t dir, uint32_t bytes, eden_audi
             outCommit->sw_pos         = fPlayWritePos;
             outCommit->timestamp_mach = fPlayTimestampMach;
         }
+        if (fPlayRunning) {
+            uint32_t before = fPlayInFlight;
+            submitTxCommittedLocked();
+            if (fPlayInFlight != before)
+                notify_tx = true;
+        }
     }
     IOSimpleLockUnlockEnableInterrupt(fIoLock, istate);
+    if (notify_tx)
+        fTransport.notify(&fTxQ);
     return kIOReturnSuccess;
 }

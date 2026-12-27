@@ -277,15 +277,15 @@ static BOOL sMouseCoalescingEnabled = YES;
    return 0;
 }
 
--(float)deltaX {
+-(double)deltaX {
    return 0;
 }
 
--(float)deltaY {
+-(double)deltaY {
    return 0;
 }
 
--(float)deltaZ {
+-(double)deltaZ {
    return 0;
 }
 

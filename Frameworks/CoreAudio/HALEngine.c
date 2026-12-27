@@ -167,19 +167,32 @@ static void *io_thread_main(void *arg) {
     uint64_t sample_pos = 0;
     uint64_t next_wake  = AudioGetCurrentHostTime();
     bool     first_cycle = true;
+    /* Keep 4 periods (~21ms at 48kHz / 256 frames) buffered.  A 1-period
+     * cushion left the mixer with zero frames whenever the client thread was
+     * descheduled briefly, inserting silent gaps and clicks into short alert
+     * sounds.  Fill this cushion immediately and then pace to the device. */
+    const uint32_t target_frames = frames * 4U;
 
     /* === ENTERING STRICT ZERO-ALLOC / ZERO-LOCK RT LOOP === */
     while (atomic_load_explicit(&g_eng.rt_stop, memory_order_acquire) == 0U) {
         if (!first_cycle) {
-            if (sem != MACH_PORT_NULL) {
-                mach_timespec_t ts = { .tv_sec = 0, .tv_nsec = 15000000 }; /* 15 ms safety timeout */
-                (void)semaphore_timedwait(sem, ts);
-            } else {
-                uint64_t now_h = AudioGetCurrentHostTime();
-                if (now_h < next_wake) {
-                    mach_wait_until(next_wake);
+            bool wait_needed = true;
+            if (ring) {
+                uint32_t wr = atomic_load_explicit(&ring->out_write_idx, memory_order_relaxed);
+                uint32_t rd = atomic_load_explicit(&ring->out_read_idx, memory_order_acquire);
+                if ((wr - rd) < target_frames) wait_needed = false;
+            }
+            if (wait_needed) {
+                if (sem != MACH_PORT_NULL) {
+                    mach_timespec_t ts = { .tv_sec = 0, .tv_nsec = 15000000 }; /* 15 ms safety timeout */
+                    (void)semaphore_timedwait(sem, ts);
+                } else {
+                    uint64_t now_h = AudioGetCurrentHostTime();
+                    if (now_h < next_wake) {
+                        mach_wait_until(next_wake);
+                    }
+                    next_wake = AudioGetCurrentHostTime() + period_ticks;
                 }
-                next_wake = AudioGetCurrentHostTime() + period_ticks;
             }
         }
         first_cycle = false;
@@ -193,8 +206,7 @@ static void *io_thread_main(void *arg) {
             uint32_t wr = atomic_load_explicit(&ring->out_write_idx, memory_order_relaxed);
             uint32_t rd = atomic_load_explicit(&ring->out_read_idx, memory_order_acquire);
             uint32_t buffered = wr - rd;
-            /* Keep 1-2 periods buffered: paces 44.1kHz vs 48kHz with 0 underruns & 0 overruns */
-            if (buffered >= frames * 2U) {
+            if (buffered >= target_frames) {
                 continue;
             }
         }
