@@ -41,6 +41,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @end
 
+@interface NSCell (EdenModernSingleLineMode)
+- (BOOL)usesSingleLineMode;
+- (void)setUsesSingleLineMode:(BOOL)flag;
+@end
+
 @interface NSControl (EdenModernControlProperties)
 - (NSLineBreakMode)lineBreakMode;
 - (void)setLineBreakMode:(NSLineBreakMode)mode;
