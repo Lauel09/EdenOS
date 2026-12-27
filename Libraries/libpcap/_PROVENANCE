@@ -1,0 +1,6 @@
+Upstream: libpcap 1.11.1 (the-tcpdump-group)
+URL: https://github.com/the-tcpdump-group/libpcap/releases/tag/libpcap-1.11.1
+Tarball: https://www.tcpdump.org/release/libpcap-1.11.1.tar.gz
+Tarball-SHA256: 7985b1d20ff82c1e384115038046e0b15034648c6f45c92e08601d4ee1b369ed
+License: BSD-3-Clause (see LICENSE)
+Notes: Unmodified upstream release source; built/staged by Libraries/libpcap/Makefile as /usr/lib/libpcap.A.dylib with headers in /usr/include/pcap.
