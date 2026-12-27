@@ -133,6 +133,11 @@ if [ "$COMPILE" = 1 ]; then
     [ "$FULL" = 0 ] || OWN="$OWN desktop-base"
     # shellcheck disable=SC2086
     run "$OUT/build.log" cmake --build --preset "$PRESET" --target $OWN
+    # CMake adds the Swift frameworks only once the Swift runtime is in the sysroot.
+    if [ "$FULL" = 1 ]; then
+        run "$OUT/build.log" cmake --preset "$PRESET"
+        run "$OUT/build.log" cmake --build --preset "$PRESET" --target $OWN
+    fi
     # Newer macOS SDKs can break SwiftUI; nothing in the image needs it.
     if [ "$FULL" = 1 ] &&
         ! cmake --build --preset "$PRESET" --target eden-swiftui >> "$OUT/build.log" 2>&1; then

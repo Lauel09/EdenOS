@@ -124,8 +124,6 @@ build_arch() {
         triple="x86_64-apple-darwin19"
         if [ -n "${SDK_AMD64:-}" ]; then
             sdk="$SDK_AMD64"
-        elif [ -d "$EDEN_ROOT/out/amd64-sdk" ]; then
-            sdk="$EDEN_ROOT/out/amd64-sdk"
         else
             sdk="$EDEN_SDKROOT"
         fi
