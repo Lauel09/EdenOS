@@ -11,6 +11,6 @@ SUBDIR += fsck_hfs newfs_hfs
 .else
 .error "libIOKit.a not found at ${IOKITUSER_LIB}; build the Kernel stage first (fsck_hfs/newfs_hfs require it)"
 .endif
-SUBDIR += fsck mount mount_exfat mount_apfs launchd dmesg reboot shutdown ping
+SUBDIR += fsck mount mount_exfat mount_apfs newfs_msdos fsck_msdos mount_msdos launchd dmesg reboot shutdown ping
 
 .include <bsd.subdir.mk>
