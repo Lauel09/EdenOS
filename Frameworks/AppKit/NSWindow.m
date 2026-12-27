@@ -146,6 +146,7 @@ const float WSWindowEdgePad = 2;
 - (NSView *)_view;
 -(CGFloat)visibleHeight;
 -(void)layoutFrameSizeWithWidth:(CGFloat)width;
+-(void)_autovalidateVisibleItems;
 @end
 
 @interface NSWindow ()
@@ -3397,8 +3398,8 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
      break;
    }
     if (shouldValidateToolbarItems && [self toolbar]) {
-        [NSObject cancelPreviousPerformRequestsWithTarget:[self toolbar] selector:@selector(validateVisibleItems) object:nil];
-        [[self toolbar] performSelector:@selector(validateVisibleItems) withObject:nil afterDelay:.5];
+        [NSObject cancelPreviousPerformRequestsWithTarget:[self toolbar] selector:@selector(_autovalidateVisibleItems) object:nil];
+        [[self toolbar] performSelector:@selector(_autovalidateVisibleItems) withObject:nil afterDelay:.5];
 
     }
 }
@@ -3487,7 +3488,7 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
 }
 
 -(void)update {
-    [[self toolbar] validateVisibleItems];
+    [[self toolbar] _autovalidateVisibleItems];
    [[NSNotificationCenter defaultCenter]
        postNotificationName:NSWindowDidUpdateNotification
                      object:self];

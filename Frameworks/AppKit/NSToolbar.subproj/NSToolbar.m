@@ -508,6 +508,16 @@ static BOOL isStandardItemIdentifier(NSString *identifier){
 
    for (i = 0; i < count; i++) {
     NSToolbarItem *item = [visibleItems objectAtIndex:i];
+    [item validate];
+   }
+}
+
+-(void)_autovalidateVisibleItems {
+   NSArray *visibleItems=[self visibleItems];
+   NSInteger i, count = [visibleItems count];
+
+   for (i = 0; i < count; i++) {
+    NSToolbarItem *item = [visibleItems objectAtIndex:i];
     if ([item autovalidates])
      [item validate];
    }

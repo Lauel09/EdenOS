@@ -78,9 +78,74 @@ static NSImage *makeLockFocusImage(NSSize size, NSColor *color) {
 }
 @end
 
+@interface B2RedCustomView : NSView
+@end
+
+@implementation B2RedCustomView
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    [[NSColor colorWithSRGBRed:0.9 green:0.1 blue:0.1 alpha:1.0] setFill];
+    NSRectFill(self.bounds);
+}
+@end
+
+@interface B2ValidationTarget : NSObject <NSToolbarItemValidation>
+@property (nonatomic, assign) int autoYesCalls;
+@property (nonatomic, assign) int autoNoCalls;
+- (void)valAction:(id)sender;
+@end
+
+@implementation B2ValidationTarget
+- (void)valAction:(id)sender {
+    (void)sender;
+}
+- (BOOL)validateToolbarItem:(NSToolbarItem *)item {
+    if ([item.itemIdentifier isEqualToString:@"valAutoYes"])
+        self.autoYesCalls++;
+    else if ([item.itemIdentifier isEqualToString:@"valAutoNo"])
+        self.autoNoCalls++;
+    return NO;
+}
+@end
+
+@interface B2ValidationDelegate : NSObject <NSToolbarDelegate>
+@property (nonatomic, strong) B2ValidationTarget *target;
+@property (nonatomic, strong) NSToolbarItem *autoYesItem;
+@property (nonatomic, strong) NSToolbarItem *autoNoItem;
+@end
+
+@implementation B2ValidationDelegate
+- (NSArray<NSToolbarItemIdentifier> *)toolbarAllowedItemIdentifiers:(NSToolbar *)toolbar {
+    (void)toolbar;
+    return @[ @"valAutoYes", @"valAutoNo" ];
+}
+- (NSArray<NSToolbarItemIdentifier> *)toolbarDefaultItemIdentifiers:(NSToolbar *)toolbar {
+    return [self toolbarAllowedItemIdentifiers:toolbar];
+}
+- (NSToolbarItem *)toolbar:(NSToolbar *)toolbar
+        itemForItemIdentifier:(NSToolbarItemIdentifier)itemIdentifier
+    willBeInsertedIntoToolbar:(BOOL)flag {
+    (void)toolbar;
+    (void)flag;
+    NSToolbarItem *item = [[NSToolbarItem alloc] initWithItemIdentifier:itemIdentifier];
+    item.label = itemIdentifier;
+    item.target = self.target;
+    item.action = @selector(valAction:);
+    item.enabled = YES;
+    if ([itemIdentifier isEqualToString:@"valAutoYes"]) {
+        item.autovalidates = YES;
+        self.autoYesItem = item;
+    } else {
+        item.autovalidates = NO;
+        self.autoNoItem = item;
+    }
+    return item;
+}
+@end
+
 @interface B2ToolbarDelegate : NSObject <NSToolbarDelegate>
 @property (nonatomic, strong) B2ActionTarget *target;
-@property (nonatomic, strong) NSButton *customButton;
+@property (nonatomic, strong) NSView *customView;
 @property (nonatomic, strong) NSToolbarItemGroup *volumeGroup;
 @end
 
@@ -108,15 +173,11 @@ static NSImage *makeLockFocusImage(NSSize size, NSColor *color) {
         NSToolbarItem *item = [[NSToolbarItem alloc] initWithItemIdentifier:itemIdentifier];
         item.label = @"View";
         item.paletteLabel = @"View";
-        NSButton *btn = [[NSButton alloc] initWithFrame:NSMakeRect(0, 0, 28, 28)];
-        [btn setBordered:NO];
-        [btn setImagePosition:NSImageOnly];
-        [btn setImage:makeSolidImage(NSMakeSize(28, 28), [NSColor colorWithSRGBRed:0.9
-                                                                             green:0.1
-                                                                              blue:0.1
-                                                                             alpha:1.0])];
-        self.customButton = btn;
-        item.view = btn;
+        /* Use a plain NSView subclass rather than a borderless NSButton so macOS Dark Mode
+         * toolbar vibrancy does not tint the red probe pixels to monochrome grey. */
+        B2RedCustomView *v = [[B2RedCustomView alloc] initWithFrame:NSMakeRect(0, 0, 28, 28)];
+        self.customView = v;
+        item.view = v;
         return item;
     }
 
@@ -568,7 +629,7 @@ int main(void) {
         if ([win respondsToSelector:@selector(setToolbarStyle:)])
             win.toolbarStyle = NSWindowToolbarStyleExpanded;
         [win setToolbar:toolbar];
-        [toolbar validateVisibleItems];
+        [win update];
         [win setFrame:NSMakeRect(100, 100, 800, 260) display:YES];
         [win makeKeyAndOrderFront:nil];
         [NSApp activateIgnoringOtherApps:YES];
@@ -592,6 +653,42 @@ int main(void) {
             runRenderChecks(toolbarView, 1.0, "scale1x");
             runRenderChecks(toolbarView, 2.0, "scale2x");
         }
+
+        /* 3. Automatic window updates vs explicit validateVisibleItems */
+        B2ValidationTarget *valTarget = [[B2ValidationTarget alloc] init];
+        B2ValidationDelegate *valDel = [[B2ValidationDelegate alloc] init];
+        valDel.target = valTarget;
+        NSToolbar *valToolbar =
+            [[NSToolbar alloc] initWithIdentifier:@"org.edenos.b2.toolbar.validation"];
+        valToolbar.delegate = valDel;
+        NSWindow *valWin = [[NSWindow alloc]
+            initWithContentRect:NSMakeRect(120, 120, 520, 160)
+                      styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable)
+                        backing:NSBackingStoreBuffered
+                          defer:NO];
+        if ([valWin respondsToSelector:@selector(setToolbarStyle:)])
+            valWin.toolbarStyle = NSWindowToolbarStyleExpanded;
+        [valWin setToolbar:valToolbar];
+        [valWin makeKeyAndOrderFront:nil];
+        [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+        [valWin update];
+        check(valTarget.autoYesCalls >= 1 && !valDel.autoYesItem.enabled,
+              "auto_update_validates_autovalidates_yes");
+        check(valTarget.autoNoCalls == 0 && valDel.autoNoItem.enabled,
+              "auto_update_skips_autovalidates_no");
+
+        valTarget.autoYesCalls = 0;
+        valTarget.autoNoCalls = 0;
+        valDel.autoYesItem.enabled = YES;
+        valDel.autoNoItem.enabled = YES;
+        [valToolbar validateVisibleItems];
+        printf("INFO val_explicit: visible=%lu yesCalls=%d yesEn=%d noCalls=%d noEn=%d\n",
+               (unsigned long)valToolbar.visibleItems.count, valTarget.autoYesCalls,
+               valDel.autoYesItem.enabled, valTarget.autoNoCalls, valDel.autoNoItem.enabled);
+        check(valTarget.autoYesCalls >= 1 && !valDel.autoYesItem.enabled,
+              "explicit_validate_validates_autovalidates_yes");
+        check(valTarget.autoNoCalls >= 1 && !valDel.autoNoItem.enabled,
+              "explicit_validate_validates_autovalidates_no");
 
         printf("CHECKS=%d\nFAILS=%d\nAPPKIT-B2-TOOLBAR-PROBE-DONE\n", g_checks, g_fails);
         return g_fails ? 1 : 0;
