@@ -189,6 +189,7 @@ cat > "$_wq_src" << 'CEOF'
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <time.h>
 
 #define CA_RENDER_SERVICE_NAME "com.apple.CARenderServer"
 #define CA_MSG_WIN_GET_STATE 50115
@@ -399,6 +400,21 @@ static void set_menubar_extra(uint32_t wid, int me) {
     mach_port_destroy(mach_task_self(), reply);
 }
 
+static int64_t slow_now_ns(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000000000LL + (int64_t)ts.tv_nsec;
+}
+
+typedef struct {
+    uint32_t wid;
+    const char *title;
+    int scale_div; /* 2 = 1x surface on the 2x screen, 1 = 2x surface */
+    int target_w, target_h;
+    int last_w, last_h;
+    int64_t due_ns;
+} slow_probe_t;
+
 static int spawn_mode(void) {
     void *h = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY);
     if (!h) return 1;
@@ -408,15 +424,18 @@ static int spawn_mode(void) {
     IOSurfaceRef alertSurf = make_probe_surface(200, 100, 0);
     IOSurfaceRef panelSurf = make_probe_surface(200, 100, 0);
     IOSurfaceRef scaleSurf = make_probe_surface(120, 80, 1);
-    IOSurfaceRef resizeSurf = make_probe_surface(120, 80, 1);
-    if (!alertSurf || !panelSurf || !scaleSurf || !resizeSurf) return 3;
+    IOSurfaceRef slow1Surf = make_probe_surface(120, 80, 1);
+    IOSurfaceRef slow2Surf = make_probe_surface(240, 160, 1);
+    if (!alertSurf || !panelSurf || !scaleSurf || !slow1Surf || !slow2Surf) return 3;
     /* Alert-like modal (level 8) and floating panel (level 3) over normal apps. */
     uint32_t alert = spawn_window(h, cid, 40, 120, 200, 100, 8, "AlertProbe", alertSurf);
     uint32_t panel = spawn_window(h, cid, 40, 240, 200, 100, 3, "PanelProbe", panelSurf);
     /* 240x160 window with a 120x80 (1x) surface on the 2x screen: must scale. */
     uint32_t scale = spawn_window(h, cid, 40, 600, 240, 160, 0, "Scale1xProbe", scaleSurf);
-    uint32_t resize = spawn_window(h, cid, 40, 800, 240, 160, 0, "Resize1xProbe", resizeSurf);
-    printf("SPAWN_READY alert=%u panel=%u scale=%u resize=%u\n", alert, panel, scale, resize);
+    uint32_t slow1 = spawn_window(h, cid, 40, 800, 240, 160, 0, "Slow1xProbe", slow1Surf);
+    uint32_t slow2 = spawn_window(h, cid, 40, 1000, 240, 160, 0, "Slow2xProbe", slow2Surf);
+    printf("SPAWN_READY alert=%u panel=%u scale=%u slow1=%u slow2=%u\n", alert, panel, scale,
+           slow1, slow2);
     fflush(stdout);
     typedef int (*get_bounds_fn)(uint32_t, uint32_t, void *);
     typedef int (*set_surface_fn)(uint32_t, uint32_t, IOSurfaceRef);
@@ -424,21 +443,39 @@ static int spawn_mode(void) {
     get_bounds_fn getBounds = (get_bounds_fn)dlsym(h, "SLSGetWindowBounds");
     set_surface_fn setSurface = (set_surface_fn)dlsym(h, "SLSSetWindowSurface");
     flush_fn flushWin = (flush_fn)dlsym(h, "SLSFlushWindow");
-    int last_w = 240, last_h = 160;
+    slow_probe_t probes[2] = {
+        {slow1, "Slow1xProbe", 2, 240, 160, 240, 160, 0},
+        {slow2, "Slow2xProbe", 1, 240, 160, 240, 160, 0},
+    };
     for (;;) {
-        CGRect b;
-        if (resize != 0 && getBounds && setSurface && flushWin &&
-            getBounds(cid, resize, &b) == 0) {
+        int64_t now = slow_now_ns();
+        for (int i = 0; i < 2; i++) {
+            slow_probe_t *p = &probes[i];
+            CGRect b;
+            if (p->wid == 0 || !getBounds || !setSurface || !flushWin ||
+                getBounds(cid, p->wid, &b) != 0)
+                continue;
             int rw = (int)b.size.width, rh = (int)b.size.height;
-            if (rw != last_w || rh != last_h) {
-                last_w = rw;
-                last_h = rh;
-                IOSurfaceRef ns = make_probe_surface(rw / 2 > 0 ? rw / 2 : rw,
-                                                     rh / 2 > 0 ? rh / 2 : rh, 1);
+            if (rw != p->target_w || rh != p->target_h) {
+                p->target_w = rw;
+                p->target_h = rh;
+                p->due_ns = now + 1500000000LL;
+            }
+            if ((p->target_w != p->last_w || p->target_h != p->last_h) &&
+                now >= p->due_ns) {
+                int sw = p->scale_div == 2 ? p->target_w / 2 : p->target_w;
+                int sh = p->scale_div == 2 ? p->target_h / 2 : p->target_h;
+                IOSurfaceRef ns = make_probe_surface(sw > 0 ? sw : 1, sh > 0 ? sh : 1, 1);
                 if (ns) {
-                    (void)setSurface(cid, resize, ns);
-                    (void)flushWin(cid, resize, NULL, CGRectMake(0.0, 0.0, (double)rw, (double)rh));
+                    (void)setSurface(cid, p->wid, ns);
+                    (void)flushWin(cid, p->wid, NULL,
+                                   CGRectMake(0.0, 0.0, (double)p->target_w,
+                                              (double)p->target_h));
                     CFRelease(ns);
+                    p->last_w = p->target_w;
+                    p->last_h = p->target_h;
+                    printf("SLOW_UPDATE %s %dx%d\n", p->title, p->last_w, p->last_h);
+                    fflush(stdout);
                 }
             }
         }
@@ -997,29 +1034,86 @@ try:
     else:
         report("scale_1x_surface_on_2x_screen", False, "Scale1xProbe missing from WINLIST")
 
-    # Resize the 1x probe with a right-edge drag; its new surface arrives at
-    # half the 2x window size and must scale to fill the window afterwards.
-    rw0 = by1.get("Resize1xProbe") or by0.get("Resize1xProbe")
-    rw1 = None
-    if rw0:
+    def wait_slow(title, dims, tag):
+        needle = f"SLOW_UPDATE {title} {dims}"
+        for _ in range(25):
+            chunk = run_guest_cmd("cat /tmp/p149_spawn.log 2>/dev/null || true", tag,
+                                  timeout_s=8.0)
+            if needle in chunk:
+                return True
+            time.sleep(0.15)
+        return False
+
+    def slow_mid_ok(ppm_path, rect, content_w):
+        img = load_ppm(ppm_path)
+        def sample(px, py):
+            off = py * img.width * 3 + px * 3
+            return (img.rgb[off], img.rgb[off + 1], img.rgb[off + 2])
+        sx, sy, sw_, sh_ = rect
+        top = sy + sh_ // 4
+        bot = sy + (3 * sh_) // 4
+        pts = [sample(sx + 84, top), sample(sx + content_w // 2 + 12, top),
+               sample(sx + 84, bot), sample(sx + (3 * content_w) // 4, bot),
+               sample(sx + sw_ - 16, top)]
+        quad = [(255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0)]
+        right_uncovered = not any(is_rgb(pts[4], *c) for c in quad)
+        ok = (is_rgb(pts[0], *quad[0]) and is_rgb(pts[1], *quad[1]) and
+              is_rgb(pts[2], *quad[2]) and is_rgb(pts[3], *quad[3]) and right_uncovered)
+        return ok, pts
+
+    # Two live but slow clients: one 1x surface, one 2x surface. Each sends a
+    # mid-drag surface at W1, then the drag grows to W2 before its final
+    # surface arrives. Mid-drag content must stay at W1's start scale and
+    # anchor (no stretch); after mouse-up it must fill W2.
+    for idx, (title, scale_lbl, hold_final) in enumerate(
+            (("Slow1xProbe", "1x", False), ("Slow2xProbe", "2x", True))):
+        rw0 = by1.get(title) or by0.get(title)
+        if not rw0:
+            report(f"resize_slow_{scale_lbl}_no_stretch_mid_drag", False, "probe missing")
+            report(f"resize_slow_{scale_lbl}_fills_after_resize", False, "probe missing")
+            continue
         erx = rw0["x"] / SCALE + rw0["w"] / SCALE - 1.5
         ery = rw0["y"] / SCALE + rw0["h"] / SCALE * 0.5
         qmp.move_abs(erx, ery, sw=W, sh=H); time.sleep(0.15)
         qmp.button("left", True); time.sleep(0.08)
-        for i in range(1, 13):
-            qmp.move_abs(erx + i * 8.0, ery, sw=W, sh=H); time.sleep(0.02)
-        qmp.button("left", False); time.sleep(0.8)
-        qmp.move_abs(*PARK, sw=W, sh=H); time.sleep(0.2)
-        rw1 = next((e for e in winlist("P149_RW") if e["title"] == "Resize1xProbe"), None)
-    rw_ppm = out / "shots" / "resize_1x.ppm"
-    qmp.execute("screendump", {"filename": str(rw_ppm)})
-    if rw0 and rw1 and rw1["w"] >= rw0["w"] + 100:
-        fills, pts = quadrants_fill(rw_ppm, (rw1["x"], rw1["y"], rw1["w"], rw1["h"]))
-        report("resize_1x_surface_fills_window_after_resize", bool(fills),
-               f"old_w={rw0['w']} new_w={rw1['w']} pts={pts}")
-    else:
-        report("resize_1x_surface_fills_window_after_resize", False,
-               f"rw0={rw0} rw1={rw1}")
+        steps1, steps2, step = 6, 6, 8.0
+        for i in range(1, steps1 + 1):
+            qmp.move_abs(erx + i * step, ery, sw=W, sh=H); time.sleep(0.02)
+        w1 = rw0["w"] + steps1 * int(step * SCALE)
+        w2 = rw0["w"] + (steps1 + steps2) * int(step * SCALE)
+        got1 = wait_slow(title, f"{w1}x{rw0['h']}", f"P149_S1_{idx}")
+        for i in range(steps1 + 1, steps1 + steps2 + 1):
+            qmp.move_abs(erx + i * step, ery, sw=W, sh=H); time.sleep(0.02)
+        time.sleep(0.2)
+        mid_ppm = out / "shots" / f"resize_slow_mid_{scale_lbl}.ppm"
+        qmp.execute("screendump", {"filename": str(mid_ppm)})
+        mid_win = next((e for e in winlist(f"P149_SM_{idx}") if e["title"] == title), None)
+        if mid_win and got1 and mid_win["w"] >= w2 - 2:
+            mid_ok, mid_pts = slow_mid_ok(mid_ppm, (mid_win["x"], mid_win["y"],
+                                                    mid_win["w"], mid_win["h"]), w1)
+            report(f"resize_slow_{scale_lbl}_no_stretch_mid_drag", bool(mid_ok),
+                   f"w1={w1} w2={mid_win['w']} pts={mid_pts}")
+        else:
+            report(f"resize_slow_{scale_lbl}_no_stretch_mid_drag", False,
+                   f"got1={got1} mid_win={mid_win}")
+        if hold_final:
+            got2 = wait_slow(title, f"{w2}x{rw0['h']}", f"P149_S2_{idx}")
+            qmp.button("left", False); time.sleep(0.35)
+        else:
+            qmp.button("left", False)
+            got2 = wait_slow(title, f"{w2}x{rw0['h']}", f"P149_S2_{idx}")
+        qmp.move_abs(*PARK, sw=W, sh=H); time.sleep(0.45)
+        fin_win = next((e for e in winlist(f"P149_SF_{idx}") if e["title"] == title), None)
+        fin_ppm = out / "shots" / f"resize_slow_final_{scale_lbl}.ppm"
+        qmp.execute("screendump", {"filename": str(fin_ppm)})
+        if got2 and fin_win and fin_win["w"] >= w2 - 2:
+            fills, pts = quadrants_fill(fin_ppm, (fin_win["x"], fin_win["y"],
+                                                  fin_win["w"], fin_win["h"]))
+            report(f"resize_slow_{scale_lbl}_fills_after_resize", bool(fills),
+                   f"w2={fin_win['w']} pts={pts}")
+        else:
+            report(f"resize_slow_{scale_lbl}_fills_after_resize", False,
+                   f"got2={got2} fin_win={fin_win}")
 
     # Top-of-screen probes: popup level 101 and full-screen level 1000 at y=0
     # must stay normal high-level windows, while explicit menubar extras

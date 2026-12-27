@@ -195,6 +195,10 @@ struct swin {
      * after mouse-up so the fixed anchor edge is preserved. */
     int resize_blit_latched;
     int resize_blit_part;
+    int32_t resize_scale_num_w;
+    int32_t resize_scale_den_w;
+    int32_t resize_scale_num_h;
+    int32_t resize_scale_den_h;
     uint32_t resize_seq;
     int64_t resize_pin_until_ns;
     int menubar_extra;
@@ -1952,6 +1956,10 @@ size_t sls_collect_visible_windows(ca_window_snapshot_t *out, size_t max_count) 
             out[n].resize_part = g_wins[i].resize_blit_latched
                                      ? g_wins[i].resize_blit_part
                                      : ((g_wins[i].wid == g_resize_wid) ? g_resize_part : 0);
+            out[n].resize_scale_num_w = g_wins[i].resize_scale_num_w;
+            out[n].resize_scale_den_w = g_wins[i].resize_scale_den_w;
+            out[n].resize_scale_num_h = g_wins[i].resize_scale_num_h;
+            out[n].resize_scale_den_h = g_wins[i].resize_scale_den_h;
             out[n].dragging = (g_wins[i].wid == g_drag_wid) ? 1 : 0;
             out[n].menubar_extra = g_wins[i].menubar_extra;
             out[n].traffic_hover = (g_wins[i].wid == g_hover_traffic_wid) ? 1 : 0;
@@ -3416,10 +3424,10 @@ static void handle_win_set_surface(mach_port_t reply_port, mach_msg_header_t *h)
     if (old_surf != surf)
         s->content_rev++;
     if (surf != NULL) {
-        /* End the 1:1 stale-surface window once the first new-size surface
-         * arrives after a resize, whatever its scale (a 1x surface on a 2x
-         * screen is half the window size, never equal to it). */
-        if (s->resize_blit_latched) {
+        /* Keep the resize protection armed for the whole drag: late surfaces
+         * arriving mid-drag must not let the remaining drag stretch. After
+         * mouse-up, the first new-size surface ends the post-resize guard. */
+        if (s->resize_blit_latched && !s->live_resizing) {
             int new_size = (old_surf == NULL);
             if (old_surf != NULL && (IOSurfaceGetWidth(surf) != IOSurfaceGetWidth(old_surf) ||
                                      IOSurfaceGetHeight(surf) != IOSurfaceGetHeight(old_surf))) {
@@ -5935,6 +5943,15 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
                         hit->live_resizing = 1;
                         hit->resize_blit_latched = 1;
                         hit->resize_blit_part = part;
+                        int32_t start_sw = 0, start_sh = 0;
+                        if (hit->surface != NULL) {
+                            start_sw = (int32_t)IOSurfaceGetWidth(hit->surface);
+                            start_sh = (int32_t)IOSurfaceGetHeight(hit->surface);
+                        }
+                        hit->resize_scale_num_w = hit->w > 0 ? hit->w : 1;
+                        hit->resize_scale_den_w = start_sw > 0 ? start_sw : hit->resize_scale_num_w;
+                        hit->resize_scale_num_h = hit->h > 0 ? hit->h : 1;
+                        hit->resize_scale_den_h = start_sh > 0 ? start_sh : hit->resize_scale_num_h;
                         mark_win_dirty_locked(hit);
                         dirty = 1;
                         suppress_delivery = 1;
@@ -6255,6 +6272,14 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
                 struct swin *rw = swin_find(g_resize_wid);
                 if (rw != NULL) {
                     rw->live_resizing = 0;
+                    if (rw->resize_blit_latched && rw->surface != NULL &&
+                        ca_resize_surface_matches_frame(
+                            rw->w, rw->h, (int32_t)IOSurfaceGetWidth(rw->surface),
+                            (int32_t)IOSurfaceGetHeight(rw->surface), rw->resize_scale_num_w,
+                            rw->resize_scale_den_w, rw->resize_scale_num_h,
+                            rw->resize_scale_den_h)) {
+                        rw->resize_blit_latched = 0;
+                    }
                     rw->resize_pin_until_ns = sky_mono_ns() + 32000000LL;
                     mark_win_dirty_locked(rw);
                     dirty = 1;

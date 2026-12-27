@@ -5,7 +5,7 @@
 /* GitHub #149 host regression tests:
  *  - short/wide panel (Dock/tooltip) shadows use the nine-slice cache
  *  - large resized windows share one canonical shadow cache entry
- *  - live-resize blits stay 1:1 and anchored to the fixed edge (no stretch)
+ *  - live-resize blits keep the start scale and fixed-edge anchor (no stretch)
  */
 #include <assert.h>
 #include <math.h>
@@ -89,7 +89,7 @@ static void test_resize_blit_anchor_no_stretch(void) {
     int ok_dims = 1, ok_anchor = 1;
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         int32_t x = 0, y = 0, w = 0, h = 0;
-        ca_resize_blit_rect(wx, wy, ww, wh, sw, sh, cases[i].part, &x, &y, &w, &h);
+        ca_resize_blit_rect(wx, wy, ww, wh, sw, sh, cases[i].part, 1, 1, 1, 1, &x, &y, &w, &h);
         if (w != sw || h != sh)
             ok_dims = 0;
         int32_t ex = wx + (cases[i].expect_r ? (ww - sw) : 0);
@@ -102,19 +102,29 @@ static void test_resize_blit_anchor_no_stretch(void) {
 }
 
 static void test_resize_blit_scope(void) {
-    /* 1:1 stale blit only while the live-resize latch is armed. */
-    check("resize_blit_live_stale_is_1to1", ca_use_resize_blit_1to1(1, 1920, 1224, 1840, 1224));
+    /* Scaled stale blit only while the live-resize latch is armed. */
+    check("resize_blit_live_stale_is_scaled", ca_use_resize_blit_scaled(1, 1920, 1224, 1840, 1224));
     /* A 1x surface (960x612) in a 2x-sized window (1920x1224) outside a live
-     * resize must take the slot scaling path, never the 1:1 crop path. */
+     * resize must take the normal scaling path, never the anchored crop path. */
     check("resize_blit_1x_surface_on_2x_screen_scales",
-          !ca_use_resize_blit_1to1(0, 1920, 1224, 960, 612));
-    /* First matching new-size surface ends the 1:1 window. */
-    check("resize_blit_matching_surface_clears_1to1",
-          !ca_use_resize_blit_1to1(1, 1920, 1224, 1920, 1224));
+          !ca_use_resize_blit_scaled(0, 1920, 1224, 960, 612));
+    /* A surface matching its frame at the start scale ends the guard. */
+    check("resize_blit_matching_surface_skips_guard",
+          !ca_use_resize_blit_scaled(1, 1920, 1224, 1920, 1224));
     /* Latched anchor part still applies after mouse-up (right edge drag). */
     int32_t x = 0, y = 0, w = 0, h = 0;
-    ca_resize_blit_rect(320, 116, 2080, 1224, 1920, 1224, WM_PART_RESIZE_R, &x, &y, &w, &h);
+    ca_resize_blit_rect(320, 116, 2080, 1224, 1920, 1224, WM_PART_RESIZE_R, 1, 1, 1, 1, &x, &y, &w,
+                        &h);
     check("resize_blit_anchor_after_mouseup", x == 320 && y == 116 && w == 1920 && h == 1224);
+    /* 1x app on 2x screen: late 168x80 surface draws at 2x (336x160) anchored. */
+    ca_resize_blit_rect(40, 800, 432, 160, 168, 80, WM_PART_RESIZE_R, 240, 120, 160, 80, &x, &y, &w,
+                        &h);
+    check("resize_blit_1x_late_surface_keeps_scale", x == 40 && y == 800 && w == 336 && h == 160);
+    check("resize_matches_frame_1x_and_2x",
+          ca_resize_surface_matches_frame(432, 160, 216, 80, 240, 120, 160, 80) &&
+              ca_resize_surface_matches_frame(432, 160, 432, 160, 240, 240, 160, 160));
+    check("resize_stale_surface_not_final",
+          !ca_resize_surface_matches_frame(432, 160, 168, 80, 240, 120, 160, 80));
 }
 
 static void test_dock_shell_shadow_cache(void) {

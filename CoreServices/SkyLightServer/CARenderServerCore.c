@@ -2978,16 +2978,17 @@ static void composite_window_in_clip_locked(uint8_t *base, size_t bpr, struct ca
         ca_alacritty_surface_crop(win->titled, surf_h, win->title, g_disp.backing_scale, &crop_top,
                                   &crop_bot);
         /* While a live resize is in flight the WM has already applied the new
-         * frame, but the client may still be presenting the previous backing
-         * surface during the latched live-resize window (resize start through
-         * mouse-up until the first new-size surface).  Lay the stale surface
-         * out 1:1 anchored to the fixed edge for that window; every other
-         * surface/window size mismatch keeps normal scaling. */
+         * frame, but the client may still be presenting a previous or late
+         * backing surface. Lay it out at the surface-to-window scale captured
+         * at resize start (1:1 for 2x, 2x for a 1x app on a 2x screen), anchored
+         * to the fixed edge; every other mismatch keeps normal scaling. */
         int32_t blit_x = win->x, blit_y = win->y, blit_w = win->w, blit_h = win->h;
         if (win->surface != NULL && crop_top == 0 && crop_bot == 0 &&
-            ca_use_resize_blit_1to1(win->resize_blit, win->w, win->h, surf_w, surf_h)) {
+            ca_use_resize_blit_scaled(win->resize_blit, win->w, win->h, surf_w, surf_h)) {
             ca_resize_blit_rect(win->x, win->y, win->w, win->h, surf_w, surf_h, win->resize_part,
-                                &blit_x, &blit_y, &blit_w, &blit_h);
+                                win->resize_scale_num_w, win->resize_scale_den_w,
+                                win->resize_scale_num_h, win->resize_scale_den_h, &blit_x, &blit_y,
+                                &blit_w, &blit_h);
             struct ca_clip br = {blit_x, blit_y, blit_x + blit_w, blit_y + blit_h};
             clip = clip_intersect(clip, br);
         }
