@@ -3,6 +3,7 @@ FRAMEWORK = _StoreKit_SwiftUI
 FMWK_VERSION = A
 MK_WERROR = no
 SUBDIR =
+MACOS_VERSION_MIN = 15.0
 
 SRCS = _StoreKit_SwiftUI.m
 HEADERS = Headers/_StoreKit_SwiftUI.h
@@ -47,7 +48,9 @@ LDFLAGS = -Wl,-syslibroot,${SYSROOT_DIR} \
 
 ${_SKS_SWIFT_OBJ}: ${.CURDIR}/_StoreKit_SwiftUI.swift
 	. "${ROOT_SOURCE_DIR}/tools/lib/toolchain-env.sh"; \
-	eden_toolchain_init "${_SKS_ARCH}" "${ROOT_SOURCE_DIR}" "${ROOT_BINARY_DIR}"; \
+	ROOT="${ROOT_SOURCE_DIR}" \
+	BUILD_ROOT="${ROOT_BINARY_DIR:U${BUILD_ROOT:U${SYSROOT_DIR:U:H}}}" \
+		eden_toolchain_init "${_SKS_ARCH}"; \
 	_sdk="$$(eden_find_sdk)"; _swiftc="$$(eden_find_swiftc)"; \
 	"$$_swiftc" -O -wmo -parse-as-library -enable-library-evolution \
 		-module-name _StoreKit_SwiftUI \
