@@ -19,6 +19,199 @@ static bool dock_min_exists_cb(const char *path, void *ctx) {
     return (path && path[0] && access(path, F_OK) == 0);
 }
 
+#define DOCK_INFO_CACHE_MAX 32
+typedef struct {
+    int used;
+    char bundle[256];
+    time_t mtime;
+    off_t size;
+    int background;
+} dock_info_cache_t;
+static pthread_mutex_t g_info_cache_lock = PTHREAD_MUTEX_INITIALIZER;
+static dock_info_cache_t g_info_cache[DOCK_INFO_CACHE_MAX];
+static unsigned g_info_cache_next;
+
+static CFDictionaryRef dock_load_info_plist(const char *plist_path) {
+    int fd = open(plist_path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return NULL;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 ||
+        st.st_size > 1024 * 1024) {
+        close(fd);
+        return NULL;
+    }
+    size_t sz = (size_t)st.st_size;
+    uint8_t *buf = (uint8_t *)malloc(sz);
+    if (!buf) {
+        close(fd);
+        return NULL;
+    }
+    size_t got = 0;
+    while (got < sz) {
+        ssize_t n = read(fd, buf + got, sz - got);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+            break;
+        got += (size_t)n;
+    }
+    close(fd);
+    if (got != sz) {
+        free(buf);
+        return NULL;
+    }
+    CFDataRef data = CFDataCreate(kCFAllocatorDefault, buf, (CFIndex)sz);
+    free(buf);
+    if (!data)
+        return NULL;
+    CFPropertyListRef plist = CFPropertyListCreateWithData(kCFAllocatorDefault, data,
+                                                           kCFPropertyListImmutable, NULL, NULL);
+    CFRelease(data);
+    if (!plist)
+        return NULL;
+    if (CFGetTypeID(plist) != CFDictionaryGetTypeID()) {
+        CFRelease(plist);
+        return NULL;
+    }
+    return (CFDictionaryRef)plist;
+}
+
+static bool dock_plist_bool_value(CFDictionaryRef dict, CFStringRef key) {
+    if (!dict || !key)
+        return false;
+    CFTypeRef value = CFDictionaryGetValue(dict, key);
+    if (!value)
+        return false;
+    if (CFGetTypeID(value) == CFBooleanGetTypeID())
+        return CFBooleanGetValue((CFBooleanRef)value) ? true : false;
+    if (CFGetTypeID(value) == CFNumberGetTypeID()) {
+        int iv = 0;
+        if (CFNumberGetValue((CFNumberRef)value, kCFNumberIntType, &iv))
+            return iv != 0;
+        return false;
+    }
+    if (CFGetTypeID(value) == CFStringGetTypeID()) {
+        CFStringRef s = (CFStringRef)value;
+        return CFStringCompare(s, CFSTR("true"), kCFCompareCaseInsensitive) == kCFCompareEqualTo ||
+               CFStringCompare(s, CFSTR("yes"), kCFCompareCaseInsensitive) == kCFCompareEqualTo ||
+               CFStringCompare(s, CFSTR("1"), 0) == kCFCompareEqualTo;
+    }
+    return false;
+}
+
+static bool dock_bundle_plist_is_background(const char *bundle_path) {
+    if (!bundle_path || !bundle_path[0])
+        return false;
+    char plist_path[384];
+    snprintf(plist_path, sizeof(plist_path), "%s/Contents/Info.plist", bundle_path);
+    struct stat st;
+    if (stat(plist_path, &st) != 0 || !S_ISREG(st.st_mode))
+        return false;
+
+    pthread_mutex_lock(&g_info_cache_lock);
+    int slot = -1, free_slot = -1;
+    for (int i = 0; i < DOCK_INFO_CACHE_MAX; i++) {
+        if (g_info_cache[i].used && strcmp(g_info_cache[i].bundle, bundle_path) == 0) {
+            slot = i;
+            break;
+        }
+        if (!g_info_cache[i].used && free_slot < 0)
+            free_slot = i;
+    }
+    if (slot >= 0 && g_info_cache[slot].mtime == st.st_mtime &&
+        g_info_cache[slot].size == st.st_size) {
+        bool cached = g_info_cache[slot].background != 0;
+        pthread_mutex_unlock(&g_info_cache_lock);
+        return cached;
+    }
+    pthread_mutex_unlock(&g_info_cache_lock);
+
+    bool background = false;
+    CFDictionaryRef dict = dock_load_info_plist(plist_path);
+    if (dict) {
+        background = dock_plist_bool_value(dict, CFSTR("LSUIElement")) ||
+                     dock_plist_bool_value(dict, CFSTR("LSBackgroundOnly"));
+        CFRelease(dict);
+    }
+
+    pthread_mutex_lock(&g_info_cache_lock);
+    if (slot < 0) {
+        slot = (free_slot >= 0) ? free_slot : (int)(g_info_cache_next++ % DOCK_INFO_CACHE_MAX);
+    }
+    memset(&g_info_cache[slot], 0, sizeof(g_info_cache[slot]));
+    g_info_cache[slot].used = 1;
+    strncpy(g_info_cache[slot].bundle, bundle_path, sizeof(g_info_cache[slot].bundle) - 1);
+    g_info_cache[slot].mtime = st.st_mtime;
+    g_info_cache[slot].size = st.st_size;
+    g_info_cache[slot].background = background ? 1 : 0;
+    pthread_mutex_unlock(&g_info_cache_lock);
+    return background;
+}
+
+static bool dock_pid_bundle_path(pid_t pid, char *bundle, size_t cap) {
+    if (pid <= 0 || !g_proc_pidpath_fn || !bundle || cap == 0)
+        return false;
+    char exe[512];
+    if (dock_min_pidpath_cb(pid, exe, sizeof(exe), NULL) <= 0)
+        return false;
+    const char *marker = strstr(exe, "/Contents/MacOS/");
+    if (!marker)
+        return false;
+    size_t blen = (size_t)(marker - exe);
+    if (blen == 0 || blen >= cap)
+        return false;
+    memcpy(bundle, exe, blen);
+    bundle[blen] = '\0';
+    return true;
+}
+
+#define DOCK_POLICY_CACHE_MAX 32
+typedef struct {
+    pid_t pid;
+    int policy; /* -1 unknown, 0 regular, 1 accessory, 2 prohibited */
+} dock_policy_cache_t;
+static dock_policy_cache_t g_policy_cache[DOCK_POLICY_CACHE_MAX];
+static int g_policy_cache_count;
+
+static void dock_app_policy_cache_clear(void) {
+    g_policy_cache_count = 0;
+}
+
+static int dock_pid_current_policy(pid_t pid) {
+    if (pid <= 0)
+        return -1;
+    for (int i = 0; i < g_policy_cache_count; i++) {
+        if (g_policy_cache[i].pid == pid)
+            return g_policy_cache[i].policy;
+    }
+    int policy = -1;
+    if (SLSGetApplicationActivationPolicy(SLSMainConnectionID(), pid, &policy) !=
+            kSLSErrorSuccess ||
+        policy < 0 || policy > 2)
+        policy = -1;
+    if (g_policy_cache_count < DOCK_POLICY_CACHE_MAX) {
+        g_policy_cache[g_policy_cache_count].pid = pid;
+        g_policy_cache[g_policy_cache_count].policy = policy;
+        g_policy_cache_count++;
+    }
+    return policy;
+}
+
+/* Follow the app's current activation policy when one has been reported by
+ * AppKit, otherwise fall back to the bundle's real Info.plist. */
+static bool dock_app_is_background(pid_t pid, const char *bundle_path) {
+    int policy = dock_pid_current_policy(pid);
+    if (policy >= 0)
+        return policy != 0;
+    char bundle[384];
+    if ((!bundle_path || !bundle_path[0]) && dock_pid_bundle_path(pid, bundle, sizeof(bundle)))
+        bundle_path = bundle;
+    if (bundle_path && bundle_path[0])
+        return dock_bundle_plist_is_background(bundle_path);
+    return false;
+}
+
 /* Window-ID -> (PID, app_name) owner cache populated from CA_MSG_WM_QUERY.
  * AppKit client-side-decorated windows omit SLSSetWindowTitle so wi->title is empty;
  * tracking focused_wid -> (active_pid, active_app) groups them accurately under their app. */
@@ -267,6 +460,7 @@ static void dock_tile_attach_window(dock_tile_t *t, const ca_win_info_t *wi, pid
 void dock_rebuild_tiles_locked(const ca_msg_win_list_rep_t *wl) {
     dock_init_pinned_apps_locked();
     g_tile_count = 0;
+    dock_app_policy_cache_clear();
     dock_owner_prune(wl);
 
     /* 1. Pinned apps (from com.apple.dock.plist or default Alacritty-first list) */
@@ -307,6 +501,10 @@ void dock_rebuild_tiles_locked(const ca_msg_win_list_rep_t *wl) {
                     }
                 }
             }
+
+            /* #151: accessory/background apps (e.g. Beacon) get no Dock tile. */
+            if (dock_app_is_background(opid, NULL))
+                continue;
 
             int matched = 0;
             for (int j = 0; j < g_tile_count; j++) {
@@ -354,16 +552,22 @@ void dock_rebuild_tiles_locked(const ca_msg_win_list_rep_t *wl) {
             pid_t wpid =
                 opid > 0 ? opid : dock_find_pid_for_app(eff_name, NULL, bpath, sizeof(bpath));
             if (!bpath[0]) {
-                char cand[256];
-                snprintf(cand, sizeof(cand), "/Applications/%s.app", eff_name);
-                if (access(cand, F_OK) == 0) {
-                    strncpy(bpath, cand, sizeof(bpath) - 1);
-                } else {
-                    snprintf(cand, sizeof(cand), "/usr/local/share/%s.app", eff_name);
-                    if (access(cand, F_OK) == 0)
+                static const char *const app_dirs[] = {
+                    "/Applications", "/System/Applications", "/System/Library/CoreServices",
+                    "/Applications/Utilities", "/usr/local/share"};
+                for (size_t di = 0; di < sizeof(app_dirs) / sizeof(app_dirs[0]); di++) {
+                    char cand[256];
+                    snprintf(cand, sizeof(cand), "%s/%s.app", app_dirs[di], eff_name);
+                    if (access(cand, F_OK) == 0) {
                         strncpy(bpath, cand, sizeof(bpath) - 1);
+                        break;
+                    }
                 }
             }
+            /* #151: also filter by resolved PID or bundle path when SkyLight
+             * did not report owner_pid (e.g. panel launched from a shell). */
+            if (dock_app_is_background(wpid, bpath[0] ? bpath : NULL))
+                continue;
             for (int j = 0; j < g_tile_count; j++) {
                 if (g_tiles[j].kind != DOCK_TILE_PINNED && g_tiles[j].kind != DOCK_TILE_TRANSIENT)
                     continue;
@@ -422,6 +626,9 @@ void dock_rebuild_tiles_locked(const ca_msg_win_list_rep_t *wl) {
                     }
                 }
             }
+            /* #151: never create minimized tiles for background-only panels. */
+            if (dock_app_is_background(opid, NULL))
+                continue;
             dock_tile_t *t = &g_tiles[g_tile_count++];
             memset(t, 0, sizeof(*t));
             t->used = 1;
@@ -504,6 +711,10 @@ void dock_rebuild_tiles_locked(const ca_msg_win_list_rep_t *wl) {
                     dock_icon_entry_t *ic = dock_load_icon_locked(t->app_path);
                     t->icon_src = ic ? ic->source_kind : 0;
                 }
+            }
+            if (dock_app_is_background(t->pid, t->app_path[0] ? t->app_path : NULL)) {
+                g_tile_count--;
+                continue;
             }
             dock_format_minimized_label(wi->title, t->app_name, t->name, sizeof(t->name));
         }

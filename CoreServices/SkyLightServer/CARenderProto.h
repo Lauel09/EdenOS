@@ -74,6 +74,8 @@
 /* Per-window interactive input sub-rect (window-relative physical pixels;
  * enabled=0 restores full-window hit-testing). */
 #define CA_MSG_WIN_SET_INPUT_RECT 50142
+/* Runtime NSApplicationActivationPolicy lookup for Dock tile visibility. */
+#define CA_MSG_APP_POLICY_QUERY 50143
 
 #define CA_DRAG_PBOARD_MAX 128
 
@@ -136,6 +138,7 @@
 #define CA_WM_ACT_GRAB_BEGIN 14u
 #define CA_WM_ACT_GRAB_END 15u
 #define CA_WM_ACT_SET_KEY 16u /* AppKit became key; focus without raising/reordering */
+#define CA_WM_ACT_SET_ACTIVATION_POLICY 17u /* current NSApplicationActivationPolicy */
 
 /* Modal input grab flags (CA_WM_ACT_GRAB_BEGIN in req->w) */
 #define CA_INPUT_GRAB_DEFAULT 0u
@@ -843,5 +846,16 @@ typedef struct ca_msg_win_set_input_rect_req {
     int32_t w;
     int32_t h;
 } ca_msg_win_set_input_rect_req_t;
+
+typedef struct ca_msg_app_policy_req {
+    mach_msg_header_t header;
+    int32_t pid;
+} ca_msg_app_policy_req_t;
+
+typedef struct ca_msg_app_policy_rep {
+    mach_msg_header_t header;
+    int32_t status;
+    int32_t policy; /* 0 regular, 1 accessory, 2 prohibited; -1 if never set */
+} ca_msg_app_policy_rep_t;
 
 #endif /* _CA_RENDER_PROTO_H_ */

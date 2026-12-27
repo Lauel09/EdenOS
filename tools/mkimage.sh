@@ -611,6 +611,14 @@ stage_root() {
         mkdir -p "$STAGE/root"
         cp -R "$_root_real/." "$STAGE/root/" || die "failed to copy $ROOT_DIR"
     fi
+    # macOS clonefile/cp strips setuid/setgid bits; restore them so setuid
+    # utilities (su, etc.) remain privileged inside the built image.
+    (cd "$_root_real" && find . -perm -4000 -print) | while IFS= read -r _sp; do
+        chmod u+s "$STAGE/root/$_sp" 2>/dev/null || true
+    done
+    (cd "$_root_real" && find . -perm -2000 -print) | while IFS= read -r _sp; do
+        chmod g+s "$STAGE/root/$_sp" 2>/dev/null || true
+    done
     if [ "$REAL" = 1 ]; then stage_minimal_root; fi
     if [ -n "$KERNEL" ]; then
         [ -f "$KERNEL" ] || die "kernel not found: $KERNEL"

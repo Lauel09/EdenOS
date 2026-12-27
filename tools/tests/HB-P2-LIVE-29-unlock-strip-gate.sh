@@ -342,8 +342,8 @@ try:
     qmp.ctrl_cmd_q()
     time.sleep(4.0)
 
-    # Unlock by typing password "eden" + Enter
-    qmp.type_text("eden\n")
+    # Unlock by typing password "edenpass" + Enter
+    qmp.type_text("edenpass\n")
     time.sleep(2.0)
     _, post_unlock_0_img = qmp.screendump(os.path.join(gate_out, f"p2-live-29-post-unlock-0-{arch}.png"))
     time.sleep(3.0)
