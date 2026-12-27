@@ -261,6 +261,41 @@ static BOOL DUIsHiddenSystemPartition(DUDiskItem *item) {
         }
     }
 
+    /* Compute real sibling-volume usage & visible volume count per whole disk. */
+    for (NSString *whole in childrenByWhole) {
+        NSArray<DUDiskItem *> *siblings = childrenByWhole[whole];
+        uint64_t totalMountedUsed = 0;
+        NSUInteger visibleVolCount = 0;
+        for (DUDiskItem *sib in siblings) {
+            if (!DUIsHiddenSystemPartition(sib) &&
+                (sib.isMounted || sib.isMountable || sib.volumeKind.length > 0 ||
+                 sib.volumeName.length > 0)) {
+                visibleVolCount++;
+            }
+            if (sib.hasUsageStats) {
+                totalMountedUsed += sib.usedBytes;
+            }
+        }
+        DUDiskItem *parentWhole = byName[whole];
+        if (parentWhole != nil) {
+            parentWhole.volumeCountOnDisk = visibleVolCount;
+            parentWhole.otherVolumesBytes = 0;
+        }
+        for (DUDiskItem *sib in siblings) {
+            sib.volumeCountOnDisk = (visibleVolCount > 0) ? visibleVolCount : 1;
+            if (sib.hasUsageStats && totalMountedUsed >= sib.usedBytes) {
+                sib.otherVolumesBytes = totalMountedUsed - sib.usedBytes;
+            } else {
+                sib.otherVolumesBytes = 0;
+            }
+        }
+    }
+    for (DUDiskItem *whole in wholeDisks) {
+        if (whole.volumeCountOnDisk == 0 && (whole.isMounted || whole.isMountable)) {
+            whole.volumeCountOnDisk = 1;
+        }
+    }
+
     NSMutableArray<DUDiskItem *> *internalItems = [NSMutableArray array];
     NSMutableArray<DUDiskItem *> *externalItems = [NSMutableArray array];
     NSMutableArray<DUDiskItem *> *imageItems = [NSMutableArray array];
@@ -419,6 +454,61 @@ static BOOL DUIsHiddenSystemPartition(DUDiskItem *item) {
         }
     }
     return [parts componentsJoinedByString:@" · "];
+}
+
+- (NSString *)subtitleLine1 {
+    if (self.isWhole && !self.isMounted && self.volumeType.length == 0) {
+        if (self.deviceProtocol.length > 0) {
+            return [NSString stringWithFormat:@"%@ %@ Physical Disk", self.locationDescription,
+                                              self.deviceProtocol];
+        }
+        return [NSString stringWithFormat:@"%@ Physical Disk", self.locationDescription];
+    }
+    if (self.volumeType.length > 0) {
+        return [NSString stringWithFormat:@"%@ Volume", self.volumeType];
+    }
+    if (self.volumeKind.length > 0) {
+        return [NSString stringWithFormat:@"%@ Volume", self.volumeKind];
+    }
+    if (self.mediaContent.length > 0) {
+        return self.mediaContent;
+    }
+    return @"Unformatted Volume";
+}
+
+- (NSString *)subtitleLine2 {
+    NSMutableArray<NSString *> *parts = [NSMutableArray array];
+    if (self.isBootVolume) {
+        [parts addObject:@"Startup Volume"];
+    } else if (self.isWhole) {
+        [parts addObject:self.partitionMapDescription ?: @"Physical Disk"];
+    } else if (self.isMounted) {
+        [parts addObject:@"Mounted"];
+    } else {
+        [parts addObject:@"Not Mounted"];
+    }
+    if (self.bsdName.length > 0) {
+        [parts addObject:[NSString stringWithFormat:@"/dev/%@", self.bsdName]];
+    }
+    return [parts componentsJoinedByString:@" · "];
+}
+
+- (NSString *)capacityBoxCaption {
+    if (self.isWhole) {
+        if (self.volumeCountOnDisk == 1) {
+            return @"1 VOLUME";
+        }
+        if (self.volumeCountOnDisk > 1) {
+            return
+                [NSString stringWithFormat:@"%lu VOLUMES", (unsigned long)self.volumeCountOnDisk];
+        }
+        return @"PHYSICAL DISK";
+    }
+    if (self.volumeCountOnDisk > 1) {
+        return [NSString
+            stringWithFormat:@"SHARED BY %lu VOLUMES", (unsigned long)self.volumeCountOnDisk];
+    }
+    return @"1 VOLUME";
 }
 
 - (BOOL)hasUsageStats {

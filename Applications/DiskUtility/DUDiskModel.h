@@ -57,11 +57,16 @@ typedef NS_ENUM(NSInteger, DUDiskViewMode) {
 @property (nonatomic, assign) uint64_t usedBytes;
 @property (nonatomic, assign) uint64_t availableBytes;
 @property (nonatomic, assign) uint64_t freeBytes;
+@property (nonatomic, assign) uint64_t otherVolumesBytes;
+@property (nonatomic, assign) NSUInteger volumeCountOnDisk;
 
 @property (nonatomic, copy) NSArray<DUDiskItem *> *children;
 
 @property (nonatomic, readonly) NSString *displayName;
 @property (nonatomic, readonly) NSString *subtitleText;
+@property (nonatomic, readonly) NSString *subtitleLine1;
+@property (nonatomic, readonly) NSString *subtitleLine2;
+@property (nonatomic, readonly) NSString *capacityBoxCaption;
 @property (nonatomic, readonly) NSString *locationDescription;
 @property (nonatomic, readonly) NSString *connectionDescription;
 @property (nonatomic, readonly) NSString *partitionMapDescription;
