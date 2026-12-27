@@ -53,6 +53,8 @@ def metrics():
     out.update({k: float(v) for k, v in re.findall(r"#define HM_(\w+)_PT\s+([\d.]+)", text)
                 if k in ("TITLEBAR_HEIGHT", "MENUBAR_HEIGHT")})
     out.update({k: float(v) for k, v in re.findall(r"#define HM_SS_(\w+)_PT\s+([\d.]+)", text)})
+    out.update({k: float(v) for k, v in re.findall(r"#define HM_SS_(\w+)\s+([\d.]+)", text)
+                if k in ("GRID_BANDS_N",)})
     return out
 
 
@@ -198,9 +200,19 @@ class Desktop(Probes):
         self.check(f"speed-{name}", ok, info)
 
     # --- Settings window -----------------------------------------------------
+    def titlebar_probes(self):
+        m = self.m
+        grid_h = (m["TOOLBAR_H"] + m["GRID_BANDS_N"] * m["GRID_BAND_H"] +
+                  (m["GRID_BANDS_N"] - 1) * m["GRID_HAIRLINE"])
+        centered = (H - grid_h - m["TITLEBAR_HEIGHT"]) / 2 + m["TITLEBAR_HEIGHT"] / 2
+        return centered, 45.0, 100.0
+
     def origin(self):
         """Presses the title bar; on release the server logs the window's exact origin."""
-        for y in (100, 45) * 4 if self.org is None or self.org[1] > 60 else (45, 100) * 4:
+        centered, top, legacy = self.titlebar_probes()
+        ys = ((centered, top, legacy) if self.org is None or self.org[1] > 60
+              else (top, centered, legacy))
+        for y in ys * 4:
             n = len(self.log())
             self.press(W / 2, y)
             m = self.wait_log(r"wm drag-end wid=(\d+) origin=\((-?\d+),(-?\d+)\)", n, 0.5)
