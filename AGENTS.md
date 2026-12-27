@@ -58,7 +58,7 @@ One app, one milestone, one worktree from the newest `origin/main` (`sh tools/fl
 1. **Look first:** scan with `/usr/bin/python3 tools/tests/desktop-e2e/audit_real_apps.py --objc-only` to list what is missing. `main` is the only base: do not search or wait for other branches.
 2. **Find what is missing, in bulk:**
    - Missing symbols stop the app from starting. List them all without a VM (`nm`, `dyld_info`) and fix them together until none are left.
-   - Missing methods appear while it runs. Add temporary stubs that log their name and return nil or zero, until 15-20 are missing or the app gets no further.
+   - Missing methods appear while it runs. Add temporary stubs that log their name and return nil or zero, until 15-20 are missing or the app gets no further. Mark each with `EDEN_TEMP_STUB`.
 3. **Write them all in one go:** real behavior, with one macOS comparison test per class.
 4. **Run, debug, commit.** Repeat from step 2 until the milestone works.
 5. **Finish:** merge the newest `origin/main`, run the batch checks once, open one PR, stop. No temporary stub stays in the PR.
@@ -79,6 +79,10 @@ Rebuild outdated frameworks; `--allow-outdated` runs are not evidence. Judge win
 ## Work & Batches
 - **One issue or PR at a time,** the one your prompt names. Finish it, open or update its PR, then stop. Do not pick more work yourself.
 - **Your own worktree:** `sh tools/fleet/track.sh new <name>` from the newest `origin/main`. Never edit another worktree or the main checkout. Commit by exact path.
+- **Big changes start with a plan.** Before writing a new subsystem, a replacement for one, or a new connection between processes, send a plan of at most 20 lines: which process owns what, data formats, what happens when a process crashes or hangs, and which old code is deleted. Start after the maintainer approves it.
+- **Replace, do not add beside.** The PR that adds the real version deletes the old or fake one, with no fallback to it.
+- **No stubs.** `python3 -I tools/dev/check-stubs.py` must pass; CI runs it on every PR. Unfinished parts are left out and listed under "Known gaps", never faked. If macOS really does nothing in a method, write `// MACOS-NOOP: <reason and how it was checked>` inside it.
+- **Finished means a real app does a real job** with it on EdenOS, not only that a test passes.
 - **New bugs you find:** fix them if they block your issue, otherwise report them in the PR so that an issue can be opened.
 - **Fix a failed review first.**
 - **Each fix:** `arm64` build, a test that fails before and passes after, comparison with macOS, and one affected app if an app needed it. Screenshot only if something looks different.
