@@ -1,11 +1,19 @@
 #!/bin/bash
 # Prunes stale EdenOS fleet images, claims, worktrees, objdirs, sysroots, and scratch outputs.
-#   clean.sh           full pass (every 30 min)
-#   clean.sh --quick   only temporary VM images and leaked image staging (every minute, and after each regression gate)
+#   clean.sh           full pass
+#   clean.sh --quick   only temporary VM images and leaked image staging
+#   clean.sh --auto    full pass if FULL_INTERVAL_MIN (default 30) min have passed since the last one, else quick
 # DRY=1 prints what would go. Every pass that frees something is recorded in fleet/space.log.
 set -u
+MODE="full"
+case "${1:-}" in
+    --quick) MODE="quick" ;;
+    --auto)  MODE="auto" ;;
+esac
 QUICK=0
-[ "${1:-}" = "--quick" ] && QUICK=1
+[ "$MODE" = "quick" ] && QUICK=1
+FULL_DONE=0
+FULL_INTERVAL_MIN=${FULL_INTERVAL_MIN:-30}
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 if [ -n "${FLEET_DIR:-}" ] && [ -d "$FLEET_DIR" ]; then
     FLEET="$FLEET_DIR"
@@ -40,6 +48,18 @@ LOW_GB=${LOW_GB:-$TARGET_GB}
 CCACHE_CAP_GB=${CCACHE_CAP_GB:-4}
 START_KB=$(free_kb)
 
+file_mtime() { stat -f %m "$1" 2>/dev/null || stat -c %Y "$1" 2>/dev/null || echo 0; }
+full_pass_due() {
+    local stamp="$FLEET/.last_full_clean" last now
+    [ -f "$stamp" ] || return 0
+    last=$(file_mtime "$stamp")
+    now=$(date +%s)
+    [ $((now - last)) -ge $(( ${FULL_INTERVAL_MIN:-30} * 60 )) ]
+}
+if [ "$MODE" = "auto" ]; then
+    if full_pass_due; then QUICK=0; else QUICK=1; fi
+fi
+
 # One pass at a time. The lock names its owner, so a killed pass does not block the next one.
 LOCK="$FLEET/.clean_lock"
 if [ "$DRY" != 1 ]; then
@@ -60,35 +80,42 @@ finish() {
     if [ "$QUICK" = 0 ] || [ "$got" -ge 1 ] || [ "${end_kb:-0}" -lt $((LOW_GB * 1048576)) ]; then
         echo "$(date '+%F %H:%M:%S') mode=$([ "$QUICK" = 1 ] && echo quick || echo full) free_gb=$((${end_kb:-0} / 1048576)) change_gb=$got" >> "$FLEET/space.log"
     fi
+    if [ "$QUICK" = 0 ] && [ "${FULL_DONE:-0}" = 1 ]; then
+        touch "$FLEET/.last_full_clean" 2>/dev/null || true
+    fi
     rm -rf "$LOCK"
 }
 trap finish EXIT
 trap 'exit 1' INT TERM
 
-file_mtime() { stat -f %m "$1" 2>/dev/null || stat -c %Y "$1" 2>/dev/null || echo 0; }
-
 # Temporary VM images and leaked image staging. Gates build ~4 GB per run in /tmp, up to one a
 # minute, and mkimage.sh cannot remove its staging folder when it is killed with SIGKILL.
 # Only images go here: logs and screenshots stay until the full pass.
 quick_sweep() {
-    local age open_all cmds tmp f d top
+    local age open_all cmds tmp tmp_root f d top
     age=${QUICK_AGE_MIN:-5}
     [ "${START_KB:-0}" -lt $((LOW_GB * 1048576)) ] && [ "$age" -gt 3 ] && age=3
     # without a list of open files nothing can be judged unused
     open_all=$(lsof -Fn 2>/dev/null | sed -n 's/^n//p' | sort -u)
     [ -n "$open_all" ] || { log "quick: no lsof output, skipped"; return 0; }
     cmds=$(ps -axww -o command= 2>/dev/null)
-    for d in /private/tmp/hb-* /private/tmp/HB-* /private/tmp/p[0-9]-* /private/tmp/P[0-9]-* /private/tmp/eden-* /private/tmp/app-* /private/tmp/APP-* /private/tmp/*-gate /private/tmp/*-gate-* /private/tmp/slot*; do
-        [ -d "$d" ] || continue
-        top=${d#/private}
-        # still being written (a gate logs while it runs), or named by a running command: leave it alone
-        [ -z "$(find "$d" -mmin -"$age" -print -quit 2>/dev/null)" ] || continue
-        grep -qE -- "$top(/|[[:space:]]|\$)" <<< "$cmds" && continue
-        find "$d" -type f \( -name '*.img' -o -name '*.qcow2' -o -name '*.hfs' \) 2>/dev/null |
-        while IFS= read -r f; do
-            grep -qxF -- "$f" <<< "$open_all" || rmv "$f"
-        done
-    done
+    tmp_root=${TMP_SWEEP_ROOT:-/private/tmp}
+    if [ -d "$tmp_root" ]; then
+        while IFS= read -r d; do
+            [ -d "$d" ] && [ ! -L "$d" ] || continue
+            protected_path "$d" && continue
+            top=${d#/private}
+            # still being written (a gate logs while it runs), or named by a running command: leave it alone
+            [ -z "$(find "$d" -mmin -"$age" -print -quit 2>/dev/null)" ] || continue
+            grep -qE -- "$top(/|[[:space:]]|\$)" <<< "$cmds" && continue
+            find "$d" -type f \( -name '*.img' -o -name '*.qcow2' -o -name '*.hfs' \) 2>/dev/null |
+            while IFS= read -r f; do
+                grep -qxF -- "$f" <<< "$open_all" && continue
+                grep -qF -- "${f%/*}" <<< "$cmds" && continue
+                protected_path "$f" || rmv "$f"
+            done
+        done < <(find "$tmp_root" -mindepth 1 -maxdepth 1 -type d -user "$(id -u)" ! -name 'com.apple.*' 2>/dev/null)
+    fi
     tmp=$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null) || return 0
     tmp=${tmp%/}
     [ -d "$tmp" ] || return 0
@@ -101,33 +128,30 @@ quick_sweep() {
         rmv "$d"
     done
 }
-# Track workspaces (tracks/*/build) keep their own evidence images, ~7 GB per run.
+# Track workspaces (tracks/*/build) keep their own evidence/gate/vm-img images, ~7 GB per run.
 # Only images go; logs and screenshots stay.
 track_sweep() {
-    local root age open_all cmds f c g keep
+    local root age open_all cmds f d dirs=()
     root=$(cd "$FLEET/.." && pwd) || return 0
     [ -d "$root/tracks" ] || return 0
     age=${EVIDENCE_AGE_MIN:-10}
     open_all=$(lsof -Fn 2>/dev/null | sed -n 's/^n//p' | sort -u)
     [ -n "$open_all" ] || return 0
     cmds=$(ps -axww -o command= 2>/dev/null)
-    find "$root"/tracks/*/build/evidence "$root"/tracks/*/build/out -type f \
-        \( -name '*.img' -o -name '*.qcow2' -o -name '*.hfs' \) -mmin +"$age" 2>/dev/null |
-    while IFS= read -r f; do
-        grep -qxF -- "$f" <<< "$open_all" && continue
-        # a run that is between steps still names its image folder
-        grep -qF -- "${f%/*}" <<< "$cmds" && continue
-        keep=0
-        while IFS= read -r g; do
-            case "$g" in ''|'#'*) continue ;; esac
-            set -f
-            for c in $(printf %s "${f#"$root"/tracks/}" | tr / ' '); do
-                case "$c" in $g) keep=1 ;; esac
-            done
-            set +f
-        done < <(cat "$FLEET/keep.txt" 2>/dev/null)
-        [ "$keep" = 1 ] || rmv "$f"
+    for d in "$root"/tracks/*/build/evidence "$root"/tracks/*/build/out \
+             "$root"/tracks/*/build/gate-* "$root"/tracks/*/build/vm-img-*; do
+        [ -d "$d" ] && dirs+=("$d")
     done
+    if [ "${#dirs[@]}" -gt 0 ]; then
+        find "${dirs[@]}" -type f \
+            \( -name '*.img' -o -name '*.qcow2' -o -name '*.hfs' \) -mmin +"$age" 2>/dev/null |
+        while IFS= read -r f; do
+            grep -qxF -- "$f" <<< "$open_all" && continue
+            # a run that is between steps still names its image folder
+            grep -qF -- "${f%/*}" <<< "$cmds" && continue
+            protected_path "$f" || rmv "$f"
+        done
+    fi
     # staging trees a run leaves behind. ctime: copies keep the old mtime of their sources
     find "$root"/tracks/*/build/evidence -type d \( -name '.stage-root.*' -o -name sysroot-stage \) -prune -print 2>/dev/null |
     while IFS= read -r f; do
@@ -278,7 +302,7 @@ share_sources() {
     writing=$(lsof -Fatn 2>/dev/null | awk '/^f/{a="";t=""} /^a/{a=$0} /^t/{t=$0} /^n/ && t=="tREG" && (a=="aw"||a=="au"){print substr($0,2)}')
     [ -n "$writing" ] || return 0
     while IFS= read -r d; do
-        [ "$n" -lt "${SHARE_MAX:-2}" ] || return 0
+        if ! short_of_target && [ "$n" -ge "${SHARE_MAX:-2}" ]; then return 0; fi
         [ "$d" != "$REPO" ] && [ -d "$d" ] || continue
         g=$(git -C "$d" rev-parse --absolute-git-dir 2>/dev/null) || continue
         [ ! -e "$g/source-shared" ] && [ ! -e "$g/index.lock" ] || continue
@@ -311,6 +335,38 @@ compress_logs() {
             mv -f -- "$t" "$f" && log "compressed $f"
         else
             rm -f -- "$t"
+        fi
+    done
+}
+
+# List tracks whose checkout is merged into origin/main, clean, and idle.
+# Report only: tracks are never deleted automatically.
+list_merged_tracks() {
+    local base_ref open_all cmds t wt head rest
+    [ -d "$ROOT/tracks" ] && [ -d "$REPO/.git" ] || return 0
+    if git -C "$REPO" rev-parse --verify -q refs/remotes/origin/main >/dev/null 2>&1; then
+        base_ref=refs/remotes/origin/main
+    else
+        base_ref=HEAD
+    fi
+    open_all=$(lsof -Fn 2>/dev/null | sed -n 's/^n//p' | sort -u)
+    [ -n "$open_all" ] || return 0
+    cmds=$(ps -axww -o command= 2>/dev/null)
+    for t in "$ROOT"/tracks/*; do
+        [ -d "$t" ] || continue
+        wt="$t/EdenOS"
+        [ -e "$wt/.git" ] || continue
+        head=$(git -C "$wt" rev-parse HEAD 2>/dev/null) || continue
+        git -C "$REPO" merge-base --is-ancestor "$head" "$base_ref" 2>/dev/null || continue
+        rest=$(git -C "$wt" status --porcelain 2>/dev/null) || continue
+        [ -z "$rest" ] || continue
+        [ -z "$(find "$t" -mmin -"${TRACK_IDLE_MIN:-60}" -print -quit 2>/dev/null)" ] || continue
+        grep -qF -- "$t" <<< "$cmds" && continue
+        awk -v p="$t" '$0 == p || index($0, p "/") == 1 {f=1; exit} END {exit !f}' <<< "$open_all" && continue
+        if [ "$DRY" = 1 ]; then
+            echo "merged idle track: $t"
+        else
+            log "merged idle track: $t"
         fi
     done
 }
@@ -678,5 +734,7 @@ share_sources
 compress_logs
 tmp_sweep
 reclaim_to_target
+list_merged_tracks
 alert_low
+FULL_DONE=1
 exit 0
