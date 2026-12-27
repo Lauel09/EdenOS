@@ -36,6 +36,15 @@ enum {
 };
 typedef NSInteger NSTableViewStyle;
 
+typedef NS_ENUM(NSUInteger, NSTableViewColumnAutoresizingStyle) {
+    NSTableViewNoColumnAutoresizing = 0,
+    NSTableViewUniformColumnAutoresizingStyle = 1,
+    NSTableViewSequentialColumnAutoresizingStyle = 2,
+    NSTableViewReverseSequentialColumnAutoresizingStyle = 3,
+    NSTableViewLastColumnOnlyAutoresizingStyle = 4,
+    NSTableViewFirstColumnOnlyAutoresizingStyle = 5,
+};
+
 typedef enum {
     NSTableViewDropOn,
     NSTableViewDropAbove
@@ -123,6 +132,7 @@ typedef NS_OPTIONS(NSUInteger, NSTableViewAnimationOptions) {
 @property NSTableViewSelectionHighlightStyle selectionHighlightStyle;
 @property NSTableViewStyle style;
 @property (readonly) NSTableViewStyle effectiveStyle;
+@property NSTableViewColumnAutoresizingStyle columnAutoresizingStyle;
 @property BOOL usesAutomaticRowHeights;
 @property BOOL floatsGroupRows;
 @property NSTableViewRowSizeStyle rowSizeStyle;
@@ -163,6 +173,8 @@ typedef NS_OPTIONS(NSUInteger, NSTableViewAnimationOptions) {
 - (NSTableViewStyle)style;
 - (NSTableViewStyle)effectiveStyle;
 - (void)setStyle:(NSTableViewStyle)style;
+- (NSTableViewColumnAutoresizingStyle)columnAutoresizingStyle;
+- (void)setColumnAutoresizingStyle:(NSTableViewColumnAutoresizingStyle)style;
 
 - (BOOL)usesAutomaticRowHeights;
 - (void)setUsesAutomaticRowHeights:(BOOL)flag;

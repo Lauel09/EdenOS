@@ -908,7 +908,7 @@ static void unwind_thread(task_t task_port, struct captured_thread *ct, CSSymbol
                           const struct loaded_image *imgs, size_t nimgs) {
     if (!ct->have_ts)
         return;
-    uint64_t pcs[MAX_FRAMES];
+    uint64_t pcs[MAX_FRAMES] = {0};
     uint32_t npcs = 0;
 
 #if defined(__aarch64__) || defined(__arm64__)
@@ -1206,6 +1206,7 @@ static void write_crash_report(task_t task_port, thread_t thread_port, exception
     if (tkr == KERN_SUCCESS && raw_threads && raw_tcnt > 0) {
         nthreads = raw_tcnt > MAX_THREADS_CLAMP ? MAX_THREADS_CLAMP : raw_tcnt;
         threads = calloc(nthreads, sizeof(*threads));
+        uint64_t *thread_tids = threads ? calloc(nthreads, sizeof(*thread_tids)) : NULL;
         if (threads) {
             for (uint32_t t = 0; t < nthreads; t++) {
                 thread_t th = raw_threads[t];
@@ -1217,6 +1218,9 @@ static void write_crash_report(task_t task_port, thread_t thread_port, exception
                 if (thread_info(th, THREAD_IDENTIFIER_INFO, (thread_info_t)&idinfo, &idcnt) ==
                     KERN_SUCCESS) {
                     ct->tid = idinfo.thread_id;
+                    if (thread_tids) {
+                        thread_tids[t] = ct->tid;
+                    }
                 }
 
                 if (meta.pid > 0 && ct->tid != 0) {
@@ -1229,36 +1233,38 @@ static void write_crash_report(task_t task_port, thread_t thread_port, exception
                     }
                 }
 
-                if (faulting_idx < 0 && ((meta.crashed_tid != 0 && ct->tid == meta.crashed_tid) ||
-                                         (MACH_PORT_VALID(thread_port) && th == thread_port))) {
-                    faulting_idx = (int32_t)t;
-                    ct->triggered = true;
-                }
-
 #if defined(__aarch64__) || defined(__arm64__)
                 mach_msg_type_number_t ts_cnt = ARM_THREAD_STATE64_COUNT;
                 ct->have_ts = (thread_get_state(th, ARM_THREAD_STATE64, (thread_state_t)&ct->ts,
                                                 &ts_cnt) == KERN_SUCCESS);
-                if (ct->triggered) {
-                    mach_msg_type_number_t es_cnt = ARM_EXCEPTION_STATE64_COUNT;
-                    ct->have_es =
-                        (thread_get_state(th, ARM_EXCEPTION_STATE64, (thread_state_t)&ct->es,
-                                          &es_cnt) == KERN_SUCCESS);
-                }
 #elif defined(__x86_64__)
                 mach_msg_type_number_t ts_cnt = x86_THREAD_STATE64_COUNT;
                 ct->have_ts = (thread_get_state(th, x86_THREAD_STATE64, (thread_state_t)&ct->ts,
                                                 &ts_cnt) == KERN_SUCCESS);
-                if (ct->triggered) {
-                    mach_msg_type_number_t es_cnt = x86_EXCEPTION_STATE64_COUNT;
-                    ct->have_es =
-                        (thread_get_state(th, x86_EXCEPTION_STATE64, (thread_state_t)&ct->es,
-                                          &es_cnt) == KERN_SUCCESS);
-                }
 #endif
                 unwind_thread(task_port, ct, sym, imgs, nimgs);
             }
+
+            faulting_idx = rc_select_faulting_thread(thread_tids, raw_threads, nthreads,
+                                                     meta.crashed_tid, thread_port);
+            if (faulting_idx >= 0) {
+                struct captured_thread *fct = &threads[faulting_idx];
+                thread_t fth = raw_threads[faulting_idx];
+                fct->triggered = true;
+#if defined(__aarch64__) || defined(__arm64__)
+                mach_msg_type_number_t es_cnt = ARM_EXCEPTION_STATE64_COUNT;
+                fct->have_es =
+                    (thread_get_state(fth, ARM_EXCEPTION_STATE64, (thread_state_t)&fct->es,
+                                      &es_cnt) == KERN_SUCCESS);
+#elif defined(__x86_64__)
+                mach_msg_type_number_t es_cnt = x86_EXCEPTION_STATE64_COUNT;
+                fct->have_es =
+                    (thread_get_state(fth, x86_EXCEPTION_STATE64, (thread_state_t)&fct->es,
+                                      &es_cnt) == KERN_SUCCESS);
+#endif
+            }
         }
+        free(thread_tids);
         for (mach_msg_type_number_t t = 0; t < raw_tcnt; t++) {
             (void)mach_port_deallocate(mach_task_self(), raw_threads[t]);
         }

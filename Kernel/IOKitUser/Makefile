@@ -497,17 +497,20 @@ copy_headers: .PHONY
 	ln -sf Versions/A/PrivateHeaders \
 		${EDEN_SDKROOT}${SLF}/DriverKit.framework/PrivateHeaders
 
-kextmanager_mig.c kextmanager_mig.h: ${.CURDIR}/kext.subproj/kextmanager_mig.defs
+kextmanager_mig.c: ${.CURDIR}/kext.subproj/kextmanager_mig.defs
 	${MIG} ${MIGFLAGS} -header kextmanager_mig.h -user kextmanager_mig.c \
 		${.ALLSRC}
+kextmanager_mig.h: kextmanager_mig.c
 
-powermanagement.c powermanagement.h: ${.CURDIR}/pwr_mgt.subproj/powermanagement.defs
+powermanagement.c: ${.CURDIR}/pwr_mgt.subproj/powermanagement.defs
 	${MIG} ${MIGFLAGS} -header powermanagement.h -user powermanagement.c \
 		${.ALLSRC}
+powermanagement.h: powermanagement.c
 
-iokitmig64.h iokitmig64.c: ${.CURDIR}/iokitmig.defs
+iokitmig64.c: ${.CURDIR}/iokitmig.defs
 	${MIG} ${MIGFLAGS} -header iokitmig64.h -user iokitmig64.c \
 		${.CURDIR}/iokitmig.defs
+iokitmig64.h: iokitmig64.c
 
 # .PHONY: the file target is up-to-date whenever a previous (possibly
 # different-SDK) run left libkxld.a in the objdir, which silently skipped

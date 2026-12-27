@@ -55,8 +55,6 @@ void _libtrace_init(void)
         _CFDataGetTypeID = dlsym(cf_handle, "CFDataGetTypeID");
         _CFDataGetBytePtr = dlsym(cf_handle, "CFDataGetBytePtr");
     }
-    extern void _libtrace_install_nslog_hook(void);
-    _libtrace_install_nslog_hook();
 }
 
 
