@@ -607,6 +607,19 @@ W, H = 1280, 800
 PW, PH = W * SCALE, H * SCALE
 PARK = (1180.0, 400.0)
 
+# Read the shared CSD titlebar metrics so the zoom-button click follows the
+# same traffic-light layout NSThemeFrame and SkyLightServer use.
+def hm_pt(name, default):
+    m = re.search(rf"#define\s+{name}\s+([0-9.]+)", Path(root, "include/eden/HarmonyMetrics.h").read_text())
+    return float(m.group(1)) if m else default
+
+CTRL_SIZE = hm_pt("HM_CSD_CONTROL_SIZE_PT", 16.0)
+CTRL_GAP = hm_pt("HM_CSD_CONTROL_GAP_PT", 4.0)
+CTRL_INSET = hm_pt("HM_CSD_CONTROL_INSET_PT", 6.0)
+TITLEBAR_H = hm_pt("HM_CSD_TITLEBAR_HEIGHT_PT", 28.0)
+ZOOM_X = CTRL_INSET + 2.0 * (CTRL_SIZE + CTRL_GAP) + CTRL_SIZE * 0.5
+CONTROL_Y = TITLEBAR_H * 0.5
+
 esp = str(tmp / "gate.esp.img")
 hfs = str(tmp / "gate.hfs.img")
 qmp_prefix = str(out / "qmp")
@@ -848,14 +861,14 @@ try:
     report("atlas_raised", at0 is not None, f"at0={at0}")
     atz = None
     if at0:
-        zx, zy = at0["x"] / SCALE + 66.0, at0["y"] / SCALE + 14.0
+        zx, zy = at0["x"] / SCALE + ZOOM_X, at0["y"] / SCALE + CONTROL_Y
         reset_scenario("atlas_zoom")
         click(zx, zy); time.sleep(0.6)
         atz = query_win("Atlas", "ATLAS_ZOOMED")
         qmp.move_abs(*PARK, sw=W, sh=H); time.sleep(0.25)
         qmp.screendump(str(out / "shots" / "atlas_zoomed.png"))
         if atz:
-            uzx, uzy = atz["x"] / SCALE + 66.0, atz["y"] / SCALE + 14.0
+            uzx, uzy = atz["x"] / SCALE + ZOOM_X, atz["y"] / SCALE + CONTROL_Y
             for _ in range(2):
                 click(uzx, uzy); time.sleep(0.55)
                 click(zx, zy); time.sleep(0.55)
