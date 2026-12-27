@@ -519,16 +519,75 @@ static inline CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     return lo;
 }
 
+- (CGFloat)_horizontalOverheadForVisibleColumnCount:(NSInteger)visCount {
+    if (visCount <= 0)
+        return 0.0;
+    if ([self _usesInsetPillSelection]) {
+        /* macOS 26.3.1 NSTableViewStyleInset / SourceList:
+         * 10pt outer inset on each side + 6pt first/last edge pad + (n - 1) * intercellSpacing.width. */
+        return 32.0 + (CGFloat)(visCount - 1) * _intercellSpacing.width;
+    }
+    return (CGFloat)visCount * _intercellSpacing.width;
+}
+
+- (void)_columnMetricsAtIndex:(NSInteger)column
+                       rectX:(CGFloat *)outRectX
+                   rectWidth:(CGFloat *)outRectW
+                       cellX:(CGFloat *)outCellX
+                   cellWidth:(CGFloat *)outCellW {
+    BOOL inset = [self _usesInsetPillSelection];
+    CGFloat halfSp = _intercellSpacing.width * 0.5;
+    NSInteger colCount = (NSInteger)[_tableColumns count];
+    NSInteger firstVis = -1;
+    NSInteger lastVis = -1;
+
+    for (NSInteger i = 0; i < colCount; i++) {
+        if (![[_tableColumns objectAtIndex:(NSUInteger)i] isHidden]) {
+            if (firstVis < 0)
+                firstVis = i;
+            lastVis = i;
+        }
+    }
+
+    CGFloat x = inset ? 10.0 : 0.0;
+    for (NSInteger i = 0; i < colCount; i++) {
+        NSTableColumn *c = [_tableColumns objectAtIndex:(NSUInteger)i];
+        if ([c isHidden])
+            continue;
+        CGFloat leftPad = (inset && i == firstVis) ? 6.0 : halfSp;
+        CGFloat rightPad = (inset && i == lastVis) ? 6.0 : halfSp;
+        CGFloat cw = [c width];
+        CGFloat rw = cw + leftPad + rightPad;
+        if (i == column) {
+            if (outRectX) *outRectX = x;
+            if (outRectW) *outRectW = rw;
+            if (outCellX) *outCellX = x + leftPad;
+            if (outCellW) *outCellW = cw;
+            return;
+        }
+        x += rw;
+    }
+
+    if (outRectX) *outRectX = 0.0;
+    if (outRectW) *outRectW = 0.0;
+    if (outCellX) *outCellX = 0.0;
+    if (outCellW) *outCellW = 0.0;
+}
+
 - (CGFloat)_displayWidthOfColumns {
     NSInteger count = (NSInteger)[_tableColumns count];
-    CGFloat result = 0.0;
+    CGFloat colSum = 0.0;
+    NSInteger visCount = 0;
     for (NSInteger i = 0; i < count; i++) {
         NSTableColumn *col = [_tableColumns objectAtIndex:(NSUInteger)i];
         if (![col isHidden]) {
-            result += [col width] + _intercellSpacing.width;
+            colSum += [col width];
+            visCount++;
         }
     }
-    return result;
+    if (visCount == 0)
+        return 0.0;
+    return colSum + [self _horizontalOverheadForVisibleColumnCount:visCount];
 }
 
 - (NSRect)rectOfRow:(NSInteger)row {
@@ -557,11 +616,8 @@ static inline CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
         return NSZeroRect;
 
     CGFloat x = 0.0;
-    for (NSInteger i = 0; i < column; i++) {
-        NSTableColumn *c = [_tableColumns objectAtIndex:(NSUInteger)i];
-        if (![c isHidden])
-            x += [c width] + _intercellSpacing.width;
-    }
+    CGFloat rw = 0.0;
+    [self _columnMetricsAtIndex:column rectX:&x rectWidth:&rw cellX:NULL cellWidth:NULL];
 
     NSInteger numberOfRows = [self numberOfRows];
     [self _ensureRowOrigins];
@@ -569,7 +625,7 @@ static inline CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     CGFloat superH = ([self superview] != nil) ? [[self superview] bounds].size.height : 0.0;
     totalH = MAX(totalH, superH);
 
-    return NSMakeRect(x, 0.0, [target width] + _intercellSpacing.width, totalH);
+    return NSMakeRect(x, 0.0, rw, totalH);
 }
 
 - (NSRange)rowsInRect:(NSRect)rect {
@@ -614,7 +670,6 @@ static inline CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     if (numberOfColumns <= 0)
         return NSMakeRange(0, 0);
 
-    CGFloat x = 0.0;
     NSInteger first = -1;
     NSInteger last = -1;
     CGFloat maxX = rect.origin.x + rect.size.width;
@@ -623,13 +678,14 @@ static inline CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
         NSTableColumn *col = [_tableColumns objectAtIndex:(NSUInteger)i];
         if ([col isHidden])
             continue;
-        CGFloat colW = [col width] + _intercellSpacing.width;
+        CGFloat x = 0.0;
+        CGFloat colW = 0.0;
+        [self _columnMetricsAtIndex:i rectX:&x rectWidth:&colW cellX:NULL cellWidth:NULL];
         if (x + colW > rect.origin.x && x <= maxX) {
             if (first < 0) first = i;
             last = i;
         }
-        x += colW;
-        if (x > maxX && first >= 0)
+        if (x + colW > maxX && first >= 0)
             break;
     }
 
@@ -653,15 +709,15 @@ static inline CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     if (point.x < 0.0)
         return -1;
     NSInteger numberOfColumns = [self numberOfColumns];
-    CGFloat x = 0.0;
     for (NSInteger i = 0; i < numberOfColumns; i++) {
         NSTableColumn *col = [_tableColumns objectAtIndex:(NSUInteger)i];
         if ([col isHidden])
             continue;
-        CGFloat colW = [col width] + _intercellSpacing.width;
+        CGFloat x = 0.0;
+        CGFloat colW = 0.0;
+        [self _columnMetricsAtIndex:i rectX:&x rectWidth:&colW cellX:NULL cellWidth:NULL];
         if (point.x >= x && point.x < x + colW)
             return i;
-        x += colW;
     }
     return -1;
 }
@@ -678,16 +734,13 @@ static inline CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 
     [self _ensureRowOrigins];
 
-    CGFloat x = 0.0;
-    for (NSInteger i = 0; i < column; i++) {
-        NSTableColumn *c = [_tableColumns objectAtIndex:(NSUInteger)i];
-        if (![c isHidden])
-            x += [c width] + _intercellSpacing.width;
-    }
+    CGFloat cx = 0.0;
+    CGFloat cw = 0.0;
+    [self _columnMetricsAtIndex:column rectX:NULL rectWidth:NULL cellX:&cx cellWidth:&cw];
 
     CGFloat y = _rowOrigins[row];
     CGFloat h = _rowOrigins[row + 1] - y;
-    return NSMakeRect(x, y, [target width] + _intercellSpacing.width, h);
+    return NSMakeRect(cx, y, cw, h);
 }
 
 #pragma mark - Setters
@@ -1109,35 +1162,24 @@ static inline CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
             [colViews addObject:groupCell];
         }
     } else {
-        CGFloat x = 0.0;
         for (NSInteger col = 0; col < colCount; col++) {
             NSTableColumn *tableColumn = [_tableColumns objectAtIndex:(NSUInteger)col];
             if ([tableColumn isHidden]) {
                 [colViews addObject:[NSNull null]];
                 continue;
             }
-            CGFloat colW = [tableColumn width] + _intercellSpacing.width;
             NSView *cellView = [self _makeCellViewForColumn:tableColumn row:row];
             if (cellView != nil) {
-                CGFloat cx = x + (_intercellSpacing.width * 0.5);
-                CGFloat cw = MAX(0.0, [tableColumn width]);
-                if (insetPill) {
-                    if (col == 0) {
-                        cx += 10.0;
-                        cw = MAX(0.0, cw - 10.0);
-                    }
-                    if (col == colCount - 1) {
-                        cw = MAX(0.0, cw - 10.0);
-                    }
-                }
-                [cellView setFrame:NSMakeRect(cx, 0.0, cw, rowRect.size.height)];
+                CGFloat cx = 0.0;
+                CGFloat cw = 0.0;
+                [self _columnMetricsAtIndex:col rectX:NULL rectWidth:NULL cellX:&cx cellWidth:&cw];
+                [cellView setFrame:NSMakeRect(cx, 0.0, MAX(0.0, cw), rowRect.size.height)];
                 [rowView addSubview:cellView];
                 [self _configureCellView:cellView inRowView:rowView forColumn:col row:row];
                 [colViews addObject:cellView];
             } else {
                 [colViews addObject:[NSNull null]];
             }
-            x += colW;
         }
     }
 
@@ -1306,27 +1348,18 @@ static inline CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     }
 
     NSInteger colCount = (NSInteger)[_tableColumns count];
-    CGFloat x = 0.0;
     for (NSInteger col = 0; col < colCount; col++) {
         NSTableColumn *tableColumn = [_tableColumns objectAtIndex:(NSUInteger)col];
         if ([tableColumn isHidden])
             continue;
-        CGFloat colW = [tableColumn width] + _intercellSpacing.width;
         if (col < (NSInteger)[colViews count]) {
             id obj = [colViews objectAtIndex:(NSUInteger)col];
             if ([obj isKindOfClass:[NSView class]]) {
                 NSView *cellView = (NSView *)obj;
-                CGFloat cx = x + (_intercellSpacing.width * 0.5);
-                CGFloat cw = MAX(0.0, [tableColumn width]);
-                if (insetPill) {
-                    if (col == 0) {
-                        cx += 10.0;
-                        cw = MAX(0.0, cw - 10.0);
-                    }
-                    if (col == colCount - 1) {
-                        cw = MAX(0.0, cw - 10.0);
-                    }
-                }
+                CGFloat cx = 0.0;
+                CGFloat cw = 0.0;
+                [self _columnMetricsAtIndex:col rectX:NULL rectWidth:NULL cellX:&cx cellWidth:&cw];
+                cw = MAX(0.0, cw);
                 NSRect f;
                 if (outlineCol != nil && tableColumn == outlineCol) {
                     /* Preserve NSOutlineView's disclosure/indentation origin.x. */
@@ -1342,7 +1375,6 @@ static inline CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
                 }
             }
         }
-        x += colW;
     }
 }
 
@@ -1658,9 +1690,7 @@ static inline CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 }
 
 - (NSRect)_adjustedFrame:(NSRect)frame forCell:(NSCell *)dataCell {
-    frame.origin.x += _intercellSpacing.width - 1.0;
-    frame.origin.y += _intercellSpacing.height;
-    frame.size.width -= _intercellSpacing.width;
+    frame.origin.y += floor(_intercellSpacing.height * 0.5);
     frame.size.height -= _intercellSpacing.height;
     if ([dataCell isKindOfClass:[NSTextFieldCell class]])
         frame.size.height--;
@@ -2088,7 +2118,7 @@ static inline CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     if (visCount == 0)
         return;
 
-    CGFloat spacingTotal = visCount * _intercellSpacing.width;
+    CGFloat spacingTotal = [self _horizontalOverheadForVisibleColumnCount:visCount];
     CGFloat delta = containerW - spacingTotal - currentColsW;
     if (fabs(delta) < 0.001)
         return;
@@ -2201,7 +2231,7 @@ static inline CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
         if (lastVisible == nil)
             return;
 
-        CGFloat lastWidth = size.width - (visibleCols * _intercellSpacing.width);
+        CGFloat lastWidth = size.width - [self _horizontalOverheadForVisibleColumnCount:visibleCols];
         for (NSInteger i = 0; i < count; ++i) {
             NSTableColumn *c = [_tableColumns objectAtIndex:(NSUInteger)i];
             if (![c isHidden] && c != lastVisible) {
@@ -2335,8 +2365,6 @@ static inline CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     NSRange visibleColumns = [self columnsInRect:clipRect];
     NSInteger drawThisColumn = (NSInteger)visibleColumns.location;
     NSInteger numberOfRows = [self numberOfRows];
-    BOOL insetPill = [self _usesInsetPillSelection];
-    NSInteger colCount = (NSInteger)[_tableColumns count];
 
     if (row < 0 || row >= numberOfRows)
         [NSException raise:NSInvalidArgumentException format:@"invalid row in drawRow:clipRect:"];
@@ -2358,15 +2386,6 @@ static inline CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
         } else {
             NSCell *dataCell = [self preparedCellAtColumn:drawThisColumn row:row];
             NSRect cellRect = [self _adjustedFrame:[self frameOfCellAtColumn:drawThisColumn row:row] forCell:dataCell];
-            if (insetPill) {
-                if (drawThisColumn == 0) {
-                    cellRect.origin.x += 12.0;
-                    cellRect.size.width = MAX(0.0, cellRect.size.width - 12.0);
-                }
-                if (drawThisColumn == colCount - 1) {
-                    cellRect.size.width = MAX(0.0, cellRect.size.width - 12.0);
-                }
-            }
             if ([dataCell isKindOfClass:[NSTextFieldCell class]]) {
                 NSSize textSz = [[dataCell attributedStringValue] size];
                 if (textSz.height > 0 && textSz.height < cellRect.size.height) {
@@ -2475,7 +2494,10 @@ static inline CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     }
 
     if (sv != nil) {
-        [self _resizeColumnsForContainerWidth:[sv bounds].size.width];
+        CGFloat containerW = [sv bounds].size.width;
+        if ([self _displayWidthOfColumns] > containerW + 0.5) {
+            [self _resizeColumnsForContainerWidth:containerW];
+        }
         [self tile];
     }
 }

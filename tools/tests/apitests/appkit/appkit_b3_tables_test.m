@@ -1,7 +1,15 @@
-// SPDX-License-Identifier: MIT
-// EdenOS AppKit B3 differential test: NSTextField clicks, NSTableView column
-// autoresizing styles and live row-cell relayout, and NSTableRowView group rows.
-// Copyright (c) 2026 EdenOS Contributors
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
+ */
+/* EDEN-MACOS-REF: -framework AppKit */
+/*
+ * EdenOS AppKit B3 differential test: NSTextField clicks, NSTableView column
+ * autoresizing styles, inset column/header geometry (Atlas layout), live
+ * row-cell relayout, and NSTableRowView group rows.
+ */
 
 #import <AppKit/AppKit.h>
 #include <math.h>
@@ -483,6 +491,113 @@ static void testGroupRowTransparency(void) {
     [win release];
 }
 
+static void testInsetAtlasColumnGeometry(void) {
+    /* Reproduces Atlas FLBrowserController list view setup on macOS 26.3.1:
+     * scrollW=747, NSTableViewStyleInset, intercellSpacing=(6,2),
+     * 4 columns (265, 186, 84, 164), setDocumentView -> tile -> setWidth -> tile. */
+    NSScrollView *sv = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 747, 400)];
+    [sv setHasVerticalScroller:YES];
+    [sv setHasHorizontalScroller:NO];
+    [sv setAutohidesScrollers:YES];
+
+    NSTableView *tv = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 747, 400)];
+    [tv setStyle:NSTableViewStyleInset];
+    [tv setIntercellSpacing:NSMakeSize(6.0, 2.0)];
+
+    NSArray *ids = [NSArray arrayWithObjects:@"name", @"modified", @"size", @"kind", nil];
+    CGFloat initW[4] = {260.0, 170.0, 90.0, 140.0};
+    for (int i = 0; i < 4; i++) {
+        NSTableColumn *c =
+            [[NSTableColumn alloc] initWithIdentifier:[ids objectAtIndex:(NSUInteger)i]];
+        [c setWidth:initW[i]];
+        [tv addTableColumn:c];
+        [c release];
+    }
+
+    B3TableDS *ds = [[B3TableDS alloc] init];
+    [tv setDataSource:ds];
+    [tv setDelegate:ds];
+    [sv setDocumentView:tv];
+    [sv tile];
+
+    CGFloat atlasW[4] = {265.0, 186.0, 84.0, 164.0};
+    for (int i = 0; i < 4; i++) {
+        [[[tv tableColumns] objectAtIndex:(NSUInteger)i] setWidth:atlasW[i]];
+    }
+    [tv tile];
+    [sv tile];
+    [tv layoutSubtreeIfNeeded];
+
+    check(nearf([[[tv tableColumns] objectAtIndex:0] width], 265.0, 0.5), "atlas_inset_col0_width");
+    check(nearf([[[tv tableColumns] objectAtIndex:1] width], 186.0, 0.5), "atlas_inset_col1_width");
+    check(nearf([[[tv tableColumns] objectAtIndex:2] width], 84.0, 0.5), "atlas_inset_col2_width");
+    check(nearf([[[tv tableColumns] objectAtIndex:3] width], 164.0, 0.5), "atlas_inset_col3_width");
+
+    NSRect r0 = [tv rectOfColumn:0];
+    NSRect r3 = [tv rectOfColumn:3];
+    NSRect c0 = [tv frameOfCellAtColumn:0 row:0];
+    NSRect c3 = [tv frameOfCellAtColumn:3 row:0];
+    NSRect h0 = [[tv headerView] headerRectOfColumn:0];
+    NSRect h3 = [[tv headerView] headerRectOfColumn:3];
+
+    check(nearf(r0.origin.x, 10.0, 0.5) && nearf(r0.size.width, 274.0, 0.5),
+          "atlas_inset_rectOfColumn0");
+    check(nearf(r3.origin.x, 566.0, 0.5) && nearf(r3.size.width, 173.0, 0.5),
+          "atlas_inset_rectOfColumn3");
+    check(nearf(c0.origin.x, 16.0, 0.5) && nearf(c0.size.width, 265.0, 0.5), "atlas_inset_cell0");
+    check(nearf(c3.origin.x, 569.0, 0.5) && nearf(c3.size.width, 164.0, 0.5), "atlas_inset_cell3");
+    check(nearf(h0.origin.x, 10.0, 0.5) && nearf(h0.size.width, 274.0, 0.5), "atlas_inset_header0");
+    check(nearf(h3.origin.x, 566.0, 0.5) && nearf(h3.size.width, 173.0, 0.5),
+          "atlas_inset_header3");
+    /* Right edge of last column sits at 566 + 173 = 739 (10pt inset from 749). */
+    check(nearf(NSMaxX(r3), 739.0, 0.5), "atlas_inset_lastCol_rightEdge");
+
+    /* Plain vs Inset sizeLastColumnToFit overhead check on 500pt container */
+    NSScrollView *svP = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 500, 200)];
+    NSTableView *tvP = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 500, 200)];
+    [tvP setStyle:NSTableViewStylePlain];
+    [tvP setIntercellSpacing:NSMakeSize(6.0, 2.0)];
+    for (int i = 0; i < 3; i++) {
+        NSTableColumn *c =
+            [[NSTableColumn alloc] initWithIdentifier:[NSString stringWithFormat:@"p%d", i]];
+        [c setWidth:100.0];
+        [tvP addTableColumn:c];
+        [c release];
+    }
+    [svP setDocumentView:tvP];
+    [svP tile];
+    [tvP sizeLastColumnToFit];
+    check(nearf([[[tvP tableColumns] objectAtIndex:2] width], 282.0, 1.0),
+          "plain_sizeLastColumnToFit");
+
+    NSScrollView *svI = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 500, 200)];
+    NSTableView *tvI = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 500, 200)];
+    [tvI setStyle:NSTableViewStyleInset];
+    [tvI setIntercellSpacing:NSMakeSize(6.0, 2.0)];
+    for (int i = 0; i < 3; i++) {
+        NSTableColumn *c =
+            [[NSTableColumn alloc] initWithIdentifier:[NSString stringWithFormat:@"i%d", i]];
+        [c setWidth:100.0];
+        [tvI addTableColumn:c];
+        [c release];
+    }
+    [svI setDocumentView:tvI];
+    [svI tile];
+    [tvI sizeLastColumnToFit];
+    check(nearf([[[tvI tableColumns] objectAtIndex:2] width], 256.0, 1.0),
+          "inset_sizeLastColumnToFit");
+
+    [tv setDataSource:nil];
+    [tv setDelegate:nil];
+    [ds release];
+    [tv release];
+    [sv release];
+    [tvP release];
+    [svP release];
+    [tvI release];
+    [svI release];
+}
+
 int main(void) {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     [NSApplication sharedApplication];
@@ -490,6 +605,7 @@ int main(void) {
     testTextFieldResponderAndClicks();
     testColumnAutoresizing();
     testGroupRowTransparency();
+    testInsetAtlasColumnGeometry();
 
     printf("APPKIT-B3-TABLES: %d passed, %d failed\n", g_pass, g_fail);
     printf("FAILS=%d\n", g_fail);
