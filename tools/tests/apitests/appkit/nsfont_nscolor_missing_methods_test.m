@@ -86,6 +86,21 @@ int main(void) {
         NSFont *scaled = [NSFont fontWithDescriptor:descriptor textTransform:twice];
         check("descriptor_transform_scale_non_nil", scaled != nil);
         check("descriptor_transform_scale_size", near([scaled pointSize], 34.0));
+        NSAffineTransform *stretch = [NSAffineTransform transform];
+        [stretch scaleXBy:2.0 yBy:3.0];
+        NSFont *transformed = [NSFont fontWithDescriptor:descriptor textTransform:stretch];
+        const CGFloat *tm = [transformed matrix];
+        check("descriptor_transform_full_matrix",
+              transformed != nil && near(tm[0], 2.0) && near(tm[1], 0.0) && near(tm[2], 0.0) &&
+                  near(tm[3], 3.0) && near(tm[4], 0.0) && near(tm[5], 0.0));
+        check("descriptor_transform_vertical_scale", near([transformed pointSize], 51.0));
+        NSAffineTransform *rotated = [NSAffineTransform transform];
+        [rotated rotateByDegrees:30.0];
+        NSFont *rotFont = [NSFont fontWithDescriptor:descriptor textTransform:rotated];
+        const CGFloat *rm = [rotFont matrix];
+        check("descriptor_transform_rotation_matrix", rotFont != nil && near(rm[0], 0.8660254) &&
+                                                          near(rm[1], 0.5) && near(rm[2], -0.5) &&
+                                                          near(rm[3], 0.8660254));
 
         NSColor *white = [NSColor colorWithWhite:0.25 alpha:0.5];
         check("color_with_white", white != nil && rgb(white, 0.25, 0.25, 0.25, 0.5));
@@ -127,10 +142,17 @@ int main(void) {
         check("dynamic_color_description_contains_name",
               [[dynamic description] rangeOfString:@"AuditDynamic"].location != NSNotFound);
 
+        NSAppearance *originalAppearance = [NSAppearance currentAppearance];
+        [NSAppearance setCurrentAppearance:[NSAppearance appearanceNamed:NSAppearanceNameAqua]];
         NSColor *quarter = [NSColor quaternarySystemFillColor];
         NSColor *secondary = [NSColor secondarySystemFillColor];
-        check("quaternary_fill_color", quarter != nil && rgb(quarter, 1.0, 1.0, 1.0, 0.0275));
-        check("secondary_fill_color", secondary != nil && rgb(secondary, 1.0, 1.0, 1.0, 0.0784));
+        check("quaternary_fill_color_light", quarter != nil && rgb(quarter, 0.0, 0.0, 0.0, 0.0275));
+        check("secondary_fill_color_light",
+              secondary != nil && rgb(secondary, 0.0, 0.0, 0.0, 0.0784));
+        [NSAppearance setCurrentAppearance:[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua]];
+        check("quaternary_fill_color_dark", rgb(quarter, 1.0, 1.0, 1.0, 0.0275));
+        check("secondary_fill_color_dark", rgb(secondary, 1.0, 1.0, 1.0, 0.0784));
+        [NSAppearance setCurrentAppearance:originalAppearance];
 
         printf("CHECKS=%d\nFAILS=%d\nNSFONT-NSCOLOR-MISSING-METHODS-DONE\n", g_checks, g_fails);
         fflush(stdout);

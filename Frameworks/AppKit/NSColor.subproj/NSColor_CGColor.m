@@ -61,6 +61,18 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return NSNamedColorSpace;
 }
 
+-(NSColorSpace *)colorSpace {
+   return [[self _edenResolvedColor] colorSpace];
+}
+
+-(NSColor *)colorUsingColorSpace:(NSColorSpace *)space {
+   NSColor *resolved = [self _edenResolvedColor];
+   if (space == nil)
+      return resolved;
+   NSColor *converted = [resolved colorUsingColorSpace:space];
+   return converted != nil ? converted : resolved;
+}
+
 -(NSInteger)numberOfComponents {
    return [[self _edenResolvedColor] numberOfComponents];
 }
@@ -126,12 +138,29 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return [[[NSColor_EdenDynamicColor alloc] initWithName:colorName provider:dynamicProvider] autorelease];
 }
 
+static BOOL _edenColorAppearanceIsDark(NSAppearance *appearance) {
+   NSString *name = appearance != nil ? [appearance name] : nil;
+   if (name == nil)
+      name = [[NSAppearance currentDrawingAppearance] name];
+   return name != nil && [name rangeOfString:@"Dark"].location != NSNotFound;
+}
+
 +(NSColor *)quaternarySystemFillColor {
-   return [self colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.0275];
+   return [self colorWithName:@"System quaternarySystemFillColor"
+              dynamicProvider:^NSColor *(NSAppearance *appearance) {
+      if (_edenColorAppearanceIsDark(appearance))
+         return [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.0275];
+      return [NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:0.0275];
+   }];
 }
 
 +(NSColor *)secondarySystemFillColor {
-   return [self colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.0784];
+   return [self colorWithName:@"System secondarySystemFillColor"
+              dynamicProvider:^NSColor *(NSAppearance *appearance) {
+      if (_edenColorAppearanceIsDark(appearance))
+         return [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.0784];
+      return [NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:0.0784];
+   }];
 }
 
 @end

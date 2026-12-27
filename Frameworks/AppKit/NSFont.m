@@ -609,13 +609,25 @@ static NSArray *_preferredFontNames = nil;
    if (transform == nil)
       return font;
    NSAffineTransformStruct t = [transform transformStruct];
-   CGFloat scale = t.m11;
-   if (scale <= 0.0)
-      scale = t.m22;
-   if (scale <= 0.0)
-      scale = 1.0;
-   NSFont *scaled = [self fontWithName:[font fontName] size:baseSize * scale];
-   return scaled ? scaled : font;
+   /* m11=1,m12=0,m21=0,m22=1 (pure translation/identity) is ignored by
+    * AppKit; otherwise the full linear part becomes the font matrix. */
+   if (t.m11 == 1.0 && t.m12 == 0.0 && t.m21 == 0.0 && t.m22 == 1.0)
+      return font;
+   CGFloat scaledSize = baseSize * t.m22;
+   CGFloat ctSize = scaledSize < 0.0 ? -scaledSize : scaledSize;
+   if (ctSize <= 0.0)
+      ctSize = baseSize;
+   NSFont *result = [[NSFont alloc] initWithName:[font fontName] size:ctSize];
+   if (result == nil)
+      result = [font retain];
+   result->_pointSize = scaledSize;
+   result->_matrix[0] = t.m11;
+   result->_matrix[1] = t.m12;
+   result->_matrix[2] = t.m21;
+   result->_matrix[3] = t.m22;
+   result->_matrix[4] = 0.0;
+   result->_matrix[5] = 0.0;
+   return [result autorelease];
 }
 
 +(NSFont *)fontWithDescriptor:(NSFontDescriptor *)descriptor textTransform:(NSAffineTransform *)transform {
