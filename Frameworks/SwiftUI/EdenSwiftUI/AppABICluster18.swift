@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
-// AppABICluster18.swift — SwiftUI ABI cluster for WhiteGate Lite 0.2.1:
-// missing SwiftUI 14+ APIs (TextEditor, styles, Settings/Window/MenuBarExtra
-// scenes, SettingsLink, OpenWindowAction, EnvironmentObject, modifiers).
+// AppABICluster18.swift — SwiftUI 14+ APIs: TextEditor, styles,
+// Settings/Window/MenuBarExtra scenes, SettingsLink, OpenWindowAction,
+// EnvironmentObject, and view/scene modifiers.
 
 import SwiftUICore
 import Combine
@@ -34,7 +34,19 @@ public struct TextEditor: View, _LayoutNodeConvertible {
     public var body: Never { fatalError() }
 
     public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
-        return resolveViewToLayoutNode(Text(_text.wrappedValue), environment: environment)
+        let binding = _text
+        let control = TextInputControl(
+            text: binding.wrappedValue,
+            isEditable: true,
+            isMultiline: true,
+            onTextChange: { binding.wrappedValue = $0 }
+        )
+        return .textInput(
+            control,
+            font: environment.font ?? .body,
+            color: environment.foregroundColor ?? .primary,
+            background: nil
+        )
     }
 }
 
@@ -90,8 +102,11 @@ public struct OpenWindowAction {
     }
 
     public func callAsFunction<D: Hashable>(id: String, value: D) {
-        _ = value
-        EdenSceneCoordinator.shared.openWindow(id: id)
+        EdenSceneCoordinator.shared.openWindow(id: id, value: value)
+    }
+
+    public func callAsFunction<D: Hashable>(value: D) {
+        EdenSceneCoordinator.shared.openWindow(value: value)
     }
 }
 
@@ -107,7 +122,9 @@ extension EnvironmentValues {
 
 // MARK: - ButtonRole / KeyEquivalent additions
 
-extension KeyEquivalent {
+extension KeyEquivalent: ExpressibleByExtendedGraphemeClusterLiteral {
+    public typealias ExtendedGraphemeClusterLiteralType = Character
+
     public init(extendedGraphemeClusterLiteral value: Character) {
         self.init(value)
     }
@@ -123,8 +140,7 @@ public struct BorderlessButtonMenuStyle: MenuStyle {
     public init() {}
 
     public func makeBody(configuration: Configuration) -> some View {
-        _ = configuration
-        return EmptyView()
+        _EdenMenuStyleBody(configuration: configuration, kind: .borderless)
     }
 }
 
@@ -459,9 +475,13 @@ extension TextField where Label == Text {
         onEditingChanged: @escaping (Bool) -> Void,
         onCommit: @escaping () -> Void
     ) {
-        _ = onEditingChanged
-        _ = onCommit
-        self.init(text: text, prompt: nil, label: { Text(String(title)) })
+        self.init(
+            text: text,
+            prompt: nil,
+            label: { Text(String(title)) },
+            onEditingChanged: onEditingChanged,
+            onCommit: onCommit
+        )
     }
 }
 
@@ -470,9 +490,10 @@ extension View {
         _ key: KeyEquivalent,
         modifiers: EventModifiers = .command
     ) -> some View {
-        _ = key
-        _ = modifiers
-        return self
+        _ModifiedView(content: self) { content, env in
+            let node = resolveViewToLayoutNode(content, environment: env)
+            return .keyboardShortcut(key: key.character, modifiersRaw: modifiers.rawValue, node)
+        }
     }
 
     public func confirmationDialog<S: StringProtocol, A: View, M: View>(
@@ -482,12 +503,21 @@ extension View {
         @ViewBuilder actions: () -> A,
         @ViewBuilder message: () -> M
     ) -> some View {
-        _ = title
-        _ = isPresented
         _ = titleVisibility
-        _ = actions()
-        _ = message()
-        return self
+        let titleString = String(title)
+        let actionView = actions()
+        let messageView = message()
+        return _ModifiedView(content: self) { content, env in
+            let contentNode = resolveViewToLayoutNode(content, environment: env)
+            guard isPresented.wrappedValue else { return contentNode }
+            return _edenPresentDialogNode(
+                contentNode: contentNode,
+                title: titleString,
+                isPresented: isPresented,
+                actionNode: resolveViewToLayoutNode(actionView, environment: env),
+                messageNode: resolveViewToLayoutNode(messageView, environment: env)
+            )
+        }
     }
 
     public func tabItem<V: View>(
@@ -508,24 +538,43 @@ public struct _DefaultSizeScene<Content: Scene>: Scene, _SceneInstaller {
     private let _content: Content
     private let _width: CGFloat?
     private let _height: CGFloat?
+    private let _alignment: Alignment
 
     public init(content: Content, width: CGFloat?, height: CGFloat?) {
         self._content = content
         self._width = width
         self._height = height
+        self._alignment = .center
+    }
+
+    public init(content: Content, width: CGFloat?, height: CGFloat?, alignment: Alignment) {
+        self._content = content
+        self._width = width
+        self._height = height
+        self._alignment = alignment
     }
 
     public var body: Never { fatalError() }
 
     public func _installWindows() -> [NSWindow] {
         let windows = (self._content as? _SceneInstaller)?._installWindows() ?? []
-        guard self._width != nil || self._height != nil else { return windows }
+        guard _width != nil || _height != nil else { return windows }
+        let horizontal = _alignment.horizontal.fraction
+        let vertical = _alignment.vertical.fraction
         for window in windows {
-            var size = window.contentRect(forFrameRect: window.frame).size
-            if let width = self._width { size.width = width }
-            if let height = self._height { size.height = height }
+            let oldFrame = window.frame
+            var size = window.contentRect(forFrameRect: oldFrame).size
+            if let width = _width { size.width = width }
+            if let height = _height { size.height = height }
             window.setContentSize(size)
-            window.center()
+            let newFrame = window.frame
+            let dw = newFrame.size.width - oldFrame.size.width
+            let dh = newFrame.size.height - oldFrame.size.height
+            let origin = NSPoint(
+                x: oldFrame.origin.x - dw * horizontal,
+                y: oldFrame.origin.y - dh * (1.0 - vertical)
+            )
+            window.setFrameOrigin(origin)
         }
         return windows
     }
@@ -541,8 +590,7 @@ extension Scene {
     }
 
     public func defaultSize(width: CGFloat, height: CGFloat, alignment: Alignment) -> some Scene {
-        _ = alignment
-        return _DefaultSizeScene(content: self, width: width, height: height)
+        _DefaultSizeScene(content: self, width: width, height: height, alignment: alignment)
     }
 }
 

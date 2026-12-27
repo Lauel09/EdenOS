@@ -191,6 +191,9 @@ public final class DisplayListRenderer {
                     displayScale: scale
                 )
 
+            case .textInput:
+                break
+
             case .symbolImage(let name, let pointSize, let color):
                 drawSymbol(name: name, pointSize: pointSize, color: color, in: rect, ctx: ctx)
 

@@ -42,16 +42,41 @@ public protocol _SceneInstaller {
 final class EdenSceneCoordinator {
     static let shared = EdenSceneCoordinator()
 
-    private var windowOpeners: [String: () -> Void] = [:]
+    private var windowOpeners: [String: (AnyHashable?) -> Void] = [:]
+    private var valueOpeners: [ObjectIdentifier: (AnyHashable) -> Void] = [:]
     private var settingsOpener: (() -> Void)?
     private var retainedObjects: [AnyObject] = []
 
     func registerWindow(id: String, open: @escaping () -> Void) {
-        windowOpeners[id] = open
+        windowOpeners[id] = { _ in open() }
+    }
+
+    func registerWindow(id: String, openValue: @escaping (AnyHashable?) -> Void) {
+        windowOpeners[id] = openValue
+    }
+
+    func registerValueWindow<D: Hashable>(for type: D.Type, open: @escaping (D) -> Void) {
+        valueOpeners[ObjectIdentifier(type)] = { any in
+            if let value = any.base as? D {
+                open(value)
+            }
+        }
+    }
+
+    func registerValueOpener(typeID: ObjectIdentifier, open: @escaping (AnyHashable) -> Void) {
+        valueOpeners[typeID] = open
     }
 
     func openWindow(id: String) {
-        windowOpeners[id]?()
+        openWindow(id: id, value: nil)
+    }
+
+    func openWindow(id: String, value: AnyHashable?) {
+        windowOpeners[id]?(value)
+    }
+
+    func openWindow<D: Hashable>(value: D) {
+        valueOpeners[ObjectIdentifier(D.self)]?(AnyHashable(value))
     }
 
     func registerSettings(open: @escaping () -> Void) {
@@ -67,16 +92,78 @@ final class EdenSceneCoordinator {
     }
 }
 
+private final class EdenWindowValueBox<D: Hashable> {
+    var value: D?
+    var onChange: (() -> Void)?
+
+    var binding: Binding<D?> {
+        Binding(
+            get: { [weak self] in self?.value },
+            set: { [weak self] newValue in
+                self?.value = newValue
+                self?.onChange?()
+            }
+        )
+    }
+}
+
 public struct WindowGroup<Content: View>: Scene, _SceneInstaller {
     public typealias Body = Never
     public let title: String
+    public let id: String
     public let defaultSize: CGSize
-    public let content: () -> Content
+    private let _content: () -> Content
+    private let _valueSetter: ((AnyHashable?) -> Void)?
+    private let _valueOnChange: (((() -> Void)?) -> Void)?
+    private let _valueType: ObjectIdentifier?
+
+    public var content: () -> Content { _content }
 
     public init(_ title: String = "EdenOS", defaultSize: CGSize = CGSize(width: 680, height: 480), @ViewBuilder content: @escaping () -> Content) {
         self.title = title
+        self.id = "main"
         self.defaultSize = defaultSize
-        self.content = content
+        self._content = content
+        self._valueSetter = nil
+        self._valueOnChange = nil
+        self._valueType = nil
+    }
+
+    public init(_ title: String = "EdenOS", id: String, defaultSize: CGSize = CGSize(width: 680, height: 480), @ViewBuilder content: @escaping () -> Content) {
+        self.title = title
+        self.id = id
+        self.defaultSize = defaultSize
+        self._content = content
+        self._valueSetter = nil
+        self._valueOnChange = nil
+        self._valueType = nil
+    }
+
+    public init<D: Hashable>(
+        _ title: String = "EdenOS",
+        id: String = "main",
+        for valueType: D.Type,
+        defaultSize: CGSize = CGSize(width: 680, height: 480),
+        @ViewBuilder content: @escaping (Binding<D?>) -> Content
+    ) {
+        let box = EdenWindowValueBox<D>()
+        self.title = title
+        self.id = id
+        self.defaultSize = defaultSize
+        self._content = { content(box.binding) }
+        self._valueSetter = { any in
+            if let any {
+                if let value = any.base as? D {
+                    box.value = value
+                }
+            } else {
+                box.value = nil
+            }
+        }
+        self._valueOnChange = { handler in
+            box.onChange = handler
+        }
+        self._valueType = ObjectIdentifier(D.self)
     }
 
     public init(@ViewBuilder content: @escaping () -> Content) {
@@ -87,8 +174,8 @@ public struct WindowGroup<Content: View>: Scene, _SceneInstaller {
 
     public func _installWindows() -> [NSWindow] {
         HarmonyBridge.bootstrap()
-        let rootView = content()
-        let controller = NSHostingController(rootView: rootView)
+        let contentBuilder = _content
+        let controller = NSHostingController(rootView: contentBuilder())
         controller.loadView()
 
         let style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable]
@@ -101,12 +188,48 @@ public struct WindowGroup<Content: View>: Scene, _SceneInstaller {
         controller.hostingView.layoutSubtreeIfNeeded()
         window.isReleasedWhenClosed = false
         window.center()
-        window.makeKeyAndOrderFront(nil)
-        EdenSceneCoordinator.shared.registerWindow(id: "main") {
+
+        let rebuild: () -> Void = { [weak controller] in
+            guard let controller else { return }
+            controller.rootView = contentBuilder()
+            controller.hostingView.flushGraphNow()
+        }
+        if let onChange = _valueOnChange {
+            onChange { [weak controller] in
+                guard let controller else { return }
+                controller.rootView = contentBuilder()
+                controller.hostingView.flushGraphNow()
+            }
+        }
+        let valueSetter = _valueSetter
+        let groupID = id
+        EdenSceneCoordinator.shared.registerWindow(id: groupID) { value in
+            if let value {
+                valueSetter?(value)
+            }
+            rebuild()
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
         }
+        if let valueType = _valueType {
+            registerValueOpener(typeID: valueType, valueSetter: valueSetter, rebuild: rebuild, window: window)
+        }
+        window.makeKeyAndOrderFront(nil)
         return [window]
+    }
+
+    private func registerValueOpener(
+        typeID: ObjectIdentifier,
+        valueSetter: ((AnyHashable?) -> Void)?,
+        rebuild: @escaping () -> Void,
+        window: NSWindow
+    ) {
+        EdenSceneCoordinator.shared.registerValueOpener(typeID: typeID) { value in
+            valueSetter?(value)
+            rebuild()
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+        }
     }
 }
 
