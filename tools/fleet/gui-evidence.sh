@@ -21,8 +21,8 @@
 #   gui-evidence.sh record <gui|build> <snapshot> store a pass (called by the gate only)
 #   gui-evidence.sh has <gui|build> <snapshot>    exit 0 if this exact tree already passed
 #   gui-evidence.sh on-main <snapshot>            exit 0 if main holds these UI sources
-#   gui-evidence.sh check-staged                  pre-commit
-#   gui-evidence.sh check-range <old> <new>       pre-push
+#   gui-evidence.sh check-staged [--branch <branch>]   pre-commit
+#   gui-evidence.sh check-range [--ref <rref>] <old> <new>  pre-push
 set -eu
 
 ROOT=$(git rev-parse --show-toplevel)
@@ -33,19 +33,27 @@ BUILD="$ROOT/../build"
 STORE="${EDEN_GUI_EVIDENCE_DIR:-$BUILD/gui-gate/passed}"
 GATE="sh tools/tests/HB-GUI-interact-gate.sh --arch arm64"
 
-GUI_DIRS="CoreServices/SkyLightServer CoreServices/Dock CoreServices/SystemUIServer
-CoreServices/SystemSettings CoreServices/loginwindow Frameworks/AppKit Frameworks/CoreText
+GUI_FULL_DIRS="CoreServices/SkyLightServer CoreServices/loginwindow
 Kernel/IOKitUser/hid.subproj Kernel/Extensions/IOHIDFamily Kernel/Extensions/EdenVirtIOHID
-Kernel/Extensions/IOVirtIOGPU Kernel/Extensions/EdenIntelHDA include/eden/HarmonyMetrics.h
+Kernel/Extensions/IOVirtIOGPU Kernel/Extensions/EdenIntelHDA
 tools/qemu/eden-desktop.sh tools/tests/HB-GUI-interact-gate.sh
 tools/tests/desktop-e2e/gui_interact_driver.py tools/tests/desktop-e2e/gui_probes.py
 tools/tests/desktop-e2e/panic_capture.py tools/tests/desktop-e2e/build-gui-probes.sh
 tools/tests/desktop-e2e/guest_agent.c"
+GUI_UI_DIRS="CoreServices/Dock CoreServices/SystemUIServer
+CoreServices/SystemSettings Frameworks/AppKit Frameworks/CoreText
+include/eden/HarmonyMetrics.h"
+GUI_DIRS="$GUI_FULL_DIRS
+$GUI_UI_DIRS"
+GUI_FULL_RE="^($(printf '%s' "$GUI_FULL_DIRS" | tr '\n ' '||' | sed 's/\./\\./g'))(/|\$)"
+GUI_UI_RE="^($(printf '%s' "$GUI_UI_DIRS" | tr '\n ' '||' | sed 's/\./\\./g'))(/|\$)"
 GUI_RE="^($(printf '%s' "$GUI_DIRS" | tr '\n ' '||' | sed 's/\./\\./g'))(/|\$)"
 HDR_RE='^(Frameworks|PrivateFrameworks|include/eden)/.*\.(h|hpp)$'
 SKIP_RE='\.(md|txt)$|(^|/)buildstamp\.h$'
 
 gui_only() { grep -E "$GUI_RE" | grep -vE "$SKIP_RE" || true; }
+gui_full_only() { grep -E "$GUI_FULL_RE" | grep -vE "$SKIP_RE" || true; }
+gui_ui_only() { grep -E "$GUI_UI_RE" | grep -vE "$SKIP_RE" || true; }
 hdr_only() { grep -E "$HDR_RE" | grep -vE "$GUI_RE|$SKIP_RE" || true; }
 
 snapshot() {
@@ -77,21 +85,36 @@ PY
 
 # stdin: "<status> <blob> <path>"
 check() {
+    allow_ui_build=0
+    [ "${1:-}" != "--allow-ui-build" ] || allow_ui_build=1
     T=$(mktemp -d "${TMPDIR:-/tmp}/gui-evidence.XXXXXX")
     trap 'rm -rf "$T"' EXIT
     cat > "$T/all"
     # A deleted file needs proof too: it must have been absent from the tested tree.
     awk '{b=$2; if ($1=="D") b="-"; $1="";$2=""; sub(/^ +/,""); print b" "$0}' "$T/all" > "$T/want"
     awk '$1!="A"{$1="";$2=""; sub(/^ +/,""); print}' "$T/all" | hdr_only > "$T/hdr"
-    cut -d' ' -f2- "$T/want" | gui_only > "$T/gui"
-    awk 'NR==FNR{k[$0]=1;next} {p=$0; sub(/^[^ ]+ /,"",p)} p in k' "$T/gui" "$T/want" > "$T/wgui"
+    cut -d' ' -f2- "$T/want" | gui_full_only > "$T/gfull"
+    cut -d' ' -f2- "$T/want" | gui_ui_only > "$T/gui"
+    awk 'NR==FNR{k[$0]=1;next} {p=$0; sub(/^[^ ]+ /,"",p)} p in k' "$T/gfull" "$T/want" > "$T/wfull"
+    awk 'NR==FNR{k[$0]=1;next} {p=$0; sub(/^[^ ]+ /,"",p)} p in k' "$T/gui" "$T/want" > "$T/wui"
     awk 'NR==FNR{k[$0]=1;next} {p=$0; sub(/^[^ ]+ /,"",p)} p in k' "$T/hdr" "$T/want" > "$T/whdr"
     rc=0
-    LEVELS="gui" HOW="(about 2 min): $GATE"
-    [ ! -f "$BUILD/gui-gate/paused" ] || { LEVELS="gui build" HOW="(under 1 min): $GATE --build-only"; }
-    if [ -s "$T/wgui" ]; then
-        M=$(uncovered "$T/wgui" "$LEVELS")
-        [ -z "$M" ] || { rc=1; printf 'No desktop-gate pass covers this UI code:\n%s\nRun %s\n' "$M" "$HOW" >&2; }
+    FULL_LEVELS="gui" FULL_HOW="(about 2 min): $GATE"
+    UI_LEVELS="gui" UI_HOW="(about 2 min): $GATE"
+    if [ "$allow_ui_build" -eq 1 ]; then
+        UI_LEVELS="gui build" UI_HOW="(under 1 min): $GATE --build-only"
+    fi
+    if [ -f "$BUILD/gui-gate/paused" ]; then
+        FULL_LEVELS="gui build" FULL_HOW="(under 1 min): $GATE --build-only"
+        UI_LEVELS="gui build" UI_HOW="(under 1 min): $GATE --build-only"
+    fi
+    if [ -s "$T/wfull" ]; then
+        M=$(uncovered "$T/wfull" "$FULL_LEVELS")
+        [ -z "$M" ] || { rc=1; printf 'No desktop-gate pass covers this critical UI/kernel/gate code:\n%s\nRun %s\n' "$M" "$FULL_HOW" >&2; }
+    fi
+    if [ -s "$T/wui" ]; then
+        M=$(uncovered "$T/wui" "$UI_LEVELS")
+        [ -z "$M" ] || { rc=1; printf 'No desktop-gate pass covers this UI code:\n%s\nRun %s\n' "$M" "$UI_HOW" >&2; }
     fi
     if [ -s "$T/whdr" ]; then
         M=$(uncovered "$T/whdr" "gui build")
@@ -150,11 +173,28 @@ case "${1:-}" in
     has) [ -f "$STORE/$2/$(git hash-object "$3")" ] ;;
     on-main) on_main "$2" ;;
     check-staged)
+        shift
+        branch=""
+        if [ "${1:-}" = "--branch" ]; then
+            branch="${2:-}"
+        else
+            branch=$(git symbolic-ref --short -q HEAD || true)
+        fi
         # shellcheck disable=SC2046
         ! same_ui_as_main --cached HEAD $(git rev-parse -q --verify MERGE_HEAD || true) || exit 0
-        git diff --cached --raw --no-renames --no-abbrev | raw | check ;;
+        flag=""
+        case "$branch" in track/*) flag="--allow-ui-build" ;; esac
+        git diff --cached --raw --no-renames --no-abbrev | raw | check $flag ;;
     check-range)
-        ! same_ui_as_main "$3" "$3" || exit 0
-        git diff --raw --no-renames --no-abbrev "$2" "$3" | raw | check ;;
+        shift
+        rref=""
+        if [ "${1:-}" = "--ref" ]; then
+            rref="${2:-}"
+            shift 2
+        fi
+        ! same_ui_as_main "$2" "$2" || exit 0
+        flag=""
+        case "$rref" in refs/heads/track/*) flag="--allow-ui-build" ;; esac
+        git diff --raw --no-renames --no-abbrev "$1" "$2" | raw | check $flag ;;
     *) sed -n '2,26p' "$0" >&2; exit 2 ;;
 esac

@@ -28,7 +28,7 @@ $CODE"
     case "$new" in *[!0]*) ;; *) continue ;; esac
     case "$old" in *[!0]*) ;; *) old=$(git merge-base "$new" origin/main 2>/dev/null || true) ;; esac
     [ -n "$old" ] || continue
-    sh "$REPO_ROOT/tools/fleet/gui-evidence.sh" check-range "$old" "$new" || {
+    sh "$REPO_ROOT/tools/fleet/gui-evidence.sh" check-range --ref "$rref" "$old" "$new" || {
         echo "PRE-PUSH: rejected. The tip of the push needs the gate pass above." >&2
         exit 1
     }
