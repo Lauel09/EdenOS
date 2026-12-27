@@ -754,41 +754,88 @@ static NSError *_edenFMFSError(int posixCode, NSString *path) {
     if (destinationPath == nil || sourcePath == nil ||
         ![self fileExistsAtPath:destinationPath] || ![self fileExistsAtPath:sourcePath]) {
         if (error != NULL)
-            *error = _edenFMFSError(ENOENT, destinationPath);
+            *error = _edenFMFSError(ENOENT, sourcePath != nil ? sourcePath : destinationPath);
         return NO;
     }
 
+    NSString *parent = [destinationPath stringByDeletingLastPathComponent];
+    NSFileManager *fm = self;
+    BOOL keepBackup = (options & NSFileManagerItemReplacementWithoutDeletingBackupItem) != 0;
     NSString *backupPath = nil;
-    if (backupItemName != nil && [backupItemName length] > 0) {
-        backupPath = [[destinationPath stringByDeletingLastPathComponent]
-            stringByAppendingPathComponent:backupItemName];
-        if ([self fileExistsAtPath:backupPath]) {
-            [self removeItemAtPath:backupPath error:NULL];
-        }
-        if (rename([destinationPath fileSystemRepresentation], [backupPath fileSystemRepresentation]) != 0) {
+    if (backupItemName != nil && [backupItemName length] > 0)
+        backupPath = [parent stringByAppendingPathComponent:backupItemName];
+
+    /* Match macOS: when the backup name already exists, the default and
+     * metadata-only modes leave that existing backup untouched and simply
+     * drop the old original; WithoutDeletingBackupItem replaces it with the
+     * old original. */
+    BOOL hadBackup = backupPath != nil && [fm fileExistsAtPath:backupPath];
+    BOOL useNamedBackup = backupPath != nil && (!hadBackup || keepBackup);
+
+    NSString *backupRollbackPath = nil;
+    if (useNamedBackup && hadBackup) {
+        backupRollbackPath = [parent stringByAppendingPathComponent:
+            [NSString stringWithFormat:@".%@.backup-%d-%u",
+                backupItemName, (int)getpid(), (unsigned)arc4random()]];
+        if (rename([backupPath fileSystemRepresentation],
+                   [backupRollbackPath fileSystemRepresentation]) != 0) {
             int savedErrno = errno;
             if (error != NULL)
-                *error = _edenFMFSError(savedErrno, destinationPath);
+                *error = _edenFMFSError(savedErrno, backupPath);
             return NO;
         }
     }
 
-    if (rename([sourcePath fileSystemRepresentation], [destinationPath fileSystemRepresentation]) != 0) {
+    NSString *stashPath = nil;
+    if (useNamedBackup) {
+        stashPath = backupPath;
+    } else {
+        stashPath = [parent stringByAppendingPathComponent:
+            [NSString stringWithFormat:@".%@.replace-%d-%u",
+                [destinationPath lastPathComponent], (int)getpid(),
+                (unsigned)arc4random()]];
+    }
+
+    /* Move the original aside first.  This works for files, non-empty
+     * directories and bundles, which POSIX rename cannot overwrite in one
+     * step, and keeps the original available for rollback if moving the new
+     * item into place fails. */
+    if (rename([destinationPath fileSystemRepresentation],
+               [stashPath fileSystemRepresentation]) != 0) {
         int savedErrno = errno;
-        if (backupPath != nil)
-            (void)rename([backupPath fileSystemRepresentation], [destinationPath fileSystemRepresentation]);
+        if (backupRollbackPath != nil)
+            (void)rename([backupRollbackPath fileSystemRepresentation],
+                         [backupPath fileSystemRepresentation]);
+        if (error != NULL)
+            *error = _edenFMFSError(savedErrno, destinationPath);
+        return NO;
+    }
+
+    if (rename([sourcePath fileSystemRepresentation],
+               [destinationPath fileSystemRepresentation]) != 0) {
+        int savedErrno = errno;
+        /* Restore the original (and any pre-existing backup). */
+        if (rename([stashPath fileSystemRepresentation],
+                   [destinationPath fileSystemRepresentation]) == 0) {
+            if (backupRollbackPath != nil)
+                (void)rename([backupRollbackPath fileSystemRepresentation],
+                             [backupPath fileSystemRepresentation]);
+        }
         if (error != NULL)
             *error = _edenFMFSError(savedErrno, sourcePath);
         return NO;
     }
 
-    if (backupPath != nil &&
-        (options & NSFileManagerItemReplacementWithoutDeletingBackupItem) == 0) {
-        [self removeItemAtPath:backupPath error:NULL];
+    if (backupRollbackPath != nil)
+        [fm removeItemAtPath:backupRollbackPath error:NULL];
+    if (useNamedBackup) {
+        if (!keepBackup)
+            [fm removeItemAtPath:backupPath error:NULL];
+    } else {
+        [fm removeItemAtPath:stashPath error:NULL];
     }
     if (resultingItemURL != NULL)
         *resultingItemURL = originalItemURL;
     return YES;
 }
-
 @end

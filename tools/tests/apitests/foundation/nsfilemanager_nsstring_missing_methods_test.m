@@ -7,7 +7,9 @@
 
 #import <Foundation/Foundation.h>
 #import <stdio.h>
+#import <stdlib.h>
 #import <unistd.h>
+#include <sys/stat.h>
 
 static int g_checks = 0;
 static int g_fails = 0;
@@ -97,6 +99,147 @@ int main(void) {
                                          encoding:NSUTF8StringEncoding
                                             error:NULL] isEqualToString:@"newer-content"]);
 
+        /* Backup name already exists: default leaves it untouched; keep
+         * overwrites it with the displaced original (macOS 26 behaviour). */
+        NSString *origDir = [root stringByAppendingPathComponent:@"origdir"];
+        NSString *newDir = [root stringByAppendingPathComponent:@"newdir"];
+        NSString *preBackup = [root stringByAppendingPathComponent:@"predir"];
+        NSString *oldDirPath = [origDir stringByAppendingPathComponent:@"old.txt"];
+        NSString *newDirPath = [newDir stringByAppendingPathComponent:@"new.txt"];
+        [fileManager createDirectoryAtPath:origDir
+               withIntermediateDirectories:YES
+                                attributes:nil
+                                     error:NULL];
+        [fileManager createDirectoryAtPath:newDir
+               withIntermediateDirectories:YES
+                                attributes:nil
+                                     error:NULL];
+        [fileManager createDirectoryAtPath:preBackup
+               withIntermediateDirectories:YES
+                                attributes:nil
+                                     error:NULL];
+        write_string(@"old-dir", oldDirPath);
+        write_string(@"new-dir", newDirPath);
+        write_string(@"pre-backup", [preBackup stringByAppendingPathComponent:@"pre.txt"]);
+        resultURL = nil;
+        error = nil;
+        BOOL dirReplaced = [fileManager replaceItemAtURL:[NSURL fileURLWithPath:origDir]
+                                           withItemAtURL:[NSURL fileURLWithPath:newDir]
+                                          backupItemName:@"predir"
+                                                 options:0
+                                        resultingItemURL:&resultURL
+                                                   error:&error];
+        check("replace_directory_success", dirReplaced && error == nil);
+        check(
+            "replace_directory_content",
+            [[NSString stringWithContentsOfFile:[origDir stringByAppendingPathComponent:@"new.txt"]
+                                       encoding:NSUTF8StringEncoding
+                                          error:NULL] isEqualToString:@"new-dir"]);
+        check("replace_directory_old_gone", ![fileManager fileExistsAtPath:oldDirPath]);
+        check("replace_existing_backup_untouched_default",
+              [[NSString
+                  stringWithContentsOfFile:[preBackup stringByAppendingPathComponent:@"pre.txt"]
+                                  encoding:NSUTF8StringEncoding
+                                     error:NULL] isEqualToString:@"pre-backup"] &&
+                  ![fileManager
+                      fileExistsAtPath:[preBackup stringByAppendingPathComponent:@"old.txt"]]);
+
+        [fileManager removeItemAtPath:origDir error:NULL];
+        [fileManager createDirectoryAtPath:origDir
+               withIntermediateDirectories:YES
+                                attributes:nil
+                                     error:NULL];
+        [fileManager createDirectoryAtPath:newDir
+               withIntermediateDirectories:YES
+                                attributes:nil
+                                     error:NULL];
+        write_string(@"old-again", [origDir stringByAppendingPathComponent:@"old.txt"]);
+        write_string(@"new-again", [newDir stringByAppendingPathComponent:@"new.txt"]);
+        resultURL = nil;
+        error = nil;
+        BOOL keepExisting =
+            [fileManager replaceItemAtURL:[NSURL fileURLWithPath:origDir]
+                            withItemAtURL:[NSURL fileURLWithPath:newDir]
+                           backupItemName:@"predir"
+                                  options:NSFileManagerItemReplacementWithoutDeletingBackupItem
+                         resultingItemURL:&resultURL
+                                    error:&error];
+        check("replace_existing_backup_keep_success", keepExisting && error == nil);
+        check("replace_existing_backup_overwritten_keep",
+              [[NSString
+                  stringWithContentsOfFile:[preBackup stringByAppendingPathComponent:@"old.txt"]
+                                  encoding:NSUTF8StringEncoding
+                                     error:NULL] isEqualToString:@"old-again"] &&
+                  ![fileManager
+                      fileExistsAtPath:[preBackup stringByAppendingPathComponent:@"pre.txt"]]);
+
+        /* A bundle-shaped non-empty directory replaces like a directory. */
+        NSString *origBundle = [root stringByAppendingPathComponent:@"Old.app"];
+        NSString *newBundle = [root stringByAppendingPathComponent:@"New.app"];
+        [fileManager createDirectoryAtPath:[origBundle stringByAppendingPathComponent:@"Contents"]
+               withIntermediateDirectories:YES
+                                attributes:nil
+                                     error:NULL];
+        [fileManager createDirectoryAtPath:[newBundle stringByAppendingPathComponent:@"Contents"]
+               withIntermediateDirectories:YES
+                                attributes:nil
+                                     error:NULL];
+        write_string(@"old-bundle",
+                     [origBundle stringByAppendingPathComponent:@"Contents/Info.plist"]);
+        write_string(@"new-bundle",
+                     [newBundle stringByAppendingPathComponent:@"Contents/Info.plist"]);
+        resultURL = nil;
+        error = nil;
+        BOOL bundleReplaced = [fileManager replaceItemAtURL:[NSURL fileURLWithPath:origBundle]
+                                              withItemAtURL:[NSURL fileURLWithPath:newBundle]
+                                             backupItemName:@"bundlebackup"
+                                                    options:0
+                                           resultingItemURL:&resultURL
+                                                      error:&error];
+        check("replace_bundle_success", bundleReplaced && error == nil);
+        check(
+            "replace_bundle_content",
+            [[NSString
+                stringWithContentsOfFile:[origBundle
+                                             stringByAppendingPathComponent:@"Contents/Info.plist"]
+                                encoding:NSUTF8StringEncoding
+                                   error:NULL] isEqualToString:@"new-bundle"]);
+        check(
+            "replace_bundle_backup_removed_default",
+            ![fileManager fileExistsAtPath:[root stringByAppendingPathComponent:@"bundlebackup"]]);
+
+        /* Failure after moving the original must roll it back. */
+        if (geteuid() != 0) {
+            NSString *rollbackDest = [root stringByAppendingPathComponent:@"rollback.txt"];
+            NSString *lockedDir = [root stringByAppendingPathComponent:@"locked-source"];
+            NSString *lockedSource = [lockedDir stringByAppendingPathComponent:@"new.txt"];
+            write_string(@"original-survives", rollbackDest);
+            [fileManager createDirectoryAtPath:lockedDir
+                   withIntermediateDirectories:YES
+                                    attributes:nil
+                                         error:NULL];
+            write_string(@"cannot-move", lockedSource);
+            chmod([lockedDir fileSystemRepresentation], 0555);
+            resultURL = nil;
+            error = nil;
+            BOOL rollbackReplace =
+                [fileManager replaceItemAtURL:[NSURL fileURLWithPath:rollbackDest]
+                                withItemAtURL:[NSURL fileURLWithPath:lockedSource]
+                               backupItemName:@"rollbackbackup"
+                                      options:0
+                             resultingItemURL:&resultURL
+                                        error:&error];
+            chmod([lockedDir fileSystemRepresentation], 0755);
+            check("replace_failure_reports_error", !rollbackReplace && error != nil);
+            check("replace_failure_restores_original",
+                  [[NSString stringWithContentsOfFile:rollbackDest
+                                             encoding:NSUTF8StringEncoding
+                                                error:NULL] isEqualToString:@"original-survives"]);
+            check("replace_failure_no_backup_left",
+                  ![fileManager
+                      fileExistsAtPath:[root stringByAppendingPathComponent:@"rollbackbackup"]]);
+        }
+
         NSString *trashPath = [root stringByAppendingPathComponent:@"trash-me.txt"];
         write_string(@"trash", trashPath);
         NSURL *trashedURL = nil;
@@ -130,10 +273,17 @@ int main(void) {
         check("resolve_symlink_suffix", [resolvedLink hasSuffix:@"target.txt"]);
         check("resolve_double_slash",
               [[@"foo//bar/./baz" stringByResolvingSymlinksInPath] isEqualToString:@"foo/bar/baz"]);
+        const char *oldHome = getenv("HOME");
+        NSString *savedHome = oldHome != NULL ? [NSString stringWithUTF8String:oldHome] : nil;
+        setenv("HOME", [root fileSystemRepresentation], 1);
         NSString *tildeResolved = [@"~/eden-missing-probe" stringByResolvingSymlinksInPath];
-        NSString *tildeExpected = [[NSHomeDirectory() stringByStandardizingPath]
+        NSString *tildeExpected = [[NSHomeDirectory() stringByResolvingSymlinksInPath]
             stringByAppendingPathComponent:@"eden-missing-probe"];
         check("resolve_tilde", [tildeResolved isEqualToString:tildeExpected]);
+        if (savedHome != nil)
+            setenv("HOME", [savedHome fileSystemRepresentation], 1);
+        else
+            unsetenv("HOME");
         NSString *normalized =
             [[root stringByAppendingPathComponent:@"no-such-dir/../normalized.txt"]
                 stringByResolvingSymlinksInPath];
