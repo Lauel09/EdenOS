@@ -11,8 +11,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @interface NSEvent_mouse : NSEvent {
     int _clickCount;
-    float _deltaX;
-    float _deltaY;
+    double _deltaX;
+    double _deltaY;
     NSInteger _trackingNumber;
     NSInteger _serial;
     void *_userData;
@@ -33,3 +33,31 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void *)userData;
 
 @end
+
+/* Precise/phase-aware scroll wheel event (IOHID pointer scroll path). */
+@interface NSEvent_scroll : NSEvent_mouse {
+    double _scrollingDeltaX;
+    double _scrollingDeltaY;
+    BOOL _hasPreciseScrollingDeltas;
+    NSEventPhase _scrollPhase;
+    NSEventPhase _scrollMomentumPhase;
+    BOOL _directionInvertedFromDevice;
+}
+
+- initWithLocation:(NSPoint)location
+     modifierFlags:(NSUInteger)flags
+            window:(NSWindow *)window
+            deltaX:(float)deltaX
+            deltaY:(float)deltaY
+    scrollingDeltaX:(double)scrollingDeltaX
+    scrollingDeltaY:(double)scrollingDeltaY
+   preciseScrolling:(BOOL)precise
+             phase:(NSEventPhase)phase
+     momentumPhase:(NSEventPhase)momentumPhase
+ directionInverted:(BOOL)directionInverted;
+@end
+
+NSEvent *EdenNSEventCreateScrollEvent(NSPoint location, NSUInteger modifierFlags, NSWindow *window,
+                                       float deltaX, float deltaY, double scrollingDeltaX,
+                                       double scrollingDeltaY, BOOL precise, NSEventPhase phase,
+                                       NSEventPhase momentumPhase, BOOL directionInverted);

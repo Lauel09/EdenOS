@@ -468,3 +468,7 @@ tier1 | APPKIT-group-c-firefox | arm64 | sh tools/tests/HB-APPKIT-group-c-firefo
 tier1 | QUARTZCORE-calayer-firefox-props | arm64 | sh tools/tests/HB-QUARTZCORE-calayer-firefox-props-gate.sh --arch {ARCH}
 tier1 | QUARTZCORE-catransaction-commit-handler | arm64 | sh tools/tests/HB-QUARTZCORE-catransaction-commit-handler-gate.sh --arch {ARCH}
 tier1 | APP-VSCODIUM-5-sandbox-check | arm64 | sh tools/tests/HB-APP-VSCODIUM-5-sandbox-check-gate.sh --arch {ARCH}
+tier0 | UNIT-SCROLL-EVENT | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/appkit/scroll_event_test.c -- -Iinclude -std=c11
+tier0 | APITEST-SCROLL-PHASE-REF | host | sh -c 'SDK=$(xcrun --show-sdk-path); clang -arch arm64 -mmacosx-version-min=15.0 -isysroot "$SDK" -Iinclude -framework AppKit -framework Foundation -o /tmp/scroll_event_phase_host tools/tests/apitests/appkit/scroll_event_phase_test.m && /tmp/scroll_event_phase_host'
+tier2 | LIVE-146-atlas-window-close | arm64 | sh tools/tests/HB-LIVE-146-atlas-window-close-gate.sh --arch {ARCH}
+tier2 | LIVE-147-scroll-wheel | arm64 | sh tools/tests/HB-LIVE-147-scroll-wheel-gate.sh --arch {ARCH}
