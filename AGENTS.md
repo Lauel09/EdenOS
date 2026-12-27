@@ -64,10 +64,12 @@ Canonical rules for all EdenOS contributors and AI agents. Subdirectory `AGENTS.
 - **One ticket at a time:** Work one ticket at a time; a failed review is fixed first.
 - **Batches:** 3-5 finished fixes are combined and checked together.
   - **Each fix:** `arm64` build, one test that fails before and passes after, comparison with macOS, and one affected app if an app needed it. A screenshot only if something looks different.
-  - **Each batch:** `amd64` build, `verify-bin.sh` on both arches, the full desktop gate, all scoreboard apps with screenshots, and one PR. Nothing merges to `main` before its batch passes.
+  - **Each batch:** `amd64` build, `verify-bin.sh` on both arches, the full desktop gate, all scoreboard apps with screenshots, then the merge. An app milestone PR counts as a batch. Nothing merges to `main` before its batch passes.
   - **Exception:** kernel, loginwindow, SkyLightServer, and disk-writing changes keep the full checks on every fix.
 - **PR size (mixed):**
   - **Large, long-lived track PRs** (`track/<name>` in `../tracks/<name>/EdenOS` via `sh tools/fleet/track.sh new <name>`): Intel drivers (GPU, Wi-Fi), Harmony Shell, Bluetooth, Audio, Kernel improvements, Vulkan, and work of that size.
+  - **App work: one PR per app at a time, for one milestone.** A milestone is something a user can see, for example "the window opens and shows text" or "a video plays". It should take hours, not days, and be good enough for others to build on. Start from the newest `origin/main`, merge when the milestone works, and open the next PR for the next milestone.
+  - **No PR per method or class.** A fix that an app needs goes into that app's PR. A shared fix that several apps need goes first, in the PR of the app that is closest to its milestone.
   - **Everything else:** one PR per batch, with a test and parity table for each fix. A single urgent fix may have its own small PR from a fresh branch off `origin/main`.
   - **Inside a large PR:** one ticket per commit series, each reviewed separately. Merge `origin/main` into it daily; never rebase or force-push.
   - **Side fixes:** a small fix found while working on a large track goes into the next batch, unless it only matters to that track.
