@@ -45,8 +45,9 @@ CFLAGS = -DXPC_DEBUG -DMACH -D__APPLE__ -D__DARWIN_C_LEVEL=__DARWIN_C_FULL \
 MIG_FLAGS = -DPRIVATE -DXPC_DEBUG -DMACH -D__APPLE__ -fblocks \
     --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN}
 
-asl_ipc.h asl_ipcUser.c: ${.CURDIR}/asl_ipc.defs
+asl_ipcUser.c: ${.CURDIR}/asl_ipc.defs
 	${MIG} ${MIG_FLAGS} -header asl_ipc.h ${.CURDIR}/asl_ipc.defs
+asl_ipc.h: asl_ipcUser.c
 
 # asl.c and asl_client.c include the generated header; without this
 # edge -j compiles them while mig is still generating it.
