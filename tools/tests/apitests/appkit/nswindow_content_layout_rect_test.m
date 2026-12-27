@@ -76,6 +76,38 @@ static CGFloat toolbarBandHeightForWindow(NSWindow *window) {
 @implementation MockToolbarWindow
 @end
 
+@interface DemoLayoutToolbarDelegate : NSObject <NSToolbarDelegate> {
+    NSView *_itemView;
+}
+- (NSView *)itemView;
+@end
+
+@implementation DemoLayoutToolbarDelegate
+- (NSView *)itemView {
+    return _itemView;
+}
+- (NSArray *)toolbarDefaultItemIdentifiers:(NSToolbar *)toolbar {
+    (void)toolbar;
+    return [NSArray arrayWithObject:@"demo.item"];
+}
+- (NSArray *)toolbarAllowedItemIdentifiers:(NSToolbar *)toolbar {
+    return [self toolbarDefaultItemIdentifiers:toolbar];
+}
+- (NSToolbarItem *)toolbar:(NSToolbar *)toolbar
+        itemForItemIdentifier:(NSToolbarItemIdentifier)itemIdentifier
+    willBeInsertedIntoToolbar:(BOOL)flag {
+    (void)toolbar;
+    (void)flag;
+    NSToolbarItem *item =
+        [[[NSToolbarItem alloc] initWithItemIdentifier:itemIdentifier] autorelease];
+    [item setLabel:@"Demo"];
+    NSView *view = [[[NSView alloc] initWithFrame:NSMakeRect(0.0, 0.0, 96.0, 24.0)] autorelease];
+    [item setView:view];
+    _itemView = view;
+    return item;
+}
+@end
+
 int main(void) {
     @autoreleasepool {
         setvbuf(stdout, NULL, _IONBF, 0);
@@ -216,6 +248,56 @@ int main(void) {
             [tbFull setVisible:NO];
             NSRect fsTBHiddenCLR = [wFullSize contentLayoutRect];
             checkRectNear("fullsize_tb_hidden_clr", fsTBHiddenCLR, fsExpected);
+
+            // 8b. Toolbar items in a FullSizeContentView window start after the window buttons
+            DemoLayoutToolbarDelegate *layoutDelegate = [[DemoLayoutToolbarDelegate alloc] init];
+            NSToolbar *tbLayout = [[NSToolbar alloc] initWithIdentifier:@"FullSizeLayoutTB"];
+            [tbLayout setDelegate:layoutDelegate];
+            NSWindow *wLayout = [[NSWindow alloc] initWithContentRect:initRect
+                                                            styleMask:fullSizeMask
+                                                              backing:NSBackingStoreBuffered
+                                                                defer:NO];
+            NSView *layoutContent =
+                [[NSView alloc] initWithFrame:NSMakeRect(0.0, 0.0, 400.0, 300.0)];
+            [wLayout setContentView:layoutContent];
+            [layoutContent release];
+            [wLayout setTitlebarAppearsTransparent:YES];
+            [wLayout setTitleVisibility:NSWindowTitleHidden];
+            [wLayout setToolbar:tbLayout];
+            [wLayout displayIfNeeded];
+            NSView *layoutToolbarView = nil;
+            NSView *layoutTheme = [[wLayout contentView] superview];
+            for (NSView *view in [layoutTheme subviews]) {
+                if ([NSStringFromClass([view class]) rangeOfString:@"Toolbar"].location !=
+                    NSNotFound) {
+                    layoutToolbarView = view;
+                    break;
+                }
+            }
+            if ([layoutToolbarView respondsToSelector:@selector(layoutViews)])
+                [layoutToolbarView performSelector:@selector(layoutViews)];
+            NSView *layoutItemView = [layoutDelegate itemView];
+            NSRect layoutItemRect = (layoutItemView != nil)
+                                        ? [layoutItemView convertRect:[layoutItemView bounds]
+                                                               toView:nil]
+                                        : NSZeroRect;
+            // EdenOS window controls: inset 10, three 16pt buttons, two 8pt gaps.
+            CGFloat windowButtonsMaxX = 10.0 + 3.0 * 16.0 + 2.0 * 8.0;
+            checkInt("fullsize_tb_item_has_frame",
+                     (layoutItemRect.size.width > 0.5 && layoutItemRect.size.height > 0.5) ? 1 : 0,
+                     1);
+            checkInt("fullsize_tb_item_after_buttons",
+                     (layoutItemRect.origin.x >= windowButtonsMaxX - 0.5) ? 1 : 0, 1);
+            checkInt("fullsize_tb_item_inside_window",
+                     (layoutItemRect.origin.x + layoutItemRect.size.width <=
+                      [wLayout frame].size.width + 0.5)
+                         ? 1
+                         : 0,
+                     1);
+            [tbLayout release];
+            [layoutDelegate release];
+            [wLayout setReleasedWhenClosed:NO];
+            [wLayout close];
 
             // 9. Resize via setContentSize: updates contentLayoutRect
             [wFullSize setContentSize:NSMakeSize(500.0, 400.0)];
