@@ -31,6 +31,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSTrackingSeparatorToolbarItem.h>
 #import <AppKit/NSImage.h>
 #import <AppKit/NSMenu.h>
+#include <eden/HarmonyMetrics.h>
 
 @interface NSToolbar (Private)
 -(NSArray *)_itemsWithIdentifiers:(NSArray*)identifiers;
@@ -124,7 +125,17 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    BOOL      notSpace[count];
    BOOL      visible[count];
    NSSize    overflowSize=[self overflowImageSizeWithMargins];
-   CGFloat   leftMargin=5,rightMargin=5;
+   NSWindow *win = [_toolbar _window];
+   NSWindowToolbarStyle tbStyle = win ? [win toolbarStyle] : NSWindowToolbarStyleAutomatic;
+   /* In a full-size-content/fullscreen window the toolbar occupies the titlebar
+    * band, so start items after the window buttons as macOS does. */
+   BOOL overlapsTitlebar = (win != nil &&
+       (([win styleMask] & (NSWindowStyleMaskFullSizeContentView | NSWindowStyleMaskFullScreen)) != 0));
+   CGFloat leftMargin = overlapsTitlebar
+       ? (HM_CSD_CONTROL_INSET_PT + 3.0 * HM_CSD_CONTROL_SIZE_PT +
+          2.0 * HM_CSD_CONTROL_GAP_PT + HM_SPACING_SM_PT)
+       : 5.0;
+   CGFloat rightMargin=5;
    CGFloat   consumedWidth=leftMargin+rightMargin,resultHeight=overflowSize.height;
    NSInteger totalNonSpace=0,totalVisibleNonSpace=0;
    NSInteger totalVisible=0;
@@ -226,16 +237,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     }
    }
 
-   NSWindow *win = [_toolbar _window];
-   NSWindowToolbarStyle tbStyle = win ? [win toolbarStyle] : NSWindowToolbarStyleAutomatic;
    if (tbStyle == NSWindowToolbarStyleUnified) {
-    resultHeight = 52.0;
+    resultHeight = MAX(resultHeight, 52.0);
    } else if (tbStyle == NSWindowToolbarStyleUnifiedCompact) {
-    resultHeight = 38.0;
+    resultHeight = MAX(resultHeight, 38.0);
    } else if (tbStyle == NSWindowToolbarStyleAutomatic && win != nil &&
               (([win styleMask] & NSWindowStyleMaskFullSizeContentView) != 0 ||
                [win titleVisibility] == NSWindowTitleHidden)) {
-    resultHeight = 52.0;
+    resultHeight = MAX(resultHeight, 52.0);
    }
 
    if(setFrame){
@@ -265,7 +274,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
      }
      frames[i].size.width = maxItemW;
      frames[i].origin.x = px;
-     frames[i].origin.y = floor((resultHeight - frames[i].size.height) * 0.5);
+     frames[i].origin.y = 0.0;
+     frames[i].size.height = resultHeight;
      [item _setItemViewFrame:frames[i]];
      if ([item _enclosingView] != self) {
       [self addSubview:[item _enclosingView]];
@@ -311,7 +321,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
      }
 
      frames[i].origin.x=x;
-     frames[i].origin.y=floor((resultHeight - frames[i].size.height) * 0.5);
+     frames[i].origin.y=0.0;
+     frames[i].size.height=resultHeight;
      [item _setItemViewFrame:frames[i]];
      if([item _enclosingView]!=self)
       [self addSubview:[item _enclosingView]];

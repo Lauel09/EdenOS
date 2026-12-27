@@ -1067,7 +1067,13 @@ static EdenTextBlockRectEntry *EdenFindOrCreateTextBlockEntry(NSLayoutManager *s
          NSLog(@"point: %@ is inside the fragment", NSStringFromPoint(point));
 #endif
 
+      if (point.x < fragment->location.x) {
+       if (fraction != NULL)
+        *fraction = 0.0;
+       return range.location;
+      }
       NSRect   glyphRect=fragment->usedRect;
+      glyphRect.origin.x=fragment->location.x;
       NSGlyph  glyphs[range.length];
       NSUInteger  order[range.length];
       NSFont  *font=[self _fontForGlyphRange:range];
@@ -1337,9 +1343,11 @@ static inline void _appendRectToCache(NSLayoutManager *self,NSRect rect){
                 else if (fragment->container == container) {
                         // Part of the line fragment to process
                         NSRange intersect=NSIntersectionRange(remainder,range);
-                        // The part of the that we are interested in - start with the full rect, we'll change it if we
-                        // don't want the full fragment
-                        NSRect  fill=fragment->rect;
+                        // Use the full line fragment rect only when the selection continues
+                        // past this fragment; otherwise stop at usedRect.
+                        NSRect  fill=(NSMaxRange(range)<NSMaxRange(remainder))
+                                        ? fragment->rect
+                                        : fragment->usedRect;
                         if(!NSEqualRanges(range,intersect)){
 #if DEBUG_rectArrayForGlyphRange_withinSelectedGlyphRange_inTextContainer_rectCount
                 NSLog(@"found a sub range to process: %@", NSStringFromRange(intersect));
@@ -1363,6 +1371,7 @@ static inline void _appendRectToCache(NSLayoutManager *self,NSRect rect){
                                 fill.size.width=0;
 
                 if (ltor) {
+                    fill.origin.x = fragment->location.x;
                     for(i=0;i<length;i++){
                         NSGlyph glyph=glyphs[i];
 
@@ -1379,13 +1388,15 @@ static inline void _appendRectToCache(NSLayoutManager *self,NSRect rect){
                         }
                         previousGlyph=glyph;
                     }
-                    if(NSMaxRange(range)<=NSMaxRange(remainder)){
-                        // We want the full end of fragment, so grow the width to the end of the fragment rect
+                    if(NSMaxRange(range)<NSMaxRange(remainder)){
+                        // Selection continues past this fragment, so grow to the end of the line fragment rect
                         fill.size.width=NSMaxX(fragment->rect)-fill.origin.x;
+                    } else if(NSMaxRange(range)==NSMaxRange(remainder) && previousGlyph!=NSNullGlyph){
+                        fill.size.width+=[font advancementForGlyph:previousGlyph].width;
                     }
                                 } else {
-                    // Start from the right
-                    fill.origin.x = NSMaxX(fragment->usedRect);
+                    // Start from the right edge of the glyphs (excluding trailing lineFragmentPadding)
+                    fill.origin.x = NSMaxX(fragment->usedRect) - [container lineFragmentPadding];
                     for(i=0;i<length;i++){
                         NSGlyph glyph=glyphs[order[i]];
 

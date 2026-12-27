@@ -68,6 +68,7 @@ NSString * const NSRulerPboard=@"NSRulerPboard";
 
 NSPasteboardName const NSPasteboardNameDrag = @"Apple CFPasteboard drag";
 NSPasteboardName const NSPasteboardNameFind = @"Apple CFPasteboard find";
+NSPasteboardName const NSPasteboardNameFont = @"Apple CFPasteboard font";
 NSPasteboardName const NSPasteboardNameGeneral = @"Apple CFPasteboard general";
 NSPasteboardReadingOptionKey const NSPasteboardURLReadingFileURLsOnlyKey = @"NSPasteboardURLReadingFileURLsOnlyKey";
 

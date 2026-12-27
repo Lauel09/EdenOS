@@ -15,6 +15,8 @@
 
 - (NSString *)nibName;
 - (NSBundle *)nibBundle;
+- (NSString *)identifier;
+- (void)setIdentifier:(NSString *)identifier;
 - (NSStoryboard *)storyboard;
 - (void)_setStoryboard:(NSStoryboard *)storyboard;
 

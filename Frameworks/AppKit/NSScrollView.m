@@ -19,6 +19,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <objc/runtime.h>
 
 static const char kNSScrollViewIsTilingKey = 0;
+static const char kNSScrollViewInLiveScrollKey = 0;
+
+NSString *const NSScrollViewWillStartLiveScrollNotification = @"NSScrollViewWillStartLiveScrollNotification";
+NSString *const NSScrollViewDidLiveScrollNotification = @"NSScrollViewDidLiveScrollNotification";
+NSString *const NSScrollViewDidEndLiveScrollNotification = @"NSScrollViewDidEndLiveScrollNotification";
 
 @implementation NSScrollView
 
@@ -1131,6 +1136,70 @@ static Class _rulerViewClass = nil;
 -(void)flashScrollers {
    [_verticalScroller setNeedsDisplay:YES];
    [_horizontalScroller setNeedsDisplay:YES];
+}
+
+-(void)scrollWheel:(NSEvent *)event {
+   NSView *documentView = [self documentView];
+   if (documentView == nil || _clipView == nil) {
+       [super scrollWheel:event];
+       return;
+   }
+
+   NSEventPhase phase = [event respondsToSelector:@selector(phase)] ? [event phase] : NSEventPhaseNone;
+   NSEventPhase momentum = [event respondsToSelector:@selector(momentumPhase)] ? [event momentumPhase] : NSEventPhaseNone;
+   BOOL inLive = [objc_getAssociatedObject(self, &kNSScrollViewInLiveScrollKey) boolValue];
+   BOOL discrete = (phase == NSEventPhaseNone && momentum == NSEventPhaseNone);
+
+   if (!inLive && (discrete || phase == NSEventPhaseBegan || phase == NSEventPhaseChanged || momentum == NSEventPhaseBegan || momentum == NSEventPhaseChanged)) {
+       inLive = YES;
+       objc_setAssociatedObject(self, &kNSScrollViewInLiveScrollKey, [NSNumber numberWithBool:YES], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+       [[NSNotificationCenter defaultCenter] postNotificationName:NSScrollViewWillStartLiveScrollNotification object:self];
+   }
+
+   CGFloat dx = [event respondsToSelector:@selector(scrollingDeltaX)] ? [event scrollingDeltaX] : [event deltaX];
+   CGFloat dy = [event respondsToSelector:@selector(scrollingDeltaY)] ? [event scrollingDeltaY] : [event deltaY];
+   BOOL precise = [event respondsToSelector:@selector(hasPreciseScrollingDeltas)] ? [event hasPreciseScrollingDeltas] : NO;
+
+   if (dx != 0.0 || dy != 0.0) {
+       NSRect bounds = [documentView bounds];
+       NSRect visible = [_clipView bounds];
+       CGFloat direction = [documentView isFlipped] ? -1.0 : 1.0;
+
+       if (precise) {
+           visible.origin.x -= dx;
+           visible.origin.y += dy * direction;
+       } else {
+           visible.origin.x -= dx * _horizontalLineScroll * 3.0;
+           visible.origin.y += dy * direction * _verticalLineScroll * 3.0;
+       }
+
+       if (visible.origin.y < bounds.origin.y)
+           visible.origin.y = bounds.origin.y;
+       if (visible.origin.x < bounds.origin.x)
+           visible.origin.x = bounds.origin.x;
+       if (NSMaxY(visible) > NSMaxY(bounds))
+           visible.origin.y = MAX(bounds.origin.y, NSMaxY(bounds) - visible.size.height);
+       if (NSMaxX(visible) > NSMaxX(bounds))
+           visible.origin.x = MAX(bounds.origin.x, NSMaxX(bounds) - visible.size.width);
+
+       [_clipView scrollToPoint:visible.origin];
+       [self reflectScrolledClipView:_clipView];
+       [[self superview] setNeedsDisplay:YES];
+   }
+
+   if (inLive && (discrete || phase == NSEventPhaseBegan || phase == NSEventPhaseChanged || momentum == NSEventPhaseBegan || momentum == NSEventPhaseChanged)) {
+       [[NSNotificationCenter defaultCenter] postNotificationName:NSScrollViewDidLiveScrollNotification object:self];
+   }
+
+   BOOL shouldEnd = discrete ||
+                    phase == NSEventPhaseEnded ||
+                    phase == NSEventPhaseCancelled ||
+                    momentum == NSEventPhaseEnded ||
+                    momentum == NSEventPhaseCancelled;
+   if (inLive && shouldEnd) {
+       objc_setAssociatedObject(self, &kNSScrollViewInLiveScrollKey, [NSNumber numberWithBool:NO], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+       [[NSNotificationCenter defaultCenter] postNotificationName:NSScrollViewDidEndLiveScrollNotification object:self];
+   }
 }
 
 -(void)resizeSubviewsWithOldSize:(NSSize)oldSize {

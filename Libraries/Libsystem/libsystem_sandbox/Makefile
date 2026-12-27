@@ -7,6 +7,9 @@ SRCS = sandbox.c d7_rootless.c d7_sandbox_data.c c60_sandbox.c
 
 CFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-Wno-nullability-completeness
+# sandbox.c wraps the source-profile init entry points to record applied state.
+CFLAGS.d7_rootless.c+= -Dsandbox_init_with_parameters=d7_rootless_sandbox_init_with_parameters \
+	-Dsandbox_init=d7_rootless_sandbox_init
 LDFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-Wl,-current_version,2680.0.50 -Wl,-compatibility_version,1 \
 	-umbrella System \

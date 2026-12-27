@@ -377,6 +377,32 @@ static NSLock *_cacheLock=nil;
    return font ? font : [self systemFontOfSize:sz];
 }
 
++(NSFont *)monospacedDigitSystemFontOfSize:(CGFloat)fontSize weight:(CGFloat)weight {
+   CGFloat sz = (fontSize <= 0.0) ? 13.0 : fontSize;
+   NSDictionary *traits = [NSDictionary dictionaryWithObject:[NSNumber numberWithDouble:(double)weight]
+                                                      forKey:(id)kCTFontWeightTrait];
+   NSDictionary *attrs = [NSDictionary dictionaryWithObjectsAndKeys:@".AppleSystemUIFont", (id)kCTFontFamilyNameAttribute, traits, (id)kCTFontTraitsAttribute, nil];
+   CTFontDescriptorRef baseDesc = CTFontDescriptorCreateWithAttributes((CFDictionaryRef)attrs);
+   NSFont *font = nil;
+   if (baseDesc != NULL) {
+      NSNumber *type = [NSNumber numberWithInt:6]; /* kNumberSpacingType */
+      NSNumber *selector = [NSNumber numberWithInt:1]; /* monospaced numbers */
+      CTFontDescriptorRef featureDesc = CTFontDescriptorCreateCopyWithFeature(baseDesc, (CFNumberRef)type, (CFNumberRef)selector);
+      CFRelease(baseDesc);
+      if (featureDesc != NULL) {
+         CTFontRef ctFont = CTFontCreateWithFontDescriptor(featureDesc, sz, NULL);
+         CFRelease(featureDesc);
+         if (ctFont != NULL) {
+            font = [[[NSFont alloc] _initWithCTFont:ctFont name:nil] autorelease];
+            CFRelease(ctFont);
+         }
+      }
+   }
+   if (font == nil)
+      font = [self monospacedSystemFontOfSize:sz weight:weight];
+   return font ? font : [self systemFontOfSize:sz];
+}
+
 +(NSFont *)titleBarFontOfSize:(CGFloat)size {
    return [self boldSystemFontOfSize:size];
 }
@@ -565,8 +591,47 @@ static NSArray *_preferredFontNames = nil;
 }
 
 +(NSFont *)fontWithDescriptor:(NSFontDescriptor *)descriptor size:(CGFloat)size textTransform:(NSAffineTransform *)transform {
-   NSUnimplementedMethod();
-   return 0;
+   if (descriptor == nil)
+      return nil;
+   CGFloat baseSize = 12.0;
+   NSNumber *sizeNumber = [[descriptor fontAttributes] objectForKey:NSFontSizeAttribute];
+   if ([sizeNumber isKindOfClass:[NSNumber class]])
+      baseSize = [sizeNumber doubleValue];
+   else if ([sizeNumber isKindOfClass:[NSString class]])
+      baseSize = [sizeNumber doubleValue];
+   if (baseSize <= 0.0)
+      baseSize = 12.0;
+   if (size > 0.0)
+      baseSize = size;
+   NSFont *font = [self fontWithDescriptor:descriptor size:baseSize];
+   if (font == nil)
+      return nil;
+   if (transform == nil)
+      return font;
+   NSAffineTransformStruct t = [transform transformStruct];
+   /* m11=1,m12=0,m21=0,m22=1 (pure translation/identity) is ignored by
+    * AppKit; otherwise the full linear part becomes the font matrix. */
+   if (t.m11 == 1.0 && t.m12 == 0.0 && t.m21 == 0.0 && t.m22 == 1.0)
+      return font;
+   CGFloat scaledSize = baseSize * t.m22;
+   CGFloat ctSize = scaledSize < 0.0 ? -scaledSize : scaledSize;
+   if (ctSize <= 0.0)
+      ctSize = baseSize;
+   NSFont *result = [[NSFont alloc] initWithName:[font fontName] size:ctSize];
+   if (result == nil)
+      result = [font retain];
+   result->_pointSize = scaledSize;
+   result->_matrix[0] = t.m11;
+   result->_matrix[1] = t.m12;
+   result->_matrix[2] = t.m21;
+   result->_matrix[3] = t.m22;
+   result->_matrix[4] = 0.0;
+   result->_matrix[5] = 0.0;
+   return [result autorelease];
+}
+
++(NSFont *)fontWithDescriptor:(NSFontDescriptor *)descriptor textTransform:(NSAffineTransform *)transform {
+   return [self fontWithDescriptor:descriptor size:0.0 textTransform:transform];
 }
 
 -copyWithZone:(NSZone *)zone {
@@ -678,6 +743,17 @@ arrayWithArray:[_name componentsSeparatedByString:blank]];
 
         NSFontDescriptor* descriptor = [NSFontDescriptor fontDescriptorWithFontAttributes: attributes];
         return descriptor;
+}
+
+-(NSFont *)fontWithSize:(CGFloat)fontSize {
+   CGFloat sz = (fontSize <= 0.0) ? 12.0 : fontSize;
+   return [[self class] fontWithName:_name size:sz];
+}
+
+-(NSSize)advancementForCGGlyph:(CGGlyph)glyph {
+   CGSize cgSize;
+   CTFontGetAdvancesForGlyphs(_ctFont, 0, &glyph, &cgSize, 1);
+   return NSMakeSize(cgSize.width, cgSize.height);
 }
 
 -(NSFont *)printerFont {

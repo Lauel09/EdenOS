@@ -21,7 +21,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    NSUInteger align;
 
    NSGetSizeAndAlignment([_signature methodReturnType],&_returnSize,&align);
-   _returnValue=NSZoneCalloc(NULL,MAX(_returnSize, sizeof(NSUInteger)),1);
+   _returnValue=NSZoneCalloc(NULL,MAX(MAX(_returnSize, sizeof(NSUInteger)), 32),1);
 
    _argumentFrameSize=0;
    _argumentSizes=NSZoneCalloc(NULL,count,sizeof(NSUInteger));
@@ -330,6 +330,56 @@ static void byteCopy(void *src,void *dst,NSUInteger length){
 }
 
 extern id NSobjc_msgSendv(id, SEL, ...);
+extern void NSobjc_msgSendvStret(void *result, id target, SEL selector, NSUInteger argSize,
+                                 void *argumentFrame);
+#if defined(__arm64__) || defined(__aarch64__)
+extern void NSobjc_msgSendvHFA4D(void *result, id target, SEL selector, NSUInteger argSize,
+                                 void *argumentFrame);
+
+static int countDoubleHFA(const char **type, int *count) {
+    const char *p = *type;
+    while (*p) {
+        if (*p == '"') {
+            p++;
+            while (*p && *p != '"') p++;
+            if (*p == '"') p++;
+            continue;
+        }
+        if (*p >= '0' && *p <= '9') {
+            p++;
+            continue;
+        }
+        if (*p == '{') {
+            p++;
+            while (*p && *p != '=' && *p != '}') p++;
+            if (*p == '=') p++;
+            while (*p && *p != '}') {
+                if (!countDoubleHFA(&p, count)) return 0;
+            }
+            if (*p != '}') return 0;
+            p++;
+            *type = p;
+            return 1;
+        }
+        if (*p == 'd') {
+            (*count)++;
+            p++;
+            *type = p;
+            return 1;
+        }
+        return 0;
+    }
+    return 0;
+}
+
+static int isDoubleHFA(const char *type, int *count) {
+    if (type == NULL || type[0] != '{') return 0;
+    *count = 0;
+    const char *p = type;
+    if (!countDoubleHFA(&p, count)) return 0;
+    return *p == '\0' && *count >= 1 && *count <= 4;
+}
+#endif
 - (void)invoke
 {
     const char *returnType = [_signature methodReturnType];
@@ -451,26 +501,24 @@ extern id NSobjc_msgSendv(id, SEL, ...);
 
                     [self setReturnValue:&value];
                 } else {
-#ifdef __clang__
-// see http://llvm.org/bugs/show_bug.cgi?id=9254
-                    @throw @"NSInvocation: current implementation of struct returning invocation is not supported by Clang.";
+#if defined(__arm64__) || defined(__aarch64__)
+                    int hfaCount = 0;
+                    if (isDoubleHFA(returnType, &hfaCount)) {
+                        NSobjc_msgSendvHFA4D(_returnValue, [self target], [self selector],
+                                             _argumentFrameSize, _argumentFrame);
+                    } else if (size <= 16) {
+                        @throw @"NSInvocation: struct returns of 9-16 bytes are not supported.";
+                    } else {
+                        NSobjc_msgSendvStret(_returnValue, [self target], [self selector],
+                                             _argumentFrameSize, _argumentFrame);
+                    }
 #else
-                    struct structReturn {
-                        char *result;;
-                    } (*function)() = (struct structReturn (*)())msgSend_stret;
-                    struct structReturn value;
-
-			value.result = calloc(size, sizeof(char));
-
-// FIX internal compiler error on windows/linux/bsd
-#if !defined(WIN32) && !defined(BSD) && !defined(LINUX)
-                    value = function([self target], [self selector], _argumentFrameSize, _argumentFrame);
-#else
-                    if (function) {/*avoid compiler warning*/}
-#endif
-
-                    [self setReturnValue:&value];
-			free(value.result);
+                    if (size <= 16) {
+                        @throw @"NSInvocation: struct returns of 9-16 bytes are not supported.";
+                    } else {
+                        NSobjc_msgSendvStret(_returnValue, [self target], [self selector],
+                                             _argumentFrameSize, _argumentFrame);
+                    }
 #endif
                 }
             }

@@ -19,6 +19,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #include <stdio.h>
 #include <pwd.h>
 #include <unistd.h>
+#include <limits.h>
 
 
 /*  The rule of slash is to always use / for slash. All calls to platform API's must convert between
@@ -310,6 +311,41 @@ extern char *NSString_unicodeToAnyCString(NSStringEncoding encoding,
     return result;
 }
 
+-(NSString *)stringByResolvingSymlinksInPath {
+   if ([self length] == 0)
+      return @"";
+   NSString *expanded = [self stringByExpandingTildeInPath];
+   char resolved[PATH_MAX];
+   const char *fsPath = [expanded fileSystemRepresentation];
+   if (fsPath != NULL && realpath(fsPath, resolved) != NULL)
+      return [NSString stringWithUTF8String:resolved];
+
+   NSString *standard = [expanded stringByStandardizingPath];
+   NSString *prefix = standard;
+   NSMutableArray *tail = [NSMutableArray array];
+   while ([prefix length] > 0 && ![prefix isEqualToString:@"/"]) {
+      const char *prefixPath = [prefix fileSystemRepresentation];
+      if (prefixPath != NULL && realpath(prefixPath, resolved) != NULL)
+         break;
+      NSString *last = [prefix lastPathComponent];
+      if ([last length] == 0 || [last isEqualToString:@"/"])
+         break;
+      [tail insertObject:last atIndex:0];
+      NSString *parent = [prefix stringByDeletingLastPathComponent];
+      if ([parent length] == 0 || [parent isEqualToString:prefix])
+         break;
+      prefix = parent;
+   }
+   const char *prefixPath = [prefix fileSystemRepresentation];
+   if (prefixPath != NULL && realpath(prefixPath, resolved) != NULL) {
+      NSString *resolvedPrefix = [NSString stringWithUTF8String:resolved];
+      if ([tail count] == 0)
+         return resolvedPrefix;
+      return [resolvedPrefix stringByAppendingPathComponent:[tail componentsJoinedByString:@"/"]];
+   }
+   return standard;
+}
+
 -(BOOL)isAbsolutePath {
    if([self length]>0){
     if(ISSLASH([self characterAtIndex:0]))
@@ -451,6 +487,24 @@ extern char *NSString_unicodeToAnyCString(NSStringEncoding encoding,
 
 -(const uint16_t *)fileSystemRepresentationW {
    return [[NSFileManager defaultManager] fileSystemRepresentationWithPathW:self];
+}
+
+-(BOOL)localizedCaseInsensitiveContainsString:(NSString *)string {
+   if (string == nil)
+      return NO;
+   return [self rangeOfString:string options:NSCaseInsensitiveSearch].location != NSNotFound;
+}
+
+-(NSString *)localizedLowercaseString {
+   return [self lowercaseString];
+}
+
+-(NSString *)localizedUppercaseString {
+   return [self uppercaseString];
+}
+
+-(NSString *)localizedCapitalizedString {
+   return [self capitalizedString];
 }
 
 @end

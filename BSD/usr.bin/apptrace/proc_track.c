@@ -471,7 +471,57 @@ void apptrace_ips_snapshot_take(apptrace_ips_snapshot_t *snap) {
     }
 }
 
-static void parse_ips_details(const char *data, apptrace_crash_t *cr) {
+static const char *find_matching_delim(const char *start, char open_ch, char close_ch) {
+    if (!start || *start != open_ch) return NULL;
+    int depth = 0;
+    bool in_str = false;
+    for (const char *p = start; *p; p++) {
+        if (in_str) {
+            if (*p == '\\' && p[1]) {
+                p++;
+            } else if (*p == '"') {
+                in_str = false;
+            }
+            continue;
+        }
+        if (*p == '"') {
+            in_str = true;
+        } else if (*p == open_ch) {
+            depth++;
+        } else if (*p == close_ch) {
+            depth--;
+            if (depth == 0) return p;
+        }
+    }
+    return NULL;
+}
+
+void apptrace_free_crash(apptrace_crash_t *cr) {
+    if (!cr) return;
+    if (cr->frames) {
+        for (size_t i = 0; i < cr->frame_count; i++) {
+            free(cr->frames[i]);
+        }
+        free(cr->frames);
+        cr->frames = NULL;
+        cr->frame_count = 0;
+    }
+}
+
+static void crash_add_frame(apptrace_crash_t *cr, const char *text) {
+    if (!cr || !text || !*text) return;
+    char **nf = (char **)realloc(cr->frames, (cr->frame_count + 1) * sizeof(char *));
+    if (!nf) return;
+    cr->frames = nf;
+    cr->frames[cr->frame_count] = strdup(text);
+    if (cr->frames[cr->frame_count]) {
+        cr->frame_count++;
+    }
+}
+
+void apptrace_parse_ips_details(const char *data, apptrace_crash_t *cr) {
+    if (!data || !cr) return;
+    cr->crashing_thread = -1;
     const char *body = strchr(data, '\n');
     if (body && body[1] == '{') {
         body++;
@@ -481,6 +531,10 @@ static void parse_ips_details(const char *data, apptrace_crash_t *cr) {
 
     int64_t pid_val = 0;
     if (apptrace_json_get_int64(body, "pid", &pid_val)) cr->pid = (pid_t)pid_val;
+    int64_t ft_val = -1;
+    if (apptrace_json_get_int64(body, "faultingThread", &ft_val) && ft_val >= 0) {
+        cr->crashing_thread = (int)ft_val;
+    }
     apptrace_json_get_string(body, "procName", cr->proc_name, sizeof(cr->proc_name));
     if (!cr->proc_name[0]) {
         apptrace_json_get_string(data, "app_name", cr->proc_name, sizeof(cr->proc_name));
@@ -518,33 +572,169 @@ static void parse_ips_details(const char *data, apptrace_crash_t *cr) {
         }
     }
 
-    /* Extract top symbol from triggered thread if present */
-    const char *trig = strstr(body, "\"triggered\"");
-    const char *search = trig ? trig : body;
-    /* In Apple/EdenOS .ips v2, "frames" precedes or follows "triggered": search backwards for "frames" if needed */
-    const char *frames = NULL;
-    if (trig) {
-        const char *p = body;
-        while (p < trig) {
-            const char *f = strstr(p, "\"frames\"");
-            if (!f || f > trig) break;
-            frames = f;
-            p = f + 8;
-        }
-    }
-    if (!frames) frames = strstr(search, "\"frames\"");
-    if (frames) {
-        char sym[384];
-        int64_t sym_loc = 0;
-        if (apptrace_json_get_string(frames, "symbol", sym, sizeof(sym)) && sym[0]) {
-            if (apptrace_json_get_int64(frames, "symbolLocation", &sym_loc)) {
-                snprintf(cr->top_frame, sizeof(cr->top_frame), "%s + %lld", sym,
-                         (long long)sym_loc);
-            } else {
-                snprintf(cr->top_frame, sizeof(cr->top_frame), "%s", sym);
+    /* Parse usedImages names for resolving imageIndex in stack frames */
+    char **img_names = NULL;
+    size_t img_count = 0;
+    size_t img_cap = 0;
+    const char *uimg = strstr(body, "\"usedImages\"");
+    if (uimg) {
+        const char *lb = strchr(uimg, '[');
+        const char *rb = lb ? find_matching_delim(lb, '[', ']') : NULL;
+        if (lb && rb) {
+            const char *p = lb + 1;
+            while (p < rb) {
+                const char *ob = strchr(p, '{');
+                if (!ob || ob >= rb) break;
+                const char *cb = find_matching_delim(ob, '{', '}');
+                if (!cb || cb > rb) break;
+                size_t olen = (size_t)(cb - ob + 1);
+                char *obj = (char *)malloc(olen + 1);
+                if (obj) {
+                    memcpy(obj, ob, olen);
+                    obj[olen] = '\0';
+                    char iname[256] = { 0 };
+                    if (!apptrace_json_get_string(obj, "name", iname, sizeof(iname)) || !iname[0]) {
+                        char ipath[APPTRACE_PATH_MAX] = { 0 };
+                        if (apptrace_json_get_string(obj, "path", ipath, sizeof(ipath)) && ipath[0]) {
+                            const char *base = strrchr(ipath, '/');
+                            snprintf(iname, sizeof(iname), "%s", base ? base + 1 : ipath);
+                        }
+                    }
+                    free(obj);
+                    if (img_count == img_cap) {
+                        size_t ncap = img_cap ? img_cap * 2 : 32;
+                        char **ni = (char **)realloc(img_names, ncap * sizeof(char *));
+                        if (ni) {
+                            img_names = ni;
+                            img_cap = ncap;
+                        }
+                    }
+                    if (img_count < img_cap) {
+                        img_names[img_count++] = strdup(iname[0] ? iname : "???");
+                    }
+                }
+                p = cb + 1;
             }
         }
     }
+
+    /* Find the crashing thread object inside "threads" and extract ALL frames */
+    const char *threads_key = strstr(body, "\"threads\"");
+    const char *chosen_thread = NULL;
+    size_t chosen_len = 0;
+    int chosen_idx = -1;
+    if (threads_key) {
+        const char *lb = strchr(threads_key, '[');
+        const char *rb = lb ? find_matching_delim(lb, '[', ']') : NULL;
+        if (lb && rb) {
+            const char *p = lb + 1;
+            int tidx = 0;
+            while (p < rb) {
+                const char *ob = strchr(p, '{');
+                if (!ob || ob >= rb) break;
+                const char *cb = find_matching_delim(ob, '{', '}');
+                if (!cb || cb > rb) break;
+                size_t olen = (size_t)(cb - ob + 1);
+                bool is_trig = false;
+                char *tobj = (char *)malloc(olen + 1);
+                if (tobj) {
+                    memcpy(tobj, ob, olen);
+                    tobj[olen] = '\0';
+                    (void)apptrace_json_get_bool(tobj, "triggered", &is_trig);
+                    free(tobj);
+                }
+                if (is_trig) {
+                    chosen_thread = ob;
+                    chosen_len = olen;
+                    chosen_idx = tidx;
+                    break;
+                }
+                if (chosen_thread == NULL &&
+                    (cr->crashing_thread < 0 || tidx == cr->crashing_thread)) {
+                    chosen_thread = ob;
+                    chosen_len = olen;
+                    chosen_idx = tidx;
+                }
+                tidx++;
+                p = cb + 1;
+            }
+        }
+    }
+    if (cr->crashing_thread < 0 && chosen_idx >= 0) {
+        cr->crashing_thread = chosen_idx;
+    }
+
+    if (chosen_thread && chosen_len > 0) {
+        char *tobj = (char *)malloc(chosen_len + 1);
+        if (tobj) {
+            memcpy(tobj, chosen_thread, chosen_len);
+            tobj[chosen_len] = '\0';
+            const char *fk = strstr(tobj, "\"frames\"");
+            const char *flb = fk ? strchr(fk, '[') : NULL;
+            const char *frb = flb ? find_matching_delim(flb, '[', ']') : NULL;
+            if (flb && frb) {
+                const char *p = flb + 1;
+                while (p < frb) {
+                    const char *ob = strchr(p, '{');
+                    if (!ob || ob >= frb) break;
+                    const char *cb = find_matching_delim(ob, '{', '}');
+                    if (!cb || cb > frb) break;
+                    size_t flen = (size_t)(cb - ob + 1);
+                    char *fobj = (char *)malloc(flen + 1);
+                    if (fobj) {
+                        memcpy(fobj, ob, flen);
+                        fobj[flen] = '\0';
+                        char sym[384] = { 0 };
+                        int64_t sym_loc = 0;
+                        bool has_sym_loc = apptrace_json_get_int64(fobj, "symbolLocation", &sym_loc);
+                        bool has_sym = apptrace_json_get_string(fobj, "symbol", sym, sizeof(sym)) && sym[0];
+                        int64_t img_idx = -1;
+                        bool has_img_idx = apptrace_json_get_int64(fobj, "imageIndex", &img_idx);
+                        int64_t img_off = 0;
+                        bool has_img_off = apptrace_json_get_int64(fobj, "imageOffset", &img_off);
+                        const char *iname = NULL;
+                        if (has_img_idx && img_idx >= 0 && (size_t)img_idx < img_count) {
+                            iname = img_names[img_idx];
+                        }
+                        char linebuf[512];
+                        linebuf[0] = '\0';
+                        if (has_sym) {
+                            if (iname && has_sym_loc) {
+                                snprintf(linebuf, sizeof(linebuf), "%s %s + %lld",
+                                         iname, sym, (long long)sym_loc);
+                            } else if (has_sym_loc) {
+                                snprintf(linebuf, sizeof(linebuf), "%s + %lld",
+                                         sym, (long long)sym_loc);
+                            } else if (iname) {
+                                snprintf(linebuf, sizeof(linebuf), "%s %s", iname, sym);
+                            } else {
+                                snprintf(linebuf, sizeof(linebuf), "%s", sym);
+                            }
+                        } else if (iname && has_img_off) {
+                            snprintf(linebuf, sizeof(linebuf), "%s + %lld",
+                                     iname, (long long)img_off);
+                        } else if (has_img_off) {
+                            snprintf(linebuf, sizeof(linebuf), "??? + %lld",
+                                     (long long)img_off);
+                        }
+                        if (linebuf[0]) {
+                            crash_add_frame(cr, linebuf);
+                        }
+                        free(fobj);
+                    }
+                    p = cb + 1;
+                }
+            }
+            free(tobj);
+        }
+    }
+
+    if (cr->frame_count > 0 && !cr->top_frame[0]) {
+        snprintf(cr->top_frame, sizeof(cr->top_frame), "%s", cr->frames[0]);
+    }
+
+    for (size_t i = 0; i < img_count; i++) free(img_names[i]);
+    free(img_names);
 }
 
 static bool ips_matches_session(const apptrace_session_t *sess, const char *data,
@@ -641,9 +831,10 @@ size_t apptrace_ips_collect_new(apptrace_session_t *sess, const apptrace_ips_sna
             memset(&cr, 0, sizeof(cr));
             snprintf(cr.filename, sizeof(cr.filename), "%s", de->d_name);
             snprintf(cr.rel_path, sizeof(cr.rel_path), "crashes/%s", de->d_name);
-            parse_ips_details(data, &cr);
+            apptrace_parse_ips_details(data, &cr);
 
             if (!ips_matches_session(sess, data, &cr)) {
+                apptrace_free_crash(&cr);
                 free(data);
                 continue;
             }
@@ -664,7 +855,11 @@ size_t apptrace_ips_collect_new(apptrace_session_t *sess, const apptrace_ips_sna
                 if (sess->crash_count < sess->crash_cap) {
                     sess->crashes[sess->crash_count++] = cr;
                     added++;
+                } else {
+                    apptrace_free_crash(&cr);
                 }
+            } else {
+                apptrace_free_crash(&cr);
             }
             free(data);
         }
@@ -756,6 +951,7 @@ static void extract_spindump_top_frame(const char *path, char *out, size_t cap) 
 }
 
 static void extract_spindump_func_name(const char *line, size_t *out_indent,
+                                       uint64_t *out_samples,
                                        char *out_name, size_t out_sz) {
     size_t indent = 0;
     const char *q = line;
@@ -764,12 +960,18 @@ static void extract_spindump_func_name(const char *line, size_t *out_indent,
         q++;
     }
     *out_indent = indent;
+    if (out_samples) *out_samples = 0;
 
-    /* Skip optional leading sample count (digits followed by whitespace). */
+    /* Parse optional leading sample count (digits followed by whitespace). */
     const char *s = q;
     if (*s >= '0' && *s <= '9') {
-        while (*s >= '0' && *s <= '9') s++;
+        uint64_t cnt = 0;
+        while (*s >= '0' && *s <= '9') {
+            cnt = cnt * 10 + (uint64_t)(*s - '0');
+            s++;
+        }
         if (*s == ' ' || *s == '\t') {
+            if (out_samples) *out_samples = cnt;
             while (*s == ' ' || *s == '\t') s++;
         } else {
             s = q;
@@ -841,22 +1043,49 @@ static bool is_event_loop_wait_func(const char *fn) {
            strcmp(fn, "wl_display_dispatch") == 0;
 }
 
+typedef struct {
+    size_t indent;
+    uint64_t samples;
+    bool has_children;
+    char func[256];
+} spin_frame_t;
+
+static bool spin_stack_is_idle(const spin_frame_t *st, size_t depth) {
+    if (!st || depth == 0) return false;
+    const char *leaf = st[depth - 1].func;
+
+    if (strcmp(leaf, "__CFRunLoopServiceMachPort") == 0) {
+        return true;
+    }
+    if (is_mach_msg_func(leaf)) {
+        size_t idx = depth - 1;
+        while (idx > 0 && is_mach_msg_func(st[idx].func)) {
+            idx--;
+        }
+        if (is_mach_msg_func(st[idx].func)) return false;
+        return is_runloop_mach_wait_func(st[idx].func);
+    }
+    if (is_poll_select_kevent_func(leaf)) {
+        size_t idx = depth - 1;
+        while (idx > 0 && is_poll_select_kevent_func(st[idx].func)) {
+            idx--;
+        }
+        if (is_poll_select_kevent_func(st[idx].func)) return false;
+        return is_event_loop_wait_func(st[idx].func);
+    }
+    return false;
+}
+
 bool apptrace_spindump_main_thread_idle(const char *path) {
     if (!path || !*path) return false;
     FILE *fp = fopen(path, "r");
     if (!fp) return false;
 
-    typedef struct {
-        size_t indent;
-        char func[256];
-    } spin_frame_t;
-
     spin_frame_t stack[128];
     size_t depth = 0;
-    spin_frame_t best_stack[128];
-    size_t best_depth = 0;
-    size_t best_indent = 0;
     bool seen_frame = false;
+    uint64_t total_samples = 0;
+    uint64_t idle_samples = 0;
 
     char line[1024];
     while (fgets(line, sizeof(line), fp)) {
@@ -880,55 +1109,49 @@ bool apptrace_spindump_main_thread_idle(const char *path) {
         }
         if (strstr(p, " + ") || strstr(p, "(in ") || strstr(p, "[0x")) {
             size_t indent = 0;
+            uint64_t samples = 0;
             char func[256];
-            extract_spindump_func_name(line, &indent, func, sizeof(func));
+            extract_spindump_func_name(line, &indent, &samples, func, sizeof(func));
             if (!func[0]) continue;
 
             while (depth > 0 && stack[depth - 1].indent >= indent) {
+                if (!stack[depth - 1].has_children) {
+                    uint64_t w = stack[depth - 1].samples > 0 ? stack[depth - 1].samples : 1;
+                    total_samples += w;
+                    if (spin_stack_is_idle(stack, depth)) {
+                        idle_samples += w;
+                    }
+                }
                 depth--;
+            }
+            if (depth > 0) {
+                stack[depth - 1].has_children = true;
             }
             if (depth < 128) {
                 stack[depth].indent = indent;
+                stack[depth].samples = samples;
+                stack[depth].has_children = false;
                 snprintf(stack[depth].func, sizeof(stack[depth].func), "%s", func);
                 depth++;
-            }
-            if (!seen_frame || indent >= best_indent) {
-                best_indent = indent;
-                best_depth = depth;
-                memcpy(best_stack, stack, depth * sizeof(spin_frame_t));
                 seen_frame = true;
             }
         }
     }
     fclose(fp);
 
-    if (!seen_frame || best_depth == 0) return false;
-
-    const char *leaf = best_stack[best_depth - 1].func;
-
-    if (strcmp(leaf, "__CFRunLoopServiceMachPort") == 0) {
-        return true;
-    }
-
-    if (is_mach_msg_func(leaf)) {
-        size_t idx = best_depth - 1;
-        while (idx > 0 && is_mach_msg_func(best_stack[idx].func)) {
-            idx--;
+    while (depth > 0) {
+        if (!stack[depth - 1].has_children) {
+            uint64_t w = stack[depth - 1].samples > 0 ? stack[depth - 1].samples : 1;
+            total_samples += w;
+            if (spin_stack_is_idle(stack, depth)) {
+                idle_samples += w;
+            }
         }
-        if (is_mach_msg_func(best_stack[idx].func)) return false;
-        return is_runloop_mach_wait_func(best_stack[idx].func);
+        depth--;
     }
 
-    if (is_poll_select_kevent_func(leaf)) {
-        size_t idx = best_depth - 1;
-        while (idx > 0 && is_poll_select_kevent_func(best_stack[idx].func)) {
-            idx--;
-        }
-        if (is_poll_select_kevent_func(best_stack[idx].func)) return false;
-        return is_event_loop_wait_func(best_stack[idx].func);
-    }
-
-    return false;
+    if (!seen_frame || total_samples == 0) return false;
+    return idle_samples * 2 > total_samples;
 }
 
 bool apptrace_run_spindump(apptrace_session_t *sess, pid_t pid, const char *reason) {

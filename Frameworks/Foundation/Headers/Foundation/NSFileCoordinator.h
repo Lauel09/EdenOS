@@ -1,6 +1,27 @@
 /* ravynOS NSFileCoordinator: API per macOS SDK Foundation/NSFileCoordinator.h. */
 #import <Foundation/NSObject.h>
 #import <Foundation/NSURL.h>
+#import <Foundation/NSFileManager.h>
+
+@class NSURL, NSError;
+
+typedef NSUInteger NSFileManagerItemReplacementOptions;
+enum {
+    NSFileManagerItemReplacementUsingNewMetadataOnly = 1UL << 0,
+    NSFileManagerItemReplacementWithoutDeletingBackupItem = 1UL << 1,
+};
+
+@interface NSFileManager (EdenMissingFileManagerMethods)
+- (NSURL *)homeDirectoryForCurrentUser;
+- (NSURL *)homeDirectoryForUser:(NSString *)userName;
+- (BOOL)trashItemAtURL:(NSURL *)url resultingItemURL:(NSURL **)resultingItemURL error:(NSError **)error;
+- (BOOL)replaceItemAtURL:(NSURL *)originalItemURL
+           withItemAtURL:(NSURL *)newItemURL
+          backupItemName:(NSString *)backupItemName
+                 options:(NSFileManagerItemReplacementOptions)options
+        resultingItemURL:(NSURL **)resultingItemURL
+                   error:(NSError **)error;
+@end
 
 @class NSArray, NSError, NSMutableDictionary, NSOperationQueue, NSSet;
 @protocol NSFilePresenter;

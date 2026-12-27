@@ -155,6 +155,13 @@ static void extract_selector_key(const char *msg, char *key, size_t cap) {
 static bool is_unsatisfiable_constraint_line(const char *msg);
 static bool is_generic_error_line(const char *msg);
 
+static bool is_missing_image_warning(const char *msg) {
+    if (!msg) return false;
+    return strstr(msg, "Could not find image named") != NULL ||
+           strstr(msg, "Couldn't find image named") != NULL ||
+           strstr(msg, "Unable to find image named") != NULL;
+}
+
 static bool classify_message(fail_list_t *fl, const apptrace_session_t *sess,
                              int64_t wall_ms, const char *ts_str,
                              const char *source_file, uint64_t line_no,
@@ -358,7 +365,7 @@ static void scan_timestamped_stream(fail_list_t *fl, const apptrace_session_t *s
 
         if (classify_message(fl, sess, wall_ms, ts, rel_name, lineno, 0, payload)) {
             have_prev_err = false;
-        } else if (is_generic_error_line(payload)) {
+        } else if (is_generic_error_line(payload) && !is_missing_image_warning(payload)) {
             have_prev_err = true;
             prev_err_line = lineno;
             prev_err_ms = wall_ms;
@@ -1360,12 +1367,18 @@ int apptrace_generate_report(apptrace_session_t *sess, bool print_to_stdout) {
         for (size_t i = 0; i < sess->crash_count; i++) {
             const apptrace_crash_t *cr = &sess->crashes[i];
             fputs("    {\"file\": ", jfp); apptrace_json_escape_fp(jfp, cr->rel_path);
-            fprintf(jfp, ", \"pid\": %d, \"proc_name\": ", (int)cr->pid);
+            fprintf(jfp, ", \"pid\": %d, \"crashing_thread\": %d, \"proc_name\": ",
+                    (int)cr->pid, cr->crashing_thread);
             apptrace_json_escape_fp(jfp, cr->proc_name);
             fputs(", \"exception_type\": ", jfp); apptrace_json_escape_fp(jfp, cr->exception_type);
             fputs(", \"exception_signal\": ", jfp); apptrace_json_escape_fp(jfp, cr->exception_signal);
             fputs(", \"top_frame\": ", jfp); apptrace_json_escape_fp(jfp, cr->top_frame);
-            fprintf(jfp, "}%s\n", i + 1 < sess->crash_count ? "," : "");
+            fputs(", \"frames\": [", jfp);
+            for (size_t f = 0; f < cr->frame_count; f++) {
+                if (f > 0) fputs(", ", jfp);
+                apptrace_json_escape_fp(jfp, cr->frames[f]);
+            }
+            fprintf(jfp, "]}%s\n", i + 1 < sess->crash_count ? "," : "");
         }
         fputs("  ],\n", jfp);
 
@@ -1621,10 +1634,21 @@ int apptrace_generate_report(apptrace_session_t *sess, bool print_to_stdout) {
         fputc('\n', sfp);
         fprintf(sfp, "  crashes/:      %zu .ips file(s)\n", sess->crash_count);
         for (size_t i = 0; i < sess->crash_count; i++) {
-            fprintf(sfp, "    - %s (pid=%d, %s/%s)\n", sess->crashes[i].rel_path,
-                    (int)sess->crashes[i].pid,
-                    sess->crashes[i].exception_type[0] ? sess->crashes[i].exception_type : "?",
-                    sess->crashes[i].exception_signal[0] ? sess->crashes[i].exception_signal : "?");
+            const apptrace_crash_t *cr = &sess->crashes[i];
+            fprintf(sfp, "    - %s (pid=%d, %s/%s", cr->rel_path,
+                    (int)cr->pid,
+                    cr->exception_type[0] ? cr->exception_type : "?",
+                    cr->exception_signal[0] ? cr->exception_signal : "?");
+            if (cr->crashing_thread >= 0) {
+                fprintf(sfp, ", thread %d", cr->crashing_thread);
+            }
+            if (cr->frame_count > 0) {
+                fprintf(sfp, ", %zu frames", cr->frame_count);
+            }
+            fputs(")\n", sfp);
+            for (size_t f = 0; f < cr->frame_count; f++) {
+                fprintf(sfp, "      #%zu %s\n", f, cr->frames[f]);
+            }
         }
         for (size_t i = 0; i < missing_ips_count; i++) {
             const apptrace_proc_t *mp = missing_ips[i];
@@ -1781,18 +1805,7 @@ static void reload_crashes_and_spindumps(apptrace_session_t *sess) {
             memset(cr, 0, sizeof(*cr));
             snprintf(cr->filename, sizeof(cr->filename), "%s", de->d_name);
             snprintf(cr->rel_path, sizeof(cr->rel_path), "crashes/%s", de->d_name);
-            const char *body = strchr(data, '\n');
-            body = (body && body[1] == '{') ? (body + 1) : data;
-            int64_t p = 0;
-            if (apptrace_json_get_int64(body, "pid", &p)) cr->pid = (pid_t)p;
-            apptrace_json_get_string(body, "procName", cr->proc_name, sizeof(cr->proc_name));
-            apptrace_json_get_string(body, "captureTime", cr->capture_time, sizeof(cr->capture_time));
-            const char *exc = strstr(body, "\"exception\"");
-            if (exc) {
-                apptrace_json_get_string(exc, "type", cr->exception_type, sizeof(cr->exception_type));
-                apptrace_json_get_string(exc, "signal", cr->exception_signal, sizeof(cr->exception_signal));
-                apptrace_json_get_string(exc, "subtype", cr->exception_subtype, sizeof(cr->exception_subtype));
-            }
+            apptrace_parse_ips_details(data, cr);
             free(data);
         }
         closedir(d);

@@ -19,6 +19,10 @@ NSImage *SSSystemSymbolImage(NSString *symbolName, CGFloat pointSize, NSColor *t
 + (void)refreshWithExplicitDarkMode:(BOOL)dark;
 + (NSAppearance *)currentAppearance;
 + (void)applyAppearanceToWindow:(NSWindow *)window;
+/* Exact Harmony titlebar fill (same token NSThemeFrame paints) for seamless
+   in-window header rows, plus alternating grid band tints. */
++ (NSColor *)titlebarBackgroundColor;
++ (NSColor *)gridBandBackgroundColorAtIndex:(NSUInteger)index;
 
 @property (nonatomic, readonly) BOOL dark;
 @property (nonatomic, readonly) NSInteger themeFamily;

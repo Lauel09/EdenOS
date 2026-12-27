@@ -790,6 +790,9 @@ void O2ContextSaveGState(O2ContextRef self) {
    }
 
    O2GState *current=O2ContextCurrentGState(self),*next;
+   if(current==nil){
+    return;
+   }
 
    next=O2GStateCopyWithZone(current,NULL);
    [self->_stateStack addObject:next];
@@ -801,18 +804,26 @@ void O2ContextRestoreGState(O2ContextRef self) {
    if(self==nil){
     return;
    }
-    
+
+   /* Host CoreGraphics never pops the base graphics state on stack underflow. */
+   if([self->_stateStack count]<=1){
+    return;
+   }
+
    [self->_stateStack removeLastObject];
    self->_currentState=[self->_stateStack lastObject];
 
    O2GState *gState=O2ContextCurrentGState(self);
+   if(gState==nil){
+    return;
+   }
 
 // FIXME, this could be conditional by comparing to previous font
    gState->_fontIsDirty=YES;
    gState->_fillColorIsDirty=YES;
    
    [self clipToState:O2GStateClipState(gState)];
-      }
+}
       
 O2AffineTransform      O2ContextGetUserSpaceToDeviceSpaceTransform(O2ContextRef self) {
    if(self==nil)
