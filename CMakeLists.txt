@@ -84,7 +84,7 @@ include(targets/56-dock)
 # ----------------------------------------------------------------------------
 # Layer 3: arm64 QEMU_VIRT kernel + kernelcache + unified sysroot + boot gate
 # ----------------------------------------------------------------------------
-set(_sysroot_deps eden-world-extras)
+set(_sysroot_deps eden-world-extras eden-harmony-theme)
 
 if(EDEN_TARGET_ARCH STREQUAL "arm64")
     set(_qemu_kernel "${EDEN_SYSROOT}/System/Library/Kernels/kernel")
