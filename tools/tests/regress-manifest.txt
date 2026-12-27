@@ -459,3 +459,4 @@ tier1 | APPKIT-nswindow-content-layout-rect | arm64 | sh tools/tests/lib/gate-ru
 tier1 | APPKIT-nsmenu-context-menu-plugins | arm64 | sh tools/tests/HB-APPKIT-nsmenu-context-menu-plugins-gate.sh --arch {ARCH}
 tier1 | APPKIT-nsmenu-layout-direction | arm64 | sh tools/tests/HB-APPKIT-nsmenu-layout-direction-gate.sh --arch {ARCH}
 tier1 | APPKIT-nsmenuitem-badge | arm64 | sh tools/tests/HB-APPKIT-nsmenuitem-badge-gate.sh --arch {ARCH}
+tier1 | CORESERVICES-fsref-thread | arm64 | sh tools/tests/HB-CORESERVICES-fsref-thread-gate.sh --arch {ARCH}

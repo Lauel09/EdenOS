@@ -17,6 +17,7 @@
 #include <dirent.h>
 #include <sys/stat.h>
 #include <limits.h>
+#include <pthread.h>
 
 struct FSRef {
     unsigned char hidden[80];
@@ -470,6 +471,7 @@ void CFURLStopAccessingSecurityScopedResource(CFURLRef url) {
    process-local digest of (dev, ino, canonical path); resolution is via the
    registry below, so cross-process FSRef bytes are not portable. */
 static CFMutableDictionaryRef f32FSRefRegistry = NULL;
+static pthread_mutex_t f32FSRefLock = PTHREAD_MUTEX_INITIALIZER;
 
 static void f32FSRefDigest(const char *path, dev_t dev, ino_t ino, UInt8 out[16]) {
     UInt64 h1 = 1469598103934665603ULL;
@@ -503,15 +505,18 @@ static void f32EncodeFSRef(const char *path, uint64_t dev, uint64_t ino, struct 
     memset(fsRef, 0, sizeof *fsRef);
     memcpy(fsRef->hidden, "EDF32FS1", 8);
     memcpy(fsRef->hidden + 8, digest, 16);
-    if (!f32FSRefRegistry)
-        f32FSRefRegistry = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-    if (f32FSRefRegistry) {
-        CFDataRef key = CFDataCreate(kCFAllocatorDefault, digest, 16);
-        CFStringRef val = f32Str(path);
-        if (key && val) CFDictionarySetValue(f32FSRefRegistry, key, val);
-        if (key) CFRelease(key);
-        if (val) CFRelease(val);
+    CFDataRef key = CFDataCreate(kCFAllocatorDefault, digest, 16);
+    CFStringRef val = f32Str(path);
+    if (key && val) {
+        pthread_mutex_lock(&f32FSRefLock);
+        if (!f32FSRefRegistry)
+            f32FSRefRegistry = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        if (f32FSRefRegistry)
+            CFDictionarySetValue(f32FSRefRegistry, key, val);
+        pthread_mutex_unlock(&f32FSRefLock);
     }
+    if (key) CFRelease(key);
+    if (val) CFRelease(val);
 }
 
 /* Internal bridge used by CoreServices (FSPathMakeRef / FSFindFolder) so
@@ -539,14 +544,22 @@ CFURLRef CFURLCreateFromFSRef(CFAllocatorRef allocator, const struct FSRef *fsRe
     if (!fsRef) return NULL;
     if (!allocator) allocator = kCFAllocatorDefault;
     if (memcmp(fsRef->hidden, "EDF32FS1", 8) != 0) return NULL;
-    if (!f32FSRefRegistry) return NULL;
     CFDataRef key = CFDataCreate(kCFAllocatorDefault, fsRef->hidden + 8, 16);
     if (!key) return NULL;
-    CFTypeRef v = CFDictionaryGetValue(f32FSRefRegistry, key);
+    CFStringRef retained = NULL;
+    pthread_mutex_lock(&f32FSRefLock);
+    if (f32FSRefRegistry) {
+        CFTypeRef v = CFDictionaryGetValue(f32FSRefRegistry, key);
+        if (v && CFGetTypeID(v) == CFStringGetTypeID())
+            retained = (CFStringRef)CFRetain(v);
+    }
+    pthread_mutex_unlock(&f32FSRefLock);
     CFRelease(key);
-    if (!v || CFGetTypeID(v) != CFStringGetTypeID()) return NULL;
+    if (!retained) return NULL;
     char path[PATH_MAX] = "";
-    if (!CFStringGetCString((CFStringRef)v, path, sizeof path, kCFStringEncodingUTF8)) return NULL;
+    Boolean ok = CFStringGetCString(retained, path, sizeof path, kCFStringEncodingUTF8);
+    CFRelease(retained);
+    if (!ok) return NULL;
     return f32URLFromPath(allocator, path);
 }
 
