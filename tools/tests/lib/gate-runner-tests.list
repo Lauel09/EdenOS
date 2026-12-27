@@ -26,6 +26,7 @@ APPKIT-textview-clip-sizing | tools/tests/apitests/appkit/appkit_textview_clip_s
 APPKIT-selection-blend | tools/tests/apitests/appkit/appkit_selection_blend_test.m | AppKit Foundation CoreGraphics | 120
 APPKIT-nstextblock-layout | tools/tests/apitests/appkit/appkit_nstextblock_layout_test.m | AppKit Foundation CoreGraphics | 120
 APPKIT-nstexttable-layout | tools/tests/apitests/appkit/appkit_nstexttable_layout_test.m | AppKit Foundation CoreGraphics | 120
+APPKIT-nstextcontainer-padding | tools/tests/apitests/appkit/appkit_nstextcontainer_padding_test.m | AppKit Foundation | 120
 APPKIT-nsgraphicscontext-bitmap-scale | tools/tests/apitests/appkit/appkit_nsgraphicscontext_bitmap_scale_test.m | AppKit Foundation CoreGraphics | 120
 APPKIT-b1-cached-image-rep | tools/tests/apitests/appkit/appkit_b1_cached_image_rep_test.m | AppKit Foundation CoreGraphics | 120
 APPKIT-b1-string-drawer | tools/tests/apitests/appkit/appkit_b1_string_drawer_test.m | AppKit Foundation CoreGraphics | 120
