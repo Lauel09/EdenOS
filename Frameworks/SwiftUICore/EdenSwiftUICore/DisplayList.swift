@@ -127,10 +127,18 @@ public indirect enum LayoutNode {
     case clip(ClipShapeKind, LayoutNode)
     case shadow(color: Color, radius: CGFloat, x: CGFloat, y: CGFloat, child: LayoutNode)
     case opacity(CGFloat, LayoutNode)
+    case tag(AnyHashable, LayoutNode)
+    case tabItem(label: LayoutNode, LayoutNode)
 
     private var isSpacer: Bool {
-        if case .spacer = self { return true }
-        return false
+        switch self {
+        case .spacer:
+            return true
+        case .tag(_, let child), .tabItem(_, let child):
+            return child.isSpacer
+        default:
+            return false
+        }
     }
 
     private var expandsHorizontally: Bool {
@@ -141,7 +149,7 @@ public indirect enum LayoutNode {
             return maxW == .infinity
         case .hstack(_, _, let children):
             return children.contains(where: { $0.expandsHorizontally })
-        case .padding(_, let c), .clip(_, let c), .shadow(_, _, _, _, let c), .opacity(_, let c), .background(_, let c), .overlay(_, let c):
+        case .padding(_, let c), .clip(_, let c), .shadow(_, _, _, _, let c), .opacity(_, let c), .background(_, let c), .overlay(_, let c), .tag(_, let c), .tabItem(_, let c):
             return c.expandsHorizontally
         default:
             return false
@@ -154,7 +162,7 @@ public indirect enum LayoutNode {
             return true
         case .frame(_, _, _, _, _, let maxH, _, _):
             return maxH == .infinity
-        case .padding(_, let c), .clip(_, let c), .shadow(_, _, _, _, let c), .opacity(_, let c), .background(_, let c), .overlay(_, let c):
+        case .padding(_, let c), .clip(_, let c), .shadow(_, _, _, _, let c), .opacity(_, let c), .background(_, let c), .overlay(_, let c), .tag(_, let c), .tabItem(_, let c):
             return c.expandsVertically
         default:
             return false
@@ -271,7 +279,7 @@ public indirect enum LayoutNode {
             }
             return CGSize(width: outW, height: outH)
 
-        case .background(_, let child), .overlay(_, let child), .clip(_, let child), .shadow(_, _, _, _, let child), .opacity(_, let child):
+        case .background(_, let child), .overlay(_, let child), .clip(_, let child), .shadow(_, _, _, _, let child), .opacity(_, let child), .tag(_, let child), .tabItem(_, let child):
             return child.measure(proposal: proposal, environment: environment)
 
         case .vstack(_, let spacing, let children):
@@ -435,6 +443,9 @@ public indirect enum LayoutNode {
             list.append(.pushOpacity(alpha), frame: rect)
             child.render(in: rect, environment: environment, into: &list)
             list.append(.popOpacity, frame: rect)
+
+        case .tag(_, let child), .tabItem(_, let child):
+            child.render(in: rect, environment: environment, into: &list)
 
         case .vstack(let alignment, let spacing, let children):
             guard !children.isEmpty else { return }

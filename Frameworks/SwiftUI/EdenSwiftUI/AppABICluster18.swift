@@ -493,8 +493,13 @@ extension View {
     public func tabItem<V: View>(
         @ViewBuilder _ label: () -> V
     ) -> some View {
-        _ = label()
-        return self
+        let labelView = label()
+        return _ModifiedView(content: self) { content, env in
+            .tabItem(
+                label: resolveViewToLayoutNode(labelView, environment: env),
+                resolveViewToLayoutNode(content, environment: env)
+            )
+        }
     }
 }
 

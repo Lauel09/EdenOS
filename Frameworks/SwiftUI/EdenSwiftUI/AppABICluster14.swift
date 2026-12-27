@@ -348,29 +348,114 @@ extension Tab where Value: Hashable, Content: View, Label: View {
     }
 }
 
+private struct _EdenTabEntry {
+    var identifier: AnyHashable?
+    var label: LayoutNode?
+    var content: LayoutNode
+}
+
+private func _edenExtractTabEntries(_ node: LayoutNode) -> [_EdenTabEntry] {
+    switch node {
+    case .empty:
+        return []
+    case .group(let children):
+        return children.flatMap { _edenExtractTabEntries($0) }
+    case .tag(let identifier, let child):
+        var entries = _edenExtractTabEntries(child)
+        if entries.isEmpty {
+            return entries
+        }
+        entries[0].identifier = identifier
+        return entries
+    case .tabItem(let label, let child):
+        var entries = _edenExtractTabEntries(child)
+        if entries.isEmpty {
+            return entries
+        }
+        entries[0].label = label
+        return entries
+    default:
+        return [_EdenTabEntry(identifier: nil, label: nil, content: node)]
+    }
+}
+
 public struct TabView<SelectionValue: Hashable, Content: View>: View, _LayoutNodeConvertible {
     public typealias Body = Never
     public let content: Content
+    private let selection: Binding<SelectionValue>?
+    @State private var localSelection: Int = 0
 
     public init(selection: Binding<SelectionValue>?, @ViewBuilder content: () -> Content) {
-        _ = selection
+        self.selection = selection
         self.content = content()
     }
 
-    public init(@ViewBuilder content: () -> Content) where SelectionValue == Never {
+    public init(@ViewBuilder content: () -> Content) where SelectionValue == Int {
+        self.selection = nil
         self.content = content()
     }
 
     public init<C: TabContent>(
         @TabContentBuilder<Never> content: () -> C
     ) where SelectionValue == Never, Content == TabContentBuilder<Never>.Content<C> {
+        self.selection = nil
         self.content = TabContentBuilder<Never>.Content(content())
     }
 
     public var body: Never { fatalError() }
 
     public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
-        resolveViewToLayoutNode(content, environment: environment)
+        let root = resolveViewToLayoutNode(content, environment: environment)
+        let entries = _edenExtractTabEntries(root)
+        guard !entries.isEmpty else { return .empty }
+        let selectedIndex: Int
+        if let selection {
+            let selectedValue = AnyHashable(selection.wrappedValue)
+            selectedIndex = entries.firstIndex { $0.identifier == selectedValue } ?? 0
+        } else {
+            let local = localSelection
+            selectedIndex = (local >= 0 && local < entries.count) ? local : 0
+        }
+        let selectedEntry = entries[selectedIndex]
+        let host = ActiveEvaluationContext.currentHostForViewGraph
+        let tabButtons: [LayoutNode] = entries.enumerated().map { index, entry in
+            let labelNode = entry.label ?? entry.content
+            let isSelected = index == selectedIndex
+            let action: () -> Void = {
+                if let selection {
+                    if let selected = entry.identifier?.base as? SelectionValue {
+                        selection.wrappedValue = selected
+                    }
+                } else {
+                    self.localSelection = index
+                }
+                host?.markStateDirty()
+            }
+            let button = LayoutNode.button(
+                label: labelNode,
+                style: isSelected ? .bordered : .plain,
+                action: action,
+                identifier: "eden-tab-\(index)"
+            )
+            return LayoutNode.padding(
+                EdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8),
+                button
+            )
+        }
+        let tabBar = LayoutNode.hstack(alignment: .center, spacing: 4, children: tabButtons)
+        return .vstack(
+            alignment: .leading,
+            spacing: 6,
+            children: [tabBar, .divider, selectedEntry.content]
+        )
+    }
+}
+
+extension View {
+    public func tag<V: Hashable>(_ tag: V) -> some View {
+        _ModifiedView(content: self) { content, env in
+            .tag(AnyHashable(tag), resolveViewToLayoutNode(content, environment: env))
+        }
     }
 }
 

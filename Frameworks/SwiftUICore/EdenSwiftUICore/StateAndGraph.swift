@@ -18,6 +18,10 @@ public final class ActiveEvaluationContext {
     nonisolated(unsafe) static var stateSlotIndex: Int = 0
     nonisolated(unsafe) static var resolveDepth: Int = 0
     nonisolated(unsafe) static var resolveTrace: [String] = []
+
+    public static var currentHostForViewGraph: AnyViewGraphHost? {
+        currentHost
+    }
 }
 
 public protocol AnyViewGraphHost: AnyObject {
