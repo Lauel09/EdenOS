@@ -205,15 +205,25 @@ int main(void) {
         @try {
             if (ctx != nil) {
                 [NSGraphicsContext setCurrentContext:ctx];
-                NSFont *setFont = [NSFont userFixedPitchFontOfSize:12.0];
-                CTFontRef fallback =
-                    CTFontCreateForString((CTFontRef)setFont, CFSTR("A"), CFRangeMake(0, 1));
-                if (fallback != NULL) {
-                    [(NSFont *)fallback set];
-                    ct_set_ok = 1;
-                    [(NSFont *)fallback setInContext:ctx];
-                    ct_set_in_context_ok = 1;
-                    CFRelease(fallback);
+                CTFontRef baseFont =
+                    CTFontCreateWithName(CFSTR(".AppleSystemUIFontMonospaced"), 12.0, NULL);
+                const UniChar setChars[1] = {0x2603};
+                CFStringRef setStr = CFStringCreateWithCharacters(kCFAllocatorDefault, setChars, 1);
+                if (baseFont != NULL && setStr != NULL) {
+                    CTFontRef fallback = CTFontCreateForString(baseFont, setStr, CFRangeMake(0, 1));
+                    if (fallback != NULL) {
+                        [(NSFont *)fallback set];
+                        ct_set_ok = 1;
+                        [(NSFont *)fallback setInContext:ctx];
+                        ct_set_in_context_ok = 1;
+                        CFRelease(fallback);
+                    }
+                }
+                if (setStr != NULL) {
+                    CFRelease(setStr);
+                }
+                if (baseFont != NULL) {
+                    CFRelease(baseFont);
                 }
             }
         } @catch (NSException *e) {
