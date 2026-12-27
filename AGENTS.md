@@ -44,12 +44,14 @@ Canonical rules for all EdenOS contributors and AI agents. Subdirectory `AGENTS.
 - **Hygiene & invariants:** Format Eden C/C++/ObjC via `sh tools/fleet/check-format.sh --staged` (never reformat vendored trees). Fix adjacent real bugs in place; revert failed approaches and delete superseded legacy paths. Trace concurrency, lock ordering, teardown races, and OOM/error paths; use `include/eden/EdenDiag.h` (`EDEN_LOG_*`, `EDEN_ASSERT`, `EDEN_STATIC_ASSERT`).
 
 ## App Compatibility Loop
-1. **Scan before booting:** `/usr/bin/python3 tools/tests/desktop-e2e/audit_real_apps.py --objc-only` lists missing classes and methods for all apps in about a minute. Entries marked `[possible]` are guesses: confirm on macOS that the class has the method before adding it.
-2. **Work by class, not by app:** one ticket closes the confirmed gaps of one class or family (for example `NSMenuItem`), with one macOS differential test. Apps then check the result.
-3. **Shared faults first:** a class implemented in two frameworks, or a missing mechanism (for example layer updating), comes before single methods. The scan cannot see these.
-4. **Check for finished work first:** run `claims.py search <method>`. If another branch already has it, bring that commit over instead of writing it again.
-5. **Current builds only:** `apptrace-run.sh` refuses to run when a framework is older than its source. Rebuild it; a run with `--allow-outdated` is never evidence.
-6. **Diagnostic runs (not built yet):** a tracer-only mode may log a missing method, return zero, and continue, to collect a chain of missing work in one run. Use it only when an app stops early and the scan does not explain what comes next, and keep it only while runs find several confirmed gaps that the scan missed. Failures after the first may be side effects, so confirm each on macOS. It never ships in a framework, and its runs never count as a pass.
+One app, one milestone, one worktree from the newest `origin/main` (`sh tools/fleet/track.sh new <app>-<milestone>`).
+1. **Look first:** `/usr/bin/python3 tools/tests/desktop-e2e/audit_real_apps.py --objc-only` lists missing classes and methods in about a minute (`[possible]` entries are guesses). Run `claims.py search <method>`; if another branch already has the fix, bring that commit over.
+2. **Run ahead with temporary stubs:** when the app stops on something missing, add a stub that logs its name and returns nil or zero, then run again. Stop at 15-20 stubs, or sooner if the app no longer gets further. Failures after a stub may only be side effects of it.
+3. **Write them all in one go:** replace every stub with real behavior, grouped by class, with one macOS comparison test per class. Drop any stub the app turns out not to need.
+4. **Run and debug** until the app gets past them, commit, then repeat from step 2 until the milestone works.
+5. **Finish:** run the batch checks once, open one PR, stop. Commit locally as often as useful; push only for the PR. **No temporary stub may remain in the PR:** list anything unfinished under Known gaps.
+
+A fault shared by several apps (a class implemented in two frameworks, layers not updating) comes before single methods. `apptrace-run.sh` refuses frameworks older than their source: rebuild them, and never use an `--allow-outdated` run as evidence. The tracer's last screenshot is taken after the app is closed, so judge windows from one taken while it runs.
 
 ## Build, Verification & Fast Commands
 - **Always use `ccache`** (`../build/ccache`). Use `tools/build/eden-toolchain.mk` or CMake+Ninja (`cmake --build --preset <arm64|x86_64> --target <T>`), stamp via `tools/build/gen-buildstamp.sh`, and run AppKit builds under `lockf -k ../build/appkit-build.lock`. Never leave build products in source trees.
