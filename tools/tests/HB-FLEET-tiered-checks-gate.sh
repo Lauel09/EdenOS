@@ -21,10 +21,10 @@ trap 'rm -rf "$TMP"' EXIT
 # 1. AGENTS.md wording checks
 # ---------------------------------------------------------------------------
 AGENTS="$ROOT/AGENTS.md"
-if grep -q 'batch-check\.sh --verify' "$AGENTS"; then
+if grep -q 'batch-check\.sh --verify' "$AGENTS" && grep -q 'once for the whole set' "$AGENTS"; then
     pass "agents_batch_verify_rule"
 else
-    fail "agents_batch_verify_rule" "AGENTS.md missing batch-check.sh --verify merge rule"
+    fail "agents_batch_verify_rule" "AGENTS.md missing batch-check.sh --verify once-for-whole-set merge rule"
 fi
 
 if grep -qiE 'before.*after screenshot.*only if|screenshot.*only if something looks different' "$AGENTS"; then
@@ -393,6 +393,61 @@ else
         pass "batch_verify_stacked_after_split"
     else
         fail "batch_verify_stacked_after_split" "--verify 113 120 failed after split"
+    fi
+
+    # 4c. Real test discovery (NO EDEN_BATCH_TEST_CMD): NO TEST FOUND, gate-runner-tests.list, regress-manifest.txt, step logs
+    mkdir -p "$BWORK/repo/tools/tests/lib"
+    cat > "$BWORK/repo/tools/tests/lib/gate-runner.sh" <<'EOF'
+#!/bin/sh
+echo "GATE_RUNNER_CALLED: $*"
+exit 0
+EOF
+    cat > "$BWORK/repo/tools/tests/eden-regress.sh" <<'EOF'
+#!/bin/sh
+echo "EDEN_REGRESS_CALLED: $*"
+exit 0
+EOF
+    chmod +x "$BWORK/repo/tools/tests/lib/gate-runner.sh" "$BWORK/repo/tools/tests/eden-regress.sh"
+    : > "$BWORK/repo/tools/tests/lib/gate-runner-tests.list"
+    : > "$BWORK/repo/tools/tests/regress-manifest.txt"
+    git -C "$BWORK/repo" add tools/tests/lib/gate-runner.sh tools/tests/eden-regress.sh tools/tests/lib/gate-runner-tests.list tools/tests/regress-manifest.txt
+    git -C "$BWORK/repo" commit -q -m "add test runner harnesses"
+    git -C "$BWORK/repo" push -q origin main
+    BMAIN2_SHA=$(git -C "$BWORK/repo" rev-parse origin/main)
+
+    # PR 201: code change with NO test -> MUST fail with NO TEST FOUND and print log path
+    make_pr 201 "$BMAIN2_SHA" "code_only.c" "int x = 1;"
+    # PR 202: adds entry to gate-runner-tests.list -> MUST invoke gate-runner.sh --arch arm64 DEMO-id
+    make_pr 202 "$BMAIN2_SHA" "tools/tests/lib/gate-runner-tests.list" "DEMO-id | tools/tests/demo.m | Foundation | 120"
+    # PR 203: adds entry to regress-manifest.txt -> MUST invoke eden-regress.sh --tier all --arch arm64 --only REG-id
+    make_pr 203 "$BMAIN2_SHA" "tools/tests/regress-manifest.txt" "tier1 | REG-id | arm64 | sh tools/tests/demo-gate.sh --arch {ARCH}"
+
+    OUT_4C=$(cd "$BWORK/repo" && \
+        EDEN_BATCH_NO_FETCH=1 \
+        EDEN_BATCH_EVIDENCE_DIR="$BWORK/build/evidence/batch" \
+        EDEN_BATCH_BUILD_CMD="$BUILD_CMD" \
+        EDEN_BATCH_DESKTOP_GATE_CMD="$DESKTOP_CMD" \
+        sh tools/fleet/batch-check.sh 201 202 203 2>&1 || true)
+
+    if printf '%s\n' "$OUT_4C" | grep -q 'PR #201: FAIL (NO TEST FOUND)' && \
+       printf '%s\n' "$OUT_4C" | grep -q '\[log: .*/unit-201-tests\.log\]'; then
+        pass "batch_no_test_found_fails_with_log"
+    else
+        fail "batch_no_test_found_fails_with_log" "unexpected output: $OUT_4C"
+    fi
+
+    if printf '%s\n' "$OUT_4C" | grep -q 'PR #202: PASS' && \
+       grep -rq 'GATE_RUNNER_CALLED: --arch arm64 DEMO-id' "$BWORK/build/evidence/batch"; then
+        pass "batch_runs_gate_runner_list"
+    else
+        fail "batch_runs_gate_runner_list" "gate-runner.sh not invoked properly: $OUT_4C"
+    fi
+
+    if printf '%s\n' "$OUT_4C" | grep -q 'PR #203: PASS' && \
+       grep -rq 'EDEN_REGRESS_CALLED: --tier all --arch arm64 --only REG-id' "$BWORK/build/evidence/batch"; then
+        pass "batch_runs_regress_manifest"
+    else
+        fail "batch_runs_regress_manifest" "eden-regress.sh not invoked properly: $OUT_4C"
     fi
 fi
 
