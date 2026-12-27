@@ -638,7 +638,7 @@ void PLDrawRowIcon(PLRowIconKind kind, NSRect r, BOOL dark) {
 }
 
 - (void)drawWithFrame:(NSRect)cellFrame inView:(NSView *)controlView {
-    (void)controlView;
+    BOOL flipped = [controlView isFlipped];
     PLTheme *t = self.theme ?: [PLTheme themeForDark:NO inactive:NO];
     NSGradient *grad = [[NSGradient alloc] initWithStartingColor:t.headerBottom
                                                      endingColor:t.headerTop];
@@ -679,16 +679,10 @@ void PLDrawRowIcon(PLRowIconKind kind, NSRect r, BOOL dark) {
         [chev setLineWidth:1.25];
         [chev setLineCapStyle:NSLineCapStyleRound];
         [chev setLineJoinStyle:NSLineJoinStyleRound];
-        /* Note: NSTableHeaderView is flipped (y grows downward) */
-        if (self.sortAscending) {
-            [chev moveToPoint:NSMakePoint(cx - 3.0, cy + 1.5)];
-            [chev lineToPoint:NSMakePoint(cx, cy - 1.5)];
-            [chev lineToPoint:NSMakePoint(cx + 3.0, cy + 1.5)];
-        } else {
-            [chev moveToPoint:NSMakePoint(cx - 3.0, cy - 1.5)];
-            [chev lineToPoint:NSMakePoint(cx, cy + 1.5)];
-            [chev lineToPoint:NSMakePoint(cx + 3.0, cy - 1.5)];
-        }
+        CGFloat tipDy = (self.sortAscending != flipped) ? 1.5 : -1.5;
+        [chev moveToPoint:NSMakePoint(cx - 3.0, cy - tipDy)];
+        [chev lineToPoint:NSMakePoint(cx, cy + tipDy)];
+        [chev lineToPoint:NSMakePoint(cx + 3.0, cy - tipDy)];
         [t.headerText setStroke];
         [chev stroke];
     }
