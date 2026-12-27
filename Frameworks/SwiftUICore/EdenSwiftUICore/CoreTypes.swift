@@ -11,12 +11,14 @@ import Darwin
 
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+@frozen
 public enum Edge: Int8, CaseIterable, Hashable, Sendable {
     case top
     case leading
     case bottom
     case trailing
 
+    @frozen
     public struct Set: OptionSet, Hashable, Sendable {
         public let rawValue: Int8
         public init(rawValue: Int8) { self.rawValue = rawValue }
@@ -37,7 +39,7 @@ public enum Edge: Int8, CaseIterable, Hashable, Sendable {
 
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
-public struct EdgeInsets: Equatable, Hashable, Sendable {
+@frozen public struct EdgeInsets: Equatable, Hashable, Sendable {
     public var top: CGFloat
     public var leading: CGFloat
     public var bottom: CGFloat
@@ -79,33 +81,128 @@ public enum Axis: Int8, CaseIterable, Hashable, Sendable {
 
 // MARK: - Alignment
 
-@available(macOS 10.15, *)
-@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
-public struct HorizontalAlignment: Equatable, Hashable, Sendable {
-    public let fraction: CGFloat
-    public init(fraction: CGFloat) { self.fraction = fraction }
+public struct ViewDimensions {
+    public var width: CGFloat
+    public var height: CGFloat
 
-    public static let leading = HorizontalAlignment(fraction: 0.0)
-    public static let center = HorizontalAlignment(fraction: 0.5)
-    public static let trailing = HorizontalAlignment(fraction: 1.0)
+    public init(width: CGFloat = 0, height: CGFloat = 0) {
+        self.width = width
+        self.height = height
+    }
+
+    public subscript(guide: HorizontalAlignment) -> CGFloat {
+        width * guide.fraction
+    }
+
+    public subscript(guide: VerticalAlignment) -> CGFloat {
+        height * guide.fraction
+    }
+}
+
+public protocol AlignmentID {
+    static func defaultValue(in context: ViewDimensions) -> CGFloat
+}
+
+@frozen public struct AlignmentKey: Hashable, Comparable {
+    private let bits: UInt
+
+    public init(_ id: any AlignmentID.Type) {
+        self.bits = UInt(bitPattern: ObjectIdentifier(id))
+    }
+
+    private init(bits: UInt) {
+        self.bits = bits
+    }
+
+    public static func < (lhs: AlignmentKey, rhs: AlignmentKey) -> Bool {
+        lhs.bits < rhs.bits
+    }
+
+    public static func == (lhs: AlignmentKey, rhs: AlignmentKey) -> Bool {
+        lhs.bits == rhs.bits
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(bits)
+    }
+}
+
+extension AlignmentKey {
+    fileprivate var bitsValue: UInt { bits }
+}
+
+private struct _EdenHorizontalLeadingID: AlignmentID {
+    static func defaultValue(in context: ViewDimensions) -> CGFloat { 0 }
+}
+private struct _EdenHorizontalCenterID: AlignmentID {
+    static func defaultValue(in context: ViewDimensions) -> CGFloat { context.width * 0.5 }
+}
+private struct _EdenHorizontalTrailingID: AlignmentID {
+    static func defaultValue(in context: ViewDimensions) -> CGFloat { context.width }
+}
+private struct _EdenVerticalTopID: AlignmentID {
+    static func defaultValue(in context: ViewDimensions) -> CGFloat { 0 }
+}
+private struct _EdenVerticalCenterID: AlignmentID {
+    static func defaultValue(in context: ViewDimensions) -> CGFloat { context.height * 0.5 }
+}
+private struct _EdenVerticalBottomID: AlignmentID {
+    static func defaultValue(in context: ViewDimensions) -> CGFloat { context.height }
+}
+private struct _EdenVerticalFirstBaselineID: AlignmentID {
+    static func defaultValue(in context: ViewDimensions) -> CGFloat { context.height * 0.5 }
+}
+private struct _EdenVerticalLastBaselineID: AlignmentID {
+    static func defaultValue(in context: ViewDimensions) -> CGFloat { context.height * 0.5 }
 }
 
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
-public struct VerticalAlignment: Equatable, Hashable, Sendable {
-    public let fraction: CGFloat
-    public init(fraction: CGFloat) { self.fraction = fraction }
+@frozen public struct HorizontalAlignment: Equatable, Hashable, Sendable {
+    public let key: AlignmentKey
 
-    public static let top = VerticalAlignment(fraction: 0.0)
-    public static let center = VerticalAlignment(fraction: 0.5)
-    public static let bottom = VerticalAlignment(fraction: 1.0)
-    public static let firstTextBaseline = VerticalAlignment(fraction: 0.5)
-    public static let lastTextBaseline = VerticalAlignment(fraction: 0.5)
+    public init(_ id: any AlignmentID.Type) {
+        self.key = AlignmentKey(id)
+    }
+
+    public var fraction: CGFloat {
+        let bits = key.bitsValue
+        if bits == AlignmentKey(_EdenHorizontalLeadingID.self).bitsValue { return 0.0 }
+        if bits == AlignmentKey(_EdenHorizontalTrailingID.self).bitsValue { return 1.0 }
+        return 0.5
+    }
+
+    public static let leading = HorizontalAlignment(_EdenHorizontalLeadingID.self)
+    public static let center = HorizontalAlignment(_EdenHorizontalCenterID.self)
+    public static let trailing = HorizontalAlignment(_EdenHorizontalTrailingID.self)
 }
 
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
-public struct Alignment: Equatable, Hashable, Sendable {
+@frozen public struct VerticalAlignment: Equatable, Hashable, Sendable {
+    public let key: AlignmentKey
+
+    public init(_ id: any AlignmentID.Type) {
+        self.key = AlignmentKey(id)
+    }
+
+    public var fraction: CGFloat {
+        let bits = key.bitsValue
+        if bits == AlignmentKey(_EdenVerticalTopID.self).bitsValue { return 0.0 }
+        if bits == AlignmentKey(_EdenVerticalBottomID.self).bitsValue { return 1.0 }
+        return 0.5
+    }
+
+    public static let top = VerticalAlignment(_EdenVerticalTopID.self)
+    public static let center = VerticalAlignment(_EdenVerticalCenterID.self)
+    public static let bottom = VerticalAlignment(_EdenVerticalBottomID.self)
+    public static let firstTextBaseline = VerticalAlignment(_EdenVerticalFirstBaselineID.self)
+    public static let lastTextBaseline = VerticalAlignment(_EdenVerticalLastBaselineID.self)
+}
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+@frozen public struct Alignment: Equatable, Hashable, Sendable {
     public var horizontal: HorizontalAlignment
     public var vertical: VerticalAlignment
 
@@ -135,7 +232,7 @@ public enum TextAlignment: Hashable, CaseIterable, Sendable {
 
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
-public struct UnitPoint: Equatable, Hashable, Sendable {
+@frozen public struct UnitPoint: Equatable, Hashable, Sendable {
     public var x: CGFloat
     public var y: CGFloat
 
@@ -158,7 +255,7 @@ public struct UnitPoint: Equatable, Hashable, Sendable {
 
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
-public struct Angle: Equatable, Hashable, Comparable, Sendable {
+@frozen public struct Angle: Equatable, Hashable, Comparable, Sendable {
     public var radians: Double
     public var degrees: Double {
         get { radians * 180.0 / .pi }
@@ -284,15 +381,69 @@ public struct AnimationCompletionCriteria: Hashable, Sendable {
     public static var removed: AnimationCompletionCriteria { AnimationCompletionCriteria(rawValue: 1) }
 }
 
+@usableFromInline
+@frozen
+internal struct PropertyList {
+    @usableFromInline
+    final class Element: @unchecked Sendable {
+        var animation: Animation?
+        var disablesAnimations: Bool = false
+
+        init(animation: Animation? = nil) {
+            self.animation = animation
+        }
+    }
+
+    @usableFromInline
+    internal var elements: Element?
+
+    @usableFromInline
+    init() {
+        self.elements = nil
+    }
+
+    @usableFromInline
+    var isEmpty: Bool { elements == nil }
+}
+
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+@frozen
 public struct Transaction: Sendable {
-    public var animation: Animation?
-    public var disablesAnimations: Bool
+    @usableFromInline
+    internal var plist: PropertyList
 
-    public init(animation: Animation? = nil) {
+    public init() {
+        self.plist = PropertyList()
+    }
+
+    public init(animation: Animation?) {
+        self.plist = PropertyList()
         self.animation = animation
-        self.disablesAnimations = false
+    }
+
+    public var animation: Animation? {
+        get { plist.elements?.animation }
+        set {
+            if let element = plist.elements {
+                element.animation = newValue
+            } else if newValue != nil {
+                plist.elements = PropertyList.Element(animation: newValue)
+            }
+        }
+    }
+
+    public var disablesAnimations: Bool {
+        get { plist.elements?.disablesAnimations ?? false }
+        set {
+            if let element = plist.elements {
+                element.disablesAnimations = newValue
+            } else if newValue {
+                let element = PropertyList.Element()
+                element.disablesAnimations = true
+                plist.elements = element
+            }
+        }
     }
 }
 
@@ -327,8 +478,26 @@ public func withTransaction<Result>(_ transaction: Transaction, _ body: () throw
 
 // MARK: - Font
 
+@usableFromInline
+internal final class AnyFontBox: @unchecked Sendable {
+    let size: CGFloat
+    let weight: Font.Weight
+    let design: Font.Design
+    let isMonospacedDigit: Bool
+    let customName: String?
+
+    init(size: CGFloat, weight: Font.Weight, design: Font.Design, isMonospacedDigit: Bool, customName: String?) {
+        self.size = size
+        self.weight = weight
+        self.design = design
+        self.isMonospacedDigit = isMonospacedDigit
+        self.customName = customName
+    }
+}
+
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+@frozen
 public struct Font: Equatable, Hashable, Sendable {
     @frozen
     public struct Weight: Equatable, Hashable, Sendable {
@@ -367,18 +536,50 @@ public struct Font: Equatable, Hashable, Sendable {
         case caption2
     }
 
-    public var size: CGFloat
-    public var weight: Weight
-    public var design: Design
-    public var isMonospacedDigit: Bool
-    public var customName: String?
+    @usableFromInline
+    internal var provider: AnyFontBox
+
+    internal init(provider: AnyFontBox) {
+        self.provider = provider
+    }
+
+    public var size: CGFloat {
+        get { provider.size }
+        set {
+            provider = AnyFontBox(size: newValue, weight: provider.weight, design: provider.design, isMonospacedDigit: provider.isMonospacedDigit, customName: provider.customName)
+        }
+    }
+
+    public var weight: Weight {
+        get { provider.weight }
+        set {
+            provider = AnyFontBox(size: provider.size, weight: newValue, design: provider.design, isMonospacedDigit: provider.isMonospacedDigit, customName: provider.customName)
+        }
+    }
+
+    public var design: Design {
+        get { provider.design }
+        set {
+            provider = AnyFontBox(size: provider.size, weight: provider.weight, design: newValue, isMonospacedDigit: provider.isMonospacedDigit, customName: provider.customName)
+        }
+    }
+
+    public var isMonospacedDigit: Bool {
+        get { provider.isMonospacedDigit }
+        set {
+            provider = AnyFontBox(size: provider.size, weight: provider.weight, design: provider.design, isMonospacedDigit: newValue, customName: provider.customName)
+        }
+    }
+
+    public var customName: String? {
+        get { provider.customName }
+        set {
+            provider = AnyFontBox(size: provider.size, weight: provider.weight, design: provider.design, isMonospacedDigit: provider.isMonospacedDigit, customName: newValue)
+        }
+    }
 
     public init(size: CGFloat, weight: Weight = .regular, design: Design = .default, isMonospacedDigit: Bool = false, customName: String? = nil) {
-        self.size = size
-        self.weight = weight
-        self.design = design
-        self.isMonospacedDigit = isMonospacedDigit
-        self.customName = customName
+        self.provider = AnyFontBox(size: size, weight: weight, design: design, isMonospacedDigit: isMonospacedDigit, customName: customName)
     }
 
     public init(_ font: CTFont) {
@@ -438,17 +639,29 @@ public struct Font: Equatable, Hashable, Sendable {
     }
 
     public func weight(_ weight: Weight) -> Font {
-        var copy = self
-        copy.weight = weight
-        return copy
+        Font(size: provider.size, weight: weight, design: provider.design, isMonospacedDigit: provider.isMonospacedDigit, customName: provider.customName)
     }
 
     public func bold() -> Font { weight(.bold) }
 
     public func monospacedDigit() -> Font {
-        var copy = self
-        copy.isMonospacedDigit = true
-        return copy
+        Font(size: provider.size, weight: provider.weight, design: provider.design, isMonospacedDigit: true, customName: provider.customName)
+    }
+
+    public static func == (lhs: Font, rhs: Font) -> Bool {
+        lhs.provider.size == rhs.provider.size &&
+        lhs.provider.weight == rhs.provider.weight &&
+        lhs.provider.design == rhs.provider.design &&
+        lhs.provider.isMonospacedDigit == rhs.provider.isMonospacedDigit &&
+        lhs.provider.customName == rhs.provider.customName
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(provider.size)
+        hasher.combine(provider.weight)
+        hasher.combine(provider.design)
+        hasher.combine(provider.isMonospacedDigit)
+        hasher.combine(provider.customName)
     }
 }
 
@@ -507,18 +720,39 @@ public final class ColorResolutionRegistry {
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 public protocol ShapeStyle {}
 
+@usableFromInline
+internal final class AnyColorBox: @unchecked Sendable {
+    let storage: Color.Storage
+
+    init(_ storage: Color.Storage) {
+        self.storage = storage
+    }
+}
+
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+@frozen
 public struct Color: Equatable, Hashable, Sendable, ShapeStyle {
     public enum Storage: Equatable, Hashable, Sendable {
         case rgba(ResolvedRGBA)
         case semantic(SemanticColorToken, opacity: CGFloat)
     }
 
-    public let storage: Storage
+    @usableFromInline
+    internal var provider: AnyColorBox
+
+    internal var storage: Storage { provider.storage }
 
     public init(storage: Storage) {
-        self.storage = storage
+        self.provider = AnyColorBox(storage)
+    }
+
+    public static func == (lhs: Color, rhs: Color) -> Bool {
+        lhs.provider.storage == rhs.provider.storage
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(provider.storage)
     }
 
     public enum RGBColorSpace: Equatable, Hashable, Sendable {
@@ -554,7 +788,7 @@ public struct Color: Equatable, Hashable, Sendable, ShapeStyle {
             g = Self.linearToSRGB(green)
             b = Self.linearToSRGB(blue)
         }
-        self.storage = .rgba(ResolvedRGBA(red: CGFloat(r), green: CGFloat(g), blue: CGFloat(b), alpha: CGFloat(opacity)))
+        self.provider = AnyColorBox(.rgba(ResolvedRGBA(red: CGFloat(r), green: CGFloat(g), blue: CGFloat(b), alpha: CGFloat(opacity))))
     }
 
     public init(
@@ -592,12 +826,12 @@ public struct Color: Equatable, Hashable, Sendable, ShapeStyle {
             default: (r, g, b) = (v, p, q)
             }
         }
-        self.storage = .rgba(ResolvedRGBA(red: CGFloat(r), green: CGFloat(g), blue: CGFloat(b), alpha: CGFloat(opacity)))
+        self.provider = AnyColorBox(.rgba(ResolvedRGBA(red: CGFloat(r), green: CGFloat(g), blue: CGFloat(b), alpha: CGFloat(opacity))))
     }
 
     @_disfavoredOverload
     public init(red: Double, green: Double, blue: Double, opacity: Double = 1.0) {
-        self.storage = .rgba(ResolvedRGBA(red: CGFloat(red), green: CGFloat(green), blue: CGFloat(blue), alpha: CGFloat(opacity)))
+        self.provider = AnyColorBox(.rgba(ResolvedRGBA(red: CGFloat(red), green: CGFloat(green), blue: CGFloat(blue), alpha: CGFloat(opacity))))
     }
 
     @_disfavoredOverload
@@ -724,7 +958,6 @@ public struct Color: Equatable, Hashable, Sendable, ShapeStyle {
     public static let harmonySecondarySurface = Color(storage: .semantic(.secondarySurface, opacity: 1.0))
     public static let harmonyBorder = Color(storage: .semantic(.border, opacity: 1.0))
 }
-
 // MARK: - Material
 
 @available(macOS 10.15, *)
@@ -950,32 +1183,51 @@ extension CGFloat: _FormatSpecifiable {
 
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
-public struct LocalizedStringKey: Equatable, ExpressibleByStringLiteral, ExpressibleByStringInterpolation {
+@frozen public struct LocalizedStringKey: Equatable, ExpressibleByStringInterpolation {
+    internal var key: String
+    internal var hasFormatting: Bool = false
+    private var arguments: [FormatArgument]
+
+    @usableFromInline
+    internal struct FormatArgument: Equatable {
+        @usableFromInline internal var value: String
+        @usableFromInline internal var specifier: String
+
+        @usableFromInline internal init(value: String, specifier: String) {
+            self.value = value
+            self.specifier = specifier
+        }
+
+        @usableFromInline
+        internal static func == (lhs: FormatArgument, rhs: FormatArgument) -> Bool {
+            lhs.value == rhs.value && lhs.specifier == rhs.specifier
+        }
+    }
+
     public struct StringInterpolation: StringInterpolationProtocol {
         internal var segments: [String] = []
-        internal var keySegments: [String] = []
+        internal var arguments: [FormatArgument] = []
 
         public init(literalCapacity: Int, interpolationCount: Int) {
             segments.reserveCapacity(literalCapacity > 0 ? interpolationCount * 2 + 1 : interpolationCount)
-            keySegments.reserveCapacity(interpolationCount * 2 + 1)
+            arguments.reserveCapacity(interpolationCount)
         }
 
         public mutating func appendLiteral(_ literal: String) {
             segments.append(literal)
-            keySegments.append(literal)
         }
 
         public mutating func appendInterpolation(_ string: String) {
-            segments.append(string)
-            keySegments.append("%@")
+            segments.append("%@")
+            arguments.append(FormatArgument(value: string, specifier: "%@"))
         }
 
         public mutating func appendInterpolation<Subject: _FormatSpecifiable>(
             _ subject: Subject,
             specifier: String
         ) {
-            segments.append(String(describing: subject))
-            keySegments.append(specifier)
+            segments.append(specifier)
+            arguments.append(FormatArgument(value: String(describing: subject), specifier: specifier))
         }
 
         public mutating func appendInterpolation<Subject: _FormatSpecifiable>(_ subject: Subject) {
@@ -987,36 +1239,92 @@ public struct LocalizedStringKey: Equatable, ExpressibleByStringLiteral, Express
             _ input: F.FormatInput,
             format: F
         ) where F.FormatInput: Equatable, F.FormatOutput == String {
-            segments.append(format.format(input))
-            keySegments.append("%@")
+            segments.append("%@")
+            arguments.append(FormatArgument(value: format.format(input), specifier: "%@"))
         }
 
         public mutating func appendInterpolation<T>(_ value: T) {
-            segments.append(String(describing: value))
-            keySegments.append("%@")
+            segments.append("%@")
+            arguments.append(FormatArgument(value: String(describing: value), specifier: "%@"))
+        }
+
+        internal func makeLocalizedStringKey() -> LocalizedStringKey {
+            return LocalizedStringKey(key: segments.joined(), hasFormatting: !arguments.isEmpty, arguments: arguments)
         }
     }
 
-    public let key: String
-    public let resolvedString: String
+    internal init(key: String, hasFormatting: Bool, arguments: [FormatArgument]) {
+        self.key = key
+        self.hasFormatting = hasFormatting
+        self.arguments = arguments
+    }
 
     public init(_ value: String) {
         self.key = value
-        self.resolvedString = value
+        self.hasFormatting = false
+        self.arguments = []
     }
 
     public init(stringLiteral value: String) {
         self.key = value
-        self.resolvedString = value
+        self.hasFormatting = false
+        self.arguments = []
     }
 
     public init(stringInterpolation: LocalizedStringKey.StringInterpolation) {
-        self.key = stringInterpolation.keySegments.joined()
-        self.resolvedString = stringInterpolation.segments.joined()
+        self = stringInterpolation.makeLocalizedStringKey()
+    }
+
+    public var resolvedString: String {
+        if arguments.isEmpty {
+            return key
+        }
+        var result = ""
+        var argumentIndex = 0
+        let scalars = Array(key.unicodeScalars)
+        var i = 0
+        while i < scalars.count {
+            let scalar = scalars[i]
+            if scalar != "%" || i + 1 >= scalars.count {
+                result.unicodeScalars.append(scalar)
+                i += 1
+                continue
+            }
+            let next = scalars[i + 1]
+            if next == "%" {
+                result.append("%")
+                i += 2
+                continue
+            }
+            var j = i + 1
+            while j < scalars.count {
+                let value = scalars[j].value
+                let isASCIILetter = (value >= 65 && value <= 90) || (value >= 97 && value <= 122)
+                if isASCIILetter || scalars[j] == "@" {
+                    break
+                }
+                j += 1
+            }
+            if j < scalars.count {
+                if argumentIndex < arguments.count {
+                    result.append(arguments[argumentIndex].value)
+                    argumentIndex += 1
+                }
+                i = j + 1
+            } else {
+                result.unicodeScalars.append(scalar)
+                i += 1
+            }
+        }
+        while argumentIndex < arguments.count {
+            result.append(arguments[argumentIndex].value)
+            argumentIndex += 1
+        }
+        return result
     }
 
     public static func == (lhs: LocalizedStringKey, rhs: LocalizedStringKey) -> Bool {
-        lhs.key == rhs.key && lhs.resolvedString == rhs.resolvedString
+        lhs.key == rhs.key && lhs.hasFormatting == rhs.hasFormatting && lhs.arguments == rhs.arguments
     }
 }
 
@@ -1045,6 +1353,7 @@ extension MutableCollection {
 
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+@frozen
 public enum Visibility: Hashable, CaseIterable, Sendable {
     case automatic
     case visible

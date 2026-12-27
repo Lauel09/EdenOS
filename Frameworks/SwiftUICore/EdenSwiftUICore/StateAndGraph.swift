@@ -49,102 +49,148 @@ public final class StateBox<Value>: @unchecked Sendable {
 
 private final class StateSlotAnchor<Value>: @unchecked Sendable {
     var boundBox: StateBox<Value>?
-}
 
-@available(macOS 10.15, *)
-@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
-@propertyWrapper
-public struct State<Value> {
-    private let initialValue: () -> Value
-    private let fallbackBox: StateBox<Value>
-    private let anchor: StateSlotAnchor<Value>
-
-    public init(wrappedValue value: Value) {
-        self.initialValue = { value }
-        self.fallbackBox = StateBox(initialValue: value, host: nil)
-        self.anchor = StateSlotAnchor<Value>()
-    }
-
-    public init(initialValue value: Value) {
-        self.init(wrappedValue: value)
-    }
-
-    private var activeBox: StateBox<Value> {
+    func activeBox(initialValue: () -> Value, fallback: StateBox<Value>) -> StateBox<Value> {
         if let host = ActiveEvaluationContext.currentHost {
-            if let bound = anchor.boundBox, bound.host === host {
+            if let bound = boundBox, bound.host === host {
                 return bound
             }
             let slot = ActiveEvaluationContext.stateSlotIndex
             ActiveEvaluationContext.stateSlotIndex += 1
             let pathKey = ActiveEvaluationContext.currentPath.joined(separator: "/") + "#\(slot)#\(Value.self)"
             let box = host.resolveStateBox(key: pathKey, initialValue: initialValue)
-            anchor.boundBox = box
+            boundBox = box
             return box
         }
-        if let bound = anchor.boundBox {
+        if let bound = boundBox {
             return bound
         }
-        return fallbackBox
+        return fallback
+    }
+}
+
+@usableFromInline
+internal class AnyLocation<Value> {
+    @usableFromInline var getter: () -> Value
+    @usableFromInline var setter: (Value, Transaction) -> Void
+
+    init(get: @escaping () -> Value, set: @escaping (Value, Transaction) -> Void) {
+        self.getter = get
+        self.setter = set
+    }
+
+    convenience init(get: @escaping () -> Value, set: @escaping (Value) -> Void) {
+        self.init(get: get, set: { value, _ in set(value) })
+    }
+
+    func get() -> Value { getter() }
+    func set(_ value: Value, transaction: Transaction) { setter(value, transaction) }
+}
+
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+@frozen
+@propertyWrapper
+public struct State<Value> {
+    @usableFromInline
+    internal var _value: Value
+    @usableFromInline
+    internal var _location: AnyLocation<Value>?
+
+    public init(wrappedValue value: Value) {
+        self._value = value
+        let anchor = StateSlotAnchor<Value>()
+        let fallback = StateBox(initialValue: value, host: nil)
+        self._location = AnyLocation(
+            get: { anchor.activeBox(initialValue: { value }, fallback: fallback).value },
+            set: { newValue, _ in anchor.activeBox(initialValue: { value }, fallback: fallback).value = newValue }
+        )
+    }
+
+    public init(initialValue value: Value) {
+        self.init(wrappedValue: value)
     }
 
     public var wrappedValue: Value {
-        get { activeBox.value }
-        nonmutating set { activeBox.value = newValue }
+        get {
+            if let location = _location {
+                return location.get()
+            }
+            return _value
+        }
+        nonmutating set {
+            if let location = _location {
+                location.set(newValue, transaction: Transaction())
+            }
+        }
     }
 
     public var projectedValue: Binding<Value> {
-        let box = activeBox
-        return Binding(
-            get: { box.value },
-            set: { box.value = $0 }
-        )
+        if let location = _location {
+            return Binding(
+                get: { location.get() },
+                set: { location.set($0, transaction: Transaction()) }
+            )
+        }
+        let value = _value
+        return Binding(get: { value }, set: { _ in })
     }
 }
 
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+@frozen
 @propertyWrapper
 @dynamicMemberLookup
 public struct Binding<Value> {
     public var transaction: Transaction
-    private let getter: () -> Value
-    private let setter: (Value, Transaction) -> Void
+    @usableFromInline
+    internal var location: AnyLocation<Value>
+    @usableFromInline
+    internal var _value: Value
 
     public init(get: @escaping () -> Value, set: @escaping (Value) -> Void) {
+        let loc = AnyLocation(get: get, set: set)
         self.transaction = Transaction()
-        self.getter = get
-        self.setter = { value, _ in set(value) }
+        self.location = loc
+        self._value = get()
     }
 
     public init(get: @escaping () -> Value, set: @escaping (Value, Transaction) -> Void) {
+        let loc = AnyLocation(get: get, set: set)
         self.transaction = Transaction()
-        self.getter = get
-        self.setter = set
+        self.location = loc
+        self._value = get()
     }
 
     public static func constant(_ value: Value) -> Binding<Value> {
-        Binding(get: { value }, set: { _, _ in })
+        let loc = AnyLocation(get: { value }, set: { _, _ in })
+        return Binding(transaction: Transaction(), location: loc, value: value)
+    }
+
+    private init(transaction: Transaction, location: AnyLocation<Value>, value: Value) {
+        self.transaction = transaction
+        self.location = location
+        self._value = value
     }
 
     public var wrappedValue: Value {
-        get { getter() }
-        nonmutating set { setter(newValue, transaction) }
+        get { location.get() }
+        nonmutating set { location.set(newValue, transaction: transaction) }
     }
 
     public var projectedValue: Binding<Value> { self }
 
     public subscript<Subject>(dynamicMember keyPath: WritableKeyPath<Value, Subject>) -> Binding<Subject> {
-        let baseGetter = self.getter
-        let baseSetter = self.setter
-        let baseTransaction = self.transaction
+        let base = self
         return Binding<Subject>(
-            get: { baseGetter()[keyPath: keyPath] },
+            get: { base.wrappedValue[keyPath: keyPath] },
             set: { newValue, tx in
-                var root = baseGetter()
+                var root = base.wrappedValue
                 root[keyPath: keyPath] = newValue
-                baseSetter(root, tx)
+                base.location.set(root, transaction: tx)
             }
-        ).transaction(baseTransaction)
+        ).transaction(base.transaction)
     }
 
     public func transaction(_ transaction: Transaction) -> Binding<Value> {
@@ -205,17 +251,15 @@ extension Binding: Collection where Value: MutableCollection {
     }
 
     public subscript(position: Binding<Value>.Index) -> Binding<Value>.Element {
-        let baseGetter = self.getter
-        let baseSetter = self.setter
-        let baseTransaction = self.transaction
+        let base = self
         return Binding<Value.Element>(
-            get: { baseGetter()[position] },
+            get: { base.wrappedValue[position] },
             set: { newValue, tx in
-                var collection = baseGetter()
+                var collection = base.wrappedValue
                 collection[position] = newValue
-                baseSetter(collection, tx)
+                base.location.set(collection, transaction: tx)
             }
-        ).transaction(baseTransaction)
+        ).transaction(base.transaction)
     }
 }
 
@@ -237,11 +281,15 @@ extension Binding: RandomAccessCollection where Value: MutableCollection, Value:
 
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+@frozen
 @propertyWrapper
 public struct ObservedObject<ObjectType: ObservableObject> {
+    @usableFromInline
+    internal var _seed: Int = 0
     public var wrappedValue: ObjectType
 
     public init(wrappedValue: ObjectType) {
+        self._seed = 0
         self.wrappedValue = wrappedValue
         if let host = ActiveEvaluationContext.currentHost {
             let obj = wrappedValue
@@ -253,7 +301,27 @@ public struct ObservedObject<ObjectType: ObservableObject> {
         }
     }
 
-    public var projectedValue: ObjectType { wrappedValue }
+    public init(initialValue: ObjectType) {
+        self.init(wrappedValue: initialValue)
+    }
+
+    @dynamicMemberLookup
+    @frozen
+    public struct Wrapper {
+        @usableFromInline
+        internal let root: ObjectType
+
+        public subscript<Subject>(dynamicMember keyPath: ReferenceWritableKeyPath<ObjectType, Subject>) -> Binding<Subject> {
+            Binding(
+                get: { root[keyPath: keyPath] },
+                set: { root[keyPath: keyPath] = $0 }
+            )
+        }
+    }
+
+    public var projectedValue: Wrapper {
+        Wrapper(root: wrappedValue)
+    }
 }
 
 @available(macOS 10.15, *)

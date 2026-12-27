@@ -122,10 +122,12 @@ extension ViewModifier {
     }
 }
 
+@frozen
 public struct ModifiedContent<Content, Modifier> {
     public var content: Content
     public var modifier: Modifier
 
+    @inlinable
     public init(content: Content, modifier: Modifier) {
         self.content = content
         self.modifier = modifier
@@ -617,25 +619,38 @@ public struct _AspectRatioLayout: ViewModifier {
 // MARK: - @AppStorage (UserDefaults-Backed Property Wrapper)
 
 @available(macOS 11.0, *)
-@propertyWrapper
-public struct AppStorage<Value> {
-    private let getter: () -> Value
-    private let setter: (Value) -> Void
+@usableFromInline
+internal final class UserDefaultLocation<Value> {
+    @usableFromInline internal let getter: () -> Value
+    @usableFromInline internal let setter: (Value) -> Void
 
-    private init(getter: @escaping () -> Value, setter: @escaping (Value) -> Void) {
+    @usableFromInline
+    internal init(getter: @escaping () -> Value, setter: @escaping (Value) -> Void) {
         self.getter = getter
         self.setter = setter
     }
+}
+
+@available(macOS 11.0, *)
+@frozen
+@propertyWrapper
+public struct AppStorage<Value> {
+    @usableFromInline
+    internal var location: UserDefaultLocation<Value>
+
+    @usableFromInline
+    internal init(getter: @escaping () -> Value, setter: @escaping (Value) -> Void) {
+        self.location = UserDefaultLocation(getter: getter, setter: setter)
+    }
 
     public var wrappedValue: Value {
-        get { getter() }
-        nonmutating set { setter(newValue) }
+        get { location.getter() }
+        nonmutating set { location.setter(newValue) }
     }
 
     public var projectedValue: Binding<Value> {
-        let g = getter
-        let s = setter
-        return Binding<Value>(get: g, set: s)
+        let location = self.location
+        return Binding<Value>(get: location.getter, set: location.setter)
     }
 
     public init(wrappedValue: Value, _ key: String, store: UserDefaults? = nil) where Value == Bool {

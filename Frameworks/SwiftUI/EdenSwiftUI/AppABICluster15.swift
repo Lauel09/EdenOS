@@ -14,14 +14,12 @@ import os.log
 
 extension Image {
     public init(nsImage: NSImage) {
-        _ = nsImage
-        self.init(systemName: "photo")
+        self.init(anyImage: nsImage)
     }
 }
 
 // MARK: - KeyEquivalent, EventModifiers, SubmitTriggers & KeyPress
 
-@frozen
 public struct KeyEquivalent: Equatable, Hashable, Sendable {
     public var character: Character
 
@@ -66,7 +64,6 @@ public struct EventModifiers: OptionSet, Hashable, Sendable {
     ]
 }
 
-@frozen
 public struct SubmitTriggers: OptionSet, Hashable, Sendable {
     public let rawValue: Int
 

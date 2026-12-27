@@ -286,6 +286,7 @@ build_arch() {
            "$EDEN_UI_SRC/AppABICluster15.swift" \
            "$EDEN_UI_SRC/AppABICluster16.swift" \
            "$EDEN_UI_SRC/AppABICluster17.swift" \
+           "$EDEN_UI_SRC/AppABICluster18.swift" \
            "$EDEN_UI_SRC/HarmonyBridge.swift" \
            "$EDEN_UI_SRC/DisplayListRenderer.swift" \
            "$EDEN_UI_SRC/NSHostingView.swift" \

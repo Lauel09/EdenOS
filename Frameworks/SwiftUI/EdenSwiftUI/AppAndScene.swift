@@ -6,9 +6,26 @@ import CoreGraphics
 import AppKit
 import SwiftUICore
 
+public struct _SceneInputs {
+    public init() {}
+}
+
+public struct _SceneOutputs {
+    public init() {}
+}
+
 public protocol Scene {
     associatedtype Body: Scene
-    var body: Self.Body { get }
+    @SceneBuilder var body: Self.Body { get }
+    nonisolated static func _makeScene(scene: _GraphValue<Self>, inputs: _SceneInputs) -> _SceneOutputs
+}
+
+extension Scene {
+    nonisolated public static func _makeScene(scene: _GraphValue<Self>, inputs: _SceneInputs) -> _SceneOutputs {
+        _ = scene
+        _ = inputs
+        return _SceneOutputs()
+    }
 }
 
 extension Never: Scene {
@@ -18,6 +35,36 @@ extension Never: Scene {
 
 public protocol _SceneInstaller {
     func _installWindows() -> [NSWindow]
+}
+
+/// Coordinates scene window opening across Window, Settings, MenuBarExtra and
+/// OpenWindowAction without requiring a full SwiftUI scene graph runtime.
+final class EdenSceneCoordinator {
+    static let shared = EdenSceneCoordinator()
+
+    private var windowOpeners: [String: () -> Void] = [:]
+    private var settingsOpener: (() -> Void)?
+    private var retainedObjects: [AnyObject] = []
+
+    func registerWindow(id: String, open: @escaping () -> Void) {
+        windowOpeners[id] = open
+    }
+
+    func openWindow(id: String) {
+        windowOpeners[id]?()
+    }
+
+    func registerSettings(open: @escaping () -> Void) {
+        settingsOpener = open
+    }
+
+    func openSettings() {
+        settingsOpener?()
+    }
+
+    func retain(_ object: AnyObject) {
+        retainedObjects.append(object)
+    }
 }
 
 public struct WindowGroup<Content: View>: Scene, _SceneInstaller {
@@ -52,8 +99,13 @@ public struct WindowGroup<Content: View>: Scene, _SceneInstaller {
         window.contentView = controller.hostingView
         controller.hostingView.frame = NSRect(origin: .zero, size: defaultSize)
         controller.hostingView.layoutSubtreeIfNeeded()
+        window.isReleasedWhenClosed = false
         window.center()
         window.makeKeyAndOrderFront(nil)
+        EdenSceneCoordinator.shared.registerWindow(id: "main") {
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+        }
         return [window]
     }
 }
@@ -66,7 +118,25 @@ public protocol App {
 
 @resultBuilder
 public struct SceneBuilder {
-    public static func buildBlock<S: Scene>(_ scene: S) -> S { scene }
+    @_alwaysEmitIntoClient
+    public static func buildExpression<Content: Scene>(_ content: Content) -> Content {
+        content
+    }
+
+    @available(*, unavailable, message: "Provide at least one scene")
+    public static func buildBlock() -> some Scene {
+        fatalError()
+    }
+
+    public static func buildBlock<Content: Scene>(_ content: Content) -> Content {
+        content
+    }
+
+    @_disfavoredOverload
+    @_alwaysEmitIntoClient
+    public static func buildBlock<each Content: Scene>(_ content: repeat each Content) -> some Scene {
+        _TupleScene((repeat each content))
+    }
 }
 
 private final class EdenSwiftUIAppDelegate: NSObject, NSApplicationDelegate {
