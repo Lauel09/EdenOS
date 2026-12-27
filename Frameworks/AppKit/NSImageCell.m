@@ -20,6 +20,25 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 static const char kEdenImageAlignmentRectKey = 0;
 
+@interface EdenImageFocusView : NSView {
+   BOOL _flipped;
+}
+- (id)initWithFlipped:(BOOL)flipped;
+@end
+
+@implementation EdenImageFocusView
+- (id)initWithFlipped:(BOOL)flipped {
+   self = [super init];
+   if (self != nil)
+      _flipped = flipped;
+   return self;
+}
+- (BOOL)isFlipped {
+   return _flipped;
+}
+@end
+
+
 @implementation NSImage (EdenMissingImageMethods)
 
 +(NSArray *)imageTypes {
@@ -68,14 +87,56 @@ static const char kEdenImageAlignmentRectKey = 0;
 -(CGImageRef)CGImageForProposedRect:(NSRect *)proposedDestRect context:(NSGraphicsContext *)context hints:(NSDictionary *)hints {
    NSRect proposed = proposedDestRect != NULL ? *proposedDestRect : NSZeroRect;
    NSImageRep *rep = [self bestRepresentationForRect:proposed context:context hints:hints];
+   if (rep == nil)
+      return NULL;
    if ([rep isKindOfClass:[NSBitmapImageRep class]]) {
-      CGImageRef image = [(NSBitmapImageRep *)rep CGImage];
-      return image != NULL ? CGImageRetain(image) : NULL;
+      /* NSBitmapImageRep -CGImage returns an autoreleased CGImage. */
+      return [(NSBitmapImageRep *)rep CGImage];
    }
-   return NULL;
+   /* Non-bitmap (PDF/EPS/vector/custom) representations have no CGImage of
+    * their own: rasterize the selected representation into a bitmap and
+    * return that bitmap's autoreleased CGImage. */
+   NSSize size = [rep size];
+   if (size.width <= 0.0 || size.height <= 0.0)
+      size = [self size];
+   int width = (int)ceil(size.width);
+   int height = (int)ceil(size.height);
+   if (width <= 0 || height <= 0)
+      return NULL;
+   NSBitmapImageRep *canvas = [[[NSBitmapImageRep alloc]
+       initWithBitmapDataPlanes:NULL
+                     pixelsWide:width
+                     pixelsHigh:height
+                  bitsPerSample:8
+                samplesPerPixel:4
+                       hasAlpha:YES
+                       isPlanar:NO
+                 colorSpaceName:NSDeviceRGBColorSpace
+                    bytesPerRow:0
+                   bitsPerPixel:0] autorelease];
+   if (canvas == nil)
+      return NULL;
+   NSGraphicsContext *bitmapContext = [NSGraphicsContext graphicsContextWithBitmapImageRep:canvas];
+   if (bitmapContext == nil)
+      return NULL;
+   [NSGraphicsContext saveGraphicsState];
+   [NSGraphicsContext setCurrentContext:bitmapContext];
+   [rep drawInRect:NSMakeRect(0.0, 0.0, size.width, size.height)];
+   [NSGraphicsContext restoreGraphicsState];
+   return [canvas CGImage];
 }
 
 -(void)drawInRect:(NSRect)rect fromRect:(NSRect)source operation:(NSCompositingOperation)operation fraction:(CGFloat)fraction respectFlipped:(BOOL)respectFlipped hints:(NSDictionary *)hints {
+   NSGraphicsContext *graphicsContext = [NSGraphicsContext currentContext];
+   if (respectFlipped && graphicsContext != nil && [graphicsContext isFlipped]) {
+      CGContextRef context = [graphicsContext graphicsPort];
+      CGContextSaveGState(context);
+      CGContextTranslateCTM(context, 0.0, rect.origin.y * 2.0 + rect.size.height);
+      CGContextScaleCTM(context, 1.0, -1.0);
+      [self drawInRect:rect fromRect:source operation:operation fraction:fraction];
+      CGContextRestoreGState(context);
+      return;
+   }
    [self drawInRect:rect fromRect:source operation:operation fraction:fraction];
 }
 
@@ -84,6 +145,17 @@ static const char kEdenImageAlignmentRectKey = 0;
    _isFlipped = flipped;
    [self lockFocus];
    _isFlipped = previous;
+   /* NSImage's lockFocus pushes the image itself as the focus view, so once
+    * the image flag is restored the context no longer reports the requested
+    * flipped state.  Replace it with a view carrying the locked state; the
+    * matching unlockFocus pops it again. */
+   NSGraphicsContext *context = [NSGraphicsContext currentContext];
+   NSMutableArray *focusStack = [context focusStack];
+   if ([focusStack count] > 0) {
+      EdenImageFocusView *view = [[[EdenImageFocusView alloc] initWithFlipped:flipped] autorelease];
+      [focusStack removeLastObject];
+      [focusStack addObject:view];
+   }
 }
 
 +(NSImage *)imageWithSystemSymbolName:(NSString *)symbolName variableValue:(CGFloat)value accessibilityDescription:(NSString *)description {
