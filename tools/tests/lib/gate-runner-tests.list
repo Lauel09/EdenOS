@@ -52,3 +52,4 @@ APPKIT-nsmenu-layout-direction | tools/tests/apitests/appkit/nsmenu_user_interfa
 APPKIT-nsmenuitem-badge | tools/tests/apitests/appkit/nsmenuitem_badge_test.m | AppKit Foundation | 120
 CORESERVICES-fsref-thread | tools/tests/apitests/coreservices/fsref_registry_thread_test.c | CoreServices CoreFoundation | 120
 APPKIT-nswindow-titlebar-group-a | tools/tests/apitests/appkit/nswindow_titlebar_group_a_test.m | AppKit QuartzCore CoreGraphics Foundation | 120
+QUARTZCORE-calayer-firefox-props | tools/tests/apitests/quartzcore/calayer_firefox_props_test.m | QuartzCore Foundation | 120
