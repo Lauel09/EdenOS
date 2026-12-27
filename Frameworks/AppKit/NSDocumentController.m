@@ -16,10 +16,22 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSWindowController.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSWorkspace.h>
+#import <CoreServices/CoreServices.h>
 #import <Foundation/NSFileManager.h>
 #import <Foundation/NSTask.h>
 #include <limits.h>
 #include <stdlib.h>
+
+/* CoreServices.h re-exports LaunchServices; declare the APIs used here that
+ * Apple exposes in LaunchServices.h (EdenOS implements them in LSRegistry.c). */
+extern CFURLRef LSCopyDefaultApplicationURLForURL(CFURLRef inURL,
+                                                  LSRolesMask inRoleMask,
+                                                  CFErrorRef *outError);
+extern CFArrayRef LSCopyApplicationURLsForURL(CFURLRef inURL,
+                                              LSRolesMask inRoleMask);
+extern CFArrayRef LSCopyApplicationURLsForBundleIdentifier(
+    CFStringRef inBundleIdentifier, CFErrorRef *outError);
+#define EDEN_WS_ROLES_ALL ((LSRolesMask)0xFFFFFFFFu)
 
 @interface NSDocument(private)
 -(void)_setUntitledNumber:(int)number;
@@ -757,18 +769,6 @@ static BOOL actionIsDocumentController(SEL selector){
 
 @end
 
-static NSArray *_edenWSMissingSearchDirectories(void) {
-   return [NSArray arrayWithObjects:
-      [NSHomeDirectory() stringByAppendingPathComponent:@"Applications"],
-      @"/Applications",
-      @"/Applications/Utilities",
-      @"/System/Applications",
-      @"/System/Applications/Utilities",
-      @"/System/Library/CoreServices",
-      @"/System/Library/CoreServices/Applications",
-      nil];
-}
-
 static NSString *_edenWSMissingContentTypeIdentifier(id contentType) {
    if (contentType == nil)
       return nil;
@@ -783,8 +783,6 @@ static NSString *_edenWSMissingContentTypeIdentifier(id contentType) {
 }
 
 static NSString *_edenWSMissingExtensionForContentType(NSString *identifier) {
-   if (identifier == nil || [identifier length] == 0)
-      return nil;
    NSDictionary *extensions = [NSDictionary dictionaryWithObjectsAndKeys:
       @"txt", @"public.plain-text",
       @"txt", @"public.utf8-plain-text",
@@ -804,127 +802,54 @@ static NSString *_edenWSMissingExtensionForContentType(NSString *identifier) {
    return [extensions objectForKey:identifier];
 }
 
-static NSDictionary *_edenWSMissingBundleInfo(NSString *appPath) {
-   NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:
-      [appPath stringByAppendingPathComponent:@"Contents/Info.plist"]];
-   if (info == nil) {
-      info = [NSDictionary dictionaryWithContentsOfFile:
-         [appPath stringByAppendingPathComponent:@"Info.plist"]];
-   }
-   return [info isKindOfClass:[NSDictionary class]] ? info : nil;
-}
-
-static BOOL _edenWSMissingBundleHandles(NSDictionary *info, NSString *extension, NSString *contentType) {
-   if (info == nil)
-      return NO;
-   NSArray *documentTypes = [info objectForKey:@"CFBundleDocumentTypes"];
-   if (![documentTypes isKindOfClass:[NSArray class]])
-      return NO;
-   for (id documentType in documentTypes) {
-      if (![documentType isKindOfClass:[NSDictionary class]])
-         continue;
-      if (contentType != nil && [contentType length] > 0) {
-         NSArray *contentTypes = [documentType objectForKey:@"LSItemContentTypes"];
-         if ([contentTypes isKindOfClass:[NSArray class]]) {
-            for (id candidate in contentTypes) {
-               if ([candidate isKindOfClass:[NSString class]] &&
-                   [candidate isEqualToString:contentType])
-                  return YES;
-            }
-         }
-      }
-      if (extension != nil && [extension length] > 0) {
-         NSArray *extensions = [documentType objectForKey:@"CFBundleTypeExtensions"];
-         if ([extensions isKindOfClass:[NSArray class]]) {
-            for (id candidate in extensions) {
-               if (![candidate isKindOfClass:[NSString class]])
-                  continue;
-               if ([candidate isEqualToString:@"*"] ||
-                   [candidate caseInsensitiveCompare:extension] == NSOrderedSame)
-                  return YES;
-            }
-         }
-      }
-   }
-   return NO;
-}
-
-static NSString *_edenWSMissingCanonicalAppPath(NSString *appPath) {
-   char resolved[PATH_MAX];
-   const char *fsPath = [appPath fileSystemRepresentation];
-   if (fsPath != NULL && realpath(fsPath, resolved) != NULL)
-      return [NSString stringWithUTF8String:resolved];
-   return [appPath stringByStandardizingPath];
-}
-
-static NSArray *_edenWSMissingApplicationsFor(NSString *extension, NSString *contentType) {
-   if ((extension == nil || [extension length] == 0) &&
-       (contentType == nil || [contentType length] == 0))
-      return [NSArray array];
-
-   NSFileManager *fileManager = [NSFileManager defaultManager];
-   NSMutableArray *results = [NSMutableArray array];
-   NSMutableSet *seen = [NSMutableSet set];
-   for (NSString *directory in _edenWSMissingSearchDirectories()) {
-      NSArray *entries = [fileManager contentsOfDirectoryAtPath:directory error:NULL];
-      if (entries == nil || [entries count] == 0)
-         continue;
-      NSArray *sorted = [entries sortedArrayUsingSelector:@selector(compare:)];
-      for (NSString *entry in sorted) {
-         if ([[entry pathExtension] caseInsensitiveCompare:@"app"] != NSOrderedSame)
-            continue;
-         NSString *appPath = [directory stringByAppendingPathComponent:entry];
-         NSDictionary *info = _edenWSMissingBundleInfo(appPath);
-         if (!_edenWSMissingBundleHandles(info, extension, contentType))
-            continue;
-         NSString *canonical = _edenWSMissingCanonicalAppPath(appPath);
-         if (canonical == nil || [seen containsObject:canonical])
-            continue;
-         [seen addObject:canonical];
-         [results addObject:[NSURL fileURLWithPath:appPath isDirectory:YES]];
-      }
-   }
-
-   NSBundle *mainBundle = [NSBundle mainBundle];
-   if (mainBundle != nil) {
-      NSDictionary *info = [mainBundle infoDictionary];
-      if (_edenWSMissingBundleHandles(info, extension, contentType)) {
-         NSString *mainPath = [mainBundle bundlePath];
-         NSString *canonical = _edenWSMissingCanonicalAppPath(mainPath);
-         if (mainPath != nil && canonical != nil && ![seen containsObject:canonical]) {
-            [seen addObject:canonical];
-            NSURL *url = [mainBundle bundleURL];
-            if (url != nil)
-               [results addObject:url];
-         }
-      }
-   }
-   return results;
-}
-
 @implementation NSWorkspace (EdenMissingWorkspaceMethods)
 
 - (NSArray *)URLsForApplicationsToOpenURL:(NSURL *)url {
    if (url == nil)
       return [NSArray array];
-   NSString *extension = [[url pathExtension] lowercaseString];
-   if ([extension length] == 0)
+   CFArrayRef applications =
+       LSCopyApplicationURLsForURL((CFURLRef)url, EDEN_WS_ROLES_ALL);
+   if (applications == NULL)
       return [NSArray array];
-   return _edenWSMissingApplicationsFor(extension, nil);
+   /* CFArray/CFURL are toll-free bridged; transfer the +1 ownership to the
+    * autorelease pool as the -Copy return contract requires. */
+   return [(NSArray *)applications autorelease];
 }
 
 - (NSURL *)URLForApplicationToOpenURL:(NSURL *)url {
-   NSArray *applications = [self URLsForApplicationsToOpenURL:url];
-   return [applications count] > 0 ? [applications objectAtIndex:0] : nil;
+   if (url == nil)
+      return nil;
+   CFURLRef application =
+       LSCopyDefaultApplicationURLForURL((CFURLRef)url, EDEN_WS_ROLES_ALL, NULL);
+   return application != NULL ? [(NSURL *)application autorelease] : nil;
 }
 
 - (NSURL *)URLForApplicationToOpenContentType:(id)contentType {
    NSString *identifier = _edenWSMissingContentTypeIdentifier(contentType);
    if (identifier == nil || [identifier length] == 0)
       return nil;
+   CFStringRef handler = LSCopyDefaultRoleHandlerForContentType(
+       (CFStringRef)identifier, EDEN_WS_ROLES_ALL);
+   if (handler != NULL) {
+      CFArrayRef applications =
+          LSCopyApplicationURLsForBundleIdentifier(handler, NULL);
+      CFRelease(handler);
+      if (applications != NULL) {
+         NSURL *result = nil;
+         if (CFArrayGetCount(applications) > 0)
+            result = [(NSURL *)CFRetain(CFArrayGetValueAtIndex(applications, 0))
+                autorelease];
+         CFRelease(applications);
+         if (result != nil)
+            return result;
+      }
+   }
    NSString *extension = _edenWSMissingExtensionForContentType(identifier);
-   NSArray *applications = _edenWSMissingApplicationsFor(extension, identifier);
-   return [applications count] > 0 ? [applications objectAtIndex:0] : nil;
+   if (extension == nil || [extension length] == 0)
+      return nil;
+   NSURL *probe = [NSURL fileURLWithPath:
+       [@"/.eden-content-type-probe." stringByAppendingString:extension]];
+   return [self URLForApplicationToOpenURL:probe];
 }
 
 - (NSImage *)iconForContentType:(id)contentType {
@@ -955,21 +880,6 @@ static NSArray *_edenWSMissingApplicationsFor(NSString *extension, NSString *con
    } @catch (id exception) {
       (void)exception;
    }
-}
-
-- (NSArray *)runningApplications {
-   Class runningClass = NSClassFromString(@"NSRunningApplication");
-   if (runningClass != Nil) {
-      id current = [runningClass performSelector:@selector(currentApplication)];
-      if (current != nil)
-         return [NSArray arrayWithObject:current];
-   }
-   return [NSArray array];
-}
-
-- (NSRunningApplication *)frontmostApplication {
-   NSArray *applications = [self runningApplications];
-   return [applications count] > 0 ? [applications objectAtIndex:0] : nil;
 }
 
 @end

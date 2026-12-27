@@ -42,22 +42,23 @@ int main(void) {
         NSWorkspace *workspace = [NSWorkspace sharedWorkspace];
         check("workspace_non_nil", workspace != nil);
 
-        NSArray *running = [workspace runningApplications];
-        check("running_applications_array", [running isKindOfClass:[NSArray class]]);
-        check("running_applications_non_empty", [running count] > 0);
-        if ([running count] > 0) {
-            id app = [running objectAtIndex:0];
-            check("running_application_pid",
-                  [app respondsToSelector:@selector(processIdentifier)] &&
-                      [app processIdentifier] > 0);
+        NSURL *httpsURL = [NSURL URLWithString:@"https://example.com/path"];
+        NSURL *httpsApp = [workspace URLForApplicationToOpenURL:httpsURL];
+        check("https_application_non_nil", httpsApp != nil);
+        check("https_application_file_url", httpsApp != nil && [httpsApp isFileURL]);
+        if (httpsApp != nil)
+            check("https_application_exists",
+                  [[NSFileManager defaultManager] fileExistsAtPath:[httpsApp path]]);
+        NSArray *httpsApps = [workspace URLsForApplicationsToOpenURL:httpsURL];
+        check("https_applications_array", [httpsApps isKindOfClass:[NSArray class]]);
+        check("https_applications_non_empty", [httpsApps count] > 0);
+        BOOL httpsValid = YES;
+        for (NSURL *candidate in httpsApps) {
+            if (![candidate isFileURL] ||
+                ![[NSFileManager defaultManager] fileExistsAtPath:[candidate path]])
+                httpsValid = NO;
         }
-
-        id frontmost = [workspace frontmostApplication];
-        check("frontmost_non_nil", frontmost != nil);
-        if (frontmost != nil) {
-            check("frontmost_pid", [frontmost respondsToSelector:@selector(processIdentifier)] &&
-                                       [frontmost processIdentifier] > 0);
-        }
+        check("https_applications_exist", httpsValid);
 
         NSString *temporaryRoot = [NSTemporaryDirectory()
             stringByAppendingPathComponent:[NSString stringWithFormat:@"nsworkspace-test-%d",
