@@ -5,7 +5,8 @@
 #   - NSResponder restorableStateKeyPaths, allowedClassesForRestorableStateKeyPath:,
 #     encodeRestorableStateWithCoder:, encodeRestorableStateWithCoder:backgroundQueue:,
 #     restoreStateWithCoder:, invalidateRestorableState
-#   - NSWindow isRestorable / setRestorable:, restorationClass / setRestorationClass:,
+#   - NSWindow titlebar transparency / title visibility / background movement settings,
+#     isRestorable / setRestorable:, restorationClass / setRestorationClass:,
 #     disableSnapshotRestoration / enableSnapshotRestoration,
 #     encodeRestorableStateWithCoder: / restoreStateWithCoder: + delegate hooks
 #

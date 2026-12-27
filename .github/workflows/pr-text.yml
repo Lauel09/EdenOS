@@ -1,10 +1,13 @@
-name: Pull request text
+name: Pull request checks
 
-# Fails when a pull request text is over 250 words or lacks a heading of
+# Text: fails when a pull request text is over 250 words or lacks a heading of
 # .github/PULL_REQUEST_TEMPLATE.md. Editing the text runs the check again.
 #
 # Uses pull_request (never pull_request_target) with read-only access. The text
 # is read from the event file and never placed in a shell command.
+#
+# Stubs: fails when the change adds framework code that does nothing. See
+# tools/dev/check-stubs.py.
 
 on:
   pull_request:
@@ -33,3 +36,24 @@ jobs:
 
       - name: Check the text
         run: python3 -I tools/dev/check-pr-text.py --event "$GITHUB_EVENT_PATH"
+
+  stubs:
+    name: no stubs
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Test the checker
+        run: python3 -I tools/tests/test_check_stubs.py
+
+      - name: Check the change
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 -I tools/dev/check-stubs.py --base "$BASE_SHA" --head "$HEAD_SHA"

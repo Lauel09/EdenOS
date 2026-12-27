@@ -26,7 +26,7 @@ extern "C" {
  * 1. Canonical Shell & Chrome Metrics (Logical Points)
  * ========================================================================== */
 
-#define HM_MENUBAR_HEIGHT_PT 26.0
+#define HM_MENUBAR_HEIGHT_PT 30.0
 #define HM_MENUBAR_HEIGHT_CLASSIC_PT 24.0
 #define HM_TITLEBAR_HEIGHT_PT 28.0
 #define HM_TITLEBAR_HEIGHT_CLASSIC_PT 24.0
