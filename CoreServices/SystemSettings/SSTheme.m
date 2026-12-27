@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #import "SSTheme.h"
 #import <CoreFoundation/CoreFoundation.h>
+#import <dlfcn.h>
 
 NSString *const SSThemeChangedNotification = @"SSThemeChangedNotification";
 NSString *const SSAppleInterfaceThemeChangedNotification =
@@ -296,6 +297,38 @@ NSImage *SSSystemSymbolImage(NSString *symbolName, CGFloat pointSize, NSColor *t
             [content setAppearance:app];
         }
     }
+}
+
++ (NSColor *)titlebarBackgroundColor {
+    SSTheme *theme = [self currentTheme];
+    double r = theme.dark ? 0.129 : 0.937;
+    double g = theme.dark ? 0.122 : 0.925;
+    double b = theme.dark ? 0.110 : 0.898;
+    double a = 1.0;
+    static int (*copyColor)(int, int, int, const char *, double *, double *, double *, double *) =
+        NULL;
+    static BOOL resolved = NO;
+    if (!resolved) {
+        resolved = YES;
+        copyColor = (int (*)(int, int, int, const char *, double *, double *, double *,
+                             double *))dlsym(RTLD_DEFAULT, "CUIHarmonyThemeCopyColor");
+    }
+    if (copyColor) {
+        copyColor((int)[self harmonyThemeFamily], theme.dark ? 1 : 0,
+                  (int)[self harmonyAccentColor], "titlebarBackgroundColor", &r, &g, &b, &a);
+    }
+    return [NSColor colorWithSRGBRed:(CGFloat)r green:(CGFloat)g blue:(CGFloat)b alpha:(CGFloat)a];
+}
+
++ (NSColor *)gridBandBackgroundColorAtIndex:(NSUInteger)index {
+    BOOL dark = [self currentTheme].dark;
+    BOOL odd = (index % 2) == 1;
+    if (dark) {
+        return odd ? [NSColor colorWithSRGBRed:0.098 green:0.094 blue:0.086 alpha:1.0]
+                   : [NSColor colorWithSRGBRed:0.118 green:0.114 blue:0.106 alpha:1.0];
+    }
+    return odd ? [NSColor colorWithSRGBRed:0.918 green:0.902 blue:0.867 alpha:1.0]
+               : [NSColor colorWithSRGBRed:0.949 green:0.937 blue:0.910 alpha:1.0];
 }
 
 + (void)refreshFromSystem {

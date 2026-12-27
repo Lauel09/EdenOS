@@ -49,7 +49,13 @@ KNOWN = {"unzoom-position": "P2-LIVE-41"}
 
 def metrics():
     text = (Path(__file__).resolve().parents[3] / "include/eden/HarmonyMetrics.h").read_text()
-    return {k: float(v) for k, v in re.findall(r"#define HM_CSD_(\w+)_PT\s+([\d.]+)", text)}
+    out = {k: float(v) for k, v in re.findall(r"#define HM_CSD_(\w+)_PT\s+([\d.]+)", text)}
+    out.update({k: float(v) for k, v in re.findall(r"#define HM_(\w+)_PT\s+([\d.]+)", text)
+                if k in ("TITLEBAR_HEIGHT", "MENUBAR_HEIGHT")})
+    out.update({k: float(v) for k, v in re.findall(r"#define HM_SS_(\w+)_PT\s+([\d.]+)", text)})
+    out.update({k: float(v) for k, v in re.findall(r"#define HM_SS_(\w+)\s+([\d.]+)", text)
+                if k in ("GRID_BANDS_N",)})
+    return out
 
 
 def cpu_ticks():
@@ -194,9 +200,19 @@ class Desktop(Probes):
         self.check(f"speed-{name}", ok, info)
 
     # --- Settings window -----------------------------------------------------
+    def titlebar_probes(self):
+        m = self.m
+        grid_h = (m["TOOLBAR_H"] + m["GRID_BANDS_N"] * m["GRID_BAND_H"] +
+                  (m["GRID_BANDS_N"] - 1) * m["GRID_HAIRLINE"])
+        centered = (H - grid_h - m["TITLEBAR_HEIGHT"]) / 2 + m["TITLEBAR_HEIGHT"] / 2
+        return centered, 45.0, 100.0
+
     def origin(self):
         """Presses the title bar; on release the server logs the window's exact origin."""
-        for y in (100, 45) * 4 if self.org is None or self.org[1] > 60 else (45, 100) * 4:
+        centered, top, legacy = self.titlebar_probes()
+        ys = ((centered, top, legacy) if self.org is None or self.org[1] > 60
+              else (top, centered, legacy))
+        for y in ys * 4:
             n = len(self.log())
             self.press(W / 2, y)
             m = self.wait_log(r"wm drag-end wid=(\d+) origin=\((-?\d+),(-?\d+)\)", n, 0.5)
@@ -215,6 +231,7 @@ class Desktop(Probes):
         x, y = self.org[0] + self.width / 2, self.org[1]
         self.title_box = (x - 80, y + 4, x + 80, y + self.m["TITLEBAR_HEIGHT"] - 4)
         self.title_ref = self.title_ink()
+        self.body_ref = self.grid_crop()
 
     def title_shown(self):
         now = self.title_ink()
@@ -227,9 +244,22 @@ class Desktop(Probes):
         return bytes(paper - v > 60 for v in px)
 
     def covers_edge(self):
-        """True if a plain window surface, not the wallpaper, is beside the normal window."""
+        """True if the right edge is covered by a plain window surface, not the wallpaper.
+        The grid paints neutral alternating band tints across the full zoomed width."""
         px = self.crop(self.frame(), (W - 18, 300, W - 6, 640))
-        return all(max(px[i::3]) - min(px[i::3]) < 6 for i in range(3))
+        if any(max(px[i::3]) - min(px[i::3]) >= 48 for i in range(3)):
+            return False
+        return all(max(px[i:i + 3]) - min(px[i:i + 3]) < 48
+                   for i in range(0, len(px), 3))
+
+    def window_chrome_boxes(self):
+        """Three plain titlebar patches inside the 640pt grid window, clear of title/buttons."""
+        ox, oy = self.org
+        return (
+            (ox + 100, oy + 6, ox + 170, oy + 24),
+            (ox + 180, oy + 6, ox + 250, oy + 24),
+            (ox + 410, oy + 6, ox + 480, oy + 24),
+        )
 
     def settle(self, quiet=0.9, timeout=5):
         """Waits until the screen stops changing."""
@@ -304,18 +334,75 @@ class Desktop(Probes):
         self.locate()
         print(f"  Settings wid={self.wid} origin={self.org}", flush=True)
 
+    def wait_alacritty_window(self):
+        """Waits for Alacritty's own 800x628 window to be created and shown (at 2x it can
+        appear after Settings)."""
+        s = self.scale
+        m = self.wait_log(
+            rf"W6SKY \d+ create wid=(\d+) bounds=0,{172 * s},{800 * s},{628 * s}\b", 0, 20)
+        if not m:
+            raise RuntimeError("Alacritty window did not appear")
+        if not self.wait_log(rf"W7SKY wm show wid={m.group(1)}\b", 0, 20):
+            raise RuntimeError("Alacritty window did not appear")
+
+    def raise_settings(self):
+        """Clicks Settings in the Dock to bring its window back in front of Alacritty."""
+        sx, sy = dock_tile_pos(self.dock_layout(), "System Settings")
+        self.glide(*PARK)
+        time.sleep(0.2)
+        self.press(sx, sy)
+        self.glide(*PARK)
+
+    def grid_box(self):
+        ox, oy = self.org
+        m = self.m
+        grid_h = (m["GRID_BANDS_N"] * m["GRID_BAND_H"] +
+                  (m["GRID_BANDS_N"] - 1) * m["GRID_HAIRLINE"])
+        top = oy + m["TITLEBAR_HEIGHT"] + m["TOOLBAR_H"]
+        return ox + 4, top + 4, ox + self.width - 4, top + grid_h - 4
+
+    def grid_crop(self):
+        return self.crop(self.frame(), self.grid_box(), 4)
+
+    def settings_front(self):
+        """True when the Settings grid matches the pixels captured when it was opened."""
+        return not crop_differs(self.grid_crop(), self.body_ref, 4)
+
     # --- speed ---------------------------------------------------------------
     def speed(self):
+        self.wait_alacritty_window()
+        self.settle(quiet=0.5, timeout=5)
+        self.raise_settings()
+        if not self.until(lambda: self.settings_front() and self.title_shown(), 2.0):
+            raise RuntimeError("Settings is covered")
         ox, oy = self.org
-        detail = (ox + 251, oy + 41, ox + 851, oy + 616)
-        rows = [oy + 196, oy + 266, oy + 301, oy + 336, oy + 371, oy + 406, oy + 161, oy + 231]
+        m = self.m
+        # Settings opens as a fixed spatial grid (P8-DIFF-3): tiles live at
+        # HarmonyMetrics positions; opening one resizes the window so its
+        # top-left stays put, so tile coordinates stay valid throughout.
+        tb, bar_h = m["TOOLBAR_H"], m["TITLEBAR_HEIGHT"]
+        tile_w, tile_h = m["TILE_W"], m["TILE_H"]
+        gap = m["TILE_GAP_X"]
+        band_h, line, label_h = m["GRID_BAND_H"], m["GRID_HAIRLINE"], m["GROUP_LABEL_H"]
+        grid_x = lambda slot: ox + m["CONTENT_X"] + slot * (tile_w + gap) + tile_w / 2
+        grid_y = lambda band: oy + bar_h + tb + band * (band_h + line) + label_h + tile_h / 2
+        bands = [0, 0, 0, 1, 1, 1, 2, 3]
+        slots = [0, 1, 2, 0, 1, 2, 0, 0]
+        tiles = [(grid_x(sl), grid_y(bd)) for bd, sl in zip(bands, slots)]
+        show_all = (ox + m["CONTENT_X"] + 2 * m["NAV_BTN"] + m["NAV_GAP"] + m["SHOW_ALL_W"] / 2,
+                    oy + bar_h + tb / 2)
+        detail = (ox + 24, oy + bar_h + 4, ox + m["WIN_WIDTH"] - 24, oy + bar_h + 560)
 
         def panes():
             out = []
-            for y in rows * 2:
-                self.glide(ox + 121, y, 3)
-                out.append(self.latency(self.tap, detail))
-                time.sleep(0.1)
+            for _ in range(2):
+                for (tx, ty) in tiles:
+                    self.glide(tx, ty, 3)
+                    out.append(self.latency(self.tap, detail))
+                    time.sleep(0.1)
+                    self.glide(*show_all, 3)
+                    out.append(self.latency(self.tap, detail))
+                    time.sleep(0.1)
             return out
 
         def menus():
@@ -503,12 +590,7 @@ class Desktop(Probes):
         )
 
         # 4. Window drag chrome steadiness (horizontal drag dx in [0, 30], dy = 0)
-        ox, oy = self.org
-        win_boxes = (
-            (ox + 115, oy + 6, ox + 185, oy + 24),
-            (ox + 560, oy + 6, ox + 640, oy + 24),
-            (ox + 680, oy + 6, ox + 750, oy + 24),
-        )
+        win_boxes = self.window_chrome_boxes()
 
         def win_crops():
             frame = self.frame()
@@ -542,11 +624,7 @@ class Desktop(Probes):
 
         # Steadiness during live horizontal drag
         ox, oy = self.org
-        win_boxes = (
-            (ox + 115, oy + 6, ox + 185, oy + 24),
-            (ox + 560, oy + 6, ox + 640, oy + 24),
-            (ox + 680, oy + 6, ox + 750, oy + 24),
-        )
+        win_boxes = self.window_chrome_boxes()
         drag_x, drag_y = ox + self.width / 2, oy + 14
         self.glide(drag_x, drag_y)
         self.q.button("left", True)
