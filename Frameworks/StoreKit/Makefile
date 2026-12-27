@@ -3,6 +3,7 @@ FRAMEWORK = StoreKit
 FMWK_VERSION = A
 MK_WERROR = no
 SUBDIR =
+MACOS_VERSION_MIN = 15.0
 
 SRCS = StoreKit.m
 HEADERS = Headers/StoreKit.h
@@ -28,6 +29,7 @@ _SK_SWIFT_LIBDIR = ${SYSROOT_DIR}/usr/lib/swift
 CFLAGS = -I${.CURDIR}/Headers -I${.CURDIR} -I${.CURDIR}/.. \
          -I${.CURDIR}/../Foundation/Headers \
          -I${EDEN_SDKROOT}/usr/include \
+         ${_SK_CC_EXTRA} \
          -Wno-nullability-completeness
 
 LDFLAGS = -Wl,-syslibroot,${SYSROOT_DIR} \
@@ -48,7 +50,8 @@ LDFLAGS = -Wl,-syslibroot,${SYSROOT_DIR} \
 
 ${_SK_SWIFT_OBJ}: ${.CURDIR}/StoreKitSwift.swift
 	. "${ROOT_SOURCE_DIR}/tools/lib/toolchain-env.sh"; \
-	ROOT="${ROOT_SOURCE_DIR}" BUILD_ROOT="${BUILD_ROOT:-${ROOT_SOURCE_DIR}/../build}" \
+	ROOT="${ROOT_SOURCE_DIR}" \
+	BUILD_ROOT="${ROOT_BINARY_DIR:U${BUILD_ROOT:U${SYSROOT_DIR:U:H}}}" \
 		eden_toolchain_init "${_SK_ARCH}"; \
 	_sdk="$$(eden_find_sdk)"; _swiftc="$$(eden_find_swiftc)"; \
 	"$$_swiftc" -O -wmo -parse-as-library -enable-library-evolution \
@@ -68,7 +71,7 @@ ${_SK_SHIM_OBJ}: ${.CURDIR}/Makefile
 		'__attribute__((visibility("hidden"))) void _sk_dec_fmt_init(void) __asm__("_$$sSo9NSDecimala10FoundationE11FormatStyleV8CurrencyV4code6localeAGSS_AC6LocaleVtcfC");' \
 		'void _sk_dec_fmt_init(void) {}' \
 		> ${_SK_SHIM_C}
-	${CC} -O2 ${_SK_CC_EXTRA} -I${EDEN_SDKROOT}/usr/include -c ${_SK_SHIM_C} -o ${.TARGET}
+	${CC} -O2 ${_SK_CC_EXTRA} -mmacos-version-min=${MACOS_VERSION_MIN} -I${EDEN_SDKROOT}/usr/include -c ${_SK_SHIM_C} -o ${.TARGET}
 
 ${FRAMEWORK}: ${_SK_SWIFT_OBJ} ${_SK_SHIM_OBJ}
 

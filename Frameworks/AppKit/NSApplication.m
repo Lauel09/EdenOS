@@ -678,14 +678,6 @@ static NSUInteger sEdenPresentationOptions = 0;
     if (own != nil) return own;
     return NSApp ? [NSApp effectiveAppearance] : [NSAppearance _systemAppearance];
 }
-- (void)setTitlebarAppearsTransparent:(BOOL)flag { (void)flag; }
-- (BOOL)titlebarAppearsTransparent { return NO; }
-- (void)setTitleVisibility:(NSInteger)vis { (void)vis; }
-- (NSInteger)titleVisibility { return 0; }
-- (void)setMovableByWindowBackground:(BOOL)flag { (void)flag; }
-- (BOOL)isMovableByWindowBackground { return NO; }
-- (void)setRestorable:(BOOL)flag { (void)flag; }
-- (BOOL)isRestorable { return NO; }
 - (void)toggleFullScreen:(id)sender { (void)sender; }
 - (NSUInteger)occlusionState { return 2; /* NSWindowOcclusionStateVisible */ }
 @end

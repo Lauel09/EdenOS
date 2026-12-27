@@ -232,6 +232,25 @@ int main(void) {
                                                               backing:NSBackingStoreBuffered
                                                                 defer:NO];
 
+        // 2a. NSWindow titlebar and background-movement settings
+        [wTitled setTitlebarAppearsTransparent:YES];
+        check_int("win_titlebar_transparent_yes", [wTitled titlebarAppearsTransparent] ? 1 : 0, 1);
+        [wTitled setTitlebarAppearsTransparent:NO];
+        check_int("win_titlebar_transparent_no", [wTitled titlebarAppearsTransparent] ? 1 : 0, 0);
+
+        [wTitled setTitleVisibility:NSWindowTitleHidden];
+        check_int("win_title_visibility_hidden", [wTitled titleVisibility], NSWindowTitleHidden);
+        [wTitled setTitleVisibility:NSWindowTitleVisible];
+        check_int("win_title_visibility_visible", [wTitled titleVisibility], NSWindowTitleVisible);
+
+        [wTitled setMovableByWindowBackground:YES];
+        check_int("win_movable_by_background_yes", [wTitled isMovableByWindowBackground] ? 1 : 0,
+                  1);
+        [wTitled setMovableByWindowBackground:NO];
+        check_int("win_movable_by_background_no", [wTitled isMovableByWindowBackground] ? 1 : 0,
+                  0);
+
+        // 2b. NSWindow restorable / restorationClass / snapshot restoration
         check_int("win_titled_restorable_default", [wTitled isRestorable] ? 1 : 0, 1);
         check_int("win_borderless_restorable_default", [wBorderless isRestorable] ? 1 : 0, 0);
 
