@@ -205,17 +205,16 @@ class Desktop(Probes):
         grid_h = (m["TOOLBAR_H"] + m["GRID_BANDS_N"] * m["GRID_BAND_H"] +
                   (m["GRID_BANDS_N"] - 1) * m["GRID_HAIRLINE"])
         centered = (H - grid_h - m["TITLEBAR_HEIGHT"]) / 2 + m["TITLEBAR_HEIGHT"] / 2
-        return centered, 45.0, 100.0
+        return centered, 45.0
 
     def origin(self):
         """Presses the title bar; on release the server logs the window's exact origin."""
-        centered, top, legacy = self.titlebar_probes()
-        ys = ((centered, top, legacy) if self.org is None or self.org[1] > 60
-              else (top, centered, legacy))
+        centered, top = self.titlebar_probes()
+        ys = (centered, top) if self.org is None or self.org[1] > 60 else (top, centered)
         for y in ys * 4:
             n = len(self.log())
             self.press(W / 2, y)
-            m = self.wait_log(r"wm drag-end wid=(\d+) origin=\((-?\d+),(-?\d+)\)", n, 0.5)
+            m = self.wait_log(r"wm drag-end wid=(\d+) origin=\((-?\d+),(-?\d+)\)", n, 2.0)
             if m and int(m[1]) == self.wid:
                 time.sleep(0.45)  # must not read as a double click with the next press
                 return int(m[2]) / self.scale, int(m[3]) / self.scale
@@ -310,7 +309,8 @@ class Desktop(Probes):
             if not m:
                 raise RuntimeError("Settings did not open from the Dock")
             self.wid, self.width = int(m[1]), int(m[2]) / self.scale
-            time.sleep(1.0)
+            if not self.wait_log(rf"W7SKY wm show wid={self.wid}\b", n, 8):
+                raise RuntimeError("Settings window was not shown")
 
     def button(self, index, spot, org):
         size = self.m["CONTROL_SIZE"]
