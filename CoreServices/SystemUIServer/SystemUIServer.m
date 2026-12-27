@@ -4287,7 +4287,9 @@ int sui_server_bootstrap_windows(void) {
         if (SLSNewRegionWithRect(&lbR, &lbrgn) == kSLSErrorSuccess && lbrgn) {
             if (SLSNewWindow(g_sui.cid, 2, 0.0f, 0.0f, lbrgn, &g_leftbar_wid) == kSLSErrorSuccess &&
                 g_leftbar_wid != 0) {
-                sui_sls_set_attrs(g_leftbar_wid, CA_WIN_ATTR_LEVEL | CA_WIN_ATTR_OPAQUE, 26, 0);
+                sui_sls_set_attrs(g_leftbar_wid, CA_WIN_ATTR_LEVEL | CA_WIN_ATTR_MENUBAR_EXTRA, 26,
+                                  1);
+                sui_sls_set_attrs(g_leftbar_wid, CA_WIN_ATTR_OPAQUE, 26, 0);
                 SLSOrderWindow(g_sui.cid, g_leftbar_wid, kCGSOrderAbove, 0);
             }
             SLSReleaseRegion(lbrgn);
