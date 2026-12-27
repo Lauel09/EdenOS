@@ -55,11 +55,11 @@ Rules for all EdenOS contributors and AI agents. `Kernel/`, `CoreServices/SkyLig
 
 ## App Compatibility Loop
 One app, one milestone, one worktree from the newest `origin/main` (`sh tools/fleet/track.sh new <app>-<milestone>`).
-1. **Look first:** scan with `/usr/bin/python3 tools/tests/desktop-e2e/audit_real_apps.py --objc-only`, and run `claims.py search <method>`. Bring over finished fixes from other branches.
+1. **Look first:** scan with `/usr/bin/python3 tools/tests/desktop-e2e/audit_real_apps.py --objc-only`, then claim your files. `main` is the only base: do not search or wait for other branches.
 2. **Stub ahead:** add temporary stubs that log their name and return nil or zero, until 15-20 are missing or the app gets no further.
 3. **Write them all in one go:** real behavior, with one macOS comparison test per class.
 4. **Run, debug, commit.** Repeat from step 2 until the milestone works.
-5. **Finish:** run the batch checks once, open one PR, stop. No temporary stub stays in the PR.
+5. **Finish:** merge the newest `origin/main`, run the batch checks once, open one PR, stop. No temporary stub stays in the PR.
 
 Rebuild outdated frameworks; `--allow-outdated` runs are not evidence. Judge windows from a screenshot taken while the app runs.
 
