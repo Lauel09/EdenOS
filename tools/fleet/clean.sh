@@ -171,6 +171,16 @@ has_persistent_vm() {
     fi
 }
 
+# True when a file sits inside a staging root tree (e.g. .stage-root.*, ravynos-stage.*,
+# sysroot-stage). Copies there keep old source mtimes (such as test_apfs.img fixtures)
+# and must not be deleted by image sweeps while a build may still need them.
+is_staging_root() {
+    case "$1" in
+        *stage-root*/*|*/ravynos-stage.*/*|*/sysroot-stage/*) return 0 ;;
+    esac
+    return 1
+}
+
 # Temporary VM images and leaked image staging. Gates build ~4 GB per run in /tmp, up to one a
 # minute, and mkimage.sh cannot remove its staging folder when it is killed with SIGKILL.
 # Only images go here: logs, builds, worktrees and screenshots stay.
@@ -195,6 +205,7 @@ quick_sweep() {
             grep -qE -- "$top(/|[[:space:]]|\$)" <<< "$cmds" && continue
             find "$d" -type f \( -name '*.img' -o -name '*.qcow2' -o -name '*.hfs' \) 2>/dev/null |
             while IFS= read -r f; do
+                is_staging_root "$f" && continue
                 has_persistent_vm "$f" && continue
                 grep -qxF -- "$f" <<< "$open_all" && continue
                 grep -qF -- "${f%/*}" <<< "$cmds" && continue
@@ -212,6 +223,7 @@ quick_sweep() {
     find "$user_tmp" -maxdepth 5 \( -path "$user_tmp/com.apple.*" -o -path "$user_tmp/claude-*" -o -name '.git' -o -name 'node_modules' -o -name 'EdenOS' \) -prune -o \
         -type f -user "$(id -u)" \( -name '*.img' -o -name '*.qcow2' -o -name '*.hfs' \) -print 2>/dev/null |
     while IFS= read -r f; do
+        is_staging_root "$f" && continue
         has_persistent_vm "$f" && continue
         protected_path "$f" && continue
         grep -qxF -- "$f" <<< "$open_all" && continue
@@ -254,6 +266,8 @@ track_sweep() {
         find "${dirs[@]}" -type f \
             \( -name '*.img' -o -name '*.qcow2' -o -name '*.hfs' \) -mmin +"$age" 2>/dev/null |
         while IFS= read -r f; do
+            is_staging_root "$f" && continue
+            has_persistent_vm "$f" && continue
             grep -qxF -- "$f" <<< "$open_all" && continue
             # a run that is between steps still names its image folder
             grep -qF -- "${f%/*}" <<< "$cmds" && continue
@@ -285,6 +299,8 @@ reclaim_to_target() {
         \( -name app-corpus -o -name third_party -o -name last-good -o -name ccache \) -prune -o \
         -type f \( -name '*.img' -o -name '*.qcow2' \) \( -path '*/img/*' -o -path '*/img[0-9]*/*' \) -mmin +30 -print 2>/dev/null |
     while IFS= read -r f; do
+        is_staging_root "$f" && continue
+        has_persistent_vm "$f" && continue
         grep -qxF -- "$f" <<< "$open_all" && continue
         grep -qF -- "${f%/*}" <<< "$cmds" && continue
         protected_path "$f" || rmv "$f"
@@ -544,14 +560,16 @@ if acquire_lock "$QUICK_LOCK"; then
     quick_sweep
     track_sweep
     alert_urgent
+    [ "$DRY" = 1 ] || [ "$QUICK" != 1 ] || log "quick pass done (free=$(( $(free_kb) / 1048576 )) GiB)"
     release_lock "$QUICK_LOCK"
     HELD_QUICK_LOCK=0
 fi
+[ "$QUICK" = 0 ] || exit 0
 
 # Slow work (reclaim, source sharing, log compression, worktree sweeps) uses its own lock.
 acquire_lock "$FULL_LOCK" || exit 0
 HELD_FULL_LOCK=1
-[ "$QUICK" = 0 ] || { reclaim_to_target; exit 0; }
+[ "$DRY" = 1 ] || log "full pass start (free=$(( $(free_kb) / 1048576 )) GiB)"
 
 if [ -d "$FLEET/claims" ]; then
     now_s=$(date +%s)
@@ -725,6 +743,8 @@ for _out in "$OUT" "$ROOT/out" "$BUILD/out" "$BUILD/evidence"; do
     [ -d "$_out" ] || continue
     find "$_out" -type f \( -name '*.img' -o -name '*.qcow2' \) -mmin +"$IMG_AGE" 2>/dev/null |
     while read -r f; do
+        is_staging_root "$f" && continue
+        has_persistent_vm "$f" && continue
         printf '%s\n' "$openimg" | grep -qxF "$f" && continue
         rel=${f#"$_out"/}
         top=${rel%%/*}
@@ -871,4 +891,5 @@ reclaim_to_target
 list_merged_tracks
 alert_low
 FULL_DONE=1
+[ "$DRY" = 1 ] || log "full pass done (free=$(( $(free_kb) / 1048576 )) GiB)"
 exit 0

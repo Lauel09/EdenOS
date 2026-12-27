@@ -38,7 +38,7 @@ seq 1 5000 > "$X/EdenOS/file.txt"
 G add . && G commit -qm base
 
 # Extract functions under test from clean.sh so no real folder is ever swept
-for fn in file_mtime full_pass_due short_of_target protected_path holds_worktree has_persistent_vm dir_private_bytes notify_user alert_urgent quick_sweep track_sweep tmp_sweep full_tmp_sweep reclaim_to_target share_sources list_merged_tracks; do
+for fn in file_mtime full_pass_due short_of_target protected_path holds_worktree has_persistent_vm is_staging_root dir_private_bytes notify_user alert_urgent quick_sweep track_sweep tmp_sweep full_tmp_sweep reclaim_to_target share_sources list_merged_tracks; do
     sed -n "/^$fn() {/,/^}/p" "$FL/clean.sh"
 done > "$X/fn.sh"
 
@@ -314,6 +314,54 @@ fi
 # --- 9. mkimage.sh uses cp -cR with fallback; eden-desktop.sh skips desktop.img ---
 check mkimage-uses-cp-cR grep -q 'cp -cR' "$FL/../mkimage.sh"
 check eden-desktop-uses-low-disk-sidecars grep -q -- '--low-disk-sidecars' "$FL/../qemu/eden-desktop.sh"
+
+# --- 10. .persistent-vm respected by track_sweep, reclaim_to_target, and out/evidence loop ---
+mkdir -p "$X/tracks/t1/build/gate-persist" "$X/tracks/t1/build/live/img" "$X/build/evidence/persist-ev"
+touch "$X/tracks/t1/build/gate-persist/.persistent-vm" \
+      "$X/tracks/t1/build/live/img/.persistent-vm" \
+      "$X/build/evidence/persist-ev/.persistent-vm"
+echo data > "$X/tracks/t1/build/gate-persist/disk.img"
+echo data > "$X/tracks/t1/build/live/img/disk.img"
+echo data > "$X/build/evidence/persist-ev/disk.img"
+find "$X/tracks/t1/build/gate-persist" "$X/tracks/t1/build/live/img" "$X/build/evidence/persist-ev" \
+    -exec touch -t 202601010000 {} +
+FAKE_FREE_KB=$((10 * 1048576))
+START_KB=$FAKE_FREE_KB
+DRY=0
+track_sweep
+check track-sweep-persistent-kept [ -f "$X/tracks/t1/build/gate-persist/disk.img" ]
+reclaim_to_target
+check reclaim-persistent-kept [ -f "$X/tracks/t1/build/live/img/disk.img" ]
+FLEET_DIR="$X/fleet" LANE_DIR="$X/EdenOS" TMP_SWEEP_ROOT="$X/empty-tmp" USER_TMP_SWEEP_ROOT="$X/empty-tmp" \
+    IMG_AGE_MIN=10 bash "$FL/clean.sh" >/dev/null 2>&1 || true
+check evidence-loop-persistent-kept [ -f "$X/build/evidence/persist-ev/disk.img" ]
+
+# --- 11. Staging root fixture .img files with old mtime are never deleted ---
+mkdir -p "$X/tmp-stage/run/.stage-root.123/usr/local/share/p8-fs-2-fixtures" \
+         "$X/tracks/t1/build/evidence/.stage-root.456/usr/local/share/p8-fs-2-fixtures" \
+         "$X/build/evidence/.stage-root.789/usr/local/share/p8-fs-2-fixtures"
+echo fixture > "$X/tmp-stage/run/.stage-root.123/usr/local/share/p8-fs-2-fixtures/test_apfs.img"
+echo fixture > "$X/tracks/t1/build/evidence/.stage-root.456/usr/local/share/p8-fs-2-fixtures/test_apfs.img"
+echo fixture > "$X/build/evidence/.stage-root.789/usr/local/share/p8-fs-2-fixtures/test_apfs.img"
+find "$X/tmp-stage" "$X/tracks/t1/build/evidence/.stage-root.456" "$X/build/evidence/.stage-root.789" \
+    -exec touch -t 202601010000 {} +
+TMP_SWEEP_ROOT="$X/tmp-stage" USER_TMP_SWEEP_ROOT="$X/empty-tmp" quick_sweep
+track_sweep
+FLEET_DIR="$X/fleet" LANE_DIR="$X/EdenOS" TMP_SWEEP_ROOT="$X/empty-tmp" USER_TMP_SWEEP_ROOT="$X/empty-tmp" \
+    IMG_AGE_MIN=10 bash "$FL/clean.sh" >/dev/null 2>&1 || true
+check quick-stage-root-img-kept [ -f "$X/tmp-stage/run/.stage-root.123/usr/local/share/p8-fs-2-fixtures/test_apfs.img" ]
+check track-stage-root-img-kept [ -f "$X/tracks/t1/build/evidence/.stage-root.456/usr/local/share/p8-fs-2-fixtures/test_apfs.img" ]
+check evidence-stage-root-img-kept [ -f "$X/build/evidence/.stage-root.789/usr/local/share/p8-fs-2-fixtures/test_apfs.img" ]
+
+# --- 12. mkimage.sh resolves symlinked --root so staging writes never mutate caller dir ---
+mkdir -p "$X/mk-real-root"
+echo hello > "$X/mk-real-root/a.txt"
+ln -s a.txt "$X/mk-real-root/rel.txt"
+ln -s "$X/mk-real-root" "$X/mk-link-root"
+sh "$FL/../mkimage.sh" --arch x86_64 --format iso --root "$X/mk-link-root" \
+    -o "$X/mk-link.iso" --backend python --no-checksum >/dev/null 2>&1 || true
+check mkimage-symlink-root-iso-built [ -s "$X/mk-link.iso" ]
+check mkimage-symlink-root-caller-unmodified [ -L "$X/mk-real-root/rel.txt" ]
 
 # --- 4. List merged, clean, idle tracks (list only, never delete) ---
 if declare -F list_merged_tracks >/dev/null 2>&1; then
