@@ -77,6 +77,7 @@ SUIAppState g_sui = {
 };
 
 void SUIAppStateInit(void) {
+    sui_menu_store_init(&g_sui.app_menus);
     if (g_sui.ui_queue == NULL) {
         g_sui.ui_queue =
             dispatch_queue_create("com.edenos.systemuiserver.ui", DISPATCH_QUEUE_SERIAL);
@@ -90,6 +91,7 @@ void SUIAppStateInit(void) {
 }
 
 void SUIAppStateDestroy(void) {
+    sui_menu_store_destroy(&g_sui.app_menus);
     if (g_sui.status_strip != NULL) {
         SUIStatusStripDestroy(g_sui.status_strip);
         g_sui.status_strip = NULL;
