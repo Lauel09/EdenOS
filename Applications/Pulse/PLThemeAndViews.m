@@ -569,8 +569,10 @@ void PLDrawRowIcon(PLRowIconKind kind, NSRect r, BOOL dark) {
 
         /* Subtle light-grey magnifying glass icon */
         NSColor *iconCol = PLHex(0xB6B7B8u, 1.0);
+        BOOL flipped = [self isFlipped];
+        CGFloat dy = flipped ? 1.0 : -1.0;
         CGFloat cx = floor(r.origin.x + 11.5) + 0.5;
-        CGFloat cy = floor(NSMidY(r) + 1.0) + 0.5;
+        CGFloat cy = floor(NSMidY(r) - dy) + 0.5;
         NSBezierPath *lens = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(cx - 3.5, cy - 3.5, 7.0, 7.0)];
         [lens setLineWidth:1.25];
         [iconCol setStroke];
@@ -578,8 +580,8 @@ void PLDrawRowIcon(PLRowIconKind kind, NSRect r, BOOL dark) {
         NSBezierPath *handle = [NSBezierPath bezierPath];
         [handle setLineWidth:1.4];
         [handle setLineCapStyle:NSLineCapStyleRound];
-        [handle moveToPoint:NSMakePoint(cx + 2.4, cy - 2.4)];
-        [handle lineToPoint:NSMakePoint(cx + 5.2, cy - 5.2)];
+        [handle moveToPoint:NSMakePoint(cx + 2.4, cy + 2.4 * dy)];
+        [handle lineToPoint:NSMakePoint(cx + 5.2, cy + 5.2 * dy)];
         [handle stroke];
 
         if (self.stringValue.length == 0 && self.window.firstResponder != self.currentEditor) {
