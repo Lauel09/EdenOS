@@ -443,6 +443,7 @@ tier1 | FND-nsoperationqueue-qos | arm64 | sh tools/tests/lib/gate-runner.sh --a
 tier1 | FND-nsprocessinfo-argv | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} FND-nsprocessinfo-argv
 tier1 | FND-symbol-parity | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} FND-symbol-parity
 tier1 | FND-nsfilemanager-ubiquity | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} FND-nsfilemanager-ubiquity
+tier1 | FND-nslog-syslog | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} FND-nslog-syslog
 tier1 | CF-cfurl-bridge | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} CF-cfurl-bridge
 tier1 | CORESERVICES-nsuseractivity-reexport | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} CORESERVICES-nsuseractivity-reexport
 tier1 | CG-gstate-restore | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} CG-gstate-restore

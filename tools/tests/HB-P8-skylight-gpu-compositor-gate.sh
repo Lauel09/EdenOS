@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MPL-2.0
 # HB-P8-skylight-gpu-compositor-gate.sh -- Cold-boot dual-arch (arm64 HVF + amd64 TCG)
 # verification gate for P8-GPU-4:
-#   - SkyLightServer Vulkan 1.3 GPU Compositor (SLVulkanCompositor + Dual-Kawase opt-in blur)
+#   - SkyLightServer Vulkan 1.3 GPU Compositor (SLVulkanCompositor + opt-in backdrop blur)
 #   - Decoupled VirtIO-GPU Hardware Cursor (0 compositor frames on pure pointer move)
 #   - CoreVideo CVDisplayLink VBlank present-fence pacing
 #   - Binary hygiene (lipo -archs, otool -D, otool -L — 0 host path leaks)
@@ -161,7 +161,7 @@ RC_A=$?
 echo "P8-GPU4-GUEST phase_a_rc=$RC_A"
 [ "$RC_A" -eq 0 ] || FAILS=$((FAILS + 1))
 
-echo "=== P8-GPU4-GUEST: Phase B (Vulkan Backend + Opt-In Dual-Kawase Blur ON) ==="
+echo "=== P8-GPU4-GUEST: Phase B (Vulkan Backend + Opt-In Backdrop Blur ON) ==="
 # Helper to generate a launchd plist for WindowServer with custom env vars so
 # MachServices bootstrap_check_in() succeeds cleanly under launchd.
 write_ws_plist() {

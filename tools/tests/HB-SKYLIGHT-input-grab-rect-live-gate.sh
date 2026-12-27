@@ -142,6 +142,10 @@ gate_acquire_lock
 _stage="$_out/stage-root"
 rm -rf "$_stage"
 cp -a "$_sys" "$_stage"
+# The shared sysroot's /etc/eden-display-mode may have been left at 2x by
+# another desktop test; this gate's coordinates are logical 1280x800@1x.
+mkdir -p "$_stage/etc"
+printf '1280x800@1x\n' > "$_stage/etc/eden-display-mode"
 mkdir -p "$_stage/usr/local/bin"
 cp -f "$_probe_bin" "$_stage/usr/local/bin/live_input_grab_rect_probe"
 chmod 755 "$_stage/usr/local/bin/live_input_grab_rect_probe"
@@ -463,6 +467,81 @@ try:
         f"shield_state={sh_before}->{sh_during}->{sh_after}, dismissed_r2={lock_dism}, click_blocked={lock_blocked}",
     )
 
+    # 7b. Click-through: real AppKit tooltip window and ignoresMouseEvents window
+    #     above B_main; clicks must reach B_main below (wm_hit_test_locked).
+    run_capture("rm -f /tmp/p_b_tip.cmd /tmp/p_b_tip_hide.cmd /tmp/p_ct.log", "CLEAN_CT")
+    qmp.move_abs(380.0, 340.0, sw=SW, sh=SH)
+    time.sleep(0.2)
+    run_capture("touch /tmp/p_b_tip.cmd", "SHOW_TIP")
+    b_tip_txt = wait_for_log("/tmp/p_b.log", r"TOOLTIP_SHOW wid=\d+ frame=", "WAIT_TIP", timeout_s=5.0)
+    tip_m = re.search(
+        r"TOOLTIP_SHOW wid=(\d+) frame=\(([-\d.]+),([-\d.]+),([-\d.]+),([-\d.]+)\) qmp=\(([-\d.]+),([-\d.]+)\)",
+        b_tip_txt,
+    )
+    tip_shown = tip_m is not None and float(tip_m.group(4)) > 5.0 and float(tip_m.group(5)) > 5.0
+    tip_x = float(tip_m.group(6)) if tip_m else 0.0
+    tip_y = float(tip_m.group(7)) if tip_m else 0.0
+    record(
+        "tooltip_window_shown",
+        tip_shown,
+        f"wid={tip_m.group(1) if tip_m else 'none'} qmp=({tip_x:.1f},{tip_y:.1f}) "
+        f"frame={tip_m.group(2,3,4,5) if tip_m else 'none'}",
+    )
+    b_before = count_clicks(run_capture("cat /tmp/p_b.log", "B_PRE_TIP"), "B_main")
+    click_and_settle(tip_x, tip_y, wait_s=0.4)
+    b_after = count_clicks(run_capture("cat /tmp/p_b.log", "B_AFTER_TIP"), "B_main")
+    record(
+        "tooltip_click_passes_to_B_main",
+        tip_shown and b_after == b_before + 1,
+        f"click({tip_x:.1f},{tip_y:.1f}) -> B_main={b_after - b_before}",
+    )
+    run_capture("touch /tmp/p_b_tip_hide.cmd; sleep 0.25", "HIDE_TIP")
+
+    # Explicit ignoresMouseEvents window A_ghost (floating level, AppKit
+    # 640,250,180,100 => SkyLight x[640,820) y[450,550)) over B_main.
+    run_capture(
+        "/usr/local/bin/live_input_grab_rect_probe --mode app_a_clickthrough --log /tmp/p_ct.log >/dev/null 2>&1 & echo $! > /tmp/p_ct.pid",
+        "START_CT",
+    )
+    ct_txt = wait_for_log("/tmp/p_ct.log", r"READY_CT pid=.*ghost_wid=\d+", "WAIT_CT")
+    record(
+        "clickthrough_window_ready",
+        "READY_CT pid=" in ct_txt,
+        ct_txt.strip().splitlines()[-1] if ct_txt.strip() else "empty",
+    )
+    b_before = count_clicks(run_capture("cat /tmp/p_b.log", "B_PRE_CT"), "B_main")
+    click_and_settle(700.0, 500.0, wait_s=0.4)
+    b_after = count_clicks(run_capture("cat /tmp/p_b.log", "B_AFTER_CT"), "B_main")
+    ct_txt = run_capture("cat /tmp/p_ct.log", "CT_AFTER_CLICK")
+    ghost_clicks = count_clicks(ct_txt, "A_ghost")
+    record(
+        "ignores_mouse_events_click_passes_to_B_main",
+        b_after == b_before + 1 and ghost_clicks == 0,
+        f"click(700,500) -> B_main={b_after - b_before}, A_ghost={ghost_clicks}",
+    )
+
+    # Drag-and-drop through the click-through overlay (dnd_hit_test_locked).
+    # Both A_ghost and B_main register drag types; the drag must target B_main.
+    run_capture(
+        "/usr/local/bin/live_input_grab_rect_probe --mode drag_source --x 700 --y 500 --log /tmp/p_drag.log",
+        "DRAG_THROUGH",
+        timeout_s=20.0,
+    )
+    time.sleep(0.4)
+    ct_txt = run_capture("cat /tmp/p_ct.log", "CT_AFTER_DRAG")
+    b_drag_txt = run_capture("cat /tmp/p_b.log", "B_AFTER_DRAG")
+    drag_src_txt = run_capture("cat /tmp/p_drag.log", "DRAG_SRC_LOG")
+    b_enter = bool(re.search(r"^DRAG target=B_main wid=\d+ event=enter$", b_drag_txt, re.M))
+    b_drop = bool(re.search(r"^DRAG target=B_main wid=\d+ event=drop$", b_drag_txt, re.M))
+    ghost_drag = bool(re.search(r"^DRAG target=A_ghost\b", ct_txt, re.M))
+    src_begin = bool(re.search(r"DRAG_SOURCE begin rc=0 sid=\d+", drag_src_txt))
+    record(
+        "dnd_clickthrough_routes_to_B_main",
+        src_begin and b_enter and b_drop and not ghost_drag,
+        f"begin={src_begin}, B_main_enter={b_enter}, B_main_drop={b_drop}, A_ghost_drag={ghost_drag}",
+    )
+    run_capture("kill -TERM $(cat /tmp/p_ct.pid) 2>/dev/null || true; sleep 0.3", "STOP_CT")
+
     # 8. Input rect with second app's window (B_main) underneath
     run_capture(
         "/usr/local/bin/live_input_grab_rect_probe --mode app_a_rect --log /tmp/p_rect.log >/dev/null 2>&1 & echo $! > /tmp/p_rect.pid",
@@ -497,6 +576,36 @@ try:
         b_after == b_before + 1 and r_after == r_before,
         f"click(700,380) -> B_main={b_after - b_before}, A_rect={r_after - r_before}",
     )
+
+    run_capture("kill -TERM $(cat /tmp/p_rect.pid) 2>/dev/null || true; sleep 0.3", "STOP_RECT")
+
+    # 9. Modal input grab hit-test skips an owner window with ignoresMouseEvents
+    #    (wm_modal_grab_point_in_owner_locked).  A_ghost is over B_main and away
+    #    from A_main/A_popup; clicking it must be an outside click (dismiss+swallow),
+    #    not an inside-owner delivery.
+    run_capture("rm -f /tmp/p_a.log", "CLEAN_A5")
+    run_capture(
+        "/usr/local/bin/live_input_grab_rect_probe --mode app_a_grab --flags 0 --log /tmp/p_a.log >/dev/null 2>&1 & echo $! > /tmp/p_a.pid",
+        "START_A_GHOST_GRAB",
+    )
+    a_txt = wait_for_log("/tmp/p_a.log", r"READY_A pid=.*grab_rc=0", "WAIT_A_GHOST_GRAB")
+    b_before = count_clicks(run_capture("cat /tmp/p_b.log", "B_PRE_GHOST_GRAB"), "B_main")
+    click_and_settle(730.0, 500.0, wait_s=0.45)
+    a_txt = wait_for_log("/tmp/p_a.log", r"DISMISSED reason=1", "WAIT_GHOST_DISM", timeout_s=5.0)
+    b_after = count_clicks(run_capture("cat /tmp/p_b.log", "B_AFTER_GHOST_GRAB"), "B_main")
+    ghost_clicks = count_clicks(a_txt, "A_ghost")
+    popup_clicks = count_clicks(a_txt, "A_popup")
+    main_clicks = count_clicks(a_txt, "A_main")
+    ghost_dism = bool(re.search(r"DISMISSED reason=1 wid=\d+", a_txt))
+    record(
+        "modal_grab_ignores_clickthrough_owner_window",
+        "grab_rc=0" in a_txt and ghost_dism and ghost_clicks == 0 and popup_clicks == 0
+        and main_clicks == 0 and b_after == b_before,
+        f"click(730,500) on owner A_ghost -> dismissed_r1={ghost_dism}, "
+        f"A_ghost={ghost_clicks}, A_popup={popup_clicks}, A_main={main_clicks}, "
+        f"B_main={b_after - b_before}",
+    )
+    run_capture("kill -TERM $(cat /tmp/p_a.pid) 2>/dev/null || true; sleep 0.3", "STOP_A5")
 
     # Clean teardown of remaining probe processes
     run_capture("kill -TERM $(cat /tmp/p_rect.pid) $(cat /tmp/p_b.pid) 2>/dev/null || true; sleep 0.3", "STOP_ALL")

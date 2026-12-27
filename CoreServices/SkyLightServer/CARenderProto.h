@@ -116,7 +116,7 @@
 #define CA_WIN_ATTR_OPAQUE (1u << 2)
 #define CA_WIN_ATTR_TITLED (1u << 3)
 #define CA_WIN_ATTR_MENUBAR_EXTRA (1u << 4)
-/* Window is click-through (AppKit ignoresMouseEvents, tooltips, drag images). */
+/* Window is click-through (AppKit ignoresMouseEvents and tooltip windows). */
 #define CA_WIN_ATTR_IGNORES_MOUSE_EVENTS (1u << 5)
 
 /* Window manager actions (CA_MSG_WIN_WM_ACTION) */

@@ -8,7 +8,9 @@
 #   2. Headless arm64 HVF desktop runs at both 1x (1280x800) and 2x (2560x1600)
 #      via eden-desktop.sh + QMP screendump.
 #   3. Evaluates:
-#      - normal titled NSWindow: outer top corners transparent (match wallpaper, 0 black px)
+#      - normal titled NSWindow: outer top corners show wallpaper/shadow, never titlebar
+#        colour, brighter-than-wallpaper pixels or black; the rim/shadow band next to
+#        the rounded arc is excluded from the mean difference used for transparency
 #      - titled NSPanel at NSStatusWindowLevel (>= 20): square titlebar-colored corners (0 black px)
 #      - full-display titled NSWindow: square titlebar-colored corners (0 black px)
 #      using HM_CORNER_RADIUS_WINDOW_PT from include/eden/HarmonyMetrics.h (zero hardcoded radius).
@@ -231,13 +233,31 @@ def run_guest(cmd: str, wait_s: float = 25.0) -> str:
         return ""
     return txt[bi + len(bmark) : ei].strip()
 
-def eval_outer_corner_vs_wallpaper(img_desk, img_win, x0, y0, w, h, r_px, is_right):
+def eval_outer_corner_vs_wallpaper(img_desk, img_win, x0, y0, w, h, r_px, is_right,
+                                   ref_rgb, scale_px):
+    """Check pixels outside a rounded top corner.
+
+    A 1px dark rim and soft Gaussian shadow now occupy the band next to the
+    rounded arc, so the mean difference to the wallpaper is measured only on
+    samples beyond that band (1.5 backing-scale pixels).  Every outer sample
+    is still checked for a black corner, titlebar-coloured pixels, and pixels
+    brighter than the wallpaper (a square corner exposes the titlebar there).
+    """
     r_int = int(math.ceil(r_px))
     total_outer = 0
+    field_outer = 0
     black_px = 0
+    titlebar_px = 0
+    brighter_px = 0
     diff_sum = 0.0
+    rr, rg, rb = ref_rgb
+    edge_band = 1.5 * max(1.0, scale_px)
     cx = (w - r_px) if is_right else r_px
     cy = r_px
+
+    def luma(r, g, b):
+        return 0.299 * r + 0.587 * g + 0.114 * b
+
     for dy in range(r_int):
         for dx_off in range(r_int):
             dx = (w - 1 - dx_off) if is_right else dx_off
@@ -249,17 +269,83 @@ def eval_outer_corner_vs_wallpaper(img_desk, img_win, x0, y0, w, h, r_px, is_rig
             dist_y = (dy + 0.5) - cy
             if (is_right and dist_x <= 0.0) or ((not is_right) and dist_x >= 0.0) or dist_y >= 0.0:
                 continue
-            if math.hypot(dist_x, dist_y) <= (r_px + 0.5):
+            radius = math.hypot(dist_x, dist_y)
+            if radius <= (r_px + 0.5):
                 continue
             total_outer += 1
             wr, wg, wb = img_desk.pixel(px, py)
             pr, pg, pb = img_win.pixel(px, py)
-            diff_sum += (abs(pr - wr) + abs(pg - wg) + abs(pb - wb)) / 3.0
             if max(pr, pg, pb) <= 12 and max(wr, wg, wb) > 30:
                 black_px += 1
-    mean_diff = (diff_sum / total_outer) if total_outer > 0 else 999.0
-    ok = (total_outer > 0) and (black_px == 0) and (mean_diff <= 28.0)
-    return ok, black_px, total_outer, mean_diff
+            if (abs(pr - rr) + abs(pg - rg) + abs(pb - rb)) / 3.0 <= 16.0:
+                titlebar_px += 1
+            if luma(pr, pg, pb) > luma(wr, wg, wb) + 4.0:
+                brighter_px += 1
+            if radius - r_px > edge_band:
+                field_outer += 1
+                diff_sum += (abs(pr - wr) + abs(pg - wg) + abs(pb - wb)) / 3.0
+    mean_diff = (diff_sum / field_outer) if field_outer > 0 else 999.0
+    ok = (
+        (total_outer > 0)
+        and (field_outer > 0)
+        and (black_px == 0)
+        and (titlebar_px == 0)
+        and (brighter_px == 0)
+        and (mean_diff <= 28.0)
+    )
+    return ok, black_px, titlebar_px, brighter_px, total_outer, field_outer, mean_diff
+
+
+def titlebar_ref_rgb(img_win, wx, wy, ww, scale_px):
+    ref_x = min(img_win.width - 1, max(0, wx + ww // 2))
+    ref_y = min(img_win.height - 1, max(0, wy + max(2, int(round(4.0 * scale_px)))))
+    return img_win.pixel(ref_x, ref_y)
+
+
+class _SyntheticCornerImage:
+    def __init__(self, width, height, pixel_fn):
+        self.width, self.height = width, height
+        self._pixel_fn = pixel_fn
+
+    def pixel(self, x, y):
+        return self._pixel_fn(x, y)
+
+
+def selftest_outer_corner_evaluator():
+    """Prove the corner check still rejects square and black corners."""
+    wall_rgb = (66, 79, 105)
+    title_rgb = (239, 236, 229)
+    shadow_rgb = (55, 66, 90)
+    x0, y0, w, h, r = 20, 20, 40, 40, 10
+    desk_img = _SyntheticCornerImage(80, 80, lambda x, y: wall_rgb)
+
+    def make_window(kind):
+        def px(x, y):
+            if not (x0 <= x < x0 + w and y0 <= y < y0 + h):
+                return wall_rgb
+            if kind == "square":
+                return title_rgb
+            if kind == "black":
+                return (0, 0, 0)
+            cx, cy = x0 + r, y0 + r
+            if x >= cx or y >= cy or math.hypot(x + 0.5 - cx, y + 0.5 - cy) <= r:
+                return title_rgb
+            return shadow_rgb
+        return _SyntheticCornerImage(80, 80, px)
+
+    rounded = eval_outer_corner_vs_wallpaper(
+        desk_img, make_window("rounded"), x0, y0, w, h, r, False, title_rgb, 1.0)
+    square = eval_outer_corner_vs_wallpaper(
+        desk_img, make_window("square"), x0, y0, w, h, r, False, title_rgb, 1.0)
+    black = eval_outer_corner_vs_wallpaper(
+        desk_img, make_window("black"), x0, y0, w, h, r, False, title_rgb, 1.0)
+    ok = rounded[0] and (not square[0]) and (not black[0])
+    detail = (f"rounded={'PASS' if rounded[0] else 'FAIL'} "
+              f"square={'REJECTED' if not square[0] else 'ACCEPTED'} "
+              f"square_titlebar_px={square[2]} square_brighter_px={square[3]} "
+              f"black={'REJECTED' if not black[0] else 'ACCEPTED'} "
+              f"black_px={black[1]}")
+    return ok, detail
 
 def eval_outer_corner_square_nonblack(img_win, x0, y0, w, h, r_px, is_right, ref_rgb):
     r_int = int(math.ceil(r_px))
@@ -345,6 +431,10 @@ def parse_frame_px(probe_log, img_cap):
     return 200, 240, 400, 300, 1.0
 
 fails = 0
+st_ok, st_detail = selftest_outer_corner_evaluator()
+print(f"CHECK {tag}_corner_evaluator_selftest {'PASS' if st_ok else 'FAIL'} ({st_detail})", flush=True)
+if not st_ok:
+    fails += 1
 try:
     qmp = QMPDriver.connect_pipe(qmp_pipe, slow_mode=False)
     if not watcher.wait_for(r"login:", 120, lookback=8192):
@@ -384,10 +474,13 @@ try:
         fails += 3
     else:
         print(f"CHECK {tag}_normal_created PASS (frame={wx},{wy},{ww}x{wh} scale={scale_px:.1f} win_diff={win_diff:.4f})", flush=True)
-        tl_ok, tl_blk, tl_tot, tl_md = eval_outer_corner_vs_wallpaper(img_desk, img_norm, wx, wy, ww, wh, r_px, False)
-        tr_ok, tr_blk, tr_tot, tr_md = eval_outer_corner_vs_wallpaper(img_desk, img_norm, wx, wy, ww, wh, r_px, True)
-        print(f"CHECK {tag}_normal_corner_tl_transparent {'PASS' if tl_ok else 'FAIL'} (black_px={tl_blk}/{tl_tot} mean_diff={tl_md:.1f} r_px={r_px:g})", flush=True)
-        print(f"CHECK {tag}_normal_corner_tr_transparent {'PASS' if tr_ok else 'FAIL'} (black_px={tr_blk}/{tr_tot} mean_diff={tr_md:.1f} r_px={r_px:g})", flush=True)
+        norm_ref = titlebar_ref_rgb(img_norm, wx, wy, ww, scale_px)
+        tl_ok, tl_blk, tl_title, tl_bright, tl_tot, tl_field, tl_md = eval_outer_corner_vs_wallpaper(
+            img_desk, img_norm, wx, wy, ww, wh, r_px, False, norm_ref, scale_px)
+        tr_ok, tr_blk, tr_title, tr_bright, tr_tot, tr_field, tr_md = eval_outer_corner_vs_wallpaper(
+            img_desk, img_norm, wx, wy, ww, wh, r_px, True, norm_ref, scale_px)
+        print(f"CHECK {tag}_normal_corner_tl_transparent {'PASS' if tl_ok else 'FAIL'} (black_px={tl_blk}/{tl_tot} titlebar_px={tl_title} brighter_px={tl_bright} checked={tl_field}/{tl_tot} mean_diff={tl_md:.1f} r_px={r_px:g})", flush=True)
+        print(f"CHECK {tag}_normal_corner_tr_transparent {'PASS' if tr_ok else 'FAIL'} (black_px={tr_blk}/{tr_tot} titlebar_px={tr_title} brighter_px={tr_bright} checked={tr_field}/{tr_tot} mean_diff={tr_md:.1f} r_px={r_px:g})", flush=True)
         if not tl_ok:
             fails += 1
         if not tr_ok:
@@ -474,10 +567,13 @@ try:
         fails += 3
     else:
         print(f"CHECK {tag}_square_to_rounded_created PASS (frame={wx},{wy},{ww}x{wh} scale={scale_px:.1f} win_diff={win_diff:.4f})", flush=True)
-        tl_ok, tl_blk, tl_tot, tl_md = eval_outer_corner_vs_wallpaper(img_desk, img_trans, wx, wy, ww, wh, r_px, False)
-        tr_ok, tr_blk, tr_tot, tr_md = eval_outer_corner_vs_wallpaper(img_desk, img_trans, wx, wy, ww, wh, r_px, True)
-        print(f"CHECK {tag}_square_to_rounded_corner_tl_transparent {'PASS' if tl_ok else 'FAIL'} (black_px={tl_blk}/{tl_tot} mean_diff={tl_md:.1f} r_px={r_px:g})", flush=True)
-        print(f"CHECK {tag}_square_to_rounded_corner_tr_transparent {'PASS' if tr_ok else 'FAIL'} (black_px={tr_blk}/{tr_tot} mean_diff={tr_md:.1f} r_px={r_px:g})", flush=True)
+        trans_ref = titlebar_ref_rgb(img_trans, wx, wy, ww, scale_px)
+        tl_ok, tl_blk, tl_title, tl_bright, tl_tot, tl_field, tl_md = eval_outer_corner_vs_wallpaper(
+            img_desk, img_trans, wx, wy, ww, wh, r_px, False, trans_ref, scale_px)
+        tr_ok, tr_blk, tr_title, tr_bright, tr_tot, tr_field, tr_md = eval_outer_corner_vs_wallpaper(
+            img_desk, img_trans, wx, wy, ww, wh, r_px, True, trans_ref, scale_px)
+        print(f"CHECK {tag}_square_to_rounded_corner_tl_transparent {'PASS' if tl_ok else 'FAIL'} (black_px={tl_blk}/{tl_tot} titlebar_px={tl_title} brighter_px={tl_bright} checked={tl_field}/{tl_tot} mean_diff={tl_md:.1f} r_px={r_px:g})", flush=True)
+        print(f"CHECK {tag}_square_to_rounded_corner_tr_transparent {'PASS' if tr_ok else 'FAIL'} (black_px={tr_blk}/{tr_tot} titlebar_px={tr_title} brighter_px={tr_bright} checked={tr_field}/{tr_tot} mean_diff={tr_md:.1f} r_px={r_px:g})", flush=True)
         if not tl_ok:
             fails += 1
         if not tr_ok:

@@ -232,6 +232,48 @@ static void test_darken_and_straight_exact(void) {
     }
 }
 
+static int clip_eq(const ca_dirty_rect_t *a, int32_t x0, int32_t y0, int32_t x1, int32_t y1) {
+    return a->x0 == x0 && a->y0 == y0 && a->x1 == x1 && a->y1 == y1;
+}
+
+static void test_blur_clip_expand_two_windows_both_orders(void) {
+    const ca_blur_clip_target_t w1 = {{40, 100, 50, 110}, {20, 90, 60, 120}};
+    const ca_blur_clip_target_t w2 = {{58, 100, 68, 110}, {45, 95, 80, 115}};
+    const ca_blur_clip_target_t forward[2] = {w1, w2};
+    const ca_blur_clip_target_t reverse[2] = {w2, w1};
+    ca_dirty_rect_t clip = {60, 100, 64, 110};
+
+    /* Starting at W2, expansion to W2's ROI touches W1's frame; the fixed
+     * point must still include W1's padded ROI. */
+    assert(ca_blur_clip_expand(&clip, forward, 2, CA_BLUR_CLIP_MAX_PASSES) == 1);
+    assert(clip_eq(&clip, 20, 90, 80, 120));
+
+    clip = (ca_dirty_rect_t){60, 100, 64, 110};
+    assert(ca_blur_clip_expand(&clip, reverse, 2, CA_BLUR_CLIP_MAX_PASSES) == 1);
+    assert(clip_eq(&clip, 20, 90, 80, 120));
+}
+
+static void test_blur_clip_expand_three_windows_both_orders(void) {
+    const ca_blur_clip_target_t w1 = {{40, 100, 50, 110}, {20, 90, 60, 120}};
+    const ca_blur_clip_target_t w2 = {{58, 100, 68, 110}, {45, 95, 80, 115}};
+    const ca_blur_clip_target_t w3 = {{76, 100, 86, 110}, {63, 96, 100, 116}};
+    const ca_blur_clip_target_t forward[3] = {w1, w2, w3};
+    const ca_blur_clip_target_t reverse[3] = {w3, w2, w1};
+    ca_dirty_rect_t clip = {78, 100, 82, 110};
+
+    /* A one-pass limit is not enough for the forward order and reports that
+     * the safe limit was exhausted instead of silently accepting a partial
+     * expansion. */
+    assert(ca_blur_clip_expand(&clip, forward, 3, 1) == 0);
+    clip = (ca_dirty_rect_t){78, 100, 82, 110};
+    assert(ca_blur_clip_expand(&clip, forward, 3, CA_BLUR_CLIP_MAX_PASSES) == 1);
+    assert(clip_eq(&clip, 20, 90, 100, 120));
+
+    clip = (ca_dirty_rect_t){78, 100, 82, 110};
+    assert(ca_blur_clip_expand(&clip, reverse, 3, CA_BLUR_CLIP_MAX_PASSES) == 1);
+    assert(clip_eq(&clip, 20, 90, 100, 120));
+}
+
 int main(void) {
     test_div255_exact_all_inputs();
     test_opacity_88_edges();
@@ -239,6 +281,8 @@ int main(void) {
     test_force_opaque_and_nonpremul_alpha_zero();
     test_two_and_three_layer_kernels();
     test_darken_and_straight_exact();
+    test_blur_clip_expand_two_windows_both_orders();
+    test_blur_clip_expand_three_windows_both_orders();
     printf("PASS p1_live80_compositor_math_test\n");
     return 0;
 }

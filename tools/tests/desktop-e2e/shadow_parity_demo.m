@@ -5,11 +5,43 @@
  */
 #import <Cocoa/Cocoa.h>
 #include <stdio.h>
+#include <stdlib.h>
+
+@interface ShadowPatternView : NSView
+@end
+
+@implementation ShadowPatternView
+- (BOOL)isOpaque { return YES; }
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
+    if (ctx == NULL)
+        return;
+    static const CGFloat palette[8][3] = {
+        {0.92, 0.20, 0.18}, {0.10, 0.55, 0.92}, {0.14, 0.78, 0.35},
+        {0.96, 0.78, 0.12}, {0.86, 0.30, 0.72}, {0.08, 0.82, 0.82},
+        {0.96, 0.96, 0.94}, {0.06, 0.06, 0.08},
+    };
+    NSRect b = [self bounds];
+    const CGFloat cell = 64.0;
+    int cols = (int)ceil(b.size.width / cell) + 1;
+    int rows = (int)ceil(b.size.height / cell) + 1;
+    for (int y = 0; y < rows; y++) {
+        for (int x = 0; x < cols; x++) {
+            int idx = (x * 7 + y * 13 + ((x * y) % 5) * 3) & 7;
+            CGContextSetRGBFillColor(ctx, palette[idx][0], palette[idx][1], palette[idx][2], 1.0);
+            CGContextFillRect(ctx, CGRectMake(x * cell, y * cell, cell + 0.5, cell + 0.5));
+        }
+    }
+}
+@end
 
 @interface ShadowDemoDelegate : NSObject <NSApplicationDelegate>
 @property(nonatomic, strong) NSWindow *background;
 @property(nonatomic, strong) NSWindow *left;
 @property(nonatomic, strong) NSWindow *right;
+@property(nonatomic, strong) NSWindow *blurA;
+@property(nonatomic, strong) NSWindow *blurB;
 @property(nonatomic, strong) NSPopover *popover;
 @property(nonatomic, strong) NSButton *popoverButton;
 @property(nonatomic, strong) NSButton *menuButton;
@@ -30,6 +62,7 @@
     NSRect sf = [[NSScreen mainScreen] frame];
     CGFloat sw = sf.size.width > 0 ? sf.size.width : 1280.0;
     CGFloat sh = sf.size.height > 0 ? sf.size.height : 800.0;
+    BOOL blurScene = getenv("SHADOWDEMO_BLUR_SCENE") != NULL;
 
     NSMenu *mainMenu = [[NSMenu alloc] initWithTitle:@"MainMenu"];
     NSMenuItem *appItem = [[NSMenuItem alloc] initWithTitle:@"ShadowDemo" action:NULL keyEquivalent:@""];
@@ -51,6 +84,11 @@
     [_background setLevel:NSNormalWindowLevel];
     [_background setIgnoresMouseEvents:YES];
     [_background setReleasedWhenClosed:NO];
+    if (blurScene) {
+        ShadowPatternView *pattern =
+            [[ShadowPatternView alloc] initWithFrame:NSMakeRect(0.0, 0.0, bgRect.size.width, bgRect.size.height)];
+        [_background setContentView:pattern];
+    }
     [_background orderBack:nil];
 
     NSUInteger style = NSTitledWindowMask | NSClosableWindowMask | NSMiniaturizableWindowMask;
@@ -86,9 +124,35 @@
 
     [_left makeKeyAndOrderFront:nil];
     [_right orderFront:nil];
+    if (blurScene) {
+        _blurA = [self blurWindowWithFrame:NSMakeRect(520.0, 340.0, 220.0, 140.0)
+                                  material:NSVisualEffectMaterialPopover];
+        _blurB = [self blurWindowWithFrame:NSMakeRect(520.0, 160.0, 220.0, 140.0)
+                                  material:NSVisualEffectMaterialHUDWindow];
+        [_blurA orderFront:nil];
+        [_blurB orderFront:nil];
+    }
     [NSApp activateIgnoringOtherApps:YES];
     fprintf(stderr, "SHADOWDEMO ready %dx%d\n", (int)sw, (int)sh);
     fflush(stderr);
+}
+
+- (NSWindow *)blurWindowWithFrame:(NSRect)frame material:(NSVisualEffectMaterial)material {
+    NSWindow *w = [[NSWindow alloc] initWithContentRect:frame
+                                              styleMask:NSBorderlessWindowMask
+                                                backing:NSBackingStoreBuffered
+                                                  defer:NO];
+    [w setOpaque:NO];
+    [w setHasShadow:YES];
+    [w setBackgroundColor:[NSColor clearColor]];
+    [w setReleasedWhenClosed:NO];
+    NSVisualEffectView *vev =
+        [[NSVisualEffectView alloc] initWithFrame:NSMakeRect(0.0, 0.0, frame.size.width, frame.size.height)];
+    [vev setMaterial:material];
+    [vev setBlendingMode:NSVisualEffectBlendingModeBehindWindow];
+    [vev setState:NSVisualEffectStateActive];
+    [w setContentView:vev];
+    return w;
 }
 
 - (void)togglePopover:(id)sender {
@@ -132,6 +196,14 @@
 
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
+        if (getenv("SHADOWDEMO_BLUR_SCENE") != NULL) {
+            CFPreferencesSetAppValue(CFSTR("EnableBackdropBlur"), kCFBooleanTrue,
+                                     CFSTR("org.edenos.Harmony"));
+            CFPreferencesAppSynchronize(CFSTR("org.edenos.Harmony"));
+            [[NSDistributedNotificationCenter defaultCenter]
+                postNotificationName:@"AppleInterfaceThemeChangedNotification"
+                              object:nil];
+        }
         NSApplication *app = [NSApplication sharedApplication];
         ShadowDemoDelegate *delegate = [[ShadowDemoDelegate alloc] init];
         [app setDelegate:delegate];

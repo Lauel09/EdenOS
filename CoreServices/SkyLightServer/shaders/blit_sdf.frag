@@ -20,6 +20,18 @@ layout(location = 1) in vec2 v_local;
 
 layout(location = 0) out vec4 out_color;
 
+/* The software compositor blends with truncating div255 (`ca_div255_u32`),
+ * while fixed-function Vulkan UNORM blending rounds to nearest.  Bias a
+ * non-opaque premultiplied color down by just under half an 8-bit LSB so the
+ * hardware blend rounds down to the same integer as software (opaque pixels
+ * are written exact, no bias needed). */
+vec4 sw_blend_floor(vec4 c) {
+    if (c.a > 0.0 && c.a < 0.999999) {
+        c.rgb = max(c.rgb - vec3(0.499 / 255.0), vec3(0.0));
+    }
+    return c;
+}
+
 float rounded_box_sdf(vec2 p, vec2 b, float r) {
     vec2 q = abs(p) - b + vec2(r);
     return length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - r;
@@ -103,7 +115,7 @@ void main() {
     if (mode == 0) {
         // Straight textured blit (wallpaper / opaque)
         vec4 s = texture(u_tex, v_uv);
-        out_color = vec4(s.rgb * pc.uv_off.w, s.a * pc.uv_off.w);
+        out_color = sw_blend_floor(vec4(s.rgb * pc.uv_off.w, s.a * pc.uv_off.w));
         return;
     }
 
@@ -129,7 +141,7 @@ void main() {
         float sa8 = floor(s.a * 255.0 + 0.5);
         vec3 prem8 = floor(s8 * mask88 / 256.0);
         float a8 = floor(sa8 * mask88 / 256.0);
-        out_color = vec4(prem8 / 255.0, a8 / 255.0);
+        out_color = sw_blend_floor(vec4(prem8 / 255.0, a8 / 255.0));
         return;
     }
 
@@ -148,7 +160,7 @@ void main() {
         if (pa <= 0.0) discard;
         vec3 col8 = floor(pc.color.rgb * 255.0 + 0.5);
         vec3 prem8 = floor(col8 * pa / 255.0 + 0.0001);
-        out_color = vec4(prem8 / 255.0, pa / 255.0);
+        out_color = sw_blend_floor(vec4(prem8 / 255.0, pa / 255.0));
         return;
     }
 
@@ -212,7 +224,7 @@ void main() {
         if (sa > 255.0) sa = 255.0;
         vec3 rgb = clamp(rc * rim_a + ic * inner_a, 0.0, 1.0);
         rgb = floor(rgb * 255.0 + 0.5) / 255.0;
-        out_color = vec4(rgb, sa / 255.0);
+        out_color = sw_blend_floor(vec4(rgb, sa / 255.0));
         return;
     }
 
@@ -226,7 +238,7 @@ void main() {
         if (tp.x < 0 || tp.y < 0 || tp.x >= ts.x || tp.y >= ts.y) discard;
         vec4 s = texelFetch(u_tex, tp, 0);
         if (s.a <= 0.001) discard;
-        out_color = s;
+        out_color = sw_blend_floor(s);
         return;
     }
 
@@ -249,7 +261,7 @@ void main() {
         if (oa <= 0.001 && ia <= 0.001) discard;
         vec3 rgb = vec3(ia) * (1.0 - oa); // outer is black, inner is white (premul)
         float out_a = oa + ia * (1.0 - oa);
-        out_color = vec4(rgb, out_a);
+        out_color = sw_blend_floor(vec4(rgb, out_a));
         return;
     }
 

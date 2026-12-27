@@ -79,6 +79,15 @@ int sl_backdrop_get_harmony_high_contrast(void);
 float sl_backdrop_resolve_corner_radius(int32_t material, float corner_override, int titled,
                                         float scale);
 
+/* Resolve effective blur radius in backing pixels for a window/material.
+ * blur_radius_override > 0 is already in backing pixels; otherwise the
+ * material preset radius scales from points. Clamped to [2, 64] px. */
+float sl_backdrop_resolve_blur_radius(int32_t material, float blur_radius_override, float scale);
+/* Quarter-resolution separable box blur radius and source padding for a
+ * resolved blur radius. Shared by the CPU and Vulkan compositors. */
+int32_t sl_backdrop_blur_quarter_radius(float blur_r);
+int32_t sl_backdrop_blur_pad(float blur_r);
+
 /* Compute full visual shadow padding for dirty-rect invalidation. */
 void sl_shadow_get_margins(int focused, int custom, float std_dev, int offset_x, int offset_y,
                            float scale, int32_t *out_l, int32_t *out_r, int32_t *out_t,

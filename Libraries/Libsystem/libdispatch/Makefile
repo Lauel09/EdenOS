@@ -87,19 +87,20 @@ LDFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 
 all: BlocksRuntime lib${LIB}.dylib
 
-protocolServer.h protocol.h libdispatch_internal_protocolServer.c \
-	libdispatch_internal_protocolUser.c: ${.CURDIR}/src/protocol.defs
+libdispatch_internal_protocolUser.c: ${.CURDIR}/src/protocol.defs
 	${MIG} ${MIG_FLAGS} -header protocol.h \
 	  -sheader protocolServer.h ${.ALLSRC}
+protocolServer.h protocol.h libdispatch_internal_protocolServer.c: libdispatch_internal_protocolUser.c
 
-firehoseServer.h firehose.h firehoseServer.c firehoseUser.c: ${.CURDIR}/src/firehose/firehose.defs
+firehoseUser.c: ${.CURDIR}/src/firehose/firehose.defs
 	${MIG} ${MIG_FLAGS} -header firehose.h \
 	  -sheader firehoseServer.h ${.ALLSRC}
+firehoseServer.h firehose.h firehoseServer.c: firehoseUser.c
 
-firehose_replyServer.h firehose_reply.h firehoseReplyServer.c firehoseReplyUser.c: \
-	${.CURDIR}/src/firehose/firehose_reply.defs
+firehoseReplyUser.c: ${.CURDIR}/src/firehose/firehose_reply.defs
 	${MIG} ${MIG_FLAGS} -header firehose_reply.h \
 		-sheader firehose_replyServer.h ${.ALLSRC}
+firehose_replyServer.h firehose_reply.h firehoseReplyServer.c: firehoseReplyUser.c
 
 lib${LIB}.dylib: ${.OBJDIR}/lib${LIB}.dylib
 
