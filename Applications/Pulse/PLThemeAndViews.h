@@ -51,6 +51,7 @@ typedef NS_ENUM(NSInteger, PLRowIconKind) {
 @property (nonatomic, strong) NSColor *tabUnselectedBottom;
 @property (nonatomic, strong) NSColor *tabUnselectedText;
 @property (nonatomic, strong) NSColor *tabBorder;
+@property (nonatomic, strong) NSColor *searchBg;
 
 @property (nonatomic, strong) NSColor *headerTop;
 @property (nonatomic, strong) NSColor *headerBottom;
@@ -69,6 +70,7 @@ typedef NS_ENUM(NSInteger, PLRowIconKind) {
 @property (nonatomic, strong) NSColor *bottomCardBg;
 @property (nonatomic, strong) NSColor *bottomCardBorder;
 @property (nonatomic, strong) NSColor *bottomDivider;
+@property (nonatomic, strong) NSColor *bottomRowRule;
 
 @property (nonatomic, strong) NSColor *cpuSystemColor;
 @property (nonatomic, strong) NSColor *cpuUserColor;
@@ -84,6 +86,7 @@ typedef NS_ENUM(NSInteger, PLRowIconKind) {
 
 NSFont *PLTabularFont(CGFloat size, NSFontWeight weight);
 NSFont *PLSystemFont(CGFloat size, NSFontWeight weight);
+NSString *PLFormatGroupedUInt64(uint64_t value);
 void PLDrawRowIcon(PLRowIconKind kind, NSRect rect, BOOL dark);
 
 @interface PLToolbarButton : NSControl
@@ -103,7 +106,6 @@ void PLDrawRowIcon(PLRowIconKind kind, NSRect rect, BOOL dark);
 
 @interface PLToolbarView : NSView
 @property (nonatomic, strong) PLTheme *theme;
-@property (nonatomic, copy) NSString *windowTitleText;
 @end
 
 @interface PLTableView : NSTableView

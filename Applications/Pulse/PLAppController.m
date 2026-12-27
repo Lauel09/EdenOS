@@ -20,7 +20,7 @@ static const CGFloat kPLDefaultW = 800.0;
 static const CGFloat kPLDefaultH = 600.0;
 static const CGFloat kPLMinW = 640.0;
 static const CGFloat kPLMinH = 420.0;
-static const CGFloat kPLToolbarH = 32.0;
+static const CGFloat kPLToolbarH = 58.0;
 static const CGFloat kPLHeaderH = 22.0;
 static const CGFloat kPLRowH = 18.0;
 static const CGFloat kPLBottomH = 115.0;
@@ -175,6 +175,7 @@ static uint64_t PLCurrentRSSBytes(void) {
 @property (nonatomic, assign) BOOL forcedDark;
 @property (nonatomic, assign) BOOL forcedInactive;
 @property (nonatomic, assign) BOOL launchMinSize;
+@property (nonatomic, assign) NSInteger initialSelectRow;
 
 @property (nonatomic, copy) NSArray *displayedRows;
 @property (nonatomic, copy) NSArray<NSArray<NSString *> *> *formattedRows;
@@ -201,6 +202,7 @@ static uint64_t PLCurrentRSSBytes(void) {
         _formattedRows = @[];
         _displayedRowKeys = @[];
         _selectedPID = -1;
+        _initialSelectRow = -1;
 
         for (int i = 0; i < 5; i++) {
             NSUInteger cnt = 0;
@@ -243,8 +245,6 @@ static uint64_t PLCurrentRSSBytes(void) {
                           ? @"Pulse (Network Interfaces)"
                           : [NSString stringWithFormat:@"Pulse (%@)", [self _filterDisplayName]];
     [self.window setTitle:title];
-    self.toolbarView.windowTitleText = title;
-    [self.toolbarView setNeedsDisplay:YES];
 }
 
 - (void)_setupMainMenu {
@@ -292,11 +292,18 @@ static uint64_t PLCurrentRSSBytes(void) {
     CGFloat winH = self.launchMinSize ? kPLMinH : kPLDefaultH;
     NSRect frame = NSMakeRect(120.0, 120.0, winW, winH);
     NSUInteger mask = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
-                      NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
+                      NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable |
+                      NSWindowStyleMaskFullSizeContentView;
     self.window = [[NSWindow alloc] initWithContentRect:frame
                                               styleMask:mask
                                                 backing:NSBackingStoreBuffered
                                                   defer:NO];
+    if ([self.window respondsToSelector:@selector(setTitlebarAppearsTransparent:)]) {
+        [self.window setTitlebarAppearsTransparent:YES];
+    }
+    if ([self.window respondsToSelector:@selector(setTitlebarSeparatorStyle:)]) {
+        [self.window setTitlebarSeparatorStyle:NSTitlebarSeparatorStyleNone];
+    }
     [self.window setMinSize:NSMakeSize(kPLMinW, kPLMinH)];
     [self.window setDelegate:self];
 
@@ -578,6 +585,7 @@ static uint64_t PLCurrentRSSBytes(void) {
     self.actionsButton.theme = t;
     self.tabBar.theme = t;
     self.searchField.theme = t;
+    [self.searchField setNeedsDisplay:YES];
     self.tableView.theme = t;
     self.summaryView.theme = t;
     [self.scrollView setBackgroundColor:t.rowEvenBg];
@@ -610,8 +618,8 @@ static uint64_t PLCurrentRSSBytes(void) {
         PLNetworkInterfaceInfo *ni = (PLNetworkInterfaceInfo *)obj;
         return @[
             ni.name ?: @"",
-            [NSString stringWithFormat:@"%llu", (unsigned long long)ni.packetsIn],
-            [NSString stringWithFormat:@"%llu", (unsigned long long)ni.packetsOut],
+            PLFormatGroupedUInt64(ni.packetsIn),
+            PLFormatGroupedUInt64(ni.packetsOut),
             [PLMetricsCollector formatBytes:ni.bytesIn],
             [PLMetricsCollector formatBytes:ni.bytesOut],
         ];
@@ -623,7 +631,7 @@ static uint64_t PLCurrentRSSBytes(void) {
             p.name ?: @"",
             [PLMetricsCollector formatBytes:p.physFootprintBytes],
             [PLMetricsCollector formatBytes:p.wiredBytes],
-            [NSString stringWithFormat:@"%u", (unsigned)p.threadCount],
+            PLFormatGroupedUInt64((uint64_t)p.threadCount),
             [NSString stringWithFormat:@"%d", (int)p.pid],
             p.username ?: @"",
         ];
@@ -631,8 +639,8 @@ static uint64_t PLCurrentRSSBytes(void) {
         return @[
             p.name ?: @"",
             [PLMetricsCollector formatCPUTime:p.cpuTimeSeconds],
-            [NSString stringWithFormat:@"%llu", (unsigned long long)p.idleWakeups],
-            [NSString stringWithFormat:@"%llu", (unsigned long long)p.interruptWakeups],
+            PLFormatGroupedUInt64(p.idleWakeups),
+            PLFormatGroupedUInt64(p.interruptWakeups),
             [NSString stringWithFormat:@"%.1f", p.cpuPercent],
             [NSString stringWithFormat:@"%d", (int)p.pid],
             p.username ?: @"",
@@ -651,8 +659,8 @@ static uint64_t PLCurrentRSSBytes(void) {
             p.name ?: @"",
             [NSString stringWithFormat:@"%.1f", p.cpuPercent],
             [PLMetricsCollector formatCPUTime:p.cpuTimeSeconds],
-            [NSString stringWithFormat:@"%u", (unsigned)p.threadCount],
-            [NSString stringWithFormat:@"%llu", (unsigned long long)p.idleWakeups],
+            PLFormatGroupedUInt64((uint64_t)p.threadCount),
+            PLFormatGroupedUInt64(p.idleWakeups),
             [NSString stringWithFormat:@"%d", (int)p.pid],
             p.username ?: @"",
         ];
@@ -1085,6 +1093,13 @@ static uint64_t PLCurrentRSSBytes(void) {
     [self _sampleAndUpdateUIForce:YES];
     usleep(80000);
     [self _sampleAndUpdateUIForce:YES];
+    if (self.initialSelectRow >= 0 &&
+        (NSUInteger)self.initialSelectRow < self.displayedRowKeys.count) {
+        [self.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)self.initialSelectRow]
+                    byExtendingSelection:NO];
+        self.initialSelectRow = -1;
+        [self _updateToolbarButtonStates];
+    }
 }
 
 - (void)onTabChanged:(id)sender {
@@ -1109,6 +1124,13 @@ static uint64_t PLCurrentRSSBytes(void) {
     [self _sampleAndUpdateUIForce:YES];
     usleep(80000);
     [self _sampleAndUpdateUIForce:YES];
+    if (self.initialSelectRow >= 0 &&
+        (NSUInteger)self.initialSelectRow < self.displayedRowKeys.count) {
+        [self.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)self.initialSelectRow]
+                    byExtendingSelection:NO];
+        self.initialSelectRow = -1;
+        [self _updateToolbarButtonStates];
+    }
 }
 
 - (void)onQuitProcess:(id)sender {
@@ -1139,6 +1161,13 @@ static uint64_t PLCurrentRSSBytes(void) {
     [self _sampleAndUpdateUIForce:YES];
     usleep(80000);
     [self _sampleAndUpdateUIForce:YES];
+    if (self.initialSelectRow >= 0 &&
+        (NSUInteger)self.initialSelectRow < self.displayedRowKeys.count) {
+        [self.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)self.initialSelectRow]
+                    byExtendingSelection:NO];
+        self.initialSelectRow = -1;
+        [self _updateToolbarButtonStates];
+    }
         }
     } else if (resp == NSAlertSecondButtonReturn) {
         if (![PLMetricsCollector forceTerminateProcessWithPID:sel.pid error:&err] && err.length > 0) {
@@ -1151,6 +1180,13 @@ static uint64_t PLCurrentRSSBytes(void) {
     [self _sampleAndUpdateUIForce:YES];
     usleep(80000);
     [self _sampleAndUpdateUIForce:YES];
+    if (self.initialSelectRow >= 0 &&
+        (NSUInteger)self.initialSelectRow < self.displayedRowKeys.count) {
+        [self.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)self.initialSelectRow]
+                    byExtendingSelection:NO];
+        self.initialSelectRow = -1;
+        [self _updateToolbarButtonStates];
+    }
         }
     }
 }
@@ -1167,6 +1203,13 @@ static uint64_t PLCurrentRSSBytes(void) {
     [self _sampleAndUpdateUIForce:YES];
     usleep(80000);
     [self _sampleAndUpdateUIForce:YES];
+    if (self.initialSelectRow >= 0 &&
+        (NSUInteger)self.initialSelectRow < self.displayedRowKeys.count) {
+        [self.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)self.initialSelectRow]
+                    byExtendingSelection:NO];
+        self.initialSelectRow = -1;
+        [self _updateToolbarButtonStates];
+    }
 }
 
 - (void)_refreshInspectorIfVisible {
@@ -1367,6 +1410,13 @@ static uint64_t PLCurrentRSSBytes(void) {
     [self _sampleAndUpdateUIForce:YES];
     usleep(80000);
     [self _sampleAndUpdateUIForce:YES];
+    if (self.initialSelectRow >= 0 &&
+        (NSUInteger)self.initialSelectRow < self.displayedRowKeys.count) {
+        [self.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)self.initialSelectRow]
+                    byExtendingSelection:NO];
+        self.initialSelectRow = -1;
+        [self _updateToolbarButtonStates];
+    }
         }
     }
 }
@@ -1389,6 +1439,13 @@ static uint64_t PLCurrentRSSBytes(void) {
     [self _sampleAndUpdateUIForce:YES];
     usleep(80000);
     [self _sampleAndUpdateUIForce:YES];
+    if (self.initialSelectRow >= 0 &&
+        (NSUInteger)self.initialSelectRow < self.displayedRowKeys.count) {
+        [self.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)self.initialSelectRow]
+                    byExtendingSelection:NO];
+        self.initialSelectRow = -1;
+        [self _updateToolbarButtonStates];
+    }
 }
 
 - (void)windowWillClose:(NSNotification *)notification {
@@ -1409,6 +1466,13 @@ static uint64_t PLCurrentRSSBytes(void) {
     [self _sampleAndUpdateUIForce:YES];
     usleep(80000);
     [self _sampleAndUpdateUIForce:YES];
+    if (self.initialSelectRow >= 0 &&
+        (NSUInteger)self.initialSelectRow < self.displayedRowKeys.count) {
+        [self.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)self.initialSelectRow]
+                    byExtendingSelection:NO];
+        self.initialSelectRow = -1;
+        [self _updateToolbarButtonStates];
+    }
 }
 
 - (void)_onSystemThemeChanged:(NSNotification *)notification {
@@ -1449,6 +1513,13 @@ static uint64_t PLCurrentRSSBytes(void) {
     [self _sampleAndUpdateUIForce:YES];
     usleep(80000);
     [self _sampleAndUpdateUIForce:YES];
+    if (self.initialSelectRow >= 0 &&
+        (NSUInteger)self.initialSelectRow < self.displayedRowKeys.count) {
+        [self.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)self.initialSelectRow]
+                    byExtendingSelection:NO];
+        self.initialSelectRow = -1;
+        [self _updateToolbarButtonStates];
+    }
     if (self.forcedInactive) {
         [self.window orderFrontRegardless];
     } else {
@@ -1628,6 +1699,7 @@ int main(int argc, const char *argv[]) {
         BOOL forcedDark = NO;
         BOOL forcedInactive = NO;
         BOOL launchMinSize = NO;
+        NSInteger initialSelectRow = -1;
 
         for (int i = 1; i < argc; i++) {
             if (strcmp(argv[i], "--self-test") == 0) {
@@ -1642,6 +1714,8 @@ int main(int argc, const char *argv[]) {
                 forcedInactive = YES;
             } else if (strcmp(argv[i], "--min-size") == 0) {
                 launchMinSize = YES;
+            } else if (strcmp(argv[i], "--select-row") == 0 && i + 1 < argc) {
+                initialSelectRow = (NSInteger)strtol(argv[++i], NULL, 10);
             } else if (strcmp(argv[i], "--tab") == 0 && i + 1 < argc) {
                 const char *t = argv[++i];
                 if (strcasecmp(t, "memory") == 0) {
@@ -1666,6 +1740,7 @@ int main(int argc, const char *argv[]) {
         controller.forcedDark = forcedDark;
         controller.forcedInactive = forcedInactive;
         controller.launchMinSize = launchMinSize;
+        controller.initialSelectRow = initialSelectRow;
         [app setDelegate:controller];
         [app run];
     }
