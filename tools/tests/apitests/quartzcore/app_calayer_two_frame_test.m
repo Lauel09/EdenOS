@@ -3,13 +3,16 @@
  * Contributor email: siddharthu333@gmail.com
  * Year: 2026
  *
- * app_calayer_two_frame_test.m -- On-screen two-frame CALayer display test.
+ * app_calayer_two_frame_test.m -- CALayer redraw and on-screen display test.
  *
- * Creates a window whose content view is backed by a CALayer subclass that
- * publishes red (frame 1) and green (frame 2) contents from -display.  Each
- * frame is requested only through -[CALayer setNeedsDisplayInRect:], the same
- * path Sublime Text's OpenGLLayer uses from its CVDisplayLink callback.
- * A host QMP driver verifies the on-screen pixels; markers coordinate frames.
+ * With --small-view, a small layer-backed subview inside a layer-backed
+ * content view changes its drawn contents and must redraw only itself; the
+ * host macOS run is the reference.  Otherwise creates a window whose content
+ * view is backed by a CALayer subclass that publishes red (frame 1) and green
+ * (frame 2) contents from -display.  Each frame is requested only through
+ * -[CALayer setNeedsDisplayInRect:], the same path Sublime Text's OpenGLLayer
+ * uses from its CVDisplayLink callback.  A host QMP driver verifies the
+ * on-screen pixels; markers coordinate frames.
  */
 
 #import <AppKit/AppKit.h>
@@ -151,7 +154,127 @@ static BOOL marker_exists(const char *path) {
 
 @end
 
+static int gSmallViewContentDraws = 0;
+static int gSmallViewSmallDraws = 0;
+static int gSmallViewOtherDraws = 0;
+
+@interface SmallViewRedrawProbe : NSView {
+  @public
+    int _probeRole;
+    int _probeState;
+}
+@end
+
+@implementation SmallViewRedrawProbe
+
+- (void)drawRect:(NSRect)rect {
+    if (_probeRole == 0) {
+        gSmallViewContentDraws++;
+        [[NSColor colorWithCalibratedRed:0.8 green:0.8 blue:0.8 alpha:1.0] setFill];
+    } else if (_probeRole == 1) {
+        gSmallViewSmallDraws++;
+        if (_probeState == 0) {
+            [[NSColor colorWithCalibratedRed:0.1 green:0.3 blue:0.9 alpha:1.0] setFill];
+        } else {
+            [[NSColor colorWithCalibratedRed:0.9 green:0.1 blue:0.2 alpha:1.0] setFill];
+        }
+    } else {
+        gSmallViewOtherDraws++;
+        [[NSColor colorWithCalibratedRed:0.2 green:0.7 blue:0.3 alpha:1.0] setFill];
+    }
+    NSRectFill(rect);
+}
+
+@end
+
+static void pump_run_loop(NSTimeInterval seconds) {
+    [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:seconds]];
+}
+
+static int run_small_view_redraw_test(void) {
+    @autoreleasepool {
+        gSmallViewContentDraws = 0;
+        gSmallViewSmallDraws = 0;
+        gSmallViewOtherDraws = 0;
+
+        NSApplication *app = [NSApplication sharedApplication];
+        [app setActivationPolicy:NSApplicationActivationPolicyRegular];
+        [app finishLaunching];
+
+        NSRect contentRect = NSMakeRect(100.0, 100.0, 320.0, 240.0);
+        NSWindow *win = [[NSWindow alloc]
+            initWithContentRect:contentRect
+                      styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable)
+                        backing:NSBackingStoreBuffered
+                          defer:NO];
+        [win setTitle:@"CALayer Small View Redraw"];
+
+        SmallViewRedrawProbe *content =
+            [[SmallViewRedrawProbe alloc] initWithFrame:NSMakeRect(0.0, 0.0, 320.0, 240.0)];
+        content->_probeRole = 0;
+        [content setWantsLayer:YES];
+        [win setContentView:content];
+
+        SmallViewRedrawProbe *small =
+            [[SmallViewRedrawProbe alloc] initWithFrame:NSMakeRect(40.0, 50.0, 80.0, 60.0)];
+        small->_probeRole = 1;
+        [small setWantsLayer:YES];
+        [content addSubview:small];
+
+        SmallViewRedrawProbe *other =
+            [[SmallViewRedrawProbe alloc] initWithFrame:NSMakeRect(180.0, 50.0, 80.0, 60.0)];
+        other->_probeRole = 2;
+        [other setWantsLayer:YES];
+        [content addSubview:other];
+
+        [win makeKeyAndOrderFront:nil];
+        pump_run_loop(0.4);
+        [win displayIfNeeded];
+        pump_run_loop(0.1);
+
+        gSmallViewContentDraws = 0;
+        gSmallViewSmallDraws = 0;
+        gSmallViewOtherDraws = 0;
+
+        small->_probeState = 1;
+        [small.layer setNeedsDisplay];
+        pump_run_loop(0.3);
+        [win displayIfNeeded];
+        pump_run_loop(0.1);
+
+        int fails = 0;
+        if (gSmallViewSmallDraws != 1) {
+            fails++;
+            fprintf(stderr, "FAIL small_view_small_draws: got=%d expected=1\n",
+                    gSmallViewSmallDraws);
+        }
+        if (gSmallViewContentDraws != 0) {
+            fails++;
+            fprintf(stderr, "FAIL small_view_content_draws: got=%d expected=0\n",
+                    gSmallViewContentDraws);
+        }
+        if (gSmallViewOtherDraws != 0) {
+            fails++;
+            fprintf(stderr, "FAIL small_view_other_draws: got=%d expected=0\n",
+                    gSmallViewOtherDraws);
+        }
+        printf("CHECK small_view_small_draws: %d\n", gSmallViewSmallDraws);
+        printf("CHECK small_view_content_draws: %d\n", gSmallViewContentDraws);
+        printf("CHECK small_view_other_draws: %d\n", gSmallViewOtherDraws);
+        printf("CHECKS=3\nFAILS=%d\nHB-APP-CALAYER-SMALL-VIEW-DONE\n", fails);
+        fflush(stdout);
+        [win close];
+        [other release];
+        [small release];
+        [content release];
+        [win release];
+        return fails ? 1 : 0;
+    }
+}
+
 int main(int argc, char **argv) {
+    if (argc > 1 && strcmp(argv[1], "--small-view") == 0)
+        return run_small_view_redraw_test();
     (void)argc;
     (void)argv;
     @autoreleasepool {

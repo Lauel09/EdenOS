@@ -76,6 +76,21 @@ NSString * const NSTextInputContextKeyboardSelectionDidChangeNotification = @"NS
 - (BOOL)drawsVerticallyForCharacterAtIndex:(NSUInteger)charIndex;
 @end
 
+@interface CALayer (EdenHostViewLink)
+- (void)_edenSetHostView:(NSView *)view;
+- (NSView *)_edenHostView;
+@end
+
+static inline void NSViewAttachLayerHost(NSView *self, CALayer *layer) {
+   if(layer!=nil)
+    [layer _edenSetHostView:self];
+}
+
+static inline void NSViewDetachLayerHost(NSView *self, CALayer *layer) {
+   if(layer!=nil && [layer _edenHostView]==self)
+    [layer _edenSetHostView:nil];
+}
+
 @implementation NSView
 
 static BOOL NSViewLayersEnabled=YES;
@@ -230,6 +245,7 @@ static BOOL NSViewLayersEnabled=YES;
     if (_rectsBeingRedrawn!=NULL) {
         NSZoneFree(NULL, _rectsBeingRedrawn);
     }
+   NSViewDetachLayerHost(self,_layer);
    [_layer release];
 
    [_layerContext invalidate];
@@ -1640,6 +1656,7 @@ static const char kNSViewClipsToBoundsKey = 0;
 }
 
 -(void)_removeLayerFromSuperlayer {
+   NSViewDetachLayerHost(self,_layer);
    [_layer removeFromSuperlayer];
    [_layerContext invalidate];
    [_layerContext release];
@@ -1652,6 +1669,7 @@ static const char kNSViewClipsToBoundsKey = 0;
 }
 
 -(void)_addLayerToSuperlayer {
+   NSViewAttachLayerHost(self,_layer);
    [[_superview layer] addSublayer:_layer];
    [self _createLayerContextIfNeeded];
 }
@@ -1729,9 +1747,11 @@ static const char kNSViewClipsToBoundsKey = 0;
      _layer=nil;
     }
     else {
+     NSViewDetachLayerHost(self,_layer);
      [[_superview layer] replaceSublayer:_layer with:value];
      [_layer release];
       _layer=value;
+     NSViewAttachLayerHost(self,_layer);
     }
 
     [_subviews makeObjectsPerformSelector:@selector(_addLayerToSuperlayer)];
@@ -1910,14 +1930,17 @@ static void clearNeedsDisplay(NSView *self){
        }
        clearRectsBeingRedrawn(self);
 
-       // We also needs to be sure all of our superviews will properly redraw this area,
-       // even if they are smart about what to redraw (using needsDisplayInRect:)
-       NSView *opaqueAncestor = [self opaqueAncestor];
-       if (opaqueAncestor == nil)
-            opaqueAncestor = [[self window] _backgroundView];
-       if (opaqueAncestor != nil && opaqueAncestor != self) {
-            NSRect dirtyRect = [self convertRect:rect toView:opaqueAncestor];
-            [opaqueAncestor setNeedsDisplayInRect:dirtyRect];
+       // Layer-backed views composite independently of their ancestors, so a
+       // dirty subview only needs to redraw itself.  Non-layered views must
+       // also invalidate the opaque ancestor that paints underneath them.
+       if (_layer == nil) {
+            NSView *opaqueAncestor = [self opaqueAncestor];
+            if (opaqueAncestor == nil)
+                 opaqueAncestor = [[self window] _backgroundView];
+            if (opaqueAncestor != nil && opaqueAncestor != self) {
+                 NSRect dirtyRect = [self convertRect:rect toView:opaqueAncestor];
+                 [opaqueAncestor setNeedsDisplayInRect:dirtyRect];
+            }
        }
    }
 
@@ -2316,6 +2339,10 @@ NSRect _appkit_align_rect_with_options(NSRect rect, NSAlignmentOptions options) 
 }
 
 -(void)displayRect:(NSRect)rect {
+   if (_layer != nil) {
+      [self displayRectIgnoringOpacity:rect];
+      return;
+   }
    NSView *opaque=[self opaqueAncestor];
    if(opaque==nil)
     opaque=[[self window] _backgroundView] ?: self;

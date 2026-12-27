@@ -5,13 +5,14 @@
 # Year: 2026
 #
 # HB-APP-calayer-display-gate.sh
-# On-screen two-frame CALayer display gate (red, then green).
+# CALayer on-screen display gate: small-view redraw parity and two-frame
+# display (red, then green).
 #
-# A layer-backed NSWindow requests two frames solely via
-# -[CALayer setNeedsDisplayInRect:].  The host QMP driver samples the real
-# framebuffer and requires red first, then green.  Before the CALayer.m
-# display/host-redraw fix, setNeedsDisplayInRect marks the layer dirty but
-# never displays it or redraws its host view, so the screen stays unchanged.
+# A small layer-backed view inside a layer-backed content view changes its
+# drawn contents and must redraw only that view; the host macOS run is the
+# ground truth.  A layer-backed NSWindow then requests two frames solely via
+# -[CALayer setNeedsDisplayInRect:], and the host QMP driver samples the real
+# framebuffer requiring red first, then green.
 #
 # Usage:
 #   sh tools/tests/HB-APP-calayer-display-gate.sh [--arch arm64|both] [--host-only]
@@ -31,13 +32,20 @@ HOST_SDK=$(xcrun --show-sdk-path)
 
 [ -f "$PROBE_SRC" ] || gate_die "Missing probe source: $PROBE_SRC"
 
+gate_info "Running host macOS small-view redraw reference"
+HOST_BIN="$GATE_OUT/host-probe"
+HOST_SMALL_OUT="$GATE_OUT/host-small-view.out"
+xcrun clang -arch arm64 -mmacosx-version-min=15.0 -isysroot "$HOST_SDK" \
+    -O2 -Wall -Wextra -Wno-deprecated-declarations -fobjc-exceptions \
+    -framework AppKit -framework CoreGraphics -framework Foundation -framework QuartzCore \
+    "$PROBE_SRC" -o "$HOST_BIN"
+"$HOST_BIN" --small-view >"$HOST_SMALL_OUT" 2>"$GATE_OUT/host-small-view.err"
+cat "$HOST_SMALL_OUT"
+grep -q '^FAILS=0$' "$HOST_SMALL_OUT" || gate_die "Host small-view redraw probe reported FAILS"
+grep -q '^HB-APP-CALAYER-SMALL-VIEW-DONE$' "$HOST_SMALL_OUT" || gate_die "Host small-view redraw probe missing DONE marker"
+
 if [ "$GATE_HOST_ONLY" = "1" ]; then
-    gate_info "Host compile smoke check"
-    xcrun clang -arch arm64 -mmacosx-version-min=15.0 -isysroot "$HOST_SDK" \
-        -O2 -Wall -Wextra -Wno-deprecated-declarations -fobjc-exceptions \
-        -framework AppKit -framework CoreGraphics -framework Foundation -framework QuartzCore \
-        "$PROBE_SRC" -o "$GATE_OUT/host-probe"
-    gate_info "Host-only compile pass complete"
+    gate_info "Host-only pass complete"
     exit 0
 fi
 
@@ -114,7 +122,7 @@ mkfifo "$QMP_PIPE.in" "$QMP_PIPE.out"
 
 gate_info "[arm64] Booting desktop and sampling red -> green frames"
 PASS_RC=0
-/usr/bin/python3 - "$GATE_ROOT" "$IMG_DIR" "$OUTDIR" "$PNG_DIR" "$QMP_PIPE" <<'PY' || PASS_RC=$?
+/usr/bin/python3 - "$GATE_ROOT" "$IMG_DIR" "$OUTDIR" "$PNG_DIR" "$QMP_PIPE" "$HOST_SMALL_OUT" <<'PY' || PASS_RC=$?
 import atexit
 import os
 import re
@@ -124,7 +132,7 @@ import sys
 import time
 from pathlib import Path
 
-repo_root, img_dir, out_dir, png_dir, qmp_pipe = sys.argv[1:6]
+repo_root, img_dir, out_dir, png_dir, qmp_pipe, host_small_out = sys.argv[1:7]
 repo = Path(repo_root)
 out_p = Path(out_dir)
 png_p = Path(png_dir)
@@ -159,7 +167,10 @@ def run_guest(cmd: str, wait_s: float = 20.0) -> str:
         proc.stdin.write(raw[i:i + 40])
         proc.stdin.flush()
         watcher.pump(0.012)
-    if not watcher.wait_for(re.escape(em), wait_s, lookback=max(0, len(watcher.buf) - sp)):
+    # Match the printed end marker as its own line, not the literal \n marker
+    # text in the echoed command line.
+    if not watcher.wait_for(r"(?:^|\n)" + re.escape(em) + r"(?:\n|$)", wait_s,
+                            lookback=max(0, len(watcher.buf) - sp)):
         return ""
     txt = watcher.text(sp)
     ei = txt.rfind(em)
@@ -225,6 +236,36 @@ try:
     run_guest("killall -9 alacritty 2>/dev/null || true", 15.0)
     watcher.pump(0.8)
 
+    small_log = "/tmp/calayer-small-view.log"
+    small_out = run_guest(
+        f"HOME=/var/root /usr/local/bin/HB-APP-calayer-two-frame-probe --small-view >{small_log} 2>&1; echo SMALL_RC=$?",
+        30.0,
+    )
+    small_log_text = run_guest(f"cat {small_log} 2>/dev/null || true", 10.0)
+    (out_p / "small-view.log").write_text(small_log_text + "\n", encoding="utf-8")
+    for ln in small_log_text.splitlines():
+        if ln.strip():
+            print(f"  [guest-small] {ln}", flush=True)
+    small_rc = re.search(r"SMALL_RC=(\d+)", small_out)
+    small_ok = bool(
+        small_rc and small_rc.group(1) == "0"
+        and "FAILS=0" in small_log_text
+        and "HB-APP-CALAYER-SMALL-VIEW-DONE" in small_log_text
+    )
+    print(f"CHECK small_view_probe_exit: {'PASS' if small_ok else 'FAIL'}", flush=True)
+    if not small_ok:
+        fails += 1
+    def check_lines(text: str):
+        return [line.strip() for line in text.splitlines() if line.startswith("CHECK ")]
+    host_lines = check_lines(Path(host_small_out).read_text(encoding="utf-8"))
+    guest_lines = check_lines(small_log_text)
+    parity_ok = bool(host_lines) and host_lines == guest_lines
+    print(f"CHECK small_view_matches_macos: {'PASS' if parity_ok else 'FAIL'}", flush=True)
+    if not parity_ok:
+        print(f"  host CHECK lines: {host_lines}", flush=True)
+        print(f"  guest CHECK lines: {guest_lines}", flush=True)
+        fails += 1
+
     probe_log = "/tmp/calayer-two-frame.log"
     out = run_guest(
         f"rm -f /tmp/calayer-two-frame-*; HOME=/var/root /usr/local/bin/HB-APP-calayer-two-frame-probe >{probe_log} 2>&1 </dev/null & echo PROBE_PID=$!",
@@ -288,7 +329,7 @@ finally:
             pass
     qerr.close()
 
-print(f"CHECKS=5", flush=True)
+print(f"CHECKS=8", flush=True)
 print(f"FAILS={fails}", flush=True)
 print("HB-APP-CALAYER-TWO-FRAME-PROBE-DONE", flush=True)
 sys.exit(0 if fails == 0 else 1)
