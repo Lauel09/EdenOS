@@ -72,6 +72,8 @@ tier0 | P1-LIVE-71-swift-overlays-clean | host | sh tools/tests/HB-P1-LIVE-71-sw
 
 tier0 | UNIT-NET-QUIC-TRUST | host | sh tools/tests/unittests/network/quic_peer_trust_test.sh
 
+tier0 | UNIT-NET-QUIC-RECEIVE-GATE | host | sh tools/tests/unittests/network/quic_receive_gate_test.sh
+
 tier0 | UNIT-NET-QUIC-RNG | host | sh tools/tests/unittests/network/quic_rng_test.sh
 
 tier0 | UNIT-SEC-SECTRANSPORT-TRUST | host | sh tools/tests/unittests/security/sectransport_missing_trust_test.sh
