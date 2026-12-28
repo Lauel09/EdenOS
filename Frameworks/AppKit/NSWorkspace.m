@@ -15,6 +15,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSAttributedString.h>
 #import <AppKit/NSStringDrawing.h>
 #import <AppKit/NSRaise.h>
+#include "../../CoreServices/LaunchServices/LaunchServices.h"
 extern void LSRecentItemsAddApplication(CFStringRef path);
 #include <dlfcn.h>
 #include <limits.h>
@@ -457,13 +458,50 @@ static NSString *_edenSymbolForNormalizedFileType(NSString *norm) {
 }
 
 -(BOOL)openFile:(NSString *)path {
-   NSInvalidAbstractInvocation();
-   return 0;
+   if (path == nil || [path length] == 0)
+      return NO;
+   if (![[NSFileManager defaultManager] fileExistsAtPath:path])
+      return NO;
+   return LSOpenCFURLRef((CFURLRef)[NSURL fileURLWithPath:path], NULL) == noErr;
 }
 
 -(BOOL)openFile:(NSString *)path withApplication:(NSString *)application {
-   NSInvalidAbstractInvocation();
-   return 0;
+   if (path == nil || [path length] == 0 ||
+       ![[NSFileManager defaultManager] fileExistsAtPath:path])
+      return NO;
+   if (application == nil || [application length] == 0)
+      return [self openFile:path];
+
+   NSURL *appURL = nil;
+   BOOL looksLikePath = [application hasPrefix:@"/"] ||
+                        [application hasSuffix:@".app"] ||
+                        [application rangeOfString:@"/"].location != NSNotFound;
+   if (looksLikePath) {
+      if (![[NSFileManager defaultManager] fileExistsAtPath:application])
+         return NO;
+      appURL = [NSURL fileURLWithPath:application];
+   } else {
+      CFURLRef found = NULL;
+      OSStatus status = LSFindApplicationForInfo(kLSUnknownCreator, NULL,
+                                                 (CFStringRef)application,
+                                                 NULL, &found);
+      if (status != noErr || found == NULL)
+         return NO;
+      appURL = [(NSURL *)found autorelease];
+   }
+
+   LSLaunchURLSpec spec;
+   memset(&spec, 0, sizeof(spec));
+   spec.appURL = (CFURLRef)appURL;
+   const void *items[1] = { (CFURLRef)[NSURL fileURLWithPath:path] };
+   CFArrayRef itemURLs = CFArrayCreate(NULL, items, 1, &kCFTypeArrayCallBacks);
+   if (itemURLs == NULL)
+      return NO;
+   spec.itemURLs = itemURLs;
+   spec.launchFlags = kLSLaunchDefaults;
+   OSStatus status = LSOpenFromURLSpec(&spec, NULL);
+   CFRelease(itemURLs);
+   return status == noErr;
 }
 
 -(BOOL)openTempFile:(NSString *)path {
@@ -482,8 +520,12 @@ static NSString *_edenSymbolForNormalizedFileType(NSString *norm) {
 }
 
 -(BOOL)openURL:(NSURL *)url {
-   NSInvalidAbstractInvocation();
-   return 0;
+   if (url == nil)
+      return NO;
+   if ([url isFileURL] &&
+       ![[NSFileManager defaultManager] fileExistsAtPath:[url path]])
+      return NO;
+   return LSOpenCFURLRef((CFURLRef)url, NULL) == noErr;
 }
 
 -(BOOL)selectFile:(NSString *)path inFileViewerRootedAtPath:(NSString *)rootedAtPath {
