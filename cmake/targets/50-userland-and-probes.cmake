@@ -1105,7 +1105,7 @@ add_custom_target(eden-world-extras DEPENDS
     eden-zsh eden-c27-stage
     eden-libsandbox eden-libpmenergy eden-libpmsample eden-libaprutil eden-libcups eden-login
     ${_eden_swift_extras}
-    eden-ipconfigd eden-configd eden-ifnamer eden-mdnsresponder eden-fseventsd eden-usernoted eden-speexdsp eden-coreaudiod eden-loginwindow
+    eden-ipconfigd eden-mdnsresponder eden-fseventsd eden-usernoted eden-speexdsp eden-coreaudiod eden-loginwindow
     eden-dock eden-systemuiserver ${_eden_reportcrash_extras}
     eden-app-pulse eden-app-beacon eden-app-system-settings eden-app-atlas
     cftest rngtest xpctest mathtest fdntest
@@ -1113,3 +1113,4 @@ add_custom_target(eden-world-extras DEPENDS
     ${_eden_b2_probes}
     ${_eden_ws_extras}
 )
+add_dependencies(eden-world-extras eden-configd eden-ifnamer)
