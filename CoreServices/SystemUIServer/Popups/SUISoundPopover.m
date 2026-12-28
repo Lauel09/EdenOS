@@ -286,7 +286,7 @@ static bool sui_hal_set_default_device(void *ctx, uint32_t deviceId) {
 
 static void sui_hal_open_settings(void *ctx) {
     (void)ctx;
-    (void)sui_open_system_settings();
+    (void)sui_open_system_settings_page("sound");
 }
 #endif
 
