@@ -249,10 +249,28 @@ static void _eden_header_append(char **buf, size_t *len, size_t *cap,
     *len = (size_t)(p - *buf);
 }
 
-static char *_eden_build_extra_headers(id request, id url) {
+static int _eden_parse_content_length(const char *s, uint64_t *out) {
+    if (!s || !out) return 0;
+    while (*s == ' ' || *s == '\t') s++;
+    if (!*s) return 0;
+    uint64_t v = 0;
+    for (; *s; s++) {
+        if (*s < '0' || *s > '9') return 0;
+        unsigned d = (unsigned)(*s - '0');
+        if (v > (~0ULL - d) / 10ULL) return 0;
+        v = v * 10ULL + d;
+    }
+    *out = v;
+    return 1;
+}
+
+static char *_eden_build_extra_headers(id request, id url,
+                                       uint64_t *contentLengthOut, int *hasContentLengthOut) {
     char *out = NULL;
     size_t len = 0, cap = 0;
     int saw_cookie = 0;
+    if (contentLengthOut) *contentLengthOut = 0;
+    if (hasContentLengthOut) *hasContentLengthOut = 0;
 
     id headers = request ? _msg0(request, "allHTTPHeaderFields") : nil;
     if (headers) {
@@ -272,6 +290,14 @@ static char *_eden_build_extra_headers(id request, id url) {
             }
             if (!ks || !ks[0] || !vs) continue;
             if (_eden_header_has_line_break(ks) || _eden_header_has_line_break(vs)) continue;
+            if (strcasecmp(ks, "Content-Length") == 0) {
+                uint64_t cl = 0;
+                if (_eden_parse_content_length(vs, &cl)) {
+                    if (contentLengthOut) *contentLengthOut = cl;
+                    if (hasContentLengthOut) *hasContentLengthOut = 1;
+                }
+                continue;
+            }
             if (_eden_header_name_is_system(ks)) continue;
             if (strcasecmp(ks, "Cookie") == 0) saw_cookie = 1;
             _eden_header_append(&out, &len, &cap, ks, vs);
@@ -298,6 +324,22 @@ static char *_eden_build_extra_headers(id request, id url) {
         }
     }
     return out;
+}
+
+
+static int _eden_stream_read_body(void *ctx, uint8_t *buf, size_t max_len, size_t *out_len) {
+    id stream = (id)ctx;
+    long n;
+    @autoreleasepool {
+        n = ((long(*)(id, SEL, uint8_t *, unsigned long))objc_msgSend)(
+            stream, sel_registerName("read:maxLength:"), buf, (unsigned long)max_len);
+    }
+    if (n < 0) {
+        *out_len = 0;
+        return -1;
+    }
+    *out_len = (size_t)n;
+    return 0;
 }
 
 static void _eden_https_startLoading(id self, SEL _cmd) {
@@ -348,11 +390,14 @@ static void _eden_https_startLoading(id self, SEL _cmd) {
 
     char *host_copy = host_c ? strdup(host_c) : strdup("");
     char *method_copy = (method_c && method_c[0]) ? strdup(method_c) : strdup("GET");
-    char *extra_headers = _eden_build_extra_headers(request, url);
+    uint64_t app_content_length = 0;
+    int has_app_content_length = 0;
+    char *extra_headers = _eden_build_extra_headers(request, url, &app_content_length,
+                                                    &has_app_content_length);
 
     id bodyData = _msg0(request, "HTTPBody");
-    uint8_t *body_copy = NULL;
-    size_t body_len = 0;
+    __block uint8_t *body_copy = NULL;
+    __block size_t body_len = 0;
     if (bodyData) {
         body_len = ((size_t(*)(id, SEL))objc_msgSend)(bodyData, sel_registerName("length"));
         const void *bptr = ((const void *(*)(id, SEL))objc_msgSend)(bodyData, sel_registerName("bytes"));
@@ -361,6 +406,8 @@ static void _eden_https_startLoading(id self, SEL _cmd) {
             if (body_copy) memcpy(body_copy, bptr, body_len);
         }
     }
+    id bodyStream = bodyData ? nil : _msg0(request, "HTTPBodyStream");
+    if (bodyStream) _msg0(bodyStream, "retain");
 
     /* Retain self, client & url across background fetch and runloop delivery. */
     _msg0(self, "retain");
@@ -375,6 +422,7 @@ static void _eden_https_startLoading(id self, SEL _cmd) {
                 free(full_path);
                 free(body_copy);
                 free(extra_headers);
+                if (bodyStream) _msg0(bodyStream, "release");
                 if (url) _msg0(url, "release");
                 _msg0(client, "release");
                 _msg0(self, "release");
@@ -385,8 +433,21 @@ static void _eden_https_startLoading(id self, SEL _cmd) {
             eden_https_result_t *res = (eden_https_result_t *)calloc(1, sizeof(*res));
             int rc = -1;
             if (res) {
-                rc = _eden_https_perform(method_copy, host_copy, port, full_path, extra_headers,
-                                         body_copy, body_len, true, timeout, res);
+                if (bodyStream) {
+                    _msg0(bodyStream, "open");
+                    rc = _eden_https_perform_stream(
+                        method_copy, host_copy, port, full_path, extra_headers,
+                        _eden_stream_read_body, (void *)bodyStream,
+                        has_app_content_length != 0, app_content_length,
+                        true, timeout, res);
+                    _msg0(bodyStream, "close");
+                    _msg0(bodyStream, "release");
+                } else {
+                    rc = _eden_https_perform(method_copy, host_copy, port, full_path, extra_headers,
+                                             body_copy, body_len, true, timeout, res);
+                }
+            } else if (bodyStream) {
+                _msg0(bodyStream, "release");
             }
             free(host_copy);
             free(method_copy);

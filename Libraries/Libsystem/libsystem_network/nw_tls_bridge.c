@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <unistd.h>
 #include <errno.h>
+#include <stdarg.h>
 #include <fcntl.h>
 #include <dlfcn.h>
 #include <poll.h>
@@ -697,6 +698,7 @@ int _nw_tls_handshake_step(nw_tls_session_t *sess, int32_t *out_err, nw_error_do
 ssize_t _nw_tls_read(nw_tls_session_t *sess, void *buf, size_t len) {
     if (!sess || !sess->ssl) return -1;
     if (len > 0x40000000u) len = 0x40000000u;
+    ERR_clear_error();
     int r = SSL_read(sess->ssl, buf, (int)len);
     if (r > 0) return (ssize_t)r;
     int se = SSL_get_error(sess->ssl, r);
@@ -709,6 +711,7 @@ ssize_t _nw_tls_read(nw_tls_session_t *sess, void *buf, size_t len) {
 ssize_t _nw_tls_write(nw_tls_session_t *sess, const void *buf, size_t len) {
     if (!sess || !sess->ssl) return -1;
     if (len > 0x40000000u) len = 0x40000000u;
+    ERR_clear_error();
     int r = SSL_write(sess->ssl, buf, (int)len);
     if (r > 0) return (ssize_t)r;
     int se = SSL_get_error(sess->ssl, r);
@@ -850,9 +853,78 @@ static int _https_headers_have_field(const char *headers, const char *name) {
     return 0;
 }
 
-int _eden_https_perform(const char *method, const char *host, uint16_t port,
+static int _https_hdr_append(char **buf, size_t *len, size_t *cap, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    va_list ap2;
+    va_copy(ap2, ap);
+    int need = vsnprintf(NULL, 0, fmt, ap2);
+    va_end(ap2);
+    if (need < 0) {
+        va_end(ap);
+        return -1;
+    }
+    size_t n = (size_t)need;
+    if (*len + n + 1 > *cap) {
+        size_t ncap = *cap ? *cap : 256;
+        while (ncap < *len + n + 1) ncap *= 2;
+        char *nb = (char *)realloc(*buf, ncap);
+        if (!nb) {
+            va_end(ap);
+            return -1;
+        }
+        *buf = nb;
+        *cap = ncap;
+    }
+    vsnprintf(*buf + *len, *cap - *len, fmt, ap);
+    va_end(ap);
+    *len += n;
+    return 0;
+}
+
+static int _https_write_all(int fd, nw_tls_session_t *tls, const void *buf, size_t len,
+                            int timeout_ms, eden_https_result_t *out) {
+    const uint8_t *p = (const uint8_t *)buf;
+    size_t sent = 0;
+    while (sent < len) {
+        ssize_t n;
+        if (tls) {
+            n = _nw_tls_write(tls, p + sent, len - sent);
+            if (n == -2 || n == -3) {
+                struct pollfd pfd = { .fd = fd, .events = (short)(n == -2 ? POLLIN : POLLOUT) };
+                int pr = poll(&pfd, 1, timeout_ms);
+                if (pr <= 0) {
+                    out->posix_errno = (pr == 0) ? ETIMEDOUT : errno;
+                    return -1;
+                }
+                continue;
+            }
+        } else {
+            n = send(fd, p + sent, len - sent, 0);
+            if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+                struct pollfd pfd = { .fd = fd, .events = POLLOUT };
+                int pr = poll(&pfd, 1, timeout_ms);
+                if (pr <= 0) {
+                    out->posix_errno = (pr == 0) ? ETIMEDOUT : errno;
+                    return -1;
+                }
+                continue;
+            }
+        }
+        if (n <= 0) {
+            out->posix_errno = errno ? errno : EIO;
+            return -1;
+        }
+        sent += (size_t)n;
+    }
+    return 0;
+}
+
+static int _eden_https_perform_common(const char *method, const char *host, uint16_t port,
     const char *path_and_query, const char *extra_headers,
     const uint8_t *req_body, size_t req_body_len,
+    eden_https_body_read_t read_body, void *body_ctx, bool stream_body,
+    bool has_content_length, uint64_t content_length,
     bool use_tls, double timeout_sec, eden_https_result_t *out) {
     memset(out, 0, sizeof(*out));
     int timeout_ms = (timeout_sec > 0.0) ? (int)(timeout_sec * 1000.0) : 15000;
@@ -892,61 +964,114 @@ int _eden_https_perform(const char *method, const char *host, uint16_t port,
         out->tls_version = _nw_tls_get_version(tls);
     }
 
+    bool send_content_length = false;
+    uint64_t declared_length = 0;
+    bool chunked = false;
+    if (stream_body) {
+        if (has_content_length) {
+            send_content_length = true;
+            declared_length = content_length;
+        } else {
+            chunked = true;
+        }
+    } else if (req_body && req_body_len > 0) {
+        send_content_length = true;
+        declared_length = (uint64_t)req_body_len;
+    }
+
     const char *m = (method && method[0]) ? method : "GET";
     const char *p = (path_and_query && path_and_query[0]) ? path_and_query : "/";
     bool default_port = (use_tls && port == 443) || (!use_tls && port == 80);
-    size_t hdr_cap = strlen(m) + strlen(p) + strlen(host) + (extra_headers ? strlen(extra_headers) : 0) + 512;
-    char *req = malloc(hdr_cap + req_body_len);
-    if (!req) {
+    char *hdr = NULL;
+    size_t hlen = 0, hcap = 0;
+    int hdr_err = 0;
+    hdr_err |= _https_hdr_append(&hdr, &hlen, &hcap, "%s %s HTTP/1.1\r\n", m, p);
+    if (default_port)
+        hdr_err |= _https_hdr_append(&hdr, &hlen, &hcap, "Host: %s\r\nConnection: close\r\n", host);
+    else
+        hdr_err |= _https_hdr_append(&hdr, &hlen, &hcap, "Host: %s:%u\r\nConnection: close\r\n",
+                                     host, (unsigned)port);
+    if (!_https_headers_have_field(extra_headers, "User-Agent"))
+        hdr_err |= _https_hdr_append(&hdr, &hlen, &hcap, "User-Agent: EdenOS-CFNetwork/1.0\r\n");
+    if (send_content_length)
+        hdr_err |= _https_hdr_append(&hdr, &hlen, &hcap, "Content-Length: %llu\r\n",
+                                     (unsigned long long)declared_length);
+    else if (chunked)
+        hdr_err |= _https_hdr_append(&hdr, &hlen, &hcap, "Transfer-Encoding: chunked\r\n");
+    if (extra_headers && extra_headers[0])
+        hdr_err |= _https_hdr_append(&hdr, &hlen, &hcap, "%s", extra_headers);
+    hdr_err |= _https_hdr_append(&hdr, &hlen, &hcap, "\r\n");
+    if (hdr_err != 0 || !hdr) {
+        free(hdr);
         if (tls) _nw_tls_destroy(tls);
         close(fd);
         out->posix_errno = ENOMEM;
         return -1;
     }
-    const char *default_ua = _https_headers_have_field(extra_headers, "User-Agent")
-        ? "" : "User-Agent: EdenOS-CFNetwork/1.0\r\n";
-    int hlen = default_port
-        ? snprintf(req, hdr_cap, "%s %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n%s%s",
-            m, p, host, default_ua, extra_headers ? extra_headers : "")
-        : snprintf(req, hdr_cap, "%s %s HTTP/1.1\r\nHost: %s:%u\r\nConnection: close\r\n%s%s",
-            m, p, host, (unsigned)port, default_ua, extra_headers ? extra_headers : "");
-    if (req_body && req_body_len > 0) {
-        hlen += snprintf(req + hlen, hdr_cap - (size_t)hlen, "Content-Length: %zu\r\n", req_body_len);
-    }
-    hlen += snprintf(req + hlen, hdr_cap - (size_t)hlen, "\r\n");
-    if (req_body && req_body_len > 0) {
-        memcpy(req + hlen, req_body, req_body_len);
-        hlen += (int)req_body_len;
-    }
 
-    size_t sent = 0;
-    while (sent < (size_t)hlen) {
-        ssize_t n;
-        if (tls) {
-            n = _nw_tls_write(tls, req + sent, (size_t)hlen - sent);
-            if (n == -2 || n == -3) {
-                struct pollfd pfd = { .fd = fd, .events = (short)(n == -2 ? POLLIN : POLLOUT) };
-                if (poll(&pfd, 1, timeout_ms) <= 0) { n = -1; break; }
-                continue;
-            }
-        } else {
-            n = send(fd, req + sent, (size_t)hlen - sent, 0);
-            if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-                struct pollfd pfd = { .fd = fd, .events = POLLOUT };
-                if (poll(&pfd, 1, timeout_ms) <= 0) { n = -1; break; }
-                continue;
-            }
-        }
-        if (n <= 0) {
-            out->posix_errno = errno ? errno : EIO;
-            free(req);
+    int io_rc = _https_write_all(fd, tls, hdr, hlen, timeout_ms, out);
+    free(hdr);
+    if (io_rc != 0) {
+        if (tls) _nw_tls_destroy(tls);
+        close(fd);
+        return -1;
+    }
+    if (!stream_body) {
+        if (req_body && req_body_len > 0 &&
+            _https_write_all(fd, tls, req_body, req_body_len, timeout_ms, out) != 0) {
             if (tls) _nw_tls_destroy(tls);
             close(fd);
             return -1;
         }
-        sent += (size_t)n;
+    } else {
+        uint8_t *chunk = (uint8_t *)malloc(65536);
+        if (!chunk) {
+            if (tls) _nw_tls_destroy(tls);
+            close(fd);
+            out->posix_errno = ENOMEM;
+            return -1;
+        }
+        uint64_t total = 0;
+        int body_err = 0;
+        for (;;) {
+            size_t got = 0;
+            if (!read_body || read_body(body_ctx, chunk, 65536, &got) != 0 || got > 65536) {
+                body_err = 1;
+                break;
+            }
+            if (got == 0) break;
+            if (send_content_length && (got > declared_length || total > declared_length - got)) {
+                body_err = 1;
+                break;
+            }
+            if (chunked) {
+                char prefix[32];
+                int pn = snprintf(prefix, sizeof(prefix), "%zx\r\n", got);
+                if (pn <= 0 ||
+                    _https_write_all(fd, tls, prefix, (size_t)pn, timeout_ms, out) != 0 ||
+                    _https_write_all(fd, tls, chunk, got, timeout_ms, out) != 0 ||
+                    _https_write_all(fd, tls, "\r\n", 2, timeout_ms, out) != 0) {
+                    body_err = 1;
+                    break;
+                }
+            } else if (_https_write_all(fd, tls, chunk, got, timeout_ms, out) != 0) {
+                body_err = 1;
+                break;
+            }
+            total += got;
+        }
+        free(chunk);
+        if (!body_err && send_content_length && total != declared_length) body_err = 1;
+        if (!body_err && chunked &&
+            _https_write_all(fd, tls, "0\r\n\r\n", 5, timeout_ms, out) != 0)
+            body_err = 1;
+        if (body_err) {
+            if (out->posix_errno == 0) out->posix_errno = EIO;
+            if (tls) _nw_tls_destroy(tls);
+            close(fd);
+            return -1;
+        }
     }
-    free(req);
 
     size_t cap = 16384, total = 0;
     uint8_t *resp = malloc(cap);
@@ -968,14 +1093,16 @@ int _eden_https_perform(const char *method, const char *host, uint16_t port,
             n = _nw_tls_read(tls, resp + total, 8192);
             if (n == -2 || n == -3) {
                 struct pollfd pfd = { .fd = fd, .events = (short)(n == -2 ? POLLIN : POLLOUT) };
-                if (poll(&pfd, 1, timeout_ms) <= 0) break;
+                int pr = poll(&pfd, 1, timeout_ms);
+                if (pr <= 0) break;
                 continue;
             }
         } else {
             n = recv(fd, resp + total, 8192, 0);
             if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
                 struct pollfd pfd = { .fd = fd, .events = POLLIN };
-                if (poll(&pfd, 1, timeout_ms) <= 0) break;
+                int pr = poll(&pfd, 1, timeout_ms);
+                if (pr <= 0) break;
                 continue;
             }
         }
@@ -1027,6 +1154,24 @@ int _eden_https_perform(const char *method, const char *host, uint16_t port,
     }
     free(resp);
     return 0;
+}
+
+int _eden_https_perform(const char *method, const char *host, uint16_t port,
+    const char *path_and_query, const char *extra_headers,
+    const uint8_t *req_body, size_t req_body_len,
+    bool use_tls, double timeout_sec, eden_https_result_t *out) {
+    return _eden_https_perform_common(method, host, port, path_and_query, extra_headers,
+        req_body, req_body_len, NULL, NULL, false, false, 0, use_tls, timeout_sec, out);
+}
+
+int _eden_https_perform_stream(const char *method, const char *host, uint16_t port,
+    const char *path_and_query, const char *extra_headers,
+    eden_https_body_read_t read_body, void *body_ctx,
+    bool has_content_length, uint64_t content_length,
+    bool use_tls, double timeout_sec, eden_https_result_t *out) {
+    return _eden_https_perform_common(method, host, port, path_and_query, extra_headers,
+        NULL, 0, read_body, body_ctx, true, has_content_length, content_length,
+        use_tls, timeout_sec, out);
 }
 
 void _eden_https_result_free(eden_https_result_t *res) {

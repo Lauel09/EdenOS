@@ -38,6 +38,7 @@ typedef struct {
     int (*SSL_set_fd)(void *, int);
     int (*SSL_accept)(void *);
     int (*SSL_read)(void *, void *, int);
+    int (*SSL_get_error)(const void *, int);
     int (*SSL_write)(void *, const void *, int);
     int (*SSL_shutdown)(void *);
 } eden_ossl_t;
@@ -75,6 +76,7 @@ static int eden_ossl_load(eden_ossl_t *o) {
     EDEN_LOAD(SSL_set_fd, SSL_set_fd);
     EDEN_LOAD(SSL_accept, SSL_accept);
     EDEN_LOAD(SSL_read, SSL_read);
+    EDEN_LOAD(SSL_get_error, SSL_get_error);
     EDEN_LOAD(SSL_write, SSL_write);
     EDEN_LOAD(SSL_shutdown, SSL_shutdown);
 #undef EDEN_LOAD
@@ -90,6 +92,95 @@ static int eden_write_temp_file(const char *suffix, const char *data, char *out,
     size_t n = strlen(data);
     int ok = fwrite(data, 1, n, f) == n && fclose(f) == 0;
     return ok ? 0 : -1;
+}
+
+static int eden_write_ca_file(const char *suffix, const char *cert_data, char *out, size_t outsz) {
+    snprintf(out, outsz, "/tmp/eden-https-%d-%s.pem", (int)getpid(), suffix);
+    const char *begin = cert_data;
+    const char *last = NULL;
+    while ((begin = strstr(begin, "-----BEGIN CERTIFICATE-----")) != NULL) {
+        last = begin;
+        begin++;
+    }
+    if (!last)
+        last = cert_data;
+    FILE *f = fopen(out, "wb");
+    if (!f)
+        return -1;
+    size_t n = strlen(last);
+    int ok = fwrite(last, 1, n, f) == n && fclose(f) == 0;
+    return ok ? 0 : -1;
+}
+
+static void eden_sink_hash_update(uint64_t *h, const uint8_t *p, size_t n) {
+    uint64_t v = *h;
+    for (size_t i = 0; i < n; i++) {
+        v ^= p[i];
+        v *= 1099511628211ULL;
+    }
+    *h = v;
+}
+
+typedef struct {
+    uint64_t chunk_rem;
+    char line[64];
+    size_t line_len;
+    int expect_crlf;
+    int zero_seen;
+    int done;
+    int bad;
+} eden_sink_chunk_t;
+
+static void eden_sink_chunk_feed(eden_sink_chunk_t *cs, const uint8_t *p, size_t n, uint64_t *hash,
+                                 uint64_t *bytes) {
+    size_t i = 0;
+    while (i < n && !cs->done && !cs->bad) {
+        if (cs->chunk_rem > 0) {
+            size_t take = n - i;
+            if (take > cs->chunk_rem)
+                take = (size_t)cs->chunk_rem;
+            eden_sink_hash_update(hash, p + i, take);
+            *bytes += take;
+            cs->chunk_rem -= take;
+            i += take;
+            if (cs->chunk_rem == 0)
+                cs->expect_crlf = 2;
+        } else if (cs->expect_crlf > 0) {
+            uint8_t expect = cs->expect_crlf == 2 ? '\r' : '\n';
+            if (p[i] != expect) {
+                cs->bad = 1;
+                break;
+            }
+            i++;
+            cs->expect_crlf--;
+            if (cs->expect_crlf == 0 && cs->zero_seen)
+                cs->done = 1;
+        } else {
+            uint8_t c = p[i++];
+            if (c == '\n') {
+                cs->line[cs->line_len] = '\0';
+                char *endp = NULL;
+                unsigned long long sz = strtoull(cs->line, &endp, 16);
+                if (endp == cs->line || (endp && *endp != '\0')) {
+                    cs->bad = 1;
+                    break;
+                }
+                cs->line_len = 0;
+                if (sz == 0) {
+                    cs->zero_seen = 1;
+                    cs->expect_crlf = 2;
+                } else {
+                    cs->chunk_rem = (uint64_t)sz;
+                }
+            } else if (c != '\r') {
+                if (cs->line_len + 1 >= sizeof(cs->line)) {
+                    cs->bad = 1;
+                    break;
+                }
+                cs->line[cs->line_len++] = (char)c;
+            }
+        }
+    }
 }
 
 static int eden_chunked_complete(const char *buf, size_t len, size_t off) {
@@ -128,10 +219,17 @@ typedef struct {
     void *ctx;
     const char *cert_file;
     const char *key_file;
+    const char *ca_file;
     int lfd;
     uint16_t port;
     int delay_ms;
     int fixed_ok;
+    int sink_upload;
+    volatile uint64_t sink_bytes;
+    volatile uint64_t sink_hash;
+    volatile int sink_chunked;
+    volatile int sink_had_content_length;
+    volatile uint64_t sink_content_length;
     volatile int stop;
     volatile int connections;
     pthread_t thread;
@@ -150,109 +248,220 @@ static void *eden_https_server_loop(void *arg) {
         void *ssl = s->ossl.SSL_new(s->ctx);
         s->ossl.SSL_set_fd(ssl, cfd);
         if (s->ossl.SSL_accept(ssl) == 1) {
-            char *req = NULL;
-            size_t len = 0, cap = 0;
-            char buf[8192];
-            size_t content_length = 0;
-            size_t body_offset = 0;
-            int have_headers = 0;
-            int chunked = 0;
-            while (!s->stop) {
-                int n = s->ossl.SSL_read(ssl, buf, (int)sizeof(buf));
-                if (n <= 0)
-                    break;
-                if (len + (size_t)n + 1 > cap) {
-                    size_t ncap = cap ? cap * 2 : 16384;
-                    while (ncap < len + (size_t)n + 1)
-                        ncap *= 2;
-                    char *nr = (char *)realloc(req, ncap);
-                    if (!nr)
+            if (s->sink_upload) {
+                char *hdr = NULL;
+                size_t hlen = 0, hcap = 0;
+                int have_headers = 0, has_cl = 0, chunked = 0, body_done = 0;
+                size_t content_length = 0;
+                uint64_t hash = 1469598103934665603ULL, bytes = 0;
+                eden_sink_chunk_t cs;
+                memset(&cs, 0, sizeof(cs));
+                while (!s->stop && !body_done) {
+                    char buf[8192];
+                    int n = s->ossl.SSL_read(ssl, buf, (int)sizeof(buf));
+                    if (n <= 0) {
+                        int se = s->ossl.SSL_get_error(ssl, n);
+                        if (se == 2 || se == 3) {
+                            struct pollfd pfd = {.fd = cfd, .events = se == 2 ? POLLIN : POLLOUT};
+                            poll(&pfd, 1, 100);
+                            continue;
+                        }
+                        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+                            continue;
+                        if (n < 0 && errno == EINTR)
+                            continue;
                         break;
-                    req = nr;
-                    cap = ncap;
-                }
-                memcpy(req + len, buf, (size_t)n);
-                len += (size_t)n;
-                req[len] = '\0';
-                if (!have_headers) {
-                    char *end = strstr(req, "\r\n\r\n");
-                    if (end) {
+                    }
+                    if (!have_headers) {
+                        if (hlen + (size_t)n + 1 > hcap) {
+                            size_t ncap = hcap ? hcap * 2 : 16384;
+                            while (ncap < hlen + (size_t)n + 1)
+                                ncap *= 2;
+                            char *nh = (char *)realloc(hdr, ncap);
+                            if (!nh)
+                                break;
+                            hdr = nh;
+                            hcap = ncap;
+                        }
+                        memcpy(hdr + hlen, buf, (size_t)n);
+                        hlen += (size_t)n;
+                        hdr[hlen] = '\0';
+                        char *end = strstr(hdr, "\r\n\r\n");
+                        if (!end)
+                            continue;
                         have_headers = 1;
-                        body_offset = (size_t)(end + 4 - req);
-                        const char *cl = strcasestr(req, "\r\nContent-Length:");
+                        size_t body_off = (size_t)(end + 4 - hdr);
+                        const char *cl = strcasestr(hdr, "\r\nContent-Length:");
                         if (cl && cl < end) {
                             const char *colon = strchr(cl, ':');
                             if (colon) {
-                                cl = colon + 1;
-                                while (*cl == ' ' || *cl == '\t')
-                                    cl++;
-                                content_length = (size_t)strtoull(cl, NULL, 10);
+                                colon++;
+                                while (*colon == ' ' || *colon == '\t')
+                                    colon++;
+                                content_length = (size_t)strtoull(colon, NULL, 10);
+                                has_cl = 1;
                             }
                         }
-                        const char *te = strcasestr(req, "\r\nTransfer-Encoding:");
+                        const char *te = strcasestr(hdr, "\r\nTransfer-Encoding:");
                         if (te && te < end && strcasestr(te, "chunked"))
                             chunked = 1;
-                    }
-                }
-                if (have_headers) {
-                    if (content_length > 0) {
-                        if (len >= body_offset + content_length)
-                            break;
+                        size_t extra = hlen - body_off;
+                        if (has_cl) {
+                            size_t take = extra;
+                            if ((uint64_t)bytes + take > (uint64_t)content_length)
+                                take = (size_t)((uint64_t)content_length - bytes);
+                            eden_sink_hash_update(&hash, (const uint8_t *)hdr + body_off, take);
+                            bytes += take;
+                            if (bytes >= content_length)
+                                body_done = 1;
+                        } else if (chunked) {
+                            eden_sink_chunk_feed(&cs, (const uint8_t *)hdr + body_off, extra, &hash,
+                                                 &bytes);
+                            if (cs.done)
+                                body_done = 1;
+                        } else {
+                            body_done = 1;
+                        }
+                    } else if (has_cl) {
+                        size_t take = (size_t)n;
+                        if ((uint64_t)bytes + take > (uint64_t)content_length)
+                            take = (size_t)((uint64_t)content_length - bytes);
+                        eden_sink_hash_update(&hash, (const uint8_t *)buf, take);
+                        bytes += take;
+                        if (bytes >= content_length)
+                            body_done = 1;
                     } else if (chunked) {
-                        if (eden_chunked_complete(req, len, body_offset))
-                            break;
+                        eden_sink_chunk_feed(&cs, (const uint8_t *)buf, (size_t)n, &hash, &bytes);
+                        if (cs.done)
+                            body_done = 1;
                     } else {
-                        break;
+                        body_done = 1;
                     }
                 }
-            }
-            if (s->delay_ms > 0) {
-                for (int waited = 0; waited < s->delay_ms && !s->stop; waited += 50) {
-                    struct timespec ts = {0, 50 * 1000 * 1000};
-                    nanosleep(&ts, NULL);
-                }
-            }
-            if (!s->stop && req) {
-                char hdr[256];
-                const char *body = "OK";
-                size_t elen = len;
-                if (s->fixed_ok) {
-                    elen = 2;
-                    int hn = snprintf(hdr, sizeof(hdr),
-                                      "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n"
-                                      "Content-Length: %zu\r\nConnection: close\r\n\r\n",
-                                      elen);
-                    size_t off = 0;
-                    while (off < (size_t)hn) {
-                        int w = s->ossl.SSL_write(ssl, hdr + off, hn - (int)off);
+                s->sink_bytes = bytes;
+                s->sink_hash = hash;
+                s->sink_chunked = chunked;
+                s->sink_had_content_length = has_cl;
+                s->sink_content_length = (uint64_t)content_length;
+                if (!s->stop && hdr) {
+                    static const char ok_resp[] =
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n"
+                        "Content-Length: 2\r\nConnection: close\r\n\r\nOK";
+                    size_t off = 0, rlen = sizeof(ok_resp) - 1;
+                    while (off < rlen) {
+                        int w = s->ossl.SSL_write(ssl, ok_resp + off, (int)(rlen - off));
                         if (w <= 0)
                             break;
                         off += (size_t)w;
                     }
-                } else {
-                    int hn = snprintf(hdr, sizeof(hdr),
-                                      "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n"
-                                      "Content-Length: %zu\r\nConnection: close\r\n\r\n",
-                                      elen);
+                    s->ossl.SSL_shutdown(ssl);
+                }
+                free(hdr);
+            } else {
+                char *req = NULL;
+                size_t len = 0, cap = 0;
+                char buf[8192];
+                size_t content_length = 0;
+                size_t body_offset = 0;
+                int have_headers = 0;
+                int chunked = 0;
+                while (!s->stop) {
+                    int n = s->ossl.SSL_read(ssl, buf, (int)sizeof(buf));
+                    if (n <= 0)
+                        break;
+                    if (len + (size_t)n + 1 > cap) {
+                        size_t ncap = cap ? cap * 2 : 16384;
+                        while (ncap < len + (size_t)n + 1)
+                            ncap *= 2;
+                        char *nr = (char *)realloc(req, ncap);
+                        if (!nr)
+                            break;
+                        req = nr;
+                        cap = ncap;
+                    }
+                    memcpy(req + len, buf, (size_t)n);
+                    len += (size_t)n;
+                    req[len] = '\0';
+                    if (!have_headers) {
+                        char *end = strstr(req, "\r\n\r\n");
+                        if (end) {
+                            have_headers = 1;
+                            body_offset = (size_t)(end + 4 - req);
+                            const char *cl = strcasestr(req, "\r\nContent-Length:");
+                            if (cl && cl < end) {
+                                const char *colon = strchr(cl, ':');
+                                if (colon) {
+                                    cl = colon + 1;
+                                    while (*cl == ' ' || *cl == '\t')
+                                        cl++;
+                                    content_length = (size_t)strtoull(cl, NULL, 10);
+                                }
+                            }
+                            const char *te = strcasestr(req, "\r\nTransfer-Encoding:");
+                            if (te && te < end && strcasestr(te, "chunked"))
+                                chunked = 1;
+                        }
+                    }
+                    if (have_headers) {
+                        if (content_length > 0) {
+                            if (len >= body_offset + content_length)
+                                break;
+                        } else if (chunked) {
+                            if (eden_chunked_complete(req, len, body_offset))
+                                break;
+                        } else {
+                            break;
+                        }
+                    }
+                }
+                if (s->delay_ms > 0) {
+                    for (int waited = 0; waited < s->delay_ms && !s->stop; waited += 50) {
+                        struct timespec ts = {0, 50 * 1000 * 1000};
+                        nanosleep(&ts, NULL);
+                    }
+                }
+                if (!s->stop && req) {
+                    char hdr[256];
+                    const char *body = "OK";
+                    size_t elen = len;
+                    if (s->fixed_ok) {
+                        elen = 2;
+                        int hn = snprintf(hdr, sizeof(hdr),
+                                          "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n"
+                                          "Content-Length: %zu\r\nConnection: close\r\n\r\n",
+                                          elen);
+                        size_t off = 0;
+                        while (off < (size_t)hn) {
+                            int w = s->ossl.SSL_write(ssl, hdr + off, hn - (int)off);
+                            if (w <= 0)
+                                break;
+                            off += (size_t)w;
+                        }
+                    } else {
+                        int hn = snprintf(hdr, sizeof(hdr),
+                                          "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n"
+                                          "Content-Length: %zu\r\nConnection: close\r\n\r\n",
+                                          elen);
+                        size_t off = 0;
+                        while (off < (size_t)hn) {
+                            int w = s->ossl.SSL_write(ssl, hdr + off, hn - (int)off);
+                            if (w <= 0)
+                                break;
+                            off += (size_t)w;
+                        }
+                        body = req;
+                    }
                     size_t off = 0;
-                    while (off < (size_t)hn) {
-                        int w = s->ossl.SSL_write(ssl, hdr + off, hn - (int)off);
+                    while (off < elen) {
+                        int w = s->ossl.SSL_write(ssl, body + off, (int)(elen - off));
                         if (w <= 0)
                             break;
                         off += (size_t)w;
                     }
-                    body = req;
+                    s->ossl.SSL_shutdown(ssl);
                 }
-                size_t off = 0;
-                while (off < elen) {
-                    int w = s->ossl.SSL_write(ssl, body + off, (int)(elen - off));
-                    if (w <= 0)
-                        break;
-                    off += (size_t)w;
-                }
-                s->ossl.SSL_shutdown(ssl);
+                free(req);
             }
-            free(req);
         }
         s->ossl.SSL_free(ssl);
         close(cfd);
@@ -260,22 +469,27 @@ static void *eden_https_server_loop(void *arg) {
     return NULL;
 }
 
-static int eden_https_server_start(eden_https_server_t *s, const char *cert_data,
-                                   const char *key_data, int delay_ms, int fixed_ok) {
+static int eden_https_server_start_ex(eden_https_server_t *s, const char *cert_data,
+                                      const char *key_data, int delay_ms, int fixed_ok,
+                                      int sink_upload) {
     memset(s, 0, sizeof(*s));
     signal(SIGPIPE, SIG_IGN);
     static int server_seq = 0;
     int seq = ++server_seq;
-    char certf[256], keyf[256], ctag[32], ktag[32];
+    char certf[256], keyf[256], caf[256], ctag[32], ktag[32], catag[32];
     snprintf(ctag, sizeof(ctag), "cert-%d", seq);
     snprintf(ktag, sizeof(ktag), "key-%d", seq);
+    snprintf(catag, sizeof(catag), "ca-%d", seq);
     if (eden_write_temp_file(ctag, cert_data, certf, sizeof(certf)) != 0 ||
-        eden_write_temp_file(ktag, key_data, keyf, sizeof(keyf)) != 0)
+        eden_write_temp_file(ktag, key_data, keyf, sizeof(keyf)) != 0 ||
+        eden_write_ca_file(catag, cert_data, caf, sizeof(caf)) != 0)
         return -1;
     s->cert_file = strdup(certf);
     s->key_file = strdup(keyf);
+    s->ca_file = strdup(caf);
     s->delay_ms = delay_ms;
     s->fixed_ok = fixed_ok;
+    s->sink_upload = sink_upload;
     if (eden_ossl_load(&s->ossl) != 0)
         return -1;
     s->ctx = s->ossl.SSL_CTX_new(s->ossl.TLS_server_method());
@@ -306,6 +520,11 @@ static int eden_https_server_start(eden_https_server_t *s, const char *cert_data
     return 0;
 }
 
+static inline int eden_https_server_start(eden_https_server_t *s, const char *cert_data,
+                                          const char *key_data, int delay_ms, int fixed_ok) {
+    return eden_https_server_start_ex(s, cert_data, key_data, delay_ms, fixed_ok, 0);
+}
+
 static void eden_https_server_stop(eden_https_server_t *s) {
     if (!s || !s->ctx)
         return;
@@ -319,8 +538,11 @@ static void eden_https_server_stop(eden_https_server_t *s) {
         unlink(s->cert_file);
     if (s->key_file)
         unlink(s->key_file);
+    if (s->ca_file)
+        unlink(s->ca_file);
     free((void *)s->cert_file);
     free((void *)s->key_file);
+    free((void *)s->ca_file);
     s->ctx = NULL;
 }
 
