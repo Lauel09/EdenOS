@@ -56,3 +56,4 @@ APPKIT-nswindow-titlebar-group-a | tools/tests/apitests/appkit/nswindow_titlebar
 APPKIT-group-a-firefox | tools/tests/apitests/appkit/appkit_group_a_firefox_test.m | AppKit Foundation | 120
 APPKIT-group-c-firefox | tools/tests/apitests/appkit/appkit_group_c_firefox_test.m | AppKit Foundation | 120
 QUARTZCORE-calayer-firefox-props | tools/tests/apitests/quartzcore/calayer_firefox_props_test.m | QuartzCore Foundation | 120
+NET-https-headers | tools/tests/apitests/network/nsurl_https_headers_test.m | Foundation | 120

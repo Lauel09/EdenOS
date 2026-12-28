@@ -35,6 +35,9 @@ static pthread_mutex_t s_state_init_lock = PTHREAD_MUTEX_INITIALIZER;
 static id _msg0(id o, const char *s) {
     return ((id(*)(id, SEL))objc_msgSend)(o, sel_registerName(s));
 }
+static id _msg1(id o, const char *s, id a1) {
+    return ((id(*)(id, SEL, id))objc_msgSend)(o, sel_registerName(s), a1);
+}
 static id _msg2(id o, const char *s, id a1, id a2) {
     return ((id(*)(id, SEL, id, id))objc_msgSend)(o, sel_registerName(s), a1, a2);
 }
@@ -209,6 +212,94 @@ static id _build_headers_dict(const char *raw_headers) {
     return dict;
 }
 
+
+static int _eden_header_name_is_system(const char *name) {
+    return strcasecmp(name, "Host") == 0 ||
+           strcasecmp(name, "Content-Length") == 0 ||
+           strcasecmp(name, "Connection") == 0 ||
+           strcasecmp(name, "Transfer-Encoding") == 0;
+}
+
+static int _eden_header_has_line_break(const char *s) {
+    return s && (strchr(s, '\r') != NULL || strchr(s, '\n') != NULL);
+}
+
+static void _eden_header_append(char **buf, size_t *len, size_t *cap,
+                                const char *name, const char *value) {
+    size_t nl = strlen(name), vl = strlen(value);
+    size_t need = *len + nl + 2 + vl + 2 + 1;
+    if (need > *cap) {
+        size_t ncap = *cap ? *cap : 512;
+        while (ncap < need) ncap *= 2;
+        char *nb = (char *)realloc(*buf, ncap);
+        if (!nb) return;
+        *buf = nb;
+        *cap = ncap;
+    }
+    char *p = *buf + *len;
+    memcpy(p, name, nl);
+    p += nl;
+    *p++ = ':';
+    *p++ = ' ';
+    if (vl) memcpy(p, value, vl);
+    p += vl;
+    *p++ = '\r';
+    *p++ = '\n';
+    *p = '\0';
+    *len = (size_t)(p - *buf);
+}
+
+static char *_eden_build_extra_headers(id request, id url) {
+    char *out = NULL;
+    size_t len = 0, cap = 0;
+    int saw_cookie = 0;
+
+    id headers = request ? _msg0(request, "allHTTPHeaderFields") : nil;
+    if (headers) {
+        id keys = _msg0(headers, "allKeys");
+        unsigned long count = keys
+            ? ((unsigned long(*)(id, SEL))objc_msgSend)(keys, sel_registerName("count"))
+            : 0;
+        for (unsigned long i = 0; i < count; i++) {
+            id k = ((id(*)(id, SEL, unsigned long))objc_msgSend)(
+                keys, sel_registerName("objectAtIndex:"), i);
+            id v = k ? _msg1(headers, "objectForKey:", k) : nil;
+            const char *ks = _utf8(k);
+            const char *vs = _utf8(v);
+            if (!vs && v) {
+                id desc = _msg0(v, "description");
+                vs = _utf8(desc);
+            }
+            if (!ks || !ks[0] || !vs) continue;
+            if (_eden_header_has_line_break(ks) || _eden_header_has_line_break(vs)) continue;
+            if (_eden_header_name_is_system(ks)) continue;
+            if (strcasecmp(ks, "Cookie") == 0) saw_cookie = 1;
+            _eden_header_append(&out, &len, &cap, ks, vs);
+        }
+    }
+
+    if (!saw_cookie && request && url) {
+        BOOL handle_cookies = ((BOOL(*)(id, SEL))objc_msgSend)(
+            request, sel_registerName("HTTPShouldHandleCookies"));
+        if (handle_cookies) {
+            Class storage_cls = objc_getClass("NSHTTPCookieStorage");
+            Class cookie_cls = objc_getClass("NSHTTPCookie");
+            id storage = storage_cls ? _msg0((id)storage_cls, "sharedHTTPCookieStorage") : nil;
+            id cookies = storage ? _msg1(storage, "cookiesForURL:", url) : nil;
+            id fields = (cookie_cls && cookies)
+                ? _msg1((id)cookie_cls, "requestHeaderFieldsWithCookies:", cookies)
+                : nil;
+            id cookie_key = _nsstr("Cookie");
+            id cookie_val = fields && cookie_key ? _msg1(fields, "objectForKey:", cookie_key) : nil;
+            const char *cv = _utf8(cookie_val);
+            if (cv && cv[0] && !_eden_header_has_line_break(cv)) {
+                _eden_header_append(&out, &len, &cap, "Cookie", cv);
+            }
+        }
+    }
+    return out;
+}
+
 static void _eden_https_startLoading(id self, SEL _cmd) {
     (void)_cmd;
     id request = _msg0(self, "request");
@@ -257,6 +348,7 @@ static void _eden_https_startLoading(id self, SEL _cmd) {
 
     char *host_copy = host_c ? strdup(host_c) : strdup("");
     char *method_copy = (method_c && method_c[0]) ? strdup(method_c) : strdup("GET");
+    char *extra_headers = _eden_build_extra_headers(request, url);
 
     id bodyData = _msg0(request, "HTTPBody");
     uint8_t *body_copy = NULL;
@@ -282,6 +374,7 @@ static void _eden_https_startLoading(id self, SEL _cmd) {
                 free(method_copy);
                 free(full_path);
                 free(body_copy);
+                free(extra_headers);
                 if (url) _msg0(url, "release");
                 _msg0(client, "release");
                 _msg0(self, "release");
@@ -292,13 +385,14 @@ static void _eden_https_startLoading(id self, SEL _cmd) {
             eden_https_result_t *res = (eden_https_result_t *)calloc(1, sizeof(*res));
             int rc = -1;
             if (res) {
-                rc = _eden_https_perform(method_copy, host_copy, port, full_path, NULL,
+                rc = _eden_https_perform(method_copy, host_copy, port, full_path, extra_headers,
                                          body_copy, body_len, true, timeout, res);
             }
             free(host_copy);
             free(method_copy);
             free(full_path);
             free(body_copy);
+            free(extra_headers);
 
             CFRunLoopRef target_rl = NULL;
             CFMutableArrayRef cf_modes = NULL;

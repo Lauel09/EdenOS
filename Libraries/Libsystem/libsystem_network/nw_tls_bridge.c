@@ -835,6 +835,21 @@ static void _dechunk_body(uint8_t *buf, size_t len, uint8_t **out_buf, size_t *o
     *out_len = w;
 }
 
+static int _https_headers_have_field(const char *headers, const char *name) {
+    if (!headers || !name) return 0;
+    size_t nlen = strlen(name);
+    const char *p = headers;
+    while (*p) {
+        const char *eol = strstr(p, "\r\n");
+        size_t llen = eol ? (size_t)(eol - p) : strlen(p);
+        if (llen > nlen && strncasecmp(p, name, nlen) == 0 && p[nlen] == ':')
+            return 1;
+        if (!eol) break;
+        p = eol + 2;
+    }
+    return 0;
+}
+
 int _eden_https_perform(const char *method, const char *host, uint16_t port,
     const char *path_and_query, const char *extra_headers,
     const uint8_t *req_body, size_t req_body_len,
@@ -888,11 +903,13 @@ int _eden_https_perform(const char *method, const char *host, uint16_t port,
         out->posix_errno = ENOMEM;
         return -1;
     }
+    const char *default_ua = _https_headers_have_field(extra_headers, "User-Agent")
+        ? "" : "User-Agent: EdenOS-CFNetwork/1.0\r\n";
     int hlen = default_port
-        ? snprintf(req, hdr_cap, "%s %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\nUser-Agent: EdenOS-CFNetwork/1.0\r\n%s",
-            m, p, host, extra_headers ? extra_headers : "")
-        : snprintf(req, hdr_cap, "%s %s HTTP/1.1\r\nHost: %s:%u\r\nConnection: close\r\nUser-Agent: EdenOS-CFNetwork/1.0\r\n%s",
-            m, p, host, (unsigned)port, extra_headers ? extra_headers : "");
+        ? snprintf(req, hdr_cap, "%s %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n%s%s",
+            m, p, host, default_ua, extra_headers ? extra_headers : "")
+        : snprintf(req, hdr_cap, "%s %s HTTP/1.1\r\nHost: %s:%u\r\nConnection: close\r\n%s%s",
+            m, p, host, (unsigned)port, default_ua, extra_headers ? extra_headers : "");
     if (req_body && req_body_len > 0) {
         hlen += snprintf(req + hlen, hdr_cap - (size_t)hlen, "Content-Length: %zu\r\n", req_body_len);
     }
