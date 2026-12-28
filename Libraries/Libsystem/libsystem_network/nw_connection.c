@@ -332,6 +332,7 @@ static void _conn_attach_sources_locked(struct nw_connection_s *c) {
 /* ---- QUIC helpers ---- */
 
 static void _conn_quic_drain_rx_locked(struct nw_connection_s *c) {
+    if (!c->quic_ready) return;
     while (c->recv_head && c->quic_rx_head) {
         struct nw_recv_req *rr = c->recv_head;
         struct nw_quic_rx_chunk *qc = c->quic_rx_head;
@@ -432,7 +433,8 @@ static void _conn_quic_start_client_locked(struct nw_connection_s *c) {
 
     nw_quic_data_cb_t data_cb = ^(uint64_t stream_id, const uint8_t *data, size_t len, bool fin) {
         pthread_mutex_lock(&c->lock);
-        if (c->state == nw_connection_state_cancelled) {
+        if (c->state == nw_connection_state_cancelled ||
+            c->state == nw_connection_state_failed) {
             pthread_mutex_unlock(&c->lock);
             return;
         }
@@ -1121,7 +1123,8 @@ void nw_connection_start(nw_connection_t connection) {
                 };
                 nw_quic_data_cb_t data_cb = ^(uint64_t stream_id, const uint8_t *data, size_t len, bool fin) {
                     pthread_mutex_lock(&connection->lock);
-                    if (connection->state != nw_connection_state_cancelled) {
+                    if (connection->state != nw_connection_state_cancelled &&
+                        connection->state != nw_connection_state_failed) {
                         struct nw_quic_rx_chunk *qc = calloc(1, sizeof(*qc));
                         if (qc) {
                             qc->stream_id = stream_id;

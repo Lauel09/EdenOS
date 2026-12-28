@@ -70,6 +70,22 @@ tier0 | UNIT-DOCK-PART1     | host | sh tools/tests/unittests/dock/dock_unit_gat
 tier0 | APP-0-HOST-REF      | host | sh tools/tests/desktop-e2e/app-score.sh --host-ref
 tier0 | P1-LIVE-71-swift-overlays-clean | host | sh tools/tests/HB-P1-LIVE-71-swift-overlays-clean-gate.sh
 
+tier0 | UNIT-NET-QUIC-TRUST | host | sh tools/tests/unittests/network/quic_peer_trust_test.sh
+
+tier0 | UNIT-NET-QUIC-RECEIVE-GATE | host | sh tools/tests/unittests/network/quic_receive_gate_test.sh
+
+tier0 | UNIT-NET-QUIC-RNG | host | sh tools/tests/unittests/network/quic_rng_test.sh
+
+tier0 | UNIT-SEC-SECTRANSPORT-TRUST | host | sh tools/tests/unittests/security/sectransport_missing_trust_test.sh
+
+tier0 | UNIT-AIRPORTD-HANDSHAKE | host | sh tools/tests/unittests/airportd/airportd_handshake_test.sh
+
+tier0 | UNIT-REPORTCRASH-FILE | host | sh tools/tests/unittests/reportcrash/reportcrash_file_test.sh
+
+tier0 | UNIT-DA-AUTH | host | sh tools/tests/unittests/diskarbitration/da_auth_test.sh
+
+tier0 | UNIT-CFPREFSD-AUTH | host | sh tools/tests/unittests/cfprefsd/cfp_auth_test.sh
+
 # --- Tier 1: Core Kernel, Libsystem, Foundation, Graphics, Media, Observability ---
 tier1 | P8-PERF-1-boot      | both | bash tools/tests/HB-P8-PERF-1-boot-latency-gate.sh --arch {ARCH}
 tier1 | P8-ACCEL-4-compress | both | sh tools/tests/HB-P8-ACCEL-4-compression-gate.sh --arch {ARCH}
