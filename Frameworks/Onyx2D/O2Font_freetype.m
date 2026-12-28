@@ -853,8 +853,9 @@ static NSString *O2FontFamilyAlias(NSString *normalized) {
    if([normalized hasPrefix:@"courier"] || [normalized hasPrefix:@"nimbusmono"] ||
       [normalized hasPrefix:@"liberationmono"])
     return @"liberationmono";
+   if([normalized hasPrefix:@"menlo"] || [normalized hasPrefix:@"monaco"])
+    return @"dejavusansmono";
    if([normalized hasPrefix:@".applesystemuifontmonospaced"] ||
-      [normalized hasPrefix:@"menlo"] || [normalized hasPrefix:@"monaco"] ||
       [normalized hasPrefix:@"sfmono"] || [normalized hasPrefix:@"andalemono"] ||
       [normalized hasPrefix:@"uimonospace"] || [normalized isEqualToString:@"monospace"] ||
       [normalized hasPrefix:@"jetbrainsmono"])

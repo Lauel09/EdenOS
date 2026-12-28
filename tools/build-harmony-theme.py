@@ -230,11 +230,19 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Compile EdenOS HarmonyTheme.car")
     ap.add_argument("--arch", choices=("arm64", "amd64", "both"), default="both")
     ap.add_argument(
+        "--sysroot",
+        default=None,
+        help="Explicit sysroot directory (overrides ../build/sysroot-<arch>; requires single --arch)",
+    )
+    ap.add_argument(
         "--tokens",
         default=None,
         help="Path to harmony-tokens.json (default: Resources/HarmonyTheme/harmony-tokens.json)",
     )
     args = ap.parse_args()
+
+    if args.sysroot and args.arch == "both":
+        ap.error("--sysroot requires --arch arm64 or --arch amd64")
 
     root = Path(__file__).resolve().parent.parent
     build = root.parent / "build"
@@ -248,7 +256,7 @@ def main() -> int:
 
     arches = ("arm64", "amd64") if args.arch == "both" else (args.arch,)
     for arch in arches:
-        sysroot = build / f"sysroot-{arch}"
+        sysroot = Path(args.sysroot) if args.sysroot else (build / f"sysroot-{arch}")
         stage_bundle(sysroot, car_bytes)
         print(
             f"HarmonyTheme [{arch}]: staged SystemAppearance.bundle/Contents/Resources/HarmonyTheme.car "

@@ -23,7 +23,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)dealloc {
-	[_session release];
+	[(id)_session release];
    [_sheet release];
    [super dealloc];
 }
@@ -54,8 +54,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 - (void)setModalSession:(NSModalSession)session
 {
-	[session retain];
-	[_session release];
+	[(id)session retain];
+	[(id)_session release];
 	_session = session;
 }
 

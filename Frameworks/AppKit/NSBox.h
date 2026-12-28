@@ -10,7 +10,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSFont;
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSTitlePosition) {
     NSNoTitle,
     NSAboveTop,
     NSAtTop,
@@ -18,15 +18,15 @@ typedef enum {
     NSAboveBottom,
     NSAtBottom,
     NSBelowBottom,
-} NSTitlePosition;
+};
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSBoxType) {
     NSBoxPrimary,
     NSBoxSecondary,
     NSBoxSeparator,
     NSBoxOldStyle,
     NSBoxCustom
-} NSBoxType;
+};
 
 @interface NSBox : NSView {
     NSBoxType _boxType;

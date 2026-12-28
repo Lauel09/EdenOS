@@ -687,7 +687,8 @@ static const CGFloat kBCFooterHeight = 32.0;
                                                        defer:NO];
     self.window.title = @"";
     self.window.keyHandler = self;
-    [self.window setLevel:NSFloatingWindowLevel];
+    /* Beacon is an ordinary app window (normal level 0); only real floating
+     * panels and modal alerts use NSFloatingWindowLevel / NSModalPanelWindowLevel. */
     [self.window setReleasedWhenClosed:NO];
     [self.window setOpaque:NO];
     [self.window setBackgroundColor:[NSColor clearColor]];

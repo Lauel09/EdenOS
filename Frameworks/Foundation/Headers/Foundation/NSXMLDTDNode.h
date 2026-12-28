@@ -8,7 +8,28 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <Foundation/NSXMLNode.h>
 
-typedef int NSXMLDTDNodeKind;
+typedef NS_ENUM(NSUInteger, NSXMLDTDNodeKind) {
+    NSXMLEntityGeneralKind = 1,
+    NSXMLEntityParsedKind,
+    NSXMLEntityUnparsedKind,
+    NSXMLEntityParameterKind,
+    NSXMLEntityPredefined,
+    NSXMLAttributeCDATAKind,
+    NSXMLAttributeIDKind,
+    NSXMLAttributeIDRefKind,
+    NSXMLAttributeIDRefsKind,
+    NSXMLAttributeEntityKind,
+    NSXMLAttributeEntitiesKind,
+    NSXMLAttributeNMTokenKind,
+    NSXMLAttributeNMTokensKind,
+    NSXMLAttributeEnumerationKind,
+    NSXMLAttributeNotationKind,
+    NSXMLElementDeclarationUndefinedKind,
+    NSXMLElementDeclarationEmptyKind,
+    NSXMLElementDeclarationAnyKind,
+    NSXMLElementDeclarationMixedKind,
+    NSXMLElementDeclarationElementKind
+};
 
 @interface NSXMLDTDNode : NSXMLNode {
     NSXMLDTDNodeKind _dtdKind;

@@ -107,7 +107,7 @@ APPKIT_EXPORT NSWorkspaceLaunchConfigurationKey const NSWorkspaceLaunchConfigura
 
 - (BOOL)selectFile:(NSString *)path inFileViewerRootedAtPath:(NSString *)rootedAtPath;
 - (void)slideImage:(NSImage *)image from:(NSPoint)from to:(NSPoint)to;
-- (BOOL)performFileOperation:(NSString *)operation source:(NSString *)source destination:(NSString *)destination files:(NSArray *)files tag:(int *)tag;
+- (BOOL)performFileOperation:(NSString *)operation source:(NSString *)source destination:(NSString *)destination files:(NSArray *)files tag:(NSInteger *)tag;
 
 - (BOOL)getFileSystemInfoForPath:(NSString *)path isRemovable:(BOOL *)isRemovable isWritable:(BOOL *)isWritable isUnmountable:(BOOL *)isUnmountable description:(NSString **)description type:(NSString **)type;
 
@@ -148,7 +148,7 @@ APPKIT_EXPORT NSWorkspaceLaunchConfigurationKey const NSWorkspaceLaunchConfigura
 - (NSDictionary *)activeApplication;
 - (void)hideOtherApplications;
 
-- (int)extendPowerOffBy:(int)milliseconds;
+- (NSInteger)extendPowerOffBy:(NSInteger)milliseconds;
 
 - (NSURL *)URLForApplicationToOpenURL:(NSURL *)url;
 - (NSArray *)URLsForApplicationsToOpenURL:(NSURL *)url;

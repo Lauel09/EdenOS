@@ -18,7 +18,7 @@ FOUNDATION_EXPORT NSString * const NSURLAuthenticationMethodServerTrust;
 
 @interface NSURLProtectionSpace : NSObject <NSCopying> {
     NSString *_host;
-    int _port;
+    NSInteger _port;
     NSString *_protocol;
     NSString *_realm;
     NSString *_authenticationMethod;
@@ -26,11 +26,11 @@ FOUNDATION_EXPORT NSString * const NSURLAuthenticationMethodServerTrust;
     SecTrustRef _serverTrust;
 }
 
-- initWithHost:(NSString *)host port:(int)port protocol:(NSString *)protocol realm:(NSString *)realm authenticationMethod:(NSString *)authenticationMethod;
-- initWithProxyHost:(NSString *)host port:(int)port protocol:(NSString *)protocol realm:(NSString *)realm authenticationMethod:(NSString *)authenticationMethod;
+- initWithHost:(NSString *)host port:(NSInteger)port protocol:(NSString *)protocol realm:(NSString *)realm authenticationMethod:(NSString *)authenticationMethod;
+- initWithProxyHost:(NSString *)host port:(NSInteger)port protocol:(NSString *)protocol realm:(NSString *)realm authenticationMethod:(NSString *)authenticationMethod;
 
 - (NSString *)host;
-- (int)port;
+- (NSInteger)port;
 - (NSString *)protocol;
 - (NSString *)realm;
 - (NSString *)authenticationMethod;

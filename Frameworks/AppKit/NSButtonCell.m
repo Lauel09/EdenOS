@@ -135,13 +135,13 @@ static const float kImageMargin = 2.;
    [coder encodeObject:_titleOrAttributedTitle forKey:@"NSButtonCell title"];
    [coder encodeObject:_alternateTitle forKey:@"NSButtonCell alternateTitle"];
    [coder encodeInt:_imagePosition forKey:@"NSButtonCell imagePosition"];
-   [coder encodeInt:_highlightsBy forKey:@"NSButtonCell highlightsBy"];
-   [coder encodeInt:_showsStateBy forKey:@"NSButtonCell showsStateBy"];
+   [coder encodeInteger:_highlightsBy forKey:@"NSButtonCell highlightsBy"];
+   [coder encodeInteger:_showsStateBy forKey:@"NSButtonCell showsStateBy"];
    [coder encodeBool:_isTransparent forKey:@"NSButtonCell transparent"];
    [coder encodeBool:_imageDimsWhenDisabled forKey:@"NSButtonCell imageDimsWhenDisabled"];
    [coder encodeObject:_alternateImage forKey:@"NSButtonCell alternateImage"];
    [coder encodeObject:_keyEquivalent forKey:@"NSButtonCell keyEquivalent"];
-   [coder encodeInt:_keyEquivalentModifierMask forKey:@"NSButtonCell keyEquivalentModifierMask"];
+   [coder encodeInteger:_keyEquivalentModifierMask forKey:@"NSButtonCell keyEquivalentModifierMask"];
 }
 
 -initWithCoder:(NSCoder *)coder {
@@ -392,11 +392,11 @@ static char _edenButtonTypeAssocKey;
    return [[[NSAttributedString alloc] initWithString:[self alternateTitle] attributes:attributes] autorelease];
 }
 
--(int)highlightsBy {
+-(NSUInteger)highlightsBy {
    return _highlightsBy;
 }
 
--(int)showsStateBy {
+-(NSUInteger)showsStateBy {
    return _showsStateBy;
 }
 
@@ -404,7 +404,7 @@ static char _edenButtonTypeAssocKey;
    return _imageDimsWhenDisabled;
 }
 
--(unsigned)keyEquivalentModifierMask {
+-(NSUInteger)keyEquivalentModifierMask {
    return _keyEquivalentModifierMask;
 }
 
@@ -503,11 +503,11 @@ static char _edenButtonTypeAssocKey;
    NSUnimplementedMethod();
 }
 
--(void)setHighlightsBy:(int)type {
+-(void)setHighlightsBy:(NSUInteger)type {
    _highlightsBy=type;
 }
 
--(void)setShowsStateBy:(int)type {
+-(void)setShowsStateBy:(NSUInteger)type {
    _showsStateBy=type;
 }
 
@@ -515,7 +515,7 @@ static char _edenButtonTypeAssocKey;
    _imageDimsWhenDisabled=flag;
 }
 
--(void)setKeyEquivalentModifierMask:(unsigned)mask {
+-(void)setKeyEquivalentModifierMask:(NSUInteger)mask {
    _keyEquivalentModifierMask=mask;
 }
 

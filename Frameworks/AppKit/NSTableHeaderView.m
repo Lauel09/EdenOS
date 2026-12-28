@@ -39,16 +39,16 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     return _tableView;
 }
 
--(int)resizedColumn {
+-(NSInteger)resizedColumn {
     return _resizedColumn;
 }
 
--(int)draggedColumn {
+-(NSInteger)draggedColumn {
     NSUnimplementedMethod();
     return -1;
 }
 
--(float)draggedDistance {
+-(CGFloat)draggedDistance {
     NSUnimplementedMethod();
     return -1;
 }
@@ -57,14 +57,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     _tableView = tableView;
 }
 
--(NSRect)headerRectOfColumn:(int)column {
+-(NSRect)headerRectOfColumn:(NSInteger)column {
     NSArray *tableColumns = [_tableView tableColumns];
     NSRect headerRect = _bounds;
 
-    if (column < 0 || column >= (int)[tableColumns count]) {
+    if (column < 0 || column >= (NSInteger)[tableColumns count]) {
         [NSException raise:NSInternalInconsistencyException
-                    format:@"headerRectOfColumn: invalid index %d (valid {%d, %lu})",
-            column, 0, (unsigned long)[tableColumns count]];
+                    format:@"headerRectOfColumn: invalid index %ld (valid {%d, %lu})",
+            (long)column, 0, (unsigned long)[tableColumns count]];
     }
 
     NSRect colRect = [_tableView rectOfColumn:column];
@@ -76,8 +76,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     return headerRect;
 }
 
--(int)columnAtPoint:(NSPoint)point {
-    int i, count = [[_tableView tableColumns] count];
+-(NSInteger)columnAtPoint:(NSPoint)point {
+    NSInteger i, count = (NSInteger)[[_tableView tableColumns] count];
 
     for (i = 0; i < count; ++i) {
         if (NSMouseInRect(point, [self headerRectOfColumn:i],[self isFlipped]))
@@ -90,7 +90,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 -(void)drawRect:(NSRect)rect {
     (void)rect;
     NSArray *tableColumns = [_tableView tableColumns];
-    int i, count = (int)[tableColumns count];
+    NSInteger i, count = (NSInteger)[tableColumns count];
 
     [[self graphicsStyle] drawTableViewCornerInRect:_bounds];
 
@@ -106,7 +106,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     }
 }
 
--(NSRect)_resizeRectAfterColumn:(int)column {
+-(NSRect)_resizeRectAfterColumn:(NSInteger)column {
     NSRect rect=[self headerRectOfColumn:column];
 
     rect.origin.x = NSMaxX(rect) - 3;
@@ -115,7 +115,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     return rect;
 }
 
--(NSRect)_resizeRectBeforeColumn:(int)column {
+-(NSRect)_resizeRectBeforeColumn:(NSInteger)column {
     NSRect rect=[self headerRectOfColumn:column];
 
     rect.origin.x -= 2;
@@ -127,10 +127,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 -(void)mouseDown:(NSEvent *)theEvent {
     NSPoint location = [self convertPoint:[theEvent locationInWindow] fromView:nil];
     NSArray *tableColumns = [_tableView tableColumns];
-    int count = (int)[tableColumns count];
+    NSInteger count = (NSInteger)[tableColumns count];
 
     if ([_tableView allowsColumnResizing]) {
-        for (int i = 0; i < count; ++i) {
+        for (NSInteger i = 0; i < count; ++i) {
             NSTableColumn *resizingColumn = [tableColumns objectAtIndex:(NSUInteger)i];
             if ([resizingColumn isHidden])
                 continue;
@@ -171,7 +171,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         }
     }
 
-    int clickedColumn = [self columnAtPoint:location];
+    NSInteger clickedColumn = [self columnAtPoint:location];
     if (clickedColumn < 0 || clickedColumn >= count)
         return;
 
@@ -196,8 +196,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
             }
         }
         else if ([theEvent modifierFlags] & NSShiftKeyMask) {
-            int startColumn = [_tableView selectedColumn];
-            int endColumn = clickedColumn;
+            NSInteger startColumn = [_tableView selectedColumn];
+            NSInteger endColumn = clickedColumn;
 
             if (startColumn == -1)
                 startColumn = 0;
@@ -222,9 +222,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(void)resetCursorRects {
     NSArray *tableColumns = [_tableView tableColumns];
-    int count = (int)[tableColumns count];
+    NSInteger count = (NSInteger)[tableColumns count];
 
-    for (int i = 0; i < count; ++i) {
+    for (NSInteger i = 0; i < count; ++i) {
         NSTableColumn *column = [tableColumns objectAtIndex:(NSUInteger)i];
         if (![column isHidden] && [column isResizable])
             [self addCursorRect:[self _resizeRectAfterColumn:i] cursor:[NSCursor resizeLeftRightCursor]];

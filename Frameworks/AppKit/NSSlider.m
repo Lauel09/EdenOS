@@ -75,7 +75,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    [self setNeedsDisplay:YES];
 }
 
--(NSInteger)isVertical {
+-(BOOL)isVertical {
    return [[self selectedCell] isVertical];
 }
 

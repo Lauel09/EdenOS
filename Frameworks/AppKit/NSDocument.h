@@ -11,20 +11,20 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSWindow, NSWindowController, NSSavePanel, NSMenuItem, NSFileWrapper, NSPrintOperation, NSPrintInfo, NSPageLayout, NSView;
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSDocumentChangeType) {
     NSChangeDone,
     NSChangeUndone,
     NSChangeCleared,
     NSChangeReadOtherContents,
     NSChangeAutosaved,
-} NSDocumentChangeType;
+};
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSSaveOperationType) {
     NSSaveOperation,
     NSSaveAsOperation,
     NSSaveToOperation,
     NSAutosaveOperation,
-} NSSaveOperationType;
+};
 
 @interface NSDocument : NSObject {
     NSMutableArray *_windowControllers;
@@ -162,7 +162,7 @@ typedef enum {
 - (BOOL)revertToSavedFromFile:(NSString *)path ofType:(NSString *)type;
 - (BOOL)revertToSavedFromURL:(NSURL *)url ofType:(NSString *)type;
 - (int)runModalSavePanel:(NSSavePanel *)savePanel withAccessoryView:(NSView *)accessoryView;
-- (int)runModalPageLayoutWithPrintInfo:(NSPrintInfo *)printInfo;
+- (NSInteger)runModalPageLayoutWithPrintInfo:(NSPrintInfo *)printInfo;
 - (void)setFileName:(NSString *)path;
 - (void)saveToFile:(NSString *)path saveOperation:(NSSaveOperationType)operation delegate:delegate didSaveSelector:(SEL)selector contextInfo:(void *)info;
 - (BOOL)shouldCloseWindowController:(NSWindowController *)controller;

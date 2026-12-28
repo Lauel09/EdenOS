@@ -117,8 +117,8 @@ static void _ensureCachedWindowContextScale(NSWindow *window) {
    return YES;
 }
 
-- (void)draw
+- (BOOL)draw
 {
-	[self drawInRect:[self rect]];
+	return [self drawInRect:[self rect]];
 }
 @end

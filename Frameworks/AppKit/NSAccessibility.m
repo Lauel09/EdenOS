@@ -24,7 +24,7 @@ NSString * const NSAccessibilityPositionAttribute = @"AXPosition";
 NSString * const NSAccessibilityRoleAttribute = @"AXRole";
 NSString * const NSAccessibilityRoleDescriptionAttribute = @"AXRoleDescription";
 NSString * const NSAccessibilitySelectedChildrenAttribute = @"AXSelectedChildren";
-NSString * const NSAccessibilityShownMenuAttribute = @"AXShownMenu";
+NSString * const NSAccessibilityShownMenuAttribute = @"AXShownMenuUIElement";
 NSString * const NSAccessibilitySizeAttribute = @"AXSize";
 NSString * const NSAccessibilitySubroleAttribute = @"AXSubrole";
 NSString * const NSAccessibilityTitleAttribute = @"AXTitle";
@@ -157,20 +157,20 @@ NSString * const NSAccessibilityMarkerValuesAttribute = @"AXMarkerValues";
 NSString * const NSAccessibilityUnitDescriptionAttribute = @"AXUnitDescription";
 NSString * const NSAccessibilityUnitsAttribute = @"AXUnits";
 
-NSString * const NSAccessibilityCenterTabStopMarkerTypeValue = @"AXCenterTabStop";
-NSString * const NSAccessibilityDecimalTabStopMarkerTypeValue = @"AXDecimalTabStop";
-NSString * const NSAccessibilityFirstLineIndentMarkerTypeValue = @"AXFirstLineIndent";
-NSString * const NSAccessibilityHeadIndentMarkerTypeValue = @"AXHeadIndent";
-NSString * const NSAccessibilityLeftTabStopMarkerTypeValue = @"AXLeftTabStop";
-NSString * const NSAccessibilityRightTabStopMarkerTypeValue = @"AXRightTabStop";
-NSString * const NSAccessibilityTailIndentMarkerTypeValue = @"AXTailIndent";
-NSString * const NSAccessibilityUnknownMarkerTypeValue = @"AXUnknown";
+NSString * const NSAccessibilityCenterTabStopMarkerTypeValue = @"AXCenterTabStopMarkerType";
+NSString * const NSAccessibilityDecimalTabStopMarkerTypeValue = @"AXDecimalTabStopMarkerType";
+NSString * const NSAccessibilityFirstLineIndentMarkerTypeValue = @"AXFirstLineIndentMarkerType";
+NSString * const NSAccessibilityHeadIndentMarkerTypeValue = @"AXHeadIndentMarkerType";
+NSString * const NSAccessibilityLeftTabStopMarkerTypeValue = @"AXLeftTabStopMarkerType";
+NSString * const NSAccessibilityRightTabStopMarkerTypeValue = @"AXRightTabStopMarkerType";
+NSString * const NSAccessibilityTailIndentMarkerTypeValue = @"AXTailIndentMarkerType";
+NSString * const NSAccessibilityUnknownMarkerTypeValue = @"AXUnknownMarkerType";
 
-NSString * const NSAccessibilityCentimetersUnitValue = @"AXCentimeters";
-NSString * const NSAccessibilityInchesUnitValue = @"AXInches";
-NSString * const NSAccessibilityPicasUnitValue = @"AXPicas";
-NSString * const NSAccessibilityPointsUnitValue = @"AXPoints";
-NSString * const NSAccessibilityUnknownUnitValue = @"AXUnknown";
+NSString * const NSAccessibilityCentimetersUnitValue = @"AXCentimentersUnit";
+NSString * const NSAccessibilityInchesUnitValue = @"AXInchesUnit";
+NSString * const NSAccessibilityPicasUnitValue = @"AXPicasUnit";
+NSString * const NSAccessibilityPointsUnitValue = @"AXPointsUnit";
+NSString * const NSAccessibilityUnknownUnitValue = @"AXUnknownUnit";
 
 NSString * const NSAccessibilityLinkedUIElementsAttribute = @"AXLinkedUIElements";
 NSString * const NSAccessibilityServesAsTitleForUIElementsAttribute = @"AXServesAsTitleForUIElements";
@@ -327,7 +327,7 @@ NSString * const NSAccessibilitySelectedCellsChangedNotification = @"AXSelectedC
 NSString * const NSAccessibilityUnitsChangedNotification = @"AXUnitsChanged";
 NSString * const NSAccessibilitySelectedChildrenMovedNotification = @"AXSelectedChildrenMoved";
 
-NSString * const NSAccessibilityErrorCodeExceptionInfo = @"NSAccessibilityErrorCode";
+NSString * const NSAccessibilityErrorCodeExceptionInfo = @"NSAccessibilityErrorCodeExceptionInfo";
 
 NSString * const NSAccessibilityAnnouncementKey = @"AXAnnouncementKey";
 NSString * const NSAccessibilityAnnouncementRequestedNotification = @"AXAnnouncementRequested";

@@ -32,8 +32,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     int flags=[keyed decodeIntForKey:@"NSMatrixFlags"];
     NSString *name;
 
-    _numberOfRows=[keyed decodeIntForKey:@"NSNumRows"];
-    _numberOfColumns=[keyed decodeIntForKey:@"NSNumCols"];
+    _numberOfRows=[keyed decodeIntegerForKey:@"NSNumRows"];
+    _numberOfColumns=[keyed decodeIntegerForKey:@"NSNumCols"];
     _cellSize=[keyed decodeSizeForKey:@"NSCellSize"];
     _intercellSpacing=[keyed decodeSizeForKey:@"NSIntercellSpacing"];
     _tabKeyTraversesCells=(flags&0x00200000)?YES:NO;
@@ -62,8 +62,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     _prototype=[[keyed decodeObjectForKey:@"NSProtoCell"] retain];
     _cells=[[NSMutableArray new] initWithArray:[keyed decodeObjectForKey:@"NSCells"]];
     id selectedCell=[keyed decodeObjectForKey:@"NSSelectedCell"];
-    if ((_selectedIndex=[_cells indexOfObjectIdenticalTo:selectedCell]) != NSNotFound)
+    NSUInteger selectedIdx=[_cells indexOfObjectIdenticalTo:selectedCell];
+    if (selectedIdx != NSNotFound) {
+      _selectedIndex=(NSInteger)selectedIdx;
       [self selectCell:selectedCell];
+    }
     else
       _selectedIndex=-1;
    }
@@ -94,8 +97,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return self;
 }
 
--initWithFrame:(NSRect)frame mode:(int)mode prototype:(NSCell *)prototype numberOfRows:(int)rows numberOfColumns:(int)columns {
-   int i;
+-initWithFrame:(NSRect)frame mode:(NSMatrixMode)mode prototype:(NSCell *)prototype numberOfRows:(NSInteger)rows numberOfColumns:(NSInteger)columns {
+   NSInteger i;
 
    [self initWithFrame:frame];
 
@@ -109,8 +112,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return self;
 }
 
--initWithFrame:(NSRect)frame mode:(int)mode cellClass:(Class)cls numberOfRows:(int)rows numberOfColumns:(int)columns {
-   int i;
+-initWithFrame:(NSRect)frame mode:(NSMatrixMode)mode cellClass:(Class)cls numberOfRows:(NSInteger)rows numberOfColumns:(NSInteger)columns {
+   NSInteger i;
 
    [self initWithFrame:frame];
 
@@ -187,7 +190,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(void)resetCursorRects {
    NSRect visibleRect=[self visibleRect];
-   int    row,col;
+   NSInteger row,col;
 
    for(row=0;row<_numberOfRows;row++)
     for(col=0;col<_numberOfColumns;col++){
@@ -239,8 +242,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return _cells;
 }
 
--cellWithTag:(int)tag {
-   int i,count=[_cells count];
+-cellWithTag:(NSInteger)tag {
+   NSUInteger i,count=[_cells count];
 
    for(i=0;i<count;i++){
     NSCell *cell=[_cells objectAtIndex:i];
@@ -251,12 +254,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return nil;
 }
 
--cellAtRow:(int)row column:(int)column {
-   unsigned index=row*_numberOfColumns+column;
-
-   if(index>=[_cells count])
-    return nil;
-
+-cellAtRow:(NSInteger)row column:(NSInteger)column {
    // bounds checking added for keyboard spatial movement, hopefully doesn't blow up anything
    // which relies on broken behavior
    if (row < 0 || row >= _numberOfRows)
@@ -264,10 +262,15 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    if (column < 0 || column >= _numberOfColumns)
        return nil;
 
+   NSUInteger index=(NSUInteger)(row*_numberOfColumns+column);
+
+   if(index>=[_cells count])
+    return nil;
+
    return [_cells objectAtIndex:index];
 }
 
--(NSRect)cellFrameAtRow:(int)row column:(int)column {
+-(NSRect)cellFrameAtRow:(NSInteger)row column:(NSInteger)column {
    NSRect result;
 
    result.origin.x=column*_cellSize.width+column*_intercellSpacing.width;
@@ -277,19 +280,19 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return result;
 }
 
--(BOOL)getRow:(int *)row column:(int *)column ofCell:(NSCell *)cell {
-   int index=[_cells indexOfObjectIdenticalTo:cell];
+-(BOOL)getRow:(NSInteger *)row column:(NSInteger *)column ofCell:(NSCell *)cell {
+   NSUInteger index=[_cells indexOfObjectIdenticalTo:cell];
 
    if(index!=NSNotFound){
-    *row=index/_numberOfColumns;
-    *column=index%_numberOfColumns;
+    *row=(NSInteger)index/_numberOfColumns;
+    *column=(NSInteger)index%_numberOfColumns;
     return YES;
    }
 
    return NO;
 }
 
--(BOOL)getRow:(int *)row column:(int *)column forPoint:(NSPoint)point {
+-(BOOL)getRow:(NSInteger *)row column:(NSInteger *)column forPoint:(NSPoint)point {
    NSRect cellFrame;
 
    *row=point.y/(_cellSize.height+_intercellSpacing.height);
@@ -300,15 +303,15 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return NSMouseInRect(point,cellFrame,[self isFlipped]);
 }
 
--(int)numberOfRows {
+-(NSInteger)numberOfRows {
    return _numberOfRows;
 }
 
--(int)numberOfColumns {
+-(NSInteger)numberOfColumns {
    return _numberOfColumns;
 }
 
--(void)getNumberOfRows:(int *)rows columns:(int *)columns {
+-(void)getNumberOfRows:(NSInteger *)rows columns:(NSInteger *)columns {
    *rows=_numberOfRows;
    *columns=_numberOfColumns;
 }
@@ -369,14 +372,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return _isAutoscroll;
 }
 
--(int)selectedRow {
+-(NSInteger)selectedRow {
    if(_selectedIndex<0 || _numberOfRows==0 || _numberOfColumns==0)
     return -1;
 
    return _selectedIndex/_numberOfColumns;
 }
 
--(int)selectedColumn {
+-(NSInteger)selectedColumn {
    if(_selectedIndex<0 || _numberOfRows==0 || _numberOfColumns==0)
     return -1;
 
@@ -388,7 +391,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     return nil;
 
 // FIX shouldn't need this check if _selectedIndex is kept in sync
-   if(_selectedIndex>=[_cells count])
+   if(_selectedIndex>=(NSInteger)[_cells count])
     return nil;
 
    return [_cells objectAtIndex:_selectedIndex];
@@ -396,7 +399,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(NSArray *)selectedCells {
    NSMutableArray *result=[NSMutableArray array];
-   int i,count=[_cells count];
+   NSUInteger i,count=[_cells count];
 
    for(i=0;i<count;i++){
     NSCell *cell=[_cells objectAtIndex:i];
@@ -458,7 +461,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)_deselectAllCells {
-   int i,count=[_cells count];
+   NSUInteger i,count=[_cells count];
 
    _selectedIndex=-1;
    _keyCellIndex=-1;
@@ -467,7 +470,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     [[_cells objectAtIndex:i] setState:NSOffState];
 }
 
--(void)renewRows:(int)rows columns:(int)columns {
+-(void)renewRows:(NSInteger)rows columns:(NSInteger)columns {
    while(_numberOfRows<rows)
     [self addRow];
    while(_numberOfRows>rows)
@@ -480,7 +483,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    [self _deselectAllCells];
 }
 
--(NSCell *)makeCellAtRow:(int)row column:(int)column {
+-(NSCell *)makeCellAtRow:(NSInteger)row column:(NSInteger)column {
    NSCell *result=[[_prototype copy] autorelease];
 
    if(result==nil)
@@ -489,15 +492,15 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return result;
 }
 
--(void)putCell:(NSCell *)cell atRow:(int)row column:(int)column {
-   unsigned index=row*_numberOfColumns+column;
+-(void)putCell:(NSCell *)cell atRow:(NSInteger)row column:(NSInteger)column {
+   NSUInteger index=(NSUInteger)(row*_numberOfColumns+column);
 
    [_cells replaceObjectAtIndex:index withObject:cell];
    [self setNeedsDisplayInRect:[self cellFrameAtRow:row column:column]];
 }
 
 -(void)addRow {
-   int i;
+   NSInteger i;
 
    for(i=0;i<_numberOfColumns;i++)
     [_cells addObject:[self makeCellAtRow:_numberOfRows column:i]];
@@ -505,8 +508,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _numberOfRows++;
 }
 
--(void)insertRow:(int)row {
-   int i;
+-(void)insertRow:(NSInteger)row {
+   NSInteger i;
 
    for(i=0;i<_numberOfColumns;i++){
     [_cells insertObject:[self makeCellAtRow:row column:i]
@@ -515,8 +518,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _numberOfRows++;
 }
 
--(void)insertRow:(int)row withCells:(NSArray *)cells {
-   int i;
+-(void)insertRow:(NSInteger)row withCells:(NSArray *)cells {
+   NSInteger i;
 
    for(i=0;i<_numberOfColumns;i++)
     [_cells insertObject:[cells objectAtIndex:i] atIndex:row*_numberOfColumns+i];
@@ -524,8 +527,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _numberOfRows++;
 }
 
--(void)removeRow:(int)row {
-   int i;
+-(void)removeRow:(NSInteger)row {
+   NSInteger i;
 
    for(i=0;i<_numberOfColumns;i++){
     [_cells removeObjectAtIndex:row*_numberOfColumns];
@@ -535,7 +538,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)addColumn {
-   int i=_numberOfRows;
+   NSInteger i=_numberOfRows;
    for(;i>0;i--){
     NSCell *cell=[self makeCellAtRow:i-1 column:_numberOfColumns];
 
@@ -545,8 +548,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _numberOfColumns++;
 }
 
--(void)removeColumn:(int)col {
-   int i;
+-(void)removeColumn:(NSInteger)col {
+   NSInteger i;
 
    for(i=_numberOfRows;i>=1;i--)
     [_cells removeObjectAtIndex:(i*col)];
@@ -558,7 +561,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)setKeyCell:cell {
-   _keyCellIndex=[_cells indexOfObjectIdenticalTo:cell];
+   NSUInteger idx=[_cells indexOfObjectIdenticalTo:cell];
+   _keyCellIndex=(idx!=NSNotFound)?(NSInteger)idx:-1;
 }
 
 -(void)setMode:(NSMatrixMode)mode {
@@ -611,7 +615,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _isAutoscroll=flag;
 }
 
--(void)selectCellAtRow:(int)row column:(int)column {
+-(void)selectCellAtRow:(NSInteger)row column:(NSInteger)column {
    NSCell *cell;
 
    if(row<0 || row>=_numberOfRows)
@@ -629,8 +633,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     [self willChangeValueForKey:@"selectedIndex"];
    if(select==nil)
     _selectedIndex=-1;
-   else
-    _selectedIndex=[_cells indexOfObjectIdenticalTo:select];
+   else {
+    NSUInteger idx=[_cells indexOfObjectIdenticalTo:select];
+    _selectedIndex=(idx!=NSNotFound)?(NSInteger)idx:-1;
+   }
 
    _keyCellIndex=_selectedIndex;
     [self didChangeValueForKey:@"selectedIndex"];
@@ -658,7 +664,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    [self _selectCell:select deselectOthers:YES];
 }
 
--(BOOL)selectCellWithTag:(int)tag {
+-(BOOL)selectCellWithTag:(NSInteger)tag {
    NSCell *cell=[self cellWithTag:tag];
 
    [self selectCell:cell];
@@ -667,13 +673,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)selectAll:sender {
-    int i, count = [_cells count];
+    NSUInteger i, count = [_cells count];
 
     for (i=0; i < count; ++i)
         [self _selectCell:[_cells objectAtIndex:i] deselectOthers:NO];
 }
 
--(void)setSelectionFrom:(int)from to:(int)to anchor:(int)anchor highlight:(BOOL)highlight {
+-(void)setSelectionFrom:(NSInteger)from to:(NSInteger)to anchor:(NSInteger)anchor highlight:(BOOL)highlight {
     if (anchor != -1) { // no anchor, i.e., no selected cell
         if (anchor < from)
             from = anchor;
@@ -693,7 +699,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)_deselectAllCellsInLockFocus {
-   int row,column;
+   NSInteger row,column;
 
    for(row=0;row<_numberOfRows;row++)
     for(column=0;column<_numberOfColumns;column++){
@@ -721,7 +727,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)deselectSelectedCell {
-   int row,column;
+   NSInteger row,column;
 
    if ([self mode] == NSRadioModeMatrix && [self allowsEmptySelection] == NO)
        return;
@@ -741,7 +747,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    [self sizeToFit];
 }
 
--(void)setState:(int)state atRow:(int)row column:(int)column {
+-(void)setState:(NSInteger)state atRow:(NSInteger)row column:(NSInteger)column {
    NSCell *cell=[self cellAtRow:row column:column];
 
    if(cell!=nil){
@@ -752,7 +758,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    }
 }
 
--(void)highlightCell:(BOOL)highlight atRow:(int)row column:(int)column {
+-(void)highlightCell:(BOOL)highlight atRow:(NSInteger)row column:(NSInteger)column {
    NSCell *cell=[self cellAtRow:row column:column];
 
    if(cell!=nil){
@@ -765,13 +771,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    }
 }
 
--(void)drawCellAtRow:(int)row column:(int)column {
+-(void)drawCellAtRow:(NSInteger)row column:(NSInteger)column {
    NSCell *cell=[self cellAtRow:row column:column];
 
    [self drawCell:cell];
 }
 
--(void)scrollCellToVisibleAtRow:(int)row column:(int)column {
+-(void)scrollCellToVisibleAtRow:(NSInteger)row column:(NSInteger)column {
    NSRect frame=[self cellFrameAtRow:row column:column];
    [self scrollRectToVisible:frame];
 }
@@ -811,7 +817,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 
 -(void)setEnabled:(BOOL)enabled {
-   int count=[_cells count];
+   NSInteger count=[_cells count];
 
    while(--count>=0){
     [[_cells objectAtIndex:count] setEnabled:enabled];
@@ -825,7 +831,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)updateCell:(NSCell *)cell {
-   int row,column;
+   NSInteger row,column;
 
    if([self getRow:&row column:&column ofCell:cell]){
     NSRect frame=[self cellFrameAtRow:row column:column];
@@ -835,7 +841,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)updateCellInside:(NSCell *)cell {
-   int row,column;
+   NSInteger row,column;
 
    if([self getRow:&row column:&column ofCell:cell]){
     NSRect frame=[self cellFrameAtRow:row column:column];
@@ -848,7 +854,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 
 -(void)drawCell:(NSCell *)cell {
-   int row,column;
+   NSInteger row,column;
 
    if([self getRow:&row column:&column ofCell:cell]){
     NSRect frame=[self cellFrameAtRow:row column:column];
@@ -863,7 +869,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 
 -(void)drawRect:(NSRect)rect {
-   int row,col;
+   NSInteger row,col;
 
    if([self drawsBackground]){
     [[self backgroundColor] setFill];
@@ -882,7 +888,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     }
 }
 
--(void)_fieldEditCell:(NSCell *)cell row:(int)row column:(int)column {
+-(void)_fieldEditCell:(NSCell *)cell row:(NSInteger)row column:(NSInteger)column {
    [self selectCell:cell];
 
    NSText* editor =[[self window] fieldEditor:YES forObject:self];
@@ -890,8 +896,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)_selectTextCell:(NSCell *)cell {
-   int    row,column;
-   NSRect cellFrame;
+   NSInteger row,column;
+   NSRect    cellFrame;
 
    if(![cell isEditable])
     return;
@@ -903,14 +909,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    [cell selectWithFrame:cellFrame inView:self editor:_currentEditor delegate:self start:0 length:[[cell stringValue] length]];
 }
 
--(void)_editTextCell:(NSCell *)cell row:(int)row column:(int)column event:(NSEvent *)event {
+-(void)_editTextCell:(NSCell *)cell row:(NSInteger)row column:(NSInteger)column event:(NSEvent *)event {
    NSRect cellFrame=[self cellFrameAtRow:row column:column];
 
    [self _fieldEditCell:cell row:row column:column];
    [cell editWithFrame:cellFrame inView:self editor:_currentEditor delegate:self event:event];
 }
 
--(NSCell *)_enabledCellAtPoint:(NSPoint)point row:(int *)row column:(int *)column {
+-(NSCell *)_enabledCellAtPoint:(NSPoint)point row:(NSInteger *)row column:(NSInteger *)column {
    if([self getRow:row column:column forPoint:point]){
     NSCell *cell=[self cellAtRow:*row column:*column];
 
@@ -926,9 +932,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    NSEvent *lastMouse=event;
 
    do {
-    NSPoint point=[self convertPoint:[lastMouse locationInWindow] fromView:nil];
-    int     row,column;
-    NSCell *cell;
+    NSPoint   point=[self convertPoint:[lastMouse locationInWindow] fromView:nil];
+    NSInteger row,column;
+    NSCell   *cell;
 
     [[self superview] autoscroll:lastMouse];
     [self lockFocus];
@@ -959,16 +965,16 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    BOOL     result=NO;
    NSEvent *lastMouse=event;
    do {
-    NSPoint point=[self convertPoint:[lastMouse locationInWindow] fromView:nil];
-    int     row,column;
-    NSCell *cell;
+    NSPoint   point=[self convertPoint:[lastMouse locationInWindow] fromView:nil];
+    NSInteger row,column;
+    NSCell   *cell;
 
     [[self superview] autoscroll:lastMouse];
     [self lockFocus];
     if((cell=[self _enabledCellAtPoint:point row:&row column:&column])!=nil){
-     NSRect  cellFrame=[self cellFrameAtRow:row column:column];
-     int     currentState=[cell state];
-     int     nextState=[cell nextState];
+     NSRect    cellFrame=[self cellFrameAtRow:row column:column];
+     NSInteger currentState=[cell state];
+     NSInteger nextState=[cell nextState];
 
      result=YES;
      [cell highlight:YES withFrame:cellFrame inView:self];
@@ -999,11 +1005,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(BOOL)_mouseDownList:(NSEvent *)event {
-   BOOL     result=YES;
-   NSEvent *lastMouse=event;
-   int  firstRow=-1,firstColumn=-1;
-   int  previousRow=-1,previousColumn=-1;
-   BOOL firstHighlight=YES;
+   BOOL      result=YES;
+   NSEvent  *lastMouse=event;
+   NSInteger firstRow=-1,firstColumn=-1;
+   NSInteger previousRow=-1,previousColumn=-1;
+   BOOL      firstHighlight=YES;
 
    if([event modifierFlags]&NSShiftKeyMask){
     firstRow=previousRow=[self selectedRow];
@@ -1016,8 +1022,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     [self deselectAllCells];
 
    do {
-    NSPoint point=[self convertPoint:[lastMouse locationInWindow] fromView:nil];
-    int     row,column,minSelRow,maxSelRow,minSelColumn,maxSelColumn,r,c;
+    NSPoint   point=[self convertPoint:[lastMouse locationInWindow] fromView:nil];
+    NSInteger row,column,minSelRow,maxSelRow,minSelColumn,maxSelColumn,r,c;
 
     [[self superview] autoscroll:lastMouse];
 
@@ -1074,10 +1080,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(BOOL)_mouseDownTrack:(NSEvent *)event {
-   BOOL    result=NO;
-   NSPoint point=[self convertPoint:[event locationInWindow] fromView:nil];
-   int     row,column;
-   NSCell *cell;
+   BOOL      result=NO;
+   NSPoint   point=[self convertPoint:[event locationInWindow] fromView:nil];
+   NSInteger row,column;
+   NSCell   *cell;
 
    [self lockFocus];
     if((cell=[self _enabledCellAtPoint:point row:&row column:&column])!=nil){
@@ -1095,9 +1101,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)mouseDown:(NSEvent *)event {
-   NSPoint point=[self convertPoint:[event locationInWindow] fromView:nil];
-   int     row,column;
-   BOOL    sendAction=NO;
+   NSPoint   point=[self convertPoint:[event locationInWindow] fromView:nil];
+   NSInteger row,column;
+   BOOL      sendAction=NO;
 
    if([self getRow:&row column:&column forPoint:point]){
     NSCell *cell=[self cellAtRow:row column:column];
@@ -1167,8 +1173,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 - (void)performClick:sender {
     if([self mode]==NSHighlightModeMatrix){
-        NSCell *cell=[self keyCell];
-        int     nextState=[cell nextState];
+        NSCell   *cell=[self keyCell];
+        NSInteger nextState=[cell nextState];
 
         [self selectCell:cell];
         [cell setState:nextState];
@@ -1188,7 +1194,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 // otherwise, movement = keyboard focus
 -(void)moveUp:sender {
     NSCell *nextCell = nil;
-    int row = -1, column = -1;
+    NSInteger row = -1, column = -1;
 
     if ([self mode] == NSRadioModeMatrix) {
         row = [self selectedRow];
@@ -1213,7 +1219,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(void)moveDown:sender {
     NSCell *nextCell = nil;
-    int row = -1, column = -1;
+    NSInteger row = -1, column = -1;
 
     if ([self mode] == NSRadioModeMatrix) {
         row = [self selectedRow];
@@ -1238,7 +1244,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(void)moveLeft:sender {
     NSCell *nextCell = nil;
-    int row = -1, column = -1;
+    NSInteger row = -1, column = -1;
 
     if ([self mode] == NSRadioModeMatrix) {
         row = [self selectedRow];
@@ -1263,7 +1269,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(void)moveRight:sender {
     NSCell *nextCell = nil;
-    int row = -1, column = -1;
+    NSInteger row = -1, column = -1;
 
     if ([self mode] == NSRadioModeMatrix) {
         row = [self selectedRow];
@@ -1325,25 +1331,25 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @implementation NSMatrix (Bindings)
 
-- (int)_selectedIndex
+- (NSInteger)_selectedIndex
 {
     return _selectedIndex;
 }
 
-- (void)_setSelectedIndex:(int)index
+- (void)_setSelectedIndex:(NSInteger)index
 {
     if (_selectedIndex != index) {
-        if (index < [_cells count]) {
+        if (index >= 0 && index < (NSInteger)[_cells count]) {
             NSCell* cell = [_cells objectAtIndex: index];
             [self selectCell: cell];
         }
     }
 }
 
-- (int) _selectedTag {
+- (NSInteger) _selectedTag {
     return [[self selectedCell] tag];
 }
-- (void) _setSelectedTag:(int)selectedTag {
+- (void) _setSelectedTag:(NSInteger)selectedTag {
     [self selectCellWithTag:selectedTag];
 }
 

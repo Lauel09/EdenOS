@@ -181,6 +181,60 @@ int main(void) {
         check("ctfont_mono_create_for_fallback", mono_fallback_ok);
         check("ctfont_sys_copy_descriptor", sys_desc_ok);
         check("ctfont_sys_create_for_string", sys_str_ok);
+
+        /* Hex Fiend reads a large PNG as bytes, decodes binary characters and
+         * calls -[NSFont set] on fonts returned by CTFontCreateForString while
+         * drawing in a background-loaded text view. A KTFont toll-free bridge
+         * without NSFont's -set/-setInContext: aborts with NSInvalidArgumentException. */
+        int ct_set_exc = 0;
+        int ct_set_ok = 0;
+        int ct_set_in_context_ok = 0;
+        NSBitmapImageRep *rep =
+            [[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
+                                                     pixelsWide:8
+                                                     pixelsHigh:8
+                                                  bitsPerSample:8
+                                                samplesPerPixel:4
+                                                       hasAlpha:YES
+                                                       isPlanar:NO
+                                                 colorSpaceName:NSCalibratedRGBColorSpace
+                                                    bytesPerRow:0
+                                                   bitsPerPixel:0] autorelease];
+        NSGraphicsContext *ctx = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
+        NSGraphicsContext *previous = [NSGraphicsContext currentContext];
+        @try {
+            if (ctx != nil) {
+                [NSGraphicsContext setCurrentContext:ctx];
+                CTFontRef baseFont =
+                    CTFontCreateWithName(CFSTR(".AppleSystemUIFontMonospaced"), 12.0, NULL);
+                const UniChar setChars[1] = {0x2603};
+                CFStringRef setStr = CFStringCreateWithCharacters(kCFAllocatorDefault, setChars, 1);
+                if (baseFont != NULL && setStr != NULL) {
+                    CTFontRef fallback = CTFontCreateForString(baseFont, setStr, CFRangeMake(0, 1));
+                    if (fallback != NULL) {
+                        [(NSFont *)fallback set];
+                        ct_set_ok = 1;
+                        [(NSFont *)fallback setInContext:ctx];
+                        ct_set_in_context_ok = 1;
+                        CFRelease(fallback);
+                    }
+                }
+                if (setStr != NULL) {
+                    CFRelease(setStr);
+                }
+                if (baseFont != NULL) {
+                    CFRelease(baseFont);
+                }
+            }
+        } @catch (NSException *e) {
+            (void)e;
+            ct_set_exc = 1;
+        } @finally {
+            [NSGraphicsContext setCurrentContext:previous];
+        }
+        check("ctfont_nsfont_set_no_exception", ct_set_exc == 0);
+        check("ctfont_nsfont_set", ct_set_ok);
+        check("ctfont_nsfont_setInContext", ct_set_in_context_ok);
     }
 
     printf("FAILS=%d\n", g_fails);

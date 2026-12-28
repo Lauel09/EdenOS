@@ -64,19 +64,19 @@ typedef NS_ENUM(NSInteger, NSTitlebarSeparatorStyle) {
 };
 #endif
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSBackingStoreType) {
     NSBackingStoreRetained = 0,
     NSBackingStoreNonretained = 1,
     NSBackingStoreBuffered = 2,
-} NSBackingStoreType;
+};
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSWindowButton) {
     NSWindowCloseButton,
     NSWindowMiniaturizeButton,
     NSWindowZoomButton,
     NSWindowToolbarButton,
     NSWindowDocumentIconButton,
-} NSWindowButton;
+};
 
 enum {
     NSWindowNumberListAllApplications = 0x01,
@@ -91,16 +91,19 @@ enum {
 };
 typedef NSUInteger NSWindowBackingLocation;
 
+/* Real CGWindowLevel values (CGWindowLevelForKey(kCG*WindowLevelKey)), not the
+ * CGWindowLevelKey enum indices: a key is not a window level.  AppKit clients
+ * send these to SkyLight via SLSSetWindowLevel. */
 enum {
-    NSNormalWindowLevel = kCGNormalWindowLevelKey,
-    NSFloatingWindowLevel = kCGFloatingWindowLevelKey,
-    NSSubmenuWindowLevel = kCGTornOffMenuWindowLevelKey,
-    NSTornOffMenuWindowLevel = kCGTornOffMenuWindowLevelKey,
-    NSMainMenuWindowLevel = kCGMainMenuWindowLevelKey,
-    NSStatusWindowLevel = kCGStatusWindowLevelKey,
-    NSModalPanelWindowLevel = kCGModalPanelWindowLevelKey,
-    NSPopUpMenuWindowLevel = kCGPopUpMenuWindowLevelKey,
-    NSScreenSaverWindowLevel = kCGScreenSaverWindowLevelKey,
+    NSNormalWindowLevel = 0,
+    NSFloatingWindowLevel = 3,
+    NSSubmenuWindowLevel = 3,
+    NSTornOffMenuWindowLevel = 3,
+    NSMainMenuWindowLevel = 24,
+    NSStatusWindowLevel = 25,
+    NSModalPanelWindowLevel = 8,
+    NSPopUpMenuWindowLevel = 101,
+    NSScreenSaverWindowLevel = 1000,
 };
 
 enum {
@@ -130,7 +133,11 @@ enum {
 };
 typedef NSUInteger NSWindowSharingType;
 
-typedef int NSSelectionDirection;
+typedef NS_ENUM(NSUInteger, NSSelectionDirection) {
+    NSDirectSelection = 0,
+    NSSelectingNext,
+    NSSelectingPrevious,
+};
 
 typedef NS_ENUM(NSInteger, NSWindowTabbingMode) {
     NSWindowTabbingModeAutomatic = 0,
@@ -169,7 +176,7 @@ APPKIT_EXPORT NSString *const NSWindowWillBeginSheetNotification;
 APPKIT_EXPORT NSString *const NSWindowDidEndSheetNotification;
 
 @interface NSWindow : NSResponder <NSAppearanceCustomization> {
-    int _number;
+    NSInteger _number;
     //CGLContextObj _cglContext;
     //CAWindowOpenGLContext *_caContext;
     NSDisplay *_display;
@@ -293,20 +300,20 @@ APPKIT_EXPORT NSString *const NSWindowDidEndSheetNotification;
 
 + (NSWindowDepth)defaultDepthLimit;
 
-+ (NSRect)frameRectForContentRect:(NSRect)contentRect styleMask:(unsigned)styleMask;
-+ (NSRect)contentRectForFrameRect:(NSRect)frameRect styleMask:(unsigned)styleMask;
-+ (float)minFrameWidthWithTitle:(NSString *)title styleMask:(unsigned)styleMask;
++ (NSRect)frameRectForContentRect:(NSRect)contentRect styleMask:(NSWindowStyleMask)styleMask;
++ (NSRect)contentRectForFrameRect:(NSRect)frameRect styleMask:(NSWindowStyleMask)styleMask;
++ (CGFloat)minFrameWidthWithTitle:(NSString *)title styleMask:(NSWindowStyleMask)styleMask;
 + (NSInteger)windowNumberAtPoint:(NSPoint)point belowWindowWithWindowNumber:(NSInteger)window;
 + (NSArray *)windowNumbersWithOptions:(NSWindowNumberListOptions)options;
 + (void)removeFrameUsingName:(NSString *)name;
 
-+ (NSButton *)standardWindowButton:(NSWindowButton)button forStyleMask:(unsigned)styleMask;
++ (NSButton *)standardWindowButton:(NSWindowButton)button forStyleMask:(NSWindowStyleMask)styleMask;
 + (void)menuChanged:(NSMenu *)menu;
 
 + (instancetype)windowWithContentViewController:(NSViewController *)contentViewController;
 
-- initWithContentRect:(NSRect)contentRect styleMask:(unsigned)styleMask backing:(unsigned)backing defer:(BOOL)defer;
-- initWithContentRect:(NSRect)contentRect styleMask:(unsigned)styleMask backing:(unsigned)backing defer:(BOOL)defer screen:(NSScreen *)screen;
+- initWithContentRect:(NSRect)contentRect styleMask:(NSWindowStyleMask)styleMask backing:(NSBackingStoreType)backing defer:(BOOL)defer;
+- initWithContentRect:(NSRect)contentRect styleMask:(NSWindowStyleMask)styleMask backing:(NSBackingStoreType)backing defer:(BOOL)defer screen:(NSScreen *)screen;
 - (NSWindow *)initWithWindowRef:(void *)carbonRef;
 
 - (NSGraphicsContext *)graphicsContext;
@@ -326,7 +333,7 @@ APPKIT_EXPORT NSString *const NSWindowDidEndSheetNotification;
 
 - (NSInteger)level;
 - (NSRect)frame;
-- (unsigned)styleMask;
+- (NSWindowStyleMask)styleMask;
 - (NSBackingStoreType)backingType;
 - (NSWindowBackingLocation)preferredBackingLocation;
 - (void)setPreferredBackingLocation:(NSWindowBackingLocation)location;
@@ -446,8 +453,8 @@ APPKIT_EXPORT NSString *const NSWindowDidEndSheetNotification;
 - (void)setFrameFromString:(NSString *)value;
 - (NSString *)stringWithSavedFrame;
 
-- (int)resizeFlags;
-- (float)userSpaceScaleFactor;
+- (NSUInteger)resizeFlags;
+- (CGFloat)userSpaceScaleFactor;
 - (CGFloat)backingScaleFactor;
 - (NSRect)convertRectToBacking:(NSRect)rect;
 - (NSRect)convertRectFromBacking:(NSRect)rect;
@@ -488,8 +495,8 @@ APPKIT_EXPORT NSString *const NSWindowDidEndSheetNotification;
 - (id)windowController;
 - (NSArray *)drawers;
 
-- (int)windowNumber;
-- (int)gState;
+- (NSInteger)windowNumber;
+- (NSInteger)gState;
 - (NSScreen *)screen;
 - (NSScreen *)deepestScreen;
 - (NSColorSpace *)colorSpace;
@@ -581,15 +588,15 @@ APPKIT_EXPORT NSString *const NSWindowDidEndSheetNotification;
 
 - (void)close;
 - (void)center;
-- (void)orderWindow:(NSWindowOrderingMode)place relativeTo:(int)relativeTo;
+- (void)orderWindow:(NSWindowOrderingMode)place relativeTo:(NSInteger)relativeTo;
 - (void)orderFrontRegardless;
 
 - (NSPoint)mouseLocationOutsideOfEventStream;
 
 - (NSEvent *)currentEvent;
-- (NSEvent *)nextEventMatchingMask:(unsigned)mask;
-- (NSEvent *)nextEventMatchingMask:(unsigned)mask untilDate:(NSDate *)untilDate inMode:(NSString *)mode dequeue:(BOOL)dequeue;
-- (void)discardEventsMatchingMask:(unsigned)mask beforeEvent:(NSEvent *)event;
+- (NSEvent *)nextEventMatchingMask:(NSUInteger)mask;
+- (NSEvent *)nextEventMatchingMask:(NSUInteger)mask untilDate:(NSDate *)untilDate inMode:(NSString *)mode dequeue:(BOOL)dequeue;
+- (void)discardEventsMatchingMask:(NSUInteger)mask beforeEvent:(NSEvent *)event;
 
 - (void)sendEvent:(NSEvent *)event;
 - (void)postEvent:(NSEvent *)event atStart:(BOOL)atStart;

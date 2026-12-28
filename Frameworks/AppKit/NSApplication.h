@@ -55,7 +55,7 @@ APPKIT_EXPORT NSString *const NSApplicationLaunchUserNotificationKey;
 
 APPKIT_EXPORT id NSApp;
 
-typedef id NSModalSession;
+typedef struct _NSModalSession *NSModalSession;
 
 enum {
     NSRunStoppedResponse = -1000,
@@ -63,29 +63,29 @@ enum {
     NSRunContinuesResponse = -1002
 };
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSApplicationTerminateReply) {
     NSTerminateCancel,
     NSTerminateNow,
     NSTerminateLater,
-} NSApplicationTerminateReply;
+};
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSRequestUserAttentionType) {
     NSCriticalRequest,
     NSInformationalRequest,
-} NSRequestUserAttentionType;
+};
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSApplicationDelegateReply) {
     NSApplicationDelegateReplySuccess,
     NSApplicationDelegateReplyCancel,
     NSApplicationDelegateReplyFailure,
-} NSApplicationDelegateReply;
+};
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSApplicationPrintReply) {
     NSPrintingCancelled,
     NSPrintingSuccess,
     NSPrintingReplyLater,
     NSPrintingFailure,
-} NSApplicationPrintReply;
+};
 
 typedef NS_OPTIONS(NSUInteger, NSApplicationOcclusionState) {
     NSApplicationOcclusionStateVisible = 1UL << 1,
@@ -200,9 +200,9 @@ typedef NS_OPTIONS(NSUInteger, NSApplicationPresentationOptions) {
 
 - (void)sendEvent:(NSEvent *)event;
 
-- (NSEvent *)nextEventMatchingMask:(unsigned int)mask untilDate:(NSDate *)untilDate inMode:(NSString *)mode dequeue:(BOOL)dequeue;
+- (NSEvent *)nextEventMatchingMask:(NSUInteger)mask untilDate:(NSDate *)untilDate inMode:(NSString *)mode dequeue:(BOOL)dequeue;
 - (NSEvent *)currentEvent;
-- (void)discardEventsMatchingMask:(unsigned)mask beforeEvent:(NSEvent *)event;
+- (void)discardEventsMatchingMask:(NSUInteger)mask beforeEvent:(NSEvent *)event;
 - (void)postEvent:(NSEvent *)event atStart:(BOOL)atStart;
 
 - targetForAction:(SEL)action;
@@ -218,22 +218,22 @@ typedef NS_OPTIONS(NSUInteger, NSApplicationPresentationOptions) {
 
 - (NSWindow *)modalWindow;
 - (NSModalSession)beginModalSessionForWindow:(NSWindow *)window;
-- (int)runModalSession:(NSModalSession)session;
+- (NSInteger)runModalSession:(NSModalSession)session;
 - (void)endModalSession:(NSModalSession)session;
-- (void)stopModalWithCode:(int)code;
+- (void)stopModalWithCode:(NSInteger)code;
 
-- (int)runModalForWindow:(NSWindow *)window;
+- (NSInteger)runModalForWindow:(NSWindow *)window;
 - (void)stopModal;
 - (void)abortModal;
 
 - (void)beginSheet:(NSWindow *)sheet modalForWindow:(NSWindow *)window modalDelegate:modalDelegate didEndSelector:(SEL)didEndSelector contextInfo:(void *)contextInfo;
-- (void)endSheet:(NSWindow *)sheet returnCode:(int)returnCode;
+- (void)endSheet:(NSWindow *)sheet returnCode:(NSInteger)returnCode;
 - (void)endSheet:(NSWindow *)sheet;
 
 - (void)reportException:(NSException *)exception;
 
-- (int)requestUserAttention:(NSRequestUserAttentionType)attentionType;
-- (void)cancelUserAttentionRequest:(int)requestNumber;
+- (NSInteger)requestUserAttention:(NSRequestUserAttentionType)attentionType;
+- (void)cancelUserAttentionRequest:(NSInteger)requestNumber;
 
 - (void)runPageLayout:sender;
 - (void)orderFrontColorPanel:sender;
