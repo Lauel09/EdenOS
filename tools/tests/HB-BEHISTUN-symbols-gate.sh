@@ -25,6 +25,7 @@ HOST_SDK=$(xcrun --show-sdk-path)
 FRAMEWORKS="opendirectory coremidi coreservices coregraphics opengl carbon systemconfiguration audiotoolbox applicationservices"
 EDEN_TESTS="speech_test carbon_help_test ae_suspend_test coremidi_test spotlight_test fsvol_test opengl_test cg_bpp_test cgevent_test pm_fail_test"
 EDEN_HIDSHOW=hidshow_test
+EDEN_CURSOR=cursor_test
 
 probe_src() {
     case "$1" in
@@ -138,7 +139,7 @@ done
 
 # Build each Eden-only unit test against the EdenOS arm64 sysroot.
 build_eden_tests() {
-    for _name in $EDEN_TESTS $EDEN_HIDSHOW; do
+    for _name in $EDEN_TESTS $EDEN_HIDSHOW $EDEN_CURSOR; do
         _src="$GATE_ROOT/tools/tests/unittests/behistun/$_name.c"
         _out="$OUTDIR/eden-bin/$_name"
         [ -f "$_src" ] || gate_die "Missing Eden test source: $_src"
@@ -154,6 +155,7 @@ build_eden_tests() {
             cg_bpp_test)        _fwflags="-framework CoreGraphics -framework CoreFoundation" ;;
             cgevent_test)       _fwflags="-framework CoreGraphics -framework CoreFoundation" ;;
             pm_fail_test)       _fwflags="-framework HIServices -framework CoreFoundation" ;;
+            cursor_test)        _fwflags="-framework CoreGraphics -framework CoreFoundation" ;;
             hidshow_test)       _fwflags="-framework HIServices -framework SkyLight -framework IOSurface -framework CoreGraphics -framework CoreFoundation" ;;
             *) gate_die "Unknown Eden test: $_name" ;;
         esac
@@ -183,9 +185,25 @@ IMAGE_ARGS=""
 for _fw in $FRAMEWORKS; do
     IMAGE_ARGS="$IMAGE_ARGS $GATE_OUT/host-$_fw:/usr/local/bin/behistun183-$_fw"
 done
-for _name in $EDEN_TESTS $EDEN_HIDSHOW; do
+for _name in $EDEN_TESTS $EDEN_HIDSHOW $EDEN_CURSOR; do
     IMAGE_ARGS="$IMAGE_ARGS $OUTDIR/eden-bin/$_name:/usr/local/bin/behistun183-eden-$_name"
 done
+# The gate image mirrors the cursor into the framebuffer with the software
+# compositor cursor so QMP screenshots contain it (the production default
+# uploads it to the VirtIO-GPU hardware cursor plane, which screendump omits).
+CURSOR_PLIST="$OUTDIR/WindowServer.plist"
+/usr/bin/python3 - "$GATE_ROOT/SystemLibrary/LaunchDaemons/com.apple.WindowServer.plist" "$CURSOR_PLIST" <<'PY'
+import plistlib
+import sys
+with open(sys.argv[1], "rb") as f:
+    plist = plistlib.load(f)
+env = plist.setdefault("EnvironmentVariables", {})
+env["EDEN_HW_CURSOR"] = "0"
+env["EDEN_CURSOR_MIRROR_FB"] = "1"
+with open(sys.argv[2], "wb") as f:
+    plistlib.dump(plist, f)
+PY
+IMAGE_ARGS="$IMAGE_ARGS $CURSOR_PLIST:/System/Library/LaunchDaemons/com.apple.WindowServer.plist"
 gate_vm_image "$OUTDIR/img" $IMAGE_ARGS
 
 gate_info "[arm64] Running probes and Eden-only unit tests on EdenOS"
@@ -254,6 +272,56 @@ with EdenVM(f"{out_dir}/img", out_dir) as vm:
         vm.run(f"kill -9 {pid} 2>/dev/null", 5)
     else:
         vm.run(f"kill -9 {child_pid} 2>/dev/null", 5)
+
+    # EdenOS-only cursor effect proof: the gate image mirrors the compositor
+    # cursor into the framebuffer.  Capture screenshots before, during and
+    # after CGDisplayHideCursor/CGDisplayShowCursor and require the cursor
+    # pixels to really disappear and come back.
+    cursor_probe = "/usr/local/bin/behistun183-eden-cursor_test"
+    vm.qmp.move_abs(400, 250)
+    time.sleep(0.5)
+    rc, text = vm.run(f"{cursor_probe} show", 20)
+    Path(gate_out, "cursor-show-initial.out").write_text(text + "\n")
+    vm.check("cursor_initial_show",
+             rc == 0 and "FAILS=0" in text and
+             "BEHISTUN-ISSUE183-EDEN-CURSOR-DONE" in text,
+             f"rc={rc} out={text!r}")
+    time.sleep(0.2)
+    cursor_before = vm.screenshot("cursor-before.png")
+    cursor_box = (350, 200, 480, 340)
+    cursor_state = {}
+
+    def cursor_diff(img):
+        return cursor_before.diff_ratio(img, bbox=cursor_box)["diff_pixels"]
+
+    rc, text = vm.run(f"{cursor_probe} hide", 20)
+    Path(gate_out, "cursor-hide.out").write_text(text + "\n")
+    vm.check("cursor_hide_probe",
+             rc == 0 and "FAILS=0" in text and
+             "BEHISTUN-ISSUE183-EDEN-CURSOR-DONE" in text,
+             f"rc={rc} out={text!r}")
+
+    def cursor_hidden_ok(img):
+        cursor_state["hidden_diff"] = cursor_diff(img)
+        return cursor_state["hidden_diff"] >= 20
+
+    hidden_visually = vm.wait_screen("cursor-hidden.png", cursor_hidden_ok, 8)
+    vm.check("cursor_disappears", hidden_visually,
+             f"diff_pixels={cursor_state.get('hidden_diff', 0)}")
+    rc, text = vm.run(f"{cursor_probe} show", 20)
+    Path(gate_out, "cursor-show.out").write_text(text + "\n")
+    vm.check("cursor_show_probe",
+             rc == 0 and "FAILS=0" in text and
+             "BEHISTUN-ISSUE183-EDEN-CURSOR-DONE" in text,
+             f"rc={rc} out={text!r}")
+
+    def cursor_restored_ok(img):
+        cursor_state["restored_diff"] = cursor_diff(img)
+        return cursor_state["restored_diff"] <= 2
+
+    restored_visually = vm.wait_screen("cursor-restored.png", cursor_restored_ok, 8)
+    vm.check("cursor_returns", restored_visually,
+             f"diff_pixels={cursor_state.get('restored_diff', -1)}")
 
     # Hidden apps cannot show ordinary windows, while shield-level windows are
     # never hidden and can still be shown by a hidden app.
