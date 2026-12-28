@@ -144,9 +144,46 @@ eden_add_framework_node(AVKit               A CoreFoundation Foundation AppKit A
 eden_add_framework_node(DeviceCheck         A CoreFoundation Foundation)
 eden_add_framework_node(OSAKit              A CoreFoundation Foundation)
 eden_add_framework_node(CoreAutoLayout      A CoreFoundation Foundation)
+
+# Post-CoreAutoLayout Foundation relink: CoreAutoLayout links against Foundation,
+# so a clean build produces an initial Foundation without CoreAutoLayout
+# re-exported. Relink Foundation before AppKit and downstream consumers.
+set(_fdn_reexp_stamp "${EDEN_STAMP_DIR}/fw-foundation-reexports.stamp")
+add_custom_command(
+    OUTPUT "${_fdn_reexp_stamp}"
+    COMMAND ${CMAKE_COMMAND} -E env
+        "MAKESYSPATH=${CMAKE_SOURCE_DIR}/BSD/share/mk"
+        "MAKEOBJDIRPREFIX=${CMAKE_BINARY_DIR}/bmake-obj"
+        "CC=${EDEN_WRAP_DIR}/cc"
+        "CXX=${EDEN_WRAP_DIR}/cxx"
+        "TARGET_CLANG=${EDEN_WRAP_DIR}/cc"
+        ${EDEN_BMAKE}
+        -C "${CMAKE_SOURCE_DIR}"
+        "-j${EDEN_JOBS}"
+        "TARGET_ARCH=${EDEN_TARGET_ARCH}"
+        "ROOT_BINARY_DIR=${EDEN_BUILD_DIR}"
+        "SYSROOT_DIR=${EDEN_SYSROOT}"
+        "EDEN_SDKROOT=${_eden_fw_sdkroot}"
+        "MAKEOBJDIRPREFIX=${CMAKE_BINARY_DIR}/bmake-obj"
+        "HOST_CC=${EDEN_HOST_CC}"
+        "HOST_CXX=${EDEN_HOST_CXX}"
+        "LLVM_VERSION_MAJOR=${EDEN_LLVM_MAJOR}"
+        "LLVM_VERSION_MINOR=${EDEN_LLVM_MINOR}"
+        "LLVM_VERSION_PATCH=${EDEN_LLVM_PATCH}"
+        "LLVM_VERSION=${EDEN_LLVM_VERSION}"
+        "SKIP_STAGE_DEPS=1"
+        "TOP_SUBDIR=Frameworks"
+        "FMWK_SUBDIR=foundation-reexports"
+        Frameworks
+    COMMAND ${CMAKE_COMMAND} -E touch "${_fdn_reexp_stamp}"
+    DEPENDS Foundation CoreAutoLayout
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Foundation CoreAutoLayout re-export"
+)
+add_custom_target(foundation-reexports DEPENDS "${_fdn_reexp_stamp}")
+
 eden_add_framework_node(UIFoundation        A CoreFoundation Foundation)
 eden_add_framework_node(CoreUI              A CoreFoundation Foundation CoreGraphics)
-eden_add_framework_node(AppKit              C CoreFoundation CoreServices Foundation CoreGraphics CoreText CoreData QuartzCore OpenGL Onyx2D CoreUI UIFoundation CoreAutoLayout ApplicationServices)
+eden_add_framework_node(AppKit              C CoreFoundation CoreServices Foundation foundation-reexports CoreGraphics CoreText CoreData QuartzCore OpenGL Onyx2D CoreUI UIFoundation CoreAutoLayout ApplicationServices)
 eden_add_framework_node(ApplicationServices A CoreGraphics CoreText ImageIO CoreServices ColorSync)
 eden_add_framework_node(Carbon              A CoreFoundation)
 eden_add_framework_node(QuickLook           A CoreFoundation)
@@ -282,7 +319,7 @@ add_custom_command(
 add_custom_target(cs-class-reexports DEPENDS "${_cs_reexp_stamp}")
 
 add_custom_target(eden-frameworks DEPENDS
-    CoreFoundation Security CoreServices FSEvents Foundation cf-class-reexports cs-class-reexports Onyx2D
+    CoreFoundation Security CoreServices FSEvents Foundation foundation-reexports cf-class-reexports cs-class-reexports Onyx2D
     SkyLight IOSurface OpenGL ColorSync CoreGraphics ImageIO CoreText
     CoreData QuartzCore CoreImage CoreLocation LocalAuthentication Accessibility ScriptingBridge MediaPlayer AppKit ApplicationServices Carbon QuickLook QuickLookUI Quartz Cocoa
     CoreAudio AudioToolbox AudioUnit CoreMIDI AddressBook IOBluetooth UniformTypeIdentifiers AuthenticationServices Vision ${_eden_optional_frameworks} GameController CoreHaptics ForceFeedback CoreBluetooth CoreML SecurityInterface CryptoTokenKit Contacts CoreMediaIO MediaAccessibility ScreenCaptureKit AVKit DeviceCheck OSAKit ServiceManagement UserNotifications Network CFNetwork SystemConfiguration CoreVideo CoreMedia VideoToolbox AVFAudio AVFoundation

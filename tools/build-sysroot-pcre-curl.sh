@@ -25,7 +25,9 @@ fi
 export PATH="${BREW_PREFIX:+$BREW_PREFIX/bin:}/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
-BUILD_ROOT=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
+BUILD_ROOT="${EDEN_BUILD_DIR:-${BUILD_ROOT:-$ROOT/../build}}"
+mkdir -p "$BUILD_ROOT"
+BUILD_ROOT=$(CDPATH= cd -- "$BUILD_ROOT" && pwd -P)
 . "$ROOT/tools/build/host-tools.sh"
 THIRD_PARTY="$BUILD_ROOT/third_party"
 TARBALL_DIR="$THIRD_PARTY/tarballs"

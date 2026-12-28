@@ -405,6 +405,7 @@ EOF
         MAKEOBJDIRPREFIX="$makeobjdirprefix" \
         SWIFT_FDN_PAYLOAD="$payload_archive" \
         SWIFT_FDN_ALIAS_LIST="$ALIAS_LIST" \
+        REQUIRE_COREAUTOLAYOUT_REEXPORT=yes \
         HOST_CC="$host_cc" \
         HOST_CXX="$host_cxx" \
         SKIP_STAGE_DEPS=1 \
@@ -475,6 +476,11 @@ build_arch() {
         if ! otool -L "$eden_fdn_fw" | grep -q 'libswift_Concurrency.dylib'; then
             echo "FAIL: [$arch] Foundation.framework relink missing libswift_Concurrency.dylib" >&2
             otool -L "$eden_fdn_fw" >&2
+            exit 1
+        fi
+        if ! otool -l "$eden_fdn_fw" | awk '/cmd LC_REEXPORT_DYLIB/{f=1; next} /cmd /{f=0} f && /name \/System\/Library\/PrivateFrameworks\/CoreAutoLayout\.framework\/Versions\/A\/CoreAutoLayout/{found=1; exit} END{exit !found}'; then
+            echo "FAIL: [$arch] Foundation.framework relink missing LC_REEXPORT_DYLIB for CoreAutoLayout.framework" >&2
+            otool -l "$eden_fdn_fw" >&2
             exit 1
         fi
         clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -dynamiclib \
@@ -703,6 +709,11 @@ build_arch() {
     if otool -L "$eden_fdn_fw" | tail -n +2 | grep -qE "libswiftFoundation\.dylib|libswiftDispatch\.dylib"; then
         echo "FAIL: [$arch] circular dependency in Foundation.framework:" >&2
         otool -L "$eden_fdn_fw" >&2
+        exit 1
+    fi
+    if ! otool -l "$eden_fdn_fw" | awk '/cmd LC_REEXPORT_DYLIB/{f=1; next} /cmd /{f=0} f && /name \/System\/Library\/PrivateFrameworks\/CoreAutoLayout\.framework\/Versions\/A\/CoreAutoLayout/{found=1; exit} END{exit !found}'; then
+        echo "FAIL: [$arch] Foundation.framework relink missing LC_REEXPORT_DYLIB for CoreAutoLayout.framework" >&2
+        otool -l "$eden_fdn_fw" >&2
         exit 1
     fi
 
