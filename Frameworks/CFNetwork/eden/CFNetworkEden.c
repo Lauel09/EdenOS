@@ -21,7 +21,13 @@
 #include <netinet/in.h>
 #include <pthread.h>
 #include <fnmatch.h>
+#include <dlfcn.h>
 #include <unistd.h>
+
+static const char *_cfn_ca_file(void) {
+    const char *env = getenv("EDEN_SSL_CERT_FILE");
+    return (env && env[0]) ? env : "/etc/ssl/cert.pem";
+}
 
 /* ---- Public CFNetwork constants ---- */
 
@@ -1113,7 +1119,7 @@ static Boolean _pac_fetch_url(CFURLRef pacURL, char **out_buf, size_t *out_len, 
         curl_easy_setopt(curl, CURLOPT_WRITEDATA, &b);
         curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
         curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
-        curl_easy_setopt(curl, CURLOPT_CAINFO, "/etc/ssl/cert.pem");
+        curl_easy_setopt(curl, CURLOPT_CAINFO, _cfn_ca_file());
         CURLcode res = curl_easy_perform(curl);
         long http_code = 0;
         curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http_code);
@@ -1501,6 +1507,110 @@ static size_t _cfhttp_header_cb(char *buffer, size_t size, size_t nitems, void *
     return n;
 }
 
+
+/* kCFStreamSSL* policy: OpenSSL performs the chain verification and libcurl
+ * still performs the host-name check. The verify callback tolerates only the
+ * specific error classes the caller opted into, leaving all other checks on. */
+typedef struct {
+    bool allows_expired_certificates;
+    bool allows_expired_roots;
+    bool has_peer_name;
+    const char *peer_name;
+} eden_ssl_policy_t;
+
+typedef struct {
+    void *hssl;
+    void *hcrypto;
+    void (*set_verify)(void *ctx, int mode, int (*cb)(int, void *));
+    int (*get_error)(void *store);
+    int (*get_depth)(void *store);
+    void (*set_error)(void *store, int err);
+    void *(*get_current_cert)(void *store);
+    int (*check_host)(void *cert, const char *host, size_t len, unsigned int flags, char **peername);
+} eden_ssl_api_t;
+
+static eden_ssl_api_t g_eden_ssl_api;
+static pthread_once_t g_eden_ssl_api_once = PTHREAD_ONCE_INIT;
+static int g_eden_ssl_api_ok = 0;
+static __thread const eden_ssl_policy_t *g_eden_tls_policy = NULL;
+
+static void eden_ssl_api_init(void) {
+    const char *ssl_paths[] = {
+        "/usr/lib/libssl.3.dylib", "/usr/lib/libssl.dylib", "libssl.3.dylib", NULL
+    };
+    const char *crypto_paths[] = {
+        "/usr/lib/libcrypto.3.dylib", "/usr/lib/libcrypto.dylib", "libcrypto.3.dylib", NULL
+    };
+    void *hs = NULL, *hc = NULL;
+    for (int i = 0; ssl_paths[i] && !hs; i++)
+        hs = dlopen(ssl_paths[i], RTLD_LAZY | RTLD_LOCAL);
+    for (int i = 0; crypto_paths[i] && !hc; i++)
+        hc = dlopen(crypto_paths[i], RTLD_LAZY | RTLD_LOCAL);
+    if (!hs || !hc) return;
+    void *sym = NULL;
+#define EDEN_SSL_SYM(field, handle, name) do { \
+        sym = dlsym((handle), (name)); \
+        if (!sym) return; \
+        memcpy(&g_eden_ssl_api.field, &sym, sizeof(sym)); \
+    } while (0)
+    EDEN_SSL_SYM(set_verify, hs, "SSL_CTX_set_verify");
+    EDEN_SSL_SYM(get_error, hc, "X509_STORE_CTX_get_error");
+    EDEN_SSL_SYM(get_depth, hc, "X509_STORE_CTX_get_error_depth");
+    EDEN_SSL_SYM(set_error, hc, "X509_STORE_CTX_set_error");
+    EDEN_SSL_SYM(get_current_cert, hc, "X509_STORE_CTX_get_current_cert");
+    EDEN_SSL_SYM(check_host, hc, "X509_check_host");
+#undef EDEN_SSL_SYM
+    g_eden_ssl_api.hssl = hs;
+    g_eden_ssl_api.hcrypto = hc;
+    g_eden_ssl_api_ok = 1;
+}
+
+static int eden_ssl_verify_callback(int preverify_ok, void *store_ctx) {
+    const eden_ssl_policy_t *pol = g_eden_tls_policy;
+    if (!pol || !store_ctx) return preverify_ok;
+    int depth = g_eden_ssl_api.get_depth(store_ctx);
+    if (!preverify_ok) {
+        int err = g_eden_ssl_api.get_error(store_ctx);
+        bool allow = false;
+        switch (err) {
+            case 9:  /* not yet valid */
+            case 10: /* expired */
+                allow = pol->allows_expired_certificates ||
+                        (depth > 0 && pol->allows_expired_roots);
+                break;
+            case 13: /* malformed notBefore */
+            case 14: /* malformed notAfter */
+                allow = pol->allows_expired_certificates;
+                break;
+            default:
+                break;
+        }
+        if (!allow) return 0;
+        g_eden_ssl_api.set_error(store_ctx, 0);
+    }
+    if (pol->has_peer_name && depth == 0) {
+        void *cert = g_eden_ssl_api.get_current_cert(store_ctx);
+        const char *name = pol->peer_name ? pol->peer_name : "";
+        if (!cert || !g_eden_ssl_api.check_host ||
+            g_eden_ssl_api.check_host(cert, name, strlen(name), 0, NULL) != 1) {
+            g_eden_ssl_api.set_error(store_ctx, 62); /* hostname mismatch */
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static CURLcode eden_ssl_ctx_callback(CURL *curl, void *ssl_ctx, void *userp) {
+    (void)curl;
+    eden_ssl_policy_t *pol = (eden_ssl_policy_t *)userp;
+    pthread_once(&g_eden_ssl_api_once, eden_ssl_api_init);
+    if (!g_eden_ssl_api_ok || !g_eden_ssl_api.set_verify || !ssl_ctx || !pol)
+        return CURLE_SSL_CONNECT_ERROR;
+    g_eden_tls_policy = pol;
+    g_eden_ssl_api.set_verify(ssl_ctx, 1 /* SSL_VERIFY_PEER */, eden_ssl_verify_callback);
+    return CURLE_OK;
+}
+
 static Boolean _http_stream_open(CFReadStreamRef stream, CFErrorRef *error, Boolean *openComplete, void *info) {
     (void)stream;
     cf_http_stream_ctx_t *ctx = (cf_http_stream_ctx_t *)info;
@@ -1585,28 +1695,49 @@ static Boolean _http_stream_open(CFReadStreamRef stream, CFErrorRef *error, Bool
         curl_easy_setopt(curl, CURLOPT_HTTPHEADER, hdr_list);
     }
 
-    /* Honor kCFStreamPropertySSLSettings */
-    bool verify_ssl = true;
+    /* Honor kCFStreamPropertySSLSettings: each option relaxes only the check it names. */
+    bool validates_chain = true;
+    bool allows_any_root = false;
+    bool allows_expired_certificates = false;
+    bool allows_expired_roots = false;
+    bool peer_is_null = false;
+    bool has_peer_name = false;
+    char peer_name[512] = {0};
     if (ctx->sslSettings) {
         CFTypeRef val = CFDictionaryGetValue(ctx->sslSettings, kCFStreamSSLValidatesCertificateChain);
-        if (val == kCFBooleanFalse) verify_ssl = false;
-        if (_cfdict_get_bool_val(ctx->sslSettings, kCFStreamSSLAllowsAnyRoot) ||
-            _cfdict_get_bool_val(ctx->sslSettings, kCFStreamSSLAllowsExpiredCertificates) ||
-            _cfdict_get_bool_val(ctx->sslSettings, kCFStreamSSLAllowsExpiredRoots)) {
-            verify_ssl = false;
+        if (val == kCFBooleanFalse) validates_chain = false;
+        allows_any_root = _cfdict_get_bool_val(ctx->sslSettings, kCFStreamSSLAllowsAnyRoot) ? true : false;
+        allows_expired_certificates = _cfdict_get_bool_val(ctx->sslSettings, kCFStreamSSLAllowsExpiredCertificates) ? true : false;
+        allows_expired_roots = _cfdict_get_bool_val(ctx->sslSettings, kCFStreamSSLAllowsExpiredRoots) ? true : false;
+        CFTypeRef peer_val = CFDictionaryGetValue(ctx->sslSettings, kCFStreamSSLPeerName);
+        if (peer_val == kCFNull) {
+            peer_is_null = true;
+        } else if (peer_val && CFGetTypeID(peer_val) == CFStringGetTypeID() &&
+                   CFStringGetCString((CFStringRef)peer_val, peer_name, sizeof(peer_name), kCFStringEncodingUTF8)) {
+            has_peer_name = true;
         }
         /* kCFStreamSSLCertificates and kCFStreamSSLIsServer are stored in ctx->sslSettings
          * and safely ignored for outbound HTTP client streams. */
         (void)CFDictionaryGetValue(ctx->sslSettings, kCFStreamSSLCertificates);
         (void)CFDictionaryGetValue(ctx->sslSettings, kCFStreamSSLIsServer);
     }
-    if (verify_ssl) {
-        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
-        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
-        curl_easy_setopt(curl, CURLOPT_CAINFO, "/etc/ssl/cert.pem");
-    } else {
-        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
-        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
+    bool bypass_all = !validates_chain || allows_any_root;
+    eden_ssl_policy_t ssl_policy;
+    memset(&ssl_policy, 0, sizeof(ssl_policy));
+    ssl_policy.allows_expired_certificates = allows_expired_certificates;
+    ssl_policy.allows_expired_roots = allows_expired_roots;
+    ssl_policy.has_peer_name = has_peer_name;
+    ssl_policy.peer_name = peer_name;
+
+    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, bypass_all ? 0L : 1L);
+    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST,
+                     (bypass_all || peer_is_null) ? 0L : has_peer_name ? 0L : 2L);
+    if (!bypass_all) {
+        curl_easy_setopt(curl, CURLOPT_CAINFO, _cfn_ca_file());
+        if (allows_expired_certificates || allows_expired_roots || has_peer_name) {
+            curl_easy_setopt(curl, CURLOPT_SSL_CTX_FUNCTION, eden_ssl_ctx_callback);
+            curl_easy_setopt(curl, CURLOPT_SSL_CTX_DATA, &ssl_policy);
+        }
     }
 
     /* Apply system proxy settings if configured */
@@ -1640,6 +1771,7 @@ static Boolean _http_stream_open(CFReadStreamRef stream, CFErrorRef *error, Bool
 
     ctx->performed = true;
     CURLcode res = curl_easy_perform(curl);
+    g_eden_tls_policy = NULL;
 
     if (res == CURLE_OK) {
         char *eff = NULL;

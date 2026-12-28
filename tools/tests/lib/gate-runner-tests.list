@@ -59,3 +59,4 @@ QUARTZCORE-calayer-firefox-props | tools/tests/apitests/quartzcore/calayer_firef
 NET-https-headers | tools/tests/apitests/network/nsurl_https_headers_test.m | Foundation | 120
 NET-https-bodystream | tools/tests/apitests/network/nsurl_https_bodystream_test.m | Foundation | 120
 NET-https-timeout | tools/tests/apitests/network/nsurl_https_timeout_test.m | Foundation | 150
+CFNET-ssl-settings | tools/tests/apitests/cfnetwork/cfnetwork_ssl_settings_test.c | CFNetwork CoreFoundation | 120
