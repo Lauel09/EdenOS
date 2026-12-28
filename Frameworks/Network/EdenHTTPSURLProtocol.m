@@ -373,7 +373,7 @@ static void _eden_https_startLoading(id self, SEL _cmd) {
     const char *query_c = _utf8(url ? _msg0(url, "query") : nil);
     const char *method_c = _utf8(_msg0(request, "HTTPMethod"));
     double timeout = ((double(*)(id, SEL))objc_msgSend)(request, sel_registerName("timeoutInterval"));
-    if (timeout <= 0.0 || timeout > 120.0) timeout = 30.0;
+    if (timeout <= 0.0) timeout = 30.0;
 
     char *full_path = NULL;
     if (path_c && path_c[0]) {

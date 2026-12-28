@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <unistd.h>
 #include <errno.h>
+#include <limits.h>
 #include <stdarg.h>
 #include <fcntl.h>
 #include <dlfcn.h>
@@ -853,6 +854,14 @@ static int _https_headers_have_field(const char *headers, const char *name) {
     return 0;
 }
 
+static int _https_timeout_ms(double timeout_sec) {
+    if (!(timeout_sec > 0.0)) return 15000;
+    double ms = timeout_sec * 1000.0;
+    if (!(ms < (double)INT_MAX)) return INT_MAX;
+    if (ms < 1.0) return 1;
+    return (int)ms;
+}
+
 static int _https_hdr_append(char **buf, size_t *len, size_t *cap, const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
@@ -927,7 +936,7 @@ static int _eden_https_perform_common(const char *method, const char *host, uint
     bool has_content_length, uint64_t content_length,
     bool use_tls, double timeout_sec, eden_https_result_t *out) {
     memset(out, 0, sizeof(*out));
-    int timeout_ms = (timeout_sec > 0.0) ? (int)(timeout_sec * 1000.0) : 15000;
+    int timeout_ms = _https_timeout_ms(timeout_sec);
     int fd = _connect_timeout(host, port, timeout_ms, &out->dns_err, &out->posix_errno);
     if (fd < 0) return -1;
 

@@ -58,3 +58,4 @@ APPKIT-group-c-firefox | tools/tests/apitests/appkit/appkit_group_c_firefox_test
 QUARTZCORE-calayer-firefox-props | tools/tests/apitests/quartzcore/calayer_firefox_props_test.m | QuartzCore Foundation | 120
 NET-https-headers | tools/tests/apitests/network/nsurl_https_headers_test.m | Foundation | 120
 NET-https-bodystream | tools/tests/apitests/network/nsurl_https_bodystream_test.m | Foundation | 120
+NET-https-timeout | tools/tests/apitests/network/nsurl_https_timeout_test.m | Foundation | 150
