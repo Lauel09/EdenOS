@@ -440,7 +440,9 @@ static void lw_start_ctrl_server(void) {
         close(fd);
         return;
     }
-    chmod(LW_CTRL_SOCK_PATH, 0600);
+    /* Session agents (Dock, SystemUIServer) run as the desktop user and use this
+     * socket for Lock Screen / Log Out / Restart / Shut Down. */
+    chmod(LW_CTRL_SOCK_PATH, 0666);
     if (listen(fd, 8) != 0) {
         fprintf(stderr, "LOGINWINDOW: control listen() failed errno=%d\n", errno);
         close(fd);
