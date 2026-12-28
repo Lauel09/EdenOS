@@ -1377,9 +1377,20 @@ static sl_shadow_sample_t sl_shadow_eval_sample_fast(float fpx, float fpy,
  * these tables with the full 24-node quadrature at every pixel took hundreds
  * of milliseconds per window whenever the theme family changed the corner
  * radius or focus changed the shadow sigma. */
-static void sl_shadow_fill_corner_coarse(sl_shadow_sample_t *dst, int32_t px, int32_t py,
-                                         int32_t ew, int32_t eh, int corner,
-                                         const sl_shadow_geom_t *cg) {
+static inline void sl_shadow_sample_premul(const sl_shadow_sample_t *smp, float win_a,
+                                           const sl_shadow_params_t *p, uint32_t *out_a,
+                                           uint32_t *out_b, uint32_t *out_g, uint32_t *out_r);
+static inline uint32_t sl_shadow_pack_premul(uint32_t sa, uint32_t sb, uint32_t sg, uint32_t sr);
+
+/* Fill one corner sample table with the expensive Gaussian coverage sampled on
+ * a coarse grid (step well inside the sigma) and bilinearly interpolated,
+ * while the sharp coverage/rim masks stay per pixel.  When pl_dst is non-NULL
+ * the premultiplied shade table is built in the same pass, avoiding a second
+ * full-corner conversion scan on cache misses (#149). */
+static void sl_shadow_fill_corner_coarse(sl_shadow_sample_t *dst, uint32_t *pl_dst, int32_t px,
+                                         int32_t py, int32_t ew, int32_t eh, int corner,
+                                         const sl_shadow_geom_t *cg, const sl_shadow_params_t *p,
+                                         float win_a) {
     if (dst == NULL || px <= 0 || py <= 0)
         return;
     float stdev = cg->stdev;
@@ -1414,7 +1425,14 @@ static void sl_shadow_fill_corner_coarse(sl_shadow_sample_t *dst, int32_t px, in
                     float sx = (corner == 0 || corner == 2) ? ((float)sxi + 0.5f)
                                                             : ((float)(ew - 1 - sxi) + 0.5f);
                     float shadow;
-                    if (stdev <= 0.001f) {
+                    /* Deep inside the window coverage is 1 and the shadow is
+                     * multiplied by (1-W)==0, so grid cells that cannot touch
+                     * the edge skip the expensive Gaussian integral (#149). */
+                    float interior_margin = (float)step * 2.0f + 4.0f;
+                    if (fabsf(sx - cg->cx) <= cg->hw - cg->cr - interior_margin &&
+                        fabsf(sy - cg->cy) <= cg->hh - cg->cr - interior_margin) {
+                        shadow = 1.0f;
+                    } else if (stdev <= 0.001f) {
                         float ds = rounded_rect_sdf(sx - cg->ox, sy - cg->oy, cg->cx, cg->cy,
                                                     cg->hw, cg->hh, cg->cr);
                         shadow = sl_clampf(0.5f - ds, 0.0f, 1.0f);
@@ -1469,8 +1487,102 @@ static void sl_shadow_fill_corner_coarse(sl_shadow_sample_t *dst, int32_t px, in
                 shadow = sl_shadow_gaussian_rrect(sx - cg->ox, sy - cg->oy, cg->cx, cg->cy, cg->hw,
                                                   cg->hh, cg->cr, stdev);
             }
-            dst[(size_t)iy * (size_t)px + (size_t)ix] =
-                sl_shadow_eval_sample_fast(sx, sy, cg, shadow);
+            sl_shadow_sample_t smp = sl_shadow_eval_sample_fast(sx, sy, cg, shadow);
+            size_t idx = (size_t)iy * (size_t)px + (size_t)ix;
+            dst[idx] = smp;
+            if (pl_dst != NULL) {
+                uint32_t sa = 0, sb = 0, sg = 0, sr = 0;
+                sl_shadow_sample_premul(&smp, win_a, p, &sa, &sb, &sg, &sr);
+                pl_dst[idx] = sl_shadow_pack_premul(sa, sb, sg, sr);
+            }
+        }
+    }
+    free(grid);
+}
+
+/* Fill one edge strip (top/bottom/left/right) with the same coarse-grid
+ * interpolation used for the corner Gaussian tables.  Without this the four
+ * strips evaluate the full 24-node quadrature per entry on every cache miss;
+ * sharing the coarse sampling keeps theme/radius changes cheap (#149). */
+static void sl_shadow_fill_edge_coarse(sl_shadow_sample_t *dst, uint32_t *pl_dst, int32_t count,
+                                       int vary_y, int flip, float fixed_coord, int32_t ew,
+                                       int32_t eh, const sl_shadow_geom_t *cg,
+                                       const sl_shadow_params_t *p, float win_a) {
+    if (dst == NULL || count <= 0)
+        return;
+    float stdev = cg->stdev;
+    int32_t step = 1;
+    if (stdev > 6.0f) {
+        step = (int32_t)lroundf(stdev * 0.25f);
+        if (step < 2)
+            step = 2;
+        if (step > 16)
+            step = 16;
+    }
+    int32_t ng = (count + step - 1) / step;
+    if (ng < 1)
+        ng = 1;
+    float *grid = NULL;
+    if (step > 1) {
+        grid = (float *)malloc((size_t)(ng + 1) * sizeof(float));
+        if (grid != NULL) {
+            for (int32_t gi = 0; gi <= ng; gi++) {
+                int32_t si = gi * step;
+                if (si > count - 1)
+                    si = count - 1;
+                float coord =
+                    flip ? (float)((vary_y ? eh : ew) - 1 - si) + 0.5f : ((float)si + 0.5f);
+                float x = vary_y ? fixed_coord : coord;
+                float y = vary_y ? coord : fixed_coord;
+                float shadow;
+                float interior_margin = (float)step * 2.0f + 4.0f;
+                if (fabsf(x - cg->cx) <= cg->hw - cg->cr - interior_margin &&
+                    fabsf(y - cg->cy) <= cg->hh - cg->cr - interior_margin) {
+                    shadow = 1.0f;
+                } else if (stdev <= 0.001f) {
+                    float ds = rounded_rect_sdf(x - cg->ox, y - cg->oy, cg->cx, cg->cy, cg->hw,
+                                                cg->hh, cg->cr);
+                    shadow = sl_clampf(0.5f - ds, 0.0f, 1.0f);
+                } else {
+                    shadow = sl_shadow_gaussian_rrect(x - cg->ox, y - cg->oy, cg->cx, cg->cy,
+                                                      cg->hw, cg->hh, cg->cr, stdev);
+                }
+                grid[gi] = shadow;
+            }
+        }
+    }
+    float inv_step = 1.0f / (float)step;
+    for (int32_t i = 0; i < count; i++) {
+        float coord = flip ? (float)((vary_y ? eh : ew) - 1 - i) + 0.5f : ((float)i + 0.5f);
+        float x = vary_y ? fixed_coord : coord;
+        float y = vary_y ? coord : fixed_coord;
+        float shadow;
+        if (grid != NULL) {
+            int32_t gi = i / step;
+            int32_t gi1 = gi + 1;
+            if (gi1 > ng)
+                gi1 = ng;
+            if (gi > ng - 1)
+                gi = ng - 1;
+            float t = (float)(i - gi * step) * inv_step;
+            if (t > 1.0f)
+                t = 1.0f;
+            float v0 = grid[gi], v1 = grid[gi1];
+            shadow = v0 + (v1 - v0) * t;
+        } else if (stdev <= 0.001f) {
+            float ds =
+                rounded_rect_sdf(x - cg->ox, y - cg->oy, cg->cx, cg->cy, cg->hw, cg->hh, cg->cr);
+            shadow = sl_clampf(0.5f - ds, 0.0f, 1.0f);
+        } else {
+            shadow = sl_shadow_gaussian_rrect(x - cg->ox, y - cg->oy, cg->cx, cg->cy, cg->hw,
+                                              cg->hh, cg->cr, stdev);
+        }
+        sl_shadow_sample_t smp = sl_shadow_eval_sample_fast(x, y, cg, shadow);
+        dst[i] = smp;
+        if (pl_dst != NULL) {
+            uint32_t sa = 0, sb = 0, sg = 0, sr = 0;
+            sl_shadow_sample_premul(&smp, win_a, p, &sa, &sb, &sg, &sr);
+            pl_dst[i] = sl_shadow_pack_premul(sa, sb, sg, sr);
         }
     }
     free(grid);
@@ -1513,6 +1625,7 @@ typedef struct sl_shadow_cache_entry {
     int pl_valid;
     float pl_density, pl_rim_density, pl_inner_rim_density, pl_win_a;
     uint32_t pl_rim_color, pl_inner_rim_color, pl_flags;
+    int corner_sym; /* corner[1]/pl_corner[1] alias [0]; corner[3]/pl_corner[3] alias [2] */
 } sl_shadow_cache_entry_t;
 
 static sl_shadow_cache_entry_t g_shadow_cache[SL_SHADOW_CACHE_SLOTS];
@@ -1531,9 +1644,19 @@ static void sl_shadow_cache_free(sl_shadow_cache_entry_t *e) {
     if (e == NULL)
         return;
     for (int i = 0; i < 4; i++) {
-        free(e->corner[i]);
-        e->corner[i] = NULL;
+        void *ptr = (void *)e->corner[i];
+        if (ptr == NULL)
+            continue;
+        int seen = 0;
+        for (int j = 0; j < i; j++) {
+            if ((void *)e->corner[j] == ptr)
+                seen = 1;
+        }
+        if (!seen)
+            free(ptr);
     }
+    for (int i = 0; i < 4; i++)
+        e->corner[i] = NULL;
     free(e->top);
     e->top = NULL;
     free(e->bottom);
@@ -1543,9 +1666,19 @@ static void sl_shadow_cache_free(sl_shadow_cache_entry_t *e) {
     free(e->right);
     e->right = NULL;
     for (int i = 0; i < 4; i++) {
-        free(e->pl_corner[i]);
-        e->pl_corner[i] = NULL;
+        uint32_t *ptr = e->pl_corner[i];
+        if (ptr == NULL)
+            continue;
+        int seen = 0;
+        for (int j = 0; j < i; j++) {
+            if (e->pl_corner[j] == ptr)
+                seen = 1;
+        }
+        if (!seen)
+            free(ptr);
     }
+    for (int i = 0; i < 4; i++)
+        e->pl_corner[i] = NULL;
     free(e->pl_top);
     e->pl_top = NULL;
     free(e->pl_bottom);
@@ -1556,6 +1689,7 @@ static void sl_shadow_cache_free(sl_shadow_cache_entry_t *e) {
     e->pl_right = NULL;
     e->pl_center = 0;
     e->pl_valid = 0;
+    e->corner_sym = 0;
     e->used = 0;
 }
 
@@ -1568,7 +1702,8 @@ static int sl_shadow_key_match(const sl_shadow_key_t *a, const sl_shadow_key_t *
 
 static sl_shadow_cache_entry_t *sl_shadow_cache_acquire(const sl_shadow_key_t *key, int32_t patch_x,
                                                         int32_t patch_y,
-                                                        const sl_shadow_geom_t *geom) {
+                                                        const sl_shadow_geom_t *geom,
+                                                        const sl_shadow_params_t *p, float win_a) {
     if (patch_x <= 0 || patch_y <= 0 || patch_x > SL_SHADOW_MAX_PATCH ||
         patch_y > SL_SHADOW_MAX_PATCH)
         return NULL;
@@ -1593,18 +1728,44 @@ static sl_shadow_cache_entry_t *sl_shadow_cache_acquire(const sl_shadow_key_t *k
     }
     memset(slot, 0, sizeof(*slot));
     size_t corner_count = (size_t)patch_x * (size_t)patch_y;
-    for (int i = 0; i < 4; i++) {
-        slot->corner[i] = (sl_shadow_sample_t *)malloc(corner_count * sizeof(sl_shadow_sample_t));
-        if (slot->corner[i] == NULL) {
+    int sym = (geom->ox == 0.0f && key->ml == key->mr);
+    slot->corner_sym = sym;
+    if (sym) {
+        slot->corner[0] = (sl_shadow_sample_t *)malloc(corner_count * sizeof(sl_shadow_sample_t));
+        slot->corner[2] = (sl_shadow_sample_t *)malloc(corner_count * sizeof(sl_shadow_sample_t));
+        slot->pl_corner[0] = (uint32_t *)malloc(corner_count * sizeof(uint32_t));
+        slot->pl_corner[2] = (uint32_t *)malloc(corner_count * sizeof(uint32_t));
+        if (slot->corner[0] == NULL || slot->corner[2] == NULL || slot->pl_corner[0] == NULL ||
+            slot->pl_corner[2] == NULL) {
             sl_shadow_cache_free(slot);
             return NULL;
+        }
+        slot->corner[1] = slot->corner[0];
+        slot->corner[3] = slot->corner[2];
+        slot->pl_corner[1] = slot->pl_corner[0];
+        slot->pl_corner[3] = slot->pl_corner[2];
+    } else {
+        for (int i = 0; i < 4; i++) {
+            slot->corner[i] =
+                (sl_shadow_sample_t *)malloc(corner_count * sizeof(sl_shadow_sample_t));
+            slot->pl_corner[i] = (uint32_t *)malloc(corner_count * sizeof(uint32_t));
+            if (slot->corner[i] == NULL || slot->pl_corner[i] == NULL) {
+                sl_shadow_cache_free(slot);
+                return NULL;
+            }
         }
     }
     slot->top = (sl_shadow_sample_t *)malloc((size_t)patch_y * sizeof(sl_shadow_sample_t));
     slot->bottom = (sl_shadow_sample_t *)malloc((size_t)patch_y * sizeof(sl_shadow_sample_t));
     slot->left = (sl_shadow_sample_t *)malloc((size_t)patch_x * sizeof(sl_shadow_sample_t));
     slot->right = (sl_shadow_sample_t *)malloc((size_t)patch_x * sizeof(sl_shadow_sample_t));
-    if (slot->top == NULL || slot->bottom == NULL || slot->left == NULL || slot->right == NULL) {
+    slot->pl_top = (uint32_t *)malloc((size_t)patch_y * sizeof(uint32_t));
+    slot->pl_bottom = (uint32_t *)malloc((size_t)patch_y * sizeof(uint32_t));
+    slot->pl_left = (uint32_t *)malloc((size_t)patch_x * sizeof(uint32_t));
+    slot->pl_right = (uint32_t *)malloc((size_t)patch_x * sizeof(uint32_t));
+    if (slot->top == NULL || slot->bottom == NULL || slot->left == NULL || slot->right == NULL ||
+        slot->pl_top == NULL || slot->pl_bottom == NULL || slot->pl_left == NULL ||
+        slot->pl_right == NULL) {
         sl_shadow_cache_free(slot);
         return NULL;
     }
@@ -1628,17 +1789,38 @@ static sl_shadow_cache_entry_t *sl_shadow_cache_acquire(const sl_shadow_key_t *k
     float mid_x = cg.cx + 0.5f;
     float mid_y = cg.cy + 0.5f;
 
-    for (int c = 0; c < 4; c++)
-        sl_shadow_fill_corner_coarse(slot->corner[c], patch_x, patch_y, ew, eh, c, &cg);
-    for (int32_t iy = 0; iy < patch_y; iy++) {
-        slot->top[iy] = sl_shadow_eval_sample(mid_x, (float)iy + 0.5f, &cg);
-        slot->bottom[iy] = sl_shadow_eval_sample(mid_x, (float)(eh - 1 - iy) + 0.5f, &cg);
+    if (sym) {
+        sl_shadow_fill_corner_coarse(slot->corner[0], slot->pl_corner[0], patch_x, patch_y, ew, eh,
+                                     0, &cg, p, win_a);
+        sl_shadow_fill_corner_coarse(slot->corner[2], slot->pl_corner[2], patch_x, patch_y, ew, eh,
+                                     2, &cg, p, win_a);
+    } else {
+        for (int c = 0; c < 4; c++)
+            sl_shadow_fill_corner_coarse(slot->corner[c], slot->pl_corner[c], patch_x, patch_y, ew,
+                                         eh, c, &cg, p, win_a);
     }
-    for (int32_t ix = 0; ix < patch_x; ix++) {
-        slot->left[ix] = sl_shadow_eval_sample((float)ix + 0.5f, mid_y, &cg);
-        slot->right[ix] = sl_shadow_eval_sample((float)(ew - 1 - ix) + 0.5f, mid_y, &cg);
-    }
+    sl_shadow_fill_edge_coarse(slot->top, slot->pl_top, patch_y, 1, 0, mid_x, ew, eh, &cg, p,
+                               win_a);
+    sl_shadow_fill_edge_coarse(slot->bottom, slot->pl_bottom, patch_y, 1, 1, mid_x, ew, eh, &cg, p,
+                               win_a);
+    sl_shadow_fill_edge_coarse(slot->left, slot->pl_left, patch_x, 0, 0, mid_y, ew, eh, &cg, p,
+                               win_a);
+    sl_shadow_fill_edge_coarse(slot->right, slot->pl_right, patch_x, 0, 1, mid_y, ew, eh, &cg, p,
+                               win_a);
     slot->center = sl_shadow_eval_sample(mid_x, mid_y, &cg);
+    {
+        uint32_t sa = 0, sb = 0, sg = 0, sr = 0;
+        sl_shadow_sample_premul(&slot->center, win_a, p, &sa, &sb, &sg, &sr);
+        slot->pl_center = sl_shadow_pack_premul(sa, sb, sg, sr);
+    }
+    slot->pl_win_a = win_a;
+    slot->pl_density = p->density;
+    slot->pl_rim_density = p->rim_density;
+    slot->pl_inner_rim_density = p->inner_rim_density;
+    slot->pl_rim_color = p->rim_color;
+    slot->pl_inner_rim_color = p->inner_rim_color;
+    slot->pl_flags = p->flags & (SL_SHADOW_FLAG_NO_RIM | SL_SHADOW_FLAG_NO_INNER_RIM);
+    slot->pl_valid = 1;
     slot->key = *key;
     slot->patch_x = patch_x;
     slot->patch_y = patch_y;
@@ -1648,9 +1830,9 @@ static sl_shadow_cache_entry_t *sl_shadow_cache_acquire(const sl_shadow_key_t *k
     return slot;
 }
 
-static void sl_shadow_sample_premul(const sl_shadow_sample_t *smp, float win_a,
-                                    const sl_shadow_params_t *p, uint32_t *out_a, uint32_t *out_b,
-                                    uint32_t *out_g, uint32_t *out_r) {
+static inline void sl_shadow_sample_premul(const sl_shadow_sample_t *smp, float win_a,
+                                           const sl_shadow_params_t *p, uint32_t *out_a,
+                                           uint32_t *out_b, uint32_t *out_g, uint32_t *out_r) {
     *out_a = 0u;
     float cov = (float)smp->cov / 255.0f;
     float W = win_a * cov;
@@ -1705,7 +1887,16 @@ static int sl_shadow_cache_ensure_premul(sl_shadow_cache_entry_t *e, const sl_sh
                       e->pl_left == NULL || e->pl_right == NULL);
     if (need_alloc) {
         for (int i = 0; i < 4; i++) {
-            free(e->pl_corner[i]);
+            uint32_t *ptr = e->pl_corner[i];
+            if (ptr == NULL)
+                continue;
+            int seen = 0;
+            for (int j = 0; j < i; j++) {
+                if (e->pl_corner[j] == ptr)
+                    seen = 1;
+            }
+            if (!seen)
+                free(ptr);
             e->pl_corner[i] = NULL;
         }
         free(e->pl_top);
@@ -1716,10 +1907,19 @@ static int sl_shadow_cache_ensure_premul(sl_shadow_cache_entry_t *e, const sl_sh
         e->pl_left = NULL;
         free(e->pl_right);
         e->pl_right = NULL;
-        for (int i = 0; i < 4; i++) {
-            e->pl_corner[i] = (uint32_t *)malloc(cc * sizeof(uint32_t));
-            if (e->pl_corner[i] == NULL)
+        if (e->corner_sym) {
+            e->pl_corner[0] = (uint32_t *)malloc(cc * sizeof(uint32_t));
+            e->pl_corner[2] = (uint32_t *)malloc(cc * sizeof(uint32_t));
+            if (e->pl_corner[0] == NULL || e->pl_corner[2] == NULL)
                 goto fail;
+            e->pl_corner[1] = e->pl_corner[0];
+            e->pl_corner[3] = e->pl_corner[2];
+        } else {
+            for (int i = 0; i < 4; i++) {
+                e->pl_corner[i] = (uint32_t *)malloc(cc * sizeof(uint32_t));
+                if (e->pl_corner[i] == NULL)
+                    goto fail;
+            }
         }
         e->pl_top = (uint32_t *)malloc((size_t)py * sizeof(uint32_t));
         e->pl_bottom = (uint32_t *)malloc((size_t)py * sizeof(uint32_t));
@@ -1728,11 +1928,21 @@ static int sl_shadow_cache_ensure_premul(sl_shadow_cache_entry_t *e, const sl_sh
         if (e->pl_top == NULL || e->pl_bottom == NULL || e->pl_left == NULL || e->pl_right == NULL)
             goto fail;
     }
-    for (int c = 0; c < 4; c++) {
-        for (size_t i = 0; i < cc; i++) {
-            uint32_t sa = 0, sb = 0, sg = 0, sr = 0;
-            sl_shadow_sample_premul(&e->corner[c][i], win_a, p, &sa, &sb, &sg, &sr);
-            e->pl_corner[c][i] = sl_shadow_pack_premul(sa, sb, sg, sr);
+    {
+        int unique[4] = {0, 1, 2, 3};
+        int nunique = 4;
+        if (e->corner_sym) {
+            unique[0] = 0;
+            unique[1] = 2;
+            nunique = 2;
+        }
+        for (int ui = 0; ui < nunique; ui++) {
+            int c = unique[ui];
+            for (size_t i = 0; i < cc; i++) {
+                uint32_t sa = 0, sb = 0, sg = 0, sr = 0;
+                sl_shadow_sample_premul(&e->corner[c][i], win_a, p, &sa, &sb, &sg, &sr);
+                e->pl_corner[c][i] = sl_shadow_pack_premul(sa, sb, sg, sr);
+            }
         }
     }
     for (int32_t i = 0; i < py; i++) {
@@ -1767,7 +1977,16 @@ static int sl_shadow_cache_ensure_premul(sl_shadow_cache_entry_t *e, const sl_sh
     return 1;
 fail:
     for (int i = 0; i < 4; i++) {
-        free(e->pl_corner[i]);
+        uint32_t *ptr = e->pl_corner[i];
+        if (ptr == NULL)
+            continue;
+        int seen = 0;
+        for (int j = 0; j < i; j++) {
+            if (e->pl_corner[j] == ptr)
+                seen = 1;
+        }
+        if (!seen)
+            free(ptr);
         e->pl_corner[i] = NULL;
     }
     free(e->pl_top);
@@ -1985,7 +2204,7 @@ void sl_draw_window_shadow_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h, uin
         int32_t canon_wh = (int32_t)ceilf(stdev * 4.0f) + mt + mb + (int32_t)ceilf(cr * 2.0f) + 32;
         key.ew = (ww >= canon_ww) ? (ml + mr + canon_ww) : ew;
         key.eh = (wh >= canon_wh) ? (mt + mb + canon_wh) : eh;
-        cache = sl_shadow_cache_acquire(&key, patch_x, patch_y, &geom);
+        cache = sl_shadow_cache_acquire(&key, patch_x, patch_y, &geom, &p, win_a);
     }
     int use_premul = 0;
     if (cache != NULL)

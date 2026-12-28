@@ -181,6 +181,67 @@ static void test_blur_apply_deterministic(void) {
     free(b);
 }
 
+static void test_symmetric_shadow_corner_parity(void) {
+    /* Horizontally symmetric shadows alias the right corner tables onto the
+     * left ones, halving cache-miss table builds; the rendered output must
+     * still be bit-exact mirror symmetric (#149). */
+    const int W = 800, H = 600;
+    uint8_t *fb = (uint8_t *)calloc((size_t)W * (size_t)H * 4u, 1u);
+    assert(fb != NULL);
+    sl_shadow_params_t p;
+    sl_shadow_default_params_style(SL_SHADOW_STYLE_TITLED, 1, &p);
+    sl_clip_rect_t dirty = {0, 0, W, H};
+    const int ww = 320, wh = 240;
+    const int wx = (W - ww) / 2, wy = (H - wh) / 2;
+    reset_shadow_cache();
+    sl_draw_window_shadow_bgra(fb, W, H, W * 4, dirty, wx, wy, ww, wh, 20.0f, &p, 1.0f, 2.0f);
+    uint64_t h = 0, m = 0;
+    sl_shadow_get_cache_stats(&h, &m);
+    int aliased = 0;
+    for (int i = 0; i < SL_SHADOW_CACHE_SLOTS; i++) {
+        if (!g_shadow_cache[i].used)
+            continue;
+        sl_shadow_cache_entry_t *e = &g_shadow_cache[i];
+        aliased = e->corner_sym && e->corner[1] == e->corner[0] && e->corner[3] == e->corner[2] &&
+                  e->pl_corner[1] == e->pl_corner[0] && e->pl_corner[3] == e->pl_corner[2] &&
+                  e->pl_valid;
+    }
+    int mismatches = 0;
+    for (int y = 0; y < H; y++) {
+        const uint32_t *row = (const uint32_t *)(fb + (size_t)y * W * 4u);
+        for (int x = 0; x < W / 2; x++) {
+            if (row[x] != row[W - 1 - x])
+                mismatches++;
+        }
+    }
+    check("shadow_symmetric_cache_aliases_corners", aliased && m == 1);
+    check("shadow_symmetric_render_mirror_exact", mismatches == 0 && h == 0);
+    free(fb);
+}
+
+static void test_asymmetric_shadow_keeps_four_corners(void) {
+    const int W = 400, H = 300;
+    uint8_t *fb = (uint8_t *)calloc((size_t)W * (size_t)H * 4u, 1u);
+    assert(fb != NULL);
+    sl_shadow_params_t p;
+    sl_shadow_default_params_style(SL_SHADOW_STYLE_TITLED, 0, &p);
+    p.custom = 1;
+    p.offset_x = 4; /* non-zero horizontal shadow offset breaks mirror symmetry */
+    sl_clip_rect_t dirty = {0, 0, W, H};
+    reset_shadow_cache();
+    sl_draw_window_shadow_bgra(fb, W, H, W * 4, dirty, 100, 80, 180, 120, 16.0f, &p, 1.0f, 2.0f);
+    int distinct = 0;
+    for (int i = 0; i < SL_SHADOW_CACHE_SLOTS; i++) {
+        if (!g_shadow_cache[i].used)
+            continue;
+        sl_shadow_cache_entry_t *e = &g_shadow_cache[i];
+        distinct = !e->corner_sym && e->corner[1] != e->corner[0] && e->corner[3] != e->corner[2] &&
+                   e->pl_corner[1] != e->pl_corner[0] && e->pl_corner[3] != e->pl_corner[2];
+    }
+    check("shadow_asymmetric_cache_keeps_four_corners", distinct);
+    free(fb);
+}
+
 int main(void) {
     test_short_wide_shadow_uses_cache();
     test_large_resize_reuses_canonical_shadow();
@@ -188,6 +249,8 @@ int main(void) {
     test_resize_blit_scope();
     test_dock_shell_shadow_cache();
     test_blur_apply_deterministic();
+    test_symmetric_shadow_corner_parity();
+    test_asymmetric_shadow_keeps_four_corners();
     printf("SUMMARY: FAILS=%d\n", g_fails);
     return g_fails == 0 ? 0 : 1;
 }

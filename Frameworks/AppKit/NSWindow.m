@@ -56,6 +56,8 @@
 #import <AppKit/NSView+AutoLayout.h>
 #import <AppKit/NSImage.h>
 #import <objc/runtime.h>
+
+extern uint64_t _edenCurrentAppearanceSignature(void);
 #import <AppKit/NSDraggingManager.h>
 #import <AppKit/NSCursor.h>
 #import <AppKit/NSTextView.h>
@@ -2778,6 +2780,13 @@ static void _invalidateSubtreeForKeyState(NSView *view) {
    _flushDisabled--;
 }
 
+static char kEdenWindowAppearanceFlushSigKey;
+
+-(BOOL)_edenHasFreshAppearanceFlush {
+    NSNumber *sig = objc_getAssociatedObject(self, &kEdenWindowAppearanceFlushSigKey);
+    return sig != nil && [sig unsignedLongLongValue] == _edenCurrentAppearanceSignature();
+}
+
 -(void)flushWindow {
     if(_flushDisabled > 0)
         _flushNeeded=YES;
@@ -2798,6 +2807,10 @@ static void _invalidateSubtreeForKeyState(NSView *view) {
                 SLSFlushWindow(_slsConnection, _slsWindowID, NULL,
                                _appkit_window_logical_to_skylight_local_rect(
                                    _frame.size, (double)[self backingScaleFactor]));
+                objc_setAssociatedObject(
+                    self, &kEdenWindowAppearanceFlushSigKey,
+                    [NSNumber numberWithUnsignedLongLong:_edenCurrentAppearanceSignature()],
+                    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             }
         }
     }

@@ -8,6 +8,12 @@ CFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-I${ROOT_SOURCE_DIR}/PrivateFrameworks \
 	-I${ROOT_SOURCE_DIR}/Libraries -I${SYSROOT_DIR}/usr/include \
 	-Wno-nullability-completeness
+
+# The directory Makefile overrides the sys.mk default -O2; keep the shadow and
+# backdrop renderer optimized so software compositing meets the frame-time
+# budgets (#149).
+CFLAGS.SLBackdropBlur.c += -O2
+CFLAGS.CARenderServerCore.c += -O2
 LDFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-fuse-ld=${LD} -L${EDEN_SDKROOT}/usr/lib/system -L${SYSROOT_DIR}/usr/lib \
 	-F${SYSROOT_DIR}/System/Library/Frameworks \

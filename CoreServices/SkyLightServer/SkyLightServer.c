@@ -1211,6 +1211,57 @@ static void mark_win_dirty_locked(const struct swin *s) {
     mark_win_shadow_dirty_locked(s);
 }
 
+/* Damage only the window frame (titlebar + content area) when the server-
+ * rendered chrome/backdrop tint changes but the outer drop shadow does not. */
+static void mark_win_frame_dirty_locked(const struct swin *s) {
+    if (s == NULL || !s->onscreen || s->surface == NULL)
+        return;
+    int32_t tb = s->titled ? ca_render_server_get_titlebar_height() : 0;
+    int32_t fx = s->x;
+    int32_t fy = s->y - tb;
+    int32_t fw = s->w;
+    int32_t fh = s->h + tb;
+    if (fw > 0 && fh > 0)
+        ca_damage_mark_rect(fx, fy, fx + fw, fy + fh);
+}
+
+/* Corner-radius changes only alter the rounded corner arcs and the shadow
+ * support around the four window corners.  Invalidate four corner boxes
+ * instead of the whole shadow bounds / full-width bands so a Modern/Classic
+ * switch doesn't repaint the window interior or wallpaper (#149). */
+static void mark_win_shadow_corners_dirty_locked(const struct swin *s) {
+    if (s == NULL || !s->onscreen || s->surface == NULL)
+        return;
+    sl_shadow_params_t sh;
+    int has_shadow = resolve_win_shadow_locked(s, s->wid == g_focused_wid, &sh);
+    ca_dirty_rect_t r;
+    ca_window_visual_bounds_shadow(s->x, s->y, s->w, s->h, s->titled, has_shadow ? &sh : NULL, &r);
+    if (r.x1 <= r.x0 || r.y1 <= r.y0)
+        return;
+    int32_t tb = s->titled ? ca_render_server_get_titlebar_height() : 0;
+    int32_t fx = s->x;
+    int32_t fy = s->y - tb;
+    int32_t fw = s->w;
+    int32_t fh = s->h + tb;
+    int32_t inner = 48; /* rounded arc + inner/outer rim at 2x */
+    int32_t lx = fx + inner;
+    int32_t rx = fx + fw - inner;
+    int32_t ty = fy + inner;
+    int32_t by = fy + fh - inner;
+    if (lx > r.x1)
+        lx = r.x1;
+    if (rx < r.x0)
+        rx = r.x0;
+    if (ty > r.y1)
+        ty = r.y1;
+    if (by < r.y0)
+        by = r.y0;
+    ca_damage_mark_rect(r.x0, r.y0, lx, ty);
+    ca_damage_mark_rect(rx, r.y0, r.x1, ty);
+    ca_damage_mark_rect(r.x0, by, lx, r.y1);
+    ca_damage_mark_rect(rx, by, r.x1, r.y1);
+}
+
 /* P1-LIVE-67: Atomically damage the union of old and new visual bounds (including
  * titlebar + shadow margins) after updating window geometry, preventing the 60 Hz
  * compositor from draining only the old rect between two separate damage calls.
@@ -1246,8 +1297,17 @@ static void mark_win_content_dirty_locked(const struct swin *s) {
 static int win_uses_content_alpha_shape_locked(const struct swin *s) {
     int has_backdrop = s->backdrop_material > SL_BACKDROP_MATERIAL_NONE &&
                        s->backdrop_material <= SL_BACKDROP_MATERIAL_FULLSCREEN_UI;
+    /* Match the compositor's resolved corner radius: normal CSD windows with
+     * no explicit override (< 0) inherit HarmonyMetrics' rounded corners and
+     * therefore use the cached rounded shadow path, not the content-alpha
+     * shape path.  Treating them as alpha-shaped here damaged the full shadow
+     * bounds on every content flush (#149). */
+    float resolved_cr = 0.0f;
+    if (!s->titled && s->backdrop_corner_radius < 0.0f && !s->menubar_extra && s->level < 20 &&
+        s->w >= WM_MIN_WIN_W && s->h >= WM_MIN_WIN_H)
+        resolved_cr = 1.0f;
     return sl_shadow_uses_alpha_shape(s->titled, s->opaque, has_backdrop, s->backdrop_corner_radius,
-                                      0.0f);
+                                      resolved_cr);
 }
 
 /* Content changes on a content-alpha-shaped window also change its exterior
@@ -3713,8 +3773,15 @@ static void handle_set_harmony_prefs(mach_port_t reply_port, mach_msg_header_t *
 
     uint32_t mask = req->mask ? req->mask : SL_HARMONY_PREF_ALL;
     uint32_t theme, accent, blur, reduce_motion, high_contrast, seq;
+    int visual_changed = 0, family_changed = 0, blur_changed = 0;
+    uint32_t disp_w = 0, disp_h = 0;
+    ca_render_server_get_display_size(&disp_w, &disp_h);
 
     pthread_mutex_lock(&g_wlock);
+    uint32_t old_theme = g_harmony_theme_family;
+    uint32_t old_accent = g_harmony_accent_color;
+    uint32_t old_blur = g_harmony_backdrop_blur;
+    uint32_t old_high_contrast = g_harmony_increase_contrast;
     if (mask & SL_HARMONY_PREF_THEME_FAMILY) {
         g_harmony_theme_family = (req->theme_family == SL_HARMONY_THEME_CLASSIC)
                                      ? SL_HARMONY_THEME_CLASSIC
@@ -3742,13 +3809,41 @@ static void handle_set_harmony_prefs(mach_port_t reply_port, mach_msg_header_t *
     reduce_motion = g_harmony_reduce_motion;
     high_contrast = g_harmony_increase_contrast;
     seq = g_harmony_prefs_seq;
+    visual_changed = (theme != old_theme || accent != old_accent || blur != old_blur ||
+                      high_contrast != old_high_contrast);
+    family_changed = (theme != old_theme);
+    blur_changed = (blur != old_blur);
+    (void)blur_changed;
+    if (visual_changed) {
+        /* Theme/accent/blur change only repaints shell chrome and the parts of
+         * onscreen windows the server draws; the wallpaper is appearance-
+         * invariant.  CSD opaque clients repaint their own content on the
+         * theme notification.  Server-drawn chrome/backdrop needs only the
+         * window frame, and a corner-radius change needs only the four shadow
+         * corners instead of the whole visual bounds (#149). */
+        if (disp_w > 0)
+            ca_damage_mark_rect(0, 0, (int32_t)disp_w, ca_render_server_get_menubar_height());
+        for (int i = 0; i < MAX_WIN; i++) {
+            struct swin *w = &g_wins[i];
+            if (!w->used || !w->onscreen || w->surface == NULL || w->menubar_extra)
+                continue;
+            int has_backdrop = (w->backdrop_material > SL_BACKDROP_MATERIAL_NONE &&
+                                w->backdrop_material <= SL_BACKDROP_MATERIAL_FULLSCREEN_UI);
+            if (w->titled || has_backdrop)
+                mark_win_frame_dirty_locked(w);
+            if (family_changed)
+                mark_win_shadow_corners_dirty_locked(w);
+        }
+        if (g_switcher.active)
+            wm_mark_switcher_dirty_locked();
+    }
     pthread_mutex_unlock(&g_wlock);
 
     ca_render_server_sync_blur_policy((int)blur, theme, high_contrast);
     sls_persist_harmony_prefs(theme, accent, blur, reduce_motion, high_contrast);
 
-    ca_damage_mark_full();
-    ca_damage_notify();
+    if (visual_changed)
+        ca_damage_notify();
 
     rep.status = 0;
     rep.theme_family = theme;
@@ -3803,17 +3898,37 @@ static void handle_win_set_backdrop(mach_port_t reply_port, mach_msg_header_t *h
     pthread_mutex_lock(&g_wlock);
     struct swin *s = swin_find(req->wid);
     if (s != NULL) {
-        mark_win_dirty_locked(s);
-        s->backdrop_material = req->material;
-        s->backdrop_appearance = req->appearance;
-        s->backdrop_blur_radius = req->blur_radius;
-        s->backdrop_corner_radius = req->corner_radius;
-        s->backdrop_tint_opacity = req->tint_opacity;
-        if (req->material > SL_BACKDROP_MATERIAL_NONE)
-            s->opaque = 0;
-        mark_win_dirty_locked(s);
-        if (s->onscreen && s->surface != NULL)
-            dirty = 1;
+        /* AppKit re-publishes these properties on every appearance change.
+         * Only touch damage when a value actually changes so a no-op update
+         * does not invalidate the full window + shadow bounds (#149). */
+        int changed =
+            (s->backdrop_material != req->material || s->backdrop_appearance != req->appearance ||
+             s->backdrop_blur_radius != req->blur_radius ||
+             s->backdrop_corner_radius != req->corner_radius ||
+             s->backdrop_tint_opacity != req->tint_opacity);
+        if (changed) {
+            int material_changed = (s->backdrop_material != req->material ||
+                                    s->backdrop_appearance != req->appearance ||
+                                    s->backdrop_blur_radius != req->blur_radius ||
+                                    s->backdrop_tint_opacity != req->tint_opacity);
+            int corner_changed = (s->backdrop_corner_radius != req->corner_radius);
+            s->backdrop_material = req->material;
+            s->backdrop_appearance = req->appearance;
+            s->backdrop_blur_radius = req->blur_radius;
+            s->backdrop_corner_radius = req->corner_radius;
+            s->backdrop_tint_opacity = req->tint_opacity;
+            if (req->material > SL_BACKDROP_MATERIAL_NONE)
+                s->opaque = 0;
+            if (material_changed) {
+                mark_win_dirty_locked(s);
+                if (corner_changed)
+                    mark_win_shadow_corners_dirty_locked(s);
+            } else if (corner_changed) {
+                mark_win_shadow_corners_dirty_locked(s);
+            }
+            if (s->onscreen && s->surface != NULL)
+                dirty = 1;
+        }
         rep.status = 0;
     } else {
         rep.status = 1000;
@@ -4659,19 +4774,30 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h, s
         g_dock_w = req->w;
         g_dock_h = req->h;
         break;
-    case CA_WM_ACT_SET_APPEARANCE:
-        g_dark_mode = (req->x || req->w) ? 1 : 0;
-        /* Wallpaper is appearance-invariant; dirty only menu bar + onscreen windows
-         * instead of forcing a 16MB full-screen 2x HiDPI flush. */
-        ca_damage_mark_rect(0, 0, (int32_t)disp_w, ca_render_server_get_menubar_height());
-        for (int i = 0; i < MAX_WIN; i++) {
-            if (g_wins[i].used && g_wins[i].onscreen && g_wins[i].surface != NULL)
-                mark_win_dirty_locked(&g_wins[i]);
+    case CA_WM_ACT_SET_APPEARANCE: {
+        int new_dark = (req->x || req->w) ? 1 : 0;
+        if (new_dark != g_dark_mode) {
+            g_dark_mode = new_dark;
+            /* Wallpaper is appearance-invariant; dirty the menu bar plus only
+             * windows whose chrome/backdrop the server renders.  CSD opaque
+             * clients repaint their own surface on the appearance notification,
+             * which damages that content region precisely (#149). */
+            ca_damage_mark_rect(0, 0, (int32_t)disp_w, ca_render_server_get_menubar_height());
+            for (int i = 0; i < MAX_WIN; i++) {
+                struct swin *w = &g_wins[i];
+                if (!w->used || !w->onscreen || w->surface == NULL || w->menubar_extra)
+                    continue;
+                int has_backdrop = (w->backdrop_material > SL_BACKDROP_MATERIAL_NONE &&
+                                    w->backdrop_material <= SL_BACKDROP_MATERIAL_FULLSCREEN_UI);
+                if (w->titled || has_backdrop)
+                    mark_win_frame_dirty_locked(w);
+            }
+            if (g_switcher.active)
+                wm_mark_switcher_dirty_locked();
+            dirty = 1;
         }
-        if (g_switcher.active)
-            wm_mark_switcher_dirty_locked();
-        dirty = 1;
         break;
+    }
     case CA_WM_ACT_SET_ACTIVATION_POLICY:
         if (conn == NULL || req->w < 0 || req->w > 2) {
             rep.status = 1001;
