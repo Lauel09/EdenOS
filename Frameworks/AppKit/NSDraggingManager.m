@@ -15,6 +15,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSWindow-Drag.h>
 #import <AppKit/NSView.h>
 #import <AppKit/NSEvent.h>
+#import <AppKit/NSApplication.h>
 #import <Foundation/Foundation.h>
 #import <Foundation/NSOperationQueue.h>
 #import <SkyLight/SkyLight.h>
@@ -612,6 +613,9 @@ typedef struct {
 - (void)_ensureDragPortAndThread;
 - (mach_port_t)_dragRecvPort;
 - (void)_handleDragEvent:(const SLSDragEventMessage *)ev;
+- (void)_handleDragEventData:(NSData *)data;
+- (void)_handleDragEventBytes:(const SLSDragEventMessage *)ev;
+- (void)_dispatchDragEventToMainThread:(NSData *)data;
 @end
 
 static void *_edenDragEventThreadMain(void *arg) {
@@ -718,7 +722,43 @@ static void *_edenDragEventThreadMain(void *arg) {
     return [found autorelease];
 }
 
+- (void)_dispatchDragEventToMainThread:(NSData *)data {
+    NSArray *modes = [NSArray arrayWithObjects:NSDefaultRunLoopMode,
+                                               NSEventTrackingRunLoopMode,
+                                               NSModalPanelRunLoopMode,
+                                               nil];
+    CFRunLoopRef mainLoop = CFRunLoopGetMain();
+    CFRunLoopPerformBlock(mainLoop, (CFTypeRef)modes, ^{
+        NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+        [self _handleDragEventData:data];
+        [pool drain];
+    });
+    CFRunLoopWakeUp(mainLoop);
+}
+
+- (void)_handleDragEventData:(NSData *)data {
+    if (data == nil || [data length] < sizeof(SLSDragEventMessage))
+        return;
+    if (![NSThread isMainThread]) {
+        [self _dispatchDragEventToMainThread:data];
+        return;
+    }
+    [self _handleDragEventBytes:(const SLSDragEventMessage *)[data bytes]];
+}
+
 - (void)_handleDragEvent:(const SLSDragEventMessage *)ev {
+    if (ev == NULL)
+        return;
+    if (![NSThread isMainThread]) {
+        NSData *eventData = [[NSData alloc] initWithBytes:ev length:sizeof(*ev)];
+        [self _dispatchDragEventToMainThread:eventData];
+        [eventData release];
+        return;
+    }
+    [self _handleDragEventBytes:ev];
+}
+
+- (void)_handleDragEventBytes:(const SLSDragEventMessage *)ev {
     if (ev == NULL)
         return;
 

@@ -68,6 +68,10 @@ extern void _objc_autoreleasePoolPrint(void);
 #include "../../CoreServices/SystemUIServer/StatusBarIPC.h"
 #include "../../CoreServices/SystemUIServer/AppMenuIPC.h"
 
+@interface NSDisplay (EdenScreenRefresh)
+- (void)_refreshScreens;
+@end
+
 const double NSAppKitVersionNumber = 2575.60;
 NSString *const NSAppearanceNameAqua = @"NSAppearanceNameAqua";
 NSString *const NSAppearanceNameDarkAqua = @"NSAppearanceNameDarkAqua";
@@ -2283,6 +2287,7 @@ static CFRunLoopSourceRef sAppWakeSource = NULL;
         static int sZoomMenuNotifyToken = 0;
         static int sArrangeMenuNotifyToken = 0;
         static int sReopenNotifyToken = 0;
+        static int sDisplayGeometryNotifyToken = 0;
         if (sHarmonyNotifyToken == 0) {
             NSApplication *appRef = self;
             (void)notify_register_dispatch("org.edenos.harmony.themeChanged",
@@ -2351,6 +2356,22 @@ static CFRunLoopSourceRef sAppWakeSource = NULL;
                 (void)token;
                 NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
                 [appRef _reopen];
+                [appRef _wakeUp];
+                [pool release];
+            });
+        }
+        if (sDisplayGeometryNotifyToken == 0) {
+            NSApplication *appRef = self;
+            (void)notify_register_dispatch(kSLSDisplayGeometryChangedNotification,
+                                           &sDisplayGeometryNotifyToken,
+                                           dispatch_get_main_queue(),
+                                           ^(int token) {
+                (void)token;
+                NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+                [[NSDisplay currentDisplay] _refreshScreens];
+                [[NSNotificationCenter defaultCenter]
+                    postNotificationName:NSApplicationDidChangeScreenParametersNotification
+                                  object:appRef];
                 [appRef _wakeUp];
                 [pool release];
             });
@@ -2577,47 +2598,59 @@ static CFRunLoopSourceRef sAppWakeSource = NULL;
    NSUnimplementedMethod();
 }
 
--(void)unregisterDelegate {
-    if([_delegate respondsToSelector:@selector(applicationWillFinishLaunching:)]){
-        [[NSNotificationCenter defaultCenter] removeObserver:_delegate
-                                                     name:NSApplicationWillFinishLaunchingNotification object:self];
-    }
-    if([_delegate respondsToSelector:@selector(applicationDidFinishLaunching:)]){
-        [[NSNotificationCenter defaultCenter] removeObserver:_delegate
-                                                     name:NSApplicationDidFinishLaunchingNotification object:self];
-    }
-    if([_delegate respondsToSelector:@selector(applicationDidBecomeActive:)]){
-        [[NSNotificationCenter defaultCenter] removeObserver:_delegate
-                                                     name: NSApplicationDidBecomeActiveNotification object:self];
-    }
-    if([_delegate respondsToSelector:@selector(applicationWillTerminate:)]){
-        [[NSNotificationCenter defaultCenter] removeObserver:_delegate
-                                                     name: NSApplicationWillTerminateNotification object:self];
+static void _edenRegisterDelegateNotification(id delegate, NSApplication *app,
+                                              NSString *name, SEL selector) {
+    if (delegate != nil && [delegate respondsToSelector:selector]) {
+        [[NSNotificationCenter defaultCenter] addObserver:delegate
+                                                 selector:selector
+                                                     name:name
+                                                   object:app];
     }
 }
 
--(void)registerDelegate {
-    if([_delegate respondsToSelector:@selector(applicationWillFinishLaunching:)]){
-     [[NSNotificationCenter defaultCenter] addObserver:_delegate
-       selector:@selector(applicationWillFinishLaunching:)
-        name:NSApplicationWillFinishLaunchingNotification object:self];
+static void _edenUnregisterDelegateNotification(id delegate, NSApplication *app,
+                                                NSString *name, SEL selector) {
+    if (delegate != nil && [delegate respondsToSelector:selector]) {
+        [[NSNotificationCenter defaultCenter] removeObserver:delegate
+                                                         name:name
+                                                       object:app];
     }
-    if([_delegate respondsToSelector:@selector(applicationDidFinishLaunching:)]){
-     [[NSNotificationCenter defaultCenter] addObserver:_delegate
-       selector:@selector(applicationDidFinishLaunching:)
-        name:NSApplicationDidFinishLaunchingNotification object:self];
-    }
-    if([_delegate respondsToSelector:@selector(applicationDidBecomeActive:)]){
-     [[NSNotificationCenter defaultCenter] addObserver:_delegate
-       selector:@selector(applicationDidBecomeActive:)
-        name: NSApplicationDidBecomeActiveNotification object:self];
-    }
-   if([_delegate respondsToSelector:@selector(applicationWillTerminate:)]){
-      [[NSNotificationCenter defaultCenter] addObserver:_delegate
-                                               selector:@selector(applicationWillTerminate:)
-                                                   name: NSApplicationWillTerminateNotification object:self];
-   }
+}
 
+-(void)unregisterDelegate {
+    _edenUnregisterDelegateNotification(_delegate, self, NSApplicationWillFinishLaunchingNotification, @selector(applicationWillFinishLaunching:));
+    _edenUnregisterDelegateNotification(_delegate, self, NSApplicationDidFinishLaunchingNotification, @selector(applicationDidFinishLaunching:));
+    _edenUnregisterDelegateNotification(_delegate, self, NSApplicationWillBecomeActiveNotification, @selector(applicationWillBecomeActive:));
+    _edenUnregisterDelegateNotification(_delegate, self, NSApplicationDidBecomeActiveNotification, @selector(applicationDidBecomeActive:));
+    _edenUnregisterDelegateNotification(_delegate, self, NSApplicationWillResignActiveNotification, @selector(applicationWillResignActive:));
+    _edenUnregisterDelegateNotification(_delegate, self, NSApplicationDidResignActiveNotification, @selector(applicationDidResignActive:));
+    _edenUnregisterDelegateNotification(_delegate, self, NSApplicationWillHideNotification, @selector(applicationWillHide:));
+    _edenUnregisterDelegateNotification(_delegate, self, NSApplicationDidHideNotification, @selector(applicationDidHide:));
+    _edenUnregisterDelegateNotification(_delegate, self, NSApplicationWillUnhideNotification, @selector(applicationWillUnhide:));
+    _edenUnregisterDelegateNotification(_delegate, self, NSApplicationDidUnhideNotification, @selector(applicationDidUnhide:));
+    _edenUnregisterDelegateNotification(_delegate, self, NSApplicationWillUpdateNotification, @selector(applicationWillUpdate:));
+    _edenUnregisterDelegateNotification(_delegate, self, NSApplicationDidUpdateNotification, @selector(applicationDidUpdate:));
+    _edenUnregisterDelegateNotification(_delegate, self, NSApplicationDidChangeScreenParametersNotification, @selector(applicationDidChangeScreenParameters:));
+    _edenUnregisterDelegateNotification(_delegate, self, NSApplicationDidChangeOcclusionStateNotification, @selector(applicationDidChangeOcclusionState:));
+    _edenUnregisterDelegateNotification(_delegate, self, NSApplicationWillTerminateNotification, @selector(applicationWillTerminate:));
+}
+
+-(void)registerDelegate {
+    _edenRegisterDelegateNotification(_delegate, self, NSApplicationWillFinishLaunchingNotification, @selector(applicationWillFinishLaunching:));
+    _edenRegisterDelegateNotification(_delegate, self, NSApplicationDidFinishLaunchingNotification, @selector(applicationDidFinishLaunching:));
+    _edenRegisterDelegateNotification(_delegate, self, NSApplicationWillBecomeActiveNotification, @selector(applicationWillBecomeActive:));
+    _edenRegisterDelegateNotification(_delegate, self, NSApplicationDidBecomeActiveNotification, @selector(applicationDidBecomeActive:));
+    _edenRegisterDelegateNotification(_delegate, self, NSApplicationWillResignActiveNotification, @selector(applicationWillResignActive:));
+    _edenRegisterDelegateNotification(_delegate, self, NSApplicationDidResignActiveNotification, @selector(applicationDidResignActive:));
+    _edenRegisterDelegateNotification(_delegate, self, NSApplicationWillHideNotification, @selector(applicationWillHide:));
+    _edenRegisterDelegateNotification(_delegate, self, NSApplicationDidHideNotification, @selector(applicationDidHide:));
+    _edenRegisterDelegateNotification(_delegate, self, NSApplicationWillUnhideNotification, @selector(applicationWillUnhide:));
+    _edenRegisterDelegateNotification(_delegate, self, NSApplicationDidUnhideNotification, @selector(applicationDidUnhide:));
+    _edenRegisterDelegateNotification(_delegate, self, NSApplicationWillUpdateNotification, @selector(applicationWillUpdate:));
+    _edenRegisterDelegateNotification(_delegate, self, NSApplicationDidUpdateNotification, @selector(applicationDidUpdate:));
+    _edenRegisterDelegateNotification(_delegate, self, NSApplicationDidChangeScreenParametersNotification, @selector(applicationDidChangeScreenParameters:));
+    _edenRegisterDelegateNotification(_delegate, self, NSApplicationDidChangeOcclusionStateNotification, @selector(applicationDidChangeOcclusionState:));
+    _edenRegisterDelegateNotification(_delegate, self, NSApplicationWillTerminateNotification, @selector(applicationWillTerminate:));
 }
 
 -(void)setDelegate:delegate {
@@ -3982,7 +4015,26 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
 }
 
 -(void)updateWindows {
+   [[NSNotificationCenter defaultCenter] postNotificationName:NSApplicationWillUpdateNotification object:self];
    [_windows makeObjectsPerformSelector:@selector(update)];
+   [[NSNotificationCenter defaultCenter] postNotificationName:NSApplicationDidUpdateNotification object:self];
+}
+
+-(void)_edenPostOcclusionStateIfChanged {
+   static NSApplicationOcclusionState sLastOcclusionState = 0;
+   static BOOL sHasOcclusionState = NO;
+   NSApplicationOcclusionState current = [self occlusionState];
+   if (!sHasOcclusionState) {
+      sHasOcclusionState = YES;
+      sLastOcclusionState = current;
+      return;
+   }
+   if (current != sLastOcclusionState) {
+      sLastOcclusionState = current;
+      [[NSNotificationCenter defaultCenter]
+          postNotificationName:NSApplicationDidChangeOcclusionStateNotification
+                        object:self];
+   }
 }
 
 -(void)activateIgnoringOtherApps:(BOOL)flag {
@@ -4299,7 +4351,7 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
         [[NSNotificationCenter defaultCenter]postNotificationName:NSApplicationDidHideNotification object:self];
     }
     _isHidden=YES;
-
+    [self _edenPostOcclusionStateIfChanged];
 }
 
 -(void)hideOtherApplications:sender {
@@ -4316,6 +4368,7 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
         [[NSNotificationCenter defaultCenter]postNotificationName:NSApplicationDidUnhideNotification object:self];
     }
     _isHidden=NO;
+    [self _edenPostOcclusionStateIfChanged];
     //[self activateIgnoringOtherApps:NO]
 
 }
@@ -4333,6 +4386,7 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
         [[NSNotificationCenter defaultCenter]postNotificationName:NSApplicationDidUnhideNotification object:self];
     }
     _isHidden=NO;
+    [self _edenPostOcclusionStateIfChanged];
 }
 
 -(void)stop:sender {
