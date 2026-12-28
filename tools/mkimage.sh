@@ -598,6 +598,12 @@ stage_minimal_root() {
        [ ! -s "$STAGE/root/System/Library/CoreServices/SystemAppearance.bundle/Contents/Resources/HarmonyTheme.car" ]; then
         die "HarmonyTheme.car missing from staged desktop root (run tools/build-harmony-theme.py --arch $ARCH)"
     fi
+    if [ -d "$STAGE/root/System/Applications/Pulse.app" ]; then
+        if [ ! -x "$STAGE/root/usr/libexec/eden-sysmond" ] || \
+           [ ! -s "$STAGE/root/System/Library/LaunchDaemons/org.edenos.sysmond.plist" ]; then
+            die "eden-sysmond or org.edenos.sysmond.plist missing from staged desktop root"
+        fi
+    fi
 }
 
 

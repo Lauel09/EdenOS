@@ -19,6 +19,7 @@
 #include <mach/mach_time.h>
 #include <mach/task_info.h>
 #include <netinet/in.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -33,7 +34,11 @@
 #include <sys/un.h>
 #include <unistd.h>
 
+#define SYSMOND_MAX_CLIENTS 16
+
 static volatile sig_atomic_t g_stop = 0;
+static pthread_mutex_t g_clients_lock = PTHREAD_MUTEX_INITIALIZER;
+static int g_active_clients = 0;
 
 static void on_signal(int sig) {
     (void)sig;
@@ -280,7 +285,38 @@ static void append_str(char **buf, size_t *len, size_t *cap, const char *s) {
     (*buf)[*len] = '\0';
 }
 
-static void handle_open_files(int cfd, pid_t pid) {
+static bool lookup_process_uid(pid_t pid, uid_t *out_uid) {
+    int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, pid };
+    struct kinfo_proc kp;
+    size_t sz = sizeof(kp);
+    memset(&kp, 0, sizeof(kp));
+    if (sysctl(mib, 4, &kp, &sz, NULL, 0) != 0 || sz < sizeof(struct kinfo_proc)) {
+        return false;
+    }
+    *out_uid = kp.kp_eproc.e_ucred.cr_uid;
+    return true;
+}
+
+static void handle_open_files(int cfd, pid_t pid, uid_t caller_uid) {
+    if (pid < 0) {
+        sysmond_resp_hdr_t err = { SYSMOND_MAGIC, SYSMOND_VERSION, EINVAL, 0 };
+        write_full(cfd, &err, sizeof(err));
+        return;
+    }
+    if (caller_uid != 0) {
+        uid_t target_uid = (uid_t)-1;
+        if (!lookup_process_uid(pid, &target_uid)) {
+            sysmond_resp_hdr_t err = { SYSMOND_MAGIC, SYSMOND_VERSION, ESRCH, 0 };
+            write_full(cfd, &err, sizeof(err));
+            return;
+        }
+        if (target_uid != caller_uid) {
+            sysmond_resp_hdr_t err = { SYSMOND_MAGIC, SYSMOND_VERSION, EPERM, 0 };
+            write_full(cfd, &err, sizeof(err));
+            return;
+        }
+    }
+
     char *out = NULL;
     size_t outLen = 0, outCap = 0;
 
@@ -356,6 +392,42 @@ static void handle_open_files(int cfd, pid_t pid) {
     free(out);
 }
 
+static void *client_worker(void *arg) {
+    int cfd = (int)(intptr_t)arg;
+    struct timeval tv = { 2, 0 };
+    setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    setsockopt(cfd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+
+    uid_t caller_uid = (uid_t)-1;
+    gid_t caller_gid = (gid_t)-1;
+    bool have_peer = (getpeereid(cfd, &caller_uid, &caller_gid) == 0);
+
+    sysmond_req_t req;
+    if (read_full(cfd, &req, sizeof(req)) &&
+        req.magic == SYSMOND_MAGIC &&
+        req.version == SYSMOND_VERSION) {
+        if (req.op == SYSMOND_OP_SNAPSHOT) {
+            handle_snapshot(cfd);
+        } else if (req.op == SYSMOND_OP_OPEN_FILES) {
+            if (!have_peer) {
+                sysmond_resp_hdr_t err = { SYSMOND_MAGIC, SYSMOND_VERSION, EPERM, 0 };
+                write_full(cfd, &err, sizeof(err));
+            } else {
+                handle_open_files(cfd, (pid_t)req.pid, caller_uid);
+            }
+        } else {
+            sysmond_resp_hdr_t err = { SYSMOND_MAGIC, SYSMOND_VERSION, EINVAL, 0 };
+            write_full(cfd, &err, sizeof(err));
+        }
+    }
+    close(cfd);
+
+    pthread_mutex_lock(&g_clients_lock);
+    if (g_active_clients > 0) g_active_clients--;
+    pthread_mutex_unlock(&g_clients_lock);
+    return NULL;
+}
+
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
     signal(SIGTERM, on_signal);
@@ -393,24 +465,31 @@ int main(void) {
             if (errno == EINTR) continue;
             break;
         }
-        struct timeval tv = { 2, 0 };
-        setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-        setsockopt(cfd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 
-        sysmond_req_t req;
-        if (read_full(cfd, &req, sizeof(req)) &&
-            req.magic == SYSMOND_MAGIC &&
-            req.version == SYSMOND_VERSION) {
-            if (req.op == SYSMOND_OP_SNAPSHOT) {
-                handle_snapshot(cfd);
-            } else if (req.op == SYSMOND_OP_OPEN_FILES) {
-                handle_open_files(cfd, (pid_t)req.pid);
-            } else {
-                sysmond_resp_hdr_t err = { SYSMOND_MAGIC, SYSMOND_VERSION, EINVAL, 0 };
-                write_full(cfd, &err, sizeof(err));
-            }
+        pthread_mutex_lock(&g_clients_lock);
+        if (g_active_clients >= SYSMOND_MAX_CLIENTS) {
+            pthread_mutex_unlock(&g_clients_lock);
+            sysmond_resp_hdr_t busy = { SYSMOND_MAGIC, SYSMOND_VERSION, EBUSY, 0 };
+            write_full(cfd, &busy, sizeof(busy));
+            close(cfd);
+            continue;
         }
-        close(cfd);
+        g_active_clients++;
+        pthread_mutex_unlock(&g_clients_lock);
+
+        pthread_t tid;
+        pthread_attr_t attr;
+        pthread_attr_init(&attr);
+        pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+        if (pthread_create(&tid, &attr, client_worker, (void *)(intptr_t)cfd) != 0) {
+            pthread_attr_destroy(&attr);
+            pthread_mutex_lock(&g_clients_lock);
+            if (g_active_clients > 0) g_active_clients--;
+            pthread_mutex_unlock(&g_clients_lock);
+            close(cfd);
+            continue;
+        }
+        pthread_attr_destroy(&attr);
     }
 
     close(lfd);

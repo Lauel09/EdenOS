@@ -39,6 +39,7 @@ else
 endif
 
 CFLAGS      := -O2 -std=c11 -Wall -Wextra -Werror -isysroot "$(APPLE_SDK)" $(ARCH_CFLAGS)
+LDFLAGS     := -lpthread
 BIN_OUT     := $(OUT_DIR)/$(ARCH)/$(BIN_NAME)
 
 .PHONY: all arm64 amd64 build-arch stage-arch stage-arm64 stage-amd64 stage clean
@@ -47,7 +48,7 @@ all: arm64 amd64
 
 build-arch:
 	@mkdir -p "$(OUT_DIR)/$(ARCH)"
-	$(CLANG) $(TARGET_FLAGS) $(CFLAGS) main.c -o "$(BIN_OUT)"
+	$(CLANG) $(TARGET_FLAGS) $(CFLAGS) main.c $(LDFLAGS) -o "$(BIN_OUT)"
 
 arm64:
 	@$(MAKE) --no-print-directory build-arch ARCH=arm64
