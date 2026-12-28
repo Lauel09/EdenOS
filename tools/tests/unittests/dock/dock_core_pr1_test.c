@@ -205,38 +205,49 @@ static void test_multiple_simultaneous_bounces(void) {
            off_pulse);
 }
 
-/* Review item 5: launch on mouse up over the same tile; mouse down only shows
- * pressed state; moving off cancels the press and prevents launch. */
+/* Review item 5 + tile-identity guard: launch on mouse up only when the same
+ * tile identity (path / window ID) is still under the pointer; mouse down only
+ * shows pressed state; moving off or tile replacement at the same index cancels. */
 static void test_press_release_and_move_off_cancel(void) {
+    const char *atlas_path = "/System/Library/CoreServices/Atlas.app";
+    const char *pulse_path = "/System/Applications/Pulse.app";
     dock_press_state_t p;
     dock_press_reset(&p);
     assert(dock_press_visual_idx(&p) == -1);
 
-    /* 1. Press down on tile 2 -> shows pressed state, no launch yet. */
-    assert(dock_press_begin(&p, 2));
+    /* 1. Press down on tile 2 (Atlas) -> shows pressed state, no launch yet. */
+    assert(dock_press_begin(&p, 2, atlas_path, "Atlas", 0));
     assert(dock_press_visual_idx(&p) == 2);
 
-    /* 2. Release over same tile 2 -> returns tile 2 to launch and clears press. */
-    assert(dock_press_release(&p, 2) == 2);
+    /* 2. Release over same tile 2 (Atlas) -> returns tile 2 to launch and clears press. */
+    assert(dock_press_release(&p, 2, atlas_path, "Atlas", 0) == 2);
     assert(dock_press_visual_idx(&p) == -1);
 
-    /* 3. Press down on tile 2, move off to tile 3 -> cancels highlight & launch. */
-    assert(dock_press_begin(&p, 2));
-    assert(dock_press_move(&p, 3));
+    /* 3. Press down on tile 2 (Atlas), move off to tile 3 (Pulse) -> cancels. */
+    assert(dock_press_begin(&p, 2, atlas_path, "Atlas", 0));
+    assert(dock_press_move(&p, 3, pulse_path, "Pulse", 0));
     assert(dock_press_visual_idx(&p) == -1);
-    assert(dock_press_release(&p, 2) == -1); /* even moving back does not un-cancel */
+    assert(dock_press_release(&p, 2, atlas_path, "Atlas", 0) == -1);
 
-    /* 4. Press down on tile 2, move outside (-1) -> cancels highlight & launch. */
-    assert(dock_press_begin(&p, 2));
-    assert(dock_press_move(&p, -1));
+    /* 4. Press down on tile 2, move outside (-1) -> cancels. */
+    assert(dock_press_begin(&p, 2, atlas_path, "Atlas", 0));
+    assert(dock_press_move(&p, -1, NULL, NULL, 0));
     assert(dock_press_visual_idx(&p) == -1);
-    assert(dock_press_release(&p, -1) == -1);
+    assert(dock_press_release(&p, -1, NULL, NULL, 0) == -1);
 
-    /* 5. Press down on tile 2, release directly on tile 4 -> does not launch. */
-    assert(dock_press_begin(&p, 2));
-    assert(dock_press_release(&p, 4) == -1);
+    /* 5. Tiles change between mouse down and mouse up: index 2 now holds Pulse
+     * instead of Atlas -> identity mismatch must cancel and NOT launch Pulse! */
+    assert(dock_press_begin(&p, 2, atlas_path, "Atlas", 0));
+    assert(dock_press_release(&p, 2, pulse_path, "Pulse", 0) == -1);
     assert(dock_press_visual_idx(&p) == -1);
-    printf("PASS test_press_release_and_move_off_cancel\n");
+
+    /* 6. Minimized window identity (wid): index 5 changes from wid=101 to wid=202
+     * between mouse down and mouse up -> must cancel and NOT unminimize wid=202! */
+    assert(dock_press_begin(&p, 5, atlas_path, "Notes", 101));
+    assert(dock_press_release(&p, 5, atlas_path, "Notes", 202) == -1);
+    assert(dock_press_begin(&p, 5, atlas_path, "Notes", 101));
+    assert(dock_press_release(&p, 5, atlas_path, "Notes", 101) == 5);
+    printf("PASS test_press_release_and_move_off_cancel (including tile identity guard)\n");
 }
 
 static void test_dirty_rect_partial_flush(void) {

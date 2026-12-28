@@ -1126,6 +1126,11 @@ int main(int argc, char **argv) {
             int qx = 0, qy = 0;
             if (dock_query_cursor(dock, &qx, &qy) == 0) {
                 ptr_changed = dock_process_pointer_frame(dock, qx, qy, now_ns);
+            } else {
+                /* Cursor query failed transiently: keep pointer_dirty set and retry next frame. */
+                pthread_mutex_lock(&dock->lock);
+                dock->pointer_dirty = 1;
+                pthread_mutex_unlock(&dock->lock);
             }
         }
 

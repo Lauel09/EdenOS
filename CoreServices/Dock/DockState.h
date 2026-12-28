@@ -40,18 +40,28 @@ bool dock_decode_file_url_path(const char *url_or_path, char *out_path, size_t o
 bool dock_minimized_cache_save(const char *path, const dock_min_cache_entry_t *entries, int count);
 int dock_minimized_cache_load(const char *path, dock_min_cache_entry_t *out_entries, int max_count);
 
-/* Mouse press/release tracking: mouse down only shows pressed state; moving off
- * the pressed tile cancels; mouse up over the same uncancelled tile launches. */
+/* Mouse press/release tracking: mouse down records both tile index and identity
+ * (app path / window ID / name) and only shows pressed state; moving off or
+ * replacing the tile at that index cancels; mouse up launches only when the
+ * same tile identity is still under the pointer. */
 typedef struct dock_press_state {
     int active;
     int cancelled;
     int tile_idx;
+    uint32_t tile_wid;
+    char tile_path[256];
+    char tile_name[64];
 } dock_press_state_t;
 
 void dock_press_reset(dock_press_state_t *p);
-bool dock_press_begin(dock_press_state_t *p, int tile_idx);
-bool dock_press_move(dock_press_state_t *p, int hover_tile_idx);
-int dock_press_release(dock_press_state_t *p, int release_tile_idx);
+bool dock_press_matches_tile(const dock_press_state_t *p, const char *path, const char *name,
+                             uint32_t wid);
+bool dock_press_begin(dock_press_state_t *p, int tile_idx, const char *path, const char *name,
+                      uint32_t wid);
+bool dock_press_move(dock_press_state_t *p, int hover_tile_idx, const char *path, const char *name,
+                     uint32_t wid);
+int dock_press_release(dock_press_state_t *p, int release_tile_idx, const char *path,
+                       const char *name, uint32_t wid);
 int dock_press_visual_idx(const dock_press_state_t *p);
 
 #ifdef __cplusplus

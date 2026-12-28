@@ -203,8 +203,10 @@ static void dock_handle_left_down(dock_state_t *dock, int sx, int sy) {
         arm_wd = 1;
     }
     int idx = dock_hit_tile_locked(dock, sx, sy);
-    if (idx >= 0) {
-        (void)dock_press_begin(&dock->press_state, idx);
+    if (idx >= 0 && idx < dock->tile_count) {
+        const dock_tile_t *t = &dock->tiles[idx];
+        uint32_t id_wid = (t->type == DOCK_TILE_MINIMIZED) ? t->wid : 0u;
+        (void)dock_press_begin(&dock->press_state, idx, t->app_path, t->name, id_wid);
         dock->press_idx = dock_press_visual_idx(&dock->press_state);
         dock->hover_idx = idx;
         need_render = 1;
@@ -246,7 +248,16 @@ static void dock_handle_left_up(dock_state_t *dock, int sx, int sy) {
     pthread_mutex_lock(&dock->lock);
     int had_press = (dock->press_idx != -1 || dock->press_state.active);
     int release_idx = dock_in_band_locked(dock, sx, sy) ? dock_hit_tile_locked(dock, sx, sy) : -1;
-    int act_idx = dock_press_release(&dock->press_state, release_idx);
+    const char *rel_path = NULL;
+    const char *rel_name = NULL;
+    uint32_t rel_wid = 0u;
+    if (release_idx >= 0 && release_idx < dock->tile_count) {
+        const dock_tile_t *rt = &dock->tiles[release_idx];
+        rel_path = rt->app_path;
+        rel_name = rt->name;
+        rel_wid = (rt->type == DOCK_TILE_MINIMIZED) ? rt->wid : 0u;
+    }
+    int act_idx = dock_press_release(&dock->press_state, release_idx, rel_path, rel_name, rel_wid);
     if (dock->press_idx != -1) {
         dock->press_idx = -1;
         need_render = 1;
@@ -436,9 +447,20 @@ bool dock_process_pointer_frame(dock_state_t *dock, int qx, int qy, uint64_t now
         need_render = true;
     }
 
-    if (dock->press_state.active && dock_press_move(&dock->press_state, hit_idx)) {
-        dock->press_idx = dock_press_visual_idx(&dock->press_state);
-        need_render = true;
+    if (dock->press_state.active) {
+        const char *h_path = NULL;
+        const char *h_name = NULL;
+        uint32_t h_wid = 0u;
+        if (hit_idx >= 0 && hit_idx < dock->tile_count) {
+            const dock_tile_t *ht = &dock->tiles[hit_idx];
+            h_path = ht->app_path;
+            h_name = ht->name;
+            h_wid = (ht->type == DOCK_TILE_MINIMIZED) ? ht->wid : 0u;
+        }
+        if (dock_press_move(&dock->press_state, hit_idx, h_path, h_name, h_wid)) {
+            dock->press_idx = dock_press_visual_idx(&dock->press_state);
+            need_render = true;
+        }
     }
 
     hover_now = dock->hover_active;

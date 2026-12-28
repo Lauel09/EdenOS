@@ -178,40 +178,70 @@ int dock_minimized_cache_load(const char *path, dock_min_cache_entry_t *out_entr
 void dock_press_reset(dock_press_state_t *p) {
     if (!p)
         return;
-    p->active = 0;
-    p->cancelled = 0;
+    memset(p, 0, sizeof(*p));
     p->tile_idx = -1;
 }
 
-bool dock_press_begin(dock_press_state_t *p, int tile_idx) {
-    if (!p)
-        return false;
-    if (tile_idx < 0) {
-        dock_press_reset(p);
-        return false;
-    }
-    p->active = 1;
-    p->cancelled = 0;
-    p->tile_idx = tile_idx;
-    return true;
-}
-
-bool dock_press_move(dock_press_state_t *p, int hover_tile_idx) {
+bool dock_press_matches_tile(const dock_press_state_t *p, const char *path, const char *name,
+                             uint32_t wid) {
     if (!p || !p->active || p->cancelled)
         return false;
-    if (hover_tile_idx != p->tile_idx) {
-        p->cancelled = 1;
-        return true;
-    }
+    if (p->tile_wid != 0)
+        return (wid == p->tile_wid);
+    if (wid != 0)
+        return false;
+    if (p->tile_path[0] != '\0')
+        return (path && path[0] != '\0' && strcmp(p->tile_path, path) == 0);
+    if (p->tile_name[0] != '\0')
+        return (name && name[0] != '\0' && strcmp(p->tile_name, name) == 0);
     return false;
 }
 
-int dock_press_release(dock_press_state_t *p, int release_tile_idx) {
+bool dock_press_begin(dock_press_state_t *p, int tile_idx, const char *path, const char *name,
+                      uint32_t wid) {
+    if (!p)
+        return false;
+    if (tile_idx < 0 || ((!path || !path[0]) && (!name || !name[0]) && wid == 0)) {
+        dock_press_reset(p);
+        return false;
+    }
+    memset(p, 0, sizeof(*p));
+    p->active = 1;
+    p->cancelled = 0;
+    p->tile_idx = tile_idx;
+    p->tile_wid = wid;
+    if (path) {
+        strncpy(p->tile_path, path, sizeof(p->tile_path) - 1);
+        p->tile_path[sizeof(p->tile_path) - 1] = '\0';
+    }
+    if (name) {
+        strncpy(p->tile_name, name, sizeof(p->tile_name) - 1);
+        p->tile_name[sizeof(p->tile_name) - 1] = '\0';
+    }
+    return true;
+}
+
+bool dock_press_move(dock_press_state_t *p, int hover_tile_idx, const char *path, const char *name,
+                     uint32_t wid) {
+    if (!p || !p->active || p->cancelled)
+        return false;
+    if (hover_tile_idx < 0 || !dock_press_matches_tile(p, path, name, wid)) {
+        p->cancelled = 1;
+        return true;
+    }
+    p->tile_idx = hover_tile_idx;
+    return false;
+}
+
+int dock_press_release(dock_press_state_t *p, int release_tile_idx, const char *path,
+                       const char *name, uint32_t wid) {
     if (!p)
         return -1;
     int launch_idx = -1;
-    if (p->active && !p->cancelled && p->tile_idx >= 0 && release_tile_idx == p->tile_idx)
-        launch_idx = p->tile_idx;
+    if (p->active && !p->cancelled && release_tile_idx >= 0 &&
+        dock_press_matches_tile(p, path, name, wid)) {
+        launch_idx = release_tile_idx;
+    }
     dock_press_reset(p);
     return launch_idx;
 }

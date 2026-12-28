@@ -856,9 +856,20 @@ void dock_rebuild_tiles_locked(dock_state_t *dock, const ca_msg_win_list_rep_t *
         if (!dock->hover_active)
             dock->hover_local_axis = -1;
     }
-    if (dock->press_idx >= dock->tile_count || dock->press_state.tile_idx >= dock->tile_count) {
+    if (dock->press_state.active && !dock->press_state.cancelled) {
+        int pidx = dock->press_state.tile_idx;
+        bool still_same = false;
+        if (pidx >= 0 && pidx < dock->tile_count) {
+            const dock_tile_t *pt = &dock->tiles[pidx];
+            uint32_t pwid = (pt->type == DOCK_TILE_MINIMIZED) ? pt->wid : 0u;
+            still_same = dock_press_matches_tile(&dock->press_state, pt->app_path, pt->name, pwid);
+        }
+        if (!still_same) {
+            dock->press_state.cancelled = 1;
+            dock->press_idx = -1;
+        }
+    } else if (dock->press_idx >= dock->tile_count) {
         dock->press_idx = -1;
-        dock_press_reset(&dock->press_state);
     }
     if (dock->ctx_open && (!dock->ctx_target.is_pinned || dock->ctx_target.is_minimized)) {
         int still_exists = 0;
