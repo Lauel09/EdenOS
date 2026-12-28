@@ -459,6 +459,8 @@ tier1 | APPKIT-autolayout-weak-items | arm64 | sh tools/tests/lib/gate-runner.sh
 tier1 | APPKIT-swift-reexport-symbols | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-swift-reexport-symbols
 tier1 | APPKIT-modern-additions | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-modern-additions
 tier1 | APPKIT-nsworkspace-filetype-icon | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-nsworkspace-filetype-icon
+tier1 | APPKIT-nstableview-header-click | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-nstableview-header-click
+tier1 | LAPTOP-log-collect | host | sh tools/tests/HB-LAPTOP-log-collect-gate.sh
 tier1 | APPKIT-nsscreen-refresh-interval | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-nsscreen-refresh-interval
 tier1 | APPKIT-nsimage-capinsets | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-nsimage-capinsets
 tier1 | APPKIT-nsresponder-gesture | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-nsresponder-gesture

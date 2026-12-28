@@ -623,7 +623,10 @@ static const NSEventMask kNSCellSupportedActionMask =
    image=[image retain];
    [_image release];
    _image=image;
-   [(NSControl *)[self controlView] updateCell:self];
+   if ([[self controlView] respondsToSelector:@selector(updateCell:)])
+      [(NSControl *)[self controlView] updateCell:self];
+   else
+      [[self controlView] setNeedsDisplay:YES];
 }
 
 -(void)setAlignment:(NSTextAlignment)alignment {
@@ -731,7 +734,10 @@ static const NSEventMask kNSCellSupportedActionMask =
     _hasValidObjectValue = YES;
     [[self controlView] didChangeValueForKey:@"objectValue"];
 
-    [(NSControl *)[self controlView] updateCell:self];
+    if ([[self controlView] respondsToSelector:@selector(updateCell:)])
+        [(NSControl *)[self controlView] updateCell:self];
+    else
+        [[self controlView] setNeedsDisplay:YES];
 }
 
 -(void)setStringValue:(NSString *)value {
@@ -786,7 +792,10 @@ static const NSEventMask kNSCellSupportedActionMask =
 
 -(void)setControlSize:(NSControlSize)size {
    _controlSize = size;
-   [(NSControl *)[self controlView] updateCell:self];
+   if ([[self controlView] respondsToSelector:@selector(updateCell:)])
+      [(NSControl *)[self controlView] updateCell:self];
+   else
+      [[self controlView] setNeedsDisplay:YES];
 }
 
 -(void)setFocusRingType:(NSFocusRingType)focusRingType {

@@ -50,6 +50,19 @@
 #define EDEN_MSDOS_MAGIC        0xe4eff301U
 #define EDEN_DAEMON_INTERVAL_S  30
 
+#ifndef EDEN_USERS_DIR
+#define EDEN_USERS_DIR          "/Users"
+#endif
+#ifndef EDEN_DOCK_LOG_PATH
+#define EDEN_DOCK_LOG_PATH      "/tmp/dock.log"
+#endif
+#ifndef EDEN_SYSTEM_CRASH_DIR
+#define EDEN_SYSTEM_CRASH_DIR   "/Library/Logs/DiagnosticReports"
+#endif
+#ifndef EDEN_ROOT_CRASH_DIR
+#define EDEN_ROOT_CRASH_DIR     "/var/root/Library/Logs/DiagnosticReports"
+#endif
+
 /* Mirrors Kernel/Extensions/msdosfs/msdosfs.kextproj/msdosfs.kmodproj/msdosfsmount.h */
 struct eden_msdosfs_args {
     char *fspec;
@@ -706,6 +719,52 @@ dump_crash_reports_dir(FILE *fp, const char *dir_path, int *dumped_count)
 }
 
 static void
+dump_crash_reports_all_users(FILE *fp, int *dumped_count)
+{
+    dump_crash_reports_dir(fp, EDEN_SYSTEM_CRASH_DIR, dumped_count);
+    dump_crash_reports_dir(fp, EDEN_ROOT_CRASH_DIR, dumped_count);
+
+    DIR *users = opendir(EDEN_USERS_DIR);
+    if (!users) {
+        fprintf(fp, "  %s: (unavailable: %s)\n", EDEN_USERS_DIR, strerror(errno));
+        return;
+    }
+
+    int scanned = 0;
+    struct dirent *de;
+    while ((de = readdir(users)) != NULL) {
+        if (de->d_name[0] == '.')
+            continue;
+        char user_dir[512];
+        char crash_dir[768];
+        snprintf(user_dir, sizeof(user_dir), "%s/%s", EDEN_USERS_DIR, de->d_name);
+        struct stat st;
+        if (stat(user_dir, &st) != 0 || !S_ISDIR(st.st_mode))
+            continue;
+        snprintf(crash_dir, sizeof(crash_dir), "%s/Library/Logs/DiagnosticReports",
+                 user_dir);
+        dump_crash_reports_dir(fp, crash_dir, dumped_count);
+        scanned++;
+    }
+    closedir(users);
+
+    if (scanned == 0)
+        fprintf(fp, "  %s: (no user folders)\n", EDEN_USERS_DIR);
+}
+
+static void
+dump_dock_log(FILE *fp)
+{
+    struct stat st;
+    fprintf(fp, "--- %s (tail) ---\n", EDEN_DOCK_LOG_PATH);
+    if (stat(EDEN_DOCK_LOG_PATH, &st) != 0 || !S_ISREG(st.st_mode)) {
+        fprintf(fp, "  %s: (none)\n", EDEN_DOCK_LOG_PATH);
+        return;
+    }
+    dump_file_tail(fp, EDEN_DOCK_LOG_PATH, 16384);
+}
+
+static void
 dump_var_logs(FILE *fp)
 {
     DIR *dir = opendir("/var/log");
@@ -820,9 +879,11 @@ save_current_boot_log(const char *dst_path, const char *blk_dev,
     /* Section 3: Crash Reports */
     fprintf(fp, "=== 3. CRASH REPORTS (DiagnosticReports) ===\n");
     int dumped_crashes = 0;
-    dump_crash_reports_dir(fp, "/Library/Logs/DiagnosticReports", &dumped_crashes);
-    dump_crash_reports_dir(fp, "/Users/liveuser/Library/Logs/DiagnosticReports", &dumped_crashes);
-    dump_crash_reports_dir(fp, "/var/root/Library/Logs/DiagnosticReports", &dumped_crashes);
+    dump_crash_reports_all_users(fp, &dumped_crashes);
+    fputc('\n', fp);
+
+    fprintf(fp, "=== 3b. DOCK LOG (tail) ===\n");
+    dump_dock_log(fp);
     fputc('\n', fp);
 
     /* Section 4: Running Processes */

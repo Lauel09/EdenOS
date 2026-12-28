@@ -540,6 +540,8 @@ static char _edenButtonTypeAssocKey;
 
    if( [ [self controlView] respondsToSelector:@selector(updateCell:)] )
     [(NSControl *)[self controlView] updateCell:self];
+   else
+    [[self controlView] setNeedsDisplay:YES];
 }
 
 -(void)setBezelStyle:(NSBezelStyle)bezelStyle {
@@ -613,7 +615,10 @@ static char _edenButtonTypeAssocKey;
          break;
    }
 
-   [(NSControl *)[self controlView] updateCell:self];
+   if ([[self controlView] respondsToSelector:@selector(updateCell:)])
+      [(NSControl *)[self controlView] updateCell:self];
+   else
+      [[self controlView] setNeedsDisplay:YES];
 }
 
 -(void)setShowsBorderOnlyWhileMouseInside:(BOOL)show {

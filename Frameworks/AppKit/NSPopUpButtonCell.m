@@ -401,7 +401,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    NSMenuItem *item = [self _displayMenuItem];
    [super setTitle:[item title] ?: @""];
    // For a redraw of the control
-   [(NSControl *)[self controlView] updateCell:self];
+   if ([[self controlView] respondsToSelector:@selector(updateCell:)])
+      [(NSControl *)[self controlView] updateCell:self];
+   else
+      [[self controlView] setNeedsDisplay:YES];
 }
 
 -(NSImage *)arrowImage {
