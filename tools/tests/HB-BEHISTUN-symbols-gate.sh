@@ -23,7 +23,7 @@ gate_init "BEHISTUN-ISSUE-183-SYMBOLS" "$@"
 
 HOST_SDK=$(xcrun --show-sdk-path)
 FRAMEWORKS="opendirectory coremidi coreservices coregraphics opengl carbon systemconfiguration audiotoolbox applicationservices"
-EDEN_TESTS="speech_test carbon_help_test ae_suspend_test coremidi_test spotlight_test fsvol_test opengl_test cg_bpp_test"
+EDEN_TESTS="speech_test carbon_help_test ae_suspend_test coremidi_test spotlight_test fsvol_test opengl_test cg_bpp_test cgevent_test pm_fail_test"
 EDEN_HIDSHOW=hidshow_test
 
 probe_src() {
@@ -152,6 +152,8 @@ build_eden_tests() {
             fsvol_test)         _fwflags="-framework CoreServices -framework CoreFoundation" ;;
             opengl_test)        _fwflags="-framework OpenGL -framework CoreFoundation" ;;
             cg_bpp_test)        _fwflags="-framework CoreGraphics -framework CoreFoundation" ;;
+            cgevent_test)       _fwflags="-framework CoreGraphics -framework CoreFoundation" ;;
+            pm_fail_test)       _fwflags="-framework HIServices -framework CoreFoundation" ;;
             hidshow_test)       _fwflags="-framework HIServices -framework SkyLight -framework IOSurface -framework CoreGraphics -framework CoreFoundation" ;;
             *) gate_die "Unknown Eden test: $_name" ;;
         esac
@@ -190,6 +192,7 @@ gate_info "[arm64] Running probes and Eden-only unit tests on EdenOS"
 /usr/bin/python3 - "$SCRIPT_DIR/lib" "$OUTDIR" "$GATE_OUT" "$FRAMEWORKS" "$EDEN_TESTS" <<'PY' || gate_die "EdenOS probes failed; see $OUTDIR"
 import re
 import sys
+import time
 from pathlib import Path
 
 lib, out_dir, gate_out, fws = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4].split()
@@ -202,6 +205,19 @@ def is_red(img):
     return r > 200 and g < 80 and b < 80
 
 with EdenVM(f"{out_dir}/img", out_dir) as vm:
+    # Keep one real focused application window alive while the probes run so
+    # GetFrontProcess has a live front process to report.
+    hide_probe = "/usr/local/bin/behistun183-eden-hidshow_test"
+    child_pid = vm.start(f"{hide_probe} child", "/tmp/behistun183-child.log")
+    ready = vm.wait_until(
+        lambda: vm.run("test -s /tmp/behistun183-child.info")[0] == 0, 10)
+    info = vm.read("/tmp/behistun183-child.info")
+    m = re.search(r"pid=(\d+)\s+wid=(\d+)", info)
+    vm.check("hidshow_child_ready", bool(ready and m), info)
+    visible_before = False
+    if m:
+        visible_before = vm.wait_screen("hidshow-visible-before.png", is_red, 8)
+
     for fw in fws:
         rc, text = vm.run(f"/usr/local/bin/behistun183-{fw}", 40)
         Path(gate_out, f"eden-{fw}.out").write_text(text + "\n")
@@ -215,16 +231,10 @@ with EdenVM(f"{out_dir}/img", out_dir) as vm:
 
     # Cross-process ShowHideProcess proof: compositor window disappears and
     # comes back, backed by the same server state that IsProcessVisible reads.
-    hide_probe = "/usr/local/bin/behistun183-eden-hidshow_test"
-    child_pid = vm.start(f"{hide_probe} child", "/tmp/behistun183-child.log")
-    ready = vm.wait_until(
-        lambda: vm.run("test -s /tmp/behistun183-child.info")[0] == 0, 10)
-    info = vm.read("/tmp/behistun183-child.info")
-    m = re.search(r"pid=(\d+)\s+wid=(\d+)", info)
-    vm.check("hidshow_child_ready", bool(ready and m), info)
     if m:
         pid, wid = int(m.group(1)), int(m.group(2))
-        visible_before = vm.wait_screen("hidshow-visible-before.png", is_red, 8)
+        if not visible_before:
+            visible_before = vm.wait_screen("hidshow-visible-before.png", is_red, 8)
         vm.check("hidshow_window_visible_before", visible_before)
         rc, text = vm.run(f"{hide_probe} hide {pid} {wid}", 20)
         vm.check("hidshow_hide_probe",
@@ -244,6 +254,56 @@ with EdenVM(f"{out_dir}/img", out_dir) as vm:
         vm.run(f"kill -9 {pid} 2>/dev/null", 5)
     else:
         vm.run(f"kill -9 {child_pid} 2>/dev/null", 5)
+
+    # Hidden apps cannot show ordinary windows, while shield-level windows are
+    # never hidden and can still be shown by a hidden app.
+    rc, text = vm.run(f"{hide_probe} shield", 30)
+    Path(gate_out, "eden-only-shield.out").write_text(text + "\n")
+    vm.check("hidshow_shield_rules",
+             rc == 0 and "FAILS=0" in text and
+             "BEHISTUN-ISSUE183-EDEN-HIDESHOW-DONE" in text,
+             f"rc={rc} tail={text[-400:]!r}")
+
+    # Security: the lock screen's loginwindow cannot be hidden from another
+    # process and the lock remains on screen.
+    rc, text = vm.run(f"{hide_probe} lw LOCK", 20)
+    Path(gate_out, "lock-request.out").write_text(text + "\n")
+    vm.check("lock_request", rc == 0 and "OK locked" in text, f"rc={rc} out={text!r}")
+    locked = False
+    lw_pid = None
+    status = ""
+    for _ in range(60):
+        rc, status = vm.run(f"{hide_probe} lw STATUS", 15)
+        if "state=LOCKED" in status:
+            pm = re.search(r"pid=(\d+)", status)
+            lw_pid = int(pm.group(1)) if pm else None
+            locked = lw_pid is not None
+            break
+        time.sleep(0.1)
+    vm.check("lock_screen_active", locked, status)
+    if locked and lw_pid is not None:
+        time.sleep(0.7)
+        before = vm.screenshot("lock-before-attack.png")
+        rc, text = vm.run(f"{hide_probe} hidepid {lw_pid}", 20)
+        Path(gate_out, "lock-hide-attack.out").write_text(text + "\n")
+        m2 = re.search(r"PSN_RC=(\d+) HIDE_RC=(-?\d+) HIDDEN_RC=(-?\d+) HIDDEN=(\d+)", text)
+        denied = False
+        if rc == 0 and m2:
+            psn_rc, hide_rc, hidden_rc, hidden_val = map(int, m2.groups())
+            denied = (psn_rc == 0 and hide_rc != 0 and
+                      hidden_rc == 0 and hidden_val == 0)
+        vm.check("loginwindow_hide_denied", denied,
+                 f"rc={rc} out={text.replace(chr(10), ' | ')!r}")
+        time.sleep(0.5)
+        after = vm.screenshot("lock-after-attack.png")
+        diff = before.diff_ratio(after, step=2)
+        vm.check("lock_screen_stays_visible", diff["diff_ratio"] < 0.02,
+                 f"diff_ratio={diff['diff_ratio']} diff_pixels={diff['diff_pixels']} "
+                 f"total_pixels={diff['total_pixels']}")
+        rc, status2 = vm.run(f"{hide_probe} lw STATUS", 15)
+        vm.check("lock_still_locked",
+                 rc == 0 and "state=LOCKED" in status2 and "locked=1" in status2,
+                 status2)
 sys.exit(vm.finish())
 PY
 

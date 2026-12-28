@@ -1573,16 +1573,39 @@ static void wm_apply_order_focus_locked(struct swin *s, uint32_t old_fwid) {
         wm_recompute_focus_locked();
 }
 
+/* System UI owns the lock shield, menu bar and Dock; no client may hide it. */
+static int wm_pid_is_system_ui(pid_t pid) {
+    static const char *const protected_names[] = {
+        "loginwindow", "SkyLightServer", "WindowServer", "Dock", "SystemUIServer"
+    };
+    char name[CA_TITLE_MAX];
+    memset(name, 0, sizeof(name));
+    if (pid <= 0 || proc_name(pid, name, (uint32_t)sizeof(name)) <= 0 || name[0] == '\0')
+        return 0;
+    for (size_t i = 0; i < sizeof(protected_names) / sizeof(protected_names[0]); i++) {
+        if (strcmp(name, protected_names[i]) == 0)
+            return 1;
+    }
+    return 0;
+}
+
 /* Process-wide hide/show.  Hiding clears onscreen for every currently ordered
  * front window of the target process and records that it should be restored;
  * showing puts exactly those windows back.  The same server state backs the
- * client-side ShowHideProcess/IsProcessVisible Process Manager entry points. */
+ * client-side ShowHideProcess/IsProcessVisible Process Manager entry points.
+ * System UI cannot be hidden, and windows at or above the shielding level are
+ * never hidden; a hidden app may still show a shield window. */
 static int wm_set_app_hidden_locked(pid_t pid, int hidden, int *out_dirty,
                                     uint32_t *out_dismissed_wid, uint32_t *out_dismissed_reason) {
     if (out_dismissed_wid != NULL)
         *out_dismissed_wid = 0u;
     if (out_dismissed_reason != NULL)
         *out_dismissed_reason = CA_GRAB_DISMISS_NONE;
+    if (hidden && wm_pid_is_system_ui(pid)) {
+        if (out_dirty != NULL)
+            *out_dirty = 0;
+        return 0;
+    }
     int found = 0;
     int dirty = 0;
     uint32_t old_fwid = g_focused_wid;
@@ -1604,6 +1627,11 @@ static int wm_set_app_hidden_locked(pid_t pid, int hidden, int *out_dirty,
                 struct swin *w = &g_wins[i];
                 if (!w->used || w->conn != c)
                     continue;
+                if (w->level >= CA_SHIELDING_WINDOW_LEVEL) {
+                    /* Shield and higher windows are never hidden. */
+                    w->hidden_by_app = 0;
+                    continue;
+                }
                 w->hidden_by_app = 0;
                 if (!w->onscreen)
                     continue;
@@ -3272,13 +3300,16 @@ static void handle_30010(mach_port_t reply_port, mach_msg_header_t *h, struct sc
             if (s->minimized && !sls_order_should_unminimize(s->minimized, place, 0)) {
                 s->minimized = 1;
                 s->onscreen = 0;
-            } else if (s->conn != NULL && s->conn->app_hidden) {
-                /* Hidden applications cannot put windows on screen until shown. */
+            } else if (s->conn != NULL && s->conn->app_hidden &&
+                       s->level < CA_SHIELDING_WINDOW_LEVEL) {
+                /* Hidden applications cannot put ordinary windows on screen
+                 * until shown, but a shield window must still be displayable. */
                 s->closed_by_wm = 0;
                 s->hidden_by_app = 1;
                 s->onscreen = 0;
             } else {
                 s->closed_by_wm = 0;
+                s->hidden_by_app = 0;
                 struct swin *other = other_wid ? swin_find(other_wid) : NULL;
                 if (other != NULL && other != s) {
                     uint64_t target_z = other->z_order + 1;
@@ -3313,7 +3344,8 @@ static void handle_30010(mach_port_t reply_port, mach_msg_header_t *h, struct sc
             }
         } else if (place == -1) {
             /* kCGSOrderBelow / orderBack (P2-LIVE-60: never unminimize implicitly) */
-            if (!s->minimized && s->conn != NULL && s->conn->app_hidden) {
+            if (!s->minimized && s->conn != NULL && s->conn->app_hidden &&
+                s->level < CA_SHIELDING_WINDOW_LEVEL) {
                 s->hidden_by_app = 1;
                 s->onscreen = 0;
             } else if (!s->minimized) {

@@ -364,11 +364,13 @@ bool CGPreflightListenEventAccess(void) {
 }
 
 bool CGPreflightPostEventAccess(void) {
-    return true;
+    /* Posting and event taps are not connected to SkyLightServer yet (#401). */
+    return false;
 }
 
 bool CGRequestPostEventAccess(void) {
-    return true;
+    /* Posting and event taps are not connected to SkyLightServer yet (#401). */
+    return false;
 }
 
 bool CGPreflightScreenCaptureAccess(void) {
@@ -778,206 +780,58 @@ CGEventRef CGEventCreateFromData(CFAllocatorRef allocator, CFDataRef data) {
     return (CGEventRef)ev;
 }
 
-/* In-process Quartz event taps and event posting.  Taps observe events
- * delivered through this process's CoreGraphics (CGEventPost /
- * CGEventPostToPid / CGEventTapPostEvent) and callbacks execute with the
- * documented tap options, masks, enable state and tap list metadata. */
-typedef struct cg_tap_entry {
-    CFMachPortRef       port;
-    pid_t               pid;
-    CGEventTapOptions   options;
-    CGEventMask         mask;
-    CGEventTapCallBack  callback;
-    void               *userInfo;
-    bool                enabled;
-    uint32_t            tapID;
-    struct cg_tap_entry *next;
-} cg_tap_entry_t;
-
-static pthread_mutex_t sTapLock = PTHREAD_MUTEX_INITIALIZER;
-static cg_tap_entry_t *sTapList = NULL;
-static uint32_t sNextTapID = 1;
-
-static void cgTapPortCallout(CFMachPortRef port, void *msg, CFIndex size, void *info) {
-    (void)port; (void)msg; (void)size; (void)info;
-}
-
-static void cgTapPruneLocked(void) {
-    cg_tap_entry_t **pp = &sTapList;
-    while (*pp != NULL) {
-        cg_tap_entry_t *e = *pp;
-        if (!CFMachPortIsValid(e->port) || CFGetRetainCount((CFTypeRef)e->port) <= 1) {
-            *pp = e->next;
-            if (CFMachPortIsValid(e->port)) {
-                CFMachPortInvalidate(e->port);
-            }
-            CFRelease(e->port);
-            free(e);
-        } else {
-            pp = &e->next;
-        }
-    }
-}
-
-static CFMachPortRef cgTapCreateInternal(pid_t pid, CGEventTapPlacement place,
-                                         CGEventTapOptions options,
-                                         CGEventMask eventsOfInterest,
-                                         CGEventTapCallBack callback, void *userInfo) {
-    (void)place;
-    if (callback == NULL) {
-        return NULL;
-    }
-    if (options != kCGEventTapOptionDefault && options != kCGEventTapOptionListenOnly) {
-        return NULL;
-    }
-    CFMachPortRef port = CFMachPortCreate(kCFAllocatorDefault, cgTapPortCallout,
-                                          NULL, NULL);
-    if (port == NULL) {
-        return NULL;
-    }
-    cg_tap_entry_t *entry = (cg_tap_entry_t *)calloc(1, sizeof(*entry));
-    if (entry == NULL) {
-        CFRelease(port);
-        return NULL;
-    }
-    entry->port = CFRetain(port);
-    entry->pid = pid;
-    entry->options = options;
-    entry->mask = eventsOfInterest;
-    entry->callback = callback;
-    entry->userInfo = userInfo;
-    entry->enabled = true;
-    pthread_mutex_lock(&sTapLock);
-    cgTapPruneLocked();
-    entry->tapID = sNextTapID++;
-    entry->next = sTapList;
-    sTapList = entry;
-    pthread_mutex_unlock(&sTapLock);
-    return port;
-}
-
 CFMachPortRef CGEventTapCreate(CGEventTapLocation tap, CGEventTapPlacement place,
                                CGEventTapOptions options, CGEventMask eventsOfInterest,
                                CGEventTapCallBack callback, void *userInfo) {
     (void)tap;
-    return cgTapCreateInternal(0, place, options, eventsOfInterest, callback, userInfo);
+    (void)place;
+    (void)options;
+    (void)eventsOfInterest;
+    (void)callback;
+    (void)userInfo;
+    return NULL;
 }
 
 CFMachPortRef CGEventTapCreateForPSN(void *processSerialNumber, CGEventTapPlacement place,
                                      CGEventTapOptions options, CGEventMask eventsOfInterest,
                                      CGEventTapCallBack callback, void *userInfo) {
-    if (processSerialNumber == NULL) {
-        return NULL;
-    }
-    const uint32_t *psn = (const uint32_t *)processSerialNumber;
-    if (psn[0] != 0 || psn[1] == 0) {
-        return NULL;
-    }
-    return CGEventTapCreateForPid((pid_t)psn[1], place, options,
-                                  eventsOfInterest, callback, userInfo);
+    (void)processSerialNumber;
+    (void)place;
+    (void)options;
+    (void)eventsOfInterest;
+    (void)callback;
+    (void)userInfo;
+    return NULL;
 }
 
 CFMachPortRef CGEventTapCreateForPid(pid_t pid, CGEventTapPlacement place,
                                      CGEventTapOptions options, CGEventMask eventsOfInterest,
                                      CGEventTapCallBack callback, void *userInfo) {
-    if (pid <= 0) {
-        return NULL;
-    }
-    return cgTapCreateInternal(pid, place, options, eventsOfInterest, callback, userInfo);
+    /* MACOS-NOOP: host macOS returns NULL when tap access is unavailable; real
+     * server event-tap delivery is tracked in issue #401. */
+    (void)pid;
+    (void)place;
+    (void)options;
+    (void)eventsOfInterest;
+    (void)callback;
+    (void)userInfo;
+    return NULL;
 }
 
 void CGEventTapEnable(CFMachPortRef tap, bool enable) {
-    if (tap == NULL) {
-        return;
-    }
-    pthread_mutex_lock(&sTapLock);
-    cgTapPruneLocked();
-    for (cg_tap_entry_t *e = sTapList; e != NULL; e = e->next) {
-        if (e->port == tap) {
-            e->enabled = enable ? true : false;
-            break;
-        }
-    }
-    pthread_mutex_unlock(&sTapLock);
+    (void)tap;
+    (void)enable;
 }
 
 bool CGEventTapIsEnabled(CFMachPortRef tap) {
-    if (tap == NULL) {
-        return false;
-    }
-    bool result = false;
-    pthread_mutex_lock(&sTapLock);
-    cgTapPruneLocked();
-    for (cg_tap_entry_t *e = sTapList; e != NULL; e = e->next) {
-        if (e->port == tap) {
-            result = e->enabled;
-            break;
-        }
-    }
-    pthread_mutex_unlock(&sTapLock);
-    return result;
-}
-
-static void cgDeliverEventToTaps(CGEventRef event, pid_t pid, cg_tap_entry_t *skip) {
-    if (event == NULL) {
-        return;
-    }
-    struct __CGEvent *ev = (struct __CGEvent *)event;
-    CGEventType type = ev->type;
-    pthread_mutex_lock(&sTapLock);
-    cgTapPruneLocked();
-    size_t count = 0;
-    for (cg_tap_entry_t *e = sTapList; e != NULL; e = e->next) {
-        count++;
-    }
-    if (count == 0) {
-        pthread_mutex_unlock(&sTapLock);
-        return;
-    }
-    cg_tap_entry_t **snap = (cg_tap_entry_t **)calloc(count, sizeof(*snap));
-    if (snap == NULL) {
-        pthread_mutex_unlock(&sTapLock);
-        return;
-    }
-    size_t n = 0;
-    for (cg_tap_entry_t *e = sTapList; e != NULL && n < count; e = e->next) {
-        if (e == skip) continue;
-        if (e->enabled && (e->mask & ((CGEventMask)1 << (unsigned)type)) != 0) {
-            snap[n++] = e;
-        }
-    }
-    for (size_t i = 0; i < n; i++) {
-        CFRetain(snap[i]->port);
-    }
-    pthread_mutex_unlock(&sTapLock);
-
-    for (size_t i = 0; i < n; i++) {
-        cg_tap_entry_t *e = snap[i];
-        if (e->pid != 0 && pid != 0 && e->pid != pid) {
-            CFRelease(e->port);
-            continue;
-        }
-        CGEventRef replacement = e->callback((CGEventTapProxy)e, type, event,
-                                             e->userInfo);
-        if (replacement != NULL && e->options == kCGEventTapOptionDefault &&
-            replacement != event) {
-            /* Active taps may replace the event; copy its fields onto the
-             * event being delivered to later observers. */
-            CGEventSetType(event, CGEventGetType(replacement));
-            CGEventSetFlags(event, CGEventGetFlags(replacement));
-            CGEventSetLocation(event, CGEventGetLocation(replacement));
-            CGEventSetIntegerValueField(event, kCGKeyboardEventKeycode,
-                CGEventGetIntegerValueField(replacement, kCGKeyboardEventKeycode));
-        }
-        CFRelease(e->port);
-    }
-    free(snap);
+    (void)tap;
+    return false;
 }
 
 void CGEventTapPostEvent(CGEventTapProxy proxy, CGEventRef event) {
+    (void)proxy;
     if (event != NULL) {
         cgEventRecordActivity();
-        cgDeliverEventToTaps(event, (pid_t)0, (cg_tap_entry_t *)proxy);
     }
 }
 
@@ -985,60 +839,31 @@ void CGEventPost(CGEventTapLocation tap, CGEventRef event) {
     (void)tap;
     if (event != NULL) {
         cgEventRecordActivity();
-        pid_t target = (pid_t)((struct __CGEvent *)event)->targetUnixProcessID;
-        cgDeliverEventToTaps(event, target, NULL);
     }
 }
 
 void CGEventPostToPSN(void *processSerialNumber, CGEventRef event) {
-    if (processSerialNumber == NULL || event == NULL) {
-        return;
+    (void)processSerialNumber;
+    if (event != NULL) {
+        cgEventRecordActivity();
     }
-    const uint32_t *psn = (const uint32_t *)processSerialNumber;
-    if (psn[0] != 0 || psn[1] == 0) {
-        return;
-    }
-    CGEventPostToPid((pid_t)psn[1], event);
 }
 
 void CGEventPostToPid(pid_t pid, CGEventRef event) {
+    /* MACOS-NOOP: server event delivery is not wired yet (#365); keep the
+     * exported symbol and preserve idle-time activity like CGEventPost. */
     if (event == NULL || pid <= 0) {
         return;
     }
-    struct __CGEvent *ev = (struct __CGEvent *)event;
-    ev->targetUnixProcessID = (int64_t)pid;
     cgEventRecordActivity();
-    cgDeliverEventToTaps(event, pid, NULL);
 }
 
 CGError CGGetEventTapList(uint32_t maxNumberOfTaps, CGEventTapInformation *tapList,
                           uint32_t *eventTapCount) {
-    uint32_t total = 0;
-    pthread_mutex_lock(&sTapLock);
-    cgTapPruneLocked();
-    for (cg_tap_entry_t *e = sTapList; e != NULL; e = e->next) {
-        if (tapList == NULL || total >= maxNumberOfTaps) {
-            total++;
-            continue;
-        }
-        CGEventTapInformation info;
-        memset(&info, 0, sizeof(info));
-        info.avgUsecLatency = 0;
-        info.enabled = e->enabled;
-        info.eventTapID = e->tapID;
-        info.eventsOfInterest = e->mask;
-        info.maxUsecLatency = 0;
-        info.minUsecLatency = 0;
-        info.options = e->options;
-        info.processBeingTapped = e->pid;
-        info.tapPoint = kCGSessionEventTap;
-        info.tappingProcess = getpid();
-        tapList[total] = info;
-        total++;
-    }
-    pthread_mutex_unlock(&sTapLock);
+    (void)maxNumberOfTaps;
+    (void)tapList;
     if (eventTapCount != NULL) {
-        *eventTapCount = total;
+        *eventTapCount = 0;
     }
     return kCGErrorSuccess;
 }

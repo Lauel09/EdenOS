@@ -90,6 +90,13 @@ errorSet(int error)
 	(void)pthread_setspecific(errorKey, (void *)(intptr_t)error);
 }
 
+/* Compatibility entry point used by the Apple SCLocation.c source. */
+void
+_SCErrorSet(int error)
+{
+	errorSet(error);
+}
+
 int
 SCError(void)
 {

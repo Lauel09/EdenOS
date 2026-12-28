@@ -468,21 +468,19 @@ OSErr GetFrontProcess(ProcessSerialNumber *PSN) {
     if (!PSN) {
         return paramErr;
     }
-    pid_t front_pid = 0;
-    /* Ask the live WindowServer which process owns the focused window. */
+    /* Ask the live WindowServer which process owns the focused window.  If
+     * there is no answer, fail instead of reporting the caller's own process. */
     hi_get_active_pid_fn active_pid =
         (hi_get_active_pid_fn)hi_sls_sym("SLSGetActivePID");
-    if (active_pid != NULL) {
-        int pid = 0;
-        if (active_pid(&pid) == 0 && pid > 0) {
-            front_pid = (pid_t)pid;
-        }
+    if (active_pid == NULL) {
+        return procNotFound;
     }
-    if (front_pid <= 0) {
-        front_pid = getpid();
+    int pid = 0;
+    if (active_pid(&pid) != 0 || pid <= 0) {
+        return procNotFound;
     }
     PSN->highLongOfPSN = 0;
-    PSN->lowLongOfPSN = (UInt32)front_pid;
+    PSN->lowLongOfPSN = (UInt32)pid;
     return noErr;
 }
 
@@ -497,11 +495,11 @@ Boolean IsProcessVisible(const ProcessSerialNumber *PSN) {
     hi_get_process_hidden_fn get_hidden =
         (hi_get_process_hidden_fn)hi_sls_sym("SLSGetProcessHidden");
     if (get_hidden == NULL) {
-        return true;
+        return false;
     }
     int hidden = 0;
     if (get_hidden((int)pid, &hidden) != 0) {
-        return true;
+        return false;
     }
     return hidden ? false : true;
 }

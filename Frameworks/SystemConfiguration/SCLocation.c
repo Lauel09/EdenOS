@@ -32,6 +32,10 @@
 #include <SystemConfiguration/SystemConfiguration.h>
 #include <SystemConfiguration/SCValidation.h>
 
+/* Declared in SCPrivate.h; that header pulls os/log_private.h which EdenOS
+ * does not stage.  EdenSC.c implements the same thread-local error setter. */
+extern void _SCErrorSet(int error);
+
 CFStringRef
 SCDynamicStoreKeyCreateLocation(CFAllocatorRef allocator)
 {
@@ -52,12 +56,14 @@ SCDynamicStoreCopyLocation(SCDynamicStoreRef store)
 	dict = SCDynamicStoreCopyValue(store, key);
 	CFRelease(key);
 	if (!isA_CFDictionary(dict)) {
+		_SCErrorSet(kSCStatusNoKey);
 		goto done;
 	}
 
 	location = CFDictionaryGetValue(dict, kSCDynamicStorePropSetupCurrentSet);
 	location = isA_CFString(location);
 	if (location == NULL) {
+		_SCErrorSet(kSCStatusNoKey);
 		goto done;
 	}
 
