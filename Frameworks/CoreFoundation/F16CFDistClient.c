@@ -54,11 +54,11 @@ static int f16_dn_utf8(CFStringRef s, char *buf, size_t sz) {
     return CFStringGetCString(s, buf, (CFIndex)sz, kCFStringEncodingUTF8) ? 1 : 0;
 }
 
-/* libxpc keeps the caller's string/data pointers instead of copying them
- * (xpc_string_create/xpc_data_create store val.str/val.ptr as given), and the
- * actual send runs later on the connection's send queue. Own a heap copy per
- * message and release it from the reply handler so the queued send never
- * reads freed or reused memory. */
+/* libxpc copies string and data values into the XPC object when they are set
+ * (xpc_string_create/xpc_data_create copy their input; the dictionary keeps
+ * its own reference), so callers may release temporary buffers after
+ * xpc_dictionary_set_string/data returns. This helper converts a CFString to
+ * a NUL-terminated UTF-8 buffer for the duration of message construction. */
 static char *f16_dn_utf8_dup(CFStringRef s) {
     if (!s || CFGetTypeID(s) != CFStringGetTypeID()) return NULL;
     CFIndex n = CFStringGetMaximumSizeForEncoding(CFStringGetLength(s),

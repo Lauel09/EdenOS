@@ -1426,55 +1426,25 @@ static id NSURLValueForResourceKey(NSString *path, const char *cpath, const stru
      includingResourceValuesForKeys:(NSArray *)keys
                       relativeToURL:(NSURL *)relativeURL
                               error:(NSError **)error {
-   (void)options;
-   if (![self isFileURL]) {
-      if (error != NULL)
-         *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadUnsupportedSchemeError userInfo:nil];
+   CFErrorRef cfErr = NULL;
+   CFURLRef cfSelf = [self _cfurl];
+   CFURLRef cfRelative = (relativeURL != nil) ? [relativeURL _cfurl] : NULL;
+   CFDataRef bookmark = cfSelf ? CFURLCreateBookmarkData(kCFAllocatorDefault, cfSelf,
+      (CFURLBookmarkCreationOptions)options, (CFArrayRef)keys, cfRelative, &cfErr) : NULL;
+   if (bookmark == NULL) {
+      if (error != NULL) {
+         NSInteger code = cfErr != NULL ? (NSInteger)CFErrorGetCode(cfErr) : NSFileReadCorruptFileError;
+         *error = [NSError errorWithDomain:NSCocoaErrorDomain code:code userInfo:nil];
+      }
+      if (cfErr != NULL) CFRelease(cfErr);
       return nil;
    }
-   NSString *path = [self path];
-   const char *cpath = [path fileSystemRepresentation];
-   struct stat lst;
-   if (cpath == NULL || lstat(cpath, &lst) != 0) {
-      if (error != NULL)
-         *error = NSURLErrorForErrno(cpath == NULL ? ENOENT : errno, NO);
-      return nil;
-   }
-   NSString *storedPath = [path stringByStandardizingPath];
-   if (!S_ISLNK(lst.st_mode)) {
-      char resolved[PATH_MAX];
-      if (realpath(cpath, resolved) != NULL)
-         storedPath = [NSString stringWithUTF8String:resolved];
-   }
-   NSMutableDictionary *payload = [NSMutableDictionary dictionary];
-   [payload setObject:[NSNumber numberWithInt:1] forKey:@"v"];
-   [payload setObject:storedPath forKey:@"path"];
-   [payload setObject:[NSNumber numberWithUnsignedLongLong:(unsigned long long)lst.st_dev] forKey:@"dev"];
-   [payload setObject:[NSNumber numberWithUnsignedLongLong:(unsigned long long)lst.st_ino] forKey:@"ino"];
-   [payload setObject:[NSNumber numberWithBool:S_ISDIR(lst.st_mode) ? YES : NO] forKey:@"isDir"];
-   [payload setObject:NSURLVolumeUUIDStringForPath(cpath) forKey:@"volUUID"];
-
-   if (relativeURL != nil && [relativeURL isFileURL] && [[relativeURL path] length] > 0) {
-      NSString *relBase = [[relativeURL path] stringByStandardizingPath];
-      char relResolved[PATH_MAX];
-      if (realpath([relBase fileSystemRepresentation], relResolved) != NULL)
-         relBase = [NSString stringWithUTF8String:relResolved];
-      if (![relBase hasSuffix:@"/"])
-         relBase = [relBase stringByAppendingString:@"/"];
-      if ([storedPath hasPrefix:relBase])
-         [payload setObject:[storedPath substringFromIndex:[relBase length]] forKey:@"relPath"];
-   }
-
-   if ([keys count] > 0) {
-      NSDictionary *vals = [self resourceValuesForKeys:keys error:NULL];
-      if ([vals count] > 0)
-         [payload setObject:vals forKey:@"rv"];
-   }
-
-   return [NSPropertyListSerialization dataWithPropertyList:payload
-                                                     format:NSPropertyListBinaryFormat_v1_0
-                                                    options:0
-                                                      error:error];
+   if (cfErr != NULL) CFRelease(cfErr);
+   const void *bytes = CFDataGetBytePtr(bookmark);
+   CFIndex length = CFDataGetLength(bookmark);
+   NSData *result = [NSData dataWithBytes:bytes length:(NSUInteger)length];
+   CFRelease(bookmark);
+   return result;
 }
 
 + (instancetype)URLByResolvingBookmarkData:(NSData *)bookmarkData
@@ -1494,62 +1464,50 @@ static id NSURLValueForResourceKey(NSString *path, const char *cpath, const stru
                               relativeToURL:(NSURL *)relativeURL
                         bookmarkDataIsStale:(BOOL *)isStale
                                       error:(NSError **)error {
-   (void)options;
-   if (isStale != NULL)
-      *isStale = NO;
+   if (isStale != NULL) *isStale = NO;
    if (bookmarkData == nil || [bookmarkData length] == 0) {
       if (error != NULL)
          *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadCorruptFileError userInfo:nil];
       [self dealloc];
       return nil;
    }
-   id obj = [NSPropertyListSerialization propertyListWithData:bookmarkData
-                                                      options:NSPropertyListImmutable
-                                                       format:NULL
-                                                        error:error];
-   if (![obj isKindOfClass:[NSDictionary class]]) {
-      if (error != NULL && *error == nil)
-         *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadCorruptFileError userInfo:nil];
+   CFDataRef cfData = CFDataCreate(kCFAllocatorDefault,
+      (const UInt8 *)[bookmarkData bytes], (CFIndex)[bookmarkData length]);
+   CFURLRef cfRelative = (relativeURL != nil) ? [relativeURL _cfurl] : NULL;
+   Boolean cfStale = false;
+   CFErrorRef cfErr = NULL;
+   CFURLRef resolved = cfData ? CFURLCreateByResolvingBookmarkData(kCFAllocatorDefault, cfData,
+      (CFURLBookmarkResolutionOptions)options, cfRelative, NULL, &cfStale, &cfErr) : NULL;
+   if (cfData != NULL) CFRelease(cfData);
+   if (isStale != NULL) *isStale = cfStale ? YES : NO;
+   if (resolved == NULL) {
+      if (error != NULL) {
+         NSInteger code = cfErr != NULL ? (NSInteger)CFErrorGetCode(cfErr) : NSFileReadCorruptFileError;
+         *error = [NSError errorWithDomain:NSCocoaErrorDomain code:code userInfo:nil];
+      }
+      if (cfErr != NULL) CFRelease(cfErr);
       [self dealloc];
       return nil;
    }
-   NSDictionary *payload = (NSDictionary *)obj;
-   NSString *storedPath = [payload objectForKey:@"path"];
-   NSString *relPath = [payload objectForKey:@"relPath"];
-   NSString *targetPath = nil;
-
-   if (relativeURL != nil && [relativeURL isFileURL] && [relPath length] > 0) {
-      NSString *candidate = [[relativeURL path] stringByAppendingPathComponent:relPath];
-      struct stat cst;
-      if (lstat([candidate fileSystemRepresentation], &cst) == 0)
-         targetPath = candidate;
-   }
-   if (targetPath == nil)
-      targetPath = storedPath;
-
-   if (![targetPath isKindOfClass:[NSString class]] || [targetPath length] == 0) {
+   if (cfErr != NULL) CFRelease(cfErr);
+   UInt8 pathBuf[PATH_MAX] = "";
+   Boolean ok = CFURLGetFileSystemRepresentation(resolved, true, pathBuf, (CFIndex)sizeof(pathBuf));
+   Boolean isDir = CFURLHasDirectoryPath(resolved);
+   CFRelease(resolved);
+   if (!ok) {
       if (error != NULL)
          *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadCorruptFileError userInfo:nil];
       [self dealloc];
       return nil;
    }
-
-   const char *cpath = [targetPath fileSystemRepresentation];
-   struct stat lst;
-   if (cpath == NULL || lstat(cpath, &lst) != 0) {
+   NSString *path = [NSString stringWithUTF8String:(const char *)pathBuf];
+   if (path == nil) {
       if (error != NULL)
-         *error = NSURLErrorForErrno(cpath == NULL ? ENOENT : errno, NO);
+         *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadCorruptFileError userInfo:nil];
       [self dealloc];
       return nil;
    }
-
-   NSNumber *storedIno = [payload objectForKey:@"ino"];
-   if (isStale != NULL && storedIno != nil) {
-      if ([storedIno unsignedLongLongValue] != (unsigned long long)lst.st_ino)
-         *isStale = YES;
-   }
-
-   return [self initFileURLWithPath:targetPath isDirectory:S_ISDIR(lst.st_mode) ? YES : NO];
+   return [self initFileURLWithPath:path isDirectory:isDir ? YES : NO];
 }
 
 - (NSURL *)URLByAppendingPathComponent:(NSString *)pathComponent

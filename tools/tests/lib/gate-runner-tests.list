@@ -56,3 +56,16 @@ APPKIT-nswindow-titlebar-group-a | tools/tests/apitests/appkit/nswindow_titlebar
 APPKIT-group-a-firefox | tools/tests/apitests/appkit/appkit_group_a_firefox_test.m | AppKit Foundation | 120
 APPKIT-group-c-firefox | tools/tests/apitests/appkit/appkit_group_c_firefox_test.m | AppKit Foundation | 120
 QUARTZCORE-calayer-firefox-props | tools/tests/apitests/quartzcore/calayer_firefox_props_test.m | QuartzCore Foundation | 120
+NET-https-headers | tools/tests/apitests/network/nsurl_https_headers_test.m | Foundation | 120
+NET-https-bodystream | tools/tests/apitests/network/nsurl_https_bodystream_test.m | Foundation | 120
+NET-https-timeout | tools/tests/apitests/network/nsurl_https_timeout_test.m | Foundation | 150
+CFNET-ssl-settings | tools/tests/apitests/cfnetwork/cfnetwork_ssl_settings_test.c | CFNetwork CoreFoundation | 120
+CF-cfbundle-loadable | tools/tests/apitests/corefoundation/cfbundle_loadable_test.c | CoreFoundation | 120
+CF-bookmark-security-scope | tools/tests/apitests/corefoundation/cfbookmark_security_scope_test.c | CoreFoundation | 120
+CF-bookmark-cross-format | tools/tests/apitests/corefoundation/cfbookmark_cross_format_test.m | Foundation CoreFoundation | 120
+CF-bookmark-alias | tools/tests/apitests/corefoundation/cfbookmark_alias_test.c | CoreServices CoreFoundation | 120
+CF-notification-remove-during-post | tools/tests/apitests/corefoundation/cfnotification_remove_during_post_test.c | CoreFoundation | 120
+NET-https-content-encoding | tools/tests/apitests/network/nsurl_https_content_encoding_test.m | Foundation | 120
+NET-https-read-errors | tools/tests/apitests/network/nsurl_https_read_errors_test.m | Foundation | 120
+NET-https-accept-encoding | tools/tests/unittests/network/nsurl_https_accept_encoding_test.m | Foundation | 120
+NET-https-framing | tools/tests/apitests/network/nsurl_https_framing_test.m | Foundation | 120

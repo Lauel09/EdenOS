@@ -495,12 +495,19 @@ typedef struct {
     int32_t tls_osstatus;
     int32_t posix_errno;
     int32_t dns_err;
+    int32_t url_error; /* NSURLErrorDomain code for HTTP/TLS stream/decode failures */
     uint16_t tls_version;
 } eden_https_result_t;
 
+typedef int (*eden_https_body_read_t)(void *ctx, uint8_t *buf, size_t max_len, size_t *out_len);
 int _eden_https_perform(const char *method, const char *host, uint16_t port,
     const char *path_and_query, const char *extra_headers,
     const uint8_t *req_body, size_t req_body_len,
+    bool use_tls, double timeout_sec, eden_https_result_t *out);
+int _eden_https_perform_stream(const char *method, const char *host, uint16_t port,
+    const char *path_and_query, const char *extra_headers,
+    eden_https_body_read_t read_body, void *body_ctx,
+    bool has_content_length, uint64_t content_length,
     bool use_tls, double timeout_sec, eden_https_result_t *out);
 void _eden_https_result_free(eden_https_result_t *res);
 int32_t _eden_sec_status_to_nsurl_error(int32_t osstatus);
