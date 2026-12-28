@@ -2715,16 +2715,31 @@ static int mem_eq(const void *a, const void *b, UINTN n)
     return 1;
 }
 
+typedef enum {
+    ROOT_SELECT_REFUSE = 0,
+    ROOT_SELECT_UUID = 1,
+    ROOT_SELECT_MBR = 2
+} root_select_t;
+
+static int root_read_block(EFI_BLOCK_IO_PROTOCOL *bio, UINT64 lba, UINT8 *buf)
+{
+    return !EFI_ERROR(bio->ReadBlocks(bio, bio->Media->MediaId, lba,
+                                      (UINTN)bio->Media->BlockSize, buf));
+}
+
 /* Find the Apple_HFS GPT partition named RAVYNROOT on the disk we booted
  * from and return its unique GPT partition UUID.  The kernel's
  * AppleFileSystemDriver publishes that IOMedia as boot-uuid-media when
  * /chosen/boot-uuid names this UUID, so the root is selected by a stable
- * identifier and never as "the first HFS disk found".  *saw_gpt tells the
- * caller whether the boot disk had a GPT at all (an MBR disk keeps the old
- * Apple_HFS fallback used by mkimage --format real). */
-static int find_root_partition_uuid(EFI_BOOT_SERVICES *bs,
-                                    EFI_HANDLE dev_handle, char out[37],
-                                    int *saw_gpt)
+ * identifier and never as "the first HFS disk found".
+ *
+ * ROOT_SELECT_MBR is the only non-UUID success result: the boot disk was
+ * read successfully and has a real (non-protective) MBR.  Every other error
+ * must refuse handoff instead of leaving /chosen/boot-uuid unset, which would
+ * let the kernel pick any Apple_HFS disk including an internal one. */
+static root_select_t find_root_partition_uuid(EFI_BOOT_SERVICES *bs,
+                                              EFI_HANDLE dev_handle,
+                                              char out[37])
 {
     static EFI_GUID dp_guid = EFI_DEVICE_PATH_PROTOCOL_GUID;
     static EFI_GUID block_io_guid = EFI_BLOCK_IO_PROTOCOL_GUID;
@@ -2735,62 +2750,137 @@ static int find_root_partition_uuid(EFI_BOOT_SERVICES *bs,
     static const char root_name[] = "RAVYNROOT";
     EFI_DEVICE_PATH_HEADER *boot_dp = 0;
     EFI_HANDLE *handles = 0;
+    EFI_BLOCK_IO_PROTOCOL *bio = 0;
     UINTN count = 0;
-    int found = 0;
+    UINTN alloc_align = 1;
+    UINT32 block_size = 0;
+    void *raw = 0;
+    UINT8 *block = 0;
+    int matched_parent = 0;
+    root_select_t result = ROOT_SELECT_REFUSE;
 
-    *saw_gpt = 0;
+    out[0] = 0;
     if (!dev_handle ||
         EFI_ERROR(bs->HandleProtocol(dev_handle, &dp_guid, (void **)&boot_dp)) ||
         !boot_dp) {
-        return 0;
+        loader_log(LOG_ERROR, "root: boot device path missing; refusing to fall back to another disk");
+        goto done;
     }
     if (EFI_ERROR(bs->LocateHandleBuffer(2 /* ByProtocol */, &block_io_guid, 0,
-                                         &count, &handles))) {
-        return 0;
+                                         &count, &handles)) ||
+        !handles || count == 0) {
+        loader_log(LOG_ERROR, "root: cannot enumerate block devices; refusing to fall back to another disk");
+        goto done;
     }
-    for (UINTN h = 0; h < count && !found; h++) {
-        EFI_BLOCK_IO_PROTOCOL *bio = 0;
-        UINT8 block[512];
-        UINT64 entries_lba;
-        UINT32 entry_count, entry_size, media_id;
-
+    for (UINTN h = 0; h < count; h++) {
         if (!dp_is_parent_disk(bs, boot_dp, handles[h])) {
             continue;
         }
+        if (matched_parent) {
+            loader_log(LOG_ERROR, "root: multiple whole-disk candidates for boot disk; refusing to fall back to another disk");
+            goto done;
+        }
         if (EFI_ERROR(bs->HandleProtocol(handles[h], &block_io_guid,
                                          (void **)&bio)) ||
-            !bio || !bio->Media || bio->Media->BlockSize < 512 ||
-            bio->Media->LogicalPartition) {
-            continue;
+            !bio || !bio->Media || bio->Media->LogicalPartition) {
+            loader_log(LOG_ERROR, "root: boot disk has no usable whole-disk Block I/O protocol; refusing to fall back to another disk");
+            goto done;
         }
-        media_id = bio->Media->MediaId;
-        if (EFI_ERROR(bio->ReadBlocks(bio, media_id, 1, sizeof(block), block)) ||
-            !mem_eq(block, "EFI PART", 8)) {
-            continue;
+        matched_parent = 1;
+    }
+    if (!matched_parent || !bio) {
+        loader_log(LOG_ERROR, "root: boot disk not found among block devices; refusing to fall back to another disk");
+        goto done;
+    }
+    block_size = bio->Media->BlockSize;
+    if (block_size < 512 || block_size > 65536u) {
+        loader_log(LOG_ERROR, "root: unsupported boot disk block size %u; refusing to fall back to another disk",
+                   (unsigned)block_size);
+        goto done;
+    }
+    if (bio->Media->IoAlign) {
+        if ((bio->Media->IoAlign & (bio->Media->IoAlign - 1u)) != 0) {
+            loader_log(LOG_ERROR, "root: invalid boot disk I/O alignment %u; refusing to fall back to another disk",
+                       (unsigned)bio->Media->IoAlign);
+            goto done;
         }
-        *saw_gpt = 1;
-        entries_lba = rd64le(block + 72);
-        entry_count = rd32le(block + 80);
-        entry_size = rd32le(block + 84);
-        if (entry_size < 128 || entry_size > 512 || entry_count == 0 ||
-            entry_count > 128) {
-            continue;
+        alloc_align = (UINTN)bio->Media->IoAlign;
+    }
+    {
+        UINTN total = (UINTN)block_size + alloc_align;
+        if (EFI_ERROR(bs->AllocatePool(EfiLoaderData, total, &raw)) || !raw) {
+            loader_log(LOG_ERROR, "root: cannot allocate boot disk read buffer; refusing to fall back to another disk");
+            raw = 0;
+            goto done;
+        }
+        block = (UINT8 *)(((UINTN)raw + alloc_align - 1) &
+                          ~(alloc_align - 1));
+    }
+
+    if (!root_read_block(bio, 1, block)) {
+        loader_log(LOG_ERROR, "root: cannot read GPT header from boot disk; refusing to fall back to another disk");
+        goto done;
+    }
+    if (mem_eq(block, "EFI PART", 8)) {
+        UINT64 entries_lba = rd64le(block + 72);
+        UINT32 entry_count = rd32le(block + 80);
+        UINT32 entry_size = rd32le(block + 84);
+        UINT64 total_bytes;
+        UINT64 total_blocks;
+        UINT64 cached_lba = ~(UINT64)0;
+
+        if (rd32le(block + 12) < 92 || entry_size < 128 ||
+            entry_size > 512 || entry_size > block_size ||
+            entry_count == 0 || entry_count > 128) {
+            loader_log(LOG_ERROR, "root: invalid GPT header on boot disk; refusing to fall back to another disk");
+            goto done;
+        }
+        total_bytes = (UINT64)entry_count * entry_size;
+        total_blocks = (total_bytes + block_size - 1) / block_size;
+        if (entries_lba == 0 || entries_lba > bio->Media->LastBlock ||
+            total_blocks > bio->Media->LastBlock - entries_lba + 1) {
+            loader_log(LOG_ERROR, "root: GPT partition table outside boot disk; refusing to fall back to another disk");
+            goto done;
         }
         for (UINT32 idx = 0; idx < entry_count; idx++) {
             UINT64 ent_byte = (UINT64)idx * entry_size;
-            UINT64 lba = entries_lba + ent_byte / 512;
-            UINTN off = (UINTN)(ent_byte % 512);
+            UINT64 lba = entries_lba + ent_byte / block_size;
+            UINTN off = (UINTN)(ent_byte % block_size);
+            UINT8 ent_copy[512];
             UINT8 *ent;
             int name_ok = 1;
 
-            if (off + entry_size > sizeof(block)) {
-                continue;
+            if (off + entry_size <= block_size) {
+                if (cached_lba != lba) {
+                    if (!root_read_block(bio, lba, block)) {
+                        loader_log(LOG_ERROR, "root: cannot read GPT partition entries from boot disk; refusing to fall back to another disk");
+                        goto done;
+                    }
+                    cached_lba = lba;
+                }
+                ent = block + off;
+            } else {
+                UINTN first = (UINTN)block_size - off;
+                if (cached_lba != lba) {
+                    if (!root_read_block(bio, lba, block)) {
+                        loader_log(LOG_ERROR, "root: cannot read GPT partition entries from boot disk; refusing to fall back to another disk");
+                        goto done;
+                    }
+                    cached_lba = lba;
+                }
+                for (UINTN k = 0; k < first; k++) {
+                    ent_copy[k] = block[off + k];
+                }
+                if (!root_read_block(bio, lba + 1, block)) {
+                    loader_log(LOG_ERROR, "root: cannot read GPT partition entries from boot disk; refusing to fall back to another disk");
+                    goto done;
+                }
+                cached_lba = lba + 1;
+                for (UINTN k = first; k < entry_size; k++) {
+                    ent_copy[k] = block[k - first];
+                }
+                ent = ent_copy;
             }
-            if (EFI_ERROR(bio->ReadBlocks(bio, media_id, lba,
-                                          sizeof(block), block))) {
-                break;
-            }
-            ent = block + off;
             if (!mem_eq(ent, apple_hfs_guid, 16)) {
                 continue;
             }
@@ -2816,14 +2906,49 @@ static int find_root_partition_uuid(EFI_BOOT_SERVICES *bs,
             format_gpt_guid_upper(ent + 16, out);
             loader_log(LOG_INFO, "root: boot-uuid %s (%s GPT partition at LBA %llu)",
                        out, root_name, rd64le(ent + 32));
-            found = 1;
-            break;
+            result = ROOT_SELECT_UUID;
+            goto done;
         }
+        loader_log(LOG_ERROR, "root: no Apple_HFS partition named %s on the boot disk; refusing to fall back to another disk", ROOT_PART_NAME);
+        goto done;
+    }
+
+    if (!root_read_block(bio, 0, block)) {
+        loader_log(LOG_ERROR, "root: cannot read MBR from boot disk; refusing to fall back to another disk");
+        goto done;
+    }
+    if (block[510] != 0x55 || block[511] != 0xAA) {
+        loader_log(LOG_ERROR, "root: boot disk is neither GPT nor a valid MBR; refusing to fall back to another disk");
+        goto done;
+    }
+    {
+        int has_partition = 0;
+        for (UINTN p = 0; p < 4; p++) {
+            UINT8 ptype = block[446 + p * 16 + 4];
+            if (ptype == 0xEE) {
+                loader_log(LOG_ERROR, "root: boot disk has a GPT protective MBR without a valid GPT; refusing to fall back to another disk");
+                goto done;
+            }
+            if (ptype != 0) {
+                has_partition = 1;
+            }
+        }
+        if (!has_partition) {
+            loader_log(LOG_ERROR, "root: boot disk MBR has no partitions; refusing to fall back to another disk");
+            goto done;
+        }
+    }
+    loader_log(LOG_INFO, "root: legacy MBR boot disk (no boot-uuid; using Apple_HFS fallback)");
+    result = ROOT_SELECT_MBR;
+
+done:
+    if (raw) {
+        bs->FreePool(raw);
     }
     if (handles) {
         bs->FreePool(handles);
     }
-    return found;
+    return result;
 }
 
 static void format_driver_prop_name(char out[16], UINT32 phys)
@@ -3240,18 +3365,22 @@ static UINT32 build_device_tree(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *st,
     }
     {
         char root_uuid[37];
-        int saw_gpt = 0;
         root_uuid[0] = 0;
         if (boot_args_file_has("rd=md0")) {
             loader_log(LOG_INFO, "root: RAM disk mode (rd=md0), no root partition UUID");
-        } else if (find_root_partition_uuid(bs, dev_handle, root_uuid, &saw_gpt)) {
-            gRootUUID[0] = 1;
-            for (UINTN k = 0; k <= 36; k++) {
-                gRootUUID[1 + k] = root_uuid[k];
+        } else {
+            root_select_t root_res = find_root_partition_uuid(bs, dev_handle, root_uuid);
+            if (root_res == ROOT_SELECT_UUID) {
+                gRootUUID[0] = 1;
+                for (UINTN k = 0; k <= 36; k++) {
+                    gRootUUID[1 + k] = root_uuid[k];
+                }
+            } else if (root_res == ROOT_SELECT_MBR) {
+                loader_log(LOG_INFO, "root: legacy MBR boot disk allowed (no boot-uuid)");
+            } else {
+                loader_log(LOG_ERROR, "root: cannot identify a safe root disk; refusing to boot");
+                return 0;
             }
-        } else if (saw_gpt) {
-            loader_log(LOG_ERROR, "root: no Apple_HFS partition named %s on the boot disk; refusing to fall back to another disk", ROOT_PART_NAME);
-            return 0;
         }
     }
     buf = gBootDataStage + XNU_BD_DT_OFF;
