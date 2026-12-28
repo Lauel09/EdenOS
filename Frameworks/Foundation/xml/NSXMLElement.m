@@ -228,12 +228,41 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    [_namespaces removeObjectForKey:key];
 }
 
-- (void)resolveNamespaceForName:(NSString *)name {
-   (void)name;
+- (NSXMLNode *)resolveNamespaceForName:(NSString *)name {
+   if (name == nil)
+      return nil;
+   NSString *prefix = [NSXMLNode prefixForName:name];
+   if (prefix == nil)
+      prefix = @"";
+   NSXMLNode *node = self;
+   while (node != nil) {
+      if ([node isKindOfClass:[NSXMLElement class]]) {
+         NSXMLNode *ns = [((NSXMLElement *)node) namespaceForPrefix:prefix];
+         if (ns != nil)
+            return ns;
+      }
+      node = [node parent];
+   }
+   if ([prefix length] > 0)
+      return [NSXMLNode predefinedNamespaceForPrefix:prefix];
+   return nil;
 }
 
-- (void)resolvePrefixForNamespaceURI:(NSString *)uri {
-   (void)uri;
+- (NSString *)resolvePrefixForNamespaceURI:(NSString *)uri {
+   if (uri == nil)
+      return nil;
+   NSXMLNode *node = self;
+   while (node != nil) {
+      if ([node isKindOfClass:[NSXMLElement class]]) {
+         NSArray *namespaces = [((NSXMLElement *)node) namespaces];
+         for (NSXMLNode *ns in namespaces) {
+            if ([[ns stringValue] isEqualToString:uri])
+               return [ns name] ? [ns name] : @"";
+         }
+      }
+      node = [node parent];
+   }
+   return nil;
 }
 
 - (void)normalizeAdjacentTextNodesPreservingCDATA:(BOOL)preserve {

@@ -125,6 +125,16 @@ static NSString *_KTAxisNameForTag(uint32_t tag) {
     }
 }
 
+/* NSFont toll-free bridge: CTFontRef objects are cast to NSFont * by apps
+   and AppKit. NSFont's legacy -set/-setInContext: select fonts in the current
+   NSGraphicsContext; KTFont supplies the same behavior using CoreGraphics
+   without linking AppKit (NSGraphicsContext is looked up dynamically). */
+@interface NSObject (EdenKTFontGraphicsContext)
++ (id)currentContext;
+- (void *)graphicsPort;
+- (BOOL)isFlipped;
+@end
+
 @implementation KTFont
 
 -initWithFont:(CGFontRef)font size:(CGFloat)size {
@@ -350,6 +360,30 @@ static NSString *_KTAxisNameForTag(uint32_t tag) {
    if(uiTrack!=0.0 && advancement>0)
     w+=uiTrack;
    return CGPointMake(w,0);
+}
+
+-(void)setInContext:(id)context {
+    if (context == nil)
+        return;
+    CGContextRef cg = (CGContextRef)[context graphicsPort];
+    if (cg == NULL)
+        return;
+    CGContextSetFont(cg, _font);
+    CGContextSetFontSize(cg, _size);
+    CGAffineTransform textMatrix = CGAffineTransformIdentity;
+    Class gcClass = NSClassFromString(@"NSGraphicsContext");
+    id current = nil;
+    if (gcClass != Nil)
+        current = [(id)gcClass currentContext];
+    if (current != nil && [current isFlipped])
+        textMatrix = CGAffineTransformMake(1, 0, 0, -1, 0, 0);
+    CGContextSetTextMatrix(cg, textMatrix);
+}
+
+-(void)set {
+    Class gcClass = NSClassFromString(@"NSGraphicsContext");
+    if (gcClass != Nil)
+        [self setInContext:[(id)gcClass currentContext]];
 }
 
 -(CGFontRef)cgFont {

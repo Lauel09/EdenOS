@@ -6,6 +6,8 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import <Foundation/NSObjCRuntime.h>
+
 /* Apple's NSDecimal: a signed base-65536 mantissa with a base-10 exponent.
    Layout verified against the host SDK (sizeof 20; -7 = 00 31 00 00 07 00..:
    exponent 0, length 1, negative, compact, mantissa[0] 7). */
@@ -19,19 +21,19 @@ typedef struct {
 } NSDecimal;
 
 /* SDK: Foundation/NSDecimal.h */
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSRoundingMode) {
     NSRoundPlain = 0,
     NSRoundDown = 1,
     NSRoundUp = 2,
     NSRoundBankers = 3
-} NSRoundingMode;
+};
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSCalculationError) {
     NSCalculationNoError = 0,
     NSCalculationLossOfPrecision = 1,
     NSCalculationUnderflow = 2,
     NSCalculationOverflow = 3,
     NSCalculationDivideByZero = 4
-} NSCalculationError;
+};
 
 #define NSDecimalNoScale 32767

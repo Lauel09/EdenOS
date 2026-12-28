@@ -56,7 +56,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     _cellClass=[[self class] cellClass];
     _cellPrototype=nil;
 
-    _numberOfVisibleColumns=[keyed decodeIntForKey:@"NSNumberOfVisibleColumns"];
+    _numberOfVisibleColumns=[keyed decodeIntegerForKey:@"NSNumberOfVisibleColumns"];
     _selectedColumn=-1;
 
     _allowsMultipleSelection=(flags&0x80000000)?YES:NO;
@@ -271,17 +271,17 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return [[self matrixInColumn:column] selectedRow];
 }
 
--(float)seperatorWidth {
+-(CGFloat)seperatorWidth {
    return 2;
 }
 
--(float)titleHeight {
+-(CGFloat)titleHeight {
    return 20;
 }
 
 -(NSRect)titleFrameOfColumn:(NSInteger)column {
-   NSRect result;
-   float  columnGap=_separatesColumns?[self seperatorWidth]:0;
+   NSRect  result;
+   CGFloat columnGap=_separatesColumns?[self seperatorWidth]:0;
 
    column-=[self firstVisibleColumn];
 
@@ -497,8 +497,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    }
 }
 
--(void)setPath:(NSString *)path {
+-(BOOL)setPath:(NSString *)path {
    NSUnimplementedMethod();
+   return NO;
 }
 
 -(BOOL)sendAction {

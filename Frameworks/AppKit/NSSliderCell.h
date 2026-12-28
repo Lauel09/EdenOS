@@ -8,27 +8,27 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <AppKit/NSActionCell.h>
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSTickMarkPosition) {
     NSTickMarkBelow = 0,
     NSTickMarkAbove = 1,
     NSTickMarkLeft = NSTickMarkAbove,
     NSTickMarkRight = NSTickMarkBelow,
-} NSTickMarkPosition;
+};
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSSliderType) {
     NSLinearSlider = 0,
     NSCircularSlider = 1,
-} NSSliderType;
+};
 
 @interface NSSliderCell : NSActionCell {
     NSSliderType _type;
     double _minValue;
     double _maxValue;
     double _altIncrementValue;
-    NSInteger _isVertical;
+    BOOL _isVertical;
     NSRect _lastRect;
 
-    int _numberOfTickMarks;
+    NSInteger _numberOfTickMarks;
     NSTickMarkPosition _tickMarkPosition;
     BOOL _allowsTickMarkValuesOnly;
 }
@@ -55,7 +55,7 @@ typedef enum {
 - (void)setAllowsTickMarkValuesOnly:(BOOL)valuesOnly;
 - (void)setKnobThickness:(CGFloat)thickness;
 
-- (NSInteger)isVertical;
+- (BOOL)isVertical;
 
 - (NSInteger)indexOfTickMarkAtPoint:(NSPoint)point;
 

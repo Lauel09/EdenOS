@@ -10,11 +10,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSView, NSColor, NSTabView, NSViewController, NSImage;
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSTabState) {
     NSSelectedTab,
     NSBackgroundTab,
     NSPressedTab
-} NSTabState;
+};
 
 @interface NSTabViewItem : NSObject {
     id _identifier;

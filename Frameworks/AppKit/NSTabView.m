@@ -219,7 +219,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     [self setNeedsDisplay:YES];
 }
 
--(int)numberOfTabViewItems {
+-(NSInteger)numberOfTabViewItems {
     return [_items count];
 }
 
@@ -227,12 +227,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     return _items;
 }
 
--(NSTabViewItem *)tabViewItemAtIndex:(int)index {
+-(NSTabViewItem *)tabViewItemAtIndex:(NSInteger)index {
     return [_items objectAtIndex:index];
 }
 
--(NSRect)rectForItemLabelAtIndex:(unsigned)index {
-   int            i,count=[_items count];
+-(NSRect)rectForItemLabelAtIndex:(NSUInteger)index {
+   NSUInteger     i,count=[_items count];
     NSPoint        base=NSMakePoint(0,[self bounds].size.height-22);
    NSSize         size;
 
@@ -250,7 +250,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(NSTabViewItem *)tabViewItemAtPoint:(NSPoint)point {
-   int i,count=[_items count];
+   NSUInteger i,count=[_items count];
 
    for(i=0;i<count;i++){
     NSTabViewItem *item=[_items objectAtIndex:i];
@@ -263,12 +263,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return nil;
 }
 
--(int)indexOfTabViewItem:(NSTabViewItem *)item {
+-(NSInteger)indexOfTabViewItem:(NSTabViewItem *)item {
     return [_items indexOfObject:item];
 }
 
--(int)indexOfTabViewItemWithIdentifier:identifier {
-    int i, count=[_items count];
+-(NSInteger)indexOfTabViewItemWithIdentifier:identifier {
+    NSInteger i, count=[_items count];
 
     for (i = 0; i < count; ++i)
         if ([[(NSTabViewItem *)[_items objectAtIndex:i] identifier] isEqual:identifier])
@@ -290,9 +290,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)removeTabViewItem:(NSTabViewItem *)item {
-    int selectedIndex = [self indexOfTabViewItem:_selectedItem];
+    NSInteger selectedIndex = [self indexOfTabViewItem:_selectedItem];
     if (item == _selectedItem) {
-        int newIndex = selectedIndex - 1;
+        NSInteger newIndex = selectedIndex - 1;
 
         if (newIndex < 0) {
             newIndex = selectedIndex + 1;
@@ -318,7 +318,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     [self setNeedsDisplay:YES];
 }
 
--(void)insertTabViewItem:(NSTabViewItem *)item atIndex:(int)index {
+-(void)insertTabViewItem:(NSTabViewItem *)item atIndex:(NSInteger)index {
     [_items insertObject:item atIndex:index];
     if (_selectedItem==nil)
         [self selectTabViewItem:item];
@@ -388,8 +388,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     }
 }
 
--(void)selectTabViewItemAtIndex:(int)index {
-    if (index < 0 || index >= (int)[_items count])
+-(void)selectTabViewItemAtIndex:(NSInteger)index {
+    if (index < 0 || index >= (NSInteger)[_items count])
         return;
     [self selectTabViewItem:[_items objectAtIndex:index]];
 }
@@ -413,7 +413,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         [self selectTabViewItemAtIndex:[[sender cells] indexOfObject:[sender selectedCell]]];
 }
 
--(NSRect)rectForItemBorderAtIndex:(unsigned)index {
+-(NSRect)rectForItemBorderAtIndex:(NSUInteger)index {
    NSRect result=[self rectForItemLabelAtIndex:index];
 
    result=NSInsetRect(result,-4,0);
@@ -431,7 +431,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         case NSLeftTabsBezelBorder:
         case NSBottomTabsBezelBorder:
         case NSRightTabsBezelBorder: {
-            int    i,count=[_items count];
+            NSUInteger i,count=[_items count];
 
             for(i=0;i<count;i++){
                 NSTabViewItem *item=[_items objectAtIndex:i];
@@ -512,10 +512,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @implementation NSTabView (Bindings)
 
--(int)_selectedIndex {
+-(NSInteger)_selectedIndex {
     return [self indexOfTabViewItem:_selectedItem];
 }
--(void)_setSelectedIndex:(int)selectedIndex {
+-(void)_setSelectedIndex:(NSInteger)selectedIndex {
     [self selectTabViewItemAtIndex:selectedIndex];
 }
 

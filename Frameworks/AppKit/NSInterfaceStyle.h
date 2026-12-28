@@ -11,10 +11,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSResponder;
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSInterfaceStyle) {
     NSNoInterfaceStyle,
     NSWindows95InterfaceStyle,
     NSMacintoshInterfaceStyle
-} NSInterfaceStyle;
+};
 
 APPKIT_EXPORT NSInterfaceStyle NSInterfaceStyleForKey(NSString *key, NSResponder *responder);

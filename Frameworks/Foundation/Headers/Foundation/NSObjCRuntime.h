@@ -47,6 +47,13 @@
 #define NS_RETURNS_RETAINED __attribute__((ns_returns_retained))
 #define NS_RETURNS_NOT_RETAINED __attribute__((ns_returns_not_retained))
 
+#ifndef NS_ENUM
+#define NS_ENUM(_type, _name) enum _name : _type _name; enum _name : _type
+#endif
+#ifndef NS_OPTIONS
+#define NS_OPTIONS(_type, _name) _type _name; enum : _type
+#endif
+
 #ifndef CF_RETURNS_RETAINED
 #define CF_RETURNS_RETAINED __attribute__((cf_returns_retained))
 #endif

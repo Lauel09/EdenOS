@@ -112,24 +112,24 @@ static BOOL sMouseCoalescingEnabled = YES;
     return (double)CGEventGetIntegerValueField(_cgEvent, kCGScrollWheelEventDeltaAxis1);
 }
 
-- (float)deltaX {
+- (CGFloat)deltaX {
     if (_cgEvent == NULL) {
-        return 0.0f;
+        return 0.0;
     }
     if (_type == NSScrollWheel) {
-        return (float)CGEventGetDoubleValueField(_cgEvent, kCGScrollWheelEventDeltaAxis2);
+        return (CGFloat)CGEventGetDoubleValueField(_cgEvent, kCGScrollWheelEventDeltaAxis2);
     }
-    return (float)CGEventGetDoubleValueField(_cgEvent, kCGMouseEventDeltaX);
+    return (CGFloat)CGEventGetDoubleValueField(_cgEvent, kCGMouseEventDeltaX);
 }
 
-- (float)deltaY {
+- (CGFloat)deltaY {
     if (_cgEvent == NULL) {
-        return 0.0f;
+        return 0.0;
     }
     if (_type == NSScrollWheel) {
-        return (float)CGEventGetDoubleValueField(_cgEvent, kCGScrollWheelEventDeltaAxis1);
+        return (CGFloat)CGEventGetDoubleValueField(_cgEvent, kCGScrollWheelEventDeltaAxis1);
     }
-    return (float)CGEventGetDoubleValueField(_cgEvent, kCGMouseEventDeltaY);
+    return (CGFloat)CGEventGetDoubleValueField(_cgEvent, kCGMouseEventDeltaY);
 }
 
 - (NSEventPhase)phase {
@@ -146,11 +146,11 @@ static BOOL sMouseCoalescingEnabled = YES;
     return (NSEventPhase)CGEventGetIntegerValueField(_cgEvent, kCGScrollWheelEventMomentumPhase);
 }
 
-- (int)clickCount {
+- (NSInteger)clickCount {
     if (_cgEvent == NULL) {
         return 0;
     }
-    return (int)CGEventGetIntegerValueField(_cgEvent, kCGMouseEventClickState);
+    return (NSInteger)CGEventGetIntegerValueField(_cgEvent, kCGMouseEventClickState);
 }
 
 - (NSInteger)buttonNumber {
@@ -216,11 +216,11 @@ static BOOL sMouseCoalescingEnabled = YES;
    [super dealloc];
 }
 
-+(NSEvent *)mouseEventWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(unsigned)modifierFlags window:(NSWindow *)window clickCount:(int)clickCount deltaX:(float)deltaX deltaY:(float)deltaY{
++(NSEvent *)mouseEventWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(NSEventModifierFlags)modifierFlags window:(NSWindow *)window clickCount:(NSInteger)clickCount deltaX:(CGFloat)deltaX deltaY:(CGFloat)deltaY{
    return [[[NSEvent_mouse alloc] initWithType:type location:location modifierFlags:modifierFlags window:window clickCount:clickCount deltaX:deltaX deltaY:deltaY] autorelease];
 }
 
-+(NSEvent *)mouseEventWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(unsigned)modifierFlags window:(NSWindow *)window deltaY:(float)deltaY {
++(NSEvent *)mouseEventWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(NSEventModifierFlags)modifierFlags window:(NSWindow *)window deltaY:(CGFloat)deltaY {
    return [[[NSEvent_mouse alloc] initWithType:type location:location modifierFlags:modifierFlags window:window deltaY:deltaY] autorelease];
 }
 
@@ -236,7 +236,7 @@ static BOOL sMouseCoalescingEnabled = YES;
    return [[[NSEvent_keyboard alloc] initWithType:type location:location modifierFlags:modifierFlags window:window characters:characters charactersIgnoringModifiers:charactersIgnoringModifiers isARepeat:isARepeat keyCode:keyCode] autorelease];
 }
 
-+(NSEvent *)keyEventWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(unsigned int)modifierFlags timestamp:(NSTimeInterval)timestamp windowNumber:(int)windowNumber context:(NSGraphicsContext *)context characters:(NSString *)characters charactersIgnoringModifiers:(NSString *)charactersIgnoringModifiers isARepeat:(BOOL)isARepeat keyCode:(unsigned short)keyCode {   
++(NSEvent *)keyEventWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(NSEventModifierFlags)modifierFlags timestamp:(NSTimeInterval)timestamp windowNumber:(NSInteger)windowNumber context:(NSGraphicsContext *)context characters:(NSString *)characters charactersIgnoringModifiers:(NSString *)charactersIgnoringModifiers isARepeat:(BOOL)isARepeat keyCode:(unsigned short)keyCode {   
    return [[[NSEvent_keyboard alloc] initWithType:type location:location modifierFlags:modifierFlags window:[NSApp windowWithWindowNumber:windowNumber] characters:characters charactersIgnoringModifiers:charactersIgnoringModifiers isARepeat:isARepeat keyCode:keyCode] autorelease];
 }
 
@@ -261,7 +261,7 @@ static BOOL sMouseCoalescingEnabled = YES;
    return _locationInWindow;
 }
 
--(unsigned)modifierFlags {
+-(NSEventModifierFlags)modifierFlags {
    return _modifierFlags;
 }
 
@@ -273,20 +273,20 @@ static BOOL sMouseCoalescingEnabled = YES;
     return _windowNumber;
 }
 
--(int)clickCount {
+-(NSInteger)clickCount {
    return 0;
 }
 
--(double)deltaX {
-   return 0;
+-(CGFloat)deltaX {
+   return 0.0;
 }
 
--(double)deltaY {
-   return 0;
+-(CGFloat)deltaY {
+   return 0.0;
 }
 
--(double)deltaZ {
-   return 0;
+-(CGFloat)deltaZ {
+   return 0.0;
 }
 
 -(BOOL)hasPreciseScrollingDeltas {

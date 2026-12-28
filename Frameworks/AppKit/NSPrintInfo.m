@@ -13,37 +13,37 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSThread.h>
 #import <ApplicationServices/ApplicationServices.h>
 
-NSString * const NSPrintPrinter=@"NSPrintPrinter";	
-NSString * const NSPrintPrinterName=@"NSPrintPrinterName"; 
-NSString * const NSPrintJobDisposition=@"NSPrintJobDisposition"; 
-NSString * const NSPrintDetailedErrorReporting=@"NSPrintDetailedErrorReporting"; 
+NSString * const NSPrintPrinter=@"NSPrinter";
+NSString * const NSPrintPrinterName=@"NSPrinterName";
+NSString * const NSPrintJobDisposition=@"NSJobDisposition";
+NSString * const NSPrintDetailedErrorReporting=@"NSDetailedErrorReporting";
 
 NSString * const NSPrintSpoolJob = @"NSPrintSpoolJob";
 NSString * const NSPrintPreviewJob = @"NSPrintPreviewJob";
 NSString * const NSPrintSaveJob = @"NSPrintSaveJob";
 NSString * const NSPrintCancelJob = @"NSPrintCancelJob";
 
-NSString * const NSPrintSavePath = @"NSPrintSavePath";
+NSString * const NSPrintSavePath = @"NSSavePath";
 NSString * const NSPrintJobSavingURL = @"NSJobSavingURL";
 
-NSString * const NSPrintCopies=@"NSPrintCopies"; 
-NSString * const NSPrintAllPages=@"NSPrintAllPages"; 
-NSString * const NSPrintFirstPage=@"NSPrintFirstPage"; 
-NSString * const NSPrintLastPage=@"NSPrintLastPage"; 
+NSString * const NSPrintCopies=@"NSCopies";
+NSString * const NSPrintAllPages=@"NSPrintAllPages";
+NSString * const NSPrintFirstPage=@"NSFirstPage";
+NSString * const NSPrintLastPage=@"NSLastPage";
 
-NSString * const NSPrintPaperName=@"NSPrintPaperName"; 
-NSString * const NSPrintPaperSize=@"NSPrintPaperSize"; 
-NSString * const NSPrintOrientation=@"NSPrintOrientation"; 
+NSString * const NSPrintPaperName=@"NSPaperName";
+NSString * const NSPrintPaperSize=@"NSPaperSize";
+NSString * const NSPrintOrientation=@"NSOrientation";
 
-NSString * const NSPrintHorizontalPagination=@"NSPrintHorizontalPagination"; 
-NSString * const NSPrintVerticalPagination=@"NSPrintVerticalPagination"; 
+NSString * const NSPrintHorizontalPagination=@"NSHorizonalPagination";
+NSString * const NSPrintVerticalPagination=@"NSVerticalPagination";
 
-NSString * const NSPrintTopMargin=@"NSPrintTopMargin"; 
-NSString * const NSPrintBottomMargin=@"NSPrintBottomMargin"; 
-NSString * const NSPrintLeftMargin=@"NSPrintLeftMargin"; 
-NSString * const NSPrintRightMargin=@"NSPrintRightMargin"; 
-NSString * const NSPrintHorizontallyCentered=@"NSPrintHorizontallyCentered"; 
-NSString * const NSPrintVerticallyCentered=@"NSPrintVerticallyCentered"; 
+NSString * const NSPrintTopMargin=@"NSTopMargin";
+NSString * const NSPrintBottomMargin=@"NSBottomMargin";
+NSString * const NSPrintLeftMargin=@"NSLeftMargin";
+NSString * const NSPrintRightMargin=@"NSRightMargin";
+NSString * const NSPrintHorizontallyCentered=@"NSHorizontallyCentered";
+NSString * const NSPrintVerticallyCentered=@"NSVerticallyCentered";
 
 NSString * const NSPrintHeaderAndFooter=@"NSPrintHeaderAndFooter";
 
@@ -64,11 +64,11 @@ NSString * const NSPrintHeaderAndFooter=@"NSPrintHeaderAndFooter";
 						   [NSNumber numberWithBool: YES],	NSPrintAllPages,
 							@"US Letter",					NSPrintPaperName,
 							[NSValue valueWithSize: NSMakeSize(612, 792)], NSPrintPaperSize,
-							[NSNumber numberWithFloat: 36], NSPrintTopMargin,
-							[NSNumber numberWithFloat: 36], NSPrintLeftMargin,
-							[NSNumber numberWithFloat: 36], NSPrintRightMargin,
-							[NSNumber numberWithFloat: 36], NSPrintBottomMargin,
-							[NSNumber numberWithInt: NSPortraitOrientation], NSPrintOrientation,
+							[NSNumber numberWithDouble: 36.0], NSPrintTopMargin,
+							[NSNumber numberWithDouble: 36.0], NSPrintLeftMargin,
+							[NSNumber numberWithDouble: 36.0], NSPrintRightMargin,
+							[NSNumber numberWithDouble: 36.0], NSPrintBottomMargin,
+							[NSNumber numberWithUnsignedInteger: NSPortraitOrientation], NSPrintOrientation,
 							nil];
     
    return [self initWithDictionary:defaults];
@@ -108,31 +108,31 @@ NSString * const NSPrintHeaderAndFooter=@"NSPrintHeaderAndFooter";
 }
 
 -(NSPrintingOrientation)orientation {
-   return [[_attributes objectForKey:NSPrintOrientation] intValue];
+   return [[_attributes objectForKey:NSPrintOrientation] unsignedIntegerValue];
 }
 
 -(NSPrintingPaginationMode)horizontalPagination {
-   return [[_attributes objectForKey:NSPrintHorizontalPagination] intValue];
+   return [[_attributes objectForKey:NSPrintHorizontalPagination] unsignedIntegerValue];
 }
 
 -(NSPrintingPaginationMode)verticalPagination {
-   return [[_attributes objectForKey:NSPrintVerticalPagination] intValue];
+   return [[_attributes objectForKey:NSPrintVerticalPagination] unsignedIntegerValue];
 }
 
--(float)topMargin {
-   return [[_attributes objectForKey:NSPrintTopMargin] floatValue];
+-(CGFloat)topMargin {
+   return [[_attributes objectForKey:NSPrintTopMargin] doubleValue];
 }
 
--(float)bottomMargin {
-   return [[_attributes objectForKey:NSPrintBottomMargin] floatValue];
+-(CGFloat)bottomMargin {
+   return [[_attributes objectForKey:NSPrintBottomMargin] doubleValue];
 }
 
--(float)leftMargin {
-   return [[_attributes objectForKey:NSPrintLeftMargin] floatValue];
+-(CGFloat)leftMargin {
+   return [[_attributes objectForKey:NSPrintLeftMargin] doubleValue];
 }
 
--(float)rightMargin {
-   return [[_attributes objectForKey:NSPrintRightMargin] floatValue];
+-(CGFloat)rightMargin {
+   return [[_attributes objectForKey:NSPrintRightMargin] doubleValue];
 }
 
 -(BOOL)isHorizontallyCentered {
@@ -188,31 +188,31 @@ NSString * const NSPrintHeaderAndFooter=@"NSPrintHeaderAndFooter";
 }
 
 -(void)setOrientation:(NSPrintingOrientation)value {
-   [_attributes setObject:[NSNumber numberWithInt:value] forKey:NSPrintOrientation];
+   [_attributes setObject:[NSNumber numberWithUnsignedInteger:value] forKey:NSPrintOrientation];
 }
 
 -(void)setHorizontalPagination:(NSPrintingPaginationMode)value {
-   [_attributes setObject:[NSNumber numberWithInt:value] forKey:NSPrintHorizontalPagination];
+   [_attributes setObject:[NSNumber numberWithUnsignedInteger:value] forKey:NSPrintHorizontalPagination];
 }
 
 -(void)setVerticalPagination:(NSPrintingPaginationMode)value {
-   [_attributes setObject:[NSNumber numberWithInt:value] forKey:NSPrintVerticalPagination];
+   [_attributes setObject:[NSNumber numberWithUnsignedInteger:value] forKey:NSPrintVerticalPagination];
 }
 
--(void)setTopMargin:(float)value {
-   [_attributes setObject:[NSNumber numberWithFloat:value] forKey:NSPrintTopMargin];
+-(void)setTopMargin:(CGFloat)value {
+   [_attributes setObject:[NSNumber numberWithDouble:value] forKey:NSPrintTopMargin];
 }
 
--(void)setBottomMargin:(float)value {
-   [_attributes setObject:[NSNumber numberWithFloat:value] forKey:NSPrintBottomMargin];
+-(void)setBottomMargin:(CGFloat)value {
+   [_attributes setObject:[NSNumber numberWithDouble:value] forKey:NSPrintBottomMargin];
 }
 
--(void)setLeftMargin:(float)value {
-   [_attributes setObject:[NSNumber numberWithFloat:value] forKey:NSPrintLeftMargin];
+-(void)setLeftMargin:(CGFloat)value {
+   [_attributes setObject:[NSNumber numberWithDouble:value] forKey:NSPrintLeftMargin];
 }
 
--(void)setRightMargin:(float)value {
-   [_attributes setObject:[NSNumber numberWithFloat:value] forKey:NSPrintRightMargin];
+-(void)setRightMargin:(CGFloat)value {
+   [_attributes setObject:[NSNumber numberWithDouble:value] forKey:NSPrintRightMargin];
 }
 
 -(void)setHorizontallyCentered:(BOOL)value {

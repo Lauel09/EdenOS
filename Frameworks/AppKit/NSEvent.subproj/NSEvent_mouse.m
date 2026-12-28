@@ -25,7 +25,7 @@ static NSInteger _defaultButtonNumberForMouseType(NSEventType type) {
 
 @implementation NSEvent_mouse
 
--initWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(unsigned)modifierFlags window:(NSWindow *)window clickCount:(int)clickCount deltaX:(float)deltaX deltaY:(float)deltaY {
+-initWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(NSEventModifierFlags)modifierFlags window:(NSWindow *)window clickCount:(NSInteger)clickCount deltaX:(CGFloat)deltaX deltaY:(CGFloat)deltaY {
         self = [super initWithType:type location:location modifierFlags:modifierFlags window:window];
         if (self != nil) {
                 _clickCount = clickCount;
@@ -36,7 +36,7 @@ static NSInteger _defaultButtonNumberForMouseType(NSEventType type) {
         return self;
 }
 
-- (int)clickCount {
+- (NSInteger)clickCount {
         return _clickCount;
 }
 
@@ -44,7 +44,7 @@ static NSInteger _defaultButtonNumberForMouseType(NSEventType type) {
         return _buttonNumber;
 }
 
--initWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(unsigned)modifierFlags window:(NSWindow *)window deltaY:(float)deltaY {
+-initWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(NSEventModifierFlags)modifierFlags window:(NSWindow *)window deltaY:(CGFloat)deltaY {
         self = [super initWithType:type location:location modifierFlags:modifierFlags window:window];
         if (self != nil) {
                 _deltaY = deltaY;
@@ -76,20 +76,20 @@ static NSInteger _defaultButtonNumberForMouseType(NSEventType type) {
     _timestamp=timestamp;
     _windowNumber=windowNumber;
     _buttonNumber=0;
-    _clickCount=(int)clickCount;
+    _clickCount=clickCount;
    }
    return self;
 }
 
-- (double)deltaX {
+- (CGFloat)deltaX {
         return _deltaX;
 }
 
-- (double)deltaY {
+- (CGFloat)deltaY {
         return _deltaY;
 }
 
--(double)deltaZ {
+-(CGFloat)deltaZ {
         return 0.0;
 }
 
@@ -161,10 +161,10 @@ static NSInteger _defaultButtonNumberForMouseType(NSEventType type) {
 - initWithLocation:(NSPoint)location
      modifierFlags:(NSUInteger)flags
             window:(NSWindow *)window
-            deltaX:(float)deltaX
-            deltaY:(float)deltaY
-    scrollingDeltaX:(double)scrollingDeltaX
-    scrollingDeltaY:(double)scrollingDeltaY
+            deltaX:(CGFloat)deltaX
+            deltaY:(CGFloat)deltaY
+    scrollingDeltaX:(CGFloat)scrollingDeltaX
+    scrollingDeltaY:(CGFloat)scrollingDeltaY
    preciseScrolling:(BOOL)precise
              phase:(NSEventPhase)phase
      momentumPhase:(NSEventPhase)momentumPhase
@@ -214,8 +214,8 @@ static NSInteger _defaultButtonNumberForMouseType(NSEventType type) {
 @end
 
 NSEvent *EdenNSEventCreateScrollEvent(NSPoint location, NSUInteger modifierFlags, NSWindow *window,
-                                       float deltaX, float deltaY, double scrollingDeltaX,
-                                       double scrollingDeltaY, BOOL precise, NSEventPhase phase,
+                                       CGFloat deltaX, CGFloat deltaY, CGFloat scrollingDeltaX,
+                                       CGFloat scrollingDeltaY, BOOL precise, NSEventPhase phase,
                                        NSEventPhase momentumPhase, BOOL directionInverted) {
     NSEvent_scroll *event = [[NSEvent_scroll alloc] initWithLocation:location
                                                        modifierFlags:modifierFlags

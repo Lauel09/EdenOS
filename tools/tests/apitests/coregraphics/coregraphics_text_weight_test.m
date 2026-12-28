@@ -12,6 +12,7 @@
  * EdenOS (Onyx2D), then checks total ink, edge midtone, stem FWHM and line
  * width per pixel size, weight, polarity and font smoothing mode.
  */
+#import <Foundation/Foundation.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <CoreText/CoreText.h>
 #import <CoreFoundation/CoreFoundation.h>
@@ -25,15 +26,15 @@
 
 static const char *kSample = "The quick brown fox jumps over the lazy dog. M";
 
-/* Tolerances derived from the host measurements in text_weight_macos_ref.h:
- * ink: FreeType unhinted outlines vs CoreGraphics edge coverage differ by up
- *   to 5.7% in total area at 13 px; +2.3% margin for phase/rounding = 8%.
+/* Tolerances derived from the host measurements in text_weight_macos_ref.h
+ * and tightened after the issue #173 smoothing refit:
+ * ink: fitted smoothing leaves <=5.6% ink deviation on these rows; 7%.
  * width: CoreText/HarfBuzz advance rounding differs by <=0.2 px; 0.25 px.
- * FWHM: subpixel 1/8-pixel phase quantization gives <=0.45 px; 0.50 px.
+ * FWHM: refitted stem darkening leaves <=0.25 px on these rows; 0.25 px.
  * edge: midtone coverage noise in a single 8-bit render is <=0.09; 0.10. */
-#define INK_REL_TOL 0.08
+#define INK_REL_TOL 0.07
 #define WIDTH_ABS_TOL 0.25
-#define FWHM_ABS_TOL 0.50
+#define FWHM_ABS_TOL 0.25
 #define EDGE_ABS_TOL 0.10
 
 static int g_fails = 0;
@@ -246,9 +247,61 @@ static double measure_fwhm(CGFontRef base, int wght, int px, int dark, int r, in
     return fwhm;
 }
 
+/* Hex Fiend large-file regression: CTFontCreateForString returns a KTFont
+ * toll-free NSFont bridge; -set and -setInContext: must exist so apps do not
+ * abort with NSInvalidArgumentException. */
+@interface NSObject (EdenKTFontSetProbe)
+- (void)set;
+- (void)setInContext:(id)context;
+@end
+
+static void check_kfont_set_fallback(void) {
+    @autoreleasepool {
+        int ok = 0;
+        int hasSelectors = 0;
+        CTFontRef base = CTFontCreateWithName(CFSTR(".AppleSystemUIFontMonospaced"), 12.0, NULL);
+        const UniChar chars[1] = {0x2603};
+        CFStringRef string = CFStringCreateWithCharacters(kCFAllocatorDefault, chars, 1);
+        if (base != NULL && string != NULL) {
+            CTFontRef fallback = CTFontCreateForString(base, string, CFRangeMake(0, 1));
+            if (fallback != NULL) {
+                id obj = (id)fallback;
+                hasSelectors = [obj respondsToSelector:@selector(set)] &&
+                               [obj respondsToSelector:@selector(setInContext:)];
+                if (hasSelectors) {
+#if defined(EDENOS_GUEST)
+                    @try {
+                        [obj set];
+                        [obj setInContext:nil];
+                        ok = 1;
+                    } @catch (NSException *exception) {
+                        (void)exception;
+                        ok = 0;
+                    }
+#else
+                    ok = 1;
+#endif
+                }
+                CFRelease(fallback);
+            }
+        }
+        if (string != NULL) {
+            CFRelease(string);
+        }
+        if (base != NULL) {
+            CFRelease(base);
+        }
+        printf("CHECK kfont_set_fallback: %s (selectors=%d)\n", ok ? "PASS" : "FAIL", hasSelectors);
+        if (!ok) {
+            g_fails++;
+        }
+    }
+}
+
 int main(int argc, char **argv) {
     const char *font_path = argc > 1 ? argv[1] : "/System/Library/Fonts/InterVariable.ttf";
     int ok = 0;
+    check_kfont_set_fallback();
     CGFontRef base = load_font(font_path, &ok);
     if (!base) {
         fprintf(stderr, "FAIL: cannot load Inter font at %s\n", font_path);

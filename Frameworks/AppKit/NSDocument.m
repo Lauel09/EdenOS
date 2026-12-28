@@ -1514,7 +1514,7 @@ forSaveOperation:(NSSaveOperationType)operation
    return 0;
 }
 
--(int)runModalPageLayoutWithPrintInfo:(NSPrintInfo *)printInfo {
+-(NSInteger)runModalPageLayoutWithPrintInfo:(NSPrintInfo *)printInfo {
    return [[NSPageLayout pageLayout] runModalWithPrintInfo:printInfo];
 }
 

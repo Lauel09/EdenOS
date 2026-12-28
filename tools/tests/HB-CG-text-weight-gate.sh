@@ -18,7 +18,7 @@ BOOTSLOT=""
 
 gate_info "1. Host macOS CoreGraphics/CoreText reference check"
 /usr/bin/clang -O2 -Wall -Wno-deprecated-declarations \
-    "$PROBE_SRC" -framework CoreGraphics -framework CoreText -framework CoreFoundation \
+    "$PROBE_SRC" -framework AppKit -framework CoreGraphics -framework CoreText -framework Foundation -framework CoreFoundation \
     -o "$GATE_OUT/text_weight_host"
 "$GATE_OUT/text_weight_host" "$FONT_HOST" > "$HOST_REF" 2>&1 || {
     cat "$HOST_REF" >&2
@@ -70,6 +70,7 @@ compile_arch() {
         -F"$EDEN_SYSROOT/System/Library/PrivateFrameworks" \
         -L"$EDEN_SYSROOT/usr/lib" -L"$EDEN_SYSROOT/usr/lib/system" \
         "$PROBE_SRC" \
+        -DEDENOS_GUEST=1 \
         -framework CoreText -framework CoreGraphics -framework Foundation -framework CoreFoundation -lobjc \
         -o "$_out/text_weight_test"
     chmod 755 "$_out/text_weight_test"

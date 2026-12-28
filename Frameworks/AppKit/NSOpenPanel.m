@@ -70,7 +70,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return result;
 }
 
--(int)runModalForDirectory:(NSString *)directory file:(NSString *)file types:(NSArray *)types {
+-(NSInteger)runModalForDirectory:(NSString *)directory file:(NSString *)file types:(NSArray *)types {
    if (file != nil)
       [self _setFilename:file];
    if (directory != nil)
@@ -80,15 +80,15 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return [[NSDisplay currentDisplay] openPanel:self runModalForDirectory:[self directory] file:file types:[self allowedFileTypes]];
 }
 
--(int)runModalForTypes:(NSArray *)types {
+-(NSInteger)runModalForTypes:(NSArray *)types {
    return [self runModalForDirectory:[self directory] file:nil types:types];
 }
 
--(int)runModalForDirectory:(NSString *)directory file:(NSString *)file {
+-(NSInteger)runModalForDirectory:(NSString *)directory file:(NSString *)file {
    return [self runModalForDirectory:directory file:file types:[self allowedFileTypes]];
 }
 
--(int)runModal {
+-(NSInteger)runModal {
    return [self runModalForDirectory:[self directory] file:[self nameFieldStringValue] types:[self allowedFileTypes]];
 }
 

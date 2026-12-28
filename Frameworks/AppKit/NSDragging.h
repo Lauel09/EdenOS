@@ -14,7 +14,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 @class NSDraggingItem, NSDraggingSession, NSDraggingImageComponent;
 @class NSFilePromiseProvider, NSFilePromiseReceiver;
 
-typedef unsigned NSDragOperation;
+typedef NSUInteger NSDragOperation;
 
 enum {
     NSDragOperationNone = 0x00,

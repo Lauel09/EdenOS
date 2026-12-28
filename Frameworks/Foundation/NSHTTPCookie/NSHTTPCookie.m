@@ -16,7 +16,7 @@
 NSString *const NSHTTPCookieSecure = @"Secure";
 NSString *const NSHTTPCookieDiscard = @"Discard";
 NSString *const NSHTTPCookieExpires = @"Expires";
-NSString *const NSHTTPCookieMaximumAge = @"MaximumAge";
+NSString *const NSHTTPCookieMaximumAge = @"Max-Age";
 NSString *const NSHTTPCookieOriginURL = @"OriginURL";
 
 NSString *const NSHTTPCookieVersion = @"Version";

@@ -1,0 +1,4 @@
+# ABI Method Type-Encoding Allowlist (Issue #99)
+# Format: <[-+]Class selector:> # <one-line reason>
+# Every entry MUST have a non-empty one-line justification after '#'.
+

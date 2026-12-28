@@ -18,7 +18,7 @@ NSString * const NSURLProtectionSpaceHTTPSProxy = @"https";
 
 @implementation NSURLProtectionSpace
 
--initWithHost:(NSString *)host port:(int)port protocol:(NSString *)protocol realm:(NSString *)realm authenticationMethod:(NSString *)authenticationMethod {
+-initWithHost:(NSString *)host port:(NSInteger)port protocol:(NSString *)protocol realm:(NSString *)realm authenticationMethod:(NSString *)authenticationMethod {
     _host = [host copy];
     _port = port;
     _protocol = [protocol copy];
@@ -29,7 +29,7 @@ NSString * const NSURLProtectionSpaceHTTPSProxy = @"https";
     return self;
 }
 
--initWithProxyHost:(NSString *)host port:(int)port protocol:(NSString *)protocol realm:(NSString *)realm authenticationMethod:(NSString *)authenticationMethod {
+-initWithProxyHost:(NSString *)host port:(NSInteger)port protocol:(NSString *)protocol realm:(NSString *)realm authenticationMethod:(NSString *)authenticationMethod {
     _host = [host copy];
     _port = port;
     _protocol = [protocol copy];
@@ -57,7 +57,7 @@ NSString * const NSURLProtectionSpaceHTTPSProxy = @"https";
     return _host;
 }
 
--(int)port {
+-(NSInteger)port {
     return _port;
 }
 
