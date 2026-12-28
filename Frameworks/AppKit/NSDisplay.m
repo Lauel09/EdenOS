@@ -832,7 +832,7 @@ static NSImage *W10SymbolImage(NSString *symbolName, CGFloat pointSize, NSColor 
           (unsigned long)count, rows);
 }
 
-- (void)orderWindow:(NSWindowOrderingMode)place relativeTo:(int)relativeTo {
+- (void)orderWindow:(NSWindowOrderingMode)place relativeTo:(NSInteger)relativeTo {
     [super orderWindow:place relativeTo:relativeTo];
     if (place != NSWindowOut && _readyToLog)
         [self _logGeometry];
@@ -1476,7 +1476,7 @@ static NSImage *W10SymbolImage(NSString *symbolName, CGFloat pointSize, NSColor 
    }
 }
 
--(NSEvent *)nextEventMatchingMask:(unsigned)mask untilDate:(NSDate *)untilDate inMode:(NSString *)mode dequeue:(BOOL)dequeue {
+-(NSEvent *)nextEventMatchingMask:(NSUInteger)mask untilDate:(NSDate *)untilDate inMode:(NSString *)mode dequeue:(BOOL)dequeue {
     NSEvent *result=nil;
 
     pthread_mutex_lock(&_eventQueueLock);
@@ -1493,7 +1493,7 @@ static NSImage *W10SymbolImage(NSString *symbolName, CGFloat pointSize, NSColor 
         waitDate=[NSDate date];
     /* A24-H4 (A20-owned file, marker only): queue depth on entry. */
     if(getenv("A24_TRACE") != NULL)
-        NSLog(@"A24-H4 enter count=%d mask=0x%x", (int)[_eventQueue count], mask);
+        NSLog(@"A24-H4 enter count=%d mask=0x%lx", (int)[_eventQueue count], (unsigned long)mask);
     pthread_mutex_unlock(&_eventQueueLock);
 
     CFRunLoopRef cfRL = CFRunLoopGetCurrent();
@@ -1557,7 +1557,7 @@ static NSImage *W10SymbolImage(NSString *symbolName, CGFloat pointSize, NSColor 
     return result;
 }
 
--(void)discardEventsMatchingMask:(unsigned)mask beforeEvent:(NSEvent *)event {
+-(void)discardEventsMatchingMask:(NSUInteger)mask beforeEvent:(NSEvent *)event {
    pthread_mutex_lock(&_eventQueueLock);
    int count=[_eventQueue count];
 
@@ -1722,12 +1722,12 @@ static NSImage *W10SymbolImage(NSString *symbolName, CGFloat pointSize, NSColor 
 }
 
 
--(int)runModalPageLayoutWithPrintInfo:(NSPrintInfo *)printInfo {
+-(NSInteger)runModalPageLayoutWithPrintInfo:(NSPrintInfo *)printInfo {
    NSUnimplementedMethod();
 	return 0;
 }
 
--(int)runModalPrintPanelWithPrintInfoDictionary:(NSMutableDictionary *)attributes {
+-(NSInteger)runModalPrintPanelWithPrintInfoDictionary:(NSMutableDictionary *)attributes {
    NSUnimplementedMethod();
    return 0;
 }
@@ -1737,19 +1737,19 @@ static NSImage *W10SymbolImage(NSString *symbolName, CGFloat pointSize, NSColor 
    return nil;
 }
 
--(int)savePanel:(NSSavePanel *)savePanel runModalForDirectory:(NSString *)directory file:(NSString *)file {
+-(NSInteger)savePanel:(NSSavePanel *)savePanel runModalForDirectory:(NSString *)directory file:(NSString *)file {
    W10FilePanel *panel=[[W10FilePanel alloc] initWithClient:savePanel saveMode:YES directory:directory file:file];
-   int result=[panel runModal];
+   NSInteger result=[panel runModal];
 
    [panel release];
    return result;
 }
 
--(int)openPanel:(NSOpenPanel *)openPanel runModalForDirectory:(NSString *)directory file:(NSString *)file types:(NSArray *)types {
+-(NSInteger)openPanel:(NSOpenPanel *)openPanel runModalForDirectory:(NSString *)directory file:(NSString *)file types:(NSArray *)types {
    if (types != nil && [types count] > 0 && [[openPanel allowedFileTypes] count] == 0)
       [openPanel setAllowedFileTypes:types];
    W10FilePanel *panel=[[W10FilePanel alloc] initWithClient:openPanel saveMode:NO directory:directory file:file];
-   int result;
+   NSInteger result;
 
    result=[panel runModal];
    [panel release];

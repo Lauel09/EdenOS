@@ -472,7 +472,7 @@ static NSXMLNode *edenConvertXMLNode(xmlNodePtr xNode, NSUInteger options) {
    return [string dataUsingEncoding:NSUTF8StringEncoding];
 }
 
-- objectByApplyingXSLT:(NSData *)xslt arguments:(NSDictionary *)arguments error:(NSError *)error {
+- objectByApplyingXSLT:(NSData *)xslt arguments:(NSDictionary *)arguments error:(NSError **)error {
    (void)xslt;
    (void)arguments;
    (void)error;
@@ -480,7 +480,7 @@ static NSXMLNode *edenConvertXMLNode(xmlNodePtr xNode, NSUInteger options) {
    return nil;
 }
 
-- objectByApplyingXSLTAtURL:(NSURL *)url arguments:(NSDictionary *)arguments error:(NSError *)error {
+- objectByApplyingXSLTAtURL:(NSURL *)url arguments:(NSDictionary *)arguments error:(NSError **)error {
    (void)url;
    (void)arguments;
    (void)error;
@@ -488,7 +488,7 @@ static NSXMLNode *edenConvertXMLNode(xmlNodePtr xNode, NSUInteger options) {
    return nil;
 }
 
-- objectByApplyingXSLTString:(NSString *)string arguments:(NSDictionary *)arguments error:(NSError *)error {
+- objectByApplyingXSLTString:(NSString *)string arguments:(NSDictionary *)arguments error:(NSError **)error {
    (void)string;
    (void)arguments;
    (void)error;

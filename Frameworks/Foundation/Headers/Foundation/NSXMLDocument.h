@@ -72,8 +72,8 @@ typedef NSUInteger NSXMLDocumentContentKind;
 - (NSData *)XMLData;
 - (NSData *)XMLDataWithOptions:(NSUInteger)options;
 
-- objectByApplyingXSLT:(NSData *)xslt arguments:(NSDictionary *)arguments error:(NSError *)error;
-- objectByApplyingXSLTAtURL:(NSURL *)url arguments:(NSDictionary *)arguments error:(NSError *)error;
-- objectByApplyingXSLTString:(NSString *)string arguments:(NSDictionary *)arguments error:(NSError *)error;
+- objectByApplyingXSLT:(NSData *)xslt arguments:(NSDictionary *)arguments error:(NSError **)error;
+- objectByApplyingXSLTAtURL:(NSURL *)url arguments:(NSDictionary *)arguments error:(NSError **)error;
+- objectByApplyingXSLTString:(NSString *)string arguments:(NSDictionary *)arguments error:(NSError **)error;
 
 @end

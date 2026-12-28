@@ -120,14 +120,14 @@ static char kSavePanelShowsHiddenFilesKey;
    return objc_getAssociatedObject(self, &kSavePanelActiveW10Key);
 }
 
--(int)runModalForDirectory:(NSString *)directory file:(NSString *)file {
+-(NSInteger)runModalForDirectory:(NSString *)directory file:(NSString *)file {
    [self _setFilename:file];
    if (directory != nil)
       [self setDirectory:directory];
    return [[NSDisplay currentDisplay] savePanel:self runModalForDirectory:[self directory] file:file];
 }
 
--(int)runModal {
+-(NSInteger)runModal {
    NSString *initialFile = [self nameFieldStringValue];
    return [[NSDisplay currentDisplay] savePanel:self runModalForDirectory:[self directory] file:(initialFile ? initialFile : @"")];
 }

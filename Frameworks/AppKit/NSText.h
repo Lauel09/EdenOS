@@ -47,11 +47,11 @@ enum {
     NSOtherTextMovement = 0
 };
 
-typedef enum {
+typedef NS_ENUM(NSInteger, NSWritingDirection) {
     NSWritingDirectionNatural = -1,
     NSWritingDirectionLeftToRight,
     NSWritingDirectionRightToLeft,
-} NSWritingDirection;
+};
 
 APPKIT_EXPORT NSString *const NSTextDidBeginEditingNotification;
 APPKIT_EXPORT NSString *const NSTextDidEndEditingNotification;

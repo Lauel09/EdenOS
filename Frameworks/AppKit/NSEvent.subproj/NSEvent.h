@@ -13,7 +13,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 @class NSWindow, NSGraphicsContext, NSTrackingArea, NSView;
 struct __CGEvent;
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSEventType) {
     NSLeftMouseDown = 1,
     NSLeftMouseUp = 2,
     NSRightMouseDown = 3,
@@ -41,7 +41,7 @@ typedef enum {
     NSOtherMouseDragged = 27,
     NSApplicationDefined = 19,
     NSAppKitDefined = 20
-} NSEventType;
+};
 
 typedef unsigned long long NSEventMask;
 
@@ -216,33 +216,31 @@ enum {
 - initWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(unsigned)modifierFlags window:(NSWindow *)window;
 
 // FIXME: get rid of
-+ (NSEvent *)mouseEventWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(unsigned int)modifierFlags window:(NSWindow *)window clickCount:(int)clickCount deltaX:(float)deltaX deltaY:(float)deltaY;
++ (NSEvent *)mouseEventWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(NSEventModifierFlags)modifierFlags window:(NSWindow *)window clickCount:(NSInteger)clickCount deltaX:(CGFloat)deltaX deltaY:(CGFloat)deltaY;
 
 // FIXME: get rid of
-+ (NSEvent *)mouseEventWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(unsigned)modifierFlags window:(NSWindow *)window deltaY:(float)deltaY;
++ (NSEvent *)mouseEventWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(NSEventModifierFlags)modifierFlags window:(NSWindow *)window deltaY:(CGFloat)deltaY;
 
 + (NSEvent *)enterExitEventWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(NSUInteger)flags timestamp:(NSTimeInterval)timestamp windowNumber:(NSInteger)windowNumber context:(NSGraphicsContext *)context eventNumber:(NSInteger)eventNumber trackingNumber:(NSInteger)tracking userData:(void *)userData;
 
 + (NSEvent *)mouseEventWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(NSUInteger)flags timestamp:(NSTimeInterval)timestamp windowNumber:(NSInteger)windowNumber context:(NSGraphicsContext *)context eventNumber:(NSInteger)eventNumber clickCount:(NSInteger)clickCount pressure:(float)pressure;
 
-+ (NSEvent *)keyEventWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(unsigned int)modifierFlags timestamp:(NSTimeInterval)timestamp windowNumber:(int)windowNumber context:(NSGraphicsContext *)context characters:(NSString *)characters charactersIgnoringModifiers:(NSString *)charactersIgnoringModifiers isARepeat:(BOOL)isARepeat keyCode:(unsigned short)keyCode;
++ (NSEvent *)keyEventWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(NSEventModifierFlags)modifierFlags timestamp:(NSTimeInterval)timestamp windowNumber:(NSInteger)windowNumber context:(NSGraphicsContext *)context characters:(NSString *)characters charactersIgnoringModifiers:(NSString *)charactersIgnoringModifiers isARepeat:(BOOL)isARepeat keyCode:(unsigned short)keyCode;
 
 + (NSEvent *)otherEventWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(NSUInteger)flags timestamp:(NSTimeInterval)timestamp windowNumber:(NSInteger)windowNum context:(NSGraphicsContext *)context subtype:(short)subtype data1:(NSInteger)data1 data2:(NSInteger)data2;
 
 - (NSEventType)type;
 - (NSTimeInterval)timestamp;
 - (NSPoint)locationInWindow;
-- (unsigned)modifierFlags;
+- (NSEventModifierFlags)modifierFlags;
 - (NSWindow *)window;
 - (NSInteger)windowNumber;
 
-- (int)clickCount;
+- (NSInteger)clickCount;
 - (NSInteger)buttonNumber;
-/* SDK NSEvent.h: deltaX/Y/Z are CGFloat (double on 64-bit); declared as
- * double here so NSEvent.h need not import CoreGraphics. */
-- (double)deltaX;
-- (double)deltaY;
-- (double)deltaZ;
+- (CGFloat)deltaX;
+- (CGFloat)deltaY;
+- (CGFloat)deltaZ;
 
 /* SDK NSEvent.h (10.7+).  scrollingDeltaX/Y are CGFloat (double on 64-bit);
  * declared as double here so NSEvent.h need not import CoreGraphics.  For a

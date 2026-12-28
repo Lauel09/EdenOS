@@ -46,7 +46,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
                    [_objectValue release];
                    _objectValue = [[keyed decodeObjectForKey: @"NSValue"] retain];
            }
-    _numberOfTickMarks=[keyed decodeIntForKey:@"NSNumberOfTickMarks"];
+    _numberOfTickMarks=[keyed decodeIntegerForKey:@"NSNumberOfTickMarks"];
     _tickMarkPosition=[keyed decodeIntForKey:@"NSTickMarkPosition"];
     _allowsTickMarkValuesOnly=[keyed decodeBoolForKey:@"NSAllowsTickMarkValuesOnly"];
    }
@@ -64,7 +64,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _minValue=0;
    _maxValue=0;
    _altIncrementValue=0;
-   _isVertical=-1;
+   _isVertical=NO;
    _lastRect=NSZeroRect;
    _numberOfTickMarks=0;
    _tickMarkPosition=NSTickMarkBelow;
@@ -79,7 +79,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _minValue=0;
    _maxValue=0;
    _altIncrementValue=0;
-   _isVertical=-1;
+   _isVertical=NO;
    _lastRect=NSZeroRect;
    _numberOfTickMarks=0;
    _tickMarkPosition=NSTickMarkBelow;
@@ -155,12 +155,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 // deprecated, do nothing
 }
 
--(NSInteger)isVertical {
+-(BOOL)isVertical {
    return _isVertical;
 }
 
 -(NSInteger)indexOfTickMarkAtPoint:(NSPoint)point {
-   int i;
+   NSInteger i;
 
    for(i=0;i<_numberOfTickMarks;i++){
     NSRect check=[self rectOfTickMarkAtIndex:i];
@@ -294,7 +294,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(void)drawTickMarks {
    NSGraphicsStyle *style=[_controlView graphicsStyle];
-   int i;
+   NSInteger i;
 
    for(i=0;i<_numberOfTickMarks;i++)
     [style drawSliderTickInRect:[self rectOfTickMarkAtIndex:i]];
@@ -302,7 +302,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 - (void)drawLinearSliderWithFrame:(NSRect)frame inView:(NSView*)controlView
 {
-    _isVertical = (frame.size.height>frame.size.width)?1:0;
+    _isVertical = (frame.size.height>frame.size.width)?YES:NO;
 
     [self drawBarInside:[self _sliderRect] flipped:[controlView isFlipped]];
     [self drawTickMarks];

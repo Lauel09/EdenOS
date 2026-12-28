@@ -10,19 +10,19 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 @class NSData;
 @class NSError;
 
-typedef enum {
-    NSPropertyListImmutable,
-    NSPropertyListMutableContainers,
-    NSPropertyListMutableContainersAndLeaves,
-} NSPropertyListMutabilityOptions;
+typedef NS_OPTIONS(NSUInteger, NSPropertyListMutabilityOptions) {
+    NSPropertyListImmutable = 0,
+    NSPropertyListMutableContainers = 1,
+    NSPropertyListMutableContainersAndLeaves = 2,
+};
 
 /* Values match Apple (CFPropertyListFormat): 1/100/200, not 0/1/2 - the
  * enum is ABI, callers pass it straight to CoreFoundation. */
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSPropertyListFormat) {
     NSPropertyListOpenStepFormat = 1,
     NSPropertyListXMLFormat_v1_0 = 100,
     NSPropertyListBinaryFormat_v1_0 = 200,
-} NSPropertyListFormat;
+};
 
 @interface NSPropertyListSerialization : NSObject
 

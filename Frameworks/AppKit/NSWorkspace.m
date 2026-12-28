@@ -31,7 +31,7 @@ NSString * const NSWorkspaceActiveSpaceDidChangeNotification=@"NSWorkspaceActive
 NSString * const NSWorkspaceSessionDidBecomeActiveNotification=@"NSWorkspaceSessionDidBecomeActiveNotification";
 NSString * const NSWorkspaceSessionDidResignActiveNotification=@"NSWorkspaceSessionDidResignActiveNotification";
 
-NSString * const NSWorkspaceRecycleOperation=@"NSWorkspaceRecycleOperation";
+NSString * const NSWorkspaceRecycleOperation=@"recycle";
 
 NSWorkspaceLaunchConfigurationKey const NSWorkspaceLaunchConfigurationArguments = @"NSWorkspaceLaunchConfigurationArguments";
 
@@ -401,7 +401,7 @@ static NSString *_edenSymbolForNormalizedFileType(NSString *norm) {
    NSInvalidAbstractInvocation();
 }
 
--(BOOL)performFileOperation:(NSString *)operation source:(NSString *)source destination:(NSString *)destination files:(NSArray *)files tag:(int *)tag {
+-(BOOL)performFileOperation:(NSString *)operation source:(NSString *)source destination:(NSString *)destination files:(NSArray *)files tag:(NSInteger *)tag {
    NSInvalidAbstractInvocation();
    return 0;
 }
@@ -874,7 +874,7 @@ static void _edenPostReopenNotification(pid_t pid) {
    NSInvalidAbstractInvocation();
 }
 
--(int)extendPowerOffBy:(int)milliseconds {
+-(NSInteger)extendPowerOffBy:(NSInteger)milliseconds {
    NSInvalidAbstractInvocation();
    return 0;
 }

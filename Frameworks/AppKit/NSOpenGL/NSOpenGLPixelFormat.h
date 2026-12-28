@@ -61,6 +61,6 @@ typedef uint32_t NSOpenGLPixelFormatAttribute;
 - (void *)CGLPixelFormatObj;
 - (GLint)numberOfVirtualScreens;
 
-- (void)getValues:(long *)values forAttribute:(NSOpenGLPixelFormatAttribute)attribute forVirtualScreen:(int)screen;
+- (void)getValues:(GLint *)values forAttribute:(NSOpenGLPixelFormatAttribute)attribute forVirtualScreen:(GLint)screen;
 
 @end

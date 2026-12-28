@@ -76,7 +76,7 @@ static Class _fontPanelFactory;
    return nil;
 }
 
--(BOOL)addCollection:(NSString *)name options:(int)options {
+-(BOOL)addCollection:(NSString *)name options:(NSUInteger)options {
    NSUnimplementedMethod();
    return 0;
 }
@@ -209,7 +209,7 @@ static Class _fontPanelFactory;
 	return (traits & fontTraits) == traits;
 }
 
--(NSFont *)fontWithFamily:(NSString *)familyName traits:(NSFontTraitMask)traits weight:(int)weight size:(float)size {
+-(NSFont *)fontWithFamily:(NSString *)familyName traits:(NSFontTraitMask)traits weight:(NSInteger)weight size:(CGFloat)size {
 	// Note : weight is ignored 
 	
 	NSFontFamily *family=[NSFontFamily fontFamilyWithName:familyName];
@@ -240,13 +240,13 @@ static Class _fontPanelFactory;
 	if (fontName != nil) {
 		font = [NSFont fontWithName:fontName size:size];
 	} else {
-		NSLog(@"unable to match any font in faces '%@' of family '%@' with traits mask: %d", typefaces, familyName, traits);
+		NSLog(@"unable to match any font in faces '%@' of family '%@' with traits mask: %lu", typefaces, familyName, (unsigned long)traits);
 	}
 	
 	return font;
 }
 
--(int)weightOfFont:(NSFont *)font {
+-(NSInteger)weightOfFont:(NSFont *)font {
 	return 5; // default to the normal weight
 }
 
@@ -405,7 +405,7 @@ static Class _fontPanelFactory;
 }
 
 
--(NSFont *)convertFont:(NSFont *)font toSize:(float)size {
+-(NSFont *)convertFont:(NSFont *)font toSize:(CGFloat)size {
    if(size==[font pointSize])
     return font;
 

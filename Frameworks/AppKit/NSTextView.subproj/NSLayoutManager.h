@@ -12,13 +12,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 @class NSTextStorage, NSGlyphGenerator, NSTypesetter, NSTextContainer, NSTextView, NSRulerView;
 @class NSWindow, NSColor, NSCell, NSTextBlock;
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSGlyphInscription) {
     NSGlyphInscribeBase,
     NSGlyphInscribeBelow,
     NSGlyphInscribeAbove,
     NSGlyphInscribeOverstrike,
     NSGlyphInscribeOverBelow,
-} NSGlyphInscription;
+};
 
 @interface NSLayoutManager : NSObject {
     NSTextStorage *_textStorage;
@@ -40,7 +40,7 @@ typedef enum {
     NSRect _extraLineFragmentUsedRect;
     NSTextContainer *_extraLineFragmentTextContainer;
 
-    unsigned _rectCacheCapacity, _rectCacheCount;
+    NSUInteger _rectCacheCapacity, _rectCacheCount;
     NSRect *_rectCache;
 
     void *_textBlockRects;
@@ -73,19 +73,19 @@ typedef enum {
 - (void)removeTextContainerAtIndex:(unsigned)index;
 - (void)insertTextContainer:(NSTextContainer *)container atIndex:(unsigned)index;
 
-- (void)insertGlyph:(NSGlyph)glyph atGlyphIndex:(unsigned)glyphIndex characterIndex:(unsigned)characterIndex;
-- (void)replaceGlyphAtIndex:(unsigned)glyphIndex withGlyph:(NSGlyph)glyph;
+- (void)insertGlyph:(NSGlyph)glyph atGlyphIndex:(NSUInteger)glyphIndex characterIndex:(NSUInteger)characterIndex;
+- (void)replaceGlyphAtIndex:(NSUInteger)glyphIndex withGlyph:(NSGlyph)glyph;
 - (void)deleteGlyphsInRange:(NSRange)glyphRange;
-- (void)setCharacterIndex:(unsigned)characterIndex forGlyphAtIndex:(unsigned)glyphIndex;
+- (void)setCharacterIndex:(NSUInteger)characterIndex forGlyphAtIndex:(NSUInteger)glyphIndex;
 - (void)setNotShownAttribute:(BOOL)notShown forGlyphAtIndex:(unsigned)glyphIndex;
 - (void)setAttachmentSize:(NSSize)size forGlyphRange:(NSRange)glyphRange;
 - (void)setDrawsOutsideLineFragment:(BOOL)drawsOutside forGlyphAtIndex:(unsigned)glyphIndex;
 
 - (unsigned)numberOfGlyphs;
-- (unsigned)getGlyphs:(NSGlyph *)glyphs range:(NSRange)glyphRange;
+- (NSUInteger)getGlyphs:(NSGlyph *)glyphs range:(NSRange)glyphRange;
 
-- (unsigned)getGlyphsInRange:(NSRange)range glyphs:(NSGlyph *)glyphs characterIndexes:(unsigned *)charIndexes glyphInscriptions:(NSGlyphInscription *)inscriptions elasticBits:(BOOL *)elasticBits;
-- (unsigned)getGlyphsInRange:(NSRange)range glyphs:(NSGlyph *)glyphs characterIndexes:(unsigned *)charIndexes glyphInscriptions:(NSGlyphInscription *)inscriptions elasticBits:(BOOL *)elasticBits bidiLevels:(unsigned char *)bidiLevels;
+- (NSUInteger)getGlyphsInRange:(NSRange)range glyphs:(NSGlyph *)glyphs characterIndexes:(NSUInteger *)charIndexes glyphInscriptions:(NSGlyphInscription *)inscriptions elasticBits:(BOOL *)elasticBits;
+- (NSUInteger)getGlyphsInRange:(NSRange)range glyphs:(NSGlyph *)glyphs characterIndexes:(NSUInteger *)charIndexes glyphInscriptions:(NSGlyphInscription *)inscriptions elasticBits:(BOOL *)elasticBits bidiLevels:(unsigned char *)bidiLevels;
 
 - (NSTextContainer *)textContainerForGlyphAtIndex:(unsigned)glyphIndex effectiveRange:(NSRangePointer)effectiveGlyphRange;
 - (NSRect)lineFragmentRectForGlyphAtIndex:(unsigned)glyphIndex effectiveRange:(NSRangePointer)effectiveGlyphRange;
@@ -130,17 +130,17 @@ typedef enum {
 - (NSRange)rangeOfNominallySpacedGlyphsContainingIndex:(unsigned)glyphIndex;
 
 - (NSRect)boundingRectForGlyphRange:(NSRange)glyphRange inTextContainer:(NSTextContainer *)container;
-- (NSRect *)rectArrayForGlyphRange:(NSRange)glyphRange withinSelectedGlyphRange:(NSRange)selectedGlyphRange inTextContainer:(NSTextContainer *)container rectCount:(unsigned *)rectCount;
+- (NSRect *)rectArrayForGlyphRange:(NSRange)glyphRange withinSelectedGlyphRange:(NSRange)selectedGlyphRange inTextContainer:(NSTextContainer *)container rectCount:(NSUInteger *)rectCount;
 
 - (unsigned)characterIndexForGlyphAtIndex:(unsigned)glyphIndex;
 - (NSRange)characterRangeForGlyphRange:(NSRange)glyphRange actualGlyphRange:(NSRange *)actualGlyphRange;
-- (NSRect *)rectArrayForCharacterRange:(NSRange)characterRange withinSelectedCharacterRange:(NSRange)selectedCharRange inTextContainer:(NSTextContainer *)container rectCount:(unsigned *)rectCount;
+- (NSRect *)rectArrayForCharacterRange:(NSRange)characterRange withinSelectedCharacterRange:(NSRange)selectedCharRange inTextContainer:(NSTextContainer *)container rectCount:(NSUInteger *)rectCount;
 
 - (unsigned)firstUnlaidGlyphIndex;
 - (unsigned)firstUnlaidCharacterIndex;
 - (void)getFirstUnlaidCharacterIndex:(unsigned *)charIndex glyphIndex:(unsigned *)glyphIndex;
 
-- (void)showPackedGlyphs:(char *)glyphs length:(unsigned)length glyphRange:(NSRange)glyphRange atPoint:(NSPoint)point font:(NSFont *)font color:(NSColor *)color printingAdjustment:(NSSize)printingAdjustment;
+- (void)showPackedGlyphs:(char *)glyphs length:(NSUInteger)length glyphRange:(NSRange)glyphRange atPoint:(NSPoint)point font:(NSFont *)font color:(NSColor *)color printingAdjustment:(NSSize)printingAdjustment;
 
 - (void)drawBackgroundForGlyphRange:(NSRange)glyphRange atPoint:(NSPoint)origin;
 - (void)drawGlyphsForGlyphRange:(NSRange)glyphRange atPoint:(NSPoint)origin;

@@ -22,8 +22,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 @class NSWindow, NSMenu, NSMenuItem, NSCursor, NSClipView, NSPasteboard, NSTextInputContext, NSImage, NSBitmapImageRep, NSScrollView, NSTrackingArea, NSShadow, NSScreen, CALayer, CIFilter, CALayerContext;
 
 // See Cocoa Event Handling Guide : Using Tracking-Area Objects : Compatibility Issues
-typedef NSTrackingArea *NSTrackingRectTag;
-typedef NSTrackingArea *NSToolTipTag;
+typedef NSInteger NSTrackingRectTag;
+typedef NSInteger NSToolTipTag;
 
 enum {
     NSViewNotSizable = 0x00,
@@ -35,12 +35,12 @@ enum {
     NSViewMaxYMargin = 0x20
 };
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSBorderType) {
     NSNoBorder,
     NSLineBorder,
     NSBezelBorder,
     NSGrooveBorder
-} NSBorderType;
+};
 
 enum {
     NSViewLayerContentsPlacementScaleAxesIndependently = 0,
@@ -99,8 +99,8 @@ APPKIT_EXPORT NSString *const NSTextInputContextKeyboardSelectionDidChangeNotifi
     BOOL _postsNotificationOnBoundsChange;
     BOOL _autoresizesSubviews;
     BOOL _inLiveResize;
-    unsigned _autoresizingMask;
-    int _tag;
+    NSUInteger _autoresizingMask;
+    NSInteger _tag;
     NSArray *_draggedTypes;
     NSMutableArray *_trackingAreas;
     BOOL _needsDisplay;
@@ -161,17 +161,17 @@ APPKIT_EXPORT NSString *const NSTextInputContextKeyboardSelectionDidChangeNotifi
 
 - (NSArray *)subviews;
 - (BOOL)autoresizesSubviews;
-- (unsigned)autoresizingMask;
+- (NSUInteger)autoresizingMask;
 - (NSFocusRingType)focusRingType;
 
-- (int)tag;
+- (NSInteger)tag;
 - (NSString *)identifier;
 - (void)setIdentifier:(NSString *)identifier;
 - (BOOL)isFlipped;
 - (BOOL)isOpaque;
 - (CGFloat)alphaValue;
 - (void)setAlphaValue:(CGFloat)alpha;
-- (int)gState;
+- (NSInteger)gState;
 - (NSRect)visibleRect;
 - (BOOL)wantsDefaultClipping;
 
@@ -197,7 +197,7 @@ APPKIT_EXPORT NSString *const NSTextInputContextKeyboardSelectionDidChangeNotifi
 - (NSMenuItem *)enclosingMenuItem;
 - (NSString *)toolTip;
 
-- viewWithTag:(int)tag;
+- viewWithTag:(NSInteger)tag;
 - (NSView *)hitTest:(NSPoint)point;
 
 - (NSPoint)convertPoint:(NSPoint)point fromView:(NSView *)viewOrNil;
@@ -237,7 +237,7 @@ APPKIT_EXPORT NSString *const NSTextInputContextKeyboardSelectionDidChangeNotifi
 - (void)didAddSubview:(NSView *)subview;
 - (void)willRemoveSubview:(NSView *)subview;
 - (void)setAutoresizesSubviews:(BOOL)flag;
-- (void)setAutoresizingMask:(unsigned int)mask;
+- (void)setAutoresizingMask:(NSUInteger)mask;
 - (void)setFocusRingType:(NSFocusRingType)value;
 
 - (void)setNextKeyView:(NSView *)next;
@@ -347,7 +347,7 @@ APPKIT_EXPORT NSString *const NSTextInputContextKeyboardSelectionDidChangeNotifi
 
 - (BOOL)needsToDrawRect:(NSRect)rect;
 - (void)getRectsBeingDrawn:(const NSRect **)rects count:(NSInteger *)count;
-- (void)getRectsExposedDuringLiveResize:(NSRect)rects count:(NSInteger *)count;
+- (void)getRectsExposedDuringLiveResize:(NSRect[4])rects count:(NSInteger *)count;
 
 - (BOOL)shouldDrawColor;
 
@@ -380,14 +380,14 @@ APPKIT_EXPORT NSString *const NSTextInputContextKeyboardSelectionDidChangeNotifi
 - (void)drawSheetBorderWithSize:(NSSize)size;
 - (void)drawPageBorderWithSize:(NSSize)size;
 
-- (float)widthAdjustLimit;
-- (float)heightAdjustLimit;
-- (void)adjustPageWidthNew:(float *)adjustedRight left:(float)left right:(float)right limit:(float)limit;
-- (void)adjustPageHeightNew:(float *)adjustedBottom top:(float)top bottom:(float)bottom limit:(float)limit;
+- (CGFloat)widthAdjustLimit;
+- (CGFloat)heightAdjustLimit;
+- (void)adjustPageWidthNew:(CGFloat *)adjustedRight left:(CGFloat)left right:(CGFloat)right limit:(CGFloat)limit;
+- (void)adjustPageHeightNew:(CGFloat *)adjustedBottom top:(CGFloat)top bottom:(CGFloat)bottom limit:(CGFloat)limit;
 
 - (BOOL)knowsPageRange:(NSRange *)range;
 - (NSPoint)locationOfPrintRect:(NSRect)rect;
-- (NSRect)rectForPage:(int)page;
+- (NSRect)rectForPage:(NSInteger)page;
 
 - (NSData *)dataWithEPSInsideRect:(NSRect)rect;
 - (NSData *)dataWithPDFInsideRect:(NSRect)rect;

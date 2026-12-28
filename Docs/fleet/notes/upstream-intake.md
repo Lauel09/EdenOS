@@ -8,10 +8,24 @@ Checked 2026-12-24 against the source of each project. A part is taken only when
 
 **In use or planned**
 - Indium/Iridium: `darlinghq/indium` `08a9a88` on `track/metal`. MSL compiler: `darlinghq/mslc` (MIT) is the first candidate in `APP-SHARED-METAL-2`.
-- OpenAttributeGraph is at upstream `main`. OpenSwiftUI is pinned to `31bca7acb`, behind upstream; update it as its own ticket.
+- OpenAttributeGraph is at upstream `main`. OpenSwiftUI is pinned to `31bca7acb`. Do not move to a newer version; see the trial below.
 - `VibeDarling/darling-cocotron` (MIT): never merge it (1,411 commits ahead of `darlinghq`, 6,523 behind). When an app lacks an API, look there first and take that one fix.
 - Wi-Fi: OpenBSD `iwx` (`P2-HW-4`). HTTP/3: `nghttp3` + `ngtcp2` after the shared TLS library (`P8-NET-1`); no app needs it yet.
 - AppleALC (BSD-3-Clause): ALC256 codec data only, if `P1-HW-3` fails on the laptop.
+
+**OpenSwiftUI trial, 2026-12-28: keep our own SwiftUI**
+- Tried: upstream `2dd4001` on arm64, with the build script on branch `trial/openswiftui-2dd4001-arm64` (`050f2ae69`). It does not build for EdenOS: 496 compile errors in `OpenSwiftUI`, and 507 undefined symbols when linking `OpenSwiftUICore`.
+- The missing symbols are mostly in Foundation (338, largely date and duration format styles) and QuartzCore (82, largely `CAFilter`). The 11 test apps import only 4 of the 507: `ImageResource` (CotEditor), `FileHandle.readToEnd()` (Hex Fiend), `CGMutablePath.addQuadCurve(to:control:transform:)` (WhiteGate) and `AXCustomContent` (Firefox, VSCodium).
+- `@frozen` SwiftUI types whose layout matches macOS, out of those each app uses:
+
+| App | `main` | Pull request #144 (`13a41229e`) | OpenSwiftUI `2dd4001` |
+|---|---|---|---|
+| CotEditor | 63 of 95 | 95 of 95 | 82 of 95 |
+| WhiteGate | 24 of 34 | 34 of 34 | 33 of 34 |
+| iTerm2 | 18 of 30 | 30 of 30 | 30 of 30 |
+
+- This count does not find types that we mark `@frozen` and Apple does not.
+- Try again only if upstream has something a test app needs and ours cannot provide.
 
 **pearOS-bsd (BSD-2-Clause): only the parts below. Any other part needs the user's decision first.**
 | Part | Source commit | Use |

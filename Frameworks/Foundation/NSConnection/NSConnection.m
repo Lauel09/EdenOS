@@ -32,7 +32,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-NSString *const NSConnectionReplyMode = @"NSConnectionReplyMode";
+NSString *const NSConnectionReplyMode = @"NSConnection Seeking Reply";
 NSString *const NSConnectionDidDieNotification = @"NSConnectionDidDieNotification";
 
 @interface NSMachPort (F73MachPortPrivate)

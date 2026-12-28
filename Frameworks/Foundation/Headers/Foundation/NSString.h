@@ -19,7 +19,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 typedef unsigned short unichar;
 
-typedef enum {
+typedef NSUInteger NSStringEncoding;
+enum : NSStringEncoding {
     NSASCIIStringEncoding = 1,
     NSNEXTSTEPStringEncoding = 2,
     NSJapaneseEUCStringEncoding = 3,
@@ -44,7 +45,7 @@ typedef enum {
     NSUTF32StringEncoding = 0x8c000100,
     NSUTF32BigEndianStringEncoding = 0x98000100,
     NSUTF32LittleEndianStringEncoding = 0x9c000100,
-} NSStringEncoding;
+};
 
 enum {
     NSCaseInsensitiveSearch = 0x01,

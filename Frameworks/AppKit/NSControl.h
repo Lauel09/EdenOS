@@ -30,7 +30,7 @@ APPKIT_EXPORT NSString *const NSControlTextDidEndEditingNotification;
 
 - target;
 - (SEL)action;
-- (int)tag;
+- (NSInteger)tag;
 - (NSFont *)font;
 - (NSImage *)image;
 - (NSTextAlignment)alignment;
@@ -53,18 +53,18 @@ APPKIT_EXPORT NSString *const NSControlTextDidEndEditingNotification;
 - (NSInteger)integerValue;
 
 - selectedCell;
-- (int)selectedTag;
+- (NSInteger)selectedTag;
 
 - (void)setCell:(NSCell *)cell;
 - (void)setTarget:target;
 - (void)setAction:(SEL)action;
-- (void)setTag:(int)tag;
+- (void)setTag:(NSInteger)tag;
 - (void)setFont:(NSFont *)font;
 - (NSControlSize)controlSize;
 - (void)setControlSize:(NSControlSize)size;
 - (void)setImage:(NSImage *)image;
 - (void)setAlignment:(NSTextAlignment)alignment;
-- (void)setFloatingPointFormat:(BOOL)fpp left:(unsigned)left right:(unsigned)right;
+- (void)setFloatingPointFormat:(BOOL)fpp left:(NSUInteger)left right:(NSUInteger)right;
 - (void)setEnabled:(BOOL)flag;
 - (void)setEditable:(BOOL)flag;
 - (void)setSelectable:(BOOL)flag;

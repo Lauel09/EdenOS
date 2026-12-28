@@ -28,16 +28,16 @@ enum {
     NSControlGlyph = 0xFFFFFF,
 };
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSMultibyteGlyphPacking) {
     NSNativeShortGlyphPacking,
-} NSMultibyteGlyphPacking;
+};
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSFontRenderingMode) {
     NSFontDefaultRenderingMode,
     NSFontAntialiasedRenderingMode,
     NSFontIntegerAdvancementsRenderingMode,
     NSFontAntialiasedIntegerAdvancementsRenderingMode,
-} NSFontRenderingMode;
+};
 
 @interface NSFont : NSObject <NSCopying> {
     NSString *_name;
@@ -106,7 +106,7 @@ typedef enum {
 - (NSRect)boundingRectForGlyph:(NSGlyph)glyph;
 
 - (NSMultibyteGlyphPacking)glyphPacking;
-- (unsigned)numberOfGlyphs;
+- (NSUInteger)numberOfGlyphs;
 - (NSGlyph)glyphWithName:(NSString *)name;
 - (BOOL)glyphIsEncoded:(NSGlyph)glyph;
 - (NSSize)advancementForGlyph:(NSGlyph)glyph;
@@ -128,9 +128,9 @@ typedef enum {
 
 - (NSPoint)positionOfGlyph:(NSGlyph)current precededByGlyph:(NSGlyph)previous isNominal:(BOOL *)isNominalp;
 
-- (void)getAdvancements:(NSSize *)advancements forGlyphs:(const CGGlyph *)glyphs count:(unsigned)count;
-- (void)getAdvancements:(NSSize *)advancements forPackedGlyphs:(const void *)packed length:(unsigned)length;
-- (void)getBoundingRects:(NSRect *)rects forGlyphs:(const NSGlyph *)glyphs count:(unsigned)count;
+- (void)getAdvancements:(NSSize *)advancements forGlyphs:(const NSGlyph *)glyphs count:(NSUInteger)count;
+- (void)getAdvancements:(NSSize *)advancements forPackedGlyphs:(const void *)packed length:(NSUInteger)length;
+- (void)getBoundingRects:(NSRect *)rects forGlyphs:(const NSGlyph *)glyphs count:(NSUInteger)count;
 
 // CoreText / KTFont toll-free bridge + internal NSGlyph helper
 

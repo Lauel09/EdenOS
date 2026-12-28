@@ -26,7 +26,7 @@ static char kScrollerKnobStyleKey;
 
 @implementation NSScroller
 
-+(float)scrollerWidth {
++(CGFloat)scrollerWidth {
    return [[NSDisplay currentDisplay] scrollerWidth];
 }
 
@@ -76,7 +76,7 @@ static char kScrollerKnobStyleKey;
 -(void)setKnobProportion:(CGFloat)proportion {
    if(proportion < 0.0) proportion = 0.0;
    if(proportion > 1.0) proportion = 1.0;
-   _knobProportion = (float)proportion;
+   _knobProportion = proportion;
    [self setNeedsDisplay:YES];
 }
 
@@ -173,7 +173,7 @@ static NSAppleScrollBarVariant appleScrollBarVariant(NSScroller *self){
    return _floatValue;
 }
 
--(float)knobProportion {
+-(CGFloat)knobProportion {
    return _knobProportion;
 }
 
@@ -184,7 +184,7 @@ static NSAppleScrollBarVariant appleScrollBarVariant(NSScroller *self){
 - (NSControlSize)controlSize {
     return _controlSize; }
 
--(void)setFloatValue:(float)zeroToOneValue knobProportion:(float)zeroToOneKnob {
+-(void)setFloatValue:(float)zeroToOneValue knobProportion:(CGFloat)zeroToOneKnob {
     if(zeroToOneValue>1)
         zeroToOneValue=1;
     if(zeroToOneValue<0)
@@ -620,7 +620,7 @@ static inline float roundFloat(float value){
     NSRect  knobRect=[self rectForPart:NSScrollerKnob];
         
     if([self isVertical]) {
-        float delta=[event deltaY];
+        CGFloat delta=[event deltaY];
         float totalSize=slotRect.size.height-knobRect.size.height;
         
         if(totalSize==0)

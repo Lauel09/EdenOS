@@ -10,11 +10,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSButton, NSImage, NSArray, NSWindow, NSError, NSView, NSMutableArray;
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSAlertStyle) {
     NSWarningAlertStyle,
     NSInformationalAlertStyle,
     NSCriticalAlertStyle,
-} NSAlertStyle;
+};
 
 typedef NSInteger NSModalResponse;
 

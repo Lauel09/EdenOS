@@ -261,11 +261,11 @@ static NSMutableArray *_registeredClasses=nil;
    return _size;
 }
 
--(int)pixelsWide {
+-(NSInteger)pixelsWide {
    return _pixelsWide;
 }
 
--(int)pixelsHigh {
+-(NSInteger)pixelsHigh {
    return _pixelsHigh;
 }
 
@@ -289,11 +289,11 @@ static NSMutableArray *_registeredClasses=nil;
    _size=value;
 }
 
--(void)setPixelsWide:(int)value {
+-(void)setPixelsWide:(NSInteger)value {
    _pixelsWide=value;
 }
 
--(void)setPixelsHigh:(int)value {
+-(void)setPixelsHigh:(NSInteger)value {
    _pixelsHigh=value;
 }
 
@@ -311,7 +311,7 @@ static NSMutableArray *_registeredClasses=nil;
    _colorSpaceName=value;
 }
 
--(void)setBitsPerSample:(int)value {
+-(void)setBitsPerSample:(NSInteger)value {
    _bitsPerSample=value;
 }
 
@@ -347,8 +347,8 @@ static NSMutableArray *_registeredClasses=nil;
 }
 
 -(NSString *)description {
-    return [NSString stringWithFormat:@"<%@[0x%lx] size: { %f, %f } colorSpace: %@ (%dx%d @ %d bps) alpha: %@ opaque: %@>", 
-        [self class], self, _size.width, _size.height, _colorSpaceName, _pixelsWide, _pixelsHigh, _bitsPerSample,
+    return [NSString stringWithFormat:@"<%@[0x%lx] size: { %f, %f } colorSpace: %@ (%ldx%ld @ %ld bps) alpha: %@ opaque: %@>", 
+        [self class], (unsigned long)self, _size.width, _size.height, _colorSpaceName, (long)_pixelsWide, (long)_pixelsHigh, (long)_bitsPerSample,
         _hasAlpha ? @"YES" : @"NO", _isOpaque ? @"YES" : @"NO"];
 }
 

@@ -20,7 +20,7 @@ NSString * const NSStreamFileCurrentOffsetKey=@"kCFStreamPropertyFileCurrentOffs
 
 /************* These values are also in CFStream, keep in sync */
 
-NSString * const NSStreamSocketSecurityLevelKey=@"kCFStreamSSLLevel";
+NSString * const NSStreamSocketSecurityLevelKey=@"kCFStreamPropertySocketSecurityLevel";
 
 NSString * const NSStreamSocketSecurityLevelNone=@"kCFStreamSocketSecurityLevelNone";
 NSString * const NSStreamSocketSecurityLevelSSLv2=@"kCFStreamSocketSecurityLevelSSLv2";
