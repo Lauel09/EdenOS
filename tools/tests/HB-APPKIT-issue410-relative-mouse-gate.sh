@@ -7,7 +7,8 @@
 # HB-APPKIT-issue410-relative-mouse-gate.sh -- Live arm64 HVF gate for #410:
 # relative mouse (no tablet) clicks on Close, Zoom, list rows and a toolbar
 # button after starting with the pointer in a corner and after a long resize,
-# then the same clicks with an absolute tablet.
+# a drag while the app is losing movement, then the same clicks with an
+# absolute tablet.
 set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
@@ -87,6 +88,9 @@ def read_geom(vm):
 
 def events(vm):
     return vm.read("/tmp/issue410-events.log")
+
+def drag_lines(vm):
+    return [ln for ln in events(vm).splitlines() if ln.startswith("DRAG ")]
 
 def wait_event(vm, needle, timeout=2.0):
     return vm.wait_until(lambda: needle in events(vm), timeout)
@@ -201,6 +205,46 @@ def phase_relative():
         vm.check("resize-close", wait_event(vm, "CLOSE_CLICK"), events(vm))
         vm.check("resize-closed", wait_event(vm, "CLOSED"), events(vm))
         vm.run("killall -9 issue410-probe 2>/dev/null || true")
+
+        # Drag inside the app while it is stopped and its HID event port fills,
+        # so hidd drops motion for this drag. The dragged position must match
+        # the real pointer before the button is released.
+        mouse.corner()
+        pid = start_probe(vm)
+        geom = read_geom(vm)
+        mouse.move_to(*geom["drag"], steps=24)
+        time.sleep(0.12)
+        vm.qmp.button("left", True)
+        time.sleep(0.15)
+        for _ in range(4):
+            mouse.send(3, 1)
+            time.sleep(0.02)
+        time.sleep(0.1)
+        vm.check("drag-start", "DRAG_DOWN" in events(vm), events(vm))
+        vm.run(f"kill -STOP {pid}")
+        time.sleep(0.1)
+        for _ in range(20):
+            mouse.send(10, 5)
+            time.sleep(0.02)
+        time.sleep(0.6)
+        vm.run(f"kill -CONT {pid}")
+        time.sleep(1.0)
+        before_drags = len(drag_lines(vm))
+        mouse.send(5, 0)
+        time.sleep(0.2)
+        vm.check("drag-event-after-loss",
+                 vm.wait_until(lambda: len(drag_lines(vm)) > before_drags, 3.0),
+                 events(vm))
+        drags = drag_lines(vm)
+        last = drags[-1].split() if drags else []
+        actual_x, actual_y = (float(last[1]), float(last[2])) if len(last) >= 3 else (-1.0, -1.0)
+        err_x, err_y = abs(actual_x - mouse.x), abs(actual_y - mouse.y)
+        vm.check("drag-position-matches-pointer", err_x <= 2.0 and err_y <= 2.0,
+                 f"dragged=({actual_x:.1f},{actual_y:.1f}) "
+                 f"pointer=({mouse.x:.1f},{mouse.y:.1f})")
+        vm.check("drag-not-released", "DRAG_UP" not in events(vm), events(vm))
+        vm.qmp.button("left", False)
+        vm.check("drag-release", wait_event(vm, "DRAG_UP"), events(vm))
         rc = vm.finish()
     return rc
 

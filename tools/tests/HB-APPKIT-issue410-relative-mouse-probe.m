@@ -41,8 +41,32 @@ static void log_event(const char *fmt, ...) {
 }
 @end
 
+@interface DragView : NSView
+@end
+
+@implementation DragView
+- (void)logPoint:(const char *)kind event:(NSEvent *)event {
+    NSScreen *screen = [NSScreen mainScreen];
+    NSRect sf = (screen != nil) ? [screen frame] : NSMakeRect(0, 0, 1280, 800);
+    NSRect wf = [[self window] frame];
+    NSPoint loc = [event locationInWindow];
+    log_event("%s %.2f %.2f\n", kind, wf.origin.x + loc.x,
+              sf.size.height - (wf.origin.y + loc.y));
+}
+- (void)mouseDown:(NSEvent *)event {
+    [self logPoint:"DRAG_DOWN" event:event];
+}
+- (void)mouseDragged:(NSEvent *)event {
+    [self logPoint:"DRAG" event:event];
+}
+- (void)mouseUp:(NSEvent *)event {
+    [self logPoint:"DRAG_UP" event:event];
+}
+@end
+
 @interface ProbeDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate, NSToolbarDelegate> {
     ProbeWindow *_window;
+    DragView *_dragView;
     NSButton *_row1, *_row2, *_row3, *_toolbarButton;
     NSToolbar *_toolbar;
     NSToolbarItem *_toolbarItem;
@@ -95,6 +119,7 @@ static void write_point(FILE *f, const char *key, NSView *view, NSWindow *win, d
     write_point(f, "row2", _row2, _window, screenH);
     write_point(f, "row3", _row3, _window, screenH);
     write_point(f, "tool", _toolbarButton, _window, screenH);
+    write_point(f, "drag", _dragView, _window, screenH);
     fclose(f);
     rename(tmp, "/tmp/issue410-geom");
 }
@@ -132,6 +157,9 @@ static void write_point(FILE *f, const char *key, NSView *view, NSWindow *win, d
         [rows[i] setAction:@selector(rowClicked:)];
         [cv addSubview:rows[i]];
     }
+
+    _dragView = [[DragView alloc] initWithFrame:NSMakeRect(40, 30, 440, 50)];
+    [cv addSubview:_dragView];
 
     _toolbar = [[NSToolbar alloc] initWithIdentifier:@"org.edenos.issue410.toolbar"];
     _toolbarButton = [[NSButton alloc] initWithFrame:NSMakeRect(0, 0, 96, 26)];

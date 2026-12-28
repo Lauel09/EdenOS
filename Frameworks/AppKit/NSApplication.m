@@ -1819,22 +1819,6 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
         if(!isAbs && !isRel && rx >= 0.0 && rx <= 1.0 && ry >= 0.0 && ry <= 1.0 && (rx != 0.0 || ry != 0.0))
             isAbs = YES;
 
-        /* Relative devices follow SkyLightServer's pointer from the first event and on button changes. */
-        BOOL cursorSynced = NO;
-        if(!isAbs && (!st->curInitialized || btnMask != st->prevBtnMask)) {
-            double qx = 0.0, qy = 0.0;
-            if(appkit_ca_query_cursor(st, &qx, &qy)) {
-                st->curX = qx;
-                st->curY = qy;
-                st->curInitialized = YES;
-                cursorSynced = YES;
-            }
-        }
-        if(!st->curInitialized && !isAbs) {
-            st->curX = dispW * 0.5;
-            st->curY = dispH * 0.5;
-            st->curInitialized = YES;
-        }
         double oldX = st->curX;
         double oldY = st->curY;
         if(isAbs) {
@@ -1843,9 +1827,28 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
                 st->curY = ry * dispH;
                 st->curInitialized = YES;
             }
-        } else if(!cursorSynced) {
-            st->curX += rx;
-            st->curY += ry;
+        } else {
+            /* Relative devices take the real pointer from SkyLightServer on every event,
+             * so motion dropped while the app was busy is not lost. */
+            double qx = 0.0, qy = 0.0;
+            if(appkit_ca_query_cursor(st, &qx, &qy)) {
+                if(!st->curInitialized) {
+                    oldX = qx;
+                    oldY = qy;
+                }
+                st->curX = qx;
+                st->curY = qy;
+            } else {
+                if(!st->curInitialized) {
+                    st->curX = dispW * 0.5;
+                    st->curY = dispH * 0.5;
+                    oldX = st->curX;
+                    oldY = st->curY;
+                }
+                st->curX += rx;
+                st->curY += ry;
+            }
+            st->curInitialized = YES;
         }
         if(st->curX < 0.0) st->curX = 0.0;
         if(st->curY < 0.0) st->curY = 0.0;
@@ -1863,8 +1866,8 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
                 backingScale = 1.0;
         }
 
-        double dx = cursorSynced ? 0.0 : (st->curX - oldX) / backingScale;
-        double dy = cursorSynced ? 0.0 : (st->curY - oldY) / backingScale;
+        double dx = (st->curX - oldX) / backingScale;
+        double dy = (st->curY - oldY) / backingScale;
         NSPoint screenPt = NSZeroPoint;
         _appkit_hid_physical_to_logical_screen_point(st->curX, st->curY, dispH, backingScale,
                                                      &screenPt);
