@@ -2393,9 +2393,105 @@ int SLSSetCursorVisible(CGSConnectionID cid, int visible)
     sls_win_send(c, (uint32_t *)&req, sizeof(req));
     return kSLSErrorSuccess;
 }
-/* spec 6.1: (int ignored, uint32_t *outState), exactly 4 bytes written. */
-int SLSGetCurrentMouseButtonState(int button, unsigned int *state)
-{ (void)button; if (state) *state = 0; return kSLSErrorSuccess; }
+/* Eden extension: fast, lock-free input-state poll.  Reuses one receive port
+ * per process behind a client-side mutex (the server never takes g_wlock on
+ * the input-state action), so polling loops avoid per-call port setup. */
+static pthread_mutex_t sls_input_rpc_lock = PTHREAD_MUTEX_INITIALIZER;
+static mach_port_t sls_input_reply_port = MACH_PORT_NULL;
+
+static mach_port_t sls_input_target_port(void)
+{
+    CGSConnectionID cid = SLSMainConnectionID();
+    pthread_mutex_lock(&sls_lock);
+    struct sls_conn *c = sls_conn_find(cid);
+    mach_port_t target = (c != NULL) ? c->port[0] : MACH_PORT_NULL;
+    if (target == MACH_PORT_NULL && sls_service_lookup())
+        target = sls_service_port;
+    pthread_mutex_unlock(&sls_lock);
+    return target;
+}
+
+static int sls_input_query(SLSInputState *outState)
+{
+    if (outState == NULL)
+        return kSLSErrorIllegalArgument;
+    memset(outState, 0, sizeof(*outState));
+    mach_port_t target = sls_input_target_port();
+    if (target == MACH_PORT_NULL)
+        return kSLSErrorFailure;
+    pthread_mutex_lock(&sls_input_rpc_lock);
+    if (sls_input_reply_port == MACH_PORT_NULL) {
+        if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE,
+                               &sls_input_reply_port) != KERN_SUCCESS) {
+            sls_input_reply_port = MACH_PORT_NULL;
+            pthread_mutex_unlock(&sls_input_rpc_lock);
+            return kSLSErrorFailure;
+        }
+    }
+    ca_msg_desktop_ctrl_req_t req;
+    memset(&req, 0, sizeof(req));
+    req.header.msgh_bits = MACH_MSGH_BITS_SET(
+        MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE, 0, 0);
+    req.header.msgh_size = sizeof(req);
+    req.header.msgh_remote_port = target;
+    req.header.msgh_local_port = sls_input_reply_port;
+    req.header.msgh_id = CA_MSG_DESKTOP_CONTROL;
+    req.action = CA_DESKTOP_ACT_INPUT_STATE;
+    kern_return_t kr = mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
+                                sizeof(req), 0, MACH_PORT_NULL, 500,
+                                MACH_PORT_NULL);
+    int ok = 0;
+    if (kr == KERN_SUCCESS) {
+        struct {
+            ca_msg_desktop_ctrl_rep_t rep;
+            mach_msg_trailer_t trailer;
+        } rbuf;
+        memset(&rbuf, 0, sizeof(rbuf));
+        kr = mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0,
+                      sizeof(rbuf), sls_input_reply_port, 500, MACH_PORT_NULL);
+        if (kr == KERN_SUCCESS &&
+            rbuf.rep.header.msgh_id == CA_MSG_DESKTOP_CONTROL + 100 &&
+            rbuf.rep.status == 0) {
+            outState->buttons = rbuf.rep.input_buttons;
+            outState->flags = rbuf.rep.input_flags;
+            outState->keys[0] = rbuf.rep.input_keys[0];
+            outState->keys[1] = rbuf.rep.input_keys[1];
+            ok = 1;
+        }
+    }
+    if (!ok) {
+        mach_port_mod_refs(mach_task_self(), sls_input_reply_port,
+                           MACH_PORT_RIGHT_RECEIVE, -1);
+        sls_input_reply_port = MACH_PORT_NULL;
+    }
+    pthread_mutex_unlock(&sls_input_rpc_lock);
+    return ok ? kSLSErrorSuccess : kSLSErrorFailure;
+}
+
+int SLSGetCurrentInputState(SLSInputState *outState)
+{
+    return sls_input_query(outState);
+}
+
+/* spec 6.1: (int ignored, uint32_t *outState), exactly 4 bytes written.
+ * Host probe (arm64 macOS 26): the word is NX event-type masks, not a button
+ * bitmask: idle both-up is 0x14 (NX_LMOUSEUPMASK|NX_RMOUSEUPMASK), left held
+ * is 0x12, right held is 0x0c, both held is 0x0a. */
+int SLSGetCurrentMouseButtonState(int ignored, unsigned int *state)
+{
+    (void)ignored;
+    if (state == NULL)
+        return kSLSErrorIllegalArgument;
+    unsigned int v = 0x14u; /* both up */
+    SLSInputState st;
+    if (sls_input_query(&st) == kSLSErrorSuccess) {
+        v = 0;
+        v |= (st.buttons & 1u) ? 0x02u : 0x04u; /* NX_LMOUSEDOWN/UP */
+        v |= (st.buttons & 2u) ? 0x08u : 0x10u; /* NX_RMOUSEDOWN/UP */
+    }
+    *state = v;
+    return kSLSErrorSuccess;
+}
 
 /* --- connection state --- */
 int SLSConnectionGetPID(CGSConnectionID cid, int *pid)
