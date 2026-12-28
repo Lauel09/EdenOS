@@ -83,6 +83,7 @@ add_compile_options(
     -Wno-nullability-completeness
 )
 add_link_options(
+    -Wno-incompatible-sysroot
     "--ld-path=${CMAKE_LINKER}"
     "-F${EDEN_SYSROOT}/System/Library/Frameworks"
     "-F${EDEN_SDKROOT}/System/Library/Frameworks"
