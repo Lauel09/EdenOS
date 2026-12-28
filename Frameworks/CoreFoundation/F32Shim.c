@@ -569,29 +569,94 @@ CFURLRef CFURLCreateFromFSRef(CFAllocatorRef allocator, const struct FSRef *fsRe
 #define F32_CPU_TYPE_ARM64 0x0100000C
 
 Boolean CFBundleIsArchitectureLoadable(int arch) {
-    return arch == F32_CPU_TYPE_ARM64 || arch == F32_CPU_TYPE_X86_64;
+#if defined(__arm64__) || defined(__aarch64__)
+    return arch == F32_CPU_TYPE_ARM64;
+#elif defined(__x86_64__)
+    return arch == F32_CPU_TYPE_X86_64;
+#else
+    (void)arch;
+    return false;
+#endif
+}
+
+static UInt32 f32Load32(const UInt8 *p, Boolean little_endian) {
+    if (little_endian) {
+        return (UInt32)p[0] | ((UInt32)p[1] << 8) |
+               ((UInt32)p[2] << 16) | ((UInt32)p[3] << 24);
+    }
+    return ((UInt32)p[0] << 24) | ((UInt32)p[1] << 16) |
+           ((UInt32)p[2] << 8) | (UInt32)p[3];
 }
 
 static Boolean f32MachOIsLoadable(const char *path) {
     FILE *f = fopen(path, "rb");
     if (!f) return false;
-    UInt8 magic[4] = { 0, 0, 0, 0 };
-    size_t rd = fread(magic, 1, 4, f);
+    struct stat st;
+    if (fstat(fileno(f), &st) != 0 || st.st_size < 4) {
+        fclose(f);
+        return false;
+    }
+    UInt64 file_size = (UInt64)st.st_size;
+    UInt8 magic[4];
+    if (fread(magic, 1, 4, f) != 4) {
+        fclose(f);
+        return false;
+    }
     Boolean ok = false;
-    if (rd == 4) {
-        if (magic[0] == 0xfe && magic[1] == 0xed && magic[2] == 0xfa && (magic[3] == 0xce || magic[3] == 0xcf)) {
-            fclose(f);
-            return true;
+
+    Boolean thin = false, little_endian = false;
+    UInt64 header_size = 0;
+    if (magic[0] == 0xfe && magic[1] == 0xed && magic[2] == 0xfa &&
+        (magic[3] == 0xce || magic[3] == 0xcf)) {
+        thin = true;
+        little_endian = false;
+        header_size = (magic[3] == 0xcf) ? 32 : 28;
+    } else if ((magic[0] == 0xce || magic[0] == 0xcf) && magic[1] == 0xfa &&
+               magic[2] == 0xed && magic[3] == 0xfe) {
+        thin = true;
+        little_endian = true;
+        header_size = (magic[0] == 0xcf) ? 32 : 28;
+    }
+    if (thin) {
+        if (file_size >= header_size) {
+            UInt8 hdr[32];
+            if (fseek(f, 0, SEEK_SET) == 0 && fread(hdr, 1, (size_t)header_size, f) == (size_t)header_size) {
+                UInt32 cputype = f32Load32(hdr + 4, little_endian);
+                ok = CFBundleIsArchitectureLoadable((int)cputype) ? true : false;
+            }
         }
-        if (magic[0] == 0xca && magic[1] == 0xfe && magic[2] == 0xba && (magic[3] == 0xbe || magic[3] == 0xbf)) {
+        fclose(f);
+        return ok;
+    }
+
+    Boolean fat = false, fat64 = false;
+    if (magic[0] == 0xca && magic[1] == 0xfe && magic[2] == 0xba && magic[3] == 0xbe) {
+        fat = true; little_endian = false;
+    } else if (magic[0] == 0xbe && magic[1] == 0xba && magic[2] == 0xfe && magic[3] == 0xca) {
+        fat = true; little_endian = true;
+    } else if (magic[0] == 0xca && magic[1] == 0xfe && magic[2] == 0xba && magic[3] == 0xbf) {
+        fat = true; fat64 = true; little_endian = false;
+    } else if (magic[0] == 0xbf && magic[1] == 0xba && magic[2] == 0xfe && magic[3] == 0xca) {
+        fat = true; fat64 = true; little_endian = true;
+    }
+    if (fat) {
+        UInt64 entry_size = fat64 ? 32 : 20;
+        if (file_size >= 8) {
             UInt8 hdr[8];
-            if (fread(hdr, 1, 8, f) == 8) {
-                UInt32 nfat = ((UInt32)hdr[4] << 24) | ((UInt32)hdr[5] << 16) | ((UInt32)hdr[6] << 8) | hdr[7];
-                for (UInt32 i = 0; i < nfat && i < 64; i++) {
-                    UInt8 archB[8];
-                    if (fread(archB, 1, 8, f) != 8) break;
-                    UInt32 cputype = ((UInt32)archB[0] << 24) | ((UInt32)archB[1] << 16) | ((UInt32)archB[2] << 8) | archB[3];
-                    if (CFBundleIsArchitectureLoadable((int)cputype)) { ok = true; break; }
+            if (fseek(f, 0, SEEK_SET) == 0 && fread(hdr, 1, 8, f) == 8) {
+                UInt32 nfat = f32Load32(hdr + 4, little_endian);
+                UInt64 max_entries = (file_size - 8) / entry_size;
+                for (UInt64 i = 0; i < nfat && i < max_entries; i++) {
+                    UInt8 entry[32];
+                    off_t off = (off_t)(8 + i * entry_size);
+                    if (fseek(f, off, SEEK_SET) != 0 ||
+                        fread(entry, 1, (size_t)entry_size, f) != (size_t)entry_size)
+                        break;
+                    UInt32 cputype = f32Load32(entry, little_endian);
+                    if (CFBundleIsArchitectureLoadable((int)cputype)) {
+                        ok = true;
+                        break;
+                    }
                 }
             }
         }
