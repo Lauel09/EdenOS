@@ -972,6 +972,54 @@ static inline double ca_chrome_text_baseline_y(double box_h, double asc, double 
     }
     return y;
 }
+
+/* Effective opaque surface rect inside the server window frame.  During a
+ * live resize the no-stretch latch draws a stale surface at its start scale
+ * anchored to the fixed edge, so the surface can cover only part of the new
+ * frame.  Occlusion culling must use the blitted rect; otherwise the
+ * uncovered gap keeps stale pixels (old borders / software pointer trails,
+ * GitHub #413). */
+static inline void ca_window_surface_occluder_rect(int32_t x, int32_t y, int32_t w, int32_t h,
+                                                   int titled, const char *title, float scale,
+                                                   int resize_blit, int resize_part,
+                                                   int32_t scale_num_w, int32_t scale_den_w,
+                                                   int32_t scale_num_h, int32_t scale_den_h,
+                                                   int32_t surf_w, int32_t surf_h, int32_t *out_x,
+                                                   int32_t *out_y, int32_t *out_w, int32_t *out_h) {
+    int32_t rx = x, ry = y, rw = w, rh = h;
+    if (surf_w > 0 && surf_h > 0) {
+        int32_t crop_top = 0, crop_bot = 0;
+        ca_alacritty_surface_crop(titled, surf_h, title, scale, &crop_top, &crop_bot);
+        if (crop_top == 0 && crop_bot == 0 &&
+            ca_use_resize_blit_scaled(resize_blit, w, h, surf_w, surf_h)) {
+            int32_t bx = x, by = y, bw = w, bh = h;
+            ca_resize_blit_rect(x, y, w, h, surf_w, surf_h, resize_part, scale_num_w, scale_den_w,
+                                scale_num_h, scale_den_h, &bx, &by, &bw, &bh);
+            int32_t ex0 = (bx > rx) ? bx : rx;
+            int32_t ey0 = (by > ry) ? by : ry;
+            int32_t ex1 = (bx + bw < rx + rw) ? bx + bw : rx + rw;
+            int32_t ey1 = (by + bh < ry + rh) ? by + bh : ry + rh;
+            if (ex1 <= ex0 || ey1 <= ey0) {
+                rw = 0;
+                rh = 0;
+            } else {
+                rx = ex0;
+                ry = ey0;
+                rw = ex1 - ex0;
+                rh = ey1 - ey0;
+            }
+        }
+    }
+    if (out_x != NULL)
+        *out_x = rx;
+    if (out_y != NULL)
+        *out_y = ry;
+    if (out_w != NULL)
+        *out_w = rw;
+    if (out_h != NULL)
+        *out_h = rh;
+}
+
 #endif
 
 /* P1-LIVE-44: Opaque-window compositing & multi-window Z-order invariants.
