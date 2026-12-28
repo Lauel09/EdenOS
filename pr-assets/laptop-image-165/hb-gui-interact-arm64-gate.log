@@ -1,9 +1,9 @@
 === [0s] Sync private sysroot ===
 === [1s] Build UI programs from the working tree ===
 CHECK ui-programs-build: PASS
-=== [38s] Build guest test programs ===
-=== [38s] Update disk image ===
-=== [50s] Boot 1x and 2x, then test ===
+=== [37s] Build guest test programs ===
+=== [37s] Update disk image ===
+=== [39s] Boot 1x and 2x, then test ===
 CHECK running-SkyLightServer@2x: PASS
 CHECK running-Dock@2x: PASS
 CHECK running-SystemUIServer@2x: PASS
@@ -11,42 +11,42 @@ CHECK running-hidd@2x: PASS
 CHECK running-alacritty@2x: PASS
   Dock layout: cy=755 tiles=[Alacritty@488, Atlas@546, System Settings@604, Hex Fiend@662, Applications@734, Downloads@792]
   Settings wid=263 origin=(320.0, 139.0)
-CHECK speed-settings-pane@2x: PASS median=54ms p90=55ms n=32 round=1 host_idle=80%
-CHECK speed-menu-open@2x: PASS median=50ms p90=158ms n=6 round=1 host_idle=87%
-CHECK speed-dock-hover@2x: PASS median=34ms p90=39ms n=12 round=1 host_idle=87%
+CHECK speed-settings-pane@2x: PASS median=55ms p90=56ms n=32 round=1 host_idle=86%
+CHECK speed-menu-open@2x: PASS median=60ms p90=178ms n=6 round=1 host_idle=89%
+CHECK speed-dock-hover@2x: PASS median=41ms p90=44ms n=12 round=1 host_idle=83%
 CHECK sound-popover-detector@2x: PASS after closing: broken=7/10 boxes_that_missed_it=[]
-CHECK sound-popover-steady@2x: PASS opened=True frames=695 broken=0
+CHECK sound-popover-steady@2x: PASS opened=True frames=729 broken=0
 CHECK menu-dropdown-detector@2x: PASS after closing: broken=7/10 boxes_that_missed_it=[]
-CHECK menu-dropdown-steady@2x: PASS opened=True frames=351 broken=0
+CHECK menu-dropdown-steady@2x: PASS opened=True frames=284 broken=0
 CHECK dock-hover-detector@2x: PASS after closing: broken=7/10 boxes_that_missed_it=[]
-CHECK dock-hover-steady@2x: PASS opened=True frames=388 broken=0
+CHECK dock-hover-steady@2x: PASS opened=True frames=378 broken=0
 CHECK wifi-popover-detector@2x: PASS after closing: broken=7/10 boxes_that_missed_it=[]
-CHECK wifi-popover-steady@2x: PASS opened=True frames=315 broken=0
+CHECK wifi-popover-steady@2x: PASS opened=True frames=283 broken=0
 CHECK window-drag-detector@2x: PASS after minimizing: broken=7/10 boxes_that_missed_it=[]
-CHECK window-drag-steady@2x: PASS frames=343 broken=0
+CHECK window-drag-steady@2x: PASS frames=353 broken=0
 CHECK status-hover-detector@2x: PASS real_hover_seen=True
 CHECK relative-mouse@2x: PASS dock_hover=True phantom_hover=0/12
 CHECK cost-wallpaper-move@2x: PASS moves=120 frames_beyond_rest=0 pixels=0 rest_frames=0 budget_frames=4 tries=1
-CHECK cost-detector@2x: PASS a move that repaints must exceed the budget: frames_beyond_rest=33 pixels=7074793
-CHECK settle-slider@2x: PASS last_change=0.034s budget=0.4s positions_seen=7 reached_target=True samples=185
-CHECK cost-slider-drag@2x: PASS moves=142 frames=153 pixels_per_frame=254499
+CHECK cost-detector@2x: PASS a move that repaints must exceed the budget: frames_beyond_rest=36 pixels=7861001
+CHECK settle-slider@2x: PASS last_change=0.036s budget=0.4s positions_seen=7 reached_target=True samples=232
+CHECK cost-slider-drag@2x: PASS moves=145 frames=156 pixels_per_frame=254842
 CHECK settle-window@2x: PASS last_change=0.000s budget=0.4s window_moved=True
-CHECK cost-window-drag@2x: PASS moves=120 frames=122 min_frames=60 pixels_per_frame=1908499 full_repaints=0
+CHECK cost-window-drag@2x: PASS moves=120 frames=124 min_frames=60 pixels_per_frame=1908435 full_repaints=0
 CHECK pointer-micro-rel@2x: PASS dock_hover=True phantom_hover=0/12
-CHECK pointer-long-drag-settle@2x: PASS last_change=0.000s budget=0.4s frames_seen=12 drag_end=True samples=189
+CHECK pointer-long-drag-settle@2x: PASS last_change=0.000s budget=0.4s frames_seen=12 drag_end=True samples=219
 CHECK pointer-release-flick@2x: PASS zoomed=True
-CHECK hid-tablet-first@2x: PASS abs=1 x=0.250000 y=0.250000 buttons=0 sender=0x10000014b product="ravynOS VirtIO Tablet"
-CHECK hid-mouse-1-0@2x: PASS abs=0 x=1.000000 y=0.000000 buttons=0 sender=0x10000014e product="ravynOS VirtIO Mouse"
-CHECK hid-mouse-0-1@2x: PASS abs=0 x=0.000000 y=1.000000 buttons=0 sender=0x10000014e product="ravynOS VirtIO Mouse"
-CHECK hid-mouse-1-1@2x: PASS abs=0 x=1.000000 y=1.000000 buttons=0 sender=0x10000014e product="ravynOS VirtIO Mouse"
-CHECK hid-mouse-neg@2x: PASS abs=0 x=-3.000000 y=-2.000000 buttons=0 sender=0x10000014e product="ravynOS VirtIO Mouse"
-CHECK hid-mouse-large@2x: PASS abs=0 x=40.000000 y=-25.000000 buttons=0 sender=0x10000014e product="ravynOS VirtIO Mouse"
-CHECK hid-tablet-after-mouse@2x: PASS abs=1 x=0.749985 y=0.599991 buttons=0 sender=0x10000014b product="ravynOS VirtIO Tablet"
-CHECK hid-tablet-top-left@2x: PASS abs=1 x=0.000488 y=0.000488 buttons=0 sender=0x10000014b product="ravynOS VirtIO Tablet"
-CHECK hid-mouse-after-tablet@2x: PASS abs=0 x=1.000000 y=0.000000 buttons=0 sender=0x10000014e product="ravynOS VirtIO Mouse"
-CHECK hid-tablet-wallpaper@2x: PASS abs=1 x=0.059998 y=0.500015 buttons=0 sender=0x10000014b product="ravynOS VirtIO Tablet"
-CHECK hid-button-down@2x: PASS abs=1 x=0.059998 y=0.500015 buttons=1 sender=0x10000014b product="ravynOS VirtIO Tablet"
-CHECK hid-button-up@2x: PASS abs=1 x=0.059998 y=0.500015 buttons=0 sender=0x10000014b product="ravynOS VirtIO Tablet"
+CHECK hid-tablet-first@2x: PASS abs=1 x=0.250000 y=0.250000 buttons=0 sender=0x100000146 product="ravynOS VirtIO Tablet"
+CHECK hid-mouse-1-0@2x: PASS abs=0 x=1.000000 y=0.000000 buttons=0 sender=0x10000014d product="ravynOS VirtIO Mouse"
+CHECK hid-mouse-0-1@2x: PASS abs=0 x=0.000000 y=1.000000 buttons=0 sender=0x10000014d product="ravynOS VirtIO Mouse"
+CHECK hid-mouse-1-1@2x: PASS abs=0 x=1.000000 y=1.000000 buttons=0 sender=0x10000014d product="ravynOS VirtIO Mouse"
+CHECK hid-mouse-neg@2x: PASS abs=0 x=-3.000000 y=-2.000000 buttons=0 sender=0x10000014d product="ravynOS VirtIO Mouse"
+CHECK hid-mouse-large@2x: PASS abs=0 x=40.000000 y=-25.000000 buttons=0 sender=0x10000014d product="ravynOS VirtIO Mouse"
+CHECK hid-tablet-after-mouse@2x: PASS abs=1 x=0.749985 y=0.599991 buttons=0 sender=0x100000146 product="ravynOS VirtIO Tablet"
+CHECK hid-tablet-top-left@2x: PASS abs=1 x=0.000488 y=0.000488 buttons=0 sender=0x100000146 product="ravynOS VirtIO Tablet"
+CHECK hid-mouse-after-tablet@2x: PASS abs=0 x=1.000000 y=0.000000 buttons=0 sender=0x10000014d product="ravynOS VirtIO Mouse"
+CHECK hid-tablet-wallpaper@2x: PASS abs=1 x=0.059998 y=0.500015 buttons=0 sender=0x100000146 product="ravynOS VirtIO Tablet"
+CHECK hid-button-down@2x: PASS abs=1 x=0.059998 y=0.500015 buttons=1 sender=0x100000146 product="ravynOS VirtIO Tablet"
+CHECK hid-button-up@2x: PASS abs=1 x=0.059998 y=0.500015 buttons=0 sender=0x100000146 product="ravynOS VirtIO Tablet"
 CHECK hid-test-complete@2x: PASS guest=checks=12 fails=0 checks=12
 CHECK close-cancelled-by-drag-off@2x: PASS
 CHECK zoom-centre@2x: PASS
@@ -89,7 +89,7 @@ CHECK minimize-keeps-app-running@2x: PASS
 CHECK click-after-restore@2x: PASS
 CHECK audio-exercise@2x: PASS hda_boot_log=True slider_moved=True probe_rc=0 probe_pass=True hda_bad=[]
 CHECK login-pointer@2x: PASS locked=True bar_hidden=True unlocked=True bar_restored=True
-CHECK skylight-recover@2x: PASS old_pid=13 new_pid=495 stopped=True shell_ok=True dock_ok=True menu_ok=True frames_delta=12
+CHECK skylight-recover@2x: PASS old_pid=13 new_pid=495 stopped=True shell_ok=True dock_ok=True menu_ok=True frames_delta=14
 CHECK survived-SkyLightServer@2x: PASS
 CHECK survived-Dock@2x: PASS
 CHECK survived-SystemUIServer@2x: PASS
@@ -105,38 +105,38 @@ CHECK running-alacritty@1x: PASS
   Dock layout: cy=755 tiles=[Alacritty@487, Atlas@545, System Settings@603, Hex Fiend@661, Applications@733, Downloads@791]
   Settings wid=263 origin=(320.0, 139.0)
 CHECK sound-popover-detector@1x: PASS after closing: broken=7/10 boxes_that_missed_it=[]
-CHECK sound-popover-steady@1x: PASS opened=True frames=1752 broken=0
+CHECK sound-popover-steady@1x: PASS opened=True frames=1836 broken=0
 CHECK menu-dropdown-detector@1x: PASS after closing: broken=7/10 boxes_that_missed_it=[]
-CHECK menu-dropdown-steady@1x: PASS opened=True frames=959 broken=0
+CHECK menu-dropdown-steady@1x: PASS opened=True frames=950 broken=0
 CHECK dock-hover-detector@1x: PASS after closing: broken=7/10 boxes_that_missed_it=[]
-CHECK dock-hover-steady@1x: PASS opened=True frames=1053 broken=0
+CHECK dock-hover-steady@1x: PASS opened=True frames=1048 broken=0
 CHECK wifi-popover-detector@1x: PASS after closing: broken=7/10 boxes_that_missed_it=[]
 CHECK wifi-popover-steady@1x: PASS opened=True frames=906 broken=0
 CHECK window-drag-detector@1x: PASS after minimizing: broken=7/10 boxes_that_missed_it=[]
-CHECK window-drag-steady@1x: PASS frames=1040 broken=0
+CHECK window-drag-steady@1x: PASS frames=972 broken=0
 CHECK status-hover-detector@1x: PASS real_hover_seen=True
 CHECK relative-mouse@1x: PASS dock_hover=True phantom_hover=0/12
 CHECK cost-wallpaper-move@1x: PASS moves=120 frames_beyond_rest=0 pixels=0 rest_frames=0 budget_frames=4 tries=1
-CHECK cost-detector@1x: PASS a move that repaints must exceed the budget: frames_beyond_rest=40 pixels=1921959
-CHECK settle-slider@1x: PASS last_change=0.041s budget=0.4s positions_seen=7 reached_target=True samples=500
-CHECK cost-slider-drag@1x: PASS moves=130 frames=137 pixels_per_frame=64683
+CHECK cost-detector@1x: PASS a move that repaints must exceed the budget: frames_beyond_rest=37 pixels=1879909
+CHECK settle-slider@1x: PASS last_change=0.013s budget=0.4s positions_seen=7 reached_target=True samples=688
+CHECK cost-slider-drag@1x: PASS moves=140 frames=148 pixels_per_frame=64749
 CHECK settle-window@1x: PASS last_change=0.000s budget=0.4s window_moved=True
-CHECK cost-window-drag@1x: PASS moves=120 frames=118 min_frames=60 pixels_per_frame=478543 full_repaints=0
+CHECK cost-window-drag@1x: PASS moves=120 frames=119 min_frames=60 pixels_per_frame=478534 full_repaints=0
 CHECK pointer-micro-rel@1x: PASS dock_hover=True phantom_hover=0/12
-CHECK pointer-long-drag-settle@1x: PASS last_change=0.000s budget=0.4s frames_seen=12 drag_end=True samples=589
+CHECK pointer-long-drag-settle@1x: PASS last_change=0.000s budget=0.4s frames_seen=12 drag_end=True samples=595
 CHECK pointer-release-flick@1x: PASS zoomed=True
-CHECK hid-tablet-first@1x: PASS abs=1 x=0.250000 y=0.250000 buttons=0 sender=0x10000014b product="ravynOS VirtIO Tablet"
-CHECK hid-mouse-1-0@1x: PASS abs=0 x=1.000000 y=0.000000 buttons=0 sender=0x100000148 product="ravynOS VirtIO Mouse"
-CHECK hid-mouse-0-1@1x: PASS abs=0 x=0.000000 y=1.000000 buttons=0 sender=0x100000148 product="ravynOS VirtIO Mouse"
-CHECK hid-mouse-1-1@1x: PASS abs=0 x=1.000000 y=1.000000 buttons=0 sender=0x100000148 product="ravynOS VirtIO Mouse"
-CHECK hid-mouse-neg@1x: PASS abs=0 x=-3.000000 y=-2.000000 buttons=0 sender=0x100000148 product="ravynOS VirtIO Mouse"
-CHECK hid-mouse-large@1x: PASS abs=0 x=40.000000 y=-25.000000 buttons=0 sender=0x100000148 product="ravynOS VirtIO Mouse"
-CHECK hid-tablet-after-mouse@1x: PASS abs=1 x=0.749985 y=0.599991 buttons=0 sender=0x10000014b product="ravynOS VirtIO Tablet"
-CHECK hid-tablet-top-left@1x: PASS abs=1 x=0.000488 y=0.000488 buttons=0 sender=0x10000014b product="ravynOS VirtIO Tablet"
-CHECK hid-mouse-after-tablet@1x: PASS abs=0 x=1.000000 y=0.000000 buttons=0 sender=0x100000148 product="ravynOS VirtIO Mouse"
-CHECK hid-tablet-wallpaper@1x: PASS abs=1 x=0.059998 y=0.500015 buttons=0 sender=0x10000014b product="ravynOS VirtIO Tablet"
-CHECK hid-button-down@1x: PASS abs=1 x=0.059998 y=0.500015 buttons=1 sender=0x10000014b product="ravynOS VirtIO Tablet"
-CHECK hid-button-up@1x: PASS abs=1 x=0.059998 y=0.500015 buttons=0 sender=0x10000014b product="ravynOS VirtIO Tablet"
+CHECK hid-tablet-first@1x: PASS abs=1 x=0.250000 y=0.250000 buttons=0 sender=0x100000146 product="ravynOS VirtIO Tablet"
+CHECK hid-mouse-1-0@1x: PASS abs=0 x=1.000000 y=0.000000 buttons=0 sender=0x10000014e product="ravynOS VirtIO Mouse"
+CHECK hid-mouse-0-1@1x: PASS abs=0 x=0.000000 y=1.000000 buttons=0 sender=0x10000014e product="ravynOS VirtIO Mouse"
+CHECK hid-mouse-1-1@1x: PASS abs=0 x=1.000000 y=1.000000 buttons=0 sender=0x10000014e product="ravynOS VirtIO Mouse"
+CHECK hid-mouse-neg@1x: PASS abs=0 x=-3.000000 y=-2.000000 buttons=0 sender=0x10000014e product="ravynOS VirtIO Mouse"
+CHECK hid-mouse-large@1x: PASS abs=0 x=40.000000 y=-25.000000 buttons=0 sender=0x10000014e product="ravynOS VirtIO Mouse"
+CHECK hid-tablet-after-mouse@1x: PASS abs=1 x=0.749985 y=0.599991 buttons=0 sender=0x100000146 product="ravynOS VirtIO Tablet"
+CHECK hid-tablet-top-left@1x: PASS abs=1 x=0.000488 y=0.000488 buttons=0 sender=0x100000146 product="ravynOS VirtIO Tablet"
+CHECK hid-mouse-after-tablet@1x: PASS abs=0 x=1.000000 y=0.000000 buttons=0 sender=0x10000014e product="ravynOS VirtIO Mouse"
+CHECK hid-tablet-wallpaper@1x: PASS abs=1 x=0.059998 y=0.500015 buttons=0 sender=0x100000146 product="ravynOS VirtIO Tablet"
+CHECK hid-button-down@1x: PASS abs=1 x=0.059998 y=0.500015 buttons=1 sender=0x100000146 product="ravynOS VirtIO Tablet"
+CHECK hid-button-up@1x: PASS abs=1 x=0.059998 y=0.500015 buttons=0 sender=0x100000146 product="ravynOS VirtIO Tablet"
 CHECK hid-test-complete@1x: PASS guest=checks=12 fails=0 checks=12
 CHECK close-cancelled-by-drag-off@1x: PASS
 CHECK zoom-centre@1x: PASS
@@ -177,9 +177,9 @@ CHECK minimize-bottom-right@1x: PASS logged=True hidden=True
 CHECK restore-bottom-right@1x: PASS
 CHECK minimize-keeps-app-running@1x: PASS
 CHECK click-after-restore@1x: PASS
-CHECK audio-exercise@1x: PASS hda_boot_log=True slider_moved=True probe_rc=0 probe_pass=True hda_bad=[]
+CHECK audio-exercise@1x: PASS hda_boot_log=False slider_moved=True probe_rc=0 probe_pass=True hda_bad=[]
 CHECK login-pointer@1x: PASS locked=True bar_hidden=True unlocked=True bar_restored=True
-CHECK skylight-recover@1x: PASS old_pid=13 new_pid=499 stopped=True shell_ok=True dock_ok=True menu_ok=True frames_delta=9
+CHECK skylight-recover@1x: PASS old_pid=13 new_pid=501 stopped=True shell_ok=True dock_ok=True menu_ok=True frames_delta=9
 CHECK survived-SkyLightServer@1x: PASS
 CHECK survived-Dock@1x: PASS
 CHECK survived-SystemUIServer@1x: PASS
@@ -194,5 +194,5 @@ gui-programs: kept System Settings (built 28 Dec 12:26, after its last commit)
 gui-programs: kept AppKit (built 28 Dec 16:50, after its last commit)
 gui-programs: kept CoreText (built 28 Dec 12:34, after its last commit)
 gui-programs: kept hidd (built 28 Dec 01:18, after its last commit)
-=== [311s] PASS ===
+=== [301s] PASS ===
 HB-GUI-interact: PASS
