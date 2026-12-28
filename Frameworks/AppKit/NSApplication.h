@@ -306,6 +306,7 @@ typedef NS_OPTIONS(NSUInteger, NSApplicationPresentationOptions) {
 - (void)applicationWillTerminate:(NSNotification *)note;
 
 - (void)applicationDidChangeScreenParameters:(NSNotification *)note;
+- (void)applicationDidChangeOcclusionState:(NSNotification *)note;
 @end
 
 @interface NSObject (NSApplication_delegate)
@@ -344,6 +345,7 @@ typedef NS_OPTIONS(NSUInteger, NSApplicationPresentationOptions) {
 - (NSError *)application:(NSApplication *)application willPresentError:(NSError *)error;
 - (void)applicationDidBecomeActive:(NSNotification *)aNotification;
 - (void)applicationDidChangeScreenParameters:(NSNotification *)aNotification;
+- (void)applicationDidChangeOcclusionState:(NSNotification *)aNotification;
 - (void)applicationDidFinishLaunching:(NSNotification *)aNotification;
 - (void)applicationDidHide:(NSNotification *)aNotification;
 - (void)applicationDidResignActive:(NSNotification *)aNotification;

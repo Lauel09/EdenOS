@@ -1289,6 +1289,12 @@ static NSImage *W10SymbolImage(NSString *symbolName, CGFloat pointSize, NSColor 
 
 @end
 
+@interface NSScreen (EdenRefresh)
+- (void)_edenRefreshWithFrame:(NSRect)frame visibleFrame:(NSRect)visibleFrame
+                         mode:(CGDisplayModeRef)mode colorSpace:(CGColorSpaceRef)cs
+                    displayID:(CGDirectDisplayID)displayID;
+@end
+
 @implementation NSDisplay
 
 +(void)initialize {
@@ -1367,6 +1373,59 @@ static NSImage *W10SymbolImage(NSString *symbolName, CGFloat pointSize, NSColor 
 
 -(NSArray *)screens {
     return [NSArray arrayWithArray:_screens];
+}
+
+-(void)_refreshScreens {
+    CGDirectDisplayID cgDisplays[8];
+    uint32_t count = 0;
+    CGDirectDisplayID mainDisplay = SLMainDisplayID();
+    if (mainDisplay == 0)
+        mainDisplay = CGMainDisplayID();
+    CGGetActiveDisplayList(8, &cgDisplays, &count);
+
+    CGDirectDisplayID ordered[9];
+    uint32_t orderedCount = 0;
+    ordered[orderedCount++] = mainDisplay;
+    for (uint32_t i = 0; i < count && orderedCount < 9; i++) {
+        if (cgDisplays[i] != mainDisplay)
+            ordered[orderedCount++] = cgDisplays[i];
+    }
+
+    for (uint32_t i = 0; i < orderedCount; i++) {
+        CGDirectDisplayID did = ordered[i];
+        CGDisplayModeRef mode = CGDisplayCopyDisplayMode(did);
+        CGColorSpaceRef cs = CGDisplayCopyColorSpace(mainDisplay);
+        size_t dispW = SLDisplayPixelsWide(did);
+        size_t dispH = SLDisplayPixelsHigh(did);
+        if ((dispW == 0 || dispH == 0) && mode != NULL) {
+            dispW = CGDisplayModeGetWidth(mode);
+            dispH = CGDisplayModeGetHeight(mode);
+        }
+        if (did == mainDisplay && (dispW == 0 || dispH == 0)) {
+            dispW = 1280;
+            dispH = 800;
+        }
+        NSRect frame = NSMakeRect(0, 0, (CGFloat)dispW, (CGFloat)dispH);
+        NSRect visFrame = frame;
+        if (did == mainDisplay)
+            visFrame.size.height -= CA_MENUBAR_HEIGHT;
+        NSScreen *screen = nil;
+        if (i < [_screens count]) {
+            screen = [_screens objectAtIndex:i];
+        } else {
+            screen = [[[NSScreen alloc] initWithFrame:frame visibleFrame:visFrame] retain];
+            [_screens addObject:screen];
+            [screen release];
+        }
+        [screen _edenRefreshWithFrame:frame visibleFrame:visFrame
+                                 mode:mode colorSpace:cs displayID:did];
+        if (mode != NULL)
+            CGDisplayModeRelease(mode);
+        if (cs != NULL)
+            CGColorSpaceRelease(cs);
+    }
+    while ([_screens count] > orderedCount)
+        [_screens removeLastObject];
 }
 
 -(uint32_t)depth { return _depth; }

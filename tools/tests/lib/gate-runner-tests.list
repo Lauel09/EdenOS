@@ -18,6 +18,7 @@ APPKIT-nsworkspace-filetype-icon | tools/tests/apitests/appkit/nsworkspace_filet
 APPKIT-document-open-save | tools/tests/apitests/appkit/document_open_save_test.m | AppKit Foundation | 120
 APPKIT-nsfont-maxadvance-fixedpitch | tools/tests/apitests/appkit/nsfont_maxadvance_fixedpitch_test.m | AppKit Foundation CoreText | 120
 APPKIT-nswindow-next-event-timeout | tools/tests/apitests/appkit/nswindow_next_event_timeout_test.m | AppKit Foundation | 120
+APPKIT-nsapplication-delegate-notifications | tools/tests/apitests/appkit/nsapplication_delegate_notifications_test.m | AppKit Foundation | 120
 APPKIT-nsscreen-refresh-interval | tools/tests/apitests/appkit/nsscreen_refresh_interval_test.m | AppKit Foundation CoreGraphics | 120
 APPKIT-nsimage-capinsets | tools/tests/apitests/appkit/nsimage_capinsets_test.m | AppKit Foundation CoreGraphics | 120
 APPKIT-nsresponder-gesture | tools/tests/apitests/appkit/nsresponder_gesture_test.m | AppKit Foundation | 120
