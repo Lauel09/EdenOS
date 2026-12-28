@@ -74,6 +74,8 @@ tier0 | UNIT-NET-QUIC-TRUST | host | sh tools/tests/unittests/network/quic_peer_
 
 tier0 | UNIT-NET-QUIC-RNG | host | sh tools/tests/unittests/network/quic_rng_test.sh
 
+tier0 | UNIT-SEC-SECTRANSPORT-TRUST | host | sh tools/tests/unittests/security/sectransport_missing_trust_test.sh
+
 # --- Tier 1: Core Kernel, Libsystem, Foundation, Graphics, Media, Observability ---
 tier1 | P8-PERF-1-boot      | both | bash tools/tests/HB-P8-PERF-1-boot-latency-gate.sh --arch {ARCH}
 tier1 | P8-ACCEL-4-compress | both | sh tools/tests/HB-P8-ACCEL-4-compression-gate.sh --arch {ARCH}
