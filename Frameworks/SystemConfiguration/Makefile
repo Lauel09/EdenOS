@@ -6,7 +6,7 @@ SUBDIR =
 SLF = /System/Library/Frameworks
 INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
 
-SRCS = EdenSC.c SCSchemaDefinitions.c configUser.c
+SRCS = EdenSC.c SCSchemaDefinitions.c configUser.c DHCP.c SCLocation.c
 
 HEADERS = \
 	CaptiveNetwork.h \

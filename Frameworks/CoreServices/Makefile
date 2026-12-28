@@ -3,7 +3,7 @@ FRAMEWORK = CoreServices
 FMWK_VERSION = A
 SLF = /System/Library/Frameworks
 INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
-SRCS = CoreServices.c CoreServices_TEC.c CoreServices_AE.c
+SRCS = CoreServices.c CoreServices_TEC.c CoreServices_AE.c CoreServices_Res.c CoreServices_MD.c
 HEADERS = CoreServices.h 
 
 RESOURCES=Info.plist English.lproj

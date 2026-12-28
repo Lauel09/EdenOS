@@ -326,6 +326,15 @@ liblzma: ${_DEP_LIBRARIES}
 # framework after it has been installed into the sysroot.
 Frameworks: ${_DEP_LIBRARIES} ${_DEP_LIBLZMA}
 
+# Re-link CoreFoundation and CoreServices/LaunchServices with the Objective-C
+# class re-exports from Foundation.  CMake runs this as a node after Foundation
+# because the per-framework CMake targets bypass Frameworks/Makefile's top-level
+# all: hook.
+framework-class-reexports:
+	${MAKE} -C ${.CURDIR}/Frameworks/CoreFoundation CF_CLASS_REEXPORTS=yes cf-class-reexports
+	${MAKE} -C ${.CURDIR}/Frameworks/CoreServices CS_CLASS_REEXPORTS=yes cs-class-reexports
+.PHONY: framework-class-reexports
+
 TARGET_CLANG ?= ${TOOLS}/clang --target=${CpuArch}-apple-darwin
 
 CFTEST_SRC = ${ROOT_SOURCE_DIR}/tools/tests/cftest.c

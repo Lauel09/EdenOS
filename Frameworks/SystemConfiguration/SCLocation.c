@@ -31,7 +31,6 @@
 #include <TargetConditionals.h>
 #include <SystemConfiguration/SystemConfiguration.h>
 #include <SystemConfiguration/SCValidation.h>
-#include <SystemConfiguration/SCPrivate.h>
 
 CFStringRef
 SCDynamicStoreKeyCreateLocation(CFAllocatorRef allocator)
@@ -53,14 +52,12 @@ SCDynamicStoreCopyLocation(SCDynamicStoreRef store)
 	dict = SCDynamicStoreCopyValue(store, key);
 	CFRelease(key);
 	if (!isA_CFDictionary(dict)) {
-		_SCErrorSet(kSCStatusNoKey);
 		goto done;
 	}
 
 	location = CFDictionaryGetValue(dict, kSCDynamicStorePropSetupCurrentSet);
 	location = isA_CFString(location);
 	if (location == NULL) {
-		_SCErrorSet(kSCStatusNoKey);
 		goto done;
 	}
 

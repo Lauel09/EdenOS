@@ -97,6 +97,19 @@ struct MIDIPacketList {
 typedef struct MIDIPacketList MIDIPacketList;
 #pragma pack(pop)
 
+/* SysEx send request */
+typedef struct MIDISysexSendRequest MIDISysexSendRequest;
+typedef void (*MIDICompletionProc)(MIDISysexSendRequest *request);
+struct MIDISysexSendRequest {
+    MIDIEndpointRef destination;
+    const Byte *data;
+    UInt32 bytesToSend;
+    Boolean complete;
+    Byte reserved[3];
+    MIDICompletionProc completionProc;
+    void *completionRefCon;
+};
+
 /* Callback types */
 typedef void (*MIDINotifyProc)(const MIDINotification *message, void *refCon);
 typedef void (*MIDIReadProc)(const MIDIPacketList *pktlist, void *readProcRefCon,
@@ -159,6 +172,20 @@ extern OSStatus MIDIDestinationCreateWithBlock(MIDIClientRef client, CFStringRef
 #endif
 extern OSStatus MIDIEndpointDispose(MIDIEndpointRef endpt);
 
+extern ItemCount MIDIDeviceGetNumberOfEntities(MIDIDeviceRef device);
+extern MIDIEntityRef MIDIDeviceGetEntity(MIDIDeviceRef device, ItemCount entityIndex0);
+extern ItemCount MIDIEntityGetNumberOfSources(MIDIEntityRef entity);
+extern MIDIEndpointRef MIDIEntityGetSource(MIDIEntityRef entity, ItemCount sourceIndex0);
+extern ItemCount MIDIEntityGetNumberOfDestinations(MIDIEntityRef entity);
+extern MIDIEndpointRef MIDIEntityGetDestination(MIDIEntityRef entity, ItemCount destIndex0);
+extern OSStatus MIDIEntityGetDevice(MIDIEntityRef inEntity, MIDIDeviceRef *outDevice);
+extern OSStatus MIDIEndpointGetEntity(MIDIEndpointRef inEndpoint, MIDIEntityRef *outEntity);
+extern ItemCount MIDIGetNumberOfExternalDevices(void);
+extern MIDIDeviceRef MIDIGetExternalDevice(ItemCount deviceIndex0);
+
+extern OSStatus MIDIEndpointSetRefCons(MIDIEndpointRef endpt, void *ref1, void *ref2);
+extern OSStatus MIDIEndpointGetRefCons(MIDIEndpointRef endpt, void **ref1, void **ref2);
+
 /* Properties */
 extern OSStatus MIDIObjectGetStringProperty(MIDIObjectRef obj, CFStringRef propertyID,
                                             CFStringRef *str);
@@ -168,6 +195,17 @@ extern OSStatus MIDIObjectGetIntegerProperty(MIDIObjectRef obj, CFStringRef prop
                                              SInt32 *outValue);
 extern OSStatus MIDIObjectSetIntegerProperty(MIDIObjectRef obj, CFStringRef propertyID,
                                              SInt32 value);
+extern OSStatus MIDIObjectGetDataProperty(MIDIObjectRef obj, CFStringRef propertyID,
+                                          CFDataRef *outData);
+extern OSStatus MIDIObjectSetDataProperty(MIDIObjectRef obj, CFStringRef propertyID,
+                                          CFDataRef data);
+extern OSStatus MIDIObjectGetDictionaryProperty(MIDIObjectRef obj, CFStringRef propertyID,
+                                                CFDictionaryRef *outDict);
+extern OSStatus MIDIObjectSetDictionaryProperty(MIDIObjectRef obj, CFStringRef propertyID,
+                                                CFDictionaryRef dict);
+extern OSStatus MIDIObjectGetProperties(MIDIObjectRef obj, CFPropertyListRef *outProperties,
+                                        Boolean deep);
+extern OSStatus MIDIObjectRemoveProperty(MIDIObjectRef obj, CFStringRef propertyID);
 extern OSStatus MIDIObjectFindByUniqueID(MIDIUniqueID inUniqueID, MIDIObjectRef *outObject,
                                          MIDIObjectType *outObjectType);
 
@@ -176,6 +214,7 @@ extern OSStatus MIDISend(MIDIPortRef port, MIDIEndpointRef dest,
                          const MIDIPacketList *pktlist);
 extern OSStatus MIDIReceived(MIDIEndpointRef src, const MIDIPacketList *pktlist);
 extern OSStatus MIDIFlushOutput(MIDIEndpointRef dest);
+extern OSStatus MIDISendSysex(MIDISysexSendRequest *request);
 extern OSStatus MIDIRestart(void);
 
 /* Packet list helpers */

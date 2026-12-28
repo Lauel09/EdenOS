@@ -983,6 +983,27 @@ AT_EXTERN void AudioServicesPlayAlertSound(SystemSoundID inSystemSoundID);
 
 AT_EXTERN void AudioServicesPlaySystemSound(SystemSoundID inSystemSoundID);
 
+AT_EXTERN OSStatus AudioServicesGetPropertyInfo(
+    AudioServicesPropertyID inPropertyID,
+    UInt32 inSpecifierSize,
+    const void *inSpecifier,
+    UInt32 *outPropertyDataSize,
+    Boolean *outWritable);
+
+AT_EXTERN OSStatus AudioServicesGetProperty(
+    AudioServicesPropertyID inPropertyID,
+    UInt32 inSpecifierSize,
+    const void *inSpecifier,
+    UInt32 *ioPropertyDataSize,
+    void *outPropertyData);
+
+AT_EXTERN OSStatus AudioServicesSetProperty(
+    AudioServicesPropertyID inPropertyID,
+    UInt32 inSpecifierSize,
+    const void *inSpecifier,
+    UInt32 inPropertyDataSize,
+    const void *inPropertyData);
+
 #if defined(__cplusplus)
 }
 #endif

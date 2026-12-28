@@ -2,6 +2,7 @@
 #include "HIServices.h"
 
 #include <CoreFoundation/CFRuntime.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -35,6 +36,45 @@ enum {
 
 static _Atomic(uint32_t) g_hi_transform_state = kProcessTransformToForegroundApplication;
 static _Atomic(int) g_hi_is_daemon = 0;
+
+typedef struct hi_visibility_entry {
+    uint32_t pid;
+    uint8_t  visible;
+} hi_visibility_entry_t;
+
+static pthread_mutex_t g_hi_visibility_lock = PTHREAD_MUTEX_INITIALIZER;
+static hi_visibility_entry_t g_hi_visibility[128];
+static size_t g_hi_visibility_count = 0;
+
+int EdenProcessIsVisiblePid(uint32_t pid) {
+    pthread_mutex_lock(&g_hi_visibility_lock);
+    for (size_t i = 0; i < g_hi_visibility_count; i++) {
+        if (g_hi_visibility[i].pid == pid) {
+            int v = g_hi_visibility[i].visible ? 1 : 0;
+            pthread_mutex_unlock(&g_hi_visibility_lock);
+            return v;
+        }
+    }
+    pthread_mutex_unlock(&g_hi_visibility_lock);
+    return 1;
+}
+
+void EdenProcessSetVisiblePid(uint32_t pid, int visible) {
+    pthread_mutex_lock(&g_hi_visibility_lock);
+    for (size_t i = 0; i < g_hi_visibility_count; i++) {
+        if (g_hi_visibility[i].pid == pid) {
+            g_hi_visibility[i].visible = visible ? 1 : 0;
+            pthread_mutex_unlock(&g_hi_visibility_lock);
+            return;
+        }
+    }
+    if (g_hi_visibility_count < sizeof(g_hi_visibility) / sizeof(g_hi_visibility[0])) {
+        g_hi_visibility[g_hi_visibility_count].pid = pid;
+        g_hi_visibility[g_hi_visibility_count].visible = visible ? 1 : 0;
+        g_hi_visibility_count++;
+    }
+    pthread_mutex_unlock(&g_hi_visibility_lock);
+}
 
 static int hi_query_proc_pid(pid_t pid, struct kinfo_proc *out_kp) {
     if (pid <= 0 || !out_kp) {
@@ -385,6 +425,124 @@ OSErr SetFrontProcess(const ProcessSerialNumber *PSN) {
 
 OSStatus SetApplicationIsDaemon(Boolean isDaemon) {
     atomic_store(&g_hi_is_daemon, isDaemon ? 1 : 0);
+    return noErr;
+}
+
+OSErr GetProcessPID(const ProcessSerialNumber *PSN, pid_t *pid) {
+    if (!PSN || !pid) {
+        return paramErr;
+    }
+    pid_t resolved = 0;
+    OSErr err = hi_resolve_psn(PSN, &resolved, NULL);
+    if (err != noErr) {
+        return err;
+    }
+    *pid = resolved;
+    return noErr;
+}
+
+OSErr GetProcessForPID(pid_t pid, ProcessSerialNumber *PSN) {
+    if (!PSN) {
+        return paramErr;
+    }
+    if (pid <= 0) {
+        return procNotFound;
+    }
+    struct kinfo_proc kp;
+    if (!hi_query_proc_pid(pid, &kp)) {
+        return procNotFound;
+    }
+    PSN->highLongOfPSN = 0;
+    PSN->lowLongOfPSN = (UInt32)pid;
+    return noErr;
+}
+
+OSErr SameProcess(const ProcessSerialNumber *psn1,
+                  const ProcessSerialNumber *psn2, Boolean *result) {
+    if (!psn1 || !psn2 || !result) {
+        return paramErr;
+    }
+    *result = false;
+    pid_t pid1 = 0, pid2 = 0;
+    if (hi_resolve_psn(psn1, &pid1, NULL) != noErr) {
+        return noErr;
+    }
+    if (hi_resolve_psn(psn2, &pid2, NULL) != noErr) {
+        return noErr;
+    }
+    *result = (pid1 == pid2) ? true : false;
+    return noErr;
+}
+
+typedef int (*hi_conn_pid_fn)(int cid, int *pid);
+typedef int (*hi_main_conn_fn)(void);
+typedef int (*hi_wm_state_fn)(int cid, uint32_t *focusedWid, uint32_t *count,
+                              uint32_t *visible, uint32_t *switcher,
+                              char *activeApp, size_t activeAppLen,
+                              char *activeMenu, size_t activeMenuLen);
+typedef int (*hi_window_owner_fn)(int cid, uint32_t wid, int *owner);
+
+OSErr GetFrontProcess(ProcessSerialNumber *PSN) {
+    if (!PSN) {
+        return paramErr;
+    }
+    pid_t front_pid = 0;
+    /* Prefer the live WindowServer focus owner when SkyLight is loaded. */
+    hi_main_conn_fn main_conn = (hi_main_conn_fn)dlsym(RTLD_DEFAULT, "SLSMainConnectionID");
+    hi_wm_state_fn wm_state = (hi_wm_state_fn)dlsym(RTLD_DEFAULT, "SLSQueryWMState");
+    hi_window_owner_fn win_owner = (hi_window_owner_fn)dlsym(RTLD_DEFAULT, "SLSGetWindowOwner");
+    hi_conn_pid_fn conn_pid = (hi_conn_pid_fn)dlsym(RTLD_DEFAULT, "SLSConnectionGetPID");
+    if (main_conn && wm_state && win_owner && conn_pid) {
+        int main_cid = main_conn();
+        uint32_t focused = 0;
+        if (wm_state(main_cid, &focused, NULL, NULL, NULL, NULL, 0, NULL, 0) == 0 &&
+            focused != 0) {
+            int owner_cid = 0;
+            if (win_owner(main_cid, focused, &owner_cid) == 0 && owner_cid != 0) {
+                int owner_pid = 0;
+                if (conn_pid(owner_cid, &owner_pid) == 0 && owner_pid > 0) {
+                    front_pid = (pid_t)owner_pid;
+                }
+            }
+        }
+    }
+    if (front_pid <= 0) {
+        front_pid = getpid();
+    }
+    PSN->highLongOfPSN = 0;
+    PSN->lowLongOfPSN = (UInt32)front_pid;
+    return noErr;
+}
+
+Boolean IsProcessVisible(const ProcessSerialNumber *PSN) {
+    if (!PSN) {
+        return false;
+    }
+    pid_t pid = 0;
+    if (hi_resolve_psn(PSN, &pid, NULL) != noErr) {
+        return false;
+    }
+    return EdenProcessIsVisiblePid((uint32_t)pid) ? true : false;
+}
+
+OSErr ShowHideProcess(const ProcessSerialNumber *PSN, Boolean visible) {
+    if (!PSN) {
+        return paramErr;
+    }
+    if (PSN->highLongOfPSN != 0) {
+        return noErr;
+    }
+    uint32_t pid = 0;
+    if (PSN->lowLongOfPSN == kCurrentProcess) {
+        pid = (uint32_t)getpid();
+    } else if (PSN->lowLongOfPSN == kSystemProcess) {
+        pid = 1U;
+    } else {
+        pid = PSN->lowLongOfPSN;
+    }
+    if (pid != 0) {
+        EdenProcessSetVisiblePid(pid, visible ? 1 : 0);
+    }
     return noErr;
 }
 

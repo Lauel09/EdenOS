@@ -6,40 +6,23 @@
 
 #import <CoreFoundation/CoreFoundation.h>
 #import <Foundation/Foundation.h>
+#include "Framework/CFOpenDirectory/CFOpenDirectory.h"
 
+#include <errno.h>
+#include <fcntl.h>
 #include <grp.h>
 #include <pthread.h>
 #include <pwd.h>
+#include <spawn.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
-typedef uint32_t ODNodeType;
-typedef uint32_t ODMatchType;
-typedef NSString *ODRecordType;
-typedef NSString *ODAttributeType;
-typedef NSString *ODAuthenticationType;
-
-enum {
-	kODNodeTypeLocalNodes = 0x2200,
-	kODNodeTypeAuthentication = 0x2201,
-	kODNodeTypeConfigure = 0x2202,
-	kODNodeTypeContacts = 0x2204,
-	kODNodeTypeNetwork = 0x2205,
-};
-
-enum {
-	kODMatchAny = 0x0001,
-	kODMatchEqualTo = 0x2001,
-	kODMatchBeginsWith = 0x2002,
-	kODMatchEndsWith = 0x2003,
-	kODMatchContains = 0x2004,
-	kODMatchInsensitiveEqualTo = 0x2101,
-	kODMatchInsensitiveBeginsWith = 0x2102,
-	kODMatchInsensitiveEndsWith = 0x2103,
-	kODMatchInsensitiveContains = 0x2104,
-};
+extern char *crypt(const char *key, const char *salt);
+extern char **environ;
 
 enum {
 	kODErrorSuccess = 0,
@@ -48,55 +31,28 @@ enum {
 	kODErrorQueryInvalidMatchType = 3000,
 	kODErrorRecordParameterError = 4100,
 	kODErrorRecordReadOnlyNode = 4103,
+	kODErrorCredentialsInvalid = 5100,
 };
 
-// Exported constants matching Apple MacOSX.sdk ABI and exact string values.
+// Exported ABI symbols not supplied by Core/constants.c.
 FOUNDATION_EXPORT NSString *const ODFrameworkErrorDomain;
 CF_EXPORT const CFStringRef kODErrorDomainFramework;
 FOUNDATION_EXPORT NSString *const ODSessionProxyAddress;
 FOUNDATION_EXPORT NSString *const ODSessionProxyPort;
 FOUNDATION_EXPORT NSString *const ODSessionProxyUsername;
 FOUNDATION_EXPORT NSString *const ODSessionProxyPassword;
-FOUNDATION_EXPORT NSString *const kODRecordTypeUsers;
-FOUNDATION_EXPORT NSString *const kODRecordTypeGroups;
-FOUNDATION_EXPORT NSString *const kODAttributeTypeRecordName;
-FOUNDATION_EXPORT NSString *const kODAttributeTypeUserShell;
-FOUNDATION_EXPORT NSString *const kODAttributeTypeNFSHomeDirectory;
-FOUNDATION_EXPORT NSString *const kODAttributeTypeUniqueID;
-FOUNDATION_EXPORT NSString *const kODAttributeTypePrimaryGroupID;
-FOUNDATION_EXPORT NSString *const kODAttributeTypeFullName;
-FOUNDATION_EXPORT NSString *const kODAttributeTypeStandardOnly;
-FOUNDATION_EXPORT NSString *const kODAttributeTypeAllAttributes;
-FOUNDATION_EXPORT NSString *const kODAttributeTypeAllTypes;
-FOUNDATION_EXPORT NSString *const kODAttributeTypeGroupMembership;
-FOUNDATION_EXPORT NSString *const kODAttributeTypeRecordType;
-FOUNDATION_EXPORT NSString *const kODAttributeTypeMetaNodeLocation;
-FOUNDATION_EXPORT NSString *const kODAttributeTypeGUID;
 
 NSString *const ODFrameworkErrorDomain = @"com.apple.OpenDirectory";
 const CFStringRef kODErrorDomainFramework = CFSTR("com.apple.OpenDirectory");
-
 NSString *const ODSessionProxyAddress = @"ProxyAddress";
 NSString *const ODSessionProxyPort = @"ProxyPort";
 NSString *const ODSessionProxyUsername = @"ProxyUsername";
 NSString *const ODSessionProxyPassword = @"ProxyPassword";
 
-NSString *const kODRecordTypeUsers = @"dsRecTypeStandard:Users";
-NSString *const kODRecordTypeGroups = @"dsRecTypeStandard:Groups";
+// Apple's kODSessionDefault is a NULL sentinel meaning the default local session.
+ODSessionRef kODSessionDefault = NULL;
 
-NSString *const kODAttributeTypeRecordName = @"dsAttrTypeStandard:RecordName";
-NSString *const kODAttributeTypeUserShell = @"dsAttrTypeStandard:UserShell";
-NSString *const kODAttributeTypeNFSHomeDirectory = @"dsAttrTypeStandard:NFSHomeDirectory";
-NSString *const kODAttributeTypeUniqueID = @"dsAttrTypeStandard:UniqueID";
-NSString *const kODAttributeTypePrimaryGroupID = @"dsAttrTypeStandard:PrimaryGroupID";
-NSString *const kODAttributeTypeFullName = @"dsAttrTypeStandard:RealName";
-NSString *const kODAttributeTypeStandardOnly = @"dsAttributesStandardAll";
-NSString *const kODAttributeTypeAllAttributes = @"dsAttributesAll";
-NSString *const kODAttributeTypeAllTypes = @"dsAttrTypeStandard:AttributeTypes";
-NSString *const kODAttributeTypeGroupMembership = @"dsAttrTypeStandard:GroupMembership";
-NSString *const kODAttributeTypeRecordType = @"dsAttrTypeStandard:RecordType";
-NSString *const kODAttributeTypeMetaNodeLocation = @"dsAttrTypeStandard:AppleMetaNodeLocation";
-NSString *const kODAttributeTypeGUID = @"dsAttrTypeStandard:GeneratedUID";
+static BOOL od_verify_local_password(NSString *user, NSString *password);
 
 static pthread_mutex_t g_od_posix_lock = PTHREAD_MUTEX_INITIALIZER;
 
@@ -227,6 +183,7 @@ od_normalize_string_list(id valueOrList)
 - (NSDictionary *)recordDetailsForAttributes:(NSArray *)inAttributes error:(NSError **)outError;
 - (NSArray *)valuesForAttribute:(ODAttributeType)inAttribute error:(NSError **)outError;
 - (BOOL)synchronizeAndReturnError:(NSError **)outError;
+- (BOOL)verifyPassword:(NSString *)inPassword error:(NSError **)outError;
 - (BOOL)setValue:(id)inValueOrValues
     forAttribute:(ODAttributeType)inAttribute
 	   error:(NSError **)outError;
@@ -320,6 +277,22 @@ od_normalize_string_list(id valueOrList)
 		*outError = nil;
 	}
 	return YES;
+}
+
+- (BOOL)verifyPassword:(NSString *)inPassword error:(NSError **)outError
+{
+	if (outError != NULL) {
+		*outError = nil;
+	}
+	if (inPassword == nil || _recordName == nil) {
+		od_set_error(outError, kODErrorRecordParameterError, @"Invalid password verification parameters.");
+		return NO;
+	}
+	if (od_verify_local_password(_recordName, inPassword)) {
+		return YES;
+	}
+	od_set_error(outError, kODErrorCredentialsInvalid, @"Authentication failed.");
+	return NO;
 }
 
 - (BOOL)setValue:(id)inValueOrValues
@@ -1040,3 +1013,334 @@ od_enumerate_all_groups(NSString *nodeName)
 }
 
 @end
+
+
+// ============================================================================
+// CFOpenDirectory C API (backed by the POSIX implementation above)
+// ============================================================================
+
+static void
+od_set_cf_error(CFErrorRef *outError, NSInteger code, NSString *reason)
+{
+	if (outError == NULL) {
+		return;
+	}
+	NSDictionary *info = @{
+		NSLocalizedDescriptionKey : reason ?: @"OpenDirectory error",
+		NSLocalizedFailureReasonErrorKey : reason ?: @"OpenDirectory error",
+	};
+	NSError *err = [NSError errorWithDomain:ODFrameworkErrorDomain code:code userInfo:info];
+	*outError = (CFErrorRef)CFBridgingRetain(err);
+}
+
+static BOOL
+od_verify_local_password(NSString *user, NSString *password)
+{
+	if (user == nil || password == nil) {
+		return NO;
+	}
+	const char *user_c = [user UTF8String];
+	const char *pass_c = [password UTF8String];
+	if (user_c == NULL || pass_c == NULL || user_c[0] == '\0') {
+		return NO;
+	}
+	if (access("/usr/libexec/eden-auth", X_OK) == 0) {
+		int pfd[2] = { -1, -1 };
+		if (pipe(pfd) != 0) {
+			return NO;
+		}
+		posix_spawn_file_actions_t fa;
+		posix_spawn_file_actions_init(&fa);
+		posix_spawn_file_actions_adddup2(&fa, pfd[0], STDIN_FILENO);
+		posix_spawn_file_actions_addclose(&fa, pfd[0]);
+		posix_spawn_file_actions_addclose(&fa, pfd[1]);
+		posix_spawn_file_actions_addopen(&fa, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
+		posix_spawn_file_actions_addopen(&fa, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
+		char *argv[] = { (char *)"/usr/libexec/eden-auth", (char *)user_c, NULL };
+		char *envp[] = { "PATH=/usr/sbin:/sbin:/usr/bin:/bin", NULL };
+		pid_t pid = -1;
+		int rc = posix_spawn(&pid, "/usr/libexec/eden-auth", &fa, NULL, argv, envp);
+		posix_spawn_file_actions_destroy(&fa);
+		close(pfd[0]);
+		if (rc != 0 || pid <= 0) {
+			close(pfd[1]);
+			return NO;
+		}
+		size_t plen = strlen(pass_c);
+		if (plen > 0) {
+			(void)write(pfd[1], pass_c, plen);
+		}
+		(void)write(pfd[1], "\n", 1);
+		close(pfd[1]);
+		int status = 0;
+		while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+		}
+		return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+	}
+
+	const char *db_paths[2] = { "/etc/master.passwd", "/etc/eden-passwd" };
+	BOOL matched = NO;
+	for (int d = 0; d < 2 && !matched; d++) {
+		FILE *f = fopen(db_paths[d], "r");
+		if (f == NULL) {
+			continue;
+		}
+		char line[512];
+		size_t ulen = strlen(user_c);
+		while (fgets(line, sizeof(line), f) != NULL) {
+			if (line[0] == '#' || line[0] == '\n') {
+				continue;
+			}
+			if (strncmp(line, user_c, ulen) != 0 || line[ulen] != ':') {
+				continue;
+			}
+			char *p1 = line + ulen + 1;
+			char *p2 = strpbrk(p1, ":\r\n");
+			if (p2 != NULL) {
+				*p2 = '\0';
+			}
+			if (p1[0] == '\0') {
+				matched = (pass_c[0] == '\0') ? YES : NO;
+				break;
+			}
+			if (strcmp(p1, "*") == 0 || strcmp(p1, "!") == 0) {
+				matched = NO;
+				break;
+			}
+			char *c = crypt(pass_c, p1);
+			matched = (c != NULL && strcmp(c, p1) == 0) ? YES : NO;
+			break;
+		}
+		fclose(f);
+	}
+	if (matched) {
+		return YES;
+	}
+	struct passwd *pw = getpwnam(user_c);
+	if (pw == NULL || pw->pw_passwd == NULL) {
+		return NO;
+	}
+	if (pw->pw_passwd[0] == '\0') {
+		return (pass_c[0] == '\0') ? YES : NO;
+	}
+	if (strcmp(pw->pw_passwd, "*") == 0 || strcmp(pw->pw_passwd, "!") == 0) {
+		return NO;
+	}
+	char *c = crypt(pass_c, pw->pw_passwd);
+	return (c != NULL && strcmp(c, pw->pw_passwd) == 0) ? YES : NO;
+}
+
+ODNodeRef
+ODNodeCreateWithName(CFAllocatorRef allocator, ODSessionRef session, CFStringRef nodeName,
+		     CFErrorRef *error)
+{
+	(void)allocator;
+	if (error != NULL) {
+		*error = NULL;
+	}
+	if (nodeName == NULL) {
+		od_set_cf_error(error, kODErrorNodeUnknownName, @"Invalid OpenDirectory node name.");
+		return NULL;
+	}
+	ODSession *s = session != NULL ? (__bridge ODSession *)(void *)session : [ODSession defaultSession];
+	NSError *nerr = nil;
+	ODNode *node = [ODNode nodeWithSession:s
+					   name:(__bridge NSString *)(void *)nodeName
+					  error:&nerr];
+	if (nerr != nil) {
+		od_set_cf_error(error, [nerr code], [nerr localizedDescription]);
+	}
+	if (node == nil) {
+		return NULL;
+	}
+	return (ODNodeRef)(void *)CFBridgingRetain(node);
+}
+
+ODNodeRef
+ODNodeCreateWithNodeType(CFAllocatorRef allocator, ODSessionRef session, ODNodeType nodeType,
+			 CFErrorRef *error)
+{
+	(void)allocator;
+	if (error != NULL) {
+		*error = NULL;
+	}
+	ODSession *s = session != NULL ? (__bridge ODSession *)(void *)session : [ODSession defaultSession];
+	NSError *nerr = nil;
+	ODNode *node = [ODNode nodeWithSession:s type:nodeType error:&nerr];
+	if (nerr != nil) {
+		od_set_cf_error(error, [nerr code], [nerr localizedDescription]);
+	}
+	if (node == nil) {
+		return NULL;
+	}
+	return (ODNodeRef)(void *)CFBridgingRetain(node);
+}
+
+ODRecordRef
+ODNodeCopyRecord(ODNodeRef node, ODRecordType recordType, CFStringRef recordName,
+		 CFTypeRef attributes, CFErrorRef *error)
+{
+	if (error != NULL) {
+		*error = NULL;
+	}
+	if (node == NULL) {
+		od_set_cf_error(error, kODErrorRecordParameterError, @"Invalid node reference.");
+		return NULL;
+	}
+	if (recordType == NULL || recordName == NULL) {
+		od_set_cf_error(error, kODErrorRecordParameterError, @"Invalid record parameters.");
+		return NULL;
+	}
+	NSError *nerr = nil;
+	ODNode *n = (__bridge ODNode *)(void *)node;
+	ODRecord *rec = [n recordWithRecordType:recordType
+					   name:(__bridge NSString *)(void *)recordName
+				     attributes:(__bridge id)attributes
+					  error:&nerr];
+	if (nerr != nil) {
+		od_set_cf_error(error, [nerr code], [nerr localizedDescription]);
+	}
+	if (rec == nil) {
+		return NULL;
+	}
+	return (ODRecordRef)(void *)CFBridgingRetain(rec);
+}
+
+ODQueryRef
+ODQueryCreateWithNode(CFAllocatorRef allocator, ODNodeRef node, CFTypeRef recordTypeOrList,
+		      ODAttributeType attribute, ODMatchType matchType, CFTypeRef queryValueOrList,
+		      CFTypeRef returnAttributeOrList, CFIndex maxResults, CFErrorRef *error)
+{
+	(void)allocator;
+	if (error != NULL) {
+		*error = NULL;
+	}
+	if (node == NULL) {
+		od_set_cf_error(error, kODErrorRecordParameterError, @"Invalid node reference.");
+		return NULL;
+	}
+	NSError *nerr = nil;
+	ODNode *n = (__bridge ODNode *)(void *)node;
+	ODQuery *q = [ODQuery queryWithNode:n
+			   forRecordTypes:(__bridge id)recordTypeOrList
+				attribute:attribute
+				matchType:matchType
+			      queryValues:(__bridge id)queryValueOrList
+			 returnAttributes:(__bridge id)returnAttributeOrList
+			   maximumResults:maxResults
+				    error:&nerr];
+	if (nerr != nil) {
+		od_set_cf_error(error, [nerr code], [nerr localizedDescription]);
+	}
+	if (q == nil) {
+		return NULL;
+	}
+	return (ODQueryRef)(void *)CFBridgingRetain(q);
+}
+
+CFArrayRef
+ODQueryCopyResults(ODQueryRef query, bool allowPartialResults, CFErrorRef *error)
+{
+	if (error != NULL) {
+		*error = NULL;
+	}
+	if (query == NULL) {
+		od_set_cf_error(error, kODErrorRecordParameterError, @"Invalid query reference.");
+		return NULL;
+	}
+	NSError *nerr = nil;
+	ODQuery *q = (__bridge ODQuery *)(void *)query;
+	NSArray *results = [q resultsAllowingPartial:allowPartialResults ? YES : NO error:&nerr];
+	if (nerr != nil) {
+		od_set_cf_error(error, [nerr code], [nerr localizedDescription]);
+	}
+	if (results == nil) {
+		return NULL;
+	}
+	return (CFArrayRef)CFBridgingRetain(results);
+}
+
+CFStringRef
+ODRecordGetRecordType(ODRecordRef record)
+{
+	if (record == NULL) {
+		return NULL;
+	}
+	ODRecord *rec = (__bridge ODRecord *)(void *)record;
+	NSString *type = [rec recordType];
+	return type != nil ? (__bridge CFStringRef)type : NULL;
+}
+
+CFStringRef
+ODRecordGetRecordName(ODRecordRef record)
+{
+	if (record == NULL) {
+		return NULL;
+	}
+	ODRecord *rec = (__bridge ODRecord *)(void *)record;
+	NSString *name = [rec recordName];
+	return name != nil ? (__bridge CFStringRef)name : NULL;
+}
+
+CFArrayRef
+ODRecordCopyValues(ODRecordRef record, ODAttributeType attribute, CFErrorRef *error)
+{
+	if (error != NULL) {
+		*error = NULL;
+	}
+	if (record == NULL || attribute == NULL) {
+		return NULL;
+	}
+	NSError *nerr = nil;
+	ODRecord *rec = (__bridge ODRecord *)(void *)record;
+	NSArray *vals = [rec valuesForAttribute:attribute error:&nerr];
+	if (nerr != nil) {
+		od_set_cf_error(error, [nerr code], [nerr localizedDescription]);
+	}
+	if (vals == nil) {
+		return NULL;
+	}
+	return (CFArrayRef)CFBridgingRetain(vals);
+}
+
+CFDictionaryRef
+ODRecordCopyDetails(ODRecordRef record, CFArrayRef attributes, CFErrorRef *error)
+{
+	if (error != NULL) {
+		*error = NULL;
+	}
+	if (record == NULL) {
+		od_set_cf_error(error, kODErrorRecordParameterError, @"Invalid record reference.");
+		return NULL;
+	}
+	NSError *nerr = nil;
+	ODRecord *rec = (__bridge ODRecord *)(void *)record;
+	NSDictionary *details = [rec recordDetailsForAttributes:(__bridge NSArray *)attributes
+							   error:&nerr];
+	if (nerr != nil) {
+		od_set_cf_error(error, [nerr code], [nerr localizedDescription]);
+	}
+	if (details == nil) {
+		return NULL;
+	}
+	return (CFDictionaryRef)CFBridgingRetain(details);
+}
+
+bool
+ODRecordVerifyPassword(ODRecordRef record, CFStringRef password, CFErrorRef *error)
+{
+	if (error != NULL) {
+		*error = NULL;
+	}
+	if (record == NULL || password == NULL) {
+		od_set_cf_error(error, kODErrorRecordParameterError, @"Invalid password verification parameters.");
+		return false;
+	}
+	ODRecord *rec = (__bridge ODRecord *)(void *)record;
+	NSString *user = [rec recordName];
+	BOOL ok = od_verify_local_password(user, (__bridge NSString *)(void *)password);
+	if (!ok) {
+		od_set_cf_error(error, kODErrorCredentialsInvalid, @"Authentication failed.");
+	}
+	return ok ? true : false;
+}

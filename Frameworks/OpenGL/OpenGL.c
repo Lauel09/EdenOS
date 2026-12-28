@@ -293,6 +293,16 @@ CGLError CGLChoosePixelFormat(const CGLPixelFormatAttribute *attributes,
     return kCGLNoError;
 }
 
+/* =========================================================================
+ * Legacy CGL renderer information and context update APIs.
+ * Renderer metadata reflects the live Mesa/EGL backend exposed by this
+ * framework; CGLUpdateContext validates and rebinds an attached context.
+ * ========================================================================= */
+struct _CGLRendererInfoObject {
+    int count;
+    unsigned int displayMask;
+};
+
 CGLPixelFormatObj CGLRetainPixelFormat(CGLPixelFormatObj pixelFormat)
 {
     EdenGLPixelFormat *pf = (EdenGLPixelFormat *)pixelFormat;
@@ -497,6 +507,133 @@ unsigned int CGLGetContextRetainCount(CGLContextObj context)
 {
     EdenGLContext *ctx = (EdenGLContext *)context;
     return ctx ? (unsigned int)ctx->refcount : 0;
+}
+
+CGLError CGLUpdateContext(CGLContextObj context)
+{
+    EdenGLContext *ctx = (EdenGLContext *)context;
+    if (!ctx)
+        return kCGLBadContext;
+    if (ctx->win_number == 0 && ctx->pf == NULL)
+        return kCGLBadDrawable;
+    pthread_mutex_lock(&ctx->lock);
+    if (ctx->win_number == 0) {
+        pthread_mutex_unlock(&ctx->lock);
+        return kCGLBadDrawable;
+    }
+    eglBindAPI(EGL_OPENGL_API);
+    if (!eglMakeCurrent(ctx->egl_dpy, ctx->egl_surface, ctx->egl_surface, ctx->egl_ctx)) {
+        pthread_mutex_unlock(&ctx->lock);
+        return kCGLBadContext;
+    }
+    if (ctx->fb_w > 0 && ctx->fb_h > 0)
+        _eden_gl_ensure_fb(ctx, ctx->fb_w, ctx->fb_h);
+    pthread_mutex_unlock(&ctx->lock);
+    return kCGLNoError;
+}
+
+CGLError CGLQueryRendererInfo(unsigned int display_mask, CGLRendererInfoObj *rend, int *nrend)
+{
+    if (!rend || !nrend)
+        return kCGLBadAddress;
+    *rend = NULL;
+    *nrend = 0;
+    if (display_mask == 0 || (display_mask != 0xFFFFFFFFu && (display_mask & 1u) == 0))
+        return kCGLBadDisplay;
+    CGLRendererInfoObj info = (CGLRendererInfoObj)calloc(1, sizeof(*info));
+    if (!info)
+        return kCGLBadAlloc;
+    info->count = 1;
+    info->displayMask = display_mask;
+    *rend = info;
+    *nrend = info->count;
+    return kCGLNoError;
+}
+
+CGLError CGLDestroyRendererInfo(CGLRendererInfoObj rend)
+{
+    if (!rend)
+        return kCGLBadRendererInfo;
+    free(rend);
+    return kCGLNoError;
+}
+
+CGLError CGLDescribeRenderer(CGLRendererInfoObj rend, int rend_num,
+                             CGLRendererProperty prop, int *value)
+{
+    if (!rend)
+        return kCGLBadRendererInfo;
+    if (rend_num < 0 || rend_num >= rend->count)
+        return kCGLBadValue;
+
+    int result = 0;
+    switch (prop) {
+    case kCGLRPRendererCount:
+        result = rend->count;
+        break;
+    case kCGLRPRendererID:
+        result = 0x00020400; /* kCGLRendererGenericFloatID */
+        break;
+    case kCGLRPAccelerated:
+    case kCGLRPOnline:
+    case kCGLRPCompliant:
+    case kCGLRPWindow:
+    case kCGLRPOffScreen:
+    case kCGLRPBackingStore:
+    case kCGLRPRobust:
+    case kCGLRPMPSafe:
+    case kCGLRPMultiScreen:
+    case kCGLRPFullScreen:
+        result = 1;
+        break;
+    case kCGLRPDisplayMask:
+        result = (int)rend->displayMask;
+        break;
+    case kCGLRPBufferModes:
+        result = 3; /* back + front buffer */
+        break;
+    case kCGLRPColorModes:
+    case kCGLRPDepthModes:
+    case kCGLRPStencilModes:
+        result = 0x7FFFFFFF;
+        break;
+    case kCGLRPAccumModes:
+        result = 0;
+        break;
+    case kCGLRPMaxAuxBuffers:
+    case kCGLRPMaxSampleBuffers:
+    case kCGLRPMaxSamples:
+    case kCGLRPSampleModes:
+    case kCGLRPSampleAlpha:
+        result = 0;
+        break;
+    case kCGLRPVideoMemory:
+    case kCGLRPTextureMemory:
+        result = (int)(1024u * 1024u * 1024u);
+        break;
+    case kCGLRPVideoMemoryMegabytes:
+    case kCGLRPTextureMemoryMegabytes:
+        result = 1024;
+        break;
+    case kCGLRPGPUVertProcCapable:
+    case kCGLRPGPUFragProcCapable:
+    case kCGLRPAcceleratedCompute:
+        result = 1;
+        break;
+    case kCGLRPMajorGLVersion:
+        result = 4;
+        break;
+    case kCGLRPRegistryIDLow:
+    case kCGLRPRegistryIDHigh:
+    case kCGLRPRemovable:
+        result = 0;
+        break;
+    default:
+        return kCGLBadProperty;
+    }
+    if (value)
+        *value = result;
+    return kCGLNoError;
 }
 
 CGLError CGLSetCurrentContext(CGLContextObj context)

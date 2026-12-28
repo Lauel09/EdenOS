@@ -25,7 +25,7 @@
 #import <CoreGraphics/CoreGraphicsExport.h>
 #import <CoreGraphics/CGError.h>
 
-#define CGEventMaskBit(eventType) eventType
+#define CGEventMaskBit(eventType) ((CGEventMask)1 << (eventType))
 #define kCGAnyInputEventType (~(CGEventType)0)
 #define kCGEventMaskForAllEvents (~(CGEventMask)0)
 
@@ -265,6 +265,8 @@ COREGRAPHICS_EXPORT void CGEventSetDoubleValueField(CGEventRef event, CGEventFie
 
 // Access preflight / request (EdenOS FREEDOM: always granted without TCC lockdown)
 COREGRAPHICS_EXPORT bool CGPreflightListenEventAccess(void);
+COREGRAPHICS_EXPORT bool CGPreflightPostEventAccess(void);
+COREGRAPHICS_EXPORT bool CGRequestPostEventAccess(void);
 COREGRAPHICS_EXPORT bool CGPreflightScreenCaptureAccess(void);
 COREGRAPHICS_EXPORT bool CGRequestScreenCaptureAccess(void);
 
@@ -274,11 +276,13 @@ typedef CGEventRef (*CGEventTapCallBack)(CGEventTapProxy proxy, CGEventType type
 // Working with Event Taps
 COREGRAPHICS_EXPORT CFMachPortRef CGEventTapCreate(CGEventTapLocation tap, CGEventTapPlacement place, CGEventTapOptions options, CGEventMask eventsOfInterest, CGEventTapCallBack callback, void *userInfo);
 COREGRAPHICS_EXPORT CFMachPortRef CGEventTapCreateForPSN(void *processSerialNumber, CGEventTapPlacement place, CGEventTapOptions options, CGEventMask eventsOfInterest, CGEventTapCallBack callback, void *userInfo);
+COREGRAPHICS_EXPORT CFMachPortRef CGEventTapCreateForPid(pid_t pid, CGEventTapPlacement place, CGEventTapOptions options, CGEventMask eventsOfInterest, CGEventTapCallBack callback, void *userInfo);
 COREGRAPHICS_EXPORT void CGEventTapEnable(CFMachPortRef tap, bool enable);
 COREGRAPHICS_EXPORT bool CGEventTapIsEnabled(CFMachPortRef tap);
 COREGRAPHICS_EXPORT void CGEventTapPostEvent(CGEventTapProxy proxy, CGEventRef event);
 COREGRAPHICS_EXPORT void CGEventPost(CGEventTapLocation tap, CGEventRef event);
 COREGRAPHICS_EXPORT void CGEventPostToPSN(void *processSerialNumber, CGEventRef event);
+COREGRAPHICS_EXPORT void CGEventPostToPid(pid_t pid, CGEventRef event);
 COREGRAPHICS_EXPORT CGError CGGetEventTapList(uint32_t maxNumberOfTaps, CGEventTapInformation *tapList, uint32_t *eventTapCount);
 
 

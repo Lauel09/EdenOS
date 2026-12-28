@@ -365,6 +365,42 @@ add_custom_command(
 )
 add_custom_target(eden-ipconfigd DEPENDS "${_ipconfigd_bin}" "${_ipconfigd_plist}")
 
+set(_configd_bin "${EDEN_SYSROOT}/usr/libexec/configd")
+set(_configd_plist "${EDEN_SYSROOT}/System/Library/LaunchDaemons/com.apple.SystemConfiguration.configd.plist")
+add_custom_command(
+    OUTPUT "${_configd_bin}" "${_configd_plist}"
+    COMMAND ${EDEN_GMAKE} -C "${CMAKE_SOURCE_DIR}/SysApps/configd"
+        "EDEN_BUILD_DIR=${EDEN_BUILD_DIR}"
+        "EDEN_ARCH=${_eden_app_arch}"
+        install
+    DEPENDS
+        "${CMAKE_SOURCE_DIR}/SysApps/configd/Makefile"
+        "${CMAKE_SOURCE_DIR}/SysApps/configd/configd.c"
+        "${CMAKE_SOURCE_DIR}/Frameworks/SystemConfiguration/config.defs"
+        "${CMAKE_SOURCE_DIR}/Frameworks/SystemConfiguration/config_types.h"
+        "${CMAKE_SOURCE_DIR}/SystemLibrary/LaunchDaemons/com.apple.SystemConfiguration.configd.plist"
+        CoreFoundation
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building and staging configd"
+)
+add_custom_target(eden-configd DEPENDS "${_configd_bin}" "${_configd_plist}")
+
+set(_ifnamer_bin "${EDEN_SYSROOT}/usr/libexec/ravyn-ifnamer")
+set(_ifnamer_plist "${EDEN_SYSROOT}/System/Library/LaunchDaemons/org.ravyn.ifnamer.plist")
+add_custom_command(
+    OUTPUT "${_ifnamer_bin}" "${_ifnamer_plist}"
+    COMMAND ${EDEN_GMAKE} -C "${CMAKE_SOURCE_DIR}/Kernel/Extensions/IONetworkingFamily/ifnamer"
+        "EDEN_BUILD_DIR=${EDEN_BUILD_DIR}"
+        "EDEN_ARCH=${_eden_app_arch}"
+        install
+    DEPENDS
+        "${CMAKE_SOURCE_DIR}/Kernel/Extensions/IONetworkingFamily/ifnamer/Makefile"
+        "${CMAKE_SOURCE_DIR}/Kernel/Extensions/IONetworkingFamily/ifnamer/eden-ifnamer.c"
+        "${CMAKE_SOURCE_DIR}/SystemLibrary/LaunchDaemons/org.ravyn.ifnamer.plist"
+        CoreFoundation
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building and staging ravyn-ifnamer"
+)
+add_custom_target(eden-ifnamer DEPENDS "${_ifnamer_bin}" "${_ifnamer_plist}")
+
 # ----------------------------------------------------------------------------
 # Dual-arch core system libraries & userland (libsandbox, libcups, login, mDNSResponder)
 # ----------------------------------------------------------------------------
@@ -1069,7 +1105,7 @@ add_custom_target(eden-world-extras DEPENDS
     eden-zsh eden-c27-stage
     eden-libsandbox eden-libpmenergy eden-libpmsample eden-libaprutil eden-libcups eden-login
     ${_eden_swift_extras}
-    eden-ipconfigd eden-mdnsresponder eden-fseventsd eden-usernoted eden-speexdsp eden-coreaudiod eden-loginwindow
+    eden-ipconfigd eden-configd eden-ifnamer eden-mdnsresponder eden-fseventsd eden-usernoted eden-speexdsp eden-coreaudiod eden-loginwindow
     eden-dock eden-systemuiserver ${_eden_reportcrash_extras}
     eden-app-pulse eden-app-beacon eden-app-system-settings eden-app-atlas
     cftest rngtest xpctest mathtest fdntest

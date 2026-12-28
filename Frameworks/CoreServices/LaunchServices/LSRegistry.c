@@ -1888,3 +1888,262 @@ CFStringRef LSCopyDefaultRoleHandlerForContentType(CFStringRef inContentType,
     if (!found[0]) return NULL;
     return CFStringCreateWithCString(kCFAllocatorDefault, found, kCFStringEncodingUTF8);
 }
+
+CFArrayRef LSCopyAllRoleHandlersForContentType(CFStringRef inContentType,
+                                               LSRolesMask inRole) {
+    if (!inContentType || inRole == 0) return NULL;
+    char raw_uti[256];
+    if (!cfstring_to_cstr(inContentType, raw_uti, sizeof(raw_uti)) || !raw_uti[0]) {
+        return NULL;
+    }
+    char uti[256];
+    str_to_lower(uti, sizeof(uti), raw_uti);
+
+    CFMutableArrayRef results = CFArrayCreateMutable(kCFAllocatorDefault, 0,
+                                                     &kCFTypeArrayCallBacks);
+    if (!results) return NULL;
+
+    pthread_mutex_lock(&g_ls_mu);
+    ls_load_handlers_locked();
+    for (size_t i = 0; i < g_uti_handler_count; i++) {
+        ls_uti_handler_t *h = &g_uti_handlers[i];
+        if (strcasecmp(h->uti, uti) == 0 && (h->role & inRole) != 0) {
+            cfarray_append_unique_ci(results, h->bundle_id);
+        }
+    }
+    ls_ensure_initialized_locked();
+    const uti_decl_t *d = uti_find_decl(uti);
+    for (size_t i = 0; i < g_entry_count; i++) {
+        if (!g_entries[i].bundle_id[0]) continue;
+        bool match = false;
+        if (d) {
+            for (size_t m = 0; d->exts[m] && !match; m++) {
+                if (strlist_contains_ci(&g_entries[i].extensions, d->exts[m])) {
+                    match = true;
+                }
+            }
+        }
+        if (!match && g_entries[i].data_owner &&
+            (strcasecmp(uti, "public.data") == 0 || strcasecmp(uti, "public.item") == 0)) {
+            match = true;
+        }
+        if (match) {
+            cfarray_append_unique_ci(results, g_entries[i].bundle_id);
+        }
+    }
+    pthread_mutex_unlock(&g_ls_mu);
+
+    if (CFArrayGetCount(results) == 0) {
+        CFRelease(results);
+        return NULL;
+    }
+    return results;
+}
+
+OSStatus LSGetApplicationForURL(CFURLRef inURL, LSRolesMask inRoleMask,
+                                struct FSRef *outAppRef, CFURLRef *outAppURL) {
+    if (outAppURL) *outAppURL = NULL;
+    if (!inURL) return kLSParamErr;
+    CFURLRef appURL = LSCopyDefaultApplicationURLForURL(inURL, inRoleMask, NULL);
+    if (!appURL) {
+        CFArrayRef apps = LSCopyApplicationURLsForURL(inURL, inRoleMask);
+        if (apps && CFArrayGetCount(apps) > 0) {
+            appURL = (CFURLRef)CFRetain(CFArrayGetValueAtIndex(apps, 0));
+        }
+        if (apps) CFRelease(apps);
+    }
+    if (!appURL) return kLSApplicationNotFoundErr;
+    if (outAppRef) {
+        (void)CFURLGetFSRef(appURL, outAppRef);
+    }
+    if (outAppURL) {
+        *outAppURL = appURL;
+    } else {
+        CFRelease(appURL);
+    }
+    return 0;
+}
+
+OSStatus LSCopyKindStringForURL(CFURLRef inURL, CFStringRef *outKindString) {
+    if (!inURL || !outKindString) return kLSParamErr;
+    *outKindString = NULL;
+    char path[PATH_MAX];
+    if (!url_to_path(inURL, path, sizeof(path))) {
+        return kLSDataErr;
+    }
+    struct stat st;
+    if (stat(path, &st) != 0) {
+        return kLSFnfErr;
+    }
+    CFStringRef kind = NULL;
+    if (S_ISDIR(st.st_mode)) {
+        if (ends_with_ci(path, ".app")) {
+            kind = UTTypeCopyDescription(CFSTR("com.apple.application-bundle"));
+        }
+        if (!kind) {
+            kind = UTTypeCopyDescription(CFSTR("public.folder"));
+        }
+        if (!kind) {
+            kind = CFStringCreateCopy(kCFAllocatorDefault, CFSTR("Folder"));
+        }
+    } else {
+        const char *ext = path_extension(path);
+        if (ext) {
+            CFStringRef extRef = CFStringCreateWithCString(
+                kCFAllocatorDefault, ext, kCFStringEncodingUTF8);
+            if (extRef) {
+                CFStringRef uti = UTTypeCreatePreferredIdentifierForTag(
+                    kUTTagClassFilenameExtension, extRef, NULL);
+                CFRelease(extRef);
+                if (uti) {
+                    kind = UTTypeCopyDescription(uti);
+                    CFRelease(uti);
+                }
+            }
+        }
+        if (!kind && S_ISREG(st.st_mode) && access(path, X_OK) == 0) {
+            kind = UTTypeCopyDescription(CFSTR("public.unix-executable"));
+        }
+        if (!kind) {
+            kind = CFStringCreateCopy(kCFAllocatorDefault, CFSTR("Document"));
+        }
+    }
+    if (!kind) return kLSUnknownErr;
+    *outKindString = kind;
+    return 0;
+}
+
+static void ls_free_cstring_array(char **arr, size_t count) {
+    if (!arr) return;
+    for (size_t i = 0; i < count; i++) free(arr[i]);
+    free(arr);
+}
+
+OSStatus LSOpenApplication(const LSApplicationParameters *appParams,
+                           ProcessSerialNumber *outPSN) {
+    if (!appParams || !appParams->application) return kLSParamErr;
+    CFURLRef appURL = CFURLCreateFromFSRef(kCFAllocatorDefault,
+                                           (const struct FSRef *)appParams->application);
+    if (!appURL) return kLSParamErr;
+    char appPath[PATH_MAX];
+    Boolean ok = CFURLGetFileSystemRepresentation(appURL, true,
+                                                  (UInt8 *)appPath, (CFIndex)sizeof(appPath));
+    CFRelease(appURL);
+    if (!ok || !appPath[0]) return kLSParamErr;
+
+    struct stat st;
+    if (stat(appPath, &st) != 0) return kLSFnfErr;
+
+    ls_app_entry_t entry;
+    if (!parse_app_entry(appPath, &entry)) {
+        return kLSNotAnApplicationErr;
+    }
+    char execPath[PATH_MAX];
+    if (!resolve_bundle_executable(entry.path, entry.executable,
+                                   execPath, sizeof(execPath))) {
+        strlist_free(&entry.extensions);
+        strlist_free(&entry.schemes);
+        return kLSNoExecutableErr;
+    }
+
+    size_t extraArgc = 0;
+    if (appParams->argv && CFGetTypeID(appParams->argv) == CFArrayGetTypeID()) {
+        extraArgc = (size_t)CFArrayGetCount(appParams->argv);
+    }
+    char **argv = (char **)calloc(extraArgc + 2, sizeof(char *));
+    if (!argv) {
+        strlist_free(&entry.extensions);
+        strlist_free(&entry.schemes);
+        return kLSUnknownErr;
+    }
+    size_t argc = 0;
+    argv[argc++] = strdup(execPath);
+    for (size_t i = 0; i < extraArgc; i++) {
+        CFStringRef arg = (CFStringRef)CFArrayGetValueAtIndex(appParams->argv, (CFIndex)i);
+        char abuf[4096] = "";
+        if (arg && CFGetTypeID(arg) == CFStringGetTypeID()) {
+            cfstring_to_cstr(arg, abuf, sizeof(abuf));
+        }
+        argv[argc++] = strdup(abuf);
+    }
+    argv[argc] = NULL;
+
+    char **envp = NULL;
+    size_t envCount = 0;
+    size_t envCap = 0;
+    if (appParams->environment &&
+        CFGetTypeID(appParams->environment) == CFDictionaryGetTypeID()) {
+        size_t baseCount = 0;
+        while (environ && environ[baseCount]) baseCount++;
+        size_t dictCount = (size_t)CFDictionaryGetCount(appParams->environment);
+        envCap = baseCount + dictCount + 1;
+        envp = (char **)calloc(envCap + 1, sizeof(char *));
+        if (envp) {
+            const void **keys = (const void **)calloc(dictCount ? dictCount : 1, sizeof(void *));
+            const void **vals = (const void **)calloc(dictCount ? dictCount : 1, sizeof(void *));
+            if (!keys || !vals) {
+                free(keys);
+                free(vals);
+                free(envp);
+                envp = NULL;
+            } else {
+                if (dictCount > 0) {
+                    CFDictionaryGetKeysAndValues(appParams->environment, keys, vals);
+                }
+                for (size_t i = 0; i < baseCount; i++) {
+                    const char *e = environ[i];
+                    const char *eq = strchr(e, '=');
+                    size_t klen = eq ? (size_t)(eq - e) : strlen(e);
+                    bool overridden = false;
+                    for (size_t j = 0; j < dictCount; j++) {
+                        char kbuf[512] = "";
+                        cfstring_to_cstr((CFStringRef)keys[j], kbuf, sizeof(kbuf));
+                        if (strlen(kbuf) == klen && strncmp(kbuf, e, klen) == 0) {
+                            overridden = true;
+                            break;
+                        }
+                    }
+                    if (!overridden) {
+                        envp[envCount++] = strdup(e);
+                    }
+                }
+                for (size_t j = 0; j < dictCount; j++) {
+                    char kbuf[512] = "";
+                    char vbuf[4096] = "";
+                    cfstring_to_cstr((CFStringRef)keys[j], kbuf, sizeof(kbuf));
+                    cfstring_to_cstr((CFStringRef)vals[j], vbuf, sizeof(vbuf));
+                    if (!kbuf[0]) continue;
+                    char pair[4608];
+                    snprintf(pair, sizeof(pair), "%s=%s", kbuf, vbuf);
+                    envp[envCount++] = strdup(pair);
+                }
+                envp[envCount] = NULL;
+                free(keys);
+                free(vals);
+            }
+        }
+    }
+
+    pid_t pid = -1;
+    int rc = posix_spawn(&pid, execPath, NULL, NULL, argv,
+                         envp ? envp : environ);
+    ls_free_cstring_array(argv, argc);
+    if (envp) {
+        ls_free_cstring_array(envp, envCount);
+    }
+    strlist_free(&entry.extensions);
+    strlist_free(&entry.schemes);
+    if (rc != 0) {
+        return kLSUnknownErr;
+    }
+    if (appParams->flags & kLSLaunchAndWaitForExit) {
+        int status = 0;
+        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+        }
+    }
+    if (outPSN) {
+        outPSN->highLongOfPSN = 0;
+        outPSN->lowLongOfPSN = (UInt32)pid;
+    }
+    return 0;
+}

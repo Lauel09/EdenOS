@@ -1,7 +1,10 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "CoreServices.h"
 #include <CoreFoundation/CoreFoundation.h>
+#include <CoreFoundation/CFRuntime.h>
 #include <dirent.h>
+#include <spawn.h>
+#include <sys/wait.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <libgen.h>
@@ -957,6 +960,27 @@ static eden_handle_entry_t *handle_find_locked(Handle h)
     return NULL;
 }
 
+Handle NewHandle(Size byteCount)
+{
+    if (byteCount < 0) {
+        s_mem_err = (OSErr)paramErr;
+        return NULL;
+    }
+    Handle h = NULL;
+    if (byteCount == 0) {
+        (void)PtrToHand(NULL, &h, 0);
+        return h;
+    }
+    void *zero = calloc(1, (size_t)byteCount);
+    if (zero == NULL) {
+        s_mem_err = (OSErr)EDEN_MEM_FULL_ERR;
+        return NULL;
+    }
+    OSErr err = PtrToHand(zero, &h, (long)byteCount);
+    free(zero);
+    return (err == EDEN_NO_ERR) ? h : NULL;
+}
+
 OSErr PtrToHand(const void *srcPtr, Handle *dstHndl, long size)
 {
     if (dstHndl == NULL) {
@@ -1343,6 +1367,284 @@ OSErr FSCopyAliasInfo(AliasHandle        inAlias,
     return EDEN_NO_ERR;
 }
 
+static OSErr alias_extract_path_from_handle(AliasHandle inAlias, char *path,
+                                            size_t pathCap, eden_alias_payload_t *outPayload)
+{
+    if (inAlias == NULL || *inAlias == NULL || path == NULL || pathCap == 0) {
+        return (OSErr)paramErr;
+    }
+    Size sz = GetHandleSize((Handle)inAlias);
+    if (sz < (Size)sizeof(eden_alias_payload_t)) {
+        return (OSErr)paramErr;
+    }
+    const uint8_t *raw = (const uint8_t *)(*inAlias);
+    eden_alias_payload_t payload;
+    memcpy(&payload, raw, sizeof(payload));
+    if (payload.magic != EDEN_ALIAS_MAGIC) {
+        return (OSErr)paramErr;
+    }
+    size_t needed = sizeof(payload) + (size_t)payload.path_len + 1U +
+                    (size_t)payload.vol_name_len + 1U;
+    if (needed > (size_t)sz) {
+        return (OSErr)paramErr;
+    }
+    const char *storedPath = (const char *)(raw + sizeof(payload));
+    if (storedPath[payload.path_len] != '\0') {
+        return (OSErr)paramErr;
+    }
+    if (strlcpy(path, storedPath, pathCap) >= pathCap) {
+        return (OSErr)(-2110);
+    }
+    if (outPayload != NULL) {
+        *outPayload = payload;
+    }
+    return EDEN_NO_ERR;
+}
+
+OSErr FSResolveAliasWithMountFlags(const FSRef *fromFile, AliasHandle inAlias,
+                                   FSRef *target, Boolean *wasChanged,
+                                   unsigned long mountFlags)
+{
+    (void)fromFile;
+    (void)mountFlags;
+    if (inAlias == NULL || *inAlias == NULL || target == NULL) {
+        return (OSErr)paramErr;
+    }
+    char path[PATH_MAX];
+    OSErr err = alias_extract_path_from_handle(inAlias, path, sizeof(path), NULL);
+    if (err != EDEN_NO_ERR) {
+        return err;
+    }
+    struct stat st;
+    if (stat(path, &st) != 0) {
+        return (OSErr)errno_to_osstatus(errno);
+    }
+    OSStatus rc = FSPathMakeRef((const UInt8 *)path, target, NULL);
+    if (rc != EDEN_NO_ERR) {
+        return (OSErr)rc;
+    }
+    if (wasChanged != NULL) {
+        /* A resolved alias is rewritten with refreshed target identity. */
+        *wasChanged = true;
+    }
+    return EDEN_NO_ERR;
+}
+
+static Boolean alias_file_load_handle(const char *path, Handle *outHandle)
+{
+    *outHandle = NULL;
+    struct stat st;
+    if (stat(path, &st) != 0 || !S_ISREG(st.st_mode) ||
+        st.st_size < (off_t)sizeof(eden_alias_payload_t)) {
+        return false;
+    }
+    size_t cap = (size_t)st.st_size;
+    if (cap > 65535U) {
+        cap = 65535U;
+    }
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) {
+        return false;
+    }
+    uint8_t *data = (uint8_t *)malloc(cap);
+    if (data == NULL) {
+        close(fd);
+        return false;
+    }
+    ssize_t n = read(fd, data, cap);
+    close(fd);
+    if (n <= 0 || (size_t)n < sizeof(eden_alias_payload_t)) {
+        free(data);
+        return false;
+    }
+    eden_alias_payload_t payload;
+    memcpy(&payload, data, sizeof(payload));
+    if (payload.magic != EDEN_ALIAS_MAGIC ||
+        (size_t)sizeof(payload) + (size_t)payload.path_len + 1U +
+            (size_t)payload.vol_name_len + 1U > (size_t)n) {
+        free(data);
+        return false;
+    }
+    OSErr err = PtrToHand(data, outHandle, (long)n);
+    free(data);
+    return (err == EDEN_NO_ERR && *outHandle != NULL);
+}
+
+OSErr FSResolveAliasFileWithMountFlags(FSRef *theRef, Boolean resolveAliasChains,
+                                       Boolean *targetIsFolder, Boolean *wasAliased,
+                                       unsigned long mountFlags)
+{
+    if (theRef == NULL) {
+        return (OSErr)paramErr;
+    }
+    if (wasAliased != NULL) {
+        *wasAliased = false;
+    }
+    char path[PATH_MAX];
+    uint32_t flags = 0;
+    int rc = fsref_extract_path(theRef, path, sizeof(path), &flags);
+    if (rc != 0) {
+        return (OSErr)rc;
+    }
+    struct stat lst;
+    if ((flags & EDEN_FSREF_FLAG_NOFOLLOW) ? lstat(path, &lst) : stat(path, &lst)) {
+        return (OSErr)errno_to_osstatus(errno);
+    }
+
+    Handle aliasHandle = NULL;
+    Boolean aliased = alias_file_load_handle(path, &aliasHandle);
+    if (!aliased) {
+        struct stat st;
+        if (stat(path, &st) != 0) {
+            st = lst;
+        }
+        if (targetIsFolder != NULL) {
+            *targetIsFolder = S_ISDIR(st.st_mode) ? true : false;
+        }
+        return EDEN_NO_ERR;
+    }
+
+    FSRef cur = *theRef;
+    OSErr err = EDEN_NO_ERR;
+    int chain = 0;
+    for (;;) {
+        FSRef next;
+        Boolean changed = false;
+        err = FSResolveAliasWithMountFlags(NULL, (AliasHandle)aliasHandle,
+                                           &next, &changed, mountFlags);
+        if (err != EDEN_NO_ERR) {
+            break;
+        }
+        cur = next;
+        if (!resolveAliasChains || ++chain >= 16) {
+            break;
+        }
+        if (aliasHandle != NULL) {
+            DisposeHandle(aliasHandle);
+            aliasHandle = NULL;
+        }
+        char nextPath[PATH_MAX];
+        uint32_t f = 0;
+        if (fsref_extract_path(&cur, nextPath, sizeof(nextPath), &f) != 0) {
+            break;
+        }
+        if (!alias_file_load_handle(nextPath, &aliasHandle)) {
+            break;
+        }
+    }
+    if (aliasHandle != NULL) {
+        DisposeHandle(aliasHandle);
+    }
+    if (err != EDEN_NO_ERR) {
+        return err;
+    }
+    *theRef = cur;
+    if (wasAliased != NULL) {
+        *wasAliased = true;
+    }
+    if (targetIsFolder != NULL) {
+        char outPath[PATH_MAX];
+        uint32_t f = 0;
+        struct stat st;
+        if (fsref_extract_path(&cur, outPath, sizeof(outPath), &f) == 0 &&
+            stat(outPath, &st) == 0) {
+            *targetIsFolder = S_ISDIR(st.st_mode) ? true : false;
+        } else {
+            *targetIsFolder = false;
+        }
+    }
+    return EDEN_NO_ERR;
+}
+
+OSErr FSGetVolumeInfo(FSVolumeRefNum volume, ItemCount volumeIndex,
+                      FSVolumeRefNum *actualVolume, UInt32 whichInfo,
+                      FSVolumeInfo *info, HFSUniStr255 *volumeName,
+                      FSRef *rootDirectory)
+{
+    if (volume != (FSVolumeRefNum)0 && volume != (FSVolumeRefNum)-100) {
+        return (OSErr)EDEN_NSV_ERR;
+    }
+    if (volumeIndex > 1) {
+        return (OSErr)EDEN_NSV_ERR;
+    }
+    if (volume == (FSVolumeRefNum)0 && volumeIndex == 0) {
+        return (OSErr)EDEN_NSV_ERR;
+    }
+    if (volume != (FSVolumeRefNum)0 && volumeIndex != 0 && volumeIndex != 1) {
+        return (OSErr)EDEN_NSV_ERR;
+    }
+
+    if (actualVolume != NULL) {
+        *actualVolume = (FSVolumeRefNum)-100;
+    }
+    if (volumeName != NULL) {
+        fill_hfsunistr255_from_utf8(volumeName, "EdenOS");
+    }
+    if (rootDirectory != NULL) {
+        OSStatus rc = FSPathMakeRef((const UInt8 *)"/", rootDirectory, NULL);
+        if (rc != EDEN_NO_ERR) {
+            return (OSErr)rc;
+        }
+    }
+
+    if (info != NULL) {
+        memset(info, 0, sizeof(*info));
+        struct stat rootSt;
+        struct statfs sfs;
+        int haveRoot = (stat("/", &rootSt) == 0);
+        int haveSfs = (statfs("/", &sfs) == 0);
+
+        if (whichInfo & kFSVolInfoCreateDate) {
+            time_t t = haveRoot ? rootSt.st_birthtimespec.tv_sec : 0;
+            if (t == 0 && haveRoot) {
+                t = rootSt.st_mtimespec.tv_sec;
+            }
+            info->createDate = unix_time_to_utcdatetime(t);
+        }
+        if (whichInfo & kFSVolInfoModDate) {
+            info->modifyDate = unix_time_to_utcdatetime(haveRoot ? rootSt.st_mtimespec.tv_sec : 0);
+        }
+        if (whichInfo & kFSVolInfoBackupDate) {
+            info->backupDate = unix_time_to_utcdatetime(0);
+        }
+        if (whichInfo & kFSVolInfoCheckedDate) {
+            info->checkedDate = unix_time_to_utcdatetime(0);
+        }
+        if (whichInfo & kFSVolInfoSizes) {
+            if (haveSfs) {
+                uint64_t bs = (uint64_t)sfs.f_bsize;
+                info->totalBytes = (uint64_t)sfs.f_blocks * bs;
+                info->freeBytes = (uint64_t)sfs.f_bavail * bs;
+            }
+        }
+        if (whichInfo & kFSVolInfoBlocks) {
+            if (haveSfs) {
+                info->blockSize = (UInt32)sfs.f_bsize;
+                info->totalBlocks = (UInt32)sfs.f_blocks;
+                info->freeBlocks = (UInt32)sfs.f_bfree;
+            }
+        }
+        if (whichInfo & kFSVolInfoFileCount) {
+            info->fileCount = haveSfs ? (UInt32)sfs.f_files : 0U;
+        }
+        if (whichInfo & kFSVolInfoDirCount) {
+            info->folderCount = 0U;
+        }
+        if (whichInfo & kFSVolInfoNextID) {
+            info->nextCatalogID = 1U;
+        }
+        if (whichInfo & kFSVolInfoFSInfo) {
+            info->signature = 0x482BU; /* 'H+' */
+            info->filesystemID = haveSfs ? (UInt16)sfs.f_fsid.val[0] : 0U;
+        }
+        if (whichInfo & kFSVolInfoFlags) {
+            info->flags = (UInt16)(kFSVolFlagDefaultVolumeMask |
+                                   kFSVolFlagJournalingActiveMask);
+        }
+    }
+    return EDEN_NO_ERR;
+}
+
 /* =========================================================================
  * CarbonCore Debugging: GetMacOSStatusCommentString
  * ========================================================================= */
@@ -1572,6 +1874,27 @@ const CFStringRef kLSItemContentType      = CFSTR("LSItemContentType");
 const CFStringRef kLSItemIsInvisible      = CFSTR("LSItemIsInvisible");
 const CFStringRef kUTTagClassNSPboardType = CFSTR("com.apple.nspboard-type");
 const CFStringRef kMDItemWhereFroms       = CFSTR("kMDItemWhereFroms");
+const CFStringRef kMDItemContentModificationDate = CFSTR("kMDItemContentModificationDate");
+const CFStringRef kMDItemContentType      = CFSTR("kMDItemContentType");
+const CFStringRef kMDItemContentTypeTree  = CFSTR("kMDItemContentTypeTree");
+const CFStringRef kMDItemDisplayName      = CFSTR("kMDItemDisplayName");
+const CFStringRef kMDItemFSName           = CFSTR("kMDItemFSName");
+const CFStringRef kMDItemFSSize           = CFSTR("kMDItemFSSize");
+const CFStringRef kMDItemKind             = CFSTR("kMDItemKind");
+const CFStringRef kMDItemPath             = CFSTR("kMDItemPath");
+const CFStringRef kMDItemCFBundleIdentifier = CFSTR("kMDItemCFBundleIdentifier");
+const CFStringRef kMDQueryScopeHome       = CFSTR("kMDQueryScopeHome");
+const CFStringRef kMDQueryScopeComputer   = CFSTR("kMDQueryScopeComputer");
+const CFStringRef kMDQueryScopeNetwork    = CFSTR("kMDQueryScopeNetwork");
+const CFStringRef kMDQueryScopeAllIndexed = CFSTR("kMDQueryScopeAllIndexed");
+const CFStringRef kMDQueryScopeComputerIndexed = CFSTR("kMDQueryScopeComputerIndexed");
+const CFStringRef kMDQueryScopeNetworkIndexed = CFSTR("kMDQueryScopeNetworkIndexed");
+const CFStringRef kMDQueryProgressNotification = CFSTR("kMDQueryProgressNotification");
+const CFStringRef kMDQueryDidFinishNotification = CFSTR("kMDQueryDidFinishNotification");
+const CFStringRef kMDQueryDidUpdateNotification = CFSTR("kMDQueryDidUpdateNotification");
+const CFStringRef kMDQueryUpdateAddedItems = CFSTR("kMDQueryUpdateAddedItems");
+const CFStringRef kMDQueryUpdateChangedItems = CFSTR("kMDQueryUpdateChangedItems");
+const CFStringRef kMDQueryUpdateRemovedItems = CFSTR("kMDQueryUpdateRemovedItems");
 
 /* Externs provided by re-exported LaunchServices subframework (LSRegistry.c). */
 extern const CFStringRef kUTTagClassFilenameExtension;
@@ -1826,28 +2149,6 @@ OSStatus LSOpenFromRefSpec(const LSLaunchFSRefSpec *inLaunchSpec, FSRef *outLaun
         CFRelease(appURL);
     }
     return st;
-}
-
-MDItemRef MDItemCreate(CFAllocatorRef allocator, CFStringRef path)
-{
-    if (path == NULL) {
-        return NULL;
-    }
-    char cpath[PATH_MAX];
-    if (!CFStringGetCString(path, cpath, (CFIndex)sizeof(cpath), kCFStringEncodingUTF8) || cpath[0] == '\0') {
-        return NULL;
-    }
-    struct stat st;
-    if (lstat(cpath, &st) != 0) {
-        return NULL;
-    }
-    const void *keys[1] = {CFSTR("kMDItemPath")};
-    const void *vals[1] = {path};
-    CFDictionaryRef d = CFDictionaryCreate(allocator ? allocator : kCFAllocatorDefault,
-                                           keys, vals, 1,
-                                           &kCFTypeDictionaryKeyCallBacks,
-                                           &kCFTypeDictionaryValueCallBacks);
-    return (MDItemRef)d;
 }
 
 void _CSCheckFixDisable(void)

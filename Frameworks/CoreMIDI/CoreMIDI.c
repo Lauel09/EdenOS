@@ -6,6 +6,7 @@
 #include <Block.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreMIDI/MIDIServices.h>
+#include <CoreMIDI/MIDIThruConnection.h>
 #include <pthread.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -31,7 +32,9 @@ const CFStringRef kMIDIPropertyDisplayName = CFSTR("displayName");
 
 typedef enum {
     CM_PROP_STRING = 1,
-    CM_PROP_INT = 2
+    CM_PROP_INT = 2,
+    CM_PROP_DATA = 3,
+    CM_PROP_DICT = 4
 } cm_prop_kind_t;
 
 typedef struct {
@@ -39,6 +42,7 @@ typedef struct {
     cm_prop_kind_t kind;
     CFStringRef str_val;
     SInt32 int_val;
+    CFTypeRef obj_val;
 } cm_prop_t;
 
 typedef struct {
@@ -57,7 +61,9 @@ typedef enum {
     CM_OBJ_INPUT_PORT = 2,
     CM_OBJ_OUTPUT_PORT = 3,
     CM_OBJ_SOURCE = 4,
-    CM_OBJ_DESTINATION = 5
+    CM_OBJ_DESTINATION = 5,
+    CM_OBJ_DEVICE = 6,
+    CM_OBJ_ENTITY = 7
 } cm_obj_kind_t;
 
 typedef struct {
@@ -81,6 +87,14 @@ typedef struct {
     cm_conn_t *conns;
     size_t conn_count;
     size_t conn_cap;
+
+    /* Driver refCons, parent hierarchy and device flags */
+    void *ref1;
+    void *ref2;
+    MIDIObjectRef parent_ref;
+    bool is_external;
+    bool is_driver;
+    bool is_driver_endpoint;
 } cm_obj_t;
 
 typedef struct {
@@ -105,6 +119,10 @@ static void cm_props_free(cm_props_t *props)
         }
         if (props->items[i].kind == CM_PROP_STRING && props->items[i].str_val != NULL) {
             CFRelease(props->items[i].str_val);
+        }
+        if ((props->items[i].kind == CM_PROP_DATA || props->items[i].kind == CM_PROP_DICT) &&
+            props->items[i].obj_val != NULL) {
+            CFRelease(props->items[i].obj_val);
         }
     }
     free(props->items);
@@ -140,6 +158,11 @@ static OSStatus cm_props_set_string(cm_props_t *props, CFStringRef key, CFString
     if (existing != NULL) {
         if (existing->kind == CM_PROP_STRING && existing->str_val != NULL) {
             CFRelease(existing->str_val);
+        }
+        if ((existing->kind == CM_PROP_DATA || existing->kind == CM_PROP_DICT) &&
+            existing->obj_val != NULL) {
+            CFRelease(existing->obj_val);
+            existing->obj_val = NULL;
         }
         existing->kind = CM_PROP_STRING;
         existing->str_val = val_copy;
@@ -183,6 +206,11 @@ static OSStatus cm_props_set_int(cm_props_t *props, CFStringRef key, SInt32 val)
             CFRelease(existing->str_val);
             existing->str_val = NULL;
         }
+        if ((existing->kind == CM_PROP_DATA || existing->kind == CM_PROP_DICT) &&
+            existing->obj_val != NULL) {
+            CFRelease(existing->obj_val);
+            existing->obj_val = NULL;
+        }
         existing->kind = CM_PROP_INT;
         existing->int_val = val;
         return noErr;
@@ -209,6 +237,86 @@ static OSStatus cm_props_set_int(cm_props_t *props, CFStringRef key, SInt32 val)
     props->items[props->count].int_val = val;
     props->count++;
     return noErr;
+}
+
+static OSStatus cm_props_set_obj(cm_props_t *props, CFStringRef key, CFTypeRef val,
+                                  cm_prop_kind_t kind)
+{
+    if (key == NULL || val == NULL) {
+        return paramErr;
+    }
+    CFTypeRef copy = CFPropertyListCreateDeepCopy(kCFAllocatorDefault, val,
+                                                   kCFPropertyListImmutable);
+    if (copy == NULL) {
+        copy = CFRetain(val);
+    }
+    if (copy == NULL) {
+        return memFullErr;
+    }
+    cm_prop_t *existing = cm_props_find(props, key);
+    if (existing != NULL) {
+        if (existing->kind == CM_PROP_STRING && existing->str_val != NULL) {
+            CFRelease(existing->str_val);
+            existing->str_val = NULL;
+        }
+        if ((existing->kind == CM_PROP_DATA || existing->kind == CM_PROP_DICT) &&
+            existing->obj_val != NULL) {
+            CFRelease(existing->obj_val);
+        }
+        existing->kind = kind;
+        existing->obj_val = copy;
+        existing->int_val = 0;
+        return noErr;
+    }
+    if (props->count == props->cap) {
+        size_t new_cap = props->cap == 0 ? 8 : props->cap * 2;
+        cm_prop_t *next = realloc(props->items, new_cap * sizeof(cm_prop_t));
+        if (next == NULL) {
+            CFRelease(copy);
+            return memFullErr;
+        }
+        props->items = next;
+        props->cap = new_cap;
+    }
+    CFStringRef key_copy = CFStringCreateCopy(kCFAllocatorDefault, key);
+    if (key_copy == NULL) {
+        CFRelease(copy);
+        return memFullErr;
+    }
+    props->items[props->count].key = key_copy;
+    props->items[props->count].kind = kind;
+    props->items[props->count].str_val = NULL;
+    props->items[props->count].int_val = 0;
+    props->items[props->count].obj_val = copy;
+    props->count++;
+    return noErr;
+}
+
+static void cm_props_remove(cm_props_t *props, CFStringRef key)
+{
+    if (key == NULL) {
+        return;
+    }
+    for (size_t i = 0; i < props->count; i++) {
+        if (props->items[i].key != NULL && CFEqual(props->items[i].key, key)) {
+            if (props->items[i].key != NULL) {
+                CFRelease(props->items[i].key);
+            }
+            if (props->items[i].kind == CM_PROP_STRING && props->items[i].str_val != NULL) {
+                CFRelease(props->items[i].str_val);
+            }
+            if ((props->items[i].kind == CM_PROP_DATA || props->items[i].kind == CM_PROP_DICT) &&
+                props->items[i].obj_val != NULL) {
+                CFRelease(props->items[i].obj_val);
+            }
+            if (i + 1 < props->count) {
+                memmove(&props->items[i], &props->items[i + 1],
+                        (props->count - i - 1) * sizeof(cm_prop_t));
+            }
+            props->count--;
+            return;
+        }
+    }
 }
 
 static cm_obj_t *cm_find_locked(MIDIObjectRef ref)
@@ -349,6 +457,10 @@ static MIDIObjectType cm_kind_to_type(cm_obj_kind_t kind)
         return kMIDIObjectType_Source;
     case CM_OBJ_DESTINATION:
         return kMIDIObjectType_Destination;
+    case CM_OBJ_DEVICE:
+        return kMIDIObjectType_Device;
+    case CM_OBJ_ENTITY:
+        return kMIDIObjectType_Entity;
     default:
         return kMIDIObjectType_Other;
     }
@@ -606,13 +718,33 @@ OSStatus MIDIPortDisconnectSource(MIDIPortRef port, MIDIEndpointRef source)
 
 ItemCount MIDIGetNumberOfDevices(void)
 {
-    return 0;
+    ItemCount count = 0;
+    pthread_mutex_lock(&g_midi_lock);
+    for (size_t i = 0; i < g_object_count; i++) {
+        if (g_objects[i]->kind == CM_OBJ_DEVICE && !g_objects[i]->is_external) {
+            count++;
+        }
+    }
+    pthread_mutex_unlock(&g_midi_lock);
+    return count;
 }
 
 MIDIDeviceRef MIDIGetDevice(ItemCount deviceIndex0)
 {
-    (void)deviceIndex0;
-    return 0;
+    ItemCount idx = 0;
+    MIDIDeviceRef found = 0;
+    pthread_mutex_lock(&g_midi_lock);
+    for (size_t i = 0; i < g_object_count; i++) {
+        if (g_objects[i]->kind == CM_OBJ_DEVICE && !g_objects[i]->is_external) {
+            if (idx == deviceIndex0) {
+                found = g_objects[i]->ref;
+                break;
+            }
+            idx++;
+        }
+    }
+    pthread_mutex_unlock(&g_midi_lock);
+    return found;
 }
 
 ItemCount MIDIGetNumberOfSources(void)
@@ -774,6 +906,207 @@ OSStatus MIDIEndpointDispose(MIDIEndpointRef endpt)
     return noErr;
 }
 
+ItemCount MIDIDeviceGetNumberOfEntities(MIDIDeviceRef device)
+{
+    ItemCount count = 0;
+    pthread_mutex_lock(&g_midi_lock);
+    cm_obj_t *d = cm_find_locked(device);
+    if (d != NULL && d->kind == CM_OBJ_DEVICE) {
+        for (size_t i = 0; i < g_object_count; i++) {
+            if (g_objects[i]->kind == CM_OBJ_ENTITY &&
+                g_objects[i]->parent_ref == device) {
+                count++;
+            }
+        }
+    }
+    pthread_mutex_unlock(&g_midi_lock);
+    return count;
+}
+
+MIDIEntityRef MIDIDeviceGetEntity(MIDIDeviceRef device, ItemCount entityIndex0)
+{
+    MIDIEntityRef found = 0;
+    ItemCount idx = 0;
+    pthread_mutex_lock(&g_midi_lock);
+    cm_obj_t *d = cm_find_locked(device);
+    if (d != NULL && d->kind == CM_OBJ_DEVICE) {
+        for (size_t i = 0; i < g_object_count; i++) {
+            if (g_objects[i]->kind == CM_OBJ_ENTITY &&
+                g_objects[i]->parent_ref == device) {
+                if (idx == entityIndex0) {
+                    found = g_objects[i]->ref;
+                    break;
+                }
+                idx++;
+            }
+        }
+    }
+    pthread_mutex_unlock(&g_midi_lock);
+    return found;
+}
+
+static ItemCount cm_entity_endpoint_count(MIDIEntityRef entity, cm_obj_kind_t want)
+{
+    pthread_mutex_lock(&g_midi_lock);
+    cm_obj_t *e = cm_find_locked(entity);
+    ItemCount count = 0;
+    if (e != NULL && e->kind == CM_OBJ_ENTITY) {
+        for (size_t i = 0; i < g_object_count; i++) {
+            if (g_objects[i]->kind == want && g_objects[i]->parent_ref == entity) {
+                count++;
+            }
+        }
+    }
+    pthread_mutex_unlock(&g_midi_lock);
+    return count;
+}
+
+static MIDIEndpointRef cm_entity_endpoint_at(MIDIEntityRef entity, cm_obj_kind_t want,
+                                             ItemCount index0)
+{
+    MIDIEndpointRef found = 0;
+    ItemCount idx = 0;
+    pthread_mutex_lock(&g_midi_lock);
+    cm_obj_t *e = cm_find_locked(entity);
+    if (e != NULL && e->kind == CM_OBJ_ENTITY) {
+        for (size_t i = 0; i < g_object_count; i++) {
+            if (g_objects[i]->kind == want && g_objects[i]->parent_ref == entity) {
+                if (idx == index0) {
+                    found = g_objects[i]->ref;
+                    break;
+                }
+                idx++;
+            }
+        }
+    }
+    pthread_mutex_unlock(&g_midi_lock);
+    return found;
+}
+
+ItemCount MIDIEntityGetNumberOfSources(MIDIEntityRef entity)
+{
+    return cm_entity_endpoint_count(entity, CM_OBJ_SOURCE);
+}
+
+MIDIEndpointRef MIDIEntityGetSource(MIDIEntityRef entity, ItemCount sourceIndex0)
+{
+    return cm_entity_endpoint_at(entity, CM_OBJ_SOURCE, sourceIndex0);
+}
+
+ItemCount MIDIEntityGetNumberOfDestinations(MIDIEntityRef entity)
+{
+    return cm_entity_endpoint_count(entity, CM_OBJ_DESTINATION);
+}
+
+MIDIEndpointRef MIDIEntityGetDestination(MIDIEntityRef entity, ItemCount destIndex0)
+{
+    return cm_entity_endpoint_at(entity, CM_OBJ_DESTINATION, destIndex0);
+}
+
+OSStatus MIDIEntityGetDevice(MIDIEntityRef inEntity, MIDIDeviceRef *outDevice)
+{
+    if (outDevice != NULL) {
+        *outDevice = 0;
+    }
+    pthread_mutex_lock(&g_midi_lock);
+    cm_obj_t *e = cm_find_locked(inEntity);
+    if (e == NULL || e->kind != CM_OBJ_ENTITY || e->parent_ref == 0) {
+        pthread_mutex_unlock(&g_midi_lock);
+        return kMIDIObjectNotFound;
+    }
+    MIDIDeviceRef dev = e->parent_ref;
+    pthread_mutex_unlock(&g_midi_lock);
+    if (outDevice != NULL) {
+        *outDevice = dev;
+    }
+    return noErr;
+}
+
+OSStatus MIDIEndpointGetEntity(MIDIEndpointRef inEndpoint, MIDIEntityRef *outEntity)
+{
+    if (outEntity != NULL) {
+        *outEntity = 0;
+    }
+    pthread_mutex_lock(&g_midi_lock);
+    cm_obj_t *e = cm_find_locked(inEndpoint);
+    if (e == NULL || (e->kind != CM_OBJ_SOURCE && e->kind != CM_OBJ_DESTINATION) ||
+        e->parent_ref == 0) {
+        pthread_mutex_unlock(&g_midi_lock);
+        return kMIDIObjectNotFound;
+    }
+    MIDIEntityRef ent = e->parent_ref;
+    pthread_mutex_unlock(&g_midi_lock);
+    if (outEntity != NULL) {
+        *outEntity = ent;
+    }
+    return noErr;
+}
+
+ItemCount MIDIGetNumberOfExternalDevices(void)
+{
+    ItemCount count = 0;
+    pthread_mutex_lock(&g_midi_lock);
+    for (size_t i = 0; i < g_object_count; i++) {
+        if (g_objects[i]->kind == CM_OBJ_DEVICE && g_objects[i]->is_external) {
+            count++;
+        }
+    }
+    pthread_mutex_unlock(&g_midi_lock);
+    return count;
+}
+
+MIDIDeviceRef MIDIGetExternalDevice(ItemCount deviceIndex0)
+{
+    ItemCount idx = 0;
+    MIDIDeviceRef found = 0;
+    pthread_mutex_lock(&g_midi_lock);
+    for (size_t i = 0; i < g_object_count; i++) {
+        if (g_objects[i]->kind == CM_OBJ_DEVICE && g_objects[i]->is_external) {
+            if (idx == deviceIndex0) {
+                found = g_objects[i]->ref;
+                break;
+            }
+            idx++;
+        }
+    }
+    pthread_mutex_unlock(&g_midi_lock);
+    return found;
+}
+
+OSStatus MIDIEndpointSetRefCons(MIDIEndpointRef endpt, void *ref1, void *ref2)
+{
+    pthread_mutex_lock(&g_midi_lock);
+    cm_obj_t *e = cm_find_locked(endpt);
+    if (e == NULL || (e->kind != CM_OBJ_SOURCE && e->kind != CM_OBJ_DESTINATION) ||
+        !e->is_driver_endpoint) {
+        pthread_mutex_unlock(&g_midi_lock);
+        return paramErr;
+    }
+    e->ref1 = ref1;
+    e->ref2 = ref2;
+    pthread_mutex_unlock(&g_midi_lock);
+    return noErr;
+}
+
+OSStatus MIDIEndpointGetRefCons(MIDIEndpointRef endpt, void **ref1, void **ref2)
+{
+    pthread_mutex_lock(&g_midi_lock);
+    cm_obj_t *e = cm_find_locked(endpt);
+    if (e == NULL || (e->kind != CM_OBJ_SOURCE && e->kind != CM_OBJ_DESTINATION) ||
+        !e->is_driver_endpoint) {
+        pthread_mutex_unlock(&g_midi_lock);
+        return paramErr;
+    }
+    if (ref1 != NULL) {
+        *ref1 = e->ref1;
+    }
+    if (ref2 != NULL) {
+        *ref2 = e->ref2;
+    }
+    pthread_mutex_unlock(&g_midi_lock);
+    return noErr;
+}
+
 /* ---------- Properties ---------- */
 
 OSStatus MIDIObjectGetStringProperty(MIDIObjectRef obj, CFStringRef propertyID, CFStringRef *str)
@@ -880,6 +1213,178 @@ OSStatus MIDIObjectSetIntegerProperty(MIDIObjectRef obj, CFStringRef propertyID,
     return st;
 }
 
+OSStatus MIDIObjectGetDataProperty(MIDIObjectRef obj, CFStringRef propertyID,
+                                  CFDataRef *outData)
+{
+    if (outData == NULL) {
+        return paramErr;
+    }
+    *outData = NULL;
+    if (propertyID == NULL) {
+        return kMIDIUnknownProperty;
+    }
+    pthread_mutex_lock(&g_midi_lock);
+    cm_obj_t *o = cm_find_locked(obj);
+    if (o == NULL) {
+        pthread_mutex_unlock(&g_midi_lock);
+        return kMIDIObjectNotFound;
+    }
+    cm_prop_t *p = cm_props_find(&o->props, propertyID);
+    if (p == NULL) {
+        pthread_mutex_unlock(&g_midi_lock);
+        return kMIDIUnknownProperty;
+    }
+    if (p->kind != CM_PROP_DATA) {
+        pthread_mutex_unlock(&g_midi_lock);
+        return kMIDIWrongPropertyType;
+    }
+    *outData = CFDataCreateCopy(kCFAllocatorDefault, (CFDataRef)p->obj_val);
+    pthread_mutex_unlock(&g_midi_lock);
+    return *outData != NULL ? noErr : memFullErr;
+}
+
+OSStatus MIDIObjectSetDataProperty(MIDIObjectRef obj, CFStringRef propertyID, CFDataRef data)
+{
+    if (propertyID == NULL || data == NULL) {
+        return paramErr;
+    }
+    pthread_mutex_lock(&g_midi_lock);
+    cm_obj_t *o = cm_find_locked(obj);
+    if (o == NULL) {
+        pthread_mutex_unlock(&g_midi_lock);
+        return kMIDIObjectNotFound;
+    }
+    OSStatus st = cm_props_set_obj(&o->props, propertyID, data, CM_PROP_DATA);
+    pthread_mutex_unlock(&g_midi_lock);
+    return st;
+}
+
+OSStatus MIDIObjectGetDictionaryProperty(MIDIObjectRef obj, CFStringRef propertyID,
+                                         CFDictionaryRef *outDict)
+{
+    if (outDict == NULL) {
+        return paramErr;
+    }
+    *outDict = NULL;
+    if (propertyID == NULL) {
+        return kMIDIUnknownProperty;
+    }
+    pthread_mutex_lock(&g_midi_lock);
+    cm_obj_t *o = cm_find_locked(obj);
+    if (o == NULL) {
+        pthread_mutex_unlock(&g_midi_lock);
+        return kMIDIObjectNotFound;
+    }
+    cm_prop_t *p = cm_props_find(&o->props, propertyID);
+    if (p == NULL) {
+        pthread_mutex_unlock(&g_midi_lock);
+        return kMIDIUnknownProperty;
+    }
+    if (p->kind != CM_PROP_DICT) {
+        pthread_mutex_unlock(&g_midi_lock);
+        return kMIDIWrongPropertyType;
+    }
+    CFTypeRef copy = CFPropertyListCreateDeepCopy(kCFAllocatorDefault, p->obj_val,
+                                                   kCFPropertyListImmutable);
+    *outDict = (CFDictionaryRef)copy;
+    pthread_mutex_unlock(&g_midi_lock);
+    return *outDict != NULL ? noErr : memFullErr;
+}
+
+OSStatus MIDIObjectSetDictionaryProperty(MIDIObjectRef obj, CFStringRef propertyID,
+                                         CFDictionaryRef dict)
+{
+    if (propertyID == NULL || dict == NULL) {
+        return paramErr;
+    }
+    pthread_mutex_lock(&g_midi_lock);
+    cm_obj_t *o = cm_find_locked(obj);
+    if (o == NULL) {
+        pthread_mutex_unlock(&g_midi_lock);
+        return kMIDIObjectNotFound;
+    }
+    OSStatus st = cm_props_set_obj(&o->props, propertyID, dict, CM_PROP_DICT);
+    pthread_mutex_unlock(&g_midi_lock);
+    return st;
+}
+
+OSStatus MIDIObjectGetProperties(MIDIObjectRef obj, CFPropertyListRef *outProperties,
+                                 Boolean deep)
+{
+    (void)deep;
+    if (outProperties == NULL) {
+        return paramErr;
+    }
+    *outProperties = NULL;
+    pthread_mutex_lock(&g_midi_lock);
+    cm_obj_t *o = cm_find_locked(obj);
+    if (o == NULL) {
+        pthread_mutex_unlock(&g_midi_lock);
+        return kMIDIObjectNotFound;
+    }
+    CFMutableDictionaryRef dict = CFDictionaryCreateMutable(
+        kCFAllocatorDefault, (CFIndex)o->props.count + 4,
+        &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    if (dict == NULL) {
+        pthread_mutex_unlock(&g_midi_lock);
+        return memFullErr;
+    }
+    for (size_t i = 0; i < o->props.count; i++) {
+        cm_prop_t *p = &o->props.items[i];
+        if (p->key == NULL) {
+            continue;
+        }
+        CFTypeRef val = NULL;
+        switch (p->kind) {
+        case CM_PROP_STRING:
+            val = p->str_val ? CFStringCreateCopy(kCFAllocatorDefault, p->str_val) : NULL;
+            break;
+        case CM_PROP_INT: {
+            SInt32 v = p->int_val;
+            val = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &v);
+            break;
+        }
+        case CM_PROP_DATA:
+            val = p->obj_val ? CFDataCreateCopy(kCFAllocatorDefault, (CFDataRef)p->obj_val) : NULL;
+            break;
+        case CM_PROP_DICT:
+            val = p->obj_val ? CFPropertyListCreateDeepCopy(kCFAllocatorDefault, p->obj_val,
+                                                             kCFPropertyListImmutable) : NULL;
+            break;
+        default:
+            break;
+        }
+        if (val != NULL) {
+            CFDictionarySetValue(dict, p->key, val);
+            CFRelease(val);
+        }
+    }
+    pthread_mutex_unlock(&g_midi_lock);
+    *outProperties = (CFPropertyListRef)dict;
+    return noErr;
+}
+
+OSStatus MIDIObjectRemoveProperty(MIDIObjectRef obj, CFStringRef propertyID)
+{
+    if (propertyID == NULL) {
+        return paramErr;
+    }
+    pthread_mutex_lock(&g_midi_lock);
+    cm_obj_t *o = cm_find_locked(obj);
+    if (o == NULL) {
+        pthread_mutex_unlock(&g_midi_lock);
+        return kMIDIObjectNotFound;
+    }
+    cm_prop_t *p = cm_props_find(&o->props, propertyID);
+    if (p == NULL) {
+        pthread_mutex_unlock(&g_midi_lock);
+        return kMIDIUnknownProperty;
+    }
+    cm_props_remove(&o->props, propertyID);
+    pthread_mutex_unlock(&g_midi_lock);
+    return noErr;
+}
+
 OSStatus MIDIObjectFindByUniqueID(MIDIUniqueID inUniqueID, MIDIObjectRef *outObject,
                                   MIDIObjectType *outObjectType)
 {
@@ -903,6 +1408,8 @@ OSStatus MIDIObjectFindByUniqueID(MIDIUniqueID inUniqueID, MIDIObjectRef *outObj
     pthread_mutex_unlock(&g_midi_lock);
     return kMIDIObjectNotFound;
 }
+
+static void cm_thru_route(MIDIEndpointRef src, const MIDIPacketList *pktlist);
 
 /* ---------- I/O ---------- */
 
@@ -977,6 +1484,7 @@ OSStatus MIDIReceived(MIDIEndpointRef src, const MIDIPacketList *pktlist)
     if (targets != stack_targets) {
         free(targets);
     }
+    cm_thru_route(src, pktlist);
     return noErr;
 }
 
@@ -1123,4 +1631,359 @@ MIDIPacket *MIDIPacketListAdd(MIDIPacketList *pktlist, ByteCount listSize, MIDIP
     }
     pktlist->numPackets++;
     return next;
+}
+
+/* ---------- Thru connections ---------- */
+
+typedef struct {
+    MIDIThruConnectionRef ref;
+    CFStringRef owner;
+    CFDataRef params;
+} cm_thru_t;
+
+static cm_thru_t *g_thrus = NULL;
+static size_t g_thru_count = 0;
+static size_t g_thru_cap = 0;
+static MIDIObjectRef g_next_thru_ref = 1;
+
+static MIDIThruConnectionRef cm_alloc_thru_ref_locked(void)
+{
+    MIDIObjectRef r = g_next_thru_ref++;
+    if (r == 0) {
+        r = g_next_thru_ref++;
+    }
+    while (cm_find_locked(r) != NULL) {
+        r = g_next_thru_ref++;
+    }
+    return r;
+}
+
+static cm_thru_t *cm_find_thru_locked(MIDIThruConnectionRef ref)
+{
+    for (size_t i = 0; i < g_thru_count; i++) {
+        if (g_thrus[i].ref == ref) {
+            return &g_thrus[i];
+        }
+    }
+    return NULL;
+}
+
+void MIDIThruConnectionParamsInitialize(MIDIThruConnectionParams *inConnectionParams)
+{
+    if (inConnectionParams == NULL) {
+        return;
+    }
+    memset(inConnectionParams, 0, sizeof(*inConnectionParams));
+    for (int i = 0; i < 16; i++) {
+        inConnectionParams->channelMap[i] = (UInt8)i;
+    }
+}
+
+OSStatus MIDIThruConnectionCreate(CFStringRef inPersistentOwnerID,
+                                  CFDataRef inConnectionParams,
+                                  MIDIThruConnectionRef *outConnection)
+{
+    if (outConnection == NULL) {
+        return paramErr;
+    }
+    *outConnection = 0;
+    if (inConnectionParams == NULL ||
+        CFDataGetLength(inConnectionParams) < (CFIndex)sizeof(MIDIThruConnectionParams)) {
+        return paramErr;
+    }
+    CFIndex len = CFDataGetLength(inConnectionParams);
+    const UInt8 *bytes = CFDataGetBytePtr(inConnectionParams);
+    if (bytes == NULL) {
+        return paramErr;
+    }
+    MIDIThruConnectionParams hdr;
+    memcpy(&hdr, bytes, sizeof(hdr));
+    if (hdr.numSources > kMIDIThruConnection_MaxEndpoints ||
+        hdr.numDestinations > kMIDIThruConnection_MaxEndpoints ||
+        (size_t)len < sizeof(MIDIThruConnectionParams) +
+                           (size_t)hdr.numControlTransforms * sizeof(MIDIControlTransform) +
+                           (size_t)hdr.numMaps * sizeof(MIDIValueMap)) {
+        return paramErr;
+    }
+    CFDataRef copy = CFDataCreate(kCFAllocatorDefault, bytes, len);
+    if (copy == NULL) {
+        return memFullErr;
+    }
+    CFStringRef own = inPersistentOwnerID != NULL
+                          ? CFStringCreateCopy(kCFAllocatorDefault, inPersistentOwnerID)
+                          : NULL;
+    if (inPersistentOwnerID != NULL && own == NULL) {
+        CFRelease(copy);
+        return memFullErr;
+    }
+    pthread_mutex_lock(&g_midi_lock);
+    if (g_thru_count == g_thru_cap) {
+        size_t new_cap = g_thru_cap == 0 ? 8 : g_thru_cap * 2;
+        cm_thru_t *grown = realloc(g_thrus, new_cap * sizeof(cm_thru_t));
+        if (grown == NULL) {
+            pthread_mutex_unlock(&g_midi_lock);
+            if (own != NULL) CFRelease(own);
+            CFRelease(copy);
+            return memFullErr;
+        }
+        g_thrus = grown;
+        g_thru_cap = new_cap;
+    }
+    MIDIThruConnectionRef ref = cm_alloc_thru_ref_locked();
+    cm_thru_t *t = &g_thrus[g_thru_count++];
+    t->ref = ref;
+    t->owner = own;
+    t->params = copy;
+    pthread_mutex_unlock(&g_midi_lock);
+    *outConnection = ref;
+    return noErr;
+}
+
+OSStatus MIDIThruConnectionDispose(MIDIThruConnectionRef connection)
+{
+    pthread_mutex_lock(&g_midi_lock);
+    for (size_t i = 0; i < g_thru_count; i++) {
+        if (g_thrus[i].ref == connection) {
+            if (g_thrus[i].owner != NULL) CFRelease(g_thrus[i].owner);
+            if (g_thrus[i].params != NULL) CFRelease(g_thrus[i].params);
+            if (i + 1 < g_thru_count) {
+                memmove(&g_thrus[i], &g_thrus[i + 1],
+                        (g_thru_count - i - 1) * sizeof(cm_thru_t));
+            }
+            g_thru_count--;
+            pthread_mutex_unlock(&g_midi_lock);
+            return noErr;
+        }
+    }
+    pthread_mutex_unlock(&g_midi_lock);
+    return paramErr;
+}
+
+OSStatus MIDIThruConnectionGetParams(MIDIThruConnectionRef connection,
+                                     CFDataRef *outConnectionParams)
+{
+    if (outConnectionParams == NULL) {
+        return paramErr;
+    }
+    *outConnectionParams = NULL;
+    pthread_mutex_lock(&g_midi_lock);
+    cm_thru_t *t = cm_find_thru_locked(connection);
+    if (t == NULL) {
+        pthread_mutex_unlock(&g_midi_lock);
+        return paramErr;
+    }
+    CFDataRef copy = CFDataCreateCopy(kCFAllocatorDefault, t->params);
+    pthread_mutex_unlock(&g_midi_lock);
+    if (copy == NULL) {
+        return memFullErr;
+    }
+    *outConnectionParams = copy;
+    return noErr;
+}
+
+OSStatus MIDIThruConnectionSetParams(MIDIThruConnectionRef connection,
+                                     CFDataRef inConnectionParams)
+{
+    if (inConnectionParams == NULL ||
+        CFDataGetLength(inConnectionParams) < (CFIndex)sizeof(MIDIThruConnectionParams)) {
+        return paramErr;
+    }
+    const UInt8 *bytes = CFDataGetBytePtr(inConnectionParams);
+    CFIndex len = CFDataGetLength(inConnectionParams);
+    if (bytes == NULL) {
+        return paramErr;
+    }
+    MIDIThruConnectionParams hdr;
+    memcpy(&hdr, bytes, sizeof(hdr));
+    if (hdr.numSources > kMIDIThruConnection_MaxEndpoints ||
+        hdr.numDestinations > kMIDIThruConnection_MaxEndpoints ||
+        (size_t)len < sizeof(MIDIThruConnectionParams) +
+                           (size_t)hdr.numControlTransforms * sizeof(MIDIControlTransform) +
+                           (size_t)hdr.numMaps * sizeof(MIDIValueMap)) {
+        return paramErr;
+    }
+    CFDataRef copy = CFDataCreate(kCFAllocatorDefault, bytes, len);
+    if (copy == NULL) {
+        return memFullErr;
+    }
+    pthread_mutex_lock(&g_midi_lock);
+    cm_thru_t *t = cm_find_thru_locked(connection);
+    if (t == NULL) {
+        pthread_mutex_unlock(&g_midi_lock);
+        CFRelease(copy);
+        return paramErr;
+    }
+    CFRelease(t->params);
+    t->params = copy;
+    pthread_mutex_unlock(&g_midi_lock);
+    return noErr;
+}
+
+OSStatus MIDIThruConnectionFind(CFStringRef inPersistentOwnerID, CFDataRef *outConnectionList)
+{
+    if (outConnectionList == NULL || inPersistentOwnerID == NULL) {
+        return paramErr;
+    }
+    *outConnectionList = NULL;
+    CFMutableDataRef out = CFDataCreateMutable(kCFAllocatorDefault, 0);
+    if (out == NULL) {
+        return memFullErr;
+    }
+    pthread_mutex_lock(&g_midi_lock);
+    for (size_t i = 0; i < g_thru_count; i++) {
+        CFStringRef owner = g_thrus[i].owner;
+        if (owner != NULL && CFStringCompare(owner, inPersistentOwnerID, 0) == kCFCompareEqualTo) {
+            UInt32 r = g_thrus[i].ref;
+            CFDataAppendBytes(out, (const UInt8 *)&r, (CFIndex)sizeof(r));
+        }
+    }
+    pthread_mutex_unlock(&g_midi_lock);
+    *outConnectionList = out;
+    return noErr;
+}
+
+static bool cm_thru_endpoint_matches_locked(const MIDIThruConnectionEndpoint *ep,
+                                            MIDIEndpointRef ref)
+{
+    if (ep->endpointRef == ref) {
+        return true;
+    }
+    if (ep->uniqueID != kMIDIInvalidUniqueID) {
+        cm_obj_t *o = cm_find_locked(ref);
+        if (o != NULL && o->unique_id == ep->uniqueID) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void cm_thru_route(MIDIEndpointRef src, const MIDIPacketList *pktlist)
+{
+    /* Snapshot matching destinations under the lock, then deliver. */
+    MIDIReadProc procs[16];
+    void *proc_refs[16];
+    MIDIReadBlock blocks[16];
+    void *block_refs[16];
+    size_t n = 0;
+    pthread_mutex_lock(&g_midi_lock);
+    for (size_t i = 0; i < g_thru_count && n < 16; i++) {
+        CFDataRef data = g_thrus[i].params;
+        if (data == NULL || CFDataGetLength(data) < (CFIndex)sizeof(MIDIThruConnectionParams)) {
+            continue;
+        }
+        MIDIThruConnectionParams p;
+        memcpy(&p, CFDataGetBytePtr(data), sizeof(p));
+        bool matched = false;
+        for (UInt32 s = 0; s < p.numSources && s < kMIDIThruConnection_MaxEndpoints; s++) {
+            if (cm_thru_endpoint_matches_locked(&p.sources[s], src)) {
+                matched = true;
+                break;
+            }
+        }
+        if (!matched) {
+            continue;
+        }
+        for (UInt32 d = 0; d < p.numDestinations && d < kMIDIThruConnection_MaxEndpoints && n < 16;
+             d++) {
+            MIDIEndpointRef dest = p.destinations[d].endpointRef;
+            cm_obj_t *o = cm_find_locked(dest);
+            if (o == NULL && p.destinations[d].uniqueID != kMIDIInvalidUniqueID) {
+                for (size_t j = 0; j < g_object_count; j++) {
+                    if (g_objects[j]->unique_id == p.destinations[d].uniqueID) {
+                        o = g_objects[j];
+                        break;
+                    }
+                }
+            }
+            if (o == NULL || o->kind != CM_OBJ_DESTINATION) {
+                continue;
+            }
+            if (o->read_proc != NULL) {
+                procs[n] = o->read_proc;
+                proc_refs[n] = o->read_refcon;
+            } else {
+                procs[n] = NULL;
+                proc_refs[n] = NULL;
+            }
+            if (o->read_block != NULL) {
+                blocks[n] = Block_copy(o->read_block);
+                block_refs[n] = NULL;
+            } else {
+                blocks[n] = NULL;
+                block_refs[n] = NULL;
+            }
+            n++;
+        }
+    }
+    pthread_mutex_unlock(&g_midi_lock);
+    for (size_t i = 0; i < n; i++) {
+        if (procs[i] != NULL) {
+            procs[i](pktlist, proc_refs[i], NULL);
+        }
+        if (blocks[i] != NULL) {
+            blocks[i](pktlist, block_refs[i]);
+            Block_release(blocks[i]);
+        }
+    }
+}
+
+OSStatus MIDISendSysex(MIDISysexSendRequest *request)
+{
+    if (request == NULL) {
+        return paramErr;
+    }
+    pthread_mutex_lock(&g_midi_lock);
+    cm_obj_t *d = cm_find_locked(request->destination);
+    if (d == NULL) {
+        pthread_mutex_unlock(&g_midi_lock);
+        return kMIDIUnknownEndpoint;
+    }
+    if (d->kind != CM_OBJ_DESTINATION) {
+        pthread_mutex_unlock(&g_midi_lock);
+        return kMIDIWrongEndpointType;
+    }
+    MIDIReadProc read_proc = d->read_proc;
+    void *read_refcon = d->read_refcon;
+    MIDIReadBlock read_block = d->read_block != NULL ? Block_copy(d->read_block) : NULL;
+    pthread_mutex_unlock(&g_midi_lock);
+    if (request->bytesToSend > 0 && request->data == NULL) {
+        if (read_block != NULL) Block_release(read_block);
+        return paramErr;
+    }
+    UInt32 len = request->bytesToSend;
+    if (len > 65535u) {
+        len = 65535u;
+    }
+    if (len > 0 && (read_proc != NULL || read_block != NULL)) {
+        size_t extra = len > 256u ? len - 256u : 0;
+        MIDIPacketList *pl = calloc(1, sizeof(MIDIPacketList) + extra);
+        if (pl == NULL) {
+            if (read_block != NULL) Block_release(read_block);
+            return memFullErr;
+        }
+        MIDIPacket *p = MIDIPacketListInit(pl);
+        p = MIDIPacketListAdd(pl, sizeof(MIDIPacketList) + extra, p, 0, len, request->data);
+        if (p == NULL) {
+            free(pl);
+            if (read_block != NULL) Block_release(read_block);
+            return memFullErr;
+        }
+        if (read_proc != NULL) {
+            read_proc(pl, read_refcon, NULL);
+        }
+        if (read_block != NULL) {
+            read_block(pl, NULL);
+        }
+        free(pl);
+    }
+    if (read_block != NULL) {
+        Block_release(read_block);
+    }
+    request->data = request->data + request->bytesToSend;
+    request->bytesToSend = 0;
+    request->complete = true;
+    if (request->completionProc != NULL) {
+        request->completionProc(request);
+    }
+    return noErr;
 }
