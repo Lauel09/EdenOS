@@ -1,11 +1,11 @@
 /*
  * SPDX-License-Identifier: MPL-2.0
  *
- * IO80211VirtualRadio.cpp -- In-kernel simulated 802.11 radio and WPA2-PSK/WPA3-SAE AP peer.
+ * IO80211VirtualRadio.cpp -- In-kernel simulated 802.11 radio and WPA2-PSK/WPA3 placeholder AP peer.
  *
  * Implements a self-contained, strictly MPL-2.0/BSD-clean IEEE 802.11i AP Authenticator:
  *   - SHA-1, HMAC-SHA1, PBKDF2-SHA1 (4096 iter), IEEE 802.11i PRF-384
- *   - SHA-256, HMAC-SHA256 and WPA3-SAE PMK derivation
+ *   - SHA-256, HMAC-SHA256 and WPA3 placeholder PMK derivation (not SAE)
  *   - AES-128 block cipher, RFC 3394 AES-128 Key Wrap, AES-128-CCMP
  *   - Full EAPOL-Key 4-way handshake (M1 -> M2 MIC verify -> M3 wrapped GTK -> M4 MIC verify)
  *   - AES-128-CCMP data-frame encryption/decryption loopback verification
@@ -158,7 +158,7 @@ static void vr_hmac_sha1(const uint8_t *key, size_t keylen,
 }
 
 /* ============================================================================
- * SHA-256, HMAC-SHA256 and WPA3-SAE PMK derivation
+ * SHA-256, HMAC-SHA256 and WPA3 placeholder PMK derivation (not SAE)
  * ============================================================================ */
 
 struct vr_sha256_ctx {
@@ -294,6 +294,7 @@ static void vr_hmac_sha256(const uint8_t *key, size_t keylen,
     vr_sha256_final(&c, out);
 }
 
+/* Placeholder WPA3-Personal PMK (not IEEE 802.11 SAE: no commit/confirm exchange). */
 static void vr_wpa3_sae_derive_pmk(const char *passphrase,
                                    const uint8_t *ssid, size_t ssid_len,
                                    const uint8_t aa[6], const uint8_t spa[6],
@@ -605,7 +606,7 @@ static const uint8_t kRsnIeWpa2Psk[22] = {
     0x00, 0x00              /* RSN Capabilities */
 };
 
-/* WPA3-SAE (CCMP group + CCMP pairwise + AKM SAE 00-0F-AC:8, MFP required) */
+/* WPA3 placeholder profile (CCMP group/pairwise, AKM SAE selector 00-0F-AC:8, MFP required; no SAE commit/confirm exchange) */
 static const uint8_t kRsnIeWpa3Sae[22] = {
     0x30, 0x14,             /* Tag=48 (RSN), Len=20 */
     0x01, 0x00,             /* Version 1 */
@@ -655,7 +656,7 @@ bool IO80211VirtualRadio::start(IOService *provider)
     IOLockUnlock(_wifiLock);
 
     registerService();
-    IOLog("IO80211VirtualRadio: ready (virtual 802.11a/b/g/n/ac radio + WPA2-PSK/WPA3-SAE AP peer)\n");
+    IOLog("IO80211VirtualRadio: ready (virtual 802.11a/b/g/n/ac radio + WPA2-PSK/WPA3 placeholder PMK AP peer, not SAE)\n");
     return true;
 }
 

@@ -5,7 +5,7 @@
  * Year: 2026
  */
 
-/* Issues #211/#212: airportd WPA3 SAE key and nonce failure handling. */
+/* Issues #211/#212: airportd WPA3 placeholder PMK and nonce failure handling. */
 
 #include <stdbool.h>
 #include <stdio.h>
@@ -224,21 +224,21 @@ static void test_random_failure_aborts(void) {
     airportd_test_set_io_ops(NULL);
 }
 
-static void test_wpa3_uses_sae_pmk(void) {
+static void test_wpa3_uses_placeholder_pmk(void) {
     setup_wpa3_state();
     uint8_t wpa2_pmk[32];
     wpa2_derive_pmk("EdenSAE2026!", g_st.ssid, g_st.ssid_len, wpa2_pmk);
-    check("sae_pmk_differs_from_wpa2", memcmp(g_expected_pmk, wpa2_pmk, 32) != 0);
+    check("wpa3_pmk_differs_from_wpa2", memcmp(g_expected_pmk, wpa2_pmk, 32) != 0);
 
     set_test_ops();
     int rc = run_4way_handshake("en0", &g_st, "EdenSAE2026!");
-    check("wpa3_four_way_uses_sae_pmk",
+    check("wpa3_four_way_uses_placeholder_pmk",
           rc == 0 && g_peer_verified && g_m2_seen == 1 && g_m4_seen == 1 && g_key_seen >= 1);
     airportd_test_set_io_ops(NULL);
 }
 
 int main(void) {
-    test_wpa3_uses_sae_pmk();
+    test_wpa3_uses_placeholder_pmk();
     test_random_failure_aborts();
     printf("airportd_handshake_test fails=%d\n", g_fails);
     return g_fails ? 1 : 0;

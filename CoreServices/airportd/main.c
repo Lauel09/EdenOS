@@ -5,7 +5,7 @@
  *
  * Manages IO80211Family Wi-Fi interfaces, radio power, SSID scanning,
  * saved network profiles, and real WPA2-PSK 4-way EAPOL handshakes +
- * AES-CCMP key installation / WPA3-SAE key derivation.
+ * AES-CCMP key installation / WPA3-Personal placeholder key derivation (not SAE).
  * Logs structured lifecycle & handshake events to logd via os_log.
  */
 
@@ -165,7 +165,7 @@ static void save_profile(const char *ssid, uint32_t security)
     fclose(f);
 }
 
-/* --- Real 4-way WPA2-PSK / WPA3-SAE EAPOL Handshake Supplicant --- */
+/* --- 4-way WPA2-PSK / WPA3-Personal placeholder EAPOL supplicant (no SAE exchange) --- */
 
 static int run_4way_handshake(const char *ifname,
                               const struct io80211_state_info *st,
@@ -177,7 +177,7 @@ static int run_4way_handshake(const char *ifname,
         if (wpa3_sae_derive_pmk(passphrase, st->ssid, st->ssid_len, st->bssid, st->mac_addr, pmk,
                                 pmkid) != 0)
             return EIO;
-        APD_LOG_INFO("airportd: WPA3-SAE PMK/PMKID derived for %s", ifname);
+        APD_LOG_INFO("airportd: WPA3 placeholder PMK/PMKID derived (not SAE) for %s", ifname);
     } else {
         if (wpa2_derive_pmk(passphrase, st->ssid, st->ssid_len, pmk) != 0)
             return EIO;
