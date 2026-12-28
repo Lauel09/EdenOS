@@ -477,3 +477,6 @@ tier0 | UNIT-SCROLL-EVENT | host | sh tools/fleet/verify-code.sh --asan tools/te
 tier0 | APITEST-SCROLL-PHASE-REF | host | sh -c 'SDK=$(xcrun --show-sdk-path); clang -arch arm64 -mmacosx-version-min=15.0 -isysroot "$SDK" -Iinclude -framework AppKit -framework Foundation -o /tmp/scroll_event_phase_host tools/tests/apitests/appkit/scroll_event_phase_test.m && /tmp/scroll_event_phase_host'
 tier2 | LIVE-146-atlas-window-close | arm64 | sh tools/tests/HB-LIVE-146-atlas-window-close-gate.sh --arch {ARCH}
 tier2 | LIVE-147-scroll-wheel | arm64 | sh tools/tests/HB-LIVE-147-scroll-wheel-gate.sh --arch {ARCH}
+
+# --- AppKit / SwiftUI bug fixes (#238 #240 #243 #246 #248 #285 #287) ---
+tier1 | APPKIT-document-open-save | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-document-open-save
