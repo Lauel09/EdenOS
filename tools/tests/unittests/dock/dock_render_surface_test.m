@@ -304,9 +304,8 @@ static void run_config(double scale, bool dark, CUIHarmonyThemeFamily family, co
     };
     double hovered_cx_pt = 158.0;
     double min_cx_pt = 0.0;
-    static const dock_tile_kind_t tile_kinds[5] = {
-        DOCK_TILE_PINNED,    DOCK_TILE_PINNED,     DOCK_TILE_PINNED,
-        DOCK_TILE_MINIMIZED, DOCK_TILE_STACK_APPS,
+    static const dock_tile_type_t tile_kinds[5] = {
+        DOCK_TILE_APP, DOCK_TILE_APP, DOCK_TILE_APP, DOCK_TILE_MINIMIZED, DOCK_TILE_FOLDER,
     };
     for (int i = 0; i < 5; i++) {
         if (i == 3) {
@@ -455,6 +454,35 @@ static void run_config(double scale, bool dark, CUIHarmonyThemeFamily family, co
     img_free(&stack);
 }
 
+/* Issue #101: Adding/removing transient apps changes Dock pill width rapidly.
+ * Verify that across 1x/2x x light/dark x modern/classic, resizing the pill
+ * across multiple widths always keeps all 4 corner pixels transparent (alpha=0)
+ * and premultiplied BGRA valid. */
+static void test_pill_resize_preserves_rounded_corners(void) {
+    static const double widths_pt[] = {320.0, 384.0, 448.0, 560.0, 412.0, 320.0};
+    static const double scales[] = {1.0, 2.0};
+    static const bool darks[] = {false, true};
+    static const CUIHarmonyThemeFamily families[] = {
+        CUIHarmonyThemeFamilyModern,
+        CUIHarmonyThemeFamilyClassic,
+    };
+
+    for (size_t si = 0; si < 2; si++) {
+        for (size_t di = 0; di < 2; di++) {
+            for (size_t fi = 0; fi < 2; fi++) {
+                HSUITheme theme;
+                dock_surface_fallback_theme(&theme, darks[di] ? 1 : 0, (uint32_t)families[fi], 0);
+                for (size_t wi = 0; wi < sizeof(widths_pt) / sizeof(widths_pt[0]); wi++) {
+                    img_buf_t b = img_alloc(widths_pt[wi], 62.0, scales[si]);
+                    dock_surface_draw_pill(&b.canvas, &theme);
+                    check_premul_and_corners(&b, "issue101_pill_resize", true);
+                    img_free(&b);
+                }
+            }
+        }
+    }
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         const char *out_dir = getenv("DOCK_RENDER_OUT_DIR");
@@ -480,10 +508,11 @@ int main(int argc, char **argv) {
                 }
             }
         }
+        test_pill_resize_preserves_rounded_corners();
 
         if (g_fails == 0) {
             printf("PASS: dock_render_surface_test (%d configs: 1x/1.5x/2x x light/dark x "
-                   "modern/classic)\n",
+                   "modern/classic + #101 resize corners)\n",
                    total);
             return 0;
         }

@@ -323,15 +323,15 @@ static void test_popup_clears_magnified_icons(void) {
 }
 
 static void test_running_dot_policy(void) {
-    /* App tiles show running dot iff running */
-    CHECK(dock_layout_tile_shows_running_dot(DOCK_TILE_PINNED, 1) == 1,
-          "running pinned app shows running dot");
-    CHECK(dock_layout_tile_shows_running_dot(DOCK_TILE_PINNED, 0) == 0,
-          "stopped pinned app hides running dot");
-    CHECK(dock_layout_tile_shows_running_dot(DOCK_TILE_TRANSIENT, 1) == 1,
-          "running transient app shows running dot");
-    CHECK(dock_layout_tile_shows_running_dot(DOCK_TILE_TRANSIENT, 0) == 0,
-          "stopped transient app hides running dot");
+    /* App and recent-app tiles show running dot iff running */
+    CHECK(dock_layout_tile_shows_running_dot(DOCK_TILE_APP, 1) == 1,
+          "running app shows running dot");
+    CHECK(dock_layout_tile_shows_running_dot(DOCK_TILE_APP, 0) == 0,
+          "stopped app hides running dot");
+    CHECK(dock_layout_tile_shows_running_dot(DOCK_TILE_RECENT_APP, 1) == 1,
+          "running recent app shows running dot");
+    CHECK(dock_layout_tile_shows_running_dot(DOCK_TILE_RECENT_APP, 0) == 0,
+          "stopped recent app hides running dot");
 
     /* Minimized window tiles NEVER show a running dot, even if is_running==1 */
     CHECK(dock_layout_tile_shows_running_dot(DOCK_TILE_MINIMIZED, 1) == 0,
@@ -339,11 +339,40 @@ static void test_running_dot_policy(void) {
     CHECK(dock_layout_tile_shows_running_dot(DOCK_TILE_MINIMIZED, 0) == 0,
           "minimized window tile (is_running=0) must not show running dot");
 
-    /* Folder stacks never show a running dot */
-    CHECK(dock_layout_tile_shows_running_dot(DOCK_TILE_STACK_APPS, 1) == 0,
-          "Applications stack must not show running dot");
-    CHECK(dock_layout_tile_shows_running_dot(DOCK_TILE_STACK_DOWNLOADS, 1) == 0,
-          "Downloads stack must not show running dot");
+    /* Folders, files, and Trash never show a running dot */
+    CHECK(dock_layout_tile_shows_running_dot(DOCK_TILE_FOLDER, 1) == 0,
+          "folder tile must not show running dot");
+    CHECK(dock_layout_tile_shows_running_dot(DOCK_TILE_FILE, 1) == 0,
+          "file tile must not show running dot");
+    CHECK(dock_layout_tile_shows_running_dot(DOCK_TILE_TRASH, 1) == 0,
+          "Trash tile must not show running dot");
+}
+
+static void test_axis_generic_orientations(void) {
+    int groups[] = {0, 0, 0, 1, 2, 2};
+    int n = (int)(sizeof(groups) / sizeof(groups[0]));
+    int seps = dock_layout_count_separators(groups, n);
+
+    const dock_orientation_t orients[] = {DOCK_ORIENT_BOTTOM, DOCK_ORIENT_LEFT, DOCK_ORIENT_RIGHT};
+    for (size_t oi = 0; oi < sizeof(orients) / sizeof(orients[0]); oi++) {
+        dock_layout_metrics_t m;
+        dock_layout_compute_metrics_orient(orients[oi], 1920, 1080, 1.0, 0, n, seps, 0.0,
+                                           DOCK_LAYOUT_MAG_BOOST, &m);
+        dock_layout_tile_t tiles[8];
+        dock_layout_rect_t pill, rest_pill;
+        dock_layout_compute_tiles_anim(&m, groups, n, 0.0f, -1.0f, tiles, &pill, &rest_pill);
+        CHECK(pill.w > 0 && pill.h > 0, "orientation %d produces non-empty pill", (int)orients[oi]);
+        for (int i = 0; i < n; i++) {
+            int sx = m.dock_x + tiles[i].local_x;
+            int sy = m.dock_y + tiles[i].local_y;
+            CHECK(dock_layout_hit_tile(&m, tiles, n, &pill, 0, sx, sy) == i,
+                  "orientation %d hits tile %d at center", (int)orients[oi], i);
+        }
+        if (orients[oi] == DOCK_ORIENT_LEFT)
+            CHECK(m.dock_x < 20, "left dock anchored near left edge");
+        if (orients[oi] == DOCK_ORIENT_RIGHT)
+            CHECK(m.dock_x + m.dock_w >= 1900, "right dock anchored near right edge");
+    }
 }
 
 int main(void) {
@@ -353,6 +382,7 @@ int main(void) {
     test_hover_anchoring_and_hit_testing();
     test_popup_clears_magnified_icons();
     test_running_dot_policy();
+    test_axis_generic_orientations();
 
     printf("dock_layout_hit_test: pass=%d fail=%d\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
