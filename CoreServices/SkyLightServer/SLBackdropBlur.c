@@ -55,17 +55,17 @@ void sl_backdrop_get_preset(int32_t material, sl_backdrop_preset_t *out) {
         out->dark_tint_alpha = classic ? 0.78f : 0.70f;
         break;
     case SL_BACKDROP_MATERIAL_MENU:
-        out->blur_radius = 22.0f;
-        out->saturation = 1.24f;
+        out->blur_radius = 5.0f;
+        out->saturation = 1.80f;
         out->corner_radius = classic ? 5.0f : 9.0f;
-        out->light_r = classic ? 244 : 250;
-        out->light_g = classic ? 241 : 247;
-        out->light_b = classic ? 234 : 242;
-        out->light_tint_alpha = classic ? 0.68f : 0.56f;
-        out->dark_r = classic ? 40 : 35;
-        out->dark_g = classic ? 37 : 33;
-        out->dark_b = classic ? 33 : 30;
-        out->dark_tint_alpha = classic ? 0.68f : 0.58f;
+        out->light_r = classic ? 244 : 247;
+        out->light_g = classic ? 241 : 238;
+        out->light_b = classic ? 234 : 255;
+        out->light_tint_alpha = classic ? 0.68f : 0.75f;
+        out->dark_r = classic ? 40 : 20;
+        out->dark_g = classic ? 37 : 22;
+        out->dark_b = classic ? 33 : 20;
+        out->dark_tint_alpha = classic ? 0.68f : 0.59f;
         break;
     case SL_BACKDROP_MATERIAL_POPOVER:
         out->blur_radius = 24.0f;
@@ -82,16 +82,16 @@ void sl_backdrop_get_preset(int32_t material, sl_backdrop_preset_t *out) {
         break;
     case SL_BACKDROP_MATERIAL_SIDEBAR:
         out->blur_radius = 20.0f;
-        out->saturation = 1.20f;
-        out->corner_radius = classic ? 6.0f : 10.0f;
-        out->light_r = classic ? 221 : 235;
-        out->light_g = classic ? 216 : 230;
-        out->light_b = classic ? 205 : 220;
-        out->light_tint_alpha = classic ? 0.72f : 0.62f;
-        out->dark_r = classic ? 24 : 21;
-        out->dark_g = classic ? 22 : 20;
-        out->dark_b = classic ? 20 : 18;
-        out->dark_tint_alpha = classic ? 0.72f : 0.64f;
+        out->saturation = 2.20f;
+        out->corner_radius = classic ? 6.0f : 12.0f;
+        out->light_r = classic ? 221 : 224;
+        out->light_g = classic ? 216 : 222;
+        out->light_b = classic ? 205 : 226;
+        out->light_tint_alpha = classic ? 0.72f : 0.94f;
+        out->dark_r = classic ? 24 : 47;
+        out->dark_g = classic ? 22 : 44;
+        out->dark_b = classic ? 20 : 51;
+        out->dark_tint_alpha = classic ? 0.72f : 0.83f;
         break;
     case SL_BACKDROP_MATERIAL_HUD_WINDOW:
         out->blur_radius = 26.0f;
@@ -108,16 +108,16 @@ void sl_backdrop_get_preset(int32_t material, sl_backdrop_preset_t *out) {
         break;
     case SL_BACKDROP_MATERIAL_DOCK:
         out->blur_radius = 26.0f;
-        out->saturation = 1.28f;
-        out->corner_radius = classic ? 6.0f : 16.0f;
+        out->saturation = 1.15f;
+        out->corner_radius = classic ? 6.0f : 21.0f;
         out->light_r = classic ? 233 : 245;
         out->light_g = classic ? 229 : 242;
         out->light_b = classic ? 220 : 236;
-        out->light_tint_alpha = classic ? 0.62f : 0.48f;
+        out->light_tint_alpha = classic ? 0.62f : 0.04f;
         out->dark_r = classic ? 34 : 28;
-        out->dark_g = classic ? 32 : 27;
-        out->dark_b = classic ? 29 : 25;
-        out->dark_tint_alpha = classic ? 0.62f : 0.52f;
+        out->dark_g = classic ? 32 : 30;
+        out->dark_b = classic ? 29 : 32;
+        out->dark_tint_alpha = classic ? 0.62f : 0.10f;
         break;
     case SL_BACKDROP_MATERIAL_FULLSCREEN_UI:
         out->blur_radius = 28.0f;
@@ -884,64 +884,71 @@ static void sl_blur_transform_lowres(const uint8_t *src, int32_t count,
      * floating point with lroundf() is what made a full-window backdrop
      * recomposite take tens of milliseconds; integer multiplies keep the same
      * image while avoiding float conversions in the upsample loop. */
-    int32_t k_r = (int32_t)lroundf(((1.0f - sat) + sat * 0.2126f) * 65536.0f);
-    int32_t k_g = (int32_t)lroundf((sat * 0.7152f) * 65536.0f);
-    int32_t k_b = (int32_t)lroundf((sat * 0.0722f) * 65536.0f);
+    float inv_sat = 1.0f - sat;
+    float lr = 0.2126f * inv_sat;
+    float lg = 0.7152f * inv_sat;
+    float lb = 0.0722f * inv_sat;
     float scale_r = dark_mode ? 0.90f : 0.95f;
     float scale_g = dark_mode ? 0.90f : 0.95f;
     float scale_b = dark_mode ? 0.92f : 0.95f;
-    int32_t add_r_fp = (int32_t)lroundf((dark_mode ? 0.0f : 12.0f) * 65536.0f);
-    int32_t add_g_fp = (int32_t)lroundf((dark_mode ? 0.0f : 12.0f) * 65536.0f);
-    int32_t add_b_fp = (int32_t)lroundf((dark_mode ? 0.0f : 13.0f) * 65536.0f);
-    int32_t cf_rr = (int32_t)lroundf((float)k_r * scale_r);
-    int32_t cf_rg = (int32_t)lroundf((float)k_g * scale_r);
-    int32_t cf_rb = (int32_t)lroundf((float)k_b * scale_r);
-    int32_t cf_gr = (int32_t)lroundf((float)k_r * scale_g);
-    int32_t cf_gg = (int32_t)lroundf((float)k_g * scale_g);
-    int32_t cf_gb = (int32_t)lroundf((float)k_b * scale_g);
-    int32_t cf_br = (int32_t)lroundf((float)k_r * scale_b);
-    int32_t cf_bg = (int32_t)lroundf((float)k_g * scale_b);
-    int32_t cf_bb = (int32_t)lroundf((float)k_b * scale_b);
-    int32_t inv_tint_fp = (int32_t)lroundf(inv_tint * 65536.0f);
+    /* Fold the colour calibration, intermediate clamp bounds and final tint
+     * alpha into the saturation matrix.  Clamping each pre-tint channel to
+     * [0, 255] then blending with the tint is the same as clamping the folded
+     * output to [tint, 255 * (1 - tint_alpha) + tint]. */
+    float kr = (lr + sat) * scale_r;
+    float kg = lg * scale_r;
+    float kb = lb * scale_r;
+    float gr = lr * scale_g;
+    float gg = (lg + sat) * scale_g;
+    float gb = lb * scale_g;
+    float br = lr * scale_b;
+    float bg = lg * scale_b;
+    float bb = (lb + sat) * scale_b;
+    int32_t m_rr = (int32_t)lroundf(kr * inv_tint * 65536.0f);
+    int32_t m_rg = (int32_t)lroundf(kg * inv_tint * 65536.0f);
+    int32_t m_rb = (int32_t)lroundf(kb * inv_tint * 65536.0f);
+    int32_t m_gr = (int32_t)lroundf(gr * inv_tint * 65536.0f);
+    int32_t m_gg = (int32_t)lroundf(gg * inv_tint * 65536.0f);
+    int32_t m_gb = (int32_t)lroundf(gb * inv_tint * 65536.0f);
+    int32_t m_br = (int32_t)lroundf(br * inv_tint * 65536.0f);
+    int32_t m_bg = (int32_t)lroundf(bg * inv_tint * 65536.0f);
+    int32_t m_bb = (int32_t)lroundf(bb * inv_tint * 65536.0f);
     int32_t tint_r_fp = (int32_t)lroundf(tr * tint_a * 65536.0f);
     int32_t tint_g_fp = (int32_t)lroundf(tg * tint_a * 65536.0f);
     int32_t tint_b_fp = (int32_t)lroundf(tb * tint_a * 65536.0f);
+    int32_t off_r_fp =
+        (int32_t)lroundf((dark_mode ? 0.0f : 12.0f) * inv_tint * 65536.0f) + tint_r_fp;
+    int32_t off_g_fp =
+        (int32_t)lroundf((dark_mode ? 0.0f : 12.0f) * inv_tint * 65536.0f) + tint_g_fp;
+    int32_t off_b_fp =
+        (int32_t)lroundf((dark_mode ? 0.0f : 13.0f) * inv_tint * 65536.0f) + tint_b_fp;
+    int32_t lo_r = (tint_r_fp + 32768) >> 16;
+    int32_t lo_g = (tint_g_fp + 32768) >> 16;
+    int32_t lo_b = (tint_b_fp + 32768) >> 16;
+    int32_t hi_r = ((int32_t)lroundf(255.0f * inv_tint * 65536.0f) + tint_r_fp + 32768) >> 16;
+    int32_t hi_g = ((int32_t)lroundf(255.0f * inv_tint * 65536.0f) + tint_g_fp + 32768) >> 16;
+    int32_t hi_b = ((int32_t)lroundf(255.0f * inv_tint * 65536.0f) + tint_b_fp + 32768) >> 16;
 
     for (int32_t i = 0; i < count; i++) {
         const uint8_t *sp = src + (size_t)i * 3u;
         int32_t r = sp[0];
         int32_t g = sp[1];
         int32_t b = sp[2];
-        int32_t vr = (cf_rr * r + cf_rg * g + cf_rb * b + add_r_fp + 32768) >> 16;
-        int32_t vg = (cf_gr * r + cf_gg * g + cf_gb * b + add_g_fp + 32768) >> 16;
-        int32_t vb = (cf_br * r + cf_bg * g + cf_bb * b + add_b_fp + 32768) >> 16;
-        if (vr < 0)
-            vr = 0;
-        else if (vr > 255)
-            vr = 255;
-        if (vg < 0)
-            vg = 0;
-        else if (vg > 255)
-            vg = 255;
-        if (vb < 0)
-            vb = 0;
-        else if (vb > 255)
-            vb = 255;
-        int32_t or_ = (vr * inv_tint_fp + tint_r_fp + 32768) >> 16;
-        int32_t og = (vg * inv_tint_fp + tint_g_fp + 32768) >> 16;
-        int32_t ob = (vb * inv_tint_fp + tint_b_fp + 32768) >> 16;
-        if (or_ < 0)
-            or_ = 0;
-        else if (or_ > 255)
-            or_ = 255;
-        if (og < 0)
-            og = 0;
-        else if (og > 255)
-            og = 255;
-        if (ob < 0)
-            ob = 0;
-        else if (ob > 255)
-            ob = 255;
+        int32_t or_ = (m_rr * r + m_rg * g + m_rb * b + off_r_fp + 32768) >> 16;
+        int32_t og = (m_gr * r + m_gg * g + m_gb * b + off_g_fp + 32768) >> 16;
+        int32_t ob = (m_br * r + m_bg * g + m_bb * b + off_b_fp + 32768) >> 16;
+        if (or_ < lo_r)
+            or_ = lo_r;
+        else if (or_ > hi_r)
+            or_ = hi_r;
+        if (og < lo_g)
+            og = lo_g;
+        else if (og > hi_g)
+            og = hi_g;
+        if (ob < lo_b)
+            ob = lo_b;
+        else if (ob > hi_b)
+            ob = hi_b;
         uint8_t *dp = dst + (size_t)i * 3u;
         dp[0] = (uint8_t)or_;
         dp[1] = (uint8_t)og;

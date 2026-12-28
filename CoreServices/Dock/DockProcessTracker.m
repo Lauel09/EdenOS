@@ -23,9 +23,9 @@ void on_sigchld(int sig) {
             g_reap_ring[g_reap_ring_wr] = p;
             g_reap_ring_wr = next;
         }
-        g_child_reap_seq++;
+        g_dock_child_reap_seq++;
     }
-    g_child_exited = 1;
+    g_dock_child_exited = 1;
     dock_notify_sigchld_from_signal();
     errno = saved_errno;
 }
@@ -33,7 +33,7 @@ void on_sigchld(int sig) {
 int dock_reap_children(void) {
     int reaped = 0;
     int status = 0;
-    g_child_exited = 0;
+    g_dock_child_exited = 0;
     while (g_reap_ring_rd != g_reap_ring_wr) {
         pid_t p = g_reap_ring[g_reap_ring_rd];
         g_reap_ring_rd = (g_reap_ring_rd + 1) % DOCK_REAP_RING_SZ;
@@ -44,15 +44,15 @@ int dock_reap_children(void) {
     }
     pid_t p;
     while ((p = waitpid(-1, &status, WNOHANG)) > 0) {
-        g_child_reap_seq++;
+        g_dock_child_reap_seq++;
         dock_note_app_pid_exit(p);
         reaped++;
     }
     return reaped;
 }
 
-pid_t dock_find_pid_for_app(const char *app_name, const char *exec_name, char *out_bundle_path,
-                            size_t out_sz) {
+pid_t dock_find_pid_for_app(dock_state_t *dock, const char *app_name, const char *exec_name,
+                            char *out_bundle_path, size_t out_sz) {
     if (out_bundle_path && out_sz > 0)
         out_bundle_path[0] = '\0';
     int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0};
@@ -78,7 +78,8 @@ pid_t dock_find_pid_for_app(const char *app_name, const char *exec_name, char *o
         const char *comm = procs[i].kp_proc.p_comm;
         char pbuf[PATH_MAX];
         pbuf[0] = '\0';
-        int have_path = (g_proc_pidpath_fn && g_proc_pidpath_fn((int)p, pbuf, sizeof(pbuf)) > 0);
+        int have_path = (dock && dock->proc_pidpath_fn &&
+                         dock->proc_pidpath_fn((int)p, pbuf, sizeof(pbuf)) > 0);
         const char *exe_base = NULL;
         if (have_path) {
             const char *slash = strrchr(pbuf, '/');
@@ -124,7 +125,9 @@ static void dock_prefs_path(char *buf, size_t sz) {
     snprintf(buf, sz, "%s/Library/Preferences/com.apple.dock.plist", home);
 }
 
-void dock_save_prefs_locked(void) {
+void dock_save_prefs_locked(const dock_state_t *dock) {
+    if (!dock)
+        return;
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     char ppath[512];
     dock_prefs_path(ppath, sizeof(ppath));
@@ -138,9 +141,9 @@ void dock_save_prefs_locked(void) {
     mkdir(dir1, 0755);
     mkdir(dir2, 0755);
 
-    NSMutableArray *arr = [NSMutableArray arrayWithCapacity:(NSUInteger)g_pinned_count];
-    for (int i = 0; i < g_pinned_count; i++) {
-        NSString *path = [NSString stringWithUTF8String:g_pinned_paths[i]];
+    NSMutableArray *arr = [NSMutableArray arrayWithCapacity:(NSUInteger)dock->pinned_count];
+    for (int i = 0; i < dock->pinned_count; i++) {
+        NSString *path = [NSString stringWithUTF8String:dock->pinned_paths[i]];
         NSString *urlStr = [NSString stringWithFormat:@"file://%@", path];
         NSDictionary *fileData = [NSDictionary
             dictionaryWithObjectsAndKeys:urlStr, @"_CFURLString", [NSNumber numberWithInt:15],
@@ -153,14 +156,32 @@ void dock_save_prefs_locked(void) {
             dictionaryWithObjectsAndKeys:tileData, @"tile-data", @"file-tile", @"tile-type", nil];
         [arr addObject:entry];
     }
+
+    NSMutableArray *others =
+        [NSMutableArray arrayWithCapacity:(NSUInteger)dock->pinned_folder_count];
+    for (int i = 0; i < dock->pinned_folder_count; i++) {
+        NSString *path = [NSString stringWithUTF8String:dock->pinned_folders[i]];
+        NSString *label = [NSString stringWithUTF8String:dock->pinned_folder_labels[i]];
+        NSString *urlStr = [NSString stringWithFormat:@"file://%@/", path];
+        NSDictionary *fileData = [NSDictionary
+            dictionaryWithObjectsAndKeys:urlStr, @"_CFURLString", [NSNumber numberWithInt:15],
+                                         @"_CFURLStringType", nil];
+        NSDictionary *tileData = [NSDictionary
+            dictionaryWithObjectsAndKeys:fileData, @"file-data", label, @"file-label", nil];
+        NSDictionary *entry =
+            [NSDictionary dictionaryWithObjectsAndKeys:tileData, @"tile-data", @"directory-tile",
+                                                       @"tile-type", nil];
+        [others addObject:entry];
+    }
+
     NSDictionary *plist = [NSDictionary
-        dictionaryWithObjectsAndKeys:arr, @"persistent-apps", [NSNumber numberWithBool:YES],
-                                     @"magnification", [NSNumber numberWithInt:DOCK_TILE_BASE],
-                                     @"tilesize", nil];
+        dictionaryWithObjectsAndKeys:arr, @"persistent-apps", others, @"persistent-others",
+                                     [NSNumber numberWithBool:YES], @"magnification",
+                                     [NSNumber numberWithInt:DOCK_TILE_BASE], @"tilesize", nil];
     NSString *nsPath = [NSString stringWithUTF8String:ppath];
     BOOL ok = [plist writeToFile:nsPath atomically:YES];
-    fprintf(stderr, "DOCK: saved com.apple.dock.plist path=%s pins=%d ok=%d\n", ppath,
-            g_pinned_count, (int)ok);
+    fprintf(stderr, "DOCK: saved com.apple.dock.plist path=%s pins=%d folders=%d ok=%d\n", ppath,
+            dock->pinned_count, dock->pinned_folder_count, (int)ok);
     [pool release];
 }
 
@@ -237,14 +258,15 @@ static int dock_resolve_app_exec_path(const char *app_path, const char *exec_nam
 
 /* Returns 1 if pid's executable path matches app_path, 0 if it definitely belongs
  * to a different executable, or -1 if either path cannot be resolved. */
-int dock_pid_matches_app_path(pid_t pid, const char *app_path, const char *exec_name) {
-    if (pid <= 1 || !app_path || !app_path[0] || !g_proc_pidpath_fn)
+int dock_pid_matches_app_path(dock_state_t *dock, pid_t pid, const char *app_path,
+                              const char *exec_name) {
+    if (!dock || pid <= 1 || !app_path || !app_path[0] || !dock->proc_pidpath_fn)
         return -1;
     char norm_target[PATH_MAX];
     if (!dock_resolve_app_exec_path(app_path, exec_name, norm_target, sizeof(norm_target)))
         return -1;
     char pbuf[PATH_MAX];
-    if (g_proc_pidpath_fn((int)pid, pbuf, sizeof(pbuf)) <= 0)
+    if (dock->proc_pidpath_fn((int)pid, pbuf, sizeof(pbuf)) <= 0)
         return -1;
     char norm_proc[PATH_MAX];
     dock_normalize_path(pbuf, norm_proc, sizeof(norm_proc));
@@ -253,9 +275,9 @@ int dock_pid_matches_app_path(pid_t pid, const char *app_path, const char *exec_
     return (strcmp(norm_proc, norm_target) == 0) ? 1 : 0;
 }
 
-int dock_collect_pids_for_app_path(const char *app_path, const char *exec_name,
+int dock_collect_pids_for_app_path(dock_state_t *dock, const char *app_path, const char *exec_name,
                                    int include_pre_restart, pid_t *out_pids, int max_pids) {
-    if (!app_path || !app_path[0] || !g_proc_pidpath_fn || !out_pids || max_pids <= 0)
+    if (!dock || !app_path || !app_path[0] || !dock->proc_pidpath_fn || !out_pids || max_pids <= 0)
         return 0;
     char norm_target[PATH_MAX];
     if (!dock_resolve_app_exec_path(app_path, exec_name, norm_target, sizeof(norm_target)))
@@ -311,7 +333,7 @@ int dock_collect_pids_for_app_path(const char *app_path, const char *exec_name,
             }
         }
         char pbuf[PATH_MAX];
-        if (g_proc_pidpath_fn((int)p, pbuf, sizeof(pbuf)) <= 0)
+        if (dock->proc_pidpath_fn((int)p, pbuf, sizeof(pbuf)) <= 0)
             continue;
         char norm_proc[PATH_MAX];
         dock_normalize_path(pbuf, norm_proc, sizeof(norm_proc));
@@ -323,25 +345,26 @@ int dock_collect_pids_for_app_path(const char *app_path, const char *exec_name,
     return found;
 }
 
-pid_t dock_find_pid_for_app_path(const char *app_path, const char *exec_name) {
+pid_t dock_find_pid_for_app_path(dock_state_t *dock, const char *app_path, const char *exec_name) {
     pid_t found = 0;
-    return dock_collect_pids_for_app_path(app_path, exec_name, 0, &found, 1) > 0 ? found : 0;
+    return dock_collect_pids_for_app_path(dock, app_path, exec_name, 0, &found, 1) > 0 ? found : 0;
 }
 
 /* Mark pinned tiles whose app process survived a SkyLightServer restart (and thus
  * currently has no window in wl->wins) as running so the process stays visible
  * (running dot) and quittable via the Dock context menu without ever killing it. */
-void dock_mark_surviving_pinned_tiles_locked(void) {
-    if (!g_proc_pidpath_fn)
+void dock_mark_surviving_pinned_tiles_locked(dock_state_t *dock) {
+    if (!dock || !dock->proc_pidpath_fn)
         return;
     int need_scan = 0;
     char norm_targets[DOCK_MAX_TILES][PATH_MAX];
-    for (int i = 0; i < g_tile_count; i++) {
+    for (int i = 0; i < dock->tile_count; i++) {
         norm_targets[i][0] = '\0';
-        if (g_tiles[i].kind != DOCK_TILE_PINNED || g_tiles[i].is_running || !g_tiles[i].app_path[0])
+        if (dock->tiles[i].type != DOCK_TILE_APP || !dock->tiles[i].is_pinned ||
+            dock->tiles[i].is_running || !dock->tiles[i].app_path[0])
             continue;
-        if (dock_resolve_app_exec_path(g_tiles[i].app_path, g_tiles[i].exec_name, norm_targets[i],
-                                       sizeof(norm_targets[i]))) {
+        if (dock_resolve_app_exec_path(dock->tiles[i].app_path, dock->tiles[i].exec_name,
+                                       norm_targets[i], sizeof(norm_targets[i]))) {
             need_scan = 1;
         }
     }
@@ -367,19 +390,19 @@ void dock_mark_surviving_pinned_tiles_locked(void) {
         if (p <= 1 || p == my_pid || procs[i].kp_proc.p_stat == SZOMB)
             continue;
         char pbuf[PATH_MAX];
-        if (g_proc_pidpath_fn((int)p, pbuf, sizeof(pbuf)) <= 0)
+        if (dock->proc_pidpath_fn((int)p, pbuf, sizeof(pbuf)) <= 0)
             continue;
         char norm_proc[PATH_MAX];
         dock_normalize_path(pbuf, norm_proc, sizeof(norm_proc));
         if (!norm_proc[0])
             continue;
-        for (int j = 0; j < g_tile_count; j++) {
-            if (!norm_targets[j][0] || g_tiles[j].is_running)
+        for (int j = 0; j < dock->tile_count; j++) {
+            if (!norm_targets[j][0] || dock->tiles[j].is_running)
                 continue;
             if (strcmp(norm_proc, norm_targets[j]) == 0) {
-                g_tiles[j].is_running = 1;
-                if (g_tiles[j].pid <= 1)
-                    g_tiles[j].pid = p;
+                dock->tiles[j].is_running = 1;
+                if (dock->tiles[j].pid <= 1)
+                    dock->tiles[j].pid = p;
                 break;
             }
         }
@@ -387,33 +410,34 @@ void dock_mark_surviving_pinned_tiles_locked(void) {
     free(procs);
 }
 
-void dock_add_pin_path_locked(const char *path) {
-    if (!path || !path[0] || g_pinned_count >= DOCK_MAX_PINNED)
+void dock_add_pin_path_locked(dock_state_t *dock, const char *path) {
+    if (!dock || !path || !path[0] || dock->pinned_count >= DOCK_MAX_PINNED)
         return;
     char norm[256];
     dock_normalize_path(path, norm, sizeof(norm));
     if (!norm[0])
         return;
-    for (int i = 0; i < g_pinned_count; i++) {
-        if (strcmp(g_pinned_paths[i], norm) == 0)
+    for (int i = 0; i < dock->pinned_count; i++) {
+        if (strcmp(dock->pinned_paths[i], norm) == 0)
             return;
     }
-    strncpy(g_pinned_paths[g_pinned_count], norm, sizeof(g_pinned_paths[0]) - 1);
-    g_pinned_paths[g_pinned_count][sizeof(g_pinned_paths[0]) - 1] = '\0';
-    g_pinned_count++;
+    strncpy(dock->pinned_paths[dock->pinned_count], norm, sizeof(dock->pinned_paths[0]) - 1);
+    dock->pinned_paths[dock->pinned_count][sizeof(dock->pinned_paths[0]) - 1] = '\0';
+    dock->pinned_count++;
 }
 
-int dock_remove_pin_path_locked(const char *path) {
-    if (!path || !path[0])
+int dock_remove_pin_path_locked(dock_state_t *dock, const char *path) {
+    if (!dock || !path || !path[0])
         return 0;
     char norm[256];
     dock_normalize_path(path, norm, sizeof(norm));
     int removed = 0;
-    for (int i = 0; i < g_pinned_count;) {
-        if (strcmp(g_pinned_paths[i], norm) == 0 || strcmp(g_pinned_paths[i], path) == 0) {
-            for (int j = i; j + 1 < g_pinned_count; j++)
-                memcpy(g_pinned_paths[j], g_pinned_paths[j + 1], sizeof(g_pinned_paths[0]));
-            g_pinned_count--;
+    for (int i = 0; i < dock->pinned_count;) {
+        if (strcmp(dock->pinned_paths[i], norm) == 0 || strcmp(dock->pinned_paths[i], path) == 0) {
+            for (int j = i; j + 1 < dock->pinned_count; j++)
+                memcpy(dock->pinned_paths[j], dock->pinned_paths[j + 1],
+                       sizeof(dock->pinned_paths[0]));
+            dock->pinned_count--;
             removed = 1;
         } else {
             i++;
@@ -526,51 +550,91 @@ int dock_app_bundle_is_test_harness(const char *app_path, const char *entry_name
     return is_harness;
 }
 
-void dock_init_pinned_apps_locked(void) {
-    if (g_prefs_loaded)
+static void dock_add_pinned_folder_locked(dock_state_t *dock, const char *path, const char *label) {
+    if (!dock || !path || !path[0] || dock->pinned_folder_count >= DOCK_MAX_PINNED_OTHERS)
         return;
-    g_prefs_loaded = 1;
-    g_pinned_count = 0;
+    for (int i = 0; i < dock->pinned_folder_count; i++) {
+        if (strcmp(dock->pinned_folders[i], path) == 0)
+            return;
+    }
+    int idx = dock->pinned_folder_count++;
+    snprintf(dock->pinned_folders[idx], sizeof(dock->pinned_folders[0]), "%s", path);
+    if (label && label[0]) {
+        snprintf(dock->pinned_folder_labels[idx], sizeof(dock->pinned_folder_labels[0]), "%s",
+                 label);
+    } else {
+        const char *slash = strrchr(path, '/');
+        snprintf(dock->pinned_folder_labels[idx], sizeof(dock->pinned_folder_labels[0]), "%s",
+                 (slash && slash[1]) ? (slash + 1) : path);
+    }
+}
 
+void dock_init_pinned_apps_locked(dock_state_t *dock) {
+    if (!dock || dock->prefs_loaded)
+        return;
+    dock->prefs_loaded = 1;
+    dock->pinned_count = 0;
+    dock->pinned_folder_count = 0;
+
+    int had_prefs_file = 0;
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     char ppath[512];
     dock_prefs_path(ppath, sizeof(ppath));
     NSDictionary *plist =
         [NSDictionary dictionaryWithContentsOfFile:[NSString stringWithUTF8String:ppath]];
-    NSArray *pers = [plist objectForKey:@"persistent-apps"];
-    if (pers && [pers isKindOfClass:[NSArray class]] && [pers count] > 0) {
-        for (id item in pers) {
-            NSString *path = nil;
-            if ([item isKindOfClass:[NSString class]]) {
-                path = (NSString *)item;
-            } else if ([item isKindOfClass:[NSDictionary class]]) {
+    if (plist && [plist isKindOfClass:[NSDictionary class]]) {
+        had_prefs_file = 1;
+        NSArray *pers = [plist objectForKey:@"persistent-apps"];
+        if (pers && [pers isKindOfClass:[NSArray class]]) {
+            for (id item in pers) {
+                NSString *raw = nil;
+                if ([item isKindOfClass:[NSString class]]) {
+                    raw = (NSString *)item;
+                } else if ([item isKindOfClass:[NSDictionary class]]) {
+                    NSDictionary *td = [item objectForKey:@"tile-data"];
+                    NSDictionary *fd = [td objectForKey:@"file-data"];
+                    raw = [fd objectForKey:@"_CFURLString"];
+                }
+                if (raw && [raw isKindOfClass:[NSString class]] && [raw length] > 0) {
+                    char decoded[256];
+                    if (dock_decode_file_url_path([raw UTF8String], decoded, sizeof(decoded)) &&
+                        access(decoded, F_OK) == 0) {
+                        dock_add_pin_path_locked(dock, decoded);
+                    }
+                }
+            }
+        }
+        NSArray *others = [plist objectForKey:@"persistent-others"];
+        if (others && [others isKindOfClass:[NSArray class]]) {
+            for (id item in others) {
+                if (![item isKindOfClass:[NSDictionary class]])
+                    continue;
                 NSDictionary *td = [item objectForKey:@"tile-data"];
                 NSDictionary *fd = [td objectForKey:@"file-data"];
-                NSString *u = [fd objectForKey:@"_CFURLString"];
-                if (u && [u hasPrefix:@"file://"])
-                    path = [u substringFromIndex:7];
-                else if (u)
-                    path = u;
-            }
-            if (path && [path length] > 0) {
-                const char *cp = [path UTF8String];
-                if (cp && access(cp, F_OK) == 0)
-                    dock_add_pin_path_locked(cp);
+                NSString *raw = [fd objectForKey:@"_CFURLString"];
+                NSString *lbl = [td objectForKey:@"file-label"];
+                if (raw && [raw isKindOfClass:[NSString class]] && [raw length] > 0) {
+                    char decoded[256];
+                    if (dock_decode_file_url_path([raw UTF8String], decoded, sizeof(decoded))) {
+                        const char *lc =
+                            (lbl && [lbl isKindOfClass:[NSString class]]) ? [lbl UTF8String] : NULL;
+                        dock_add_pinned_folder_locked(dock, decoded, lc);
+                    }
+                }
             }
         }
     }
     [pool release];
 
-    if (g_pinned_count == 0) {
-        /* Fresh boot default: Alacritty.app pinned first, then EdenOS Atlas & System Settings, then /Applications */
+    if (dock->pinned_count == 0 && !had_prefs_file) {
         if (access("/Applications/Alacritty.app", F_OK) == 0)
-            dock_add_pin_path_locked("/Applications/Alacritty.app");
+            dock_add_pin_path_locked(dock, "/Applications/Alacritty.app");
         if (access("/System/Library/CoreServices/Atlas.app", F_OK) == 0)
-            dock_add_pin_path_locked("/System/Library/CoreServices/Atlas.app");
+            dock_add_pin_path_locked(dock, "/System/Library/CoreServices/Atlas.app");
         if (access("/System/Applications/System Settings.app", F_OK) == 0)
-            dock_add_pin_path_locked("/System/Applications/System Settings.app");
+            dock_add_pin_path_locked(dock, "/System/Applications/System Settings.app");
         else if (access("/System/Library/CoreServices/System Settings.app", F_OK) == 0)
-            dock_add_pin_path_locked("/System/Library/CoreServices/System Settings.app");
+            dock_add_pin_path_locked(dock, "/System/Library/CoreServices/System Settings.app");
 
         char found[16][256];
         int nfound = 0;
@@ -593,9 +657,22 @@ void dock_init_pinned_apps_locked(void) {
         }
         if (nfound > 1)
             qsort(found, (size_t)nfound, sizeof(found[0]), cmp_cstr);
-        for (int i = 0; i < nfound && g_pinned_count < 8; i++)
-            dock_add_pin_path_locked(found[i]);
+        for (int i = 0; i < nfound && dock->pinned_count < 8; i++)
+            dock_add_pin_path_locked(dock, found[i]);
     }
+
+    if (dock->pinned_folder_count == 0) {
+        const char *home = getenv("HOME");
+        if (!home || !home[0])
+            home = "/var/root";
+        char dl_path[256];
+        snprintf(dl_path, sizeof(dl_path), "%s/Downloads", home);
+        dock_add_pinned_folder_locked(dock, "/Applications", "Applications");
+        dock_add_pinned_folder_locked(dock, dl_path, "Downloads");
+    }
+
+    if (!had_prefs_file && dock->pinned_count > 0)
+        dock_save_prefs_locked(dock);
 }
 
 void dock_color_for_name(const char *name, uint8_t *r, uint8_t *g, uint8_t *b) {
@@ -616,13 +693,15 @@ void dock_color_for_name(const char *name, uint8_t *r, uint8_t *g, uint8_t *b) {
     *b = c[2];
 }
 
-const char *lookup_badge_locked(const char *bundle_id, const char *name) {
-    for (int i = 0; i < 16; i++) {
-        if (!g_badges[i].used)
+const char *lookup_badge_locked(const dock_state_t *dock, const char *bundle_id, const char *name) {
+    if (!dock)
+        return "";
+    for (int i = 0; i < DOCK_MAX_BADGES; i++) {
+        if (!dock->badges[i].used)
             continue;
-        if ((bundle_id && bundle_id[0] && strcasecmp(g_badges[i].key, bundle_id) == 0) ||
-            (name && name[0] && strcasecmp(g_badges[i].key, name) == 0))
-            return g_badges[i].badge;
+        if ((bundle_id && bundle_id[0] && strcasecmp(dock->badges[i].key, bundle_id) == 0) ||
+            (name && name[0] && strcasecmp(dock->badges[i].key, name) == 0))
+            return dock->badges[i].badge;
     }
     return "";
 }
@@ -694,57 +773,66 @@ void dock_note_app_pid_exit(pid_t pid) {
     pthread_mutex_unlock(&g_launch_mu);
 }
 
-static int dock_action_allowed_now(void) {
-    pthread_mutex_lock(&g_lock);
-    int allowed = dock_lock_guard_action(g_screen_locked);
-    pthread_mutex_unlock(&g_lock);
+static int dock_action_allowed_now(dock_state_t *dock) {
+    pthread_mutex_lock(&dock->lock);
+    int allowed = dock_lock_guard_action(dock->screen_locked);
+    pthread_mutex_unlock(&dock->lock);
     return allowed;
 }
 
-static void dock_abort_locked_action(const dock_tile_t *chosen) {
+static void dock_abort_locked_action(dock_state_t *dock, const dock_tile_t *chosen) {
     int need_render = 0;
-    pthread_mutex_lock(&g_lock);
-    if (g_press_idx != -1 || g_bounce_active) {
-        g_press_idx = -1;
-        g_bounce_active = 0;
-        g_bounce_offset_y = 0;
+    pthread_mutex_lock(&dock->lock);
+    if (dock->press_idx != -1 || dock->press_state.active ||
+        dock_anim_has_active_bounce(&dock->anim)) {
+        dock->press_idx = -1;
+        dock_press_reset(&dock->press_state);
+        dock_anim_stop_bounce(&dock->anim, true);
         need_render = 1;
     }
-    pthread_mutex_unlock(&g_lock);
+    pthread_mutex_unlock(&dock->lock);
     if (need_render)
-        dock_signal_event(DOCK_DIRTY_RENDER);
+        dock_signal_event(dock, DOCK_DIRTY_RENDER);
     fprintf(stderr, "DOCK: refused pending action tile=%s (screen locked)\n",
             chosen ? chosen->name : "");
 }
 
+typedef struct dock_action_job {
+    dock_state_t *dock;
+    dock_tile_t tile;
+} dock_action_job_t;
+
 static void *dock_action_worker(void *arg) {
-    dock_tile_t *chosen = (dock_tile_t *)arg;
-    if (!chosen)
+    dock_action_job_t *job = (dock_action_job_t *)arg;
+    if (!job || !job->dock) {
+        free(job);
         return NULL;
-    if (!dock_action_allowed_now()) {
-        dock_abort_locked_action(chosen);
-        free(chosen);
+    }
+    dock_state_t *dock = job->dock;
+    dock_tile_t *chosen = &job->tile;
+    if (!dock_action_allowed_now(dock)) {
+        dock_abort_locked_action(dock, chosen);
+        free(job);
         return NULL;
     }
 
     int did_activate = 0;
     ca_msg_win_list_rep_t pre_wl;
     memset(&pre_wl, 0, sizeof(pre_wl));
-    int have_pre_wl = (dock_sls_win_list(&pre_wl) == 0);
-    if (!dock_action_allowed_now()) {
-        dock_abort_locked_action(chosen);
-        free(chosen);
+    int have_pre_wl = (dock_sls_win_list(dock, &pre_wl) == 0);
+    if (!dock_action_allowed_now(dock)) {
+        dock_abort_locked_action(dock, chosen);
+        free(job);
         return NULL;
     }
 
     if (chosen->is_minimized && chosen->wid != 0) {
         const char *atitle = chosen->win_title[0] ? chosen->win_title : chosen->name;
-        int rc = dock_sls_activate(chosen->wid, atitle);
+        int rc = dock_sls_activate(dock, chosen->wid, atitle);
         fprintf(stderr, "DOCK: click tile=%s unminimize wid=%u rc=%d\n", chosen->name, chosen->wid,
                 rc);
         did_activate = 1;
     } else if (have_pre_wl) {
-        /* Raise all live onscreen windows matching this app, ending with its primary window */
         uint32_t match_wids[DOCK_MAX_TILE_WIDS];
         char match_titles[DOCK_MAX_TILE_WIDS][CA_TITLE_MAX];
         int mcnt = 0;
@@ -781,7 +869,7 @@ static void *dock_action_worker(void *arg) {
                 int path_match = -1;
                 if (opid > 0 && chosen->app_path[0]) {
                     path_match =
-                        dock_pid_matches_app_path(opid, chosen->app_path, chosen->exec_name);
+                        dock_pid_matches_app_path(dock, opid, chosen->app_path, chosen->exec_name);
                 }
                 if (path_match == 0) {
                     path_mismatch = 1;
@@ -821,16 +909,16 @@ static void *dock_action_worker(void *arg) {
             for (int m = 0; m < mcnt; m++) {
                 if (m == primary)
                     continue;
-                (void)dock_sls_activate(match_wids[m],
+                (void)dock_sls_activate(dock, match_wids[m],
                                         match_titles[m][0] ? match_titles[m] : chosen->name);
             }
-            rc = dock_sls_activate(match_wids[primary],
+            rc = dock_sls_activate(dock, match_wids[primary],
                                    match_titles[primary][0] ? match_titles[primary] : chosen->name);
             fprintf(stderr, "DOCK: click tile=%s activate wid=%u count=%d rc=%d\n", chosen->name,
                     match_wids[primary], mcnt, rc);
             did_activate = 1;
         } else if (min_wid != 0) {
-            int rc = dock_sls_activate(min_wid, min_title[0] ? min_title : chosen->name);
+            int rc = dock_sls_activate(dock, min_wid, min_title[0] ? min_title : chosen->name);
             fprintf(stderr, "DOCK: click tile=%s restore-min wid=%u rc=%d\n", chosen->name, min_wid,
                     rc);
             did_activate = 1;
@@ -839,16 +927,14 @@ static void *dock_action_worker(void *arg) {
 
     if (!did_activate && (chosen->is_running || chosen->is_minimized) && chosen->wid != 0) {
         const char *atitle = chosen->win_title[0] ? chosen->win_title : chosen->name;
-        int rc = dock_sls_activate(chosen->wid, atitle);
+        int rc = dock_sls_activate(dock, chosen->wid, atitle);
         fprintf(stderr, "DOCK: click tile=%s activate-fallback wid=%u rc=%d\n", chosen->name,
                 chosen->wid, rc);
         did_activate = 1;
     }
 
     if (!did_activate && chosen->app_path[0] != '\0') {
-        /* P2-LIVE-76 / P1-LIVE-82: match running instance by exact executable path;
-         * raise an existing onscreen window if one exists, otherwise deliver reopen. */
-        pid_t live_pid = dock_find_pid_for_app_path(chosen->app_path, chosen->exec_name);
+        pid_t live_pid = dock_find_pid_for_app_path(dock, chosen->app_path, chosen->exec_name);
         if (live_pid > 0) {
             if (have_pre_wl) {
                 for (uint32_t i = 0; i < pre_wl.count; i++) {
@@ -858,7 +944,7 @@ static void *dock_action_worker(void *arg) {
                         (void)dock_owner_lookup(wi->wid, &opid, NULL, 0);
                     if (opid == live_pid && !dock_window_is_aux_or_hidden(wi)) {
                         const char *atitle = wi->title[0] ? wi->title : chosen->name;
-                        (void)dock_sls_activate(wi->wid, atitle);
+                        (void)dock_sls_activate(dock, wi->wid, atitle);
                         did_activate = 1;
                         break;
                     }
@@ -880,9 +966,9 @@ static void *dock_action_worker(void *arg) {
                         chosen->name, (int)live_pid);
             }
         } else {
-            if (!dock_action_allowed_now()) {
-                dock_abort_locked_action(chosen);
-                free(chosen);
+            if (!dock_action_allowed_now(dock)) {
+                dock_abort_locked_action(dock, chosen);
+                free(job);
                 return NULL;
             }
             uint64_t launch_tok = 0;
@@ -901,8 +987,9 @@ static void *dock_action_worker(void *arg) {
                     st = LSOpenCFURLRef(url, NULL);
                     CFRelease(url);
                 }
-                pid_t spawned_pid =
-                    (st == 0) ? dock_find_pid_for_app_path(chosen->app_path, chosen->exec_name) : 0;
+                pid_t spawned_pid = (st == 0) ? dock_find_pid_for_app_path(dock, chosen->app_path,
+                                                                           chosen->exec_name)
+                                              : 0;
                 dock_finish_launch(chosen->app_path, launch_tok, st == 0 ? 1 : 0, spawned_pid);
                 fprintf(stderr,
                         "DOCK: click tile=%s launched path=%s via LSOpenCFURLRef st=%d pid=%d\n",
@@ -910,58 +997,55 @@ static void *dock_action_worker(void *arg) {
             }
         }
     }
-    free(chosen);
+    free(job);
     ca_msg_win_list_rep_t wl;
     memset(&wl, 0, sizeof(wl));
-    int wl_ok = did_activate ? (dock_sls_win_list(&wl) == 0) : 0;
+    int wl_ok = did_activate ? (dock_sls_win_list(dock, &wl) == 0) : 0;
     int rebuilt = 0;
     if (did_activate)
-        (void)dock_apply_win_list_query(wl_ok, &wl, 0, 0, &rebuilt);
+        (void)dock_apply_win_list_query(dock, wl_ok, &wl, 0, 0, &rebuilt);
     int need_render = 0;
-    pthread_mutex_lock(&g_lock);
-    if (g_press_idx != -1 || rebuilt) {
-        g_press_idx = -1;
+    pthread_mutex_lock(&dock->lock);
+    if (dock->press_idx != -1 || rebuilt) {
+        dock->press_idx = -1;
         need_render = 1;
     }
-    pthread_mutex_unlock(&g_lock);
+    pthread_mutex_unlock(&dock->lock);
     if (wl_ok)
-        dock_watch_running_tiles();
+        dock_watch_running_tiles(dock);
     if (need_render)
-        dock_signal_event(DOCK_DIRTY_RENDER);
+        dock_signal_event(dock, DOCK_DIRTY_RENDER);
     return NULL;
 }
 
-void dock_launch_tile_async(const dock_tile_t *src, int start_bounce) {
-    if (!src)
+void dock_launch_tile_async(dock_state_t *dock, const dock_tile_t *src, int start_bounce) {
+    if (!dock || !src)
         return;
-    if (!dock_action_allowed_now()) {
-        dock_abort_locked_action(src);
+    if (!dock_action_allowed_now(dock)) {
+        dock_abort_locked_action(dock, src);
         return;
     }
-    dock_tile_t *chosen = (dock_tile_t *)malloc(sizeof(dock_tile_t));
-    if (!chosen)
+    dock_action_job_t *job = (dock_action_job_t *)malloc(sizeof(dock_action_job_t));
+    if (!job)
         return;
-    *chosen = *src;
-    if (start_bounce && !chosen->is_running) {
-        pthread_mutex_lock(&g_lock);
-        if (!dock_lock_guard_action(g_screen_locked)) {
-            pthread_mutex_unlock(&g_lock);
-            free(chosen);
-            dock_abort_locked_action(src);
+    job->dock = dock;
+    job->tile = *src;
+    if (start_bounce && !job->tile.is_running) {
+        pthread_mutex_lock(&dock->lock);
+        if (!dock_lock_guard_action(dock->screen_locked)) {
+            pthread_mutex_unlock(&dock->lock);
+            free(job);
+            dock_abort_locked_action(dock, src);
             return;
         }
-        g_bounce_active = 1;
-        strncpy(g_bounce_name, chosen->name, sizeof(g_bounce_name) - 1);
-        strncpy(g_bounce_path, chosen->app_path, sizeof(g_bounce_path) - 1);
-        g_bounce_start_ms = dock_now_ms();
-        g_bounce_offset_y = -6;
-        pthread_mutex_unlock(&g_lock);
-        dock_signal_event(DOCK_DIRTY_RENDER);
-        fprintf(stderr, "DOCK: launch bounce started app=%s\n", chosen->name);
+        dock_anim_start_bounce(&dock->anim, job->tile.name, job->tile.app_path, dock_anim_now_ns());
+        pthread_mutex_unlock(&dock->lock);
+        dock_signal_event(dock, DOCK_DIRTY_RENDER);
+        fprintf(stderr, "DOCK: launch bounce started app=%s\n", job->tile.name);
     }
     pthread_t th;
-    if (pthread_create(&th, NULL, dock_action_worker, chosen) == 0)
+    if (pthread_create(&th, NULL, dock_action_worker, job) == 0)
         pthread_detach(th);
     else
-        dock_action_worker(chosen);
+        dock_action_worker(job);
 }

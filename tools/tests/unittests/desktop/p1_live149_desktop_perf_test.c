@@ -393,6 +393,110 @@ static void test_shadow_const_span_parity(void) {
     check("shadow_const_span_matches_scalar", ok);
 }
 
+static void blur_float_reference(const sl_backdrop_preset_t *p, int dark_mode, uint8_t r, uint8_t g,
+                                 uint8_t b, uint8_t out[3]) {
+    float c[3] = {(float)r, (float)g, (float)b};
+    float luma = 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2];
+    for (int i = 0; i < 3; i++)
+        c[i] = luma + (c[i] - luma) * p->saturation;
+    if (dark_mode) {
+        c[0] *= 0.90f;
+        c[1] *= 0.90f;
+        c[2] *= 0.92f;
+    } else {
+        c[0] = c[0] * 0.95f + 12.0f;
+        c[1] = c[1] * 0.95f + 12.0f;
+        c[2] = c[2] * 0.95f + 13.0f;
+    }
+    for (int i = 0; i < 3; i++) {
+        if (c[i] < 0.0f)
+            c[i] = 0.0f;
+        if (c[i] > 255.0f)
+            c[i] = 255.0f;
+    }
+    float tint_a = dark_mode ? p->dark_tint_alpha : p->light_tint_alpha;
+    float tint[3] = {(float)(dark_mode ? p->dark_r : p->light_r),
+                     (float)(dark_mode ? p->dark_g : p->light_g),
+                     (float)(dark_mode ? p->dark_b : p->light_b)};
+    for (int i = 0; i < 3; i++) {
+        float v = c[i] * (1.0f - tint_a) + tint[i] * tint_a;
+        int q = (int)floorf(v + 0.5f);
+        if (q < 0)
+            q = 0;
+        if (q > 255)
+            q = 255;
+        out[i] = (uint8_t)q;
+    }
+}
+
+static void test_blur_saturation_preserves_hue(void) {
+    /* A solid-colour backdrop must pass through the fixed-point saturation
+     * matrix with the same hue as blur_up.frag's luma + (c - luma) * sat.
+     * The old single-row matrix collapsed every channel to the same luma,
+     * turning blue/orange/green grey. */
+    static const struct {
+        const char *name;
+        uint8_t r, g, b;
+    } colors[3] = {
+        {"blue", 32, 84, 214},
+        {"orange", 236, 132, 26},
+        {"green", 38, 186, 72},
+    };
+    static const struct {
+        const char *name;
+        int32_t material;
+    } materials[3] = {
+        {"dock", SL_BACKDROP_MATERIAL_DOCK},
+        {"menu", SL_BACKDROP_MATERIAL_MENU},
+        {"sidebar", SL_BACKDROP_MATERIAL_SIDEBAR},
+    };
+    const int W = 128, H = 128;
+    uint8_t *fb = (uint8_t *)malloc((size_t)W * (size_t)H * 4u);
+    assert(fb != NULL);
+    int prev_blur = sl_backdrop_blur_is_enabled();
+    sl_backdrop_set_blur_enabled(1);
+    for (int mi = 0; mi < 3; mi++) {
+        sl_backdrop_preset_t preset;
+        sl_backdrop_get_preset(materials[mi].material, &preset);
+        for (int dark = 0; dark < 2; dark++) {
+            for (int ci = 0; ci < 3; ci++) {
+                uint8_t sr = colors[ci].r, sg = colors[ci].g, sb = colors[ci].b;
+                for (int i = 0; i < W * H; i++) {
+                    fb[(size_t)i * 4u + 0u] = sb;
+                    fb[(size_t)i * 4u + 1u] = sg;
+                    fb[(size_t)i * 4u + 2u] = sr;
+                    fb[(size_t)i * 4u + 3u] = 255;
+                }
+                sl_clip_rect_t dirty = {0, 0, W, H};
+                sl_backdrop_apply_bgra(fb, W, H, W * 4u, dirty, 0, 0, 0, W, H,
+                                       materials[mi].material, dark, 18.0f, 0.0f, -1.0f, 1.0f,
+                                       1.0f);
+                const uint8_t *px = fb + ((size_t)(H / 2) * W + W / 2) * 4u;
+                uint8_t actual[3] = {px[2], px[1], px[0]};
+                uint8_t expect[3];
+                blur_float_reference(&preset, dark, sr, sg, sb, expect);
+                int max_diff = 0;
+                for (int c = 0; c < 3; c++) {
+                    int d = abs((int)actual[c] - (int)expect[c]);
+                    if (d > max_diff)
+                        max_diff = d;
+                }
+                char name[96];
+                snprintf(name, sizeof(name), "blur_hue_%s_%s_%s", colors[ci].name,
+                         materials[mi].name, dark ? "dark" : "light");
+                if (max_diff > 2) {
+                    printf("  %s actual=(%u,%u,%u) expected=(%u,%u,%u) max_diff=%d\n", name,
+                           actual[0], actual[1], actual[2], expect[0], expect[1], expect[2],
+                           max_diff);
+                }
+                check(name, max_diff <= 2);
+            }
+        }
+    }
+    sl_backdrop_set_blur_enabled(prev_blur);
+    free(fb);
+}
+
 static void test_symmetric_shadow_corner_parity(void) {
     /* Horizontally symmetric shadows alias the right corner tables onto the
      * left ones, halving cache-miss table builds; the rendered output must
@@ -465,6 +569,7 @@ int main(void) {
     test_blur_cache_partial_miss_clips();
     test_blur_cache_params_and_alpha();
     test_shadow_const_span_parity();
+    test_blur_saturation_preserves_hue();
     test_symmetric_shadow_corner_parity();
     test_asymmetric_shadow_keeps_four_corners();
     printf("SUMMARY: FAILS=%d\n", g_fails);

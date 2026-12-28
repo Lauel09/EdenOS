@@ -8,9 +8,9 @@
 #ifndef DOCK_CONTEXT_MENU_H
 #define DOCK_CONTEXT_MENU_H
 
-void dock_render_ctx(void);
-void dock_close_ctx(void);
-void dock_open_ctx(int tile_idx);
-void dock_execute_ctx_action(int action, const dock_tile_t *target);
+void dock_render_ctx(dock_state_t *dock);
+void dock_close_ctx(dock_state_t *dock);
+void dock_open_ctx(dock_state_t *dock, int tile_idx);
+void dock_execute_ctx_action(dock_state_t *dock, int action, const dock_tile_t *target);
 
 #endif /* DOCK_CONTEXT_MENU_H */

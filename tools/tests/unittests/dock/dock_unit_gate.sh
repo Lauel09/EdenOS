@@ -162,4 +162,11 @@ echo "--- [dock_unit_gate] running dock_render_surface_test ---"
 EDEN_HARMONY_THEME_PATH="$THEME_CAR" EDEN_COREGLYPHS_BUNDLE="$COREGLYPHS_BUNDLE" \
     "$OUT_DIR/dock_render_surface_test"
 
-echo "PASS: dock_unit_gate (8/8 Dock host ASan/UBSan unit tests)"
+run_c_test dock_core_pr1_test \
+    "$DOCK_DIR/DockAnim.c" \
+    "$DOCK_DIR/DockLayoutMath.c" \
+    "$DOCK_DIR/DockState.c" \
+    "$TEST_DIR/dock_core_pr1_test.c" \
+    -lm
+
+echo "PASS: dock_unit_gate (9/9 Dock host ASan/UBSan unit tests)"

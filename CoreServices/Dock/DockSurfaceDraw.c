@@ -224,12 +224,9 @@ void dock_surface_draw_backdrop(HSUICanvas *canvas, const HSUITheme *theme, uint
         double alpha = (surface_kind == HM_SHELL_SURFACE_DOCK) ? (theme->dark ? 0.86 : 0.88) : 0.96;
         HSUIColor fill = HSUIColorWithAlpha(base_bg, alpha);
         HSUICanvasFillRoundedRectPt(canvas, bounds_pt, radius, fill);
-    } else {
-        /* Blur ON (user opted in): keep surface interior translucent so SkyLight
-         * frosted backdrop shows through cleanly while retaining crisp edges. */
-        HSUIColor tint = HSUIColorWithAlpha(base_bg, theme->dark ? 0.16 : 0.18);
-        HSUICanvasFillRoundedRectPt(canvas, bounds_pt, radius, tint);
     }
+    /* Blur ON: leave the surface interior clear; SkyLightServer owns the
+     * frosted backdrop blur and material tint. */
 
     double bw = (theme->metrics.borderWidth > 0.0) ? theme->metrics.borderWidth : 1.0;
     HSUIColor border =

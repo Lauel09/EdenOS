@@ -239,7 +239,7 @@ struct sconn {
     sl_notify_interests_t conn_notify;
     sl_notify_interests_t proc_notify;
     int dead;
-    int refcnt;            /* protected by g_wlock */
+    int refcnt; /* protected by g_wlock */
     int cursor_hide_count; /* per-client hides; cleared when the client exits */
 };
 
@@ -1606,8 +1606,9 @@ static void wm_apply_order_focus_locked(struct swin *s, uint32_t old_fwid) {
 
 /* System UI owns the lock shield, menu bar and Dock; no client may hide it. */
 static int wm_pid_is_system_ui(pid_t pid) {
-    static const char *const protected_names[] = {"loginwindow", "SkyLightServer", "WindowServer",
-                                                  "Dock", "SystemUIServer"};
+    static const char *const protected_names[] = {
+        "loginwindow", "SkyLightServer", "WindowServer", "Dock", "SystemUIServer"
+    };
     char name[CA_TITLE_MAX];
     memset(name, 0, sizeof(name));
     if (pid <= 0 || proc_name(pid, name, (uint32_t)sizeof(name)) <= 0 || name[0] == '\0')

@@ -1213,6 +1213,25 @@ static BOOL appkit_ca_query_wm(AppKitHIDState *st, uint32_t *outFocusedWid,
     return YES;
 }
 
+static BOOL appkit_ca_query_cursor(AppKitHIDState *st, double *outX, double *outY) {
+    ca_msg_desktop_ctrl_req_t req;
+    struct {
+        ca_msg_desktop_ctrl_rep_t rep;
+        mach_msg_trailer_t trailer;
+    } rcv;
+    memset(&req, 0, sizeof(req));
+    memset(&rcv, 0, sizeof(rcv));
+    req.action = CA_DESKTOP_ACT_QUERY;
+    if (!appkit_ca_rpc(st, &req.header, sizeof(req), &rcv.rep.header, sizeof(rcv),
+                       CA_MSG_DESKTOP_CONTROL) || rcv.rep.status != 0)
+        return NO;
+    if (outX)
+        *outX = (double)rcv.rep.cursor_x;
+    if (outY)
+        *outY = (double)rcv.rep.cursor_y;
+    return YES;
+}
+
 static BOOL appkit_ca_query_windows_at_point(AppKitHIDState *st, double x, double y,
                                              double backingScale, BOOL useQueryPoint,
                                              AppKitSkyLightWinInfo *outWins,
@@ -1800,11 +1819,6 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
         if(!isAbs && !isRel && rx >= 0.0 && rx <= 1.0 && ry >= 0.0 && ry <= 1.0 && (rx != 0.0 || ry != 0.0))
             isAbs = YES;
 
-        if(!st->curInitialized && !isAbs) {
-            st->curX = dispW * 0.5;
-            st->curY = dispH * 0.5;
-            st->curInitialized = YES;
-        }
         double oldX = st->curX;
         double oldY = st->curY;
         if(isAbs) {
@@ -1814,8 +1828,27 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
                 st->curInitialized = YES;
             }
         } else {
-            st->curX += rx;
-            st->curY += ry;
+            /* Relative devices take the real pointer from SkyLightServer on every event,
+             * so motion dropped while the app was busy is not lost. */
+            double qx = 0.0, qy = 0.0;
+            if(appkit_ca_query_cursor(st, &qx, &qy)) {
+                if(!st->curInitialized) {
+                    oldX = qx;
+                    oldY = qy;
+                }
+                st->curX = qx;
+                st->curY = qy;
+            } else {
+                if(!st->curInitialized) {
+                    st->curX = dispW * 0.5;
+                    st->curY = dispH * 0.5;
+                    oldX = st->curX;
+                    oldY = st->curY;
+                }
+                st->curX += rx;
+                st->curY += ry;
+            }
+            st->curInitialized = YES;
         }
         if(st->curX < 0.0) st->curX = 0.0;
         if(st->curY < 0.0) st->curY = 0.0;
@@ -2084,11 +2117,20 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
         eden_scroll_event_fields_t scrollFields;
         eden_scroll_decode(sx, sy, isPixels, options, &scrollFields);
         if(scrollFields.deliver) {
-            if(!st->curInitialized) {
+            double qx = 0.0, qy = 0.0;
+            if(appkit_ca_query_cursor(st, &qx, &qy)) {
+                st->curX = qx;
+                st->curY = qy;
+                st->curInitialized = YES;
+            } else if(!st->curInitialized) {
                 st->curX = dispW * 0.5;
                 st->curY = dispH * 0.5;
                 st->curInitialized = YES;
             }
+            if(st->curX < 0.0) st->curX = 0.0;
+            if(st->curY < 0.0) st->curY = 0.0;
+            if(st->curX >= dispW) st->curX = dispW - 1.0;
+            if(st->curY >= dispH) st->curY = dispH - 1.0;
             BOOL shieldActive = NO;
             double backingScale = 1.0;
             BOOL processOwnsShield = [app _ownsShieldingWindow];
@@ -2188,8 +2230,7 @@ static void _edenTermSignalHandler(int sig) {
     (void)sig;
     /* A real handler (not SIG_IGN) is reset to SIG_DFL across fork+exec, so
      * children such as shells and sleep still react to SIGTERM.  The dispatch
-     * source below receives the signal event and performs the wakeup. */
-    sEdenTermPending = 1;
+     * source below is the only place that sets sEdenTermPending and wakes. */
 }
 
 static void _edenNotifySessionQuitCanceled(void) {

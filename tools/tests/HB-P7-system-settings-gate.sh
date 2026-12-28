@@ -145,6 +145,7 @@ run_host_checks() {
     grep -q "^SS_GUI_SMOKE_UI_FONT=PASS family=" "$OUT/host-smoke.log"
     grep -q "^SS_GUI_SMOKE_FIRST_CLICK=PASS first_mouse=1 light_click=1 dark_click=1 no_blank_wipe=1 wipes=0$" "$OUT/host-smoke.log"
     grep -q "^SS_GUI_SMOKE_ROW_CENTER=PASS " "$OUT/host-smoke.log"
+    grep -q "^SS_GUI_SMOKE_CONTROLS_AUDIT=PASS " "$OUT/host-smoke.log"
     grep -q "^SS_GUI_SMOKE_RESULT=PASS FAILS=0$" "$OUT/host-smoke.log"
 
     local host_probe="$OUT/host-probe"
@@ -304,6 +305,8 @@ PY
     check  "GUI shell one UI font throughout" "^SS_GUI_SMOKE_UI_FONT=PASS "
     check  "GUI shell 1st grid click Light+Dark zero-blank" "^SS_GUI_SMOKE_FIRST_CLICK=PASS first_mouse=1 light_click=1 dark_click=1 no_blank_wipe=1 wipes=0$"
     check  "GUI shell issue #100 row label/value centre line" "^SS_GUI_SMOKE_ROW_CENTER=PASS "
+    check  "GUI shell #150 Users privileged controls disabled when non-root" "^SS_GUI_SMOKE_CONTROLS_AUDIT=PASS root=0 "
+    check  "GUI shell #150 Users privileged controls enabled when root" "^SS_GUI_SMOKE_CONTROLS_AUDIT=PASS root=1 "
     check  "GUI smoke exit code 0" "^GUI_SMOKE_RC=0$"
     check  "Pane 1: About sysctl/statvfs" "PASS  ABOUT_SYSCTL_STATVFS"
     check  "Pane 2: Wallpapers staged & thumbnail" "PASS  WALLPAPER_STAGED_AND_THUMBNAIL"
