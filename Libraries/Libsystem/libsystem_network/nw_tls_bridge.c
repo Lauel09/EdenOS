@@ -207,14 +207,23 @@ void _nw_tls_extract_sec_opts(sec_protocol_options_t sec_opts, nw_sec_opts_info_
     if (!sec_opts) return;
     _nw_tls_load_libs();
 
+    const struct _eden_sec_protocol_options_mirror *m =
+        (const struct _eden_sec_protocol_options_mirror *)sec_opts;
     if (g_api._eden_sec_protocol_options_get_info) {
         g_api._eden_sec_protocol_options_get_info(sec_opts,
             &out->min_version, &out->max_version, &out->server_name,
             &out->cert_pem_path, &out->key_pem_path, &out->local_identity,
             &out->verify_block, &out->verify_queue);
+    } else if (m->magic == EDEN_SEC_PROTO_OPTS_MAGIC) {
+        out->min_version = m->min_version;
+        out->max_version = m->max_version;
+        out->server_name = m->server_name;
+        out->cert_pem_path = m->cert_pem_path;
+        out->key_pem_path = m->key_pem_path;
+        out->local_identity = m->local_identity;
+        out->verify_block = m->verify_block;
+        out->verify_queue = m->verify_queue;
     }
-    const struct _eden_sec_protocol_options_mirror *m =
-        (const struct _eden_sec_protocol_options_mirror *)sec_opts;
     if (m->magic == EDEN_SEC_PROTO_OPTS_MAGIC) {
         out->alpn = m->alpn;
         out->peer_auth_required = m->peer_auth_required;
@@ -380,6 +389,7 @@ static int _mtls_defer_verify_cb(int preverify_ok, X509_STORE_CTX *xctx) {
 static void *_build_peer_cert_array(SSL *ssl) {
     void *arr = g_api.CFArrayCreateMutable(NULL, 0, g_api.kCFTypeArrayCallBacks_ptr);
     if (!arr) return NULL;
+    int added = 0;
     STACK_OF(X509) *chain = SSL_get_peer_cert_chain(ssl);
     int n = chain ? sk_X509_num(chain) : 0;
     if (n > 0) {
@@ -395,6 +405,7 @@ static void *_build_peer_cert_array(SSL *ssl) {
                     if (cert) {
                         g_api.CFArrayAppendValue(arr, cert);
                         g_api.CFRelease(cert);
+                        added++;
                     }
                     g_api.CFRelease(cfdata);
                 }
@@ -413,6 +424,7 @@ static void *_build_peer_cert_array(SSL *ssl) {
                     if (cert) {
                         g_api.CFArrayAppendValue(arr, cert);
                         g_api.CFRelease(cert);
+                        added++;
                     }
                     g_api.CFRelease(cfdata);
                 }
@@ -421,44 +433,61 @@ static void *_build_peer_cert_array(SSL *ssl) {
             X509_free(leaf);
         }
     }
+    if (added == 0) {
+        g_api.CFRelease(arr);
+        return NULL;
+    }
     return arr;
 }
 
-static void _populate_sec_metadata(nw_tls_session_t *sess, void *certs) {
-    if (sess->sec_meta) return;
-    uint16_t ver = (uint16_t)SSL_version(sess->ssl);
+static void _populate_sec_metadata_ssl(SSL *ssl, const char *hostname, void *certs,
+    sec_protocol_metadata_t *out_meta) {
+    if (!out_meta || *out_meta) return;
+    uint16_t ver = (uint16_t)SSL_version(ssl);
     uint16_t cipher = 0;
-    const SSL_CIPHER *c = SSL_get_current_cipher(sess->ssl);
+    const SSL_CIPHER *c = SSL_get_current_cipher(ssl);
     if (c) cipher = SSL_CIPHER_get_protocol_id(c);
 
     char alpn_buf[128] = {0};
     const unsigned char *alpn_p = NULL;
     unsigned int alpn_len = 0;
-    SSL_get0_alpn_selected(sess->ssl, &alpn_p, &alpn_len);
+    SSL_get0_alpn_selected(ssl, &alpn_p, &alpn_len);
     if (alpn_p && alpn_len > 0 && alpn_len < sizeof(alpn_buf)) {
         memcpy(alpn_buf, alpn_p, alpn_len);
         alpn_buf[alpn_len] = '\0';
     }
 
     if (g_api._eden_sec_protocol_metadata_create) {
-        sess->sec_meta = g_api._eden_sec_protocol_metadata_create(
-            ver, cipher, sess->hostname, alpn_buf[0] ? alpn_buf : NULL, certs);
+        *out_meta = g_api._eden_sec_protocol_metadata_create(
+            ver, cipher, hostname, alpn_buf[0] ? alpn_buf : NULL, certs);
     }
 }
 
-static int _verify_peer_with_sectrust(nw_tls_session_t *sess, int32_t *out_osstatus) {
+static void _populate_sec_metadata(nw_tls_session_t *sess, void *certs) {
+    _populate_sec_metadata_ssl(sess->ssl, sess->hostname, certs, &sess->sec_meta);
+}
+
+int _nw_tls_verify_peer_ssl(void *ssl_void, bool is_server, const char *hostname,
+    sec_protocol_options_t sec_opts, dispatch_queue_t callback_queue,
+    sec_protocol_metadata_t *out_meta, int32_t *out_osstatus) {
+    SSL *ssl = (SSL *)ssl_void;
     if (out_osstatus) *out_osstatus = 0;
-    void *certs = _build_peer_cert_array(sess->ssl);
+    if (!ssl) {
+        if (out_osstatus) *out_osstatus = -9800;
+        return -1;
+    }
+    void *certs = _build_peer_cert_array(ssl);
     if (!certs) {
         if (out_osstatus) *out_osstatus = -67843; /* errSecNotTrusted */
         return -1;
     }
 
-    _populate_sec_metadata(sess, certs);
+    _populate_sec_metadata_ssl(ssl, hostname, certs, out_meta);
+    sec_protocol_metadata_t sec_meta = out_meta ? *out_meta : NULL;
 
-    void *cfhost = (!sess->is_server && sess->hostname)
-        ? g_api.CFStringCreateWithCString(NULL, sess->hostname, 0x08000100u) : NULL;
-    void *policy = g_api.SecPolicyCreateSSL(sess->is_server ? 0 : 1, cfhost);
+    void *cfhost = (!is_server && hostname && hostname[0])
+        ? g_api.CFStringCreateWithCString(NULL, hostname, 0x08000100u) : NULL;
+    void *policy = g_api.SecPolicyCreateSSL(is_server ? 0 : 1, cfhost);
     if (cfhost) g_api.CFRelease(cfhost);
     if (!policy) {
         g_api.CFRelease(certs);
@@ -476,9 +505,9 @@ static int _verify_peer_with_sectrust(nw_tls_session_t *sess, int32_t *out_ossta
     }
 
     /* Attach stapled OCSP response if present */
-    if (!sess->is_server && g_api.SecTrustSetOCSPResponse) {
+    if (!is_server && g_api.SecTrustSetOCSPResponse) {
         const unsigned char *ocsp_der = NULL;
-        long ocsp_len = SSL_get_tlsext_status_ocsp_resp(sess->ssl, &ocsp_der);
+        long ocsp_len = SSL_get_tlsext_status_ocsp_resp(ssl, &ocsp_der);
         if (ocsp_der && ocsp_len > 0) {
             void *ocsp_data = g_api.CFDataCreate(NULL, ocsp_der, ocsp_len);
             if (ocsp_data) {
@@ -490,8 +519,13 @@ static int _verify_peer_with_sectrust(nw_tls_session_t *sess, int32_t *out_ossta
 
     /* Check custom verify_block if configured on sec_protocol_options */
     nw_sec_opts_info_t info;
-    _nw_tls_extract_sec_opts(sess->tls_opts ? sess->tls_opts->sec_opts : NULL, &info);
-    if (info.verify_block && g_api.sec_trust_create) {
+    _nw_tls_extract_sec_opts(sec_opts, &info);
+    if (info.verify_block) {
+        if (!g_api.sec_trust_create) {
+            g_api.CFRelease(trust);
+            if (out_osstatus) *out_osstatus = -9800;
+            return -1;
+        }
         typedef void (^v_complete_t)(bool);
         typedef void (^v_block_t)(sec_protocol_metadata_t, void *, v_complete_t);
         v_block_t vb = (v_block_t)info.verify_block;
@@ -503,16 +537,17 @@ static int _verify_peer_with_sectrust(nw_tls_session_t *sess, int32_t *out_ossta
             accepted = ok;
             dispatch_semaphore_signal(sem);
         };
-        if (info.verify_queue) {
+        /* Never wait on a block queued behind the current serial callback queue. */
+        if (info.verify_queue && info.verify_queue != callback_queue) {
             dispatch_async(info.verify_queue, ^{
-                vb(sess->sec_meta, wrapped_trust, done);
+                vb(sec_meta, wrapped_trust, done);
                 dispatch_release(sem);
             });
+            dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 15LL * NSEC_PER_SEC));
         } else {
-            vb(sess->sec_meta, wrapped_trust, done);
+            vb(sec_meta, wrapped_trust, done);
             dispatch_release(sem);
         }
-        dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 15LL * NSEC_PER_SEC));
         dispatch_release(sem);
         if (wrapped_trust && g_api.sec_release) g_api.sec_release(wrapped_trust);
         g_api.CFRelease(trust);
@@ -537,6 +572,12 @@ static int _verify_peer_with_sectrust(nw_tls_session_t *sess, int32_t *out_ossta
         return -1;
     }
     return 0;
+}
+
+static int _verify_peer_with_sectrust(nw_tls_session_t *sess, int32_t *out_osstatus) {
+    return _nw_tls_verify_peer_ssl(sess->ssl, sess->is_server, sess->hostname,
+        sess->tls_opts ? sess->tls_opts->sec_opts : NULL, NULL,
+        &sess->sec_meta, out_osstatus);
 }
 
 nw_tls_session_t *_nw_tls_client_create(int fd, const char *hostname,
@@ -734,6 +775,15 @@ bool _nw_tls_is_session_resumed(nw_tls_session_t *sess) {
 sec_protocol_metadata_t _nw_tls_copy_sec_metadata(nw_tls_session_t *sess) {
     if (!sess || !sess->sec_meta) return NULL;
     return g_api.sec_retain ? (sec_protocol_metadata_t)g_api.sec_retain(sess->sec_meta) : sess->sec_meta;
+}
+
+sec_protocol_metadata_t _nw_tls_retain_sec_metadata(sec_protocol_metadata_t meta) {
+    if (!meta) return NULL;
+    return g_api.sec_retain ? (sec_protocol_metadata_t)g_api.sec_retain(meta) : meta;
+}
+
+void _nw_tls_release_sec_metadata(sec_protocol_metadata_t meta) {
+    if (meta && g_api.sec_release) g_api.sec_release(meta);
 }
 
 void _nw_tls_destroy(nw_tls_session_t *sess) {

@@ -400,6 +400,11 @@ typedef struct {
 void _nw_tls_extract_sec_opts(sec_protocol_options_t sec_opts, nw_sec_opts_info_t *out);
 int _nw_tls_configure_ssl_ctx_identity(void *ssl_ctx_void, const nw_sec_opts_info_t *info,
     const char *cert_pem_fallback, const char *key_pem_fallback);
+int _nw_tls_verify_peer_ssl(void *ssl_void, bool is_server, const char *hostname,
+    sec_protocol_options_t sec_opts, dispatch_queue_t callback_queue,
+    sec_protocol_metadata_t *out_meta, int32_t *out_osstatus);
+sec_protocol_metadata_t _nw_tls_retain_sec_metadata(sec_protocol_metadata_t meta);
+void _nw_tls_release_sec_metadata(sec_protocol_metadata_t meta);
 
 /* Happy Eyeballs v2 (RFC 8305) over c-ares */
 typedef struct nw_he_race nw_he_race_t;

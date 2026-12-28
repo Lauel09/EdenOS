@@ -65,6 +65,10 @@ struct nw_quic_session {
     nw_quic_ready_cb_t ready_cb;
     nw_quic_data_cb_t data_cb;
 
+    char *verify_hostname;
+    nw_protocol_options_t verify_opts;
+    sec_protocol_metadata_t sec_meta;
+
     struct nw_quic_tx_chunk *tx_head;
     struct nw_quic_tx_chunk *tx_tail;
 };
@@ -94,6 +98,14 @@ static int _quic_handshake_completed_cb(ngtcp2_conn *conn, void *user_data) {
     (void)conn;
     nw_quic_session_t *qs = (nw_quic_session_t *)user_data;
     if (!qs || qs->handshake_done) return 0;
+    if (!qs->is_server) {
+        int32_t sec_err = 0;
+        if (_nw_tls_verify_peer_ssl(qs->ssl, false, qs->verify_hostname,
+                qs->verify_opts ? qs->verify_opts->sec_opts : NULL, qs->queue,
+                &qs->sec_meta, &sec_err) != 0) {
+            return NGTCP2_ERR_CALLBACK_FAILURE;
+        }
+    }
     qs->handshake_done = true;
     nw_quic_ready_cb_t cb = qs->ready_cb ? Block_copy(qs->ready_cb) : NULL;
     if (cb) {
@@ -345,7 +357,11 @@ nw_quic_session_t *_nw_quic_client_create(int udp_fd,
     if (!qs->ssl) { _nw_quic_destroy(qs); return NULL; }
     SSL_set_connect_state(qs->ssl);
     const char *sni = (info.server_name && info.server_name[0]) ? info.server_name : hostname;
-    if (sni && sni[0]) SSL_set_tlsext_host_name(qs->ssl, sni);
+    if (sni && sni[0]) {
+        SSL_set_tlsext_host_name(qs->ssl, sni);
+        qs->verify_hostname = strdup(sni);
+    }
+    qs->verify_opts = quic_opts ? (nw_protocol_options_t)nw_retain(quic_opts) : NULL;
 
     if (ngtcp2_crypto_ossl_configure_client_session(qs->ssl) != 0) {
         _nw_quic_destroy(qs);
@@ -626,8 +642,7 @@ bool _nw_quic_match_dcid(nw_quic_session_t *qs, const uint8_t *pkt, size_t len) 
 }
 
 sec_protocol_metadata_t _nw_quic_copy_sec_metadata(nw_quic_session_t *qs) {
-    (void)qs;
-    return NULL;
+    return qs ? _nw_tls_retain_sec_metadata(qs->sec_meta) : NULL;
 }
 
 void _nw_quic_destroy(nw_quic_session_t *qs) {
@@ -668,6 +683,9 @@ void _nw_quic_destroy(nw_quic_session_t *qs) {
         free(ch);
         ch = nx;
     }
+    if (qs->sec_meta) _nw_tls_release_sec_metadata(qs->sec_meta);
+    if (qs->verify_opts) nw_release(qs->verify_opts);
+    free(qs->verify_hostname);
     if (qs->ready_cb) Block_release(qs->ready_cb);
     if (qs->data_cb) Block_release(qs->data_cb);
     if (qs->queue) dispatch_release(qs->queue);
