@@ -206,6 +206,19 @@ int main(void) {
                   1);
         unsigned char execBuf[32 * 32 * 4];
         check_int("exec_file_icon_renders", render_icon_32x32(execCurl, execBuf), 1);
+        int execGreen = 0, execMaxX = -1;
+        for (int y = 0; y < 32; y++) {
+            for (int x = 0; x < 32; x++) {
+                unsigned char *px = &execBuf[(y * 32 + x) * 4];
+                if (px[1] > 100 && px[1] > px[0] * 1.3 && px[1] > px[2] * 1.2) {
+                    execGreen++;
+                    if (x > execMaxX)
+                        execMaxX = x;
+                }
+            }
+        }
+        check_int("exec_file_icon_text_present", execGreen > 0 ? 1 : 0, 1);
+        check_int("exec_file_icon_text_right_margin", execMaxX <= 20 ? 1 : 0, 1);
         check_int("exec_files_same_content", images_same_content_32x32(execCurl, execNc), 1);
         unsigned char pngBuf[32 * 32 * 4];
         render_icon_32x32(imgPng, pngBuf);

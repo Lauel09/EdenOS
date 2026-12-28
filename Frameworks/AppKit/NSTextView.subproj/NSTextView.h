@@ -192,8 +192,6 @@ APPKIT_EXPORT NSString *const NSOldSelectedCharacterRange;
 - (NSAttributedString *)attributedString;
 - (NSString *)smartInsertBeforeStringForString:(NSString *)string replacingRange:(NSRange)range;
 - (id)textContentStorage;
-- (void)insertAdaptiveImageGlyph:(id)glyph replacementRange:(NSRange)range;
-- (BOOL)supportsAdaptiveImageGlyph;
 + (NSScrollView *)scrollableTextView;
 + (NSScrollView *)scrollablePlainDocumentContentTextView;
 - (void)updateTextTouchBarItems;

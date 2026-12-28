@@ -10,6 +10,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSBitmapImageRep.h>
 #import <AppKit/NSBezierPath.h>
 #import <AppKit/NSColor.h>
+#import <AppKit/NSGradient.h>
 #import <AppKit/NSFont.h>
 #import <AppKit/NSAttributedString.h>
 #import <AppKit/NSStringDrawing.h>
@@ -247,24 +248,33 @@ static NSImage *_edenMakeExecutableIcon(void) {
    [NSGraphicsContext setCurrentContext:ctx];
    CGContextRef cg = [ctx graphicsPort];
    CGContextScaleCTM(cg, 2.0, 2.0);
-   NSRect bounds = NSMakeRect(0.0, 0.0, 32.0, 32.0);
-   NSBezierPath *path = [NSBezierPath
-       bezierPathWithRoundedRect:NSInsetRect(bounds, 1.5, 1.5)
-                         xRadius:5.0
-                         yRadius:5.0];
-   [[NSColor colorWithCalibratedWhite:0.12 alpha:1.0] setFill];
-   [path fill];
-   [[NSColor colorWithCalibratedWhite:0.36 alpha:1.0] setStroke];
-   [path setLineWidth:1.0];
-   [path stroke];
-   NSFont *font = [NSFont monospacedSystemFontOfSize:11.0 weight:NSFontWeightMedium];
-   if (font == nil) font = [NSFont boldSystemFontOfSize:11.0];
+   CGContextClearRect(cg, CGRectMake(0.0, 0.0, 32.0, 32.0));
+   NSRect outer = NSMakeRect(2.0, 4.25, 27.75, 24.25);
+   NSBezierPath *outerPath = [NSBezierPath bezierPathWithRoundedRect:outer xRadius:2.5 yRadius:2.5];
+   NSGradient *borderGradient = [[[NSGradient alloc]
+       initWithStartingColor:[NSColor colorWithCalibratedRed:210.0 / 255.0
+                                                       green:231.0 / 255.0
+                                                        blue:238.0 / 255.0
+                                                       alpha:1.0]
+                 endingColor:[NSColor colorWithCalibratedRed:117.0 / 255.0
+                                                       green:117.0 / 255.0
+                                                        blue:116.0 / 255.0
+                                                       alpha:1.0]] autorelease];
+   [borderGradient drawInBezierPath:outerPath angle:-90.0];
+   NSBezierPath *innerPath =
+       [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(outer, 0.5, 0.5) xRadius:2.0 yRadius:2.0];
+   [[NSColor colorWithCalibratedWhite:0.055 alpha:1.0] setFill];
+   [innerPath fill];
+   [[NSColor colorWithCalibratedWhite:0.15 alpha:1.0] setFill];
+   NSRectFill(NSInsetRect(outer, 2.25, 2.25));
+   NSFont *font = [NSFont systemFontOfSize:4.2];
+   if (font == nil) font = [NSFont boldSystemFontOfSize:4.2];
    NSDictionary *attributes = [NSDictionary dictionaryWithObjectsAndKeys:
        font, NSFontAttributeName,
-       [NSColor colorWithCalibratedRed:0.25 green:0.90 blue:0.38 alpha:1.0],
+       [NSColor colorWithCalibratedRed:0.30 green:0.96 blue:0.41 alpha:1.0],
        NSForegroundColorAttributeName,
        nil];
-   [@"exec" drawAtPoint:NSMakePoint(3.5, 17.0) withAttributes:attributes];
+   [@"exec" drawAtPoint:NSMakePoint(6.0, 21.15) withAttributes:attributes];
    [NSGraphicsContext restoreGraphicsState];
    [rep setSize:NSMakeSize(32.0, 32.0)];
    NSImage *image = [[[NSImage alloc] initWithSize:NSMakeSize(32.0, 32.0)] autorelease];

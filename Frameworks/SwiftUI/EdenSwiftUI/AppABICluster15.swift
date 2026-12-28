@@ -13,6 +13,12 @@ import os.log
 
 // MARK: - Image AppKit Bridge
 
+extension NSImage: _EdenSwiftUIImageSizing {
+    public var _edenSwiftUIImageSize: CGSize {
+        CGSize(width: size.width, height: size.height)
+    }
+}
+
 extension Image {
     public init(nsImage: NSImage) {
         self.init(anyImage: nsImage)

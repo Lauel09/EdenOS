@@ -110,6 +110,20 @@ static void NSSpellEngineRecordWord(NSString *word, NSString *language, BOOL lea
    NSSpellEngineRecordWord(word, language, YES);
 }
 
+-(BOOL)hasLearnedWord:(NSString *)word inLanguage:(NSString *)language {
+   if (word == nil)
+      return NO;
+   NSString *key = language ? language : @"";
+   return [[_learnedWordsByLanguage objectForKey:key] containsObject:[word lowercaseString]];
+}
+
+-(BOOL)hasForgottenWord:(NSString *)word inLanguage:(NSString *)language {
+   if (word == nil)
+      return NO;
+   NSString *key = language ? language : @"";
+   return [[_forgottenWordsByLanguage objectForKey:key] containsObject:[word lowercaseString]];
+}
+
 -(NSRange)findMisspelledWordInString:(NSString *)stringToCheck language:(NSString *)language wordCount:(NSInteger *)wordCount countOnly:(BOOL)countOnly {
    (void)stringToCheck; (void)language; (void)countOnly;
    if (wordCount != NULL) *wordCount = 0;

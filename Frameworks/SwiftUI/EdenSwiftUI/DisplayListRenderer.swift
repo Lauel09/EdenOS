@@ -199,12 +199,16 @@ public final class DisplayListRenderer {
 
             case .nsImage(let object):
                 guard let image = object as? NSImage, rect.width > 0.5, rect.height > 0.5 else { continue }
-                let side = min(rect.width, rect.height)
+                let imageSize = image.size
+                guard imageSize.width > 0.5, imageSize.height > 0.5 else { continue }
+                let scale = min(rect.width / imageSize.width, rect.height / imageSize.height)
+                let drawWidth = imageSize.width * scale
+                let drawHeight = imageSize.height * scale
                 let target = CGRect(
-                    x: rect.midX - side * 0.5,
-                    y: rect.midY - side * 0.5,
-                    width: side,
-                    height: side
+                    x: rect.midX - drawWidth * 0.5,
+                    y: rect.midY - drawHeight * 0.5,
+                    width: drawWidth,
+                    height: drawHeight
                 )
                 ctx.saveGState()
                 ctx.translateBy(x: 0, y: target.minY + target.maxY)

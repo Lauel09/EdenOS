@@ -385,6 +385,48 @@ static NSDocumentController *shared=nil;
    return result;
 }
 
+- (NSDocument *)duplicateDocumentWithContentsOfURL:(NSURL *)url
+                                           copying:(BOOL)copying
+                                       displayName:(NSString *)displayName
+                                             error:(NSError **)outError {
+   if (url == nil) {
+      if (outError) *outError = [NSError errorWithDomain:NSCocoaErrorDomain
+                                                   code:NSFileReadUnknownError
+                                               userInfo:nil];
+      return nil;
+   }
+   NSError *error = nil;
+   NSString *type = [self typeForContentsOfURL:url error:&error];
+   Class cls = type ? [self documentClassForType:type] : Nil;
+   if (cls == Nil) {
+      if (outError) {
+         *outError = error ? error : [NSError errorWithDomain:NSCocoaErrorDomain
+                                                        code:NSFileReadUnknownError
+                                                    userInfo:nil];
+      }
+      return nil;
+   }
+   NSDocument *document = nil;
+   if (copying) {
+      document = [[cls alloc] initWithContentsOfURL:url ofType:type error:&error];
+   } else {
+      document = [[cls alloc] initForURL:nil withContentsOfURL:url ofType:type error:&error];
+      if (document != nil) {
+         [document setAutosavedContentsFileURL:url];
+      }
+   }
+   if (document == nil) {
+      if (outError) *outError = error;
+      return nil;
+   }
+   if ([displayName length] > 0) {
+      [document setLastComponentOfFileName:displayName];
+   }
+   [self addDocument:document];
+   [document makeWindowControllers];
+   return [document autorelease];
+}
+
 -openDocumentWithContentsOfFile:(NSString *)path display:(BOOL)display {
    NSString   *extension=[path pathExtension];
    NSString   *type=[self typeFromFileExtension:extension];

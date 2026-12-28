@@ -498,15 +498,9 @@ int main(void) {
         check_int("lm_layout_options_zero", (long)[layoutMgr layoutOptions], 0);
         [layoutMgr ensureLayoutForCharacterRange:NSMakeRange(0, [layoutStorage length])];
         check_int("lm_ensure_glyphs_count", [layoutMgr numberOfGlyphs] > 0 ? 1 : 0, 1);
-        NSGlyph insertedGlyphs[2] = {0, 0};
-        [layoutMgr insertGlyphs:insertedGlyphs length:2 forStartingGlyphAtIndex:0 characterIndex:0];
-        [layoutMgr setIntAttribute:1 value:2 forGlyphAtIndex:0];
-        check_int("lm_new_calls_no_crash", 1, 1);
 
         NSTextView *layoutTextView = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
         [layoutTextView setString:@"abc\ndef"];
-        check_int("textview_supports_adaptive_glyph",
-                  [layoutTextView supportsAdaptiveImageGlyph] ? 1 : 0, 1);
         check_int("textview_baseline_delta_zero",
                   [layoutTextView baselineDeltaForCharacterAtIndex:0] == 0.0 ? 1 : 0, 1);
         [layoutTextView setBaseWritingDirection:NSWritingDirectionRightToLeft];
@@ -553,6 +547,15 @@ int main(void) {
         [axTable addTableColumn:axColumn];
         check_int("ax_cell_out_of_range_nil",
                   [axTable accessibilityCellForColumn:0 row:0] == nil ? 1 : 0, 1);
+
+        NSSpellChecker *spell = [NSSpellChecker sharedSpellChecker];
+        [spell unlearnWord:@"Zqxjword"];
+        check_int("spell_initial_unlearned", [spell hasLearnedWord:@"Zqxjword"] ? 1 : 0, 0);
+        [spell learnWord:@"Zqxjword"];
+        check_int("spell_learned", [spell hasLearnedWord:@"Zqxjword"] ? 1 : 0, 1);
+        check_int("spell_learned_case_insensitive", [spell hasLearnedWord:@"zqxjword"] ? 1 : 0, 1);
+        [spell unlearnWord:@"Zqxjword"];
+        check_int("spell_unlearned", [spell hasLearnedWord:@"Zqxjword"] ? 1 : 0, 0);
     }
 
     printf("CHECKS=%d\n", g_checks);

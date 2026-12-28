@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
-// Contributor name: EdenOS Contributors
-// Contributor email: contributors@edenos.dev
+// Contributor name: Siddharth Upadhyay
+// Contributor email: siddharthu333@gmail.com
 // Year: 2026
 // Framework test: repeated NSTask/Process launches on a dispatch background
 // queue with fresh NSPipe/NSFileHandle pairs, short-lived children, read-to-EOF

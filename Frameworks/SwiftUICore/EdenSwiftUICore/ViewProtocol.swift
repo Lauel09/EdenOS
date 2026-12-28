@@ -802,6 +802,11 @@ extension LocalizedStringKey.StringInterpolation {
 }
 
 @available(macOS 10.15, *)
+public protocol _EdenSwiftUIImageSizing {
+    var _edenSwiftUIImageSize: CGSize { get }
+}
+
+@available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 @usableFromInline
 internal class AnyImageProviderBox: @unchecked Sendable {

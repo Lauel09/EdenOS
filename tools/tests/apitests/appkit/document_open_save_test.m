@@ -8,6 +8,7 @@
 
 #import <AppKit/AppKit.h>
 #import <Foundation/Foundation.h>
+#import <objc/runtime.h>
 #include <stdio.h>
 #include <unistd.h>
 
@@ -83,6 +84,93 @@ static void check_cond(const char *name, BOOL cond) {
     return _payload ? _payload : [NSData data];
 }
 @end
+
+static void wait_for_completion(BOOL *done) {
+    for (int i = 0; i < 200 && !*done; i++)
+        [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+}
+
+@interface TestTrackingDoc : TestBinaryDoc {
+    NSMutableArray *_log;
+}
+- (void)clearLog;
+- (NSString *)logString;
+@end
+
+@implementation TestTrackingDoc
++ (BOOL)autosavesInPlace {
+    return NO;
+}
+- (void)dealloc {
+    [_log release];
+    [super dealloc];
+}
+- (void)_record:(NSString *)entry {
+    if (_log == nil)
+        _log = [[NSMutableArray alloc] init];
+    [_log addObject:entry];
+}
+- (void)clearLog {
+    [_log removeAllObjects];
+}
+- (NSString *)logString {
+    return [_log componentsJoinedByString:@","];
+}
+- (BOOL)saveToURL:(NSURL *)url
+              ofType:(NSString *)type
+    forSaveOperation:(NSSaveOperationType)operation
+               error:(NSError **)error {
+    [self _record:[NSString stringWithFormat:@"save(%lu)", (unsigned long)operation]];
+    return [super saveToURL:url ofType:type forSaveOperation:operation error:error];
+}
+- (BOOL)writeSafelyToURL:(NSURL *)url
+                  ofType:(NSString *)type
+        forSaveOperation:(NSSaveOperationType)operation
+                   error:(NSError **)error {
+    [self _record:[NSString stringWithFormat:@"safely(%lu)", (unsigned long)operation]];
+    return [super writeSafelyToURL:url ofType:type forSaveOperation:operation error:error];
+}
+- (BOOL)writeToURL:(NSURL *)url
+                 ofType:(NSString *)type
+       forSaveOperation:(NSSaveOperationType)operation
+    originalContentsURL:(NSURL *)contentsURL
+                  error:(NSError **)error {
+    [self _record:[NSString stringWithFormat:@"writeOp(%lu)", (unsigned long)operation]];
+    return [super writeToURL:url
+                      ofType:type
+            forSaveOperation:operation
+         originalContentsURL:contentsURL
+                       error:error];
+}
+- (BOOL)writeToURL:(NSURL *)url ofType:(NSString *)type error:(NSError **)error {
+    [self _record:@"write"];
+    return [super writeToURL:url ofType:type error:error];
+}
+@end
+
+@interface TestTrackingInPlaceDoc : TestTrackingDoc
+@end
+
+@implementation TestTrackingInPlaceDoc
++ (BOOL)autosavesInPlace {
+    return YES;
+}
+@end
+
+static Class test_document_class_for_type(id self, SEL cmd, NSString *type) {
+    (void)self;
+    (void)cmd;
+    (void)type;
+    return [TestTrackingDoc class];
+}
+
+static NSString *test_type_for_contents(id self, SEL cmd, NSURL *url, NSError **error) {
+    (void)self;
+    (void)cmd;
+    (void)url;
+    (void)error;
+    return @"public.data";
+}
 
 int main(int argc, const char *argv[]) {
     (void)argc;
@@ -237,6 +325,10 @@ int main(int argc, const char *argv[]) {
         [fm removeItemAtPath:moveTo error:nil];
         NSData *initial = [NSData dataWithBytes:"LOCKED_DOC\n" length:11];
         [initial writeToFile:moveFrom atomically:YES];
+        [@"STALE_DESTINATION" writeToFile:moveTo
+                               atomically:YES
+                                 encoding:NSUTF8StringEncoding
+                                    error:nil];
         TestBinaryDoc *moveDoc =
             [[TestBinaryDoc alloc] initWithContentsOfURL:[NSURL fileURLWithPath:moveFrom]
                                                   ofType:@"public.data"
@@ -282,6 +374,8 @@ int main(int argc, const char *argv[]) {
         check_cond("doc_move_done", moveDone && moveErr == nil);
         check_cond("doc_move_disk_state",
                    ![fm fileExistsAtPath:moveFrom] && [fm fileExistsAtPath:moveTo]);
+        NSData *movedDisk = [NSData dataWithContentsOfFile:moveTo];
+        check_cond("doc_move_replaced_existing", [movedDisk isEqualToData:initial]);
         check_cond("doc_move_url", [[[moveDoc fileURL] path] isEqualToString:moveTo]);
 
         NSData *autoData = [NSData dataWithBytes:"AUTOSAVED_DOC\n" length:14];
@@ -306,7 +400,151 @@ int main(int argc, const char *argv[]) {
         [moveDoc release];
         [fm removeItemAtPath:moveFrom error:nil];
         [fm removeItemAtPath:moveTo error:nil];
+
+        /* 7. Autosave elsewhere, untitled autosave, rename/move overwrite, duplicate */
+        NSString *dir = [NSString stringWithFormat:@"/tmp/eden-doc-parity-test-%d", (int)getpid()];
+        [fm removeItemAtPath:dir error:nil];
+        [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+        NSString *origPath = [dir stringByAppendingPathComponent:@"orig.txt"];
+        [@"ORIGINAL" writeToFile:origPath atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        TestTrackingDoc *elsewhere =
+            [[TestTrackingDoc alloc] initWithContentsOfURL:[NSURL fileURLWithPath:origPath]
+                                                    ofType:@"public.plain-text"
+                                                     error:&err];
+        [elsewhere setPayload:[@"MODIFIED" dataUsingEncoding:NSUTF8StringEncoding]];
+        [elsewhere updateChangeCount:NSChangeDone];
+        check_cond("doc_autosave_elsewhere_pending", [elsewhere hasUnautosavedChanges]);
+        [elsewhere clearLog];
+        __block BOOL elsewhereDone = NO;
+        __block NSError *elsewhereErr = nil;
+        [elsewhere autosaveWithImplicitCancellability:YES
+                                    completionHandler:^(NSError *e) {
+                                        elsewhereErr = [e retain];
+                                        elsewhereDone = YES;
+                                    }];
+        wait_for_completion(&elsewhereDone);
+        NSURL *elsewhereURL = [elsewhere autosavedContentsFileURL];
+        NSString *origAfter = [NSString stringWithContentsOfFile:origPath
+                                                        encoding:NSUTF8StringEncoding
+                                                           error:nil];
+        NSData *elsewhereDisk = elsewhereURL ? [NSData dataWithContentsOfURL:elsewhereURL] : nil;
+        check_cond("doc_autosave_elsewhere_done", elsewhereDone && elsewhereErr == nil);
+        check_cond("doc_autosave_elsewhere_original_untouched",
+                   [origAfter isEqualToString:@"ORIGINAL"]);
+        check_cond(
+            "doc_autosave_elsewhere_separate_file",
+            elsewhereURL != nil && ![[elsewhereURL path] isEqualToString:origPath] &&
+                elsewhereDisk != nil &&
+                [elsewhereDisk isEqualToData:[@"MODIFIED" dataUsingEncoding:NSUTF8StringEncoding]]);
+        check_cond("doc_autosave_elsewhere_state",
+                   [elsewhere isDocumentEdited] && ![elsewhere hasUnautosavedChanges] &&
+                       [[[elsewhere fileURL] path] isEqualToString:origPath]);
+        check_cond("doc_autosave_elsewhere_chain",
+                   [[elsewhere logString] isEqualToString:@"save(3),safely(3),writeOp(3),write"]);
+        [fm removeItemAtURL:elsewhereURL error:nil];
+        [elsewhereErr release];
+        [elsewhere release];
+
+        NSString *inPlacePath = [dir stringByAppendingPathComponent:@"inplace.txt"];
+        [@"ORIGINAL" writeToFile:inPlacePath
+                      atomically:YES
+                        encoding:NSUTF8StringEncoding
+                           error:nil];
+        TestTrackingInPlaceDoc *inPlace = [[TestTrackingInPlaceDoc alloc]
+            initWithContentsOfURL:[NSURL fileURLWithPath:inPlacePath]
+                           ofType:@"public.plain-text"
+                            error:&err];
+        [inPlace setPayload:[@"UPDATED" dataUsingEncoding:NSUTF8StringEncoding]];
+        [inPlace updateChangeCount:NSChangeDone];
+        [inPlace clearLog];
+        __block BOOL inPlaceDone = NO;
+        __block NSError *inPlaceErr = nil;
+        [inPlace autosaveWithImplicitCancellability:YES
+                                  completionHandler:^(NSError *e) {
+                                      inPlaceErr = [e retain];
+                                      inPlaceDone = YES;
+                                  }];
+        wait_for_completion(&inPlaceDone);
+        NSString *inPlaceAfter = [NSString stringWithContentsOfFile:inPlacePath
+                                                           encoding:NSUTF8StringEncoding
+                                                              error:nil];
+        check_cond("doc_autosave_in_place_done", inPlaceDone && inPlaceErr == nil);
+        check_cond("doc_autosave_in_place_disk", [inPlaceAfter isEqualToString:@"UPDATED"]);
+        check_cond("doc_autosave_in_place_state", ![inPlace isDocumentEdited] &&
+                                                      ![inPlace hasUnautosavedChanges] &&
+                                                      [inPlace autosavedContentsFileURL] == nil);
+        check_cond("doc_autosave_in_place_chain",
+                   [[inPlace logString] isEqualToString:@"save(4),safely(4),writeOp(4),write"]);
+        [inPlaceErr release];
+        [inPlace release];
+
+        TestTrackingDoc *untitled = [[TestTrackingDoc alloc] initWithType:@"public.data"
+                                                                    error:&err];
+        [untitled setPayload:[@"UNTITLED" dataUsingEncoding:NSUTF8StringEncoding]];
+        [untitled updateChangeCount:NSChangeDone];
+        [untitled clearLog];
+        __block BOOL untitledDone = NO;
+        __block NSError *untitledErr = nil;
+        [untitled autosaveWithImplicitCancellability:YES
+                                   completionHandler:^(NSError *e) {
+                                       untitledErr = [e retain];
+                                       untitledDone = YES;
+                                   }];
+        wait_for_completion(&untitledDone);
+        NSURL *untitledURL = [untitled autosavedContentsFileURL];
+        NSData *untitledDisk = untitledURL ? [NSData dataWithContentsOfURL:untitledURL] : nil;
+        check_cond("doc_autosave_untitled_done", untitledDone && untitledErr == nil);
+        NSString *untitledName = untitledURL ? [[untitledURL path] lastPathComponent] : @"";
+        NSString *untitledParent =
+            untitledURL ? [[[untitledURL path] stringByDeletingLastPathComponent] lastPathComponent]
+                        : @"";
+        check_cond(
+            "doc_autosave_untitled_url",
+            untitledURL != nil && [untitled fileURL] == nil &&
+                [untitledName rangeOfString:@"Unsaved"].location != NSNotFound &&
+                [untitledParent isEqualToString:@"Autosave Information"] && untitledDisk != nil &&
+                [untitledDisk isEqualToData:[@"UNTITLED" dataUsingEncoding:NSUTF8StringEncoding]]);
+        check_cond("doc_autosave_untitled_state",
+                   [untitled isDocumentEdited] && ![untitled hasUnautosavedChanges]);
+        check_cond("doc_autosave_untitled_chain",
+                   [[untitled logString] isEqualToString:@"save(3),safely(3),writeOp(3),write"]);
+        [fm removeItemAtURL:untitledURL error:nil];
+        [untitledErr release];
+        [untitled release];
+
+        Method docClassMethod =
+            class_getInstanceMethod([NSDocumentController class], @selector(documentClassForType:));
+        method_setImplementation(docClassMethod, (IMP)test_document_class_for_type);
+        Method typeForMethod = class_getInstanceMethod([NSDocumentController class],
+                                                       @selector(typeForContentsOfURL:error:));
+        method_setImplementation(typeForMethod, (IMP)test_type_for_contents);
+        NSString *dupPath = [dir stringByAppendingPathComponent:@"dup-src.txt"];
+        [@"DUP" writeToFile:dupPath atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        TestTrackingDoc *dupSource =
+            [[TestTrackingDoc alloc] initWithContentsOfURL:[NSURL fileURLWithPath:dupPath]
+                                                    ofType:@"public.data"
+                                                     error:&err];
+        [dupSource clearLog];
+        NSError *dupErr = nil;
+        TestTrackingDoc *dup = [dupSource duplicateAndReturnError:&dupErr];
+        check_cond("doc_duplicate_ok", dup != nil && dup != dupSource && dupErr == nil &&
+                                           [dup isKindOfClass:[TestTrackingDoc class]]);
+        check_cond("doc_duplicate_contents",
+                   [[dup payload] isEqualToData:[@"DUP" dataUsingEncoding:NSUTF8StringEncoding]] &&
+                       [dup fileURL] == nil && [dup autosavedContentsFileURL] != nil &&
+                       [fm fileExistsAtPath:[[dup autosavedContentsFileURL] path]] &&
+                       [[dup displayName] isEqualToString:@"dup-src copy"]);
+        check_cond("doc_duplicate_registered", [[[NSDocumentController sharedDocumentController]
+                                                   documents] containsObject:dup]);
+        check_cond("doc_duplicate_chain",
+                   [[dupSource logString] isEqualToString:@"safely(3),writeOp(3),write"]);
+        [[NSDocumentController sharedDocumentController] removeDocument:dup];
+        [fm removeItemAtURL:[dup autosavedContentsFileURL] error:nil];
+        [dupSource release];
+
+        [fm removeItemAtPath:dir error:nil];
     }
-    printf("PROBE_DONE FAILS=%d\n", gFails);
+    printf("FAILS=%d\n", gFails);
+    printf("APPKIT-DOCUMENT-OPEN-SAVE-PROBE-DONE\n");
     return gFails == 0 ? 0 : 1;
 }

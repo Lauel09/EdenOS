@@ -28,10 +28,7 @@
 #import <AppKit/NSCursor.h>
 #import <AppKit/NSTextTab.h>
 #import <AppKit/NSImage.h>
-#import <AppKit/NSTextAttachment.h>
 #import <AppKit/NSRichTextReader.h>
-
-extern NSString *const NSAdaptiveImageGlyphAttributeName;
 #import <AppKit/NSRichTextWriter.h>
 #import <AppKit/NSDisplay.h>
 #import <AppKit/NSFontManager.h>
@@ -577,27 +574,6 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
         _textFinder = [finder retain];
     }
 }
-- (void)insertAdaptiveImageGlyph:(id)glyph replacementRange:(NSRange)range {
-    if (glyph == nil) return;
-    NSUInteger length = [_textStorage length];
-    if (range.location == NSNotFound) range = [self selectedRange];
-    if (range.location > length) return;
-    if (NSMaxRange(range) > length) range.length = length - range.location;
-    NSAttributedString *replacement = nil;
-    if ([glyph isKindOfClass:[NSAttributedString class]]) {
-        replacement = (NSAttributedString *)glyph;
-    } else {
-        unichar attachment = NSAttachmentCharacter;
-        NSString *string = [NSString stringWithCharacters:&attachment length:1];
-        NSMutableAttributedString *attributed =
-            [[[NSMutableAttributedString alloc] initWithString:string
-                                                    attributes:[self typingAttributes]] autorelease];
-        [attributed addAttribute:NSAdaptiveImageGlyphAttributeName value:glyph range:NSMakeRange(0, 1)];
-        replacement = attributed;
-    }
-    [self _replaceCharactersInRange:range withString:replacement];
-}
-- (BOOL)supportsAdaptiveImageGlyph { return YES; }
 + (NSScrollView *)scrollableTextView {
     NSScrollView *scrollView = [[[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)] autorelease];
     NSTextView *textView = [[[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)] autorelease];

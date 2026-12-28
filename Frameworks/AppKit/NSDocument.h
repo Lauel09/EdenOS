@@ -20,13 +20,17 @@ typedef enum {
     NSChangeCleared,
     NSChangeReadOtherContents,
     NSChangeAutosaved,
+    NSChangeDiscardable = 256,
 } NSDocumentChangeType;
 
 typedef enum {
-    NSSaveOperation,
-    NSSaveAsOperation,
-    NSSaveToOperation,
-    NSAutosaveOperation,
+    NSSaveOperation = 0,
+    NSSaveAsOperation = 1,
+    NSSaveToOperation = 2,
+    NSAutosaveInPlaceOperation = 4,
+    NSAutosaveElsewhereOperation = 3,
+    NSAutosaveAsOperation = 5,
+    NSAutosaveOperation = 3
 } NSSaveOperationType;
 
 @interface NSDocument : NSObject {
@@ -106,6 +110,7 @@ typedef enum {
 - (id)duplicateAndReturnError:(NSError **)error;
 - (void)renameDocument:(id)sender;
 - (void)moveDocument:(id)sender;
+- (void)moveDocumentWithCompletionHandler:(void (^)(BOOL didMove))completionHandler;
 - (void)lockDocument:(id)sender;
 - (void)unlockDocument:(id)sender;
 - (void)lockDocumentWithCompletionHandler:(void (^)(BOOL didLock))completionHandler;

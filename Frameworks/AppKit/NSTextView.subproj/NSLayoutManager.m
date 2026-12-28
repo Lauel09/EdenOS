@@ -188,43 +188,6 @@ static inline NSGlyphFragment *fragmentAtGlyphIndex(NSLayoutManager *self,unsign
    return 0;
 }
 
-static char kEdenGlyphIntAttributesKey;
-
--(void)insertGlyphs:(const NSGlyph *)glyphs length:(NSUInteger)length forStartingGlyphAtIndex:(NSUInteger)glyphIndex characterIndex:(NSUInteger)characterIndex {
-   if (glyphs == NULL || length == 0)
-    return;
-   NSUInteger textLength = [_textStorage length];
-   if (characterIndex > textLength)
-    characterIndex = textLength;
-   if (length > textLength - characterIndex)
-    length = textLength - characterIndex;
-   if (length == 0)
-    return;
-   NSRange characterRange = NSMakeRange(characterIndex, length);
-   [self invalidateGlyphsForCharacterRange:characterRange changeInLength:0 actualCharacterRange:NULL];
-   [self invalidateLayoutForCharacterRange:characterRange actualCharacterRange:NULL];
-   [self invalidateDisplayForGlyphRange:NSMakeRange(glyphIndex, length)];
-}
-
--(void)setIntAttribute:(NSInteger)intAttribute value:(NSInteger)value forGlyphAtIndex:(NSUInteger)glyphIndex {
-   if (glyphIndex >= [self numberOfGlyphs])
-    return;
-   NSMutableDictionary *byGlyph = objc_getAssociatedObject(self, &kEdenGlyphIntAttributesKey);
-   if (byGlyph == nil) {
-      byGlyph = [NSMutableDictionary dictionary];
-      objc_setAssociatedObject(self, &kEdenGlyphIntAttributesKey, byGlyph, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-   }
-   NSNumber *glyphKey = [NSNumber numberWithUnsignedInteger:glyphIndex];
-   NSMutableDictionary *attributes = [byGlyph objectForKey:glyphKey];
-   if (attributes == nil) {
-      attributes = [NSMutableDictionary dictionary];
-      [byGlyph setObject:attributes forKey:glyphKey];
-   }
-   [attributes setObject:[NSNumber numberWithInteger:value]
-                  forKey:[NSNumber numberWithInteger:intAttribute]];
-   [self invalidateDisplayForGlyphRange:NSMakeRange(glyphIndex, 1)];
-}
-
 -(NSGlyphGenerator *)glyphGenerator {
    return [[_glyphGenerator retain] autorelease];
 }

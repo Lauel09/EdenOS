@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
-// Contributor name: EdenOS Contributors
-// Contributor email: contributors@edenos.dev
+// Contributor name: Siddharth Upadhyay
+// Contributor email: siddharthu333@gmail.com
 // Year: 2026
 // Framework test: Swift Foundation URL -> NSURL bridging must return an owned
 // (+1) object to Swift. An autoreleased (+0) result is over-released by Swift,

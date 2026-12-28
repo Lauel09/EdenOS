@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
-// Contributor name: EdenOS Contributors
-// Contributor email: contributors@edenos.dev
+// Contributor name: Siddharth Upadhyay
+// Contributor email: siddharthu333@gmail.com
 // Year: 2026
 // app_swiftui_text_layout_test.swift
 // Shared SwiftUI text line-breaking/measurement/drawing parity test.
@@ -36,6 +36,23 @@ private func fittingSize<V: View>(_ view: V) -> CGSize {
 }
 
 private let testFont = Font.system(size: 13)
+
+private func solidImage(width: Int, height: Int, red: UInt8, green: UInt8, blue: UInt8) -> NSImage {
+    let rep = NSBitmapImageRep(
+        bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height,
+        bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+        colorSpaceName: .deviceRGB, bytesPerRow: width * 4, bitsPerPixel: 32
+    )!
+    if let data = rep.bitmapData {
+        for i in stride(from: 0, to: width * height * 4, by: 4) {
+            data[i] = red; data[i + 1] = green; data[i + 2] = blue; data[i + 3] = 255
+        }
+    }
+    rep.size = NSSize(width: width, height: height)
+    let image = NSImage(size: NSSize(width: width, height: height))
+    image.addRepresentation(rep)
+    return image
+}
 
 private func lineCount(_ height: CGFloat, lineHeight: CGFloat) -> Int {
     Int((height / lineHeight).rounded())
@@ -193,6 +210,14 @@ struct SwiftUITextLayoutTest {
         print("line_limit_reserves_space height=\(reserveHeight) lines=\(lineCount(reserveHeight, lineHeight: lineHeight))")
         check("line_limit_reserves_space_3_lines", lineCount(reserveHeight, lineHeight: lineHeight) == 3, "\(reserveHeight)")
 
+        // 8b. Non-resizable Image(nsImage:) keeps the wide image's own size
+        let wideImage = solidImage(width: 64, height: 16, red: 0, green: 0, blue: 255)
+        let wideFitting = fittingSize(Image(nsImage: wideImage))
+        print("image_nsimage_wide fitting=\(wideFitting)")
+        check("image_nsimage_wide_fitting",
+              abs(wideFitting.width - 64) <= 1 && abs(wideFitting.height - 16) <= 1,
+              "\(wideFitting)")
+
         #if EDENOS
         // 9. Direct framework checks: the shared line breaker used by both
         //    HarmonyBridge.measureText and DisplayListRenderer.drawText.
@@ -284,6 +309,54 @@ struct SwiftUITextLayoutTest {
         var isNSImageNode = false
         if case .nsImage = imageNode { isNSImageNode = true }
         check("image_nsimage_keeps_object", isNSImageNode)
+
+        let wideNode = Image(nsImage: wideImage)._makeLayoutNode(environment: EnvironmentValues())
+        let wideSize = wideNode.measure(
+            proposal: ProposedViewSize(width: nil, height: nil),
+            environment: EnvironmentValues()
+        )
+        check("image_nsimage_wide_node_size",
+              wideSize.width == 64 && wideSize.height == 16,
+              "\(wideSize)")
+
+        func renderImage(_ image: NSImage, frame: CGRect) -> [UInt8] {
+            let width = Int(frame.width)
+            let height = Int(frame.height)
+            var bytes = [UInt8](repeating: 255, count: width * height * 4)
+            var list = DisplayList()
+            list.append(.nsImage(image), frame: CGRect(x: 0, y: 0, width: frame.width, height: frame.height))
+            _ = bytes.withUnsafeMutableBytes { raw -> Bool in
+                guard let ctx = CGContext(
+                    data: raw.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                    bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                ) else { return false }
+                ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+                ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+                DisplayListRenderer().render(list, into: ctx, pressedIdentifier: nil, displayScale: 1.0)
+                NSGraphicsContext.restoreGraphicsState()
+                return true
+            }
+            return bytes
+        }
+        let widePixels = renderImage(wideImage, frame: CGRect(x: 0, y: 0, width: 64, height: 16))
+        let leftIdx = (8 * 64 + 4) * 4
+        let rightIdx = (8 * 64 + 60) * 4
+        check("draw_nsimage_wide_spans_width",
+              widePixels[leftIdx] < 60 && widePixels[leftIdx + 2] > 180 &&
+                  widePixels[rightIdx] < 60 && widePixels[rightIdx + 2] > 180,
+              "\(widePixels[leftIdx]),\(widePixels[leftIdx + 2]),\(widePixels[rightIdx]),\(widePixels[rightIdx + 2])")
+        let fitPixels = renderImage(wideImage, frame: CGRect(x: 0, y: 0, width: 32, height: 32))
+        let topIdx = (3 * 32 + 16) * 4
+        let midIdx = (16 * 32 + 16) * 4
+        let bottomIdx = (29 * 32 + 16) * 4
+        check("draw_nsimage_wide_keeps_proportion",
+              fitPixels[topIdx] > 180 && fitPixels[topIdx + 2] > 180 &&
+                  fitPixels[midIdx] < 60 && fitPixels[midIdx + 2] > 180 &&
+                  fitPixels[bottomIdx] > 180 && fitPixels[bottomIdx + 2] > 180,
+              "\(fitPixels[topIdx]),\(fitPixels[midIdx]),\(fitPixels[bottomIdx])")
 
         var listRows = -1
         var listLeading: CGFloat = -1

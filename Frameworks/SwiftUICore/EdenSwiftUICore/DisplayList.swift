@@ -325,6 +325,16 @@ public indirect enum LayoutNode {
         }
     }
 
+    private static func imageNaturalSize(for object: AnyObject, fallback: CGFloat) -> CGSize {
+        if let provider = object as? _EdenSwiftUIImageSizing {
+            let size = provider._edenSwiftUIImageSize
+            if size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 {
+                return size
+            }
+        }
+        return CGSize(width: fallback, height: fallback)
+    }
+
     private static func buttonInsets(for style: ButtonStyleKind) -> EdgeInsets {
         switch style {
         case .plain, .borderless:
@@ -369,11 +379,20 @@ public indirect enum LayoutNode {
             }
             return CGSize(width: pointSize, height: pointSize)
 
-        case .nsImage(_, let pointSize, let resizable):
-            if resizable, let w = propW, let h = propH, w.isFinite, h.isFinite {
-                return CGSize(width: w, height: h)
+        case .nsImage(let object, let pointSize, let resizable):
+            let natural = Self.imageNaturalSize(for: object, fallback: pointSize)
+            if resizable {
+                if let w = propW, let h = propH, w.isFinite, h.isFinite {
+                    return CGSize(width: w, height: h)
+                }
+                if let w = propW, w.isFinite {
+                    return CGSize(width: w, height: max(1, w * natural.height / natural.width))
+                }
+                if let h = propH, h.isFinite {
+                    return CGSize(width: max(1, h * natural.width / natural.height), height: h)
+                }
             }
-            return CGSize(width: pointSize, height: pointSize)
+            return natural
 
         case .colorFill, .material:
             return CGSize(

@@ -21,7 +21,7 @@ typedef enum {
     NSGlyphInscribeOverBelow,
 } NSGlyphInscription;
 
-@interface NSLayoutManager : NSObject <NSGlyphStorage> {
+@interface NSLayoutManager : NSObject {
     NSTextStorage *_textStorage;
     NSGlyphGenerator *_glyphGenerator;
     NSTypesetter *_typesetter;
@@ -56,8 +56,6 @@ typedef enum {
 - (NSTextStorage *)textStorage;
 - (NSAttributedString *)attributedString;
 - (NSUInteger)layoutOptions;
-- (void)insertGlyphs:(const NSGlyph *)glyphs length:(NSUInteger)length forStartingGlyphAtIndex:(NSUInteger)glyphIndex characterIndex:(NSUInteger)characterIndex;
-- (void)setIntAttribute:(NSInteger)intAttribute value:(NSInteger)value forGlyphAtIndex:(NSUInteger)glyphIndex;
 - (NSGlyphGenerator *)glyphGenerator;
 - (NSTypesetter *)typesetter;
 - delegate;
