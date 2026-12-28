@@ -95,6 +95,9 @@ cfnetwork-reexports: .PHONY
 .if !exists(${SYSROOT_DIR}/usr/lib/libcurl.dylib) || !exists(${SYSROOT_DIR}/usr/include/curl/curl.h)
 .BEGIN:
 	env -i PATH="$${PATH}" HOME="$${HOME}" TMPDIR="$${TMPDIR:-/tmp}" \
+	    BUILD_ROOT=${ROOT_BINARY_DIR} EDEN_BUILD_DIR=${ROOT_BINARY_DIR} \
+	    EDEN_SYSROOT=${SYSROOT_DIR} EDEN_SDKROOT=${EDEN_SDKROOT} \
+	    EDEN_PREBUILT_DIR="$${EDEN_PREBUILT_DIR:-}" \
 	    bash ${ROOT_SOURCE_DIR}/tools/build-sysroot-pcre-curl.sh --arch ${TARGET_ARCH:S/aarch64/arm64/:S/x86_64/amd64/}
 .endif
 

@@ -1015,7 +1015,7 @@ eden_add_swift_script_target(eden-swift-foundation-overlay
     SCRIPT build-swift-foundation-overlay.sh
     STAMP_NAME swift-foundation-overlay
     COMMENT "Staging Swift Foundation overlay"
-    DEPENDS eden-swift-base-overlays eden-swift-stringprocessing eden-combine-module Foundation
+    DEPENDS eden-swift-base-overlays eden-swift-stringprocessing eden-combine-module Foundation foundation-reexports
 )
 eden_add_swift_script_target(eden-combine-observation
     SCRIPT build-combine-observation.sh

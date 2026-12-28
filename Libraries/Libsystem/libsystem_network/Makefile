@@ -19,7 +19,10 @@ LDFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 .if !exists(${SYSROOT_DIR}/usr/lib/libcares.2.dylib)
 NET_CRYPTO_ARCH = ${TARGET_ARCH:S/aarch64/arm64/:S/x86_64/amd64/}
 .BEGIN:
-	env -i PATH="$${PATH}" HOME="$${HOME}" TMPDIR="$${TMPDIR:-/tmp}" EDEN_SDKROOT=${EDEN_SDKROOT} \
+	env -i PATH="$${PATH}" HOME="$${HOME}" TMPDIR="$${TMPDIR:-/tmp}" \
+	    BUILD_ROOT=${ROOT_BINARY_DIR} EDEN_BUILD_DIR=${ROOT_BINARY_DIR} \
+	    EDEN_SYSROOT=${SYSROOT_DIR} EDEN_SDKROOT=${EDEN_SDKROOT} \
+	    EDEN_PREBUILT_DIR="$${EDEN_PREBUILT_DIR:-}" \
 	    bash ${ROOT_SOURCE_DIR}/tools/build-net-crypto-upstream.sh --arch ${NET_CRYPTO_ARCH}
 .endif
 
