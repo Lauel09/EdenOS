@@ -1330,6 +1330,8 @@ function(eden_add_bsd_service NAME SUBDIR OUTNAME)
     set(_bin "${EDEN_SYSROOT}/usr/libexec/${OUTNAME}")
     set(_obj "${CMAKE_BINARY_DIR}/bmake-obj${_eden_src_real}/${SUBDIR}/${OUTNAME}")
     file(GLOB_RECURSE _srcs CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/${SUBDIR}/*")
+    # ARGN: files the Makefile compiles or includes from outside SUBDIR (so a
+    # touch there rebuilds this service), plus any framework target it links.
     add_custom_command(
         OUTPUT "${_bin}"
         COMMAND ${CMAKE_COMMAND} -E env
@@ -1350,7 +1352,7 @@ function(eden_add_bsd_service NAME SUBDIR OUTNAME)
             all
         COMMAND codesign -s - --pagesize 4096 --force "${_obj}"
         COMMAND ${CMAKE_COMMAND} -E copy "${_obj}" "${_bin}"
-        DEPENDS "${CMAKE_SOURCE_DIR}/${SUBDIR}/Makefile" ${_srcs} eden-libraries
+        DEPENDS "${CMAKE_SOURCE_DIR}/${SUBDIR}/Makefile" ${_srcs} ${ARGN} eden-libraries
         COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] staging /usr/libexec/${OUTNAME}"
     )
     add_custom_target(eden-${NAME} DEPENDS "${_bin}")
@@ -1360,10 +1362,15 @@ eden_add_gmake_service(distnoted CoreServices/distnoted)
 eden_add_gmake_service(lsd CoreServices/lsd)
 eden_add_gmake_service(pboard CoreServices/pboard)
 eden_add_gmake_service(cfprefsd CoreServices/cfprefsd)
-eden_add_bsd_service(airportd CoreServices/airportd airportd)
-eden_add_bsd_service(diskarbitrationd CoreServices/diskarbitrationd diskarbitrationd)
+eden_add_bsd_service(airportd CoreServices/airportd airportd
+    "${CMAKE_SOURCE_DIR}/Kernel/Extensions/IO80211Family/IOKit/80211/ieee80211_net80211.h")
+eden_add_bsd_service(diskarbitrationd CoreServices/diskarbitrationd diskarbitrationd
+    CoreFoundation DiskArbitration)
 eden_add_bsd_service(auth BSD/libexec/eden-auth eden-auth)
-eden_add_bsd_service(wallpaper BSD/libexec/eden-wallpaper eden-wallpaper)
+eden_add_bsd_service(wallpaper BSD/libexec/eden-wallpaper eden-wallpaper
+    "${CMAKE_SOURCE_DIR}/CoreServices/cfprefsd/bplist.c"
+    "${CMAKE_SOURCE_DIR}/CoreServices/cfprefsd/bplist.h"
+    CoreFoundation CoreGraphics ImageIO)
 
 # securityd stages itself with `install`; it has no hand-written source list
 # anywhere else either.
@@ -1380,6 +1387,8 @@ add_custom_command(
         install
     COMMAND codesign -s - --pagesize 4096 --force "${_sec_bin}"
     DEPENDS "${CMAKE_SOURCE_DIR}/Services/securityd/Makefile" ${_sec_srcs}
+        "${CMAKE_SOURCE_DIR}/contrib/sqlite3/sqlite3.c"
+        "${CMAKE_SOURCE_DIR}/contrib/sqlite3/sqlite3.h"
         eden-libraries CoreFoundation
     COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] staging /usr/libexec/securityd"
 )
