@@ -108,6 +108,49 @@ typedef struct {
 #pragma pack(pop)
 
 /* ---------------------------------------------------------------------- */
+/* Block I/O protocol (UEFI 2.x section 13.2), read-only use here           */
+/* ---------------------------------------------------------------------- */
+typedef struct {
+    UINT32 MediaId;
+    UINT8  RemovableMedia;
+    UINT8  MediaPresent;
+    UINT8  LogicalPartition;
+    UINT8  ReadOnly;
+    UINT8  WriteCaching;
+    UINT8  Pad[3];
+    UINT32 BlockSize;
+    UINT32 IoAlign;
+    UINT64 LastBlock;
+    UINT64 LowestAlignedLba;
+    UINT32 LogicalBlocksPerPhysicalBlock;
+    UINT32 OptimalTransferLengthGranularity;
+} EFI_BLOCK_IO_MEDIA;
+
+typedef struct {
+    UINT64 Revision;
+    EFI_BLOCK_IO_MEDIA *Media;
+    EFI_STATUS (EFIAPI *Reset)(void *This, UINT8 ExtendedVerification);
+    EFI_STATUS (EFIAPI *ReadBlocks)(void *This, UINT32 MediaId, UINT64 Lba,
+                                    UINTN BufferSize, void *Buffer);
+    EFI_STATUS (EFIAPI *WriteBlocks)(void *This, UINT32 MediaId, UINT64 Lba,
+                                     UINTN BufferSize, void *Buffer);
+    EFI_STATUS (EFIAPI *FlushBlocks)(void *This);
+} EFI_BLOCK_IO_PROTOCOL;
+
+_Static_assert(sizeof(EFI_BLOCK_IO_MEDIA) == 48,
+               "EFI_BLOCK_IO_MEDIA must match the UEFI 64-bit layout");
+_Static_assert(__builtin_offsetof(EFI_BLOCK_IO_MEDIA, LastBlock) == 24,
+               "EFI_BLOCK_IO_MEDIA.LastBlock offset");
+_Static_assert(__builtin_offsetof(EFI_BLOCK_IO_MEDIA, BlockSize) == 12,
+               "EFI_BLOCK_IO_MEDIA.BlockSize offset");
+_Static_assert(__builtin_offsetof(EFI_BLOCK_IO_MEDIA, LogicalPartition) == 6,
+               "EFI_BLOCK_IO_MEDIA.LogicalPartition offset");
+_Static_assert(sizeof(EFI_BLOCK_IO_PROTOCOL) == 48,
+               "EFI_BLOCK_IO_PROTOCOL must match the UEFI 64-bit layout");
+_Static_assert(__builtin_offsetof(EFI_BLOCK_IO_PROTOCOL, ReadBlocks) == 24,
+               "EFI_BLOCK_IO_PROTOCOL.ReadBlocks offset");
+
+/* ---------------------------------------------------------------------- */
 /* Loaded image protocol                                                   */
 /* ---------------------------------------------------------------------- */
 typedef struct {
@@ -137,6 +180,12 @@ _Static_assert(sizeof(EFI_LOADED_IMAGE_PROTOCOL) == 96,
 
 #define EFI_LOADED_IMAGE_PROTOCOL_GUID \
     { 0x5B1B31A1, 0x9562, 0x11D2, { 0x8E, 0x3F, 0x00, 0xA0, 0xC9, 0x69, 0x72, 0x3B } }
+
+#define EFI_DEVICE_PATH_PROTOCOL_GUID \
+    { 0x09576E91, 0x6D3F, 0x11D2, { 0x8E, 0x39, 0x00, 0xA0, 0xC9, 0x69, 0x72, 0x3B } }
+#define EFI_BLOCK_IO_PROTOCOL_GUID \
+    { 0x964E5B21, 0x6459, 0x11D2, { 0x8E, 0x39, 0x00, 0xA0, 0xC9, 0x69, 0x72, 0x3B } }
+#define ROOT_PART_NAME "RAVYNROOT"
 
 /* ---------------------------------------------------------------------- */
 /* Console output                                                          */
@@ -1679,6 +1728,9 @@ typedef struct boot_args {
  * macOS.  Empty by default; build_boot_args() appends it verbatim. */
 static char gBootArgsFile[BOOT_LINE_LENGTH];
 static UINTN gBootArgsFileLen = 0;
+/* /chosen/boot-uuid for the GPT root partition (gRootUUID[0] is set when
+ * present; the 37-byte UUID string including its NUL starts at [1]). */
+static char gRootUUID[1 + 37];
 
 /* On a failed fixed-address reservation, print every firmware memory-map
  * descriptor that overlaps [addr, addr+len) so the occupying type is visible
@@ -2559,6 +2611,221 @@ static void format_guid_name(char out[37], const EFI_GUID *g)
     out[i] = 0;
 }
 
+/* Format an on-disk GPT unique partition GUID (EFI mixed-endian fields) as
+ * the uppercase UUID string IOGUIDPartitionScheme.cpp publishes as the
+ * IOMedia "UUID" property (uuid_unparse defaults to upper case). */
+static void format_gpt_guid_upper(const UINT8 *g, char out[37])
+{
+    static const char hex[] = "0123456789ABCDEF";
+    UINTN i = 0;
+    int b;
+
+    for (b = 3; b >= 0; b--) {
+        out[i++] = hex[g[b] >> 4];
+        out[i++] = hex[g[b] & 15];
+    }
+    out[i++] = '-';
+    out[i++] = hex[g[5] >> 4];
+    out[i++] = hex[g[5] & 15];
+    out[i++] = hex[g[4] >> 4];
+    out[i++] = hex[g[4] & 15];
+    out[i++] = '-';
+    out[i++] = hex[g[7] >> 4];
+    out[i++] = hex[g[7] & 15];
+    out[i++] = hex[g[6] >> 4];
+    out[i++] = hex[g[6] & 15];
+    out[i++] = '-';
+    out[i++] = hex[g[8] >> 4];
+    out[i++] = hex[g[8] & 15];
+    out[i++] = hex[g[9] >> 4];
+    out[i++] = hex[g[9] & 15];
+    out[i++] = '-';
+    for (b = 10; b < 16; b++) {
+        out[i++] = hex[g[b] >> 4];
+        out[i++] = hex[g[b] & 15];
+    }
+    out[i] = 0;
+}
+
+static UINTN dp_size_until_end(EFI_DEVICE_PATH_HEADER *dp)
+{
+    EFI_DEVICE_PATH_HEADER *n = dp;
+    UINTN len = 0;
+
+    if (!n) {
+        return 0;
+    }
+    while (!(n->Type == 0x7F && n->SubType == 0xFF)) {
+        UINTN nlen = (UINTN)n->Length;
+        if (nlen < 4) {
+            break;
+        }
+        len += nlen;
+        n = (EFI_DEVICE_PATH_HEADER *)((UINT8 *)n + nlen);
+    }
+    return len;
+}
+
+/* True when cand handle's device path is a proper prefix of the boot volume's
+ * device path, i.e. cand is the whole disk holding the ESP we loaded from. */
+static int dp_is_parent_disk(EFI_BOOT_SERVICES *bs, EFI_DEVICE_PATH_HEADER *boot_dp,
+                             EFI_HANDLE cand)
+{
+    static EFI_GUID dp_guid = EFI_DEVICE_PATH_PROTOCOL_GUID;
+    EFI_DEVICE_PATH_HEADER *cand_dp = 0;
+    UINTN boot_len = dp_size_until_end(boot_dp);
+    UINTN cand_len;
+
+    if (EFI_ERROR(bs->HandleProtocol(cand, &dp_guid, (void **)&cand_dp)) ||
+        !cand_dp) {
+        return 0;
+    }
+    cand_len = dp_size_until_end(cand_dp);
+    if (cand_len == 0 || cand_len >= boot_len) {
+        return 0;
+    }
+    for (UINTN i = 0; i < cand_len; i++) {
+        if (((UINT8 *)cand_dp)[i] != ((UINT8 *)boot_dp)[i]) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static UINT32 rd32le(const UINT8 *p)
+{
+    return (UINT32)p[0] | ((UINT32)p[1] << 8) |
+           ((UINT32)p[2] << 16) | ((UINT32)p[3] << 24);
+}
+
+static UINT64 rd64le(const UINT8 *p)
+{
+    return (UINT64)rd32le(p) | ((UINT64)rd32le(p + 4) << 32);
+}
+
+static int mem_eq(const void *a, const void *b, UINTN n)
+{
+    const UINT8 *pa = (const UINT8 *)a;
+    const UINT8 *pb = (const UINT8 *)b;
+    for (UINTN i = 0; i < n; i++) {
+        if (pa[i] != pb[i]) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* Find the Apple_HFS GPT partition named RAVYNROOT on the disk we booted
+ * from and return its unique GPT partition UUID.  The kernel's
+ * AppleFileSystemDriver publishes that IOMedia as boot-uuid-media when
+ * /chosen/boot-uuid names this UUID, so the root is selected by a stable
+ * identifier and never as "the first HFS disk found".  *saw_gpt tells the
+ * caller whether the boot disk had a GPT at all (an MBR disk keeps the old
+ * Apple_HFS fallback used by mkimage --format real). */
+static int find_root_partition_uuid(EFI_BOOT_SERVICES *bs,
+                                    EFI_HANDLE dev_handle, char out[37],
+                                    int *saw_gpt)
+{
+    static EFI_GUID dp_guid = EFI_DEVICE_PATH_PROTOCOL_GUID;
+    static EFI_GUID block_io_guid = EFI_BLOCK_IO_PROTOCOL_GUID;
+    static const UINT8 apple_hfs_guid[16] = {
+        0x00,0x53,0x46,0x48,0x00,0x00,0xAA,0x11,
+        0xAA,0x11,0x00,0x30,0x65,0x43,0xEC,0xAC
+    };
+    static const char root_name[] = "RAVYNROOT";
+    EFI_DEVICE_PATH_HEADER *boot_dp = 0;
+    EFI_HANDLE *handles = 0;
+    UINTN count = 0;
+    int found = 0;
+
+    *saw_gpt = 0;
+    if (!dev_handle ||
+        EFI_ERROR(bs->HandleProtocol(dev_handle, &dp_guid, (void **)&boot_dp)) ||
+        !boot_dp) {
+        return 0;
+    }
+    if (EFI_ERROR(bs->LocateHandleBuffer(2 /* ByProtocol */, &block_io_guid, 0,
+                                         &count, &handles))) {
+        return 0;
+    }
+    for (UINTN h = 0; h < count && !found; h++) {
+        EFI_BLOCK_IO_PROTOCOL *bio = 0;
+        UINT8 block[512];
+        UINT64 entries_lba;
+        UINT32 entry_count, entry_size, media_id;
+
+        if (!dp_is_parent_disk(bs, boot_dp, handles[h])) {
+            continue;
+        }
+        if (EFI_ERROR(bs->HandleProtocol(handles[h], &block_io_guid,
+                                         (void **)&bio)) ||
+            !bio || !bio->Media || bio->Media->BlockSize < 512 ||
+            bio->Media->LogicalPartition) {
+            continue;
+        }
+        media_id = bio->Media->MediaId;
+        if (EFI_ERROR(bio->ReadBlocks(bio, media_id, 1, sizeof(block), block)) ||
+            !mem_eq(block, "EFI PART", 8)) {
+            continue;
+        }
+        *saw_gpt = 1;
+        entries_lba = rd64le(block + 72);
+        entry_count = rd32le(block + 80);
+        entry_size = rd32le(block + 84);
+        if (entry_size < 128 || entry_size > 512 || entry_count == 0 ||
+            entry_count > 128) {
+            continue;
+        }
+        for (UINT32 idx = 0; idx < entry_count; idx++) {
+            UINT64 ent_byte = (UINT64)idx * entry_size;
+            UINT64 lba = entries_lba + ent_byte / 512;
+            UINTN off = (UINTN)(ent_byte % 512);
+            UINT8 *ent;
+            int name_ok = 1;
+
+            if (off + entry_size > sizeof(block)) {
+                continue;
+            }
+            if (EFI_ERROR(bio->ReadBlocks(bio, media_id, lba,
+                                          sizeof(block), block))) {
+                break;
+            }
+            ent = block + off;
+            if (!mem_eq(ent, apple_hfs_guid, 16)) {
+                continue;
+            }
+            for (UINTN j = 0; j < sizeof(root_name); j++) {
+                UINT8 want = (UINT8)root_name[j];
+                UINT8 unit_lo = ent[56 + j * 2];
+                UINT8 unit_hi = ent[56 + j * 2 + 1];
+                if (unit_hi != 0 || (want == 0 ? unit_lo != 0 : unit_lo != want)) {
+                    name_ok = 0;
+                    break;
+                }
+            }
+            if (!name_ok) {
+                continue;
+            }
+            {
+                UINT8 zero[16];
+                bs->SetMem(zero, sizeof(zero), 0);
+                if (mem_eq(ent + 16, zero, 16)) {
+                    continue;
+                }
+            }
+            format_gpt_guid_upper(ent + 16, out);
+            loader_log(LOG_INFO, "root: boot-uuid %s (%s GPT partition at LBA %llu)",
+                       out, root_name, rd64le(ent + 32));
+            found = 1;
+            break;
+        }
+    }
+    if (handles) {
+        bs->FreePool(handles);
+    }
+    return found;
+}
+
 static void format_driver_prop_name(char out[16], UINT32 phys)
 {
     static const char hex[] = "0123456789ABCDEF";
@@ -2944,6 +3211,7 @@ static void run_boot_picker_x64(EFI_SYSTEM_TABLE *st, edenboot_state_t *state,
 }
 
 static UINT32 build_device_tree(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *st,
+                                EFI_HANDLE dev_handle,
                                 UINT64 kphys_base, UINT64 kphys_size)
 {
     UINT8 *buf, *p;
@@ -2969,6 +3237,22 @@ static UINT32 build_device_tree(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *st,
 
     if (!stage_boot_data_window(bs, kphys_base, kphys_size)) {
         return 0;
+    }
+    {
+        char root_uuid[37];
+        int saw_gpt = 0;
+        root_uuid[0] = 0;
+        if (boot_args_file_has("rd=md0")) {
+            loader_log(LOG_INFO, "root: RAM disk mode (rd=md0), no root partition UUID");
+        } else if (find_root_partition_uuid(bs, dev_handle, root_uuid, &saw_gpt)) {
+            gRootUUID[0] = 1;
+            for (UINTN k = 0; k <= 36; k++) {
+                gRootUUID[1 + k] = root_uuid[k];
+            }
+        } else if (saw_gpt) {
+            loader_log(LOG_ERROR, "root: no Apple_HFS partition named %s on the boot disk; refusing to fall back to another disk", ROOT_PART_NAME);
+            return 0;
+        }
     }
     buf = gBootDataStage + XNU_BD_DT_OFF;
     bs->SetMem(buf, (UINTN)XNU_BD_DT_CAP, 0);
@@ -3001,10 +3285,14 @@ static UINT32 build_device_tree(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *st,
         UINT32 chosen_props = 3u;
         if (smbios_phys) chosen_props++;
         if (rsdp_phys) chosen_props++;
+        if (gRootUUID[0]) chosen_props++;
         WU32(chosen_props); WU32(2); /* children: memory-map, eden-display */
         WPROP_STR("name", "chosen");
         WPROP_BYTES("random-seed", seed, sizeof(seed));
         WPROP_BYTES("boot-args", gBootArgsFile, ascii_strlen(gBootArgsFile) + 1u);
+        if (gRootUUID[0]) {
+            WPROP_BYTES("boot-uuid", gRootUUID + 1, ascii_strlen(gRootUUID + 1) + 1u);
+        }
         if (smbios_phys) {
             WPROP_U64("smbios-table", smbios_phys);
         }
@@ -3821,7 +4109,7 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
                             if (is_macho) {
                                 stage_booter_kexts(bs, li->DeviceHandle);
                                 stage_ramdisk(bs, li->DeviceHandle);
-                                if (!build_device_tree(bs, st, kphys_base, kphys_size)) {
+                                if (!build_device_tree(bs, st, li->DeviceHandle, kphys_base, kphys_size)) {
                                     loader_log(LOG_ERROR, "no device tree, not handing off");
                                     free_staged_kexts(bs);
                                     bs->FreePages((EFI_PHYSICAL_ADDRESS)(UINTN)data, data_pages);
@@ -3914,7 +4202,7 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
                         if (is_macho) {
                             stage_booter_kexts(bs, li->DeviceHandle);
                             stage_ramdisk(bs, li->DeviceHandle);
-                            if (!build_device_tree(bs, st, kphys_base, kphys_size)) {
+                            if (!build_device_tree(bs, st, li->DeviceHandle, kphys_base, kphys_size)) {
                                 loader_log(LOG_ERROR, "no device tree, not handing off");
                                 free_staged_kexts(bs);
                                 bs->FreePages((EFI_PHYSICAL_ADDRESS)(UINTN)data,

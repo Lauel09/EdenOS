@@ -35,6 +35,10 @@ USAGE_CASES = [
     ["build", "--esp-dir="], ["build", "--esp", "x"],
     ["build", "--e", "x"], ["build", "--out", "z"],
     ["build", "positional"],
+    ["build", "--loader"], ["build", "--loader", "-h"],
+    ["build", "--loader="], ["build", "--ramdisk", "-h"],
+    ["build", "--ramdisk=x"], ["build", "--r", "x"],
+    ["build", "--l", "x"], ["build", "--lo", "x"],
     ["build", "--extra-mb", "abc", "--esp-dir", "x", "--root-img", "y", "-o", "z"],
     ["build", "--extra-mb=1.5", "--esp-dir", "x", "--root-img", "y", "-o", "z"],
     ["build", "--extra-mb"],
@@ -105,7 +109,10 @@ class UsbDiskProtoParity(unittest.TestCase):
         w("esp/System/Library/Kernels/kernel", b"KERN" * 1024)
         w("esp/System/Library/Extensions/kext.kext/Contents/Info.plist",
           b"<plist/>\n")
-        w("esp/boot-args", b"-v rd=md0 quiet\n")
+        w("esp/boot-args", b"-v quiet\n")
+        w("esp-ram/EFI/BOOT/BOOTX64.EFI", b"MZBOOT" + b"\0" * 4090)
+        w("esp-ram/System/Library/Kernels/kernel", b"KERN" * 1024)
+        w("esp-ram/boot-args", b"-v rd=md0 quiet\n")
         w("esp2/EFI/BOOT/BOOTX64.EFI", b"MZBOOT" + b"\0" * 100)
         w("esp3/EFI/BOOT/BOOTX64.EFI", b"MZBOOT" + b"\0" * 100)
         w("esp3/boot-args", b"-v quiet\n")
@@ -195,6 +202,37 @@ class UsbDiskProtoParity(unittest.TestCase):
         self._run_both(["read", out, "System/Library/Kernels/kernel"])
         self._run_both(["read", out, "nope.txt"])
 
+    def test_build_ramdisk_and_verify(self):
+        out = self._build_both("esp-ram", self.root_bare, "usb-ram.img",
+                               ["--ramdisk", "--extra-mb=-60"])
+        self.assertIsNotNone(out)
+        self._run_both(["verify", out])
+        self._run_both(["read", out, "ravyn/root.img"])
+        # --ramdisk is required for the old layout; default rejects its
+        # rd=md0 boot-args unless root.img exists (here it does not exist
+        # in the partition-root layout).
+        out2 = self._build_both("esp-ram", self.root_bare, "usb-ram2.img",
+                                ["--extra-mb=-60"])
+        self.assertIsNotNone(out2)
+        self._run_both(["verify", out2])
+
+    def test_build_loader_override(self):
+        esp4 = os.path.join(self.fix, "esp4")
+        os.makedirs(os.path.join(esp4, "EFI/BOOT"), exist_ok=True)
+        with open(os.path.join(esp4, "EFI/BOOT/BOOTX64.EFI"), "wb") as fh:
+            fh.write(b"OLD" + b"\0" * 100)
+        os.makedirs(os.path.join(esp4, "System/Library/Kernels"), exist_ok=True)
+        with open(os.path.join(esp4, "System/Library/Kernels/kernel"), "wb") as fh:
+            fh.write(b"KERN" * 1024)
+        loader = os.path.join(self.fix, "loader.efi")
+        with open(loader, "wb") as fh:
+            fh.write(b"NEWLOADER" + b"\0" * 200)
+        out = self._build_both("esp4", self.root_bare, "usb-loader.img",
+                               ["--loader", loader, "--extra-mb=-60"])
+        self.assertIsNotNone(out)
+        self._run_both(["verify", out])
+        self._run_both(["read", out, "EFI/BOOT/BOOTX64.EFI"])
+
     def test_build_default_extra_mb(self):
         out = self._build_both("esp", self.root_bare, "usb-default.img")
         self.assertIsNotNone(out)
@@ -248,6 +286,17 @@ class UsbDiskProtoParity(unittest.TestCase):
         # esp-dir is a file
         self._run_both(["build", "--esp-dir", self.root_bare,
                         "--root-img", self.root_bare, "-o", "o8.img"])
+        # --ramdisk still requires a 4096-byte aligned root
+        self._run_both(["build", "--ramdisk", "--esp-dir", self._esp("esp-ram"),
+                        "--root-img", oddp, "-o", "o8b.img"])
+        # explicit loader missing / no EFI/BOOT dir
+        self._run_both(["build", "--loader", missing_root,
+                        "--esp-dir", self._esp(), "--root-img", self.root_bare,
+                        "-o", "o8c.img"])
+        noefi = os.path.join(self.fix, "noefi")
+        os.makedirs(noefi, exist_ok=True)
+        self._run_both(["build", "--esp-dir", noefi,
+                        "--root-img", self.root_bare, "-o", "o8d.img"])
         # output into missing directory
         self._run_both(["build", "--esp-dir", self._esp(),
                         "--root-img", self.root_bare,
@@ -272,8 +321,8 @@ class UsbDiskProtoParity(unittest.TestCase):
         self._run_both(["verify", out3])
 
     def test_verify_root_not_hfs(self):
-        out = self._build_both("esp", self.root_bare, "usb-junkroot.img",
-                               ["--extra-mb=-60"])
+        out = self._build_both("esp-ram", self.root_bare, "usb-junkroot.img",
+                               ["--ramdisk", "--extra-mb=-60"])
         self.assertIsNotNone(out)
         junk = os.path.join(self.fix, "junkroot.bin")
         with open(junk, "wb") as fh:
@@ -283,6 +332,88 @@ class UsbDiskProtoParity(unittest.TestCase):
                         "::/ravyn/root.img"], check=True, env=ENV,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self._run_both(["verify", out])
+
+    def test_verify_root_partition_mutations(self):
+        out = self._build_both("esp", self.root_bare, "usb-rootmut.img",
+                               ["--extra-mb=-60"])
+        self.assertIsNotNone(out)
+        orig = _slurp(out)
+        total = len(orig) // 512
+
+        def fixcrc(d, off):
+            raw = bytearray(d[off:off + 92])
+            raw[16:20] = b"\0\0\0\0"
+            struct.pack_into("<I", d, off + 16,
+                             zlib.crc32(bytes(raw)) & 0xFFFFFFFF)
+
+        def sync_entries(d, ent):
+            crc = zlib.crc32(bytes(ent)) & 0xFFFFFFFF
+            d[1024:1024 + 16384] = ent
+            struct.pack_into("<I", d, 512 + 88, crc)
+            fixcrc(d, 512)
+            be = total * 512 - 512 - 16384
+            d[be:be + 16384] = ent
+            struct.pack_into("<I", d, (total - 1) * 512 + 88, crc)
+            fixcrc(d, (total - 1) * 512)
+
+        def mut_ent(name, fn):
+            d = bytearray(orig)
+            ent = bytearray(d[1024:1024 + 16384])
+            fn(ent)
+            sync_entries(d, ent)
+            p = os.path.join(self.tmp.name, name)
+            with open(p, "wb") as fh:
+                fh.write(bytes(d))
+            self._run_both(["verify", p])
+
+        # wrong type (swap Apple_HFS GUID byte)
+        mut_ent("rm_type.img", lambda e: e.__setitem__(128, e[128] ^ 1))
+        # zero unique GUID
+        mut_ent("rm_guid0.img", lambda e: e.__setitem__(
+            slice(144, 160), b"\0" * 16))
+        # same GUID as ESP
+        mut_ent("rm_guiddup.img", lambda e: e.__setitem__(
+            slice(144, 160), bytes(e[16:32])))
+        # wrong name
+        mut_ent("rm_name.img", lambda e: e.__setitem__(
+            slice(128 + 56, 128 + 68), "WRONGROOT".encode("utf-16-le")))
+        # root overlaps ESP: start = 2048
+        def m_overlap(e):
+            struct.pack_into("<Q", e, 128 + 32, 2048)
+        mut_ent("rm_overlap.img", m_overlap)
+        # root end before start
+        def m_backwards(e):
+            struct.pack_into("<Q", e, 128 + 40, 1)
+        mut_ent("rm_backwards.img", m_backwards)
+        # root extends past last usable LBA
+        def m_past(e):
+            struct.pack_into("<Q", e, 128 + 40, total)
+        mut_ent("rm_past.img", m_past)
+        # root HFS header corrupted
+        d = bytearray(orig)
+        ent = bytes(d[1024:1024 + 16384])
+        root_start = struct.unpack_from("<Q", ent, 128 + 32)[0]
+        d[root_start * 512 + 1024:root_start * 512 + 1026] = b"ZZ"
+        p = os.path.join(self.tmp.name, "rm_hfs.img")
+        with open(p, "wb") as fh:
+            fh.write(bytes(d))
+        self._run_both(["verify", p])
+        # partition 2 entirely absent
+        d = bytearray(orig)
+        ent = bytearray(d[1024:1024 + 16384])
+        ent[128:256] = b"\0" * 128
+        d[1024:1024 + 16384] = ent
+        crc = zlib.crc32(bytes(ent)) & 0xFFFFFFFF
+        struct.pack_into("<I", d, 512 + 88, crc)
+        fixcrc(d, 512)
+        be = total * 512 - 512 - 16384
+        d[be:be + 16384] = ent
+        struct.pack_into("<I", d, (total - 1) * 512 + 88, crc)
+        fixcrc(d, (total - 1) * 512)
+        p = os.path.join(self.tmp.name, "rm_absent.img")
+        with open(p, "wb") as fh:
+            fh.write(bytes(d))
+        self._run_both(["verify", p])
 
     def test_verify_mutations(self):
         out = self._build_both("esp", self.root_bare, "usb-mut.img",
@@ -369,17 +500,19 @@ class UsbDiskProtoParity(unittest.TestCase):
         trunc("t100.img", b"\0" * 100)
         trunc("t511.img", b"\0" * 511)
         trunc("t512.img", orig[:512])
-        trunc("t1024.img", orig[:1024], traceback=True)
+        trunc("t1024.img", orig[:1024])
+        trunc("tmin.img", orig[:1081343])
+        trunc("tmin1.img", orig[:(2048 + 64) * 512])
         trunc("t17408.img", orig[:17408])
         trunc("thalf.img", orig[:len(orig) // 2])
         # crafted: header sig present but header truncated at 600 bytes
         d = bytearray(600)
         d[512:520] = b"EFI PART"
-        trunc("t600.img", bytes(d), traceback=True)
+        trunc("t600.img", bytes(d))
         # crafted: header only 8 bytes
         d = bytearray(520)
         d[512:520] = b"EFI PART"
-        trunc("t520.img", bytes(d), traceback=True)
+        trunc("t520.img", bytes(d))
 
     def test_verify_io_errors(self):
         self._run_both(["verify", "/nonexistent/x.img"])

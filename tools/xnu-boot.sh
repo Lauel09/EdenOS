@@ -135,12 +135,17 @@
 #   --laptop         laptop profile (milestone A of real-hardware boot): build
 #                    $OUT/usb.img, the exact GPT + FAT32 image that `dd` writes
 #                    to a USB stick (tools/image/usbdisk.py), and boot it from
-#                    a qemu-xhci usb-storage device.  The loader reads
-#                    \ravyn\root.img into RAM and the kernel roots on it with
-#                    rd=md0, so no disk driver is needed.  No SATA disk, no
-#                    fat:rw: folder; 8 GiB RAM, 4 CPUs, -cpu Skylake-Client
-#                    unless --cpu is given.  Turns off --qcow2/--snapshot
-#                    (the RAM disk is the snapshot: writes vanish on reboot).
+#                    a qemu-xhci usb-storage device.  The root file system is
+#                    its own Apple_HFS GPT partition named RAVYNROOT; the
+#                    loader publishes its unique partition UUID as
+#                    /chosen/boot-uuid and the kernel mounts it through the
+#                    EdenXHCIPort USB storage driver.  Writes persist across
+#                    restarts.  No SATA disk, no fat:rw: folder; 8 GiB RAM,
+#                    4 CPUs, -cpu Skylake-Client unless --cpu is given.  Turns
+#                    off --qcow2/--snapshot.
+#   --ramdisk        with --laptop: keep the old RAM-disk boot option
+#                    (ravyn/root.img in the ESP, boot-args rd=md0, 960 MiB
+#                    ceiling, writes lost on restart).
 #   --no-serial      remove the COM1 device, as on a laptop without a serial
 #                    port.  serial.log stays empty; check the run with
 #                    --screendump and tools/fbcheck.py instead.
@@ -185,6 +190,7 @@ STRICT=0
 CPU=Penryn
 CPU_SET=0
 LAPTOP=0
+LAPTOP_RAMDISK=0
 NO_SERIAL=0
 QEMU_MEM=2048
 QEMU_SMP=1
@@ -248,6 +254,7 @@ while [ $# -gt 0 ]; do
         --secs) SECS=$2; shift 2 ;;
         --cpu) CPU=$2; CPU_SET=1; shift 2 ;;
         --laptop) LAPTOP=1; shift ;;
+        --ramdisk|--laptop-ramdisk) LAPTOP_RAMDISK=1; shift ;;
         --no-serial) NO_SERIAL=1; shift ;;
         --gdb) GDB=1; shift ;;
         --no-build) BUILD=0; shift ;;
@@ -303,7 +310,7 @@ case $ARCH in
         fi
         [ "$CPU_SET" = 1 ] || CPU=host
         if [ "$LAPTOP" = 1 ]; then
-            log_fatal "--laptop is x86_64-only (RAM-disk rd=md0 boot); use --arch x86_64" 2
+            log_fatal "--laptop is x86_64-only; use --arch x86_64" 2
         fi
         ;;
     x86_64)
@@ -334,17 +341,19 @@ fi
 
 if [ "$LAPTOP" = 1 ]; then
     [ "$USE_ROOT" = 1 ] || log_fatal "--laptop needs a root image (drop --no-root)" 2
-    [ -z "$CHECKPOINT$FROM_CHECKPOINT" ] || log_fatal "--laptop cannot use checkpoints (the root is a RAM disk)" 2
+    [ -z "$CHECKPOINT$FROM_CHECKPOINT" ] || log_fatal "--laptop cannot use checkpoints (the root is on the stick)" 2
     QCOW2=0
     SNAPSHOT=0
     QEMU_MEM=8G
     QEMU_SMP=4
-    # The RAM disk must fit in the booter region below 960 MiB
-    # (uefi_stub.c XNU_BOOT_DATA_MAX_END: XNU's static map covers NKPT*2M),
-    # so keep a lean 64 MiB free margin and prune build/dev/test bloat below.
-    ROOT_FREE_MB=64
     [ "$CPU_SET" = 1 ] || CPU=Skylake-Client
-    BOOT_ARGS="${BOOT_ARGS:+$BOOT_ARGS }rd=md0"
+    if [ "$LAPTOP_RAMDISK" = 1 ]; then
+        # The RAM disk must fit in the booter region below 960 MiB
+        # (uefi_stub.c XNU_BOOT_DATA_MAX_END: XNU's static map covers NKPT*2M),
+        # so keep a lean 64 MiB free margin and prune build/dev/test bloat below.
+        ROOT_FREE_MB=64
+        BOOT_ARGS="${BOOT_ARGS:+$BOOT_ARGS }rd=md0"
+    fi
     command -v mformat >/dev/null 2>&1 || log_fatal "--laptop needs mtools (brew install mtools)" 2
 fi
 if [ "$NO_SERIAL" = 1 ] && { [ "$INTERACTIVE" = 1 ] || [ -n "$SERIAL_INPUT" ]; }; then
@@ -636,6 +645,7 @@ if [ "$USE_ROOT" = 1 ]; then
         # The free-space margin and laptop pruning change the image bytes, so include them in the key.
         [ -z "$img_stamp" ] || [ "$ROOT_FREE_MB" = 1229 ] || img_stamp="$img_stamp-free$ROOT_FREE_MB"
         [ -z "$img_stamp" ] || [ "$LAPTOP" = 0 ] || img_stamp="$img_stamp-laptop"
+        if [ "$LAPTOP_RAMDISK" = 1 ]; then img_stamp="$img_stamp-ramdisk"; fi
         if [ "$REUSE_IMAGE" = 1 ]; then
             # arm64 gets its own cache: its sysroot differs from x86_64's, and
             # the x86_64 cache path stays unchanged for existing boots.
@@ -874,7 +884,7 @@ if [ "$USE_ROOT" = 1 ]; then
         # Laptop RAM-disk profile: prune SDK/build/test artifacts from the
         # staged root (never mutating $SYSROOT) so root.img stays comfortably
         # below uefi_stub.c's 960 MiB XNU_BOOT_DATA_MAX_END ceiling.
-        if [ "$LAPTOP" = 1 ]; then
+        if [ "$LAPTOP" = 1 ] && [ "$LAPTOP_RAMDISK" = 1 ]; then
             find "$ROOT_STAGE/usr/lib" -maxdepth 2 -name '*.a' -delete 2>/dev/null || true
             find "$ROOT_STAGE" -name '*.dSYM' -exec rm -rf {} + 2>/dev/null || true
             if [ -d "$ROOT_STAGE/usr/lib/swift" ]; then
@@ -1115,8 +1125,10 @@ run_usbdisk() {
 }
 
 if [ "$LAPTOP" = 1 ]; then
+    _usb_extra=""
+    if [ "$LAPTOP_RAMDISK" = 1 ]; then _usb_extra="--ramdisk"; fi
     run_usbdisk build --esp-dir "$OUT/fat" \
-        --root-img "$ROOT_IMG" -o "$OUT/usb.img" || log_fatal "usb.img build failed" 1
+        --root-img "$ROOT_IMG" $_usb_extra -o "$OUT/usb.img" || log_fatal "usb.img build failed" 1
     run_usbdisk verify "$OUT/usb.img" || log_fatal "usb.img verify failed" 1
     log_info "LAPTOP: $OUT/usb.img is the stick image (dd it as is)"
 fi
