@@ -2371,7 +2371,7 @@ static int sui_execute_menu_action(int menu_idx, const char *label, const char *
         if (strcmp(label, "Shut Down...") == 0)
             return sui_open_power_confirm_popover((int)SUI_CONFIRM_SHUTDOWN);
         if (strcmp(label, "Sleep") == 0) {
-            /* PM sleep is not implemented; the row is greyed out and clicking is a no-op. */
+            /* PM sleep has no backend on this build; the row is greyed out and clicks return -1. */
             return -1;
         }
     } else if (is_submenu && menu_idx == 0) {
