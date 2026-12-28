@@ -8,9 +8,10 @@
  * Samples: "HHHHHHHHHH" (weight/baseline/stem metrics) and
  * "Hamburgefonstiv 0123456789" (phrase ink/edge/layout metrics), drawn at
  * margin 12 pt with surface baseline row floor((12+ascent+2)*scale) plus
- * fx/fy device-pixel offsets. 92 rows: WH/FR = 8 sizes x 2 scales x
+ * fx/fy device-pixel offsets. 100 rows: WH/FR = 8 sizes x 2 scales x
  * light/dark x whole/fractional position; PX = 1/8-px x-phase sweep at
- * 13 pt; PY = fractional baseline y sweep at 13 pt.
+ * 13 pt; PY = fractional baseline y sweep at 13 pt; PS = baseline snap
+ * tolerance rows at +/-1e-9 and +/-1e-4 px around an integer baseline.
  */
 typedef struct {
     const char *tag;
@@ -23,6 +24,48 @@ typedef struct {
     int pbbox[4];
     int png;
 } TRRefRow;
+#define PS_ROW_DK0(FY)                                                                             \
+    {"PS",                                                                                         \
+     13.0,                                                                                         \
+     1,                                                                                            \
+     0,                                                                                            \
+     0.000,                                                                                        \
+     FY,                                                                                           \
+     96.6113,                                                                                      \
+     325.890,                                                                                      \
+     0.4320,                                                                                       \
+     1.3576,                                                                                       \
+     60.0257,                                                                                      \
+     21.0999,                                                                                      \
+     {13, 16, 107, 25},                                                                            \
+     186.4434,                                                                                     \
+     645.290,                                                                                      \
+     0.5301,                                                                                       \
+     105.5258,                                                                                     \
+     21.5215,                                                                                      \
+     {13, 16, 197, 28},                                                                            \
+     26},
+#define PS_ROW_DK1(FY)                                                                             \
+    {"PS",                                                                                         \
+     13.0,                                                                                         \
+     1,                                                                                            \
+     1,                                                                                            \
+     0.000,                                                                                        \
+     FY,                                                                                           \
+     96.6113,                                                                                      \
+     389.780,                                                                                      \
+     0.5453,                                                                                       \
+     1.6378,                                                                                       \
+     60.0291,                                                                                      \
+     21.0063,                                                                                      \
+     {13, 16, 107, 25},                                                                            \
+     186.4434,                                                                                     \
+     791.839,                                                                                      \
+     0.5222,                                                                                       \
+     106.5182,                                                                                     \
+     21.4555,                                                                                      \
+     {13, 15, 197, 28},                                                                            \
+     26},
 static const TRRefRow kTRRefRows[] = {
     {"WH",
      9.5,
@@ -1864,6 +1907,10 @@ static const TRRefRow kTRRefRows[] = {
      22.4555,
      {13, 16, 197, 29},
      26},
+    PS_ROW_DK0(-0.0001) PS_ROW_DK0(-0.000000001) PS_ROW_DK0(0.000000001) PS_ROW_DK0(0.0001)
+        PS_ROW_DK1(-0.0001) PS_ROW_DK1(-0.000000001) PS_ROW_DK1(0.000000001) PS_ROW_DK1(0.0001)
+#undef PS_ROW_DK0
+#undef PS_ROW_DK1
 };
 static const int kTRRefCount = sizeof(kTRRefRows) / sizeof(kTRRefRows[0]);
 

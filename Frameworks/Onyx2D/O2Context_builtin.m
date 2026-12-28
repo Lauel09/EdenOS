@@ -1340,6 +1340,11 @@ static size_t          gO2GlyphCacheBytes = 0;
 static pthread_once_t  gO2LutOnce = PTHREAD_ONCE_INIT;
 static uint8_t         gSrgbCovLUT[6][256];
 
+/* macOS 26.0 baseline snapping in device pixels: a fractional baseline up to
+   0.001 px above a row stays on that row; 0.001001 moves to the next row.
+   Measured identically at 9.5/13/17 pt, 1x and 2x, matching ceil(y - 0.001). */
+static const double kO2BaselineSnapTolerance = 0.001;
+
 static void O2InitGlyphCacheShards(void) {
    unsigned i;
    for(i=0;i<O2_GLYPH_CACHE_SHARDS;i++)
@@ -2011,7 +2016,7 @@ static inline void O2QuantizeSubpixelX(double fx,BOOL subpixelPos,int *outIx,uin
       if(O2GlyphCacheLookupOrRender(ftFont,&key,&snap)){
        if(snap.width>0 && snap.rows>0){
         int dstX0=ix+snap.left;
-        int dstY0=(int)ceil(fy)-snap.top;
+        int dstY0=(int)ceil(fy-kO2BaselineSnapTolerance)-snap.top;
         O2BlitCachedGlyph(bp.targetSurface,bp.clipMask,self->_vpx,self->_vpy,self->_vpwidth,self->_vpheight,
                           &snap,dstX0,dstY0,bp.fgR8,bp.fgG8,bp.fgB8,bp.fgA255,
                           bp.globalAlpha255,
@@ -2128,7 +2133,7 @@ static inline void O2QuantizeSubpixelX(double fx,BOOL subpixelPos,int *outIx,uin
       if(O2GlyphCacheLookupOrRender(ftFont,&key,&snap)){
        if(snap.width>0 && snap.rows>0){
         int dstX0=ix+snap.left;
-        int dstY0=(int)ceil(fy)-snap.top;
+        int dstY0=(int)ceil(fy-kO2BaselineSnapTolerance)-snap.top;
         O2BlitCachedGlyph(bp.targetSurface,bp.clipMask,self->_vpx,self->_vpy,self->_vpwidth,self->_vpheight,
                           &snap,dstX0,dstY0,bp.fgR8,bp.fgG8,bp.fgB8,bp.fgA255,
                           bp.globalAlpha255,

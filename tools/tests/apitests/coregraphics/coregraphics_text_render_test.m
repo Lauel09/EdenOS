@@ -35,10 +35,18 @@
  *   FWHM (stem width): 0.25 px (observed max 0.18 px at 17 pt 2x white)
  *   edge sharpness: mean midtone coverage of the phrase within 0.08
  *     (observed max 0.054; the single-glyph H metric is too noisy)
- *   centroid x: 0.85 px main grid (observed max 0.73 px at 17 pt 2x), 0.50 px
- *     on the 13 pt phase/baseline sweeps (observed max 0.40 px)
+ *   centroid x: 0.85 px main grid (observed max 0.73 px at 17 pt 2x
+ *     light-on-dark; see measuring-effect note below), 0.50 px on the 13 pt
+ *     phase/baseline sweeps (observed max 0.40 px)
  *   centroid y / baseline: 0.35 px (observed max 0.30 px); on the baseline
  *     sweep the H ink bbox rows must match exactly (0 px) across fy
+ *
+ * The max centroid-x value is a measuring effect, not a 0.73 px line shift:
+ * at 17 pt 2x the 10-H advance is 25.068 px; macOS rasterizes each H at
+ * floor(layout x) with identical ink while Onyx uses 1/8 px subpixel phases.
+ * Ink varies <=1.8% across phases and adds ~0.40 px when ink-weighted; equal
+ * glyph weights leave 0.335 px (<=0.53 px/glyph, origins <=0.001 px from
+ * layout, bbox exact; <=0.095 px after normalizing each raster origin).
  *   ink bbox edges: 1 px (threshold rounding) */
 #define ADV_ABS_TOL 0.05
 #define LAYOUT_ABS_TOL 0.02
@@ -107,7 +115,7 @@ static void rdraw_free(RDraw *d) {
 }
 
 static int rdraw(CGFontRef base, double pt, int scale, int dark, double fx_dev, double fy_dev,
-                 const char *text, RDraw *out) {
+                 const char *text, int direct_positions, RDraw *out) {
     memset(out, 0, sizeof(*out));
     double opsz = pt < 14 ? 14.0 : (pt > 32 ? 32.0 : pt);
     CTFontRef font = make_font(base, 400.0, opsz, pt);
@@ -177,8 +185,34 @@ static int rdraw(CGFontRef base, double pt, int scale, int dark, double fx_dev, 
     int rowInt = (int)floor((margin + asc + 2.0) * scale);
     double yUser = ((double)H - ((double)rowInt + fy_dev)) / (double)scale;
     double xUser = ((double)margin * scale + fx_dev) / (double)scale;
-    CGContextSetTextPosition(ctx, (CGFloat)xUser, (CGFloat)yUser);
-    CTLineDraw(line, ctx);
+    CGContextSetTextMatrix(ctx, CGAffineTransformIdentity);
+    if (direct_positions) {
+        /* Draw through the double-precision glyph positions API so tiny
+           baseline offsets survive; CGContextSetTextPosition stores O2Float
+           in Onyx and would round +/-1e-9 away before rasterization. */
+        CGContextSetTextPosition(ctx, 0, 0);
+        CFArrayRef runs = CTLineGetGlyphRuns(line);
+        for (CFIndex ri = 0; runs && ri < CFArrayGetCount(runs); ri++) {
+            CTRunRef run = (CTRunRef)CFArrayGetValueAtIndex(runs, ri);
+            CFIndex n = CTRunGetGlyphCount(run);
+            CGGlyph *glyphs = (CGGlyph *)malloc((size_t)n * sizeof(CGGlyph));
+            CGPoint *positions = (CGPoint *)malloc((size_t)n * sizeof(CGPoint));
+            if (glyphs && positions) {
+                CTRunGetGlyphs(run, CFRangeMake(0, n), glyphs);
+                CTRunGetPositions(run, CFRangeMake(0, n), positions);
+                for (CFIndex gi = 0; gi < n; gi++) {
+                    positions[gi].x += xUser;
+                    positions[gi].y += yUser;
+                }
+                CTFontDrawGlyphs(font, glyphs, positions, (size_t)n, ctx);
+            }
+            free(glyphs);
+            free(positions);
+        }
+    } else {
+        CGContextSetTextPosition(ctx, (CGFloat)xUser, (CGFloat)yUser);
+        CTLineDraw(line, ctx);
+    }
     CGContextRelease(ctx);
     CFRelease(as);
     CFRelease(attrs);
@@ -391,9 +425,10 @@ int main(int argc, char **argv) {
         double ink_rel = 0, pink_rel = 0, fwhm_err = 0, pedge_err = 0;
         double cx_err = 0, cy_err = 0, pcy_err = 0, adv_err = 0, padv_err = 0;
         int bbox_err = 0, pbbox_err = 0, snap_err = 0;
-        if (!rdraw(base, r->pt, r->sc, r->dk, r->fx, r->fy, kSampleH, &dh) ||
-            !rdraw(base, r->pt, r->sc, r->dk, r->fx, r->fy, kSamplePhrase, &dp)) {
-            printf("CHECK render_%s_%.1fpt_%dx_dk%d_fx%.2f_fy%.2f: FAIL render\n", r->tag, r->pt,
+        int direct_positions = strcmp(r->tag, "PS") == 0;
+        if (!rdraw(base, r->pt, r->sc, r->dk, r->fx, r->fy, kSampleH, direct_positions, &dh) ||
+            !rdraw(base, r->pt, r->sc, r->dk, r->fx, r->fy, kSamplePhrase, direct_positions, &dp)) {
+            printf("CHECK render_%s_%.1fpt_%dx_dk%d_fx%.2f_fy%.6g: FAIL render\n", r->tag, r->pt,
                    r->sc, r->dk, r->fx, r->fy);
             g_fails++;
             continue;
@@ -418,8 +453,9 @@ int main(int argc, char **argv) {
             if (dpe > pbbox_err)
                 pbbox_err = dpe;
         }
-        int sweep = (strcmp(r->tag, "PX") == 0 || strcmp(r->tag, "PY") == 0);
-        if (strcmp(r->tag, "PY") == 0) {
+        int is_y = (strcmp(r->tag, "PY") == 0 || strcmp(r->tag, "PS") == 0);
+        int sweep = (strcmp(r->tag, "PX") == 0 || is_y);
+        if (is_y) {
             /* Baseline snap: top and bottom ink rows must match host exactly. */
             if (mh.bbox[1] != r->bbox[1] || mh.bbox[3] != r->bbox[3])
                 snap_err = 1;
@@ -451,14 +487,14 @@ int main(int argc, char **argv) {
             fail++;
         if (fail) {
             g_fails++;
-            printf("FAIL_DETAIL %s %.1fpt sc=%d dk=%d fx=%.3f fy=%.3f ink=%+.2f%% pink=%+.2f%% "
+            printf("FAIL_DETAIL %s %.1fpt sc=%d dk=%d fx=%.3f fy=%.9g ink=%+.2f%% pink=%+.2f%% "
                    "fwhm=%+.3f pedge=%+.3f cx=%+.3f cy=%+.3f pcy=%+.3f adv=%+.4f padv=%+.4f "
                    "bbox_err=%d pbbox_err=%d snap_err=%d\n",
                    r->tag, r->pt, r->sc, r->dk, r->fx, r->fy, ink_rel * 100.0, pink_rel * 100.0,
                    fwhm_err, pedge_err, cx_err, cy_err, pcy_err, adv_err, padv_err, bbox_err,
                    pbbox_err, snap_err);
         }
-        printf("CHECK render_%s_%.1fpt_%dx_dk%d_fx%.2f_fy%.2f: %s ink=%+.2f%% pink=%+.2f%% "
+        printf("CHECK render_%s_%.1fpt_%dx_dk%d_fx%.2f_fy%.6g: %s ink=%+.2f%% pink=%+.2f%% "
                "fwhm=%+.3f pedge=%+.3f cx=%+.3f cy=%+.3f pcy=%+.3f adv=%+.4f padv=%+.4f "
                "bbox_err=%d pbbox_err=%d snap_err=%d\n",
                r->tag, r->pt, r->sc, r->dk, r->fx, r->fy, fail ? "FAIL" : "PASS", ink_rel * 100.0,
