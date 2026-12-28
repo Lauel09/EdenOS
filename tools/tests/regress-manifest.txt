@@ -482,3 +482,4 @@ tier2 | LIVE-147-scroll-wheel | arm64 | sh tools/tests/HB-LIVE-147-scroll-wheel-
 tier1 | APPKIT-document-open-save | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-document-open-save
 tier1 | APPKIT-nsfont-maxadvance-fixedpitch | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-nsfont-maxadvance-fixedpitch
 tier1 | APPKIT-dragging-main-thread | arm64 | sh tools/tests/HB-APPKIT-dragging-main-thread-gate.sh --arch {ARCH}
+tier1 | APPKIT-nswindow-next-event-timeout | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-nswindow-next-event-timeout

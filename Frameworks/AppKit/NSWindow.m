@@ -3286,6 +3286,8 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
 
    do {
     event=[NSApp nextEventMatchingMask:mask untilDate:untilDate inMode:mode dequeue:dequeue];
+    if(event==nil)
+     return nil;
 
    }while(!(mask&NSEventMaskFromType([event type])));
 
