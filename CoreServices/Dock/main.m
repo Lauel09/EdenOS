@@ -1,253 +1,130 @@
-/* SPDX-License-Identifier: MPL-2.0
- * CoreServices/Dock/main.m -- macOS-Grade EdenOS /System/Library/CoreServices/Dock.app
- *
- * Built directly on Foundation + CoreFoundation + CoreGraphics + CoreText +
- * CoreUI + SkyLight (P7-VF1 backdrop materials & specular rims) + IOSurface +
- * LaunchServices (LSCopyIconForBundleURLWithInfo) + IOKit HID.
- *
- * Features (P7-T8, P7-T19, P7-VF6b):
- *  - Real SkyLight frosted glass backdrop materials (SLBackdropMaterialDock,
- *    SLBackdropMaterialMenu, SLBackdropMaterialPopover) with AA SDF rounded
- *    corners, 1px specular rims, and two-layer compositor shadows, synced live
- *    with SkyLight Harmony preferences + org.edenos.harmony.themeChanged.
- *  - High-resolution bundle icons (Assets.car / .icns) + macOS rounded-squircle
- *    icons with vertical lighting gradients, inner top specular highlight,
- *    soft drop shadows, and CoreUI vector system symbols (P7-VF3).
- *  - Crisp Retina CoreText typography (Inter) with ellipsis truncation in
- *    floating frosted tooltips, right-click context menus, and stack popovers.
- *  - Smooth parabolic hover magnification, translucent 1px vertical separators,
- *    4px glowing running-app indicator dots, launch bounce, and pin persistence.
- *  - Preserves /Applications/Alacritty.app first-tile pin, /tmp/dock.ready
- *    telemetry contract, and com.apple.dock.server Mach IPC (DockIPC.h).
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
  */
-#import <Foundation/Foundation.h>
-#include <stdio.h>
-#include <stdlib.h>
+
+/*
+ * EdenOS Dock (Harmony Desktop Shell)
+ *
+ * Single owned state (dock_state_t), unified tile model (apps, recent apps,
+ * folders, files, minimized windows, Trash), axis-generic layout math,
+ * single monotonic frame-time animation clock, dirty-rect partial flushes,
+ * and zero-idle event-driven wakeups.
+ */
 
 #include "DockInternal.h"
 
-double g_backing_scale = 1.0;
+/* Async-signal-safe process flags (only touched by POSIX signal handlers). */
+volatile sig_atomic_t g_dock_stop = 0;
+volatile sig_atomic_t g_dock_child_exited = 0;
+volatile sig_atomic_t g_dock_child_reap_seq = 0;
 
-pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
-dock_tile_t g_tiles[DOCK_MAX_TILES];
-int g_tile_count = 0;
-volatile sig_atomic_t g_stop = 0;
-volatile sig_atomic_t g_child_exited = 0;
+/* Write end of self-pipe for async-signal-safe wakeup from SIGCHLD/SIGTERM. */
+static volatile int g_sig_pipe_wr = -1;
+static dock_state_t *volatile g_sig_dock = NULL;
 
-/* Pinned app paths (loaded from / persisted to ~/Library/Preferences/com.apple.dock.plist) */
-char g_pinned_paths[DOCK_MAX_PINNED][256];
-int g_pinned_count = 0;
-int g_prefs_loaded = 0;
+uint64_t dock_now_ms(void) {
+    return dock_anim_now_ns() / 1000000ULL;
+}
 
-/* Rasterized LaunchServices icon cache */
-dock_icon_entry_t g_icon_cache[DOCK_ICON_CACHE_SZ];
-uint64_t g_icon_clock = 0;
-
-mach_port_t g_carender = MACH_PORT_NULL;
-CGSConnectionID g_cid = 0;
-
-/* Live HarmonyShellUI theme state */
-HSUITheme g_theme;
-HSUIThemeObserver *g_theme_observer = NULL;
-HSUITheme g_pending_observer_theme;
-int g_has_pending_observer_theme = 0;
-uint32_t g_theme_gen = 0;
-
-/* Frosted Dock Pill backdrop window (HM_WIN_LEVEL_DOCK, HarmonyShellUI chrome) */
-HSUISurfaceWindow *g_pill_win = NULL;
-int g_pill_x = -1, g_pill_y = -1, g_pill_w = -1, g_pill_h = -1;
-double g_pill_scale_applied = 0.0;
-uint32_t g_pill_theme_gen = 0;
-
-/* Dock Icon/Separator/Dot transparent overlay window (HM_WIN_LEVEL_DOCK + 1) */
-HSUISurfaceWindow *g_icon_win = NULL;
-CGSWindowID g_wid = 0;
-dock_layout_metrics_t g_layout_metrics;
-dock_layout_rect_t g_pill_local_rect = {0, 0, 0, 0};
-dock_layout_rect_t g_rest_pill_local_rect = {0, 0, 0, 0};
-dock_layout_rect_t g_icon_input_rect_applied = {-1, -1, -1, -1};
-
-/* Dynamic logical-pt -> pixel Dock geometry (HarmonyMetrics.h, P1-LIVE-4) */
-int g_tile_base_px = DOCK_TILE_BASE;
-int g_tile_gap_px = DOCK_TILE_GAP;
-int g_sep_gap_px = 14;
-int g_pad_x_px = DOCK_PAD_X;
-int g_pill_h_px = DOCK_PILL_H;
-int g_pill_y_local = DOCK_PILL_Y;
-float g_mag_radius_px = DOCK_MAG_RADIUS;
-int g_dock_rect_x = -1, g_dock_rect_y = -1, g_dock_rect_w = -1, g_dock_rect_h = -1;
-
-/* Floating Tooltip window (HM_WIN_LEVEL_DOCK + 2, HarmonyShellUI chrome) */
-HSUISurfaceWindow *g_tip_win = NULL;
-int g_tip_visible = 0;
-int g_tip_x = -1, g_tip_y = -1, g_tip_w = -1, g_tip_h = -1;
-uint32_t g_tip_theme_gen = 0;
-char g_tip_text_applied[128] = "";
-int g_tip_render_w = -1, g_tip_render_h = -1;
-double g_tip_render_scale = 0.0;
-int g_hover_render_pending = 0;
-int g_hover_render_urgent = 0;
-uint64_t g_last_hover_render_ms = 0;
-uint64_t g_last_rendered_layout_hash = 0;
-
-/* Floating Context Menu window (HM_WIN_LEVEL_POPUP_MENU, HarmonyShellUI chrome) */
-HSUISurfaceWindow *g_ctx_win = NULL;
-int g_ctx_open = 0;
-uint64_t g_ctx_open_gen = 0;
-int g_ctx_x = 0, g_ctx_y = 0, g_ctx_w = CTX_MENU_W, g_ctx_h = 128;
-int g_ctx_tile_idx = -1;
-dock_tile_t g_ctx_target;
-dock_ctx_item_t g_ctx_items[CTX_MAX_ITEMS];
-int g_ctx_item_count = 0;
-int g_ctx_hover_row = -1;
-HSUIPopoverItem g_ctx_hsui_items[CTX_MAX_ITEMS];
-HSUILayoutResult g_ctx_layout;
-HSUIControlsState g_ctx_state;
-
-/* Floating Stack Popup window (HM_WIN_LEVEL_POPUP_MENU, HarmonyShellUI chrome) */
-HSUISurfaceWindow *g_stack_win = NULL;
-int g_stack_open = 0;
-uint64_t g_stack_open_gen = 0;
-dock_tile_kind_t g_stack_kind = DOCK_TILE_STACK_APPS;
-int g_stack_x = 0, g_stack_y = 0, g_stack_w = STACK_MAX_W, g_stack_h = STACK_MAX_H;
-dock_stack_app_t g_stack_apps[DOCK_MAX_STACK_APPS];
-int g_stack_app_count = 0;
-int g_stack_hover_idx = -1;
-
-int g_disp_w = (int)CA_DEFAULT_DISP_WIDTH;
-int g_disp_h = (int)CA_DEFAULT_DISP_HEIGHT;
-int g_dock_x = 0, g_dock_y = 0, g_dock_w = 0, g_dock_h = DOCK_HEIGHT;
-int g_cur_x = 0, g_cur_y = 0;
-uint64_t g_last_hid_move_ms = 0;
-uint64_t g_last_abs_hid_ms = 0;
-uint32_t g_prev_btn = 0;
-uint64_t g_btn_senders[4];
-uint32_t g_btn_masks[4];
-int g_btn_sender_count = 0;
-int g_ctrl_left = 0, g_ctrl_right = 0;
-
-int g_hover_idx = -1;
-int g_hover_active = 0;
-int g_hover_local_x = -1;
-int g_press_idx = -1;
-int g_dark_mode = 0;
-uint32_t g_harmony_family = CUIHarmonyThemeFamilyModern;
-uint32_t g_harmony_accent = CUIHarmonyAccentTeal;
-uint32_t g_harmony_blur = 0;
-
-int g_screen_locked = 0;
-ca_msg_win_list_rep_t g_last_win_list;
-int g_has_last_win_list = 0;
-int g_ctx_needs_order_out = 0;
-int g_dock_bounds_dirty = 0;
-int g_dock_rect_dirty = 0;
-int g_desired_dock_rect_x = 0, g_desired_dock_rect_y = 0, g_desired_dock_rect_w = 0,
-    g_desired_dock_rect_h = 0;
-
-/* Event-driven main loop + kqueue process watcher state */
-static dock_event_loop_t g_event_loop;
-static dock_proc_watcher_t *g_proc_watcher = NULL;
-static CFRunLoopRef g_main_rl = NULL;
-static CFRunLoopSourceRef g_wake_source = NULL;
-static int g_sig_pipe[2] = {-1, -1};
-static CFFileDescriptorRef g_sig_cfd = NULL;
-static dispatch_queue_t g_notify_q = NULL;
-static int g_tok_winlist = NOTIFY_TOKEN_INVALID;
-static int g_tok_menubar = NOTIFY_TOKEN_INVALID;
-static int g_tok_display = NOTIFY_TOKEN_INVALID;
-static int g_tok_theme = NOTIFY_TOKEN_INVALID;
-static int g_tok_restart = NOTIFY_TOKEN_INVALID;
-static dock_overlay_bridge_t *g_overlay_bridge = NULL;
-static uint64_t g_pending_dismiss_ctx_gen = 0;
-static uint64_t g_pending_dismiss_stack_gen = 0;
-static int g_pending_dismiss_tip = 0;
-
-/* Launch bounce animation state */
-int g_bounce_active = 0;
-char g_bounce_name[64];
-char g_bounce_path[256];
-uint64_t g_bounce_start_ms = 0;
-int g_bounce_offset_y = 0;
-
-/* Persistent badge table keyed by bundle_id / app_name */
-dock_badge_entry_t g_badges[16];
-
-int (*g_proc_pidpath_fn)(int pid, void *buffer, uint32_t buffersize) = NULL;
-volatile sig_atomic_t g_child_reap_seq = 0;
-
-static void on_sig(int sig) {
-    int saved_errno = errno;
-    (void)sig;
-    g_stop = 1;
-    if (g_sig_pipe[1] >= 0) {
-        char b = 'S';
-        ssize_t unused = write(g_sig_pipe[1], &b, 1);
-        (void)unused;
+static void on_sig(int s) {
+    (void)s;
+    g_dock_stop = 1;
+    int fd = g_sig_pipe_wr;
+    if (fd >= 0) {
+        char b = 1;
+        ssize_t r = write(fd, &b, 1);
+        (void)r;
     }
-    errno = saved_errno;
 }
 
 void dock_notify_sigchld_from_signal(void) {
-    dock_event_loop_mark(&g_event_loop, DOCK_DIRTY_SIGCHLD);
-    if (g_sig_pipe[1] >= 0) {
-        char b = 'C';
-        ssize_t unused = write(g_sig_pipe[1], &b, 1);
-        (void)unused;
+    dock_state_t *dock = g_sig_dock;
+    if (dock)
+        (void)dock_event_loop_mark(&dock->event_loop, DOCK_DIRTY_SIGCHLD);
+    int fd = g_sig_pipe_wr;
+    if (fd >= 0) {
+        char b = 2;
+        ssize_t r = write(fd, &b, 1);
+        (void)r;
     }
 }
 
-void dock_signal_event(uint32_t bits) {
-    if (bits != 0)
-        dock_event_loop_mark(&g_event_loop, bits);
-    CFRunLoopSourceRef src = g_wake_source;
-    CFRunLoopRef rl = g_main_rl;
+void dock_signal_event(dock_state_t *dock, uint32_t bits) {
+    if (!dock)
+        return;
+    if (bits != 0u)
+        (void)dock_event_loop_mark(&dock->event_loop, bits);
+    CFRunLoopSourceRef src = dock->wake_source;
+    CFRunLoopRef rl = dock->main_rl;
     if (src != NULL)
         CFRunLoopSourceSignal(src);
     if (rl != NULL)
         CFRunLoopWakeUp(rl);
 }
 
-void dock_schedule_retry(uint32_t dirty_bit) {
-    dock_event_loop_schedule_retry(&g_event_loop, dirty_bit, dock_now_ms());
-    dock_signal_event(0u);
+void dock_schedule_retry(dock_state_t *dock, uint32_t dirty_bit) {
+    if (!dock)
+        return;
+    dock_event_loop_schedule_retry(&dock->event_loop, dirty_bit, dock_now_ms());
+    dock_signal_event(dock, 0u);
 }
 
-void dock_clear_retry(uint32_t dirty_bit) {
-    dock_event_loop_clear_retry(&g_event_loop, dirty_bit);
+void dock_clear_retry(dock_state_t *dock, uint32_t dirty_bit) {
+    if (!dock)
+        return;
+    dock_event_loop_clear_retry(&dock->event_loop, dirty_bit);
 }
 
-void dock_sync_hover_watchdog(int hover_active, int ctx_open, int stack_open, int screen_locked) {
-    int was_armed = dock_event_loop_hover_watchdog_armed(&g_event_loop);
-    dock_hover_sync_watchdog(&g_event_loop, hover_active, ctx_open, stack_open, screen_locked,
-                             dock_now_ms());
-    if (!was_armed && dock_event_loop_hover_watchdog_armed(&g_event_loop))
-        dock_signal_event(0u);
+void dock_sync_hover_watchdog(dock_state_t *dock, int hover_active, int ctx_open, int stack_open,
+                              int screen_locked) {
+    if (!dock)
+        return;
+    if (hover_active && !ctx_open && !stack_open && !screen_locked)
+        dock_event_loop_arm_hover_watchdog(&dock->event_loop, dock_now_ms());
+    else
+        dock_event_loop_disarm_hover_watchdog(&dock->event_loop);
 }
 
-void dock_disarm_hover_watchdog(void) {
-    dock_event_loop_disarm_hover_watchdog(&g_event_loop);
+void dock_disarm_hover_watchdog(dock_state_t *dock) {
+    if (!dock)
+        return;
+    dock_event_loop_disarm_hover_watchdog(&dock->event_loop);
 }
 
-int dock_apply_win_list_query(int query_ok, const ca_msg_win_list_rep_t *fresh_wl,
+int dock_apply_win_list_query(dock_state_t *dock, int query_ok,
+                              const ca_msg_win_list_rep_t *fresh_wl,
                               int preserve_with_cache_on_fail, int is_startup, int *out_rebuilt) {
+    if (out_rebuilt)
+        *out_rebuilt = 0;
+    if (!dock)
+        return -1;
+
     ca_msg_win_list_rep_t rebuild_wl;
     memset(&rebuild_wl, 0, sizeof(rebuild_wl));
     dock_wl_refresh_plan_t plan;
 
-    pthread_mutex_lock(&g_lock);
-    plan = dock_wl_cache_apply(NULL, 0ULL, query_ok, fresh_wl, &g_last_win_list,
-                               &g_has_last_win_list, sizeof(g_last_win_list),
+    pthread_mutex_lock(&dock->lock);
+    plan = dock_wl_cache_apply(NULL, 0ULL, query_ok, fresh_wl, &dock->last_win_list,
+                               &dock->has_last_win_list, sizeof(dock->last_win_list),
                                preserve_with_cache_on_fail, is_startup, &rebuild_wl);
-    if (plan.rebuild_mode != DOCK_WL_REBUILD_NONE)
-        dock_rebuild_tiles_locked(&rebuild_wl);
-    pthread_mutex_unlock(&g_lock);
+    if (plan.rebuild_mode != DOCK_WL_REBUILD_NONE) {
+        dock_rebuild_tiles_locked(dock, &rebuild_wl);
+    } else if (is_startup && !query_ok) {
+        dock_rebuild_tiles_locked(dock, NULL);
+    }
+    pthread_mutex_unlock(&dock->lock);
 
     if (plan.clear_retry)
-        dock_clear_retry(DOCK_DIRTY_WIN_LIST);
-    if (plan.schedule_retry)
-        dock_schedule_retry(DOCK_DIRTY_WIN_LIST);
+        dock_clear_retry(dock, DOCK_DIRTY_WIN_LIST);
+    else if (plan.schedule_retry)
+        dock_schedule_retry(dock, DOCK_DIRTY_WIN_LIST);
+
     if (out_rebuilt)
-        *out_rebuilt = (plan.rebuild_mode != DOCK_WL_REBUILD_NONE) ? 1 : 0;
+        *out_rebuilt =
+            (plan.rebuild_mode != DOCK_WL_REBUILD_NONE || (is_startup && !query_ok)) ? 1 : 0;
     return query_ok ? 0 : -1;
 }
 
@@ -267,149 +144,134 @@ static void dock_sig_pipe_cb(CFFileDescriptorRef f, CFOptionFlags callBackTypes,
     CFRunLoopStop(CFRunLoopGetCurrent());
 }
 
-void dock_watch_running_tiles(void) {
-    if (!g_proc_watcher)
+void dock_watch_running_tiles(dock_state_t *dock) {
+    if (!dock || !dock->proc_watcher)
         return;
     pid_t pids[DOCK_MAX_TILES];
     int n = 0;
-    pthread_mutex_lock(&g_lock);
-    for (int i = 0; i < g_tile_count && n < DOCK_MAX_TILES; i++) {
-        if (g_tiles[i].is_running && g_tiles[i].pid > 1)
-            pids[n++] = g_tiles[i].pid;
+    pthread_mutex_lock(&dock->lock);
+    for (int i = 0; i < dock->tile_count && n < DOCK_MAX_TILES; i++) {
+        if (dock->tiles[i].is_running && dock->tiles[i].pid > 1)
+            pids[n++] = dock->tiles[i].pid;
     }
-    pthread_mutex_unlock(&g_lock);
-    dock_proc_watcher_sync_pids(g_proc_watcher, pids, n);
+    pthread_mutex_unlock(&dock->lock);
+    dock_proc_watcher_sync_pids(dock->proc_watcher, pids, n);
 }
 
 static void dock_on_proc_exit(pid_t pid, void *ctx) {
-    (void)ctx;
+    dock_state_t *dock = (dock_state_t *)ctx;
     dock_note_app_pid_exit(pid);
-    dock_signal_event(DOCK_DIRTY_PROC_EXIT);
+    if (dock)
+        dock_signal_event(dock, DOCK_DIRTY_PROC_EXIT);
 }
 
 static void dock_on_overlay_dismiss(dock_overlay_kind_t kind, HSUIOverlayDismissReason reason,
                                     uint64_t tag, void *ctx) {
-    (void)ctx;
-    if (reason == HSUI_OVERLAY_DISMISS_MANUAL || reason == HSUI_OVERLAY_DISMISS_SHUTDOWN)
+    dock_state_t *dock = (dock_state_t *)ctx;
+    if (!dock || reason == HSUI_OVERLAY_DISMISS_MANUAL || reason == HSUI_OVERLAY_DISMISS_SHUTDOWN)
         return;
-    pthread_mutex_lock(&g_lock);
+    pthread_mutex_lock(&dock->lock);
     if (kind == DOCK_OVERLAY_CTX)
-        g_pending_dismiss_ctx_gen = (tag != 0u) ? tag : g_ctx_open_gen;
+        dock->pending_dismiss_ctx_gen = (tag != 0u) ? tag : dock->ctx_open_gen;
     else if (kind == DOCK_OVERLAY_STACK)
-        g_pending_dismiss_stack_gen = (tag != 0u) ? tag : g_stack_open_gen;
-    pthread_mutex_unlock(&g_lock);
-    dock_signal_event(DOCK_DIRTY_OVERLAY_DISMISS);
+        dock->pending_dismiss_stack_gen = (tag != 0u) ? tag : dock->stack_open_gen;
+    pthread_mutex_unlock(&dock->lock);
+    dock_signal_event(dock, DOCK_DIRTY_OVERLAY_DISMISS);
 }
 
 static void dock_on_lock_state_changed(bool locked, void *ctx) {
-    (void)ctx;
+    dock_state_t *dock = (dock_state_t *)ctx;
+    if (!dock)
+        return;
     int need_signal = 0;
-    pthread_mutex_lock(&g_lock);
-    g_screen_locked = locked ? 1 : 0;
+    pthread_mutex_lock(&dock->lock);
+    dock->screen_locked = locked ? 1 : 0;
     if (locked) {
-        if (g_ctx_open) {
-            g_pending_dismiss_ctx_gen = g_ctx_open_gen;
+        if (dock->ctx_open) {
+            dock->pending_dismiss_ctx_gen = dock->ctx_open_gen;
             need_signal = 1;
         }
-        if (g_stack_open) {
-            g_pending_dismiss_stack_gen = g_stack_open_gen;
+        if (dock->stack_open) {
+            dock->pending_dismiss_stack_gen = dock->stack_open_gen;
             need_signal = 1;
         }
-        if (g_tip_visible) {
-            g_pending_dismiss_tip = 1;
+        if (dock->tip_visible) {
+            dock->pending_dismiss_tip = 1;
             need_signal = 1;
         }
-        dock_hover_state_t hst = {
-            .hover_active = g_hover_active,
-            .hover_local_x = g_hover_local_x,
-            .hover_idx = g_hover_idx,
-            .press_idx = g_press_idx,
-            .hover_render_pending = g_hover_render_pending,
-            .hover_render_urgent = g_hover_render_urgent,
-        };
-        int cleared = 0;
-        (void)dock_lock_guard_pointer(NULL, 1, &hst, &cleared);
-        g_hover_active = hst.hover_active;
-        g_hover_local_x = hst.hover_local_x;
-        g_hover_idx = hst.hover_idx;
-        g_press_idx = hst.press_idx;
-        g_hover_render_pending = hst.hover_render_pending;
-        g_hover_render_urgent = hst.hover_render_urgent;
-        if (cleared)
-            need_signal = 1;
-        if (g_bounce_active) {
-            g_bounce_active = 0;
-            g_bounce_offset_y = 0;
+        if (dock->hover_active || dock->hover_idx != -1 || dock->press_idx != -1 ||
+            dock->press_state.active) {
+            dock->hover_active = 0;
+            dock->hover_local_axis = -1;
+            dock->hover_idx = -1;
+            dock->press_idx = -1;
+            dock_press_reset(&dock->press_state);
+            dock->pointer_dirty = 0;
+            dock_anim_cancel_hover(&dock->anim);
             need_signal = 1;
         }
-        g_prev_btn = 0;
-        g_btn_sender_count = 0;
-        g_ctrl_left = 0;
-        g_ctrl_right = 0;
+        if (dock_anim_has_active_bounce(&dock->anim)) {
+            dock_anim_stop_bounce(&dock->anim, true);
+            need_signal = 1;
+        }
+        dock->prev_btn = 0;
+        dock->btn_sender_count = 0;
+        dock->ctrl_left = 0;
+        dock->ctrl_right = 0;
     }
-    pthread_mutex_unlock(&g_lock);
+    pthread_mutex_unlock(&dock->lock);
     if (locked) {
-        dock_disarm_hover_watchdog();
+        dock_disarm_hover_watchdog(dock);
         if (need_signal)
-            dock_signal_event(DOCK_DIRTY_OVERLAY_DISMISS | DOCK_DIRTY_RENDER);
+            dock_signal_event(dock, DOCK_DIRTY_OVERLAY_DISMISS | DOCK_DIRTY_RENDER);
     }
 }
 
-void dock_overlay_open_async(dock_overlay_kind_t kind, CGRect screen_rect_pt, uint32_t window_id,
-                             uint64_t tag) {
-    if (!g_notify_q)
+void dock_overlay_open_async(dock_state_t *dock, dock_overlay_kind_t kind, CGRect screen_rect_pt,
+                             uint32_t window_id, uint64_t tag) {
+    if (!dock || !dock->notify_q)
         return;
-    dispatch_async(g_notify_q, ^{
-        if (!g_overlay_bridge)
+    dispatch_async(dock->notify_q, ^{
+        if (!dock->overlay_bridge)
             return;
-        if (!dock_overlay_bridge_open(g_overlay_bridge, kind, screen_rect_pt, window_id, tag)) {
-            dock_on_overlay_dismiss(kind, HSUI_OVERLAY_DISMISS_LOCKED, tag, NULL);
+        if (!dock_overlay_bridge_open(dock->overlay_bridge, kind, screen_rect_pt, window_id, tag)) {
+            dock_on_overlay_dismiss(kind, HSUI_OVERLAY_DISMISS_LOCKED, tag, dock);
         }
     });
 }
 
-void dock_overlay_close_async(dock_overlay_kind_t kind, uint64_t tag) {
-    if (!g_notify_q)
+void dock_overlay_close_async(dock_state_t *dock, dock_overlay_kind_t kind, uint64_t tag) {
+    if (!dock || !dock->notify_q)
         return;
-    dispatch_async(g_notify_q, ^{
-        if (!g_overlay_bridge)
+    dispatch_async(dock->notify_q, ^{
+        if (!dock->overlay_bridge)
             return;
-        (void)dock_overlay_bridge_close(g_overlay_bridge, kind, tag);
+        (void)dock_overlay_bridge_close(dock->overlay_bridge, kind, tag);
     });
 }
 
-void dock_overlay_escape_async(void) {
-    if (!g_notify_q) {
-        dock_close_ctx();
-        dock_close_stack();
+void dock_overlay_escape_async(dock_state_t *dock) {
+    if (!dock)
+        return;
+    if (!dock->notify_q) {
+        dock_close_ctx(dock);
+        dock_close_stack(dock);
         return;
     }
-    dispatch_async(g_notify_q, ^{
-        if (!g_overlay_bridge)
+    dispatch_async(dock->notify_q, ^{
+        if (!dock->overlay_bridge)
             return;
-        (void)dock_overlay_bridge_escape(g_overlay_bridge);
+        (void)dock_overlay_bridge_escape(dock->overlay_bridge);
     });
 }
 
-uint64_t dock_now_ms(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)(ts.tv_nsec / 1000000LL);
-}
-
-static int g_lock_fd = -1;
-
-/* Prevent duplicate Dock instances (e.g., if loginwindow spawns Dock while
- * another Dock instance is already running) from overlapping windows or
- * clobbering /tmp/dock.ready. */
-static int dock_acquire_single_instance_lock(void) {
-    /* O_CLOEXEC + FD_CLOEXEC ensure apps spawned by Dock never inherit the
-     * lock fd and block Dock from respawning after a SkyLightServer restart. */
+static int dock_acquire_single_instance_lock(int *out_fd) {
     int fd = open("/tmp/dock.lock", O_CREAT | O_RDWR | O_CLOEXEC, 0644);
     if (fd >= 0) {
         (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
         if (flock(fd, LOCK_EX | LOCK_NB) == 0) {
-            g_lock_fd = fd;
+            if (out_fd)
+                *out_fd = fd;
             char buf[32];
             int n = snprintf(buf, sizeof(buf), "%d\n", (int)getpid());
             (void)ftruncate(fd, 0);
@@ -418,52 +280,31 @@ static int dock_acquire_single_instance_lock(void) {
                 (void)write(fd, buf, (size_t)n);
             return 1;
         }
-        int err = errno;
         close(fd);
-        if (err == EWOULDBLOCK || err == EAGAIN)
-            return 0;
-    }
-
-    /* Fallback if flock() is unsupported: check sysctl for an already-running Dock */
-    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0};
-    size_t sz = 0;
-    if (sysctl(mib, 3, NULL, &sz, NULL, 0) == 0 && sz > 0) {
-        sz += sizeof(struct kinfo_proc) * 4;
-        struct kinfo_proc *procs = (struct kinfo_proc *)malloc(sz);
-        if (procs) {
-            if (sysctl(mib, 3, procs, &sz, NULL, 0) == 0) {
-                int count = (int)(sz / sizeof(struct kinfo_proc));
-                pid_t my_pid = getpid();
-                for (int i = 0; i < count; i++) {
-                    pid_t p = procs[i].kp_proc.p_pid;
-                    if (p <= 1 || p == my_pid || procs[i].kp_proc.p_stat == SZOMB)
-                        continue;
-                    if (strcmp(procs[i].kp_proc.p_comm, "Dock") == 0) {
-                        free(procs);
-                        return 0;
-                    }
-                }
-            }
-            free(procs);
-        }
+        return 0;
     }
     return 1;
 }
 
-static void dock_relookup_carender(void) {
+static void dock_relookup_carender(dock_state_t *dock) {
+    if (!dock)
+        return;
     mach_port_t fresh = MACH_PORT_NULL;
     if (bootstrap_look_up(bootstrap_port, CA_RENDER_SERVICE_NAME, &fresh) == KERN_SUCCESS &&
         fresh != MACH_PORT_NULL) {
-        if (g_carender != MACH_PORT_NULL)
-            mach_port_deallocate(mach_task_self(), g_carender);
-        g_carender = fresh;
+        if (dock->carender != MACH_PORT_NULL && dock->carender != fresh)
+            mach_port_deallocate(mach_task_self(), dock->carender);
+        dock->carender = fresh;
     }
 }
 
-static int dock_query_display_geometry(int *out_w, int *out_h, double *out_scale, int timeout_ms) {
-    if (g_carender == MACH_PORT_NULL)
-        dock_relookup_carender();
-    if (g_carender == MACH_PORT_NULL)
+static int dock_query_display_geometry(dock_state_t *dock, int *out_w, int *out_h,
+                                       double *out_scale, mach_msg_timeout_t timeout_ms) {
+    if (!dock)
+        return -1;
+    if (dock->carender == MACH_PORT_NULL)
+        dock_relookup_carender(dock);
+    if (dock->carender == MACH_PORT_NULL)
         return -1;
 
     mach_port_t reply = MACH_PORT_NULL;
@@ -478,23 +319,21 @@ static int dock_query_display_geometry(int *out_w, int *out_h, double *out_scale
     memset(&u, 0, sizeof(u));
     u.req.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
     u.req.header.msgh_size = sizeof(u.req);
-    u.req.header.msgh_remote_port = g_carender;
+    u.req.header.msgh_remote_port = dock->carender;
     u.req.header.msgh_local_port = reply;
     u.req.header.msgh_id = CA_MSG_DESKTOP_CONTROL;
     u.req.action = CA_DESKTOP_ACT_QUERY;
 
     kern_return_t kr =
         mach_msg(&u.req.header, MACH_SEND_MSG | MACH_RCV_MSG | MACH_SEND_TIMEOUT | MACH_RCV_TIMEOUT,
-                 sizeof(u.req), sizeof(u), reply, (mach_msg_timeout_t)timeout_ms, MACH_PORT_NULL);
+                 sizeof(u.req), sizeof(u), reply, timeout_ms, MACH_PORT_NULL);
     mach_port_destroy(mach_task_self(), reply);
-
-    if (kr != KERN_SUCCESS) {
+    if (kr != KERN_SUCCESS || u.rep.status != 0 || u.rep.disp_width == 0 ||
+        u.rep.disp_height == 0) {
         if (kr != MACH_RCV_TIMED_OUT && kr != MACH_SEND_TIMED_OUT)
-            dock_relookup_carender();
+            dock_relookup_carender(dock);
         return -1;
     }
-    if (u.rep.status != 0 || u.rep.disp_width == 0 || u.rep.disp_height == 0)
-        return -1;
 
     int w = (int)u.rep.disp_width;
     int h = (int)u.rep.disp_height;
@@ -513,24 +352,26 @@ static int dock_query_display_geometry(int *out_w, int *out_h, double *out_scale
     return 0;
 }
 
-static int dock_wait_for_display_ready(int max_wait_ms, int poll_ms) {
+/* Wait for SkyLightServer display geometry using CFRunLoopRunInMode / mach_msg
+ * timeouts only — zero fixed usleep() calls. */
+static int dock_wait_for_display_ready(dock_state_t *dock, int max_wait_ms, int slice_ms) {
     uint64_t start_ms = dock_now_ms();
     int attempts = 0;
 
-    while (!g_stop) {
+    while (!g_dock_stop) {
         if ((int)(dock_now_ms() - start_ms) >= max_wait_ms)
             break;
 
-        if (g_carender == MACH_PORT_NULL)
-            dock_relookup_carender();
-        if (g_carender == MACH_PORT_NULL) {
-            usleep((useconds_t)poll_ms * 1000u);
+        if (dock->carender == MACH_PORT_NULL)
+            dock_relookup_carender(dock);
+        if (dock->carender == MACH_PORT_NULL) {
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, (double)slice_ms / 1000.0, true);
             continue;
         }
 
         mach_port_t reply = MACH_PORT_NULL;
         if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS) {
-            usleep((useconds_t)poll_ms * 1000u);
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, (double)slice_ms / 1000.0, true);
             continue;
         }
 
@@ -543,7 +384,7 @@ static int dock_wait_for_display_ready(int max_wait_ms, int poll_ms) {
         u.req.header.msgh_bits =
             MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
         u.req.header.msgh_size = sizeof(u.req);
-        u.req.header.msgh_remote_port = g_carender;
+        u.req.header.msgh_remote_port = dock->carender;
         u.req.header.msgh_local_port = reply;
         u.req.header.msgh_id = CA_MSG_DESKTOP_CONTROL;
         u.req.action = CA_DESKTOP_ACT_QUERY;
@@ -554,30 +395,25 @@ static int dock_wait_for_display_ready(int max_wait_ms, int poll_ms) {
         if (skr != KERN_SUCCESS) {
             mach_port_destroy(mach_task_self(), reply);
             if (skr != MACH_SEND_TIMED_OUT)
-                dock_relookup_carender();
-            usleep((useconds_t)poll_ms * 1000u);
+                dock_relookup_carender(dock);
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, (double)slice_ms / 1000.0, true);
             continue;
         }
 
-        /* Keep this single reply port alive across poll_ms slices while SkyLightServer
-         * initializes or renders a slow TCG frame, avoiding queued stale requests and
-         * MACH_SEND_INVALID_DEST bounces. Re-lookup only if g_carender becomes a dead name. */
         int got_reply = 0;
-        while (!g_stop) {
-            uint64_t now = dock_now_ms();
-            if ((int)(now - start_ms) >= max_wait_ms)
+        while (!g_dock_stop) {
+            if ((int)(dock_now_ms() - start_ms) >= max_wait_ms)
                 break;
             mach_port_type_t ptype = 0;
-            if (mach_port_type(mach_task_self(), g_carender, &ptype) != KERN_SUCCESS ||
+            if (mach_port_type(mach_task_self(), dock->carender, &ptype) != KERN_SUCCESS ||
                 (ptype & MACH_PORT_TYPE_DEAD_NAME) != 0) {
-                dock_relookup_carender();
+                dock_relookup_carender(dock);
                 break;
             }
-
             memset(&u, 0, sizeof(u));
             kern_return_t rkr =
                 mach_msg(&u.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(u), reply,
-                         (mach_msg_timeout_t)poll_ms, MACH_PORT_NULL);
+                         (mach_msg_timeout_t)slice_ms, MACH_PORT_NULL);
             if (rkr == MACH_RCV_TIMED_OUT)
                 continue;
             if (rkr == KERN_SUCCESS)
@@ -587,115 +423,120 @@ static int dock_wait_for_display_ready(int max_wait_ms, int poll_ms) {
         mach_port_destroy(mach_task_self(), reply);
 
         if (got_reply && u.rep.status == 0 && u.rep.disp_width > 0 && u.rep.disp_height > 0) {
-            g_disp_w = (int)u.rep.disp_width;
-            g_disp_h = (int)u.rep.disp_height;
+            dock->disp_w = (int)u.rep.disp_width;
+            dock->disp_h = (int)u.rep.disp_height;
             double sc = 1.0;
             if (SLSGetDisplayBackingScaleFactor(SLMainDisplayID(), &sc) == kSLSErrorSuccess &&
                 sc >= 1.0)
-                g_backing_scale = hm_clamp_scale(sc);
+                dock->backing_scale = hm_clamp_scale(sc);
             else
-                g_backing_scale = hm_default_scale_for_pixels(g_disp_w, g_disp_h);
+                dock->backing_scale = hm_default_scale_for_pixels(dock->disp_w, dock->disp_h);
             uint64_t waited = dock_now_ms() - start_ms;
-            if (attempts > 1 || waited >= (uint64_t)poll_ms) {
-                fprintf(stderr, "DOCK: display ready %dx%d scale=%.1f (waited %llums)\n", g_disp_w,
-                        g_disp_h, g_backing_scale, (unsigned long long)waited);
+            if (attempts > 1 || waited >= (uint64_t)slice_ms) {
+                fprintf(stderr, "DOCK: display ready %dx%d scale=%.1f (waited %llums)\n",
+                        dock->disp_w, dock->disp_h, dock->backing_scale,
+                        (unsigned long long)waited);
             }
             return 0;
         }
 
         if (!got_reply)
-            dock_relookup_carender();
+            dock_relookup_carender(dock);
         if ((int)(dock_now_ms() - start_ms) < max_wait_ms)
-            usleep((useconds_t)poll_ms * 1000u);
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, (double)slice_ms / 1000.0, true);
     }
 
-    g_backing_scale = hm_default_scale_for_pixels(g_disp_w, g_disp_h);
+    dock->backing_scale = hm_default_scale_for_pixels(dock->disp_w, dock->disp_h);
     fprintf(stderr,
             "DOCK: display geometry wait timed out after %llums; using fallback %dx%d scale=%.1f\n",
-            (unsigned long long)(dock_now_ms() - start_ms), g_disp_w, g_disp_h, g_backing_scale);
+            (unsigned long long)(dock_now_ms() - start_ms), dock->disp_w, dock->disp_h,
+            dock->backing_scale);
     return -1;
 }
 
-static void dock_handle_display_change(int new_w, int new_h, double new_scale) {
-    if (new_w <= 0 || new_h <= 0)
+static void dock_handle_display_change(dock_state_t *dock, int new_w, int new_h, double new_scale) {
+    if (!dock || new_w <= 0 || new_h <= 0)
         return;
-    new_scale = hm_clamp_scale(new_scale);
-    int scale_changed = 0;
+    double sc = hm_clamp_scale(new_scale);
     HSUISurfaceWindow *tip_out = NULL;
     HSUISurfaceWindow *ctx_out = NULL;
     HSUISurfaceWindow *stack_out = NULL;
-    uint64_t ctx_gen = 0, stack_gen = 0;
+    uint64_t close_ctx_gen = 0;
+    uint64_t close_stack_gen = 0;
+    int changed = 0;
 
-    pthread_mutex_lock(&g_lock);
-    scale_changed = (fabs(new_scale - g_backing_scale) > 0.01);
-    g_disp_w = new_w;
-    g_disp_h = new_h;
-    g_backing_scale = new_scale;
-
-    if (scale_changed) {
-        g_pill_scale_applied = 0.0;
-        g_pill_theme_gen = 0;
-        g_tip_theme_gen = 0;
+    pthread_mutex_lock(&dock->lock);
+    if (new_w != dock->disp_w || new_h != dock->disp_h || fabs(sc - dock->backing_scale) > 0.01) {
+        dock->disp_w = new_w;
+        dock->disp_h = new_h;
+        dock->backing_scale = sc;
+        changed = 1;
+        if (dock->cur_x >= dock->disp_w)
+            dock->cur_x = dock->disp_w - 1;
+        if (dock->cur_y >= dock->disp_h)
+            dock->cur_y = dock->disp_h - 1;
+        dock->hover_active = 0;
+        dock->hover_local_axis = -1;
+        dock->hover_idx = -1;
+        dock->press_idx = -1;
+        dock_press_reset(&dock->press_state);
+        dock->pointer_dirty = 0;
+        dock_anim_cancel_hover(&dock->anim);
+        dock->last_icon_hash = 0;
+        if (dock->tip_visible && dock->tip_win != NULL) {
+            dock->tip_visible = 0;
+            tip_out = dock->tip_win;
+        }
+        if (dock->ctx_open) {
+            dock->ctx_open = 0;
+            close_ctx_gen = dock->ctx_open_gen;
+            dock->ctx_needs_order_out = 0;
+            dock->ctx_tile_idx = -1;
+            dock->ctx_hover_row = -1;
+            ctx_out = dock->ctx_win;
+        }
+        if (dock->stack_open) {
+            dock->stack_open = 0;
+            close_stack_gen = dock->stack_open_gen;
+            dock->stack_hover_idx = -1;
+            stack_out = dock->stack_win;
+        }
+        dock_update_metrics_locked(dock);
+        dock->dock_bounds_dirty = 1;
+        dock->dock_rect_dirty = 1;
     }
-    g_icon_input_rect_applied.w = -1;
+    pthread_mutex_unlock(&dock->lock);
 
-    /* Dismiss any open tooltip, context menu, or stack popover so stale coordinates never linger */
-    if (g_tip_visible && g_tip_win != NULL) {
-        g_tip_visible = 0;
-        tip_out = g_tip_win;
-    }
-    g_tip_x = g_tip_y = g_tip_w = g_tip_h = -1;
-    g_tip_text_applied[0] = '\0';
-    g_tip_render_w = g_tip_render_h = -1;
-    if (g_ctx_open) {
-        g_ctx_open = 0;
-        ctx_gen = g_ctx_open_gen;
-        g_ctx_tile_idx = -1;
-        g_ctx_hover_row = -1;
-        ctx_out = g_ctx_win;
-    }
-    if (g_stack_open) {
-        g_stack_open = 0;
-        stack_gen = g_stack_open_gen;
-        g_stack_hover_idx = -1;
-        stack_out = g_stack_win;
-    }
-    g_hover_active = 0;
-    g_hover_local_x = -1;
-    g_hover_idx = -1;
-    g_press_idx = -1;
+    if (!changed)
+        return;
 
-    dock_update_metrics_locked();
-    int dx = g_dock_x, dy = g_dock_y, dw = g_dock_w, dh = g_dock_h;
-    pthread_mutex_unlock(&g_lock);
-    dock_disarm_hover_watchdog();
-
+    dock_disarm_hover_watchdog(dock);
     if (tip_out != NULL)
         (void)HSUISurfaceWindowHide(tip_out);
     if (ctx_out != NULL) {
         (void)HSUISurfaceWindowHide(ctx_out);
-        dock_overlay_close_async(DOCK_OVERLAY_CTX, ctx_gen);
+        dock_overlay_close_async(dock, DOCK_OVERLAY_CTX, close_ctx_gen);
     }
     if (stack_out != NULL) {
         (void)HSUISurfaceWindowHide(stack_out);
-        dock_overlay_close_async(DOCK_OVERLAY_STACK, stack_gen);
+        dock_overlay_close_async(dock, DOCK_OVERLAY_STACK, close_stack_gen);
     }
-
-    dock_render();
-    fprintf(stderr, "DOCK: display geometry updated %dx%d scale=%.1f rect=(%d,%d %dx%d)\n", new_w,
-            new_h, new_scale, dx, dy, dw, dh);
+    dock_render(dock);
+    fprintf(stderr, "DOCK: display changed %dx%d scale=%.1f rect=(%d,%d %dx%d)\n", dock->disp_w,
+            dock->disp_h, dock->backing_scale, dock->metrics.dock_x, dock->metrics.dock_y,
+            dock->metrics.dock_w, dock->metrics.dock_h);
 }
 
 typedef struct dock_ev_ctx {
+    dock_state_t *dock;
     uint32_t last_wl_hash;
     int have_wl_hash;
-    int force_next_render;
 } dock_ev_ctx_t;
 
 static void dock_ev_on_restart(void *vctx) {
     (void)vctx;
-    fprintf(stderr, "DOCK: SkyLightServer restarted; exiting for clean reconnect\n");
-    g_stop = 1;
+    fprintf(stderr, "DOCK: SkyLightServer restarted; exiting for clean launchd respawn\n");
+    g_dock_stop = 1;
 }
 
 static int dock_ev_on_sigchld(void *vctx) {
@@ -703,253 +544,201 @@ static int dock_ev_on_sigchld(void *vctx) {
     return dock_reap_children();
 }
 
-static void dock_refresh_windows_and_tiles(dock_ev_ctx_t *ectx, int force_render) {
-    ca_msg_win_list_rep_t cur;
-    memset(&cur, 0, sizeof(cur));
-    int wl_ok = (dock_sls_win_list(&cur) == 0);
-    if (!wl_ok) {
-        if (force_render)
-            ectx->force_next_render = 1;
-        dock_schedule_retry(DOCK_DIRTY_WIN_LIST);
-        return;
-    }
-
-    int effective_force = force_render || ectx->force_next_render;
-    ectx->force_next_render = 0;
-    dock_clear_retry(DOCK_DIRTY_WIN_LIST);
-
-    uint32_t cur_hash = hash_win_list(&cur);
-    int need_render = 0;
-    int ctx_open = 0, stack_open = 0;
-    pthread_mutex_lock(&g_lock);
-    g_last_win_list = cur;
-    g_has_last_win_list = 1;
-    dock_rebuild_tiles_locked(&cur);
-    dock_compute_layout_locked();
-    uint64_t lh = dock_layout_hash_locked();
-    if (effective_force || !ectx->have_wl_hash || cur_hash != ectx->last_wl_hash ||
-        lh != g_last_rendered_layout_hash) {
-        need_render = 1;
-    }
-    ctx_open = g_ctx_open;
-    stack_open = g_stack_open;
-    pthread_mutex_unlock(&g_lock);
-
-    ectx->last_wl_hash = cur_hash;
-    ectx->have_wl_hash = 1;
-    dock_watch_running_tiles();
-
-    if (need_render) {
-        dock_render();
-        if (ctx_open)
-            dock_render_ctx();
-        if (stack_open)
-            dock_render_stack();
-    }
-}
-
 static void dock_ev_on_proc_exit(void *vctx) {
-    /* dock_event_loop_dispatch runs on_window_list_changed right after on_proc_exit,
-     * so request one forced render there instead of querying SkyLight twice. */
-    dock_ev_ctx_t *ectx = (dock_ev_ctx_t *)vctx;
-    if (ectx)
-        ectx->force_next_render = 1;
+    dock_ev_ctx_t *ctx = (dock_ev_ctx_t *)vctx;
+    dock_state_t *dock = ctx->dock;
+    ca_msg_win_list_rep_t wl;
+    memset(&wl, 0, sizeof(wl));
+    int wl_ok = (dock_sls_win_list(dock, &wl) == 0);
+    int rebuilt = 0;
+    (void)dock_apply_win_list_query(dock, wl_ok, &wl, 0, 0, &rebuilt);
+    if (wl_ok) {
+        ctx->last_wl_hash = hash_win_list(&wl);
+        ctx->have_wl_hash = 1;
+        dock_watch_running_tiles(dock);
+    }
+    if (rebuilt)
+        dock_render(dock);
 }
 
 static void dock_ev_on_win_list(void *vctx) {
-    dock_refresh_windows_and_tiles((dock_ev_ctx_t *)vctx, 0);
+    dock_ev_ctx_t *ctx = (dock_ev_ctx_t *)vctx;
+    dock_state_t *dock = ctx->dock;
+    ca_msg_win_list_rep_t wl;
+    memset(&wl, 0, sizeof(wl));
+    if (dock_sls_win_list(dock, &wl) != 0) {
+        dock_schedule_retry(dock, DOCK_DIRTY_WIN_LIST);
+        return;
+    }
+    dock_clear_retry(dock, DOCK_DIRTY_WIN_LIST);
+    uint32_t h = hash_win_list(&wl);
+    if (!ctx->have_wl_hash || h != ctx->last_wl_hash) {
+        ctx->last_wl_hash = h;
+        ctx->have_wl_hash = 1;
+        int rebuilt = 0;
+        (void)dock_apply_win_list_query(dock, 1, &wl, 0, 0, &rebuilt);
+        dock_watch_running_tiles(dock);
+        if (rebuilt)
+            dock_render(dock);
+    }
 }
 
 static void dock_ev_on_display(void *vctx) {
-    (void)vctx;
-    int live_w = 0, live_h = 0;
-    double live_sc = g_backing_scale;
-    if (dock_query_display_geometry(&live_w, &live_h, &live_sc, 2000) != 0) {
-        dock_schedule_retry(DOCK_DIRTY_DISPLAY);
-        return;
-    }
-    dock_clear_retry(DOCK_DIRTY_DISPLAY);
-    if (live_w != g_disp_w || live_h != g_disp_h || fabs(live_sc - g_backing_scale) > 0.01) {
-        dock_handle_display_change(live_w, live_h, live_sc);
+    dock_ev_ctx_t *ctx = (dock_ev_ctx_t *)vctx;
+    dock_state_t *dock = ctx->dock;
+    int nw = 0, nh = 0;
+    double nsc = 1.0;
+    if (dock_query_display_geometry(dock, &nw, &nh, &nsc, 500) == 0) {
+        dock_clear_retry(dock, DOCK_DIRTY_DISPLAY);
+        dock_handle_display_change(dock, nw, nh, nsc);
+    } else {
+        dock_schedule_retry(dock, DOCK_DIRTY_DISPLAY);
     }
 }
 
 static void dock_ev_on_hover_watchdog(void *vctx) {
-    (void)vctx;
-    int should_check = 0;
-    pthread_mutex_lock(&g_lock);
-    should_check = (g_hover_active && !g_ctx_open && !g_stack_open && !g_screen_locked);
-    pthread_mutex_unlock(&g_lock);
-    if (!should_check) {
-        dock_disarm_hover_watchdog();
+    dock_ev_ctx_t *ctx = (dock_ev_ctx_t *)vctx;
+    dock_state_t *dock = ctx->dock;
+    int hover_active = 0, ctx_open = 0, stack_open = 0, screen_locked = 0;
+    pthread_mutex_lock(&dock->lock);
+    hover_active = dock->hover_active;
+    ctx_open = dock->ctx_open;
+    stack_open = dock->stack_open;
+    screen_locked = dock->screen_locked;
+    pthread_mutex_unlock(&dock->lock);
+    if (!hover_active || ctx_open || stack_open || screen_locked)
         return;
-    }
 
     int qx = 0, qy = 0;
-    int q_ok = (dock_query_cursor(&qx, &qy) == 0);
+    if (dock_query_cursor(dock, &qx, &qy) != 0)
+        return;
 
     int cleared = 0;
-    int rearm = 0;
-    pthread_mutex_lock(&g_lock);
-    int in_band = q_ok ? dock_in_band_locked(qx, qy) : 0;
-    dock_hover_state_t hst = {
-        .hover_active = g_hover_active,
-        .hover_local_x = g_hover_local_x,
-        .hover_idx = g_hover_idx,
-        .press_idx = g_press_idx,
-        .hover_render_pending = g_hover_render_pending,
-        .hover_render_urgent = g_hover_render_urgent,
-    };
-    cleared = dock_hover_watchdog_handle(NULL, &hst, g_ctx_open, g_stack_open, g_screen_locked,
-                                         q_ok, in_band, 0ULL);
-    g_hover_active = hst.hover_active;
-    g_hover_local_x = hst.hover_local_x;
-    g_hover_idx = hst.hover_idx;
-    g_press_idx = hst.press_idx;
-    g_hover_render_pending = hst.hover_render_pending;
-    g_hover_render_urgent = hst.hover_render_urgent;
-    if (!cleared && g_hover_active && !g_ctx_open && !g_stack_open && !g_screen_locked && q_ok &&
-        in_band) {
-        g_cur_x = qx;
-        g_cur_y = qy;
-        rearm = 1;
+    int still_hover = 0;
+    pthread_mutex_lock(&dock->lock);
+    dock->cur_x = qx;
+    dock->cur_y = qy;
+    if (dock->hover_active && !dock_in_band_locked(dock, qx, qy)) {
+        dock->hover_active = 0;
+        dock->hover_local_axis = -1;
+        dock->hover_idx = -1;
+        dock_anim_set_hover(&dock->anim, false, 0.0, dock_anim_now_ns());
+        cleared = 1;
     }
-    pthread_mutex_unlock(&g_lock);
+    still_hover = dock->hover_active;
+    ctx_open = dock->ctx_open;
+    stack_open = dock->stack_open;
+    screen_locked = dock->screen_locked;
+    pthread_mutex_unlock(&dock->lock);
 
-    if (rearm) {
-        dock_sync_hover_watchdog(1, 0, 0, 0);
-    } else {
-        dock_disarm_hover_watchdog();
-    }
+    dock_sync_hover_watchdog(dock, still_hover, ctx_open, stack_open, screen_locked);
     if (cleared)
-        dock_render();
-}
-
-static void dock_hsui_theme_cb(const HSUITheme *theme, void *ctx) {
-    (void)ctx;
-    if (!theme)
-        return;
-    pthread_mutex_lock(&g_lock);
-    g_pending_observer_theme = *theme;
-    g_has_pending_observer_theme = 1;
-    pthread_mutex_unlock(&g_lock);
-    dock_signal_event(DOCK_DIRTY_THEME);
+        dock_render(dock);
 }
 
 static void dock_ev_on_theme(void *vctx) {
-    (void)vctx;
+    dock_ev_ctx_t *ctx = (dock_ev_ctx_t *)vctx;
+    dock_state_t *dock = ctx->dock;
     HSUITheme next_theme;
-    int from_observer = 0;
+    memset(&next_theme, 0, sizeof(next_theme));
+    int have_pending = 0;
 
-    pthread_mutex_lock(&g_lock);
-    if (g_has_pending_observer_theme) {
-        next_theme = g_pending_observer_theme;
-        g_has_pending_observer_theme = 0;
-        from_observer = 1;
+    pthread_mutex_lock(&dock->lock);
+    if (dock->has_pending_observer_theme && dock->pending_observer_theme.valid) {
+        next_theme = dock->pending_observer_theme;
+        dock->has_pending_observer_theme = 0;
+        have_pending = 1;
     }
-    pthread_mutex_unlock(&g_lock);
+    pthread_mutex_unlock(&dock->lock);
 
-    if (!from_observer)
+    if (!have_pending)
         dock_load_live_theme(&next_theme);
 
-    int ctx_open = 0, stack_open = 0;
-    int changed = 0;
+    int changed = 0, ctx_open = 0, stack_open = 0;
     int cur_dark = 0;
     uint32_t cur_fam = 0, cur_acc = 0, cur_blur = 0;
 
-    pthread_mutex_lock(&g_lock);
-    if (memcmp(&g_theme, &next_theme, sizeof(next_theme)) != 0 || g_theme_gen == 0) {
-        dock_apply_theme_to_state_locked(&next_theme);
+    pthread_mutex_lock(&dock->lock);
+    if (memcmp(&dock->theme, &next_theme, sizeof(next_theme)) != 0 || dock->theme_gen == 0) {
+        dock_apply_theme_to_state_locked(dock, &next_theme);
+        dock->last_icon_hash = 0;
         changed = 1;
     }
-    cur_dark = g_dark_mode;
-    cur_fam = g_harmony_family;
-    cur_acc = g_harmony_accent;
-    cur_blur = g_harmony_blur;
-    ctx_open = g_ctx_open;
-    stack_open = g_stack_open;
-    pthread_mutex_unlock(&g_lock);
+    cur_dark = dock->dark_mode;
+    cur_fam = dock->harmony_family;
+    cur_acc = dock->harmony_accent;
+    cur_blur = dock->harmony_blur;
+    ctx_open = dock->ctx_open;
+    stack_open = dock->stack_open;
+    pthread_mutex_unlock(&dock->lock);
 
     if (!changed)
         return;
 
-    dock_render();
+    dock_render(dock);
     if (ctx_open)
-        dock_render_ctx();
+        dock_render_ctx(dock);
     if (stack_open)
-        dock_render_stack();
+        dock_render_stack(dock);
     fprintf(stderr, "DOCK: Harmony theme updated dark=%d family=%u accent=%u blur=%u\n", cur_dark,
             cur_fam, cur_acc, cur_blur);
 }
 
 static void dock_ev_on_hover_flush(void *vctx) {
+    /* Pointer events only wake the runloop; the single 60 Hz frame clock in
+     * main() decides when to query the cursor, step animations, and redraw. */
     (void)vctx;
-    uint64_t now_ms = dock_now_ms();
-    int should_render = 0;
-    pthread_mutex_lock(&g_lock);
-    if (g_hover_render_pending) {
-        uint64_t min_interval = g_hover_render_urgent ? 16 : 33;
-        if (g_last_hover_render_ms == 0 || (now_ms - g_last_hover_render_ms) >= min_interval) {
-            g_hover_render_pending = 0;
-            g_hover_render_urgent = 0;
-            dock_compute_layout_locked();
-            uint64_t h = dock_layout_hash_locked();
-            if (h != g_last_rendered_layout_hash) {
-                g_last_hover_render_ms = now_ms;
-                should_render = 1;
-            }
-        }
-    }
-    pthread_mutex_unlock(&g_lock);
-    if (should_render)
-        dock_render();
 }
 
 static void dock_ev_on_overlay_dismiss(void *vctx) {
-    (void)vctx;
+    dock_ev_ctx_t *ctx = (dock_ev_ctx_t *)vctx;
+    dock_state_t *dock = ctx->dock;
     HSUISurfaceWindow *ctx_out = NULL;
     HSUISurfaceWindow *stack_out = NULL;
     HSUISurfaceWindow *tip_out = NULL;
     int need_render = 0;
 
-    pthread_mutex_lock(&g_lock);
-    uint64_t dismiss_ctx = g_pending_dismiss_ctx_gen;
-    uint64_t dismiss_stack = g_pending_dismiss_stack_gen;
-    int dismiss_tip = g_pending_dismiss_tip;
-    g_pending_dismiss_ctx_gen = 0;
-    g_pending_dismiss_stack_gen = 0;
-    g_pending_dismiss_tip = 0;
+    pthread_mutex_lock(&dock->lock);
+    uint64_t dismiss_ctx = dock->pending_dismiss_ctx_gen;
+    uint64_t dismiss_stack = dock->pending_dismiss_stack_gen;
+    int dismiss_tip = dock->pending_dismiss_tip;
+    dock->pending_dismiss_ctx_gen = 0;
+    dock->pending_dismiss_stack_gen = 0;
+    dock->pending_dismiss_tip = 0;
 
-    if (dismiss_ctx != 0u && g_ctx_open && g_ctx_open_gen == dismiss_ctx) {
-        g_ctx_open = 0;
-        g_ctx_needs_order_out = 0;
-        g_ctx_tile_idx = -1;
-        g_ctx_hover_row = -1;
-        g_ctx_state.hoveredIndex = -1;
-        g_hover_active = 0;
-        g_hover_local_x = -1;
-        g_hover_idx = -1;
-        ctx_out = g_ctx_win;
+    if (dismiss_ctx != 0u && dock->ctx_open && dock->ctx_open_gen == dismiss_ctx) {
+        dock->ctx_open = 0;
+        dock->ctx_needs_order_out = 0;
+        dock->ctx_tile_idx = -1;
+        dock->ctx_hover_row = -1;
+        dock->ctx_state.hoveredIndex = -1;
+        dock->hover_active = 0;
+        dock->hover_local_axis = -1;
+        dock->hover_idx = -1;
+        dock_anim_set_hover(&dock->anim, false, 0.0, dock_anim_now_ns());
+        ctx_out = dock->ctx_win;
         need_render = 1;
     }
-    if (dismiss_stack != 0u && g_stack_open && g_stack_open_gen == dismiss_stack) {
-        g_stack_open = 0;
-        g_stack_hover_idx = -1;
-        g_hover_active = 0;
-        g_hover_local_x = -1;
-        g_hover_idx = -1;
-        stack_out = g_stack_win;
+    if (dismiss_stack != 0u && dock->stack_open && dock->stack_open_gen == dismiss_stack) {
+        dock->stack_open = 0;
+        dock->stack_hover_idx = -1;
+        dock->hover_active = 0;
+        dock->hover_local_axis = -1;
+        dock->hover_idx = -1;
+        dock_anim_set_hover(&dock->anim, false, 0.0, dock_anim_now_ns());
+        stack_out = dock->stack_win;
         need_render = 1;
     }
-    if (dismiss_tip && g_tip_visible && g_tip_win != NULL) {
-        g_tip_visible = 0;
-        g_hover_active = 0;
-        g_hover_local_x = -1;
-        g_hover_idx = -1;
-        tip_out = g_tip_win;
+    if (dismiss_tip && dock->tip_visible && dock->tip_win != NULL) {
+        dock->tip_visible = 0;
+        dock->hover_active = 0;
+        dock->hover_local_axis = -1;
+        dock->hover_idx = -1;
+        dock_anim_cancel_hover(&dock->anim);
+        tip_out = dock->tip_win;
         need_render = 1;
     }
-    pthread_mutex_unlock(&g_lock);
+    pthread_mutex_unlock(&dock->lock);
 
     if (ctx_out != NULL)
         (void)HSUISurfaceWindowHide(ctx_out);
@@ -958,23 +747,55 @@ static void dock_ev_on_overlay_dismiss(void *vctx) {
     if (tip_out != NULL)
         (void)HSUISurfaceWindowHide(tip_out);
     if (need_render) {
-        dock_disarm_hover_watchdog();
-        dock_render();
+        dock_disarm_hover_watchdog(dock);
+        dock_render(dock);
     }
 }
 
 static void dock_ev_on_render(void *vctx) {
-    (void)vctx;
+    dock_ev_ctx_t *ctx = (dock_ev_ctx_t *)vctx;
+    dock_state_t *dock = ctx->dock;
     int ctx_open = 0, stack_open = 0;
-    pthread_mutex_lock(&g_lock);
-    ctx_open = g_ctx_open;
-    stack_open = g_stack_open;
-    pthread_mutex_unlock(&g_lock);
-    dock_render();
+    pthread_mutex_lock(&dock->lock);
+    ctx_open = dock->ctx_open;
+    stack_open = dock->stack_open;
+    pthread_mutex_unlock(&dock->lock);
+    dock_render(dock);
     if (ctx_open)
-        dock_render_ctx();
+        dock_render_ctx(dock);
     if (stack_open)
-        dock_render_stack();
+        dock_render_stack(dock);
+}
+
+static void dock_hsui_theme_cb(const HSUITheme *updatedTheme, void *ctx) {
+    dock_state_t *dock = (dock_state_t *)ctx;
+    if (!dock || !updatedTheme || !updatedTheme->valid)
+        return;
+    pthread_mutex_lock(&dock->lock);
+    dock->pending_observer_theme = *updatedTheme;
+    dock->has_pending_observer_theme = 1;
+    pthread_mutex_unlock(&dock->lock);
+    dock_signal_event(dock, DOCK_DIRTY_THEME);
+}
+
+static void dock_state_init_instance(dock_state_t *dock) {
+    memset(dock, 0, sizeof(*dock));
+    pthread_mutex_init(&dock->lock, NULL);
+    pthread_mutex_init(&dock->icon_cache_lock, NULL);
+    dock->disp_w = 1280;
+    dock->disp_h = 800;
+    dock->backing_scale = 1.0;
+    dock->orientation = DOCK_ORIENT_BOTTOM;
+    dock->hover_local_axis = -1;
+    dock->hover_idx = -1;
+    dock->press_idx = -1;
+    dock_press_reset(&dock->press_state);
+    dock->ctx_tile_idx = -1;
+    dock->ctx_hover_row = -1;
+    dock->stack_hover_idx = -1;
+    dock->sig_pipe[0] = -1;
+    dock->sig_pipe[1] = -1;
+    dock_anim_init(&dock->anim);
 }
 
 int main(int argc, char **argv) {
@@ -993,24 +814,41 @@ int main(int argc, char **argv) {
         sigaction(SIGCHLD, &sa, NULL);
     }
 
-    if (!dock_acquire_single_instance_lock()) {
+    int lock_fd = -1;
+    if (!dock_acquire_single_instance_lock(&lock_fd)) {
         fprintf(stderr, "DOCK: another instance is already running; exiting (pid=%d)\n",
                 (int)getpid());
         return 0;
     }
 
-    g_proc_pidpath_fn = (int (*)(int, void *, uint32_t))dlsym(RTLD_DEFAULT, "proc_pidpath");
+    dock_state_t *dock = (dock_state_t *)calloc(1, sizeof(dock_state_t));
+    if (!dock)
+        return 1;
+    dock_state_init_instance(dock);
+    g_sig_dock = dock;
+
+    dock->proc_pidpath_fn = (int (*)(int, void *, uint32_t))dlsym(RTLD_DEFAULT, "proc_pidpath");
     dock_init_coreui_once();
 
-    for (int i = 0; i < 40 && !g_stop; i++) {
-        if (bootstrap_look_up(bootstrap_port, CA_RENDER_SERVICE_NAME, &g_carender) ==
-                KERN_SUCCESS &&
-            g_carender != MACH_PORT_NULL)
-            break;
-        usleep(200000);
+    /* Load persisted minimized window metadata so Dock restarts preserve minimized tiles. */
+    {
+        char cpath[256];
+        snprintf(cpath, sizeof(cpath), "/tmp/dock-minimized-%u.tsv", (unsigned)getuid());
+        dock->min_cache_count =
+            dock_minimized_cache_load(cpath, dock->min_cache, DOCK_MAX_MINIMIZED_CACHE);
     }
-    if (g_carender == MACH_PORT_NULL) {
+
+    /* Wait for CARenderServer bootstrap without fixed usleep(). */
+    for (int i = 0; i < 40 && !g_dock_stop; i++) {
+        if (bootstrap_look_up(bootstrap_port, CA_RENDER_SERVICE_NAME, &dock->carender) ==
+                KERN_SUCCESS &&
+            dock->carender != MACH_PORT_NULL)
+            break;
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.2, true);
+    }
+    if (dock->carender == MACH_PORT_NULL) {
         fprintf(stderr, "DOCK: CARenderServer unavailable; exiting\n");
+        free(dock);
         return 1;
     }
 
@@ -1027,27 +865,22 @@ int main(int argc, char **argv) {
         fprintf(stderr, "DOCK: checked in %s port=%u\n", EDEN_DOCK_SERVICE_NAME, svc);
     }
 
-    /* Wait for SkyLightServer display geometry & backing scale (P1-LIVE-24 / QA-44).
-     * 30s ceiling covers slow amd64 TCG framebuffer bring-up while returning immediately on HVF. */
-    int disp_ready = dock_wait_for_display_ready(30000, 150);
+    int disp_ready = dock_wait_for_display_ready(dock, 30000, 150);
 
-    g_cid = SLSMainConnectionID();
-    if (g_cid == 0)
+    dock->cid = SLSMainConnectionID();
+    if (dock->cid == 0) {
+        free(dock);
         return 1;
+    }
 
-    /* If SkyLightServer took longer than 15s (e.g. heavily loaded amd64 TCG),
-     * re-query now that SLSMainConnectionID() has connected to the live server.
-     * Also refresh backing scale once g_cid is live so explicit HiDPI overrides take effect. */
     int need_display_retry = 0;
     if (disp_ready != 0) {
         int pw = 0, ph = 0;
         double psc = 1.0;
-        if (dock_query_display_geometry(&pw, &ph, &psc, 2000) == 0) {
-            g_disp_w = pw;
-            g_disp_h = ph;
-            g_backing_scale = psc;
-            fprintf(stderr, "DOCK: display ready %dx%d scale=%.1f (post-connect)\n", g_disp_w,
-                    g_disp_h, g_backing_scale);
+        if (dock_query_display_geometry(dock, &pw, &ph, &psc, 2000) == 0) {
+            dock->disp_w = pw;
+            dock->disp_h = ph;
+            dock->backing_scale = psc;
         } else {
             need_display_retry = 1;
         }
@@ -1055,162 +888,172 @@ int main(int argc, char **argv) {
         double live_sc = 1.0;
         if (SLSGetDisplayBackingScaleFactor(SLMainDisplayID(), &live_sc) == kSLSErrorSuccess &&
             live_sc >= 1.0) {
-            g_backing_scale = hm_clamp_scale(live_sc);
+            dock->backing_scale = hm_clamp_scale(live_sc);
         }
     }
 
-    /* Load initial HarmonyShellUI theme before creating Dock surface windows */
     HSUITheme init_theme;
     dock_load_live_theme(&init_theme);
-    pthread_mutex_lock(&g_lock);
-    dock_apply_theme_to_state_locked(&init_theme);
-    dock_update_metrics_locked();
-    int init_x = g_dock_x, init_y = g_dock_y, init_w = g_dock_w, init_h = g_dock_h;
-    int init_pill_y = g_dock_y + g_pill_y_local, init_pill_h = g_pill_h_px;
-    double init_sc = hm_clamp_scale(g_backing_scale);
-    pthread_mutex_unlock(&g_lock);
+    pthread_mutex_lock(&dock->lock);
+    dock_apply_theme_to_state_locked(dock, &init_theme);
+    dock_update_metrics_locked(dock);
+    int init_x = dock->metrics.dock_x;
+    int init_y = dock->metrics.dock_y;
+    int init_w = dock->metrics.dock_w;
+    int init_h = dock->metrics.dock_h;
+    int init_pill_y = init_y + dock->metrics.pill_y_local;
+    int init_pill_h = dock->metrics.pill_h_px;
+    double init_sc = hm_clamp_scale(dock->backing_scale);
+    pthread_mutex_unlock(&dock->lock);
 
-    /* 1. Dock Pill chrome window (HM_WIN_LEVEL_DOCK) — kept hidden until dock_render()
-     * sizes it strictly from real tile content. */
-    g_pill_win =
-        dock_create_surface_window(HM_SHELL_SURFACE_DOCK, HM_WIN_LEVEL_DOCK, init_x, init_pill_y,
-                                   init_w, init_pill_h, init_sc, false, &init_theme);
-    if (g_pill_win != NULL) {
-        g_pill_x = init_x;
-        g_pill_y = init_pill_y;
-        g_pill_w = init_w;
-        g_pill_h = init_pill_h;
-        g_pill_scale_applied = init_sc;
+    dock->pill_win =
+        dock_create_surface_window(dock, HM_SHELL_SURFACE_DOCK, HM_WIN_LEVEL_DOCK, init_x,
+                                   init_pill_y, init_w, init_pill_h, init_sc, false, &init_theme);
+    if (dock->pill_win != NULL) {
+        dock->pill_x = init_x;
+        dock->pill_y = init_pill_y;
+        dock->pill_w = init_w;
+        dock->pill_h = init_pill_h;
+        dock->pill_scale_applied = init_sc;
     }
 
-    /* 2. Transparent Icon/Separator Overlay Window (HM_WIN_LEVEL_DOCK + 1, no backdrop) */
-    g_icon_win = dock_create_surface_window(HM_SHELL_SURFACE_DOCK, HM_WIN_LEVEL_DOCK + 1, init_x,
-                                            init_y, init_w, init_h, init_sc, true, &init_theme);
-    if (g_icon_win == NULL)
+    dock->icon_win =
+        dock_create_surface_window(dock, HM_SHELL_SURFACE_DOCK, HM_WIN_LEVEL_DOCK + 1, init_x,
+                                   init_y, init_w, init_h, init_sc, true, &init_theme);
+    if (dock->icon_win == NULL) {
+        free(dock);
         return 1;
-    g_wid = (CGSWindowID)HSUISurfaceWindowGetWindowID(g_icon_win);
-    if (g_wid == 0)
-        return 1;
-
-    /* 3-5. Tooltip, Stack Popover, and Context Menu windows are lazily created
-     * on first display via HarmonyShellUI HSUISurfaceWindow. */
-
-    /* Event-driven main loop wakeup infrastructure (self-pipe + CFRunLoopSource) */
-    dock_event_loop_init(&g_event_loop);
-    g_main_rl = CFRunLoopGetCurrent();
-    if (pipe(g_sig_pipe) == 0) {
-        (void)fcntl(g_sig_pipe[0], F_SETFD, FD_CLOEXEC);
-        (void)fcntl(g_sig_pipe[1], F_SETFD, FD_CLOEXEC);
-        (void)fcntl(g_sig_pipe[0], F_SETFL, O_NONBLOCK);
-        (void)fcntl(g_sig_pipe[1], F_SETFL, O_NONBLOCK);
-        CFFileDescriptorContext fdctx;
-        memset(&fdctx, 0, sizeof(fdctx));
-        g_sig_cfd = CFFileDescriptorCreate(kCFAllocatorDefault, g_sig_pipe[0], false,
-                                           dock_sig_pipe_cb, &fdctx);
-        if (g_sig_cfd) {
-            CFFileDescriptorEnableCallBacks(g_sig_cfd, kCFFileDescriptorReadCallBack);
-            CFRunLoopSourceRef fdsrc =
-                CFFileDescriptorCreateRunLoopSource(kCFAllocatorDefault, g_sig_cfd, 0);
-            if (fdsrc) {
-                CFRunLoopAddSource(g_main_rl, fdsrc, kCFRunLoopDefaultMode);
-                CFRelease(fdsrc);
-            }
-        }
     }
+    dock->wid = (CGSWindowID)HSUISurfaceWindowGetWindowID(dock->icon_win);
+    if (dock->wid == 0) {
+        free(dock);
+        return 1;
+    }
+
+    dock_event_loop_init(&dock->event_loop);
+    dock->main_rl = CFRunLoopGetCurrent();
     {
         CFRunLoopSourceContext sctx;
         memset(&sctx, 0, sizeof(sctx));
         sctx.perform = dock_wake_source_perform;
-        g_wake_source = CFRunLoopSourceCreate(kCFAllocatorDefault, 0, &sctx);
-        if (g_wake_source)
-            CFRunLoopAddSource(g_main_rl, g_wake_source, kCFRunLoopDefaultMode);
+        dock->wake_source = CFRunLoopSourceCreate(kCFAllocatorDefault, 0, &sctx);
+        if (dock->wake_source != NULL)
+            CFRunLoopAddSource(dock->main_rl, dock->wake_source, kCFRunLoopDefaultMode);
+    }
+    CFFileDescriptorRef sig_cfd = NULL;
+    if (pipe(dock->sig_pipe) == 0) {
+        (void)fcntl(dock->sig_pipe[0], F_SETFD, FD_CLOEXEC);
+        (void)fcntl(dock->sig_pipe[1], F_SETFD, FD_CLOEXEC);
+        (void)fcntl(dock->sig_pipe[0], F_SETFL, O_NONBLOCK);
+        (void)fcntl(dock->sig_pipe[1], F_SETFL, O_NONBLOCK);
+        g_sig_pipe_wr = dock->sig_pipe[1];
+        CFFileDescriptorContext fdctx;
+        memset(&fdctx, 0, sizeof(fdctx));
+        sig_cfd = CFFileDescriptorCreate(kCFAllocatorDefault, dock->sig_pipe[0], false,
+                                         dock_sig_pipe_cb, &fdctx);
+        if (sig_cfd) {
+            CFFileDescriptorEnableCallBacks(sig_cfd, kCFFileDescriptorReadCallBack);
+            CFRunLoopSourceRef fdsrc =
+                CFFileDescriptorCreateRunLoopSource(kCFAllocatorDefault, sig_cfd, 0);
+            if (fdsrc) {
+                CFRunLoopAddSource(dock->main_rl, fdsrc, kCFRunLoopDefaultMode);
+                CFRelease(fdsrc);
+            }
+        }
     }
 
-    g_proc_watcher = dock_proc_watcher_create(dock_on_proc_exit, NULL);
+    dock->proc_watcher = dock_proc_watcher_create(dock_on_proc_exit, dock);
+    dock->notify_q = dispatch_queue_create("org.edenos.dock.notify", DISPATCH_QUEUE_SERIAL);
+    int tok_winlist = NOTIFY_TOKEN_INVALID;
+    int tok_menubar = NOTIFY_TOKEN_INVALID;
+    int tok_display = NOTIFY_TOKEN_INVALID;
+    int tok_theme = NOTIFY_TOKEN_INVALID;
+    int tok_restart = NOTIFY_TOKEN_INVALID;
 
-    /* Register event-driven Darwin notifications (no polling timers) */
-    g_notify_q = dispatch_queue_create("org.edenos.dock.notify", DISPATCH_QUEUE_SERIAL);
-    if (g_notify_q) {
-        (void)notify_register_dispatch(CA_WINDOW_LIST_NOTIFY_NAME, &g_tok_winlist, g_notify_q,
+    if (dock->notify_q != NULL) {
+        (void)notify_register_dispatch(CA_WINDOW_LIST_NOTIFY_NAME, &tok_winlist, dock->notify_q,
                                        ^(int tok) {
                                            (void)tok;
-                                           dock_signal_event(DOCK_DIRTY_WIN_LIST);
+                                           dock_signal_event(dock, DOCK_DIRTY_WIN_LIST);
                                        });
-        (void)notify_register_dispatch(CA_MENUBAR_STATE_NOTIFY_NAME, &g_tok_menubar, g_notify_q,
+        (void)notify_register_dispatch(CA_MENUBAR_STATE_NOTIFY_NAME, &tok_menubar, dock->notify_q,
                                        ^(int tok) {
                                            (void)tok;
-                                           dock_signal_event(DOCK_DIRTY_MENUBAR);
+                                           dock_signal_event(dock, DOCK_DIRTY_MENUBAR);
                                        });
-        (void)notify_register_dispatch(CA_DISPLAY_GEOMETRY_NOTIFY_NAME, &g_tok_display, g_notify_q,
-                                       ^(int tok) {
+        (void)notify_register_dispatch(CA_DISPLAY_GEOMETRY_NOTIFY_NAME, &tok_display,
+                                       dock->notify_q, ^(int tok) {
                                            (void)tok;
-                                           dock_signal_event(DOCK_DIRTY_DISPLAY);
+                                           dock_signal_event(dock, DOCK_DIRTY_DISPLAY);
                                        });
-        g_theme_observer = HSUIThemeObserverCreate(g_notify_q, dock_hsui_theme_cb, NULL);
-        if (g_theme_observer == NULL) {
-            (void)notify_register_dispatch(HSUI_THEME_CHANGED_NOTIFICATION, &g_tok_theme,
-                                           g_notify_q, ^(int tok) {
+        dock->theme_observer = HSUIThemeObserverCreate(dock->notify_q, dock_hsui_theme_cb, dock);
+        if (dock->theme_observer == NULL) {
+            (void)notify_register_dispatch(HSUI_THEME_CHANGED_NOTIFICATION, &tok_theme,
+                                           dock->notify_q, ^(int tok) {
                                                (void)tok;
-                                               dock_signal_event(DOCK_DIRTY_THEME);
+                                               dock_signal_event(dock, DOCK_DIRTY_THEME);
                                            });
         }
-        (void)notify_register_dispatch("org.edenos.skylight.serverRestarted", &g_tok_restart,
-                                       g_notify_q, ^(int tok) {
+        (void)notify_register_dispatch("org.edenos.skylight.serverRestarted", &tok_restart,
+                                       dock->notify_q, ^(int tok) {
                                            (void)tok;
-                                           dock_signal_event(DOCK_DIRTY_RESTART);
+                                           dock_signal_event(dock, DOCK_DIRTY_RESTART);
                                        });
-        dispatch_sync(g_notify_q, ^{
-            g_overlay_bridge = dock_overlay_bridge_create(
-                g_notify_q, NULL, HSUI_OVERLAY_OPENED_TOPIC, CA_SHIELD_STATE_NOTIFY_NAME,
+        dispatch_sync(dock->notify_q, ^{
+            dock->overlay_bridge = dock_overlay_bridge_create(
+                dock->notify_q, NULL, HSUI_OVERLAY_OPENED_TOPIC, CA_SHIELD_STATE_NOTIFY_NAME,
                 HSUI_INPUT_GRAB_DISMISSED_TOPIC, dock_on_overlay_dismiss,
-                dock_on_lock_state_changed, NULL);
-            if (g_overlay_bridge && dock_overlay_bridge_is_locked(g_overlay_bridge)) {
-                pthread_mutex_lock(&g_lock);
-                g_screen_locked = 1;
-                pthread_mutex_unlock(&g_lock);
+                dock_on_lock_state_changed, dock);
+            if (dock->overlay_bridge && dock_overlay_bridge_is_locked(dock->overlay_bridge)) {
+                pthread_mutex_lock(&dock->lock);
+                dock->screen_locked = 1;
+                pthread_mutex_unlock(&dock->lock);
             }
         });
     }
 
     if (need_display_retry)
-        dock_schedule_retry(DOCK_DIRTY_DISPLAY);
+        dock_schedule_retry(dock, DOCK_DIRTY_DISPLAY);
 
     ca_msg_win_list_rep_t wl;
     memset(&wl, 0, sizeof(wl));
-    int init_wl_ok = (dock_sls_win_list(&wl) == 0);
-    (void)dock_apply_win_list_query(init_wl_ok, &wl, 0, 1, NULL);
+    int init_wl_ok = (dock_sls_win_list(dock, &wl) == 0);
+    (void)dock_apply_win_list_query(dock, init_wl_ok, &wl, 0, 1, NULL);
     if (init_wl_ok)
-        dock_watch_running_tiles();
-    dock_render();
+        dock_watch_running_tiles(dock);
+    dock_render(dock);
 
     fprintf(stderr,
             "DOCK: ready pid=%d rect=(%d,%d %dx%d) disp=%dx%d tiles=%d dark=%d scale=%.1f\n",
-            (int)getpid(), g_dock_x, g_dock_y, g_dock_w, g_dock_h, g_disp_w, g_disp_h, g_tile_count,
-            g_dark_mode, g_backing_scale);
+            (int)getpid(), dock->metrics.dock_x, dock->metrics.dock_y, dock->metrics.dock_w,
+            dock->metrics.dock_h, dock->disp_w, dock->disp_h, dock->tile_count, dock->dark_mode,
+            dock->backing_scale);
 
     CFNotificationCenterRef dist = CFNotificationCenterGetDistributedCenter();
     if (dist != NULL) {
-        CFNotificationCenterAddObserver(dist, NULL, dock_theme_changed_cb,
+        CFNotificationCenterAddObserver(dist, dock, dock_theme_changed_cb,
                                         CFSTR("AppleInterfaceThemeChangedNotification"), NULL,
                                         CFNotificationSuspensionBehaviorDeliverImmediately);
     }
 
+    dock_ipc_thread_arg_t ipc_arg = {.dock = dock, .svc = svc};
     pthread_t ipc_th;
     if (svc != MACH_PORT_NULL) {
-        pthread_create(&ipc_th, NULL, dock_ipc_thread, &svc);
+        pthread_create(&ipc_th, NULL, dock_ipc_thread, &ipc_arg);
         pthread_detach(ipc_th);
     }
 
     IOHIDEventSystemClientRef hid = IOHIDEventSystemClientCreateWithType(
         kCFAllocatorDefault, kIOHIDEventSystemClientTypeMonitor, NULL);
     if (hid != NULL) {
-        IOHIDEventSystemClientRegisterEventCallback(hid, dock_hid_cb, NULL, NULL);
+        IOHIDEventSystemClientRegisterEventCallback(hid, dock_hid_cb, dock, NULL);
         IOHIDEventSystemClientScheduleWithRunLoop(hid, CFRunLoopGetCurrent(),
                                                   kCFRunLoopDefaultMode);
     }
 
     dock_ev_ctx_t ev_ctx;
     memset(&ev_ctx, 0, sizeof(ev_ctx));
+    ev_ctx.dock = dock;
     ev_ctx.last_wl_hash = init_wl_ok ? hash_win_list(&wl) : 0u;
     ev_ctx.have_wl_hash = init_wl_ok;
     const dock_event_ops_t ev_ops = {
@@ -1226,134 +1069,151 @@ int main(int argc, char **argv) {
         .on_hover_watchdog = dock_ev_on_hover_watchdog,
     };
 
-    while (!g_stop) {
-        int bounce = 0, hover_pending = 0;
-        pthread_mutex_lock(&g_lock);
-        bounce = g_bounce_active;
-        hover_pending = g_hover_render_pending;
-        pthread_mutex_unlock(&g_lock);
+    /* Single 60 Hz frame-time driven main loop: zero fixed sleeps, zero idle wakeups.
+     * Pointer events only set pointer_dirty; this single frame clock decides when
+     * to read SkyLightServer's cursor (at most once per frame), step animations, and draw. */
+    while (!g_dock_stop) {
+        uint64_t now_ns = dock_anim_now_ns();
+        uint64_t now_ms = now_ns / 1000000ULL;
 
-        (void)dock_event_loop_tick_timers(&g_event_loop, dock_now_ms());
-        if (dock_event_loop_peek(&g_event_loop) == 0) {
-            double slice = dock_event_loop_next_timeout_sec(&g_event_loop, bounce, hover_pending,
-                                                            dock_now_ms());
+        (void)dock_event_loop_tick_timers(&dock->event_loop, now_ms);
+        if (dock_event_loop_peek(&dock->event_loop) == 0) {
+            double frame_timeout = DOCK_ANIM_IDLE_SEC;
+            pthread_mutex_lock(&dock->lock);
+            double anim_t = dock_anim_next_timeout_sec(&dock->anim, now_ns);
+            frame_timeout = anim_t;
+            if (dock->pointer_dirty) {
+                double ptr_t = 0.0;
+                if (dock->next_frame_tick_ns != 0 && now_ns < dock->next_frame_tick_ns) {
+                    ptr_t = (double)(dock->next_frame_tick_ns - now_ns) / 1e9;
+                    if (ptr_t > DOCK_ANIM_FRAME_SEC)
+                        ptr_t = DOCK_ANIM_FRAME_SEC;
+                }
+                if (ptr_t < frame_timeout)
+                    frame_timeout = ptr_t;
+            }
+            pthread_mutex_unlock(&dock->lock);
+
+            double loop_timeout = dock_event_loop_next_timeout_sec(&dock->event_loop, 0, 0, now_ms);
+            double slice = (frame_timeout < loop_timeout) ? frame_timeout : loop_timeout;
             if (slice > 0.0)
                 CFRunLoopRunInMode(kCFRunLoopDefaultMode, slice, true);
         }
-        if (g_stop)
+        if (g_dock_stop)
             break;
 
-        (void)dock_event_loop_tick_timers(&g_event_loop, dock_now_ms());
-        if (dock_event_loop_dispatch(&g_event_loop, &ev_ops, &ev_ctx) < 0)
+        now_ns = dock_anim_now_ns();
+        now_ms = now_ns / 1000000ULL;
+        (void)dock_event_loop_tick_timers(&dock->event_loop, now_ms);
+        if (dock_event_loop_dispatch(&dock->event_loop, &ev_ops, &ev_ctx) < 0)
             break;
-        if (g_stop)
+        if (g_dock_stop)
             break;
 
-        /* Re-check throttled hover flush after 16ms wakeup */
-        int still_hover_pending = 0;
-        int still_bouncing = 0;
-        pthread_mutex_lock(&g_lock);
-        still_hover_pending = g_hover_render_pending;
-        still_bouncing = g_bounce_active;
-        pthread_mutex_unlock(&g_lock);
-
-        if (still_hover_pending)
-            dock_ev_on_hover_flush(&ev_ctx);
-
-        /* Animate launch bounce only while active */
-        if (still_bouncing) {
-            uint64_t now_ms = dock_now_ms();
-            int bounce_done = 0;
-            char bname[64] = "";
-            pthread_mutex_lock(&g_lock);
-            if (g_bounce_active) {
-                uint64_t elapsed = now_ms - g_bounce_start_ms;
-                if (elapsed >= 3500) {
-                    g_bounce_active = 0;
-                    g_bounce_offset_y = 0;
-                    strncpy(bname, g_bounce_name, sizeof(bname) - 1);
-                    bounce_done = 1;
-                } else {
-                    double phase = fmod(((double)elapsed / 1000.0) * 2.2, 1.0);
-                    g_bounce_offset_y = -(int)llround(18.0 * sin(M_PI * phase));
-                }
-            }
-            pthread_mutex_unlock(&g_lock);
-            dock_render();
-            if (bounce_done)
-                fprintf(stderr, "DOCK: launch bounce timeout app=%s\n", bname);
+        /* Single 60 Hz frame clock: sample cursor (at most once per frame), step
+         * animations, and redraw only if visual state changed. */
+        int do_pointer = 0;
+        pthread_mutex_lock(&dock->lock);
+        if (dock->pointer_dirty &&
+            (dock->next_frame_tick_ns == 0 || now_ns >= dock->next_frame_tick_ns)) {
+            dock->pointer_dirty = 0;
+            do_pointer = 1;
         }
+        pthread_mutex_unlock(&dock->lock);
+
+        bool ptr_changed = false;
+        if (do_pointer) {
+            int qx = 0, qy = 0;
+            if (dock_query_cursor(dock, &qx, &qy) == 0) {
+                ptr_changed = dock_process_pointer_frame(dock, qx, qy, now_ns);
+            } else {
+                /* Cursor query failed transiently: keep pointer_dirty set and retry next frame. */
+                pthread_mutex_lock(&dock->lock);
+                dock->pointer_dirty = 1;
+                pthread_mutex_unlock(&dock->lock);
+            }
+        }
+
+        bool anim_changed = false;
+        bool bounce_done = false;
+        bool stepped_or_sampled = (do_pointer != 0);
+        pthread_mutex_lock(&dock->lock);
+        if (dock_anim_is_active(&dock->anim) &&
+            (dock->anim.next_frame_ns == 0 || now_ns >= dock->anim.next_frame_ns)) {
+            anim_changed = dock_anim_step(&dock->anim, now_ns, &bounce_done);
+            stepped_or_sampled = true;
+        }
+        if (stepped_or_sampled) {
+            dock->next_frame_tick_ns = now_ns + DOCK_ANIM_FRAME_NS;
+        } else if (!dock->pointer_dirty && !dock_anim_is_active(&dock->anim)) {
+            dock->next_frame_tick_ns = 0;
+        }
+        pthread_mutex_unlock(&dock->lock);
+
+        if (ptr_changed || anim_changed || bounce_done)
+            dock_render(dock);
+        if (bounce_done)
+            fprintf(stderr, "DOCK: launch bounce finished\n");
     }
 
-    if (g_theme_observer != NULL) {
-        HSUIThemeObserverDestroy(g_theme_observer);
-        g_theme_observer = NULL;
+    if (dock->theme_observer != NULL) {
+        HSUIThemeObserverDestroy(dock->theme_observer);
+        dock->theme_observer = NULL;
     }
-    if (g_tok_winlist != NOTIFY_TOKEN_INVALID)
-        (void)notify_cancel(g_tok_winlist);
-    if (g_tok_menubar != NOTIFY_TOKEN_INVALID)
-        (void)notify_cancel(g_tok_menubar);
-    if (g_tok_display != NOTIFY_TOKEN_INVALID)
-        (void)notify_cancel(g_tok_display);
-    if (g_tok_theme != NOTIFY_TOKEN_INVALID)
-        (void)notify_cancel(g_tok_theme);
-    if (g_tok_restart != NOTIFY_TOKEN_INVALID)
-        (void)notify_cancel(g_tok_restart);
-    if (g_notify_q != NULL) {
-        dispatch_sync(g_notify_q, ^{
-            if (g_overlay_bridge != NULL) {
-                dock_overlay_bridge_destroy(g_overlay_bridge);
-                g_overlay_bridge = NULL;
+    if (tok_winlist != NOTIFY_TOKEN_INVALID)
+        (void)notify_cancel(tok_winlist);
+    if (tok_menubar != NOTIFY_TOKEN_INVALID)
+        (void)notify_cancel(tok_menubar);
+    if (tok_display != NOTIFY_TOKEN_INVALID)
+        (void)notify_cancel(tok_display);
+    if (tok_theme != NOTIFY_TOKEN_INVALID)
+        (void)notify_cancel(tok_theme);
+    if (tok_restart != NOTIFY_TOKEN_INVALID)
+        (void)notify_cancel(tok_restart);
+    if (dock->notify_q != NULL) {
+        dispatch_sync(dock->notify_q, ^{
+            if (dock->overlay_bridge != NULL) {
+                dock_overlay_bridge_destroy(dock->overlay_bridge);
+                dock->overlay_bridge = NULL;
             }
         });
     }
-    if (g_proc_watcher) {
-        dock_proc_watcher_destroy(g_proc_watcher);
-        g_proc_watcher = NULL;
+    if (dock->proc_watcher) {
+        dock_proc_watcher_destroy(dock->proc_watcher);
+        dock->proc_watcher = NULL;
     }
-    dock_event_loop_destroy(&g_event_loop);
-    if (svc != MACH_PORT_NULL)
-        mach_port_destroy(mach_task_self(), svc);
-    if (g_sig_cfd) {
-        CFFileDescriptorInvalidate(g_sig_cfd);
-        CFRelease(g_sig_cfd);
-        g_sig_cfd = NULL;
+    if (dock->wake_source != NULL) {
+        CFRunLoopSourceInvalidate(dock->wake_source);
+        CFRelease(dock->wake_source);
+        dock->wake_source = NULL;
     }
-    if (g_sig_pipe[0] >= 0) {
-        close(g_sig_pipe[0]);
-        g_sig_pipe[0] = -1;
+    if (sig_cfd != NULL) {
+        CFFileDescriptorInvalidate(sig_cfd);
+        CFRelease(sig_cfd);
     }
-    if (g_sig_pipe[1] >= 0) {
-        close(g_sig_pipe[1]);
-        g_sig_pipe[1] = -1;
-    }
-    if (g_wake_source) {
-        CFRunLoopSourceInvalidate(g_wake_source);
-        CFRelease(g_wake_source);
-        g_wake_source = NULL;
-    }
-    if (hid != NULL)
-        CFRelease(hid);
-    if (g_tip_win != NULL) {
-        HSUISurfaceWindowDestroy(g_tip_win);
-        g_tip_win = NULL;
-    }
-    if (g_ctx_win != NULL) {
-        HSUISurfaceWindowDestroy(g_ctx_win);
-        g_ctx_win = NULL;
-    }
-    if (g_stack_win != NULL) {
-        HSUISurfaceWindowDestroy(g_stack_win);
-        g_stack_win = NULL;
-    }
-    if (g_pill_win != NULL) {
-        HSUISurfaceWindowDestroy(g_pill_win);
-        g_pill_win = NULL;
-    }
-    if (g_icon_win != NULL) {
-        HSUISurfaceWindowDestroy(g_icon_win);
-        g_icon_win = NULL;
-    }
-    g_wid = 0;
+    g_sig_pipe_wr = -1;
+    g_sig_dock = NULL;
+    if (dock->sig_pipe[0] >= 0)
+        close(dock->sig_pipe[0]);
+    if (dock->sig_pipe[1] >= 0)
+        close(dock->sig_pipe[1]);
+    dock_event_loop_destroy(&dock->event_loop);
+
+    if (dock->tip_win != NULL)
+        HSUISurfaceWindowDestroy(dock->tip_win);
+    if (dock->ctx_win != NULL)
+        HSUISurfaceWindowDestroy(dock->ctx_win);
+    if (dock->stack_win != NULL)
+        HSUISurfaceWindowDestroy(dock->stack_win);
+    if (dock->pill_win != NULL)
+        HSUISurfaceWindowDestroy(dock->pill_win);
+    if (dock->icon_win != NULL)
+        HSUISurfaceWindowDestroy(dock->icon_win);
+
+    pthread_mutex_destroy(&dock->lock);
+    pthread_mutex_destroy(&dock->icon_cache_lock);
+    free(dock);
+    if (lock_fd >= 0)
+        close(lock_fd);
     return 0;
 }
