@@ -163,7 +163,7 @@ static void test_corner_radius_pixel_override_units(void) {
     assert(fabsf(sl_backdrop_resolve_corner_radius(SL_BACKDROP_MATERIAL_MENU, -1.0f, 0, 2.0f) -
                  18.0f) < 1e-4f); /* preset 9pt * 2 */
     assert(fabsf(sl_backdrop_resolve_corner_radius(SL_BACKDROP_MATERIAL_DOCK, -1.0f, 0, 1.0f) -
-                 16.0f) < 1e-4f);
+                 21.0f) < 1e-4f); /* preset 21pt, matching macOS Dock radius */
     assert(fabsf(sl_backdrop_resolve_corner_radius(SL_BACKDROP_MATERIAL_NONE, -1.0f, 1, 2.0f) -
                  20.0f) < 1e-4f); /* titled default 10pt * 2 */
     assert(fabsf(sl_backdrop_resolve_corner_radius(SL_BACKDROP_MATERIAL_NONE, 0.0f, 0, 2.0f)) <
