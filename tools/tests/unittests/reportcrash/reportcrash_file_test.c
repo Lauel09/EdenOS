@@ -94,6 +94,115 @@ int main(void) {
     symlink(reports, linkdir);
     check("symlink_dir_refused", rc_open_dir_nofollow(linkdir) < 0);
 
+    /* A home directory reached through a symlink (like /var -> /private/var)
+     * must be resolved first so reports are still written. */
+    char realvar[PATH_MAX + 32], varlink[PATH_MAX + 32], vhome[PATH_MAX + 32];
+    char varuser[PATH_MAX + 32], varusers[PATH_MAX + 32], varuserdir[PATH_MAX + 64];
+    snprintf(realvar, sizeof(realvar), "%s/realvar", root);
+    snprintf(varlink, sizeof(varlink), "%s/var", root);
+    if (mkdir(realvar, 0700) != 0 || symlink(realvar, varlink) != 0)
+        return 2;
+    snprintf(varusers, sizeof(varusers), "%s/users", realvar);
+    snprintf(varuser, sizeof(varuser), "%s/users/eden", realvar);
+    if (mkdir(varusers, 0700) != 0 || mkdir(varuser, 0700) != 0)
+        return 2;
+    snprintf(vhome, sizeof(vhome), "%s/users/eden", varlink);
+    char resolved_home_dir[PATH_MAX + 64] = {0};
+    int vfd = rc_open_user_report_dir(vhome, getuid(), getgid(), 0700, resolved_home_dir,
+                                      sizeof(resolved_home_dir));
+    check("home_through_symlink_ok", vfd >= 0);
+    snprintf(varuserdir, sizeof(varuserdir), "%s/Library/Logs/DiagnosticReports", varuser);
+    struct stat vst;
+    check("home_through_symlink_creates_user_dir",
+          vfd >= 0 && strcmp(resolved_home_dir, varuserdir) == 0 && fstat(vfd, &vst) == 0 &&
+              S_ISDIR(vst.st_mode) && (vst.st_mode & 0777) == 0700);
+    char vreport[PATH_MAX + 64] = {0};
+    if (vfd >= 0) {
+        char vtmp[256] = {0};
+        int wfd = rc_open_temp_nofollow(vfd, "symhome", vtmp, sizeof(vtmp));
+        const char *vbody = "{\"ok\":true}\n";
+        bool wrote = wfd >= 0 && write(wfd, vbody, strlen(vbody)) == (ssize_t)strlen(vbody) &&
+                     rc_finalize_report_fd(wfd, false, 0, 0) == 0;
+        if (wfd >= 0)
+            close(wfd);
+        bool committed = wrote && rc_commit_report_at(vfd, vtmp, "symhome-report.ips") == 0;
+        snprintf(vreport, sizeof(vreport), "%s/symhome-report.ips", varuserdir);
+        struct stat rvst;
+        check("home_through_symlink_report_committed",
+              committed && stat(vreport, &rvst) == 0 && (rvst.st_mode & 0777) == 0644);
+        close(vfd);
+    }
+
+    /* A symlink below the home folder must not be followed. */
+    char home2[PATH_MAX + 32], outside[PATH_MAX + 32], liblink[PATH_MAX + 64];
+    snprintf(home2, sizeof(home2), "%s/home2", root);
+    snprintf(outside, sizeof(outside), "%s/outside", root);
+    snprintf(liblink, sizeof(liblink), "%s/Library", home2);
+    if (mkdir(home2, 0700) != 0 || mkdir(outside, 0700) != 0 || symlink(outside, liblink) != 0)
+        return 2;
+    check("symlink_below_home_refused",
+          rc_open_user_report_dir(home2, getuid(), getgid(), 0700, NULL, 0) < 0);
+    char outside_logs[PATH_MAX + 64];
+    snprintf(outside_logs, sizeof(outside_logs), "%s/Logs", outside);
+    struct stat ost;
+    check("symlink_below_home_not_traversed", lstat(outside_logs, &ost) != 0);
+
+    /* Retention deletes only regular reports through the directory fd and
+     * ignores symlinks instead of following them. */
+    char retdir[PATH_MAX + 32], target2[PATH_MAX + 32], plink[PATH_MAX + 64];
+    snprintf(retdir, sizeof(retdir), "%s/retdir", root);
+    snprintf(target2, sizeof(target2), "%s/ret-target.txt", root);
+    snprintf(plink, sizeof(plink), "%s/proc-00-old.ips", retdir);
+    if (mkdir(retdir, 0700) != 0)
+        return 2;
+    int t2 = open(target2, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (t2 < 0 || write(t2, "KEEP", 4) != 4)
+        return 2;
+    close(t2);
+    int rfd = rc_open_dir_nofollow(retdir);
+    if (rfd < 0 || symlink(target2, plink) != 0)
+        return 2;
+    const char *names[3] = {"proc-01-old.ips", "proc-02-mid.ips", "proc-03-new.ips"};
+    for (int i = 0; i < 3; i++) {
+        char fp[PATH_MAX + 64];
+        snprintf(fp, sizeof(fp), "%s/%s", retdir, names[i]);
+        int f = open(fp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (f < 0)
+            return 2;
+        close(f);
+        struct timespec ts[2];
+        ts[0].tv_sec = ts[1].tv_sec = 1700000000 + i * 10;
+        ts[0].tv_nsec = ts[1].tv_nsec = 0;
+        utimensat(AT_FDCWD, fp, ts, 0);
+    }
+    rc_enforce_retention_cap_fd(rfd, "proc", 2);
+    close(rfd);
+    char oldp[PATH_MAX + 64], midp[PATH_MAX + 64], newp[PATH_MAX + 64];
+    snprintf(oldp, sizeof(oldp), "%s/%s", retdir, names[0]);
+    snprintf(midp, sizeof(midp), "%s/%s", retdir, names[1]);
+    snprintf(newp, sizeof(newp), "%s/%s", retdir, names[2]);
+    struct stat st_old, st_mid, st_new, st_link, st_target;
+    check("retention_removes_oldest",
+          lstat(oldp, &st_old) != 0 && lstat(midp, &st_mid) == 0 && lstat(newp, &st_new) == 0);
+    check("retention_ignores_symlink", lstat(plink, &st_link) == 0 && S_ISLNK(st_link.st_mode) &&
+                                           lstat(target2, &st_target) == 0 &&
+                                           S_ISREG(st_target.st_mode));
+    unlink(plink);
+    unlink(midp);
+    unlink(newp);
+    unlink(target2);
+    rmdir(retdir);
+    unlink(liblink);
+    rmdir(outside);
+    unlink(varlink);
+    if (vreport[0])
+        unlink(vreport);
+    rmdir(varuserdir);
+    rmdir(varuser);
+    rmdir(varusers);
+    rmdir(realvar);
+    rmdir(home2);
+
     unlink(linkdir);
     unlink(linkpath);
     unlink(finalpath);
