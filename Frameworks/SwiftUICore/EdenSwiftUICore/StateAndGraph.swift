@@ -39,6 +39,12 @@ public protocol _EdenAppearanceActionProviding {
     var _edenDisappearAction: (() -> Void)? { get }
 }
 
+/// SPI used by the view resolver to connect `State(initialValue:)` storage
+/// (whose inlined initializer leaves `_location` nil) to the owning graph host.
+public protocol _EdenStateProperty {
+    static func _edenInjectState(host: AnyViewGraphHost, key: String, into storage: UnsafeMutableRawPointer)
+}
+
 // MARK: - StateBox (Backed by AttributeGraph Dirty Propagation)
 
 public final class StateBox<Value>: @unchecked Sendable {
@@ -93,6 +99,10 @@ public final class StateBoxLocation<Value>: AnyLocation<Value>, @unchecked Senda
         self.initialValue = { initialValue }
         self.fallbackBox = StateBox(initialValue: initialValue, host: nil)
         super.init()
+    }
+
+    internal func _edenBind(to box: StateBox<Value>) {
+        boundBox = box
     }
 
     private var activeBox: StateBox<Value> {
@@ -183,6 +193,19 @@ public struct State<Value> {
         }
         let fallback = StateBoxLocation(initialValue: _value)
         return Binding(transaction: Transaction(), location: fallback, _value: _value)
+    }
+}
+
+@available(macOS 10.15, *)
+extension State: _EdenStateProperty {
+    public static func _edenInjectState(host: AnyViewGraphHost, key: String, into storage: UnsafeMutableRawPointer) {
+        let state = storage.assumingMemoryBound(to: State<Value>.self)
+        guard state.pointee._location == nil else { return }
+        let initial = state.pointee._value
+        let box = host.resolveStateBox(key: key, initialValue: { initial })
+        let location = StateBoxLocation(initialValue: initial)
+        location._edenBind(to: box)
+        state.pointee._location = location
     }
 }
 

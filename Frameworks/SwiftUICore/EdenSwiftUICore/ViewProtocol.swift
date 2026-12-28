@@ -184,6 +184,27 @@ private func _edenInjectEnvironmentProperties<V>(of view: inout V, environment: 
     }
 }
 
+@inline(never)
+private func _edenInjectStateProperties<V>(of view: inout V, host: AnyViewGraphHost, path: [String]) {
+    let mirror = Mirror(reflecting: view)
+    guard mirror.displayStyle == .struct else { return }
+    let children = Array(mirror.children)
+    guard !children.isEmpty else { return }
+    let count = _edenReflectionChildCount(V.self)
+    guard count == children.count else { return }
+    let pathKey = path.joined(separator: "/")
+    withUnsafeMutableBytes(of: &view) { rawBuffer in
+        guard let base = rawBuffer.baseAddress else { return }
+        for (index, child) in children.enumerated() {
+            let childType = type(of: child.value)
+            guard let injectable = childType as? _EdenStateProperty.Type else { continue }
+            let offset = _edenReflectionChildOffset(V.self, index: index)
+            let key = "\(pathKey)#state#\(index)#\(childType)"
+            injectable._edenInjectState(host: host, key: key, into: base + offset)
+        }
+    }
+}
+
 public func resolveViewToLayoutNode<V: View>(_ view: V, environment: EnvironmentValues) -> LayoutNode {
     let depth = ActiveEvaluationContext.resolveDepth
     if depth >= 64 {
@@ -224,6 +245,9 @@ public func resolveViewToLayoutNode<V: View>(_ view: V, environment: Environment
 
     var mutableView = view
     _edenInjectEnvironmentProperties(of: &mutableView, environment: environment)
+    if let host = ActiveEvaluationContext.currentHost {
+        _edenInjectStateProperties(of: &mutableView, host: host, path: ActiveEvaluationContext.currentPath)
+    }
     return resolveViewToLayoutNode(mutableView.body, environment: environment)
 }
 

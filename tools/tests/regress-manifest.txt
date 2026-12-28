@@ -484,3 +484,4 @@ tier1 | APPKIT-nsfont-maxadvance-fixedpitch | arm64 | sh tools/tests/lib/gate-ru
 tier1 | APPKIT-dragging-main-thread | arm64 | sh tools/tests/HB-APPKIT-dragging-main-thread-gate.sh --arch {ARCH}
 tier1 | APPKIT-nswindow-next-event-timeout | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-nswindow-next-event-timeout
 tier1 | APPKIT-nsapplication-delegate-notifications | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-nsapplication-delegate-notifications
+tier1 | SWIFTUI-state-initial-value | arm64 | SWIFTUI_PROBE=state sh tools/tests/HB-APPKIT-swiftui-fixes-gate.sh --arch {ARCH}
