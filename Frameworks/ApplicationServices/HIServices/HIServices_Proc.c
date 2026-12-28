@@ -2,6 +2,7 @@
 #include "HIServices.h"
 
 #include <CoreFoundation/CFRuntime.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -35,6 +36,35 @@ enum {
 
 static _Atomic(uint32_t) g_hi_transform_state = kProcessTransformToForegroundApplication;
 static _Atomic(int) g_hi_is_daemon = 0;
+
+typedef int (*hi_set_process_hidden_fn)(int pid, int hidden);
+typedef int (*hi_get_process_hidden_fn)(int pid, int *hidden);
+typedef int (*hi_get_active_pid_fn)(int *pid);
+
+/* SkyLight.framework is private and may not be loaded in non-GUI clients.
+ * Resolve its process-manager helpers from the already loaded image first and
+ * dlopen the private framework when the caller only linked HIServices. */
+static void *hi_sls_handle(void) {
+    static void *handle = NULL;
+    static int tried = 0;
+    if (!tried) {
+        tried = 1;
+        handle = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight",
+                        RTLD_LAZY | RTLD_LOCAL);
+    }
+    return handle;
+}
+
+static void *hi_sls_sym(const char *name) {
+    void *sym = dlsym(RTLD_DEFAULT, name);
+    if (sym == NULL) {
+        void *handle = hi_sls_handle();
+        if (handle != NULL) {
+            sym = dlsym(handle, name);
+        }
+    }
+    return sym;
+}
 
 static int hi_query_proc_pid(pid_t pid, struct kinfo_proc *out_kp) {
     if (pid <= 0 || !out_kp) {
@@ -385,6 +415,112 @@ OSErr SetFrontProcess(const ProcessSerialNumber *PSN) {
 
 OSStatus SetApplicationIsDaemon(Boolean isDaemon) {
     atomic_store(&g_hi_is_daemon, isDaemon ? 1 : 0);
+    return noErr;
+}
+
+OSErr GetProcessPID(const ProcessSerialNumber *PSN, pid_t *pid) {
+    if (!PSN || !pid) {
+        return paramErr;
+    }
+    pid_t resolved = 0;
+    OSErr err = hi_resolve_psn(PSN, &resolved, NULL);
+    if (err != noErr) {
+        return err;
+    }
+    *pid = resolved;
+    return noErr;
+}
+
+OSErr GetProcessForPID(pid_t pid, ProcessSerialNumber *PSN) {
+    if (!PSN) {
+        return paramErr;
+    }
+    if (pid <= 0) {
+        return procNotFound;
+    }
+    struct kinfo_proc kp;
+    if (!hi_query_proc_pid(pid, &kp)) {
+        return procNotFound;
+    }
+    PSN->highLongOfPSN = 0;
+    PSN->lowLongOfPSN = (UInt32)pid;
+    return noErr;
+}
+
+OSErr SameProcess(const ProcessSerialNumber *psn1,
+                  const ProcessSerialNumber *psn2, Boolean *result) {
+    if (!psn1 || !psn2 || !result) {
+        return paramErr;
+    }
+    *result = false;
+    pid_t pid1 = 0, pid2 = 0;
+    if (hi_resolve_psn(psn1, &pid1, NULL) != noErr) {
+        return noErr;
+    }
+    if (hi_resolve_psn(psn2, &pid2, NULL) != noErr) {
+        return noErr;
+    }
+    *result = (pid1 == pid2) ? true : false;
+    return noErr;
+}
+
+OSErr GetFrontProcess(ProcessSerialNumber *PSN) {
+    if (!PSN) {
+        return paramErr;
+    }
+    /* Ask the live WindowServer which process owns the focused window.  If
+     * there is no answer, fail instead of reporting the caller's own process. */
+    hi_get_active_pid_fn active_pid =
+        (hi_get_active_pid_fn)hi_sls_sym("SLSGetActivePID");
+    if (active_pid == NULL) {
+        return procNotFound;
+    }
+    int pid = 0;
+    if (active_pid(&pid) != 0 || pid <= 0) {
+        return procNotFound;
+    }
+    PSN->highLongOfPSN = 0;
+    PSN->lowLongOfPSN = (UInt32)pid;
+    return noErr;
+}
+
+Boolean IsProcessVisible(const ProcessSerialNumber *PSN) {
+    if (!PSN) {
+        return false;
+    }
+    pid_t pid = 0;
+    if (hi_resolve_psn(PSN, &pid, NULL) != noErr) {
+        return false;
+    }
+    hi_get_process_hidden_fn get_hidden =
+        (hi_get_process_hidden_fn)hi_sls_sym("SLSGetProcessHidden");
+    if (get_hidden == NULL) {
+        return false;
+    }
+    int hidden = 0;
+    if (get_hidden((int)pid, &hidden) != 0) {
+        return false;
+    }
+    return hidden ? false : true;
+}
+
+OSErr ShowHideProcess(const ProcessSerialNumber *PSN, Boolean visible) {
+    if (!PSN) {
+        return paramErr;
+    }
+    pid_t pid = 0;
+    OSErr err = hi_resolve_psn(PSN, &pid, NULL);
+    if (err != noErr) {
+        return err;
+    }
+    hi_set_process_hidden_fn set_hidden =
+        (hi_set_process_hidden_fn)hi_sls_sym("SLSSetProcessHidden");
+    if (set_hidden == NULL) {
+        return procNotFound;
+    }
+    if (set_hidden((int)pid, visible ? 0 : 1) != 0) {
+        return procNotFound;
+    }
     return noErr;
 }
 

@@ -18,6 +18,11 @@
 CGL_EXPORT const char *CGLErrorString(CGLError error);
 
 CGL_EXPORT CGLError CGLCreateContext(CGLPixelFormatObj pixelFormat, CGLContextObj share, CGLContextObj *result);
+CGL_EXPORT CGLError CGLUpdateContext(CGLContextObj ctx);
+
+CGL_EXPORT CGLError CGLQueryRendererInfo(GLuint display_mask, CGLRendererInfoObj *rend, GLint *nrend);
+CGL_EXPORT CGLError CGLDestroyRendererInfo(CGLRendererInfoObj rend);
+CGL_EXPORT CGLError CGLDescribeRenderer(CGLRendererInfoObj rend, GLint rend_num, CGLRendererProperty prop, GLint *value);
 
 CGL_EXPORT CGLContextObj CGLRetainContext(CGLContextObj context);
 CGL_EXPORT void CGLReleaseContext(CGLContextObj context);

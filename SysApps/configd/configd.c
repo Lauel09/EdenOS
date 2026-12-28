@@ -577,6 +577,50 @@ sync_setup_dns_to_resolv(void)
 	if (setup_plist != NULL) CFRelease(setup_plist);
 }
 
+static CFStringRef
+copy_current_location(void)
+{
+	const char	*path = "/Library/Preferences/SystemConfiguration/preferences.plist";
+	FILE		*fp = fopen(path, "rb");
+	CFStringRef	result = NULL;
+
+	if (fp != NULL) {
+		char	*buf = NULL;
+		long	 len;
+
+		if (fseek(fp, 0, SEEK_END) == 0 && (len = ftell(fp)) > 0 &&
+		    len <= 4 * 1024 * 1024 && fseek(fp, 0, SEEK_SET) == 0) {
+			buf = malloc((size_t)len);
+			if (buf != NULL && fread(buf, 1, (size_t)len, fp) == (size_t)len) {
+				CFDataRef data = CFDataCreate(NULL, (const UInt8 *)buf, (CFIndex)len);
+				if (data != NULL) {
+					CFPropertyListRef plist =
+						CFPropertyListCreateWithData(NULL, data,
+							kCFPropertyListImmutable, NULL, NULL);
+					if (plist != NULL) {
+						if (CFGetTypeID(plist) == CFDictionaryGetTypeID()) {
+							CFTypeRef v = CFDictionaryGetValue((CFDictionaryRef)plist,
+								CFSTR("CurrentSet"));
+							if (v != NULL && CFGetTypeID(v) == CFStringGetTypeID()) {
+								result = CFStringCreateCopy(NULL, (CFStringRef)v);
+							}
+						}
+						CFRelease(plist);
+					}
+					CFRelease(data);
+				}
+			}
+			free(buf);
+		}
+		fclose(fp);
+	}
+	if (result == NULL) {
+		result = CFStringCreateWithCString(NULL, "/Sets/eden-primary",
+						   kCFStringEncodingUTF8);
+	}
+	return result;
+}
+
 static void
 refresh_system_keys(int force)
 {
@@ -944,6 +988,22 @@ refresh_system_keys(int force)
 	store_set_system_plist(CFSTR("Setup:/System"), sys_dict, seen);
 	CFRelease(host_dict);
 	CFRelease(sys_dict);
+
+	/* 5. Location (Setup: dictionary carrying CurrentSet) */
+	{
+		CFMutableDictionaryRef setup_dict =
+			CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks,
+						  &kCFTypeDictionaryValueCallBacks);
+		if (setup_dict != NULL) {
+			CFStringRef cur = copy_current_location();
+			if (cur != NULL) {
+				CFDictionarySetValue(setup_dict, CFSTR("CurrentSet"), cur);
+				CFRelease(cur);
+			}
+			store_set_system_plist(CFSTR("Setup:"), setup_dict, seen);
+			CFRelease(setup_dict);
+		}
+	}
 
 	store_prune_stale_system_keys(seen);
 	CFRelease(seen);

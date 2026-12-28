@@ -185,6 +185,8 @@ COREGRAPHICS_EXPORT void CGRestorePermanentDisplayConfiguration(void);
 COREGRAPHICS_EXPORT CGError CGConfigureDisplayStereoOperation(CGDisplayConfigRef config, CGDirectDisplayID display, boolean_t stereo, boolean_t forceBlueLine);
 COREGRAPHICS_EXPORT CGError CGDisplaySetStereoOperation(CGDirectDisplayID display, boolean_t stereo, boolean_t forceBlueLine, CGConfigureOption option);
 COREGRAPHICS_EXPORT CGError CGConfigureDisplayWithDisplayMode(CGDisplayConfigRef config, CGDirectDisplayID display, CGDisplayModeRef mode, CFDictionaryRef options);
+COREGRAPHICS_EXPORT CGError CGConfigureDisplayMode(CGDisplayConfigRef config, CGDirectDisplayID display, CGDisplayModeRef mode);
+COREGRAPHICS_EXPORT CFDictionaryRef CGDisplayBestModeForParametersAndRefreshRate(CGDirectDisplayID display, size_t bitsPerPixel, size_t width, size_t height, double refreshRate, boolean_t *outExactMatch);
 
 // Getting display config
 COREGRAPHICS_EXPORT CGColorSpaceRef CGDisplayCopyColorSpace(CGDirectDisplayID display);
@@ -254,6 +256,9 @@ COREGRAPHICS_EXPORT CGError CGReleaseDisplayFadeReservation(CGDisplayFadeReserva
 // Mouse cursor control
 COREGRAPHICS_EXPORT CGError CGDisplayHideCursor(CGDirectDisplayID display);
 COREGRAPHICS_EXPORT CGError CGDisplayShowCursor(CGDirectDisplayID display);
+COREGRAPHICS_EXPORT boolean_t CGCursorIsVisible(void);
+COREGRAPHICS_EXPORT size_t CGDisplayBitsPerPixel(CGDirectDisplayID display);
+COREGRAPHICS_EXPORT boolean_t CGDisplayIsCaptured(CGDirectDisplayID display);
 COREGRAPHICS_EXPORT CGError CGDisplayMoveCursorToPoint(CGDirectDisplayID display, CGPoint point);
 COREGRAPHICS_EXPORT CGError CGAssociateMouseAndMouseCursorPosition(boolean_t connected);
 COREGRAPHICS_EXPORT CGError CGWarpMouseCursorPosition(CGPoint newCursorPosition);

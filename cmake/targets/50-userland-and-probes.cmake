@@ -337,7 +337,7 @@ add_custom_command(
         Cocoa
         CoreAudio
         CoreWLAN
-        cf-class-reexports
+        framework-class-reexports
     COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building and staging System Information.app"
 )
 add_custom_target(eden-app-system-information DEPENDS "${_sysinfo_bin}")
@@ -414,6 +414,42 @@ add_custom_command(
     COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building and staging eden-ipconfigd"
 )
 add_custom_target(eden-ipconfigd DEPENDS "${_ipconfigd_bin}" "${_ipconfigd_plist}")
+
+set(_configd_bin "${EDEN_SYSROOT}/usr/libexec/configd")
+set(_configd_plist "${EDEN_SYSROOT}/System/Library/LaunchDaemons/com.apple.SystemConfiguration.configd.plist")
+add_custom_command(
+    OUTPUT "${_configd_bin}" "${_configd_plist}"
+    COMMAND ${EDEN_GMAKE} -C "${CMAKE_SOURCE_DIR}/SysApps/configd"
+        "EDEN_BUILD_DIR=${EDEN_BUILD_DIR}"
+        "EDEN_ARCH=${_eden_app_arch}"
+        install
+    DEPENDS
+        "${CMAKE_SOURCE_DIR}/SysApps/configd/Makefile"
+        "${CMAKE_SOURCE_DIR}/SysApps/configd/configd.c"
+        "${CMAKE_SOURCE_DIR}/Frameworks/SystemConfiguration/config.defs"
+        "${CMAKE_SOURCE_DIR}/Frameworks/SystemConfiguration/config_types.h"
+        "${CMAKE_SOURCE_DIR}/SystemLibrary/LaunchDaemons/com.apple.SystemConfiguration.configd.plist"
+        CoreFoundation
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building and staging configd"
+)
+add_custom_target(eden-configd DEPENDS "${_configd_bin}" "${_configd_plist}")
+
+set(_ifnamer_bin "${EDEN_SYSROOT}/usr/libexec/ravyn-ifnamer")
+set(_ifnamer_plist "${EDEN_SYSROOT}/System/Library/LaunchDaemons/org.ravyn.ifnamer.plist")
+add_custom_command(
+    OUTPUT "${_ifnamer_bin}" "${_ifnamer_plist}"
+    COMMAND ${EDEN_GMAKE} -C "${CMAKE_SOURCE_DIR}/Kernel/Extensions/IONetworkingFamily/ifnamer"
+        "EDEN_BUILD_DIR=${EDEN_BUILD_DIR}"
+        "EDEN_ARCH=${_eden_app_arch}"
+        install
+    DEPENDS
+        "${CMAKE_SOURCE_DIR}/Kernel/Extensions/IONetworkingFamily/ifnamer/Makefile"
+        "${CMAKE_SOURCE_DIR}/Kernel/Extensions/IONetworkingFamily/ifnamer/eden-ifnamer.c"
+        "${CMAKE_SOURCE_DIR}/SystemLibrary/LaunchDaemons/org.ravyn.ifnamer.plist"
+        CoreFoundation
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building and staging ravyn-ifnamer"
+)
+add_custom_target(eden-ifnamer DEPENDS "${_ifnamer_bin}" "${_ifnamer_plist}")
 
 # ----------------------------------------------------------------------------
 # Dual-arch core system libraries & userland (libsandbox, libcups, login, mDNSResponder)
@@ -1128,3 +1164,4 @@ add_custom_target(eden-world-extras DEPENDS
     ${_eden_b2_probes}
     ${_eden_ws_extras}
 )
+add_dependencies(eden-world-extras eden-configd eden-ifnamer)

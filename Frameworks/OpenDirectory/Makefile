@@ -9,7 +9,7 @@ INFO_PLIST = Framework/Info.plist
 HEADERS = Framework/OpenDirectory.h Framework/NSOpenDirectory.h \
 	Framework/ODSession.h Framework/ODNode.h \
 	Framework/ODQuery.h Framework/ODRecord.h
-SRCS = EdenOpenDirectory.m
+SRCS = EdenOpenDirectory.m Core/constants.c
 
 SLF = /System/Library/Frameworks
 INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
@@ -23,6 +23,12 @@ LDFLAGS += -L${SYSROOT_DIR}/usr/lib -L${SYSROOT_DIR}/usr/lib/system \
 	-F${SYSROOT_DIR}/System/Library/PrivateFrameworks \
 	-Wl,-current_version,230.0.0 -Wl,-compatibility_version,1.0.0 \
 	-framework CoreFoundation -framework Foundation -lobjc -lSystem
+
+_copy_cfod_headers: ${HEADER_DIR}
+	mkdir -p ${HEADER_DIR}/CFOpenDirectory
+	cp -f ${.CURDIR}/Framework/CFOpenDirectory/*.h ${HEADER_DIR}/CFOpenDirectory/
+
+${FRAMEWORK}: _copy_cfod_headers
 
 fmwk-install-hook:
 	mkdir -p ${SYSROOT_DIR}/System/Library/Frameworks/

@@ -76,6 +76,10 @@
 #define CA_MSG_WIN_SET_INPUT_RECT 50142
 /* Runtime NSApplicationActivationPolicy lookup for Dock tile visibility. */
 #define CA_MSG_APP_POLICY_QUERY 50143
+/* Process-wide application hide/show state (Process Manager ShowHideProcess). */
+#define CA_MSG_APP_HIDDEN 50144
+#define CA_APP_HIDDEN_ACT_SET 1u
+#define CA_APP_HIDDEN_ACT_GET 2u
 
 #define CA_DRAG_PBOARD_MAX 128
 
@@ -434,8 +438,11 @@ typedef struct ca_msg_desktop_ctrl_rep {
 } ca_msg_desktop_ctrl_rep_t;
 
 /* Cursor bitmap (CA_MSG_CURSOR_SET, one-way): premultiplied RGBA rows,
- * top-left origin, drawn with (hot_x,hot_y) at the pointer.  visible
- * 0xffffffff leaves the current visibility unchanged. */
+ * top-left origin, drawn with (hot_x,hot_y) at the pointer.  visible is a
+ * per-client hide delta: 0 hides once (counts toward the client's hides),
+ * 1 shows once (releases one of that client's hides), and 0xffffffff leaves
+ * cursor visibility unchanged.  The server restores the pointer when a
+ * client with outstanding hides disconnects. */
 #define CA_CURSOR_MAX 32
 
 typedef struct ca_msg_cursor_set_req {
@@ -857,5 +864,19 @@ typedef struct ca_msg_app_policy_rep {
     int32_t status;
     int32_t policy; /* 0 regular, 1 accessory, 2 prohibited; -1 if never set */
 } ca_msg_app_policy_rep_t;
+
+typedef struct ca_msg_app_hidden_req {
+    mach_msg_header_t header;
+    uint32_t action; /* CA_APP_HIDDEN_ACT_* */
+    int32_t pid;
+    uint32_t hidden; /* SET: 0 visible, 1 hidden */
+} ca_msg_app_hidden_req_t;
+
+typedef struct ca_msg_app_hidden_rep {
+    mach_msg_header_t header;
+    int32_t status; /* 0 found; 1000 no live connection for pid */
+    uint32_t found;
+    uint32_t hidden;
+} ca_msg_app_hidden_rep_t;
 
 #endif /* _CA_RENDER_PROTO_H_ */

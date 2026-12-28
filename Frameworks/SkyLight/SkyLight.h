@@ -80,6 +80,7 @@ int SLSOrderWindow(CGSConnectionID cid, CGSWindowID wid,
                    CGSWindowOrderingMode place, CGSWindowID otherWid);
 int SLSGetWindowOwner(CGSConnectionID cid, CGSWindowID wid,
                       CGSConnectionID *owner);
+int SLSGetWindowOnScreen(CGSConnectionID cid, CGSWindowID wid, int *outOnScreen);
 int SLSGetWindowAlpha(CGSConnectionID cid, CGSWindowID wid, float *alpha);
 int SLSGetWindowOpacity(CGSConnectionID cid, CGSWindowID wid, bool *outIsOpaque);
 int SLSGetWindowDepth(CGSConnectionID cid, CGSWindowID wid, int *depth);
@@ -269,6 +270,9 @@ int SLSGetCurrentCursorLocation(CGSConnectionID cid, CGPoint *outPoint);
 int SLSGetCurrentMouseButtonState(int ignored, unsigned int *outState);
 /* out-pointer is a mach_port_t. */
 int SLSGetEventPort(CGSConnectionID cid, unsigned int *outPort);
+/* Process-wide application hide/show state (WindowServer-backed). */
+int SLSSetProcessHidden(int pid, int hidden);
+int SLSGetProcessHidden(int pid, int *hidden);
 int SLSConnectionGetPID(CGSConnectionID cid, int *pid);
 int SLSConnectionGetPIDAndVersion(CGSConnectionID cid, int *pid, int *version);
 int SLSConnectionSetSpinning(CGSConnectionID cid, int spinning);
@@ -392,6 +396,9 @@ int SLSQueryWMState(CGSConnectionID cid, uint32_t *outFocusedWid,
                     uint32_t *outSwitcherActive, char *outActiveApp,
                     size_t activeAppLen, char *outActiveMenu,
                     size_t activeMenuLen);
+/* PID of the focused window's owning process, from the same WindowServer
+ * state that SLSQueryWMState reports (0 when no ordinary app is focused). */
+int SLSGetActivePID(int *outPid);
 /* P2-LIVE-63: Darwin notifyd topic posted by SkyLightServer on focus changes.
  * State payload holds the currently focused window ID (0 if none). */
 extern const char *const kSLSFocusChangedNotification;

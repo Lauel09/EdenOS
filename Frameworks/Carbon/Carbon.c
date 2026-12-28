@@ -5,11 +5,15 @@
  * (e.g. Alacritty, MacVim, Sublime Text, Transmission, Firefox, iTerm2, VSCodium).
  */
 #include <dlfcn.h>
+#include <errno.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
+#include <unistd.h>
 #include <CoreFoundation/CoreFoundation.h>
 
 const CFStringRef kTISPropertyUnicodeKeyLayoutData = CFSTR("TISPropertyUnicodeKeyLayoutData");
@@ -25,6 +29,10 @@ const CFStringRef kTISPropertyLocalizedName = CFSTR("TSMInputSourcePropertyLocal
 const CFStringRef kTISCategoryKeyboardInputSource = CFSTR("TISCategoryKeyboardInputSource");
 const CFStringRef kTISTypeKeyboardLayout = CFSTR("TISTypeKeyboardLayout");
 const CFStringRef kTISTypeKeyboardInputMode = CFSTR("TISTypeKeyboardInputMode");
+const CFStringRef kTISTypeKeyboardInputMethodModeEnabled =
+    CFSTR("TISTypeKeyboardInputMethodModeEnabled");
+const CFStringRef kTISTypeKeyboardInputMethodWithoutModes =
+    CFSTR("TISTypeKeyboardInputMethodWithoutModes");
 const CFStringRef kTISNotifySelectedKeyboardInputSourceChanged =
     CFSTR("com.apple.Carbon.TISNotifySelectedKeyboardInputSourceChanged");
 const CFStringRef kTISNotifyEnabledKeyboardInputSourcesChanged =
@@ -1382,4 +1390,115 @@ int32_t HIThemeDrawButton(const EdenHIRect *inBounds, const EdenHIThemeButtonDra
         restore_gstate(inContext);
     }
     return EDEN_NO_ERR;
+}
+
+/* =========================================================================
+ * Help Manager, AppleEvent suspend/resume, and Process visibility
+ * ========================================================================= */
+
+typedef struct EdenCarbonAEDesc {
+    uint32_t descriptorType;
+    void    *dataHandle;
+} EdenCarbonAEDesc;
+
+typedef int16_t (*EdenCarbonAEDispatcher)(const EdenCarbonAEDesc *event,
+                                          EdenCarbonAEDesc *reply,
+                                          void *refcon);
+
+typedef struct EdenCarbonPSN {
+    uint32_t highLongOfPSN;
+    uint32_t lowLongOfPSN;
+} EdenCarbonPSN;
+
+/* CoreServices internal AppleEvent suspension runtime. */
+extern int16_t EdenAESuspendTheCurrentEvent(const void *theAppleEvent);
+extern int16_t EdenAEResumeTheCurrentEvent(const void *theAppleEvent, const void *reply,
+                                           void *dispatcher, void *handlerRefcon);
+
+int32_t AHRegisterHelpBookWithURL(CFURLRef applicationURL)
+{
+    if (applicationURL == NULL) {
+        return EDEN_PARAM_ERR;
+    }
+    char path[4096];
+    if (!CFURLGetFileSystemRepresentation(applicationURL, true,
+                                          (UInt8 *)path, sizeof(path)) ||
+        path[0] == '\0') {
+        return EDEN_PARAM_ERR;
+    }
+    struct stat st;
+    if (stat(path, &st) != 0) {
+        return EDEN_PARAM_ERR;
+    }
+    /* EdenOS has no Apple Help Viewer to register a book with. */
+    return -4; /* unimpErr */
+}
+
+int16_t AESuspendTheCurrentEvent(const EdenCarbonAEDesc *theAppleEvent)
+{
+    return EdenAESuspendTheCurrentEvent(theAppleEvent);
+}
+
+int16_t AEResumeTheCurrentEvent(const EdenCarbonAEDesc *theAppleEvent,
+                                const EdenCarbonAEDesc *reply,
+                                EdenCarbonAEDispatcher dispatcher,
+                                void *handlerRefcon)
+{
+    return EdenAEResumeTheCurrentEvent(theAppleEvent, reply, (void *)dispatcher, handlerRefcon);
+}
+
+typedef int (*eden_set_process_hidden_fn)(int pid, int hidden);
+
+static void *carbon_sls_handle(void)
+{
+    static void *handle = NULL;
+    static int tried = 0;
+    if (!tried) {
+        tried = 1;
+        handle = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight",
+                        RTLD_LAZY | RTLD_LOCAL);
+    }
+    return handle;
+}
+
+static void *carbon_sls_sym(const char *name)
+{
+    void *sym = dlsym(RTLD_DEFAULT, name);
+    if (sym == NULL) {
+        void *handle = carbon_sls_handle();
+        if (handle != NULL) {
+            sym = dlsym(handle, name);
+        }
+    }
+    return sym;
+}
+
+int16_t ShowHideProcess(const EdenCarbonPSN *psn, uint8_t visible)
+{
+    if (psn == NULL) {
+        return (int16_t)EDEN_PARAM_ERR;
+    }
+    if (psn->highLongOfPSN != 0) {
+        return -600; /* procNotFound */
+    }
+    pid_t pid = 0;
+    if (psn->lowLongOfPSN == 2) { /* kCurrentProcess */
+        pid = getpid();
+    } else if (psn->lowLongOfPSN == 1) { /* kSystemProcess */
+        pid = 1;
+    } else {
+        pid = (pid_t)psn->lowLongOfPSN;
+    }
+    if (pid <= 0 || (kill(pid, 0) != 0 && errno != EPERM)) {
+        return -600; /* procNotFound */
+    }
+    eden_set_process_hidden_fn setter =
+        (eden_set_process_hidden_fn)carbon_sls_sym("SLSSetProcessHidden");
+    if (setter == NULL) {
+        return -4; /* unimpErr: no WindowServer process state available */
+    }
+    if (setter((int)pid, visible ? 0 : 1) != 0) {
+        return -600;
+    }
+    return (int16_t)EDEN_NO_ERR;
 }

@@ -969,6 +969,30 @@ int SLSGetWindowOwner(CGSConnectionID cid, CGSWindowID wid,
     return kSLSErrorSuccess;
 }
 
+int SLSGetWindowOnScreen(CGSConnectionID cid, CGSWindowID wid, int *outOnScreen)
+{
+    if (outOnScreen == NULL)
+        return kSLSErrorIllegalArgument;
+    *outOnScreen = 0;
+    if (wid == 0)
+        return kSLSErrorFailure;
+    struct sls_conn *c = sls_conn_find(cid);
+    if (c == NULL)
+        c = sls_any_conn(cid);
+    if (c == NULL || c->port[0] == MACH_PORT_NULL)
+        return kSLSErrorFailure;
+    ca_msg_win_get_state_req_t sreq;
+    struct { ca_msg_win_state_rep_t rep; mach_msg_trailer_t trailer; } srep;
+    memset(&sreq, 0, sizeof(sreq));
+    sreq.wid = wid;
+    if (sls_raw_rpc(c->port[0], &sreq, sizeof(sreq), CA_MSG_WIN_GET_STATE,
+                    &srep, sizeof(srep)) != kSLSErrorSuccess ||
+        srep.rep.status != 0)
+        return kSLSErrorFailure;
+    *outOnScreen = srep.rep.onscreen ? 1 : 0;
+    return kSLSErrorSuccess;
+}
+
 /* host probe tools/tests/w4-cgs-probe.c: on an unknown window id the host
  * returns 0 from all three queries.  CGSGetWindowAlpha additionally stores
  * 0.0 in its output; Opacity and Depth leave the caller's value untouched.
@@ -2310,8 +2334,9 @@ int SLSShowCursor(CGSConnectionID cid)
 {
     if (sls_cursor_hidden > 0)
         sls_cursor_hidden--;
-    if (sls_cursor_hidden == 0)
-        SLSSetCursorVisible(cid, 1);
+    /* Release one hide on the server for every show so the per-client count
+     * there stays in step with this process's hide/show pairs. */
+    SLSSetCursorVisible(cid, 1);
     return kSLSErrorSuccess;
 }
 
@@ -2802,6 +2827,83 @@ int SLSQueryWMState(CGSConnectionID cid, uint32_t *outFocusedWid,
         outActiveMenu[activeMenuLen - 1] = '\0';
     }
     return kSLSErrorSuccess;
+}
+
+int SLSGetActivePID(int *outPid)
+{
+    if (outPid == NULL)
+        return kSLSErrorIllegalArgument;
+    *outPid = 0;
+    mach_port_t target = MACH_PORT_NULL;
+    struct sls_conn *c = sls_any_conn(0);
+    if (c == NULL) {
+        (void)SLSMainConnectionID();
+        c = sls_any_conn(0);
+    }
+    if (c != NULL && c->port[0] != MACH_PORT_NULL)
+        target = c->port[0];
+    else if (sls_service_lookup())
+        target = sls_service_port;
+    if (target == MACH_PORT_NULL)
+        return kSLSErrorFailure;
+    ca_msg_wm_query_req_t req;
+    struct { ca_msg_wm_query_rep_t rep; mach_msg_trailer_t trailer; } rbuf;
+    memset(&req, 0, sizeof(req));
+    memset(&rbuf, 0, sizeof(rbuf));
+    if (sls_raw_rpc(target, &req, sizeof(req), CA_MSG_WM_QUERY,
+                    &rbuf, sizeof(rbuf)) != kSLSErrorSuccess || rbuf.rep.status != 0)
+        return kSLSErrorFailure;
+    *outPid = rbuf.rep.active_pid > 0 ? rbuf.rep.active_pid : 0;
+    return kSLSErrorSuccess;
+}
+
+static int sls_process_hidden_rpc(uint32_t action, int pid, uint32_t hidden, uint32_t *outHidden)
+{
+    if (outHidden != NULL)
+        *outHidden = 0;
+    if (pid <= 0)
+        return kSLSErrorFailure;
+    mach_port_t target = MACH_PORT_NULL;
+    struct sls_conn *c = sls_any_conn(0);
+    if (c == NULL) {
+        (void)SLSMainConnectionID();
+        c = sls_any_conn(0);
+    }
+    if (c != NULL && c->port[0] != MACH_PORT_NULL)
+        target = c->port[0];
+    else
+        target = sls_display_rpc_port();
+    if (target == MACH_PORT_NULL)
+        return kSLSErrorFailure;
+    ca_msg_app_hidden_req_t req;
+    struct { ca_msg_app_hidden_rep_t rep; mach_msg_trailer_t trailer; } rbuf;
+    memset(&req, 0, sizeof(req));
+    req.action = action;
+    req.pid = pid;
+    req.hidden = hidden ? 1u : 0u;
+    memset(&rbuf, 0, sizeof(rbuf));
+    if (sls_raw_rpc(target, &req, sizeof(req), CA_MSG_APP_HIDDEN,
+                    &rbuf, sizeof(rbuf)) != kSLSErrorSuccess)
+        return kSLSErrorFailure;
+    if (outHidden != NULL)
+        *outHidden = rbuf.rep.hidden;
+    return (rbuf.rep.status == 0 && rbuf.rep.found) ? kSLSErrorSuccess : kSLSErrorFailure;
+}
+
+int SLSSetProcessHidden(int pid, int hidden)
+{
+    return sls_process_hidden_rpc(CA_APP_HIDDEN_ACT_SET, pid, hidden ? 1u : 0u, NULL);
+}
+
+int SLSGetProcessHidden(int pid, int *hidden)
+{
+    if (hidden == NULL)
+        return kSLSErrorIllegalArgument;
+    *hidden = 0;
+    uint32_t state = 0;
+    int rc = sls_process_hidden_rpc(CA_APP_HIDDEN_ACT_GET, pid, 0, &state);
+    *hidden = state ? 1 : 0;
+    return rc;
 }
 
 /* P2-LIVE-63: Darwin notifyd topic for SkyLightServer focus-change pushes. */

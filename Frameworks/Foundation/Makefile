@@ -582,6 +582,10 @@ fmwk-install-hook:
 	    ! ${NM} -m "${SYSROOT_DIR}/System/Library/Frameworks/CFNetwork.framework/Versions/A/CFNetwork" 2>/dev/null | grep -q 'indirect.*_OBJC_CLASS_\$$_NSMutableURLRequest'; then \
 	    ${MAKE} -C ${.CURDIR:H}/CFNetwork cfnetwork-reexports; \
 	fi
+.if defined(FMWK_SUBDIR) && !empty(FMWK_SUBDIR)
+	${MAKE} -C ${.CURDIR:H}/CoreFoundation CF_CLASS_REEXPORTS=yes cf-class-reexports
+	${MAKE} -C ${.CURDIR:H}/CoreServices CS_CLASS_REEXPORTS=yes cs-class-reexports
+.endif
 
 .include <rvn.framework.mk>
 LDFLAGS += --sysroot=${SYSROOT_DIR}

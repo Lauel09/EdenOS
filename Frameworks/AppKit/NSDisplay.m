@@ -1495,10 +1495,10 @@ static NSImage *W10SymbolImage(NSString *symbolName, CGFloat pointSize, NSColor 
 }
 
 -(void)unhideCursor {
-   if(_cursorHideCount>0)
+   if(_cursorHideCount>0) {
     _cursorHideCount--;
-   if(_cursorHideCount==0)
     SLSSetCursorVisible(SLSMainConnectionID(), 1);
+   }
 }
 
 // Arrow, IBeam, HorizontalResize, VerticalResize (shape ids shared with the

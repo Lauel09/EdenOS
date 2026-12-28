@@ -25,11 +25,21 @@ if(EDEN_TARGET_ARCH STREQUAL "x86_64" AND EXISTS "${CMAKE_SOURCE_DIR}/out/amd64-
     set(_eden_fw_sdkroot "${CMAKE_SOURCE_DIR}/out/amd64-sdk")
 endif()
 
+set(EDEN_FOUNDATION_DEPENDENT_FRAMEWORKS "")
+
 function(eden_add_framework_node NAME VERSION)
     set(_stamp "${EDEN_STAMP_DIR}/fw-${NAME}.stamp")
     set(_subdir "${NAME}")
     if(IS_DIRECTORY "${CMAKE_SOURCE_DIR}/PrivateFrameworks/${NAME}")
         set(_subdir "../PrivateFrameworks/${NAME}")
+    endif()
+    if(NOT NAME STREQUAL "Foundation")
+        list(FIND ARGN "Foundation" _foundation_dep_idx)
+        if(NOT _foundation_dep_idx EQUAL -1)
+            list(APPEND EDEN_FOUNDATION_DEPENDENT_FRAMEWORKS "${NAME}")
+            set(EDEN_FOUNDATION_DEPENDENT_FRAMEWORKS
+                "${EDEN_FOUNDATION_DEPENDENT_FRAMEWORKS}" PARENT_SCOPE)
+        endif()
     endif()
     if(NAME STREQUAL "SkyLight" OR NOT _subdir STREQUAL NAME)
         set(_out_bin "${EDEN_SYSROOT}/System/Library/PrivateFrameworks/${NAME}.framework/Versions/${VERSION}/${NAME}")
@@ -93,43 +103,6 @@ eden_add_framework_node(SystemConfiguration A CoreFoundation Security)
 eden_add_framework_node(CFNetwork           A CoreFoundation CoreServices Security Network SystemConfiguration)
 eden_add_framework_node(Foundation          C CoreFoundation CoreServices Network CFNetwork)
 
-# Post-link CoreFoundation toll-free bridged ObjC class re-exports from Foundation
-# (NSArray, NSDictionary, NSString, ...) required by binaries linked against MacOSX.sdk.
-set(_cf_reexports_stamp "${EDEN_STAMP_DIR}/fw-cf-class-reexports.stamp")
-add_custom_command(
-    OUTPUT "${_cf_reexports_stamp}"
-    COMMAND ${CMAKE_COMMAND} -E env
-        "MAKESYSPATH=${CMAKE_SOURCE_DIR}/BSD/share/mk"
-        "MAKEOBJDIRPREFIX=${CMAKE_BINARY_DIR}/bmake-obj"
-        "CC=${EDEN_WRAP_DIR}/cc"
-        "CXX=${EDEN_WRAP_DIR}/cxx"
-        "TARGET_CLANG=${EDEN_WRAP_DIR}/cc"
-        ${EDEN_BMAKE}
-        -C "${CMAKE_SOURCE_DIR}"
-        "-j${EDEN_JOBS}"
-        "TARGET_ARCH=${EDEN_TARGET_ARCH}"
-        "ROOT_BINARY_DIR=${EDEN_BUILD_DIR}"
-        "SYSROOT_DIR=${EDEN_SYSROOT}"
-        "EDEN_SDKROOT=${_eden_fw_sdkroot}"
-        "MAKEOBJDIRPREFIX=${CMAKE_BINARY_DIR}/bmake-obj"
-        "HOST_CC=${EDEN_HOST_CC}"
-        "HOST_CXX=${EDEN_HOST_CXX}"
-        "LLVM_VERSION_MAJOR=${EDEN_LLVM_MAJOR}"
-        "LLVM_VERSION_MINOR=${EDEN_LLVM_MINOR}"
-        "LLVM_VERSION_PATCH=${EDEN_LLVM_PATCH}"
-        "LLVM_VERSION=${EDEN_LLVM_VERSION}"
-        "SKIP_STAGE_DEPS=1"
-        "TOP_SUBDIR="
-        cf-class-reexports
-    COMMAND ${CMAKE_COMMAND} -E touch "${_cf_reexports_stamp}"
-    DEPENDS
-        CoreFoundation
-        Foundation
-        "${CMAKE_SOURCE_DIR}/Frameworks/CoreFoundation/A8ObjCClassReexports"
-        "${CMAKE_SOURCE_DIR}/Frameworks/CoreFoundation/F53BridgedClasses.m"
-    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] CoreFoundation ObjC class re-exports"
-)
-add_custom_target(cf-class-reexports DEPENDS "${_cf_reexports_stamp}")
 eden_add_framework_node(JavaScriptCore      A CoreFoundation Foundation)
 eden_add_framework_node(IOSurface           A CoreFoundation Foundation)
 eden_add_framework_node(SkyLight            A CoreFoundation Foundation IOSurface)
@@ -189,7 +162,7 @@ eden_add_framework_node(UIFoundation        A CoreFoundation Foundation)
 eden_add_framework_node(CoreUI              A CoreFoundation Foundation CoreGraphics)
 eden_add_framework_node(AppKit              C CoreFoundation CoreServices Foundation CoreGraphics CoreText CoreData QuartzCore OpenGL Onyx2D CoreUI UIFoundation CoreAutoLayout ApplicationServices)
 eden_add_framework_node(ApplicationServices A CoreGraphics CoreText ImageIO CoreServices ColorSync)
-eden_add_framework_node(Carbon              A CoreFoundation)
+eden_add_framework_node(Carbon              A CoreFoundation CoreServices)
 eden_add_framework_node(QuickLook           A CoreFoundation)
 eden_add_framework_node(QuickLookUI         A CoreFoundation Foundation AppKit CoreGraphics QuickLook)
 eden_add_framework_node(Quartz              A QuickLookUI QuartzCore)
@@ -251,8 +224,51 @@ else()
     message(STATUS "[EdenOS/${EDEN_TARGET_ARCH}] Skipping StoreKit/AppIntents/_StoreKit_SwiftUI in eden-frameworks (Swift runtime not yet staged in sysroot)")
 endif()
 
+# The per-framework CMake nodes bypass Frameworks/Makefile's top-level
+# all: post-link hook, so run framework-class-reexports as its own node after
+# Foundation exists.  Foundation's install hook also runs this for a direct
+# Foundation build; this node covers CoreFoundation rebuilds, clean --target
+# sysroot builds, and every framework that links Foundation.
+set(_framework_class_reexports_stamp "${EDEN_STAMP_DIR}/framework-class-reexports.stamp")
+add_custom_command(
+    OUTPUT "${_framework_class_reexports_stamp}"
+    COMMAND ${CMAKE_COMMAND} -E env
+        "MAKESYSPATH=${CMAKE_SOURCE_DIR}/BSD/share/mk"
+        "MAKEOBJDIRPREFIX=${CMAKE_BINARY_DIR}/bmake-obj"
+        "CC=${EDEN_WRAP_DIR}/cc"
+        "CXX=${EDEN_WRAP_DIR}/cxx"
+        "TARGET_CLANG=${EDEN_WRAP_DIR}/cc"
+        ${EDEN_BMAKE}
+        -C "${CMAKE_SOURCE_DIR}"
+        "-j${EDEN_JOBS}"
+        "TARGET_ARCH=${EDEN_TARGET_ARCH}"
+        "ROOT_BINARY_DIR=${EDEN_BUILD_DIR}"
+        "SYSROOT_DIR=${EDEN_SYSROOT}"
+        "EDEN_SDKROOT=${_eden_fw_sdkroot}"
+        "MAKEOBJDIRPREFIX=${CMAKE_BINARY_DIR}/bmake-obj"
+        "HOST_CC=${EDEN_HOST_CC}"
+        "HOST_CXX=${EDEN_HOST_CXX}"
+        "LLVM_VERSION_MAJOR=${EDEN_LLVM_MAJOR}"
+        "LLVM_VERSION_MINOR=${EDEN_LLVM_MINOR}"
+        "LLVM_VERSION_PATCH=${EDEN_LLVM_PATCH}"
+        "LLVM_VERSION=${EDEN_LLVM_VERSION}"
+        "SKIP_STAGE_DEPS=1"
+        "TOP_SUBDIR=Frameworks"
+        framework-class-reexports
+    COMMAND ${CMAKE_COMMAND} -E touch "${_framework_class_reexports_stamp}"
+    DEPENDS CoreFoundation CoreServices Foundation
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] re-exporting Foundation classes from CoreFoundation and CoreServices"
+)
+add_custom_target(framework-class-reexports DEPENDS "${_framework_class_reexports_stamp}")
+foreach(_fw IN LISTS EDEN_FOUNDATION_DEPENDENT_FRAMEWORKS)
+    if(TARGET ${_fw})
+        add_dependencies(${_fw} framework-class-reexports)
+    endif()
+endforeach()
+
 add_custom_target(eden-frameworks DEPENDS
-    CoreFoundation Security CoreServices FSEvents Foundation cf-class-reexports Onyx2D
+    framework-class-reexports
+    CoreFoundation Security CoreServices FSEvents Foundation Onyx2D
     SkyLight IOSurface OpenGL ColorSync CoreGraphics ImageIO CoreText
     CoreData QuartzCore CoreImage CoreLocation LocalAuthentication Accessibility ScriptingBridge MediaPlayer AppKit ApplicationServices Carbon QuickLook QuickLookUI Quartz Cocoa
     CoreAudio AudioToolbox AudioUnit CoreMIDI AddressBook IOBluetooth UniformTypeIdentifiers AuthenticationServices Vision ${_eden_optional_frameworks} GameController CoreHaptics ForceFeedback CoreBluetooth CoreML SecurityInterface CryptoTokenKit Contacts CoreMediaIO MediaAccessibility ScreenCaptureKit AVKit DeviceCheck OSAKit ServiceManagement UserNotifications Network CFNetwork SystemConfiguration CoreVideo CoreMedia VideoToolbox AVFAudio AVFoundation

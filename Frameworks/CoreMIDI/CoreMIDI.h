@@ -7,5 +7,7 @@
 #define __CoreMIDI_h__
 
 #include <CoreMIDI/MIDIServices.h>
+#include <CoreMIDI/MIDIThruConnection.h>
+#include <CoreMIDI/MIDIDriver.h>
 
 #endif /* __CoreMIDI_h__ */

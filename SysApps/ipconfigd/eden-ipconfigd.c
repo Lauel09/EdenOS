@@ -877,6 +877,7 @@ struct nic_state {
     int active;
     int has_lease;
     struct dhcp_lease lease;
+    time_t lease_start;
     time_t next_renew;
     unsigned backoff_s;
     unsigned fail_count;
@@ -1069,6 +1070,78 @@ static void publish_lease_to_configd(const struct nic_state *nic, int is_primary
             (void)SCDynamicStoreSetValue(ds, CFSTR("State:/Network/Global/DNS"), dns);
             CFRelease(dns);
         }
+
+        /* Publish the DHCP lease dictionary for SCDynamicStoreCopyDHCPInfo(). */
+        {
+            CFMutableDictionaryRef dhcp = CFDictionaryCreateMutable(NULL, 0,
+                &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+            if (dhcp != NULL) {
+                time_t now = time(NULL);
+                time_t start = nic->lease_start ? nic->lease_start : now;
+                CFDateRef start_date = CFDateCreate(NULL,
+                    (CFAbsoluteTime)start - 978307200.0);
+                if (start_date != NULL) {
+                    CFDictionarySetValue(dhcp, CFSTR("LeaseStartTime"), start_date);
+                    CFRelease(start_date);
+                }
+                if (nic->lease.lease_s > 0) {
+                    CFDateRef exp_date = CFDateCreate(NULL,
+                        (CFAbsoluteTime)(start + (time_t)nic->lease.lease_s) - 978307200.0);
+                    if (exp_date != NULL) {
+                        CFDictionarySetValue(dhcp, CFSTR("LeaseExpirationTime"), exp_date);
+                        CFRelease(exp_date);
+                    }
+                }
+                if (nic->lease.mask.s_addr != 0) {
+                    CFDataRef opt = CFDataCreate(NULL,
+                        (const UInt8 *)&nic->lease.mask, sizeof(nic->lease.mask));
+                    if (opt != NULL) {
+                        CFDictionarySetValue(dhcp, CFSTR("Option_1"), opt);
+                        CFRelease(opt);
+                    }
+                }
+                if (nic->lease.gw.s_addr != 0) {
+                    CFDataRef opt = CFDataCreate(NULL,
+                        (const UInt8 *)&nic->lease.gw, sizeof(nic->lease.gw));
+                    if (opt != NULL) {
+                        CFDictionarySetValue(dhcp, CFSTR("Option_3"), opt);
+                        CFRelease(opt);
+                    }
+                }
+                if (nic->lease.ndns > 0) {
+                    UInt8 dns_bytes[sizeof(nic->lease.dns)];
+                    memcpy(dns_bytes, nic->lease.dns,
+                           (size_t)nic->lease.ndns * sizeof(nic->lease.dns[0]));
+                    CFDataRef opt = CFDataCreate(NULL, dns_bytes,
+                        (CFIndex)((size_t)nic->lease.ndns * sizeof(nic->lease.dns[0])));
+                    if (opt != NULL) {
+                        CFDictionarySetValue(dhcp, CFSTR("Option_6"), opt);
+                        CFRelease(opt);
+                    }
+                }
+                if (nic->lease.domain[0] != '\0') {
+                    size_t dlen = strlen(nic->lease.domain);
+                    CFDataRef opt = CFDataCreate(NULL,
+                        (const UInt8 *)nic->lease.domain, (CFIndex)dlen);
+                    if (opt != NULL) {
+                        CFDictionarySetValue(dhcp, CFSTR("Option_15"), opt);
+                        CFRelease(opt);
+                    }
+                }
+                {
+                    uint32_t lease_be = htonl(nic->lease.lease_s);
+                    CFDataRef opt = CFDataCreate(NULL,
+                        (const UInt8 *)&lease_be, sizeof(lease_be));
+                    if (opt != NULL) {
+                        CFDictionarySetValue(dhcp, CFSTR("Option_51"), opt);
+                        CFRelease(opt);
+                    }
+                }
+                (void)SCDynamicStoreSetValue(ds,
+                    CFSTR("State:/Network/Service/eden-primary/DHCP"), dhcp);
+                CFRelease(dhcp);
+            }
+        }
     }
 }
 
@@ -1181,6 +1254,7 @@ int main(void)
                 if (run_dhcp(&lease, verbose_log) == 0) {
                     int is_primary;
                     nic->lease = lease;
+                    nic->lease_start = time(NULL);
                     nic->has_lease = 1;
                     nic->backoff_s = 0;
                     nic->fail_count = 0;

@@ -45,6 +45,20 @@ enum {
     kLSInvalidExtensionIndex = 0xFFFFFFFFu
 };
 
+#ifndef __MACTYPES__
+#ifndef __EDEN_PSN_DEFINED
+#define __EDEN_PSN_DEFINED
+#pragma pack(push, 2)
+typedef struct ProcessSerialNumber {
+    UInt32 highLongOfPSN;
+    UInt32 lowLongOfPSN;
+} ProcessSerialNumber;
+#pragma pack(pop)
+#endif
+#endif
+
+#ifndef __EDEN_LS_APP_PARAMS_DEFINED
+#define __EDEN_LS_APP_PARAMS_DEFINED
 typedef enum LSLaunchFlags : OptionBits {
     kLSLaunchDefaults = 0x00000001u,
     kLSLaunchAndPrint = 0x00000002u,
@@ -59,6 +73,19 @@ typedef enum LSLaunchFlags : OptionBits {
     kLSALaunchTaskEnvIsValid = 0x10000000u,
     kLSALaunchTaskArgsIsValid = 0x20000000u
 } LSLaunchFlags;
+
+#pragma pack(push, 2)
+typedef struct LSApplicationParameters {
+    CFIndex             version;
+    LSLaunchFlags       flags;
+    const struct FSRef *application;
+    void               *asyncLaunchRefCon;
+    CFDictionaryRef     environment;
+    CFArrayRef          argv;
+    struct AEDesc      *initialEvent;
+} LSApplicationParameters;
+#pragma pack(pop)
+#endif
 
 typedef enum LSAcceptanceFlags : OptionBits {
     kLSAcceptDefault = 0x00000001u,
@@ -287,6 +314,14 @@ OSStatus LSSetDefaultRoleHandlerForContentType(CFStringRef inContentType,
                                                CFStringRef inHandlerBundleID);
 CFStringRef _Nullable LSCopyDefaultRoleHandlerForContentType(
     CFStringRef inContentType, LSRolesMask inRole);
+CFArrayRef _Nullable LSCopyAllRoleHandlersForContentType(
+    CFStringRef inContentType, LSRolesMask inRole);
+OSStatus LSGetApplicationForURL(CFURLRef inURL, LSRolesMask inRoleMask,
+                                struct FSRef *_Nullable outAppRef,
+                                CFURLRef _Nullable *outAppURL);
+OSStatus LSOpenApplication(const LSApplicationParameters *appParams,
+                           ProcessSerialNumber *_Nullable outPSN);
+OSStatus LSCopyKindStringForURL(CFURLRef inURL, CFStringRef _Nullable *outKindString);
 
 CFStringRef _Nullable UTTypeCreatePreferredIdentifierForTag(
     CFStringRef inTagClass, CFStringRef inTag,
