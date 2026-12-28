@@ -76,6 +76,30 @@ static CGFloat toolbarBandHeightForWindow(NSWindow *window) {
 @implementation MockToolbarWindow
 @end
 
+@interface JoinedBtnTarget : NSObject
+@property (nonatomic, assign) long clicks;
+- (void)onClick:(id)sender;
+@end
+
+@implementation JoinedBtnTarget
+- (void)onClick:(id)sender { (void)sender; self.clicks++; }
+@end
+
+static void dispatchSyntheticClick(NSWindow *win, NSPoint pt, NSTimeInterval ts, NSInteger num) {
+    NSEvent *down = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:pt modifierFlags:0
+                                      timestamp:ts windowNumber:[win windowNumber] context:nil
+                                    eventNumber:num clickCount:1 pressure:1.0];
+    NSEvent *up = [NSEvent mouseEventWithType:NSEventTypeLeftMouseUp location:pt modifierFlags:0
+                                    timestamp:ts + 0.05 windowNumber:[win windowNumber] context:nil
+                                  eventNumber:num + 1 clickCount:1 pressure:0.0];
+    [NSApp postEvent:up atStart:YES];
+    [win sendEvent:down];
+    NSEvent *rem = [NSApp nextEventMatchingMask:NSEventMaskLeftMouseUp
+                                      untilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]
+                                         inMode:NSDefaultRunLoopMode dequeue:YES];
+    if (rem != nil) [win sendEvent:rem];
+}
+
 @interface DemoLayoutToolbarDelegate : NSObject <NSToolbarDelegate> {
     NSView *_itemView;
 }
@@ -324,6 +348,60 @@ int main(void) {
 
             [sub setReleasedWhenClosed:NO];
             [sub close];
+
+            // 12. Joined titlebar: button receives click, empty area drags, close button closes.
+            NSWindow *wJoined =
+                [[NSWindow alloc] initWithContentRect:initRect
+                                            styleMask:fullSizeMask
+                                              backing:NSBackingStoreBuffered
+                                                defer:NO];
+            [wJoined setReleasedWhenClosed:NO];
+            [wJoined setTitlebarAppearsTransparent:YES];
+            if ([wJoined respondsToSelector:@selector(setTitlebarSeparatorStyle:)]) {
+                [wJoined setTitlebarSeparatorStyle:NSTitlebarSeparatorStyleNone];
+            }
+            [wJoined orderFront:nil];
+
+            NSView *jContent = [wJoined contentView];
+            NSView *jTheme = [jContent superview];
+            CGFloat jH = [jTheme frame].size.height;
+            CGFloat tbMidY = jH - (titlebarH * 0.5);
+
+            JoinedBtnTarget *jTarget = [[JoinedBtnTarget alloc] init];
+            NSButton *jBtn =
+                [[NSButton alloc] initWithFrame:NSMakeRect(160.0, tbMidY - 10.0, 80.0, 20.0)];
+            [jBtn setTitle:@"Action"];
+            [jBtn setTarget:jTarget];
+            [jBtn setAction:@selector(onClick:)];
+            [jContent addSubview:jBtn];
+
+            NSPoint btnPt = NSMakePoint(200.0, tbMidY);
+            NSView *hitBtn = [jTheme hitTest:btnPt];
+            checkInt("joined_titlebar_button_hit", (hitBtn == jBtn) ? 1 : 0, 1);
+            dispatchSyntheticClick(wJoined, btnPt, 1.0, 1);
+            checkInt("joined_titlebar_button_clicked", jTarget.clicks, 1);
+
+            NSPoint emptyPt = NSMakePoint(330.0, tbMidY);
+            NSView *hitEmpty = [jTheme hitTest:emptyPt];
+            checkInt("joined_titlebar_empty_not_button",
+                     (hitEmpty != nil && hitEmpty != jBtn) ? 1 : 0, 1);
+            checkInt("joined_titlebar_empty_draggable",
+                     (hitEmpty == jTheme || [hitEmpty mouseDownCanMoveWindow]) ? 1 : 0, 1);
+
+            NSPoint closePt = NSMakePoint(16.0, tbMidY);
+            NSButton *stdClose = [wJoined standardWindowButton:NSWindowCloseButton];
+            if (stdClose != nil && [stdClose superview] != nil) {
+                NSRect cr = [stdClose convertRect:[stdClose bounds] toView:nil];
+                closePt = NSMakePoint(NSMidX(cr), NSMidY(cr));
+            }
+            dispatchSyntheticClick(wJoined, closePt, 2.0, 3);
+            checkInt("joined_titlebar_close_hides_window", [wJoined isVisible] ? 0 : 1, 1);
+
+            [jBtn release];
+            [jTarget release];
+            [wJoined close];
+            [wJoined release];
+
             [wFullScreen setReleasedWhenClosed:NO];
             [wFullScreen close];
             [wFullSize setReleasedWhenClosed:NO];

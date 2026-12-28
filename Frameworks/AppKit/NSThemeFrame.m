@@ -32,6 +32,7 @@
 #import <AppKit/NSScreen.h>
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSColor.h>
+#import <AppKit/NSControl.h>
 #import <AppKit/NSFont.h>
 #import <AppKit/NSImage.h>
 #import <AppKit/NSToolbarView.h>
@@ -51,6 +52,8 @@ static const CGFloat kEdenTabBarHeight = 28.0;
 @interface NSThemeFrame (EdenJoinedTitlebar)
 - (BOOL)_edenUsesJoinedTitlebar;
 - (void)_edenSyncJoinedTitlebarOverlay;
+- (int)_controlButtonAtPoint:(NSPoint)pt;
+- (NSRect)_titleBarRect;
 - (void)_edenDrawTitlebarChromeInContext:(O2Context *)context
                                   family:(CUIHarmonyThemeFamily)family
                                  appCode:(CUIHarmonyAppearance)appCode
@@ -70,13 +73,27 @@ static const CGFloat kEdenTabBarHeight = 28.0;
 
 - (NSView *)hitTest:(NSPoint)point {
     NSView *sv = [self superview];
-    if ([sv isKindOfClass:[NSThemeFrame class]] && NSPointInRect(point, [self frame])) {
-        NSThemeFrame *tf = (NSThemeFrame *)sv;
-        if ([tf _edenUsesJoinedTitlebar]) {
-            return tf;
+    if (![sv isKindOfClass:[NSThemeFrame class]] || !NSPointInRect(point, [self frame])) {
+        return nil;
+    }
+    NSThemeFrame *tf = (NSThemeFrame *)sv;
+    if (![tf _edenUsesJoinedTitlebar]) {
+        return nil;
+    }
+    /* Window traffic lights always win over app content. */
+    if ([tf _controlButtonAtPoint:point] != 0) {
+        return tf;
+    }
+    /* Pass clicks on interactive app controls in the joined titlebar through to the app;
+     * claim empty titlebar background for native window dragging. */
+    NSView *contentView = [[tf window] contentView];
+    if (contentView != nil) {
+        NSView *hit = [contentView hitTest:point];
+        if (hit != nil && hit != contentView && [hit isKindOfClass:[NSControl class]]) {
+            return nil;
         }
     }
-    return nil;
+    return tf;
 }
 
 - (void)drawRect:(NSRect)dirtyRect {
@@ -844,7 +861,8 @@ static const char kEdenThemeFrameTitlebarOverlayKey = 0;
             [self setNeedsDisplayInRect:titleRect];
         return; // the controls act on release, see mouseUp:
     }
-    if(pos.y > (NSMaxY(_frame) - top)) // in titlebar?
+    if (pos.y > (NSMaxY(_frame) - top) ||
+        ([self _edenUsesJoinedTitlebar] && NSPointInRect(pos, [self _titleBarRect]))) // in titlebar?
         [[self window] requestMove:event];
     else if([[self window] isMovableByWindowBackground])
         [[self window] requestMove:event];
