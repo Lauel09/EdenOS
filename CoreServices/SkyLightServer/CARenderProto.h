@@ -438,8 +438,11 @@ typedef struct ca_msg_desktop_ctrl_rep {
 } ca_msg_desktop_ctrl_rep_t;
 
 /* Cursor bitmap (CA_MSG_CURSOR_SET, one-way): premultiplied RGBA rows,
- * top-left origin, drawn with (hot_x,hot_y) at the pointer.  visible
- * 0xffffffff leaves the current visibility unchanged. */
+ * top-left origin, drawn with (hot_x,hot_y) at the pointer.  visible is a
+ * per-client hide delta: 0 hides once (counts toward the client's hides),
+ * 1 shows once (releases one of that client's hides), and 0xffffffff leaves
+ * cursor visibility unchanged.  The server restores the pointer when a
+ * client with outstanding hides disconnects. */
 #define CA_CURSOR_MAX 32
 
 typedef struct ca_msg_cursor_set_req {

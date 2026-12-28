@@ -274,9 +274,9 @@ with EdenVM(f"{out_dir}/img", out_dir) as vm:
         vm.run(f"kill -9 {child_pid} 2>/dev/null", 5)
 
     # EdenOS-only cursor effect proof: the gate image mirrors the compositor
-    # cursor into the framebuffer.  Capture screenshots before, during and
-    # after CGDisplayHideCursor/CGDisplayShowCursor and require the cursor
-    # pixels to really disappear and come back.
+    # cursor into the framebuffer.  One process hides, waits, then shows the
+    # pointer, and a separate client is killed while hiding; the pointer must
+    # really disappear and come back in both cases.
     cursor_probe = "/usr/local/bin/behistun183-eden-cursor_test"
     vm.qmp.move_abs(400, 250)
     time.sleep(0.5)
@@ -294,26 +294,28 @@ with EdenVM(f"{out_dir}/img", out_dir) as vm:
     def cursor_diff(img):
         return cursor_before.diff_ratio(img, bbox=cursor_box)["diff_pixels"]
 
-    rc, text = vm.run(f"{cursor_probe} hide", 20)
-    Path(gate_out, "cursor-hide.out").write_text(text + "\n")
-    vm.check("cursor_hide_probe",
-             rc == 0 and "FAILS=0" in text and
-             "BEHISTUN-ISSUE183-EDEN-CURSOR-DONE" in text,
-             f"rc={rc} out={text!r}")
-
     def cursor_hidden_ok(img):
         cursor_state["hidden_diff"] = cursor_diff(img)
         return cursor_state["hidden_diff"] >= 20
 
+    # One process hides, waits (while the gate checks the framebuffer), then
+    # shows the cursor again before exiting.
+    one_log = "/tmp/behistun183-cursor-hide-wait-show.log"
+    one_pid = vm.start(f"{cursor_probe} hide-wait-show 4", one_log)
+    one_hidden = vm.wait_until(
+        lambda: "BEHISTUN-ISSUE183-EDEN-CURSOR-HIDDEN" in vm.read(one_log), 8)
     hidden_visually = vm.wait_screen("cursor-hidden.png", cursor_hidden_ok, 8)
+    one_done = vm.wait_until(
+        lambda: "BEHISTUN-ISSUE183-EDEN-CURSOR-DONE" in vm.read(one_log), 12)
+    one_text = vm.read(one_log)
+    Path(gate_out, "cursor-hide-wait-show.out").write_text(one_text + "\n")
+    vm.check("cursor_hide_wait_show_probe",
+             one_hidden and one_done and "FAILS=0" in one_text and
+             "CHECK hide_rc: 0" in one_text and "CHECK show_rc: 0" in one_text and
+             "BEHISTUN-ISSUE183-EDEN-CURSOR-DONE" in one_text,
+             f"pid={one_pid} out={one_text!r}")
     vm.check("cursor_disappears", hidden_visually,
              f"diff_pixels={cursor_state.get('hidden_diff', 0)}")
-    rc, text = vm.run(f"{cursor_probe} show", 20)
-    Path(gate_out, "cursor-show.out").write_text(text + "\n")
-    vm.check("cursor_show_probe",
-             rc == 0 and "FAILS=0" in text and
-             "BEHISTUN-ISSUE183-EDEN-CURSOR-DONE" in text,
-             f"rc={rc} out={text!r}")
 
     def cursor_restored_ok(img):
         cursor_state["restored_diff"] = cursor_diff(img)
@@ -322,6 +324,28 @@ with EdenVM(f"{out_dir}/img", out_dir) as vm:
     restored_visually = vm.wait_screen("cursor-restored.png", cursor_restored_ok, 8)
     vm.check("cursor_returns", restored_visually,
              f"diff_pixels={cursor_state.get('restored_diff', -1)}")
+
+    # A client that hides the pointer and is SIGKILLed must not leave the
+    # compositor cursor hidden: SkyLightServer drops its hide count when the
+    # client connection disappears.
+    kill_log = "/tmp/behistun183-cursor-hide-kill.log"
+    kill_pid = vm.start(f"{cursor_probe} hide-hold", kill_log)
+    kill_hidden = vm.wait_until(
+        lambda: "BEHISTUN-ISSUE183-EDEN-CURSOR-HIDDEN" in vm.read(kill_log), 8)
+    kill_text = vm.read(kill_log)
+    Path(gate_out, "cursor-hide-kill.out").write_text(kill_text + "\n")
+    hidden_before_kill = vm.wait_screen("cursor-hidden-before-kill.png", cursor_hidden_ok, 8)
+    vm.run(f"kill -9 {kill_pid} 2>/dev/null", 5)
+    restored_after_kill = vm.wait_screen("cursor-restored-after-kill.png",
+                                         cursor_restored_ok, 8)
+    vm.check("cursor_hide_kill_probe",
+             kill_hidden and "CHECK hide_rc: 0" in kill_text and
+             "BEHISTUN-ISSUE183-EDEN-CURSOR-HIDDEN" in kill_text,
+             f"pid={kill_pid} out={kill_text!r}")
+    vm.check("cursor_returns_after_kill",
+             hidden_before_kill and restored_after_kill,
+             f"hidden_diff={cursor_state.get('hidden_diff', -1)} "
+             f"restored_diff={cursor_state.get('restored_diff', -1)}")
 
     # Hidden apps cannot show ordinary windows, while shield-level windows are
     # never hidden and can still be shown by a hidden app.

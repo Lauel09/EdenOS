@@ -2334,8 +2334,9 @@ int SLSShowCursor(CGSConnectionID cid)
 {
     if (sls_cursor_hidden > 0)
         sls_cursor_hidden--;
-    if (sls_cursor_hidden == 0)
-        SLSSetCursorVisible(cid, 1);
+    /* Release one hide on the server for every show so the per-client count
+     * there stays in step with this process's hide/show pairs. */
+    SLSSetCursorVisible(cid, 1);
     return kSLSErrorSuccess;
 }
 

@@ -240,6 +240,7 @@ struct sconn {
     sl_notify_interests_t proc_notify;
     int dead;
     int refcnt; /* protected by g_wlock */
+    int cursor_hide_count; /* per-client hides; cleared when the client exits */
 };
 
 static struct sconn *g_conns;
@@ -4422,7 +4423,24 @@ static void handle_win_set_title(mach_port_t reply_port, mach_msg_header_t *h) {
 
 static int g_event_seq;
 
-static void handle_cursor_set(mach_msg_header_t *h) {
+/* Overall pointer visibility is the union of every live connection's hide
+ * count: one client hiding the pointer must not clear another client's hides,
+ * and the pointer returns automatically when a hiding client exits or is
+ * killed (its connection cleanup drops its count). */
+static int cursor_visibility_recompute_locked(void) {
+    int visible = 1;
+    for (struct sconn *c = g_conns; c != NULL; c = c->next) {
+        if (!c->dead && c->cursor_hide_count > 0) {
+            visible = 0;
+            break;
+        }
+    }
+    int changed = (g_cursor_visible != visible);
+    g_cursor_visible = visible;
+    return changed;
+}
+
+static void handle_cursor_set(mach_msg_header_t *h, struct sconn *conn) {
     ca_msg_cursor_set_req_t *req = (ca_msg_cursor_set_req_t *)h;
     if (h->msgh_size < sizeof(*req))
         return;
@@ -4440,8 +4458,21 @@ static void handle_cursor_set(mach_msg_header_t *h) {
         g_cursor_hy = req->hot_y;
         memcpy(g_cursor_bitmap, req->pixels, (size_t)g_cursor_bw * (size_t)g_cursor_bh * 4);
     }
-    if (req->visible != 0xffffffffu)
-        g_cursor_visible = req->visible ? 1 : 0;
+    if (req->visible != 0xffffffffu) {
+        if (conn != NULL) {
+            if (req->visible == 0) {
+                if (conn->cursor_hide_count < 0x7fffffff)
+                    conn->cursor_hide_count++;
+            } else if (conn->cursor_hide_count > 0) {
+                conn->cursor_hide_count--;
+            }
+            (void)cursor_visibility_recompute_locked();
+        } else {
+            /* Messages sent straight to the service port have no client
+             * connection to own the hide; keep the direct set behaviour. */
+            g_cursor_visible = req->visible ? 1 : 0;
+        }
+    }
     cx = g_cursor_x;
     cy = g_cursor_y;
     hx = g_cursor_hx;
@@ -5785,6 +5816,23 @@ static void *cleanup_thread_main(void *arg) {
         }
     }
     a->conn->dead = 1;
+    int cursor_hw_update = 0;
+    int32_t cursor_hw_x = 0, cursor_hw_y = 0, cursor_hw_hx = 0, cursor_hw_hy = 0;
+    int cursor_hw_vis = 1;
+    a->conn->cursor_hide_count = 0;
+    if (cursor_visibility_recompute_locked()) {
+        if (ca_render_server_hw_cursor_available()) {
+            cursor_hw_update = 1;
+            cursor_hw_x = g_cursor_x;
+            cursor_hw_y = g_cursor_y;
+            cursor_hw_hx = g_cursor_hx;
+            cursor_hw_hy = g_cursor_hy;
+            cursor_hw_vis = g_cursor_visible;
+        } else {
+            mark_cursor_dirty(g_cursor_x, g_cursor_y);
+            dirty = 1;
+        }
+    }
     sl_cursor_registry_owner_cleanup(&g_cursor_reg, a->conn->owner_id);
     sl_transition_owner_cleanup(&g_transitions, a->conn->owner_id);
     sl_tap_owner_cleanup(&g_taps, a->conn->owner_id);
@@ -5842,6 +5890,9 @@ static void *cleanup_thread_main(void *arg) {
     for (int i = 0; i < nrel; i++)
         release_win_surface(to_release[i]);
     uint32_t reaped_ctx = ca_render_server_reap_dead_contexts();
+    if (cursor_hw_update)
+        ca_render_server_hw_cursor_update(cursor_hw_x, cursor_hw_y, cursor_hw_hx, cursor_hw_hy,
+                                          cursor_hw_vis);
     if (dirty || reaped_ctx > 0)
         ca_damage_notify();
     uint64_t teardown_us = (uint64_t)((sky_mono_ns() - t0_ns) / 1000LL);
@@ -8046,7 +8097,7 @@ static void dispatch(mach_msg_header_t *h, struct sconn *conn) {
             handle_30005(MACH_PORT_NULL, h, conn);
             break;
         case CA_MSG_CURSOR_SET:
-            handle_cursor_set(h);
+            handle_cursor_set(h, conn);
             break;
         default:
             fprintf(stderr, "W6SKY [EDEN-UNIMPL] one-way id=%d size=%u\n", id, h->msgh_size);

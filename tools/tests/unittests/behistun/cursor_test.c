@@ -8,14 +8,19 @@
  * CGDisplayShowCursor return codes because macOS's deprecated
  * CGCursorIsVisible() is not a reliable hide/show oracle.  This EdenOS-only
  * helper is driven by the gate around real compositor screenshots:
- *   hide: hide the cursor with CGDisplayHideCursor and report its result.
- *   show: show the cursor with CGDisplayShowCursor and report its result.
- * The gate captures the framebuffer before, during and after these calls and
- * checks that the cursor pixels really disappear and come back.
+ *   hide-wait-show [secs]: one process hides the cursor, waits so the gate
+ *                          can capture the hidden framebuffer, then shows it
+ *                          again in the same process.
+ *   hide-hold:             hide the cursor and stay alive until the gate
+ *                          kills the process; the pointer must come back
+ *                          when that client disconnects.
+ *   hide / show:           issue one hide or show call and exit.
  */
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 typedef unsigned int CGDirectDisplayID;
 typedef int32_t CGError;
@@ -33,16 +38,38 @@ static void ck(const char *key, long got, long want) {
 
 int main(int argc, char **argv) {
     setbuf(stdout, NULL);
-    if (argc < 2 || (strcmp(argv[1], "hide") != 0 && strcmp(argv[1], "show") != 0)) {
-        fprintf(stderr, "usage: %s hide|show\n", argv[0]);
+    if (argc < 2) {
+        fprintf(stderr, "usage: %s hide-wait-show [secs] | hide-hold | hide | show\n", argv[0]);
         return 2;
     }
-    if (strcmp(argv[1], "hide") == 0) {
-        CGError rc = CGDisplayHideCursor(kCGNullDirectDisplay);
-        ck("hide_rc", (long)rc, (long)kCGErrorSuccess);
+    if (strcmp(argv[1], "hide-wait-show") == 0) {
+        int wait_secs = argc >= 3 ? atoi(argv[2]) : 3;
+        if (wait_secs < 1)
+            wait_secs = 1;
+        CGError hide_rc = CGDisplayHideCursor(kCGNullDirectDisplay);
+        ck("hide_rc", (long)hide_rc, (long)kCGErrorSuccess);
+        printf("CURSOR_STATE=hidden\n");
+        printf("BEHISTUN-ISSUE183-EDEN-CURSOR-HIDDEN\n");
+        sleep((unsigned)wait_secs);
+        CGError show_rc = CGDisplayShowCursor(kCGNullDirectDisplay);
+        ck("show_rc", (long)show_rc, (long)kCGErrorSuccess);
+        printf("CURSOR_STATE=shown\n");
+    } else if (strcmp(argv[1], "hide-hold") == 0) {
+        CGError hide_rc = CGDisplayHideCursor(kCGNullDirectDisplay);
+        ck("hide_rc", (long)hide_rc, (long)kCGErrorSuccess);
+        printf("CURSOR_STATE=hidden\n");
+        printf("BEHISTUN-ISSUE183-EDEN-CURSOR-HIDDEN\n");
+        for (;;)
+            sleep(60);
+    } else if (strcmp(argv[1], "hide") == 0) {
+        CGError hide_rc = CGDisplayHideCursor(kCGNullDirectDisplay);
+        ck("hide_rc", (long)hide_rc, (long)kCGErrorSuccess);
+    } else if (strcmp(argv[1], "show") == 0) {
+        CGError show_rc = CGDisplayShowCursor(kCGNullDirectDisplay);
+        ck("show_rc", (long)show_rc, (long)kCGErrorSuccess);
     } else {
-        CGError rc = CGDisplayShowCursor(kCGNullDirectDisplay);
-        ck("show_rc", (long)rc, (long)kCGErrorSuccess);
+        fprintf(stderr, "usage: %s hide-wait-show [secs] | hide-hold | hide | show\n", argv[0]);
+        return 2;
     }
     printf("FAILS=%d\n", g_fails);
     printf("BEHISTUN-ISSUE183-EDEN-CURSOR-DONE\n");
