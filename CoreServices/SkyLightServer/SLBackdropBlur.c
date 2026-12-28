@@ -8,6 +8,9 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 
 /* -------------------------------------------------------------------------
  * Canonical EdenOS Harmony NSVisualEffectMaterial presets
@@ -432,14 +435,33 @@ typedef struct sl_backdrop_cache_entry {
     int32_t rx0, ry0, rw, rh;
     int32_t dw, dh;
     int32_t rad_half;
-    uint8_t *buf_a; /* 3 bytes per pixel (R, G, B) */
-    uint8_t *buf_b; /* 3 bytes per pixel (R, G, B) */
+    uint8_t *buf_a; /* 3 bytes per pixel (R, G, B), blurred low-res source */
+    uint8_t *buf_b; /* 3 bytes per pixel (R, G, B), blur/tf scratch */
     size_t cap;
+    uint8_t *out_buf; /* cached final BGRA output for the full visible frame */
+    size_t out_cap;
+    int out_valid;
+    int32_t out_x0, out_y0, out_w, out_h;
+    int32_t out_material;
+    int32_t out_dark;
+    int32_t out_theme_family;
+    float out_scale;
+    float out_blur_r;
+    float out_corner;
+    float out_tint;
+    float out_alpha;
+    int32_t *xmap; /* cached horizontal bilinear taps for out_buf */
+    size_t xmap_cap;
+    uint8_t *hblock; /* cached horizontally upsampled rows for out_buf */
+    size_t hblock_cap;
 } sl_backdrop_cache_entry_t;
 
 static sl_backdrop_cache_entry_t g_bd_cache[SL_BACKDROP_CACHE_SLOTS];
 static uint64_t g_bd_lru_clock = 1;
 static int g_bd_blur_override = -1; /* -1 = read EDEN_BACKDROP_BLUR (default OFF) */
+static uint64_t g_bd_out_hits = 0;
+static uint64_t g_bd_out_misses = 0;
+static uint64_t g_bd_src_misses = 0;
 
 int sl_backdrop_blur_is_enabled(void) {
     if (g_bd_blur_override >= 0)
@@ -451,33 +473,66 @@ int sl_backdrop_blur_is_enabled(void) {
     return 0; /* OFF by default (performance-first EdenOS policy) */
 }
 
+static void bd_cache_entry_free(sl_backdrop_cache_entry_t *e) {
+    if (e == NULL)
+        return;
+    free(e->buf_a);
+    free(e->buf_b);
+    free(e->out_buf);
+    free(e->xmap);
+    free(e->hblock);
+    memset(e, 0, sizeof(*e));
+}
+
 void sl_backdrop_set_blur_enabled(int enabled) {
     g_bd_blur_override = enabled ? 1 : 0;
     if (!enabled) {
-        for (int i = 0; i < SL_BACKDROP_CACHE_SLOTS; i++) {
-            free(g_bd_cache[i].buf_a);
-            free(g_bd_cache[i].buf_b);
-            memset(&g_bd_cache[i], 0, sizeof(g_bd_cache[i]));
-        }
+        for (int i = 0; i < SL_BACKDROP_CACHE_SLOTS; i++)
+            bd_cache_entry_free(&g_bd_cache[i]);
+        g_bd_out_hits = 0;
+        g_bd_out_misses = 0;
+        g_bd_src_misses = 0;
     }
+}
+
+static size_t bd_entry_bytes(const sl_backdrop_cache_entry_t *e) {
+    size_t total = 0;
+    if (e->buf_a != NULL)
+        total += e->cap;
+    if (e->buf_b != NULL)
+        total += e->cap;
+    if (e->out_buf != NULL)
+        total += e->out_cap;
+    if (e->xmap != NULL)
+        total += e->xmap_cap;
+    if (e->hblock != NULL)
+        total += e->hblock_cap;
+    return total;
 }
 
 size_t sl_backdrop_blur_buffer_bytes(void) {
     size_t total = 0;
-    for (int i = 0; i < SL_BACKDROP_CACHE_SLOTS; i++) {
-        if (g_bd_cache[i].buf_a != NULL)
-            total += g_bd_cache[i].cap;
-        if (g_bd_cache[i].buf_b != NULL)
-            total += g_bd_cache[i].cap;
-    }
+    for (int i = 0; i < SL_BACKDROP_CACHE_SLOTS; i++)
+        total += bd_entry_bytes(&g_bd_cache[i]);
     return total;
 }
 
-static sl_backdrop_cache_entry_t *bd_cache_acquire(uint32_t key, size_t need_bytes) {
-    /* Never allow a single slot (2 buffers) to breach the 16 MB global cap. */
-    size_t want_alloc = need_bytes + (need_bytes / 8) + 4096;
-    if (want_alloc * 2u > SL_BACKDROP_CACHE_MAX_BYTES)
+/* Acquire (or recycle) the per-window cache slot.  The low-resolution source
+ * buffers are always budgeted; when the final output/scratch buffers fit in
+ * the 16 MB cap they are cached as well so an unchanged backdrop does not
+ * re-run the transform or bilinear upsample (#149). */
+static sl_backdrop_cache_entry_t *bd_cache_acquire(uint32_t key, size_t need_low, size_t need_out,
+                                                   size_t need_xmap, size_t need_hblock,
+                                                   int *out_enabled) {
+    if (out_enabled != NULL)
+        *out_enabled = 0;
+    size_t low_alloc = need_low + (need_low / 8u) + 4096u;
+    if (low_alloc * 2u > SL_BACKDROP_CACHE_MAX_BYTES)
         return NULL;
+    int use_out = (key != 0 && low_alloc * 2u + need_out + need_xmap + need_hblock <=
+                                   SL_BACKDROP_CACHE_MAX_BYTES);
+    if (!use_out)
+        need_out = need_xmap = need_hblock = 0;
 
     sl_backdrop_cache_entry_t *hit = NULL;
     sl_backdrop_cache_entry_t *victim = &g_bd_cache[0];
@@ -495,71 +550,154 @@ static sl_backdrop_cache_entry_t *bd_cache_acquire(uint32_t key, size_t need_byt
         e->src_hash = 0;
         e->dw = 0;
         e->dh = 0;
+        e->out_valid = 0;
     }
     e->lru_tick = ++g_bd_lru_clock;
-    if (e->cap < need_bytes) {
-        /* Enforce hard <= 16 MB global cache budget by evicting oldest LRU slots. */
-        size_t new_slot_bytes = want_alloc * 2u;
-        size_t cur_slot_bytes = (e->buf_a ? e->cap : 0) + (e->buf_b ? e->cap : 0);
-        while (sl_backdrop_blur_buffer_bytes() - cur_slot_bytes + new_slot_bytes >
-               SL_BACKDROP_CACHE_MAX_BYTES) {
-            sl_backdrop_cache_entry_t *evict = NULL;
-            for (int i = 0; i < SL_BACKDROP_CACHE_SLOTS; i++) {
-                if (&g_bd_cache[i] == e)
-                    continue;
-                if (g_bd_cache[i].buf_a == NULL && g_bd_cache[i].buf_b == NULL)
-                    continue;
-                if (evict == NULL || g_bd_cache[i].lru_tick < evict->lru_tick)
-                    evict = &g_bd_cache[i];
-            }
-            if (evict == NULL)
-                break;
-            free(evict->buf_a);
-            free(evict->buf_b);
-            memset(evict, 0, sizeof(*evict));
-        }
 
-        uint8_t *na = (uint8_t *)realloc(e->buf_a, want_alloc);
-        uint8_t *nb = (uint8_t *)realloc(e->buf_b, want_alloc);
+    if (!use_out && (e->out_buf != NULL || e->xmap != NULL || e->hblock != NULL)) {
+        free(e->out_buf);
+        e->out_buf = NULL;
+        e->out_cap = 0;
+        free(e->xmap);
+        e->xmap = NULL;
+        e->xmap_cap = 0;
+        free(e->hblock);
+        e->hblock = NULL;
+        e->hblock_cap = 0;
+        e->out_valid = 0;
+    }
+    size_t eff_low = e->cap > low_alloc ? e->cap : low_alloc;
+    size_t eff_out = use_out ? (e->out_cap > need_out ? e->out_cap : need_out) : 0;
+    size_t eff_xmap = use_out ? (e->xmap_cap > need_xmap ? e->xmap_cap : need_xmap) : 0;
+    size_t eff_hblock = use_out ? (e->hblock_cap > need_hblock ? e->hblock_cap : need_hblock) : 0;
+    if (use_out && eff_low * 2u + eff_out + eff_xmap + eff_hblock > SL_BACKDROP_CACHE_MAX_BYTES) {
+        /* Existing cached scratch buffers are oversized for this window; drop
+         * them and allocate exactly what is needed below. */
+        free(e->out_buf);
+        e->out_buf = NULL;
+        e->out_cap = 0;
+        free(e->xmap);
+        e->xmap = NULL;
+        e->xmap_cap = 0;
+        free(e->hblock);
+        e->hblock = NULL;
+        e->hblock_cap = 0;
+        e->out_valid = 0;
+        eff_out = need_out;
+        eff_xmap = need_xmap;
+        eff_hblock = need_hblock;
+    }
+    size_t cur_slot_bytes = bd_entry_bytes(e);
+    size_t new_slot_bytes = eff_low * 2u + eff_out + eff_xmap + eff_hblock;
+    if (new_slot_bytes > SL_BACKDROP_CACHE_MAX_BYTES)
+        return NULL;
+    /* Enforce the hard <=16 MB global cache budget by evicting LRU slots. */
+    while (sl_backdrop_blur_buffer_bytes() - cur_slot_bytes + new_slot_bytes >
+           SL_BACKDROP_CACHE_MAX_BYTES) {
+        sl_backdrop_cache_entry_t *evict = NULL;
+        for (int i = 0; i < SL_BACKDROP_CACHE_SLOTS; i++) {
+            if (&g_bd_cache[i] == e || bd_entry_bytes(&g_bd_cache[i]) == 0)
+                continue;
+            if (evict == NULL || g_bd_cache[i].lru_tick < evict->lru_tick)
+                evict = &g_bd_cache[i];
+        }
+        if (evict == NULL)
+            break;
+        bd_cache_entry_free(evict);
+    }
+
+    /* Growing a slot means the cached geometry changed, so the old contents
+     * are dead.  Allocate fresh storage instead of realloc-copying megabytes
+     * of stale pixels on the first full-screen resize (#149). */
+    if (e->cap < low_alloc) {
+        uint8_t *na = (uint8_t *)malloc(low_alloc);
+        uint8_t *nb = (uint8_t *)malloc(low_alloc);
         if (na == NULL || nb == NULL) {
-            if (na != NULL)
-                e->buf_a = na;
-            if (nb != NULL)
-                e->buf_b = nb;
+            free(na);
+            free(nb);
             return NULL;
         }
+        free(e->buf_a);
+        free(e->buf_b);
         e->buf_a = na;
         e->buf_b = nb;
-        e->cap = want_alloc;
+        e->cap = low_alloc;
         e->src_hash = 0;
+        e->out_valid = 0;
     }
+    if (use_out) {
+        if (e->out_cap < need_out) {
+            uint8_t *no = (uint8_t *)malloc(need_out);
+            if (no == NULL)
+                return NULL;
+            free(e->out_buf);
+            e->out_buf = no;
+            e->out_cap = need_out;
+            e->out_valid = 0;
+        }
+        if (e->xmap_cap < need_xmap) {
+            int32_t *nx = (int32_t *)malloc(need_xmap);
+            if (nx == NULL)
+                return NULL;
+            free(e->xmap);
+            e->xmap = nx;
+            e->xmap_cap = need_xmap;
+        }
+        if (e->hblock_cap < need_hblock) {
+            uint8_t *nh = (uint8_t *)malloc(need_hblock);
+            if (nh == NULL)
+                return NULL;
+            free(e->hblock);
+            e->hblock = nh;
+            e->hblock_cap = need_hblock;
+        }
+    }
+    if (out_enabled != NULL)
+        *out_enabled = use_out;
     return e;
 }
 
-/* Fast strided 64-bit FNV-1a hash of the padded framebuffer ROI. */
+/* Fast strided 64-bit hash of the padded framebuffer ROI.  Four independent
+ * accumulator chains break the FNV dependency chain so cache validation stays
+ * cheap even for a full-screen padded ROI (#149). */
 static uint64_t hash_fb_roi(const uint8_t *base, uint32_t stride, int32_t rx0, int32_t ry0,
                             int32_t rx1, int32_t ry1, int32_t rad_half) {
-    uint64_t h = 14695981039346656037ULL;
-    h ^= (uint64_t)(uint32_t)rx0;
-    h *= 1099511628211ULL;
-    h ^= (uint64_t)(uint32_t)ry0;
-    h *= 1099511628211ULL;
-    h ^= (uint64_t)(uint32_t)rx1;
-    h *= 1099511628211ULL;
-    h ^= (uint64_t)(uint32_t)ry1;
-    h *= 1099511628211ULL;
-    h ^= (uint64_t)(uint32_t)rad_half;
-    h *= 1099511628211ULL;
+    uint64_t seed = 14695981039346656037ULL;
+    seed ^= (uint64_t)(uint32_t)rx0 * 0x9E3779B185EBCA87ULL;
+    seed ^= (uint64_t)(uint32_t)ry0 * 0xC2B2AE3D27D4EB4FULL;
+    seed ^= (uint64_t)(uint32_t)rx1 * 0x165667B19E3779F9ULL;
+    seed ^= (uint64_t)(uint32_t)ry1 * 0x85EBCA77C2B2AE63ULL;
+    seed ^= (uint64_t)(uint32_t)rad_half * 0x27D4EB2F165667C5ULL;
 
     int32_t step_y = ((ry1 - ry0) > 64) ? 4 : 2;
     int32_t step_x = ((rx1 - rx0) > 64) ? 4 : 2;
+    int32_t macro = step_x * 4;
+    uint64_t a0 = seed, a1 = seed ^ 0xA5A5A5A5A5A5A5A5ULL;
+    uint64_t a2 = seed ^ 0x5A5A5A5A5A5A5A5AULL, a3 = seed + 0x9E3779B97F4A7C15ULL;
     for (int32_t y = ry0; y < ry1; y += step_y) {
         const uint32_t *row = (const uint32_t *)(base + (size_t)y * stride);
-        for (int32_t x = rx0; x < rx1; x += step_x) {
-            h ^= (uint64_t)row[x];
-            h *= 1099511628211ULL;
+        uint64_t yb = (uint64_t)(uint32_t)y * 0x9E3779B185EBCA87ULL;
+        int32_t x = rx0;
+        for (; x + 3 * step_x < rx1; x += macro) {
+            uint64_t v0 = row[x];
+            uint64_t v1 = row[x + step_x];
+            uint64_t v2 = row[x + 2 * step_x];
+            uint64_t v3 = row[x + 3 * step_x];
+            a0 += v0 + yb;
+            a1 ^= (v1 << 17) | (v1 >> 47);
+            a2 += v2 * 0x9E3779B185EBCA87ULL;
+            a3 ^= v3 + yb;
+        }
+        for (; x < rx1; x += step_x) {
+            a0 += row[x] + yb;
         }
     }
+    uint64_t h = a0 ^ (a1 * 0x9E3779B185EBCA87ULL) ^ (a2 * 0xC2B2AE3D27D4EB4FULL) ^ (a3 + seed);
+    h ^= h >> 33;
+    h *= 0xFF51AFD7ED558CCDULL;
+    h ^= h >> 33;
+    h *= 0xC4CEB9FE1A85EC53ULL;
+    h ^= h >> 33;
     return h ? h : 1ULL;
 }
 
@@ -580,8 +718,33 @@ static void downsample_4x_rgb(const uint8_t *base, uint32_t stride, int32_t rx0,
                                    (const uint32_t *)(base + (size_t)sy2 * stride),
                                    (const uint32_t *)(base + (size_t)sy3 * stride)};
         uint8_t *out = dst + (size_t)dy * (size_t)dw * 3;
+        int full_rows = sy0 + 3 <= max_y;
         for (int32_t dx = 0; dx < dw; dx++) {
             int32_t sx0 = rx0 + dx * 4;
+#if defined(__aarch64__)
+            if (full_rows && sx0 + 3 <= max_x) {
+                uint8x16_t v0 = vld1q_u8((const uint8_t *)(rows[0] + sx0));
+                uint8x16_t v1 = vld1q_u8((const uint8_t *)(rows[1] + sx0));
+                uint8x16_t v2 = vld1q_u8((const uint8_t *)(rows[2] + sx0));
+                uint8x16_t v3 = vld1q_u8((const uint8_t *)(rows[3] + sx0));
+                uint16x8_t h0 = vaddl_u8(vget_low_u8(v0), vget_high_u8(v0));
+                uint16x8_t h1 = vaddl_u8(vget_low_u8(v1), vget_high_u8(v1));
+                uint16x8_t h2 = vaddl_u8(vget_low_u8(v2), vget_high_u8(v2));
+                uint16x8_t h3 = vaddl_u8(vget_low_u8(v3), vget_high_u8(v3));
+                uint16x4_t s0 = vadd_u16(vget_low_u16(h0), vget_high_u16(h0));
+                uint16x4_t s1 = vadd_u16(vget_low_u16(h1), vget_high_u16(h1));
+                uint16x4_t s2 = vadd_u16(vget_low_u16(h2), vget_high_u16(h2));
+                uint16x4_t s3 = vadd_u16(vget_low_u16(h3), vget_high_u16(h3));
+                uint16x4_t sum = vadd_u16(vadd_u16(s0, s1), vadd_u16(s2, s3));
+                uint16x4_t avg = vshr_n_u16(vadd_u16(sum, vdup_n_u16(8u)), 4);
+                uint8x8_t packed = vmovn_u16(vcombine_u16(avg, vdup_n_u16(0)));
+                out[0] = vget_lane_u8(packed, 2);
+                out[1] = vget_lane_u8(packed, 1);
+                out[2] = vget_lane_u8(packed, 0);
+                out += 3;
+                continue;
+            }
+#endif
             int32_t sx1 = sx0 + 1 <= max_x ? sx0 + 1 : max_x;
             int32_t sx2 = sx0 + 2 <= max_x ? sx0 + 2 : max_x;
             int32_t sx3 = sx0 + 3 <= max_x ? sx0 + 3 : max_x;
@@ -644,7 +807,9 @@ static void box_blur_h_rgb(const uint8_t *src, uint8_t *dst, int32_t w, int32_t 
     }
 }
 
-/* O(1)-per-pixel edge-clamped separable vertical box blur pass. */
+/* O(1)-per-pixel edge-clamped separable vertical box blur pass.  Row-major
+ * sliding sums keep source/output access contiguous instead of striding one
+ * column across the whole low-resolution image for each x (#149). */
 static void box_blur_v_rgb(const uint8_t *src, uint8_t *dst, int32_t w, int32_t h, int32_t rad) {
     if (rad <= 0 || h <= 1) {
         memcpy(dst, src, (size_t)w * (size_t)h * 3);
@@ -653,35 +818,447 @@ static void box_blur_v_rgb(const uint8_t *src, uint8_t *dst, int32_t w, int32_t 
     uint32_t diam = (uint32_t)(2 * rad + 1);
     uint32_t inv = (1u << 16) / diam;
     size_t row_bytes = (size_t)w * 3;
+    uint32_t *sums = (uint32_t *)malloc((size_t)w * 3u * sizeof(uint32_t));
+    if (sums == NULL) {
+        memcpy(dst, src, (size_t)w * (size_t)h * 3);
+        return;
+    }
+    uint32_t *sr = sums;
+    uint32_t *sg = sums + (size_t)w;
+    uint32_t *sb = sums + (size_t)w * 2u;
+    const uint8_t *row0 = src;
     for (int32_t x = 0; x < w; x++) {
-        size_t xoff = (size_t)x * 3;
-        const uint8_t *p0 = src + xoff;
-        uint32_t sr = (uint32_t)p0[0] * (uint32_t)(rad + 1);
-        uint32_t sg = (uint32_t)p0[1] * (uint32_t)(rad + 1);
-        uint32_t sb = (uint32_t)p0[2] * (uint32_t)(rad + 1);
-        for (int32_t k = 1; k <= rad; k++) {
-            int32_t ky = k < h ? k : h - 1;
-            const uint8_t *pk = src + (size_t)ky * row_bytes + xoff;
-            sr += pk[0];
-            sg += pk[1];
-            sb += pk[2];
+        sr[x] = (uint32_t)row0[(size_t)x * 3u] * (uint32_t)(rad + 1);
+        sg[x] = (uint32_t)row0[(size_t)x * 3u + 1u] * (uint32_t)(rad + 1);
+        sb[x] = (uint32_t)row0[(size_t)x * 3u + 2u] * (uint32_t)(rad + 1);
+    }
+    for (int32_t k = 1; k <= rad; k++) {
+        int32_t ky = k < h ? k : h - 1;
+        const uint8_t *pk = src + (size_t)ky * row_bytes;
+        for (int32_t x = 0; x < w; x++) {
+            sr[x] += pk[(size_t)x * 3u];
+            sg[x] += pk[(size_t)x * 3u + 1u];
+            sb[x] += pk[(size_t)x * 3u + 2u];
         }
-        for (int32_t y = 0; y < h; y++) {
-            uint8_t *o = dst + (size_t)y * row_bytes + xoff;
-            o[0] = (uint8_t)((sr * inv + 32768u) >> 16);
-            o[1] = (uint8_t)((sg * inv + 32768u) >> 16);
-            o[2] = (uint8_t)((sb * inv + 32768u) >> 16);
-            int32_t y_add = y + rad + 1;
-            if (y_add >= h)
-                y_add = h - 1;
-            int32_t y_sub = y - rad;
-            if (y_sub < 0)
-                y_sub = 0;
-            const uint8_t *pa = src + (size_t)y_add * row_bytes + xoff;
-            const uint8_t *ps = src + (size_t)y_sub * row_bytes + xoff;
-            sr += pa[0] - ps[0];
-            sg += pa[1] - ps[1];
-            sb += pa[2] - ps[2];
+    }
+    for (int32_t y = 0; y < h; y++) {
+        uint8_t *o = dst + (size_t)y * row_bytes;
+        int32_t y_add = y + rad + 1;
+        if (y_add >= h)
+            y_add = h - 1;
+        int32_t y_sub = y - rad;
+        if (y_sub < 0)
+            y_sub = 0;
+        const uint8_t *pa = src + (size_t)y_add * row_bytes;
+        const uint8_t *ps = src + (size_t)y_sub * row_bytes;
+        for (int32_t x = 0; x < w; x++) {
+            size_t xo = (size_t)x * 3u;
+            uint32_t r = sr[x];
+            uint32_t g = sg[x];
+            uint32_t b = sb[x];
+            o[xo] = (uint8_t)((r * inv + 32768u) >> 16);
+            o[xo + 1u] = (uint8_t)((g * inv + 32768u) >> 16);
+            o[xo + 2u] = (uint8_t)((b * inv + 32768u) >> 16);
+            sr[x] = r + pa[xo] - ps[xo];
+            sg[x] = g + pa[xo + 1u] - ps[xo + 1u];
+            sb[x] = b + pa[xo + 2u] - ps[xo + 2u];
+        }
+    }
+    free(sums);
+}
+
+static void sl_blur_transform_lowres(const uint8_t *src, int32_t count,
+                                     const sl_backdrop_preset_t *preset, int dark_mode,
+                                     float tint_opacity_override, uint8_t *dst) {
+    float sat = preset->saturation;
+    float tint_a = (tint_opacity_override >= 0.0f)
+                       ? sl_clampf(tint_opacity_override, 0.0f, 1.0f)
+                       : (dark_mode ? preset->dark_tint_alpha : preset->light_tint_alpha);
+    float tr = (float)(dark_mode ? preset->dark_r : preset->light_r);
+    float tg = (float)(dark_mode ? preset->dark_g : preset->light_g);
+    float tb = (float)(dark_mode ? preset->dark_b : preset->light_b);
+    float inv_tint = 1.0f - tint_a;
+
+    /* Collapse saturation, luminance calibration and tint into one fixed-point
+     * 16.16 linear transform.  Doing this arithmetic per output pixel in
+     * floating point with lroundf() is what made a full-window backdrop
+     * recomposite take tens of milliseconds; integer multiplies keep the same
+     * image while avoiding float conversions in the upsample loop. */
+    int32_t k_r = (int32_t)lroundf(((1.0f - sat) + sat * 0.2126f) * 65536.0f);
+    int32_t k_g = (int32_t)lroundf((sat * 0.7152f) * 65536.0f);
+    int32_t k_b = (int32_t)lroundf((sat * 0.0722f) * 65536.0f);
+    float scale_r = dark_mode ? 0.90f : 0.95f;
+    float scale_g = dark_mode ? 0.90f : 0.95f;
+    float scale_b = dark_mode ? 0.92f : 0.95f;
+    int32_t add_r_fp = (int32_t)lroundf((dark_mode ? 0.0f : 12.0f) * 65536.0f);
+    int32_t add_g_fp = (int32_t)lroundf((dark_mode ? 0.0f : 12.0f) * 65536.0f);
+    int32_t add_b_fp = (int32_t)lroundf((dark_mode ? 0.0f : 13.0f) * 65536.0f);
+    int32_t cf_rr = (int32_t)lroundf((float)k_r * scale_r);
+    int32_t cf_rg = (int32_t)lroundf((float)k_g * scale_r);
+    int32_t cf_rb = (int32_t)lroundf((float)k_b * scale_r);
+    int32_t cf_gr = (int32_t)lroundf((float)k_r * scale_g);
+    int32_t cf_gg = (int32_t)lroundf((float)k_g * scale_g);
+    int32_t cf_gb = (int32_t)lroundf((float)k_b * scale_g);
+    int32_t cf_br = (int32_t)lroundf((float)k_r * scale_b);
+    int32_t cf_bg = (int32_t)lroundf((float)k_g * scale_b);
+    int32_t cf_bb = (int32_t)lroundf((float)k_b * scale_b);
+    int32_t inv_tint_fp = (int32_t)lroundf(inv_tint * 65536.0f);
+    int32_t tint_r_fp = (int32_t)lroundf(tr * tint_a * 65536.0f);
+    int32_t tint_g_fp = (int32_t)lroundf(tg * tint_a * 65536.0f);
+    int32_t tint_b_fp = (int32_t)lroundf(tb * tint_a * 65536.0f);
+
+    for (int32_t i = 0; i < count; i++) {
+        const uint8_t *sp = src + (size_t)i * 3u;
+        int32_t r = sp[0];
+        int32_t g = sp[1];
+        int32_t b = sp[2];
+        int32_t vr = (cf_rr * r + cf_rg * g + cf_rb * b + add_r_fp + 32768) >> 16;
+        int32_t vg = (cf_gr * r + cf_gg * g + cf_gb * b + add_g_fp + 32768) >> 16;
+        int32_t vb = (cf_br * r + cf_bg * g + cf_bb * b + add_b_fp + 32768) >> 16;
+        if (vr < 0)
+            vr = 0;
+        else if (vr > 255)
+            vr = 255;
+        if (vg < 0)
+            vg = 0;
+        else if (vg > 255)
+            vg = 255;
+        if (vb < 0)
+            vb = 0;
+        else if (vb > 255)
+            vb = 255;
+        int32_t or_ = (vr * inv_tint_fp + tint_r_fp + 32768) >> 16;
+        int32_t og = (vg * inv_tint_fp + tint_g_fp + 32768) >> 16;
+        int32_t ob = (vb * inv_tint_fp + tint_b_fp + 32768) >> 16;
+        if (or_ < 0)
+            or_ = 0;
+        else if (or_ > 255)
+            or_ = 255;
+        if (og < 0)
+            og = 0;
+        else if (og > 255)
+            og = 255;
+        if (ob < 0)
+            ob = 0;
+        else if (ob > 255)
+            ob = 255;
+        uint8_t *dp = dst + (size_t)i * 3u;
+        dp[0] = (uint8_t)or_;
+        dp[1] = (uint8_t)og;
+        dp[2] = (uint8_t)ob;
+    }
+}
+
+/* Precompute horizontal bilinear taps in output pixels, then expand each
+ * low-resolution row once.  Every expanded row is reused by the 4 output
+ * rows that share it, cutting horizontal upsample work by ~4x. */
+static inline void sl_blur_prep_scalar_pixel(uint8_t *dr, uint8_t *dg, uint8_t *db, int32_t x,
+                                             const uint8_t *sr, int32_t xi0, int32_t xi1,
+                                             int32_t tw) {
+    int32_t ti = 256 - tw;
+    dr[x] = (uint8_t)((sr[(size_t)xi0 * 3u] * ti + sr[(size_t)xi1 * 3u] * tw + 128) >> 8);
+    dg[x] = (uint8_t)((sr[(size_t)xi0 * 3u + 1u] * ti + sr[(size_t)xi1 * 3u + 1u] * tw + 128) >> 8);
+    db[x] = (uint8_t)((sr[(size_t)xi0 * 3u + 2u] * ti + sr[(size_t)xi1 * 3u + 2u] * tw + 128) >> 8);
+}
+
+/* Precompute horizontal bilinear taps in output pixels, then expand each
+ * low-resolution row once.  Every expanded row is reused by the 4 output
+ * rows that share it, cutting horizontal upsample work by ~4x.  Interior
+ * 4-pixel groups share a fixed fractional phase, so aarch64 expands four
+ * output pixels at once with NEON table gathers (#149). */
+static void sl_blur_prepare_hblock(const uint8_t *restrict tf, int32_t dw, int32_t dh, int32_t rx0,
+                                   int32_t ox, int32_t vw, int32_t *restrict xmap,
+                                   uint8_t *restrict hblock) {
+    int32_t dw_m1 = (dw > 1) ? (dw - 1) : 0;
+    int32_t *xi0 = xmap;
+    int32_t *xi1 = xmap + vw;
+    int32_t *xw = xmap + (size_t)vw * 2u;
+    for (int32_t x = 0; x < vw; x++) {
+        int32_t fx8 = (ox + x - rx0) * 2 - 3;
+        if (fx8 < 0)
+            fx8 = 0;
+        int32_t fx8_max = dw_m1 * 8;
+        if (fx8 > fx8_max)
+            fx8 = fx8_max;
+        int32_t ix0 = fx8 >> 3;
+        int32_t ix1 = (ix0 + 1 < dw) ? (ix0 + 1) : dw_m1;
+        xi0[x] = ix0;
+        xi1[x] = ix1;
+        xw[x] = (fx8 & 7) << 5;
+    }
+    size_t plane = (size_t)vw * (size_t)dh;
+    uint8_t *hr = hblock;
+    uint8_t *hg = hblock + plane;
+    uint8_t *hb = hblock + plane * 2u;
+
+    int32_t x_start = 0;
+    while (x_start < vw && (ox + x_start - rx0) * 2 - 3 < 0)
+        x_start++;
+    int32_t blocks = 0;
+    int32_t q0 = 0;
+#if defined(__aarch64__)
+    int32_t phase = 0;
+    if (x_start + 4 <= vw) {
+        int32_t f0 = (ox + x_start - rx0) * 2 - 3;
+        q0 = f0 >> 3;
+        phase = f0 & 7;
+        int32_t fx8_max = dw_m1 * 8;
+        while (x_start + (blocks + 1) * 4 <= vw && f0 + 2 * (4 * blocks + 3) <= fx8_max &&
+               (q0 + blocks) * 3 + 16 <= dw * 3)
+            blocks++;
+    }
+    uint8x16_t li = vdupq_n_u8(0);
+    uint8x16_t ri = vdupq_n_u8(0);
+    uint16x8_t wll = vdupq_n_u16(0), wlh = vdupq_n_u16(0);
+    uint16x8_t wrl = vdupq_n_u16(0), wrh = vdupq_n_u16(0);
+    const uint16x8_t v128 = vdupq_n_u16(128u);
+    if (blocks > 0) {
+        uint8_t li_arr[16] = {0};
+        uint8_t ri_arr[16] = {0};
+        uint16_t wl_arr[16] = {0};
+        uint16_t wr_arr[16] = {0};
+        for (int32_t k = 0; k < 4; k++) {
+            int32_t fk = phase + 2 * k;
+            int32_t a = fk >> 3;
+            int32_t b = a + 1;
+            int32_t tw = (fk & 7) << 5;
+            for (int32_t c = 0; c < 3; c++) {
+                int32_t lane = c * 4 + k;
+                li_arr[lane] = (uint8_t)(a * 3 + c);
+                ri_arr[lane] = (uint8_t)(b * 3 + c);
+                wl_arr[lane] = (uint16_t)(256 - tw);
+                wr_arr[lane] = (uint16_t)tw;
+            }
+        }
+        li = vld1q_u8(li_arr);
+        ri = vld1q_u8(ri_arr);
+        wll = vld1q_u16(wl_arr);
+        wlh = vld1q_u16(wl_arr + 8);
+        wrl = vld1q_u16(wr_arr);
+        wrh = vld1q_u16(wr_arr + 8);
+    }
+#endif
+    for (int32_t iy = 0; iy < dh; iy++) {
+        const uint8_t *restrict sr = tf + (size_t)iy * (size_t)dw * 3u;
+        uint8_t *restrict dr = hr + (size_t)iy * (size_t)vw;
+        uint8_t *restrict dg = hg + (size_t)iy * (size_t)vw;
+        uint8_t *restrict db = hb + (size_t)iy * (size_t)vw;
+        int32_t x = 0;
+#if defined(__aarch64__)
+        for (; x < x_start; x++)
+            sl_blur_prep_scalar_pixel(dr, dg, db, x, sr, xi0[x], xi1[x], xw[x]);
+        for (int32_t b = 0; b < blocks; b++, x += 4) {
+            const uint8_t *sp = sr + (size_t)(q0 + b) * 3u;
+            uint8x16_t srcv = vld1q_u8(sp);
+            uint8x16_t lv = vqtbl1q_u8(srcv, li);
+            uint8x16_t rv = vqtbl1q_u8(srcv, ri);
+            uint16x8_t l0 = vmovl_u8(vget_low_u8(lv));
+            uint16x8_t r0 = vmovl_u8(vget_low_u8(rv));
+            uint16x8_t l1 = vmovl_u8(vget_high_u8(lv));
+            uint16x8_t r1 = vmovl_u8(vget_high_u8(rv));
+            uint16x8_t s0 =
+                vshrq_n_u16(vaddq_u16(vaddq_u16(vmulq_u16(l0, wll), vmulq_u16(r0, wrl)), v128), 8);
+            uint16x8_t s1 =
+                vshrq_n_u16(vaddq_u16(vaddq_u16(vmulq_u16(l1, wlh), vmulq_u16(r1, wrh)), v128), 8);
+            uint8x16_t out = vcombine_u8(vmovn_u16(s0), vmovn_u16(s1));
+            uint32x4_t u32 = vreinterpretq_u32_u8(out);
+            uint32_t r4 = vgetq_lane_u32(u32, 0);
+            uint32_t g4 = vgetq_lane_u32(u32, 1);
+            uint32_t b4 = vgetq_lane_u32(u32, 2);
+            memcpy(dr + x, &r4, sizeof(r4));
+            memcpy(dg + x, &g4, sizeof(g4));
+            memcpy(db + x, &b4, sizeof(b4));
+        }
+#endif
+        for (; x < vw; x++)
+            sl_blur_prep_scalar_pixel(dr, dg, db, x, sr, xi0[x], xi1[x], xw[x]);
+    }
+}
+
+/* Render the transformed, bilinear-upsampled and rounded-corner-masked output
+ * for a rectangle into a packed BGRA buffer (top byte = coverage*alpha). */
+static void sl_blur_render_packed(const uint8_t *restrict hblock, int32_t dh, int32_t ry0,
+                                  int32_t ox, int32_t oy, int32_t vw, int32_t vh, int32_t wx,
+                                  int32_t wy, int32_t ww, int32_t wh, float corner_radius,
+                                  float window_alpha, uint32_t *restrict out, uint8_t *apply_base,
+                                  uint32_t apply_stride, sl_clip_rect_t apply_vis) {
+    int32_t dh_m1 = (dh > 1) ? (dh - 1) : 0;
+    size_t plane = (size_t)vw * (size_t)dh;
+    const uint8_t *restrict hr = hblock;
+    const uint8_t *restrict hg = hblock + plane;
+    const uint8_t *restrict hb = hblock + plane * 2u;
+    float cx = (float)wx + (float)ww * 0.5f;
+    float cy = (float)wy + (float)wh * 0.5f;
+    float hw = (float)ww * 0.5f;
+    float hh = (float)wh * 0.5f;
+    float cr = corner_radius;
+    if (cr < 0.0f)
+        cr = 0.0f;
+    if (cr > hw)
+        cr = hw;
+    if (cr > hh)
+        cr = hh;
+    int32_t cr_band = (cr > 0.5f) ? ((int32_t)ceilf(cr) + 2) : 0;
+    float win_a = sl_clampf(window_alpha, 0.0f, 1.0f);
+    int32_t win_a_u8 = (int32_t)lroundf(win_a * 255.0f);
+
+    for (int32_t row = 0; row < vh; row++) {
+        int32_t py = oy + row;
+        int32_t fy8 = (py - ry0) * 2 - 3;
+        if (fy8 < 0)
+            fy8 = 0;
+        int32_t fy8_max = dh_m1 * 8;
+        if (fy8 > fy8_max)
+            fy8 = fy8_max;
+        int32_t iy0 = fy8 >> 3;
+        int32_t iy1 = (iy0 + 1 < dh) ? (iy0 + 1) : dh_m1;
+        int32_t wy_i = (fy8 & 7) << 5;
+        int32_t wy_inv = 256 - wy_i;
+
+        const uint8_t *restrict r0 = hr + (size_t)iy0 * (size_t)vw;
+        const uint8_t *restrict r1 = hr + (size_t)iy1 * (size_t)vw;
+        const uint8_t *restrict g0 = hg + (size_t)iy0 * (size_t)vw;
+        const uint8_t *restrict g1 = hg + (size_t)iy1 * (size_t)vw;
+        const uint8_t *restrict b0 = hb + (size_t)iy0 * (size_t)vw;
+        const uint8_t *restrict b1 = hb + (size_t)iy1 * (size_t)vw;
+        uint32_t *restrict drow = out + (size_t)row * (size_t)vw;
+        int in_y_corner = (cr_band > 0) && ((py - wy) < cr_band || (wy + wh - 1 - py) < cr_band);
+        int apply_row = (apply_base != NULL && py >= apply_vis.y0 && py < apply_vis.y1);
+        int32_t ax0 = 0, ax1 = 0;
+        uint32_t *abase = NULL;
+        if (apply_row) {
+            ax0 = apply_vis.x0 > ox ? apply_vis.x0 - ox : 0;
+            ax1 = apply_vis.x1 < ox + vw ? apply_vis.x1 - ox : vw;
+            if (ax0 >= ax1) {
+                apply_row = 0;
+            } else {
+                abase = (uint32_t *)(apply_base + (size_t)py * apply_stride) + ox;
+            }
+        }
+
+        if (!in_y_corner && win_a_u8 >= 255) {
+            int32_t x = 0;
+#if defined(__aarch64__)
+            const uint16_t wi = (uint16_t)wy_inv, wj = (uint16_t)wy_i;
+            const uint16x8_t v128 = vdupq_n_u16(128u);
+            const uint8x16_t va = vdupq_n_u8(255u);
+            for (; x + 16 <= vw; x += 16) {
+                uint8x16_t vr0 = vld1q_u8(r0 + x), vr1 = vld1q_u8(r1 + x);
+                uint8x16_t vg0 = vld1q_u8(g0 + x), vg1 = vld1q_u8(g1 + x);
+                uint8x16_t vb0 = vld1q_u8(b0 + x), vb1 = vld1q_u8(b1 + x);
+                uint16x8_t rlo = vaddq_u16(vmulq_n_u16(vmovl_u8(vget_low_u8(vr0)), wi),
+                                           vmulq_n_u16(vmovl_u8(vget_low_u8(vr1)), wj));
+                uint16x8_t rhi = vaddq_u16(vmulq_n_u16(vmovl_u8(vget_high_u8(vr0)), wi),
+                                           vmulq_n_u16(vmovl_u8(vget_high_u8(vr1)), wj));
+                uint16x8_t glo = vaddq_u16(vmulq_n_u16(vmovl_u8(vget_low_u8(vg0)), wi),
+                                           vmulq_n_u16(vmovl_u8(vget_low_u8(vg1)), wj));
+                uint16x8_t ghi = vaddq_u16(vmulq_n_u16(vmovl_u8(vget_high_u8(vg0)), wi),
+                                           vmulq_n_u16(vmovl_u8(vget_high_u8(vg1)), wj));
+                uint16x8_t blo = vaddq_u16(vmulq_n_u16(vmovl_u8(vget_low_u8(vb0)), wi),
+                                           vmulq_n_u16(vmovl_u8(vget_low_u8(vb1)), wj));
+                uint16x8_t bhi = vaddq_u16(vmulq_n_u16(vmovl_u8(vget_high_u8(vb0)), wi),
+                                           vmulq_n_u16(vmovl_u8(vget_high_u8(vb1)), wj));
+                uint8x16_t rr = vcombine_u8(vmovn_u16(vshrq_n_u16(vaddq_u16(rlo, v128), 8)),
+                                            vmovn_u16(vshrq_n_u16(vaddq_u16(rhi, v128), 8)));
+                uint8x16_t gg = vcombine_u8(vmovn_u16(vshrq_n_u16(vaddq_u16(glo, v128), 8)),
+                                            vmovn_u16(vshrq_n_u16(vaddq_u16(ghi, v128), 8)));
+                uint8x16_t bb = vcombine_u8(vmovn_u16(vshrq_n_u16(vaddq_u16(blo, v128), 8)),
+                                            vmovn_u16(vshrq_n_u16(vaddq_u16(bhi, v128), 8)));
+                uint8x16x4_t st;
+                st.val[0] = bb;
+                st.val[1] = gg;
+                st.val[2] = rr;
+                st.val[3] = va;
+                vst4q_u8((uint8_t *)(drow + x), st);
+            }
+#endif
+            for (; x < vw; x++) {
+                int32_t rr = (r0[x] * wy_inv + r1[x] * wy_i + 128) >> 8;
+                int32_t gg = (g0[x] * wy_inv + g1[x] * wy_i + 128) >> 8;
+                int32_t bb = (b0[x] * wy_inv + b1[x] * wy_i + 128) >> 8;
+                drow[x] = (255u << 24) | ((uint32_t)rr << 16) | ((uint32_t)gg << 8) | (uint32_t)bb;
+            }
+            if (apply_row)
+                memcpy(abase + ax0, drow + ax0, (size_t)(ax1 - ax0) * 4u);
+            continue;
+        }
+        for (int32_t x = 0; x < vw; x++) {
+            int32_t px = ox + x;
+            int32_t eff_a = win_a_u8;
+            if (in_y_corner && ((px - wx) < cr_band || (wx + ww - 1 - px) < cr_band)) {
+                float d = rounded_rect_sdf((float)px + 0.5f, (float)py + 0.5f, cx, cy, hw, hh, cr);
+                float cov = sl_clampf(0.5f - d, 0.0f, 1.0f);
+                if (cov <= 0.002f) {
+                    drow[x] = 0;
+                    continue;
+                }
+                eff_a = (int32_t)lroundf(cov * win_a * 255.0f);
+                if (eff_a <= 0) {
+                    drow[x] = 0;
+                    continue;
+                }
+            }
+            int32_t rr = (r0[x] * wy_inv + r1[x] * wy_i + 128) >> 8;
+            int32_t gg = (g0[x] * wy_inv + g1[x] * wy_i + 128) >> 8;
+            int32_t bb = (b0[x] * wy_inv + b1[x] * wy_i + 128) >> 8;
+            drow[x] =
+                ((uint32_t)eff_a << 24) | ((uint32_t)rr << 16) | ((uint32_t)gg << 8) | (uint32_t)bb;
+        }
+        if (apply_row) {
+            for (int32_t ax = ax0; ax < ax1; ax++) {
+                uint32_t p = drow[ax];
+                uint32_t a = p >> 24;
+                if (a == 0u)
+                    continue;
+                if (a >= 255u)
+                    abase[ax] = p;
+                else
+                    abase[ax] = blend_straight_over_bgra(abase[ax], (p >> 16) & 0xffu,
+                                                         (p >> 8) & 0xffu, p & 0xffu, a);
+            }
+        }
+    }
+}
+
+/* Apply the cached packed blur output to the damaged sub-rect only. */
+static void sl_blur_apply_cached(uint8_t *base, uint32_t stride, const uint32_t *out, int32_t out_w,
+                                 int32_t out_x0, int32_t out_y0, sl_clip_rect_t vis, int32_t wy,
+                                 int32_t ww, int32_t wh, float corner_radius, float window_alpha) {
+    float hw = (float)ww * 0.5f;
+    float hh = (float)wh * 0.5f;
+    float cr = corner_radius;
+    if (cr < 0.0f)
+        cr = 0.0f;
+    if (cr > hw)
+        cr = hw;
+    if (cr > hh)
+        cr = hh;
+    int32_t cr_band = (cr > 0.5f) ? ((int32_t)ceilf(cr) + 2) : 0;
+    float win_a = sl_clampf(window_alpha, 0.0f, 1.0f);
+    int32_t win_a_u8 = (int32_t)lroundf(win_a * 255.0f);
+    int32_t n = vis.x1 - vis.x0;
+    if (n <= 0)
+        return;
+    for (int32_t py = vis.y0; py < vis.y1; py++) {
+        const uint32_t *srow =
+            out + (size_t)(py - out_y0) * (size_t)out_w + (size_t)(vis.x0 - out_x0);
+        uint32_t *drow = (uint32_t *)(base + (size_t)py * stride) + vis.x0;
+        int in_y_corner = (cr_band > 0) && ((py - wy) < cr_band || (wy + wh - 1 - py) < cr_band);
+        if (!in_y_corner && win_a_u8 >= 255) {
+            memcpy(drow, srow, (size_t)n * 4u);
+            continue;
+        }
+        for (int32_t x = 0; x < n; x++) {
+            uint32_t p = srow[x];
+            uint32_t a = p >> 24;
+            if (a == 0u)
+                continue;
+            if (a >= 255u) {
+                drow[x] = p;
+            } else {
+                drow[x] = blend_straight_over_bgra(drow[x], (p >> 16) & 0xffu, (p >> 8) & 0xffu,
+                                                   p & 0xffu, a);
+            }
         }
     }
 }
@@ -698,7 +1275,10 @@ void sl_backdrop_apply_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h, uint32_
 
     sl_clip_rect_t screen = {0, 0, (int32_t)fb_w, (int32_t)fb_h};
     sl_clip_rect_t wrect = {wx, wy, wx + ww, wy + wh};
-    sl_clip_rect_t vis = sl_clip_intersect(sl_clip_intersect(dirty, wrect), screen);
+    sl_clip_rect_t fvis = sl_clip_intersect(wrect, screen);
+    if (fvis.x0 >= fvis.x1 || fvis.y0 >= fvis.y1)
+        return;
+    sl_clip_rect_t vis = sl_clip_intersect(dirty, fvis);
     if (vis.x0 >= vis.x1 || vis.y0 >= vis.y1)
         return;
 
@@ -774,41 +1354,52 @@ void sl_backdrop_apply_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h, uint32_
     int32_t rad_qtr = sl_backdrop_blur_quarter_radius(blur_r);
     int32_t pad = sl_backdrop_blur_pad(blur_r);
 
-    /* Padded source ROI clamped strictly to framebuffer (zero edge bleed). */
-    int32_t rx0 = vis.x0 - pad;
+    /* Padded source ROI around the full visible frame, clamped strictly to the
+     * framebuffer (zero edge bleed).  Caching uses the full frame so unchanged
+     * backdrops can reuse one complete blurred result across partial clips. */
+    int32_t rx0 = fvis.x0 - pad;
     if (rx0 < 0)
         rx0 = 0;
-    int32_t ry0 = vis.y0 - pad;
+    int32_t ry0 = fvis.y0 - pad;
     if (ry0 < 0)
         ry0 = 0;
-    int32_t rx1 = vis.x1 + pad;
+    int32_t rx1 = fvis.x1 + pad;
     if (rx1 > (int32_t)fb_w)
         rx1 = (int32_t)fb_w;
-    int32_t ry1 = vis.y1 + pad;
+    int32_t ry1 = fvis.y1 + pad;
     if (ry1 > (int32_t)fb_h)
         ry1 = (int32_t)fb_h;
     int32_t rw = rx1 - rx0;
     int32_t rh = ry1 - ry0;
     if (rw <= 0 || rh <= 0)
         return;
-
     int32_t dw = (rw + 3) / 4;
     int32_t dh = (rh + 3) / 4;
     if (dw < 1)
         dw = 1;
     if (dh < 1)
         dh = 1;
-    size_t need = (size_t)dw * (size_t)dh * 3;
-    sl_backdrop_cache_entry_t *ce = bd_cache_acquire(cache_key, need);
+    int32_t fvw = fvis.x1 - fvis.x0;
+    int32_t fvh = fvis.y1 - fvis.y0;
+    size_t need_low = (size_t)dw * (size_t)dh * 3u;
+    size_t need_out = (size_t)fvw * (size_t)fvh * 4u;
+    size_t need_xmap = (size_t)fvw * 3u * sizeof(int32_t);
+    size_t need_hblock = (size_t)fvw * (size_t)dh * 3u;
+    int cache_out = 0;
+    sl_backdrop_cache_entry_t *ce =
+        bd_cache_acquire(cache_key, need_low, need_out, need_xmap, need_hblock, &cache_out);
     if (ce == NULL)
         return;
 
-    uint64_t h = hash_fb_roi(base, stride, rx0, ry0, rx1, ry1, rad_qtr);
-    int cache_hit =
-        (cache_key != 0 && ce->src_hash == h && ce->rx0 == rx0 && ce->ry0 == ry0 && ce->rw == rw &&
-         ce->rh == rh && ce->dw == dw && ce->dh == dh && ce->rad_half == rad_qtr);
-
-    if (!cache_hit) {
+    uint64_t h = 0;
+    int low_hit = 0;
+    if (cache_key != 0) {
+        h = hash_fb_roi(base, stride, rx0, ry0, rx1, ry1, rad_qtr);
+        low_hit = (ce->src_hash == h && ce->rx0 == rx0 && ce->ry0 == ry0 && ce->rw == rw &&
+                   ce->rh == rh && ce->dw == dw && ce->dh == dh && ce->rad_half == rad_qtr);
+    }
+    if (!low_hit) {
+        g_bd_src_misses++;
         downsample_4x_rgb(base, stride, rx0, ry0, rx1, ry1, ce->buf_a, dw, dh);
         /* 2-pass separable box blur at 4x downsample (fast & smooth Gaussian approx). */
         int32_t r1 = rad_qtr;
@@ -817,7 +1408,6 @@ void sl_backdrop_apply_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h, uint32_
         box_blur_v_rgb(ce->buf_b, ce->buf_a, dw, dh, r1);
         box_blur_h_rgb(ce->buf_a, ce->buf_b, dw, dh, r2);
         box_blur_v_rgb(ce->buf_b, ce->buf_a, dw, dh, r2);
-
         ce->src_hash = h;
         ce->rx0 = rx0;
         ce->ry0 = ry0;
@@ -826,46 +1416,65 @@ void sl_backdrop_apply_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h, uint32_
         ce->dw = dw;
         ce->dh = dh;
         ce->rad_half = rad_qtr;
+        ce->out_valid = 0;
     }
 
-    const uint8_t *blurred = ce->buf_a;
-    float sat = preset.saturation;
-    float tint_a = (tint_opacity_override >= 0.0f)
-                       ? sl_clampf(tint_opacity_override, 0.0f, 1.0f)
-                       : (dark_mode ? preset.dark_tint_alpha : preset.light_tint_alpha);
-    float tr = (float)(dark_mode ? preset.dark_r : preset.light_r);
-    float tg = (float)(dark_mode ? preset.dark_g : preset.light_g);
-    float tb = (float)(dark_mode ? preset.dark_b : preset.light_b);
-    float inv_tint = 1.0f - tint_a;
+    int theme_family = sl_backdrop_get_harmony_theme_family();
+    if (cache_out) {
+        int out_hit = (cache_key != 0 && ce->out_valid && ce->out_x0 == fvis.x0 &&
+                       ce->out_y0 == fvis.y0 && ce->out_w == fvw && ce->out_h == fvh &&
+                       ce->out_material == material && ce->out_dark == dark_mode &&
+                       ce->out_theme_family == theme_family && ce->out_scale == scale &&
+                       ce->out_blur_r == blur_r && ce->out_corner == corner_radius &&
+                       ce->out_tint == tint_opacity_override && ce->out_alpha == window_alpha);
+        if (!out_hit) {
+            g_bd_out_misses++;
+            sl_blur_transform_lowres(ce->buf_a, dw * dh, &preset, dark_mode, tint_opacity_override,
+                                     ce->buf_b);
+            sl_blur_prepare_hblock(ce->buf_b, dw, dh, rx0, fvis.x0, fvw, ce->xmap, ce->hblock);
+            sl_blur_render_packed(ce->hblock, dh, ry0, fvis.x0, fvis.y0, fvw, fvh, wx, wy, ww, wh,
+                                  corner_radius, window_alpha, (uint32_t *)ce->out_buf, base,
+                                  stride, vis);
+            ce->out_valid = 1;
+            ce->out_x0 = fvis.x0;
+            ce->out_y0 = fvis.y0;
+            ce->out_w = fvw;
+            ce->out_h = fvh;
+            ce->out_material = material;
+            ce->out_dark = dark_mode;
+            ce->out_theme_family = theme_family;
+            ce->out_scale = scale;
+            ce->out_blur_r = blur_r;
+            ce->out_corner = corner_radius;
+            ce->out_tint = tint_opacity_override;
+            ce->out_alpha = window_alpha;
+        } else {
+            g_bd_out_hits++;
+            sl_blur_apply_cached(base, stride, (const uint32_t *)ce->out_buf, fvw, fvis.x0, fvis.y0,
+                                 vis, wy, ww, wh, corner_radius, window_alpha);
+        }
+        return;
+    }
 
-    /* Collapse saturation, luminance calibration and tint into one fixed-point
-     * 16.16 linear transform.  Doing this arithmetic per output pixel in
-     * floating point with lroundf() is what made a full-window backdrop
-     * recomposite take tens of milliseconds; integer multiplies keep the same
-     * image while avoiding float conversions in the 4x upsample loop. */
-    int32_t k_r = (int32_t)lroundf(((1.0f - sat) + sat * 0.2126f) * 65536.0f);
-    int32_t k_g = (int32_t)lroundf((sat * 0.7152f) * 65536.0f);
-    int32_t k_b = (int32_t)lroundf((sat * 0.0722f) * 65536.0f);
-    float scale_r = dark_mode ? 0.90f : 0.95f;
-    float scale_g = dark_mode ? 0.90f : 0.95f;
-    float scale_b = dark_mode ? 0.92f : 0.95f;
-    int32_t add_r_fp = (int32_t)lroundf((dark_mode ? 0.0f : 12.0f) * 65536.0f);
-    int32_t add_g_fp = (int32_t)lroundf((dark_mode ? 0.0f : 12.0f) * 65536.0f);
-    int32_t add_b_fp = (int32_t)lroundf((dark_mode ? 0.0f : 13.0f) * 65536.0f);
-    int32_t cf_rr = (int32_t)lroundf((float)k_r * scale_r);
-    int32_t cf_rg = (int32_t)lroundf((float)k_g * scale_r);
-    int32_t cf_rb = (int32_t)lroundf((float)k_b * scale_r);
-    int32_t cf_gr = (int32_t)lroundf((float)k_r * scale_g);
-    int32_t cf_gg = (int32_t)lroundf((float)k_g * scale_g);
-    int32_t cf_gb = (int32_t)lroundf((float)k_b * scale_g);
-    int32_t cf_br = (int32_t)lroundf((float)k_r * scale_b);
-    int32_t cf_bg = (int32_t)lroundf((float)k_g * scale_b);
-    int32_t cf_bb = (int32_t)lroundf((float)k_b * scale_b);
-    int32_t inv_tint_fp = (int32_t)lroundf(inv_tint * 65536.0f);
-    int32_t tint_r_fp = (int32_t)lroundf(tr * tint_a * 65536.0f);
-    int32_t tint_g_fp = (int32_t)lroundf(tg * tint_a * 65536.0f);
-    int32_t tint_b_fp = (int32_t)lroundf(tb * tint_a * 65536.0f);
-
+    /* Very large frames (2x full-screen) exceed the output cache budget: render
+     * the transformed blur directly into the damaged rect, like before. */
+    sl_blur_transform_lowres(ce->buf_a, dw * dh, &preset, dark_mode, tint_opacity_override,
+                             ce->buf_b);
+    int32_t ovw = vis.x1 - vis.x0;
+    int32_t ovh = vis.y1 - vis.y0;
+    int32_t *xmap = (int32_t *)malloc((size_t)ovw * 3u * sizeof(int32_t));
+    size_t plane = (size_t)ovw * (size_t)dh;
+    uint8_t *hblock = (uint8_t *)malloc(plane * 3u);
+    if (xmap == NULL || hblock == NULL) {
+        free(xmap);
+        free(hblock);
+        return;
+    }
+    sl_blur_prepare_hblock(ce->buf_b, dw, dh, rx0, vis.x0, ovw, xmap, hblock);
+    int32_t dh_m1 = (dh > 1) ? (dh - 1) : 0;
+    const uint8_t *hr = hblock;
+    const uint8_t *hg = hblock + plane;
+    const uint8_t *hb = hblock + plane * 2u;
     float cx = (float)wx + (float)ww * 0.5f;
     float cy = (float)wy + (float)wh * 0.5f;
     float hw = (float)ww * 0.5f;
@@ -878,112 +1487,9 @@ void sl_backdrop_apply_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h, uint32_
     if (cr > hh)
         cr = hh;
     int32_t cr_band = (cr > 0.5f) ? ((int32_t)ceilf(cr) + 2) : 0;
-
     float win_a = sl_clampf(window_alpha, 0.0f, 1.0f);
     int32_t win_a_u8 = (int32_t)lroundf(win_a * 255.0f);
-
-    /* Apply the linear saturation/calibration/tint transform to the blurred
-     * source samples (about 1/16 of the output pixels) before upsampling.
-     * Bilinear interpolation is linear, so transforming the low-resolution
-     * samples is equivalent to transforming every output pixel, but avoids
-     * twelve 32-bit multiplies per output pixel. */
-    uint8_t *tf = ce->buf_b;
-    int32_t src_n = dw * dh;
-    for (int32_t i = 0; i < src_n; i++) {
-        const uint8_t *sp = blurred + (size_t)i * 3u;
-        int32_t r = sp[0];
-        int32_t g = sp[1];
-        int32_t b = sp[2];
-        int32_t vr = (cf_rr * r + cf_rg * g + cf_rb * b + add_r_fp + 32768) >> 16;
-        int32_t vg = (cf_gr * r + cf_gg * g + cf_gb * b + add_g_fp + 32768) >> 16;
-        int32_t vb = (cf_br * r + cf_bg * g + cf_bb * b + add_b_fp + 32768) >> 16;
-        if (vr < 0)
-            vr = 0;
-        else if (vr > 255)
-            vr = 255;
-        if (vg < 0)
-            vg = 0;
-        else if (vg > 255)
-            vg = 255;
-        if (vb < 0)
-            vb = 0;
-        else if (vb > 255)
-            vb = 255;
-        int32_t or_ = (vr * inv_tint_fp + tint_r_fp + 32768) >> 16;
-        int32_t og = (vg * inv_tint_fp + tint_g_fp + 32768) >> 16;
-        int32_t ob = (vb * inv_tint_fp + tint_b_fp + 32768) >> 16;
-        if (or_ < 0)
-            or_ = 0;
-        else if (or_ > 255)
-            or_ = 255;
-        if (og < 0)
-            og = 0;
-        else if (og > 255)
-            og = 255;
-        if (ob < 0)
-            ob = 0;
-        else if (ob > 255)
-            ob = 255;
-        uint8_t *dp = tf + (size_t)i * 3u;
-        dp[0] = (uint8_t)or_;
-        dp[1] = (uint8_t)og;
-        dp[2] = (uint8_t)ob;
-    }
-
-    int32_t vw = vis.x1 - vis.x0;
-    int32_t vh = vis.y1 - vis.y0;
-    int32_t dw_m1 = (dw > 1) ? (dw - 1) : 0;
-    int32_t dh_m1 = (dh > 1) ? (dh - 1) : 0;
-
-    /* Precompute horizontal bilinear taps in output pixels, then expand each
-     * low-resolution row once.  Every expanded row is reused by the 4 output
-     * rows that share it, cutting horizontal upsample work by ~4x and making
-     * the vertical pass a contiguous, vectorizable 8-bit interpolation. */
-    int32_t *xmap = (int32_t *)malloc((size_t)vw * 3u * sizeof(int32_t));
-    size_t plane = (size_t)vw * (size_t)dh;
-    uint8_t *hblock = (uint8_t *)malloc(plane * 3u);
-    if (xmap == NULL || hblock == NULL) {
-        free(xmap);
-        free(hblock);
-        return;
-    }
-    int32_t *xi0 = xmap;
-    int32_t *xi1 = xmap + vw;
-    int32_t *xw = xmap + (size_t)vw * 2u;
-    for (int32_t x = 0; x < vw; x++) {
-        int32_t fx8 = (vis.x0 + x - rx0) * 2 - 3;
-        if (fx8 < 0)
-            fx8 = 0;
-        int32_t fx8_max = dw_m1 * 8;
-        if (fx8 > fx8_max)
-            fx8 = fx8_max;
-        int32_t ix0 = fx8 >> 3;
-        int32_t ix1 = (ix0 + 1 < dw) ? (ix0 + 1) : dw_m1;
-        xi0[x] = ix0;
-        xi1[x] = ix1;
-        xw[x] = (fx8 & 7) << 5;
-    }
-    uint8_t *hr = hblock;
-    uint8_t *hg = hblock + plane;
-    uint8_t *hb = hblock + plane * 2u;
-    for (int32_t iy = 0; iy < dh; iy++) {
-        const uint8_t *sr = tf + (size_t)iy * (size_t)dw * 3u;
-        uint8_t *dr = hr + (size_t)iy * (size_t)vw;
-        uint8_t *dg = hg + (size_t)iy * (size_t)vw;
-        uint8_t *db = hb + (size_t)iy * (size_t)vw;
-        for (int32_t x = 0; x < vw; x++) {
-            int32_t a = xi0[x], b2 = xi1[x];
-            int32_t t = xw[x], ti = 256 - t;
-            dr[x] = (uint8_t)((sr[(size_t)a * 3u] * ti + sr[(size_t)b2 * 3u] * t + 128) >> 8);
-            dg[x] =
-                (uint8_t)((sr[(size_t)a * 3u + 1u] * ti + sr[(size_t)b2 * 3u + 1u] * t + 128) >> 8);
-            db[x] =
-                (uint8_t)((sr[(size_t)a * 3u + 2u] * ti + sr[(size_t)b2 * 3u + 2u] * t + 128) >> 8);
-        }
-    }
-
-    (void)vh;
-
+    (void)ovh;
     for (int32_t py = vis.y0; py < vis.y1; py++) {
         int32_t fy8 = (py - ry0) * 2 - 3;
         if (fy8 < 0)
@@ -995,19 +1501,17 @@ void sl_backdrop_apply_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h, uint32_
         int32_t iy1 = (iy0 + 1 < dh) ? (iy0 + 1) : dh_m1;
         int32_t wy_i = (fy8 & 7) << 5;
         int32_t wy_inv = 256 - wy_i;
-
-        const uint8_t *r0 = hr + (size_t)iy0 * (size_t)vw;
-        const uint8_t *r1 = hr + (size_t)iy1 * (size_t)vw;
-        const uint8_t *g0 = hg + (size_t)iy0 * (size_t)vw;
-        const uint8_t *g1 = hg + (size_t)iy1 * (size_t)vw;
-        const uint8_t *b0 = hb + (size_t)iy0 * (size_t)vw;
-        const uint8_t *b1 = hb + (size_t)iy1 * (size_t)vw;
+        const uint8_t *r0 = hr + (size_t)iy0 * (size_t)ovw;
+        const uint8_t *r1 = hr + (size_t)iy1 * (size_t)ovw;
+        const uint8_t *g0 = hg + (size_t)iy0 * (size_t)ovw;
+        const uint8_t *g1 = hg + (size_t)iy1 * (size_t)ovw;
+        const uint8_t *b0 = hb + (size_t)iy0 * (size_t)ovw;
+        const uint8_t *b1 = hb + (size_t)iy1 * (size_t)ovw;
         uint32_t *drow = (uint32_t *)(base + (size_t)py * stride);
         int in_y_corner = (cr_band > 0) && ((py - wy) < cr_band || (wy + wh - 1 - py) < cr_band);
-
         if (!in_y_corner && win_a_u8 >= 255) {
             uint32_t *out = drow + vis.x0;
-            for (int32_t x = 0; x < vw; x++) {
+            for (int32_t x = 0; x < ovw; x++) {
                 int32_t rr = (r0[x] * wy_inv + r1[x] * wy_i + 128) >> 8;
                 int32_t gg = (g0[x] * wy_inv + g1[x] * wy_i + 128) >> 8;
                 int32_t bb = (b0[x] * wy_inv + b1[x] * wy_i + 128) >> 8;
@@ -1015,8 +1519,7 @@ void sl_backdrop_apply_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h, uint32_
             }
             continue;
         }
-
-        for (int32_t x = 0; x < vw; x++) {
+        for (int32_t x = 0; x < ovw; x++) {
             int32_t px = vis.x0 + x;
             int32_t eff_a = win_a_u8;
             if (in_y_corner && ((px - wx) < cr_band || (wx + ww - 1 - px) < cr_band)) {
@@ -2038,6 +2541,66 @@ static inline void sl_shadow_blend_premul_pixel(uint32_t *drow, int32_t px, uint
     drow[px] = (255u << 24) | (or_ << 16) | (og << 8) | ob;
 }
 
+/* Blend one constant premultiplied shadow sample across a wide span.  Most
+ * visible shadow pixels live in the constant top/bottom/left/right strips;
+ * vectorizing this avoids a per-pixel cache-table lookup and branch (#149). */
+static inline void sl_shadow_blend_premul_const_span(uint32_t *dst, int32_t n, uint32_t lp) {
+    uint32_t sa = lp >> 24;
+    if (sa == 0u || n <= 0)
+        return;
+    int32_t i = 0;
+#if defined(__aarch64__)
+    static const uint8_t k_alpha_idx[16] = {3, 3, 3, 3, 7, 7, 7, 7, 11, 11, 11, 11, 15, 15, 15, 15};
+    const uint8x16_t alpha_tbl = vld1q_u8(k_alpha_idx);
+    const uint8x16_t v255 = vdupq_n_u8(255u);
+    const uint16x8_t v1 = vdupq_n_u16(1u);
+    const uint32x4_t alpha_mask = vdupq_n_u32(0xff000000u);
+    const uint8x16_t sv = vreinterpretq_u8_u32(vdupq_n_u32(lp));
+    const uint8x16_t sa_vec = vqtbl1q_u8(sv, alpha_tbl);
+    const uint8x16_t ia = vsubq_u8(v255, sa_vec);
+    const uint8x16_t zero_mask = vceqzq_u8(sa_vec);
+    for (; i + 4 <= n; i += 4) {
+        uint8x16_t dv = vld1q_u8((const uint8_t *)(dst + i));
+        uint16x8_t dlo = vmull_u8(vget_low_u8(dv), vget_low_u8(ia));
+        uint16x8_t dhi = vmull_u8(vget_high_u8(dv), vget_high_u8(ia));
+        dlo = vshrq_n_u16(vaddq_u16(dlo, vaddq_u16(v1, vshrq_n_u16(dlo, 8))), 8);
+        dhi = vshrq_n_u16(vaddq_u16(dhi, vaddq_u16(v1, vshrq_n_u16(dhi, 8))), 8);
+        uint8x16_t dscaled = vcombine_u8(vmovn_u16(dlo), vmovn_u16(dhi));
+        uint8x16_t out = vqaddq_u8(sv, dscaled);
+        out = vreinterpretq_u8_u32(vorrq_u32(vreinterpretq_u32_u8(out), alpha_mask));
+        out = vbslq_u8(zero_mask, dv, out);
+        vst1q_u8((uint8_t *)(dst + i), out);
+    }
+#endif
+    uint32_t inv = 255u - sa;
+    uint32_t sb = lp & 0xffu;
+    uint32_t sg = (lp >> 8) & 0xffu;
+    uint32_t sr = (lp >> 16) & 0xffu;
+    for (; i < n; i++) {
+        uint32_t d = dst[i];
+        uint32_t ob =
+            sb +
+            ((sa == 255u) ? 0u : ((((d & 0xffu) * inv) + 1u + (((d & 0xffu) * inv) >> 8)) >> 8));
+        uint32_t og =
+            sg +
+            ((sa == 255u)
+                 ? 0u
+                 : (((((d >> 8) & 0xffu) * inv) + 1u + ((((d >> 8) & 0xffu) * inv) >> 8)) >> 8));
+        uint32_t or_ =
+            sr +
+            ((sa == 255u)
+                 ? 0u
+                 : (((((d >> 16) & 0xffu) * inv) + 1u + ((((d >> 16) & 0xffu) * inv) >> 8)) >> 8));
+        if (ob > 255u)
+            ob = 255u;
+        if (og > 255u)
+            og = 255u;
+        if (or_ > 255u)
+            or_ = 255u;
+        dst[i] = (255u << 24) | (or_ << 16) | (og << 8) | ob;
+    }
+}
+
 static int sl_shadow_prepare_params(const sl_shadow_params_t *params, sl_shadow_params_t *p) {
     if (params != NULL) {
         int all_zero = params->std_dev <= 0.0f && params->density <= 0.0f &&
@@ -2257,51 +2820,52 @@ void sl_draw_window_shadow_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h, uin
         }
         if (use_premul) {
             int32_t ry = py - expanded.y0;
+            int top_band = ry < patch_y;
+            int bot_band = ry >= eh - patch_y;
+            int32_t top_bot_y = top_band ? ry : (bot_band ? (eh - 1 - ry) : 0);
             for (int si = 0; si < nspans; si++) {
                 int32_t sx0 = spans[si][0], sx1 = spans[si][1];
-                for (int32_t px = sx0; px < sx1; px++) {
+                int32_t left_end = expanded.x0 + patch_x;
+                int32_t right_start = expanded.x0 + ew - patch_x;
+                int32_t px = sx0;
+                if (px < left_end) {
+                    int32_t e = (left_end < sx1) ? left_end : sx1;
+                    for (; px < e; px++) {
+                        int32_t rx = px - expanded.x0;
+                        uint32_t lp;
+                        if (top_band)
+                            lp = cache->pl_corner[0][top_bot_y * patch_x + rx];
+                        else if (bot_band)
+                            lp = cache->pl_corner[2][top_bot_y * patch_x + rx];
+                        else
+                            lp = cache->pl_left[rx];
+                        sl_shadow_blend_premul_pixel(drow, px, lp);
+                    }
+                }
+                if (px < right_start) {
+                    int32_t e = (right_start < sx1) ? right_start : sx1;
+                    if (e > px) {
+                        uint32_t lp;
+                        if (top_band)
+                            lp = cache->pl_top[ry];
+                        else if (bot_band)
+                            lp = cache->pl_bottom[top_bot_y];
+                        else
+                            lp = cache->pl_center;
+                        sl_shadow_blend_premul_const_span(drow + px, e - px, lp);
+                        px = e;
+                    }
+                }
+                for (; px < sx1; px++) {
                     int32_t rx = px - expanded.x0;
                     uint32_t lp;
-                    if (ry < patch_y) {
-                        if (rx < patch_x)
-                            lp = cache->pl_corner[0][ry * patch_x + rx];
-                        else if (rx >= ew - patch_x)
-                            lp = cache->pl_corner[1][ry * patch_x + (ew - 1 - rx)];
-                        else
-                            lp = cache->pl_top[ry];
-                    } else if (ry >= eh - patch_y) {
-                        int32_t iy = eh - 1 - ry;
-                        if (rx < patch_x)
-                            lp = cache->pl_corner[2][iy * patch_x + rx];
-                        else if (rx >= ew - patch_x)
-                            lp = cache->pl_corner[3][iy * patch_x + (ew - 1 - rx)];
-                        else
-                            lp = cache->pl_bottom[iy];
-                    } else if (rx < patch_x) {
-                        lp = cache->pl_left[rx];
-                    } else if (rx >= ew - patch_x) {
+                    if (top_band)
+                        lp = cache->pl_corner[1][top_bot_y * patch_x + (ew - 1 - rx)];
+                    else if (bot_band)
+                        lp = cache->pl_corner[3][top_bot_y * patch_x + (ew - 1 - rx)];
+                    else
                         lp = cache->pl_right[ew - 1 - rx];
-                    } else {
-                        lp = cache->pl_center;
-                    }
-                    uint32_t sa = lp >> 24;
-                    if (sa == 0u)
-                        continue;
-                    uint32_t inv = 255u - sa;
-                    uint32_t dst = drow[px];
-                    uint32_t tb = (dst & 0xffu) * inv;
-                    uint32_t tg = ((dst >> 8) & 0xffu) * inv;
-                    uint32_t tr = ((dst >> 16) & 0xffu) * inv;
-                    uint32_t ob = (lp & 0xffu) + ((tb + 1u + (tb >> 8)) >> 8);
-                    uint32_t og = ((lp >> 8) & 0xffu) + ((tg + 1u + (tg >> 8)) >> 8);
-                    uint32_t or_ = ((lp >> 16) & 0xffu) + ((tr + 1u + (tr >> 8)) >> 8);
-                    if (ob > 255u)
-                        ob = 255u;
-                    if (og > 255u)
-                        og = 255u;
-                    if (or_ > 255u)
-                        or_ = 255u;
-                    drow[px] = (255u << 24) | (or_ << 16) | (og << 8) | ob;
+                    sl_shadow_blend_premul_pixel(drow, px, lp);
                 }
             }
         } else if (cache != NULL) {
