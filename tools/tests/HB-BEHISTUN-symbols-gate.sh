@@ -23,6 +23,8 @@ gate_init "BEHISTUN-ISSUE-183-SYMBOLS" "$@"
 
 HOST_SDK=$(xcrun --show-sdk-path)
 FRAMEWORKS="opendirectory coremidi coreservices coregraphics opengl carbon systemconfiguration audiotoolbox applicationservices"
+EDEN_TESTS="speech_test carbon_help_test ae_suspend_test coremidi_test spotlight_test fsvol_test opengl_test cg_bpp_test"
+EDEN_HIDSHOW=hidshow_test
 
 probe_src() {
     case "$1" in
@@ -108,8 +110,11 @@ done
 
 OUTDIR="$GATE_OUT/arm64"
 SYSROOT="${EDEN_SYSROOT_ARM64:-$GATE_BUILD/sysroot-arm64}"
+EDEN_SDK="$GATE_BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
+[ -d "$EDEN_SDK" ] || EDEN_SDK="$GATE_BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
+[ -d "$EDEN_SDK" ] || gate_die "Missing arm64 Eden SDK: $EDEN_SDK"
 rm -rf "$OUTDIR"
-mkdir -p "$OUTDIR"
+mkdir -p "$OUTDIR/eden-bin"
 
 gate_info "[arm64] Verifying modified framework binaries and probes"
 for _rel in \
@@ -131,20 +136,70 @@ for _fw in $FRAMEWORKS; do
     gate_verify_bin arm64 "$GATE_OUT/host-$_fw"
 done
 
+# Build each Eden-only unit test against the EdenOS arm64 sysroot.
+build_eden_tests() {
+    for _name in $EDEN_TESTS $EDEN_HIDSHOW; do
+        _src="$GATE_ROOT/tools/tests/unittests/behistun/$_name.c"
+        _out="$OUTDIR/eden-bin/$_name"
+        [ -f "$_src" ] || gate_die "Missing Eden test source: $_src"
+        case "$_name" in
+            speech_test)        _fwflags="-framework ApplicationServices -framework CoreFoundation" ;;
+
+            carbon_help_test)   _fwflags="-framework Carbon -framework CoreServices -framework CoreFoundation" ;;
+            ae_suspend_test)    _fwflags="-framework Carbon -framework CoreServices -framework CoreFoundation -lpthread" ;;
+            coremidi_test)      _fwflags="-framework CoreMIDI -framework CoreFoundation -lpthread" ;;
+            spotlight_test)     _fwflags="-framework CoreServices -framework CoreFoundation" ;;
+            fsvol_test)         _fwflags="-framework CoreServices -framework CoreFoundation" ;;
+            opengl_test)        _fwflags="-framework OpenGL -framework CoreFoundation" ;;
+            cg_bpp_test)        _fwflags="-framework CoreGraphics -framework CoreFoundation" ;;
+            hidshow_test)       _fwflags="-framework HIServices -framework SkyLight -framework IOSurface -framework CoreGraphics -framework CoreFoundation" ;;
+            *) gate_die "Unknown Eden test: $_name" ;;
+        esac
+        unset MACOSX_DEPLOYMENT_TARGET
+        # shellcheck disable=SC2086
+        "$GATE_TC/usr/bin/clang" -arch arm64 --target=aarch64-apple-darwin \
+            -O2 -Wall -Wextra -Wno-deprecated-declarations -Wno-nonnull \
+            -Wno-nullability-completeness -Wno-incompatible-sysroot \
+            --sysroot="$EDEN_SDK" -mmacosx-version-min=10.15 \
+            --ld-path="$GATE_TC/usr/bin/ld64" \
+            -I"$GATE_ROOT" -I"$GATE_ROOT/Frameworks" -I"$GATE_ROOT/PrivateFrameworks" \
+            -I"$GATE_ROOT/CoreServices/SkyLightServer" \
+            -isystem "$SYSROOT/usr/include" \
+            -L"$EDEN_SDK/usr/lib/system" -L"$SYSROOT/usr/lib" \
+            -F"$SYSROOT/System/Library/Frameworks" \
+            -F"$SYSROOT/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks" \
+            -F"$SYSROOT/System/Library/PrivateFrameworks" \
+            "$_src" $_fwflags -o "$_out" || gate_die "Failed to compile Eden test: $_name"
+        chmod 755 "$_out"
+        gate_verify_bin arm64 "$_out"
+    done
+}
+
+build_eden_tests
+
 IMAGE_ARGS=""
 for _fw in $FRAMEWORKS; do
     IMAGE_ARGS="$IMAGE_ARGS $GATE_OUT/host-$_fw:/usr/local/bin/behistun183-$_fw"
 done
+for _name in $EDEN_TESTS $EDEN_HIDSHOW; do
+    IMAGE_ARGS="$IMAGE_ARGS $OUTDIR/eden-bin/$_name:/usr/local/bin/behistun183-eden-$_name"
+done
 gate_vm_image "$OUTDIR/img" $IMAGE_ARGS
 
-gate_info "[arm64] Running probes on EdenOS"
-/usr/bin/python3 - "$SCRIPT_DIR/lib" "$OUTDIR" "$GATE_OUT" "$FRAMEWORKS" <<'PY' || gate_die "EdenOS probes failed; see $OUTDIR"
+gate_info "[arm64] Running probes and Eden-only unit tests on EdenOS"
+/usr/bin/python3 - "$SCRIPT_DIR/lib" "$OUTDIR" "$GATE_OUT" "$FRAMEWORKS" "$EDEN_TESTS" <<'PY' || gate_die "EdenOS probes failed; see $OUTDIR"
+import re
 import sys
 from pathlib import Path
 
 lib, out_dir, gate_out, fws = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4].split()
+eden_tests = sys.argv[5].split()
 sys.path.insert(0, lib)
 from eden_vm import EdenVM  # noqa: E402
+
+def is_red(img):
+    r, g, b = img.pixel(560, 380)
+    return r > 200 and g < 80 and b < 80
 
 with EdenVM(f"{out_dir}/img", out_dir) as vm:
     for fw in fws:
@@ -152,6 +207,43 @@ with EdenVM(f"{out_dir}/img", out_dir) as vm:
         Path(gate_out, f"eden-{fw}.out").write_text(text + "\n")
         ok = (rc == 0 and "FAILS=0" in text and "BEHISTUN-ISSUE183-" in text)
         vm.check(f"{fw}_probe", ok, f"rc={rc} lines={len(text.splitlines())}")
+    for name in eden_tests:
+        rc, text = vm.run(f"/usr/local/bin/behistun183-eden-{name}", 60)
+        Path(gate_out, f"eden-only-{name}.out").write_text(text + "\n")
+        ok = (rc == 0 and "FAILS=0" in text and "BEHISTUN-ISSUE183-EDEN-" in text)
+        vm.check(f"eden_{name}", ok, f"rc={rc} tail={text[-240:]!r}")
+
+    # Cross-process ShowHideProcess proof: compositor window disappears and
+    # comes back, backed by the same server state that IsProcessVisible reads.
+    hide_probe = "/usr/local/bin/behistun183-eden-hidshow_test"
+    child_pid = vm.start(f"{hide_probe} child", "/tmp/behistun183-child.log")
+    ready = vm.wait_until(
+        lambda: vm.run("test -s /tmp/behistun183-child.info")[0] == 0, 10)
+    info = vm.read("/tmp/behistun183-child.info")
+    m = re.search(r"pid=(\d+)\s+wid=(\d+)", info)
+    vm.check("hidshow_child_ready", bool(ready and m), info)
+    if m:
+        pid, wid = int(m.group(1)), int(m.group(2))
+        visible_before = vm.wait_screen("hidshow-visible-before.png", is_red, 8)
+        vm.check("hidshow_window_visible_before", visible_before)
+        rc, text = vm.run(f"{hide_probe} hide {pid} {wid}", 20)
+        vm.check("hidshow_hide_probe",
+                 rc == 0 and "FAILS=0" in text and
+                 "BEHISTUN-ISSUE183-EDEN-HIDESHOW-DONE" in text,
+                 f"rc={rc} out={text!r}")
+        hidden = vm.wait_screen("hidshow-window-hidden.png",
+                                lambda img: not is_red(img), 8)
+        vm.check("hidshow_window_disappeared", hidden)
+        rc, text = vm.run(f"{hide_probe} show {pid} {wid}", 20)
+        vm.check("hidshow_show_probe",
+                 rc == 0 and "FAILS=0" in text and
+                 "BEHISTUN-ISSUE183-EDEN-HIDESHOW-DONE" in text,
+                 f"rc={rc} out={text!r}")
+        restored = vm.wait_screen("hidshow-window-restored.png", is_red, 8)
+        vm.check("hidshow_window_restored", restored)
+        vm.run(f"kill -9 {pid} 2>/dev/null", 5)
+    else:
+        vm.run(f"kill -9 {child_pid} 2>/dev/null", 5)
 sys.exit(vm.finish())
 PY
 

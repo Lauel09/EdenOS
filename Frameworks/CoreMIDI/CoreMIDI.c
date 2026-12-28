@@ -466,6 +466,105 @@ static MIDIObjectType cm_kind_to_type(cm_obj_kind_t kind)
     }
 }
 
+typedef struct {
+    MIDINotifyProc proc;
+    void *refcon;
+    MIDINotifyBlock block;
+} cm_notify_target_t;
+
+/* Deliver a notification to every live client with callbacks invoked outside
+ * g_midi_lock so handlers can safely re-enter CoreMIDI. */
+static void cm_post_notification(const void *message)
+{
+    if (message == NULL) {
+        return;
+    }
+    size_t count = 0;
+    pthread_mutex_lock(&g_midi_lock);
+    for (size_t i = 0; i < g_object_count; i++) {
+        cm_obj_t *o = g_objects[i];
+        if (o->kind == CM_OBJ_CLIENT && (o->notify_proc != NULL || o->notify_block != NULL)) {
+            count++;
+        }
+    }
+    cm_notify_target_t *targets = NULL;
+    if (count > 0) {
+        targets = (cm_notify_target_t *)calloc(count, sizeof(*targets));
+        if (targets == NULL) {
+            count = 0;
+        }
+    }
+    size_t n = 0;
+    for (size_t i = 0; i < g_object_count && n < count; i++) {
+        cm_obj_t *o = g_objects[i];
+        if (o->kind != CM_OBJ_CLIENT) {
+            continue;
+        }
+        if (o->notify_proc == NULL && o->notify_block == NULL) {
+            continue;
+        }
+        targets[n].proc = o->notify_proc;
+        targets[n].refcon = o->notify_refcon;
+        targets[n].block = o->notify_block != NULL ? Block_copy(o->notify_block) : NULL;
+        n++;
+    }
+    pthread_mutex_unlock(&g_midi_lock);
+    for (size_t i = 0; i < n; i++) {
+        if (targets[i].proc != NULL) {
+            targets[i].proc((const MIDINotification *)message, targets[i].refcon);
+        }
+        if (targets[i].block != NULL) {
+            targets[i].block((const MIDINotification *)message);
+            Block_release(targets[i].block);
+        }
+    }
+    free(targets);
+}
+
+static void cm_notify_object_add_remove(MIDINotificationMessageID msg,
+                                        MIDIObjectRef child, MIDIObjectType childType,
+                                        MIDIObjectRef parent, MIDIObjectType parentType)
+{
+    MIDIObjectAddRemoveNotification notification;
+    memset(&notification, 0, sizeof(notification));
+    notification.messageID = msg;
+    notification.messageSize = (UInt32)sizeof(notification);
+    notification.parent = parent;
+    notification.parentType = parentType;
+    notification.child = child;
+    notification.childType = childType;
+    cm_post_notification(&notification);
+}
+
+static void cm_notify_property_changed(MIDIObjectRef object, MIDIObjectType objectType,
+                                       CFStringRef propertyID)
+{
+    if (propertyID == NULL) {
+        return;
+    }
+    CFStringRef copy = CFStringCreateCopy(kCFAllocatorDefault, propertyID);
+    MIDIObjectPropertyChangeNotification notification;
+    memset(&notification, 0, sizeof(notification));
+    notification.messageID = kMIDIMsgPropertyChanged;
+    notification.messageSize = (UInt32)sizeof(notification);
+    notification.object = object;
+    notification.objectType = objectType;
+    notification.propertyName = copy;
+    cm_post_notification(&notification);
+    if (copy != NULL) {
+        CFRelease(copy);
+    }
+}
+
+static void cm_notify_thru_changed(void)
+{
+    MIDINotification notification;
+    memset(&notification, 0, sizeof(notification));
+    notification.messageID = kMIDIMsgThruConnectionsChanged;
+    notification.messageSize = (UInt32)sizeof(notification);
+    cm_post_notification(&notification);
+}
+
 /* ---------- Clients ---------- */
 
 OSStatus MIDIClientCreate(CFStringRef name, MIDINotifyProc notifyProc, void *notifyRefCon,
@@ -515,6 +614,8 @@ OSStatus MIDIClientCreateWithBlock(CFStringRef name, MIDIClientRef *outClient,
 
 OSStatus MIDIClientDispose(MIDIClientRef client)
 {
+    MIDIObjectAddRemoveNotification *removed = NULL;
+    size_t removed_count = 0, removed_cap = 0;
     pthread_mutex_lock(&g_midi_lock);
     cm_obj_t *c = cm_find_locked(client);
     if (c == NULL || c->kind != CM_OBJ_CLIENT) {
@@ -526,7 +627,28 @@ OSStatus MIDIClientDispose(MIDIClientRef client)
     size_t i = 0;
     while (i < g_object_count) {
         if (g_objects[i]->owner_client == client) {
-            MIDIObjectRef child_ref = g_objects[i]->ref;
+            cm_obj_t *child = g_objects[i];
+            if (child->kind == CM_OBJ_SOURCE || child->kind == CM_OBJ_DESTINATION) {
+                if (removed_count == removed_cap) {
+                    size_t new_cap = removed_cap ? removed_cap * 2 : 8;
+                    void *grown = realloc(removed, new_cap * sizeof(*removed));
+                    if (grown != NULL) {
+                        removed = (MIDIObjectAddRemoveNotification *)grown;
+                        removed_cap = new_cap;
+                    }
+                }
+                if (removed_count < removed_cap) {
+                    MIDIObjectAddRemoveNotification *n = &removed[removed_count++];
+                    memset(n, 0, sizeof(*n));
+                    n->messageID = kMIDIMsgObjectRemoved;
+                    n->messageSize = (UInt32)sizeof(*n);
+                    n->parent = client;
+                    n->parentType = kMIDIObjectType_Other;
+                    n->child = child->ref;
+                    n->childType = cm_kind_to_type(child->kind);
+                }
+            }
+            MIDIObjectRef child_ref = child->ref;
             cm_remove_obj_locked(child_ref);
             continue;
         }
@@ -535,6 +657,10 @@ OSStatus MIDIClientDispose(MIDIClientRef client)
 
     cm_remove_obj_locked(client);
     pthread_mutex_unlock(&g_midi_lock);
+    for (size_t n = 0; n < removed_count; n++) {
+        cm_post_notification(&removed[n]);
+    }
+    free(removed);
     return noErr;
 }
 
@@ -830,6 +956,8 @@ OSStatus MIDISourceCreate(MIDIClientRef client, CFStringRef name, MIDIEndpointRe
     }
     *outSrc = src->ref;
     pthread_mutex_unlock(&g_midi_lock);
+    cm_notify_object_add_remove(kMIDIMsgObjectAdded, *outSrc, kMIDIObjectType_Source,
+                                client, kMIDIObjectType_Other);
     return noErr;
 }
 
@@ -857,6 +985,8 @@ OSStatus MIDIDestinationCreate(MIDIClientRef client, CFStringRef name, MIDIReadP
     dst->read_refcon = refCon;
     *outDest = dst->ref;
     pthread_mutex_unlock(&g_midi_lock);
+    cm_notify_object_add_remove(kMIDIMsgObjectAdded, *outDest, kMIDIObjectType_Destination,
+                                client, kMIDIObjectType_Other);
     return noErr;
 }
 
@@ -890,6 +1020,8 @@ OSStatus MIDIDestinationCreateWithBlock(MIDIClientRef client, CFStringRef name,
     dst->read_block = copied;
     *outDest = dst->ref;
     pthread_mutex_unlock(&g_midi_lock);
+    cm_notify_object_add_remove(kMIDIMsgObjectAdded, *outDest, kMIDIObjectType_Destination,
+                                client, kMIDIObjectType_Other);
     return noErr;
 }
 
@@ -901,8 +1033,12 @@ OSStatus MIDIEndpointDispose(MIDIEndpointRef endpt)
         pthread_mutex_unlock(&g_midi_lock);
         return kMIDIUnknownEndpoint;
     }
+    MIDIObjectRef owner = e->owner_client;
+    MIDIObjectType type = cm_kind_to_type(e->kind);
     cm_remove_obj_locked(endpt);
     pthread_mutex_unlock(&g_midi_lock);
+    cm_notify_object_add_remove(kMIDIMsgObjectRemoved, endpt, type,
+                                owner, kMIDIObjectType_Other);
     return noErr;
 }
 
@@ -1151,12 +1287,20 @@ OSStatus MIDIObjectSetStringProperty(MIDIObjectRef obj, CFStringRef propertyID, 
         pthread_mutex_unlock(&g_midi_lock);
         return kMIDIObjectNotFound;
     }
+    MIDIObjectType otype = cm_kind_to_type(o->kind);
     OSStatus st = cm_props_set_string(&o->props, propertyID, str);
+    int changed_display = 0;
     if (st == noErr && CFEqual(propertyID, kMIDIPropertyName) &&
         cm_props_find(&o->props, kMIDIPropertyDisplayName) == NULL) {
-        (void)cm_props_set_string(&o->props, kMIDIPropertyDisplayName, str);
+        changed_display = (cm_props_set_string(&o->props, kMIDIPropertyDisplayName, str) == noErr);
     }
     pthread_mutex_unlock(&g_midi_lock);
+    if (st == noErr) {
+        cm_notify_property_changed(obj, otype, propertyID);
+        if (changed_display) {
+            cm_notify_property_changed(obj, otype, kMIDIPropertyDisplayName);
+        }
+    }
     return st;
 }
 
@@ -1201,6 +1345,7 @@ OSStatus MIDIObjectSetIntegerProperty(MIDIObjectRef obj, CFStringRef propertyID,
         pthread_mutex_unlock(&g_midi_lock);
         return kMIDIObjectNotFound;
     }
+    MIDIObjectType otype = cm_kind_to_type(o->kind);
     if (CFEqual(propertyID, kMIDIPropertyUniqueID)) {
         if (value == kMIDIInvalidUniqueID || cm_uid_in_use_locked(value, o->ref)) {
             pthread_mutex_unlock(&g_midi_lock);
@@ -1210,6 +1355,9 @@ OSStatus MIDIObjectSetIntegerProperty(MIDIObjectRef obj, CFStringRef propertyID,
     }
     OSStatus st = cm_props_set_int(&o->props, propertyID, value);
     pthread_mutex_unlock(&g_midi_lock);
+    if (st == noErr) {
+        cm_notify_property_changed(obj, otype, propertyID);
+    }
     return st;
 }
 
@@ -1254,8 +1402,12 @@ OSStatus MIDIObjectSetDataProperty(MIDIObjectRef obj, CFStringRef propertyID, CF
         pthread_mutex_unlock(&g_midi_lock);
         return kMIDIObjectNotFound;
     }
+    MIDIObjectType otype = cm_kind_to_type(o->kind);
     OSStatus st = cm_props_set_obj(&o->props, propertyID, data, CM_PROP_DATA);
     pthread_mutex_unlock(&g_midi_lock);
+    if (st == noErr) {
+        cm_notify_property_changed(obj, otype, propertyID);
+    }
     return st;
 }
 
@@ -1303,8 +1455,12 @@ OSStatus MIDIObjectSetDictionaryProperty(MIDIObjectRef obj, CFStringRef property
         pthread_mutex_unlock(&g_midi_lock);
         return kMIDIObjectNotFound;
     }
+    MIDIObjectType otype = cm_kind_to_type(o->kind);
     OSStatus st = cm_props_set_obj(&o->props, propertyID, dict, CM_PROP_DICT);
     pthread_mutex_unlock(&g_midi_lock);
+    if (st == noErr) {
+        cm_notify_property_changed(obj, otype, propertyID);
+    }
     return st;
 }
 
@@ -1380,8 +1536,10 @@ OSStatus MIDIObjectRemoveProperty(MIDIObjectRef obj, CFStringRef propertyID)
         pthread_mutex_unlock(&g_midi_lock);
         return kMIDIUnknownProperty;
     }
+    MIDIObjectType otype = cm_kind_to_type(o->kind);
     cm_props_remove(&o->props, propertyID);
     pthread_mutex_unlock(&g_midi_lock);
+    cm_notify_property_changed(obj, otype, propertyID);
     return noErr;
 }
 
@@ -1540,13 +1698,16 @@ OSStatus MIDIFlushOutput(MIDIEndpointRef dest)
         pthread_mutex_unlock(&g_midi_lock);
         return kMIDIWrongEndpointType;
     }
+    /* MIDISend/MIDISendSysex deliver synchronously to the destination's read
+     * callback, so no output queue exists to flush once they return.  The
+     * destination validation above is the complete effect of this call. */
     pthread_mutex_unlock(&g_midi_lock);
     return noErr;
 }
 
 OSStatus MIDIRestart(void)
 {
-    return noErr;
+    return -4; /* unimpErr: CoreMIDI has no MIDIServer to restart */
 }
 
 /* ---------- Packet Lists ---------- */
@@ -1736,6 +1897,7 @@ OSStatus MIDIThruConnectionCreate(CFStringRef inPersistentOwnerID,
     t->params = copy;
     pthread_mutex_unlock(&g_midi_lock);
     *outConnection = ref;
+    cm_notify_thru_changed();
     return noErr;
 }
 
@@ -1752,6 +1914,7 @@ OSStatus MIDIThruConnectionDispose(MIDIThruConnectionRef connection)
             }
             g_thru_count--;
             pthread_mutex_unlock(&g_midi_lock);
+            cm_notify_thru_changed();
             return noErr;
         }
     }
@@ -1816,6 +1979,7 @@ OSStatus MIDIThruConnectionSetParams(MIDIThruConnectionRef connection,
     CFRelease(t->params);
     t->params = copy;
     pthread_mutex_unlock(&g_midi_lock);
+    cm_notify_thru_changed();
     return noErr;
 }
 

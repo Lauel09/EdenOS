@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/attr.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/time.h>
@@ -1556,6 +1557,105 @@ OSErr FSResolveAliasFileWithMountFlags(FSRef *theRef, Boolean resolveAliasChains
     return EDEN_NO_ERR;
 }
 
+static int fsvol_take_bytes(const uint8_t *buf, size_t total, size_t *off,
+                            void *dst, size_t n)
+{
+    if (off == NULL || buf == NULL || *off > total || n > total - *off) {
+        return 0;
+    }
+    if (dst != NULL && n > 0) {
+        memcpy(dst, buf + *off, n);
+    }
+    *off += n;
+    return 1;
+}
+
+typedef struct eden_fsvol_attr {
+    int have;
+    struct timespec crtime;
+    struct timespec modtime;
+    uint32_t signature;
+    uint64_t size;
+    uint64_t spacefree;
+    uint64_t spaceavail;
+    uint64_t minallocation;
+    uint64_t allocationclump;
+    uint32_t ioblocksize;
+    uint32_t filecount;
+    uint32_t dircount;
+    uint32_t mountflags;
+    uint32_t capabilities[4];
+    uint32_t capabilities_valid[4];
+    char name[PATH_MAX];
+    int have_name;
+} eden_fsvol_attr_t;
+
+static void fsvol_read_root_attrs(eden_fsvol_attr_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    struct attrlist al;
+    memset(&al, 0, sizeof(al));
+    al.bitmapcount = ATTR_BIT_MAP_COUNT;
+    al.commonattr = ATTR_CMN_CRTIME | ATTR_CMN_MODTIME;
+    al.volattr = ATTR_VOL_INFO | ATTR_VOL_SIGNATURE | ATTR_VOL_SIZE |
+                 ATTR_VOL_SPACEFREE | ATTR_VOL_SPACEAVAIL |
+                 ATTR_VOL_MINALLOCATION | ATTR_VOL_ALLOCATIONCLUMP |
+                 ATTR_VOL_IOBLOCKSIZE | ATTR_VOL_FILECOUNT |
+                 ATTR_VOL_DIRCOUNT | ATTR_VOL_NAME |
+                 ATTR_VOL_MOUNTFLAGS | ATTR_VOL_CAPABILITIES;
+    uint8_t buf[1024];
+    memset(buf, 0, sizeof(buf));
+    if (getattrlist("/", &al, buf, sizeof(buf), 0) != 0) {
+        return;
+    }
+    uint32_t total = 0;
+    memcpy(&total, buf, sizeof(total));
+    if (total < sizeof(total) || total > sizeof(buf)) {
+        return;
+    }
+    size_t off = sizeof(total);
+    size_t ar_off = 0;
+    int32_t name_offset = 0;
+    uint32_t name_length = 0;
+    int ok = 1;
+    ok = ok && fsvol_take_bytes(buf, total, &off, &out->crtime, sizeof(out->crtime));
+    ok = ok && fsvol_take_bytes(buf, total, &off, &out->modtime, sizeof(out->modtime));
+    ok = ok && fsvol_take_bytes(buf, total, &off, &out->signature, sizeof(out->signature));
+    ok = ok && fsvol_take_bytes(buf, total, &off, &out->size, sizeof(out->size));
+    ok = ok && fsvol_take_bytes(buf, total, &off, &out->spacefree, sizeof(out->spacefree));
+    ok = ok && fsvol_take_bytes(buf, total, &off, &out->spaceavail, sizeof(out->spaceavail));
+    ok = ok && fsvol_take_bytes(buf, total, &off, &out->minallocation,
+                                sizeof(out->minallocation));
+    ok = ok && fsvol_take_bytes(buf, total, &off, &out->allocationclump,
+                                sizeof(out->allocationclump));
+    ok = ok && fsvol_take_bytes(buf, total, &off, &out->ioblocksize,
+                                sizeof(out->ioblocksize));
+    ok = ok && fsvol_take_bytes(buf, total, &off, &out->filecount, sizeof(out->filecount));
+    ok = ok && fsvol_take_bytes(buf, total, &off, &out->dircount, sizeof(out->dircount));
+    ar_off = off;
+    ok = ok && fsvol_take_bytes(buf, total, &off, &name_offset, sizeof(name_offset));
+    ok = ok && fsvol_take_bytes(buf, total, &off, &name_length, sizeof(name_length));
+    ok = ok && fsvol_take_bytes(buf, total, &off, &out->mountflags, sizeof(out->mountflags));
+    ok = ok && fsvol_take_bytes(buf, total, &off, out->capabilities,
+                                sizeof(out->capabilities));
+    ok = ok && fsvol_take_bytes(buf, total, &off, out->capabilities_valid,
+                                sizeof(out->capabilities_valid));
+    if (!ok) {
+        return;
+    }
+    if (name_offset >= 0 && name_length > 0 && name_length < sizeof(out->name)) {
+        size_t name_off = ar_off + (size_t)name_offset;
+        if (name_off < total && (size_t)name_length <= total - name_off) {
+            memcpy(out->name, buf + name_off, name_length);
+            out->name[name_length] = '\0';
+            size_t len = strnlen(out->name, name_length);
+            out->name[len] = '\0';
+            out->have_name = 1;
+        }
+    }
+    out->have = 1;
+}
+
 OSErr FSGetVolumeInfo(FSVolumeRefNum volume, ItemCount volumeIndex,
                       FSVolumeRefNum *actualVolume, UInt32 whichInfo,
                       FSVolumeInfo *info, HFSUniStr255 *volumeName,
@@ -1574,11 +1674,23 @@ OSErr FSGetVolumeInfo(FSVolumeRefNum volume, ItemCount volumeIndex,
         return (OSErr)EDEN_NSV_ERR;
     }
 
+    eden_fsvol_attr_t vol;
+    fsvol_read_root_attrs(&vol);
+    struct stat rootSt;
+    struct statfs sfs;
+    int haveRoot = (stat("/", &rootSt) == 0);
+    int haveSfs = (statfs("/", &sfs) == 0);
+
     if (actualVolume != NULL) {
         *actualVolume = (FSVolumeRefNum)-100;
     }
     if (volumeName != NULL) {
-        fill_hfsunistr255_from_utf8(volumeName, "EdenOS");
+        /* Volume name is real kernel metadata from ATTR_VOL_NAME; never invent one. */
+        if (vol.have && vol.have_name) {
+            fill_hfsunistr255_from_utf8(volumeName, vol.name);
+        } else {
+            volumeName->length = 0;
+        }
     }
     if (rootDirectory != NULL) {
         OSStatus rc = FSPathMakeRef((const UInt8 *)"/", rootDirectory, NULL);
@@ -1589,57 +1701,100 @@ OSErr FSGetVolumeInfo(FSVolumeRefNum volume, ItemCount volumeIndex,
 
     if (info != NULL) {
         memset(info, 0, sizeof(*info));
-        struct stat rootSt;
-        struct statfs sfs;
-        int haveRoot = (stat("/", &rootSt) == 0);
-        int haveSfs = (statfs("/", &sfs) == 0);
 
         if (whichInfo & kFSVolInfoCreateDate) {
-            time_t t = haveRoot ? rootSt.st_birthtimespec.tv_sec : 0;
-            if (t == 0 && haveRoot) {
-                t = rootSt.st_mtimespec.tv_sec;
+            time_t t = 0;
+            if (vol.have) {
+                t = vol.crtime.tv_sec;
+            } else if (haveRoot) {
+                t = rootSt.st_birthtimespec.tv_sec;
+                if (t == 0) {
+                    t = rootSt.st_mtimespec.tv_sec;
+                }
             }
             info->createDate = unix_time_to_utcdatetime(t);
         }
         if (whichInfo & kFSVolInfoModDate) {
-            info->modifyDate = unix_time_to_utcdatetime(haveRoot ? rootSt.st_mtimespec.tv_sec : 0);
+            time_t t = 0;
+            if (vol.have) {
+                t = vol.modtime.tv_sec;
+            } else if (haveRoot) {
+                t = rootSt.st_mtimespec.tv_sec;
+            }
+            info->modifyDate = unix_time_to_utcdatetime(t);
         }
-        if (whichInfo & kFSVolInfoBackupDate) {
-            info->backupDate = unix_time_to_utcdatetime(0);
+        /* backupDate, checkedDate, nextAllocation, nextCatalogID, finderInfo,
+         * driveNumber and driverRefNum have no real source here: leave zero. */
+
+        if (whichInfo & kFSVolInfoFileCount) {
+            info->fileCount = (vol.have) ? vol.filecount : 0U;
         }
-        if (whichInfo & kFSVolInfoCheckedDate) {
-            info->checkedDate = unix_time_to_utcdatetime(0);
+        if (whichInfo & kFSVolInfoDirCount) {
+            info->folderCount = (vol.have) ? vol.dircount : 0U;
         }
         if (whichInfo & kFSVolInfoSizes) {
-            if (haveSfs) {
+            if (vol.have) {
+                info->totalBytes = vol.size;
+                info->freeBytes = vol.spacefree;
+            } else if (haveSfs) {
                 uint64_t bs = (uint64_t)sfs.f_bsize;
                 info->totalBytes = (uint64_t)sfs.f_blocks * bs;
-                info->freeBytes = (uint64_t)sfs.f_bavail * bs;
+                info->freeBytes = (uint64_t)sfs.f_bfree * bs;
             }
         }
         if (whichInfo & kFSVolInfoBlocks) {
-            if (haveSfs) {
+            if (vol.have && vol.minallocation > 0 && vol.minallocation <= UINT32_MAX) {
+                info->blockSize = (UInt32)vol.minallocation;
+                info->totalBlocks = (UInt32)(vol.size / vol.minallocation);
+                info->freeBlocks = (UInt32)(vol.spacefree / vol.minallocation);
+            } else if (haveSfs) {
                 info->blockSize = (UInt32)sfs.f_bsize;
                 info->totalBlocks = (UInt32)sfs.f_blocks;
                 info->freeBlocks = (UInt32)sfs.f_bfree;
             }
         }
-        if (whichInfo & kFSVolInfoFileCount) {
-            info->fileCount = haveSfs ? (UInt32)sfs.f_files : 0U;
-        }
-        if (whichInfo & kFSVolInfoDirCount) {
-            info->folderCount = 0U;
-        }
-        if (whichInfo & kFSVolInfoNextID) {
-            info->nextCatalogID = 1U;
-        }
-        if (whichInfo & kFSVolInfoFSInfo) {
-            info->signature = 0x482BU; /* 'H+' */
-            info->filesystemID = haveSfs ? (UInt16)sfs.f_fsid.val[0] : 0U;
+        if (whichInfo & (kFSVolInfoRsrcClump | kFSVolInfoDataClump)) {
+            uint64_t clump = vol.have ? vol.allocationclump : 0;
+            if (clump <= UINT32_MAX) {
+                if (whichInfo & kFSVolInfoRsrcClump) {
+                    info->rsrcClumpSize = (UInt32)clump;
+                }
+                if (whichInfo & kFSVolInfoDataClump) {
+                    info->dataClumpSize = (UInt32)clump;
+                }
+            }
         }
         if (whichInfo & kFSVolInfoFlags) {
-            info->flags = (UInt16)(kFSVolFlagDefaultVolumeMask |
-                                   kFSVolFlagJournalingActiveMask);
+            uint16_t flags = 0;
+            /* This function serves the root/default volume. */
+            flags |= (uint16_t)kFSVolFlagDefaultVolumeMask;
+            if (vol.have) {
+                if (vol.mountflags & MNT_RDONLY) {
+                    flags |= (uint16_t)kFSVolFlagSoftwareLockedMask;
+                }
+                if ((vol.capabilities[VOL_CAPABILITIES_FORMAT] &
+                     VOL_CAP_FMT_JOURNAL_ACTIVE) != 0U &&
+                    (vol.capabilities_valid[VOL_CAPABILITIES_FORMAT] &
+                     VOL_CAP_FMT_JOURNAL_ACTIVE) != 0U) {
+                    flags |= (uint16_t)kFSVolFlagJournalingActiveMask;
+                }
+            } else if (haveSfs) {
+                if (sfs.f_flags & MNT_RDONLY) {
+                    flags |= (uint16_t)kFSVolFlagSoftwareLockedMask;
+                }
+                if (sfs.f_flags & MNT_JOURNALED) {
+                    flags |= (uint16_t)kFSVolFlagJournalingActiveMask;
+                }
+            }
+            info->flags = flags;
+        }
+        if (whichInfo & kFSVolInfoFSInfo) {
+            if (vol.have) {
+                info->signature = (UInt16)(vol.signature & 0xFFFFU);
+            }
+            if (haveSfs) {
+                info->filesystemID = (UInt16)sfs.f_fsid.val[0];
+            }
         }
     }
     return EDEN_NO_ERR;

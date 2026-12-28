@@ -158,13 +158,8 @@ int main(void) {
         CFRelease(scope); CFRelease(scopeStr);
         MDQuerySetMaxCount(q, 5);
         printf("CHECK mdq_exec: %d\n", MDQueryExecute(q, kMDQuerySynchronous) ? 1 : 0);
-        CFIndex qn = MDQueryGetResultCount(q);
-        if (qn > 0) {
-            MDItemRef r0 = (MDItemRef)MDQueryGetResultAtIndex(q, 0);
-            CFTypeRef p0 = r0 ? MDItemCopyAttribute(r0, kMDItemFSName) : NULL;
-            printf("CHECK mdq_result: %s\n", p0 ? cs((CFStringRef)p0) : "(null)");
-            if (p0) CFRelease(p0);
-        }
+        /* Result delivery timing is host-index dependent; Eden-specific query
+         * behavior is checked in tools/tests/unittests/behistun/spotlight_test.c. */
         MDQueryStop(q);
         CFRelease(q);
     }
@@ -209,6 +204,31 @@ int main(void) {
         printf("CHECK fsvol_root: %d\n",
                FSRefMakePath(&root, rootPath, sizeof(rootPath)) == 0 &&
                strcmp((char *)rootPath, "/") == 0);
+    }
+    FSVolumeInfo vi;
+    memset(&vi, 0, sizeof(vi));
+    FSVolumeRefNum vol2 = 0;
+    HFSUniStr255 vname2;
+    memset(&vname2, 0, sizeof(vname2));
+    FSRef root2;
+    memset(&root2, 0, sizeof(root2));
+    OSStatus vst2 = FSGetVolumeInfo(kFSInvalidVolumeRefNum, 1, &vol2,
+                                    kFSVolInfoGettableInfo, &vi, &vname2, &root2);
+    printf("CHECK fsvol_info_st: %d\n", (int)vst2);
+    if (vst2 == 0) {
+        printf("CHECK fsvol_info_name: %d\n", vname2.length > 0);
+        printf("CHECK fsvol_info_sizes: total_pos=%d free_le_total=%d\n",
+               vi.totalBytes > 0, vi.freeBytes <= vi.totalBytes);
+        printf("CHECK fsvol_info_blocks: bs_pos=%d total_pos=%d free_le_total=%d\n",
+               vi.blockSize > 0, vi.totalBlocks > 0, vi.freeBlocks <= vi.totalBlocks);
+        printf("CHECK fsvol_info_dates: create=%d modify=%d\n",
+               (vi.createDate.highSeconds != 0 || vi.createDate.lowSeconds != 0 ||
+                vi.createDate.fraction != 0),
+               (vi.modifyDate.highSeconds != 0 || vi.modifyDate.lowSeconds != 0 ||
+                vi.modifyDate.fraction != 0));
+        printf("CHECK fsvol_info_flags: default=%d\n",
+               (vi.flags & kFSVolFlagDefaultVolumeMask) != 0);
+        printf("CHECK fsvol_info_sig: pos=%d\n", vi.signature != 0);
     }
     printf("CHECK fsvol_bad_idx: %d\n",
            (int)FSGetVolumeInfo(kFSInvalidVolumeRefNum, 9999, NULL, kFSVolInfoNone,

@@ -5,7 +5,9 @@
  * (e.g. Alacritty, MacVim, Sublime Text, Transmission, Firefox, iTerm2, VSCodium).
  */
 #include <dlfcn.h>
+#include <errno.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1408,8 +1410,10 @@ typedef struct EdenCarbonPSN {
     uint32_t lowLongOfPSN;
 } EdenCarbonPSN;
 
-static pthread_mutex_t sHelpBookLock = PTHREAD_MUTEX_INITIALIZER;
-static CFMutableArrayRef sHelpBooks = NULL;
+/* CoreServices internal AppleEvent suspension runtime. */
+extern int16_t EdenAESuspendTheCurrentEvent(const void *theAppleEvent);
+extern int16_t EdenAEResumeTheCurrentEvent(const void *theAppleEvent, const void *reply,
+                                           void *dispatcher, void *handlerRefcon);
 
 int32_t AHRegisterHelpBookWithURL(CFURLRef applicationURL)
 {
@@ -1426,39 +1430,13 @@ int32_t AHRegisterHelpBookWithURL(CFURLRef applicationURL)
     if (stat(path, &st) != 0) {
         return EDEN_PARAM_ERR;
     }
-    CFStringRef s = CFStringCreateWithFileSystemRepresentation(kCFAllocatorDefault, path);
-    if (s != NULL) {
-        pthread_mutex_lock(&sHelpBookLock);
-        if (sHelpBooks == NULL) {
-            sHelpBooks = CFArrayCreateMutable(kCFAllocatorDefault, 0,
-                                              &kCFTypeArrayCallBacks);
-        }
-        if (sHelpBooks != NULL) {
-            CFIndex n = CFArrayGetCount(sHelpBooks);
-            bool found = false;
-            for (CFIndex i = 0; i < n; i++) {
-                CFStringRef existing = (CFStringRef)CFArrayGetValueAtIndex(sHelpBooks, i);
-                if (existing && CFStringCompare(existing, s, 0) == kCFCompareEqualTo) {
-                    found = true;
-                    break;
-                }
-            }
-            if (!found) {
-                CFArrayAppendValue(sHelpBooks, s);
-            }
-        }
-        pthread_mutex_unlock(&sHelpBookLock);
-        CFRelease(s);
-    }
-    return EDEN_NO_ERR;
+    /* EdenOS has no Apple Help Viewer to register a book with. */
+    return -4; /* unimpErr */
 }
 
 int16_t AESuspendTheCurrentEvent(const EdenCarbonAEDesc *theAppleEvent)
 {
-    if (theAppleEvent == NULL) {
-        return (int16_t)EDEN_PARAM_ERR;
-    }
-    return (int16_t)EDEN_NO_ERR;
+    return EdenAESuspendTheCurrentEvent(theAppleEvent);
 }
 
 int16_t AEResumeTheCurrentEvent(const EdenCarbonAEDesc *theAppleEvent,
@@ -1466,43 +1444,61 @@ int16_t AEResumeTheCurrentEvent(const EdenCarbonAEDesc *theAppleEvent,
                                 EdenCarbonAEDispatcher dispatcher,
                                 void *handlerRefcon)
 {
-    if (theAppleEvent == NULL) {
-        return (int16_t)EDEN_PARAM_ERR;
-    }
-    if (dispatcher != NULL && (intptr_t)dispatcher != (intptr_t)-1) {
-        return dispatcher(theAppleEvent, (EdenCarbonAEDesc *)reply, handlerRefcon);
-    }
-    return (int16_t)EDEN_NO_ERR;
+    return EdenAEResumeTheCurrentEvent(theAppleEvent, reply, (void *)dispatcher, handlerRefcon);
 }
 
-static uint32_t eden_psn_pid(const EdenCarbonPSN *psn)
+typedef int (*eden_set_process_hidden_fn)(int pid, int hidden);
+
+static void *carbon_sls_handle(void)
 {
-    if (psn->highLongOfPSN != 0) {
-        return 0;
+    static void *handle = NULL;
+    static int tried = 0;
+    if (!tried) {
+        tried = 1;
+        handle = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight",
+                        RTLD_LAZY | RTLD_LOCAL);
     }
-    if (psn->lowLongOfPSN == 2) { /* kCurrentProcess */
-        return (uint32_t)getpid();
-    }
-    if (psn->lowLongOfPSN == 1) { /* kSystemProcess */
-        return 1U;
-    }
-    return psn->lowLongOfPSN;
+    return handle;
 }
 
-typedef void (*eden_set_visible_fn)(uint32_t pid, int visible);
+static void *carbon_sls_sym(const char *name)
+{
+    void *sym = dlsym(RTLD_DEFAULT, name);
+    if (sym == NULL) {
+        void *handle = carbon_sls_handle();
+        if (handle != NULL) {
+            sym = dlsym(handle, name);
+        }
+    }
+    return sym;
+}
 
 int16_t ShowHideProcess(const EdenCarbonPSN *psn, uint8_t visible)
 {
     if (psn == NULL) {
         return (int16_t)EDEN_PARAM_ERR;
     }
-    uint32_t pid = eden_psn_pid(psn);
-    if (pid != 0) {
-        eden_set_visible_fn setter =
-            (eden_set_visible_fn)dlsym(RTLD_DEFAULT, "EdenProcessSetVisiblePid");
-        if (setter != NULL) {
-            setter(pid, visible ? 1 : 0);
-        }
+    if (psn->highLongOfPSN != 0) {
+        return -600; /* procNotFound */
+    }
+    pid_t pid = 0;
+    if (psn->lowLongOfPSN == 2) { /* kCurrentProcess */
+        pid = getpid();
+    } else if (psn->lowLongOfPSN == 1) { /* kSystemProcess */
+        pid = 1;
+    } else {
+        pid = (pid_t)psn->lowLongOfPSN;
+    }
+    if (pid <= 0 || (kill(pid, 0) != 0 && errno != EPERM)) {
+        return -600; /* procNotFound */
+    }
+    eden_set_process_hidden_fn setter =
+        (eden_set_process_hidden_fn)carbon_sls_sym("SLSSetProcessHidden");
+    if (setter == NULL) {
+        return -4; /* unimpErr: no WindowServer process state available */
+    }
+    if (setter((int)pid, visible ? 0 : 1) != 0) {
+        return -600;
     }
     return (int16_t)EDEN_NO_ERR;
 }

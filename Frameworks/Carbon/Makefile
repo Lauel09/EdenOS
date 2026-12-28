@@ -7,7 +7,7 @@ SLF = /System/Library/Frameworks
 INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
 MK_WERROR = no
 CFLAGS += -I${EDEN_SDKROOT}/System/Library/Frameworks/CoreFoundation.framework/Headers
-LDFLAGS = -F${EDEN_SDKROOT}/System/Library/Frameworks -framework CoreFoundation \
+LDFLAGS = -F${EDEN_SDKROOT}/System/Library/Frameworks -framework CoreFoundation -framework CoreServices \
 	-Wl,-compatibility_version,2.0.0 -Wl,-current_version,170.0.0
 
 _CARBON_ARCH = ${TARGET_ARCH:U${MACHINE_ARCH}:S/aarch64/arm64/:S/amd64/x86_64/}

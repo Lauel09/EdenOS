@@ -1405,6 +1405,135 @@ OSStatus AEStreamClose(AEStreamRef ref, AEDesc *desc) {
     return status;
 }
 
+typedef struct eden_ae_dispatch_ctx {
+    const AppleEvent *event_key;
+    AppleEvent *handler_reply;
+    int suspended;
+    int resumed;
+    int resume_claimed;
+    AppleEvent final_reply;
+    int has_final_reply;
+    OSStatus resume_status;
+    int has_resume_status;
+    struct eden_ae_dispatch_ctx *prev_thread;
+    struct eden_ae_dispatch_ctx *next_suspended;
+    struct eden_ae_dispatch_ctx *prev_suspended;
+} eden_ae_dispatch_ctx_t;
+
+static _Thread_local eden_ae_dispatch_ctx_t *t_ae_current_ctx = NULL;
+static pthread_mutex_t s_ae_suspend_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t s_ae_suspend_cond = PTHREAD_COND_INITIALIZER;
+static eden_ae_dispatch_ctx_t *s_ae_suspended_head = NULL;
+
+static void ae_suspend_unlink_locked(eden_ae_dispatch_ctx_t *ctx) {
+    if (ctx->prev_suspended != NULL) {
+        ctx->prev_suspended->next_suspended = ctx->next_suspended;
+    } else if (s_ae_suspended_head == ctx) {
+        s_ae_suspended_head = ctx->next_suspended;
+    }
+    if (ctx->next_suspended != NULL) {
+        ctx->next_suspended->prev_suspended = ctx->prev_suspended;
+    }
+    ctx->next_suspended = NULL;
+    ctx->prev_suspended = NULL;
+}
+
+OSErr EdenAESuspendTheCurrentEvent(const AppleEvent *theAppleEvent) {
+    if (theAppleEvent == NULL) {
+        return (OSErr)paramErr;
+    }
+    if (theAppleEvent->descriptorType != typeAppleEvent) {
+        return (OSErr)errAENotAEDesc;
+    }
+    eden_ae_dispatch_ctx_t *ctx = t_ae_current_ctx;
+    if (ctx == NULL || ctx->event_key != theAppleEvent) {
+        return (OSErr)errAEEventNotHandled;
+    }
+    if (ctx->suspended || ctx->resumed) {
+        return (OSErr)errAEDescNotFound;
+    }
+    ctx->suspended = 1;
+    pthread_mutex_lock(&s_ae_suspend_lock);
+    ctx->prev_suspended = NULL;
+    ctx->next_suspended = s_ae_suspended_head;
+    if (s_ae_suspended_head != NULL) {
+        s_ae_suspended_head->prev_suspended = ctx;
+    }
+    s_ae_suspended_head = ctx;
+    pthread_cond_broadcast(&s_ae_suspend_cond);
+    pthread_mutex_unlock(&s_ae_suspend_lock);
+    return (OSErr)noErr;
+}
+
+OSErr EdenAEResumeTheCurrentEvent(const AppleEvent *theAppleEvent,
+                                  const AppleEvent *reply,
+                                  AEEventHandlerUPP dispatcher,
+                                  SRefCon handlerRefcon) {
+    if (theAppleEvent == NULL) {
+        return (OSErr)paramErr;
+    }
+    if (theAppleEvent->descriptorType != typeAppleEvent) {
+        return (OSErr)errAENotAEDesc;
+    }
+    eden_ae_dispatch_ctx_t *ctx = NULL;
+    pthread_mutex_lock(&s_ae_suspend_lock);
+    for (eden_ae_dispatch_ctx_t *it = s_ae_suspended_head; it != NULL;
+         it = it->next_suspended) {
+        if (it->event_key == theAppleEvent && it->suspended && !it->resume_claimed) {
+            ctx = it;
+            ctx->resume_claimed = 1;
+            ae_suspend_unlink_locked(ctx);
+            break;
+        }
+    }
+    pthread_mutex_unlock(&s_ae_suspend_lock);
+    if (ctx == NULL) {
+        return (OSErr)errAEDescNotFound;
+    }
+
+    AppleEvent work_reply = {typeNull, NULL};
+    if (reply != NULL) {
+        (void)AEDuplicateDesc(reply, &work_reply);
+    }
+    intptr_t disp = (intptr_t)dispatcher;
+    OSStatus status = noErr;
+    if (disp == 0) {
+        /* kAENoDispatch: the supplied reply (if any) is the final reply. */
+    } else {
+        if (work_reply.descriptorType == typeNull) {
+            if (AECreateAppleEvent(typeAppleEvent, kAEAnswer, NULL, kAutoGenerateReturnID,
+                                   kAnyTransactionID, &work_reply) != noErr) {
+                work_reply.descriptorType = typeNull;
+                work_reply.dataHandle = NULL;
+            }
+        }
+        if (disp == -1) {
+            eden_ae_record_t *rec = ae_get_record(theAppleEvent);
+            AEEventHandlerUPP handler = NULL;
+            SRefCon refcon = NULL;
+            if (rec != NULL &&
+                ae_lookup_handler(rec->eventClass, rec->eventID, &handler, &refcon)) {
+                status = (OSStatus)handler(theAppleEvent, &work_reply, refcon);
+            } else {
+                status = errAEEventNotHandled;
+            }
+        } else {
+            AEEventHandlerUPP custom = (AEEventHandlerUPP)dispatcher;
+            status = (OSStatus)custom(theAppleEvent, &work_reply, handlerRefcon);
+        }
+    }
+
+    pthread_mutex_lock(&s_ae_suspend_lock);
+    ctx->final_reply = work_reply;
+    ctx->has_final_reply = 1;
+    ctx->resume_status = status;
+    ctx->has_resume_status = 1;
+    ctx->resumed = 1;
+    pthread_cond_broadcast(&s_ae_suspend_cond);
+    pthread_mutex_unlock(&s_ae_suspend_lock);
+    return (OSErr)status;
+}
+
 OSStatus AESendMessage(const AppleEvent *event,
                        AppleEvent *reply,
                        AESendMode sendMode,
@@ -1433,8 +1562,8 @@ OSStatus AESendMessage(const AppleEvent *event,
     }
 
     AppleEvent localReply = {typeNull, NULL};
-    OSErr rrc = AECreateAppleEvent(typeAppleEvent, 'ansr', NULL, rec->returnID, rec->transactionID,
-                                   &localReply);
+    OSErr rrc = AECreateAppleEvent(typeAppleEvent, kAEAnswer, NULL, rec->returnID,
+                                   rec->transactionID, &localReply);
     if (rrc != noErr) {
         return (OSStatus)rrc;
     }
@@ -1450,12 +1579,44 @@ OSStatus AESendMessage(const AppleEvent *event,
         return errAEEventNotHandled;
     }
 
+    eden_ae_dispatch_ctx_t ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.event_key = event;
+    ctx.handler_reply = &localReply;
+    ctx.final_reply.descriptorType = typeNull;
+    ctx.final_reply.dataHandle = NULL;
+    ctx.prev_thread = t_ae_current_ctx;
+    t_ae_current_ctx = &ctx;
+
     /* Invoke handler without holding s_ae_handler_lock so callbacks may re-enter AE APIs. */
     OSErr hrc = handler(event, &localReply, refcon);
+    t_ae_current_ctx = ctx.prev_thread;
+
+    OSStatus final_status = (OSStatus)hrc;
+    pthread_mutex_lock(&s_ae_suspend_lock);
+    if (ctx.suspended) {
+        if (!ctx.resumed) {
+            while (!ctx.resumed) {
+                pthread_cond_wait(&s_ae_suspend_cond, &s_ae_suspend_lock);
+            }
+        }
+        if (ctx.has_resume_status) {
+            final_status = ctx.resume_status;
+        }
+        if (ctx.has_final_reply) {
+            (void)AEDisposeDesc(&localReply);
+            localReply = ctx.final_reply;
+            ctx.final_reply.descriptorType = typeNull;
+            ctx.final_reply.dataHandle = NULL;
+        }
+    }
+    ae_suspend_unlink_locked(&ctx);
+    pthread_mutex_unlock(&s_ae_suspend_lock);
+
     if (reply != NULL) {
         *reply = localReply;
     } else {
         (void)AEDisposeDesc(&localReply);
     }
-    return (OSStatus)hrc;
+    return final_status;
 }

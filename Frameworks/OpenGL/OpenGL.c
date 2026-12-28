@@ -9,6 +9,8 @@
  * shader compilation, rasterization, depth testing, blending, FBOs, and
  * instanced drawing execute inside upstream Mesa.
  */
+#include <ctype.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
@@ -17,6 +19,7 @@
 #include <dlfcn.h>
 
 #include "CGLTypes.h"
+#include "CGLRenderers.h"
 #include "egl.h"
 #include "eglext.h"
 
@@ -295,12 +298,47 @@ CGLError CGLChoosePixelFormat(const CGLPixelFormatAttribute *attributes,
 
 /* =========================================================================
  * Legacy CGL renderer information and context update APIs.
- * Renderer metadata reflects the live Mesa/EGL backend exposed by this
- * framework; CGLUpdateContext validates and rebinds an attached context.
+ * Renderer metadata is queried from the live EGL/OpenGL backend exposed by
+ * this framework; CGLUpdateContext validates and rebinds an attached context.
  * ========================================================================= */
+typedef struct EdenCGLRendererEntry {
+    int online;
+    int accelerated;
+    int compliant;
+    int offscreen;
+    int window;
+    int backing_store;
+    int robust;
+    int mp_safe;
+    int multi_screen;
+    int full_screen;
+    int buffer_modes;
+    int color_modes;
+    int accum_modes;
+    int depth_modes;
+    int stencil_modes;
+    int max_aux_buffers;
+    int max_sample_buffers;
+    int max_samples;
+    int sample_modes;
+    int sample_alpha;
+    int renderer_id;
+    int major_version;
+    int vertex_programmable;
+    int fragment_programmable;
+    int accelerated_compute;
+    uint64_t video_memory;
+    uint64_t texture_memory;
+    unsigned int display_mask;
+    unsigned int registry_id_low;
+    unsigned int registry_id_high;
+    int removable;
+} EdenCGLRendererEntry;
+
 struct _CGLRendererInfoObject {
     int count;
     unsigned int displayMask;
+    EdenCGLRendererEntry *entries;
 };
 
 CGLPixelFormatObj CGLRetainPixelFormat(CGLPixelFormatObj pixelFormat)
@@ -532,6 +570,254 @@ CGLError CGLUpdateContext(CGLContextObj context)
     return kCGLNoError;
 }
 
+typedef const unsigned char *(*eden_gl_get_string_fn)(unsigned int);
+typedef void (*eden_gl_get_integer_v_fn)(unsigned int, int *);
+
+#define EDEN_GL_RENDERER                 0x1F01u
+#define EDEN_GL_VENDOR                   0x1F00u
+#define EDEN_GL_VERSION                  0x1F02u
+#define EDEN_GL_EXTENSIONS               0x1F03u
+#define EDEN_GL_MAX_TEXTURE_SIZE         0x0D33u
+#define EDEN_GL_MAX_SAMPLES              0x8D57u
+#define EDEN_GL_MAX_RENDERBUFFER_SIZE    0x84E8u
+#define EDEN_GL_GPU_MEMORY_INFO_DEDICATED_VIDMEM_NVX 0x9047u
+#define EDEN_GL_GPU_MEMORY_INFO_TOTAL_AVAILABLE_MEMORY_NVX 0x9048u
+
+static int eden_gl_contains_ci(const char *haystack, const char *needle)
+{
+    if (haystack == NULL || needle == NULL || needle[0] == '\0') {
+        return 0;
+    }
+    size_t nlen = strlen(needle);
+    for (const char *p = haystack; *p != '\0'; p++) {
+        size_t i = 0;
+        while (i < nlen && p[i] != '\0' &&
+               tolower((unsigned char)p[i]) == tolower((unsigned char)needle[i])) {
+            i++;
+        }
+        if (i == nlen) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int eden_egl_config_int(EGLDisplay dpy, EGLConfig cfg, EGLint attr, int fallback)
+{
+    EGLint v = fallback;
+    if (dpy == EGL_NO_DISPLAY || cfg == NULL || !eglGetConfigAttrib(dpy, cfg, attr, &v)) {
+        return fallback;
+    }
+    return (int)v;
+}
+
+static int eden_cgl_depth_mode_bit(int bits)
+{
+    switch (bits) {
+    case 0: return kCGL0Bit;
+    case 1: return kCGL1Bit;
+    case 2: return kCGL2Bit;
+    case 3: return kCGL3Bit;
+    case 4: return kCGL4Bit;
+    case 5: return kCGL5Bit;
+    case 6: return kCGL6Bit;
+    case 8: return kCGL8Bit;
+    case 10: return kCGL10Bit;
+    case 12: return kCGL12Bit;
+    case 16: return kCGL16Bit;
+    case 24: return kCGL24Bit;
+    case 32: return kCGL32Bit;
+    case 48: return kCGL48Bit;
+    case 64: return kCGL64Bit;
+    case 96: return kCGL96Bit;
+    case 128: return kCGL128Bit;
+    default: return 0;
+    }
+}
+
+static int eden_cgl_color_mode_bit(int r, int g, int b, int a)
+{
+    if (r == 8 && g == 8 && b == 8) {
+        if (a == 8) return kCGLARGB8888Bit;
+        if (a == 0) return kCGLRGB888Bit;
+    } else if (r == 4 && g == 4 && b == 4) {
+        if (a == 4) return kCGLARGB4444Bit;
+        if (a == 0) return kCGLRGB444Bit;
+    } else if (r == 5 && g == 5 && b == 5) {
+        if (a == 8) return kCGLRGB555A8Bit;
+        if (a == 1) return kCGLARGB1555Bit;
+        if (a == 0) return kCGLRGB555Bit;
+    } else if (r == 5 && g == 6 && b == 5) {
+        if (a == 8) return kCGLRGB565A8Bit;
+        if (a == 0) return kCGLRGB565Bit;
+    } else if (r == 10 && g == 10 && b == 10) {
+        if (a == 2) return kCGLARGB2101010Bit;
+        if (a == 0) return kCGLRGB101010Bit;
+        if (a == 8) return kCGLRGB101010_A8Bit;
+    } else if (r == 12 && g == 12 && b == 12) {
+        if (a == 12) return kCGLARGB12121212Bit;
+        if (a == 0) return kCGLRGB121212Bit;
+    } else if (r == 16 && g == 16 && b == 16) {
+        if (a == 16) return kCGLRGBA16161616Bit;
+        if (a == 0) return kCGLRGB161616Bit;
+    }
+    return 0;
+}
+
+static int eden_egl_query_renderer(EGLDisplay dpy, EGLConfig cfg,
+                                   EdenCGLRendererEntry *entry)
+{
+    memset(entry, 0, sizeof(*entry));
+    if (dpy == EGL_NO_DISPLAY || cfg == NULL) {
+        return 0;
+    }
+    entry->online = 1;
+    entry->compliant =
+        eden_egl_config_int(dpy, cfg, EGL_CONFIG_CAVEAT, EGL_NONE) == EGL_NONE ? 1 : 0;
+    EGLint surface_type = eden_egl_config_int(dpy, cfg, EGL_SURFACE_TYPE, 0);
+    entry->offscreen =
+        (surface_type & (EGL_PBUFFER_BIT | EGL_PIXMAP_BIT)) ? 1 : 0;
+    entry->window = (surface_type & EGL_WINDOW_BIT) ? 1 : 0;
+    int red_size = eden_egl_config_int(dpy, cfg, EGL_RED_SIZE, 0);
+    int green_size = eden_egl_config_int(dpy, cfg, EGL_GREEN_SIZE, 0);
+    int blue_size = eden_egl_config_int(dpy, cfg, EGL_BLUE_SIZE, 0);
+    int alpha_size = eden_egl_config_int(dpy, cfg, EGL_ALPHA_SIZE, 0);
+    int depth_size = eden_egl_config_int(dpy, cfg, EGL_DEPTH_SIZE, 0);
+    int stencil_size = eden_egl_config_int(dpy, cfg, EGL_STENCIL_SIZE, 0);
+    entry->max_sample_buffers =
+        eden_egl_config_int(dpy, cfg, EGL_SAMPLE_BUFFERS, 0);
+    entry->max_samples = eden_egl_config_int(dpy, cfg, EGL_SAMPLES, 0);
+    entry->buffer_modes = kCGLMonoscopicBit;
+    if (surface_type & EGL_WINDOW_BIT) {
+        entry->buffer_modes |= kCGLDoubleBufferBit;
+    }
+    if (surface_type & (EGL_PBUFFER_BIT | EGL_PIXMAP_BIT)) {
+        entry->buffer_modes |= kCGLSingleBufferBit;
+    }
+    entry->color_modes = eden_cgl_color_mode_bit(red_size, green_size, blue_size, alpha_size);
+    entry->depth_modes = eden_cgl_depth_mode_bit(depth_size);
+    entry->stencil_modes = eden_cgl_depth_mode_bit(stencil_size);
+    entry->accum_modes = 0; /* EGL configs expose no accumulation-buffer attributes. */
+    entry->sample_modes =
+        (entry->max_samples > 0) ? kCGLMultisampleBit : 0;
+    entry->sample_alpha =
+        (entry->max_samples > 0 && alpha_size > 0) ? 1 : 0;
+    entry->display_mask = 1u;
+
+    EGLint ctx_attr[] = {
+        EGL_CONTEXT_MAJOR_VERSION, 2,
+        EGL_CONTEXT_MINOR_VERSION, 1,
+        EGL_NONE
+    };
+    EGLContext ectx = eglCreateContext(dpy, cfg, EGL_NO_CONTEXT, ctx_attr);
+    if (ectx == EGL_NO_CONTEXT) {
+        ectx = eglCreateContext(dpy, cfg, EGL_NO_CONTEXT, NULL);
+    }
+    if (ectx == EGL_NO_CONTEXT) {
+        return 0;
+    }
+    EGLSurface surf = eden_create_pbuffer(dpy, cfg, 1, 1);
+    if (surf == EGL_NO_SURFACE) {
+        eglDestroyContext(dpy, ectx);
+        return 0;
+    }
+    EdenGLContext *prev = tls_current_ctx;
+    if (!eglMakeCurrent(dpy, surf, surf, ectx)) {
+        eglDestroySurface(dpy, surf);
+        eglDestroyContext(dpy, ectx);
+        return 0;
+    }
+
+    eden_gl_get_string_fn get_string =
+        (eden_gl_get_string_fn)_eden_gl_resolve("glGetString");
+    eden_gl_get_integer_v_fn get_integer_v =
+        (eden_gl_get_integer_v_fn)_eden_gl_resolve("glGetIntegerv");
+    const char *renderer = NULL;
+    const char *vendor = NULL;
+    const char *version = NULL;
+    const char *extensions = NULL;
+    if (get_string != NULL) {
+        renderer = (const char *)get_string(EDEN_GL_RENDERER);
+        vendor = (const char *)get_string(EDEN_GL_VENDOR);
+        version = (const char *)get_string(EDEN_GL_VERSION);
+        extensions = (const char *)get_string(EDEN_GL_EXTENSIONS);
+    }
+    (void)vendor;
+    int major = 0, minor = 0;
+    if (version != NULL) {
+        if (sscanf(version, "%d.%d", &major, &minor) != 2) {
+            major = 0;
+            minor = 0;
+        }
+    }
+    entry->major_version = major;
+    int software = eden_gl_contains_ci(renderer, "softpipe") ||
+                   eden_gl_contains_ci(renderer, "llvmpipe") ||
+                   eden_gl_contains_ci(renderer, "lavapipe") ||
+                   eden_gl_contains_ci(renderer, "swiftshader") ||
+                   eden_gl_contains_ci(renderer, "swrast") ||
+                   eden_gl_contains_ci(renderer, "software");
+    if (software) {
+        /* Mesa software rasterizers are exposed as CGL's generic renderer. */
+        entry->renderer_id = kCGLRendererGenericFloatID;
+        entry->accelerated = 0;
+    } else {
+        entry->renderer_id = 0;
+        entry->accelerated = 1;
+    }
+    /* EGL/GL exposes no source for these capability bits: report unavailable. */
+    entry->backing_store = 0;
+    entry->robust = 0;
+    entry->mp_safe = 0;
+    entry->multi_screen = 0;
+    entry->full_screen = 0;
+    entry->max_aux_buffers = 0;
+    entry->vertex_programmable = (major >= 2) ? 1 : 0;
+    entry->fragment_programmable = (major >= 2) ? 1 : 0;
+    entry->accelerated_compute =
+        (major > 4 || (major == 4 && minor >= 3) ||
+         eden_gl_contains_ci(extensions, "GL_ARB_compute_shader")) ? 1 : 0;
+    if (get_integer_v != NULL) {
+        int max_samples = 0;
+        get_integer_v(EDEN_GL_MAX_SAMPLES, &max_samples);
+        if (max_samples > entry->max_samples) {
+            entry->max_samples = max_samples;
+        }
+    }
+    if (entry->max_samples > 0) {
+        entry->max_sample_buffers = 1;
+        entry->sample_modes = kCGLMultisampleBit;
+        entry->sample_alpha = (alpha_size > 0) ? 1 : 0;
+    } else {
+        entry->max_sample_buffers = 0;
+        entry->sample_modes = 0;
+        entry->sample_alpha = 0;
+    }
+    if (extensions != NULL &&
+        eden_gl_contains_ci(extensions, "GL_NVX_gpu_memory_info") &&
+        get_integer_v != NULL) {
+        int dedicated_kb = 0;
+        int available_kb = 0;
+        get_integer_v(EDEN_GL_GPU_MEMORY_INFO_DEDICATED_VIDMEM_NVX, &dedicated_kb);
+        get_integer_v(EDEN_GL_GPU_MEMORY_INFO_TOTAL_AVAILABLE_MEMORY_NVX, &available_kb);
+        if (dedicated_kb > 0) {
+            entry->video_memory = (uint64_t)dedicated_kb * 1024ULL;
+        }
+        if (available_kb > 0) {
+            entry->texture_memory = (uint64_t)available_kb * 1024ULL;
+        }
+    }
+    eglMakeCurrent(dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    eglDestroySurface(dpy, surf);
+    eglDestroyContext(dpy, ectx);
+    if (prev != NULL && prev->egl_dpy != EGL_NO_DISPLAY) {
+        eglBindAPI(EGL_OPENGL_API);
+        (void)eglMakeCurrent(prev->egl_dpy, prev->egl_surface, prev->egl_surface,
+                             prev->egl_ctx);
+    }
+    return 1;
+}
+
 CGLError CGLQueryRendererInfo(unsigned int display_mask, CGLRendererInfoObj *rend, int *nrend)
 {
     if (!rend || !nrend)
@@ -540,11 +826,48 @@ CGLError CGLQueryRendererInfo(unsigned int display_mask, CGLRendererInfoObj *ren
     *nrend = 0;
     if (display_mask == 0 || (display_mask != 0xFFFFFFFFu && (display_mask & 1u) == 0))
         return kCGLBadDisplay;
+    EGLDisplay dpy = eden_ensure_egl_display();
+    if (dpy == EGL_NO_DISPLAY)
+        return kCGLBadDisplay;
+    eglBindAPI(EGL_OPENGL_API);
+    const EGLint cfg_attr[] = {
+        EGL_SURFACE_TYPE, EGL_PBUFFER_BIT,
+        EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT,
+        EGL_NONE
+    };
+    EGLConfig cfgs[64];
+    EGLint num_cfg = 0;
+    if (!eglChooseConfig(dpy, cfg_attr, cfgs, 64, &num_cfg) || num_cfg < 1)
+        return kCGLBadDisplay;
+    EGLConfig cfg = cfgs[0];
+    /* Prefer a config that actually carries the depth/color buffers a CGL
+     * renderer description reports; fall back to the first conforming config. */
+    for (EGLint i = 0; i < num_cfg && i < 64; i++) {
+        int r = eden_egl_config_int(dpy, cfgs[i], EGL_RED_SIZE, 0);
+        int g = eden_egl_config_int(dpy, cfgs[i], EGL_GREEN_SIZE, 0);
+        int b = eden_egl_config_int(dpy, cfgs[i], EGL_BLUE_SIZE, 0);
+        int d = eden_egl_config_int(dpy, cfgs[i], EGL_DEPTH_SIZE, 0);
+        if (r >= 8 && g >= 8 && b >= 8 && d >= 24) {
+            cfg = cfgs[i];
+            break;
+        }
+    }
     CGLRendererInfoObj info = (CGLRendererInfoObj)calloc(1, sizeof(*info));
     if (!info)
         return kCGLBadAlloc;
+    info->entries = (EdenCGLRendererEntry *)calloc(1, sizeof(*info->entries));
+    if (!info->entries) {
+        free(info);
+        return kCGLBadAlloc;
+    }
+    if (!eden_egl_query_renderer(dpy, cfg, &info->entries[0])) {
+        free(info->entries);
+        free(info);
+        return kCGLBadDisplay;
+    }
     info->count = 1;
     info->displayMask = display_mask;
+    info->entries[0].display_mask = display_mask;
     *rend = info;
     *nrend = info->count;
     return kCGLNoError;
@@ -554,6 +877,7 @@ CGLError CGLDestroyRendererInfo(CGLRendererInfoObj rend)
 {
     if (!rend)
         return kCGLBadRendererInfo;
+    free(rend->entries);
     free(rend);
     return kCGLNoError;
 }
@@ -561,10 +885,11 @@ CGLError CGLDestroyRendererInfo(CGLRendererInfoObj rend)
 CGLError CGLDescribeRenderer(CGLRendererInfoObj rend, int rend_num,
                              CGLRendererProperty prop, int *value)
 {
-    if (!rend)
+    if (!rend || !rend->entries)
         return kCGLBadRendererInfo;
     if (rend_num < 0 || rend_num >= rend->count)
         return kCGLBadValue;
+    const EdenCGLRendererEntry *entry = &rend->entries[rend_num];
 
     int result = 0;
     switch (prop) {
@@ -572,61 +897,107 @@ CGLError CGLDescribeRenderer(CGLRendererInfoObj rend, int rend_num,
         result = rend->count;
         break;
     case kCGLRPRendererID:
-        result = 0x00020400; /* kCGLRendererGenericFloatID */
+        result = entry->renderer_id;
         break;
     case kCGLRPAccelerated:
+        result = entry->accelerated;
+        break;
     case kCGLRPOnline:
+        result = entry->online;
+        break;
     case kCGLRPCompliant:
+        result = entry->compliant;
+        break;
     case kCGLRPWindow:
+        result = entry->window;
+        break;
     case kCGLRPOffScreen:
+        result = entry->offscreen;
+        break;
     case kCGLRPBackingStore:
+        result = entry->backing_store;
+        break;
     case kCGLRPRobust:
+        result = entry->robust;
+        break;
     case kCGLRPMPSafe:
+        result = entry->mp_safe;
+        break;
     case kCGLRPMultiScreen:
+        result = entry->multi_screen;
+        break;
     case kCGLRPFullScreen:
-        result = 1;
+        result = entry->full_screen;
         break;
     case kCGLRPDisplayMask:
-        result = (int)rend->displayMask;
+        result = (int)entry->display_mask;
         break;
     case kCGLRPBufferModes:
-        result = 3; /* back + front buffer */
+        result = entry->buffer_modes;
         break;
     case kCGLRPColorModes:
-    case kCGLRPDepthModes:
-    case kCGLRPStencilModes:
-        result = 0x7FFFFFFF;
+        result = entry->color_modes;
         break;
     case kCGLRPAccumModes:
-        result = 0;
+        result = entry->accum_modes;
+        break;
+    case kCGLRPDepthModes:
+        result = entry->depth_modes;
+        break;
+    case kCGLRPStencilModes:
+        result = entry->stencil_modes;
         break;
     case kCGLRPMaxAuxBuffers:
+        result = entry->max_aux_buffers;
+        break;
     case kCGLRPMaxSampleBuffers:
+        result = entry->max_sample_buffers;
+        break;
     case kCGLRPMaxSamples:
+        result = entry->max_samples;
+        break;
     case kCGLRPSampleModes:
+        result = entry->sample_modes;
+        break;
     case kCGLRPSampleAlpha:
-        result = 0;
+        result = entry->sample_alpha;
         break;
     case kCGLRPVideoMemory:
+        result = entry->video_memory > INT_MAX ? INT_MAX : (int)entry->video_memory;
+        break;
     case kCGLRPTextureMemory:
-        result = (int)(1024u * 1024u * 1024u);
+        result = entry->texture_memory > INT_MAX ? INT_MAX : (int)entry->texture_memory;
         break;
     case kCGLRPVideoMemoryMegabytes:
+        result = entry->video_memory > (uint64_t)INT_MAX * 1024ULL
+                     ? INT_MAX
+                     : (int)(entry->video_memory / (1024ULL * 1024ULL));
+        break;
     case kCGLRPTextureMemoryMegabytes:
-        result = 1024;
+        result = entry->texture_memory > (uint64_t)INT_MAX * 1024ULL
+                     ? INT_MAX
+                     : (int)(entry->texture_memory / (1024ULL * 1024ULL));
         break;
     case kCGLRPGPUVertProcCapable:
+        result = entry->vertex_programmable;
+        break;
     case kCGLRPGPUFragProcCapable:
+        result = entry->fragment_programmable;
+        break;
     case kCGLRPAcceleratedCompute:
-        result = 1;
+        result = entry->accelerated_compute;
         break;
     case kCGLRPMajorGLVersion:
-        result = 4;
+        result = entry->major_version;
         break;
     case kCGLRPRegistryIDLow:
+        result = (int)entry->registry_id_low;
+        break;
     case kCGLRPRegistryIDHigh:
+        result = (int)entry->registry_id_high;
+        break;
     case kCGLRPRemovable:
-        result = 0;
+        result = entry->removable;
         break;
     default:
         return kCGLBadProperty;

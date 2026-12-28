@@ -37,43 +37,33 @@ enum {
 static _Atomic(uint32_t) g_hi_transform_state = kProcessTransformToForegroundApplication;
 static _Atomic(int) g_hi_is_daemon = 0;
 
-typedef struct hi_visibility_entry {
-    uint32_t pid;
-    uint8_t  visible;
-} hi_visibility_entry_t;
+typedef int (*hi_set_process_hidden_fn)(int pid, int hidden);
+typedef int (*hi_get_process_hidden_fn)(int pid, int *hidden);
+typedef int (*hi_get_active_pid_fn)(int *pid);
 
-static pthread_mutex_t g_hi_visibility_lock = PTHREAD_MUTEX_INITIALIZER;
-static hi_visibility_entry_t g_hi_visibility[128];
-static size_t g_hi_visibility_count = 0;
-
-int EdenProcessIsVisiblePid(uint32_t pid) {
-    pthread_mutex_lock(&g_hi_visibility_lock);
-    for (size_t i = 0; i < g_hi_visibility_count; i++) {
-        if (g_hi_visibility[i].pid == pid) {
-            int v = g_hi_visibility[i].visible ? 1 : 0;
-            pthread_mutex_unlock(&g_hi_visibility_lock);
-            return v;
-        }
+/* SkyLight.framework is private and may not be loaded in non-GUI clients.
+ * Resolve its process-manager helpers from the already loaded image first and
+ * dlopen the private framework when the caller only linked HIServices. */
+static void *hi_sls_handle(void) {
+    static void *handle = NULL;
+    static int tried = 0;
+    if (!tried) {
+        tried = 1;
+        handle = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight",
+                        RTLD_LAZY | RTLD_LOCAL);
     }
-    pthread_mutex_unlock(&g_hi_visibility_lock);
-    return 1;
+    return handle;
 }
 
-void EdenProcessSetVisiblePid(uint32_t pid, int visible) {
-    pthread_mutex_lock(&g_hi_visibility_lock);
-    for (size_t i = 0; i < g_hi_visibility_count; i++) {
-        if (g_hi_visibility[i].pid == pid) {
-            g_hi_visibility[i].visible = visible ? 1 : 0;
-            pthread_mutex_unlock(&g_hi_visibility_lock);
-            return;
+static void *hi_sls_sym(const char *name) {
+    void *sym = dlsym(RTLD_DEFAULT, name);
+    if (sym == NULL) {
+        void *handle = hi_sls_handle();
+        if (handle != NULL) {
+            sym = dlsym(handle, name);
         }
     }
-    if (g_hi_visibility_count < sizeof(g_hi_visibility) / sizeof(g_hi_visibility[0])) {
-        g_hi_visibility[g_hi_visibility_count].pid = pid;
-        g_hi_visibility[g_hi_visibility_count].visible = visible ? 1 : 0;
-        g_hi_visibility_count++;
-    }
-    pthread_mutex_unlock(&g_hi_visibility_lock);
+    return sym;
 }
 
 static int hi_query_proc_pid(pid_t pid, struct kinfo_proc *out_kp) {
@@ -474,36 +464,18 @@ OSErr SameProcess(const ProcessSerialNumber *psn1,
     return noErr;
 }
 
-typedef int (*hi_conn_pid_fn)(int cid, int *pid);
-typedef int (*hi_main_conn_fn)(void);
-typedef int (*hi_wm_state_fn)(int cid, uint32_t *focusedWid, uint32_t *count,
-                              uint32_t *visible, uint32_t *switcher,
-                              char *activeApp, size_t activeAppLen,
-                              char *activeMenu, size_t activeMenuLen);
-typedef int (*hi_window_owner_fn)(int cid, uint32_t wid, int *owner);
-
 OSErr GetFrontProcess(ProcessSerialNumber *PSN) {
     if (!PSN) {
         return paramErr;
     }
     pid_t front_pid = 0;
-    /* Prefer the live WindowServer focus owner when SkyLight is loaded. */
-    hi_main_conn_fn main_conn = (hi_main_conn_fn)dlsym(RTLD_DEFAULT, "SLSMainConnectionID");
-    hi_wm_state_fn wm_state = (hi_wm_state_fn)dlsym(RTLD_DEFAULT, "SLSQueryWMState");
-    hi_window_owner_fn win_owner = (hi_window_owner_fn)dlsym(RTLD_DEFAULT, "SLSGetWindowOwner");
-    hi_conn_pid_fn conn_pid = (hi_conn_pid_fn)dlsym(RTLD_DEFAULT, "SLSConnectionGetPID");
-    if (main_conn && wm_state && win_owner && conn_pid) {
-        int main_cid = main_conn();
-        uint32_t focused = 0;
-        if (wm_state(main_cid, &focused, NULL, NULL, NULL, NULL, 0, NULL, 0) == 0 &&
-            focused != 0) {
-            int owner_cid = 0;
-            if (win_owner(main_cid, focused, &owner_cid) == 0 && owner_cid != 0) {
-                int owner_pid = 0;
-                if (conn_pid(owner_cid, &owner_pid) == 0 && owner_pid > 0) {
-                    front_pid = (pid_t)owner_pid;
-                }
-            }
+    /* Ask the live WindowServer which process owns the focused window. */
+    hi_get_active_pid_fn active_pid =
+        (hi_get_active_pid_fn)hi_sls_sym("SLSGetActivePID");
+    if (active_pid != NULL) {
+        int pid = 0;
+        if (active_pid(&pid) == 0 && pid > 0) {
+            front_pid = (pid_t)pid;
         }
     }
     if (front_pid <= 0) {
@@ -522,26 +494,34 @@ Boolean IsProcessVisible(const ProcessSerialNumber *PSN) {
     if (hi_resolve_psn(PSN, &pid, NULL) != noErr) {
         return false;
     }
-    return EdenProcessIsVisiblePid((uint32_t)pid) ? true : false;
+    hi_get_process_hidden_fn get_hidden =
+        (hi_get_process_hidden_fn)hi_sls_sym("SLSGetProcessHidden");
+    if (get_hidden == NULL) {
+        return true;
+    }
+    int hidden = 0;
+    if (get_hidden((int)pid, &hidden) != 0) {
+        return true;
+    }
+    return hidden ? false : true;
 }
 
 OSErr ShowHideProcess(const ProcessSerialNumber *PSN, Boolean visible) {
     if (!PSN) {
         return paramErr;
     }
-    if (PSN->highLongOfPSN != 0) {
-        return noErr;
+    pid_t pid = 0;
+    OSErr err = hi_resolve_psn(PSN, &pid, NULL);
+    if (err != noErr) {
+        return err;
     }
-    uint32_t pid = 0;
-    if (PSN->lowLongOfPSN == kCurrentProcess) {
-        pid = (uint32_t)getpid();
-    } else if (PSN->lowLongOfPSN == kSystemProcess) {
-        pid = 1U;
-    } else {
-        pid = PSN->lowLongOfPSN;
+    hi_set_process_hidden_fn set_hidden =
+        (hi_set_process_hidden_fn)hi_sls_sym("SLSSetProcessHidden");
+    if (set_hidden == NULL) {
+        return procNotFound;
     }
-    if (pid != 0) {
-        EdenProcessSetVisiblePid(pid, visible ? 1 : 0);
+    if (set_hidden((int)pid, visible ? 0 : 1) != 0) {
+        return procNotFound;
     }
     return noErr;
 }

@@ -41,7 +41,6 @@ int main(void) {
     printf("CHECK cursor_hide_show: %d %d %d %d\n", (int)he, (int)se,
            !hidden_vis, shown_vis == initial_vis);
     printf("CHECK bpp_main_32: %d\n", CGDisplayBitsPerPixel(maind) == 32);
-    printf("CHECK bpp_zero_32: %d\n", CGDisplayBitsPerPixel(0) == 32);
     printf("CHECK captured_zero: %d %d\n", (int)CGDisplayIsCaptured(maind),
            (int)CGDisplayIsCaptured(0));
 

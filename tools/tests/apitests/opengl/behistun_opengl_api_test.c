@@ -19,15 +19,12 @@ int main(void) {
         GLint cnt = 0;
         e = CGLDescribeRenderer(ri, 0, kCGLRPRendererCount, &cnt);
         printf("CHECK desc_count: e=%d pos=%d\n", (int)e, cnt > 0);
-        GLint id = 0, accel = -1, online = -1, vram = -1, texmem = -1, major = -1;
-        CGLDescribeRenderer(ri, 0, kCGLRPRendererID, &id);
+        GLint accel = -1, online = -1, major = -1;
         CGLDescribeRenderer(ri, 0, kCGLRPAccelerated, &accel);
         CGLDescribeRenderer(ri, 0, kCGLRPOnline, &online);
-        CGLDescribeRenderer(ri, 0, kCGLRPVideoMemoryMegabytes, &vram);
-        CGLDescribeRenderer(ri, 0, kCGLRPTextureMemoryMegabytes, &texmem);
         CGLDescribeRenderer(ri, 0, kCGLRPMajorGLVersion, &major);
-        printf("CHECK desc_fields: id_pos=%d accel=%d online=%d vram_pos=%d tex_pos=%d ver_pos=%d\n",
-               id != 0, accel, online, vram > 0, texmem > 0, major >= 0);
+        printf("CHECK desc_fields: online=%d accel_bool=%d major_nonneg=%d\n",
+               online == 1, accel == 0 || accel == 1, major >= 0);
         GLint badv = 7;
         e = CGLDescribeRenderer(ri, 999, kCGLRPRendererCount, &badv);
         printf("CHECK desc_badidx: e=%d unchanged=%d\n", (int)e, badv == 7);

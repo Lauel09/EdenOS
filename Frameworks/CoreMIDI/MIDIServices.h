@@ -82,6 +82,33 @@ struct MIDINotification {
 };
 typedef struct MIDINotification MIDINotification;
 
+struct MIDIObjectAddRemoveNotification {
+    MIDINotificationMessageID messageID;
+    UInt32 messageSize;
+    MIDIObjectRef parent;
+    MIDIObjectType parentType;
+    MIDIObjectRef child;
+    MIDIObjectType childType;
+};
+typedef struct MIDIObjectAddRemoveNotification MIDIObjectAddRemoveNotification;
+
+struct MIDIObjectPropertyChangeNotification {
+    MIDINotificationMessageID messageID;
+    UInt32 messageSize;
+    MIDIObjectRef object;
+    MIDIObjectType objectType;
+    CFStringRef propertyName;
+};
+typedef struct MIDIObjectPropertyChangeNotification MIDIObjectPropertyChangeNotification;
+
+struct MIDIIOErrorNotification {
+    MIDINotificationMessageID messageID;
+    UInt32 messageSize;
+    MIDIDeviceRef driverDevice;
+    OSStatus errorCode;
+};
+typedef struct MIDIIOErrorNotification MIDIIOErrorNotification;
+
 #pragma pack(push, 4)
 struct MIDIPacket {
     MIDITimeStamp timeStamp;

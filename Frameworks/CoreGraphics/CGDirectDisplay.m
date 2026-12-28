@@ -1637,10 +1637,7 @@ boolean_t CGCursorIsVisible(void) {
 
 size_t CGDisplayBitsPerPixel(CGDirectDisplayID display) {
     int bpp = SLDisplayBitsPerPixel((unsigned int)display);
-    if (bpp <= 0) {
-        bpp = 32;
-    }
-    return (size_t)bpp;
+    return (bpp > 0) ? (size_t)bpp : 0;
 }
 
 boolean_t CGDisplayIsCaptured(CGDirectDisplayID display) {

@@ -365,6 +365,8 @@ struct __MDQuery {
     Boolean          gatheringComplete;
     Boolean          matchesSupportFiles;
     CFMutableArrayRef results;
+    pthread_mutex_t  lock;
+    int              lock_initialized;
 };
 
 static CFTypeID g_mdquery_type_id = _kCFRuntimeNotATypeID;
@@ -373,6 +375,10 @@ static pthread_once_t g_mdquery_once = PTHREAD_ONCE_INIT;
 static void mdquery_finalize(CFTypeRef cf)
 {
     struct __MDQuery *q = (struct __MDQuery *)(uintptr_t)cf;
+    if (q->lock_initialized) {
+        pthread_mutex_destroy(&q->lock);
+        q->lock_initialized = 0;
+    }
     if (q->queryString) CFRelease(q->queryString);
     if (q->valueListAttrs) CFRelease(q->valueListAttrs);
     if (q->sortingAttrs) CFRelease(q->sortingAttrs);
@@ -383,7 +389,18 @@ static void mdquery_finalize(CFTypeRef cf)
 static CFTypeRef mdquery_copy(CFAllocatorRef allocator, CFTypeRef cf)
 {
     struct __MDQuery *q = (struct __MDQuery *)(uintptr_t)cf;
-    return MDQueryCreate(allocator, q->queryString, q->valueListAttrs, q->sortingAttrs);
+    CFStringRef qs = NULL;
+    CFArrayRef vla = NULL, sa = NULL;
+    pthread_mutex_lock(&q->lock);
+    if (q->queryString) qs = CFRetain(q->queryString);
+    if (q->valueListAttrs) vla = CFRetain(q->valueListAttrs);
+    if (q->sortingAttrs) sa = CFRetain(q->sortingAttrs);
+    pthread_mutex_unlock(&q->lock);
+    MDQueryRef copy = MDQueryCreate(allocator, qs, vla, sa);
+    if (qs) CFRelease(qs);
+    if (vla) CFRelease(vla);
+    if (sa) CFRelease(sa);
+    return copy;
 }
 
 static Boolean mdquery_equal(CFTypeRef cf1, CFTypeRef cf2)
@@ -444,6 +461,11 @@ MDQueryRef MDQueryCreate(CFAllocatorRef allocator, CFStringRef queryString,
     if (q == NULL) {
         return NULL;
     }
+    if (pthread_mutex_init(&q->lock, NULL) != 0) {
+        CFRelease(q);
+        return NULL;
+    }
+    q->lock_initialized = 1;
     q->queryString = CFStringCreateCopy(alloc, queryString);
     q->valueListAttrs = valueListAttrs ? CFArrayCreateCopy(alloc, valueListAttrs) : NULL;
     q->sortingAttrs = sortingAttrs ? CFArrayCreateCopy(alloc, sortingAttrs) : NULL;
@@ -464,7 +486,11 @@ void MDQuerySetMaxCount(MDQueryRef query, CFIndex size)
     if (!mdquery_is_query(query)) {
         return;
     }
-    query->maxCount = (size > 0) ? size : -1;
+    pthread_mutex_lock(&query->lock);
+    if (!query->executed) {
+        query->maxCount = (size > 0) ? size : -1;
+    }
+    pthread_mutex_unlock(&query->lock);
 }
 
 void MDQuerySetSearchScope(MDQueryRef query, CFArrayRef scopeDirectories,
@@ -473,14 +499,24 @@ void MDQuerySetSearchScope(MDQueryRef query, CFArrayRef scopeDirectories,
     if (!mdquery_is_query(query)) {
         return;
     }
+    /* Apple documents scopeOptions as reserved: callers must pass 0.  EdenOS
+     * has no kernel search-index scopes to adjust, so nonzero option bits are
+     * ignored while the requested scope directories still apply. */
+    (void)scopeOptions;
+    pthread_mutex_lock(&query->lock);
+    if (query->executed) {
+        pthread_mutex_unlock(&query->lock);
+        return;
+    }
     CFArrayRemoveAllValues(query->scopes);
-    query->scopeOptions = scopeOptions;
+    query->scopeOptions = 0;
     if (scopeDirectories != NULL && CFGetTypeID(scopeDirectories) == CFArrayGetTypeID()) {
         CFIndex count = CFArrayGetCount(scopeDirectories);
         for (CFIndex i = 0; i < count; i++) {
             CFArrayAppendValue(query->scopes, CFArrayGetValueAtIndex(scopeDirectories, i));
         }
     }
+    pthread_mutex_unlock(&query->lock);
 }
 
 void MDQuerySetMatchesSupportFiles(MDQueryRef query, Boolean matchesSupportFiles)
@@ -488,7 +524,11 @@ void MDQuerySetMatchesSupportFiles(MDQueryRef query, Boolean matchesSupportFiles
     if (!mdquery_is_query(query)) {
         return;
     }
-    query->matchesSupportFiles = matchesSupportFiles ? true : false;
+    pthread_mutex_lock(&query->lock);
+    if (!query->executed) {
+        query->matchesSupportFiles = matchesSupportFiles ? true : false;
+    }
+    pthread_mutex_unlock(&query->lock);
 }
 
 CFStringRef MDQueryCopyQueryString(MDQueryRef query)
@@ -496,7 +536,11 @@ CFStringRef MDQueryCopyQueryString(MDQueryRef query)
     if (!mdquery_is_query(query)) {
         return NULL;
     }
-    return CFStringCreateCopy(kCFAllocatorDefault, query->queryString);
+    pthread_mutex_lock(&query->lock);
+    CFStringRef copy = query->queryString ? CFStringCreateCopy(kCFAllocatorDefault,
+                                                               query->queryString) : NULL;
+    pthread_mutex_unlock(&query->lock);
+    return copy;
 }
 
 CFArrayRef MDQueryCopySortingAttributes(MDQueryRef query)
@@ -504,10 +548,12 @@ CFArrayRef MDQueryCopySortingAttributes(MDQueryRef query)
     if (!mdquery_is_query(query)) {
         return NULL;
     }
-    if (query->sortingAttrs == NULL) {
-        return CFArrayCreate(kCFAllocatorDefault, NULL, 0, &kCFTypeArrayCallBacks);
-    }
-    return CFArrayCreateCopy(kCFAllocatorDefault, query->sortingAttrs);
+    pthread_mutex_lock(&query->lock);
+    CFArrayRef copy = query->sortingAttrs
+                          ? CFArrayCreateCopy(kCFAllocatorDefault, query->sortingAttrs)
+                          : CFArrayCreate(kCFAllocatorDefault, NULL, 0, &kCFTypeArrayCallBacks);
+    pthread_mutex_unlock(&query->lock);
+    return copy;
 }
 
 CFIndex MDQueryGetResultCount(MDQueryRef query)
@@ -515,15 +561,24 @@ CFIndex MDQueryGetResultCount(MDQueryRef query)
     if (!mdquery_is_query(query)) {
         return 0;
     }
-    return CFArrayGetCount(query->results);
+    pthread_mutex_lock(&query->lock);
+    CFIndex n = CFArrayGetCount(query->results);
+    pthread_mutex_unlock(&query->lock);
+    return n;
 }
 
 const void *MDQueryGetResultAtIndex(MDQueryRef query, CFIndex idx)
 {
-    if (!mdquery_is_query(query) || idx < 0 || idx >= CFArrayGetCount(query->results)) {
+    if (!mdquery_is_query(query) || idx < 0) {
         return NULL;
     }
-    return CFArrayGetValueAtIndex(query->results, idx);
+    pthread_mutex_lock(&query->lock);
+    const void *result = NULL;
+    if (idx < CFArrayGetCount(query->results)) {
+        result = CFArrayGetValueAtIndex(query->results, idx);
+    }
+    pthread_mutex_unlock(&query->lock);
+    return result;
 }
 
 CFTypeRef MDQueryGetAttributeValueOfResultAtIndex(MDQueryRef query, CFStringRef name,
@@ -544,13 +599,17 @@ CFIndex MDQueryGetIndexOfResult(MDQueryRef query, const void *result)
     if (!mdquery_is_query(query)) {
         return -1;
     }
+    pthread_mutex_lock(&query->lock);
     CFIndex count = CFArrayGetCount(query->results);
+    CFIndex found = -1;
     for (CFIndex i = 0; i < count; i++) {
         if (CFArrayGetValueAtIndex(query->results, i) == result) {
-            return i;
+            found = i;
+            break;
         }
     }
-    return -1;
+    pthread_mutex_unlock(&query->lock);
+    return found;
 }
 
 CFArrayRef MDQueryCopyValuesOfAttribute(MDQueryRef query, CFStringRef name)
@@ -563,15 +622,17 @@ CFArrayRef MDQueryCopyValuesOfAttribute(MDQueryRef query, CFStringRef name)
     if (arr == NULL) {
         return NULL;
     }
+    pthread_mutex_lock(&query->lock);
     CFIndex count = CFArrayGetCount(query->results);
     for (CFIndex i = 0; i < count; i++) {
         MDItemRef item = (MDItemRef)CFArrayGetValueAtIndex(query->results, i);
-        CFTypeRef val = MDItemCopyAttribute(item, name);
+        CFTypeRef val = item ? MDItemCopyAttribute(item, name) : NULL;
         if (val != NULL) {
             CFArrayAppendValue(arr, val);
             CFRelease(val);
         }
     }
+    pthread_mutex_unlock(&query->lock);
     return arr;
 }
 
@@ -580,17 +641,31 @@ void MDQueryStop(MDQueryRef query)
     if (!mdquery_is_query(query)) {
         return;
     }
+    pthread_mutex_lock(&query->lock);
     query->stopped = true;
+    pthread_mutex_unlock(&query->lock);
 }
 
 Boolean MDQueryIsStopped(MDQueryRef query)
 {
-    return mdquery_is_query(query) ? query->stopped : false;
+    if (!mdquery_is_query(query)) {
+        return false;
+    }
+    pthread_mutex_lock(&query->lock);
+    Boolean stopped = query->stopped;
+    pthread_mutex_unlock(&query->lock);
+    return stopped;
 }
 
 Boolean MDQueryIsGatheringComplete(MDQueryRef query)
 {
-    return mdquery_is_query(query) ? query->gatheringComplete : false;
+    if (!mdquery_is_query(query)) {
+        return false;
+    }
+    pthread_mutex_lock(&query->lock);
+    Boolean complete = query->gatheringComplete;
+    pthread_mutex_unlock(&query->lock);
+    return complete;
 }
 
 /* --------------------------- query expression --------------------------- */
@@ -1355,18 +1430,51 @@ static bool md_is_bundle_dir(const char *path)
     return false;
 }
 
+static bool mdquery_is_stopped(MDQueryRef query)
+{
+    pthread_mutex_lock(&query->lock);
+    bool stopped = query->stopped;
+    pthread_mutex_unlock(&query->lock);
+    return stopped;
+}
+
+static void mdquery_append_result(MDQueryRef query, MDItemRef item)
+{
+    pthread_mutex_lock(&query->lock);
+    if (!query->stopped) {
+        CFArrayAppendValue(query->results, item);
+    }
+    pthread_mutex_unlock(&query->lock);
+}
+
+static bool md_entry_is_hidden(const struct dirent *de, const struct stat *st)
+{
+    if (de->d_name[0] == '.') {
+        return true;
+    }
+#ifdef UF_HIDDEN
+    if ((st->st_flags & UF_HIDDEN) != 0) {
+        return true;
+    }
+#else
+    (void)st;
+#endif
+    return false;
+}
+
 static void md_walk_directory(md_walk_ctx_t *ctx, const char *dir, int depth)
 {
-    if (depth > 12 || ctx->visited >= ctx->visitedCap || ctx->query->stopped) {
+    if (depth > 12 || ctx->visited >= ctx->visitedCap || mdquery_is_stopped(ctx->query)) {
         return;
     }
     DIR *dp = opendir(dir);
     if (dp == NULL) {
         return;
     }
+    bool matches_support = ctx->query->matchesSupportFiles;
     struct dirent *de;
     while ((de = readdir(dp)) != NULL) {
-        if (ctx->query->stopped || ctx->visited >= ctx->visitedCap) {
+        if (mdquery_is_stopped(ctx->query) || ctx->visited >= ctx->visitedCap) {
             break;
         }
         if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0) {
@@ -1383,23 +1491,27 @@ static void md_walk_directory(md_walk_ctx_t *ctx, const char *dir, int depth)
         if (lstat(path, &st) != 0) {
             continue;
         }
+        if (!matches_support && md_entry_is_hidden(de, &st)) {
+            continue;
+        }
         ctx->visited++;
         bool isDir = S_ISDIR(st.st_mode);
         bool isLink = S_ISLNK(st.st_mode);
-        if (!isDir || md_is_bundle_dir(path)) {
+        bool isBundle = isDir && md_is_bundle_dir(path);
+        if (!isDir || isBundle) {
             CFStringRef p = CFStringCreateWithFileSystemRepresentation(kCFAllocatorDefault, path);
             if (p != NULL) {
                 MDItemRef item = MDItemCreate(kCFAllocatorDefault, p);
                 CFRelease(p);
                 if (item != NULL) {
                     if (md_eval_node(ctx->ast, item)) {
-                        CFArrayAppendValue(ctx->query->results, item);
+                        mdquery_append_result(ctx->query, item);
                     }
                     CFRelease(item);
                 }
             }
         }
-        if (isDir && !isLink && !md_is_bundle_dir(path)) {
+        if (isDir && !isLink && (!isBundle || matches_support)) {
             md_walk_directory(ctx, path, depth + 1);
         }
     }
@@ -1505,17 +1617,8 @@ static void md_sort_results(MDQueryRef query)
     }
 }
 
-Boolean MDQueryExecute(MDQueryRef query, CFOptionFlags optionFlags)
+static void mdquery_gather(MDQueryRef query)
 {
-    (void)optionFlags;
-    if (!mdquery_is_query(query)) {
-        return false;
-    }
-    CFArrayRemoveAllValues(query->results);
-    query->executed = true;
-    query->stopped = false;
-    query->gatheringComplete = false;
-
     md_node_t *ast = md_parse_query(query->queryString);
     bool ok = (ast != NULL);
     if (ok) {
@@ -1535,7 +1638,7 @@ Boolean MDQueryExecute(MDQueryRef query, CFOptionFlags optionFlags)
             }
         } else {
             CFIndex count = CFArrayGetCount(query->scopes);
-            for (CFIndex i = 0; i < count && !query->stopped; i++) {
+            for (CFIndex i = 0; i < count && !mdquery_is_stopped(query); i++) {
                 CFTypeRef scope = CFArrayGetValueAtIndex(query->scopes, i);
                 if (scope != NULL && CFGetTypeID(scope) == CFURLGetTypeID()) {
                     UInt8 buf[PATH_MAX];
@@ -1553,14 +1656,79 @@ Boolean MDQueryExecute(MDQueryRef query, CFOptionFlags optionFlags)
                 }
             }
         }
+        md_node_free(ast);
+    }
+    pthread_mutex_lock(&query->lock);
+    if (!query->stopped) {
         md_sort_results(query);
         if (query->maxCount > 0 && CFArrayGetCount(query->results) > query->maxCount) {
             for (CFIndex i = CFArrayGetCount(query->results) - 1; i >= query->maxCount; i--) {
                 CFArrayRemoveValueAtIndex(query->results, i);
             }
         }
+        query->gatheringComplete = true;
     }
-    md_node_free(ast);
-    query->gatheringComplete = true;
-    return ok;
+    pthread_mutex_unlock(&query->lock);
+    (void)ok;
+}
+
+typedef struct mdquery_async_arg {
+    MDQueryRef query;
+} mdquery_async_arg_t;
+
+static void *mdquery_async_main(void *raw)
+{
+    mdquery_async_arg_t *arg = (mdquery_async_arg_t *)raw;
+    MDQueryRef query = arg->query;
+    free(arg);
+    mdquery_gather(query);
+    CFRelease(query);
+    return NULL;
+}
+
+Boolean MDQueryExecute(MDQueryRef query, CFOptionFlags optionFlags)
+{
+    if (!mdquery_is_query(query)) {
+        return false;
+    }
+    /* Only synchronous one-shot execution is implemented.  Other flags are
+     * rejected rather than silently ignored. */
+    if ((optionFlags & ~(CFOptionFlags)kMDQuerySynchronous) != 0) {
+        return false;
+    }
+    pthread_mutex_lock(&query->lock);
+    if (query->executed) {
+        pthread_mutex_unlock(&query->lock);
+        return false;
+    }
+    query->executed = true;
+    query->stopped = false;
+    query->gatheringComplete = false;
+    CFArrayRemoveAllValues(query->results);
+    pthread_mutex_unlock(&query->lock);
+
+    if (optionFlags & (CFOptionFlags)kMDQuerySynchronous) {
+        mdquery_gather(query);
+        return true;
+    }
+
+    mdquery_async_arg_t *arg = (mdquery_async_arg_t *)calloc(1, sizeof(*arg));
+    if (arg == NULL) {
+        pthread_mutex_lock(&query->lock);
+        query->executed = false;
+        pthread_mutex_unlock(&query->lock);
+        return false;
+    }
+    arg->query = (MDQueryRef)CFRetain(query);
+    pthread_t thread;
+    if (pthread_create(&thread, NULL, mdquery_async_main, arg) != 0) {
+        CFRelease(arg->query);
+        free(arg);
+        pthread_mutex_lock(&query->lock);
+        query->executed = false;
+        pthread_mutex_unlock(&query->lock);
+        return false;
+    }
+    pthread_detach(thread);
+    return true;
 }
