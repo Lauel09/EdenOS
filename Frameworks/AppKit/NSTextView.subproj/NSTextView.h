@@ -14,6 +14,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
  *****************************************************************************************/
 
 #import <AppKit/NSText.h>
+#import <AppKit/NSAppKitModernAdditions.h>
 #import <AppKit/NSTextInput.h>
 #import <AppKit/NSDragging.h>
 #import <AppKit/NSParagraphStyle.h>
@@ -22,18 +23,18 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 @class NSTextStorage, NSLayoutManager, NSTextContainer, NSUndoManager;
 @class NSRulerView, NSRulerMarker;
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSSelectionGranularity) {
     NSSelectByCharacter,
     NSSelectByWord,
     NSSelectByParagraph
-} NSSelectionGranularity;
+};
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSSelectionAffinity) {
     NSSelectionAffinityUpstream,
     NSSelectionAffinityDownstream,
-} NSSelectionAffinity;
+};
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSFindPanelAction) {
     NSFindPanelActionShowFindPanel = 1,
     NSFindPanelActionNext,
     NSFindPanelActionPrevious,
@@ -44,7 +45,7 @@ typedef enum {
     NSFindPanelActionReplaceAllInSelection,
     NSFindPanelActionSelectAll,
     NSFindPanelActionSelectAllInSelection
-} NSFindPanelAction;
+};
 
 APPKIT_EXPORT NSString *const NSTextViewDidChangeSelectionNotification;
 APPKIT_EXPORT NSString *const NSOldSelectedCharacterRange;
@@ -98,7 +99,7 @@ APPKIT_EXPORT NSString *const NSOldSelectedCharacterRange;
     NSRange _rangeForUserCompletion; // range of original user completion text.
     NSString *_userCompletionHint; // original "hint" text which started completion
     NSArray *_userCompletions; // current list of completions. shouldn't change while modal
-    int _userCompletionSelectedItem; // index within completion array
+    NSInteger _userCompletionSelectedItem; // index within completion array
 
     NSUndoManager *_fieldEditorUndoManager;
     BOOL _processingKeyEvent;
@@ -110,6 +111,23 @@ APPKIT_EXPORT NSString *const NSOldSelectedCharacterRange;
     NSTextCheckingTypes _enabledTextCheckingTypes;
 
     NSUndoTyping *_undoTyping;
+
+    NSWritingToolsBehavior _writingToolsBehavior;
+    NSWritingToolsResultOptions _allowedWritingToolsResultOptions;
+    NSDictionary *_linkTextAttributes;
+    BOOL _smartInsertDeleteEnabled;
+    BOOL _automaticQuoteSubstitutionEnabled;
+    BOOL _automaticDashSubstitutionEnabled;
+    BOOL _automaticTextReplacementEnabled;
+    BOOL _automaticPeriodSubstitutionEnabled;
+    BOOL _grammarCheckingEnabled;
+    BOOL _usesFindBar;
+    BOOL _incrementalSearchingEnabled;
+    NSTextLayoutOrientation _layoutOrientation;
+    id _textFinder;
+    NSWritingDirection _baseWritingDirection;
+    NSRange _markedRange;
+    NSRange _selectedRangeForMarkedText;
 }
 
 - initWithFrame:(NSRect)frame textContainer:(NSTextContainer *)container;
@@ -135,6 +153,49 @@ APPKIT_EXPORT NSString *const NSOldSelectedCharacterRange;
 - (NSArray *)selectedRanges;
 - (NSParagraphStyle *)defaultParagraphStyle;
 
+@property (getter=isWritingToolsActive, readonly) BOOL writingToolsActive;
+@property NSWritingToolsBehavior writingToolsBehavior;
+@property NSWritingToolsResultOptions allowedWritingToolsResultOptions;
+@property (copy) NSDictionary *linkTextAttributes;
+@property BOOL smartInsertDeleteEnabled;
+@property (getter=isAutomaticQuoteSubstitutionEnabled) BOOL automaticQuoteSubstitutionEnabled;
+@property (getter=isAutomaticDashSubstitutionEnabled) BOOL automaticDashSubstitutionEnabled;
+@property (getter=isAutomaticTextReplacementEnabled) BOOL automaticTextReplacementEnabled;
+@property (getter=isAutomaticPeriodSubstitutionEnabled) BOOL automaticPeriodSubstitutionEnabled;
+@property (getter=isGrammarCheckingEnabled) BOOL grammarCheckingEnabled;
+@property BOOL usesFindBar;
+@property (copy) NSString *defaultParagraphStyleName;
+@property (readonly) NSSelectionAffinity selectionAffinity;
+@property (readonly) NSSelectionGranularity selectionGranularity;
+@property (readonly) NSTextLayoutOrientation layoutOrientation;
+@property (retain) id textFinder;
+- (void)setNeedsDisplayInRect:(NSRect)rect avoidAdditionalLayout:(BOOL)flag;
+- (void)changeLayoutOrientation:(id)sender;
+- (void)setLayoutOrientation:(NSTextLayoutOrientation)orientation;
+- (NSUInteger)characterIndexForInsertionAtPoint:(NSPoint)point;
+- (NSArray *)rangesForUserTextChange;
+- (BOOL)shouldChangeTextInRanges:(NSArray *)ranges replacementStrings:(NSArray *)strings;
+- (void)setBaseWritingDirection:(NSWritingDirection)direction range:(NSRange)range;
+- (void)insertText:(id)string replacementRange:(NSRange)replacementRange;
+- (void)setMarkedText:(id)string selectedRange:(NSRange)selectedRange replacementRange:(NSRange)replacementRange;
+- (void)unmarkText;
+- (BOOL)hasMarkedText;
+- (NSRange)markedRange;
+- (NSAttributedString *)attributedSubstringForProposedRange:(NSRange)range actualRange:(NSRangePointer)actualRange;
+- (NSArray *)validAttributesForMarkedText;
+- (NSRect)firstRectForCharacterRange:(NSRange)range actualRange:(NSRangePointer)actualRange;
+- (CGFloat)fractionOfDistanceThroughGlyphForPoint:(NSPoint)point;
+- (CGFloat)baselineDeltaForCharacterAtIndex:(NSUInteger)index;
+- (NSInteger)windowLevel;
+- (BOOL)drawsVerticallyForCharacterAtIndex:(NSUInteger)index;
+- (NSRect)unionRectInVisibleSelectedRange;
+- (NSAttributedString *)attributedString;
+- (NSString *)smartInsertBeforeStringForString:(NSString *)string replacingRange:(NSRange)range;
+- (id)textContentStorage;
++ (NSScrollView *)scrollableTextView;
++ (NSScrollView *)scrollablePlainDocumentContentTextView;
+- (void)updateTextTouchBarItems;
+
 - (void)setTextContainer:(NSTextContainer *)container;
 - (void)setTextContainerInset:(NSSize)size;
 
@@ -154,8 +215,8 @@ APPKIT_EXPORT NSString *const NSOldSelectedCharacterRange;
 - (void)setSelectedRanges:(NSArray *)value;
 
 - (NSRange)rangeForUserCompletion;
-- (NSArray *)completionsForPartialWordRange:(NSRange)range indexOfSelectedItem:(int *)index;
-- (void)insertCompletion:(NSString *)string forPartialWordRange:(NSRange)range movement:(int)movement isFinal:(BOOL)isFinal;
+- (NSArray *)completionsForPartialWordRange:(NSRange)range indexOfSelectedItem:(NSInteger *)index;
+- (void)insertCompletion:(NSString *)string forPartialWordRange:(NSRange)range movement:(NSInteger)movement isFinal:(BOOL)isFinal;
 
 - (NSArray *)writablePasteboardTypes;
 - (BOOL)writeSelectionToPasteboard:(NSPasteboard *)pasteboard type:(NSString *)type;
@@ -224,7 +285,7 @@ APPKIT_EXPORT NSString *const NSOldSelectedCharacterRange;
 @interface NSObject (NSTextView_delegate)
 
 - (BOOL)textView:(NSTextView *)textView doCommandBySelector:(SEL)selector;
-- (NSArray *)textView:(NSTextView *)textView completions:(NSArray *)words forPartialWordRange:(NSRange)range indexOfSelectedItem:(int *)index;
+- (NSArray *)textView:(NSTextView *)textView completions:(NSArray *)words forPartialWordRange:(NSRange)range indexOfSelectedItem:(NSInteger *)index;
 
 - (void)textViewDidChangeSelection:(NSNotification *)note;
 

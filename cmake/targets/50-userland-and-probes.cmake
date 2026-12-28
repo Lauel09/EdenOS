@@ -258,6 +258,23 @@ else()
     set(_eden_app_arch "${EDEN_TARGET_ARCH}")
 endif()
 
+set(_sysmond_bin "${EDEN_SYSROOT}/usr/libexec/eden-sysmond")
+set(_sysmond_plist "${EDEN_SYSROOT}/System/Library/LaunchDaemons/org.edenos.sysmond.plist")
+add_custom_command(
+    OUTPUT "${_sysmond_bin}" "${_sysmond_plist}"
+    COMMAND ${EDEN_GMAKE} -C "${CMAKE_SOURCE_DIR}/CoreServices/sysmond"
+        "BUILD_ROOT=${EDEN_BUILD_DIR}"
+        "ARCH=${_eden_app_arch}"
+        stage-arch
+    DEPENDS
+        "${CMAKE_SOURCE_DIR}/CoreServices/sysmond/Makefile"
+        "${CMAKE_SOURCE_DIR}/CoreServices/sysmond/main.c"
+        "${CMAKE_SOURCE_DIR}/CoreServices/sysmond/sysmond_proto.h"
+        "${CMAKE_SOURCE_DIR}/SystemLibrary/LaunchDaemons/org.edenos.sysmond.plist"
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building and staging eden-sysmond"
+)
+add_custom_target(eden-sysmond DEPENDS "${_sysmond_bin}" "${_sysmond_plist}")
+
 set(_pulse_bin "${EDEN_SYSROOT}/System/Applications/Pulse.app/Contents/MacOS/Pulse")
 add_custom_command(
     OUTPUT "${_pulse_bin}"
@@ -267,9 +284,14 @@ add_custom_command(
         stage-arch
     DEPENDS
         "${CMAKE_SOURCE_DIR}/Applications/Pulse/Makefile"
+        "${CMAKE_SOURCE_DIR}/Applications/Pulse/PLMetrics.h"
         "${CMAKE_SOURCE_DIR}/Applications/Pulse/PLMetrics.m"
+        "${CMAKE_SOURCE_DIR}/Applications/Pulse/PLThemeAndViews.h"
+        "${CMAKE_SOURCE_DIR}/Applications/Pulse/PLThemeAndViews.m"
         "${CMAKE_SOURCE_DIR}/Applications/Pulse/PLAppController.m"
         "${CMAKE_SOURCE_DIR}/Applications/Pulse/Info.plist"
+        "${CMAKE_SOURCE_DIR}/CoreServices/sysmond/sysmond_proto.h"
+        eden-sysmond
         Cocoa
     COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building and staging Pulse.app"
 )
@@ -291,6 +313,34 @@ add_custom_command(
     COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building and staging Beacon.app"
 )
 add_custom_target(eden-app-beacon DEPENDS "${_beacon_bin}")
+
+set(_sysinfo_bin "${EDEN_SYSROOT}/System/Applications/Utilities/System Information.app/Contents/MacOS/System Information")
+add_custom_command(
+    OUTPUT "${_sysinfo_bin}"
+    COMMAND ${EDEN_GMAKE} -C "${CMAKE_SOURCE_DIR}/Applications/SystemInformation"
+        "BUILD_ROOT=${EDEN_BUILD_DIR}"
+        "ARCH=${_eden_app_arch}"
+        stage-arch
+    DEPENDS
+        "${CMAKE_SOURCE_DIR}/Applications/SystemInformation/Makefile"
+        "${CMAKE_SOURCE_DIR}/Applications/SystemInformation/main.m"
+        "${CMAKE_SOURCE_DIR}/Applications/SystemInformation/SIAppDelegate.h"
+        "${CMAKE_SOURCE_DIR}/Applications/SystemInformation/SIAppDelegate.m"
+        "${CMAKE_SOURCE_DIR}/Applications/SystemInformation/SIHardwareModel.h"
+        "${CMAKE_SOURCE_DIR}/Applications/SystemInformation/SIHardwareModel.m"
+        "${CMAKE_SOURCE_DIR}/Applications/SystemInformation/SIIconFactory.h"
+        "${CMAKE_SOURCE_DIR}/Applications/SystemInformation/SIIconFactory.m"
+        "${CMAKE_SOURCE_DIR}/Applications/SystemInformation/SILayoutMetrics.h"
+        "${CMAKE_SOURCE_DIR}/Applications/SystemInformation/SIMainWindowController.h"
+        "${CMAKE_SOURCE_DIR}/Applications/SystemInformation/SIMainWindowController.m"
+        "${CMAKE_SOURCE_DIR}/Applications/SystemInformation/Info.plist"
+        Cocoa
+        CoreAudio
+        CoreWLAN
+        cf-class-reexports
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building and staging System Information.app"
+)
+add_custom_target(eden-app-system-information DEPENDS "${_sysinfo_bin}")
 
 set(_sys_settings_bin "${EDEN_SYSROOT}/System/Applications/System Settings.app/Contents/MacOS/System Settings")
 add_custom_command(
@@ -1191,9 +1241,9 @@ add_custom_target(eden-world-extras DEPENDS
     eden-swift-foundation-overlay eden-combine-observation
     eden-ncurses54
     ${_eden_swift_extras}
-    eden-ipconfigd eden-mdnsresponder eden-fseventsd eden-usernoted eden-speexdsp eden-coreaudiod eden-loginwindow
+    eden-ipconfigd eden-mdnsresponder eden-fseventsd eden-sysmond eden-usernoted eden-speexdsp eden-coreaudiod eden-loginwindow
     eden-dock eden-systemuiserver ${_eden_reportcrash_extras}
-    eden-app-pulse eden-app-beacon eden-app-system-settings eden-app-atlas
+    eden-app-pulse eden-app-beacon eden-app-system-information eden-app-system-settings eden-app-atlas
     cftest rngtest xpctest mathtest fdntest
     d14fbtest d14drawtest d16fbprobe evdevtest d16appkit
     ${_eden_b2_probes}

@@ -113,12 +113,12 @@ static inline void _clearCurrentContext(){
    return nil;
 }
 
--(unsigned long)pixelBufferCubeMapFace {
+-(GLenum)pixelBufferCubeMapFace {
    NSUnimplementedMethod();
    return 0;
 }
 
--(long)pixelBufferMipMapLevel {
+-(GLint)pixelBufferMipMapLevel {
    NSUnimplementedMethod();
    return 0;
 }
@@ -270,7 +270,7 @@ static inline void _clearCurrentContext(){
    NSUnimplementedMethod();
 }
 
--(void)setTextureImageToPixelBuffer:(NSOpenGLPixelBuffer *)pixelBuffer colorBuffer:(unsigned long)source {
+-(void)setTextureImageToPixelBuffer:(NSOpenGLPixelBuffer *)pixelBuffer colorBuffer:(GLenum)source {
    NSUnimplementedMethod();
 }
 
@@ -282,11 +282,11 @@ static inline void _clearCurrentContext(){
     [self setView:nil];
 }
 
--(void)copyAttributesFromContext:(NSOpenGLContext *)context withMask:(unsigned long)mask {
+-(void)copyAttributesFromContext:(NSOpenGLContext *)context withMask:(GLbitfield)mask {
    NSUnimplementedMethod();
 }
 
--(void)createTexture:(unsigned long)identifier fromView:(NSView *)view internalFormat:(unsigned long)internalFormat {
+-(void)createTexture:(GLenum)identifier fromView:(NSView *)view internalFormat:(GLenum)internalFormat {
    NSUnimplementedMethod();
 }
 

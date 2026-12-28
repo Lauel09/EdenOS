@@ -28,6 +28,10 @@
 #include <config.h>
 
 #include <sys/types.h>
+#include <sys/wait.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -37,8 +41,76 @@
 #include <sudoers.h>
 #include "sudo_auth.h"
 
-#define DESLEN			13
-#define HAS_AGEINFO(p, l)	(l == 18 && p[DESLEN] == ',')
+#define EDEN_AUTH_BIN		"/usr/libexec/eden-auth"
+
+/* Verify through eden-auth so PBKDF2-SHA512 (and legacy hashes) use one
+ * implementation instead of sudo's built-in crypt() path. */
+static int
+sudo_eden_auth_verify(const char *user, const char *pass)
+{
+    struct sigaction sa, oldpipe;
+    int pfd[2], status;
+    pid_t pid;
+    size_t len, off;
+
+    if (user == NULL || user[0] == '\0' || pass == NULL)
+	return AUTH_FAILURE;
+    if (access(EDEN_AUTH_BIN, X_OK) != 0)
+	return AUTH_FAILURE;
+    if (pipe(pfd) != 0)
+	return AUTH_FAILURE;
+
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = SIG_IGN;
+    (void)sigaction(SIGPIPE, &sa, &oldpipe);
+
+    pid = fork();
+    if (pid < 0) {
+	(void)sigaction(SIGPIPE, &oldpipe, NULL);
+	close(pfd[0]);
+	close(pfd[1]);
+	return AUTH_FAILURE;
+    }
+    if (pid == 0) {
+	int devnull;
+
+	close(pfd[1]);
+	if (dup2(pfd[0], STDIN_FILENO) == -1)
+	    _exit(127);
+	if (pfd[0] != STDIN_FILENO)
+	    close(pfd[0]);
+	devnull = open("/dev/null", O_WRONLY);
+	if (devnull >= 0) {
+	    (void)dup2(devnull, STDOUT_FILENO);
+	    (void)dup2(devnull, STDERR_FILENO);
+	    if (devnull > STDERR_FILENO)
+		close(devnull);
+	}
+	execl(EDEN_AUTH_BIN, EDEN_AUTH_BIN, user, (char *)NULL);
+	_exit(127);
+    }
+
+    close(pfd[0]);
+    len = strlen(pass);
+    off = 0;
+    while (off < len) {
+	ssize_t n = write(pfd[1], pass + off, len - off);
+	if (n < 0) {
+	    if (errno == EINTR)
+		continue;
+	    break;
+	}
+	off += (size_t)n;
+    }
+    (void)write(pfd[1], "\n", 1);
+    close(pfd[1]);
+
+    status = 0;
+    while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
+	;
+    (void)sigaction(SIGPIPE, &oldpipe, NULL);
+    return (WIFEXITED(status) && WEXITSTATUS(status) == 0) ? AUTH_SUCCESS : AUTH_FAILURE;
+}
 
 int
 sudo_passwd_init(const struct sudoers_context *ctx, struct passwd *pw,
@@ -57,72 +129,26 @@ sudo_passwd_init(const struct sudoers_context *ctx, struct passwd *pw,
     sudo_setspent();
     auth->data = sudo_getepw(pw);
     sudo_endspent();
+    /* Verification goes through eden-auth and looks up the real hash itself;
+     * keep init succeeding even when passwd(5) only exposes a placeholder. */
+    if (auth->data == NULL)
+	auth->data = strdup("*");
     debug_return_int(auth->data ? AUTH_SUCCESS : AUTH_ERROR);
 }
 
-#ifdef HAVE_CRYPT
 int
 sudo_passwd_verify(const struct sudoers_context *ctx, struct passwd *pw,
     const char *pass, sudo_auth *auth, struct sudo_conv_callback *callback)
 {
-    char des_pass[9], *epass;
-    char *pw_epasswd = auth->data;
-    size_t pw_len;
     int ret;
     debug_decl(sudo_passwd_verify, SUDOERS_DEBUG_AUTH);
 
-    /* An empty plain-text password must match an empty encrypted password. */
-    if (pass[0] == '\0')
-	debug_return_int(pw_epasswd[0] ? AUTH_FAILURE : AUTH_SUCCESS);
-
-    /*
-     * Truncate to 8 chars if standard DES since not all crypt()'s do this.
-     */
-    pw_len = strlen(pw_epasswd);
-    if (pw_len == DESLEN || HAS_AGEINFO(pw_epasswd, pw_len)) {
-	(void)strlcpy(des_pass, pass, sizeof(des_pass));
-	pass = des_pass;
-    }
-
-    /*
-     * Normal UN*X password check.
-     * HP-UX may add aging info (separated by a ',') at the end so
-     * only compare the first DESLEN characters in that case.
-     */
-    epass = (char *) crypt(pass, pw_epasswd);
-    ret = AUTH_FAILURE;
-    if (epass != NULL) {
-	if (HAS_AGEINFO(pw_epasswd, pw_len) && strlen(epass) == DESLEN) {
-	    if (strncmp(pw_epasswd, epass, DESLEN) == 0)
-		ret = AUTH_SUCCESS;
-	} else {
-	    if (strcmp(pw_epasswd, epass) == 0)
-		ret = AUTH_SUCCESS;
-	}
-    }
-
-    explicit_bzero(des_pass, sizeof(des_pass));
-
+    (void)ctx;
+    (void)auth;
+    (void)callback;
+    ret = sudo_eden_auth_verify(pw != NULL ? pw->pw_name : NULL, pass);
     debug_return_int(ret);
 }
-#else
-int
-sudo_passwd_verify(const struct sudoers_context *ctx, struct passwd *pw,
-    const char *pass, sudo_auth *auth, struct sudo_conv_callback *callback)
-{
-    char *pw_passwd = auth->data;
-    int ret;
-    debug_decl(sudo_passwd_verify, SUDOERS_DEBUG_AUTH);
-
-    /* Simple string compare for systems without crypt(). */
-    if (strcmp(pass, pw_passwd) == 0)
-	ret = AUTH_SUCCESS;
-    else
-	ret = AUTH_FAILURE;
-
-    debug_return_int(ret);
-}
-#endif
 
 int
 sudo_passwd_cleanup(const struct sudoers_context *ctx, struct passwd *pw,

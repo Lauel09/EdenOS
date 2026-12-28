@@ -177,8 +177,11 @@ static bool dock_ops_chrome_set_backdrop(void *ctx, uint32_t wid, int32_t materi
     if (cid == 0 || wid == 0)
         return false;
     if (blurRadiusPx <= 0.0f) {
+        /* Blur OFF: clear the material but keep the published corner radius so
+         * SkyLight uses the cached rounded-rect shadow path, not alpha-shape. */
         return SLSWindowSetBackdropMaterial(cid, (CGSWindowID)wid, SLBackdropMaterialNone,
-                                            appearance, 0.0f, 0.0f, 0.0f) == kSLSErrorSuccess;
+                                            appearance, 0.0f, cornerRadiusPx,
+                                            0.0f) == kSLSErrorSuccess;
     }
     return SLSWindowSetBackdropMaterial(cid, (CGSWindowID)wid, material, appearance, blurRadiusPx,
                                         cornerRadiusPx, tintOpacity) == kSLSErrorSuccess;
@@ -439,6 +442,8 @@ const char *dock_harmony_icon_id(const char *name, const char *bundle_id) {
         return "pulse";
     if (strcasestr(n, "Disk"))
         return "disk-utility";
+    if (strcasestr(n, "System Information") || strcasestr(b, "systeminformation"))
+        return "system-information";
     if (strcasestr(n, "Installer"))
         return "installer";
     return NULL;

@@ -96,6 +96,46 @@ static Class _rulerViewClass = nil;
    return frameSize;
 }
 
++(NSSize)frameSizeForContentSize:(NSSize)contentSize horizontalScrollerClass:(Class)horizontalScrollerClass verticalScrollerClass:(Class)verticalScrollerClass borderType:(NSBorderType)borderType controlSize:(NSControlSize)controlSize scrollerStyle:(NSScrollerStyle)scrollerStyle {
+   CGFloat scrollerWidth = [NSScroller scrollerWidthForControlSize:controlSize scrollerStyle:scrollerStyle];
+   if (horizontalScrollerClass != Nil && [horizontalScrollerClass respondsToSelector:@selector(scrollerWidthForControlSize:scrollerStyle:)]) {
+      scrollerWidth = [horizontalScrollerClass scrollerWidthForControlSize:controlSize scrollerStyle:scrollerStyle];
+   }
+   if (horizontalScrollerClass != Nil) {
+      contentSize.height += scrollerWidth;
+   }
+   if (verticalScrollerClass != Nil) {
+      contentSize.width += scrollerWidth;
+   }
+   switch (borderType) {
+    case NSNoBorder: break;
+    case NSLineBorder: contentSize.height += 1; contentSize.width += 1; break;
+    case NSBezelBorder: contentSize.height += 2; contentSize.width += 2; break;
+    case NSGrooveBorder: contentSize.height += 2; contentSize.width += 2; break;
+   }
+   return contentSize;
+}
+
++(NSSize)contentSizeForFrameSize:(NSSize)frameSize horizontalScrollerClass:(Class)horizontalScrollerClass verticalScrollerClass:(Class)verticalScrollerClass borderType:(NSBorderType)borderType controlSize:(NSControlSize)controlSize scrollerStyle:(NSScrollerStyle)scrollerStyle {
+   CGFloat scrollerWidth = [NSScroller scrollerWidthForControlSize:controlSize scrollerStyle:scrollerStyle];
+   if (horizontalScrollerClass != Nil && [horizontalScrollerClass respondsToSelector:@selector(scrollerWidthForControlSize:scrollerStyle:)]) {
+      scrollerWidth = [horizontalScrollerClass scrollerWidthForControlSize:controlSize scrollerStyle:scrollerStyle];
+   }
+   if (horizontalScrollerClass != Nil) {
+      frameSize.height -= scrollerWidth;
+   }
+   if (verticalScrollerClass != Nil) {
+      frameSize.width -= scrollerWidth;
+   }
+   switch (borderType) {
+    case NSNoBorder: break;
+    case NSLineBorder: frameSize.height -= 1; frameSize.width -= 1; break;
+    case NSBezelBorder: frameSize.height -= 2; frameSize.width -= 2; break;
+    case NSGrooveBorder: frameSize.height -= 2; frameSize.width -= 2; break;
+   }
+   return frameSize;
+}
+
 +(void)setRulerViewClass:(Class)class
 {
     _rulerViewClass = class;
@@ -395,7 +435,7 @@ static Class _rulerViewClass = nil;
    _contentInsets=NSEdgeInsetsZero;
    _scrollerInsets=NSEdgeInsetsZero;
 
-   [self setLineScroll:1.0];
+   [self setLineScroll:10.0];
    [self setPageScroll:10.0];		//entirely arbitrary
    [self setAutoresizesSubviews:YES];
 
@@ -577,27 +617,27 @@ static Class _rulerViewClass = nil;
     return _rulersVisible;
 }
 
--(float)verticalLineScroll {
+-(CGFloat)verticalLineScroll {
     return _verticalLineScroll;
 }
 
--(float)horizontalLineScroll {
+-(CGFloat)horizontalLineScroll {
     return _horizontalLineScroll;
 }
 
--(float)verticalPageScroll {
+-(CGFloat)verticalPageScroll {
     return _verticalPageScroll;
 }
 
--(float)horizontalPageScroll {
+-(CGFloat)horizontalPageScroll {
     return _horizontalPageScroll;
 }
 
--(float)lineScroll {
+-(CGFloat)lineScroll {
     return [self verticalLineScroll];
 }
 
--(float)pageScroll {
+-(CGFloat)pageScroll {
     return [self verticalPageScroll];
 }
 
@@ -740,32 +780,32 @@ static Class _rulerViewClass = nil;
     }
 }
 
--(void)setVerticalLineScroll:(float)value {
+-(void)setVerticalLineScroll:(CGFloat)value {
     if (value > 0.0)
         _verticalLineScroll = value;
 }
 
--(void)setHorizontalLineScroll:(float)value {
+-(void)setHorizontalLineScroll:(CGFloat)value {
     if (value > 0.0)
         _horizontalLineScroll = value;
 }
 
--(void)setVerticalPageScroll:(float)value {
+-(void)setVerticalPageScroll:(CGFloat)value {
     if (value > 0.0)
         _verticalPageScroll = value;
 }
 
--(void)setHorizontalPageScroll:(float)value {
+-(void)setHorizontalPageScroll:(CGFloat)value {
     if (value > 0.0)
         _horizontalPageScroll = value;
 }
 
--(void)setLineScroll:(float)value {
+-(void)setLineScroll:(CGFloat)value {
     [self setHorizontalLineScroll:value];
     [self setVerticalLineScroll:value];
 }
 
--(void)setPageScroll:(float)value {
+-(void)setPageScroll:(CGFloat)value {
     [self setHorizontalPageScroll:value];
     [self setVerticalPageScroll:value];
 }
@@ -1169,8 +1209,8 @@ static Class _rulerViewClass = nil;
            visible.origin.x -= dx;
            visible.origin.y += dy * direction;
        } else {
-           visible.origin.x -= dx * _horizontalLineScroll * 3.0;
-           visible.origin.y += dy * direction * _verticalLineScroll * 3.0;
+           visible.origin.x -= dx * _horizontalLineScroll;
+           visible.origin.y += dy * direction * _verticalLineScroll;
        }
 
        if (visible.origin.y < bounds.origin.y)

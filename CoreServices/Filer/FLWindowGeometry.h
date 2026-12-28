@@ -34,7 +34,11 @@ extern "C" {
 
 #define FL_MIN_WINDOW_WIDTH_PT 760.0
 #define FL_MIN_WINDOW_HEIGHT_PT 480.0
-#define FL_DOCK_SHELF_ROOM_PT 22.0
+/* The Dock work area already reserves the pill height plus bottom margin;
+ * adding shelf room on top left the zoomed Atlas window floating well above
+ * the visible Dock pill.  The 6pt here matches the 4pt work-area inset so
+ * the zoomed bottom edge meets the resting pill top. */
+#define FL_DOCK_SHELF_ROOM_PT 6.0
 
 #define FL_SIDEBAR_TOP_PAD_PT 12.0
 #define FL_SIDEBAR_HEADER_HEIGHT_PT 20.0

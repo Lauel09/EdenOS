@@ -11,7 +11,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSError, NSHost, NSRunLoop, NSTimer, NSInputStream, NSOutputStream;
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSStreamStatus) {
     NSStreamStatusNotOpen,
     NSStreamStatusOpening,
     NSStreamStatusOpen,
@@ -20,17 +20,17 @@ typedef enum {
     NSStreamStatusAtEnd,
     NSStreamStatusClosed,
     NSStreamStatusError
-} NSStreamStatus;
+};
 
 // These values must match CFStream
-typedef enum {
+typedef NS_OPTIONS(NSUInteger, NSStreamEvent) {
     NSStreamEventNone,
     NSStreamEventOpenCompleted = kCFStreamEventOpenCompleted,
     NSStreamEventHasBytesAvailable = kCFStreamEventHasBytesAvailable,
     NSStreamEventHasSpaceAvailable = kCFStreamEventCanAcceptBytes,
     NSStreamEventErrorOccurred = kCFStreamEventErrorOccurred,
     NSStreamEventEndEncountered = kCFStreamEventEndEncountered,
-} NSStreamEvent;
+};
 
 FOUNDATION_EXPORT NSString *const NSStreamDataWrittenToMemoryStreamKey;
 FOUNDATION_EXPORT NSString *const NSStreamFileCurrentOffsetKey;

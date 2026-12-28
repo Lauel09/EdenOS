@@ -10,15 +10,11 @@
 B66_DERS(X)
 #undef X
 
-#define X(n, v) CFStringRef n;
+/* Compile-time CFSTR constants: Security may be initialized by dyld before
+ * CoreFoundation's constructor in a dependency cycle. */
+#define X(n, v) CFStringRef n = CFSTR(v);
 B66_CFSTRS(X)
 #undef X
-
-__attribute__((constructor)) static void b66_init_constants(void) {
-#define X(n, v) n = CFStringCreateWithCString(NULL, v, kCFStringEncodingUTF8);
-    B66_CFSTRS(X)
-#undef X
-}
 
 #define G(n, d1, d2, d3, b0, b1, b2, b3, b4, b5, b6, b7) \
     const CSSM_GUID n = { d1, d2, d3, { b0, b1, b2, b3, b4, b5, b6, b7 } };

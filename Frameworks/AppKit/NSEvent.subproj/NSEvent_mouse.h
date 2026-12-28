@@ -10,18 +10,18 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSEvent.h>
 
 @interface NSEvent_mouse : NSEvent {
-    int _clickCount;
-    float _deltaX;
-    float _deltaY;
+    NSInteger _clickCount;
+    CGFloat _deltaX;
+    CGFloat _deltaY;
     NSInteger _trackingNumber;
     NSInteger _serial;
     void *_userData;
     NSInteger _buttonNumber;
 }
 
-- initWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(unsigned)modifierFlags window:(NSWindow *)window clickCount:(int)clickCount deltaX:(float)deltaX deltaY:(float)deltaY;
+- initWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(NSEventModifierFlags)modifierFlags window:(NSWindow *)window clickCount:(NSInteger)clickCount deltaX:(CGFloat)deltaX deltaY:(CGFloat)deltaY;
 
-- initWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(unsigned)modifierFlags window:(NSWindow *)window deltaY:(float)deltaY;
+- initWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(NSEventModifierFlags)modifierFlags window:(NSWindow *)window deltaY:(CGFloat)deltaY;
 
 - initWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(NSUInteger)modifierFlags timestamp:(NSTimeInterval)timestamp windowNumber:(NSInteger)windowNumber context:(NSGraphicsContext *)context eventNumber:(NSInteger)eventNumber trackingNumber:(NSInteger)tracking userData:(void *)userData;
 
@@ -33,3 +33,31 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void *)userData;
 
 @end
+
+/* Precise/phase-aware scroll wheel event (IOHID pointer scroll path). */
+@interface NSEvent_scroll : NSEvent_mouse {
+    double _scrollingDeltaX;
+    double _scrollingDeltaY;
+    BOOL _hasPreciseScrollingDeltas;
+    NSEventPhase _scrollPhase;
+    NSEventPhase _scrollMomentumPhase;
+    BOOL _directionInvertedFromDevice;
+}
+
+- initWithLocation:(NSPoint)location
+     modifierFlags:(NSUInteger)flags
+            window:(NSWindow *)window
+            deltaX:(CGFloat)deltaX
+            deltaY:(CGFloat)deltaY
+    scrollingDeltaX:(CGFloat)scrollingDeltaX
+    scrollingDeltaY:(CGFloat)scrollingDeltaY
+   preciseScrolling:(BOOL)precise
+             phase:(NSEventPhase)phase
+     momentumPhase:(NSEventPhase)momentumPhase
+ directionInverted:(BOOL)directionInverted;
+@end
+
+NSEvent *EdenNSEventCreateScrollEvent(NSPoint location, NSUInteger modifierFlags, NSWindow *window,
+                                       CGFloat deltaX, CGFloat deltaY, CGFloat scrollingDeltaX,
+                                       CGFloat scrollingDeltaY, BOOL precise, NSEventPhase phase,
+                                       NSEventPhase momentumPhase, BOOL directionInverted);

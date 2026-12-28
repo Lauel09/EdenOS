@@ -8,11 +8,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <AppKit/NSTextFieldCell.h>
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSTokenStyle) {
     NSDefaultTokenStyle,
     NSPlainTextTokenStyle,
     NSRoundedTokenStyle,
-} NSTokenStyle;
+};
 
 @interface NSTokenFieldCell : NSTextFieldCell {
     NSTokenStyle _style;

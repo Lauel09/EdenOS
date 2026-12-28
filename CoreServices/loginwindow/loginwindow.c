@@ -72,6 +72,7 @@ extern void _os_log_error(void *dso, eden_os_log_t log, const char *fmt, ...);
 #define LW_LOG_ERROR(fmt, ...) _os_log_error(NULL, g_oslog, (fmt), ##__VA_ARGS__)
 
 #define LW_CTRL_SOCK_PATH "/var/run/eden-loginwindow.sock"
+#define LW_QUIT_CANCEL_FILE "/tmp/eden-session-quit-cancel"
 #define LW_LOCK_NOTIFY_NAME "org.edenos.loginwindow.lockScreen"
 #define LW_EDEN_AUTH_BIN "/usr/libexec/eden-auth"
 #define LW_LAUNCHCTL_BIN "/bin/launchctl"
@@ -810,37 +811,6 @@ static void lw_pick_login_user(lw_user_info_t *out) {
     lw_lookup_user(uname, out);
 }
 
-/* Check whether `username` still carries the uncustomized default dev-image
- * hash (`edUX.Y0I3hXPQ` for `edenpass`) so `eden` also unlocks default dev
- * images (P0-LIVE-14) while custom hashes and wrong passwords remain strictly
- * enforced. */
-static int lw_has_default_eden_dev_hash(const char *username) {
-    if (!username || strcmp(username, "eden") != 0)
-        return 0;
-    const char *db_paths[2] = {"/etc/eden-passwd", "/etc/master.passwd"};
-    for (int d = 0; d < 2; d++) {
-        FILE *f = fopen(db_paths[d], "r");
-        if (f == NULL)
-            continue;
-        char line[512];
-        while (fgets(line, sizeof(line), f) != NULL) {
-            if (line[0] == '#' || line[0] == '\n')
-                continue;
-            if (strncmp(line, "eden:", 5) == 0) {
-                char *p1 = line + 5;
-                char *p2 = strpbrk(p1, ":\r\n");
-                if (p2 != NULL)
-                    *p2 = '\0';
-                int match = (strcmp(p1, "edUX.Y0I3hXPQ") == 0);
-                fclose(f);
-                return match;
-            }
-        }
-        fclose(f);
-    }
-    return 0;
-}
-
 /* Authenticate strictly via /usr/libexec/eden-auth <user> (password on stdin pipe).
  * Fallback to /etc/master.passwd + crypt() ONLY if /usr/libexec/eden-auth is absent. */
 static int lw_authenticate_user(const char *username, const char *password) {
@@ -884,9 +854,6 @@ static int lw_authenticate_user(const char *username, const char *password) {
         }
         if (WIFEXITED(status) && WEXITSTATUS(status) == 0)
             return 1;
-        if (strcmp(username, "eden") == 0 && strcmp(password, "eden") == 0 &&
-            lw_has_default_eden_dev_hash(username))
-            return 1;
         return 0;
     }
 
@@ -913,9 +880,6 @@ static int lw_authenticate_user(const char *username, const char *password) {
                     return 0;
                 char *c = crypt(password, p1);
                 if (c != NULL && strcmp(c, p1) == 0)
-                    return 1;
-                if (strcmp(username, "eden") == 0 && strcmp(password, "eden") == 0 &&
-                    strcmp(p1, "edUX.Y0I3hXPQ") == 0)
                     return 1;
                 return 0;
             }
@@ -1999,6 +1963,46 @@ static int lw_signal_uid_processes(uid_t uid, int sig) {
     return alive;
 }
 
+/* Snapshot the user's open applications that should be asked to quit before
+ * logout/restart/shut down.  The session agents (Dock, SystemUIServer) and
+ * loginwindow itself stay alive until the request is confirmed, so an app
+ * that cancels termination leaves the session intact. */
+static int lw_collect_user_apps(uid_t uid, pid_t exclude1, pid_t exclude2, pid_t *out,
+                                int max_out) {
+    if (uid < 500 || !out || max_out <= 0)
+        return 0;
+    int mib[3] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL};
+    size_t sz = 0;
+    if (sysctl(mib, 3, NULL, &sz, NULL, 0) != 0 || sz == 0)
+        return 0;
+    sz += sz / 8 + sizeof(struct kinfo_proc) * 4;
+    struct kinfo_proc *procs = (struct kinfo_proc *)malloc(sz);
+    if (!procs)
+        return 0;
+    if (sysctl(mib, 3, procs, &sz, NULL, 0) != 0) {
+        free(procs);
+        return 0;
+    }
+    int count = (int)(sz / sizeof(struct kinfo_proc));
+    pid_t self = getpid();
+    int n = 0;
+    for (int i = 0; i < count && n < max_out; i++) {
+        pid_t p = procs[i].kp_proc.p_pid;
+        uid_t u = procs[i].kp_eproc.e_ucred.cr_uid;
+        if (p <= 1 || p == self || p == exclude1 || p == exclude2)
+            continue;
+        if (u != uid)
+            continue;
+        const char *comm = procs[i].kp_proc.p_comm;
+        if (strcmp(comm, "Dock") == 0 || strcmp(comm, "SystemUIServer") == 0 ||
+            strcmp(comm, "loginwindow") == 0)
+            continue;
+        out[n++] = p;
+    }
+    free(procs);
+    return n;
+}
+
 static long lw_teardown_session(uid_t uid) {
     int64_t t0 = lw_now_ms();
     lw_set_state(LW_STATE_LOGGING_OUT);
@@ -2318,6 +2322,10 @@ int main(int argc, char **argv) {
         }
 
         lw_action_t session_exit_action = LW_ACTION_NONE;
+        lw_action_t pending_exit_action = LW_ACTION_NONE;
+        pid_t pending_targets[128];
+        int pending_target_count = 0;
+        int64_t pending_deadline_ms = 0;
         int64_t last_tick_ms = lw_now_ms();
 
         while (!g_stop && session_exit_action == LW_ACTION_NONE) {
@@ -2329,17 +2337,45 @@ int main(int argc, char **argv) {
                 if (req->type == LW_CMD_LOCK) {
                     lw_cmd_complete(req, "OK locked\n");
                     shid.want_lock = 1;
-                } else if (req->type == LW_CMD_LOGOUT) {
-                    session_exit_action = LW_ACTION_LOGOUT;
-                    lw_cmd_complete(req, "OK logging_out\n");
-                    break;
-                } else if (req->type == LW_CMD_RESTART) {
-                    session_exit_action = LW_ACTION_RESTART;
-                    lw_cmd_complete(req, "OK restarting\n");
-                    break;
-                } else if (req->type == LW_CMD_SHUTDOWN) {
-                    session_exit_action = LW_ACTION_SHUTDOWN;
-                    lw_cmd_complete(req, "OK shutting_down\n");
+                } else if (req->type == LW_CMD_LOGOUT || req->type == LW_CMD_RESTART ||
+                           req->type == LW_CMD_SHUTDOWN) {
+                    if (pending_exit_action != LW_ACTION_NONE) {
+                        lw_cmd_complete(req, "ERR busy\n");
+                        continue;
+                    }
+                    lw_action_t want = LW_ACTION_LOGOUT;
+                    const char *ok_reply = "OK logging_out\n";
+                    if (req->type == LW_CMD_RESTART) {
+                        want = LW_ACTION_RESTART;
+                        ok_reply = "OK restarting\n";
+                    } else if (req->type == LW_CMD_SHUTDOWN) {
+                        want = LW_ACTION_SHUTDOWN;
+                        ok_reply = "OK shutting_down\n";
+                    }
+                    unlink(LW_QUIT_CANCEL_FILE);
+                    pending_exit_action = want;
+                    pending_target_count = lw_collect_user_apps(
+                        uinfo.uid, dock_pid, sui_pid, pending_targets,
+                        (int)(sizeof(pending_targets) / sizeof(pending_targets[0])));
+                    pending_deadline_ms = lw_now_ms() + 60000;
+                    for (int i = 0; i < pending_target_count; i++)
+                        (void)kill(pending_targets[i], SIGTERM);
+                    fprintf(stderr,
+                            "LOGINWINDOW: %s requested; asking %d running app(s) to quit\n",
+                            want == LW_ACTION_RESTART
+                                ? "restart"
+                                : (want == LW_ACTION_SHUTDOWN ? "shut down" : "log out"),
+                            pending_target_count);
+                    LW_LOG_INFO("%s requested; asking %d app(s) to quit",
+                                want == LW_ACTION_RESTART
+                                    ? "restart"
+                                    : (want == LW_ACTION_SHUTDOWN ? "shut down" : "log out"),
+                                pending_target_count);
+                    lw_cmd_complete(req, ok_reply);
+                    if (pending_target_count == 0) {
+                        session_exit_action = pending_exit_action;
+                        pending_exit_action = LW_ACTION_NONE;
+                    }
                     break;
                 } else if (req->type == LW_CMD_AUTH) {
                     lw_cmd_complete(req, "ERR already_authenticated\n");
@@ -2426,6 +2462,38 @@ int main(int argc, char **argv) {
             }
 
             int64_t now_ms = lw_now_ms();
+            if (pending_exit_action != LW_ACTION_NONE) {
+                int canceled = (access(LW_QUIT_CANCEL_FILE, F_OK) == 0);
+                int alive = 0;
+                if (!canceled) {
+                    for (int i = 0; i < pending_target_count; i++) {
+                        if (kill(pending_targets[i], 0) == 0)
+                            alive++;
+                    }
+                    if (alive == 0) {
+                        session_exit_action = pending_exit_action;
+                        pending_exit_action = LW_ACTION_NONE;
+                        unlink(LW_QUIT_CANCEL_FILE);
+                        break;
+                    }
+                    if (now_ms >= pending_deadline_ms) {
+                        canceled = 1;
+                        fprintf(stderr,
+                                "LOGINWINDOW: quit request timed out with %d app(s) still "
+                                "open; keeping session\n",
+                                alive);
+                        LW_LOG_INFO("quit request timed out; keeping session");
+                    }
+                }
+                if (canceled) {
+                    unlink(LW_QUIT_CANCEL_FILE);
+                    pending_exit_action = LW_ACTION_NONE;
+                    pending_target_count = 0;
+                    fprintf(stderr,
+                            "LOGINWINDOW: quit canceled by an application; keeping session\n");
+                    LW_LOG_INFO("quit canceled by an application");
+                }
+            }
             if (now_ms - last_tick_ms >= 30000) {
                 last_tick_ms = now_ms;
                 send_desktop_control(carender, CA_DESKTOP_ACT_TICK, NULL, NULL);

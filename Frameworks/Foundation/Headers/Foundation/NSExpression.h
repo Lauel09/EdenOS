@@ -10,7 +10,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSArray, NSMutableDictionary, NSDictionary, NSPredicate;
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSExpressionType) {
     NSConstantValueExpressionType = 0,
     NSEvaluatedObjectExpressionType = 1,
     NSVariableExpressionType = 2,
@@ -24,7 +24,7 @@ typedef enum {
     NSAnyKeyExpressionType = 15,
     NSBlockExpressionType = 19,
     NSConditionalExpressionType = 20
-} NSExpressionType;
+};
 
 @interface NSExpression : NSObject <NSSecureCoding, NSCopying> {
     NSExpressionType _type;

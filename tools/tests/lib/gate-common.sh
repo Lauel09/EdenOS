@@ -14,6 +14,9 @@
 #   - Mandatory hygiene: gate_verify_bin <arm64|amd64> <binary>
 #   - Mandatory static check: gate_verify_code <files...>
 #   - Serial crash scanner: gate_assert_serial_clean <serial.log>
+#   - Desktop VM image with test files added:
+#                                  gate_vm_image <img-dir> <host-file>:</guest/path>...
+#                                  then use lib/eden_vm.py to start and drive the VM
 #   - Differential oracle wrapper: gate_diff_host <probe.c> <host.out> [flags...]
 #                                  gate_diff_compare <host.out> <eden.out> [label]
 
@@ -167,3 +170,36 @@ gate_diff_host() {
 gate_diff_compare() {
     sh "$GATE_ROOT/tools/tests/diff-oracle.sh" compare "$@" || gate_die "host-vs-Eden diff mismatch"
 }
+
+# Makes an arm64 desktop image in <img-dir> from a copy of the sysroot, with test
+# files added. The sysroot is $EDEN_SYSROOT_ARM64 or ../build/sysroot-arm64, the
+# screen is $GATE_VM_SIZE at $GATE_VM_HIDPI (1280x800 at 1); eden_vm.py uses the same.
+# Runs in a subshell so the build lock and the copy are gone on every exit path.
+gate_vm_image() (
+    _img="$1"
+    shift
+    _src="${EDEN_SYSROOT_ARM64:-$GATE_BUILD/sysroot-arm64}"
+    _stage="$_img/stage-sysroot"
+    [ -d "$_src/System/Library" ] || gate_die "No arm64 sysroot at $_src"
+    mkdir -p "$_img"
+    gate_acquire_lock
+    trap 'rm -rf "$_stage" "$GATE_LOCK"' EXIT
+    trap 'exit 143' INT TERM
+    rm -rf "$_stage"
+    cp -cR "$_src" "$_stage" 2>/dev/null || {
+        rm -rf "$_stage"
+        cp -R "$_src" "$_stage" || gate_die "Could not copy $_src"
+    }
+    for _pair in "$@"; do
+        _dst="$_stage${_pair#*:}"
+        mkdir -p "$(dirname -- "$_dst")" && cp "${_pair%%:*}" "$_dst" || gate_die "Could not add $_pair"
+    done
+    EDEN_SYSROOT_ARM64="$_stage" sh "$GATE_ROOT/tools/qemu/eden-desktop.sh" \
+        --arch arm64 --autologin --headless --no-audio \
+        --preset "${GATE_VM_SIZE:-1280x800}" --hidpi "${GATE_VM_HIDPI:-1}" \
+        --img-dir "$_img" --prepare-img >"$_img/prepare-img.log" 2>&1 || {
+        tail -n 30 "$_img/prepare-img.log" >&2
+        gate_die "Could not make the desktop image"
+    }
+    echo "${GATE_VM_SIZE:-1280x800} ${GATE_VM_HIDPI:-1}" >"$_img/vm-mode"
+)

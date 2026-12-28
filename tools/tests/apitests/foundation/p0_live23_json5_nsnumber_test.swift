@@ -49,6 +49,14 @@ struct P0Live23Probe {
     let parsedAny = try? JSONSerialization.jsonObject(with: data, options: [.json5Allowed])
     let root = parsedAny as? NSDictionary
     check("json5_root_dict", root != nil)
+    let swiftDict = parsedAny as? [String: Any]
+    check("json5_swift_dict_cast",
+          swiftDict != nil && swiftDict?["dark"] != nil && swiftDict?["light"] != nil)
+    let anyHashableDict = parsedAny as? [AnyHashable: Any]
+    check("json5_anyhashable_dict_cast",
+          anyHashableDict != nil && anyHashableDict?["dark"] != nil &&
+          (anyHashableDict?[AnyHashable("light")] as? NSDictionary) != nil,
+          "dict=\(anyHashableDict != nil) dark=\(anyHashableDict?["dark"] != nil) light=\(String(describing: anyHashableDict?[AnyHashable("light")]))")
 
     if let root = root {
       let dark = root["dark"] as? NSDictionary

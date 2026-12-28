@@ -4,13 +4,13 @@
 
 @class NSLocale, NSCalendar, NSTimeZone, NSDate;
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSDateIntervalFormatterStyle) {
     NSDateIntervalFormatterNoStyle = 0,
     NSDateIntervalFormatterShortStyle = 1,
     NSDateIntervalFormatterMediumStyle = 2,
     NSDateIntervalFormatterLongStyle = 3,
     NSDateIntervalFormatterFullStyle = 4
-} NSDateIntervalFormatterStyle;
+};
 
 @interface NSDateIntervalFormatter : NSFormatter {
     NSLocale *_locale;

@@ -148,7 +148,7 @@ run_guest_arch() {
     acquire_buildlock
     mkdir -p "$_sysroot/etc" "$_sysroot/tmp"
     printf 'eden\n' > "$_sysroot/etc/eden-login-user"
-    printf 'eden:edUX.Y0I3hXPQ:501:20::0:0:Eden User:/var/root:/bin/zsh\n' > "$_sysroot/etc/eden-passwd"
+    printf 'eden:$pbkdf2-sha512$100000$6f1d7f0a9c2b4e51a3d8c6b2e9f40a17$71eec8726646192572984f52f36a9b28a6865bbb7ef4ba10ea9ba320059eaf4a:501:20::0:0:Eden User:/var/root:/bin/zsh\n' > "$_sysroot/etc/eden-passwd"
     touch "$_sysroot/tmp/eden-force-login"
     TEMP_FORCE_LOGIN="$_sysroot/tmp/eden-force-login"
 

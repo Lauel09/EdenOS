@@ -6,8 +6,8 @@
 + (instancetype)UUID;
 - (instancetype)init;
 - (instancetype)initWithUUIDString:(NSString *)string;
-- (instancetype)initWithUUIDBytes:(const unsigned char *)bytes;
-- (void)getUUIDBytes:(unsigned char *)uuid;
+- (instancetype)initWithUUIDBytes:(const unsigned char[16])bytes;
+- (void)getUUIDBytes:(unsigned char[16])uuid;
 - (NSComparisonResult)compare:(NSUUID *)otherUUID;
 @property (readonly, copy) NSString *UUIDString;
 

@@ -1,12 +1,5 @@
-/* NSMenuBarView — menu-bar background and titles.
- *
- * Metrics are the ones WindowServer draws today (Docs/arm64/A14.md §2,
- * WindowServer.m drawMenuBarIntoContext:): bar height 24, first title at
- * x=14, 18 px between titles, 13 pt titles and a heavier app name.  The
- * drawing is plain NSColor/NSAttributedString on the current context, so it
- * works in NSBitmapImageRep without WindowServer and inside a client that
- * draws the bar itself.
- */
+/* NSMenuBarView — menu-bar background and titles (macOS 26.0 metrics: 30 pt height,
+ * abutting hitboxes with 10 pt L/R padding, 24 pt full-capsule active pill). */
 
 #import "NSMenuBarView.h"
 #import <AppKit/NSMenu.h>
@@ -15,10 +8,11 @@
 #import <AppKit/NSFont.h>
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSAttributedString.h>
+#import <AppKit/NSBezierPath.h>
 
-static const CGFloat NSMenuBarViewHeight = 24.0;
-static const CGFloat NSMenuBarViewLeft = 14.0;
-static const CGFloat NSMenuBarViewGap = 18.0;
+static const CGFloat NSMenuBarViewHeight = 30.0;
+static const CGFloat NSMenuBarViewLeft = 10.0;
+static const CGFloat NSMenuBarViewPadX = 10.0;
 static const CGFloat NSMenuBarViewTitleSize = 13.0;
 
 static NSColor *NSMenuBarColor(CGFloat v) {
@@ -95,9 +89,12 @@ static NSColor *NSMenuBarColor(CGFloat v) {
     NSInteger i;
     for (i = 0; i < count; i++) {
         NSSize size = [self titleSizeAtIndex:i];
+        CGFloat w = size.width + NSMenuBarViewPadX * 2.0;
+        if (w < 28.0)
+            w = 28.0;
         if (i == index)
-            return NSMakeRect(x - 4.0, 0.0, size.width + 8.0, NSMenuBarViewHeight);
-        x += size.width + NSMenuBarViewGap;
+            return NSMakeRect(x, 0.0, w, NSMenuBarViewHeight);
+        x += w;
     }
     return NSZeroRect;
 }
@@ -116,8 +113,12 @@ static NSColor *NSMenuBarColor(CGFloat v) {
     NSInteger count = (_menu != nil) ? [_menu numberOfItems] : 0;
     CGFloat x = NSMenuBarViewLeft;
     NSInteger i;
-    for (i = 0; i < count; i++)
-        x += [self titleSizeAtIndex:i].width + NSMenuBarViewGap;
+    for (i = 0; i < count; i++) {
+        CGFloat w = [self titleSizeAtIndex:i].width + NSMenuBarViewPadX * 2.0;
+        if (w < 28.0)
+            w = 28.0;
+        x += w;
+    }
     return x;
 }
 
@@ -140,9 +141,10 @@ static NSColor *NSMenuBarColor(CGFloat v) {
         NSRect itemRect = [self rectForMenuAtIndex:i];
         NSColor *ink = NSMenuBarColor(0.13);
         if (i == _highlightedIndex) {
-            [[NSColor colorWithCalibratedRed:0.2020 green:0.3643 blue:0.9444
-                alpha:1.0] setFill];
-            NSRectFill(itemRect);
+            [[NSColor selectedContentBackgroundColor] setFill];
+            NSRect pill = NSMakeRect(NSMinX(itemRect), 3.0, NSWidth(itemRect),
+                NSMenuBarViewHeight - 6.0);
+            [[NSBezierPath bezierPathWithRoundedRect:pill xRadius:12.0 yRadius:12.0] fill];
             ink = [NSColor whiteColor];
         }
 
@@ -155,7 +157,7 @@ static NSColor *NSMenuBarColor(CGFloat v) {
         NSAttributedString *label = [[NSAttributedString alloc]
             initWithString:title attributes:attrs];
         NSSize size = [label size];
-        [label drawAtPoint:NSMakePoint(NSMinX(itemRect) + 4.0,
+        [label drawAtPoint:NSMakePoint(NSMinX(itemRect) + (NSWidth(itemRect) - size.width) * 0.5,
             (NSMenuBarViewHeight - size.height) * 0.5)];
         [label release];
     }

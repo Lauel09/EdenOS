@@ -6,6 +6,7 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSDistributedNotificationCenter.h>
+#import <Foundation/NSThread.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSAutoreleasePool.h>
 #import <Foundation/NSData.h>
@@ -22,7 +23,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <stdlib.h>
 #import <string.h>
 
-NSString *const NSLocalNotificationCenterType = @"NSLocalNotificationCenterType";
+NSString *const NSLocalNotificationCenterType = @"_NSLocalNotificationCenter";
 
 /* --- CF <-> Foundation marshaling (leak-free, works with non-bridged Cocotron types) --- */
 
@@ -390,8 +391,32 @@ static void dnCFNotificationCallback(CFNotificationCenterRef center,
         pthread_mutex_unlock((pthread_mutex_t *)_lock);
     }
 
-    [target performSelector:sel withObject:note];
-    [record release];
+    if ([NSThread isMainThread]) {
+        [target performSelector:sel withObject:note];
+        [record release];
+        return;
+    }
+
+    NSDistributedNotificationCenter *retainedSelf = [self retain];
+    NSNotification *retainedNote = [note retain];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+        id liveTarget = nil;
+        SEL liveSel = NULL;
+        pthread_mutex_lock((pthread_mutex_t *)retainedSelf->_lock);
+        if ([retainedSelf->_records indexOfObjectIdenticalTo:record] != NSNotFound) {
+            liveTarget = record->_observer;
+            liveSel = record->_selector;
+        }
+        pthread_mutex_unlock((pthread_mutex_t *)retainedSelf->_lock);
+        if (liveTarget != nil && liveSel != NULL) {
+            [liveTarget performSelector:liveSel withObject:retainedNote];
+        }
+        [retainedNote release];
+        [record release];
+        [retainedSelf release];
+        [pool drain];
+    });
 }
 
 - (void)addObserver:(id)observer selector:(SEL)selector name:(NSString *)name object:(NSString *)object {

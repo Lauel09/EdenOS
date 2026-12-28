@@ -15,19 +15,19 @@ NSString * const NSFontNameAttribute=@"NSFontNameAttribute";
 NSString * const NSFontFamilyAttribute=@"NSFontFamilyAttribute";
 NSString * const NSFontSizeAttribute=@"NSFontSizeAttribute";
 NSString * const NSFontMatrixAttribute=@"NSFontMatrixAttribute";
-NSString * const NSFontCharacterSetAttribute=@"NSFontCharacterSetAttribute";
-NSString * const NSFontTraitsAttribute=@"NSFontTraitsAttribute";
+NSString * const NSFontCharacterSetAttribute=@"NSCTFontCharacterSetAttribute";
+NSString * const NSFontTraitsAttribute=@"NSCTFontTraitsAttribute";
 NSString * const NSFontFaceAttribute=@"NSFontFaceAttribute";
-NSString * const NSFontFixedAdvanceAttribute=@"NSFontFixedAdvanceAttribute";
+NSString * const NSFontFixedAdvanceAttribute=@"NSCTFontFixedAdvanceAttribute";
 NSString * const NSFontVisibleNameAttribute=@"NSFontVisibleNameAttribute";
 NSString * const NSFontFeatureSettingsAttribute = @"NSCTFontFeatureSettingsAttribute";
 NSString * const NSFontFeatureTypeIdentifierKey = @"CTFeatureTypeIdentifier";
 NSString * const NSFontFeatureSelectorIdentifierKey = @"CTFeatureSelectorIdentifier";
 
-NSString * const NSFontSymbolicTrait = @"NSFontSymbolicTrait";
-NSString * const NSFontWeightTrait = @"NSFontWeightTrait";
-NSString * const NSFontWidthTrait = @"NSFontWidthTrait";
-NSString * const NSFontSlantTrait = @"NSFontSlantTrait";
+NSString * const NSFontSymbolicTrait = @"NSCTFontSymbolicTrait";
+NSString * const NSFontWeightTrait = @"NSCTFontWeightTrait";
+NSString * const NSFontWidthTrait = @"NSCTFontProportionTrait";
+NSString * const NSFontSlantTrait = @"NSCTFontSlantTrait";
 
 /* Exact Apple macOS AppKit NSFontWeight values (32-bit float promoted to CGFloat). */
 const NSFontWeight NSFontWeightUltraLight = (CGFloat)-0.8f;
@@ -73,10 +73,10 @@ const NSFontWeight NSFontWeightBlack      = (CGFloat)0.62f;
    return [[[self allocWithZone:NULL] initWithFontAttributes:attributes] autorelease];
 }
 
-+fontDescriptorWithName:(NSString *)name size:(float)pointSize {
++fontDescriptorWithName:(NSString *)name size:(CGFloat)pointSize {
    NSDictionary *attributes=[NSDictionary dictionaryWithObjectsAndKeys:
     name,NSFontNameAttribute,
-    [[NSNumber numberWithFloat:pointSize] stringValue],NSFontSizeAttribute,
+    [[NSNumber numberWithDouble:pointSize] stringValue],NSFontSizeAttribute,
     nil];
 
    return [[[self allocWithZone:NULL] initWithFontAttributes:attributes] autorelease];
@@ -90,8 +90,8 @@ const NSFontWeight NSFontWeightBlack      = (CGFloat)0.62f;
    return [_attributes objectForKey:attributeKey];
 }
 
--(float)pointSize {
-   return [[_attributes objectForKey:NSFontSizeAttribute] floatValue];
+-(CGFloat)pointSize {
+   return [[_attributes objectForKey:NSFontSizeAttribute] doubleValue];
 }
 
 -(NSAffineTransform *)matrix {
@@ -135,10 +135,10 @@ const NSFontWeight NSFontWeightBlack      = (CGFloat)0.62f;
    return [[self class] fontDescriptorWithFontAttributes:copy];
 }
 
--(NSFontDescriptor *)fontDescriptorWithSize:(float)pointSize {
+-(NSFontDescriptor *)fontDescriptorWithSize:(CGFloat)pointSize {
    NSMutableDictionary *copy=[NSMutableDictionary dictionaryWithDictionary:_attributes];
 
-   [copy setObject:[NSNumber numberWithFloat:pointSize] forKey:NSFontSizeAttribute];
+   [copy setObject:[NSNumber numberWithDouble:pointSize] forKey:NSFontSizeAttribute];
 
    return [[self class] fontDescriptorWithFontAttributes:copy];
 }

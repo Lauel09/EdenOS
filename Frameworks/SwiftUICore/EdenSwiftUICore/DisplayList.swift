@@ -8,10 +8,146 @@ import CoreGraphics
 
 public protocol TextMeasurerDelegate: AnyObject {
     func measureText(_ string: String, font: Font, maxWidth: CGFloat?) -> CGSize
+    func measureText(
+        _ string: String,
+        font: Font,
+        maxWidth: CGFloat?,
+        lineLimit: Int?,
+        truncationMode: Text.TruncationMode,
+        reservesSpace: Bool
+    ) -> CGSize
+}
+
+public extension TextMeasurerDelegate {
+    func measureText(
+        _ string: String,
+        font: Font,
+        maxWidth: CGFloat?,
+        lineLimit: Int?,
+        truncationMode: Text.TruncationMode,
+        reservesSpace: Bool
+    ) -> CGSize {
+        _ = (lineLimit, truncationMode, reservesSpace)
+        return measureText(string, font: font, maxWidth: maxWidth)
+    }
 }
 
 public final class TextMeasurerRegistry {
     public static var delegate: (any TextMeasurerDelegate)?
+}
+
+// MARK: - Interactive Text Input Control (bridged to AppKit NSTextView by SwiftUI)
+
+public final class TextInputControl: @unchecked Sendable {
+    public var text: String
+    public var selectedRange: NSRange
+    public var isEditable: Bool
+    public var isMultiline: Bool
+    public var onTextChange: (String) -> Void
+    public var onEditingChanged: ((Bool) -> Void)?
+    public var onCommit: (() -> Void)?
+
+    public init(
+        text: String,
+        selectedRange: NSRange = NSRange(location: 0, length: 0),
+        isEditable: Bool = true,
+        isMultiline: Bool = true,
+        onTextChange: @escaping (String) -> Void = { _ in },
+        onEditingChanged: ((Bool) -> Void)? = nil,
+        onCommit: (() -> Void)? = nil
+    ) {
+        self.text = text
+        self.selectedRange = selectedRange
+        self.isEditable = isEditable
+        self.isMultiline = isMultiline
+        self.onTextChange = onTextChange
+        self.onEditingChanged = onEditingChanged
+        self.onCommit = onCommit
+    }
+}
+
+// MARK: - Menu / Context-Menu Models
+
+public struct MenuItemModel {
+    public var title: String
+    public var action: (() -> Void)?
+    public var isSeparator: Bool
+    public var submenu: [MenuItemModel]?
+
+    public init(title: String, action: (() -> Void)? = nil, isSeparator: Bool = false, submenu: [MenuItemModel]? = nil) {
+        self.title = title
+        self.action = action
+        self.isSeparator = isSeparator
+        self.submenu = submenu
+    }
+}
+
+public struct ContextMenuTarget {
+    public let rect: CGRect
+    public let items: [MenuItemModel]
+    public let primaryAction: (() -> Void)?
+
+    public init(rect: CGRect, items: [MenuItemModel], primaryAction: (() -> Void)? = nil) {
+        self.rect = rect
+        self.items = items
+        self.primaryAction = primaryAction
+    }
+}
+
+// MARK: - Menu / Dialog Models
+
+public enum MenuStyleKind: Equatable, Hashable, Sendable {
+    case automatic
+    case borderless
+    case button
+}
+
+public struct MenuTarget {
+    public let rect: CGRect
+    public let items: [MenuItemModel]
+    public let primaryAction: (() -> Void)?
+
+    public init(rect: CGRect, items: [MenuItemModel], primaryAction: (() -> Void)? = nil) {
+        self.rect = rect
+        self.items = items
+        self.primaryAction = primaryAction
+    }
+}
+
+public struct DialogActionModel {
+    public let title: String
+    public let action: () -> Void
+
+    public init(title: String, action: @escaping () -> Void) {
+        self.title = title
+        self.action = action
+    }
+}
+
+public struct DialogModel {
+    public let title: String
+    public let message: String
+    public let actions: [DialogActionModel]
+
+    public init(title: String, message: String, actions: [DialogActionModel]) {
+        self.title = title
+        self.message = message
+        self.actions = actions
+    }
+}
+
+public struct KeyboardShortcutTarget {
+    public let key: Character
+    public let modifiersRaw: Int
+    public let action: () -> Void
+    public let identifier: String?
+
+    public init(key: Character, modifiersRaw: Int, action: @escaping () -> Void, identifier: String?) {
+        self.key = key
+        self.modifiersRaw = modifiersRaw
+        self.action = action
+        self.identifier = identifier
+    }
 }
 
 // MARK: - DisplayList IR
@@ -33,8 +169,10 @@ public struct DisplayList {
         case colorFill(ResolvedRGBA)
         case shape(ClipShapeKind, fill: ResolvedRGBA?, stroke: ResolvedRGBA?, lineWidth: CGFloat)
         case material(Material, cornerRadius: CGFloat, colorScheme: ColorScheme, backdropBlurEnabled: Bool)
-        case text(String, font: Font, color: ResolvedRGBA, alignment: TextAlignment)
+        case text(String, font: Font, color: ResolvedRGBA, alignment: TextAlignment, lineLimit: Int?, truncationMode: Text.TruncationMode)
+        case textInput(TextInputControl, font: Font, color: ResolvedRGBA, background: ResolvedRGBA?)
         case symbolImage(name: String, pointSize: CGFloat, color: ResolvedRGBA)
+        case nsImage(AnyObject)
         case divider(ResolvedRGBA)
         case buttonChrome(style: ButtonStyleKind, colorScheme: ColorScheme, accent: ResolvedRGBA, fill: ResolvedRGBA, border: ResolvedRGBA, isPressed: Bool)
         case pushClip(ClipShapeKind, CGRect)
@@ -57,6 +195,10 @@ public struct DisplayList {
 
     public var items: [Item] = []
     public var actions: [ActionTarget] = []
+    public var keyboardShortcuts: [KeyboardShortcutTarget] = []
+    public var contextMenus: [ContextMenuTarget] = []
+    public var menus: [MenuTarget] = []
+    public var dialogs: [DialogModel] = []
 
     public init() {}
 
@@ -80,6 +222,34 @@ public struct DisplayList {
     public func findAction(identifier: String) -> ActionTarget? {
         actions.first { $0.identifier == identifier }
     }
+
+    public func findKeyboardShortcut(key: Character, modifiersRaw: Int) -> KeyboardShortcutTarget? {
+        keyboardShortcuts.first { $0.key == key && $0.modifiersRaw == modifiersRaw }
+    }
+
+    public func findContextMenu(at point: CGPoint) -> ContextMenuTarget? {
+        contextMenus.last { $0.rect.contains(point) }
+    }
+
+    public mutating func appendKeyboardShortcut(_ target: KeyboardShortcutTarget) {
+        keyboardShortcuts.append(target)
+    }
+
+    public mutating func appendContextMenu(_ target: ContextMenuTarget) {
+        contextMenus.append(target)
+    }
+
+    public func findMenu(at point: CGPoint) -> MenuTarget? {
+        menus.last { $0.rect.contains(point) }
+    }
+
+    public mutating func appendMenu(_ target: MenuTarget) {
+        menus.append(target)
+    }
+
+    public mutating func appendDialog(_ dialog: DialogModel) {
+        dialogs.append(dialog)
+    }
 }
 
 // MARK: - LayoutNode & 2-Pass Layout Engine
@@ -87,8 +257,9 @@ public struct DisplayList {
 public indirect enum LayoutNode {
     case empty
     case group([LayoutNode])
-    case text(String, font: Font, color: Color, alignment: TextAlignment, lineLimit: Int?)
+    case text(String, font: Font, color: Color, alignment: TextAlignment, lineLimit: Int?, truncationMode: Text.TruncationMode, reservesSpace: Bool)
     case symbolImage(name: String, pointSize: CGFloat, color: Color, resizable: Bool)
+    case nsImage(object: AnyObject, pointSize: CGFloat, resizable: Bool)
     case colorFill(Color)
     case material(Material, cornerRadius: CGFloat)
     case spacer(minLength: CGFloat)
@@ -105,10 +276,23 @@ public indirect enum LayoutNode {
     case clip(ClipShapeKind, LayoutNode)
     case shadow(color: Color, radius: CGFloat, x: CGFloat, y: CGFloat, child: LayoutNode)
     case opacity(CGFloat, LayoutNode)
+    case tag(AnyHashable, LayoutNode)
+    case tabItem(label: LayoutNode, LayoutNode)
+    case keyboardShortcut(key: Character, modifiersRaw: Int, LayoutNode)
+    case contextMenu(items: [MenuItemModel], primaryAction: (() -> Void)?, LayoutNode)
+    case menu(label: LayoutNode, items: [MenuItemModel], primaryAction: (() -> Void)?, style: MenuStyleKind)
+    case confirmationDialog(DialogModel, LayoutNode)
+    case textInput(TextInputControl, font: Font, color: Color, background: Color?)
 
     private var isSpacer: Bool {
-        if case .spacer = self { return true }
-        return false
+        switch self {
+        case .spacer:
+            return true
+        case .tag(_, let child), .tabItem(_, let child), .keyboardShortcut(_, _, let child), .contextMenu(_, _, let child), .confirmationDialog(_, let child):
+            return child.isSpacer
+        default:
+            return false
+        }
     }
 
     private var expandsHorizontally: Bool {
@@ -119,7 +303,7 @@ public indirect enum LayoutNode {
             return maxW == .infinity
         case .hstack(_, _, let children):
             return children.contains(where: { $0.expandsHorizontally })
-        case .padding(_, let c), .clip(_, let c), .shadow(_, _, _, _, let c), .opacity(_, let c), .background(_, let c), .overlay(_, let c):
+        case .padding(_, let c), .clip(_, let c), .shadow(_, _, _, _, let c), .opacity(_, let c), .background(_, let c), .overlay(_, let c), .tag(_, let c), .tabItem(_, let c), .keyboardShortcut(_, _, let c), .contextMenu(_, _, let c), .confirmationDialog(_, let c):
             return c.expandsHorizontally
         default:
             return false
@@ -132,11 +316,23 @@ public indirect enum LayoutNode {
             return true
         case .frame(_, _, _, _, _, let maxH, _, _):
             return maxH == .infinity
-        case .padding(_, let c), .clip(_, let c), .shadow(_, _, _, _, let c), .opacity(_, let c), .background(_, let c), .overlay(_, let c):
+        case .vstack(_, _, let children):
+            return children.contains(where: { $0.expandsVertically })
+        case .padding(_, let c), .clip(_, let c), .shadow(_, _, _, _, let c), .opacity(_, let c), .background(_, let c), .overlay(_, let c), .tag(_, let c), .tabItem(_, let c), .keyboardShortcut(_, _, let c), .contextMenu(_, _, let c), .confirmationDialog(_, let c):
             return c.expandsVertically
         default:
             return false
         }
+    }
+
+    private static func imageNaturalSize(for object: AnyObject, fallback: CGFloat) -> CGSize {
+        if let provider = object as? _EdenSwiftUIImageSizing {
+            let size = provider._edenSwiftUIImageSize
+            if size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 {
+                return size
+            }
+        }
+        return CGSize(width: fallback, height: fallback)
     }
 
     private static func buttonInsets(for style: ButtonStyleKind) -> EdgeInsets {
@@ -162,9 +358,16 @@ public indirect enum LayoutNode {
             guard let first = children.first else { return .zero }
             return first.measure(proposal: proposal, environment: environment)
 
-        case .text(let str, let font, _, _, _):
+        case .text(let str, let font, _, _, let lineLimit, let truncationMode, let reservesSpace):
             if let measurer = TextMeasurerRegistry.delegate {
-                return measurer.measureText(str, font: font, maxWidth: propW)
+                return measurer.measureText(
+                    str,
+                    font: font,
+                    maxWidth: propW,
+                    lineLimit: lineLimit,
+                    truncationMode: truncationMode,
+                    reservesSpace: reservesSpace
+                )
             }
             let approxCharW = font.size * 0.56
             let w = min(propW ?? .greatestFiniteMagnitude, max(1, CGFloat(str.count) * approxCharW))
@@ -175,6 +378,21 @@ public indirect enum LayoutNode {
                 return CGSize(width: w, height: h)
             }
             return CGSize(width: pointSize, height: pointSize)
+
+        case .nsImage(let object, let pointSize, let resizable):
+            let natural = Self.imageNaturalSize(for: object, fallback: pointSize)
+            if resizable {
+                if let w = propW, let h = propH, w.isFinite, h.isFinite {
+                    return CGSize(width: w, height: h)
+                }
+                if let w = propW, w.isFinite {
+                    return CGSize(width: w, height: max(1, w * natural.height / natural.width))
+                }
+                if let h = propH, h.isFinite {
+                    return CGSize(width: max(1, h * natural.width / natural.height), height: h)
+                }
+            }
+            return natural
 
         case .colorFill, .material:
             return CGSize(
@@ -242,27 +460,54 @@ public indirect enum LayoutNode {
             }
             return CGSize(width: outW, height: outH)
 
-        case .background(_, let child), .overlay(_, let child), .clip(_, let child), .shadow(_, _, _, _, let child), .opacity(_, let child):
+        case .background(_, let child), .overlay(_, let child), .clip(_, let child), .shadow(_, _, _, _, let child), .opacity(_, let child), .tag(_, let child), .tabItem(_, let child), .keyboardShortcut(_, _, let child), .contextMenu(_, _, let child), .confirmationDialog(_, let child):
             return child.measure(proposal: proposal, environment: environment)
+
+        case .menu(let label, _, _, let style):
+            let ls = label.measure(proposal: proposal, environment: environment)
+            if style == .button {
+                return CGSize(width: ls.width + 16, height: max(28, ls.height + 10))
+            }
+            return CGSize(width: ls.width + 8, height: max(20, ls.height + 4))
+
+        case .textInput(let control, let font, _, _):
+            let measured: CGSize
+            if let measurer = TextMeasurerRegistry.delegate {
+                measured = measurer.measureText(control.text, font: font, maxWidth: nil)
+            } else {
+                measured = CGSize(width: ceil(CGFloat(max(1, control.text.count)) * font.size * 0.56), height: ceil(font.size * 1.38))
+            }
+            let width: CGFloat
+            if let pw = propW, pw.isFinite {
+                width = max(0, pw)
+            } else {
+                width = measured.width
+            }
+            let height: CGFloat
+            if let ph = propH, ph.isFinite {
+                height = max(0, ph)
+            } else if control.isMultiline {
+                height = max(measured.height, ceil(font.size * 1.38))
+            } else {
+                height = measured.height
+            }
+            return CGSize(width: width, height: height)
 
         case .vstack(_, let spacing, let children):
             guard !children.isEmpty else { return .zero }
             let totalSpacing = spacing * CGFloat(max(0, children.count - 1))
             var maxW: CGFloat = 0
             var totalH: CGFloat = totalSpacing
-            var spacerCount = 0
+            var flexibleCount = 0
             for c in children {
-                if c.isSpacer {
-                    spacerCount += 1
-                    let s = c.measure(proposal: ProposedViewSize(width: propW, height: nil), environment: environment)
-                    totalH += s.height
-                } else {
-                    let s = c.measure(proposal: ProposedViewSize(width: propW, height: nil), environment: environment)
-                    maxW = max(maxW, s.width)
-                    totalH += s.height
+                if c.isSpacer || c.expandsVertically {
+                    flexibleCount += 1
                 }
+                let s = c.measure(proposal: ProposedViewSize(width: propW, height: nil), environment: environment)
+                maxW = max(maxW, s.width)
+                totalH += s.height
             }
-            if spacerCount > 0, let ph = propH, ph.isFinite, ph > totalH {
+            if flexibleCount > 0, let ph = propH, ph.isFinite, ph > totalH {
                 totalH = ph
             }
             return CGSize(width: maxW, height: totalH)
@@ -314,11 +559,24 @@ public indirect enum LayoutNode {
                 c.render(in: rect, environment: environment, into: &list)
             }
 
-        case .text(let str, let font, let color, let alignment, _):
-            list.append(.text(str, font: font, color: color.resolve(in: cs), alignment: alignment), frame: rect)
+        case .text(let str, let font, let color, let alignment, let lineLimit, let truncationMode, _):
+            list.append(
+                .text(
+                    str,
+                    font: font,
+                    color: color.resolve(in: cs),
+                    alignment: alignment,
+                    lineLimit: lineLimit,
+                    truncationMode: truncationMode
+                ),
+                frame: rect
+            )
 
         case .symbolImage(let name, let pointSize, let color, _):
             list.append(.symbolImage(name: name, pointSize: pointSize, color: color.resolve(in: cs)), frame: rect)
+
+        case .nsImage(let object, _, _):
+            list.append(.nsImage(object), frame: rect)
 
         case .colorFill(let color):
             list.append(.colorFill(color.resolve(in: cs)), frame: rect)
@@ -397,28 +655,82 @@ public indirect enum LayoutNode {
             child.render(in: rect, environment: environment, into: &list)
             list.append(.popOpacity, frame: rect)
 
+        case .tag(_, let child), .tabItem(_, let child):
+            child.render(in: rect, environment: environment, into: &list)
+
+        case .keyboardShortcut(let key, let modifiersRaw, let child):
+            let start = list.actions.count
+            child.render(in: rect, environment: environment, into: &list)
+            if list.actions.count > start {
+                let actionTarget = list.actions[start]
+                list.appendKeyboardShortcut(
+                    KeyboardShortcutTarget(
+                        key: key,
+                        modifiersRaw: modifiersRaw,
+                        action: actionTarget.action,
+                        identifier: actionTarget.identifier
+                    )
+                )
+            }
+
+        case .contextMenu(let items, let primaryAction, let child):
+            child.render(in: rect, environment: environment, into: &list)
+            list.appendContextMenu(ContextMenuTarget(rect: rect, items: items, primaryAction: primaryAction))
+
+        case .menu(let label, let items, let primaryAction, let style):
+            if style == .button {
+                let accent = Color.accentColor.resolve(in: cs)
+                let fill = Color(storage: .semantic(.controlFill, opacity: 1.0)).resolve(in: cs)
+                let border = Color(storage: .semantic(.border, opacity: 1.0)).resolve(in: cs)
+                list.append(.buttonChrome(style: .bordered, colorScheme: cs, accent: accent, fill: fill, border: border, isPressed: false), frame: rect)
+            }
+            let insetX: CGFloat = style == .button ? 8 : 4
+            let insetY: CGFloat = style == .button ? 5 : 2
+            let inner = CGRect(x: rect.minX + insetX, y: rect.minY + insetY, width: max(0, rect.width - insetX * 2), height: max(0, rect.height - insetY * 2))
+            let ls = label.measure(proposal: ProposedViewSize(inner.size), environment: environment)
+            let lx = inner.minX + (inner.width - ls.width) * 0.5
+            let ly = inner.minY + (inner.height - ls.height) * 0.5
+            label.render(in: CGRect(origin: CGPoint(x: lx, y: ly), size: ls), environment: environment, into: &list)
+            list.appendMenu(MenuTarget(rect: rect, items: items, primaryAction: primaryAction))
+
+        case .confirmationDialog(let dialog, let child):
+            child.render(in: rect, environment: environment, into: &list)
+            list.appendDialog(dialog)
+
+        case .textInput(let control, let font, let color, let background):
+            list.append(
+                .textInput(
+                    control,
+                    font: font,
+                    color: color.resolve(in: cs),
+                    background: background?.resolve(in: cs)
+                ),
+                frame: rect
+            )
+
         case .vstack(let alignment, let spacing, let children):
             guard !children.isEmpty else { return }
             let totalSpacing = spacing * CGFloat(max(0, children.count - 1))
             var sizes: [CGSize] = []
             var fixedH: CGFloat = totalSpacing
-            var spacerCount = 0
+            var flexibleCount = 0
             for c in children {
                 let s = c.measure(proposal: ProposedViewSize(width: rect.width, height: nil), environment: environment)
                 sizes.append(s)
-                if c.isSpacer {
-                    spacerCount += 1
+                if c.isSpacer || c.expandsVertically {
+                    flexibleCount += 1
                 } else {
                     fixedH += s.height
                 }
             }
             let remainingH = max(0, rect.height - fixedH)
-            let spacerH = spacerCount > 0 ? remainingH / CGFloat(spacerCount) : 0
-            let contentTotalH = spacerCount > 0 ? rect.height : fixedH
+            let flexibleH = flexibleCount > 0 ? remainingH / CGFloat(flexibleCount) : 0
+            let contentTotalH = flexibleCount > 0 ? rect.height : fixedH
             var cursorY = rect.minY + max(0, (rect.height - contentTotalH) * 0.5)
 
             for (idx, c) in children.enumerated() {
-                let h = c.isSpacer ? max(sizes[idx].height, spacerH) : sizes[idx].height
+                let isFlexible = c.isSpacer || c.expandsVertically
+                let h = isFlexible ? max(sizes[idx].height, flexibleH) : sizes[idx].height
                 let w = c.expandsHorizontally ? rect.width : min(rect.width, sizes[idx].width)
                 let x = rect.minX + (rect.width - w) * alignment.fraction
                 c.render(in: CGRect(x: x, y: cursorY, width: w, height: h), environment: environment, into: &list)

@@ -94,7 +94,7 @@ CS_SUBFW_REL = System/Library/Frameworks/CoreServices.framework/Versions/A/Frame
 # from Foundation; on clean full builds, Frameworks/Makefile invokes cs-class-reexports
 # once Foundation has been built and installed.
 LS_REL = ${CS_SUBFW_REL}/LaunchServices.framework
-LS_SRCS = ${.CURDIR}/LaunchServices/LSRegistry.c ${.CURDIR}/LaunchServices/LSSharedFileList.c ${.CURDIR}/LaunchServices/LSIconCache.c
+LS_SRCS = ${.CURDIR}/LaunchServices/LSRegistry.c ${.CURDIR}/LaunchServices/LSSharedFileList.c ${.CURDIR}/LaunchServices/LSIconCache.c ${.CURDIR}/LaunchServices/LSRecentItems.c
 LS_REEXPORTS = ${.CURDIR}/LaunchServices/LaunchServices.reexports
 _stage_launchservices: .PHONY
 	@mkdir -p ${.OBJDIR}

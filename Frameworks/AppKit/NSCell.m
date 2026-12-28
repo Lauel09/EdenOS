@@ -291,7 +291,7 @@ static const NSEventMask kNSCellSupportedActionMask =
          return 0;
    }
    else
-      return (abs(_state) > 0) ? 1 : 0;
+      return (labs(_state) > 0) ? 1 : 0;
 }
 
 -target {
@@ -302,11 +302,11 @@ static const NSEventMask kNSCellSupportedActionMask =
    return NULL;
 }
 
--(int)tag {
+-(NSInteger)tag {
    return -1;
 }
 
--(int)entryType {
+-(NSInteger)entryType {
    return _entryType;
 }
 
@@ -559,12 +559,12 @@ static const NSEventMask kNSCellSupportedActionMask =
          _state = 0;
    }
    else
-      _state = (abs(value) > 0) ? 1 : 0;
+      _state = (labs(value) > 0) ? 1 : 0;
 }
 
--(int)nextState {
+-(NSInteger)nextState {
    if (_allowsMixedState) {
-      int value = [self state];
+      NSInteger value = [self state];
       return value - ((value == -1) ? -2 : 1);
    }
    else
@@ -594,12 +594,12 @@ static const NSEventMask kNSCellSupportedActionMask =
                format:@"-[%@ %s] Unimplemented",[self class],sel_getName(_cmd)];
 }
 
--(void)setTag:(int)tag {
+-(void)setTag:(NSInteger)tag {
    [NSException raise:NSInternalInconsistencyException
                format:@"-[%@ %s] Unimplemented",[self class],sel_getName(_cmd)];
 }
 
--(void)setEntryType:(int)type {
+-(void)setEntryType:(NSInteger)type {
    _entryType=type;
    [self setType:NSTextCellType];
 }
@@ -703,12 +703,12 @@ static const NSEventMask kNSCellSupportedActionMask =
 
 // the problem with this method is that the dox specify that if autorange is YES, then the field
 // becomes one big floating-point entry, but NSNumberFormatter doesn't work that way. - dwy
--(void)setFloatingPointFormat:(BOOL)fpp left:(unsigned)left right:(unsigned)right {
+-(void)setFloatingPointFormat:(BOOL)fpp left:(NSUInteger)left right:(NSUInteger)right {
     NSMutableString *format = [NSMutableString string];
 
     [self setFormatter:[[[NSNumberFormatter alloc] init] autorelease]];
     if (fpp == YES) { // autorange
-        unsigned fieldWidth = left + right;
+        NSUInteger fieldWidth = left + right;
         while(fieldWidth--)
             [format appendString:@"#"];
     }
@@ -1013,7 +1013,7 @@ static const NSEventMask kNSCellSupportedActionMask =
     [editor mouseDown:event];
 }
 
--(void)selectWithFrame:(NSRect)frame inView:(NSView *)view editor:(NSText *)editor delegate:(id)delegate start:(int)location length:(int)length {
+-(void)selectWithFrame:(NSRect)frame inView:(NSView *)view editor:(NSText *)editor delegate:(id)delegate start:(NSInteger)location length:(NSInteger)length {
    if(![self isEditable] && ![self isSelectable])
     return;
 
@@ -1062,7 +1062,7 @@ static NSString *NSStringFromCellType(NSCellType type) {
         default:
             break;
     }
-    return [NSString stringWithFormat: @"Unknown: %d", type];
+    return [NSString stringWithFormat: @"Unknown: %lu", (unsigned long)type];
 }
 
 - (NSString *)description

@@ -27,6 +27,9 @@
 
 - (void)didLearnWord:(NSString *)word inLanguage:(NSString *)language;
 
+- (BOOL)hasLearnedWord:(NSString *)word inLanguage:(NSString *)language;
+- (BOOL)hasForgottenWord:(NSString *)word inLanguage:(NSString *)language;
+
 - (NSRange)findMisspelledWordInString:(NSString *)stringToCheck language:(NSString *)language wordCount:(NSInteger *)wordCount countOnly:(BOOL)countOnly;
 
 - (NSArray *)suggestCompletionsForPartialWordRange:(NSRange)range inString:(NSString *)string language:(NSString *)language;

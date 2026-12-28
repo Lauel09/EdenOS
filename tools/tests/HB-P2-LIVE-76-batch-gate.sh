@@ -205,7 +205,7 @@ int main(void) {
     }
     lock1_ms = (now_us() - t0) / 1000ULL;
 
-    if (lw_cmd("UNLOCK eden\n", resp, sizeof(resp)) != 0) {
+    if (lw_cmd("UNLOCK edenpass\n", resp, sizeof(resp)) != 0) {
         printf("LW_ERR unlock1_cmd\n");
         return 4;
     }
@@ -226,7 +226,7 @@ int main(void) {
     }
     lock2_ms = (now_us() - t0) / 1000ULL;
 
-    (void)lw_cmd("UNLOCK eden\n", resp, sizeof(resp));
+    (void)lw_cmd("UNLOCK edenpass\n", resp, sizeof(resp));
     (void)wait_state("state=SESSION", 5000, NULL);
 
     printf("LW_LOCK_METRICS lock1_ms=%llu lock2_ms=%llu\n",
@@ -378,7 +378,7 @@ try:
 
     pump_until(r"LOGINWINDOW: login screen ready", timeout_s=30.0, start_pos=0)
     unlock_pos = len(buf)
-    qmp.type_text("eden")
+    qmp.type_text("edenpass")
     time.sleep(0.2)
     qmp.press_return()
     pump_until(r"LOGINWINDOW: desktop session ready", timeout_s=25.0, start_pos=unlock_pos)

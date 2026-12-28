@@ -1294,6 +1294,10 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
 - (void)_fitWindowToCurrentState {
     if (!self.window)
         return;
+    /* #150 (2)/(5): a zoomed/maximized Settings window keeps its full frame
+       while switching panes, Show All, Back or Forward. */
+    if ([self.window isZoomed])
+        return;
     CGFloat wantContentH = [self _fittedContentHeightForCurrentState];
     NSRect f = [self.window frame];
     NSRect contentRect = [self.window contentRectForFrameRect:f];
@@ -1656,6 +1660,13 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
         return;
     }
     _applyingLocalTheme = YES;
+    {
+        SEL refSel = NSSelectorFromString(@"_refreshSystemAppearance");
+        if ([NSAppearance respondsToSelector:refSel]) {
+            ((void (*)(id, SEL))[(id)[NSAppearance class] methodForSelector:refSel])(
+                [NSAppearance class], refSel);
+        }
+    }
     NSUInteger pass = 0;
     SSTheme *th = nil;
     do {
@@ -2180,6 +2191,32 @@ static CGFloat SSRowInkCenterY(const unsigned char *px, NSInteger bpr, NSInteger
            navOk ? "PASS" : "FAIL", topLeftXOk ? 1 : 0, back1Ok ? 1 : 0, fwdOk ? 1 : 0,
            gridOk ? 1 : 0, titleOk ? 1 : 0, onScreenOk ? 1 : 0);
     if (!navOk)
+        fails++;
+
+    /* 11b. #150 (2)/(5): maximized (zoomed) window keeps its size across
+       pane selection, Show All, Back and Forward. */
+    [self showAllPages];
+    [self.window zoom:nil];
+    BOOL zoomedNow = [self.window isZoomed];
+    NSRect fZoom = [self.window frame];
+    [self selectPaneByNameOrURL:@"about"];
+    BOOL zPaneOk = NSEqualSizes([self.window frame].size, fZoom.size);
+    [self selectPaneByNameOrURL:@"appearance"];
+    BOOL zPane2Ok = NSEqualSizes([self.window frame].size, fZoom.size);
+    [self navigateBack];
+    BOOL zBackOk = NSEqualSizes([self.window frame].size, fZoom.size);
+    [self navigateForward];
+    BOOL zFwdOk = NSEqualSizes([self.window frame].size, fZoom.size);
+    [self showAllPages];
+    BOOL zShowAllOk = NSEqualSizes([self.window frame].size, fZoom.size);
+    if ([self.window isZoomed])
+        [self.window zoom:nil];
+    BOOL zoomOk = (zoomedNow && zPaneOk && zPane2Ok && zBackOk && zFwdOk && zShowAllOk);
+    printf("SS_GUI_SMOKE_ZOOM_PRESERVE=%s zoomed=%d pane=%d pane2=%d back=%d forward=%d "
+           "showall=%d\n",
+           zoomOk ? "PASS" : "FAIL", zoomedNow ? 1 : 0, zPaneOk ? 1 : 0, zPane2Ok ? 1 : 0,
+           zBackOk ? 1 : 0, zFwdOk ? 1 : 0, zShowAllOk ? 1 : 0);
+    if (!zoomOk)
         fails++;
 
     /* 12. Fresh Dark Mode cold-launch appearance sync & non-suppressed paint. */

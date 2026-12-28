@@ -25,6 +25,14 @@ NSTouchBarItemIdentifier const NSTouchBarItemIdentifierOtherItemsProxy = @"NSTou
 
 @implementation NSTouchBar
 
++ (BOOL)isAutomaticCustomizeTouchBarMenuItemEnabled {
+    return [[NSApplication sharedApplication] isAutomaticCustomizeTouchBarMenuItemEnabled];
+}
+
++ (void)setAutomaticCustomizeTouchBarMenuItemEnabled:(BOOL)flag {
+    [[NSApplication sharedApplication] setAutomaticCustomizeTouchBarMenuItemEnabled:flag];
+}
+
 - (id)init {
     self = [super init];
     if (self) {

@@ -10,9 +10,16 @@ EdenOS is derived from [ravynOS](https://github.com/ravynsoft/ravynos),
 imported at `b78040a57`. Files written by the ravynOS authors keep their
 original names and attribution.
 
+EdenOS also contains code from [PureDarwin](https://github.com/PureDarwin/PureDarwin).
+Its own files are listed in the table. `Kernel/_PROVENANCE` and
+`Developer/Default.xctoolchain/_PROVENANCE` name the parts that were
+imported through its repository.
+
 | Component | License (SPDX) | Evidence |
 |---|---|---|
 | Kernel/XNU, `Kernel/Extensions/*`, libkmod | APSL-2.0 (some APSL-1.1) | `Kernel/_PROVENANCE`; `@APPLE_OSREFERENCE_LICENSE_HEADER` in sources |
+| PureDarwin storage and VirtIO drivers: `Kernel/Extensions/IONVMEFamily`, `Kernel/Extensions/IOVirtIOBlock`, `Kernel/Extensions/IOVirtIOFamily` | MPL-2.0 OR BSD-2-Clause, Copyright (c) 2026 The PureDarwin Project | `SPDX-License-Identifier` and copyright lines in sources |
+| PureDarwin parts of `Kernel/Extensions/IOUSBFamily` (files marked "PureDarwin reconstruction", "replacement" or "stub") | Not stated in the files; to be confirmed with PureDarwin | File header comments |
 | Libraries: Libsystem, libdispatch, dyld, libpthread, CommonCrypto, libplatform, libmalloc, libnotify, Libinfo | APSL-2.0 | `Libraries/_PROVENANCE` |
 | ICU (`Libraries/ICU`) | Unicode-3.0 | `Libraries/_PROVENANCE`, `Libraries/ICU/LICENSE` |
 | libxml2, zlib, libiconv (BSD variants), OpenBSM | MIT / Zlib / BSD-2/3-Clause (per file) | `Libraries/<name>/LICENSE` |
@@ -30,6 +37,7 @@ original names and attribution.
 | `contrib/mandoc` | ISC-style (see file) | `contrib/mandoc/LICENSE` |
 | `Frameworks/Onyx2D/freetype` (FreeType 2.14.3) | FTL | `Frameworks/Onyx2D/freetype/_PROVENANCE`, `Frameworks/Onyx2D/freetype/docs/FTL.TXT` |
 | `Libraries/HarfBuzz` (HarfBuzz 14.4.0) | MIT | `Libraries/HarfBuzz/_PROVENANCE`, `Libraries/HarfBuzz/COPYING` |
+| `Libraries/libpcap` (libpcap 1.11.1) | BSD-3-Clause | `Libraries/libpcap/_PROVENANCE`, `Libraries/libpcap/LICENSE` |
 | `SystemLibrary/Fonts` (Inter Variable, JetBrains Mono Variable, Source Serif 4 Variable, Liberation 2.1.5, DejaVu 2.37, Noto Sans Symbols 2, Noto Color Emoji COLRv1) | SIL OFL-1.1 / Bitstream Vera & Arev | `SystemLibrary/Fonts/_PROVENANCE` |
 | Mesa 24.3.4 (`Zink`, `Venus` Vulkan 1.3 ICD `libvulkan_virtio.dylib`) & Khronos Vulkan C headers | MIT / Apache-2.0 | `tools/build-upstream-opengl.sh`, `tools/patches/mesa-24.3.4/vn_renderer_eden.c` |
 | `Frameworks/Foundation`, `Frameworks/CoreFoundation.old`, `Frameworks/CoreServices` | Copyright-notice lists; per-file headers govern | `<dir>/LICENSE.txt` |

@@ -17,18 +17,18 @@ typedef NSString *NSToolbarIdentifier;
 typedef NSString *NSToolbarItemIdentifier;
 #endif
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSToolbarSizeMode) {
     NSToolbarSizeModeDefault,
     NSToolbarSizeModeRegular,
     NSToolbarSizeModeSmall
-} NSToolbarSizeMode;
+};
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSToolbarDisplayMode) {
     NSToolbarDisplayModeDefault,
     NSToolbarDisplayModeIconAndLabel,
     NSToolbarDisplayModeIconOnly,
     NSToolbarDisplayModeLabelOnly
-} NSToolbarDisplayMode;
+};
 
 APPKIT_EXPORT NSString *const NSToolbarWillAddItemNotification;
 APPKIT_EXPORT NSString *const NSToolbarDidRemoveItemNotification;
@@ -85,8 +85,8 @@ APPKIT_EXPORT NSString *const NSToolbarDidRemoveItemNotification;
 - (void)setCenteredItemIdentifiers:(NSSet *)identifiers;
 - (void)setCenteredItemIdentifier:(NSToolbarItemIdentifier)identifier;
 
-- (void)insertItemWithItemIdentifier:(NSString *)identifier atIndex:(int)index;
-- (void)removeItemAtIndex:(int)index;
+- (void)insertItemWithItemIdentifier:(NSString *)identifier atIndex:(NSInteger)index;
+- (void)removeItemAtIndex:(NSInteger)index;
 
 - (void)validateVisibleItems;
 

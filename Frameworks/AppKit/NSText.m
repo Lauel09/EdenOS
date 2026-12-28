@@ -8,6 +8,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <AppKit/NSText.h>
 #import <AppKit/NSRaise.h>
+#import <objc/runtime.h>
 
 NSString * const NSTextDidBeginEditingNotification=@"NSTextDidBeginEditingNotification";
 NSString * const NSTextDidEndEditingNotification=@"NSTextDidEndEditingNotification";
@@ -33,6 +34,55 @@ NSString * const NSTextDidChangeNotification=@"NSTextDidChangeNotification";
 -(NSData *)RTFDFromRange:(NSRange)range {
    NSInvalidAbstractInvocation();
    return nil;
+}
+
+static char kNSTextBaseWritingDirectionKey;
+static char kNSTextContinuousSpellCheckingKey;
+static char kNSTextGrammarCheckingKey;
+static char kNSTextAutomaticSpellingCorrectionKey;
+
+-(NSWritingDirection)baseWritingDirection {
+   NSNumber *value = objc_getAssociatedObject(self, &kNSTextBaseWritingDirectionKey);
+   return value ? (NSWritingDirection)[value intValue] : NSWritingDirectionNatural;
+}
+
+-(void)setBaseWritingDirection:(NSWritingDirection)direction {
+   objc_setAssociatedObject(self, &kNSTextBaseWritingDirectionKey,
+                            [NSNumber numberWithInt:(int)direction],
+                            OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+-(BOOL)isContinuousSpellCheckingEnabled {
+   NSNumber *value = objc_getAssociatedObject(self, &kNSTextContinuousSpellCheckingKey);
+   return value ? [value boolValue] : NO;
+}
+
+-(void)setContinuousSpellCheckingEnabled:(BOOL)flag {
+   objc_setAssociatedObject(self, &kNSTextContinuousSpellCheckingKey,
+                            [NSNumber numberWithBool:flag],
+                            OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+-(BOOL)isGrammarCheckingEnabled {
+   NSNumber *value = objc_getAssociatedObject(self, &kNSTextGrammarCheckingKey);
+   return value ? [value boolValue] : NO;
+}
+
+-(void)setGrammarCheckingEnabled:(BOOL)flag {
+   objc_setAssociatedObject(self, &kNSTextGrammarCheckingKey,
+                            [NSNumber numberWithBool:flag],
+                            OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+-(BOOL)isAutomaticSpellingCorrectionEnabled {
+   NSNumber *value = objc_getAssociatedObject(self, &kNSTextAutomaticSpellingCorrectionKey);
+   return value ? [value boolValue] : NO;
+}
+
+-(void)setAutomaticSpellingCorrectionEnabled:(BOOL)flag {
+   objc_setAssociatedObject(self, &kNSTextAutomaticSpellingCorrectionKey,
+                            [NSNumber numberWithBool:flag],
+                            OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 -(BOOL)isEditable {

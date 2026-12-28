@@ -7,6 +7,8 @@
 #     setRepresentedFilename:, NSWindow subclass, zero unrecognized selector exceptions)
 #   - NSFont -> CTFontRef toll-free bridge (CTFontGetSize, CTFontCopyFontDescriptor,
 #     CTFontCopyDefaultCascadeListForLanguages, CTFontCreateForString ASCII + cascade fallback)
+#   - KTFont -set/-setInContext: on CTFontCreateForString fallback fonts (Hex Fiend large-file
+#     threaded glyph loading abort)
 #
 # Usage:
 #   sh tools/tests/HB-P1-LIVE-52-hexfiend-edit-gate.sh [--arch arm64] [--host-only] [--guest]

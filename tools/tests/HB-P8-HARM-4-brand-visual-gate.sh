@@ -71,7 +71,15 @@ check_zero_matches() {
 
 check_zero_matches "Macintosh HD" 'Macintosh HD' $OWNED_DIRS
 check_zero_matches "Apple Silicon" 'Apple Silicon' $OWNED_DIRS
-check_zero_matches "Apple traffic-light hex" 'FF5F56|FF5F57|FFBD2E|FEBC2E|27C93F|28C840' $OWNED_DIRS
+# #155: red/yellow/green traffic-light colors are required in both AppKit and SkyLightServer.
+for _tl_file in "$ROOT/Frameworks/AppKit/NSThemeFrame.m" "$ROOT/CoreServices/SkyLightServer/SLChromeRender.c"; do
+    for _tl_hex in FF5F57 FFBD2E 28C840; do
+        if ! grep -q "$_tl_hex" "$_tl_file"; then
+            echo "FAIL static check: missing traffic-light color $_tl_hex in $_tl_file" >&2
+            STATIC_FAILS=$((STATIC_FAILS + 1))
+        fi
+    done
+done
 check_zero_matches "Apple menu title" '"Apple"' "$ROOT/CoreServices/SystemUIServer"
 check_zero_matches "Finder UI fallback" '"Finder"' "$ROOT/CoreServices/Filer" "$ROOT/CoreServices/SystemUIServer" "$ROOT/CoreServices/Dock"
 check_zero_matches "Duplicated AppleInterfaceStyle polling" 'CFPreferencesCopy(App)?Value.*AppleInterfaceStyle|objectForKey:@"AppleInterfaceStyle"' $OWNED_DIRS

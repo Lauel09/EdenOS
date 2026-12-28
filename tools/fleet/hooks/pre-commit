@@ -37,7 +37,10 @@ case "$REPO_ROOT" in "${MAIN%/*}"/tracks/*/EdenOS)
     fi ;;
 esac
 if [ "$BRANCH" = main ] && [ -e "$MAIN/../build/main-docs-only" ]; then
-    CODE=$(git diff --cached --name-only | grep -v '^Docs/' || true)
+    # Docs only: a merge that brings in origin/main is allowed because its contents are
+    # already on origin/main. --no-renames keeps a code file moved into Docs/ a deletion.
+    BASE=$(git rev-parse -q --verify refs/remotes/origin/main 2>/dev/null || git rev-parse -q --verify HEAD)
+    CODE=$(git diff --cached --name-only --no-renames "$BASE" | grep -v '^Docs/' || true)
     if [ -n "$CODE" ]; then
         echo "PRE-COMMIT BLOCK: main takes only Docs/ directly. Commit these files on a track branch:
 $CODE" >&2

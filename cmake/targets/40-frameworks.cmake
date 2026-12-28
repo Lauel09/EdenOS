@@ -89,6 +89,44 @@ eden_add_framework_node(Network             A CoreFoundation Security)
 eden_add_framework_node(SystemConfiguration A CoreFoundation Security)
 eden_add_framework_node(CFNetwork           A CoreFoundation CoreServices Security Network SystemConfiguration)
 eden_add_framework_node(Foundation          C CoreFoundation CoreServices Network CFNetwork)
+
+# Post-link CoreFoundation toll-free bridged ObjC class re-exports from Foundation
+# (NSArray, NSDictionary, NSString, ...) required by binaries linked against MacOSX.sdk.
+set(_cf_reexports_stamp "${EDEN_STAMP_DIR}/fw-cf-class-reexports.stamp")
+add_custom_command(
+    OUTPUT "${_cf_reexports_stamp}"
+    COMMAND ${CMAKE_COMMAND} -E env
+        "MAKESYSPATH=${CMAKE_SOURCE_DIR}/BSD/share/mk"
+        "MAKEOBJDIRPREFIX=${CMAKE_BINARY_DIR}/bmake-obj"
+        "CC=${EDEN_WRAP_DIR}/cc"
+        "CXX=${EDEN_WRAP_DIR}/cxx"
+        "TARGET_CLANG=${EDEN_WRAP_DIR}/cc"
+        ${EDEN_BMAKE}
+        -C "${CMAKE_SOURCE_DIR}"
+        "-j${EDEN_JOBS}"
+        "TARGET_ARCH=${EDEN_TARGET_ARCH}"
+        "ROOT_BINARY_DIR=${EDEN_BUILD_DIR}"
+        "SYSROOT_DIR=${EDEN_SYSROOT}"
+        "EDEN_SDKROOT=${_eden_fw_sdkroot}"
+        "MAKEOBJDIRPREFIX=${CMAKE_BINARY_DIR}/bmake-obj"
+        "HOST_CC=${EDEN_HOST_CC}"
+        "HOST_CXX=${EDEN_HOST_CXX}"
+        "LLVM_VERSION_MAJOR=${EDEN_LLVM_MAJOR}"
+        "LLVM_VERSION_MINOR=${EDEN_LLVM_MINOR}"
+        "LLVM_VERSION_PATCH=${EDEN_LLVM_PATCH}"
+        "LLVM_VERSION=${EDEN_LLVM_VERSION}"
+        "SKIP_STAGE_DEPS=1"
+        "TOP_SUBDIR="
+        cf-class-reexports
+    COMMAND ${CMAKE_COMMAND} -E touch "${_cf_reexports_stamp}"
+    DEPENDS
+        CoreFoundation
+        Foundation
+        "${CMAKE_SOURCE_DIR}/Frameworks/CoreFoundation/A8ObjCClassReexports"
+        "${CMAKE_SOURCE_DIR}/Frameworks/CoreFoundation/F53BridgedClasses.m"
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] CoreFoundation ObjC class re-exports"
+)
+add_custom_target(cf-class-reexports DEPENDS "${_cf_reexports_stamp}")
 eden_add_framework_node(JavaScriptCore      A CoreFoundation Foundation)
 eden_add_framework_node(IOSurface           A CoreFoundation Foundation)
 eden_add_framework_node(SkyLight            A CoreFoundation Foundation IOSurface)
@@ -247,44 +285,7 @@ else()
     message(STATUS "[EdenOS/${EDEN_TARGET_ARCH}] Skipping StoreKit/AppIntents/_StoreKit_SwiftUI in eden-frameworks (Swift runtime not yet staged in sysroot)")
 endif()
 
-# Post-link ObjC class re-export steps: CoreFoundation and LaunchServices
-# re-export toll-free bridged ObjC classes (NSArray, NSDictionary,
-# NSUserActivity, ...) that EdenOS defines in Foundation. Frameworks/Makefile
-# only runs these automatically when FMWK_SUBDIR is empty, so invoke them
-# explicitly after Foundation is staged.
-set(_cf_reexp_stamp "${EDEN_STAMP_DIR}/fw-cf-class-reexports.stamp")
-add_custom_command(
-    OUTPUT "${_cf_reexp_stamp}"
-    COMMAND ${CMAKE_COMMAND} -E env
-        "MAKESYSPATH=${CMAKE_SOURCE_DIR}/BSD/share/mk"
-        "MAKEOBJDIRPREFIX=${CMAKE_BINARY_DIR}/bmake-obj"
-        "CC=${EDEN_WRAP_DIR}/cc"
-        "CXX=${EDEN_WRAP_DIR}/cxx"
-        "TARGET_CLANG=${EDEN_WRAP_DIR}/cc"
-        ${EDEN_BMAKE}
-        -C "${CMAKE_SOURCE_DIR}"
-        "-j${EDEN_JOBS}"
-        "TARGET_ARCH=${EDEN_TARGET_ARCH}"
-        "ROOT_BINARY_DIR=${EDEN_BUILD_DIR}"
-        "SYSROOT_DIR=${EDEN_SYSROOT}"
-        "EDEN_SDKROOT=${_eden_fw_sdkroot}"
-        "MAKEOBJDIRPREFIX=${CMAKE_BINARY_DIR}/bmake-obj"
-        "HOST_CC=${EDEN_HOST_CC}"
-        "HOST_CXX=${EDEN_HOST_CXX}"
-        "LLVM_VERSION_MAJOR=${EDEN_LLVM_MAJOR}"
-        "LLVM_VERSION_MINOR=${EDEN_LLVM_MINOR}"
-        "LLVM_VERSION_PATCH=${EDEN_LLVM_PATCH}"
-        "LLVM_VERSION=${EDEN_LLVM_VERSION}"
-        "SKIP_STAGE_DEPS=1"
-        "TOP_SUBDIR=Frameworks"
-        "FMWK_SUBDIR=cf-class-reexports"
-        Frameworks
-    COMMAND ${CMAKE_COMMAND} -E touch "${_cf_reexp_stamp}"
-    DEPENDS CoreFoundation Foundation
-    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] CoreFoundation ObjC class re-exports"
-)
-add_custom_target(cf-class-reexports DEPENDS "${_cf_reexp_stamp}")
-
+# LaunchServices ObjC class re-exports (NSUserActivity, ...) defined in Foundation.
 set(_cs_reexp_stamp "${EDEN_STAMP_DIR}/fw-cs-class-reexports.stamp")
 add_custom_command(
     OUTPUT "${_cs_reexp_stamp}"

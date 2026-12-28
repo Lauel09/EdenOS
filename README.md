@@ -173,7 +173,7 @@ Keep the `.display-mode` file and the `--preset` option. Without them the script
 
 ### Step 3: Use the Desktop
 
-The downloaded build logs in automatically. The user is `eden` and the password is `eden`.
+The downloaded build logs in automatically. The user is `eden` and the password is `edenpass`.
 
 This build leaves out third-party apps and has known problems. The [release page](https://github.com/Lauel09/EdenOS/releases/tag/desktop-fleet-20261224) lists them.
 
@@ -232,7 +232,7 @@ The output goes to `../build`, next to your checkout.
 sh tools/qemu/eden-desktop.sh
 ```
 
-Log in as `eden` with the password `eden`.
+Log in as `eden` with the password `edenpass`.
 
 | Option | What it does |
 | --- | --- |
@@ -315,6 +315,8 @@ AI agents work on the EdenOS code. They follow the same rules as everyone else, 
 
 ## License
 
+EdenOS is built by its community, for everyone. Anyone may use, study, change and share it. If you distribute a changed version of our files, their licenses require you to share the source of those changes too, so improvements stay open. Sending them back to EdenOS is not required, but it is very welcome.
+
 Files written for EdenOS are under the [Mozilla Public License 2.0](LICENSES/MPL-2.0.txt). You may use, test, change, share and sell them. If you distribute them, changed or not, you must make the source of those files available under the same license. [LICENSE](LICENSE) explains this in plain words.
 
 Three applications, Atlas, Pulse and Beacon, are under the [GNU GPL 3.0](LICENSES/GPL-3.0.txt) with an [exception](LICENSES/EdenOS-app-exception.txt) for system libraries.
@@ -327,7 +329,7 @@ EdenOS is an independent project. It is not affiliated with, endorsed by or spon
 
 ## About
 
-EdenOS is built by the **EdenOS contributors**. It is built on Apple's open-source XNU kernel and Darwin components. It began as a continuation of [ravynOS](https://github.com/ravynsoft/ravynos), and we are grateful to its authors. EdenOS is not endorsed by the ravynOS project.
+EdenOS is built by the **EdenOS contributors**. It is built on Apple's open-source XNU kernel and Darwin components. It began as a continuation of [ravynOS](https://github.com/ravynsoft/ravynos), and we are grateful to its authors. It also includes work from [PureDarwin](https://github.com/PureDarwin/PureDarwin): the NVMe and VirtIO block storage drivers, the VirtIO PCI transport and parts of the USB family, plus build tools that were imported through it. [LICENSES.md](LICENSES.md) lists the files. EdenOS is not endorsed by the ravynOS or PureDarwin projects.
 
 - [Releases](https://github.com/Lauel09/EdenOS/releases)
 - [Issues](https://github.com/Lauel09/EdenOS/issues)

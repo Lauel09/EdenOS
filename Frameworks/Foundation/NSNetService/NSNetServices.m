@@ -775,7 +775,7 @@ static BONJOUR_CALL void RegistrationCallback(bonjour_DNSServiceRef sdRef,bonjou
     return _type;
 }
 
--(int) port
+-(NSInteger) port
 {
 	return _port;
 }

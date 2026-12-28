@@ -19,7 +19,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSFileManager.h>
 #include <stdio.h>
 
-NSString * const NSSystemTimeZoneDidChangeNotification=@"NSSystemTimeZoneDidChangeNotification";
+NSString * const NSSystemTimeZoneDidChangeNotification=@"kCFTimeZoneSystemTimeZoneDidChangeNotification";
 
 static NSTimeZone *_systemTimeZone=nil;
 static NSTimeZone *_defaultTimeZone=nil;

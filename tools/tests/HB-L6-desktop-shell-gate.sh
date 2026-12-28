@@ -145,7 +145,7 @@ stage_guest_gate() {
     mkdir -p "$_sys/usr/local/share" "$_sys/etc"
     rm -f "$_sys/etc/eden-autologin"
     printf 'eden\n' > "$_sys/etc/eden-login-user"
-    printf 'eden:edUX.Y0I3hXPQ:501:20::0:0:Eden User:/var/root:/bin/zsh\n' > "$_sys/etc/eden-passwd"
+    printf 'eden:$pbkdf2-sha512$100000$6f1d7f0a9c2b4e51a3d8c6b2e9f40a17$71eec8726646192572984f52f36a9b28a6865bbb7ef4ba10ea9ba320059eaf4a:501:20::0:0:Eden User:/var/root:/bin/zsh\n' > "$_sys/etc/eden-passwd"
     cat > "$_sys/usr/local/share/gate-cmds.sh" << 'GUEST'
 #!/bin/sh
 set -u

@@ -17,6 +17,7 @@
 
 #include <arpa/inet.h>
 #include <ifaddrs.h>
+#include <limits.h>
 #include <math.h>
 #include <net/if.h>
 #include <netinet/in.h>
@@ -77,6 +78,7 @@ SUIAppState g_sui = {
 };
 
 void SUIAppStateInit(void) {
+    sui_menu_store_init(&g_sui.app_menus);
     if (g_sui.ui_queue == NULL) {
         g_sui.ui_queue =
             dispatch_queue_create("com.edenos.systemuiserver.ui", DISPATCH_QUEUE_SERIAL);
@@ -90,6 +92,7 @@ void SUIAppStateInit(void) {
 }
 
 void SUIAppStateDestroy(void) {
+    sui_menu_store_destroy(&g_sui.app_menus);
     if (g_sui.status_strip != NULL) {
         SUIStatusStripDestroy(g_sui.status_strip);
         g_sui.status_strip = NULL;
@@ -248,6 +251,30 @@ int sui_focus_app_window(const char *title_primary, const char *title_alt, uint3
     return rc;
 }
 
+extern void LSRecentItemsAddApplication(CFStringRef path);
+
+static void sui_record_recent_app_launch(const char *path) {
+    if (!path || !path[0])
+        return;
+    char bundle[PATH_MAX];
+    const char *marker = strstr(path, "/Contents/MacOS/");
+    size_t len = marker ? (size_t)(marker - path) : strlen(path);
+    while (len > 1 && path[len - 1] == '/')
+        len--;
+    if (len == 0 || len >= sizeof(bundle))
+        return;
+    memcpy(bundle, path, len);
+    bundle[len] = '\0';
+    if (access(bundle, F_OK) != 0)
+        return;
+    CFStringRef s =
+        CFStringCreateWithCString(kCFAllocatorDefault, bundle, kCFStringEncodingUTF8);
+    if (s) {
+        LSRecentItemsAddApplication(s);
+        CFRelease(s);
+    }
+}
+
 int sui_spawn_app_async(const char *const *candidates) {
     if (!candidates)
         return -1;
@@ -259,6 +286,7 @@ int sui_spawn_app_async(const char *const *candidates) {
         char *argv[2] = {(char *)path, NULL};
         int rc = posix_spawn(&pid, path, NULL, NULL, argv, environ);
         if (rc == 0) {
+            sui_record_recent_app_launch(path);
             fprintf(stderr, "SYSTEMUISERVER: launched '%s' pid=%d\n", path, (int)pid);
             return 0;
         }

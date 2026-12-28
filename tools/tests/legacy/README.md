@@ -1,8 +1,6 @@
-# Legacy Phase Tests (`tools/tests/legacy/`)
+# Old test files (`tools/tests/legacy/`)
 
-Archived historical phase scripts, probes, and serial logs (`A0..G*`, `W*`, `F100..F135`) that have zero references from active regression manifests, fleet scripts, or `HB-*` gates.
+What is left of the early phase tests: files that a build, a workflow, a live test or a source comment still names. The rest was removed; read it with `git show 7907c6d3b:tools/tests/legacy/<file>`.
 
-- **Do not add new tests here.**
-- Place strictly macOS-clean ABI & behavioral parity tests in `tools/tests/apitests/`.
-- Place EdenOS-only unit tests (Harmony, SkyLight, Freedom/privacy, kernel internals) in `tools/tests/unittests/`.
-- Register active gates in `tools/tests/regress-manifest.txt`.
+- Do not add files here.
+- Remove a file once nothing names it: `git grep <file name>`.

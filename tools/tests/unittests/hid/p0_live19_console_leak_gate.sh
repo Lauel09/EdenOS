@@ -5,7 +5,7 @@
 # types into Alacritty and the Lock Screen via QMP virtio-keyboard-pci while serial
 # console sits untouched at login:, and asserts:
 #   (1) Alacritty receives typed command and writes marker file
-#   (2) Lock Screen rejects wrong sentinel password and unlocks with "eden"
+#   (2) Lock Screen rejects wrong sentinel password and unlocks with "edenpass"
 #   (3) Zero leaked GUI keystrokes / sentinel / "Login incorrect" on serial console
 #   (4) Zero kernel panics / SIGSEGV / .ips crash reports
 #
@@ -392,9 +392,9 @@ try:
     # Wait past shake animation
     pump(settle_lock)
 
-    # 4) Unlock with "eden"
+    # 4) Unlock with "edenpass"
     unlock_mark = len(sbuf)
-    type_text("eden\n")
+    type_text("edenpass\n")
     if not wait_for("LOGINWINDOW: screen unlocked", step_timeout, start_offset=unlock_mark):
         raise RuntimeError("timed out waiting for LOGINWINDOW: screen unlocked")
     print(f"PY_PASS: {arch} Lock Screen unlocked cleanly", flush=True)

@@ -58,6 +58,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
                     completionHandler:(void (^)(NSDocument *document, BOOL documentWasAlreadyOpen, NSError *error))completionHandler;
 
 - (BOOL)reopenDocumentForURL:(NSURL *)url withContentsOfURL:(NSURL *)contentsUL error:(NSError **)error;
+- (NSDocument *)duplicateDocumentWithContentsOfURL:(NSURL *)url
+                                           copying:(BOOL)copying
+                                       displayName:(NSString *)displayName
+                                             error:(NSError **)outError;
 
 - (void)closeAllDocumentsWithDelegate:delegate didCloseAllSelector:(SEL)selector contextInfo:(void *)info;
 
@@ -67,12 +71,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (BOOL)presentError:(NSError *)error;
 - (void)presentError:(NSError *)error modalForWindow:(NSWindow *)window delegate:delegate didPresentSelector:(SEL)selector contextInfo:(void *)info;
 
-- (int)runModalOpenPanel:(NSOpenPanel *)openPanel forTypes:(NSArray *)extensions;
+- (NSInteger)runModalOpenPanel:(NSOpenPanel *)openPanel forTypes:(NSArray *)extensions;
 - (NSArray *)fileNamesFromRunningOpenPanel;
 - (NSArray *)URLsFromRunningOpenPanel;
 
 - (NSArray *)recentDocumentURLs;
-- (unsigned)maximumRecentDocumentCount;
+- (NSUInteger)maximumRecentDocumentCount;
 - (void)noteNewRecentDocumentURL:(NSURL *)url;
 - (void)noteNewRecentDocument:(NSDocument *)document;
 - (void)clearRecentDocuments:sender;

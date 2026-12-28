@@ -26,7 +26,7 @@ extern "C" {
  * 1. Canonical Shell & Chrome Metrics (Logical Points)
  * ========================================================================== */
 
-#define HM_MENUBAR_HEIGHT_PT 26.0
+#define HM_MENUBAR_HEIGHT_PT 30.0
 #define HM_MENUBAR_HEIGHT_CLASSIC_PT 24.0
 #define HM_TITLEBAR_HEIGHT_PT 28.0
 #define HM_TITLEBAR_HEIGHT_CLASSIC_PT 24.0
@@ -34,8 +34,8 @@ extern "C" {
 /* App-drawn (CSD) window chrome: NSThemeFrame draws it, SkyLightServer hit-tests it. */
 #define HM_CSD_TITLEBAR_HEIGHT_PT 28.0
 #define HM_CSD_CONTROL_SIZE_PT 16.0
-#define HM_CSD_CONTROL_INSET_PT 10.0
-#define HM_CSD_CONTROL_GAP_PT 8.0
+#define HM_CSD_CONTROL_INSET_PT 6.0
+#define HM_CSD_CONTROL_GAP_PT 4.0
 #define HM_DOCK_ICON_DEFAULT_PT 48.0
 #define HM_DOCK_ICON_MIN_PT 32.0
 #define HM_DOCK_ICON_MAX_PT 72.0

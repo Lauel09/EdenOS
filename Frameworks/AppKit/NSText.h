@@ -47,11 +47,11 @@ enum {
     NSOtherTextMovement = 0
 };
 
-typedef enum {
+typedef NS_ENUM(NSInteger, NSWritingDirection) {
     NSWritingDirectionNatural = -1,
     NSWritingDirectionLeftToRight,
     NSWritingDirectionRightToLeft,
-} NSWritingDirection;
+};
 
 APPKIT_EXPORT NSString *const NSTextDidBeginEditingNotification;
 APPKIT_EXPORT NSString *const NSTextDidEndEditingNotification;
@@ -64,6 +64,10 @@ APPKIT_EXPORT NSString *const NSTextDidChangeNotification;
 - (NSData *)RTFFromRange:(NSRange)range;
 - (NSData *)RTFDFromRange:(NSRange)range;
 
+@property NSWritingDirection baseWritingDirection;
+@property (getter=isContinuousSpellCheckingEnabled) BOOL continuousSpellCheckingEnabled;
+@property (getter=isGrammarCheckingEnabled) BOOL grammarCheckingEnabled;
+@property (getter=isAutomaticSpellingCorrectionEnabled) BOOL automaticSpellingCorrectionEnabled;
 - (BOOL)isEditable;
 - (BOOL)isSelectable;
 - (BOOL)isRichText;

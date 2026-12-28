@@ -63,6 +63,9 @@ public final class HarmonyBridge: ColorResolverDelegate, TextMeasurerDelegate {
         let string: String
         let fontKey: FontCacheKey
         let maxWidthTenths: Int
+        let lineLimit: Int
+        let truncation: Int
+        let reservesSpace: Bool
     }
 
     private struct SymbolCacheKey: Hashable {
@@ -213,36 +216,57 @@ public final class HarmonyBridge: ColorResolverDelegate, TextMeasurerDelegate {
     }
 
     public func measureText(_ string: String, font: Font, maxWidth: CGFloat?) -> CGSize {
-        if string.isEmpty {
-            return CGSize(width: 0, height: ceil(font.size * 1.35))
-        }
+        measureText(
+            string,
+            font: font,
+            maxWidth: maxWidth,
+            lineLimit: nil,
+            truncationMode: .tail,
+            reservesSpace: false
+        )
+    }
+
+    public func measureText(
+        _ string: String,
+        font: Font,
+        maxWidth: CGFloat?,
+        lineLimit: Int?,
+        truncationMode: Text.TruncationMode,
+        reservesSpace: Bool
+    ) -> CGSize {
         let maxWKey: Int
         if let maxWidth, maxWidth.isFinite {
             maxWKey = Int((maxWidth * 10.0).rounded())
         } else {
             maxWKey = -1
         }
+        let truncationKey: Int
+        switch truncationMode {
+        case .head: truncationKey = 0
+        case .tail: truncationKey = 1
+        case .middle: truncationKey = 2
+        @unknown default: truncationKey = 1
+        }
         let mKey = MeasureCacheKey(
             string: string,
             fontKey: Self.fontCacheKey(for: font),
-            maxWidthTenths: maxWKey
+            maxWidthTenths: maxWKey,
+            lineLimit: lineLimit ?? -1,
+            truncation: truncationKey,
+            reservesSpace: reservesSpace
         )
         if let cached = Self.measureCache[mKey] {
             return cached
         }
-        let f = Self.nsFont(for: font)
-        let run = Self.shapeText(string, nsFont: f, pointSize: font.size)
-        let rawW = run.totalWidth > 0.5 ? run.totalWidth : CGFloat(string.count) * font.size * 0.52
-        let w = ceil(rawW + 3.0)
-        let lineH = max(run.ascender - run.descender, font.size * 1.28)
-        let h = ceil(lineH + 2.0)
-        let result: CGSize
-        if let maxWidth, maxWidth.isFinite, w > maxWidth, maxWidth > 24 {
-            let lines = max(1.0, ceil(w / maxWidth))
-            result = CGSize(width: ceil(maxWidth), height: ceil(lines * h))
-        } else {
-            result = CGSize(width: w, height: h)
-        }
+        let layout = TextLineBreaker.layout(
+            string,
+            font: font,
+            maxWidth: maxWidth,
+            lineLimit: lineLimit,
+            truncationMode: truncationMode,
+            reservesSpace: reservesSpace
+        )
+        let result = CGSize(width: layout.width, height: layout.height)
         if Self.measureCache.count > 1024 {
             Self.measureCache.removeAll(keepingCapacity: true)
         }

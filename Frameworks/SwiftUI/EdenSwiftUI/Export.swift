@@ -58,97 +58,8 @@ extension Button {
     }
 }
 
-// MARK: - ViewModifier Protocol & ModifiedContent (Tier-1 ABI)
-
-public struct _ViewModifier_Content<Modifier: ViewModifier>: View, _LayoutNodeConvertible {
-    public typealias Body = Never
-    fileprivate let _builder: (EnvironmentValues) -> LayoutNode
-
-    fileprivate init(_builder: @escaping (EnvironmentValues) -> LayoutNode) {
-        self._builder = _builder
-    }
-
-    public var body: Never { fatalError() }
-
-    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
-        _builder(environment)
-    }
-}
-
-public protocol ViewModifier {
-    associatedtype Body: View
-    typealias Content = _ViewModifier_Content<Self>
-    @ViewBuilder func body(content: Self.Content) -> Self.Body
-    static func _makeView(
-        modifier: _GraphValue<Self>,
-        inputs: _ViewInputs,
-        body: @escaping (_Graph, _ViewInputs) -> _ViewOutputs
-    ) -> _ViewOutputs
-    static func _makeViewList(
-        modifier: _GraphValue<Self>,
-        inputs: _ViewListInputs,
-        body: @escaping (_Graph, _ViewListInputs) -> _ViewListOutputs
-    ) -> _ViewListOutputs
-    static func _viewListCount(
-        inputs: _ViewListCountInputs,
-        body: (_ViewListCountInputs) -> Int?
-    ) -> Int?
-}
-
-extension ViewModifier {
-    public static func _makeView(
-        modifier: _GraphValue<Self>,
-        inputs: _ViewInputs,
-        body: @escaping (_Graph, _ViewInputs) -> _ViewOutputs
-    ) -> _ViewOutputs {
-        _ = modifier
-        return body(_Graph(), inputs)
-    }
-
-    public static func _makeViewList(
-        modifier: _GraphValue<Self>,
-        inputs: _ViewListInputs,
-        body: @escaping (_Graph, _ViewListInputs) -> _ViewListOutputs
-    ) -> _ViewListOutputs {
-        _ = modifier
-        return body(_Graph(), inputs)
-    }
-
-    public static func _viewListCount(
-        inputs: _ViewListCountInputs,
-        body: (_ViewListCountInputs) -> Int?
-    ) -> Int? {
-        body(inputs)
-    }
-}
-
-public struct ModifiedContent<Content, Modifier> {
-    public var content: Content
-    public var modifier: Modifier
-
-    public init(content: Content, modifier: Modifier) {
-        self.content = content
-        self.modifier = modifier
-    }
-}
-
-extension ModifiedContent: View, _LayoutNodeConvertible where Content: View, Modifier: ViewModifier {
-    public typealias Body = Never
-    public var body: Never { fatalError() }
-
-    public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
-        let wrapped = _ViewModifier_Content<Modifier> { env in
-            resolveViewToLayoutNode(content, environment: env)
-        }
-        return resolveViewToLayoutNode(modifier.body(content: wrapped), environment: environment)
-    }
-}
-
-extension View {
-    public func modifier<T: ViewModifier>(_ modifier: T) -> ModifiedContent<Self, T> {
-        ModifiedContent(content: self, modifier: modifier)
-    }
-}
+// ViewModifier, _ViewModifier_Content, ModifiedContent, and View.modifier(_:)
+// are defined in SwiftUICore (with @_originallyDefinedIn(module: "SwiftUI")).
 
 // MARK: - Representable SPI Supporting Types
 
@@ -356,71 +267,7 @@ extension NSViewControllerRepresentable where Coordinator == Void {
 
 // MARK: - Internal SwiftUI ViewModifier ABI Types
 
-@frozen
-public struct _FrameLayout: ViewModifier {
-    public let width: CGFloat?
-    public let height: CGFloat?
-    public let alignment: Alignment
-
-    public init(width: CGFloat? = nil, height: CGFloat? = nil, alignment: Alignment = .center) {
-        self.width = width
-        self.height = height
-        self.alignment = alignment
-    }
-
-    public func body(content: Content) -> some View {
-        content.frame(width: width, height: height, alignment: alignment)
-    }
-}
-
-@frozen
-public struct _PaddingLayout: ViewModifier {
-    public var edges: Edge.Set
-    public var insets: EdgeInsets?
-
-    public init(edges: Edge.Set = .all, insets: EdgeInsets?) {
-        self.edges = edges
-        self.insets = insets
-    }
-
-    public func body(content: Content) -> some View {
-        if let insets {
-            content.padding(insets)
-        } else {
-            content.padding(edges, nil)
-        }
-    }
-}
-
-@frozen
-public struct _ClipEffect<ClipShape: Shape>: ViewModifier {
-    public var shape: ClipShape
-    public var antialiased: Bool
-
-    public init(shape: ClipShape, antialiased: Bool = true) {
-        self.shape = shape
-        self.antialiased = antialiased
-    }
-
-    public func body(content: Content) -> some View {
-        content.clipShape(shape)
-    }
-}
-
-@frozen
-public struct _OverlayModifier<Overlay: View>: ViewModifier {
-    public var overlay: Overlay
-    public var alignment: Alignment
-
-    public init(overlay: Overlay, alignment: Alignment = .center) {
-        self.overlay = overlay
-        self.alignment = alignment
-    }
-
-    public func body(content: Content) -> some View {
-        content.overlay(alignment: alignment) { overlay }
-    }
-}
+// _FrameLayout, _PaddingLayout, _ClipEffect, _OverlayModifier, and _EnvironmentKeyTransformModifier are defined in SwiftUICore.
 
 @frozen
 public struct _BackgroundModifier<Background: View>: ViewModifier {
@@ -440,9 +287,12 @@ public struct _BackgroundModifier<Background: View>: ViewModifier {
 @frozen
 public struct _BackgroundStyleModifier<Style: ShapeStyle>: ViewModifier {
     public var style: Style
+    public var ignoresSafeAreaEdges: Edge.Set
 
-    public init(style: Style) {
+    @inlinable
+    public init(style: Style, ignoresSafeAreaEdges: Edge.Set = .all) {
         self.style = style
+        self.ignoresSafeAreaEdges = ignoresSafeAreaEdges
     }
 
     public func body(content: Content) -> some View {
@@ -466,24 +316,6 @@ public struct _EnvironmentKeyWritingModifier<Value>: ViewModifier {
 
     public func body(content: Content) -> some View {
         content.environment(keyPath, value)
-    }
-}
-
-@frozen
-public struct _EnvironmentKeyTransformModifier<Value>: ViewModifier {
-    public var keyPath: WritableKeyPath<EnvironmentValues, Value>
-    public var transform: (inout Value) -> Void
-
-    public init(
-        keyPath: WritableKeyPath<EnvironmentValues, Value>,
-        transform: @escaping (inout Value) -> Void
-    ) {
-        self.keyPath = keyPath
-        self.transform = transform
-    }
-
-    public func body(content: Content) -> some View {
-        content
     }
 }
 
@@ -545,46 +377,7 @@ public struct _FixedSizeLayout: ViewModifier {
     }
 }
 
-@frozen
-public struct _FlexFrameLayout: ViewModifier {
-    public var minWidth: CGFloat?
-    public var idealWidth: CGFloat?
-    public var maxWidth: CGFloat?
-    public var minHeight: CGFloat?
-    public var idealHeight: CGFloat?
-    public var maxHeight: CGFloat?
-    public var alignment: Alignment
-
-    public init(
-        minWidth: CGFloat? = nil,
-        idealWidth: CGFloat? = nil,
-        maxWidth: CGFloat? = nil,
-        minHeight: CGFloat? = nil,
-        idealHeight: CGFloat? = nil,
-        maxHeight: CGFloat? = nil,
-        alignment: Alignment = .center
-    ) {
-        self.minWidth = minWidth
-        self.idealWidth = idealWidth
-        self.maxWidth = maxWidth
-        self.minHeight = minHeight
-        self.idealHeight = idealHeight
-        self.maxHeight = maxHeight
-        self.alignment = alignment
-    }
-
-    public func body(content: Content) -> some View {
-        content.frame(
-            minWidth: minWidth,
-            idealWidth: idealWidth,
-            maxWidth: maxWidth,
-            minHeight: minHeight,
-            idealHeight: idealHeight,
-            maxHeight: maxHeight,
-            alignment: alignment
-        )
-    }
-}
+// _FlexFrameLayout is defined in SwiftUICore.
 
 @frozen
 public struct _SaturationEffect: ViewModifier, Equatable {
@@ -617,25 +410,60 @@ public struct _AspectRatioLayout: ViewModifier {
 // MARK: - @AppStorage (UserDefaults-Backed Property Wrapper)
 
 @available(macOS 11.0, *)
-@propertyWrapper
-public struct AppStorage<Value> {
+@usableFromInline
+internal final class UserDefaultLocation<Value>: AnyLocation<Value>, @unchecked Sendable {
+    @usableFromInline
+    internal var wasRead: Bool = false
     private let getter: () -> Value
     private let setter: (Value) -> Void
 
-    private init(getter: @escaping () -> Value, setter: @escaping (Value) -> Void) {
+    internal init(getter: @escaping () -> Value, setter: @escaping (Value) -> Void) {
         self.getter = getter
         self.setter = setter
+        super.init()
+    }
+
+    @usableFromInline
+    internal override func get() -> Value {
+        wasRead = true
+        return getter()
+    }
+
+    @usableFromInline
+    internal override func set(_ value: Value, transaction: Transaction) {
+        _ = transaction
+        setter(value)
+    }
+
+    @usableFromInline
+    internal func update() -> (Value, Bool) {
+        (getter(), false)
+    }
+
+    @usableFromInline
+    internal static func == (lhs: UserDefaultLocation<Value>, rhs: UserDefaultLocation<Value>) -> Bool {
+        lhs === rhs
+    }
+}
+
+@frozen
+@available(macOS 11.0, *)
+@propertyWrapper
+public struct AppStorage<Value> {
+    @usableFromInline
+    internal var location: UserDefaultLocation<Value>
+
+    private init(getter: @escaping () -> Value, setter: @escaping (Value) -> Void) {
+        self.location = UserDefaultLocation<Value>(getter: getter, setter: setter)
     }
 
     public var wrappedValue: Value {
-        get { getter() }
-        nonmutating set { setter(newValue) }
+        get { location.get() }
+        nonmutating set { location.set(newValue, transaction: Transaction()) }
     }
 
     public var projectedValue: Binding<Value> {
-        let g = getter
-        let s = setter
-        return Binding<Value>(get: g, set: s)
+        Binding<Value>(transaction: Transaction(), location: location, _value: location.get())
     }
 
     public init(wrappedValue: Value, _ key: String, store: UserDefaults? = nil) where Value == Bool {
@@ -786,12 +614,14 @@ extension AppStorage where Value: ExpressibleByNilLiteral {
 
 // MARK: - @FocusState & FocusState.Binding
 
+@frozen
 @available(macOS 12.0, *)
 @propertyWrapper
 public struct FocusState<Value> where Value: Hashable {
+    @frozen
     @propertyWrapper
     public struct Binding {
-        private let _binding: SwiftUICore.Binding<Value>
+        private var _binding: SwiftUICore.Binding<Value>
 
         internal init(_binding: SwiftUICore.Binding<Value>) {
             self._binding = _binding
@@ -807,28 +637,34 @@ public struct FocusState<Value> where Value: Hashable {
         }
     }
 
-    private let box: StateBox<Value>
+    @usableFromInline
+    internal var value: Value
+    @usableFromInline
+    internal var location: AnyLocation<Value>?
+    @usableFromInline
+    internal var resetValue: Value
 
     public init() where Value == Bool {
-        self.box = StateBox(initialValue: false, host: nil)
+        self.value = false
+        self.location = StateBoxLocation(initialValue: false)
+        self.resetValue = false
     }
 
     public init<T>() where Value == T?, T: Hashable {
-        self.box = StateBox(initialValue: nil, host: nil)
+        self.value = nil
+        self.location = StateBoxLocation(initialValue: nil)
+        self.resetValue = nil
     }
 
     public var wrappedValue: Value {
-        get { box.value }
-        nonmutating set { box.value = newValue }
+        get { location?.get() ?? value }
+        nonmutating set { location?.set(newValue, transaction: Transaction()) }
     }
 
     public var projectedValue: FocusState<Value>.Binding {
-        let b = box
+        let loc = location ?? StateBoxLocation(initialValue: value)
         return FocusState<Value>.Binding(
-            _binding: SwiftUICore.Binding<Value>(
-                get: { b.value },
-                set: { b.value = $0 }
-            )
+            _binding: SwiftUICore.Binding<Value>(transaction: Transaction(), location: loc, _value: loc.get())
         )
     }
 }
@@ -1674,33 +1510,73 @@ extension ListStyle where Self == BorderedListStyle {
 public struct List<SelectionValue: Hashable, Content: View>: View, _LayoutNodeConvertible {
     public typealias Body = Never
     public let content: Content
+    private let _selectionProvider: () -> Set<SelectionValue>
 
     public init(selection: Binding<Set<SelectionValue>>?, @ViewBuilder content: () -> Content) {
-        _ = selection
+        self._selectionProvider = { selection?.wrappedValue ?? [] }
         self.content = content()
     }
 
     public init(selection: Binding<SelectionValue?>?, @ViewBuilder content: () -> Content) {
-        _ = selection
+        self._selectionProvider = {
+            guard let value = selection?.wrappedValue else { return [] }
+            return [value]
+        }
         self.content = content()
     }
 
     @_disfavoredOverload
     public init(selection: Binding<SelectionValue>, @ViewBuilder content: () -> Content) {
-        _ = selection
+        self._selectionProvider = { [selection.wrappedValue] }
         self.content = content()
     }
 
     public var body: Never { fatalError() }
 
     public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
-        resolveViewToLayoutNode(content, environment: environment)
+        var next = environment
+        next._edenSelectionSet = Set(_selectionProvider().map { AnyHashable($0) })
+        let resolved = resolveViewToLayoutNode(content, environment: next)
+        let rows: LayoutNode
+        if case .group(let children) = resolved {
+            rows = .vstack(alignment: .leading, spacing: 0, children: children)
+        } else {
+            rows = resolved
+        }
+        return .padding(EdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 10), rows)
     }
 }
 
 extension List where SelectionValue == Never {
     public init(@ViewBuilder content: () -> Content) {
+        self._selectionProvider = { [] }
         self.content = content()
+    }
+}
+
+/// Internal hook used by `.contextMenu(forSelectionType:menu:primaryAction:)`
+/// so selection-aware menus receive the list's live selection.
+protocol _EdenSelectionContextMenuHost {
+    func _edenSelectionMenuNode(
+        environment: EnvironmentValues,
+        items: @escaping (Set<AnyHashable>) -> [MenuItemModel],
+        primaryAction: ((Set<AnyHashable>) -> Void)?
+    ) -> LayoutNode
+}
+
+extension List: _EdenSelectionContextMenuHost {
+    func _edenSelectionMenuNode(
+        environment: EnvironmentValues,
+        items: @escaping (Set<AnyHashable>) -> [MenuItemModel],
+        primaryAction: ((Set<AnyHashable>) -> Void)?
+    ) -> LayoutNode {
+        let selected = Set(_selectionProvider().map { AnyHashable($0) })
+        let contentNode = resolveViewToLayoutNode(content, environment: environment)
+        let menuItems = items(selected)
+        let primary: (() -> Void)? = primaryAction.map { handler in
+            { handler(selected) }
+        }
+        return .contextMenu(items: menuItems, primaryAction: primary, contentNode)
     }
 }
 
@@ -1738,7 +1614,7 @@ public struct _TextFieldStyleLabel: View, _LayoutNodeConvertible {
     public typealias Body = Never
     fileprivate let _builder: (EnvironmentValues) -> LayoutNode
 
-    fileprivate init(_builder: @escaping (EnvironmentValues) -> LayoutNode) {
+    public init(_builder: @escaping (EnvironmentValues) -> LayoutNode) {
         self._builder = _builder
     }
 
@@ -1773,6 +1649,8 @@ public struct TextField<Label: View>: View, _LayoutNodeConvertible {
     public let prompt: Text?
     public let axis: Axis
     private let _textBinding: Binding<String>
+    private let _onEditingChanged: ((Bool) -> Void)?
+    private let _onCommit: (() -> Void)?
 
     public init(
         text: Binding<String>,
@@ -1783,6 +1661,8 @@ public struct TextField<Label: View>: View, _LayoutNodeConvertible {
         self._textBinding = text
         self.prompt = prompt
         self.axis = axis
+        self._onEditingChanged = nil
+        self._onCommit = nil
         self.label = label()
     }
 
@@ -1794,6 +1674,24 @@ public struct TextField<Label: View>: View, _LayoutNodeConvertible {
         self._textBinding = text
         self.prompt = prompt
         self.axis = .horizontal
+        self._onEditingChanged = nil
+        self._onCommit = nil
+        self.label = label()
+    }
+
+    internal init(
+        text: Binding<String>,
+        prompt: Text? = nil,
+        axis: Axis = .horizontal,
+        @ViewBuilder label: () -> Label,
+        onEditingChanged: ((Bool) -> Void)?,
+        onCommit: (() -> Void)?
+    ) {
+        self._textBinding = text
+        self.prompt = prompt
+        self.axis = axis
+        self._onEditingChanged = onEditingChanged
+        self._onCommit = onCommit
         self.label = label()
     }
 
@@ -1813,6 +1711,8 @@ public struct TextField<Label: View>: View, _LayoutNodeConvertible {
         )
         self.prompt = prompt
         self.axis = .horizontal
+        self._onEditingChanged = nil
+        self._onCommit = nil
         self.label = label()
     }
 
@@ -1834,14 +1734,29 @@ public struct TextField<Label: View>: View, _LayoutNodeConvertible {
         )
         self.prompt = prompt
         self.axis = .horizontal
+        self._onEditingChanged = nil
+        self._onCommit = nil
         self.label = label()
     }
 
     public var body: Never { fatalError() }
 
     public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
-        let display = _textBinding.wrappedValue.isEmpty ? (prompt?.string ?? "") : _textBinding.wrappedValue
-        return resolveViewToLayoutNode(Text(display), environment: environment)
+        let binding = _textBinding
+        let control = TextInputControl(
+            text: binding.wrappedValue,
+            isEditable: true,
+            isMultiline: axis == .vertical,
+            onTextChange: { binding.wrappedValue = $0 },
+            onEditingChanged: _onEditingChanged,
+            onCommit: _onCommit
+        )
+        return .textInput(
+            control,
+            font: environment.font ?? .body,
+            color: environment.foregroundColor ?? .primary,
+            background: nil
+        )
     }
 }
 
@@ -2346,6 +2261,8 @@ where Value == Rows.TableRowValue, Rows.TableRowValue == Columns.TableRowValue {
 
     public let rows: Rows
     public let columns: Columns
+    private var _edenSelectionProvider: () -> Set<AnyHashable> = { [] }
+    private var _edenSelectionSetter: ((Set<AnyHashable>) -> Void)? = nil
 
     public init(
         @TableColumnBuilder<Value, Never> columns: () -> Columns,
@@ -2370,7 +2287,18 @@ where Value == Rows.TableRowValue, Rows.TableRowValue == Columns.TableRowValue {
         @TableColumnBuilder<Value, Never> columns: () -> Columns,
         @TableRowBuilder<Value> rows: () -> Rows
     ) {
-        _ = selection
+        let binding = selection
+        self._edenSelectionProvider = {
+            guard let id = binding.wrappedValue else { return [] }
+            return [AnyHashable(id)]
+        }
+        self._edenSelectionSetter = { selected in
+            if let first = selected.first, let id = first.base as? Value.ID {
+                binding.wrappedValue = id
+            } else {
+                binding.wrappedValue = nil
+            }
+        }
         self.columns = columns()
         self.rows = rows()
     }
@@ -2390,7 +2318,14 @@ where Value == Rows.TableRowValue, Rows.TableRowValue == Columns.TableRowValue {
         @TableColumnBuilder<Value, Never> columns: () -> Columns,
         @TableRowBuilder<Value> rows: () -> Rows
     ) {
-        _ = selection
+        let binding = selection
+        self._edenSelectionProvider = {
+            Set(binding.wrappedValue.map { AnyHashable($0) })
+        }
+        self._edenSelectionSetter = { selected in
+            let ids = Set(selected.compactMap { $0.base as? Value.ID })
+            binding.wrappedValue = ids
+        }
         self.columns = columns()
         self.rows = rows()
     }
@@ -2418,7 +2353,18 @@ where Value == Rows.TableRowValue, Rows.TableRowValue == Columns.TableRowValue {
         selection: Binding<Value.ID?>,
         @TableColumnBuilder<Value, Never> columns: () -> Columns
     ) where Rows == TableForEachContent<Data>, Columns.TableRowValue == Data.Element {
-        _ = selection
+        let binding = selection
+        self._edenSelectionProvider = {
+            guard let id = binding.wrappedValue else { return [] }
+            return [AnyHashable(id)]
+        }
+        self._edenSelectionSetter = { selected in
+            if let first = selected.first, let id = first.base as? Value.ID {
+                binding.wrappedValue = id
+            } else {
+                binding.wrappedValue = nil
+            }
+        }
         self.rows = TableForEachContent(data)
         self.columns = columns()
     }
@@ -2428,7 +2374,14 @@ where Value == Rows.TableRowValue, Rows.TableRowValue == Columns.TableRowValue {
         selection: Binding<Set<Value.ID>>,
         @TableColumnBuilder<Value, Never> columns: () -> Columns
     ) where Rows == TableForEachContent<Data>, Columns.TableRowValue == Data.Element {
-        _ = selection
+        let binding = selection
+        self._edenSelectionProvider = {
+            Set(binding.wrappedValue.map { AnyHashable($0) })
+        }
+        self._edenSelectionSetter = { selected in
+            let ids = Set(selected.compactMap { $0.base as? Value.ID })
+            binding.wrappedValue = ids
+        }
         self.rows = TableForEachContent(data)
         self.columns = columns()
     }
@@ -2449,7 +2402,18 @@ where Value == Rows.TableRowValue, Rows.TableRowValue == Columns.TableRowValue {
         sortOrder: Binding<[Sort]>,
         @TableColumnBuilder<Value, Sort> columns: () -> Columns
     ) where Rows == TableForEachContent<Data>, Columns.TableRowValue == Data.Element, Data.Element == Sort.Compared {
-        _ = selection
+        let binding = selection
+        self._edenSelectionProvider = {
+            guard let id = binding.wrappedValue else { return [] }
+            return [AnyHashable(id)]
+        }
+        self._edenSelectionSetter = { selected in
+            if let first = selected.first, let id = first.base as? Value.ID {
+                binding.wrappedValue = id
+            } else {
+                binding.wrappedValue = nil
+            }
+        }
         _ = sortOrder
         self.rows = TableForEachContent(data)
         self.columns = columns()
@@ -2461,7 +2425,14 @@ where Value == Rows.TableRowValue, Rows.TableRowValue == Columns.TableRowValue {
         sortOrder: Binding<[Sort]>,
         @TableColumnBuilder<Value, Sort> columns: () -> Columns
     ) where Rows == TableForEachContent<Data>, Columns.TableRowValue == Data.Element, Data.Element == Sort.Compared {
-        _ = selection
+        let binding = selection
+        self._edenSelectionProvider = {
+            Set(binding.wrappedValue.map { AnyHashable($0) })
+        }
+        self._edenSelectionSetter = { selected in
+            let ids = Set(selected.compactMap { $0.base as? Value.ID })
+            binding.wrappedValue = ids
+        }
         _ = sortOrder
         self.rows = TableForEachContent(data)
         self.columns = columns()
@@ -2470,8 +2441,240 @@ where Value == Rows.TableRowValue, Rows.TableRowValue == Columns.TableRowValue {
     public var body: Never { fatalError() }
 
     public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
-        _ = environment
-        return .empty
+        _edenMakeTableNode(environment: environment, rowMenu: nil)
+    }
+
+    internal func _edenSelect(_ id: AnyHashable) {
+        _edenSelectionSetter?([id])
+    }
+
+    private func _edenMakeTableNode(
+        environment: EnvironmentValues,
+        rowMenu: ((Set<AnyHashable>) -> (items: [MenuItemModel], primaryAction: (() -> Void)?))?
+    ) -> LayoutNode {
+        let rowSpecs = _edenTableRows(from: rows)
+        let columnSpecs = _edenTableColumns(from: columns)
+        let selected = _edenSelectionProvider()
+        let columnCount = max(1, columnSpecs.count)
+
+        func framedCell(_ node: LayoutNode, alignment: TableColumnAlignment, minWidth: CGFloat?, maxWidth: CGFloat?, isHeader: Bool) -> LayoutNode {
+            let horizontal: HorizontalAlignment
+            switch alignment {
+            case .center: horizontal = .center
+            case .trailing, .numeric: horizontal = .trailing
+            default: horizontal = .leading
+            }
+            let padded = LayoutNode.padding(
+                EdgeInsets(top: isHeader ? 4 : 5, leading: 8, bottom: isHeader ? 4 : 5, trailing: 8),
+                node
+            )
+            let explicitWidth: CGFloat? = {
+                if let maxW = maxWidth, maxW.isFinite { return maxW }
+                return nil
+            }()
+            let aligned: LayoutNode
+            if let w = explicitWidth {
+                aligned = .frame(
+                    width: w, height: nil,
+                    minWidth: nil, maxWidth: nil,
+                    minHeight: nil, maxHeight: nil,
+                    alignment: Alignment(horizontal: horizontal, vertical: .center),
+                    child: padded
+                )
+            } else {
+                aligned = .frame(
+                    width: nil, height: nil,
+                    minWidth: minWidth, maxWidth: .infinity,
+                    minHeight: nil, maxHeight: nil,
+                    alignment: Alignment(horizontal: horizontal, vertical: .center),
+                    child: padded
+                )
+            }
+            return .clip(.rectangle, aligned)
+        }
+
+        let headerCells: [LayoutNode] = columnSpecs.isEmpty
+            ? [framedCell(.text("", font: .system(size: 11, weight: .semibold), color: .secondary, alignment: .leading, lineLimit: 1, truncationMode: .tail, reservesSpace: false), alignment: .leading, minWidth: nil, maxWidth: nil, isHeader: true)]
+            : columnSpecs.map { spec in
+                let titleNode = spec.title(environment)
+                return framedCell(titleNode, alignment: spec.alignment, minWidth: spec.minWidth, maxWidth: spec.maxWidth, isHeader: true)
+            }
+        let headerRow = LayoutNode.background(
+            background: .colorFill(.harmonySecondarySurface),
+            child: .hstack(alignment: .center, spacing: 0, children: headerCells)
+        )
+
+        var rowNodes: [LayoutNode] = []
+        for row in rowSpecs {
+            let cells: [LayoutNode] = columnSpecs.map { spec in
+                let cellNode = spec.cell(row.value, environment)
+                return framedCell(cellNode, alignment: spec.alignment, minWidth: spec.minWidth, maxWidth: spec.maxWidth, isHeader: false)
+            }
+            var rowContent: LayoutNode = .hstack(alignment: .center, spacing: 0, children: cells)
+            let isSelected = selected.contains(row.id)
+            let action = LayoutNode.button(
+                label: .empty,
+                style: .plain,
+                action: { [self] in self._edenSelect(row.id) },
+                identifier: "eden-table-row-\(row.id)"
+            )
+            if isSelected {
+                let highlight = LayoutNode.group([
+                    .colorFill(.accentColor.opacity(0.18)),
+                    action
+                ])
+                rowContent = .background(background: highlight, child: rowContent)
+            } else {
+                rowContent = .background(background: action, child: rowContent)
+            }
+            if let rowMenu {
+                let menuSelection: Set<AnyHashable> = selected.contains(row.id) ? selected : [row.id]
+                let menu = rowMenu(menuSelection)
+                let primary: (() -> Void)? = menu.primaryAction.map { handler in
+                    { [self] in
+                        self._edenSelect(row.id)
+                        handler()
+                    }
+                }
+                rowContent = .contextMenu(items: menu.items, primaryAction: primary, rowContent)
+            }
+            rowNodes.append(rowContent)
+            rowNodes.append(.divider)
+        }
+
+        var tableChildren: [LayoutNode] = [headerRow, .divider]
+        if !rowNodes.isEmpty {
+            tableChildren.append(.vstack(alignment: .leading, spacing: 0, children: rowNodes))
+        }
+        let content = LayoutNode.vstack(alignment: .leading, spacing: 0, children: tableChildren)
+        _ = columnCount
+        return .frame(
+            width: nil, height: nil,
+            minWidth: nil, maxWidth: .infinity,
+            minHeight: nil, maxHeight: .infinity,
+            alignment: .topLeading,
+            child: content
+        )
+    }
+}
+
+internal struct _EdenTableColumnSpec {
+    let title: (EnvironmentValues) -> LayoutNode
+    let cell: (Any, EnvironmentValues) -> LayoutNode
+    let alignment: TableColumnAlignment
+    let minWidth: CGFloat?
+    let maxWidth: CGFloat?
+}
+
+internal protocol _EdenTableColumnSpecsProvider {
+    func _edenColumnSpecs() -> [_EdenTableColumnSpec]
+}
+
+internal func _edenTableColumns(from value: Any) -> [_EdenTableColumnSpec] {
+    (value as? any _EdenTableColumnSpecsProvider)?._edenColumnSpecs() ?? []
+}
+
+extension TableColumn: _EdenTableColumnSpecsProvider {
+    func _edenColumnSpecs() -> [_EdenTableColumnSpec] {
+        let label = self.label
+        let content = self.content
+        return [_EdenTableColumnSpec(
+            title: { env in resolveViewToLayoutNode(label, environment: env) },
+            cell: { anyRow, env in
+                guard let row = anyRow as? RowValue else { return .empty }
+                return resolveViewToLayoutNode(content(row), environment: env)
+            },
+            alignment: .automatic,
+            minWidth: minWidth,
+            maxWidth: maxWidth
+        )]
+    }
+}
+
+extension _AlignedTableColumnContent: _EdenTableColumnSpecsProvider {
+    func _edenColumnSpecs() -> [_EdenTableColumnSpec] {
+        _edenTableColumns(from: base).map { spec in
+            _EdenTableColumnSpec(
+                title: spec.title,
+                cell: spec.cell,
+                alignment: alignment,
+                minWidth: spec.minWidth,
+                maxWidth: spec.maxWidth
+            )
+        }
+    }
+}
+
+extension TupleTableColumnContent: _EdenTableColumnSpecsProvider {
+    func _edenColumnSpecs() -> [_EdenTableColumnSpec] {
+        let mirror = Mirror(reflecting: value)
+        if mirror.children.isEmpty {
+            return _edenTableColumns(from: value)
+        }
+        return mirror.children.flatMap { _edenTableColumns(from: $0.value) }
+    }
+}
+
+internal struct _EdenTableRowSpec {
+    let id: AnyHashable
+    let value: Any
+}
+
+internal protocol _EdenTableRowSpecsProvider {
+    func _edenRowSpecs() -> [_EdenTableRowSpec]
+}
+
+internal func _edenTableRows(from value: Any) -> [_EdenTableRowSpec] {
+    (value as? any _EdenTableRowSpecsProvider)?._edenRowSpecs() ?? []
+}
+
+extension TableForEachContent: _EdenTableRowSpecsProvider {
+    func _edenRowSpecs() -> [_EdenTableRowSpec] {
+        data.map { _EdenTableRowSpec(id: AnyHashable($0.id), value: $0) }
+    }
+}
+
+extension TableRow: _EdenTableRowSpecsProvider {
+    func _edenRowSpecs() -> [_EdenTableRowSpec] {
+        [_EdenTableRowSpec(id: AnyHashable(value.id), value: value)]
+    }
+}
+
+extension ForEach: _EdenTableRowSpecsProvider where Content: TableRowContent {
+    func _edenRowSpecs() -> [_EdenTableRowSpec] {
+        var specs: [_EdenTableRowSpec] = []
+        for item in data {
+            specs.append(contentsOf: _edenTableRows(from: content(item)))
+        }
+        return specs
+    }
+}
+
+extension EmptyTableRowContent: _EdenTableRowSpecsProvider {
+    func _edenRowSpecs() -> [_EdenTableRowSpec] { [] }
+}
+
+extension Table: _EdenSelectionContextMenuHost {
+    func _edenSelectionMenuNode(
+        environment: EnvironmentValues,
+        items: @escaping (Set<AnyHashable>) -> [MenuItemModel],
+        primaryAction: ((Set<AnyHashable>) -> Void)?
+    ) -> LayoutNode {
+        let selected = _edenSelectionProvider()
+        let menuBuilder: (Set<AnyHashable>) -> (items: [MenuItemModel], primaryAction: (() -> Void)?) = { selection in
+            let menuItems = items(selection)
+            let primary: (() -> Void)? = primaryAction.map { handler in
+                { [self] in
+                    if let first = selection.first {
+                        self._edenSelect(first)
+                    }
+                    handler(selection)
+                }
+            }
+            return (menuItems, primary)
+        }
+        _ = selected
+        return _edenMakeTableNode(environment: environment, rowMenu: menuBuilder)
     }
 }
 
@@ -2623,7 +2826,60 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
     public var body: Never { fatalError() }
 
     public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
-        resolveViewToLayoutNode(label, environment: environment)
+        let labelNode = resolveViewToLayoutNode(label, environment: environment)
+        let contentNode = resolveViewToLayoutNode(content, environment: environment)
+        let options = _edenPickerOptions(from: contentNode)
+        if options.isEmpty {
+            return .hstack(alignment: .center, spacing: 8, children: [labelNode, contentNode])
+        }
+        let binding = selection
+        let selected = AnyHashable(selection.wrappedValue)
+        let optionNodes: [LayoutNode] = options.map { option in
+            let isSelected = option.tag == selected
+            let labelPadded = LayoutNode.padding(
+                EdgeInsets(top: 4, leading: 10, bottom: 4, trailing: 10),
+                option.label
+            )
+            let action: () -> Void = {
+                if let typed = option.tag.base as? SelectionValue {
+                    binding.wrappedValue = typed
+                }
+            }
+            let button = LayoutNode.button(
+                label: labelPadded,
+                style: .plain,
+                action: action,
+                identifier: "eden-picker-option-\(option.tag)"
+            )
+            let background = LayoutNode.shape(
+                .roundedRectangle(cornerRadius: 6),
+                fill: isSelected ? Color.accentColor.opacity(0.20) : Color.harmonySecondarySurface,
+                stroke: isSelected ? Color.accentColor : Color.harmonyBorder,
+                lineWidth: isSelected ? 1.2 : 1.0
+            )
+            return .background(background: background, child: button)
+        }
+        return .hstack(alignment: .center, spacing: 8, children: [labelNode] + optionNodes)
+    }
+}
+
+private extension Picker {
+    func _edenPickerOptions(from node: LayoutNode) -> [(tag: AnyHashable, label: LayoutNode)] {
+        switch node {
+        case .tag(let tag, let child):
+            return [(tag, child)]
+        case .group(let children), .vstack(_, _, let children), .hstack(_, _, let children), .zstack(_, let children):
+            return children.flatMap { _edenPickerOptions(from: $0) }
+        case .padding(_, let child), .frame(_, _, _, _, _, _, _, let child), .clip(_, let child),
+             .shadow(_, _, _, _, let child), .opacity(_, let child),
+             .tabItem(_, let child), .keyboardShortcut(_, _, let child),
+             .contextMenu(_, _, let child), .confirmationDialog(_, let child):
+            return _edenPickerOptions(from: child)
+        case .background(_, let child), .overlay(_, let child):
+            return _edenPickerOptions(from: child)
+        default:
+            return []
+        }
     }
 }
 
@@ -2646,10 +2902,44 @@ extension Picker where Label == Text {
     }
 }
 
+internal enum _EdenPickerStyleKind: Equatable {
+    case automatic
+    case segmented
+    case menu
+    case inline
+    case radioGroup
+}
+
+private struct _EdenPickerStyleKey: EnvironmentKey {
+    static let defaultValue: _EdenPickerStyleKind = .automatic
+}
+
+extension EnvironmentValues {
+    internal var _edenPickerStyle: _EdenPickerStyleKind {
+        get { self[_EdenPickerStyleKey.self] }
+        set { self[_EdenPickerStyleKey.self] = newValue }
+    }
+}
+
 extension View {
     public func pickerStyle<S: PickerStyle>(_ style: S) -> some View {
-        _ = style
-        return self
+        let kind: _EdenPickerStyleKind
+        if style is SegmentedPickerStyle {
+            kind = .segmented
+        } else if style is RadioGroupPickerStyle {
+            kind = .radioGroup
+        } else if style is InlinePickerStyle {
+            kind = .inline
+        } else if style is MenuPickerStyle {
+            kind = .menu
+        } else {
+            kind = .automatic
+        }
+        return _ModifiedView(content: self) { content, env in
+            var next = env
+            next._edenPickerStyle = kind
+            return resolveViewToLayoutNode(content, environment: next)
+        }
     }
 }
 
@@ -2888,7 +3178,57 @@ public struct MenuStyleConfiguration {
         }
     }
 
-    public init() {}
+    public struct Content: View, _LayoutNodeConvertible {
+        public typealias Body = Never
+        fileprivate let _builder: (EnvironmentValues) -> LayoutNode
+
+        fileprivate init(_builder: @escaping (EnvironmentValues) -> LayoutNode) {
+            self._builder = _builder
+        }
+
+        public var body: Never { fatalError() }
+
+        public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+            _builder(environment)
+        }
+    }
+
+    private let _label: Label
+    private let _content: Content
+
+    public var label: Label { _label }
+    public var content: Content { _content }
+
+    public init() {
+        self._label = Label { _ in .empty }
+        self._content = Content { _ in .empty }
+    }
+
+    internal init(
+        label: Label,
+        content: Content
+    ) {
+        self._label = label
+        self._content = content
+    }
+
+    internal func _makeMenuLayoutNode(
+        environment: EnvironmentValues,
+        style: MenuStyleKind,
+        labelNode: LayoutNode? = nil,
+        primaryAction: (() -> Void)? = nil,
+        orderRaw: Int? = nil
+    ) -> LayoutNode {
+        let resolvedLabel = labelNode ?? resolveViewToLayoutNode(_label, environment: environment)
+        let contentNode = resolveViewToLayoutNode(_content, environment: environment)
+        let items = contentNode._edenMenuItems()
+        return .menu(
+            label: resolvedLabel,
+            items: items,
+            primaryAction: primaryAction,
+            style: style
+        )
+    }
 }
 
 public protocol MenuStyle {
@@ -2897,12 +3237,23 @@ public protocol MenuStyle {
     typealias Configuration = MenuStyleConfiguration
 }
 
+internal struct _EdenMenuStyleBody: View, _LayoutNodeConvertible {
+    typealias Body = Never
+    let configuration: MenuStyleConfiguration
+    let kind: MenuStyleKind
+
+    var body: Never { fatalError() }
+
+    func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        configuration._makeMenuLayoutNode(environment: environment, style: kind)
+    }
+}
+
 public struct ButtonMenuStyle: MenuStyle {
     public init() {}
 
     public func makeBody(configuration: Configuration) -> some View {
-        _ = configuration
-        return EmptyView()
+        _EdenMenuStyleBody(configuration: configuration, kind: .button)
     }
 }
 
@@ -2916,6 +3267,114 @@ public struct MenuOrder: Equatable, Hashable, Sendable {
 
     public static var automatic: MenuOrder { MenuOrder(rawValue: 0) }
     public static var fixed: MenuOrder { MenuOrder(rawValue: 1) }
+
+    internal var _edenRawValue: Int { rawValue }
+}
+
+private struct _EdenMenuStyleRendererKey: EnvironmentKey {
+    static let defaultValue: ((MenuStyleConfiguration, EnvironmentValues) -> LayoutNode)? = nil
+}
+
+private struct _EdenMenuOrderKey: EnvironmentKey {
+    static let defaultValue: Int = 0
+}
+
+private struct _EdenSelectionSetKey: EnvironmentKey {
+    static let defaultValue: Set<AnyHashable> = []
+}
+
+extension EnvironmentValues {
+    internal var _edenSelectionSet: Set<AnyHashable> {
+        get { self[_EdenSelectionSetKey.self] }
+        set { self[_EdenSelectionSetKey.self] = newValue }
+    }
+
+    internal var _edenMenuStyleRenderer: ((MenuStyleConfiguration, EnvironmentValues) -> LayoutNode)? {
+        get { self[_EdenMenuStyleRendererKey.self] }
+        set { self[_EdenMenuStyleRendererKey.self] = newValue }
+    }
+
+    internal var _edenMenuOrderRaw: Int {
+        get { self[_EdenMenuOrderKey.self] }
+        set { self[_EdenMenuOrderKey.self] = newValue }
+    }
+}
+
+// MARK: - LayoutNode Menu / Dialog Extraction
+
+extension LayoutNode {
+    func _edenPlainText() -> String {
+        switch self {
+        case .text(let string, _, _, _, _, _, _):
+            return string
+        case .group(let children), .vstack(_, _, let children), .hstack(_, _, let children), .zstack(_, let children):
+            return children.map { $0._edenPlainText() }.filter { !$0.isEmpty }.joined(separator: " ")
+        case .padding(_, let child), .frame(_, _, _, _, _, _, _, let child), .clip(_, let child),
+             .shadow(_, _, _, _, let child), .opacity(_, let child), .tag(_, let child),
+             .tabItem(_, let child), .keyboardShortcut(_, _, let child),
+             .contextMenu(_, _, let child), .confirmationDialog(_, let child):
+            return child._edenPlainText()
+        case .background(_, let child), .overlay(_, let child):
+            return child._edenPlainText()
+        case .button(let label, _, _, _):
+            return label._edenPlainText()
+        case .menu(let label, _, _, _):
+            return label._edenPlainText()
+        case .textInput(let control, _, _, _):
+            return control.text
+        default:
+            return ""
+        }
+    }
+
+    func _edenMenuItems() -> [MenuItemModel] {
+        switch self {
+        case .empty, .spacer, .text, .symbolImage, .nsImage, .colorFill, .material, .shape, .textInput:
+            return []
+        case .divider:
+            return [MenuItemModel(title: "", isSeparator: true)]
+        case .button(let label, _, let action, _):
+            let title = label._edenPlainText()
+            return [MenuItemModel(title: title, action: action)]
+        case .menu(let label, let items, let primaryAction, _):
+            let title = label._edenPlainText()
+            var item = MenuItemModel(title: title, action: primaryAction, submenu: items)
+            if primaryAction == nil {
+                item.action = nil
+            }
+            return [item]
+        case .group(let children), .vstack(_, _, let children), .hstack(_, _, let children), .zstack(_, let children):
+            return children.flatMap { $0._edenMenuItems() }
+        case .padding(_, let child), .frame(_, _, _, _, _, _, _, let child), .clip(_, let child),
+             .shadow(_, _, _, _, let child), .opacity(_, let child), .tag(_, let child),
+             .tabItem(_, let child), .keyboardShortcut(_, _, let child),
+             .contextMenu(_, _, let child), .confirmationDialog(_, let child):
+            return child._edenMenuItems()
+        case .background(_, let child), .overlay(_, let child):
+            return child._edenMenuItems()
+        }
+    }
+
+    func _edenDialogActions(isPresented: Binding<Bool>) -> [DialogActionModel] {
+        switch self {
+        case .button(let label, _, let action, _):
+            return [DialogActionModel(title: label._edenPlainText()) {
+                isPresented.wrappedValue = false
+                action()
+            }]
+        case .group(let children), .vstack(_, _, let children), .hstack(_, _, let children), .zstack(_, let children):
+            return children.flatMap { $0._edenDialogActions(isPresented: isPresented) }
+        case .padding(_, let child), .frame(_, _, _, _, _, _, _, let child), .clip(_, let child),
+             .shadow(_, _, _, _, let child), .opacity(_, let child), .tag(_, let child),
+             .tabItem(_, let child), .keyboardShortcut(_, _, let child),
+             .contextMenu(_, _, let child), .confirmationDialog(_, let child):
+            return child._edenDialogActions(isPresented: isPresented)
+        case .background(_, let child), .overlay(_, let child):
+            return child._edenDialogActions(isPresented: isPresented)
+        default:
+            return []
+        }
+    }
 }
 
 public struct Menu<Label: View, Content: View>: View, _LayoutNodeConvertible {
@@ -2943,7 +3402,25 @@ public struct Menu<Label: View, Content: View>: View, _LayoutNodeConvertible {
     public var body: Never { fatalError() }
 
     public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
-        resolveViewToLayoutNode(label, environment: environment)
+        let labelNode = resolveViewToLayoutNode(label, environment: environment)
+        let contentNode = resolveViewToLayoutNode(content, environment: environment)
+        if let renderer = environment._edenMenuStyleRenderer {
+            let configuration = MenuStyleConfiguration(
+                label: MenuStyleConfiguration.Label { env in
+                    resolveViewToLayoutNode(label, environment: env)
+                },
+                content: MenuStyleConfiguration.Content { env in
+                    resolveViewToLayoutNode(content, environment: env)
+                }
+            )
+            return renderer(configuration, environment)
+        }
+        return .menu(
+            label: labelNode,
+            items: contentNode._edenMenuItems(),
+            primaryAction: primaryAction,
+            style: .automatic
+        )
     }
 }
 
@@ -2960,18 +3437,31 @@ extension Menu where Label == Text {
 
 extension View {
     public func menuStyle<S: MenuStyle>(_ style: S) -> some View {
-        _ = style
-        return self
+        _ModifiedView(content: self) { content, env in
+            var next = env
+            next._edenMenuStyleRenderer = { configuration, styleEnv in
+                let body = style.makeBody(configuration: configuration)
+                return resolveViewToLayoutNode(body, environment: styleEnv)
+            }
+            return resolveViewToLayoutNode(content, environment: next)
+        }
     }
 
     public func menuOrder(_ order: MenuOrder) -> some View {
-        _ = order
-        return self
+        _ModifiedView(content: self) { content, env in
+            var next = env
+            next._edenMenuOrderRaw = order._edenRawValue
+            return resolveViewToLayoutNode(content, environment: next)
+        }
     }
 
     public func contextMenu<MenuItems: View>(@ViewBuilder menuItems: () -> MenuItems) -> some View {
-        _ = menuItems()
-        return self
+        let menuView = menuItems()
+        return _ModifiedView(content: self) { content, env in
+            let contentNode = resolveViewToLayoutNode(content, environment: env)
+            let itemNode = resolveViewToLayoutNode(menuView, environment: env)
+            return .contextMenu(items: itemNode._edenMenuItems(), primaryAction: nil, contentNode)
+        }
     }
 
     public func contextMenu<I: Hashable, M: View>(
@@ -2979,10 +3469,28 @@ extension View {
         @ViewBuilder menu: @escaping (Set<I>) -> M,
         primaryAction: ((Set<I>) -> Void)? = nil
     ) -> some View {
-        _ = itemType
-        _ = menu
-        _ = primaryAction
-        return self
+        _ModifiedView(content: self) { content, env in
+            let itemBuilder: (Set<AnyHashable>) -> [MenuItemModel] = { selected in
+                let typed = Set(selected.compactMap { $0.base as? I })
+                return resolveViewToLayoutNode(menu(typed), environment: env)._edenMenuItems()
+            }
+            let primaryBuilder: ((Set<AnyHashable>) -> Void)? = primaryAction.map { handler in
+                { selected in
+                    handler(Set(selected.compactMap { $0.base as? I }))
+                }
+            }
+            if let host = content as? any _EdenSelectionContextMenuHost {
+                return host._edenSelectionMenuNode(
+                    environment: env,
+                    items: itemBuilder,
+                    primaryAction: primaryBuilder
+                )
+            }
+            let empty = Set<AnyHashable>()
+            let contentNode = resolveViewToLayoutNode(content, environment: env)
+            let action: (() -> Void)? = primaryBuilder.map { handler in { handler(empty) } }
+            return .contextMenu(items: itemBuilder(empty), primaryAction: action, contentNode)
+        }
     }
 }
 
@@ -3166,6 +3674,21 @@ extension ColorPicker where Label == Text {
     }
 }
 
+func _edenPresentDialogNode(
+    contentNode: LayoutNode,
+    title: String,
+    isPresented: Binding<Bool>,
+    actionNode: LayoutNode,
+    messageNode: LayoutNode
+) -> LayoutNode {
+    let actions = actionNode._edenDialogActions(isPresented: isPresented)
+    let message = messageNode._edenPlainText()
+    return .confirmationDialog(
+        DialogModel(title: title, message: message, actions: actions),
+        contentNode
+    )
+}
+
 // MARK: - AppKit Hosting Options & Sheet Representation (APP-COTEDITOR-SWIFTUI-ABI-13)
 
 public struct NSHostingSizingOptions: OptionSet, Sendable {
@@ -3179,6 +3702,7 @@ public struct NSHostingSizingOptions: OptionSet, Sendable {
     public static var standardBounds: NSHostingSizingOptions { [.minSize, .intrinsicContentSize, .maxSize] }
 }
 
+@frozen
 public struct SafeAreaRegions: OptionSet, Sendable {
     public let rawValue: UInt
     public init(rawValue: UInt) { self.rawValue = rawValue }
@@ -3303,12 +3827,20 @@ extension View {
         @ViewBuilder actions: (E) -> A,
         @ViewBuilder message: (E) -> M
     ) -> some View {
-        _ = isPresented
-        if let error {
-            _ = actions(error)
-            _ = message(error)
+        let actionView = error.map { actions($0) }
+        let messageView = error.map { message($0) }
+        return _ModifiedView(content: self) { content, env in
+            let contentNode = resolveViewToLayoutNode(content, environment: env)
+            guard error != nil, isPresented.wrappedValue,
+                  let actionView, let messageView else { return contentNode }
+            return _edenPresentDialogNode(
+                contentNode: contentNode,
+                title: "",
+                isPresented: isPresented,
+                actionNode: resolveViewToLayoutNode(actionView, environment: env),
+                messageNode: resolveViewToLayoutNode(messageView, environment: env)
+            )
         }
-        return self
     }
 
     public func alert<A: View, M: View, T>(
@@ -3318,13 +3850,21 @@ extension View {
         @ViewBuilder actions: (T) -> A,
         @ViewBuilder message: (T) -> M
     ) -> some View {
-        _ = title
-        _ = isPresented
-        if let data {
-            _ = actions(data)
-            _ = message(data)
+        let titleString = title.string
+        let actionView = data.map { actions($0) }
+        let messageView = data.map { message($0) }
+        return _ModifiedView(content: self) { content, env in
+            let contentNode = resolveViewToLayoutNode(content, environment: env)
+            guard data != nil, isPresented.wrappedValue,
+                  let actionView, let messageView else { return contentNode }
+            return _edenPresentDialogNode(
+                contentNode: contentNode,
+                title: titleString,
+                isPresented: isPresented,
+                actionNode: resolveViewToLayoutNode(actionView, environment: env),
+                messageNode: resolveViewToLayoutNode(messageView, environment: env)
+            )
         }
-        return self
     }
 
     public func confirmationDialog<A: View, M: View, T>(
@@ -3335,14 +3875,22 @@ extension View {
         @ViewBuilder actions: (T) -> A,
         @ViewBuilder message: (T) -> M
     ) -> some View {
-        _ = title
-        _ = isPresented
         _ = titleVisibility
-        if let data {
-            _ = actions(data)
-            _ = message(data)
+        let titleString = title.string
+        let actionView = data.map { actions($0) }
+        let messageView = data.map { message($0) }
+        return _ModifiedView(content: self) { content, env in
+            let contentNode = resolveViewToLayoutNode(content, environment: env)
+            guard data != nil, isPresented.wrappedValue,
+                  let actionView, let messageView else { return contentNode }
+            return _edenPresentDialogNode(
+                contentNode: contentNode,
+                title: titleString,
+                isPresented: isPresented,
+                actionNode: resolveViewToLayoutNode(actionView, environment: env),
+                messageNode: resolveViewToLayoutNode(messageView, environment: env)
+            )
         }
-        return self
     }
 
     public func confirmationDialog<A: View, M: View>(
@@ -3352,12 +3900,21 @@ extension View {
         @ViewBuilder actions: () -> A,
         @ViewBuilder message: () -> M
     ) -> some View {
-        _ = title
-        _ = isPresented
         _ = titleVisibility
-        _ = actions()
-        _ = message()
-        return self
+        let titleString = title.string
+        let actionView = actions()
+        let messageView = message()
+        return _ModifiedView(content: self) { content, env in
+            let contentNode = resolveViewToLayoutNode(content, environment: env)
+            guard isPresented.wrappedValue else { return contentNode }
+            return _edenPresentDialogNode(
+                contentNode: contentNode,
+                title: titleString,
+                isPresented: isPresented,
+                actionNode: resolveViewToLayoutNode(actionView, environment: env),
+                messageNode: resolveViewToLayoutNode(messageView, environment: env)
+            )
+        }
     }
 
     public func help(_ text: Text) -> some View {
@@ -3374,49 +3931,79 @@ extension View {
 
 // MARK: - LazyState, Bindable, TextSelectability, Namespace & Focus ABI
 
-@propertyWrapper
-public struct LazyState<Value> {
-    public enum Storage {
-        case value(Value)
-        case thunk(() -> Value)
+private final class LazyStateLocation<Value>: AnyLocation<Value>, @unchecked Sendable {
+    var storage: LazyState<Value>.Storage
+
+    init(_ storage: LazyState<Value>.Storage) {
+        self.storage = storage
+        super.init()
     }
 
-    private final class Box {
-        var storage: Storage
-        init(_ storage: Storage) { self.storage = storage }
-        var resolved: Value {
-            get {
-                switch storage {
-                case .value(let v): return v
-                case .thunk(let f):
-                    let v = f()
-                    storage = .value(v)
-                    return v
-                }
-            }
-            set {
-                storage = .value(newValue)
-            }
+    override func get() -> Value {
+        switch storage {
+        case .value(let v):
+            return v
+        case .thunk(let f):
+            let v = f()
+            storage = .value(v)
+            return v
         }
     }
 
-    private let _box: Box
+    override func set(_ value: Value, transaction: Transaction) {
+        _ = transaction
+        storage = .value(value)
+    }
+}
 
-    public init(wrappedValue: @autoclosure @escaping () -> Value) {
-        self._box = Box(.thunk(wrappedValue))
+@propertyWrapper
+public struct LazyState<Value> {
+    public enum Storage {
+        case thunk(() -> Value)
+        case value(Value)
+    }
+
+    @usableFromInline
+    var _storage: Storage
+
+    @usableFromInline
+    var _location: AnyLocation<Value>?
+
+    public init(wrappedValue thunk: @autoclosure @escaping () -> Value) {
+        self._storage = .thunk(thunk)
+        self._location = LazyStateLocation(.thunk(thunk))
     }
 
     public var wrappedValue: Value {
-        get { _box.resolved }
-        nonmutating set { _box.resolved = newValue }
+        get {
+            if let loc = _location {
+                return loc.get()
+            }
+            switch _storage {
+            case .thunk(let f): return f()
+            case .value(let v): return v
+            }
+        }
+        nonmutating set {
+            _location?.set(newValue, transaction: Transaction())
+        }
     }
 
     public var projectedValue: Binding<Value> {
-        let box = _box
-        return Binding<Value>(
-            get: { box.resolved },
-            set: { box.resolved = $0 }
-        )
+        if let loc = _location {
+            return Binding<Value>(
+                get: { loc.get() },
+                set: { loc.set($0, transaction: Transaction()) }
+            )
+        }
+        return Binding<Value>.constant(wrappedValue)
+    }
+}
+
+extension LazyState where Value: ExpressibleByNilLiteral {
+    @inlinable
+    public init() {
+        self.init(wrappedValue: nil)
     }
 }
 
@@ -3470,20 +4057,26 @@ extension TextSelectability where Self == DisabledTextSelectability {
     public static var disabled: DisabledTextSelectability { DisabledTextSelectability() }
 }
 
+@frozen
 @propertyWrapper
 public struct Namespace: Sendable {
+    @frozen
     public struct ID: Hashable, Sendable {
-        private let rawValue: Int
-        internal init(rawValue: Int) { self.rawValue = rawValue }
+        @usableFromInline
+        internal var id: Int
+        @inlinable
+        internal init(id: Int) { self.id = id }
     }
 
-    private let _id: ID
+    @usableFromInline
+    internal var id: Int
 
+    @inlinable
     public init() {
-        self._id = ID(rawValue: 1)
+        self.id = 0
     }
 
-    public var wrappedValue: ID { _id }
+    public var wrappedValue: ID { ID(id: id) }
 }
 
 public struct ResetFocusAction {
@@ -3494,11 +4087,13 @@ public struct ResetFocusAction {
     }
 }
 
+@frozen
 @propertyWrapper
 public struct AccessibilityFocusState<Value: Hashable> {
+    @frozen
     @propertyWrapper
     public struct Binding {
-        private let _binding: SwiftUICore.Binding<Value>
+        private var _binding: SwiftUICore.Binding<Value>
 
         internal init(_binding: SwiftUICore.Binding<Value>) {
             self._binding = _binding
@@ -3512,25 +4107,52 @@ public struct AccessibilityFocusState<Value: Hashable> {
         public var projectedValue: AccessibilityFocusState<Value>.Binding { self }
     }
 
-    private let box: StateBox<Value>
+    @usableFromInline
+    internal var technologies: AccessibilityTechnologies? = nil
+    @usableFromInline
+    internal var value: Value
+    @usableFromInline
+    internal var location: AnyLocation<Value>?
+    @usableFromInline
+    internal var resetValue: Value
 
     public init() where Value == Bool {
-        self.box = StateBox(initialValue: false, host: nil)
+        self.technologies = nil
+        self.value = false
+        self.location = StateBoxLocation(initialValue: false)
+        self.resetValue = false
+    }
+
+    public init(for technologies: AccessibilityTechnologies) where Value == Bool {
+        self.technologies = technologies
+        self.value = false
+        self.location = StateBoxLocation(initialValue: false)
+        self.resetValue = false
     }
 
     public init<T>() where Value == T?, T: Hashable {
-        self.box = StateBox(initialValue: nil, host: nil)
+        self.technologies = nil
+        self.value = nil
+        self.location = StateBoxLocation(initialValue: nil)
+        self.resetValue = nil
+    }
+
+    public init<T>(for technologies: AccessibilityTechnologies) where Value == T?, T: Hashable {
+        self.technologies = technologies
+        self.value = nil
+        self.location = StateBoxLocation(initialValue: nil)
+        self.resetValue = nil
     }
 
     public var wrappedValue: Value {
-        get { box.value }
-        nonmutating set { box.value = newValue }
+        get { location?.get() ?? value }
+        nonmutating set { location?.set(newValue, transaction: Transaction()) }
     }
 
     public var projectedValue: AccessibilityFocusState<Value>.Binding {
-        let b = box
+        let loc = location ?? StateBoxLocation(initialValue: value)
         return AccessibilityFocusState<Value>.Binding(
-            _binding: SwiftUICore.Binding<Value>(get: { b.value }, set: { b.value = $0 })
+            _binding: SwiftUICore.Binding<Value>(transaction: Transaction(), location: loc, _value: loc.get())
         )
     }
 }
@@ -3709,6 +4331,7 @@ extension TabViewStyle where Self == TabBarOnlyTabViewStyle {
     public static var tabBarOnly: TabBarOnlyTabViewStyle { TabBarOnlyTabViewStyle() }
 }
 
+@frozen
 public enum VerticalEdge: Int8, CaseIterable, Codable, Hashable, Sendable {
     case top
     case bottom
@@ -3821,6 +4444,7 @@ public struct TransitionProperties: Sendable {
     public init(hasMotion: Bool = true) { self.hasMotion = hasMotion }
 }
 
+@frozen
 public enum TransitionPhase: Equatable, Hashable, Sendable {
     case willAppear
     case identity
@@ -3885,9 +4509,19 @@ public struct OpacityTransition: Transition {
     }
 }
 
+@usableFromInline
+internal class AnyTransitionBox {
+    @usableFromInline
+    internal init() {}
+}
+
+@frozen
 public struct AnyTransition {
+    fileprivate let box: AnyTransitionBox
+
     public init<T: Transition>(_ transition: T) {
         _ = transition
+        self.box = AnyTransitionBox()
     }
 }
 
@@ -3903,6 +4537,31 @@ public struct TagValueTraitKey<V: Hashable>: _ViewTraitKey {
     }
 
     public static var defaultValue: Value { .untagged }
+}
+
+internal protocol _EdenTagTraitExtractor {
+    static func _edenExtractTag(from value: Any) -> AnyHashable?
+}
+
+internal func _edenUnwrapOptionalTag(_ value: Any) -> AnyHashable? {
+    let mirror = Mirror(reflecting: value)
+    if mirror.displayStyle == .optional {
+        guard let child = mirror.children.first?.value else { return nil }
+        return _edenUnwrapOptionalTag(child)
+    }
+    return value as? AnyHashable
+}
+
+extension TagValueTraitKey: _EdenTagTraitExtractor {
+    internal static func _edenExtractTag(from value: Any) -> AnyHashable? {
+        guard let typed = value as? Value else { return nil }
+        switch typed {
+        case .untagged:
+            return nil
+        case .tagged(let raw):
+            return _edenUnwrapOptionalTag(raw)
+        }
+    }
 }
 
 public struct TransitionTraitKey: _ViewTraitKey {
@@ -3924,11 +4583,26 @@ public struct AccessibilityTraits: OptionSet, Sendable {
 }
 
 public struct KeyboardShortcut: Equatable, Hashable, Sendable {
-    private let rawValue: Int
-    private init(rawValue: Int) { self.rawValue = rawValue }
+    internal let key: Character
+    internal let modifiersRaw: Int
 
-    public static var defaultAction: KeyboardShortcut { KeyboardShortcut(rawValue: 1) }
-    public static var cancelAction: KeyboardShortcut { KeyboardShortcut(rawValue: 2) }
+    public init(_ key: KeyEquivalent, modifiers: EventModifiers = .command) {
+        self.key = key.character
+        self.modifiersRaw = modifiers.rawValue
+    }
+
+    internal init(key: Character, modifiersRaw: Int) {
+        self.key = key
+        self.modifiersRaw = modifiersRaw
+    }
+
+    public static var defaultAction: KeyboardShortcut {
+        KeyboardShortcut(key: "\r", modifiersRaw: 0)
+    }
+
+    public static var cancelAction: KeyboardShortcut {
+        KeyboardShortcut(key: "\u{001B}", modifiersRaw: 0)
+    }
 }
 
 extension View {
@@ -3938,14 +4612,16 @@ extension View {
     }
 
     public func lineLimit(_ number: Int, reservesSpace: Bool) -> some View {
-        _ = number
-        _ = reservesSpace
-        return self
+        _ModifiedView(content: self) { content, env in
+            var next = env
+            next.lineLimit = number
+            let node = resolveViewToLayoutNode(content, environment: next)
+            return node._edenReservingTextLinesSpace(reservesSpace)
+        }
     }
 
     public func lineLimit(_ limit: ClosedRange<Int>) -> some View {
-        _ = limit
-        return self
+        lineLimit(limit.upperBound)
     }
 
     public func monospacedDigit() -> some View {
@@ -3959,8 +4635,10 @@ extension View {
     }
 
     public func keyboardShortcut(_ shortcut: KeyboardShortcut) -> some View {
-        _ = shortcut
-        return self
+        _ModifiedView(content: self) { content, env in
+            let node = resolveViewToLayoutNode(content, environment: env)
+            return .keyboardShortcut(key: shortcut.key, modifiersRaw: shortcut.modifiersRaw, node)
+        }
     }
 
     public func onDeleteCommand(perform action: (() -> Void)?) -> some View {
@@ -3971,5 +4649,27 @@ extension View {
     public func onExitCommand(perform action: (() -> Void)?) -> some View {
         _ = action
         return self
+    }
+}
+
+
+private extension LayoutNode {
+    func _edenReservingTextLinesSpace(_ reserves: Bool) -> LayoutNode {
+        switch self {
+        case .text(let str, let font, let color, let alignment, let lineLimit, let truncationMode, _):
+            return .text(
+                str,
+                font: font,
+                color: color,
+                alignment: alignment,
+                lineLimit: lineLimit,
+                truncationMode: truncationMode,
+                reservesSpace: reserves
+            )
+        case .group(let children):
+            return .group(children.map { $0._edenReservingTextLinesSpace(reserves) })
+        default:
+            return self
+        }
     }
 }

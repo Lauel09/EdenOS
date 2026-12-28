@@ -3,6 +3,24 @@
 # Contributor email: siddharthu333@gmail.com
 # Year: 2026
 
+if(EDEN_TARGET_ARCH STREQUAL "arm64")
+    set(_harmony_theme_arch "arm64")
+else()
+    set(_harmony_theme_arch "amd64")
+endif()
+set(_harmony_theme_car "${EDEN_SYSROOT}/System/Library/CoreServices/SystemAppearance.bundle/Contents/Resources/HarmonyTheme.car")
+add_custom_command(
+    OUTPUT "${_harmony_theme_car}"
+    COMMAND python3 "${CMAKE_SOURCE_DIR}/tools/build-harmony-theme.py"
+        --arch "${_harmony_theme_arch}"
+        --sysroot "${EDEN_SYSROOT}"
+    DEPENDS
+        "${CMAKE_SOURCE_DIR}/tools/build-harmony-theme.py"
+        "${CMAKE_SOURCE_DIR}/Resources/HarmonyTheme/harmony-tokens.json"
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Compiling and staging HarmonyTheme.car"
+)
+add_custom_target(eden-harmony-theme DEPENDS "${_harmony_theme_car}")
+
 set(_hsui_lib "${EDEN_SYSROOT}/usr/lib/libHarmonyShellUI.a")
 set(_hsui_hdr "${EDEN_SYSROOT}/usr/include/HarmonyShellUI/HarmonyShellUI.h")
 set(_hsui_deps

@@ -50,13 +50,10 @@
                startingAtGlyphIndex:(NSUInteger)startGlyphIndex
            maxNumberOfLineFragments:(NSUInteger)maxNumLines
                      nextGlyphIndex:(NSUInteger *)nextGlyph {
-    unsigned nextIdx = (unsigned)startGlyphIndex;
     [super layoutGlyphsInLayoutManager:layoutManager
-                  startingAtGlyphIndex:(unsigned)startGlyphIndex
-              maxNumberOfLineFragments:(unsigned)maxNumLines
-                        nextGlyphIndex:&nextIdx];
-    if (nextGlyph != NULL)
-        *nextGlyph = (NSUInteger)nextIdx;
+                  startingAtGlyphIndex:startGlyphIndex
+              maxNumberOfLineFragments:maxNumLines
+                        nextGlyphIndex:nextGlyph];
 }
 
 - (NSRange)layoutCharactersInRange:(NSRange)characterRange

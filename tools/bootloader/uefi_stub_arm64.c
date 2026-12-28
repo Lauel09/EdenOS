@@ -1421,6 +1421,7 @@ static UINT64 rd_le64(const UINT8 *p)
 {
     return (UINT64)rd_le32(p) | ((UINT64)rd_le32(p + 4) << 32);
 }
+
 static UINT32 rd_be32v(const UINT8 *p)
 {
     return ((UINT32)p[0] << 24) | ((UINT32)p[1] << 16) | ((UINT32)p[2] << 8) | (UINT32)p[3];
@@ -1451,6 +1452,212 @@ static int str_has(const char *hay, const char *needle)
         if (!needle[j]) { return 1; }
     }
     return 0;
+}
+
+/* SMBIOS Type 1 (System Information): the firmware's machine identity.
+ * QEMU/EDK2 fills Manufacturer/Product Name/Version; real UEFI PCs put
+ * the maker's product name here. Parsed before ExitBootServices and
+ * kept in static storage for the DT builder. */
+typedef struct {
+    int valid;
+    char manufacturer[64];
+    char product[96];
+    char version[64];
+    char serial[64];
+} smbios_system_t;
+
+static smbios_system_t gSmbiosSystem;
+
+static void smbios_copy_clean(char *dst, UINTN cap, const char *src)
+{
+    UINTN i = 0, o = 0;
+    if (!dst || cap == 0) { return; }
+    while (src && src[i] && o + 1 < cap) {
+        UINT8 c = (UINT8)src[i++];
+        if (c < 0x20 || c > 0x7e) { c = ' '; }
+        if (c == ' ' && (o == 0 || dst[o - 1] == ' ')) { continue; }
+        dst[o++] = (char)c;
+    }
+    while (o > 0 && dst[o - 1] == ' ') { o--; }
+    dst[o] = 0;
+}
+
+static void smbios_get_string(const UINT8 *table, UINTN table_len, UINTN str_off,
+                              UINT8 index, char *dst, UINTN cap)
+{
+    UINTN off = str_off, n, end;
+    UINT8 cur;
+    char tmp[128];
+    if (!dst || cap == 0) { return; }
+    dst[0] = 0;
+    if (!index) { return; }
+    for (cur = 1; cur < index; cur++) {
+        while (off < table_len && table[off] != 0) { off++; }
+        if (off >= table_len) { break; }
+        off++;
+        if (off < table_len && table[off] == 0) { break; }
+    }
+    if (cur != index || off >= table_len || table[off] == 0) { return; }
+    end = off;
+    while (end < table_len && table[end] != 0) { end++; }
+    n = 0;
+    while (off + n < end && n + 1 < sizeof(tmp)) {
+        tmp[n] = (char)table[off + n];
+        n++;
+    }
+    tmp[n] = 0;
+    smbios_copy_clean(dst, cap, tmp);
+}
+
+static void smbios_system_discover(void)
+{
+    const UINT8 *ep;
+    const UINT8 *table;
+    UINTN table_len, off = 0;
+    UINT64 ep_addr = gFwTables.smbios3_phys ? gFwTables.smbios3_phys : gFwTables.smbios_phys;
+
+    if (!ep_addr) { return; }
+    ep = (const UINT8 *)(UINTN)ep_addr;
+    if (memeq(ep, "_SM3_", 5)) {
+        UINT32 len;
+        UINT64 addr;
+        if (ep[6] < 0x18) { return; }
+        len = rd_le32(ep + 12);
+        addr = rd_le64(ep + 16);
+        if (!addr || len < 4 || len > (1u << 20)) { return; }
+        table = (const UINT8 *)(UINTN)addr;
+        table_len = (UINTN)len;
+    } else if (memeq(ep, "_SM_", 4)) {
+        UINT16 len;
+        UINT32 addr;
+        if (ep[5] < 0x1f || !memeq(ep + 16, "_DMI_", 5)) { return; }
+        len = rd_le16(ep + 22);
+        addr = rd_le32(ep + 24);
+        if (!addr || len < 4) { return; }
+        table = (const UINT8 *)(UINTN)addr;
+        table_len = (UINTN)len;
+    } else {
+        return;
+    }
+
+    while (off + 4 <= table_len) {
+        UINT8 type = table[off];
+        UINT8 flen = table[off + 1];
+        UINTN str_off, next;
+        if (flen < 4 || off + flen > table_len) { break; }
+        str_off = off + flen;
+        next = str_off;
+        while (next < table_len) {
+            if (table[next] == 0) {
+                if (next + 1 < table_len && table[next + 1] == 0) {
+                    next += 2;
+                    break;
+                }
+                next++;
+            } else {
+                next++;
+            }
+        }
+        if (type == 1) {
+            if (flen >= 9) {
+                smbios_get_string(table, table_len, str_off, table[off + 4],
+                                  gSmbiosSystem.manufacturer,
+                                  sizeof(gSmbiosSystem.manufacturer));
+                smbios_get_string(table, table_len, str_off, table[off + 5],
+                                  gSmbiosSystem.product,
+                                  sizeof(gSmbiosSystem.product));
+                smbios_get_string(table, table_len, str_off, table[off + 6],
+                                  gSmbiosSystem.version,
+                                  sizeof(gSmbiosSystem.version));
+                smbios_get_string(table, table_len, str_off, table[off + 7],
+                                  gSmbiosSystem.serial,
+                                  sizeof(gSmbiosSystem.serial));
+                if (gSmbiosSystem.manufacturer[0] || gSmbiosSystem.product[0]) {
+                    gSmbiosSystem.valid = 1;
+                }
+            }
+            break;
+        }
+        if (type == 127) { break; }
+        if (next <= off) { break; }
+        off = next;
+    }
+}
+
+static int smbios_is_qemu(void)
+{
+    if (gSmbiosSystem.valid &&
+        (str_has(gSmbiosSystem.manufacturer, "QEMU") ||
+         str_has(gSmbiosSystem.product, "QEMU"))) {
+        return 1;
+    }
+    if (gFwCfgProbeBase && memeq(gFwCfgSig, "QEMU", 4)) {
+        return 1;
+    }
+    return 0;
+}
+
+/* Model identity published in the DT:
+ *   root "model"       -> hw.model (short identifier)
+ *   /product product-name -> readable Model Name / window title
+ * QEMU guests get the EdenOS virtual machine identity; real PCs use the
+ * maker's SMBIOS Type 1 product name, falling back to firmware FDT
+ * identity when SMBIOS is absent. */
+static char gIdentityModel[128];
+static char gProductName[128];
+static const char *gIdentitySource = "fallback";
+
+static void identity_concat(char *dst, UINTN cap, const char *a, const char *b)
+{
+    UINTN o = 0, i = 0;
+    while (a && a[i] && o + 1 < cap) { dst[o++] = a[i++]; }
+    if (o > 0 && o + 1 < cap) { dst[o++] = ' '; }
+    i = 0;
+    while (b && b[i] && o + 1 < cap) { dst[o++] = b[i++]; }
+    dst[o] = 0;
+}
+
+static void platform_identity(void)
+{
+    gIdentityModel[0] = 0;
+    gProductName[0] = 0;
+    gIdentitySource = "fallback";
+    if (smbios_is_qemu()) {
+        fwstr_copy(gIdentityModel, sizeof(gIdentityModel), "EdenVM1,1");
+        fwstr_copy(gProductName, sizeof(gProductName), "EdenOS Virtual Machine");
+        gIdentitySource = "qemu";
+        return;
+    }
+    if (gSmbiosSystem.product[0]) {
+        if (gSmbiosSystem.manufacturer[0] &&
+            !str_has(gSmbiosSystem.product, gSmbiosSystem.manufacturer)) {
+            identity_concat(gProductName, sizeof(gProductName),
+                            gSmbiosSystem.manufacturer, gSmbiosSystem.product);
+        } else {
+            fwstr_copy(gProductName, sizeof(gProductName), gSmbiosSystem.product);
+        }
+    } else if (gSmbiosSystem.manufacturer[0]) {
+        fwstr_copy(gProductName, sizeof(gProductName), gSmbiosSystem.manufacturer);
+    }
+    if (gFwModel[0]) {
+        fwstr_copy(gIdentityModel, sizeof(gIdentityModel), gFwModel);
+        gIdentitySource = gFwModelSrc ? gFwModelSrc : "fdt";
+        if (!gProductName[0]) {
+            fwstr_copy(gProductName, sizeof(gProductName), gFwModel);
+        }
+    } else if (gSmbiosSystem.product[0]) {
+        fwstr_copy(gIdentityModel, sizeof(gIdentityModel), gSmbiosSystem.product);
+        gIdentitySource = "smbios";
+    } else if (gSmbiosSystem.manufacturer[0]) {
+        fwstr_copy(gIdentityModel, sizeof(gIdentityModel), gSmbiosSystem.manufacturer);
+        gIdentitySource = "smbios";
+    } else {
+        fwstr_copy(gIdentityModel, sizeof(gIdentityModel), "GenericPC1,1");
+        gIdentitySource = "fallback";
+    }
+    if (!gProductName[0]) {
+        fwstr_copy(gProductName, sizeof(gProductName), "Generic PC");
+    }
 }
 
 /* UEFI config table lookup by GUID; returns the table pointer or 0. */
@@ -2845,6 +3052,7 @@ static void platform_discover(EFI_SYSTEM_TABLE *st, EFI_HANDLE image_handle)
         gFwTables.acpi20_phys  = (UINT64)(UINTN)config_table(st, &acpi20_g);
         gFwTables.acpi10_phys  = (UINT64)(UINTN)config_table(st, &acpi10_g);
     }
+    smbios_system_discover();
 
     /* Console driver selection: drive PL011 or 16550/DW-APB directly when
      * firmware describes one; else fall back to ConOut mirror. */
@@ -2895,6 +3103,13 @@ static void platform_log(void)
     loader_log(LOG_INFO, "platform: SMBIOS3=0x%llx SMBIOS2=0x%llx ACPI20=0x%llx ACPI10=0x%llx",
                gFwTables.smbios3_phys, gFwTables.smbios_phys,
                gFwTables.acpi20_phys, gFwTables.acpi10_phys);
+    if (gSmbiosSystem.valid) {
+        loader_log(LOG_INFO, "platform: SMBIOS Type1 manufacturer=\"%s\" product=\"%s\" version=\"%s\"",
+                   gSmbiosSystem.manufacturer, gSmbiosSystem.product,
+                   gSmbiosSystem.version);
+    } else {
+        loader_log(LOG_INFO, "platform: SMBIOS Type1 system information unavailable");
+    }
     loader_log(LOG_INFO, "platform: GICD 0x%016llx GICR 0x%016llx (source %s)",
                gFacts.gicd_base, gFacts.gicr_base, gFacts.gic_src);
     loader_log(LOG_INFO, "platform: timer PPIs %u %u %u %u (source %s)",
@@ -2946,10 +3161,11 @@ static UINT64 build_device_tree(EFI_BOOT_SERVICES *bs, UINT8 *buf, UINT64 cntfrq
     /* root: name, compatible, model (lane A2h; compatible stays the
      * expert match key, model carries firmware identity) and boot time
      * (lane A17: UTC seconds from EFI GetTime, u64, 0 = unknown). */
-    WU32(4); WU32(gFacts.ecam_base ? 6 : 5); /* chosen, cpus, arm-io, psci, efi, [pci] */
+    WU32(4); WU32((gFacts.ecam_base ? 6 : 5) + (gProductName[0] ? 1 : 0));
+    /* chosen, cpus, arm-io, psci, efi, [product], [pci] */
     wprop_str("name", "");
     wprop_str("compatible", "qemu-virt");
-    wprop_str("model", (root_model && root_model[0]) ? root_model : "ravynOS ARM64");
+    wprop_str("model", (root_model && root_model[0]) ? root_model : "GenericPC1,1");
     wprop_u64("ravyn-boot-time", boot_time);
     /* chosen (firmware-version: read by pe_init.c on /chosen; dram-base/size:
      * read by osfmk/arm/arm_init.c before arm_vm_init; smbios-table/acpi-rsdp
@@ -2987,6 +3203,13 @@ static UINT64 build_device_tree(EFI_BOOT_SERVICES *bs, UINT8 *buf, UINT64 cntfrq
         if (gDisplayInfo.edid_len > 0) {
             wprop_bytes("edid", gDisplayInfo.edid, gDisplayInfo.edid_len);
         }
+    }
+    /* product (readable machine name from loader identity; read by
+     * System Information through IODeviceTree:/product product-name) */
+    if (gProductName[0]) {
+        WU32(2); WU32(0);
+        wprop_str("name", "product");
+        wprop_str("product-name", gProductName);
     }
     /* cpus (lane X3: firmware MADT/FDT MPIDRs first; GICR TYPER.Last scan
      * supplies the count only when firmware described none; sequential
@@ -3519,13 +3742,11 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
     { UINT64 redist_sz; UINT32 ncpu_found;
       scan_gicr_frames(gFacts.gicr_base, gFacts.gicr_size, &redist_sz, &ncpu_found);
       firmware_root_model(st);
-      if (gFwModel[0]) {
-          loader_log(LOG_INFO, "DT root model=%s (source %s)", gFwModel, gFwModelSrc);
-      } else {
-          loader_log(LOG_INFO, "DT root model=generic fallback (source fallback)");
-      }
+      platform_identity();
+      loader_log(LOG_INFO, "DT identity model=%s product=%s (source %s)",
+                 gIdentityModel, gProductName, gIdentitySource);
       dt_len = build_device_tree(bs, window, cntfrq, mpidr, cmdline, cmd_i,
-                                 ncpu_found, redist_sz, gFwModel, boot_time,
+                                 ncpu_found, redist_sz, gIdentityModel, boot_time,
                                  ram_base, ram_end > ram_base ? ram_end - ram_base : 0);
     }
     loader_log(LOG_INFO, "DT built %llu bytes at 0x%016llx", dt_len, window_phys);

@@ -1,0 +1,42 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#22364E"/>
+      <stop offset="55%" stop-color="#192A3D"/>
+      <stop offset="100%" stop-color="#111D2B"/>
+    </linearGradient>
+    <linearGradient id="chip" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F8FAFC"/>
+      <stop offset="50%" stop-color="#DCE4EE"/>
+      <stop offset="100%" stop-color="#A8B8CA"/>
+    </linearGradient>
+    <linearGradient id="die" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#34B391"/>
+      <stop offset="100%" stop-color="#1F7A63"/>
+    </linearGradient>
+  </defs>
+  <rect x="14" y="14" width="228" height="228" rx="54" fill="url(#bg)"/>
+  <rect x="16" y="16" width="224" height="224" rx="52" fill="none" stroke="#FFFFFF" stroke-opacity="0.20" stroke-width="2.5"/>
+  <!-- Silicon pins -->
+  <g fill="#94A3B8">
+    <rect x="82" y="44" width="12" height="22" rx="4"/>
+    <rect x="122" y="44" width="12" height="22" rx="4"/>
+    <rect x="162" y="44" width="12" height="22" rx="4"/>
+    <rect x="82" y="190" width="12" height="22" rx="4"/>
+    <rect x="122" y="190" width="12" height="22" rx="4"/>
+    <rect x="162" y="190" width="12" height="22" rx="4"/>
+    <rect x="44" y="82" width="22" height="12" rx="4"/>
+    <rect x="44" y="122" width="22" height="12" rx="4"/>
+    <rect x="44" y="162" width="22" height="12" rx="4"/>
+    <rect x="190" y="82" width="22" height="12" rx="4"/>
+    <rect x="190" y="122" width="22" height="12" rx="4"/>
+    <rect x="190" y="162" width="22" height="12" rx="4"/>
+  </g>
+  <!-- Processor package -->
+  <rect x="64" y="64" width="128" height="128" rx="22" fill="url(#chip)" stroke="#1E3A5F" stroke-opacity="0.35" stroke-width="2.5"/>
+  <!-- Inner emerald die with spec lines -->
+  <rect x="86" y="86" width="84" height="84" rx="14" fill="url(#die)"/>
+  <circle cx="128" cy="108" r="6" fill="#F8FAFC"/>
+  <rect x="122" y="122" width="12" height="32" rx="6" fill="#F8FAFC"/>
+</svg>

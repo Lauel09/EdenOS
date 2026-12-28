@@ -24,6 +24,7 @@ extern void _objc_autoreleasePoolPrint(void);
 #import <AppKit/NSMenu.h>
 #import <AppKit/NSMenuItem.h>
 #import <AppKit/NSEvent.h>
+#import <AppKit/NSEvent_mouse.h>
 #import <AppKit/NSModalSessionX.h>
 #import <AppKit/NSNibLoading.h>
 #import <AppKit/NSStoryboard.h>
@@ -50,11 +51,13 @@ extern void _objc_autoreleasePoolPrint(void);
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import <CoreFoundation/CoreFoundation.h>
+#import <SkyLight/SkyLight.h>
 #import <CoreUI/HarmonyTheme.h>
 #import <dispatch/dispatch.h>
 #import <notify.h>
 #import <os/lock.h>
 #import <pthread.h>
+#include <fcntl.h>
 
 #include <fcntl.h>
 #include <sys/types.h>
@@ -62,16 +65,19 @@ extern void _objc_autoreleasePoolPrint(void);
 #include <sys/socket.h>
 #include <stdlib.h>
 #include <unistd.h>
+#include <eden/ScrollEvent.h>
+#include "../../CoreServices/SystemUIServer/StatusBarIPC.h"
+#include "../../CoreServices/SystemUIServer/AppMenuIPC.h"
 
 const double NSAppKitVersionNumber = 2575.60;
 NSString *const NSAppearanceNameAqua = @"NSAppearanceNameAqua";
 NSString *const NSAppearanceNameDarkAqua = @"NSAppearanceNameDarkAqua";
 NSString *const NSAppearanceNameVibrantDark = @"NSAppearanceNameVibrantDark";
 NSString *const NSAppearanceNameVibrantLight = @"NSAppearanceNameVibrantLight";
-NSString *const NSAppearanceNameAccessibilityHighContrastAqua = @"NSAppearanceNameAccessibilityHighContrastAqua";
-NSString *const NSAppearanceNameAccessibilityHighContrastDarkAqua = @"NSAppearanceNameAccessibilityHighContrastDarkAqua";
-NSString *const NSAppearanceNameAccessibilityHighContrastVibrantLight = @"NSAppearanceNameAccessibilityHighContrastVibrantLight";
-NSString *const NSAppearanceNameAccessibilityHighContrastVibrantDark = @"NSAppearanceNameAccessibilityHighContrastVibrantDark";
+NSString *const NSAppearanceNameAccessibilityHighContrastAqua = @"NSAppearanceNameAccessibilityAqua";
+NSString *const NSAppearanceNameAccessibilityHighContrastDarkAqua = @"NSAppearanceNameAccessibilityDarkAqua";
+NSString *const NSAppearanceNameAccessibilityHighContrastVibrantLight = @"NSAppearanceNameAccessibilityVibrantLight";
+NSString *const NSAppearanceNameAccessibilityHighContrastVibrantDark = @"NSAppearanceNameAccessibilityVibrantDark";
 
 typedef struct _EdenAppearanceTLS {
     NSAppearance *explicitAppearance;
@@ -490,25 +496,62 @@ static NSRunningApplication *sCurrentRunningApp = nil;
 
 static char kEdenAppAppearanceKey;
 static char kEdenAppDockMenuKey;
+static char kEdenAppServicesMenuKey;
 static char kEdenWindowAppearanceKey;
 static char kEdenViewAppearanceKey;
 
 @interface NSView (EdenAppearancePropagation)
 - (void)viewDidChangeEffectiveAppearance;
+- (void)_notifyEffectiveAppearanceChange;
+- (void)_markNeedsDisplayForEffectiveAppearanceChange;
 - (void)_propagateEffectiveAppearanceChange;
 @end
 
 @interface NSWindow (EdenTitlebarInvalidate)
 - (void)_invalidateTitlebar;
+- (BOOL)_edenHasFreshAppearanceFlush;
+- (void)_edenInvalidateAppearanceFlush;
 @end
 
 @interface NSApplication (EdenAppearancePropagation)
 - (void)_notifyEffectiveAppearanceChanged;
+- (void)_notifyEffectiveAppearanceChangedForce:(BOOL)force;
 @end
 
 static os_unfair_lock sWindowsLock = OS_UNFAIR_LOCK_INIT;
 static os_unfair_lock sAppearanceRefreshLock = OS_UNFAIR_LOCK_INIT;
 static BOOL sAppearanceRefreshPending = NO;
+static uint64_t sLastAppliedAppearanceSig = 0;
+
+static uint64_t _edenAppearanceSignature(void);
+
+static uint64_t _edenMixAppearanceSignature(uint64_t h, uint64_t v) {
+    return h ^ (v + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2));
+}
+
+static uint64_t _edenAppearanceSignature(void) {
+    uint64_t h = 14695981039346656037ULL;
+    h = _edenMixAppearanceSignature(h, (uint64_t)[NSAppearance _harmonyThemeFamily]);
+    h = _edenMixAppearanceSignature(h, (uint64_t)[NSAppearance _harmonyAccent]);
+    h = _edenMixAppearanceSignature(h, [NSAppearance _harmonyBackdropBlurEnabled] ? 1 : 0);
+    h = _edenMixAppearanceSignature(h, [NSAppearance _harmonyIncreaseContrastEnabled] ? 1 : 0);
+    h = _edenMixAppearanceSignature(
+        h, (uint64_t)[[NSAppearance _systemAppearance] _harmonyAppearanceCode]);
+    return h ? h : 1ULL;
+}
+
+/* Exposed to NSWindow.m so freshness compares both the system settings and
+ * this window's own effective appearance (an app may override it). */
+uint64_t _edenWindowAppearanceSignature(NSWindow *window) {
+    uint64_t h = _edenAppearanceSignature();
+    NSAppearance *eff = (window != nil) ? [window effectiveAppearance] : nil;
+    if (eff != nil) {
+        h = _edenMixAppearanceSignature(h, (uint64_t)[eff _harmonyAppearanceCode]);
+        NSString *name = [eff name];
+        h = _edenMixAppearanceSignature(h, name ? (uint64_t)[name hash] : 0);
+    }
+    return h ? h : 1ULL;
+}
 
 static void _edenApplyAppearanceChangeOnMainThread(NSApplication *app) {
     if (app == nil) return;
@@ -516,6 +559,13 @@ static void _edenApplyAppearanceChangeOnMainThread(NSApplication *app) {
     [NSAppearance _refreshSystemAppearance];
     if ([app appearance] == nil) {
         [NSAppearance setCurrentAppearance:nil];
+    }
+    /* Distribution posts both the Darwin and distributed theme notifications;
+     * skip duplicate callbacks that resolve to the same appearance state so
+     * apps don't repaint every window twice per switch (#149). */
+    if (_edenAppearanceSignature() == sLastAppliedAppearanceSig) {
+        [pool release];
+        return;
     }
     [app _notifyEffectiveAppearanceChanged];
     [pool release];
@@ -593,6 +643,9 @@ static NSApplicationActivationPolicy sEdenActivationPolicy = NSApplicationActiva
         return NO;
     }
     sEdenActivationPolicy = policy;
+    CGSConnectionID cid = SLSMainConnectionID();
+    if (cid != 0)
+        (void)SLSSetApplicationActivationPolicy(cid, (int)policy);
     return YES;
 }
 - (NSApplicationActivationPolicy)activationPolicy { return sEdenActivationPolicy; }
@@ -602,40 +655,58 @@ static NSApplicationActivationPolicy sEdenActivationPolicy = NSApplicationActiva
 - (void)setAppearance:(NSAppearance *)appearance {
     objc_setAssociatedObject(self, &kEdenAppAppearanceKey, appearance, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [NSAppearance setCurrentAppearance:appearance];
-    [self _notifyEffectiveAppearanceChanged];
+    /* An explicit setAppearance: is never a duplicate notification. */
+    [self _notifyEffectiveAppearanceChangedForce:YES];
 }
 - (NSAppearance *)effectiveAppearance {
     NSAppearance *app = [self appearance];
     return app ? app : [NSAppearance _systemAppearance];
 }
 - (void)_notifyEffectiveAppearanceChanged {
+    [self _notifyEffectiveAppearanceChangedForce:NO];
+}
+- (void)_notifyEffectiveAppearanceChangedForce:(BOOL)force {
     if (![NSThread isMainThread]) {
         [self retain];
         dispatch_async(dispatch_get_main_queue(), ^{
-            [self _notifyEffectiveAppearanceChanged];
+            [self _notifyEffectiveAppearanceChangedForce:force];
             [self release];
         });
         [self _wakeUp];
         return;
     }
+    sLastAppliedAppearanceSig = _edenAppearanceSignature();
     os_unfair_lock_lock(&sWindowsLock);
     NSArray *wins = [NSArray arrayWithArray:_windows];
     os_unfair_lock_unlock(&sWindowsLock);
     for (NSWindow *w in wins) {
-        [[w _backgroundView] _propagateEffectiveAppearanceChange];
         [w _updateVisualEffectBackdrop];
+        /* If the app's own theme handler already rendered and presented a
+         * frame for this appearance state, still deliver
+         * viewDidChangeEffectiveAppearance, but skip the duplicate dirtiness
+         * and repaint (#149). */
+        if (!force && [w _edenHasFreshAppearanceFlush]) {
+            [[w _backgroundView] _notifyEffectiveAppearanceChange];
+            continue;
+        }
+        [w _edenInvalidateAppearanceFlush];
+        [[w _backgroundView] _propagateEffectiveAppearanceChange];
         [w _invalidateTitlebar];
+        /* Defer the repaint to the run loop's coalesced display pass so a
+         * multi-window or multi-notification theme switch produces one
+         * frame per window instead of one frame per notification (#149). */
         [w setViewsNeedDisplay:YES];
-        if ([w isVisible] && ![w isMiniaturized])
-            [w display];
     }
     if (_menuBarWindow != nil) {
-        [[_menuBarWindow _backgroundView] _propagateEffectiveAppearanceChange];
         [_menuBarWindow _updateVisualEffectBackdrop];
-        [_menuBarWindow _invalidateTitlebar];
-        [_menuBarWindow setViewsNeedDisplay:YES];
-        if ([_menuBarWindow isVisible] && ![_menuBarWindow isMiniaturized])
-            [_menuBarWindow display];
+        if (!force && [_menuBarWindow _edenHasFreshAppearanceFlush]) {
+            [[_menuBarWindow _backgroundView] _notifyEffectiveAppearanceChange];
+        } else {
+            [_menuBarWindow _edenInvalidateAppearanceFlush];
+            [[_menuBarWindow _backgroundView] _propagateEffectiveAppearanceChange];
+            [_menuBarWindow _invalidateTitlebar];
+            [_menuBarWindow setViewsNeedDisplay:YES];
+        }
     }
 }
 static NSUInteger sEdenPresentationOptions = 0;
@@ -666,26 +737,19 @@ static NSUInteger sEdenPresentationOptions = 0;
 }
 - (void)setAppearance:(NSAppearance *)appearance {
     objc_setAssociatedObject(self, &kEdenWindowAppearanceKey, appearance, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [self _edenInvalidateAppearanceFlush];
     [[self _backgroundView] _propagateEffectiveAppearanceChange];
     [self _updateVisualEffectBackdrop];
     [self _invalidateTitlebar];
+    /* Defer presentation to the run loop so a synchronous theme handler that
+     * flushes right after this does not produce a duplicate frame (#149). */
     [self setViewsNeedDisplay:YES];
-    if ([self isVisible] && ![self isMiniaturized])
-        [self display];
 }
 - (NSAppearance *)effectiveAppearance {
     NSAppearance *own = [self appearance];
     if (own != nil) return own;
     return NSApp ? [NSApp effectiveAppearance] : [NSAppearance _systemAppearance];
 }
-- (void)setTitlebarAppearsTransparent:(BOOL)flag { (void)flag; }
-- (BOOL)titlebarAppearsTransparent { return NO; }
-- (void)setTitleVisibility:(NSInteger)vis { (void)vis; }
-- (NSInteger)titleVisibility { return 0; }
-- (void)setMovableByWindowBackground:(BOOL)flag { (void)flag; }
-- (BOOL)isMovableByWindowBackground { return NO; }
-- (void)setRestorable:(BOOL)flag { (void)flag; }
-- (BOOL)isRestorable { return NO; }
 - (void)toggleFullScreen:(id)sender { (void)sender; }
 - (NSUInteger)occlusionState { return 2; /* NSWindowOcclusionStateVisible */ }
 @end
@@ -710,17 +774,28 @@ static NSUInteger sEdenPresentationOptions = 0;
 - (void)viewDidChangeEffectiveAppearance {
     /* Subclasses override to react to Light/Dark appearance changes. */
 }
-- (void)_propagateEffectiveAppearanceChange {
+- (void)_notifyEffectiveAppearanceChange {
     NSAppearance *eff = [self effectiveAppearance];
     [eff performAsCurrentDrawingAppearance:^{
         [self viewDidChangeEffectiveAppearance];
     }];
+    NSArray *subs = [[self subviews] copy];
+    for (NSView *sub in subs) {
+        [sub _notifyEffectiveAppearanceChange];
+    }
+    [subs release];
+}
+- (void)_markNeedsDisplayForEffectiveAppearanceChange {
     [self setNeedsDisplay:YES];
     NSArray *subs = [[self subviews] copy];
     for (NSView *sub in subs) {
-        [sub _propagateEffectiveAppearanceChange];
+        [sub _markNeedsDisplayForEffectiveAppearanceChange];
     }
     [subs release];
+}
+- (void)_propagateEffectiveAppearanceChange {
+    [self _notifyEffectiveAppearanceChange];
+    [self _markNeedsDisplayForEffectiveAppearanceChange];
 }
 @end
 
@@ -811,6 +886,7 @@ NSString * const NSApplicationLaunchUserNotificationKey=@"NSApplicationLaunchUse
 
 @interface NSMenu(private)
 -(NSMenu *)_menuWithName:(NSString *)name;
+-(void)_setMenuName:(NSString *)name;
 @end
 
 @interface NSDockTile(private)
@@ -1605,6 +1681,84 @@ static BOOL appkit_system_owns_menubar(void) {
     return best;
 }
 
+/* Resolve the AppKit window under the HID pointer for both pointer and scroll
+ * events, using SkyLight window hit-testing when available. */
+static BOOL appkit_hid_lookup_window(AppKitHIDState *st, NSApplication *app,
+                                     double backingScale, BOOL haveSL,
+                                     BOOL shieldActive, BOOL processOwnsShield,
+                                     BOOL blockOnOtherDrag, uint32_t activeCapture,
+                                     BOOL allowKeyFallback, NSPoint screenPt,
+                                     NSWindow **outWin, uint32_t *outTargetWid,
+                                     AppKitSkyLightWinInfo *slWins, uint32_t *outSlCount,
+                                     BOOL *outHaveList) {
+    NSWindow *win = nil;
+    BOOL deliver = NO;
+    uint32_t targetWid = 0;
+    uint32_t slCount = 0;
+    BOOL haveList = NO;
+    if(haveSL) {
+        haveList = appkit_ca_query_windows_at_point(st, st->curX, st->curY,
+                                                    backingScale, (activeCapture == 0),
+                                                    slWins, &slCount);
+        if(shieldActive && !processOwnsShield) {
+            deliver = NO;
+        } else if(blockOnOtherDrag) {
+            deliver = NO;
+        } else if(haveList) {
+            BOOL (^ownsWid)(uint32_t) = ^BOOL(uint32_t wid) {
+                NSWindow *owned = [app windowWithWindowNumber:(NSInteger)wid];
+                return (owned != nil && owned != app->_menuBarWindow);
+            };
+            deliver = _appkit_should_deliver_pointer(st->curX, st->curY, backingScale,
+                                                     shieldActive, processOwnsShield,
+                                                     activeCapture, slWins, slCount,
+                                                     ownsWid, &targetWid);
+            if(deliver && targetWid != 0) {
+                win = [app windowWithWindowNumber:(NSInteger)targetWid];
+                if(win == nil)
+                    deliver = NO;
+            } else if(!deliver && activeCapture == 0 &&
+                      !_appkit_win_list_has_grab_blocker(slWins, slCount) &&
+                      (st->curY >= (double)CA_MENUBAR_HEIGHT * backingScale || processOwnsShield)) {
+                NSWindow *popup = [app _highLevelPopupWindowAtScreenPoint:screenPt];
+                if(popup != nil) {
+                    win = popup;
+                    targetWid = (uint32_t)[popup windowNumber];
+                    deliver = YES;
+                }
+            }
+        }
+    } else {
+        win = [app _windowForScreenPoint:screenPt];
+        if(win == nil && allowKeyFallback)
+            win = [app keyWindow];
+        if(win == nil && allowKeyFallback)
+            win = [app mainWindow];
+        deliver = (win != nil);
+    }
+    if(outWin) *outWin = win;
+    if(outTargetWid) *outTargetWid = targetWid;
+    if(outSlCount) *outSlCount = slCount;
+    if(outHaveList) *outHaveList = haveList;
+    return deliver;
+}
+
+static BOOL appkit_hid_natural_scroll_enabled(void) {
+    CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser,
+                             kCFPreferencesAnyHost);
+    CFPropertyListRef pv = CFPreferencesCopyValue(CFSTR("com.apple.swipescrolldirection"),
+                                                  kCFPreferencesAnyApplication,
+                                                  kCFPreferencesCurrentUser,
+                                                  kCFPreferencesAnyHost);
+    BOOL enabled = YES;
+    if(pv != nil) {
+        if(CFGetTypeID(pv) == CFBooleanGetTypeID())
+            enabled = CFBooleanGetValue((CFBooleanRef)pv) ? YES : NO;
+        CFRelease(pv);
+    }
+    return enabled;
+}
+
 static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHIDEventRef event) {
     (void)target;
     (void)sender;
@@ -1686,46 +1840,23 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
         int btnTransition = (((prev ^ btnMask) & 3) != 0);
 
         NSWindow *win = nil;
-        BOOL deliver = NO;
         AppKitSkyLightWinInfo slWins[CA_WIN_LIST_MAX];
         uint32_t slCount = 0;
         BOOL haveList = NO;
         uint32_t targetWid = 0;
-
+        uint32_t activeCapture = ((prev & 3) != 0) ? st->capturedWinNum : 0;
+        BOOL dragElsewhere = ((prev & 3) != 0 && st->capturedWinNum == 0);
+        BOOL deliver = appkit_hid_lookup_window(st, app, backingScale, haveSL,
+                                                shieldActive, processOwnsShield,
+                                                dragElsewhere, activeCapture, NO,
+                                                screenPt, &win, &targetWid,
+                                                slWins, &slCount, &haveList);
         if (haveSL) {
-            uint32_t activeCapture = ((prev & 3) != 0) ? st->capturedWinNum : 0;
-            haveList = appkit_ca_query_windows_at_point(st, st->curX, st->curY,
-                                                        backingScale, (activeCapture == 0),
-                                                        slWins, &slCount);
             if (shieldActive && !processOwnsShield) {
                 st->capturedWinNum = 0;
-                deliver = NO;
-            } else if ((prev & 3) != 0 && st->capturedWinNum == 0) {
+            } else if (dragElsewhere) {
                 /* The press went to another app, so its drag and release do too. */
-                deliver = NO;
             } else if (haveList) {
-                BOOL (^ownsWid)(uint32_t) = ^BOOL(uint32_t wid) {
-                    NSWindow *owned = [app windowWithWindowNumber:(NSInteger)wid];
-                    return (owned != nil && owned != app->_menuBarWindow);
-                };
-                deliver = _appkit_should_deliver_pointer(st->curX, st->curY, backingScale,
-                                                         shieldActive, processOwnsShield,
-                                                         activeCapture, slWins, slCount,
-                                                         ownsWid, &targetWid);
-                if (deliver && targetWid != 0) {
-                    win = [app windowWithWindowNumber:(NSInteger)targetWid];
-                    if (win == nil)
-                        deliver = NO;
-                } else if (!deliver && activeCapture == 0 &&
-                           !_appkit_win_list_has_grab_blocker(slWins, slCount) &&
-                           (st->curY >= (double)CA_MENUBAR_HEIGHT * backingScale || processOwnsShield)) {
-                    NSWindow *popup = [app _highLevelPopupWindowAtScreenPoint:screenPt];
-                    if (popup != nil) {
-                        win = popup;
-                        targetWid = (uint32_t)[popup windowNumber];
-                        deliver = YES;
-                    }
-                }
                 if (!(prev & 3) && (btnMask & 3)) {
                     st->capturedWinNum = deliver ? targetWid : 0;
                 } else if ((btnMask & 3) == 0) {
@@ -1733,11 +1864,7 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
                 }
             } else {
                 st->capturedWinNum = 0;
-                deliver = NO;
             }
-        } else {
-            win = [app _windowForScreenPoint:screenPt];
-            deliver = (win != nil);
         }
 
         if (haveSL && btnTransition) {
@@ -1944,6 +2071,72 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
                 }
             }
         }
+    } else if(type == kIOHIDEventTypeScroll) {
+        double sx = IOHIDEventGetDoubleValue(event, kIOHIDEventFieldScrollX);
+        double sy = IOHIDEventGetDoubleValue(event, kIOHIDEventFieldScrollY);
+        int isPixels = (int)IOHIDEventGetIntegerValue(event, kIOHIDEventFieldScrollIsPixels);
+        uint32_t options = (uint32_t)IOHIDEventGetEventFlags(event);
+        eden_scroll_event_fields_t scrollFields;
+        eden_scroll_decode(sx, sy, isPixels, options, &scrollFields);
+        if(scrollFields.deliver) {
+            if(!st->curInitialized) {
+                st->curX = dispW * 0.5;
+                st->curY = dispH * 0.5;
+                st->curInitialized = YES;
+            }
+            BOOL shieldActive = NO;
+            double backingScale = 1.0;
+            BOOL processOwnsShield = [app _ownsShieldingWindow];
+            BOOL haveSL = appkit_ca_query_stats(st, &shieldActive, &backingScale);
+            if(!haveSL || backingScale < 1.0) {
+                NSScreen *ms = [NSScreen mainScreen];
+                backingScale = (ms != nil) ? (double)[ms backingScaleFactor] : 1.0;
+                if(backingScale < 1.0)
+                    backingScale = 1.0;
+            }
+
+            NSPoint screenPt = NSZeroPoint;
+            _appkit_hid_physical_to_logical_screen_point(st->curX, st->curY, dispH, backingScale,
+                                                         &screenPt);
+
+            NSWindow *win = nil;
+            AppKitSkyLightWinInfo slWins[CA_WIN_LIST_MAX];
+            uint32_t slCount = 0;
+            BOOL haveList = NO;
+            uint32_t targetWid = 0;
+            BOOL deliver = appkit_hid_lookup_window(st, app, backingScale, haveSL,
+                                                    shieldActive, processOwnsShield,
+                                                    NO, 0, YES, screenPt,
+                                                    &win, &targetWid, slWins,
+                                                    &slCount, &haveList);
+
+            if(deliver && win != nil) {
+                NSPoint loc = NSMakePoint(screenPt.x - [win frame].origin.x,
+                                          screenPt.y - [win frame].origin.y);
+                if(haveSL && haveList && targetWid != 0) {
+                    for(uint32_t i = 0; i < slCount; i++) {
+                        if(slWins[i].wid == targetWid && slWins[i].w > 0 && slWins[i].h > 0) {
+                            _appkit_hid_physical_to_logical_window_point(
+                                st->curX, st->curY, (double)slWins[i].x, (double)slWins[i].y,
+                                (double)slWins[i].h, backingScale, &loc);
+                            break;
+                        }
+                    }
+                }
+                NSEvent *e = EdenNSEventCreateScrollEvent(
+                    loc, st->modFlags, win,
+                    scrollFields.delta_x, scrollFields.delta_y,
+                    scrollFields.scrolling_delta_x, scrollFields.scrolling_delta_y,
+                    scrollFields.has_precise_deltas ? YES : NO,
+                    (NSEventPhase)scrollFields.phase,
+                    (NSEventPhase)scrollFields.momentum_phase,
+                    appkit_hid_natural_scroll_enabled());
+                if(e != nil) {
+                    [disp postEvent:e atStart:NO];
+                    posted = YES;
+                }
+            }
+        }
     }
 
     if(posted)
@@ -1981,6 +2174,38 @@ static void _appkitWakeSourcePerform(void *info) {
 }
 
 static CFRunLoopSourceRef sAppWakeSource = NULL;
+static dispatch_source_t sEdenTermSource = NULL;
+static volatile sig_atomic_t sEdenTermPending = 0;
+static volatile sig_atomic_t sEdenTerminating = 0;
+
+static void _edenNotifySessionQuitCanceled(void) {
+    int fd = open("/tmp/eden-session-quit-cancel", O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (fd < 0)
+        return;
+    char buf[32];
+    int n = snprintf(buf, sizeof(buf), "%d\n", (int)getpid());
+    if (n > 0)
+        (void)write(fd, buf, (size_t)n);
+    close(fd);
+}
+
+static void _edenEnsureTerminateSignalSource(NSApplication *app) {
+    if (sEdenTermSource != NULL)
+        return;
+    /* The session manager (loginwindow) asks applications to quit by sending
+     * SIGTERM.  Convert that into the normal Cocoa termination path so
+     * documents can save and the application delegate may cancel. */
+    signal(SIGTERM, SIG_IGN);
+    sEdenTermSource = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGTERM, 0,
+                                             dispatch_get_main_queue());
+    if (sEdenTermSource == NULL)
+        return;
+    dispatch_source_set_event_handler(sEdenTermSource, ^{
+        sEdenTermPending = 1;
+        [app _wakeUp];
+    });
+    dispatch_resume(sEdenTermSource);
+}
 
 -(CFRunLoopSourceRef)_wakeRunLoopSource {
     return sAppWakeSource;
@@ -2048,6 +2273,7 @@ static CFRunLoopSourceRef sAppWakeSource = NULL;
             CFRunLoopAddSource(mainRL, sAppWakeSource, kCFRunLoopCommonModes);
         }
     }
+    _edenEnsureTerminateSignalSource(self);
 
     _hidClient = NULL;
     _menuBarWindow = nil;
@@ -2454,16 +2680,6 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
    [_mainMenu autorelease];
    _mainMenu=[menu retain];
 
-   // ensure we have an "Apple" (application) menu when none was provided
-   if(_mainMenu != nil && [_mainMenu numberOfItems] == 0) {
-     NSString *appName = [[NSProcessInfo processInfo] processName];
-     NSMenuItem *appleMenuItem = [[NSMenuItem new] autorelease];
-     [appleMenuItem setTitle:appName];
-     NSMenu *appleMenu = [[[NSMenu alloc] initApplicationMenu:appName] autorelease];
-     [appleMenuItem setSubmenu:appleMenu];
-     [_mainMenu insertItem:appleMenuItem atIndex:0];
-   }
-
    for(i=0;i<count;i++){
     NSWindow *window=[_windows objectAtIndex:i];
 
@@ -2544,8 +2760,480 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
     [_menuBarWindow display];
 }
 
+/* ---- Standardized AppKit -> SystemUIServer Menu Tree IPC ---- */
+
+typedef struct _EdenMenuUIDEntry {
+    uint32_t uid;
+    NSMenuItem *item;
+    NSMenu *submenu;
+} _EdenMenuUIDEntry;
+
+static mach_port_t s_app_menu_cb_port = MACH_PORT_NULL;
+static mach_port_t s_app_menu_sui_port = MACH_PORT_NULL;
+static pthread_t s_app_menu_cb_thread;
+static int s_app_menu_cb_started = 0;
+static int s_app_menu_sui_ready_tok = -1;
+static volatile uint32_t s_app_menu_generation = 0;
+static volatile uint32_t s_eden_next_menu_item_uid = 0;
+static char kEdenMenuItemUIDKey;
+static BOOL s_app_menu_sync_pending = NO;
+static volatile int s_app_menu_retry_pending = 0;
+static uint32_t s_app_menu_retry_ms = 250;
+static dispatch_queue_t s_app_menu_publish_queue = NULL;
+static dispatch_once_t s_app_menu_publish_once;
+static _EdenMenuUIDEntry *s_app_menu_uid_map = NULL;
+static uint32_t s_app_menu_uid_count = 0;
+static uint32_t s_app_menu_uid_cap = 0;
+
+static uint32_t _eden_menu_item_lifetime_uid(NSMenuItem *item) {
+    if (item == nil)
+        return 0;
+    NSNumber *num = (NSNumber *)objc_getAssociatedObject(item, &kEdenMenuItemUIDKey);
+    if (num != nil)
+        return [num unsignedIntValue];
+    uint32_t uid = __sync_add_and_fetch(&s_eden_next_menu_item_uid, 1);
+    if (uid == 0)
+        uid = __sync_add_and_fetch(&s_eden_next_menu_item_uid, 1);
+    objc_setAssociatedObject(item, &kEdenMenuItemUIDKey, [NSNumber numberWithUnsignedInt:uid],
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return uid;
+}
+
+static void _eden_schedule_menu_retry(uint32_t delay_ms) {
+    if (!__sync_bool_compare_and_swap(&s_app_menu_retry_pending, 0, 1))
+        return;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)delay_ms * (int64_t)NSEC_PER_MSEC),
+                   dispatch_get_main_queue(), ^{
+                       __sync_lock_release(&s_app_menu_retry_pending);
+                       NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+                       if (NSApp != nil)
+                           [NSApp _publishMainMenuToSystemUIServer];
+                       [pool release];
+                   });
+    if (NSApp != nil)
+        [NSApp _wakeUp];
+}
+
+static NSString *_eden_app_display_name(void) {
+    NSBundle *mb = [NSBundle mainBundle];
+    if (mb != nil) {
+        id dn = [mb objectForInfoDictionaryKey:@"CFBundleDisplayName"];
+        if ([dn isKindOfClass:[NSString class]] && [(NSString *)dn length] > 0)
+            return (NSString *)dn;
+        id bn = [mb objectForInfoDictionaryKey:@"CFBundleName"];
+        if ([bn isKindOfClass:[NSString class]] && [(NSString *)bn length] > 0)
+            return (NSString *)bn;
+    }
+    NSString *pn = [[NSProcessInfo processInfo] processName];
+    return (pn != nil && [pn length] > 0) ? pn : @"Application";
+}
+
+static void _eden_uid_map_clear(void) {
+    for (uint32_t i = 0; i < s_app_menu_uid_count; i++) {
+        [s_app_menu_uid_map[i].item release];
+        [s_app_menu_uid_map[i].submenu release];
+        s_app_menu_uid_map[i].item = nil;
+        s_app_menu_uid_map[i].submenu = nil;
+    }
+    s_app_menu_uid_count = 0;
+}
+
+static void _eden_uid_map_add(uint32_t uid, NSMenuItem *item, NSMenu *submenu) {
+    if (s_app_menu_uid_count >= s_app_menu_uid_cap) {
+        uint32_t ncap = (s_app_menu_uid_cap == 0) ? 256u : (s_app_menu_uid_cap * 2u);
+        _EdenMenuUIDEntry *nmap = (_EdenMenuUIDEntry *)realloc(
+            s_app_menu_uid_map, (size_t)ncap * sizeof(_EdenMenuUIDEntry));
+        if (!nmap)
+            return;
+        s_app_menu_uid_map = nmap;
+        s_app_menu_uid_cap = ncap;
+    }
+    s_app_menu_uid_map[s_app_menu_uid_count].uid = uid;
+    s_app_menu_uid_map[s_app_menu_uid_count].item = [item retain];
+    s_app_menu_uid_map[s_app_menu_uid_count].submenu = [submenu retain];
+    s_app_menu_uid_count++;
+}
+
+static BOOL _eden_menu_belongs_to(NSMenu *menu, NSMenu *root) {
+    if (menu == nil || root == nil)
+        return NO;
+    int depth = 0;
+    for (NSMenu *cur = menu; cur != nil && depth < 16; cur = [cur supermenu], depth++) {
+        if (cur == root)
+            return YES;
+    }
+    return NO;
+}
+
+static void _eden_serialize_menu_recursive(NSMenu *menu, int32_t parent_idx, BOOL is_main_bar,
+                                           int depth, sui_app_menu_node_t *nodes,
+                                           uint32_t *node_count, uint32_t max_nodes) {
+    if (menu == nil || depth > 12)
+        return;
+    NSArray *items = [menu itemArray];
+    NSUInteger n = [items count];
+    int32_t prev_sib = -1;
+
+    for (NSUInteger i = 0; i < n; i++) {
+        if (*node_count >= max_nodes)
+            break;
+        NSMenuItem *item = [items objectAtIndex:i];
+        if (item == nil)
+            continue;
+
+        int32_t idx = (int32_t)(*node_count);
+        (*node_count)++;
+        sui_app_menu_node_t *nd = &nodes[idx];
+        memset(nd, 0, sizeof(*nd));
+
+        uint32_t uid = _eden_menu_item_lifetime_uid(item);
+        nd->uid = uid;
+        nd->parent_idx = parent_idx;
+        nd->first_child_idx = -1;
+        nd->next_sibling_idx = -1;
+
+        if (prev_sib >= 0) {
+            nodes[prev_sib].next_sibling_idx = idx;
+        } else if (parent_idx >= 0) {
+            nodes[parent_idx].first_child_idx = idx;
+        }
+        prev_sib = idx;
+
+        BOOL isSep = [item isSeparatorItem];
+        NSMenu *sub = [item hasSubmenu] ? [item submenu] : nil;
+        uint32_t flags = 0;
+        if (isSep)
+            flags |= SUI_MENU_NODE_SEPARATOR;
+        if (is_main_bar || (!isSep && [item isEnabled]))
+            flags |= SUI_MENU_NODE_ENABLED;
+        if ([item isHidden])
+            flags |= SUI_MENU_NODE_HIDDEN;
+        if (sub != nil)
+            flags |= SUI_MENU_NODE_HAS_SUBMENU;
+        if ([item isAlternate])
+            flags |= SUI_MENU_NODE_ALTERNATE;
+        if ([item respondsToSelector:@selector(isSectionHeader)] &&
+            ((BOOL (*)(id, SEL))objc_msgSend)(item, @selector(isSectionHeader)))
+            flags |= SUI_MENU_NODE_SECTION_HDR;
+        nd->flags = flags;
+        nd->state = (int32_t)[item state];
+        nd->indentation = (uint32_t)[item indentationLevel];
+
+        NSString *title = nil;
+        if (is_main_bar && i == 0) {
+            title = _eden_app_display_name();
+        } else if (is_main_bar && sub != nil && [[sub title] length] > 0) {
+            title = [sub title];
+        } else {
+            title = [item title];
+        }
+        if (title != nil) {
+            const char *utf8 = [title UTF8String];
+            if (utf8)
+                strncpy(nd->title, utf8, SUI_MENU_NODE_TITLE_MAX - 1);
+        }
+
+        NSString *ke = [item keyEquivalent];
+        if (ke != nil && [ke length] > 0) {
+            const char *kutf8 = [ke UTF8String];
+            if (kutf8)
+                strncpy(nd->key_equiv, kutf8, SUI_MENU_NODE_KEY_MAX - 1);
+            nd->key_mod_mask = (uint32_t)[item keyEquivalentModifierMask];
+        }
+
+        _eden_uid_map_add(uid, item, sub);
+
+        if (sub != nil) {
+            _eden_serialize_menu_recursive(sub, idx, NO, depth + 1, nodes, node_count, max_nodes);
+        }
+    }
+}
+
+static void *_eden_app_menu_cb_loop(void *arg) {
+    (void)arg;
+    union {
+        mach_msg_header_t header;
+        sui_msg_app_menu_activate_t act;
+        sui_msg_app_menu_will_open_t will_open;
+        sui_msg_app_menu_did_close_t did_close;
+        mach_dead_name_notification_t dead_name;
+        unsigned char raw[256];
+    } buf;
+    for (;;) {
+        memset(&buf, 0, sizeof(buf));
+        kern_return_t kr = mach_msg(&buf.header, MACH_RCV_MSG, 0, sizeof(buf), s_app_menu_cb_port,
+                                    MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+        if (kr != KERN_SUCCESS)
+            break;
+        if (buf.header.msgh_id == SUI_MSG_APP_MENU_ACTIVATE) {
+            uint32_t uid = buf.act.item_uid;
+            uint32_t gen = buf.act.generation;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+                if (NSApp != nil)
+                    [NSApp _handleSystemMenuActivateUID:uid generation:gen];
+                [pool release];
+            });
+            if (NSApp != nil)
+                [NSApp _wakeUp];
+        } else if (buf.header.msgh_id == SUI_MSG_APP_MENU_WILL_OPEN) {
+            uint32_t uid = buf.will_open.menu_uid;
+            uint32_t gen = buf.will_open.generation;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+                if (NSApp != nil)
+                    [NSApp _handleSystemMenuWillOpenUID:uid generation:gen];
+                [pool release];
+            });
+            if (NSApp != nil)
+                [NSApp _wakeUp];
+        } else if (buf.header.msgh_id == SUI_MSG_APP_MENU_DID_CLOSE) {
+            uint32_t uid = buf.did_close.menu_uid;
+            uint32_t gen = buf.did_close.generation;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+                if (NSApp != nil)
+                    [NSApp _handleSystemMenuDidCloseUID:uid generation:gen];
+                [pool release];
+            });
+            if (NSApp != nil)
+                [NSApp _wakeUp];
+        } else if (buf.header.msgh_id == MACH_NOTIFY_DEAD_NAME) {
+            mach_port_t dead = buf.dead_name.not_port;
+            if (s_app_menu_publish_queue != NULL) {
+                dispatch_async(s_app_menu_publish_queue, ^{
+                    if (s_app_menu_sui_port != MACH_PORT_NULL && s_app_menu_sui_port == dead) {
+                        mach_port_deallocate(mach_task_self(), s_app_menu_sui_port);
+                        s_app_menu_sui_port = MACH_PORT_NULL;
+                    }
+                    if (dead != MACH_PORT_NULL)
+                        mach_port_deallocate(mach_task_self(), dead);
+                    s_app_menu_retry_ms = 250;
+                    _eden_schedule_menu_retry(300);
+                });
+            } else if (dead != MACH_PORT_NULL) {
+                mach_port_deallocate(mach_task_self(), dead);
+            }
+        }
+    }
+    return NULL;
+}
+
+static mach_port_t _eden_app_menu_ensure_cb_port(void) {
+    if (s_app_menu_cb_port != MACH_PORT_NULL)
+        return s_app_menu_cb_port;
+    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &s_app_menu_cb_port) !=
+        KERN_SUCCESS)
+        return MACH_PORT_NULL;
+    mach_port_insert_right(mach_task_self(), s_app_menu_cb_port, s_app_menu_cb_port,
+                           MACH_MSG_TYPE_MAKE_SEND);
+    if (!s_app_menu_cb_started) {
+        s_app_menu_cb_started = 1;
+        pthread_create(&s_app_menu_cb_thread, NULL, _eden_app_menu_cb_loop, NULL);
+        pthread_detach(s_app_menu_cb_thread);
+    }
+    return s_app_menu_cb_port;
+}
+
+-(void)_handleSystemMenuActivateUID:(uint32_t)uid generation:(uint32_t)gen {
+    (void)gen;
+    NSMenuItem *item = nil;
+    for (uint32_t i = 0; i < s_app_menu_uid_count; i++) {
+        if (s_app_menu_uid_map[i].uid == uid) {
+            item = [[s_app_menu_uid_map[i].item retain] autorelease];
+            break;
+        }
+    }
+    if (item == nil)
+        return;
+    NSMenu *menu = [item menu];
+    if (menu == nil || !_eden_menu_belongs_to(menu, _mainMenu))
+        return;
+    if (![item isEnabled] || [item isSeparatorItem])
+        return;
+    NSInteger idx = [menu indexOfItem:item];
+    if (idx != NSNotFound && idx >= 0) {
+        [menu performActionForItemAtIndex:idx];
+    }
+}
+
+-(void)_handleSystemMenuWillOpenUID:(uint32_t)uid generation:(uint32_t)gen {
+    (void)gen;
+    NSMenu *targetMenu = nil;
+    for (uint32_t i = 0; i < s_app_menu_uid_count; i++) {
+        if (s_app_menu_uid_map[i].uid == uid) {
+            targetMenu = [[s_app_menu_uid_map[i].submenu retain] autorelease];
+            break;
+        }
+    }
+    if (targetMenu != nil && _eden_menu_belongs_to(targetMenu, _mainMenu)) {
+        if ([targetMenu respondsToSelector:@selector(_updateDirectItemsOnly)]) {
+            [targetMenu performSelector:@selector(_updateDirectItemsOnly)];
+        } else {
+            [targetMenu update];
+        }
+        [self _publishMainMenuToSystemUIServer];
+    }
+}
+
+-(void)_handleSystemMenuDidCloseUID:(uint32_t)uid generation:(uint32_t)gen {
+    (void)gen;
+    NSMenu *targetMenu = nil;
+    for (uint32_t i = 0; i < s_app_menu_uid_count; i++) {
+        if (s_app_menu_uid_map[i].uid == uid) {
+            targetMenu = [[s_app_menu_uid_map[i].submenu retain] autorelease];
+            break;
+        }
+    }
+    if (targetMenu != nil) {
+        id del = [targetMenu delegate];
+        if (del != nil && [del respondsToSelector:@selector(menuDidClose:)]) {
+            [del menuDidClose:targetMenu];
+        }
+    }
+}
+
+-(void)_scheduleMenuBarSync {
+    if (s_app_menu_sync_pending)
+        return;
+    s_app_menu_sync_pending = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        s_app_menu_sync_pending = NO;
+        if (NSApp != nil)
+            [NSApp _publishMainMenuToSystemUIServer];
+    });
+    [self _wakeUp];
+}
+
+-(void)_publishMainMenuToSystemUIServer {
+    if (_mainMenu == nil)
+        return;
+    mach_port_t cb = _eden_app_menu_ensure_cb_port();
+    if (cb == MACH_PORT_NULL)
+        return;
+
+    sui_app_menu_node_t *nodes =
+        (sui_app_menu_node_t *)calloc(SUI_MENU_MAX_NODES, sizeof(sui_app_menu_node_t));
+    if (!nodes)
+        return;
+
+    _eden_uid_map_clear();
+    uint32_t node_count = 0;
+    _eden_serialize_menu_recursive(_mainMenu, -1, YES, 0, nodes, &node_count, SUI_MENU_MAX_NODES);
+    uint32_t gen = __sync_add_and_fetch(&s_app_menu_generation, 1);
+
+    char app_name_buf[SUI_MENU_APP_NAME_MAX];
+    memset(app_name_buf, 0, sizeof(app_name_buf));
+    NSString *appName = _eden_app_display_name();
+    const char *an = [appName UTF8String];
+    if (an)
+        strncpy(app_name_buf, an, sizeof(app_name_buf) - 1);
+
+    if (node_count > 0 && node_count < SUI_MENU_MAX_NODES) {
+        sui_app_menu_node_t *shrunk = (sui_app_menu_node_t *)realloc(
+            nodes, (size_t)node_count * sizeof(sui_app_menu_node_t));
+        if (shrunk)
+            nodes = shrunk;
+    }
+
+    dispatch_once(&s_app_menu_publish_once, ^{
+        s_app_menu_publish_queue =
+            dispatch_queue_create("org.edenos.appkit.menuPublish", DISPATCH_QUEUE_SERIAL);
+        (void)notify_register_dispatch("org.edenos.systemuiserver.ready",
+                                       &s_app_menu_sui_ready_tok, s_app_menu_publish_queue,
+                                       ^(int tok) {
+                                           (void)tok;
+                                           if (s_app_menu_sui_port != MACH_PORT_NULL) {
+                                               mach_port_deallocate(mach_task_self(),
+                                                                    s_app_menu_sui_port);
+                                               s_app_menu_sui_port = MACH_PORT_NULL;
+                                           }
+                                           s_app_menu_retry_ms = 250;
+                                           dispatch_async(dispatch_get_main_queue(), ^{
+                                               NSAutoreleasePool *pool =
+                                                   [[NSAutoreleasePool alloc] init];
+                                               if (NSApp != nil)
+                                                   [NSApp _publishMainMenuToSystemUIServer];
+                                               [pool release];
+                                           });
+                                           if (NSApp != nil)
+                                               [NSApp _wakeUp];
+                                       });
+    });
+
+    char *app_name_copy = strdup(app_name_buf);
+    int32_t pid = (int32_t)getpid();
+
+    dispatch_async(s_app_menu_publish_queue, ^{
+        if (gen != s_app_menu_generation) {
+            free(nodes);
+            free(app_name_copy);
+            return;
+        }
+        if (s_app_menu_sui_port == MACH_PORT_NULL) {
+            mach_port_t srv = MACH_PORT_NULL;
+            if (bootstrap_look_up(bootstrap_port, EDEN_SUI_SERVICE_NAME, &srv) == KERN_SUCCESS) {
+                s_app_menu_sui_port = srv;
+                mach_port_t prev = MACH_PORT_NULL;
+                (void)mach_port_request_notification(mach_task_self(), s_app_menu_sui_port,
+                                                     MACH_NOTIFY_DEAD_NAME, 0, cb,
+                                                     MACH_MSG_TYPE_MAKE_SEND_ONCE, &prev);
+                if (prev != MACH_PORT_NULL)
+                    mach_port_deallocate(mach_task_self(), prev);
+            }
+        }
+        kern_return_t kr = KERN_FAILURE;
+        if (s_app_menu_sui_port != MACH_PORT_NULL) {
+            sui_msg_app_menu_publish_req_t req;
+            memset(&req, 0, sizeof(req));
+            req.header.msgh_bits =
+                MACH_MSGH_BITS_COMPLEX | MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0);
+            req.header.msgh_size = sizeof(req);
+            req.header.msgh_remote_port = s_app_menu_sui_port;
+            req.header.msgh_local_port = MACH_PORT_NULL;
+            req.header.msgh_id = SUI_MSG_APP_MENU_PUBLISH;
+            req.body.msgh_descriptor_count = 2;
+
+            req.callback_port.name = cb;
+            req.callback_port.disposition = MACH_MSG_TYPE_COPY_SEND;
+            req.callback_port.type = MACH_MSG_PORT_DESCRIPTOR;
+
+            req.nodes_ool.address = (void *)nodes;
+            req.nodes_ool.size = (mach_msg_size_t)(node_count * sizeof(sui_app_menu_node_t));
+            req.nodes_ool.deallocate = FALSE;
+            req.nodes_ool.copy = MACH_MSG_VIRTUAL_COPY;
+            req.nodes_ool.type = MACH_MSG_OOL_DESCRIPTOR;
+
+            req.pid = pid;
+            req.generation = gen;
+            req.node_count = node_count;
+            if (app_name_copy)
+                strncpy(req.app_name, app_name_copy, SUI_MENU_APP_NAME_MAX - 1);
+
+            kr = mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(req), 0,
+                          MACH_PORT_NULL, 200, MACH_PORT_NULL);
+            if (kr == MACH_SEND_INVALID_DEST || kr == MACH_SEND_INVALID_RIGHT) {
+                mach_port_deallocate(mach_task_self(), s_app_menu_sui_port);
+                s_app_menu_sui_port = MACH_PORT_NULL;
+            }
+        }
+        if (kr == KERN_SUCCESS) {
+            s_app_menu_retry_ms = 250;
+        } else {
+            uint32_t delay = s_app_menu_retry_ms;
+            if (s_app_menu_retry_ms < 2000)
+                s_app_menu_retry_ms = (s_app_menu_retry_ms * 2 <= 2000) ? (s_app_menu_retry_ms * 2)
+                                                                        : 2000;
+            _eden_schedule_menu_retry(delay);
+        }
+        free(nodes);
+        free(app_name_copy);
+    });
+}
+
 -(void)sendMenusToWindowServer {
     [self _updateMenuBarWindow];
+    [self _publishMainMenuToSystemUIServer];
 }
 
 - (void)addRecentItem:(NSURL *)url {
@@ -2870,16 +3558,41 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
    while(_isRunning) {
     // There is another pool inside nextEventMatchingMask. Do we really need this one?
     pool = [NSAutoreleasePool new];
-    NSEvent           *event;
+    NSEvent           *event = nil;
+
+    if (sEdenTermPending && !sEdenTerminating && [self modalWindow] == nil) {
+        sEdenTermPending = 0;
+        sEdenTerminating = 1;
+        [self terminate:self];
+        sEdenTerminating = 0;
+    }
+    if (!_isRunning) {
+        [pool release];
+        break;
+    }
 
     event=[self nextEventMatchingMask:NSAnyEventMask untilDate:[NSDate distantFuture] inMode:NSDefaultRunLoopMode dequeue:YES];
 
-    @try {
-     [self sendEvent:event];
-    } @catch (NSException *ex) {
-     fprintf(stderr, "[AppKit] uncaught NSException in sendEvent: %s: %s\n",
-             [[ex name] UTF8String], [[ex reason] UTF8String]);
-     [self reportException:ex];
+    if (sEdenTermPending && !sEdenTerminating && [self modalWindow] == nil) {
+        sEdenTermPending = 0;
+        sEdenTerminating = 1;
+        [self terminate:self];
+        sEdenTerminating = 0;
+        event = nil;
+    }
+    if (!_isRunning) {
+        [pool release];
+        break;
+    }
+
+    if (event != nil) {
+     @try {
+      [self sendEvent:event];
+     } @catch (NSException *ex) {
+      fprintf(stderr, "[AppKit] uncaught NSException in sendEvent: %s: %s\n",
+              [[ex name] UTF8String], [[ex reason] UTF8String]);
+      [self reportException:ex];
+     }
     }
 
     [self _checkForReleasedWindows];
@@ -3121,7 +3834,7 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
    [[NSApp windows] makeObjectsPerformSelector:@selector(displayIfNeeded)];
 }
 
--(NSEvent *)nextEventMatchingMask:(unsigned int)mask untilDate:(NSDate *)untilDate inMode:(NSString *)mode dequeue:(BOOL)dequeue {
+-(NSEvent *)nextEventMatchingMask:(NSUInteger)mask untilDate:(NSDate *)untilDate inMode:(NSString *)mode dequeue:(BOOL)dequeue {
    NSEvent *nextEvent=nil;
    BOOL wasRunning=_isRunning;
 
@@ -3168,6 +3881,9 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
    NS_ENDHANDLER
 
    [pool release];
+   if (sEdenTermPending && !sEdenTerminating && wasRunning && [_modalStack count] == 0) {
+    return nil;
+   }
    }while(nextEvent==nil && (!wasRunning || _isRunning) && [untilDate timeIntervalSinceNow]>0);
 
    if(nextEvent!=nil){
@@ -3191,7 +3907,7 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
    return [result autorelease];
 }
 
--(void)discardEventsMatchingMask:(unsigned)mask beforeEvent:(NSEvent *)event {
+-(void)discardEventsMatchingMask:(NSUInteger)mask beforeEvent:(NSEvent *)event {
    [_display discardEventsMatchingMask:mask beforeEvent:event];
 }
 
@@ -3405,11 +4121,12 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
    }
    [window makeKeyAndOrderFront:self];
 
-   return session;
+   return (NSModalSession)session;
 }
 
--(int)runModalSession:(NSModalSession)session {
-    while([session stopCode]==NSRunContinuesResponse) {
+-(NSInteger)runModalSession:(NSModalSession)session {
+    NSModalSessionX *modalSession = (NSModalSessionX *)session;
+    while([modalSession stopCode]==NSRunContinuesResponse) {
         NSAutoreleasePool *pool=[NSAutoreleasePool new];
         /* A past untilDate makes nextEventMatchingMask: return nil at once, and the
          * caller's runMode: then sleeps with no HID input source registered, so the
@@ -3426,7 +4143,7 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
         NSWindow          *window=[event window];
 
         // in theory this could get weird, but all we want is the ESC-cancel keybinding, afaik NSApp doesn't respond to any other doCommandBySelectors...
-        if([event type]==NSKeyDown && window == [session modalWindow]) {
+        if([event type]==NSKeyDown && window == [modalSession modalWindow]) {
             if([window performKeyEquivalent:event]) {
                 [pool release];
                 continue;
@@ -3434,23 +4151,23 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
             [self interpretKeyEvents:[NSArray arrayWithObject:event]];
         }
 
-        if(window==[session modalWindow] || [window worksWhenModal])
+        if(window==[modalSession modalWindow] || [window worksWhenModal])
             [self sendEvent:event];
         else if([event type]==NSLeftMouseDown)
-            [[session modalWindow] makeKeyAndOrderFront:self];
+            [[modalSession modalWindow] makeKeyAndOrderFront:self];
         else {
             // We need to preserve some events which are not processed in the modal loop and requeue them.
             // The particular case we need to handle is mouse down. run modal. then actually receive the mouse up when the modal is done.
             // So we know this works in Cocoa, save the mouse up here.
             // We don't want to save mouse moved or such.
             // There is kind of adhoc, probably a better way to do it, find out which combinations should work (e.g. mouse enter, do we get mouse exit?)
-            if([[session unprocessedEvents] count]==0){
+            if([[modalSession unprocessedEvents] count]==0){
 
                 switch([event type]){
 
                     case NSLeftMouseUp:
                     case NSRightMouseUp:
-                        [session addUnprocessedEvent: event];
+                        [modalSession addUnprocessedEvent: event];
                         break;
 
                     default:
@@ -3463,21 +4180,22 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
     }
 
 
-    return [session stopCode];
+    return [modalSession stopCode];
 }
 
 -(void)endModalSession:(NSModalSession)session {
-    if(session!=[_modalStack lastObject])
-        [NSException raise:NSInvalidArgumentException format:@"-[%@ %s] modal session %@ is not the current one %@",[self class],sel_getName(_cmd),session,[_modalStack lastObject]];
+    NSModalSessionX *modalSession = (NSModalSessionX *)session;
+    if(modalSession!=[_modalStack lastObject])
+        [NSException raise:NSInvalidArgumentException format:@"-[%@ %s] modal session %@ is not the current one %@",[self class],sel_getName(_cmd),modalSession,[_modalStack lastObject]];
 
-    for(NSEvent *requeue in [session unprocessedEvents]){
+    for(NSEvent *requeue in [modalSession unprocessedEvents]){
         [self postEvent:requeue atStart:YES];
     }
 
     [_modalStack removeLastObject];
 }
 
--(void)stopModalWithCode:(int)code {
+-(void)stopModalWithCode:(NSInteger)code {
     // This should silently ignore any attempt to end a session when there is none.
    [[_modalStack lastObject] stopModalWithCode:code];
    [self _wakeUp];
@@ -3487,7 +4205,7 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
    NSWindow *window=[values objectForKey:@"NSWindow"];
 
    NSModalSession session=[self beginModalSessionForWindow:window];
-   int result;
+   NSInteger result;
 
    while((result=[NSApp runModalSession:session])==NSRunContinuesResponse){
     //NSDate *date = [NSDate dateWithTimeIntervalSinceNow:0.1];
@@ -3502,7 +4220,7 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
    [values setObject:[NSNumber numberWithInteger:result] forKey:@"result"];
 }
 
--(int)runModalForWindow:(NSWindow *)window {
+-(NSInteger)runModalForWindow:(NSWindow *)window {
    NSMutableDictionary *values=[NSMutableDictionary dictionary];
 
    [values setObject:window forKey:@"NSWindow"];
@@ -3572,7 +4290,7 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
     }];
 }
 
--(void)endSheet:(NSWindow *)sheet returnCode:(int)returnCode {
+-(void)endSheet:(NSWindow *)sheet returnCode:(NSInteger)returnCode {
     NSWindow *parent = [sheet sheetParent];
     if (parent != nil) {
         [parent endSheet:sheet returnCode:returnCode];
@@ -3580,7 +4298,7 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
     }
     if ([[NSUserDefaults standardUserDefaults] boolForKey:@"NSRunAllSheetsAsModalPanel"]) {
         NSSheetContext *context = [sheet _sheetContext];
-        NSModalSession session = [context modalSession];
+        NSModalSessionX *session = (NSModalSessionX *)[context modalSession];
         [session stopModalWithCode:NSRunStoppedResponse];
         typedef void (*endfunction_t)(id, SEL, id, NSInteger, void *);
         IMP function = [[context modalDelegate] methodForSelector:[context didEndSelector]];
@@ -3612,14 +4330,14 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
    [_windows makeObjectsPerformSelector:@selector(_flashWindow)];
 }
 
--(int)requestUserAttention:(NSRequestUserAttentionType)attentionType {
+-(NSInteger)requestUserAttention:(NSRequestUserAttentionType)attentionType {
    [_attentionTimer invalidate];
    _attentionTimer=[NSTimer scheduledTimerWithTimeInterval:3 target:self selector:@selector(_attentionTimer:) userInfo:nil repeats:YES];
 
    return 0;
 }
 
--(void)cancelUserAttentionRequest:(int)requestNumber {
+-(void)cancelUserAttentionRequest:(NSInteger)requestNumber {
    NSUnimplementedMethod();
 }
 
@@ -3706,6 +4424,12 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
       else
         [self replyToApplicationShouldTerminate:YES];
     }
+  else
+    {
+      /* A document refused to close (e.g. the user pressed Cancel in the
+       * save-changes alert), so tell loginwindow to keep the session. */
+      _edenNotifySessionQuitCanceled();
+    }
 }
 
 -(void)replyToApplicationShouldTerminate:(BOOL)terminate
@@ -3717,6 +4441,10 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
       //[NSClassFromString(@"Win32RunningCopyPipe") performSelector:@selector(invalidateRunningCopyPipe)];
 
       exit(0);
+    }
+  else
+    {
+      _edenNotifySessionQuitCanceled();
     }
 }
 
@@ -3779,6 +4507,34 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
    NSMenu *old = _appleMenu;
    _appleMenu = [menu retain];
    [old release];
+
+   if (_appleMenu != nil && _mainMenu != nil) {
+      BOOL alreadyInMain = NO;
+      NSArray *topItems = [_mainMenu itemArray];
+      for (NSUInteger i = 0; i < [topItems count]; i++) {
+         NSMenuItem *it = [topItems objectAtIndex:i];
+         if ([it submenu] == _appleMenu) {
+            alreadyInMain = YES;
+            break;
+         }
+      }
+      if (!alreadyInMain) {
+         if ([topItems count] > 0) {
+            NSMenuItem *first = [topItems objectAtIndex:0];
+            NSMenu *firstSub = [first submenu];
+            if (firstSub != nil && [[firstSub _name] isEqualToString:@"NSAppleMenu"]) {
+               [first setSubmenu:_appleMenu];
+               [self _scheduleMenuBarSync];
+               return;
+            }
+         }
+         NSMenuItem *appleItem = [[NSMenuItem new] autorelease];
+         [appleItem setTitle:_eden_app_display_name()];
+         [appleItem setSubmenu:_appleMenu];
+         [_mainMenu insertItem:appleItem atIndex:0];
+      }
+      [self _scheduleMenuBarSync];
+   }
 }
 
 -(void)setDockMenu:(NSMenu *)menu {
@@ -3786,11 +4542,18 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
 }
 
 -(NSMenu *)servicesMenu {
+   NSMenu *menu = objc_getAssociatedObject(self, &kEdenAppServicesMenuKey);
+   if (menu != nil)
+      return menu;
    return [[NSApp mainMenu] _menuWithName:@"_NSServicesMenu"];
 }
 
 -(void)setServicesMenu:(NSMenu *)menu {
-   NSUnimplementedMethod();
+   objc_setAssociatedObject(self, &kEdenAppServicesMenuKey, menu, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   if (menu != nil)
+      [menu _setMenuName:@"_NSServicesMenu"];
+   if (_mainMenu != nil)
+      [self _scheduleMenuBarSync];
 }
 
 -servicesProvider {

@@ -15,7 +15,10 @@
 #   5. sui_status_strip_test      (dynamic width, hit-test/render parity, lock/unlock state)
 #   6. sui_clock_timer_test       (minute-boundary re-arm, clock steps, wake, timezone change)
 #   7. sui_menu_grab_test         (menu title clicks vs inputGrabDismissed race, both orders)
-#   8. sui_render_harness         (12 offscreen PNGs: Modern/Classic x Light/Dark x 1x/1.5x/2x)
+#   8. sui_session_control_test   (loginwindow socket LOGOUT/RESTART/SHUTDOWN replies and errors)
+#   9. sui_confirm_popover_test   (Restart/Shut Down confirmation layout, render, click, keys)
+#  10. ls_recent_items_test       (shared Recent Items store: order, dedup, cap, clear, missing)
+#  11. sui_render_harness         (12 offscreen PNGs: Modern/Classic x Light/Dark x 1x/1.5x/2x)
 
 set -eu
 
@@ -130,6 +133,23 @@ run_test sui_menu_grab_test \
     "$SUI_DIR/SUIMenuGrabState.c" \
     "$TEST_DIR/sui_menu_grab_test.c"
 
+run_test sui_session_control_test \
+    "$SUI_DIR/SUISessionControl.c" \
+    "$TEST_DIR/sui_session_control_test.c"
+
+run_test sui_confirm_popover_test \
+    $HSUI_CORE_SRCS \
+    $COREUI_CAR_SRCS \
+    "$SUI_DIR/Popups/SUIPopoverHost.m" \
+    "$SUI_DIR/Popups/SUIConfirmPopover.m" \
+    "$TEST_DIR/sui_confirm_popover_test.c" \
+    -framework Foundation -framework CoreGraphics -framework CoreText -framework CoreFoundation -framework IOSurface -lz -lm -lpthread
+
+run_test ls_recent_items_test \
+    "$ROOT/Frameworks/CoreServices/LaunchServices/LSRecentItems.c" \
+    "$TEST_DIR/ls_recent_items_test.c" \
+    -framework CoreFoundation
+
 echo "--- [sui_unit_gate] building sui_render_harness ---"
 PLUTO_DIR="$ROOT/Libraries/PlutoSVG"
 PLUTO_OBJ="$OUT_DIR/plutosvg-obj"
@@ -217,4 +237,4 @@ if [ "$RENDER_COUNT" -ne 12 ]; then
     exit 1
 fi
 
-echo "PASS: sui_unit_gate (7/7 SystemUIServer host ASan/UBSan unit tests + 12/12 offscreen renders)"
+echo "PASS: sui_unit_gate (10/10 SystemUIServer host ASan/UBSan unit tests + 12/12 offscreen renders)"

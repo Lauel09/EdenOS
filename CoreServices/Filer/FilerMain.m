@@ -34,10 +34,47 @@
 
 static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
 
+static uint64_t FLMixThemeSig(uint64_t h, uint64_t v) {
+    h ^= v + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+    return h;
+}
+
+static uint64_t FLHashThemePref(uint64_t h, CFStringRef domain, CFStringRef key) {
+    CFPropertyListRef v =
+        CFPreferencesCopyValue(key, domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    uint64_t hv = 0;
+    if (v != NULL) {
+        if (CFGetTypeID(v) == CFBooleanGetTypeID())
+            hv = CFBooleanGetValue((CFBooleanRef)v) ? 2ULL : 1ULL;
+        else
+            hv = (uint64_t)CFHash(v);
+        CFRelease(v);
+    }
+    return FLMixThemeSig(h, hv);
+}
+
+/* Hash every preference that changes Atlas' rendered chrome/colors so the
+ * duplicate Darwin + distributed theme notifications coalesce into one
+ * repaint per switch (#149). */
+static uint64_t FLThemeSignature(void) {
+    CFPreferencesAppSynchronize(kCFPreferencesAnyApplication);
+    CFPreferencesAppSynchronize(CFSTR("org.edenos.Harmony"));
+    uint64_t h = 14695981039346656037ULL;
+    h = FLHashThemePref(h, kCFPreferencesAnyApplication, CFSTR("AppleInterfaceStyle"));
+    h = FLHashThemePref(h, CFSTR("org.edenos.Harmony"), CFSTR("ThemeFamily"));
+    h = FLHashThemePref(h, CFSTR("org.edenos.Harmony"), CFSTR("AccentColor"));
+    h = FLHashThemePref(h, CFSTR("org.edenos.Harmony"), CFSTR("EnableBackdropBlur"));
+    h = FLHashThemePref(h, CFSTR("org.edenos.Harmony"), CFSTR("IncreaseContrast"));
+    h = FLHashThemePref(h, CFSTR("com.apple.universalaccess"), CFSTR("increaseContrast"));
+    return h ? h : 1ULL;
+}
+
 @interface FilerAppDelegate : NSObject <NSApplicationDelegate> {
     int _harmonyNotifyToken;
     atomic_bool _themeRefreshPending;
     BOOL _isApplyingTheme;
+    BOOL _hasLastThemeSig;
+    uint64_t _lastThemeSig;
 }
 @property (nonatomic, strong) NSMutableArray<FLBrowserController *> *controllers;
 @property (nonatomic, copy, nullable) NSString *initialPath;
@@ -55,6 +92,8 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
         _harmonyNotifyToken = -1;
         atomic_init(&_themeRefreshPending, false);
         _isApplyingTheme = NO;
+        _hasLastThemeSig = NO;
+        _lastThemeSig = 0;
     }
     return self;
 }
@@ -349,6 +388,22 @@ static NSString *const FLControlNotification = @"com.edenos.Filer.Control";
     id styleObj = info[@"AppleInterfaceStyle"];
     if ([styleObj isKindOfClass:[NSString class]]) {
         dark = ([(NSString *)styleObj caseInsensitiveCompare:@"Dark"] == NSOrderedSame);
+    }
+    uint64_t sig = FLThemeSignature();
+    if ([styleObj isKindOfClass:[NSString class]])
+        sig = FLMixThemeSig(sig, (uint64_t)[styleObj hash]);
+    if (_hasLastThemeSig && sig == _lastThemeSig) {
+        _isApplyingTheme = NO;
+        return;
+    }
+    _lastThemeSig = sig;
+    _hasLastThemeSig = YES;
+    {
+        SEL refSel = NSSelectorFromString(@"_refreshSystemAppearance");
+        if ([NSAppearance respondsToSelector:refSel]) {
+            ((void (*)(id, SEL))[(id)[NSAppearance class] methodForSelector:refSel])(
+                [NSAppearance class], refSel);
+        }
     }
     FLApplyAppearance(dark, nil);
     for (FLBrowserController *c in [self.controllers copy]) {

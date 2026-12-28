@@ -23,6 +23,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 static BOOL _usesUserKeyEquivalents=NO;
 static const char kEdenNSMenuItemIdentifierKey = 0;
+static const char kEdenNSMenuItemAXTitleKey = 0;
+static const char kEdenNSMenuItemAXLabelKey = 0;
+static const char kEdenNSMenuItemAXHelpKey = 0;
+static const char kEdenNSMenuItemAXIdentifierKey = 0;
+static const char kEdenNSMenuItemAXRoleKey = 0;
+static const char kEdenNSMenuItemAXRoleDescriptionKey = 0;
+static const char kEdenNSMenuItemAXValueKey = 0;
 
 +(BOOL)usesUserKeyEquivalents {
    return _usesUserKeyEquivalents;
@@ -100,7 +107,7 @@ static const char kEdenNSMenuItemIdentifierKey = 0;
    _mnemonic=@"";
    _mnemonicLocation=0;
    _submenu=nil;
-   _tag=-1;
+   _tag=0;
    _indentationLevel = 0;
    _enabled=YES;
    _hidden=NO;
@@ -110,6 +117,10 @@ static const char kEdenNSMenuItemIdentifierKey = 0;
    _state=0;
 
    return self;
+}
+
+-init {
+   return [self initWithTitle:@"NSMenuItem" action:NULL keyEquivalent:@""];
 }
 
 -(void)dealloc {
@@ -165,6 +176,72 @@ static const char kEdenNSMenuItemIdentifierKey = 0;
       OBJC_ASSOCIATION_COPY_NONATOMIC);
 }
 
+-(NSString *)accessibilityTitle {
+   NSString *val = objc_getAssociatedObject(self, &kEdenNSMenuItemAXTitleKey);
+   return val != nil ? val : _title;
+}
+
+-(void)setAccessibilityTitle:(NSString *)title {
+   objc_setAssociatedObject(self, &kEdenNSMenuItemAXTitleKey, title,
+      OBJC_ASSOCIATION_COPY_NONATOMIC);
+}
+
+-(NSString *)accessibilityLabel {
+   return objc_getAssociatedObject(self, &kEdenNSMenuItemAXLabelKey);
+}
+
+-(void)setAccessibilityLabel:(NSString *)label {
+   objc_setAssociatedObject(self, &kEdenNSMenuItemAXLabelKey, label,
+      OBJC_ASSOCIATION_COPY_NONATOMIC);
+}
+
+-(NSString *)accessibilityHelp {
+   NSString *val = objc_getAssociatedObject(self, &kEdenNSMenuItemAXHelpKey);
+   return val != nil ? val : _toolTip;
+}
+
+-(void)setAccessibilityHelp:(NSString *)help {
+   objc_setAssociatedObject(self, &kEdenNSMenuItemAXHelpKey, help,
+      OBJC_ASSOCIATION_COPY_NONATOMIC);
+}
+
+-(NSString *)accessibilityIdentifier {
+   NSString *val = objc_getAssociatedObject(self, &kEdenNSMenuItemAXIdentifierKey);
+   return val != nil ? val : [self identifier];
+}
+
+-(void)setAccessibilityIdentifier:(NSString *)identifier {
+   objc_setAssociatedObject(self, &kEdenNSMenuItemAXIdentifierKey, identifier,
+      OBJC_ASSOCIATION_COPY_NONATOMIC);
+}
+
+-(NSString *)accessibilityRole {
+   return objc_getAssociatedObject(self, &kEdenNSMenuItemAXRoleKey);
+}
+
+-(void)setAccessibilityRole:(NSString *)role {
+   objc_setAssociatedObject(self, &kEdenNSMenuItemAXRoleKey, role,
+      OBJC_ASSOCIATION_COPY_NONATOMIC);
+}
+
+-(NSString *)accessibilityRoleDescription {
+   return objc_getAssociatedObject(self, &kEdenNSMenuItemAXRoleDescriptionKey);
+}
+
+-(void)setAccessibilityRoleDescription:(NSString *)description {
+   objc_setAssociatedObject(self, &kEdenNSMenuItemAXRoleDescriptionKey, description,
+      OBJC_ASSOCIATION_COPY_NONATOMIC);
+}
+
+-(id)accessibilityValue {
+   return objc_getAssociatedObject(self, &kEdenNSMenuItemAXValueKey);
+}
+
+-(void)setAccessibilityValue:(id)value {
+   objc_setAssociatedObject(self, &kEdenNSMenuItemAXValueKey, value,
+      OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
 -(NSMenu *)menu {
    return _menu;
 }
@@ -186,7 +263,7 @@ static const char kEdenNSMenuItemIdentifierKey = 0;
    return _mnemonic;
 }
 
--(unsigned)mnemonicLocation {
+-(NSUInteger)mnemonicLocation {
    return _mnemonicLocation;
 }
 
@@ -304,6 +381,7 @@ static const char kEdenNSMenuItemIdentifierKey = 0;
     title=[title copy];
     [_title release];
     _title=title;
+    if (_menu != nil) [_menu itemChanged:self];
 }
 
 -(void)setAttributedTitle:(NSAttributedString *)title {
@@ -319,7 +397,7 @@ static const char kEdenNSMenuItemIdentifierKey = 0;
    _mnemonic=mnemonic;
 }
 
--(void)setMnemonicLocation:(unsigned)location {
+-(void)setMnemonicLocation:(NSUInteger)location {
    _mnemonicLocation=location;
 }
 
@@ -341,17 +419,24 @@ static const char kEdenNSMenuItemIdentifierKey = 0;
 }
 
 -(void)setState:(NSInteger)state {
-    _state = state;
+    if (_state != state) {
+        _state = state;
+        if (_menu != nil) [_menu itemChanged:self];
+    }
 }
 
 -(void)setKeyEquivalent:(NSString *)keyEquivalent {
    keyEquivalent=[keyEquivalent copy];
    [_keyEquivalent release];
    _keyEquivalent=keyEquivalent;
+   if (_menu != nil) [_menu itemChanged:self];
 }
 
 -(void)setKeyEquivalentModifierMask:(NSEventModifierFlags)mask {
-   _keyEquivalentModifierMask=mask;
+   if (_keyEquivalentModifierMask != mask) {
+       _keyEquivalentModifierMask=mask;
+       if (_menu != nil) [_menu itemChanged:self];
+   }
 }
 
 -(void)setImage:(NSImage *)image {
@@ -401,14 +486,21 @@ static const char kEdenNSMenuItemIdentifierKey = 0;
      _action=NULL;
    }
    [oldSubmenu release];
+   if (_menu != nil) [_menu itemChanged:self];
 }
 
 -(void)setEnabled:(BOOL)flag {
-   _enabled=flag;
+   if (_enabled != flag) {
+       _enabled=flag;
+       if (_menu != nil) [_menu itemChanged:self];
+   }
 }
 
 -(void)setHidden:(BOOL)flag {
-   _hidden=flag;
+   if (_hidden != flag) {
+       _hidden=flag;
+       if (_menu != nil) [_menu itemChanged:self];
+   }
 }
 
 +(NSDictionary *)keyNames {

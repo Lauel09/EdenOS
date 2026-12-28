@@ -27,7 +27,7 @@
 
 @class NSColor;
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSCompositingOperation) {
     NSCompositeClear,
     NSCompositeCopy,
     NSCompositeSourceOver,
@@ -57,25 +57,25 @@ typedef enum {
     NSCompositingOperationPlusDarker = NSCompositePlusDarker,
     NSCompositingOperationHighlight = NSCompositeHighlight,
     NSCompositingOperationPlusLighter = NSCompositePlusLighter
-} NSCompositingOperation;
+};
 
-typedef enum {
+typedef NS_ENUM(NSInteger, NSWindowOrderingMode) {
     NSWindowBelow = -1,
     NSWindowOut = 0,
     NSWindowAbove = 1
-} NSWindowOrderingMode;
+};
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSFocusRingPlacement) {
     NSFocusRingOnly,
     NSFocusRingBelow,
     NSFocusRingAbove
-} NSFocusRingPlacement;
+};
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSFocusRingType) {
     NSFocusRingTypeDefault,
     NSFocusRingTypeNone,
     NSFocusRingTypeExterior
-} NSFocusRingType;
+};
 
 typedef enum NSDisplayGamut : NSInteger {
     NSDisplayGamutSRGB = 1,
@@ -88,10 +88,10 @@ enum {
 };
 typedef NSUInteger NSAnimationEffect;
 
-APPKIT_EXPORT const float NSBlack;
-APPKIT_EXPORT const float NSDarkGray;
-APPKIT_EXPORT const float NSLightGray;
-APPKIT_EXPORT const float NSWhite;
+APPKIT_EXPORT const CGFloat NSBlack;
+APPKIT_EXPORT const CGFloat NSDarkGray;
+APPKIT_EXPORT const CGFloat NSLightGray;
+APPKIT_EXPORT const CGFloat NSWhite;
 
 typedef NSString * NSColorSpaceName;
 APPKIT_EXPORT NSString *const NSDeviceBlackColorSpace; // deprecated from 10.6

@@ -18,6 +18,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import "NSMenuView.h"
 #import "NSMenuBarView.h"
 #import <objc/runtime.h>
+#include <eden/HarmonyMetrics.h>
 
 NSString *const NSMenuDidEndTrackingNotification = @"NSMenuDidEndTrackingNotification";
 NSString *const NSMenuDidChangeItemNotification = @"NSMenuDidChangeItemNotification";
@@ -55,6 +56,9 @@ static const char kEdenNSMenuIdentifierKey = 0;
     _name=[[keyed decodeObjectForKey:@"NSName"] copy];
     
     _itemArray=[[NSMutableArray alloc] initWithArray:[keyed decodeObjectForKey:@"NSMenuItems"]];
+    for (NSMenuItem *item in _itemArray) {
+       [item _setMenu:self];
+    }
     _autoenablesItems=![keyed decodeBoolForKey:@"NSNoAutoenable"];    
     NSString *identifier = [keyed decodeObjectForKey:@"NSMenuIdentifier"];
     if (identifier != nil)
@@ -143,8 +147,12 @@ static const char kEdenNSMenuIdentifierKey = 0;
 -(void)_setItemArray:itemArray {
 	if(_itemArray!=itemArray)
 	{
+		NSMutableArray *copy = [[NSMutableArray alloc] initWithArray:(itemArray ? itemArray : [NSArray array])];
+		for (NSMenuItem *item in copy) {
+			[item performSelector:@selector(_setMenu:) withObject:self];
+		}
 		[_itemArray release];
-		_itemArray=[itemArray retain];
+		_itemArray=copy;
 	}
 }
 
@@ -258,9 +266,32 @@ static const char kEdenNSMenuIdentifierKey = 0;
    _autoenablesItems=flag;
 }
 
+-(BOOL)_belongsToMainMenu {
+   if (NSApp == nil)
+      return NO;
+   NSMenu *mainMenu = [NSApp mainMenu];
+   if (mainMenu == nil)
+      return NO;
+   NSMenu *cur = self;
+   int guard = 0;
+   while (cur != nil && guard++ < 32) {
+      if (cur == mainMenu)
+         return YES;
+      cur = [cur supermenu];
+   }
+   return NO;
+}
+
+-(void)_notifyMainMenuChanged {
+   if ([self _belongsToMainMenu] && [NSApp respondsToSelector:@selector(_scheduleMenuBarSync)]) {
+      [NSApp performSelector:@selector(_scheduleMenuBarSync)];
+   }
+}
+
 -(void)addItem:(NSMenuItem *)item {
    [item performSelector:@selector(_setMenu:) withObject:self];
    [_itemArray addObject:item];
+   [self _notifyMainMenuChanged];
 }
 
 -(NSMenuItem *)addItemWithTitle:(NSString *)title action:(SEL)action keyEquivalent:(NSString *)keyEquivalent {
@@ -279,6 +310,7 @@ static const char kEdenNSMenuIdentifierKey = 0;
 -(void)removeItem:(NSMenuItem *)item {
    [item performSelector:@selector(_setMenu:) withObject:nil];
    [_itemArray removeObjectIdenticalTo:item];
+   [self _notifyMainMenuChanged];
 }
 
 -(void)removeItemAtIndex:(NSInteger)index {
@@ -288,6 +320,7 @@ static const char kEdenNSMenuIdentifierKey = 0;
 -(void)insertItem:(NSMenuItem *)item atIndex:(NSInteger)index {
    [item performSelector:@selector(_setMenu:) withObject:self];
    [_itemArray insertObject:item atIndex:index];
+   [self _notifyMainMenuChanged];
 }
 
 -(NSMenuItem *)insertItemWithTitle:(NSString *)title action:(SEL)action keyEquivalent:(NSString *)keyEquivalent atIndex:(NSInteger)index {
@@ -300,6 +333,7 @@ static const char kEdenNSMenuIdentifierKey = 0;
 
 -(void)setSubmenu:(NSMenu *)submenu forItem:(NSMenuItem *)item {
    [item setSubmenu:submenu];
+   [self _notifyMainMenuChanged];
 }
 
 -(void)submenuAction:(id)sender {
@@ -307,6 +341,11 @@ static const char kEdenNSMenuIdentifierKey = 0;
 }
 
 BOOL itemIsEnabled(NSMenuItem *item) {
+    if ([item isSeparatorItem])
+        return NO;
+    if ([item hasSubmenu] && ([item action] == NULL || [item action] == @selector(submenuAction:)))
+        return YES;
+
     BOOL enabled=NO;
     
     if([item action]!=NULL){
@@ -326,6 +365,27 @@ BOOL itemIsEnabled(NSMenuItem *item) {
     } 
 
     return enabled;
+}
+
+-(void)_updateDirectItemsOnly {
+    if ([_delegate respondsToSelector:@selector(menuNeedsUpdate:)]) {
+        [_delegate menuNeedsUpdate:self];
+    }
+    if ([_delegate respondsToSelector:@selector(menuWillOpen:)]) {
+        [_delegate menuWillOpen:self];
+    }
+
+    NSInteger i,count=[_itemArray count];
+    for(i=0;i<count;i++){
+        NSMenuItem *item=[_itemArray objectAtIndex:i];
+        if(_autoenablesItems){
+            BOOL enabled = itemIsEnabled(item) ? YES : NO;
+            BOOL currentlyEnabled = [item isEnabled] ? YES : NO;
+            if(enabled!=currentlyEnabled && ![item _binderForBinding:@"enabled" create:NO]){
+                [item setEnabled:enabled];
+            }
+        }
+    }
 }
 
 -(void)update {
@@ -363,6 +423,7 @@ BOOL itemIsEnabled(NSMenuItem *item) {
     [[NSNotificationCenter defaultCenter] postNotificationName:NSMenuDidChangeItemNotification
                                                         object:self
                                                       userInfo:info];
+    [self _notifyMainMenuChanged];
 }
 
 -(BOOL)_sendActionForMenuItem:(NSMenuItem *)item {
@@ -492,7 +553,7 @@ BOOL itemIsEnabled(NSMenuItem *item) {
 
 -(CGFloat)menuBarHeight {
    if([NSApp mainMenu]==self)
-    return 24.0;
+    return HM_MENUBAR_HEIGHT_PT;
    return 0.0;
 }
 
@@ -647,11 +708,11 @@ static BOOL _menuBarVisible=YES;
     return NO;
 
    NSMenuBarView *barView=[[[NSMenuBarView alloc] initWithMenu:self] autorelease];
-   [barView setFrameSize:NSMakeSize([[NSScreen mainScreen] frame].size.width, 24.0)];
+   [barView setFrameSize:NSMakeSize([[NSScreen mainScreen] frame].size.width, HM_MENUBAR_HEIGHT_PT)];
    NSRect itemRect=[barView rectForMenuAtIndex:index];
    CGFloat screenHeight=[[NSScreen mainScreen] frame].size.height;
    [window setFrameTopLeftPoint:NSMakePoint(NSMinX(itemRect)+4.0,
-                                            screenHeight-24.0)];
+                                            screenHeight-HM_MENUBAR_HEIGHT_PT)];
    [window orderFront:nil];
    return [submenu _trackWindow:window];
 }

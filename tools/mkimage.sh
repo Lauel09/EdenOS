@@ -594,6 +594,16 @@ stage_minimal_root() {
     # production root volume.  Leaving org.eden.d16ws-app in a real image
     # launches WindowServer and its D16 crash pollutes the boot verdict.
     rm -f "$STAGE/root/System/Library/LaunchDaemons"/org.eden.d16ws*.plist
+    if [ -d "$STAGE/root/System/Library/Frameworks/AppKit.framework" ] && \
+       [ ! -s "$STAGE/root/System/Library/CoreServices/SystemAppearance.bundle/Contents/Resources/HarmonyTheme.car" ]; then
+        die "HarmonyTheme.car missing from staged desktop root (run tools/build-harmony-theme.py --arch $ARCH)"
+    fi
+    if [ -d "$STAGE/root/System/Applications/Pulse.app" ]; then
+        if [ ! -x "$STAGE/root/usr/libexec/eden-sysmond" ] || \
+           [ ! -s "$STAGE/root/System/Library/LaunchDaemons/org.edenos.sysmond.plist" ]; then
+            die "eden-sysmond or org.edenos.sysmond.plist missing from staged desktop root"
+        fi
+    fi
 }
 
 
@@ -611,6 +621,14 @@ stage_root() {
         mkdir -p "$STAGE/root"
         cp -R "$_root_real/." "$STAGE/root/" || die "failed to copy $ROOT_DIR"
     fi
+    # macOS clonefile/cp strips setuid/setgid bits; restore them so setuid
+    # utilities (su, etc.) remain privileged inside the built image.
+    (cd "$_root_real" && find . -perm -4000 -print) | while IFS= read -r _sp; do
+        chmod u+s "$STAGE/root/$_sp" 2>/dev/null || true
+    done
+    (cd "$_root_real" && find . -perm -2000 -print) | while IFS= read -r _sp; do
+        chmod g+s "$STAGE/root/$_sp" 2>/dev/null || true
+    done
     if [ "$REAL" = 1 ]; then stage_minimal_root; fi
     if [ -n "$KERNEL" ]; then
         [ -f "$KERNEL" ] || die "kernel not found: $KERNEL"

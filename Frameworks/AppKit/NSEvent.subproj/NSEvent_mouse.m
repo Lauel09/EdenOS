@@ -25,7 +25,7 @@ static NSInteger _defaultButtonNumberForMouseType(NSEventType type) {
 
 @implementation NSEvent_mouse
 
--initWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(unsigned)modifierFlags window:(NSWindow *)window clickCount:(int)clickCount deltaX:(float)deltaX deltaY:(float)deltaY {
+-initWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(NSEventModifierFlags)modifierFlags window:(NSWindow *)window clickCount:(NSInteger)clickCount deltaX:(CGFloat)deltaX deltaY:(CGFloat)deltaY {
         self = [super initWithType:type location:location modifierFlags:modifierFlags window:window];
         if (self != nil) {
                 _clickCount = clickCount;
@@ -36,7 +36,7 @@ static NSInteger _defaultButtonNumberForMouseType(NSEventType type) {
         return self;
 }
 
-- (int)clickCount {
+- (NSInteger)clickCount {
         return _clickCount;
 }
 
@@ -44,7 +44,7 @@ static NSInteger _defaultButtonNumberForMouseType(NSEventType type) {
         return _buttonNumber;
 }
 
--initWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(unsigned)modifierFlags window:(NSWindow *)window deltaY:(float)deltaY {
+-initWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(NSEventModifierFlags)modifierFlags window:(NSWindow *)window deltaY:(CGFloat)deltaY {
         self = [super initWithType:type location:location modifierFlags:modifierFlags window:window];
         if (self != nil) {
                 _deltaY = deltaY;
@@ -76,20 +76,20 @@ static NSInteger _defaultButtonNumberForMouseType(NSEventType type) {
     _timestamp=timestamp;
     _windowNumber=windowNumber;
     _buttonNumber=0;
-    _clickCount=(int)clickCount;
+    _clickCount=clickCount;
    }
    return self;
 }
 
-- (float)deltaX {
+- (CGFloat)deltaX {
         return _deltaX;
 }
 
-- (float)deltaY {
+- (CGFloat)deltaY {
         return _deltaY;
 }
 
--(float)deltaZ {
+-(CGFloat)deltaZ {
         return 0.0;
 }
 
@@ -155,3 +155,78 @@ static NSInteger _defaultButtonNumberForMouseType(NSEventType type) {
 
 
 @end
+
+@implementation NSEvent_scroll
+
+- initWithLocation:(NSPoint)location
+     modifierFlags:(NSUInteger)flags
+            window:(NSWindow *)window
+            deltaX:(CGFloat)deltaX
+            deltaY:(CGFloat)deltaY
+    scrollingDeltaX:(CGFloat)scrollingDeltaX
+    scrollingDeltaY:(CGFloat)scrollingDeltaY
+   preciseScrolling:(BOOL)precise
+             phase:(NSEventPhase)phase
+     momentumPhase:(NSEventPhase)momentumPhase
+ directionInverted:(BOOL)directionInverted {
+    self = [super initWithType:NSScrollWheel
+                      location:location
+                 modifierFlags:flags
+                        window:window
+                    clickCount:0
+                        deltaX:deltaX
+                        deltaY:deltaY];
+    if (self != nil) {
+        _scrollingDeltaX = scrollingDeltaX;
+        _scrollingDeltaY = scrollingDeltaY;
+        _hasPreciseScrollingDeltas = precise;
+        _scrollPhase = phase;
+        _scrollMomentumPhase = momentumPhase;
+        _directionInvertedFromDevice = directionInverted;
+    }
+    return self;
+}
+
+- (BOOL)hasPreciseScrollingDeltas {
+    return _hasPreciseScrollingDeltas;
+}
+
+- (double)scrollingDeltaX {
+    return _scrollingDeltaX;
+}
+
+- (double)scrollingDeltaY {
+    return _scrollingDeltaY;
+}
+
+- (NSEventPhase)phase {
+    return _scrollPhase;
+}
+
+- (NSEventPhase)momentumPhase {
+    return _scrollMomentumPhase;
+}
+
+- (BOOL)isDirectionInvertedFromDevice {
+    return _directionInvertedFromDevice;
+}
+
+@end
+
+NSEvent *EdenNSEventCreateScrollEvent(NSPoint location, NSUInteger modifierFlags, NSWindow *window,
+                                       CGFloat deltaX, CGFloat deltaY, CGFloat scrollingDeltaX,
+                                       CGFloat scrollingDeltaY, BOOL precise, NSEventPhase phase,
+                                       NSEventPhase momentumPhase, BOOL directionInverted) {
+    NSEvent_scroll *event = [[NSEvent_scroll alloc] initWithLocation:location
+                                                       modifierFlags:modifierFlags
+                                                              window:window
+                                                              deltaX:deltaX
+                                                              deltaY:deltaY
+                                                      scrollingDeltaX:scrollingDeltaX
+                                                      scrollingDeltaY:scrollingDeltaY
+                                                     preciseScrolling:precise
+                                                               phase:phase
+                                                       momentumPhase:momentumPhase
+                                                    directionInverted:directionInverted];
+    return [event autorelease];
+}

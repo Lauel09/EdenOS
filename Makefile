@@ -343,6 +343,10 @@ liblzma: ${_DEP_LIBRARIES}
 # framework after it has been installed into the sysroot.
 Frameworks: ${_DEP_LIBRARIES} ${_DEP_LIBLZMA}
 
+# Post-link CoreFoundation ObjC class re-exports from Foundation (wired in CMake after Foundation).
+cf-class-reexports:
+	${MAKE} -C ${.CURDIR}/Frameworks/CoreFoundation CF_CLASS_REEXPORTS=yes cf-class-reexports
+
 TARGET_CLANG ?= ${TOOLS}/clang --target=${CpuArch}-apple-darwin
 
 CFTEST_SRC = ${ROOT_SOURCE_DIR}/tools/tests/cftest.c

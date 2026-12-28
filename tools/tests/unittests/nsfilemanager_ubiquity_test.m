@@ -14,6 +14,7 @@
 
 #import <Foundation/Foundation.h>
 #include <stdio.h>
+#include <unistd.h>
 
 static int g_checks = 0;
 static int g_fails = 0;
@@ -63,6 +64,32 @@ int main(void) {
         }
         check_bool("fresh_call_no_exception", !freshThrew);
         check_bool("fresh_token_is_nil", !freshThrew && freshToken == nil);
+
+        check_bool("responds_isUbiquitousItemAtURL",
+                   [fm respondsToSelector:@selector(isUbiquitousItemAtURL:)]);
+        check_bool("tmp_not_ubiquitous",
+                   ![fm isUbiquitousItemAtURL:[NSURL fileURLWithPath:@"/tmp"]]);
+
+        NSString *immPath = [NSString stringWithFormat:@"/tmp/eden-fm-immutable-%d", (int)getpid()];
+        [fm removeItemAtPath:immPath error:nil];
+        check_bool("immutable_file_created", [fm createFileAtPath:immPath
+                                                         contents:[NSData data]
+                                                       attributes:nil]);
+        check_bool("immutable_set_ok",
+                   [fm setAttributes:@{NSFileImmutable : [NSNumber numberWithBool:YES]}
+                        ofItemAtPath:immPath
+                               error:NULL]);
+        NSDictionary *immAttrs = [fm attributesOfItemAtPath:immPath error:nil];
+        check_bool("immutable_attribute_reads_yes",
+                   [[immAttrs objectForKey:NSFileImmutable] boolValue]);
+        check_bool("immutable_clear_ok",
+                   [fm setAttributes:@{NSFileImmutable : [NSNumber numberWithBool:NO]}
+                        ofItemAtPath:immPath
+                               error:NULL]);
+        immAttrs = [fm attributesOfItemAtPath:immPath error:nil];
+        check_bool("immutable_attribute_reads_no",
+                   ![[immAttrs objectForKey:NSFileImmutable] boolValue]);
+        [fm removeItemAtPath:immPath error:nil];
 
         printf("CHECKS=%d\n", g_checks);
         printf("FAILS=%d\n", g_fails);

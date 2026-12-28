@@ -386,6 +386,176 @@ int main(void) {
         check_int("tab_selected_index_preserved", (long)tvc.selectedTabViewItemIndex, 1);
         check_int("tab_selected_item_preserved",
                   [tvc.tabView selectedTabViewItem] == tabItem2 ? 1 : 0, 1);
+
+        /* Modern AppKit/CotEditor startup compatibility checks */
+        NSMenuItem *defaultItem = [[NSMenuItem alloc] initWithTitle:@"x"
+                                                             action:nil
+                                                      keyEquivalent:@""];
+        check_int("menuitem_default_tag", (long)[defaultItem tag], 0);
+
+        NSMenu *mutableMenu = [[NSMenu alloc] initWithTitle:@"m"];
+        NSMenuItem *itemA = [[NSMenuItem alloc] initWithTitle:@"a" action:nil keyEquivalent:@""];
+        NSMenuItem *itemB = [[NSMenuItem alloc] initWithTitle:@"b" action:nil keyEquivalent:@""];
+        [mutableMenu setItemArray:@[ itemA, itemB ]];
+        check_int("menu_setitemarray_count", (long)[mutableMenu numberOfItems], 2);
+        NSMenuItem *itemC = [[NSMenuItem alloc] initWithTitle:@"c" action:nil keyEquivalent:@""];
+        [mutableMenu insertItem:itemC atIndex:1];
+        check_int("menu_insert_after_setitemarray", (long)[mutableMenu numberOfItems], 3);
+        check_int("menu_insert_preserves_item", [mutableMenu itemAtIndex:1] == itemC ? 1 : 0, 1);
+        check_int("menu_insert_sets_menu", [itemC menu] == mutableMenu ? 1 : 0, 1);
+
+        NSSplitViewItem *splitItem = [NSSplitViewItem splitViewItemWithViewController:tabVC1];
+        NSSplitViewItemAccessoryViewController *accessory =
+            [[NSSplitViewItemAccessoryViewController alloc] init];
+        [splitItem addBottomAlignedAccessoryViewController:accessory];
+        check_int("split_bottom_accessory_add",
+                  (long)[[splitItem bottomAlignedAccessoryViewControllers] count], 1);
+        [splitItem insertBottomAlignedAccessoryViewController:accessory atIndex:0];
+        check_int("split_bottom_accessory_insert",
+                  (long)[[splitItem bottomAlignedAccessoryViewControllers] count], 2);
+        [splitItem removeBottomAlignedAccessoryViewControllerAtIndex:0];
+        check_int("split_bottom_accessory_remove",
+                  (long)[[splitItem bottomAlignedAccessoryViewControllers] count], 1);
+
+        NSLayoutManager *modernLM = [[NSLayoutManager alloc] init];
+        check_int(
+            "lm_responds_invalidate_new",
+            [modernLM
+                respondsToSelector:@selector(
+                                       invalidateLayoutForCharacterRange:actualCharacterRange:)]
+                ? 1
+                : 0,
+            1);
+        check_int("lm_responds_ensure_layout_range",
+                  [modernLM respondsToSelector:@selector(ensureLayoutForCharacterRange:)] ? 1 : 0,
+                  1);
+        check_int("lm_responds_ensure_glyphs_range",
+                  [modernLM respondsToSelector:@selector(ensureGlyphsForGlyphRange:)] ? 1 : 0, 1);
+        check_int(
+            "lm_responds_ensure_bounding_rect",
+            [modernLM respondsToSelector:@selector(ensureLayoutForBoundingRect:inTextContainer:)]
+                ? 1
+                : 0,
+            1);
+        NSRange actualInvalidated = NSMakeRange(0, 0);
+        [modernLM invalidateLayoutForCharacterRange:NSMakeRange(0, 0)
+                               actualCharacterRange:&actualInvalidated];
+        check_int("lm_invalidate_new_callable", 1, 1);
+
+        NSClipView *clipView = [[NSClipView alloc] init];
+        clipView.contentInsets = NSEdgeInsetsMake(2, 3, 4, 5);
+        NSEdgeInsets clipInsets = clipView.contentInsets;
+        check_int("clipview_content_insets",
+                  (clipInsets.top == 2 && clipInsets.left == 3 && clipInsets.bottom == 4 &&
+                   clipInsets.right == 5)
+                      ? 1
+                      : 0,
+                  1);
+        check_int("clipview_auto_insets_default",
+                  clipView.automaticallyAdjustsContentInsets ? 1 : 0, 1);
+
+        NSView *axView = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 10, 10)];
+        [axView setAccessibilityElement:YES];
+        check_int("axview_element_yes", [axView isAccessibilityElement] ? 1 : 0, 1);
+        [axView setAccessibilityElement:NO];
+        check_int("axview_element_no", [axView isAccessibilityElement] ? 1 : 0, 0);
+        [axView setAccessibilityLabel:@"ProbeLabel"];
+        check_str("axview_label_roundtrip", [axView accessibilityLabel], "ProbeLabel");
+
+        check_int(
+            "touchbar_class_set_selector",
+            [NSTouchBar respondsToSelector:@selector(setAutomaticCustomizeTouchBarMenuItemEnabled:)]
+                ? 1
+                : 0,
+            1);
+        check_int(
+            "touchbar_class_get_selector",
+            [NSTouchBar respondsToSelector:@selector(isAutomaticCustomizeTouchBarMenuItemEnabled)]
+                ? 1
+                : 0,
+            1);
+
+        NSFileManager *fm = [NSFileManager defaultManager];
+        check_int("fm_ubiquity_url_selector",
+                  [fm respondsToSelector:@selector(URLForUbiquityContainerIdentifier:)] ? 1 : 0, 1);
+        check_int("fm_ubiquity_url_nil", [fm URLForUbiquityContainerIdentifier:nil] == nil ? 1 : 0,
+                  1);
+        check_int("fm_ubiquity_token_nil", [fm ubiquityIdentityToken] == nil ? 1 : 0, 1);
+
+        NSDocument *doc = [[NSDocument alloc] init];
+        check_int("nsdocument_objectSpecifier_selector",
+                  [doc respondsToSelector:@selector(objectSpecifier)] ? 1 : 0, 1);
+        check_int("nsdocument_restorable_selector",
+                  [doc respondsToSelector:@selector(invalidateRestorableState)] ? 1 : 0, 1);
+
+        /* Text layout, accessibility and immutable attribute behavior */
+        NSTextStorage *layoutStorage = [[NSTextStorage alloc] initWithString:@"abc\ndef"];
+        NSLayoutManager *layoutMgr = [[NSLayoutManager alloc] init];
+        NSTextContainer *layoutContainer =
+            [[NSTextContainer alloc] initWithContainerSize:NSMakeSize(100, 100)];
+        [layoutMgr addTextContainer:layoutContainer];
+        [layoutStorage addLayoutManager:layoutMgr];
+        check_int("lm_layout_options_zero", (long)[layoutMgr layoutOptions], 0);
+        [layoutMgr ensureLayoutForCharacterRange:NSMakeRange(0, [layoutStorage length])];
+        check_int("lm_ensure_glyphs_count", [layoutMgr numberOfGlyphs] > 0 ? 1 : 0, 1);
+
+        NSTextView *layoutTextView = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+        [layoutTextView setString:@"abc\ndef"];
+        check_int("textview_baseline_delta_zero",
+                  [layoutTextView baselineDeltaForCharacterAtIndex:0] == 0.0 ? 1 : 0, 1);
+        [layoutTextView setBaseWritingDirection:NSWritingDirectionRightToLeft];
+        check_int("textview_base_direction_rtl", (long)[layoutTextView baseWritingDirection],
+                  NSWritingDirectionRightToLeft);
+        [layoutTextView setContinuousSpellCheckingEnabled:YES];
+        [layoutTextView setGrammarCheckingEnabled:YES];
+        [layoutTextView setAutomaticSpellingCorrectionEnabled:YES];
+        check_int("textview_text_flags_yes",
+                  ([layoutTextView isContinuousSpellCheckingEnabled] &&
+                   [layoutTextView isGrammarCheckingEnabled] &&
+                   [layoutTextView isAutomaticSpellingCorrectionEnabled])
+                      ? 1
+                      : 0,
+                  1);
+        [layoutTextView setContinuousSpellCheckingEnabled:NO];
+        [layoutTextView setGrammarCheckingEnabled:NO];
+        [layoutTextView setAutomaticSpellingCorrectionEnabled:NO];
+        check_int("textview_text_flags_no",
+                  (![layoutTextView isContinuousSpellCheckingEnabled] &&
+                   ![layoutTextView isGrammarCheckingEnabled] &&
+                   ![layoutTextView isAutomaticSpellingCorrectionEnabled])
+                      ? 1
+                      : 0,
+                  1);
+        check_int("ax_selector_allowed",
+                  [layoutTextView isAccessibilitySelectorAllowed:@selector(accessibilityLabel)] ? 1
+                                                                                                : 0,
+                  1);
+        check_str("ax_string_for_range",
+                  [layoutTextView accessibilityStringForRange:NSMakeRange(0, 3)], "abc");
+        check_int("ax_line_for_index", (long)[layoutTextView accessibilityLineForIndex:5], 1);
+        NSRange axLineRange = [layoutTextView accessibilityRangeForLine:1];
+        check_int("ax_range_for_line",
+                  (axLineRange.location == 4 && axLineRange.length == 3) ? 1 : 0, 1);
+        NSAttributedString *axAttr =
+            [layoutTextView accessibilityAttributedStringForRange:NSMakeRange(0, 3)];
+        check_str("ax_attributed_range", [axAttr string], "abc");
+        check_int("ax_rtf_nonempty",
+                  [[layoutTextView accessibilityRTFForRange:NSMakeRange(0, 3)] length] > 0 ? 1 : 0,
+                  1);
+        NSTableView *axTable = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+        NSTableColumn *axColumn = [[NSTableColumn alloc] initWithIdentifier:@"c"];
+        [axTable addTableColumn:axColumn];
+        check_int("ax_cell_out_of_range_nil",
+                  [axTable accessibilityCellForColumn:0 row:0] == nil ? 1 : 0, 1);
+
+        NSSpellChecker *spell = [NSSpellChecker sharedSpellChecker];
+        [spell unlearnWord:@"Zqxjword"];
+        check_int("spell_initial_unlearned", [spell hasLearnedWord:@"Zqxjword"] ? 1 : 0, 0);
+        [spell learnWord:@"Zqxjword"];
+        check_int("spell_learned", [spell hasLearnedWord:@"Zqxjword"] ? 1 : 0, 1);
+        check_int("spell_learned_case_insensitive", [spell hasLearnedWord:@"zqxjword"] ? 1 : 0, 1);
+        [spell unlearnWord:@"Zqxjword"];
+        check_int("spell_unlearned", [spell hasLearnedWord:@"Zqxjword"] ? 1 : 0, 0);
     }
 
     printf("CHECKS=%d\n", g_checks);

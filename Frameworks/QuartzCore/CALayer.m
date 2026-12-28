@@ -1,4 +1,8 @@
 #import <QuartzCore/CALayer.h>
+#import <Foundation/NSRunLoop.h>
+#import <Foundation/NSThread.h>
+#import <objc/message.h>
+#import <objc/runtime.h>
 #import <QuartzCore/CAAnimation.h>
 #import <QuartzCore/CALayerContext.h>
 #import <QuartzCore/CATransaction.h>
@@ -29,6 +33,191 @@ static BOOL CATransform3DIsAffineTransform(CATransform3D t) {
    return t.m13==0 && t.m14==0 && t.m23==0 && t.m24==0 &&
           t.m31==0 && t.m32==0 && t.m33==1 && t.m34==0 &&
           t.m43==0 && t.m44==1;
+}
+
+
+static const char kEdenLayerDisplayPendingKey;
+static const char kEdenLayerPendingDirtyRectKey;
+static const char kEdenLayerHostViewKey;
+
+@interface CALayer (EdenLayerDisplayPrivate)
+- (void)_edenScheduleDisplayWithRect:(CGRect)rect;
+- (void)_edenScheduleDisplayOnMain:(NSValue *)rectValue;
+- (void)_edenDisplayScheduled;
+- (void)_edenMarkHostDirtyOnMain:(NSValue *)rectValue;
+- (void)_edenSetHostView:(id)view;
+- (id)_edenHostView;
+@end
+
+static CGPoint eden_layer_apply_transform(CATransform3D transform, CGPoint point) {
+    if (CATransform3DIsIdentity(transform))
+        return point;
+    if (CATransform3DIsAffine(transform))
+        return CGPointApplyAffineTransform(point, CATransform3DGetAffineTransform(transform));
+    CGFloat x = transform.m11 * point.x + transform.m21 * point.y + transform.m41;
+    CGFloat y = transform.m12 * point.x + transform.m22 * point.y + transform.m42;
+    CGFloat w = transform.m14 * point.x + transform.m24 * point.y + transform.m44;
+    if (w != 0.0 && w != 1.0)
+        return CGPointMake(x / w, y / w);
+    return CGPointMake(x, y);
+}
+
+static CGRect eden_layer_rect_to_parent(CALayer *child, CALayer *parent, CGRect rect) {
+    CGRect bounds = [child bounds];
+    CGPoint anchorPoint = [child anchorPoint];
+    CGPoint position = [child position];
+    CATransform3D childTransform = [child transform];
+    CGPoint anchor = CGPointMake(bounds.origin.x + anchorPoint.x * bounds.size.width,
+                                 bounds.origin.y + anchorPoint.y * bounds.size.height);
+    CATransform3D parentTransform =
+        parent ? [parent sublayerTransform] : CATransform3DIdentity;
+    if (CATransform3DIsIdentity(childTransform) &&
+        CATransform3DIsIdentity(parentTransform)) {
+        return CGRectOffset(rect, position.x - anchor.x, position.y - anchor.y);
+    }
+    CGRect parentBounds = parent ? [parent bounds] : CGRectZero;
+    CGPoint parentAnchorPoint = parent ? [parent anchorPoint] : CGPointZero;
+    CGFloat parentAnchorX = parentAnchorPoint.x * parentBounds.size.width;
+    CGFloat parentAnchorY = parentAnchorPoint.y * parentBounds.size.height;
+    CGPoint corners[4] = {
+        CGPointMake(CGRectGetMinX(rect), CGRectGetMinY(rect)),
+        CGPointMake(CGRectGetMaxX(rect), CGRectGetMinY(rect)),
+        CGPointMake(CGRectGetMinX(rect), CGRectGetMaxY(rect)),
+        CGPointMake(CGRectGetMaxX(rect), CGRectGetMaxY(rect)),
+    };
+    CGFloat minX = 0.0, minY = 0.0, maxX = 0.0, maxY = 0.0;
+    for (int i = 0; i < 4; i++) {
+        CGPoint p = corners[i];
+        p.x -= anchor.x;
+        p.y -= anchor.y;
+        p = eden_layer_apply_transform(childTransform, p);
+        p.x += position.x;
+        p.y += position.y;
+        if (parent != nil && !CATransform3DIsIdentity(parentTransform)) {
+            p.x -= parentAnchorX;
+            p.y -= parentAnchorY;
+            p = eden_layer_apply_transform(parentTransform, p);
+            p.x += parentAnchorX;
+            p.y += parentAnchorY;
+        }
+        if (i == 0) {
+            minX = maxX = p.x;
+            minY = maxY = p.y;
+        } else {
+            if (p.x < minX)
+                minX = p.x;
+            if (p.x > maxX)
+                maxX = p.x;
+            if (p.y < minY)
+                minY = p.y;
+            if (p.y > maxY)
+                maxY = p.y;
+        }
+    }
+    return CGRectMake(minX, minY, maxX - minX, maxY - minY);
+}
+
+/* Layer contents are rendered by AppKit's NSView into the window backing
+ * store.  NSView links its layer to itself without retaining; walk up from
+ * the changed layer to the nearest view and mark only the changed area. */
+static void eden_layer_mark_host_dirty(CALayer *layer, CGRect rect) {
+    CALayer *cursor = layer;
+    while (cursor != nil) {
+        id view = objc_getAssociatedObject(cursor, &kEdenLayerHostViewKey);
+        if (view != nil) {
+            ((void (*)(id, SEL, CGRect))objc_msgSend)(
+                view, sel_registerName("setNeedsDisplayInRect:"), rect);
+            return;
+        }
+        CALayer *parent = [cursor superlayer];
+        if (parent == nil)
+            break;
+        rect = eden_layer_rect_to_parent(cursor, parent, rect);
+        cursor = parent;
+    }
+}
+
+static NSValue *eden_layer_rect_value(CGRect rect) {
+    return [NSValue valueWithBytes:&rect objCType:@encode(CGRect)];
+}
+
+static void eden_layer_request_host_redraw(CALayer *layer, CGRect rect) {
+    if ([NSThread isMainThread]) {
+        eden_layer_mark_host_dirty(layer, rect);
+    } else {
+        [layer performSelectorOnMainThread:@selector(_edenMarkHostDirtyOnMain:)
+                                withObject:eden_layer_rect_value(rect)
+                             waitUntilDone:NO];
+    }
+}
+
+@implementation CALayer (EdenLayerDisplayPrivate)
+- (void)_edenSetHostView:(id)view {
+    objc_setAssociatedObject(self, &kEdenLayerHostViewKey, view, OBJC_ASSOCIATION_ASSIGN);
+}
+- (id)_edenHostView {
+    return objc_getAssociatedObject(self, &kEdenLayerHostViewKey);
+}
+- (void)_edenMarkHostDirtyOnMain:(NSValue *)rectValue {
+    CGRect rect = self->_bounds;
+    if (rectValue != nil)
+        [rectValue getValue:&rect];
+    eden_layer_mark_host_dirty(self, rect);
+}
+- (void)_edenDisplayScheduled {
+    objc_setAssociatedObject(self, &kEdenLayerDisplayPendingKey, nil,
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    NSValue *rectValue = objc_getAssociatedObject(self, &kEdenLayerPendingDirtyRectKey);
+    CGRect rect = self->_bounds;
+    if (rectValue != nil) {
+        [rectValue getValue:&rect];
+        objc_setAssociatedObject(self, &kEdenLayerPendingDirtyRectKey, nil,
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    [self displayIfNeeded];
+    eden_layer_mark_host_dirty(self, rect);
+}
+- (void)_edenScheduleDisplayOnMain:(NSValue *)rectValue {
+    CGRect rect = self->_bounds;
+    if (rectValue != nil)
+        [rectValue getValue:&rect];
+    [self _edenScheduleDisplayWithRect:rect];
+}
+- (void)_edenScheduleDisplayWithRect:(CGRect)rect {
+    if (objc_getAssociatedObject(self, &kEdenLayerDisplayPendingKey) != nil) {
+        NSValue *existing = objc_getAssociatedObject(self, &kEdenLayerPendingDirtyRectKey);
+        if (existing != nil) {
+            CGRect oldRect;
+            [existing getValue:&oldRect];
+            CGRect unionRect = CGRectUnion(oldRect, rect);
+            objc_setAssociatedObject(self, &kEdenLayerPendingDirtyRectKey,
+                                     eden_layer_rect_value(unionRect),
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        return;
+    }
+    objc_setAssociatedObject(self, &kEdenLayerDisplayPendingKey,
+                             [NSNumber numberWithBool:YES],
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(self, &kEdenLayerPendingDirtyRectKey,
+                             eden_layer_rect_value(rect),
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    CALayer *layer = self;
+    CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{
+        [layer _edenDisplayScheduled];
+    });
+    CFRunLoopWakeUp(CFRunLoopGetMain());
+}
+@end
+
+static void eden_layer_schedule_display(CALayer *layer, CGRect rect) {
+    if ([NSThread isMainThread]) {
+        [layer _edenScheduleDisplayWithRect:rect];
+    } else {
+        [layer performSelectorOnMainThread:@selector(_edenScheduleDisplayOnMain:)
+                                withObject:eden_layer_rect_value(rect)
+                             waitUntilDone:NO];
+    }
 }
 
 @implementation CALayer
@@ -206,9 +395,12 @@ static BOOL CATransform3DIsAffineTransform(CATransform3D t) {
 }
 
 -(void)setContents:(id)value {
+   BOOL changed=(_contents!=value);
    value=[value retain];
    [_contents release];
    _contents=value;
+   if(changed)
+    eden_layer_request_host_redraw(self, _bounds);
 }
 
 -(NSString *)contentsGravity {
@@ -475,6 +667,7 @@ static BOOL CATransform3DIsAffineTransform(CATransform3D t) {
 }
 
 -(void)dealloc {
+   objc_setAssociatedObject(self, &kEdenLayerHostViewKey, nil, OBJC_ASSOCIATION_ASSIGN);
    if (_backgroundColor != NULL)
       CGColorRelease(_backgroundColor);
    if (_borderColor != NULL)
@@ -562,8 +755,10 @@ static BOOL CATransform3DIsAffineTransform(CATransform3D t) {
 }
 
 -(void)displayIfNeeded {
-   if (_needsDisplay)
+   if (_needsDisplay) {
+    _needsDisplay=NO;
     [self display];
+   }
 }
 
 -(void)drawInContext:(CGContextRef)context {
@@ -796,11 +991,12 @@ static BOOL CATransform3DIsAffineTransform(CATransform3D t) {
 
 -(void)setNeedsDisplay {
    _needsDisplay=YES;
+   eden_layer_schedule_display(self, _bounds);
 }
 
 -(void)setNeedsDisplayInRect:(CGRect)rect {
-   (void)rect;
    _needsDisplay=YES;
+   eden_layer_schedule_display(self, rect);
 }
 
 -(void)setNeedsLayout {

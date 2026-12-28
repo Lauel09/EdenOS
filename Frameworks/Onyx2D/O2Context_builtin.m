@@ -1338,7 +1338,12 @@ static uint64_t        gO2GlyphCacheClock = 1;
 static size_t          gO2GlyphCacheBytes = 0;
 
 static pthread_once_t  gO2LutOnce = PTHREAD_ONCE_INIT;
-static uint8_t         gSrgbCovLUT[256];
+static uint8_t         gSrgbCovLUT[6][256];
+
+/* macOS 26.0 baseline snapping in device pixels: a fractional baseline up to
+   0.001 px above a row stays on that row; 0.001001 moves to the next row.
+   Measured identically at 9.5/13/17 pt, 1x and 2x, matching ceil(y - 0.001). */
+static const double kO2BaselineSnapTolerance = 0.001;
 
 static void O2InitGlyphCacheShards(void) {
    unsigned i;
@@ -1348,18 +1353,27 @@ static void O2InitGlyphCacheShards(void) {
 
 static void O2InitSrgbCovLUT(void) {
    /* CoreGraphics grayscale text blends coverage directly in sRGB space;
-      a coverage gamma of 0.92 fits measured Inter 11-64 px ink across
-      black, grey, red and blue without a brightness threshold. */
-   static const double kGamma = 0.92;
-   int i;
+      smoothing-off uses a coverage gamma of 0.92 fitted against measured
+      Inter ink. Font smoothing boosts coverage with a gain that grows with
+      the text-brightness smoothing level (linear from level 0 to level 4). */
+   static const double kBaseGamma = 0.92;
+   static const double kSmoothGamma[2] = { 0.9920522352, 1.0096906687 };
+   static const double kSmoothGain[2]  = { 1.0230128340, 1.0910712946 };
+   int s,i;
 
-   for(i=0;i<256;i++){
-    double t=(double)i/255.0;
-    double cov=(i==0)?0.0:((i==255)?1.0:pow(t,kGamma));
-    int q=(int)llround(255.0*cov);
-    if(q<0) q=0;
-    if(q>255) q=255;
-    gSrgbCovLUT[i]=(uint8_t)q;
+   for(s=0;s<6;s++){
+    double gamma=(s==0)?kBaseGamma:(kSmoothGamma[0]+(kSmoothGamma[1]-kSmoothGamma[0])*(double)(s-1)/4.0);
+    double gain=(s==0)?1.0:(kSmoothGain[0]+(kSmoothGain[1]-kSmoothGain[0])*(double)(s-1)/4.0);
+    for(i=0;i<256;i++){
+     double t=(double)i/255.0;
+     double cov=(i==0)?0.0:((i==255)?1.0:pow(t,gamma));
+     cov*=gain;
+     if(cov>1.0) cov=1.0;
+     int q=(int)llround(255.0*cov);
+     if(q<0) q=0;
+     if(q>255) q=255;
+     gSrgbCovLUT[s][i]=(uint8_t)q;
+    }
    }
 }
 
@@ -1497,40 +1511,27 @@ static unsigned O2FontSmoothingLevel(uint32_t r,uint32_t g,uint32_t b) {
 
 static double O2TrueTypeDarkenEm1000(double ppem,unsigned smoothingLevel) {
    /* Fitted stem thickening (ten-thousandths of an em) from macOS ink
-      measurements at each text-brightness smoothing level. Light text on
-      dark needs more dilation at small sizes than dark text on light. */
-   static const double kLevels[5][2][9] = {
-    { /* 0: luma 0-99 */
-     { 11.0, 13.0, 15.0, 17.0, 24.0, 26.0, 30.0, 42.0, 64.0 },
-     { 156.0, 156.0, 177.0, 156.0, 189.0, 186.0, 183.0, 183.0, 149.0 }
-    },
-    { /* 1: luma 100-164 */
-     { 11.0, 13.0, 15.0, 17.0, 24.0, 26.0, 30.0, 42.0, 64.0 },
-     { 242.0, 229.0, 239.0, 229.0, 267.0, 271.0, 265.0, 226.0, 149.0 }
-    },
-    { /* 2: luma 165-207 */
-     { 11.0, 13.0, 15.0, 17.0, 24.0, 26.0, 30.0, 42.0, 64.0 },
-     { 298.0, 301.0, 302.0, 304.0, 346.0, 343.0, 317.0, 226.0, 149.0 }
-    },
-    { /* 3: luma 208-240 */
-     { 11.0, 13.0, 15.0, 17.0, 24.0, 26.0, 30.0, 42.0, 64.0 },
-     { 356.0, 348.0, 364.0, 358.0, 397.0, 367.0, 308.0, 226.0, 144.0 }
-    },
-    { /* 4: luma 241-255 */
-     { 11.0, 13.0, 15.0, 17.0, 24.0, 26.0, 30.0, 42.0, 64.0 },
-     { 440.0, 420.0, 448.0, 432.0, 397.0, 367.0, 317.0, 226.0, 149.0 }
-    }
-   };
-   unsigned lvl=(smoothingLevel<5u)?smoothingLevel:4u;
-   const double *px=kLevels[lvl][0];
-   const double *em=kLevels[lvl][1];
+      and stem-width measurements against Inter 9.5-64 px at 1x and 2x.
+      Dark text (level 0) needs less dilation than light text (level 4);
+      intermediate smoothing levels interpolate linearly and the required
+      em ratio tapers with pixel size to keep stems within 0.2 px. */
+   static const double kPx[9]={ 11.0, 13.0, 15.0, 17.0, 24.0, 26.0, 30.0, 42.0, 64.0 };
+   static const double kEm0[9]={ 111.849, 146.347, 122.598, 121.799, 111.024, 117.336, 105.324, 103.325, 106.426 };
+   static const double kEm4[9]={ 258.617, 255.975, 297.741, 290.731, 242.072, 235.774, 176.054, 119.635, 96.220 };
+   double e0,e4;
    int i;
-   if(ppem<=px[0]) return em[0];
-   if(ppem>=px[8]) return em[8];
-   for(i=1;i<9 && ppem>px[i];i++)
-    ;
-   double t=(ppem-px[i-1])/(px[i]-px[i-1]);
-   return em[i-1]+t*(em[i]-em[i-1]);
+
+   if(ppem<=kPx[0]){ e0=kEm0[0]; e4=kEm4[0]; }
+   else if(ppem>=kPx[8]){ e0=kEm0[8]; e4=kEm4[8]; }
+   else {
+    for(i=1;i<9 && ppem>kPx[i];i++)
+     ;
+    double t=(ppem-kPx[i-1])/(kPx[i]-kPx[i-1]);
+    e0=kEm0[i-1]+t*(kEm0[i]-kEm0[i-1]);
+    e4=kEm4[i-1]+t*(kEm4[i]-kEm4[i-1]);
+   }
+   unsigned lvl=(smoothingLevel<5u)?smoothingLevel:4u;
+   return e0+(e4-e0)*(double)lvl/4.0;
 }
 
 static BOOL O2GlyphCacheLookupOrRender(O2Font_freetype *font,
@@ -1618,7 +1619,7 @@ static BOOL O2GlyphCacheLookupOrRender(O2Font_freetype *font,
       double dEm=O2TrueTypeDarkenEm1000(ppem,smoothingLevel);
       if(dEm>0.0 && ms>0.0){
        dx_26_6=(FT_Pos)(llround(ms*(dEm/10000.0)*ppem*64.0*0.5)*2);
-       dy_26_6=dx_26_6/3;
+       dy_26_6=dx_26_6;
       }
      }
      if(dx_26_6>0){
@@ -1740,20 +1741,46 @@ static BOOL O2GlyphCacheLookupOrRender(O2Font_freetype *font,
 static void O2BlitCachedGlyph(O2Surface *surface,O2ClipMask *clipMask,int vpx,int vpy,int vpw,int vph,
                               const O2GlyphSnapshot *g,int dstX0,int dstY0,
                               uint32_t fgR8,uint32_t fgG8,uint32_t fgB8,uint32_t fgA255,
-                              uint32_t globalAlpha255) {
-   if(g->width<=0 || g->rows<=0 || g->buffer==NULL)
+                              uint32_t globalAlpha255,unsigned covLutIndex) {
+   if(surface==NULL || g->width<=0 || g->rows<=0 || g->buffer==NULL)
     return;
-   int xMin=MAX(vpx,dstX0);
-   int yMin=MAX(vpy,dstY0);
-   int xMax=MIN(vpx+vpw,dstX0+g->width);
-   int yMax=MIN(vpy+vph,dstY0+g->rows);
-   if(xMin>=xMax || yMin>=yMax)
+   /* Clip the destination to both the device viewport and the backing surface.
+    * A viewport or clip state retained across a window resize can be larger
+    * than the new surface; the BGRA fast path below writes straight through
+    * the surface read pointer, so an unclamped span would run past the
+    * allocation and corrupt adjacent heap memory. */
+   int surfW=(int)O2ImageGetWidth(surface);
+   int surfH=(int)O2ImageGetHeight(surface);
+   if(surfW<=0 || surfH<=0)
     return;
+   int64_t vx0=(vpx>0)?(int64_t)vpx:0;
+   int64_t vy0=(vpy>0)?(int64_t)vpy:0;
+   int64_t vx1=(int64_t)vpx+(int64_t)vpw;
+   int64_t vy1=(int64_t)vpy+(int64_t)vph;
+   if(vx1>(int64_t)surfW) vx1=(int64_t)surfW;
+   if(vy1>(int64_t)surfH) vy1=(int64_t)surfH;
+   if(vx0>=vx1 || vy0>=vy1)
+    return;
+   int64_t gx0=(int64_t)dstX0;
+   int64_t gy0=(int64_t)dstY0;
+   int64_t gx1=gx0+(int64_t)g->width;
+   int64_t gy1=gy0+(int64_t)g->rows;
+   int64_t xMin64=MAX(vx0,gx0);
+   int64_t yMin64=MAX(vy0,gy0);
+   int64_t xMax64=MIN(vx1,gx1);
+   int64_t yMax64=MIN(vy1,gy1);
+   if(xMin64>=xMax64 || yMin64>=yMax64)
+    return;
+   int xMin=(int)xMin64;
+   int yMin=(int)yMin64;
+   int xMax=(int)xMax64;
+   int yMax=(int)yMax64;
 
    O2argb8u tmpRow[O2_SPAN_CHUNK];
    uint8_t  maskRow[O2_SPAN_CHUNK];
 
    pthread_once(&gO2LutOnce,O2InitSrgbCovLUT);
+   const uint8_t *covLut=gSrgbCovLUT[(covLutIndex<6u)?covLutIndex:0u];
 
    for(int y=yMin;y<yMax;y++){
     int srcY=y-dstY0;
@@ -1804,7 +1831,7 @@ static void O2BlitCachedGlyph(O2Surface *surface,O2ClipMask *clipMask,int vpx,in
        if(effA==0) continue;
 
        O2argb8u d=dst[c];
-       uint32_t cov=(gSrgbCovLUT[rawCov]*effA+127u)/255u;
+       uint32_t cov=(covLut[rawCov]*effA+127u)/255u;
        if(cov==0) continue;
        if(d.a==255u){
         uint32_t inv=255u-cov;
@@ -1989,10 +2016,11 @@ static inline void O2QuantizeSubpixelX(double fx,BOOL subpixelPos,int *outIx,uin
       if(O2GlyphCacheLookupOrRender(ftFont,&key,&snap)){
        if(snap.width>0 && snap.rows>0){
         int dstX0=ix+snap.left;
-        int dstY0=(int)floor(fy+0.5)-snap.top;
+        int dstY0=(int)ceil(fy-kO2BaselineSnapTolerance)-snap.top;
         O2BlitCachedGlyph(bp.targetSurface,bp.clipMask,self->_vpx,self->_vpy,self->_vpwidth,self->_vpheight,
                           &snap,dstX0,dstY0,bp.fgR8,bp.fgG8,bp.fgB8,bp.fgA255,
-                          bp.globalAlpha255);
+                          bp.globalAlpha255,
+                          (((bp.rasterFlags>>1)&7u)>0u && ((bp.rasterFlags>>5)&7u)<5u)?(1u+((bp.rasterFlags>>5)&7u)):0u);
        }
        O2GlyphSnapshotRelease(&snap);
       }
@@ -2105,10 +2133,11 @@ static inline void O2QuantizeSubpixelX(double fx,BOOL subpixelPos,int *outIx,uin
       if(O2GlyphCacheLookupOrRender(ftFont,&key,&snap)){
        if(snap.width>0 && snap.rows>0){
         int dstX0=ix+snap.left;
-        int dstY0=(int)floor(fy+0.5)-snap.top;
+        int dstY0=(int)ceil(fy-kO2BaselineSnapTolerance)-snap.top;
         O2BlitCachedGlyph(bp.targetSurface,bp.clipMask,self->_vpx,self->_vpy,self->_vpwidth,self->_vpheight,
                           &snap,dstX0,dstY0,bp.fgR8,bp.fgG8,bp.fgB8,bp.fgA255,
-                          bp.globalAlpha255);
+                          bp.globalAlpha255,
+                          (((bp.rasterFlags>>1)&7u)>0u && ((bp.rasterFlags>>5)&7u)<5u)?(1u+((bp.rasterFlags>>5)&7u)):0u);
        }
        O2GlyphSnapshotRelease(&snap);
       }

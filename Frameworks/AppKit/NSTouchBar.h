@@ -19,9 +19,13 @@ APPKIT_EXPORT NSTouchBarItemIdentifier const NSTouchBarItemIdentifierOtherItemsP
 @protocol NSTouchBarDelegate <NSObject>
 @optional
 - (NSTouchBarItem *)touchBar:(NSTouchBar *)touchBar makeItemForIdentifier:(NSTouchBarItemIdentifier)identifier;
++ (BOOL)isAutomaticCustomizeTouchBarMenuItemEnabled;
++ (void)setAutomaticCustomizeTouchBarMenuItemEnabled:(BOOL)flag;
+
 @end
 
 @interface NSTouchBar : NSObject <NSCoding> {
+
     NSTouchBarCustomizationIdentifier _customizationIdentifier;
     NSArray *_customizationAllowedItemIdentifiers;
     NSArray *_customizationRequiredItemIdentifiers;

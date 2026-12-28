@@ -10,21 +10,28 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSUserInterfaceValidation.h>
 
 @class NSWindow, NSWindowController, NSSavePanel, NSMenuItem, NSFileWrapper, NSPrintOperation, NSPrintInfo, NSPageLayout, NSView;
+@class NSScriptObjectSpecifier;
+@class NSScriptCommand;
+@class NSCloseCommand;
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSDocumentChangeType) {
     NSChangeDone,
     NSChangeUndone,
     NSChangeCleared,
     NSChangeReadOtherContents,
     NSChangeAutosaved,
-} NSDocumentChangeType;
+    NSChangeDiscardable = 256,
+};
 
-typedef enum {
-    NSSaveOperation,
-    NSSaveAsOperation,
-    NSSaveToOperation,
-    NSAutosaveOperation,
-} NSSaveOperationType;
+typedef NS_ENUM(NSUInteger, NSSaveOperationType) {
+    NSSaveOperation = 0,
+    NSSaveAsOperation = 1,
+    NSSaveToOperation = 2,
+    NSAutosaveInPlaceOperation = 4,
+    NSAutosaveElsewhereOperation = 3,
+    NSAutosaveAsOperation = 5,
+    NSAutosaveOperation = 3,
+};
 
 @interface NSDocument : NSObject {
     NSMutableArray *_windowControllers;
@@ -45,6 +52,10 @@ typedef enum {
 + (NSArray *)writableTypes;
 
 + (BOOL)isNativeType:(NSString *)type;
++ (BOOL)autosavesInPlace;
++ (BOOL)preservesVersions;
++ (BOOL)autosavesDrafts;
++ (BOOL)canConcurrentlyReadDocumentsOfType:(NSString *)typeName;
 
 - init;
 - initWithType:(NSString *)type error:(NSError **)error;
@@ -88,6 +99,42 @@ typedef enum {
 
 - (BOOL)isDocumentEdited;
 - (void)updateChangeCount:(NSDocumentChangeType)changeType;
+- (BOOL)isInViewingMode;
+- (BOOL)isBrowsingVersions;
+- (BOOL)isDraft;
+- (BOOL)isLocked;
+- (id)changeCountTokenForSaveOperation:(NSSaveOperationType)operation;
+- (void)updateChangeCountWithToken:(id)token forSaveOperation:(NSSaveOperationType)operation;
+- (BOOL)canAsynchronouslyWriteToURL:(NSURL *)url ofType:(NSString *)type forSaveOperation:(NSSaveOperationType)operation;
+- (void)duplicateDocument:(id)sender;
+- (id)duplicateAndReturnError:(NSError **)error;
+- (void)renameDocument:(id)sender;
+- (void)moveDocument:(id)sender;
+- (void)moveDocumentWithCompletionHandler:(void (^)(BOOL didMove))completionHandler;
+- (void)lockDocument:(id)sender;
+- (void)unlockDocument:(id)sender;
+- (void)lockDocumentWithCompletionHandler:(void (^)(BOOL didLock))completionHandler;
+- (void)unlockDocumentWithCompletionHandler:(void (^)(BOOL didUnlock))completionHandler;
+- (void)moveToURL:(NSURL *)url completionHandler:(void (^)(NSError *error))completionHandler;
+- (void)autosaveWithImplicitCancellability:(BOOL)cancellable completionHandler:(void (^)(NSError *error))completionHandler;
+- (void)saveToURL:(NSURL *)url ofType:(NSString *)type forSaveOperation:(NSSaveOperationType)operation completionHandler:(void (^)(NSError *error))completionHandler;
+- (void)performActivityWithSynchronousWaiting:(BOOL)waitSynchronously usingBlock:(void (^)(void (^completionHandler)(void)))block;
+- (void)continueAsynchronousWorkOnMainThreadUsingBlock:(void (^)(void))block;
+- (void)unblockUserInteraction;
+- (void)setActionName:(NSString *)actionName;
++ (NSArray *)restorableStateKeyPaths;
++ (NSArray *)allowedClassesForRestorableStateKeyPath:(NSString *)keyPath;
+- (void)encodeRestorableStateWithCoder:(NSCoder *)coder;
+- (void)encodeRestorableStateWithCoder:(NSCoder *)coder backgroundQueue:(NSOperationQueue *)queue;
+- (void)restoreStateWithCoder:(NSCoder *)coder;
+- (void)invalidateRestorableState;
+- (NSString *)lastComponentOfFileName;
+- (void)setLastComponentOfFileName:(NSString *)name;
+- (id)handleSaveScriptCommand:(NSScriptCommand *)command;
+- (id)handleCloseScriptCommand:(NSCloseCommand *)command;
+- (id)handlePrintScriptCommand:(NSScriptCommand *)command;
+- (NSScriptObjectSpecifier *)objectSpecifier;
+- (void)restoreDocumentWindowWithIdentifier:(NSString *)identifier state:(NSCoder *)state completionHandler:(void (^)(NSWindow *window, NSError *error))completionHandler;
 
 - (BOOL)readFromData:(NSData *)data ofType:(NSString *)type error:(NSError **)error;
 - (BOOL)readFromFileWrapper:(NSFileWrapper *)fileWrapper ofType:(NSString *)type error:(NSError **)error;
@@ -162,7 +209,7 @@ typedef enum {
 - (BOOL)revertToSavedFromFile:(NSString *)path ofType:(NSString *)type;
 - (BOOL)revertToSavedFromURL:(NSURL *)url ofType:(NSString *)type;
 - (int)runModalSavePanel:(NSSavePanel *)savePanel withAccessoryView:(NSView *)accessoryView;
-- (int)runModalPageLayoutWithPrintInfo:(NSPrintInfo *)printInfo;
+- (NSInteger)runModalPageLayoutWithPrintInfo:(NSPrintInfo *)printInfo;
 - (void)setFileName:(NSString *)path;
 - (void)saveToFile:(NSString *)path saveOperation:(NSSaveOperationType)operation delegate:delegate didSaveSelector:(SEL)selector contextInfo:(void *)info;
 - (BOOL)shouldCloseWindowController:(NSWindowController *)controller;
