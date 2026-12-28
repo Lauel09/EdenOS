@@ -302,11 +302,24 @@
     [[self window] makeFirstResponder:_outlineView];
 }
 
-- (void)reloadSidebarPreservingIdentifier:(NSString *)preferredId {
+- (NSSet<NSString *> *)currentExpandedGroupIdentifiers {
+    NSMutableSet<NSString *> *expanded = [NSMutableSet set];
+    for (SISidebarNode *group in _model.rootGroups) {
+        if ([_outlineView isItemExpanded:group] && group.identifier.length > 0) {
+            [expanded addObject:group.identifier];
+        }
+    }
+    return expanded;
+}
+
+- (void)reloadSidebarPreservingIdentifier:(NSString *)preferredId
+                 expandedGroupIdentifiers:(nullable NSSet<NSString *> *)expandedIds {
     _suppressSelectionChange = YES;
     [_outlineView reloadData];
     for (SISidebarNode *group in _model.rootGroups) {
-        [_outlineView expandItem:group expandChildren:NO];
+        if (expandedIds == nil || [expandedIds containsObject:group.identifier]) {
+            [_outlineView expandItem:group expandChildren:NO];
+        }
     }
     NSInteger targetRow = 0;
     if (preferredId.length > 0) {
@@ -325,6 +338,10 @@
                   byExtendingSelection:NO];
     }
     _suppressSelectionChange = NO;
+}
+
+- (void)reloadSidebarPreservingIdentifier:(NSString *)preferredId {
+    [self reloadSidebarPreservingIdentifier:preferredId expandedGroupIdentifiers:nil];
 }
 
 #pragma mark - Rendering Detail Pane
@@ -435,31 +452,28 @@
 
 - (void)refreshInformation {
     NSString *selId = [self selectedNode].identifier ?: @"hardware";
+    NSSet<NSString *> *expandedIds = [self currentExpandedGroupIdentifiers];
     [_model refresh];
     NSString *winTitle = _model.hardwareOverview.modelName.length > 0
                              ? _model.hardwareOverview.modelName
                              : @"System Information";
     [[self window] setTitle:winTitle];
-    [self reloadSidebarPreservingIdentifier:selId];
+    [self reloadSidebarPreservingIdentifier:selId expandedGroupIdentifiers:expandedIds];
     SISidebarNode *selNode = [self selectedNode] ?: _model.rootGroups.firstObject;
     [self renderDetailForNode:selNode];
 }
 
 - (void)refreshAppearance {
+    NSString *selId = [self selectedNode].identifier ?: _model.rootGroups.firstObject.identifier;
+    NSSet<NSString *> *expandedIds = [self currentExpandedGroupIdentifiers];
     BOOL dark = SIIsDarkAppearance([[self window] contentView]);
     [_sidebarScrollView setBackgroundColor:SIPaneBackgroundColor(dark)];
     [_outlineView setBackgroundColor:SIPaneBackgroundColor(dark)];
     [_detailScrollView setBackgroundColor:SIPaneBackgroundColor(dark)];
-    [_outlineView reloadData];
-    for (SISidebarNode *group in _model.rootGroups) {
-        [_outlineView expandItem:group expandChildren:NO];
-    }
+    [self reloadSidebarPreservingIdentifier:selId expandedGroupIdentifiers:expandedIds];
     [_splitView setNeedsDisplay:YES];
     [_bottomBar setNeedsDisplay:YES];
     SISidebarNode *selNode = [self selectedNode] ?: _model.rootGroups.firstObject;
-    if (selNode) {
-        [self selectNodeWithIdentifier:selNode.identifier];
-    }
     [self renderDetailForNode:selNode];
 }
 

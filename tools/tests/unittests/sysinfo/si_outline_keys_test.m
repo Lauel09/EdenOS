@@ -31,6 +31,7 @@ static int gFail = 0;
 
 @interface SITestOutlineSource : NSObject <NSOutlineViewDataSource, NSOutlineViewDelegate>
 @property (nonatomic, copy) NSArray<SITestNode *> *roots;
+@property (nonatomic, assign) int selectionChangeCount;
 @end
 
 @implementation SITestOutlineSource
@@ -68,6 +69,11 @@ static int gFail = 0;
     [tf setDrawsBackground:NO];
     [tf setStringValue:[(SITestNode *)item title] ?: @""];
     return tf;
+}
+
+- (void)outlineViewSelectionDidChange:(NSNotification *)notification {
+    (void)notification;
+    self.selectionChangeCount += 1;
 }
 
 @end
@@ -159,6 +165,70 @@ int main(void) {
         CHECK([ov isItemExpanded:g1], "Right arrow on collapsed group expands Hardware");
         CHECK([ov numberOfRows] == 5, "expanding Hardware restores 5 rows");
         CHECK([ov selectedRow] == 0, "Hardware remains selected at row 0 after expand");
+
+        /* Add Software > Sync Services below Network > Firewall and verify collapsing/expanding
+         * Hardware above Firewall keeps selection on Firewall (not Sync Services). */
+        SITestNode *s1 = [[SITestNode alloc] init];
+        s1.title = @"Sync Services";
+        SITestNode *g3 = [[SITestNode alloc] init];
+        g3.title = @"Software";
+        g3.children = @[ s1 ];
+        src.roots = @[ g1, g2, g3 ];
+        [ov setAllowsEmptySelection:NO];
+        [ov reloadData];
+        [ov expandItem:g1];
+        [ov expandItem:g2];
+        [ov expandItem:g3];
+        CHECK([ov numberOfRows] == 7, "3 expanded groups have 7 rows");
+
+        NSInteger fwRowBefore = [ov rowForItem:n1];
+        CHECK(fwRowBefore == 4, "Firewall starts at row 4 when Hardware is expanded");
+        [ov selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)fwRowBefore]
+            byExtendingSelection:NO];
+        CHECK([ov itemAtRow:[ov selectedRow]] == n1, "Firewall selected before collapse");
+
+        src.selectionChangeCount = 0;
+        [ov collapseItem:g1];
+        [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+        CHECK([ov selectedRow] == 2 && [ov itemAtRow:[ov selectedRow]] == n1,
+              "collapsing Hardware above Firewall keeps selection on Firewall at row 2");
+        CHECK(src.selectionChangeCount == 0,
+              "collapsing group above selection fires no spurious selectionDidChange");
+
+        src.selectionChangeCount = 0;
+        [ov expandItem:g1];
+        [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+        CHECK([ov selectedRow] == 4 && [ov itemAtRow:[ov selectedRow]] == n1,
+              "expanding Hardware above Firewall keeps selection on Firewall at row 4");
+        CHECK(src.selectionChangeCount == 0,
+              "expanding group above selection fires no spurious selectionDidChange");
+
+        /* Collapsing a group containing the selected child selects the group when allowsEmpty=NO */
+        NSInteger ataRow = [ov rowForItem:c1];
+        [ov selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)ataRow]
+            byExtendingSelection:NO];
+        [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+        src.selectionChangeCount = 0;
+        [ov collapseItem:g1];
+        [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+        CHECK([ov selectedRow] == 0 && [ov itemAtRow:[ov selectedRow]] == g1,
+              "collapsing Hardware containing selected ATA selects Hardware when allowsEmpty=NO");
+        CHECK(src.selectionChangeCount >= 1,
+              "collapsing group containing selected child fires selectionDidChange");
+
+        /* With allowsEmptySelection=YES, collapsing group containing selected child clears selection */
+        [ov setAllowsEmptySelection:YES];
+        [ov expandItem:g1];
+        ataRow = [ov rowForItem:c1];
+        [ov selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)ataRow]
+            byExtendingSelection:NO];
+        [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+        src.selectionChangeCount = 0;
+        [ov collapseItem:g1];
+        [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+        CHECK([[ov selectedRowIndexes] count] == 0 && [ov selectedRow] == -1,
+              "collapsing Hardware containing selected ATA clears selection when allowsEmpty=YES");
+        CHECK(src.selectionChangeCount >= 1, "clearing hidden selection fires selectionDidChange");
 
         printf("CHECK SI_OUTLINE_KEYS_PASS: %d\n", gPass);
         printf("CHECK SI_OUTLINE_KEYS_FAIL: %d\n", gFail);

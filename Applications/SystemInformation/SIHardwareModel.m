@@ -2247,12 +2247,6 @@ static void SIIORegistryFindChildNetworkInfo(io_object_t entry, int depth, NSStr
             [fields addObject:[[SIFieldPair alloc]
                                   initWithLabel:[NSString stringWithFormat:@"%@:", name]
                                           value:full]];
-            if (fields.count >= 60) {
-                break;
-            }
-        }
-        if (fields.count >= 60) {
-            break;
         }
     }
     if (fields.count == 0) {

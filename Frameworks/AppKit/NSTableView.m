@@ -2715,7 +2715,9 @@ static inline CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
         }
     }
 
-    if ([event clickCount] < 2) {
+    NSUInteger selectionMods =
+        [event modifierFlags] & (NSAlternateKeyMask | NSCommandKeyMask | NSShiftKeyMask);
+    if ([event clickCount] < 2 || selectionMods != 0 || ![self isRowSelected:_clickedRow]) {
         if ([self delegateSelectionShouldChange] == NO)
             return;
 
@@ -2724,7 +2726,11 @@ static inline CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
                 if ([self allowsEmptySelection] || [self numberOfSelectedRows] > 1)
                     [self deselectRow:_clickedRow];
             } else if ([self allowsMultipleSelection]) {
-                [self selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)_clickedRow] byExtendingSelection:YES];
+                [self selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)_clickedRow]
+                  byExtendingSelection:YES];
+            } else {
+                [self selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)_clickedRow]
+                  byExtendingSelection:NO];
             }
         } else if ([event modifierFlags] & NSShiftKeyMask) {
             if ([self allowsMultipleSelection] && [self selectedRow] != -1) {
@@ -2734,44 +2740,50 @@ static inline CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
                     endRow = startRow;
                     startRow = _clickedRow;
                 }
-                [self selectRowIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange((NSUInteger)startRow, (NSUInteger)(endRow - startRow + 1))]
+                [self selectRowIndexes:[NSIndexSet
+                                           indexSetWithIndexesInRange:NSMakeRange(
+                                                                          (NSUInteger)startRow,
+                                                                          (NSUInteger)(endRow -
+                                                                                       startRow +
+                                                                                       1))]
                   byExtendingSelection:NO];
             } else {
-                [self selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)_clickedRow] byExtendingSelection:NO];
+                [self selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)_clickedRow]
+                  byExtendingSelection:NO];
             }
         } else {
-            [self selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)_clickedRow] byExtendingSelection:NO];
-        }
-
-        [self sendAction:[self action] to:[self target]];
-    } else {
-        if (![self isRowSelected:_clickedRow] && [self delegateSelectionShouldChange]) {
             [self selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)_clickedRow]
               byExtendingSelection:NO];
-            [self sendAction:[self action] to:[self target]];
         }
-        if ([event clickCount] == 2) {
-            BOOL interpretedAsEdit = NO;
-            if (![self _isViewBased] && clickedColumnObject != nil &&
-                [clickedColumnObject isEditable]) {
-                id binder = [clickedColumnObject _binderForBinding:@"value" create:NO];
-                if ([self dataSourceCanSetObjectValue] ||
-                    [binder allowsEditingForRow:(int)_clickedRow]) {
-                    if (_clickedColumn != -1 && _clickedRow != -1) {
-                        if ([self delegateShouldEditTableColumn:clickedColumnObject
-                                                            row:_clickedRow]) {
-                            interpretedAsEdit = YES;
-                            [self editColumn:_clickedColumn
-                                         row:_clickedRow
-                                   withEvent:event
-                                      select:YES];
-                        }
+    }
+
+    if ([event clickCount] == 2) {
+        BOOL interpretedAsEdit = NO;
+        if (![self _isViewBased] && clickedColumnObject != nil &&
+            [clickedColumnObject isEditable]) {
+            id binder = [clickedColumnObject _binderForBinding:@"value" create:NO];
+            if ([self dataSourceCanSetObjectValue] ||
+                [binder allowsEditingForRow:(int)_clickedRow]) {
+                if (_clickedColumn != -1 && _clickedRow != -1) {
+                    if ([self delegateShouldEditTableColumn:clickedColumnObject
+                                                        row:_clickedRow]) {
+                        interpretedAsEdit = YES;
+                        [self editColumn:_clickedColumn
+                                     row:_clickedRow
+                               withEvent:event
+                                  select:YES];
                     }
                 }
             }
-            if (!interpretedAsEdit)
-                [self sendAction:[self doubleAction] to:[self target]];
         }
+        if (!interpretedAsEdit) {
+            if ([self doubleAction] != NULL)
+                [self sendAction:[self doubleAction] to:[self target]];
+            else
+                [self sendAction:[self action] to:[self target]];
+        }
+    } else if ([event clickCount] < 2 || [self doubleAction] == NULL) {
+        [self sendAction:[self action] to:[self target]];
     }
     (void)numberOfRows;
 }

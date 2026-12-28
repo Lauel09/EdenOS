@@ -411,13 +411,62 @@ static inline NSInteger numberOfChildrenOfItemAndReload(NSOutlineView *self, id 
     [self _tightenUpColumn:column forItem:[self itemAtRow:0]];
 }
 
+- (NSArray *)_snapshotSelectedItems {
+    NSMutableArray *items = [NSMutableArray array];
+    NSIndexSet *indexes = [self selectedRowIndexes];
+    NSUInteger idx = [indexes firstIndex];
+    while (idx != NSNotFound) {
+        id rowItem = [self itemAtRow:(NSInteger)idx];
+        if (rowItem != nil)
+            [items addObject:rowItem];
+        idx = [indexes indexGreaterThanIndex:idx];
+    }
+    return items;
+}
+
+- (BOOL)_restoreSelectedItems:(NSArray *)selectedItems collapsedParent:(id)collapsedParent {
+    if ([selectedItems count] == 0)
+        return NO;
+
+    NSMutableIndexSet *newIndexes = [NSMutableIndexSet indexSet];
+    BOOL itemsChanged = NO;
+    NSUInteger count = [selectedItems count];
+    for (NSUInteger i = 0; i < count; i++) {
+        id selItem = [selectedItems objectAtIndex:i];
+        NSInteger newRow = [self rowForItem:selItem];
+        if (newRow >= 0) {
+            [newIndexes addIndex:(NSUInteger)newRow];
+        } else {
+            itemsChanged = YES;
+        }
+    }
+
+    if ([newIndexes count] == 0 && ![self allowsEmptySelection]) {
+        NSInteger fallbackRow = (collapsedParent != nil) ? [self rowForItem:collapsedParent] : -1;
+        if (fallbackRow < 0 && [self numberOfRows] > 0)
+            fallbackRow = 0;
+        if (fallbackRow >= 0) {
+            [newIndexes addIndex:(NSUInteger)fallbackRow];
+            itemsChanged = YES;
+        }
+    }
+
+    [_selectedRowIndexes release];
+    _selectedRowIndexes = [newIndexes copy];
+    return itemsChanged;
+}
+
 - (void)expandItem:(id)item expandChildren:(BOOL)expandChildren {
+    NSArray *selectedItems = [self _snapshotSelectedItems];
     if ([self _delayResizeButExpandItem:item expandChildren:expandChildren]) {
         [self _resetMapTables];
         [self invalidateRowCache];
+        BOOL selectionItemsChanged = [self _restoreSelectedItems:selectedItems collapsedParent:nil];
         if ([self _isViewBased])
             [self _recycleAllRowViews];
         [self noteNumberOfRowsChanged];
+        if (selectionItemsChanged)
+            [self noteSelectionDidChange];
         if (_autoresizesOutlineColumn && ![self _isViewBased]) {
             NSTableColumn *col = [self outlineTableColumn];
             [self _tightenUpColumn:col forItem:item];
@@ -460,6 +509,7 @@ static inline NSInteger numberOfChildrenOfItemAndReload(NSOutlineView *self, id 
     }
 
     if (collapseThisItem) {
+        NSArray *selectedItems = [self _snapshotSelectedItems];
         NSDictionary *userInfo = [NSDictionary dictionaryWithObjectsAndKeys:item, @"NSObject", nil];
         [[NSNotificationCenter defaultCenter] postNotificationName:NSOutlineViewItemWillCollapseNotification
                                                             object:self
@@ -468,9 +518,12 @@ static inline NSInteger numberOfChildrenOfItemAndReload(NSOutlineView *self, id 
         NSMapRemove(_itemToExpansionState, item);
         [self _resetMapTables];
         [self invalidateRowCache];
+        BOOL selectionItemsChanged = [self _restoreSelectedItems:selectedItems collapsedParent:item];
         if ([self _isViewBased])
             [self _recycleAllRowViews];
         [self noteNumberOfRowsChanged];
+        if (selectionItemsChanged)
+            [self noteSelectionDidChange];
 
         [[NSNotificationCenter defaultCenter] postNotificationName:NSOutlineViewItemDidCollapseNotification
                                                             object:self

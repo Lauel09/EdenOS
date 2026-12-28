@@ -33,11 +33,13 @@ APP_DIR="$GATE_ROOT/Applications/SystemInformation"
 UNIT_SRC="$GATE_ROOT/tools/tests/unittests/sysinfo/si_model_test.m"
 KEYS_UNIT_SRC="$GATE_ROOT/tools/tests/unittests/sysinfo/si_outline_keys_test.m"
 KEYEQUIV_UNIT_SRC="$GATE_ROOT/tools/tests/unittests/sysinfo/si_table_keyequiv_test.m"
+MULTICLICK_UNIT_SRC="$GATE_ROOT/tools/tests/unittests/sysinfo/si_table_multiclick_test.m"
 
 [ -d "$APP_DIR" ] || gate_die "Missing app directory: $APP_DIR"
 [ -f "$UNIT_SRC" ] || gate_die "Missing unit test: $UNIT_SRC"
 [ -f "$KEYS_UNIT_SRC" ] || gate_die "Missing outline keys unit test: $KEYS_UNIT_SRC"
 [ -f "$KEYEQUIV_UNIT_SRC" ] || gate_die "Missing table keyEquivalent unit test: $KEYEQUIV_UNIT_SRC"
+[ -f "$MULTICLICK_UNIT_SRC" ] || gate_die "Missing table multiclick unit test: $MULTICLICK_UNIT_SRC"
 
 if [ "${SYSINFO_GATE_SKIP_BUILD:-0}" != "1" ]; then
     gate_info "Building & staging System Information.app (arm64 + amd64)"
@@ -58,17 +60,22 @@ gate_verify_bin amd64 "$AMD64_BIN"
 
 KEYS_BIN="$GATE_OUT/si_outline_keys_test"
 KEYEQUIV_BIN="$GATE_OUT/si_table_keyequiv_test"
+MULTICLICK_BIN="$GATE_OUT/si_table_multiclick_test"
 xcrun clang -arch arm64 -mmacosx-version-min=11.0 -isysroot "$HOST_SDK" \
     -O2 -fobjc-arc -Wall -Wextra -Werror -Wno-deprecated-declarations \
     -framework Cocoa "$KEYS_UNIT_SRC" -o "$KEYS_BIN"
 xcrun clang -arch arm64 -mmacosx-version-min=11.0 -isysroot "$HOST_SDK" \
     -O2 -fobjc-arc -Wall -Wextra -Werror -Wno-deprecated-declarations \
     -framework Cocoa "$KEYEQUIV_UNIT_SRC" -o "$KEYEQUIV_BIN"
+xcrun clang -arch arm64 -mmacosx-version-min=11.0 -isysroot "$HOST_SDK" \
+    -O2 -fobjc-arc -Wall -Wextra -Werror -Wno-deprecated-declarations \
+    -framework Cocoa "$MULTICLICK_UNIT_SRC" -o "$MULTICLICK_BIN"
 gate_verify_bin arm64 "$KEYS_BIN"
 gate_verify_bin arm64 "$KEYEQUIV_BIN"
+gate_verify_bin arm64 "$MULTICLICK_BIN"
 
 if [ "${SYSINFO_GATE_SKIP_HOST_UNIT:-0}" != "1" ]; then
-    gate_info "Running host outline arrow-key unit test (si_outline_keys_test)"
+    gate_info "Running host outline arrow-key & collapse-selection unit test (si_outline_keys_test)"
     "$KEYS_BIN" >"$GATE_OUT/keys-unit-host.out" 2>&1 || {
         cat "$GATE_OUT/keys-unit-host.out" >&2
         gate_die "si_outline_keys_test failed on host"
@@ -81,6 +88,13 @@ if [ "${SYSINFO_GATE_SKIP_HOST_UNIT:-0}" != "1" ]; then
         gate_die "si_table_keyequiv_test failed on host"
     }
     cat "$GATE_OUT/keyequiv-unit-host.out"
+
+    gate_info "Running host table modifier multi-click unit test (si_table_multiclick_test)"
+    "$MULTICLICK_BIN" >"$GATE_OUT/multiclick-unit-host.out" 2>&1 || {
+        cat "$GATE_OUT/multiclick-unit-host.out" >&2
+        gate_die "si_table_multiclick_test failed on host"
+    }
+    cat "$GATE_OUT/multiclick-unit-host.out"
 
     gate_info "Running host model unit test (si_model_test)"
     UNIT_BIN="$GATE_OUT/si_model_test"
@@ -129,7 +143,8 @@ GATE_VM_SIZE="2560x1600" GATE_VM_HIDPI="2" gate_vm_image "$OUTDIR/img" \
     "$ARM64_APP/Contents/Resources/system-information-modern.svg:/System/Applications/Utilities/System Information.app/Contents/Resources/system-information-modern.svg" \
     "$ARM64_APP/Contents/Resources/system-information-classic.svg:/System/Applications/Utilities/System Information.app/Contents/Resources/system-information-classic.svg" \
     "$KEYS_BIN:/usr/local/bin/si_outline_keys_test" \
-    "$KEYEQUIV_BIN:/usr/local/bin/si_table_keyequiv_test"
+    "$KEYEQUIV_BIN:/usr/local/bin/si_table_keyequiv_test" \
+    "$MULTICLICK_BIN:/usr/local/bin/si_table_multiclick_test"
 
 gate_info "[arm64] Booting 2560x1600 @2x HiDPI EdenOS desktop VM (EDEN_QEMU_REL_MOUSE=0) to verify System Information"
 EDEN_QEMU_REL_MOUSE=0 /usr/bin/python3 - "$SCRIPT_DIR/lib" "$OUTDIR" <<'PY' || gate_die "VM checks failed; see $OUTDIR"
@@ -191,7 +206,7 @@ def parse_saved_report(text):
 
 
 with EdenVM(f"{out_dir}/img", out_dir) as vm:
-    rc_ok, out_ok = vm.run("chmod +x /usr/local/bin/si_outline_keys_test /usr/local/bin/si_table_keyequiv_test && HOME=/var/root /usr/local/bin/si_outline_keys_test", 30)
+    rc_ok, out_ok = vm.run("chmod +x /usr/local/bin/si_outline_keys_test /usr/local/bin/si_table_keyequiv_test /usr/local/bin/si_table_multiclick_test && HOME=/var/root /usr/local/bin/si_outline_keys_test", 30)
     Path(out_dir, "guest-si-outline-keys.out").write_text(out_ok)
     vm.check("guest_si_outline_keys_test",
              rc_ok == 0 and "CHECK SI_OUTLINE_KEYS_FAIL: 0" in out_ok,
@@ -202,6 +217,12 @@ with EdenVM(f"{out_dir}/img", out_dir) as vm:
     vm.check("guest_si_table_keyequiv_test",
              rc_ke == 0 and "CHECK SI_TABLE_KEYEQUIV_FAIL: 0" in out_ke,
              out_ke)
+
+    rc_mc, out_mc = vm.run("HOME=/var/root /usr/local/bin/si_table_multiclick_test", 30)
+    Path(out_dir, "guest-si-table-multiclick.out").write_text(out_mc)
+    vm.check("guest_si_table_multiclick_test",
+             rc_mc == 0 and "CHECK SI_TABLE_MULTICLICK_FAIL: 0" in out_mc,
+             out_mc)
 
     rc, selftest = vm.run(f"HOME=/var/root {APP_BIN} --self-test", 30)
     Path(out_dir, "guest-selftest.out").write_text(selftest)
@@ -408,6 +429,50 @@ with EdenVM(f"{out_dir}/img", out_dir) as vm:
              crc_before != crc_after,
              f"crc_before=0x{crc_before:08x} crc_after=0x{crc_after:08x}")
 
+    # 3c. Theme change with Hardware collapsed and Firewall (row 2) selected must preserve
+    #     both Hardware's collapsed state and Firewall's selection (not jumping to Apple Pay/Hardware).
+    click_row(2)
+    time.sleep(0.3)
+    m_theme = re.search(r"theme_cx=(\d+)\s+clock_cx=\d+\s+cy=(\d+)", sui_ready)
+    theme_preserved_ok = False
+    if m_theme:
+        tcx, tcy = float(m_theme.group(1)), float(m_theme.group(2))
+        vm.qmp.click(tcx, tcy, sw=1280.0, sh=800.0)
+        vm.wait_until(lambda: " dark=1 " in vm.read("/tmp/systemuiserver.ready"), timeout=5.0)
+        time.sleep(0.4)
+        vm.qmp.click(tcx, tcy, sw=1280.0, sh=800.0)
+        vm.wait_until(lambda: " dark=0 " in vm.read("/tmp/systemuiserver.ready"), timeout=5.0)
+        time.sleep(0.5)
+        img_theme = vm.screenshot("09e-theme-toggle-collapsed.png")
+        still_collapsed = not region_has_dark_ink(
+            img_theme, 590, row0_top + 28 * ROW_H_PX + 6, 830, row0_top + 29 * ROW_H_PX - 4
+        )
+        theme_preserved_ok = (
+            still_collapsed
+            and row_is_selected(img_theme, row0_top, 2)
+            and not row_is_selected(img_theme, row0_top, 3)
+            and not row_is_selected(img_theme, row0_top, 0)
+        )
+    vm.check("theme_change_preserves_collapsed_selection", theme_preserved_ok,
+             f"theme_btn={bool(m_theme)} ok={theme_preserved_ok}")
+
+    # 3d. Expanding & collapsing Hardware above selected Firewall via its disclosure triangle
+    #     moves selection with Firewall (row 2 -> row 27 -> row 2, never Sync Services).
+    blue_xs = [x for x in range(500, 620) if is_blue_sel(init_img.pixel(x, row0_top + (ROW_H_PX // 2)))]
+    disc_x = float((blue_xs[0] if blue_xs else 530) + 18)
+    disc_y = float(row0_top + (ROW_H_PX // 2))
+    vm.qmp.click(disc_x, disc_y, sw=SW_PX, sh=SH_PX)
+    time.sleep(0.45)
+    img_exp_above = vm.screenshot("09f-expand-above-firewall.png")
+    exp_follows_fw = row_is_selected(img_exp_above, row0_top, 27) and not row_is_selected(img_exp_above, row0_top, 2)
+    vm.qmp.click(disc_x, disc_y, sw=SW_PX, sh=SH_PX)
+    time.sleep(0.45)
+    img_col_above = vm.screenshot("09g-collapse-above-firewall.png")
+    col_follows_fw = row_is_selected(img_col_above, row0_top, 2) and not row_is_selected(img_col_above, row0_top, 27)
+    vm.check("collapse_above_follows_selected_item",
+             exp_follows_fw and col_follows_fw,
+             f"disc_x={disc_x} exp_row27={exp_follows_fw} col_row2={col_follows_fw}")
+
     # Restore initial Hardware Overview state for final 2x screenshot
     click_row(0)
     time.sleep(0.2)
@@ -501,6 +566,17 @@ with EdenVM(f"{out_dir}/img", out_dir) as vm:
     vm.check("no_in_ioregistry_in_report",
              "in IORegistry" not in saved_report,
              f"occurrences={saved_report.count('in IORegistry')}")
+
+    _, fw_count_str = vm.run("ls -1d /System/Library/Frameworks/*.framework 2>/dev/null | wc -l", 10)
+    guest_fw_count = int(fw_count_str.strip() or "0")
+    fw_pane_body = panes.get("Frameworks", "")
+    report_fw_count = sum(
+        1 for ln in fw_pane_body.splitlines()
+        if ln.strip() and not ln.strip().startswith("Frameworks:") and ": /System/Library/Frameworks/" in ln
+    )
+    vm.check("frameworks_not_truncated_at_60",
+             guest_fw_count > 60 and report_fw_count == guest_fw_count,
+             f"guest_fw={guest_fw_count} report_fw={report_fw_count}")
 
     rc_alive, _ = vm.run(f"kill -0 {pid} 2>/dev/null", 10)
     vm.check("app_alive", rc_alive == 0, f"pid={pid}")

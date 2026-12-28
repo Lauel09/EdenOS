@@ -481,6 +481,79 @@ static void testWindowSidebarAccessibilityAndSectionSpacing(void) {
     CHECK(modelSrc.length > 0, "SIHardwareModel.m readable");
     CHECK(![modelSrc containsString:@"pxW >= 2560"] && ![modelSrc containsString:@"pxH >= 1440"],
           "graphicsSections does not guess 2x scale from 2560x1440 resolution");
+
+    /* Theme change (refreshAppearance) and reload (refreshInformation) must preserve collapsed
+     * groups and the selected sidebar item (e.g. Hardware collapsed + Firewall selected). */
+    NSOutlineView *sidebarOV = (NSOutlineView *)[[wc window] initialFirstResponder];
+    CHECK([sidebarOV isKindOfClass:[NSOutlineView class]], "sidebar outline view accessible");
+    SISidebarNode *hwGroup = model.rootGroups.firstObject;
+    CHECK([hwGroup.identifier isEqualToString:@"hardware"], "first root group is Hardware");
+    [wc selectNodeWithIdentifier:@"net.firewall"];
+    [sidebarOV collapseItem:hwGroup];
+    CHECK(![sidebarOV isItemExpanded:hwGroup], "Hardware collapsed before refreshAppearance");
+    CHECK([[wc selectedNode].identifier isEqualToString:@"net.firewall"],
+          "Firewall remains selected after collapsing Hardware above it");
+
+    [wc refreshAppearance];
+    CHECK(![sidebarOV isItemExpanded:hwGroup],
+          "refreshAppearance preserves collapsed state of Hardware");
+    CHECK([[wc selectedNode].identifier isEqualToString:@"net.firewall"],
+          "refreshAppearance keeps Firewall selected when Hardware is collapsed");
+
+    [wc refreshInformation];
+    SISidebarNode *hwGroupAfterRefresh = model.rootGroups.firstObject;
+    CHECK(![sidebarOV isItemExpanded:hwGroupAfterRefresh],
+          "refreshInformation preserves collapsed state of Hardware");
+    CHECK([[wc selectedNode].identifier isEqualToString:@"net.firewall"],
+          "refreshInformation keeps Firewall selected when Hardware is collapsed");
+
+    /* Frameworks / Applications / Fonts / Logs directory listings must not cut off at 60 items. */
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSArray<NSString *> *sysFwEntries = [fm contentsOfDirectoryAtPath:@"/System/Library/Frameworks"
+                                                                error:nil];
+    NSUInteger diskFwCount = 0;
+    for (NSString *entry in sysFwEntries) {
+        if (![entry hasPrefix:@"."] &&
+            [[entry pathExtension] caseInsensitiveCompare:@"framework"] == NSOrderedSame) {
+            diskFwCount++;
+        }
+    }
+    SISidebarNode *fwNode = [model nodeWithIdentifier:@"sw.frameworks"];
+    CHECK(fwNode != nil, "sw.frameworks node exists");
+    NSArray<SIDetailSection *> *fwSections = [model detailSectionsForNode:fwNode];
+    CHECK(
+        diskFwCount > 60 && fwSections.firstObject.fields.count == diskFwCount,
+        "sw.frameworks lists all frameworks in /System/Library/Frameworks without 60-item cutoff");
+
+    NSString *tmpRoot = [NSTemporaryDirectory()
+        stringByAppendingPathComponent:[NSString stringWithFormat:@"si_dir_cap_%d", getpid()]];
+    NSString *tmpDirA = [tmpRoot stringByAppendingPathComponent:@"A"];
+    NSString *tmpDirB = [tmpRoot stringByAppendingPathComponent:@"B"];
+    [fm createDirectoryAtPath:tmpDirA withIntermediateDirectories:YES attributes:nil error:nil];
+    [fm createDirectoryAtPath:tmpDirB withIntermediateDirectories:YES attributes:nil error:nil];
+    for (int i = 1; i <= 45; i++) {
+        NSString *p = [tmpDirA
+            stringByAppendingPathComponent:[NSString
+                                               stringWithFormat:@"EdenTest%02d.framework", i]];
+        [fm createDirectoryAtPath:p withIntermediateDirectories:YES attributes:nil error:nil];
+    }
+    for (int i = 46; i <= 69; i++) {
+        NSString *p = [tmpDirB
+            stringByAppendingPathComponent:[NSString
+                                               stringWithFormat:@"EdenTest%02d.framework", i]];
+        [fm createDirectoryAtPath:p withIntermediateDirectories:YES attributes:nil error:nil];
+    }
+    SEL dirSel =
+        NSSelectorFromString(@"directoryListingSectionAtPaths:extension:heading:emptyMessage:");
+    CHECK([model respondsToSelector:dirSel], "directoryListingSectionAtPaths selector exists");
+    NSArray<SIDetailSection *> *syntheticFw =
+        ((NSArray<SIDetailSection *> * (*)(id, SEL, NSArray<NSString *> *, NSString *, NSString *,
+                                           NSString *))[model methodForSelector:dirSel])(
+            model, dirSel, @[ tmpDirA, tmpDirB ], @"framework", @"Frameworks", @"None");
+    [fm removeItemAtPath:tmpRoot error:nil];
+    CHECK(
+        syntheticFw.firstObject.fields.count == 69,
+        "directoryListingSectionAtPaths returns all 69 entries across multiple paths without cap");
 }
 
 int main(void) {
