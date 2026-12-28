@@ -24,9 +24,10 @@ SRCS        := PLMetrics.m PLThemeAndViews.m PLAppController.m
 
 COMMON_CFLAGS := -O2 -fobjc-arc -Wall -Wextra -Werror -Wno-deprecated-declarations \
                  -I"$(ROOT)/include" \
+                 -I"$(ROOT)/CoreServices/sysmond" \
                  -isysroot "$(APPLE_SDK)"
 AMD64_CFLAGS  := -march=penryn -mno-avx -mno-avx2 -mno-fma
-FRAMEWORKS    := -framework Cocoa -framework CoreFoundation -framework CoreGraphics
+FRAMEWORKS    := -framework Cocoa -framework CoreFoundation -framework CoreGraphics -framework IOKit
 
 ARCH        ?= arm64
 ifeq ($(ARCH),amd64)

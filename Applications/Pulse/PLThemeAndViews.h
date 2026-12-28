@@ -104,6 +104,10 @@ void PLDrawRowIcon(PLRowIconKind kind, NSRect rect, BOOL dark);
 @property (nonatomic, strong) PLTheme *theme;
 @end
 
+@interface PLTableHeaderView : NSTableHeaderView
+@property (nonatomic, copy) NSMenu *(^contextMenuProvider)(NSEvent *event);
+@end
+
 @interface PLToolbarView : NSView
 @property (nonatomic, strong) PLTheme *theme;
 @end
@@ -134,7 +138,30 @@ void PLDrawRowIcon(PLRowIconKind kind, NSRect rect, BOOL dark);
 @property (nonatomic, strong) PLTheme *theme;
 @property (nonatomic, assign) PLTabIndex activeTab;
 @property (nonatomic, strong) PLSystemSnapshot *snapshot;
+@property (nonatomic, copy) void (^onCPUHistoryClicked)(void);
 - (void)pushSampleFromSnapshot:(PLSystemSnapshot *)snap;
+@end
+
+@interface PLCPUHistoryWindowController : NSObject <NSWindowDelegate>
+@property (nonatomic, strong, readonly) NSWindow *window;
+- (instancetype)initWithCoreCount:(NSUInteger)coreCount theme:(PLTheme *)theme;
+- (void)pushSampleFromSnapshot:(PLSystemSnapshot *)snap;
+- (void)applyTheme:(PLTheme *)theme;
+- (void)showWindow;
+@end
+
+@interface PLInspectorWindowController : NSObject <NSWindowDelegate>
+@property (nonatomic, strong, readonly) NSWindow *window;
+@property (nonatomic, assign, readonly) pid_t pid;
+@property (nonatomic, copy) void (^onInspectParentPID)(pid_t parentPID);
+@property (nonatomic, copy) void (^onQuitProcess)(PLProcessInfo *proc);
+@property (nonatomic, copy) void (^onWindowClosed)(pid_t pid);
+- (instancetype)initWithProcess:(PLProcessInfo *)proc
+                      parentName:(NSString *)parentName
+                           theme:(PLTheme *)theme;
+- (void)updateWithProcess:(PLProcessInfo *)proc parentName:(NSString *)parentName;
+- (void)applyTheme:(PLTheme *)theme;
+- (void)showWindow;
 @end
 
 #endif /* PULSE_THEME_AND_VIEWS_H */
