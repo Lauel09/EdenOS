@@ -89,7 +89,7 @@ static bool sui_clock_live_get_time(void *ctx, struct tm *outLocalTm) {
 static void sui_clock_live_open_settings(void *ctx) {
     (void)ctx;
 #ifndef HSUI_HOST_TEST
-    (void)sui_open_system_settings();
+    (void)sui_open_system_settings_page("about");
 #endif
 }
 
