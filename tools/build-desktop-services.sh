@@ -45,7 +45,7 @@ for d in distnoted lsd pboard; do
 done
 
 # shellcheck disable=SC2086
-$CC -O2 -std=c11 -fblocks -o "$OBJ/cfprefsd" "$ROOT"/CoreServices/cfprefsd/{bplist,store,main}.c
+$CC -O2 -std=c11 -fblocks -o "$OBJ/cfprefsd" "$ROOT"/CoreServices/cfprefsd/{bplist,cfp_auth,store,main}.c
 place "$OBJ/cfprefsd" cfprefsd
 
 # configd: this SDK's mig does not know UseSpecialReplyPort.

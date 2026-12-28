@@ -123,7 +123,7 @@ if [ "$COMPILE" = 1 ]; then
     # Foundation refuses to link without its Swift part once the sysroot has the Swift library.
     if [ -f "$SYSROOT/usr/lib/swift/libswiftFoundation.dylib" ] &&
         [ ! -f "$BUILD/obj-swift-foundation-$ARCH/libswiftFoundationPayload.a" ]; then
-        run "$OUT/build.log" bash tools/build-swift-foundation-overlay.sh --arch "$ARCH"
+        run "$OUT/build.log" env EDEN_SDKROOT="$SDK" bash tools/build-swift-foundation-overlay.sh --arch "$ARCH"
     fi
     run "$OUT/build.log" cmake --preset "$PRESET"
     # A first build has no outside libraries yet, so it is always a full one.
