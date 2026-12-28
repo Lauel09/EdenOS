@@ -274,6 +274,7 @@ protected:
     virtual const char * excludeList( void );
 
 public:
+    bool enableNotifications(void);
     virtual void free(void) APPLE_KEXT_OVERRIDE;
     virtual bool init(OSDictionary *properties) APPLE_KEXT_OVERRIDE;
     virtual IOService *probe(IOService *provider, SInt32 *score) APPLE_KEXT_OVERRIDE;

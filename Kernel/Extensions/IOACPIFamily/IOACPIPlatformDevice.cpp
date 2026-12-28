@@ -25,6 +25,12 @@
 #include <IOKit/acpi/IOACPIPlatformExpert.h>
 #include "IOACPIInlineIO.h"
 #include "acpi_arch.h"
+#include "ACPIPlatformExpert.h"
+
+extern "C" {
+#include <uacpi/uacpi.h>
+#include <uacpi/notify.h>
+}
 
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
@@ -272,6 +278,107 @@ IOReturn IOACPIPlatformDevice::validateObject( const char * objectName )
 }
 
 //---------------------------------------------------------------------------
+
+namespace {
+
+struct IOACPINotifyRegistration {
+    uacpi_namespace_node *node;
+    IOACPIDeviceNotifyHandler handler;
+    void *context;
+    bool inUse;
+};
+
+constexpr unsigned kMaxNotifyRegistrations = 8;
+IOACPINotifyRegistration gNotifyRegistrations[kMaxNotifyRegistrations] = {};
+IOLock *gNotifyLock = nullptr;
+
+uacpi_status acpiNotifyTrampoline(uacpi_handle opaque, uacpi_namespace_node *node,
+                                  uacpi_u64 value)
+{
+    auto *reg = reinterpret_cast<IOACPINotifyRegistration *>(opaque);
+    (void)node;
+    if (reg && reg->inUse && reg->handler)
+        reg->handler(reg->context, static_cast<UInt32>(value));
+    return UACPI_STATUS_OK;
+}
+
+} // namespace
+
+IOReturn IOACPIPlatformDevice::registerNotifyHandler(IOACPIDeviceNotifyHandler handler,
+                                                     void *context)
+{
+    if (!handler || !_deviceHandle)
+        return kIOReturnBadArgument;
+    uacpi_namespace_node *node = reinterpret_cast<uacpi_namespace_node *>(_deviceHandle);
+    if (!gNotifyLock)
+        gNotifyLock = IOLockAlloc();
+    if (!gNotifyLock)
+        return kIOReturnNoMemory;
+
+    IOLockLock(gNotifyLock);
+    for (unsigned i = 0; i < kMaxNotifyRegistrations; ++i) {
+        IOACPINotifyRegistration *reg = &gNotifyRegistrations[i];
+        if (reg->inUse && reg->node == node) {
+            if (reg->handler == handler) {
+                reg->context = context;
+                IOLockUnlock(gNotifyLock);
+                return kIOReturnSuccess;
+            }
+            IOLockUnlock(gNotifyLock);
+            return kIOReturnBusy;
+        }
+    }
+    IOACPINotifyRegistration *slot = nullptr;
+    for (unsigned i = 0; i < kMaxNotifyRegistrations; ++i) {
+        if (!gNotifyRegistrations[i].inUse) {
+            slot = &gNotifyRegistrations[i];
+            break;
+        }
+    }
+    if (!slot) {
+        IOLockUnlock(gNotifyLock);
+        return kIOReturnNoResources;
+    }
+    slot->node = node;
+    slot->handler = handler;
+    slot->context = context;
+    slot->inUse = true;
+    IOLockUnlock(gNotifyLock);
+
+    uacpi_status st = uacpi_install_notify_handler(node, acpiNotifyTrampoline, slot);
+    if (st != UACPI_STATUS_OK) {
+        IOLockLock(gNotifyLock);
+        slot->inUse = false;
+        slot->node = nullptr;
+        slot->handler = nullptr;
+        slot->context = nullptr;
+        IOLockUnlock(gNotifyLock);
+        return kIOReturnError;
+    }
+    if (ACPIPlatformExpert *pe = OSDynamicCast(ACPIPlatformExpert, _platform))
+        pe->enableNotifications();
+    return kIOReturnSuccess;
+}
+
+void IOACPIPlatformDevice::unregisterNotifyHandler(IOACPIDeviceNotifyHandler handler)
+{
+    if (!handler || !_deviceHandle || !gNotifyLock)
+        return;
+    uacpi_namespace_node *node = reinterpret_cast<uacpi_namespace_node *>(_deviceHandle);
+    IOLockLock(gNotifyLock);
+    for (unsigned i = 0; i < kMaxNotifyRegistrations; ++i) {
+        IOACPINotifyRegistration *reg = &gNotifyRegistrations[i];
+        if (reg->inUse && reg->node == node && reg->handler == handler) {
+            (void)uacpi_uninstall_notify_handler(node, acpiNotifyTrampoline);
+            reg->inUse = false;
+            reg->node = nullptr;
+            reg->handler = nullptr;
+            reg->context = nullptr;
+            break;
+        }
+    }
+    IOLockUnlock(gNotifyLock);
+}
 
 IOReturn IOACPIPlatformDevice::evaluateObject( const OSSymbol * objectName,
                                                OSObject **      result,

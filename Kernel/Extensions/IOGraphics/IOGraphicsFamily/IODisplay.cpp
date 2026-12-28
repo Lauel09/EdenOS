@@ -34,6 +34,7 @@
 
 #include <IOKit/graphics/IOBacklightDisplayTrace.h>
 #include <IOKit/graphics/IODisplay.h>
+#include <IOKit/graphics/IOGraphicsBrightness.h>
 #include <IOKit/graphics/IOGraphicsPrivate.h>
 
 #include "IOGraphicsKTrace.h"
@@ -532,7 +533,6 @@ bool IODisplay::start( IOService * provider )
 
 	searchParameterHandlers(framebuffer);
 
-    if (OSDynamicCast(IOBacklightDisplay, this))
     {
         OSDictionary * matching = nameMatching("backlight");
         OSIterator *   iter = NULL;
@@ -544,8 +544,14 @@ bool IODisplay::start( IOService * provider )
         }
         if (iter)
         {
-            look = OSDynamicCast(IOService, iter->getNextObject());
-            if (look) searchParameterHandlers(look);
+            while ((look = OSDynamicCast(IOService, iter->getNextObject())))
+            {
+                parameterHandler = OSDynamicCast(IODisplayParameterHandler, look);
+                if (parameterHandler)
+                    addParameterHandler(parameterHandler);
+                else
+                    searchParameterHandlers(look);
+            }
             iter->release();
         }
     }
@@ -1633,6 +1639,102 @@ OSDefineMetaClassAndStructors(AppleDisplay, IODisplay)
 
 #undef super
 #define super IOService
+
+static SInt32 IODisplayBrightnessStepValue(SInt32 value, SInt32 min, SInt32 max,
+                                            int direction, bool wrap)
+{
+    const SInt32 last = 15;
+    SInt64 range = (SInt64)max - (SInt64)min;
+    SInt64 step;
+
+    if (range <= 0)
+        return value;
+    if (value < min) value = min;
+    if (value > max) value = max;
+    step = ((SInt64)(value - min) * last + (range / 2)) / range;
+    if (step < 0) step = 0;
+    if (step > last) step = last;
+    if (direction > 0) {
+        if (step < last) step++;
+        else if (wrap) step = 0;
+    } else if (direction < 0) {
+        if (step > 0) step--;
+        else if (wrap) step = last;
+    }
+    return (SInt32)((SInt64)min + (step * range + (last / 2)) / last);
+}
+
+extern "C" IOReturn IODisplayPerformBrightnessAction(SInt32 action)
+{
+    OSDictionary * matching = IOService::serviceMatching("IODisplay");
+    OSIterator * iter = matching ? IOService::getMatchingServices(matching) : NULL;
+    IOReturn result = kIOReturnUnsupported;
+
+    if (matching)
+        matching->release();
+    if (!iter)
+        return kIOReturnNotFound;
+
+    OSObject * obj;
+    while ((obj = iter->getNextObject()))
+    {
+        IODisplay * display = OSDynamicCast(IODisplay, obj);
+        if (!display)
+            continue;
+        OSObject * paramProp = display->copyProperty(gIODisplayParametersKey);
+        OSDictionary * params = OSDynamicCast(OSDictionary, paramProp);
+        SInt32 value = 0, min = 0, max = 0;
+        if (!params || !IODisplay::getIntegerRange(params, gIODisplayBrightnessKey,
+                                                   &value, &min, &max))
+        {
+            OSSafeReleaseNULL(paramProp);
+            continue;
+        }
+        SInt32 next = value;
+        switch (action)
+        {
+            case kIODisplayBrightnessActionStepUp:
+                next = IODisplayBrightnessStepValue(value, min, max, +1, false);
+                break;
+            case kIODisplayBrightnessActionStepDown:
+                next = IODisplayBrightnessStepValue(value, min, max, -1, false);
+                break;
+            case kIODisplayBrightnessActionSetMinimum:
+                next = min;
+                break;
+            case kIODisplayBrightnessActionSetMaximum:
+                next = max;
+                break;
+            case kIODisplayBrightnessActionCycle:
+                next = IODisplayBrightnessStepValue(value, min, max, +1, true);
+                break;
+            default:
+                OSSafeReleaseNULL(paramProp);
+                iter->release();
+                return kIOReturnBadArgument;
+        }
+        if (next != value)
+        {
+            OSNumber * num = OSNumber::withNumber((UInt64)(UInt32)next, 32);
+            OSDictionary * dict = num ? OSDictionary::withCapacity(1) : NULL;
+            if (dict)
+            {
+                dict->setObject(gIODisplayBrightnessKey, num);
+                result = display->setProperties(dict);
+                dict->release();
+            }
+            if (num)
+                num->release();
+        }
+        else
+            result = kIOReturnSuccess;
+        OSSafeReleaseNULL(paramProp);
+        if (result == kIOReturnSuccess)
+            break;
+    }
+    iter->release();
+    return result;
+}
 
 OSDefineMetaClass( IODisplayParameterHandler, IOService )
 OSDefineAbstractStructors( IODisplayParameterHandler, IOService )

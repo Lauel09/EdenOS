@@ -511,7 +511,15 @@ dump_ioreg_node(FILE *fp, io_registry_entry_t entry, int depth)
             "IOName", "compatible", "vendor-id", "device-id",
             "idVendor", "idProduct", "Product", "Transport",
             "PrimaryUsagePage", "PrimaryUsage", "BSD Name",
-            "acpi-path", "IOProviderClass", NULL
+            "acpi-path", "IOProviderClass",
+            "backlight-method", "backlight-level-range", "backlight-level",
+            "backlight-pwm-controller", "backlight-pwm-ctl", "backlight-pwm-freq",
+            "backlight-pwm-duty", "backlight-pwm-min-duty",
+            "backlight-pwm0-ctl", "backlight-pwm0-freq", "backlight-pwm0-duty",
+            "backlight-pwm1-ctl", "backlight-pwm1-freq", "backlight-pwm1-duty",
+            "backlight-south-chicken1", "backlight-acpi-bcl-count",
+            "backlight-acpi-min-value", "backlight-acpi-max-value",
+            "backlight-acpi-bqc", "backlight-acpi-notify", NULL
         };
         for (int k = 0; kKeys[k] != NULL; k++)
             print_cf_prop(fp, props, kKeys[k]);
@@ -556,7 +564,7 @@ is_interesting_service(const char *name, const char *cls)
     static const char *const kPatterns[] = {
         "IOResources", "DesignWare", "I2C", "HID", "PS2", "XHCI",
         "USB", "Framebuffer", "Display", "Graphics", "NVMe", "ACPI",
-        "Touch", "Keyboard", "Mouse", "Pointer", "LPSS", NULL
+        "Touch", "Keyboard", "Mouse", "Pointer", "LPSS", "Backlight", NULL
     };
     for (int i = 0; kPatterns[i] != NULL; i++) {
         if (strstr(name, kPatterns[i]) != NULL || strstr(cls, kPatterns[i]) != NULL)

@@ -193,6 +193,8 @@ public:
     virtual IOReturn setProperties( OSObject * properties ) APPLE_KEXT_OVERRIDE;
     virtual bool setForKey( OSDictionary * params, const OSSymbol * key,
                             SInt32 value, SInt32 min, SInt32 max );
+    bool addParameterHandler( IODisplayParameterHandler * parameterHandler );
+    bool removeParameterHandler( IODisplayParameterHandler * parameterHandler );
 
     static bool addParameter( OSDictionary * params, const OSSymbol * paramName, SInt32 min, SInt32 max );
     static bool setParameter( OSDictionary * params, const OSSymbol * paramName, SInt32 value );
@@ -245,8 +247,6 @@ private:
                     IOFramebuffer *framebuffer, IOIndex event, void * info );
 
     void searchParameterHandlers(IORegistryEntry * entry);
-    bool addParameterHandler( IODisplayParameterHandler * parameterHandler );
-    bool removeParameterHandler( IODisplayParameterHandler * parameterHandler );
     static bool updateNumber( OSDictionary * params, const OSSymbol * key, SInt32 value );
 };
 

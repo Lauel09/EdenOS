@@ -32,6 +32,7 @@
 
 #include <uacpi/uacpi.h>
 #include <uacpi/namespace.h>
+#include <uacpi/event.h>
 #include <uacpi/utilities.h>
 #include <uacpi/types.h>
 #include <uacpi/status.h>
@@ -1060,6 +1061,12 @@ bool ACPIPlatformExpert::initUACPI(void)
         PE_Log("uacpi_namespace_initialize warning: %s (continuing)", uacpi_status_to_string(st));
     }
 
+    st = uacpi_finalize_gpe_initialization();
+    if (uacpi_unlikely_error(st)) {
+        PE_Log("uacpi_finalize_gpe_initialization warning: %s (continuing)",
+               uacpi_status_to_string(st));
+    }
+
     _uacpiReady = true;
     setProperty("uacpi-initialized", kOSBooleanTrue);
 
@@ -1328,8 +1335,15 @@ void ACPIPlatformExpert::e5SCIHandler(OSObject *target, void *refCon,
     ACPIPlatformExpert *me = OSDynamicCast(ACPIPlatformExpert, target);
     if (me) {
         ++me->_e5SCICount;
+        if (me->_e5FADT.sciInt)
+            (void)uacpi_osal_dispatch_interrupt(me->_e5FADT.sciInt);
         me->e5DispatchEvents(me->_e5Verbose);
     }
+}
+
+bool ACPIPlatformExpert::enableNotifications(void)
+{
+    return e5EnableSCI();
 }
 
 void ACPIPlatformExpert::e5DispatchEvents(bool verbose)

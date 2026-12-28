@@ -43,6 +43,7 @@
 #include <IOKit/IOMessage.h>
 #include <IOKit/IOWorkLoop.h>
 #include <IOKit/IOPlatformExpert.h>
+#include <IOKit/graphics/IOGraphicsBrightness.h>
 #include <IOKit/hidsystem/IOHIDevice.h>
 #include <IOKit/hidsystem/IOHIDParameter.h>
 #include <IOKit/pwr_mgt/RootDomain.h>
@@ -2564,6 +2565,14 @@ void IOHIDSystem::keyboardSpecialEventGated(
             PE_enter_debugger("Programmer Key");
         else if ( (flags & NORMAL_MODIFIER_MASK) == ( NX_COMMANDMASK | NX_CONTROLMASK ) )
             PEHaltRestart(kPERestartCPU);
+    }
+
+    if (eventType == NX_KEYDOWN &&
+        (flavor == NX_KEYTYPE_BRIGHTNESS_UP || flavor == NX_KEYTYPE_BRIGHTNESS_DOWN)) {
+        IODisplayPerformBrightnessAction(flavor == NX_KEYTYPE_BRIGHTNESS_UP
+                                             ? kIODisplayBrightnessActionStepUp
+                                             : kIODisplayBrightnessActionStepDown);
+        return;
     }
 
     if ( !eventsOpen )

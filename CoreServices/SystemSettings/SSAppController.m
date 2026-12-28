@@ -1892,6 +1892,16 @@ static BOOL SSViewTreeHasPageTitle(NSView *view, NSString *title) {
 
 /* ---- Smoke test (host-safe headless; drives every grid behaviour) ---- */
 
+static BOOL SSViewTreeHasAction(NSView *view, SEL action) {
+    if ([view isKindOfClass:[NSControl class]] && [(NSControl *)view action] == action)
+        return YES;
+    for (NSView *sub in [view subviews]) {
+        if (SSViewTreeHasAction(sub, action))
+            return YES;
+    }
+    return NO;
+}
+
 static void SSInspectUsersControls(NSView *view, NSButton **outButton, NSSwitch **outSwitch,
                                    NSUInteger *outCaptions) {
     for (NSView *sub in [view subviews]) {
@@ -2022,6 +2032,15 @@ static CGFloat SSRowInkCenterY(const unsigned char *px, NSInteger bpr, NSInteger
            (timerStarted && timerStopped) ? "PASS" : "FAIL", timerStarted ? 1 : 0,
            timerStopped ? 1 : 0);
     if (!(timerStarted && timerStopped))
+        fails++;
+
+    /* 4b. Brightness slider is present only when a display reports brightness. */
+    BOOL brSupported = [[SSBackend sharedBackend] brightnessSupported];
+    BOOL brSlider = SSViewTreeHasAction(dispCtrl.rootView, @selector(brightnessChanged:));
+    BOOL brVisibilityOk = (brSlider == brSupported);
+    printf("SS_GUI_SMOKE_BRIGHTNESS_VISIBILITY=%s supported=%d slider=%d\n",
+           brVisibilityOk ? "PASS" : "FAIL", brSupported ? 1 : 0, brSlider ? 1 : 0);
+    if (!brVisibilityOk)
         fails++;
 
     /* 5. Deterministic 8-tile grid centre+corner hit-testing. */

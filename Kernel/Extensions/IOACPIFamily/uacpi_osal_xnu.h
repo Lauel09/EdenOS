@@ -18,6 +18,7 @@ void     uacpi_osal_set_rsdp(uint64_t rsdp_phys);
 uint64_t uacpi_osal_get_rsdp(void);
 void     uacpi_osal_set_verbose(bool verbose);
 void     uacpi_osal_init(void);
+int      uacpi_osal_dispatch_interrupt(unsigned irq);
 
 #ifdef __cplusplus
 }
