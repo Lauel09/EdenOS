@@ -411,7 +411,7 @@ _appkit_window_logical_to_skylight_local_rect(NSSize logicalSize, double backing
     _styleMask=styleMask;
     _hasShadow=sl_window_default_has_shadow([self isKindOfClass:[NSPanel class]] ? 1 : 0,
                                             (uint32_t)styleMask) ? YES : NO;
-    _preferredScreen = screen;
+    _preferredScreen = [screen retain];
     _frame=[self frameRectForContentRect:contentRect];
     if((_styleMask & NSAppKitPrivateWindow) == 0)
         _frame=[self constrainFrameRect: _frame toScreen: [NSScreen mainScreen]];
@@ -585,6 +585,8 @@ _appkit_window_logical_to_skylight_local_rect(NSSize logicalSize, double backing
     [_undoManager release];
     [_colorSpace release];
     _colorSpace = nil;
+    [_preferredScreen release];
+    _preferredScreen = nil;
     [NSApp _removeWindow:self];
 
     [super dealloc];
