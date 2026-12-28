@@ -84,12 +84,13 @@ static const CGFloat kEdenTabBarHeight = 28.0;
     if ([tf _controlButtonAtPoint:point] != 0) {
         return tf;
     }
-    /* Pass clicks on interactive app controls in the joined titlebar through to the app;
-     * claim empty titlebar background for native window dragging. */
+    /* Pass clicks on any app view in the joined titlebar (controls, text views, image views,
+     * custom NSView subclasses) through to the app; claim empty titlebar background (contentView
+     * itself or nil) for native window dragging. */
     NSView *contentView = [[tf window] contentView];
     if (contentView != nil) {
         NSView *hit = [contentView hitTest:point];
-        if (hit != nil && hit != contentView && [hit isKindOfClass:[NSControl class]]) {
+        if (hit != nil && hit != contentView) {
             return nil;
         }
     }
