@@ -57,7 +57,7 @@ void sl_backdrop_get_preset(int32_t material, sl_backdrop_preset_t *out) {
     case SL_BACKDROP_MATERIAL_MENU:
         out->blur_radius = 5.0f;
         out->saturation = 1.80f;
-        out->corner_radius = classic ? 5.0f : 9.0f;
+        out->corner_radius = (float)hm_menu_corner_radius_pt((uint32_t)g_harmony_theme_family);
         out->light_r = classic ? 244 : 247;
         out->light_g = classic ? 241 : 238;
         out->light_b = classic ? 234 : 255;
@@ -70,7 +70,7 @@ void sl_backdrop_get_preset(int32_t material, sl_backdrop_preset_t *out) {
     case SL_BACKDROP_MATERIAL_POPOVER:
         out->blur_radius = 24.0f;
         out->saturation = 1.24f;
-        out->corner_radius = classic ? 6.0f : 10.0f;
+        out->corner_radius = (float)hm_popover_corner_radius_pt((uint32_t)g_harmony_theme_family);
         out->light_r = classic ? 244 : 250;
         out->light_g = classic ? 241 : 247;
         out->light_b = classic ? 234 : 242;
@@ -109,7 +109,7 @@ void sl_backdrop_get_preset(int32_t material, sl_backdrop_preset_t *out) {
     case SL_BACKDROP_MATERIAL_DOCK:
         out->blur_radius = 26.0f;
         out->saturation = 1.15f;
-        out->corner_radius = classic ? 6.0f : 21.0f;
+        out->corner_radius = (float)hm_dock_corner_radius_pt((uint32_t)g_harmony_theme_family);
         out->light_r = classic ? 233 : 245;
         out->light_g = classic ? 229 : 242;
         out->light_b = classic ? 220 : 236;
