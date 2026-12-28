@@ -315,6 +315,8 @@ AI agents work on the EdenOS code. They follow the same rules as everyone else, 
 
 ## License
 
+EdenOS is built by its community, for everyone. Anyone may use, study, change and share it. If you distribute a changed version of our files, their licenses require you to share the source of those changes too, so improvements stay open. Sending them back to EdenOS is not required, but it is very welcome.
+
 Files written for EdenOS are under the [Mozilla Public License 2.0](LICENSES/MPL-2.0.txt). You may use, test, change, share and sell them. If you distribute them, changed or not, you must make the source of those files available under the same license. [LICENSE](LICENSE) explains this in plain words.
 
 Three applications, Atlas, Pulse and Beacon, are under the [GNU GPL 3.0](LICENSES/GPL-3.0.txt) with an [exception](LICENSES/EdenOS-app-exception.txt) for system libraries.
