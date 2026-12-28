@@ -22,6 +22,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSRaise.h>
 #include <math.h>
 
+@interface NSCell (EdenUpdateControlView)
+- (void)_edenUpdateControlView;
+@end
+
 @implementation NSPopUpButtonCell
 
 -init {
@@ -401,7 +405,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    NSMenuItem *item = [self _displayMenuItem];
    [super setTitle:[item title] ?: @""];
    // For a redraw of the control
-   [(NSControl *)[self controlView] updateCell:self];
+   [self _edenUpdateControlView];
 }
 
 -(NSImage *)arrowImage {
