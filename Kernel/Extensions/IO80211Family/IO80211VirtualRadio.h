@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: MPL-2.0
  *
- * IO80211VirtualRadio.h -- In-kernel simulated 802.11 radio and WPA2-PSK/WPA3-SAE AP peer.
+ * IO80211VirtualRadio.h -- In-kernel simulated 802.11 radio and WPA2-PSK/WPA3 placeholder AP peer.
  *
  * Attaches to IOResources so the full IO80211Family -> airportd -> CoreWLAN stack
  * (scan -> 802.11 auth/assoc -> real 4-way EAPOL handshake -> AES-CCMP data frame)

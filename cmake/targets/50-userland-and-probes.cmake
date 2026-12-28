@@ -1077,6 +1077,7 @@ set(_reportcrash_deps
     "${CMAKE_SOURCE_DIR}/CoreServices/ReportCrash/Makefile"
     "${CMAKE_SOURCE_DIR}/CoreServices/ReportCrash/ReportCrash.c"
     "${CMAKE_SOURCE_DIR}/CoreServices/ReportCrash/ReportCrashMach.h"
+    "${CMAKE_SOURCE_DIR}/CoreServices/ReportCrash/ReportCrashFile.h"
     "${CMAKE_SOURCE_DIR}/CoreServices/ReportCrash/com.apple.ReportCrash.plist"
 )
 if(NOT EXISTS "${_eden_target_sdkroot}/usr/lib/libSystem.B.dylib")

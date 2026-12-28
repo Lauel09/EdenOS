@@ -202,9 +202,14 @@ build_and_stage_arch() {
     mkdir -p "$sysroot/usr/libexec" "$sysroot/System/Library/LaunchDaemons"
     "$TC/clang" "${cc_flags[@]}" -std=c11 -O2 -Wall -Wextra \
         -F"$stage" -I"$ROOT/Frameworks" -I"$ROOT/Frameworks/DiskArbitration" \
+        -I"$ROOT/CoreServices/diskarbitrationd" \
         -c "$ROOT/CoreServices/diskarbitrationd/main.c" -o "$obj/diskarbitrationd.o"
+    "$TC/clang" "${cc_flags[@]}" -std=c11 -O2 -Wall -Wextra \
+        -F"$stage" -I"$ROOT/Frameworks" -I"$ROOT/Frameworks/DiskArbitration" \
+        -I"$ROOT/CoreServices/diskarbitrationd" \
+        -c "$ROOT/CoreServices/diskarbitrationd/da_auth.c" -o "$obj/da_auth.o"
     "$TC/clang" "${ld_flags[@]}" \
-        "$obj/diskarbitrationd.o" "$obj/DADiskProbe.o" \
+        "$obj/diskarbitrationd.o" "$obj/da_auth.o" "$obj/DADiskProbe.o" \
         -framework DiskArbitration -framework CoreFoundation -framework IOKit -lSystem -lpthread \
         -o "$sysroot/usr/libexec/diskarbitrationd"
     cp "$ROOT/CoreServices/diskarbitrationd/com.apple.diskarbitrationd.plist" \

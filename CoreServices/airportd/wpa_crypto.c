@@ -1,8 +1,9 @@
 /*
  * SPDX-License-Identifier: MPL-2.0
  *
- * wpa_crypto.c -- Real WPA2-PSK & WPA3-SAE key derivation and EAPOL-Key crypto
- * backed by CommonCrypto / libcorecrypto.
+ * wpa_crypto.c -- WPA2-PSK and placeholder WPA3-Personal key derivation plus
+ * EAPOL-Key crypto backed by CommonCrypto / libcorecrypto.
+ * The WPA3 helper is not IEEE 802.11 SAE: it has no commit/confirm exchange.
  */
 
 #include "wpa_crypto.h"
@@ -54,7 +55,8 @@ int wpa3_sae_derive_pmk(const char *passphrase, const uint8_t *ssid, size_t ssid
     if (!passphrase || !ssid || ssid_len == 0 || !aa || !spa || !pmk_out)
         return -1;
 
-    /* SAE Password Element (PWE) seed via HMAC-SHA256(salt=min(AA,SPA)||max(AA,SPA), passphrase||ssid) */
+    /* Placeholder passphrase hash (not an SAE Password Element) using
+     * HMAC-SHA256(salt=min(AA,SPA)||max(AA,SPA), passphrase||ssid). */
     uint8_t addr_pair[12];
     if (memcmp(aa, spa, 6) < 0) {
         memcpy(addr_pair, aa, 6);
@@ -71,7 +73,8 @@ int wpa3_sae_derive_pmk(const char *passphrase, const uint8_t *ssid, size_t ssid
     CCHmacUpdate(&hctx, ssid, ssid_len);
     CCHmacFinal(&hctx, pwe_seed);
 
-    /* KDF-256(pwe_seed, "SAE KCK and PMK", ssid) -> 32-byte PMK */
+    /* Placeholder KDF-256(pwe_seed, "SAE KCK and PMK", ssid) -> 32-byte PMK.
+     * The label matches the virtual radio; this is not real SAE. */
     static const char sae_label[] = "SAE KCK and PMK";
     CCHmacInit(&hctx, kCCHmacAlgSHA256, pwe_seed, sizeof(pwe_seed));
     CCHmacUpdate(&hctx, sae_label, sizeof(sae_label) - 1);

@@ -5,7 +5,7 @@ CC ?= clang
 CFLAGS += -std=c11 -Wall -Wextra -Werror -O2 -fblocks -MMD -MP
 LDFLAGS +=
 
-SRCS = bplist.c store.c main.c
+SRCS = bplist.c store.c main.c cfp_auth.c
 OBJS = $(SRCS:.c=.o)
 DEPS = $(OBJS:.o=.d)
 

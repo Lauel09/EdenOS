@@ -8,6 +8,7 @@
  */
 
 #include "bplist.h"
+#include "cfp_auth.h"
 #include "store.h"
 
 #include <dispatch/dispatch.h>
@@ -74,15 +75,6 @@ static void emit_ready_oslog(const char *msg) {
     }
 }
 
-enum {
-    CFPREFS_OP_GET = 1,
-    CFPREFS_OP_SET = 2,
-    CFPREFS_OP_SYNC = 3,
-    CFPREFS_OP_COPY_KEY_LIST = 4,
-    CFPREFS_OP_APP_VALUE = 5,
-    CFPREFS_OP_SHMEM_INFO = 6,
-};
-
 static cfprefs_store_t g_store;
 static bool g_daemon_mode = false;
 
@@ -134,16 +126,27 @@ static void handle_message(xpc_connection_t peer, xpc_object_t req) {
     cfprefs_host_scope_t h_scope = cur_host ? CFPREFS_HOST_CURRENT : CFPREFS_HOST_ANY;
 
     cfprefs_env_t saved_env = g_store.env;
+    bool need_creds = (u_scope == CFPREFS_USER_CURRENT || op == CFPREFS_OP_APP_VALUE ||
+                       (u_scope == CFPREFS_USER_ANY && op == CFPREFS_OP_SET));
+    uid_t caller_uid = 0;
+    gid_t caller_gid = 0;
+    if (need_creds && !cfprefsd_caller_creds(peer, req, &caller_uid, &caller_gid)) {
+        CFPREFSD_LOG_ERROR("missing caller audit token for op=%lld", (long long)op);
+        xpc_dictionary_set_int64(reply, "CFPreferencesError", -EPERM);
+        xpc_connection_send_message(peer, reply);
+        xpc_release(reply);
+        return;
+    }
+    if (u_scope == CFPREFS_USER_ANY && op == CFPREFS_OP_SET &&
+        !cfprefsd_request_allowed(op, true, caller_uid, caller_gid)) {
+        CFPREFSD_LOG_ERROR("denied any-user write uid=%u op=%lld", (unsigned)caller_uid,
+                           (long long)op);
+        xpc_dictionary_set_int64(reply, "CFPreferencesError", -EPERM);
+        xpc_connection_send_message(peer, reply);
+        xpc_release(reply);
+        return;
+    }
     if (u_scope == CFPREFS_USER_CURRENT || op == CFPREFS_OP_APP_VALUE) {
-        uid_t caller_uid = 0;
-        gid_t caller_gid = 0;
-        if (!cfprefsd_caller_creds(peer, req, &caller_uid, &caller_gid)) {
-            CFPREFSD_LOG_ERROR("missing caller audit token for op=%lld", (long long)op);
-            xpc_dictionary_set_int64(reply, "CFPreferencesError", -EPERM);
-            xpc_connection_send_message(peer, reply);
-            xpc_release(reply);
-            return;
-        }
         struct passwd *pw = getpwuid(caller_uid);
         if (!pw || !pw->pw_dir || pw->pw_dir[0] != '/') {
             CFPREFSD_LOG_ERROR("unknown caller uid=%u for op=%lld", (unsigned)caller_uid,
