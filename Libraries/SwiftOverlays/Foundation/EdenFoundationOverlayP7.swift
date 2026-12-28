@@ -95,6 +95,9 @@ private func _eden_bridge_any_to_objc(_ value: Any) -> AnyObject {
   if let b = value as? Bool {
     return _eden_nsnumber_from_bool(b ? 1 : 0)
   }
+  if let cg = value as? CGFloat {
+    return _eden_nsnumber_from_double(Double(cg))
+  }
   if let d = value as? Double {
     return _eden_nsnumber_from_double(d)
   }
@@ -120,6 +123,40 @@ private func _eden_bridge_any_to_objc(_ value: Any) -> AnyObject {
     return dict._bridgeToObjectiveC()
   }
   return value as AnyObject
+}
+
+private func _eden_bridge_objc_element<T>(_ obj: AnyObject) -> T? {
+  if T.self == AnyHashable.self {
+    if _eden_is_nsstring(obj) != 0 {
+      return AnyHashable(_eden_read_nsstring(obj)) as? T
+    }
+    if let nsObj = obj as? NSObject {
+      return AnyHashable(nsObj) as? T
+    }
+  }
+  if let direct = obj as? T {
+    return direct
+  }
+  if _eden_is_nsstring(obj) != 0, let s = _eden_read_nsstring(obj) as? T {
+    return s
+  }
+  if let nsNum = obj as? NSNumber {
+    if T.self == Int.self, let v: Int = _eden_nsnumber_exact_signed(nsNum), let r = v as? T { return r }
+    if T.self == UInt.self, let v: UInt = _eden_nsnumber_exact_unsigned(nsNum), let r = v as? T { return r }
+    if T.self == Bool.self, let v = _eden_nsnumber_exact_bool(nsNum), let r = v as? T { return r }
+    if T.self == CGFloat.self, let v = _eden_nsnumber_exact_double(nsNum), let r = CGFloat(v) as? T { return r }
+    if T.self == Double.self, let v = _eden_nsnumber_exact_double(nsNum), let r = v as? T { return r }
+    if T.self == Float.self, let v = _eden_nsnumber_exact_float(nsNum), let r = v as? T { return r }
+    if T.self == Int64.self, let v: Int64 = _eden_nsnumber_exact_signed(nsNum), let r = v as? T { return r }
+    if T.self == UInt64.self, let v: UInt64 = _eden_nsnumber_exact_unsigned(nsNum), let r = v as? T { return r }
+    if T.self == Int32.self, let v: Int32 = _eden_nsnumber_exact_signed(nsNum), let r = v as? T { return r }
+    if T.self == UInt32.self, let v: UInt32 = _eden_nsnumber_exact_unsigned(nsNum), let r = v as? T { return r }
+    if T.self == Int16.self, let v: Int16 = _eden_nsnumber_exact_signed(nsNum), let r = v as? T { return r }
+    if T.self == UInt16.self, let v: UInt16 = _eden_nsnumber_exact_unsigned(nsNum), let r = v as? T { return r }
+    if T.self == Int8.self, let v: Int8 = _eden_nsnumber_exact_signed(nsNum), let r = v as? T { return r }
+    if T.self == UInt8.self, let v: UInt8 = _eden_nsnumber_exact_unsigned(nsNum), let r = v as? T { return r }
+  }
+  return nil
 }
 
 // MARK: - Notification <-> NSNotification
@@ -198,8 +235,8 @@ extension Notification : _ObjectiveCBridgeable {
       for i in 0..<count {
         guard let kObj = _eden_nsarray_object_at(keysArr, i),
               let vObj = _eden_nsdict_object_for_key(ui, kObj) else { continue }
-        if let nsStr = kObj as? NSString {
-          let k = _eden_read_nsstring(nsStr)
+        if _eden_is_nsstring(kObj) != 0 {
+          let k = _eden_read_nsstring(kObj)
           dict[AnyHashable(k)] = vObj
         } else if let kObjNS = kObj as? NSObject {
           dict[AnyHashable(kObjNS)] = vObj
@@ -213,7 +250,9 @@ extension Notification : _ObjectiveCBridgeable {
 
 // MARK: - Array / Dictionary / Numeric -> Objective-C Bridging
 
-extension Array {
+extension Array : _ObjectiveCBridgeable {
+  public typealias _ObjectiveCType = NSArray
+
   public func _bridgeToObjectiveC() -> NSArray {
     if self.isEmpty {
       return _eden_nsarray_create(nil, 0)
@@ -227,9 +266,51 @@ extension Array {
       _eden_nsarray_create(buf.baseAddress, buf.count)
     }
   }
+
+  public static func _forceBridgeFromObjectiveC(_ x: NSArray, result: inout [Element]?) {
+    let count = _eden_nsarray_count(x)
+    var out: [Element] = []
+    out.reserveCapacity(count)
+    for i in 0..<count {
+      guard let obj = _eden_nsarray_object_at(x, i) else {
+        continue
+      }
+      if let elem: Element = _eden_bridge_objc_element(obj) {
+        out.append(elem)
+      } else {
+        out.append(obj as! Element)
+      }
+    }
+    result = out
+  }
+
+  public static func _conditionallyBridgeFromObjectiveC(_ x: NSArray, result: inout [Element]?) -> Bool {
+    let count = _eden_nsarray_count(x)
+    var out: [Element] = []
+    out.reserveCapacity(count)
+    for i in 0..<count {
+      guard let obj = _eden_nsarray_object_at(x, i),
+            let elem: Element = _eden_bridge_objc_element(obj) else {
+        result = nil
+        return false
+      }
+      out.append(elem)
+    }
+    result = out
+    return true
+  }
+
+  public static func _unconditionallyBridgeFromObjectiveC(_ source: NSArray?) -> [Element] {
+    guard let x = source else { return [] }
+    var result: [Element]? = nil
+    _forceBridgeFromObjectiveC(x, result: &result)
+    return result ?? []
+  }
 }
 
-extension Dictionary {
+extension Dictionary : _ObjectiveCBridgeable {
+  public typealias _ObjectiveCType = NSDictionary
+
   public func _bridgeToObjectiveC() -> NSDictionary {
     if self.isEmpty {
       return _eden_nsdict_create(nil, nil, 0)
@@ -247,6 +328,60 @@ extension Dictionary {
         _eden_nsdict_create(kbuf.baseAddress, vbuf.baseAddress, kbuf.count)
       }
     }
+  }
+
+  public static func _forceBridgeFromObjectiveC(_ x: NSDictionary, result: inout [Key : Value]?) {
+    guard let keysArr = _eden_nsdict_all_keys(x) else {
+      result = [:]
+      return
+    }
+    let count = _eden_nsarray_count(keysArr)
+    var dict: [Key : Value] = [:]
+    dict.reserveCapacity(count)
+    for i in 0..<count {
+      guard let kObj = _eden_nsarray_object_at(keysArr, i),
+            let vObj = _eden_nsdict_object_for_key(x, kObj) else {
+        continue
+      }
+      let k: Key = _eden_bridge_objc_element(kObj) ?? (kObj as! Key)
+      let v: Value = _eden_bridge_objc_element(vObj) ?? (vObj as! Value)
+      dict[k] = v
+    }
+    result = dict
+  }
+
+  public static func _conditionallyBridgeFromObjectiveC(
+    _ x: NSDictionary,
+    result: inout [Key : Value]?
+  ) -> Bool {
+    guard let keysArr = _eden_nsdict_all_keys(x) else {
+      result = [:]
+      return true
+    }
+    let count = _eden_nsarray_count(keysArr)
+    var dict: [Key : Value] = [:]
+    dict.reserveCapacity(count)
+    for i in 0..<count {
+      guard let kObj = _eden_nsarray_object_at(keysArr, i),
+            let vObj = _eden_nsdict_object_for_key(x, kObj) else {
+        continue
+      }
+      guard let k: Key = _eden_bridge_objc_element(kObj),
+            let v: Value = _eden_bridge_objc_element(vObj) else {
+        result = nil
+        return false
+      }
+      dict[k] = v
+    }
+    result = dict
+    return true
+  }
+
+  public static func _unconditionallyBridgeFromObjectiveC(_ source: NSDictionary?) -> [Key : Value] {
+    guard let x = source else { return [:] }
+    var result: [Key : Value]? = nil
+    _forceBridgeFromObjectiveC(x, result: &result)
+    return result ?? [:]
   }
 }
 
@@ -1498,35 +1633,7 @@ extension _EdenResilientProxy {
   }
 }
 
-// MARK: Dictionary._conditionallyBridgeFromObjectiveC & _convertErrorToNSError
-
-extension Dictionary {
-  public static func _conditionallyBridgeFromObjectiveC(
-    _ x: NSDictionary,
-    result: inout [Key : Value]?
-  ) -> Bool {
-    guard let keysArr = _eden_nsdict_all_keys(x) else {
-      result = [:]
-      return true
-    }
-    let count = _eden_nsarray_count(keysArr)
-    var dict: [Key : Value] = [:]
-    dict.reserveCapacity(count)
-    for i in 0..<count {
-      guard let kObj = _eden_nsarray_object_at(keysArr, i),
-            let vObj = _eden_nsdict_object_for_key(x, kObj) else {
-        continue
-      }
-      guard let k = kObj as? Key, let v = vObj as? Value else {
-        result = nil
-        return false
-      }
-      dict[k] = v
-    }
-    result = dict
-    return true
-  }
-}
+// MARK: - _convertErrorToNSError
 
 public func _convertErrorToNSError(_ error: Error) -> NSError {
   if let ns = (error as Any) as? NSError {
@@ -1938,7 +2045,9 @@ extension NSDictionary : Sequence {
   }
 }
 
-extension Set {
+extension Set : _ObjectiveCBridgeable {
+  public typealias _ObjectiveCType = NSSet
+
   public func _bridgeToObjectiveC() -> NSSet {
     if self.isEmpty {
       return NSSet()
@@ -1949,15 +2058,60 @@ extension Set {
     }
     return (mutable.copy() as? NSSet) ?? mutable
   }
-}
 
-extension AnyHashable {
-  public func _bridgeToObjectiveC() -> NSObject {
-    let bridged = _eden_bridge_any_to_objc(self.base)
-    if let obj = bridged as? NSObject {
-      return obj
+  public static func _forceBridgeFromObjectiveC(_ x: NSSet, result: inout Set<Element>?) {
+    typealias _AllObjsFn = @convention(c) (AnyObject, Selector) -> Unmanaged<NSArray>?
+    guard let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "objc_msgSend") else {
+      result = Set<Element>()
+      return
     }
-    return _eden_nsnull() as! NSObject
+    let fn = unsafeBitCast(sym, to: _AllObjsFn.self)
+    guard let arr = fn(x, sel_registerName("allObjects"))?.takeUnretainedValue() else {
+      result = Set<Element>()
+      return
+    }
+    let count = _eden_nsarray_count(arr)
+    var out = Set<Element>()
+    out.reserveCapacity(count)
+    for i in 0..<count {
+      guard let obj = _eden_nsarray_object_at(arr, i) else { continue }
+      let elem: Element = _eden_bridge_objc_element(obj) ?? (obj as! Element)
+      out.insert(elem)
+    }
+    result = out
+  }
+
+  public static func _conditionallyBridgeFromObjectiveC(_ x: NSSet, result: inout Set<Element>?) -> Bool {
+    typealias _AllObjsFn = @convention(c) (AnyObject, Selector) -> Unmanaged<NSArray>?
+    guard let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "objc_msgSend") else {
+      result = nil
+      return false
+    }
+    let fn = unsafeBitCast(sym, to: _AllObjsFn.self)
+    guard let arr = fn(x, sel_registerName("allObjects"))?.takeUnretainedValue() else {
+      result = Set<Element>()
+      return true
+    }
+    let count = _eden_nsarray_count(arr)
+    var out = Set<Element>()
+    out.reserveCapacity(count)
+    for i in 0..<count {
+      guard let obj = _eden_nsarray_object_at(arr, i),
+            let elem: Element = _eden_bridge_objc_element(obj) else {
+        result = nil
+        return false
+      }
+      out.insert(elem)
+    }
+    result = out
+    return true
+  }
+
+  public static func _unconditionallyBridgeFromObjectiveC(_ source: NSSet?) -> Set<Element> {
+    guard let x = source else { return Set<Element>() }
+    var result: Set<Element>? = nil
+    _forceBridgeFromObjectiveC(x, result: &result)
+    return result ?? Set<Element>()
   }
 }
 

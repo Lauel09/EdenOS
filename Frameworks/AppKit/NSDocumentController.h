@@ -58,6 +58,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
                     completionHandler:(void (^)(NSDocument *document, BOOL documentWasAlreadyOpen, NSError *error))completionHandler;
 
 - (BOOL)reopenDocumentForURL:(NSURL *)url withContentsOfURL:(NSURL *)contentsUL error:(NSError **)error;
+- (NSDocument *)duplicateDocumentWithContentsOfURL:(NSURL *)url
+                                           copying:(BOOL)copying
+                                       displayName:(NSString *)displayName
+                                             error:(NSError **)outError;
 
 - (void)closeAllDocumentsWithDelegate:delegate didCloseAllSelector:(SEL)selector contextInfo:(void *)info;
 

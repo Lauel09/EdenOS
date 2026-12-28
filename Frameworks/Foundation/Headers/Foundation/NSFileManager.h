@@ -143,6 +143,12 @@ FOUNDATION_EXPORT NSString *NSFileTypeForHFSTypeCode(unsigned int hfsFileTypeCod
 - (const uint16_t *)fileSystemRepresentationWithPathW:(NSString *)path;
 
 - (id)ubiquityIdentityToken;
+- (BOOL)setUbiquitous:(BOOL)flag itemAtURL:(NSURL *)url destinationURL:(NSURL *)destinationURL error:(NSError **)error;
+- (BOOL)isUbiquitousItemAtURL:(NSURL *)url;
+- (BOOL)startDownloadingUbiquitousItemAtURL:(NSURL *)url error:(NSError **)error;
+- (BOOL)evictUbiquitousItemAtURL:(NSURL *)url error:(NSError **)error;
+- (NSURL *)URLForUbiquityContainerIdentifier:(NSString *)containerIdentifier;
+- (NSURL *)URLForPublishingUbiquitousItemAtURL:(NSURL *)url expirationDate:(NSDate **)outDate error:(NSError **)error;
 
 @end
 

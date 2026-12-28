@@ -1,0 +1,6 @@
+_NStatManagerCreate
+_NStatManagerAddAllTCP
+_NStatManagerAddAllUDP
+_NStatSourceSetDescriptionBlock
+_NStatSourceSetRemovedBlock
+_NStatSourceQueryDescription

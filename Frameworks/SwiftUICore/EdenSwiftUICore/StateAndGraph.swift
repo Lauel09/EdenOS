@@ -16,13 +16,27 @@ public final class ActiveEvaluationContext {
     nonisolated(unsafe) static var currentPath: [String] = []
     nonisolated(unsafe) static var currentEnvironment: EnvironmentValues = EnvironmentValues()
     nonisolated(unsafe) static var stateSlotIndex: Int = 0
+    nonisolated(unsafe) static var appearanceSlotIndex: Int = 0
+    nonisolated(unsafe) static var resolveDepth: Int = 0
+    nonisolated(unsafe) static var resolveTrace: [String] = []
+
+    public static var currentHostForViewGraph: AnyViewGraphHost? {
+        currentHost
+    }
 }
 
 public protocol AnyViewGraphHost: AnyObject {
     func resolveStateBox<Value>(key: String, initialValue: () -> Value) -> StateBox<Value>
     func registerObservableObject(_ object: AnyObject, subscribe: (@escaping () -> Void) -> AnyCancellable)
+    func registerAppearanceAction(key: String, appear: (() -> Void)?, disappear: (() -> Void)?)
     func markStateDirty()
     func markObservationDirty()
+}
+
+/// SPI used by SwiftUI modifiers that carry appearance lifecycle closures.
+public protocol _EdenAppearanceActionProviding {
+    var _edenAppearAction: (() -> Void)? { get }
+    var _edenDisappearAction: (() -> Void)? { get }
 }
 
 // MARK: - StateBox (Backed by AttributeGraph Dirty Propagation)
@@ -45,104 +59,184 @@ public final class StateBox<Value>: @unchecked Sendable {
     }
 }
 
-// MARK: - @State & @Binding & @ObservedObject & @StateObject
+// MARK: - AnyLocation (SDK-Compatible @State / @Binding / @FocusState Backing)
 
-private final class StateSlotAnchor<Value>: @unchecked Sendable {
-    var boundBox: StateBox<Value>?
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+open class AnyLocationBase: @unchecked Sendable {
+    public init() {}
 }
 
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
-@propertyWrapper
-public struct State<Value> {
-    private let initialValue: () -> Value
-    private let fallbackBox: StateBox<Value>
-    private let anchor: StateSlotAnchor<Value>
-
-    public init(wrappedValue value: Value) {
-        self.initialValue = { value }
-        self.fallbackBox = StateBox(initialValue: value, host: nil)
-        self.anchor = StateSlotAnchor<Value>()
+open class AnyLocation<Value>: AnyLocationBase, @unchecked Sendable {
+    public override init() {
+        super.init()
     }
 
-    public init(initialValue value: Value) {
-        self.init(wrappedValue: value)
+    open func get() -> Value {
+        fatalError("AnyLocation.get() must be overridden")
+    }
+
+    open func set(_ value: Value, transaction: Transaction) {
+        _ = (value, transaction)
+        fatalError("AnyLocation.set(_:transaction:) must be overridden")
+    }
+}
+
+public final class StateBoxLocation<Value>: AnyLocation<Value>, @unchecked Sendable {
+    private let fallbackBox: StateBox<Value>
+    private var boundBox: StateBox<Value>?
+    private let initialValue: () -> Value
+
+    public init(initialValue: Value) {
+        self.initialValue = { initialValue }
+        self.fallbackBox = StateBox(initialValue: initialValue, host: nil)
+        super.init()
     }
 
     private var activeBox: StateBox<Value> {
         if let host = ActiveEvaluationContext.currentHost {
-            if let bound = anchor.boundBox, bound.host === host {
+            if let bound = boundBox, bound.host === host {
                 return bound
             }
             let slot = ActiveEvaluationContext.stateSlotIndex
             ActiveEvaluationContext.stateSlotIndex += 1
             let pathKey = ActiveEvaluationContext.currentPath.joined(separator: "/") + "#\(slot)#\(Value.self)"
             let box = host.resolveStateBox(key: pathKey, initialValue: initialValue)
-            anchor.boundBox = box
+            boundBox = box
             return box
         }
-        if let bound = anchor.boundBox {
+        if let bound = boundBox {
             return bound
         }
         return fallbackBox
     }
 
-    public var wrappedValue: Value {
-        get { activeBox.value }
-        nonmutating set { activeBox.value = newValue }
+    public override func get() -> Value {
+        activeBox.value
     }
 
-    public var projectedValue: Binding<Value> {
-        let box = activeBox
-        return Binding(
-            get: { box.value },
-            set: { box.value = $0 }
-        )
+    public override func set(_ value: Value, transaction: Transaction) {
+        _ = transaction
+        activeBox.value = value
     }
 }
 
+public final class ClosureLocation<Value>: AnyLocation<Value>, @unchecked Sendable {
+    private let getter: () -> Value
+    private let setter: (Value, Transaction) -> Void
+
+    public init(get: @escaping () -> Value, set: @escaping (Value, Transaction) -> Void) {
+        self.getter = get
+        self.setter = set
+        super.init()
+    }
+
+    public override func get() -> Value {
+        getter()
+    }
+
+    public override func set(_ value: Value, transaction: Transaction) {
+        setter(value, transaction)
+    }
+}
+
+// MARK: - @State & @Binding & @ObservedObject & @StateObject
+
+@frozen
+@available(macOS 10.15, *)
+@_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
+@propertyWrapper
+public struct State<Value> {
+    @usableFromInline
+    internal var _value: Value
+    @usableFromInline
+    internal var _location: AnyLocation<Value>?
+
+    public init(wrappedValue value: Value) {
+        self._value = value
+        self._location = StateBoxLocation(initialValue: value)
+    }
+
+    @_alwaysEmitIntoClient
+    public init(initialValue value: Value) {
+        self._value = value
+        self._location = nil
+    }
+
+    public var wrappedValue: Value {
+        get {
+            if let loc = _location {
+                return loc.get()
+            }
+            return _value
+        }
+        nonmutating set {
+            _location?.set(newValue, transaction: Transaction())
+        }
+    }
+
+    public var projectedValue: Binding<Value> {
+        if let loc = _location {
+            return Binding(transaction: Transaction(), location: loc, _value: loc.get())
+        }
+        let fallback = StateBoxLocation(initialValue: _value)
+        return Binding(transaction: Transaction(), location: fallback, _value: _value)
+    }
+}
+
+@frozen
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 @propertyWrapper
 @dynamicMemberLookup
 public struct Binding<Value> {
     public var transaction: Transaction
-    private let getter: () -> Value
-    private let setter: (Value, Transaction) -> Void
+    public var location: AnyLocation<Value>
+    public var _value: Value
+
+    public init(transaction: Transaction, location: AnyLocation<Value>, _value: Value) {
+        self.transaction = transaction
+        self.location = location
+        self._value = _value
+    }
 
     public init(get: @escaping () -> Value, set: @escaping (Value) -> Void) {
+        let loc = ClosureLocation<Value>(get: get, set: { value, _ in set(value) })
         self.transaction = Transaction()
-        self.getter = get
-        self.setter = { value, _ in set(value) }
+        self.location = loc
+        self._value = get()
     }
 
     public init(get: @escaping () -> Value, set: @escaping (Value, Transaction) -> Void) {
+        let loc = ClosureLocation<Value>(get: get, set: set)
         self.transaction = Transaction()
-        self.getter = get
-        self.setter = set
+        self.location = loc
+        self._value = get()
     }
 
     public static func constant(_ value: Value) -> Binding<Value> {
-        Binding(get: { value }, set: { _, _ in })
+        let loc = ClosureLocation<Value>(get: { value }, set: { _, _ in })
+        return Binding(transaction: Transaction(), location: loc, _value: value)
     }
 
     public var wrappedValue: Value {
-        get { getter() }
-        nonmutating set { setter(newValue, transaction) }
+        get { location.get() }
+        nonmutating set { location.set(newValue, transaction: transaction) }
     }
 
     public var projectedValue: Binding<Value> { self }
 
     public subscript<Subject>(dynamicMember keyPath: WritableKeyPath<Value, Subject>) -> Binding<Subject> {
-        let baseGetter = self.getter
-        let baseSetter = self.setter
+        let baseLoc = self.location
         let baseTransaction = self.transaction
         return Binding<Subject>(
-            get: { baseGetter()[keyPath: keyPath] },
+            get: { baseLoc.get()[keyPath: keyPath] },
             set: { newValue, tx in
-                var root = baseGetter()
+                var root = baseLoc.get()
                 root[keyPath: keyPath] = newValue
-                baseSetter(root, tx)
+                baseLoc.set(root, transaction: tx)
             }
         ).transaction(baseTransaction)
     }
@@ -205,15 +299,14 @@ extension Binding: Collection where Value: MutableCollection {
     }
 
     public subscript(position: Binding<Value>.Index) -> Binding<Value>.Element {
-        let baseGetter = self.getter
-        let baseSetter = self.setter
+        let baseLoc = self.location
         let baseTransaction = self.transaction
         return Binding<Value.Element>(
-            get: { baseGetter()[position] },
+            get: { baseLoc.get()[position] },
             set: { newValue, tx in
-                var collection = baseGetter()
+                var collection = baseLoc.get()
                 collection[position] = newValue
-                baseSetter(collection, tx)
+                baseLoc.set(collection, transaction: tx)
             }
         ).transaction(baseTransaction)
     }
@@ -235,13 +328,17 @@ extension Binding: BidirectionalCollection where Value: BidirectionalCollection,
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 extension Binding: RandomAccessCollection where Value: MutableCollection, Value: RandomAccessCollection {}
 
+@frozen
 @available(macOS 10.15, *)
 @_originallyDefinedIn(module: "SwiftUI", macOS 14.0)
 @propertyWrapper
 public struct ObservedObject<ObjectType: ObservableObject> {
+    @usableFromInline
+    internal var _seed: Int = 0
     public var wrappedValue: ObjectType
 
     public init(wrappedValue: ObjectType) {
+        self._seed = 0
         self.wrappedValue = wrappedValue
         if let host = ActiveEvaluationContext.currentHost {
             let obj = wrappedValue
@@ -253,7 +350,27 @@ public struct ObservedObject<ObjectType: ObservableObject> {
         }
     }
 
-    public var projectedValue: ObjectType { wrappedValue }
+    public init(initialValue: ObjectType) {
+        self.init(wrappedValue: initialValue)
+    }
+
+    @dynamicMemberLookup
+    @frozen
+    public struct Wrapper {
+        @usableFromInline
+        internal let root: ObjectType
+
+        public subscript<Subject>(dynamicMember keyPath: ReferenceWritableKeyPath<ObjectType, Subject>) -> Binding<Subject> {
+            Binding(
+                get: { root[keyPath: keyPath] },
+                set: { root[keyPath: keyPath] = $0 }
+            )
+        }
+    }
+
+    public var projectedValue: Wrapper {
+        Wrapper(root: wrappedValue)
+    }
 }
 
 @available(macOS 10.15, *)
@@ -298,6 +415,11 @@ public struct StateObject<ObjectType: ObservableObject> {
 private final class GraphCounters {
     var bodyRuleEvals: Int = 0
     var layoutRuleEvals: Int = 0
+}
+
+private struct AppearanceActionEntry {
+    let appear: (() -> Void)?
+    let disappear: (() -> Void)?
 }
 
 private struct BodyVersionRule: Rule {
@@ -353,6 +475,10 @@ public final class ViewGraphHost<Content: View>: AnyViewGraphHost {
     private var cachedLayoutNode: LayoutNode?
     private var needsReevaluation: Bool = true
     private var hasActiveObservationTracking: Bool = false
+    private var pendingAppearanceActions: [String: AppearanceActionEntry] = [:]
+    private var pendingAppearanceOrder: [String] = []
+    private var activeAppearanceActions: [String: AppearanceActionEntry] = [:]
+    private var activeAppearanceOrder: [String] = []
 
     public private(set) var dirtyMutationCount: Int = 0
     public var attributeGraphBodyEvaluations: Int { counters.bodyRuleEvals }
@@ -408,6 +534,56 @@ public final class ViewGraphHost<Content: View>: AnyViewGraphHost {
         if combineSubscriptions[id] != nil { return }
         combineSubscriptions[id] = subscribe { [weak self] in
             self?.markObservationDirty()
+        }
+    }
+
+    public func registerAppearanceAction(key: String, appear: (() -> Void)?, disappear: (() -> Void)?) {
+        if pendingAppearanceActions[key] == nil {
+            pendingAppearanceOrder.append(key)
+        }
+        pendingAppearanceActions[key] = AppearanceActionEntry(appear: appear, disappear: disappear)
+    }
+
+    private func commitAppearanceActionsLocked() {
+        let pending = pendingAppearanceActions
+        let pendingOrder = pendingAppearanceOrder
+        var actions: [() -> Void] = []
+        for key in activeAppearanceOrder where pending[key] == nil {
+            if let disappear = activeAppearanceActions[key]?.disappear {
+                actions.append(disappear)
+            }
+        }
+        for key in pendingOrder {
+            guard let entry = pending[key] else { continue }
+            if activeAppearanceActions[key] == nil, let appear = entry.appear {
+                actions.append(appear)
+            }
+        }
+        activeAppearanceActions = pending
+        activeAppearanceOrder = pendingOrder
+        pendingAppearanceActions.removeAll(keepingCapacity: true)
+        pendingAppearanceOrder.removeAll(keepingCapacity: true)
+        guard !actions.isEmpty else { return }
+        DispatchQueue.main.async {
+            for action in actions {
+                action()
+            }
+        }
+    }
+
+    public func viewDidDisappear() {
+        lock.lock()
+        let actions = activeAppearanceOrder.compactMap { activeAppearanceActions[$0]?.disappear }
+        activeAppearanceActions.removeAll()
+        activeAppearanceOrder.removeAll()
+        pendingAppearanceActions.removeAll()
+        pendingAppearanceOrder.removeAll()
+        lock.unlock()
+        guard !actions.isEmpty else { return }
+        DispatchQueue.main.async {
+            for action in actions {
+                action()
+            }
         }
     }
 
@@ -487,6 +663,7 @@ public final class ViewGraphHost<Content: View>: AnyViewGraphHost {
         }
 
         let node = resolveOrBuildLayoutNodeLocked()
+        commitAppearanceActionsLocked()
         var dl = DisplayList()
         let rootRect = CGRect(origin: .zero, size: size)
         node.render(in: rootRect, environment: environment, into: &dl)
@@ -512,17 +689,22 @@ public final class ViewGraphHost<Content: View>: AnyViewGraphHost {
         let prevPath = ActiveEvaluationContext.currentPath
         let prevEnv = ActiveEvaluationContext.currentEnvironment
         let prevSlot = ActiveEvaluationContext.stateSlotIndex
+        let prevAppearanceSlot = ActiveEvaluationContext.appearanceSlotIndex
 
         ActiveEvaluationContext.currentHost = self
         ActiveEvaluationContext.currentPath = ["root"]
         ActiveEvaluationContext.currentEnvironment = environment
         ActiveEvaluationContext.stateSlotIndex = 0
+        ActiveEvaluationContext.appearanceSlotIndex = 0
+        pendingAppearanceActions.removeAll(keepingCapacity: true)
+        pendingAppearanceOrder.removeAll(keepingCapacity: true)
 
         defer {
             ActiveEvaluationContext.currentHost = prevHost
             ActiveEvaluationContext.currentPath = prevPath
             ActiveEvaluationContext.currentEnvironment = prevEnv
             ActiveEvaluationContext.stateSlotIndex = prevSlot
+            ActiveEvaluationContext.appearanceSlotIndex = prevAppearanceSlot
         }
 
         // Register at most one active Observation.withObservationTracking per

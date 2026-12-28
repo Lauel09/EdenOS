@@ -6,6 +6,7 @@
 #import <AppKit/NSSplitViewItem.h>
 #import <AppKit/NSSplitViewController.h>
 #import <AppKit/NSViewController.h>
+#import <AppKit/NSAppKitModernAdditions.h>
 
 const CGFloat NSSplitViewItemUnspecifiedDimension = -1.0;
 
@@ -34,6 +35,7 @@ const CGFloat NSSplitViewItemUnspecifiedDimension = -1.0;
     _titlebarSeparatorStyle = NSTitlebarSeparatorStyleAutomatic;
     _canCollapse = NO;
     _canCollapseFromWindowResize = NO;
+    _automaticallyAdjustsSafeAreaInsets = NO;
 
     switch (behavior) {
         case NSSplitViewItemBehaviorSidebar:
@@ -186,8 +188,107 @@ const CGFloat NSSplitViewItemUnspecifiedDimension = -1.0;
     }
 }
 
+- (NSMutableArray *)_edenAccessoryArrayForTop:(BOOL)isTop create:(BOOL)create {
+    NSMutableArray **slot = isTop ? &_topAlignedAccessoryViewControllers
+                                  : &_bottomAlignedAccessoryViewControllers;
+    if (*slot == nil && create) {
+        *slot = [[NSMutableArray alloc] init];
+    }
+    return *slot;
+}
+
+- (void)_edenInsertAccessoryViewController:(NSViewController *)controller
+                                   atIndex:(NSInteger)index
+                                     top:(BOOL)isTop {
+    if (controller == nil) {
+        return;
+    }
+    NSMutableArray *array = [self _edenAccessoryArrayForTop:isTop create:YES];
+    if (index < 0 || (NSUInteger)index > [array count]) {
+        index = (NSInteger)[array count];
+    }
+    [array insertObject:controller atIndex:(NSUInteger)index];
+    NSSplitViewController *split = _splitViewController;
+    if (split != nil && [split respondsToSelector:@selector(addChildViewController:)]) {
+        [split performSelector:@selector(addChildViewController:) withObject:controller];
+    }
+}
+
+- (void)_edenRemoveAccessoryViewControllerAtIndex:(NSInteger)index top:(BOOL)isTop {
+    NSMutableArray *array = [self _edenAccessoryArrayForTop:isTop create:NO];
+    if (array == nil || index < 0 || (NSUInteger)index >= [array count]) {
+        return;
+    }
+    NSViewController *controller = [[array objectAtIndex:(NSUInteger)index] retain];
+    [array removeObjectAtIndex:(NSUInteger)index];
+    if ([controller parentViewController] != nil) {
+        [controller removeFromParentViewController];
+    }
+    [controller release];
+}
+
+- (BOOL)automaticallyAdjustsSafeAreaInsets {
+    return _automaticallyAdjustsSafeAreaInsets;
+}
+
+- (void)setAutomaticallyAdjustsSafeAreaInsets:(BOOL)flag {
+    _automaticallyAdjustsSafeAreaInsets = flag;
+}
+
+- (NSArray *)topAlignedAccessoryViewControllers {
+    NSArray *array = [self _edenAccessoryArrayForTop:YES create:NO];
+    return array != nil ? [[array copy] autorelease] : @[];
+}
+
+- (void)setTopAlignedAccessoryViewControllers:(NSArray *)controllers {
+    [_topAlignedAccessoryViewControllers removeAllObjects];
+    for (NSViewController *controller in controllers) {
+        [self addTopAlignedAccessoryViewController:(NSSplitViewItemAccessoryViewController *)controller];
+    }
+}
+
+- (NSArray *)bottomAlignedAccessoryViewControllers {
+    NSArray *array = [self _edenAccessoryArrayForTop:NO create:NO];
+    return array != nil ? [[array copy] autorelease] : @[];
+}
+
+- (void)setBottomAlignedAccessoryViewControllers:(NSArray *)controllers {
+    [_bottomAlignedAccessoryViewControllers removeAllObjects];
+    for (NSViewController *controller in controllers) {
+        [self addBottomAlignedAccessoryViewController:(NSSplitViewItemAccessoryViewController *)controller];
+    }
+}
+
+- (void)addTopAlignedAccessoryViewController:(NSSplitViewItemAccessoryViewController *)childViewController {
+    NSInteger index = (NSInteger)[[self _edenAccessoryArrayForTop:YES create:YES] count];
+    [self insertTopAlignedAccessoryViewController:childViewController atIndex:index];
+}
+
+- (void)insertTopAlignedAccessoryViewController:(NSSplitViewItemAccessoryViewController *)childViewController atIndex:(NSInteger)index {
+    [self _edenInsertAccessoryViewController:childViewController atIndex:index top:YES];
+}
+
+- (void)removeTopAlignedAccessoryViewControllerAtIndex:(NSInteger)index {
+    [self _edenRemoveAccessoryViewControllerAtIndex:index top:YES];
+}
+
+- (void)addBottomAlignedAccessoryViewController:(NSSplitViewItemAccessoryViewController *)childViewController {
+    NSInteger index = (NSInteger)[[self _edenAccessoryArrayForTop:NO create:YES] count];
+    [self insertBottomAlignedAccessoryViewController:childViewController atIndex:index];
+}
+
+- (void)insertBottomAlignedAccessoryViewController:(NSSplitViewItemAccessoryViewController *)childViewController atIndex:(NSInteger)index {
+    [self _edenInsertAccessoryViewController:childViewController atIndex:index top:NO];
+}
+
+- (void)removeBottomAlignedAccessoryViewControllerAtIndex:(NSInteger)index {
+    [self _edenRemoveAccessoryViewControllerAtIndex:index top:NO];
+}
+
 - (void)dealloc {
     _splitViewController = nil;
+    [_topAlignedAccessoryViewControllers release];
+    [_bottomAlignedAccessoryViewControllers release];
     [_viewController release];
     [super dealloc];
 }

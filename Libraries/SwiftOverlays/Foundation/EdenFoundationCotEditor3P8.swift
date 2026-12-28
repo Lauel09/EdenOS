@@ -34,16 +34,16 @@ private func _eden_ce3_url_to_nsurl(_ u: FoundationEssentials.URL) -> NSURL {
     if u.isFileURL {
       let p = _eden_ce3_make_nsstring(u.path)
       if let res = fn(cls, sel_registerName("fileURLWithPath:"), p)?.takeUnretainedValue() {
-        return res
+        return Unmanaged.passRetained(res).takeRetainedValue()
       }
     }
     let abs = _eden_ce3_make_nsstring(u.absoluteString)
     if let res = fn(cls, sel_registerName("URLWithString:"), abs)?.takeUnretainedValue() {
-      return res
+      return Unmanaged.passRetained(res).takeRetainedValue()
     }
     let p = _eden_ce3_make_nsstring(u.path)
     if let res = fn(cls, sel_registerName("fileURLWithPath:"), p)?.takeUnretainedValue() {
-      return res
+      return Unmanaged.passRetained(res).takeRetainedValue()
     }
   }
   return NSURL(fileURLWithPath: u.path)

@@ -7,6 +7,13 @@
 #include <stddef.h>
 #include <string.h>
 
+extern id objc_retain(id obj);
+extern void objc_release(id obj);
+
+static inline id retain_ret(id obj) {
+    return obj ? objc_retain(obj) : nil;
+}
+
 id eden_nsstring_from_utf8(const char *utf8, size_t len) {
     Class cls = objc_getClass("NSString");
     id obj = ((id (*)(id, SEL))objc_msgSend)((id)cls, sel_registerName("alloc"));
@@ -25,8 +32,20 @@ const char *eden_nsstring_utf8_bytes(id str, size_t *outLen) {
 id eden_nsurl_from_file_path(const char *utf8, size_t len, int isDir) {
     id ns = eden_nsstring_from_utf8(utf8, len);
     Class cls = objc_getClass("NSURL");
-    return ((id (*)(id, SEL, id, int))objc_msgSend)(
-        (id)cls, sel_registerName("fileURLWithPath:isDirectory:"), ns, isDir);
+    id alloc = ((id (*)(id, SEL))objc_msgSend)((id)cls, sel_registerName("alloc"));
+    id url = ((id (*)(id, SEL, id, int))objc_msgSend)(
+        alloc, sel_registerName("initFileURLWithPath:isDirectory:"), ns, isDir);
+    objc_release(ns);
+    return url;
+}
+
+id eden_nsurl_from_absolute_string(const char *utf8, size_t len) {
+    id ns = eden_nsstring_from_utf8(utf8, len);
+    Class cls = objc_getClass("NSURL");
+    id alloc = ((id (*)(id, SEL))objc_msgSend)((id)cls, sel_registerName("alloc"));
+    id url = ((id (*)(id, SEL, id))objc_msgSend)(alloc, sel_registerName("initWithString:"), ns);
+    objc_release(ns);
+    return url;
 }
 
 size_t eden_nsarray_count(id arr) {
@@ -36,17 +55,20 @@ size_t eden_nsarray_count(id arr) {
 
 id eden_nsarray_object_at(id arr, size_t idx) {
     if (!arr) return nil;
-    return ((id (*)(id, SEL, size_t))objc_msgSend)(arr, sel_registerName("objectAtIndex:"), idx);
+    id res = ((id (*)(id, SEL, size_t))objc_msgSend)(arr, sel_registerName("objectAtIndex:"), idx);
+    return retain_ret(res);
 }
 
 id eden_nsdict_all_keys(id dict) {
     if (!dict) return nil;
-    return ((id (*)(id, SEL))objc_msgSend)(dict, sel_registerName("allKeys"));
+    id res = ((id (*)(id, SEL))objc_msgSend)(dict, sel_registerName("allKeys"));
+    return retain_ret(res);
 }
 
 id eden_nsdict_object_for_key(id dict, id key) {
     if (!dict || !key) return nil;
-    return ((id (*)(id, SEL, id))objc_msgSend)(dict, sel_registerName("objectForKey:"), key);
+    id res = ((id (*)(id, SEL, id))objc_msgSend)(dict, sel_registerName("objectForKey:"), key);
+    return retain_ret(res);
 }
 
 long eden_nserror_code(id err) {
@@ -56,5 +78,6 @@ long eden_nserror_code(id err) {
 
 id eden_nserror_domain(id err) {
     if (!err) return nil;
-    return ((id (*)(id, SEL))objc_msgSend)(err, sel_registerName("domain"));
+    id res = ((id (*)(id, SEL))objc_msgSend)(err, sel_registerName("domain"));
+    return retain_ret(res);
 }

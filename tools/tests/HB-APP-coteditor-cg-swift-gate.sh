@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: MPL-2.0
 # HB-APP-coteditor-cg-swift-gate.sh
 # Host-first + live arm64 HVF differential parity gate for APP-COTEDITOR-CG-SWIFT-1:
-#   - All 13 CoreGraphics Swift symbols bound directly from CoreGraphics.framework
+#   - All 14 CoreGraphics Swift symbols bound directly from CoreGraphics.framework
 #     by unmodified CotEditor 7.2.1
-#   - Exercises CGPathFillRule, CGMutablePath (move/addLine/addCurve/addLines/addArc/addPath),
+#   - Exercises CGPathFillRule, CGMutablePath (move/addLine/addCurve/addQuadCurve/addLines/addArc/addPath),
 #     CGPath.copy(strokingWithWidth:lineCap:lineJoin:miterLimit:transform:),
 #     CGContext.fillPath(using:), CGContext.showGlyphs(_:at:), and CGRect Equatable/Hashable
 #   - Static scoreboard audit confirming coteditor CoreGraphics gaps == 0 (13 -> 0)
@@ -45,6 +45,7 @@ run_guest_gate() {
         "CHECK cgpath_fill_rule:" \
         "CHECK cgmutablepath_move_addline:" \
         "CHECK cgmutablepath_addcurve:" \
+        "CHECK cgmutablepath_addquadcurve:" \
         "CHECK cgmutablepath_addlines:" \
         "CHECK cgmutablepath_addarc:" \
         "CHECK cgmutablepath_addpath:" \
@@ -309,7 +310,7 @@ run_arch() {
     _probe_bin="$_outdir/HB-APP-coteditor-cg-swift-probe"
     _cg_bin="$EDEN_SYSROOT/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics"
 
-    gate_info "[$_arch] Verifying CoreGraphics.framework hygiene, linkage, and 13 exported Swift symbols"
+    gate_info "[$_arch] Verifying CoreGraphics.framework hygiene, linkage, and 14 exported Swift symbols"
     gate_verify_bin "$_arch" "$_cg_bin"
     if otool -L "$_cg_bin" | grep -qE '@rpath/|libswiftCoreGraphics\.dylib'; then
         otool -L "$_cg_bin" >&2
@@ -326,6 +327,7 @@ run_arch() {
         '_$sSo16CGMutablePathRefa12CoreGraphicsE7addLine2to9transformySo7CGPointV_So17CGAffineTransformVtF' \
         '_$sSo16CGMutablePathRefa12CoreGraphicsE8addCurve2to8control18control29transformySo7CGPointV_A2JSo17CGAffineTransformVtF' \
         '_$sSo16CGMutablePathRefa12CoreGraphicsE8addLines7between9transformySaySo7CGPointVG_So17CGAffineTransformVtF' \
+        '_$sSo16CGMutablePathRefa12CoreGraphicsE12addQuadCurve2to7control9transformySo7CGPointV_AISo17CGAffineTransformVtF' \
         '_$sSo6CGRectVSH12CoreGraphicsMc' \
         '_$sSo6CGRectVSQ12CoreGraphicsMc' \
         '_$sSo9CGPathRefa12CoreGraphicsE4copy17strokingWithWidth7lineCap0I4Join10miterLimit9transformAbC7CGFloatV_So06CGLineJ0VSo0pK0VAKSo17CGAffineTransformVtF'; do

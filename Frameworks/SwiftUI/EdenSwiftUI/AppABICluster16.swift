@@ -8,6 +8,7 @@ import CoreTransferable
 import DeveloperToolsSupport
 import UniformTypeIdentifiers
 import Foundation
+import AppKit
 
 // MARK: - TableRowContent / DynamicTableRowContent Transferable Modifiers
 
@@ -107,8 +108,12 @@ extension View {
 
 extension Image {
     public init(_ resource: ImageResource) {
-        _ = resource
-        self.init(systemName: "photo")
+        let image = NSImage(resource: resource)
+        if image.size.width > 0 && image.size.height > 0 {
+            self.init(nsImage: image)
+        } else {
+            self.init(systemName: "photo")
+        }
     }
 }
 

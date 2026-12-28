@@ -53,7 +53,8 @@ NSString * const NSTextCheckingDocumentAuthorKey=@"DocumentAuthor";
 #pragma mark Getting the Spell Checker
 
 +(NSSpellEngine *)_currentSpellEngine {
-	return [[NSSpellEngine allSpellEngines] objectAtIndex:0];
+	NSArray *engines = [NSSpellEngine allSpellEngines];
+    return [engines count] > 0 ? [engines objectAtIndex:0] : nil;
 }
 
 static NSSpellChecker *shared=nil;
@@ -349,15 +350,32 @@ static NSSpellChecker *shared=nil;
 }
 
 -(BOOL)hasLearnedWord:(NSString *)word {
-	return [_learnedWords containsObject:word];
+	if (word == nil)
+		return NO;
+	NSString *normalized = [word lowercaseString];
+	if ([_learnedWords containsObject:normalized])
+		return YES;
+	NSSpellEngine *engine = [[self class] _currentSpellEngine];
+	return [engine hasLearnedWord:normalized inLanguage:[self currentLanguage]];
 }
 
 -(void)unlearnWord:(NSString *)word {
-	NSUnimplementedMethod();
+	if (word == nil)
+		return;
+	NSString *normalized = [word lowercaseString];
+	[_learnedWords removeObject:normalized];
+	NSSpellEngine *engine = [[self class] _currentSpellEngine];
+	[engine didForgetWord:normalized inLanguage:[self currentLanguage]];
 }
 
 -(void)learnWord:(NSString *)word {
-	[_learnedWords addObject:[[word copy] autorelease]];
+	if (word == nil || [word length] == 0)
+		return;
+	NSString *normalized = [[word lowercaseString] copy];
+	[_learnedWords addObject:normalized];
+	NSSpellEngine *engine = [[self class] _currentSpellEngine];
+	[engine didLearnWord:normalized inLanguage:[self currentLanguage]];
+	[normalized release];
 }
 
 -(NSArray *)userQuotesArrayForLanguage:(NSString *)language {

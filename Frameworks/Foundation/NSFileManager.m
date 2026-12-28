@@ -31,6 +31,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #define NSItemReplacementDirectory ((NSSearchPathDirectory)99)
 #endif
 
+@interface NSURL (EdenUbiquityResourceLookup)
+- (BOOL)getResourceValue:(id *)value forKey:(NSString *)key error:(NSError **)error;
+@end
+extern NSString *const NSURLIsUbiquitousItemKey;
+
 NSString * const NSFileType = @"NSFileType";
 NSString * const NSFileTypeRegular = @"NSFileTypeRegular";
 NSString * const NSFileTypeDirectory = @"NSFileTypeDirectory";
@@ -442,6 +447,60 @@ stringByAppendingPathComponent:[files objectAtIndex:x]] paths:paths];
 }
 
 -(id)ubiquityIdentityToken {
+   return nil;
+}
+
+static void _edenSetUbiquityUnsupportedError(NSError **error) {
+   if (error != NULL) {
+      *error = [NSError errorWithDomain:NSCocoaErrorDomain
+                                   code:NSFileWriteUnsupportedSchemeError
+                               userInfo:[NSDictionary dictionaryWithObject:@"iCloud ubiquity is not available"
+                                                                    forKey:NSLocalizedDescriptionKey]];
+   }
+}
+
+-(BOOL)setUbiquitous:(BOOL)flag itemAtURL:(NSURL *)url destinationURL:(NSURL *)destinationURL error:(NSError **)error {
+   (void)flag; (void)url; (void)destinationURL;
+   _edenSetUbiquityUnsupportedError(error);
+   return NO;
+}
+
+-(BOOL)isUbiquitousItemAtURL:(NSURL *)url {
+   id value = nil;
+   if (url == nil ||
+       ![url getResourceValue:&value forKey:NSURLIsUbiquitousItemKey error:NULL])
+      return NO;
+   return [value isKindOfClass:[NSNumber class]] && [value boolValue];
+}
+
+-(BOOL)startDownloadingUbiquitousItemAtURL:(NSURL *)url error:(NSError **)error {
+   (void)url;
+   _edenSetUbiquityUnsupportedError(error);
+   return NO;
+}
+
+-(BOOL)evictUbiquitousItemAtURL:(NSURL *)url error:(NSError **)error {
+   (void)url;
+   _edenSetUbiquityUnsupportedError(error);
+   return NO;
+}
+
+-(NSURL *)URLForUbiquityContainerIdentifier:(NSString *)containerIdentifier {
+   if (containerIdentifier == nil || [containerIdentifier length] == 0)
+      return nil;
+   NSString *containerPath = [[NSHomeDirectory()
+       stringByAppendingPathComponent:@"Library/Mobile Documents"]
+       stringByAppendingPathComponent:containerIdentifier];
+   BOOL isDirectory = NO;
+   if ([self fileExistsAtPath:containerPath isDirectory:&isDirectory] && isDirectory)
+      return [NSURL fileURLWithPath:containerPath isDirectory:YES];
+   return nil;
+}
+
+-(NSURL *)URLForPublishingUbiquitousItemAtURL:(NSURL *)url expirationDate:(NSDate **)outDate error:(NSError **)error {
+   (void)url;
+   if (outDate != NULL) *outDate = nil;
+   _edenSetUbiquityUnsupportedError(error);
    return nil;
 }
 

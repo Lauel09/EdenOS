@@ -10,6 +10,9 @@
 #import <Foundation/NSRaise.h>
 #import <Foundation/NSBundle.h>
 #import <Foundation/NSArray.h>
+#import <Foundation/NSMutableDictionary.h>
+#import <Foundation/NSMutableSet.h>
+#import <Foundation/NSString.h>
 
 @implementation NSSpellEngine
 
@@ -35,7 +38,18 @@ static NSMutableArray *_allSpellEngines=nil;
    }
 }
 
+static NSSpellEngine *_defaultSpellEngine=nil;
+
 +(NSArray *)allSpellEngines {
+   if (_allSpellEngines == nil) {
+      _allSpellEngines = [[NSMutableArray alloc] init];
+   }
+   if ([_allSpellEngines count] == 0) {
+      if (_defaultSpellEngine == nil) {
+         _defaultSpellEngine = [[NSSpellEngine alloc] init];
+      }
+      return [NSArray arrayWithObject:_defaultSpellEngine];
+   }
    return _allSpellEngines;
 }
 
@@ -44,44 +58,86 @@ static NSMutableArray *_allSpellEngines=nil;
 }
 
 -(NSString *)vendor {
-   return nil;
+   return @"EdenOS";
 }
 
 -(NSArray *)languages {
-   return nil;
+   return [NSArray array];
 }
 
 -(NSRange)checkGrammarInString:(NSString *)string language:(NSString *)language details:(NSArray **)outDetails {
-   NSUnimplementedMethod();
+   (void)string; (void)language;
+   if (outDetails != NULL) *outDetails = nil;
    return NSMakeRange(0,0);
 }
 
 -(NSArray *)checkString:(NSString *)stringToCheck offset:(NSUInteger)offset types:(NSTextCheckingTypes)checkingTypes options:(NSDictionary *)options orthography:(NSOrthography *)orthography wordCount:(NSInteger *)wordCount {
-   NSUnimplementedMethod();
-   return nil;
+   (void)stringToCheck; (void)offset; (void)checkingTypes; (void)options; (void)orthography;
+   if (wordCount != NULL) *wordCount = 0;
+   return [NSArray array];
+}
+
+static NSMutableDictionary *_learnedWordsByLanguage = nil;
+static NSMutableDictionary *_forgottenWordsByLanguage = nil;
+
+static void NSSpellEngineRecordWord(NSString *word, NSString *language, BOOL learned) {
+   if (word == nil)
+      return;
+   NSString *key = language ? language : @"";
+   NSString *normalized = [word lowercaseString];
+   NSMutableDictionary **learnedMap = &_learnedWordsByLanguage;
+   NSMutableDictionary **forgottenMap = &_forgottenWordsByLanguage;
+   if (*learnedMap == nil)
+      *learnedMap = [[NSMutableDictionary alloc] init];
+   if (*forgottenMap == nil)
+      *forgottenMap = [[NSMutableDictionary alloc] init];
+   NSMutableDictionary *addTo = learned ? *learnedMap : *forgottenMap;
+   NSMutableDictionary *removeFrom = learned ? *forgottenMap : *learnedMap;
+   NSMutableSet *addSet = [addTo objectForKey:key];
+   if (addSet == nil) {
+      addSet = [NSMutableSet set];
+      [addTo setObject:addSet forKey:key];
+   }
+   [addSet addObject:normalized];
+   [[removeFrom objectForKey:key] removeObject:normalized];
 }
 
 -(void)didForgetWord:(NSString *)word inLanguage:(NSString *)language {
-   NSUnimplementedMethod();
+   NSSpellEngineRecordWord(word, language, NO);
 }
 
 -(void)didLearnWord:(NSString *)word inLanguage:(NSString *)language {
-   NSUnimplementedMethod();
+   NSSpellEngineRecordWord(word, language, YES);
+}
+
+-(BOOL)hasLearnedWord:(NSString *)word inLanguage:(NSString *)language {
+   if (word == nil)
+      return NO;
+   NSString *key = language ? language : @"";
+   return [[_learnedWordsByLanguage objectForKey:key] containsObject:[word lowercaseString]];
+}
+
+-(BOOL)hasForgottenWord:(NSString *)word inLanguage:(NSString *)language {
+   if (word == nil)
+      return NO;
+   NSString *key = language ? language : @"";
+   return [[_forgottenWordsByLanguage objectForKey:key] containsObject:[word lowercaseString]];
 }
 
 -(NSRange)findMisspelledWordInString:(NSString *)stringToCheck language:(NSString *)language wordCount:(NSInteger *)wordCount countOnly:(BOOL)countOnly {
-   NSUnimplementedMethod();
-   return NSMakeRange(0,0);
+   (void)stringToCheck; (void)language; (void)countOnly;
+   if (wordCount != NULL) *wordCount = 0;
+   return NSMakeRange(NSNotFound,0);
 }
 
 -(NSArray *)suggestCompletionsForPartialWordRange:(NSRange)range inString:(NSString *)string language:(NSString *)language {
-   NSUnimplementedMethod();
-   return nil;
+   (void)range; (void)string; (void)language;
+   return [NSArray array];
 }
 
 -(NSArray *)suggestGuessesForWord:(NSString *)word inLanguage:(NSString *)language {
-   NSUnimplementedMethod();
-   return nil;
+   (void)word; (void)language;
+   return [NSArray array];
 }
 
 -(NSRange)spellServer:(NSSpellServer *)sender checkGrammarInString:(NSString *)string language:(NSString *)language details:(NSArray **)outDetails {

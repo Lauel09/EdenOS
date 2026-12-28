@@ -54,6 +54,7 @@ eden_add_bmake_stage(eden-libraries
     OUTPUTS
         "${EDEN_SYSROOT}/usr/lib/libSystem.B.dylib"
         "${EDEN_SYSROOT}/usr/lib/dyld"
+        "${EDEN_SYSROOT}/usr/lib/libpcap.A.dylib"
     DEPENDS eden-kernel
 )
 

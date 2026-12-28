@@ -64,6 +64,10 @@ APPKIT_EXPORT NSString *const NSTextDidChangeNotification;
 - (NSData *)RTFFromRange:(NSRange)range;
 - (NSData *)RTFDFromRange:(NSRange)range;
 
+@property NSWritingDirection baseWritingDirection;
+@property (getter=isContinuousSpellCheckingEnabled) BOOL continuousSpellCheckingEnabled;
+@property (getter=isGrammarCheckingEnabled) BOOL grammarCheckingEnabled;
+@property (getter=isAutomaticSpellingCorrectionEnabled) BOOL automaticSpellingCorrectionEnabled;
 - (BOOL)isEditable;
 - (BOOL)isSelectable;
 - (BOOL)isRichText;

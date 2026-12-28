@@ -8,6 +8,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <Foundation/Foundation.h>
 #import <AppKit/NSFont.h>
+#import <AppKit/NSGlyphGenerator.h>
 
 @class NSTextStorage, NSGlyphGenerator, NSTypesetter, NSTextContainer, NSTextView, NSRulerView;
 @class NSWindow, NSColor, NSCell, NSTextBlock;
@@ -46,11 +47,15 @@ typedef NS_ENUM(NSUInteger, NSGlyphInscription) {
     void *_textBlockRects;
     NSUInteger _textBlockRectCount;
     NSUInteger _textBlockRectCapacity;
+    BOOL _allowsNonContiguousLayout;
+    BOOL _backgroundLayoutEnabled;
 }
 
 - init;
 
 - (NSTextStorage *)textStorage;
+- (NSAttributedString *)attributedString;
+- (NSUInteger)layoutOptions;
 - (NSGlyphGenerator *)glyphGenerator;
 - (NSTypesetter *)typesetter;
 - delegate;
@@ -68,6 +73,10 @@ typedef NS_ENUM(NSUInteger, NSGlyphInscription) {
 
 - (BOOL)usesScreenFonts;
 - (void)setUsesScreenFonts:(BOOL)yorn;
+
+@property BOOL allowsNonContiguousLayout;
+@property (readonly) BOOL hasNonContiguousLayout;
+@property BOOL backgroundLayoutEnabled;
 
 - (void)addTextContainer:(NSTextContainer *)container;
 - (void)removeTextContainerAtIndex:(unsigned)index;
@@ -111,13 +120,19 @@ typedef NS_ENUM(NSUInteger, NSGlyphInscription) {
 
 - (void)invalidateGlyphsForCharacterRange:(NSRange)charRange changeInLength:(int)delta actualCharacterRange:(NSRangePointer)actualCharRange;
 - (void)invalidateLayoutForCharacterRange:(NSRange)charRange isSoft:(BOOL)isSoft actualCharacterRange:(NSRangePointer)actualCharRange;
+- (void)invalidateLayoutForCharacterRange:(NSRange)charRange actualCharacterRange:(NSRangePointer)actualCharRange;
 - (void)invalidateDisplayForGlyphRange:(NSRange)glyphRange;
 - (void)invalidateDisplayForCharacterRange:(NSRange)charRange;
 
 - (void)textStorage:(NSTextStorage *)storage edited:(unsigned)editedMask range:(NSRange)range changeInLength:(int)changeInLength invalidatedRange:(NSRange)invalidateRange;
 
 - (void)textContainerChangedGeometry:(NSTextContainer *)container;
+- (void)ensureGlyphsForCharacterRange:(NSRange)charRange;
+- (void)ensureGlyphsForGlyphRange:(NSRange)glyphRange;
+- (void)ensureLayoutForCharacterRange:(NSRange)charRange;
+- (void)ensureLayoutForGlyphRange:(NSRange)glyphRange;
 - (void)ensureLayoutForTextContainer:(NSTextContainer *)container;
+- (void)ensureLayoutForBoundingRect:(NSRect)bounds inTextContainer:(NSTextContainer *)container;
 
 - (unsigned)glyphIndexForPoint:(NSPoint)point inTextContainer:(NSTextContainer *)container fractionOfDistanceThroughGlyph:(float *)fraction;
 - (unsigned)glyphIndexForPoint:(NSPoint)point inTextContainer:(NSTextContainer *)container;

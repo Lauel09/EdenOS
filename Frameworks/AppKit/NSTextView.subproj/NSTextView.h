@@ -14,6 +14,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
  *****************************************************************************************/
 
 #import <AppKit/NSText.h>
+#import <AppKit/NSAppKitModernAdditions.h>
 #import <AppKit/NSTextInput.h>
 #import <AppKit/NSDragging.h>
 #import <AppKit/NSParagraphStyle.h>
@@ -110,6 +111,23 @@ APPKIT_EXPORT NSString *const NSOldSelectedCharacterRange;
     NSTextCheckingTypes _enabledTextCheckingTypes;
 
     NSUndoTyping *_undoTyping;
+
+    NSWritingToolsBehavior _writingToolsBehavior;
+    NSWritingToolsResultOptions _allowedWritingToolsResultOptions;
+    NSDictionary *_linkTextAttributes;
+    BOOL _smartInsertDeleteEnabled;
+    BOOL _automaticQuoteSubstitutionEnabled;
+    BOOL _automaticDashSubstitutionEnabled;
+    BOOL _automaticTextReplacementEnabled;
+    BOOL _automaticPeriodSubstitutionEnabled;
+    BOOL _grammarCheckingEnabled;
+    BOOL _usesFindBar;
+    BOOL _incrementalSearchingEnabled;
+    NSTextLayoutOrientation _layoutOrientation;
+    id _textFinder;
+    NSWritingDirection _baseWritingDirection;
+    NSRange _markedRange;
+    NSRange _selectedRangeForMarkedText;
 }
 
 - initWithFrame:(NSRect)frame textContainer:(NSTextContainer *)container;
@@ -134,6 +152,49 @@ APPKIT_EXPORT NSString *const NSOldSelectedCharacterRange;
 - (NSDictionary *)selectedTextAttributes;
 - (NSArray *)selectedRanges;
 - (NSParagraphStyle *)defaultParagraphStyle;
+
+@property (getter=isWritingToolsActive, readonly) BOOL writingToolsActive;
+@property NSWritingToolsBehavior writingToolsBehavior;
+@property NSWritingToolsResultOptions allowedWritingToolsResultOptions;
+@property (copy) NSDictionary *linkTextAttributes;
+@property BOOL smartInsertDeleteEnabled;
+@property (getter=isAutomaticQuoteSubstitutionEnabled) BOOL automaticQuoteSubstitutionEnabled;
+@property (getter=isAutomaticDashSubstitutionEnabled) BOOL automaticDashSubstitutionEnabled;
+@property (getter=isAutomaticTextReplacementEnabled) BOOL automaticTextReplacementEnabled;
+@property (getter=isAutomaticPeriodSubstitutionEnabled) BOOL automaticPeriodSubstitutionEnabled;
+@property (getter=isGrammarCheckingEnabled) BOOL grammarCheckingEnabled;
+@property BOOL usesFindBar;
+@property (copy) NSString *defaultParagraphStyleName;
+@property (readonly) NSSelectionAffinity selectionAffinity;
+@property (readonly) NSSelectionGranularity selectionGranularity;
+@property (readonly) NSTextLayoutOrientation layoutOrientation;
+@property (retain) id textFinder;
+- (void)setNeedsDisplayInRect:(NSRect)rect avoidAdditionalLayout:(BOOL)flag;
+- (void)changeLayoutOrientation:(id)sender;
+- (void)setLayoutOrientation:(NSTextLayoutOrientation)orientation;
+- (NSUInteger)characterIndexForInsertionAtPoint:(NSPoint)point;
+- (NSArray *)rangesForUserTextChange;
+- (BOOL)shouldChangeTextInRanges:(NSArray *)ranges replacementStrings:(NSArray *)strings;
+- (void)setBaseWritingDirection:(NSWritingDirection)direction range:(NSRange)range;
+- (void)insertText:(id)string replacementRange:(NSRange)replacementRange;
+- (void)setMarkedText:(id)string selectedRange:(NSRange)selectedRange replacementRange:(NSRange)replacementRange;
+- (void)unmarkText;
+- (BOOL)hasMarkedText;
+- (NSRange)markedRange;
+- (NSAttributedString *)attributedSubstringForProposedRange:(NSRange)range actualRange:(NSRangePointer)actualRange;
+- (NSArray *)validAttributesForMarkedText;
+- (NSRect)firstRectForCharacterRange:(NSRange)range actualRange:(NSRangePointer)actualRange;
+- (CGFloat)fractionOfDistanceThroughGlyphForPoint:(NSPoint)point;
+- (CGFloat)baselineDeltaForCharacterAtIndex:(NSUInteger)index;
+- (NSInteger)windowLevel;
+- (BOOL)drawsVerticallyForCharacterAtIndex:(NSUInteger)index;
+- (NSRect)unionRectInVisibleSelectedRange;
+- (NSAttributedString *)attributedString;
+- (NSString *)smartInsertBeforeStringForString:(NSString *)string replacingRange:(NSRange)range;
+- (id)textContentStorage;
++ (NSScrollView *)scrollableTextView;
++ (NSScrollView *)scrollablePlainDocumentContentTextView;
+- (void)updateTextTouchBarItems;
 
 - (void)setTextContainer:(NSTextContainer *)container;
 - (void)setTextContainerInset:(NSSize)size;

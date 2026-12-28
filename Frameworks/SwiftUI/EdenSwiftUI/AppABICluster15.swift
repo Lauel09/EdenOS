@@ -8,20 +8,25 @@ import Combine
 import Foundation
 import CoreGraphics
 import AppKit
+import Symbols
 import os.log
 
 // MARK: - Image AppKit Bridge
 
+extension NSImage: _EdenSwiftUIImageSizing {
+    public var _edenSwiftUIImageSize: CGSize {
+        CGSize(width: size.width, height: size.height)
+    }
+}
+
 extension Image {
     public init(nsImage: NSImage) {
-        _ = nsImage
-        self.init(systemName: "photo")
+        self.init(anyImage: nsImage)
     }
 }
 
 // MARK: - KeyEquivalent, EventModifiers, SubmitTriggers & KeyPress
 
-@frozen
 public struct KeyEquivalent: Equatable, Hashable, Sendable {
     public var character: Character
 
@@ -66,7 +71,6 @@ public struct EventModifiers: OptionSet, Hashable, Sendable {
     ]
 }
 
-@frozen
 public struct SubmitTriggers: OptionSet, Hashable, Sendable {
     public let rawValue: Int
 
@@ -144,13 +148,12 @@ extension View {
         return self
     }
 
+    @inlinable
     public func onReceive<P: Publisher>(
         _ publisher: P,
         perform action: @escaping (P.Output) -> Void
     ) -> some View where P.Failure == Never {
-        _ = publisher
-        _ = action
-        return self
+        SubscriptionView(content: self, publisher: publisher, action: action)
     }
 }
 
@@ -185,6 +188,7 @@ public struct AccessibilityChildBehavior: Hashable, Sendable {
     public static var combine: AccessibilityChildBehavior { AccessibilityChildBehavior(rawValue: 2) }
 }
 
+@frozen
 public enum AccessibilityLabeledPairRole: Hashable, Sendable {
     case label
     case content
@@ -393,10 +397,6 @@ public struct OnInsertTableRowModifier: _TableRowContentModifier {
 
 // MARK: - Core Internal Modifiers, Locations & Trait Keys
 
-open class AnyLocation<Value> {
-    public init() {}
-}
-
 @frozen
 public struct _OffsetEffect: ViewModifier, Equatable {
     public var offset: CGSize
@@ -410,11 +410,15 @@ public struct _OffsetEffect: ViewModifier, Equatable {
     }
 }
 
+@frozen
 public struct _TaskModifier: ViewModifier {
     public var action: @Sendable () async -> Void
+    public var priority: TaskPriority
 
-    public init(action: @escaping @Sendable () async -> Void) {
+    @inlinable
+    public init(priority: TaskPriority = .userInitiated, action: @escaping @Sendable () async -> Void) {
         self.action = action
+        self.priority = priority
     }
 
     public func body(content: Content) -> some View {
@@ -422,13 +426,17 @@ public struct _TaskModifier: ViewModifier {
     }
 }
 
-public struct _TaskValueModifier<T: Equatable>: ViewModifier {
-    public var value: T
+@frozen
+public struct _TaskValueModifier<Value: Equatable>: ViewModifier {
     public var action: @Sendable () async -> Void
+    public var priority: TaskPriority
+    public var value: Value
 
-    public init(value: T, action: @escaping @Sendable () async -> Void) {
-        self.value = value
+    @inlinable
+    public init(value: Value, priority: TaskPriority = .userInitiated, action: @escaping @Sendable () async -> Void) {
         self.action = action
+        self.priority = priority
+        self.value = value
     }
 
     public func body(content: Content) -> some View {
@@ -453,12 +461,18 @@ public struct _AnimationModifier<Value: Equatable>: ViewModifier {
 
 @frozen
 public struct _MaskAlignmentEffect<Mask: View>: ViewModifier {
-    public var mask: Mask
     public var alignment: Alignment
+    public var mask: Mask
+
+    @inlinable
+    public init(alignment: Alignment = .center, mask: Mask) {
+        self.alignment = alignment
+        self.mask = mask
+    }
 
     public init(mask: Mask, alignment: Alignment = .center) {
-        self.mask = mask
         self.alignment = alignment
+        self.mask = mask
     }
 
     public func body(content: Content) -> some View {
@@ -490,20 +504,38 @@ public struct _TraitWritingModifier<Trait: _ViewTraitKey>: ViewModifier {
     }
 
     public func body(content: Content) -> some View {
-        content
+        let extracted = (Trait.self as? any _EdenTagTraitExtractor.Type)?
+            ._edenExtractTag(from: value)
+        return _ModifiedView(content: content) { view, environment in
+            let node = resolveViewToLayoutNode(view, environment: environment)
+            guard let extracted else { return node }
+            return .tag(extracted, node)
+        }
     }
 }
 
 @frozen
-public struct _TagTraitWritingModifier<V: Hashable>: ViewModifier {
-    public var tag: V
+public struct _TagTraitWritingModifier<TagValue: Hashable>: ViewModifier {
+    public let tag: TagValue
+    public let includeOptional: Bool
 
-    public init(tag: V) {
+    @_alwaysEmitIntoClient
+    public init(tag: TagValue, includeOptional: Bool = true) {
         self.tag = tag
+        self.includeOptional = includeOptional
     }
 
     public func body(content: Content) -> some View {
-        content
+        let mirror = Mirror(reflecting: tag)
+        let isNilOptional = mirror.displayStyle == .optional && mirror.children.isEmpty
+        let extracted: AnyHashable? = (isNilOptional && !includeOptional)
+            ? nil
+            : _edenUnwrapOptionalTag(tag)
+        return _ModifiedView(content: content) { view, environment in
+            let node = resolveViewToLayoutNode(view, environment: environment)
+            guard let extracted else { return node }
+            return .tag(extracted, node)
+        }
     }
 }
 
@@ -524,9 +556,20 @@ public struct MatchedGeometryProperties: OptionSet, Hashable, Sendable {
 public struct _MatchedGeometryEffect<ID: Hashable>: ViewModifier {
     public var id: ID
     public var namespace: Namespace.ID
-    public var properties: MatchedGeometryProperties
-    public var anchor: UnitPoint
-    public var isSource: Bool
+    public var args: (properties: MatchedGeometryProperties, anchor: UnitPoint, isSource: Bool)
+
+    @inlinable
+    public init(
+        id: ID,
+        namespace: Namespace.ID,
+        properties: MatchedGeometryProperties = .frame,
+        anchor: UnitPoint = .center,
+        isSource: Bool = true
+    ) {
+        self.id = id
+        self.namespace = namespace
+        self.args = (properties: properties, anchor: anchor, isSource: isSource)
+    }
 
     public init(
         id: ID,
@@ -537,9 +580,7 @@ public struct _MatchedGeometryEffect<ID: Hashable>: ViewModifier {
     ) {
         self.id = id
         self.namespace = namespace
-        self.properties = properties
-        self.anchor = anchor
-        self.isSource = isSource
+        self.args = (properties: properties, anchor: anchor, isSource: isSource)
     }
 
     public func body(content: Content) -> some View {
@@ -547,8 +588,16 @@ public struct _MatchedGeometryEffect<ID: Hashable>: ViewModifier {
     }
 }
 
-public struct _GeometryActionModifier: ViewModifier {
-    public init() {}
+@frozen
+public struct _GeometryActionModifier<Value: Equatable & Sendable>: ViewModifier {
+    public var value: @Sendable (GeometryProxy) -> Value
+    public var action: (Value) -> Void
+
+    @inlinable
+    public init(value: @escaping @Sendable (GeometryProxy) -> Value, action: @escaping (Value) -> Void) {
+        self.value = value
+        self.action = action
+    }
 
     public func body(content: Content) -> some View {
         content
@@ -574,7 +623,15 @@ public struct _ForegroundStyleModifier<Style: ShapeStyle>: ViewModifier {
 
 @frozen
 public struct _AlignmentWritingModifier: ViewModifier {
-    public init() {}
+    public let key: AlignmentKey
+    @usableFromInline
+    internal let computeValue: @Sendable (ViewDimensions) -> CGFloat
+
+    @inlinable
+    internal init(key: AlignmentKey, computeValue: @escaping @Sendable (ViewDimensions) -> CGFloat) {
+        self.key = key
+        self.computeValue = computeValue
+    }
 
     public func body(content: Content) -> some View {
         content
@@ -609,8 +666,36 @@ public struct _AppearanceActionModifier: ViewModifier {
     }
 }
 
+extension _AppearanceActionModifier: _EdenAppearanceActionProviding {
+    public var _edenAppearAction: (() -> Void)? { appear }
+    public var _edenDisappearAction: (() -> Void)? { disappear }
+}
+
+extension View {
+    public func onAppear(perform action: (() -> Void)? = nil) -> some View {
+        modifier(_AppearanceActionModifier(appear: action, disappear: nil))
+    }
+
+    public func onDisappear(perform action: (() -> Void)? = nil) -> some View {
+        modifier(_AppearanceActionModifier(appear: nil, disappear: action))
+    }
+}
+
+@frozen
 public struct _IndefiniteSymbolEffectModifier: ViewModifier {
-    public init() {}
+    @usableFromInline
+    internal var config: SymbolEffectConfiguration
+    @usableFromInline
+    internal var options: SymbolEffectOptions
+    @usableFromInline
+    internal var isActive: Bool
+
+    @inlinable
+    internal init(config: SymbolEffectConfiguration, options: SymbolEffectOptions, isActive: Bool) {
+        self.config = config
+        self.options = options
+        self.isActive = isActive
+    }
 
     public func body(content: Content) -> some View {
         content
@@ -654,14 +739,31 @@ public struct IsSelectionEnabledTraitKey: _ViewTraitKey {
 
 // MARK: - Anchor, PopoverAttachmentAnchor & Container/Popover Modifiers
 
+@usableFromInline
+internal class AnchorValueBoxBase<Value> {
+    internal let value: Value
+    @usableFromInline
+    internal init(value: Value) { self.value = value }
+}
+
+@usableFromInline
+internal class AnchorBoxBase<Value> {
+    internal let tag: Int
+    @usableFromInline
+    internal init(tag: Int) { self.tag = tag }
+}
+
+@frozen
 public struct Anchor<Value> {
+    @frozen
     public struct Source {
-        private let _tag: Int
-        internal init(tag: Int) { self._tag = tag }
+        private var box: AnchorBoxBase<Value>
+        internal init(tag: Int) { self.box = AnchorBoxBase(tag: tag) }
     }
 
-    internal let value: Value
-    internal init(value: Value) { self.value = value }
+    fileprivate let box: AnchorValueBoxBase<Value>
+    internal var value: Value { box.value }
+    internal init(value: Value) { self.box = AnchorValueBoxBase(value: value) }
 }
 
 extension Anchor.Source where Value == CGRect {

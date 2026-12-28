@@ -758,6 +758,17 @@ struct AppSharedSwiftFoundationProbe {
 
     let cgf: CGFloat = 12.5
     let nsCGF = cgf as NSNumber
+    let cgArraySrc: [CGFloat] = [1.5, 2.5]
+    let cgArrayBack = (cgArraySrc as NSArray) as? [CGFloat]
+    let cgDictSrc: [String: CGFloat] = ["a": 1.25, "b": 2.5]
+    let cgDictBack = (cgDictSrc as NSDictionary) as? [String: CGFloat]
+    let anyDictSrc: [String: Any] = ["cg": CGFloat(3.5), "str": "x"]
+    let anyDictNS = anyDictSrc as NSDictionary
+    let cgBridgeOk = (cgArrayBack == cgArraySrc)
+      && (cgDictBack?["a"] == 1.25) && (cgDictBack?["b"] == 2.5)
+      && ((anyDictNS["cg"] as? NSNumber)?.doubleValue == 3.5)
+      && ((anyDictNS["str"] as? NSString) as String? == "x")
+    check("objc_cgfloat_bridge", cgBridgeOk, "arr=\(String(describing: cgArrayBack)),dict=\(String(describing: cgDictBack))")
     let rect = CGRect(x: 1, y: 2, width: 30, height: 40)
     let nsRectVal = rect as NSValue
     let ahBack = AnyHashable._unconditionallyBridgeFromObjectiveC(NSString(string: "hello_ah"))

@@ -389,6 +389,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)selectTabViewItemAtIndex:(NSInteger)index {
+    if (index < 0 || index >= (NSInteger)[_items count])
+        return;
     [self selectTabViewItem:[_items objectAtIndex:index]];
 }
 

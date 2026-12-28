@@ -50,6 +50,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    [super initWithFrame:frame];
    _backgroundColor=[[NSColor controlBackgroundColor] retain];
    _drawsBackground=YES;
+   _contentInsets=NSEdgeInsetsZero;
+   _automaticallyAdjustsContentInsets=YES;
    return self;
 }
 
@@ -62,6 +64,23 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(BOOL)drawsBackground {
    return _drawsBackground;
+}
+
+-(NSEdgeInsets)contentInsets {
+   return _contentInsets;
+}
+
+-(void)setContentInsets:(NSEdgeInsets)insets {
+   _contentInsets=insets;
+   [self setNeedsDisplay:YES];
+}
+
+-(BOOL)automaticallyAdjustsContentInsets {
+   return _automaticallyAdjustsContentInsets;
+}
+
+-(void)setAutomaticallyAdjustsContentInsets:(BOOL)flag {
+   _automaticallyAdjustsContentInsets=flag;
 }
 
 -(BOOL)copiesOnScroll {

@@ -21,6 +21,7 @@
 - (void)_setStoryboard:(NSStoryboard *)storyboard;
 
 - (NSView *)view;
+- (NSView *)viewIfLoaded;
 - (BOOL)isViewLoaded;
 - (NSString *)title;
 - representedObject;

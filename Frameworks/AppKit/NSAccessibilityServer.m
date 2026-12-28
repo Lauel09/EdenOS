@@ -14,6 +14,7 @@
 #import <AppKit/NSSlider.h>
 #import <AppKit/NSTableView.h>
 #import <AppKit/NSScrollView.h>
+#import <AppKit/NSAttributedString.h>
 #import "NSMenu.subproj/NSMenu.h"
 #import "NSMenu.subproj/NSMenuItem.h"
 #import "NSTextView.subproj/NSTextView.h"
@@ -1024,6 +1025,1198 @@ static char kAXOverrideValuesKey;
     }
     return [super accessibilityAttributeValue:attribute];
 }
+
+@end
+
+// --- NSView ---
+@implementation NSView (NSAccessibilityProtocol)
+
+// --- NSView macOS accessibility protocol properties/methods ---
+static char kAXViewKey_accessibilityActivationPoint;
+static char kAXViewKey_accessibilityAllowedValues;
+static char kAXViewKey_accessibilityAlternateUIVisible;
+static char kAXViewKey_accessibilityApplicationFocusedUIElement;
+static char kAXViewKey_accessibilityAttributedUserInputLabels;
+static char kAXViewKey_accessibilityCancelButton;
+static char kAXViewKey_accessibilityChildren;
+static char kAXViewKey_accessibilityChildrenInNavigationOrder;
+static char kAXViewKey_accessibilityClearButton;
+static char kAXViewKey_accessibilityCloseButton;
+static char kAXViewKey_accessibilityColumnCount;
+static char kAXViewKey_accessibilityColumnHeaderUIElements;
+static char kAXViewKey_accessibilityColumnIndexRange;
+static char kAXViewKey_accessibilityColumnTitles;
+static char kAXViewKey_accessibilityColumns;
+static char kAXViewKey_accessibilityContents;
+static char kAXViewKey_accessibilityCriticalValue;
+static char kAXViewKey_accessibilityCustomActions;
+static char kAXViewKey_accessibilityCustomRotors;
+static char kAXViewKey_accessibilityDecrementButton;
+static char kAXViewKey_accessibilityDefaultButton;
+static char kAXViewKey_accessibilityDisclosed;
+static char kAXViewKey_accessibilityDisclosedByRow;
+static char kAXViewKey_accessibilityDisclosedRows;
+static char kAXViewKey_accessibilityDisclosureLevel;
+static char kAXViewKey_accessibilityDocument;
+static char kAXViewKey_accessibilityEdited;
+static char kAXViewKey_accessibilityElement;
+static char kAXViewKey_accessibilityEnabled;
+static char kAXViewKey_accessibilityExpanded;
+static char kAXViewKey_accessibilityExtrasMenuBar;
+static char kAXViewKey_accessibilityFilename;
+static char kAXViewKey_accessibilityFocused;
+static char kAXViewKey_accessibilityFocusedWindow;
+static char kAXViewKey_accessibilityFrame;
+static char kAXViewKey_accessibilityFrontmost;
+static char kAXViewKey_accessibilityFullScreenButton;
+static char kAXViewKey_accessibilityGrowArea;
+static char kAXViewKey_accessibilityHandles;
+static char kAXViewKey_accessibilityHeader;
+static char kAXViewKey_accessibilityHelp;
+static char kAXViewKey_accessibilityHidden;
+static char kAXViewKey_accessibilityHorizontalScrollBar;
+static char kAXViewKey_accessibilityHorizontalUnitDescription;
+static char kAXViewKey_accessibilityHorizontalUnits;
+static char kAXViewKey_accessibilityIdentifier;
+static char kAXViewKey_accessibilityIncrementButton;
+static char kAXViewKey_accessibilityIndex;
+static char kAXViewKey_accessibilityInsertionPointLineNumber;
+static char kAXViewKey_accessibilityLabel;
+static char kAXViewKey_accessibilityLabelUIElements;
+static char kAXViewKey_accessibilityLabelValue;
+static char kAXViewKey_accessibilityLinkedUIElements;
+static char kAXViewKey_accessibilityMain;
+static char kAXViewKey_accessibilityMainWindow;
+static char kAXViewKey_accessibilityMarkerGroupUIElement;
+static char kAXViewKey_accessibilityMarkerTypeDescription;
+static char kAXViewKey_accessibilityMarkerUIElements;
+static char kAXViewKey_accessibilityMarkerValues;
+static char kAXViewKey_accessibilityMaxValue;
+static char kAXViewKey_accessibilityMenuBar;
+static char kAXViewKey_accessibilityMinValue;
+static char kAXViewKey_accessibilityMinimizeButton;
+static char kAXViewKey_accessibilityMinimized;
+static char kAXViewKey_accessibilityModal;
+static char kAXViewKey_accessibilityNextContents;
+static char kAXViewKey_accessibilityNumberOfCharacters;
+static char kAXViewKey_accessibilityOrderedByRow;
+static char kAXViewKey_accessibilityOrientation;
+static char kAXViewKey_accessibilityOverflowButton;
+static char kAXViewKey_accessibilityParent;
+static char kAXViewKey_accessibilityPlaceholderValue;
+static char kAXViewKey_accessibilityPreviousContents;
+static char kAXViewKey_accessibilityProtectedContent;
+static char kAXViewKey_accessibilityProxy;
+static char kAXViewKey_accessibilityRequired;
+static char kAXViewKey_accessibilityRole;
+static char kAXViewKey_accessibilityRoleDescription;
+static char kAXViewKey_accessibilityRowCount;
+static char kAXViewKey_accessibilityRowHeaderUIElements;
+static char kAXViewKey_accessibilityRowIndexRange;
+static char kAXViewKey_accessibilityRows;
+static char kAXViewKey_accessibilityRulerMarkerType;
+static char kAXViewKey_accessibilitySearchButton;
+static char kAXViewKey_accessibilitySearchMenu;
+static char kAXViewKey_accessibilitySelected;
+static char kAXViewKey_accessibilitySelectedCells;
+static char kAXViewKey_accessibilitySelectedChildren;
+static char kAXViewKey_accessibilitySelectedColumns;
+static char kAXViewKey_accessibilitySelectedRows;
+static char kAXViewKey_accessibilitySelectedText;
+static char kAXViewKey_accessibilitySelectedTextRange;
+static char kAXViewKey_accessibilitySelectedTextRanges;
+static char kAXViewKey_accessibilityServesAsTitleForUIElements;
+static char kAXViewKey_accessibilitySharedCharacterRange;
+static char kAXViewKey_accessibilitySharedFocusElements;
+static char kAXViewKey_accessibilitySharedTextUIElements;
+static char kAXViewKey_accessibilityShownMenu;
+static char kAXViewKey_accessibilitySortDirection;
+static char kAXViewKey_accessibilitySplitters;
+static char kAXViewKey_accessibilitySubrole;
+static char kAXViewKey_accessibilityTabs;
+static char kAXViewKey_accessibilityTitle;
+static char kAXViewKey_accessibilityTitleUIElement;
+static char kAXViewKey_accessibilityToolbarButton;
+static char kAXViewKey_accessibilityTopLevelUIElement;
+static char kAXViewKey_accessibilityURL;
+static char kAXViewKey_accessibilityUnitDescription;
+static char kAXViewKey_accessibilityUnits;
+static char kAXViewKey_accessibilityUserInputLabels;
+static char kAXViewKey_accessibilityValue;
+static char kAXViewKey_accessibilityValueDescription;
+static char kAXViewKey_accessibilityVerticalScrollBar;
+static char kAXViewKey_accessibilityVerticalUnitDescription;
+static char kAXViewKey_accessibilityVerticalUnits;
+static char kAXViewKey_accessibilityVisibleCells;
+static char kAXViewKey_accessibilityVisibleCharacterRange;
+static char kAXViewKey_accessibilityVisibleChildren;
+static char kAXViewKey_accessibilityVisibleColumns;
+static char kAXViewKey_accessibilityVisibleRows;
+static char kAXViewKey_accessibilityWarningValue;
+static char kAXViewKey_accessibilityWindow;
+static char kAXViewKey_accessibilityWindows;
+static char kAXViewKey_accessibilityZoomButton;
+
+- (NSPoint)accessibilityActivationPoint {
+    NSRect _f = [self accessibilityFrame];
+    return NSMakePoint(NSMidX(_f), NSMidY(_f));
+}
+- (void)setAccessibilityActivationPoint:(NSPoint)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityActivationPoint, [NSValue valueWithPoint:value], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityAllowedValues {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityAllowedValues);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityAllowedValues:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityAllowedValues, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (BOOL)isAccessibilityAlternateUIVisible {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityAlternateUIVisible);
+    return _v ? [_v boolValue] : NO;
+}
+- (void)setAccessibilityAlternateUIVisible:(BOOL)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityAlternateUIVisible, [NSNumber numberWithBool:value], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityApplicationFocusedUIElement {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityApplicationFocusedUIElement);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityApplicationFocusedUIElement:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityApplicationFocusedUIElement, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityAttributedUserInputLabels {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityAttributedUserInputLabels);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityAttributedUserInputLabels:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityAttributedUserInputLabels, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityCancelButton {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityCancelButton);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityCancelButton:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityCancelButton, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityChildren {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityChildren);
+    return _v ? [[_v retain] autorelease] : [self subviews];
+}
+- (void)setAccessibilityChildren:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityChildren, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityChildrenInNavigationOrder {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityChildrenInNavigationOrder);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityChildrenInNavigationOrder:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityChildrenInNavigationOrder, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityClearButton {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityClearButton);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityClearButton:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityClearButton, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityCloseButton {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityCloseButton);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityCloseButton:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityCloseButton, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (NSInteger)accessibilityColumnCount {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityColumnCount);
+    return _v ? [_v integerValue] : 0;
+}
+- (void)setAccessibilityColumnCount:(NSInteger)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityColumnCount, [NSNumber numberWithInteger:value], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityColumnHeaderUIElements {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityColumnHeaderUIElements);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityColumnHeaderUIElements:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityColumnHeaderUIElements, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (NSRange)accessibilityColumnIndexRange {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityColumnIndexRange);
+    return _v ? [_v rangeValue] : NSMakeRange(0, 0);
+}
+- (void)setAccessibilityColumnIndexRange:(NSRange)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityColumnIndexRange, [NSValue valueWithRange:value], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityColumnTitles {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityColumnTitles);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityColumnTitles:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityColumnTitles, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityColumns {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityColumns);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityColumns:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityColumns, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityContents {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityContents);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityContents:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityContents, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityCriticalValue {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityCriticalValue);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityCriticalValue:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityCriticalValue, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityCustomActions {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityCustomActions);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityCustomActions:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityCustomActions, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityCustomRotors {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityCustomRotors);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityCustomRotors:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityCustomRotors, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityDecrementButton {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityDecrementButton);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityDecrementButton:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityDecrementButton, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityDefaultButton {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityDefaultButton);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityDefaultButton:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityDefaultButton, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (BOOL)isAccessibilityDisclosed {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityDisclosed);
+    return _v ? [_v boolValue] : NO;
+}
+- (void)setAccessibilityDisclosed:(BOOL)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityDisclosed, [NSNumber numberWithBool:value], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityDisclosedByRow {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityDisclosedByRow);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityDisclosedByRow:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityDisclosedByRow, value, OBJC_ASSOCIATION_ASSIGN);
+}
+- (id)accessibilityDisclosedRows {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityDisclosedRows);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityDisclosedRows:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityDisclosedRows, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (NSInteger)accessibilityDisclosureLevel {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityDisclosureLevel);
+    return _v ? [_v integerValue] : 0;
+}
+- (void)setAccessibilityDisclosureLevel:(NSInteger)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityDisclosureLevel, [NSNumber numberWithInteger:value], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityDocument {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityDocument);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityDocument:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityDocument, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (BOOL)isAccessibilityEdited {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityEdited);
+    return _v ? [_v boolValue] : NO;
+}
+- (void)setAccessibilityEdited:(BOOL)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityEdited, [NSNumber numberWithBool:value], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (BOOL)isAccessibilityElement {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityElement);
+    return _v ? [_v boolValue] : YES;
+}
+- (void)setAccessibilityElement:(BOOL)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityElement, [NSNumber numberWithBool:value], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (BOOL)isAccessibilityEnabled {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityEnabled);
+    return _v ? [_v boolValue] : YES;
+}
+- (void)setAccessibilityEnabled:(BOOL)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityEnabled, [NSNumber numberWithBool:value], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (BOOL)isAccessibilityExpanded {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityExpanded);
+    return _v ? [_v boolValue] : NO;
+}
+- (void)setAccessibilityExpanded:(BOOL)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityExpanded, [NSNumber numberWithBool:value], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityExtrasMenuBar {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityExtrasMenuBar);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityExtrasMenuBar:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityExtrasMenuBar, value, OBJC_ASSOCIATION_ASSIGN);
+}
+- (id)accessibilityFilename {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityFilename);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityFilename:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityFilename, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (BOOL)isAccessibilityFocused {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityFocused);
+    return _v ? [_v boolValue] : NO;
+}
+- (void)setAccessibilityFocused:(BOOL)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityFocused, [NSNumber numberWithBool:value], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityFocusedWindow {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityFocusedWindow);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityFocusedWindow:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityFocusedWindow, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (NSRect)accessibilityFrame {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityFrame);
+    if (_v) return [_v rectValue];
+    NSWindow *_w = [self window];
+    if (!_w) return NSZeroRect;
+    NSRect _r = [self convertRect:[self bounds] toView:nil];
+    return [_w convertRectToScreen:_r];
+}
+- (void)setAccessibilityFrame:(NSRect)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityFrame, [NSValue valueWithRect:value], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (BOOL)isAccessibilityFrontmost {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityFrontmost);
+    return _v ? [_v boolValue] : NO;
+}
+- (void)setAccessibilityFrontmost:(BOOL)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityFrontmost, [NSNumber numberWithBool:value], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityFullScreenButton {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityFullScreenButton);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityFullScreenButton:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityFullScreenButton, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityGrowArea {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityGrowArea);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityGrowArea:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityGrowArea, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityHandles {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityHandles);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityHandles:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityHandles, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityHeader {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityHeader);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityHeader:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityHeader, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityHelp {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityHelp);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityHelp:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityHelp, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (BOOL)isAccessibilityHidden {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityHidden);
+    return _v ? [_v boolValue] : NO;
+}
+- (void)setAccessibilityHidden:(BOOL)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityHidden, [NSNumber numberWithBool:value], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityHorizontalScrollBar {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityHorizontalScrollBar);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityHorizontalScrollBar:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityHorizontalScrollBar, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityHorizontalUnitDescription {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityHorizontalUnitDescription);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityHorizontalUnitDescription:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityHorizontalUnitDescription, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (NSInteger)accessibilityHorizontalUnits {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityHorizontalUnits);
+    return _v ? [_v integerValue] : 0;
+}
+- (void)setAccessibilityHorizontalUnits:(NSInteger)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityHorizontalUnits, [NSNumber numberWithInteger:value], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityIdentifier {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityIdentifier);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityIdentifier:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityIdentifier, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityIncrementButton {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityIncrementButton);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityIncrementButton:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityIncrementButton, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (NSInteger)accessibilityIndex {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityIndex);
+    return _v ? [_v integerValue] : 0;
+}
+- (void)setAccessibilityIndex:(NSInteger)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityIndex, [NSNumber numberWithInteger:value], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (NSInteger)accessibilityInsertionPointLineNumber {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityInsertionPointLineNumber);
+    return _v ? [_v integerValue] : 0;
+}
+- (void)setAccessibilityInsertionPointLineNumber:(NSInteger)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityInsertionPointLineNumber, [NSNumber numberWithInteger:value], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityLabel {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityLabel);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityLabel:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityLabel, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityLabelUIElements {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityLabelUIElements);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityLabelUIElements:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityLabelUIElements, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (float)accessibilityLabelValue {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityLabelValue);
+    return _v ? [_v doubleValue] : 0;
+}
+- (void)setAccessibilityLabelValue:(float)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityLabelValue, [NSNumber numberWithDouble:value], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityLinkedUIElements {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityLinkedUIElements);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityLinkedUIElements:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityLinkedUIElements, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (BOOL)isAccessibilityMain {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityMain);
+    return _v ? [_v boolValue] : NO;
+}
+- (void)setAccessibilityMain:(BOOL)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityMain, [NSNumber numberWithBool:value], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityMainWindow {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityMainWindow);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityMainWindow:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityMainWindow, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityMarkerGroupUIElement {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityMarkerGroupUIElement);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityMarkerGroupUIElement:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityMarkerGroupUIElement, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityMarkerTypeDescription {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityMarkerTypeDescription);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityMarkerTypeDescription:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityMarkerTypeDescription, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityMarkerUIElements {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityMarkerUIElements);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityMarkerUIElements:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityMarkerUIElements, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityMarkerValues {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityMarkerValues);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityMarkerValues:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityMarkerValues, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityMaxValue {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityMaxValue);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityMaxValue:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityMaxValue, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityMenuBar {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityMenuBar);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityMenuBar:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityMenuBar, value, OBJC_ASSOCIATION_ASSIGN);
+}
+- (id)accessibilityMinValue {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityMinValue);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityMinValue:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityMinValue, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityMinimizeButton {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityMinimizeButton);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityMinimizeButton:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityMinimizeButton, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (BOOL)isAccessibilityMinimized {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityMinimized);
+    return _v ? [_v boolValue] : NO;
+}
+- (void)setAccessibilityMinimized:(BOOL)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityMinimized, [NSNumber numberWithBool:value], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (BOOL)isAccessibilityModal {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityModal);
+    return _v ? [_v boolValue] : NO;
+}
+- (void)setAccessibilityModal:(BOOL)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityModal, [NSNumber numberWithBool:value], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityNextContents {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityNextContents);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityNextContents:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityNextContents, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (NSInteger)accessibilityNumberOfCharacters {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityNumberOfCharacters);
+    return _v ? [_v integerValue] : 0;
+}
+- (void)setAccessibilityNumberOfCharacters:(NSInteger)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityNumberOfCharacters, [NSNumber numberWithInteger:value], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (BOOL)isAccessibilityOrderedByRow {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityOrderedByRow);
+    return _v ? [_v boolValue] : YES;
+}
+- (void)setAccessibilityOrderedByRow:(BOOL)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityOrderedByRow, [NSNumber numberWithBool:value], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (NSInteger)accessibilityOrientation {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityOrientation);
+    return _v ? [_v integerValue] : 0;
+}
+- (void)setAccessibilityOrientation:(NSInteger)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityOrientation, [NSNumber numberWithInteger:value], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityOverflowButton {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityOverflowButton);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityOverflowButton:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityOverflowButton, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityParent {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityParent);
+    if (_v) return [[_v retain] autorelease];
+    id _sv = [self superview];
+    return _sv ? _sv : [self window];
+}
+- (void)setAccessibilityParent:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityParent, value, OBJC_ASSOCIATION_ASSIGN);
+}
+- (id)accessibilityPlaceholderValue {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityPlaceholderValue);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityPlaceholderValue:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityPlaceholderValue, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityPreviousContents {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityPreviousContents);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityPreviousContents:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityPreviousContents, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (BOOL)isAccessibilityProtectedContent {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityProtectedContent);
+    return _v ? [_v boolValue] : NO;
+}
+- (void)setAccessibilityProtectedContent:(BOOL)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityProtectedContent, [NSNumber numberWithBool:value], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityProxy {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityProxy);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityProxy:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityProxy, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (BOOL)isAccessibilityRequired {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityRequired);
+    return _v ? [_v boolValue] : NO;
+}
+- (void)setAccessibilityRequired:(BOOL)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityRequired, [NSNumber numberWithBool:value], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityRole {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityRole);
+    return _v ? [[_v retain] autorelease] : NSAccessibilityGroupRole;
+}
+- (void)setAccessibilityRole:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityRole, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityRoleDescription {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityRoleDescription);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityRoleDescription:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityRoleDescription, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (NSInteger)accessibilityRowCount {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityRowCount);
+    return _v ? [_v integerValue] : 0;
+}
+- (void)setAccessibilityRowCount:(NSInteger)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityRowCount, [NSNumber numberWithInteger:value], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityRowHeaderUIElements {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityRowHeaderUIElements);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityRowHeaderUIElements:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityRowHeaderUIElements, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (NSRange)accessibilityRowIndexRange {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityRowIndexRange);
+    return _v ? [_v rangeValue] : NSMakeRange(0, 0);
+}
+- (void)setAccessibilityRowIndexRange:(NSRange)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityRowIndexRange, [NSValue valueWithRange:value], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityRows {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityRows);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityRows:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityRows, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (NSInteger)accessibilityRulerMarkerType {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityRulerMarkerType);
+    return _v ? [_v integerValue] : 0;
+}
+- (void)setAccessibilityRulerMarkerType:(NSInteger)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityRulerMarkerType, [NSNumber numberWithInteger:value], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilitySearchButton {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilitySearchButton);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilitySearchButton:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilitySearchButton, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilitySearchMenu {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilitySearchMenu);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilitySearchMenu:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilitySearchMenu, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (BOOL)isAccessibilitySelected {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilitySelected);
+    return _v ? [_v boolValue] : NO;
+}
+- (void)setAccessibilitySelected:(BOOL)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilitySelected, [NSNumber numberWithBool:value], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilitySelectedCells {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilitySelectedCells);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilitySelectedCells:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilitySelectedCells, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilitySelectedChildren {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilitySelectedChildren);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilitySelectedChildren:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilitySelectedChildren, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilitySelectedColumns {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilitySelectedColumns);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilitySelectedColumns:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilitySelectedColumns, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilitySelectedRows {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilitySelectedRows);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilitySelectedRows:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilitySelectedRows, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilitySelectedText {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilitySelectedText);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilitySelectedText:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilitySelectedText, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (NSRange)accessibilitySelectedTextRange {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilitySelectedTextRange);
+    return _v ? [_v rangeValue] : NSMakeRange(0, 0);
+}
+- (void)setAccessibilitySelectedTextRange:(NSRange)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilitySelectedTextRange, [NSValue valueWithRange:value], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilitySelectedTextRanges {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilitySelectedTextRanges);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilitySelectedTextRanges:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilitySelectedTextRanges, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityServesAsTitleForUIElements {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityServesAsTitleForUIElements);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityServesAsTitleForUIElements:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityServesAsTitleForUIElements, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (NSRange)accessibilitySharedCharacterRange {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilitySharedCharacterRange);
+    return _v ? [_v rangeValue] : NSMakeRange(0, 0);
+}
+- (void)setAccessibilitySharedCharacterRange:(NSRange)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilitySharedCharacterRange, [NSValue valueWithRange:value], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilitySharedFocusElements {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilitySharedFocusElements);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilitySharedFocusElements:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilitySharedFocusElements, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilitySharedTextUIElements {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilitySharedTextUIElements);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilitySharedTextUIElements:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilitySharedTextUIElements, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityShownMenu {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityShownMenu);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityShownMenu:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityShownMenu, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (NSInteger)accessibilitySortDirection {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilitySortDirection);
+    return _v ? [_v integerValue] : 0;
+}
+- (void)setAccessibilitySortDirection:(NSInteger)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilitySortDirection, [NSNumber numberWithInteger:value], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilitySplitters {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilitySplitters);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilitySplitters:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilitySplitters, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilitySubrole {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilitySubrole);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilitySubrole:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilitySubrole, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityTabs {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityTabs);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityTabs:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityTabs, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityTitle {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityTitle);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityTitle:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityTitle, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityTitleUIElement {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityTitleUIElement);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityTitleUIElement:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityTitleUIElement, value, OBJC_ASSOCIATION_ASSIGN);
+}
+- (id)accessibilityToolbarButton {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityToolbarButton);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityToolbarButton:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityToolbarButton, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityTopLevelUIElement {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityTopLevelUIElement);
+    if (_v) return [[_v retain] autorelease];
+    return [self window];
+}
+- (void)setAccessibilityTopLevelUIElement:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityTopLevelUIElement, value, OBJC_ASSOCIATION_ASSIGN);
+}
+- (id)accessibilityURL {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityURL);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityURL:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityURL, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityUnitDescription {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityUnitDescription);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityUnitDescription:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityUnitDescription, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (NSInteger)accessibilityUnits {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityUnits);
+    return _v ? [_v integerValue] : 0;
+}
+- (void)setAccessibilityUnits:(NSInteger)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityUnits, [NSNumber numberWithInteger:value], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityUserInputLabels {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityUserInputLabels);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityUserInputLabels:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityUserInputLabels, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityValue {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityValue);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityValue:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityValue, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityValueDescription {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityValueDescription);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityValueDescription:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityValueDescription, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityVerticalScrollBar {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityVerticalScrollBar);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityVerticalScrollBar:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityVerticalScrollBar, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityVerticalUnitDescription {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityVerticalUnitDescription);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityVerticalUnitDescription:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityVerticalUnitDescription, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (NSInteger)accessibilityVerticalUnits {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityVerticalUnits);
+    return _v ? [_v integerValue] : 0;
+}
+- (void)setAccessibilityVerticalUnits:(NSInteger)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityVerticalUnits, [NSNumber numberWithInteger:value], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityVisibleCells {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityVisibleCells);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityVisibleCells:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityVisibleCells, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (NSRange)accessibilityVisibleCharacterRange {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityVisibleCharacterRange);
+    return _v ? [_v rangeValue] : NSMakeRange(0, 0);
+}
+- (void)setAccessibilityVisibleCharacterRange:(NSRange)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityVisibleCharacterRange, [NSValue valueWithRange:value], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityVisibleChildren {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityVisibleChildren);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityVisibleChildren:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityVisibleChildren, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityVisibleColumns {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityVisibleColumns);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityVisibleColumns:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityVisibleColumns, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityVisibleRows {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityVisibleRows);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityVisibleRows:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityVisibleRows, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityWarningValue {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityWarningValue);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityWarningValue:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityWarningValue, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityWindow {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityWindow);
+    if (_v) return [[_v retain] autorelease];
+    return [self window];
+}
+- (void)setAccessibilityWindow:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityWindow, value, OBJC_ASSOCIATION_ASSIGN);
+}
+- (id)accessibilityWindows {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityWindows);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityWindows:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityWindows, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (id)accessibilityZoomButton {
+    id _v = objc_getAssociatedObject(self, &kAXViewKey_accessibilityZoomButton);
+    return [[_v retain] autorelease];
+}
+- (void)setAccessibilityZoomButton:(id)value {
+    objc_setAssociatedObject(self, &kAXViewKey_accessibilityZoomButton, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (NSPoint)accessibilityLayoutPointForScreenPoint:(NSPoint)arg0 {
+    return arg0;
+}
+
+- (NSSize)accessibilityLayoutSizeForScreenSize:(NSSize)arg0 {
+    return arg0;
+}
+
+- (NSPoint)accessibilityScreenPointForLayoutPoint:(NSPoint)arg0 {
+    return arg0;
+}
+
+- (NSSize)accessibilityScreenSizeForLayoutSize:(NSSize)arg0 {
+    return arg0;
+}
+
+- (id)accessibilityCellForColumn:(NSInteger)column row:(NSInteger)row {
+    if ([self isKindOfClass:[NSTableView class]]) {
+        NSTableView *tableView = (NSTableView *)self;
+        if (column < 0 || row < 0 || column >= [tableView numberOfColumns] ||
+            row >= [tableView numberOfRows]) {
+            return nil;
+        }
+        return [tableView viewAtColumn:column row:row makeIfNecessary:NO];
+    }
+    return nil;
+}
+
+static NSString *EdenAccessibilityTextForView(NSView *view) {
+    id value = [view accessibilityValue];
+    if (![value isKindOfClass:[NSString class]] &&
+        ![value isKindOfClass:[NSAttributedString class]]) {
+        value = [view accessibilityAttributeValue:NSAccessibilityValueAttribute];
+    }
+    if ([value isKindOfClass:[NSAttributedString class]]) {
+        return [(NSAttributedString *)value string];
+    }
+    return [value isKindOfClass:[NSString class]] ? (NSString *)value : nil;
+}
+
+static NSRange EdenAccessibilityClampedRange(NSString *string, NSRange range) {
+    NSUInteger length = [string length];
+    if (range.location == NSNotFound || range.location > length) {
+        return NSMakeRange(length, 0);
+    }
+    if (range.length > length - range.location) {
+        range.length = length - range.location;
+    }
+    return range;
+}
+
+- (NSAttributedString *)accessibilityAttributedStringForRange:(NSRange)range {
+    NSString *substring = [self accessibilityStringForRange:range];
+    return substring ? [[[NSAttributedString alloc] initWithString:substring] autorelease] : nil;
+}
+
+- (NSRange)accessibilityRangeForLine:(NSInteger)line {
+    NSString *string = EdenAccessibilityTextForView(self);
+    if (string == nil || line < 0) {
+        return NSMakeRange(0, 0);
+    }
+    NSUInteger length = [string length];
+    NSUInteger start = 0;
+    NSInteger currentLine = 0;
+    for (NSUInteger i = 0; i < length; i++) {
+        if (currentLine == line) {
+            start = i;
+            NSUInteger end = i;
+            while (end < length && [string characterAtIndex:end] != '\n') {
+                end++;
+            }
+            return NSMakeRange(start, end - start);
+        }
+        if ([string characterAtIndex:i] == '\n') {
+            currentLine++;
+        }
+    }
+    if (currentLine == line) {
+        return NSMakeRange(length, 0);
+    }
+    return NSMakeRange(length, 0);
+}
+
+- (NSString *)accessibilityStringForRange:(NSRange)range {
+    NSString *string = EdenAccessibilityTextForView(self);
+    if (string == nil) {
+        return nil;
+    }
+    range = EdenAccessibilityClampedRange(string, range);
+    return [string substringWithRange:range];
+}
+
+- (NSRange)accessibilityRangeForPosition:(NSPoint)arg0 {
+    (void)arg0;
+    return NSMakeRange(0, 0);
+}
+
+- (NSRange)accessibilityRangeForIndex:(NSInteger)arg0 {
+    (void)arg0;
+    return NSMakeRange(0, 0);
+}
+
+- (NSRect)accessibilityFrameForRange:(NSRange)arg0 {
+    (void)arg0;
+    return [self accessibilityFrame];
+}
+
+- (NSData *)accessibilityRTFForRange:(NSRange)range {
+    NSAttributedString *text = [self accessibilityAttributedStringForRange:range];
+    if (text == nil) {
+        return nil;
+    }
+    return [text RTFFromRange:NSMakeRange(0, [text length]) documentAttributes:nil];
+}
+
+- (NSRange)accessibilityStyleRangeForIndex:(NSInteger)arg0 {
+    (void)arg0;
+    return NSMakeRange(0, 0);
+}
+
+- (NSInteger)accessibilityLineForIndex:(NSInteger)index {
+    NSString *string = EdenAccessibilityTextForView(self);
+    if (string == nil || index < 0) {
+        return 0;
+    }
+    NSUInteger length = [string length];
+    NSUInteger clamped = (NSUInteger)index < length ? (NSUInteger)index : length;
+    NSInteger line = 0;
+    for (NSUInteger i = 0; i < clamped; i++) {
+        if ([string characterAtIndex:i] == '\n') {
+            line++;
+        }
+    }
+    return line;
+}
+
+- (BOOL)accessibilityPerformCancel {
+    return NO;
+}
+
+- (BOOL)accessibilityPerformConfirm {
+    return NO;
+}
+
+- (BOOL)accessibilityPerformDecrement {
+    return NO;
+}
+
+- (BOOL)accessibilityPerformDelete {
+    return NO;
+}
+
+- (BOOL)accessibilityPerformIncrement {
+    return NO;
+}
+
+- (BOOL)accessibilityPerformPick {
+    return NO;
+}
+
+- (BOOL)accessibilityPerformPress {
+    return NO;
+}
+
+- (BOOL)accessibilityPerformRaise {
+    return NO;
+}
+
+- (BOOL)accessibilityPerformShowAlternateUI {
+    return NO;
+}
+
+- (BOOL)accessibilityPerformShowDefaultUI {
+    return NO;
+}
+
+- (BOOL)accessibilityPerformShowMenu {
+    return NO;
+}
+
+- (BOOL)isAccessibilitySelectorAllowed:(SEL)selector {
+    return selector != NULL && [self respondsToSelector:selector];
+}
+
 
 @end
 

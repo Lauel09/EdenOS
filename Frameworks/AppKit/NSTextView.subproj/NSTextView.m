@@ -188,6 +188,9 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
     _isEditable=YES;
     _isSelectable=YES;
     _isRichText=YES;
+    _smartInsertDeleteEnabled=YES;
+    _markedRange=NSMakeRange(NSNotFound,0);
+    _selectedRangeForMarkedText=NSMakeRange(0,0);
     _usesFontPanel=YES;
     _backgroundColor=[[NSColor whiteColor] copy];
     _drawsBackground=YES;
@@ -399,6 +402,225 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 -(BOOL)usesFontPanel
 {
     return _usesFontPanel;
+}
+
+- (void)insertText:(id)string replacementRange:(NSRange)replacementRange {
+    if (replacementRange.location != NSNotFound) {
+        [self setSelectedRange:replacementRange];
+    }
+    [self unmarkText];
+    [self insertText:string];
+}
+
+- (void)setMarkedText:(id)string selectedRange:(NSRange)selectedRange replacementRange:(NSRange)replacementRange {
+    NSRange target = (replacementRange.location != NSNotFound) ? replacementRange : _markedRange;
+    if (target.location == NSNotFound) target = [self selectedRange];
+    NSString *text = [string isKindOfClass:[NSAttributedString class]] ? [string string] : string;
+    if (text == nil) text = @"";
+    [self replaceCharactersInRange:target withString:text];
+    _markedRange = NSMakeRange(target.location, [text length]);
+    _selectedRangeForMarkedText = selectedRange;
+    [self setSelectedRange:NSMakeRange(target.location + selectedRange.location, selectedRange.length)];
+}
+
+- (void)unmarkText {
+    _markedRange = NSMakeRange(NSNotFound, 0);
+}
+
+- (BOOL)hasMarkedText {
+    return _markedRange.location != NSNotFound;
+}
+
+- (NSRange)markedRange {
+    return _markedRange;
+}
+
+- (NSAttributedString *)attributedSubstringForProposedRange:(NSRange)range actualRange:(NSRangePointer)actualRange {
+    NSUInteger length = [_textStorage length];
+    if (range.location > length) range = NSMakeRange(length, 0);
+    if (NSMaxRange(range) > length) range.length = length - range.location;
+    if (actualRange) *actualRange = range;
+    return [_textStorage attributedSubstringFromRange:range];
+}
+
+- (NSArray *)validAttributesForMarkedText {
+    return [NSArray arrayWithObjects:NSMarkedClauseSegmentAttributeName, NSTextInputReplacementRangeAttributeName, nil];
+}
+
+- (NSRect)firstRectForCharacterRange:(NSRange)range actualRange:(NSRangePointer)actualRange {
+    if (actualRange) *actualRange = range;
+    NSRect rect = [self firstRectForCharacterRange:range];
+    NSWindow *window = [self window];
+    if (window) {
+        NSRect windowRect = [self convertRect:rect toView:nil];
+        return [window convertRectToScreen:windowRect];
+    }
+    return rect;
+}
+
+- (CGFloat)fractionOfDistanceThroughGlyphForPoint:(NSPoint)point {
+    NSPoint origin = [self textContainerOrigin];
+    float fraction = 0;
+    [self glyphIndexForPoint:NSMakePoint(point.x - origin.x, point.y - origin.y) fractionOfDistanceThroughGlyph:&fraction];
+    return fraction;
+}
+
+- (CGFloat)baselineDeltaForCharacterAtIndex:(NSUInteger)index {
+    NSTextStorage *storage = [self textStorage];
+    if (index >= [storage length]) return 0;
+    NSLayoutManager *layoutManager = [self layoutManager];
+    NSRange glyphRange = [layoutManager glyphRangeForCharacterRange:NSMakeRange(index, 1) actualCharacterRange:NULL];
+    if (glyphRange.length == 0 || glyphRange.location == NSNotFound) return 0;
+    [layoutManager ensureLayoutForGlyphRange:glyphRange];
+    NSPoint location = [layoutManager locationForGlyphAtIndex:glyphRange.location];
+    NSRect lineRect = [layoutManager lineFragmentRectForGlyphAtIndex:glyphRange.location
+                                                      effectiveRange:NULL];
+    if (NSEqualRects(lineRect, NSZeroRect)) return 0;
+    NSFont *font = [self font];
+    if (font == nil) font = [NSFont systemFontOfSize:12.0];
+    CGFloat baseline = lineRect.origin.y + [layoutManager defaultBaselineOffsetForFont:font];
+    return location.y - baseline;
+}
+
+- (NSInteger)windowLevel {
+    NSWindow *window = [self window];
+    return window ? [window level] : NSNormalWindowLevel;
+}
+
+- (BOOL)drawsVerticallyForCharacterAtIndex:(NSUInteger)index {
+    (void)index;
+    return _layoutOrientation == NSTextLayoutOrientationVertical;
+}
+
+- (NSRect)unionRectInVisibleSelectedRange {
+    return [self _viewRectForCharacterRange:[self selectedRange]];
+}
+
+- (NSWritingDirection)baseWritingDirection {
+    return _baseWritingDirection;
+}
+
+- (void)setBaseWritingDirection:(NSWritingDirection)direction {
+    _baseWritingDirection = direction;
+    [self setBaseWritingDirection:direction range:NSMakeRange(0, [_textStorage length])];
+}
+
+- (void)setBaseWritingDirection:(NSWritingDirection)direction range:(NSRange)range {
+    if (range.location == NSNotFound || NSMaxRange(range) > [_textStorage length]) return;
+    [_textStorage beginEditing];
+    [_textStorage enumerateAttribute:NSParagraphStyleAttributeName inRange:range options:0 usingBlock:^(id value, NSRange subrange, BOOL *stop) {
+        NSMutableParagraphStyle *style = value ? [value mutableCopy] : [[NSParagraphStyle defaultParagraphStyle] mutableCopy];
+        [style setBaseWritingDirection:direction];
+        [_textStorage addAttribute:NSParagraphStyleAttributeName value:style range:subrange];
+        [style release];
+    }];
+    [_textStorage endEditing];
+    [self setNeedsDisplay:YES];
+}
+
+- (void)setNeedsDisplayInRect:(NSRect)rect avoidAdditionalLayout:(BOOL)flag {
+    (void)flag;
+    [self setNeedsDisplayInRect:rect];
+}
+
+- (BOOL)isAutomaticQuoteSubstitutionEnabled { return _automaticQuoteSubstitutionEnabled; }
+- (void)setAutomaticQuoteSubstitutionEnabled:(BOOL)flag { _automaticQuoteSubstitutionEnabled = flag; }
+- (BOOL)isAutomaticDashSubstitutionEnabled { return _automaticDashSubstitutionEnabled; }
+- (void)setAutomaticDashSubstitutionEnabled:(BOOL)flag { _automaticDashSubstitutionEnabled = flag; }
+- (BOOL)isAutomaticTextReplacementEnabled { return _automaticTextReplacementEnabled; }
+- (void)setAutomaticTextReplacementEnabled:(BOOL)flag { _automaticTextReplacementEnabled = flag; }
+- (BOOL)isAutomaticPeriodSubstitutionEnabled { return _automaticPeriodSubstitutionEnabled; }
+- (void)setAutomaticPeriodSubstitutionEnabled:(BOOL)flag { _automaticPeriodSubstitutionEnabled = flag; }
+- (BOOL)isGrammarCheckingEnabled { return _grammarCheckingEnabled; }
+- (void)setGrammarCheckingEnabled:(BOOL)flag { _grammarCheckingEnabled = flag; }
+- (BOOL)usesFindBar { return _usesFindBar; }
+- (void)setUsesFindBar:(BOOL)flag { _usesFindBar = flag; }
+- (BOOL)isIncrementalSearchingEnabled { return _incrementalSearchingEnabled; }
+- (void)setIncrementalSearchingEnabled:(BOOL)flag { _incrementalSearchingEnabled = flag; }
+- (NSSelectionAffinity)selectionAffinity { return _selectionAffinity; }
+- (NSSelectionGranularity)selectionGranularity { return _selectionGranularity; }
+- (NSTextLayoutOrientation)layoutOrientation { return _layoutOrientation; }
+- (void)setLayoutOrientation:(NSTextLayoutOrientation)orientation { _layoutOrientation = orientation; [self setNeedsDisplay:YES]; }
+- (void)changeLayoutOrientation:(id)sender {
+    _layoutOrientation = (_layoutOrientation == NSTextLayoutOrientationHorizontal) ? NSTextLayoutOrientationVertical : NSTextLayoutOrientationHorizontal;
+    [self setNeedsDisplay:YES];
+}
+- (NSUInteger)characterIndexForInsertionAtPoint:(NSPoint)point {
+    NSPoint origin = [self textContainerOrigin];
+    return (NSUInteger)[self characterIndexForPoint:NSMakePoint(point.x - origin.x, point.y - origin.y)];
+}
+- (NSArray *)rangesForUserTextChange {
+    NSRange range = [self rangeForUserTextChange];
+    return [NSArray arrayWithObject:[NSValue valueWithRange:range]];
+}
+- (BOOL)shouldChangeTextInRanges:(NSArray *)ranges replacementStrings:(NSArray *)strings {
+    (void)strings;
+    for (NSValue *value in ranges) {
+        if (![self shouldChangeTextInRange:[value rangeValue] replacementString:nil]) {
+            return NO;
+        }
+    }
+    return YES;
+}
+- (NSString *)smartInsertBeforeStringForString:(NSString *)string replacingRange:(NSRange)range {
+    (void)range;
+    return string;
+}
+- (id)textContentStorage { return nil; }
+- (id)textFinder { return _textFinder; }
+- (void)setTextFinder:(id)finder {
+    if (_textFinder != finder) {
+        [_textFinder release];
+        _textFinder = [finder retain];
+    }
+}
++ (NSScrollView *)scrollableTextView {
+    NSScrollView *scrollView = [[[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)] autorelease];
+    NSTextView *textView = [[[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)] autorelease];
+    [scrollView setDocumentView:textView];
+    [scrollView setHasVerticalScroller:YES];
+    [scrollView setBorderType:NSBezelBorder];
+    return scrollView;
+}
++ (NSScrollView *)scrollablePlainDocumentContentTextView { return [self scrollableTextView]; }
+- (void)updateTextTouchBarItems {}
+
+- (BOOL)isWritingToolsActive {
+    return NO;
+}
+
+- (NSDictionary *)linkTextAttributes {
+    return [[_linkTextAttributes retain] autorelease];
+}
+
+- (void)setLinkTextAttributes:(NSDictionary *)attributes {
+    NSDictionary *old = _linkTextAttributes;
+    _linkTextAttributes = [attributes copy];
+    [old release];
+}
+
+- (BOOL)smartInsertDeleteEnabled {
+    return _smartInsertDeleteEnabled;
+}
+
+- (void)setSmartInsertDeleteEnabled:(BOOL)flag {
+    _smartInsertDeleteEnabled = flag;
+}
+
+- (NSWritingToolsBehavior)writingToolsBehavior {
+    return _writingToolsBehavior;
+}
+
+- (void)setWritingToolsBehavior:(NSWritingToolsBehavior)behavior {
+    _writingToolsBehavior = behavior;
+}
+
+- (NSWritingToolsResultOptions)allowedWritingToolsResultOptions {
+    return _allowedWritingToolsResultOptions;
+}
+
+- (void)setAllowedWritingToolsResultOptions:(NSWritingToolsResultOptions)options {
+    _allowedWritingToolsResultOptions = options;
 }
 
 -(void)setAllowsUndo:(BOOL)flag {
@@ -2919,8 +3141,11 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 }
 
 -(NSUInteger)characterIndexForPoint:(NSPoint)point {
-    NSUnimplementedMethod();
-    return 0;
+    float fraction = 0;
+    unsigned index = [self glyphIndexForPoint:point fractionOfDistanceThroughGlyph:&fraction];
+    if (index == NSNotFound) return 0;
+    if (fraction >= 0.5) index++;
+    return index;
 }
 
 -(void)_setFieldEditorUndoManager:(NSUndoManager *)undoManager
@@ -3170,12 +3395,10 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 
 -(void)setAutomaticSpellingCorrectionEnabled:(BOOL)value {
     _isAutomaticSpellingCorrectionEnabled=value;
-    NSUnimplementedMethod();
 }
 
 -(void)toggleAutomaticSpellingCorrection:sender {
     _isAutomaticSpellingCorrectionEnabled=!_isAutomaticSpellingCorrectionEnabled;
-    NSUnimplementedMethod();
 }
 
 -(NSTextCheckingTypes)enabledTextCheckingTypes {
@@ -3184,7 +3407,6 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 
 -(void)setEnabledTextCheckingTypes:(NSTextCheckingTypes)checkingTypes {
     _enabledTextCheckingTypes=checkingTypes;
-    NSUnimplementedMethod();
 }
 
 -(void)setSpellingState:(NSInteger)value range:(NSRange)characterRange {

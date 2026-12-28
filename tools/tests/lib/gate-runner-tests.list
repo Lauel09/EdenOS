@@ -15,6 +15,7 @@ APPKIT-autolayout-weak-items | tools/tests/apitests/appkit/autolayout_weak_items
 APPKIT-swift-reexport-symbols | tools/tests/apitests/appkit/appkit_swift_reexport_symbols_test.m | AppKit Foundation | 120
 APPKIT-modern-additions | tools/tests/apitests/appkit/appkit_modern_additions_test.m | AppKit Foundation | 120
 APPKIT-nsworkspace-filetype-icon | tools/tests/apitests/appkit/nsworkspace_filetype_icon_test.m | AppKit Foundation | 120
+APPKIT-document-open-save | tools/tests/apitests/appkit/document_open_save_test.m | AppKit Foundation | 120
 APPKIT-nsscreen-refresh-interval | tools/tests/apitests/appkit/nsscreen_refresh_interval_test.m | AppKit Foundation CoreGraphics | 120
 APPKIT-nsimage-capinsets | tools/tests/apitests/appkit/nsimage_capinsets_test.m | AppKit Foundation CoreGraphics | 120
 APPKIT-nsresponder-gesture | tools/tests/apitests/appkit/nsresponder_gesture_test.m | AppKit Foundation | 120
