@@ -63,3 +63,4 @@ CFNET-ssl-settings | tools/tests/apitests/cfnetwork/cfnetwork_ssl_settings_test.
 CF-cfbundle-loadable | tools/tests/apitests/corefoundation/cfbundle_loadable_test.c | CoreFoundation | 120
 CF-bookmark-security-scope | tools/tests/apitests/corefoundation/cfbookmark_security_scope_test.c | CoreFoundation | 120
 CF-bookmark-cross-format | tools/tests/apitests/corefoundation/cfbookmark_cross_format_test.m | Foundation CoreFoundation | 120
+CF-bookmark-alias | tools/tests/apitests/corefoundation/cfbookmark_alias_test.c | CoreServices CoreFoundation | 120

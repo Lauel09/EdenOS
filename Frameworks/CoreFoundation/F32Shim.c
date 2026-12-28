@@ -486,18 +486,176 @@ Boolean CFURLWriteBookmarkDataToFile(CFDataRef bookmarkRef, CFURLRef fileURL, CF
     return ok;
 }
 
-CFDataRef CFURLCreateBookmarkDataFromAliasRecord(CFAllocatorRef allocatorRef, CFDataRef aliasRecordDataRef) {
-    (void)allocatorRef;
-    if (!aliasRecordDataRef) return NULL;
-    CFMutableDictionaryRef dict = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+static UInt16 f32AliasReadBE16(const UInt8 *p) {
+    return (UInt16)(((UInt16)p[0] << 8) | (UInt16)p[1]);
+}
+
+static UInt32 f32AliasReadLE32(const UInt8 *p) {
+    return (UInt32)p[0] | ((UInt32)p[1] << 8) |
+           ((UInt32)p[2] << 16) | ((UInt32)p[3] << 24);
+}
+
+static Boolean f32AliasPathBytesPrintable(const UInt8 *p, size_t n) {
+    if (!p || n == 0) return false;
+    for (size_t i = 0; i < n; i++) {
+        if (p[i] < 0x20 || p[i] == 0x7f) return false;
+    }
+    return true;
+}
+
+static Boolean f32ParseEdenAliasRecord(const UInt8 *raw, size_t len, char *path, size_t cap,
+                                       long long *inoOut, int *isDirOut) {
+    if (!raw || len < 56) return false;
+    /* CoreServices EDAL: 56-byte header, path_len@12, node_id@24, is_directory@48. */
+    if (f32AliasReadLE32(raw + 8) != 0x4544414CU) return false;
+    UInt32 pathLen = f32AliasReadLE32(raw + 12);
+    if (pathLen == 0 || (size_t)pathLen >= cap) return false;
+    if ((size_t)56 + (size_t)pathLen + 1 > len) return false;
+    if (raw[56 + pathLen] != '\0') return false;
+    if (raw[56] != '/') return false;
+    memcpy(path, raw + 56, pathLen);
+    path[pathLen] = '\0';
+    if (inoOut) *inoOut = (long long)f32AliasReadLE32(raw + 24);
+    if (isDirOut) *isDirOut = raw[48] ? 1 : 0;
+    return true;
+}
+
+static Boolean f32AppleAliasExtractPath(const UInt8 *raw, size_t len, char *path, size_t cap) {
+    if (!raw || len < 8) return false;
+    UInt32 recSize = f32AliasReadBE16(raw + 4);
+    UInt32 version = f32AliasReadBE16(raw + 6);
+    if (recSize < 8 || (size_t)recSize > len) return false;
+    size_t fixed = 0;
+    if (version == 2) fixed = 150;
+    else if (version == 3) fixed = 58;
+    else return false;
+    if ((size_t)recSize < fixed) return false;
+
+    char posixRel[PATH_MAX] = "";
+    char mount[PATH_MAX] = "";
+    char carbon[PATH_MAX] = "";
+    Boolean havePosix = false, haveMount = false, haveCarbon = false, term = false;
+    size_t pos = fixed;
+    while (pos + 4 <= (size_t)recSize) {
+        UInt16 tag = f32AliasReadBE16(raw + pos);
+        UInt16 fieldLen = f32AliasReadBE16(raw + pos + 2);
+        pos += 4;
+        if (tag == 0xFFFF) {
+            if (fieldLen != 0) return false;
+            term = true;
+            break;
+        }
+        if ((size_t)fieldLen > (size_t)recSize - pos) return false;
+        const UInt8 *v = raw + pos;
+        size_t adv = (size_t)fieldLen + ((fieldLen & 1) ? 1 : 0);
+        if (adv > (size_t)recSize - pos) return false;
+        pos += adv;
+        if (tag == 0x0012) {
+            if (fieldLen == 0 || fieldLen >= sizeof posixRel ||
+                !f32AliasPathBytesPrintable(v, fieldLen))
+                return false;
+            memcpy(posixRel, v, fieldLen);
+            posixRel[fieldLen] = '\0';
+            havePosix = true;
+        } else if (tag == 0x0013) {
+            if (fieldLen == 0 || fieldLen >= sizeof mount ||
+                !f32AliasPathBytesPrintable(v, fieldLen))
+                return false;
+            memcpy(mount, v, fieldLen);
+            mount[fieldLen] = '\0';
+            haveMount = true;
+        } else if (tag == 0x0002) {
+            if (fieldLen == 0 || fieldLen >= sizeof carbon ||
+                !f32AliasPathBytesPrintable(v, fieldLen))
+                return false;
+            memcpy(carbon, v, fieldLen);
+            carbon[fieldLen] = '\0';
+            haveCarbon = true;
+        }
+    }
+    if (!term || (!havePosix && !haveCarbon)) return false;
+
+    char rel[PATH_MAX] = "";
+    if (havePosix) {
+        snprintf(rel, sizeof rel, "%s", posixRel);
+    } else {
+        char *colon = strchr(carbon, ':');
+        if (!colon) return false;
+        const char *src = colon + 1;
+        size_t rl = 0;
+        for (; *src && rl + 1 < sizeof rel; src++)
+            rel[rl++] = (*src == ':') ? '/' : *src;
+        rel[rl] = '\0';
+    }
+    const char *m = haveMount ? mount : "/";
+    if (m[0] != '/') return false;
+    size_t ml = strlen(m);
+    while (ml > 1 && m[ml - 1] == '/') ml--;
+    if (ml >= cap) return false;
+    memcpy(path, m, ml);
+    size_t out = ml;
+    const char *r = rel;
+    if (out == 1 && path[0] == '/') {
+        while (*r == '/') r++;
+    } else {
+        if (out + 1 >= cap) return false;
+        path[out++] = '/';
+        while (*r == '/') r++;
+    }
+    size_t rl = strlen(r);
+    if (out + rl >= cap) return false;
+    memcpy(path + out, r, rl);
+    path[out + rl] = '\0';
+    return path[0] == '/' && path[1] != '\0';
+}
+
+static CFDataRef f32BookmarkFromResolvedAliasPath(const char *path, long long inoHint, int isDirHint) {
+    if (!path || path[0] != '/') return NULL;
+    struct stat st;
+    long long dev = 0, ino = inoHint;
+    Boolean isDir = isDirHint ? true : false;
+    if (lstat(path, &st) == 0) {
+        dev = (long long)st.st_dev;
+        if (ino <= 0) ino = (long long)st.st_ino;
+        isDir = S_ISDIR(st.st_mode) ? true : false;
+    } else {
+        char parent[PATH_MAX] = "";
+        f32ParentDir(path, parent, sizeof parent);
+        struct stat pst;
+        if (stat(parent, &pst) == 0) dev = (long long)pst.st_dev;
+        else if (stat("/", &pst) == 0) dev = (long long)pst.st_dev;
+    }
+    CFMutableDictionaryRef dict = CFDictionaryCreateMutable(kCFAllocatorDefault, 0,
+        &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     if (!dict) return NULL;
     f32DictSetStr(dict, "EDENBM", "F32-v1");
-    f32DictSetStr(dict, "kind", "alias");
-    f32DictSetStr(dict, "abs", "");
-    f32DictSetNum(dict, "suit", 0);
+    f32DictSetNum(dict, "suit", 1);
+    f32DictSetStr(dict, "kind", "file");
+    f32DictSetStr(dict, "abs", path);
+    f32DictSetNum(dict, "dev", dev);
+    f32DictSetNum(dict, "ino", ino);
+    f32DictSetNum(dict, "isdir", isDir ? 1 : 0);
     CFDataRef data = f32SerializeBookmark(dict);
     CFRelease(dict);
     return data;
+}
+
+CFDataRef CFURLCreateBookmarkDataFromAliasRecord(CFAllocatorRef allocatorRef, CFDataRef aliasRecordDataRef) {
+    (void)allocatorRef;
+    if (!aliasRecordDataRef || CFGetTypeID(aliasRecordDataRef) != CFDataGetTypeID()) return NULL;
+    CFIndex len = CFDataGetLength(aliasRecordDataRef);
+    const UInt8 *raw = CFDataGetBytePtr(aliasRecordDataRef);
+    if (!raw || len <= 0) return NULL;
+    char path[PATH_MAX] = "";
+    long long ino = 0;
+    int isDir = 0;
+    if (f32ParseEdenAliasRecord(raw, (size_t)len, path, sizeof path, &ino, &isDir)) {
+        return f32BookmarkFromResolvedAliasPath(path, ino, isDir);
+    }
+    if (f32AppleAliasExtractPath(raw, (size_t)len, path, sizeof path)) {
+        return f32BookmarkFromResolvedAliasPath(path, 0, 0);
+    }
+    return NULL;
 }
 
 Boolean CFURLStartAccessingSecurityScopedResource(CFURLRef url) {
