@@ -78,6 +78,8 @@ tier0 | UNIT-SEC-SECTRANSPORT-TRUST | host | sh tools/tests/unittests/security/s
 
 tier0 | UNIT-AIRPORTD-HANDSHAKE | host | sh tools/tests/unittests/airportd/airportd_handshake_test.sh
 
+tier0 | UNIT-REPORTCRASH-FILE | host | sh tools/tests/unittests/reportcrash/reportcrash_file_test.sh
+
 # --- Tier 1: Core Kernel, Libsystem, Foundation, Graphics, Media, Observability ---
 tier1 | P8-PERF-1-boot      | both | bash tools/tests/HB-P8-PERF-1-boot-latency-gate.sh --arch {ARCH}
 tier1 | P8-ACCEL-4-compress | both | sh tools/tests/HB-P8-ACCEL-4-compression-gate.sh --arch {ARCH}

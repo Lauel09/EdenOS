@@ -16,6 +16,7 @@
 #define CRASHREPORTER_ANNOTATIONS_EXTERN 1
 #include "../../BSD/include/CrashReporterClient.h"
 #include "ReportCrashMach.h"
+#include "ReportCrashFile.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -1397,17 +1398,28 @@ static void write_crash_report(task_t task_port, thread_t thread_port, exception
     char safe_proc[64];
     sanitize_name(safe_proc, sizeof(safe_proc), meta.proc_name);
 
+    char final_name[256];
     char final_path[1024];
-    snprintf(final_path, sizeof(final_path), "%s/%s-%s.ips", dest_dir, safe_proc, file_ts);
-    if (access(final_path, F_OK) == 0) {
-        snprintf(final_path, sizeof(final_path), "%s/%s-%s-%d.ips", dest_dir, safe_proc, file_ts,
-                 meta.pid);
+    snprintf(final_name, sizeof(final_name), "%s-%s.ips", safe_proc, file_ts);
+    snprintf(final_path, sizeof(final_path), "%s/%s", dest_dir, final_name);
+    int dirfd = rc_open_dir_nofollow(dest_dir);
+    if (dirfd < 0) {
+        if (!CSIsNull(sym))
+            CSRelease(sym);
+        free(threads);
+        free(imgs);
+        asi_free(&asi);
+        return;
     }
-    char tmp_path[1040];
-    snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", final_path);
-
-    int fd = open(tmp_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    struct stat final_st;
+    if (fstatat(dirfd, final_name, &final_st, AT_SYMLINK_NOFOLLOW) == 0) {
+        snprintf(final_name, sizeof(final_name), "%s-%s-%d.ips", safe_proc, file_ts, meta.pid);
+        snprintf(final_path, sizeof(final_path), "%s/%s", dest_dir, final_name);
+    }
+    char tmp_name[256];
+    int fd = rc_open_temp_nofollow(dirfd, safe_proc, tmp_name, sizeof(tmp_name));
     if (fd < 0) {
+        close(dirfd);
         if (!CSIsNull(sym))
             CSRelease(sym);
         free(threads);
@@ -1418,7 +1430,8 @@ static void write_crash_report(task_t task_port, thread_t thread_port, exception
     FILE *fp = fdopen(fd, "w");
     if (!fp) {
         close(fd);
-        unlink(tmp_path);
+        unlinkat(dirfd, tmp_name, 0);
+        close(dirfd);
         if (!CSIsNull(sym))
             CSRelease(sym);
         free(threads);
@@ -1654,14 +1667,21 @@ static void write_crash_report(task_t task_port, thread_t thread_port, exception
 
     fflush(fp);
     fsync(fileno(fp));
+    if (rc_finalize_report_fd(fileno(fp), chown_user, meta.uid, target_gid) != 0) {
+        fclose(fp);
+        (void)unlinkat(dirfd, tmp_name, 0);
+        close(dirfd);
+        if (!CSIsNull(sym))
+            CSRelease(sym);
+        free(threads);
+        free(imgs);
+        asi_free(&asi);
+        return;
+    }
     fclose(fp);
 
-    (void)chmod(tmp_path, 0644);
-    if (chown_user) {
-        (void)chown(tmp_path, meta.uid, target_gid);
-    }
-    if (rename(tmp_path, final_path) != 0) {
-        (void)unlink(tmp_path);
+    if (rc_commit_report_at(dirfd, tmp_name, final_name) != 0) {
+        (void)unlinkat(dirfd, tmp_name, 0);
     } else {
         enforce_retention_cap(dest_dir, safe_proc);
         fprintf(stderr, "ReportCrash: wrote %s (pid=%d sig=%s threads=%u images=%zu)\n", final_path,
@@ -1670,6 +1690,7 @@ static void write_crash_report(task_t task_port, thread_t thread_port, exception
         RC_LOG_FAULT("Saved crash report for %s[%d] (%s) to %s", meta.proc_name, meta.pid, sig_s,
                      final_path);
     }
+    close(dirfd);
 
     if (!CSIsNull(sym))
         CSRelease(sym);
