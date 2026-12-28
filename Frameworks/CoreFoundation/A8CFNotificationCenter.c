@@ -26,6 +26,7 @@
 #include <string.h>
 
 typedef struct {
+    uint64_t id;
     const void *observer;
     CFNotificationCallback callback;
     CFStringRef name;
@@ -39,6 +40,7 @@ struct __CFNotificationCenter {
     __CFNCObserver *observers;
     CFIndex count;
     CFIndex capacity;
+    uint64_t next_id;
     Boolean darwin;
     Boolean distributed;
 };
@@ -448,6 +450,7 @@ void CFNotificationCenterAddObserver(CFNotificationCenterRef center, const void 
         center->capacity = capacity;
     }
     __CFNCObserver *entry = &center->observers[center->count++];
+    entry->id = ++center->next_id;
     entry->observer = observer;
     entry->callback = callback;
     entry->name = name ? (CFStringRef)CFRetain(name) : NULL;
@@ -528,7 +531,18 @@ static void __CFNCPost(CFNotificationCenterRef center, CFStringRef name, const v
     __CFUnlock(&center->lock);
     for (CFIndex i = 0; i < count; i++) {
         __CFNCObserver *entry = &snapshot[i];
-        entry->callback(center, (void *)entry->observer, name, object, userInfo);
+        Boolean alive = false;
+        __CFLock(&center->lock);
+        for (CFIndex j = 0; j < center->count; j++) {
+            if (center->observers[j].id == entry->id) {
+                alive = true;
+                break;
+            }
+        }
+        __CFUnlock(&center->lock);
+        if (alive && entry->callback) {
+            entry->callback(center, (void *)entry->observer, name, object, userInfo);
+        }
     }
     for (CFIndex i = 0; i < count; i++) {
         if (snapshot[i].name) CFRelease(snapshot[i].name);
