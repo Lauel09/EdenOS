@@ -1,754 +1,200 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Additional permission: LICENSES/EdenOS-app-exception.txt */
-#import "PLIdlePolicy.h"
-#import "PLMetrics.h"
+/* Contributor name: Siddharth Upadhyay */
+/* Contributor email: siddharthu333@gmail.com */
+/* Year: 2026 */
 #import <Cocoa/Cocoa.h>
-#import <CoreFoundation/CoreFoundation.h>
-#import <eden/HarmonyMetrics.h>
-#import <notify.h>
-#import <stdatomic.h>
-#include <dlfcn.h>
+
+#include <eden/HarmonyMetrics.h>
+#include <mach/mach.h>
+#include <math.h>
+#include <notify.h>
+#include <stdatomic.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
-#include <sys/time.h>
 #include <unistd.h>
 
-static NSString *const kPLAppleThemeChangedNotification = @"AppleInterfaceThemeChangedNotification";
-static const NSUInteger kPLHistoryCapacity = 32;
-static const CGFloat kPLRowHeightPt = 28.0;
+#import "PLIdlePolicy.h"
+#import "PLMetrics.h"
+#import "PLThemeAndViews.h"
 
-typedef NS_ENUM(NSInteger, PLSortColumn) {
-    PLSortByCPU = 0,
-    PLSortByMemory = 1,
-    PLSortByPID = 2,
-    PLSortByName = 3,
+static const CGFloat kPLDefaultW = 800.0;
+static const CGFloat kPLDefaultH = 600.0;
+static const CGFloat kPLMinW = 640.0;
+static const CGFloat kPLMinH = 420.0;
+static const CGFloat kPLToolbarH = 58.0;
+static const CGFloat kPLHeaderH = 22.0;
+static const CGFloat kPLRowH = 18.0;
+static const CGFloat kPLBottomH = 115.0;
+
+typedef NS_ENUM(NSInteger, PLProcessFilter) {
+    PLFilterMyProcesses = 0,
+    PLFilterAllProcesses = 1,
+    PLFilterSystemProcesses = 2,
 };
 
-/* ---- Harmony Theme Tokens (Light Alabaster / Dark Forest-Basalt) ---- */
-
-static NSColor *PLColorHex(uint32_t hex, CGFloat alpha) {
-    CGFloat r = (CGFloat)((hex >> 16) & 0xFFu) / 255.0;
-    CGFloat g = (CGFloat)((hex >> 8) & 0xFFu) / 255.0;
-    CGFloat b = (CGFloat)(hex & 0xFFu) / 255.0;
-    return [NSColor colorWithSRGBRed:r green:g blue:b alpha:alpha];
-}
-
-static NSFont *PLDigitFont(CGFloat size, NSFontWeight weight) {
-    if ([NSFont respondsToSelector:@selector(monospacedDigitSystemFontOfSize:weight:)]) {
-        return [NSFont monospacedDigitSystemFontOfSize:size weight:weight];
-    }
-    if ([NSFont respondsToSelector:@selector(systemFontOfSize:weight:)]) {
-        return [NSFont systemFontOfSize:size weight:weight];
-    }
-    if (weight >= NSFontWeightSemibold) {
-        return [NSFont boldSystemFontOfSize:size];
-    }
-    return [NSFont systemFontOfSize:size];
-}
-
-@interface PLTheme : NSObject
-@property (nonatomic, assign) BOOL dark;
-@property (nonatomic, strong) NSAppearance *appearance;
-@property (nonatomic, strong) NSColor *windowBg;
-@property (nonatomic, strong) NSColor *headerBg;
-@property (nonatomic, strong) NSColor *cardBg;
-@property (nonatomic, strong) NSColor *cardBorder;
-@property (nonatomic, strong) NSColor *primaryText;
-@property (nonatomic, strong) NSColor *secondaryText;
-@property (nonatomic, strong) NSColor *accent;
-@property (nonatomic, strong) NSColor *amber;
-@property (nonatomic, strong) NSColor *indigo;
-@property (nonatomic, strong) NSColor *coral;
-@property (nonatomic, strong) NSColor *trackBg;
-@property (nonatomic, strong) NSColor *rowAltBg;
-@property (nonatomic, strong) NSColor *rowSelectedBg;
-+ (void)setTestGlobalPrefsPath:(NSString *)path;
-+ (BOOL)systemIsDarkMode;
-+ (BOOL)systemIsDarkModeForceRefresh:(BOOL)force;
-+ (instancetype)themeForDark:(BOOL)dark;
-@end
-
-static NSString *sPLTestGlobalPrefsPath = nil;
-static BOOL sPLCachedThemeValid = NO;
-static BOOL sPLCachedPrefsMissing = NO;
-static BOOL sPLCachedThemeDark = NO;
-static time_t sPLCachedPrefsMtime = 0;
-static off_t sPLCachedPrefsSize = -1;
-static ino_t sPLCachedPrefsIno = 0;
-
-@implementation PLTheme
-
-+ (void)setTestGlobalPrefsPath:(NSString *)path {
-    sPLTestGlobalPrefsPath = [path copy];
-    sPLCachedThemeValid = NO;
-    sPLCachedPrefsMissing = NO;
-}
-
-+ (BOOL)systemIsDarkMode {
-    return [self systemIsDarkModeForceRefresh:NO];
-}
-
-+ (BOOL)systemIsDarkModeForceRefresh:(BOOL)force {
-    if (sPLTestGlobalPrefsPath.length > 0) {
-        NSDictionary *dict = [NSDictionary dictionaryWithContentsOfFile:sPLTestGlobalPrefsPath];
-        if ([dict isKindOfClass:[NSDictionary class]]) {
-            id val = dict[@"AppleInterfaceStyle"];
-            return (
-                [val isKindOfClass:[NSString class]] &&
-                [(NSString *)val rangeOfString:@"Dark" options:NSCaseInsensitiveSearch].location !=
-                    NSNotFound);
-        }
-        return NO;
-    }
-    NSString *home = NSHomeDirectory();
-    NSString *gpPath =
-        (home.length > 0)
-            ? [home stringByAppendingPathComponent:@"Library/Preferences/.GlobalPreferences.plist"]
-            : nil;
-    struct stat st;
-    memset(&st, 0, sizeof(st));
-    BOOL haveStat = (gpPath.length > 0 && stat(gpPath.fileSystemRepresentation, &st) == 0);
-    if (!force && sPLCachedThemeValid) {
-        if (haveStat && !sPLCachedPrefsMissing && st.st_mtime == sPLCachedPrefsMtime &&
-            st.st_size == sPLCachedPrefsSize && st.st_ino == sPLCachedPrefsIno) {
-            return sPLCachedThemeDark;
-        }
-        if (!haveStat && sPLCachedPrefsMissing) {
-            return sPLCachedThemeDark;
-        }
-    }
-    CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser,
-                             kCFPreferencesAnyHost);
-    CFPreferencesSynchronize(CFSTR("org.edenos.Harmony"), kCFPreferencesCurrentUser,
-                             kCFPreferencesAnyHost);
-    SEL refSel = NSSelectorFromString(@"_refreshSystemAppearance");
-    if ([NSAppearance respondsToSelector:refSel]) {
-        ((void (*)(id, SEL))[(id)[NSAppearance class] methodForSelector:refSel])(
-            [NSAppearance class], refSel);
-    }
-    BOOL isDark = NO;
-    BOOL resolvedFromFile = NO;
-    /* Read .GlobalPreferences.plist directly from disk so live Light<->Dark toggles are
-       never masked by a stale in-process CFPreferences cache. */
-    if (gpPath.length > 0) {
-        NSDictionary *gp = [NSDictionary dictionaryWithContentsOfFile:gpPath];
-        if ([gp isKindOfClass:[NSDictionary class]]) {
-            id val = gp[@"AppleInterfaceStyle"];
-            isDark =
-                ([val isKindOfClass:[NSString class]] &&
-                 [(NSString *)val rangeOfString:@"Dark" options:NSCaseInsensitiveSearch].location !=
-                     NSNotFound);
-            resolvedFromFile = YES;
-        }
-    }
-    if (!resolvedFromFile) {
-        CFPropertyListRef styleVal =
-            CFPreferencesCopyValue(CFSTR("AppleInterfaceStyle"), kCFPreferencesAnyApplication,
-                                   kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-        if (styleVal) {
-            if (CFGetTypeID(styleVal) == CFStringGetTypeID()) {
-                isDark = (CFStringCompare((CFStringRef)styleVal, CFSTR("Dark"),
-                                          kCFCompareCaseInsensitive) == kCFCompareEqualTo);
-            }
-            CFRelease(styleVal);
-        }
-    }
-    if (haveStat) {
-        sPLCachedPrefsMtime = st.st_mtime;
-        sPLCachedPrefsSize = st.st_size;
-        sPLCachedPrefsIno = st.st_ino;
-        sPLCachedPrefsMissing = NO;
-        sPLCachedThemeDark = isDark;
-        sPLCachedThemeValid = YES;
-    } else {
-        sPLCachedPrefsMissing = YES;
-        sPLCachedThemeDark = isDark;
-        sPLCachedThemeValid = YES;
-    }
-    return isDark;
-}
-
-+ (instancetype)themeForDark:(BOOL)dark {
-    PLTheme *t = [[PLTheme alloc] init];
-    t.dark = dark;
-    t.appearance =
-        [NSAppearance appearanceNamed:(dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua)];
-    t.amber = PLColorHex(HM_COLOR_AMBER_HEX, 1.0);
-    t.indigo = PLColorHex(HM_COLOR_INDIGO_HEX, 1.0);
-    t.coral = PLColorHex(HM_COLOR_CORAL_HEX, 1.0);
-    if (dark) {
-        t.windowBg = PLColorHex(HM_COLOR_DARK_BG_HEX, 1.0);
-        t.headerBg = PLColorHex(0x1A1F1Du, 1.0);
-        t.cardBg = PLColorHex(0x1E2422u, 1.0);
-        t.cardBorder = [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.10];
-        t.primaryText = PLColorHex(0xEEF2F0u, 1.0);
-        t.secondaryText = PLColorHex(0x9BA6A1u, 1.0);
-        t.accent = PLColorHex(HM_COLOR_JADE_HEX, 1.0);
-        t.trackBg = PLColorHex(0x2B3330u, 1.0);
-        t.rowAltBg = PLColorHex(0x181D1Bu, 1.0);
-        /* Opaque pre-blended Harmony Dark Emerald selection (NSRectFill uses Copy). */
-        t.rowSelectedBg = PLColorHex(0x1E3830u, 1.0);
-    } else {
-        t.windowBg = PLColorHex(HM_COLOR_LIGHT_BG_HEX, 1.0);
-        t.headerBg = PLColorHex(0xEFECE4u, 1.0);
-        t.cardBg = PLColorHex(0xFFFFFFu, 1.0);
-        t.cardBorder = [NSColor colorWithSRGBRed:0.08 green:0.09 blue:0.09 alpha:0.11];
-        t.primaryText = PLColorHex(0x161B19u, 1.0);
-        t.secondaryText = PLColorHex(0x5A6460u, 1.0);
-        t.accent = PLColorHex(HM_COLOR_EMERALD_HEX, 1.0);
-        t.trackBg = PLColorHex(0xE6E3DAu, 1.0);
-        t.rowAltBg = PLColorHex(0xF9F8F4u, 1.0);
-        /* Opaque pre-blended Harmony Light soft Emerald selection (WCAG AA >= 5.2:1). */
-        t.rowSelectedBg = PLColorHex(0xE3F1ECu, 1.0);
-    }
-    return t;
-}
-
-@end
-
-/* ---- Solid Background Container View ---- */
-
-@interface PLSolidView : NSView
-@property (nonatomic, strong) NSColor *fillColor;
-@property (nonatomic, strong) NSColor *bottomBorderColor;
-@end
-
-@implementation PLSolidView
-
-- (BOOL)isOpaque {
-    return (self.fillColor != nil && [self.fillColor alphaComponent] >= 0.999);
-}
-
-- (void)drawRect:(NSRect)dirtyRect {
-    (void)dirtyRect;
-    NSRect b = [self bounds];
-    if (self.fillColor) {
-        [self.fillColor setFill];
-        NSRectFill(b);
-    }
-    if (self.bottomBorderColor) {
-        [self.bottomBorderColor setFill];
-        NSRectFill(NSMakeRect(0, 0, b.size.width, 1.0));
-    }
-}
-
-@end
-
-/* ---- Overview Dashboard Canvas (2x2 Harmony Metric Cards + Sparkline) ---- */
-
-@interface PLOverviewView : NSView
-@property (nonatomic, strong) PLTheme *theme;
-@property (nonatomic, strong) PLSystemSnapshot *snapshot;
-@property (nonatomic, copy) NSArray<NSNumber *> *cpuHistory;
-@end
-
-@implementation PLOverviewView
-
-- (BOOL)isOpaque {
-    return YES;
-}
-
-- (void)_drawCardFrame:(NSRect)rect title:(NSString *)title {
-    PLTheme *t = self.theme;
-    NSRect inset = NSInsetRect(rect, 0.5, 0.5);
-    NSBezierPath *bg = [NSBezierPath bezierPathWithRoundedRect:inset
-                                                       xRadius:HM_CORNER_RADIUS_WINDOW_PT
-                                                       yRadius:HM_CORNER_RADIUS_WINDOW_PT];
-    [t.cardBg setFill];
-    [bg fill];
-    [t.cardBorder setStroke];
-    [bg setLineWidth:1.0];
-    [bg stroke];
-
-    NSDictionary *titleAttrs = @{
-        NSFontAttributeName : [NSFont systemFontOfSize:HM_FONT_SUBHEAD_PT
-                                                weight:NSFontWeightSemibold],
-        NSForegroundColorAttributeName : t.secondaryText
-    };
-    [title drawAtPoint:NSMakePoint(rect.origin.x + HM_SPACING_LG_PT,
-                                   NSMaxY(rect) - HM_SPACING_LG_PT - 18.0)
-        withAttributes:titleAttrs];
-}
-
-- (void)_drawProgressBarInRect:(NSRect)barRect
-                      segments:(NSArray<NSNumber *> *)fractions
-                        colors:(NSArray<NSColor *> *)colors {
-    PLTheme *t = self.theme;
-    CGFloat r = barRect.size.height * 0.5;
-    NSBezierPath *track = [NSBezierPath bezierPathWithRoundedRect:barRect xRadius:r yRadius:r];
-    [t.trackBg setFill];
-    [track fill];
-
-    [NSGraphicsContext saveGraphicsState];
-    [track addClip];
-    CGFloat x = barRect.origin.x;
-    for (NSUInteger i = 0; i < fractions.count && i < colors.count; i++) {
-        double frac = [fractions[i] doubleValue];
-        if (frac <= 0.0)
-            continue;
-        if (frac > 1.0)
-            frac = 1.0;
-        CGFloat segW = barRect.size.width * (CGFloat)frac;
-        [colors[i] setFill];
-        NSRectFill(NSMakeRect(x, barRect.origin.y, segW, barRect.size.height));
-        x += segW;
-    }
-    [NSGraphicsContext restoreGraphicsState];
-}
-
-- (void)_drawSparklineInRect:(NSRect)plotRect {
-    PLTheme *t = self.theme;
-    NSBezierPath *bg = [NSBezierPath bezierPathWithRoundedRect:plotRect
-                                                       xRadius:HM_CORNER_RADIUS_CONTROL_PT
-                                                       yRadius:HM_CORNER_RADIUS_CONTROL_PT];
-    [t.trackBg setFill];
-    [bg fill];
-
-    NSArray<NSNumber *> *hist = self.cpuHistory;
-    if (hist.count < 2)
-        return;
-
-    NSBezierPath *line = [NSBezierPath bezierPath];
-    NSBezierPath *area = [NSBezierPath bezierPath];
-    CGFloat pad = 4.0;
-    CGFloat w = MAX(1.0, plotRect.size.width - pad * 2.0);
-    CGFloat h = MAX(1.0, plotRect.size.height - pad * 2.0);
-    NSUInteger n = hist.count;
-
-    for (NSUInteger i = 0; i < n; i++) {
-        double v = [hist[i] doubleValue];
-        if (v < 0.0)
-            v = 0.0;
-        if (v > 100.0)
-            v = 100.0;
-        CGFloat px = plotRect.origin.x + pad + (w * (CGFloat)i) / (CGFloat)(n - 1);
-        CGFloat py = plotRect.origin.y + pad + (h * (CGFloat)(v / 100.0));
-        NSPoint pt = NSMakePoint(px, py);
-        if (i == 0) {
-            [line moveToPoint:pt];
-            [area moveToPoint:NSMakePoint(px, plotRect.origin.y + pad)];
-            [area lineToPoint:pt];
-        } else {
-            [line lineToPoint:pt];
-            [area lineToPoint:pt];
-        }
-    }
-    CGFloat lastX = plotRect.origin.x + pad + w;
-    [area lineToPoint:NSMakePoint(lastX, plotRect.origin.y + pad)];
-    [area closePath];
-
-    [[t.accent colorWithAlphaComponent:0.20] setFill];
-    [area fill];
-    [t.accent setStroke];
-    [line setLineWidth:2.0];
-    [line stroke];
-}
-
-- (void)drawRect:(NSRect)dirtyRect {
-    (void)dirtyRect;
-    PLTheme *t = self.theme ?: [PLTheme themeForDark:NO];
-    NSRect b = [self bounds];
-    [t.windowBg setFill];
-    NSRectFill(b);
-
-    double scale = hm_clamp_scale(self.window ? [self.window backingScaleFactor] : 1.0);
-    CGFloat pad = (CGFloat)hm_pixel_align(HM_SPACING_LG_PT, scale);
-    CGFloat gap = (CGFloat)hm_pixel_align(HM_SPACING_MD_PT, scale);
-    CGFloat cardW = (CGFloat)hm_pixel_align((b.size.width - pad * 2.0 - gap) * 0.5, scale);
-    CGFloat cardH = (CGFloat)hm_pixel_align((b.size.height - pad * 2.0 - gap) * 0.5, scale);
-    if (cardW < 180.0 || cardH < 140.0)
-        return;
-
-    NSRect cpuRect = NSMakeRect(pad, pad + cardH + gap, cardW, cardH);
-    NSRect memRect = NSMakeRect(pad + cardW + gap, pad + cardH + gap, cardW, cardH);
-    NSRect diskRect = NSMakeRect(pad, pad, cardW, cardH);
-    NSRect sysRect = NSMakeRect(pad + cardW + gap, pad, cardW, cardH);
-
-    NSDictionary *bigAttrs = @{
-        NSFontAttributeName : PLDigitFont(HM_FONT_TITLE1_PT, NSFontWeightBold),
-        NSForegroundColorAttributeName : t.primaryText
-    };
-    NSDictionary *subAttrs = @{
-        NSFontAttributeName : [NSFont systemFontOfSize:HM_FONT_BODY_PT],
-        NSForegroundColorAttributeName : t.secondaryText
-    };
-    NSDictionary *monoAttrs = @{
-        NSFontAttributeName : PLDigitFont(HM_FONT_MONO_PT, NSFontWeightMedium),
-        NSForegroundColorAttributeName : t.primaryText
-    };
-
-    PLSystemSnapshot *s = self.snapshot;
-
-    /* 1. CPU Card */
-    [self _drawCardFrame:cpuRect title:@"CPU Utilization"];
-    NSString *cpuBig = [NSString stringWithFormat:@"%.1f%%", s ? s.cpuTotalPercent : 0.0];
-    [cpuBig drawAtPoint:NSMakePoint(cpuRect.origin.x + HM_SPACING_LG_PT, NSMaxY(cpuRect) - 72.0)
-         withAttributes:bigAttrs];
-    NSString *cpuSub =
-        [NSString stringWithFormat:@"User %.1f%%  ·  System %.1f%%  ·  Idle %.1f%%",
-                                   s ? s.cpuUserPercent : 0.0, s ? s.cpuSystemPercent : 0.0,
-                                   s ? s.cpuIdlePercent : 100.0];
-    [cpuSub drawAtPoint:NSMakePoint(cpuRect.origin.x + HM_SPACING_LG_PT, NSMaxY(cpuRect) - 96.0)
-         withAttributes:subAttrs];
-    NSRect cpuBar = NSMakeRect(cpuRect.origin.x + HM_SPACING_LG_PT, NSMaxY(cpuRect) - 116.0,
-                               cpuRect.size.width - HM_SPACING_LG_PT * 2.0, 10.0);
-    [self _drawProgressBarInRect:cpuBar
-                        segments:@[
-                            @(s ? s.cpuUserPercent / 100.0 : 0.0),
-                            @(s ? s.cpuSystemPercent / 100.0 : 0.0)
-                        ]
-                          colors:@[ t.accent, t.amber ]];
-    CGFloat sparkH = MAX(32.0, (NSMaxY(cpuRect) - 130.0) - (cpuRect.origin.y + HM_SPACING_LG_PT));
-    NSRect sparkRect =
-        NSMakeRect(cpuRect.origin.x + HM_SPACING_LG_PT, cpuRect.origin.y + HM_SPACING_LG_PT,
-                   cpuRect.size.width - HM_SPACING_LG_PT * 2.0, sparkH);
-    [self _drawSparklineInRect:sparkRect];
-
-    /* 2. Memory Card */
-    [self _drawCardFrame:memRect title:@"Memory"];
-    double memPct = (s && s.memTotalBytes > 0)
-                        ? (100.0 * (double)s.memUsedBytes / (double)s.memTotalBytes)
-                        : 0.0;
-    NSString *memBig = [NSString
-        stringWithFormat:@"%@ / %@", [PLMetricsCollector formatBytes:(s ? s.memUsedBytes : 0)],
-                         [PLMetricsCollector formatBytes:(s ? s.memTotalBytes : 0)]];
-    [memBig drawAtPoint:NSMakePoint(memRect.origin.x + HM_SPACING_LG_PT, NSMaxY(memRect) - 72.0)
-         withAttributes:bigAttrs];
-    NSString *memSub =
-        [NSString stringWithFormat:@"%.1f%% in use  ·  Free %@", memPct,
-                                   [PLMetricsCollector formatBytes:(s ? s.memFreeBytes : 0)]];
-    [memSub drawAtPoint:NSMakePoint(memRect.origin.x + HM_SPACING_LG_PT, NSMaxY(memRect) - 96.0)
-         withAttributes:subAttrs];
-    NSRect memBar = NSMakeRect(memRect.origin.x + HM_SPACING_LG_PT, NSMaxY(memRect) - 116.0,
-                               memRect.size.width - HM_SPACING_LG_PT * 2.0, 10.0);
-    double mTot = (s && s.memTotalBytes > 0) ? (double)s.memTotalBytes : 1.0;
-    [self _drawProgressBarInRect:memBar
-                        segments:@[
-                            @(s ? (double)s.memActiveBytes / mTot : 0.0),
-                            @(s ? (double)s.memWiredBytes / mTot : 0.0),
-                            @(s ? (double)s.memCompressedBytes / mTot : 0.0)
-                        ]
-                          colors:@[ t.accent, t.indigo, t.amber ]];
-    CGFloat mValX = memRect.origin.x + 116.0;
-    CGFloat my = NSMaxY(memRect) - 144.0;
-    [@"Active" drawAtPoint:NSMakePoint(memRect.origin.x + HM_SPACING_LG_PT, my)
-            withAttributes:subAttrs];
-    [[PLMetricsCollector formatBytes:(s ? s.memActiveBytes : 0)] drawAtPoint:NSMakePoint(mValX, my)
-                                                              withAttributes:monoAttrs];
-    [@"Wired" drawAtPoint:NSMakePoint(memRect.origin.x + HM_SPACING_LG_PT, my - 22.0)
-           withAttributes:subAttrs];
-    [[PLMetricsCollector formatBytes:(s ? s.memWiredBytes : 0)]
-           drawAtPoint:NSMakePoint(mValX, my - 22.0)
-        withAttributes:monoAttrs];
-    [@"Compressed" drawAtPoint:NSMakePoint(memRect.origin.x + HM_SPACING_LG_PT, my - 44.0)
-                withAttributes:subAttrs];
-    [[PLMetricsCollector formatBytes:(s ? s.memCompressedBytes : 0)]
-           drawAtPoint:NSMakePoint(mValX, my - 44.0)
-        withAttributes:monoAttrs];
-
-    /* 3. Disk Card */
-    [self _drawCardFrame:diskRect title:@"Root Volume (/)"];
-    double diskPct = (s && s.diskTotalBytes > 0)
-                         ? (100.0 * (double)s.diskUsedBytes / (double)s.diskTotalBytes)
-                         : 0.0;
-    NSString *diskBig = [NSString stringWithFormat:@"%.1f%% Used", diskPct];
-    [diskBig drawAtPoint:NSMakePoint(diskRect.origin.x + HM_SPACING_LG_PT, NSMaxY(diskRect) - 72.0)
-          withAttributes:bigAttrs];
-    NSString *diskSub =
-        [NSString stringWithFormat:@"%@ used of %@",
-                                   [PLMetricsCollector formatBytes:(s ? s.diskUsedBytes : 0)],
-                                   [PLMetricsCollector formatBytes:(s ? s.diskTotalBytes : 0)]];
-    [diskSub drawAtPoint:NSMakePoint(diskRect.origin.x + HM_SPACING_LG_PT, NSMaxY(diskRect) - 96.0)
-          withAttributes:subAttrs];
-    NSRect diskBar = NSMakeRect(diskRect.origin.x + HM_SPACING_LG_PT, NSMaxY(diskRect) - 116.0,
-                                diskRect.size.width - HM_SPACING_LG_PT * 2.0, 10.0);
-    [self _drawProgressBarInRect:diskBar
-                        segments:@[ @(diskPct / 100.0) ]
-                          colors:@[ (diskPct > 85.0 ? t.coral : t.accent) ]];
-    [@"Available"
-           drawAtPoint:NSMakePoint(diskRect.origin.x + HM_SPACING_LG_PT, NSMaxY(diskRect) - 146.0)
-        withAttributes:subAttrs];
-    [[PLMetricsCollector formatBytes:(s ? s.diskFreeBytes : 0)]
-           drawAtPoint:NSMakePoint(diskRect.origin.x + 116.0, NSMaxY(diskRect) - 146.0)
-        withAttributes:monoAttrs];
-
-    /* 4. System & Processes Card */
-    [self _drawCardFrame:sysRect title:@"System & Processes"];
-    NSUInteger procCount = s ? ((s.processCount > 0) ? s.processCount : s.processes.count) : 0;
-    NSString *sysBig = [NSString stringWithFormat:@"%lu Processes", (unsigned long)procCount];
-    [sysBig drawAtPoint:NSMakePoint(sysRect.origin.x + HM_SPACING_LG_PT, NSMaxY(sysRect) - 72.0)
-         withAttributes:bigAttrs];
-    CGFloat sValX = sysRect.origin.x + 116.0;
-    CGFloat sy = NSMaxY(sysRect) - 108.0;
-    [@"Uptime" drawAtPoint:NSMakePoint(sysRect.origin.x + HM_SPACING_LG_PT, sy)
-            withAttributes:subAttrs];
-    [[PLMetricsCollector formatUptime:(s ? s.uptimeSeconds : 0)] drawAtPoint:NSMakePoint(sValX, sy)
-                                                              withAttributes:monoAttrs];
-    [@"Load Avg" drawAtPoint:NSMakePoint(sysRect.origin.x + HM_SPACING_LG_PT, sy - 22.0)
-              withAttributes:subAttrs];
-    [[NSString stringWithFormat:@"%.2f, %.2f, %.2f", s ? s.loadAvg1 : 0.0, s ? s.loadAvg5 : 0.0,
-                                s ? s.loadAvg15 : 0.0] drawAtPoint:NSMakePoint(sValX, sy - 22.0)
-                                                    withAttributes:monoAttrs];
-    [@"Hardware" drawAtPoint:NSMakePoint(sysRect.origin.x + HM_SPACING_LG_PT, sy - 44.0)
-              withAttributes:subAttrs];
-    [[NSString stringWithFormat:@"%u logical cores (%@)", s ? s.cpuCoreCount : 1u,
-                                s.cpuArchName ?: @"arm64"] drawAtPoint:NSMakePoint(sValX, sy - 44.0)
-                                                        withAttributes:monoAttrs];
-}
-
-@end
-
-/* ---- Shared Process Table Column Geometry & Single-Line Drawing ---- */
-
 typedef struct {
-    CGFloat pidX, pidW;
-    CGFloat nameX, nameW;
-    CGFloat stateX, stateW;
-    CGFloat cpuX, cpuW;
-    CGFloat memX, memW;
-} PLProcessColumns;
+    const char *ident;
+    const char *title;
+    CGFloat width;
+    CGFloat minWidth;
+    BOOL rightAlign;
+    BOOL defaultDesc;
+} PLColSpec;
 
-static const CGFloat kPLScrollerReservePt = 18.0;
+/* Master catalog of all process columns backed by real kernel/sysmond metrics */
+static const PLColSpec kAllProcessCols[] = {
+    {"name", "Process Name", 280.0, 120.0, NO, NO},
+    {"cpu", "% CPU", 74.0, 56.0, YES, YES},
+    {"cputime", "CPU Time", 84.0, 62.0, YES, YES},
+    {"threads", "Threads", 68.0, 52.0, YES, YES},
+    {"ports", "Ports", 64.0, 48.0, YES, YES},
+    {"idlewkups", "Idle Wake Ups", 104.0, 74.0, YES, YES},
+    {"intwkups", "Interrupt Wake Ups", 124.0, 84.0, YES, YES},
+    {"mem", "Memory", 96.0, 68.0, YES, YES},
+    {"realmem", "Real Memory", 96.0, 68.0, YES, YES},
+    {"privmem", "Private Memory", 106.0, 76.0, YES, YES},
+    {"sharedmem", "Shared Memory", 106.0, 76.0, YES, YES},
+    {"compmem", "Compressed Memory", 128.0, 88.0, YES, YES},
+    {"purgemem", "Purgeable Memory", 120.0, 84.0, YES, YES},
+    {"kind", "Kind", 100.0, 64.0, NO, NO},
+    {"diskread", "Bytes Read", 106.0, 76.0, YES, YES},
+    {"diskwrite", "Bytes Written", 106.0, 76.0, YES, YES},
+    {"pid", "PID", 60.0, 48.0, YES, NO},
+    {"user", "User", 96.0, 60.0, NO, NO},
+};
+static const NSUInteger kAllProcessColCount = sizeof(kAllProcessCols) / sizeof(kAllProcessCols[0]);
 
-static PLProcessColumns PLComputeProcessColumns(CGFloat width) {
-    PLProcessColumns c;
-    CGFloat w = MAX(320.0, width);
-    CGFloat pad = HM_SPACING_MD_PT;
-    CGFloat gap = 10.0;
-    CGFloat rightReserve = pad + kPLScrollerReservePt;
-    c.pidX = pad;
-    c.pidW = 60.0;
-    c.memW = 84.0;
-    c.memX = w - rightReserve - c.memW;
-    c.cpuW = 68.0;
-    c.cpuX = c.memX - gap - c.cpuW;
-    c.stateW = 84.0;
-    c.stateX = c.cpuX - gap - c.stateW;
-    c.nameX = c.pidX + c.pidW + gap;
-    c.nameW = MAX(80.0, c.stateX - gap - c.nameX);
-    return c;
-}
+static const PLColSpec kNetCols[] = {
+    {"ifname", "Interface", 250.0, 96.0, NO, NO},
+    {"pktin", "Packets In", 124.0, 78.0, YES, YES},
+    {"pktout", "Packets Out", 124.0, 78.0, YES, YES},
+    {"bytesin", "Data Received", 140.0, 88.0, YES, YES},
+    {"bytesout", "Data Sent", 140.0, 88.0, YES, YES},
+};
+static const NSUInteger kNetColCount = sizeof(kNetCols) / sizeof(kNetCols[0]);
 
-static void PLDrawSingleLineTruncated(NSString *text, NSRect rect, NSDictionary *attrs,
-                                      NSTextAlignment align) {
-    if (!text || text.length == 0 || rect.size.width < 4.0)
-        return;
-    NSString *drawStr = text;
-    NSSize sz = [drawStr sizeWithAttributes:attrs];
-    if (sz.width > rect.size.width) {
-        NSString *ellipsis = @"...";
-        CGFloat ellW = [ellipsis sizeWithAttributes:attrs].width;
-        if (rect.size.width <= ellW) {
-            drawStr = ellipsis;
-            sz = [drawStr sizeWithAttributes:attrs];
-        } else {
-            NSUInteger lo = 0;
-            NSUInteger hi = text.length;
-            while (lo < hi) {
-                NSUInteger mid = lo + (hi - lo + 1) / 2;
-                NSString *cand = [[text substringToIndex:mid] stringByAppendingString:ellipsis];
-                if ([cand sizeWithAttributes:attrs].width <= rect.size.width) {
-                    lo = mid;
-                } else {
-                    hi = mid - 1;
-                }
-            }
-            drawStr = [[text substringToIndex:lo] stringByAppendingString:ellipsis];
-            sz = [drawStr sizeWithAttributes:attrs];
+static const PLColSpec *PLFindColSpec(NSString *ident, PLTabIndex tab) {
+    if (!ident) return NULL;
+    const char *cstr = ident.UTF8String;
+    if (tab == PLTabNetwork) {
+        for (NSUInteger i = 0; i < kNetColCount; i++) {
+            if (strcmp(kNetCols[i].ident, cstr) == 0) return &kNetCols[i];
         }
+        return NULL;
     }
-    CGFloat x = rect.origin.x;
-    if (align == NSTextAlignmentRight) {
-        x = NSMaxX(rect) - sz.width;
-        if (x < rect.origin.x)
-            x = rect.origin.x;
+    for (NSUInteger i = 0; i < kAllProcessColCount; i++) {
+        if (strcmp(kAllProcessCols[i].ident, cstr) == 0) return &kAllProcessCols[i];
     }
-    CGFloat y = rect.origin.y + floor((rect.size.height - sz.height) * 0.5);
-    [NSGraphicsContext saveGraphicsState];
-    NSRectClip(rect);
-    [drawStr drawAtPoint:NSMakePoint(x, y) withAttributes:attrs];
-    [NSGraphicsContext restoreGraphicsState];
+    return NULL;
 }
 
-/* ---- Custom Column Header View (1:1 aligned with PLProcessListView columns) ---- */
-
-@interface PLTableHeaderView : PLSolidView
-@property (nonatomic, strong) PLTheme *theme;
-@property (nonatomic, assign) CGFloat columnWidth;
-@end
-
-@implementation PLTableHeaderView
-
-- (void)drawRect:(NSRect)dirtyRect {
-    [super drawRect:dirtyRect];
-    PLTheme *t = self.theme ?: [PLTheme themeForDark:NO];
-    NSRect b = [self bounds];
-    CGFloat w = (self.columnWidth >= 320.0) ? self.columnWidth : b.size.width;
-    PLProcessColumns cols = PLComputeProcessColumns(w);
-    NSDictionary *attrs = @{
-        NSFontAttributeName : [NSFont systemFontOfSize:HM_FONT_CAPTION_PT
-                                                weight:NSFontWeightSemibold],
-        NSForegroundColorAttributeName : t.secondaryText
-    };
-    CGFloat h = b.size.height;
-    PLDrawSingleLineTruncated(@"PID", NSMakeRect(cols.pidX, 0, cols.pidW, h), attrs,
-                              NSTextAlignmentLeft);
-    PLDrawSingleLineTruncated(@"PROCESS NAME", NSMakeRect(cols.nameX, 0, cols.nameW, h), attrs,
-                              NSTextAlignmentLeft);
-    PLDrawSingleLineTruncated(@"STATE", NSMakeRect(cols.stateX, 0, cols.stateW, h), attrs,
-                              NSTextAlignmentLeft);
-    PLDrawSingleLineTruncated(@"CPU %", NSMakeRect(cols.cpuX, 0, cols.cpuW, h), attrs,
-                              NSTextAlignmentRight);
-    PLDrawSingleLineTruncated(@"MEMORY", NSMakeRect(cols.memX, 0, cols.memW, h), attrs,
-                              NSTextAlignmentRight);
-}
-
-@end
-
-/* ---- Custom Process List Rows View (crisp Light/Dark rendering + hit-testing) ---- */
-
-@interface PLProcessListView : NSView
-@property (nonatomic, strong) PLTheme *theme;
-@property (nonatomic, copy) NSArray<PLProcessInfo *> *rows;
-@property (nonatomic, assign) pid_t selectedPID;
-@property (nonatomic, weak) id target;
-@property (nonatomic, assign) SEL selectionAction;
-@end
-
-@implementation PLProcessListView
-
-- (BOOL)isFlipped {
-    return YES;
-}
-
-- (BOOL)isOpaque {
-    return YES;
-}
-
-- (BOOL)acceptsFirstMouse:(NSEvent *)event {
-    (void)event;
-    return YES;
-}
-
-- (void)drawRect:(NSRect)dirtyRect {
-    PLTheme *t = self.theme ?: [PLTheme themeForDark:NO];
-    NSRect b = [self bounds];
-    [t.cardBg setFill];
-    NSRectFill(b);
-
-    NSUInteger count = self.rows.count;
-    if (count == 0)
-        return;
-
-    NSDictionary *nameAttrs = @{
-        NSFontAttributeName : [NSFont systemFontOfSize:HM_FONT_BODY_PT],
-        NSForegroundColorAttributeName : t.primaryText
-    };
-    NSDictionary *monoAttrs = @{
-        NSFontAttributeName : PLDigitFont(HM_FONT_MONO_PT, NSFontWeightRegular),
-        NSForegroundColorAttributeName : t.primaryText
-    };
-    NSDictionary *secAttrs = @{
-        NSFontAttributeName : [NSFont systemFontOfSize:HM_FONT_MONO_PT],
-        NSForegroundColorAttributeName : t.secondaryText
-    };
-
-    CGFloat w = b.size.width;
-    PLProcessColumns cols = PLComputeProcessColumns(w);
-    for (NSUInteger i = 0; i < count; i++) {
-        CGFloat y = (CGFloat)i * kPLRowHeightPt;
-        if (y + kPLRowHeightPt < dirtyRect.origin.y || y > NSMaxY(dirtyRect))
-            continue;
-
-        PLProcessInfo *p = self.rows[i];
-        NSRect rRect = NSMakeRect(0, y, w, kPLRowHeightPt);
-        if (p.pid == self.selectedPID && self.selectedPID > 0) {
-            [t.rowSelectedBg setFill];
-            NSRectFill(rRect);
-            [t.accent setFill];
-            NSRectFill(NSMakeRect(0, y + 3.0, 3.0, kPLRowHeightPt - 6.0));
-        } else if ((i % 2) == 1) {
-            [t.rowAltBg setFill];
-            NSRectFill(rRect);
-        }
-
-        NSString *pidStr = [NSString stringWithFormat:@"%d", (int)p.pid];
-        PLDrawSingleLineTruncated(pidStr, NSMakeRect(cols.pidX, y, cols.pidW, kPLRowHeightPt),
-                                  monoAttrs, NSTextAlignmentLeft);
-        PLDrawSingleLineTruncated(p.name ?: @"",
-                                  NSMakeRect(cols.nameX, y, cols.nameW, kPLRowHeightPt), nameAttrs,
-                                  NSTextAlignmentLeft);
-        PLDrawSingleLineTruncated(p.state ?: @"",
-                                  NSMakeRect(cols.stateX, y, cols.stateW, kPLRowHeightPt), secAttrs,
-                                  NSTextAlignmentLeft);
-        NSString *cpuStr = [NSString stringWithFormat:@"%.1f%%", p.cpuPercent];
-        PLDrawSingleLineTruncated(cpuStr, NSMakeRect(cols.cpuX, y, cols.cpuW, kPLRowHeightPt),
-                                  monoAttrs, NSTextAlignmentRight);
-        NSString *memStr = [PLMetricsCollector formatBytes:p.rssBytes];
-        PLDrawSingleLineTruncated(memStr, NSMakeRect(cols.memX, y, cols.memW, kPLRowHeightPt),
-                                  monoAttrs, NSTextAlignmentRight);
+static NSArray<NSString *> *PLDefaultColumnsForTab(PLTabIndex tab) {
+    switch (tab) {
+    case PLTabMemory:
+        return @[ @"name", @"mem", @"threads", @"ports", @"pid", @"user" ];
+    case PLTabEnergy:
+        return @[ @"name", @"cputime", @"idlewkups", @"intwkups", @"cpu", @"pid", @"user" ];
+    case PLTabDisk:
+        return @[ @"name", @"diskread", @"diskwrite", @"pid", @"user" ];
+    case PLTabNetwork:
+        return @[ @"ifname", @"pktin", @"pktout", @"bytesin", @"bytesout" ];
+    case PLTabCPU:
+    default:
+        return @[ @"name", @"cpu", @"cputime", @"threads", @"idlewkups", @"pid", @"user" ];
     }
 }
 
-- (void)mouseDown:(NSEvent *)event {
-    NSPoint pt = [self convertPoint:[event locationInWindow] fromView:nil];
-    if (pt.y < 0.0)
-        return;
-    NSUInteger idx = (NSUInteger)(pt.y / kPLRowHeightPt);
-    if (idx < self.rows.count) {
-        self.selectedPID = self.rows[idx].pid;
-        [self setNeedsDisplay:YES];
-        id tgt = self.target;
-        SEL act = self.selectionAction;
-        if (tgt && act) {
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
-            [tgt performSelector:act withObject:self];
-#pragma clang diagnostic pop
-        }
+static NSString *PLDefaultSortKeyForTab(PLTabIndex tab) {
+    switch (tab) {
+    case PLTabMemory:  return @"mem";
+    case PLTabEnergy:  return @"idlewkups";
+    case PLTabDisk:    return @"diskread";
+    case PLTabNetwork: return @"bytesin";
+    case PLTabCPU:
+    default:           return @"cpu";
     }
 }
 
-@end
+static uint64_t PLCurrentRSSBytes(void) {
+    struct mach_task_basic_info info;
+    mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
+    if (task_info(mach_task_self(), MACH_TASK_BASIC_INFO, (task_info_t)&info, &count) !=
+        KERN_SUCCESS) {
+        return 0;
+    }
+    return (uint64_t)info.resident_size;
+}
 
-/* ---- Main App Controller ---- */
+static double PLRelativeLuminance(NSColor *color) {
+    if (!color) return 0.0;
+    NSColor *rgb = [color colorUsingColorSpaceName:NSCalibratedRGBColorSpace] ?: color;
+    CGFloat r = 0, g = 0, b = 0, a = 1;
+    [rgb getRed:&r green:&g blue:&b alpha:&a];
+    double rl = (r <= 0.03928) ? (r / 12.92) : pow((r + 0.055) / 1.055, 2.4);
+    double gl = (g <= 0.03928) ? (g / 12.92) : pow((g + 0.055) / 1.055, 2.4);
+    double bl = (b <= 0.03928) ? (b / 12.92) : pow((b + 0.055) / 1.055, 2.4);
+    return 0.2126 * rl + 0.7152 * gl + 0.0722 * bl;
+}
 
-@interface PLAppController : NSObject <NSApplicationDelegate, NSWindowDelegate> {
+static double PLContrastRatio(NSColor *c1, NSColor *c2) {
+    double l1 = PLRelativeLuminance(c1);
+    double l2 = PLRelativeLuminance(c2);
+    double hi = (l1 > l2) ? l1 : l2;
+    double lo = (l1 > l2) ? l2 : l1;
+    return (hi + 0.05) / (lo + 0.05);
+}
+
+@interface PLAppController
+    : NSObject <NSApplicationDelegate, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate,
+                NSSearchFieldDelegate> {
     int _harmonyNotifyToken;
     atomic_bool _themeRefreshPending;
     pl_idle_state_t _idleState;
-    pl_overview_visual_key_t _lastOverviewKey;
-    NSString *_lastSubtitle;
-    BOOL _inResizeSync;
+    NSString *_sortKeyByTab[5];
+    BOOL _sortAscByTab[5];
+    NSMutableArray<NSString *> *_visibleColsByTab[5];
+    NSMutableDictionary<NSString *, NSNumber *> *_savedWidthsByTab[5];
+    BOOL _userResizedTab[5];
+    BOOL _suppressColumnResizeSave;
 }
+@property (nonatomic, strong) NSWindow *window;
+@property (nonatomic, strong) PLToolbarView *toolbarView;
+@property (nonatomic, strong) PLToolbarButton *quitButton;
+@property (nonatomic, strong) PLToolbarButton *infoButton;
+@property (nonatomic, strong) PLToolbarButton *actionsButton;
+@property (nonatomic, strong) PLTabBarControl *tabBar;
+@property (nonatomic, strong) PLSearchField *searchField;
+@property (nonatomic, strong) NSScrollView *scrollView;
+@property (nonatomic, strong) PLTableView *tableView;
+@property (nonatomic, strong) PLSummaryPanelView *summaryView;
+
+@property (nonatomic, strong) NSMutableDictionary<NSNumber *, PLInspectorWindowController *> *inspectorsByPID;
+@property (nonatomic, strong) PLCPUHistoryWindowController *cpuHistoryController;
+
 @property (nonatomic, strong) PLMetricsCollector *collector;
 @property (nonatomic, strong) PLSystemSnapshot *latestSnapshot;
-@property (nonatomic, strong) NSMutableArray<NSNumber *> *cpuHistory;
 @property (nonatomic, strong) PLTheme *theme;
 @property (nonatomic, strong) NSTimer *refreshTimer;
+@property (nonatomic, assign) NSTimeInterval refreshInterval;
 
-@property (nonatomic, strong) NSWindow *window;
-@property (nonatomic, strong) PLSolidView *headerView;
-@property (nonatomic, strong) NSTextField *titleLabel;
-@property (nonatomic, strong) NSTextField *subtitleLabel;
-@property (nonatomic, strong) NSSegmentedControl *tabControl;
-@property (nonatomic, strong) NSButton *refreshButton;
+@property (nonatomic, assign) PLTabIndex activeTab;
+@property (nonatomic, assign) PLProcessFilter processFilter;
+@property (nonatomic, assign) BOOL forcedAppearance;
+@property (nonatomic, assign) BOOL forcedDark;
+@property (nonatomic, assign) BOOL forcedInactive;
+@property (nonatomic, assign) BOOL launchMinSize;
+@property (nonatomic, assign) NSInteger initialSelectRow;
+@property (nonatomic, assign) BOOL disablePersistence;
 
-@property (nonatomic, strong) PLOverviewView *overviewView;
-@property (nonatomic, strong) PLSolidView *processesContainer;
-@property (nonatomic, strong) NSSearchField *searchField;
-@property (nonatomic, strong) NSSegmentedControl *sortControl;
-@property (nonatomic, strong) NSButton *endProcessButton;
-@property (nonatomic, strong) NSTextField *statusLabel;
-@property (nonatomic, strong) PLTableHeaderView *tableHeaderView;
-@property (nonatomic, strong) NSScrollView *processScrollView;
-@property (nonatomic, strong) PLProcessListView *processListView;
-
-@property (nonatomic, assign) NSInteger activeTab;
-@property (nonatomic, assign) PLSortColumn sortColumn;
-@property (nonatomic, copy) NSString *searchQuery;
+@property (nonatomic, copy) NSArray *displayedRows;
+@property (nonatomic, copy) NSArray<NSArray<NSString *> *> *formattedRows;
+@property (nonatomic, copy) NSArray *displayedRowKeys;
+@property (nonatomic, assign) pid_t selectedPID;
+@property (nonatomic, copy) NSString *selectedInterface;
 @property (nonatomic, assign) NSUInteger themeFlushCount;
+@property (nonatomic, assign) NSUInteger tableDiffSkips;
 @end
 
 @implementation PLAppController
@@ -758,884 +204,1405 @@ static void PLDrawSingleLineTruncated(NSString *text, NSRect rect, NSDictionary 
     if (self) {
         _harmonyNotifyToken = -1;
         atomic_init(&_themeRefreshPending, false);
-        pl_idle_state_init(&_idleState);
-        pl_overview_visual_key_init(&_lastOverviewKey);
-        _lastSubtitle = nil;
-        _inResizeSync = NO;
+        memset(&_idleState, 0, sizeof(_idleState));
         _collector = [[PLMetricsCollector alloc] init];
-        _cpuHistory = [NSMutableArray arrayWithCapacity:kPLHistoryCapacity];
-        _theme = [PLTheme themeForDark:[PLTheme systemIsDarkMode]];
-        _activeTab = 0;
-        _sortColumn = PLSortByCPU;
-        _searchQuery = @"";
+        _refreshInterval = 2.0;
+        _activeTab = PLTabCPU;
+        _processFilter = PLFilterAllProcesses;
+        _selectedPID = -1;
+        _initialSelectRow = -1;
+        _inspectorsByPID = [[NSMutableDictionary alloc] init];
+        for (int t = 0; t < 5; t++) {
+            _visibleColsByTab[t] = [PLDefaultColumnsForTab((PLTabIndex)t) mutableCopy];
+            _savedWidthsByTab[t] = [[NSMutableDictionary alloc] init];
+            _sortKeyByTab[t] = PLDefaultSortKeyForTab((PLTabIndex)t);
+            _sortAscByTab[t] = NO;
+            _userResizedTab[t] = NO;
+        }
+        [self _loadPreferences];
     }
     return self;
 }
 
 - (void)dealloc {
-    if (_harmonyNotifyToken != -1) {
+    [self _stopRefreshTimer];
+    if (_harmonyNotifyToken >= 0) {
         notify_cancel(_harmonyNotifyToken);
         _harmonyNotifyToken = -1;
     }
-    [_refreshTimer invalidate];
-    [[NSNotificationCenter defaultCenter] removeObserver:self];
     [[NSDistributedNotificationCenter defaultCenter] removeObserver:self];
 }
 
-- (void)_buildMainMenu {
+#pragma mark - Preferences Persistence (Columns, Widths, Sort)
+
+- (void)_loadPreferences {
+    if (self.disablePersistence) return;
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    for (int t = 0; t < 5; t++) {
+        NSString *colsKey = [NSString stringWithFormat:@"PLTabCols_%d", t];
+        NSArray *savedCols = [ud arrayForKey:colsKey];
+        if (savedCols.count > 0 && t != PLTabNetwork) {
+            NSMutableArray<NSString *> *valid = [NSMutableArray array];
+            for (id item in savedCols) {
+                if ([item isKindOfClass:[NSString class]] &&
+                    PLFindColSpec((NSString *)item, (PLTabIndex)t) != NULL &&
+                    ![valid containsObject:item]) {
+                    [valid addObject:item];
+                }
+            }
+            if (![valid containsObject:@"name"]) {
+                [valid insertObject:@"name" atIndex:0];
+            }
+            if (valid.count > 0) {
+                _visibleColsByTab[t] = valid;
+            }
+        }
+
+        NSString *wKey = [NSString stringWithFormat:@"PLTabWidths_%d", t];
+        NSDictionary *savedW = [ud dictionaryForKey:wKey];
+        if ([savedW isKindOfClass:[NSDictionary class]] && savedW.count > 0) {
+            [_savedWidthsByTab[t] addEntriesFromDictionary:savedW];
+            _userResizedTab[t] = YES;
+        }
+
+        NSString *skKey = [NSString stringWithFormat:@"PLTabSortKey_%d", t];
+        NSString *savedSK = [ud stringForKey:skKey];
+        if (savedSK.length > 0 && PLFindColSpec(savedSK, (PLTabIndex)t) != NULL) {
+            _sortKeyByTab[t] = savedSK;
+            NSString *saKey = [NSString stringWithFormat:@"PLTabSortAsc_%d", t];
+            _sortAscByTab[t] = [ud boolForKey:saKey];
+        }
+    }
+}
+
+- (void)_savePreferencesForTab:(PLTabIndex)tab {
+    if (self.disablePersistence || tab < 0 || tab >= 5) return;
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    if (tab != PLTabNetwork) {
+        [ud setObject:_visibleColsByTab[tab] forKey:[NSString stringWithFormat:@"PLTabCols_%d", (int)tab]];
+    }
+    if (_savedWidthsByTab[tab].count > 0) {
+        [ud setObject:_savedWidthsByTab[tab] forKey:[NSString stringWithFormat:@"PLTabWidths_%d", (int)tab]];
+    }
+    if (_sortKeyByTab[tab].length > 0) {
+        [ud setObject:_sortKeyByTab[tab] forKey:[NSString stringWithFormat:@"PLTabSortKey_%d", (int)tab]];
+        [ud setBool:_sortAscByTab[tab] forKey:[NSString stringWithFormat:@"PLTabSortAsc_%d", (int)tab]];
+    }
+}
+
+#pragma mark - Window Title & Standard Menus
+
+- (NSString *)_filterDisplayName {
+    switch (self.processFilter) {
+    case PLFilterMyProcesses:
+        return @"My Processes";
+    case PLFilterSystemProcesses:
+        return @"System Processes";
+    case PLFilterAllProcesses:
+    default:
+        return @"All Processes";
+    }
+}
+
+- (void)_updateWindowTitle {
+    if (!self.window) return;
+    if (self.activeTab == PLTabNetwork) {
+        [self.window setTitle:@"Pulse (Network)"];
+    } else {
+        [self.window setTitle:[NSString stringWithFormat:@"Pulse (%@)", [self _filterDisplayName]]];
+    }
+}
+
+- (void)_setupMainMenu {
     NSMenu *mainMenu = [[NSMenu alloc] initWithTitle:@"MainMenu"];
+
+    /* Pulse (Application) menu */
     NSMenuItem *appItem = [[NSMenuItem alloc] initWithTitle:@"Pulse" action:NULL keyEquivalent:@""];
     NSMenu *appMenu = [[NSMenu alloc] initWithTitle:@"Pulse"];
-    [appMenu addItemWithTitle:@"Overview" action:@selector(showOverviewTab:) keyEquivalent:@"1"];
-    [appMenu addItemWithTitle:@"Processes" action:@selector(showProcessesTab:) keyEquivalent:@"2"];
-    [appMenu addItemWithTitle:@"Refresh Now" action:@selector(refreshNow:) keyEquivalent:@"r"];
+    [appMenu addItemWithTitle:@"About Pulse" action:@selector(orderFrontStandardAboutPanel:) keyEquivalent:@""];
+    [appMenu addItem:[NSMenuItem separatorItem]];
+    [appMenu addItemWithTitle:@"Hide Pulse" action:@selector(hide:) keyEquivalent:@"h"];
     [appMenu addItem:[NSMenuItem separatorItem]];
     [appMenu addItemWithTitle:@"Quit Pulse" action:@selector(terminate:) keyEquivalent:@"q"];
     [appItem setSubmenu:appMenu];
     [mainMenu addItem:appItem];
+
+    /* File menu */
+    NSMenuItem *fileItem = [[NSMenuItem alloc] initWithTitle:@"File" action:NULL keyEquivalent:@""];
+    NSMenu *fileMenu = [[NSMenu alloc] initWithTitle:@"File"];
+    NSMenuItem *inspectItem = [fileMenu addItemWithTitle:@"Inspect Process"
+                                                  action:@selector(onInspectProcess:)
+                                           keyEquivalent:@"i"];
+    [inspectItem setTarget:self];
+    [fileMenu addItem:[NSMenuItem separatorItem]];
+    [fileMenu addItemWithTitle:@"Close" action:@selector(performClose:) keyEquivalent:@"w"];
+    [fileItem setSubmenu:fileMenu];
+    [mainMenu addItem:fileItem];
+
+    /* Edit menu */
+    NSMenuItem *editItem = [[NSMenuItem alloc] initWithTitle:@"Edit" action:NULL keyEquivalent:@""];
+    NSMenu *editMenu = [[NSMenu alloc] initWithTitle:@"Edit"];
+    [editMenu addItemWithTitle:@"Cut" action:@selector(cut:) keyEquivalent:@"x"];
+    [editMenu addItemWithTitle:@"Copy" action:@selector(copy:) keyEquivalent:@"c"];
+    [editMenu addItemWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@"v"];
+    [editMenu addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@"a"];
+    [editMenu addItem:[NSMenuItem separatorItem]];
+    NSMenuItem *findItem = [editMenu addItemWithTitle:@"Find..."
+                                               action:@selector(onFocusSearch:)
+                                        keyEquivalent:@"f"];
+    [findItem setTarget:self];
+    [editItem setSubmenu:editMenu];
+    [mainMenu addItem:editItem];
+
+    /* View menu */
+    NSMenuItem *viewItem = [[NSMenuItem alloc] initWithTitle:@"View" action:NULL keyEquivalent:@""];
+    NSMenu *viewMenu = [[NSMenu alloc] initWithTitle:@"View"];
+    NSMenuItem *vAll = [viewMenu addItemWithTitle:@"All Processes" action:@selector(selectFilterAll:) keyEquivalent:@""];
+    [vAll setTarget:self];
+    NSMenuItem *vMy = [viewMenu addItemWithTitle:@"My Processes" action:@selector(selectFilterMy:) keyEquivalent:@""];
+    [vMy setTarget:self];
+    NSMenuItem *vSys = [viewMenu addItemWithTitle:@"System Processes" action:@selector(selectFilterSystem:) keyEquivalent:@""];
+    [vSys setTarget:self];
+    [viewMenu addItem:[NSMenuItem separatorItem]];
+    NSMenuItem *vQuit = [viewMenu addItemWithTitle:@"Quit Process..." action:@selector(onQuitProcess:) keyEquivalent:@""];
+    [vQuit setTarget:self];
+    NSMenuItem *vRefresh = [viewMenu addItemWithTitle:@"Update Now" action:@selector(onRefreshNow:) keyEquivalent:@"r"];
+    [vRefresh setTarget:self];
+    [viewItem setSubmenu:viewMenu];
+    [mainMenu addItem:viewItem];
+
+    /* Window menu */
+    NSMenuItem *winItem = [[NSMenuItem alloc] initWithTitle:@"Window" action:NULL keyEquivalent:@""];
+    NSMenu *winMenu = [[NSMenu alloc] initWithTitle:@"Window"];
+    [winMenu addItemWithTitle:@"Minimize" action:@selector(performMiniaturize:) keyEquivalent:@"m"];
+    [winMenu addItemWithTitle:@"Zoom" action:@selector(performZoom:) keyEquivalent:@""];
+    [winMenu addItem:[NSMenuItem separatorItem]];
+    NSMenuItem *cpuHistItem = [winMenu addItemWithTitle:@"CPU History"
+                                                 action:@selector(onShowCPUHistory:)
+                                          keyEquivalent:@"3"];
+    [cpuHistItem setTarget:self];
+    [winItem setSubmenu:winMenu];
+    [mainMenu addItem:winItem];
+    if ([NSApp respondsToSelector:@selector(setWindowsMenu:)]) {
+        [NSApp setWindowsMenu:winMenu];
+    }
+
+    /* Help menu */
+    NSMenuItem *helpItem = [[NSMenuItem alloc] initWithTitle:@"Help" action:NULL keyEquivalent:@""];
+    NSMenu *helpMenu = [[NSMenu alloc] initWithTitle:@"Help"];
+    NSMenuItem *hItem = [helpMenu addItemWithTitle:@"Pulse Help"
+                                            action:@selector(onShowHelp:)
+                                     keyEquivalent:@"?"];
+    [hItem setTarget:self];
+    [helpItem setSubmenu:helpMenu];
+    [mainMenu addItem:helpItem];
+
     [NSApp setMainMenu:mainMenu];
 }
 
-- (NSTextField *)_makeLabel:(NSString *)text font:(NSFont *)font color:(NSColor *)color {
-    NSTextField *tf = [[NSTextField alloc] initWithFrame:NSZeroRect];
-    [tf setStringValue:(text ?: @"")];
-    [tf setFont:font];
-    [tf setTextColor:color];
-    [tf setBezeled:NO];
-    [tf setDrawsBackground:NO];
-    [tf setEditable:NO];
-    [tf setSelectable:NO];
-    return tf;
+- (void)onFocusSearch:(id)sender {
+    (void)sender;
+    if (self.window && self.searchField) {
+        [self.window makeFirstResponder:self.searchField];
+    }
 }
 
+- (void)onShowHelp:(id)sender {
+    (void)sender;
+    NSAlert *a = [[NSAlert alloc] init];
+    a.messageText = @"Pulse — EdenOS Activity Monitor";
+    a.informativeText = @"Click column headers to sort, drag dividers to resize, right-click the header to show or hide columns, double-click a process or press Cmd-I to inspect it, and click CPU LOAD for per-core history.";
+    [a runModal];
+}
+
+#pragma mark - Window & Views Construction
+
 - (void)_buildWindow {
-    NSRect frame = NSMakeRect(100, 90, 880, 600);
-    NSUInteger style = NSTitledWindowMask | NSClosableWindowMask | NSMiniaturizableWindowMask |
-                       NSResizableWindowMask;
+    BOOL dark = self.forcedAppearance ? self.forcedDark : [PLTheme detectSystemDarkMode];
+    self.theme = [PLTheme themeForDark:dark inactive:self.forcedInactive];
+
+    CGFloat winW = self.launchMinSize ? kPLMinW : kPLDefaultW;
+    CGFloat winH = self.launchMinSize ? kPLMinH : kPLDefaultH;
+    NSRect frame = NSMakeRect(120.0, 120.0, winW, winH);
+    NSUInteger mask = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+                      NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable |
+                      NSWindowStyleMaskFullSizeContentView;
     self.window = [[NSWindow alloc] initWithContentRect:frame
-                                              styleMask:style
+                                              styleMask:mask
                                                 backing:NSBackingStoreBuffered
                                                   defer:NO];
-    [self.window setTitle:@"Pulse — System Monitor"];
-    [self.window setMinSize:NSMakeSize(720, 500)];
-    [self.window setReleasedWhenClosed:NO];
+    if ([self.window respondsToSelector:@selector(setTitlebarAppearsTransparent:)]) {
+        [self.window setTitlebarAppearsTransparent:YES];
+    }
+    if ([self.window respondsToSelector:@selector(setTitlebarSeparatorStyle:)]) {
+        [self.window setTitlebarSeparatorStyle:NSTitlebarSeparatorStyleNone];
+    }
+    [self.window setMinSize:NSMakeSize(kPLMinW, kPLMinH)];
     [self.window setDelegate:self];
 
     NSView *content = [self.window contentView];
     [content setAutoresizesSubviews:NO];
-    NSRect cb = [content bounds];
 
-    /* Top Header Bar (58pt) */
-    CGFloat headerH = 58.0;
-    self.headerView = [[PLSolidView alloc]
-        initWithFrame:NSMakeRect(0, cb.size.height - headerH, cb.size.width, headerH)];
-    [self.headerView setAutoresizesSubviews:NO];
-    [self.headerView setAutoresizingMask:NSViewNotSizable];
+    /* Top Catalina toolbar bar */
+    self.toolbarView = [[PLToolbarView alloc] initWithFrame:NSZeroRect];
+    self.toolbarView.theme = self.theme;
+    [content addSubview:self.toolbarView];
 
-    self.titleLabel = [self _makeLabel:@"Pulse"
-                                  font:[NSFont systemFontOfSize:HM_FONT_TITLE2_PT
-                                                         weight:NSFontWeightBold]
-                                 color:self.theme.primaryText];
-    [self.titleLabel setFrame:NSMakeRect(HM_SPACING_LG_PT, 26.0, 220.0, 24.0)];
-    [self.titleLabel setAutoresizingMask:NSViewNotSizable];
-    [self.headerView addSubview:self.titleLabel];
+    self.quitButton = [[PLToolbarButton alloc] initWithFrame:NSZeroRect];
+    self.quitButton.glyph = PLToolbarGlyphQuit;
+    self.quitButton.theme = self.theme;
+    self.quitButton.target = self;
+    self.quitButton.action = @selector(onQuitProcess:);
+    self.quitButton.toolTip = @"Quit Process";
+    [self.quitButton setEnabled:NO];
+    [self.toolbarView addSubview:self.quitButton];
 
-    self.subtitleLabel = [self _makeLabel:@"Live System Monitor"
-                                     font:[NSFont systemFontOfSize:HM_FONT_CAPTION_PT]
-                                    color:self.theme.secondaryText];
-    [self.subtitleLabel setFrame:NSMakeRect(HM_SPACING_LG_PT, 8.0, 320.0, 16.0)];
-    [self.subtitleLabel setAutoresizingMask:NSViewNotSizable];
-    [self.headerView addSubview:self.subtitleLabel];
+    self.infoButton = [[PLToolbarButton alloc] initWithFrame:NSZeroRect];
+    self.infoButton.glyph = PLToolbarGlyphInfo;
+    self.infoButton.theme = self.theme;
+    self.infoButton.target = self;
+    self.infoButton.action = @selector(onInspectProcess:);
+    self.infoButton.toolTip = @"Inspect Process";
+    [self.infoButton setEnabled:NO];
+    [self.toolbarView addSubview:self.infoButton];
 
-    self.tabControl = [[NSSegmentedControl alloc]
-        initWithFrame:NSMakeRect(floor((cb.size.width - 220.0) * 0.5), 15.0, 220.0, 28.0)];
-    [self.tabControl setSegmentCount:2];
-    [self.tabControl setLabel:@"Overview" forSegment:0];
-    [self.tabControl setLabel:@"Processes" forSegment:1];
-    [self.tabControl setWidth:106.0 forSegment:0];
-    [self.tabControl setWidth:106.0 forSegment:1];
-    [self.tabControl setSelectedSegment:0];
-    [self.tabControl setTarget:self];
-    [self.tabControl setAction:@selector(tabSelectionChanged:)];
-    [self.tabControl setAutoresizingMask:NSViewNotSizable];
-    [self.headerView addSubview:self.tabControl];
+    self.actionsButton = [[PLToolbarButton alloc] initWithFrame:NSZeroRect];
+    self.actionsButton.glyph = PLToolbarGlyphActions;
+    self.actionsButton.theme = self.theme;
+    self.actionsButton.target = self;
+    self.actionsButton.action = @selector(onActionsMenu:);
+    self.actionsButton.toolTip = @"Actions & Filter";
+    [self.toolbarView addSubview:self.actionsButton];
 
-    self.refreshButton =
-        [[NSButton alloc] initWithFrame:NSMakeRect(cb.size.width - 96.0, 15.0, 80.0, 28.0)];
-    [self.refreshButton setTitle:@"Refresh"];
-    [self.refreshButton setBezelStyle:NSBezelStyleRounded];
-    [self.refreshButton setTarget:self];
-    [self.refreshButton setAction:@selector(refreshNow:)];
-    [self.refreshButton setAutoresizingMask:NSViewNotSizable];
-    [self.headerView addSubview:self.refreshButton];
+    self.tabBar = [[PLTabBarControl alloc] initWithFrame:NSZeroRect];
+    self.tabBar.titles = @[ @"CPU", @"Memory", @"Energy", @"Disk", @"Network" ];
+    self.tabBar.selectedSegment = self.activeTab;
+    self.tabBar.theme = self.theme;
+    self.tabBar.target = self;
+    self.tabBar.action = @selector(onTabChanged:);
+    [self.toolbarView addSubview:self.tabBar];
 
-    [content addSubview:self.headerView];
-
-    /* Overview View (attached as initial active tab; inactive tab stays detached) */
-    NSRect bodyRect = NSMakeRect(0, 0, cb.size.width, cb.size.height - headerH);
-    self.overviewView = [[PLOverviewView alloc] initWithFrame:bodyRect];
-    self.overviewView.theme = self.theme;
-    [self.overviewView setAutoresizingMask:NSViewNotSizable];
-    [content addSubview:self.overviewView];
-
-    /* Processes Container (detached until Processes tab is selected) */
-    self.processesContainer = [[PLSolidView alloc] initWithFrame:bodyRect];
-    [self.processesContainer setAutoresizesSubviews:NO];
-    [self.processesContainer setAutoresizingMask:NSViewNotSizable];
-
-    CGFloat barY = bodyRect.size.height - 44.0;
-    self.searchField =
-        [[NSSearchField alloc] initWithFrame:NSMakeRect(HM_SPACING_LG_PT, barY, 240.0, 28.0)];
-    [[self.searchField cell] setPlaceholderString:@"Filter by name or PID"];
+    self.searchField = [[PLSearchField alloc] initWithFrame:NSZeroRect];
+    if ([[self.searchField cell] respondsToSelector:@selector(setPlaceholderString:)]) {
+        [[self.searchField cell] setPlaceholderString:@"Search"];
+    }
+    [self.searchField setFont:PLSystemFont(12.0, NSFontWeightRegular)];
+    self.searchField.theme = self.theme;
+    [self.searchField setDelegate:self];
     [self.searchField setTarget:self];
-    [self.searchField setAction:@selector(searchChanged:)];
-    [self.searchField setAutoresizingMask:NSViewNotSizable];
-    [self.processesContainer addSubview:self.searchField];
-    [[NSNotificationCenter defaultCenter] addObserver:self
-                                             selector:@selector(searchTextDidChange:)
-                                                 name:NSControlTextDidChangeNotification
-                                               object:self.searchField];
+    [self.searchField setAction:@selector(onSearchChanged:)];
+    [self.toolbarView addSubview:self.searchField];
 
-    self.sortControl =
-        [[NSSegmentedControl alloc] initWithFrame:NSMakeRect(268.0, barY, 224.0, 28.0)];
-    [self.sortControl setSegmentCount:4];
-    [self.sortControl setLabel:@"CPU" forSegment:0];
-    [self.sortControl setLabel:@"Mem" forSegment:1];
-    [self.sortControl setLabel:@"PID" forSegment:2];
-    [self.sortControl setLabel:@"Name" forSegment:3];
-    [self.sortControl setWidth:54.0 forSegment:0];
-    [self.sortControl setWidth:54.0 forSegment:1];
-    [self.sortControl setWidth:52.0 forSegment:2];
-    [self.sortControl setWidth:58.0 forSegment:3];
-    [self.sortControl setSelectedSegment:0];
-    [self.sortControl setTarget:self];
-    [self.sortControl setAction:@selector(sortChanged:)];
-    [self.sortControl setAutoresizingMask:NSViewNotSizable];
-    [self.processesContainer addSubview:self.sortControl];
+    /* Standard NSTableView inside NSScrollView with horizontal scrolling enabled */
+    self.scrollView = [[NSScrollView alloc] initWithFrame:NSZeroRect];
+    [self.scrollView setHasVerticalScroller:YES];
+    [self.scrollView setHasHorizontalScroller:YES];
+    [self.scrollView setAutohidesScrollers:YES];
+    [self.scrollView setBorderType:NSNoBorder];
+    [self.scrollView setDrawsBackground:YES];
 
-    self.endProcessButton =
-        [[NSButton alloc] initWithFrame:NSMakeRect(bodyRect.size.width - 132.0, barY, 116.0, 28.0)];
-    [self.endProcessButton setTitle:@"End Process"];
-    [self.endProcessButton setBezelStyle:NSBezelStyleRounded];
-    [self.endProcessButton setEnabled:NO];
-    [self.endProcessButton setTarget:self];
-    [self.endProcessButton setAction:@selector(endSelectedProcess:)];
-    [self.endProcessButton setAutoresizingMask:NSViewNotSizable];
-    [self.processesContainer addSubview:self.endProcessButton];
+    self.tableView = [[PLTableView alloc] initWithFrame:NSZeroRect];
+    self.tableView.theme = self.theme;
+    if ([self.tableView respondsToSelector:@selector(setStyle:)]) {
+        [self.tableView setStyle:NSTableViewStylePlain];
+    }
+    [self.tableView setRowHeight:kPLRowH];
+    [self.tableView setIntercellSpacing:NSMakeSize(0.0, 0.0)];
+    [self.tableView setUsesAlternatingRowBackgroundColors:YES];
+    [self.tableView setAllowsColumnResizing:YES];
+    [self.tableView setAllowsColumnReordering:NO];
+    [self.tableView setAllowsMultipleSelection:NO];
+    [self.tableView setAllowsEmptySelection:YES];
+    if ([self.tableView respondsToSelector:@selector(setColumnAutoresizingStyle:)]) {
+        [self.tableView setColumnAutoresizingStyle:NSTableViewNoColumnAutoresizing];
+    }
+    [self.tableView setDataSource:self];
+    [self.tableView setDelegate:self];
+    [self.tableView setTarget:self];
+    [self.tableView setDoubleAction:@selector(onInspectProcess:)];
 
-    self.statusLabel = [self _makeLabel:@""
-                                   font:[NSFont systemFontOfSize:HM_FONT_CAPTION_PT]
-                                  color:self.theme.secondaryText];
-    [self.statusLabel
-        setFrame:NSMakeRect(502.0, barY + 6.0, MAX(100.0, bodyRect.size.width - 644.0), 16.0)];
-    [self.statusLabel setAutoresizingMask:NSViewNotSizable];
-    [self.processesContainer addSubview:self.statusLabel];
+    __weak PLAppController *weakSelf = self;
+    PLTableHeaderView *hdr = [[PLTableHeaderView alloc] initWithFrame:NSMakeRect(0, 0, winW, kPLHeaderH)];
+    hdr.contextMenuProvider = ^NSMenu *(NSEvent *event) {
+        (void)event;
+        return [weakSelf _buildHeaderContextMenu];
+    };
+    [self.tableView setHeaderView:hdr];
+    [self.scrollView setDocumentView:self.tableView];
+    [content addSubview:self.scrollView];
 
-    /* Column Header Strip */
-    CGFloat colH = 26.0;
-    CGFloat colY = barY - colH - 8.0;
-    self.tableHeaderView = [[PLTableHeaderView alloc]
-        initWithFrame:NSMakeRect(HM_SPACING_LG_PT, colY,
-                                 bodyRect.size.width - HM_SPACING_LG_PT * 2.0, colH)];
-    self.tableHeaderView.theme = self.theme;
-    [self.tableHeaderView setAutoresizingMask:NSViewNotSizable];
-    [self.processesContainer addSubview:self.tableHeaderView];
+    /* Catalina 115pt bottom summary panel */
+    self.summaryView = [[PLSummaryPanelView alloc] initWithFrame:NSZeroRect];
+    self.summaryView.theme = self.theme;
+    self.summaryView.activeTab = self.activeTab;
+    self.summaryView.onCPUHistoryClicked = ^{
+        [weakSelf onShowCPUHistory:nil];
+    };
+    [content addSubview:self.summaryView];
 
-    /* Scrollable Process List */
-    self.processScrollView =
-        [[NSScrollView alloc] initWithFrame:NSMakeRect(HM_SPACING_LG_PT, HM_SPACING_LG_PT,
-                                                       bodyRect.size.width - HM_SPACING_LG_PT * 2.0,
-                                                       MAX(100.0, colY - HM_SPACING_LG_PT))];
-    [self.processScrollView setHasVerticalScroller:YES];
-    [self.processScrollView setHasHorizontalScroller:NO];
-    [self.processScrollView setAutohidesScrollers:YES];
-    [self.processScrollView setBorderType:NSNoBorder];
-    [self.processScrollView setDrawsBackground:YES];
-    [self.processScrollView setAutoresizingMask:NSViewNotSizable];
-
-    self.processListView = [[PLProcessListView alloc]
-        initWithFrame:NSMakeRect(0, 0, self.processScrollView.bounds.size.width, 200.0)];
-    self.processListView.theme = self.theme;
-    self.processListView.target = self;
-    self.processListView.selectionAction = @selector(processRowSelected:);
-    [self.processListView setAutoresizingMask:NSViewNotSizable];
-    [self.processScrollView setDocumentView:self.processListView];
-    [self.processesContainer addSubview:self.processScrollView];
-
-    [self _layoutSubviews];
+    [self _updateWindowTitle];
+    [self _rebuildColumnsForActiveTab];
     [self _applyThemeNow];
+    [self _layoutSubviews];
 }
 
-- (void)_populateTableHeaderLabelsForWidth:(CGFloat)colWidth {
-    self.tableHeaderView.theme = self.theme;
-    self.tableHeaderView.columnWidth = colWidth;
-    [self.tableHeaderView setNeedsDisplay:YES];
+#pragma mark - Header Right-Click Column Menu
+
+- (NSMenu *)_buildHeaderContextMenu {
+    if (self.activeTab == PLTabNetwork) {
+        return nil;
+    }
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Columns"];
+    NSArray<NSString *> *visible = _visibleColsByTab[self.activeTab];
+    for (NSUInteger i = 1; i < kAllProcessColCount; i++) { /* skip "name" — Process Name always stays */
+        NSString *ident = [NSString stringWithUTF8String:kAllProcessCols[i].ident];
+        NSString *title = [NSString stringWithUTF8String:kAllProcessCols[i].title];
+        NSMenuItem *item = [menu addItemWithTitle:title
+                                           action:@selector(onToggleColumnMenuItem:)
+                                    keyEquivalent:@""];
+        item.target = self;
+        item.representedObject = ident;
+        item.state = [visible containsObject:ident] ? NSControlStateValueOn : NSControlStateValueOff;
+    }
+    return menu;
+}
+
+- (void)onToggleColumnMenuItem:(NSMenuItem *)sender {
+    NSString *ident = sender.representedObject;
+    if (!ident || [ident isEqualToString:@"name"] || self.activeTab == PLTabNetwork) {
+        return;
+    }
+    NSMutableArray<NSString *> *visible = _visibleColsByTab[self.activeTab];
+    if ([visible containsObject:ident]) {
+        if (visible.count > 2) {
+            [visible removeObject:ident];
+        }
+    } else {
+        [visible addObject:ident];
+    }
+    [self _savePreferencesForTab:self.activeTab];
+    [self _rebuildColumnsForActiveTab];
+    [self _updateTableDiffOnly];
+}
+
+#pragma mark - Table Columns & Width Preservation
+
+- (void)_rebuildColumnsForActiveTab {
+    _suppressColumnResizeSave = YES;
+
+    NSArray<NSTableColumn *> *existing = [[self.tableView tableColumns] copy];
+    for (NSTableColumn *col in existing) {
+        [self.tableView removeTableColumn:col];
+    }
+
+    NSArray<NSString *> *colIdents = _visibleColsByTab[self.activeTab];
+    NSString *activeSortKey = _sortKeyByTab[self.activeTab];
+    BOOL activeSortAsc = _sortAscByTab[self.activeTab];
+    NSDictionary<NSString *, NSNumber *> *savedW = _savedWidthsByTab[self.activeTab];
+
+    for (NSUInteger i = 0; i < colIdents.count; i++) {
+        NSString *ident = colIdents[i];
+        const PLColSpec *spec = PLFindColSpec(ident, self.activeTab);
+        if (!spec) continue;
+
+        NSString *title = [NSString stringWithUTF8String:spec->title];
+        NSTableColumn *col = [[NSTableColumn alloc] initWithIdentifier:ident];
+        NSNumber *customW = savedW[ident];
+        CGFloat w = (customW != nil && customW.doubleValue >= spec->minWidth)
+            ? (CGFloat)customW.doubleValue
+            : spec->width;
+        [col setMinWidth:spec->minWidth];
+        [col setMaxWidth:1000.0];
+        [col setWidth:w];
+        [col setResizingMask:NSTableColumnUserResizingMask | NSTableColumnAutoresizingMask];
+        [col setEditable:NO];
+
+        PLTableHeaderCell *hc = [[PLTableHeaderCell alloc] initTextCell:title];
+        hc.rightAligned = spec->rightAlign;
+        hc.isLastColumn = (i + 1 == colIdents.count);
+        hc.theme = self.theme;
+        hc.sortActive = [ident isEqualToString:activeSortKey];
+        hc.sortAscending = activeSortAsc;
+        [col setHeaderCell:hc];
+
+        NSSortDescriptor *proto = [NSSortDescriptor sortDescriptorWithKey:ident
+                                                                ascending:!spec->defaultDesc];
+        [col setSortDescriptorPrototype:proto];
+
+        if (i == 0) {
+            PLProcessNameCell *nc = [[PLProcessNameCell alloc] initTextCell:@""];
+            [nc setFont:PLSystemFont(12.0, NSFontWeightRegular)];
+            [nc setLineBreakMode:NSLineBreakByTruncatingTail];
+            [nc setDrawsBackground:NO];
+            [col setDataCell:nc];
+        } else {
+            PLNumericCell *tc = [[PLNumericCell alloc] initTextCell:@""];
+            tc.rightAligned = spec->rightAlign;
+            tc.isLastColumn = (i + 1 == colIdents.count);
+            [tc setFont:spec->rightAlign ? PLTabularFont(12.0, NSFontWeightRegular)
+                                         : PLSystemFont(12.0, NSFontWeightRegular)];
+            [tc setLineBreakMode:NSLineBreakByTruncatingTail];
+            [tc setDrawsBackground:NO];
+            [col setDataCell:tc];
+        }
+
+        [self.tableView addTableColumn:col];
+    }
+
+    if (activeSortKey.length > 0) {
+        NSSortDescriptor *sd = [NSSortDescriptor sortDescriptorWithKey:activeSortKey
+                                                             ascending:activeSortAsc];
+        [self.tableView setSortDescriptors:@[ sd ]];
+    }
+
+    self.displayedRowKeys = @[];
+    self.formattedRows = @[];
+    [self _fitColumnsToTableWidth];
+    _suppressColumnResizeSave = NO;
+}
+
+- (void)_fitColumnsToTableWidth {
+    NSArray<NSTableColumn *> *cols = [self.tableView tableColumns];
+    if (cols.count < 2) return;
+    /* Never undo user-dragged column widths; horizontal scrolling handles overflow */
+    if (_userResizedTab[self.activeTab]) {
+        [self.tableView tile];
+        return;
+    }
+    CGFloat availW = [self.scrollView contentSize].width;
+    if (availW < 320.0) availW = [self.scrollView frame].size.width;
+    if (availW < 320.0) availW = kPLDefaultW;
+
+    CGFloat spacing = [self.tableView intercellSpacing].width * (CGFloat)cols.count + 16.0;
+    CGFloat otherSum = 0.0;
+    for (NSUInteger i = 1; i < cols.count; i++) {
+        otherSum += cols[i].width;
+    }
+    NSTableColumn *firstCol = cols[0];
+    CGFloat targetFirst = floor(availW - otherSum - spacing);
+    if (targetFirst < firstCol.minWidth) {
+        targetFirst = firstCol.minWidth;
+    }
+    _suppressColumnResizeSave = YES;
+    [firstCol setWidth:targetFirst];
+    [self.tableView tile];
+    _suppressColumnResizeSave = NO;
+}
+
+- (void)tableViewColumnDidResize:(NSNotification *)notification {
+    if (_suppressColumnResizeSave) return;
+    NSTableColumn *col = notification.userInfo[@"NSTableColumn"];
+    if (!col) {
+        /* Fallback: save all current column widths */
+        for (NSTableColumn *c in [self.tableView tableColumns]) {
+            if (c.identifier) {
+                _savedWidthsByTab[self.activeTab][c.identifier] = @(c.width);
+            }
+        }
+    } else if (col.identifier) {
+        _savedWidthsByTab[self.activeTab][col.identifier] = @(col.width);
+    }
+    _userResizedTab[self.activeTab] = YES;
+    [self _savePreferencesForTab:self.activeTab];
+}
+
+- (void)_updateHeaderSortIndicators {
+    NSString *activeKey = _sortKeyByTab[self.activeTab];
+    BOOL asc = _sortAscByTab[self.activeTab];
+    for (NSTableColumn *col in [self.tableView tableColumns]) {
+        id hc = [col headerCell];
+        if ([hc isKindOfClass:[PLTableHeaderCell class]]) {
+            PLTableHeaderCell *phc = (PLTableHeaderCell *)hc;
+            phc.theme = self.theme;
+            phc.sortActive = [col.identifier isEqualToString:activeKey];
+            phc.sortAscending = asc;
+        }
+    }
+    [[self.tableView headerView] setNeedsDisplay:YES];
 }
 
 - (void)_layoutSubviews {
-    if (!self.window)
-        return;
+    if (!self.window) return;
     NSView *content = [self.window contentView];
-    if (!content)
-        return;
+    if (!content) return;
     NSRect cb = [content bounds];
-    CGFloat headerH = 58.0;
-    CGFloat bw = cb.size.width;
-    CGFloat bh = MAX(120.0, cb.size.height - headerH);
+    CGFloat bw = MAX(kPLMinW, cb.size.width);
+    CGFloat bh = MAX(240.0, cb.size.height);
 
-    /* Header bar */
-    [self.headerView setFrame:NSMakeRect(0, bh, bw, headerH)];
-    CGFloat refreshW = 88.0;
-    CGFloat refreshX = MAX(HM_SPACING_LG_PT, bw - HM_SPACING_LG_PT - refreshW);
-    [self.refreshButton setFrame:NSMakeRect(refreshX, 15.0, refreshW, 28.0)];
+    [self.toolbarView setFrame:NSMakeRect(0.0, bh - kPLToolbarH, bw, kPLToolbarH)];
+    CGFloat btnY = 5.0;
+    [self.quitButton setFrame:NSMakeRect(8.0, btnY, 28.0, 22.0)];
+    [self.infoButton setFrame:NSMakeRect(42.0, btnY, 28.0, 22.0)];
+    [self.actionsButton setFrame:NSMakeRect(76.0, btnY, 36.0, 22.0)];
 
-    CGFloat tabW = 220.0;
+    CGFloat searchW = MIN(170.0, MAX(120.0, bw - 540.0));
+    CGFloat searchX = bw - 8.0 - searchW;
+    [self.searchField setFrame:NSMakeRect(searchX, btnY, searchW, 22.0)];
+
+    CGFloat tabW = MIN(340.0, MAX(250.0, searchX - 132.0));
     CGFloat tabX = floor((bw - tabW) * 0.5);
-    if (tabX + tabW + 12.0 > refreshX) {
-        tabX = MAX(180.0, refreshX - 12.0 - tabW);
-    }
-    [self.tabControl setFrame:NSMakeRect(tabX, 15.0, tabW, 28.0)];
+    if (tabX < 120.0) tabX = 120.0;
+    if (tabX + tabW > searchX - 8.0) tabX = MAX(120.0, searchX - 8.0 - tabW);
+    [self.tabBar setFrame:NSMakeRect(tabX, btnY, tabW, 22.0)];
 
-    CGFloat leftAvail = MAX(120.0, tabX - HM_SPACING_LG_PT - 12.0);
-    [self.titleLabel setFrame:NSMakeRect(HM_SPACING_LG_PT, 26.0, MIN(220.0, leftAvail), 24.0)];
-    [self.subtitleLabel setFrame:NSMakeRect(HM_SPACING_LG_PT, 8.0, leftAvail, 16.0)];
+    [self.summaryView setFrame:NSMakeRect(0.0, 0.0, bw, kPLBottomH)];
 
-    /* Body containers */
-    NSRect bodyRect = NSMakeRect(0, 0, bw, bh);
-    [self.overviewView setFrame:bodyRect];
-    [self.processesContainer setFrame:bodyRect];
-
-    /* Processes toolbar */
-    CGFloat barY = bh - 44.0;
-    CGFloat endW = 124.0;
-    CGFloat endX = MAX(HM_SPACING_LG_PT, bw - HM_SPACING_LG_PT - endW);
-    [self.endProcessButton setFrame:NSMakeRect(endX, barY, endW, 28.0)];
-
-    CGFloat searchW = MIN(230.0, MAX(150.0, bw - 500.0));
-    [self.searchField setFrame:NSMakeRect(HM_SPACING_LG_PT, barY, searchW, 28.0)];
-
-    CGFloat sortX = HM_SPACING_LG_PT + searchW + 12.0;
-    CGFloat sortW = 224.0;
-    [self.sortControl setFrame:NSMakeRect(sortX, barY, sortW, 28.0)];
-
-    CGFloat statusX = sortX + sortW + 12.0;
-    CGFloat statusW = MAX(0.0, endX - 12.0 - statusX);
-    [self.statusLabel setFrame:NSMakeRect(statusX, barY + 6.0, statusW, 16.0)];
-    [self.statusLabel setHidden:(statusW < 40.0)];
-
-    /* Column header + scroll view */
-    CGFloat colH = 26.0;
-    CGFloat colY = barY - colH - 8.0;
-    CGFloat listW = MAX(320.0, bw - HM_SPACING_LG_PT * 2.0);
-    CGFloat scrollH = MAX(100.0, colY - HM_SPACING_LG_PT);
-    [self.tableHeaderView setFrame:NSMakeRect(HM_SPACING_LG_PT, colY, listW, colH)];
-    [self.processScrollView
-        setFrame:NSMakeRect(HM_SPACING_LG_PT, HM_SPACING_LG_PT, listW, scrollH)];
-
-    [self.processScrollView tile];
-    NSClipView *clip = [self.processScrollView contentView];
-    if (clip) {
-        NSRect cf = [clip frame];
-        if (cf.size.width < 1.0 || cf.size.height < 1.0) {
-            cf = NSMakeRect(0, 0, listW, scrollH);
-            [clip setFrame:cf];
-        }
-        NSRect cbClip = [clip bounds];
-        if (fabs(cbClip.size.width - cf.size.width) > 0.5 ||
-            fabs(cbClip.size.height - cf.size.height) > 0.5) {
-            [clip setBoundsSize:cf.size];
-        }
-    }
-
-    NSRect clipBounds = clip ? [clip bounds] : NSZeroRect;
-    CGFloat docW = (clipBounds.size.width >= 1.0) ? clipBounds.size.width : listW;
-    docW = MAX(320.0, docW);
-    CGFloat clipH = (clipBounds.size.height >= 1.0) ? clipBounds.size.height : scrollH;
-    CGFloat docH = MAX(clipH, (CGFloat)self.processListView.rows.count * kPLRowHeightPt);
-    [self.processListView setFrame:NSMakeRect(0, 0, docW, docH)];
-    [self.processScrollView tile];
-
-    if (clip) {
-        NSRect cf = [clip frame];
-        NSRect cbClip = [clip bounds];
-        if (fabs(cbClip.size.width - cf.size.width) > 0.5 ||
-            fabs(cbClip.size.height - cf.size.height) > 0.5) {
-            [clip setBoundsSize:cf.size];
-        }
-        clipBounds = [clip bounds];
-        if (clipBounds.size.width >= 320.0 && fabs(clipBounds.size.width - docW) > 0.5) {
-            docW = clipBounds.size.width;
-            clipH = (clipBounds.size.height >= 1.0) ? clipBounds.size.height : scrollH;
-            docH = MAX(clipH, (CGFloat)self.processListView.rows.count * kPLRowHeightPt);
-            [self.processListView setFrame:NSMakeRect(0, 0, docW, docH)];
-        }
-        NSPoint curOrigin = [clip bounds].origin;
-        CGFloat maxScrollY = MAX(0.0, docH - [clip bounds].size.height);
-        CGFloat clampedY = MIN(MAX(0.0, curOrigin.y), maxScrollY);
-        if (fabs(curOrigin.x) > 0.5 || fabs(curOrigin.y - clampedY) > 0.5) {
-            [clip scrollToPoint:NSMakePoint(0.0, clampedY)];
-        }
-        [self.processScrollView reflectScrolledClipView:clip];
-    }
-    [self _populateTableHeaderLabelsForWidth:docW];
+    CGFloat tableH = MAX(80.0, bh - kPLToolbarH - kPLBottomH);
+    [self.scrollView setFrame:NSMakeRect(0.0, kPLBottomH, bw, tableH)];
+    [self.scrollView tile];
+    [self _fitColumnsToTableWidth];
 }
 
-- (void)_presentWindowImmediately {
-    if (!self.window)
-        return;
-    if (self.theme.appearance) {
-        [NSAppearance setCurrentAppearance:self.theme.appearance];
-    }
-    NSView *content = [self.window contentView];
-    NSView *bgView = [content superview];
-    if (bgView) {
-        [bgView setNeedsDisplay:YES];
-    }
-    [content setNeedsDisplay:YES];
-    [self.headerView setNeedsDisplay:YES];
-    [self.titleLabel setNeedsDisplay:YES];
-    [self.subtitleLabel setNeedsDisplay:YES];
-    [self.tabControl setNeedsDisplay:YES];
-    [self.refreshButton setNeedsDisplay:YES];
-    [self.overviewView setNeedsDisplay:YES];
-    [self.processesContainer setNeedsDisplay:YES];
-    [self.searchField setNeedsDisplay:YES];
-    [self.sortControl setNeedsDisplay:YES];
-    [self.endProcessButton setNeedsDisplay:YES];
-    [self.statusLabel setNeedsDisplay:YES];
-    [self.tableHeaderView setNeedsDisplay:YES];
-    [self.processScrollView setNeedsDisplay:YES];
-    NSClipView *clip = [self.processScrollView contentView];
-    if (clip) {
-        [clip setNeedsDisplay:YES];
-    }
-    [self.processListView setNeedsDisplay:YES];
-    if ([self.window isVisible]) {
-        [self.window disableFlushWindow];
-        [self.window display];
-        [self.window enableFlushWindow];
-        [self.window flushWindow];
-        [self.window setViewsNeedDisplay:NO];
-    }
-    self.themeFlushCount++;
-}
+#pragma mark - Theme Management (Main-Thread Deduplicated)
 
 - (void)_applyThemeNow {
     PLTheme *t = self.theme;
     if (t.appearance) {
         [NSAppearance setCurrentAppearance:t.appearance];
-        if (NSApp) {
-            [NSApp setAppearance:t.appearance];
-        }
+        if (NSApp) [NSApp setAppearance:t.appearance];
         [self.window setAppearance:t.appearance];
-        [self.headerView setAppearance:t.appearance];
-        [self.overviewView setAppearance:t.appearance];
-        [self.processesContainer setAppearance:t.appearance];
-        [self.tableHeaderView setAppearance:t.appearance];
-        [self.processScrollView setAppearance:t.appearance];
-        [self.processListView setAppearance:t.appearance];
+        [self.toolbarView setAppearance:t.appearance];
+        [self.scrollView setAppearance:t.appearance];
+        [self.tableView setAppearance:t.appearance];
+        [self.summaryView setAppearance:t.appearance];
     }
-    [self.window setBackgroundColor:t.windowBg];
-    self.headerView.fillColor = t.headerBg;
-    self.headerView.bottomBorderColor = t.cardBorder;
-    [self.titleLabel setTextColor:t.primaryText];
-    [self.subtitleLabel setTextColor:t.secondaryText];
-    [self.statusLabel setTextColor:t.secondaryText];
+    [self.window setBackgroundColor:t.bottomBg];
+    self.toolbarView.theme = t;
+    self.quitButton.theme = t;
+    self.infoButton.theme = t;
+    self.actionsButton.theme = t;
+    self.tabBar.theme = t;
+    self.searchField.theme = t;
+    self.tableView.theme = t;
+    self.summaryView.theme = t;
+    [self.scrollView setBackgroundColor:t.rowEvenBg];
+    [self.tableView setBackgroundColor:t.rowEvenBg];
+    [self _updateHeaderSortIndicators];
 
-    self.overviewView.theme = t;
-    self.processesContainer.fillColor = t.windowBg;
-    self.tableHeaderView.theme = t;
-    self.tableHeaderView.fillColor = t.headerBg;
-    self.tableHeaderView.bottomBorderColor = t.cardBorder;
-    [self _layoutSubviews];
+    [self.toolbarView setNeedsDisplay:YES];
+    [self.quitButton setNeedsDisplay:YES];
+    [self.infoButton setNeedsDisplay:YES];
+    [self.actionsButton setNeedsDisplay:YES];
+    [self.tabBar setNeedsDisplay:YES];
+    [self.searchField setNeedsDisplay:YES];
+    [self.tableView setNeedsDisplay:YES];
+    [self.summaryView setNeedsDisplay:YES];
 
-    [self.processScrollView setBackgroundColor:t.cardBg];
-    NSClipView *clip = [self.processScrollView contentView];
-    if ([clip isKindOfClass:[NSClipView class]]) {
-        [clip setDrawsBackground:YES];
-        [clip setBackgroundColor:t.cardBg];
+    for (PLInspectorWindowController *ic in self.inspectorsByPID.allValues) {
+        [ic applyTheme:t];
     }
-    self.processListView.theme = t;
-    _lastOverviewKey.valid = false;
-    [self _presentWindowImmediately];
+    if (self.cpuHistoryController) {
+        [self.cpuHistoryController applyTheme:t];
+    }
+    self.themeFlushCount++;
 }
 
-- (void)_refreshThemeFromSystemForce:(BOOL)force {
-    @autoreleasepool {
-        BOOL dark = [PLTheme systemIsDarkModeForceRefresh:force];
-        if (dark != self.theme.dark) {
-            self.theme = [PLTheme themeForDark:dark];
-            [self _applyThemeNow];
-        }
-    }
-}
-
-- (void)_refreshThemeFromSystem {
-    [self _refreshThemeFromSystemForce:NO];
-}
-
-- (void)_onDistributedThemeChanged:(NSNotification *)note {
-    (void)note;
-    if ([NSThread isMainThread]) {
-        atomic_store(&_themeRefreshPending, false);
-        [self _refreshThemeFromSystemForce:YES];
+- (void)_refreshThemeIfNeeded {
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self _refreshThemeIfNeeded];
+        });
         return;
     }
-    if (atomic_exchange(&_themeRefreshPending, true)) {
-        return;
+    BOOL dark = self.forcedAppearance ? self.forcedDark : [PLTheme detectSystemDarkMode];
+    BOOL inactive = self.forcedInactive || (self.window != nil && ![self.window isKeyWindow]);
+    if (self.theme.dark != dark || self.theme.inactive != inactive) {
+        self.theme = [PLTheme themeForDark:dark inactive:inactive];
+        [self _applyThemeNow];
     }
-    __weak PLAppController *weakSelf = self;
-    dispatch_async(dispatch_get_main_queue(), ^{
-        PLAppController *strongSelf = weakSelf;
-        if (!strongSelf)
-            return;
-        atomic_store(&strongSelf->_themeRefreshPending, false);
-        [strongSelf _refreshThemeFromSystemForce:YES];
-    });
 }
 
-- (NSArray<PLProcessInfo *> *)_filteredAndSortedProcesses {
-    NSArray<PLProcessInfo *> *all = self.latestSnapshot.processes ?: @[];
-    NSString *q = [[self.searchQuery ?: @""
+#pragma mark - Filtering, Sorting & Diff-Only Table Update
+
+- (NSString *)_formatProcess:(PLProcessInfo *)p forColumn:(NSString *)ident {
+    if ([ident isEqualToString:@"name"]) return p.name ?: @"";
+    if ([ident isEqualToString:@"pid"]) return [NSString stringWithFormat:@"%d", (int)p.pid];
+    if ([ident isEqualToString:@"user"]) return p.username ?: @"-";
+    if ([ident isEqualToString:@"kind"]) return p.kind ?: @"-";
+    if ([ident isEqualToString:@"cpu"]) {
+        return (p.hasTaskInfo || p.hasRusage) ? [NSString stringWithFormat:@"%.1f", p.cpuPercent] : @"-";
+    }
+    if ([ident isEqualToString:@"cputime"]) {
+        return (p.hasTaskInfo || p.hasRusage) ? [PLMetricsCollector formatCPUTime:p.cpuTimeSeconds] : @"-";
+    }
+    if ([ident isEqualToString:@"threads"]) {
+        return p.hasTaskInfo ? PLFormatGroupedUInt64((uint64_t)p.threadCount) : @"-";
+    }
+    if ([ident isEqualToString:@"ports"]) {
+        return p.hasPorts ? PLFormatGroupedUInt64((uint64_t)p.portCount) : @"-";
+    }
+    if ([ident isEqualToString:@"idlewkups"]) {
+        return p.hasRusage ? PLFormatGroupedUInt64(p.idleWakeups) : @"-";
+    }
+    if ([ident isEqualToString:@"intwkups"]) {
+        return p.hasRusage ? PLFormatGroupedUInt64(p.interruptWakeups) : @"-";
+    }
+    if ([ident isEqualToString:@"mem"]) {
+        if (p.hasRusage && p.physFootprintBytes > 0) return [PLMetricsCollector formatBytes:p.physFootprintBytes];
+        if (p.hasTaskInfo) return [PLMetricsCollector formatBytes:p.rssBytes];
+        return @"-";
+    }
+    if ([ident isEqualToString:@"realmem"]) {
+        return (p.hasTaskInfo || p.hasRusage) ? [PLMetricsCollector formatBytes:p.rssBytes] : @"-";
+    }
+    if ([ident isEqualToString:@"privmem"]) {
+        return p.hasMemoryDetail ? [PLMetricsCollector formatBytes:p.privateBytes] : @"-";
+    }
+    if ([ident isEqualToString:@"sharedmem"]) {
+        return p.hasMemoryDetail ? [PLMetricsCollector formatBytes:p.sharedBytes] : @"-";
+    }
+    if ([ident isEqualToString:@"compmem"]) {
+        return p.hasMemoryDetail ? [PLMetricsCollector formatBytes:p.compressedBytes] : @"-";
+    }
+    if ([ident isEqualToString:@"purgemem"]) {
+        return p.hasMemoryDetail ? [PLMetricsCollector formatBytes:p.purgeableBytes] : @"-";
+    }
+    if ([ident isEqualToString:@"diskread"]) {
+        return p.hasDiskIO ? [PLMetricsCollector formatBytes:p.diskReadBytes] : @"-";
+    }
+    if ([ident isEqualToString:@"diskwrite"]) {
+        return p.hasDiskIO ? [PLMetricsCollector formatBytes:p.diskWriteBytes] : @"-";
+    }
+    return @"-";
+}
+
+- (NSArray<NSString *> *)_formatRowObject:(id)obj forTab:(PLTabIndex)tab {
+    if (tab == PLTabNetwork) {
+        PLNetworkInterfaceInfo *ni = (PLNetworkInterfaceInfo *)obj;
+        return @[
+            ni.name ?: @"",
+            PLFormatGroupedUInt64(ni.packetsIn),
+            PLFormatGroupedUInt64(ni.packetsOut),
+            [PLMetricsCollector formatBytes:ni.bytesIn],
+            [PLMetricsCollector formatBytes:ni.bytesOut],
+        ];
+    }
+    PLProcessInfo *p = (PLProcessInfo *)obj;
+    NSArray<NSString *> *cols = _visibleColsByTab[tab];
+    NSMutableArray<NSString *> *vals = [NSMutableArray arrayWithCapacity:cols.count];
+    for (NSString *ident in cols) {
+        [vals addObject:[self _formatProcess:p forColumn:ident]];
+    }
+    return vals;
+}
+
+static uint64_t PLProcessMemMetric(PLProcessInfo *p) {
+    if (p.hasRusage && p.physFootprintBytes > 0) return p.physFootprintBytes;
+    return p.rssBytes;
+}
+
+- (NSArray *)_buildSortedRows {
+    NSString *q = [[(self.searchField ? [self.searchField stringValue] : @"")
         stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]
         lowercaseString];
+    NSString *sortKey = _sortKeyByTab[self.activeTab];
+    BOOL asc = _sortAscByTab[self.activeTab];
 
-    NSMutableArray<PLProcessInfo *> *filtered = [NSMutableArray arrayWithCapacity:all.count];
-    for (PLProcessInfo *p in all) {
-        if (q.length == 0) {
-            [filtered addObject:p];
-        } else {
-            NSString *pidStr = [NSString stringWithFormat:@"%d", (int)p.pid];
-            if ([[p.name lowercaseString] containsString:q] || [pidStr containsString:q]) {
-                [filtered addObject:p];
+    if (self.activeTab == PLTabNetwork) {
+        NSArray<PLNetworkInterfaceInfo *> *allIf = self.latestSnapshot.interfaces ?: @[];
+        NSMutableArray<PLNetworkInterfaceInfo *> *filtered =
+            [NSMutableArray arrayWithCapacity:allIf.count];
+        for (PLNetworkInterfaceInfo *ni in allIf) {
+            if (q.length == 0 || [[ni.name lowercaseString] containsString:q]) {
+                [filtered addObject:ni];
             }
         }
+        [filtered sortUsingComparator:^NSComparisonResult(PLNetworkInterfaceInfo *a,
+                                                          PLNetworkInterfaceInfo *b) {
+            NSComparisonResult r = NSOrderedSame;
+            if ([sortKey isEqualToString:@"ifname"]) {
+                r = [a.name localizedCaseInsensitiveCompare:b.name];
+            } else if ([sortKey isEqualToString:@"pktin"]) {
+                r = (a.packetsIn < b.packetsIn) ? NSOrderedAscending : ((a.packetsIn > b.packetsIn) ? NSOrderedDescending : NSOrderedSame);
+            } else if ([sortKey isEqualToString:@"pktout"]) {
+                r = (a.packetsOut < b.packetsOut) ? NSOrderedAscending : ((a.packetsOut > b.packetsOut) ? NSOrderedDescending : NSOrderedSame);
+            } else if ([sortKey isEqualToString:@"bytesout"]) {
+                r = (a.bytesOut < b.bytesOut) ? NSOrderedAscending : ((a.bytesOut > b.bytesOut) ? NSOrderedDescending : NSOrderedSame);
+            } else {
+                r = (a.bytesIn < b.bytesIn) ? NSOrderedAscending : ((a.bytesIn > b.bytesIn) ? NSOrderedDescending : NSOrderedSame);
+            }
+            if (r == NSOrderedSame) r = [a.name localizedCaseInsensitiveCompare:b.name];
+            return asc ? r : (NSComparisonResult)(-r);
+        }];
+        return filtered;
     }
 
-    PLSortColumn col = self.sortColumn;
-    [filtered sortUsingComparator:^NSComparisonResult(PLProcessInfo *a, PLProcessInfo *b) {
-        switch (col) {
-        case PLSortByCPU:
-            if (a.cpuPercent != b.cpuPercent)
-                return (a.cpuPercent > b.cpuPercent) ? NSOrderedAscending : NSOrderedDescending;
-            return (a.rssBytes > b.rssBytes) ? NSOrderedAscending : NSOrderedDescending;
-        case PLSortByMemory:
-            if (a.rssBytes != b.rssBytes)
-                return (a.rssBytes > b.rssBytes) ? NSOrderedAscending : NSOrderedDescending;
-            return (a.pid < b.pid) ? NSOrderedAscending : NSOrderedDescending;
-        case PLSortByPID:
-            return (a.pid < b.pid) ? NSOrderedAscending : NSOrderedDescending;
-        case PLSortByName:
-            return [a.name localizedCaseInsensitiveCompare:b.name];
+    NSArray<PLProcessInfo *> *all = self.latestSnapshot.processes ?: @[];
+    uid_t myUID = getuid();
+    NSMutableArray<PLProcessInfo *> *filtered = [NSMutableArray arrayWithCapacity:all.count];
+    for (PLProcessInfo *p in all) {
+        if (self.processFilter == PLFilterMyProcesses && p.uid != myUID) continue;
+        if (self.processFilter == PLFilterSystemProcesses && p.uid != 0) continue;
+        if (q.length > 0) {
+            NSString *pidStr = [NSString stringWithFormat:@"%d", (int)p.pid];
+            if (![[p.name lowercaseString] containsString:q] &&
+                ![[p.username lowercaseString] containsString:q] && ![pidStr containsString:q]) {
+                continue;
+            }
         }
+        [filtered addObject:p];
+    }
+
+    [filtered sortUsingComparator:^NSComparisonResult(PLProcessInfo *a, PLProcessInfo *b) {
+        NSComparisonResult r = NSOrderedSame;
+        if ([sortKey isEqualToString:@"name"]) {
+            r = [a.name localizedCaseInsensitiveCompare:b.name];
+        } else if ([sortKey isEqualToString:@"user"]) {
+            r = [a.username localizedCaseInsensitiveCompare:b.username];
+        } else if ([sortKey isEqualToString:@"kind"]) {
+            r = [a.kind localizedCaseInsensitiveCompare:b.kind];
+        } else if ([sortKey isEqualToString:@"pid"]) {
+            r = (a.pid < b.pid) ? NSOrderedAscending : ((a.pid > b.pid) ? NSOrderedDescending : NSOrderedSame);
+        } else if ([sortKey isEqualToString:@"threads"]) {
+            r = (a.threadCount < b.threadCount) ? NSOrderedAscending : ((a.threadCount > b.threadCount) ? NSOrderedDescending : NSOrderedSame);
+        } else if ([sortKey isEqualToString:@"ports"]) {
+            r = (a.portCount < b.portCount) ? NSOrderedAscending : ((a.portCount > b.portCount) ? NSOrderedDescending : NSOrderedSame);
+        } else if ([sortKey isEqualToString:@"cputime"]) {
+            r = (a.cpuTimeSeconds < b.cpuTimeSeconds) ? NSOrderedAscending : ((a.cpuTimeSeconds > b.cpuTimeSeconds) ? NSOrderedDescending : NSOrderedSame);
+        } else if ([sortKey isEqualToString:@"idlewkups"]) {
+            r = (a.idleWakeups < b.idleWakeups) ? NSOrderedAscending : ((a.idleWakeups > b.idleWakeups) ? NSOrderedDescending : NSOrderedSame);
+        } else if ([sortKey isEqualToString:@"intwkups"]) {
+            r = (a.interruptWakeups < b.interruptWakeups) ? NSOrderedAscending : ((a.interruptWakeups > b.interruptWakeups) ? NSOrderedDescending : NSOrderedSame);
+        } else if ([sortKey isEqualToString:@"mem"]) {
+            uint64_t ma = PLProcessMemMetric(a), mb = PLProcessMemMetric(b);
+            r = (ma < mb) ? NSOrderedAscending : ((ma > mb) ? NSOrderedDescending : NSOrderedSame);
+        } else if ([sortKey isEqualToString:@"realmem"]) {
+            r = (a.rssBytes < b.rssBytes) ? NSOrderedAscending : ((a.rssBytes > b.rssBytes) ? NSOrderedDescending : NSOrderedSame);
+        } else if ([sortKey isEqualToString:@"privmem"]) {
+            r = (a.privateBytes < b.privateBytes) ? NSOrderedAscending : ((a.privateBytes > b.privateBytes) ? NSOrderedDescending : NSOrderedSame);
+        } else if ([sortKey isEqualToString:@"sharedmem"]) {
+            r = (a.sharedBytes < b.sharedBytes) ? NSOrderedAscending : ((a.sharedBytes > b.sharedBytes) ? NSOrderedDescending : NSOrderedSame);
+        } else if ([sortKey isEqualToString:@"compmem"]) {
+            r = (a.compressedBytes < b.compressedBytes) ? NSOrderedAscending : ((a.compressedBytes > b.compressedBytes) ? NSOrderedDescending : NSOrderedSame);
+        } else if ([sortKey isEqualToString:@"purgemem"]) {
+            r = (a.purgeableBytes < b.purgeableBytes) ? NSOrderedAscending : ((a.purgeableBytes > b.purgeableBytes) ? NSOrderedDescending : NSOrderedSame);
+        } else if ([sortKey isEqualToString:@"diskread"]) {
+            r = (a.diskReadBytes < b.diskReadBytes) ? NSOrderedAscending : ((a.diskReadBytes > b.diskReadBytes) ? NSOrderedDescending : NSOrderedSame);
+        } else if ([sortKey isEqualToString:@"diskwrite"]) {
+            r = (a.diskWriteBytes < b.diskWriteBytes) ? NSOrderedAscending : ((a.diskWriteBytes > b.diskWriteBytes) ? NSOrderedDescending : NSOrderedSame);
+        } else {
+            r = (a.cpuPercent < b.cpuPercent) ? NSOrderedAscending : ((a.cpuPercent > b.cpuPercent) ? NSOrderedDescending : NSOrderedSame);
+        }
+        if (r == NSOrderedSame) {
+            return (a.pid < b.pid) ? NSOrderedAscending : ((a.pid > b.pid) ? NSOrderedDescending : NSOrderedSame);
+        }
+        return asc ? r : (NSComparisonResult)(-r);
     }];
     return filtered;
 }
 
-- (void)_reloadProcessList {
-    NSArray<PLProcessInfo *> *rows = [self _filteredAndSortedProcesses];
-    self.processListView.rows = rows;
+- (void)_updateTableDiffOnly {
+    NSArray *newRows = [self _buildSortedRows];
+    NSUInteger n = newRows.count;
+    NSMutableArray *newKeys = [NSMutableArray arrayWithCapacity:n];
+    NSMutableArray<NSArray<NSString *> *> *newFormatted = [NSMutableArray arrayWithCapacity:n];
 
-    NSClipView *clip = [self.processScrollView contentView];
-    NSRect clipBounds = clip ? [clip bounds] : NSZeroRect;
-    NSRect curDoc = [self.processListView frame];
-    CGFloat docW =
-        (clipBounds.size.width >= 320.0) ? clipBounds.size.width : MAX(320.0, curDoc.size.width);
-    CGFloat clipH =
-        (clipBounds.size.height >= 1.0) ? clipBounds.size.height : MAX(100.0, curDoc.size.height);
-    CGFloat docH = MAX(clipH, (CGFloat)rows.count * kPLRowHeightPt);
-    if (fabs(curDoc.size.width - docW) > 0.5 || fabs(curDoc.size.height - docH) > 0.5) {
-        [self.processListView setFrame:NSMakeRect(0, 0, docW, docH)];
-        [self.processScrollView tile];
-        if (clip) {
-            NSRect cf = [clip frame];
-            NSRect cbClip = [clip bounds];
-            if (fabs(cbClip.size.width - cf.size.width) > 0.5 ||
-                fabs(cbClip.size.height - cf.size.height) > 0.5) {
-                [clip setBoundsSize:cf.size];
+    BOOL isNet = (self.activeTab == PLTabNetwork);
+    for (NSUInteger i = 0; i < n; i++) {
+        id obj = newRows[i];
+        [newKeys addObject:isNet ? (((PLNetworkInterfaceInfo *)obj).name ?: @"")
+                                 : @(((PLProcessInfo *)obj).pid)];
+        [newFormatted addObject:[self _formatRowObject:obj forTab:self.activeTab]];
+    }
+
+    BOOL sameOrder = (n == self.displayedRowKeys.count);
+    if (sameOrder) {
+        for (NSUInteger i = 0; i < n; i++) {
+            if (![newKeys[i] isEqual:self.displayedRowKeys[i]]) {
+                sameOrder = NO;
+                break;
             }
-            clipBounds = [clip bounds];
-            if (clipBounds.size.width >= 320.0 && fabs(clipBounds.size.width - docW) > 0.5) {
-                docW = clipBounds.size.width;
-                clipH = (clipBounds.size.height >= 1.0) ? clipBounds.size.height : clipH;
-                docH = MAX(clipH, (CGFloat)rows.count * kPLRowHeightPt);
-                [self.processListView setFrame:NSMakeRect(0, 0, docW, docH)];
+        }
+    }
+
+    NSArray<NSArray<NSString *> *> *oldFormatted = self.formattedRows;
+    self.displayedRows = newRows;
+    self.displayedRowKeys = newKeys;
+    self.formattedRows = newFormatted;
+
+    if (sameOrder && n > 0) {
+        NSMutableIndexSet *dirtyRows = [NSMutableIndexSet indexSet];
+        for (NSUInteger i = 0; i < n; i++) {
+            if (![newFormatted[i] isEqualToArray:oldFormatted[i]]) {
+                [dirtyRows addIndex:i];
             }
-            [self.processScrollView reflectScrolledClipView:clip];
         }
-        [self _populateTableHeaderLabelsForWidth:docW];
-    }
-    [self.processListView setNeedsDisplay:YES];
-
-    pid_t sel = self.processListView.selectedPID;
-    BOOL canEnd = (sel > 1 && sel != getpid());
-    [self.endProcessButton setEnabled:canEnd];
-}
-
-typedef int (*PLSLSGetWindowBoundsFn)(int cid, unsigned int wid, CGRect *bounds);
-typedef CGFloat (*PLScreenHeightImp)(id, SEL);
-
-- (BOOL)_syncWindowSizeFromSkyLightIfNeeded {
-    if (_inResizeSync || !self.window || ![self.window isVisible] || [self.window isMiniaturized])
-        return NO;
-    SEL cidSel = NSSelectorFromString(@"_slsConnection");
-    SEL widSel = NSSelectorFromString(@"_slsWindowID");
-    if (![self.window respondsToSelector:cidSel] || ![self.window respondsToSelector:widSel])
-        return NO;
-
-    static PLSLSGetWindowBoundsFn sGetBounds = NULL;
-    static BOOL sLookedUp = NO;
-    if (!sLookedUp) {
-        sLookedUp = YES;
-        sGetBounds = (PLSLSGetWindowBoundsFn)dlsym(RTLD_DEFAULT, "SLSGetWindowBounds");
-    }
-    if (!sGetBounds)
-        return NO;
-
-    int cid = ((int (*)(id, SEL))[self.window methodForSelector:cidSel])(self.window, cidSel);
-    unsigned int wid =
-        ((unsigned int (*)(id, SEL))[self.window methodForSelector:widSel])(self.window, widSel);
-    if (cid == 0 || wid == 0)
-        return NO;
-
-    CGRect slBounds = CGRectZero;
-    if (sGetBounds(cid, wid, &slBounds) != 0)
-        return NO;
-    if (slBounds.size.width < 1.0 || slBounds.size.height < 1.0)
-        return NO;
-
-    double scale = (double)[self.window backingScaleFactor];
-    if (scale < 1.0 || scale > 4.0)
-        scale = 1.0;
-
-    double newW = round((double)slBounds.size.width / scale);
-    double newH = round((double)slBounds.size.height / scale);
-    NSSize minSz = [self.window minSize];
-    if (minSz.width > 0.0 && newW < minSz.width)
-        newW = minSz.width;
-    if (minSz.height > 0.0 && newH < minSz.height)
-        newH = minSz.height;
-
-    NSRect curFrame = [self.window frame];
-    if (fabs(newW - (double)curFrame.size.width) < 1.0 &&
-        fabs(newH - (double)curFrame.size.height) < 1.0) {
-        return NO;
-    }
-
-    double physScreenH = 0.0;
-    SEL shSel = NSSelectorFromString(@"_slsScreenHeight");
-    if ([self.window respondsToSelector:shSel]) {
-        PLScreenHeightImp imp = (PLScreenHeightImp)[self.window methodForSelector:shSel];
-        physScreenH = (double)imp(self.window, shSel);
-    }
-    if (physScreenH <= 0.0) {
-        NSScreen *scr = [self.window screen] ?: [NSScreen mainScreen];
-        physScreenH = scr ? ((double)[scr frame].size.height * scale) : 800.0;
-    }
-
-    double logX = (double)slBounds.origin.x / scale;
-    double logY = (physScreenH - (double)slBounds.origin.y) / scale - newH;
-    NSRect newFrame = NSMakeRect((CGFloat)logX, (CGFloat)logY, (CGFloat)newW, (CGFloat)newH);
-    _inResizeSync = YES;
-    [self.window setFrame:newFrame display:NO];
-    NSPoint postOrigin = [self.window frame].origin;
-    if (fabs(postOrigin.x - newFrame.origin.x) > 0.5 ||
-        fabs(postOrigin.y - newFrame.origin.y) > 0.5) {
-        [self.window setFrameOrigin:newFrame.origin];
-    }
-    _inResizeSync = NO;
-    return YES;
-}
-
-- (pl_overview_visual_key_t)_visualKeyForSnapshot:(PLSystemSnapshot *)snap {
-    pl_overview_visual_key_t key;
-    pl_overview_visual_key_init(&key);
-    if (!snap)
-        return key;
-    NSUInteger procCount = (snap.processCount > 0) ? snap.processCount : snap.processes.count;
-    key.valid = true;
-    key.cpu_total_tenths = (int32_t)llround(snap.cpuTotalPercent * 10.0);
-    key.cpu_user_tenths = (int32_t)llround(snap.cpuUserPercent * 10.0);
-    key.cpu_sys_tenths = (int32_t)llround(snap.cpuSystemPercent * 10.0);
-    key.mem_used_mb = snap.memUsedBytes / (1024ULL * 1024ULL);
-    key.mem_active_mb = snap.memActiveBytes / (1024ULL * 1024ULL);
-    key.mem_wired_mb = snap.memWiredBytes / (1024ULL * 1024ULL);
-    key.mem_compressed_mb = snap.memCompressedBytes / (1024ULL * 1024ULL);
-    key.disk_used_mb = snap.diskUsedBytes / (1024ULL * 1024ULL);
-    key.uptime_minutes = snap.uptimeSeconds / 60ULL;
-    key.process_count = (uint32_t)procCount;
-    key.load1_hundredths = (int32_t)llround(snap.loadAvg1 * 100.0);
-    return key;
-}
-
-- (void)_sampleAndUpdateUIForce:(BOOL)force {
-    @autoreleasepool {
-        BOOL hasWin = (self.window != nil);
-        BOOL visible = hasWin && [self.window isVisible];
-        BOOL mini = hasWin && [self.window isMiniaturized];
-        if (!pl_idle_should_redraw_on_sample(&_idleState, hasWin, visible, mini, force)) {
-            return;
-        }
-        if (pl_idle_should_sync_window_on_sample(force)) {
-            [self _syncWindowSizeFromSkyLightIfNeeded];
-        }
-        if (pl_idle_should_poll_theme_on_sample(force)) {
-            [self _refreshThemeFromSystem];
-        }
-        BOOL needProcs = pl_idle_should_collect_process_details((int)self.activeTab, force);
-        PLSystemSnapshot *snap = [self.collector collectSnapshotWithProcessDetails:needProcs];
-        self.latestSnapshot = snap;
-
-        [self.cpuHistory addObject:@(snap.cpuTotalPercent)];
-        while (self.cpuHistory.count > kPLHistoryCapacity) {
-            [self.cpuHistory removeObjectAtIndex:0];
-        }
-
-        NSUInteger procCount = (snap.processCount > 0) ? snap.processCount : snap.processes.count;
-        NSString *newSubtitle =
-            [NSString stringWithFormat:@"Uptime: %@  ·  %u cores  ·  %lu processes",
-                                       [PLMetricsCollector formatUptime:snap.uptimeSeconds],
-                                       snap.cpuCoreCount, (unsigned long)procCount];
-        if (force || !_lastSubtitle || ![newSubtitle isEqualToString:_lastSubtitle]) {
-            _lastSubtitle = [newSubtitle copy];
-            [self.subtitleLabel setStringValue:newSubtitle];
-            [self.headerView setNeedsDisplayInRect:[self.subtitleLabel frame]];
-        }
-
-        if (self.activeTab == 0) {
-            pl_overview_visual_key_t curKey = [self _visualKeyForSnapshot:snap];
-            if (force || pl_overview_visual_needs_redraw(&_lastOverviewKey, &curKey)) {
-                _lastOverviewKey = curKey;
-                self.overviewView.snapshot = snap;
-                self.overviewView.cpuHistory = self.cpuHistory;
-                [self.overviewView setNeedsDisplay:YES];
-            } else {
-                _idleState.skipped_unchanged_redraws++;
-            }
+        if (dirtyRows.count == 0) {
+            self.tableDiffSkips++;
         } else {
-            self.overviewView.snapshot = snap;
-            self.overviewView.cpuHistory = self.cpuHistory;
-            [self _reloadProcessList];
+            NSIndexSet *allCols =
+                [NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, self.tableView.numberOfColumns)];
+            [self.tableView reloadDataForRowIndexes:dirtyRows columnIndexes:allCols];
         }
-    }
-}
-
-- (void)_sampleAndUpdateUI {
-    [self _sampleAndUpdateUIForce:NO];
-}
-
-/* ---- Actions ---- */
-
-- (void)_switchToTab:(NSInteger)idx {
-    [self _syncWindowSizeFromSkyLightIfNeeded];
-    self.activeTab = (idx == 1) ? 1 : 0;
-    [self.tabControl setSelectedSegment:self.activeTab];
-    NSView *content = [self.window contentView];
-    if (self.activeTab == 0) {
-        [self.processesContainer removeFromSuperview];
-        if (content && [self.overviewView superview] != content) {
-            [content addSubview:self.overviewView];
-        }
-        [self.overviewView setHidden:NO];
-        _lastOverviewKey.valid = false;
     } else {
-        [self.overviewView removeFromSuperview];
-        if (content && [self.processesContainer superview] != content) {
-            [content addSubview:self.processesContainer];
+        [self.tableView reloadData];
+        [self _restoreSelection];
+    }
+
+    [self _updateToolbarButtonStates];
+    [self _refreshOpenInspectors];
+}
+
+- (void)_restoreSelection {
+    NSInteger matchRow = -1;
+    if (self.activeTab == PLTabNetwork) {
+        if (self.selectedInterface.length > 0) {
+            for (NSUInteger i = 0; i < self.displayedRows.count; i++) {
+                PLNetworkInterfaceInfo *ni = self.displayedRows[i];
+                if ([ni.name isEqualToString:self.selectedInterface]) {
+                    matchRow = (NSInteger)i;
+                    break;
+                }
+            }
         }
-        [self.processesContainer setHidden:NO];
-        if (!self.latestSnapshot || self.latestSnapshot.processes.count == 0) {
-            self.latestSnapshot = [self.collector collectSnapshotWithProcessDetails:YES];
+    } else if (self.selectedPID >= 0) {
+        for (NSUInteger i = 0; i < self.displayedRows.count; i++) {
+            PLProcessInfo *p = self.displayedRows[i];
+            if (p.pid == self.selectedPID) {
+                matchRow = (NSInteger)i;
+                break;
+            }
         }
     }
-    [self _layoutSubviews];
-    if (self.activeTab == 1) {
-        [self _reloadProcessList];
-        NSClipView *clip = [self.processScrollView contentView];
-        if (clip) {
-            [clip scrollToPoint:NSZeroPoint];
-            [self.processScrollView reflectScrolledClipView:clip];
-        }
-    }
-    [self _presentWindowImmediately];
-}
-
-- (void)tabSelectionChanged:(NSSegmentedControl *)sender {
-    [self _switchToTab:[sender selectedSegment]];
-}
-
-- (void)showOverviewTab:(id)sender {
-    (void)sender;
-    [self _switchToTab:0];
-}
-
-- (void)showProcessesTab:(id)sender {
-    (void)sender;
-    [self _switchToTab:1];
-}
-
-- (void)refreshNow:(id)sender {
-    BOOL force = (sender == nil || sender != self.refreshTimer);
-    [self _sampleAndUpdateUIForce:force];
-}
-
-- (void)searchChanged:(id)sender {
-    (void)sender;
-    self.searchQuery = [self.searchField stringValue] ?: @"";
-    [self _reloadProcessList];
-}
-
-- (void)searchTextDidChange:(NSNotification *)note {
-    (void)note;
-    self.searchQuery = [self.searchField stringValue] ?: @"";
-    [self _reloadProcessList];
-}
-
-- (void)sortChanged:(NSSegmentedControl *)sender {
-    self.sortColumn = (PLSortColumn)[sender selectedSegment];
-    [self _reloadProcessList];
-}
-
-- (void)processRowSelected:(id)sender {
-    (void)sender;
-    pid_t sel = self.processListView.selectedPID;
-    BOOL canEnd = (sel > 1 && sel != getpid());
-    [self.endProcessButton setEnabled:canEnd];
-    if (sel > 0) {
-        [self.statusLabel setStringValue:[NSString stringWithFormat:@"Selected PID %d", (int)sel]];
-        [self.processesContainer setNeedsDisplayInRect:[self.statusLabel frame]];
-    }
-}
-
-- (void)endSelectedProcess:(id)sender {
-    (void)sender;
-    pid_t pid = self.processListView.selectedPID;
-    NSString *err = nil;
-    if ([PLMetricsCollector terminateProcessWithPID:pid error:&err]) {
-        [self.statusLabel
-            setStringValue:[NSString stringWithFormat:@"Sent SIGTERM to PID %d", (int)pid]];
-        self.processListView.selectedPID = 0;
-        [self _sampleAndUpdateUIForce:YES];
+    if (matchRow >= 0) {
+        [self.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)matchRow]
+                    byExtendingSelection:NO];
     } else {
-        [self.statusLabel setStringValue:(err ?: @"Unable to end process")];
-    }
-    [self.processesContainer setNeedsDisplayInRect:[self.statusLabel frame]];
-}
-
-/* ---- NSWindowDelegate & NSApplicationDelegate ---- */
-
-- (void)windowDidResize:(NSNotification *)notification {
-    (void)notification;
-    [self _syncWindowSizeFromSkyLightIfNeeded];
-    [self _layoutSubviews];
-    [self _reloadProcessList];
-    [self _presentWindowImmediately];
-    if (getenv("PULSE_DEBUG_RESIZE") != NULL) {
-        NSView *c = [self.window contentView];
-        fprintf(stderr,
-                "PULSE_RESIZE win=%.0fx%.0f content=%.0fx%.0f vis=%.0fx%.0f "
-                "hdrVis=%.0fx%.0f tblVis=%.0fx%.0f svVis=%.0fx%.0f\n",
-                [self.window frame].size.width, [self.window frame].size.height,
-                [c frame].size.width, [c frame].size.height, [c visibleRect].size.width,
-                [c visibleRect].size.height, [self.headerView visibleRect].size.width,
-                [self.headerView visibleRect].size.height,
-                [self.tableHeaderView visibleRect].size.width,
-                [self.tableHeaderView visibleRect].size.height,
-                [self.processScrollView visibleRect].size.width,
-                [self.processScrollView visibleRect].size.height);
-        fflush(stderr);
+        [self.tableView deselectAll:nil];
     }
 }
 
-- (void)windowDidMove:(NSNotification *)notification {
-    (void)notification;
-    [self _syncWindowSizeFromSkyLightIfNeeded];
-}
-
-- (void)windowDidEndLiveResize:(NSNotification *)notification {
-    (void)notification;
-    [self _syncWindowSizeFromSkyLightIfNeeded];
-    [self _layoutSubviews];
-    [self _reloadProcessList];
-    [self _presentWindowImmediately];
-}
-
-- (void)windowDidBecomeKey:(NSNotification *)notification {
-    (void)notification;
-    [self _syncWindowSizeFromSkyLightIfNeeded];
-    BOOL hasWin = (self.window != nil);
-    BOOL visible = hasWin && [self.window isVisible];
-    BOOL mini = hasWin && [self.window isMiniaturized];
-    if (pl_idle_consume_deferred_on_reveal(&_idleState, hasWin, visible, mini)) {
-        [self _sampleAndUpdateUIForce:YES];
+- (PLProcessInfo *)_selectedProcess {
+    if (self.activeTab == PLTabNetwork) return nil;
+    NSInteger r = [self.tableView selectedRow];
+    if (r >= 0 && (NSUInteger)r < self.displayedRows.count) {
+        return (PLProcessInfo *)self.displayedRows[(NSUInteger)r];
     }
+    return nil;
 }
 
-- (void)windowDidDeminiaturize:(NSNotification *)notification {
-    (void)notification;
-    [self _syncWindowSizeFromSkyLightIfNeeded];
-    [self _sampleAndUpdateUIForce:YES];
+- (void)_updateToolbarButtonStates {
+    PLProcessInfo *sel = [self _selectedProcess];
+    BOOL canInspect = (sel != nil);
+    BOOL canQuit = (sel != nil && sel.pid > 1 && sel.pid != getpid());
+    [self.infoButton setEnabled:canInspect];
+    [self.quitButton setEnabled:canQuit];
+    [self.infoButton setNeedsDisplay:YES];
+    [self.quitButton setNeedsDisplay:YES];
 }
 
-- (void)applicationDidUnhide:(NSNotification *)notification {
-    (void)notification;
-    [self _syncWindowSizeFromSkyLightIfNeeded];
-    [self _sampleAndUpdateUIForce:YES];
-}
+#pragma mark - Sampling & Timer Lifecycle
 
-- (void)_registerThemeNotifications {
-    [[NSDistributedNotificationCenter defaultCenter]
-        addObserver:self
-           selector:@selector(_onDistributedThemeChanged:)
-               name:kPLAppleThemeChangedNotification
-             object:nil];
-    if (_harmonyNotifyToken == -1) {
-        __weak PLAppController *weakSelf = self;
-        notify_register_dispatch("org.edenos.harmony.themeChanged", &_harmonyNotifyToken,
-                                 dispatch_get_main_queue(), ^(int token) {
-                                     (void)token;
-                                     [weakSelf _refreshThemeFromSystemForce:YES];
-                                 });
-    }
-}
-
-- (void)applicationDidFinishLaunching:(NSNotification *)notification {
-    (void)notification;
-    [self _buildMainMenu];
-    [self _buildWindow];
-    [self _registerThemeNotifications];
-
-    /* Prime baseline CPU counters, then take initial sample. */
-    [self.collector collectSnapshot];
-    [self _sampleAndUpdateUIForce:YES];
-
-    [self.window center];
-    [NSApp activateIgnoringOtherApps:YES];
-    [self.window makeKeyAndOrderFront:nil];
-    [self.window makeMainWindow];
-    [self _presentWindowImmediately];
-    if (getenv("PULSE_START_MINIATURIZED") != NULL) {
-        [self.window miniaturize:nil];
-    }
-
-    __weak PLAppController *weakLaunchSelf = self;
-    dispatch_async(dispatch_get_main_queue(), ^{
-        [weakLaunchSelf _refreshThemeFromSystem];
-    });
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(300 * NSEC_PER_MSEC)),
-                   dispatch_get_main_queue(), ^{
-                       [weakLaunchSelf _sampleAndUpdateUI];
-                   });
-
-    self.refreshTimer = [NSTimer scheduledTimerWithTimeInterval:2.0
+- (void)_startRefreshTimer {
+    if (self.refreshTimer) return;
+    self.refreshTimer = [NSTimer scheduledTimerWithTimeInterval:self.refreshInterval
                                                          target:self
-                                                       selector:@selector(refreshNow:)
+                                                       selector:@selector(_onTimerTick:)
                                                        userInfo:nil
                                                         repeats:YES];
 }
 
-- (pl_idle_state_t)_idleStateSnapshot {
-    return _idleState;
+- (void)_stopRefreshTimer {
+    if (self.refreshTimer) {
+        [self.refreshTimer invalidate];
+        self.refreshTimer = nil;
+    }
+}
+
+- (void)_onTimerTick:(NSTimer *)timer {
+    (void)timer;
+    BOOL hasWin = (self.window != nil);
+    BOOL visible = hasWin && [self.window isVisible] && (!NSApp || ![NSApp isHidden]);
+    BOOL mini = hasWin && [self.window isMiniaturized];
+    if (!pl_idle_window_is_drawable(hasWin, visible, mini)) {
+        [self _stopRefreshTimer];
+        _idleState.deferred_refresh = true;
+        _idleState.skipped_redraws++;
+        return;
+    }
+    [self _sampleAndUpdateUIForce:NO];
+}
+
+- (void)_sampleAndUpdateUIForce:(BOOL)forceRefresh {
+    @autoreleasepool {
+        BOOL hasWin = (self.window != nil);
+        BOOL visible = hasWin && [self.window isVisible] && (!NSApp || ![NSApp isHidden]);
+        BOOL mini = hasWin && [self.window isMiniaturized];
+        if (!pl_idle_should_redraw_on_sample(&_idleState, hasWin, visible, mini, forceRefresh)) {
+            [self _stopRefreshTimer];
+            return;
+        }
+        if (pl_idle_should_poll_theme_on_sample(forceRefresh) ||
+            atomic_exchange(&_themeRefreshPending, false)) {
+            [self _refreshThemeIfNeeded];
+        }
+
+        /* Always sample all scopes once per tick for unified graph history and live inspectors */
+        PLSystemSnapshot *snap = [self.collector collectSnapshotForScope:PLMetricScopeAll];
+        if (!snap) return;
+
+        self.latestSnapshot = snap;
+        [self.summaryView pushSampleFromSnapshot:snap];
+        self.summaryView.snapshot = snap;
+        [self.summaryView setNeedsDisplay:YES];
+        if (self.cpuHistoryController) {
+            [self.cpuHistoryController pushSampleFromSnapshot:snap];
+        }
+        [self _updateTableDiffOnly];
+    }
+}
+
+#pragma mark - NSTableViewDataSource & Delegate
+
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)tableView {
+    (void)tableView;
+    return (NSInteger)self.displayedRows.count;
+}
+
+- (id)tableView:(NSTableView *)tableView
+    objectValueForTableColumn:(NSTableColumn *)tableColumn
+                          row:(NSInteger)row {
+    if (row < 0 || (NSUInteger)row >= self.formattedRows.count) return @"";
+    NSInteger colIdx = [[tableView tableColumns] indexOfObject:tableColumn];
+    if (colIdx == NSNotFound) return @"";
+    NSArray<NSString *> *vals = self.formattedRows[(NSUInteger)row];
+    if ((NSUInteger)colIdx >= vals.count) return @"";
+    return vals[(NSUInteger)colIdx];
+}
+
+- (void)tableView:(NSTableView *)tableView
+  willDisplayCell:(id)cell
+   forTableColumn:(NSTableColumn *)tableColumn
+              row:(NSInteger)row {
+    (void)tableColumn;
+    if (![cell isKindOfClass:[NSTextFieldCell class]]) return;
+    NSTextFieldCell *tc = (NSTextFieldCell *)cell;
+    BOOL selected = ([tableView selectedRow] == row);
+    NSColor *selText = self.theme.inactive ? self.theme.primaryText : [NSColor whiteColor];
+    [tc setTextColor:selected ? selText : self.theme.primaryText];
+
+    if ([cell isKindOfClass:[PLProcessNameCell class]]) {
+        PLProcessNameCell *nc = (PLProcessNameCell *)cell;
+        nc.darkMode = self.theme.dark;
+        if (self.activeTab == PLTabNetwork) {
+            nc.iconKind = PLRowIconNetwork;
+        } else if (row >= 0 && (NSUInteger)row < self.displayedRows.count) {
+            PLProcessInfo *p = self.displayedRows[(NSUInteger)row];
+            NSString *lname = [p.name lowercaseString] ?: @"";
+            if ([lname isEqualToString:@"pulse"]) {
+                nc.iconKind = PLRowIconPulse;
+            } else if ([lname isEqualToString:@"dock"] ||
+                       [lname isEqualToString:@"systemuiserver"] ||
+                       [lname isEqualToString:@"skylightserver"] ||
+                       [lname isEqualToString:@"loginwindow"]) {
+                nc.iconKind = PLRowIconSystemUI;
+            } else if ([lname containsString:@"alacritty"] || [lname containsString:@"atlas"] ||
+                       [lname containsString:@"settings"] || [lname containsString:@"filer"] ||
+                       [lname containsString:@"hexfiend"] || [lname containsString:@"installer"]) {
+                nc.iconKind = PLRowIconApp;
+            } else {
+                nc.iconKind = PLRowIconNone;
+            }
+        }
+    }
+}
+
+- (void)tableView:(NSTableView *)tableView sortDescriptorsDidChange:(NSArray<NSSortDescriptor *> *)oldDescriptors {
+    (void)oldDescriptors;
+    NSSortDescriptor *sd = [[tableView sortDescriptors] firstObject];
+    if (sd.key.length > 0) {
+        _sortKeyByTab[self.activeTab] = [sd.key copy];
+        _sortAscByTab[self.activeTab] = sd.ascending;
+        [self _savePreferencesForTab:self.activeTab];
+        [self _updateHeaderSortIndicators];
+        [self _updateTableDiffOnly];
+    }
+}
+
+- (void)tableViewSelectionDidChange:(NSNotification *)notification {
+    (void)notification;
+    NSInteger r = [self.tableView selectedRow];
+    if (r >= 0 && (NSUInteger)r < self.displayedRows.count) {
+        if (self.activeTab == PLTabNetwork) {
+            PLNetworkInterfaceInfo *ni = self.displayedRows[(NSUInteger)r];
+            self.selectedInterface = ni.name;
+        } else {
+            PLProcessInfo *p = self.displayedRows[(NSUInteger)r];
+            self.selectedPID = p.pid;
+        }
+    } else {
+        if (self.activeTab == PLTabNetwork) self.selectedInterface = nil;
+        else self.selectedPID = -1;
+    }
+    [self _updateToolbarButtonStates];
+}
+
+#pragma mark - User Actions (Tabs, Search, Quit/Force Quit, Inspector, CPU History)
+
+- (void)selectTab:(PLTabIndex)tab {
+    if (tab < PLTabCPU || tab > PLTabNetwork) return;
+    self.activeTab = tab;
+    self.tabBar.selectedSegment = tab;
+    [self.tabBar setNeedsDisplay:YES];
+    self.summaryView.activeTab = tab;
+    [self _updateWindowTitle];
+    [self _rebuildColumnsForActiveTab];
+    /* Re-render from current snapshot without pushing extra graph samples or sleeping */
+    [self _updateTableDiffOnly];
+    [self.summaryView setNeedsDisplay:YES];
+}
+
+- (void)onTabChanged:(id)sender {
+    (void)sender;
+    [self selectTab:(PLTabIndex)self.tabBar.selectedSegment];
+}
+
+- (void)onSearchChanged:(id)sender {
+    (void)sender;
+    [self _updateTableDiffOnly];
+}
+
+- (void)controlTextDidChange:(NSNotification *)notification {
+    if ([notification object] == self.searchField) {
+        [self _updateTableDiffOnly];
+    }
+}
+
+- (void)onRefreshNow:(id)sender {
+    (void)sender;
+    [self _sampleAndUpdateUIForce:YES];
+}
+
+- (void)_confirmAndQuitProcess:(PLProcessInfo *)proc forceOnly:(BOOL)forceOnly {
+    if (!proc || proc.pid <= 1 || proc.pid == getpid()) return;
+
+    NSAlert *alert = [[NSAlert alloc] init];
+    if (forceOnly) {
+        alert.messageText = [NSString stringWithFormat:@"Are you sure you want to force quit \"%@\"?",
+                             proc.name ?: @"this process"];
+        alert.informativeText = [NSString stringWithFormat:@"PID %d (%@). Force quitting immediately terminates the process and unsaved data will be lost.",
+                                 (int)proc.pid, proc.username ?: @""];
+        [alert addButtonWithTitle:@"Force Quit"];
+        [alert addButtonWithTitle:@"Cancel"];
+        if ([alert runModal] != NSAlertFirstButtonReturn) return;
+
+        NSString *err = nil;
+        if (![PLMetricsCollector forceTerminateProcess:proc error:&err]) {
+            NSAlert *e = [[NSAlert alloc] init];
+            e.messageText = @"Could not force quit process";
+            e.informativeText = err ?: @"Permission denied or process exited.";
+            [e runModal];
+        } else {
+            [self _sampleAndUpdateUIForce:YES];
+        }
+        return;
+    }
+
+    alert.messageText = [NSString stringWithFormat:@"Are you sure you want to quit \"%@\"?",
+                         proc.name ?: @"this process"];
+    alert.informativeText = [NSString stringWithFormat:@"PID %d (%@). Unsaved changes may be lost.",
+                             (int)proc.pid, proc.username ?: @""];
+    [alert addButtonWithTitle:@"Quit"];
+    [alert addButtonWithTitle:@"Force Quit"];
+    [alert addButtonWithTitle:@"Cancel"];
+    NSModalResponse resp = [alert runModal];
+
+    NSString *err = nil;
+    if (resp == NSAlertFirstButtonReturn) {
+        if (![PLMetricsCollector terminateProcess:proc error:&err]) {
+            NSAlert *e = [[NSAlert alloc] init];
+            e.messageText = @"Could not quit process";
+            e.informativeText = err ?: @"Permission denied or process exited.";
+            [e runModal];
+        } else {
+            [self _sampleAndUpdateUIForce:YES];
+        }
+    } else if (resp == NSAlertSecondButtonReturn) {
+        if (![PLMetricsCollector forceTerminateProcess:proc error:&err]) {
+            NSAlert *e = [[NSAlert alloc] init];
+            e.messageText = @"Could not force quit process";
+            e.informativeText = err ?: @"Permission denied or process exited.";
+            [e runModal];
+        } else {
+            [self _sampleAndUpdateUIForce:YES];
+        }
+    }
+}
+
+- (void)onQuitProcess:(id)sender {
+    (void)sender;
+    [self _confirmAndQuitProcess:[self _selectedProcess] forceOnly:NO];
+}
+
+- (void)onForceQuitProcess:(id)sender {
+    (void)sender;
+    [self _confirmAndQuitProcess:[self _selectedProcess] forceOnly:YES];
+}
+
+- (PLProcessInfo *)_processForPID:(pid_t)pid {
+    for (PLProcessInfo *p in self.latestSnapshot.processes) {
+        if (p.pid == pid) return p;
+    }
+    return nil;
+}
+
+- (NSString *)_parentNameForProcess:(PLProcessInfo *)proc {
+    if (!proc) return nil;
+    PLProcessInfo *parent = [self _processForPID:proc.ppid];
+    return parent ? parent.name : (proc.ppid == 0 ? @"kernel_task" : nil);
+}
+
+- (void)_refreshOpenInspectors {
+    if (self.inspectorsByPID.count == 0) return;
+    for (NSNumber *pidKey in [self.inspectorsByPID allKeys]) {
+        PLInspectorWindowController *ic = self.inspectorsByPID[pidKey];
+        PLProcessInfo *p = [self _processForPID:(pid_t)pidKey.intValue];
+        [ic updateWithProcess:p parentName:[self _parentNameForProcess:p]];
+    }
+}
+
+- (void)_openInspectorForPID:(pid_t)pid {
+    PLProcessInfo *proc = [self _processForPID:pid];
+    if (!proc) return;
+    NSNumber *key = @(pid);
+    PLInspectorWindowController *existing = self.inspectorsByPID[key];
+    if (existing) {
+        [existing updateWithProcess:proc parentName:[self _parentNameForProcess:proc]];
+        [existing showWindow];
+        return;
+    }
+
+    __weak PLAppController *weakSelf = self;
+    PLInspectorWindowController *ic = [[PLInspectorWindowController alloc]
+        initWithProcess:proc
+             parentName:[self _parentNameForProcess:proc]
+                  theme:self.theme];
+    ic.onInspectParentPID = ^(pid_t parentPID) {
+        [weakSelf _openInspectorForPID:parentPID];
+    };
+    ic.onQuitProcess = ^(PLProcessInfo *targetProc) {
+        [weakSelf _confirmAndQuitProcess:targetProc forceOnly:NO];
+    };
+    ic.onWindowClosed = ^(pid_t closedPID) {
+        [weakSelf.inspectorsByPID removeObjectForKey:@(closedPID)];
+    };
+    self.inspectorsByPID[key] = ic;
+    [ic showWindow];
+}
+
+- (void)onInspectProcess:(id)sender {
+    (void)sender;
+    PLProcessInfo *sel = [self _selectedProcess];
+    if (sel) {
+        [self _openInspectorForPID:sel.pid];
+    }
+}
+
+- (void)onShowCPUHistory:(id)sender {
+    (void)sender;
+    if (!self.cpuHistoryController) {
+        NSUInteger cores = self.latestSnapshot.cpuCoreCount ?: 2;
+        self.cpuHistoryController = [[PLCPUHistoryWindowController alloc] initWithCoreCount:cores
+                                                                                      theme:self.theme];
+    }
+    [self.cpuHistoryController showWindow];
+}
+
+- (void)selectFilterAll:(id)sender {
+    (void)sender;
+    self.processFilter = PLFilterAllProcesses;
+    [self _updateWindowTitle];
+    [self _updateTableDiffOnly];
+}
+
+- (void)selectFilterMy:(id)sender {
+    (void)sender;
+    self.processFilter = PLFilterMyProcesses;
+    [self _updateWindowTitle];
+    [self _updateTableDiffOnly];
+}
+
+- (void)selectFilterSystem:(id)sender {
+    (void)sender;
+    self.processFilter = PLFilterSystemProcesses;
+    [self _updateWindowTitle];
+    [self _updateTableDiffOnly];
+}
+
+- (void)setFreq1s:(id)sender {
+    (void)sender;
+    self.refreshInterval = 1.0;
+    [self _stopRefreshTimer];
+    [self _startRefreshTimer];
+}
+
+- (void)setFreq2s:(id)sender {
+    (void)sender;
+    self.refreshInterval = 2.0;
+    [self _stopRefreshTimer];
+    [self _startRefreshTimer];
+}
+
+- (void)setFreq5s:(id)sender {
+    (void)sender;
+    self.refreshInterval = 5.0;
+    [self _stopRefreshTimer];
+    [self _startRefreshTimer];
+}
+
+- (void)onActionsMenu:(id)sender {
+    (void)sender;
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Actions"];
+    PLProcessInfo *sel = [self _selectedProcess];
+    BOOL canQuit = (sel != nil && sel.pid > 1 && sel.pid != getpid());
+
+    NSMenuItem *qItem = [menu addItemWithTitle:@"Quit Process..."
+                                        action:canQuit ? @selector(onQuitProcess:) : NULL
+                                 keyEquivalent:@""];
+    [qItem setTarget:self];
+    NSMenuItem *fqItem = [menu addItemWithTitle:@"Force Quit Process..."
+                                         action:canQuit ? @selector(onForceQuitProcess:) : NULL
+                                  keyEquivalent:@""];
+    [fqItem setTarget:self];
+    NSMenuItem *iItem = [menu addItemWithTitle:@"Inspect Process"
+                                        action:sel ? @selector(onInspectProcess:) : NULL
+                                 keyEquivalent:@""];
+    [iItem setTarget:self];
+
+    [menu addItem:[NSMenuItem separatorItem]];
+    NSMenuItem *fAll = [menu addItemWithTitle:@"All Processes" action:@selector(selectFilterAll:) keyEquivalent:@""];
+    [fAll setTarget:self];
+    [fAll setState:(self.processFilter == PLFilterAllProcesses) ? NSControlStateValueOn : NSControlStateValueOff];
+    NSMenuItem *fMy = [menu addItemWithTitle:@"My Processes" action:@selector(selectFilterMy:) keyEquivalent:@""];
+    [fMy setTarget:self];
+    [fMy setState:(self.processFilter == PLFilterMyProcesses) ? NSControlStateValueOn : NSControlStateValueOff];
+    NSMenuItem *fSys = [menu addItemWithTitle:@"System Processes" action:@selector(selectFilterSystem:) keyEquivalent:@""];
+    [fSys setTarget:self];
+    [fSys setState:(self.processFilter == PLFilterSystemProcesses) ? NSControlStateValueOn : NSControlStateValueOff];
+
+    [menu addItem:[NSMenuItem separatorItem]];
+    NSMenuItem *r1 = [menu addItemWithTitle:@"Update Often (1 s)" action:@selector(setFreq1s:) keyEquivalent:@""];
+    [r1 setTarget:self];
+    [r1 setState:(self.refreshInterval <= 1.1) ? NSControlStateValueOn : NSControlStateValueOff];
+    NSMenuItem *r2 = [menu addItemWithTitle:@"Update Normal (2 s)" action:@selector(setFreq2s:) keyEquivalent:@""];
+    [r2 setTarget:self];
+    [r2 setState:(self.refreshInterval > 1.1 && self.refreshInterval < 3.0) ? NSControlStateValueOn : NSControlStateValueOff];
+    NSMenuItem *r5 = [menu addItemWithTitle:@"Update Less Often (5 s)" action:@selector(setFreq5s:) keyEquivalent:@""];
+    [r5 setTarget:self];
+    [r5 setState:(self.refreshInterval >= 3.0) ? NSControlStateValueOn : NSControlStateValueOff];
+
+    [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0.0, -4.0) inView:self.actionsButton];
+}
+
+#pragma mark - NSWindowDelegate & NSApplicationDelegate
+
+- (void)windowDidResize:(NSNotification *)notification {
+    (void)notification;
+    [self _layoutSubviews];
+}
+
+- (void)windowDidBecomeKey:(NSNotification *)notification {
+    (void)notification;
+    [self _refreshThemeIfNeeded];
+    BOOL hasWin = (self.window != nil);
+    BOOL visible = hasWin && [self.window isVisible];
+    BOOL mini = hasWin && [self.window isMiniaturized];
+    if (pl_idle_window_is_drawable(hasWin, visible, mini)) {
+        [self _startRefreshTimer];
+        if (pl_idle_consume_deferred_on_reveal(&_idleState, hasWin, visible, mini)) {
+            [self _sampleAndUpdateUIForce:YES];
+        }
+    }
+}
+
+- (void)windowDidResignKey:(NSNotification *)notification {
+    (void)notification;
+    [self _refreshThemeIfNeeded];
+}
+
+- (void)windowDidMiniaturize:(NSNotification *)notification {
+    (void)notification;
+    [self _stopRefreshTimer];
+    _idleState.deferred_refresh = true;
+}
+
+- (void)windowDidDeminiaturize:(NSNotification *)notification {
+    (void)notification;
+    [self _startRefreshTimer];
+    [self _sampleAndUpdateUIForce:YES];
+}
+
+- (void)windowWillClose:(NSNotification *)notification {
+    (void)notification;
+    [self _stopRefreshTimer];
+}
+
+- (void)applicationDidHide:(NSNotification *)notification {
+    (void)notification;
+    [self _stopRefreshTimer];
+    _idleState.deferred_refresh = true;
+}
+
+- (void)applicationDidUnhide:(NSNotification *)notification {
+    (void)notification;
+    [self _startRefreshTimer];
+    [self _sampleAndUpdateUIForce:YES];
+}
+
+- (void)_scheduleCoalescedThemeRefresh {
+    if (atomic_exchange(&_themeRefreshPending, true)) {
+        return; /* already queued for this theme change */
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        atomic_store(&self->_themeRefreshPending, false);
+        [PLTheme invalidateThemeCache];
+        [self _refreshThemeIfNeeded];
+    });
+}
+
+- (void)_onSystemThemeChanged:(NSNotification *)notification {
+    (void)notification;
+    [self _scheduleCoalescedThemeRefresh];
+}
+
+- (void)applicationDidFinishLaunching:(NSNotification *)notification {
+    (void)notification;
+    [self _setupMainMenu];
+    [self _buildWindow];
+
+    [[NSDistributedNotificationCenter defaultCenter]
+        addObserver:self
+           selector:@selector(_onSystemThemeChanged:)
+               name:@"AppleInterfaceThemeChangedNotification"
+             object:nil];
+
+    __weak PLAppController *weakSelf = self;
+    int token = -1;
+    uint32_t st = notify_register_dispatch(
+        "org.edenos.harmony.themeChanged", &token, dispatch_get_main_queue(), ^(int t) {
+            (void)t;
+            [weakSelf _scheduleCoalescedThemeRefresh];
+        });
+    if (st == NOTIFY_STATUS_OK) {
+        _harmonyNotifyToken = token;
+    }
+
+    /* Initial baseline snapshot without blocking main thread with usleep */
+    [self _sampleAndUpdateUIForce:YES];
+    if (self.initialSelectRow >= 0 &&
+        (NSUInteger)self.initialSelectRow < self.displayedRowKeys.count) {
+        [self.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)self.initialSelectRow]
+                    byExtendingSelection:NO];
+        self.initialSelectRow = -1;
+        [self _updateToolbarButtonStates];
+    }
+    if (self.forcedInactive) {
+        [self.window orderFrontRegardless];
+    } else {
+        [self.window makeKeyAndOrderFront:nil];
+        [NSApp activateIgnoringOtherApps:YES];
+    }
+    [self _startRefreshTimer];
 }
 
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender {
@@ -1645,463 +1612,290 @@ typedef CGFloat (*PLScreenHeightImp)(id, SEL);
 
 @end
 
-/* ---- Deterministic Headless Self-Test ---- */
-
-static BOOL PLViewInsideSuperview(NSView *v) {
-    if (!v || ![v superview])
-        return NO;
-    NSRect f = [v frame];
-    NSRect sb = [[v superview] bounds];
-    return (f.size.width > 0.0 && f.size.height > 0.0 && NSMinX(f) >= -0.5 && NSMinY(f) >= -0.5 &&
-            NSMaxX(f) <= sb.size.width + 0.5 && NSMaxY(f) <= sb.size.height + 0.5);
-}
-
-static BOOL PLVerifyProcessesLayout(PLAppController *ctrl) {
-    if (!ctrl || !ctrl.processScrollView || !ctrl.processListView)
-        return NO;
-    if ([ctrl.processScrollView documentView] != ctrl.processListView)
-        return NO;
-    if (![ctrl.processListView isFlipped])
-        return NO;
-    NSClipView *clip = [ctrl.processScrollView contentView];
-    CGFloat clipW = clip ? clip.bounds.size.width : 0.0;
-    CGFloat docW = ctrl.processListView.frame.size.width;
-    if (docW < 320.0 || docW + 0.5 < clipW)
-        return NO;
-    PLProcessColumns cols = PLComputeProcessColumns(docW);
-    CGFloat scrollerW = 16.0;
-    NSScroller *vs = [ctrl.processScrollView verticalScroller];
-    if (vs && vs.frame.size.width > scrollerW)
-        scrollerW = vs.frame.size.width;
-    if (cols.memX + cols.memW > docW - scrollerW - HM_SPACING_SM_PT + 0.5)
-        return NO;
-    if (!PLViewInsideSuperview(ctrl.tableHeaderView))
-        return NO;
-    if (!PLViewInsideSuperview(ctrl.endProcessButton))
-        return NO;
-    if (!PLViewInsideSuperview(ctrl.refreshButton))
-        return NO;
-    if (!PLViewInsideSuperview(ctrl.processScrollView))
-        return NO;
-    return YES;
-}
-
-static double PLLinearChannel(double c) {
-    return (c <= 0.03928) ? (c / 12.92) : pow((c + 0.055) / 1.055, 2.4);
-}
-
-static double PLRelativeLuminance(double r, double g, double b) {
-    return 0.2126 * PLLinearChannel(r) + 0.7152 * PLLinearChannel(g) + 0.0722 * PLLinearChannel(b);
-}
-
-static double PLContrastRatioRGB(double r1, double g1, double b1, double r2, double g2, double b2) {
-    double l1 = PLRelativeLuminance(r1, g1, b1);
-    double l2 = PLRelativeLuminance(r2, g2, b2);
-    if (l1 < l2) {
-        double tmp = l1;
-        l1 = l2;
-        l2 = tmp;
-    }
-    return (l1 + 0.05) / (l2 + 0.05);
-}
-
-static BOOL PLVerifySelectedRowContrast(PLAppController *ctrl, double *outLightCR,
-                                        double *outDarkCR) {
-    if (!ctrl || !ctrl.processListView || ctrl.processListView.rows.count == 0)
-        return NO;
-    PLTheme *savedTheme = ctrl.theme;
-    pid_t savedSel = ctrl.processListView.selectedPID;
-    ctrl.processListView.selectedPID = ctrl.processListView.rows[0].pid;
-
-    BOOL ok = YES;
-    double lightMinCR = 0.0;
-    double darkMinCR = 0.0;
-    NSRect docF = [ctrl.processListView frame];
-    NSInteger bmpW = (NSInteger)MIN(1200.0, MAX(320.0, floor(docF.size.width)));
-    NSInteger bmpH = (NSInteger)MAX(64.0, kPLRowHeightPt * 2.0);
-    PLProcessColumns cols = PLComputeProcessColumns((CGFloat)bmpW);
-
-    for (int pass = 0; pass < 2; pass++) {
-        PLTheme *t = [PLTheme themeForDark:(pass == 1)];
-        ctrl.processListView.theme = t;
-        BOOL opaqueSel = ([t.rowSelectedBg alphaComponent] >= 0.99);
-
-        NSBitmapImageRep *rep =
-            [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
-                                                    pixelsWide:bmpW
-                                                    pixelsHigh:bmpH
-                                                 bitsPerSample:8
-                                               samplesPerPixel:4
-                                                      hasAlpha:YES
-                                                      isPlanar:NO
-                                                colorSpaceName:NSCalibratedRGBColorSpace
-                                                   bytesPerRow:bmpW * 4
-                                                  bitsPerPixel:32];
-        double minCR = 0.0;
-        if (rep) {
-            NSGraphicsContext *prevCtx = [NSGraphicsContext currentContext];
-            NSGraphicsContext *ctx = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
-            if (ctx) {
-                [NSGraphicsContext setCurrentContext:ctx];
-                [ctrl.processListView drawRect:NSMakeRect(0, 0, (CGFloat)bmpW, (CGFloat)bmpH)];
-                [ctx flushGraphics];
-                [NSGraphicsContext setCurrentContext:prevCtx];
-
-                const unsigned char *px = [rep bitmapData];
-                if (px) {
-                    NSInteger sx =
-                        MIN(bmpW - 4, MAX(4, (NSInteger)floor(cols.nameX + cols.nameW - 4.0)));
-                    NSInteger sy = (NSInteger)floor(kPLRowHeightPt * 0.5);
-                    const unsigned char *bg = px + (sy * bmpW + sx) * 4;
-                    double bgR = (double)bg[0] / 255.0;
-                    double bgG = (double)bg[1] / 255.0;
-                    double bgB = (double)bg[2] / 255.0;
-                    /* If translucent fill was written via NSRectFill Copy, un-premultiply RGB
-                       or fall back to raw color RGB to measure actual opaque-surface contrast. */
-                    if (!opaqueSel) {
-                        NSColor *rgb =
-                            [t.rowSelectedBg colorUsingColorSpaceName:NSCalibratedRGBColorSpace];
-                        if (rgb) {
-                            bgR = [rgb redComponent];
-                            bgG = [rgb greenComponent];
-                            bgB = [rgb blueComponent];
-                        }
-                    }
-                    NSColor *pCol =
-                        [t.primaryText colorUsingColorSpaceName:NSCalibratedRGBColorSpace];
-                    NSColor *sCol =
-                        [t.secondaryText colorUsingColorSpaceName:NSCalibratedRGBColorSpace];
-                    double pCR = PLContrastRatioRGB(bgR, bgG, bgB, [pCol redComponent],
-                                                    [pCol greenComponent], [pCol blueComponent]);
-                    double sCR = PLContrastRatioRGB(bgR, bgG, bgB, [sCol redComponent],
-                                                    [sCol greenComponent], [sCol blueComponent]);
-                    minCR = MIN(pCR, sCR);
-                }
-            }
-        }
-        if (pass == 0)
-            lightMinCR = minCR;
-        else
-            darkMinCR = minCR;
-        if (!opaqueSel || minCR < 4.5)
-            ok = NO;
-    }
-
-    ctrl.processListView.selectedPID = savedSel;
-    ctrl.processListView.theme = savedTheme;
-    if (outLightCR)
-        *outLightCR = lightMinCR;
-    if (outDarkCR)
-        *outDarkCR = darkMinCR;
-    return ok;
-}
-
-static BOOL PLVerifyNoResizeOcclusion(PLAppController *ctrl, CGFloat expectedWinW) {
-    if (!PLVerifyProcessesLayout(ctrl))
-        return NO;
-    NSView *content = [ctrl.window contentView];
-    if (!content)
-        return NO;
-    /* Inactive Overview tab must be detached so no hidden sibling can occlude Processes. */
-    if ([ctrl.overviewView superview] != nil)
-        return NO;
-    if ([ctrl.processesContainer superview] != content)
-        return NO;
-    if ([content subviews].count != 2)
-        return NO;
-
-    NSRect cb = [content bounds];
-    if (fabs(cb.size.width - expectedWinW) > 4.0)
-        return NO;
-    NSRect pcFrame = [ctrl.processesContainer frame];
-    if (fabs(pcFrame.size.width - cb.size.width) > 1.0)
-        return NO;
-
-    CGFloat expectedListW = MAX(320.0, cb.size.width - HM_SPACING_LG_PT * 2.0);
-    NSRect hdrFrame = [ctrl.tableHeaderView frame];
-    NSRect svFrame = [ctrl.processScrollView frame];
-    if (fabs(hdrFrame.size.width - expectedListW) > 1.0 ||
-        fabs(svFrame.size.width - expectedListW) > 1.0)
-        return NO;
-
-    NSClipView *clip = [ctrl.processScrollView contentView];
-    if (!clip)
-        return NO;
-    NSRect cf = [clip frame];
-    NSRect clipB = [clip bounds];
-    if (fabs(cf.size.width - clipB.size.width) > 1.0 ||
-        fabs(cf.size.height - clipB.size.height) > 1.0)
-        return NO;
-    if (fabs(clipB.origin.x) > 0.5)
-        return NO;
-    NSRect docF = [ctrl.processListView frame];
-    if (fabs(docF.size.width - clipB.size.width) > 1.0)
-        return NO;
-    if (ctrl.processListView.rows.count > 0 && docF.size.height + 0.5 < clipB.size.height)
-        return NO;
-
-    /* Offscreen repaint verification: draw processListView at resized bounds and confirm
-       the pre-resize left/top region (rows 1..14, PID/Name columns) paints non-blank pixels. */
-    NSInteger bmpW = (NSInteger)MIN(1200.0, MAX(320.0, floor(docF.size.width)));
-    NSInteger bmpH = (NSInteger)MIN(420.0, MAX(120.0, floor(clipB.size.height)));
-    NSBitmapImageRep *rep =
-        [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
-                                                pixelsWide:bmpW
-                                                pixelsHigh:bmpH
-                                             bitsPerSample:8
-                                           samplesPerPixel:4
-                                                  hasAlpha:YES
-                                                  isPlanar:NO
-                                            colorSpaceName:NSCalibratedRGBColorSpace
-                                               bytesPerRow:bmpW * 4
-                                              bitsPerPixel:32];
-    if (!rep)
-        return NO;
-    NSGraphicsContext *prevCtx = [NSGraphicsContext currentContext];
-    NSGraphicsContext *ctx = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
-    if (!ctx)
-        return NO;
-    [NSGraphicsContext setCurrentContext:ctx];
-    [ctrl.processListView drawRect:NSMakeRect(0, 0, (CGFloat)bmpW, (CGFloat)bmpH)];
-    [ctx flushGraphics];
-    [NSGraphicsContext setCurrentContext:prevCtx];
-
-    const unsigned char *px = [rep bitmapData];
-    if (!px)
-        return NO;
-    /* Sample pixel variance in the left/top region (x in [10..340], y in [0..bmpH-1]). */
-    unsigned char r0 = px[0], g0 = px[1], b0 = px[2];
-    NSUInteger diffPixels = 0;
-    NSInteger sampleMaxX = MIN(bmpW, 340);
-    for (NSInteger y = 0; y < bmpH; y += 2) {
-        const unsigned char *row = px + y * (bmpW * 4);
-        for (NSInteger x = 10; x < sampleMaxX; x += 2) {
-            const unsigned char *p = row + x * 4;
-            int dr = (int)p[0] - (int)r0;
-            int dg = (int)p[1] - (int)g0;
-            int db = (int)p[2] - (int)b0;
-            if (dr * dr + dg * dg + db * db > 200) {
-                diffPixels++;
-            }
-        }
-    }
-    return (diffPixels >= 40);
-}
-
-static void PLBurnBriefCPU(void) {
-    /* Deterministic ~45ms user-space work so self-PID delta CPU % is measurably > 0. */
-    struct timeval t0, t1;
-    gettimeofday(&t0, NULL);
-    volatile uint64_t acc = 0;
-    for (;;) {
-        for (int i = 0; i < 200000; i++) {
-            acc = (acc * 1103515245ULL + (uint64_t)i + 12345ULL);
-        }
-        gettimeofday(&t1, NULL);
-        int64_t elapsedUs = ((int64_t)t1.tv_sec - (int64_t)t0.tv_sec) * 1000000LL +
-                            ((int64_t)t1.tv_usec - (int64_t)t0.tv_usec);
-        if (elapsedUs >= 45000LL) {
-            break;
-        }
-    }
-    (void)acc;
-}
-
-static BOOL PLVerifyLiveThemeSwitch(PLAppController *ctrl, uint32_t *outNotifyRc) {
-    if (!ctrl || !ctrl.window)
-        return NO;
-    NSString *tmpPlist =
-        [NSString stringWithFormat:@"/tmp/pulse-theme-selftest-%d.plist", (int)getpid()];
-    NSFileManager *fm = [NSFileManager defaultManager];
-    [fm removeItemAtPath:tmpPlist error:nil];
-
-    /* Start in Light Mode with window unfocused; register Darwin themeChanged notification. */
-    [@{} writeToFile:tmpPlist atomically:YES];
-    [PLTheme setTestGlobalPrefsPath:tmpPlist];
-    [ctrl _registerThemeNotifications];
-    ctrl.theme = [PLTheme themeForDark:NO];
-    [ctrl _applyThemeNow];
-    NSUInteger flushBeforeDark = ctrl.themeFlushCount;
-
-    /* Live Light -> Dark without focusing window. */
-    [@{@"AppleInterfaceStyle" : @"Dark"} writeToFile:tmpPlist atomically:YES];
-    uint32_t postDark = notify_post("org.edenos.harmony.themeChanged");
-    if (outNotifyRc)
-        *outNotifyRc = postDark;
-    if (postDark != NOTIFY_STATUS_OK) {
-        [ctrl _onDistributedThemeChanged:nil];
-    }
-    for (int i = 0; i < 20 && !ctrl.theme.dark; i++) {
-        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, false);
-    }
-    NSString *darkAppName = [[ctrl.window appearance] name] ?: @"";
-    BOOL switchedToDark =
-        (ctrl.theme.dark && ctrl.overviewView.theme.dark && ctrl.processListView.theme.dark &&
-         ctrl.tableHeaderView.theme.dark && ctrl.themeFlushCount > flushBeforeDark &&
-         [darkAppName rangeOfString:@"Dark" options:NSCaseInsensitiveSearch].location !=
-             NSNotFound);
-
-    /* Live Dark -> Light without focusing window. */
-    NSUInteger flushBeforeLight = ctrl.themeFlushCount;
-    [@{} writeToFile:tmpPlist atomically:YES];
-    uint32_t postLight = notify_post("org.edenos.harmony.themeChanged");
-    if (postLight != NOTIFY_STATUS_OK) {
-        [ctrl _onDistributedThemeChanged:nil];
-    }
-    for (int i = 0; i < 20 && ctrl.theme.dark; i++) {
-        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, false);
-    }
-    BOOL switchedToLight =
-        (!ctrl.theme.dark && !ctrl.overviewView.theme.dark && !ctrl.processListView.theme.dark &&
-         !ctrl.tableHeaderView.theme.dark && ctrl.themeFlushCount > flushBeforeLight);
-
-    [PLTheme setTestGlobalPrefsPath:nil];
-    [fm removeItemAtPath:tmpPlist error:nil];
-    return (switchedToDark && switchedToLight);
-}
+#pragma mark - Self-Test
 
 static int PLRunSelfTest(void) {
     @autoreleasepool {
+        @try {
         int fails = 0;
         PLMetricsCollector *collector = [[PLMetricsCollector alloc] init];
-        (void)[collector collectSnapshot];
-        PLBurnBriefCPU();
-        PLSystemSnapshot *snap = [collector collectSnapshot];
+        PLSystemSnapshot *snap1 = [collector collectSnapshotForScope:PLMetricScopeAll];
+        usleep(120000);
+        PLSystemSnapshot *snap = [collector collectSnapshotForScope:PLMetricScopeAll];
+        (void)snap1;
 
-        int cpuOk = (snap.cpuOK && snap.cpuCoreCount >= 1) ? 1 : 0;
+        int cpuOk = snap.cpuOK ? 1 : 0;
         int memOk = (snap.memOK && snap.memTotalBytes > 0) ? 1 : 0;
-        NSUInteger procCount = snap.processes.count;
         int diskOk = (snap.diskOK && snap.diskTotalBytes > 0) ? 1 : 0;
-        int uptimeOk = snap.uptimeOK ? 1 : 0;
+        int netOk = snap.netOK ? 1 : 0;
+        int procsCount = (int)snap.processes.count;
+        int procMetricsOk = (procsCount >= 5 && snap.totalThreadCount >= (NSUInteger)procsCount) ? 1 : 0;
 
-        pid_t selfPid = getpid();
-        double selfCpu = 0.0;
-        uint64_t selfRss = 0;
-        NSUInteger nonZeroRssCount = 0;
-        for (PLProcessInfo *p in snap.processes) {
-            if (p.rssBytes > 0) {
-                nonZeroRssCount++;
-            }
-            if (p.pid == selfPid) {
-                selfCpu = p.cpuPercent;
-                selfRss = p.rssBytes;
+        /* Root process memory check when running as non-root user (e.g. eden) */
+        int rootProcMemOk = 1;
+        if (geteuid() != 0) {
+            rootProcMemOk = 0;
+            for (PLProcessInfo *p in snap.processes) {
+                if (p.uid == 0 && p.pid > 0 && (p.hasTaskInfo || p.hasRusage) &&
+                    (p.rssBytes > 0 || p.physFootprintBytes > 0)) {
+                    rootProcMemOk = 1;
+                    break;
+                }
             }
         }
-        int procMetricsOk = (selfCpu > 0.0 && selfRss > 0 && nonZeroRssCount >= 1) ? 1 : 0;
 
-        PLTheme *light = [PLTheme themeForDark:NO];
-        PLTheme *dark = [PLTheme themeForDark:YES];
-        int themeOk = (light && dark && !light.dark && dark.dark && light.accent && dark.accent &&
-                       hm_clamp_scale(2.0) == 2.0 && hm_pixel_align(12.3, 2.0) == 12.5)
-                          ? 1
-                          : 0;
+        /* Verify Quit & Force Quit guardrails on PID 1 and self */
+        NSString *err = nil;
+        BOOL guardOk = ![PLMetricsCollector terminateProcessWithPID:1 error:&err] &&
+                       ![PLMetricsCollector forceTerminateProcessWithPID:getpid() error:&err];
 
-        (void)[NSApplication sharedApplication];
+        [NSApplication sharedApplication];
         PLAppController *ctrl = [[PLAppController alloc] init];
+        ctrl.disablePersistence = YES;
         [ctrl _buildWindow];
         ctrl.latestSnapshot = snap;
-        [ctrl _switchToTab:1];
-        BOOL layoutOk = PLVerifyProcessesLayout(ctrl);
-        BOOL noOcclusionOk = PLVerifyNoResizeOcclusion(ctrl, 880.0);
-        NSNotification *resizeNote =
-            [NSNotification notificationWithName:NSWindowDidResizeNotification object:ctrl.window];
-        if (layoutOk) {
-            [ctrl.window setFrame:NSMakeRect(100, 90, 720, 500) display:NO];
-            [ctrl windowDidResize:resizeNote];
-            layoutOk = PLVerifyProcessesLayout(ctrl);
-            noOcclusionOk = noOcclusionOk && PLVerifyNoResizeOcclusion(ctrl, 720.0);
-        }
-        if (layoutOk) {
-            [ctrl.window setFrame:NSMakeRect(100, 90, 1100, 700) display:NO];
-            [ctrl windowDidResize:resizeNote];
-            layoutOk = PLVerifyProcessesLayout(ctrl);
-            noOcclusionOk = noOcclusionOk && PLVerifyNoResizeOcclusion(ctrl, 1100.0);
-        }
-        if (layoutOk) {
-            [ctrl refreshNow:nil];
-            noOcclusionOk = noOcclusionOk && PLVerifyNoResizeOcclusion(ctrl, 1100.0);
-        }
-        double lightSelCR = 0.0;
-        double darkSelCR = 0.0;
-        int selContrastOk = PLVerifySelectedRowContrast(ctrl, &lightSelCR, &darkSelCR) ? 1 : 0;
-        uint32_t themeNotifyRc = 0;
-        int liveThemeOk = PLVerifyLiveThemeSwitch(ctrl, &themeNotifyRc) ? 1 : 0;
+        [ctrl.summaryView pushSampleFromSnapshot:snap];
+        ctrl.summaryView.snapshot = snap;
+        [ctrl.window orderFrontRegardless];
 
-        /* Verify hidden/miniaturized periodic ticks skip sampling/redraws and latch deferred. */
-        [ctrl.window orderOut:nil];
-        pl_idle_state_t preIdle = [ctrl _idleStateSnapshot];
-        for (int i = 0; i < 6; i++) {
-            [ctrl _sampleAndUpdateUI];
+        int fiveTabsOk = 1;
+        for (int t = PLTabCPU; t <= PLTabNetwork; t++) {
+            [ctrl selectTab:(PLTabIndex)t];
+            if (ctrl.tableView.numberOfColumns < 4) fiveTabsOk = 0;
+            if (t != PLTabNetwork && ctrl.displayedRows.count < 5) fiveTabsOk = 0;
+            if (t == PLTabNetwork && snap.netOK && ctrl.displayedRows.count == 0) fiveTabsOk = 0;
         }
-        pl_idle_state_t postIdle = [ctrl _idleStateSnapshot];
-        int hiddenMiniIdleOk =
-            (postIdle.skipped_redraws == preIdle.skipped_redraws + 6 &&
-             postIdle.performed_redraws == preIdle.performed_redraws && postIdle.deferred_refresh)
-                ? 1
-                : 0;
 
-        [ctrl.window setDelegate:nil];
-        [ctrl.window orderOut:nil];
-        int procsLayoutOk = layoutOk ? 1 : 0;
-        int resizeNoOcclusionOk = noOcclusionOk ? 1 : 0;
+        /* Sorting check via real sortDescriptorsDidChange: on CPU tab */
+        [ctrl selectTab:PLTabCPU];
+        [ctrl.tableView setSortDescriptors:@[ [NSSortDescriptor sortDescriptorWithKey:@"pid" ascending:YES] ]];
+        int sortOk = 1;
+        for (NSUInteger i = 1; i < ctrl.displayedRows.count; i++) {
+            PLProcessInfo *a = ctrl.displayedRows[i - 1];
+            PLProcessInfo *b = ctrl.displayedRows[i];
+            if (a.pid > b.pid) { sortOk = 0; break; }
+        }
+
+        /* Real mouse drag on table header divider: must resize column AND NOT change sort */
+        NSTableHeaderView *hdr = [ctrl.tableView headerView];
+        NSTableColumn *col0 = [ctrl.tableView tableColumns].firstObject;
+        CGFloat origW = col0.width;
+        NSString *sortBeforeDrag = ctrl.tableView.sortDescriptors.firstObject.key;
+        BOOL ascBeforeDrag = ctrl.tableView.sortDescriptors.firstObject.ascending;
+        NSRect col0Hdr = [hdr headerRectOfColumn:0];
+        NSPoint startPt = [hdr convertPoint:NSMakePoint(NSMaxX(col0Hdr), NSMidY(col0Hdr)) toView:nil];
+        NSPoint dragPt = NSMakePoint(startPt.x + 42.0, startPt.y);
+        NSEvent *downEv = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown
+                                             location:startPt
+                                        modifierFlags:0
+                                            timestamp:1.0
+                                         windowNumber:ctrl.window.windowNumber
+                                              context:nil
+                                          eventNumber:1
+                                           clickCount:1
+                                             pressure:1.0];
+        NSEvent *dragEv = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDragged
+                                             location:dragPt
+                                        modifierFlags:0
+                                            timestamp:1.05
+                                         windowNumber:ctrl.window.windowNumber
+                                              context:nil
+                                          eventNumber:2
+                                           clickCount:1
+                                             pressure:1.0];
+        NSEvent *upEv = [NSEvent mouseEventWithType:NSEventTypeLeftMouseUp
+                                           location:dragPt
+                                      modifierFlags:0
+                                          timestamp:1.1
+                                       windowNumber:ctrl.window.windowNumber
+                                            context:nil
+                                        eventNumber:3
+                                         clickCount:1
+                                           pressure:0.0];
+        [NSApp postEvent:upEv atStart:YES];
+        [NSApp postEvent:dragEv atStart:YES];
+        [hdr mouseDown:downEv];
+        BOOL sortUnchanged = [ctrl.tableView.sortDescriptors.firstObject.key isEqualToString:sortBeforeDrag] &&
+                             (ctrl.tableView.sortDescriptors.firstObject.ascending == ascBeforeDrag);
+        int colResizeOk = (fabs(col0.width - (origW + 42.0)) < 4.0 && sortUnchanged) ? 1 : 0;
+
+        /* Hidden timer stop check */
+        [ctrl _startRefreshTimer];
+        BOOL timerWasRunning = (ctrl.refreshTimer != nil);
+        [ctrl applicationDidHide:[NSNotification notificationWithName:NSApplicationDidHideNotification
+                                                               object:NSApp]];
+        int hiddenTimerStoppedOk = (timerWasRunning && ctrl.refreshTimer == nil) ? 1 : 0;
+
+        /* Live theme switch check using real distributed notification + main run loop */
+        [[NSDistributedNotificationCenter defaultCenter]
+            addObserver:ctrl
+               selector:@selector(_onSystemThemeChanged:)
+                   name:@"AppleInterfaceThemeChangedNotification"
+                 object:nil];
+        NSString *tmpPlist =
+            [NSTemporaryDirectory() stringByAppendingPathComponent:@"pulse-selftest-prefs.plist"];
+        [@{@"AppleInterfaceStyle" : @"Dark"} writeToFile:tmpPlist atomically:YES];
+        [PLTheme setTestGlobalPrefsPath:tmpPlist];
+        [[NSDistributedNotificationCenter defaultCenter]
+            postNotificationName:@"AppleInterfaceThemeChangedNotification"
+                          object:nil
+                        userInfo:nil
+              deliverImmediately:YES];
+        [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.35]];
+        BOOL darkSwitched = ctrl.theme.dark;
+
+        [@{@"AppleInterfaceStyle" : @"Light"} writeToFile:tmpPlist atomically:YES];
+        [[NSDistributedNotificationCenter defaultCenter]
+            postNotificationName:@"AppleInterfaceThemeChangedNotification"
+                          object:nil
+                        userInfo:nil
+              deliverImmediately:YES];
+        [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.35]];
+        BOOL lightSwitched = !ctrl.theme.dark;
+        [[NSDistributedNotificationCenter defaultCenter] removeObserver:ctrl];
+        [[NSFileManager defaultManager] removeItemAtPath:tmpPlist error:nil];
+        [PLTheme setTestGlobalPrefsPath:nil];
+        int themeOk = (darkSwitched && lightSwitched) ? 1 : 0;
+
+        /* Real geometric layout & no-occlusion checks at default and minimum window size */
+        [ctrl.window setFrame:NSMakeRect(100, 100, kPLDefaultW, kPLDefaultH) display:YES];
+        NSRect tbF = ctrl.toolbarView.frame;
+        NSRect svF = ctrl.scrollView.frame;
+        NSRect sumF = ctrl.summaryView.frame;
+        NSRect cbF = ctrl.window.contentView.bounds;
+        int layoutOk = (tbF.size.height >= 40.0 && svF.size.height >= 100.0 && sumF.size.height >= 80.0 &&
+                        !NSIntersectsRect(tbF, svF) && !NSIntersectsRect(svF, sumF) &&
+                        !NSIntersectsRect(tbF, sumF) &&
+                        NSContainsRect(cbF, tbF) && NSContainsRect(cbF, svF) && NSContainsRect(cbF, sumF)) ? 1 : 0;
+
+        [ctrl.window setFrame:NSMakeRect(100, 100, kPLMinW, kPLMinH) display:YES];
+        NSRect tbMin = ctrl.toolbarView.frame;
+        NSRect svMin = ctrl.scrollView.frame;
+        NSRect sumMin = ctrl.summaryView.frame;
+        NSRect qBtnF = ctrl.quitButton.frame;
+        NSRect tabF = ctrl.tabBar.frame;
+        NSRect sfF = ctrl.searchField.frame;
+        int resizeNoOcclusionOk = (!NSIntersectsRect(tbMin, svMin) && !NSIntersectsRect(svMin, sumMin) &&
+                                   !NSIntersectsRect(qBtnF, tabF) && !NSIntersectsRect(tabF, sfF) &&
+                                   svMin.size.height >= 120.0 && sfF.size.width >= 100.0) ? 1 : 0;
+
+        /* Real WCAG contrast ratio check for selected row (Active & Inactive, Light & Dark >= 4.5:1) */
+        PLTheme *lt = [PLTheme themeForDark:NO inactive:NO];
+        PLTheme *dt = [PLTheme themeForDark:YES inactive:NO];
+        PLTheme *ltInact = [PLTheme themeForDark:NO inactive:YES];
+        PLTheme *dtInact = [PLTheme themeForDark:YES inactive:YES];
+        double crLight = PLContrastRatio(lt.rowSelectedBg, [NSColor whiteColor]);
+        double crDark = PLContrastRatio(dt.rowSelectedBg, [NSColor whiteColor]);
+        double crLightInact = PLContrastRatio(ltInact.rowSelectedBg, ltInact.primaryText);
+        double crDarkInact = PLContrastRatio(dtInact.rowSelectedBg, dtInact.primaryText);
+        int contrastOk = (crLight >= 4.5 && crDark >= 4.5 &&
+                          crLightInact >= 4.5 && crDarkInact >= 4.5) ? 1 : 0;
+
+        /* 20 visible window resizes RSS flatness check */
+        @autoreleasepool {
+            [ctrl.window setFrame:NSMakeRect(100, 100, 760, 520) display:YES];
+            [ctrl.window display];
+            [ctrl.window flushWindow];
+            [ctrl.window setFrame:NSMakeRect(100, 100, 1020, 700) display:YES];
+            [ctrl.window display];
+            [ctrl.window flushWindow];
+        }
+        uint64_t rssAfterFirst = PLCurrentRSSBytes();
+        for (int i = 1; i <= 20; i++) {
+            @autoreleasepool {
+                CGFloat w = (i % 2 == 0) ? 1020.0 : 760.0;
+                CGFloat h = (i % 2 == 0) ? 700.0 : 520.0;
+                [ctrl.window setFrame:NSMakeRect(100, 100, w, h) display:YES];
+                [ctrl.window display];
+                [ctrl.window flushWindow];
+            }
+        }
+        uint64_t rssAfter20 = PLCurrentRSSBytes();
+        int64_t rssDelta = (int64_t)rssAfter20 - (int64_t)rssAfterFirst;
+        int resizeFlatOk = (rssDelta <= (int64_t)(4 * 1024 * 1024)) ? 1 : 0;
 
         printf("CHECK PULSE_CPU_OK: %d\n", cpuOk);
         printf("CHECK PULSE_MEM_OK: %d\n", memOk);
-        printf("CHECK PULSE_PROCS_COUNT: %lu\n", (unsigned long)procCount);
         printf("CHECK PULSE_DISK_OK: %d\n", diskOk);
-        printf("CHECK PULSE_UPTIME_OK: %d\n", uptimeOk);
-        printf("CHECK PULSE_THEME_OK: %d\n", themeOk);
-        printf("CHECK PULSE_PROCESSES_LAYOUT_OK: %d\n", procsLayoutOk);
+        printf("CHECK PULSE_NET_OK: %d\n", netOk);
+        printf("CHECK PULSE_PROCS_COUNT: %d\n", procsCount);
+        printf("CHECK PULSE_PROC_METRICS_OK: %d\n", procMetricsOk);
+        printf("CHECK PULSE_ROOT_PROC_MEM_OK: %d\n", rootProcMemOk);
+        printf("CHECK PULSE_PROCESSES_LAYOUT_OK: %d\n", layoutOk);
         printf("CHECK PULSE_RESIZE_NO_OCCLUSION_OK: %d\n", resizeNoOcclusionOk);
-        printf("CHECK PULSE_SELECTED_ROW_CONTRAST_OK: %d (light_cr=%.2f dark_cr=%.2f)\n",
-               selContrastOk, lightSelCR, darkSelCR);
-        printf("CHECK PULSE_LIVE_THEME_SWITCH_OK: %d (notify_rc=%u)\n", liveThemeOk, themeNotifyRc);
-        printf("CHECK PULSE_HIDDEN_MINI_IDLE_OK: %d (skipped=%llu)\n", hiddenMiniIdleOk,
-               (unsigned long long)(postIdle.skipped_redraws - preIdle.skipped_redraws));
-        printf("CHECK PULSE_PROC_METRICS_OK: %d (self_cpu=%.1f%% self_rss=%llu nonzero_rss=%lu)\n",
-               procMetricsOk, selfCpu, (unsigned long long)selfRss, (unsigned long)nonZeroRssCount);
+        printf("CHECK PULSE_SELECTED_ROW_CONTRAST_OK: %d (light=%.2f dark=%.2f light_inact=%.2f dark_inact=%.2f)\n",
+               contrastOk, crLight, crDark, crLightInact, crDarkInact);
+        printf("CHECK PULSE_LIVE_THEME_SWITCH_OK: %d\n", themeOk);
+        printf("CHECK PULSE_FIVE_TABS_OK: %d\n", fiveTabsOk);
+        printf("CHECK PULSE_TABLE_SORT_OK: %d\n", sortOk);
+        printf("CHECK PULSE_COLUMN_RESIZE_OK: %d\n", colResizeOk);
+        printf("CHECK PULSE_QUIT_GUARD_OK: %d\n", guardOk ? 1 : 0);
+        printf("CHECK PULSE_HIDDEN_TIMER_STOPPED_OK: %d\n", hiddenTimerStoppedOk);
+        printf("CHECK PULSE_RESIZE_20X_RSS_DELTA: %lld\n", (long long)rssDelta);
+        printf("CHECK PULSE_RESIZE_20X_FLAT_RSS_OK: %d\n", resizeFlatOk);
 
-        if (!cpuOk)
+        if (!cpuOk || !memOk || !diskOk || !netOk || !procMetricsOk || !rootProcMemOk ||
+            !layoutOk || !resizeNoOcclusionOk || !contrastOk || !themeOk || !fiveTabsOk ||
+            !sortOk || !colResizeOk || !guardOk || !hiddenTimerStoppedOk || !resizeFlatOk) {
             fails++;
-        if (!memOk)
-            fails++;
-        if (procCount < 5)
-            fails++;
-        if (!diskOk)
-            fails++;
-        if (!uptimeOk)
-            fails++;
-        if (!themeOk)
-            fails++;
-        if (!procsLayoutOk)
-            fails++;
-        if (!resizeNoOcclusionOk)
-            fails++;
-        if (!selContrastOk)
-            fails++;
-        if (!liveThemeOk)
-            fails++;
-        if (!hiddenMiniIdleOk)
-            fails++;
-        if (!procMetricsOk)
-            fails++;
+        }
 
-        printf("PULSE_SELF_TEST_RESULT=%s FAILS=%d\n", (fails == 0) ? "PASS" : "FAIL", fails);
+        printf("PULSE_SELF_TEST_RESULT=%s FAILS=%d\n", fails == 0 ? "PASS" : "FAIL", fails);
         fflush(stdout);
-        return (fails == 0) ? 0 : 1;
+        return fails == 0 ? 0 : 1;
+        } @catch (NSException *ex) {
+            fprintf(stderr, "PULSE_SELFTEST_EXCEPTION: %s: %s\n",
+                    ex.name ? ex.name.UTF8String : "(null)",
+                    ex.reason ? ex.reason.UTF8String : "(null)");
+            fflush(stderr);
+            return 1;
+        }
     }
 }
 
 int main(int argc, const char *argv[]) {
-    for (int i = 1; i < argc; i++) {
-        if (strcmp(argv[i], "--self-test") == 0) {
-            return PLRunSelfTest();
-        }
-    }
     @autoreleasepool {
+        PLTabIndex startTab = PLTabCPU;
+        BOOL forcedAppearance = NO;
+        BOOL forcedDark = NO;
+        BOOL forcedInactive = NO;
+        BOOL launchMinSize = NO;
+        NSInteger initialSelectRow = -1;
+
+        for (int i = 1; i < argc; i++) {
+            if (strcmp(argv[i], "--self-test") == 0) {
+                return PLRunSelfTest();
+            } else if (strcmp(argv[i], "--dark") == 0) {
+                forcedAppearance = YES;
+                forcedDark = YES;
+            } else if (strcmp(argv[i], "--light") == 0) {
+                forcedAppearance = YES;
+                forcedDark = NO;
+            } else if (strcmp(argv[i], "--inactive") == 0) {
+                forcedInactive = YES;
+            } else if (strcmp(argv[i], "--min-size") == 0) {
+                launchMinSize = YES;
+            } else if (strcmp(argv[i], "--select-row") == 0 && i + 1 < argc) {
+                initialSelectRow = (NSInteger)strtol(argv[++i], NULL, 10);
+            } else if (strcmp(argv[i], "--tab") == 0 && i + 1 < argc) {
+                const char *t = argv[++i];
+                if (strcasecmp(t, "memory") == 0) startTab = PLTabMemory;
+                else if (strcasecmp(t, "energy") == 0) startTab = PLTabEnergy;
+                else if (strcasecmp(t, "disk") == 0) startTab = PLTabDisk;
+                else if (strcasecmp(t, "network") == 0) startTab = PLTabNetwork;
+                else startTab = PLTabCPU;
+            }
+        }
+
         NSApplication *app = [NSApplication sharedApplication];
         [app setActivationPolicy:NSApplicationActivationPolicyRegular];
         PLAppController *controller = [[PLAppController alloc] init];
+        controller.activeTab = startTab;
+        controller.forcedAppearance = forcedAppearance;
+        controller.forcedDark = forcedDark;
+        controller.forcedInactive = forcedInactive;
+        controller.launchMinSize = launchMinSize;
+        controller.initialSelectRow = initialSelectRow;
         [app setDelegate:controller];
         [app run];
     }

@@ -1779,9 +1779,16 @@ static inline CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 }
 
 - (void)setSortDescriptors:(NSArray *)value {
-    if (_sortDescriptors != value) {
-        [_sortDescriptors release];
-        _sortDescriptors = [value copy];
+    NSArray *oldDescriptors = _sortDescriptors ? [[_sortDescriptors copy] autorelease] : [NSArray array];
+    NSArray *newDescriptors = value ? [value copy] : [[NSArray alloc] init];
+    if ([oldDescriptors isEqualToArray:newDescriptors]) {
+        [newDescriptors release];
+        return;
+    }
+    [_sortDescriptors release];
+    _sortDescriptors = newDescriptors;
+    if ([_dataSource respondsToSelector:@selector(tableView:sortDescriptorsDidChange:)]) {
+        [_dataSource tableView:self sortDescriptorsDidChange:oldDescriptors];
     }
 }
 

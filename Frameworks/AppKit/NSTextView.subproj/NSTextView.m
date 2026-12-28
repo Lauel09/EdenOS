@@ -905,8 +905,11 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 
     if(range.length==0){
         if(range.location>=[_textStorage length]) {
+            CGFloat pad = [[self textContainer] lineFragmentPadding];
             result=[[self layoutManager] extraLineFragmentRect];
-            if (NSIsEmptyRect(result) && [_textStorage length]) {
+            if (!NSIsEmptyRect(result)) {
+                result.origin.x += pad;
+            } else if ([_textStorage length]) {
                 unsigned    rectCount=0;
                 // Get the last used fragment rect
                 range = NSMakeRange([_textStorage length]-1, 1);
@@ -918,10 +921,10 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
                 [[self layoutManager] getGlyphsInRange:range glyphs:NULL characterIndexes:NULL glyphInscriptions:NULL elasticBits:NULL bidiLevels:&level];
                 if (level & 1) {
                     // Right to Left fragment
-                    result.origin.x = NSMinX(result);
+                    result.origin.x = NSMinX(result) + pad;
                 } else {
                     // Left to right fragment
-                    result.origin.x = NSMaxX(result);
+                    result.origin.x = MAX(NSMinX(result) + pad, NSMaxX(result) - pad);
                 }
             }
             result.size.width=1;

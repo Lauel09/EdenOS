@@ -36,6 +36,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     _minWidth=(CGFloat)[keyed decodeDoubleForKey:@"NSMinWidth"];
     _maxWidth=(CGFloat)[keyed decodeDoubleForKey:@"NSMaxWidth"];
     _isResizable=[keyed decodeBoolForKey:@"NSIsResizeable"];
+    _resizingMask=_isResizable ? (NSTableColumnAutoresizingMask | NSTableColumnUserResizingMask)
+                               : NSTableColumnNoResizing;
     _isEditable=[keyed decodeBoolForKey:@"NSIsEditable"];
     _isHidden=[keyed decodeBoolForKey:@"NSIsHidden"];
    }
@@ -51,6 +53,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _width=100.0;
    _minWidth=10.0;
    _maxWidth=FLT_MAX;
+   _isResizable=YES;
+   _resizingMask=NSTableColumnAutoresizingMask | NSTableColumnUserResizingMask;
    _isHidden=NO;
 
    _headerCell = [[NSTableHeaderCell alloc] initTextCell:@""];
@@ -181,6 +185,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(void)setResizable:(BOOL)flag {
     _isResizable = flag;
+    if (flag)
+        _resizingMask |= NSTableColumnUserResizingMask;
+    else
+        _resizingMask &= ~(NSUInteger)NSTableColumnUserResizingMask;
 }
 
 -(void)setEditable:(BOOL)flag {
@@ -198,6 +206,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(void)setResizingMask:(NSUInteger)value {
    _resizingMask=value;
+   _isResizable=((value & NSTableColumnUserResizingMask) != 0);
 }
 
 -(NSCell *)dataCellForRow:(NSInteger)row {
