@@ -33,6 +33,7 @@ echo "HB-daemon-oslog-build: 1/8 cfprefsd"
     -o "$STAGE/cfprefsd" \
     "$ROOT/CoreServices/cfprefsd/bplist.c" \
     "$ROOT/CoreServices/cfprefsd/store.c" \
+    "$ROOT/CoreServices/cfprefsd/cfp_auth.c" \
     "$ROOT/CoreServices/cfprefsd/main.c" -lSystem -lpthread
 
 echo "HB-daemon-oslog-build: 2/8 distnoted"

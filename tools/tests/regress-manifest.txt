@@ -82,6 +82,8 @@ tier0 | UNIT-REPORTCRASH-FILE | host | sh tools/tests/unittests/reportcrash/repo
 
 tier0 | UNIT-DA-AUTH | host | sh tools/tests/unittests/diskarbitration/da_auth_test.sh
 
+tier0 | UNIT-CFPREFSD-AUTH | host | sh tools/tests/unittests/cfprefsd/cfp_auth_test.sh
+
 # --- Tier 1: Core Kernel, Libsystem, Foundation, Graphics, Media, Observability ---
 tier1 | P8-PERF-1-boot      | both | bash tools/tests/HB-P8-PERF-1-boot-latency-gate.sh --arch {ARCH}
 tier1 | P8-ACCEL-4-compress | both | sh tools/tests/HB-P8-ACCEL-4-compression-gate.sh --arch {ARCH}
