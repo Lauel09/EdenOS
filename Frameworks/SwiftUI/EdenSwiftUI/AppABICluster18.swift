@@ -55,6 +55,23 @@ public struct TextEditor: View, _LayoutNodeConvertible {
 @frozen
 @propertyWrapper
 public struct EnvironmentObject<ObjectType: ObservableObject> {
+    @frozen
+    @dynamicMemberLookup
+    public struct Wrapper {
+        internal let root: ObjectType
+
+        internal init(root: ObjectType) {
+            self.root = root
+        }
+
+        public subscript<Subject>(dynamicMember keyPath: ReferenceWritableKeyPath<ObjectType, Subject>) -> Binding<Subject> {
+            return Binding(
+                get: { self.root[keyPath: keyPath] },
+                set: { self.root[keyPath: keyPath] = $0 }
+            )
+        }
+    }
+
     @usableFromInline
     nonisolated(unsafe) internal var _store: ObjectType?
     @usableFromInline
@@ -72,12 +89,8 @@ public struct EnvironmentObject<ObjectType: ObservableObject> {
         }
     }
 
-    public var projectedValue: Binding<ObjectType> {
-        var current = _store
-        return Binding(
-            get: { current ?? self.wrappedValue },
-            set: { current = $0 }
-        )
+    public var projectedValue: Wrapper {
+        get { Wrapper(root: wrappedValue) }
     }
 
     @usableFromInline

@@ -443,10 +443,20 @@ public struct TabView<SelectionValue: Hashable, Content: View>: View, _LayoutNod
             )
         }
         let tabBar = LayoutNode.hstack(alignment: .center, spacing: 4, children: tabButtons)
-        return .vstack(
+        let content = LayoutNode.vstack(
             alignment: .leading,
             spacing: 6,
             children: [tabBar, .divider, selectedEntry.content]
+        )
+        return .frame(
+            width: nil,
+            height: nil,
+            minWidth: nil,
+            maxWidth: .infinity,
+            minHeight: nil,
+            maxHeight: .infinity,
+            alignment: .topLeading,
+            child: content
         )
     }
 }

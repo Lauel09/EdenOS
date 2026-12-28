@@ -5,16 +5,9 @@
 #include "SecEden.h"
 #include "B65Consts.h"
 
-static CFStringRef b65_cs(const char *s) {
-    return CFStringCreateWithCString(NULL, s, kCFStringEncodingUTF8);
-}
-
-#define X(n, v) CFStringRef n;
+/* Compile-time CFSTR constants: Security may be initialized by dyld before
+ * CoreFoundation's constructor in a dependency cycle. */
+#define X(n, v) CFStringRef n = CFSTR(v);
 B65_CONSTS(X)
 #undef X
 
-__attribute__((constructor)) static void b65_init_constants(void) {
-#define X(n, v) n = b65_cs(v);
-    B65_CONSTS(X)
-#undef X
-}

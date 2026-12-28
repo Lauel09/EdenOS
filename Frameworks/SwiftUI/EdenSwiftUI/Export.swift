@@ -1552,7 +1552,7 @@ extension List where SelectionValue == Never {
 protocol _EdenSelectionContextMenuHost {
     func _edenSelectionMenuNode(
         environment: EnvironmentValues,
-        items: (Set<AnyHashable>) -> [MenuItemModel],
+        items: @escaping (Set<AnyHashable>) -> [MenuItemModel],
         primaryAction: ((Set<AnyHashable>) -> Void)?
     ) -> LayoutNode
 }
@@ -1560,7 +1560,7 @@ protocol _EdenSelectionContextMenuHost {
 extension List: _EdenSelectionContextMenuHost {
     func _edenSelectionMenuNode(
         environment: EnvironmentValues,
-        items: (Set<AnyHashable>) -> [MenuItemModel],
+        items: @escaping (Set<AnyHashable>) -> [MenuItemModel],
         primaryAction: ((Set<AnyHashable>) -> Void)?
     ) -> LayoutNode {
         let selected = Set(_selectionProvider().map { AnyHashable($0) })
@@ -2254,6 +2254,8 @@ where Value == Rows.TableRowValue, Rows.TableRowValue == Columns.TableRowValue {
 
     public let rows: Rows
     public let columns: Columns
+    private var _edenSelectionProvider: () -> Set<AnyHashable> = { [] }
+    private var _edenSelectionSetter: ((Set<AnyHashable>) -> Void)? = nil
 
     public init(
         @TableColumnBuilder<Value, Never> columns: () -> Columns,
@@ -2278,7 +2280,18 @@ where Value == Rows.TableRowValue, Rows.TableRowValue == Columns.TableRowValue {
         @TableColumnBuilder<Value, Never> columns: () -> Columns,
         @TableRowBuilder<Value> rows: () -> Rows
     ) {
-        _ = selection
+        let binding = selection
+        self._edenSelectionProvider = {
+            guard let id = binding.wrappedValue else { return [] }
+            return [AnyHashable(id)]
+        }
+        self._edenSelectionSetter = { selected in
+            if let first = selected.first, let id = first.base as? Value.ID {
+                binding.wrappedValue = id
+            } else {
+                binding.wrappedValue = nil
+            }
+        }
         self.columns = columns()
         self.rows = rows()
     }
@@ -2298,7 +2311,14 @@ where Value == Rows.TableRowValue, Rows.TableRowValue == Columns.TableRowValue {
         @TableColumnBuilder<Value, Never> columns: () -> Columns,
         @TableRowBuilder<Value> rows: () -> Rows
     ) {
-        _ = selection
+        let binding = selection
+        self._edenSelectionProvider = {
+            Set(binding.wrappedValue.map { AnyHashable($0) })
+        }
+        self._edenSelectionSetter = { selected in
+            let ids = Set(selected.compactMap { $0.base as? Value.ID })
+            binding.wrappedValue = ids
+        }
         self.columns = columns()
         self.rows = rows()
     }
@@ -2326,7 +2346,18 @@ where Value == Rows.TableRowValue, Rows.TableRowValue == Columns.TableRowValue {
         selection: Binding<Value.ID?>,
         @TableColumnBuilder<Value, Never> columns: () -> Columns
     ) where Rows == TableForEachContent<Data>, Columns.TableRowValue == Data.Element {
-        _ = selection
+        let binding = selection
+        self._edenSelectionProvider = {
+            guard let id = binding.wrappedValue else { return [] }
+            return [AnyHashable(id)]
+        }
+        self._edenSelectionSetter = { selected in
+            if let first = selected.first, let id = first.base as? Value.ID {
+                binding.wrappedValue = id
+            } else {
+                binding.wrappedValue = nil
+            }
+        }
         self.rows = TableForEachContent(data)
         self.columns = columns()
     }
@@ -2336,7 +2367,14 @@ where Value == Rows.TableRowValue, Rows.TableRowValue == Columns.TableRowValue {
         selection: Binding<Set<Value.ID>>,
         @TableColumnBuilder<Value, Never> columns: () -> Columns
     ) where Rows == TableForEachContent<Data>, Columns.TableRowValue == Data.Element {
-        _ = selection
+        let binding = selection
+        self._edenSelectionProvider = {
+            Set(binding.wrappedValue.map { AnyHashable($0) })
+        }
+        self._edenSelectionSetter = { selected in
+            let ids = Set(selected.compactMap { $0.base as? Value.ID })
+            binding.wrappedValue = ids
+        }
         self.rows = TableForEachContent(data)
         self.columns = columns()
     }
@@ -2357,7 +2395,18 @@ where Value == Rows.TableRowValue, Rows.TableRowValue == Columns.TableRowValue {
         sortOrder: Binding<[Sort]>,
         @TableColumnBuilder<Value, Sort> columns: () -> Columns
     ) where Rows == TableForEachContent<Data>, Columns.TableRowValue == Data.Element, Data.Element == Sort.Compared {
-        _ = selection
+        let binding = selection
+        self._edenSelectionProvider = {
+            guard let id = binding.wrappedValue else { return [] }
+            return [AnyHashable(id)]
+        }
+        self._edenSelectionSetter = { selected in
+            if let first = selected.first, let id = first.base as? Value.ID {
+                binding.wrappedValue = id
+            } else {
+                binding.wrappedValue = nil
+            }
+        }
         _ = sortOrder
         self.rows = TableForEachContent(data)
         self.columns = columns()
@@ -2369,7 +2418,14 @@ where Value == Rows.TableRowValue, Rows.TableRowValue == Columns.TableRowValue {
         sortOrder: Binding<[Sort]>,
         @TableColumnBuilder<Value, Sort> columns: () -> Columns
     ) where Rows == TableForEachContent<Data>, Columns.TableRowValue == Data.Element, Data.Element == Sort.Compared {
-        _ = selection
+        let binding = selection
+        self._edenSelectionProvider = {
+            Set(binding.wrappedValue.map { AnyHashable($0) })
+        }
+        self._edenSelectionSetter = { selected in
+            let ids = Set(selected.compactMap { $0.base as? Value.ID })
+            binding.wrappedValue = ids
+        }
         _ = sortOrder
         self.rows = TableForEachContent(data)
         self.columns = columns()
@@ -2378,8 +2434,240 @@ where Value == Rows.TableRowValue, Rows.TableRowValue == Columns.TableRowValue {
     public var body: Never { fatalError() }
 
     public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
-        _ = environment
-        return .empty
+        _edenMakeTableNode(environment: environment, rowMenu: nil)
+    }
+
+    internal func _edenSelect(_ id: AnyHashable) {
+        _edenSelectionSetter?([id])
+    }
+
+    private func _edenMakeTableNode(
+        environment: EnvironmentValues,
+        rowMenu: ((Set<AnyHashable>) -> (items: [MenuItemModel], primaryAction: (() -> Void)?))?
+    ) -> LayoutNode {
+        let rowSpecs = _edenTableRows(from: rows)
+        let columnSpecs = _edenTableColumns(from: columns)
+        let selected = _edenSelectionProvider()
+        let columnCount = max(1, columnSpecs.count)
+
+        func framedCell(_ node: LayoutNode, alignment: TableColumnAlignment, minWidth: CGFloat?, maxWidth: CGFloat?, isHeader: Bool) -> LayoutNode {
+            let horizontal: HorizontalAlignment
+            switch alignment {
+            case .center: horizontal = .center
+            case .trailing, .numeric: horizontal = .trailing
+            default: horizontal = .leading
+            }
+            let padded = LayoutNode.padding(
+                EdgeInsets(top: isHeader ? 4 : 5, leading: 8, bottom: isHeader ? 4 : 5, trailing: 8),
+                node
+            )
+            let explicitWidth: CGFloat? = {
+                if let maxW = maxWidth, maxW.isFinite { return maxW }
+                return nil
+            }()
+            let aligned: LayoutNode
+            if let w = explicitWidth {
+                aligned = .frame(
+                    width: w, height: nil,
+                    minWidth: nil, maxWidth: nil,
+                    minHeight: nil, maxHeight: nil,
+                    alignment: Alignment(horizontal: horizontal, vertical: .center),
+                    child: padded
+                )
+            } else {
+                aligned = .frame(
+                    width: nil, height: nil,
+                    minWidth: minWidth, maxWidth: .infinity,
+                    minHeight: nil, maxHeight: nil,
+                    alignment: Alignment(horizontal: horizontal, vertical: .center),
+                    child: padded
+                )
+            }
+            return .clip(.rectangle, aligned)
+        }
+
+        let headerCells: [LayoutNode] = columnSpecs.isEmpty
+            ? [framedCell(.text("", font: .system(size: 11, weight: .semibold), color: .secondary, alignment: .leading, lineLimit: 1, truncationMode: .tail, reservesSpace: false), alignment: .leading, minWidth: nil, maxWidth: nil, isHeader: true)]
+            : columnSpecs.map { spec in
+                let titleNode = spec.title(environment)
+                return framedCell(titleNode, alignment: spec.alignment, minWidth: spec.minWidth, maxWidth: spec.maxWidth, isHeader: true)
+            }
+        let headerRow = LayoutNode.background(
+            background: .colorFill(.harmonySecondarySurface),
+            child: .hstack(alignment: .center, spacing: 0, children: headerCells)
+        )
+
+        var rowNodes: [LayoutNode] = []
+        for row in rowSpecs {
+            let cells: [LayoutNode] = columnSpecs.map { spec in
+                let cellNode = spec.cell(row.value, environment)
+                return framedCell(cellNode, alignment: spec.alignment, minWidth: spec.minWidth, maxWidth: spec.maxWidth, isHeader: false)
+            }
+            var rowContent: LayoutNode = .hstack(alignment: .center, spacing: 0, children: cells)
+            let isSelected = selected.contains(row.id)
+            let action = LayoutNode.button(
+                label: .empty,
+                style: .plain,
+                action: { [self] in self._edenSelect(row.id) },
+                identifier: "eden-table-row-\(row.id)"
+            )
+            if isSelected {
+                let highlight = LayoutNode.group([
+                    .colorFill(.accentColor.opacity(0.18)),
+                    action
+                ])
+                rowContent = .background(background: highlight, child: rowContent)
+            } else {
+                rowContent = .background(background: action, child: rowContent)
+            }
+            if let rowMenu {
+                let menuSelection: Set<AnyHashable> = selected.contains(row.id) ? selected : [row.id]
+                let menu = rowMenu(menuSelection)
+                let primary: (() -> Void)? = menu.primaryAction.map { handler in
+                    { [self] in
+                        self._edenSelect(row.id)
+                        handler()
+                    }
+                }
+                rowContent = .contextMenu(items: menu.items, primaryAction: primary, rowContent)
+            }
+            rowNodes.append(rowContent)
+            rowNodes.append(.divider)
+        }
+
+        var tableChildren: [LayoutNode] = [headerRow, .divider]
+        if !rowNodes.isEmpty {
+            tableChildren.append(.vstack(alignment: .leading, spacing: 0, children: rowNodes))
+        }
+        let content = LayoutNode.vstack(alignment: .leading, spacing: 0, children: tableChildren)
+        _ = columnCount
+        return .frame(
+            width: nil, height: nil,
+            minWidth: nil, maxWidth: .infinity,
+            minHeight: nil, maxHeight: .infinity,
+            alignment: .topLeading,
+            child: content
+        )
+    }
+}
+
+internal struct _EdenTableColumnSpec {
+    let title: (EnvironmentValues) -> LayoutNode
+    let cell: (Any, EnvironmentValues) -> LayoutNode
+    let alignment: TableColumnAlignment
+    let minWidth: CGFloat?
+    let maxWidth: CGFloat?
+}
+
+internal protocol _EdenTableColumnSpecsProvider {
+    func _edenColumnSpecs() -> [_EdenTableColumnSpec]
+}
+
+internal func _edenTableColumns(from value: Any) -> [_EdenTableColumnSpec] {
+    (value as? any _EdenTableColumnSpecsProvider)?._edenColumnSpecs() ?? []
+}
+
+extension TableColumn: _EdenTableColumnSpecsProvider {
+    func _edenColumnSpecs() -> [_EdenTableColumnSpec] {
+        let label = self.label
+        let content = self.content
+        return [_EdenTableColumnSpec(
+            title: { env in resolveViewToLayoutNode(label, environment: env) },
+            cell: { anyRow, env in
+                guard let row = anyRow as? RowValue else { return .empty }
+                return resolveViewToLayoutNode(content(row), environment: env)
+            },
+            alignment: .automatic,
+            minWidth: minWidth,
+            maxWidth: maxWidth
+        )]
+    }
+}
+
+extension _AlignedTableColumnContent: _EdenTableColumnSpecsProvider {
+    func _edenColumnSpecs() -> [_EdenTableColumnSpec] {
+        _edenTableColumns(from: base).map { spec in
+            _EdenTableColumnSpec(
+                title: spec.title,
+                cell: spec.cell,
+                alignment: alignment,
+                minWidth: spec.minWidth,
+                maxWidth: spec.maxWidth
+            )
+        }
+    }
+}
+
+extension TupleTableColumnContent: _EdenTableColumnSpecsProvider {
+    func _edenColumnSpecs() -> [_EdenTableColumnSpec] {
+        let mirror = Mirror(reflecting: value)
+        if mirror.children.isEmpty {
+            return _edenTableColumns(from: value)
+        }
+        return mirror.children.flatMap { _edenTableColumns(from: $0.value) }
+    }
+}
+
+internal struct _EdenTableRowSpec {
+    let id: AnyHashable
+    let value: Any
+}
+
+internal protocol _EdenTableRowSpecsProvider {
+    func _edenRowSpecs() -> [_EdenTableRowSpec]
+}
+
+internal func _edenTableRows(from value: Any) -> [_EdenTableRowSpec] {
+    (value as? any _EdenTableRowSpecsProvider)?._edenRowSpecs() ?? []
+}
+
+extension TableForEachContent: _EdenTableRowSpecsProvider {
+    func _edenRowSpecs() -> [_EdenTableRowSpec] {
+        data.map { _EdenTableRowSpec(id: AnyHashable($0.id), value: $0) }
+    }
+}
+
+extension TableRow: _EdenTableRowSpecsProvider {
+    func _edenRowSpecs() -> [_EdenTableRowSpec] {
+        [_EdenTableRowSpec(id: AnyHashable(value.id), value: value)]
+    }
+}
+
+extension ForEach: _EdenTableRowSpecsProvider where Content: TableRowContent {
+    func _edenRowSpecs() -> [_EdenTableRowSpec] {
+        var specs: [_EdenTableRowSpec] = []
+        for item in data {
+            specs.append(contentsOf: _edenTableRows(from: content(item)))
+        }
+        return specs
+    }
+}
+
+extension EmptyTableRowContent: _EdenTableRowSpecsProvider {
+    func _edenRowSpecs() -> [_EdenTableRowSpec] { [] }
+}
+
+extension Table: _EdenSelectionContextMenuHost {
+    func _edenSelectionMenuNode(
+        environment: EnvironmentValues,
+        items: @escaping (Set<AnyHashable>) -> [MenuItemModel],
+        primaryAction: ((Set<AnyHashable>) -> Void)?
+    ) -> LayoutNode {
+        let selected = _edenSelectionProvider()
+        let menuBuilder: (Set<AnyHashable>) -> (items: [MenuItemModel], primaryAction: (() -> Void)?) = { selection in
+            let menuItems = items(selection)
+            let primary: (() -> Void)? = primaryAction.map { handler in
+                { [self] in
+                    if let first = selection.first {
+                        self._edenSelect(first)
+                    }
+                    handler(selection)
+                }
+            }
+            return (menuItems, primary)
+        }
+        _ = selected
+        return _edenMakeTableNode(environment: environment, rowMenu: menuBuilder)
     }
 }
 
@@ -2531,7 +2819,60 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
     public var body: Never { fatalError() }
 
     public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
-        resolveViewToLayoutNode(label, environment: environment)
+        let labelNode = resolveViewToLayoutNode(label, environment: environment)
+        let contentNode = resolveViewToLayoutNode(content, environment: environment)
+        let options = _edenPickerOptions(from: contentNode)
+        if options.isEmpty {
+            return .hstack(alignment: .center, spacing: 8, children: [labelNode, contentNode])
+        }
+        let binding = selection
+        let selected = AnyHashable(selection.wrappedValue)
+        let optionNodes: [LayoutNode] = options.map { option in
+            let isSelected = option.tag == selected
+            let labelPadded = LayoutNode.padding(
+                EdgeInsets(top: 4, leading: 10, bottom: 4, trailing: 10),
+                option.label
+            )
+            let action: () -> Void = {
+                if let typed = option.tag.base as? SelectionValue {
+                    binding.wrappedValue = typed
+                }
+            }
+            let button = LayoutNode.button(
+                label: labelPadded,
+                style: .plain,
+                action: action,
+                identifier: "eden-picker-option-\(option.tag)"
+            )
+            let background = LayoutNode.shape(
+                .roundedRectangle(cornerRadius: 6),
+                fill: isSelected ? Color.accentColor.opacity(0.20) : Color.harmonySecondarySurface,
+                stroke: isSelected ? Color.accentColor : Color.harmonyBorder,
+                lineWidth: isSelected ? 1.2 : 1.0
+            )
+            return .background(background: background, child: button)
+        }
+        return .hstack(alignment: .center, spacing: 8, children: [labelNode] + optionNodes)
+    }
+}
+
+private extension Picker {
+    func _edenPickerOptions(from node: LayoutNode) -> [(tag: AnyHashable, label: LayoutNode)] {
+        switch node {
+        case .tag(let tag, let child):
+            return [(tag, child)]
+        case .group(let children), .vstack(_, _, let children), .hstack(_, _, let children), .zstack(_, let children):
+            return children.flatMap { _edenPickerOptions(from: $0) }
+        case .padding(_, let child), .frame(_, _, _, _, _, _, _, let child), .clip(_, let child),
+             .shadow(_, _, _, _, let child), .opacity(_, let child),
+             .tabItem(_, let child), .keyboardShortcut(_, _, let child),
+             .contextMenu(_, _, let child), .confirmationDialog(_, let child):
+            return _edenPickerOptions(from: child)
+        case .background(_, let child), .overlay(_, let child):
+            return _edenPickerOptions(from: child)
+        default:
+            return []
+        }
     }
 }
 
@@ -2554,10 +2895,44 @@ extension Picker where Label == Text {
     }
 }
 
+internal enum _EdenPickerStyleKind: Equatable {
+    case automatic
+    case segmented
+    case menu
+    case inline
+    case radioGroup
+}
+
+private struct _EdenPickerStyleKey: EnvironmentKey {
+    static let defaultValue: _EdenPickerStyleKind = .automatic
+}
+
+extension EnvironmentValues {
+    internal var _edenPickerStyle: _EdenPickerStyleKind {
+        get { self[_EdenPickerStyleKey.self] }
+        set { self[_EdenPickerStyleKey.self] = newValue }
+    }
+}
+
 extension View {
     public func pickerStyle<S: PickerStyle>(_ style: S) -> some View {
-        _ = style
-        return self
+        let kind: _EdenPickerStyleKind
+        if style is SegmentedPickerStyle {
+            kind = .segmented
+        } else if style is RadioGroupPickerStyle {
+            kind = .radioGroup
+        } else if style is InlinePickerStyle {
+            kind = .inline
+        } else if style is MenuPickerStyle {
+            kind = .menu
+        } else {
+            kind = .automatic
+        }
+        return _ModifiedView(content: self) { content, env in
+            var next = env
+            next._edenPickerStyle = kind
+            return resolveViewToLayoutNode(content, environment: next)
+        }
     }
 }
 
@@ -3575,9 +3950,7 @@ private final class LazyStateLocation<Value>: AnyLocation<Value>, @unchecked Sen
 }
 
 @propertyWrapper
-@frozen
 public struct LazyState<Value> {
-    @frozen
     public enum Storage {
         case thunk(() -> Value)
         case value(Value)

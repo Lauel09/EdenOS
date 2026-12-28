@@ -68,6 +68,11 @@ static int untitled_document_number = 0;
    return [NSArray arrayWithArray:writableTypes];
 }
 
++(BOOL)autosavesInPlace { return NO; }
++(BOOL)preservesVersions { return NO; }
++(BOOL)autosavesDrafts { return NO; }
++(BOOL)canConcurrentlyReadDocumentsOfType:(NSString *)typeName { (void)typeName; return NO; }
+
 +(BOOL)isNativeType:(NSString *)type {
    BOOL          result = NO;
    int           i;
@@ -372,6 +377,70 @@ static int untitled_document_number = 0;
 
 -(BOOL)isDocumentEdited {
    return _changeCount != 0 || [_activeEditors count] > 0;
+}
+
+-(BOOL)isInViewingMode { return NO; }
+-(BOOL)isBrowsingVersions { return NO; }
+-(BOOL)isDraft { return NO; }
+-(BOOL)isLocked { return NO; }
+
+-(id)changeCountTokenForSaveOperation:(NSSaveOperationType)operation {
+   (void)operation;
+   return [NSNumber numberWithInt:_changeCount];
+}
+
+-(void)updateChangeCountWithToken:(id)token forSaveOperation:(NSSaveOperationType)operation {
+   (void)operation;
+   if ([token isKindOfClass:[NSNumber class]]) {
+      _changeCount = [token intValue];
+   }
+}
+
+-(BOOL)canAsynchronouslyWriteToURL:(NSURL *)url ofType:(NSString *)type forSaveOperation:(NSSaveOperationType)operation {
+   (void)url; (void)type; (void)operation;
+   return NO;
+}
+
+-(void)browseDocumentVersions:(id)sender { (void)sender; }
+-(void)duplicateDocument:(id)sender { (void)sender; }
+-(id)duplicateAndReturnError:(NSError **)error { if (error) *error = nil; return nil; }
+-(void)renameDocument:(id)sender { (void)sender; }
+-(void)moveDocument:(id)sender { (void)sender; }
+-(void)lockDocument:(id)sender { (void)sender; }
+-(void)unlockDocument:(id)sender { (void)sender; }
+-(void)lockDocumentWithCompletionHandler:(void (^)(BOOL didLock))completionHandler { if (completionHandler) completionHandler(YES); }
+-(void)unlockDocumentWithCompletionHandler:(void (^)(BOOL didUnlock))completionHandler { if (completionHandler) completionHandler(YES); }
+-(void)moveToURL:(NSURL *)url completionHandler:(void (^)(NSError *error))completionHandler {
+   if (url != nil) [self setFileURL:url];
+   if (completionHandler) completionHandler(nil);
+}
+-(void)autosaveWithImplicitCancellability:(BOOL)cancellable completionHandler:(void (^)(NSError *error))completionHandler {
+   (void)cancellable;
+   if (completionHandler) completionHandler(nil);
+}
+-(void)saveToURL:(NSURL *)url ofType:(NSString *)type forSaveOperation:(NSSaveOperationType)operation completionHandler:(void (^)(NSError *error))completionHandler {
+   NSError *error = nil;
+   BOOL ok = [self saveToURL:url ofType:type forSaveOperation:operation error:&error];
+   if (completionHandler) completionHandler(ok ? nil : error);
+}
+-(void)performActivityWithSynchronousWaiting:(BOOL)waitSynchronously usingBlock:(void (^)(void (^completionHandler)(void)))block {
+   (void)waitSynchronously;
+   if (block) block(^{});
+}
+-(void)continueAsynchronousWorkOnMainThreadUsingBlock:(void (^)(void))block {
+   if (block) block();
+}
+-(void)unblockUserInteraction { }
+-(void)setActionName:(NSString *)actionName { (void)actionName; }
++(NSArray *)restorableStateKeyPaths { return [NSArray array]; }
++(NSArray *)allowedClassesForRestorableStateKeyPath:(NSString *)keyPath { (void)keyPath; return [NSArray array]; }
+-(void)encodeRestorableStateWithCoder:(NSCoder *)coder { (void)coder; }
+-(void)encodeRestorableStateWithCoder:(NSCoder *)coder backgroundQueue:(NSOperationQueue *)queue { (void)coder; (void)queue; }
+-(void)restoreStateWithCoder:(NSCoder *)coder { (void)coder; }
+-(void)invalidateRestorableState { }
+-(void)restoreDocumentWindowWithIdentifier:(NSString *)identifier state:(NSCoder *)state completionHandler:(void (^)(NSWindow *window, NSError *error))completionHandler {
+   (void)identifier; (void)state;
+   if (completionHandler) completionHandler(nil, nil);
 }
 
 -(void)updateChangeCount:(NSDocumentChangeType)changeType {
@@ -1276,6 +1345,38 @@ forSaveOperation:(NSSaveOperationType)operation
 - (void)textDidChange:(NSNotification *)aNotification
 {
    [self updateChangeCount:NSChangeDone];
+}
+
+@end
+
+@implementation NSDocument (NSScripting)
+
+- (NSString *)lastComponentOfFileName {
+   return _lastComponentOfFileName;
+}
+
+- (id)handleSaveScriptCommand:(NSScriptCommand *)command {
+   (void)command;
+   [self saveDocument:nil];
+   return nil;
+}
+
+- (id)handleCloseScriptCommand:(NSCloseCommand *)command {
+   (void)command;
+   [self close];
+   return nil;
+}
+
+- (id)handlePrintScriptCommand:(NSScriptCommand *)command {
+   (void)command;
+   [self printDocument:nil];
+   return nil;
+}
+
+- (NSScriptObjectSpecifier *)objectSpecifier {
+   return [[[NSScriptObjectSpecifier alloc] initWithContainerClassDescription:nil
+                                                            containerSpecifier:nil
+                                                                           key:@"document"] autorelease];
 }
 
 @end

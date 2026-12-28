@@ -35,6 +35,38 @@ NSString * const NSTextDidChangeNotification=@"NSTextDidChangeNotification";
    return nil;
 }
 
+-(NSWritingDirection)baseWritingDirection {
+   return NSWritingDirectionNatural;
+}
+
+-(void)setBaseWritingDirection:(NSWritingDirection)direction {
+   (void)direction;
+}
+
+-(BOOL)isContinuousSpellCheckingEnabled {
+   return NO;
+}
+
+-(void)setContinuousSpellCheckingEnabled:(BOOL)flag {
+   (void)flag;
+}
+
+-(BOOL)isGrammarCheckingEnabled {
+   return NO;
+}
+
+-(void)setGrammarCheckingEnabled:(BOOL)flag {
+   (void)flag;
+}
+
+-(BOOL)isAutomaticSpellingCorrectionEnabled {
+   return NO;
+}
+
+-(void)setAutomaticSpellingCorrectionEnabled:(BOOL)flag {
+   (void)flag;
+}
+
 -(BOOL)isEditable {
    NSInvalidAbstractInvocation();
    return NO;

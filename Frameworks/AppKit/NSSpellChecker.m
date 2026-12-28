@@ -53,7 +53,8 @@ NSString * const NSTextCheckingDocumentAuthorKey=@"NSTextCheckingDocumentAuthorK
 #pragma mark Getting the Spell Checker
 
 +(NSSpellEngine *)_currentSpellEngine {
-	return [[NSSpellEngine allSpellEngines] objectAtIndex:0];
+	NSArray *engines = [NSSpellEngine allSpellEngines];
+    return [engines count] > 0 ? [engines objectAtIndex:0] : nil;
 }
 
 static NSSpellChecker *shared=nil;

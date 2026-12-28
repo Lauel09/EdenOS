@@ -67,7 +67,7 @@ struct SwiftUIAuditTest {
               roundedHost.textInputTextViews[0].string == "Rounded",
               "\(roundedHost.textInputTextViews.count)")
 
-        // EnvironmentObject projectedValue stores writes made through its Binding.
+        // EnvironmentObject projectedValue returns a dynamic-member Wrapper.
         let originalObject = AuditObservable()
         var wrapper = EnvironmentObject<AuditObservable>()
         let retained = Unmanaged.passRetained(originalObject).toOpaque()
@@ -76,14 +76,13 @@ struct SwiftUIAuditTest {
                 slots[0] = retained
             }
         }
-        let replacement = AuditObservable()
-        replacement.name = "replacement"
-        var projected = wrapper.projectedValue
-        check("environment_object_wrapped", projected.wrappedValue === originalObject)
-        projected.wrappedValue = replacement
-        check("environment_object_projected_write", projected.wrappedValue === replacement &&
-              projected.wrappedValue.name == "replacement",
-              projected.wrappedValue.name)
+        let projected: EnvironmentObject<AuditObservable>.Wrapper = wrapper.projectedValue
+        let nameBinding = projected.name
+        check("environment_object_wrapped", wrapper.wrappedValue === originalObject &&
+              nameBinding.wrappedValue == "first", nameBinding.wrappedValue)
+        nameBinding.wrappedValue = "renamed"
+        check("environment_object_projected_write", originalObject.name == "renamed" &&
+              projected.name.wrappedValue == "renamed", originalObject.name)
 
         // NSApplicationDelegateAdaptor projectedValue writes replace the delegate box.
         let adaptor = NSApplicationDelegateAdaptor(AuditDelegate.self)

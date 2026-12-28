@@ -10,6 +10,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSUserInterfaceValidation.h>
 
 @class NSWindow, NSWindowController, NSSavePanel, NSMenuItem, NSFileWrapper, NSPrintOperation, NSPrintInfo, NSPageLayout, NSView;
+@class NSScriptObjectSpecifier;
+@class NSScriptCommand;
+@class NSCloseCommand;
 
 typedef enum {
     NSChangeDone,
@@ -45,6 +48,10 @@ typedef enum {
 + (NSArray *)writableTypes;
 
 + (BOOL)isNativeType:(NSString *)type;
++ (BOOL)autosavesInPlace;
++ (BOOL)preservesVersions;
++ (BOOL)autosavesDrafts;
++ (BOOL)canConcurrentlyReadDocumentsOfType:(NSString *)typeName;
 
 - init;
 - initWithType:(NSString *)type error:(NSError **)error;
@@ -88,6 +95,42 @@ typedef enum {
 
 - (BOOL)isDocumentEdited;
 - (void)updateChangeCount:(NSDocumentChangeType)changeType;
+- (BOOL)isInViewingMode;
+- (BOOL)isBrowsingVersions;
+- (BOOL)isDraft;
+- (BOOL)isLocked;
+- (id)changeCountTokenForSaveOperation:(NSSaveOperationType)operation;
+- (void)updateChangeCountWithToken:(id)token forSaveOperation:(NSSaveOperationType)operation;
+- (BOOL)canAsynchronouslyWriteToURL:(NSURL *)url ofType:(NSString *)type forSaveOperation:(NSSaveOperationType)operation;
+- (void)browseDocumentVersions:(id)sender;
+- (void)duplicateDocument:(id)sender;
+- (id)duplicateAndReturnError:(NSError **)error;
+- (void)renameDocument:(id)sender;
+- (void)moveDocument:(id)sender;
+- (void)lockDocument:(id)sender;
+- (void)unlockDocument:(id)sender;
+- (void)lockDocumentWithCompletionHandler:(void (^)(BOOL didLock))completionHandler;
+- (void)unlockDocumentWithCompletionHandler:(void (^)(BOOL didUnlock))completionHandler;
+- (void)moveToURL:(NSURL *)url completionHandler:(void (^)(NSError *error))completionHandler;
+- (void)autosaveWithImplicitCancellability:(BOOL)cancellable completionHandler:(void (^)(NSError *error))completionHandler;
+- (void)saveToURL:(NSURL *)url ofType:(NSString *)type forSaveOperation:(NSSaveOperationType)operation completionHandler:(void (^)(NSError *error))completionHandler;
+- (void)performActivityWithSynchronousWaiting:(BOOL)waitSynchronously usingBlock:(void (^)(void (^completionHandler)(void)))block;
+- (void)continueAsynchronousWorkOnMainThreadUsingBlock:(void (^)(void))block;
+- (void)unblockUserInteraction;
+- (void)setActionName:(NSString *)actionName;
++ (NSArray *)restorableStateKeyPaths;
++ (NSArray *)allowedClassesForRestorableStateKeyPath:(NSString *)keyPath;
+- (void)encodeRestorableStateWithCoder:(NSCoder *)coder;
+- (void)encodeRestorableStateWithCoder:(NSCoder *)coder backgroundQueue:(NSOperationQueue *)queue;
+- (void)restoreStateWithCoder:(NSCoder *)coder;
+- (void)invalidateRestorableState;
+- (NSString *)lastComponentOfFileName;
+- (void)setLastComponentOfFileName:(NSString *)name;
+- (id)handleSaveScriptCommand:(NSScriptCommand *)command;
+- (id)handleCloseScriptCommand:(NSCloseCommand *)command;
+- (id)handlePrintScriptCommand:(NSScriptCommand *)command;
+- (NSScriptObjectSpecifier *)objectSpecifier;
+- (void)restoreDocumentWindowWithIdentifier:(NSString *)identifier state:(NSCoder *)state completionHandler:(void (^)(NSWindow *window, NSError *error))completionHandler;
 
 - (BOOL)readFromData:(NSData *)data ofType:(NSString *)type error:(NSError **)error;
 - (BOOL)readFromFileWrapper:(NSFileWrapper *)fileWrapper ofType:(NSString *)type error:(NSError **)error;

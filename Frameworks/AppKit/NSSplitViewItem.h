@@ -8,7 +8,7 @@
 #import <CoreAutoLayout/CoreAutoLayout.h>
 #import <Foundation/Foundation.h>
 
-@class NSViewController, NSSplitViewController;
+@class NSViewController, NSSplitViewController, NSSplitViewItemAccessoryViewController;
 
 #ifndef EDEN_NS_TITLEBAR_SEPARATOR_STYLE_DEFINED
 #define EDEN_NS_TITLEBAR_SEPARATOR_STYLE_DEFINED
@@ -53,6 +53,9 @@ APPKIT_EXPORT
     BOOL _allowsFullHeightLayout;
     NSTitlebarSeparatorStyle _titlebarSeparatorStyle;
     NSSplitViewController *_splitViewController; /* assign */
+    NSMutableArray *_topAlignedAccessoryViewControllers;
+    NSMutableArray *_bottomAlignedAccessoryViewControllers;
+    BOOL _automaticallyAdjustsSafeAreaInsets;
 }
 
 + (instancetype)splitViewItemWithViewController:(NSViewController *)viewController;
@@ -74,6 +77,16 @@ APPKIT_EXPORT
 @property (getter=isSpringLoaded) BOOL springLoaded;
 @property BOOL allowsFullHeightLayout;
 @property NSTitlebarSeparatorStyle titlebarSeparatorStyle;
+@property BOOL automaticallyAdjustsSafeAreaInsets;
+@property (copy) NSArray<NSSplitViewItemAccessoryViewController *> *topAlignedAccessoryViewControllers;
+@property (copy) NSArray<NSSplitViewItemAccessoryViewController *> *bottomAlignedAccessoryViewControllers;
+
+- (void)addTopAlignedAccessoryViewController:(NSSplitViewItemAccessoryViewController *)childViewController;
+- (void)insertTopAlignedAccessoryViewController:(NSSplitViewItemAccessoryViewController *)childViewController atIndex:(NSInteger)index;
+- (void)removeTopAlignedAccessoryViewControllerAtIndex:(NSInteger)index;
+- (void)addBottomAlignedAccessoryViewController:(NSSplitViewItemAccessoryViewController *)childViewController;
+- (void)insertBottomAlignedAccessoryViewController:(NSSplitViewItemAccessoryViewController *)childViewController atIndex:(NSInteger)index;
+- (void)removeBottomAlignedAccessoryViewControllerAtIndex:(NSInteger)index;
 
 - (id)animator;
 

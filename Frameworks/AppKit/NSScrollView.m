@@ -96,6 +96,46 @@ static Class _rulerViewClass = nil;
    return frameSize;
 }
 
++(NSSize)frameSizeForContentSize:(NSSize)contentSize horizontalScrollerClass:(Class)horizontalScrollerClass verticalScrollerClass:(Class)verticalScrollerClass borderType:(NSBorderType)borderType controlSize:(NSControlSize)controlSize scrollerStyle:(NSScrollerStyle)scrollerStyle {
+   CGFloat scrollerWidth = [NSScroller scrollerWidthForControlSize:controlSize scrollerStyle:scrollerStyle];
+   if (horizontalScrollerClass != Nil && [horizontalScrollerClass respondsToSelector:@selector(scrollerWidthForControlSize:scrollerStyle:)]) {
+      scrollerWidth = [horizontalScrollerClass scrollerWidthForControlSize:controlSize scrollerStyle:scrollerStyle];
+   }
+   if (horizontalScrollerClass != Nil) {
+      contentSize.height += scrollerWidth;
+   }
+   if (verticalScrollerClass != Nil) {
+      contentSize.width += scrollerWidth;
+   }
+   switch (borderType) {
+    case NSNoBorder: break;
+    case NSLineBorder: contentSize.height += 1; contentSize.width += 1; break;
+    case NSBezelBorder: contentSize.height += 2; contentSize.width += 2; break;
+    case NSGrooveBorder: contentSize.height += 2; contentSize.width += 2; break;
+   }
+   return contentSize;
+}
+
++(NSSize)contentSizeForFrameSize:(NSSize)frameSize horizontalScrollerClass:(Class)horizontalScrollerClass verticalScrollerClass:(Class)verticalScrollerClass borderType:(NSBorderType)borderType controlSize:(NSControlSize)controlSize scrollerStyle:(NSScrollerStyle)scrollerStyle {
+   CGFloat scrollerWidth = [NSScroller scrollerWidthForControlSize:controlSize scrollerStyle:scrollerStyle];
+   if (horizontalScrollerClass != Nil && [horizontalScrollerClass respondsToSelector:@selector(scrollerWidthForControlSize:scrollerStyle:)]) {
+      scrollerWidth = [horizontalScrollerClass scrollerWidthForControlSize:controlSize scrollerStyle:scrollerStyle];
+   }
+   if (horizontalScrollerClass != Nil) {
+      frameSize.height -= scrollerWidth;
+   }
+   if (verticalScrollerClass != Nil) {
+      frameSize.width -= scrollerWidth;
+   }
+   switch (borderType) {
+    case NSNoBorder: break;
+    case NSLineBorder: frameSize.height -= 1; frameSize.width -= 1; break;
+    case NSBezelBorder: frameSize.height -= 2; frameSize.width -= 2; break;
+    case NSGrooveBorder: frameSize.height -= 2; frameSize.width -= 2; break;
+   }
+   return frameSize;
+}
+
 +(void)setRulerViewClass:(Class)class
 {
     _rulerViewClass = class;

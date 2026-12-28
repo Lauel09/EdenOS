@@ -2259,70 +2259,50 @@ uint32_t SecTaskGetCodeSignStatus(SecTaskRef task) {
 
 const SecRandomRef kSecRandomDefault = NULL;
 
-CFStringRef kSecGuestAttributePid, kSecGuestAttributeCanonical, kSecGuestAttributeHash,
-    kSecGuestAttributeMachPort, kSecGuestAttributeAudit, kSecGuestAttributeDynamicCode,
-    kSecGuestAttributeDynamicCodeInfoPlist, kSecGuestAttributeArchitecture,
-    kSecGuestAttributeSubarchitecture;
-CFStringRef kSecCodeAttributeArchitecture, kSecCodeAttributeSubarchitecture,
-    kSecCodeAttributeUniversalFileOffset, kSecCodeAttributeBundleVersion;
-CFStringRef kSecCodeInfoIdentifier, kSecCodeInfoFormat, kSecCodeInfoFlags,
-    kSecCodeInfoDigestAlgorithm, kSecCodeInfoDigestAlgorithms, kSecCodeInfoSource,
-    kSecCodeInfoTeamIdentifier, kSecCodeInfoCdHashes, kSecCodeInfoCdHashesFull,
-    kSecCodeInfoUnique, kSecCodeInfoEntitlements, kSecCodeInfoEntitlementsDict,
-    kSecCodeInfoMainExecutable, kSecCodeInfoCertificates, kSecCodeInfoChangedFiles,
-    kSecCodeInfoCMS, kSecCodeInfoDesignatedRequirement, kSecCodeInfoImplicitDesignatedRequirement,
-    kSecCodeInfoRequirements, kSecCodeInfoRequirementData, kSecCodeInfoPlatformIdentifier,
-    kSecCodeInfoRuntimeVersion, kSecCodeInfoStatus, kSecCodeInfoTime, kSecCodeInfoTrust,
-    kSecCodeInfoCodeDirectory, kSecCodeInfoCodeOffset, kSecCodeInfoDiskRepInfo,
-    kSecCodeInfoSignatureVersion, kSecCodeInfoValidationCategory, kSecCodeInfoEntitlementsDER,
-    kSecCodeInfoDefaultDesignatedLightweightCodeRequirement;
-
-static CFStringRef CS(const char *s) { return CFStringCreateWithCString(NULL, s, kCFStringEncodingUTF8); }
-
-__attribute__((constructor)) static void sec_code_init_constants(void) {
-    kSecGuestAttributePid = CS("pid");
-    kSecGuestAttributeCanonical = CS("canonical");
-    kSecGuestAttributeHash = CS("codedirectory-hash");
-    kSecGuestAttributeMachPort = CS("mach-port");
-    kSecGuestAttributeAudit = CS("audit");
-    kSecGuestAttributeDynamicCode = CS("dynamicCode");
-    kSecGuestAttributeDynamicCodeInfoPlist = CS("dynamicCodeInfoPlist");
-    kSecGuestAttributeArchitecture = CS("architecture");
-    kSecGuestAttributeSubarchitecture = CS("subarchitecture");
-    kSecCodeAttributeArchitecture = CS("architecture");
-    kSecCodeAttributeSubarchitecture = CS("subarchitecture");
-    kSecCodeAttributeUniversalFileOffset = CS("UniversalFileOffset");
-    kSecCodeAttributeBundleVersion = CS("bundleversion");
-    kSecCodeInfoIdentifier = CS("identifier");
-    kSecCodeInfoFormat = CS("format");
-    kSecCodeInfoFlags = CS("flags");
-    kSecCodeInfoDigestAlgorithm = CS("digest-algorithm");
-    kSecCodeInfoDigestAlgorithms = CS("digest-algorithms");
-    kSecCodeInfoSource = CS("source");
-    kSecCodeInfoTeamIdentifier = CS("teamid");
-    kSecCodeInfoCdHashes = CS("cdhashes");
-    kSecCodeInfoCdHashesFull = CS("cdhashes-full");
-    kSecCodeInfoUnique = CS("unique");
-    kSecCodeInfoEntitlements = CS("entitlements");
-    kSecCodeInfoEntitlementsDict = CS("entitlements-dict");
-    kSecCodeInfoMainExecutable = CS("main-executable");
-    kSecCodeInfoCertificates = CS("certificates");
-    kSecCodeInfoChangedFiles = CS("changed-files");
-    kSecCodeInfoCMS = CS("cms");
-    kSecCodeInfoDesignatedRequirement = CS("designated-requirement");
-    kSecCodeInfoImplicitDesignatedRequirement = CS("implicit-requirement");
-    kSecCodeInfoRequirements = CS("requirements");
-    kSecCodeInfoRequirementData = CS("requirement-data");
-    kSecCodeInfoPlatformIdentifier = CS("platform-identifier");
-    kSecCodeInfoRuntimeVersion = CS("runtime-version");
-    kSecCodeInfoStatus = CS("status");
-    kSecCodeInfoTime = CS("signing-time");
-    kSecCodeInfoTrust = CS("trust");
-    kSecCodeInfoCodeDirectory = CS("CodeDirectory");
-    kSecCodeInfoCodeOffset = CS("CodeOffset");
-    kSecCodeInfoDiskRepInfo = CS("DiskRepInfo");
-    kSecCodeInfoSignatureVersion = CS("SignatureVersion");
-    kSecCodeInfoValidationCategory = CS("ValidationCategory");
-    kSecCodeInfoEntitlementsDER = CS("entitlements-DER");
-    kSecCodeInfoDefaultDesignatedLightweightCodeRequirement = CS("default-designated-lwcr");
-}
+/* Compile-time CFSTR constants: Security may be initialized by dyld before
+ * CoreFoundation's constructor in a dependency cycle. */
+CFStringRef kSecGuestAttributePid = CFSTR("pid");
+CFStringRef kSecGuestAttributeCanonical = CFSTR("canonical");
+CFStringRef kSecGuestAttributeHash = CFSTR("codedirectory-hash");
+CFStringRef kSecGuestAttributeMachPort = CFSTR("mach-port");
+CFStringRef kSecGuestAttributeAudit = CFSTR("audit");
+CFStringRef kSecGuestAttributeDynamicCode = CFSTR("dynamicCode");
+CFStringRef kSecGuestAttributeDynamicCodeInfoPlist = CFSTR("dynamicCodeInfoPlist");
+CFStringRef kSecGuestAttributeArchitecture = CFSTR("architecture");
+CFStringRef kSecGuestAttributeSubarchitecture = CFSTR("subarchitecture");
+CFStringRef kSecCodeAttributeArchitecture = CFSTR("architecture");
+CFStringRef kSecCodeAttributeSubarchitecture = CFSTR("subarchitecture");
+CFStringRef kSecCodeAttributeUniversalFileOffset = CFSTR("UniversalFileOffset");
+CFStringRef kSecCodeAttributeBundleVersion = CFSTR("bundleversion");
+CFStringRef kSecCodeInfoIdentifier = CFSTR("identifier");
+CFStringRef kSecCodeInfoFormat = CFSTR("format");
+CFStringRef kSecCodeInfoFlags = CFSTR("flags");
+CFStringRef kSecCodeInfoDigestAlgorithm = CFSTR("digest-algorithm");
+CFStringRef kSecCodeInfoDigestAlgorithms = CFSTR("digest-algorithms");
+CFStringRef kSecCodeInfoSource = CFSTR("source");
+CFStringRef kSecCodeInfoTeamIdentifier = CFSTR("teamid");
+CFStringRef kSecCodeInfoCdHashes = CFSTR("cdhashes");
+CFStringRef kSecCodeInfoCdHashesFull = CFSTR("cdhashes-full");
+CFStringRef kSecCodeInfoUnique = CFSTR("unique");
+CFStringRef kSecCodeInfoEntitlements = CFSTR("entitlements");
+CFStringRef kSecCodeInfoEntitlementsDict = CFSTR("entitlements-dict");
+CFStringRef kSecCodeInfoMainExecutable = CFSTR("main-executable");
+CFStringRef kSecCodeInfoCertificates = CFSTR("certificates");
+CFStringRef kSecCodeInfoChangedFiles = CFSTR("changed-files");
+CFStringRef kSecCodeInfoCMS = CFSTR("cms");
+CFStringRef kSecCodeInfoDesignatedRequirement = CFSTR("designated-requirement");
+CFStringRef kSecCodeInfoImplicitDesignatedRequirement = CFSTR("implicit-requirement");
+CFStringRef kSecCodeInfoRequirements = CFSTR("requirements");
+CFStringRef kSecCodeInfoRequirementData = CFSTR("requirement-data");
+CFStringRef kSecCodeInfoPlatformIdentifier = CFSTR("platform-identifier");
+CFStringRef kSecCodeInfoRuntimeVersion = CFSTR("runtime-version");
+CFStringRef kSecCodeInfoStatus = CFSTR("status");
+CFStringRef kSecCodeInfoTime = CFSTR("signing-time");
+CFStringRef kSecCodeInfoTrust = CFSTR("trust");
+CFStringRef kSecCodeInfoCodeDirectory = CFSTR("CodeDirectory");
+CFStringRef kSecCodeInfoCodeOffset = CFSTR("CodeOffset");
+CFStringRef kSecCodeInfoDiskRepInfo = CFSTR("DiskRepInfo");
+CFStringRef kSecCodeInfoSignatureVersion = CFSTR("SignatureVersion");
+CFStringRef kSecCodeInfoValidationCategory = CFSTR("ValidationCategory");
+CFStringRef kSecCodeInfoEntitlementsDER = CFSTR("entitlements-DER");
+CFStringRef kSecCodeInfoDefaultDesignatedLightweightCodeRequirement = CFSTR("default-designated-lwcr");

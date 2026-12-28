@@ -29,7 +29,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(NSSpellEngine *)currentSpellEngine {
-    return [[NSSpellEngine allSpellEngines] objectAtIndex:0];
+    NSArray *engines = [NSSpellEngine allSpellEngines];
+    return [engines count] > 0 ? [engines objectAtIndex:0] : nil;
 }
 
 -(NSString *)currentWord {

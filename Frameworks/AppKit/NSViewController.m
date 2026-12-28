@@ -98,6 +98,10 @@ static char kVCIdentifierKey;
    return _view!=nil || [objc_getAssociatedObject(self, &kVCViewLoadedKey) boolValue];
 }
 
+-(NSView *)viewIfLoaded {
+   return _view;
+}
+
 -(NSView *)view {
    if(_view==nil){
     [self loadView];

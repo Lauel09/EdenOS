@@ -52,6 +52,33 @@ private struct FixedWindowScene: Scene, _SceneInstaller {
     func _installWindows() -> [NSWindow] { windows }
 }
 
+private struct ControlsTableRow: Identifiable {
+    let id: String
+    let name: String
+    let place: String
+}
+
+private struct ControlsTablePickerView: View {
+    @State private var selection: Set<String> = []
+    @State private var place = "all"
+    let rows: [ControlsTableRow]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Picker("Place", selection: $place) {
+                Text("All").tag("all")
+                Text("This Mac").tag("local")
+            }.pickerStyle(.segmented)
+            Table(rows, selection: $selection) {
+                TableColumn("Program") { Text($0.name) }
+                TableColumn("Place") { Text($0.place) }
+            }
+            Text("Picked=\(place)")
+            Text("Selected=\(selection.sorted().joined(separator: ","))")
+        }
+    }
+}
+
 private func makeKeyEvent(characters: String, modifiers: NSEvent.ModifierFlags) -> NSEvent? {
     NSEvent.keyEvent(
         with: .keyDown,
@@ -132,6 +159,47 @@ struct SwiftUIControlsTest {
             textHost.flushGraphNow()
             check("text_field_external_update", textHost.textInputTextViews[1].string == "External", textHost.textInputTextViews[1].string)
         }
+
+        // 1b. Table columns/rows render, and Picker/Table selection clicks update bindings.
+        let tableRoot = ControlsTablePickerView(rows: [
+            ControlsTableRow(id: "1", name: "curl", place: "This Mac"),
+            ControlsTableRow(id: "2", name: "nc", place: "This Mac")
+        ])
+        let tableHost = NSHostingView(rootView: tableRoot)
+        tableHost.frame = NSRect(x: 0, y: 0, width: 520, height: 260)
+        tableHost.flushGraphNow()
+        let tableTexts = tableHost.renderedTexts()
+        check("table_renders_headers_and_rows",
+              tableTexts.contains("Program") && tableTexts.contains("Place") &&
+              tableTexts.contains("curl") && tableTexts.contains("nc"),
+              "\(tableTexts)")
+        check("table_picker_renders_options",
+              tableTexts.contains("All") && tableTexts.contains("This Mac") && tableTexts.contains("Picked=all"),
+              "\(tableTexts)")
+        check("picker_segmented_click", tableHost.performButtonAction(identifier: "eden-picker-option-local") &&
+              tableHost.renderedTexts().contains("Picked=local"),
+              "\(tableHost.renderedTexts())")
+        check("table_row_click_selects", tableHost.performButtonAction(identifier: "eden-table-row-2") &&
+              tableHost.renderedTexts().contains("Selected=2"),
+              "\(tableHost.renderedTexts())")
+
+        // 1c. onAppear runs once across rebuilds, and onDisappear runs on teardown.
+        var appearCount = 0
+        var disappearCount = 0
+        let lifecycleRoot = Text("Lifecycle")
+            .onAppear { appearCount += 1 }
+            .onDisappear { disappearCount += 1 }
+        let lifecycleHost = NSHostingView(rootView: lifecycleRoot)
+        lifecycleHost.frame = NSRect(x: 0, y: 0, width: 200, height: 80)
+        lifecycleHost.flushGraphNow()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        lifecycleHost.viewGraphHost.markStateDirty()
+        lifecycleHost.flushGraphNow()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        check("appearance_on_appear_once", appearCount == 1 && disappearCount == 0, "\(appearCount)|\(disappearCount)")
+        lifecycleHost.viewGraphHost.viewDidDisappear()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        check("appearance_on_disappear_once", disappearCount == 1, "\(disappearCount)")
 
         // 2. keyboardShortcut fires exactly once, including both overloads.
         var shortcutCount = 0

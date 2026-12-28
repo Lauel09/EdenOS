@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MPL-2.0
-# Libraries/libpcap/Makefile -- Dual-arch (arm64 + amd64) build/stage of
+# Libraries/libpcap/Makefile -- Dual-arch (arm64 + amd64) direct build/stage of
 # upstream libpcap 1.11.1 (BSD-3-Clause) as /usr/lib/libpcap.A.dylib.
 
 SUBDIR =
@@ -11,23 +11,41 @@ SRCDIR ?= ${.CURDIR}
 
 .if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
 PCAP_ARCH = arm64
-PCAP_HOST = aarch64-apple-darwin
 PCAP_ARCH_FLAGS =
 .else
 PCAP_ARCH = x86_64
-PCAP_HOST = x86_64-apple-darwin
 PCAP_ARCH_FLAGS = -march=penryn -mno-avx -mno-avx2 -mno-fma
 .endif
 
-CONFIG_GUESS != sh ${SRCDIR}/config.guess 2>/dev/null || echo aarch64-apple-darwin
-
 PCAP_BUILDDIR = ${.OBJDIR}/build
 PCAP_CFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
-	-arch ${PCAP_ARCH} ${PCAP_ARCH_FLAGS} -O2 -fPIC -fno-common
+	-arch ${PCAP_ARCH} ${PCAP_ARCH_FLAGS} -O2 -fPIC -fno-common -fvisibility=hidden \
+	-DBUILDING_PCAP -Dpcap_EXPORTS -DHAVE_CONFIG_H -I${SRCDIR} -I${PCAP_BUILDDIR}
 PCAP_LDFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-arch ${PCAP_ARCH} ${PCAP_ARCH_FLAGS} \
 	-L${SYSROOT_DIR}/usr/lib/system -L${SYSROOT_DIR}/usr/lib \
 	-Wl,-search_paths_first
+
+PCAP_SRCS = \
+	pcap-bpf.c \
+	fad-getad.c \
+	pcap.c \
+	gencode.c \
+	optimize.c \
+	nametoaddr.c \
+	etherent.c \
+	fmtutils.c \
+	pcap-util.c \
+	pcap-new.c \
+	savefile.c \
+	sf-pcap.c \
+	sf-pcapng.c \
+	pcap-common.c \
+	bpf_image.c \
+	bpf_filter.c \
+	bpf_dump.c
+
+PCAP_GENSRCS = scanner.c grammar.c
 
 PCAP_PUBHDR = \
 	pcap.h \
@@ -52,21 +70,16 @@ PCAP_PUBHDR = \
 all:
 	rm -rf ${PCAP_BUILDDIR}
 	mkdir -p ${PCAP_BUILDDIR}
-	cd ${PCAP_BUILDDIR} && \
-	    CC=${CC} CFLAGS="${PCAP_CFLAGS}" LDFLAGS="${PCAP_LDFLAGS}" \
-	    AR=${AR} RANLIB=${RANLIB} \
-	    ${SRCDIR}/configure \
-	        --build=${CONFIG_GUESS} --host=${PCAP_HOST} \
-	        --prefix=/usr \
-	        --disable-shared --enable-static --disable-universal \
-	        --disable-dbus --disable-rdma --disable-bluetooth \
-	        --disable-usb --disable-netmap
-	cd ${PCAP_BUILDDIR} && MAKEFLAGS= ${GMAKE} -j4 libpcap.a
+	sed 's/@REENTRANT_PARSER@/%pure-parser/' ${SRCDIR}/grammar.y.in > ${PCAP_BUILDDIR}/grammar.y
+	cd ${PCAP_BUILDDIR} && flex -P pcap_ --header-file=scanner.h --nounput -o scanner.c ${SRCDIR}/scanner.l
+	cd ${PCAP_BUILDDIR} && bison -p pcap_ -o grammar.c -d grammar.y
+	for _s in ${PCAP_SRCS}; do ${CC} ${PCAP_CFLAGS} -c ${SRCDIR}/$$_s -o ${PCAP_BUILDDIR}/$${_s%.c}.o || exit 1; done
+	for _s in ${PCAP_GENSRCS}; do ${CC} ${PCAP_CFLAGS} -c ${PCAP_BUILDDIR}/$$_s -o ${PCAP_BUILDDIR}/$${_s%.c}.o || exit 1; done
 	${CC} ${PCAP_CFLAGS} -dynamiclib -fuse-ld=${LD} \
 	    -Wl,-install_name,/usr/lib/libpcap.A.dylib \
 	    -Wl,-compatibility_version,1.0.0 \
 	    -Wl,-current_version,1.0.0 \
-	    -Wl,-force_load,${PCAP_BUILDDIR}/libpcap.a \
+	    ${PCAP_BUILDDIR}/*.o \
 	    -L${SYSROOT_DIR}/usr/lib/system -L${SYSROOT_DIR}/usr/lib \
 	    -lSystem -o ${.OBJDIR}/libpcap.A.dylib
 	mkdir -p ${SYSROOT_DIR}/usr/lib ${SYSROOT_DIR}/usr/include/pcap \

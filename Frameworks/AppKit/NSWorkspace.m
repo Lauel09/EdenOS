@@ -129,8 +129,14 @@ NSWorkspaceLaunchConfigurationKey const NSWorkspaceLaunchConfigurationArguments 
 }
 
 -(NSImage *)iconForFile:(NSString *)path {
-   NSInvalidAbstractInvocation();
-   return 0;
+   if (path == nil || [path length] == 0) {
+      return [self iconForFileType:nil];
+   }
+   BOOL isDir = NO;
+   if ([[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&isDir] && isDir) {
+      return [self iconForFileType:@"public.folder"];
+   }
+   return [self iconForFileType:[path pathExtension]];
 }
 
 -(NSImage *)iconForFiles:(NSArray *)array {

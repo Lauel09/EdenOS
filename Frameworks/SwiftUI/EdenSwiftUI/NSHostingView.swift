@@ -14,6 +14,8 @@ public struct HostingGraphStats: Equatable, Sendable {
     public let dirtyMutations: Int
 }
 
+private var edenMenuHandlersAssociationKey: UInt8 = 0
+
 open class NSHostingView<Content: View>: NSView {
     public let viewGraphHost: ViewGraphHost<Content>
     private let renderer = DisplayListRenderer()
@@ -24,7 +26,6 @@ open class NSHostingView<Content: View>: NSView {
     private var textInputViews: [EdenTextInputView] = []
     private var dialogOverlay: EdenDialogOverlayView?
     private var dialogSignature: String?
-    private var menuHandlers: [EdenMenuActionTarget] = []
     private var cachedIntrinsicSize = NSSize.zero
     private var appearanceObserver: NSObjectProtocol?
     private var distributedObserver: NSObjectProtocol?
@@ -140,6 +141,7 @@ open class NSHostingView<Content: View>: NSView {
             needsDisplay = true
         } else {
             stopDisplayLink()
+            viewGraphHost.viewDidDisappear()
         }
     }
 
@@ -374,6 +376,23 @@ open class NSHostingView<Content: View>: NSView {
     }
 
     private func makeMenuItems(_ items: [MenuItemModel]) -> NSMenu? {
+        var handlers: [EdenMenuActionTarget] = []
+        let menu = buildMenuItems(items, handlers: &handlers)
+        if !handlers.isEmpty {
+            objc_setAssociatedObject(
+                menu,
+                &edenMenuHandlersAssociationKey,
+                handlers as NSArray,
+                .OBJC_ASSOCIATION_RETAIN_NONATOMIC
+            )
+        }
+        return menu
+    }
+
+    private func buildMenuItems(
+        _ items: [MenuItemModel],
+        handlers: inout [EdenMenuActionTarget]
+    ) -> NSMenu {
         let menu = NSMenu(title: "")
         for item in items {
             if item.isSeparator {
@@ -396,7 +415,7 @@ open class NSHostingView<Content: View>: NSView {
                 guard let self else { action(); return }
                 self.runAction(action)
             }
-            menuHandlers.append(handler)
+            handlers.append(handler)
             let menuItem = NSMenuItem(
                 title: item.title,
                 action: #selector(EdenMenuActionTarget.invoke(_:)),

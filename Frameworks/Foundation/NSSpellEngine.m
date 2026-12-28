@@ -35,7 +35,18 @@ static NSMutableArray *_allSpellEngines=nil;
    }
 }
 
+static NSSpellEngine *_defaultSpellEngine=nil;
+
 +(NSArray *)allSpellEngines {
+   if (_allSpellEngines == nil) {
+      _allSpellEngines = [[NSMutableArray alloc] init];
+   }
+   if ([_allSpellEngines count] == 0) {
+      if (_defaultSpellEngine == nil) {
+         _defaultSpellEngine = [[NSSpellEngine alloc] init];
+      }
+      return [NSArray arrayWithObject:_defaultSpellEngine];
+   }
    return _allSpellEngines;
 }
 
@@ -44,44 +55,47 @@ static NSMutableArray *_allSpellEngines=nil;
 }
 
 -(NSString *)vendor {
-   return nil;
+   return @"EdenOS";
 }
 
 -(NSArray *)languages {
-   return nil;
+   return [NSArray array];
 }
 
 -(NSRange)checkGrammarInString:(NSString *)string language:(NSString *)language details:(NSArray **)outDetails {
-   NSUnimplementedMethod();
+   (void)string; (void)language;
+   if (outDetails != NULL) *outDetails = nil;
    return NSMakeRange(0,0);
 }
 
 -(NSArray *)checkString:(NSString *)stringToCheck offset:(NSUInteger)offset types:(NSTextCheckingTypes)checkingTypes options:(NSDictionary *)options orthography:(NSOrthography *)orthography wordCount:(NSInteger *)wordCount {
-   NSUnimplementedMethod();
-   return nil;
+   (void)stringToCheck; (void)offset; (void)checkingTypes; (void)options; (void)orthography;
+   if (wordCount != NULL) *wordCount = 0;
+   return [NSArray array];
 }
 
 -(void)didForgetWord:(NSString *)word inLanguage:(NSString *)language {
-   NSUnimplementedMethod();
+   (void)word; (void)language;
 }
 
 -(void)didLearnWord:(NSString *)word inLanguage:(NSString *)language {
-   NSUnimplementedMethod();
+   (void)word; (void)language;
 }
 
 -(NSRange)findMisspelledWordInString:(NSString *)stringToCheck language:(NSString *)language wordCount:(NSInteger *)wordCount countOnly:(BOOL)countOnly {
-   NSUnimplementedMethod();
-   return NSMakeRange(0,0);
+   (void)stringToCheck; (void)language; (void)countOnly;
+   if (wordCount != NULL) *wordCount = 0;
+   return NSMakeRange(NSNotFound,0);
 }
 
 -(NSArray *)suggestCompletionsForPartialWordRange:(NSRange)range inString:(NSString *)string language:(NSString *)language {
-   NSUnimplementedMethod();
-   return nil;
+   (void)range; (void)string; (void)language;
+   return [NSArray array];
 }
 
 -(NSArray *)suggestGuessesForWord:(NSString *)word inLanguage:(NSString *)language {
-   NSUnimplementedMethod();
-   return nil;
+   (void)word; (void)language;
+   return [NSArray array];
 }
 
 -(NSRange)spellServer:(NSSpellServer *)sender checkGrammarInString:(NSString *)string language:(NSString *)language details:(NSArray **)outDetails {

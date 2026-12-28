@@ -120,6 +120,29 @@ struct AppCotEditorCGSwiftProbe {
             "end=(\(Int(curPt.x.rounded())),\(Int(curPt.y.rounded()))) w=\(Int(bbCurve.size.width.rounded())) h_ge40=\(bbCurve.size.height >= 40.0 ? 1 : 0)"
         )
 
+        // 3b. CGMutablePath.addQuadCurve(to:control:transform:)
+        let pQuad = CGMutablePath()
+        let xformQuad = CGAffineTransform(translationX: 5, y: 5)
+        pQuad.move(to: CGPoint(x: 0, y: 0), transform: xformQuad)
+        pQuad.addQuadCurve(
+            to: CGPoint(x: 100, y: 0),
+            control: CGPoint(x: 50, y: 80),
+            transform: xformQuad
+        )
+        let quadEnd = pQuad.currentPoint
+        let bbQuad = pQuad.boundingBox
+        let quadOk = !pQuad.isEmpty
+            && (Int(quadEnd.x.rounded()) == 105)
+            && (Int(quadEnd.y.rounded()) == 5)
+            && (Int(bbQuad.origin.x.rounded()) == 5)
+            && (Int(bbQuad.size.width.rounded()) == 100)
+            && (bbQuad.size.height >= 39.0)
+        record(
+            "cgmutablepath_addquadcurve",
+            quadOk,
+            "end=(\(Int(quadEnd.x.rounded())),\(Int(quadEnd.y.rounded()))) w=\(Int(bbQuad.size.width.rounded())) h=\(Int(bbQuad.size.height.rounded()))"
+        )
+
         // 4. CGMutablePath.addLines(between:transform:)
         let pLines = CGMutablePath()
         pLines.addLines(between: [], transform: .identity)

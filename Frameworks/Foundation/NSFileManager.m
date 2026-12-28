@@ -445,6 +445,50 @@ stringByAppendingPathComponent:[files objectAtIndex:x]] paths:paths];
    return nil;
 }
 
+static void _edenSetUbiquityUnsupportedError(NSError **error) {
+   if (error != NULL) {
+      *error = [NSError errorWithDomain:NSCocoaErrorDomain
+                                   code:NSFileWriteUnsupportedSchemeError
+                               userInfo:[NSDictionary dictionaryWithObject:@"iCloud ubiquity is not available"
+                                                                    forKey:NSLocalizedDescriptionKey]];
+   }
+}
+
+-(BOOL)setUbiquitous:(BOOL)flag itemAtURL:(NSURL *)url destinationURL:(NSURL *)destinationURL error:(NSError **)error {
+   (void)flag; (void)url; (void)destinationURL;
+   _edenSetUbiquityUnsupportedError(error);
+   return NO;
+}
+
+-(BOOL)isUbiquitousItemAtURL:(NSURL *)url {
+   (void)url;
+   return NO;
+}
+
+-(BOOL)startDownloadingUbiquitousItemAtURL:(NSURL *)url error:(NSError **)error {
+   (void)url;
+   _edenSetUbiquityUnsupportedError(error);
+   return NO;
+}
+
+-(BOOL)evictUbiquitousItemAtURL:(NSURL *)url error:(NSError **)error {
+   (void)url;
+   _edenSetUbiquityUnsupportedError(error);
+   return NO;
+}
+
+-(NSURL *)URLForUbiquityContainerIdentifier:(NSString *)containerIdentifier {
+   (void)containerIdentifier;
+   return nil;
+}
+
+-(NSURL *)URLForPublishingUbiquitousItemAtURL:(NSURL *)url expirationDate:(NSDate **)outDate error:(NSError **)error {
+   (void)url;
+   if (outDate != NULL) *outDate = nil;
+   _edenSetUbiquityUnsupportedError(error);
+   return nil;
+}
+
 
 @end
 

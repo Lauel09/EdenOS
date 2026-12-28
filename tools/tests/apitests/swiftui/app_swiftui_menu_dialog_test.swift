@@ -101,6 +101,15 @@ struct SwiftUIMenuDialogTest {
             check("borderless_menu_built", false)
         }
 
+        // 1b. Rebuilding a menu releases the previous menu's action handlers.
+        weak var oldMenuTarget: AnyObject?
+        autoreleasepool {
+            var oldMenu: NSMenu? = borderlessHost.buildMenu(at: CGPoint(x: 120, y: 60))
+            oldMenuTarget = oldMenu?.items.first?.target as AnyObject?
+            oldMenu = nil
+        }
+        check("menu_old_handler_released", oldMenuTarget == nil)
+
         // 2. Button menu style and distinct button chrome sizing.
         var buttonMenuHit = false
         let buttonMenu = Menu {

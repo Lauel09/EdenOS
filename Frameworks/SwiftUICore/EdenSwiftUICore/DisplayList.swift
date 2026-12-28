@@ -314,6 +314,8 @@ public indirect enum LayoutNode {
             return true
         case .frame(_, _, _, _, _, let maxH, _, _):
             return maxH == .infinity
+        case .vstack(_, _, let children):
+            return children.contains(where: { $0.expandsVertically })
         case .padding(_, let c), .clip(_, let c), .shadow(_, _, _, _, let c), .opacity(_, let c), .background(_, let c), .overlay(_, let c), .tag(_, let c), .tabItem(_, let c), .keyboardShortcut(_, _, let c), .contextMenu(_, _, let c), .confirmationDialog(_, let c):
             return c.expandsVertically
         default:
@@ -469,19 +471,16 @@ public indirect enum LayoutNode {
             let totalSpacing = spacing * CGFloat(max(0, children.count - 1))
             var maxW: CGFloat = 0
             var totalH: CGFloat = totalSpacing
-            var spacerCount = 0
+            var flexibleCount = 0
             for c in children {
-                if c.isSpacer {
-                    spacerCount += 1
-                    let s = c.measure(proposal: ProposedViewSize(width: propW, height: nil), environment: environment)
-                    totalH += s.height
-                } else {
-                    let s = c.measure(proposal: ProposedViewSize(width: propW, height: nil), environment: environment)
-                    maxW = max(maxW, s.width)
-                    totalH += s.height
+                if c.isSpacer || c.expandsVertically {
+                    flexibleCount += 1
                 }
+                let s = c.measure(proposal: ProposedViewSize(width: propW, height: nil), environment: environment)
+                maxW = max(maxW, s.width)
+                totalH += s.height
             }
-            if spacerCount > 0, let ph = propH, ph.isFinite, ph > totalH {
+            if flexibleCount > 0, let ph = propH, ph.isFinite, ph > totalH {
                 totalH = ph
             }
             return CGSize(width: maxW, height: totalH)
@@ -684,23 +683,24 @@ public indirect enum LayoutNode {
             let totalSpacing = spacing * CGFloat(max(0, children.count - 1))
             var sizes: [CGSize] = []
             var fixedH: CGFloat = totalSpacing
-            var spacerCount = 0
+            var flexibleCount = 0
             for c in children {
                 let s = c.measure(proposal: ProposedViewSize(width: rect.width, height: nil), environment: environment)
                 sizes.append(s)
-                if c.isSpacer {
-                    spacerCount += 1
+                if c.isSpacer || c.expandsVertically {
+                    flexibleCount += 1
                 } else {
                     fixedH += s.height
                 }
             }
             let remainingH = max(0, rect.height - fixedH)
-            let spacerH = spacerCount > 0 ? remainingH / CGFloat(spacerCount) : 0
-            let contentTotalH = spacerCount > 0 ? rect.height : fixedH
+            let flexibleH = flexibleCount > 0 ? remainingH / CGFloat(flexibleCount) : 0
+            let contentTotalH = flexibleCount > 0 ? rect.height : fixedH
             var cursorY = rect.minY + max(0, (rect.height - contentTotalH) * 0.5)
 
             for (idx, c) in children.enumerated() {
-                let h = c.isSpacer ? max(sizes[idx].height, spacerH) : sizes[idx].height
+                let isFlexible = c.isSpacer || c.expandsVertically
+                let h = isFlexible ? max(sizes[idx].height, flexibleH) : sizes[idx].height
                 let w = c.expandsHorizontally ? rect.width : min(rect.width, sizes[idx].width)
                 let x = rect.minX + (rect.width - w) * alignment.fraction
                 c.render(in: CGRect(x: x, y: cursorY, width: w, height: h), environment: environment, into: &list)

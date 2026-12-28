@@ -16,6 +16,7 @@ public final class ActiveEvaluationContext {
     nonisolated(unsafe) static var currentPath: [String] = []
     nonisolated(unsafe) static var currentEnvironment: EnvironmentValues = EnvironmentValues()
     nonisolated(unsafe) static var stateSlotIndex: Int = 0
+    nonisolated(unsafe) static var appearanceSlotIndex: Int = 0
     nonisolated(unsafe) static var resolveDepth: Int = 0
     nonisolated(unsafe) static var resolveTrace: [String] = []
 
@@ -27,8 +28,15 @@ public final class ActiveEvaluationContext {
 public protocol AnyViewGraphHost: AnyObject {
     func resolveStateBox<Value>(key: String, initialValue: () -> Value) -> StateBox<Value>
     func registerObservableObject(_ object: AnyObject, subscribe: (@escaping () -> Void) -> AnyCancellable)
+    func registerAppearanceAction(key: String, appear: (() -> Void)?, disappear: (() -> Void)?)
     func markStateDirty()
     func markObservationDirty()
+}
+
+/// SPI used by SwiftUI modifiers that carry appearance lifecycle closures.
+public protocol _EdenAppearanceActionProviding {
+    var _edenAppearAction: (() -> Void)? { get }
+    var _edenDisappearAction: (() -> Void)? { get }
 }
 
 // MARK: - StateBox (Backed by AttributeGraph Dirty Propagation)
@@ -409,6 +417,11 @@ private final class GraphCounters {
     var layoutRuleEvals: Int = 0
 }
 
+private struct AppearanceActionEntry {
+    let appear: (() -> Void)?
+    let disappear: (() -> Void)?
+}
+
 private struct BodyVersionRule: Rule {
     typealias Value = UInt64
     let stateVersion: Attribute<UInt64>
@@ -462,6 +475,10 @@ public final class ViewGraphHost<Content: View>: AnyViewGraphHost {
     private var cachedLayoutNode: LayoutNode?
     private var needsReevaluation: Bool = true
     private var hasActiveObservationTracking: Bool = false
+    private var pendingAppearanceActions: [String: AppearanceActionEntry] = [:]
+    private var pendingAppearanceOrder: [String] = []
+    private var activeAppearanceActions: [String: AppearanceActionEntry] = [:]
+    private var activeAppearanceOrder: [String] = []
 
     public private(set) var dirtyMutationCount: Int = 0
     public var attributeGraphBodyEvaluations: Int { counters.bodyRuleEvals }
@@ -517,6 +534,56 @@ public final class ViewGraphHost<Content: View>: AnyViewGraphHost {
         if combineSubscriptions[id] != nil { return }
         combineSubscriptions[id] = subscribe { [weak self] in
             self?.markObservationDirty()
+        }
+    }
+
+    public func registerAppearanceAction(key: String, appear: (() -> Void)?, disappear: (() -> Void)?) {
+        if pendingAppearanceActions[key] == nil {
+            pendingAppearanceOrder.append(key)
+        }
+        pendingAppearanceActions[key] = AppearanceActionEntry(appear: appear, disappear: disappear)
+    }
+
+    private func commitAppearanceActionsLocked() {
+        let pending = pendingAppearanceActions
+        let pendingOrder = pendingAppearanceOrder
+        var actions: [() -> Void] = []
+        for key in activeAppearanceOrder where pending[key] == nil {
+            if let disappear = activeAppearanceActions[key]?.disappear {
+                actions.append(disappear)
+            }
+        }
+        for key in pendingOrder {
+            guard let entry = pending[key] else { continue }
+            if activeAppearanceActions[key] == nil, let appear = entry.appear {
+                actions.append(appear)
+            }
+        }
+        activeAppearanceActions = pending
+        activeAppearanceOrder = pendingOrder
+        pendingAppearanceActions.removeAll(keepingCapacity: true)
+        pendingAppearanceOrder.removeAll(keepingCapacity: true)
+        guard !actions.isEmpty else { return }
+        DispatchQueue.main.async {
+            for action in actions {
+                action()
+            }
+        }
+    }
+
+    public func viewDidDisappear() {
+        lock.lock()
+        let actions = activeAppearanceOrder.compactMap { activeAppearanceActions[$0]?.disappear }
+        activeAppearanceActions.removeAll()
+        activeAppearanceOrder.removeAll()
+        pendingAppearanceActions.removeAll()
+        pendingAppearanceOrder.removeAll()
+        lock.unlock()
+        guard !actions.isEmpty else { return }
+        DispatchQueue.main.async {
+            for action in actions {
+                action()
+            }
         }
     }
 
@@ -596,6 +663,7 @@ public final class ViewGraphHost<Content: View>: AnyViewGraphHost {
         }
 
         let node = resolveOrBuildLayoutNodeLocked()
+        commitAppearanceActionsLocked()
         var dl = DisplayList()
         let rootRect = CGRect(origin: .zero, size: size)
         node.render(in: rootRect, environment: environment, into: &dl)
@@ -621,17 +689,22 @@ public final class ViewGraphHost<Content: View>: AnyViewGraphHost {
         let prevPath = ActiveEvaluationContext.currentPath
         let prevEnv = ActiveEvaluationContext.currentEnvironment
         let prevSlot = ActiveEvaluationContext.stateSlotIndex
+        let prevAppearanceSlot = ActiveEvaluationContext.appearanceSlotIndex
 
         ActiveEvaluationContext.currentHost = self
         ActiveEvaluationContext.currentPath = ["root"]
         ActiveEvaluationContext.currentEnvironment = environment
         ActiveEvaluationContext.stateSlotIndex = 0
+        ActiveEvaluationContext.appearanceSlotIndex = 0
+        pendingAppearanceActions.removeAll(keepingCapacity: true)
+        pendingAppearanceOrder.removeAll(keepingCapacity: true)
 
         defer {
             ActiveEvaluationContext.currentHost = prevHost
             ActiveEvaluationContext.currentPath = prevPath
             ActiveEvaluationContext.currentEnvironment = prevEnv
             ActiveEvaluationContext.stateSlotIndex = prevSlot
+            ActiveEvaluationContext.appearanceSlotIndex = prevAppearanceSlot
         }
 
         // Register at most one active Observation.withObservationTracking per

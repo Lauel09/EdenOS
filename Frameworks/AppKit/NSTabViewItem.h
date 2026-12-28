@@ -8,7 +8,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <Foundation/Foundation.h>
 
-@class NSView, NSColor, NSTabView, NSViewController;
+@class NSView, NSColor, NSTabView, NSViewController, NSImage;
 
 typedef enum {
     NSSelectedTab,
@@ -26,6 +26,8 @@ typedef enum {
     NSTabState _state;
     NSRect _lastRect;
     NSViewController *_viewController;
+    NSImage *_image;
+    NSString *_toolTip;
 }
 
 + (instancetype)tabViewItemWithViewController:(NSViewController *)viewController;
@@ -46,6 +48,10 @@ typedef enum {
 - (void)setViewController:(NSViewController *)viewController;
 - (void)setColor:(NSColor *)color;
 - (void)setInitialFirstResponder:responder;
+- (NSImage *)image;
+- (void)setImage:(NSImage *)image;
+- (NSString *)toolTip;
+- (void)setToolTip:(NSString *)toolTip;
 
 - (void)drawLabel:(BOOL)truncateLabel inRect:(NSRect)rect;
 - (NSSize)sizeOfLabel:(BOOL)truncateLabel;

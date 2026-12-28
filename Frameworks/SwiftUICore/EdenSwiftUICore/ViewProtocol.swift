@@ -207,15 +207,18 @@ public func resolveViewToLayoutNode<V: View>(_ view: V, environment: Environment
     }
     let prevPath = ActiveEvaluationContext.currentPath
     let prevSlot = ActiveEvaluationContext.stateSlotIndex
+    let prevAppearanceSlot = ActiveEvaluationContext.appearanceSlotIndex
     let prevEnv = ActiveEvaluationContext.currentEnvironment
 
     ActiveEvaluationContext.currentPath = prevPath + [String(describing: V.self)]
     ActiveEvaluationContext.stateSlotIndex = 0
+    ActiveEvaluationContext.appearanceSlotIndex = 0
     ActiveEvaluationContext.currentEnvironment = environment
 
     defer {
         ActiveEvaluationContext.currentPath = prevPath
         ActiveEvaluationContext.stateSlotIndex = prevSlot
+        ActiveEvaluationContext.appearanceSlotIndex = prevAppearanceSlot
         ActiveEvaluationContext.currentEnvironment = prevEnv
     }
 
@@ -256,8 +259,11 @@ public struct TupleView<T>: View, _LayoutNodeConvertible {
         for (idx, child) in mirror.children.enumerated() {
             if let v = child.value as? any View {
                 let prevPath = ActiveEvaluationContext.currentPath
+                let prevAppearanceSlot = ActiveEvaluationContext.appearanceSlotIndex
                 ActiveEvaluationContext.currentPath = prevPath + ["tuple[\(idx)]"]
+                ActiveEvaluationContext.appearanceSlotIndex = 0
                 let node = _resolveExistentialView(v, environment: environment)
+                ActiveEvaluationContext.appearanceSlotIndex = prevAppearanceSlot
                 ActiveEvaluationContext.currentPath = prevPath
                 if case .group(let nested) = node {
                     result.append(contentsOf: nested)
@@ -411,8 +417,11 @@ extension ForEach: _LayoutNodeConvertible where Content: View {
         var nodes: [LayoutNode] = []
         for (idx, item) in data.enumerated() {
             let prevPath = ActiveEvaluationContext.currentPath
+            let prevAppearanceSlot = ActiveEvaluationContext.appearanceSlotIndex
             ActiveEvaluationContext.currentPath = prevPath + ["forEach[\(idx)]"]
+            ActiveEvaluationContext.appearanceSlotIndex = 0
             nodes.append(resolveViewToLayoutNode(content(item), environment: environment))
+            ActiveEvaluationContext.appearanceSlotIndex = prevAppearanceSlot
             ActiveEvaluationContext.currentPath = prevPath
         }
         return .group(nodes)
@@ -1879,6 +1888,17 @@ extension ModifiedContent: View, _LayoutNodeConvertible where Content: View, Mod
     public var body: Never { fatalError() }
 
     public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        if let appearance = modifier as? _EdenAppearanceActionProviding {
+            let slot = ActiveEvaluationContext.appearanceSlotIndex
+            ActiveEvaluationContext.appearanceSlotIndex += 1
+            let path = ActiveEvaluationContext.currentPath.joined(separator: "/")
+            let key = "\(path)#appear#\(slot)#\(Content.self)#\(Modifier.self)"
+            ActiveEvaluationContext.currentHost?.registerAppearanceAction(
+                key: key,
+                appear: appearance._edenAppearAction,
+                disappear: appearance._edenDisappearAction
+            )
+        }
         let wrapped = _ViewModifier_Content<Modifier> { env in
             resolveViewToLayoutNode(content, environment: env)
         }

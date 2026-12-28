@@ -141,6 +141,26 @@ static inline NSGlyphFragment *fragmentAtGlyphIndex(NSLayoutManager *self,unsign
    _textBlockRectCount=0;
 }
 
+- (BOOL)allowsNonContiguousLayout {
+    return _allowsNonContiguousLayout;
+}
+
+- (void)setAllowsNonContiguousLayout:(BOOL)flag {
+    _allowsNonContiguousLayout = flag;
+}
+
+- (BOOL)hasNonContiguousLayout {
+    return _allowsNonContiguousLayout;
+}
+
+- (BOOL)backgroundLayoutEnabled {
+    return _backgroundLayoutEnabled;
+}
+
+- (void)setBackgroundLayoutEnabled:(BOOL)flag {
+    _backgroundLayoutEnabled = flag;
+}
+
 -(void)dealloc {
         NSFreeRangeEntries(_rangeToTemporaryAttributes);
    _textStorage=nil;
@@ -158,6 +178,27 @@ static inline NSGlyphFragment *fragmentAtGlyphIndex(NSLayoutManager *self,unsign
 
 -(NSTextStorage *)textStorage {
    return [[_textStorage retain] autorelease];
+}
+
+-(NSAttributedString *)attributedString {
+   return [[_textStorage retain] autorelease];
+}
+
+-(unsigned)layoutOptions {
+   return 0;
+}
+
+-(void)insertGlyphs:(const NSGlyph *)glyphs length:(unsigned)length forStartingGlyphAtIndex:(unsigned)glyphIndex characterIndex:(unsigned int)characterIndex {
+   (void)glyphs;
+   (void)length;
+   (void)glyphIndex;
+   (void)characterIndex;
+}
+
+-(void)setIntAttribute:(int)intAttribute value:(int)value forGlyphAtIndex:(unsigned)glyphIndex {
+   (void)intAttribute;
+   (void)value;
+   (void)glyphIndex;
 }
 
 -(NSGlyphGenerator *)glyphGenerator {
@@ -891,6 +932,10 @@ static EdenTextBlockRectEntry *EdenFindOrCreateTextBlockEntry(NSLayoutManager *s
    _layoutInvalid=YES;
 }
 
+-(void)invalidateLayoutForCharacterRange:(NSRange)charRange actualCharacterRange:(NSRangePointer)actualRange {
+   [self invalidateLayoutForCharacterRange:charRange isSoft:NO actualCharacterRange:actualRange];
+}
+
 -(void)invalidateDisplayForGlyphRange:(NSRange)glyphRange {
 
 #if DEBUG_LM_LAYOUT
@@ -1008,6 +1053,24 @@ static EdenTextBlockRectEntry *EdenFindOrCreateTextBlockEntry(NSLayoutManager *s
    [self invalidateLayoutForCharacterRange:range isSoft:NO actualCharacterRange:NULL];
 }
 
+-(void)ensureGlyphsForCharacterRange:(NSRange)charRange {
+    NSRange glyphRange=[self glyphRangeForCharacterRange:charRange actualCharacterRange:NULL];
+    [self validateGlyphsAndLayoutForGlyphRange:glyphRange];
+}
+
+-(void)ensureGlyphsForGlyphRange:(NSRange)glyphRange {
+    [self validateGlyphsAndLayoutForGlyphRange:glyphRange];
+}
+
+-(void)ensureLayoutForCharacterRange:(NSRange)charRange {
+    NSRange glyphRange=[self glyphRangeForCharacterRange:charRange actualCharacterRange:NULL];
+    [self validateGlyphsAndLayoutForGlyphRange:glyphRange];
+}
+
+-(void)ensureLayoutForGlyphRange:(NSRange)glyphRange {
+    [self validateGlyphsAndLayoutForGlyphRange:glyphRange];
+}
+
 -(void)ensureLayoutForTextContainer:(NSTextContainer *)container
 {
 
@@ -1016,6 +1079,15 @@ static EdenTextBlockRectEntry *EdenFindOrCreateTextBlockEntry(NSLayoutManager *s
 #endif
 
     [self validateGlyphsAndLayoutForContainer:container];
+}
+
+-(void)ensureLayoutForBoundingRect:(NSRect)bounds inTextContainer:(NSTextContainer *)container {
+    NSRange glyphRange=[self glyphRangeForBoundingRectWithoutAdditionalLayout:bounds inTextContainer:container];
+    if (glyphRange.length > 0) {
+        [self validateGlyphsAndLayoutForGlyphRange:glyphRange];
+    } else {
+        [self validateGlyphsAndLayoutForContainer:container];
+    }
 }
 
 -(unsigned)glyphIndexForPoint:(NSPoint)point inTextContainer:(NSTextContainer *)container fractionOfDistanceThroughGlyph:(float *)fraction {

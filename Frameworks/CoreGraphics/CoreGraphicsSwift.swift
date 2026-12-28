@@ -65,6 +65,16 @@ private func _c_CGPathAddCurveToPoint(
     _ y: CGFloat
 )
 
+@_silgen_name("CGPathAddQuadCurveToPoint")
+private func _c_CGPathAddQuadCurveToPoint(
+    _ path: CGMutablePath,
+    _ m: UnsafePointer<CGAffineTransform>?,
+    _ cpx: CGFloat,
+    _ cpy: CGFloat,
+    _ x: CGFloat,
+    _ y: CGFloat
+)
+
 @_silgen_name("CGPathAddLines")
 private func _c_CGPathAddLines(
     _ path: CGMutablePath,
@@ -187,6 +197,20 @@ extension CGMutablePath {
                 self, t,
                 control1.x, control1.y,
                 control2.x, control2.y,
+                end.x, end.y
+            )
+        }
+    }
+
+    public func addQuadCurve(
+        to end: CGPoint,
+        control: CGPoint,
+        transform: CGAffineTransform = CGAffineTransform(a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0)
+    ) {
+        withUnsafePointer(to: transform) { t in
+            _c_CGPathAddQuadCurveToPoint(
+                self, t,
+                control.x, control.y,
                 end.x, end.y
             )
         }

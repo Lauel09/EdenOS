@@ -660,6 +660,21 @@ public struct _AppearanceActionModifier: ViewModifier {
     }
 }
 
+extension _AppearanceActionModifier: _EdenAppearanceActionProviding {
+    public var _edenAppearAction: (() -> Void)? { appear }
+    public var _edenDisappearAction: (() -> Void)? { disappear }
+}
+
+extension View {
+    public func onAppear(perform action: (() -> Void)? = nil) -> some View {
+        modifier(_AppearanceActionModifier(appear: action, disappear: nil))
+    }
+
+    public func onDisappear(perform action: (() -> Void)? = nil) -> some View {
+        modifier(_AppearanceActionModifier(appear: nil, disappear: action))
+    }
+}
+
 @frozen
 public struct _IndefiniteSymbolEffectModifier: ViewModifier {
     @usableFromInline
