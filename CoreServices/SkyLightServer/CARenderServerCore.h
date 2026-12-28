@@ -28,6 +28,10 @@ typedef struct ca_window_snapshot {
     int focused;
     int zoomed;
     int resizing;
+    int resize_blit;
+    int resize_part;
+    int32_t resize_scale_num_w, resize_scale_den_w;
+    int32_t resize_scale_num_h, resize_scale_den_h;
     int dragging;
     int menubar_extra;
     int traffic_hover;
@@ -341,6 +345,73 @@ static inline int ca_should_use_fast_sw_shadow(int interactive_drag_resize, floa
 #define WM_RESIZE_EDGE 6
 #define WM_RESIZE_CORNER 12
 #endif
+
+/* GitHub #149: during a live resize (and briefly after mouse-up for a stale
+ * surface) a mismatched backing surface is drawn at the surface-to-window
+ * scale captured at resize start, anchored to the fixed edge, instead of being
+ * stretched to the changing frame. Outside that latched window the normal
+ * scaling blit stays in effect. */
+static inline int ca_use_resize_blit_scaled(int resize_blit, int32_t ww, int32_t wh, int32_t surf_w,
+                                            int32_t surf_h) {
+    return resize_blit && (surf_w != ww || surf_h != wh);
+}
+
+/* True when surf matches the frame at the scale captured at resize start. */
+static inline int ca_resize_surface_matches_frame(int32_t ww, int32_t wh, int32_t surf_w,
+                                                  int32_t surf_h, int32_t scale_num_w,
+                                                  int32_t scale_den_w, int32_t scale_num_h,
+                                                  int32_t scale_den_h) {
+    if (ww <= 0 || wh <= 0 || surf_w <= 0 || surf_h <= 0)
+        return 0;
+    int valid_w = scale_num_w > 0 && scale_den_w > 0;
+    int valid_h = scale_num_h > 0 && scale_den_h > 0;
+    int64_t num_w = valid_w ? scale_num_w : 1;
+    int64_t den_w = valid_w ? scale_den_w : 1;
+    int64_t num_h = valid_h ? scale_num_h : 1;
+    int64_t den_h = valid_h ? scale_den_h : 1;
+    int64_t expect_w = ((int64_t)ww * den_w + num_w / 2) / num_w;
+    int64_t expect_h = ((int64_t)wh * den_h + num_h / 2) / num_h;
+    int64_t dx = (int64_t)surf_w - expect_w;
+    int64_t dy = (int64_t)surf_h - expect_h;
+    if (dx < 0)
+        dx = -dx;
+    if (dy < 0)
+        dy = -dy;
+    return dx <= 1 && dy <= 1;
+}
+
+/* Blit a surface at the captured surface-to-window scale, anchored to the
+ * edge opposite the dragged resize part. */
+static inline void ca_resize_blit_rect(int32_t wx, int32_t wy, int32_t ww, int32_t wh,
+                                       int32_t surf_w, int32_t surf_h, int32_t resize_part,
+                                       int32_t scale_num_w, int32_t scale_den_w,
+                                       int32_t scale_num_h, int32_t scale_den_h, int32_t *out_x,
+                                       int32_t *out_y, int32_t *out_w, int32_t *out_h) {
+    int valid_w = scale_num_w > 0 && scale_den_w > 0;
+    int valid_h = scale_num_h > 0 && scale_den_h > 0;
+    int64_t num_w = valid_w ? scale_num_w : 1;
+    int64_t den_w = valid_w ? scale_den_w : 1;
+    int64_t num_h = valid_h ? scale_num_h : 1;
+    int64_t den_h = valid_h ? scale_den_h : 1;
+    int64_t bw = ((int64_t)surf_w * num_w + den_w / 2) / den_w;
+    int64_t bh = ((int64_t)surf_h * num_h + den_h / 2) / den_h;
+    if (bw < 1)
+        bw = 1;
+    if (bh < 1)
+        bh = 1;
+    int anchor_right = (resize_part == WM_PART_RESIZE_L || resize_part == WM_PART_RESIZE_TL ||
+                        resize_part == WM_PART_RESIZE_BL);
+    int anchor_bottom = (resize_part == WM_PART_RESIZE_T || resize_part == WM_PART_RESIZE_TL ||
+                         resize_part == WM_PART_RESIZE_TR);
+    if (out_w != NULL)
+        *out_w = (int32_t)bw;
+    if (out_h != NULL)
+        *out_h = (int32_t)bh;
+    if (out_x != NULL)
+        *out_x = wx + (anchor_right ? (ww - (int32_t)bw) : 0);
+    if (out_y != NULL)
+        *out_y = wy + (anchor_bottom ? (wh - (int32_t)bh) : 0);
+}
 
 /* P1-LIVE-72: Compute effective per-window min/max pixel limits (falling back
  * to WM_MIN_WIN_W/H when the app has not specified a minimum, and leaving max
@@ -1693,13 +1764,13 @@ static inline float ca_resolve_window_corner_radius_px(float base_cr, float corn
                                                        int menubar_extra, int32_t level, int32_t w,
                                                        int32_t h, uint32_t disp_w, uint32_t disp_h,
                                                        uint32_t theme_family, float backing_scale) {
+    (void)material;
     if (menubar_extra != 0)
         return 0.0f;
-    int shell_surface =
-        (titled == 0 && opaque == 0 && corner_override > 0.5f &&
-         material > SL_BACKDROP_MATERIAL_NONE && material <= SL_BACKDROP_MATERIAL_FULLSCREEN_UI)
-            ? 1
-            : 0;
+    /* Shell surfaces (Dock pill, tooltips, popovers, menus) publish their
+     * corner radius even with blur off (material None), so they keep the
+     * cached rounded-rect shadow path instead of the alpha-shape path. */
+    int shell_surface = (titled == 0 && opaque == 0 && corner_override > 0.5f) ? 1 : 0;
     if (shell_surface)
         return base_cr;
     int is_borderless =

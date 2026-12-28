@@ -178,6 +178,29 @@ typedef struct {
 
 int main(int argc, char **argv) {
     const char *needle = (argc > 1) ? argv[1] : "System Settings";
+    if (strcmp(needle, "--prefs") == 0) {
+        CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser,
+                                 kCFPreferencesAnyHost);
+        CFPreferencesSynchronize(CFSTR("org.edenos.Harmony"), kCFPreferencesCurrentUser,
+                                 kCFPreferencesAnyHost);
+        CFPropertyListRef tf = CFPreferencesCopyValue(CFSTR("ThemeFamily"),
+                                                      CFSTR("org.edenos.Harmony"),
+                                                      kCFPreferencesCurrentUser,
+                                                      kCFPreferencesAnyHost);
+        CFPropertyListRef as = CFPreferencesCopyValue(CFSTR("AppleInterfaceStyle"),
+                                                      kCFPreferencesAnyApplication,
+                                                      kCFPreferencesCurrentUser,
+                                                      kCFPreferencesAnyHost);
+        char tfbuf[64] = "UNSET", asbuf[64] = "Light";
+        if (tf && CFGetTypeID(tf) == CFStringGetTypeID())
+            CFStringGetCString((CFStringRef)tf, tfbuf, sizeof(tfbuf), kCFStringEncodingUTF8);
+        if (as && CFGetTypeID(as) == CFStringGetTypeID())
+            CFStringGetCString((CFStringRef)as, asbuf, sizeof(asbuf), kCFStringEncodingUTF8);
+        if (tf) CFRelease(tf);
+        if (as) CFRelease(as);
+        printf("PREFS tf=%s as=%s\n", tfbuf, asbuf);
+        return 0;
+    }
     void *h = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY);
     if (!h)
         return 1;
@@ -232,8 +255,9 @@ int main(int argc, char **argv) {
     if (kr != KERN_SUCCESS)
         return 9;
 
-    printf("WIN_RECT wid=%u x=%d y=%d w=%d h=%d titled=%u app=%s\n",
-           rep.wid, rep.x, rep.y, rep.w, rep.h, rep.titled, app);
+    printf("WIN_RECT wid=%u x=%d y=%d w=%d h=%d titled=%u app=%s cursor=%d,%d btn=%u seq=%u\n",
+           rep.wid, rep.x, rep.y, rep.w, rep.h, rep.titled, app, rep.cursor_x, rep.cursor_y,
+           rep.cursor_btn, rep.event_seq);
     return 0;
 }
 CEOF
@@ -277,10 +301,10 @@ gate_release_lock
 trap cleanup_gate INT TERM EXIT
 
 acquire_bootslot
-gate_info "[arm64] Booting QEMU HVF for apitest + real System Settings/Atlas Modern<->Classic x10 toggle (slot=$BOOTSLOT)"
+gate_info "[arm64] Booting QEMU HVF for apitest + real built-in apps 20x family/darklight before/after resize (slot=$BOOTSLOT)"
 
 python3 - "$_out" "$_qbin" "$_edk2" "$GATE_ROOT" << 'PYEOF'
-import os, re, select, subprocess, sys, time
+import json, os, re, select, subprocess, sys, time
 
 out, qbin, edk2, root = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 sys.path.insert(0, os.path.join(root, "tools", "tests", "desktop-e2e"))
@@ -393,7 +417,7 @@ try:
 
     pump_until(r"LOGINWINDOW: login screen ready", timeout_s=30.0, start_pos=0)
     unlock_pos = len(buf)
-    qmp.type_text("eden")
+    qmp.type_text("edenpass")
     time.sleep(0.2)
     qmp.press_return()
     pump_until(r"LOGINWINDOW: desktop session ready", timeout_s=25.0, start_pos=unlock_pos)
@@ -407,7 +431,8 @@ try:
     # Clear any pre-existing crash logs before real-program test
     run_guest_cmd("rm -f /Library/Logs/DiagnosticReports/*.ips /Library/Logs/DiagnosticReports/*.crash 2>/dev/null || true", "CLR_CRASH")
 
-    # Part B: Launch real Atlas + real System Settings on Appearance pane
+    # Part B: Open every built-in app, then System Settings on Appearance.
+    # Launch the other built-ins first so System Settings opens frontmost.
     atlas_chk = run_guest_cmd(
         "if [ -x '/System/Library/CoreServices/Atlas.app/Contents/MacOS/Atlas' ]; then "
         "'/System/Library/CoreServices/Atlas.app/Contents/MacOS/Atlas' >/tmp/atlas60.log 2>&1 & "
@@ -420,7 +445,25 @@ try:
     )
     am = re.search(r"ATLAS_PID=(\d+)", atlas_chk)
     atlas_pid = int(am.group(1)) if am else 0
-    time.sleep(1.5)
+    time.sleep(1.2)
+
+    pulse_chk = run_guest_cmd(
+        "'/System/Applications/Pulse.app/Contents/MacOS/Pulse' >/tmp/pulse60.log 2>&1 & "
+        "echo PULSE_PID=$!",
+        "LAUNCH_PULSE"
+    )
+    pm = re.search(r"PULSE_PID=(\d+)", pulse_chk)
+    pulse_pid = int(pm.group(1)) if pm else 0
+    time.sleep(1.2)
+
+    beacon_chk = run_guest_cmd(
+        "'/System/Applications/Beacon.app/Contents/MacOS/Beacon' >/tmp/beacon60.log 2>&1 & "
+        "echo BEACON_PID=$!",
+        "LAUNCH_BEACON"
+    )
+    bm = re.search(r"BEACON_PID=(\d+)", beacon_chk)
+    beacon_pid = int(bm.group(1)) if bm else 0
+    time.sleep(1.2)
 
     ss_chk = run_guest_cmd(
         "'/System/Applications/System Settings.app/Contents/MacOS/System Settings' --pane appearance >/tmp/ss60.log 2>&1 & echo SS_PID=$!",
@@ -433,66 +476,178 @@ try:
     for _ in range(25):
         time.sleep(0.5)
         ss0 = query_win("System Settings", "SS_INIT")
-        if ss0 and ss0["w"] >= 700:
+        if ss0 and ss0["w"] >= 600:
             break
 
-    if not ss0 or ss_pid == 0:
-        ptr_check("real_ss_launched", False, f"ss_pid={ss_pid} ss0={ss0}")
-        ptr_check("real_toggle_x10_alive", False, "System Settings did not launch")
-        ptr_check("real_zero_crashes", False, "System Settings did not launch")
+    def parse_dock_layout():
+        txt = buf.decode("utf-8", "replace")
+        ms = list(re.finditer(r"DOCK-LAYOUT\s+(\{[^\r\n]*\})", txt))
+        for m in reversed(ms):
+            try:
+                data = json.loads(m.group(1))
+                return data
+            except Exception:
+                pass
+        return None
+
+    def dock_point(app_name):
+        lay = parse_dock_layout()
+        if not lay:
+            return None
+        for t in lay.get("tiles", []):
+            if str(t.get("name", "")).lower() == app_name.lower():
+                return float(t.get("cx", 0.0)), float(lay.get("tile_cy", 0.0))
+        return None
+
+    def raise_app_via_dock(app_name, tag):
+        pt = dock_point(app_name)
+        if not pt:
+            return False
+        qmp.move_abs(pt[0], pt[1], sw=1280.0, sh=800.0)
+        time.sleep(0.15)
+        qmp.button("left", True)
+        time.sleep(0.08)
+        qmp.button("left", False)
+        time.sleep(0.45)
+        return True
+
+    def read_state(tag):
+        st = run_guest_cmd(
+            "/usr/local/bin/p1_live_60_win_query --prefs; "
+            f"for p in {atlas_pid} {ss_pid} {pulse_pid} {beacon_pid}; do "
+            "  kill -0 $p 2>/dev/null || echo DEAD=$p; done",
+            tag,
+            timeout_s=12.0,
+        )
+        tfm = re.search(r"PREFS tf=(Classic|Modern|UNSET) as=(Dark|Light)\b", st)
+        dead = re.findall(r"DEAD=(\d+)", st)
+        return (tfm.group(1) if tfm else "?", tfm.group(2) if tfm else "?",
+                not dead, dead)
+
+    def click_control(tx, ty):
+        qmp.move_abs(tx, ty, sw=1280.0, sh=800.0)
+        time.sleep(0.12)
+        qmp.button("left", True)
+        time.sleep(0.09)
+        qmp.button("left", False)
+        time.sleep(0.75)
+
+    apps_ok = (
+        atlas_pid > 0 and pulse_pid > 0 and beacon_pid > 0 and ss_pid > 0 and ss0 is not None
+    )
+    ptr_check("real_builtin_apps_open", apps_ok,
+              f"atlas_pid={atlas_pid} pulse_pid={pulse_pid} beacon_pid={beacon_pid} "
+              f"ss_pid={ss_pid} ss0={ss0}")
+
+    if not ss0 or ss_pid == 0 or atlas_pid == 0:
+        ptr_check("real_toggle_20x_before_alive", False, "built-in apps did not launch")
+        ptr_check("real_toggle_20x_after_resize_alive", False, "built-in apps did not launch")
+        ptr_check("real_zero_crashes", False, "built-in apps did not launch")
     else:
-        ptr_check("real_ss_launched", True,
-                  f"pid={ss_pid} atlas_pid={atlas_pid} wid={ss0['wid']} rect=({ss0['x']},{ss0['y']},{ss0['w']},{ss0['h']}) titled={ss0['titled']}")
+        # Coordinates are relative to the top-left of the System Settings frame
+        # (validated against the current Appearance pane layout).
+        ssx, ssy = float(ss0["x"]), float(ss0["y"])
+        coords = {
+            "Modern": (ssx + 467.0, ssy + 299.0),
+            "Classic": (ssx + 557.0, ssy + 299.0),
+            "Light": (ssx + 448.0, ssy + 198.0),
+            "Dark": (ssx + 553.0, ssy + 198.0),
+            "Blur": (ssx + 581.0, ssy + 477.0),
+        }
+        print(f"  [arm64-real] Settings frame=({ss0['x']},{ss0['y']},{ss0['w']},{ss0['h']}) "
+              f"coords={coords}", flush=True)
 
-        # Compute exact real-pointer coordinates for Theme Family Modern (seg 0) and Classic (seg 1)
-        # Window content is 860x600; if titled==0, CSD titlebar is inside h (h - 600); if titled==1, content starts at y.
-        title_h = max(0, ss0["h"] - 600) if ss0["titled"] == 0 else 0
-        fam_seg_x = ss0["x"] + ss0["w"] - 40 - 176
-        modern_x = fam_seg_x + 42
-        classic_x = fam_seg_x + 128
-        fam_seg_y = ss0["y"] + title_h + 196 + 18 + 14
+        def run_phase(phase, cycles=20):
+            ok_steps = 0
+            alive_all = True
+            saw_tf = set()
+            saw_as = set()
+            # Ensure no other window covers System Settings controls.
+            raise_app_via_dock("System Settings", f"{phase}_RAISE")
+            time.sleep(0.4)
+            for i in range(cycles):
+                want_classic = (i % 2 == 0)
+                target = "Classic" if want_classic else "Modern"
+                tx, ty = coords[target]
+                got = False
+                for attempt in range(2):
+                    click_control(tx, ty)
+                    tf, as_, alive, dead = read_state(f"{phase}_FAM_{i}_{attempt}")
+                    saw_tf.add(tf)
+                    if not alive:
+                        alive_all = False
+                        print(f"  [arm64-real] {phase} family {i+1}/20 DEAD {dead}", flush=True)
+                    if tf == target:
+                        got = True
+                        break
+                    time.sleep(0.35)
+                print(f"  [arm64-real] {phase} family {i+1}/{cycles} target={target} "
+                      f"tf={tf} ok={got} alive={alive_all}", flush=True)
+                if got and alive_all:
+                    ok_steps += 1
+                else:
+                    alive_all = alive_all and alive
+                    break
+            fam_ok = ok_steps == cycles and alive_all and "Classic" in saw_tf and "Modern" in saw_tf
 
-        toggles_ok = 0
-        ss_alive = True
-        atlas_alive = True
-        saw_classic = False
-        saw_modern = False
+            dark_ok_steps = 0
+            dark_alive = True
+            for i in range(cycles):
+                want_dark = (i % 2 == 0)
+                target = "Dark" if want_dark else "Light"
+                tx, ty = coords[target]
+                got = False
+                for attempt in range(2):
+                    click_control(tx, ty)
+                    tf, as_, alive, dead = read_state(f"{phase}_DARK_{i}_{attempt}")
+                    saw_as.add("Dark" if as_.lower() == "dark" else "Light")
+                    if not alive:
+                        dark_alive = False
+                        print(f"  [arm64-real] {phase} appearance {i+1}/20 DEAD {dead}", flush=True)
+                    got_as = (as_.lower() == "dark") if want_dark else (as_.lower() != "dark")
+                    if got_as:
+                        got = True
+                        break
+                    time.sleep(0.35)
+                print(f"  [arm64-real] {phase} appearance {i+1}/{cycles} target={target} "
+                      f"as={as_} ok={got} alive={dark_alive}", flush=True)
+                if got and dark_alive:
+                    dark_ok_steps += 1
+                else:
+                    dark_alive = dark_alive and alive
+                    break
+            dark_ok = dark_ok_steps == cycles and dark_alive and "Dark" in saw_as and "Light" in saw_as
+            return fam_ok and dark_ok, fam_ok, dark_ok, ok_steps, dark_ok_steps
 
-        for step in range(10):
-            want_classic = (step % 2 == 0)
-            tx = classic_x if want_classic else modern_x
-            ty = fam_seg_y
-            qmp.move_abs(tx, ty, sw=1280.0, sh=800.0)
+        before_ok, bfam, bdark, bfam_n, bdark_n = run_phase("before")
+        ptr_check("real_toggle_20x_before_alive", before_ok,
+                  f"family={bfam_n}/20 darklight={bdark_n}/20 apps=Atlas+Pulse+Beacon+Settings")
+
+        # Resize Atlas between the two stress phases.
+        raise_app_via_dock("Atlas", "RESIZE_RAISE")
+        time.sleep(0.4)
+        at0 = query_win("Atlas", "ATLAS_PRE_RESIZE")
+        resized_ok = False
+        at1 = at0
+        if at0 and at0["w"] > 0:
+            rx = float(at0["x"] + at0["w"] - 2)
+            ry = float(at0["y"] + at0["h"] / 2)
+            qmp.move_abs(rx, ry, sw=1280.0, sh=800.0)
             time.sleep(0.15)
             qmp.button("left", True)
-            time.sleep(0.15)
+            time.sleep(0.1)
+            for i in range(1, 11):
+                qmp.move_abs(rx + i * 9.0, ry, sw=1280.0, sh=800.0)
+                time.sleep(0.025)
             qmp.button("left", False)
-            time.sleep(0.9)
+            time.sleep(0.5)
+            at1 = query_win("Atlas", "ATLAS_POST_RESIZE")
+            resized_ok = bool(at1 and at1["w"] >= at0["w"] + 40)
+        ptr_check("real_atlas_resized", resized_ok, f"before={at0} after={at1}")
 
-            st = run_guest_cmd(
-                f"kill -0 {ss_pid} 2>/dev/null && echo SS_ALIVE=1 || echo SS_ALIVE=0; "
-                f"if [ {atlas_pid} -gt 0 ]; then kill -0 {atlas_pid} 2>/dev/null && echo ATLAS_ALIVE=1 || echo ATLAS_ALIVE=0; else echo ATLAS_ALIVE=1; fi; "
-                f"defaults read org.edenos.Harmony ThemeFamily 2>/dev/null || echo THEME_UNSET",
-                f"STEP_{step}"
-            )
-            ss_ok = bool(re.search(r"(?m)^SS_ALIVE=1\r?$", st))
-            at_ok = bool(re.search(r"(?m)^ATLAS_ALIVE=1\r?$", st))
-            if re.search(r"(?m)^Classic\r?$", st):
-                saw_classic = True
-            if re.search(r"(?m)^Modern\r?$", st):
-                saw_modern = True
-            print(f"  [arm64-real] toggle {step+1}/10 target={'Classic' if want_classic else 'Modern'} pt=({tx},{ty}) ss_alive={ss_ok} atlas_alive={at_ok}", flush=True)
-            if ss_ok and at_ok:
-                toggles_ok += 1
-            else:
-                ss_alive = ss_ok
-                atlas_alive = at_ok
-                time.sleep(1.5)
-                break
-
-        ptr_check("real_toggle_x10_alive",
-                  ss_alive and atlas_alive and toggles_ok == 10 and saw_classic and saw_modern,
-                  f"completed={toggles_ok}/10 ss_alive={ss_alive} atlas_alive={atlas_alive} saw_classic={saw_classic} saw_modern={saw_modern}")
+        after_ok, afam, adark, afam_n, adark_n = run_phase("after")
+        ptr_check("real_toggle_20x_after_resize_alive", after_ok,
+                  f"family={afam_n}/20 darklight={adark_n}/20 apps=Atlas+Pulse+Beacon+Settings")
 
         # Inspect DiagnosticReports for any crashes / .ips
         crash_out = run_guest_cmd(
@@ -505,13 +660,15 @@ try:
             "  cat \"$f\"; "
             "done; "
             "echo '=== SS_LOG ==='; tail -n 30 /tmp/ss60.log 2>/dev/null || true; "
-            "echo '=== ATLAS_LOG ==='; tail -n 30 /tmp/atlas60.log 2>/dev/null || true",
+            "echo '=== ATLAS_LOG ==='; tail -n 30 /tmp/atlas60.log 2>/dev/null || true; "
+            "echo '=== PULSE_LOG ==='; tail -n 30 /tmp/pulse60.log 2>/dev/null || true; "
+            "echo '=== BEACON_LOG ==='; tail -n 30 /tmp/beacon60.log 2>/dev/null || true",
             "CRASH_CHK",
             timeout_s=30.0,
         )
         cm = re.search(r"(?m)^CRASH_COUNT=(\d+)", crash_out)
         crash_cnt = int(cm.group(1)) if cm else 0
-        if crash_cnt > 0 or not ss_alive or not atlas_alive:
+        if crash_cnt > 0 or not after_ok or not before_ok:
             print(crash_out, flush=True)
         ptr_check("real_zero_crashes", crash_cnt == 0, f"crash_reports={crash_cnt}")
 

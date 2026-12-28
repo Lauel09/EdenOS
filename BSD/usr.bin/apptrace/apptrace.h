@@ -132,6 +132,7 @@ typedef struct {
 
 typedef struct {
     char report_dir[APPTRACE_PATH_MAX];
+    bool report_dir_auto;
     apptrace_mode_t mode;
     bool deep;
     int timeout_sec;

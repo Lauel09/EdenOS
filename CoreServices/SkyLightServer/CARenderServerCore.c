@@ -31,10 +31,18 @@ _Static_assert(HM_WIN_LEVEL_SHIELD == CA_SHIELDING_WINDOW_LEVEL,
 #include <pthread.h>
 #include <sys/event.h>
 #include <sys/time.h>
+#include <sys/stat.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/fbio.h>
+#include <grp.h>
+#include <poll.h>
+#include <pwd.h>
+#include <sys/wait.h>
+#include <notify.h>
 #include <mach/mach_time.h>
+
+#include "../cfprefsd/bplist.h"
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOSurface/IOSurfaceRef.h>
@@ -1950,6 +1958,290 @@ static void fill_solid_bgra(uint8_t *base, uint32_t stride, struct ca_clip clip,
     }
 }
 
+/* ---- #150 (3): user desktop wallpaper decoded out-of-process ------------
+ * SkyLightServer runs as root, so it never opens the user's wallpaper prefs
+ * or decodes an image itself.  A background thread drops to the logged-in
+ * user's uid/gid, runs /usr/libexec/eden-wallpaper, and receives finished
+ * BGRA pixels over a pipe.  g_ca_lock is only taken briefly to swap in the
+ * completed buffer, never during file reads or image decoding. */
+#define WP_NOTIFY_TOPIC "com.apple.desktop.pictureChanged"
+#define WP_HELPER_BIN "/usr/libexec/eden-wallpaper"
+#define WP_REPLY_MAGIC 0x4C445057u /* "WPDL" */
+#define WP_REPLY_VERSION 1u
+#define WP_STATUS_OK 0u
+#define WP_HELPER_TIMEOUT_MS 15000
+
+typedef struct {
+    uint32_t magic;
+    uint32_t version;
+    uint32_t status;
+    uint32_t width;
+    uint32_t height;
+} wp_reply_t;
+
+static int g_wp_notify_fd = -1;
+static int g_wp_notify_token = NOTIFY_TOKEN_INVALID;
+static pthread_mutex_t g_wp_state_lock = PTHREAD_MUTEX_INITIALIZER;
+static int g_wp_busy;
+static int g_wp_pending;
+static uint32_t g_wp_req_w;
+static uint32_t g_wp_req_h;
+
+static void wallpaper_request_async(uint32_t w, uint32_t h);
+static void ensure_wallpaper_cache_locked(uint32_t w, uint32_t h);
+
+static void wp_resolve_pref_and_user(char *pref_out, size_t pref_cap, char *user_out,
+                                     size_t user_cap, uid_t *uid_out, gid_t *gid_out) {
+    char user[64] = "eden";
+    FILE *fp = fopen("/etc/eden-login-user", "r");
+    if (fp != NULL) {
+        char line[64];
+        if (fgets(line, sizeof(line), fp) != NULL) {
+            char *p = line;
+            while (*p == ' ' || *p == '\t')
+                p++;
+            char *e = p;
+            while (*e && *e != '\r' && *e != '\n' && *e != ' ' && *e != '\t')
+                e++;
+            *e = '\0';
+            if (*p)
+                snprintf(user, sizeof(user), "%s", p);
+        }
+        fclose(fp);
+    }
+    char home[384] = "";
+    uid_t uid = 501;
+    gid_t gid = 20;
+    struct passwd pwd, *res = NULL;
+    char pwbuf[4096];
+    if (getpwnam_r(user, &pwd, pwbuf, sizeof(pwbuf), &res) == 0 && res != NULL) {
+        uid = res->pw_uid;
+        gid = res->pw_gid;
+        if (res->pw_dir != NULL && res->pw_dir[0]) {
+            snprintf(home, sizeof(home), "%s", res->pw_dir);
+            if (uid != 0 && strcmp(home, "/var/root") == 0)
+                snprintf(home, sizeof(home), "/Users/%s", user);
+        }
+    }
+    if (!home[0])
+        snprintf(home, sizeof(home), "/Users/%s", user);
+    if (user_out != NULL && user_cap > 0)
+        snprintf(user_out, user_cap, "%s", user);
+    if (uid_out != NULL)
+        *uid_out = uid;
+    if (gid_out != NULL)
+        *gid_out = gid;
+    if (pref_out != NULL && pref_cap > 0)
+        snprintf(pref_out, pref_cap, "%s/Library/Preferences/com.apple.desktop.plist", home);
+}
+
+static long long wp_mono_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000LL + (long long)ts.tv_nsec / 1000000LL;
+}
+
+/* Read exactly len bytes from a pipe before deadline_ms; never blocks inside
+ * g_ca_lock (caller does not hold it). */
+static int wp_read_exact(int fd, void *buf, size_t len, long long deadline_ms) {
+    uint8_t *p = (uint8_t *)buf;
+    size_t got = 0;
+    while (got < len) {
+        long long now = wp_mono_ms();
+        if (now >= deadline_ms)
+            return 0;
+        int timeout = (int)(deadline_ms - now);
+        if (timeout > 500)
+            timeout = 500;
+        struct pollfd pfd;
+        pfd.fd = fd;
+        pfd.events = POLLIN;
+        pfd.revents = 0;
+        int pr = poll(&pfd, 1, timeout);
+        if (pr < 0) {
+            if (errno == EINTR)
+                continue;
+            return 0;
+        }
+        if (pr == 0)
+            continue;
+        if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) {
+            /* Drain any bytes still buffered before reporting EOF. */
+            ssize_t n = read(fd, p + got, len - got);
+            if (n > 0) {
+                got += (size_t)n;
+                continue;
+            }
+            return 0;
+        }
+        ssize_t n = read(fd, p + got, len - got);
+        if (n < 0) {
+            if (errno == EINTR)
+                continue;
+            return 0;
+        }
+        if (n == 0)
+            return 0;
+        got += (size_t)n;
+    }
+    return 1;
+}
+
+/* Run the helper as the logged-in user and fill out_bgra (caller-owned,
+ * width*height pixels).  Returns 1 only for a complete validated reply. */
+static int wp_fetch_pixels(const char *pref, const char *user, uid_t uid, gid_t gid, uint32_t w,
+                           uint32_t h, uint32_t *out_bgra) {
+    if (access(WP_HELPER_BIN, X_OK) != 0)
+        return 0;
+    int pfd[2];
+    if (pipe(pfd) != 0)
+        return 0;
+    char wstr[24], hstr[24];
+    snprintf(wstr, sizeof(wstr), "%u", w);
+    snprintf(hstr, sizeof(hstr), "%u", h);
+    char *argv[] = {(char *)WP_HELPER_BIN, (char *)"--width", wstr, (char *)"--height", hstr,
+                    (char *)"--pref",      (char *)pref,      NULL};
+    char *envp[] = {(char *)"PATH=/usr/bin:/bin", NULL};
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(pfd[0]);
+        close(pfd[1]);
+        return 0;
+    }
+    if (pid == 0) {
+        close(pfd[0]);
+        if (dup2(pfd[1], STDOUT_FILENO) == -1)
+            _exit(127);
+        if (pfd[1] != STDOUT_FILENO)
+            close(pfd[1]);
+        int devnull_r = open("/dev/null", O_RDONLY);
+        if (devnull_r >= 0) {
+            (void)dup2(devnull_r, STDIN_FILENO);
+            if (devnull_r > STDERR_FILENO)
+                close(devnull_r);
+        }
+        int devnull_w = open("/dev/null", O_WRONLY);
+        if (devnull_w >= 0) {
+            (void)dup2(devnull_w, STDERR_FILENO);
+            if (devnull_w > STDERR_FILENO)
+                close(devnull_w);
+        }
+        if (getuid() == 0) {
+            gid_t groups[1] = {gid};
+            (void)setgroups(1, groups);
+            if (setgid(gid) != 0 || setuid(uid) != 0)
+                _exit(126);
+        }
+        execve(WP_HELPER_BIN, argv, envp);
+        _exit(127);
+    }
+
+    close(pfd[1]);
+    long long deadline = wp_mono_ms() + WP_HELPER_TIMEOUT_MS;
+    wp_reply_t rep;
+    memset(&rep, 0, sizeof(rep));
+    int ok = 0;
+    if (wp_read_exact(pfd[0], &rep, sizeof(rep), deadline) && rep.magic == WP_REPLY_MAGIC &&
+        rep.version == WP_REPLY_VERSION && rep.status == WP_STATUS_OK && rep.width == w &&
+        rep.height == h &&
+        wp_read_exact(pfd[0], out_bgra, (size_t)w * (size_t)h * sizeof(uint32_t), deadline))
+        ok = 1;
+    close(pfd[0]);
+    /* SkyLightServer ignores SIGCHLD (children are auto-reaped), so waitpid
+     * would fail with ECHILD.  A complete validated frame is sufficient: the
+     * helper writes the payload before exiting, and its own alarm(12s) bounds
+     * any stuck decode before our 15s deadline. */
+    (void)pid;
+    (void)user;
+    return ok;
+}
+
+static void wp_install_result(uint32_t w, uint32_t h, uint32_t *buf) {
+    if (buf == NULL || w == 0 || h == 0)
+        return;
+    uint32_t *old = NULL;
+    int swapped = 0;
+    pthread_mutex_lock(&g_ca_lock);
+    if (g_disp.wallpaper_cache != NULL && g_disp.wallpaper_w == w && g_disp.wallpaper_h == h) {
+        old = g_disp.wallpaper_cache;
+        g_disp.wallpaper_cache = buf;
+        if (sl_vk_comp_is_active())
+            (void)sl_vk_comp_upload_wallpaper(buf, w, h);
+        swapped = 1;
+    }
+    pthread_mutex_unlock(&g_ca_lock);
+    if (swapped) {
+        free(old);
+        ca_damage_mark_full();
+        ca_damage_notify();
+    } else {
+        free(buf);
+    }
+}
+
+static void wp_fetch_one(uint32_t w, uint32_t h) {
+    if (w == 0 || h == 0 || (uint64_t)w * (uint64_t)h > 64ULL * 1024ULL * 1024ULL)
+        return;
+    uint32_t *buf = (uint32_t *)calloc((size_t)w * (size_t)h, sizeof(uint32_t));
+    if (buf == NULL)
+        return;
+    char pref[512] = "";
+    char user[64] = "";
+    uid_t uid = 501;
+    gid_t gid = 20;
+    wp_resolve_pref_and_user(pref, sizeof(pref), user, sizeof(user), &uid, &gid);
+    int ok = wp_fetch_pixels(pref, user, uid, gid, w, h, buf);
+    if (!ok)
+        sl_chrome_bake_twilight_wallpaper(buf, w, h);
+    wp_install_result(w, h, buf);
+}
+
+static void *wp_worker_main(void *arg) {
+    (void)arg;
+    for (;;) {
+        pthread_mutex_lock(&g_wp_state_lock);
+        uint32_t w = g_wp_req_w;
+        uint32_t h = g_wp_req_h;
+        g_wp_pending = 0;
+        pthread_mutex_unlock(&g_wp_state_lock);
+
+        wp_fetch_one(w, h);
+
+        pthread_mutex_lock(&g_wp_state_lock);
+        if (!g_wp_pending) {
+            g_wp_busy = 0;
+            pthread_mutex_unlock(&g_wp_state_lock);
+            return NULL;
+        }
+        pthread_mutex_unlock(&g_wp_state_lock);
+    }
+}
+
+static void wallpaper_request_async(uint32_t w, uint32_t h) {
+    if (w == 0 || h == 0)
+        return;
+    pthread_mutex_lock(&g_wp_state_lock);
+    g_wp_req_w = w;
+    g_wp_req_h = h;
+    if (g_wp_busy) {
+        g_wp_pending = 1;
+        pthread_mutex_unlock(&g_wp_state_lock);
+        return;
+    }
+    g_wp_busy = 1;
+    g_wp_pending = 0;
+    pthread_mutex_unlock(&g_wp_state_lock);
+    pthread_t th;
+    if (pthread_create(&th, NULL, wp_worker_main, NULL) == 0) {
+        pthread_detach(th);
+    } else {
+        pthread_mutex_lock(&g_wp_state_lock);
+        g_wp_busy = 0;
+        pthread_mutex_unlock(&g_wp_state_lock);
+    }
+}
+
 /* Atmospheric twilight mountain horizon wallpaper (P7-VF6c), cached once per
  * display resolution so dirty-rect wallpaper redraws are a pure memcpy. */
 static void ensure_wallpaper_cache_locked(uint32_t w, uint32_t h) {
@@ -1958,7 +2250,7 @@ static void ensure_wallpaper_cache_locked(uint32_t w, uint32_t h) {
     if (g_disp.wallpaper_cache != NULL && g_disp.wallpaper_w == w && g_disp.wallpaper_h == h)
         return;
     free(g_disp.wallpaper_cache);
-    g_disp.wallpaper_cache = (uint32_t *)malloc((size_t)w * (size_t)h * sizeof(uint32_t));
+    g_disp.wallpaper_cache = (uint32_t *)calloc((size_t)w * (size_t)h, sizeof(uint32_t));
     if (g_disp.wallpaper_cache == NULL) {
         g_disp.wallpaper_w = 0;
         g_disp.wallpaper_h = 0;
@@ -1967,6 +2259,39 @@ static void ensure_wallpaper_cache_locked(uint32_t w, uint32_t h) {
     g_disp.wallpaper_w = w;
     g_disp.wallpaper_h = h;
     sl_chrome_bake_twilight_wallpaper(g_disp.wallpaper_cache, w, h);
+    wallpaper_request_async(w, h);
+}
+
+static void wallpaper_notify_setup_locked(void) {
+    if (g_wp_notify_fd >= 0 || g_kq_fd < 0)
+        return;
+    int fd = -1;
+    int tok = NOTIFY_TOKEN_INVALID;
+    if (notify_register_file_descriptor(WP_NOTIFY_TOPIC, &fd, 0, &tok) != NOTIFY_STATUS_OK ||
+        fd < 0)
+        return;
+    struct kevent ev;
+    EV_SET(&ev, (uintptr_t)fd, EVFILT_READ, EV_ADD | EV_CLEAR, 0, 0, NULL);
+    if (kevent(g_kq_fd, &ev, 1, NULL, 0, NULL) != 0) {
+        close(fd);
+        return;
+    }
+    g_wp_notify_fd = fd;
+    g_wp_notify_token = tok;
+}
+
+static void wallpaper_notify_refresh(void) {
+    if (g_wp_notify_fd >= 0) {
+        uint32_t fired = 0;
+        (void)read(g_wp_notify_fd, &fired, sizeof(fired));
+    }
+    uint32_t w = 0, h = 0;
+    pthread_mutex_lock(&g_ca_lock);
+    w = g_disp.width;
+    h = g_disp.height;
+    pthread_mutex_unlock(&g_ca_lock);
+    if (w > 0 && h > 0)
+        wallpaper_request_async(w, h);
 }
 
 static void draw_desktop_wallpaper_bgra(uint8_t *base, uint32_t w, uint32_t h, uint32_t stride,
@@ -2298,19 +2623,23 @@ static void draw_window_chrome_bgra(uint8_t *base, uint32_t stride, struct ca_cl
                         high_contrast ? 96 : (has_backdrop ? 26 : 36));
     }
 
-    /* 3. EdenOS Harmony 16x16pt geometric window controls (x, -, zoom)
-     *    with always-visible idle glyphs and semantic per-button hover tinting. */
+    /* 3. Lion-Catalina 12pt traffic lights (red/yellow/green circles) with
+     *    hover/pressed glyphs and Light/Dark inactive states. */
     int btn_cy = tb_y + tb_h / 2;
+    int any_hover = (win->hover_button != 0);
     sl_clip_rect_t sl_tb_clip = {tb_clip.x0, tb_clip.y0, tb_clip.x1, tb_clip.y1};
-    sl_chrome_draw_harmony_control_bgra(
-        base, stride, sl_tb_clip, x + 14 * smul, btn_cy, 1, win->focused, (win->hover_button == 1),
-        dark_mode, theme_family, accent_color, high_contrast, g_disp.backing_scale);
-    sl_chrome_draw_harmony_control_bgra(
-        base, stride, sl_tb_clip, x + 34 * smul, btn_cy, 2, win->focused, (win->hover_button == 2),
-        dark_mode, theme_family, accent_color, high_contrast, g_disp.backing_scale);
-    sl_chrome_draw_harmony_control_bgra(
-        base, stride, sl_tb_clip, x + 54 * smul, btn_cy, 3, win->focused, (win->hover_button == 3),
-        dark_mode, theme_family, accent_color, high_contrast, g_disp.backing_scale);
+    sl_chrome_draw_harmony_control_bgra(base, stride, sl_tb_clip, x + 14 * smul, btn_cy, 1,
+                                        win->focused, any_hover, (win->pressed_button == 1),
+                                        dark_mode, theme_family, accent_color, high_contrast,
+                                        g_disp.backing_scale);
+    sl_chrome_draw_harmony_control_bgra(base, stride, sl_tb_clip, x + 34 * smul, btn_cy, 2,
+                                        win->focused, any_hover, (win->pressed_button == 2),
+                                        dark_mode, theme_family, accent_color, high_contrast,
+                                        g_disp.backing_scale);
+    sl_chrome_draw_harmony_control_bgra(base, stride, sl_tb_clip, x + 54 * smul, btn_cy, 3,
+                                        win->focused, any_hover, (win->pressed_button == 3),
+                                        dark_mode, theme_family, accent_color, high_contrast,
+                                        g_disp.backing_scale);
 
     /* 4. Crisp cached Retina CoreText centered title with ellipsis truncation */
     const char *title = (win->title[0] != '\0') ? win->title : "Window";
@@ -2969,25 +3298,45 @@ static void composite_window_in_clip_locked(uint8_t *base, size_t bpr, struct ca
     if (clip.x0 < clip.x1 && clip.y0 < clip.y1) {
         int32_t crop_top = 0;
         int32_t crop_bot = 0;
+        int32_t surf_w = win->w;
         int32_t surf_h = win->h;
-        if (win->surface != NULL)
+        if (win->surface != NULL) {
+            surf_w = (int32_t)IOSurfaceGetWidth(win->surface);
             surf_h = (int32_t)IOSurfaceGetHeight(win->surface);
+        }
         ca_alacritty_surface_crop(win->titled, surf_h, win->title, g_disp.backing_scale, &crop_top,
                                   &crop_bot);
-        int force_opaque = ca_window_should_force_opaque(win->opaque, has_backdrop);
-        if (cr > 0.5f || crop_top > 0 || crop_bot > 0) {
-            if (force_opaque) {
-                blit_iosurface_rounded_cropped_opaque_bgra(
-                    base, (uint32_t)bpr, clip, win->x, win->y, win->w, win->h, win->surface,
-                    win->alpha, cr, win->titled ? 0 : 1, 1, crop_top, crop_bot);
+        /* While a live resize is in flight the WM has already applied the new
+         * frame, but the client may still be presenting a previous or late
+         * backing surface. Lay it out at the surface-to-window scale captured
+         * at resize start (1:1 for 2x, 2x for a 1x app on a 2x screen), anchored
+         * to the fixed edge; every other mismatch keeps normal scaling. */
+        int32_t blit_x = win->x, blit_y = win->y, blit_w = win->w, blit_h = win->h;
+        if (win->surface != NULL && crop_top == 0 && crop_bot == 0 &&
+            ca_use_resize_blit_scaled(win->resize_blit, win->w, win->h, surf_w, surf_h)) {
+            ca_resize_blit_rect(win->x, win->y, win->w, win->h, surf_w, surf_h, win->resize_part,
+                                win->resize_scale_num_w, win->resize_scale_den_w,
+                                win->resize_scale_num_h, win->resize_scale_den_h, &blit_x, &blit_y,
+                                &blit_w, &blit_h);
+            struct ca_clip br = {blit_x, blit_y, blit_x + blit_w, blit_y + blit_h};
+            clip = clip_intersect(clip, br);
+        }
+        if (clip.x0 < clip.x1 && clip.y0 < clip.y1) {
+            int force_opaque = ca_window_should_force_opaque(win->opaque, has_backdrop);
+            if (cr > 0.5f || crop_top > 0 || crop_bot > 0) {
+                if (force_opaque) {
+                    blit_iosurface_rounded_cropped_opaque_bgra(
+                        base, (uint32_t)bpr, clip, blit_x, blit_y, blit_w, blit_h, win->surface,
+                        win->alpha, cr, win->titled ? 0 : 1, 1, crop_top, crop_bot);
+                } else {
+                    blit_iosurface_rounded_cropped_premul_bgra(
+                        base, (uint32_t)bpr, clip, blit_x, blit_y, blit_w, blit_h, win->surface,
+                        win->alpha, cr, win->titled ? 0 : 1, 1, crop_top, crop_bot);
+                }
             } else {
-                blit_iosurface_rounded_cropped_premul_bgra(
-                    base, (uint32_t)bpr, clip, win->x, win->y, win->w, win->h, win->surface,
-                    win->alpha, cr, win->titled ? 0 : 1, 1, crop_top, crop_bot);
+                blit_iosurface_ref_ex_bgra(base, (uint32_t)bpr, clip, blit_x, blit_y, blit_w,
+                                           blit_h, win->surface, win->alpha, force_opaque);
             }
-        } else {
-            blit_iosurface_ref_ex_bgra(base, (uint32_t)bpr, clip, win->x, win->y, win->w, win->h,
-                                       win->surface, win->alpha, force_opaque);
         }
     }
 
@@ -3529,6 +3878,7 @@ int ca_render_server_composite_and_present(uint32_t *out_present_seq, uint32_t *
  * in kqueue at ~0% CPU when idle. */
 void ca_render_server_run_compositor_loop(void) {
     ca_damage_init();
+    wallpaper_notify_setup_locked();
     mach_timebase_info_data_t tb = {1, 1};
     (void)mach_timebase_info(&tb);
     if (tb.numer == 0)
@@ -3564,6 +3914,11 @@ void ca_render_server_run_compositor_loop(void) {
         int nev = kevent(kq, NULL, 0, &ev, 1, NULL);
         if (nev < 0 && errno == EINTR)
             continue;
+        if (nev > 0 && g_wp_notify_fd >= 0 && ev.filter == EVFILT_READ &&
+            ev.ident == (uintptr_t)g_wp_notify_fd) {
+            wallpaper_notify_refresh();
+            continue;
+        }
     }
 }
 

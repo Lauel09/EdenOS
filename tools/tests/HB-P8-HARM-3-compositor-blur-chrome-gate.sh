@@ -45,12 +45,14 @@ acquire_lock() {
 }
 release_lock() { rm -rf "$LOCK"; trap - EXIT; }
 
-echo "=== Static hygiene: zero Apple traffic-light RGB literals in SLChromeRender.c ==="
-if grep -iE "FF5F56|FF5F57|FFBD2E|FEBC2E|27C93F|28C840" "$ROOT/CoreServices/SkyLightServer/SLChromeRender.c"; then
-    echo "FAIL static hygiene: found Apple traffic-light hex literal in SLChromeRender.c" >&2
-    exit 1
-fi
-echo "OK static hygiene: 0 Apple traffic-light literals in SLChromeRender.c"
+echo "=== Static check: Lion-Catalina traffic-light colors restored in SLChromeRender.c ==="
+for _hex in FF5F57 FFBD2E 28C840; do
+    if ! grep -q "$_hex" "$ROOT/CoreServices/SkyLightServer/SLChromeRender.c"; then
+        echo "FAIL static check: missing traffic-light color $_hex in SLChromeRender.c" >&2
+        exit 1
+    fi
+done
+echo "OK static check: red/yellow/green traffic-light colors present in SLChromeRender.c"
 
 build_arch() {
     _arch="$1"

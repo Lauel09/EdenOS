@@ -91,16 +91,19 @@ enum {
 };
 typedef NSUInteger NSWindowBackingLocation;
 
+/* Real CGWindowLevel values (CGWindowLevelForKey(kCG*WindowLevelKey)), not the
+ * CGWindowLevelKey enum indices: a key is not a window level.  AppKit clients
+ * send these to SkyLight via SLSSetWindowLevel. */
 enum {
-    NSNormalWindowLevel = kCGNormalWindowLevelKey,
-    NSFloatingWindowLevel = kCGFloatingWindowLevelKey,
-    NSSubmenuWindowLevel = kCGTornOffMenuWindowLevelKey,
-    NSTornOffMenuWindowLevel = kCGTornOffMenuWindowLevelKey,
-    NSMainMenuWindowLevel = kCGMainMenuWindowLevelKey,
-    NSStatusWindowLevel = kCGStatusWindowLevelKey,
-    NSModalPanelWindowLevel = kCGModalPanelWindowLevelKey,
-    NSPopUpMenuWindowLevel = kCGPopUpMenuWindowLevelKey,
-    NSScreenSaverWindowLevel = kCGScreenSaverWindowLevelKey,
+    NSNormalWindowLevel = 0,
+    NSFloatingWindowLevel = 3,
+    NSSubmenuWindowLevel = 3,
+    NSTornOffMenuWindowLevel = 3,
+    NSMainMenuWindowLevel = 24,
+    NSStatusWindowLevel = 25,
+    NSModalPanelWindowLevel = 8,
+    NSPopUpMenuWindowLevel = 101,
+    NSScreenSaverWindowLevel = 1000,
 };
 
 enum {

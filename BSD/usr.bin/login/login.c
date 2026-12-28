@@ -10,8 +10,10 @@
 #include <sys/param.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 
 #include <errno.h>
+#include <fcntl.h>
 #include <grp.h>
 #include <pwd.h>
 #include <signal.h>
@@ -23,8 +25,77 @@
 #include <unistd.h>
 #include <utmpx.h>
 
-/* libSystem exports these, but ships no crypt.h/shadows the prototypes. */
-extern char *crypt(const char *, const char *);
+#define EDEN_AUTH_BIN "/usr/libexec/eden-auth"
+
+/* Verify a console password through the shared PBKDF2-capable helper instead
+ * of libSystem crypt(3), which only handles legacy 8-character hashes. */
+static int
+verify_with_eden_auth(const char *user, const char *password)
+{
+	int pfd[2];
+	pid_t pid;
+	int status;
+	size_t len, off;
+	struct sigaction sa, oldpipe;
+
+	if (user == NULL || user[0] == '\0' || password == NULL)
+		return (0);
+	if (access(EDEN_AUTH_BIN, X_OK) != 0)
+		return (0);
+	if (pipe(pfd) != 0)
+		return (0);
+
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = SIG_IGN;
+	(void)sigaction(SIGPIPE, &sa, &oldpipe);
+
+	pid = fork();
+	if (pid < 0) {
+		(void)sigaction(SIGPIPE, &oldpipe, NULL);
+		close(pfd[0]);
+		close(pfd[1]);
+		return (0);
+	}
+	if (pid == 0) {
+		int devnull;
+
+		close(pfd[1]);
+		if (dup2(pfd[0], STDIN_FILENO) == -1)
+			_exit(127);
+		if (pfd[0] != STDIN_FILENO)
+			close(pfd[0]);
+		devnull = open("/dev/null", O_WRONLY);
+		if (devnull >= 0) {
+			(void)dup2(devnull, STDOUT_FILENO);
+			(void)dup2(devnull, STDERR_FILENO);
+			if (devnull > STDERR_FILENO)
+				close(devnull);
+		}
+		execl(EDEN_AUTH_BIN, EDEN_AUTH_BIN, user, (char *)NULL);
+		_exit(127);
+	}
+
+	close(pfd[0]);
+	len = strlen(password);
+	off = 0;
+	while (off < len) {
+		ssize_t n = write(pfd[1], password + off, len - off);
+		if (n < 0) {
+			if (errno == EINTR)
+				continue;
+			break;
+		}
+		off += (size_t)n;
+	}
+	(void)write(pfd[1], "\n", 1);
+	close(pfd[1]);
+
+	status = 0;
+	while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
+		;
+	(void)sigaction(SIGPIPE, &oldpipe, NULL);
+	return (WIFEXITED(status) && WEXITSTATUS(status) == 0);
+}
 
 static void
 usage(void)
@@ -36,13 +107,14 @@ usage(void)
 /* Fallback lookup in /etc/eden-passwd (master.passwd format) when getpwnam()
  * does not know about a desktop user such as 'eden'. */
 static struct passwd *
-lookup_eden_passwd(const char *name, struct passwd *out, char *buf, size_t buflen)
+lookup_passwd_file(const char *path, const char *name, struct passwd *out, char *buf,
+    size_t buflen)
 {
 	FILE *f;
 	char *p, *fields[10];
 	int nf;
 
-	f = fopen("/etc/eden-passwd", "r");
+	f = fopen(path, "r");
 	if (f == NULL)
 		return (NULL);
 	while (fgets(buf, (int)buflen, f) != NULL) {
@@ -80,6 +152,17 @@ lookup_eden_passwd(const char *name, struct passwd *out, char *buf, size_t bufle
 	}
 	fclose(f);
 	return (NULL);
+}
+
+static struct passwd *
+lookup_eden_passwd(const char *name, struct passwd *out, char *buf, size_t buflen)
+{
+	struct passwd *pw;
+
+	pw = lookup_passwd_file("/etc/eden-passwd", name, out, buf, buflen);
+	if (pw == NULL)
+		pw = lookup_passwd_file("/etc/master.passwd", name, out, buf, buflen);
+	return (pw);
 }
 
 /* Read one line from stdin, strip CR/LF.  Used when getty did not pass a name
@@ -141,9 +224,12 @@ refuse(void)
 int
 main(int argc, char *argv[])
 {
-	struct passwd *pw, eden_pw;
-	char eden_buf[512];
+	struct passwd *pw, eden_pw, auth_pw;
+	char eden_buf[512], auth_buf[512];
 	char name[256], shell[MAXPATHLEN], arg0[MAXPATHLEN];
+	char user_dir[MAXPATHLEN], user_shell[MAXPATHLEN];
+	uid_t user_uid;
+	gid_t user_gid;
 	const char *base;
 	char *passwd;
 	int ch, fflag = 0, lflag = 0, pflag = 0;
@@ -200,47 +286,53 @@ main(int argc, char *argv[])
 	}
 
 	/* Copy what we need: getpwnam()'s storage is static and getpass() may
-	 * clobber it. */
+	 * clobber it.  Prefer the real password database over passwd(5) placeholders. */
+	snprintf(user_dir, sizeof(user_dir), "%s",
+	    pw->pw_dir != NULL ? pw->pw_dir : "/");
+	snprintf(user_shell, sizeof(user_shell), "%s",
+	    pw->pw_shell != NULL ? pw->pw_shell : "/bin/sh");
+	user_uid = pw->pw_uid;
+	user_gid = pw->pw_gid;
+	if (lookup_eden_passwd(name, &auth_pw, auth_buf, sizeof(auth_buf)) != NULL)
+		pw = &auth_pw;
 	passwd = strdup(pw->pw_passwd != NULL ? pw->pw_passwd : "");
 	if (passwd == NULL)
 		refuse();
 
 	if (!fflag && passwd[0] != '\0') {
-		char *given, *hashed;
+		char *given;
 
 		if (passwd[0] == '*' || passwd[0] == '!')
 			refuse();
 		given = getpass("Password: ");
-		hashed = crypt(given != NULL ? given : "", passwd);
-		if (hashed == NULL || strcmp(hashed, passwd) != 0)
+		if (!verify_with_eden_auth(name, given != NULL ? given : ""))
 			refuse();
 	}
 	free(passwd);
 
-	if (pw->pw_dir != NULL && pw->pw_dir[0] != '\0') {
-		if (chdir(pw->pw_dir) == -1)
+	if (user_dir[0] != '\0') {
+		if (chdir(user_dir) == -1)
 			(void)chdir("/");
 	} else {
 		(void)chdir("/");
 	}
 
 	if (geteuid() == 0) {
-		record_login(pw->pw_name);
-		(void)initgroups(pw->pw_name, pw->pw_gid);
-		if (setgid(pw->pw_gid) == -1 || setuid(pw->pw_uid) == -1) {
+		record_login(name);
+		(void)initgroups(name, user_gid);
+		if (setgid(user_gid) == -1 || setuid(user_uid) == -1) {
 			fprintf(stderr, "[getty] ERROR: login: setuid: %s\n", strerror(errno));
 			return (1);
 		}
 	}
 
 	int overwrite = pflag ? 0 : 1;
-	setenv("HOME", pw->pw_dir != NULL ? pw->pw_dir : "/", overwrite);
-	setenv("SHELL", pw->pw_shell != NULL && pw->pw_shell[0] != '\0' ?
-	    pw->pw_shell : "/bin/sh", overwrite);
-	setenv("USER", pw->pw_name, 1);
-	setenv("LOGNAME", pw->pw_name, 1);
+	setenv("HOME", user_dir[0] != '\0' ? user_dir : "/", overwrite);
+	setenv("SHELL", user_shell[0] != '\0' ? user_shell : "/bin/sh", overwrite);
+	setenv("USER", name, 1);
+	setenv("LOGNAME", name, 1);
 	/* Homebrew's prefix is user-writable: search it last, and never for root. */
-	setenv("PATH", pw->pw_uid == 0 ?
+	setenv("PATH", user_uid == 0 ?
 	    "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" :
 	    "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin", overwrite);
 	if (getenv("TERM") == NULL)
@@ -255,8 +347,7 @@ main(int argc, char *argv[])
 	}
 
 	snprintf(shell, sizeof(shell), "%s",
-	    pw->pw_shell != NULL && pw->pw_shell[0] != '\0' ?
-	    pw->pw_shell : "/bin/sh");
+	    user_shell[0] != '\0' ? user_shell : "/bin/sh");
 	base = strrchr(shell, '/');
 	base = (base != NULL) ? base + 1 : shell;
 	if (lflag)

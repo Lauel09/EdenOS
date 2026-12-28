@@ -238,9 +238,11 @@ enum {
 
 - (int)clickCount;
 - (NSInteger)buttonNumber;
-- (float)deltaX;
-- (float)deltaY;
-- (float)deltaZ;
+/* SDK NSEvent.h: deltaX/Y/Z are CGFloat (double on 64-bit); declared as
+ * double here so NSEvent.h need not import CoreGraphics. */
+- (double)deltaX;
+- (double)deltaY;
+- (double)deltaZ;
 
 /* SDK NSEvent.h (10.7+).  scrollingDeltaX/Y are CGFloat (double on 64-bit);
  * declared as double here so NSEvent.h need not import CoreGraphics.  For a

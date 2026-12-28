@@ -435,7 +435,7 @@ static Class _rulerViewClass = nil;
    _contentInsets=NSEdgeInsetsZero;
    _scrollerInsets=NSEdgeInsetsZero;
 
-   [self setLineScroll:1.0];
+   [self setLineScroll:10.0];
    [self setPageScroll:10.0];		//entirely arbitrary
    [self setAutoresizesSubviews:YES];
 
@@ -1209,8 +1209,8 @@ static Class _rulerViewClass = nil;
            visible.origin.x -= dx;
            visible.origin.y += dy * direction;
        } else {
-           visible.origin.x -= dx * _horizontalLineScroll * 3.0;
-           visible.origin.y += dy * direction * _verticalLineScroll * 3.0;
+           visible.origin.x -= dx * _horizontalLineScroll;
+           visible.origin.y += dy * direction * _verticalLineScroll;
        }
 
        if (visible.origin.y < bounds.origin.y)

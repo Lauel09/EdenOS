@@ -32,6 +32,16 @@ SCENARIOS: Tuple[str, ...] = (
     "scrolling",
 )
 
+# GitHub #149 desktop responsiveness scenarios (theme/blur switching, live
+# resize, real zoom, and Dock hover) measured with the same frame budgets.
+DESKTOP_PERF_SCENARIOS: Tuple[str, ...] = (
+    "theme_switch",
+    "blur_switch",
+    "window_resize",
+    "atlas_zoom",
+    "dock_hover",
+)
+
 LAUNCH_APPS: Tuple[str, ...] = (
     "System Settings",
     "Filer",
@@ -225,7 +235,9 @@ def _compute_scenario_metrics(
     }
 
 
-def parse_run_log(log_text: str) -> Dict[str, Any]:
+def parse_run_log(
+    log_text: str, scenarios: Sequence[str] = SCENARIOS
+) -> Dict[str, Any]:
     """Parse one run's serial log into per-scenario frame metrics & app launches."""
     scenarios_samples: Dict[str, List[Dict[str, Any]]] = {}
     scenarios_baseline: Dict[str, Optional[Dict[str, Any]]] = {}
@@ -295,7 +307,7 @@ def parse_run_log(log_text: str) -> Dict[str, Any]:
                 launch_ms[app] = round(delta, 3)
 
     scenario_results: Dict[str, Dict[str, Any]] = {}
-    for name in SCENARIOS:
+    for name in scenarios:
         samples = scenarios_samples.get(name, [])
         scenario_results[name] = _compute_scenario_metrics(
             samples=samples,
@@ -345,6 +357,7 @@ def evaluate_runs(
     cpu_count_override: Optional[int] = None,
     simulate_busy_override: Optional[bool] = None,
     max_load_override: Optional[float] = None,
+    scenarios: Sequence[str] = SCENARIOS,
 ) -> Dict[str, Any]:
     """Parse multiple runs, compute median-of-N, enforce budgets & host guard."""
     host = check_host_load(
@@ -356,14 +369,15 @@ def evaluate_runs(
     )
     fault_active = is_frame_budget_broken() if inject_fault is None else bool(inject_fault)
 
-    parsed_runs = [parse_run_log(text) for text in run_logs]
+    parsed_runs = [parse_run_log(text, scenarios=scenarios) for text in run_logs]
     if fault_active:
-        parsed_runs = apply_frame_budget_fault(parsed_runs, target_scenario="window_drag")
+        target_fault = "window_drag" if "window_drag" in scenarios else scenarios[0]
+        parsed_runs = apply_frame_budget_fault(parsed_runs, target_scenario=target_fault)
 
     aggregated_scenarios: Dict[str, Dict[str, Any]] = {}
     failing_scenarios: List[str] = []
 
-    for name in SCENARIOS:
+    for name in scenarios:
         per_run = [r["scenarios"][name] for r in parsed_runs] if parsed_runs else []
         frames_list = [int(x["frames"]) for x in per_run]
         avg_list = [float(x["avg_ms"]) for x in per_run]
@@ -432,7 +446,7 @@ def evaluate_runs(
         exit_code = EXIT_PASS
 
     return {
-        "ticket": "P1-LIVE-67",
+        "ticket": "P1-LIVE-67" if tuple(scenarios) == tuple(SCENARIOS) else "P1-LIVE-149",
         "verdict": verdict,
         "exit_code": exit_code,
         "runs_count": len(parsed_runs),
@@ -448,7 +462,25 @@ def evaluate_runs(
     }
 
 
-def format_check_lines(report: Dict[str, Any], prefix: str = "cpu-perf") -> List[str]:
+def evaluate_desktop_runs(
+    run_logs: Sequence[str],
+    **kwargs: Any,
+) -> Dict[str, Any]:
+    """Evaluate GitHub #149 desktop scenarios with the shared frame budgets."""
+    report = evaluate_runs(run_logs, scenarios=DESKTOP_PERF_SCENARIOS, **kwargs)
+    report["ticket"] = "P1-LIVE-149"
+    return report
+
+
+def format_desktop_check_lines(report: Dict[str, Any]) -> List[str]:
+    return format_check_lines(
+        report, prefix="desktop-perf", scenarios=DESKTOP_PERF_SCENARIOS
+    )
+
+
+def format_check_lines(
+    report: Dict[str, Any], prefix: str = "cpu-perf", scenarios: Sequence[str] = SCENARIOS
+) -> List[str]:
     """Render machine-parseable ``CHECK <key>: <val>`` lines from a report."""
     lines: List[str] = []
     host = report["host"]
@@ -461,7 +493,7 @@ def format_check_lines(report: Dict[str, Any], prefix: str = "cpu-perf") -> List
     )
 
     budgets = report["budgets"]
-    for name in SCENARIOS:
+    for name in scenarios:
         sc = report["scenarios"][name]
         if host["busy"]:
             st = "NOT MEASURED"
@@ -1412,6 +1444,67 @@ def run_drag_damage_self_test(json_out: Optional[Path] = None, smp: int = DEFAUL
     return EXIT_PASS if all_ok else EXIT_FAIL
 
 
+def run_desktop_self_test(
+    json_out: Optional[Path] = None, smp: int = DEFAULT_SMP
+) -> int:
+    """Host-only self-test for GitHub #149 desktop scenarios + fault injection."""
+    ok_all = True
+    summary: Dict[str, Any] = {"ticket": "P1-LIVE-149", "mode": "self-test", "cases": {}}
+    lines: List[str] = []
+    for idx, name in enumerate(DESKTOP_PERF_SCENARIOS):
+        avg_u = 3200 + idx * 250
+        p99_u = 7200 + idx * 400
+        max_u = p99_u + 1500
+        lines += [
+            f"NEON-CA perf-reset scenario={name}",
+            f"NEON-CA perf frames=45 avg_us={avg_u} p99_us={p99_u} max_us={max_u} "
+            "rects=1 max_rects=2 full=1 cursor_avg_us=500 last_dirty=960x640 "
+            "backend=cpu blur_buf_bytes=0",
+        ]
+    lines.append("NEON-CA perf-reset scenario=end")
+    log = "\n".join(lines) + "\n"
+    clean = evaluate_desktop_runs(
+        [log],
+        smp=smp,
+        inject_fault=False,
+        load1_override=0.5,
+        cpu_count_override=8,
+        simulate_busy_override=False,
+    )
+    for line in format_desktop_check_lines(clean):
+        print(line)
+    clean_ok = (
+        clean["verdict"] == "PASS"
+        and all(clean["scenarios"][n]["pass"] for n in DESKTOP_PERF_SCENARIOS)
+        and all(clean["scenarios"][n]["median_frames"] == 45 for n in DESKTOP_PERF_SCENARIOS)
+    )
+    broken = evaluate_desktop_runs(
+        [log],
+        smp=smp,
+        inject_fault=True,
+        load1_override=0.5,
+        cpu_count_override=8,
+        simulate_busy_override=False,
+    )
+    broken_ok = (
+        broken["verdict"] == "FAIL"
+        and broken["ticket"] == "P1-LIVE-149"
+        and "theme_switch" in broken["failing_scenarios"]
+    )
+    print(
+        f"CHECK desktop-perf-self-test: {'PASS' if clean_ok and broken_ok else 'FAIL'} "
+        f"clean={clean['verdict']} fault={broken['verdict']}"
+    )
+    summary["cases"]["desktop_clean_pass"] = {"pass": clean_ok, "report": clean}
+    summary["cases"]["desktop_fault_detect"] = {"pass": broken_ok, "report": broken}
+    ok_all = clean_ok and broken_ok
+    summary["verdict"] = "PASS" if ok_all else "FAIL"
+    if json_out is not None:
+        json_out.parent.mkdir(parents=True, exist_ok=True)
+        json_out.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    return EXIT_PASS if ok_all else EXIT_FAIL
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         description="P1-LIVE-67 CPU desktop drawing frame-time & app launch timing probe."
@@ -1420,6 +1513,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "--self-test",
         action="store_true",
         help="Run deterministic host-only unit suite (no VM).",
+    )
+    parser.add_argument(
+        "--desktop-self-test",
+        action="store_true",
+        help="Run host-only self-test for GitHub #149 desktop scenarios.",
+    )
+    parser.add_argument(
+        "--desktop-scenarios",
+        action="store_true",
+        help="Evaluate GitHub #149 desktop scenario set from --run-log files.",
     )
     parser.add_argument(
         "--drag-damage-self-test",
@@ -1478,6 +1581,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.self_test:
         return run_self_test(json_out=args.json_out, smp=args.smp)
 
+    if args.desktop_self_test:
+        return run_desktop_self_test(json_out=args.json_out, smp=args.smp)
+
     if args.drag_damage_self_test:
         return run_drag_damage_self_test(json_out=args.json_out, smp=args.smp)
 
@@ -1515,15 +1621,26 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         )
 
     logs = [Path(p).read_text(encoding="utf-8", errors="replace") for p in args.run_log]
-    report = evaluate_runs(
-        logs,
-        smp=args.smp,
-        avg_budget_ms=args.avg_budget_ms,
-        p99_budget_ms=args.p99_budget_ms,
-        max_load_override=args.max_load,
-    )
-    for line in format_check_lines(report):
-        print(line)
+    if args.desktop_scenarios:
+        report = evaluate_desktop_runs(
+            logs,
+            smp=args.smp,
+            avg_budget_ms=args.avg_budget_ms,
+            p99_budget_ms=args.p99_budget_ms,
+            max_load_override=args.max_load,
+        )
+        for line in format_desktop_check_lines(report):
+            print(line)
+    else:
+        report = evaluate_runs(
+            logs,
+            smp=args.smp,
+            avg_budget_ms=args.avg_budget_ms,
+            p99_budget_ms=args.p99_budget_ms,
+            max_load_override=args.max_load,
+        )
+        for line in format_check_lines(report):
+            print(line)
     if args.json_out is not None:
         args.json_out.parent.mkdir(parents=True, exist_ok=True)
         args.json_out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
