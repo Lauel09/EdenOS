@@ -2230,8 +2230,7 @@ static void _edenTermSignalHandler(int sig) {
     (void)sig;
     /* A real handler (not SIG_IGN) is reset to SIG_DFL across fork+exec, so
      * children such as shells and sleep still react to SIGTERM.  The dispatch
-     * source below receives the signal event and performs the wakeup. */
-    sEdenTermPending = 1;
+     * source below is the only place that sets sEdenTermPending and wakes. */
 }
 
 static void _edenNotifySessionQuitCanceled(void) {
