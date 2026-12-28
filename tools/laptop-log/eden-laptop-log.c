@@ -634,7 +634,14 @@ write_sysctl_u64(FILE *fp, const char *name)
 #define EDEN_CRASH_REPORT_HEAD_BYTES 16384
 #define EDEN_DOCK_LOG_TAIL_BYTES 16384
 
+struct eden_crash_report_dir {
+    int fd;
+    char path[PATH_MAX];
+};
+
 struct eden_crash_report {
+    size_t dir_index;
+    char name[256];
     char path[PATH_MAX];
     off_t size;
     time_t mtime;
@@ -644,6 +651,9 @@ struct eden_crash_report_list {
     struct eden_crash_report *items;
     size_t count;
     size_t capacity;
+    struct eden_crash_report_dir *dirs;
+    size_t dir_count;
+    size_t dir_capacity;
 };
 
 static void
@@ -701,32 +711,65 @@ dump_file_tail(FILE *fp, const char *path, size_t max_bytes)
 static void
 crash_report_list_free(struct eden_crash_report_list *list)
 {
+    for (size_t i = 0; i < list->dir_count; i++) {
+        if (list->dirs[i].fd >= 0)
+            close(list->dirs[i].fd);
+    }
+    free(list->dirs);
     free(list->items);
+    list->dirs = NULL;
     list->items = NULL;
+    list->dir_count = 0;
+    list->dir_capacity = 0;
     list->count = 0;
     list->capacity = 0;
 }
 
-static void
-crash_report_list_add(struct eden_crash_report_list *list, const char *path,
-                      const struct stat *st)
+static int
+crash_report_list_add_dir(struct eden_crash_report_list *list, int fd, const char *path)
+{
+    if (list->dir_count == list->dir_capacity) {
+        size_t cap = list->dir_capacity ? list->dir_capacity * 2 : 8;
+        struct eden_crash_report_dir *dirs = realloc(list->dirs, cap * sizeof(*dirs));
+        if (!dirs)
+            return -1;
+        list->dirs = dirs;
+        list->dir_capacity = cap;
+    }
+
+    int n = snprintf(list->dirs[list->dir_count].path,
+                     sizeof(list->dirs[list->dir_count].path), "%s", path);
+    if (n <= 0 || (size_t)n >= sizeof(list->dirs[list->dir_count].path))
+        return -1;
+    list->dirs[list->dir_count].fd = fd;
+    return (int)list->dir_count++;
+}
+
+static bool
+crash_report_list_add(struct eden_crash_report_list *list, int dir_index,
+                      const char *dir_label, const char *name, const struct stat *st)
 {
     if (list->count == list->capacity) {
         size_t cap = list->capacity ? list->capacity * 2 : 16;
         struct eden_crash_report *items = realloc(list->items, cap * sizeof(*items));
         if (!items)
-            return;
+            return false;
         list->items = items;
         list->capacity = cap;
     }
 
     struct eden_crash_report *report = &list->items[list->count];
-    int n = snprintf(report->path, sizeof(report->path), "%s", path);
+    int n = snprintf(report->name, sizeof(report->name), "%s", name);
+    if (n <= 0 || (size_t)n >= sizeof(report->name))
+        return false;
+    n = snprintf(report->path, sizeof(report->path), "%s/%s", dir_label, name);
     if (n <= 0 || (size_t)n >= sizeof(report->path))
-        return;
+        return false;
+    report->dir_index = (size_t)dir_index;
     report->size = st->st_size;
     report->mtime = st->st_mtime;
     list->count++;
+    return true;
 }
 
 static void
@@ -734,44 +777,52 @@ collect_crash_reports_fd(FILE *fp, int dir_fd, const char *dir_label,
                          struct eden_crash_report_list *list)
 {
     int scan_fd = dup(dir_fd);
-    if (scan_fd < 0)
+    if (scan_fd < 0) {
+        close(dir_fd);
         return;
+    }
     DIR *dir = fdopendir(scan_fd);
     if (!dir) {
         close(scan_fd);
+        close(dir_fd);
         return;
     }
 
+    int dir_index = -1;
     int found = 0;
     struct dirent *de;
     while ((de = readdir(dir)) != NULL) {
         if (de->d_name[0] == '.')
             continue;
-        struct stat st;
-        if (fstatat(dirfd(dir), de->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0 ||
-            !S_ISREG(st.st_mode))
-            continue;
-
-        int fd = openat(dirfd(dir), de->d_name, O_RDONLY | O_NOFOLLOW);
+        int fd = openat(dirfd(dir), de->d_name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
         if (fd < 0)
             continue;
+        struct stat st;
         if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
             close(fd);
             continue;
         }
         close(fd);
 
-        char full[PATH_MAX];
-        int n = snprintf(full, sizeof(full), "%s/%s", dir_label, de->d_name);
-        if (n <= 0 || (size_t)n >= sizeof(full))
+        if (dir_index < 0) {
+            dir_index = crash_report_list_add_dir(list, dir_fd, dir_label);
+            if (dir_index < 0) {
+                close(dir_fd);
+                closedir(dir);
+                return;
+            }
+        }
+        if (!crash_report_list_add(list, dir_index, dir_label, de->d_name, &st))
             continue;
-        crash_report_list_add(list, full, &st);
         found++;
     }
     closedir(dir);
 
-    if (found == 0)
+    if (found == 0) {
+        if (dir_index < 0)
+            close(dir_fd);
         fprintf(fp, "  %s: (none)\n", dir_label);
+    }
 }
 
 static void
@@ -782,7 +833,6 @@ collect_crash_reports_path(FILE *fp, const char *dir_path,
     if (fd < 0)
         return;
     collect_crash_reports_fd(fp, fd, dir_path, list);
-    close(fd);
 }
 
 static int
@@ -832,7 +882,8 @@ collect_crash_reports_all_users(FILE *fp, struct eden_crash_report_list *list)
                              EDEN_USERS_DIR, de->d_name);
             if (n > 0 && (size_t)n < sizeof(crash_dir))
                 collect_crash_reports_fd(fp, reports_fd, crash_dir, list);
-            close(reports_fd);
+            else
+                close(reports_fd);
         }
         if (logs_fd >= 0)
             close(logs_fd);
@@ -872,7 +923,12 @@ dump_crash_reports_all_users(FILE *fp, int *dumped_count)
         fprintf(fp, "--- CRASH REPORT: %s (size=%lld bytes, mtime=%ld) ---\n",
                 report->path, (long long)report->size, (long)report->mtime);
         if (i < EDEN_CRASH_REPORT_LIMIT) {
-            int fd = open(report->path, O_RDONLY | O_NOFOLLOW);
+            if (report->dir_index >= list.dir_count) {
+                fprintf(fp, "  (unreadable crash report)\n");
+                continue;
+            }
+            int fd = openat(list.dirs[report->dir_index].fd, report->name,
+                            O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
             if (fd >= 0) {
                 struct stat st;
                 if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode)) {
@@ -896,7 +952,7 @@ static void
 dump_dock_log(FILE *fp)
 {
     fprintf(fp, "--- %s (tail) ---\n", EDEN_DOCK_LOG_PATH);
-    int fd = open(EDEN_DOCK_LOG_PATH, O_RDONLY | O_NOFOLLOW);
+    int fd = open(EDEN_DOCK_LOG_PATH, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
     if (fd < 0) {
         fprintf(fp, "  %s: (none)\n", EDEN_DOCK_LOG_PATH);
         return;

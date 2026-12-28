@@ -63,6 +63,7 @@ int main(int argc, char **argv) {
     check("symlink_report_file_skipped", strstr(buf, "PRIVATE_FILE_MARKER") == NULL);
     check("symlink_user_folder_skipped", strstr(buf, "LINKED_FOLDER_MARKER") == NULL);
     check("symlink_diag_folder_skipped", strstr(buf, "LINKED_DIAG_MARKER") == NULL);
+    check("named_pipe_report_skipped", strstr(buf, "named-pipe.ips") == NULL);
 
     char private_dock[PATH_MAX];
     char out2[PATH_MAX];
@@ -78,6 +79,22 @@ int main(int argc, char **argv) {
         remove(out2);
     }
     check("symlink_dock_log_skipped", dock_symlink_skipped);
+
+    static char buf3[1024 * 1024];
+    char fifo_dock[PATH_MAX];
+    char out3[PATH_MAX];
+    snprintf(fifo_dock, sizeof(fifo_dock), "%s.fifo", EDEN_DOCK_LOG_PATH);
+    snprintf(out3, sizeof(out3), "%s.fifo", out_path);
+    bool dock_pipe_skipped = false;
+    if (unlink(EDEN_DOCK_LOG_PATH) == 0 && rename(fifo_dock, EDEN_DOCK_LOG_PATH) == 0) {
+        save_current_boot_log(out3, "test-ro", 3, "/tmp/eden-laptop-log-no-klog");
+        if (read_text(out3, buf3, sizeof(buf3))) {
+            dock_pipe_skipped = strstr(buf3, "DOCK_LAST_LINE") == NULL &&
+                                strstr(buf3, "DOCK_LINK_SECRET_MARKER") == NULL;
+        }
+        remove(out3);
+    }
+    check("named_pipe_dock_log_skipped", dock_pipe_skipped);
 
     remove(out_path);
     printf("CHECKS=%d\nFAILS=%d\nLAPTOP-LOG-COLLECT-PROBE-DONE\n", g_checks, g_fails);

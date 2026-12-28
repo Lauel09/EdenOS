@@ -48,6 +48,8 @@ ln -s "$WORK/private-folder" "$WORK/Users/evil"
 printf 'LINKED_DIAG_MARKER\n' > "$WORK/private-diag/leak.ips"
 ln -s "$WORK/private-diag" "$WORK/Users/bob/Library/Logs/DiagnosticReports"
 printf 'DOCK_LINK_SECRET_MARKER\n' > "$WORK/dock.log.private"
+mkfifo "$WORK/Library/Logs/DiagnosticReports/named-pipe.ips"
+mkfifo "$WORK/dock.log.fifo"
 {
     printf 'DOCK_FIRST_LINE\n'
     i=0
@@ -73,8 +75,10 @@ xcrun clang -O2 -Wall -Wextra -Wno-deprecated-declarations -Wno-unused-function 
 }
 
 RC=0
-"$BIN" "$WORK/current_boot.log" > "$GATE_OUT/host.out" 2>&1 || RC=$?
+/usr/bin/perl -e 'alarm shift; exec @ARGV' 20 \
+    "$BIN" "$WORK/current_boot.log" > "$GATE_OUT/host.out" 2>&1 || RC=$?
 cat "$GATE_OUT/host.out"
+[ "$RC" != 142 ] || gate_die "host test timed out (named pipe blocked the log tool)"
 grep -q "^FAILS=0$" "$GATE_OUT/host.out" || gate_die "checks failed (rc=$RC)"
 
 echo "GATE-OK [LAPTOP-log-collect]: host PASS (FAILS=0)"
