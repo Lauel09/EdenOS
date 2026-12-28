@@ -21,22 +21,12 @@ add_custom_command(
 )
 add_custom_target(eden-harmony-theme DEPENDS "${_harmony_theme_car}")
 
+# The component Makefile is the single source of truth for HarmonyShellUI's
+# files; CMake only tracks the directory so edits and additions rebuild it.
+file(GLOB_RECURSE _hsui_srcs CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/CoreServices/HarmonyShellUI/*")
 set(_hsui_lib "${EDEN_SYSROOT}/usr/lib/libHarmonyShellUI.a")
 set(_hsui_hdr "${EDEN_SYSROOT}/usr/include/HarmonyShellUI/HarmonyShellUI.h")
-set(_hsui_deps
-    "${CMAKE_SOURCE_DIR}/CoreServices/HarmonyShellUI/Makefile"
-    "${CMAKE_SOURCE_DIR}/CoreServices/HarmonyShellUI/HarmonyShellUI.h"
-    "${CMAKE_SOURCE_DIR}/CoreServices/HarmonyShellUI/HSUITheme.h"
-    "${CMAKE_SOURCE_DIR}/CoreServices/HarmonyShellUI/HSUITheme.m"
-    "${CMAKE_SOURCE_DIR}/CoreServices/HarmonyShellUI/HSUICanvas.h"
-    "${CMAKE_SOURCE_DIR}/CoreServices/HarmonyShellUI/HSUICanvas.m"
-    "${CMAKE_SOURCE_DIR}/CoreServices/HarmonyShellUI/HSUISurfaceWindow.h"
-    "${CMAKE_SOURCE_DIR}/CoreServices/HarmonyShellUI/HSUISurfaceWindow.m"
-    "${CMAKE_SOURCE_DIR}/CoreServices/HarmonyShellUI/HSUIControls.h"
-    "${CMAKE_SOURCE_DIR}/CoreServices/HarmonyShellUI/HSUIControls.m"
-    "${CMAKE_SOURCE_DIR}/CoreServices/HarmonyShellUI/HSUIOverlayCoordinator.h"
-    "${CMAKE_SOURCE_DIR}/CoreServices/HarmonyShellUI/HSUIOverlayCoordinator.m"
-)
+set(_hsui_deps ${_hsui_srcs})
 if(NOT EXISTS "${_eden_target_sdkroot}/usr/lib/libSystem.B.dylib")
     list(APPEND _hsui_deps eden-libraries)
 endif()
@@ -57,29 +47,13 @@ add_custom_command(
 )
 add_custom_target(eden-harmony-shell-ui DEPENDS "${_hsui_lib}" "${_hsui_hdr}")
 
+# SystemUIServer's files live only in its component Makefile; track the tree.
+file(GLOB_RECURSE _sui_srcs CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/*")
 add_custom_command(
     OUTPUT "${EDEN_SYSROOT}/System/Library/CoreServices/SystemUIServer"
     APPEND
     DEPENDS
         "${_hsui_lib}"
         "${_hsui_hdr}"
-        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/main.m"
-        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/SUIAppState.h"
-        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/SUIAppState.m"
-        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/SUIClockTimer.h"
-        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/SUIClockTimer.c"
-        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/SUIMenuGrabState.h"
-        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/SUIMenuGrabState.c"
-        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/SUIStatusStrip.h"
-        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/SUIStatusStrip.m"
-        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/Popups/SUIPopoverHost.h"
-        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/Popups/SUIPopoverHost.m"
-        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/Popups/SUISoundPopover.h"
-        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/Popups/SUISoundPopover.m"
-        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/Popups/SUIWiFiPopover.h"
-        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/Popups/SUIWiFiPopover.m"
-        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/Popups/SUIClockPopover.h"
-        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/Popups/SUIClockPopover.m"
-        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/Popups/SUIAppearancePopover.h"
-        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/Popups/SUIAppearancePopover.m"
+        ${_sui_srcs}
 )

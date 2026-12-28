@@ -57,7 +57,7 @@ run() { # LOG COMMAND...
 OWN="eden-frameworks eden-harmony-shell-ui eden-app-pulse eden-app-beacon
 eden-app-system-settings eden-app-atlas eden-ipconfigd eden-mdnsresponder eden-fseventsd
 eden-usernoted eden-coreaudiod eden-loginwindow eden-dock eden-systemuiserver
-eden-reportcrash eden-login"
+eden-reportcrash eden-login eden-desktop-services"
 [ "$ARCH" = arm64 ] && OWN="$OWN eden-kernelcache" || OWN="$OWN eden-kernel-amd64"
 
 # The CMake targets do not cover the amd64 drivers, SkyLightServer or hidd, so build them here.
@@ -147,8 +147,24 @@ if [ "$COMPILE" = 1 ]; then
     run "$OUT/build.log" build_folder CoreServices/SkyLightServer "$SAFE"
     run "$OUT/build.log" build_hidd
     run "$OUT/build.log" build_laptop_log
-    run "$OUT/build.log" env EDEN_BUILD_DIR="$BUILD" EDEN_SDKROOT="$SDK" \
-        bash tools/build-desktop-services.sh "$ARCH"
+    # Stage launch files, fonts and system symbols.  A launch file whose program
+    # is missing would only make launchd retry forever, so it is left out; the
+    # required helpers are checked strictly in step [3/3].
+    for kind in LaunchDaemons LaunchAgents; do
+        mkdir -p "$SYSROOT/System/Library/$kind"
+        for f in "$ROOT/SystemLibrary/$kind"/*.plist; do
+            prog=$(/usr/bin/python3 -c 'import plistlib, sys
+p = plistlib.load(open(sys.argv[1], "rb"))
+print(p.get("Program") or p["ProgramArguments"][0])' "$f")
+            if [ -e "$SYSROOT$prog" ]; then
+                install -m 0644 "$f" "$SYSROOT/System/Library/$kind/"
+            else
+                echo "note: no $prog; leaving out $(basename "$f")"
+            fi
+        done
+    done
+    run "$OUT/build.log" env EDEN_BUILD_DIR="$BUILD" /usr/bin/python3 "$ROOT/tools/stage-p7-fonts.py"
+    run "$OUT/build.log" env EDEN_BUILD_DIR="$BUILD" /usr/bin/python3 "$ROOT/tools/stage-system-symbols.py" --arch "$ARCH"
     if [ "$ARCH" = amd64 ]; then
         # Start clean: a renamed driver left behind would claim the same device twice.
         # System.kext comes from the kernel build above.
@@ -180,7 +196,10 @@ mv -f "$MADE" "$IMG"
 echo "[3/3] Checking the image"
 _lipo="$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin/lipo"
 [ -x "$_lipo" ] || _lipo=$(command -v lipo || command -v llvm-lipo || true)
-for _req in usr/libexec/eden-auth usr/libexec/eden-wallpaper; do
+for _req in usr/libexec/distnoted usr/libexec/lsd usr/libexec/pboard \
+            usr/libexec/cfprefsd usr/libexec/configd usr/libexec/securityd \
+            usr/libexec/airportd usr/libexec/diskarbitrationd \
+            usr/libexec/eden-auth usr/libexec/eden-wallpaper; do
     [ -x "$SYSROOT/$_req" ] || die "required helper /$_req missing from $SYSROOT"
     if [ -n "$_lipo" ]; then
         _archs=$("$_lipo" -archs "$SYSROOT/$_req" 2>/dev/null || true)
