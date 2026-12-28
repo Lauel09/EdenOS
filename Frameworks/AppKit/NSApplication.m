@@ -1213,6 +1213,25 @@ static BOOL appkit_ca_query_wm(AppKitHIDState *st, uint32_t *outFocusedWid,
     return YES;
 }
 
+static BOOL appkit_ca_query_cursor(AppKitHIDState *st, double *outX, double *outY) {
+    ca_msg_desktop_ctrl_req_t req;
+    struct {
+        ca_msg_desktop_ctrl_rep_t rep;
+        mach_msg_trailer_t trailer;
+    } rcv;
+    memset(&req, 0, sizeof(req));
+    memset(&rcv, 0, sizeof(rcv));
+    req.action = CA_DESKTOP_ACT_QUERY;
+    if (!appkit_ca_rpc(st, &req.header, sizeof(req), &rcv.rep.header, sizeof(rcv),
+                       CA_MSG_DESKTOP_CONTROL) || rcv.rep.status != 0)
+        return NO;
+    if (outX)
+        *outX = (double)rcv.rep.cursor_x;
+    if (outY)
+        *outY = (double)rcv.rep.cursor_y;
+    return YES;
+}
+
 static BOOL appkit_ca_query_windows_at_point(AppKitHIDState *st, double x, double y,
                                              double backingScale, BOOL useQueryPoint,
                                              AppKitSkyLightWinInfo *outWins,
@@ -1800,6 +1819,17 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
         if(!isAbs && !isRel && rx >= 0.0 && rx <= 1.0 && ry >= 0.0 && ry <= 1.0 && (rx != 0.0 || ry != 0.0))
             isAbs = YES;
 
+        /* Relative devices follow SkyLightServer's pointer from the first event and on button changes. */
+        BOOL cursorSynced = NO;
+        if(!isAbs && (!st->curInitialized || btnMask != st->prevBtnMask)) {
+            double qx = 0.0, qy = 0.0;
+            if(appkit_ca_query_cursor(st, &qx, &qy)) {
+                st->curX = qx;
+                st->curY = qy;
+                st->curInitialized = YES;
+                cursorSynced = YES;
+            }
+        }
         if(!st->curInitialized && !isAbs) {
             st->curX = dispW * 0.5;
             st->curY = dispH * 0.5;
@@ -1813,7 +1843,7 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
                 st->curY = ry * dispH;
                 st->curInitialized = YES;
             }
-        } else {
+        } else if(!cursorSynced) {
             st->curX += rx;
             st->curY += ry;
         }
@@ -1833,8 +1863,8 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
                 backingScale = 1.0;
         }
 
-        double dx = (st->curX - oldX) / backingScale;
-        double dy = (st->curY - oldY) / backingScale;
+        double dx = cursorSynced ? 0.0 : (st->curX - oldX) / backingScale;
+        double dy = cursorSynced ? 0.0 : (st->curY - oldY) / backingScale;
         NSPoint screenPt = NSZeroPoint;
         _appkit_hid_physical_to_logical_screen_point(st->curX, st->curY, dispH, backingScale,
                                                      &screenPt);
@@ -2084,11 +2114,20 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
         eden_scroll_event_fields_t scrollFields;
         eden_scroll_decode(sx, sy, isPixels, options, &scrollFields);
         if(scrollFields.deliver) {
-            if(!st->curInitialized) {
+            double qx = 0.0, qy = 0.0;
+            if(appkit_ca_query_cursor(st, &qx, &qy)) {
+                st->curX = qx;
+                st->curY = qy;
+                st->curInitialized = YES;
+            } else if(!st->curInitialized) {
                 st->curX = dispW * 0.5;
                 st->curY = dispH * 0.5;
                 st->curInitialized = YES;
             }
+            if(st->curX < 0.0) st->curX = 0.0;
+            if(st->curY < 0.0) st->curY = 0.0;
+            if(st->curX >= dispW) st->curX = dispW - 1.0;
+            if(st->curY >= dispH) st->curY = dispH - 1.0;
             BOOL shieldActive = NO;
             double backingScale = 1.0;
             BOOL processOwnsShield = [app _ownsShieldingWindow];
