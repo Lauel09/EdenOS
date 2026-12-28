@@ -1413,7 +1413,7 @@ static NSImage *W10SymbolImage(NSString *symbolName, CGFloat pointSize, NSColor 
         if (i < [_screens count]) {
             screen = [_screens objectAtIndex:i];
         } else {
-            screen = [[[NSScreen alloc] initWithFrame:frame visibleFrame:visFrame] retain];
+            screen = [[NSScreen alloc] initWithFrame:frame visibleFrame:visFrame];
             [_screens addObject:screen];
             [screen release];
         }
