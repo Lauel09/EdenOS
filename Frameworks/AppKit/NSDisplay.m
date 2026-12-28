@@ -1295,6 +1295,10 @@ static NSImage *W10SymbolImage(NSString *symbolName, CGFloat pointSize, NSColor 
                     displayID:(CGDirectDisplayID)displayID;
 @end
 
+@interface NSDisplay ()
+- (void)_refreshScreens;
+@end
+
 @implementation NSDisplay
 
 +(void)initialize {
@@ -1318,48 +1322,8 @@ static NSImage *W10SymbolImage(NSString *symbolName, CGFloat pointSize, NSColor 
 -init {
     _eventQueue=[NSMutableArray new];
     _screens = [NSMutableArray new];
-
-    CGDirectDisplayID cgDisplays[8];
-    uint32_t count = 0;
-    CGDirectDisplayID mainDisplay = SLMainDisplayID();
-    if(mainDisplay == 0)
-        mainDisplay = CGMainDisplayID();
-    CGGetActiveDisplayList(8, &cgDisplays, &count);
-
-    // make the main display first in our screen list
-    // the main display is the one that has an origin of 0,0
-    CGDisplayModeRef mode = CGDisplayCopyDisplayMode(mainDisplay);
-    CGColorSpaceRef cs = CGDisplayCopyColorSpace(mainDisplay);
-    size_t dispW = SLDisplayPixelsWide(mainDisplay);
-    size_t dispH = SLDisplayPixelsHigh(mainDisplay);
-    if((dispW == 0 || dispH == 0) && mode != NULL) {
-        dispW = CGDisplayModeGetWidth(mode);
-        dispH = CGDisplayModeGetHeight(mode);
-    }
-    if(dispW == 0) dispW = 1280;
-    if(dispH == 0) dispH = 800;
-    NSRect frame = NSMakeRect(0, 0, (CGFloat)dispW, (CGFloat)dispH);
-    NSRect visFrame = frame;
-    visFrame.size.height -= CA_MENUBAR_HEIGHT;
-    NSScreen *screen = [[[NSScreen alloc] initWithFrame:frame visibleFrame:visFrame] retain];
-    [screen _propertiesFromMode:mode colorSpace:cs displayID:mainDisplay];
-    CGDisplayModeRelease(mode);
-    [_screens addObject:screen];
-
-    // now add any other displays as additional screens
-    for(int i = 0; i < count; ++i) {
-        if(cgDisplays[i] == mainDisplay)
-            continue;
-        mode = CGDisplayCopyDisplayMode(cgDisplays[i]);
-        cs = CGDisplayCopyColorSpace(mainDisplay);
-        frame = NSMakeRect(0, 0, CGDisplayModeGetWidth(mode), CGDisplayModeGetHeight(mode));
-        NSScreen *screen = [[[NSScreen alloc] initWithFrame:frame visibleFrame:frame] retain];
-        [screen _propertiesFromMode:mode colorSpace:cs displayID:cgDisplays[i]];
-        CGDisplayModeRelease(mode);
-        [_screens addObject:screen];
-    }
-    
     _depth = 32;
+    [self _refreshScreens];
     return self;
 }
 

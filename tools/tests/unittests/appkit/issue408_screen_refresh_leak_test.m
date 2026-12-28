@@ -99,14 +99,26 @@ static const void *eden408Interposers[] __attribute__((used, section("__DATA,__i
 
 static int gFails = 0;
 static int gChecks = 0;
+static BOOL gStartupScreenDeallocated = NO;
 static BOOL gRemovedScreenDeallocated = NO;
 
-@interface Eden408DeallocWatch : NSObject
+@interface Eden408DeallocWatch : NSObject {
+    BOOL *_flag;
+}
+- (id)initWithFlag:(BOOL *)flag;
 @end
 
 @implementation Eden408DeallocWatch
+- (id)initWithFlag:(BOOL *)flag {
+    self = [super init];
+    if (self != nil)
+        _flag = flag;
+    return self;
+}
+
 - (void)dealloc {
-    gRemovedScreenDeallocated = YES;
+    if (_flag != NULL)
+        *_flag = YES;
     [super dealloc];
 }
 @end
@@ -123,14 +135,40 @@ static char gWatchKey;
 
 int main(void) {
     @autoreleasepool {
-        setenv("EDEN408_EXTRA_DISPLAY", "0", 1);
+        setenv("EDEN408_EXTRA_DISPLAY", "1", 1);
         [NSApplication sharedApplication];
 
-        NSArray *initial = [NSScreen screens];
-        check("initial_screen_count", [initial count] == 1);
-        if ([initial count] < 1)
+        NSScreen *mainScreen = nil;
+        BOOL haveStartupScreen = NO;
+        @autoreleasepool {
+            NSArray *initial = [NSScreen screens];
+            check("initial_screen_count", [initial count] == 2);
+            if ([initial count] == 2) {
+                mainScreen = [[initial objectAtIndex:0] retain];
+                NSScreen *startupScreen = [initial objectAtIndex:1];
+                check("startup_screen_frame", [startupScreen frame].size.width == 1920.0 &&
+                                                  [startupScreen frame].size.height == 1080.0);
+                Eden408DeallocWatch *watch =
+                    [[Eden408DeallocWatch alloc] initWithFlag:&gStartupScreenDeallocated];
+                objc_setAssociatedObject(startupScreen, &gWatchKey, watch,
+                                         OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                [watch release];
+                haveStartupScreen = YES;
+            }
+        }
+        if (!haveStartupScreen) {
+            [mainScreen release];
             goto done;
-        NSScreen *mainScreen = [[initial objectAtIndex:0] retain];
+        }
+
+        setenv("EDEN408_EXTRA_DISPLAY", "0", 1);
+        [[NSDisplay currentDisplay] _refreshScreens];
+        NSArray *afterStartup = [NSScreen screens];
+        check("startup_removed_screen_count", [afterStartup count] == 1);
+        check("startup_kept_screen_valid",
+              [afterStartup count] == 1 && [[afterStartup objectAtIndex:0] isEqual:mainScreen] &&
+                  [[afterStartup objectAtIndex:0] frame].size.width > 0);
+        check("startup_removed_screen_deallocated", gStartupScreenDeallocated);
 
         NSWindow *window = nil;
         NSWindow *preferred = nil;
@@ -147,7 +185,8 @@ int main(void) {
                 check("added_screen_frame", [extraScreen frame].size.width == 1920.0 &&
                                                 [extraScreen frame].size.height == 1080.0);
 
-                Eden408DeallocWatch *watch = [[Eden408DeallocWatch alloc] init];
+                Eden408DeallocWatch *watch =
+                    [[Eden408DeallocWatch alloc] initWithFlag:&gRemovedScreenDeallocated];
                 objc_setAssociatedObject(extraScreen, &gWatchKey, watch,
                                          OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                 [watch release];
