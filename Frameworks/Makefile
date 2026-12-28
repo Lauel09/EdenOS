@@ -6,7 +6,7 @@
 # headers as its subframework) and Foundation.  The rest depend on AppKit or
 # graphics frameworks that are still deferred; add them back one at a time.
 .if defined(FMWK_SUBDIR) && !empty(FMWK_SUBDIR)
-.if "${FMWK_SUBDIR}" == "cf-class-reexports" || "${FMWK_SUBDIR}" == "cs-class-reexports"
+.if "${FMWK_SUBDIR}" == "cf-class-reexports" || "${FMWK_SUBDIR}" == "cs-class-reexports" || "${FMWK_SUBDIR}" == "foundation-reexports"
 SUBDIR =
 .else
 SUBDIR = ${FMWK_SUBDIR}
@@ -75,23 +75,29 @@ SUBDIR += DeviceCheck
 SUBDIR += OSAKit
 .endif
 
-.if defined(FMWK_SUBDIR) && ("${FMWK_SUBDIR}" == "cf-class-reexports" || "${FMWK_SUBDIR}" == "cs-class-reexports")
+.if defined(FMWK_SUBDIR) && ("${FMWK_SUBDIR}" == "cf-class-reexports" || "${FMWK_SUBDIR}" == "cs-class-reexports" || "${FMWK_SUBDIR}" == "foundation-reexports")
 all: ${FMWK_SUBDIR}
 .else
 all: ${SUBDIR}
 .if !defined(FMWK_SUBDIR) || empty(FMWK_SUBDIR)
-all: .WAIT cf-class-reexports cs-class-reexports
+all: .WAIT cf-class-reexports cs-class-reexports foundation-reexports
 .endif
 .endif
 
-# Post-link steps (see CoreFoundation/Makefile and CoreServices/Makefile):
-# CF and CoreServices/LaunchServices re-export ObjC classes Foundation defines,
-# so these run once Foundation has been built and installed.
+# Post-link steps (see CoreFoundation/Makefile, CoreServices/Makefile, and
+# Foundation/Makefile): CF and LaunchServices re-export ObjC classes Foundation
+# defines, and Foundation re-exports CoreAutoLayout once it has been built.
 cf-class-reexports: ${SUBDIR}
 	${MAKE} -C ${.CURDIR}/CoreFoundation CF_CLASS_REEXPORTS=yes cf-class-reexports
 
 cs-class-reexports: ${SUBDIR}
 	${MAKE} -C ${.CURDIR}/CoreServices CS_CLASS_REEXPORTS=yes cs-class-reexports
+
+foundation-reexports: ${SUBDIR}
+	@if [ ! -f "${SYSROOT_DIR}/System/Library/PrivateFrameworks/CoreAutoLayout.framework/Versions/A/CoreAutoLayout" ]; then \
+		${MAKE} -C ${.CURDIR:H}/PrivateFrameworks/CoreAutoLayout all; \
+	fi
+	${MAKE} -C ${.CURDIR}/Foundation REQUIRE_COREAUTOLAYOUT_REEXPORT=yes foundation-reexports
 
 .if !defined(FMWK_SUBDIR) || empty(FMWK_SUBDIR)
 SUBDIR_PARALLEL=

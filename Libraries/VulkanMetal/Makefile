@@ -149,7 +149,8 @@ GLSLANG_LIBS := \
 	$(VK_ROOT)/lib/libGenericCodeGen.a \
 	$(VK_ROOT)/lib/libOSDependent.a
 
-LIBS := $(GLSLANG_LIBS) $(LLVM_LIBS) -lz -lc++ -lSystem
+# LLVMSupport looks up terminal colours through terminfo.
+LIBS := $(GLSLANG_LIBS) $(LLVM_LIBS) -lncurses -lz -lc++ -lSystem
 
 .PHONY: all stage clean
 

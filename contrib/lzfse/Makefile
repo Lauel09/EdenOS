@@ -20,12 +20,9 @@ else ifneq ($(filter $(TARGET_ARCH),amd64 x86_64),)
   OBJ_ARCH = amd64
   TRIPLE = x86_64-apple-darwin19
   SYSROOT = $(ROOT_BINARY_DIR)/sysroot-amd64
-  ifneq ($(EDEN_SDKROOT),)
-    SDKROOT ?= $(EDEN_SDKROOT)
-  else ifneq ($(wildcard $(ROOT_SOURCE_DIR)/out/amd64-sdk/usr/lib/libSystem.B.dylib),)
-    SDKROOT ?= $(ROOT_SOURCE_DIR)/out/amd64-sdk
-  else
-    SDKROOT ?= $(ROOT_BINARY_DIR)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk
+  SDKROOT ?= $(if $(EDEN_SDKROOT),$(EDEN_SDKROOT),$(ROOT_BINARY_DIR)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk)
+  ifeq ($(wildcard $(SDKROOT)/usr/include),)
+    $(error lzfse: amd64 SDK missing or empty at '$(SDKROOT)' (refusing to fall back to arm64))
   endif
   CFLAGS_SYS = --sysroot=$(SDKROOT) -isysroot $(SDKROOT) -mno-avx -mno-avx2
 else

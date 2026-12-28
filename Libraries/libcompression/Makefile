@@ -5,7 +5,7 @@
 
 ARCH ?= arm64
 ROOT := $(abspath $(CURDIR)/../..)
-BUILD_ROOT := $(abspath $(ROOT)/../build)
+BUILD_ROOT ?= $(abspath $(ROOT)/../build)
 SYSROOT := $(BUILD_ROOT)/sysroot-$(ARCH)
 HOST_OS := $(shell uname -s)
 TC_BIN := $(BUILD_ROOT)/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
