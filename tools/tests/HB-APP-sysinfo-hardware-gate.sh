@@ -102,7 +102,7 @@ if [ "${SYSINFO_GATE_SKIP_HOST_UNIT:-0}" != "1" ]; then
         -O2 -fobjc-arc -Wall -Wextra -Werror -Wno-deprecated-declarations \
         -I"$GATE_ROOT/include" \
         -framework Cocoa -framework CoreAudio -framework CoreFoundation -framework CoreGraphics \
-        -framework CoreWLAN -framework IOKit \
+        -framework CoreWLAN -framework IOKit -framework SystemConfiguration \
         "$APP_DIR/SIHardwareModel.m" "$APP_DIR/SIIconFactory.m" "$APP_DIR/SIMainWindowController.m" \
         "$UNIT_SRC" -o "$UNIT_BIN"
     "$UNIT_BIN" >"$GATE_OUT/unit-host.out" 2>&1 || {
@@ -118,6 +118,8 @@ if [ "${SYSINFO_GATE_SKIP_HOST_UNIT:-0}" != "1" ]; then
     }
     grep -q '^SYSINFO_SELF_TEST_RESULT=PASS FAILS=0$' "$GATE_OUT/selftest-host.out" ||
         gate_die "Host --self-test did not report PASS FAILS=0"
+    grep -q '^CHECK SYSINFO_NO_RAVYNOS_OK: 1$' "$GATE_OUT/selftest-host.out" ||
+        gate_die "Host --self-test overview or title contains ravynOS"
 fi
 
 if [ "$GATE_HOST_ONLY" = "1" ]; then
@@ -134,6 +136,26 @@ OUTDIR="$GATE_OUT/arm64"
 rm -rf "$OUTDIR"
 mkdir -p "$OUTDIR"
 
+# Preferences with a configured ComputerName: the status bar must show it
+# instead of configd's localhost hostname placeholder.
+PREFS_PLIST="$GATE_OUT/preferences.plist"
+cat >"$PREFS_PLIST" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>System</key>
+    <dict>
+        <key>System</key>
+        <dict>
+            <key>ComputerName</key>
+            <string>EdenTest</string>
+        </dict>
+    </dict>
+</dict>
+</plist>
+PLIST
+
 # Prepare a 2560x1600 @2x HiDPI desktop image (1280x800 logical points at 2x backing scale).
 GATE_VM_SIZE="2560x1600" GATE_VM_HIDPI="2" gate_vm_image "$OUTDIR/img" \
     "$ARM64_BIN:/System/Applications/Utilities/System Information.app/Contents/MacOS/System Information" \
@@ -142,6 +164,7 @@ GATE_VM_SIZE="2560x1600" GATE_VM_HIDPI="2" gate_vm_image "$OUTDIR/img" \
     "$ARM64_APP/Contents/Resources/system-information.svg:/System/Applications/Utilities/System Information.app/Contents/Resources/system-information.svg" \
     "$ARM64_APP/Contents/Resources/system-information-modern.svg:/System/Applications/Utilities/System Information.app/Contents/Resources/system-information-modern.svg" \
     "$ARM64_APP/Contents/Resources/system-information-classic.svg:/System/Applications/Utilities/System Information.app/Contents/Resources/system-information-classic.svg" \
+    "$PREFS_PLIST:/Library/Preferences/SystemConfiguration/preferences.plist" \
     "$KEYS_BIN:/usr/local/bin/si_outline_keys_test" \
     "$KEYEQUIV_BIN:/usr/local/bin/si_table_keyequiv_test" \
     "$MULTICLICK_BIN:/usr/local/bin/si_table_multiclick_test"
@@ -227,6 +250,24 @@ with EdenVM(f"{out_dir}/img", out_dir) as vm:
     rc, selftest = vm.run(f"HOME=/var/root {APP_BIN} --self-test", 30)
     Path(out_dir, "guest-selftest.out").write_text(selftest)
     vm.check("guest_selftest_rc", rc == 0 and "SYSINFO_SELF_TEST_RESULT=PASS FAILS=0" in selftest, selftest)
+    vm.check("overview_and_title_no_ravynos",
+             "CHECK SYSINFO_NO_RAVYNOS_OK: 1" in selftest and rc == 0,
+             selftest)
+    vm.check("model_name_and_title_readable",
+             "CHECK SYSINFO_MODEL_NAME: EdenOS Virtual Machine" in selftest
+             and "CHECK SYSINFO_TITLE: EdenOS Virtual Machine" in selftest,
+             selftest)
+    vm.check("model_identifier_short",
+             "CHECK SYSINFO_MODEL_ID: EdenVM1,1" in selftest,
+             selftest)
+    vm.check("hardware_rows_with_real_sources",
+             "CHECK SYSINFO_PROCESSORS: 1" in selftest
+             and "CHECK SYSINFO_L2_CACHE: 4 MB" in selftest
+             and "CHECK SYSINFO_FIRMWARE: EdenBoot BOOTAA64" in selftest,
+             selftest)
+    vm.check("computer_name_from_preferences",
+             "CHECK SYSINFO_COMPUTER_NAME: EdenTest" in selftest,
+             selftest)
 
     rc_s, sysctl_out = vm.run(
         "printf 'MODEL=%s\\nMEM=%s\\nCORES=%s\\n' "
@@ -246,6 +287,12 @@ with EdenVM(f"{out_dir}/img", out_dir) as vm:
     if kv.get("MODEL"):
         vm.check("model_matches_sysctl", f"CHECK SYSINFO_MODEL_ID: {kv['MODEL']}" in selftest,
                  f"sysctl={kv['MODEL']} selftest={selftest}")
+        vm.check("hw_model_is_edenvm", kv["MODEL"] == "EdenVM1,1",
+                 f"sysctl={kv['MODEL']}")
+    if kv.get("MEM"):
+        vm.check("memory_reports_installed_2gb",
+                 kv["MEM"] == "2147483648" and "CHECK SYSINFO_MEMORY: 2 GB" in selftest,
+                 f"sysctl={kv['MEM']} selftest={selftest}")
     if kv.get("MEM"):
         hw_mem = int(kv["MEM"])
         gib = 1024 ** 3
@@ -536,6 +583,14 @@ with EdenVM(f"{out_dir}/img", out_dir) as vm:
     vm.check("save_report_as_text",
              saved_ok and "Hardware Overview:" in saved_report and "System Software Overview:" in saved_report,
              f"saved_ok={saved_ok} bytes={len(saved_report)}")
+    vm.check("saved_report_identity_without_ravynos",
+             "ravynOS" not in saved_report
+             and "Model Name: EdenOS Virtual Machine" in saved_report
+             and "Model Identifier: EdenVM1,1" in saved_report
+             and "Number of Processors: 1" in saved_report
+             and "L2 Cache (per Core): 4 MB" in saved_report
+             and "System Firmware Version: EdenBoot BOOTAA64" in saved_report,
+             saved_report.splitlines()[0:14])
 
     # 5. Verify Storage vs `mount`, SATA (8086:2922) & Ethernet (1af4:1000) vs PCI,
     #    Graphics model & UI Looks like (1280 x 800 points vs 2560 x 1600 pixels),

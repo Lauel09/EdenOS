@@ -13,6 +13,7 @@
 #import <CoreGraphics/CoreGraphics.h>
 #import <CoreWLAN/CoreWLAN.h>
 #import <IOKit/IOKitLib.h>
+#import <SystemConfiguration/SystemConfiguration.h>
 #include <eden/EdenDiag.h>
 
 #include <arpa/inet.h>
@@ -102,7 +103,7 @@
         [pairs addObject:[[SIFieldPair alloc] initWithLabel:@"Processor Speed:"
                                                       value:self.processorSpeed]];
     }
-    if (self.chipName.length == 0 && self.numberOfProcessors > 0) {
+    if (self.numberOfProcessors > 0) {
         NSString *procCount = [NSString stringWithFormat:@"%ld", (long)self.numberOfProcessors];
         [pairs addObject:[[SIFieldPair alloc] initWithLabel:@"Number of Processors:"
                                                       value:procCount]];
@@ -596,9 +597,14 @@ static SISidebarNode *SIMakeLeaf(NSString *ident, NSString *title) {
                                 productName:(NSString *)productName
                                architecture:(NSString *)arch {
     if (productName.length > 0) {
-        NSRange paren = [productName rangeOfString:@" ("];
-        if (paren.location != NSNotFound && paren.location > 0) {
-            return [productName substringToIndex:paren.location];
+        /* Compact Apple marketing names (e.g. "MacBook Air (13-inch, M4, 2025)")
+         * to the family name shown by System Information; keep non-Mac SMBIOS
+         * product names verbatim so the maker's full model stays readable. */
+        if ([productName hasPrefix:@"Mac"]) {
+            NSRange paren = [productName rangeOfString:@" ("];
+            if (paren.location != NSNotFound && paren.location > 0) {
+                return [productName substringToIndex:paren.location];
+            }
         }
         return productName;
     }
@@ -745,6 +751,50 @@ static SISidebarNode *SIMakeLeaf(NSString *ident, NSString *title) {
     return trimmed.length > 0 ? trimmed : @"localhost";
 }
 
++ (NSString *)computerNameWithDynamicStoreName:(NSString *)dynamicName
+                               preferencesName:(NSString *)prefsName
+                                      hostname:(NSString *)hostname {
+    NSCharacterSet *ws = [NSCharacterSet whitespaceAndNewlineCharacterSet];
+    NSString *prefs = [prefsName stringByTrimmingCharactersInSet:ws];
+    NSString *dynamic = [dynamicName stringByTrimmingCharactersInSet:ws];
+    /* A configured ComputerName in preferences wins; configd can publish
+     * the raw hostname (localhost) in Setup:/System when no name is set. */
+    if (prefs.length > 0) {
+        return prefs;
+    }
+    if (dynamic.length > 0) {
+        return dynamic;
+    }
+    return [self shortComputerNameFromHostname:hostname];
+}
+
+static NSString *SIDynamicStoreComputerName(void) {
+    CFStringRef cfName = SCDynamicStoreCopyComputerName(NULL, NULL);
+    if (cfName == NULL) {
+        return nil;
+    }
+    NSString *name = [NSString stringWithString:(__bridge NSString *)cfName];
+    CFRelease(cfName);
+    return name;
+}
+
+static NSString *SIPreferencesComputerName(void) {
+    SCPreferencesRef prefs = SCPreferencesCreate(NULL, CFSTR("System Information"), NULL);
+    if (prefs == NULL) {
+        return nil;
+    }
+    NSString *name = nil;
+    CFPropertyListRef system = SCPreferencesPathGetValue(prefs, CFSTR("/System/System"));
+    if (system != NULL && CFGetTypeID(system) == CFDictionaryGetTypeID()) {
+        CFTypeRef value = CFDictionaryGetValue((CFDictionaryRef)system, CFSTR("ComputerName"));
+        if (value != NULL && CFGetTypeID(value) == CFStringGetTypeID()) {
+            name = [NSString stringWithString:(__bridge NSString *)value];
+        }
+    }
+    CFRelease(prefs);
+    return name;
+}
+
 + (BOOL)isDisplayPCIClassCode:(uint32_t)classCode {
     /* PCI Base Class 0x03 is Display Controller (0x0300xx VGA, 0x0302xx 3D, 0x0380xx Other) */
     uint32_t baseClass = (classCode >> 16) & 0xFFu;
@@ -844,11 +894,15 @@ static NSString *SICleanCPUName(NSString *brand, int64_t physicalCores) {
     if (!SISysctlInt64("hw.packages", &packages) || packages <= 0) {
         packages = 1;
     }
-    ov.numberOfProcessors = (NSInteger)packages;
 
     NSString *brand = SISysctlString("machdep.cpu.brand_string");
-    BOOL isAppleSilicon = (brand != nil && [brand hasPrefix:@"Apple "]);
-    if (isAppleSilicon) {
+    BOOL hasAppleBrand = (brand != nil && [brand hasPrefix:@"Apple "]);
+    /* "Apple processor" is the kernel's generic MIDR implementor label (not a
+     * marketed chip name); keep it as Chip but do not suppress PC-style rows
+     * such as Number of Processors and L2 cache that have real sources. */
+    BOOL genericAppleProcessor = (brand != nil && [brand isEqualToString:@"Apple processor"]);
+    BOOL isAppleSilicon = hasAppleBrand && !genericAppleProcessor;
+    if (hasAppleBrand) {
         ov.chipName = brand;
     } else if (brand.length > 0) {
         ov.processorName = SICleanCPUName(brand, physCores);
@@ -882,19 +936,21 @@ static NSString *SICleanCPUName(NSString *brand, int64_t physicalCores) {
 
     uint64_t l2Bytes = 0;
     uint64_t l3Bytes = 0;
-    if (!isAppleSilicon && SISysctlUInt64("hw.l2cachesize", &l2Bytes) && l2Bytes > 0) {
-        ov.l2CacheText = [SIHardwareModel formatCacheBytes:l2Bytes];
-        ov.l2CacheLabel = @"L2 Cache (per Core):";
-    }
-    if (!isAppleSilicon && SISysctlUInt64("hw.l3cachesize", &l3Bytes) && l3Bytes > 0) {
-        ov.l3CacheText = [SIHardwareModel formatCacheBytes:l3Bytes];
-    }
-
-    if (!isAppleSilicon && physCores > 0 && logCores > 0) {
-        if (logCores > physCores) {
-            ov.hyperThreadingStatus = @"Enabled";
-        } else if ([arch isEqualToString:@"x86_64"] || [arch isEqualToString:@"i386"]) {
-            ov.hyperThreadingStatus = @"Disabled";
+    if (!isAppleSilicon) {
+        ov.numberOfProcessors = (NSInteger)packages;
+        if (SISysctlUInt64("hw.l2cachesize", &l2Bytes) && l2Bytes > 0) {
+            ov.l2CacheText = [SIHardwareModel formatCacheBytes:l2Bytes];
+            ov.l2CacheLabel = @"L2 Cache (per Core):";
+        }
+        if (SISysctlUInt64("hw.l3cachesize", &l3Bytes) && l3Bytes > 0) {
+            ov.l3CacheText = [SIHardwareModel formatCacheBytes:l3Bytes];
+        }
+        if (physCores > 0 && logCores > 0) {
+            if (logCores > physCores) {
+                ov.hyperThreadingStatus = @"Enabled";
+            } else if ([arch isEqualToString:@"x86_64"] || [arch isEqualToString:@"i386"]) {
+                ov.hyperThreadingStatus = @"Disabled";
+            }
         }
     }
 
@@ -906,6 +962,10 @@ static NSString *SICleanCPUName(NSString *brand, int64_t physicalCores) {
     NSString *romVersion = SIIORegistryPathStringProperty("IODeviceTree:/rom", CFSTR("version"));
     NSString *sysFwVersion =
         SIIORegistryPathStringProperty("IODeviceTree:/chosen", CFSTR("system-firmware-version"));
+    if (sysFwVersion.length == 0) {
+        sysFwVersion =
+            SIIORegistryPathStringProperty("IODeviceTree:/chosen", CFSTR("firmware-version"));
+    }
     if (romVersion.length > 0) {
         ov.firmwareLabel = @"Boot ROM Version:";
         ov.firmwareVersion = romVersion;
@@ -919,7 +979,11 @@ static NSString *SICleanCPUName(NSString *brand, int64_t physicalCores) {
     ov.hardwareUUID = uuid;
 
     NSString *hostname = SISysctlString("kern.hostname");
-    ov.computerName = [SIHardwareModel shortComputerNameFromHostname:hostname];
+    NSString *dynamicName = SIDynamicStoreComputerName();
+    NSString *prefsName = SIPreferencesComputerName();
+    ov.computerName = [SIHardwareModel computerNameWithDynamicStoreName:dynamicName
+                                                        preferencesName:prefsName
+                                                               hostname:hostname];
 
     BOOL hasBattery = (SIIOServiceCountForClass("IOPMPowerSource") > 0 ||
                        SIIOServiceCountForClass("AppleSmartBattery") > 0);

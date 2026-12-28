@@ -141,6 +141,58 @@ static void testSidebarOrderAndStructure(void) {
     CHECK([groups[1].children[2].title isEqualToString:@"Volumes"], "Network[2] == Volumes");
 }
 
+static void testIdentityAndComputerNameHelpers(void) {
+    CHECK([[[SIHardwareModel deriveModelNameFromIdentifier:@"EdenVM1,1"
+                                               productName:@"EdenOS Virtual Machine"
+                                              architecture:@"arm64"] copy]
+              isEqualToString:@"EdenOS Virtual Machine"],
+          "deriveModelName uses readable product name");
+    CHECK([[SIHardwareModel deriveModelNameFromIdentifier:@"EdenVM1,1"
+                                              productName:@"Dell Inc. XPS 13 (9310)"
+                                             architecture:@"arm64"]
+              isEqualToString:@"Dell Inc. XPS 13 (9310)"],
+          "non-Mac SMBIOS product name preserved verbatim");
+    CHECK([[SIHardwareModel deriveModelNameFromIdentifier:@"Mac16,13"
+                                              productName:@"MacBook Air (13-inch, M4, 2025)"
+                                             architecture:@"arm64"] isEqualToString:@"MacBook Air"],
+          "Mac product marketing name compacts to family name");
+    CHECK([[SIHardwareModel formatMemoryBytes:2ULL * 1024ULL * 1024ULL * 1024ULL]
+              isEqualToString:@"2 GB"],
+          "RAM 2 GiB -> 2 GB");
+    CHECK([[SIHardwareModel computerNameWithDynamicStoreName:@"localhost"
+                                             preferencesName:@"Alice's Mac"
+                                                    hostname:@"localhost"]
+              isEqualToString:@"Alice's Mac"],
+          "configured ComputerName wins over configd localhost placeholder");
+    CHECK([[SIHardwareModel computerNameWithDynamicStoreName:@"Alice's Mac"
+                                             preferencesName:nil
+                                                    hostname:@"localhost"]
+              isEqualToString:@"Alice's Mac"],
+          "dynamic store ComputerName used when no preferences name");
+    CHECK([[SIHardwareModel computerNameWithDynamicStoreName:nil
+                                             preferencesName:nil
+                                                    hostname:@"mac.local"] isEqualToString:@"mac"],
+          "hostname fallback when no ComputerName is set");
+
+    SIHardwareOverview *ov = [[SIHardwareOverview alloc] init];
+    ov.modelName = @"EdenOS Virtual Machine";
+    ov.modelIdentifier = @"EdenVM1,1";
+    ov.chipName = @"Apple processor";
+    ov.numberOfProcessors = 1;
+    ov.totalNumberOfCores = @"2";
+    ov.l2CacheText = @"4 MB";
+    ov.l2CacheLabel = @"L2 Cache (per Core):";
+    ov.memoryText = @"2 GB";
+    NSString *joined = @"";
+    for (SIFieldPair *p in [ov orderedFieldPairs]) {
+        joined = [joined stringByAppendingFormat:@"%@=%@\n", p.label, p.value];
+    }
+    CHECK([joined containsString:@"Number of Processors:=1"],
+          "overview includes Number of Processors when hw.packages is present");
+    CHECK([joined containsString:@"L2 Cache (per Core):=4 MB"],
+          "overview includes L2 Cache when hw.l2cachesize is present");
+}
+
 static void testStorageDecimalVsMemoryBinary(void) {
     /* Review fix 5: RAM stays binary GiB, Storage uses decimal GB (1000^3) like macOS */
     CHECK([[SIHardwareModel formatMemoryBytes:16ULL * 1024ULL * 1024ULL * 1024ULL]
@@ -559,6 +611,7 @@ static void testWindowSidebarAccessibilityAndSectionSpacing(void) {
 int main(void) {
     @autoreleasepool {
         testSidebarOrderAndStructure();
+        testIdentityAndComputerNameHelpers();
         testStorageDecimalVsMemoryBinary();
         testExplicitLightAppearanceWinsOverDefaults();
         testMacOSSystemProfilerParity();

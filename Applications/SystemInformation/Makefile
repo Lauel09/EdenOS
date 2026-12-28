@@ -33,7 +33,7 @@ COMMON_CFLAGS := -O2 -fobjc-arc -Wall -Wextra -Werror -Wno-deprecated-declaratio
                  -I"$(ROOT)/include" \
                  -isysroot "$(APPLE_SDK)"
 AMD64_CFLAGS  := -march=penryn -mno-avx -mno-avx2 -mno-fma
-FRAMEWORKS    := -framework Cocoa -framework CoreAudio -framework CoreFoundation -framework CoreGraphics -framework CoreWLAN -framework IOKit
+FRAMEWORKS    := -framework Cocoa -framework CoreAudio -framework CoreFoundation -framework CoreGraphics -framework CoreWLAN -framework IOKit -framework SystemConfiguration
 
 ARCH        ?= arm64
 ifeq ($(ARCH),amd64)

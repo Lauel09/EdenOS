@@ -16,6 +16,22 @@
 
 @implementation SISidebarRowView
 
+- (void)refreshRowStateDisplay {
+    for (NSView *sub in [self subviews]) {
+        [sub setNeedsDisplay:YES];
+    }
+}
+
+- (void)setSelected:(BOOL)selected {
+    [super setSelected:selected];
+    [self refreshRowStateDisplay];
+}
+
+- (void)setEmphasized:(BOOL)emphasized {
+    [super setEmphasized:emphasized];
+    [self refreshRowStateDisplay];
+}
+
 - (void)drawBackgroundInRect:(NSRect)dirtyRect {
     BOOL dark = SIIsDarkAppearance(self);
     [SIPaneBackgroundColor(dark) setFill];
@@ -32,6 +48,133 @@
     BOOL active = [self isEmphasized];
     [SISidebarSelectedFillColor(dark, active) setFill];
     NSRectFill([self bounds]);
+}
+
+@end
+
+#pragma mark - SISidebarDisclosureView
+
+/* Filled Catalina-style disclosure triangles for System Information only.
+ * The shared NSOutlineView keeps its Harmony chevrons for every other app. */
+@interface SISidebarDisclosureView : NSView {
+    NSOutlineView *_outlineView;
+    id _item;
+    BOOL _expanded;
+}
+- (instancetype)initWithFrame:(NSRect)frame
+                  outlineView:(NSOutlineView *)outlineView
+                         item:(id)item
+                     expanded:(BOOL)expanded;
+@end
+
+@implementation SISidebarDisclosureView
+
+- (instancetype)initWithFrame:(NSRect)frame
+                  outlineView:(NSOutlineView *)outlineView
+                         item:(id)item
+                     expanded:(BOOL)expanded {
+    self = [super initWithFrame:frame];
+    if (self) {
+        _outlineView = outlineView;
+        _item = item;
+        _expanded = expanded;
+    }
+    return self;
+}
+
+- (BOOL)isFlipped {
+    return YES;
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    NSRect b = [self bounds];
+    /* AppKit's outline disclosure slot starts at x=6 pt in row coordinates;
+     * place the triangle at the measured macOS x=7.5 pt (SILayoutMetrics.h). */
+    CGFloat x0 = NSMinX(b) + (kSISidebarTriangleLeft - 6.0);
+    CGFloat cy = NSMidY(b);
+    CGFloat w = kSISidebarTriangleWidth;
+    CGFloat h = kSISidebarTriangleHeight;
+
+    NSTableRowView *rowView = nil;
+    NSView *sv = [self superview];
+    if ([sv isKindOfClass:[NSTableRowView class]]) {
+        rowView = (NSTableRowView *)sv;
+    }
+    BOOL selected = rowView ? [rowView isSelected] : NO;
+    BOOL active = rowView ? [rowView isEmphasized] : YES;
+    BOOL dark = SIIsDarkAppearance(self);
+    NSColor *fill = SISidebarTriangleColor(dark, selected, active);
+    [fill setFill];
+
+    NSBezierPath *triangle = [NSBezierPath bezierPath];
+    if (_expanded) {
+        [triangle moveToPoint:NSMakePoint(x0, cy - (h * 0.5))];
+        [triangle lineToPoint:NSMakePoint(x0 + w, cy - (h * 0.5))];
+        [triangle lineToPoint:NSMakePoint(x0 + (w * 0.5), cy + (h * 0.5))];
+    } else {
+        CGFloat rw = h;
+        CGFloat rh = w;
+        [triangle moveToPoint:NSMakePoint(x0, cy - (rh * 0.5))];
+        [triangle lineToPoint:NSMakePoint(x0 + rw, cy)];
+        [triangle lineToPoint:NSMakePoint(x0, cy + (rh * 0.5))];
+    }
+    [triangle closePath];
+    [triangle setLineJoinStyle:NSRoundLineJoinStyle];
+    [triangle setLineWidth:1.0];
+    [triangle fill];
+}
+
+- (void)mouseDown:(NSEvent *)event {
+    (void)event;
+    if (_outlineView != nil && _item != nil) {
+        if ([_outlineView isItemExpanded:_item]) {
+            [_outlineView collapseItem:_item];
+        } else {
+            [_outlineView expandItem:_item];
+        }
+    }
+}
+
+@end
+
+#pragma mark - SISidebarOutlineView
+
+@interface NSOutlineView (SIEdenOutlinePrivateHook)
+- (void)_configureCellView:(NSView *)cellView
+                 inRowView:(NSTableRowView *)rowView
+                 forColumn:(NSInteger)colIndex
+                       row:(NSInteger)row;
+@end
+
+@interface SISidebarOutlineView : NSOutlineView
+@end
+
+@implementation SISidebarOutlineView
+
+- (void)_configureCellView:(NSView *)cellView
+                 inRowView:(NSTableRowView *)rowView
+                 forColumn:(NSInteger)colIndex
+                       row:(NSInteger)row {
+    [super _configureCellView:cellView inRowView:rowView forColumn:colIndex row:row];
+    NSArray<NSView *> *subviews = [[rowView subviews] copy];
+    for (NSView *sub in subviews) {
+        if (![NSStringFromClass([sub class]) isEqualToString:@"_EdenOutlineDisclosureView"]) {
+            continue;
+        }
+        NSRect frame = [sub frame];
+        [sub removeFromSuperview];
+        id item = [self itemAtRow:row];
+        if (item != nil) {
+            SISidebarDisclosureView *tri =
+                [[SISidebarDisclosureView alloc] initWithFrame:frame
+                                                   outlineView:self
+                                                          item:item
+                                                      expanded:[self isItemExpanded:item]];
+            [rowView addSubview:tri];
+        }
+        break;
+    }
 }
 
 @end
@@ -236,7 +379,7 @@
     [_sidebarScrollView setDrawsBackground:YES];
     [_sidebarScrollView setBackgroundColor:SIPaneBackgroundColor(dark)];
 
-    _outlineView = [[NSOutlineView alloc] initWithFrame:[_sidebarScrollView bounds]];
+    _outlineView = [[SISidebarOutlineView alloc] initWithFrame:[_sidebarScrollView bounds]];
     [_outlineView setHeaderView:nil];
     [_outlineView setStyle:NSTableViewStylePlain];
     [_outlineView setSelectionHighlightStyle:NSTableViewSelectionHighlightStyleRegular];
@@ -266,6 +409,7 @@
     _detailScrollView = [[NSScrollView alloc] initWithFrame:detailFrame];
     [_detailScrollView setBorderType:NSNoBorder];
     [_detailScrollView setHasVerticalScroller:YES];
+    [[_detailScrollView verticalScroller] setArrowsPosition:NSScrollerArrowsNone];
     [_detailScrollView setHasHorizontalScroller:NO];
     [_detailScrollView setAutohidesScrollers:YES];
     [_detailScrollView setDrawsBackground:YES];

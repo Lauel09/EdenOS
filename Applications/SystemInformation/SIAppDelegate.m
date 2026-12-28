@@ -296,9 +296,32 @@
         fails++;
     }
     printf("CHECK SYSINFO_REAL_HARDWARE_OK: %d\n", realHwOk ? 1 : 0);
+    NSMutableArray<NSString *> *overviewParts = [NSMutableArray array];
+    for (SIFieldPair *pair in [ov orderedFieldPairs]) {
+        [overviewParts addObject:[NSString stringWithFormat:@"%@ %@", pair.label, pair.value]];
+    }
+    NSString *overviewText = [overviewParts componentsJoinedByString:@"\n"];
+    [NSApplication sharedApplication];
+    SIMainWindowController *windowController = [[SIMainWindowController alloc] initWithModel:model];
+    NSString *windowTitle = [[windowController window] title] ?: @"";
+    BOOL noRavynOS =
+        [overviewText rangeOfString:@"ravynOS" options:NSCaseInsensitiveSearch].location ==
+            NSNotFound &&
+        [windowTitle rangeOfString:@"ravynOS" options:NSCaseInsensitiveSearch].location ==
+            NSNotFound;
+    if (!noRavynOS) {
+        fails++;
+    }
     printf("CHECK SYSINFO_MODEL_ID: %s\n", ov.modelIdentifier.UTF8String);
+    printf("CHECK SYSINFO_MODEL_NAME: %s\n", ov.modelName.UTF8String);
+    printf("CHECK SYSINFO_TITLE: %s\n", windowTitle.UTF8String);
+    printf("CHECK SYSINFO_NO_RAVYNOS_OK: %d\n", noRavynOS ? 1 : 0);
     printf("CHECK SYSINFO_CORES: %s\n", ov.totalNumberOfCores.UTF8String);
     printf("CHECK SYSINFO_MEMORY: %s\n", ov.memoryText.UTF8String);
+    printf("CHECK SYSINFO_PROCESSORS: %ld\n", (long)ov.numberOfProcessors);
+    printf("CHECK SYSINFO_L2_CACHE: %s\n", (ov.l2CacheText ?: @"").UTF8String);
+    printf("CHECK SYSINFO_FIRMWARE: %s\n", (ov.firmwareVersion ?: @"").UTF8String);
+    printf("CHECK SYSINFO_COMPUTER_NAME: %s\n", ov.computerName.UTF8String);
 
     BOOL allSectionsOk = YES;
     for (SISidebarNode *g in groups) {

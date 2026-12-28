@@ -137,16 +137,23 @@ logged fallback only (Docs/X3.md has the per-fact table). The bullets
 below describe the QEMU virt values.
 
 Root: `name=""`,
-`compatible="qemu-virt"`, `model` = firmware FDT root model (else
-FDT compatible, else `ravynOS ARM64`; lane A2h — compatible stays
-the expert match key, model carries board identity for
+`compatible="qemu-virt"`, `model` = QEMU guests get the short
+`EdenVM1,1` identifier; real PCs use the firmware FDT root model (else
+FDT compatible, else SMBIOS Type 1 product/manufacturer), and only if
+none is available fall back to `GenericPC1,1`; lane A2h — compatible
+stays the expert match key, model carries board identity for
 hw.model); children:
 
 * `chosen`: `name="chosen"`, `boot-args` (same string as CommandLine, +NUL),
   `random-seed` (64-byte blob, `pexpert/gen/pe_gen.c` zeroes in place),
-  `firmware-version` = `"ravynOS BOOTAA64"` (lane A2f; read on `/chosen`
+  `firmware-version` = `"EdenBoot BOOTAA64"` (lane A2f; read on `/chosen`
   by `pe_init.c` into `firmware_version`, printed as the iBoot line),
   `memory-map`: `name="memory-map"` only in v1 (no booter kexts on arm64).
+* `product`: `name="product"`,
+  `product-name` = readable machine name (`"EdenOS Virtual Machine"` on
+  QEMU; on real PCs SMBIOS Type 1 manufacturer + product, else the FDT
+  model, else `"Generic PC"`); read by System Information through
+  `IODeviceTree:/product`.
 * `cpus`: `name="cpus"`; child `cpu@0` … `cpu@n-1` (n = GICR frames the
   loader finds by TYPER.Last scan, scan cap 8 / fallback 1 — lane A2d, §8;
   published nodes capped at 4, lane A2e per A1c proposal 1: kernel

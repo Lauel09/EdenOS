@@ -80,6 +80,9 @@ NS_ASSUME_NONNULL_BEGIN
 + (NSString *)formatCacheBytes:(uint64_t)bytes;
 + (nullable NSString *)formatProcessorSpeedHz:(uint64_t)hz;
 + (NSString *)shortComputerNameFromHostname:(nullable NSString *)hostname;
++ (NSString *)computerNameWithDynamicStoreName:(nullable NSString *)dynamicName
+                               preferencesName:(nullable NSString *)prefsName
+                                      hostname:(nullable NSString *)hostname;
 + (BOOL)isDisplayPCIClassCode:(uint32_t)classCode;
 @end
 
