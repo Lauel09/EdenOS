@@ -48,6 +48,19 @@ done
 $CC -O2 -std=c11 -fblocks -o "$OBJ/cfprefsd" "$ROOT"/CoreServices/cfprefsd/{bplist,cfp_auth,store,main}.c
 place "$OBJ/cfprefsd" cfprefsd
 
+# shellcheck disable=SC2086
+$CC -O2 -std=c11 -Wno-nullability-completeness -o "$OBJ/eden-auth" \
+    "$ROOT/BSD/libexec/eden-auth/eden-auth.c"
+place "$OBJ/eden-auth" eden-auth
+
+# shellcheck disable=SC2086
+$CC -O2 -std=c11 -Wno-nullability-completeness -I"$ROOT/CoreServices/cfprefsd" \
+    -F"$SYSROOT/System/Library/Frameworks" -o "$OBJ/eden-wallpaper" \
+    "$ROOT/BSD/libexec/eden-wallpaper/eden-wallpaper.c" \
+    "$ROOT/CoreServices/cfprefsd/bplist.c" \
+    -framework ImageIO -framework CoreGraphics -framework CoreFoundation
+place "$OBJ/eden-wallpaper" eden-wallpaper
+
 # configd: this SDK's mig does not know UseSpecialReplyPort.
 sc="$ROOT/Frameworks/SystemConfiguration" mig="$OBJ/mig"
 grep -v UseSpecialReplyPort "$sc/config.defs" > "$mig/config.defs"
