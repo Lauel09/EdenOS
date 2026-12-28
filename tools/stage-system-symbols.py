@@ -865,6 +865,7 @@ EDEN_APP_ICONS = (
     "settings",
     "console",
     "disk-utility",
+    "system-information",
     "installer",
     "eden-leaf",
 )

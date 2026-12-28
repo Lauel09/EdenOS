@@ -2670,6 +2670,10 @@ static inline CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     NSPoint location = [self convertPoint:[event locationInWindow] fromView:nil];
     NSInteger numberOfRows = [self numberOfRows];
 
+    if ([self acceptsFirstResponder] && [_window firstResponder] != self) {
+        [_window makeFirstResponder:self];
+    }
+
     _clickedColumn = [self columnAtPoint:location];
     _clickedRow = [self rowAtPoint:location];
 
@@ -2711,7 +2715,9 @@ static inline CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
         }
     }
 
-    if ([event clickCount] < 2) {
+    NSUInteger selectionMods =
+        [event modifierFlags] & (NSAlternateKeyMask | NSCommandKeyMask | NSShiftKeyMask);
+    if ([event clickCount] < 2 || selectionMods != 0 || ![self isRowSelected:_clickedRow]) {
         if ([self delegateSelectionShouldChange] == NO)
             return;
 
@@ -2720,7 +2726,11 @@ static inline CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
                 if ([self allowsEmptySelection] || [self numberOfSelectedRows] > 1)
                     [self deselectRow:_clickedRow];
             } else if ([self allowsMultipleSelection]) {
-                [self selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)_clickedRow] byExtendingSelection:YES];
+                [self selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)_clickedRow]
+                  byExtendingSelection:YES];
+            } else {
+                [self selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)_clickedRow]
+                  byExtendingSelection:NO];
             }
         } else if ([event modifierFlags] & NSShiftKeyMask) {
             if ([self allowsMultipleSelection] && [self selectedRow] != -1) {
@@ -2730,31 +2740,52 @@ static inline CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
                     endRow = startRow;
                     startRow = _clickedRow;
                 }
-                [self selectRowIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange((NSUInteger)startRow, (NSUInteger)(endRow - startRow + 1))]
+                [self selectRowIndexes:[NSIndexSet
+                                           indexSetWithIndexesInRange:NSMakeRange(
+                                                                          (NSUInteger)startRow,
+                                                                          (NSUInteger)(endRow -
+                                                                                       startRow +
+                                                                                       1))]
                   byExtendingSelection:NO];
             } else {
-                [self selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)_clickedRow] byExtendingSelection:NO];
+                [self selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)_clickedRow]
+                  byExtendingSelection:NO];
             }
         } else {
-            [self selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)_clickedRow] byExtendingSelection:NO];
+            [self selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)_clickedRow]
+              byExtendingSelection:NO];
         }
+    }
 
-        [self sendAction:[self action] to:[self target]];
-    } else if ([event clickCount] == 2) {
+    /* macOS: even clicks send doubleAction (action when it is NULL), odd clicks send action. */
+    NSInteger clickCount = [event clickCount];
+    if (clickCount > 0 && clickCount % 2 == 0) {
         BOOL interpretedAsEdit = NO;
-        if (![self _isViewBased] && clickedColumnObject != nil && [clickedColumnObject isEditable]) {
+        if (clickCount == 2 && ![self _isViewBased] && clickedColumnObject != nil &&
+            [clickedColumnObject isEditable]) {
             id binder = [clickedColumnObject _binderForBinding:@"value" create:NO];
-            if ([self dataSourceCanSetObjectValue] || [binder allowsEditingForRow:(int)_clickedRow]) {
+            if ([self dataSourceCanSetObjectValue] ||
+                [binder allowsEditingForRow:(int)_clickedRow]) {
                 if (_clickedColumn != -1 && _clickedRow != -1) {
-                    if ([self delegateShouldEditTableColumn:clickedColumnObject row:_clickedRow]) {
+                    if ([self delegateShouldEditTableColumn:clickedColumnObject
+                                                        row:_clickedRow]) {
                         interpretedAsEdit = YES;
-                        [self editColumn:_clickedColumn row:_clickedRow withEvent:event select:YES];
+                        [self editColumn:_clickedColumn
+                                     row:_clickedRow
+                               withEvent:event
+                                  select:YES];
                     }
                 }
             }
         }
-        if (!interpretedAsEdit)
-            [self sendAction:[self doubleAction] to:[self target]];
+        if (!interpretedAsEdit) {
+            if ([self doubleAction] != NULL)
+                [self sendAction:[self doubleAction] to:[self target]];
+            else
+                [self sendAction:[self action] to:[self target]];
+        }
+    } else {
+        [self sendAction:[self action] to:[self target]];
     }
     (void)numberOfRows;
 }
@@ -2901,6 +2932,42 @@ static inline CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 - (void)moveDownAndModifySelection:(id)sender {
     (void)sender;
     [self _moveUp:NO extend:YES];
+}
+
+- (void)keyDown:(NSEvent *)event {
+    NSUInteger mods = [event modifierFlags];
+    if ((mods & (NSCommandKeyMask | NSControlKeyMask | NSAlternateKeyMask)) == 0) {
+        NSString *chars = [event charactersIgnoringModifiers];
+        if ([chars length] == 1) {
+            unichar ch = [chars characterAtIndex:0];
+            BOOL shift = (mods & NSShiftKeyMask) != 0;
+            if (ch == NSUpArrowFunctionKey) {
+                if (shift)
+                    [self moveUpAndModifySelection:self];
+                else
+                    [self moveUp:self];
+                return;
+            }
+            if (ch == NSDownArrowFunctionKey) {
+                if (shift)
+                    [self moveDownAndModifySelection:self];
+                else
+                    [self moveDown:self];
+                return;
+            }
+            if (!shift && ch == NSLeftArrowFunctionKey &&
+                [self respondsToSelector:@selector(moveLeft:)]) {
+                [self performSelector:@selector(moveLeft:) withObject:self];
+                return;
+            }
+            if (!shift && ch == NSRightArrowFunctionKey &&
+                [self respondsToSelector:@selector(moveRight:)]) {
+                [self performSelector:@selector(moveRight:) withObject:self];
+                return;
+            }
+        }
+    }
+    [super keyDown:event];
 }
 
 @end
