@@ -56,6 +56,9 @@ static void check_cond(const char *name, BOOL cond) {
 @end
 
 @implementation TestBinaryDoc
++ (BOOL)autosavesInPlace {
+    return YES;
+}
 - (void)dealloc {
     [_payload release];
     [super dealloc];
@@ -224,6 +227,85 @@ int main(int argc, const char *argv[]) {
         check_cond("doc_reload_persisted",
                    reloaded != nil && [reloaded length] == 18 && [reloaded isEqualToData:modData]);
         [[NSFileManager defaultManager] removeItemAtURL:tmpURL error:nil];
+
+        /* 6. NSDocument locking, moving and autosaving update the file on disk */
+        NSFileManager *fm = [NSFileManager defaultManager];
+        NSString *moveFrom =
+            [NSString stringWithFormat:@"/tmp/eden-doc-lock-test-%d.bin", (int)getpid()];
+        NSString *moveTo =
+            [NSString stringWithFormat:@"/tmp/eden-doc-moved-test-%d.bin", (int)getpid()];
+        [fm removeItemAtPath:moveTo error:nil];
+        NSData *initial = [NSData dataWithBytes:"LOCKED_DOC\n" length:11];
+        [initial writeToFile:moveFrom atomically:YES];
+        TestBinaryDoc *moveDoc =
+            [[TestBinaryDoc alloc] initWithContentsOfURL:[NSURL fileURLWithPath:moveFrom]
+                                                  ofType:@"public.data"
+                                                   error:&err];
+        check_cond("doc_lock_init_unlocked", moveDoc != nil && ![moveDoc isLocked]);
+
+        __block BOOL lockDone = NO;
+        __block BOOL lockOK = NO;
+        [moveDoc lockDocumentWithCompletionHandler:^(BOOL didLock) {
+            lockOK = didLock;
+            lockDone = YES;
+        }];
+        for (int i = 0; i < 100 && !lockDone; i++)
+            [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+        check_cond("doc_lock_callback", lockDone && lockOK);
+        check_cond("doc_lock_isLocked", [moveDoc isLocked]);
+        NSDictionary *lockAttrs = [fm attributesOfItemAtPath:moveFrom error:NULL];
+        check_cond("doc_lock_disk_attribute", [[lockAttrs objectForKey:NSFileImmutable] boolValue]);
+
+        __block BOOL unlockDone = NO;
+        __block BOOL unlockOK = NO;
+        [moveDoc unlockDocumentWithCompletionHandler:^(BOOL didUnlock) {
+            unlockOK = didUnlock;
+            unlockDone = YES;
+        }];
+        for (int i = 0; i < 100 && !unlockDone; i++)
+            [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+        check_cond("doc_unlock_callback", unlockDone && unlockOK);
+        check_cond("doc_unlock_not_locked", ![moveDoc isLocked]);
+        NSDictionary *unlockAttrs = [fm attributesOfItemAtPath:moveFrom error:NULL];
+        check_cond("doc_unlock_disk_attribute",
+                   ![[unlockAttrs objectForKey:NSFileImmutable] boolValue]);
+
+        __block BOOL moveDone = NO;
+        __block NSError *moveErr = nil;
+        [moveDoc moveToURL:[NSURL fileURLWithPath:moveTo]
+            completionHandler:^(NSError *error) {
+                moveErr = [error retain];
+                moveDone = YES;
+            }];
+        for (int i = 0; i < 100 && !moveDone; i++)
+            [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+        check_cond("doc_move_done", moveDone && moveErr == nil);
+        check_cond("doc_move_disk_state",
+                   ![fm fileExistsAtPath:moveFrom] && [fm fileExistsAtPath:moveTo]);
+        check_cond("doc_move_url", [[[moveDoc fileURL] path] isEqualToString:moveTo]);
+
+        NSData *autoData = [NSData dataWithBytes:"AUTOSAVED_DOC\n" length:14];
+        [moveDoc setPayload:autoData];
+        [moveDoc updateChangeCount:NSChangeDone];
+        __block BOOL autoDone = NO;
+        __block NSError *autoErr = nil;
+        [moveDoc autosaveWithImplicitCancellability:YES
+                                  completionHandler:^(NSError *error) {
+                                      autoErr = [error retain];
+                                      autoDone = YES;
+                                  }];
+        for (int i = 0; i < 100 && !autoDone; i++)
+            [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+        NSData *diskAuto = [NSData dataWithContentsOfFile:moveTo];
+        check_cond("doc_autosave_done", autoDone && autoErr == nil);
+        check_cond("doc_autosave_disk_content",
+                   diskAuto != nil && [diskAuto isEqualToData:autoData]);
+        check_cond("doc_autosave_cleared_edited", ![moveDoc isDocumentEdited]);
+        [moveErr release];
+        [autoErr release];
+        [moveDoc release];
+        [fm removeItemAtPath:moveFrom error:nil];
+        [fm removeItemAtPath:moveTo error:nil];
     }
     printf("PROBE_DONE FAILS=%d\n", gFails);
     return gFails == 0 ? 0 : 1;

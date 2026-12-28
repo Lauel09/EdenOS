@@ -265,6 +265,59 @@ struct SwiftUITextLayoutTest {
             frame: frame
         )
         check("draw_truncation_single_line", truncatedInk != nil && truncatedInk!.height <= lineHeight + 2, "\(String(describing: truncatedInk))")
+
+        // Image(nsImage:) and List layout behavior
+        let swatchRep = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 8, pixelsHigh: 8,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 32, bitsPerPixel: 32
+        )!
+        if let data = swatchRep.bitmapData {
+            for i in stride(from: 0, to: 8 * 8 * 4, by: 4) {
+                data[i] = 0; data[i + 1] = 0; data[i + 2] = 255; data[i + 3] = 255
+            }
+        }
+        swatchRep.size = NSSize(width: 8, height: 8)
+        let swatch = NSImage(size: NSSize(width: 8, height: 8))
+        swatch.addRepresentation(swatchRep)
+        let imageNode = Image(nsImage: swatch)._makeLayoutNode(environment: EnvironmentValues())
+        var isNSImageNode = false
+        if case .nsImage = imageNode { isNSImageNode = true }
+        check("image_nsimage_keeps_object", isNSImageNode)
+
+        var listRows = -1
+        var listLeading: CGFloat = -1
+        let listNode = List {
+            Text("Row One")
+            Text("Row Two")
+        }._makeLayoutNode(environment: EnvironmentValues())
+        if case .padding(let insets, let child) = listNode {
+            listLeading = insets.leading
+            if case .vstack(_, _, let children) = child { listRows = children.count }
+        }
+        check("list_rows_stacked", listRows == 2, "\(listRows)")
+        check("list_leading_inset", listLeading == 10, "\(listLeading)")
+
+        var swatchList = DisplayList()
+        swatchList.append(.nsImage(swatch), frame: CGRect(x: 0, y: 0, width: 16, height: 16))
+        let sw = 16, sh = 16
+        var px = [UInt8](repeating: 255, count: sw * sh * 4)
+        let swOK = px.withUnsafeMutableBytes { raw -> Bool in
+            guard let ctx = CGContext(
+                data: raw.baseAddress, width: sw, height: sh, bitsPerComponent: 8,
+                bytesPerRow: sw * 4, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return false }
+            ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+            ctx.fill(CGRect(x: 0, y: 0, width: sw, height: sh))
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+            DisplayListRenderer().render(swatchList, into: ctx, pressedIdentifier: nil, displayScale: 1.0)
+            NSGraphicsContext.restoreGraphicsState()
+            return true
+        }
+        let mid = (8 * sw + 8) * 4
+        check("draw_nsimage_blue", swOK && px[mid] < 60 && px[mid + 2] > 180, "\(px[mid]),\(px[mid + 2])")
         #endif
 
         print("SUMMARY: \(checks - failures) passed, \(failures) failed")

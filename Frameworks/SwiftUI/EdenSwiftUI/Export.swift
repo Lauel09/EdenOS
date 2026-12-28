@@ -1536,7 +1536,14 @@ public struct List<SelectionValue: Hashable, Content: View>: View, _LayoutNodeCo
     public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
         var next = environment
         next._edenSelectionSet = Set(_selectionProvider().map { AnyHashable($0) })
-        return resolveViewToLayoutNode(content, environment: next)
+        let resolved = resolveViewToLayoutNode(content, environment: next)
+        let rows: LayoutNode
+        if case .group(let children) = resolved {
+            rows = .vstack(alignment: .leading, spacing: 0, children: children)
+        } else {
+            rows = resolved
+        }
+        return .padding(EdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 10), rows)
     }
 }
 
@@ -3322,7 +3329,7 @@ extension LayoutNode {
 
     func _edenMenuItems() -> [MenuItemModel] {
         switch self {
-        case .empty, .spacer, .text, .symbolImage, .colorFill, .material, .shape, .textInput:
+        case .empty, .spacer, .text, .symbolImage, .nsImage, .colorFill, .material, .shape, .textInput:
             return []
         case .divider:
             return [MenuItemModel(title: "", isSeparator: true)]

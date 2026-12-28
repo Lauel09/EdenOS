@@ -638,6 +638,8 @@ static NSError *NSFileManagerErrorForErrno(int err, BOOL writing) {
     /* The extension-hidden flag lives in Finder metadata, not in stat(). */
     [result setObject:[NSNumber numberWithBool:NO]
                forKey:NSFileExtensionHidden];
+    [result setObject:[NSNumber numberWithBool:(statBuf.st_flags & UF_IMMUTABLE) != 0]
+               forKey:NSFileImmutable];
 
     // ugh.. skip this if we can
     if (!S_ISREG(statBuf.st_mode)) {
@@ -694,6 +696,26 @@ static NSError *NSFileManagerErrorForErrno(int err, BOOL writing) {
         if (error != NULL)
             *error = NSFileManagerErrorForErrno(ENOENT, YES);
         return NO;
+    }
+
+    value = [attributes objectForKey:NSFileImmutable];
+    if (value != nil) {
+        struct stat statBuf;
+        if (stat(cpath, &statBuf) != 0) {
+            if (error != NULL)
+                *error = NSFileManagerErrorForErrno(errno, YES);
+            return NO;
+        }
+        u_int flags = statBuf.st_flags;
+        if ([value boolValue])
+            flags |= UF_IMMUTABLE;
+        else
+            flags &= ~UF_IMMUTABLE;
+        if (chflags(cpath, flags) != 0) {
+            if (error != NULL)
+                *error = NSFileManagerErrorForErrno(errno, YES);
+            return NO;
+        }
     }
 
     value = [attributes objectForKey:NSFilePosixPermissions];

@@ -193,6 +193,24 @@ int main(void) {
         check_int("unknown_pair_same_content", images_same_content_32x32(imgUnk1, imgUnk2), 1);
         check_int("unknown_matches_empty_content", images_same_content_32x32(imgUnk1, imgEmpty), 1);
         check_int("nil_matches_empty_content", images_same_content_32x32(imgNil, imgEmpty), 1);
+
+        /* Executable files use the macOS generic Unix exec icon. */
+        NSImage *execCurl = [ws iconForFile:@"/usr/bin/curl"];
+        NSImage *execNc = [ws iconForFile:@"/usr/bin/nc"];
+        check_int("exec_file_icon_non_nil", execCurl != nil ? 1 : 0, 1);
+        check_int("exec_file_icon_size",
+                  (execCurl != nil && (long)[execCurl size].width == 32 &&
+                   (long)[execCurl size].height == 32)
+                      ? 1
+                      : 0,
+                  1);
+        unsigned char execBuf[32 * 32 * 4];
+        check_int("exec_file_icon_renders", render_icon_32x32(execCurl, execBuf), 1);
+        check_int("exec_files_same_content", images_same_content_32x32(execCurl, execNc), 1);
+        unsigned char pngBuf[32 * 32 * 4];
+        render_icon_32x32(imgPng, pngBuf);
+        check_int("exec_differs_from_png", memcmp(execBuf, pngBuf, sizeof(execBuf)) != 0 ? 1 : 0,
+                  1);
     }
 
     printf("CHECKS=%d\n", g_checks);

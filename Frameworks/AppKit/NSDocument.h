@@ -102,7 +102,6 @@ typedef enum {
 - (id)changeCountTokenForSaveOperation:(NSSaveOperationType)operation;
 - (void)updateChangeCountWithToken:(id)token forSaveOperation:(NSSaveOperationType)operation;
 - (BOOL)canAsynchronouslyWriteToURL:(NSURL *)url ofType:(NSString *)type forSaveOperation:(NSSaveOperationType)operation;
-- (void)browseDocumentVersions:(id)sender;
 - (void)duplicateDocument:(id)sender;
 - (id)duplicateAndReturnError:(NSError **)error;
 - (void)renameDocument:(id)sender;

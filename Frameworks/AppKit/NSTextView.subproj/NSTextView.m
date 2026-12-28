@@ -28,7 +28,10 @@
 #import <AppKit/NSCursor.h>
 #import <AppKit/NSTextTab.h>
 #import <AppKit/NSImage.h>
+#import <AppKit/NSTextAttachment.h>
 #import <AppKit/NSRichTextReader.h>
+
+extern NSString *const NSAdaptiveImageGlyphAttributeName;
 #import <AppKit/NSRichTextWriter.h>
 #import <AppKit/NSDisplay.h>
 #import <AppKit/NSFontManager.h>
@@ -466,8 +469,20 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 }
 
 - (CGFloat)baselineDeltaForCharacterAtIndex:(NSUInteger)index {
-    (void)index;
-    return 0;
+    NSTextStorage *storage = [self textStorage];
+    if (index >= [storage length]) return 0;
+    NSLayoutManager *layoutManager = [self layoutManager];
+    NSRange glyphRange = [layoutManager glyphRangeForCharacterRange:NSMakeRange(index, 1) actualCharacterRange:NULL];
+    if (glyphRange.length == 0 || glyphRange.location == NSNotFound) return 0;
+    [layoutManager ensureLayoutForGlyphRange:glyphRange];
+    NSPoint location = [layoutManager locationForGlyphAtIndex:glyphRange.location];
+    NSRect lineRect = [layoutManager lineFragmentRectForGlyphAtIndex:glyphRange.location
+                                                      effectiveRange:NULL];
+    if (NSEqualRects(lineRect, NSZeroRect)) return 0;
+    NSFont *font = [self font];
+    if (font == nil) font = [NSFont systemFontOfSize:12.0];
+    CGFloat baseline = lineRect.origin.y + [layoutManager defaultBaselineOffsetForFont:font];
+    return location.y - baseline;
 }
 
 - (NSInteger)windowLevel {
@@ -563,9 +578,26 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
     }
 }
 - (void)insertAdaptiveImageGlyph:(id)glyph replacementRange:(NSRange)range {
-    (void)glyph; (void)range;
+    if (glyph == nil) return;
+    NSUInteger length = [_textStorage length];
+    if (range.location == NSNotFound) range = [self selectedRange];
+    if (range.location > length) return;
+    if (NSMaxRange(range) > length) range.length = length - range.location;
+    NSAttributedString *replacement = nil;
+    if ([glyph isKindOfClass:[NSAttributedString class]]) {
+        replacement = (NSAttributedString *)glyph;
+    } else {
+        unichar attachment = NSAttachmentCharacter;
+        NSString *string = [NSString stringWithCharacters:&attachment length:1];
+        NSMutableAttributedString *attributed =
+            [[[NSMutableAttributedString alloc] initWithString:string
+                                                    attributes:[self typingAttributes]] autorelease];
+        [attributed addAttribute:NSAdaptiveImageGlyphAttributeName value:glyph range:NSMakeRange(0, 1)];
+        replacement = attributed;
+    }
+    [self _replaceCharactersInRange:range withString:replacement];
 }
-- (BOOL)supportsAdaptiveImageGlyph { return NO; }
+- (BOOL)supportsAdaptiveImageGlyph { return YES; }
 + (NSScrollView *)scrollableTextView {
     NSScrollView *scrollView = [[[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)] autorelease];
     NSTextView *textView = [[[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)] autorelease];

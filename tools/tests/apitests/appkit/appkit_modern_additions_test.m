@@ -487,6 +487,72 @@ int main(void) {
                   [doc respondsToSelector:@selector(objectSpecifier)] ? 1 : 0, 1);
         check_int("nsdocument_restorable_selector",
                   [doc respondsToSelector:@selector(invalidateRestorableState)] ? 1 : 0, 1);
+
+        /* Text layout, accessibility and immutable attribute behavior */
+        NSTextStorage *layoutStorage = [[NSTextStorage alloc] initWithString:@"abc\ndef"];
+        NSLayoutManager *layoutMgr = [[NSLayoutManager alloc] init];
+        NSTextContainer *layoutContainer =
+            [[NSTextContainer alloc] initWithContainerSize:NSMakeSize(100, 100)];
+        [layoutMgr addTextContainer:layoutContainer];
+        [layoutStorage addLayoutManager:layoutMgr];
+        check_int("lm_layout_options_zero", (long)[layoutMgr layoutOptions], 0);
+        [layoutMgr ensureLayoutForCharacterRange:NSMakeRange(0, [layoutStorage length])];
+        check_int("lm_ensure_glyphs_count", [layoutMgr numberOfGlyphs] > 0 ? 1 : 0, 1);
+        NSGlyph insertedGlyphs[2] = {0, 0};
+        [layoutMgr insertGlyphs:insertedGlyphs length:2 forStartingGlyphAtIndex:0 characterIndex:0];
+        [layoutMgr setIntAttribute:1 value:2 forGlyphAtIndex:0];
+        check_int("lm_new_calls_no_crash", 1, 1);
+
+        NSTextView *layoutTextView = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+        [layoutTextView setString:@"abc\ndef"];
+        check_int("textview_supports_adaptive_glyph",
+                  [layoutTextView supportsAdaptiveImageGlyph] ? 1 : 0, 1);
+        check_int("textview_baseline_delta_zero",
+                  [layoutTextView baselineDeltaForCharacterAtIndex:0] == 0.0 ? 1 : 0, 1);
+        [layoutTextView setBaseWritingDirection:NSWritingDirectionRightToLeft];
+        check_int("textview_base_direction_rtl", (long)[layoutTextView baseWritingDirection],
+                  NSWritingDirectionRightToLeft);
+        [layoutTextView setContinuousSpellCheckingEnabled:YES];
+        [layoutTextView setGrammarCheckingEnabled:YES];
+        [layoutTextView setAutomaticSpellingCorrectionEnabled:YES];
+        check_int("textview_text_flags_yes",
+                  ([layoutTextView isContinuousSpellCheckingEnabled] &&
+                   [layoutTextView isGrammarCheckingEnabled] &&
+                   [layoutTextView isAutomaticSpellingCorrectionEnabled])
+                      ? 1
+                      : 0,
+                  1);
+        [layoutTextView setContinuousSpellCheckingEnabled:NO];
+        [layoutTextView setGrammarCheckingEnabled:NO];
+        [layoutTextView setAutomaticSpellingCorrectionEnabled:NO];
+        check_int("textview_text_flags_no",
+                  (![layoutTextView isContinuousSpellCheckingEnabled] &&
+                   ![layoutTextView isGrammarCheckingEnabled] &&
+                   ![layoutTextView isAutomaticSpellingCorrectionEnabled])
+                      ? 1
+                      : 0,
+                  1);
+        check_int("ax_selector_allowed",
+                  [layoutTextView isAccessibilitySelectorAllowed:@selector(accessibilityLabel)] ? 1
+                                                                                                : 0,
+                  1);
+        check_str("ax_string_for_range",
+                  [layoutTextView accessibilityStringForRange:NSMakeRange(0, 3)], "abc");
+        check_int("ax_line_for_index", (long)[layoutTextView accessibilityLineForIndex:5], 1);
+        NSRange axLineRange = [layoutTextView accessibilityRangeForLine:1];
+        check_int("ax_range_for_line",
+                  (axLineRange.location == 4 && axLineRange.length == 3) ? 1 : 0, 1);
+        NSAttributedString *axAttr =
+            [layoutTextView accessibilityAttributedStringForRange:NSMakeRange(0, 3)];
+        check_str("ax_attributed_range", [axAttr string], "abc");
+        check_int("ax_rtf_nonempty",
+                  [[layoutTextView accessibilityRTFForRange:NSMakeRange(0, 3)] length] > 0 ? 1 : 0,
+                  1);
+        NSTableView *axTable = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+        NSTableColumn *axColumn = [[NSTableColumn alloc] initWithIdentifier:@"c"];
+        [axTable addTableColumn:axColumn];
+        check_int("ax_cell_out_of_range_nil",
+                  [axTable accessibilityCellForColumn:0 row:0] == nil ? 1 : 0, 1);
     }
 
     printf("CHECKS=%d\n", g_checks);

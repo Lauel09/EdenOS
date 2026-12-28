@@ -843,6 +843,9 @@ private final class SystemImageProviderBox: AnyImageProviderBox, @unchecked Send
         switch source {
         case .systemName(let name):
             let pointSize = renderingSize ?? max(16, (environment.font ?? .body).size * 1.15)
+            if let object = imageObject {
+                return .nsImage(object: object, pointSize: pointSize, resizable: isResizable)
+            }
             return .symbolImage(name: name, pointSize: pointSize, color: environment.foregroundColor ?? .primary, resizable: isResizable)
         }
     }

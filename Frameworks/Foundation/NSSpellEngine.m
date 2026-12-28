@@ -10,6 +10,9 @@
 #import <Foundation/NSRaise.h>
 #import <Foundation/NSBundle.h>
 #import <Foundation/NSArray.h>
+#import <Foundation/NSMutableDictionary.h>
+#import <Foundation/NSMutableSet.h>
+#import <Foundation/NSString.h>
 
 @implementation NSSpellEngine
 
@@ -74,12 +77,37 @@ static NSSpellEngine *_defaultSpellEngine=nil;
    return [NSArray array];
 }
 
+static NSMutableDictionary *_learnedWordsByLanguage = nil;
+static NSMutableDictionary *_forgottenWordsByLanguage = nil;
+
+static void NSSpellEngineRecordWord(NSString *word, NSString *language, BOOL learned) {
+   if (word == nil)
+      return;
+   NSString *key = language ? language : @"";
+   NSString *normalized = [word lowercaseString];
+   NSMutableDictionary **learnedMap = &_learnedWordsByLanguage;
+   NSMutableDictionary **forgottenMap = &_forgottenWordsByLanguage;
+   if (*learnedMap == nil)
+      *learnedMap = [[NSMutableDictionary alloc] init];
+   if (*forgottenMap == nil)
+      *forgottenMap = [[NSMutableDictionary alloc] init];
+   NSMutableDictionary *addTo = learned ? *learnedMap : *forgottenMap;
+   NSMutableDictionary *removeFrom = learned ? *forgottenMap : *learnedMap;
+   NSMutableSet *addSet = [addTo objectForKey:key];
+   if (addSet == nil) {
+      addSet = [NSMutableSet set];
+      [addTo setObject:addSet forKey:key];
+   }
+   [addSet addObject:normalized];
+   [[removeFrom objectForKey:key] removeObject:normalized];
+}
+
 -(void)didForgetWord:(NSString *)word inLanguage:(NSString *)language {
-   (void)word; (void)language;
+   NSSpellEngineRecordWord(word, language, NO);
 }
 
 -(void)didLearnWord:(NSString *)word inLanguage:(NSString *)language {
-   (void)word; (void)language;
+   NSSpellEngineRecordWord(word, language, YES);
 }
 
 -(NSRange)findMisspelledWordInString:(NSString *)stringToCheck language:(NSString *)language wordCount:(NSInteger *)wordCount countOnly:(BOOL)countOnly {

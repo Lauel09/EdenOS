@@ -8,6 +8,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSWorkspace.h>
 #import <AppKit/NSImage.h>
 #import <AppKit/NSBitmapImageRep.h>
+#import <AppKit/NSBezierPath.h>
+#import <AppKit/NSColor.h>
+#import <AppKit/NSFont.h>
+#import <AppKit/NSAttributedString.h>
+#import <AppKit/NSStringDrawing.h>
 #import <AppKit/NSRaise.h>
 #include <dlfcn.h>
 #include <limits.h>
@@ -133,8 +138,15 @@ NSWorkspaceLaunchConfigurationKey const NSWorkspaceLaunchConfigurationArguments 
       return [self iconForFileType:nil];
    }
    BOOL isDir = NO;
-   if ([[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&isDir] && isDir) {
+   BOOL exists = [[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&isDir];
+   if (exists && isDir) {
       return [self iconForFileType:@"public.folder"];
+   }
+   if (exists && [[NSFileManager defaultManager] isExecutableFileAtPath:path]) {
+      os_unfair_lock_lock(&g_workspace_icon_lock);
+      NSImage *copy = [[_edenExecutableIconLocked() copy] autorelease];
+      os_unfair_lock_unlock(&g_workspace_icon_lock);
+      return copy;
    }
    return [self iconForFileType:[path pathExtension]];
 }
@@ -207,6 +219,63 @@ static NSImage *_edenMakeSynthesizedDocumentIcon(void) {
    NSImage *img = [[[NSImage alloc] initWithSize:NSMakeSize(32.0, 32.0)] autorelease];
    [img addRepresentation:rep];
    return img;
+}
+
+static NSImage *g_workspace_exec_icon = nil;
+
+static NSImage *_edenMakeExecutableIcon(void) {
+   const NSInteger px = 64;
+   NSBitmapImageRep *rep = [[[NSBitmapImageRep alloc]
+       initWithBitmapDataPlanes:NULL
+                     pixelsWide:px
+                     pixelsHigh:px
+                  bitsPerSample:8
+                samplesPerPixel:4
+                       hasAlpha:YES
+                       isPlanar:NO
+                 colorSpaceName:NSDeviceRGBColorSpace
+                    bytesPerRow:px * 4
+                   bitsPerPixel:32] autorelease];
+   if (rep == nil) {
+      return nil;
+   }
+   NSGraphicsContext *ctx = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
+   if (ctx == nil) {
+      return nil;
+   }
+   [NSGraphicsContext saveGraphicsState];
+   [NSGraphicsContext setCurrentContext:ctx];
+   CGContextRef cg = [ctx graphicsPort];
+   CGContextScaleCTM(cg, 2.0, 2.0);
+   NSRect bounds = NSMakeRect(0.0, 0.0, 32.0, 32.0);
+   NSBezierPath *path = [NSBezierPath
+       bezierPathWithRoundedRect:NSInsetRect(bounds, 1.5, 1.5)
+                         xRadius:5.0
+                         yRadius:5.0];
+   [[NSColor colorWithCalibratedWhite:0.12 alpha:1.0] setFill];
+   [path fill];
+   [[NSColor colorWithCalibratedWhite:0.36 alpha:1.0] setStroke];
+   [path setLineWidth:1.0];
+   [path stroke];
+   NSFont *font = [NSFont monospacedSystemFontOfSize:11.0 weight:NSFontWeightMedium];
+   if (font == nil) font = [NSFont boldSystemFontOfSize:11.0];
+   NSDictionary *attributes = [NSDictionary dictionaryWithObjectsAndKeys:
+       font, NSFontAttributeName,
+       [NSColor colorWithCalibratedRed:0.25 green:0.90 blue:0.38 alpha:1.0],
+       NSForegroundColorAttributeName,
+       nil];
+   [@"exec" drawAtPoint:NSMakePoint(3.5, 17.0) withAttributes:attributes];
+   [NSGraphicsContext restoreGraphicsState];
+   [rep setSize:NSMakeSize(32.0, 32.0)];
+   NSImage *image = [[[NSImage alloc] initWithSize:NSMakeSize(32.0, 32.0)] autorelease];
+   [image addRepresentation:rep];
+   return [image retain];
+}
+static NSImage *_edenExecutableIconLocked(void) {
+   if (g_workspace_exec_icon == nil) {
+      g_workspace_exec_icon = _edenMakeExecutableIcon();
+   }
+   return g_workspace_exec_icon;
 }
 
 static NSImage *_edenGenericDocumentIconLocked(void) {
@@ -304,6 +373,14 @@ static NSString *_edenSymbolForNormalizedFileType(NSString *norm) {
    }
 
    os_unfair_lock_lock(&g_workspace_icon_lock);
+   if (norm != nil &&
+       ([norm isEqualToString:@"public.unix-executable"] ||
+        [norm isEqualToString:@"public.executable"] ||
+        [norm isEqualToString:@"public.shell-script"])) {
+      NSImage *execCopy = [[_edenExecutableIconLocked() copy] autorelease];
+      os_unfair_lock_unlock(&g_workspace_icon_lock);
+      return execCopy;
+   }
    if (norm == nil || [norm length] == 0) {
       NSImage *genericCopy = [[_edenGenericDocumentIconLocked() copy] autorelease];
       os_unfair_lock_unlock(&g_workspace_icon_lock);

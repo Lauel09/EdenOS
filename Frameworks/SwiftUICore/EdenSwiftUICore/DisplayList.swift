@@ -172,6 +172,7 @@ public struct DisplayList {
         case text(String, font: Font, color: ResolvedRGBA, alignment: TextAlignment, lineLimit: Int?, truncationMode: Text.TruncationMode)
         case textInput(TextInputControl, font: Font, color: ResolvedRGBA, background: ResolvedRGBA?)
         case symbolImage(name: String, pointSize: CGFloat, color: ResolvedRGBA)
+        case nsImage(AnyObject)
         case divider(ResolvedRGBA)
         case buttonChrome(style: ButtonStyleKind, colorScheme: ColorScheme, accent: ResolvedRGBA, fill: ResolvedRGBA, border: ResolvedRGBA, isPressed: Bool)
         case pushClip(ClipShapeKind, CGRect)
@@ -258,6 +259,7 @@ public indirect enum LayoutNode {
     case group([LayoutNode])
     case text(String, font: Font, color: Color, alignment: TextAlignment, lineLimit: Int?, truncationMode: Text.TruncationMode, reservesSpace: Bool)
     case symbolImage(name: String, pointSize: CGFloat, color: Color, resizable: Bool)
+    case nsImage(object: AnyObject, pointSize: CGFloat, resizable: Bool)
     case colorFill(Color)
     case material(Material, cornerRadius: CGFloat)
     case spacer(minLength: CGFloat)
@@ -362,6 +364,12 @@ public indirect enum LayoutNode {
             return CGSize(width: ceil(w), height: ceil(font.size * 1.38))
 
         case .symbolImage(_, let pointSize, _, let resizable):
+            if resizable, let w = propW, let h = propH, w.isFinite, h.isFinite {
+                return CGSize(width: w, height: h)
+            }
+            return CGSize(width: pointSize, height: pointSize)
+
+        case .nsImage(_, let pointSize, let resizable):
             if resizable, let w = propW, let h = propH, w.isFinite, h.isFinite {
                 return CGSize(width: w, height: h)
             }
@@ -547,6 +555,9 @@ public indirect enum LayoutNode {
 
         case .symbolImage(let name, let pointSize, let color, _):
             list.append(.symbolImage(name: name, pointSize: pointSize, color: color.resolve(in: cs)), frame: rect)
+
+        case .nsImage(let object, _, _):
+            list.append(.nsImage(object), frame: rect)
 
         case .colorFill(let color):
             list.append(.colorFill(color.resolve(in: cs)), frame: rect)

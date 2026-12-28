@@ -55,9 +55,9 @@ typedef enum {
 
 - (NSTextStorage *)textStorage;
 - (NSAttributedString *)attributedString;
-- (unsigned)layoutOptions;
-- (void)insertGlyphs:(const NSGlyph *)glyphs length:(unsigned)length forStartingGlyphAtIndex:(unsigned)glyphIndex characterIndex:(unsigned int)characterIndex;
-- (void)setIntAttribute:(int)intAttribute value:(int)value forGlyphAtIndex:(unsigned)glyphIndex;
+- (NSUInteger)layoutOptions;
+- (void)insertGlyphs:(const NSGlyph *)glyphs length:(NSUInteger)length forStartingGlyphAtIndex:(NSUInteger)glyphIndex characterIndex:(NSUInteger)characterIndex;
+- (void)setIntAttribute:(NSInteger)intAttribute value:(NSInteger)value forGlyphAtIndex:(NSUInteger)glyphIndex;
 - (NSGlyphGenerator *)glyphGenerator;
 - (NSTypesetter *)typesetter;
 - delegate;

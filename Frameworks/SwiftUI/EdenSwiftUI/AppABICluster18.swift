@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
+// Contributor name: EdenOS Contributors
+// Contributor email: contributors@edenos.dev
+// Year: 2026
+//
 // AppABICluster18.swift — SwiftUI 14+ APIs: TextEditor, styles,
 // Settings/Window/MenuBarExtra scenes, SettingsLink, OpenWindowAction,
 // EnvironmentObject, and view/scene modifiers.

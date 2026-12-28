@@ -62,7 +62,9 @@ CFLAGS := \
 	-std=c11 -O2 -fblocks \
 	-Wall -Wextra -Wno-nullability-completeness \
 	$(ARCH_CFLAGS) \
-	-I. -I$(SDK_DIR)/usr/include -I$(ROOT)/Kernel/xnu/libsyscall/wrappers/libproc
+	-I. -I$(SDK_DIR)/usr/include \
+	-I$(SDK_DIR)/System/Library/Frameworks/System.framework/Versions/B/PrivateHeaders \
+	-I$(ROOT)/Kernel/xnu/libsyscall/wrappers/libproc
 
 LDFLAGS := \
 	--target=$(TRIPLE) \

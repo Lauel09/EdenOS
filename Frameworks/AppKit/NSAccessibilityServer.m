@@ -14,6 +14,7 @@
 #import <AppKit/NSSlider.h>
 #import <AppKit/NSTableView.h>
 #import <AppKit/NSScrollView.h>
+#import <AppKit/NSAttributedString.h>
 #import "NSMenu.subproj/NSMenu.h"
 #import "NSMenu.subproj/NSMenuItem.h"
 #import "NSTextView.subproj/NSTextView.h"
@@ -2048,25 +2049,80 @@ static char kAXViewKey_accessibilityZoomButton;
     return arg0;
 }
 
-- (id)accessibilityCellForColumn:(NSInteger)arg0 row:(NSInteger)arg1 {
-    (void)arg1;
-    (void)arg0;
+- (id)accessibilityCellForColumn:(NSInteger)column row:(NSInteger)row {
+    if ([self isKindOfClass:[NSTableView class]]) {
+        NSTableView *tableView = (NSTableView *)self;
+        if (column < 0 || row < 0 || column >= [tableView numberOfColumns] ||
+            row >= [tableView numberOfRows]) {
+            return nil;
+        }
+        return [tableView viewAtColumn:column row:row makeIfNecessary:NO];
+    }
     return nil;
 }
 
-- (id)accessibilityAttributedStringForRange:(NSRange)arg0 {
-    (void)arg0;
-    return nil;
+static NSString *EdenAccessibilityTextForView(NSView *view) {
+    id value = [view accessibilityValue];
+    if (![value isKindOfClass:[NSString class]] &&
+        ![value isKindOfClass:[NSAttributedString class]]) {
+        value = [view accessibilityAttributeValue:NSAccessibilityValueAttribute];
+    }
+    if ([value isKindOfClass:[NSAttributedString class]]) {
+        return [(NSAttributedString *)value string];
+    }
+    return [value isKindOfClass:[NSString class]] ? (NSString *)value : nil;
 }
 
-- (NSRange)accessibilityRangeForLine:(NSInteger)arg0 {
-    (void)arg0;
-    return NSMakeRange(0, 0);
+static NSRange EdenAccessibilityClampedRange(NSString *string, NSRange range) {
+    NSUInteger length = [string length];
+    if (range.location == NSNotFound || range.location > length) {
+        return NSMakeRange(length, 0);
+    }
+    if (range.length > length - range.location) {
+        range.length = length - range.location;
+    }
+    return range;
 }
 
-- (id)accessibilityStringForRange:(NSRange)arg0 {
-    (void)arg0;
-    return nil;
+- (NSAttributedString *)accessibilityAttributedStringForRange:(NSRange)range {
+    NSString *substring = [self accessibilityStringForRange:range];
+    return substring ? [[[NSAttributedString alloc] initWithString:substring] autorelease] : nil;
+}
+
+- (NSRange)accessibilityRangeForLine:(NSInteger)line {
+    NSString *string = EdenAccessibilityTextForView(self);
+    if (string == nil || line < 0) {
+        return NSMakeRange(0, 0);
+    }
+    NSUInteger length = [string length];
+    NSUInteger start = 0;
+    NSInteger currentLine = 0;
+    for (NSUInteger i = 0; i < length; i++) {
+        if (currentLine == line) {
+            start = i;
+            NSUInteger end = i;
+            while (end < length && [string characterAtIndex:end] != '\n') {
+                end++;
+            }
+            return NSMakeRange(start, end - start);
+        }
+        if ([string characterAtIndex:i] == '\n') {
+            currentLine++;
+        }
+    }
+    if (currentLine == line) {
+        return NSMakeRange(length, 0);
+    }
+    return NSMakeRange(length, 0);
+}
+
+- (NSString *)accessibilityStringForRange:(NSRange)range {
+    NSString *string = EdenAccessibilityTextForView(self);
+    if (string == nil) {
+        return nil;
+    }
+    range = EdenAccessibilityClampedRange(string, range);
+    return [string substringWithRange:range];
 }
 
 - (NSRange)accessibilityRangeForPosition:(NSPoint)arg0 {
@@ -2084,9 +2140,12 @@ static char kAXViewKey_accessibilityZoomButton;
     return [self accessibilityFrame];
 }
 
-- (id)accessibilityRTFForRange:(NSRange)arg0 {
-    (void)arg0;
-    return nil;
+- (NSData *)accessibilityRTFForRange:(NSRange)range {
+    NSAttributedString *text = [self accessibilityAttributedStringForRange:range];
+    if (text == nil) {
+        return nil;
+    }
+    return [text RTFFromRange:NSMakeRange(0, [text length]) documentAttributes:nil];
 }
 
 - (NSRange)accessibilityStyleRangeForIndex:(NSInteger)arg0 {
@@ -2094,9 +2153,20 @@ static char kAXViewKey_accessibilityZoomButton;
     return NSMakeRange(0, 0);
 }
 
-- (NSInteger)accessibilityLineForIndex:(NSInteger)arg0 {
-    (void)arg0;
-    return 0;
+- (NSInteger)accessibilityLineForIndex:(NSInteger)index {
+    NSString *string = EdenAccessibilityTextForView(self);
+    if (string == nil || index < 0) {
+        return 0;
+    }
+    NSUInteger length = [string length];
+    NSUInteger clamped = (NSUInteger)index < length ? (NSUInteger)index : length;
+    NSInteger line = 0;
+    for (NSUInteger i = 0; i < clamped; i++) {
+        if ([string characterAtIndex:i] == '\n') {
+            line++;
+        }
+    }
+    return line;
 }
 
 - (BOOL)accessibilityPerformCancel {
@@ -2143,9 +2213,8 @@ static char kAXViewKey_accessibilityZoomButton;
     return NO;
 }
 
-- (BOOL)isAccessibilitySelectorAllowed:(id)arg0 {
-    (void)arg0;
-    return YES;
+- (BOOL)isAccessibilitySelectorAllowed:(SEL)selector {
+    return selector != NULL && [self respondsToSelector:selector];
 }
 
 

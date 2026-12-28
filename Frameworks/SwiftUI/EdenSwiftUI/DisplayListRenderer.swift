@@ -197,6 +197,21 @@ public final class DisplayListRenderer {
             case .symbolImage(let name, let pointSize, let color):
                 drawSymbol(name: name, pointSize: pointSize, color: color, in: rect, ctx: ctx)
 
+            case .nsImage(let object):
+                guard let image = object as? NSImage, rect.width > 0.5, rect.height > 0.5 else { continue }
+                let side = min(rect.width, rect.height)
+                let target = CGRect(
+                    x: rect.midX - side * 0.5,
+                    y: rect.midY - side * 0.5,
+                    width: side,
+                    height: side
+                )
+                ctx.saveGState()
+                ctx.translateBy(x: 0, y: target.minY + target.maxY)
+                ctx.scaleBy(x: 1.0, y: -1.0)
+                image.draw(in: target, from: .zero, operation: .sourceOver, fraction: 1.0)
+                ctx.restoreGState()
+
             case .pushClip(let kind, let clipRect):
                 ctx.saveGState()
                 if let path = Self.makePath(kind: kind, in: clipRect) {

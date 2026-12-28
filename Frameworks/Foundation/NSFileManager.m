@@ -31,6 +31,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #define NSItemReplacementDirectory ((NSSearchPathDirectory)99)
 #endif
 
+@interface NSURL (EdenUbiquityResourceLookup)
+- (BOOL)getResourceValue:(id *)value forKey:(NSString *)key error:(NSError **)error;
+@end
+extern NSString *const NSURLIsUbiquitousItemKey;
+
 NSString * const NSFileType = @"NSFileType";
 NSString * const NSFileTypeRegular = @"NSFileTypeRegular";
 NSString * const NSFileTypeDirectory = @"NSFileTypeDirectory";
@@ -461,8 +466,11 @@ static void _edenSetUbiquityUnsupportedError(NSError **error) {
 }
 
 -(BOOL)isUbiquitousItemAtURL:(NSURL *)url {
-   (void)url;
-   return NO;
+   id value = nil;
+   if (url == nil ||
+       ![url getResourceValue:&value forKey:NSURLIsUbiquitousItemKey error:NULL])
+      return NO;
+   return [value isKindOfClass:[NSNumber class]] && [value boolValue];
 }
 
 -(BOOL)startDownloadingUbiquitousItemAtURL:(NSURL *)url error:(NSError **)error {
@@ -478,7 +486,14 @@ static void _edenSetUbiquityUnsupportedError(NSError **error) {
 }
 
 -(NSURL *)URLForUbiquityContainerIdentifier:(NSString *)containerIdentifier {
-   (void)containerIdentifier;
+   if (containerIdentifier == nil || [containerIdentifier length] == 0)
+      return nil;
+   NSString *containerPath = [[NSHomeDirectory()
+       stringByAppendingPathComponent:@"Library/Mobile Documents"]
+       stringByAppendingPathComponent:containerIdentifier];
+   BOOL isDirectory = NO;
+   if ([self fileExistsAtPath:containerPath isDirectory:&isDirectory] && isDirectory)
+      return [NSURL fileURLWithPath:containerPath isDirectory:YES];
    return nil;
 }
 

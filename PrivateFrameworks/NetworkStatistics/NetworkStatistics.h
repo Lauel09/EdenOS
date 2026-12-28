@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
-// PrivateFrameworks/NetworkStatistics/NetworkStatistics.h
+// Contributor name: EdenOS Contributors
+// Contributor email: contributors@edenos.dev
+// Year: 2026
+//
 // NetworkStatistics.framework API over XNU per-process socket information.
 
 #ifndef _NETWORKSTATISTICS_H_

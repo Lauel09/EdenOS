@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
+// Contributor name: EdenOS Contributors
+// Contributor email: contributors@edenos.dev
+// Year: 2026
+//
 // TextLineBreaker.swift — Shared line-breaking/layout used by both text
 // measurement (HarmonyBridge.measureText) and drawing (DisplayListRenderer.drawText).
 
