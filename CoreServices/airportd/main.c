@@ -201,8 +201,8 @@ static int run_4way_handshake(const char *ifname,
     uint8_t anonce[32], snonce[32];
     memcpy(anonce, m1.data + 17, 32);
     if (ap_random_bytes(snonce, 32) != 0) {
-        for (int i = 0; i < 32; i++)
-            snonce[i] = (uint8_t)(0x42 + i * 13);
+        APD_LOG_ERROR("airportd: failed to generate SNonce on %s", ifname);
+        return EIO;
     }
 
     /* Derive PTK = PRF-384(PMK, "Pairwise key expansion", min/max MACs, min/max Nonces) */

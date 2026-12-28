@@ -76,7 +76,7 @@ tier0 | UNIT-NET-QUIC-RNG | host | sh tools/tests/unittests/network/quic_rng_tes
 
 tier0 | UNIT-SEC-SECTRANSPORT-TRUST | host | sh tools/tests/unittests/security/sectransport_missing_trust_test.sh
 
-tier0 | UNIT-AIRPORTD-WPA3-PMK | host | sh tools/tests/unittests/airportd/airportd_handshake_test.sh
+tier0 | UNIT-AIRPORTD-HANDSHAKE | host | sh tools/tests/unittests/airportd/airportd_handshake_test.sh
 
 # --- Tier 1: Core Kernel, Libsystem, Foundation, Graphics, Media, Observability ---
 tier1 | P8-PERF-1-boot      | both | bash tools/tests/HB-P8-PERF-1-boot-latency-gate.sh --arch {ARCH}

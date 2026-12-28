@@ -201,6 +201,29 @@ static void setup_wpa3_state(void) {
     wpa3_sae_derive_pmk(pass, g_st.ssid, g_st.ssid_len, bssid, mac, g_expected_pmk, pmkid);
 }
 
+static void setup_wpa2_state(void) {
+    reset_peer();
+    const char *ssid = "EdenOS-Lab-WPA2";
+    const char *pass = "EdenWiFi2026!";
+    const uint8_t bssid[6] = {0x02, 0xed, 0xe0, 0x80, 0x21, 0x11};
+    const uint8_t mac[6] = {0x02, 0xed, 0xe0, 0x80, 0x21, 0x01};
+    g_st.security = IO80211_SEC_WPA2_PERSONAL;
+    g_st.ssid_len = (uint32_t)strlen(ssid);
+    memcpy(g_st.ssid, ssid, g_st.ssid_len);
+    memcpy(g_st.bssid, bssid, 6);
+    memcpy(g_st.mac_addr, mac, 6);
+    wpa2_derive_pmk(pass, g_st.ssid, g_st.ssid_len, g_expected_pmk);
+}
+
+static void test_random_failure_aborts(void) {
+    setup_wpa2_state();
+    g_random_fail = true;
+    set_test_ops();
+    int rc = run_4way_handshake("en0", &g_st, "EdenWiFi2026!");
+    check("random_failure_aborts_handshake", rc == EIO && g_m2_seen == 0);
+    airportd_test_set_io_ops(NULL);
+}
+
 static void test_wpa3_uses_sae_pmk(void) {
     setup_wpa3_state();
     uint8_t wpa2_pmk[32];
@@ -216,6 +239,7 @@ static void test_wpa3_uses_sae_pmk(void) {
 
 int main(void) {
     test_wpa3_uses_sae_pmk();
+    test_random_failure_aborts();
     printf("airportd_handshake_test fails=%d\n", g_fails);
     return g_fails ? 1 : 0;
 }
