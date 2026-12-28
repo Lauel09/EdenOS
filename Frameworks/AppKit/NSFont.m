@@ -798,7 +798,7 @@ arrayWithArray:[_name componentsSeparatedByString:blank]];
    return NSNativeShortGlyphPacking;
 }
 
--(unsigned)numberOfGlyphs {
+-(NSUInteger)numberOfGlyphs {
    return CTFontGetGlyphCount(_ctFont);
 }
 
@@ -1004,19 +1004,25 @@ arrayWithArray:[_name componentsSeparatedByString:blank]];
       ? [(id)_ctFont copyStringForGlyph:glyph] : NULL;
 }
 
--(void)getAdvancements:(NSSize *)advancements forGlyphs:(const CGGlyph *)glyphs count:(unsigned)count {
+-(void)getAdvancements:(NSSize *)advancements forGlyphs:(const NSGlyph *)glyphs count:(NSUInteger)count {
    if(_ctFont == NULL || advancements == NULL || glyphs == NULL || count == 0)
     return;
-   CTFontGetAdvancesForGlyphs(_ctFont,0,glyphs,advancements,count);
+   CGGlyph stackBuf[256];
+   CGGlyph *cgGlyphs = (count <= 256) ? stackBuf : NSZoneMalloc(NULL, count * sizeof(CGGlyph));
+   for(NSUInteger i = 0; i < count; i++)
+    cgGlyphs[i] = (CGGlyph)glyphs[i];
+   CTFontGetAdvancesForGlyphs(_ctFont,0,cgGlyphs,advancements,(CFIndex)count);
+   if(cgGlyphs != stackBuf)
+    NSZoneFree(NULL, cgGlyphs);
 }
 
--(void)getAdvancements:(NSSize *)advancements forPackedGlyphs:(const void *)packed length:(unsigned)length {
+-(void)getAdvancements:(NSSize *)advancements forPackedGlyphs:(const void *)packed length:(NSUInteger)length {
    if(_ctFont == NULL || advancements == NULL || packed == NULL || length == 0)
     return;
-   CTFontGetAdvancesForGlyphs(_ctFont,0,packed,advancements,length);
+   CTFontGetAdvancesForGlyphs(_ctFont,0,packed,advancements,(CFIndex)length);
 }
 
--(void)getBoundingRects:(NSRect *)rects forGlyphs:(const NSGlyph *)glyphs count:(unsigned)count {
+-(void)getBoundingRects:(NSRect *)rects forGlyphs:(const NSGlyph *)glyphs count:(NSUInteger)count {
    NSUnimplementedMethod();
 }
 

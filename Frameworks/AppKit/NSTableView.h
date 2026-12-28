@@ -45,10 +45,10 @@ typedef NS_ENUM(NSUInteger, NSTableViewColumnAutoresizingStyle) {
     NSTableViewFirstColumnOnlyAutoresizingStyle = 5,
 };
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSTableViewDropOperation) {
     NSTableViewDropOn,
     NSTableViewDropAbove
-} NSTableViewDropOperation;
+};
 
 typedef NS_OPTIONS(NSUInteger, NSTableViewAnimationOptions) {
     NSTableViewAnimationEffectNone = 0x0,
@@ -92,7 +92,7 @@ typedef NS_OPTIONS(NSUInteger, NSTableViewAnimationOptions) {
     NSSize _intercellSpacing;
 
     BOOL _alternatingRowBackground;
-    unsigned int _gridStyleMask;
+    NSUInteger _gridStyleMask;
     NSTableViewSelectionHighlightStyle _selectionHighlightStyle;
 
     // temp ivars
@@ -168,7 +168,7 @@ typedef NS_OPTIONS(NSUInteger, NSTableViewAnimationOptions) {
 - (BOOL)autosaveTableColumns;
 
 - (BOOL)usesAlternatingRowBackgroundColors;
-- (unsigned int)gridStyleMask;
+- (NSUInteger)gridStyleMask;
 - (NSTableViewSelectionHighlightStyle)selectionHighlightStyle;
 - (NSTableViewStyle)style;
 - (NSTableViewStyle)effectiveStyle;
@@ -221,7 +221,7 @@ typedef NS_OPTIONS(NSUInteger, NSTableViewAnimationOptions) {
 - (void)setAutosaveTableColumns:(BOOL)flag;
 
 - (void)setUsesAlternatingRowBackgroundColors:(BOOL)flag;
-- (void)setGridStyleMask:(unsigned int)gridStyle;
+- (void)setGridStyleMask:(NSUInteger)gridStyle;
 - (void)setSelectionHighlightStyle:(NSTableViewSelectionHighlightStyle)value;
 
 - (void)addTableColumn:(NSTableColumn *)column;

@@ -10,7 +10,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSURL, NSInputStream, NSMutableDictionary;
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSURLRequestCachePolicy) {
     NSURLRequestUseProtocolCachePolicy = 0,
     NSURLRequestReloadIgnoringLocalCacheData = 1,
     NSURLRequestReloadIgnoringCacheData = 1,
@@ -18,7 +18,7 @@ typedef enum {
     NSURLRequestReturnCacheDataDontLoad = 3,
     NSURLRequestReloadIgnoringLocalAndRemoteCacheData = 4,
     NSURLRequestReloadRevalidatingCacheData = 5
-} NSURLRequestCachePolicy;
+};
 
 typedef NSUInteger NSURLRequestNetworkServiceType;
 enum {

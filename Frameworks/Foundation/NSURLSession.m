@@ -32,9 +32,6 @@
 #import <Foundation/NSURLProtectionSpace.h>
 #import <Foundation/NSURLRequest.h>
 #import <Foundation/NSMutableURLRequest.h>
-#ifndef NSURLCredentialPersistenceNone
-enum { NSURLCredentialPersistenceNone = 0, NSURLCredentialPersistenceForSession = 1, NSURLCredentialPersistencePermanent = 2, NSURLCredentialPersistenceSynchronizable = 3 };
-#endif
 #import <Foundation/NSURLResponse.h>
 #import <Foundation/NSUUID.h>
 
@@ -58,8 +55,8 @@ extern NSString * const NSURLAuthenticationMethodServerTrust;
 
 const int64_t NSURLSessionTransferSizeUnknown = -1;
 const float NSURLSessionTaskPriorityDefault = 0.5f;
-const float NSURLSessionTaskPriorityLow = 0.0f;
-const float NSURLSessionTaskPriorityHigh = 1.0f;
+const float NSURLSessionTaskPriorityLow = 0.25f;
+const float NSURLSessionTaskPriorityHigh = 0.75f;
 
 @interface NSHTTPURLResponse (EdenPrivate)
 - (id)initWithURL:(NSURL *)url statusCode:(NSInteger)statusCode headers:(NSDictionary *)headers;

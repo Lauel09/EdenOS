@@ -154,7 +154,7 @@ static BOOL NSViewLayersEnabled=YES;
     _isHidden=(vFlags&0x80000000)?YES:NO;
     _tag= 0; // IB assigns a default tag id of 0 - which is different from the default in the docs.
     if([keyed containsValueForKey:@"NSTag"])
-     _tag=[keyed decodeIntForKey:@"NSTag"];
+     _tag=[keyed decodeIntegerForKey:@"NSTag"];
 
     // Subviews come in from the nib in back to front order
     NSArray *decodedSubviews = [keyed decodeObjectForKey:@"NSSubviews"];
@@ -501,7 +501,7 @@ static inline void buildTransformsIfNeeded(NSView *self) {
    return _autoresizesSubviews;
 }
 
--(unsigned)autoresizingMask {
+-(NSUInteger)autoresizingMask {
    return _autoresizingMask;
 }
 
@@ -519,7 +519,7 @@ static const char kNSViewIdentifierKey = 0;
    objc_setAssociatedObject(self, &kNSViewIdentifierKey, identifier, OBJC_ASSOCIATION_COPY_NONATOMIC);
 }
 
--(int)tag {
+-(NSInteger)tag {
    return _tag;
 }
 
@@ -544,7 +544,7 @@ static const char kNSViewIdentifierKey = 0;
    NSUnimplementedMethod();
 }
 
--(int)gState {
+-(NSInteger)gState {
    return 0;
 }
 
@@ -711,8 +711,8 @@ static const char kNSViewEnclosingMenuItemKey = 0;
    return toolTip;
 }
 
--viewWithTag:(int)tag {
-   int i,count=[_subviews count];
+-viewWithTag:(NSInteger)tag {
+   NSUInteger i,count=[_subviews count];
 
    if(_tag==tag)
     return self;
@@ -1093,7 +1093,7 @@ static BOOL _nsviewIsSuppressingFrameNotif(NSView *view) {
    _autoresizesSubviews=flag;
 }
 
--(void)setAutoresizingMask:(unsigned int)mask {
+-(void)setAutoresizingMask:(NSUInteger)mask {
    _autoresizingMask=mask;
 }
 
@@ -1102,7 +1102,7 @@ static BOOL _nsviewIsSuppressingFrameNotif(NSView *view) {
    [self setNeedsDisplay:YES];
 }
 
--(void)setTag:(int)tag {
+-(void)setTag:(NSInteger)tag {
    _tag=tag;
 }
 
@@ -1168,11 +1168,11 @@ static const char kNSViewAllowedTouchTypesKey = 0;
 
    [self _trackingAreasChanged];
 
-   return area;
+   return (NSToolTipTag)(intptr_t)area;
 }
 
 -(void)removeToolTip:(NSToolTipTag)tag {
-   [self removeTrackingArea:tag];
+   [self removeTrackingArea:(NSTrackingArea *)(intptr_t)tag];
 }
 
 -(void)removeAllToolTips {
@@ -1306,11 +1306,11 @@ static const char kNSViewAllowedTouchTypesKey = 0;
 
    [self _trackingAreasChanged];
 
-   return area;
+   return (NSTrackingRectTag)(intptr_t)area;
 }
 
 -(void)removeTrackingRect:(NSTrackingRectTag)tag {
-   [self removeTrackingArea:tag];
+   [self removeTrackingArea:(NSTrackingArea *)(intptr_t)tag];
 }
 
 static const char kNSViewInputContextKey = 0;
@@ -2241,7 +2241,7 @@ NSRect _appkit_align_rect_with_options(NSRect rect, NSAlignmentOptions options) 
     }
 }
 
--(void)getRectsExposedDuringLiveResize:(NSRect)rects count:(NSInteger *)count {
+-(void)getRectsExposedDuringLiveResize:(NSRect[4])rects count:(NSInteger *)count {
    NSUnimplementedMethod();
 }
 
@@ -2652,19 +2652,19 @@ NSRect _appkit_align_rect_with_options(NSRect rect, NSAlignmentOptions options) 
 }
 
 
--(float)widthAdjustLimit {
+-(CGFloat)widthAdjustLimit {
    return 0.5;
 }
 
--(float)heightAdjustLimit {
+-(CGFloat)heightAdjustLimit {
    return 0.5;
 }
 
--(void)adjustPageWidthNew:(float *)adjusted left:(float)left right:(float)right limit:(float)limit {
+-(void)adjustPageWidthNew:(CGFloat *)adjusted left:(CGFloat)left right:(CGFloat)right limit:(CGFloat)limit {
 // FIX, give subviews a chance
 }
 
--(void)adjustPageHeightNew:(float *)adjust top:(float)top bottom:(float)bottom limit:(float)limit {
+-(void)adjustPageHeightNew:(CGFloat *)adjust top:(CGFloat)top bottom:(CGFloat)bottom limit:(CGFloat)limit {
 // FIX, give subviews a chance
 }
 
@@ -2676,7 +2676,7 @@ NSRect _appkit_align_rect_with_options(NSRect rect, NSAlignmentOptions options) 
    return NSZeroPoint;
 }
 
--(NSRect)rectForPage:(int)page {
+-(NSRect)rectForPage:(NSInteger)page {
    return NSZeroRect;
 }
 

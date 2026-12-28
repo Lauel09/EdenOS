@@ -11,7 +11,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSArray, NSError, NSDictionary, NSXMLElement, NSXMLNode, NSXMLDocument, NSMutableArray;
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSXMLNodeKind) {
     NSXMLInvalidKind,
     NSXMLDocumentKind,
     NSXMLElementKind,
@@ -25,7 +25,7 @@ typedef enum {
     NSXMLAttributeDeclarationKind,
     NSXMLElementDeclarationKind,
     NSXMLNotationDeclarationKind
-} NSXMLNodeKind;
+};
 
 @interface NSXMLNode : NSObject <NSCopying> {
     NSXMLNode *_parent;

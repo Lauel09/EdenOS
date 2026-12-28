@@ -21,14 +21,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 NSString * const NSSpellCheckerDidChangeAutomaticTextReplacementNotification=@"NSSpellCheckerDidChangeAutomaticTextReplacementNotification";
 NSString * const NSSpellCheckerDidChangeAutomaticSpellingCorrectionNotification=@"NSSpellCheckerDidChangeAutomaticSpellingCorrectionNotification";
 
-NSString * const NSTextCheckingOrthographyKey=@"NSTextCheckingOrthographyKey";
-NSString * const NSTextCheckingQuotesKey=@"NSTextCheckingQuotesKey";
-NSString * const NSTextCheckingReplacementsKey=@"NSTextCheckingReplacementsKey";
-NSString * const NSTextCheckingReferenceDateKey=@"NSTextCheckingReferenceDateKey";
-NSString * const NSTextCheckingReferenceTimeZoneKey=@"NSTextCheckingReferenceTimeZoneKey";
-NSString * const NSTextCheckingDocumentURLKey=@"NSTextCheckingDocumentURLKey";
-NSString * const NSTextCheckingDocumentTitleKey=@"NSTextCheckingDocumentTitleKey";
-NSString * const NSTextCheckingDocumentAuthorKey=@"NSTextCheckingDocumentAuthorKey";
+NSString * const NSTextCheckingOrthographyKey=@"Orthography";
+NSString * const NSTextCheckingQuotesKey=@"Quotes";
+NSString * const NSTextCheckingReplacementsKey=@"Replacements";
+NSString * const NSTextCheckingReferenceDateKey=@"ReferenceDate";
+NSString * const NSTextCheckingReferenceTimeZoneKey=@"ReferenceTimeZone";
+NSString * const NSTextCheckingDocumentURLKey=@"DocumentURL";
+NSString * const NSTextCheckingDocumentTitleKey=@"DocumentTitle";
+NSString * const NSTextCheckingDocumentAuthorKey=@"DocumentAuthor";
 
 #define SPELLCHECK_DEBUG 0
 

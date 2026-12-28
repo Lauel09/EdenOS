@@ -22,7 +22,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <stdlib.h>
 #import <string.h>
 
-NSString *const NSLocalNotificationCenterType = @"NSLocalNotificationCenterType";
+NSString *const NSLocalNotificationCenterType = @"_NSLocalNotificationCenter";
 
 /* --- CF <-> Foundation marshaling (leak-free, works with non-bridged Cocotron types) --- */
 

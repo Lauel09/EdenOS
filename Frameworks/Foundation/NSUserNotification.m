@@ -17,7 +17,7 @@
 #include <xpc/xpc.h>
 #include <time.h>
 
-NSString *const NSUserNotificationDefaultSoundName = @"NSUserNotificationDefaultSoundName";
+NSString *const NSUserNotificationDefaultSoundName = @"DefaultSoundName";
 
 static NSString *nsun_current_bundle_id(void) {
     NSString *bid = [[NSBundle mainBundle] bundleIdentifier];

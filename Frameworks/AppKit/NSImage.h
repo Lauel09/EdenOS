@@ -34,12 +34,12 @@ APPKIT_EXPORT NSImageName const NSImageNameStatusAvailable;
 APPKIT_EXPORT NSImageName const NSImageNameStatusPartiallyAvailable;
 APPKIT_EXPORT NSImageName const NSImageNameStatusUnavailable;
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSImageCacheMode) {
     NSImageCacheDefault,
     NSImageCacheAlways,
     NSImageCacheBySize,
     NSImageCacheNever,
-} NSImageCacheMode;
+};
 
 enum {
     NSImageSymbolScaleSmall = 1,

@@ -11,10 +11,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSTimer;
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSProgressIndicatorStyle) {
     NSProgressIndicatorBarStyle = 0,
     NSProgressIndicatorSpinningStyle = 1,
-} NSProgressIndicatorStyle;
+};
 
 @interface NSProgressIndicator : NSView {
     double _minValue;

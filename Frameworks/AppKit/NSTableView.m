@@ -385,7 +385,7 @@ static char _edenTableViewColAutoStyleAssocKey;
     return _alternatingRowBackground;
 }
 
-- (unsigned int)gridStyleMask {
+- (NSUInteger)gridStyleMask {
     return _gridStyleMask;
 }
 
@@ -887,7 +887,7 @@ static inline CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     [self setNeedsDisplay:YES];
 }
 
-- (void)setGridStyleMask:(unsigned int)gridStyle {
+- (void)setGridStyleMask:(NSUInteger)gridStyle {
     _gridStyleMask = gridStyle;
     if ([self _isViewBased])
         [self _updateRowViewStates];
@@ -2784,7 +2784,7 @@ static inline CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     [self tile];
 }
 
-- (unsigned)draggingSourceOperationMaskForLocal:(BOOL)isLocal {
+- (NSDragOperation)draggingSourceOperationMaskForLocal:(BOOL)isLocal {
     (void)isLocal;
     return NSDragOperationCopy;
 }
@@ -2800,7 +2800,7 @@ static inline CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     return draggedRow;
 }
 
-- (unsigned)_validateDraggedRow:(id<NSDraggingInfo>)info {
+- (NSDragOperation)_validateDraggedRow:(id<NSDraggingInfo>)info {
     NSDragOperation result = NSDragOperationNone;
     NSInteger proposedRow = [self _getDraggedRow:info];
 
@@ -2810,10 +2810,10 @@ static inline CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     }
 
     [self display];
-    return (unsigned)result;
+    return result;
 }
 
-- (unsigned)draggingEntered:(id<NSDraggingInfo>)sender {
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
     for (NSUInteger i = 0; i < [[self _draggedTypes] count]; i++) {
         if ([[[sender draggingPasteboard] types] containsObject:[[self _draggedTypes] objectAtIndex:i]])
             return [self _validateDraggedRow:sender];
@@ -2821,7 +2821,7 @@ static inline CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     return NSDragOperationNone;
 }
 
-- (unsigned)draggingUpdated:(id<NSDraggingInfo>)sender {
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)sender {
     for (NSUInteger i = 0; i < [[self _draggedTypes] count]; i++) {
         if ([[[sender draggingPasteboard] types] containsObject:[[self _draggedTypes] objectAtIndex:i]])
             return [self _validateDraggedRow:sender];

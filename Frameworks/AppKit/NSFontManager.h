@@ -13,9 +13,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 APPKIT_EXPORT NSString *const NSFontSetChangedNotification;
 
-typedef unsigned NSFontTraitMask;
+typedef NSUInteger NSFontTraitMask;
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSFontAction) {
     NSNoFontChangeAction = 0,
     NSViaPanelFontAction = 1,
     NSAddTraitFontAction = 2,
@@ -24,7 +24,7 @@ typedef enum {
     NSHeavierFontAction = 5,
     NSLighterFontAction = 6,
     NSRemoveTraitFontAction = 7,
-} NSFontAction;
+};
 
 enum {
     NSItalicFontMask = 0x00000001,
@@ -66,7 +66,7 @@ enum {
 - (NSFontAction)currentFontAction;
 
 - (NSArray *)collectionNames;
-- (BOOL)addCollection:(NSString *)name options:(int)options;
+- (BOOL)addCollection:(NSString *)name options:(NSUInteger)options;
 - (void)addFontDescriptors:(NSArray *)descriptors toCollection:(NSString *)name;
 - (BOOL)removeCollection:(NSString *)name;
 
@@ -79,8 +79,8 @@ enum {
 - (NSArray *)availableFontNamesWithTraits:(NSFontTraitMask)traits;
 
 - (BOOL)fontNamed:(NSString *)name hasTraits:(NSFontTraitMask)traits;
-- (NSFont *)fontWithFamily:(NSString *)family traits:(NSFontTraitMask)traits weight:(int)weight size:(float)size;
-- (int)weightOfFont:(NSFont *)font;
+- (NSFont *)fontWithFamily:(NSString *)family traits:(NSFontTraitMask)traits weight:(NSInteger)weight size:(CGFloat)size;
+- (NSInteger)weightOfFont:(NSFont *)font;
 - (NSFontTraitMask)traitsOfFont:(NSFont *)font;
 
 - (NSString *)localizedNameForFamily:(NSString *)family face:(NSString *)face;
@@ -96,7 +96,7 @@ enum {
 - (void)setSelectedFont:(NSFont *)font isMultiple:(BOOL)isMultiple;
 
 - (NSFont *)convertFont:(NSFont *)font;
-- (NSFont *)convertFont:(NSFont *)font toSize:(float)size;
+- (NSFont *)convertFont:(NSFont *)font toSize:(CGFloat)size;
 - (NSFont *)convertFont:(NSFont *)font toHaveTrait:(NSFontTraitMask)trait;
 - (NSFont *)convertFont:(NSFont *)font toNotHaveTrait:(NSFontTraitMask)trait;
 

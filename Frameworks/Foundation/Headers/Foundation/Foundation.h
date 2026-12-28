@@ -60,7 +60,12 @@
 #import <CoreFoundation/CoreFoundation.h>
 #import <CoreServices/CoreServices.h> // This is actually imported by NSURLError.h
 
+#ifndef NS_ENUM
 #define NS_ENUM(_type, _name) enum _name:_type _name; enum _name : _type
+#endif
+#ifndef NS_OPTIONS
+#define NS_OPTIONS(_type, _name) _type _name; enum : _type
+#endif
 #define NS_UNAVAILABLE __attribute__((unavailable))
 
 #ifndef NS_SWIFT_NAME

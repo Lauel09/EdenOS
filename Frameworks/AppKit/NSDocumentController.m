@@ -532,8 +532,8 @@ static NSDocumentController *shared=nil;
 	[NSApp presentError:[self willPresentError:error] modalForWindow:window delegate:delegate didPresentSelector:selector contextInfo:info];
 }
 
--(int)runModalOpenPanel:(NSOpenPanel *)openPanel forTypes:(NSArray *)extensions {
-  int result = [openPanel runModalForDirectory:[self currentDirectory] file:nil types:extensions];
+-(NSInteger)runModalOpenPanel:(NSOpenPanel *)openPanel forTypes:(NSArray *)extensions {
+  NSInteger result = [openPanel runModalForDirectory:[self currentDirectory] file:nil types:extensions];
   if (result)
     [[NSUserDefaults standardUserDefaults] setObject:[openPanel directory] 
                                               forKey:@"NSNavLastRootDirectory"];
@@ -664,10 +664,10 @@ static NSDocumentController *shared=nil;
    return result;
 }
 
--(unsigned)maximumRecentDocumentCount {
+-(NSUInteger)maximumRecentDocumentCount {
    NSString *value=[[NSUserDefaults standardUserDefaults] stringForKey:@"NSRecentDocumentMaximum"];
    
-   return (value==nil)?10:[value intValue];
+   return (value==nil)?10:(NSUInteger)[value integerValue];
 }
 
 -(void)noteNewRecentDocumentURL:(NSURL *)url {

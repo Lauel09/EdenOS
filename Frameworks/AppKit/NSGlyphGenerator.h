@@ -25,6 +25,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 + sharedGlyphGenerator;
 
-- (void)generateGlyphsForGlyphStorage:(id<NSGlyphStorage>)glyphStorage desiredNumberOfCharacters:(unsigned)numberOfCharacters glyphIndex:(unsigned *)glyphIndex characterIndex:(unsigned *)characterIndex;
+- (void)generateGlyphsForGlyphStorage:(id<NSGlyphStorage>)glyphStorage desiredNumberOfCharacters:(NSUInteger)numberOfCharacters glyphIndex:(NSUInteger *)glyphIndex characterIndex:(NSUInteger *)characterIndex;
 
 @end

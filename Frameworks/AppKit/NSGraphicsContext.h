@@ -13,20 +13,20 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 @class CIContext;
 @class NSWindow, NSBitmapImageRep;
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSImageInterpolation) {
     NSImageInterpolationDefault = kCGInterpolationDefault,
     NSImageInterpolationNone = kCGInterpolationNone,
     NSImageInterpolationLow = kCGInterpolationLow,
     NSImageInterpolationHigh = kCGInterpolationHigh,
-} NSImageInterpolation;
+};
 
-typedef enum {
+typedef NS_ENUM(NSInteger, NSColorRenderingIntent) {
     NSColorRenderingIntentDefault = kCGRenderingIntentDefault,
     NSColorRenderingIntentAbsoluteColorimetric = kCGRenderingIntentAbsoluteColorimetric,
     NSColorRenderingIntentRelativeColorimetric = kCGRenderingIntentRelativeColorimetric,
     NSColorRenderingIntentPerceptual = kCGRenderingIntentPerceptual,
     NSColorRenderingIntentSaturation = kCGRenderingIntentSaturation,
-} NSColorRenderingIntent;
+};
 
 @interface NSGraphicsContext : NSObject {
     CGContextRef _graphicsPort;

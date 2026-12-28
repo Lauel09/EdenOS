@@ -66,14 +66,14 @@ static void randomBytes(unsigned char b[16]) {
     return self;
 }
 
-- (instancetype)initWithUUIDBytes:(const unsigned char *)bytes {
+- (instancetype)initWithUUIDBytes:(const unsigned char[16])bytes {
     if (bytes) memcpy(_storage, bytes, 16);
     else memset(_storage, 0, 16);
     object_setClass(self, [__NSConcreteUUID class]);
     return self;
 }
 
-- (void)getUUIDBytes:(unsigned char *)uuid {
+- (void)getUUIDBytes:(unsigned char[16])uuid {
     if (uuid) memcpy(uuid, _storage, 16);
 }
 

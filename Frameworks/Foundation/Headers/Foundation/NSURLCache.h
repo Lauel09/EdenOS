@@ -9,11 +9,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSCachedURLResponse, NSURLRequest, NSMutableDictionary, NSMutableArray;
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSURLCacheStoragePolicy) {
     NSURLCacheStorageAllowed,
     NSURLCacheStorageAllowedInMemoryOnly,
     NSURLCacheStorageNotAllowed,
-} NSURLCacheStoragePolicy;
+};
 
 @interface NSURLCache : NSObject {
     NSString *_path;

@@ -10,20 +10,20 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSLayoutManager, NSTextView;
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSLineSweepDirection) {
     NSLineSweepUp,
     NSLineSweepDown,
     NSLineSweepLeft,
     NSLineSweepRight,
-} NSLineSweepDirection;
+};
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSLineMovementDirection) {
     NSLineDoesntMove,
     NSLineMovesUp,
     NSLineMovesDown,
     NSLineMovesLeft,
     NSLineMovesRight,
-} NSLineMovementDirection;
+};
 
 @interface NSTextContainer : NSObject {
     NSSize _size;

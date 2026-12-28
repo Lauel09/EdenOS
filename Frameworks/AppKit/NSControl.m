@@ -113,7 +113,7 @@ static const NSEventMask kNSControlSupportedActionMask =
    return [_cell action];
 }
 
--(int)tag {
+-(NSInteger)tag {
    return _tag;
 }
 
@@ -202,7 +202,7 @@ static const NSEventMask kNSControlSupportedActionMask =
    return _cell;
 }
 
--(int)selectedTag {
+-(NSInteger)selectedTag {
    return [[self selectedCell] tag];
 }
 
@@ -220,7 +220,7 @@ static const NSEventMask kNSControlSupportedActionMask =
    [_cell setAction:action];
 }
 
--(void)setTag:(int)tag {
+-(void)setTag:(NSInteger)tag {
    _tag=tag;
 }
 
@@ -250,7 +250,7 @@ static const NSEventMask kNSControlSupportedActionMask =
    [self setNeedsDisplay:YES];
 }
 
--(void)setFloatingPointFormat:(BOOL)fpp left:(unsigned)left right:(unsigned)right {
+-(void)setFloatingPointFormat:(BOOL)fpp left:(NSUInteger)left right:(NSUInteger)right {
    [_cell setFloatingPointFormat:fpp left:left right:right];
 }
 

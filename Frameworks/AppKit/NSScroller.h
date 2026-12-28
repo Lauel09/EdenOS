@@ -11,7 +11,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 APPKIT_EXPORT NSString *const NSPreferredScrollerStyleDidChangeNotification;
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSScrollerPart) {
     NSScrollerNoPart = 0,
     NSScrollerIncrementLine,
     NSScrollerDecrementLine,
@@ -19,19 +19,19 @@ typedef enum {
     NSScrollerDecrementPage,
     NSScrollerKnob,
     NSScrollerKnobSlot
-} NSScrollerPart;
+};
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSScrollerArrow) {
     NSScrollerIncrementArrow,
     NSScrollerDecrementArrow
-} NSScrollerArrow;
+};
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSScrollArrowPosition) {
     NSScrollerArrowsMaxEnd = 0,
     NSScrollerArrowsMinEnd = 1,
     NSScrollerArrowsNone = 2,
     NSScrollerArrowsDefaultSetting = NSScrollerArrowsMaxEnd,
-} NSScrollArrowPosition;
+};
 
 enum {
     NSNoScrollerParts = 0,
@@ -49,7 +49,7 @@ typedef NSUInteger NSUsableScrollerParts;
     } sFlags;
 
     float _floatValue;
-    float _knobProportion;
+    CGFloat _knobProportion;
     NSScrollArrowPosition _arrowsPosition;
     NSControlSize _controlSize;
 
@@ -69,7 +69,7 @@ typedef NS_ENUM(NSInteger, NSScrollerKnobStyle) {
     NSScrollerKnobStyleLight = 2,
 };
 
-+ (float)scrollerWidth;
++ (CGFloat)scrollerWidth;
 + (CGFloat)scrollerWidthForControlSize:(NSControlSize)controlSize;
 + (CGFloat)scrollerWidthForControlSize:(NSControlSize)controlSize scrollerStyle:(NSScrollerStyle)scrollerStyle;
 + (NSScrollerStyle)preferredScrollerStyle;
@@ -80,12 +80,12 @@ typedef NS_ENUM(NSInteger, NSScrollerKnobStyle) {
 - (NSScrollerKnobStyle)knobStyle;
 - (void)setKnobStyle:(NSScrollerKnobStyle)newStyle;
 
-- (float)knobProportion;
+- (CGFloat)knobProportion;
 - (void)setKnobProportion:(CGFloat)proportion;
 - (NSScrollArrowPosition)arrowsPosition;
 - (NSControlSize)controlSize;
 
-- (void)setFloatValue:(float)zeroToOneValue knobProportion:(float)zeroToOneKnob;
+- (void)setFloatValue:(float)zeroToOneValue knobProportion:(CGFloat)zeroToOneKnob;
 - (void)setArrowsPosition:(NSScrollArrowPosition)position;
 - (void)setControlSize:(NSControlSize)value;
 

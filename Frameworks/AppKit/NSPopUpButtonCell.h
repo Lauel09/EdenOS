@@ -10,11 +10,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSMenuItem;
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSPopUpArrowPosition) {
     NSPopUpNoArrow = 0,
     NSPopUpArrowAtCenter = 1,
     NSPopUpArrowAtBottom = 2
-} NSPopUpArrowPosition;
+};
 
 @interface NSPopUpButtonCell : NSButtonCell {
     NSMenu *_menu;

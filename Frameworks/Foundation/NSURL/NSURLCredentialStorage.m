@@ -11,15 +11,6 @@
 #import <Foundation/NSString.h>
 #import <Security/Security.h>
 
-#ifndef NSURLCredentialPersistenceNone
-enum {
-    NSURLCredentialPersistenceNone = 0,
-    NSURLCredentialPersistenceForSession = 1,
-    NSURLCredentialPersistencePermanent = 2,
-    NSURLCredentialPersistenceSynchronizable = 3
-};
-#endif
-
 NSString * const NSURLCredentialStorageChangedNotification = @"NSURLCredentialStorageChangedNotification";
 
 static NSURLCredentialStorage *g_sharedCredStorage = nil;

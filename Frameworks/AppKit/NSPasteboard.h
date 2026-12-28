@@ -126,7 +126,7 @@ APPKIT_EXPORT NSPasteboardReadingOptionKey const NSPasteboardURLReadingFileURLsO
 
 - (NSString *)name;
 - (void)releaseGlobally;
-- (int)changeCount;
+- (NSInteger)changeCount;
 - (NSInteger)clearContents;
 
 - (NSArray *)types;
@@ -137,8 +137,8 @@ APPKIT_EXPORT NSPasteboardReadingOptionKey const NSPasteboardURLReadingFileURLsO
 - (NSString *)stringForType:(NSString *)type;
 - propertyListForType:(NSString *)type;
 
-- (int)declareTypes:(NSArray *)types owner:owner;
-- (int)addTypes:(NSArray *)types owner:(id)owner;
+- (NSInteger)declareTypes:(NSArray *)types owner:owner;
+- (NSInteger)addTypes:(NSArray *)types owner:(id)owner;
 
 - (BOOL)setData:(NSData *)data forType:(NSString *)type;
 - (BOOL)setString:(NSString *)string forType:(NSString *)type;

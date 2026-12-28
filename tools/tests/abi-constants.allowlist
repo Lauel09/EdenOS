@@ -1,0 +1,6 @@
+# Allowlist for tools/tests/abi_parity_audit.py (--mode constants).
+# Format: <SymbolName> # <one-line reason>
+# Every exception MUST have a one-line reason explaining why it intentionally
+# differs from the host macOS runtime.
+
+NSAppKitVersionNumber # Varies on every macOS release; EdenOS intentionally targets AppKit 2575.60 (macOS 15)
