@@ -11,7 +11,6 @@
 #include <Block.h>
 
 #include <openssl/ssl.h>
-#include <openssl/rand.h>
 #include <ngtcp2/ngtcp2.h>
 #include <ngtcp2/ngtcp2_crypto.h>
 #include <ngtcp2/ngtcp2_crypto_ossl.h>
@@ -80,17 +79,15 @@ static ngtcp2_conn *_quic_get_conn(ngtcp2_crypto_conn_ref *ref) {
 
 static void _quic_rand_cb(uint8_t *dest, size_t destlen, const ngtcp2_rand_ctx *rand_ctx) {
     (void)rand_ctx;
-    if (RAND_bytes(dest, (int)destlen) != 1) {
-        for (size_t i = 0; i < destlen; i++) dest[i] = (uint8_t)(i * 31 + 7);
-    }
+    arc4random_buf(dest, destlen);
 }
 
 static int _quic_get_new_cid_cb(ngtcp2_conn *conn, ngtcp2_cid *cid, uint8_t *token,
     size_t cidlen, void *user_data) {
     (void)conn; (void)user_data;
-    if (RAND_bytes(cid->data, (int)cidlen) != 1) return NGTCP2_ERR_CALLBACK_FAILURE;
+    arc4random_buf(cid->data, cidlen);
     cid->datalen = cidlen;
-    if (RAND_bytes(token, NGTCP2_STATELESS_RESET_TOKENLEN) != 1) return NGTCP2_ERR_CALLBACK_FAILURE;
+    arc4random_buf(token, NGTCP2_STATELESS_RESET_TOKENLEN);
     return 0;
 }
 
@@ -379,8 +376,8 @@ nw_quic_session_t *_nw_quic_client_create(int udp_fd,
     ngtcp2_cid dcid, scid;
     dcid.datalen = 16;
     scid.datalen = 16;
-    RAND_bytes(dcid.data, 16);
-    RAND_bytes(scid.data, 16);
+    arc4random_buf(dcid.data, 16);
+    arc4random_buf(scid.data, 16);
     qs->scid = scid;
 
     ngtcp2_callbacks cbs = {0};
@@ -485,7 +482,7 @@ nw_quic_session_t *_nw_quic_server_accept(int udp_fd,
 
     ngtcp2_cid scid;
     scid.datalen = 16;
-    RAND_bytes(scid.data, 16);
+    arc4random_buf(scid.data, 16);
     qs->scid = scid;
 
     ngtcp2_callbacks cbs = {0};
@@ -512,7 +509,7 @@ nw_quic_session_t *_nw_quic_server_accept(int udp_fd,
     _quic_fill_transport_params(&tp, quic_opts);
     tp.original_dcid = hd.dcid;
     tp.original_dcid_present = 1;
-    RAND_bytes(tp.stateless_reset_token, sizeof(tp.stateless_reset_token));
+    arc4random_buf(tp.stateless_reset_token, sizeof(tp.stateless_reset_token));
     tp.stateless_reset_token_present = 1;
 
     ngtcp2_path path = {
