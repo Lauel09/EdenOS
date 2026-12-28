@@ -82,6 +82,7 @@ static BOOL _edenSwitchIsDarkAppearance(void) {
 - (void)performClick:(id)sender {
     if (![self isEnabled])
         return;
+    [[self retain] autorelease];
     [self setState:(_state == NSOnState) ? NSOffState : NSOnState];
     [self sendAction:[self action] to:[self target]];
 }
@@ -90,6 +91,7 @@ static BOOL _edenSwitchIsDarkAppearance(void) {
     if (![self isEnabled])
         return;
 
+    [[self retain] autorelease];
     _isHighlighted = YES;
     [self setNeedsDisplay:YES];
 

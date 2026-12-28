@@ -1741,14 +1741,39 @@ static void O2BlitCachedGlyph(O2Surface *surface,O2ClipMask *clipMask,int vpx,in
                               const O2GlyphSnapshot *g,int dstX0,int dstY0,
                               uint32_t fgR8,uint32_t fgG8,uint32_t fgB8,uint32_t fgA255,
                               uint32_t globalAlpha255) {
-   if(g->width<=0 || g->rows<=0 || g->buffer==NULL)
+   if(surface==NULL || g->width<=0 || g->rows<=0 || g->buffer==NULL)
     return;
-   int xMin=MAX(vpx,dstX0);
-   int yMin=MAX(vpy,dstY0);
-   int xMax=MIN(vpx+vpw,dstX0+g->width);
-   int yMax=MIN(vpy+vph,dstY0+g->rows);
-   if(xMin>=xMax || yMin>=yMax)
+   /* Clip the destination to both the device viewport and the backing surface.
+    * A viewport or clip state retained across a window resize can be larger
+    * than the new surface; the BGRA fast path below writes straight through
+    * the surface read pointer, so an unclamped span would run past the
+    * allocation and corrupt adjacent heap memory. */
+   int surfW=(int)O2ImageGetWidth(surface);
+   int surfH=(int)O2ImageGetHeight(surface);
+   if(surfW<=0 || surfH<=0)
     return;
+   int64_t vx0=(vpx>0)?(int64_t)vpx:0;
+   int64_t vy0=(vpy>0)?(int64_t)vpy:0;
+   int64_t vx1=(int64_t)vpx+(int64_t)vpw;
+   int64_t vy1=(int64_t)vpy+(int64_t)vph;
+   if(vx1>(int64_t)surfW) vx1=(int64_t)surfW;
+   if(vy1>(int64_t)surfH) vy1=(int64_t)surfH;
+   if(vx0>=vx1 || vy0>=vy1)
+    return;
+   int64_t gx0=(int64_t)dstX0;
+   int64_t gy0=(int64_t)dstY0;
+   int64_t gx1=gx0+(int64_t)g->width;
+   int64_t gy1=gy0+(int64_t)g->rows;
+   int64_t xMin64=MAX(vx0,gx0);
+   int64_t yMin64=MAX(vy0,gy0);
+   int64_t xMax64=MIN(vx1,gx1);
+   int64_t yMax64=MIN(vy1,gy1);
+   if(xMin64>=xMax64 || yMin64>=yMax64)
+    return;
+   int xMin=(int)xMin64;
+   int yMin=(int)yMin64;
+   int xMax=(int)xMax64;
+   int yMax=(int)yMax64;
 
    O2argb8u tmpRow[O2_SPAN_CHUNK];
    uint8_t  maskRow[O2_SPAN_CHUNK];

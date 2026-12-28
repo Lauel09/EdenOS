@@ -780,6 +780,10 @@ static NSArray<NSString *> *SSWrapTileTitle(NSString *title, NSDictionary *attrs
 
 - (void)mouseDown:(NSEvent *)event {
     (void)event;
+    /* The action can trigger a synchronous pane rebuild that removes and
+     * releases this view; keep it alive for the rest of mouseDown:. */
+    __attribute__((objc_precise_lifetime)) __typeof(self) keepAlive = self;
+    (void)keepAlive;
     id target = self.target;
     SEL action = self.action;
     if (target && action) {
