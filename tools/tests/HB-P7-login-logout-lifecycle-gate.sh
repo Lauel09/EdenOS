@@ -47,6 +47,7 @@ SYSROOT_AMD64="${GATE_SYSROOT_AMD64:-$BUILD/sysroot-amd64}"
 FW_ARM64="${LADDER_FW:-/opt/homebrew/share/qemu/edk2-aarch64-code.fd}"
 FW_AMD64="${OVMF_CODE:-/opt/homebrew/share/qemu/edk2-x86_64-code.fd}"
 PROBE_SRC="$ROOT/tools/tests/HB-P7-login-logout-lifecycle-probe.c"
+QUIT_AGENT_SRC="$ROOT/tools/tests/HB-P7-quit-agent.m"
 SMP="${P7_SMP:-3}"
 ARM64_TIMEOUT="${P7_ARM64_TIMEOUT:-900}"
 AMD64_TIMEOUT="${P7_AMD64_TIMEOUT:-1800}"
@@ -162,6 +163,30 @@ build_and_stage_arch() {
         "$PROBE_SRC" -lSystem \
         -o "$sysroot/usr/local/bin/HB-P7-login-logout-lifecycle-probe"
     chmod 0755 "$sysroot/usr/local/bin/HB-P7-login-logout-lifecycle-probe"
+
+    mkdir -p "$sysroot/Applications/P7QuitAgent.app/Contents/MacOS"
+    "$objprefix/tools/clang-$arch_tag" \
+        --sysroot="$sdkroot" -mmacosx-version-min=10.15 \
+        -fobjc-arc -O2 -Wall -Wextra -Wno-nullability-completeness \
+        -Wno-missing-method-return-type -Wno-deprecated-declarations -Wno-ignored-pragmas \
+        -fuse-ld="$TC/ld64.lld" -L"$sdkroot/usr/lib/system" \
+        -F"$sysroot/System/Library/Frameworks" \
+        -F"$sysroot/System/Library/PrivateFrameworks" \
+        "$QUIT_AGENT_SRC" -framework AppKit -framework Foundation -framework CoreFoundation \
+        -lobjc -lSystem -o "$sysroot/Applications/P7QuitAgent.app/Contents/MacOS/P7QuitAgent"
+    chmod 0755 "$sysroot/Applications/P7QuitAgent.app/Contents/MacOS/P7QuitAgent"
+    cat > "$sysroot/Applications/P7QuitAgent.app/Contents/Info.plist" <<'PLIST_EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>P7QuitAgent</string>
+<key>CFBundleIdentifier</key><string>com.eden.p7t10.quitagent</string>
+<key>CFBundleName</key><string>P7QuitAgent</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleVersion</key><string>1.0</string>
+<key>LSMinimumSystemVersion</key><string>10.15</string>
+</dict></plist>
+PLIST_EOF
 
     # Build deterministic 1x vs 2x HiDPI text-centering & status-redraw check
     cat > "$objprefix/lw_render_check.c" <<'RENDER_CHECK_EOF'
@@ -371,7 +396,7 @@ NOTIFY_HELPER_EOF
 
     # Verify lipo -archs & otool -L isolation (zero /opt/homebrew or /usr/local)
     local fails=0
-    for f in System/Library/CoreServices/loginwindow usr/local/bin/loginwindow usr/local/bin/HB-P7-login-logout-lifecycle-probe usr/local/bin/HB-P7-login-render-check usr/local/bin/HB-P7-notify-lock-helper; do
+    for f in System/Library/CoreServices/loginwindow usr/local/bin/loginwindow usr/local/bin/HB-P7-login-logout-lifecycle-probe Applications/P7QuitAgent.app/Contents/MacOS/P7QuitAgent usr/local/bin/HB-P7-login-render-check usr/local/bin/HB-P7-notify-lock-helper; do
         local got
         got=$(lipo -archs "$sysroot/$f")
         if [ "$got" = "$expected_arch" ]; then
@@ -731,16 +756,44 @@ else
 fi
 
 # ------------------------------------------------------------------
-# d. LOGOUT_ZERO_ZOMBIES
+# c3. #166 quit flow: fork+exec SIGTERM, GUI-only quit wait, socket
+#     cancel auth, NSTerminateLater yes/no, background cleanup.
+# ------------------------------------------------------------------
+/bin/sh /usr/local/bin/HB-P7-quit-tests.sh || true
+
+# ------------------------------------------------------------------
+# d. LOGOUT_ZERO_ZOMBIES (also triggers NSTerminateLater + YES)
 # ------------------------------------------------------------------
 LOGOUT_OK=0
 LOGOUT_MS=99999
 ZOMBIE_CNT=99
 ORPHAN_CNT=99
+LATER_YES_OK=0
+LATER_YES_MID=""
+LATER_YES_FINAL=""
+LATER_YES_APP=""
 if [ "\$C1_OK" -eq 1 ]; then
+    if [ -f /tmp/p7t10-later-yes.ready ]; then
+        LATER_YES_APP=\$(sed -n 's/.*pid=\([0-9]*\).*/\1/p' /tmp/p7t10-later-yes.ready 2>/dev/null | head -n 1)
+    fi
     T0=\$(\$PROBE --now-ms)
     OREP=\$(\$PROBE --cmd LOGOUT 2>&1 || true)
     echo "LOGOUT-REPLY: \$OREP"
+    if [ -n "\$LATER_YES_APP" ]; then
+        i=0
+        while [ \$i -lt 150 ]; do
+            grep -q "LATER-REQUESTED" /tmp/p7t10-later-yes.result 2>/dev/null && break
+            sleep 0.05 2>/dev/null || sleep 1
+            i=\$((i + 1))
+        done
+        LATER_YES_MID=\$(\$PROBE --cmd STATUS 2>/dev/null || true)
+        i=0
+        while [ \$i -lt 200 ]; do
+            grep -q "LATER-YES-REPLY" /tmp/p7t10-later-yes.result 2>/dev/null && break
+            sleep 0.05 2>/dev/null || sleep 1
+            i=\$((i + 1))
+        done
+    fi
     i=0
     while [ \$i -lt 600 ]; do
         ST=\$(\$PROBE --cmd STATUS 2>/dev/null || true)
@@ -778,6 +831,22 @@ if [ "\$LOGOUT_OK" -eq 1 ]; then
     echo "P7T10-CHECK-LOGOUT_ZERO_ZOMBIES=PASS logout_ms=\$LOGOUT_MS orphans=\$ORPHAN_CNT zombies=\$ZOMBIE_CNT"
 else
     echo "P7T10-CHECK-LOGOUT_ZERO_ZOMBIES=FAIL logout_ms=\$LOGOUT_MS orphans=\$ORPHAN_CNT zombies=\$ZOMBIE_CNT"
+fi
+
+if [ -n "\$LATER_YES_APP" ]; then
+    LATER_YES_GONE=1
+    kill -0 "\$LATER_YES_APP" 2>/dev/null && LATER_YES_GONE=0
+    if echo "\$LATER_YES_MID" | grep -q "state=SESSION" && \
+       echo "\$LATER_YES_MID" | grep -q "pending=logout" && \
+       grep -q "LATER-YES-REPLY" /tmp/p7t10-later-yes.result 2>/dev/null && \
+       echo "\$ST" | grep -q "state=LOGIN" && [ "\$LATER_YES_GONE" -eq 1 ]; then
+        LATER_YES_OK=1
+    fi
+fi
+if [ "\$LATER_YES_OK" -eq 1 ]; then
+    echo "P7T10-CHECK-QUIT_LATER_YES=PASS app=\$LATER_YES_APP"
+else
+    echo "P7T10-CHECK-QUIT_LATER_YES=FAIL mid=\$LATER_YES_MID final_state=\$ST app=\${LATER_YES_APP:-none} gone=\${LATER_YES_GONE:-none} result=\$(tr '\n' '|' < /tmp/p7t10-later-yes.result 2>/dev/null || true)"
 fi
 
 # ------------------------------------------------------------------
@@ -835,10 +904,37 @@ fi
 echo "P7T10-PROBE-DONE"
 
 # ------------------------------------------------------------------
-# h. #166 RESTART: the logged-in desktop user requests a restart. QEMU
-#    must reset and boot back to the login screen, where the host script
-#    runs HB-P7-restart-postcheck.sh (login check + clean shutdown).
+# h. #166 RESTART: the logged-in desktop user requests a restart with a
+#    background process that ignores SIGTERM. QEMU must reset and boot back
+#    to the login screen, where the host script runs
+#    HB-P7-restart-postcheck.sh (login check + clean shutdown).
 # ------------------------------------------------------------------
+rm -f /tmp/p7t10-ignore-term.ready
+cat > /tmp/p7t10-ignore-term.plist <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>com.eden.p7t10.ignoreterm</string>
+<key>ProgramArguments</key><array>
+<string>/usr/local/bin/HB-P7-login-logout-lifecycle-probe</string>
+<string>--ignore-term-agent</string>
+<string>/tmp/p7t10-ignore-term.ready</string>
+</array><key>RunAtLoad</key><true/>
+</dict></plist>
+PLIST
+/bin/launchctl bootstrap gui/501 /tmp/p7t10-ignore-term.plist >/dev/null 2>&1 || true
+i=0
+while [ \$i -lt 100 ]; do
+    [ -s /tmp/p7t10-ignore-term.ready ] && break
+    sleep 0.1 2>/dev/null || sleep 1
+    i=\$((i + 1))
+done
+IGN_PID=\$(sed -n 's/.*pid=\([0-9]*\).*/\1/p' /tmp/p7t10-ignore-term.ready 2>/dev/null | head -n 1)
+if [ -n "\$IGN_PID" ] && kill -0 "\$IGN_PID" 2>/dev/null; then
+    echo "P7T10-BG-IGNORE-TERM-READY pid=\$IGN_PID uid=\$(sed -n 's/.*uid=\([0-9]*\).*/\1/p' /tmp/p7t10-ignore-term.ready 2>/dev/null)"
+else
+    echo "P7T10-BG-IGNORE-TERM-READY-FAIL"
+fi
 echo "P7T10-RESTART-REQUESTED"
 RREP=\$(\$PROBE --as-uid 501 --cmd RESTART 2>&1 || true)
 echo "RESTART-REPLY: \$RREP"
@@ -855,6 +951,222 @@ while [ \$i -lt 120 ]; do
 done
 EOF
     chmod 0755 "$sysroot/usr/local/bin/HB-P7-login-logout-lifecycle-guest.sh"
+
+    cat > "$sysroot/usr/local/bin/HB-P7-quit-tests.sh" <<'QUIT_TEST_EOF'
+#!/bin/sh
+set -u
+PROBE=/usr/local/bin/HB-P7-login-logout-lifecycle-probe
+AGENT=/Applications/P7QuitAgent.app/Contents/MacOS/P7QuitAgent
+BG_READY=/tmp/p7t10-quit-bg.ready
+BG_PID=""
+
+wait_for_file() { # FILE [MAX_TENTHS]
+    f="$1"; n="${2:-100}"; i=0
+    while [ "$i" -lt "$n" ]; do
+        [ -s "$f" ] && return 0
+        sleep 0.1 2>/dev/null || sleep 1
+        i=$((i + 1))
+    done
+    return 1
+}
+
+wait_for_grep() { # FILE PATTERN MAX_TENTHS
+    f="$1"; pat="$2"; n="${3:-150}"; i=0
+    while [ "$i" -lt "$n" ]; do
+        [ -f "$f" ] && grep -q "$pat" "$f" 2>/dev/null && return 0
+        sleep 0.1 2>/dev/null || sleep 1
+        i=$((i + 1))
+    done
+    return 1
+}
+
+pid_alive() {
+    [ -n "${1:-}" ] && [ "$1" -gt 1 ] 2>/dev/null && kill -0 "$1" 2>/dev/null
+}
+
+wait_dead() { # PID MAX_TENTHS
+    p="$1"; n="${2:-60}"; i=0
+    while [ "$i" -lt "$n" ]; do
+        pid_alive "$p" || return 0
+        sleep 0.05 2>/dev/null || sleep 1
+        i=$((i + 1))
+    done
+    return 1
+}
+
+launch_uid501() { # LABEL COMMAND [ARGS...]
+    label="$1"; shift
+    plist="/tmp/p7t10-$label.plist"
+    {
+        echo '<?xml version="1.0" encoding="UTF-8"?>'
+        echo '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">'
+        echo '<plist version="1.0"><dict>'
+        echo "<key>Label</key><string>com.eden.p7t10.$label</string>"
+        echo '<key>ProgramArguments</key><array>'
+        for a in "$@"; do echo "<string>$a</string>"; done
+        echo '</array><key>RunAtLoad</key><true/>'
+        echo '</dict></plist>'
+    } > "$plist"
+    /bin/launchctl bootstrap gui/501 "$plist" >/dev/null 2>&1 || true
+}
+
+pid_from_file() { # FILE KEY
+    sed -n "s/.*$2=\([0-9]*\).*/\1/p" "$1" 2>/dev/null | head -n 1
+}
+
+wait_pending_none_session() { # MAX_TENTHS
+    n="${1:-100}"; i=0
+    while [ "$i" -lt "$n" ]; do
+        st=$($PROBE --cmd STATUS 2>/dev/null || true)
+        if echo "$st" | grep -q "state=SESSION" && echo "$st" | grep -q "pending=none"; then
+            LAST_ST="$st"; return 0
+        fi
+        sleep 0.1 2>/dev/null || sleep 1
+        i=$((i + 1))
+    done
+    LAST_ST="${st:-}"
+    return 1
+}
+
+cleanup_app() { # PID
+    p="${1:-}"
+    [ -n "$p" ] && kill -KILL "$p" 2>/dev/null || true
+    [ -n "$p" ] && wait_dead "$p" 60 || true
+}
+
+# Start a normal background process: it catches SIGTERM and exits on it.
+rm -f "$BG_READY"
+launch_uid501 quit-bg "$PROBE" --user-agent "$BG_READY"
+if wait_for_file "$BG_READY" 100; then
+    BG_PID=$(pid_from_file "$BG_READY" pid)
+else
+    echo "P7T10-QUIT-BG-READY-FAIL"
+fi
+echo "QUIT-BG-PID=${BG_PID:-none}"
+
+# 1) SIGTERM handler installed by NSApplication is reset on fork+exec.
+rm -f /tmp/p7t10-fork.ready /tmp/p7t10-fork.result
+launch_uid501 quit-fork "$AGENT" --mode spawn-child --ready /tmp/p7t10-fork.ready --result /tmp/p7t10-fork.result
+wait_for_file /tmp/p7t10-fork.result 100
+FORK_APP=$(pid_from_file /tmp/p7t10-fork.result app)
+FORK_CHILD=$(pid_from_file /tmp/p7t10-fork.result child)
+FORK_OK=0
+if pid_alive "$FORK_APP" && pid_alive "$FORK_CHILD"; then
+    kill -TERM "$FORK_CHILD" 2>/dev/null || true
+    if wait_dead "$FORK_CHILD" 30 && pid_alive "$FORK_APP"; then
+        FORK_OK=1
+    fi
+fi
+if [ "$FORK_OK" -eq 1 ]; then
+    echo "P7T10-CHECK-QUIT_FORK_EXEC_KILL=PASS app=$FORK_APP child=$FORK_CHILD"
+else
+    echo "P7T10-CHECK-QUIT_FORK_EXEC_KILL=FAIL app=${FORK_APP:-none} child=${FORK_CHILD:-none}"
+fi
+cleanup_app "$FORK_APP"
+
+# 2) Cancel over the control socket: background process must remain running.
+rm -f /tmp/p7t10-cancel.ready /tmp/p7t10-cancel.result
+launch_uid501 quit-cancel "$AGENT" --mode cancel --result /tmp/p7t10-cancel.result --ready /tmp/p7t10-cancel.ready
+wait_for_file /tmp/p7t10-cancel.ready 100
+CANCEL_APP=$(pid_from_file /tmp/p7t10-cancel.ready pid)
+CREP=$($PROBE --as-uid 501 --cmd LOGOUT 2>&1 || true)
+wait_for_grep /tmp/p7t10-cancel.result "CANCEL-REQUESTED" 150
+wait_pending_none_session 100
+CANCEL_ST="${LAST_ST:-}"
+CANCEL_APP_ALIVE=0; pid_alive "$CANCEL_APP" && CANCEL_APP_ALIVE=1
+CANCEL_BG_ALIVE=0; pid_alive "$BG_PID" && CANCEL_BG_ALIVE=1
+if echo "$CREP" | grep -q "OK logging_out" && \
+   grep -q "CANCEL-REQUESTED" /tmp/p7t10-cancel.result 2>/dev/null && \
+   [ "$CANCEL_APP_ALIVE" -eq 1 ] && [ "$CANCEL_BG_ALIVE" -eq 1 ] && \
+   echo "$CANCEL_ST" | grep -q "state=SESSION" && echo "$CANCEL_ST" | grep -q "pending=none"; then
+    echo "P7T10-CHECK-QUIT_CANCEL_KEEPS_BACKGROUND=PASS app=$CANCEL_APP bg=$BG_PID"
+else
+    echo "P7T10-CHECK-QUIT_CANCEL_KEEPS_BACKGROUND=FAIL rep=$CREP app_alive=$CANCEL_APP_ALIVE bg_alive=$CANCEL_BG_ALIVE st=$CANCEL_ST"
+fi
+cleanup_app "$CANCEL_APP"
+
+# 3) Second user and a non-asked session process cannot cancel.
+rm -f /tmp/p7t10-authz.ready /tmp/p7t10-authz.result
+launch_uid501 quit-authz "$AGENT" --mode cancel --delay-ms 3000 --result /tmp/p7t10-authz.result --ready /tmp/p7t10-authz.ready
+wait_for_file /tmp/p7t10-authz.ready 100
+AUTHZ_APP=$(pid_from_file /tmp/p7t10-authz.ready pid)
+AREP=$($PROBE --as-uid 501 --cmd LOGOUT 2>&1 || true)
+wait_for_grep /tmp/p7t10-authz.result "CANCEL-REQUESTED" 150
+ST_MID=$($PROBE --cmd STATUS 2>/dev/null || true)
+DENY2_REP=$($PROBE --as-uid 502 --cmd QUITCANCEL 2>&1 || true)
+NOTASK_REP=$($PROBE --as-uid 501 --cmd QUITCANCEL 2>&1 || true)
+ST_AFTER_DENY=$($PROBE --cmd STATUS 2>/dev/null || true)
+wait_for_grep /tmp/p7t10-authz.result "CANCEL-REPLIED" 120
+wait_pending_none_session 120
+AUTHZ_ST="${LAST_ST:-}"
+AUTHZ_BG_ALIVE=0; pid_alive "$BG_PID" && AUTHZ_BG_ALIVE=1
+if echo "$AREP" | grep -q "OK logging_out" && \
+   echo "$ST_MID" | grep -q "pending=logout" && echo "$ST_MID" | grep -q "state=SESSION" && \
+   echo "$DENY2_REP" | grep -q "ERR unauthorized" && \
+   echo "$NOTASK_REP" | grep -q "ERR not_asked" && \
+   echo "$ST_AFTER_DENY" | grep -q "pending=logout" && echo "$ST_AFTER_DENY" | grep -q "state=SESSION" && \
+   echo "$AUTHZ_ST" | grep -q "state=SESSION" && echo "$AUTHZ_ST" | grep -q "pending=none" && \
+   [ "$AUTHZ_BG_ALIVE" -eq 1 ]; then
+    echo "P7T10-CHECK-QUIT_SECOND_USER_CANCEL_DENIED=PASS deny2=$DENY2_REP notasked=$NOTASK_REP"
+else
+    echo "P7T10-CHECK-QUIT_SECOND_USER_CANCEL_DENIED=FAIL mid=$ST_MID deny2=$DENY2_REP notasked=$NOTASK_REP after=$ST_AFTER_DENY final=$AUTHZ_ST bg_alive=$AUTHZ_BG_ALIVE"
+fi
+cleanup_app "$AUTHZ_APP"
+
+# 4) NSTerminateLater waits for replyToApplicationShouldTerminate:NO.
+rm -f /tmp/p7t10-later-no.ready /tmp/p7t10-later-no.result
+launch_uid501 quit-later-no "$AGENT" --mode later-no --delay-ms 2000 --result /tmp/p7t10-later-no.result --ready /tmp/p7t10-later-no.ready
+wait_for_file /tmp/p7t10-later-no.ready 100
+LNO_APP=$(pid_from_file /tmp/p7t10-later-no.ready pid)
+LREP=$($PROBE --as-uid 501 --cmd LOGOUT 2>&1 || true)
+wait_for_grep /tmp/p7t10-later-no.result "LATER-REQUESTED" 150
+ST_LNO_MID=$($PROBE --cmd STATUS 2>/dev/null || true)
+wait_for_grep /tmp/p7t10-later-no.result "LATER-NO-REPLY" 150
+wait_pending_none_session 120
+LNO_ST="${LAST_ST:-}"
+LNO_APP_ALIVE=0; pid_alive "$LNO_APP" && LNO_APP_ALIVE=1
+LNO_BG_ALIVE=0; pid_alive "$BG_PID" && LNO_BG_ALIVE=1
+if echo "$LREP" | grep -q "OK logging_out" && \
+   echo "$ST_LNO_MID" | grep -q "pending=logout" && echo "$ST_LNO_MID" | grep -q "state=SESSION" && \
+   grep -q "LATER-NO-REPLY" /tmp/p7t10-later-no.result 2>/dev/null && \
+   echo "$LNO_ST" | grep -q "state=SESSION" && echo "$LNO_ST" | grep -q "pending=none" && \
+   [ "$LNO_APP_ALIVE" -eq 1 ] && [ "$LNO_BG_ALIVE" -eq 1 ]; then
+    echo "P7T10-CHECK-QUIT_LATER_NO=PASS app=$LNO_APP bg=$BG_PID"
+else
+    echo "P7T10-CHECK-QUIT_LATER_NO=FAIL mid=$ST_LNO_MID final=$LNO_ST app_alive=$LNO_APP_ALIVE bg_alive=$LNO_BG_ALIVE"
+fi
+cleanup_app "$LNO_APP"
+
+# 5) An app-installed SIGTERM handler is preserved; dispatch source still runs.
+rm -f /tmp/p7t10-custom.ready /tmp/p7t10-custom.result
+launch_uid501 quit-custom "$AGENT" --mode preserve-handler --result /tmp/p7t10-custom.result --ready /tmp/p7t10-custom.ready
+wait_for_file /tmp/p7t10-custom.ready 100
+CUST_APP=$(pid_from_file /tmp/p7t10-custom.ready pid)
+kill -TERM "$CUST_APP" 2>/dev/null || true
+wait_for_grep /tmp/p7t10-custom.result "CANCEL-REQUESTED" 100
+sleep 0.2 2>/dev/null || sleep 1
+CUST_OK=0
+if grep -q "CUSTOM-SIGTERM" /tmp/p7t10-custom.result 2>/dev/null && \
+   grep -q "CANCEL-REQUESTED" /tmp/p7t10-custom.result 2>/dev/null && pid_alive "$CUST_APP"; then
+    CUST_OK=1
+fi
+if [ "$CUST_OK" -eq 1 ]; then
+    echo "P7T10-CHECK-QUIT_PRESERVE_HANDLER=PASS app=$CUST_APP"
+else
+    echo "P7T10-CHECK-QUIT_PRESERVE_HANDLER=FAIL result=$(tr '\n' '|' < /tmp/p7t10-custom.result 2>/dev/null || true)"
+fi
+cleanup_app "$CUST_APP"
+
+# 6) NSTerminateLater + YES is triggered by the main logout test.
+rm -f /tmp/p7t10-later-yes.ready /tmp/p7t10-later-yes.result
+launch_uid501 quit-later-yes "$AGENT" --mode later-yes --delay-ms 1500 --result /tmp/p7t10-later-yes.result --ready /tmp/p7t10-later-yes.ready
+if wait_for_file /tmp/p7t10-later-yes.ready 100; then
+    echo "QUIT-LATER-YES-READY pid=$(pid_from_file /tmp/p7t10-later-yes.ready pid)"
+else
+    echo "QUIT-LATER-YES-READY-FAIL"
+fi
+QUIT_TEST_EOF
+    chmod 0755 "$sysroot/usr/local/bin/HB-P7-quit-tests.sh"
 
     cat > "$sysroot/usr/local/bin/HB-P7-restart-postcheck.sh" <<'POSTCHECK_EOF'
 #!/bin/sh
@@ -1159,6 +1471,9 @@ run_arch() {
                CONTROL_AUTH_NOSESSION_RESTART CONTROL_AUTH_NOSESSION_SHUTDOWN \
                CONTROL_AUTH_UID501_ALLOWED \
                LOCK_AND_UNLOCK LOCK_SHIELDS_SYSTEMUISERVER NOTIFY_LOCK_AND_UNLOCK \
+               QUIT_FORK_EXEC_KILL QUIT_CANCEL_KEEPS_BACKGROUND \
+               QUIT_SECOND_USER_CANCEL_DENIED QUIT_LATER_NO QUIT_LATER_YES \
+               QUIT_PRESERVE_HANDLER \
                LOGOUT_ZERO_ZOMBIES LOGIN_CYCLE_2 HIDPI_RENDER_AND_STATUS_REDRAW \
                RESTART_REQUEST_UID501 RESTART_RETURNS_TO_LOGIN RESTART_SESSION_RECOVERS; do
         local line
@@ -1170,6 +1485,16 @@ run_arch() {
             fails=$((fails + 1))
         fi
     done
+
+    if grep -aq "P7T10-BG-IGNORE-TERM-READY pid=" "$ser" 2>/dev/null && \
+       ! grep -aq "quit request timed out" "$ser" 2>/dev/null && \
+       grep -aq "P7T10-CHECK-RESTART_RETURNS_TO_LOGIN=PASS" "$ser" 2>/dev/null && \
+       grep -aq "P7T10-CHECK-RESTART_SESSION_RECOVERS=PASS" "$ser" 2>/dev/null; then
+        printf "  PASS  [%s] QUIT_BG_IGNORE_TERM_RESTART\n" "$arch_tag"
+    else
+        printf "  FAIL  [%s] QUIT_BG_IGNORE_TERM_RESTART\n" "$arch_tag"
+        fails=$((fails + 1))
+    fi
 
     local ready_lines ready_bad
     ready_lines=$(grep -a "LOGINWINDOW: desktop session ready" "$ser" 2>/dev/null | tr -d '\r' || true)

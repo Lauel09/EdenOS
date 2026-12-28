@@ -39,6 +39,8 @@
 #include <spawn.h>
 #include <signal.h>
 #include <pthread.h>
+#include <limits.h>
+#include <dlfcn.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <sys/sysctl.h>
@@ -72,7 +74,6 @@ extern void _os_log_error(void *dso, eden_os_log_t log, const char *fmt, ...);
 #define LW_LOG_ERROR(fmt, ...) _os_log_error(NULL, g_oslog, (fmt), ##__VA_ARGS__)
 
 #define LW_CTRL_SOCK_PATH "/var/run/eden-loginwindow.sock"
-#define LW_QUIT_CANCEL_FILE "/tmp/eden-session-quit-cancel"
 #define LW_LOCK_NOTIFY_NAME "org.edenos.loginwindow.lockScreen"
 #define LW_EDEN_AUTH_BIN "/usr/libexec/eden-auth"
 #define LW_LAUNCHCTL_BIN "/bin/launchctl"
@@ -106,11 +107,14 @@ typedef enum {
     LW_CMD_LOCK,
     LW_CMD_LOGOUT,
     LW_CMD_RESTART,
-    LW_CMD_SHUTDOWN
+    LW_CMD_SHUTDOWN,
+    LW_CMD_QUITCANCEL
 } lw_cmd_type_t;
 
 typedef struct lw_cmd_req {
     lw_cmd_type_t type;
+    pid_t peer_pid;
+    uid_t peer_uid;
     char arg[128];
     int done;
     int orphaned;
@@ -136,6 +140,7 @@ static long g_last_logout_ms = -1;
 static pid_t g_dock_pid = -1;
 static pid_t g_sui_pid = -1;
 static pid_t g_term_pid = -1;
+static lw_action_t g_pending_action = LW_ACTION_NONE;
 
 /* Command queue & main-loop wakeup */
 static pthread_mutex_t g_cmd_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -223,6 +228,25 @@ static void lw_set_state(lw_state_t st) {
     pthread_mutex_unlock(&g_state_mu);
 }
 
+static const char *lw_action_name(lw_action_t action) {
+    switch (action) {
+    case LW_ACTION_LOGOUT:
+        return "logout";
+    case LW_ACTION_RESTART:
+        return "restart";
+    case LW_ACTION_SHUTDOWN:
+        return "shutdown";
+    default:
+        return "none";
+    }
+}
+
+static void lw_set_pending_action(lw_action_t action) {
+    pthread_mutex_lock(&g_state_mu);
+    g_pending_action = action;
+    pthread_mutex_unlock(&g_state_mu);
+}
+
 static void *lw_ready_oslog_thread(void *arg) {
     char *msg = (char *)arg;
     for (int i = 0; i < 200; i++) {
@@ -260,14 +284,16 @@ static void lw_emit_ready_oslog(const char *msg) {
 
 /* ---- Control Socket Server (/var/run/eden-loginwindow.sock) ---- */
 
-static void lw_cmd_enqueue_and_wait(lw_cmd_type_t type, const char *arg, char *out_reply,
-                                    size_t rlen) {
+static void lw_cmd_enqueue_and_wait(pid_t peer_pid, uid_t peer_uid, lw_cmd_type_t type,
+                                    const char *arg, char *out_reply, size_t rlen) {
     lw_cmd_req_t *req = (lw_cmd_req_t *)calloc(1, sizeof(*req));
     if (!req) {
         snprintf(out_reply, rlen, "ERR oom\n");
         return;
     }
     req->type = type;
+    req->peer_pid = peer_pid;
+    req->peer_uid = peer_uid;
     if (arg != NULL) {
         strncpy(req->arg, arg, sizeof(req->arg) - 1);
         req->arg[sizeof(req->arg) - 1] = '\0';
@@ -393,6 +419,10 @@ static void *lw_ctrl_server_thread(void *arg) {
             close(cfd);
             continue;
         }
+        pid_t peer_pid = -1;
+        socklen_t peer_pid_len = sizeof(peer_pid);
+        if (getsockopt(cfd, SOL_LOCAL, LOCAL_PEERPID, &peer_pid, &peer_pid_len) != 0)
+            peer_pid = -1;
 
         char buf[256];
         ssize_t n = read(cfd, buf, sizeof(buf) - 1);
@@ -414,25 +444,32 @@ static void *lw_ctrl_server_thread(void *arg) {
             pthread_mutex_lock(&g_state_mu);
             snprintf(reply, sizeof(reply),
                      "OK state=%s user=%s uid=%u cycle=%u locked=%d auth_failures=%u logout_ms=%ld "
-                     "dock_pid=%d sui_pid=%d pid=%d\n",
+                     "dock_pid=%d sui_pid=%d pid=%d pending=%s\n",
                      lw_state_name(g_state), g_cur_user, (unsigned)g_cur_uid, g_session_cycle,
                      (g_state == LW_STATE_LOCKED) ? 1 : 0, g_auth_failures, g_last_logout_ms,
-                     (int)g_dock_pid, (int)g_sui_pid, (int)getpid());
+                     (int)g_dock_pid, (int)g_sui_pid, (int)getpid(),
+                     lw_action_name(g_pending_action));
             pthread_mutex_unlock(&g_state_mu);
         } else if (strcmp(buf, "LOCK") == 0) {
-            lw_cmd_enqueue_and_wait(LW_CMD_LOCK, NULL, reply, sizeof(reply));
+            lw_cmd_enqueue_and_wait(peer_pid, peer_uid, LW_CMD_LOCK, NULL, reply, sizeof(reply));
         } else if (strcmp(buf, "LOGOUT") == 0) {
-            lw_cmd_enqueue_and_wait(LW_CMD_LOGOUT, NULL, reply, sizeof(reply));
+            lw_cmd_enqueue_and_wait(peer_pid, peer_uid, LW_CMD_LOGOUT, NULL, reply, sizeof(reply));
         } else if (strcmp(buf, "RESTART") == 0) {
-            lw_cmd_enqueue_and_wait(LW_CMD_RESTART, NULL, reply, sizeof(reply));
+            lw_cmd_enqueue_and_wait(peer_pid, peer_uid, LW_CMD_RESTART, NULL, reply, sizeof(reply));
         } else if (strcmp(buf, "SHUTDOWN") == 0) {
-            lw_cmd_enqueue_and_wait(LW_CMD_SHUTDOWN, NULL, reply, sizeof(reply));
+            lw_cmd_enqueue_and_wait(peer_pid, peer_uid, LW_CMD_SHUTDOWN, NULL, reply, sizeof(reply));
+        } else if (strcmp(buf, "QUITCANCEL") == 0) {
+            lw_cmd_enqueue_and_wait(peer_pid, peer_uid, LW_CMD_QUITCANCEL, NULL, reply,
+                                    sizeof(reply));
         } else if (strncmp(buf, "AUTH ", 5) == 0) {
-            lw_cmd_enqueue_and_wait(LW_CMD_AUTH, buf + 5, reply, sizeof(reply));
+            lw_cmd_enqueue_and_wait(peer_pid, peer_uid, LW_CMD_AUTH, buf + 5, reply,
+                                    sizeof(reply));
         } else if (strncmp(buf, "UNLOCK ", 7) == 0) {
-            lw_cmd_enqueue_and_wait(LW_CMD_AUTH, buf + 7, reply, sizeof(reply));
+            lw_cmd_enqueue_and_wait(peer_pid, peer_uid, LW_CMD_AUTH, buf + 7, reply,
+                                    sizeof(reply));
         } else if (strncmp(buf, "LOGIN ", 6) == 0) {
-            lw_cmd_enqueue_and_wait(LW_CMD_AUTH, buf + 6, reply, sizeof(reply));
+            lw_cmd_enqueue_and_wait(peer_pid, peer_uid, LW_CMD_AUTH, buf + 6, reply,
+                                    sizeof(reply));
         } else {
             snprintf(reply, sizeof(reply), "ERR unknown_command\n");
         }
@@ -1991,10 +2028,34 @@ static int lw_signal_uid_processes(uid_t uid, int sig) {
     return alive;
 }
 
-/* Snapshot the user's open applications that should be asked to quit before
- * logout/restart/shut down.  The session agents (Dock, SystemUIServer) and
- * loginwindow itself stay alive until the request is confirmed, so an app
- * that cancels termination leaves the session intact. */
+typedef int (*lw_proc_pidpath_fn)(int, void *, uint32_t);
+
+static int lw_pid_is_gui_app(pid_t pid) {
+    static lw_proc_pidpath_fn pidpath_fn = NULL;
+    static int resolved = 0;
+    if (!resolved) {
+        resolved = 1;
+        pidpath_fn = (lw_proc_pidpath_fn)dlsym(RTLD_DEFAULT, "proc_pidpath");
+    }
+    if (!pidpath_fn || pid <= 1)
+        return 0;
+    char path[PATH_MAX];
+    path[0] = '\0';
+    if (pidpath_fn((int)pid, path, (uint32_t)sizeof(path)) <= 0)
+        return 0;
+    static const char marker[] = ".app/Contents/MacOS/";
+    const char *app = strstr(path, marker);
+    if (!app)
+        return 0;
+    return app[sizeof(marker) - 1] != '\0';
+}
+
+/* Snapshot the user's open GUI applications that should be asked to quit
+ * before logout/restart/shut down.  Only processes that are real GUI app
+ * bundles are asked to quit and waited for; shells, sleep and other
+ * background processes are ended after the GUI apps agree.  The session
+ * agents (Dock, SystemUIServer) and loginwindow itself stay alive until the
+ * request is confirmed, so an app that cancels leaves the session intact. */
 static int lw_collect_user_apps(uid_t uid, pid_t exclude1, pid_t exclude2, pid_t *out,
                                 int max_out) {
     if (uid < 500 || !out || max_out <= 0)
@@ -2021,9 +2082,13 @@ static int lw_collect_user_apps(uid_t uid, pid_t exclude1, pid_t exclude2, pid_t
             continue;
         if (u != uid)
             continue;
+        if (procs[i].kp_proc.p_stat == SZOMB)
+            continue;
         const char *comm = procs[i].kp_proc.p_comm;
         if (strcmp(comm, "Dock") == 0 || strcmp(comm, "SystemUIServer") == 0 ||
             strcmp(comm, "loginwindow") == 0)
+            continue;
+        if (!lw_pid_is_gui_app(p))
             continue;
         out[n++] = p;
     }
@@ -2355,6 +2420,7 @@ int main(int argc, char **argv) {
         int pending_target_count = 0;
         int64_t pending_deadline_ms = 0;
         int64_t last_tick_ms = lw_now_ms();
+        lw_set_pending_action(LW_ACTION_NONE);
 
         while (!g_stop && session_exit_action == LW_ACTION_NONE) {
             lw_drain_wake_pipe();
@@ -2380,12 +2446,12 @@ int main(int argc, char **argv) {
                         want = LW_ACTION_SHUTDOWN;
                         ok_reply = "OK shutting_down\n";
                     }
-                    unlink(LW_QUIT_CANCEL_FILE);
                     pending_exit_action = want;
                     pending_target_count = lw_collect_user_apps(
                         uinfo.uid, dock_pid, sui_pid, pending_targets,
                         (int)(sizeof(pending_targets) / sizeof(pending_targets[0])));
                     pending_deadline_ms = lw_now_ms() + 60000;
+                    lw_set_pending_action(want);
                     fprintf(stderr,
                             "LOGINWINDOW: %s requested; asking %d running app(s) to quit\n",
                             want == LW_ACTION_RESTART
@@ -2407,10 +2473,40 @@ int main(int argc, char **argv) {
                             (void)kill(pending_targets[i], SIGTERM);
                     }
                     if (pending_target_count == 0) {
+                        lw_set_pending_action(LW_ACTION_NONE);
                         session_exit_action = pending_exit_action;
                         pending_exit_action = LW_ACTION_NONE;
                     }
                     break;
+                } else if (req->type == LW_CMD_QUITCANCEL) {
+                    if (pending_exit_action == LW_ACTION_NONE) {
+                        lw_cmd_complete(req, "ERR not_pending\n");
+                    } else {
+                        int asked = 0;
+                        for (int i = 0; i < pending_target_count; i++) {
+                            if (pending_targets[i] == req->peer_pid) {
+                                asked = 1;
+                                break;
+                            }
+                        }
+                        if (!asked) {
+                            fprintf(stderr,
+                                    "LOGINWINDOW: quit cancel rejected from pid=%d uid=%u "
+                                    "(not asked)\n",
+                                    (int)req->peer_pid, (unsigned)req->peer_uid);
+                            lw_cmd_complete(req, "ERR not_asked\n");
+                        } else {
+                            pending_exit_action = LW_ACTION_NONE;
+                            pending_target_count = 0;
+                            lw_set_pending_action(LW_ACTION_NONE);
+                            lw_cmd_complete(req, "OK canceled\n");
+                            fprintf(stderr,
+                                    "LOGINWINDOW: quit canceled by application pid=%d; "
+                                    "keeping session\n",
+                                    (int)req->peer_pid);
+                            LW_LOG_INFO("quit canceled by an application");
+                        }
+                    }
                 } else if (req->type == LW_CMD_AUTH) {
                     lw_cmd_complete(req, "ERR already_authenticated\n");
                 } else {
@@ -2422,6 +2518,9 @@ int main(int argc, char **argv) {
 
             if (g_sig_logout) {
                 g_sig_logout = 0;
+                pending_exit_action = LW_ACTION_NONE;
+                pending_target_count = 0;
+                lw_set_pending_action(LW_ACTION_NONE);
                 session_exit_action = LW_ACTION_LOGOUT;
                 break;
             }
@@ -2497,35 +2596,27 @@ int main(int argc, char **argv) {
 
             int64_t now_ms = lw_now_ms();
             if (pending_exit_action != LW_ACTION_NONE) {
-                int canceled = (access(LW_QUIT_CANCEL_FILE, F_OK) == 0);
                 int alive = 0;
-                if (!canceled) {
-                    for (int i = 0; i < pending_target_count; i++) {
-                        if (kill(pending_targets[i], 0) == 0)
-                            alive++;
-                    }
-                    if (alive == 0) {
-                        session_exit_action = pending_exit_action;
-                        pending_exit_action = LW_ACTION_NONE;
-                        unlink(LW_QUIT_CANCEL_FILE);
-                        break;
-                    }
-                    if (now_ms >= pending_deadline_ms) {
-                        canceled = 1;
-                        fprintf(stderr,
-                                "LOGINWINDOW: quit request timed out with %d app(s) still "
-                                "open; keeping session\n",
-                                alive);
-                        LW_LOG_INFO("quit request timed out; keeping session");
-                    }
+                for (int i = 0; i < pending_target_count; i++) {
+                    if (kill(pending_targets[i], 0) == 0)
+                        alive++;
                 }
-                if (canceled) {
-                    unlink(LW_QUIT_CANCEL_FILE);
+                if (alive == 0) {
+                    lw_set_pending_action(LW_ACTION_NONE);
+                    session_exit_action = pending_exit_action;
                     pending_exit_action = LW_ACTION_NONE;
                     pending_target_count = 0;
+                    break;
+                }
+                if (now_ms >= pending_deadline_ms) {
                     fprintf(stderr,
-                            "LOGINWINDOW: quit canceled by an application; keeping session\n");
-                    LW_LOG_INFO("quit canceled by an application");
+                            "LOGINWINDOW: quit request timed out with %d app(s) still "
+                            "open; keeping session\n",
+                            alive);
+                    LW_LOG_INFO("quit request timed out; keeping session");
+                    pending_exit_action = LW_ACTION_NONE;
+                    pending_target_count = 0;
+                    lw_set_pending_action(LW_ACTION_NONE);
                 }
             }
             if (now_ms - last_tick_ms >= 30000) {
@@ -2537,6 +2628,7 @@ int main(int argc, char **argv) {
         }
 
         g_active_runloop = NULL;
+        lw_set_pending_action(LW_ACTION_NONE);
         if (hid != NULL) {
             IOHIDEventSystemClientUnscheduleWithRunLoop(hid, srl, kCFRunLoopDefaultMode);
             CFRelease(hid);

@@ -10,6 +10,9 @@
  *   --now-ms                    Print monotonic clock in milliseconds.
  *   --user-agent <ready_file>   Run as a persistent gui/<uid> test user process,
  *                               writing pid/uid to <ready_file> and exiting cleanly on SIGTERM.
+ *   --ignore-term-agent <ready_file>
+ *                               Like --user-agent, but ignores SIGTERM (background
+ *                               process that must not block Restart).
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -123,6 +126,20 @@ static int do_user_agent(const char *ready_path)
     return 0;
 }
 
+static int do_ignore_term_agent(const char *ready_path)
+{
+    signal(SIGTERM, SIG_IGN);
+    signal(SIGINT, SIG_IGN);
+    FILE *f = fopen(ready_path, "w");
+    if (f) {
+        fprintf(f, "pid=%d uid=%u\n", (int)getpid(), (unsigned)getuid());
+        fclose(f);
+    }
+    for (;;)
+        usleep(100000);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     if (argc >= 5 && strcmp(argv[1], "--as-uid") == 0 && strcmp(argv[3], "--cmd") == 0)
@@ -133,10 +150,12 @@ int main(int argc, char **argv)
         return do_now_ms();
     if (argc >= 3 && strcmp(argv[1], "--user-agent") == 0)
         return do_user_agent(argv[2]);
+    if (argc >= 3 && strcmp(argv[1], "--ignore-term-agent") == 0)
+        return do_ignore_term_agent(argv[2]);
 
     fprintf(stderr,
             "Usage: %s --cmd <CMD> | --as-uid <UID> --cmd <CMD> | --now-ms | "
-            "--user-agent <ready_file>\n",
+            "--user-agent <ready_file> | --ignore-term-agent <ready_file>\n",
             argv[0]);
     return 2;
 }
