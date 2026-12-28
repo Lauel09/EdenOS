@@ -133,7 +133,7 @@ verify_binary_hygiene() {
 
 build_arch() {
     local arch="$1"
-    local clang_arch triple cpu_proc extra_flags sysroot sdk onyx_obj
+    local clang_arch triple cpu_proc extra_flags sysroot sdk onyx_obj ninja_onyx_obj
     if [ "$arch" = "arm64" ]; then
         clang_arch="arm64"
         triple="aarch64-apple-darwin"
@@ -142,6 +142,7 @@ build_arch() {
         sysroot="$BUILD_ROOT/sysroot-arm64"
         sdk="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
         onyx_obj="$BUILD_ROOT/out/arm64-obj$ROOT/Frameworks/Onyx2D"
+        ninja_onyx_obj="$BUILD_ROOT/ninja-arm64/bmake-obj$ROOT/Frameworks/Onyx2D"
     else
         clang_arch="x86_64"
         triple="x86_64-apple-darwin"
@@ -150,9 +151,14 @@ build_arch() {
         sysroot="$BUILD_ROOT/sysroot-amd64"
         sdk="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk"
         onyx_obj="$BUILD_ROOT/out/amd64-obj$ROOT/Frameworks/Onyx2D"
+        ninja_onyx_obj="$BUILD_ROOT/ninja-x86_64/bmake-obj$ROOT/Frameworks/Onyx2D"
     fi
 
-    onyx_obj="${ONYX2D_OBJDIR:-$onyx_obj}"
+    if [ -n "${ONYX2D_OBJDIR:-}" ]; then
+        onyx_obj="$ONYX2D_OBJDIR"
+    elif [ ! -f "$onyx_obj/freetype/libfreetype.a" ] && [ -f "$ninja_onyx_obj/freetype/libfreetype.a" ]; then
+        onyx_obj="$ninja_onyx_obj"
+    fi
     if [ -L "$sdk" ] || [ ! -d "$sdk/usr/include" ]; then
         if [ "$arch" = "amd64" ]; then
             echo "FAIL [amd64]: amd64 SDK missing or symlinked at $sdk (refusing to fall back to arm64)" >&2

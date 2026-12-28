@@ -124,6 +124,9 @@ static CGSWindowID g_leftbar_wid = 0;
 static IOSurfaceRef g_leftbar_surf = NULL;
 static int g_leftbar_surf_w = 0;
 static int g_leftbar_surf_h = 0;
+static int g_leftbar_theme_dark = -1;
+static uint32_t g_leftbar_theme_family = 0;
+static uint32_t g_leftbar_theme_accent = 0;
 
 /* Multi-level dynamic dropdown & submenu stack */
 static sui_menu_level_t g_levels[SUI_MAX_MENU_DEPTH];
@@ -1362,6 +1365,9 @@ void sui_render_locked(void) {
     }
     if (layout.widthPt > 0.0)
         sui_sync_strip_layout_locked(&layout);
+    if (g_sui.dark_mode != g_leftbar_theme_dark || g_sui.harmony_family != g_leftbar_theme_family ||
+        g_sui.harmony_accent != g_leftbar_theme_accent)
+        sui_render_leftbar_locked();
     sui_write_ready_locked();
 }
 
@@ -1569,6 +1575,9 @@ static void sui_render_leftbar_locked(void) {
     eden_back_buffer_end(&g_back, surf_base, bpr * (size_t)H_px);
     IOSurfaceUnlock(g_leftbar_surf, 0, NULL);
     sui_sls_flush(g_leftbar_wid, W, H);
+    g_leftbar_theme_dark = g_sui.dark_mode;
+    g_leftbar_theme_family = g_sui.harmony_family;
+    g_leftbar_theme_accent = g_sui.harmony_accent;
 }
 
 void sui_sync_menubar_titles_locked(void) {
@@ -2324,8 +2333,8 @@ static int sui_open_recent_path(const char *path, int is_app) {
         return -1;
     }
     Boolean is_dir = (S_ISDIR(st.st_mode) != 0);
-    CFURLRef url = CFURLCreateFromFileSystemRepresentation(
-        kCFAllocatorDefault, (const UInt8 *)path, (CFIndex)strlen(path), is_dir);
+    CFURLRef url = CFURLCreateFromFileSystemRepresentation(kCFAllocatorDefault, (const UInt8 *)path,
+                                                           (CFIndex)strlen(path), is_dir);
     if (!url)
         return -1;
     OSStatus status = LSOpenCFURLRef(url, NULL);
@@ -3545,18 +3554,17 @@ static void *sui_ipc_thread(void *arg) {
                 if (!g_sui.locked && g_open_depth > 0 && row >= 0 && row < g_levels[0].row_count &&
                     !g_levels[0].rows[row].is_sep && g_levels[0].rows[row].enabled &&
                     !g_levels[0].rows[row].has_submenu) {
-                    sui_prepare_row_activation_locked(0, row, act_label, sizeof(act_label),
-                                                      act_shortcut, sizeof(act_shortcut), &act_menu,
-                                                      &act_sub, act_path, sizeof(act_path),
-                                                      &act_kind);
+                    sui_prepare_row_activation_locked(
+                        0, row, act_label, sizeof(act_label), act_shortcut, sizeof(act_shortcut),
+                        &act_menu, &act_sub, act_path, sizeof(act_path), &act_kind);
                     sui_close_menu_locked(1);
                 } else {
                     rep.status = -1;
                 }
                 pthread_mutex_unlock(&g_sui.lock);
                 if (act_menu >= 0 && act_label[0])
-                    rep.status = sui_execute_menu_action(act_menu, act_label, act_shortcut,
-                                                         act_sub, act_path, act_kind);
+                    rep.status = sui_execute_menu_action(act_menu, act_label, act_shortcut, act_sub,
+                                                         act_path, act_kind);
             } else {
                 rep.status = -1;
             }
@@ -4119,6 +4127,8 @@ static void sui_hid_cb_impl(IOHIDEventRef event) {
                 }
             } else {
                 (void)SUIMenuGrabStateOnMouseDown(&g_menu_grab, SUI_MENU_CLICK_OUTSIDE, -1, now_ns);
+                if (g_sui.active_popover != SUI_POPOVER_NONE)
+                    sui_dismiss_all_locked();
             }
         }
         pthread_mutex_unlock(&g_sui.lock);
@@ -4630,12 +4640,15 @@ static mach_port_t g_svc_port_storage = MACH_PORT_NULL;
 static void sui_handle_harmony_notify(void) {
     if (g_sui.stop)
         return;
-    int sls_dark = -1;
-    (void)sui_query_comp_state(&sls_dark, NULL);
-    int cur_dark = g_sui.dark_mode;
+    /* The compositor's comp-stats appearance field is the last *composited* frame, so
+     * right after a theme switch it still reports the old appearance. Read the live
+     * preference instead, and push it to SkyLight so the menu bar backdrop follows. */
+    int cur_dark = sui_read_cf_dark_mode();
     uint32_t cur_fam = g_sui.harmony_family, cur_acc = g_sui.harmony_accent,
              cur_blur = g_sui.harmony_blur;
-    (void)sui_sync_harmony_prefs(sls_dark, &cur_dark, &cur_fam, &cur_acc, &cur_blur);
+    (void)sui_sync_harmony_prefs(cur_dark, &cur_dark, &cur_fam, &cur_acc, &cur_blur);
+    if (g_sui.cid != 0)
+        (void)SLSSetAppearanceMode(g_sui.cid, cur_dark);
 
     HSUITheme refreshed;
     memset(&refreshed, 0, sizeof(refreshed));

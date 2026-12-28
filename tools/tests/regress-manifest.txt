@@ -449,6 +449,7 @@ tier0 | UNIT-SKYLIGHT-WIN-INFO-OWNER | host | sh tools/fleet/verify-code.sh --as
 tier0 | UNIT-COREWLAN-IPC-TIMEOUT | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/corewlan/corewlan_ipc_timeout_test.c -- -IFrameworks/CoreWLAN -std=c11 -lpthread
 tier1 | SKYLIGHT-input-grab-rect-live | arm64 | sh tools/tests/HB-SKYLIGHT-input-grab-rect-live-gate.sh --arch {ARCH}
 tier0 | UNIT-SYSTEMUISERVER | host | sh tools/tests/unittests/systemuiserver/sui_unit_gate.sh
+tier1 | SUI-menubar-theme | arm64 | sh tools/tests/HB-SUI-menubar-theme-gate.sh --arch {ARCH}
 
 # --- Framework fixes for reference applications (shared single-boot runner) ---
 tier0 | FND-foundation-bootstrap | host | sh tools/tests/HB-FND-foundation-bootstrap-gate.sh --host-only
@@ -461,6 +462,7 @@ tier1 | APPKIT-modern-additions | arm64 | sh tools/tests/lib/gate-runner.sh --ar
 tier1 | APPKIT-nsworkspace-filetype-icon | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-nsworkspace-filetype-icon
 tier1 | APPKIT-nstableview-header-click | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-nstableview-header-click
 tier1 | LAPTOP-log-collect | host | sh tools/tests/HB-LAPTOP-log-collect-gate.sh
+tier1 | APPKIT-nsworkspace-open | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-nsworkspace-open
 tier1 | APPKIT-nsscreen-refresh-interval | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-nsscreen-refresh-interval
 tier1 | APPKIT-nsimage-capinsets | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-nsimage-capinsets
 tier1 | APPKIT-nsresponder-gesture | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-nsresponder-gesture

@@ -123,7 +123,7 @@ if [ "$COMPILE" = 1 ]; then
     # Foundation refuses to link without its Swift part once the sysroot has the Swift library.
     if [ -f "$SYSROOT/usr/lib/swift/libswiftFoundation.dylib" ] &&
         [ ! -f "$BUILD/obj-swift-foundation-$ARCH/libswiftFoundationPayload.a" ]; then
-        run "$OUT/build.log" bash tools/build-swift-foundation-overlay.sh --arch "$ARCH"
+        run "$OUT/build.log" env EDEN_SDKROOT="$SDK" bash tools/build-swift-foundation-overlay.sh --arch "$ARCH"
     fi
     run "$OUT/build.log" cmake --preset "$PRESET"
     # A first build has no outside libraries yet, so it is always a full one.
@@ -178,6 +178,18 @@ fi
 mv -f "$MADE" "$IMG"
 
 echo "[3/3] Checking the image"
+_lipo="$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin/lipo"
+[ -x "$_lipo" ] || _lipo=$(command -v lipo || command -v llvm-lipo || true)
+for _req in usr/libexec/eden-auth usr/libexec/eden-wallpaper; do
+    [ -x "$SYSROOT/$_req" ] || die "required helper /$_req missing from $SYSROOT"
+    if [ -n "$_lipo" ]; then
+        _archs=$("$_lipo" -archs "$SYSROOT/$_req" 2>/dev/null || true)
+        case " $_archs " in
+            *" $BSDARCH "*) ;;
+            *) die "required helper /$_req has arch '$_archs', expected '$BSDARCH'" ;;
+        esac
+    fi
+done
 [ "$ARCH" = arm64 ] || run "$OUT/image.log" python3 -I tools/image/usbdisk.py verify "$IMG"
 echo "Image:   $IMG"
 echo "Size:    $(($(wc -c < "$IMG") / 1048576)) MB"
