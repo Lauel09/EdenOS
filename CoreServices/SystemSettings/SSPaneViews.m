@@ -201,6 +201,10 @@ static void SSPresentWindowForViewNow(NSView *view) {
     (void)sender;
     if (_ssDisabled)
         return;
+    /* The action may rebuild the pane and release this switch synchronously
+     * (clearRootSubviews), so keep self alive until the click has finished. */
+    __attribute__((objc_precise_lifetime)) SSToggleSwitch *keepAlive = self;
+    (void)keepAlive;
     [self setState:([self state] == NSControlStateValueOn ? NSControlStateValueOff
                                                           : NSControlStateValueOn)];
     [self setNeedsDisplay:YES];
@@ -546,6 +550,10 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
 
 - (void)mouseDown:(NSEvent *)event {
     (void)event;
+    /* The action can trigger a synchronous pane rebuild that removes and
+     * releases this view; keep it alive for the rest of mouseDown:. */
+    __attribute__((objc_precise_lifetime)) __typeof(self) keepAlive = self;
+    (void)keepAlive;
     id target = self.target;
     SEL action = self.action;
     if (target && action) {
@@ -683,6 +691,10 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
 
 - (void)mouseDown:(NSEvent *)event {
     (void)event;
+    /* The action can trigger a synchronous pane rebuild that removes and
+     * releases this view; keep it alive for the rest of mouseDown:. */
+    __attribute__((objc_precise_lifetime)) __typeof(self) keepAlive = self;
+    (void)keepAlive;
     id target = self.target;
     SEL action = self.action;
     if (target && action) {
@@ -956,6 +968,10 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
 
 - (void)mouseDown:(NSEvent *)event {
     (void)event;
+    /* The action can trigger a synchronous pane rebuild that removes and
+     * releases this view; keep it alive for the rest of mouseDown:. */
+    __attribute__((objc_precise_lifetime)) __typeof(self) keepAlive = self;
+    (void)keepAlive;
     id target = self.target;
     SEL action = self.action;
     if (target && action) {

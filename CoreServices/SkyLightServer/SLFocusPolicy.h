@@ -110,10 +110,10 @@ static inline sl_focus_plan_t sl_focus_plan_order(uint32_t old_focus, uint32_t s
     return p;
 }
 
-/* Helpers for order-front/order-back focus classification. AppKit maps
- * NSPopUpMenuWindowLevel to CGWindowLevelKey 11 in this tree, so untitled
- * windows at that level are popups; normal AppKit windows are untitled at
- * level 0 and must still be treated as normal. */
+/* Helpers for order-front/order-back focus classification. AppKit now sends
+ * real CGWindowLevel values: popups/menus are 101 (>= 20), floating panels 3,
+ * modal alerts 8, and normal windows 0. Untitled high-level helpers are popups;
+ * normal untitled windows stay normal. */
 static inline int sl_focus_order_is_helper(uint32_t wid, uint32_t key_wid, int titled,
                                            int32_t level) {
     if (wid == key_wid)

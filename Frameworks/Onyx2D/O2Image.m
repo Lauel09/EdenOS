@@ -670,13 +670,12 @@ ONYX2D_STATIC_INLINE const void *directBytes(O2Image *self){
 
 ONYX2D_STATIC_INLINE const void *scanlineAtY(O2Image *self,int y){
    const void *bytes=directBytes(self);
-   int         offset=self->_bytesPerRow*y;
-   int         max=offset+self->_bytesPerRow;
-   
-   if(max<=self->_directLength)
-    return bytes+offset;
-    
-   return NULL;
+   if(bytes==NULL || self->_bytesPerRow==0 || y<0 || (size_t)y>=self->_height)
+    return NULL;
+   size_t offset=(size_t)y*self->_bytesPerRow;
+   if(offset>self->_directLength || self->_bytesPerRow>self->_directLength-offset)
+    return NULL;
+   return bytes+offset;
 }
 
 -(NSData *)directData {

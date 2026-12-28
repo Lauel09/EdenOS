@@ -4,6 +4,7 @@
 Mixed into gui_interact_driver.Desktop. The guest side is tools/tests/unittests/gui/guest_agent.c.
 
 EDEN_GUI_BREAK=popover,cost,cost_window,settle,settle_window,steady,menu,dock_steady,wifi_popover,window_steady,pointer,micro_rel,long_drag,flick,p2_live_54,login_pointer,skylight_recover,audio_exercise,frame_budget,hid,panic
+GitHub #149 desktop perf scenarios (theme/blur switch, live resize, zoom, Dock hover) reuse the same frame budgets via desktop_perf_budget().
 (comma list) breaks one input on purpose, to show that the matching check can fail. A run with
 it set never records a pass.
 """
@@ -245,6 +246,14 @@ def evaluate_cpu_perf_runs(run_logs, smp=4, **kwargs):
     if "inject_fault" not in kwargs:
         kwargs["inject_fault"] = "frame_budget" in BROKEN or mod.is_frame_budget_broken()
     return mod.evaluate_runs(run_logs, smp=smp, **kwargs)
+
+
+def evaluate_desktop_perf_runs(run_logs, smp=4, **kwargs):
+    """Evaluate GitHub #149 desktop scenarios with frame-budget fault injection."""
+    mod = _load_cpu_perf_probe()
+    if "inject_fault" not in kwargs:
+        kwargs["inject_fault"] = "frame_budget" in BROKEN or mod.is_frame_budget_broken()
+    return mod.evaluate_desktop_runs(run_logs, smp=smp, **kwargs)
 
 
 class Probes:
@@ -620,6 +629,35 @@ class Probes:
             sc = report["scenarios"][name]
             self.check(
                 f"cpu-perf-{name}",
+                (not host["busy"]) and sc["pass"],
+                f"avg_ms={sc['median_avg_ms']:.3f} p99_ms={sc['median_p99_ms']:.3f} "
+                f"max_ms={sc['median_max_ms']:.3f} frames={sc['median_frames']}",
+            )
+        return report
+
+    def desktop_perf_budget(self, smp=4, json_out=None):
+        """Evaluate GitHub #149 desktop scenarios from this run's serial log."""
+        mod = _load_cpu_perf_probe()
+        report = evaluate_desktop_perf_runs([self.log()], smp=smp)
+        if json_out is not None:
+            import json
+            from pathlib import Path
+
+            p = Path(json_out)
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        host = report["host"]
+        self.check(
+            "desktop-perf-host-load",
+            not host["busy"],
+            f"verdict={'NOT MEASURED' if host['busy'] else 'PASS'} "
+            f"load1={host['load1']:.3f} limit={host['load_limit']:.3f} "
+            f"cpus={host['cpu_count']} smp={host['smp']}",
+        )
+        for name in mod.DESKTOP_PERF_SCENARIOS:
+            sc = report["scenarios"][name]
+            self.check(
+                f"desktop-perf-{name}",
                 (not host["busy"]) and sc["pass"],
                 f"avg_ms={sc['median_avg_ms']:.3f} p99_ms={sc['median_p99_ms']:.3f} "
                 f"max_ms={sc['median_max_ms']:.3f} frames={sc['median_frames']}",
