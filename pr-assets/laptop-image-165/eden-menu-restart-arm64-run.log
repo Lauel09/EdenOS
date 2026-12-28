@@ -1,0 +1,39 @@
+  PASS  [arm64] BOOT_DESKTOP (=1.0 popover=0 menu=-1 submenu=-1 open_surfaces=0 hover_builtin=0 hover_item=0 clock="Mon 01:27 PM" net=0 wifi=0 ipv4="Not Connected" vol=1.00 muted=0)
+  PASS  [arm64] SETUP_FIXTURE
+  PASS  [arm64] RECENT_SETUP ('OPEN_URL status=0 path=/System/Applications/RecentProbe.app' 'OPEN_URL status=0 path=/Users/eden/Documents/recent-probe.txt')
+  PASS  [arm64] SCREENSHOT_eden-menu-arm64.png
+  PASS  [arm64] RECENT_SUBMENU_OPEN (SUI_UX rc=0 menu=0 sub=3 pop=0 open=1 titles=2 poprect=6,31,192,235 subrect=194,90,160,104)
+  PASS  [arm64] SCREENSHOT_eden-recent-items-arm64.png
+  PASS  [arm64] SCREENSHOT_restart-confirm-arm64.png
+  PASS  [arm64] CANCEL_AGENT_STARTED (pid=115 uid=501 cancel=1)
+  PASS  [arm64] DENIED_SECOND_USER_LOCK (reply='LOGINWINDOW: control command denied for uid=502 gid=502\nERR unauthorized' state_ok=True)
+  PASS  [arm64] DENIED_SECOND_USER_LOGOUT (reply='LOGINWINDOW: control command denied for uid=502 gid=502\nERR unauthorized' state_ok=True)
+  PASS  [arm64] DENIED_SECOND_USER_RESTART (reply='LOGINWINDOW: control command denied for uid=502 gid=502\nERR unauthorized' state_ok=True)
+  PASS  [arm64] DENIED_SECOND_USER_SHUTDOWN (reply='LOGINWINDOW: control command denied for uid=502 gid=502\nERR unauthorized' state_ok=True)
+  PASS  [arm64] ALLOWED_DESKTOP_USER_LOCK_UNLOCK (lock='OK locked' unlock='LOGINWINDOW: screen unlocked user=eden\nOK authenticated user=eden\nW2IOHID-SCHED ' locked=True session=True)
+  PASS  [arm64] ALLOWED_DESKTOP_USER_LOGOUT (reply='LOGINWINDOW: log out requested; asking 5 running app(s) to quit\nLOGINWINDOW: quit canceled by an app' sig=True canceled=True session=True)
+  PASS  [arm64] ALLOWED_DESKTOP_USER_RESTART (reply='LOGINWINDOW: restart requested; asking 3 running app(s) to quit\nOK restarting' sig=True canceled=True session=True)
+  PASS  [arm64] ALLOWED_DESKTOP_USER_SHUTDOWN (reply='LOGINWINDOW: shut down requested; asking 2 running app(s) to quit\nLOGINWINDOW: quit canceled by an a' sig=True canceled=True session=True)
+  PASS  [arm64] ALLOWED_ROOT_LOCK_UNLOCK (lock='OK locked' unlock='LOGINWINDOW: screen unlocked user=eden\nOK authenticated user=eden\nW2IOHID-SCHED ' locked=True session=True)
+  PASS  [arm64] ALLOWED_ROOT_LOGOUT (reply='LOGINWINDOW: log out requested; asking 1 running app(s) to quit\nLOGINWINDOW: quit canceled by an app' sig=True canceled=True session=True)
+  PASS  [arm64] ALLOWED_ROOT_RESTART (reply='LOGINWINDOW: restart requested; asking 1 running app(s) to quit\nLOGINWINDOW: quit canceled by an app' sig=True canceled=True session=True)
+  PASS  [arm64] ALLOWED_ROOT_SHUTDOWN (reply='LOGINWINDOW: shut down requested; asking 1 running app(s) to quit\nOK shutting_down' sig=True canceled=True session=True)
+  PASS  [arm64] DESKTOP_USER_LOGOUT_RETURNS_TO_LOGIN (reply='LOGINWINDOW: log out requested; asking 1 running app(s) to quit\nOK logging_out' state_ok=True screen=True)
+  PASS  [arm64] SCREENSHOT_login-screen-arm64.png
+  PASS  [arm64] DENIED_NO_SESSION_STATUS (LOGINWINDOW: control command denied for uid=501 gid=20
+ERR unauthorized)
+  PASS  [arm64] DENIED_NO_SESSION_LOCK (reply='LOGINWINDOW: control command denied for uid=501 gid=20\nERR unauthorized' state_ok=True)
+  PASS  [arm64] DENIED_NO_SESSION_LOGOUT (reply='LOGINWINDOW: control command denied for uid=501 gid=20\nERR unauthorized' state_ok=True)
+  PASS  [arm64] DENIED_NO_SESSION_RESTART (reply='LOGINWINDOW: control command denied for uid=501 gid=20\nERR unauthorized' state_ok=True)
+  PASS  [arm64] DENIED_NO_SESSION_SHUTDOWN (reply='LOGINWINDOW: control command denied for uid=501 gid=20\nERR unauthorized' state_ok=True)
+  PASS  [arm64] DENIED_SECOND_USER_AT_LOGIN_LOCK (reply='LOGINWINDOW: control command denied for uid=502 gid=502\nERR unauthorized')
+  PASS  [arm64] DENIED_SECOND_USER_AT_LOGIN_LOGOUT (reply='LOGINWINDOW: control command denied for uid=502 gid=502\nERR unauthorized')
+  PASS  [arm64] DENIED_SECOND_USER_AT_LOGIN_RESTART (reply='LOGINWINDOW: control command denied for uid=502 gid=502\nERR unauthorized')
+  PASS  [arm64] DENIED_SECOND_USER_AT_LOGIN_SHUTDOWN (reply='LOGINWINDOW: control command denied for uid=502 gid=502\nERR unauthorized')
+  PASS  [arm64] RELOGIN_FOR_RESTART (auth='LOGINWINDOW: authenticated user=eden\nOK authenticated user=eden' sess_ok=True sui_ready=True)
+[arm64] clicked Restart confirm; waiting for reboot...
+  PASS  [arm64] RESTART_QEMU_REBOOTED (alive=True rc=None)
+  PASS  [arm64] RESTART_RETURNS_TO_LOGIN_SCREEN (rebooted=True state_ok=True screen=True tail='Y count=2 kr=0x0\nW2IOHID-COPY send=0x0 rcv=0x0 id=5\nW2IOHID-SCHED port=0x12f02b410 source=0x12f02b840\nW2IOHID-RECV id=6')
+  PASS  [arm64] SCREENSHOT_restart-login-arm64.png
+  PASS  [arm64] RESTART_QEMU_STILL_ALIVE (rc=None)
+[arm64] RESULT: PASS fails=[]

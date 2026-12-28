@@ -1,0 +1,1243 @@
+[2J[01;01H[=3h[2J[01;01H[2J[01;01H[=3h[2J[01;01H[2J[01;01H[=3h[2J[01;01HBdsDxe: loading Boot0001 "UEFI QEMU HARDDISK QM00001 " from PciRoot(0x0)/Pci(0x1F,0x2)/Sata(0x0,0xFFFF,0x0)
+BdsDxe: starting Boot0001 "UEFI QEMU HARDDISK QM00001 " from PciRoot(0x0)/Pci(0x1F,0x2)/Sata(0x0,0xFFFF,0x0)
+RAVYNOS-ENTRY
+ravynOS UEFI loader
+[loader] INFO: console: COM1 115200 8N1 (EFI Serial I/O present; ConOut is the same terminal)
+RAVYNOS-LOADER-OK
+[loader] INFO: image base 0x0000000140000000 size 159744
+[loader] INFO: found \EFI\KERNEL.ELF (21308824 bytes at 0x0000000078efd000)
+RAVYNOS-KERNEL-LOAD (macho) entry 0x0000000000196000 (8 segments deferred)
+[loader] INFO: staged 46 kexts (7503872 bytes)
+[loader] INFO: ACPI RSDP 0x000000007fb7e014
+[loader] INFO: SMBIOS v2 0x000000007f988000
+[loader] INFO: boot-data window 0x0000000001780000-0x0000000002ee8000 reserved (free RAM only)
+[loader] INFO: root: legacy MBR boot disk (no boot-uuid; using Apple_HFS fallback)
+[loader] INFO: root: legacy MBR boot disk allowed (no boot-uuid)
+[loader] INFO: random-seed from EFI_RNG_PROTOCOL
+[loader] INFO: E6-DRIVER count=46 first=Driver-017C0000
+[loader] INFO: E6-CFG count=10
+[loader] INFO: GOP SetMode(27) -> 2048x2048
+[loader] INFO: GOP framebuffer base=0x0000000080000000 size=16777216 geometry=2048x2048 pitch=2048 fmt=1
+[loader] INFO: E6-VIDEO extended=1 legacy=0 base=0x0000000080000000
+[loader] INFO: kernel command line: debug=0x8 serial=3 keepsyms=1 atm_diagnostic_config=0x20000000
+[loader] INFO: memmap: 155 descriptors, 48 bytes/descriptor, 4089 MiB usable RAM
+[loader] INFO: blackbox: appending 14345 bytes to \ravyn\loader.log
+[loader] INFO: blackbox: 14413 bytes appended to the ESP
+[loader] INFO: handoff: ExitBootServices... (8 kernel segments copied after it)
+[loader] INFO: handoff: ExitBootServices OK on attempt 1
+[loader] INFO: handoff: copying kernel segments
+[loader] INFO: handoff: kernel segments copied
+Serial mode specified: 00000003
+version_variant = 0
+version         = Darwin Kernel Version 25.3.0: Mon Dec 28 00:31:03 IST 2026; solus:xnu/RELEASE_X86_64
+KASLR slide: 0x0000000000000000 static and ignored
+Hiding local relocations
+WARNING: ignoring first page in [0x0:0x86]
+mem_actual: 0xff9ab000
+ legacy sane_size: 0x100000000
+Physical memory 4089 MB
+avail_remaining = 0xfefad
+Kernel virtual space from 0xffffff8000000000 to 0xffffffffffffefff.
+Available physical space from 0x20ee000 to 0x17ffff000
+initialize_screen: b=80000000, w=00000800, h=00000800, r=00002000, d=00000001
+Darwin Kernel Version 25.3.0: Mon Dec 28 00:31:03 IST 2026; solus:xnu/RELEASE_X86_64
+kernel_bootstrap: vm_mem_bootstrap
+pmap_startup() delaying init/free of page nums > 0x200000
+pmap_startup() init/release time: 791505 microsec
+pmap_startup() delayed init/release of 0 pages
+vm_page_bootstrap: 1015431 free pages, 23332 wired pages, (up to 0 of which are delayed free)
+kext submap [0x<ptr> - 0x<ptr>], kernel text [0x<ptr> - 0x<ptr>]
+zone leak detection enabled
+zalloc: allocating memory for zone names buffer
+"vm_compressor_mode" is 4
+IOKit IOMD setownership ENABLED
+kernel_bootstrap: cs_init
+kernel_bootstrap: vm_mem_init
+oslog_init completed, 16 chunks, 8 io pages
+kernel_bootstrap: telemetry_init
+Telemetry: Sampling all tasks once per 1 second
+kernel_bootstrap: csr_init
+kernel_bootstrap: console_init
+kernel_bootstrap: stackshot_init
+kernel_bootstrap: sched_init
+Scheduler: Default of dualq
+Setting scheduler priority decay band limit 18
+standard timeslicing quantum is 10000 us
+standard background quantum is 2500 us
+kernel_bootstrap: ltable_bootstrap
+kernel_bootstrap: waitq_bootstrap
+WQ[wql_init]: init linktable with max:262144 elements (8388608 bytes)
+WQ[wqp_init]: init prepost table with max:262144 elements (8388608 bytes)
+kernel_bootstrap: ipc_bootstrap
+mig_table_max_displ = 53
+kernel_bootstrap: mac_policy_init
+kernel_bootstrap: ipc_init
+kernel_bootstrap: PMAP_ACTIVATE_KERNEL
+kernel_bootstrap: mapping_free_prime
+kernel_bootstrap: machine_init
+Reallocated master cpu data: 0xffffff8000e06100, interrupt stack: 0xffffff80728cf000, fault stack: 0xffffff800014f800
+CPU identification: Intel Core 2 Duo P9xxx (Penryn Class Core 2)
+CPU features: FPU DE PSE TSC MSR PAE MCE CX8 APIC SEP MTRR PGE MCA CMOV PAT PSE36 CLFSH MMX FXSR SSE SSE2 HTT SSE3 SSSE3 CX16 SSE4.1 VMM
+  HTT: 4 cores per package; 4 logical cpus per package
+CPU extended features: SYSCALL XD EM64T LAHF
+Initializing EFI runtime services
+No runtime table present
+MSR_IA32_APIC_BASE 0xfee00000 enabled legacy mode BSP
+ID: 0x0 LDR: 0x0
+Boot cpu local APIC id 0x0
+TSC sync margin disabled
+fpu_state: FP, state_size: 512
+Kernel text is 2MB aligned and will be mapped with 2M pages
+Kernel text 0xffffff8000200000-0xffffff8000e00000 to be write-protected
+kernel_bootstrap: thread_machine_init_template
+kernel_bootstrap: clock_init
+Slow TSC, rtc_nanotime.shift == 2
+[RTCLOCK] frequency 400000000 (400000000)
+maxDec: 21474836470
+Timeouts adjusted for virtualization (<<6)
+Timeouts adjusted for virtualization (<<6):
+         LockTimeOutUsec:         0x0007a120 -> 0x01e84800
+             LockTimeOut: 0x000000001dcd6500 -> 0x0000000773594000
+          LockTimeOutTSC: 0x000000000bebc1ff -> 0x00000002faf07fc0
+              TLBTimeOut: 0x000000001dcd6500 -> 0x0000000773594000
+               MutexSpin: 0x0000000000002710 -> 0x000000000009c400
+           low_MutexSpin: 0x0000000000002710 -> 0x000000000009c400
+   reportphyreaddelayabs: 0x0000000000000000 -> 0x0000000000000000
+kernel_bootstrap: coalitions_init
+kernel_bootstrap: task_init
+kernel_bootstrap: thread_init
+kernel_bootstrap: restartable_init
+kernel_bootstrap: workq_init
+kernel_bootstrap: turnstiles_init
+kernel_bootstrap: atm_init
+ATM subsystem is initialized
+kernel_bootstrap: mach_init_activity_id
+kernel_bootstrap: bank_init
+BANK subsystem is initialized
+kernel_bootstrap: ipc_pthread_priority_init
+IPC_PTHREAD_PRIORITY subsystem is initialized
+kernel_bootstrap: sfi_init
+kernel_bootstrap: kernel_thread_create
+kernel_bootstrap: load_context - done
+kernel_bootstrap_thread: idle_thread_create
+kernel_bootstrap_thread: sched_startup
+kernel_bootstrap_thread: thread_daemon_init
+kernel_bootstrap_thread: thread_call_initialize
+kernel_bootstrap_thread: thread_bind
+kernel_bootstrap_thread: ipc_thread_call_init
+kernel_bootstrap_thread: mapping_adjust
+kernel_bootstrap_thread: clock_service_create
+kernel_bootstrap: kdp_init
+kdp_core zlib memory 0x7000
+Registered coredump handler for kernel
+kernel_bootstrap: bootprofile_init
+kernel_bootstrap_thread: ktrace_init
+kernel tracing started with 1 events
+kernel_bootstrap: bsd_early_init
+kernel_bootstrap: PE_init_iokit
+Kernel boot args: 'debug=0x8 serial=3 keepsyms=1 atm_diagnostic_config=0x20000000'
+"name" not a kext
+register_and_init_prng: ctx=0xffffff7f80e0b640 funcs=0xffffff7f80e0b178
+corecrypto loaded
+corecrypto: AES-XTS-128/256 KAT PASS
+Starting pthread kext
+kernel_bootstrap: PE_init_iokit completed
+[ACPI PE] D6PLATCLASS cast=1
+IOG flags 0x3 (0x51)
+IOSurfaceRoot: registered (W8 + P8-GPU-1 blob bridge)
+[ACPI PE] D6PLATRDSP v2 XSDT=0x7fb7d0e8 csum=0
+[ACPI PE] D6PLATXSDT type=XSDT len=84 csum=0
+[ACPI PE] D6PLATCACHE FACP len=244 csum=0
+[ACPI PE] parseFADT: rev=3 pm1a_cnt=0x604 pm1b_cnt=0x0 reset_sup=1 reset=0xcf9(sp=1,val=0xf) arm_boot=0x0 dsdt=0x7fb7a000
+[ACPI PE] D6PLATCACHE APIC len=144 csum=0
+[ACPI PE] parseAPIC: lapic=0xfee00000 flags=0x1 lapics=4 ioapics=1 isos=5 gicc=0 gicd=0 gicr=0 its=0
+[ACPI PE] D6PLATCACHE HPET len=56 csum=0
+AppleAPIC::start()
+[ACPI PE] D6PLATCACHE MCFG len=60 csum=0
+[ACPI PE] parseMCFG(0xffffff800b888e00, len=60) entries=1
+[ACPI PE]   MCFG[0]: seg=0 base=0xe0000000 bus=0..255
+[ACPI PE] D6PLATCACHE WAET len=40 csum=0
+[ACPI PE] D6PLATCACHE BGRT len=56 csum=0
+[ACPI PE] D6PLATCACHE DSDT len=8717 csum=0
+[ACPI PE] P8KERN1_DSDT phys=0x7fb7a000 len=8717 (non-truncated)
+[ACPI PE] D6PLATGET FACP ok len=244
+[ACPI PE] D6PLATGET APIC ok len=144
+[ACPI PE] D6PLATGET MCFG ok len=60
+[ACPI PE] D6PLATGET DSDT ok len=8717
+IOAPIC: Version 0x20 Vectors 64:87
+[ACPI PE] P8KERN1_UACPI ready=1 devices=36 eval_ok=1
+ACPICPU::start(<ptr>)
+bsd_init: starting
+Copyright (c) 1982, 1986, 1989, 1991, 1993
+	The Regents of the University of California. All rights reserved.
+
+bsd_init: calling kmeminit
+bsd_init: calling parse_bsd_args
+bsd_init: calling dev_kmem_init
+bsd_init: calling kauth_init
+bsd_init: calling procinit
+bsd_init: calling process_name
+bsd_init: calling lck_grp_attr_alloc_init
+bsd_init: calling get_bsdthread_info
+MAC Framework successfully initialized
+ulock_initialize>thread_max=10240, ull_hash_buckets=4096
+bsd_init: calling bzero
+bsd_init: calling kauth_cred_create
+bsd_init: calling kauth_cred_ref
+bsd_init: calling file_lock_init
+bsd_init: calling chgproccnt
+bsd_init: calling kmem_suballoc
+bsd_init: calling fpxlog_init
+bsd_init: calling bsd_bufferinit
+using 16384 buffer headers and 10240 cluster IO buffer headers
+bsd_init: calling IOKitInitializeTime
+Couldn't alloc class "EdenPCIECAMBridge"
+PCI Ver=3.00 BusCount=256 Features=[ CM1 CM2 ]
+pci (build 00:31:24 Dec 28 2026), flags 0x20c3083
+root id 0x29c08086, flags 0x20c1083
+root id 0x29c08086, flags 0x20c1083
+host bridge acpi bus range 0x0 len 0x100
+host bridge acpi bus range 0x0 len 0x100
+added(ok) host bridge resource BUS 0x0 len 0x100
+added(ok) host bridge resource BUS 0x0 len 0x100
+[ PCI configuration begin ]
+console 2048 x 2048 @ 0x80000000
+console 2048 x 2048 @ 0x80000000
+kPEDisableScreen -1
+iterate boot reset: start
+iterate boot reset: start
+scan (boot) [i2]0:0:0(0:255)
+scan (boot) [i2]0:0:0(0:255)
+Found type 0 device class-code 0x060000 cmd 0x0007 at [i3]0:0:0(0x8086:0x29c0) [state 0x0]
+Found type 0 device class-code 0x060000 cmd 0x0007 at [i3]0:0:0(0x8086:0x29c0) [state 0x0]
+Found type 0 device class-code 0x030000 cmd 0x0007 at [i4]0:1:0(0x1234:0x1111) [state 0x0]
+Found type 0 device class-code 0x030000 cmd 0x0007 at [i4]0:1:0(0x1234:0x1111) [state 0x0]
+Found type 0 device class-code 0x020000 cmd 0x0007 at [i5]0:2:0(0x8086:0x10d3) [state 0x0]
+Found type 0 device class-code 0x020000 cmd 0x0007 at [i5]0:2:0(0x8086:0x10d3) [state 0x0]
+  expressMaxPayload 0x0
+  expressMaxPayload 0x0
+Found type 0 device class-code 0x00ff00 cmd 0x0007 at [i6]0:3:0(0x1af4:0x1005) [state 0x0]
+Found type 0 device class-code 0x00ff00 cmd 0x0007 at [i6]0:3:0(0x1af4:0x1005) [state 0x0]
+Found type 0 device class-code 0x060100 cmd 0x0007 at [i7]0:31:0(0x8086:0x2918) [state 0x0]
+Found type 0 device class-code 0x060100 cmd 0x0007 at [i7]0:31:0(0x8086:0x2918) [state 0x0]
+Found type 0 device class-code 0x010601 cmd 0x0007 at [i8]0:31:2(0x8086:0x2922) [state 0x0]
+Found type 0 device class-code 0x010601 cmd 0x0007 at [i8]0:31:2(0x8086:0x2922) [state 0x0]
+Found type 0 device class-code 0x0c0500 cmd 0x0007 at [i9]0:31:3(0x8086:0x2930) [state 0x0]
+Found type 0 device class-code 0x0c0500 cmd 0x0007 at [i9]0:31:3(0x8086:0x2930) [state 0x0]
+bridge [i2]0:0:0(0:255) child change
+bridge [i2]0:0:0(0:255) child change
+bridge [i2]0:0:0(0x0:0x0)  probe child ranges
+bridge [i2]0:0:0(0x0:0x0)  probe child ranges
+Probing type 0 device class-code 0x060000 cmd 0x0007 at [i3]0:0:0(0x8086:0x29c0) [state 0x800]
+Probing type 0 device class-code 0x060000 cmd 0x0007 at [i3]0:0:0(0x8086:0x29c0) [state 0x800]
+Probing type 0 device class-code 0x030000 cmd 0x0007 at [i4]0:1:0(0x1234:0x1111) [state 0x800]
+Probing type 0 device class-code 0x030000 cmd 0x0007 at [i4]0:1:0(0x1234:0x1111) [state 0x800]
+  [0x10 MEM] 0x80000000:0x1000000
+  [0x10 MEM] 0x80000000:0x1000000
+  [0x18 MEM] 0x81086000:0x1000
+  [0x18 MEM] 0x81086000:0x1000
+  [0x30 MEM] 0xffff0000:0x10000
+  [0x30 MEM] 0xffff0000:0x10000
+Probing type 0 device class-code 0x020000 cmd 0x0007 at [i5]0:2:0(0x8086:0x10d3) [state 0x800]
+Probing type 0 device class-code 0x020000 cmd 0x0007 at [i5]0:2:0(0x8086:0x10d3) [state 0x800]
+ACPICPU::start(<ptr>)
+cpu_data_alloc(1) 0xffffff8000e07300 desc_table: 0xffffff800016f320 ldt: 0xffffff809bca7000 int_stack: 0xffffff8095665000-0xffffff8095669000
+  [0x10 MEM] 0x81060000:0x20000
+  [0x10 MEM] 0x81060000:0x20000
+  [0x14 MEM] 0x81040000:0x20000
+  [0x14 MEM] 0x81040000:0x20000
+  [0x18 I/O] 0x6080:0x20
+  [0x18 I/O] 0x6080:0x20
+  [0x1c MEM] 0x81080000:0x4000
+  [0x1c MEM] 0x81080000:0x4000
+Probing type 0 device class-code 0x00ff00 cmd 0x0007 at [i6]0:3:0(0x1af4:0x1005) [state 0x800]
+Probing type 0 device class-code 0x00ff00 cmd 0x0007 at [i6]0:3:0(0x1af4:0x1005) [state 0x800]
+  [0x10 I/O] 0x6060:0x20
+  [0x10 I/O] 0x6060:0x20
+  [0x14 MEM] 0x81085000:0x1000
+  [0x14 MEM] 0x81085000:0x1000
+  [0x20 PFM] 0x800000000:0x4000
+  [0x20 PFM] 0x800000000:0x4000
+Probing type 0 device class-code 0x060100 cmd 0x0007 at [i7]0:31:0(0x8086:0x2918) [state 0x800]
+Probing type 0 device class-code 0x060100 cmd 0x0007 at [i7]0:31:0(0x8086:0x2918) [state 0x800]
+Probing type 0 device class-code 0x010601 cmd 0x0007 at [i8]0:31:2(0x8086:0x2922) [state 0x800]
+Probing type 0 device class-code 0x010601 cmd 0x0007 at [i8]0:31:2(0x8086:0x2922) [state 0x800]
+  [0x20 I/O] 0x6040:0x20
+  [0x20 I/O] 0x6040:0x20
+  [0x24 MEM] 0x81084000:0x1000
+  [0x24 MEM] 0x81084000:0x1000
+Probing type 0 device class-code 0x0c0500 cmd 0x0007 at [i9]0:31:3(0x8086:0x2930) [state 0x800]
+Probing type 0 device class-code 0x0c0500 cmd 0x0007 at [i9]0:31:3(0x8086:0x2930) [state 0x800]
+  [0x20 I/O] 0x6000:0x40
+  [0x20 I/O] 0x6000:0x40
+iterate boot reset: end(0)
+iterate boot reset: end(0)
+iterate scan total: start
+iterate scan total: start
+ACPICPU::start(<ptr>)
+cpu_data_alloc(2) 0xffffff8000e08500 desc_table: 0xffffff800016f640 ldt: 0xffffff809bcb7000 int_stack: 0xffffff8095677000-0xffffff809567b000
+ACPICPU::start(<ptr>)
+cpu_data_alloc(3) 0xffffff8000e09700 desc_table: 0xffffff800016f960 ldt: 0xffffff809bcc7000 int_stack: 0xffffff809572d000-0xffffff8095731000
+Started cpu 1 (lapic id 00000001)
+bridgeAllocateResources(bridge [i1]0:0:0(255:0), state 0x318, type 0x8)
+bridgeAllocateResources(bridge [i1]0:0:0(255:0), state 0x318, type 0x8)
+bus alloc done (bridge [i1]0:0:0(255:0), state 0x318, ok 1)
+bus alloc done (bridge [i1]0:0:0(255:0), state 0x318, ok 1)
+bridgeTotalResources(bridge [i2]0:0:0(0:255), iter 0x1, state 0x318, type 0x8)
+bridgeTotalResources(bridge [i2]0:0:0(0:255), iter 0x1, state 0x318, type 0x8)
+bridgeAllocateResources(bridge [i2]0:0:0(0:255), state 0x318, type 0x8)
+bridgeAllocateResources(bridge [i2]0:0:0(0:255), state 0x318, type 0x8)
+  BUS: reserved(ok) 0x0
+  BUS: reserved(ok) 0x0
+bus alloc done (bridge [i2]0:0:0(0:255), state 0x318, ok 1)
+bus alloc done (bridge [i2]0:0:0(0:255), state 0x318, ok 1)
+Started cpu 2 (lapic id 00000002)
+bridgeTotalResources(bridge [i2]0:0:0(0:255), iter 0x3, state 0x338, type 0x7)
+bridgeTotalResources(bridge [i2]0:0:0(0:255), iter 0x3, state 0x338, type 0x7)
+iterate scan total: end(0)
+iterate scan total: end(0)
+iterate allocate: start
+iterate allocate: start
+bridgeAllocateResources(bridge [i1]0:0:0(255:0), state 0x378, type 0x7)
+bridgeAllocateResources(bridge [i1]0:0:0(255:0), state 0x378, type 0x7)
+alloc done (bridge [i1]0:0:0(255:0), state 0x378, ok 1)
+alloc done (bridge [i1]0:0:0(255:0), state 0x378, ok 1)
+bridgeAllocateResources(bridge [i2]0:0:0(0:255), state 0x378, type 0x7)
+bridgeAllocateResources(bridge [i2]0:0:0(0:255), state 0x378, type 0x7)
+alloc done (bridge [i2]0:0:0(0:255), state 0x378, ok 1)
+alloc done (bridge [i2]0:0:0(0:255), state 0x378, ok 1)
+iterate allocate: end(0)
+iterate allocate: end(0)
+Siterate tarted cpu 3 (lfinalizeapic id 00000003): start
+
+iterate finalize: start
+bridgeConstructDeviceTree at [i3]0:0:0(0x8086:0x29c0)
+bridgeConstructDeviceTree at [i3]0:0:0(0x8086:0x29c0)
+bridg[EeCoFINVRAM] started
+nstructDeviceTree at [i4]0:1:0(0x1234:0x1111)
+bridgeConstructDeviceTree at [i4]0:1:0(0x1234:0x1111)
+[ACPIRTC] started, published IORTC resource
+bridgeConstructDeviceTree at [i5]0:2:0(0x8086:0x10d3)
+bridgeConstructDeviceTree at [i5]0:2:0(0x8086:0x10d3)
+bridgeConstructDeviceTree at [i6]0:3:0(0x1af4:0x1005)
+bridgeConstructDeviceTree at [i6]0:3:0(0x1af4:0x1005)
+bridgeConstructDeviceTree at [i7]0:31:0(0x8086:0x2918)
+bridgeConstructDeviceTree at [i7]0:31:0(0x8086:0x2918)
+bridgeConstructDeviceTree at [i8]0:31:2(0x8086:0x2922)
+bridgeConstructDeviceTree at [i8]0:31:2(0x8086:0x2922)
+bridgeConstructDeviceTree at [i9]0:31:3(0x8086:0x2930)
+bridgeConstructDeviceTree at [i9]0:31:3(0x8086:0x2930)
+iterate finalize: end(0)
+iterate finalize: end(0)
+kPEEnableScreen -1
+[ PCI configuration end, bridges 1, devices 7 ]
+[ACPIRTC] first RTC read ok: 2026-12-28 13:40:13 UTC (epoch=1798465213)
+bsd_init: calling ubc_init
+bsd_init: calling vfsinit
+ApplePS2Keyboard: started (set-1 scancodes -> ADB)
+pci8086,29c0[0xffffff800b860f80]::getResources() parent 0xffffff800b8e2e60
+display[0xffffff800b85fb40]::getResources() parent 0xffffff800b8e2e60
+ethernet[0xffffff800b861340]::getResources() parent 0xffffff800b8e2e60
+pci1af4,1005[0xffffff800b861280]::getResources() parent 0xffffff800b8e2e60
+pci8086,2918[0xffffff800b85fc00]::getResources() parent 0xffffff800b8e2e60
+pci8086,2922[0xffffff800b85fcc0]::getResources() parent 0xffffff800b8e2e60
+pci8086,2930[0xffffff800b85fd80]::getResources() parent 0xffffff800b8e2e60
+IOFB: GOP framebuffer 2048x2048 @ 0x80000000
+initialize_screen: b=80000000, w=00000800, h=00000800, r=00002000, d=00000001
+bsd_init: calling lf_init
+bsd_init: calling proc_uuid_policy_init()
+mcache: 4 CPU(s), 64 bytes CPU cache line size
+bsd_init: calling mbinit
+initialize_screen: b=80000000, w=00000800, h=00000800, r=00002000, d=00000001
+mbinit: done [64 MB total pool size, (42/21) split]
+bsd_init: calling audit_init
+bsd_init: calling knote_init
+bsd_init: calling eventhandler_init
+bsd_init: calling aio_init
+initialize_screen: b=80000000, w=00000800, h=00000800, r=00002000, d=00000001
+bsd_init: calling pipeinit
+bsd_init: calling sysv_shm_lock_init
+bsd_init: calling sysv_sem_lock_init
+bsd_init: sysv_msg_lock_init
+bsd_init: calling pshm_lock_init
+bsd_init: calling psem_lock_init
+bsd_init: calling pshm_cache_init
+bsd_init: calling psem_cache_init
+bsd_init: calling time_zone_slock_init
+bsd_init: calling select_waitq_init
+bsd_init: calling nwk_wq_init
+bsd_init: calling dlil_init
+kPEEnableScreen -1
+IOGOPFramebuffer: Kernel graphics console initialized
+dlil_init: Waiting for all the create dlil kernel threads to get scheduled at least once.
+dlil_init: All the created dlil kernel threads have been scheduled at least once. Proceeding.
+bsd_init: calling proto_kpi_init
+bsd_init: calling socketinit
+bsd_init: calling domaininit
+bsd_init: calling memorystatus_init
+bsd_init: calling acct_init
+bsd_init: calling sysctl_mib_init
+bsd_init: calling bsd_autoconf
+bsd_autoconf: calling kminit
+[kernel] INFO: fbdev: /dev/fb registered (major 11)
+[kernel] INFO: evdev: /dev/input/event0-1 registered (major 13)
+[kernel] INFO: ps2: i8042 keyboard/mouse polling enabled (translate=1 mouse=4-byte)
+[kernel] INFO: vtty: /dev/vtty0 through /dev/vtty7 registered (major 14)
+bsd_init: calling os_reason_init
+bsd_init: calling loopattach
+ifnet_attach: All kernel threads created for interface lo0 have been scheduled at least once. Proceeding.
+ifnet_attach: All kernel threads created for interface gif0 have been scheduled at least once. Proceeding.
+bsd_init: calling ether_family_init
+bsd_init: calling net_init_run
+ifnet_attach: All kernel threads created for interface stf0 have been scheduled at least once. Proceeding.
+bsd_init: calling vnode_pager_bootstrap
+bsd_init: calling inittodr
+bsd_init: calling setconf
+IOFindBSDRoot: looking for root device
+IOFindBSDRoot: waiting for root device to appear
+EdenFUSE: registered /dev/fuse (major=20)
+EdenFUSE: registered VFS filesystem 'fuse'
+EdenFUSE: /dev/fuse and VFS 'fuse' ready (FUSE 7.31)
+IOBSDConsole::start
+IOHIDSystem started
+Waiting on <dict ID="0"><key>IOProviderClass</key><string ID="1">IOMedia</string><key>Content</key><string ID="2">Apple_HFS</string></dict>
+IOMediaBSDClient::getWholeMedia: searching for whole media. depth 1, service 0xffffff800b8e3100
+IOMediaBSDClient::getWholeMedia: whole media found at depth 1, service 0xffffff800b8e3100
+IOMediaBSDClient::getWholeMedia: searching for whole media. depth 1, service 0xffffff800b8e3100
+IOMediaBSDClient::getWholeMedia: whole media found at depth 1, service 0xffffff800b8e3100
+IOMediaBSDClient::getWholeMedia: searching for whole media. depth 1, service 0xffffff800b8e1340
+IOMediaBSDClient::getWholeMedia: searching for whole media. depth 2, service 0xffffff800ba51500
+IOMediaBSDClient::getWholeMedia: searching for whole media. depth 2, service 0xffffff800b8e3100
+IOMediaBSDClient::getWholeMedia: whole media found at depth 2, service 0xffffff800b8e3100
+IOMediaBSDClient::getWholeMedia: searching for whole media. depth 1, service 0xffffff800b8e1340
+IOMediaBSDClient::getWholeMedia: searching for whole media. depth 2, service 0xffffff800ba51500
+IOMediaBSDClient::getWholeMedia: searching for whole media. depth 2, service 0xffffff800b8e3100
+IOMediaBSDClient::getWholeMedia: whole media found at depth 2, service 0xffffff800b8e3100
+IOMediaBSDClient::getWholeMedia: searching for whole media. depth 1, service 0xffffff800b988f00
+IOMediaBSDClient::getWholeMedia: searching for whole media. depth 2, service 0xffffff800ba51500
+IOMediaBSDClient::getWholeMedia: searching for whole media. depth 2, service 0xffffff800b8e3100
+IOMediaBSDClient::getWholeMedia: whole media found at depth 2, service 0xffffff800b8e3100
+IOMediaBSDClient::getWholeMedia: searching for whole media. depth 1, service 0xffffff800b988f00
+IOMediaBSDClient::getWholeMedia: searching for whole media. depth 2, service 0xffffff800ba51500
+IOMediaBSDClient::getWholeMedia: searching for whole media. depth 2, service 0xffffff800b8e3100
+IOMediaBSDClient::getWholeMedia: whole media found at depth 2, service 0xffffff800b8e3100
+Got boot device = IOService:/ACPIPlatformExpert/pci/AppleI386PCI/pci8086,2922@1F,2/EdenAHCIPort/disk0@0/IOBlockStorageDriver/ATA QEMU HARDDISK Media/IOFDiskPartitionScheme/Untitled 2@2
+BSD root: disk0s2, major 19, minor 2
+bsd_init: vfs_mountroot
+hfs: mounted EdenOS on device b(19, 2)
+bsd_init: calling VFS_ROOT
+bsd_init: calling devfs_kernel_mount
+bsd_init: calling siginit
+bsd_init: calling bsd_utaskbootstrap
+bsd_init: calling mountroot_post_hook
+bsd_init: done
+Marking const DATA read-only
+bsd_init: bsd_do_post - doneSerial keyboard started
+load_init_program: attempting to load /sbin/launchd
+VM Swap Subsystem is ON
+[launchd] INFO: com.apple.launchd: *** launchd[1] has started up. ***
+[launchd] INFO: com.apple.launchd: *** Shutdown logging is enabled. ***
+W2HIDD-CS flags=0x20000001 entitlements=absent
+W2HIDD-CHECKIN ok service=com.apple.iohideventsystem
+eden-ipconfigd: waiting for en* interfaces
+/bin/sh: /usr/libexec/ravyn-ifnamer: command not found
+W2HIDD-READY services=0
+
+Darwin/x86_64 (localhost) (console)
+
+login: ReportCrash: checked in Mach service com.apple.ReportCrash (pid=14)
+ReportCrash: registered host EXC_MASK_CORPSE_NOTIFY handler + Mach service com.apple.ReportCrash (pid=14)
+root
+LOGINWINDOW: checkin com.apple.loginwindow kr=0 port=4867
+LOGINWINDOW: control socket ready at /var/run/eden-loginwindow.sock
+W4SKY checkin com.apple.windowserver kr=0 port=5123
+W4SKY checkin com.apple.windowserver.active kr=0 port=4867
+LOGINWINDOW: listening for Darwin notification org.edenos.loginwindow.lockScreen
+W4SKY checkin com.apple.windowserver.watchdog kr=0 port=2819
+W4SKY checkin com.apple.CARenderServer kr=0 port=4355
+W4SKY checkin com.apple.CoreDisplay.master kr=0 port=3843
+W4SKY checkin com.apple.CoreDisplay.Notification kr=0 port=3331
+W4SKY checkin com.apple.backboard.hid-services.xpc kr=0 port=5635
+W4SKY checkin com.apple.SpatialConnect.host kr=0 port=10243
+W4SKY checkin com.apple.VirtualDisplay kr=0 port=6403
+[kernel] INFO: fbdev: mapped fb base=0x80000001 size=16777216 at 0x109200000
+cfprefsd: listening on com.apple.cfprefsd.daemon
+[1m[7m#[27m[1m[m                                                                                                    [m[27m[24m[Jroot@localhost ~ # [K[?2004h//bin/sh /usr/local/bin/HB-P7-login-logout-lifecycle-guest.sh[?2004l
+=== P7-T10 Guest Lifecycle Probe (amd64) ===
+SLCompositor: backend=cpu scanout=2d-fb hw_cursor=off cursor_bitmap=fallback backdrop_blur=off
+NEON-CA display ready fb=2048x2048@32bpp stride=8192 scale=1.0 comp_surf=1
+W6SKY display seed=14 notifications=4
+W4SKY ready ports=9 CARenderServer=4355 uuid=466FAA9F-1A8F-6644-B9C9-45A65E4ECA99
+W2HIDD-REGISTER type=3 slot=0 clients=1
+W2HIDD-REPLY count=0 kr=0x0
+W2IOHID-COPY send=0x0 rcv=0x0 id=5
+W2HIDD-REPLY count=0 kr=0x0
+W2IOHID-COPY send=0x0 rcv=0x0 id=5
+W2IOHID-SCHED port=0x7fa55cc442c0 source=0x7fa55cc43e00
+W7SKY input client ready tablets=0 mice=0
+W2IOHID-RECV id=6
+W4SKY 40202 connect ticket=a4a1ff49 ports=19459,12291
+W6SKY 30263 create wid=256 bounds=0,26,1280,800 port=18691
+W7SKY wm show wid=256 place=1
+LOGINWINDOW: login screen ready user=eden rect=(0,0 1280x800 @1x) btn=(741,538)
+W2HIDD-REGISTER type=1 slot=1 clients=2
+W2HIDD-REPLY count=0 kr=0x0
+W2IOHID-COPY send=0x0 rcv=0x0 id=5
+W2IOHID-SCHED port=0x7f94e741d140 source=0x7f94e741d480
+W2IOHID-RECV id=6
+NEON-CA perf frames=5 avg_us=315315 p99_us=281625 max_us=1083755 lock_avg_us=30488 comp_avg_us=172792 fb_avg_us=142522 lock_max_us=144802 comp_max_us=598372 fb_max_us=485383 rects=1 max_rects=1 full=2 cursor_avg_us=0 last_dirty=412x106 backend=cpu hw_cursor_moves=0 blur_buf_bytes=0
+INITIAL-STATUS: OK state=LOGIN user=eden uid=501 cycle=0 locked=0 auth_failures=0 logout_ms=-1 dock_pid=-1 sui_pid=-1 pid=8
+NEON-CA perf frames=15 avg_us=107703 p99_us=281625 max_us=1083755 lock_avg_us=10176 comp_avg_us=58720 fb_avg_us=48983 lock_max_us=144802 comp_max_us=598372 fb_max_us=485383 rects=1 max_rects=1 full=2 cursor_avg_us=0 last_dirty=412x106 backend=cpu hw_cursor_moves=0 blur_buf_bytes=0
+P7T10-CHECK-AUTH_EXTRA_CHARS_REJECTED=PASS
+LOGINWINDOW: auth failed for user=eden
+Alarm clock: 14
+BAD-AUTH-REPLY: 
+POST-BAD-STATUS: OK state=LOGIN user=eden uid=501 cycle=0 locked=0 auth_failures=1 logout_ms=-1 dock_pid=-1 sui_pid=-1 pid=8
+NEON-CA perf frames=30 avg_us=55697 p99_us=281625 max_us=1083755 lock_avg_us=5097 comp_avg_us=30149 fb_avg_us=25547 lock_max_us=144802 comp_max_us=598372 fb_max_us=485383 rects=1 max_rects=1 full=2 cursor_avg_us=0 last_dirty=412x106 backend=cpu hw_cursor_moves=0 blur_buf_bytes=0
+P7T10-CHECK-AUTH_BAD_PASSWORD_REJECTED=PASS
+LOGINWINDOW: authenticated user=eden
+LOGIN1-REPLY: OK authenticated user=eden
+LOGINWINDOW: desktop session ready st=0 user=eden uid=501 cycle=1 disp=2048x2048 cursor=1024,1024 seq=36 crc=0xc95e1178
+LOGINWINDOW: launched session agent /System/Library/CoreServices/Dock.app/Contents/MacOS/Dock pid=120 uid=501
+LOGINWINDOW: launched session agent /System/Library/CoreServices/SystemUIServer pid=121 uid=501
+W2HIDD-REGISTER type=1 slot=2 clients=3
+W2HIDD-REPLY count=0 kr=0x0
+W2IOHID-COPY send=0x0 rcv=0x0 id=5
+W2IOHID-SCHED port=0x7f94e765b010 source=0x7f94e76132f0
+W4SKY 40202 connect ticket=f3727f6c ports=13315,18179
+W4SKY 40202 connect ticket=9e097cdc ports=17411,17155
+W6SKY 30263 create wid=257 bounds=944,1972,160,66 port=14851
+LOGIN1-STATUS: OK state=SESSION user=eden uid=501 cycle=1 locked=0 auth_failures=1 logout_ms=-1 dock_pid=120 sui_pid=121 pid=8
+W6SKY 30263 create wid=258 bounds=944,1907,160,137 port=16139
+B14PIPE client pid=143 uid=0 gid=0 msg:
+USER-APP-INFO: pid=144 uid=501
+W6SKY 30263 create wid=259 bounds=1828,0,220,30 port=16455
+W7SKY wm show wid=259 place=1
+W7SKY wm show wid=259 place=1
+W6SKY 30263 create wid=260 bounds=0,0,1280,30 port=15147
+W7SKY wm show wid=260 place=1
+W6SKY 30263 create wid=261 bounds=4,31,228,320 port=21763
+DOCK-LAYOUT {"scale":1.0,"tile_w":48,"tile_cy":2003,"pill":[889,1972,268,66],"tiles":[{"name":"Atlas","kind":"pinned","cx":929,"min":0},{"name":"System Settings","kind":"pinned","cx":987,"min":0},{"name":"Applications","kind":"stack_apps","cx":1059,"min":0},{"name":"Downloads","kind":"stack_downloads","cx":1117,"min":0}]}
+W7SKY wm show wid=257 place=1
+coreaudiod: ready service=com.apple.audio.audiohald port=4355 devices=1 clock=/var/run/coreaudiod/clock_snapshot.shm monitor=/var/run/coreaudiod/monitor_ring.shm
+distnoted: listening on com.apple.distributed_notifications@1v3
+P7T10-CHECK-LOGIN_CYCLE_1=PASS dock=120 sui=121 user_app=144
+LOGINWINDOW: control command denied for uid=502 gid=502
+AUTH-DENIED label=UID502 uid=502 cmd=LOCK reply=ERR unauthorized status=OK state=SESSION user=eden uid=501 cycle=1 locked=0 auth_failures=1 logout_ms=-1 dock_pid=120 sui_pid=121 pid=8
+W7SKY wm show wid=258 place=1
+W2HIDD-REGISTER type=1 slot=3 clients=4
+W2HIDD-REPLY count=0 kr=0x0
+P7T10-CHECK-CONTROL_AUTH_UID502_LOCK=PASS
+LOGINWINDOW: control command denied for uid=65534 gid=65534
+AUTH-DENIED label=NOSESSION uid=65534 cmd=LOCK reply=ERR unauthorized status=OK state=SESSION user=eden uid=501 cycle=1 locked=0 auth_failures=1 logout_ms=-1 dock_pid=120 sui_pid=121 pid=8
+P7T10-CHECK-CONTROL_AUTH_NOSESSION_LOCK=PASS
+LOGINWINDOW: control command denied for uid=502 gid=502
+AUTH-DENIED label=UID502 uid=502 cmd=LOGOUT reply=ERR unauthorized status=OK state=SESSION user=eden uid=501 cycle=1 locked=0 auth_failures=1 logout_ms=-1 dock_pid=120 sui_pid=121 pid=8
+NEON-CA perf frames=45 avg_us=56257 p99_us=329030 max_us=1083755 lock_avg_us=3975 comp_avg_us=34126 fb_avg_us=22131 lock_max_us=144802 comp_max_us=598372 fb_max_us=485383 rects=1 max_rects=2 full=3 cursor_avg_us=0 last_dirty=1280x30 backend=cpu hw_cursor_moves=0 blur_buf_bytes=0
+W2HIDD-REGISTER type=1 slot=4 clients=5
+W2HIDD-REPLY count=0 kr=0x0
+P7T10-CHECK-CONTROL_AUTH_UID502_LOGOUT=PASS
+LOGINWINDOW: control command denied for uid=65534 gid=65534
+AUTH-DENIED label=NOSESSION uid=65534 cmd=LOGOUT reply=ERR unauthorized status=OK state=SESSION user=eden uid=501 cycle=1 locked=0 auth_failures=1 logout_ms=-1 dock_pid=120 sui_pid=121 pid=8
+P7T10-CHECK-CONTROL_AUTH_NOSESSION_LOGOUT=PASS
+LOGINWINDOW: control command denied for uid=502 gid=502
+AUTH-DENIED label=UID502 uid=502 cmd=RESTART reply=ERR unauthorized status=OK state=SESSION user=eden uid=501 cycle=1 locked=0 auth_failures=1 logout_ms=-1 dock_pid=120 sui_pid=121 pid=8
+P7T10-CHECK-CONTROL_AUTH_UID502_RESTART=PASS
+LOGINWINDOW: control command denied for uid=65534 gid=65534
+AUTH-DENIED label=NOSESSION uid=65534 cmd=RESTART reply=ERR unauthorized status=OK state=SESSION user=eden uid=501 cycle=1 locked=0 auth_failures=1 logout_ms=-1 dock_pid=120 sui_pid=121 pid=8
+P7T10-CHECK-CONTROL_AUTH_NOSESSION_RESTART=PASS
+LOGINWINDOW: control command denied for uid=502 gid=502
+AUTH-DENIED label=UID502 uid=502 cmd=SHUTDOWN reply=ERR unauthorized status=OK state=SESSION user=eden uid=501 cycle=1 locked=0 auth_failures=1 logout_ms=-1 dock_pid=120 sui_pid=121 pid=8
+P7T10-CHECK-CONTROL_AUTH_UID502_SHUTDOWN=PASS
+LOGINWINDOW: control command denied for uid=65534 gid=65534
+AUTH-DENIED label=NOSESSION uid=65534 cmd=SHUTDOWN reply=ERR unauthorized status=OK state=SESSION user=eden uid=501 cycle=1 locked=0 auth_failures=1 logout_ms=-1 dock_pid=120 sui_pid=121 pid=8
+P7T10-CHECK-CONTROL_AUTH_NOSESSION_SHUTDOWN=PASS
+U501-LOCK-REPLY: OK locked
+W6SKY 30263 create wid=262 bounds=0,0,2048,2048 port=15487
+W7SKY wm show wid=262 place=1
+LOGINWINDOW: lock screen active user=eden level=2147483629 rect=(0,0 2048x2048 @1x)
+W2HIDD-REGISTER type=1 slot=5 clients=6
+W2HIDD-REPLY count=0 kr=0x0
+W2IOHID-COPY send=0x0 rcv=0x0 id=5
+W2IOHID-SCHED port=0x7f94e74834c0 source=0x7f94e7492200
+LOGINWINDOW: screen unlocked user=eden
+W2IOHID-SCHED port=0x7f94e76665b0 source=0x7f94e7663ab0
+U501-UNLOCK-REPLY: OK authenticated user=eden
+W7SKY wm show wid=259 place=1
+NEON-CA perf frames=60 avg_us=70380 p99_us=507208 max_us=1083755 lock_avg_us=22080 comp_avg_us=41346 fb_avg_us=29033 lock_max_us=498300 comp_max_us=598372 fb_max_us=485383 rects=1 max_rects=2 full=5 cursor_avg_us=2448 last_dirty=80x26 backend=cpu hw_cursor_moves=0 blur_buf_bytes=0
+W7SKY wm show wid=260 place=1
+P7T10-CHECK-CONTROL_AUTH_UID501_ALLOWED=PASS
+LOCK-REPLY: OK locked
+W6SKY 30263 create wid=263 bounds=0,0,2048,2048 port=15507
+W7SKY wm show wid=263 place=1
+LOGINWINDOW: lock screen active user=eden level=2147483629 rect=(0,0 2048x2048 @1x)
+W2HIDD-REGISTER type=1 slot=6 clients=7
+W2HIDD-REPLY count=0 kr=0x0
+W2IOHID-COPY send=0x0 rcv=0x0 id=5
+W2IOHID-SCHED port=0x7f94e76665b0 source=0x7f94e7663ab0
+LOCKED-STATUS: OK state=LOCKED user=eden uid=501 cycle=1 locked=1 auth_failures=1 logout_ms=-1 dock_pid=120 sui_pid=121 pid=8
+SUI-LOCKED-READY: ready=1 pid=121 x=1828 y=0 w=220 h=30 disp_w=2048 disp_h=2048 dark=0 locked=1 scale=1.0 popover=0 menu=-1 submenu=-1 open_surfaces=0 hover_builtin=0 hover_item=0 clock="Mon 01:42 PM" net=0 wifi=0 ipv4="Not Connected" vol=1.00 muted=0
+LOGINWINDOW: auth failed (locked) for user=eden
+NEON-CA perf frames=75 avg_us=71213 p99_us=521888 max_us=1083755 lock_avg_us=24583 comp_avg_us=41998 fb_avg_us=29214 lock_max_us=518557 comp_max_us=598372 fb_max_us=485383 rects=1 max_rects=2 full=6 cursor_avg_us=2448 last_dirty=412x106 backend=cpu hw_cursor_moves=0 blur_buf_bytes=0
+BAD-UNLOCK-REPLY: ERR auth_failed
+STILL-LOCKED-STATUS: OK state=LOCKED user=eden uid=501 cycle=1 locked=1 auth_failures=2 logout_ms=-1 dock_pid=120 sui_pid=121 pid=8
+LOGINWINDOW: screen unlocked user=eden
+W2IOHID-SCHED port=0x7f94e76665b0 source=0x7f94e7663b30
+GOOD-UNLOCK-REPLY: OK authenticated user=eden
+W7SKY wm show wid=259 place=1
+W7SKY wm show wid=260 place=1
+NEON-CA perf frames=90 avg_us=66964 p99_us=521888 max_us=1083755 lock_avg_us=26910 comp_avg_us=39078 fb_avg_us=27886 lock_max_us=518557 comp_max_us=598372 fb_max_us=485383 rects=1 max_rects=2 full=7 cursor_avg_us=2448 last_dirty=1828x30 backend=cpu hw_cursor_moves=0 blur_buf_bytes=0
+UNLOCKED-STATUS: OK state=SESSION user=eden uid=501 cycle=1 locked=0 auth_failures=2 logout_ms=-1 dock_pid=120 sui_pid=121 pid=8
+SUI-UNLOCKED-READY: ready=1 pid=121 x=1828 y=0 w=220 h=30 disp_w=2048 disp_h=2048 dark=0 locked=0 scale=1.0 popover=0 menu=-1 submenu=-1 open_surfaces=0 hover_builtin=0 hover_item=0 clock="Mon 01:42 PM" net=0 wifi=0 ipv4="Not Connected" vol=1.00 muted=0
+P7T10-CHECK-LOCK_AND_UNLOCK=PASS pid_continuity=144
+P7T10-CHECK-LOCK_SHIELDS_SYSTEMUISERVER=PASS sui_pid=121
+LOGINWINDOW: received org.edenos.loginwindow.lockScreen notification
+W6SKY 30263 create wid=264 bounds=0,0,2048,2048 port=22019
+W7SKY wm show wid=264 place=1
+LOGINWINDOW: lock screen active user=eden level=2147483629 rect=(0,0 2048x2048 @1x)
+W2HIDD-REGISTER type=1 slot=7 clients=8
+W2HIDD-REPLY count=0 kr=0x0
+W2IOHID-COPY send=0x0 rcv=0x0 id=5
+W2IOHID-SCHED port=0x7f94e7663ab0 source=0x7f94e7674900
+NOTIFY-LOCKED-STATUS: OK state=LOCKED user=eden uid=501 cycle=1 locked=1 auth_failures=2 logout_ms=-1 dock_pid=120 sui_pid=121 pid=8
+LOGINWINDOW: screen unlocked user=eden
+W2IOHID-SCHED port=0x7f94e9ccb5e0 source=0x7f94e9ccc170
+NOTIFY-UNLOCK-REPLY: OK authenticated user=eden
+W7SKY wm show wid=259 place=1
+W7SKY wm show wid=260 place=1
+NEON-CA perf frames=105 avg_us=73955 p99_us=521888 max_us=1083755 lock_avg_us=35571 comp_avg_us=43035 fb_avg_us=30919 lock_max_us=525137 comp_max_us=598372 fb_max_us=485383 rects=2 max_rects=2 full=9 cursor_avg_us=2448 last_dirty=274x399 backend=cpu hw_cursor_moves=0 blur_buf_bytes=0
+NOTIFY-UNLOCKED-STATUS: OK state=SESSION user=eden uid=501 cycle=1 locked=0 auth_failures=2 logout_ms=-1 dock_pid=120 sui_pid=121 pid=8
+P7T10-CHECK-NOTIFY_LOCK_AND_UNLOCK=PASS pid_continuity=144
+LOGINWINDOW: log out requested; asking 2 running app(s) to quit
+LOGOUT-REPLY: OK logging_out
+W6SKY connection cleanup windows=0 surfaces=0 contexts=0 remaining_wins=2 remaining_surfs=1 teardown_us=2625
+W6SKY connection cleanup windows=2 surfaces=1 contexts=0 remaining_wins=0 remaining_surfs=0 teardown_us=4768
+W4SKY recv port=17411 kr=268451846 stop
+W4SKY recv port=17155 kr=268451846 stop
+W4SKY recv port=13315 kr=268451846 stop
+W4SKY recv port=18179 kr=268451846 stop
+B14PIPE client pid=415 uid=0 gid=0 msg:
+LOGINWINDOW: launchctl bootout gui/501 rc=0
+W7SKY session-reset swept_wins=0 released_surfs=0 reaped_ctx=0 resets=1
+LOGINWINDOW: SLSSessionReset cid=65536 rc=0
+LOGINWINDOW: logout complete uid=501 elapsed_ms=465
+eden-ipconfigd: no en* interface after 120s, retrying
+W6SKY 30263 create wid=265 bounds=0,0,2048,2048 port=12867
+W7SKY wm show wid=265 place=1
+LOGINWINDOW: login screen ready user=eden rect=(0,0 2048x2048 @1x) btn=(1125,1349)
+W2HIDD-REGISTER type=1 slot=8 clients=9
+W2HIDD-REPLY count=0 kr=0x0
+W2IOHID-COPY send=0x0 rcv=0x0 id=5
+W2IOHID-SCHED port=0x7f94e767dc10 source=0x7f94e7677e00
+POST-LOGOUT-STATUS: OK state=LOGIN user=eden uid=501 cycle=1 locked=0 auth_failures=2 logout_ms=465 dock_pid=-1 sui_pid=-1 pid=8 wall_ms=10364
+NEON-CA perf frames=120 avg_us=74169 p99_us=521888 max_us=1083755 lock_avg_us=35446 comp_avg_us=43348 fb_avg_us=30820 lock_max_us=525137 comp_max_us=598372 fb_max_us=485383 rects=1 max_rects=3 full=10 cursor_avg_us=2448 last_dirty=412x106 backend=cpu hw_cursor_moves=0 blur_buf_bytes=0
+P7T10-CHECK-LOGOUT_ZERO_ZOMBIES=PASS logout_ms=465 orphans=0 zombies=0
+LOGINWINDOW: authenticated user=eden
+LOGIN2-REPLY: OK authenticated user=eden
+LOGINWINDOW: desktop session ready st=0 user=eden uid=501 cycle=2 disp=2048x2048 cursor=1024,1024 seq=126 crc=0xc95e1178
+LOGINWINDOW: launched session agent /System/Library/CoreServices/Dock.app/Contents/MacOS/Dock pid=494 uid=501
+LOGINWINDOW: launched session agent /System/Library/CoreServices/SystemUIServer pid=495 uid=501
+W2HIDD-REGISTER type=1 slot=9 clients=10
+W2HIDD-REPLY count=0 kr=0x0
+W2IOHID-COPY send=0x0 rcv=0x0 id=5
+W2IOHID-SCHED port=0x7f94e74b37d0 source=0x7f94e74da3e0
+W4SKY 40202 connect ticket=7a508d40 ports=14603,14107
+W4SKY 40202 connect ticket=d0b43e87 ports=21767,15151
+W6SKY 30263 create wid=266 bounds=944,1972,160,66 port=18443
+W6SKY 30263 create wid=267 bounds=944,1907,160,137 port=13363
+LOGIN2-STATUS: OK state=SESSION user=eden uid=501 cycle=2 locked=0 auth_failures=2 logout_ms=465 dock_pid=494 sui_pid=495 pid=8
+P7T10-CHECK-LOGIN_CYCLE_2=PASS dock=494 sui=495
+DOCK-LAYOUT {"scale":1.0,"tile_w":48,"tile_cy":2003,"pill":[889,1972,268,66],"tiles":[{"name":"Atlas","kind":"pinned","cx":929,"min":0},{"name":"System Settings","kind":"pinned","cx":987,"min":0},{"name":"Applications","kind":"stack_apps","cx":1059,"min":0},{"name":"Downloads","kind":"stack_downloads","cx":1117,"min":0}]}
+W7SKY wm show wid=266 place=1
+W6SKY 30263 create wid=268 bounds=1828,0,220,30 port=22111
+W7SKY wm show wid=268 place=1
+W7SKY wm show wid=268 place=1
+W6SKY 30263 create wid=269 bounds=0,0,1280,30 port=16527
+W7SKY wm show wid=269 place=1
+W6SKY 30263 create wid=270 bounds=4,31,228,320 port=43467
+W7SKY wm show wid=267 place=1
+W2HIDD-REGISTER type=1 slot=10 clients=11
+W2HIDD-REPLY count=0 kr=0x0
+NEON-CA perf frames=135 avg_us=74123 p99_us=521888 max_us=1083755 lock_avg_us=33243 comp_avg_us=44300 fb_avg_us=29823 lock_max_us=525137 comp_max_us=598372 fb_max_us=485383 rects=1 max_rects=3 full=11 cursor_avg_us=2448 last_dirty=220x30 backend=cpu hw_cursor_moves=0 blur_buf_bytes=0
+W2HIDD-REGISTER type=1 slot=11 clients=12
+W2HIDD-REPLY count=0 kr=0x0
+RENDER-CHECK[1x]: user=(596.0..684.0 cx=640.0 n=823) hint=(557.0..723.0 cx=640.0 n=1011)
+RENDER-CHECK[2x]: user=(596.0..684.0 cx=640.0 n=2858) hint=(557.0..723.5 cx=640.2 n=3547)
+RENDER-CHECK: PASS (fails=0)
+P7T10-CHECK-HIDPI_RENDER_AND_STATUS_REDRAW=PASS
+P7T10-REPORTCRASH-CORPSES=0
+P7T10-PROBE-DONE
+P7T10-RESTART-REQUESTED
+LOGINWINDOW: restart requested; asking 2 running app(s) to quit
+RESTART-REPLY: OK restarting
+W6SKY connection cleanup windows=2 surfaces=1 contexts=0 remaining_wins=1 remaining_surfs=1 teardown_us=4730
+W6SKY connection cleanup windows=0 surfaces=0 contexts=0 remaining_wins=0 remaining_surfs=0 teardown_us=1327
+W4SKY recv port=21767 kr=268451846 stop
+W4SKY recv port=15151 kr=268451846 stop
+W4SKY recv port=14603 kr=268451846 stop
+W4SKY recv port=14107 kr=268451846 stop
+P7T10-CHECK-RESTART_REQUEST_UID501=PASS
+B14PIPE client pid=527 uid=0 gid=0 msg:
+Boot-out failed: 3: No such process
+LOGINWINDOW: launchctl bootout gui/501 rc=1
+W7SKY session-reset swept_wins=0 released_surfs=0 reaped_ctx=0 resets=2
+LOGINWINDOW: SLSSessionReset cid=65536 rc=0
+LOGINWINDOW: logout complete uid=501 elapsed_ms=438
+LOGINWINDOW: triggering /sbin/reboot
+zsh: terminated  /bin/sh /usr/local/bin/HB-P7-login-logout-lifecycle-guest.sh
+[1m[7m#[27m[1m[m                                                                                                    [m[27m[24m[Jroot@localhost ~ # [K[?2004hKext loading now disabled.
+Kext unloading now disabled.
+Kext autounloading now disabled.
+Kernel requests now disabled.
+IOConsoleUsers: gIOScreenLockState 3, hs 0, bs 0, now 0, sm 0xe0000255
+PMRD: PagingOff all drivers took 7 ms
+PMRD: PagingOff total 14 ms
+syncing disks... Killing all processes 
+
+continuing
+hfs: unmount initiated on EdenOS on device b(19, 2)
+done
+MACH Reboot
+PMRD: Restart all drivers took 6 ms
+PMRD: Restart total 1742 ms
+[2J[01;01H[=3h[2J[01;01H[2J[01;01H[=3h[2J[01;01H[2J[01;01H[=3h[2J[01;01HBdsDxe: loading Boot0001 "UEFI QEMU HARDDISK QM00001 " from PciRoot(0x0)/Pci(0x1F,0x2)/Sata(0x0,0xFFFF,0x0)
+BdsDxe: starting Boot0001 "UEFI QEMU HARDDISK QM00001 " from PciRoot(0x0)/Pci(0x1F,0x2)/Sata(0x0,0xFFFF,0x0)
+RAVYNOS-ENTRY
+ravynOS UEFI loader
+[loader] INFO: console: COM1 115200 8N1 (EFI Serial I/O present; ConOut is the same terminal)
+RAVYNOS-LOADER-OK
+[loader] INFO: image base 0x0000000140000000 size 159744
+[loader] INFO: found \EFI\KERNEL.ELF (21308824 bytes at 0x0000000078efd000)
+RAVYNOS-KERNEL-LOAD (macho) entry 0x0000000000196000 (8 segments deferred)
+[loader] INFO: staged 46 kexts (7503872 bytes)
+[loader] INFO: ACPI RSDP 0x000000007fb7e014
+[loader] INFO: SMBIOS v2 0x000000007f988000
+[loader] INFO: boot-data window 0x0000000001780000-0x0000000002ee8000 reserved (free RAM only)
+[loader] INFO: root: legacy MBR boot disk (no boot-uuid; using Apple_HFS fallback)
+[loader] INFO: root: legacy MBR boot disk allowed (no boot-uuid)
+[loader] INFO: random-seed from EFI_RNG_PROTOCOL
+[loader] INFO: E6-DRIVER count=46 first=Driver-017C0000
+[loader] INFO: E6-CFG count=10
+[loader] INFO: GOP SetMode(27) -> 2048x2048
+[loader] INFO: GOP framebuffer base=0x0000000080000000 size=16777216 geometry=2048x2048 pitch=2048 fmt=1
+[loader] INFO: E6-VIDEO extended=1 legacy=0 base=0x0000000080000000
+[loader] INFO: kernel command line: debug=0x8 serial=3 keepsyms=1 atm_diagnostic_config=0x20000000
+[loader] INFO: memmap: 145 descriptors, 48 bytes/descriptor, 4089 MiB usable RAM
+[loader] INFO: blackbox: appending 13488 bytes to \ravyn\loader.log
+[loader] INFO: blackbox: 13556 bytes appended to the ESP
+[loader] INFO: handoff: ExitBootServices... (8 kernel segments copied after it)
+[loader] INFO: handoff: ExitBootServices OK on attempt 1
+[loader] INFO: handoff: copying kernel segments
+[loader] INFO: handoff: kernel segments copied
+Serial mode specified: 00000003
+version_variant = 0
+version         = Darwin Kernel Version 25.3.0: Mon Dec 28 00:31:03 IST 2026; solus:xnu/RELEASE_X86_64
+KASLR slide: 0x0000000000000000 static and ignored
+Hiding local relocations
+WARNING: ignoring first page in [0x0:0x86]
+mem_actual: 0xff9ab000
+ legacy sane_size: 0x100000000
+Physical memory 4089 MB
+avail_remaining = 0xfefb7
+Kernel virtual space from 0xffffff8000000000 to 0xffffffffffffefff.
+Available physical space from 0x20ee000 to 0x17ffff000
+initialize_screen: b=80000000, w=00000800, h=00000800, r=00002000, d=00000001
+Darwin Kernel Version 25.3.0: Mon Dec 28 00:31:03 IST 2026; solus:xnu/RELEASE_X86_64
+kernel_bootstrap: vm_mem_bootstrap
+pmap_startup() delaying init/free of page nums > 0x200000
+pmap_startup() init/release time: 783145 microsec
+pmap_startup() delayed init/release of 0 pages
+vm_page_bootstrap: 1015431 free pages, 23332 wired pages, (up to 0 of which are delayed free)
+kext submap [0x<ptr> - 0x<ptr>], kernel text [0x<ptr> - 0x<ptr>]
+zone leak detection enabled
+zalloc: allocating memory for zone names buffer
+"vm_compressor_mode" is 4
+IOKit IOMD setownership ENABLED
+kernel_bootstrap: cs_init
+kernel_bootstrap: vm_mem_init
+oslog_init completed, 16 chunks, 8 io pages
+kernel_bootstrap: telemetry_init
+Telemetry: Sampling all tasks once per 1 second
+kernel_bootstrap: csr_init
+kernel_bootstrap: console_init
+kernel_bootstrap: stackshot_init
+kernel_bootstrap: sched_init
+Scheduler: Default of dualq
+Setting scheduler priority decay band limit 18
+standard timeslicing quantum is 10000 us
+standard background quantum is 2500 us
+kernel_bootstrap: ltable_bootstrap
+kernel_bootstrap: waitq_bootstrap
+WQ[wql_init]: init linktable with max:262144 elements (8388608 bytes)
+WQ[wqp_init]: init prepost table with max:262144 elements (8388608 bytes)
+kernel_bootstrap: ipc_bootstrap
+mig_table_max_displ = 53
+kernel_bootstrap: mac_policy_init
+kernel_bootstrap: ipc_init
+kernel_bootstrap: PMAP_ACTIVATE_KERNEL
+kernel_bootstrap: mapping_free_prime
+kernel_bootstrap: machine_init
+Reallocated master cpu data: 0xffffff8000e06100, interrupt stack: 0xffffff80728f8000, fault stack: 0xffffff800014f800
+CPU identification: Intel Core 2 Duo P9xxx (Penryn Class Core 2)
+CPU features: FPU DE PSE TSC MSR PAE MCE CX8 APIC SEP MTRR PGE MCA CMOV PAT PSE36 CLFSH MMX FXSR SSE SSE2 HTT SSE3 SSSE3 CX16 SSE4.1 VMM
+  HTT: 4 cores per package; 4 logical cpus per package
+CPU extended features: SYSCALL XD EM64T LAHF
+Initializing EFI runtime services
+No runtime table present
+MSR_IA32_APIC_BASE 0xfee00000 enabled legacy mode BSP
+ID: 0x0 LDR: 0x0
+Boot cpu local APIC id 0x0
+TSC sync margin disabled
+fpu_state: FP, state_size: 512
+Kernel text is 2MB aligned and will be mapped with 2M pages
+Kernel text 0xffffff8000200000-0xffffff8000e00000 to be write-protected
+kernel_bootstrap: thread_machine_init_template
+kernel_bootstrap: clock_init
+Slow TSC, rtc_nanotime.shift == 2
+[RTCLOCK] frequency 400000000 (400000000)
+maxDec: 21474836470
+Timeouts adjusted for virtualization (<<6)
+Timeouts adjusted for virtualization (<<6):
+         LockTimeOutUsec:         0x0007a120 -> 0x01e84800
+             LockTimeOut: 0x000000001dcd6500 -> 0x0000000773594000
+          LockTimeOutTSC: 0x000000000bebc1ff -> 0x00000002faf07fc0
+              TLBTimeOut: 0x000000001dcd6500 -> 0x0000000773594000
+               MutexSpin: 0x0000000000002710 -> 0x000000000009c400
+           low_MutexSpin: 0x0000000000002710 -> 0x000000000009c400
+   reportphyreaddelayabs: 0x0000000000000000 -> 0x0000000000000000
+kernel_bootstrap: coalitions_init
+kernel_bootstrap: task_init
+kernel_bootstrap: thread_init
+kernel_bootstrap: restartable_init
+kernel_bootstrap: workq_init
+kernel_bootstrap: turnstiles_init
+kernel_bootstrap: atm_init
+ATM subsystem is initialized
+kernel_bootstrap: mach_init_activity_id
+kernel_bootstrap: bank_init
+BANK subsystem is initialized
+kernel_bootstrap: ipc_pthread_priority_init
+IPC_PTHREAD_PRIORITY subsystem is initialized
+kernel_bootstrap: sfi_init
+kernel_bootstrap: kernel_thread_create
+kernel_bootstrap: load_context - done
+kernel_bootstrap_thread: idle_thread_create
+kernel_bootstrap_thread: sched_startup
+kernel_bootstrap_thread: thread_daemon_init
+kernel_bootstrap_thread: thread_call_initialize
+kernel_bootstrap_thread: thread_bind
+kernel_bootstrap_thread: ipc_thread_call_init
+kernel_bootstrap_thread: mapping_adjust
+kernel_bootstrap_thread: clock_service_create
+kernel_bootstrap: kdp_init
+kdp_core zlib memory 0x7000
+Registered coredump handler for kernel
+kernel_bootstrap: bootprofile_init
+kernel_bootstrap_thread: ktrace_init
+kernel tracing started with 1 events
+kernel_bootstrap: bsd_early_init
+kernel_bootstrap: PE_init_iokit
+Kernel boot args: 'debug=0x8 serial=3 keepsyms=1 atm_diagnostic_config=0x20000000'
+"name" not a kext
+register_and_init_prng: ctx=0xffffff7f80e0b640 funcs=0xffffff7f80e0b178
+corecrypto loaded
+corecrypto: AES-XTS-128/256 KAT PASS
+Starting pthread kext
+kernel_bootstrap: PE_init_iokit completed
+[ACPI PE] D6PLATCLASS cast=1
+IOG flags 0x3 (0x51)
+IOSurfaceRoot: registered (W8 + P8-GPU-1 blob bridge)
+[ACPI PE] D6PLATRDSP v2 XSDT=0x7fb7d0e8 csum=0
+[ACPI PE] D6PLATXSDT type=XSDT len=84 csum=0
+[ACPI PE] D6PLATCACHE FACP len=244 csum=0
+[ACPI PE] parseFADT: rev=3 pm1a_cnt=0x604 pm1b_cnt=0x0 reset_sup=1 reset=0xcf9(sp=1,val=0xf) arm_boot=0x0 dsdt=0x7fb7a000
+[ACPI PE] D6PLATCACHE APIC len=144 csum=0
+[ACPI PE] parseAPIC: lapic=0xfee00000 flags=0x1 lapics=4 ioapics=1 isos=5 gicc=0 gicd=0 gicr=0 its=0
+[ACPI PE] D6PLATCACHE HPET len=56 csum=0
+[ACPI PE] D6PLATCACHE MCFG len=60 csum=0
+[ACPI PE] parseMCFG(0xffffff800b8b1280, len=60) entries=1
+[ACPI PE]   MCFG[0]: seg=0 base=0xe0000000 bus=0..255
+[ACPI PE] D6PLATCACHE WAET len=40 csum=0
+AppleAPIC::start()
+IOAPIC: Version 0x20 Vectors 64:87
+[ACPI PE] D6PLATCACHE BGRT len=56 csum=0
+[ACPI PE] D6PLATCACHE DSDT len=8717 csum=0
+[ACPI PE] P8KERN1_DSDT phys=0x7fb7a000 len=8717 (non-truncated)
+[ACPI PE] D6PLATGET FACP ok len=244
+[ACPI PE] D6PLATGET APIC ok len=144
+[ACPI PE] D6PLATGET MCFG ok len=60
+[ACPI PE] D6PLATGET DSDT ok len=8717
+[ACPI PE] P8KERN1_UACPI ready=1 devices=36 eval_ok=1
+ACPICPU::start(<ptr>)
+bsd_init: starting
+Copyright (c) 1982, 1986, 1989, 1991, 1993
+	The Regents of the University of California. All rights reserved.
+
+bsd_init: calling kmeminit
+bsd_init: calling parse_bsd_args
+bsd_init: calling dev_kmem_init
+bsd_init: calling kauth_init
+bsd_init: calling procinit
+bsd_init: calling process_name
+bsd_init: calling lck_grp_attr_alloc_init
+bsd_init: calling get_bsdthread_info
+MAC Framework successfully initialized
+ulock_initialize>thread_max=10240, ull_hash_buckets=4096
+bsd_init: calling bzero
+bsd_init: calling kauth_cred_create
+bsd_init: calling kauth_cred_ref
+bsd_init: calling file_lock_init
+bsd_init: calling chgproccnt
+bsd_init: calling kmem_suballoc
+bsd_init: calling fpxlog_init
+bsd_init: calling bsd_bufferinit
+using 16384 buffer headers and 10240 cluster IO buffer headers
+bsd_init: calling IOKitInitializeTime
+Couldn't alloc class "EdenPCIECAMBridge"
+PCI Ver=3.00 BusCount=256 Features=[ CM1 CM2 ]
+pci (build 00:31:24 Dec 28 2026), flags 0x20c3083
+root id 0x29c08086, flags 0x20c1083
+root id 0x29c08086, flags 0x20c1083
+host bridge acpi bus range 0x0 len 0x100
+host bridge acpi bus range 0x0 len 0x100
+added(ok) host bridge resource BUS 0x0 len 0x100
+added(ok) host bridge resource BUS 0x0 len 0x100
+[ PCI configuration begin ]
+console 2048 x 2048 @ 0x80000000
+console 2048 x 2048 @ 0x80000000
+kPEDisableScreen -1
+iterate boot reset: start
+iterate boot reset: start
+scan (boot) [i2]0:0:0(0:255)
+scan (boot) [i2]0:0:0(0:255)
+Found type 0 device class-code 0x060000 cmd 0x0007 at [i3]0:0:0(0x8086:0x29c0) [state 0x0]
+Found type 0 device class-code 0x060000 cmd 0x0007 at [i3]0:0:0(0x8086:0x29c0) [state 0x0]
+Found type 0 device class-code 0x030000 cmd 0x0007 at [i4]0:1:0(0x1234:0x1111) [state 0x0]
+Found type 0 device class-code 0x030000 cmd 0x0007 at [i4]0:1:0(0x1234:0x1111) [state 0x0]
+Found type 0 device class-code 0x020000 cmd 0x0007 at [i5]0:2:0(0x8086:0x10d3) [state 0x0]
+Found type 0 device class-code 0x020000 cmd 0x0007 at [i5]0:2:0(0x8086:0x10d3) [state 0x0]
+  expressMaxPayload 0x0
+  expressMaxPayload 0x0
+Found type 0 device class-code 0x00ff00 cmd 0x0007 at [i6]0:3:0(0x1af4:0x1005) [state 0x0]
+Found type 0 device class-code 0x00ff00 cmd 0x0007 at [i6]0:3:0(0x1af4:0x1005) [state 0x0]
+Found type 0 device class-code 0x060100 cmd 0x0007 at [i7]0:31:0(0x8086:0x2918) [state 0x0]
+Found type 0 device class-code 0x060100 cmd 0x0007 at [i7]0:31:0(0x8086:0x2918) [state 0x0]
+Found type 0 device class-code 0x010601 cmd 0x0007 at [i8]0:31:2(0x8086:0x2922) [state 0x0]
+Found type 0 device class-code 0x010601 cmd 0x0007 at [i8]0:31:2(0x8086:0x2922) [state 0x0]
+Found type 0 device class-code 0x0c0500 cmd 0x0007 at [i9]0:31:3(0x8086:0x2930) [state 0x0]
+Found type 0 device class-code 0x0c0500 cmd 0x0007 at [i9]0:31:3(0x8086:0x2930) [state 0x0]
+bridge [i2]0:0:0(0:255) child change
+bridge [i2]0:0:0(0:255) child change
+bridge [i2]0:0:0(0x0:0x0)  probe child ranges
+bridge [i2]0:0:0(0x0:0x0)  probe child ranges
+Probing type 0 device class-code 0x060000 cmd 0x0007 at [i3]0:0:0(0x8086:0x29c0) [state 0x800]
+Probing type 0 device class-code 0x060000 cmd 0x0007 at [i3]0:0:0(0x8086:0x29c0) [state 0x800]
+Probing type 0 device class-code 0x030000 cmd 0x0007 at [i4]0:1:0(0x1234:0x1111) [state 0x800]
+Probing type 0 device class-code 0x030000 cmd 0x0007 at [i4]0:1:0(0x1234:0x1111) [state 0x800]
+  [0x10 MEM] 0x80000000:0x1000000
+  [0x10 MEM] 0x80000000:0x1000000
+  [0x18 MEM] 0x81086000:0x1000
+  [0x18 MEM] 0x81086000:0x1000
+  [0x30 MEM] 0xffff0000:0x10000
+  [0x30 MEM] 0xffff0000:0x10000
+Probing type 0 device class-code 0x020000 cmd 0x0007 at [i5]0:2:0(0x8086:0x10d3) [state 0x800]
+Probing type 0 device class-code 0x020000 cmd 0x0007 at [i5]0:2:0(0x8086:0x10d3) [state 0x800]
+ACPICPU::start(<ptr>)
+cpu_data_alloc(1) 0xffffff8000e07300 desc_table: 0xffffff800016f320 ldt: 0xffffff809bccf000 int_stack: 0xffffff809568d000-0xffffff8095691000
+  [0x10 MEM] 0x81060000:0x20000
+  [0x10 MEM] 0x81060000:0x20000
+  [0x14 MEM] 0x81040000:0x20000
+  [0x14 MEM] 0x81040000:0x20000
+  [0x18 I/O] 0x6080:0x20
+  [0x18 I/O] 0x6080:0x20
+  [0x1c MEM] 0x81080000:0x4000
+  [0x1c MEM] 0x81080000:0x4000
+Probing type 0 device class-code 0x00ff00 cmd 0x0007 at [i6]0:3:0(0x1af4:0x1005) [state 0x800]
+Probing type 0 device class-code 0x00ff00 cmd 0x0007 at [i6]0:3:0(0x1af4:0x1005) [state 0x800]
+  [0x10 I/O] 0x6060:0x20
+  [0x10 I/O] 0x6060:0x20
+  [0x14 MEM] 0x81085000:0x1000
+  [0x14 MEM] 0x81085000:0x1000
+  [0x20 PFM] 0x800000000:0x4000
+  [0x20 PFM] 0x800000000:0x4000
+Probing type 0 device class-code 0x060100 cmd 0x0007 at [i7]0:31:0(0x8086:0x2918) [state 0x800]
+Probing type 0 device class-code 0x060100 cmd 0x0007 at [i7]0:31:0(0x8086:0x2918) [state 0x800]
+Probing type 0 device class-code 0x010601 cmd 0x0007 at [i8]0:31:2(0x8086:0x2922) [state 0x800]
+Probing type 0 device class-code 0x010601 cmd 0x0007 at [i8]0:31:2(0x8086:0x2922) [state 0x800]
+  [0x20 I/O] 0x6040:0x20
+  [0x20 I/O] 0x6040:0x20
+  [0x24 MEM] 0x81084000:0x1000
+  [0x24 MEM] 0x81084000:0x1000
+Probing type 0 device class-code 0x0c0500 cmd 0x0007 at [i9]0:31:3(0x8086:0x2930) [state 0x800]
+Probing type 0 device class-code 0x0c0500 cmd 0x0007 at [i9]0:31:3(0x8086:0x2930) [state 0x800]
+  [0x20 I/O] 0x6000:0x40
+  [0x20 I/O] 0x6000:0x40
+iterate boot reset: end(0)
+iterate boot reset: end(0)
+iterate scan total: start
+iterate scan total: start
+bridgeAllocateResources(bridge [i1]0:0:0(255:0), state 0x318, type 0x8)
+bridgeAllocateResources(bridge [i1]0:0:0(255:0), state 0x318, type 0x8)
+bus alloc done (bridge [i1]0:0:0(255:0), state 0x318, ok 1)
+bus alloc done (bridge [i1]0:0:0(255:0), state 0x318, ok 1)
+bridgeTotalResources(bridge [i2]0:0:0(0:255), iter 0x1, state 0x318, type 0x8)
+bridgeTotalResources(bridge [i2]0:0:0(0:255), iter 0x1, state 0x318, type 0x8)
+bridgeAllocateResources(bridge [i2]0:0:0(0:255), state 0x318, type 0x8)
+bridgeAllocateResources(bridge [i2]0:0:0(0:255), state 0x318, type 0x8)
+ACPICPU::start(<ptr>)
+cpu_data_alloc(2) 0xffffff8000e08500 desc_table: 0xffffff800016f640 ldt: 0xffffff809bcdf000 int_stack: 0xffffff809569f000-0xffffff80956a3000
+ACPICPU::start(<ptr>)
+cpu_data_alloc(3) 0xffffff8000e09700 desc_table: 0xffffff800016f960 ldt: 0xffffff809bcef000 int_stack: 0xffffff8095755000-0xffffff8095759000
+Started cpu 1 (lapic id 00000001)
+  BUS: reserved(ok) 0x0
+  BUS: reserved(ok) 0x0
+bus alloc done (bridge [i2]0:0:0(0:255), state 0x318, ok 1)
+bus alloc done (bridge [i2]0:0:0(0:255), state 0x318, ok 1)
+bridgeTotalResources(bridge [i2]0:0:0(0:255), iter 0x3, state 0x338, type 0x7)
+bridgeTotalResources(bridge [i2]0:0:0(0:255), iter 0x3, state 0x338, type 0x7)
+iterate scan total: end(0)
+iterate scan total: end(0)
+iterate allocate: start
+iterate allocate: start
+bridgeAllocateResources(bridge [i1]0:0:0(255:0), state 0x378, type 0x7)
+bridgeAllocateResources(bridge [i1]0:0:0(255:0), state 0x378, type 0x7)
+alloc done (bridge [i1]0:0:0(255:0), state 0x378, ok 1)
+alloc done (bridge [i1]0:0:0(255:0), state 0x378, ok 1)
+bridgeAllocateResources(bridge [i2]0:0:0(0:255), state 0x378, type 0x7)
+bridgeAllocateResources(bridge [i2]0:0:0(0:255), state 0x378, type 0x7)
+alloc done (bridge [i2]0:0:0(0:255), state 0x378, ok 1)
+alloc done (bridge [i2]0:0:0(0:255), state 0x378, ok 1)
+iterate allocate: end(0)
+iterate allocate: end(0)
+iterate finalize: start
+iterate finalize: start
+bridgeConstructDeviceTree at [i3]0:0:0(0x8086:0x29c0)
+bridgeConstructDeviceTree at [i3]0:0:0(0x8086:0x29c0)
+Started cpu 2 (lapic id 00000002)
+Started cpu 3 (lapic id 00000003)
+bridgeConstructDeviceTree at [i4]0:1:0(0x1234:0x1111)
+bridgeConstructDeviceTree at [i4]0:1:0(0x1234:0x1111)
+bridgeConstructDeviceTree at [i5]0:2:0(0x8086:0x10d3)
+bridgeConstructDeviceTree at [i5]0:2:0(0x8086:0x10d3)
+bridgeConstructDeviceTree at [i6]0:3:0(0x1af4:0x1005)
+bridgeConstructDeviceTree at [i6]0:3:0(0x1af4:0x1005)
+bridgeConstructDeviceTree at [i7]0:31:0(0x8086:0x2918)
+bridgeConstructDeviceTree at [i7]0:31:0(0x8086:0x2918)
+[ACPIRTC] started, published IORTC resource
+[EFINVRAM] started
+bridgeConstructDeviceTree at [i8]0:31:2(0x8086:0x2922)
+bridgeConstructDeviceTree at [i8]0:31:2(0x8086:0x2922)
+bridgeConstructDeviceTree at [i9]0:31:3(0x8086:0x2930)
+bridgeConstructDeviceTree at [i9]0:31:3(0x8086:0x2930)
+iterate finalize: end(0)
+iterate finalize: end(0)
+kPEEnableScreen -1
+[ PCI configuration end, bridges 1, devices 7 ]
+[ACPIRTC] first RTC read ok: 2026-12-28 13:42:02 UTC (epoch=1798465322)
+bsd_init: calling ubc_init
+bsd_init: calling vfsinit
+ApplePS2Keyboard: started (set-1 scancodes -> ADB)
+pci8086,29c0[0xffffff800b888e40]::getResources() parent 0xffffff800b909340
+display[0xffffff800b889f80]::getResources() parent 0xffffff800b909340
+ethernet[0xffffff800b889ec0]::getResources() parent 0xffffff800b909340
+pci1af4,1005[0xffffff800b889e00]::getResources() parent 0xffffff800b909340
+pci8086,2918[0xffffff800b888f00]::getResources() parent 0xffffff800b909340
+IOFB: GOP framebpci8086,2922[0xffffff800b888fc0]::getResources() parent 0xffffff800b909340
+uffer 2048x2048 @ 0x80000000
+initialize_screen: b=80000000, w=00000800, h=00000800, r=00002000, d=00000001
+pci8086,2930[0xffffff800b889080]::getResources() parent 0xffffff800b909340
+initialize_screen: b=80000000, w=00000800, h=00000800, r=00002000, d=00000001
+initialize_screen: b=80000000, w=00000800, h=00000800, r=00002000, d=00000001
+kPEEnableScreen -1
+IOGOPFramebuffer: Kernel graphics console initialized
+bsd_init: calling lf_init
+bsd_init: calling proc_uuid_policy_init()
+mcache: 4 CPU(s), 64 bytes CPU cache line size
+bsd_init: calling mbinit
+mbinit: done [64 MB total pool size, (42/21) split]
+bsd_init: calling audit_init
+bsd_init: calling knote_init
+bsd_init: calling eventhandler_init
+bsd_init: calling aio_init
+bsd_init: calling pipeinit
+bsd_init: calling sysv_shm_lock_init
+bsd_init: calling sysv_sem_lock_init
+bsd_init: sysv_msg_lock_init
+bsd_init: calling pshm_lock_init
+bsd_init: calling psem_lock_init
+bsd_init: calling pshm_cache_init
+bsd_init: calling psem_cache_init
+bsd_init: calling time_zone_slock_init
+bsd_init: calling select_waitq_init
+bsd_init: calling nwk_wq_init
+bsd_init: calling dlil_init
+dlil_init: Waiting for all the create dlil kernel threads to get scheduled at least once.
+dlil_init: All the created dlil kernel threads have been scheduled at least once. Proceeding.
+bsd_init: calling proto_kpi_init
+bsd_init: calling socketinit
+bsd_init: calling domaininit
+bsd_init: calling memorystatus_init
+bsd_init: calling acct_init
+bsd_init: calling sysctl_mib_init
+bsd_init: calling bsd_autoconf
+bsd_autoconf: calling kminit
+[kernel] INFO: fbdev: /dev/fb registered (major 11)
+[kernel] INFO: evdev: /dev/input/event0-1 registered (major 13)
+[kernel] INFO: ps2: i8042 keyboard/mouse polling enabled (translate=1 mouse=4-byte)
+[kernel] INFO: vtty: /dev/vtty0 through /dev/vtty7 registered (major 14)
+bsd_init: calling os_reason_init
+bsd_init: calling loopattach
+ifnet_attach: All kernel threads created for interface lo0 have been scheduled at least once. Proceeding.
+ifnet_attach: All kernel threads created for interface gif0 have been scheduled at least once. Proceeding.
+bsd_init: calling ether_family_init
+bsd_init: calling net_init_run
+ifnet_attach: All kernel threads created for interface stf0 have been scheduled at least once. Proceeding.
+bsd_init: calling vnode_pager_bootstrap
+bsd_init: calling inittodr
+bsd_init: calling setconf
+IOFindBSDRoot: looking for root device
+IOFindBSDRoot: waiting for root device to appear
+EdenFUSE: registered /dev/fuse (major=20)
+EdenFUSE: registered VFS filesystem 'fuse'
+EdenFUSE: /dev/fuse and VFS 'fuse' ready (FUSE 7.31)
+IOBSDConsole::start
+IOMediaBSDClient::getWholeMedia: searching for whole media. depth 1, service 0xffffff800b9090a0
+IOMediaBSDClient::getWholeMedia: whole media found at depth 1, service 0xffffff800b9090a0
+IOMediaBSDClient::getWholeMedia: searching for whole media. depth 1, service 0xffffff800b9090a0
+IOMediaBSDClient::getWholeMedia: whole media found at depth 1, service 0xffffff800b9090a0
+IOHIDSystem started
+Waiting on <dict ID="0"><key>IOProviderClass</key><string ID="1">IOMedia</string><key>Content</key><string ID="2">Apple_HFS</string></dict>
+IOMediaBSDClient::getWholeMedia: searching for whole media. depth 1, service 0xffffff800b90b720
+IOMediaBSDClient::getWholeMedia: searching for whole media. depth 2, service 0xffffff800b88ab80
+IOMediaBSDClient::getWholeMedia: searching for whole media. depth 2, service 0xffffff800b9090a0
+IOMediaBSDClient::getWholeMedia: whole media found at depth 2, service 0xffffff800b9090a0
+IOMediaBSDClient::getWholeMedia: searching for whole media. depth 1, service 0xffffff800b90b720
+IOMediaBSDClient::getWholeMedia: searching for whole media. depth 2, service 0xffffff800b88ab80
+IOMediaBSDClient::getWholeMedia: searching for whole media. depth 2, service 0xffffff800b9090a0
+IOMediaBSDClient::getWholeMedia: whole media found at depth 2, service 0xffffff800b9090a0
+IOMediaBSDClient::getWholeMedia: searching for whole media. depth 1, service 0xffffff800ab0f640
+IOMediaBSDClient::getWholeMedia: searching for whole media. depth 2, service 0xffffff800b88ab80
+IOMediaBSDClient::getWholeMedia: searching for whole media. depth 2, service 0xffffff800b9090a0
+IOMediaBSDClient::getWholeMedia: whole media found at depth 2, service 0xffffff800b9090a0
+IOMediaBSDClient::getWholeMedia: searching for whole media. depth 1, service 0xffffff800ab0f640
+IOMediaBSDClient::getWholeMedia: searching for whole media. depth 2, service 0xffffff800b88ab80
+IOMediaBSDClient::getWholeMedia: searching for whole media. depth 2, service 0xffffff800b9090a0
+IOMediaBSDClient::getWholeMedia: whole media found at depth 2, service 0xffffff800b9090a0
+Got boot device = IOService:/ACPIPlatformExpert/pci/AppleI386PCI/pci8086,2922@1F,2/EdenAHCIPort/disk0@0/IOBlockStorageDriver/ATA QEMU HARDDISK Media/IOFDiskPartitionScheme/Untitled 2@2
+BSD root: disk0s2, major 19, minor 1
+bsd_init: vfs_mountroot
+hfs: Removed 1 orphaned / unlinked files and 0 directories 
+hfs: mounted EdenOS on device b(19, 1)
+bsd_init: calling VFS_ROOT
+bsd_init: calling devfs_kernel_mount
+bsd_init: calling siginit
+bsd_init: calling bsd_utaskbootstrap
+bsd_init: calling mountroot_post_hook
+bsd_init: done
+Marking const DATA read-only
+bsd_init: bsd_do_post - doneSerial keyboard started
+load_init_program: attempting to load /sbin/launchd
+VM Swap Subsystem is ON
+[launchd] INFO: com.apple.launchd: *** launchd[1] has started up. ***
+[launchd] INFO: com.apple.launchd: *** Shutdown logging is enabled. ***
+W2HIDD-CS flags=0x20000001 entitlements=absent
+eden-ipconfigd: waiting for en* interfaces
+W2HIDD-CHECKIN ok service=com.apple.iohideventsystem
+/bin/sh: /usr/libexec/ravyn-ifnamer: command not found
+W2HIDD-READY services=0
+
+Darwin/x86_64 (localhost) (console)
+
+login: ReportCrash: checked in Mach service com.apple.ReportCrash (pid=14)
+ReportCrash: registered host EXC_MASK_CORPSE_NOTIFY handler + Mach service com.apple.ReportCrash (pid=14)
+root
+LOGINWINDOW: checkin com.apple.loginwindow kr=0 port=2563
+LOGINWINDOW: control socket ready at /var/run/eden-loginwindow.sock
+W4SKY checkin com.apple.windowserver kr=0 port=2563
+W4SKY checkin com.apple.windowserver.active kr=0 port=4867
+W4SKY checkin com.apple.windowserver.watchdog kr=0 port=2819
+LOGINWINDOW: listening for Darwin notification org.edenos.loginwindow.lockScreen
+W4SKY checkin com.apple.CARenderServer kr=0 port=4355
+W4SKY checkin com.apple.CoreDisplay.master kr=0 port=3843
+W4SKY checkin com.apple.CoreDisplay.Notification kr=0 port=3587
+W4SKY checkin com.apple.backboard.hid-services.xpc kr=0 port=5635
+W4SKY checkin com.apple.SpatialConnect.host kr=0 port=5891
+W4SKY checkin com.apple.VirtualDisplay kr=0 port=9987
+[kernel] INFO: fbdev: mapped fb base=0x80000001 size=16777216 at 0x1136ca000
+cfprefsd: listening on com.apple.cfprefsd.daemon
+[1m[7m#[27m[1m[m                                                                                                    [m[27m[24m[Jroot@localhost ~ # [K[?2004h//bin/sh /usr/local/bin/HB-P7-restart-postcheck.sh[?2004l
+=== P7-T10 Post-Reboot Check ===
+SLCompositor: backend=cpu scanout=2d-fb hw_cursor=off cursor_bitmap=fallback backdrop_blur=off
+NEON-CA display ready fb=2048x2048@32bpp stride=8192 scale=1.0 comp_surf=1
+W6SKY display seed=14 notifications=4
+W4SKY ready ports=9 CARenderServer=4355 uuid=E3F06D31-61BB-F867-92A4-DDA213978298
+W2HIDD-REGISTER type=3 slot=0 clients=1
+W2HIDD-REPLY count=0 kr=0x0
+W2IOHID-COPY send=0x0 rcv=0x0 id=5
+W2HIDD-REPLY count=0 kr=0x0
+W2IOHID-COPY send=0x0 rcv=0x0 id=5
+W2IOHID-SCHED port=0x7fd61380cc20 source=0x7fd61380cfe0
+W7SKY input client ready tablets=0 mice=0
+W2IOHID-RECV id=6
+W4SKY 40202 connect ticket=dd0d3d14 ports=13571,13827
+W6SKY 30263 create wid=256 bounds=0,26,1280,800 port=20483
+W7SKY wm show wid=256 place=1
+LOGINWINDOW: login screen ready user=eden rect=(0,0 1280x800 @1x) btn=(741,538)
+W2HIDD-REGISTER type=1 slot=1 clients=2
+W2HIDD-REPLY count=0 kr=0x0
+W2IOHID-COPY send=0x0 rcv=0x0 id=5
+W2IOHID-SCHED port=0x7fd706d20500 source=0x7fd706d2dfa0
+W2IOHID-RECV id=6
+POST-REBOOT-STATUS: OK state=LOGIN user=eden uid=501 cycle=0 locked=0 auth_failures=0 logout_ms=-1 dock_pid=-1 sui_pid=-1 pid=8
+NEON-CA perf frames=5 avg_us=276915 p99_us=204115 max_us=996130 lock_avg_us=27279 comp_avg_us=122455 fb_avg_us=154459 lock_max_us=129635 comp_max_us=456405 fb_max_us=539725 rects=1 max_rects=1 full=2 cursor_avg_us=0 last_dirty=412x106 backend=cpu hw_cursor_moves=0 blur_buf_bytes=0
+P7T10-CHECK-RESTART_RETURNS_TO_LOGIN=PASS
+LOGINWINDOW: authenticated user=eden
+POST-REBOOT-LOGIN-REPLY: OK authenticated user=eden
+LOGINWINDOW: desktop session ready st=0 user=eden uid=501 cycle=1 disp=2048x2048 cursor=1024,1024 seq=9 crc=0xc95e1178
+LOGINWINDOW: launched session agent /System/Library/CoreServices/Dock.app/Contents/MacOS/Dock pid=99 uid=501
+LOGINWINDOW: launched session agent /System/Library/CoreServices/SystemUIServer pid=101 uid=501
+W2HIDD-REGISTER type=1 slot=2 clients=3
+W2HIDD-REPLY count=0 kr=0x0
+W2IOHID-COPY send=0x0 rcv=0x0 id=5
+W2IOHID-SCHED port=0x7fd706c5ff70 source=0x7fd706c5fab0
+W4SKY 40202 connect ticket=51372f1d ports=19971,15107
+POST-REBOOT-SESSION-STATUS: OK state=SESSION user=eden uid=501 cycle=1 locked=0 auth_failures=0 logout_ms=-1 dock_pid=99 sui_pid=101 pid=8
+W4SKY 40202 connect ticket=7cd37b11 ports=15875,18691
+W6SKY 30263 create wid=257 bounds=944,1972,160,66 port=16643
+W6SKY 30263 create wid=258 bounds=944,1907,160,137 port=16431
+P7T10-CHECK-RESTART_SESSION_RECOVERS=PASS
+P7T10-REPORTCRASH-CORPSES=0
+P7T10-POST-REBOOT-DONE
+LOGINWINDOW: shut down requested; asking 1 running app(s) to quit
+OK shutting_down
+[1m[7m#[27m[1m[m                                                                                                    [m[27m[24m[Jroot@localhost ~ # [K[?2004hW4SKY recv port=15875 kr=268451846 stop
+W6SKY connection cleanup windows=0 surfaces=0 contexts=0 remaining_wins=2 remaining_surfs=2 teardown_us=6623
+W4SKY recv port=18691 kr=268451846 stop
+DOCK-LAYOUT {"scale":1.0,"tile_w":48,"tile_cy":2003,"pill":[889,1972,268,66],"tiles":[{"name":"Atlas","kind":"pinned","cx":929,"min":0},{"name":"System Settings","kind":"pinned","cx":987,"min":0},{"name":"Applications","kind":"stack_apps","cx":1059,"min":0},{"name":"Downloads","kind":"stack_downloads","cx":1117,"min":0}]}
+W7SKY wm show wid=257 place=1
+B14PIPE client pid=123 uid=0 gid=0 msg:
+Boot-out failed: 3: No such process
+LOGINWINDOW: launchctl bootout gui/501 rc=1
+W4SKY recv port=19971 kr=268451846 stop
+W4SKY recv port=15107 kr=268451846 stop
+W6SKY connection cleanup windows=2 surfaces=2 contexts=0 remaining_wins=0 remaining_surfs=0 teardown_us=14150
+W7SKY session-reset swept_wins=0 released_surfs=0 reaped_ctx=0 resets=1
+LOGINWINDOW: SLSSessionReset cid=65536 rc=0
+LOGINWINDOW: logout complete uid=501 elapsed_ms=2985
+LOGINWINDOW: triggering /sbin/poweroff
+Kext loading now disabled.
+Kext unloading now disabled.
+Kext autounloading now disabled.
+Kernel requests now disabled.
+IOConsoleUsers: gIOScreenLockState 3, hs 0, bs 0, now 0, sm 0xe0000255
+PMRD: PagingOff all drivers took 8 ms
+PMRD: PagingOff total 16 ms
+syncing disks... Killing all processes 
+
+continuing
+hfs: unmount initiated on EdenOS on device b(19, 1)
+done
+CPU halted
+PMRD: PowerOff all drivers took 7 ms
+PMRD: PowerOff total 955 ms
+

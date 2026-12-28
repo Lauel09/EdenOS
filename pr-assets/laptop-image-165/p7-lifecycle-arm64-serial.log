@@ -1,0 +1,1080 @@
+UEFI firmware (version edk2-stable202408-prebuilt.qemu.org built at 16:28:50 on Sep 12 2024)
+ArmTrngLib could not be correctly initialized.
+Error: Image at 000FFD66000 start failed: Not Found
+Error: Image at 000FFC8E000 start failed: Unsupported
+Error: Image at 000FFC13000 start failed: Not Found
+Tpm2SubmitCommand - Tcg2 - Not Found
+Tpm2GetCapabilityPcrs fail!
+Tpm2SubmitCommand - Tcg2 - Not Found
+Image type X64 can't be loaded on AARCH64 UEFI system.
+[2J[01;01H[=3h[2J[01;01H[2J[01;01H[=3h[2J[01;01HBdsDxe: loading Boot0001 "UEFI Non-Block Boot Device" from VenHw(837DCA9E-E874-4D82-B29A-23FE0E23D1E2,003E000A00000000)
+BdsDxe: starting Boot0001 "UEFI Non-Block Boot Device" from VenHw(837DCA9E-E874-4D82-B29A-23FE0E23D1E2,003E000A00000000)
+[loader] INFO: BOOTAA64 entry; console at 0x0000000009000000 (SPCR)
+[loader] INFO: BOOTAA64 entry; console at 0x0000000009000000 (SPCR)
+[loader] INFO: platform: firmware source ACPI
+[loader] INFO: platform: firmware source ACPI
+[loader] INFO: platform: fw_cfg present (9 file entries), no DTB entry; fallback unchanged
+[loader] INFO: platform: fw_cfg present (9 file entries), no DTB entry; fallback unchanged
+[loader] INFO: platform: fw_cfg base 0x0000000009020000 (source QEMU-virt fallback)
+[loader] INFO: platform: fw_cfg base 0x0000000009020000 (source QEMU-virt fallback)
+[loader] INFO: platform: console PL011 0x0000000009000000 SPCR
+[loader] INFO: platform: console PL011 0x0000000009000000 SPCR
+[loader] INFO: platform: SMBIOS3=0xffed0000 SMBIOS2=0x0 ACPI20=0xfcb43018 ACPI10=0x0
+[loader] INFO: platform: SMBIOS3=0xffed0000 SMBIOS2=0x0 ACPI20=0xfcb43018 ACPI10=0x0
+[loader] INFO: platform: SMBIOS Type1 manufacturer="QEMU" product="QEMU Virtual Machine" version="virt-11.1"
+[loader] INFO: platform: SMBIOS Type1 manufacturer="QEMU" product="QEMU Virtual Machine" version="virt-11.1"
+[loader] INFO: platform: GICD 0x0000000008000000 GICR 0x00000000080a0000 (source MADT)
+[loader] INFO: platform: GICD 0x0000000008000000 GICR 0x00000000080a0000 (source MADT)
+[loader] INFO: platform: timer PPIs 30 27 26 29 (source GTDT)
+[loader] INFO: platform: timer PPIs 30 27 26 29 (source GTDT)
+[loader] INFO: platform: PCI ECAM 0x0000004010000000+0x10000000 (source MCFG)
+[loader] INFO: platform: PCI ECAM 0x0000004010000000+0x10000000 (source MCFG)
+[loader] INFO: platform: PCI MMIO32 0x0000000010000000+0x2eff0000 PIO 0x000000003eff0000+0x10000 (source firmware _CRS/ranges)
+[loader] INFO: platform: PCI MMIO32 0x0000000010000000+0x2eff0000 PIO 0x000000003eff0000+0x10000 (source firmware _CRS/ranges)
+[loader] INFO: platform: PCI MMIO64 0x0000008000000000+0x8000000000 (source firmware _CRS/ranges)
+[loader] INFO: platform: PCI MMIO64 0x0000008000000000+0x8000000000 (source firmware _CRS/ranges)
+[loader] INFO: platform: PCI INTx 128 entries (source ACPI DSDT _PRT)
+[loader] INFO: platform: PCI INTx 128 entries (source ACPI DSDT _PRT)
+[loader] INFO: platform: PCI AML DSDT (source FADT X_DSDT)
+[loader] INFO: platform: PCI AML DSDT (source FADT X_DSDT)
+[loader] INFO: platform: cpus 3 (source MADT) boot mpidr 0x0000000080000000
+[loader] INFO: platform: cpus 3 (source MADT) boot mpidr 0x0000000080000000
+[loader] INFO: platform: PSCI method hvc (source ACPI FADT)
+[loader] INFO: platform: PSCI method hvc (source ACPI FADT)
+[loader] INFO: firmware vendor revision 0x10000
+[loader] INFO: firmware vendor revision 0x10000
+[loader] INFO: cntfrq_el0=1000000000 mpidr=0x0000000080000000
+[loader] INFO: cntfrq_el0=1000000000 mpidr=0x0000000080000000
+[loader] INFO: RAVYNOS-LOADER-OK64
+[loader] INFO: RAVYNOS-LOADER-OK64
+[loader] INFO: kernel payload 17924096 bytes from ESP path 0
+[loader] INFO: kernel payload 17924096 bytes from ESP path 0
+[loader] INFO: Mach-O entry from LC_UNIXTHREAD pc=0xfffffff0071f3490 fileoff=0x1ef490
+[loader] INFO: Mach-O entry from LC_UNIXTHREAD pc=0xfffffff0071f3490 fileoff=0x1ef490
+[loader] INFO: kernel virtBase=0xfffffff004004000 span=65126400 bytes entryoff=0x1ef490
+[loader] INFO: kernel virtBase=0xfffffff004004000 span=65126400 bytes entryoff=0x1ef490
+[loader] WARN: GOP has no linear framebuffer; boot_args.Video left zeroed
+[loader] WARN: GOP has no linear framebuffer; boot_args.Video left zeroed
+[loader] INFO: RTC: EFI GetTime 2026-12-28 13:31:44 tz=2047 epoch=1798464704
+[loader] INFO: RTC: EFI GetTime 2026-12-28 13:31:44 tz=2047 epoch=1798464704
+[loader] INFO: GICR scan frame 0 typer_pre=0x1000001 waker_pre=0x6 typer=0x1000001 waker=0x0
+[loader] INFO: GICR scan frame 0 typer_pre=0x1000001 waker_pre=0x6 typer=0x1000001 waker=0x0
+[loader] INFO: GICR scan frame 1 typer_pre=0x101000101 waker_pre=0x6 typer=0x101000101 waker=0x0
+[loader] INFO: GICR scan frame 1 typer_pre=0x101000101 waker_pre=0x6 typer=0x101000101 waker=0x0
+[loader] INFO: GICR scan frame 2 typer_pre=0x201000211 waker_pre=0x6 typer=0x201000211 waker=0x0
+[loader] INFO: GICR scan frame 2 typer_pre=0x201000211 waker_pre=0x6 typer=0x201000211 waker=0x0
+[loader] INFO: no firmware FDT config table; generic model fallback
+[loader] INFO: no firmware FDT config table; generic model fallback
+[loader] INFO: DT identity model=EdenVM1,1 product=EdenOS Virtual Machine (source qemu)
+[loader] INFO: DT identity model=EdenVM1,1 product=EdenOS Virtual Machine (source qemu)
+[loader] INFO: DT built 8976 bytes at 0x000000004be1c000
+[loader] INFO: DT built 8976 bytes at 0x000000004be1c000
+[loader] INFO: handoff: dram-base 0x0000000040000000 dram-size 0x00000000c0000000
+[loader] INFO: handoff: dram-base 0x0000000040000000 dram-size 0x00000000c0000000
+[loader] NOTE: DT bytes 8976 (detail in contract §6)
+[loader] NOTE: DT bytes 8976 (detail in contract ??6)
+[loader] INFO: handoff ext: early_uart_pa=0x0000000009000000 fw_source=0x2
+[loader] INFO: handoff ext: early_uart_pa=0x0000000009000000 fw_source=0x2
+[loader] INFO: handoff: kernel phys 0x0000000048000000 entry 0x000000004b1ef490 boot_args 0x000000004be2c000 cmdline=-v debug=0x8 serial=3
+[loader] INFO: handoff: kernel phys 0x0000000048000000 entry 0x000000004b1ef490 boot_args 0x000000004be2c000 cmdline=-v debug=0x8 serial=3
+[loader] INFO: RAVYNOS-KERNEL-LOAD64 phys=0x48000000 entry=0x4b1ef490
+[loader] INFO: RAVYNOS-KERNEL-LOAD64 phys=0x48000000 entry=0x4b1ef490
+[loader] INFO: blackbox: appending 2714 bytes to \ravyn\loader.log
+[loader] INFO: blackbox: appending 2714 bytes to \ravyn\loader.log
+[loader] INFO: blackbox: 2781 bytes appended to the ESP
+[loader] INFO: blackbox: 2781 bytes appended to the ESP
+[loader] INFO: handoff: ExitBootServices (attempt 1)...
+123456WY78000000004be2c000fffffff007004000000000004b00000000000000b5000000000000004be3c000000000004be40000000000226511a511000000004be43ff8000000004be480030000000000000000000000004be48003000000004be48003000000004a0bc00000000000000200010000000000020001900000000f0002010AB[A1b] arm_init
+[A1b] PE_init_platform(FALSE)
+[A1b] cpu_bootstrap done
+[A1b] kernel_early_bootstrap done
+[A1b] arm_vm_init
+[A1c] alloc
+[A1c] prot
+[A1c] phys
+[A1c] alt
+cdefgijklmp1qwxtu4rkprintf initialized
+oSerial mode specified: 00000003
+FDinitialize_screen: b=00000000, w=00000000, h=00000000, r=00000000, d=00000000
+initialize_screen: No video - forcing serial mode
+EGpe_arm_init_interrupts: args: <ptr>
+wxpe_arm_map_interrupt_controller: soc_phys:  0x0
+tutupe_gicv3: GICD virt <ptr> GICR virt <ptr> timer PPI 30
+pe_arm_map_interrupt_controller: found interrupt-controller
+pe_gicv3: cpu_init frames=3 self_frame_offset=0 isenabler0_self=0x4000ffff
+pe_arm_init_debug: failed to initialize gSocPhys == 0
+HDarwin Kernel Version 25.3.0: Mon Dec 28 18:25:57 IST 2026; solus:arm64-xnu/RELEASE_ARM64_QEMU_VIRT
+kernel_bootstrap: vm_mem_bootstrap
+pmap_startup() init/release time: 11607 microsec
+pmap_startup() delayed init/release of 0 pages
+vm_page_bootstrap: 177874 free pages, 12974 wired pages, (up to 0 of which are delayed free)
+zalloc: allocating memory for zone names buffer
+"vm_compressor_mode" is 4
+IOKit IOMD setownership ENABLED
+kernel_bootstrap: cs_init
+kernel_bootstrap: vm_mem_init
+oslog_init completed, 16 chunks, 8 io pages
+kernel_bootstrap: telemetry_init
+Telemetry: Sampling tasks once per 1 second
+kernel_bootstrap: csr_init
+kernel_bootstrap: console_init
+kernel_bootstrap: stackshot_init
+kernel_bootstrap: sched_init
+Scheduler: Default of dualq
+Setting scheduler priority decay band limit 18
+standard timeslicing quantum is 10000 us
+standard background quantum is 2500 us
+kernel_bootstrap: ltable_bootstrap
+kernel_bootstrap: waitq_bootstrap
+WQ[wql_init]: init linktable with max:262144 elements (8388608 bytes)
+WQ[wqp_init]: init prepost table with max:262144 elements (8388608 bytes)
+kernel_bootstrap: ipc_bootstrap
+mig_table_max_displ = 53
+kernel_bootstrap: mac_policy_init
+kernel_bootstrap: ipc_init
+kernel_bootstrap: PMAP_ACTIVATE_KERNEL
+kernel_bootstrap: mapping_free_prime
+kernel_bootstrap: machine_init
+debug_log_init: Error!! gPanicBase is still not initialized
+kernel_bootstrap: thread_machine_init_template
+kernel_bootstrap: clock_init
+kernel_bootstrap: coalitions_init
+kernel_bootstrap: task_init
+kernel_bootstrap: thread_init
+kernel_bootstrap: restartable_init
+kernel_bootstrap: workq_init
+kernel_bootstrap: turnstiles_init
+kernel_bootstrap: atm_init
+ATM subsystem is initialized
+kernel_bootstrap: mach_init_activity_id
+kernel_bootstrap: bank_init
+BANK subsystem is initialized
+kernel_bootstrap: ipc_pthread_priority_init
+IPC_PTHREAD_PRIORITY subsystem is initialized
+kernel_bootstrap: kernel_thread_create
+kernel_bootstrap: load_context - done
+kernel_bootstrap_thread: idle_thread_create
+kernel_bootstrap_thread: sched_startup
+kernel_bootstrap_thread: thread_daemon_init
+kernel_bootstrap_thread: thread_call_initialize
+kernel_bootstrap_thread: thread_bind
+kernel_bootstrap_thread: ipc_thread_call_init
+kernel_bootstrap_thread: mapping_adjust
+kernel_bootstrap_thread: clock_service_create
+kernel_bootstrap: kdp_init
+kernel_bootstrap: bootprofile_init
+kernel_bootstrap_thread: ktrace_init
+kernel_bootstrap: bsd_early_init
+kernel_bootstrap: PE_init_iokit
+piBoot version: EdenBoot BOOTAA64
+ABSTUVWXYZ01234register_and_init_prng: ctx=<ptr> funcs=<ptr>
+corecrypto loaded
+corecrypto: AES-XTS-128/256 KAT PASS
+Starting pthread kext
+5EdenDTPlatformExpert: personality registered
+P6Ckernel_bootstrap: PE_init_iokit completed
+af78EdenDTPlatformExpert: probing qemu-virt
+EdenDTPlatformExpert: start
+9ugbcdbsd_init: starting
+Copyright (c) 1982, 1986, 1989, 1991, 1993
+	The Regents of the University of California. All rights reserved.
+
+bsd_init: calling kmeminit
+bsd_init: calling parse_bsd_args
+bsd_init: calling kauth_init
+bsd_init: calling procinit
+bsd_init: calling process_name
+bsd_init: calling lck_grp_attr_alloc_init
+bsd_init: calling get_bsdthread_info
+MAC Framework successfully initialized
+ulock_initialize>thread_max=2560, ull_hash_buckets=1024
+bsd_init: calling bzero
+bsd_init: calling kauth_cred_create
+bsd_init: calling kauth_cred_ref
+bsd_init: calling file_lock_init
+bsd_init: calling chgproccnt
+bsd_init: calling kmem_suballoc
+bsd_init: calling fpxlog_init
+bsd_init: calling bsd_bufferinit
+using 3687 buffer headers and 3687 cluster IO buffer headers
+bsd_init: calling IOKitInitializeTime
+bsd_init: calling ubc_init
+bsd_init: calling vfsinit
+bsd_init: calling lf_init
+bsd_init: calling proc_uuid_policy_init()
+mcache: 3 CPU(s), 64 bytes CPU cache line size
+bsd_init: calling mbinit
+mbinit: done [64 MB total pool size, (42/21) split]
+bsd_init: calling audit_init
+bsd_init: calling knote_init
+bsd_init: calling eventhandler_init
+bsd_init: calling aio_init
+bsd_init: calling pipeinit
+bsd_init: calling sysv_shm_lock_init
+bsd_init: calling sysv_sem_lock_init
+bsd_init: sysv_msg_lock_init
+bsd_init: calling pshm_lock_init
+bsd_init: calling psem_lock_init
+bsd_init: calling pshm_cache_init
+bsd_init: calling psem_cache_init
+bsd_init: calling time_zone_slock_init
+bsd_init: calling select_waitq_init
+bsd_init: calling nwk_wq_init
+bsd_init: calling dlil_init
+dlil_init: Waiting for all the create dlil kernel threads to get scheduled at least once.
+IOG flags 0x3 (0x51)
+IOSurfaceRoot: registered (W8 + P8-GPU-1 blob bridge)
+dlil_init: All the created dlil kernel threads have been scheduled at least once. Proceeding.
+bsd_init: calling proto_kpi_init
+bsd_init: calling socketinit
+bsd_init: calling domaininit
+bsd_init: calling memorystatus_freeze_init
+bsd_init: calling memorystatus_init
+bsd_init: calling acct_init
+bsd_init: calling sysctl_mib_init
+bsd_init: calling bsd_autoconf
+bsd_autoconf: calling kminit
+[kernel] INFO: fbdev: /dev/fb registered (major 11)
+[kernel] INFO: evdev: /dev/input/event0-1 registered (major 13)
+[kernel] INFO: vtty: /dev/vtty0 through /dev/vtty7 registered (major 14)
+bsd_init: calling os_reason_init
+bsd_init: calling loopattach
+ifnet_attach: All kernel threads created for interface lo0 have been scheduled at least once. Proceeding.
+bsd_init: calling ether_family_init
+bsd_init: calling net_init_run
+bsd_init: calling vnode_pager_bootstrap
+bsd_init: calling inittodr
+bsd_init: calling setconf
+IOFindBSDRoot: looking for root device
+IOFindBSDRoot: waiting for root device to appear
+EdenFUSE: registered /dev/fuse (major=19)
+EdenFUSE: registered VFS filesystem 'fuse'
+EdenFUSE: /dev/fuse and VFS 'fuse' ready (FUSE 7.31)
+IOBSDConsole::start
+vEdenDTPlatformExpert: ml_init_max_cpus(3)
+oilmlmlmjlmlmlmlmlmlmlmknEdenDTPlatformExpert: start returned 1
+EdenDTPlatformExpert: IOPlatformUUID 5F3137AF-88E3-5CF8-B0D9-22F6127E22B2
+EdenDTPlatformExpert: SMP cpus=3 boot=0 psci=1 hw.ncpu=3
+EdenDTPlatformExpert: gicr typer frame 0 aff 0x0
+EdenDTPlatformExpert: gicr typer frame 1 aff 0x1
+EdenDTPlatformExpert: gicr typer frame 2 aff 0x2
+RavynDTIOCPU: cpu 0 phys 0x0 boot=1
+RavynDTIOCPU: cpu 1 phys 0x1 boot=0
+RavynDTIOCPU: cpu 2 phys 0x2 boot=0
+ml_processor_register>cpu_id <ptr> cluster_id 0 cpu_number 1 is type 0
+RavynDTIOCPU: cpu 1 ml_processor_register rc=0 proc=<ptr>
+ml_processor_register>cpu_id <ptr> cluster_id 0 cpu_number 2 is type 0
+RavynDTIOCPU: cpu 2 ml_processor_register rc=0 proc=<ptr>
+cpu_start() cpu: 1
+RavynDTIOCPU: cpu 1 PSCI CPU_ON aff=0x1 entry=0x4b1ef000 rc=0
+4EdenDTPlatformExpert: cpu 1 processor_start rc=0
+56WY7pe_gicv3: cpu_init frames=3 self_frame_offset=131072 isenabler0_self=0x4000ffff
+arm_cpu_init(): cpu 1 online
+EdenDTPlatformExpert: cpu 1 online=1 sgi=1 var=0 tim=0 all=1 boot=0
+cpu_start() cpu: 2
+456WRavynDTIOCPU: cpu 2 PSCI CPU_ON aff=Y70x2 entry=0x4b1ef000 rc=0
+EdenDTPlatformExpert: cpu 2 processor_start rc=0
+pe_gicv3: cpu_init frames=3 self_frame_offset=262144 isenabler0_self=0x4000ffff
+arm_cpu_init(): cpu 2 online
+EdenDTPlatformExpert: cpu 2 online=1 sgi=1 var=0 tim=0 all=1 boot=0
+EdenDTPlatformExpert: cpu 0 online=1 sgi=1 var=0 tim=0 all=1 boot=1
+IOHIDSystem started
+Waiting on <dict ID="0"><key>IOProviderClass</key><string ID="1">IOMedia</string><key>Content</key><string ID="2">Apple_HFS</string></dict>
+EdenPCIECAMBridge: ECAM 0x4010000000+0x10000000 buses=256 MMIO32 0x10000000+0x2eff0000 MMIO64 0x8000000000+0x8000000000 INTmap=128
+pci (build 00:33:49 Dec 28 2026), flags 0x20c301b
+[ PCI configuration begin ]
+[ PCI configuration end, bridges 1, devices 4 ]
+EdenPCIECAMBridge: pci1af4,1000 bus0 dev1 fn0 piIOPCIDevice[<ptr>]::getResources() parent <ptr>
+n1 -> GIC INTID 36
+EdenPCIECAMBridge: pci8086,2922 bus0 dev2 fn0 pin1 -> GIC INTID 37
+IOPCIDevice[<ptr>]::getResources() parent <ptr>
+EdenPCIECAMBridge: pci1af4,1050 bus0 dev3 fn0 pin1 -> GIC INTID 38
+IOPCIDevice[<ptr>]::getResources() parent <ptr>
+IOPCIDevice[<ptr>]::getResources() parent <ptr>
+EdenVirtIONet: start 1af4:1000
+EdenVirtIONet: BAR4 mapped directly at 0x8000000000
+EdenVirtIONet: BAR4 mapped directly at 0x8000000000
+EdenVirtIONet: BAR4 mapped directly at 0x8000000000
+EdenVirtIONet: BAR4 mapped directly at 0x8000000000
+IOVirtIOTransport: vendor cap #1 at off=0x84 type=5 bar=0 regoff=0x0 len=0x0
+IOVirtIOTransport: vendor cap #2 at off=0x70 type=2 bar=4 regoff=0x3000 len=0x1000
+IOVirtIOTransport: vendor cap #3 at off=0x60 type=4 bar=4 regoff=0x2000 len=0x1000
+IOVirtIOTransport: vendor cap #4 at off=0x50 type=3 bar=4 regoff=0x1000 len=0x1000
+IOVirtIOTransport: vendor cap #5 at off=0x40 type=1 bar=4 regoff=0x0 len=0x1000
+IOVirtIOTransport: 5 vendor caps, common=1 notify=1 isr=1 device=1 shm=0
+EdenVirtIONet: queue 0 ready (size 256)
+EdenVirtIONet: queue 1 ready (size 256)
+EdenVirtIONet: ready mac=52:54:00:12:34:56 link=1 rxq=256 txq=256 irq=0
+EdenVirtIONet: poll #0
+IOVirtIOGPU: GET_DISPLAY_INFO scanout0=1280x800
+IOVirtIOGPU: GET_EDID ok (1024 bytes)
+EdenVirtIONet: poll #1
+IOVirtIOGPU: hardware cursor ready (res=2, 64x64)
+initialize_screen: b=538B8000, w=00000500, h=00000320, r=00001400, d=00000000
+tuinitialize_screen: b=538B8000, w=00000500, h=00000320, r=00001400, d=00000000
+tuinitialize_screen: b=538B8000, w=00000500, h=00000320, r=00001400, d=00000000
+tukPEEnableScreen -1
+EdenVirtIONet: poll #2
+IOVirtIOGPUAccelerator: registered (virgl3d=0 blob=0 capsets=0 shm=0MB)
+IOVirtIOGPU: started 1280x800@32 stride=5120 phys=0x538b8000 features=0x2(offered=0x30000002) virgl=0 blob=0 ctx_init=0 edid=1 shm=0MB irq=0(intx) scanouts=1 capsets=0
+IOMediaBSDClient::getWholeMedia: searching for whole media. depth 1, service <ptr>
+IOMediaBSDClient::getWholeMedia: whole media found at depth 1, service <ptr>
+IOMediaBSDClient::getWholeMedia: searching for whole media. depth 1, service <ptr>
+IOMediaBSDClient::getWholeMedia: whole media found at depth 1, service <ptr>
+IOMediaBSDClient::getWholeMedia: searching for whole media. depth 1, service <ptr>
+IOMediaBSDClient::getWholeMedia: searching for whole media. depth 2, service <ptr>
+IOMediaBSDClient::getWholeMedia: searching for whole media. depth 2, service <ptr>
+IOMediaBSDClient::getWholeMedia: whole media found at depth 2, service <ptr>
+IOMediaBSDClient::getWholeMedia: searching for whole media. depth 1, service <ptr>
+IOMediaBSDClient::getWholeMedia: searching for whole media. depth 2, service <ptr>
+IOMediaBSDClient::getWholeMedia: searching for whole media. depth 2, service <ptr>
+IOMediaBSDClient::getWholeMedia: whole media found at depth 2, service <ptr>
+Got boot device = IOService:/EdenDTPlatformExpert/pci@10000000/EdenPCIECAMBridge/IOPCIDevice@2/EdenAHCIPort/disk0@0/IOBlockStorageDriver/ATA QEMU HARDDISK Media/IOFDiskPartitionScheme/Untitled 1@1
+BSD root: disk0s1, major 20, minor 1
+bsd_init: vfs_mountroot
+hfs: mounted EdenOS on device b(20, 1)
+bsd_init: calling VFS_ROOT
+bsd_init: calling devfs_kernel_mount
+bsd_init: calling siginit
+bsd_init: calling bsd_utaskbootstrap
+bsd_init: calling mountroot_post_hook
+bsd_init: done
+eSerial keyboard started
+bsd_init: bsd_do_post - doneretrying creation of the compressor submap at 0x600000000 bytes
+load_init_program: attempting to load /sbin/launchd
+VM Swap Subsystem is ON
+[launchd] INFO: com.apple.launchd: *** launchd[1] has started up. ***
+[launchd] INFO: com.apple.launchd: *** Verbose boot, will log to /dev/console. ***
+[launchd] INFO: com.apple.launchd: *** Shutdown logging is enabled. ***
+eden-ipconfigd: waiting for en* interfaces
+W2HIDD-CS flags=0x20000001 entitlements=absent
+/bin/sh: /usr/libexec/ravyn-ifnamer: command not found
+ReportCrash: checked in Mach service com.apple.ReportCrash (pid=14)
+ReportCrash: registered host EXC_MASK_CORPSE_NOTIFY handler + Mach service com.apple.ReportCrash (pid=14)
+W2HIDD-CHECKIN ok service=com.apple.iohideventsystem
+W2HIDD-READY services=0
+
+Darwin/arm64 (localhost) (console)
+
+login: LOGINWINDOW: checkin com.apple.loginwindow kr=0 port=5123
+LOGINWINDOW: control socket ready at /var/run/eden-loginwindow.sock
+W4SKY checkin com.apple.windowserver kr=0 port=4867
+LOGINWINDOW: listening for Darwin notification org.edenos.loginwindow.lockScreen
+W4SKY checkin com.apple.windowserver.active kr=0 port=2563
+W4SKY checkin com.apple.windowserver.watchdog kr=0 port=4611
+W4SKY checkin com.apple.CARenderServer kr=0 port=3075
+W4SKY checkin com.apple.CoreDisplay.master kr=0 port=3331
+W4SKY checkin com.apple.CoreDisplay.Notification kr=0 port=3843
+W4SKY checkin com.apple.backboard.hid-services.xpc kr=0 port=10499
+W4SKY checkin com.apple.SpatialConnect.host kr=0 port=9987
+W4SKY checkin com.apple.VirtualDisplay kr=0 port=9731
+[kernel] INFO: fbdev: mapped fb base=0x538b8001 size=4096000 at 0x1068d0000
+cfprefsd: listening on com.apple.cfprefsd.daemon
+root
+[1m[7m#[27m[1m[m                                                                                [m[27m[24m[Jroot@localhost ~ # [K[?2004hSLCompositor: backend=cpu scanout=2d-fb hw_cursor=on cursor_bitmap=harmony-32x32 backdrop_blur=off
+NEON-CA display ready fb=1280x800@32bpp stride=5120 scale=1.0 comp_surf=1
+W6SKY display seed=14 notifications=4
+W4SKY ready ports=9 CARenderServer=3075 uuid=A67B461C-74F4-B838-7F43-B32628CE564B
+W2HIDD-REGISTER type=3 slot=0 clients=1
+W2HIDD-REPLY count=0 kr=0x0
+W2IOHID-COPY send=0x0 rcv=0x0 id=5
+W2HIDD-REPLY count=0 kr=0x0
+W2IOHID-COPY send=0x0 rcv=0x0 id=5
+W2IOHID-SCHED port=0x15b127310 source=0x15b127590
+W7SKY input client ready tablets=0 mice=0
+W2IOHID-RECV id=6
+//bin/sh /usr/local/bin/HB-P7-login-logout-lifecycle-guest.sh[?2004l
+=== P7-T10 Guest Lifecycle Probe (arm64) ===
+W4SKY 40202 connect ticket=822fa7e7 ports=11779,12035
+W6SKY 30263 create wid=256 bounds=0,0,1280,800 port=17923
+W7SKY wm show wid=256 place=1
+LOGINWINDOW: login screen ready user=eden rect=(0,0 1280x800 @1x) btn=(741,538)
+W2HIDD-REGISTER type=1 slot=1 clients=2
+W2HIDD-REPLY count=0 kr=0x0
+W2IOHID-COPY send=0x0 rcv=0x0 id=5
+W2IOHID-SCHED port=0x12a85c560 source=0x12a85cf60
+W2IOHID-RECV id=6
+INITIAL-STATUS: OK state=LOGIN user=eden uid=501 cycle=0 locked=0 auth_failures=0 logout_ms=-1 dock_pid=-1 sui_pid=-1 pid=8
+NEON-CA perf frames=5 avg_us=13342 p99_us=19252 max_us=25835 lock_avg_us=3034 comp_avg_us=9813 fb_avg_us=3529 lock_max_us=11381 comp_max_us=19624 fb_max_us=6211 rects=1 max_rects=1 full=2 cursor_avg_us=0 last_dirty=412x106 backend=cpu hw_cursor_moves=0 blur_buf_bytes=0
+P7T10-CHECK-AUTH_EXTRA_CHARS_REJECTED=PASS
+LOGINWINDOW: auth failed for user=eden
+NEON-CA perf frames=15 avg_us=5611 p99_us=19252 max_us=25835 lock_avg_us=1016 comp_avg_us=3560 fb_avg_us=2051 lock_max_us=11381 comp_max_us=19624 fb_max_us=6211 rects=1 max_rects=1 full=2 cursor_avg_us=0 last_dirty=412x106 backend=cpu hw_cursor_moves=0 blur_buf_bytes=0
+BAD-AUTH-REPLY: ERR auth_failed
+POST-BAD-STATUS: OK state=LOGIN user=eden uid=501 cycle=0 locked=0 auth_failures=1 logout_ms=-1 dock_pid=-1 sui_pid=-1 pid=8
+P7T10-CHECK-AUTH_BAD_PASSWORD_REJECTED=PASS
+LOGINWINDOW: authenticated user=eden
+LOGIN1-REPLY: OK authenticated user=eden
+LOGINWINDOW: desktop session ready st=0 user=eden uid=501 cycle=1 disp=1280x800 cursor=640,400 seq=24 crc=0x85a987fd
+LOGINWINDOW: launched session agent /System/Library/CoreServices/Dock.app/Contents/MacOS/Dock pid=92 uid=501
+LOGINWINDOW: launched session agent /System/Library/CoreServices/SystemUIServer pid=93 uid=501
+LOGINWINDOW: launched session agent /Applications/Alacritty.app/Contents/MacOS/alacritty pid=94 uid=501
+W2HIDD-REGISTER type=1 slot=2 clients=3
+W2HIDD-REPLY count=0 kr=0x0
+W2IOHID-COPY send=0x0 rcv=0x0 id=5
+W2IOHID-SCHED port=0x12a85c560 source=0x12a85cf60
+LOGIN1-STATUS: OK state=SESSION user=eden uid=501 cycle=1 locked=0 auth_failures=1 logout_ms=-1 dock_pid=92 sui_pid=93 pid=8
+W4SKY 40202 connect ticket=0a2e95c0 ports=17155,12547
+W4SKY 40202 connect ticket=5817f43a ports=13827,16387
+W6SKY 30263 create wid=257 bounds=560,724,160,66 port=14083
+W6SKY 30263 create wid=258 bounds=560,659,160,137 port=15407
+B14PIPE client pid=117 uid=0 gid=0 msg:
+USER-APP-INFO: pid=118 uid=501
+P7T10-CHECK-LOGIN_CYCLE_1=PASS dock=92 sui=93 user_app=118
+LOGINWINDOW: control command denied for uid=502 gid=502
+AUTH-DENIED label=UID502 uid=502 cmd=LOCK reply=ERR unauthorized status=OK state=SESSION user=eden uid=501 cycle=1 locked=0 auth_failures=1 logout_ms=-1 dock_pid=92 sui_pid=93 pid=8
+W4SKY 40202 connect ticket=b9ceff79 ports=21763,43267
+W2HIDD-REGISTER type=1 slot=3 clients=4
+W2HIDD-REPLY count=0 kr=0x0
+W2HIDD-REPLY count=0 kr=0x0
+distnoted: listening on com.apple.distributed_notifications@1v3
+P7T10-CHECK-CONTROL_AUTH_UID502_LOCK=PASS
+LOGINWINDOW: control command denied for uid=65534 gid=65534
+AUTH-DENIED label=NOSESSION uid=65534 cmd=LOCK reply=ERR unauthorized status=OK state=SESSION user=eden uid=501 cycle=1 locked=0 auth_failures=1 logout_ms=-1 dock_pid=92 sui_pid=93 pid=8
+P7T10-CHECK-CONTROL_AUTH_NOSESSION_LOCK=PASS
+LOGINWINDOW: control command denied for uid=502 gid=502
+AUTH-DENIED label=UID502 uid=502 cmd=LOGOUT reply=ERR unauthorized status=OK state=SESSION user=eden uid=501 cycle=1 locked=0 auth_failures=1 logout_ms=-1 dock_pid=92 sui_pid=93 pid=8
+DOCK-LAYOUT {"scale":1.0,"tile_w":48,"tile_cy":755,"pill":[447,724,384,66],"tiles":[{"name":"Alacritty","kind":"pinned","cx":487,"min":0},{"name":"Atlas","kind":"pinned","cx":545,"min":0},{"name":"System Settings","kind":"pinned","cx":603,"min":0},{"name":"Hex Fiend","kind":"pinned","cx":661,"min":0},{"name":"Applications","kind":"stack_apps","cx":733,"min":0},{"name":"Downloads","kind":"stack_downloads","cx":791,"min":0}]}
+P7T10-CHECK-CONTROL_AUTH_UID502_LOGOUT=PASS
+W7SKY wm show wid=257 place=1
+LOGINWINDOW: control command denied for uid=65534 gid=65534
+W6SKY 30263 create wid=259 bounds=1060,0,220,30 port=43043
+AUTH-DENIED label=NOSESSION uid=65534 cmd=LOGOUT reply=ERR unauthorized status=OK state=SESSION user=eden uid=501 cycle=1 locked=0 auth_failures=1 logout_ms=-1 dock_pid=92 sui_pid=93 pid=8
+W7SKY wm show wid=259 place=1
+W7SKY wm show wid=259 place=1
+W6SKY 30263 create wid=260 bounds=0,0,1280,30 port=42791
+W7SKY wm show wid=260 place=1
+W6SKY 30263 create wid=261 bounds=4,31,228,320 port=42243
+coreaudiod: ready service=com.apple.audio.audiohald port=2819 devices=1 clock=/var/run/coreaudiod/clock_snapshot.shm monitor=/var/run/coreaudiod/monitor_ring.shm
+P7T10-CHECK-CONTROL_AUTH_NOSESSION_LOGOUT=PASS
+LOGINWINDOW: control command denied for uid=502 gid=502
+AUTH-DENIED label=UID502 uid=502 cmd=RESTART reply=ERR unauthorized status=OK state=SESSION user=eden uid=501 cycle=1 locked=0 auth_failures=1 logout_ms=-1 dock_pid=92 sui_pid=93 pid=8
+P7T10-CHECK-CONTROL_AUTH_UID502_RESTART=PASS
+LOGINWINDOW: control command denied for uid=65534 gid=65534
+AUTH-DENIED label=NOSESSION uid=65534 cmd=RESTART reply=ERR unauthorized status=OK state=SESSION user=eden uid=501 cycle=1 locked=0 auth_failures=1 logout_ms=-1 dock_pid=92 sui_pid=93 pid=8
+P7T10-CHECK-CONTROL_AUTH_NOSESSION_RESTART=PASS
+LOGINWINDOW: control command denied for uid=502 gid=502
+AUTH-DENIED label=UID502 uid=502 cmd=SHUTDOWN reply=ERR unauthorized status=OK state=SESSION user=eden uid=501 cycle=1 locked=0 auth_failures=1 logout_ms=-1 dock_pid=92 sui_pid=93 pid=8
+P7T10-CHECK-CONTROL_AUTH_UID502_SHUTDOWN=PASS
+LOGINWINDOW: control command denied for uid=65534 gid=65534
+AUTH-DENIED label=NOSESSION uid=65534 cmd=SHUTDOWN reply=ERR unauthorized status=OK state=SESSION user=eden uid=501 cycle=1 locked=0 auth_failures=1 logout_ms=-1 dock_pid=92 sui_pid=93 pid=8
+P7T10-CHECK-CONTROL_AUTH_NOSESSION_SHUTDOWN=PASS
+U501-LOCK-REPLY: OK locked
+W7SKY wm show wid=258 place=1
+NEON-CA perf frames=30 avg_us=24718 p99_us=363550 max_us=363550 lock_avg_us=868 comp_avg_us=18481 fb_avg_us=6237 lock_max_us=11381 comp_max_us=336987 fb_max_us=95279 rects=1 max_rects=3 full=4 cursor_avg_us=0 last_dirty=453x137 backend=cpu hw_cursor_moves=0 blur_buf_bytes=0
+W2HIDD-REGISTER type=1 slot=4 clients=5
+W2HIDD-REPLY count=0 kr=0x0
+W6SKY 30263 create wid=262 bounds=0,172,800,628 port=42003
+W2HIDD-REGISTER type=1 slot=5 clients=6
+W2HIDD-REPLY count=0 kr=0x0
+W6SKY 30263 create wid=263 bounds=0,0,1280,800 port=41731
+W7SKY wm show wid=263 place=1
+LOGINWINDOW: lock screen active user=eden level=2147483629 rect=(0,0 1280x800 @1x)
+W2HIDD-REGISTER type=1 slot=6 clients=7
+W2HIDD-REPLY count=0 kr=0x0
+W2IOHID-COPY send=0x0 rcv=0x0 id=5
+W2IOHID-SCHED port=0x129e5c060 source=0x129e5dd60
+LOGINWINDOW: screen unlocked user=eden
+W2IOHID-SCHED port=0x129e5c060 source=0x129e5dd60
+U501-UNLOCK-REPLY: OK authenticated user=eden
+W7SKY wm show wid=259 place=1
+W7SKY wm show wid=260 place=1
+NEON-CA perf frames=45 avg_us=21242 p99_us=363550 max_us=363550 lock_avg_us=1454 comp_avg_us=15583 fb_avg_us=5658 lock_max_us=37005 comp_max_us=336987 fb_max_us=95279 rects=1 max_rects=3 full=5 cursor_avg_us=0 last_dirty=453x137 backend=cpu hw_cursor_moves=0 blur_buf_bytes=0
+P7T10-CHECK-CONTROL_AUTH_UID501_ALLOWED=PASS
+LOCK-REPLY: OK locked
+W6SKY 30263 create wid=264 bounds=0,0,1280,800 port=41735
+W7SKY wm show wid=264 place=1
+LOGINWINDOW: lock screen active user=eden level=2147483629 rect=(0,0 1280x800 @1x)
+W2HIDD-REGISTER type=1 slot=7 clients=8
+W2HIDD-REPLY count=0 kr=0x0
+W2IOHID-COPY send=0x0 rcv=0x0 id=5
+W2IOHID-SCHED port=0x129e6bfa0 source=0x129e6d780
+LOCKED-STATUS: OK state=LOCKED user=eden uid=501 cycle=1 locked=1 auth_failures=1 logout_ms=-1 dock_pid=92 sui_pid=93 pid=8
+SUI-LOCKED-READY: ready=1 pid=93 x=1060 y=0 w=220 h=30 disp_w=1280 disp_h=800 dark=0 locked=1 scale=1.0 popover=0 menu=-1 submenu=-1 open_surfaces=0 hover_builtin=0 hover_item=0 clock="Mon 01:32 PM" net=0 wifi=0 ipv4="Not Connected" vol=1.00 muted=0
+LOGINWINDOW: auth failed (locked) for user=eden
+NEON-CA perf frames=60 avg_us=18294 p99_us=363550 max_us=363550 lock_avg_us=1093 comp_avg_us=13235 fb_avg_us=5059 lock_max_us=37005 comp_max_us=336987 fb_max_us=95279 rects=1 max_rects=3 full=6 cursor_avg_us=0 last_dirty=412x106 backend=cpu hw_cursor_moves=0 blur_buf_bytes=0
+BAD-UNLOCK-REPLY: ERR auth_failed
+STILL-LOCKED-STATUS: OK state=LOCKED user=eden uid=501 cycle=1 locked=1 auth_failures=2 logout_ms=-1 dock_pid=92 sui_pid=93 pid=8
+LOGINWINDOW: screen unlocked user=eden
+W2IOHID-SCHED port=0x129e6bfa0 source=0x129e7f5d0
+GOOD-UNLOCK-REPLY: OK authenticated user=eden
+W7SKY wm show wid=259 place=1
+W7SKY wm show wid=260 place=1
+UNLOCKED-STATUS: OK state=SESSION user=eden uid=501 cycle=1 locked=0 auth_failures=2 logout_ms=-1 dock_pid=92 sui_pid=93 pid=8
+SUI-UNLOCKED-READY: ready=1 pid=93 x=1060 y=0 w=220 h=30 disp_w=1280 disp_h=800 dark=0 locked=0 scale=1.0 popover=0 menu=-1 submenu=-1 open_surfaces=0 hover_builtin=0 hover_item=0 clock="Mon 01:32 PM" net=0 wifi=0 ipv4="Not Connected" vol=1.00 muted=0
+P7T10-CHECK-LOCK_AND_UNLOCK=PASS pid_continuity=118
+W7SKY wm show wid=262 place=1
+W7SKY wm show wid=262 place=1
+W7SKY wm show wid=262 place=1
+P7T10-CHECK-LOCK_SHIELDS_SYSTEMUISERVER=PASS sui_pid=93
+LOGINWINDOW: received org.edenos.loginwindow.lockScreen notification
+NEON-CA perf frames=75 avg_us=27149 p99_us=363550 max_us=363550 lock_avg_us=1531 comp_avg_us=21537 fb_avg_us=5612 lock_max_us=48979 comp_max_us=336987 fb_max_us=95279 rects=1 max_rects=3 full=8 cursor_avg_us=0 last_dirty=1280x800 backend=cpu hw_cursor_moves=0 blur_buf_bytes=0
+W6SKY 30263 create wid=265 bounds=0,0,1280,800 port=23307
+W7SKY wm show wid=265 place=1
+LOGINWINDOW: lock screen active user=eden level=2147483629 rect=(0,0 1280x800 @1x)
+W2HIDD-REGISTER type=1 slot=8 clients=9
+W2HIDD-REPLY count=0 kr=0x0
+W2IOHID-COPY send=0x0 rcv=0x0 id=5
+W2IOHID-SCHED port=0x12ce64fb0 source=0x12ce647b0
+NOTIFY-LOCKED-STATUS: OK state=LOCKED user=eden uid=501 cycle=1 locked=1 auth_failures=2 logout_ms=-1 dock_pid=92 sui_pid=93 pid=8
+LOGINWINDOW: screen unlocked user=eden
+W2IOHID-SCHED port=0x129e835e0 source=0x129e82ea0
+NOTIFY-UNLOCK-REPLY: OK authenticated user=eden
+NEON-CA perf frames=90 avg_us=24081 p99_us=363550 max_us=363550 lock_avg_us=1277 comp_avg_us=18783 fb_avg_us=5298 lock_max_us=48979 comp_max_us=336987 fb_max_us=95279 rects=1 max_rects=3 full=8 cursor_avg_us=0 last_dirty=1280x800 backend=cpu hw_cursor_moves=0 blur_buf_bytes=0
+W7SKY wm show wid=259 place=1
+W7SKY wm show wid=260 place=1
+NOTIFY-UNLOCKED-STATUS: OK state=SESSION user=eden uid=501 cycle=1 locked=0 auth_failures=2 logout_ms=-1 dock_pid=92 sui_pid=93 pid=8
+P7T10-CHECK-NOTIFY_LOCK_AND_UNLOCK=PASS pid_continuity=118
+LOGINWINDOW: log out requested; asking 4 running app(s) to quit
+LOGOUT-REPLY: OK logging_out
+NEON-CA perf frames=105 avg_us=23757 p99_us=317252 max_us=363550 lock_avg_us=1418 comp_avg_us=18229 fb_avg_us=5527 lock_max_us=48979 comp_max_us=336987 fb_max_us=95279 rects=1 max_rects=3 full=9 cursor_avg_us=0 last_dirty=453x137 backend=cpu hw_cursor_moves=0 blur_buf_bytes=0
+W6SKY connection cleanup windows=0 surfaces=0 contexts=0 remaining_wins=5 remaining_surfs=4 teardown_us=3325
+W4SKY recv port=21763 kr=268451846 stop
+W4SKY recv port=43267 kr=268451846 stop
+W6SKY connection cleanup windows=2 surfaces=1 contexts=0 remaining_wins=2 remaining_surfs=2 teardown_us=2228
+W4SKY recv port=13827 kr=268451846 stop
+W4SKY recv port=16387 kr=268451846 stop
+W6SKY connection cleanup windows=0 surfaces=0 contexts=0 remaining_wins=0 remaining_surfs=0 teardown_us=263
+W4SKY recv port=17155 kr=268451846 stop
+W4SKY recv port=12547 kr=268451846 stop
+B14PIPE client pid=376 uid=0 gid=0 msg:
+LOGINWINDOW: launchctl bootout gui/501 rc=0
+W7SKY session-reset swept_wins=0 released_surfs=0 reaped_ctx=0 resets=1
+LOGINWINDOW: SLSSessionReset cid=65536 rc=0
+LOGINWINDOW: logout complete uid=501 elapsed_ms=369
+W6SKY 30263 create wid=266 bounds=0,0,1280,800 port=6963
+W7SKY wm show wid=266 place=1
+LOGINWINDOW: login screen ready user=eden rect=(0,0 1280x800 @1x) btn=(741,538)
+W2HIDD-REGISTER type=1 slot=9 clients=10
+W2HIDD-REPLY count=0 kr=0x0
+W2IOHID-COPY send=0x0 rcv=0x0 id=5
+W2IOHID-SCHED port=0x129e8c410 source=0x129e93e40
+POST-LOGOUT-STATUS: OK state=LOGIN user=eden uid=501 cycle=1 locked=0 auth_failures=2 logout_ms=369 dock_pid=-1 sui_pid=-1 pid=8 wall_ms=2944
+P7T10-CHECK-LOGOUT_ZERO_ZOMBIES=PASS logout_ms=369 orphans=0 zombies=0
+LOGINWINDOW: authenticated user=eden
+LOGIN2-REPLY: OK authenticated user=eden
+LOGINWINDOW: desktop session ready st=0 user=eden uid=501 cycle=2 disp=1280x800 cursor=640,400 seq=118 crc=0x85a987fd
+LOGINWINDOW: launched session agent /System/Library/CoreServices/Dock.app/Contents/MacOS/Dock pid=415 uid=501
+LOGINWINDOW: launched session agent /System/Library/CoreServices/SystemUIServer pid=416 uid=501
+LOGINWINDOW: launched session agent /Applications/Alacritty.app/Contents/MacOS/alacritty pid=417 uid=501
+W2HIDD-REGISTER type=1 slot=10 clients=11
+W2HIDD-REPLY count=0 kr=0x0
+W2IOHID-COPY send=0x0 rcv=0x0 id=5
+W2IOHID-SCHED port=0x129e93e40 source=0x129e8bc90
+LOGIN2-STATUS: OK state=SESSION user=eden uid=501 cycle=2 locked=0 auth_failures=2 logout_ms=369 dock_pid=415 sui_pid=416 pid=8
+P7T10-CHECK-LOGIN_CYCLE_2=PASS dock=415 sui=416
+W4SKY 40202 connect ticket=89bfde3c ports=16907,12807
+W4SKY 40202 connect ticket=6da9ee4e ports=16667,22795
+W4SKY 40202 connect ticket=55750529 ports=42795,43047
+W2HIDD-REGISTER type=1 slot=11 clients=12
+W2HIDD-REPLY count=0 kr=0x0
+W2HIDD-REPLY count=0 kr=0x0
+W6SKY 30263 create wid=267 bounds=560,724,160,66 port=22023
+W6SKY 30263 create wid=268 bounds=560,659,160,137 port=22331
+RENDER-CHECK[1x]: user=(596.0..684.0 cx=640.0 n=823) hint=(557.0..723.0 cx=640.0 n=1011)
+DOCK-LAYOUT {"scale":1.0,"tile_w":48,"tile_cy":755,"pill":[447,724,384,66],"tiles":[{"name":"Alacritty","kind":"pinned","cx":487,"min":0},{"name":"Atlas","kind":"pinned","cx":545,"min":0},{"name":"System Settings","kind":"pinned","cx":603,"min":0},{"name":"Hex Fiend","kind":"pinned","cx":661,"min":0},{"name":"Applications","kind":"stack_apps","cx":733,"min":0},{"name":"Downloads","kind":"stack_downloads","cx":791,"min":0}]}
+W7SKY wm show wid=267 place=1
+NEON-CA perf frames=120 avg_us=22215 p99_us=317252 max_us=363550 lock_avg_us=1467 comp_avg_us=16986 fb_avg_us=5228 lock_max_us=48979 comp_max_us=336987 fb_max_us=95279 rects=1 max_rects=3 full=11 cursor_avg_us=0 last_dirty=478x115 backend=cpu hw_cursor_moves=0 blur_buf_bytes=0
+W6SKY 30263 create wid=269 bounds=1060,0,220,30 port=23091
+W7SKY wm show wid=269 place=1
+W7SKY wm show wid=269 place=1
+W6SKY 30263 create wid=270 bounds=0,0,1280,30 port=43339
+W7SKY wm show wid=270 place=1
+W6SKY 30263 create wid=271 bounds=4,31,228,320 port=41563
+W6SKY 30263 create wid=272 bounds=0,172,800,628 port=23311
+W7SKY wm show wid=268 place=1
+W2HIDD-REGISTER type=1 slot=12 clients=13
+W2HIDD-REPLY count=0 kr=0x0
+W2HIDD-REGISTER type=1 slot=13 clients=14
+W2HIDD-REPLY count=0 kr=0x0
+RENDER-CHECK[2x]: user=(596.0..684.0 cx=640.0 n=2858) hint=(557.0..723.5 cx=640.2 n=3547)
+W7SKY wm show wid=272 place=1
+W7SKY wm show wid=272 place=1
+NEON-CA perf frames=135 avg_us=22812 p99_us=317252 max_us=363550 lock_avg_us=1305 comp_avg_us=17640 fb_avg_us=5171 lock_max_us=48979 comp_max_us=336987 fb_max_us=95279 rects=1 max_rects=3 full=11 cursor_avg_us=0 last_dirty=912x766 backend=cpu hw_cursor_moves=0 blur_buf_bytes=0
+W7SKY wm show wid=272 place=1
+RENDER-CHECK: PASS (fails=0)
+P7T10-CHECK-HIDPI_RENDER_AND_STATUS_REDRAW=PASS
+P7T10-REPORTCRASH-CORPSES=0
+P7T10-PROBE-DONE
+P7T10-RESTART-REQUESTED
+LOGINWINDOW: restart requested; asking 6 running app(s) to quit
+RESTART-REPLY: OK restarting
+P7T10-CHECK-RESTART_REQUEST_UID501=PASS
+W6SKY connection cleanup windows=0 surfaces=0 contexts=0 remaining_wins=5 remaining_surfs=4 teardown_us=324
+W4SKY recv port=16667 kr=268451846 stop
+W4SKY recv port=22795 kr=268451846 stop
+W4SKY recv port=42795 kr=268451846 stop
+W4SKY recv port=43047 kr=268451846 stop
+W6SKY connection cleanup windows=2 surfaces=1 contexts=0 remaining_wins=2 remaining_surfs=2 teardown_us=8623
+W6SKY connection cleanup windows=0 surfaces=0 contexts=0 remaining_wins=0 remaining_surfs=0 teardown_us=1872
+W4SKY recv port=16907 kr=268451846 stop
+W4SKY recv port=12807 kr=268451846 stop
+B14PIPE client pid=471 uid=0 gid=0 msg:
+Boot-out failed: 3: No such process
+LOGINWINDOW: launchctl bootout gui/501 rc=1
+W7SKY session-reset swept_wins=0 released_surfs=0 reaped_ctx=0 resets=2
+LOGINWINDOW: SLSSessionReset cid=65536 rc=0
+LOGINWINDOW: logout complete uid=501 elapsed_ms=441
+LOGINWINDOW: triggering /sbin/reboot
+zsh: terminated  /bin/sh /usr/local/bin/HB-P7-login-logout-lifecycle-guest.sh
+[1m[7m#[27m[1m[m                                                                                [m[27m[24m[Jroot@localhost ~ # [K[?2004hKext loading now disabled.
+Kext unloading now disabled.
+Kext autounloading now disabled.
+PMRD: PagingOff all drivers took 0 ms
+PMRD: PagingOff total 0 ms
+syncing disks... Killing all processes 
+
+continuing
+hfs: unmount initiated on EdenOS on device b(20, 1)
+done
+MACH Reboot
+PMRD: Restart all drivers took 2 ms
+PMRD: Restart total 853 ms
+EdenDTPlatformExpert: PSCI SYSTEM_RESET
+UEFI firmware (version edk2-stable202408-prebuilt.qemu.org built at 16:28:50 on Sep 12 2024)
+ArmTrngLib could not be correctly initialized.
+Error: Image at 000FFD66000 start failed: Not Found
+Error: Image at 000FFC8E000 start failed: Unsupported
+Error: Image at 000FFC13000 start failed: Not Found
+Tpm2SubmitCommand - Tcg2 - Not Found
+Tpm2GetCapabilityPcrs fail!
+Tpm2SubmitCommand - Tcg2 - Not Found
+Image type X64 can't be loaded on AARCH64 UEFI system.
+[2J[01;01H[=3h[2J[01;01H[2J[01;01H[=3h[2J[01;01HBdsDxe: loading Boot0001 "UEFI Non-Block Boot Device" from VenHw(837DCA9E-E874-4D82-B29A-23FE0E23D1E2,003E000A00000000)
+BdsDxe: starting Boot0001 "UEFI Non-Block Boot Device" from VenHw(837DCA9E-E874-4D82-B29A-23FE0E23D1E2,003E000A00000000)
+[loader] INFO: BOOTAA64 entry; console at 0x0000000009000000 (SPCR)
+[loader] INFO: BOOTAA64 entry; console at 0x0000000009000000 (SPCR)
+[loader] INFO: platform: firmware source ACPI
+[loader] INFO: platform: firmware source ACPI
+[loader] INFO: platform: fw_cfg present (9 file entries), no DTB entry; fallback unchanged
+[loader] INFO: platform: fw_cfg present (9 file entries), no DTB entry; fallback unchanged
+[loader] INFO: platform: fw_cfg base 0x0000000009020000 (source QEMU-virt fallback)
+[loader] INFO: platform: fw_cfg base 0x0000000009020000 (source QEMU-virt fallback)
+[loader] INFO: platform: console PL011 0x0000000009000000 SPCR
+[loader] INFO: platform: console PL011 0x0000000009000000 SPCR
+[loader] INFO: platform: SMBIOS3=0xffed0000 SMBIOS2=0x0 ACPI20=0xfcb43018 ACPI10=0x0
+[loader] INFO: platform: SMBIOS3=0xffed0000 SMBIOS2=0x0 ACPI20=0xfcb43018 ACPI10=0x0
+[loader] INFO: platform: SMBIOS Type1 manufacturer="QEMU" product="QEMU Virtual Machine" version="virt-11.1"
+[loader] INFO: platform: SMBIOS Type1 manufacturer="QEMU" product="QEMU Virtual Machine" version="virt-11.1"
+[loader] INFO: platform: GICD 0x0000000008000000 GICR 0x00000000080a0000 (source MADT)
+[loader] INFO: platform: GICD 0x0000000008000000 GICR 0x00000000080a0000 (source MADT)
+[loader] INFO: platform: timer PPIs 30 27 26 29 (source GTDT)
+[loader] INFO: platform: timer PPIs 30 27 26 29 (source GTDT)
+[loader] INFO: platform: PCI ECAM 0x0000004010000000+0x10000000 (source MCFG)
+[loader] INFO: platform: PCI ECAM 0x0000004010000000+0x10000000 (source MCFG)
+[loader] INFO: platform: PCI MMIO32 0x0000000010000000+0x2eff0000 PIO 0x000000003eff0000+0x10000 (source firmware _CRS/ranges)
+[loader] INFO: platform: PCI MMIO32 0x0000000010000000+0x2eff0000 PIO 0x000000003eff0000+0x10000 (source firmware _CRS/ranges)
+[loader] INFO: platform: PCI MMIO64 0x0000008000000000+0x8000000000 (source firmware _CRS/ranges)
+[loader] INFO: platform: PCI MMIO64 0x0000008000000000+0x8000000000 (source firmware _CRS/ranges)
+[loader] INFO: platform: PCI INTx 128 entries (source ACPI DSDT _PRT)
+[loader] INFO: platform: PCI INTx 128 entries (source ACPI DSDT _PRT)
+[loader] INFO: platform: PCI AML DSDT (source FADT X_DSDT)
+[loader] INFO: platform: PCI AML DSDT (source FADT X_DSDT)
+[loader] INFO: platform: cpus 3 (source MADT) boot mpidr 0x0000000080000000
+[loader] INFO: platform: cpus 3 (source MADT) boot mpidr 0x0000000080000000
+[loader] INFO: platform: PSCI method hvc (source ACPI FADT)
+[loader] INFO: platform: PSCI method hvc (source ACPI FADT)
+[loader] INFO: firmware vendor revision 0x10000
+[loader] INFO: firmware vendor revision 0x10000
+[loader] INFO: cntfrq_el0=1000000000 mpidr=0x0000000080000000
+[loader] INFO: cntfrq_el0=1000000000 mpidr=0x0000000080000000
+[loader] INFO: RAVYNOS-LOADER-OK64
+[loader] INFO: RAVYNOS-LOADER-OK64
+[loader] INFO: kernel payload 17924096 bytes from ESP path 0
+[loader] INFO: kernel payload 17924096 bytes from ESP path 0
+[loader] INFO: Mach-O entry from LC_UNIXTHREAD pc=0xfffffff0071f3490 fileoff=0x1ef490
+[loader] INFO: Mach-O entry from LC_UNIXTHREAD pc=0xfffffff0071f3490 fileoff=0x1ef490
+[loader] INFO: kernel virtBase=0xfffffff004004000 span=65126400 bytes entryoff=0x1ef490
+[loader] INFO: kernel virtBase=0xfffffff004004000 span=65126400 bytes entryoff=0x1ef490
+[loader] WARN: GOP has no linear framebuffer; boot_args.Video left zeroed
+[loader] WARN: GOP has no linear framebuffer; boot_args.Video left zeroed
+[loader] INFO: RTC: EFI GetTime 2026-12-28 13:33:12 tz=2047 epoch=1798464792
+[loader] INFO: RTC: EFI GetTime 2026-12-28 13:33:12 tz=2047 epoch=1798464792
+[loader] INFO: GICR scan frame 0 typer_pre=0x1000001 waker_pre=0x6 typer=0x1000001 waker=0x0
+[loader] INFO: GICR scan frame 0 typer_pre=0x1000001 waker_pre=0x6 typer=0x1000001 waker=0x0
+[loader] INFO: GICR scan frame 1 typer_pre=0x101000101 waker_pre=0x6 typer=0x101000101 waker=0x0
+[loader] INFO: GICR scan frame 1 typer_pre=0x101000101 waker_pre=0x6 typer=0x101000101 waker=0x0
+[loader] INFO: GICR scan frame 2 typer_pre=0x201000211 waker_pre=0x6 typer=0x201000211 waker=0x0
+[loader] INFO: GICR scan frame 2 typer_pre=0x201000211 waker_pre=0x6 typer=0x201000211 waker=0x0
+[loader] INFO: no firmware FDT config table; generic model fallback
+[loader] INFO: no firmware FDT config table; generic model fallback
+[loader] INFO: DT identity model=EdenVM1,1 product=EdenOS Virtual Machine (source qemu)
+[loader] INFO: DT identity model=EdenVM1,1 product=EdenOS Virtual Machine (source qemu)
+[loader] INFO: DT built 8976 bytes at 0x000000004be1c000
+[loader] INFO: DT built 8976 bytes at 0x000000004be1c000
+[loader] INFO: handoff: dram-base 0x0000000040000000 dram-size 0x00000000c0000000
+[loader] INFO: handoff: dram-base 0x0000000040000000 dram-size 0x00000000c0000000
+[loader] NOTE: DT bytes 8976 (detail in contract §6)
+[loader] NOTE: DT bytes 8976 (detail in contract ??6)
+[loader] INFO: handoff ext: early_uart_pa=0x0000000009000000 fw_source=0x2
+[loader] INFO: handoff ext: early_uart_pa=0x0000000009000000 fw_source=0x2
+[loader] INFO: handoff: kernel phys 0x0000000048000000 entry 0x000000004b1ef490 boot_args 0x000000004be2c000 cmdline=-v debug=0x8 serial=3
+[loader] INFO: handoff: kernel phys 0x0000000048000000 entry 0x000000004b1ef490 boot_args 0x000000004be2c000 cmdline=-v debug=0x8 serial=3
+[loader] INFO: RAVYNOS-KERNEL-LOAD64 phys=0x48000000 entry=0x4b1ef490
+[loader] INFO: RAVYNOS-KERNEL-LOAD64 phys=0x48000000 entry=0x4b1ef490
+[loader] INFO: blackbox: appending 2714 bytes to \ravyn\loader.log
+[loader] INFO: blackbox: appending 2714 bytes to \ravyn\loader.log
+[loader] INFO: blackbox: 2781 bytes appended to the ESP
+[loader] INFO: blackbox: 2781 bytes appended to the ESP
+[loader] INFO: handoff: ExitBootServices (attempt 1)...
+123456WY78000000004be2c000fffffff007004000000000004b00000000000000b5000000000000004be3c000000000004be40000000000226511a511000000004be43ff8000000004be480030000000000000000000000004be48003000000004be48003000000004a0bc00000000000000200010000000000020001900000000f0002010AB[A1b] arm_init
+[A1b] PE_init_platform(FALSE)
+[A1b] cpu_bootstrap done
+[A1b] kernel_early_bootstrap done
+[A1b] arm_vm_init
+[A1c] alloc
+[A1c] prot
+[A1c] phys
+[A1c] alt
+cdefgijklmp1qwxtu4rkprintf initialized
+oSerial mode specified: 00000003
+FDinitialize_screen: b=00000000, w=00000000, h=00000000, r=00000000, d=00000000
+initialize_screen: No video - forcing serial mode
+EGpe_arm_init_interrupts: args: <ptr>
+wxpe_arm_map_interrupt_controller: soc_phys:  0x0
+tutupe_gicv3: GICD virt <ptr> GICR virt <ptr> timer PPI 30
+pe_arm_map_interrupt_controller: found interrupt-controller
+pe_gicv3: cpu_init frames=3 self_frame_offset=0 isenabler0_self=0x4000ffff
+pe_arm_init_debug: failed to initialize gSocPhys == 0
+HDarwin Kernel Version 25.3.0: Mon Dec 28 18:25:57 IST 2026; solus:arm64-xnu/RELEASE_ARM64_QEMU_VIRT
+kernel_bootstrap: vm_mem_bootstrap
+pmap_startup() init/release time: 12616 microsec
+pmap_startup() delayed init/release of 0 pages
+vm_page_bootstrap: 177874 free pages, 12974 wired pages, (up to 0 of which are delayed free)
+zalloc: allocating memory for zone names buffer
+"vm_compressor_mode" is 4
+IOKit IOMD setownership ENABLED
+kernel_bootstrap: cs_init
+kernel_bootstrap: vm_mem_init
+oslog_init completed, 16 chunks, 8 io pages
+kernel_bootstrap: telemetry_init
+Telemetry: Sampling tasks once per 1 second
+kernel_bootstrap: csr_init
+kernel_bootstrap: console_init
+kernel_bootstrap: stackshot_init
+kernel_bootstrap: sched_init
+Scheduler: Default of dualq
+Setting scheduler priority decay band limit 18
+standard timeslicing quantum is 10000 us
+standard background quantum is 2500 us
+kernel_bootstrap: ltable_bootstrap
+kernel_bootstrap: waitq_bootstrap
+WQ[wql_init]: init linktable with max:262144 elements (8388608 bytes)
+WQ[wqp_init]: init prepost table with max:262144 elements (8388608 bytes)
+kernel_bootstrap: ipc_bootstrap
+mig_table_max_displ = 53
+kernel_bootstrap: mac_policy_init
+kernel_bootstrap: ipc_init
+kernel_bootstrap: PMAP_ACTIVATE_KERNEL
+kernel_bootstrap: mapping_free_prime
+kernel_bootstrap: machine_init
+debug_log_init: Error!! gPanicBase is still not initialized
+kernel_bootstrap: thread_machine_init_template
+kernel_bootstrap: clock_init
+kernel_bootstrap: coalitions_init
+kernel_bootstrap: task_init
+kernel_bootstrap: thread_init
+kernel_bootstrap: restartable_init
+kernel_bootstrap: workq_init
+kernel_bootstrap: turnstiles_init
+kernel_bootstrap: atm_init
+ATM subsystem is initialized
+kernel_bootstrap: mach_init_activity_id
+kernel_bootstrap: bank_init
+BANK subsystem is initialized
+kernel_bootstrap: ipc_pthread_priority_init
+IPC_PTHREAD_PRIORITY subsystem is initialized
+kernel_bootstrap: kernel_thread_create
+kernel_bootstrap: load_context - done
+kernel_bootstrap_thread: idle_thread_create
+kernel_bootstrap_thread: sched_startup
+kernel_bootstrap_thread: thread_daemon_init
+kernel_bootstrap_thread: thread_call_initialize
+kernel_bootstrap_thread: thread_bind
+kernel_bootstrap_thread: ipc_thread_call_init
+kernel_bootstrap_thread: mapping_adjust
+kernel_bootstrap_thread: clock_service_create
+kernel_bootstrap: kdp_init
+kernel_bootstrap: bootprofile_init
+kernel_bootstrap_thread: ktrace_init
+kernel_bootstrap: bsd_early_init
+kernel_bootstrap: PE_init_iokit
+piBoot version: EdenBoot BOOTAA64
+ABSTUVWXYZ01234register_and_init_prng: ctx=<ptr> funcs=<ptr>
+corecrypto loaded
+corecrypto: AES-XTS-128/256 KAT PASS
+Starting pthread kext
+5EdenDTPlatformExpert: personality registered
+P6Ckernel_bootstrap: PE_init_iokit completed
+af78EdenDTPlatformExpert: probing qemu-virt
+EdenDTPlatformExpert: start
+9ugbcdbsd_init: starting
+Copyright (c) 1982, 1986, 1989, 1991, 1993
+	The Regents of the University of California. All rights reserved.
+
+bsd_init: calling kmeminit
+bsd_init: calling parse_bsd_args
+bsd_init: calling kauth_init
+bsd_init: calling procinit
+bsd_init: calling process_name
+bsd_init: calling lck_grp_attr_alloc_init
+bsd_init: calling get_bsdthread_info
+MAC Framework successfully initialized
+ulock_initialize>thread_max=2560, ull_hash_buckets=1024
+bsd_init: calling bzero
+bsd_init: calling kauth_cred_create
+bsd_init: calling kauth_cred_ref
+bsd_init: calling file_lock_init
+bsd_init: calling chgproccnt
+bsd_init: calling kmem_suballoc
+bsd_init: calling fpxlog_init
+bsd_init: calling bsd_bufferinit
+using 3687 buffer headers and 3687 cluster IO buffer headers
+bsd_init: calling IOKitInitializeTime
+bsd_init: calling ubc_init
+bsd_init: calling vfsinit
+bsd_init: calling lf_init
+bsd_init: calling proc_uuid_policy_init()
+mcache: 3 CPU(s), 64 bytes CPU cache line size
+bsd_init: calling mbinit
+mbinit: done [64 MB total pool size, (42/21) split]
+bsd_init: calling audit_init
+bsd_init: calling knote_init
+bsd_init: calling eventhandler_init
+bsd_init: calling aio_init
+bsd_init: calling pipeinit
+bsd_init: calling sysv_shm_lock_init
+bsd_init: calling sysv_sem_lock_init
+bsd_init: sysv_msg_lock_init
+bsd_init: calling pshm_lock_init
+bsd_init: calling psem_lock_init
+bsd_init: calling pshm_cache_init
+bsd_init: calling psem_cache_init
+bsd_init: calling time_zone_slock_init
+bsd_init: calling select_waitq_init
+bsd_init: calling nwk_wq_init
+bsd_init: calling dlil_init
+dlil_init: Waiting for all the create dlil kernel threads to get scheduled at least once.
+IOG flags 0x3 (0x51)
+IOSurfaceRoot: registered (W8 + P8-GPU-1 blob bridge)
+dlil_init: All the created dlil kernel threads have been scheduled at least once. Proceeding.
+bsd_init: calling proto_kpi_init
+bsd_init: calling socketinit
+bsd_init: calling domaininit
+bsd_init: calling memorystatus_freeze_init
+bsd_init: calling memorystatus_init
+bsd_init: calling acct_init
+bsd_init: calling sysctl_mib_init
+bsd_init: calling bsd_autoconf
+bsd_autoconf: calling kminit
+[kernel] INFO: fbdev: /dev/fb registered (major 11)
+[kernel] INFO: evdev: /dev/input/event0-1 registered (major 13)
+[kernel] INFO: vtty: /dev/vtty0 through /dev/vtty7 registered (major 14)
+bsd_init: calling os_reason_init
+bsd_init: calling loopattach
+ifnet_attach: All kernel threads created for interface lo0 have been scheduled at least once. Proceeding.
+bsd_init: calling ether_family_init
+bsd_init: calling net_init_run
+bsd_init: calling vnode_pager_bootstrap
+bsd_init: calling inittodr
+bsd_init: calling setconf
+IOFindBSDRoot: looking for root device
+IOFindBSDRoot: waiting for root device to appear
+EdenFUSE: registered /dev/fuse (major=19)
+EdenFUSE: registered VFS filesystem 'fuse'
+EdenFUSE: /dev/fuse and VFS 'fuse' ready (FUSE 7.31)
+IOBSDConsole::start
+vEdenDTPlatformExpert: ml_init_max_cpus(3)
+oilmlmlmjlmlmlmlmlmlmlmknEdenDTPlatformExpert: start returned 1
+EdenDTPlatformExpert: IOPlatformUUID 5F3137AF-88E3-5CF8-B0D9-22F6127E22B2
+EdenDTPlatformExpert: SMP cpus=3 boot=0 psci=1 hw.ncpu=3
+EdenDTPlatformExpert: gicr typer frame 0 aff 0x0
+EdenDTPlatformExpert: gicr typer frame 1 aff 0x1
+EdenDTPlatformExpert: gicr typer frame 2 aff 0x2
+RavynDTIOCPU: cpu 0 phys 0x0 boot=1
+RavynDTIOCPU: cpu 1 phys 0x1 boot=0
+RavynDTIOCPU: cpu 2 phys 0x2 boot=0
+ml_processor_register>cpu_id <ptr> cluster_id 0 cpu_number 1 is type 0
+RavynDTIOCPU: cpu 1 ml_processor_register rc=0 proc=<ptr>
+ml_processor_register>cpu_id <ptr> cluster_id 0 cpu_number 2 is type 0
+RavynDTIOCPU: cpu 2 ml_processor_register rc=0 proc=<ptr>
+cpu_start() cpu: 1
+RavynDTIOCPU: cpu 1 PSCI CPU_ON aff=0x1 entry=0x4b1ef000 rc=0
+4EdenDTPlatformExpert: cpu 1 processor_start rc=0
+56WY7pe_gicv3: cpu_init frames=3 self_frame_offset=131072 isenabler0_self=0x4000ffff
+arm_cpu_init(): cpu 1 online
+EdenDTPlatformExpert: cpu 1 online=1 sgi=1 var=0 tim=0 all=1 boot=0
+cpu_start() cpu: 2
+456RavyWnDTIY7OCPU: cpu 2 PSCI CPU_ON aff=0x2 entry=0x4b1ef000 rc=0
+pe_gicv3: cpu_init frames=3 self_frame_offset=262144 isenabler0_self=0x4000ffff
+arm_cpu_init(): cpu 2 online
+EdenDTPlatformExpert: cpu 2 processor_start rc=0
+EdenDTPlatformExpert: cpu 2 online=1 sgi=1 var=0 tim=0 all=1 boot=0
+EdenDTPlatformExpert: cpu 0 online=1 sgi=1 var=0 tim=0 all=1 boot=1
+IOHIDSystem started
+Waiting on <dict ID="0"><key>IOProviderClass</key><string ID="1">IOMedia</string><key>Content</key><string ID="2">Apple_HFS</string></dict>
+EdenPCIECAMBridge: ECAM 0x4010000000+0x10000000 buses=256 MMIO32 0x10000000+0x2eff0000 MMIO64 0x8000000000+0x8000000000 INTmap=128
+pci (build 00:33:49 Dec 28 2026), flags 0x20c301b
+[ PCI configuration begin ]
+[ PCI configuration end, bridges 1, devices 4 ]
+EdenPCIEIOPCIDevice[<ptr>]::getResources() parent <ptr>
+CAMBridge: pci1af4,1000 bus0 dev1 fn0 pin1 -> GIC INTID 36
+EdenPCIECAMBridge: pci8086,2922 bus0 dev2 fn0 pin1 -> GIC INTID 37
+IOPCIDevice[<ptr>]::getResources() parent <ptr>
+EdenPCIECAMBridge: pci1af4,1050 bus0 dev3 fn0 pin1 -> GIC INTID 38
+IOPCIDevice[<ptr>]::getResources() parent <ptr>
+IOPCIDevice[<ptr>]::getResources() parent <ptr>
+EdenVirtIONet: start 1af4:1000
+IOVirtIOTransport: vendor cap #1 at off=0x84 type=5 bar=0 regoff=0x0 len=0x0
+IOVirtIOTransport: vendor cap #2 at off=0x70 type=2 bar=4 regoff=0x3000 len=0x1000
+EdenVirtIONet: BAR4 mapped directly at 0x8000000000
+IOVirtIOTransport: vendor cap #3 at off=0x60 type=4 bar=4 regoff=0x2000 len=0x1000
+EdenVirtIONet: BAR4 mapped directly at 0x8000000000
+IOVirtIOTransport: vendor cap #4 at off=0x50 type=3 bar=4 regoff=0x1000 len=0x1000
+IOVirtIOTransport: vendor cap #5 at off=0x40 type=1 bar=4 regoff=0x0 len=0x1000
+EdenVirtIONet: BAR4 mapped directly at 0x8000000000
+IOVirtIOTransport: 5 vendor caps, common=1 notify=1 isr=1 device=1 shm=0
+EdenVirtIONet: BAR4 mapped directly at 0x8000000000
+EdenVirtIONet: queue 0 ready (size 256)
+EdenVirtIONet: queue 1 ready (size 256)
+EdenVirtIONet: ready mac=52:54:00:12:34:56 link=1 rxq=256 txq=256 irq=0
+IOVirtIOGPU: GET_DISPLAY_INFO scanout0=1280x800
+IOVirtIOGPU: GET_EDID ok (1024 bytes)
+EdenVirtIONet: poll #0
+EdenVirtIONet: poll #1
+IOVirtIOGPU: hardware cursor ready (res=2, 64x64)
+initialize_screen: b=536B8000, w=00000500, h=00000320, r=00001400, d=00000000
+tuinitialize_screen: b=536B8000, w=00000500, h=00000320, r=00001400, d=00000000
+tuinitialize_screen: b=536B8000, w=00000500, h=00000320, r=00001400, d=00000000
+tukPEEnableScreen -1
+IOVirtIOGPUAccelerator: registered (virgl3d=0 blob=0 capsets=0 shm=0MB)
+IOVirtIOGPU: started 1280x800@32 stride=5120 phys=0x536b8000 features=0x2(offered=0x30000002) virgl=0 blob=0 ctx_init=0 edid=1 shm=0MB irq=0(intx) scanouts=1 capsets=0
+EdenVirtIONet: poll #2
+IOMediaBSDClient::getWholeMedia: searching for whole media. depth 1, service <ptr>
+IOMediaBSDClient::getWholeMedia: whole media found at depth 1, service <ptr>
+IOMediaBSDClient::getWholeMedia: searching for whole media. depth 1, service <ptr>
+IOMediaBSDClient::getWholeMedia: whole media found at depth 1, service <ptr>
+IOMediaBSDClient::getWholeMedia: searching for whole media. depth 1, service <ptr>
+IOMediaBSDClient::getWholeMedia: searching for whole media. depth 2, service <ptr>
+IOMediaBSDClient::getWholeMedia: searching for whole media. depth 2, service <ptr>
+IOMediaBSDClient::getWholeMedia: whole media found at depth 2, service <ptr>
+IOMediaBSDClient::getWholeMedia: searching for whole media. depth 1, service <ptr>
+IOMediaBSDClient::getWholeMedia: searching for whole media. depth 2, service <ptr>
+IOMediaBSDClient::getWholeMedia: searching for whole media. depth 2, service <ptr>
+IOMediaBSDClient::getWholeMedia: whole media found at depth 2, service <ptr>
+Got boot device = IOService:/EdenDTPlatformExpert/pci@10000000/EdenPCIECAMBridge/IOPCIDevice@2/EdenAHCIPort/disk0@0/IOBlockStorageDriver/ATA QEMU HARDDISK Media/IOFDiskPartitionScheme/Untitled 1@1
+BSD root: disk0s1, major 20, minor 1
+bsd_init: vfs_mountroot
+hfs: Removed 1 orphaned / unlinked files and 0 directories 
+hfs: mounted EdenOS on device b(20, 1)
+bsd_init: calling VFS_ROOT
+bsd_init: calling devfs_kernel_mount
+bsd_init: calling siginit
+bsd_init: calling bsd_utaskbootstrap
+bsd_init: calling mountroot_post_hook
+bsd_init: done
+eSerial keyboard started
+bsd_init: bsd_do_post - doneretrying creation of the compressor submap at 0x600000000 bytes
+load_init_program: attempting to load /sbin/launchd
+VM Swap Subsystem is ON
+hfs: set NearLowDisk: vol:EdenOS, freeblks:28708, nearwarninglimit:28812
+[launchd] INFO: com.apple.launchd: *** launchd[1] has started up. ***
+[launchd] INFO: com.apple.launchd: *** Verbose boot, will log to /dev/console. ***
+[launchd] INFO: com.apple.launchd: *** Shutdown logging is enabled. ***
+/bin/sh: /usr/libexec/ravyn-ifnamer: command not found
+
+Darwin/arm64 (localhost) (console)
+
+login: eden-ipconfigd: waiting for en* interfaces
+W2HIDD-CS flags=0x20000001 entitlements=absent
+W2HIDD-CHECKIN ok service=com.apple.iohideventsystem
+W2HIDD-READY services=0
+LOGINWINDOW: checkin com.apple.loginwindow kr=0 port=5123
+LOGINWINDOW: control socket ready at /var/run/eden-loginwindow.sock
+LOGINWINDOW: listening for Darwin notification org.edenos.loginwindow.lockScreen
+W4SKY checkin com.apple.windowserver kr=0 port=2563
+W4SKY checkin com.apple.windowserver.active kr=0 port=2819
+W4SKY checkin com.apple.windowserver.watchdog kr=0 port=3331
+W4SKY checkin com.apple.CARenderServer kr=0 port=3587
+W4SKY checkin com.apple.CoreDisplay.master kr=0 port=4355
+W4SKY checkin com.apple.CoreDisplay.Notification kr=0 port=5379
+W4SKY checkin com.apple.backboard.hid-services.xpc kr=0 port=5635
+W4SKY checkin com.apple.SpatialConnect.host kr=0 port=10243
+W4SKY checkin com.apple.VirtualDisplay kr=0 port=9731
+ReportCrash: checked in Mach service com.apple.ReportCrash (pid=14)
+ReportCrash: registered host EXC_MASK_CORPSE_NOTIFY handler + Mach service com.apple.ReportCrash (pid=14)
+[kernel] INFO: fbdev: mapped fb base=0x536b8001 size=4096000 at 0x106310000
+cfprefsd: listening on com.apple.cfprefsd.daemon
+root
+[1m[7m#[27m[1m[m                                                                                [m[27m[24m[Jroot@localhost ~ # [K[?2004hSLCompositor: backend=cpu scanout=2d-fb hw_cursor=on cursor_bitmap=harmony-32x32 backdrop_blur=off
+NEON-CA display ready fb=1280x800@32bpp stride=5120 scale=1.0 comp_surf=1
+W6SKY display seed=14 notifications=4
+W4SKY ready ports=9 CARenderServer=3587 uuid=B8387F43-B326-28CE-564B-83C51EAE079F
+W2HIDD-REGISTER type=3 slot=0 clients=1
+W2HIDD-REPLY count=0 kr=0x0
+W2IOHID-COPY send=0x0 rcv=0x0 id=5
+W2HIDD-REPLY count=0 kr=0x0
+W2IOHID-COPY send=0x0 rcv=0x0 id=5
+W2IOHID-SCHED port=0x15602ccd0 source=0x15602d090
+W7SKY input client ready tablets=0 mice=0
+W2IOHID-RECV id=6
+//bin/sh /usr/local/bin/HB-P7-restart-postcheck.sh[?2004l
+=== P7-T10 Post-Reboot Check ===
+W4SKY 40202 connect ticket=57551efb ports=19459,12547
+W6SKY 30263 create wid=256 bounds=0,0,1280,800 port=13059
+W7SKY wm show wid=256 place=1
+LOGINWINDOW: login screen ready user=eden rect=(0,0 1280x800 @1x) btn=(741,538)
+W2HIDD-REGISTER type=1 slot=1 clients=2
+W2HIDD-REPLY count=0 kr=0x0
+W2IOHID-COPY send=0x0 rcv=0x0 id=5
+W2IOHID-SCHED port=0x159131a10 source=0x159153ea0
+W2IOHID-RECV id=6
+NEON-CA perf frames=5 avg_us=14897 p99_us=20275 max_us=29097 lock_avg_us=3256 comp_avg_us=10517 fb_avg_us=4380 lock_max_us=13099 comp_max_us=21404 fb_max_us=7693 rects=1 max_rects=1 full=2 cursor_avg_us=0 last_dirty=412x106 backend=cpu hw_cursor_moves=0 blur_buf_bytes=0
+POST-REBOOT-STATUS: OK state=LOGIN user=eden uid=501 cycle=0 locked=0 auth_failures=0 logout_ms=-1 dock_pid=-1 sui_pid=-1 pid=8
+P7T10-CHECK-RESTART_RETURNS_TO_LOGIN=PASS
+LOGINWINDOW: authenticated user=eden
+POST-REBOOT-LOGIN-REPLY: OK authenticated user=eden
+LOGINWINDOW: desktop session ready st=0 user=eden uid=501 cycle=1 disp=1280x800 cursor=640,400 seq=9 crc=0x85a987fd
+LOGINWINDOW: launched session agent /System/Library/CoreServices/Dock.app/Contents/MacOS/Dock pid=77 uid=501
+LOGINWINDOW: launched session agent /System/Library/CoreServices/SystemUIServer pid=78 uid=501
+LOGINWINDOW: launched session agent /Applications/Alacritty.app/Contents/MacOS/alacritty pid=81 uid=501
+W2HIDD-REGISTER type=1 slot=2 clients=3
+W2HIDD-REPLY count=0 kr=0x0
+W2IOHID-COPY send=0x0 rcv=0x0 id=5
+W2IOHID-SCHED port=0x157f27ac0 source=0x157f2ad30
+POST-REBOOT-SESSION-STATUS: OK state=SESSION user=eden uid=501 cycle=1 locked=0 auth_failures=0 logout_ms=-1 dock_pid=77 sui_pid=78 pid=8
+W4SKY 40202 connect ticket=8913362b ports=13571,17923
+W4SKY 40202 connect ticket=6eac1055 ports=16643,14339
+W6SKY 30263 create wid=257 bounds=560,724,160,66 port=15107
+W6SKY 30263 create wid=258 bounds=560,659,160,137 port=16175
+P7T10-CHECK-RESTART_SESSION_RECOVERS=PASS
+P7T10-REPORTCRASH-CORPSES=0
+P7T10-POST-REBOOT-DONE
+LOGINWINDOW: shut down requested; asking 2 running app(s) to quit
+OK shutting_down
+[1m[7m#[27m[1m[m                                                                                [m[27m[24m[Jroot@localhost ~ # [K[?2004hB14PIPE client pid=103 uid=0 gid=0 msg:
+Boot-out failed: 3: No such process
+LOGINWINDOW: launchctl bootout gui/501 rc=1
+W6SKY connection cleanup windows=0 surfaces=0 contexts=0 remaining_wins=2 remaining_surfs=2 teardown_us=7193
+W4SKY recv port=16643 kr=268451846 stop
+W4SKY recv port=14339 kr=268451846 stop
+W6SKY connection cleanup windows=2 surfaces=2 contexts=0 remaining_wins=0 remaining_surfs=0 teardown_us=9571
+W4SKY recv port=13571 kr=268451846 stop
+W4SKY recv port=17923 kr=268451846 stop
+W7SKY session-reset swept_wins=0 released_surfs=0 reaped_ctx=0 resets=1
+LOGINWINDOW: SLSSessionReset cid=65536 rc=0
+LOGINWINDOW: logout complete uid=501 elapsed_ms=1162
+LOGINWINDOW: triggering /sbin/poweroff
+Kext loading now disabled.
+Kext unloading now disabled.
+Kext autounloading now disabled.
+PMRD: PagingOff all drivers took 0 ms
+PMRD: PagingOff total 0 ms
+syncing disks... Killing all processes 
+
+continuing
+hfs: unmount initiated on EdenOS on device b(20, 1)
+done
+CPU halted
+PMRD: PowerOff all drivers took 2 ms
+PMRD: PowerOff total 47 ms
+EdenDTPlatformExpert: PSCI SYSTEM_OFF
