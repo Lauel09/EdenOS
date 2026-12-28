@@ -96,7 +96,7 @@ The Harmony desktop is in development. This is how the new menu bar popovers loo
 
 ## Status
 
-EdenOS boots to the Harmony desktop in QEMU.
+EdenOS boots to the Harmony desktop in VM, and runs on Acer Aspire 5 (tested by hand).
 
 ---
 
@@ -124,7 +124,7 @@ An example of what that buys: `tools/image/dmg` decodes LZFSE. On 600 deliberate
 | **x86_64** (amd64) | | ✓ | Built alongside arm64 and tested less often. |
 
 > [!WARNING]
-> EdenOS has no installer, and booting on real hardware is not proven. Use it in QEMU.
+> EdenOS has no installer. I have proven it to run on my i5-10thGen Acer Aspire 5. 
 
 ---
 
