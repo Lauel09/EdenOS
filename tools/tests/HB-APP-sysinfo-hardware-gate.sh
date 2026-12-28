@@ -294,6 +294,38 @@ with EdenVM(f"{out_dir}/img", out_dir) as vm:
         cy = row0_top + row_idx * ROW_H_PX + (ROW_H_PX // 2)
         vm.qmp.click(700.0, float(cy), sw=SW_PX, sh=SH_PX)
 
+    # 0. Menu bar verification: System Information publishes its own NSMenu tree
+    #    (System Information, File, Edit, Window, Help -- no fabricated View menu).
+    click_row(0)
+    have_sui_menus = vm.wait_until(
+        lambda: "menubar[1]=System Information " in vm.read("/tmp/systemuiserver.ready"),
+        timeout=15.0,
+    )
+    sui_ready = vm.read("/tmp/systemuiserver.ready")
+    Path(out_dir, "systemuiserver-ready.txt").write_text(sui_ready)
+    mb_titles = [
+        m.group(1)
+        for m in re.finditer(r"^menubar\[\d+\]=(.+?)\s+cx=\d+", sui_ready, re.MULTILINE)
+    ]
+    expected_mb = ["EdenOS", "System Information", "File", "Edit", "Window", "Help"]
+    m_file_mb = re.search(r"^menubar\[2\]=File\s+cx=(\d+)\s+cy=(\d+)", sui_ready, re.MULTILINE)
+    file_menu_opened = False
+    if m_file_mb:
+        vm.qmp.click(float(m_file_mb.group(1)), float(m_file_mb.group(2)), sw=1280.0, sh=800.0)
+        file_menu_opened = vm.wait_until(
+            lambda: " menu=2 " in vm.read("/tmp/systemuiserver.ready"), timeout=5.0
+        )
+        vm.screenshot("02c-sysinfo-file-menu.png")
+        vm.qmp.tap_key("esc")
+        vm.wait_until(
+            lambda: " menu=-1 " in vm.read("/tmp/systemuiserver.ready"), timeout=5.0
+        )
+    vm.check(
+        "menubar_shows_sysinfo_menus",
+        have_sui_menus and mb_titles == expected_mb and file_menu_opened,
+        f"titles={mb_titles} file_open={file_menu_opened}",
+    )
+
     # 1. Arrow-key navigation: click row 0 (Hardware), Down -> row 1, Up -> row 0,
     #    Left -> collapse Hardware (52 -> 27 rows, lower sidebar rows 27..28 become blank),
     #    Right -> expand Hardware (rows 27..28 regain text ink).

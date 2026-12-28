@@ -196,6 +196,29 @@ int main(void) {
         CHECK([[tv selectedRowIndexes] isEqualToIndexSet:makeIndexSet(exp3, 1)],
               "single-select quick Cmd-click on row 3 selects {3}");
 
+        /* 8. Odd clicks send action; even clicks send doubleAction, or action when it is NULL */
+        [tv setAllowsMultipleSelection:YES];
+        [tv setAllowsEmptySelection:YES];
+        for (int hasDouble = 1; hasDouble >= 0; hasDouble--) {
+            [tv setDoubleAction:hasDouble ? @selector(onDoubleAction:) : NULL];
+            for (NSInteger clicks = 1; clicks <= 4; clicks++) {
+                for (NSInteger row = 2; row <= 5; row += 3) {
+                    [tv selectRowIndexes:[NSIndexSet indexSetWithIndex:2] byExtendingSelection:NO];
+                    int actions = src.actionCount;
+                    int doubles = src.doubleActionCount;
+                    sendSyntheticRowClick(tv, win, row, 0, clicks);
+                    int expDouble = (hasDouble && clicks % 2 == 0) ? 1 : 0;
+                    char msg[96];
+                    snprintf(msg, sizeof(msg), "click %ld on %s row, doubleAction %s", (long)clicks,
+                             row == 2 ? "selected" : "unselected", hasDouble ? "set" : "NULL");
+                    CHECK(src.actionCount - actions == 1 - expDouble &&
+                              src.doubleActionCount - doubles == expDouble &&
+                              [tv selectedRow] == row,
+                          msg);
+                }
+            }
+        }
+
         printf("CHECK SI_TABLE_MULTICLICK_PASS: %d\n", gPass);
         printf("CHECK SI_TABLE_MULTICLICK_FAIL: %d\n", gFail);
         printf("si_table_multiclick_test: %d passed, %d failed\n", gPass, gFail);

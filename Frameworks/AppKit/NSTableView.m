@@ -2757,9 +2757,11 @@ static inline CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
         }
     }
 
-    if ([event clickCount] == 2) {
+    /* macOS: even clicks send doubleAction (action when it is NULL), odd clicks send action. */
+    NSInteger clickCount = [event clickCount];
+    if (clickCount > 0 && clickCount % 2 == 0) {
         BOOL interpretedAsEdit = NO;
-        if (![self _isViewBased] && clickedColumnObject != nil &&
+        if (clickCount == 2 && ![self _isViewBased] && clickedColumnObject != nil &&
             [clickedColumnObject isEditable]) {
             id binder = [clickedColumnObject _binderForBinding:@"value" create:NO];
             if ([self dataSourceCanSetObjectValue] ||
@@ -2782,7 +2784,7 @@ static inline CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
             else
                 [self sendAction:[self action] to:[self target]];
         }
-    } else if ([event clickCount] < 2 || [self doubleAction] == NULL) {
+    } else {
         [self sendAction:[self action] to:[self target]];
     }
     (void)numberOfRows;
