@@ -106,6 +106,15 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     }
 }
 
+-(NSRect)_resizeRectAfterColumn:(int)column {
+    NSRect rect=[self headerRectOfColumn:column];
+
+    rect.origin.x = NSMaxX(rect) - 3;
+    rect.size.width = 6;
+
+    return rect;
+}
+
 -(NSRect)_resizeRectBeforeColumn:(int)column {
     NSRect rect=[self headerRectOfColumn:column];
 
@@ -117,66 +126,67 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(void)mouseDown:(NSEvent *)theEvent {
     NSPoint location = [self convertPoint:[theEvent locationInWindow] fromView:nil];
-    int clickedColumn = [self columnAtPoint:location];
-
-    if ([[_tableView delegate] respondsToSelector:@selector(tableView:mouseDownInHeaderOfTableColumn:)])
-        [[_tableView delegate] tableView:_tableView
-          mouseDownInHeaderOfTableColumn:[[_tableView tableColumns] objectAtIndex:clickedColumn]];
+    NSArray *tableColumns = [_tableView tableColumns];
+    int count = (int)[tableColumns count];
 
     if ([_tableView allowsColumnResizing]) {
-        int i, count=[[_tableView tableColumns] count];
-
-        // if there is any editing going on, we have to end it. Apple ends editing, sends the
-        // setObjectValue, but does NOT select any following cells. sending nil to textDidEndEditing
-        // will cause a 0 or NSIllegalTextMovement, so no editing chain stuff will happen.
-        if ([_tableView editedColumn] != -1 || [_tableView editedRow] != -1)
-            [[self window] endEditingFor:nil];
-
-        for (i = 1; i < count; ++i) {
-            if (NSMouseInRect(location, [self _resizeRectBeforeColumn:i],[self isFlipped])) {
-                NSTableColumn *resizingColumn = [[_tableView tableColumns] objectAtIndex:i-1];
-                float resizedColumnWidth = [resizingColumn width];
-
+        for (int i = 0; i < count; ++i) {
+            NSTableColumn *resizingColumn = [tableColumns objectAtIndex:(NSUInteger)i];
+            if ([resizingColumn isHidden])
+                continue;
+            if (NSMouseInRect(location, [self _resizeRectAfterColumn:i], [self isFlipped])) {
                 if (![resizingColumn isResizable])
                     return;
 
-                _resizedColumn = i - 1;
-                location=[self convertPoint:[theEvent locationInWindow] fromView:nil];
-                do { // greatly simplified code...
-                    NSPoint newPoint;
-                    NSRect newRect;
-                    int q;
-                    float newWidth=newPoint.x;
-                    
-                    theEvent=[[self window] nextEventMatchingMask:NSLeftMouseUpMask|NSLeftMouseDraggedMask];
-                    newPoint=[self convertPoint:[theEvent locationInWindow] fromView:nil];
+                // if there is any editing going on, we have to end it. Apple ends editing, sends the
+                // setObjectValue, but does NOT select any following cells. sending nil to textDidEndEditing
+                // will cause a 0 or NSIllegalTextMovement, so no editing chain stuff will happen.
+                if ([_tableView editedColumn] != -1 || [_tableView editedRow] != -1)
+                    [[self window] endEditingFor:nil];
 
-                    newWidth=newPoint.x;
-                    for (q = 0; q < _resizedColumn; ++q) {
-                        newWidth -= [[[_tableView tableColumns] objectAtIndex:q] width];
-                        newWidth -= [_tableView intercellSpacing].width;
-                    }
+                CGFloat resizedColumnWidth = [resizingColumn width];
+                CGFloat colMinX = NSMinX([self headerRectOfColumn:i]);
+
+                _resizedColumn = i;
+                do {
+                    theEvent = [[self window] nextEventMatchingMask:NSLeftMouseUpMask|NSLeftMouseDraggedMask];
+                    NSPoint newPoint = [self convertPoint:[theEvent locationInWindow] fromView:nil];
+                    CGFloat newWidth = newPoint.x - colMinX;
 
                     [resizingColumn setWidth:newWidth];
-
                     [_tableView tile];
-                    newRect.origin=[_tableView convertPoint:newPoint fromView:self];
-                    newRect.size=NSMakeSize(10,10);
+
+                    NSRect newRect;
+                    newRect.origin = [_tableView convertPoint:newPoint fromView:self];
+                    newRect.size = NSMakeSize(10, 10);
                     [_tableView scrollRectToVisible:newRect];
-                    
-                    location=newPoint;
                 } while ([theEvent type] != NSLeftMouseUp);
 
                 [[self window] invalidateCursorRectsForView:self];
-
                 [_tableView noteColumnDidResizeWithOldWidth:resizedColumnWidth];
-         
+
                 _resizedColumn = -1;
                 return;
             }
         }
     }
-	
+
+    int clickedColumn = [self columnAtPoint:location];
+    if (clickedColumn < 0 || clickedColumn >= count)
+        return;
+
+    NSTableColumn *column = [tableColumns objectAtIndex:(NSUInteger)clickedColumn];
+    if ([[_tableView delegate] respondsToSelector:@selector(tableView:mouseDownInHeaderOfTableColumn:)])
+        [[_tableView delegate] tableView:_tableView mouseDownInHeaderOfTableColumn:column];
+
+    NSEvent *upEvent = theEvent;
+    while ([upEvent type] != NSLeftMouseUp) {
+        upEvent = [[self window] nextEventMatchingMask:NSLeftMouseUpMask|NSLeftMouseDraggedMask];
+    }
+    NSPoint upLocation = [self convertPoint:[upEvent locationInWindow] fromView:nil];
+    if ([self columnAtPoint:upLocation] != clickedColumn)
+        return;
+
     if ([_tableView allowsColumnSelection]) {
         if ([theEvent modifierFlags] & NSAlternateKeyMask) {		// extend/change selection
             if ([_tableView isColumnSelected:clickedColumn])		// deselect previously selected?
@@ -203,15 +213,22 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         else
             [_tableView selectColumn:clickedColumn byExtendingSelection:NO];
     }
-	
-	[[[_tableView tableColumns] objectAtIndex:clickedColumn] _sort];
+
+    if ([[_tableView delegate] respondsToSelector:@selector(tableView:didClickTableColumn:)])
+        [[_tableView delegate] tableView:_tableView didClickTableColumn:column];
+
+    [column _sort];
 }
 
 -(void)resetCursorRects {
-    int i;
+    NSArray *tableColumns = [_tableView tableColumns];
+    int count = (int)[tableColumns count];
 
-    for (i = 1; i < [[_tableView tableColumns] count]; ++i)
-        [self addCursorRect:[self _resizeRectBeforeColumn:i] cursor:[NSCursor resizeLeftRightCursor]];
+    for (int i = 0; i < count; ++i) {
+        NSTableColumn *column = [tableColumns objectAtIndex:(NSUInteger)i];
+        if (![column isHidden] && [column isResizable])
+            [self addCursorRect:[self _resizeRectAfterColumn:i] cursor:[NSCursor resizeLeftRightCursor]];
+    }
 }
 
 -(void)resizeWithOldSuperviewSize:(NSSize)size {
