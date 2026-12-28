@@ -20,15 +20,22 @@ while read -r _ref new rref old; do
         esac ;;
     esac
     if [ "$rref" = refs/heads/main ] && [ -e "$MAIN/../build/main-docs-only" ]; then
-        # commits that already reached origin through a pull request are not listed
-        CODE=$(git log --format= --name-only -m --first-parent "$new" --not --remotes=origin | grep -v '^Docs/' | sort -u || true)
+        # Compare with origin/main, not every remote ref: a local merge from origin/main
+        # adds nothing, while unreviewed origin/track/* code is still caught. --no-renames
+        # keeps a code file moved into Docs/ visible as a deletion.
+        BASE=$(git merge-base origin/main "$new" 2>/dev/null || true)
+        if [ -n "$BASE" ]; then
+            CODE=$(git diff --name-only --no-renames "$BASE" "$new" | grep -v '^Docs/' | sort -u || true)
+        else
+            CODE=$(git diff-tree --no-commit-id --name-only -r --no-renames "$new" | grep -v '^Docs/' | sort -u || true)
+        fi
         [ -z "$CODE" ] || reject "main takes only Docs/ directly. Use a track branch for:
 $CODE"
     fi
     case "$new" in *[!0]*) ;; *) continue ;; esac
     case "$old" in *[!0]*) ;; *) old=$(git merge-base "$new" origin/main 2>/dev/null || true) ;; esac
     [ -n "$old" ] || continue
-    sh "$REPO_ROOT/tools/fleet/gui-evidence.sh" check-range "$old" "$new" || {
+    sh "$REPO_ROOT/tools/fleet/gui-evidence.sh" check-range --ref "$rref" "$old" "$new" || {
         echo "PRE-PUSH: rejected. The tip of the push needs the gate pass above." >&2
         exit 1
     }

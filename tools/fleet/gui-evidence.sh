@@ -9,8 +9,10 @@
 #   gui   UI code            needs a full gate pass (build + live desktop at 1x and 2x)
 #   build existing headers   need at least a --build-only pass (every UI consumer compiles)
 #
-# While ../build/gui-gate/paused exists, UI code needs only a --build-only pass: the user checks
-# the live desktop by hand. Delete that file to require the full gate again.
+# While the user marker ../build/gui-gate/paused exists in the main checkout, UI code needs only
+# a --build-only pass: the user checks the live desktop by hand. Delete that file to require the
+# full gate again. Old markers inside tracks are ignored. Track/* commits and pushes may always
+# use --build-only; check `covers` before merging to require a full pass for the PR or batch.
 #
 # A branch whose UI code and existing headers are exactly those of the main it includes has
 # nothing of its own to prove, so merging main into it needs no pass. A branch with UI changes
@@ -22,15 +24,22 @@
 #   gui-evidence.sh has <gui|build> <snapshot>    exit 0 if this exact tree already passed
 #   gui-evidence.sh on-main <snapshot>            exit 0 if main holds these UI sources
 #   gui-evidence.sh check-staged                  pre-commit
-#   gui-evidence.sh check-range <old> <new>       pre-push
+#   gui-evidence.sh check-range [--ref RREF] <old> <new>  pre-push
+#   gui-evidence.sh covers <ref> | <old> <new>    full-gate proof for a PR or batch before merge
 set -eu
 
 ROOT=$(git rev-parse --show-toplevel)
 cd "$ROOT"
+COMMON=$(cd "$(git rev-parse --git-common-dir)" && pwd -P)
+MAIN=$(cd "$COMMON/.." && pwd -P)
+TOP=$(cd "$MAIN/.." && pwd -P)
+MAIN_BUILD="$MAIN/../build"
 # tracks have their own ../build; other worktrees share the one of the main checkout
 BUILD="$ROOT/../build"
-[ -d "$BUILD" ] || BUILD="$(cd "$(git rev-parse --git-common-dir)/.." && pwd -P)/../build"
+[ -d "$BUILD" ] || BUILD="$MAIN/../build"
 STORE="${EDEN_GUI_EVIDENCE_DIR:-$BUILD/gui-gate/passed}"
+# only the marker in the main checkout counts; old markers inside tracks are ignored
+PAUSED="$MAIN_BUILD/gui-gate/paused"
 GATE="sh tools/tests/HB-GUI-interact-gate.sh --arch arm64"
 
 GUI_DIRS="CoreServices/SkyLightServer CoreServices/Dock CoreServices/SystemUIServer
@@ -77,6 +86,8 @@ PY
 
 # stdin: "<status> <blob> <path>"
 check() {
+    allow_build=0
+    [ "${1:-}" != --allow-build ] || allow_build=1
     T=$(mktemp -d "${TMPDIR:-/tmp}/gui-evidence.XXXXXX")
     trap 'rm -rf "$T"' EXIT
     cat > "$T/all"
@@ -88,7 +99,9 @@ check() {
     awk 'NR==FNR{k[$0]=1;next} {p=$0; sub(/^[^ ]+ /,"",p)} p in k' "$T/hdr" "$T/want" > "$T/whdr"
     rc=0
     LEVELS="gui" HOW="(about 2 min): $GATE"
-    [ ! -f "$BUILD/gui-gate/paused" ] || { LEVELS="gui build" HOW="(under 1 min): $GATE --build-only"; }
+    if [ -f "$PAUSED" ] || [ "$allow_build" = 1 ]; then
+        LEVELS="gui build" HOW="(under 1 min): $GATE --build-only"
+    fi
     if [ -s "$T/wgui" ]; then
         M=$(uncovered "$T/wgui" "$LEVELS")
         [ -z "$M" ] || { rc=1; printf 'No desktop-gate pass covers this UI code:\n%s\nRun %s\n' "$M" "$HOW" >&2; }
@@ -137,6 +150,96 @@ same_ui_as_main() {
     return 1
 }
 
+# Stores that may hold a full gate pass: the current build, the main build, and tracks that
+# ran the gate for a PR or a batch.
+stores() {
+    if [ -n "${EDEN_GUI_EVIDENCE_DIR:-}" ]; then
+        printf '%s\n' "$EDEN_GUI_EVIDENCE_DIR"
+        return
+    fi
+    seen="|"
+    for d in "$BUILD/gui-gate/passed" "$MAIN_BUILD/gui-gate/passed" "$TOP"/tracks/*/build/gui-gate/passed; do
+        [ -d "$d" ] || continue
+        case "$seen" in *"|$d|"*) continue ;; esac
+        seen="$seen$d|"
+        printf '%s\n' "$d"
+    done
+}
+
+# covers <ref> | <old> <new>: require one full gui pass covering every UI code and shared-header
+# change in the PR (or the batch range). Exits 0 only for a full pass, never a --build-only pass.
+covers() {
+    [ $# -ge 1 ] || return 2
+    if [ $# -eq 1 ]; then
+        base=$(git merge-base origin/main "$1" 2>/dev/null) || {
+            echo "gui-evidence: no merge-base with origin/main for $1" >&2
+            return 1
+        }
+        new=$1
+        if same_ui_as_main "$new" "$new"; then
+            echo "Full desktop gate not needed: no UI changes against origin/main in $new"
+            return 0
+        fi
+    else
+        base=$1
+        new=$2
+    fi
+    T=$(mktemp -d "${TMPDIR:-/tmp}/gui-evidence.XXXXXX")
+    trap 'rm -rf "$T"' EXIT
+    git diff --raw --no-renames --no-abbrev "$base" "$new" | raw > "$T/raw"
+    awk '{b=$2; if ($1 ~ /^D/) b="-"; $1="";$2=""; sub(/^ +/,""); print b" "$0}' "$T/raw" > "$T/all"
+    cut -d' ' -f2- "$T/all" | gui_only > "$T/gui"
+    awk 'NR==FNR{k[$0]=1;next} {p=$0; sub(/^[^ ]+ /,"",p)} p in k' "$T/gui" "$T/all" > "$T/wgui"
+    awk '$1 !~ /^A$/ {sub(/^[^ ]+ [^ ]+ /,""); print}' "$T/raw" | hdr_only > "$T/hdr"
+    awk 'NR==FNR{k[$0]=1;next} {p=$0; sub(/^[^ ]+ /,"",p)} p in k' "$T/hdr" "$T/all" > "$T/whdr"
+    cat "$T/wgui" "$T/whdr" > "$T/want"
+    if [ ! -s "$T/want" ]; then
+        echo "Full desktop gate not needed: no UI or shared-header changes in $base..$new"
+        return 0
+    fi
+    stores > "$T/stores"
+    python3 - "$T/want" "$T/stores" "$base" "$new" <<'PY'
+import glob, os, sys
+want = [l.rstrip("\n").split(" ", 1) for l in open(sys.argv[1]) if l.strip()]
+stores = [l.strip() for l in open(sys.argv[2]) if l.strip()]
+base, new = sys.argv[3], sys.argv[4]
+passes = []
+for store in stores:
+    for p in glob.glob(os.path.join(store, "gui", "*")):
+        passes.append((os.path.getmtime(p), p))
+passes.sort(reverse=True)
+best_missing = None
+found = None
+for _, p in passes:
+    try:
+        have = dict(reversed(l.rstrip("\n").split(" ", 1)) for l in open(p) if l.strip())
+    except OSError:
+        continue
+    miss = []
+    for b, f in want:
+        if b == "-":
+            if f in have:
+                miss.append(f)
+        elif have.get(f) != b:
+            miss.append(f)
+    if not miss:
+        found = p
+        break
+    if best_missing is None or len(miss) < len(best_missing):
+        best_missing = miss
+if found:
+    print(f"Full desktop-gate pass covers {base}..{new}: {found}")
+    sys.exit(0)
+if not passes:
+    print(f"No full desktop-gate pass found for {base}..{new}", file=sys.stderr)
+else:
+    print(f"No full desktop-gate pass covers {base}..{new}; closest pass misses:", file=sys.stderr)
+    for f in best_missing or []:
+        print(f"  {f}", file=sys.stderr)
+sys.exit(1)
+PY
+}
+
 raw() { awk -F'\t' '{split($1,a," "); print a[5], a[4], $2}'; }
 
 case "${1:-}" in
@@ -150,11 +253,26 @@ case "${1:-}" in
     has) [ -f "$STORE/$2/$(git hash-object "$3")" ] ;;
     on-main) on_main "$2" ;;
     check-staged)
+        shift
+        branch=$(git symbolic-ref --short -q HEAD || true)
+        [ "${1:-}" != --branch ] || branch="${2:-}"
         # shellcheck disable=SC2046
         ! same_ui_as_main --cached HEAD $(git rev-parse -q --verify MERGE_HEAD || true) || exit 0
-        git diff --cached --raw --no-renames --no-abbrev | raw | check ;;
+        flag=""
+        case "$branch" in track/*) flag="--allow-build" ;; esac
+        # shellcheck disable=SC2086
+        git diff --cached --raw --no-renames --no-abbrev | raw | check $flag ;;
     check-range)
-        ! same_ui_as_main "$3" "$3" || exit 0
-        git diff --raw --no-renames --no-abbrev "$2" "$3" | raw | check ;;
-    *) sed -n '2,26p' "$0" >&2; exit 2 ;;
+        shift
+        rref=""
+        if [ "${1:-}" = --ref ]; then rref="${2:-}"; shift 2; fi
+        old=$1 new=$2
+        ! same_ui_as_main "$new" "$new" || exit 0
+        flag=""
+        case "$rref" in refs/heads/track/*) flag="--allow-build" ;; esac
+        [ -n "$flag" ] || case "$(git symbolic-ref --short -q HEAD || true)" in track/*) flag="--allow-build" ;; esac
+        # shellcheck disable=SC2086
+        git diff --raw --no-renames --no-abbrev "$old" "$new" | raw | check $flag ;;
+    covers) shift; covers "$@" ;;
+    *) sed -n '2,28p' "$0" >&2; exit 2 ;;
 esac
