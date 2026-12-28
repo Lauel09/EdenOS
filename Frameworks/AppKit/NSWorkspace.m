@@ -465,34 +465,21 @@ static NSString *_edenSymbolForNormalizedFileType(NSString *norm) {
    return LSOpenCFURLRef((CFURLRef)[NSURL fileURLWithPath:path], NULL) == noErr;
 }
 
--(BOOL)openFile:(NSString *)path withApplication:(NSString *)application {
+static BOOL _edenOpenFileWithApplication(NSWorkspace *workspace, NSString *path,
+                                         NSString *application) {
    if (path == nil || [path length] == 0 ||
        ![[NSFileManager defaultManager] fileExistsAtPath:path])
       return NO;
    if (application == nil || [application length] == 0)
-      return [self openFile:path];
+      return [workspace openFile:path];
 
-   NSURL *appURL = nil;
-   BOOL looksLikePath = [application hasPrefix:@"/"] ||
-                        [application hasSuffix:@".app"] ||
-                        [application rangeOfString:@"/"].location != NSNotFound;
-   if (looksLikePath) {
-      if (![[NSFileManager defaultManager] fileExistsAtPath:application])
-         return NO;
-      appURL = [NSURL fileURLWithPath:application];
-   } else {
-      CFURLRef found = NULL;
-      OSStatus status = LSFindApplicationForInfo(kLSUnknownCreator, NULL,
-                                                 (CFStringRef)application,
-                                                 NULL, &found);
-      if (status != noErr || found == NULL)
-         return NO;
-      appURL = [(NSURL *)found autorelease];
-   }
+   NSString *appPath = [workspace fullPathForApplication:application];
+   if (appPath == nil || [appPath length] == 0)
+      return NO;
 
    LSLaunchURLSpec spec;
    memset(&spec, 0, sizeof(spec));
-   spec.appURL = (CFURLRef)appURL;
+   spec.appURL = (CFURLRef)[NSURL fileURLWithPath:appPath];
    const void *items[1] = { (CFURLRef)[NSURL fileURLWithPath:path] };
    CFArrayRef itemURLs = CFArrayCreate(NULL, items, 1, &kCFTypeArrayCallBacks);
    if (itemURLs == NULL)
@@ -502,6 +489,10 @@ static NSString *_edenSymbolForNormalizedFileType(NSString *norm) {
    OSStatus status = LSOpenFromURLSpec(&spec, NULL);
    CFRelease(itemURLs);
    return status == noErr;
+}
+
+-(BOOL)openFile:(NSString *)path withApplication:(NSString *)application {
+   return _edenOpenFileWithApplication(self, path, application);
 }
 
 -(BOOL)openTempFile:(NSString *)path {
@@ -515,8 +506,8 @@ static NSString *_edenSymbolForNormalizedFileType(NSString *norm) {
 }
 
 -(BOOL)openFile:(NSString *)path withApplication:(NSString *)application andDeactivate:(BOOL)deactivate {
-   NSInvalidAbstractInvocation();
-   return 0;
+   (void)deactivate;
+   return _edenOpenFileWithApplication(self, path, application);
 }
 
 -(BOOL)openURL:(NSURL *)url {

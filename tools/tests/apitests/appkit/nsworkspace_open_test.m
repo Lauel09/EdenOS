@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0
- * Contributor name: OpenCode
- * Contributor email: opencode@edenos.local
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
  * Year: 2026
  * nsworkspace_open_test.m -- Host + EdenOS parity test for NSWorkspace opening:
  * openURL:, openFile: and openFile:withApplication: (issue #234).
@@ -31,27 +31,16 @@ static void check(const char *name, BOOL ok, const char *detail) {
     fflush(stdout);
 }
 
-static char *helper_tmp_dir(const char *argv0) {
+static char *helper_log_path(const char *argv0) {
     static char path[PATH_MAX];
-    uint32_t sz = sizeof(path);
-    if (_NSGetExecutablePath(path, &sz) != 0)
-        snprintf(path, sizeof(path), "%s", argv0);
-    char canon[PATH_MAX];
-    const char *p = realpath(path, canon) ? canon : path;
-    snprintf(path, sizeof(path), "%s", p);
-    /* <tmp>/<Name>.app/Contents/MacOS/<Name> -> <tmp> */
-    for (int i = 0; i < 4; i++) {
-        char *slash = strrchr(path, '/');
-        if (slash != NULL)
-            *slash = '\0';
-    }
+    const char *base = strrchr(argv0, '/');
+    base = base ? base + 1 : argv0;
+    snprintf(path, sizeof(path), "/tmp/eden-nsws-open-%s.log", base);
     return path;
 }
 
 static int run_helper(const char *argv0) {
-    char log_path[PATH_MAX];
-    snprintf(log_path, sizeof(log_path), "%s/helper.log", helper_tmp_dir(argv0));
-    int fd = open(log_path, O_WRONLY | O_CREAT | O_APPEND, 0644);
+    int fd = open(helper_log_path(argv0), O_WRONLY | O_CREAT | O_APPEND, 0644);
     if (fd >= 0) {
         char line[128];
         int n = snprintf(line, sizeof(line), "LAUNCH pid=%d\n", (int)getpid());
@@ -149,23 +138,32 @@ int main(int argc, char **argv) {
     (void)argc;
     const char *prog = strrchr(argv[0], '/');
     prog = prog ? prog + 1 : argv[0];
-    if (strcmp(prog, "NSWSOpenTarget") == 0)
+    if (strncmp(prog, "NSWSOpenTarget", 14) == 0)
         return run_helper(argv[0]);
 
     @autoreleasepool {
         char tmp[PATH_MAX];
-        snprintf(tmp, sizeof(tmp), "/tmp/eden-nsws-open-%d", (int)getpid());
+        snprintf(tmp, sizeof(tmp), "/tmp/eden-nsws-open-root-%d", (int)getpid());
         NSString *root = [NSString stringWithUTF8String:tmp];
-        NSString *contents = [root stringByAppendingPathComponent:@"NSWSOpenTarget.app/Contents"];
-        NSString *macos = [contents stringByAppendingPathComponent:@"MacOS"];
-        NSString *execPath = [macos stringByAppendingPathComponent:@"NSWSOpenTarget"];
-        NSString *plistPath = [contents stringByAppendingPathComponent:@"Info.plist"];
-        NSString *appPath = [root stringByAppendingPathComponent:@"NSWSOpenTarget.app"];
         NSString *textPath = [root stringByAppendingPathComponent:@"sample.txt"];
-        NSString *logPath = [root stringByAppendingPathComponent:@"helper.log"];
+        NSString *appName = [NSString stringWithFormat:@"NSWSOpenTarget%d", (int)getpid()];
+        NSString *appBundleName = [appName stringByAppendingString:@".app"];
+        NSString *homeApps = [NSHomeDirectory() stringByAppendingPathComponent:@"Applications"];
+        NSString *appPath = [homeApps stringByAppendingPathComponent:appBundleName];
+        NSString *contents = [appPath stringByAppendingPathComponent:@"Contents"];
+        NSString *macos = [contents stringByAppendingPathComponent:@"MacOS"];
+        NSString *execPath = [macos stringByAppendingPathComponent:appName];
+        NSString *plistPath = [contents stringByAppendingPathComponent:@"Info.plist"];
+        NSString *logPath = [NSString stringWithFormat:@"/tmp/eden-nsws-open-%@.log", appName];
         NSFileManager *fm = [NSFileManager defaultManager];
         [fm removeItemAtPath:root error:nil];
-        if (![fm createDirectoryAtPath:macos
+        [fm removeItemAtPath:appPath error:nil];
+        [fm removeItemAtPath:logPath error:nil];
+        if (![fm createDirectoryAtPath:root
+                withIntermediateDirectories:YES
+                                 attributes:nil
+                                      error:NULL] ||
+            ![fm createDirectoryAtPath:macos
                 withIntermediateDirectories:YES
                                  attributes:nil
                                       error:NULL] ||
@@ -178,16 +176,18 @@ int main(int argc, char **argv) {
             return 2;
         }
         NSString *plist =
-            @"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-            @"<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" "
-            @"\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
-            @"<plist version=\"1.0\"><dict>\n"
-            @"<key>CFBundleExecutable</key><string>NSWSOpenTarget</string>\n"
-            @"<key>CFBundleIdentifier</key><string>org.edenos.test.nsws-open-target</string>\n"
-            @"<key>CFBundleName</key><string>NSWSOpenTarget</string>\n"
-            @"<key>CFBundlePackageType</key><string>APPL</string>\n"
-            @"<key>LSUIElement</key><true/>\n"
-            @"</dict></plist>\n";
+            [NSString stringWithFormat:@"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                                       @"<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" "
+                                       @"\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+                                       @"<plist version=\"1.0\"><dict>\n"
+                                       @"<key>CFBundleExecutable</key><string>%@</string>\n"
+                                       @"<key>CFBundleIdentifier</key>"
+                                       @"<string>org.edenos.test.nsws-open-%d</string>\n"
+                                       @"<key>CFBundleName</key><string>%@</string>\n"
+                                       @"<key>CFBundlePackageType</key><string>APPL</string>\n"
+                                       @"<key>LSUIElement</key><true/>\n"
+                                       @"</dict></plist>\n",
+                                       appName, (int)getpid(), appName];
         [plist writeToFile:plistPath atomically:YES encoding:NSUTF8StringEncoding error:NULL];
         if (access("/usr/bin/codesign", X_OK) == 0) {
             NSTask *cs = [[NSTask alloc] init];
@@ -206,12 +206,13 @@ int main(int argc, char **argv) {
         NSWorkspace *ws = [NSWorkspace sharedWorkspace];
         NSURL *appURL = [NSURL fileURLWithPath:appPath];
         char detail[256] = {0};
+        BOOL ret = NO;
+        BOOL noRaise = YES;
+        BOOL ok = NO;
 
         /* Invalid inputs must return NO without raising an exception. */
         NSURL *nilURL = nil;
         NSString *nilPath = nil;
-        BOOL noRaise = YES;
-        BOOL ret = NO;
         @try {
             ret = [ws openURL:nilURL] || [ws openURL:[NSURL URLWithString:@"zzzzunknown://x"]] ||
                   [ws openURL:[NSURL fileURLWithPath:@"/tmp/does-not-exist-nsws"]];
@@ -243,7 +244,7 @@ int main(int argc, char **argv) {
         }
         check("open_file_app_invalid_no_raise", noRaise && !ret, detail);
 
-        BOOL ok = NO;
+        detail[0] = '\0';
         ret = NO;
         @try {
             ret = [ws openURL:appURL];
@@ -268,15 +269,50 @@ int main(int argc, char **argv) {
         detail[0] = '\0';
         ret = NO;
         @try {
-            ret = [ws openFile:textPath withApplication:appPath];
+            ret = [ws openFile:textPath withApplication:appName];
         } @catch (NSException *e) {
             snprintf(detail, sizeof(detail), "%s: %s", [[e name] UTF8String],
                      [[e reason] UTF8String]);
         }
         ok = ret && wait_for_launch(logPath, 3);
-        check("open_file_with_app_launches", ok, detail);
+        check("open_file_with_app_name_launches", ok, detail);
+
+        detail[0] = '\0';
+        ret = NO;
+        @try {
+            ret = [ws openFile:textPath withApplication:appBundleName];
+        } @catch (NSException *e) {
+            snprintf(detail, sizeof(detail), "%s: %s", [[e name] UTF8String],
+                     [[e reason] UTF8String]);
+        }
+        ok = ret && wait_for_launch(logPath, 4);
+        check("open_file_with_app_bundle_name_launches", ok, detail);
+
+        detail[0] = '\0';
+        ret = NO;
+        @try {
+            ret = [ws openFile:textPath withApplication:appPath];
+        } @catch (NSException *e) {
+            snprintf(detail, sizeof(detail), "%s: %s", [[e name] UTF8String],
+                     [[e reason] UTF8String]);
+        }
+        ok = ret && wait_for_launch(logPath, 5);
+        check("open_file_with_app_path_launches", ok, detail);
+
+        detail[0] = '\0';
+        ret = NO;
+        @try {
+            ret = [ws openFile:textPath withApplication:appPath andDeactivate:YES];
+        } @catch (NSException *e) {
+            snprintf(detail, sizeof(detail), "%s: %s", [[e name] UTF8String],
+                     [[e reason] UTF8String]);
+        }
+        ok = ret && wait_for_launch(logPath, 6);
+        check("open_file_with_app_and_deactivate_launches", ok, detail);
 
         [fm removeItemAtPath:root error:nil];
+        [fm removeItemAtPath:appPath error:nil];
+        [fm removeItemAtPath:logPath error:nil];
         printf("CHECKS=%d\nFAILS=%d\nAPPKIT-NSWORKSPACE-OPEN-PROBE-DONE\n", g_checks, g_fails);
         fflush(stdout);
         return g_fails == 0 ? 0 : 1;
