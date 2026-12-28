@@ -107,7 +107,12 @@ USB_IMG="$OUT/usb.img"
 pass "xnu-boot.sh --arch x86_64 --laptop --build-only completed without QEMU"
 
 echo "=== [4/5] Positive verification of usb.img (usbdisk.py verify + mtools FAT32 inspection) ==="
-python3 "$ROOT/tools/image/usbdisk.py" verify "$USB_IMG"
+USB_VERIFY="$(python3 "$ROOT/tools/image/usbdisk.py" verify "$USB_IMG")"
+printf '%s\n' "$USB_VERIFY"
+case "$USB_VERIFY" in
+    *"Apple_HFS root partition"*"unique partition UUID"*"no rd=md0"*) ;;
+    *) fail "default usb.img is not a partition-root image: $USB_VERIFY" ;;
+esac
 
 command -v minfo >/dev/null 2>&1 || fail "mtools (minfo) not found in PATH"
 command -v mdir >/dev/null 2>&1 || fail "mtools (mdir) not found in PATH"
@@ -120,15 +125,12 @@ printf '%s\n' "$MINFO_OUT" | grep -q 'RAVYNUSB' || fail "ESP missing RAVYNUSB vo
 
 mdir -i "$ESP_IMG" ::/EFI/BOOT | grep -qi 'BOOTX64' || fail "ESP missing /EFI/BOOT/BOOTX64.EFI"
 mdir -i "$ESP_IMG" ::/System/Library/Kernels | grep -qi 'kernel' || fail "ESP missing /System/Library/Kernels/kernel"
-mdir -i "$ESP_IMG" ::/ravyn | grep -qi 'root' || fail "ESP missing /ravyn/root.img"
-mdir -i "$ESP_IMG" ::/ | grep -qi 'boot-args' || fail "ESP missing /boot-args"
-
-BOOT_ARGS_CONTENT="$(mtype -i "$ESP_IMG" ::/boot-args)"
-printf 'ESP boot-args: %s\n' "$BOOT_ARGS_CONTENT"
-case "$BOOT_ARGS_CONTENT" in
-    *rd=md0*) ;;
-    *) fail "ESP /boot-args missing rd=md0: $BOOT_ARGS_CONTENT" ;;
-esac
+if mdir -i "$ESP_IMG" ::/ravyn 2>/dev/null | grep -qi 'root.img'; then
+    fail "default partition-root ESP still contains /ravyn/root.img"
+fi
+if mtype -i "$ESP_IMG" ::/boot-args 2>/dev/null | grep -q 'rd=md0'; then
+    fail "default partition-root ESP /boot-args still asks for rd=md0"
+fi
 
 USB_BYTES="$(stat -f '%z' "$USB_IMG" 2>/dev/null || stat -c '%s' "$USB_IMG")"
 USB_SHA256="$(shasum -a 256 "$USB_IMG" | awk '{print $1}')"

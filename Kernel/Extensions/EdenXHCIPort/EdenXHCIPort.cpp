@@ -773,6 +773,7 @@ bool EdenXHCIPort::allocRing(IOBufferMemoryDescriptor **outMem, volatile XHCITRB
 bool EdenXHCIPort::setupCommandRing()
 {
     if (!allocRing(&fCmdRingMem, &fCmdRing, kRingTRBs)) return false;
+    if (!fCmdRingMem || !fCmdRing) return false;
     XHCI_DMA_LOG("cmdRing", fCmdRingMem);
     fCmdRingEnqueue = 0;
     fCmdRingCycle = 1;
@@ -4327,9 +4328,14 @@ bool EdenXHCIPort::enumerateSlotDevice(UInt32 slotId, UInt32 rootPort0based, UIn
     m.bulkMaxPacket = bulkInMaxPkt;
 
     EdenXHCIMassStorageDisk *disk = new EdenXHCIMassStorageDisk;
-    if (!disk) return false;
+    if (!disk) {
+        m.valid = false;
+        return false;
+    }
     if (!disk->initWithPort(this, idx) || !disk->attach(this)) {
         disk->release();
+        m.valid = false;
+        m.token = 0;
         return false;
     }
     fDiskNubs[idx] = disk;
@@ -4338,6 +4344,8 @@ bool EdenXHCIPort::enumerateSlotDevice(UInt32 slotId, UInt32 rootPort0based, UIn
         disk->detach(this);
         disk->release();
         fDiskNubs[idx] = NULL;
+        m.valid = false;
+        m.token = 0;
         return false;
     }
     disk->registerService();

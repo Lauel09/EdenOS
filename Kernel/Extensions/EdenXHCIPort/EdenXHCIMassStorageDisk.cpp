@@ -73,19 +73,46 @@ EdenXHCIMassStorageDisk::initWithPort(EdenXHCIPort *parent, UInt32 mscIndex)
     snprintf(buf, sizeof(buf) - 1, "usbdisk%u", mscIndex);
     setName(buf);
 
-    /* Clear initial Unit Attention (common on real USB sticks & QEMU usb-storage). */
-    for (int tur = 0; tur < 5; tur++) {
-        if (scsiTestUnitReady())
+    /* Wait for a slow stick to become ready: clear Unit Attention (common
+     * on real USB sticks & QEMU usb-storage) and retry the SCSI readiness
+     * commands for a few seconds before giving up on this enumeration. */
+    bool ready = false;
+    for (int tur = 0; tur < 60; tur++) {
+        if (scsiTestUnitReady()) {
+            ready = true;
             break;
+        }
         scsiRequestSense();
-        IOSleep(20);
+        IOSleep(50);
     }
-    if (!scsiInquiry())
-        XHCI_Log("usbdisk%u: INQUIRY failed (continuing)", mscIndex);
-    if (!scsiReadCapacity10()) {
+    if (!ready)
+        XHCI_Log("usbdisk%u: TEST UNIT READY still failing after %d tries",
+                mscIndex, 60);
+
+    bool inquiryOk = false;
+    for (int attempt = 0; attempt < 5; attempt++) {
+        if (scsiInquiry()) {
+            inquiryOk = true;
+            break;
+        }
         scsiRequestSense();
-        if (!scsiReadCapacity10())
-            XHCI_Log("usbdisk%u: READ CAPACITY(10) failed", mscIndex);
+        IOSleep(100);
+    }
+    if (!inquiryOk)
+        XHCI_Log("usbdisk%u: INQUIRY failed (continuing)", mscIndex);
+
+    bool capacityOk = false;
+    for (int attempt = 0; attempt < 60; attempt++) {
+        if (scsiReadCapacity10() && fCapacityBlocks > 0) {
+            capacityOk = true;
+            break;
+        }
+        scsiRequestSense();
+        IOSleep(100);
+    }
+    if (!capacityOk) {
+        XHCI_Log("usbdisk%u: READ CAPACITY(10) failed; retrying enumeration", mscIndex);
+        return false;
     }
 
     XHCI_Log("usbdisk%u init slot=%u vendor=%s product=%s blocks=%llu blksz=%u",

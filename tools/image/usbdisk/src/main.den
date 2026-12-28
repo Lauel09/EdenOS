@@ -21,6 +21,9 @@ struct Args {
     esp_found: bool
     root_img: string
     root_found: bool
+    loader: string
+    loader_found: bool
+    ramdisk: bool
     output: string
     output_found: bool
     image: string
@@ -34,7 +37,8 @@ struct Args {
 
 fn default_args() -> Args {
     return Args{cmd: 0, help_level: -1, esp_dir: "", esp_found: false,
-        root_img: "", root_found: false, output: "", output_found: false,
+        root_img: "", root_found: false, loader: "", loader_found: false,
+        ramdisk: false, output: "", output_found: false,
         image: "", image_found: false, path: "", path_found: false,
         extra_mb: .Pos(64), mb: .Pos(64),
         files: [..]string{}}
@@ -43,7 +47,8 @@ fn default_args() -> Args {
 fn eprint_usage(level: int) {
     if level == 1 {
         eprint("usage: usbdisk.py build [-h] --esp-dir ESP_DIR --root-img ROOT_IMG")
-        eprint("                        [--extra-mb EXTRA_MB] -o OUTPUT")
+        eprint("                        [--loader LOADER] [--ramdisk] [--extra-mb EXTRA_MB]")
+        eprint("                        -o OUTPUT")
     } else if level == 2 {
         eprint("usage: usbdisk.py verify [-h] image")
     } else if level == 3 {
@@ -79,12 +84,16 @@ fn err_prefix(level: int) -> string {
 fn print_help_level(level: int) {
     if level == 1 {
         print("usage: usbdisk.py build [-h] --esp-dir ESP_DIR --root-img ROOT_IMG")
-        print("                        [--extra-mb EXTRA_MB] -o OUTPUT")
+        print("                        [--loader LOADER] [--ramdisk] [--extra-mb EXTRA_MB]")
+        print("                        -o OUTPUT")
         print("")
         print("optional arguments:")
         print("  -h, --help           show this help message and exit")
         print("  --esp-dir ESP_DIR")
         print("  --root-img ROOT_IMG")
+        print("  --loader LOADER      BOOTX64.EFI to use in place of the ESP dir's")
+        print("  --ramdisk            keep the RAM-disk layout (ravyn/root.img in the ESP,")
+        print("                       rd=md0)")
         print("  --extra-mb EXTRA_MB  free space left on the ESP for logs (default 64)")
         print("  -o, --output OUTPUT")
         return
@@ -202,9 +211,15 @@ fn opt_name_for(kind: int, level: int) -> string {
             return "root-img"
         }
         if kind == 4 {
-            return "extra-mb"
+            return "loader"
         }
         if kind == 5 {
+            return "ramdisk"
+        }
+        if kind == 6 {
+            return "extra-mb"
+        }
+        if kind == 7 {
             return "output"
         }
         return "help"
@@ -226,7 +241,7 @@ fn opt_name_for(kind: int, level: int) -> string {
 
 fn opt_count(level: int) -> int {
     if level == 1 {
-        return 5
+        return 7
     }
     if level == 4 {
         return 4
@@ -235,7 +250,7 @@ fn opt_count(level: int) -> int {
 }
 
 fn is_output_kind(kind: int, level: int) -> bool {
-    if level == 1 && kind == 5 {
+    if level == 1 && kind == 7 {
         return true
     }
     if level == 4 && kind == 4 {
@@ -299,7 +314,7 @@ fn ambig_n(name: string, level: int) -> string {
 
 fn dash_eq_list(level: int) -> string {
     if level == 1 {
-        return "-h, --help, --esp-dir, --root-img, --extra-mb, -o, --output"
+        return "-h, --help, --esp-dir, --root-img, --loader, --ramdisk, --extra-mb, -o, --output"
     }
     if level == 4 {
         return "-h, --help, --mb, --file, -o, --output"
@@ -607,6 +622,14 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
                 a.help_level = level
                 return a
             }
+            if level == 1 && kind == 5 {
+                if has_inline {
+                    return Err(argfail("argument --ramdisk: ignored explicit argument {py_repr(inline_val)}", level))
+                }
+                a.ramdisk = true
+                i += 1
+                continue
+            }
             mut val := ""
             if has_inline {
                 val = inline_val.clone()
@@ -625,6 +648,9 @@ fn parse_args(argv: []string) -> Result[Args, ArgFail] {
                     a.root_img = val.clone()
                     a.root_found = true
                 } else if kind == 4 {
+                    a.loader = val.clone()
+                    a.loader_found = true
+                } else if kind == 6 {
                     a = set_extra_mb(a.clone(), val.clone())?
                 } else {
                     a.output = val.clone()
@@ -795,7 +821,9 @@ fn errno_text(path: string, e: fs.Error) -> string {
             return "[Errno 13] Permission denied: {py_repr(path)}"
         case .Exists(_):
             return "[Errno 17] File exists: {py_repr(path)}"
-        case .Io(_):
+        case .Busy(_):
+            return "[Errno 16] Resource busy: {py_repr(path)}"
+        case .Io(_, _):
             if is_dir_path(path.clone()) {
                 return "[Errno 21] Is a directory: {py_repr(path)}"
             }
@@ -823,7 +851,7 @@ fn proc_fail_text(bin: string, e: proc.Error) -> string {
             return "[Errno 2] No such file or directory: {py_repr(d)}"
         case .NotPermitted:
             return "[Errno 13] Permission denied: {py_repr(bin)}"
-        case .FailedToStart:
+        case .FailedToStart(_):
             return "[Errno 5] Input/output error: {py_repr(bin)}"
         case .OutOfMemory:
             return "[Errno 12] Cannot allocate memory: {py_repr(bin)}"
@@ -1025,11 +1053,11 @@ fn run_tool(args: [..]string) -> Result[void, Fail] {
     return
 }
 
-fn open_read(path: string) -> Result[io.Stream, Fail] {
+fn open_read(path: string) -> Result[io.Input, Fail] {
     switch fs.open(path.clone()) {
         case Ok(v):
             if is_dir_path(path.clone()) {
-                close_quiet(own v)
+                close_in(own v)
                 return Err(fail("[Errno 21] Is a directory: {py_repr(path)}"))
             }
             return v
@@ -1038,7 +1066,7 @@ fn open_read(path: string) -> Result[io.Stream, Fail] {
     }
 }
 
-fn create_write(path: string) -> Result[io.Stream, Fail] {
+fn create_write(path: string) -> Result[io.Output, Fail] {
     switch fs.create(path.clone()) {
         case Ok(v):
             return v
@@ -1047,7 +1075,7 @@ fn create_write(path: string) -> Result[io.Stream, Fail] {
     }
 }
 
-fn close_quiet(own st: io.Stream) {
+fn close_in(own st: io.Input) {
     switch st.close() {
         case Ok():
             return
@@ -1056,7 +1084,16 @@ fn close_quiet(own st: io.Stream) {
     }
 }
 
-fn write_all_p(path: string, st: io.Stream, data: []u8) -> Result[void, Fail] {
+fn close_out(own st: io.Output) {
+    switch st.close() {
+        case Ok():
+            return
+        case Err(_):
+            return
+    }
+}
+
+fn write_all_p(path: string, st: io.Output, data: []u8) -> Result[void, Fail] {
     switch st.write_all(data) {
         case Ok():
             return
@@ -1065,7 +1102,7 @@ fn write_all_p(path: string, st: io.Stream, data: []u8) -> Result[void, Fail] {
     }
 }
 
-fn read_upto(st: io.Stream, n: int) -> [..]u8 {
+fn read_upto(st: io.Input, n: int) -> [..]u8 {
     mut buf := zeros_vec(n)
     mut filled := 0
     for _ in 0..n {
@@ -1104,7 +1141,7 @@ fn ticks_for(total: u64) -> int {
     return int(t)
 }
 
-fn skip_bytes(st: io.Stream, n: u64) -> bool {
+fn skip_bytes(st: io.Input, n: u64) -> bool {
     mut rem := n
     ticks := math.sat_add(ticks_for(n), 2)
     for _ in 0..ticks {
@@ -1126,7 +1163,7 @@ fn skip_bytes(st: io.Stream, n: u64) -> bool {
     return rem == u64(0)
 }
 
-fn write_zeros(path: string, st: io.Stream, n: u64) -> Result[void, Fail] {
+fn write_zeros(path: string, st: io.Output, n: u64) -> Result[void, Fail] {
     chunk := zeros_vec(65536)
     ticks := ticks_for(n)
     for _ in 0..ticks {
@@ -1184,7 +1221,7 @@ fn hfs_slice(root_norm: string, scratch: string) -> Result[SliceRes, Fail] {
     head := read_upto(st, 512)
     _ := skip_bytes(st, 512)
     sig := read_upto(st, 2)
-    close_quiet(own st)
+    close_in(own st)
     if is_hfs_sig(sig.clone()) {
         return SliceRes{path: root_norm.clone(), extracted: false}
     }
@@ -1209,19 +1246,19 @@ fn hfs_slice(root_norm: string, scratch: string) -> Result[SliceRes, Fail] {
     mut dst_st := create_write(dst.clone())?
     mut sig_ok2 := false
     mut src := open_read(root_norm.clone()) or e {
-        close_quiet(own dst_st)
+        close_out(own dst_st)
         return Err(e.clone())
     }
     _ := skip_bytes(src, math.sat_add(math.sat_mul(start, u64(512)), u64(1024)))
     sig2 := read_upto(src, 2)
     sig_ok2 = is_hfs_sig(sig2.clone())
-    close_quiet(own src)
+    close_in(own src)
     if !sig_ok2 {
-        close_quiet(own dst_st)
+        close_out(own dst_st)
         return Err(fail("{root_norm}: partition 1 has no HFS+ volume header"))
     }
     mut src2 := open_read(root_norm.clone()) or e {
-        close_quiet(own dst_st)
+        close_out(own dst_st)
         return Err(e.clone())
     }
     _ := skip_bytes(src2, math.sat_mul(start, u64(512)))
@@ -1254,8 +1291,8 @@ fn hfs_slice(root_norm: string, scratch: string) -> Result[SliceRes, Fail] {
             fmsg = "{root_norm}: partition 1 runs past end of file"
         }
     }
-    close_quiet(own src2)
-    close_quiet(own dst_st)
+    close_in(own src2)
+    close_out(own dst_st)
     if failed {
         return Err(fail(fmsg.clone()))
     }
@@ -1312,18 +1349,52 @@ fn dec_bound(b: Bound) -> string {
     }
 }
 
-fn write_gpt_stream(path: string, st: io.Stream, total_sectors: u64
-    part_sectors: u64) -> Result[void, Fail] {
+fn copy_file_to_out(path: string, st: io.Output, src_path: string
+    n: u64) -> Result[void, Fail] {
+    mut src := open_read(src_path.clone())?
+    defer close_in(own src)
+    mut left := n
+    ticks := math.sat_add(ticks_for(n), 2)
+    for _ in 0..ticks {
+        if left == u64(0) {
+            break
+        }
+        mut w := left
+        if w > u64(65536) {
+            w = 65536
+        }
+        got := read_upto(src, to_int(w))
+        gl := len_u64(got.len)
+        if gl == u64(0) {
+            return Err(fail("{src_path} ended before its reported size"))
+        }
+        _ := write_all_p(path.clone(), st, got.clone())?
+        left = math.sat_sub(left, gl)
+    }
+    if left != u64(0) {
+        return Err(fail("{src_path} ended before its reported size"))
+    }
+    return
+}
+
+fn write_gpt_stream(path: string, st: io.Output, total_sectors: u64
+    part_sectors: u64, has_root: bool, root_start: u64, root_end: u64
+    root_path: string, rsize: u64) -> Result[void, Fail] {
     part_end := math.sat_sub(math.sat_add(u64(2048), part_sectors), u64(1))
     last_usable := math.sat_sub(math.sat_sub(math.sat_sub(total_sectors, u64(1)), u64(32)), u64(1))
     if part_end > last_usable {
         return Err(fail("partition does not fit in the disk"))
     }
+    if has_root && root_end > last_usable {
+        return Err(fail("root partition does not fit in the disk"))
+    }
     disk_guid := det_guid_le("RAVYNUSB:disk")
     part_guid := det_guid_le("RAVYNUSB:esp")
-    entries := gpt_entries_u(2048, part_end, part_guid.clone())
+    entries := gpt_entries_u(2048, part_end, part_guid.clone(), has_root,
+        root_start, root_end)
     crc := crc32_of(entries.clone())
     backup_entries := math.sat_sub(math.sat_sub(total_sectors, u64(1)), u64(32))
+    backup_off := math.sat_mul(backup_entries, u64(512))
     mut prefix := zeros_vec(17408)
     put_bytes_at(mut prefix, 0, protective_mbr_u(total_sectors))
     hdr1 := gpt_header_u(1, math.sat_sub(total_sectors, u64(1)), 34,
@@ -1331,8 +1402,19 @@ fn write_gpt_stream(path: string, st: io.Stream, total_sectors: u64
     put_bytes_at(mut prefix, 512, hdr1.clone())
     put_bytes_at(mut prefix, 1024, entries.clone())
     _ := write_all_p(path.clone(), st, prefix.clone())?
-    zeros_n := math.sat_sub(math.sat_mul(backup_entries, u64(512)), u64(17408))
-    _ := write_zeros(path.clone(), st, zeros_n)?
+    mut pos := 17408
+    if has_root {
+        root_off := math.sat_mul(root_start, u64(512))
+        if root_off > pos {
+            _ := write_zeros(path.clone(), st, math.sat_sub(root_off, pos))?
+            pos = root_off
+        }
+        _ := copy_file_to_out(path.clone(), st, root_path.clone(), rsize)?
+        pos = math.sat_add(pos, rsize)
+    }
+    if backup_off > pos {
+        _ := write_zeros(path.clone(), st, math.sat_sub(backup_off, pos))?
+    }
     _ := write_all_p(path.clone(), st, entries.clone())?
     hdr2 := gpt_header_u(math.sat_sub(total_sectors, u64(1)), 1, 34,
         last_usable, disk_guid.clone(), backup_entries, crc)
@@ -1341,10 +1423,13 @@ fn write_gpt_stream(path: string, st: io.Stream, total_sectors: u64
 }
 
 fn stage_build(esp: string, tmp: string, root_path: string
-    total_sectors: u64, part_sectors: u64) -> Result[void, Fail] {
+    total_sectors: u64, part_sectors: u64, has_root: bool
+    root_start: u64, root_end: u64, rsize: u64, loader: string
+    ramdisk: bool) -> Result[void, Fail] {
     mut st := create_write(tmp.clone())?
-    _ := write_gpt_stream(tmp.clone(), st, total_sectors, part_sectors)?
-    close_quiet(own st)
+    _ := write_gpt_stream(tmp.clone(), st, total_sectors, part_sectors,
+        has_root, root_start, root_end, root_path.clone(), rsize)?
+    close_out(own st)
     dev := "{tmp}@@1048576"
     _ := run_tool([..]string{"mformat", "-i", dev.clone(), "-F", "-T",
         dec_u64(part_sectors), "-h", "64", "-s", "32", "-v", "RAVYNUSB",
@@ -1368,17 +1453,25 @@ fn stage_build(esp: string, tmp: string, root_path: string
     }
     mcopy.push("::/")
     _ := run_tool(mcopy.clone())?
-    _ := run_tool([..]string{"mmd", "-i", dev.clone(), "::/ravyn"})?
-    _ := run_tool([..]string{"mcopy", "-i", dev.clone(), "-Q",
-        root_path.clone(), "::/ravyn/root.img"})?
+    if loader.len > 0 {
+        _ := run_tool([..]string{"mcopy", "-i", dev.clone(), "-o", "-Q",
+            loader.clone(), "::/EFI/BOOT/BOOTX64.EFI"})?
+    }
+    if ramdisk {
+        _ := run_tool([..]string{"mmd", "-i", dev.clone(), "::/ravyn"})?
+        _ := run_tool([..]string{"mcopy", "-i", dev.clone(), "-Q",
+            root_path.clone(), "::/ravyn/root.img"})?
+    }
     return
 }
 
 fn do_build_inner(esp: string, out_norm: string, tmp: string
     root_path: string, extracted: bool, total_sectors: u64
-    part_sectors: u64) -> Result[void, Fail] {
+    part_sectors: u64, has_root: bool, root_start: u64, root_end: u64
+    rsize: u64, loader: string, ramdisk: bool) -> Result[void, Fail] {
     res := stage_build(esp.clone(), tmp.clone(), root_path.clone(),
-        total_sectors, part_sectors)
+        total_sectors, part_sectors, has_root, root_start, root_end,
+        rsize, loader.clone(), ramdisk)
     switch res {
         case Ok():
             mvres := mv_file(tmp.clone(), out_norm.clone())
@@ -1409,19 +1502,37 @@ fn do_build(a: Args) -> Result[void, Fail] {
     slice := hfs_slice(root_norm.clone(), scratch.clone())?
     root_path := slice.path.clone()
     extracted := slice.extracted
-    if !is_file_follow(join_path2(esp.clone(), "EFI/BOOT/BOOTX64.EFI")) {
-        return Err(fail("{esp} has no EFI/BOOT/BOOTX64.EFI"))
+    mut loader := join_path2(esp.clone(), "EFI/BOOT/BOOTX64.EFI")
+    mut loader_arg := ""
+    if a.loader_found && a.loader.len > 0 {
+        loader = py_path(a.loader.clone())
+        loader_arg = loader.clone()
+    }
+    if !is_file_follow(loader.clone()) || !is_dir_path(join_path2(esp.clone(), "EFI/BOOT")) {
+        return Err(fail("no loader at {loader} or no EFI/BOOT in {esp}"))
     }
     rsize := file_size_follow(root_path.clone())?
-    if rsize % u64(4096) != u64(0) {
-        return Err(fail("{root_path} size {dec_u64(rsize)} is not a multiple of 4096 (the loader maps it in whole pages)"))
-    }
-    if rsize >= u64(4294967296) {
-        return Err(fail("root.img is 4 GiB or larger; FAT32 cannot hold it"))
+    if a.ramdisk {
+        if rsize % u64(4096) != u64(0) {
+            return Err(fail("{root_path} size {dec_u64(rsize)} is not a multiple of 4096 (the loader maps it in whole pages)"))
+        }
+        if rsize >= u64(4294967296) {
+            return Err(fail("root.img is 4 GiB or larger; FAT32 cannot hold it"))
+        }
+        if rsize > u64(0x3C000000) {
+            return Err(fail("{root_path} is {dec_u64(rsize >> 20)} MiB, exceeding 960 MiB RAM-disk limit (uefi_stub.c XNU_BOOT_DATA_MAX_END)"))
+        }
+    } else {
+        if rsize % u64(512) != u64(0) {
+            return Err(fail("{root_path} size {dec_u64(rsize)} is not a multiple of 512 (the root partition is a block device)"))
+        }
     }
     mut total := 0
     _ := tree_add(esp.clone(), mut total, 0)?
-    payload := math.sat_add(total, rsize)
+    mut payload := math.sat_add(total, u64(0))
+    if a.ramdisk {
+        payload = math.sat_add(total, rsize)
+    }
     mut part_mib := math.sat_add(((math.sat_mul(payload, u64(103)) / u64(100)) >> 20), u64(128))
     switch a.extra_mb.clone() {
         case .Pos(m):
@@ -1433,12 +1544,31 @@ fn do_build(a: Args) -> Result[void, Fail] {
         part_mib = 64
     }
     part_sectors := math.sat_mul(part_mib, u64(2048))
-    total_sectors := math.sat_add(part_sectors, u64(4096))
+    mut total_sectors := 0
+    mut has_root := false
+    mut root_start := 0
+    mut root_end := 0
+    if a.ramdisk {
+        total_sectors = math.sat_add(math.sat_add(u64(2048), part_sectors), u64(2048))
+    } else {
+        has_root = true
+        root_start = math.sat_mul(math.sat_add(u64(1), part_mib), u64(2048))
+        root_sectors := rsize / u64(512)
+        root_end = math.sat_sub(math.sat_add(root_start, root_sectors), u64(1))
+        need := math.sat_add(math.sat_add(math.sat_add(root_end, u64(1)), u64(2048)), u64(2047))
+        total_sectors = math.sat_mul(need / u64(2048), u64(2048))
+    }
     tmp := with_tmp_suffix(out_norm.clone())
     _ := do_build_inner(esp.clone(), out_norm.clone(), tmp.clone(),
-        root_path.clone(), extracted, total_sectors, part_sectors)?
+        root_path.clone(), extracted, total_sectors, part_sectors,
+        has_root, root_start, root_end, rsize,
+        loader_arg.clone(), a.ramdisk)?
     mib_total := math.sat_mul(total_sectors, u64(512)) >> 20
-    print("usbdisk: wrote {out_norm} ({dec_u64(mib_total)} MiB, FAT32 ESP {dec_u64(part_mib)} MiB at 1 MiB, root.img {dec_u64(rsize >> 20)} MiB)")
+    if a.ramdisk {
+        print("usbdisk: wrote {out_norm} ({dec_u64(mib_total)} MiB, FAT32 ESP {dec_u64(part_mib)} MiB at 1 MiB, root.img {dec_u64(rsize >> 20)} MiB)")
+    } else {
+        print("usbdisk: wrote {out_norm} ({dec_u64(mib_total)} MiB, FAT32 ESP {dec_u64(part_mib)} MiB at 1 MiB, Apple_HFS root partition {dec_u64(rsize >> 20)} MiB at LBA {dec_u64(root_start)})")
+    }
     return
 }
 
@@ -1459,7 +1589,7 @@ fn stage_data(tmp: string, part_sectors: u64, total_bytes: u64
     mut st := create_write(tmp.clone())?
     _ := write_all_p(tmp.clone(), st, data_mbr_sector(part_sectors))?
     _ := write_zeros(tmp.clone(), st, math.sat_sub(total_bytes, u64(512)))?
-    close_quiet(own st)
+    close_out(own st)
     dev := "{tmp}@@1048576"
     _ := run_tool([..]string{"mformat", "-i", dev.clone(), "-F", "-T",
         dec_u64(part_sectors), "-h", "64", "-s", "32", "-v", "RAVYNDATA",
@@ -1526,6 +1656,24 @@ fn sig_is(b: []u8, expect: string) -> bool {
     return cmp_bytes(slice_b(b.clone(), 0, 8), owned_bytes(expect.clone())) == 0
 }
 
+fn bytes_zero(b: []u8) -> bool {
+    for i in 0..b.len {
+        if byte_at(b.clone(), len_u64(i)) != u64(0) {
+            return false
+        }
+    }
+    return true
+}
+
+fn bytes_eq(a: []u8, b: []u8) -> bool {
+    return cmp_bytes(a.clone(), b.clone()) == 0
+}
+
+fn read_u16le(b: []u8, off: u64) -> u64 {
+    return math.sat_add(byte_at(b.clone(), off),
+        math.sat_mul(byte_at(b.clone(), math.sat_add(off, u64(1))), u64(256)))
+}
+
 fn check_hdr(mut errs: [..]string, name: string, h: [..]u8
     lba: u64) -> Result[void, Fail] {
     if !sig_is(h.clone(), "EFI PART") {
@@ -1553,20 +1701,26 @@ fn check_hdr(mut errs: [..]string, name: string, h: [..]u8
 
 fn do_verify(a: Args) -> Result[int, Fail] {
     img := py_path(a.image.clone())
-    mut st := open_read(img.clone())?
     size := file_size_follow(img.clone())?
+    min_size := 1081344
+    if size < min_size {
+        print("usbdisk: FAIL image truncated ({dec_u64(size)} bytes < {dec_u64(min_size)} minimum)")
+        return 1
+    }
+    if size % u64(512) != u64(0) {
+        print("usbdisk: FAIL image size {dec_u64(size)} is not a multiple of 512 bytes")
+        return 1
+    }
+    total := size / u64(512)
+    mut st := open_read(img.clone())?
     mbr := read_upto(st, 512)
     hdr := read_upto(st, 512)
     entries := read_upto(st, 16384)
-    close_quiet(own st)
-    if size / u64(512) == u64(0) {
-        return Err(fail("[Errno 22] Invalid argument"))
-    }
-    total := size / u64(512)
+    close_in(own st)
     mut st2 := open_read(img.clone())?
     _ := skip_bytes(st2, math.sat_mul(math.sat_sub(total, u64(1)), u64(512)))
     bhdr := read_upto(st2, 512)
-    close_quiet(own st2)
+    close_in(own st2)
     mut errs := [..]string{}
     mut mbr_ok := false
     if mbr.len >= 512 && byte_at(mbr.clone(), 510) == u64(85) &&
@@ -1579,6 +1733,9 @@ fn do_verify(a: Args) -> Result[int, Fail] {
     }
     _ := check_hdr(mut errs, "primary", hdr.clone(), 1)?
     _ := check_hdr(mut errs, "backup", bhdr.clone(), math.sat_sub(total, u64(1)))?
+    mut esp_start := 2048
+    mut esp_end := 0
+    mut root_start := 0
     if sig_is(hdr.clone(), "EFI PART") {
         if hdr.len < 92 {
             return Err(fail(struct_error_msg(92, 4, 88, hdr.len)))
@@ -1586,27 +1743,30 @@ fn do_verify(a: Args) -> Result[int, Fail] {
         if crc32_of(entries.clone()) != le32_at(hdr.clone(), 88) {
             errs.push("GPT entry array CRC mismatch")
         }
-        if cmp_bytes(slice_b(entries.clone(), 0, 16), esp_guid_le()) != 0 {
+        if !bytes_eq(slice_b(entries.clone(), 0, 16), esp_guid_le()) {
             errs.push("partition 1 is not an EFI System Partition")
         }
-        if entries.len < 40 {
-            return Err(fail(struct_error_msg(40, 8, 32, entries.len)))
+        if entries.len < 48 {
+            return Err(fail(struct_error_msg(48, 8, 40, entries.len)))
         }
         start := le64_at(entries.clone(), 32)
         if start != u64(2048) {
             errs.push("ESP starts at LBA {dec_u64(start)}, expected 2048")
         }
+        esp_start = start
+        esp_end = le64_at(entries.clone(), 40)
+        if esp_end < esp_start {
+            errs.push("ESP end is before its start")
+        }
     }
+    mut boot_args := ""
+    mut ramdisk := false
     if errs.len == 0 {
-        dev := "{img}@@1048576"
-        for ri in 0..4 {
+        dev := "{img}@@{dec_u64(math.sat_mul(esp_start, u64(512)))}"
+        for ri in 0..2 {
             mut rel := "EFI/BOOT/BOOTX64.EFI"
             if ri == 1 {
                 rel = "System/Library/Kernels/kernel"
-            } else if ri == 2 {
-                rel = "boot-args"
-            } else if ri == 3 {
-                rel = "ravyn/root.img"
             }
             r := run_capture("mdir", [..]string{"-i", dev.clone(), "-b",
                 "::/{rel}"}, false)?
@@ -1614,17 +1774,88 @@ fn do_verify(a: Args) -> Result[int, Fail] {
                 errs.push("ESP lacks {rel}")
             }
         }
-        r := run_capture("mtype", [..]string{"-i", dev.clone(),
-            "::/ravyn/root.img"}, false)?
-        outb := owned_bytes(r.stdout.clone())
-        s2 := slice_b(outb.clone(), 1024, 1026)
-        if !is_hfs_sig(s2.clone()) {
-            errs.push("ravyn/root.img is not a bare HFS+ volume (md0 needs one)")
-        }
-        r2 := run_capture("mtype", [..]string{"-i", dev.clone(),
+        rb := run_capture("mtype", [..]string{"-i", dev.clone(),
             "::/boot-args"}, false)?
-        if !has_ws_token(r2.stdout.clone(), "rd=md0") {
-            errs.push("boot-args lacks rd=md0")
+        if proc_exit_code(rb.exit.clone()) == 0 {
+            boot_args = rb.stdout.clone()
+        }
+    }
+    ramdisk = has_ws_token(boot_args.clone(), "rd=md0")
+    if errs.len == 0 {
+        dev := "{img}@@{dec_u64(math.sat_mul(esp_start, u64(512)))}"
+        if ramdisk {
+            r := run_capture("mdir", [..]string{"-i", dev.clone(), "-b",
+                "::/ravyn/root.img"}, false)?
+            if proc_exit_code(r.exit.clone()) != 0 {
+                errs.push("ESP lacks ravyn/root.img")
+            }
+            rr := run_capture("mtype", [..]string{"-i", dev.clone(),
+                "::/ravyn/root.img"}, false)?
+            outb := owned_bytes(rr.stdout.clone())
+            rsize := len_u64(outb.len)
+            if proc_exit_code(rr.exit.clone()) != 0 || rsize < u64(2048) {
+                errs.push("cannot read ravyn/root.img from ESP")
+            } else {
+                sig := slice_b(outb.clone(), 1024, 1026)
+                if !is_hfs_sig(sig.clone()) {
+                    errs.push("ravyn/root.img is not a bare HFS+ volume (md0 needs one)")
+                }
+                if rsize % u64(4096) != u64(0) {
+                    errs.push("ravyn/root.img size {dec_u64(rsize)} is not 4096-byte aligned")
+                }
+                if rsize > u64(0x3C000000) {
+                    errs.push("ravyn/root.img is {dec_u64(rsize >> 20)} MiB > 960 MiB XNU_BOOT_DATA_MAX_END limit")
+                }
+            }
+            if !bytes_zero(slice_b(entries.clone(), 128, 144)) {
+                errs.push("ramdisk image has an unexpected second GPT partition")
+            }
+        } else {
+            ent := slice_b(entries.clone(), 128, 256)
+            if !bytes_eq(slice_b(ent.clone(), 0, 16), hfs_guid_le()) {
+                errs.push("partition 2 is not an Apple_HFS root partition")
+            } else {
+                guid := slice_b(ent.clone(), 16, 32)
+                esp_guid := slice_b(entries.clone(), 16, 32)
+                if bytes_zero(guid.clone()) {
+                    errs.push("root partition has no unique GPT partition UUID")
+                } else if bytes_eq(guid.clone(), esp_guid.clone()) {
+                    errs.push("root partition shares the ESP unique GPT partition UUID")
+                }
+                mut nb := strings.Builder.with_cap(32)
+                for i in 0..36 {
+                    off := math.sat_add(u64(56), math.sat_mul(u64(i), u64(2)))
+                    u := read_u16le(ent.clone(), off)
+                    if u == u64(0) {
+                        break
+                    }
+                    if u <= u64(4294967295) {
+                        push_cp(mut nb, u32(u))
+                    }
+                }
+                name := nb.finish()
+                if name != "RAVYNROOT" {
+                    errs.push("root partition name is {py_repr(name.clone())}, expected 'RAVYNROOT'")
+                }
+                root_start = le64_at(ent.clone(), 32)
+                root_end := le64_at(ent.clone(), 40)
+                last_usable := math.sat_sub(math.sat_sub(math.sat_sub(total, u64(1)), u64(32)), u64(1))
+                if root_end < root_start {
+                    errs.push("root partition end is before its start")
+                } else if root_end > last_usable {
+                    errs.push("root partition extends past last usable LBA")
+                } else if root_start <= esp_end {
+                    errs.push("root partition overlaps the ESP")
+                } else {
+                    mut st3 := open_read(img.clone())?
+                    _ := skip_bytes(st3, math.sat_add(math.sat_mul(root_start, u64(512)), u64(1024)))
+                    sig := read_upto(st3, 2)
+                    close_in(own st3)
+                    if !is_hfs_sig(sig.clone()) {
+                        errs.push("root partition is not a bare HFS+ volume")
+                    }
+                }
+            }
         }
     }
     for i in 0..errs.len {
@@ -1633,7 +1864,11 @@ fn do_verify(a: Args) -> Result[int, Fail] {
     if errs.len > 0 {
         return 1
     }
-    print("usbdisk: OK {img} (GPT, FAT32 ESP at LBA 2048, loader, kernel, boot-args rd=md0, ravyn/root.img)")
+    if ramdisk {
+        print("usbdisk: OK {img} (GPT, FAT32 ESP at LBA 2048, loader, kernel, boot-args rd=md0, ravyn/root.img)")
+    } else {
+        print("usbdisk: OK {img} (GPT, FAT32 ESP at LBA 2048, loader, kernel, Apple_HFS root partition at LBA {dec_u64(root_start)}, unique partition UUID, no rd=md0)")
+    }
     return 0
 }
 

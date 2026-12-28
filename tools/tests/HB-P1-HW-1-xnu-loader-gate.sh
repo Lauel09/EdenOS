@@ -169,8 +169,12 @@ if sh "$GATE_ROOT/tools/xnu-boot.sh" --arch x86_64 --laptop --build-only --loade
     if [ ! -f "$USB_IMG" ]; then
         check_fail "expected $USB_IMG after xnu-boot.sh --loader xnu-loader"
     else
-        if python3 "$GATE_ROOT/tools/image/usbdisk.py" verify "$USB_IMG"; then
-            check_pass "usbdisk.py verify passed on xnu-loader usb.img"
+        USB_VERIFY_OUT="$(python3 "$GATE_ROOT/tools/image/usbdisk.py" verify "$USB_IMG" 2>&1)" || true
+        printf '%s\n' "$USB_VERIFY_OUT"
+        if printf '%s\n' "$USB_VERIFY_OUT" | grep -q 'usbdisk: OK' &&
+           printf '%s\n' "$USB_VERIFY_OUT" | grep -q 'Apple_HFS root partition' &&
+           printf '%s\n' "$USB_VERIFY_OUT" | grep -q 'no rd=md0'; then
+            check_pass "usbdisk.py verify passed on xnu-loader partition-root usb.img"
         else
             check_fail "usbdisk.py verify failed on xnu-loader usb.img"
         fi
@@ -185,19 +189,22 @@ if sh "$GATE_ROOT/tools/xnu-boot.sh" --arch x86_64 --laptop --build-only --loade
             fi
 
             if mdir -i "$ESP_IMG" ::/EFI/BOOT | grep -qi 'BOOTX64' &&
-               mdir -i "$ESP_IMG" ::/System/Library/Kernels | grep -qi 'kernel' &&
-               mdir -i "$ESP_IMG" ::/ravyn | grep -qi 'root' &&
-               mdir -i "$ESP_IMG" ::/ | grep -qi 'boot-args'; then
-                check_pass "ESP contains BOOTX64.EFI, kernel, /ravyn/root.img, and /boot-args"
+               mdir -i "$ESP_IMG" ::/System/Library/Kernels | grep -qi 'kernel'; then
+                check_pass "ESP contains BOOTX64.EFI and kernel"
             else
                 check_fail "ESP missing one or more required boot artifacts"
             fi
 
-            BOOT_ARGS_CONTENT="$(mtype -i "$ESP_IMG" ::/boot-args)"
-            case "$BOOT_ARGS_CONTENT" in
-                *rd=md0*) check_pass "ESP /boot-args contains rd=md0" ;;
-                *)        check_fail "ESP /boot-args missing rd=md0: $BOOT_ARGS_CONTENT" ;;
-            esac
+            if mdir -i "$ESP_IMG" ::/ravyn 2>/dev/null | grep -qi 'root.img'; then
+                check_fail "partition-root ESP unexpectedly contains /ravyn/root.img"
+            else
+                check_pass "partition-root ESP has no /ravyn/root.img"
+            fi
+            if mtype -i "$ESP_IMG" ::/boot-args 2>/dev/null | grep -q 'rd=md0'; then
+                check_fail "partition-root ESP /boot-args requests rd=md0"
+            else
+                check_pass "partition-root ESP /boot-args does not request rd=md0"
+            fi
 
             EXTRACTED_EFI="$TMPDIR_GATE/ESP_BOOTX64.EFI"
             mcopy -i "$ESP_IMG" ::/EFI/BOOT/BOOTX64.EFI "$EXTRACTED_EFI"
