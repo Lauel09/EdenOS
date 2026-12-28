@@ -76,6 +76,39 @@ static CGFloat toolbarBandHeightForWindow(NSWindow *window) {
 @implementation MockToolbarWindow
 @end
 
+@interface JoinedBtnTarget : NSObject
+@property (nonatomic, assign) long clicks;
+- (void)onClick:(id)sender;
+@end
+
+@implementation JoinedBtnTarget
+- (void)onClick:(id)sender { (void)sender; self.clicks++; }
+@end
+
+@interface JoinedCustomView : NSView
+@property (nonatomic, assign) int clicks;
+@end
+@implementation JoinedCustomView
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { (void)event; return YES; }
+- (BOOL)mouseDownCanMoveWindow { return NO; }
+- (void)mouseDown:(NSEvent *)event { (void)event; self.clicks++; }
+@end
+
+static void dispatchSyntheticClick(NSWindow *win, NSPoint pt, NSTimeInterval ts, NSInteger num) {
+    NSEvent *down = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:pt modifierFlags:0
+                                      timestamp:ts windowNumber:[win windowNumber] context:nil
+                                    eventNumber:num clickCount:1 pressure:1.0];
+    NSEvent *up = [NSEvent mouseEventWithType:NSEventTypeLeftMouseUp location:pt modifierFlags:0
+                                    timestamp:ts + 0.05 windowNumber:[win windowNumber] context:nil
+                                  eventNumber:num + 1 clickCount:1 pressure:0.0];
+    [NSApp postEvent:up atStart:YES];
+    [win sendEvent:down];
+    NSEvent *rem = [NSApp nextEventMatchingMask:NSEventMaskLeftMouseUp
+                                      untilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]
+                                         inMode:NSDefaultRunLoopMode dequeue:YES];
+    if (rem != nil) [win sendEvent:rem];
+}
+
 @interface DemoLayoutToolbarDelegate : NSObject <NSToolbarDelegate> {
     NSView *_itemView;
 }
@@ -324,6 +357,80 @@ int main(void) {
 
             [sub setReleasedWhenClosed:NO];
             [sub close];
+
+            // 12. Joined titlebar: button receives click, empty area drags, close button closes.
+            NSWindow *wJoined =
+                [[NSWindow alloc] initWithContentRect:initRect
+                                            styleMask:fullSizeMask
+                                              backing:NSBackingStoreBuffered
+                                                defer:NO];
+            [wJoined setReleasedWhenClosed:NO];
+            [wJoined setTitlebarAppearsTransparent:YES];
+            if ([wJoined respondsToSelector:@selector(setTitlebarSeparatorStyle:)]) {
+                [wJoined setTitlebarSeparatorStyle:NSTitlebarSeparatorStyleNone];
+            }
+            [wJoined orderFront:nil];
+
+            NSView *jContent = [wJoined contentView];
+            NSView *jTheme = [jContent superview];
+            CGFloat jH = [jTheme frame].size.height;
+            CGFloat tbMidY = jH - (titlebarH * 0.5);
+
+            JoinedBtnTarget *jTarget = [[JoinedBtnTarget alloc] init];
+            NSButton *jBtn =
+                [[NSButton alloc] initWithFrame:NSMakeRect(90.0, tbMidY - 10.0, 70.0, 20.0)];
+            [jBtn setTitle:@"Action"];
+            [jBtn setTarget:jTarget];
+            [jBtn setAction:@selector(onClick:)];
+            [jContent addSubview:jBtn];
+
+            JoinedCustomView *jCustom =
+                [[JoinedCustomView alloc] initWithFrame:NSMakeRect(170.0, tbMidY - 10.0, 60.0, 20.0)];
+            [jContent addSubview:jCustom];
+
+            NSTextView *jText =
+                [[NSTextView alloc] initWithFrame:NSMakeRect(240.0, tbMidY - 10.0, 60.0, 20.0)];
+            [jContent addSubview:jText];
+
+            NSPoint btnPt = NSMakePoint(125.0, tbMidY);
+            NSView *hitBtn = [jTheme hitTest:btnPt];
+            checkInt("joined_titlebar_button_hit", (hitBtn == jBtn) ? 1 : 0, 1);
+            dispatchSyntheticClick(wJoined, btnPt, 1.0, 1);
+            checkInt("joined_titlebar_button_clicked", jTarget.clicks, 1);
+
+            NSPoint customPt = NSMakePoint(200.0, tbMidY);
+            NSView *hitCustom = [jTheme hitTest:customPt];
+            checkInt("joined_titlebar_custom_hit", (hitCustom == jCustom) ? 1 : 0, 1);
+            dispatchSyntheticClick(wJoined, customPt, 1.5, 2);
+            checkInt("joined_titlebar_custom_clicked", jCustom.clicks, 1);
+
+            NSPoint textPt = NSMakePoint(270.0, tbMidY);
+            NSView *hitText = [jTheme hitTest:textPt];
+            checkInt("joined_titlebar_textview_hit", (hitText == jText) ? 1 : 0, 1);
+
+            NSPoint emptyPt = NSMakePoint(350.0, tbMidY);
+            NSView *hitEmpty = [jTheme hitTest:emptyPt];
+            checkInt("joined_titlebar_empty_not_app_view",
+                     (hitEmpty != nil && hitEmpty != jBtn && hitEmpty != jCustom && hitEmpty != jText) ? 1 : 0, 1);
+            checkInt("joined_titlebar_empty_draggable",
+                     (hitEmpty == jTheme || [hitEmpty mouseDownCanMoveWindow]) ? 1 : 0, 1);
+
+            NSPoint closePt = NSMakePoint(16.0, tbMidY);
+            NSButton *stdClose = [wJoined standardWindowButton:NSWindowCloseButton];
+            if (stdClose != nil && [stdClose superview] != nil) {
+                NSRect cr = [stdClose convertRect:[stdClose bounds] toView:nil];
+                closePt = NSMakePoint(NSMidX(cr), NSMidY(cr));
+            }
+            dispatchSyntheticClick(wJoined, closePt, 2.0, 4);
+            checkInt("joined_titlebar_close_hides_window", [wJoined isVisible] ? 0 : 1, 1);
+
+            [jText release];
+            [jCustom release];
+            [jBtn release];
+            [jTarget release];
+            [wJoined close];
+            [wJoined release];
+
             [wFullScreen setReleasedWhenClosed:NO];
             [wFullScreen close];
             [wFullSize setReleasedWhenClosed:NO];

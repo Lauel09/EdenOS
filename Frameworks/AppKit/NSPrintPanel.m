@@ -19,8 +19,8 @@
     return _options;
 }
 
--(int)runModal {
-   int result;
+-(NSInteger)runModal {
+   NSInteger result;
    
    [self updateFromPrintInfo];
    result=[[NSDisplay currentDisplay] runModalPrintPanelWithPrintInfoDictionary:_attributes];
@@ -45,5 +45,5 @@
 
 @end
 
-NSString *const NSPrintPanelAccessorySummaryItemNameKey = @"NSPrintPanelAccessorySummaryItemName";
-NSString *const NSPrintPanelAccessorySummaryItemDescriptionKey = @"NSPrintPanelAccessorySummaryItemDescription";
+NSString *const NSPrintPanelAccessorySummaryItemNameKey = @"name";
+NSString *const NSPrintPanelAccessorySummaryItemDescriptionKey = @"description";

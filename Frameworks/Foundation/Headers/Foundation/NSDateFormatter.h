@@ -10,19 +10,19 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSDate.h>
 #import <CoreFoundation/CFDateFormatter.h>
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSDateFormatterBehavior) {
     NSDateFormatterBehaviorDefault = 0,
     NSDateFormatterBehavior10_0 = 1000,
     NSDateFormatterBehavior10_4 = 1040,
-} NSDateFormatterBehavior;
+};
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSDateFormatterStyle) {
     NSDateFormatterNoStyle = kCFDateFormatterNoStyle,
     NSDateFormatterShortStyle = kCFDateFormatterShortStyle,
     NSDateFormatterMediumStyle = kCFDateFormatterMediumStyle,
     NSDateFormatterLongStyle = kCFDateFormatterLongStyle,
     NSDateFormatterFullStyle = kCFDateFormatterFullStyle
-} NSDateFormatterStyle;
+};
 
 @interface NSDateFormatter : NSFormatter {
     NSDateFormatterBehavior _behavior;

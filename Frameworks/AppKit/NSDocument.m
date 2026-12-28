@@ -17,11 +17,26 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSPageLayout.h>
 #import <AppKit/NSPrintInfo.h>
 #import <AppKit/NSRaise.h>
+#import <Foundation/FoundationErrors.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <objc/runtime.h>
 #import "NSKeyValueBinding/NSObject+BindingSupport.h"
+
+@interface NSDocument ()
+- (BOOL)_edenHasUnautosavedChanges;
+- (void)_edenSetHasUnautosavedChanges:(BOOL)flag;
+- (NSString *)_edenAutosavingExtension;
+- (NSURL *)_edenAutosaveDirectoryURLWithError:(NSError **)error;
+- (NSURL *)_edenUntitledAutosaveURLWithError:(NSError **)error;
+- (NSURL *)_edenAutosaveElsewhereURLForSavedDocument;
+- (void)_edenPresentMovePanelWithTitle:(NSString *)title completionHandler:(void (^)(BOOL didMove))completionHandler;
+@end
 
 @implementation NSDocument
 
 static int untitled_document_number = 0;
+static char kNSDocumentLockedKey;
+static char kNSDocumentUnautosavedKey;
 
 +(NSArray *)readableTypes {
    int             i;
@@ -66,6 +81,15 @@ static int untitled_document_number = 0;
    }
 
    return [NSArray arrayWithArray:writableTypes];
+}
+
++(BOOL)autosavesInPlace { return NO; }
++(BOOL)preservesVersions { return NO; }
++(BOOL)autosavesDrafts { return NO; }
++(BOOL)canConcurrentlyReadDocumentsOfType:(NSString *)typeName {
+   (void)typeName;
+   // MACOS-NOOP: default NSDocument returns NO for every type unless a subclass overrides it (checked with a macOS 26 host probe).
+   return NO;
 }
 
 +(BOOL)isNativeType:(NSString *)type {
@@ -283,9 +307,19 @@ static int untitled_document_number = 0;
     return nil;
 }
 
+-(BOOL)_edenHasUnautosavedChanges {
+   NSNumber *flag = objc_getAssociatedObject(self, &kNSDocumentUnautosavedKey);
+   return flag ? [flag boolValue] : NO;
+}
+
+-(void)_edenSetHasUnautosavedChanges:(BOOL)flag {
+   objc_setAssociatedObject(self, &kNSDocumentUnautosavedKey,
+                            flag ? [NSNumber numberWithBool:YES] : nil,
+                            OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
 -(BOOL)hasUnautosavedChanges {
-   NSUnimplementedMethod();
-   return 0;
+   return [self _edenHasUnautosavedChanges];
 }
 
 -(NSString *)autosavingFileType {
@@ -347,6 +381,8 @@ static int untitled_document_number = 0;
 {
   if(_fileURL==nil)
     {
+      if ([_lastComponentOfFileName length] > 0)
+        return _lastComponentOfFileName;
         NSString* untitledName = NSLocalizedStringFromTableInBundle(@"Untitled", nil, [NSBundle bundleForClass: [NSDocument class]], @"The name of a untitled document");
       if(_untitledNumber != 0)
         return [NSString stringWithFormat:@"%@ %d", untitledName, _untitledNumber];
@@ -374,26 +410,387 @@ static int untitled_document_number = 0;
    return _changeCount != 0 || [_activeEditors count] > 0;
 }
 
+-(BOOL)isInViewingMode { return NO; }
+-(BOOL)isBrowsingVersions { return NO; }
+-(BOOL)isDraft { return NO; }
+
+-(BOOL)isLocked {
+   if (_fileURL != nil) {
+      NSDictionary *attributes = [[NSFileManager defaultManager]
+          attributesOfItemAtPath:[_fileURL path] error:NULL];
+      if (attributes != nil) {
+         return [[attributes objectForKey:NSFileImmutable] boolValue];
+      }
+   }
+   NSNumber *locked = objc_getAssociatedObject(self, &kNSDocumentLockedKey);
+   return locked ? [locked boolValue] : NO;
+}
+
+-(id)changeCountTokenForSaveOperation:(NSSaveOperationType)operation {
+   (void)operation;
+   return [NSNumber numberWithInt:_changeCount];
+}
+
+-(void)updateChangeCountWithToken:(id)token forSaveOperation:(NSSaveOperationType)operation {
+   (void)operation;
+   if ([token isKindOfClass:[NSNumber class]]) {
+      _changeCount = [token intValue];
+   }
+}
+
+-(BOOL)canAsynchronouslyWriteToURL:(NSURL *)url ofType:(NSString *)type forSaveOperation:(NSSaveOperationType)operation {
+   (void)url; (void)type; (void)operation;
+   // MACOS-NOOP: default NSDocument returns NO unless a subclass overrides it (checked with a macOS 26 host probe).
+   return NO;
+}
+
+-(void)duplicateDocument:(id)sender {
+   (void)sender;
+   NSError *error = nil;
+   NSDocument *copy = [self duplicateAndReturnError:&error];
+   if (copy == nil) {
+      if (error != nil) {
+         [self presentError:error modalForWindow:[self windowForSheet] delegate:nil didPresentSelector:NULL contextInfo:NULL];
+      }
+      return;
+   }
+   [copy makeWindowControllers];
+   [copy showWindows];
+}
+-(id)duplicateAndReturnError:(NSError **)error {
+   if (error) *error = nil;
+   NSError *localError = nil;
+   NSString *type = [self fileType];
+   if ([type length] == 0) type = [self autosavingFileType];
+   if ([type length] == 0) {
+      if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadUnknownError userInfo:nil];
+      return nil;
+   }
+   NSURL *contentsURL = [self _edenUntitledAutosaveURLWithError:&localError];
+   if (contentsURL == nil) {
+      if (error) *error = localError;
+      return nil;
+   }
+   if (![self writeSafelyToURL:contentsURL
+                        ofType:type
+              forSaveOperation:NSAutosaveElsewhereOperation
+                         error:&localError]) {
+      [[NSFileManager defaultManager] removeItemAtURL:contentsURL error:NULL];
+      if (error) *error = localError;
+      return nil;
+   }
+   NSString *copyName = nil;
+   if (_fileURL != nil) {
+      NSString *baseName = [self displayName];
+      NSString *stem = [baseName stringByDeletingPathExtension];
+      if ([stem length] == 0) stem = baseName;
+      if ([stem length] > 0) copyName = [stem stringByAppendingString:@" copy"];
+   }
+   NSDocument *copy =
+       [[NSDocumentController sharedDocumentController] duplicateDocumentWithContentsOfURL:contentsURL
+                                                                                   copying:NO
+                                                                               displayName:copyName
+                                                                                     error:&localError];
+   if (copy == nil) {
+      [[NSFileManager defaultManager] removeItemAtURL:contentsURL error:NULL];
+      if (error) *error = localError;
+   }
+   return copy;
+}
+-(void)renameDocument:(id)sender {
+   (void)sender;
+   [self _edenPresentMovePanelWithTitle:@"Rename" completionHandler:nil];
+}
+-(void)moveDocument:(id)sender {
+   (void)sender;
+   [self moveDocumentWithCompletionHandler:nil];
+}
+-(void)moveDocumentWithCompletionHandler:(void (^)(BOOL didMove))completionHandler {
+   [self _edenPresentMovePanelWithTitle:@"Move" completionHandler:completionHandler];
+}
+-(void)lockDocument:(id)sender {
+   [self lockDocumentWithCompletionHandler:NULL];
+}
+-(void)unlockDocument:(id)sender {
+   [self unlockDocumentWithCompletionHandler:NULL];
+}
+-(void)lockDocumentWithCompletionHandler:(void (^)(BOOL didLock))completionHandler {
+   BOOL didLock = NO;
+   if (_fileURL != nil) {
+      NSFileManager *fileManager = [NSFileManager defaultManager];
+      if ([self isLocked]) {
+         didLock = YES;
+      } else if ([fileManager attributesOfItemAtPath:[_fileURL path] error:NULL] != nil) {
+         didLock = [fileManager setAttributes:[NSDictionary dictionaryWithObject:[NSNumber numberWithBool:YES] forKey:NSFileImmutable]
+                                       ofItemAtPath:[_fileURL path]
+                                              error:NULL];
+      }
+   }
+   if (didLock) {
+      objc_setAssociatedObject(self, &kNSDocumentLockedKey, [NSNumber numberWithBool:YES],
+                               OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   }
+   if (completionHandler) {
+      completionHandler(didLock);
+   }
+}
+-(void)unlockDocumentWithCompletionHandler:(void (^)(BOOL didUnlock))completionHandler {
+   BOOL didUnlock = NO;
+   if (_fileURL == nil) {
+      didUnlock = ![self isLocked];
+   } else {
+      NSFileManager *fileManager = [NSFileManager defaultManager];
+      if ([fileManager attributesOfItemAtPath:[_fileURL path] error:NULL] != nil) {
+         didUnlock = [fileManager setAttributes:[NSDictionary dictionaryWithObject:[NSNumber numberWithBool:NO] forKey:NSFileImmutable]
+                                        ofItemAtPath:[_fileURL path]
+                                               error:NULL];
+      } else {
+         didUnlock = ![self isLocked];
+      }
+   }
+   if (didUnlock) {
+      objc_setAssociatedObject(self, &kNSDocumentLockedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   }
+   if (completionHandler) {
+      completionHandler(didUnlock);
+   }
+}
+-(void)moveToURL:(NSURL *)url completionHandler:(void (^)(NSError *error))completionHandler {
+   NSError *error = nil;
+   if (url == nil) {
+      error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileNoSuchFileError userInfo:nil];
+   } else if (_fileURL == nil) {
+      [self saveToURL:url
+               ofType:[self fileType]
+     forSaveOperation:NSSaveAsOperation
+    completionHandler:^(NSError *saveError) {
+       if (completionHandler) completionHandler(saveError);
+    }];
+      return;
+   } else if (![_fileURL isEqual:url]) {
+      NSFileManager *fileManager = [NSFileManager defaultManager];
+      if ([fileManager fileExistsAtPath:[url path]]) {
+         if (![fileManager removeItemAtURL:url error:&error]) {
+            if (completionHandler) completionHandler(error);
+            return;
+         }
+      }
+      if ([fileManager moveItemAtURL:_fileURL toURL:url error:&error]) {
+         [self setFileURL:url];
+         [self _updateFileModificationDate];
+      }
+   }
+   if (completionHandler) {
+      completionHandler(error);
+   }
+}
+-(NSString *)_edenAutosavingExtension {
+   NSString *type = [self autosavingFileType];
+   if ([type length] == 0) type = [self fileType];
+   if ([type length] == 0) return nil;
+   if ([type rangeOfString:@"."].location == NSNotFound) {
+      NSArray *extensions = [[NSDocumentController sharedDocumentController] fileExtensionsFromType:type];
+      if ([extensions count] > 0) return [extensions objectAtIndex:0];
+      return nil;
+   }
+   UTType *utType = [UTType typeWithIdentifier:type];
+   NSString *extension = utType.preferredFilenameExtension;
+   return [extension length] > 0 ? extension : nil;
+}
+-(NSURL *)_edenAutosaveDirectoryURLWithError:(NSError **)error {
+   NSString *directory = [[[NSHomeDirectory() stringByAppendingPathComponent:@"Library"]
+       stringByAppendingPathComponent:@"Autosave Information"] copy];
+   NSFileManager *fileManager = [NSFileManager defaultManager];
+   if (![fileManager fileExistsAtPath:directory]) {
+      if (![fileManager createDirectoryAtPath:directory
+                  withIntermediateDirectories:YES
+                                   attributes:nil
+                                        error:error]) {
+         [directory release];
+         return nil;
+      }
+   }
+   NSURL *result = [NSURL fileURLWithPath:directory isDirectory:YES];
+   [directory release];
+   return result;
+}
+-(NSURL *)_edenUntitledAutosaveURLWithError:(NSError **)error {
+   NSURL *directoryURL = [self _edenAutosaveDirectoryURLWithError:error];
+   if (directoryURL == nil) return nil;
+   NSString *applicationName = [[[NSBundle mainBundle] infoDictionary] objectForKey:@"CFBundleName"];
+   if ([applicationName length] == 0) applicationName = [[NSProcessInfo processInfo] processName];
+   if ([applicationName length] == 0) applicationName = @"Untitled";
+   NSString *baseName = [NSString stringWithFormat:@"Unsaved %@ Document", applicationName];
+   NSString *extension = [self _edenAutosavingExtension];
+   NSFileManager *fileManager = [NSFileManager defaultManager];
+   for (NSUInteger number = 1;; number++) {
+      NSString *name = number == 1 ? baseName : [baseName stringByAppendingFormat:@" %lu", (unsigned long)number];
+      if ([extension length] > 0) name = [name stringByAppendingPathExtension:extension];
+      NSString *path = [[directoryURL path] stringByAppendingPathComponent:name];
+      if (![fileManager fileExistsAtPath:path]) {
+         return [NSURL fileURLWithPath:path];
+      }
+   }
+}
+-(NSURL *)_edenAutosaveElsewhereURLForSavedDocument {
+   NSString *path = [_fileURL path];
+   NSString *directory = [path stringByDeletingLastPathComponent];
+   NSString *stem = [[path lastPathComponent] stringByDeletingPathExtension];
+   if ([stem length] == 0) stem = [path lastPathComponent];
+   NSString *name = [stem stringByAppendingString:@" (Autosaved)"];
+   NSString *extension = [self _edenAutosavingExtension];
+   if ([extension length] > 0) name = [name stringByAppendingPathExtension:extension];
+   return [NSURL fileURLWithPath:[directory stringByAppendingPathComponent:name]];
+}
+-(void)autosaveWithImplicitCancellability:(BOOL)cancellable completionHandler:(void (^)(NSError *error))completionHandler {
+   (void)cancellable;
+   NSError *error = nil;
+   if (![self hasUnautosavedChanges]) {
+      if (completionHandler) completionHandler(nil);
+      return;
+   }
+   NSString *type = [self autosavingFileType];
+   if (type == nil) {
+      type = [self fileType];
+   }
+   NSSaveOperationType operation;
+   NSURL *target = nil;
+   if ([[self class] autosavesInPlace] && [self fileURL] != nil) {
+      operation = NSAutosaveInPlaceOperation;
+      target = [self fileURL];
+   } else {
+      operation = NSAutosaveElsewhereOperation;
+      target = [self autosavedContentsFileURL];
+      if (target == nil) {
+         if ([self fileURL] != nil) {
+            target = [self _edenAutosaveElsewhereURLForSavedDocument];
+         } else {
+            target = [self _edenUntitledAutosaveURLWithError:&error];
+         }
+      }
+   }
+   if (target == nil && error == nil) {
+      error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileNoSuchFileError userInfo:nil];
+   }
+   if (error == nil) {
+      if (![self saveToURL:target ofType:type forSaveOperation:operation error:&error] && error == nil) {
+         error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileWriteUnknownError userInfo:nil];
+      }
+   }
+   if (completionHandler) {
+      completionHandler(error);
+   }
+}
+-(void)_edenPresentMovePanelWithTitle:(NSString *)title completionHandler:(void (^)(BOOL didMove))completionHandler {
+   if (_fileURL == nil) {
+      [self runModalSavePanelForSaveOperation:NSSaveAsOperation delegate:nil didSaveSelector:NULL contextInfo:NULL];
+      if (completionHandler) completionHandler(_fileURL != nil);
+      return;
+   }
+   NSString *path = [_fileURL path];
+   NSSavePanel *savePanel = [NSSavePanel savePanel];
+   [savePanel setTitle:title];
+   if ([self prepareSavePanel:savePanel] == NO) {
+      if (completionHandler) completionHandler(NO);
+      return;
+   }
+   [savePanel setNameFieldStringValue:[path lastPathComponent]];
+   int result = [savePanel runModalForDirectory:[path stringByDeletingLastPathComponent]
+                                           file:[path lastPathComponent]];
+   if (result == 0) {
+      if (completionHandler) completionHandler(NO);
+      return;
+   }
+   NSString *savePath = [savePanel filename];
+   if (![savePath isAbsolutePath]) {
+      savePath = [[path stringByDeletingLastPathComponent] stringByAppendingPathComponent:savePath];
+   }
+   [self moveToURL:[NSURL fileURLWithPath:savePath]
+  completionHandler:^(NSError *error) {
+     if (error != nil) [self presentError:error];
+     if (completionHandler) completionHandler(error == nil);
+  }];
+}
+-(void)saveToURL:(NSURL *)url ofType:(NSString *)type forSaveOperation:(NSSaveOperationType)operation completionHandler:(void (^)(NSError *error))completionHandler {
+   NSError *error = nil;
+   BOOL ok = [self saveToURL:url ofType:type forSaveOperation:operation error:&error];
+   if (completionHandler) completionHandler(ok ? nil : error);
+}
+-(void)performActivityWithSynchronousWaiting:(BOOL)waitSynchronously usingBlock:(void (^)(void (^completionHandler)(void)))block {
+   (void)waitSynchronously;
+   if (block) block(^{});
+}
+-(void)continueAsynchronousWorkOnMainThreadUsingBlock:(void (^)(void))block {
+   if (block) block();
+}
+-(void)unblockUserInteraction { }
+-(void)setActionName:(NSString *)actionName {
+   if (actionName != nil) {
+      [[self undoManager] setActionName:actionName];
+   }
+}
++(NSArray *)restorableStateKeyPaths { return [NSArray array]; }
++(NSArray *)allowedClassesForRestorableStateKeyPath:(NSString *)keyPath { (void)keyPath; return [NSArray array]; }
+-(void)encodeRestorableStateWithCoder:(NSCoder *)coder {
+   if (coder == nil) return;
+   [coder encodeObject:_fileURL forKey:@"NSDocumentFileURL"];
+   [coder encodeObject:_fileType forKey:@"NSDocumentFileType"];
+   [coder encodeObject:_lastComponentOfFileName forKey:@"NSDocumentLastComponentOfFileName"];
+   [coder encodeObject:_autosavedContentsFileURL forKey:@"NSDocumentAutosavedContentsFileURL"];
+   [coder encodeInteger:_changeCount forKey:@"NSDocumentChangeCount"];
+}
+-(void)encodeRestorableStateWithCoder:(NSCoder *)coder backgroundQueue:(NSOperationQueue *)queue {
+   if (queue != nil) {
+      [queue addOperationWithBlock:^{
+         [self encodeRestorableStateWithCoder:coder];
+      }];
+   } else {
+      [self encodeRestorableStateWithCoder:coder];
+   }
+}
+-(void)restoreStateWithCoder:(NSCoder *)coder {
+   if (coder == nil) return;
+   NSURL *fileURL = [coder decodeObjectForKey:@"NSDocumentFileURL"];
+   NSString *fileType = [coder decodeObjectForKey:@"NSDocumentFileType"];
+   NSString *lastComponent = [coder decodeObjectForKey:@"NSDocumentLastComponentOfFileName"];
+   NSURL *autosavedURL = [coder decodeObjectForKey:@"NSDocumentAutosavedContentsFileURL"];
+   if (fileURL != nil) [self setFileURL:fileURL];
+   if (fileType != nil) [self setFileType:fileType];
+   if (lastComponent != nil) [self setLastComponentOfFileName:lastComponent];
+   if (autosavedURL != nil) [self setAutosavedContentsFileURL:autosavedURL];
+   _changeCount = (int)[coder decodeIntegerForKey:@"NSDocumentChangeCount"];
+}
+-(void)invalidateRestorableState { }
+-(void)restoreDocumentWindowWithIdentifier:(NSString *)identifier state:(NSCoder *)state completionHandler:(void (^)(NSWindow *window, NSError *error))completionHandler {
+   (void)identifier; (void)state;
+   if (completionHandler) completionHandler(nil, nil);
+}
+
 -(void)updateChangeCount:(NSDocumentChangeType)changeType {
    int count=[_windowControllers count];
+   NSDocumentChangeType kind = (NSDocumentChangeType)((NSUInteger)changeType & ~(NSUInteger)NSChangeDiscardable);
 
-   switch(changeType){
+   switch(kind){
     case NSChangeDone:
      _changeCount++;
+     [self _edenSetHasUnautosavedChanges:YES];
      break;
 
     case NSChangeUndone:
      _changeCount--;
+     [self _edenSetHasUnautosavedChanges:YES];
      break;
 
     case NSChangeCleared:
      _changeCount=0;
+     [self _edenSetHasUnautosavedChanges:NO];
      [self _updateFileModificationDate]; // Since file was just saved or reverted
      break;
 
     case NSChangeReadOtherContents:
+     break;
     case NSChangeAutosaved:
-     NSUnimplementedMethod();
+     [self _edenSetHasUnautosavedChanges:NO];
      break;
    }
 
@@ -497,10 +894,11 @@ static int untitled_document_number = 0;
 }
 
 -(BOOL)writeSafelyToURL:(NSURL *)url ofType:(NSString *)type forSaveOperation:(NSSaveOperationType)operation error:(NSError **)error {
-   if(![self writeToURL:url ofType:type forSaveOperation:operation originalContentsURL:url error:error])
+   NSURL *originalContentsURL = [self fileURL];
+   if(![self writeToURL:url ofType:type forSaveOperation:operation originalContentsURL:originalContentsURL error:error])
     return NO;
 
-   NSDictionary *attributes=[self fileAttributesToWriteToURL:url ofType:type forSaveOperation:operation originalContentsURL:url error:error];
+   NSDictionary *attributes=[self fileAttributesToWriteToURL:url ofType:type forSaveOperation:operation originalContentsURL:originalContentsURL error:error];
 
    if([attributes count])
     [[NSFileManager defaultManager] changeFileAttributes:attributes atPath:[url path]];
@@ -731,12 +1129,28 @@ static int untitled_document_number = 0;
         BOOL success=[self writeSafelyToURL:url ofType:type forSaveOperation:operation error:error];
 
         if(success){
-            if(operation!=NSSaveToOperation) {
+            if (operation == NSAutosaveElsewhereOperation) {
+                [self setAutosavedContentsFileURL:url];
+                [self updateChangeCount:NSChangeAutosaved];
+            } else if (operation == NSAutosaveInPlaceOperation) {
+                [self setFileType:type];
+                [self setFileModificationDate:[NSDate date]];
+                [self updateChangeCount:NSChangeCleared];
+            } else if (operation == NSAutosaveAsOperation) {
                 [self setFileURL:url];
-                [self setFileType: type];
-                [self setFileModificationDate: [NSDate date]];
+                [self setFileType:type];
+                [self setFileModificationDate:[NSDate date]];
+                [self setAutosavedContentsFileURL:nil];
+                [self updateChangeCount:NSChangeCleared];
+            } else {
+                if(operation!=NSSaveToOperation) {
+                    [self setFileURL:url];
+                    [self setFileType: type];
+                    [self setFileModificationDate: [NSDate date]];
+                    [self setAutosavedContentsFileURL:nil];
+                }
+                [self updateChangeCount:NSChangeCleared];
             }
-            [self updateChangeCount:NSChangeCleared];
         }
         return success;
     }
@@ -1100,7 +1514,7 @@ forSaveOperation:(NSSaveOperationType)operation
    return 0;
 }
 
--(int)runModalPageLayoutWithPrintInfo:(NSPrintInfo *)printInfo {
+-(NSInteger)runModalPageLayoutWithPrintInfo:(NSPrintInfo *)printInfo {
    return [[NSPageLayout pageLayout] runModalWithPrintInfo:printInfo];
 }
 
@@ -1276,6 +1690,38 @@ forSaveOperation:(NSSaveOperationType)operation
 - (void)textDidChange:(NSNotification *)aNotification
 {
    [self updateChangeCount:NSChangeDone];
+}
+
+@end
+
+@implementation NSDocument (NSScripting)
+
+- (NSString *)lastComponentOfFileName {
+   return _lastComponentOfFileName;
+}
+
+- (id)handleSaveScriptCommand:(NSScriptCommand *)command {
+   (void)command;
+   [self saveDocument:nil];
+   return nil;
+}
+
+- (id)handleCloseScriptCommand:(NSCloseCommand *)command {
+   (void)command;
+   [self close];
+   return nil;
+}
+
+- (id)handlePrintScriptCommand:(NSScriptCommand *)command {
+   (void)command;
+   [self printDocument:nil];
+   return nil;
+}
+
+- (NSScriptObjectSpecifier *)objectSpecifier {
+   return [[[NSScriptObjectSpecifier alloc] initWithContainerClassDescription:nil
+                                                            containerSpecifier:nil
+                                                                           key:@"document"] autorelease];
 }
 
 @end

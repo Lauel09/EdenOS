@@ -8,10 +8,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <AppKit/NSActionCell.h>
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSTextFieldBezelStyle) {
     NSTextFieldSquareBezel = 0,
     NSTextFieldRoundedBezel = 1,
-} NSTextFieldBezelStyle;
+};
 
 @interface NSTextFieldCell : NSActionCell {
     NSColor *_backgroundColor;

@@ -17,6 +17,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSKeyedArchiver.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSViewController.h>
+#import <AppKit/NSImage.h>
 
 // not perfect; needs real ellipsis character, will fail to produce a small enough string if
 // char. 1 + @"..." > rect.size.width
@@ -90,6 +91,8 @@ NSString *_NSTruncatedStringWithAttributesInRect(NSString *string, NSDictionary 
    [_view release];
    [_color release];
    [_viewController release];
+   [_image release];
+   [_toolTip release];
    [super dealloc];
 }
 
@@ -159,6 +162,26 @@ NSString *_NSTruncatedStringWithAttributesInRect(NSString *string, NSDictionary 
     responder=[responder retain];
     [_initialFirstResponder release];
     _initialFirstResponder=responder;
+}
+
+-(NSImage *)image {
+    return _image;
+}
+
+-(void)setImage:(NSImage *)image {
+    image=[image retain];
+    [_image release];
+    _image=image;
+}
+
+-(NSString *)toolTip {
+    return _toolTip;
+}
+
+-(void)setToolTip:(NSString *)toolTip {
+    toolTip=[toolTip copy];
+    [_toolTip release];
+    _toolTip=toolTip;
 }
 
 // This is private Apple API, BGHUDAppKit uses it, override for custom color

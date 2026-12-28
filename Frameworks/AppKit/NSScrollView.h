@@ -31,11 +31,11 @@ typedef NS_ENUM(NSInteger, NSScrollElasticity) {
     NSRulerView *_horizontalRuler;
     NSRulerView *_verticalRuler;
     NSColor *_backgroundColor;
-    float _verticalLineScroll;
-    float _verticalPageScroll;
-    float _horizontalLineScroll;
-    float _horizontalPageScroll;
-    int _borderType;
+    CGFloat _verticalLineScroll;
+    CGFloat _verticalPageScroll;
+    CGFloat _horizontalLineScroll;
+    CGFloat _horizontalPageScroll;
+    NSBorderType _borderType;
     BOOL _drawsBackground;
     BOOL _hasVerticalScroller;
     BOOL _hasHorizontalScroller;
@@ -61,6 +61,8 @@ typedef NS_ENUM(NSInteger, NSScrollElasticity) {
 
 + (NSSize)frameSizeForContentSize:(NSSize)contentSize hasHorizontalScroller:(BOOL)hasHorizontalScroller hasVerticalScroller:(BOOL)hasVerticalScroller borderType:(NSBorderType)borderType;
 + (NSSize)contentSizeForFrameSize:(NSSize)fSize hasHorizontalScroller:(BOOL)hasHorizontalScroller hasVerticalScroller:(BOOL)hasVerticalScroller borderType:(NSBorderType)borderType;
++ (NSSize)frameSizeForContentSize:(NSSize)contentSize horizontalScrollerClass:(Class)horizontalScrollerClass verticalScrollerClass:(Class)verticalScrollerClass borderType:(NSBorderType)borderType controlSize:(NSControlSize)controlSize scrollerStyle:(NSScrollerStyle)scrollerStyle;
++ (NSSize)contentSizeForFrameSize:(NSSize)fSize horizontalScrollerClass:(Class)horizontalScrollerClass verticalScrollerClass:(Class)verticalScrollerClass borderType:(NSBorderType)borderType controlSize:(NSControlSize)controlSize scrollerStyle:(NSScrollerStyle)scrollerStyle;
 
 + (void)setRulerViewClass:(Class)aClass;
 + (Class)rulerViewClass;
@@ -85,12 +87,12 @@ typedef NS_ENUM(NSInteger, NSScrollElasticity) {
 - (BOOL)hasVerticalRuler;
 - (BOOL)hasHorizontalRuler;
 - (BOOL)rulersVisible;
-- (float)verticalLineScroll;
-- (float)horizontalLineScroll;
-- (float)verticalPageScroll;
-- (float)horizontalPageScroll;
-- (float)lineScroll;
-- (float)pageScroll;
+- (CGFloat)verticalLineScroll;
+- (CGFloat)horizontalLineScroll;
+- (CGFloat)verticalPageScroll;
+- (CGFloat)horizontalPageScroll;
+- (CGFloat)lineScroll;
+- (CGFloat)pageScroll;
 - (BOOL)scrollsDynamically;
 - (BOOL)autohidesScrollers;
 
@@ -108,12 +110,12 @@ typedef NS_ENUM(NSInteger, NSScrollElasticity) {
 - (void)setHasVerticalRuler:(BOOL)flag;
 - (void)setHasHorizontalRuler:(BOOL)flag;
 - (void)setRulersVisible:(BOOL)flag;
-- (void)setVerticalLineScroll:(float)value;
-- (void)setHorizontalLineScroll:(float)value;
-- (void)setVerticalPageScroll:(float)value;
-- (void)setHorizontalPageScroll:(float)value;
-- (void)setLineScroll:(float)value;
-- (void)setPageScroll:(float)value;
+- (void)setVerticalLineScroll:(CGFloat)value;
+- (void)setHorizontalLineScroll:(CGFloat)value;
+- (void)setVerticalPageScroll:(CGFloat)value;
+- (void)setHorizontalPageScroll:(CGFloat)value;
+- (void)setLineScroll:(CGFloat)value;
+- (void)setPageScroll:(CGFloat)value;
 - (void)setScrollsDynamically:(BOOL)flag;
 - (void)setDocumentCursor:(NSCursor *)cursor;
 - (void)setAutohidesScrollers:(BOOL)value;

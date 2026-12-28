@@ -1740,7 +1740,7 @@ static CGFloat FLClampedSidebarWidth(CGFloat totalWidth, CGFloat preferredWidth)
 - (void)_settleWindowFlush {
     if (!self.window || self.isClosing || getenv("FILER_SELFTEST_MODE"))
         return;
-    if ([self.window isVisible]) {
+    if ([self.window isVisible] && [self.window viewsNeedDisplay]) {
         [self.window flushWindow];
     }
 }
@@ -1759,8 +1759,9 @@ static CGFloat FLClampedSidebarWidth(CGFloat totalWidth, CGFloat preferredWidth)
     [[self.tableView headerView] setNeedsDisplay:YES];
     [[[self.tableView headerView] superview] setNeedsDisplay:YES];
     if ([self.window isVisible]) {
+        /* display already presents through the window's disabled-flush cycle;
+         * an extra flush here only submits the same full window twice (#149). */
         [self.window display];
-        [self.window flushWindow];
         [self.window setViewsNeedDisplay:NO];
         [NSObject cancelPreviousPerformRequestsWithTarget:self
                                                  selector:@selector(_settleWindowFlush)

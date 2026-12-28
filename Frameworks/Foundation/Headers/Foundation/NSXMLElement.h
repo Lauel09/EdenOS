@@ -45,8 +45,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)addNamespace:(NSXMLNode *)aNamespace;
 - (void)removeNamespaceForPrefix:(NSString *)prefix;
 
-- (void)resolveNamespaceForName:(NSString *)name;
-- (void)resolvePrefixForNamespaceURI:(NSString *)uri;
+- (NSXMLNode *)resolveNamespaceForName:(NSString *)name;
+- (NSString *)resolvePrefixForNamespaceURI:(NSString *)uri;
 
 - (void)normalizeAdjacentTextNodesPreservingCDATA:(BOOL)preserve;
 

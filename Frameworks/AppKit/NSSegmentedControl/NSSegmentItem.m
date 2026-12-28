@@ -26,13 +26,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _isEnabled=![decoder decodeBoolForKey:@"NSSegmentItemDisabled"];
    _imageScaling=[decoder decodeIntForKey:@"NSSegmentItemImageScaling"];
    _isSelected=[decoder decodeBoolForKey:@"NSSegmentItemSelected"];
-   _tag=[decoder decodeIntForKey:@"NSSegmentItemTag"];
-   _width=[decoder decodeFloatForKey:@"NSSegmentItemWidth"];
+   _tag=[decoder decodeIntegerForKey:@"NSSegmentItemTag"];
+   _width=[decoder decodeDoubleForKey:@"NSSegmentItemWidth"];
    return self;
 }
 
 -(id)description {
-   return [NSString stringWithFormat:@"%@ - %@ (%f) [%d]", [super description], _label, _width, _tag];
+   return [NSString stringWithFormat:@"%@ - %@ (%f) [%ld]", [super description], _label, _width, (long)_tag];
 }
 
 -(void)dealloc {
@@ -43,7 +43,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    [super dealloc];
 }
 
--(int)tag {
+-(NSInteger)tag {
    return _tag;
 }
 
@@ -79,7 +79,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return _width;
 }
 
--(void)setTag:(int)tag {
+-(void)setTag:(NSInteger)tag {
    _tag=tag;
 }
 

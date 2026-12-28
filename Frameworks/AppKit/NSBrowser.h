@@ -27,11 +27,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     Class _matrixClass;
     Class _cellClass;
     id _cellPrototype;
-    int _numberOfVisibleColumns;
+    NSInteger _numberOfVisibleColumns;
     int _minColumnWidth;
-    int _firstVisibleColumn;
-    int _maxVisibleColumns;
-    int _selectedColumn;
+    NSInteger _firstVisibleColumn;
+    NSInteger _maxVisibleColumns;
+    NSInteger _selectedColumn;
     BOOL _reusesColumns;
     BOOL _hasHorizontalScroller;
     BOOL _separatesColumns;
@@ -74,7 +74,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (NSInteger)selectedColumn;
 - (NSInteger)selectedRowInColumn:(NSInteger)column;
 
-- (float)titleHeight;
+- (CGFloat)titleHeight;
 - (NSRect)titleFrameOfColumn:(NSInteger)column;
 - (NSRect)frameOfColumn:(NSInteger)column;
 - (NSRect)frameOfInsideOfColumn:(NSInteger)column;
@@ -99,7 +99,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)setTitle:(NSString *)title ofColumn:(NSInteger)column;
 
 - (void)selectRow:(NSInteger)row inColumn:(NSInteger)column;
-- (void)setPath:(NSString *)path;
+- (BOOL)setPath:(NSString *)path;
 
 - (BOOL)sendAction;
 - (void)doClick:sender;

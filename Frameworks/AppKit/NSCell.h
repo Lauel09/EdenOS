@@ -13,11 +13,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSFont, NSImage, NSView;
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSCellType) {
     NSNullCellType,
     NSTextCellType,
     NSImageCellType
-} NSCellType;
+};
 
 enum {
     NSAnyType = 0,
@@ -29,7 +29,7 @@ enum {
     NSPositiveDoubleType = 7
 };
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSCellImagePosition) {
     NSNoImage = 0,
     NSImageOnly = 1,
     NSImageLeft = 2,
@@ -37,9 +37,9 @@ typedef enum {
     NSImageBelow = 4,
     NSImageAbove = 5,
     NSImageOverlaps = 6,
-} NSCellImagePosition;
+};
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSImageScaling) {
     NSImageScaleProportionallyDown = 0,
     NSImageScaleAxesIndependently = 1,
     NSImageScaleNone = 2,
@@ -49,27 +49,27 @@ typedef enum {
     NSScaleProportionally = NSImageScaleProportionallyDown,
     NSScaleToFit = NSImageScaleAxesIndependently,
     NSScaleNone = NSImageScaleNone,
-} NSImageScaling;
+};
 
 typedef NSInteger NSControlStateValue;
 static const NSControlStateValue NSControlStateValueMixed = -1;
 static const NSControlStateValue NSControlStateValueOff = 0;
 static const NSControlStateValue NSControlStateValueOn = 1;
 
-typedef enum {
+typedef NS_ENUM(NSInteger, NSCellState) {
     NSMixedState = NSControlStateValueMixed,
     NSOffState = NSControlStateValueOff,
     NSOnState = NSControlStateValueOn,
-} NSCellState;
+};
 
 typedef NSControlStateValue NSCellStateValue;
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSControlSize) {
     NSRegularControlSize = 0,
     NSSmallControlSize = 1,
     NSMiniControlSize = 2,
     NSControlSizeLarge = 3
-} NSControlSize;
+};
 
 typedef NSUInteger NSControlTint;
 
@@ -91,7 +91,7 @@ enum {
 @interface NSCell : NSObject <NSCopying, NSCoding> {
     NSControlStateValue _state;
     NSFont *_font;
-    int _entryType;
+    NSInteger _entryType;
     id _objectValue;
     NSImage *_image;
     int _textAlignment;
@@ -140,8 +140,8 @@ enum {
 
 - target;
 - (SEL)action;
-- (int)tag;
-- (int)entryType;
+- (NSInteger)tag;
+- (NSInteger)entryType;
 - (id)formatter;
 - (NSFont *)font;
 - (NSImage *)image;
@@ -180,15 +180,15 @@ enum {
 - (void)setType:(NSCellType)type;
 
 - (void)setState:(NSControlStateValue)value;
-- (int)nextState;
+- (NSInteger)nextState;
 - (void)setNextState;
 - (BOOL)allowsMixedState;
 - (void)setAllowsMixedState:(BOOL)allow;
 
 - (void)setTarget:target;
 - (void)setAction:(SEL)action;
-- (void)setTag:(int)tag;
-- (void)setEntryType:(int)type;
+- (void)setTag:(NSInteger)tag;
+- (void)setEntryType:(NSInteger)type;
 - (void)setFormatter:(NSFormatter *)formatter;
 - (void)setFont:(NSFont *)font;
 - (void)setImage:(NSImage *)image;
@@ -209,7 +209,7 @@ enum {
 - (void)setRefusesFirstResponder:(BOOL)flag;
 - (void)setHighlighted:(BOOL)flag;
 
-- (void)setFloatingPointFormat:(BOOL)fpp left:(unsigned)left right:(unsigned)right;
+- (void)setFloatingPointFormat:(BOOL)fpp left:(NSUInteger)left right:(NSUInteger)right;
 
 - (void)setObjectValue:(id<NSCopying>)value;
 - (void)setStringValue:(NSString *)value;
@@ -250,7 +250,7 @@ enum {
 - (NSText *)setUpFieldEditorAttributes:(NSText *)editor;
 
 - (void)editWithFrame:(NSRect)frame inView:(NSView *)view editor:(NSText *)editor delegate:(id)delegate event:(NSEvent *)event;
-- (void)selectWithFrame:(NSRect)frame inView:(NSView *)view editor:(NSText *)editor delegate:(id)delegate start:(int)location length:(int)length;
+- (void)selectWithFrame:(NSRect)frame inView:(NSView *)view editor:(NSText *)editor delegate:(id)delegate start:(NSInteger)location length:(NSInteger)length;
 - (void)endEditing:(NSText *)editor;
 
 - (void)resetCursorRect:(NSRect)rect inView:(NSView *)view;

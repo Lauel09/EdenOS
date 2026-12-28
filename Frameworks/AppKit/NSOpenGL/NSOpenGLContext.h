@@ -11,7 +11,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSOpenGLPixelFormat, NSOpenGLPixelBuffer, NSView;
 
-typedef enum {
+typedef NS_ENUM(NSInteger, NSOpenGLContextParameter) {
     NSOpenGLCPSwapRectangle = 200,
     NSOpenGLCPSwapRectangleEnable = 201,
     NSOpenGLCPRasterizationEnable = 221,
@@ -19,7 +19,7 @@ typedef enum {
     NSOpenGLCPSurfaceOrder = 235,
     NSOpenGLCPSurfaceOpacity = 236,
     NSOpenGLCPStateValidation = 301,
-} NSOpenGLContextParameter;
+};
 
 @interface NSOpenGLContext : NSObject {
     NSOpenGLPixelFormat *_pixelFormat;
@@ -36,8 +36,8 @@ typedef enum {
 
 - (NSView *)view;
 - (NSOpenGLPixelBuffer *)pixelBuffer;
-- (unsigned long)pixelBufferCubeMapFace;
-- (long)pixelBufferMipMapLevel;
+- (GLenum)pixelBufferCubeMapFace;
+- (GLint)pixelBufferMipMapLevel;
 - (void *)CGLContextObj;
 
 - (void)getValues:(GLint *)vals forParameter:(NSOpenGLContextParameter)parameter;
@@ -51,14 +51,14 @@ typedef enum {
 - (void)setFullScreen;
 - (void)setOffscreen:(void *)bytes width:(long)width height:(long)height rowbytes:(long)rowbytes;
 - (void)setPixelBuffer:(NSOpenGLPixelBuffer *)pixelBuffer cubeMapFace:(unsigned long)cubeMapFace mipMapLeve:(long)mipMapLevel currentVirtualScreen:(int)screen;
-- (void)setTextureImageToPixelBuffer:(NSOpenGLPixelBuffer *)pixelBuffer colorBuffer:(unsigned long)source;
+- (void)setTextureImageToPixelBuffer:(NSOpenGLPixelBuffer *)pixelBuffer colorBuffer:(GLenum)source;
 
 - (void)update;
 
 - (void)clearDrawable;
 
-- (void)copyAttributesFromContext:(NSOpenGLContext *)context withMask:(unsigned long)mask;
-- (void)createTexture:(unsigned long)identifier fromView:(NSView *)view internalFormat:(unsigned long)internalFormat;
+- (void)copyAttributesFromContext:(NSOpenGLContext *)context withMask:(GLbitfield)mask;
+- (void)createTexture:(GLenum)identifier fromView:(NSView *)view internalFormat:(GLenum)internalFormat;
 
 - (void)flushBuffer;
 

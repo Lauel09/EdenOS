@@ -29,7 +29,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)setAllowsTickMarkValuesOnly:(BOOL)valuesOnly;
 - (void)setKnobThickness:(CGFloat)thickness;
 
-- (NSInteger)isVertical;
+- (BOOL)isVertical;
 
 - (NSInteger)indexOfTickMarkAtPoint:(NSPoint)point;
 

@@ -25,6 +25,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 //#import <Foundation/debugHelpers.h>
 #import <Foundation/NSSelectSet.h>
 #include <pthread.h>
+#include <Block.h>
 
 #if defined(LINUX) ||  defined(__APPLE__) ||  defined(__FreeBSD__)
 #include <execinfo.h>
@@ -35,6 +36,42 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 NSString * const NSDidBecomeSingleThreadedNotification=@"NSDidBecomeSingleThreadedNotification";
 NSString * const NSWillBecomeMultiThreadedNotification=@"NSWillBecomeMultiThreadedNotification";
 NSString * const NSThreadWillExitNotification=@"NSThreadWillExitNotification";
+
+@interface _NSThreadBlockRunner : NSObject {
+    void (^_block)(void);
+}
+- (instancetype)initWithBlock:(void (^)(void))block;
+- (void)run;
+@end
+
+@implementation _NSThreadBlockRunner
+
+- (instancetype)initWithBlock:(void (^)(void))block {
+    self = [super init];
+    if (self) {
+        _block = block != nil ? Block_copy(block) : NULL;
+    }
+    return self;
+}
+
+- (void)dealloc {
+    if (_block != NULL) {
+        Block_release(_block);
+        _block = NULL;
+    }
+    [super dealloc];
+}
+
+- (void)run {
+    void (^block)(void) = _block;
+    _block = NULL;
+    if (block != NULL) {
+        block();
+        Block_release(block);
+    }
+}
+
+@end
 
 @implementation NSThread
 
@@ -71,6 +108,19 @@ static NSThread* mainThread = nil;
    _target   = [aTarget retain];
    _selector = aSelector;
    _argument = [anArgument retain];
+   return self;
+}
+
+- (instancetype)initWithBlock:(void (^)(void))block {
+   if (block == nil) {
+      [self release];
+      [NSException raise:NSInvalidArgumentException
+                  format:@"*** -[%@ initWithBlock:]: block is nil", NSStringFromClass([self class])];
+      return nil;
+   }
+   _NSThreadBlockRunner *runner = [[_NSThreadBlockRunner alloc] initWithBlock:block];
+   self = [self initWithTarget:runner selector:@selector(run) object:nil];
+   [runner release];
    return self;
 }
 
@@ -112,6 +162,12 @@ static void *nsThreadStartThread(void* t)
 
 +(void)detachNewThreadSelector:(SEL)selector toTarget:target withObject:argument {
 	id newThread = [[self alloc] initWithTarget: target selector: selector object: argument];
+	[newThread start];
+	[newThread release];
+}
+
++(void)detachNewThreadWithBlock:(void (^)(void))block {
+	NSThread *newThread = [[self alloc] initWithBlock: block];
 	[newThread start];
 	[newThread release];
 }

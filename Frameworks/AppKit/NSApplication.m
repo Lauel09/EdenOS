@@ -73,10 +73,10 @@ NSString *const NSAppearanceNameAqua = @"NSAppearanceNameAqua";
 NSString *const NSAppearanceNameDarkAqua = @"NSAppearanceNameDarkAqua";
 NSString *const NSAppearanceNameVibrantDark = @"NSAppearanceNameVibrantDark";
 NSString *const NSAppearanceNameVibrantLight = @"NSAppearanceNameVibrantLight";
-NSString *const NSAppearanceNameAccessibilityHighContrastAqua = @"NSAppearanceNameAccessibilityHighContrastAqua";
-NSString *const NSAppearanceNameAccessibilityHighContrastDarkAqua = @"NSAppearanceNameAccessibilityHighContrastDarkAqua";
-NSString *const NSAppearanceNameAccessibilityHighContrastVibrantLight = @"NSAppearanceNameAccessibilityHighContrastVibrantLight";
-NSString *const NSAppearanceNameAccessibilityHighContrastVibrantDark = @"NSAppearanceNameAccessibilityHighContrastVibrantDark";
+NSString *const NSAppearanceNameAccessibilityHighContrastAqua = @"NSAppearanceNameAccessibilityAqua";
+NSString *const NSAppearanceNameAccessibilityHighContrastDarkAqua = @"NSAppearanceNameAccessibilityDarkAqua";
+NSString *const NSAppearanceNameAccessibilityHighContrastVibrantLight = @"NSAppearanceNameAccessibilityVibrantLight";
+NSString *const NSAppearanceNameAccessibilityHighContrastVibrantDark = @"NSAppearanceNameAccessibilityVibrantDark";
 
 typedef struct _EdenAppearanceTLS {
     NSAppearance *explicitAppearance;
@@ -501,20 +501,56 @@ static char kEdenViewAppearanceKey;
 
 @interface NSView (EdenAppearancePropagation)
 - (void)viewDidChangeEffectiveAppearance;
+- (void)_notifyEffectiveAppearanceChange;
+- (void)_markNeedsDisplayForEffectiveAppearanceChange;
 - (void)_propagateEffectiveAppearanceChange;
 @end
 
 @interface NSWindow (EdenTitlebarInvalidate)
 - (void)_invalidateTitlebar;
+- (BOOL)_edenHasFreshAppearanceFlush;
+- (void)_edenInvalidateAppearanceFlush;
 @end
 
 @interface NSApplication (EdenAppearancePropagation)
 - (void)_notifyEffectiveAppearanceChanged;
+- (void)_notifyEffectiveAppearanceChangedForce:(BOOL)force;
 @end
 
 static os_unfair_lock sWindowsLock = OS_UNFAIR_LOCK_INIT;
 static os_unfair_lock sAppearanceRefreshLock = OS_UNFAIR_LOCK_INIT;
 static BOOL sAppearanceRefreshPending = NO;
+static uint64_t sLastAppliedAppearanceSig = 0;
+
+static uint64_t _edenAppearanceSignature(void);
+
+static uint64_t _edenMixAppearanceSignature(uint64_t h, uint64_t v) {
+    return h ^ (v + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2));
+}
+
+static uint64_t _edenAppearanceSignature(void) {
+    uint64_t h = 14695981039346656037ULL;
+    h = _edenMixAppearanceSignature(h, (uint64_t)[NSAppearance _harmonyThemeFamily]);
+    h = _edenMixAppearanceSignature(h, (uint64_t)[NSAppearance _harmonyAccent]);
+    h = _edenMixAppearanceSignature(h, [NSAppearance _harmonyBackdropBlurEnabled] ? 1 : 0);
+    h = _edenMixAppearanceSignature(h, [NSAppearance _harmonyIncreaseContrastEnabled] ? 1 : 0);
+    h = _edenMixAppearanceSignature(
+        h, (uint64_t)[[NSAppearance _systemAppearance] _harmonyAppearanceCode]);
+    return h ? h : 1ULL;
+}
+
+/* Exposed to NSWindow.m so freshness compares both the system settings and
+ * this window's own effective appearance (an app may override it). */
+uint64_t _edenWindowAppearanceSignature(NSWindow *window) {
+    uint64_t h = _edenAppearanceSignature();
+    NSAppearance *eff = (window != nil) ? [window effectiveAppearance] : nil;
+    if (eff != nil) {
+        h = _edenMixAppearanceSignature(h, (uint64_t)[eff _harmonyAppearanceCode]);
+        NSString *name = [eff name];
+        h = _edenMixAppearanceSignature(h, name ? (uint64_t)[name hash] : 0);
+    }
+    return h ? h : 1ULL;
+}
 
 static void _edenApplyAppearanceChangeOnMainThread(NSApplication *app) {
     if (app == nil) return;
@@ -522,6 +558,13 @@ static void _edenApplyAppearanceChangeOnMainThread(NSApplication *app) {
     [NSAppearance _refreshSystemAppearance];
     if ([app appearance] == nil) {
         [NSAppearance setCurrentAppearance:nil];
+    }
+    /* Distribution posts both the Darwin and distributed theme notifications;
+     * skip duplicate callbacks that resolve to the same appearance state so
+     * apps don't repaint every window twice per switch (#149). */
+    if (_edenAppearanceSignature() == sLastAppliedAppearanceSig) {
+        [pool release];
+        return;
     }
     [app _notifyEffectiveAppearanceChanged];
     [pool release];
@@ -611,40 +654,58 @@ static NSApplicationActivationPolicy sEdenActivationPolicy = NSApplicationActiva
 - (void)setAppearance:(NSAppearance *)appearance {
     objc_setAssociatedObject(self, &kEdenAppAppearanceKey, appearance, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [NSAppearance setCurrentAppearance:appearance];
-    [self _notifyEffectiveAppearanceChanged];
+    /* An explicit setAppearance: is never a duplicate notification. */
+    [self _notifyEffectiveAppearanceChangedForce:YES];
 }
 - (NSAppearance *)effectiveAppearance {
     NSAppearance *app = [self appearance];
     return app ? app : [NSAppearance _systemAppearance];
 }
 - (void)_notifyEffectiveAppearanceChanged {
+    [self _notifyEffectiveAppearanceChangedForce:NO];
+}
+- (void)_notifyEffectiveAppearanceChangedForce:(BOOL)force {
     if (![NSThread isMainThread]) {
         [self retain];
         dispatch_async(dispatch_get_main_queue(), ^{
-            [self _notifyEffectiveAppearanceChanged];
+            [self _notifyEffectiveAppearanceChangedForce:force];
             [self release];
         });
         [self _wakeUp];
         return;
     }
+    sLastAppliedAppearanceSig = _edenAppearanceSignature();
     os_unfair_lock_lock(&sWindowsLock);
     NSArray *wins = [NSArray arrayWithArray:_windows];
     os_unfair_lock_unlock(&sWindowsLock);
     for (NSWindow *w in wins) {
-        [[w _backgroundView] _propagateEffectiveAppearanceChange];
         [w _updateVisualEffectBackdrop];
+        /* If the app's own theme handler already rendered and presented a
+         * frame for this appearance state, still deliver
+         * viewDidChangeEffectiveAppearance, but skip the duplicate dirtiness
+         * and repaint (#149). */
+        if (!force && [w _edenHasFreshAppearanceFlush]) {
+            [[w _backgroundView] _notifyEffectiveAppearanceChange];
+            continue;
+        }
+        [w _edenInvalidateAppearanceFlush];
+        [[w _backgroundView] _propagateEffectiveAppearanceChange];
         [w _invalidateTitlebar];
+        /* Defer the repaint to the run loop's coalesced display pass so a
+         * multi-window or multi-notification theme switch produces one
+         * frame per window instead of one frame per notification (#149). */
         [w setViewsNeedDisplay:YES];
-        if ([w isVisible] && ![w isMiniaturized])
-            [w display];
     }
     if (_menuBarWindow != nil) {
-        [[_menuBarWindow _backgroundView] _propagateEffectiveAppearanceChange];
         [_menuBarWindow _updateVisualEffectBackdrop];
-        [_menuBarWindow _invalidateTitlebar];
-        [_menuBarWindow setViewsNeedDisplay:YES];
-        if ([_menuBarWindow isVisible] && ![_menuBarWindow isMiniaturized])
-            [_menuBarWindow display];
+        if (!force && [_menuBarWindow _edenHasFreshAppearanceFlush]) {
+            [[_menuBarWindow _backgroundView] _notifyEffectiveAppearanceChange];
+        } else {
+            [_menuBarWindow _edenInvalidateAppearanceFlush];
+            [[_menuBarWindow _backgroundView] _propagateEffectiveAppearanceChange];
+            [_menuBarWindow _invalidateTitlebar];
+            [_menuBarWindow setViewsNeedDisplay:YES];
+        }
     }
 }
 static NSUInteger sEdenPresentationOptions = 0;
@@ -675,12 +736,13 @@ static NSUInteger sEdenPresentationOptions = 0;
 }
 - (void)setAppearance:(NSAppearance *)appearance {
     objc_setAssociatedObject(self, &kEdenWindowAppearanceKey, appearance, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [self _edenInvalidateAppearanceFlush];
     [[self _backgroundView] _propagateEffectiveAppearanceChange];
     [self _updateVisualEffectBackdrop];
     [self _invalidateTitlebar];
+    /* Defer presentation to the run loop so a synchronous theme handler that
+     * flushes right after this does not produce a duplicate frame (#149). */
     [self setViewsNeedDisplay:YES];
-    if ([self isVisible] && ![self isMiniaturized])
-        [self display];
 }
 - (NSAppearance *)effectiveAppearance {
     NSAppearance *own = [self appearance];
@@ -711,17 +773,28 @@ static NSUInteger sEdenPresentationOptions = 0;
 - (void)viewDidChangeEffectiveAppearance {
     /* Subclasses override to react to Light/Dark appearance changes. */
 }
-- (void)_propagateEffectiveAppearanceChange {
+- (void)_notifyEffectiveAppearanceChange {
     NSAppearance *eff = [self effectiveAppearance];
     [eff performAsCurrentDrawingAppearance:^{
         [self viewDidChangeEffectiveAppearance];
     }];
+    NSArray *subs = [[self subviews] copy];
+    for (NSView *sub in subs) {
+        [sub _notifyEffectiveAppearanceChange];
+    }
+    [subs release];
+}
+- (void)_markNeedsDisplayForEffectiveAppearanceChange {
     [self setNeedsDisplay:YES];
     NSArray *subs = [[self subviews] copy];
     for (NSView *sub in subs) {
-        [sub _propagateEffectiveAppearanceChange];
+        [sub _markNeedsDisplayForEffectiveAppearanceChange];
     }
     [subs release];
+}
+- (void)_propagateEffectiveAppearanceChange {
+    [self _notifyEffectiveAppearanceChange];
+    [self _markNeedsDisplayForEffectiveAppearanceChange];
 }
 @end
 
@@ -3702,7 +3775,7 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
    [[NSApp windows] makeObjectsPerformSelector:@selector(displayIfNeeded)];
 }
 
--(NSEvent *)nextEventMatchingMask:(unsigned int)mask untilDate:(NSDate *)untilDate inMode:(NSString *)mode dequeue:(BOOL)dequeue {
+-(NSEvent *)nextEventMatchingMask:(NSUInteger)mask untilDate:(NSDate *)untilDate inMode:(NSString *)mode dequeue:(BOOL)dequeue {
    NSEvent *nextEvent=nil;
    BOOL wasRunning=_isRunning;
 
@@ -3772,7 +3845,7 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
    return [result autorelease];
 }
 
--(void)discardEventsMatchingMask:(unsigned)mask beforeEvent:(NSEvent *)event {
+-(void)discardEventsMatchingMask:(NSUInteger)mask beforeEvent:(NSEvent *)event {
    [_display discardEventsMatchingMask:mask beforeEvent:event];
 }
 
@@ -3986,11 +4059,12 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
    }
    [window makeKeyAndOrderFront:self];
 
-   return session;
+   return (NSModalSession)session;
 }
 
--(int)runModalSession:(NSModalSession)session {
-    while([session stopCode]==NSRunContinuesResponse) {
+-(NSInteger)runModalSession:(NSModalSession)session {
+    NSModalSessionX *modalSession = (NSModalSessionX *)session;
+    while([modalSession stopCode]==NSRunContinuesResponse) {
         NSAutoreleasePool *pool=[NSAutoreleasePool new];
         /* A past untilDate makes nextEventMatchingMask: return nil at once, and the
          * caller's runMode: then sleeps with no HID input source registered, so the
@@ -4007,7 +4081,7 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
         NSWindow          *window=[event window];
 
         // in theory this could get weird, but all we want is the ESC-cancel keybinding, afaik NSApp doesn't respond to any other doCommandBySelectors...
-        if([event type]==NSKeyDown && window == [session modalWindow]) {
+        if([event type]==NSKeyDown && window == [modalSession modalWindow]) {
             if([window performKeyEquivalent:event]) {
                 [pool release];
                 continue;
@@ -4015,23 +4089,23 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
             [self interpretKeyEvents:[NSArray arrayWithObject:event]];
         }
 
-        if(window==[session modalWindow] || [window worksWhenModal])
+        if(window==[modalSession modalWindow] || [window worksWhenModal])
             [self sendEvent:event];
         else if([event type]==NSLeftMouseDown)
-            [[session modalWindow] makeKeyAndOrderFront:self];
+            [[modalSession modalWindow] makeKeyAndOrderFront:self];
         else {
             // We need to preserve some events which are not processed in the modal loop and requeue them.
             // The particular case we need to handle is mouse down. run modal. then actually receive the mouse up when the modal is done.
             // So we know this works in Cocoa, save the mouse up here.
             // We don't want to save mouse moved or such.
             // There is kind of adhoc, probably a better way to do it, find out which combinations should work (e.g. mouse enter, do we get mouse exit?)
-            if([[session unprocessedEvents] count]==0){
+            if([[modalSession unprocessedEvents] count]==0){
 
                 switch([event type]){
 
                     case NSLeftMouseUp:
                     case NSRightMouseUp:
-                        [session addUnprocessedEvent: event];
+                        [modalSession addUnprocessedEvent: event];
                         break;
 
                     default:
@@ -4044,21 +4118,22 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
     }
 
 
-    return [session stopCode];
+    return [modalSession stopCode];
 }
 
 -(void)endModalSession:(NSModalSession)session {
-    if(session!=[_modalStack lastObject])
-        [NSException raise:NSInvalidArgumentException format:@"-[%@ %s] modal session %@ is not the current one %@",[self class],sel_getName(_cmd),session,[_modalStack lastObject]];
+    NSModalSessionX *modalSession = (NSModalSessionX *)session;
+    if(modalSession!=[_modalStack lastObject])
+        [NSException raise:NSInvalidArgumentException format:@"-[%@ %s] modal session %@ is not the current one %@",[self class],sel_getName(_cmd),modalSession,[_modalStack lastObject]];
 
-    for(NSEvent *requeue in [session unprocessedEvents]){
+    for(NSEvent *requeue in [modalSession unprocessedEvents]){
         [self postEvent:requeue atStart:YES];
     }
 
     [_modalStack removeLastObject];
 }
 
--(void)stopModalWithCode:(int)code {
+-(void)stopModalWithCode:(NSInteger)code {
     // This should silently ignore any attempt to end a session when there is none.
    [[_modalStack lastObject] stopModalWithCode:code];
    [self _wakeUp];
@@ -4068,7 +4143,7 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
    NSWindow *window=[values objectForKey:@"NSWindow"];
 
    NSModalSession session=[self beginModalSessionForWindow:window];
-   int result;
+   NSInteger result;
 
    while((result=[NSApp runModalSession:session])==NSRunContinuesResponse){
     //NSDate *date = [NSDate dateWithTimeIntervalSinceNow:0.1];
@@ -4083,7 +4158,7 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
    [values setObject:[NSNumber numberWithInteger:result] forKey:@"result"];
 }
 
--(int)runModalForWindow:(NSWindow *)window {
+-(NSInteger)runModalForWindow:(NSWindow *)window {
    NSMutableDictionary *values=[NSMutableDictionary dictionary];
 
    [values setObject:window forKey:@"NSWindow"];
@@ -4153,7 +4228,7 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
     }];
 }
 
--(void)endSheet:(NSWindow *)sheet returnCode:(int)returnCode {
+-(void)endSheet:(NSWindow *)sheet returnCode:(NSInteger)returnCode {
     NSWindow *parent = [sheet sheetParent];
     if (parent != nil) {
         [parent endSheet:sheet returnCode:returnCode];
@@ -4161,7 +4236,7 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
     }
     if ([[NSUserDefaults standardUserDefaults] boolForKey:@"NSRunAllSheetsAsModalPanel"]) {
         NSSheetContext *context = [sheet _sheetContext];
-        NSModalSession session = [context modalSession];
+        NSModalSessionX *session = (NSModalSessionX *)[context modalSession];
         [session stopModalWithCode:NSRunStoppedResponse];
         typedef void (*endfunction_t)(id, SEL, id, NSInteger, void *);
         IMP function = [[context modalDelegate] methodForSelector:[context didEndSelector]];
@@ -4193,14 +4268,14 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
    [_windows makeObjectsPerformSelector:@selector(_flashWindow)];
 }
 
--(int)requestUserAttention:(NSRequestUserAttentionType)attentionType {
+-(NSInteger)requestUserAttention:(NSRequestUserAttentionType)attentionType {
    [_attentionTimer invalidate];
    _attentionTimer=[NSTimer scheduledTimerWithTimeInterval:3 target:self selector:@selector(_attentionTimer:) userInfo:nil repeats:YES];
 
    return 0;
 }
 
--(void)cancelUserAttentionRequest:(int)requestNumber {
+-(void)cancelUserAttentionRequest:(NSInteger)requestNumber {
    NSUnimplementedMethod();
 }
 

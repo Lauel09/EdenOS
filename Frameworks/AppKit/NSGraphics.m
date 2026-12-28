@@ -32,10 +32,10 @@
 
 #import "NSPoofAnimation.h"
 
-const float NSBlack=0;
-const float NSDarkGray=0.333;
-const float NSLightGray=0.667;
-const float NSWhite=1.0;
+const CGFloat NSBlack = 0.0;
+const CGFloat NSDarkGray = 1.0 / 3.0;
+const CGFloat NSLightGray = 2.0 / 3.0;
+const CGFloat NSWhite = 1.0;
 
 NSString * const NSDeviceBlackColorSpace=@"NSDeviceBlackColorSpace";
 NSString * const NSDeviceWhiteColorSpace=@"NSDeviceWhiteColorSpace";

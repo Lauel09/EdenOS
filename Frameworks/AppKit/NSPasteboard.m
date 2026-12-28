@@ -45,26 +45,26 @@ NSString *const NSPasteboardTypeFilePromiseContentType = @"com.apple.pasteboard.
 NSString *const NSPasteboardTypeFilePromiseURL = @"com.apple.pasteboard.promised-file-url";
 NSString *const NSPasteboardTypeMultipleTextSelection = @"com.apple.cocoa.pasteboard.multiple-text-selection";
 
-NSString * const NSColorPboardType=@"NSColorPboardType";
-NSString * const NSFileContentsPboardType=@"NSFileContentsPboardType";
+NSString * const NSColorPboardType=@"NSColor pasteboard type";
+NSString * const NSFileContentsPboardType=@"NXFileContentsPboardType";
 NSString * const NSFilenamesPboardType=@"NSFilenamesPboardType";
-NSString * const NSFontPboardType=@"NSFontPboardType";
-NSString * const NSPDFPboardType=@"NSPDFPboardType";
-NSString * const NSPICTPboardType=@"NSPICTPboardType";
-NSString * const NSPostScriptPboardType=@"NSPostScriptPboardType";
-NSString * const NSRTFDPboardType=@"NSRTFDPboardType";
-NSString * const NSRTFPboardType=@"NSRTFPboardType";
-NSString * const NSRulerPboardType=@"NSRulerPboardType";
+NSString * const NSFontPboardType=@"NeXT font pasteboard type";
+NSString * const NSPDFPboardType=@"Apple PDF pasteboard type";
+NSString * const NSPICTPboardType=@"Apple PICT pasteboard type";
+NSString * const NSPostScriptPboardType=@"NeXT Encapsulated PostScript v1.2 pasteboard type";
+NSString * const NSRTFDPboardType=@"NeXT RTFD pasteboard type";
+NSString * const NSRTFPboardType=@"NeXT Rich Text Format v1.0 pasteboard type";
+NSString * const NSRulerPboardType=@"NeXT ruler pasteboard type";
 NSString * const NSStringPboardType=@"NSStringPboardType";
-NSString * const NSTabularTextPboardType=@"NSTabularTextPboardType";
-NSString * const NSTIFFPboardType=@"NSTIFFPboardType";
-NSString * const NSURLPboardType=@"NSURLPboardType";
+NSString * const NSTabularTextPboardType=@"NeXT tabular text pasteboard type";
+NSString * const NSTIFFPboardType=@"NeXT TIFF v4.0 pasteboard type";
+NSString * const NSURLPboardType=@"Apple URL pasteboard type";
 
-NSString * const NSDragPboard=@"NSDragPboard";
-NSString * const NSFindPboard=@"NSFindPboard";
-NSString * const NSFontPboard=@"NSFontPboard";
-NSString * const NSGeneralPboard=@"NSGeneralPboard";
-NSString * const NSRulerPboard=@"NSRulerPboard";
+NSString * const NSDragPboard=@"Apple CFPasteboard drag";
+NSString * const NSFindPboard=@"Apple CFPasteboard find";
+NSString * const NSFontPboard=@"Apple CFPasteboard font";
+NSString * const NSGeneralPboard=@"Apple CFPasteboard general";
+NSString * const NSRulerPboard=@"Apple CFPasteboard ruler";
 
 NSPasteboardName const NSPasteboardNameDrag = @"Apple CFPasteboard drag";
 NSPasteboardName const NSPasteboardNameFind = @"Apple CFPasteboard find";
@@ -314,18 +314,25 @@ static void _edenEnsurePromiseServerRegistered(mach_port_t svc) {
 static NSString *_edenCanonicalBoardName(NSString *name) {
     if (name == nil || [name length] == 0 ||
         [name isEqualToString:NSGeneralPboard] ||
+        [name isEqualToString:@"NSGeneralPboard"] ||
         [name isEqualToString:@"Apple CFPasteboard general"]) {
         return @"com.apple.pasteboard.clipboard";
     }
     if ([name isEqualToString:NSFindPboard] ||
+        [name isEqualToString:@"NSFindPboard"] ||
         [name isEqualToString:@"Apple CFPasteboard find"]) {
         return @"com.apple.pasteboard.find";
     }
-    if ([name isEqualToString:NSFontPboard])
+    if ([name isEqualToString:NSFontPboard] ||
+        [name isEqualToString:@"NSFontPboard"] ||
+        [name isEqualToString:@"Apple CFPasteboard font"])
         return @"com.apple.pasteboard.font";
-    if ([name isEqualToString:NSRulerPboard])
+    if ([name isEqualToString:NSRulerPboard] ||
+        [name isEqualToString:@"NSRulerPboard"] ||
+        [name isEqualToString:@"Apple CFPasteboard ruler"])
         return @"com.apple.pasteboard.ruler";
     if ([name isEqualToString:NSDragPboard] ||
+        [name isEqualToString:@"NSDragPboard"] ||
         [name isEqualToString:@"Apple CFPasteboard drag"])
         return @"com.apple.pasteboard.drag";
     return name;
@@ -343,17 +350,40 @@ static NSString *_edenNormalizeType(NSString *type) {
         [type isEqualToString:@"NSRTFPboardType"])
         return NSPasteboardTypeRTF;
     if ([type isEqualToString:NSRTFDPboardType] ||
-        [type isEqualToString:@"com.apple.flat-rtfd"])
+        [type isEqualToString:@"com.apple.flat-rtfd"] ||
+        [type isEqualToString:@"NSRTFDPboardType"])
         return NSPasteboardTypeRTFD;
     if ([type isEqualToString:NSTIFFPboardType] ||
-        [type isEqualToString:@"public.tiff"])
+        [type isEqualToString:@"public.tiff"] ||
+        [type isEqualToString:@"NSTIFFPboardType"])
         return NSPasteboardTypeTIFF;
     if ([type isEqualToString:NSPDFPboardType] ||
-        [type isEqualToString:@"com.adobe.pdf"])
+        [type isEqualToString:@"com.adobe.pdf"] ||
+        [type isEqualToString:@"NSPDFPboardType"])
         return NSPasteboardTypePDF;
     if ([type isEqualToString:NSURLPboardType] ||
+        [type isEqualToString:@"public.url"] ||
+        [type isEqualToString:@"NSURLPboardType"])
+        return NSPasteboardTypeURL;
+    if ([type isEqualToString:NSFilenamesPboardType] ||
         [type isEqualToString:@"public.file-url"])
         return NSPasteboardTypeFileURL;
+    if ([type isEqualToString:NSColorPboardType] ||
+        [type isEqualToString:@"com.apple.cocoa.pasteboard.color"] ||
+        [type isEqualToString:@"NSColorPboardType"])
+        return NSPasteboardTypeColor;
+    if ([type isEqualToString:NSFontPboardType] ||
+        [type isEqualToString:@"com.apple.cocoa.pasteboard.character-formatting"] ||
+        [type isEqualToString:@"NSFontPboardType"])
+        return NSPasteboardTypeFont;
+    if ([type isEqualToString:NSRulerPboardType] ||
+        [type isEqualToString:@"com.apple.cocoa.pasteboard.paragraph-formatting"] ||
+        [type isEqualToString:@"NSRulerPboardType"])
+        return NSPasteboardTypeRuler;
+    if ([type isEqualToString:NSTabularTextPboardType] ||
+        [type isEqualToString:@"public.utf8-tab-separated-values-text"] ||
+        [type isEqualToString:@"NSTabularTextPboardType"])
+        return NSPasteboardTypeTabularText;
     if ([type isEqualToString:@"public.png"])
         return NSPasteboardTypePNG;
     return type;
@@ -679,7 +709,7 @@ static NSString *_edenNormalizeType(NSString *type) {
     return [_dataByType objectForKey:norm];
 }
 
-- (int)changeCount {
+- (NSInteger)changeCount {
     if ([self _ensurePboardConnected]) {
         uint64_t cc = 0;
         uint32_t flags = 0;
@@ -687,11 +717,11 @@ static NSString *_edenNormalizeType(NSString *type) {
                                             _changeCount, &cc, &flags);
         if (st == PB_OK) {
             _changeCount = cc;
-            return (int)_changeCount;
+            return (NSInteger)_changeCount;
         }
         [self _resetConnection];
     }
-    return (int)_changeCount;
+    return (NSInteger)_changeCount;
 }
 
 - (NSInteger)clearContents {
@@ -767,7 +797,7 @@ static NSString *_edenNormalizeType(NSString *type) {
     return [[_types copy] autorelease];
 }
 
-- (int)declareTypes:(NSArray *)types owner:(id)owner {
+- (NSInteger)declareTypes:(NSArray *)types owner:(id)owner {
     NSInteger cc = [self clearContents];
     if (types)
         [_types addObjectsFromArray:types];
@@ -789,10 +819,10 @@ static NSString *_edenNormalizeType(NSString *type) {
                                            NULL, 0, PB_FLAVOR_PROMISED);
         }
     }
-    return (int)cc;
+    return cc;
 }
 
-- (int)addTypes:(NSArray *)types owner:(id)owner {
+- (NSInteger)addTypes:(NSArray *)types owner:(id)owner {
     for (NSString *t in types) {
         if (![_types containsObject:t])
             [_types addObject:t];
@@ -1224,7 +1254,7 @@ static NSString *_edenNormalizeType(NSString *type) {
 
 -(NSString *)name { return NSGeneralPboard; }
 -(void)releaseGlobally {}
--(int)changeCount { return 0; }
+-(NSInteger)changeCount { return 0; }
 -(NSInteger)clearContents { return 0; }
 -(NSArray *)types { return [NSArray array]; }
 -(NSArray *)pasteboardItems { return [NSArray array]; }
@@ -1265,8 +1295,14 @@ static NSString *_edenNormalizeType(NSString *type) {
 	return nil;
 }
 
--(int)declareTypes:(NSArray *)types owner:(id)owner { (void)types; (void)owner; return 0; }
--(int)addTypes:(NSArray *)types owner:(id)owner { (void)types; (void)owner; return 0; }
+-(NSInteger)declareTypes:(NSArray *)types owner:(id)owner {
+   NSInvalidAbstractInvocation();
+   return 0;
+}
+-(NSInteger)addTypes:(NSArray *)types owner:(id)owner {
+   NSInvalidAbstractInvocation();
+   return 0;
+}
 -(BOOL)setData:(NSData *)data forType:(NSString *)type { (void)data; (void)type; return NO; }
 -(BOOL)setString:(NSString *)string forType:(NSString *)type {
    if (!string || !type)

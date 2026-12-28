@@ -62,60 +62,6 @@ public class _EdenNSStringBridgeHelper {
     }
 }
 
-extension Array {
-    @_silgen_name("$sSa10FoundationE36_unconditionallyBridgeFromObjectiveCySayxGSo7NSArrayCSgFZ")
-    public static func _eden_unconditionallyBridgeFromObjectiveC(_ source: AnyObject?) -> [Element] {
-        guard let arr = source else { return [] }
-        let n = _eden_nsarray_count(arr)
-        var out: [Element] = []
-        out.reserveCapacity(n)
-        for i in 0..<n {
-            if let obj = _eden_nsarray_object_at(arr, i) {
-                if let e = obj as? Element {
-                    out.append(e)
-                } else if Element.self == String.self {
-                    var len = 0
-                    let cstr = _eden_nsstring_utf8_bytes(obj, &len)
-                    out.append(unsafeBitCast(String(cString: cstr), to: Element.self))
-                }
-            }
-        }
-        return out
-    }
-}
-
-extension Dictionary {
-    @_silgen_name("$sSD10FoundationE36_unconditionallyBridgeFromObjectiveCySDyxq_GSo12NSDictionaryCSgFZ")
-    public static func _eden_unconditionallyBridgeFromObjectiveC(_ source: AnyObject?) -> [Key: Value] {
-        guard let dict = source, let keysArr = _eden_nsdict_all_keys(dict) else { return [:] }
-        let n = _eden_nsarray_count(keysArr)
-        var out: [Key: Value] = [:]
-        for i in 0..<n {
-            guard let kObj = _eden_nsarray_object_at(keysArr, i),
-                  let vObj = _eden_nsdict_object_for_key(dict, kObj) else { continue }
-            let keyVal: Key?
-            if let k = kObj as? Key {
-                keyVal = k
-            } else if Key.self == String.self {
-                var len = 0
-                let cstr = _eden_nsstring_utf8_bytes(kObj, &len)
-                keyVal = unsafeBitCast(String(cString: cstr), to: Key.self)
-            } else {
-                keyVal = nil
-            }
-            guard let k = keyVal else { continue }
-            if let v = vObj as? Value {
-                out[k] = v
-            } else if Value.self == String.self {
-                var len = 0
-                let cstr = _eden_nsstring_utf8_bytes(vObj, &len)
-                out[k] = unsafeBitCast(String(cString: cstr), to: Value.self)
-            }
-        }
-        return out
-    }
-}
-
 @_silgen_name("_NSGetArgc")
 private func _eden_nsgetargc() -> UnsafeMutablePointer<Int32>
 

@@ -29,6 +29,11 @@ public struct EnvironmentValues {
             storage[ObjectIdentifier(key)] = newValue
         }
     }
+
+    public subscript<K: EnvironmentKey & Hashable>(key: K) -> K.Value {
+        get { self[K.self] }
+        set { self[K.self] = newValue }
+    }
 }
 
 private struct ColorSchemeKey: EnvironmentKey {
@@ -324,6 +329,16 @@ public struct Environment<Value> {
             return v
         case .keyPath(let keyPath):
             return ActiveEvaluationContext.currentEnvironment[keyPath: keyPath]
+        }
+    }
+}
+
+@available(macOS 10.15, *)
+extension Environment: _EdenEnvironmentProperty {
+    public static func _edenInjectEnvironment(environment: EnvironmentValues, into storage: UnsafeMutableRawPointer) {
+        let ptr = storage.assumingMemoryBound(to: Environment<Value>.self)
+        if case .keyPath(let keyPath) = ptr.pointee.content {
+            ptr.pointee.content = .value(environment[keyPath: keyPath])
         }
     }
 }

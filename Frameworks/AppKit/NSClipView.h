@@ -19,10 +19,16 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
     BOOL _drawsBackground;
     BOOL _copiesOnScroll;
+    NSEdgeInsets _contentInsets;
+    BOOL _automaticallyAdjustsContentInsets;
 }
 
 - (BOOL)drawsBackground;
 - (BOOL)copiesOnScroll;
+- (NSEdgeInsets)contentInsets;
+- (void)setContentInsets:(NSEdgeInsets)insets;
+- (BOOL)automaticallyAdjustsContentInsets;
+- (void)setAutomaticallyAdjustsContentInsets:(BOOL)flag;
 - (NSColor *)backgroundColor;
 - (NSCursor *)documentCursor;
 - documentView;

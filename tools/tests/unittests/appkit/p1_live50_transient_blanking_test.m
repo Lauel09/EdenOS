@@ -86,6 +86,40 @@ extern BOOL _appkit_window_copy_staging_pixels(const void *srcBytes, size_t srcW
 
 @end
 
+@interface P1Live50AppearanceView : NSView {
+    int _changeCount;
+    int _drawCount;
+}
+- (int)changeCount;
+- (int)drawCount;
+@end
+
+@implementation P1Live50AppearanceView
+
+- (BOOL)isOpaque {
+    return YES;
+}
+
+- (int)changeCount {
+    return _changeCount;
+}
+
+- (int)drawCount {
+    return _drawCount;
+}
+
+- (void)viewDidChangeEffectiveAppearance {
+    _changeCount++;
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+    _drawCount++;
+    [[NSColor windowBackgroundColor] setFill];
+    NSRectFill(dirtyRect);
+}
+
+@end
+
 static int g_pass = 0;
 static int g_fail = 0;
 
@@ -174,6 +208,86 @@ static void test_staging_copy_helper(void) {
               !_appkit_window_copy_staging_pixels(src, 0, 2, 8, dst, 2, 2, 8) &&
               !_appkit_window_copy_staging_pixels(src, 2, 2, 4, dst, 2, 2, 8),
           "invalid arguments were not rejected");
+}
+
+static void refresh_system_appearance(void) {
+    SEL refresh = NSSelectorFromString(@"_refreshSystemAppearance");
+    if ([NSAppearance respondsToSelector:refresh]) {
+        ((void (*)(id, SEL))[NSAppearance methodForSelector:refresh])([NSAppearance class],
+                                                                      refresh);
+    }
+}
+
+static void set_system_dark(BOOL dark) {
+    CFPreferencesSetAppValue(CFSTR("AppleInterfaceStyle"), dark ? CFSTR("Dark") : NULL,
+                             kCFPreferencesAnyApplication);
+    CFPreferencesAppSynchronize(kCFPreferencesAnyApplication);
+    refresh_system_appearance();
+}
+
+static void test_appearance_set_transitions(void) {
+    CFPropertyListRef orig =
+        CFPreferencesCopyAppValue(CFSTR("AppleInterfaceStyle"), kCFPreferencesAnyApplication);
+    set_system_dark(NO);
+    [NSApp setAppearance:nil];
+
+    NSWindow *win =
+        [[NSWindow alloc] initWithContentRect:NSMakeRect(80, 80, 200, 120)
+                                    styleMask:(NSTitledWindowMask | NSClosableWindowMask)
+                                      backing:NSBackingStoreBuffered
+                                        defer:NO];
+    [win setReleasedWhenClosed:NO];
+    P1Live50AppearanceView *view =
+        [[P1Live50AppearanceView alloc] initWithFrame:NSMakeRect(0, 0, 200, 120)];
+    [win setContentView:view];
+    [win makeKeyAndOrderFront:nil];
+    [win display];
+    [win flushWindow];
+
+    BOOL valid0 = NO;
+    uint32_t prev = sample_iosurface_center_pixel(win, &valid0);
+    BOOL ok = valid0 && prev != 0;
+    uint32_t pixels[3] = {0, 0, 0};
+    int notified[3] = {0, 0, 0};
+    int changed[3] = {0, 0, 0};
+    NSAppearance *targets[3] = {
+        [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua],
+        [NSAppearance appearanceNamed:NSAppearanceNameAqua],
+        nil,
+    };
+    for (int i = 0; i < 3; i++) {
+        if (i == 2)
+            set_system_dark(YES); /* make nil resolve to Dark, unlike explicit light */
+        int beforeChanges = [view changeCount];
+        [NSApp setAppearance:targets[i]];
+        [win displayIfNeeded];
+        [win flushWindow];
+        BOOL valid = NO;
+        pixels[i] = sample_iosurface_center_pixel(win, &valid);
+        notified[i] = [view changeCount] > beforeChanges;
+        changed[i] = valid && pixels[i] != prev;
+        ok = ok && notified[i] && changed[i];
+        prev = pixels[i];
+    }
+
+    char msg[192];
+    snprintf(msg, sizeof(msg),
+             "notified=[%d,%d,%d] changed=[%d,%d,%d] px=[0x%08x,0x%08x,0x%08x] draws=%d",
+             notified[0], notified[1], notified[2], changed[0], changed[1], changed[2], pixels[0],
+             pixels[1], pixels[2], [view drawCount]);
+    check("appearance_set_dark_light_nil_notifies_and_repaints", ok, msg);
+
+    [win orderOut:nil];
+    [win close];
+    [win release];
+    [view release];
+
+    CFPreferencesSetAppValue(CFSTR("AppleInterfaceStyle"), orig, kCFPreferencesAnyApplication);
+    CFPreferencesAppSynchronize(kCFPreferencesAnyApplication);
+    if (orig != NULL)
+        CFRelease(orig);
+    refresh_system_appearance();
+    [NSApp setAppearance:nil];
 }
 
 int main(int argc, char **argv) {
@@ -366,6 +480,8 @@ int main(int argc, char **argv) {
     [win orderOut:nil];
     [body release];
     [win release];
+
+    test_appearance_set_transitions();
 
     printf("PASSES=%d\n", g_pass);
     printf("FAILS=%d\n", g_fail);

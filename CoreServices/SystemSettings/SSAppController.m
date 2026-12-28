@@ -1660,6 +1660,13 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
         return;
     }
     _applyingLocalTheme = YES;
+    {
+        SEL refSel = NSSelectorFromString(@"_refreshSystemAppearance");
+        if ([NSAppearance respondsToSelector:refSel]) {
+            ((void (*)(id, SEL))[(id)[NSAppearance class] methodForSelector:refSel])(
+                [NSAppearance class], refSel);
+        }
+    }
     NSUInteger pass = 0;
     SSTheme *th = nil;
     do {

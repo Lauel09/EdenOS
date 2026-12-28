@@ -74,14 +74,14 @@ static void loadGlyphAndCharacterCacheForLocation(NSTypesetter_concrete *self,un
 /**
  * Calculates line fragment rectangle, line fragment used rectangle, and remaining rectangle for a line fragment.
  */
-- (void)getLineFragmentRect:(NSRectPointer)lineFragmentRect usedRect:(NSRectPointer)lineFragmentUsedRect remainingRect:(NSRectPointer)remainingRect forStartingGlyphAtIndex:(unsigned)startingGlyphIndex proposedRect:(NSRect)proposedRect lineSpacing:(float)lineSpacing paragraphSpacingBefore:(float)paragraphSpacingBefore paragraphSpacingAfter:(float)paragraphSpacingAfter
+- (void)getLineFragmentRect:(NSRectPointer)lineFragmentRect usedRect:(NSRectPointer)lineFragmentUsedRect remainingRect:(NSRectPointer)remainingRect forStartingGlyphAtIndex:(NSUInteger)startingGlyphIndex proposedRect:(NSRect)proposedRect lineSpacing:(CGFloat)lineSpacing paragraphSpacingBefore:(CGFloat)paragraphSpacingBefore paragraphSpacingAfter:(CGFloat)paragraphSpacingAfter
 {
 #if DEBUG_TYPESETTER
-    NSLog(@"getLineFragmentRect: %p usedRect: %p remainingRect: %p forStartingGlyphAtIndex: %u proposedRect: %@ lineSpacing: %f paragraphSpacingBefore: %f paragraphSpacingAfter: %f",
+    NSLog(@"getLineFragmentRect: %p usedRect: %p remainingRect: %p forStartingGlyphAtIndex: %lu proposedRect: %@ lineSpacing: %f paragraphSpacingBefore: %f paragraphSpacingAfter: %f",
           lineFragmentRect,
           lineFragmentUsedRect,
           remainingRect,
-          startingGlyphIndex,
+          (unsigned long)startingGlyphIndex,
           NSStringFromRect(proposedRect),
           lineSpacing,
           paragraphSpacingBefore,
@@ -1433,15 +1433,15 @@ static CGFloat EdenTypesetterResolveBlockInset(NSTextBlock *block,
 }
 
 -(void)layoutGlyphsInLayoutManager:(NSLayoutManager *)layoutManager
-       startingAtGlyphIndex:(unsigned)glyphIndex
-   maxNumberOfLineFragments:(unsigned)maxNumLines
-             nextGlyphIndex:(unsigned *)nextGlyph {
+       startingAtGlyphIndex:(NSUInteger)glyphIndex
+   maxNumberOfLineFragments:(NSUInteger)maxNumLines
+             nextGlyphIndex:(NSUInteger *)nextGlyph {
 
 #if DEBUG_TYPESETTER
-                 NSLog(@"layoutGlyphsInLayoutManager: %@ startingAtGlyphIndex: %u maxNumberOfLineFragments: %u nextGlyphIndex: %p",
+                 NSLog(@"layoutGlyphsInLayoutManager: %@ startingAtGlyphIndex: %lu maxNumberOfLineFragments: %lu nextGlyphIndex: %p",
                        layoutManager,
-                       glyphIndex,
-                       maxNumLines,
+                       (unsigned long)glyphIndex,
+                       (unsigned long)maxNumLines,
                        nextGlyph);
 #define DEBUG_LAYOUTGLYPHSINLAYOUTMANAGER 0
 #endif
@@ -1579,7 +1579,7 @@ static CGFloat EdenTypesetterResolveBlockInset(NSTextBlock *block,
     NSUnimplementedMethod();
 }
 
--(unsigned)getGlyphsInRange:(NSRange)glyphRange glyphs:(NSGlyph *)glyphs characterIndexes:(unsigned *)characterIndexes glyphInscriptions:(NSGlyphInscription *)glyphInscriptions elasticBits:(BOOL *)elasticBits bidiLevels:(unsigned char *)bidiLevels
+-(NSUInteger)getGlyphsInRange:(NSRange)glyphRange glyphs:(NSGlyph *)glyphs characterIndexes:(NSUInteger *)characterIndexes glyphInscriptions:(NSGlyphInscription *)glyphInscriptions elasticBits:(BOOL *)elasticBits bidiLevels:(unsigned char *)bidiLevels
 {
 #if DEBUG_TYPESETTER
     NSLog(@"getGlyphsInRange: %@ glyphs: %p characterIndexes: %p glyphInscriptions: %p elasticBits: %p bidiLevels: %p",
@@ -1592,7 +1592,7 @@ static CGFloat EdenTypesetterResolveBlockInset(NSTextBlock *block,
 #define DEBUG_GETGLYPHSINRANGE 0
 #endif
 
-    unsigned result  = 0;
+    NSUInteger result = 0;
     if (glyphs) {
         result = [_layoutManager getGlyphs:glyphs range:glyphRange];
     }

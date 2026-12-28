@@ -1,627 +1,1025 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Additional permission: LICENSES/EdenOS-app-exception.txt */
+/* Contributor name: Siddharth Upadhyay */
+/* Contributor email: siddharthu333@gmail.com */
+/* Year: 2026 */
 #import "PLMetrics.h"
+#include "sysmond_proto.h"
 
-#include <dlfcn.h>
+#include <arpa/inet.h>
 #include <errno.h>
+#include <ifaddrs.h>
+#include <IOKit/IOKitLib.h>
+#include <IOKit/storage/IOBlockStorageDriver.h>
+#include <libproc.h>
 #include <mach/mach.h>
 #include <mach/mach_host.h>
 #include <mach/mach_time.h>
 #include <mach/processor_info.h>
+#include <net/if.h>
+#include <net/if_dl.h>
+#include <pwd.h>
 #include <signal.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/param.h>
-#include <sys/proc.h>
+#include <sys/mount.h>
+#include <sys/proc_info.h>
 #include <sys/resource.h>
-#include <sys/statvfs.h>
+#include <sys/socket.h>
 #include <sys/sysctl.h>
 #include <sys/time.h>
+#include <sys/un.h>
 #include <unistd.h>
 
-/* Dynamic optional lookup for proc_pidinfo / proc_pid_rusage so binary works
-   cleanly on both host macOS and EdenOS XNU without hard symbol coupling. */
-typedef struct {
-    uint64_t pti_virtual_size;
-    uint64_t pti_resident_size;
-    uint64_t pti_total_user;
-    uint64_t pti_total_system;
-    uint64_t pti_threads_user;
-    uint64_t pti_threads_system;
-    int32_t pti_policy;
-    int32_t pti_faults;
-    int32_t pti_pageins;
-    int32_t pti_cow_faults;
-    int32_t pti_messages_sent;
-    int32_t pti_messages_received;
-    int32_t pti_syscalls_mach;
-    int32_t pti_syscalls_unix;
-    int32_t pti_csw;
-    int32_t pti_threadnum;
-    int32_t pti_numrunning;
-    int32_t pti_priority;
-} PLProcTaskInfo;
-
-typedef struct {
-    uint32_t pbi_flags;
-    uint32_t pbi_status;
-    uint32_t pbi_xstatus;
-    uint32_t pbi_pid;
-    uint32_t pbi_ppid;
-    uint32_t pbi_uid;
-    uint32_t pbi_gid;
-    uint32_t pbi_ruid;
-    uint32_t pbi_rgid;
-    uint32_t pbi_svuid;
-    uint32_t pbi_svgid;
-    uint32_t rfu_1;
-    char pbi_comm[16];
-    char pbi_name[32];
-    uint32_t pbi_nfiles;
-    uint32_t pbi_pgid;
-    uint32_t pbi_pjobc;
-    uint32_t e_tdev;
-    uint32_t e_tpgid;
-    int32_t pbi_nice;
-    uint64_t pbi_start_tvsec;
-    uint64_t pbi_start_tvusec;
-} PLProcBSDInfo;
-
-typedef struct {
-    PLProcBSDInfo pbsd;
-    PLProcTaskInfo ptinfo;
-} PLProcTaskAllInfo;
-
-typedef struct {
-    uint8_t ri_uuid[16];
-    uint64_t ri_user_time;
-    uint64_t ri_system_time;
-    uint64_t ri_pkg_idle_wkups;
-    uint64_t ri_interrupt_wkups;
-    uint64_t ri_pageins;
-    uint64_t ri_wired_size;
-    uint64_t ri_resident_size;
-    uint64_t ri_phys_footprint;
-    uint64_t ri_proc_start_abstime;
-    uint64_t ri_proc_exit_abstime;
-} PLRusageInfoV0;
-
-typedef int (*PLProcPidInfoFn)(int pid, int flavor, uint64_t arg, void *buffer, int buffersize);
-typedef int (*PLProcPidRusageFn)(int pid, int flavor, void *buffer);
-
-static const int kPLProcPidTaskAllInfoFlavor = 2;
-static const int kPLProcPidTaskInfoFlavor = 4;
-static const int kPLRusageInfoV0Flavor = 0;
-
-static uint64_t PLMachTicksToNs(uint64_t ticks, mach_timebase_info_data_t tb) {
-    if (tb.denom == 0) {
-        return ticks;
-    }
-    return (uint64_t)(((__uint128_t)ticks * (__uint128_t)tb.numer) / (__uint128_t)tb.denom);
-}
-
 @implementation PLProcessInfo
+@end
+
+@implementation PLNetworkInterfaceInfo
 @end
 
 @implementation PLSystemSnapshot
 @end
 
-@interface PLMetricsCollector () {
+typedef struct {
+    uint64_t totalTimeNs;
+    int64_t startSec;
+    int32_t startUsec;
+} PLPrevProcCPU;
+
+typedef struct {
+    uint64_t bytesIn;
+    uint64_t bytesOut;
+} PLPrevNetCounter;
+
+typedef struct {
+    uint64_t user;
+    uint64_t system;
+    uint64_t idle;
+    uint64_t nice;
+} PLCoreTicks;
+
+static BOOL plReadFull(int fd, void *buf, size_t len) {
+    uint8_t *p = (uint8_t *)buf;
+    size_t off = 0;
+    while (off < len) {
+        ssize_t n = read(fd, p + off, len - off);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            return NO;
+        }
+        if (n == 0) return NO;
+        off += (size_t)n;
+    }
+    return YES;
+}
+
+static BOOL plWriteFull(int fd, const void *buf, size_t len) {
+    const uint8_t *p = (const uint8_t *)buf;
+    size_t off = 0;
+    while (off < len) {
+        ssize_t n = write(fd, p + off, len - off);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            return NO;
+        }
+        if (n == 0) return NO;
+        off += (size_t)n;
+    }
+    return YES;
+}
+
+static int plConnectSysmond(void) {
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) return -1;
+    struct timeval tv = { 1, 0 };
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+    struct sockaddr_un addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sun_family = AF_UNIX;
+    strlcpy(addr.sun_path, SYSMOND_SOCK_PATH, sizeof(addr.sun_path));
+    if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+static uint64_t plTicksToNs(uint64_t ticks, const mach_timebase_info_data_t *tb) {
+    if (tb->denom == 0) return ticks;
+    return (ticks / tb->denom) * tb->numer + ((ticks % tb->denom) * tb->numer) / tb->denom;
+}
+
+static uint64_t plMonotonicNs(void) {
+    static mach_timebase_info_data_t tb = { 0, 0 };
+    if (tb.denom == 0) mach_timebase_info(&tb);
+    return plTicksToNs(mach_absolute_time(), &tb);
+}
+
+static NSString *plProcessKind(uint32_t p_flag) {
+#if defined(__arm64__) || defined(__aarch64__)
+    return (p_flag & P_LP64) ? @"Apple (ARM64)" : @"ARM";
+#elif defined(__x86_64__)
+    return (p_flag & P_LP64) ? @"Intel (64-bit)" : @"Intel (32-bit)";
+#else
+    return (p_flag & P_LP64) ? @"64-bit" : @"32-bit";
+#endif
+}
+
+static BOOL plReadSystemDiskCounters(uint64_t *outReadBytes,
+                                     uint64_t *outWriteBytes,
+                                     uint64_t *outReadOps,
+                                     uint64_t *outWriteOps) {
+    *outReadBytes = 0;
+    *outWriteBytes = 0;
+    *outReadOps = 0;
+    *outWriteOps = 0;
+
+    CFMutableDictionaryRef match = IOServiceMatching("IOBlockStorageDriver");
+    if (!match) return NO;
+
+    io_iterator_t iter = MACH_PORT_NULL;
+    kern_return_t kr = IOServiceGetMatchingServices(kIOMasterPortDefault, match, &iter);
+    if (kr != KERN_SUCCESS || iter == MACH_PORT_NULL) return NO;
+
+    BOOL foundAny = NO;
+    io_registry_entry_t drv = MACH_PORT_NULL;
+    while ((drv = IOIteratorNext(iter)) != MACH_PORT_NULL) {
+        CFTypeRef statsRef = IORegistryEntryCreateCFProperty(
+            drv, CFSTR(kIOBlockStorageDriverStatisticsKey), kCFAllocatorDefault, 0);
+        if (statsRef && CFGetTypeID(statsRef) == CFDictionaryGetTypeID()) {
+            CFDictionaryRef dict = (CFDictionaryRef)statsRef;
+            CFNumberRef n = NULL;
+            int64_t v = 0;
+            if ((n = (CFNumberRef)CFDictionaryGetValue(dict, CFSTR(kIOBlockStorageDriverStatisticsBytesReadKey))) &&
+                CFGetTypeID(n) == CFNumberGetTypeID() && CFNumberGetValue(n, kCFNumberSInt64Type, &v) && v >= 0) {
+                *outReadBytes += (uint64_t)v;
+                foundAny = YES;
+            }
+            if ((n = (CFNumberRef)CFDictionaryGetValue(dict, CFSTR(kIOBlockStorageDriverStatisticsBytesWrittenKey))) &&
+                CFGetTypeID(n) == CFNumberGetTypeID() && CFNumberGetValue(n, kCFNumberSInt64Type, &v) && v >= 0) {
+                *outWriteBytes += (uint64_t)v;
+                foundAny = YES;
+            }
+            if ((n = (CFNumberRef)CFDictionaryGetValue(dict, CFSTR(kIOBlockStorageDriverStatisticsReadsKey))) &&
+                CFGetTypeID(n) == CFNumberGetTypeID() && CFNumberGetValue(n, kCFNumberSInt64Type, &v) && v >= 0) {
+                *outReadOps += (uint64_t)v;
+                foundAny = YES;
+            }
+            if ((n = (CFNumberRef)CFDictionaryGetValue(dict, CFSTR(kIOBlockStorageDriverStatisticsWritesKey))) &&
+                CFGetTypeID(n) == CFNumberGetTypeID() && CFNumberGetValue(n, kCFNumberSInt64Type, &v) && v >= 0) {
+                *outWriteOps += (uint64_t)v;
+                foundAny = YES;
+            }
+        }
+        if (statsRef) CFRelease(statsRef);
+        IOObjectRelease(drv);
+    }
+    IOObjectRelease(iter);
+    return foundAny;
+}
+
+@implementation PLMetricsCollector {
+    BOOL _hasPrevSample;
+    uint64_t _prevSampleNs;
+
     BOOL _hasPrevCPU;
     uint64_t _prevUser;
     uint64_t _prevSystem;
     uint64_t _prevIdle;
     uint64_t _prevNice;
-    PLProcPidInfoFn _procPidInfoFn;
-    PLProcPidRusageFn _procPidRusageFn;
-    BOOL _probedProcPidInfo;
-    mach_timebase_info_data_t _timebase;
-    NSMutableDictionary<NSNumber *, NSNumber *> *_prevProcCpuNs;
-    uint64_t _prevProcSampleWallNs;
-    mach_port_t _hostPort;
-    uint32_t _cachedCpuCoreCount;
-    uint64_t _cachedMemSize;
-    uint64_t _cachedPageSize;
-    time_t _cachedBootTimeSec;
-}
-@end
 
-@implementation PLMetricsCollector
+    PLCoreTicks *_prevCoreTicks;
+    uint32_t _prevCoreCount;
+
+    NSMutableDictionary<NSNumber *, NSValue *> *_prevProcCPU;
+    NSMutableDictionary<NSString *, NSValue *> *_prevNetCounters;
+    NSMutableDictionary<NSNumber *, NSString *> *_uidNameCache;
+
+    BOOL _hasPrevDisk;
+    uint64_t _prevDiskReadBytes;
+    uint64_t _prevDiskWriteBytes;
+    uint64_t _prevDiskReadOps;
+    uint64_t _prevDiskWriteOps;
+    uint64_t _fallbackMaxDiskRead;
+    uint64_t _fallbackMaxDiskWrite;
+
+    BOOL _hasPrevWakeups;
+    uint64_t _prevTotalWakeups;
+
+    mach_timebase_info_data_t _tb;
+}
 
 - (instancetype)init {
     self = [super init];
     if (self) {
-        _hasPrevCPU = NO;
-        _prevUser = 0;
-        _prevSystem = 0;
-        _prevIdle = 0;
-        _prevNice = 0;
-        _procPidInfoFn = NULL;
-        _procPidRusageFn = NULL;
-        _probedProcPidInfo = NO;
-        _timebase.numer = 1;
-        _timebase.denom = 1;
-        (void)mach_timebase_info(&_timebase);
-        if (_timebase.denom == 0) {
-            _timebase.numer = 1;
-            _timebase.denom = 1;
-        }
-        _prevProcCpuNs = [NSMutableDictionary dictionary];
-        _prevProcSampleWallNs = 0;
-        _hostPort = mach_host_self();
-        _cachedCpuCoreCount = 0;
-        _cachedMemSize = 0;
-        _cachedPageSize = 0;
-        _cachedBootTimeSec = 0;
+        _prevProcCPU = [[NSMutableDictionary alloc] init];
+        _prevNetCounters = [[NSMutableDictionary alloc] init];
+        _uidNameCache = [[NSMutableDictionary alloc] init];
+        mach_timebase_info(&_tb);
     }
     return self;
 }
 
 - (void)dealloc {
-    if (_hostPort != MACH_PORT_NULL) {
-        mach_port_deallocate(mach_task_self(), _hostPort);
-        _hostPort = MACH_PORT_NULL;
-    }
+    free(_prevCoreTicks);
+    _prevCoreTicks = NULL;
 }
 
-- (void)_probeProcInfoSymbols {
-    if (!_probedProcPidInfo) {
-        _probedProcPidInfo = YES;
-        _procPidInfoFn = (PLProcPidInfoFn)dlsym(RTLD_DEFAULT, "proc_pidinfo");
-        _procPidRusageFn = (PLProcPidRusageFn)dlsym(RTLD_DEFAULT, "proc_pid_rusage");
-    }
-}
-
-- (PLProcPidInfoFn)_resolveProcPidInfo {
-    [self _probeProcInfoSymbols];
-    return _procPidInfoFn;
-}
-
-- (PLProcPidRusageFn)_resolveProcPidRusage {
-    [self _probeProcInfoSymbols];
-    return _procPidRusageFn;
+- (NSString *)_usernameForUID:(uid_t)uid {
+    NSNumber *key = @(uid);
+    NSString *cached = _uidNameCache[key];
+    if (cached) return cached;
+    struct passwd *pw = getpwuid(uid);
+    NSString *name = (pw && pw->pw_name && pw->pw_name[0])
+        ? [NSString stringWithUTF8String:pw->pw_name]
+        : [NSString stringWithFormat:@"%u", (unsigned)uid];
+    _uidNameCache[key] = name;
+    return name;
 }
 
 - (void)_collectCPUInto:(PLSystemSnapshot *)snap {
-    if (_cachedCpuCoreCount == 0) {
-        int ncpu = 0;
-        size_t ncpuLen = sizeof(ncpu);
-        if (sysctlbyname("hw.logicalcpu", &ncpu, &ncpuLen, NULL, 0) != 0 || ncpu <= 0) {
-            ncpuLen = sizeof(ncpu);
-            if (sysctlbyname("hw.ncpu", &ncpu, &ncpuLen, NULL, 0) != 0 || ncpu <= 0) {
-                ncpu = 1;
-            }
-        }
-        _cachedCpuCoreCount = (uint32_t)ncpu;
+    int ncpu = 1;
+    size_t sz = sizeof(ncpu);
+    if (sysctlbyname("hw.logicalcpu", &ncpu, &sz, NULL, 0) != 0 || ncpu < 1) {
+        if (sysctlbyname("hw.ncpu", &ncpu, &sz, NULL, 0) != 0 || ncpu < 1) ncpu = 1;
     }
-    snap.cpuCoreCount = _cachedCpuCoreCount;
-
-#if defined(__aarch64__) || defined(__arm64__)
+    snap.cpuCoreCount = (uint32_t)ncpu;
+#if defined(__arm64__) || defined(__aarch64__)
     snap.cpuArchName = @"arm64";
 #elif defined(__x86_64__)
-    snap.cpuArchName = @"x86_64";
+    snap.cpuArchName = @"amd64";
 #else
     snap.cpuArchName = @"unknown";
 #endif
 
-    if (_hostPort == MACH_PORT_NULL) {
-        return;
-    }
+    natural_t procCount = 0;
+    processor_info_array_t cpuInfo = NULL;
+    mach_msg_type_number_t infoCount = 0;
+    kern_return_t kr = host_processor_info(mach_host_self(),
+                                           PROCESSOR_CPU_LOAD_INFO,
+                                           &procCount,
+                                           &cpuInfo,
+                                           &infoCount);
+    if (kr == KERN_SUCCESS && cpuInfo != NULL && procCount > 0) {
+        snap.cpuCoreCount = (uint32_t)procCount;
+        NSMutableArray<NSNumber *> *coreUsers = [NSMutableArray arrayWithCapacity:procCount];
+        NSMutableArray<NSNumber *> *coreSystems = [NSMutableArray arrayWithCapacity:procCount];
 
-    /* Primary: host_statistics64(HOST_CPU_LOAD_INFO) deltas. */
-    host_cpu_load_info_data_t cpuInfo;
-    mach_msg_type_number_t count = HOST_CPU_LOAD_INFO_COUNT;
-    kern_return_t kr =
-        host_statistics64(_hostPort, HOST_CPU_LOAD_INFO, (host_info64_t)&cpuInfo, &count);
-    if (kr == KERN_SUCCESS) {
-        uint64_t curUser = cpuInfo.cpu_ticks[CPU_STATE_USER];
-        uint64_t curSys = cpuInfo.cpu_ticks[CPU_STATE_SYSTEM];
-        uint64_t curIdle = cpuInfo.cpu_ticks[CPU_STATE_IDLE];
-        uint64_t curNice = cpuInfo.cpu_ticks[CPU_STATE_NICE];
+        uint64_t sumUser = 0, sumSys = 0, sumIdle = 0, sumNice = 0;
+        BOOL sameCount = (_prevCoreTicks != NULL && _prevCoreCount == procCount);
+
+        for (natural_t i = 0; i < procCount; i++) {
+            uint64_t u = (uint64_t)(uint32_t)cpuInfo[i * CPU_STATE_MAX + CPU_STATE_USER];
+            uint64_t s = (uint64_t)(uint32_t)cpuInfo[i * CPU_STATE_MAX + CPU_STATE_SYSTEM];
+            uint64_t idl = (uint64_t)(uint32_t)cpuInfo[i * CPU_STATE_MAX + CPU_STATE_IDLE];
+            uint64_t n = (uint64_t)(uint32_t)cpuInfo[i * CPU_STATE_MAX + CPU_STATE_NICE];
+            sumUser += u;
+            sumSys += s;
+            sumIdle += idl;
+            sumNice += n;
+
+            double cu = 0.0, cs = 0.0;
+            if (sameCount) {
+                uint64_t du = (u >= _prevCoreTicks[i].user) ? (u - _prevCoreTicks[i].user) : 0;
+                uint64_t ds = (s >= _prevCoreTicks[i].system) ? (s - _prevCoreTicks[i].system) : 0;
+                uint64_t di = (idl >= _prevCoreTicks[i].idle) ? (idl - _prevCoreTicks[i].idle) : 0;
+                uint64_t dn = (n >= _prevCoreTicks[i].nice) ? (n - _prevCoreTicks[i].nice) : 0;
+                uint64_t dt = du + ds + di + dn;
+                if (dt > 0) {
+                    cu = 100.0 * (double)(du + dn) / (double)dt;
+                    cs = 100.0 * (double)ds / (double)dt;
+                }
+            }
+            [coreUsers addObject:@(cu)];
+            [coreSystems addObject:@(cs)];
+        }
+
+        if (!sameCount) {
+            free(_prevCoreTicks);
+            _prevCoreTicks = (PLCoreTicks *)calloc(procCount, sizeof(PLCoreTicks));
+            _prevCoreCount = procCount;
+        }
+        if (_prevCoreTicks) {
+            for (natural_t i = 0; i < procCount; i++) {
+                _prevCoreTicks[i].user = (uint64_t)(uint32_t)cpuInfo[i * CPU_STATE_MAX + CPU_STATE_USER];
+                _prevCoreTicks[i].system = (uint64_t)(uint32_t)cpuInfo[i * CPU_STATE_MAX + CPU_STATE_SYSTEM];
+                _prevCoreTicks[i].idle = (uint64_t)(uint32_t)cpuInfo[i * CPU_STATE_MAX + CPU_STATE_IDLE];
+                _prevCoreTicks[i].nice = (uint64_t)(uint32_t)cpuInfo[i * CPU_STATE_MAX + CPU_STATE_NICE];
+            }
+        }
+
+        vm_deallocate(mach_task_self(), (vm_address_t)cpuInfo, infoCount * sizeof(integer_t));
+
+        snap.perCoreUser = coreUsers;
+        snap.perCoreSystem = coreSystems;
+        snap.cpuOK = YES;
 
         if (_hasPrevCPU) {
-            uint64_t dUser = (curUser >= _prevUser) ? (curUser - _prevUser) : 0;
-            uint64_t dSys = (curSys >= _prevSystem) ? (curSys - _prevSystem) : 0;
-            uint64_t dIdle = (curIdle >= _prevIdle) ? (curIdle - _prevIdle) : 0;
-            uint64_t dNice = (curNice >= _prevNice) ? (curNice - _prevNice) : 0;
-            uint64_t total = dUser + dSys + dIdle + dNice;
-            if (total > 0) {
-                snap.cpuUserPercent = 100.0 * (double)(dUser + dNice) / (double)total;
-                snap.cpuSystemPercent = 100.0 * (double)dSys / (double)total;
-                snap.cpuIdlePercent = 100.0 * (double)dIdle / (double)total;
+            uint64_t du = (sumUser >= _prevUser) ? (sumUser - _prevUser) : 0;
+            uint64_t ds = (sumSys >= _prevSystem) ? (sumSys - _prevSystem) : 0;
+            uint64_t di = (sumIdle >= _prevIdle) ? (sumIdle - _prevIdle) : 0;
+            uint64_t dn = (sumNice >= _prevNice) ? (sumNice - _prevNice) : 0;
+            uint64_t dt = du + ds + di + dn;
+            if (dt > 0) {
+                snap.cpuUserPercent = 100.0 * (double)(du + dn) / (double)dt;
+                snap.cpuSystemPercent = 100.0 * (double)ds / (double)dt;
+                snap.cpuIdlePercent = 100.0 * (double)di / (double)dt;
                 snap.cpuTotalPercent = snap.cpuUserPercent + snap.cpuSystemPercent;
-            } else {
-                snap.cpuIdlePercent = 100.0;
-            }
-        } else {
-            uint64_t total = curUser + curSys + curIdle + curNice;
-            if (total > 0) {
-                snap.cpuUserPercent = 100.0 * (double)(curUser + curNice) / (double)total;
-                snap.cpuSystemPercent = 100.0 * (double)curSys / (double)total;
-                snap.cpuIdlePercent = 100.0 * (double)curIdle / (double)total;
-                snap.cpuTotalPercent = snap.cpuUserPercent + snap.cpuSystemPercent;
-            } else {
-                snap.cpuIdlePercent = 100.0;
             }
         }
-
-        _prevUser = curUser;
-        _prevSystem = curSys;
-        _prevIdle = curIdle;
-        _prevNice = curNice;
+        _prevUser = sumUser;
+        _prevSystem = sumSys;
+        _prevIdle = sumIdle;
+        _prevNice = sumNice;
         _hasPrevCPU = YES;
-        snap.cpuOK = YES;
-        return;
-    }
-
-    /* Fallback: host_processor_info(PROCESSOR_CPU_LOAD_INFO). */
-    natural_t procCount = 0;
-    processor_info_array_t procInfo = NULL;
-    mach_msg_type_number_t procInfoCnt = 0;
-    kr = host_processor_info(_hostPort, PROCESSOR_CPU_LOAD_INFO, &procCount, &procInfo,
-                             &procInfoCnt);
-    if (kr == KERN_SUCCESS && procInfo != NULL && procCount > 0) {
-        uint64_t sumU = 0, sumS = 0, sumI = 0, sumN = 0;
-        for (natural_t i = 0; i < procCount; i++) {
-            sumU += (uint64_t)procInfo[CPU_STATE_MAX * i + CPU_STATE_USER];
-            sumS += (uint64_t)procInfo[CPU_STATE_MAX * i + CPU_STATE_SYSTEM];
-            sumI += (uint64_t)procInfo[CPU_STATE_MAX * i + CPU_STATE_IDLE];
-            sumN += (uint64_t)procInfo[CPU_STATE_MAX * i + CPU_STATE_NICE];
+    } else {
+        /* Fallback to host_statistics(HOST_CPU_LOAD_INFO) */
+        host_cpu_load_info_data_t load;
+        mach_msg_type_number_t count = HOST_CPU_LOAD_INFO_COUNT;
+        if (host_statistics(mach_host_self(), HOST_CPU_LOAD_INFO, (host_info_t)&load, &count) == KERN_SUCCESS) {
+            uint64_t u = load.cpu_ticks[CPU_STATE_USER];
+            uint64_t s = load.cpu_ticks[CPU_STATE_SYSTEM];
+            uint64_t i = load.cpu_ticks[CPU_STATE_IDLE];
+            uint64_t n = load.cpu_ticks[CPU_STATE_NICE];
+            snap.cpuOK = YES;
+            if (_hasPrevCPU) {
+                uint64_t du = (u >= _prevUser) ? (u - _prevUser) : 0;
+                uint64_t ds = (s >= _prevSystem) ? (s - _prevSystem) : 0;
+                uint64_t di = (i >= _prevIdle) ? (i - _prevIdle) : 0;
+                uint64_t dn = (n >= _prevNice) ? (n - _prevNice) : 0;
+                uint64_t dt = du + ds + di + dn;
+                if (dt > 0) {
+                    snap.cpuUserPercent = 100.0 * (double)(du + dn) / (double)dt;
+                    snap.cpuSystemPercent = 100.0 * (double)ds / (double)dt;
+                    snap.cpuIdlePercent = 100.0 * (double)di / (double)dt;
+                    snap.cpuTotalPercent = snap.cpuUserPercent + snap.cpuSystemPercent;
+                }
+            }
+            _prevUser = u;
+            _prevSystem = s;
+            _prevIdle = i;
+            _prevNice = n;
+            _hasPrevCPU = YES;
         }
-        vm_deallocate(mach_task_self(), (vm_address_t)procInfo,
-                      (vm_size_t)procInfoCnt * sizeof(integer_t));
-        uint64_t total = sumU + sumS + sumI + sumN;
-        if (total > 0) {
-            snap.cpuUserPercent = 100.0 * (double)(sumU + sumN) / (double)total;
-            snap.cpuSystemPercent = 100.0 * (double)sumS / (double)total;
-            snap.cpuIdlePercent = 100.0 * (double)sumI / (double)total;
-            snap.cpuTotalPercent = snap.cpuUserPercent + snap.cpuSystemPercent;
-        }
-        snap.cpuOK = YES;
     }
 }
 
 - (void)_collectMemoryInto:(PLSystemSnapshot *)snap {
-    if (_cachedMemSize == 0) {
-        uint64_t memsize = 0;
-        size_t memLen = sizeof(memsize);
-        if (sysctlbyname("hw.memsize", &memsize, &memLen, NULL, 0) != 0 || memsize == 0) {
-            return;
-        }
-        _cachedMemSize = memsize;
-    }
-    uint64_t memsize = _cachedMemSize;
-
-    if (_hostPort == MACH_PORT_NULL) {
-        return;
+    uint64_t memsize = 0;
+    size_t sz = sizeof(memsize);
+    if (sysctlbyname("hw.memsize", &memsize, &sz, NULL, 0) == 0) {
+        snap.memTotalBytes = memsize;
     }
 
-    if (_cachedPageSize == 0) {
-        vm_size_t pageSize = 0;
-        if (host_page_size(_hostPort, &pageSize) != KERN_SUCCESS || pageSize == 0) {
-            pageSize = (vm_size_t)getpagesize();
-        }
-        _cachedPageSize = (uint64_t)pageSize;
-    }
+    vm_size_t pageSize = 4096;
+    host_page_size(mach_host_self(), &pageSize);
 
-    vm_statistics64_data_t vmStats;
+    vm_statistics64_data_t vmstat;
     mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
-    kern_return_t kr =
-        host_statistics64(_hostPort, HOST_VM_INFO64, (host_info64_t)&vmStats, &count);
-    if (kr != KERN_SUCCESS) {
+    if (host_statistics64(mach_host_self(), HOST_VM_INFO64, (host_info64_t)&vmstat, &count) == KERN_SUCCESS) {
+        uint64_t active = (uint64_t)vmstat.active_count * (uint64_t)pageSize;
+        uint64_t wired = (uint64_t)vmstat.wire_count * (uint64_t)pageSize;
+        uint64_t compressed = (uint64_t)vmstat.compressor_page_count * (uint64_t)pageSize;
+        uint64_t cached = ((uint64_t)vmstat.external_page_count + (uint64_t)vmstat.purgeable_count) * (uint64_t)pageSize;
+        uint64_t app = ((uint64_t)vmstat.internal_page_count > (uint64_t)vmstat.purgeable_count)
+            ? ((uint64_t)vmstat.internal_page_count - (uint64_t)vmstat.purgeable_count) * (uint64_t)pageSize
+            : active;
+        uint64_t freeB = (uint64_t)vmstat.free_count * (uint64_t)pageSize;
+        uint64_t used = app + wired + compressed;
+        if (snap.memTotalBytes > 0 && used > snap.memTotalBytes) used = snap.memTotalBytes;
+
+        snap.memActiveBytes = active;
+        snap.memAppBytes = app;
+        snap.memWiredBytes = wired;
+        snap.memCompressedBytes = compressed;
+        snap.memCachedBytes = cached;
+        snap.memFreeBytes = freeB;
+        snap.memUsedBytes = used;
+        snap.memOK = YES;
+    }
+
+    struct xsw_usage swapu;
+    size_t swsz = sizeof(swapu);
+    if (sysctlbyname("vm.swapusage", &swapu, &swsz, NULL, 0) == 0) {
+        snap.memSwapUsedBytes = swapu.xsu_used;
+    }
+
+    /* Real kernel memory pressure from kern.memorystatus_level & kern.memorystatus_vm_pressure_level */
+    int plevel = 1;
+    size_t plsz = sizeof(plevel);
+    BOOL gotLevel = (sysctlbyname("kern.memorystatus_vm_pressure_level", &plevel, &plsz, NULL, 0) == 0);
+    if (!gotLevel) plevel = 1;
+    snap.memPressureLevel = plevel;
+
+    int availPct = -1;
+    size_t alsz = sizeof(availPct);
+    if (sysctlbyname("kern.memorystatus_level", &availPct, &alsz, NULL, 0) == 0 &&
+        availPct >= 0 && availPct <= 100) {
+        snap.hasMemPressure = YES;
+        snap.memPressurePercent = (double)(100 - availPct);
+    } else if (gotLevel) {
+        snap.hasMemPressure = YES;
+        /* Fallback scale when only pressure level is exposed */
+        if (plevel >= 4) snap.memPressurePercent = 90.0;
+        else if (plevel >= 2) snap.memPressurePercent = 65.0;
+        else if (snap.memTotalBytes > 0) {
+            double pressure = 100.0 * (double)(snap.memWiredBytes + snap.memCompressedBytes) / (double)snap.memTotalBytes;
+            if (pressure < 1.0 && snap.memUsedBytes > 0) pressure = 5.0;
+            snap.memPressurePercent = pressure;
+        }
+    }
+}
+
+- (void)_collectUptimeAndLoadInto:(PLSystemSnapshot *)snap {
+    struct timeval boottime;
+    size_t bsz = sizeof(boottime);
+    int mib[2] = { CTL_KERN, KERN_BOOTTIME };
+    if (sysctl(mib, 2, &boottime, &bsz, NULL, 0) == 0 && boottime.tv_sec > 0) {
+        time_t now = time(NULL);
+        if (now >= boottime.tv_sec) {
+            snap.uptimeSeconds = (uint64_t)(now - boottime.tv_sec);
+            snap.uptimeOK = YES;
+        }
+    }
+    double loads[3] = { 0, 0, 0 };
+    if (getloadavg(loads, 3) == 3) {
+        snap.loadAvg1 = loads[0];
+        snap.loadAvg5 = loads[1];
+        snap.loadAvg15 = loads[2];
+    }
+}
+
+- (void)_collectNetworkInto:(PLSystemSnapshot *)snap dtSec:(double)dtSec {
+    struct ifaddrs *ifap = NULL;
+    if (getifaddrs(&ifap) != 0 || !ifap) {
+        snap.netOK = NO;
         return;
     }
 
-    uint64_t ps = _cachedPageSize;
-    snap.memTotalBytes = memsize;
-    snap.memActiveBytes = (uint64_t)vmStats.active_count * ps;
-    snap.memWiredBytes = (uint64_t)vmStats.wire_count * ps;
-    snap.memCompressedBytes = (uint64_t)vmStats.compressor_page_count * ps;
-    snap.memFreeBytes = ((uint64_t)vmStats.free_count + (uint64_t)vmStats.inactive_count) * ps;
-    uint64_t used = snap.memActiveBytes + snap.memWiredBytes + snap.memCompressedBytes;
-    snap.memUsedBytes = (used <= memsize) ? used : memsize;
-    snap.memOK = (memsize > 0);
-}
+    NSMutableArray<PLNetworkInterfaceInfo *> *ifaces = [NSMutableArray array];
+    NSMutableDictionary<NSString *, NSValue *> *nextPrev = [NSMutableDictionary dictionary];
+    uint64_t sumPktIn = 0, sumPktOut = 0, sumBytesIn = 0, sumBytesOut = 0;
+    double sumInRate = 0.0, sumOutRate = 0.0;
 
-static NSString *PLProcessStateString(char pstat) {
-    switch (pstat) {
-    case SIDL:
-        return @"Idle";
-    case SRUN:
-        return @"Running";
-    case SSLEEP:
-        return @"Sleeping";
-    case SSTOP:
-        return @"Stopped";
-    case SZOMB:
-        return @"Zombie";
-    default:
-        return @"Active";
+    for (struct ifaddrs *ifa = ifap; ifa != NULL; ifa = ifa->ifa_next) {
+        if (!ifa->ifa_name || !ifa->ifa_addr || ifa->ifa_addr->sa_family != AF_LINK) continue;
+        if (!ifa->ifa_data) continue;
+
+        NSString *name = [NSString stringWithUTF8String:ifa->ifa_name];
+        const struct if_data *ifd = (const struct if_data *)ifa->ifa_data;
+
+        PLNetworkInterfaceInfo *info = [[PLNetworkInterfaceInfo alloc] init];
+        info.name = name;
+        info.packetsIn = ifd->ifi_ipackets;
+        info.packetsOut = ifd->ifi_opackets;
+        info.bytesIn = ifd->ifi_ibytes;
+        info.bytesOut = ifd->ifi_obytes;
+
+        NSValue *prevVal = _prevNetCounters[name];
+        if (prevVal && dtSec > 0.05) {
+            PLPrevNetCounter prev = { 0, 0 };
+            [prevVal getValue:&prev];
+            uint64_t dIn = (info.bytesIn >= prev.bytesIn) ? (info.bytesIn - prev.bytesIn) : 0;
+            uint64_t dOut = (info.bytesOut >= prev.bytesOut) ? (info.bytesOut - prev.bytesOut) : 0;
+            info.bytesInPerSec = (double)dIn / dtSec;
+            info.bytesOutPerSec = (double)dOut / dtSec;
+        }
+
+        PLPrevNetCounter cur = { info.bytesIn, info.bytesOut };
+        nextPrev[name] = [NSValue valueWithBytes:&cur objCType:@encode(PLPrevNetCounter)];
+        [ifaces addObject:info];
+
+        if (!(ifa->ifa_flags & IFF_LOOPBACK)) {
+            sumPktIn += info.packetsIn;
+            sumPktOut += info.packetsOut;
+            sumBytesIn += info.bytesIn;
+            sumBytesOut += info.bytesOut;
+            sumInRate += info.bytesInPerSec;
+            sumOutRate += info.bytesOutPerSec;
+        }
     }
+    freeifaddrs(ifap);
+
+    /* If only loopback exists, still count loopback so traffic is visible */
+    if (sumBytesIn == 0 && sumBytesOut == 0 && sumPktIn == 0 && sumPktOut == 0) {
+        for (PLNetworkInterfaceInfo *info in ifaces) {
+            sumPktIn += info.packetsIn;
+            sumPktOut += info.packetsOut;
+            sumBytesIn += info.bytesIn;
+            sumBytesOut += info.bytesOut;
+            sumInRate += info.bytesInPerSec;
+            sumOutRate += info.bytesOutPerSec;
+        }
+    }
+
+    _prevNetCounters = nextPrev;
+    snap.interfaces = ifaces;
+    snap.netPacketsIn = sumPktIn;
+    snap.netPacketsOut = sumPktOut;
+    snap.netBytesIn = sumBytesIn;
+    snap.netBytesOut = sumBytesOut;
+    snap.netBytesInPerSec = sumInRate;
+    snap.netBytesOutPerSec = sumOutRate;
+    snap.netOK = (ifaces.count > 0);
 }
 
-- (void)_collectProcessesInto:(PLSystemSnapshot *)snap {
-    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0};
+- (BOOL)_collectProcessesViaSysmondInto:(NSMutableArray<PLProcessInfo *> *)procs
+                                   dtSec:(double)dtSec
+                             nextPrevCPU:(NSMutableDictionary<NSNumber *, NSValue *> *)nextPrev {
+    int fd = plConnectSysmond();
+    if (fd < 0) return NO;
+
+    sysmond_req_t req = { SYSMOND_MAGIC, SYSMOND_VERSION, SYSMOND_OP_SNAPSHOT, 0 };
+    if (!plWriteFull(fd, &req, sizeof(req))) {
+        close(fd);
+        return NO;
+    }
+
+    sysmond_resp_hdr_t hdr;
+    if (!plReadFull(fd, &hdr, sizeof(hdr)) ||
+        hdr.magic != SYSMOND_MAGIC ||
+        hdr.version != SYSMOND_VERSION ||
+        hdr.status != 0) {
+        close(fd);
+        return NO;
+    }
+
+    uint32_t count = hdr.count;
+    if (count > 65536u) {
+        close(fd);
+        return NO;
+    }
+
+    sysmond_proc_t *recs = NULL;
+    if (count > 0) {
+        recs = (sysmond_proc_t *)malloc((size_t)count * sizeof(sysmond_proc_t));
+        if (!recs || !plReadFull(fd, recs, (size_t)count * sizeof(sysmond_proc_t))) {
+            free(recs);
+            close(fd);
+            return NO;
+        }
+    }
+    close(fd);
+
+    for (uint32_t i = 0; i < count; i++) {
+        const sysmond_proc_t *r = &recs[i];
+        PLProcessInfo *p = [[PLProcessInfo alloc] init];
+        p.pid = (pid_t)r->pid;
+        p.ppid = (pid_t)r->ppid;
+        p.pgid = (pid_t)r->pgid;
+        p.uid = (uid_t)r->uid;
+        p.startSec = r->start_sec;
+        p.startUsec = r->start_usec;
+        p.name = (r->name[0] != '\0') ? [NSString stringWithUTF8String:r->name]
+                                      : [NSString stringWithFormat:@"pid %d", r->pid];
+        p.execPath = (r->exec_path[0] != '\0') ? [NSString stringWithUTF8String:r->exec_path] : nil;
+        p.username = [self _usernameForUID:p.uid];
+        p.kind = plProcessKind(r->p_flag);
+
+        p.hasTaskInfo = (r->valid_mask & SYSMOND_VALID_TASKINFO) != 0;
+        p.hasRusage = (r->valid_mask & SYSMOND_VALID_RUSAGE) != 0;
+        p.hasMemoryDetail = (r->valid_mask & SYSMOND_VALID_MEMORY_DETAIL) != 0;
+        p.hasDiskIO = (r->valid_mask & SYSMOND_VALID_DISK_IO) != 0;
+        p.hasPorts = (r->valid_mask & SYSMOND_VALID_PORTS) != 0;
+        p.hasPath = (r->valid_mask & SYSMOND_VALID_PATH) != 0;
+
+        uint64_t totalNs = r->cpu_user_ns + r->cpu_sys_ns;
+        p.cpuTimeSeconds = (double)totalNs / 1e9;
+        p.threadCount = r->thread_count;
+        p.portCount = r->port_count;
+        p.idleWakeups = r->idle_wakeups;
+        p.interruptWakeups = r->interrupt_wakeups;
+        p.rssBytes = r->rss_bytes;
+        p.virtualBytes = r->virtual_bytes;
+        p.physFootprintBytes = r->phys_footprint_bytes;
+        p.privateBytes = r->private_bytes;
+        p.sharedBytes = r->shared_bytes;
+        p.compressedBytes = r->compressed_bytes;
+        p.purgeableBytes = r->purgeable_bytes;
+        p.diskReadBytes = r->disk_read_bytes;
+        p.diskWriteBytes = r->disk_write_bytes;
+        p.csw = r->csw;
+        p.faults = r->faults;
+        p.pageins = r->pageins;
+        p.syscallsMach = r->syscalls_mach;
+        p.syscallsUnix = r->syscalls_unix;
+
+        if ((p.hasTaskInfo || p.hasRusage) && dtSec > 0.05) {
+            NSValue *prevVal = _prevProcCPU[@(p.pid)];
+            if (prevVal) {
+                PLPrevProcCPU prev = { 0, 0, 0 };
+                [prevVal getValue:&prev];
+                if (prev.startSec == p.startSec && prev.startUsec == p.startUsec && totalNs >= prev.totalTimeNs) {
+                    double deltaSec = (double)(totalNs - prev.totalTimeNs) / 1e9;
+                    p.cpuPercent = 100.0 * deltaSec / dtSec;
+                }
+            }
+        }
+        PLPrevProcCPU cur = { totalNs, p.startSec, p.startUsec };
+        nextPrev[@(p.pid)] = [NSValue valueWithBytes:&cur objCType:@encode(PLPrevProcCPU)];
+        [procs addObject:p];
+    }
+
+    free(recs);
+    return YES;
+}
+
+- (void)_collectProcessesDirectInto:(NSMutableArray<PLProcessInfo *> *)procs
+                              dtSec:(double)dtSec
+                        nextPrevCPU:(NSMutableDictionary<NSNumber *, NSValue *> *)nextPrev
+                   kernelWiredBytes:(uint64_t)kernelWiredBytes {
+    int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0 };
     size_t bufSize = 0;
-    if (sysctl(mib, 4, NULL, &bufSize, NULL, 0) != 0 || bufSize == 0) {
-        snap.processes = @[];
-        return;
-    }
-
-    /* Add headroom for processes spawned between size probe and fetch. */
-    bufSize += bufSize / 4 + sizeof(struct kinfo_proc) * 16;
-    struct kinfo_proc *procs = (struct kinfo_proc *)malloc(bufSize);
-    if (!procs) {
-        snap.processes = @[];
-        return;
-    }
-
-    if (sysctl(mib, 4, procs, &bufSize, NULL, 0) != 0) {
-        free(procs);
-        snap.processes = @[];
+    if (sysctl(mib, 4, NULL, &bufSize, NULL, 0) != 0 || bufSize == 0) return;
+    bufSize = bufSize * 5 / 4 + sizeof(struct kinfo_proc) * 8;
+    struct kinfo_proc *kprocs = (struct kinfo_proc *)malloc(bufSize);
+    if (!kprocs) return;
+    if (sysctl(mib, 4, kprocs, &bufSize, NULL, 0) != 0) {
+        free(kprocs);
         return;
     }
 
     size_t count = bufSize / sizeof(struct kinfo_proc);
-    uint64_t pageBytes = (uint64_t)getpagesize();
-    PLProcPidInfoFn pidInfoFn = [self _resolveProcPidInfo];
-    PLProcPidRusageFn pidRusageFn = [self _resolveProcPidRusage];
-    uint64_t nowWallNs = PLMachTicksToNs(mach_absolute_time(), _timebase);
-    uint64_t deltaWallNs = (_prevProcSampleWallNs > 0 && nowWallNs > _prevProcSampleWallNs)
-                               ? (nowWallNs - _prevProcSampleWallNs)
-                               : 0;
-    double maxCpuPct = 100.0 * (double)(snap.cpuCoreCount > 0 ? snap.cpuCoreCount : 1u);
-    pid_t selfPid = getpid();
-    NSMutableArray<PLProcessInfo *> *list = [NSMutableArray arrayWithCapacity:count];
-    NSMutableDictionary<NSNumber *, NSNumber *> *nextProcCpuNs =
-        [NSMutableDictionary dictionaryWithCapacity:count];
-
     for (size_t i = 0; i < count; i++) {
-        @autoreleasepool {
-            const struct kinfo_proc *kp = &procs[i];
-            pid_t pid = kp->kp_proc.p_pid;
-            if (pid < 0)
-                continue;
+        pid_t pid = kprocs[i].kp_proc.p_pid;
+        if (pid < 0) continue;
 
-            PLProcessInfo *info = [[PLProcessInfo alloc] init];
-            info.pid = pid;
-            info.ppid = kp->kp_eproc.e_ppid;
-            info.uid = kp->kp_eproc.e_ucred.cr_uid;
+        PLProcessInfo *p = [[PLProcessInfo alloc] init];
+        p.pid = pid;
+        p.ppid = kprocs[i].kp_eproc.e_ppid;
+        p.pgid = kprocs[i].kp_eproc.e_pgid;
+        p.uid = kprocs[i].kp_eproc.e_ucred.cr_uid;
+        p.startSec = (int64_t)kprocs[i].kp_proc.p_starttime.tv_sec;
+        p.startUsec = (int32_t)kprocs[i].kp_proc.p_starttime.tv_usec;
+        p.username = [self _usernameForUID:p.uid];
+        p.kind = plProcessKind((uint32_t)kprocs[i].kp_proc.p_flag);
 
-            char nameBuf[MAXCOMLEN + 1];
-            memcpy(nameBuf, kp->kp_proc.p_comm, MAXCOMLEN);
-            nameBuf[MAXCOMLEN] = '\0';
-            NSString *name = [NSString stringWithUTF8String:nameBuf];
-            info.name = (name.length > 0) ? name : @"(unknown)";
-            info.state = PLProcessStateString(kp->kp_proc.p_stat);
+        const char *comm = kprocs[i].kp_proc.p_comm;
+        if (comm[0] != '\0') p.name = [NSString stringWithUTF8String:comm];
+        else if (pid == 0) p.name = @"kernel_task";
+        else p.name = [NSString stringWithFormat:@"pid %d", (int)pid];
 
-            if (kp->kp_proc.p_stat == SZOMB) {
-                info.cpuPercent = 0.0;
-                info.rssBytes = 0;
-                [list addObject:info];
-                continue;
-            }
-
-            BOOL hasCpuSample = NO;
-            uint64_t totalCpuNs = 0;
-            uint64_t rss = 0;
-
-            if (pidInfoFn && pid > 0) {
-                PLProcTaskInfo ti;
-                memset(&ti, 0, sizeof(ti));
-                int ret = pidInfoFn((int)pid, kPLProcPidTaskInfoFlavor, 0, &ti, (int)sizeof(ti));
-                if (ret == (int)sizeof(ti)) {
-                    hasCpuSample = YES;
-                    totalCpuNs =
-                        PLMachTicksToNs(ti.pti_total_user + ti.pti_total_system, _timebase);
-                    if (ti.pti_resident_size > 0) {
-                        rss = ti.pti_resident_size;
-                    }
-                }
-                if (!hasCpuSample || rss == 0) {
-                    PLProcTaskAllInfo tai;
-                    memset(&tai, 0, sizeof(tai));
-                    int allRet =
-                        pidInfoFn((int)pid, kPLProcPidTaskAllInfoFlavor, 0, &tai, (int)sizeof(tai));
-                    if (allRet == (int)sizeof(tai)) {
-                        if (!hasCpuSample) {
-                            hasCpuSample = YES;
-                            totalCpuNs = PLMachTicksToNs(
-                                tai.ptinfo.pti_total_user + tai.ptinfo.pti_total_system, _timebase);
-                        }
-                        if (rss == 0 && tai.ptinfo.pti_resident_size > 0) {
-                            rss = tai.ptinfo.pti_resident_size;
-                        }
-                    }
-                }
-            }
-
-            if ((!hasCpuSample || rss == 0) && pidRusageFn && pid > 0) {
-                PLRusageInfoV0 ri;
-                memset(&ri, 0, sizeof(ri));
-                if (pidRusageFn((int)pid, kPLRusageInfoV0Flavor, &ri) == 0) {
-                    if (!hasCpuSample) {
-                        hasCpuSample = YES;
-                        totalCpuNs =
-                            PLMachTicksToNs(ri.ri_user_time + ri.ri_system_time, _timebase);
-                    }
-                    if (rss == 0) {
-                        rss =
-                            (ri.ri_resident_size > 0) ? ri.ri_resident_size : ri.ri_phys_footprint;
-                    }
-                }
-            }
-
-            if (pid == selfPid && (!hasCpuSample || rss == 0)) {
-                struct rusage ru;
-                memset(&ru, 0, sizeof(ru));
-                if (getrusage(RUSAGE_SELF, &ru) == 0) {
-                    if (!hasCpuSample) {
-                        hasCpuSample = YES;
-                        uint64_t uNs = (uint64_t)ru.ru_utime.tv_sec * 1000000000ULL +
-                                       (uint64_t)ru.ru_utime.tv_usec * 1000ULL;
-                        uint64_t sNs = (uint64_t)ru.ru_stime.tv_sec * 1000000000ULL +
-                                       (uint64_t)ru.ru_stime.tv_usec * 1000ULL;
-                        totalCpuNs = uNs + sNs;
-                    }
-                    if (rss == 0 && ru.ru_maxrss > 0) {
-                        rss = (uint64_t)ru.ru_maxrss;
-                    }
-                }
-            }
-
-            if (rss == 0 && kp->kp_eproc.e_xrssize > 0) {
-                rss = (uint64_t)kp->kp_eproc.e_xrssize * pageBytes;
-            }
-
-            double pct = 0.0;
-            if (FSCALE > 0) {
-                pct = 100.0 * (double)kp->kp_proc.p_pctcpu / (double)FSCALE;
-            }
-            if (hasCpuSample) {
-                NSNumber *pidKey = @(pid);
-                nextProcCpuNs[pidKey] = @(totalCpuNs);
-                NSNumber *prevNum = _prevProcCpuNs[pidKey];
-                if (prevNum && deltaWallNs > 0) {
-                    uint64_t prevNs = [prevNum unsignedLongLongValue];
-                    uint64_t deltaCpuNs = (totalCpuNs >= prevNs) ? (totalCpuNs - prevNs) : 0;
-                    pct = 100.0 * (double)deltaCpuNs / (double)deltaWallNs;
-                }
-            }
-            if (pct < 0.0) {
-                pct = 0.0;
-            } else if (pct > maxCpuPct) {
-                pct = maxCpuPct;
-            }
-
-            info.cpuPercent = pct;
-            info.rssBytes = rss;
-            [list addObject:info];
+        char pathbuf[PROC_PIDPATHINFO_MAXSIZE];
+        if (proc_pidpath(pid, pathbuf, sizeof(pathbuf)) > 0) {
+            p.execPath = [NSString stringWithUTF8String:pathbuf];
+            p.hasPath = YES;
         }
-    }
 
-    _prevProcCpuNs = nextProcCpuNs;
-    _prevProcSampleWallNs = nowWallNs;
-
-    free(procs);
-    snap.processes = list;
-    snap.processCount = list.count;
-}
-
-- (void)_collectProcessCountInto:(PLSystemSnapshot *)snap {
-    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0};
-    size_t bufSize = 0;
-    if (sysctl(mib, 4, NULL, &bufSize, NULL, 0) != 0 || bufSize == 0) {
-        snap.processCount = 0;
-        snap.processes = @[];
-        return;
-    }
-    snap.processCount = (NSUInteger)(bufSize / sizeof(struct kinfo_proc));
-    snap.processes = @[];
-}
-
-- (void)_collectDiskAndUptimeInto:(PLSystemSnapshot *)snap {
-    struct statvfs st;
-    memset(&st, 0, sizeof(st));
-    if (statvfs("/", &st) == 0 && st.f_blocks > 0) {
-        uint64_t unit = (st.f_frsize > 0) ? (uint64_t)st.f_frsize : (uint64_t)st.f_bsize;
-        uint64_t total = (uint64_t)st.f_blocks * unit;
-        uint64_t avail = (uint64_t)st.f_bavail * unit;
-        snap.diskTotalBytes = total;
-        snap.diskFreeBytes = avail;
-        snap.diskUsedBytes = (total > avail) ? (total - avail) : 0;
-        snap.diskOK = (total > 0);
-    }
-
-    if (_cachedBootTimeSec <= 0) {
-        struct timeval boottime;
-        memset(&boottime, 0, sizeof(boottime));
-        size_t btLen = sizeof(boottime);
-        if (sysctlbyname("kern.boottime", &boottime, &btLen, NULL, 0) == 0 && boottime.tv_sec > 0) {
-            _cachedBootTimeSec = boottime.tv_sec;
+        uint64_t totalNs = 0;
+        struct proc_taskallinfo tai;
+        memset(&tai, 0, sizeof(tai));
+        if (proc_pidinfo(pid, PROC_PIDTASKALLINFO, 0, &tai, (int)sizeof(tai)) == (int)sizeof(tai)) {
+            p.hasTaskInfo = YES;
+            if (tai.pbsd.pbi_name[0] != '\0') {
+                p.name = [NSString stringWithUTF8String:tai.pbsd.pbi_name];
+            }
+            totalNs = plTicksToNs(tai.ptinfo.pti_total_user, &_tb) +
+                      plTicksToNs(tai.ptinfo.pti_total_system, &_tb);
+            p.cpuTimeSeconds = (double)totalNs / 1e9;
+            p.threadCount = (uint32_t)(tai.ptinfo.pti_threadnum > 0 ? tai.ptinfo.pti_threadnum : 0);
+            p.rssBytes = (uint64_t)tai.ptinfo.pti_resident_size;
+            p.virtualBytes = (uint64_t)tai.ptinfo.pti_virtual_size;
+            p.csw = (uint64_t)(tai.ptinfo.pti_csw > 0 ? tai.ptinfo.pti_csw : 0);
+            p.faults = (uint64_t)(tai.ptinfo.pti_faults > 0 ? tai.ptinfo.pti_faults : 0);
+            p.pageins = (uint64_t)(tai.ptinfo.pti_pageins > 0 ? tai.ptinfo.pti_pageins : 0);
+            p.syscallsMach = (uint64_t)(tai.ptinfo.pti_syscalls_mach > 0 ? tai.ptinfo.pti_syscalls_mach : 0);
+            p.syscallsUnix = (uint64_t)(tai.ptinfo.pti_syscalls_unix > 0 ? tai.ptinfo.pti_syscalls_unix : 0);
         }
-    }
-    if (_cachedBootTimeSec > 0) {
-        struct timeval now;
-        gettimeofday(&now, NULL);
-        if (now.tv_sec >= _cachedBootTimeSec) {
-            snap.uptimeSeconds = (uint64_t)(now.tv_sec - _cachedBootTimeSec);
-            snap.uptimeOK = YES;
+
+        struct rusage_info_v4 ru;
+        memset(&ru, 0, sizeof(ru));
+        if (proc_pid_rusage(pid, RUSAGE_INFO_V4, (rusage_info_t *)&ru) == 0) {
+            p.hasRusage = YES;
+            p.hasDiskIO = YES;
+            p.physFootprintBytes = ru.ri_phys_footprint;
+            p.idleWakeups = ru.ri_pkg_idle_wkups;
+            p.interruptWakeups = ru.ri_interrupt_wkups;
+            p.diskReadBytes = ru.ri_diskio_bytesread;
+            p.diskWriteBytes = ru.ri_diskio_byteswritten;
+            if (p.rssBytes == 0 && ru.ri_resident_size > 0) p.rssBytes = ru.ri_resident_size;
+            if (!p.hasTaskInfo) {
+                totalNs = plTicksToNs(ru.ri_user_time, &_tb) + plTicksToNs(ru.ri_system_time, &_tb);
+                p.cpuTimeSeconds = (double)totalNs / 1e9;
+            }
         }
-    }
 
-    double avgs[3] = {0.0, 0.0, 0.0};
-    if (getloadavg(avgs, 3) == 3) {
-        snap.loadAvg1 = avgs[0];
-        snap.loadAvg5 = avgs[1];
-        snap.loadAvg15 = avgs[2];
-    }
-}
+        if (pid == 0 && kernelWiredBytes > 0) {
+            if (p.rssBytes == 0) p.rssBytes = kernelWiredBytes;
+            if (p.physFootprintBytes == 0) p.physFootprintBytes = kernelWiredBytes;
+            p.hasTaskInfo = YES;
+        }
 
-- (PLSystemSnapshot *)collectSnapshotWithProcessDetails:(BOOL)includeProcessDetails {
-    PLSystemSnapshot *snap = [[PLSystemSnapshot alloc] init];
-    [self _collectCPUInto:snap];
-    [self _collectMemoryInto:snap];
-    if (includeProcessDetails) {
-        [self _collectProcessesInto:snap];
-    } else {
-        [self _collectProcessCountInto:snap];
+        if ((p.hasTaskInfo || p.hasRusage) && dtSec > 0.05) {
+            NSValue *prevVal = _prevProcCPU[@(p.pid)];
+            if (prevVal) {
+                PLPrevProcCPU prev = { 0, 0, 0 };
+                [prevVal getValue:&prev];
+                if (prev.startSec == p.startSec && prev.startUsec == p.startUsec && totalNs >= prev.totalTimeNs) {
+                    double deltaSec = (double)(totalNs - prev.totalTimeNs) / 1e9;
+                    p.cpuPercent = 100.0 * deltaSec / dtSec;
+                }
+            }
+        }
+        PLPrevProcCPU cur = { totalNs, p.startSec, p.startUsec };
+        nextPrev[@(p.pid)] = [NSValue valueWithBytes:&cur objCType:@encode(PLPrevProcCPU)];
+        [procs addObject:p];
     }
-    [self _collectDiskAndUptimeInto:snap];
-    return snap;
+    free(kprocs);
 }
 
 - (PLSystemSnapshot *)collectSnapshot {
-    return [self collectSnapshotWithProcessDetails:YES];
+    return [self collectSnapshotForScope:PLMetricScopeAll];
 }
 
-+ (BOOL)terminateProcessWithPID:(pid_t)pid error:(NSString **)outError {
-    if (pid <= 1 || pid == getpid()) {
-        if (outError) {
-            *outError = @"Protected system or self process cannot be terminated.";
+- (PLSystemSnapshot *)collectSnapshotWithProcessDetails:(BOOL)includeProcessDetails {
+    (void)includeProcessDetails;
+    return [self collectSnapshotForScope:PLMetricScopeAll];
+}
+
+- (PLSystemSnapshot *)collectSnapshotForScope:(PLMetricScope)scope {
+    (void)scope; /* Always collect all metrics once per tick for unified graph history & inspectors */
+
+    uint64_t nowNs = plMonotonicNs();
+    double dtSec = _hasPrevSample ? ((double)(nowNs - _prevSampleNs) / 1e9) : 0.0;
+
+    PLSystemSnapshot *snap = [[PLSystemSnapshot alloc] init];
+    snap.isBaselineSample = !_hasPrevSample;
+
+    [self _collectCPUInto:snap];
+    [self _collectMemoryInto:snap];
+    [self _collectUptimeAndLoadInto:snap];
+    [self _collectNetworkInto:snap dtSec:dtSec];
+
+    /* Disk filesystem capacity */
+    struct statfs sfs;
+    if (statfs("/", &sfs) == 0) {
+        snap.diskTotalBytes = (uint64_t)sfs.f_blocks * (uint64_t)sfs.f_bsize;
+        snap.diskFreeBytes = (uint64_t)sfs.f_bavail * (uint64_t)sfs.f_bsize;
+        snap.diskUsedBytes = (snap.diskTotalBytes >= snap.diskFreeBytes)
+            ? (snap.diskTotalBytes - snap.diskFreeBytes) : 0;
+        snap.diskOK = YES;
+    }
+
+    /* Processes: privileged read-only eden-sysmond first, direct fallback if unavailable */
+    NSMutableArray<PLProcessInfo *> *procs = [NSMutableArray array];
+    NSMutableDictionary<NSNumber *, NSValue *> *nextPrevCPU = [NSMutableDictionary dictionary];
+    if (![self _collectProcessesViaSysmondInto:procs dtSec:dtSec nextPrevCPU:nextPrevCPU]) {
+        [self _collectProcessesDirectInto:procs dtSec:dtSec nextPrevCPU:nextPrevCPU kernelWiredBytes:snap.memWiredBytes];
+    }
+    _prevProcCPU = nextPrevCPU;
+
+    NSUInteger totalThreads = 0;
+    uint64_t sumWakeups = 0, sumIntrWakeups = 0;
+    uint64_t procDiskRead = 0, procDiskWrite = 0;
+    for (PLProcessInfo *p in procs) {
+        if (p.hasTaskInfo) totalThreads += p.threadCount;
+        if (p.hasRusage) {
+            sumWakeups += p.idleWakeups;
+            sumIntrWakeups += p.interruptWakeups;
         }
+        if (p.hasDiskIO) {
+            procDiskRead += p.diskReadBytes;
+            procDiskWrite += p.diskWriteBytes;
+        }
+    }
+
+    snap.processes = procs;
+    snap.processCount = procs.count;
+    snap.totalThreadCount = totalThreads;
+    snap.totalIdleWakeups = sumWakeups;
+    snap.totalInterruptWakeups = sumIntrWakeups;
+    if (_hasPrevWakeups && dtSec > 0.05 && sumWakeups >= _prevTotalWakeups) {
+        snap.idleWakeupsPerSec = (double)(sumWakeups - _prevTotalWakeups) / dtSec;
+    }
+    _prevTotalWakeups = sumWakeups;
+    _hasPrevWakeups = YES;
+
+    /* System-wide disk I/O counters (IOBlockStorageDriver), never dropping when a process exits */
+    uint64_t sysReadB = 0, sysWriteB = 0, sysReadOps = 0, sysWriteOps = 0;
+    BOOL gotSysDisk = plReadSystemDiskCounters(&sysReadB, &sysWriteB, &sysReadOps, &sysWriteOps);
+    if (!gotSysDisk) {
+        /* Monotonic fallback if IOKit block storage stats aren't exposed */
+        if (procDiskRead > _fallbackMaxDiskRead) _fallbackMaxDiskRead = procDiskRead;
+        if (procDiskWrite > _fallbackMaxDiskWrite) _fallbackMaxDiskWrite = procDiskWrite;
+        sysReadB = _fallbackMaxDiskRead;
+        sysWriteB = _fallbackMaxDiskWrite;
+    }
+    snap.totalDiskReadBytes = sysReadB;
+    snap.totalDiskWriteBytes = sysWriteB;
+    snap.totalDiskReadOps = sysReadOps;
+    snap.totalDiskWriteOps = sysWriteOps;
+    if (_hasPrevDisk && dtSec > 0.05) {
+        if (sysReadB >= _prevDiskReadBytes)
+            snap.diskReadBytesPerSec = (double)(sysReadB - _prevDiskReadBytes) / dtSec;
+        if (sysWriteB >= _prevDiskWriteBytes)
+            snap.diskWriteBytesPerSec = (double)(sysWriteB - _prevDiskWriteBytes) / dtSec;
+        if (sysReadOps >= _prevDiskReadOps)
+            snap.diskReadOpsPerSec = (double)(sysReadOps - _prevDiskReadOps) / dtSec;
+        if (sysWriteOps >= _prevDiskWriteOps)
+            snap.diskWriteOpsPerSec = (double)(sysWriteOps - _prevDiskWriteOps) / dtSec;
+    }
+    _prevDiskReadBytes = sysReadB;
+    _prevDiskWriteBytes = sysWriteB;
+    _prevDiskReadOps = sysReadOps;
+    _prevDiskWriteOps = sysWriteOps;
+    _hasPrevDisk = YES;
+
+    _prevSampleNs = nowNs;
+    _hasPrevSample = YES;
+    return snap;
+}
+
++ (NSString *)openFilesForPID:(pid_t)pid {
+    if (pid < 0) return @"";
+
+    int fd = plConnectSysmond();
+    if (fd >= 0) {
+        sysmond_req_t req = { SYSMOND_MAGIC, SYSMOND_VERSION, SYSMOND_OP_OPEN_FILES, (int32_t)pid };
+        if (plWriteFull(fd, &req, sizeof(req))) {
+            sysmond_resp_hdr_t hdr;
+            if (plReadFull(fd, &hdr, sizeof(hdr)) &&
+                hdr.magic == SYSMOND_MAGIC &&
+                hdr.version == SYSMOND_VERSION) {
+                if (hdr.status == EPERM) {
+                    close(fd);
+                    return @"Not permitted";
+                }
+                if (hdr.status == 0 && hdr.count <= 1048576u) {
+                    if (hdr.count == 0) {
+                        close(fd);
+                        return @"(No open files or unavailable)";
+                    }
+                    char *buf = (char *)malloc((size_t)hdr.count + 1);
+                    if (buf && plReadFull(fd, buf, hdr.count)) {
+                        buf[hdr.count] = '\0';
+                        NSString *res = [NSString stringWithUTF8String:buf];
+                        free(buf);
+                        close(fd);
+                        return res ?: @"";
+                    }
+                    free(buf);
+                }
+            }
+        }
+        close(fd);
+    }
+
+    /* Direct fallback for own processes if sysmond is not running */
+    int bufSz = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, NULL, 0);
+    if (bufSz <= 0) return @"(Unavailable)";
+    struct proc_fdinfo *fds = (struct proc_fdinfo *)malloc((size_t)bufSz);
+    if (!fds) return @"(Unavailable)";
+    int got = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, fds, bufSz);
+    int n = (got > 0) ? (got / (int)sizeof(struct proc_fdinfo)) : 0;
+    NSMutableString *out = [NSMutableString string];
+    for (int i = 0; i < n; i++) {
+        int32_t f = fds[i].proc_fd;
+        if (fds[i].proc_fdtype == PROX_FDTYPE_VNODE) {
+            struct vnode_fdinfowithpath vfi;
+            memset(&vfi, 0, sizeof(vfi));
+            if (proc_pidfdinfo(pid, f, PROC_PIDFDVNODEPATHINFO, &vfi, (int)sizeof(vfi)) > 0 &&
+                vfi.pvip.vip_path[0] != '\0') {
+                [out appendFormat:@"fd %d: %s\n", f, vfi.pvip.vip_path];
+            } else {
+                [out appendFormat:@"fd %d: vnode\n", f];
+            }
+        } else if (fds[i].proc_fdtype == PROX_FDTYPE_SOCKET) {
+            [out appendFormat:@"fd %d: socket\n", f];
+        } else if (fds[i].proc_fdtype == PROX_FDTYPE_PIPE) {
+            [out appendFormat:@"fd %d: pipe\n", f];
+        } else if (fds[i].proc_fdtype == PROX_FDTYPE_KQUEUE) {
+            [out appendFormat:@"fd %d: kqueue\n", f];
+        } else {
+            [out appendFormat:@"fd %d: type %u\n", f, fds[i].proc_fdtype];
+        }
+    }
+    free(fds);
+    return out.length > 0 ? out : @"(No open files)";
+}
+
+static BOOL plSendSignalVerified(pid_t pid,
+                                 BOOL verifyStartTime,
+                                 int64_t expectedStartSec,
+                                 int32_t expectedStartUsec,
+                                 int sig,
+                                 NSString **outError) {
+    if (pid <= 1 || pid == getpid()) {
+        if (outError) *outError = @"Refusing to terminate protected or current process.";
         return NO;
     }
-    if (kill(pid, SIGTERM) != 0) {
+
+    if (verifyStartTime) {
+        int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, pid };
+        struct kinfo_proc kp;
+        size_t sz = sizeof(kp);
+        memset(&kp, 0, sizeof(kp));
+        if (sysctl(mib, 4, &kp, &sz, NULL, 0) != 0 || sz < sizeof(struct kinfo_proc)) {
+            if (outError) *outError = @"Process has already exited.";
+            return NO;
+        }
+        if ((int64_t)kp.kp_proc.p_starttime.tv_sec != expectedStartSec ||
+            (int32_t)kp.kp_proc.p_starttime.tv_usec != expectedStartUsec) {
+            if (outError) *outError = @"Process PID was reused by a different process; aborted.";
+            return NO;
+        }
+    }
+
+    if (kill(pid, sig) != 0) {
         if (outError) {
-            *outError = [NSString
-                stringWithFormat:@"kill(%d, SIGTERM) failed: %s", (int)pid, strerror(errno)];
+            *outError = [NSString stringWithFormat:@"Could not signal PID %d: %s",
+                         (int)pid, strerror(errno)];
         }
         return NO;
     }
     return YES;
 }
 
++ (BOOL)terminateProcess:(PLProcessInfo *)proc error:(NSString **)outError {
+    if (!proc) {
+        if (outError) *outError = @"No process selected.";
+        return NO;
+    }
+    return plSendSignalVerified(proc.pid, YES, proc.startSec, proc.startUsec, SIGTERM, outError);
+}
+
++ (BOOL)forceTerminateProcess:(PLProcessInfo *)proc error:(NSString **)outError {
+    if (!proc) {
+        if (outError) *outError = @"No process selected.";
+        return NO;
+    }
+    return plSendSignalVerified(proc.pid, YES, proc.startSec, proc.startUsec, SIGKILL, outError);
+}
+
++ (BOOL)terminateProcessWithPID:(pid_t)pid error:(NSString **)outError {
+    return plSendSignalVerified(pid, NO, 0, 0, SIGTERM, outError);
+}
+
++ (BOOL)forceTerminateProcessWithPID:(pid_t)pid error:(NSString **)outError {
+    return plSendSignalVerified(pid, NO, 0, 0, SIGKILL, outError);
+}
+
 + (NSString *)formatBytes:(uint64_t)bytes {
-    double b = (double)bytes;
-    if (b >= 1024.0 * 1024.0 * 1024.0) {
-        return [NSString stringWithFormat:@"%.2f GB", b / (1024.0 * 1024.0 * 1024.0)];
+    if (bytes < 1024ULL) return [NSString stringWithFormat:@"%llu B", (unsigned long long)bytes];
+    double kb = (double)bytes / 1024.0;
+    if (kb < 1024.0) return [NSString stringWithFormat:@"%.1f KB", kb];
+    double mb = kb / 1024.0;
+    if (mb < 1024.0) return [NSString stringWithFormat:@"%.1f MB", mb];
+    double gb = mb / 1024.0;
+    if (gb < 1024.0) return [NSString stringWithFormat:@"%.2f GB", gb];
+    return [NSString stringWithFormat:@"%.2f TB", gb / 1024.0];
+}
+
++ (NSString *)formatRateBytesPerSec:(double)bytesPerSec {
+    if (bytesPerSec < 0.0) bytesPerSec = 0.0;
+    if (bytesPerSec < 1024.0) return [NSString stringWithFormat:@"%.0f B/s", bytesPerSec];
+    double kb = bytesPerSec / 1024.0;
+    if (kb < 1024.0) return [NSString stringWithFormat:@"%.1f KB/s", kb];
+    double mb = kb / 1024.0;
+    if (mb < 1024.0) return [NSString stringWithFormat:@"%.1f MB/s", mb];
+    return [NSString stringWithFormat:@"%.2f GB/s", mb / 1024.0];
+}
+
++ (NSString *)formatCPUTime:(double)seconds {
+    if (seconds < 0.0) seconds = 0.0;
+    uint64_t totalCenti = (uint64_t)(seconds * 100.0 + 0.5);
+    uint64_t centi = totalCenti % 100ULL;
+    uint64_t totalSec = totalCenti / 100ULL;
+    uint64_t sec = totalSec % 60ULL;
+    uint64_t totalMin = totalSec / 60ULL;
+    uint64_t mins = totalMin % 60ULL;
+    uint64_t hrs = totalMin / 60ULL;
+    if (hrs > 0) {
+        return [NSString stringWithFormat:@"%llu:%02llu:%02llu.%02llu",
+                (unsigned long long)hrs, (unsigned long long)mins,
+                (unsigned long long)sec, (unsigned long long)centi];
     }
-    if (b >= 1024.0 * 1024.0) {
-        return [NSString stringWithFormat:@"%.1f MB", b / (1024.0 * 1024.0)];
-    }
-    if (b >= 1024.0) {
-        return [NSString stringWithFormat:@"%.0f KB", b / 1024.0];
-    }
-    return [NSString stringWithFormat:@"%llu B", (unsigned long long)bytes];
+    return [NSString stringWithFormat:@"%llu:%02llu.%02llu",
+            (unsigned long long)mins, (unsigned long long)sec, (unsigned long long)centi];
 }
 
 + (NSString *)formatUptime:(uint64_t)seconds {
-    uint64_t days = seconds / 86400;
-    uint64_t hours = (seconds % 86400) / 3600;
-    uint64_t mins = (seconds % 3600) / 60;
-    if (days > 0) {
-        return [NSString stringWithFormat:@"%llud %lluh %llum", (unsigned long long)days,
-                                          (unsigned long long)hours, (unsigned long long)mins];
+    uint64_t days = seconds / 86400ULL;
+    uint64_t hrs = (seconds % 86400ULL) / 3600ULL;
+    uint64_t mins = (seconds % 3600ULL) / 60ULL;
+    if (days > 0) return [NSString stringWithFormat:@"%llud %lluh %llum", (unsigned long long)days, (unsigned long long)hrs, (unsigned long long)mins];
+    if (hrs > 0) return [NSString stringWithFormat:@"%lluh %llum", (unsigned long long)hrs, (unsigned long long)mins];
+    return [NSString stringWithFormat:@"%llum", (unsigned long long)mins];
+}
+
++ (NSString *)formatInteger:(uint64_t)value {
+    char raw[32];
+    int len = snprintf(raw, sizeof(raw), "%llu", (unsigned long long)value);
+    if (len <= 3) return [NSString stringWithUTF8String:raw];
+    char out[48];
+    int oi = 0;
+    for (int i = 0; i < len; i++) {
+        if (i > 0 && ((len - i) % 3) == 0) out[oi++] = ',';
+        out[oi++] = raw[i];
     }
-    if (hours > 0) {
-        return [NSString
-            stringWithFormat:@"%lluh %llum", (unsigned long long)hours, (unsigned long long)mins];
-    }
-    if (mins > 0) {
-        return [NSString stringWithFormat:@"%llum", (unsigned long long)mins];
-    }
-    return @"< 1m";
+    out[oi] = '\0';
+    return [NSString stringWithUTF8String:out];
 }
 
 @end

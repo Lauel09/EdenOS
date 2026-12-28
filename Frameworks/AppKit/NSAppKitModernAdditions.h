@@ -54,6 +54,28 @@ APPKIT_EXPORT NSArray *NSAccessibilityUnignoredChildren(NSArray *originalChildre
 - (id)accessibilityFocusedUIElement;
 @end
 
+typedef NS_ENUM(NSInteger, NSTextLayoutOrientation) {
+    NSTextLayoutOrientationHorizontal = 0,
+    NSTextLayoutOrientationVertical = 1,
+};
+
+/* Writing Tools (macOS 15+) */
+typedef NS_ENUM(NSInteger, NSWritingToolsBehavior) {
+    NSWritingToolsBehaviorNone = -1,
+    NSWritingToolsBehaviorDefault = 0,
+    NSWritingToolsBehaviorComplete,
+    NSWritingToolsBehaviorLimited,
+};
+
+typedef NS_OPTIONS(NSUInteger, NSWritingToolsResultOptions) {
+    NSWritingToolsResultDefault = 0,
+    NSWritingToolsResultPlainText = 1 << 0,
+    NSWritingToolsResultRichText = 1 << 1,
+    NSWritingToolsResultList = 1 << 2,
+    NSWritingToolsResultTable = 1 << 3,
+    NSWritingToolsResultPresentationIntent = 1 << 4,
+};
+
 /* NSGlassEffectContainerView */
 @interface NSGlassEffectContainerView : NSView {
     NSView *_contentView;

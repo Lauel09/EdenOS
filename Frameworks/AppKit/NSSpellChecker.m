@@ -21,14 +21,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 NSString * const NSSpellCheckerDidChangeAutomaticTextReplacementNotification=@"NSSpellCheckerDidChangeAutomaticTextReplacementNotification";
 NSString * const NSSpellCheckerDidChangeAutomaticSpellingCorrectionNotification=@"NSSpellCheckerDidChangeAutomaticSpellingCorrectionNotification";
 
-NSString * const NSTextCheckingOrthographyKey=@"NSTextCheckingOrthographyKey";
-NSString * const NSTextCheckingQuotesKey=@"NSTextCheckingQuotesKey";
-NSString * const NSTextCheckingReplacementsKey=@"NSTextCheckingReplacementsKey";
-NSString * const NSTextCheckingReferenceDateKey=@"NSTextCheckingReferenceDateKey";
-NSString * const NSTextCheckingReferenceTimeZoneKey=@"NSTextCheckingReferenceTimeZoneKey";
-NSString * const NSTextCheckingDocumentURLKey=@"NSTextCheckingDocumentURLKey";
-NSString * const NSTextCheckingDocumentTitleKey=@"NSTextCheckingDocumentTitleKey";
-NSString * const NSTextCheckingDocumentAuthorKey=@"NSTextCheckingDocumentAuthorKey";
+NSString * const NSTextCheckingOrthographyKey=@"Orthography";
+NSString * const NSTextCheckingQuotesKey=@"Quotes";
+NSString * const NSTextCheckingReplacementsKey=@"Replacements";
+NSString * const NSTextCheckingReferenceDateKey=@"ReferenceDate";
+NSString * const NSTextCheckingReferenceTimeZoneKey=@"ReferenceTimeZone";
+NSString * const NSTextCheckingDocumentURLKey=@"DocumentURL";
+NSString * const NSTextCheckingDocumentTitleKey=@"DocumentTitle";
+NSString * const NSTextCheckingDocumentAuthorKey=@"DocumentAuthor";
 
 #define SPELLCHECK_DEBUG 0
 
@@ -53,7 +53,8 @@ NSString * const NSTextCheckingDocumentAuthorKey=@"NSTextCheckingDocumentAuthorK
 #pragma mark Getting the Spell Checker
 
 +(NSSpellEngine *)_currentSpellEngine {
-	return [[NSSpellEngine allSpellEngines] objectAtIndex:0];
+	NSArray *engines = [NSSpellEngine allSpellEngines];
+    return [engines count] > 0 ? [engines objectAtIndex:0] : nil;
 }
 
 static NSSpellChecker *shared=nil;
@@ -349,15 +350,32 @@ static NSSpellChecker *shared=nil;
 }
 
 -(BOOL)hasLearnedWord:(NSString *)word {
-	return [_learnedWords containsObject:word];
+	if (word == nil)
+		return NO;
+	NSString *normalized = [word lowercaseString];
+	if ([_learnedWords containsObject:normalized])
+		return YES;
+	NSSpellEngine *engine = [[self class] _currentSpellEngine];
+	return [engine hasLearnedWord:normalized inLanguage:[self currentLanguage]];
 }
 
 -(void)unlearnWord:(NSString *)word {
-	NSUnimplementedMethod();
+	if (word == nil)
+		return;
+	NSString *normalized = [word lowercaseString];
+	[_learnedWords removeObject:normalized];
+	NSSpellEngine *engine = [[self class] _currentSpellEngine];
+	[engine didForgetWord:normalized inLanguage:[self currentLanguage]];
 }
 
 -(void)learnWord:(NSString *)word {
-	[_learnedWords addObject:[[word copy] autorelease]];
+	if (word == nil || [word length] == 0)
+		return;
+	NSString *normalized = [[word lowercaseString] copy];
+	[_learnedWords addObject:normalized];
+	NSSpellEngine *engine = [[self class] _currentSpellEngine];
+	[engine didLearnWord:normalized inLanguage:[self currentLanguage]];
+	[normalized release];
 }
 
 -(NSArray *)userQuotesArrayForLanguage:(NSString *)language {

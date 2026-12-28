@@ -182,6 +182,12 @@ if [ -f "$SYSROOT_DIR/usr/lib/swift/libswift_StringProcessing.dylib" ]; then
 fi
 sh "$ROOT/tools/fleet/verify-bin.sh" "$ARCH" "$@"
 
+THEME_CAR="$SYSROOT_DIR/System/Library/CoreServices/SystemAppearance.bundle/Contents/Resources/HarmonyTheme.car"
+if [ ! -s "$THEME_CAR" ]; then
+    echo "FAIL: HarmonyTheme.car missing or empty in $SYSROOT_DIR ($THEME_CAR)" >&2
+    exit 1
+fi
+
 # Verify SDK arch purity: arm64 SDK must never contain x86_64-only Mach-O binaries
 # (and dedicated amd64/x86_64 SDKs must never contain arm64-only binaries).
 scan_sdk_wrong_arch() {

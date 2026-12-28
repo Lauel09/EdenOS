@@ -107,7 +107,7 @@ static const char kEdenNSMenuItemAXValueKey = 0;
    _mnemonic=@"";
    _mnemonicLocation=0;
    _submenu=nil;
-   _tag=-1;
+   _tag=0;
    _indentationLevel = 0;
    _enabled=YES;
    _hidden=NO;
@@ -263,7 +263,7 @@ static const char kEdenNSMenuItemAXValueKey = 0;
    return _mnemonic;
 }
 
--(unsigned)mnemonicLocation {
+-(NSUInteger)mnemonicLocation {
    return _mnemonicLocation;
 }
 
@@ -397,7 +397,7 @@ static const char kEdenNSMenuItemAXValueKey = 0;
    _mnemonic=mnemonic;
 }
 
--(void)setMnemonicLocation:(unsigned)location {
+-(void)setMnemonicLocation:(NSUInteger)location {
    _mnemonicLocation=location;
 }
 

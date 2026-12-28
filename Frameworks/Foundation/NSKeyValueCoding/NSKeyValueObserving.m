@@ -36,10 +36,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import "NSKeyObserver.h"
 
 NSString *const NSKeyValueChangeKindKey=@"kind"; // do not change value
-NSString *const NSKeyValueChangeNewKey=@"NSKeyValueChangeNewKey";
-NSString *const NSKeyValueChangeOldKey=@"NSKeyValueChangeOldKey";
-NSString *const NSKeyValueChangeIndexesKey=@"NSKeyValueChangeIndexesKey";
-NSString *const NSKeyValueChangeNotificationIsPriorKey=@"NSKeyValueChangeNotificationIsPriorKey";
+NSString *const NSKeyValueChangeNewKey=@"new";
+NSString *const NSKeyValueChangeOldKey=@"old";
+NSString *const NSKeyValueChangeIndexesKey=@"indexes";
+NSString *const NSKeyValueChangeNotificationIsPriorKey=@"notificationIsPrior";
 
 NSString *const _KVO_DependentKeysTriggeringChangeNotification=@"_KVO_DependentKeysTriggeringChangeNotification";
 NSString *const _KVO_KeyPathsForValuesAffectingValueForKey=@"_KVO_KeyPathsForValuesAffectingValueForKey";

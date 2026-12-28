@@ -9,13 +9,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSExpression;
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSComparisonPredicateModifier) {
     NSDirectPredicateModifier,
     NSAllPredicateModifier,
     NSAnyPredicateModifier
-} NSComparisonPredicateModifier;
+};
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSPredicateOperatorType) {
     NSLessThanPredicateOperatorType,
     NSLessThanOrEqualToPredicateOperatorType,
     NSGreaterThanPredicateOperatorType,
@@ -30,7 +30,7 @@ typedef enum {
     NSCustomSelectorPredicateOperatorType,
     NSContainsPredicateOperatorType = 99,
     NSBetweenPredicateOperatorType = 100
-} NSPredicateOperatorType;
+};
 
 enum {
     NSCaseInsensitivePredicateOption = 0x01,

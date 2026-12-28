@@ -8,6 +8,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSWorkspace.h>
 #import <AppKit/NSImage.h>
 #import <AppKit/NSBitmapImageRep.h>
+#import <AppKit/NSBezierPath.h>
+#import <AppKit/NSColor.h>
+#import <AppKit/NSGradient.h>
+#import <AppKit/NSFont.h>
+#import <AppKit/NSAttributedString.h>
+#import <AppKit/NSStringDrawing.h>
 #import <AppKit/NSRaise.h>
 #include <dlfcn.h>
 #include <limits.h>
@@ -31,7 +37,7 @@ NSString * const NSWorkspaceActiveSpaceDidChangeNotification=@"NSWorkspaceActive
 NSString * const NSWorkspaceSessionDidBecomeActiveNotification=@"NSWorkspaceSessionDidBecomeActiveNotification";
 NSString * const NSWorkspaceSessionDidResignActiveNotification=@"NSWorkspaceSessionDidResignActiveNotification";
 
-NSString * const NSWorkspaceRecycleOperation=@"NSWorkspaceRecycleOperation";
+NSString * const NSWorkspaceRecycleOperation=@"recycle";
 
 NSWorkspaceLaunchConfigurationKey const NSWorkspaceLaunchConfigurationArguments = @"NSWorkspaceLaunchConfigurationArguments";
 
@@ -129,8 +135,21 @@ NSWorkspaceLaunchConfigurationKey const NSWorkspaceLaunchConfigurationArguments 
 }
 
 -(NSImage *)iconForFile:(NSString *)path {
-   NSInvalidAbstractInvocation();
-   return 0;
+   if (path == nil || [path length] == 0) {
+      return [self iconForFileType:nil];
+   }
+   BOOL isDir = NO;
+   BOOL exists = [[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&isDir];
+   if (exists && isDir) {
+      return [self iconForFileType:@"public.folder"];
+   }
+   if (exists && [[NSFileManager defaultManager] isExecutableFileAtPath:path]) {
+      os_unfair_lock_lock(&g_workspace_icon_lock);
+      NSImage *copy = [[_edenExecutableIconLocked() copy] autorelease];
+      os_unfair_lock_unlock(&g_workspace_icon_lock);
+      return copy;
+   }
+   return [self iconForFileType:[path pathExtension]];
 }
 
 -(NSImage *)iconForFiles:(NSArray *)array {
@@ -201,6 +220,72 @@ static NSImage *_edenMakeSynthesizedDocumentIcon(void) {
    NSImage *img = [[[NSImage alloc] initWithSize:NSMakeSize(32.0, 32.0)] autorelease];
    [img addRepresentation:rep];
    return img;
+}
+
+static NSImage *g_workspace_exec_icon = nil;
+
+static NSImage *_edenMakeExecutableIcon(void) {
+   const NSInteger px = 64;
+   NSBitmapImageRep *rep = [[[NSBitmapImageRep alloc]
+       initWithBitmapDataPlanes:NULL
+                     pixelsWide:px
+                     pixelsHigh:px
+                  bitsPerSample:8
+                samplesPerPixel:4
+                       hasAlpha:YES
+                       isPlanar:NO
+                 colorSpaceName:NSDeviceRGBColorSpace
+                    bytesPerRow:px * 4
+                   bitsPerPixel:32] autorelease];
+   if (rep == nil) {
+      return nil;
+   }
+   NSGraphicsContext *ctx = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
+   if (ctx == nil) {
+      return nil;
+   }
+   [NSGraphicsContext saveGraphicsState];
+   [NSGraphicsContext setCurrentContext:ctx];
+   CGContextRef cg = [ctx graphicsPort];
+   CGContextScaleCTM(cg, 2.0, 2.0);
+   CGContextClearRect(cg, CGRectMake(0.0, 0.0, 32.0, 32.0));
+   NSRect outer = NSMakeRect(2.0, 4.25, 27.75, 24.25);
+   NSBezierPath *outerPath = [NSBezierPath bezierPathWithRoundedRect:outer xRadius:2.5 yRadius:2.5];
+   NSGradient *borderGradient = [[[NSGradient alloc]
+       initWithStartingColor:[NSColor colorWithCalibratedRed:210.0 / 255.0
+                                                       green:231.0 / 255.0
+                                                        blue:238.0 / 255.0
+                                                       alpha:1.0]
+                 endingColor:[NSColor colorWithCalibratedRed:117.0 / 255.0
+                                                       green:117.0 / 255.0
+                                                        blue:116.0 / 255.0
+                                                       alpha:1.0]] autorelease];
+   [borderGradient drawInBezierPath:outerPath angle:-90.0];
+   NSBezierPath *innerPath =
+       [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(outer, 0.5, 0.5) xRadius:2.0 yRadius:2.0];
+   [[NSColor colorWithCalibratedWhite:0.055 alpha:1.0] setFill];
+   [innerPath fill];
+   [[NSColor colorWithCalibratedWhite:0.15 alpha:1.0] setFill];
+   NSRectFill(NSInsetRect(outer, 2.25, 2.25));
+   NSFont *font = [NSFont systemFontOfSize:4.2];
+   if (font == nil) font = [NSFont boldSystemFontOfSize:4.2];
+   NSDictionary *attributes = [NSDictionary dictionaryWithObjectsAndKeys:
+       font, NSFontAttributeName,
+       [NSColor colorWithCalibratedRed:0.30 green:0.96 blue:0.41 alpha:1.0],
+       NSForegroundColorAttributeName,
+       nil];
+   [@"exec" drawAtPoint:NSMakePoint(6.0, 21.15) withAttributes:attributes];
+   [NSGraphicsContext restoreGraphicsState];
+   [rep setSize:NSMakeSize(32.0, 32.0)];
+   NSImage *image = [[[NSImage alloc] initWithSize:NSMakeSize(32.0, 32.0)] autorelease];
+   [image addRepresentation:rep];
+   return [image retain];
+}
+static NSImage *_edenExecutableIconLocked(void) {
+   if (g_workspace_exec_icon == nil) {
+      g_workspace_exec_icon = _edenMakeExecutableIcon();
+   }
+   return g_workspace_exec_icon;
 }
 
 static NSImage *_edenGenericDocumentIconLocked(void) {
@@ -298,6 +383,14 @@ static NSString *_edenSymbolForNormalizedFileType(NSString *norm) {
    }
 
    os_unfair_lock_lock(&g_workspace_icon_lock);
+   if (norm != nil &&
+       ([norm isEqualToString:@"public.unix-executable"] ||
+        [norm isEqualToString:@"public.executable"] ||
+        [norm isEqualToString:@"public.shell-script"])) {
+      NSImage *execCopy = [[_edenExecutableIconLocked() copy] autorelease];
+      os_unfair_lock_unlock(&g_workspace_icon_lock);
+      return execCopy;
+   }
    if (norm == nil || [norm length] == 0) {
       NSImage *genericCopy = [[_edenGenericDocumentIconLocked() copy] autorelease];
       os_unfair_lock_unlock(&g_workspace_icon_lock);
@@ -401,7 +494,7 @@ static NSString *_edenSymbolForNormalizedFileType(NSString *norm) {
    NSInvalidAbstractInvocation();
 }
 
--(BOOL)performFileOperation:(NSString *)operation source:(NSString *)source destination:(NSString *)destination files:(NSArray *)files tag:(int *)tag {
+-(BOOL)performFileOperation:(NSString *)operation source:(NSString *)source destination:(NSString *)destination files:(NSArray *)files tag:(NSInteger *)tag {
    NSInvalidAbstractInvocation();
    return 0;
 }
@@ -874,7 +967,7 @@ static void _edenPostReopenNotification(pid_t pid) {
    NSInvalidAbstractInvocation();
 }
 
--(int)extendPowerOffBy:(int)milliseconds {
+-(NSInteger)extendPowerOffBy:(NSInteger)milliseconds {
    NSInvalidAbstractInvocation();
    return 0;
 }

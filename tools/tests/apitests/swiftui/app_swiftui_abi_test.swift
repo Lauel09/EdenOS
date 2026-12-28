@@ -1383,6 +1383,7 @@ struct AppSwiftUIABITest {
               isTextSelectabilityType(EnabledTextSelectability.self) &&
               isTextSelectabilityType(DisabledTextSelectability.self) &&
               dlsym(rtldDefault, "$s7SwiftUI9LazyStateVMn") != nil &&
+              dlsym(rtldDefault, "$s7SwiftUI9LazyStateV7StorageO5valueyAEyx_GxcAGmlFWC") != nil &&
               dlsym(rtldDefault, "$s7SwiftUI16TagValueTraitKeyVMn") != nil &&
               checkIsView(stateFocusView))
 

@@ -147,8 +147,12 @@ static const char kEdenNSMenuIdentifierKey = 0;
 -(void)_setItemArray:itemArray {
 	if(_itemArray!=itemArray)
 	{
+		NSMutableArray *copy = [[NSMutableArray alloc] initWithArray:(itemArray ? itemArray : [NSArray array])];
+		for (NSMenuItem *item in copy) {
+			[item performSelector:@selector(_setMenu:) withObject:self];
+		}
 		[_itemArray release];
-		_itemArray=[itemArray retain];
+		_itemArray=copy;
 	}
 }
 
