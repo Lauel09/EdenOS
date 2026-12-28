@@ -3400,9 +3400,26 @@ static void composite_single_rect_locked(uint8_t *base, size_t bpr, struct ca_cl
             wins[i].backdrop_material, wins[i].menubar_extra, wins[i].level, wins[i].w, wins[i].h,
             g_disp.width, g_disp.height, desk ? desk->theme_family : SL_HARMONY_THEME_MODERN,
             g_disp.backing_scale);
+        /* Only the surface rectangle actually blitted is opaque.  During a
+         * live resize with a stale client surface, the fixed-edge no-stretch
+         * blit can cover just part of the server window frame; treating the
+         * uncovered gap as occluded left stale window borders and software
+         * pointer pixels there (#413).  Clamp occlusion to the blitted rect. */
+        int32_t op_x = wins[i].x, op_y = wins[i].y, op_w = wins[i].w, op_h = wins[i].h;
+        if (wins[i].surface != NULL) {
+            int32_t sw = (int32_t)IOSurfaceGetWidth(wins[i].surface);
+            int32_t sh = (int32_t)IOSurfaceGetHeight(wins[i].surface);
+            ca_window_surface_occluder_rect(
+                wins[i].x, wins[i].y, wins[i].w, wins[i].h, wins[i].titled, wins[i].title,
+                g_disp.backing_scale, wins[i].resize_blit, wins[i].resize_part,
+                wins[i].resize_scale_num_w, wins[i].resize_scale_den_w, wins[i].resize_scale_num_h,
+                wins[i].resize_scale_den_h, sw, sh, &op_x, &op_y, &op_w, &op_h);
+            if (op_w <= 0 || op_h <= 0)
+                continue;
+        }
         ca_dirty_rect_t safe_occ;
-        if (!ca_window_safe_opaque_rect(wins[i].x, wins[i].y, wins[i].w, wins[i].h, wins[i].opaque,
-                                        has_backdrop, wins[i].alpha, wins[i].menubar_extra, 1, cr,
+        if (!ca_window_safe_opaque_rect(op_x, op_y, op_w, op_h, wins[i].opaque, has_backdrop,
+                                        wins[i].alpha, wins[i].menubar_extra, 1, cr,
                                         wins[i].titled ? 0 : 1, 1, &safe_occ))
             continue;
         int32_t ix0 = (dirty.x0 > safe_occ.x0) ? dirty.x0 : safe_occ.x0;
