@@ -442,6 +442,8 @@ const char *dock_harmony_icon_id(const char *name, const char *bundle_id) {
         return "pulse";
     if (strcasestr(n, "Disk"))
         return "disk-utility";
+    if (strcasestr(n, "System Information") || strcasestr(b, "systeminformation"))
+        return "system-information";
     if (strcasestr(n, "Installer"))
         return "installer";
     return NULL;

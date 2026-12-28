@@ -1,0 +1,651 @@
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
+ */
+
+#import "SIMainWindowController.h"
+#import "SIIconFactory.h"
+#import "SILayoutMetrics.h"
+
+#pragma mark - SISidebarRowView
+
+@interface SISidebarRowView : NSTableRowView
+@end
+
+@implementation SISidebarRowView
+
+- (void)drawBackgroundInRect:(NSRect)dirtyRect {
+    BOOL dark = SIIsDarkAppearance(self);
+    [SIPaneBackgroundColor(dark) setFill];
+    NSRectFill(dirtyRect);
+}
+
+- (void)drawSelectionInRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    if (![self isSelected] ||
+        [self selectionHighlightStyle] == NSTableViewSelectionHighlightStyleNone) {
+        return;
+    }
+    BOOL dark = SIIsDarkAppearance(self);
+    BOOL active = [self isEmphasized];
+    [SISidebarSelectedFillColor(dark, active) setFill];
+    NSRectFill([self bounds]);
+}
+
+@end
+
+#pragma mark - SISidebarCellView
+
+@interface SISidebarCellView : NSTableCellView
+@end
+
+@implementation SISidebarCellView
+
+- (void)setBackgroundStyle:(NSBackgroundStyle)backgroundStyle {
+    [super setBackgroundStyle:backgroundStyle];
+    [self updateTextColor];
+}
+
+- (void)viewDidChangeEffectiveAppearance {
+    [super viewDidChangeEffectiveAppearance];
+    [self updateTextColor];
+}
+
+- (void)updateTextColor {
+    BOOL dark = SIIsDarkAppearance(self);
+    BOOL emphasized = ([self backgroundStyle] == NSBackgroundStyleEmphasized);
+    NSTableRowView *rowView = nil;
+    NSView *sv = [self superview];
+    if ([sv isKindOfClass:[NSTableRowView class]]) {
+        rowView = (NSTableRowView *)sv;
+    }
+    BOOL selected = rowView ? [rowView isSelected] : emphasized;
+    BOOL active = rowView ? [rowView isEmphasized] : emphasized;
+    [[self textField] setTextColor:SISidebarTextColor(dark, selected, active)];
+}
+
+@end
+
+#pragma mark - SIBottomBarView
+
+@interface SIBottomBarView : NSView
+@property (nonatomic, copy) NSString *computerName;
+@property (nonatomic, copy) NSString *sectionTitle;
+@property (nonatomic, assign) BOOL isPortable;
+@end
+
+@implementation SIBottomBarView
+
+- (BOOL)isFlipped {
+    return YES;
+}
+
+- (void)setComputerName:(NSString *)computerName {
+    _computerName = [computerName copy];
+    [self setNeedsDisplay:YES];
+}
+
+- (void)setSectionTitle:(NSString *)sectionTitle {
+    _sectionTitle = [sectionTitle copy];
+    [self setNeedsDisplay:YES];
+}
+
+- (void)setIsPortable:(BOOL)isPortable {
+    _isPortable = isPortable;
+    [self setNeedsDisplay:YES];
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    BOOL dark = SIIsDarkAppearance(self);
+    NSRect bounds = [self bounds];
+
+    [SIDividerColor(dark) setFill];
+    NSRectFill(NSMakeRect(0.0, 0.0, bounds.size.width, kSIBottomBarBorderHeight));
+
+    NSRect bodyRect = NSMakeRect(0.0, kSIBottomBarBorderHeight, bounds.size.width,
+                                 MAX(0.0, bounds.size.height - kSIBottomBarBorderHeight));
+    [SIBottomBarFillColor(dark) setFill];
+    NSRectFill(bodyRect);
+
+    CGFloat iconY = kSIBottomBarBorderHeight +
+                    floor((kSIBottomBarContentHeight - kSIBottomBarIconHeight) * 0.5);
+    NSRect iconRect =
+        NSMakeRect(kSIBottomBarIconX, iconY, kSIBottomBarIconWidth, kSIBottomBarIconHeight);
+    [SIIconFactory drawComputerIconInRect:iconRect portable:self.isPortable dark:dark];
+
+    NSString *comp = self.computerName.length > 0 ? self.computerName : @"localhost";
+    NSString *sec = self.sectionTitle.length > 0 ? self.sectionTitle : @"Hardware";
+    NSString *crumb = [NSString stringWithFormat:@"%@ \u203A %@", comp, sec];
+
+    NSFont *font = [NSFont systemFontOfSize:kSIBottomBarFontSize weight:NSFontWeightRegular];
+    NSMutableParagraphStyle *pStyle = [[NSMutableParagraphStyle alloc] init];
+    [pStyle setLineBreakMode:NSLineBreakByTruncatingTail];
+    NSDictionary *attrs = @{
+        NSFontAttributeName : font,
+        NSForegroundColorAttributeName : SIBottomBarTextColor(dark),
+        NSParagraphStyleAttributeName : pStyle,
+    };
+    NSSize ts = [crumb sizeWithAttributes:attrs];
+    CGFloat textY = kSIBottomBarBorderHeight +
+                    floor(((kSIBottomBarContentHeight - ts.height) * 0.5) * 2.0) / 2.0;
+    NSRect textRect =
+        NSMakeRect(kSIBottomBarLabelX, textY,
+                   MAX(0.0, bounds.size.width - kSIBottomBarLabelX - 10.0), ts.height + 1.0);
+    [crumb drawInRect:textRect withAttributes:attrs];
+}
+
+@end
+
+#pragma mark - SISplitView
+
+@interface SISplitView : NSSplitView
+@end
+
+@implementation SISplitView
+
+- (CGFloat)dividerThickness {
+    return kSIDividerThickness;
+}
+
+- (void)drawDividerInRect:(NSRect)rect {
+    BOOL dark = SIIsDarkAppearance(self);
+    [SIDividerColor(dark) setFill];
+    NSRectFill(rect);
+}
+
+@end
+
+#pragma mark - SIMainWindowController
+
+@interface SIMainWindowController () {
+    SIHardwareModel *_model;
+    SISplitView *_splitView;
+    NSScrollView *_sidebarScrollView;
+    NSOutlineView *_outlineView;
+    NSScrollView *_detailScrollView;
+    NSTextView *_detailTextView;
+    SIBottomBarView *_bottomBar;
+    BOOL _suppressSelectionChange;
+}
+@end
+
+@implementation SIMainWindowController
+
+- (instancetype)initWithModel:(SIHardwareModel *)model {
+    NSRect contentRect =
+        NSMakeRect(120.0, 140.0, kSIWindowDefaultWidth, kSIWindowDefaultContentHeight);
+    NSWindowStyleMask style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+                              NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
+    NSWindow *win = [[NSWindow alloc] initWithContentRect:contentRect
+                                                styleMask:style
+                                                  backing:NSBackingStoreBuffered
+                                                    defer:NO];
+    NSString *winTitle = model.hardwareOverview.modelName.length > 0
+                             ? model.hardwareOverview.modelName
+                             : @"System Information";
+    [win setTitle:winTitle];
+    [win setMinSize:NSMakeSize(kSIWindowMinWidth, kSIWindowMinHeight)];
+    [win setReleasedWhenClosed:NO];
+    [win center];
+
+    self = [super initWithWindow:win];
+    if (self) {
+        _model = model;
+        [win setDelegate:self];
+        [self buildContentHierarchyForWindow:win];
+        [self reloadSidebarPreservingIdentifier:@"hardware"];
+        SISidebarNode *initial = [self selectedNode] ?: _model.rootGroups.firstObject;
+        [self renderDetailForNode:initial];
+        [win setInitialFirstResponder:_outlineView];
+        [win makeFirstResponder:_outlineView];
+    }
+    return self;
+}
+
+- (void)buildContentHierarchyForWindow:(NSWindow *)window {
+    NSView *root = [window contentView];
+    NSRect bounds = [root bounds];
+    BOOL dark = SIIsDarkAppearance(root);
+
+    _bottomBar = [[SIBottomBarView alloc]
+        initWithFrame:NSMakeRect(0.0, 0.0, bounds.size.width, kSIBottomBarTotalHeight)];
+    [_bottomBar setAutoresizingMask:NSViewWidthSizable | NSViewMaxYMargin];
+    [_bottomBar setComputerName:_model.hardwareOverview.computerName];
+    [_bottomBar setSectionTitle:@"Hardware"];
+    [_bottomBar setIsPortable:_model.hardwareOverview.isPortable];
+    [root addSubview:_bottomBar];
+
+    CGFloat splitH = MAX(0.0, bounds.size.height - kSIBottomBarTotalHeight);
+    _splitView = [[SISplitView alloc]
+        initWithFrame:NSMakeRect(0.0, kSIBottomBarTotalHeight, bounds.size.width, splitH)];
+    [_splitView setVertical:YES];
+    [_splitView setDividerStyle:NSSplitViewDividerStyleThin];
+    [_splitView setDelegate:self];
+    [_splitView setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
+
+    NSRect sbFrame = NSMakeRect(0.0, 0.0, kSISidebarDefaultWidth, splitH);
+    _sidebarScrollView = [[NSScrollView alloc] initWithFrame:sbFrame];
+    [_sidebarScrollView setBorderType:NSNoBorder];
+    [_sidebarScrollView setScrollerStyle:NSScrollerStyleOverlay];
+    [_sidebarScrollView setHasVerticalScroller:NO];
+    [_sidebarScrollView setHasHorizontalScroller:NO];
+    [_sidebarScrollView setAutohidesScrollers:YES];
+    [_sidebarScrollView setDrawsBackground:YES];
+    [_sidebarScrollView setBackgroundColor:SIPaneBackgroundColor(dark)];
+
+    _outlineView = [[NSOutlineView alloc] initWithFrame:[_sidebarScrollView bounds]];
+    [_outlineView setHeaderView:nil];
+    [_outlineView setStyle:NSTableViewStylePlain];
+    [_outlineView setSelectionHighlightStyle:NSTableViewSelectionHighlightStyleRegular];
+    [_outlineView setRowHeight:kSISidebarRowHeight];
+    [_outlineView setIntercellSpacing:NSMakeSize(0.0, 0.0)];
+    [_outlineView setIndentationPerLevel:(kSISidebarChildLabelX - kSISidebarGroupLabelX)];
+    [_outlineView setIndentationMarkerFollowsCell:YES];
+    [_outlineView setFloatsGroupRows:NO];
+    [_outlineView setAllowsMultipleSelection:NO];
+    [_outlineView setAllowsEmptySelection:NO];
+    [_outlineView setBackgroundColor:SIPaneBackgroundColor(dark)];
+
+    NSTableColumn *col = [[NSTableColumn alloc] initWithIdentifier:@"SISidebarColumn"];
+    [col setWidth:kSISidebarDefaultWidth];
+    [col setMinWidth:80.0];
+    [col setEditable:NO];
+    [_outlineView addTableColumn:col];
+    [_outlineView setOutlineTableColumn:col];
+    [_outlineView setColumnAutoresizingStyle:NSTableViewUniformColumnAutoresizingStyle];
+    [_outlineView setDataSource:self];
+    [_outlineView setDelegate:self];
+    [_sidebarScrollView setDocumentView:_outlineView];
+
+    CGFloat detailW =
+        MAX(kSIDetailMinWidth, bounds.size.width - kSISidebarDefaultWidth - kSIDividerThickness);
+    NSRect detailFrame = NSMakeRect(0.0, 0.0, detailW, splitH);
+    _detailScrollView = [[NSScrollView alloc] initWithFrame:detailFrame];
+    [_detailScrollView setBorderType:NSNoBorder];
+    [_detailScrollView setHasVerticalScroller:YES];
+    [_detailScrollView setHasHorizontalScroller:NO];
+    [_detailScrollView setAutohidesScrollers:YES];
+    [_detailScrollView setDrawsBackground:YES];
+    [_detailScrollView setBackgroundColor:SIPaneBackgroundColor(dark)];
+
+    NSSize detailContentSize = [_detailScrollView contentSize];
+    _detailTextView = [[NSTextView alloc]
+        initWithFrame:NSMakeRect(0.0, 0.0, detailContentSize.width, detailContentSize.height)];
+    [_detailTextView setMinSize:NSMakeSize(0.0, detailContentSize.height)];
+    [_detailTextView setMaxSize:NSMakeSize(FLT_MAX, FLT_MAX)];
+    [_detailTextView setVerticallyResizable:YES];
+    [_detailTextView setHorizontallyResizable:NO];
+    [_detailTextView setAutoresizingMask:NSViewWidthSizable];
+    [_detailTextView setEditable:NO];
+    [_detailTextView setSelectable:YES];
+    [_detailTextView setRichText:YES];
+    [_detailTextView setDrawsBackground:YES];
+    [_detailTextView setBackgroundColor:SIPaneBackgroundColor(dark)];
+    [_detailTextView setTextContainerInset:NSMakeSize(kSIDetailHeadingX, kSIDetailTopPadding)];
+    [[_detailTextView textContainer] setLineFragmentPadding:0.0];
+    [[_detailTextView textContainer]
+        setContainerSize:NSMakeSize(MAX(80.0, detailContentSize.width - (kSIDetailHeadingX * 2.0)),
+                                    FLT_MAX)];
+    [[_detailTextView textContainer] setWidthTracksTextView:YES];
+    [_detailScrollView setDocumentView:_detailTextView];
+
+    [_splitView addSubview:_sidebarScrollView];
+    [_splitView addSubview:_detailScrollView];
+    [_splitView adjustSubviews];
+    [_splitView setPosition:kSISidebarDefaultWidth ofDividerAtIndex:0];
+
+    [root addSubview:_splitView];
+    [[self window] setInitialFirstResponder:_outlineView];
+    [[self window] makeFirstResponder:_outlineView];
+}
+
+- (void)reloadSidebarPreservingIdentifier:(NSString *)preferredId {
+    _suppressSelectionChange = YES;
+    [_outlineView reloadData];
+    for (SISidebarNode *group in _model.rootGroups) {
+        [_outlineView expandItem:group expandChildren:NO];
+    }
+    NSInteger targetRow = 0;
+    if (preferredId.length > 0) {
+        NSInteger count = [_outlineView numberOfRows];
+        for (NSInteger r = 0; r < count; r++) {
+            id item = [_outlineView itemAtRow:r];
+            if ([item isKindOfClass:[SISidebarNode class]] &&
+                [[(SISidebarNode *)item identifier] isEqualToString:preferredId]) {
+                targetRow = r;
+                break;
+            }
+        }
+    }
+    if ([_outlineView numberOfRows] > 0) {
+        [_outlineView selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)targetRow]
+                  byExtendingSelection:NO];
+    }
+    _suppressSelectionChange = NO;
+}
+
+#pragma mark - Rendering Detail Pane
+
+- (void)renderDetailForNode:(SISidebarNode *)node {
+    BOOL dark = SIIsDarkAppearance(_detailTextView);
+    NSColor *textColor = SIDetailTextColor(dark);
+    [_detailTextView setBackgroundColor:SIPaneBackgroundColor(dark)];
+    [_detailScrollView setBackgroundColor:SIPaneBackgroundColor(dark)];
+
+    NSArray<SIDetailSection *> *sections = [_model detailSectionsForNode:node];
+    NSMutableAttributedString *doc = [[NSMutableAttributedString alloc] init];
+
+    NSFont *headingFont = [NSFont boldSystemFontOfSize:kSIDetailHeadingFontSize];
+    NSFont *bodyFont = [NSFont systemFontOfSize:kSIDetailBodyFontSize weight:NSFontWeightRegular];
+
+    CGFloat labelIndent = kSIDetailLabelX - kSIDetailHeadingX;
+    CGFloat valueTabX = kSIDetailValueX - kSIDetailHeadingX;
+
+    NSMutableParagraphStyle *headingStyle = [[NSMutableParagraphStyle alloc] init];
+    [headingStyle setFirstLineHeadIndent:0.0];
+    [headingStyle setHeadIndent:0.0];
+    [headingStyle setMinimumLineHeight:kSIDetailLineHeight];
+    [headingStyle setMaximumLineHeight:kSIDetailLineHeight];
+    [headingStyle setParagraphSpacing:kSIDetailHeadingAfterSpacing];
+
+    NSTextTab *valueTab = [[NSTextTab alloc] initWithTextAlignment:NSTextAlignmentLeft
+                                                          location:valueTabX
+                                                           options:@{}];
+    NSMutableParagraphStyle *rowStyle = [[NSMutableParagraphStyle alloc] init];
+    [rowStyle setFirstLineHeadIndent:labelIndent];
+    [rowStyle setHeadIndent:valueTabX];
+    [rowStyle setTabStops:@[ valueTab ]];
+    [rowStyle setMinimumLineHeight:kSIDetailLineHeight];
+    [rowStyle setMaximumLineHeight:kSIDetailLineHeight];
+    [rowStyle setParagraphSpacing:0.0];
+
+    NSMutableParagraphStyle *emptyStyle = [[NSMutableParagraphStyle alloc] init];
+    [emptyStyle setFirstLineHeadIndent:labelIndent];
+    [emptyStyle setHeadIndent:labelIndent];
+    [emptyStyle setMinimumLineHeight:kSIDetailLineHeight + 2.0];
+
+    NSDictionary *headingAttrs = @{
+        NSFontAttributeName : headingFont,
+        NSForegroundColorAttributeName : textColor,
+        NSParagraphStyleAttributeName : headingStyle,
+    };
+    NSDictionary *rowAttrs = @{
+        NSFontAttributeName : bodyFont,
+        NSForegroundColorAttributeName : textColor,
+        NSParagraphStyleAttributeName : rowStyle,
+    };
+    NSDictionary *emptyAttrs = @{
+        NSFontAttributeName : bodyFont,
+        NSForegroundColorAttributeName : textColor,
+        NSParagraphStyleAttributeName : emptyStyle,
+    };
+
+    for (NSUInteger sIdx = 0; sIdx < sections.count; sIdx++) {
+        SIDetailSection *sec = sections[sIdx];
+        if (sIdx > 0) {
+            /* Terminate previous section and insert one blank separator line */
+            [doc appendAttributedString:[[NSAttributedString alloc] initWithString:@"\n\n"
+                                                                        attributes:rowAttrs]];
+        }
+        if (sec.heading.length > 0) {
+            NSString *hLine = [NSString stringWithFormat:@"%@\n", sec.heading];
+            [doc appendAttributedString:[[NSAttributedString alloc] initWithString:hLine
+                                                                        attributes:headingAttrs]];
+            /* Blank line below heading matching Catalina reference (13 pt vertical gap) */
+            [doc appendAttributedString:[[NSAttributedString alloc] initWithString:@"\n"
+                                                                        attributes:rowAttrs]];
+        }
+        if (sec.emptyMessage.length > 0 && sec.fields.count == 0) {
+            [doc appendAttributedString:[[NSAttributedString alloc] initWithString:sec.emptyMessage
+                                                                        attributes:emptyAttrs]];
+            continue;
+        }
+        NSTextTab *labelTab = [[NSTextTab alloc] initWithTextAlignment:NSTextAlignmentLeft
+                                                              location:labelIndent
+                                                               options:@{}];
+        NSMutableParagraphStyle *tabRowStyle = [rowStyle mutableCopy];
+        [tabRowStyle setTabStops:@[ labelTab, valueTab ]];
+        NSDictionary *tabRowAttrs = @{
+            NSFontAttributeName : bodyFont,
+            NSForegroundColorAttributeName : textColor,
+            NSParagraphStyleAttributeName : tabRowStyle,
+        };
+        for (NSUInteger fIdx = 0; fIdx < sec.fields.count; fIdx++) {
+            SIFieldPair *pair = sec.fields[fIdx];
+            NSString *line = (fIdx + 1 < sec.fields.count)
+                                 ? [NSString stringWithFormat:@"\t%@\t%@\n", pair.label, pair.value]
+                                 : [NSString stringWithFormat:@"\t%@\t%@", pair.label, pair.value];
+            [doc appendAttributedString:[[NSAttributedString alloc] initWithString:line
+                                                                        attributes:tabRowAttrs]];
+        }
+    }
+
+    [[_detailTextView textStorage] setAttributedString:doc];
+    [_detailTextView scrollRangeToVisible:NSMakeRange(0, 0)];
+
+    [_bottomBar setComputerName:_model.hardwareOverview.computerName];
+    [_bottomBar setSectionTitle:node.title ?: @"Hardware"];
+    [_bottomBar setIsPortable:_model.hardwareOverview.isPortable];
+}
+
+#pragma mark - Public Actions & Introspection
+
+- (void)refreshInformation {
+    NSString *selId = [self selectedNode].identifier ?: @"hardware";
+    [_model refresh];
+    NSString *winTitle = _model.hardwareOverview.modelName.length > 0
+                             ? _model.hardwareOverview.modelName
+                             : @"System Information";
+    [[self window] setTitle:winTitle];
+    [self reloadSidebarPreservingIdentifier:selId];
+    SISidebarNode *selNode = [self selectedNode] ?: _model.rootGroups.firstObject;
+    [self renderDetailForNode:selNode];
+}
+
+- (void)refreshAppearance {
+    BOOL dark = SIIsDarkAppearance([[self window] contentView]);
+    [_sidebarScrollView setBackgroundColor:SIPaneBackgroundColor(dark)];
+    [_outlineView setBackgroundColor:SIPaneBackgroundColor(dark)];
+    [_detailScrollView setBackgroundColor:SIPaneBackgroundColor(dark)];
+    [_outlineView reloadData];
+    for (SISidebarNode *group in _model.rootGroups) {
+        [_outlineView expandItem:group expandChildren:NO];
+    }
+    [_splitView setNeedsDisplay:YES];
+    [_bottomBar setNeedsDisplay:YES];
+    SISidebarNode *selNode = [self selectedNode] ?: _model.rootGroups.firstObject;
+    if (selNode) {
+        [self selectNodeWithIdentifier:selNode.identifier];
+    }
+    [self renderDetailForNode:selNode];
+}
+
+- (void)selectNodeWithIdentifier:(NSString *)identifier {
+    if (identifier.length == 0) {
+        return;
+    }
+    for (SISidebarNode *group in _model.rootGroups) {
+        for (SISidebarNode *child in group.children) {
+            if ([child.identifier isEqualToString:identifier]) {
+                if (![_outlineView isItemExpanded:group]) {
+                    [_outlineView expandItem:group expandChildren:NO];
+                }
+                break;
+            }
+        }
+    }
+    NSInteger count = [_outlineView numberOfRows];
+    for (NSInteger r = 0; r < count; r++) {
+        id item = [_outlineView itemAtRow:r];
+        if ([item isKindOfClass:[SISidebarNode class]] &&
+            [[(SISidebarNode *)item identifier] isEqualToString:identifier]) {
+            [_outlineView selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)r]
+                      byExtendingSelection:NO];
+            [_outlineView scrollRowToVisible:r];
+            [self renderDetailForNode:(SISidebarNode *)item];
+            break;
+        }
+    }
+}
+
+- (SISidebarNode *)selectedNode {
+    NSInteger row = [_outlineView selectedRow];
+    if (row >= 0 && row < [_outlineView numberOfRows]) {
+        id item = [_outlineView itemAtRow:row];
+        if ([item isKindOfClass:[SISidebarNode class]]) {
+            return (SISidebarNode *)item;
+        }
+    }
+    return nil;
+}
+
+- (NSString *)renderedDetailPlainText {
+    return [[_detailTextView string] copy] ?: @"";
+}
+
+#pragma mark - NSOutlineViewDataSource
+
+- (NSInteger)outlineView:(NSOutlineView *)outlineView numberOfChildrenOfItem:(id)item {
+    (void)outlineView;
+    if (item == nil) {
+        return (NSInteger)_model.rootGroups.count;
+    }
+    if ([item isKindOfClass:[SISidebarNode class]]) {
+        return (NSInteger)[(SISidebarNode *)item children].count;
+    }
+    return 0;
+}
+
+- (id)outlineView:(NSOutlineView *)outlineView child:(NSInteger)index ofItem:(id)item {
+    (void)outlineView;
+    if (item == nil) {
+        return _model.rootGroups[(NSUInteger)index];
+    }
+    if ([item isKindOfClass:[SISidebarNode class]]) {
+        return [(SISidebarNode *)item children][(NSUInteger)index];
+    }
+    return nil;
+}
+
+- (BOOL)outlineView:(NSOutlineView *)outlineView isItemExpandable:(id)item {
+    (void)outlineView;
+    if ([item isKindOfClass:[SISidebarNode class]]) {
+        SISidebarNode *node = (SISidebarNode *)item;
+        return node.isGroup && node.children.count > 0;
+    }
+    return NO;
+}
+
+#pragma mark - NSOutlineViewDelegate
+
+- (CGFloat)outlineView:(NSOutlineView *)outlineView heightOfRowByItem:(id)item {
+    (void)outlineView;
+    (void)item;
+    return kSISidebarRowHeight;
+}
+
+- (BOOL)outlineView:(NSOutlineView *)outlineView shouldSelectItem:(id)item {
+    (void)outlineView;
+    return [item isKindOfClass:[SISidebarNode class]];
+}
+
+- (NSTableRowView *)outlineView:(NSOutlineView *)outlineView rowViewForItem:(id)item {
+    (void)outlineView;
+    (void)item;
+    return [[SISidebarRowView alloc] initWithFrame:NSZeroRect];
+}
+
+- (NSView *)outlineView:(NSOutlineView *)outlineView
+     viewForTableColumn:(NSTableColumn *)tableColumn
+                   item:(id)item {
+    (void)tableColumn;
+    if (![item isKindOfClass:[SISidebarNode class]]) {
+        return nil;
+    }
+    SISidebarNode *node = (SISidebarNode *)item;
+    CGFloat colW = [outlineView bounds].size.width;
+    if (colW <= 0.0) {
+        colW = kSISidebarDefaultWidth;
+    }
+    SISidebarCellView *cell =
+        [[SISidebarCellView alloc] initWithFrame:NSMakeRect(0.0, 0.0, colW, kSISidebarRowHeight)];
+    [cell setIdentifier:@"SISidebarCell"];
+
+    /* Bold-free regular 11 pt font for both group rows and child rows (Catalina spec) */
+    NSTextField *tf = [[NSTextField alloc]
+        initWithFrame:NSMakeRect(0.0, 1.0, MAX(0.0, colW - kSISidebarRightInset),
+                                 kSISidebarRowHeight - 2.0)];
+    [tf setStringValue:node.title ?: @""];
+    [tf setBezeled:NO];
+    [tf setBordered:NO];
+    [tf setDrawsBackground:NO];
+    [tf setEditable:NO];
+    [tf setSelectable:NO];
+    [tf setRefusesFirstResponder:YES];
+    [tf setFont:[NSFont systemFontOfSize:kSISidebarFontSize weight:NSFontWeightRegular]];
+    [[tf cell] setLineBreakMode:NSLineBreakByTruncatingTail];
+    [[tf cell] setWraps:NO];
+    [tf setAutoresizingMask:NSViewWidthSizable];
+
+    BOOL dark = SIIsDarkAppearance(outlineView);
+    [tf setTextColor:SISidebarTextColor(dark, NO, YES)];
+    [cell addSubview:tf];
+    [cell setTextField:tf];
+    return cell;
+}
+
+- (void)outlineViewSelectionDidChange:(NSNotification *)notification {
+    (void)notification;
+    if (_suppressSelectionChange) {
+        return;
+    }
+    SISidebarNode *node = [self selectedNode];
+    if (node) {
+        [self renderDetailForNode:node];
+    }
+}
+
+#pragma mark - NSWindowDelegate
+
+- (void)windowDidBecomeKey:(NSNotification *)notification {
+    (void)notification;
+    [_outlineView setNeedsDisplay:YES];
+}
+
+- (void)windowDidResignKey:(NSNotification *)notification {
+    (void)notification;
+    [_outlineView setNeedsDisplay:YES];
+}
+
+#pragma mark - NSSplitViewDelegate
+
+- (BOOL)splitView:(NSSplitView *)splitView canCollapseSubview:(NSView *)subview {
+    (void)splitView;
+    return subview == _sidebarScrollView;
+}
+
+- (CGFloat)splitView:(NSSplitView *)splitView
+    constrainMinCoordinate:(CGFloat)proposedMinimumPosition
+               ofSubviewAt:(NSInteger)dividerIndex {
+    (void)splitView;
+    (void)dividerIndex;
+    return MAX(proposedMinimumPosition, kSISidebarMinWidth);
+}
+
+- (CGFloat)splitView:(NSSplitView *)splitView
+    constrainMaxCoordinate:(CGFloat)proposedMaximumPosition
+               ofSubviewAt:(NSInteger)dividerIndex {
+    (void)dividerIndex;
+    CGFloat maxAllowed = [splitView bounds].size.width - kSIDetailMinWidth;
+    return MIN(proposedMaximumPosition, MIN(kSISidebarMaxWidth, maxAllowed));
+}
+
+- (BOOL)splitView:(NSSplitView *)splitView shouldAdjustSizeOfSubview:(NSView *)view {
+    (void)splitView;
+    return view == _detailScrollView;
+}
+
+@end

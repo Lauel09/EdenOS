@@ -924,4 +924,43 @@ static void loadItemIntoMapTables(NSOutlineView *self, id item, NSInteger *rowCo
         [_delegate outlineView:self willDisplayCell:cell forTableColumn:column item:[self itemAtRow:row]];
 }
 
+- (void)moveLeft:(id)sender {
+    (void)sender;
+    NSInteger row = [self selectedRow];
+    if (row < 0 || row >= [self numberOfRows])
+        return;
+    id item = [self itemAtRow:row];
+    if (item == nil)
+        return;
+    if ([self isExpandable:item] && [self isItemExpanded:item]) {
+        [self collapseItem:item];
+        if (row < [self numberOfRows]) {
+            [self selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)row]
+              byExtendingSelection:NO];
+            [self scrollRowToVisible:row];
+        }
+    } else {
+        id parent = [self parentForItem:item];
+        if (parent != nil) {
+            NSInteger parentRow = [self rowForItem:parent];
+            if (parentRow >= 0) {
+                [self selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)parentRow]
+                  byExtendingSelection:NO];
+                [self scrollRowToVisible:parentRow];
+            }
+        }
+    }
+}
+
+- (void)moveRight:(id)sender {
+    (void)sender;
+    NSInteger row = [self selectedRow];
+    if (row < 0 || row >= [self numberOfRows])
+        return;
+    id item = [self itemAtRow:row];
+    if (item != nil && [self isExpandable:item] && ![self isItemExpanded:item]) {
+        [self expandItem:item];
+    }
+}
+
 @end
