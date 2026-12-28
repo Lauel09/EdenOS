@@ -1851,6 +1851,27 @@ arm_vm_init(uint64_t memory_size, boot_args * args)
 
 	sane_size = mem_size - (avail_start - gPhysBase);
 	max_mem = mem_size;
+	/*
+	 * The loader hands the kernel only the RAM range above physBase
+	 * (args->memSize), which can be smaller than the installed DRAM when
+	 * the kernel is loaded above the start of RAM. /chosen dram-size is
+	 * the loader-reported installed RAM size; use it for max_mem
+	 * (reported by hw.memsize) while mem_size keeps describing the
+	 * kernel-managed range.
+	 */
+	{
+		DTEntry chosen = NULL;
+		uint64_t *dram_size = NULL;
+		uint32_t dram_size_len = 0;
+
+		if (DTLookupEntry(NULL, "/chosen", &chosen) == kSuccess &&
+		    DTGetProperty(chosen, "dram-size", (void **)&dram_size,
+		    &dram_size_len) == kSuccess &&
+		    dram_size != NULL && dram_size_len >= sizeof(uint64_t) &&
+		    *dram_size >= max_mem) {
+			max_mem = *dram_size;
+		}
+	}
 	vm_kernel_slid_base = segLOWESTTEXT;
 	vm_kernel_slid_top = vm_prelink_einfo;
 	vm_kernel_slide = segTEXTB-VM_KERNEL_LINK_ADDRESS;

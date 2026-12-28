@@ -27,6 +27,9 @@ case "$ARCH" in
 esac
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
+COMMON=$(cd -- "$(git -C "$ROOT" rev-parse --git-common-dir)" && pwd -P)
+MAIN=$(cd -- "$COMMON/.." && pwd -P)
+TOP=$(cd -- "$MAIN/.." && pwd -P)
 BUILD="${EDEN_BUILD_DIR:-$(CDPATH= cd -- "$ROOT/../build" && pwd -P)}"
 W="${EDEN_GUI_GATE_DIR:-$BUILD/gui-gate}"
 SHARED="${EDEN_GUI_SHARED_SYSROOT:-$BUILD/sysroot-$ARCH}"
@@ -90,27 +93,94 @@ save() { # SNAPSHOT SYSROOT
     ls -t "$W/products" | tail -n +6 | while IFS= read -r o; do rm -rf "${W:?}/products/${o:?}"; done
 }
 
+product_dirs() {
+    if [ "$ROOT" = "$MAIN" ]; then
+        # After a pull main has no products of its own; the full gate ran in a track.
+        ls -td "$W"/products/* "$TOP"/tracks/*/build/gui-gate/products/* 2>/dev/null |
+            sed 's:/$::' || true
+    else
+        ls -td "$W"/products/* 2>/dev/null | sed 's:/$::' || true
+    fi
+}
+
+# Match each program to the newest saved product whose watched sources for that program are
+# exactly main's. A product from a track is used only when the sources match main exactly.
 promote() {
-    [ -d "$W/products" ] && [ -d "$SHARED" ] || return 0
-    D=""
-    for n in $(ls -t "$W/products"); do
-        [ -f "$W/products/$n/snapshot" ] || continue
-        if sh "$EV" on-main "$W/products/$n/snapshot"; then
-            D="$W/products/$n"
-            break
-        fi
-    done
-    [ -n "$D" ] || { echo "gui-programs: no saved gate pass matches main; shared sysroot unchanged"; return 0; }
+    [ -d "$SHARED" ] || return 0
+    CANDIDATES=$(product_dirs)
+    SEL=$(mktemp "${TMPDIR:-/tmp}/gui-programs.XXXXXX")
+    PROGS="${SEL}.progs"
+    programs > "$PROGS"
+    # shellcheck disable=SC2086
+    python3 - "$ROOT" main "$SEL" "$PROGS" $CANDIDATES <<'PY'
+import fnmatch, os, re, subprocess, sys
+repo, mainref, outpath, progfile = sys.argv[1:5]
+dirs = sys.argv[5:]
+skip = re.compile(r'\.(md|txt)$|(^|/)buildstamp\.h$')
+raw = subprocess.run(["git", "-C", repo, "ls-tree", "-r", "-z", mainref],
+                     capture_output=True, check=True).stdout
+mainmap = {}
+for rec in raw.split(b"\0"):
+    if not rec:
+        continue
+    meta, rawpath = rec.split(b"\t", 1)
+    parts = meta.split(b" ")
+    if len(parts) < 3:
+        continue
+    mode = parts[0].decode()
+    if not mode.startswith("100"):
+        continue
+    path = rawpath.decode("utf-8", "surrogateescape")
+    if skip.search(path):
+        continue
+    mainmap[path] = parts[2].decode()
+def matches(path, pats):
+    for pat in pats:
+        if any(ch in pat for ch in "*?["):
+            if fnmatch.fnmatchcase(path, pat):
+                return True
+        elif path == pat or path.startswith(pat.rstrip("/") + "/"):
+            return True
+    return False
+progs = []
+for line in open(progfile):
+    line = line.rstrip("\n")
+    if not line:
+        continue
+    name, _bin, _paths, src = line.split("|")
+    progs.append((name, [p for p in src.split(";") if p]))
+with open(outpath, "w") as out:
+    for name, pats in progs:
+        want = {p: b for p, b in mainmap.items() if matches(p, pats)}
+        chosen = "-"
+        for d in dirs:
+            snap = os.path.join(d, "snapshot")
+            if not os.path.isfile(snap):
+                continue
+            try:
+                have = dict(reversed(l.rstrip("\n").split(" ", 1))
+                            for l in open(snap) if l.strip())
+            except OSError:
+                continue
+            have_src = {p: b for p, b in have.items() if matches(p, pats)}
+            if have_src == want:
+                chosen = d
+                break
+        out.write(f"{name}\t{chosen}\n")
+PY
     L="$W/promote.lock"
+    mkdir -p "$W"
     until mkdir "$L" 2>/dev/null; do
         p=$(cat "$L/pid" 2>/dev/null || true)
         if [ -n "$p" ] && ! kill -0 "$p" 2>/dev/null; then rm -rf "${L:?}"; continue; fi
         sleep 1
     done
-    trap 'rm -rf "${L:?}"' EXIT
+    trap 'rm -rf "${L:?}"; rm -f "${SEL:?}" "${PROGS:?}"' EXIT
     trap 'exit 130' INT TERM HUP
     echo $$ > "$L/pid"
-    programs | while IFS='|' read -r name bin paths src; do
+    OUTDATED=""
+    while IFS='|' read -r name bin paths src; do
+        D=$(awk -F '\t' -v n="$name" '$1 == n { print $2; exit }' "$SEL")
         ct=$(git_src log -1 --format=%ct main)
         have=0
         [ ! -f "$SHARED/$bin" ] || have=$(mtime "$SHARED/$bin")
@@ -118,11 +188,16 @@ promote() {
             echo "gui-programs: kept $name (built $(when "$have"), after its last commit)"
             continue
         fi
+        if [ -z "$D" ] || [ "$D" = "-" ]; then
+            OUTDATED="${OUTDATED:+$OUTDATED, }$name"
+            continue
+        fi
         lines "$paths" | while IFS= read -r p; do install_path "$D/root" "$SHARED" "$p"; done
         # Tested before the commit, so it can look older than the commit that it matches.
         [ "$(mtime "$SHARED/$bin")" -ge "$ct" ] || touch_epoch "$ct" "$SHARED/$bin"
         echo "gui-programs: updated $name in $SHARED"
-    done
+    done < "$PROGS"
+    [ -z "$OUTDATED" ] || echo "gui-programs: out of date: $OUTDATED"
 }
 
 stale() { # SYSROOT [IMAGE]

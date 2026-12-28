@@ -102,6 +102,7 @@ eden_add_framework_node(Network             A CoreFoundation Security)
 eden_add_framework_node(SystemConfiguration A CoreFoundation Security)
 eden_add_framework_node(CFNetwork           A CoreFoundation CoreServices Security Network SystemConfiguration)
 eden_add_framework_node(Foundation          C CoreFoundation CoreServices Network CFNetwork)
+
 eden_add_framework_node(JavaScriptCore      A CoreFoundation Foundation)
 eden_add_framework_node(IOSurface           A CoreFoundation Foundation)
 eden_add_framework_node(SkyLight            A CoreFoundation Foundation IOSurface)
@@ -224,10 +225,10 @@ else()
 endif()
 
 # The per-framework CMake nodes bypass Frameworks/Makefile's top-level
-# all: post-link hook, so run cf-class-reexports/cs-class-reexports as their
-# own node after Foundation exists.  Foundation's install hook also runs this
-# for a direct Foundation build; this node covers CoreFoundation rebuilds,
-# clean --target sysroot builds, and every framework that links Foundation.
+# all: post-link hook, so run framework-class-reexports as its own node after
+# Foundation exists.  Foundation's install hook also runs this for a direct
+# Foundation build; this node covers CoreFoundation rebuilds, clean --target
+# sysroot builds, and every framework that links Foundation.
 set(_framework_class_reexports_stamp "${EDEN_STAMP_DIR}/framework-class-reexports.stamp")
 add_custom_command(
     OUTPUT "${_framework_class_reexports_stamp}"
