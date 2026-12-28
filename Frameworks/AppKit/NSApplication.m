@@ -57,9 +57,11 @@ extern void _objc_autoreleasePoolPrint(void);
 #import <notify.h>
 #import <os/lock.h>
 #import <pthread.h>
+#include <fcntl.h>
 
 #include <fcntl.h>
 #include <sys/types.h>
+#include <sys/time.h>
 #include <sys/un.h>
 #include <sys/socket.h>
 #include <stdlib.h>
@@ -2177,6 +2179,78 @@ static void _appkitWakeSourcePerform(void *info) {
 }
 
 static CFRunLoopSourceRef sAppWakeSource = NULL;
+static dispatch_source_t sEdenTermSource = NULL;
+static volatile sig_atomic_t sEdenTermPending = 0;
+static volatile sig_atomic_t sEdenTerminating = 0;
+static volatile sig_atomic_t sEdenTermReplyPending = 0;
+
+static void _edenTermSignalHandler(int sig) {
+    (void)sig;
+    /* A real handler (not SIG_IGN) is reset to SIG_DFL across fork+exec, so
+     * children such as shells and sleep still react to SIGTERM.  The dispatch
+     * source below receives the signal event and performs the wakeup. */
+    sEdenTermPending = 1;
+}
+
+static void _edenNotifySessionQuitCanceled(void) {
+    const char *path = "/var/run/eden-loginwindow.sock";
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0)
+        return;
+    struct timeval tv;
+    tv.tv_sec = 1;
+    tv.tv_usec = 0;
+    (void)setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    (void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+    struct sockaddr_un addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sun_family = AF_UNIX;
+    strncpy(addr.sun_path, path, sizeof(addr.sun_path) - 1);
+    if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) == 0) {
+        const char *cmd = "QUITCANCEL\n";
+        size_t len = strlen(cmd);
+        size_t off = 0;
+        while (off < len) {
+            ssize_t n = write(fd, cmd + off, len - off);
+            if (n <= 0)
+                break;
+            off += (size_t)n;
+        }
+        if (off == len) {
+            char reply[64];
+            (void)read(fd, reply, sizeof(reply));
+        }
+    }
+    close(fd);
+}
+
+static void _edenEnsureTerminateSignalSource(NSApplication *app) {
+    if (sEdenTermSource != NULL)
+        return;
+    /* The session manager (loginwindow) asks applications to quit by sending
+     * SIGTERM.  Install a real handler only when the application has not set
+     * one of its own, then convert the signal into the normal Cocoa
+     * termination path so documents can save and the delegate may cancel or
+     * defer (NSTerminateLater). */
+    struct sigaction oldact;
+    memset(&oldact, 0, sizeof(oldact));
+    if (sigaction(SIGTERM, NULL, &oldact) == 0 && oldact.sa_handler == SIG_DFL) {
+        struct sigaction act;
+        memset(&act, 0, sizeof(act));
+        act.sa_handler = _edenTermSignalHandler;
+        sigemptyset(&act.sa_mask);
+        (void)sigaction(SIGTERM, &act, NULL);
+    }
+    sEdenTermSource = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGTERM, 0,
+                                             dispatch_get_main_queue());
+    if (sEdenTermSource == NULL)
+        return;
+    dispatch_source_set_event_handler(sEdenTermSource, ^{
+        sEdenTermPending = 1;
+        [app _wakeUp];
+    });
+    dispatch_resume(sEdenTermSource);
+}
 
 -(CFRunLoopSourceRef)_wakeRunLoopSource {
     return sAppWakeSource;
@@ -2244,6 +2318,7 @@ static CFRunLoopSourceRef sAppWakeSource = NULL;
             CFRunLoopAddSource(mainRL, sAppWakeSource, kCFRunLoopCommonModes);
         }
     }
+    _edenEnsureTerminateSignalSource(self);
 
     _hidClient = NULL;
     _menuBarWindow = nil;
@@ -3557,16 +3632,43 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
    while(_isRunning) {
     // There is another pool inside nextEventMatchingMask. Do we really need this one?
     pool = [NSAutoreleasePool new];
-    NSEvent           *event;
+    NSEvent           *event = nil;
+
+    if (sEdenTermPending && !sEdenTerminating && !sEdenTermReplyPending &&
+        [self modalWindow] == nil) {
+        sEdenTermPending = 0;
+        sEdenTerminating = 1;
+        [self terminate:self];
+        sEdenTerminating = 0;
+    }
+    if (!_isRunning) {
+        [pool release];
+        break;
+    }
 
     event=[self nextEventMatchingMask:NSAnyEventMask untilDate:[NSDate distantFuture] inMode:NSDefaultRunLoopMode dequeue:YES];
 
-    @try {
-     [self sendEvent:event];
-    } @catch (NSException *ex) {
-     fprintf(stderr, "[AppKit] uncaught NSException in sendEvent: %s: %s\n",
-             [[ex name] UTF8String], [[ex reason] UTF8String]);
-     [self reportException:ex];
+    if (sEdenTermPending && !sEdenTerminating && !sEdenTermReplyPending &&
+        [self modalWindow] == nil) {
+        sEdenTermPending = 0;
+        sEdenTerminating = 1;
+        [self terminate:self];
+        sEdenTerminating = 0;
+        event = nil;
+    }
+    if (!_isRunning) {
+        [pool release];
+        break;
+    }
+
+    if (event != nil) {
+     @try {
+      [self sendEvent:event];
+     } @catch (NSException *ex) {
+      fprintf(stderr, "[AppKit] uncaught NSException in sendEvent: %s: %s\n",
+              [[ex name] UTF8String], [[ex reason] UTF8String]);
+      [self reportException:ex];
+     }
     }
 
     [self _checkForReleasedWindows];
@@ -3855,6 +3957,9 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
    NS_ENDHANDLER
 
    [pool release];
+   if (sEdenTermPending && !sEdenTerminating && wasRunning && [_modalStack count] == 0) {
+    return nil;
+   }
    }while(nextEvent==nil && (!wasRunning || _isRunning) && [untilDate timeIntervalSinceNow]>0);
 
    if(nextEvent!=nil){
@@ -4411,15 +4516,30 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
   // callback method for terminate:
   if (didCloseAll)
     {
-      if ([_delegate respondsToSelector:@selector(applicationShouldTerminate:)])
-        [self replyToApplicationShouldTerminate: [_delegate applicationShouldTerminate:self] == NSTerminateNow];
-      else
+      if ([_delegate respondsToSelector:@selector(applicationShouldTerminate:)]) {
+        NSApplicationTerminateReply reply = [_delegate applicationShouldTerminate:self];
+        if (reply == NSTerminateNow)
+          [self replyToApplicationShouldTerminate:YES];
+        else if (reply == NSTerminateCancel)
+          [self replyToApplicationShouldTerminate:NO];
+        else if (reply == NSTerminateLater)
+          /* The delegate will call replyToApplicationShouldTerminate: later. */
+          sEdenTermReplyPending = 1;
+      } else {
         [self replyToApplicationShouldTerminate:YES];
+      }
+    }
+  else
+    {
+      /* A document refused to close (e.g. the user pressed Cancel in the
+       * save-changes alert), so tell loginwindow to keep the session. */
+      [self replyToApplicationShouldTerminate:NO];
     }
 }
 
 -(void)replyToApplicationShouldTerminate:(BOOL)terminate
 {
+  sEdenTermReplyPending = 0;
   if (terminate == YES)
     {
       [[NSNotificationCenter defaultCenter] postNotificationName:NSApplicationWillTerminateNotification object:self];
@@ -4427,6 +4547,10 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
       //[NSClassFromString(@"Win32RunningCopyPipe") performSelector:@selector(invalidateRunningCopyPipe)];
 
       exit(0);
+    }
+  else
+    {
+      _edenNotifySessionQuitCanceled();
     }
 }
 

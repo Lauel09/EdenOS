@@ -2,18 +2,31 @@
 #define _APPLEPS2KEYBOARD_H
 
 #include <IOKit/hidsystem/IOHIKeyboard.h>
+#include <IOKit/hid/IOHIDEventService.h>
+#include <IOKit/hid/IOHIDKeys.h>
+#include <IOKit/hid/IOHIDUsageTables.h>
 #include "ApplePS2KeyboardDevice.h"
 
 #define kPS2ScanCodeCount 0x80
+
+class ApplePS2KeyboardEventService : public IOHIDEventService
+{
+    OSDeclareDefaultStructors(ApplePS2KeyboardEventService);
+
+public:
+    virtual bool init(OSDictionary * dict = NULL) APPLE_KEXT_OVERRIDE;
+    void postHidKey(UInt8 usage, bool down);
+};
 
 class ApplePS2Keyboard : public IOHIKeyboard
 {
     OSDeclareDefaultStructors(ApplePS2Keyboard);
 
 private:
-    ApplePS2KeyboardDevice * _device;
-    bool                     _extendCount;   /* saw an 0xE0 prefix */
-    bool                     _interruptInstalled;
+    ApplePS2KeyboardDevice *       _device;
+    ApplePS2KeyboardEventService * _hidService;
+    bool                           _extendCount;   /* saw an 0xE0 prefix */
+    bool                           _interruptInstalled;
 
     bool dispatchKeyboardEventWithScancode(UInt8 scanCode);
     void setLEDs(UInt8 ledState);

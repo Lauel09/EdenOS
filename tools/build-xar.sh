@@ -32,10 +32,8 @@ PRIVATE_INC="$ROOT/Developer/EdenOS.sdk/usr/include/Private"
 ARM64_SDK_DIR="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
 if [ -n "${EDEN_SDKROOT:-}" ] && [ -d "$EDEN_SDKROOT" ]; then
     AMD64_SDK_DIR="$EDEN_SDKROOT"
-elif [ -d "$ROOT/out/amd64-sdk" ]; then
-    AMD64_SDK_DIR="$ROOT/out/amd64-sdk"
 else
-    AMD64_SDK_DIR="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk"
+    AMD64_SDK_DIR="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk"
 fi
 
 XAR_REPO="https://github.com/apple-oss-distributions/xar.git"
@@ -122,6 +120,10 @@ build_arch() {
         clang_arch="x86_64"
         extra_flags="-mno-avx -mno-avx2"
         sdk_dir="$AMD64_SDK_DIR"
+        if [ -L "$sdk_dir" ] || [ ! -d "$sdk_dir/usr/include" ]; then
+            echo "FAIL: amd64 SDK missing or symlinked at $sdk_dir (refusing to fall back to arm64)" >&2
+            exit 1
+        fi
     fi
 
     local sysroot="$BUILD_ROOT/sysroot-${arch}"

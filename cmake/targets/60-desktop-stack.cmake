@@ -104,19 +104,48 @@ eden_add_script_target(eden-llvm-libs
     DEPENDS sysroot
 )
 
-# Swift overlays and SwiftUI stack.
+# Metal.framework runs on libeden_vkmetal, which links the target LLVM
+# libraries and the glslang that build-swiftshader.sh installs.
+set(_vkmetal_stamp "${EDEN_STAMP_DIR}/vkmetal.stamp")
+file(GLOB_RECURSE _vkmetal_srcs CONFIGURE_DEPENDS
+    "${CMAKE_SOURCE_DIR}/Libraries/VulkanMetal/*"
+    "${CMAKE_SOURCE_DIR}/contrib/indium/*")
+add_custom_command(
+    OUTPUT "${_vkmetal_stamp}"
+    COMMAND ${EDEN_GMAKE} -C "${CMAKE_SOURCE_DIR}/Libraries/VulkanMetal"
+        "ARCH=${_eden_desktop_arch}"
+        "BUILD=${EDEN_BUILD_DIR}"
+        "EDEN_SDKROOT=${EDEN_SDKROOT}"
+        "SYSROOT_DIR=${EDEN_SYSROOT}"
+        stage
+    COMMAND ${CMAKE_COMMAND} -E touch "${_vkmetal_stamp}"
+    DEPENDS ${_vkmetal_srcs} eden-llvm-libs eden-swiftshader
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building libeden_vkmetal"
+)
+add_custom_target(eden-vkmetal DEPENDS "${_vkmetal_stamp}")
+# On a clean configure Metal is left out of the sysroot because the library
+# above does not exist yet.
+if(NOT EXISTS "${EDEN_SYSROOT}/usr/lib/libeden_vkmetal.dylib")
+    add_dependencies(Metal eden-vkmetal)
+endif()
+
+# Swift overlays and SwiftUI stack.  Base overlays, Combine module,
+# Foundation payload and Combine/Observation are built by the clean-graph
+# targets in 50-userland-and-probes.cmake (part of sysroot); desktop only adds
+# the GUI Layer C overlays on top of the completed sysroot.
 eden_add_script_target(eden-swift-overlays
     SCRIPT build-swift-overlays.sh
     STAMP_NAME swift-overlays
     COMMENT "Staging Swift Darwin/Foundation/AppKit overlays"
-    DEPENDS sysroot
+    EXTRA_ARGS --desktop-only
+    DEPENDS sysroot eden-combine-observation Metal
 )
-eden_add_script_target(eden-swift-foundation-overlay
-    SCRIPT build-swift-foundation-overlay.sh
-    STAMP_NAME swift-foundation-overlay
-    COMMENT "Staging Swift Foundation overlay"
-    DEPENDS eden-swift-overlays
-)
+# On a clean configure StoreKit is left out of the sysroot because the Swift
+# overlays it links do not exist yet; build it after the Foundation overlay.
+if(NOT EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftFoundation.dylib")
+    add_dependencies(StoreKit eden-swift-foundation-overlay)
+endif()
+
 eden_add_script_target(eden-desktop-developertoolssupport
     SCRIPT build-developertoolssupport.sh
     STAMP_NAME desktop-developertoolssupport
@@ -127,13 +156,7 @@ eden_add_script_target(eden-swift-appkit-overlay
     SCRIPT build-swift-appkit-overlay.sh
     STAMP_NAME swift-appkit-overlay
     COMMENT "Staging Swift AppKit overlay (105/105 CotEditor symbols)"
-    DEPENDS eden-desktop-developertoolssupport
-)
-eden_add_script_target(eden-combine-observation
-    SCRIPT build-combine-observation.sh
-    STAMP_NAME combine-observation
-    COMMENT "Staging Combine + Observation Swift frameworks"
-    DEPENDS eden-swift-foundation-overlay
+    DEPENDS eden-desktop-developertoolssupport eden-swift-overlays
 )
 eden_add_script_target(eden-attributegraph
     SCRIPT build-attributegraph.sh
@@ -145,8 +168,13 @@ eden_add_script_target(eden-swiftui
     SCRIPT build-swiftui.sh
     STAMP_NAME swiftui
     COMMENT "Staging SwiftUI + SwiftUICore"
-    DEPENDS eden-attributegraph eden-swift-appkit-overlay
+    DEPENDS eden-attributegraph eden-swift-appkit-overlay eden-coretransferable
 )
+# CoreTransferable links the UniformTypeIdentifiers overlay. Once that exists,
+# CoreTransferable is part of the sysroot, which the overlays depend on.
+if(NOT EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftUniformTypeIdentifiers.dylib")
+    add_dependencies(eden-coretransferable eden-swift-overlays)
+endif()
 
 # WPE WebKit (arm64-only until arm64 gate passes, per workspace policy).
 eden_add_script_target(eden-wpewebkit-deps
@@ -170,8 +198,20 @@ eden_add_script_target(eden-wpewebkit
     COMMENT "Staging WPE WebKit engine"
     DEPENDS eden-wpewebkit-media
 )
+# WPE WebKit is arm64-only. On a clean arm64 sysroot WebKit.framework is left
+# out of eden-frameworks until the engine exists; build it after eden-wpewebkit.
+set(_eden_desktop_webkit_deps "")
+if(EDEN_TARGET_ARCH STREQUAL "arm64")
+    set(_eden_desktop_webkit_deps WebKit)
+    if(NOT EXISTS "${EDEN_SYSROOT}/usr/lib/libWPEWebKit-2.0.dylib")
+        add_dependencies(WebKit eden-wpewebkit)
+    endif()
+    # The Swift WebKit overlay links WebKit.framework.
+    add_dependencies(eden-swift-overlays WebKit)
+endif()
 
-add_custom_target(desktop
+# Everything the desktop image runs. No program in the image uses SwiftUI yet.
+add_custom_target(desktop-base
     DEPENDS
         sysroot
         eden-upstream-net-crypto
@@ -182,7 +222,10 @@ add_custom_target(desktop
         eden-pdfkit
         eden-jsc
         eden-llvm-libs
+        Metal
         eden-swift-appkit-overlay
-        eden-swiftui
+        StoreKit
         eden-wpewebkit
+        ${_eden_desktop_webkit_deps}
 )
+add_custom_target(desktop DEPENDS desktop-base eden-swiftui)

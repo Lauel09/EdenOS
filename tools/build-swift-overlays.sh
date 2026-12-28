@@ -25,13 +25,14 @@
 #   - /usr/lib/swift/libswiftWebKit.dylib
 #
 # Usage:
-#   tools/build-swift-overlays.sh [--arch arm64|amd64|both] [--base-only]
+#   tools/build-swift-overlays.sh [--arch arm64|amd64|both] [--base-only|--desktop-only]
 
 set -eu
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)/lib/toolchain-env.sh"
 
 ARCH_MODE="both"
 BASE_ONLY=0
+DESKTOP_ONLY=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --arch)
@@ -45,8 +46,11 @@ while [ $# -gt 0 ]; do
         --base-only)
             BASE_ONLY=1
             ;;
+        --desktop-only)
+            DESKTOP_ONLY=1
+            ;;
         -h|--help)
-            echo "Usage: $0 [--arch arm64|amd64|both] [--base-only]"
+            echo "Usage: $0 [--arch arm64|amd64|both] [--base-only|--desktop-only]"
             exit 0
             ;;
         *)
@@ -61,6 +65,10 @@ case "$ARCH_MODE" in
     arm64|amd64|both) ;;
     *) echo "FAIL: invalid --arch '$ARCH_MODE' (expected arm64|amd64|both)" >&2; exit 2 ;;
 esac
+if [ "$BASE_ONLY" -eq 1 ] && [ "$DESKTOP_ONLY" -eq 1 ]; then
+    echo "FAIL: --base-only and --desktop-only are mutually exclusive" >&2
+    exit 2
+fi
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 PARENT=$(CDPATH= cd -- "$ROOT/.." && pwd -P)
@@ -160,10 +168,31 @@ build_arch() {
     fi
 
     local swift_sys="$sysroot/usr/lib/swift"
+    local combine_fw="$sysroot/System/Library/Frameworks/Combine.framework/Versions/A/Combine"
+    local combine_mod="$sysroot/System/Library/Frameworks/Combine.framework/Versions/A/Modules"
+    local eden_fdn_fw="$sysroot/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation"
+    local swift_fdn_dylib="$swift_sys/libswiftFoundation.dylib"
     [ -d "$swift_sys" ] || { echo "FAIL: missing $swift_sys" >&2; exit 1; }
     [ -f "$swift_sys/libswiftCore.dylib" ] || { echo "FAIL: missing $swift_sys/libswiftCore.dylib" >&2; exit 1; }
 
     mkdir -p "$objdir"
+    if [ "$DESKTOP_ONLY" -eq 1 ]; then
+        [ -f "$eden_fdn_fw" ] || { echo "FAIL: missing $eden_fdn_fw (run Foundation overlay first)" >&2; exit 1; }
+        [ -f "$swift_fdn_dylib" ] || { echo "FAIL: missing $swift_fdn_dylib (run Foundation overlay first)" >&2; exit 1; }
+        for _base_dylib in \
+            libswiftDarwin.dylib \
+            libswift_DarwinFoundation1.dylib \
+            libswiftos.dylib \
+            libswiftSynchronization.dylib \
+            libswiftObjectiveC.dylib \
+            libswiftCoreGraphics.dylib \
+            libswiftDispatch.dylib \
+            libswiftCoreFoundation.dylib
+        do
+            [ -f "$swift_sys/$_base_dylib" ] || { echo "FAIL: missing $swift_sys/$_base_dylib (run --base-only first)" >&2; exit 1; }
+            cp -f "$swift_sys/$_base_dylib" "$objdir/$_base_dylib"
+        done
+    else
     echo "==> [build-swift-overlays][$arch] Building Layer A base Swift Darwin overlays ($target)"
 
     # ------------------------------------------------------------------
@@ -187,6 +216,36 @@ build_arch() {
         -o "$objdir/libswiftDarwin.dylib"
     rewrite_swift_deps "$objdir/libswiftDarwin.dylib"
     verify_dylib "$objdir/libswiftDarwin.dylib" "$slice_arch" "/usr/lib/swift/libswiftDarwin.dylib"
+
+    # ------------------------------------------------------------------
+    # 0a2. Compatibility shim dylibs required by swift-foundation:
+    #      libswift_errno re-exports libswiftDarwin; libswiftCompatibilitySpan
+    #      re-exports libswiftCore (non-empty stub keeps ld64 happy).
+    # ------------------------------------------------------------------
+    clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 $cc_extra \
+        -c "$SRC_DIR/Compatibility/compatibility_stub.c" -o "$objdir/compatibility_stub.o"
+
+    clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -dynamiclib \
+        -install_name /usr/lib/swift/libswift_errno.dylib \
+        -current_version 0.0.0 -compatibility_version 0.0.0 \
+        -Wl,-adhoc_codesign \
+        -Wl,-reexport_library,"$objdir/libswiftDarwin.dylib" \
+        "$objdir/compatibility_stub.o" \
+        -lSystem \
+        -o "$objdir/libswift_errno.dylib"
+    rewrite_swift_deps "$objdir/libswift_errno.dylib"
+    verify_dylib "$objdir/libswift_errno.dylib" "$slice_arch" "/usr/lib/swift/libswift_errno.dylib"
+
+    clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -dynamiclib \
+        -install_name /usr/lib/swift/libswiftCompatibilitySpan.dylib \
+        -current_version 0.0.0 -compatibility_version 0.0.0 \
+        -Wl,-adhoc_codesign \
+        -Wl,-reexport_library,"$swift_sys/libswiftCore.dylib" \
+        "$objdir/compatibility_stub.o" \
+        -lSystem \
+        -o "$objdir/libswiftCompatibilitySpan.dylib"
+    rewrite_swift_deps "$objdir/libswiftCompatibilitySpan.dylib"
+    verify_dylib "$objdir/libswiftCompatibilitySpan.dylib" "$slice_arch" "/usr/lib/swift/libswiftCompatibilitySpan.dylib"
 
     # ------------------------------------------------------------------
     # 0b. libswiftos.dylib
@@ -308,8 +367,6 @@ build_arch() {
     clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 $cc_extra \
         -c "$SRC_DIR/Dispatch/dispatch_shims.c" -o "$objdir/dispatch_shims.o"
 
-    local combine_fw="$sysroot/System/Library/Frameworks/Combine.framework/Versions/A/Combine"
-    local combine_mod="$sysroot/System/Library/Frameworks/Combine.framework/Versions/A/Modules"
     local sched_src="$SRC_DIR/Dispatch/DispatchCombineScheduler.swift"
     if [ -f "$combine_fw" ] && [ -d "$combine_mod/Combine.swiftmodule" ] && [ -f "$sched_src" ]; then
         "${SWIFTC_BIN:-$(eden_find_swiftc)}" -O -wmo -parse-as-library -enable-library-evolution \
@@ -390,6 +447,8 @@ build_arch() {
     trap release_lock EXIT
     for dylib_name in \
         libswiftDarwin.dylib \
+        libswift_errno.dylib \
+        libswiftCompatibilitySpan.dylib \
         libswift_DarwinFoundation1.dylib \
         libswiftos.dylib \
         libswiftSynchronization.dylib \
@@ -418,6 +477,7 @@ build_arch() {
     EDEN_BUILDLOCK="$LOCK" \
     SDK="$SDK" \
         sh "$ROOT/tools/build-swift-foundation-overlay.sh" --arch "$arch"
+    fi # DESKTOP_ONLY: Layers A and B are already staged
 
     local eden_fdn_fw="$sysroot/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation"
     local swift_fdn_dylib="$swift_sys/libswiftFoundation.dylib"
@@ -704,8 +764,15 @@ build_arch() {
     # 14. libswiftWebKit.dylib (WKWebView JS overlay + WebKit.framework re-export)
     # ------------------------------------------------------------------
     local wk_fw="$sysroot/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit"
-    [ -f "$wk_fw" ] || { echo "FAIL: missing $wk_fw" >&2; exit 1; }
+    local has_webkit=1
+    if [ ! -f "$wk_fw" ]; then
+        # WebKit is built for arm64 only (cmake/targets/60-desktop-stack.cmake).
+        [ "$arch" = "amd64" ] || { echo "FAIL: missing $wk_fw" >&2; exit 1; }
+        has_webkit=0
+        echo "note: [amd64] no WebKit.framework; skipping libswiftWebKit.dylib"
+    fi
 
+    if [ "$has_webkit" -eq 1 ]; then
     clang -arch "$slice_arch" -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 $cc_extra \
         -c "$SRC_DIR/WebKit/webkit_force_load.c" -o "$objdir/webkit_force_load.o"
 
@@ -733,6 +800,7 @@ build_arch() {
         -o "$objdir/libswiftWebKit.dylib"
     rewrite_swift_deps "$objdir/libswiftWebKit.dylib"
     verify_dylib "$objdir/libswiftWebKit.dylib" "$slice_arch" "/usr/lib/swift/libswiftWebKit.dylib"
+    fi
 
     # Stage Layer C Desktop/GUI overlays into target sysroot under buildlock
     echo "==> [build-swift-overlays][$arch] Staging Layer C overlay dylibs into $swift_sys"
@@ -746,12 +814,11 @@ build_arch() {
         libswiftMetal.dylib \
         libswiftAppKit.dylib \
         libswiftCoreMedia.dylib \
-        libswiftAVFoundation.dylib \
-        libswiftWebKit.dylib
+        libswiftAVFoundation.dylib
     do
         cp -f "$objdir/$dylib_name" "$swift_sys/$dylib_name"
     done
-    mkdir -p "$swift_sys/CoreMedia.swiftmodule" "$swift_sys/AVFoundation.swiftmodule" "$swift_sys/WebKit.swiftmodule"
+    mkdir -p "$swift_sys/CoreMedia.swiftmodule" "$swift_sys/AVFoundation.swiftmodule"
     cp -f "$objdir/CoreMedia.swiftmodule/${slice_arch}-apple-macos.swiftmodule" \
         "$swift_sys/CoreMedia.swiftmodule/${slice_arch}-apple-macos.swiftmodule"
     cp -f "$objdir/CoreMedia.swiftmodule/${slice_arch}-apple-macos.swiftinterface" \
@@ -760,10 +827,14 @@ build_arch() {
         "$swift_sys/AVFoundation.swiftmodule/${slice_arch}-apple-macos.swiftmodule"
     cp -f "$objdir/AVFoundation.swiftmodule/${slice_arch}-apple-macos.swiftinterface" \
         "$swift_sys/AVFoundation.swiftmodule/${slice_arch}-apple-macos.swiftinterface"
-    cp -f "$objdir/WebKit.swiftmodule/${slice_arch}-apple-macos.swiftmodule" \
-        "$swift_sys/WebKit.swiftmodule/${slice_arch}-apple-macos.swiftmodule"
-    cp -f "$objdir/WebKit.swiftmodule/${slice_arch}-apple-macos.swiftinterface" \
-        "$swift_sys/WebKit.swiftmodule/${slice_arch}-apple-macos.swiftinterface"
+    if [ "$has_webkit" -eq 1 ]; then
+        cp -f "$objdir/libswiftWebKit.dylib" "$swift_sys/libswiftWebKit.dylib"
+        mkdir -p "$swift_sys/WebKit.swiftmodule"
+        cp -f "$objdir/WebKit.swiftmodule/${slice_arch}-apple-macos.swiftmodule" \
+            "$swift_sys/WebKit.swiftmodule/${slice_arch}-apple-macos.swiftmodule"
+        cp -f "$objdir/WebKit.swiftmodule/${slice_arch}-apple-macos.swiftinterface" \
+            "$swift_sys/WebKit.swiftmodule/${slice_arch}-apple-macos.swiftinterface"
+    fi
     release_lock
     trap - EXIT
 
@@ -1008,6 +1079,7 @@ build_arch() {
         fi
     done
 
+    if [ "${has_webkit:-0}" -eq 1 ]; then
     for sym in \
         '_$sSo9WKWebViewC6WebKitE18evaluateJavaScript_2in12contentWorldypSgSS_So11WKFrameInfoCSgSo09WKContentJ0CtYaKF' \
         '_$sSo9WKWebViewC6WebKitE18evaluateJavaScript_2in12contentWorldypSgSS_So11WKFrameInfoCSgSo09WKContentJ0CtYaKFTu' \
@@ -1022,6 +1094,7 @@ build_arch() {
             missing=1
         fi
     done
+    fi
 
     [ "$missing" -eq 0 ] || exit 1
     echo "BUILD-SWIFT-OVERLAYS-PASS [$arch]"

@@ -28,6 +28,7 @@
 #include <sys/evdev.h>
 #include <kern/thread.h>
 #include <kern/sched_prim.h>
+#include <pexpert/pexpert.h>
 #include <architecture/i386/pio.h>
 
 #define PS2_DATA   0x60
@@ -495,6 +496,17 @@ void
 ps2_init(void)
 {
 	uint8_t config, id;
+	uint32_t use_bsd_ps2 = 0;
+
+	/* ApplePS2Controller owns the i8042 controller and IRQ1/IRQ12 by default.
+	 * Only enable this legacy BSD i8042 driver when explicitly requested via
+	 * boot-arg ps2_bsd=1 so two drivers never fight over port 0x60/0x64. */
+	if (!PE_parse_boot_argn("ps2_bsd", &use_bsd_ps2, sizeof(use_bsd_ps2)) ||
+	    use_bsd_ps2 == 0) {
+		ravyn_klog(KLOG_INFO,
+		    "ps2: deferred to ApplePS2Controller (set ps2_bsd=1 to override)");
+		return;
+	}
 
 	/* Disable both devices and drain anything left in the output buffer. */
 	outb(PS2_CMD, PS2_CMD_DISABLE_KBD);

@@ -31,6 +31,7 @@ extern CFArrayRef LSCopyApplicationURLsForURL(CFURLRef inURL,
                                               LSRolesMask inRoleMask);
 extern CFArrayRef LSCopyApplicationURLsForBundleIdentifier(
     CFStringRef inBundleIdentifier, CFErrorRef *outError);
+extern void LSRecentItemsAddDocument(CFStringRef path);
 #define EDEN_WS_ROLES_ALL ((LSRolesMask)0xFFFFFFFFu)
 
 @interface NSDocument(private)
@@ -712,6 +713,8 @@ static NSDocumentController *shared=nil;
 
 -(void)noteNewRecentDocumentURL:(NSURL *)url {
    NSString       *path=[url path];
+   if(path==nil)
+      return;
    NSMutableArray *array=[self _recentDocumentPaths];
 
    [array removeObject:path];
@@ -723,6 +726,7 @@ static NSDocumentController *shared=nil;
    [[NSUserDefaults standardUserDefaults] setObject:array forKey:@"NSRecentDocumentPaths"];
    [self _updateRecentDocumentsMenu];
    [NSApp addRecentItem:url];
+   LSRecentItemsAddDocument((CFStringRef)path);
 }
 
 -(void)noteNewRecentDocument:(NSDocument *)document {

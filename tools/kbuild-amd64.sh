@@ -1,21 +1,25 @@
 #!/bin/sh
 # x86_64 (amd64) XNU kernel-only build (strictly isolated from arm64).
-# Outputs stay under out/amd64-* and ../build/sysroot-amd64; never touches
-# ravynOS-arm64.sdk or ../build/sysroot-arm64*.
+# Uses the real EdenOS-amd64.sdk folder (never a symlink, never falls back to
+# ravynOS-arm64.sdk) and stages outputs under EdenOS-amd64.sdk and
+# ../build/sysroot-amd64.
 set -ex
 : "${REPO:=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)}"
 : "${BUILD:=$(CDPATH= cd -- "${REPO}/../build" && pwd)}"
 unset MACOSX_DEPLOYMENT_TARGET
 KERNEL_CONFIG=${KERNEL_CONFIG:-RELEASE}
 TC=${BUILD}/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
-if [ -d "${BUILD}/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk/usr/include" ]; then
-  SRCSDK=${BUILD}/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk
-elif [ -d "${BUILD}/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-amd64.sdk/usr/include" ]; then
-  SRCSDK=${BUILD}/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-amd64.sdk
-else
-  SRCSDK=${BUILD}/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+SDK=${EDEN_SDKROOT:-${BUILD}/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk}
+if [ -L "${SDK}" ]; then
+  echo "ERROR: amd64 SDK path must be a real directory, not a symlink: ${SDK}" >&2
+  echo "Remove the symlink and stage EdenOS-amd64.sdk via: cmake --preset x86_64 && cmake --build --preset x86_64 --target eden-developer" >&2
+  exit 1
 fi
-SDK=${REPO}/out/amd64-sdk
+if [ ! -d "${SDK}/usr/include" ]; then
+  echo "ERROR: amd64 SDK missing or unpopulated at ${SDK} (no usr/include)." >&2
+  echo "Refusing to fall back to ravynOS-arm64.sdk. Stage it first via: cmake --preset x86_64 && cmake --build --preset x86_64 --target eden-developer" >&2
+  exit 1
+fi
 OBJ=${REPO}/out/amd64-xnu
 SYSROOT_AMD64=${SYSROOT_AMD64:-${BUILD}/sysroot-amd64}
 export EDEN_SDKROOT=${SDK}
@@ -49,11 +53,7 @@ if [ "${EDEN_NO_CCACHE:-0}" != "1" ]; then
   fi
 fi
 
-# Staged SDK: isolated copy for x86_64 headers/libs; never mutates ravynOS-arm64.sdk.
-if [ ! -d "${SDK}/usr/include" ]; then
-  mkdir -p "${SDK}"
-  cp -a "${SRCSDK}/." "${SDK}/"
-fi
+# Populate x86_64 kernel headers/libs directly into EdenOS-amd64.sdk.
 mkdir -p "${SDK}/usr/lib" "${SDK}/usr/local/lib/kernel" "${OBJ}"
 _TC_RES=$("${TC}/usr/bin/clang" --print-resource-dir 2>/dev/null || true)
 _HOST_CC_BIN=${HOST_CC:-$(command -v clang 2>/dev/null || echo /usr/bin/clang)}
@@ -61,7 +61,6 @@ _HOST_CXX_BIN=${HOST_CXX:-$(command -v clang++ 2>/dev/null || echo /usr/bin/clan
 _HOST_RES=$("${_HOST_CC_BIN}" --print-resource-dir 2>/dev/null || true)
 for _rt in \
     "${_TC_RES}/lib/darwin/libclang_rt.osx.a" \
-    "${SRCSDK}/usr/lib/libclang_rt.osx.a" \
     "${_HOST_RES}/lib/darwin/libclang_rt.osx.a"; do
   if [ -f "$_rt" ]; then
     cp -f "$_rt" "${SDK}/usr/lib/libclang_rt.osx.a"
@@ -70,7 +69,6 @@ for _rt in \
 done
 for _rt in \
     "${_TC_RES}/lib/darwin/libclang_rt.cc_kext.a" \
-    "${SRCSDK}/usr/local/lib/kernel/libcc_kext.a" \
     "${_HOST_RES}/lib/darwin/libclang_rt.cc_kext.a"; do
   if [ -f "$_rt" ]; then
     cp -f "$_rt" "${SDK}/usr/local/lib/kernel/libcc_kext.a"
@@ -91,7 +89,7 @@ fi
 JOBS=${JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 8)}
 GMAKE="SHELL=/bin/bash ${_GMAKE_BIN} -C ${REPO}/Kernel/xnu LOGCOLORS=y MAKEJOBS=--jobs=${JOBS} PLATFORM=MacOSX BUILD_LTO=0 BUILD_WERROR=0 DO_CTFMERGE=0 SDKVERSION=10.15 SRCROOT=${REPO}/Kernel/xnu MIGCOM=${TC}/usr/libexec/migcom MIG=${TC}/usr/bin/mig IIG=${TC}/usr/bin/iig CC=${_XNU_CC} CXX=${_XNU_CXX} UNIFDEF=${TC}/usr/bin/unifdef CTFCONVERT=${TC}/usr/bin/ctfconvert CTFMERGE=${TC}/usr/bin/ctfmerge CTFINSERT=${TC}/usr/bin/ctfinsert AR=${TC}/usr/bin/ar NM=${TC}/usr/bin/nm NMEDIT=${TC}/usr/bin/nmedit DSYMUTIL=${TC}/usr/bin/dsymutil LIPO=${TC}/usr/bin/lipo STRIP=${TC}/usr/bin/strip AS=${TC}/usr/bin/as AVAILABILITY_PL=${SDK}/usr/local/libexec/availability.pl AVAILABILITY_PL_PATH=${SDK}/usr/local/libexec/availability.pl XCRUN=env\\ DEVELOPER_DIR=${BUILD}/Developer\\ ${TC}/usr/bin/xcrun SDKROOT=macosx HOST_OS_VERSION=10.15 VERBOSE=YES DEVELOPER_DIR=${_HOST_DEV_DIR} HOST_SDKROOT=${_HOST_SDKROOT} HOST_SDKROOT_RESOLVED=${_HOST_SDKROOT} HOST_FLEX=flex HOST_BISON=bison HOST_GM4=m4 HOST_CODESIGN_ALLOCATE=/bin/true LIBTOOL=${TC}/usr/bin/libtool KERNEL_CONFIGS=${KERNEL_CONFIG} ARCH_CONFIGS=X86_64 HOST_CC=${_HOST_CC_BIN} HOST_CXX=${_HOST_CXX_BIN} HOST_LD="
 
-# 1. Install x86_64 kernel headers into isolated out/amd64-sdk
+# 1. Install x86_64 kernel headers into EdenOS-amd64.sdk (${SDK})
 eval ${GMAKE} OBJROOT=${OBJ} DSTROOT=${SDK} SYMROOT=${OBJ}/sym BUILD_STATIC_LINK=1 MACHINE=x86_64 installhdrs
 
 # Stage Libsystem private pthread headers

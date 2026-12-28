@@ -18,12 +18,9 @@ function(_eden_framework_bin_path DEP_NAME OUT_VAR)
     set(${OUT_VAR} "${_path}" PARENT_SCOPE)
 endfunction()
 
-# On warm dual-arch hosts where EdenOS.sdk symlinks to ravynOS-arm64.sdk,
-# prefer out/amd64-sdk for x86_64 framework builds when present (clean clones use EDEN_SDKROOT).
+# Framework Makefiles receive the configured EdenOS SDK; never override it
+# with a source-tree out/amd64-sdk copy.
 set(_eden_fw_sdkroot "${EDEN_SDKROOT}")
-if(EDEN_TARGET_ARCH STREQUAL "x86_64" AND EXISTS "${CMAKE_SOURCE_DIR}/out/amd64-sdk/usr/lib/libSystem.B.dylib")
-    set(_eden_fw_sdkroot "${CMAKE_SOURCE_DIR}/out/amd64-sdk")
-endif()
 
 set(EDEN_FOUNDATION_DEPENDENT_FRAMEWORKS "")
 
@@ -158,9 +155,45 @@ eden_add_framework_node(AVKit               A CoreFoundation Foundation AppKit A
 eden_add_framework_node(DeviceCheck         A CoreFoundation Foundation)
 eden_add_framework_node(OSAKit              A CoreFoundation Foundation)
 eden_add_framework_node(CoreAutoLayout      A CoreFoundation Foundation)
+# Post-CoreAutoLayout Foundation relink: CoreAutoLayout links against Foundation,
+# so a clean build produces an initial Foundation without CoreAutoLayout
+# re-exported. Relink Foundation before AppKit and downstream consumers.
+set(_fdn_reexp_stamp "${EDEN_STAMP_DIR}/fw-foundation-reexports.stamp")
+add_custom_command(
+    OUTPUT "${_fdn_reexp_stamp}"
+    COMMAND ${CMAKE_COMMAND} -E env
+        "MAKESYSPATH=${CMAKE_SOURCE_DIR}/BSD/share/mk"
+        "MAKEOBJDIRPREFIX=${CMAKE_BINARY_DIR}/bmake-obj"
+        "CC=${EDEN_WRAP_DIR}/cc"
+        "CXX=${EDEN_WRAP_DIR}/cxx"
+        "TARGET_CLANG=${EDEN_WRAP_DIR}/cc"
+        ${EDEN_BMAKE}
+        -C "${CMAKE_SOURCE_DIR}"
+        "-j${EDEN_JOBS}"
+        "TARGET_ARCH=${EDEN_TARGET_ARCH}"
+        "ROOT_BINARY_DIR=${EDEN_BUILD_DIR}"
+        "SYSROOT_DIR=${EDEN_SYSROOT}"
+        "EDEN_SDKROOT=${_eden_fw_sdkroot}"
+        "MAKEOBJDIRPREFIX=${CMAKE_BINARY_DIR}/bmake-obj"
+        "HOST_CC=${EDEN_HOST_CC}"
+        "HOST_CXX=${EDEN_HOST_CXX}"
+        "LLVM_VERSION_MAJOR=${EDEN_LLVM_MAJOR}"
+        "LLVM_VERSION_MINOR=${EDEN_LLVM_MINOR}"
+        "LLVM_VERSION_PATCH=${EDEN_LLVM_PATCH}"
+        "LLVM_VERSION=${EDEN_LLVM_VERSION}"
+        "SKIP_STAGE_DEPS=1"
+        "TOP_SUBDIR=Frameworks"
+        "FMWK_SUBDIR=foundation-reexports"
+        Frameworks
+    COMMAND ${CMAKE_COMMAND} -E touch "${_fdn_reexp_stamp}"
+    DEPENDS Foundation CoreAutoLayout
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Foundation CoreAutoLayout re-export"
+)
+add_custom_target(foundation-reexports DEPENDS "${_fdn_reexp_stamp}")
+
 eden_add_framework_node(UIFoundation        A CoreFoundation Foundation)
 eden_add_framework_node(CoreUI              A CoreFoundation Foundation CoreGraphics)
-eden_add_framework_node(AppKit              C CoreFoundation CoreServices Foundation CoreGraphics CoreText CoreData QuartzCore OpenGL Onyx2D CoreUI UIFoundation CoreAutoLayout ApplicationServices)
+eden_add_framework_node(AppKit              C CoreFoundation CoreServices Foundation foundation-reexports CoreGraphics CoreText CoreData QuartzCore OpenGL Onyx2D CoreUI UIFoundation CoreAutoLayout ApplicationServices)
 eden_add_framework_node(ApplicationServices A CoreGraphics CoreText ImageIO CoreServices ColorSync)
 eden_add_framework_node(Carbon              A CoreFoundation CoreServices)
 eden_add_framework_node(QuickLook           A CoreFoundation)
@@ -268,6 +301,7 @@ endforeach()
 
 add_custom_target(eden-frameworks DEPENDS
     framework-class-reexports
+    foundation-reexports
     CoreFoundation Security CoreServices FSEvents Foundation Onyx2D
     SkyLight IOSurface OpenGL ColorSync CoreGraphics ImageIO CoreText
     CoreData QuartzCore CoreImage CoreLocation LocalAuthentication Accessibility ScriptingBridge MediaPlayer AppKit ApplicationServices Carbon QuickLook QuickLookUI Quartz Cocoa

@@ -418,7 +418,7 @@ ACFLAGS = -mmacos-version-min=${MACOS_VERSION_MIN}
 # to link against Foundation and libobjc :)  Like macOS's Foundation, this
 # re-exports libobjc and CoreFoundation (clients of @"" need CF's
 # __CFConstantStringClassReference through -framework Foundation alone).
-LDFLAGS = --sysroot=${EDEN_SDKROOT} -Wl,-current_version,1677.104.0 \
+LDFLAGS = --sysroot=${EDEN_SDKROOT} -Wl,-ignore_auto_link -Wl,-current_version,1677.104.0 \
 	-Wl,-compatibility_version,300.0.0 -Xlinker -reexport-lobjc \
 	-F${SYSROOT_DIR}/System/Library/Frameworks \
 	-F${SYSROOT_DIR}/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks \
@@ -427,9 +427,15 @@ LDFLAGS = --sysroot=${EDEN_SDKROOT} -Wl,-current_version,1677.104.0 \
 	-Wl,-reexport_framework,CoreFoundation -Wl,-framework,Security \
 	-Wl,-framework,Network -Wl,-framework,CFNetwork \
 	-lcurl -lsqlite3 -lssl -lcrypto -lcompression -lSystem -licucore -lxml2
-.if exists(${SYSROOT_DIR}/System/Library/PrivateFrameworks/CoreAutoLayout.framework/Versions/A/CoreAutoLayout)
+_COREAUTOLAYOUT_BIN = ${SYSROOT_DIR}/System/Library/PrivateFrameworks/CoreAutoLayout.framework/Versions/A/CoreAutoLayout
+.if make(foundation-reexports)
+REQUIRE_COREAUTOLAYOUT_REEXPORT = yes
+.endif
+.if exists(${_COREAUTOLAYOUT_BIN})
 LDFLAGS += -F${SYSROOT_DIR}/System/Library/PrivateFrameworks \
 	-Wl,-reexport_framework,CoreAutoLayout
+.elif defined(REQUIRE_COREAUTOLAYOUT_REEXPORT) && ${REQUIRE_COREAUTOLAYOUT_REEXPORT} != "no"
+.error Foundation requires CoreAutoLayout.framework in ${_COREAUTOLAYOUT_BIN}
 .endif
 
 # Embed Swift Foundation payload directly into Foundation.framework (matching macOS 13+/15+
@@ -453,7 +459,11 @@ _SWIFT_FDN_SYSROOT_PARENT := ${SYSROOT_DIR:H:tA}
 _SWIFT_FDN_SYSROOT_PARENT = ${ROOT_BINARY_DIR}
 .endif
 .if !defined(SWIFT_FDN_PAYLOAD) || empty(SWIFT_FDN_PAYLOAD)
-.if exists(${ROOT_BINARY_DIR}/obj-swift-foundation-${SWIFT_FDN_ARCH}/libswiftFoundationPayload.a)
+.if exists(${ROOT_BINARY_DIR}/obj-${SWIFT_FDN_ARCH}/swift-foundation/libswiftFoundationPayload.a)
+SWIFT_FDN_PAYLOAD = ${ROOT_BINARY_DIR}/obj-${SWIFT_FDN_ARCH}/swift-foundation/libswiftFoundationPayload.a
+.elif exists(${_SWIFT_FDN_SYSROOT_PARENT}/obj-${SWIFT_FDN_ARCH}/swift-foundation/libswiftFoundationPayload.a)
+SWIFT_FDN_PAYLOAD = ${_SWIFT_FDN_SYSROOT_PARENT}/obj-${SWIFT_FDN_ARCH}/swift-foundation/libswiftFoundationPayload.a
+.elif exists(${ROOT_BINARY_DIR}/obj-swift-foundation-${SWIFT_FDN_ARCH}/libswiftFoundationPayload.a)
 SWIFT_FDN_PAYLOAD = ${ROOT_BINARY_DIR}/obj-swift-foundation-${SWIFT_FDN_ARCH}/libswiftFoundationPayload.a
 .elif exists(${_SWIFT_FDN_SYSROOT_PARENT}/obj-swift-foundation-${SWIFT_FDN_ARCH}/libswiftFoundationPayload.a)
 SWIFT_FDN_PAYLOAD = ${_SWIFT_FDN_SYSROOT_PARENT}/obj-swift-foundation-${SWIFT_FDN_ARCH}/libswiftFoundationPayload.a
@@ -523,7 +533,7 @@ CG_SDK_DIR = ${EDEN_SDKROOT}/System/Library/Frameworks/CoreGraphics.framework/He
 # bootstraps compression/curl into a fresh sysroot before compilation.
 _FDN_CANON_ARCH = ${TARGET_ARCH:S/aarch64/arm64/:S/amd64/x86_64/}
 _FDN_DEPS_ARCH = ${TARGET_ARCH:S/aarch64/arm64/:S/x86_64/amd64/}
-_FDN_DEPS_ENV = env -i PATH="$${PATH}" HOME="$${HOME}" TMPDIR="$${TMPDIR:-/tmp}"
+_FDN_DEPS_ENV = env -i PATH="$${PATH}" HOME="$${HOME}" TMPDIR="$${TMPDIR:-/tmp}" BUILD_ROOT=${ROOT_BINARY_DIR} EDEN_BUILD_DIR=${ROOT_BINARY_DIR} EDEN_SYSROOT=${SYSROOT_DIR} EDEN_PREBUILT_DIR="$${EDEN_PREBUILT_DIR:-}"
 
 .BEGIN:
 	@if [ "${.OBJDIR}" != "${.CURDIR}" ] && [ -f "${.CURDIR}/libFoundation.a" ]; then \
@@ -567,6 +577,13 @@ fmwk-install-hook:
 	   otool -L "$$_fdn_bin" | sed '1,2d' | grep -Fq '/Foundation.framework/Versions/C/Foundation '; then \
 		echo "ERROR: Foundation (${_FDN_CANON_ARCH}) has self-referential LC_LOAD_DYLIB" >&2; \
 		exit 1; \
+	fi; \
+	if [ "${REQUIRE_COREAUTOLAYOUT_REEXPORT:Uno}" != "no" ] || [ -f "${_COREAUTOLAYOUT_BIN}" ]; then \
+		if ! command -v otool >/dev/null 2>&1 || \
+		   ! otool -l "$$_fdn_bin" | awk '/cmd LC_REEXPORT_DYLIB/{f=1; next} /cmd /{f=0} f && /name \/System\/Library\/PrivateFrameworks\/CoreAutoLayout\.framework\/Versions\/A\/CoreAutoLayout/{found=1; exit} END{exit !found}'; then \
+			echo "ERROR: Foundation (${_FDN_CANON_ARCH}) missing LC_REEXPORT_DYLIB for CoreAutoLayout.framework" >&2; \
+			exit 1; \
+		fi; \
 	fi
 .for dir in ${EDEN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/
 	mkdir -p ${dir}
@@ -589,3 +606,33 @@ fmwk-install-hook:
 
 .include <rvn.framework.mk>
 LDFLAGS += --sysroot=${SYSROOT_DIR}
+
+# Post-CoreAutoLayout relink: CoreAutoLayout links against Foundation, so a
+# clean build produces an initial Foundation without CoreAutoLayout re-exported.
+# Relink from libFoundation.a once CoreAutoLayout exists, verify the re-export,
+# and atomically replace the installed binary without deleting the bundle dir.
+foundation-reexports: .PHONY ${FRAMEWORK_DIR} lib${LIB}.a
+	${CC} -shared -dylib \
+	  -o ${FRAMEWORK_DIR}/Versions/${FMWK_VERSION}/${FRAMEWORK}.reexport \
+	  -Wl,-force_load,${.OBJDIR}/lib${LIB}.a ${LDFLAGS}
+	@_fdn_bin="${FRAMEWORK_DIR}/Versions/${FMWK_VERSION}/${FRAMEWORK}.reexport"; \
+	if ! command -v otool >/dev/null 2>&1 || \
+	   ! otool -l "$$_fdn_bin" | awk '/cmd LC_REEXPORT_DYLIB/{f=1; next} /cmd /{f=0} f && /name \/System\/Library\/PrivateFrameworks\/CoreAutoLayout\.framework\/Versions\/A\/CoreAutoLayout/{found=1; exit} END{exit !found}'; then \
+		rm -f "$$_fdn_bin"; \
+		echo "ERROR: Foundation (${_FDN_CANON_ARCH}) missing LC_REEXPORT_DYLIB for CoreAutoLayout.framework" >&2; \
+		exit 1; \
+	fi
+	mv -f ${FRAMEWORK_DIR}/Versions/${FMWK_VERSION}/${FRAMEWORK}.reexport \
+	  ${FRAMEWORK_DIR}/Versions/${FMWK_VERSION}/${FRAMEWORK}
+.for dir in ${EDEN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/
+	@if [ -d "${dir}${FRAMEWORK}.framework/Versions/${FMWK_VERSION}" ]; then \
+		cp -f "${FRAMEWORK_DIR}/Versions/${FMWK_VERSION}/${FRAMEWORK}" \
+		  "${dir}${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/${FRAMEWORK}.tmp" && \
+		mv -f "${dir}${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/${FRAMEWORK}.tmp" \
+		  "${dir}${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/${FRAMEWORK}"; \
+	else \
+		mkdir -p "${dir}" && \
+		cp -Rf "${.OBJDIR}/${FRAMEWORK}.framework" "${dir}" && \
+		cp -f "${.CURDIR}/Info.plist" "${dir}${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/Resources/Info.plist"; \
+	fi
+.endfor

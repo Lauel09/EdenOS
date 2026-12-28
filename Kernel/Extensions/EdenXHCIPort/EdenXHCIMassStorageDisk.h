@@ -38,9 +38,12 @@
 class EdenXHCIMassStorageDisk: public IOBlockStorageDevice
 {
     OSDeclareDefaultStructors(EdenXHCIMassStorageDisk);
+    friend class EdenXHCIPort;
 
 public:
     bool initWithPort(EdenXHCIPort * parent, UInt32 mscIndex);
+    void invalidate(void);
+    UInt32 getSlotId(void) const { return fSlotId; }
 
     bool start(IOService * provider) override;
     void stop(IOService * provider) override;
@@ -81,6 +84,8 @@ private:
     EdenXHCIPort * fParent;   /* weak ref: parent outlives us */
     UInt32          fMscIndex; /* index into fParent's fMSC[]/slot table */
     UInt32          fSlotId;
+    UInt64          fMscToken; /* slot generation this nub was created for */
+    volatile bool   fInvalidated;
 
     UInt64  fCapacityBlocks;
     UInt32  fBlockSize;
@@ -94,8 +99,9 @@ private:
     bool scsiInquiry();
     bool scsiReadCapacity10();
     bool scsiSynchronizeCache10();
-    bool scsiReadWrite10(UInt64 block, UInt32 nblks, IOMemoryDescriptor *buffer,
-                         UInt64 bufOff, bool write);
+    IOReturn scsiReadWrite10(UInt64 block, UInt32 nblks, IOMemoryDescriptor *buffer,
+                             UInt64 bufOff, bool write);
+    bool isInvalidated(void) const { return fInvalidated; }
 };
 
 #endif /* _RAVYN_XHCI_MASS_STORAGE_DISK_H */

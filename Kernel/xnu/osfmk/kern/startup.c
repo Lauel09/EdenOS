@@ -227,11 +227,18 @@ boolean_t early_boot_complete = FALSE;
 /* mach leak logging */
 int log_leaks = 0;
 
+#if defined(__x86_64__)
+extern void pd_boot_mark_tick(uint32_t band);
+#endif
+
 static inline void
 kernel_bootstrap_log(const char *message)
 {
 	kprintf("kernel_bootstrap: %s\n", message);
 	kernel_debug_string_early(message);
+#if defined(__x86_64__)
+	pd_boot_mark_tick(44);
+#endif
 }
 
 static inline void
@@ -239,6 +246,9 @@ kernel_bootstrap_thread_log(const char *message)
 {
 	kprintf("kernel_bootstrap_thread: %s\n", message);
 	kernel_debug_string_early(message);
+#if defined(__x86_64__)
+	pd_boot_mark_tick(45);
+#endif
 }
 
 void

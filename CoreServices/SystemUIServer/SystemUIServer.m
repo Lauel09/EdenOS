@@ -35,6 +35,8 @@
 #include <net/if.h>
 #include <sys/ioctl.h>
 #include <sys/sysctl.h>
+#include <sys/stat.h>
+#include <limits.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <mach/mach.h>
@@ -57,6 +59,19 @@
 #include "Popups/SUIWiFiPopover.h"
 #include "Popups/SUIClockPopover.h"
 #include "Popups/SUIAppearancePopover.h"
+#include "Popups/SUIConfirmPopover.h"
+#include "SUISessionControl.h"
+
+extern OSStatus LSOpenCFURLRef(CFURLRef inURL, CFURLRef *outLaunchedURL);
+extern void LSRecentItemsAddApplication(CFStringRef path);
+extern CFArrayRef LSRecentItemsCopyApplications(void);
+extern CFArrayRef LSRecentItemsCopyDocuments(void);
+extern void LSRecentItemsClear(void);
+
+#define SUI_ROW_ACTION_NONE 0
+#define SUI_ROW_ACTION_RECENT_APP 1
+#define SUI_ROW_ACTION_RECENT_DOC 2
+#define SUI_ROW_ACTION_CLEAR_RECENT 3
 
 typedef struct sui_menu_row {
     char label[SUI_MENU_NODE_TITLE_MAX];
@@ -68,6 +83,8 @@ typedef struct sui_menu_row {
     int indentation;  /* indentationLevel */
     uint32_t uid;     /* AppKit item UID (0 for Eden system menu / fallback) */
     int32_t node_idx; /* index into published app_menu_entry->nodes (-1 if synthetic) */
+    int action_kind;  /* SUI_ROW_ACTION_* for synthetic recent-items rows */
+    char action_path[PATH_MAX];
 } sui_menu_row_t;
 
 typedef struct sui_menu_level {
@@ -121,6 +138,7 @@ static int g_menu_pressed_idx = -1; /* top-level menu index pressed on mouse-dow
 static int g_menu_opened_on_down = 0;
 static uint32_t g_menu_switch_count = 0;
 static uint32_t g_menu_flicker_order_outs = 0;
+static SUIConfirmPopover *g_confirm_popover = NULL;
 
 /* Submenu hover delay & diagonal safe-zone state */
 static uint64_t g_sub_timer_gen = 0;
@@ -146,6 +164,7 @@ static uint32_t g_kbd_mods = 0;
 
 static int sui_popover_anchor_x_locked(uint32_t kind);
 static bool sui_hid_usage_to_utf8(uint32_t usage, uint32_t mods, char out[4]);
+static void sui_confirm_backend_on_confirm(void *ctx, int action);
 
 /* Forward declarations */
 static void sui_render_leftbar_locked(void);
@@ -1836,7 +1855,7 @@ static int sui_populate_eden_system_menu_locked(sui_menu_level_t *lv, int idx) {
         {"System Settings...", "\xE2\x8C\x98,", 0, 0, 1},
         {"Recent Items", "", 0, 1, 1},
         {"", "", 1, 0, 0},
-        {"Sleep", "", 0, 0, 1},
+        {"Sleep", "", 0, 0, 0}, /* PM sleep is not available; greyed out */
         {"Restart...", "", 0, 0, 1},
         {"Shut Down...", "", 0, 0, 1},
         {"", "", 1, 0, 0},
@@ -1860,24 +1879,112 @@ static int sui_populate_eden_system_menu_locked(sui_menu_level_t *lv, int idx) {
     return count;
 }
 
+static void sui_recent_display_name(const char *path, int is_app, char *out, size_t out_sz) {
+    if (!out || out_sz == 0)
+        return;
+    out[0] = '\0';
+    if (!path)
+        return;
+    const char *base = strrchr(path, '/');
+    base = base ? base + 1 : path;
+    snprintf(out, out_sz, "%s", base);
+    if (is_app) {
+        size_t len = strlen(out);
+        if (len > 4 && strcasecmp(out + len - 4, ".app") == 0)
+            out[len - 4] = '\0';
+    }
+    if (!out[0])
+        snprintf(out, out_sz, "%s", path);
+}
+
+static int sui_append_recent_rows_locked(sui_menu_level_t *lv, int row, CFArrayRef items,
+                                         int is_app) {
+    if (!items)
+        return row;
+    CFIndex count = CFArrayGetCount(items);
+    for (CFIndex i = 0; i < count && row < SUI_MAX_MENU_ROWS; i++) {
+        CFStringRef pathStr = (CFStringRef)CFArrayGetValueAtIndex(items, i);
+        char path[PATH_MAX];
+        if (!pathStr || CFGetTypeID(pathStr) != CFStringGetTypeID() ||
+            !CFStringGetFileSystemRepresentation(pathStr, path, (CFIndex)sizeof(path)))
+            continue;
+        if (sui_level_reserve_rows(lv, row + 1) != 0)
+            break;
+        sui_menu_row_t *r = &lv->rows[row];
+        memset(r, 0, sizeof(*r));
+        sui_recent_display_name(path, is_app, r->label, sizeof(r->label));
+        r->enabled = 1;
+        r->node_idx = -1;
+        r->action_kind = is_app ? SUI_ROW_ACTION_RECENT_APP : SUI_ROW_ACTION_RECENT_DOC;
+        snprintf(r->action_path, sizeof(r->action_path), "%s", path);
+        row++;
+    }
+    return row;
+}
+
 static int sui_populate_eden_sub_rows_locked(sui_menu_level_t *lv, const char *parent_label) {
     lv->row_count = 0;
     lv->parent_node_idx = -1;
     lv->menu_uid = 0;
     if (!parent_label || strcasecmp(parent_label, "Recent Items") != 0)
         return 0;
-    if (sui_level_reserve_rows(lv, 3) != 0)
-        return 0;
-    memset(lv->rows, 0, 3 * sizeof(sui_menu_row_t));
-    snprintf(lv->rows[0].label, sizeof(lv->rows[0].label), "Alacritty.app");
-    snprintf(lv->rows[1].label, sizeof(lv->rows[1].label), "TextEdit.app");
-    snprintf(lv->rows[2].label, sizeof(lv->rows[2].label), "SystemSettings.app");
-    for (int i = 0; i < 3; i++) {
-        lv->rows[i].enabled = 1;
-        lv->rows[i].node_idx = -1;
+
+    CFArrayRef apps = LSRecentItemsCopyApplications();
+    CFArrayRef docs = LSRecentItemsCopyDocuments();
+    int row = 0;
+    int app_count = apps ? (int)CFArrayGetCount(apps) : 0;
+    int doc_count = docs ? (int)CFArrayGetCount(docs) : 0;
+
+    if (app_count == 0 && doc_count == 0) {
+        if (sui_level_reserve_rows(lv, 1) != 0) {
+            if (apps)
+                CFRelease(apps);
+            if (docs)
+                CFRelease(docs);
+            return 0;
+        }
+        memset(&lv->rows[0], 0, sizeof(lv->rows[0]));
+        snprintf(lv->rows[0].label, sizeof(lv->rows[0].label), "No Recent Items");
+        lv->rows[0].enabled = 0;
+        lv->rows[0].node_idx = -1;
+        lv->row_count = 1;
+        if (apps)
+            CFRelease(apps);
+        if (docs)
+            CFRelease(docs);
+        return 1;
     }
-    lv->row_count = 3;
-    return 3;
+
+    row = sui_append_recent_rows_locked(lv, row, apps, 1);
+    if (app_count > 0 && doc_count > 0 && row < SUI_MAX_MENU_ROWS) {
+        if (sui_level_reserve_rows(lv, row + 1) == 0) {
+            memset(&lv->rows[row], 0, sizeof(lv->rows[row]));
+            lv->rows[row].is_sep = 1;
+            lv->rows[row].node_idx = -1;
+            row++;
+        }
+    }
+    row = sui_append_recent_rows_locked(lv, row, docs, 0);
+    if (row < SUI_MAX_MENU_ROWS) {
+        if (sui_level_reserve_rows(lv, row + 2) == 0) {
+            memset(&lv->rows[row], 0, sizeof(lv->rows[row]));
+            lv->rows[row].is_sep = 1;
+            lv->rows[row].node_idx = -1;
+            row++;
+            memset(&lv->rows[row], 0, sizeof(lv->rows[row]));
+            snprintf(lv->rows[row].label, sizeof(lv->rows[row].label), "Clear Menu");
+            lv->rows[row].enabled = 1;
+            lv->rows[row].node_idx = -1;
+            lv->rows[row].action_kind = SUI_ROW_ACTION_CLEAR_RECENT;
+            row++;
+        }
+    }
+    lv->row_count = row;
+    if (apps)
+        CFRelease(apps);
+    if (docs)
+        CFRelease(docs);
+    return row;
 }
 
 static int sui_level_row_y_locked(const sui_menu_level_t *lv, int row_idx) {
@@ -2146,8 +2253,95 @@ void sui_close_menu_locked(int count_dismiss) {
     sui_close_menu_internal_locked(count_dismiss, 1, 1);
 }
 
+static int sui_send_loginwindow_command(const char *command) {
+    if (!command || !command[0])
+        return -1;
+    char reply[160] = "";
+    int rc = SUISessionSendCommand(SUI_LOGINWINDOW_SOCKET_PATH, command, reply, sizeof(reply));
+    if (rc == 0) {
+        fprintf(stderr, "SYSTEMUISERVER: loginwindow command %s accepted: %s", command, reply);
+    } else {
+        fprintf(stderr, "SYSTEMUISERVER: loginwindow command %s failed (reply='%s')\n", command,
+                reply);
+    }
+    return rc;
+}
+
+static void sui_confirm_backend_on_confirm(void *ctx, int action) {
+    (void)ctx;
+    if (action == (int)SUI_CONFIRM_RESTART) {
+        (void)sui_send_loginwindow_command("RESTART");
+    } else if (action == (int)SUI_CONFIRM_SHUTDOWN) {
+        (void)sui_send_loginwindow_command("SHUTDOWN");
+    } else {
+        fprintf(stderr, "SYSTEMUISERVER: power confirmation with unknown action=%d\n", action);
+    }
+}
+
+static int sui_open_power_confirm_popover(int action) {
+    if (!g_confirm_popover || !g_sui.popover_host)
+        return -1;
+    int anchor_x = 0;
+    pthread_mutex_lock(&g_sui.lock);
+    if (g_sui.locked) {
+        pthread_mutex_unlock(&g_sui.lock);
+        return -1;
+    }
+    if (g_open_depth > 0)
+        sui_close_menu_locked(0);
+    anchor_x = g_sui.disp_w / 2;
+    pthread_mutex_unlock(&g_sui.lock);
+
+    SUIConfirmPopoverSetAction(g_confirm_popover, action);
+    if (!SUIPopoverHostOpen(g_sui.popover_host, SUI_POPOVER_POWER_CONFIRM, anchor_x)) {
+        fprintf(stderr, "SYSTEMUISERVER: failed to open power confirmation popover action=%d\n",
+                action);
+        return -1;
+    }
+    int px = 0, py = 0, pw = 0, ph = 0;
+    SUIPopoverHostGetRectPt(g_sui.popover_host, &px, &py, &pw, &ph);
+    pthread_mutex_lock(&g_sui.lock);
+    g_sui.active_popover = SUI_POPOVER_POWER_CONFIRM;
+    g_sui.pop_x = px;
+    g_sui.pop_y = py;
+    g_sui.pop_w = pw;
+    g_sui.pop_h = ph;
+    sui_render_locked();
+    sui_write_ready_locked();
+    pthread_mutex_unlock(&g_sui.lock);
+    fprintf(stderr, "SYSTEMUISERVER: opened power confirmation action=%d rect=(%d,%d %dx%d)\n",
+            action, px, py, pw, ph);
+    return 0;
+}
+
+static int sui_open_recent_path(const char *path, int is_app) {
+    if (!path || !path[0])
+        return -1;
+    struct stat st;
+    int exists = (stat(path, &st) == 0);
+    if (!exists) {
+        fprintf(stderr, "SYSTEMUISERVER: recent item no longer exists: %s\n", path);
+        return -1;
+    }
+    Boolean is_dir = (S_ISDIR(st.st_mode) != 0);
+    CFURLRef url = CFURLCreateFromFileSystemRepresentation(
+        kCFAllocatorDefault, (const UInt8 *)path, (CFIndex)strlen(path), is_dir);
+    if (!url)
+        return -1;
+    OSStatus status = LSOpenCFURLRef(url, NULL);
+    CFRelease(url);
+    if (status != 0) {
+        fprintf(stderr, "SYSTEMUISERVER: could not open recent %s '%s' status=%d\n",
+                is_app ? "application" : "document", path, (int)status);
+        return -1;
+    }
+    fprintf(stderr, "SYSTEMUISERVER: opened recent %s '%s'\n", is_app ? "application" : "document",
+            path);
+    return 0;
+}
+
 static int sui_execute_menu_action(int menu_idx, const char *label, const char *shortcut,
-                                   int is_submenu) {
+                                   int is_submenu, const char *action_path, int action_kind) {
     (void)shortcut;
     if (!label || !label[0])
         return -1;
@@ -2156,9 +2350,6 @@ static int sui_execute_menu_action(int menu_idx, const char *label, const char *
         "/Applications/System Settings.app/Contents/MacOS/System Settings",
         "/System/Applications/SystemSettings.app/Contents/MacOS/SystemSettings",
         "/Applications/SystemSettings.app/Contents/MacOS/SystemSettings", NULL};
-    static const char *const kAlacrittyPaths[] = {
-        "/Applications/Alacritty.app/Contents/MacOS/alacritty",
-        "/System/Applications/Alacritty.app/Contents/MacOS/alacritty", NULL};
 
     if (!is_submenu && menu_idx == 0) {
         if (strcmp(label, "System Settings...") == 0 || strcmp(label, "About This Eden") == 0) {
@@ -2173,12 +2364,27 @@ static int sui_execute_menu_action(int menu_idx, const char *label, const char *
             fprintf(stderr, "SYSTEMUISERVER: posted Lock Screen notification\n");
             return 0;
         }
+        if (strcmp(label, "Log Out") == 0)
+            return sui_send_loginwindow_command("LOGOUT");
+        if (strcmp(label, "Restart...") == 0)
+            return sui_open_power_confirm_popover((int)SUI_CONFIRM_RESTART);
+        if (strcmp(label, "Shut Down...") == 0)
+            return sui_open_power_confirm_popover((int)SUI_CONFIRM_SHUTDOWN);
+        if (strcmp(label, "Sleep") == 0) {
+            /* PM sleep has no backend on this build; the row is greyed out and clicks return -1. */
+            return -1;
+        }
     } else if (is_submenu && menu_idx == 0) {
+        if (action_kind == SUI_ROW_ACTION_RECENT_APP)
+            return sui_open_recent_path(action_path, 1);
+        if (action_kind == SUI_ROW_ACTION_RECENT_DOC)
+            return sui_open_recent_path(action_path, 0);
+        if (action_kind == SUI_ROW_ACTION_CLEAR_RECENT) {
+            LSRecentItemsClear();
+            return 0;
+        }
         if (strcmp(label, "SystemSettings.app") == 0 || strcmp(label, "System Settings.app") == 0) {
             return sui_launch_or_focus_settings(kSystemSettingsPaths);
-        }
-        if (strcmp(label, "Alacritty.app") == 0) {
-            return sui_spawn_app_async(kAlacrittyPaths);
         }
     }
     return 0;
@@ -2507,8 +2713,13 @@ static void sui_refresh_open_app_menus_locked(void) {
  * main thread; synthetic Eden/fallback items fill out_* for sui_execute_menu_action. */
 static void sui_prepare_row_activation_locked(int lvl, int row_idx, char *out_label, size_t lsz,
                                               char *out_sc, size_t scsz, int *out_menu_idx,
-                                              int *out_is_sub) {
-    if (lvl < 0 || lvl >= g_open_depth)
+                                              int *out_is_sub, char *out_path, size_t pathsz,
+                                              int *out_action_kind) {
+    if (out_path && pathsz > 0)
+        out_path[0] = '\0';
+    if (out_action_kind)
+        *out_action_kind = SUI_ROW_ACTION_NONE;
+    if (lvl < 0 || lvl >= g_open_depth || row_idx < 0 || row_idx >= g_levels[lvl].row_count)
         return;
     const sui_menu_row_t *r = &g_levels[lvl].rows[row_idx];
     if (r->uid != 0) {
@@ -2525,6 +2736,10 @@ static void sui_prepare_row_activation_locked(int lvl, int row_idx, char *out_la
     *out_is_sub = (lvl > 0) ? 1 : 0;
     snprintf(out_label, lsz, "%s", r->label);
     snprintf(out_sc, scsz, "%s", r->shortcut);
+    if (out_path && pathsz > 0)
+        snprintf(out_path, pathsz, "%s", r->action_path);
+    if (out_action_kind)
+        *out_action_kind = r->action_kind;
     fprintf(stderr, "SYSTEMUISERVER: activated synthetic menu item='%s'\n", out_label);
 }
 
@@ -3321,6 +3536,8 @@ static void *sui_ipc_thread(void *arg) {
             } else if (req->action == SUI_ACT_ACTIVATE_MENU_ROW) {
                 char act_label[SUI_MENU_NODE_TITLE_MAX] = "";
                 char act_shortcut[32] = "";
+                char act_path[PATH_MAX] = "";
+                int act_kind = SUI_ROW_ACTION_NONE;
                 int act_menu = -1;
                 int act_sub = 0;
                 pthread_mutex_lock(&g_sui.lock);
@@ -3330,15 +3547,16 @@ static void *sui_ipc_thread(void *arg) {
                     !g_levels[0].rows[row].has_submenu) {
                     sui_prepare_row_activation_locked(0, row, act_label, sizeof(act_label),
                                                       act_shortcut, sizeof(act_shortcut), &act_menu,
-                                                      &act_sub);
+                                                      &act_sub, act_path, sizeof(act_path),
+                                                      &act_kind);
                     sui_close_menu_locked(1);
                 } else {
                     rep.status = -1;
                 }
                 pthread_mutex_unlock(&g_sui.lock);
                 if (act_menu >= 0 && act_label[0])
-                    rep.status =
-                        sui_execute_menu_action(act_menu, act_label, act_shortcut, act_sub);
+                    rep.status = sui_execute_menu_action(act_menu, act_label, act_shortcut,
+                                                         act_sub, act_path, act_kind);
             } else {
                 rep.status = -1;
             }
@@ -3453,6 +3671,8 @@ static void sui_hid_cb_impl(IOHIDEventRef event) {
         /* Keyboard navigation when a menu is open (exact macOS 26.0 behaviour) */
         char act_label[SUI_MENU_NODE_TITLE_MAX] = "";
         char act_shortcut[32] = "";
+        char act_path[PATH_MAX] = "";
+        int act_kind = SUI_ROW_ACTION_NONE;
         int act_menu_idx = -1;
         int act_is_sub = 0;
         pthread_mutex_lock(&g_sui.lock);
@@ -3526,7 +3746,8 @@ static void sui_hid_cb_impl(IOHIDEventRef event) {
                     } else {
                         sui_prepare_row_activation_locked(
                             g_open_depth - 1, hr, act_label, sizeof(act_label), act_shortcut,
-                            sizeof(act_shortcut), &act_menu_idx, &act_is_sub);
+                            sizeof(act_shortcut), &act_menu_idx, &act_is_sub, act_path,
+                            sizeof(act_path), &act_kind);
                         sui_close_menu_locked(1);
                     }
                 }
@@ -3536,7 +3757,8 @@ static void sui_hid_cb_impl(IOHIDEventRef event) {
         }
         pthread_mutex_unlock(&g_sui.lock);
         if (act_menu_idx >= 0 && act_label[0])
-            (void)sui_execute_menu_action(act_menu_idx, act_label, act_shortcut, act_is_sub);
+            (void)sui_execute_menu_action(act_menu_idx, act_label, act_shortcut, act_is_sub,
+                                          act_path, act_kind);
         return;
     }
 
@@ -3659,6 +3881,8 @@ static void sui_hid_cb_impl(IOHIDEventRef event) {
     if (left_up) {
         char act_label[SUI_MENU_NODE_TITLE_MAX] = "";
         char act_shortcut[32] = "";
+        char act_path[PATH_MAX] = "";
+        int act_kind = SUI_ROW_ACTION_NONE;
         int act_menu_idx = -1;
         int act_is_sub = 0;
         pthread_mutex_lock(&g_sui.lock);
@@ -3682,7 +3906,8 @@ static void sui_hid_cb_impl(IOHIDEventRef event) {
                     } else {
                         sui_prepare_row_activation_locked(hit_lvl, r, act_label, sizeof(act_label),
                                                           act_shortcut, sizeof(act_shortcut),
-                                                          &act_menu_idx, &act_is_sub);
+                                                          &act_menu_idx, &act_is_sub, act_path,
+                                                          sizeof(act_path), &act_kind);
                         sui_close_menu_locked(1);
                     }
                 } else if (lv->scrollable) {
@@ -3712,7 +3937,8 @@ static void sui_hid_cb_impl(IOHIDEventRef event) {
         }
         pthread_mutex_unlock(&g_sui.lock);
         if (act_menu_idx >= 0 && act_label[0])
-            (void)sui_execute_menu_action(act_menu_idx, act_label, act_shortcut, act_is_sub);
+            (void)sui_execute_menu_action(act_menu_idx, act_label, act_shortcut, act_is_sub,
+                                          act_path, act_kind);
         return;
     }
 
@@ -3799,6 +4025,8 @@ static void sui_hid_cb_impl(IOHIDEventRef event) {
     {
         char act_label[SUI_MENU_NODE_TITLE_MAX] = "";
         char act_shortcut[32] = "";
+        char act_path[PATH_MAX] = "";
+        int act_kind = SUI_ROW_ACTION_NONE;
         int act_menu_idx = -1;
         int act_is_sub = 0;
         int menu_handled = 0;
@@ -3822,7 +4050,8 @@ static void sui_hid_cb_impl(IOHIDEventRef event) {
                     } else {
                         sui_prepare_row_activation_locked(hit_lvl, r, act_label, sizeof(act_label),
                                                           act_shortcut, sizeof(act_shortcut),
-                                                          &act_menu_idx, &act_is_sub);
+                                                          &act_menu_idx, &act_is_sub, act_path,
+                                                          sizeof(act_path), &act_kind);
                         sui_close_menu_locked(1);
                     }
                 } else if (lv->scrollable) {
@@ -3868,7 +4097,8 @@ static void sui_hid_cb_impl(IOHIDEventRef event) {
         }
         pthread_mutex_unlock(&g_sui.lock);
         if (act_menu_idx >= 0 && act_label[0])
-            (void)sui_execute_menu_action(act_menu_idx, act_label, act_shortcut, act_is_sub);
+            (void)sui_execute_menu_action(act_menu_idx, act_label, act_shortcut, act_is_sub,
+                                          act_path, act_kind);
         if (menu_handled)
             return;
     }
@@ -4134,6 +4364,8 @@ static int sui_popover_anchor_x_locked(uint32_t kind) {
         anchor_x = g_sui.strip_x + g_sui.wifi_x + g_sui.wifi_w / 2;
     else if (kind == SUI_POPOVER_APPEARANCE)
         anchor_x = g_sui.strip_x + g_sui.theme_x + g_sui.theme_w / 2;
+    else if (kind == SUI_POPOVER_POWER_CONFIRM)
+        anchor_x = g_sui.disp_w / 2;
     return anchor_x;
 }
 
@@ -4360,6 +4592,19 @@ int sui_server_bootstrap_windows(void) {
                 SUIPopoverProvider aprov =
                     SUIAppearancePopoverMakeProvider(g_sui.appearance_popover);
                 SUIPopoverHostRegister(g_sui.popover_host, SUI_POPOVER_APPEARANCE, &aprov);
+            }
+
+            SUIConfirmBackendOps confirm_ops;
+            memset(&confirm_ops, 0, sizeof(confirm_ops));
+            confirm_ops.onConfirm = sui_confirm_backend_on_confirm;
+            SUIConfirmPopoverConfig confirm_cfg;
+            memset(&confirm_cfg, 0, sizeof(confirm_cfg));
+            confirm_cfg.backend = &confirm_ops;
+            confirm_cfg.initialAction = SUI_CONFIRM_SHUTDOWN;
+            g_confirm_popover = SUIConfirmPopoverCreate(&confirm_cfg);
+            if (g_confirm_popover) {
+                SUIPopoverProvider pprov = SUIConfirmPopoverMakeProvider(g_confirm_popover);
+                SUIPopoverHostRegister(g_sui.popover_host, SUI_POPOVER_POWER_CONFIRM, &pprov);
             }
         }
         int init_locked = 0;
@@ -4936,6 +5181,7 @@ void sui_server_shutdown(void) {
         SUIPopoverHostRegister(g_sui.popover_host, SUI_POPOVER_NETWORK, NULL);
         SUIPopoverHostRegister(g_sui.popover_host, SUI_POPOVER_CLOCK, NULL);
         SUIPopoverHostRegister(g_sui.popover_host, SUI_POPOVER_APPEARANCE, NULL);
+        SUIPopoverHostRegister(g_sui.popover_host, SUI_POPOVER_POWER_CONFIRM, NULL);
     }
     if (g_sui.sound_popover != NULL) {
         SUISoundPopoverDestroy(g_sui.sound_popover);
@@ -4952,6 +5198,10 @@ void sui_server_shutdown(void) {
     if (g_sui.appearance_popover != NULL) {
         SUIAppearancePopoverDestroy(g_sui.appearance_popover);
         g_sui.appearance_popover = NULL;
+    }
+    if (g_confirm_popover != NULL) {
+        SUIConfirmPopoverDestroy(g_confirm_popover);
+        g_confirm_popover = NULL;
     }
 
     pthread_mutex_lock(&g_sui.lock);

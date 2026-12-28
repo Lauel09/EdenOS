@@ -1,0 +1,50 @@
+diff --git a/stdlib/public/Concurrency/DispatchGlobalExecutor.cpp b/stdlib/public/Concurrency/DispatchGlobalExecutor.cpp
+index b9a72e5..0cd08cb 100644
+--- a/stdlib/public/Concurrency/DispatchGlobalExecutor.cpp
++++ b/stdlib/public/Concurrency/DispatchGlobalExecutor.cpp
+@@ -94,7 +94,9 @@ static void initializeDispatchEnqueueFunc(dispatch_queue_t queue, void *obj,
+   dispatchEnqueueFuncType func = nullptr;
+ 
+   // Always fall back to plain dispatch_async_f for back-deployed concurrency.
+-#if !defined(SWIFT_CONCURRENCY_BACK_DEPLOYMENT)
++  // On EdenOS, libdispatch exports a stub dispatch_async_swift_job that does not
++  // run the job; fall back to standard dispatch_async_f(__swift_run_job).
++#if !defined(SWIFT_CONCURRENCY_BACK_DEPLOYMENT) && !defined(EDEN_DISABLE_DISPATCH_SWIFT_JOB)
+ #if SWIFT_CONCURRENCY_HAS_DISPATCH_PRIVATE
+   if (SWIFT_RUNTIME_WEAK_CHECK(dispatch_async_swift_job))
+     func = SWIFT_RUNTIME_WEAK_USE(dispatch_async_swift_job);
+diff --git a/stdlib/public/runtime/Metadata.cpp b/stdlib/public/runtime/Metadata.cpp
+index 7faa823..ffb6e05 100644
+--- a/stdlib/public/runtime/Metadata.cpp
++++ b/stdlib/public/runtime/Metadata.cpp
+@@ -3533,6 +3533,9 @@ static void initGenericClassObjCName(ClassMetadata *theClass) {
+ }
+ 
+ static bool installLazyClassNameHook() {
++#if defined(EDEN_OLD_OBJC_ISA)
++  return false;
++#else
+   static objc_hook_lazyClassNamer oldHook;
+   auto myHook = [](Class theClass) -> const char * {
+     ClassMetadata *metadata = (ClassMetadata *)theClass;
+@@ -3547,6 +3550,7 @@ static bool installLazyClassNameHook() {
+   }
+ 
+   return false;
++#endif
+ }
+ 
+ SWIFT_ALLOWED_RUNTIME_GLOBAL_CTOR_BEGIN
+diff --git a/stdlib/public/runtime/Private.h b/stdlib/public/runtime/Private.h
+index 58f4783..29b5aac 100644
+--- a/stdlib/public/runtime/Private.h
++++ b/stdlib/public/runtime/Private.h
+@@ -122,7 +122,7 @@ public:
+ #    if __has_feature(ptrauth_calls) || TARGET_OS_SIMULATOR
+ #      define SWIFT_ISA_MASK SWIFT_ISA_MASK_PTRAUTH
+ #    else
+-#      if TARGET_OS_OSX
++#      if TARGET_OS_OSX && !defined(EDEN_OLD_OBJC_ISA)
+ #      define SWIFT_ISA_MASK 0x00007ffffffffff8ULL
+ #      else
+ #      define SWIFT_ISA_MASK 0x0000000ffffffff8ULL

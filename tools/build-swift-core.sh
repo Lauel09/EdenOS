@@ -37,6 +37,9 @@ LOCK="${EDEN_BUILDLOCK:-$COORD/buildlock}"
 . "$ROOT/tools/lib/prebuilt-cache.sh"
 
 SWIFT_CORE_VER="6.2.0"
+SWIFT_TAG="swift-6.2-RELEASE"
+SWIFT_COMMIT="1ff1cc1170617ab23ab74aa8b741c8daca1903f6"
+SWIFT_URL="https://github.com/swiftlang/swift.git"
 SWIFT_SRC="${EDEN_SWIFT_SRC:-$BUILD_ROOT/swift-src/swift}"
 HOST_SDK="${HOST_SDK:-$(eden_find_sdk)}"
 CC_BIN="${CC:-$(eden_find_host_clang)}"
@@ -158,12 +161,21 @@ stage_arch() {
     _dst_swift="$_sysroot/usr/lib/swift"
 
     verify_libswiftcore "$_arch" "$_stage_swift/libswiftCore.dylib"
+    for _extra in libswift_Concurrency.dylib libswiftSwiftOnoneSupport.dylib; do
+        [ -f "$_stage_swift/$_extra" ] || { echo "FAIL: [$_arch] missing staged $_stage_swift/$_extra" >&2; exit 1; }
+        sh "$ROOT/tools/fleet/verify-bin.sh" "$_arch" "$_stage_swift/$_extra"
+    done
 
     acquire_lock
     mkdir -p "$_dst_swift"
     cp -f "$_stage_swift/libswiftCore.dylib" "$_dst_swift/libswiftCore.dylib.new.$$"
     chmod 0755 "$_dst_swift/libswiftCore.dylib.new.$$"
     mv -f "$_dst_swift/libswiftCore.dylib.new.$$" "$_dst_swift/libswiftCore.dylib"
+    for _extra in libswift_Concurrency.dylib libswiftSwiftOnoneSupport.dylib; do
+        cp -f "$_stage_swift/$_extra" "$_dst_swift/$_extra.new.$$"
+        chmod 0755 "$_dst_swift/$_extra.new.$$"
+        mv -f "$_dst_swift/$_extra.new.$$" "$_dst_swift/$_extra"
+    done
 
     if [ -d "$_stage_swift/Swift.swiftmodule" ]; then
         mkdir -p "$_dst_swift/Swift.swiftmodule"
@@ -172,6 +184,70 @@ stage_arch() {
     release_lock
 
     verify_libswiftcore "$_arch" "$_dst_swift/libswiftCore.dylib"
+    for _extra in libswift_Concurrency.dylib libswiftSwiftOnoneSupport.dylib; do
+        sh "$ROOT/tools/fleet/verify-bin.sh" "$_arch" "$_dst_swift/$_extra"
+    done
+}
+
+resolve_swift_src() {
+    if [ -f "$SWIFT_SRC/Runtimes/Core/CMakeLists.txt" ]; then
+        return 0
+    fi
+    if [ "${EDEN_OFFLINE:-0}" = "1" ]; then
+        echo "FAIL: missing upstream Swift source at $SWIFT_SRC (EDEN_OFFLINE=1)" >&2
+        return 1
+    fi
+    command -v git >/dev/null 2>&1 || { echo "FAIL: git not found to clone Swift runtime sources" >&2; return 1; }
+    mkdir -p "$BUILD_ROOT/swift-src"
+    echo "==> [build-swift-core] Cloning $SWIFT_TAG into $SWIFT_SRC"
+    git clone --depth 1 --branch "$SWIFT_TAG" "$SWIFT_URL" "$SWIFT_SRC" || return 1
+}
+
+verify_swift_src_pin() {
+    _got=$(git -C "$SWIFT_SRC" rev-parse HEAD 2>/dev/null || true)
+    if [ "$_got" != "$SWIFT_COMMIT" ]; then
+        echo "FAIL: [build-swift-core] Swift source commit mismatch at $SWIFT_SRC: got '${_got:-none}', expected $SWIFT_COMMIT ($SWIFT_TAG)" >&2
+        return 1
+    fi
+}
+
+resync_swift_runtimes() {
+    if [ -f "$SWIFT_SRC/Runtimes/Core/core/Array.swift" ] && \
+       [ -f "$SWIFT_SRC/Runtimes/Core/Info.plist.in" ]; then
+        return 0
+    fi
+    echo "==> [build-swift-core] Populating Runtimes sources (Resync.cmake)"
+    cmake -P "$SWIFT_SRC/Runtimes/Resync.cmake" || {
+        echo "FAIL: could not populate $SWIFT_SRC/Runtimes via Resync.cmake" >&2
+        return 1
+    }
+}
+
+apply_swift_patch() {
+    if grep -q 'EDEN_DISABLE_DISPATCH_SWIFT_JOB' \
+        "$SWIFT_SRC/stdlib/public/Concurrency/DispatchGlobalExecutor.cpp" 2>/dev/null; then
+        return 0
+    fi
+    git -C "$SWIFT_SRC" apply --whitespace=nowarn "$ROOT/tools/patches/swift-6.2-eden.patch" || {
+        echo "FAIL: could not apply tools/patches/swift-6.2-eden.patch to $SWIFT_SRC" >&2
+        return 1
+    }
+}
+
+stage_extra_dylib() {
+    _xarch="$1"
+    _src="$2"
+    _dst="$3"
+    _id="$4"
+    cp -f "$_src" "$_dst"
+    chmod 0755 "$_dst"
+    install_name_tool -id "$_id" "$_dst"
+    for _dep in $(otool -L "$_dst" | tail -n +2 | awk '{print $1}' | grep '^@rpath/' || true); do
+        _base="${_dep#@rpath/}"
+        install_name_tool -change "$_dep" "/usr/lib/swift/$_base" "$_dst"
+    done
+    codesign -f -s - "$_dst" >/dev/null 2>&1 || true
+    sh "$ROOT/tools/fleet/verify-bin.sh" "$_xarch" "$_dst"
 }
 
 build_arch() {
@@ -186,6 +262,10 @@ build_arch() {
         _swift_arch_flags="-Xcc -march=penryn -Xcc -mno-avx -Xcc -mno-avx2 -Xcc -mno-fma -Xllvm -mattr=-avx,-avx2,-fma"
     fi
 
+    resolve_swift_src
+    verify_swift_src_pin
+    apply_swift_patch
+    resync_swift_runtimes
     _core_src="$SWIFT_SRC/Runtimes/Core"
     if [ ! -f "$_core_src/CMakeLists.txt" ]; then
         echo "FAIL: upstream Swift Core runtime source not found at $_core_src" >&2
@@ -266,16 +346,23 @@ build_arch() {
 
     cmake "$@"
 
-    echo "==> [build-swift-core][$_arch] Building swiftCore (jobs=$JOBS)"
-    ninja -C "$_bdir" -j "$JOBS" swiftCore
+    echo "==> [build-swift-core][$_arch] Building swiftCore + Concurrency + SwiftOnoneSupport (jobs=$JOBS)"
+    ninja -C "$_bdir" -j "$JOBS" swiftCore swift_Concurrency swiftSwiftOnoneSupport
 
     _built_dylib="$_bdir/core/libswiftCore.dylib"
     [ -f "$_built_dylib" ] || { echo "FAIL: [$_arch] build did not produce $_built_dylib" >&2; exit 1; }
+    for _extra_src in Concurrency/libswift_Concurrency.dylib SwiftOnoneSupport/libswiftSwiftOnoneSupport.dylib; do
+        [ -f "$_bdir/$_extra_src" ] || { echo "FAIL: [$_arch] build did not produce $_bdir/$_extra_src" >&2; exit 1; }
+    done
 
     rm -rf "$_stage_dir"
     mkdir -p "$_stage_swift/Swift.swiftmodule"
     cp -f "$_built_dylib" "$_stage_swift/libswiftCore.dylib"
     chmod 0755 "$_stage_swift/libswiftCore.dylib"
+    stage_extra_dylib "$_arch" "$_bdir/Concurrency/libswift_Concurrency.dylib" \
+        "$_stage_swift/libswift_Concurrency.dylib" /usr/lib/swift/libswift_Concurrency.dylib
+    stage_extra_dylib "$_arch" "$_bdir/SwiftOnoneSupport/libswiftSwiftOnoneSupport.dylib" \
+        "$_stage_swift/libswiftSwiftOnoneSupport.dylib" /usr/lib/swift/libswiftSwiftOnoneSupport.dylib
 
     install_name_tool -id /usr/lib/swift/libswiftCore.dylib "$_stage_swift/libswiftCore.dylib"
     for _dep in $(otool -L "$_stage_swift/libswiftCore.dylib" | tail -n +2 | awk '{print $1}' | grep '^@rpath/' || true); do
@@ -309,7 +396,12 @@ for _arch in $ARCHES; do
             prebuilt_pack_paths "$(pkg_name "$_arch")" "$BUILD_ROOT" "swift-core-${_arch}/stage"
             ;;
         *)
-            stage_arch "$_arch"
+            if [ -f "$BUILD_ROOT/swift-core-${_arch}/stage/usr/lib/swift/libswift_Concurrency.dylib" ] && \
+               [ -f "$BUILD_ROOT/swift-core-${_arch}/stage/usr/lib/swift/libswiftSwiftOnoneSupport.dylib" ]; then
+                stage_arch "$_arch"
+            else
+                build_arch "$_arch"
+            fi
             ;;
     esac
 done

@@ -414,7 +414,22 @@ L_copyout_atomic64_fail:
  * Vector here on any exception at startup prior to switching to
  * the kernel's idle page-tables and installing the kernel master IDT.
  */
+	.align	4
+	.globl	EXT(vstart_trap_stubs)
+LEXT(vstart_trap_stubs)
+	.set	vstart_vector, 0
+	.rept	32
+	.align	4, 0x90
+	pushq	$vstart_vector
+	jmp	EXT(vstart_trap_handler)
+	.set	vstart_vector, vstart_vector + 1
+	.endr
+
 Entry(vstart_trap_handler)
 	POSTCODE(BOOT_TRAP_HLT)
+	cld
+	popq	%rdi
+	andq	$0xfffffffffffffff0, %rsp
+	call	EXT(pd_boot_mark_trap)
 	hlt
 

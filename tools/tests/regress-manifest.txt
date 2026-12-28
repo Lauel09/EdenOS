@@ -341,6 +341,9 @@ tier1 | P1-HW-3-hda-laptop | arm64 | sh tools/tests/HB-P1-HW-3-hda-laptop-gate.s
 tier1 | APP-SHARED-CGDISPLAY-2 | arm64 | sh tools/tests/HB-APP-shared-cgdisplay-mode-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-UTTYPES-1 | arm64 | sh tools/tests/HB-APP-shared-uttypes-gate.sh --arch {ARCH}
 tier0 | P1-HW-1-laptop-usb-build | host | sh tools/tests/HB-P1-HW-1-laptop-usb-build-gate.sh
+tier0 | P1-HW-1-xnu-loader | host | sh tools/tests/HB-P1-HW-1-xnu-loader-gate.sh
+tier2 | P1-HW-1-rootfs-usb | host | sh tools/tests/HB-P1-HW-1-rootfs-usb-gate.sh
+tier0 | P1-HW-1-i2c-hid | host | sh tools/tests/HB-P1-HW-1-i2c-hid-gate.sh
 tier0 | UNIT-P2-LIVE-63-IDLE-SOAK | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/desktop/p2_live63_idle_soak_probe.c
 tier1 | P2-LIVE-63-idle-soak | arm64 | sh tools/tests/HB-P2-LIVE-63-idle-soak-gate.sh --arch {ARCH} --duration 120 --warmup 15 --interval 15
 tier1 | APP-SHARED-CGEVENT-1 | arm64 | sh tools/tests/HB-APP-shared-cgevent-gate.sh --arch {ARCH}
@@ -494,6 +497,11 @@ tier0 | UNIT-SCROLL-EVENT | host | sh tools/fleet/verify-code.sh --asan tools/te
 tier0 | APITEST-SCROLL-PHASE-REF | host | sh -c 'SDK=$(xcrun --show-sdk-path); clang -arch arm64 -mmacosx-version-min=15.0 -isysroot "$SDK" -Iinclude -framework AppKit -framework Foundation -o /tmp/scroll_event_phase_host tools/tests/apitests/appkit/scroll_event_phase_test.m && /tmp/scroll_event_phase_host'
 tier2 | LIVE-146-atlas-window-close | arm64 | sh tools/tests/HB-LIVE-146-atlas-window-close-gate.sh --arch {ARCH}
 tier2 | LIVE-147-scroll-wheel | arm64 | sh tools/tests/HB-LIVE-147-scroll-wheel-gate.sh --arch {ARCH}
+tier1 | BUILD-amd64-sdk-arch | arm64 | sh tools/tests/HB-BUILD-amd64-sdk-arch-gate.sh --arch {ARCH}
+tier1 | AMD64-BUILD-2-amd64-kernel-sysroot | arm64 | sh tools/tests/HB-BUILD-amd64-kernel-sysroot-gate.sh --arch {ARCH}
+tier1 | AMD64-BUILD-1-amd64-sdk | host | sh tools/tests/HB-BUILD-amd64-sdk-gate.sh --host-only
+tier1 | AMD64-BUILD-3-foundation-link | host | sh tools/tests/HB-BUILD-amd64-foundation-link-gate.sh --host-only
+tier1 | BUILD-opengl-obj-deps | host | sh tools/tests/HB-BUILD-opengl-obj-deps-gate.sh
 
 # --- AppKit / SwiftUI bug fixes (#238 #240 #243 #246 #248 #285 #287) ---
 tier1 | APPKIT-document-open-save | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-document-open-save

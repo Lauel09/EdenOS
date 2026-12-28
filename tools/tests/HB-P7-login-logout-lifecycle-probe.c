@@ -5,9 +5,14 @@
  * Modes:
  *   --cmd <COMMAND>             Send one command to /var/run/eden-loginwindow.sock,
  *                               print reply to stdout, exit 0 if reply starts with "OK ".
+ *   --as-uid <UID> --cmd <CMD>  Drop to UID (when started as root) before sending,
+ *                               so getpeereid sees the requested peer credentials.
  *   --now-ms                    Print monotonic clock in milliseconds.
  *   --user-agent <ready_file>   Run as a persistent gui/<uid> test user process,
  *                               writing pid/uid to <ready_file> and exiting cleanly on SIGTERM.
+ *   --ignore-term-agent <ready_file>
+ *                               Like --user-agent, but ignores SIGTERM (background
+ *                               process that must not block Restart).
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,6 +36,8 @@ static void on_term(int sig)
 
 static int do_cmd(const char *cmd)
 {
+    /* Never let a wedged daemon block the verification gate indefinitely. */
+    alarm(6);
     int fd = socket(AF_UNIX, SOCK_STREAM, 0);
     if (fd < 0) {
         fprintf(stderr, "socket failed: %s\n", strerror(errno));
@@ -71,6 +78,31 @@ static int do_cmd(const char *cmd)
     return (strncmp(reply, "OK ", 3) == 0 || strcmp(reply, "OK\n") == 0) ? 0 : 1;
 }
 
+static int do_cmd_as(const char *uid_arg, const char *cmd)
+{
+    char *end = NULL;
+    unsigned long uid = strtoul(uid_arg, &end, 10);
+    if (uid_arg[0] == '\0' || end == NULL || *end != '\0' || uid > 0xfffffffeUL) {
+        fprintf(stderr, "invalid uid: %s\n", uid_arg);
+        return 2;
+    }
+    if (geteuid() != (uid_t)uid) {
+        if (geteuid() != 0) {
+            fprintf(stderr, "cannot drop from uid %u to %lu\n", (unsigned)geteuid(), uid);
+            return 2;
+        }
+        if (setgid((gid_t)uid) != 0 || setuid((uid_t)uid) != 0) {
+            fprintf(stderr, "setuid(%lu) failed: %s\n", uid, strerror(errno));
+            return 2;
+        }
+    }
+    if (geteuid() != (uid_t)uid) {
+        fprintf(stderr, "uid switch failed: euid=%u want=%lu\n", (unsigned)geteuid(), uid);
+        return 2;
+    }
+    return do_cmd(cmd);
+}
+
 static int do_now_ms(void)
 {
     struct timespec ts;
@@ -94,15 +126,36 @@ static int do_user_agent(const char *ready_path)
     return 0;
 }
 
+static int do_ignore_term_agent(const char *ready_path)
+{
+    signal(SIGTERM, SIG_IGN);
+    signal(SIGINT, SIG_IGN);
+    FILE *f = fopen(ready_path, "w");
+    if (f) {
+        fprintf(f, "pid=%d uid=%u\n", (int)getpid(), (unsigned)getuid());
+        fclose(f);
+    }
+    for (;;)
+        usleep(100000);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc >= 5 && strcmp(argv[1], "--as-uid") == 0 && strcmp(argv[3], "--cmd") == 0)
+        return do_cmd_as(argv[2], argv[4]);
     if (argc >= 3 && strcmp(argv[1], "--cmd") == 0)
         return do_cmd(argv[2]);
     if (argc >= 2 && strcmp(argv[1], "--now-ms") == 0)
         return do_now_ms();
     if (argc >= 3 && strcmp(argv[1], "--user-agent") == 0)
         return do_user_agent(argv[2]);
+    if (argc >= 3 && strcmp(argv[1], "--ignore-term-agent") == 0)
+        return do_ignore_term_agent(argv[2]);
 
-    fprintf(stderr, "Usage: %s --cmd <CMD> | --now-ms | --user-agent <ready_file>\n", argv[0]);
+    fprintf(stderr,
+            "Usage: %s --cmd <CMD> | --as-uid <UID> --cmd <CMD> | --now-ms | "
+            "--user-agent <ready_file> | --ignore-term-agent <ready_file>\n",
+            argv[0]);
     return 2;
 }

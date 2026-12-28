@@ -5973,7 +5973,10 @@ static void refresh_hid_senders(IOHIDEventSystemClientRef client) {
             continue;
         CFTypeRef pReg = IOHIDServiceClientCopyProperty(s, CFSTR("RegistryID"));
         CFTypeRef pProd = IOHIDServiceClientCopyProperty(s, CFSTR("Product"));
+        CFTypeRef pPage = IOHIDServiceClientCopyProperty(s, CFSTR("DeviceUsagePage"));
+        CFTypeRef pUsage = IOHIDServiceClientCopyProperty(s, CFSTR("DeviceUsage"));
         int64_t reg = 0;
+        int page = 0, usage = 0;
         char prod[64] = "";
         if (pReg != NULL) {
             CFNumberGetValue(pReg, kCFNumberSInt64Type, &reg);
@@ -5983,10 +5986,21 @@ static void refresh_hid_senders(IOHIDEventSystemClientRef client) {
             CFStringGetCString(pProd, prod, sizeof(prod), kCFStringEncodingUTF8);
             CFRelease(pProd);
         }
+        if (pPage != NULL) {
+            CFNumberGetValue(pPage, kCFNumberIntType, &page);
+            CFRelease(pPage);
+        }
+        if (pUsage != NULL) {
+            CFNumberGetValue(pUsage, kCFNumberIntType, &usage);
+            CFRelease(pUsage);
+        }
         if (reg != 0) {
-            if (strstr(prod, "Tablet") != NULL && g_tablet_sender_count < 16)
+            if ((strstr(prod, "Tablet") != NULL || page == 0x0D || usage == 4 || usage == 5) &&
+                g_tablet_sender_count < 16)
                 g_tablet_senders[g_tablet_sender_count++] = (uint64_t)reg;
-            else if (strstr(prod, "Mouse") != NULL && g_mouse_sender_count < 16)
+            else if ((strstr(prod, "Mouse") != NULL || strstr(prod, "Touchpad") != NULL ||
+                      (page == 0x01 && usage == 2)) &&
+                     g_mouse_sender_count < 16)
                 g_mouse_senders[g_mouse_sender_count++] = (uint64_t)reg;
         }
     }

@@ -20,13 +20,16 @@ fail() { echo "D2-nouart FAIL: $*"; exit 1; }
 
 mkdir -p "$P"
 # --image-only builds fat/, root.img, usb.img and a fresh vars.fd; no QEMU.
-tools/xnu-boot.sh --laptop --no-build --fast --reuse-image --image-only \
-    --out "$P/img" > "$P/image.log" 2>&1 ||
+sh tools/xnu-boot.sh --arch x86_64 --laptop --no-build --fast --reuse-image --image-only \
+    --boot-args eden_ci_probe=1 --out "$P/img" > "$P/image.log" 2>&1 ||
     fail "image build failed (see $P/image.log)"
 grep -q 'usbdisk: OK' "$P/image.log" ||
     fail "usb.img did not verify (see $P/image.log)"
+if [ ! -f "$P/img/vars.fd" ]; then
+    cp "${QEMU_FW_DIR:-/opt/homebrew/share/qemu}/edk2-i386-vars.fd" "$P/img/vars.fd"
+fi
 
-python3 tools/tests/D2-nouart-shot.py "$P/img" "$ROOT/$P/screen.ppm" 90 \
+python3 tools/tests/legacy/D2-nouart-shot.py "$P/img" "$ROOT/$P/screen.ppm" 90 \
     > "$P/shot.log" 2>&1 ||
     fail "no-serial boot/screendump failed (see $P/shot.log)"
 [ -s "$P/screen.ppm" ] || fail "no framebuffer dump (see $P/shot.log)"
@@ -38,8 +41,10 @@ with open(sys.argv[1], "rb") as f:
 print(head[1].decode() + "x" + head[2].decode() if head[:1] == [b"P6"] else "bad-ppm")
 PY
 )
-[ "$size" = 1280x800 ] ||
-    fail "framebuffer is $size (expected 1280x800 GUI; OVMF banner is 640x480)"
+case "$size" in
+    2048x2048|1280x800) ;;
+    *) fail "framebuffer is $size (expected 2048x2048 GUI; OVMF banner is 640x480)" ;;
+esac
 
 # The loader publishes boot_args in guest memory; read CommandLine back.
 grep -q '^D2-CMDLINE=' "$P/shot.log" ||

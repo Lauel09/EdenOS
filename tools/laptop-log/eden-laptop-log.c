@@ -1,0 +1,1017 @@
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
+ */
+
+/*
+ * eden-laptop-log.c - Save detailed current/previous boot logs, kernel log,
+ * and IORegistry attached-device tree to the EdenOS USB stick's EFI partition
+ * (FAT32 volume RAVYNUSB, serial 0x52564E55).
+ *
+ * Safety invariant: NEVER writes to the internal NVMe disk or any volume that
+ * does not match BOTH the FAT32 BPB label "RAVYNUSB   " + serial 0x52564E55
+ * AND the on-disk markers EFI/BOOT/BOOTX64.EFI + ravyn/root.img.
+ *
+ * All data collection happens in RAM (/tmp/eden-log-stage) BEFORE mounting
+ * RAVYNUSB. RAVYNUSB is mounted only long enough to rotate (once per boot),
+ * copy the staged files, sync(), and immediately unmount.
+ */
+
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <libproc.h>
+#include <signal.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mount.h>
+#include <sys/stat.h>
+#include <sys/sysctl.h>
+#include <sys/time.h>
+#include <sys/utsname.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+#include <CoreFoundation/CoreFoundation.h>
+#include <IOKit/IOKitLib.h>
+#include <IOKit/kext/KextManager.h>
+
+#define EDEN_USB_LABEL          "RAVYNUSB   "
+#define EDEN_USB_SERIAL         0x52564E55U
+#define EDEN_USB_MOUNT_POINT    "/tmp/eden-usb-esp"
+#define EDEN_STAGE_DIR          "/tmp/eden-log-stage"
+#define EDEN_ROTATED_MARKER     "/var/run/eden-laptop-log.rotated"
+#define EDEN_MSDOS_MAGIC        0xe4eff301U
+#define EDEN_DAEMON_INTERVAL_S  30
+
+/* Mirrors Kernel/Extensions/msdosfs/msdosfs.kextproj/msdosfs.kmodproj/msdosfsmount.h */
+struct eden_msdosfs_args {
+    char *fspec;
+    uid_t uid;
+    gid_t gid;
+    mode_t mask;
+    uint32_t flags;
+    uint32_t magic;
+    int32_t secondsWest;
+    uint8_t label[64];
+};
+
+static bool
+check_fat32_ravynusb(const char *raw_dev)
+{
+    int fd = open(raw_dev, O_RDONLY);
+    if (fd < 0)
+        return false;
+
+    uint8_t sec[512];
+    ssize_t n = pread(fd, sec, sizeof(sec), 0);
+    close(fd);
+    if (n != (ssize_t)sizeof(sec))
+        return false;
+
+    /* Boot sector signature 0x55 0xAA */
+    if (sec[510] != 0x55 || sec[511] != 0xAA)
+        return false;
+
+    /* FAT32 filesystem type string at offset 0x52 (8 bytes) */
+    if (memcmp(sec + 0x52, "FAT32   ", 8) != 0)
+        return false;
+
+    /* FAT32 volume serial at offset 0x43 (little-endian uint32) */
+    uint32_t serial = (uint32_t)sec[0x43] |
+                      ((uint32_t)sec[0x44] << 8) |
+                      ((uint32_t)sec[0x45] << 16) |
+                      ((uint32_t)sec[0x46] << 24);
+    if (serial != EDEN_USB_SERIAL)
+        return false;
+
+    /* FAT32 volume label at offset 0x47 (11 bytes, space-padded) */
+    if (memcmp(sec + 0x47, EDEN_USB_LABEL, 11) != 0)
+        return false;
+
+    return true;
+}
+
+static bool
+find_ravynusb_device(char *blk_dev, size_t blk_sz)
+{
+    for (int d = 0; d < 16; d++) {
+        for (int s = 1; s <= 8; s++) {
+            char raw_path[64];
+            snprintf(raw_path, sizeof(raw_path), "/dev/rdisk%ds%d", d, s);
+            if (check_fat32_ravynusb(raw_path)) {
+                snprintf(blk_dev, blk_sz, "/dev/disk%ds%d", d, s);
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+static int
+run_cmd(const char *path, char *const argv[], const char *stdout_path)
+{
+    pid_t pid = fork();
+    if (pid < 0)
+        return -1;
+    if (pid == 0) {
+        if (stdout_path) {
+            int fd = open(stdout_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+            if (fd < 0)
+                _exit(127);
+            dup2(fd, STDOUT_FILENO);
+            close(fd);
+        }
+        execv(path, argv);
+        _exit(127);
+    }
+    int status = 0;
+    if (waitpid(pid, &status, 0) < 0)
+        return -1;
+    return (WIFEXITED(status) && WEXITSTATUS(status) == 0) ? 0 : -1;
+}
+
+/*
+ * Run a helper command with a bounded timeout (ms) and append its stdout+stderr
+ * to `fp` (capped at `max_bytes`). Prevents any slow/stuck command from blocking
+ * snapshot generation.
+ */
+static void
+run_cmd_to_fp(FILE *fp, const char *path, char *const argv[],
+              int timeout_ms, size_t max_bytes)
+{
+    int pfd[2];
+    if (pipe(pfd) != 0) {
+        fprintf(fp, "(pipe failed: %s)\n", strerror(errno));
+        return;
+    }
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(pfd[0]);
+        close(pfd[1]);
+        fprintf(fp, "(fork failed: %s)\n", strerror(errno));
+        return;
+    }
+
+    if (pid == 0) {
+        close(pfd[0]);
+        dup2(pfd[1], STDOUT_FILENO);
+        dup2(pfd[1], STDERR_FILENO);
+        close(pfd[1]);
+        execv(path, argv);
+        _exit(127);
+    }
+
+    close(pfd[1]);
+    int fl = fcntl(pfd[0], F_GETFL, 0);
+    if (fl >= 0)
+        fcntl(pfd[0], F_SETFL, fl | O_NONBLOCK);
+
+    size_t written = 0;
+    bool truncated = false;
+    bool child_done = false;
+    int status = 0;
+    int elapsed_ms = 0;
+    char buf[4096];
+
+    while (elapsed_ms < timeout_ms) {
+        ssize_t n;
+        while ((n = read(pfd[0], buf, sizeof(buf))) > 0) {
+            if (written < max_bytes) {
+                size_t to_write = (size_t)n;
+                if (written + to_write > max_bytes) {
+                    to_write = max_bytes - written;
+                    truncated = true;
+                }
+                fwrite(buf, 1, to_write, fp);
+                written += to_write;
+            } else {
+                truncated = true;
+            }
+        }
+
+        if (!child_done) {
+            pid_t r = waitpid(pid, &status, WNOHANG);
+            if (r == pid) {
+                child_done = true;
+                /* Drain any remaining buffered bytes after exit. */
+                while ((n = read(pfd[0], buf, sizeof(buf))) > 0) {
+                    if (written < max_bytes) {
+                        size_t to_write = (size_t)n;
+                        if (written + to_write > max_bytes) {
+                            to_write = max_bytes - written;
+                            truncated = true;
+                        }
+                        fwrite(buf, 1, to_write, fp);
+                        written += to_write;
+                    } else {
+                        truncated = true;
+                    }
+                }
+                break;
+            }
+        }
+
+        usleep(20000);
+        elapsed_ms += 20;
+    }
+
+    close(pfd[0]);
+
+    if (!child_done) {
+        kill(pid, SIGKILL);
+        waitpid(pid, &status, 0);
+        fprintf(fp, "\n(command %s timed out after %d ms)\n", path, timeout_ms);
+    } else if (truncated) {
+        fprintf(fp, "\n(output truncated at %zu bytes)\n", max_bytes);
+    } else if (written == 0 && WIFEXITED(status) && WEXITSTATUS(status) != 0) {
+        fprintf(fp, "(%s exited with status %d)\n", path, WEXITSTATUS(status));
+    }
+}
+
+static bool
+copy_file_sync(const char *src_path, const char *dst_path)
+{
+    int in_fd = open(src_path, O_RDONLY);
+    if (in_fd < 0)
+        return false;
+
+    int out_fd = open(dst_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (out_fd < 0) {
+        close(in_fd);
+        return false;
+    }
+
+    char buf[16384];
+    ssize_t n;
+    bool ok = true;
+    while ((n = read(in_fd, buf, sizeof(buf))) > 0) {
+        ssize_t off = 0;
+        while (off < n) {
+            ssize_t w = write(out_fd, buf + off, (size_t)(n - off));
+            if (w <= 0) {
+                ok = false;
+                break;
+            }
+            off += w;
+        }
+        if (!ok)
+            break;
+    }
+    if (n < 0)
+        ok = false;
+
+    fsync(out_fd);
+    close(out_fd);
+    close(in_fd);
+    return ok;
+}
+
+static void
+save_kernel_log(const char *dst_path)
+{
+    const size_t cap = (1U << 20);
+    char *buf = (char *)malloc(cap);
+    if (buf) {
+        int len = proc_kmsgbuf(buf, (uint32_t)cap);
+        if (len > 0) {
+            int fd = open(dst_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+            if (fd >= 0) {
+                size_t off = 0;
+                size_t total = (size_t)len;
+                while (off < total) {
+                    if (buf[off] == '\0') {
+                        off++;
+                        continue;
+                    }
+                    size_t chunk = off;
+                    while (chunk < total && buf[chunk] != '\0')
+                        chunk++;
+                    ssize_t w = write(fd, buf + off, chunk - off);
+                    if (w <= 0)
+                        break;
+                    off = chunk;
+                }
+                fsync(fd);
+                close(fd);
+                free(buf);
+                return;
+            }
+        }
+        free(buf);
+    }
+
+    /* Fallback: /sbin/dmesg */
+    char *argv[] = { (char *)"dmesg", NULL };
+    run_cmd("/sbin/dmesg", argv, dst_path);
+}
+
+static void
+print_cf_value(FILE *fp, CFTypeRef val, int depth)
+{
+    if (!val) {
+        fputs("<null>", fp);
+        return;
+    }
+
+    CFTypeID tid = CFGetTypeID(val);
+    if (tid == CFStringGetTypeID()) {
+        char buf[256];
+        if (CFStringGetCString((CFStringRef)val, buf, sizeof(buf),
+                               kCFStringEncodingUTF8)) {
+            fprintf(fp, "\"%s\"", buf);
+        } else {
+            fputs("\"<cfstring>\"", fp);
+        }
+    } else if (tid == CFNumberGetTypeID()) {
+        long long n = 0;
+        if (CFNumberGetValue((CFNumberRef)val, kCFNumberLongLongType, &n)) {
+            fprintf(fp, "%lld (0x%llx)", n, (unsigned long long)n);
+        } else {
+            fputs("<cfnumber>", fp);
+        }
+    } else if (tid == CFBooleanGetTypeID()) {
+        fputs(CFBooleanGetValue((CFBooleanRef)val) ? "true" : "false", fp);
+    } else if (tid == CFDataGetTypeID()) {
+        CFIndex dlen = CFDataGetLength((CFDataRef)val);
+        const uint8_t *bytes = CFDataGetBytePtr((CFDataRef)val);
+        if (dlen == 4 && bytes) {
+            uint32_t v = (uint32_t)bytes[0] | ((uint32_t)bytes[1] << 8) |
+                         ((uint32_t)bytes[2] << 16) | ((uint32_t)bytes[3] << 24);
+            fprintf(fp, "<4B 0x%08x>", v);
+        } else if (dlen == 8 && bytes) {
+            uint64_t v = 0;
+            for (int i = 0; i < 8; i++)
+                v |= ((uint64_t)bytes[i] << (i * 8));
+            fprintf(fp, "<8B 0x%016llx>", (unsigned long long)v);
+        } else if (dlen > 0 && dlen <= 64 && bytes) {
+            bool printable = true;
+            for (CFIndex i = 0; i < dlen; i++) {
+                if (bytes[i] == 0)
+                    break;
+                if (bytes[i] < 0x20 || bytes[i] > 0x7e) {
+                    printable = false;
+                    break;
+                }
+            }
+            if (printable) {
+                fprintf(fp, "\"%.*s\"", (int)dlen, (const char *)bytes);
+            } else {
+                fprintf(fp, "<%ldB ", (long)dlen);
+                CFIndex lim = dlen < 16 ? dlen : 16;
+                for (CFIndex i = 0; i < lim; i++)
+                    fprintf(fp, "%02x", bytes[i]);
+                if (dlen > lim)
+                    fputs("...", fp);
+                fputc('>', fp);
+            }
+        } else {
+            fprintf(fp, "<%ldB data>", (long)dlen);
+        }
+    } else if (tid == CFArrayGetTypeID()) {
+        CFIndex cnt = CFArrayGetCount((CFArrayRef)val);
+        if (depth >= 2) {
+            fprintf(fp, "[array:%ld]", (long)cnt);
+            return;
+        }
+        fputc('[', fp);
+        CFIndex lim = cnt < 8 ? cnt : 8;
+        for (CFIndex i = 0; i < lim; i++) {
+            if (i > 0)
+                fputs(", ", fp);
+            print_cf_value(fp, CFArrayGetValueAtIndex((CFArrayRef)val, i), depth + 1);
+        }
+        if (cnt > lim)
+            fprintf(fp, ", ...(+%ld)", (long)(cnt - lim));
+        fputc(']', fp);
+    } else if (tid == CFDictionaryGetTypeID()) {
+        CFIndex cnt = CFDictionaryGetCount((CFDictionaryRef)val);
+        fprintf(fp, "{dict:%ld}", (long)cnt);
+    } else {
+        fputs("<cftype>", fp);
+    }
+}
+
+static void
+print_cf_prop(FILE *fp, CFDictionaryRef props, const char *key_cstr)
+{
+    CFStringRef key = CFStringCreateWithCString(kCFAllocatorDefault, key_cstr,
+                                                kCFStringEncodingUTF8);
+    if (!key)
+        return;
+    CFTypeRef val = CFDictionaryGetValue(props, key);
+    CFRelease(key);
+    if (!val)
+        return;
+
+    CFTypeID tid = CFGetTypeID(val);
+    if (tid == CFStringGetTypeID()) {
+        char buf[128];
+        if (CFStringGetCString((CFStringRef)val, buf, sizeof(buf),
+                               kCFStringEncodingUTF8)) {
+            fprintf(fp, " %s=\"%s\"", key_cstr, buf);
+        }
+    } else if (tid == CFNumberGetTypeID()) {
+        long long n = 0;
+        if (CFNumberGetValue((CFNumberRef)val, kCFNumberLongLongType, &n)) {
+            fprintf(fp, " %s=0x%llx", key_cstr, (unsigned long long)n);
+        }
+    } else if (tid == CFDataGetTypeID()) {
+        CFIndex dlen = CFDataGetLength((CFDataRef)val);
+        const uint8_t *bytes = CFDataGetBytePtr((CFDataRef)val);
+        if (dlen == 4 && bytes) {
+            uint32_t v = (uint32_t)bytes[0] | ((uint32_t)bytes[1] << 8) |
+                         ((uint32_t)bytes[2] << 16) | ((uint32_t)bytes[3] << 24);
+            fprintf(fp, " %s=0x%08x", key_cstr, v);
+        } else if (dlen > 0 && dlen <= 32 && bytes) {
+            bool printable = true;
+            for (CFIndex i = 0; i < dlen; i++) {
+                if (bytes[i] == 0)
+                    break;
+                if (bytes[i] < 0x20 || bytes[i] > 0x7e) {
+                    printable = false;
+                    break;
+                }
+            }
+            if (printable)
+                fprintf(fp, " %s=\"%.*s\"", key_cstr, (int)dlen, (const char *)bytes);
+        }
+    }
+}
+
+struct cf_dump_ctx {
+    FILE *fp;
+    const char *indent;
+};
+
+static void
+dump_dict_entry_cb(const void *key, const void *value, void *context)
+{
+    struct cf_dump_ctx *ctx = (struct cf_dump_ctx *)context;
+    char kbuf[128] = "<non-string>";
+    if (key && CFGetTypeID((CFTypeRef)key) == CFStringGetTypeID()) {
+        CFStringGetCString((CFStringRef)key, kbuf, sizeof(kbuf),
+                           kCFStringEncodingUTF8);
+    }
+    fprintf(ctx->fp, "%s%s = ", ctx->indent, kbuf);
+    print_cf_value(ctx->fp, (CFTypeRef)value, 0);
+    fputc('\n', ctx->fp);
+}
+
+static void
+dump_cf_dict_all(FILE *fp, CFDictionaryRef dict, const char *indent)
+{
+    if (!dict)
+        return;
+    struct cf_dump_ctx ctx = { fp, indent };
+    CFDictionaryApplyFunction(dict, dump_dict_entry_cb, &ctx);
+}
+
+static void
+dump_ioreg_node(FILE *fp, io_registry_entry_t entry, int depth)
+{
+    if (depth > 24)
+        return;
+
+    io_name_t name = {0};
+    io_name_t cls = {0};
+    IORegistryEntryGetName(entry, name);
+    IOObjectGetClass(entry, cls);
+
+    for (int i = 0; i < depth; i++)
+        fputs("  ", fp);
+    fprintf(fp, "+- %s <%s>", name, cls);
+
+    CFMutableDictionaryRef props = NULL;
+    if (IORegistryEntryCreateCFProperties(entry, &props, kCFAllocatorDefault, 0) ==
+            KERN_SUCCESS &&
+        props != NULL) {
+        static const char *const kKeys[] = {
+            "IOName", "compatible", "vendor-id", "device-id",
+            "idVendor", "idProduct", "Product", "Transport",
+            "PrimaryUsagePage", "PrimaryUsage", "BSD Name",
+            "acpi-path", "IOProviderClass", NULL
+        };
+        for (int k = 0; kKeys[k] != NULL; k++)
+            print_cf_prop(fp, props, kKeys[k]);
+        CFRelease(props);
+    }
+    fputc('\n', fp);
+
+    io_iterator_t iter = IO_OBJECT_NULL;
+    if (IORegistryEntryGetChildIterator(entry, kIOServicePlane, &iter) == KERN_SUCCESS) {
+        io_registry_entry_t child;
+        while ((child = IOIteratorNext(iter)) != IO_OBJECT_NULL) {
+            dump_ioreg_node(fp, child, depth + 1);
+            IOObjectRelease(child);
+        }
+        IOObjectRelease(iter);
+    }
+}
+
+static void
+save_devices_log(const char *dst_path)
+{
+    FILE *fp = fopen(dst_path, "w");
+    if (!fp)
+        return;
+
+    io_registry_entry_t root = IORegistryGetRootEntry(kIOMasterPortDefault);
+    if (root != IO_OBJECT_NULL) {
+        dump_ioreg_node(fp, root, 0);
+        IOObjectRelease(root);
+    } else {
+        fprintf(fp, "(IORegistryGetRootEntry failed)\n");
+    }
+
+    fflush(fp);
+    fsync(fileno(fp));
+    fclose(fp);
+}
+
+static bool
+is_interesting_service(const char *name, const char *cls)
+{
+    static const char *const kPatterns[] = {
+        "IOResources", "DesignWare", "I2C", "HID", "PS2", "XHCI",
+        "USB", "Framebuffer", "Display", "Graphics", "NVMe", "ACPI",
+        "Touch", "Keyboard", "Mouse", "Pointer", "LPSS", NULL
+    };
+    for (int i = 0; kPatterns[i] != NULL; i++) {
+        if (strstr(name, kPatterns[i]) != NULL || strstr(cls, kPatterns[i]) != NULL)
+            return true;
+    }
+    return false;
+}
+
+static void
+dump_interesting_ioreg(FILE *fp, io_registry_entry_t entry, int depth, int *count)
+{
+    if (depth > 24 || *count >= 120)
+        return;
+
+    io_name_t name = {0};
+    io_name_t cls = {0};
+    IORegistryEntryGetName(entry, name);
+    IOObjectGetClass(entry, cls);
+
+    if (is_interesting_service(name, cls)) {
+        (*count)++;
+        fprintf(fp, "[%s <%s>]\n", name, cls);
+        CFMutableDictionaryRef props = NULL;
+        if (IORegistryEntryCreateCFProperties(entry, &props, kCFAllocatorDefault, 0) ==
+                KERN_SUCCESS &&
+            props != NULL) {
+            dump_cf_dict_all(fp, props, "  ");
+            CFRelease(props);
+        }
+    }
+
+    io_iterator_t iter = IO_OBJECT_NULL;
+    if (IORegistryEntryGetChildIterator(entry, kIOServicePlane, &iter) == KERN_SUCCESS) {
+        io_registry_entry_t child;
+        while ((child = IOIteratorNext(iter)) != IO_OBJECT_NULL) {
+            dump_interesting_ioreg(fp, child, depth + 1, count);
+            IOObjectRelease(child);
+        }
+        IOObjectRelease(iter);
+    }
+}
+
+static void
+write_sysctl_str(FILE *fp, const char *name)
+{
+    char buf[1024];
+    size_t sz = sizeof(buf) - 1;
+    if (sysctlbyname(name, buf, &sz, NULL, 0) == 0) {
+        buf[sz] = '\0';
+        /* Trim trailing newlines for cleaner single-line formatting. */
+        while (sz > 0 && (buf[sz - 1] == '\n' || buf[sz - 1] == '\r'))
+            buf[--sz] = '\0';
+        fprintf(fp, "  %s = %s\n", name, buf);
+    }
+}
+
+static void
+write_sysctl_u64(FILE *fp, const char *name)
+{
+    uint64_t val = 0;
+    size_t sz = sizeof(val);
+    if (sysctlbyname(name, &val, &sz, NULL, 0) == 0) {
+        if (sz == 4) {
+            uint32_t v32 = 0;
+            size_t sz32 = sizeof(v32);
+            if (sysctlbyname(name, &v32, &sz32, NULL, 0) == 0)
+                val = v32;
+        }
+        fprintf(fp, "  %s = %llu (0x%llx)\n",
+                name, (unsigned long long)val, (unsigned long long)val);
+    }
+}
+
+static void
+dump_file_head(FILE *fp, const char *path, size_t max_bytes)
+{
+    FILE *in = fopen(path, "r");
+    if (!in) {
+        fprintf(fp, "  (unable to open %s: %s)\n", path, strerror(errno));
+        return;
+    }
+    char buf[4096];
+    size_t total = 0;
+    size_t n;
+    while (total < max_bytes &&
+           (n = fread(buf, 1, sizeof(buf), in)) > 0) {
+        if (total + n > max_bytes)
+            n = max_bytes - total;
+        fwrite(buf, 1, n, fp);
+        total += n;
+    }
+    if (total >= max_bytes && fgetc(in) != EOF)
+        fprintf(fp, "\n  ... (truncated at %zu bytes)\n", max_bytes);
+    else if (total > 0)
+        fputc('\n', fp);
+    fclose(in);
+}
+
+static void
+dump_file_tail(FILE *fp, const char *path, size_t max_bytes)
+{
+    int fd = open(path, O_RDONLY);
+    if (fd < 0)
+        return;
+
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size == 0) {
+        close(fd);
+        return;
+    }
+
+    off_t start = 0;
+    if ((size_t)st.st_size > max_bytes)
+        start = st.st_size - (off_t)max_bytes;
+    if (start > 0) {
+        lseek(fd, start, SEEK_SET);
+        fprintf(fp, "  ... (showing last %zu of %lld bytes)\n",
+                max_bytes, (long long)st.st_size);
+    }
+
+    char buf[4096];
+    ssize_t n;
+    while ((n = read(fd, buf, sizeof(buf))) > 0)
+        fwrite(buf, 1, (size_t)n, fp);
+    fputc('\n', fp);
+    close(fd);
+}
+
+static void
+dump_crash_reports_dir(FILE *fp, const char *dir_path, int *dumped_count)
+{
+    DIR *dir = opendir(dir_path);
+    if (!dir)
+        return;
+
+    struct dirent *de;
+    int found = 0;
+    while ((de = readdir(dir)) != NULL) {
+        if (de->d_name[0] == '.')
+            continue;
+        char full[512];
+        snprintf(full, sizeof(full), "%s/%s", dir_path, de->d_name);
+        struct stat st;
+        if (stat(full, &st) != 0 || !S_ISREG(st.st_mode))
+            continue;
+
+        found++;
+        fprintf(fp, "--- CRASH REPORT: %s (size=%lld bytes, mtime=%ld) ---\n",
+                full, (long long)st.st_size, (long)st.st_mtime);
+        if (*dumped_count < 12) {
+            dump_file_head(fp, full, 16384);
+            (*dumped_count)++;
+        } else {
+            fprintf(fp, "  (content omitted; crash report cap reached)\n");
+        }
+    }
+    closedir(dir);
+
+    if (found == 0)
+        fprintf(fp, "  %s: (none)\n", dir_path);
+}
+
+static void
+dump_var_logs(FILE *fp)
+{
+    DIR *dir = opendir("/var/log");
+    if (!dir) {
+        fprintf(fp, "  /var/log: (unavailable: %s)\n", strerror(errno));
+        return;
+    }
+
+    struct dirent *de;
+    int dumped = 0;
+    while ((de = readdir(dir)) != NULL) {
+        if (de->d_name[0] == '.')
+            continue;
+        char full[512];
+        snprintf(full, sizeof(full), "/var/log/%s", de->d_name);
+        struct stat st;
+        if (stat(full, &st) != 0 || !S_ISREG(st.st_mode))
+            continue;
+        fprintf(fp, "--- /var/log/%s (size=%lld bytes) ---\n",
+                de->d_name, (long long)st.st_size);
+        if (st.st_size > 0 && dumped < 8) {
+            dump_file_tail(fp, full, 8192);
+            dumped++;
+        }
+    }
+    closedir(dir);
+}
+
+static void
+dump_mounts(FILE *fp)
+{
+    int count = getfsstat(NULL, 0, MNT_NOWAIT);
+    if (count <= 0) {
+        fprintf(fp, "  (getfsstat returned %d)\n", count);
+        return;
+    }
+    struct statfs *fs = (struct statfs *)calloc((size_t)count, sizeof(*fs));
+    if (!fs)
+        return;
+    int got = getfsstat(fs, count * (int)sizeof(*fs), MNT_NOWAIT);
+    for (int i = 0; i < got; i++) {
+        unsigned long long total_mb =
+            ((unsigned long long)fs[i].f_blocks * fs[i].f_bsize) / (1024ULL * 1024ULL);
+        unsigned long long avail_mb =
+            ((unsigned long long)fs[i].f_bavail * fs[i].f_bsize) / (1024ULL * 1024ULL);
+        fprintf(fp, "  %-24s on %-24s (%s, flags=0x%x, %llu MiB avail / %llu MiB total)\n",
+                fs[i].f_mntfromname, fs[i].f_mntonname, fs[i].f_fstypename,
+                fs[i].f_flags, avail_mb, total_mb);
+    }
+    free(fs);
+}
+
+static void
+save_current_boot_log(const char *dst_path, const char *blk_dev,
+                      unsigned int snapshot_num, const char *klog_stage_path)
+{
+    FILE *fp = fopen(dst_path, "w");
+    if (!fp)
+        return;
+
+    struct timeval now = {0};
+    gettimeofday(&now, NULL);
+    struct tm tm_utc;
+    gmtime_r(&now.tv_sec, &tm_utc);
+    char time_buf[64];
+    strftime(time_buf, sizeof(time_buf), "%Y-%m-%dT%H:%M:%SZ", &tm_utc);
+
+    struct timeval boottime = {0};
+    size_t bt_sz = sizeof(boottime);
+    long long uptime_s = -1;
+    if (sysctlbyname("kern.boottime", &boottime, &bt_sz, NULL, 0) == 0 &&
+        now.tv_sec >= boottime.tv_sec) {
+        uptime_s = (long long)(now.tv_sec - boottime.tv_sec);
+    }
+
+    fprintf(fp, "====================================================================\n");
+    fprintf(fp, "EdenOS Boot Diagnostic Log (snapshot #%u)\n", snapshot_num);
+    fprintf(fp, "====================================================================\n");
+    fprintf(fp, "Timestamp (UTC) : %s (epoch=%ld)\n", time_buf, (long)now.tv_sec);
+    fprintf(fp, "Boot time (s)   : %ld\n", (long)boottime.tv_sec);
+    fprintf(fp, "Uptime (s)      : %lld\n", uptime_s);
+    fprintf(fp, "USB log target  : %s (RAVYNUSB)\n", blk_dev);
+    fputc('\n', fp);
+
+    /* Section 1: System & Kernel Info */
+    fprintf(fp, "=== 1. SYSTEM & KERNEL INFO ===\n");
+    struct utsname uts;
+    if (uname(&uts) == 0) {
+        fprintf(fp, "  uname = %s %s %s %s %s\n",
+                uts.sysname, uts.nodename, uts.release, uts.version, uts.machine);
+    }
+    write_sysctl_str(fp, "kern.bootargs");
+    write_sysctl_str(fp, "kern.osversion");
+    write_sysctl_str(fp, "kern.osrelease");
+    write_sysctl_str(fp, "kern.version");
+    write_sysctl_str(fp, "hw.model");
+    write_sysctl_str(fp, "hw.machine");
+    write_sysctl_str(fp, "machdep.cpu.brand_string");
+    write_sysctl_u64(fp, "hw.ncpu");
+    write_sysctl_u64(fp, "hw.activecpu");
+    write_sysctl_u64(fp, "hw.memsize");
+    write_sysctl_u64(fp, "hw.physmem");
+    write_sysctl_u64(fp, "hw.usermem");
+    write_sysctl_u64(fp, "hw.pagesize");
+    fputc('\n', fp);
+
+    /* Section 2: Mounted Filesystems */
+    fprintf(fp, "=== 2. MOUNTED FILESYSTEMS ===\n");
+    dump_mounts(fp);
+    fputc('\n', fp);
+
+    /* Section 3: Crash Reports */
+    fprintf(fp, "=== 3. CRASH REPORTS (DiagnosticReports) ===\n");
+    int dumped_crashes = 0;
+    dump_crash_reports_dir(fp, "/Library/Logs/DiagnosticReports", &dumped_crashes);
+    dump_crash_reports_dir(fp, "/Users/liveuser/Library/Logs/DiagnosticReports", &dumped_crashes);
+    dump_crash_reports_dir(fp, "/var/root/Library/Logs/DiagnosticReports", &dumped_crashes);
+    fputc('\n', fp);
+
+    /* Section 4: Running Processes */
+    fprintf(fp, "=== 4. RUNNING PROCESSES (ps aux) ===\n");
+    {
+        char *ps_argv[] = { (char *)"ps", (char *)"aux", NULL };
+        run_cmd_to_fp(fp, "/bin/ps", ps_argv, 3000, 65536);
+    }
+    fputc('\n', fp);
+
+    /* Section 5: Launchd Services */
+    fprintf(fp, "=== 5. LAUNCHD SERVICES (launchctl list) ===\n");
+    {
+        char *lc_argv[] = { (char *)"launchctl", (char *)"list", NULL };
+        run_cmd_to_fp(fp, "/bin/launchctl", lc_argv, 3000, 32768);
+    }
+    fputc('\n', fp);
+
+    /* Section 6: Key IORegistry Properties (IOResources, I2C, HID, USB, PS2, Display) */
+    fprintf(fp, "=== 6. DETAILED IOREGISTRY PROPERTIES (IOResources / I2C / HID / USB / PS2 / Display) ===\n");
+    io_registry_entry_t root = IORegistryGetRootEntry(kIOMasterPortDefault);
+    if (root != IO_OBJECT_NULL) {
+        int node_count = 0;
+        dump_interesting_ioreg(fp, root, 0, &node_count);
+        fprintf(fp, "(dumped %d matching IORegistry services)\n", node_count);
+        IOObjectRelease(root);
+    } else {
+        fprintf(fp, "(IORegistryGetRootEntry failed)\n");
+    }
+    fputc('\n', fp);
+
+    /* Section 7: /var/log tails */
+    fprintf(fp, "=== 7. /var/log FILES ===\n");
+    dump_var_logs(fp);
+    fputc('\n', fp);
+
+    /* Section 8: Kernel log snapshot (keeps previous_boot.log self-contained after rotation) */
+    fprintf(fp, "=== 8. KERNEL MESSAGE BUFFER SNAPSHOT ===\n");
+    dump_file_tail(fp, klog_stage_path, 131072);
+
+    fflush(fp);
+    fsync(fileno(fp));
+    fclose(fp);
+}
+
+static void
+rotate_previous_boot_log_once(const char *logs_dir)
+{
+    struct stat st;
+    if (stat(EDEN_ROTATED_MARKER, &st) == 0)
+        return;
+
+    char cur_path[256];
+    char prev_path[256];
+    snprintf(cur_path, sizeof(cur_path), "%s/current_boot.log", logs_dir);
+    snprintf(prev_path, sizeof(prev_path), "%s/previous_boot.log", logs_dir);
+
+    if (stat(cur_path, &st) == 0 && S_ISREG(st.st_mode)) {
+        unlink(prev_path);
+        if (rename(cur_path, prev_path) != 0) {
+            /* Fallback copy if FAT32 rename fails for any reason. */
+            if (copy_file_sync(cur_path, prev_path))
+                unlink(cur_path);
+        }
+    }
+
+    mkdir("/var/run", 0755);
+    int fd = open(EDEN_ROTATED_MARKER, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd >= 0) {
+        const char msg[] = "rotated\n";
+        (void)write(fd, msg, sizeof(msg) - 1);
+        close(fd);
+    }
+}
+
+static bool
+take_snapshot(bool wait_for_usb, unsigned int snapshot_num, bool verbose_log)
+{
+    char blk_dev[64] = {0};
+    bool found = false;
+    int max_attempts = wait_for_usb ? 6 : 1;
+    for (int attempt = 0; attempt < max_attempts; attempt++) {
+        if (find_ravynusb_device(blk_dev, sizeof(blk_dev))) {
+            found = true;
+            break;
+        }
+        if (attempt + 1 < max_attempts)
+            sleep(2);
+    }
+
+    if (!found) {
+        if (verbose_log) {
+            fprintf(stderr, "eden-laptop-log: RAVYNUSB volume not found; refusing to write anywhere else\n");
+        }
+        return false;
+    }
+
+    /* Stage all logs in RAM first so RAVYNUSB stays mounted for milliseconds only. */
+    mkdir(EDEN_STAGE_DIR, 0700);
+    const char *stage_klog = EDEN_STAGE_DIR "/kernel.log";
+    const char *stage_dlog = EDEN_STAGE_DIR "/devices.log";
+    const char *stage_blog = EDEN_STAGE_DIR "/current_boot.log";
+
+    save_kernel_log(stage_klog);
+    save_devices_log(stage_dlog);
+    save_current_boot_log(stage_blog, blk_dev, snapshot_num, stage_klog);
+
+    mkdir(EDEN_USB_MOUNT_POINT, 0700);
+    (void)KextManagerLoadKextWithIdentifier(
+        CFSTR("com.apple.filesystems.msdosfs"), NULL);
+
+    struct eden_msdosfs_args margs;
+    memset(&margs, 0, sizeof(margs));
+    margs.fspec = blk_dev;
+    margs.uid = 0;
+    margs.gid = 0;
+    margs.mask = 0755;
+    margs.magic = EDEN_MSDOS_MAGIC;
+
+    if (mount("msdos", EDEN_USB_MOUNT_POINT, 0, &margs) != 0) {
+        if (verbose_log) {
+            fprintf(stderr, "eden-laptop-log: mount msdos %s failed: %s\n",
+                    blk_dev, strerror(errno));
+        }
+        return false;
+    }
+
+    /* Double-check USB stick marker files before writing anything. */
+    struct stat st1, st2;
+    if (stat(EDEN_USB_MOUNT_POINT "/EFI/BOOT/BOOTX64.EFI", &st1) != 0 ||
+        stat(EDEN_USB_MOUNT_POINT "/ravyn/root.img", &st2) != 0) {
+        fprintf(stderr, "eden-laptop-log: %s missing EdenOS USB markers; aborting without write\n",
+                blk_dev);
+        unmount(EDEN_USB_MOUNT_POINT, 0);
+        return false;
+    }
+
+    const char *usb_logs_dir = EDEN_USB_MOUNT_POINT "/ravyn/logs";
+    mkdir(usb_logs_dir, 0755);
+
+    rotate_previous_boot_log_once(usb_logs_dir);
+
+    copy_file_sync(stage_klog, EDEN_USB_MOUNT_POINT "/ravyn/logs/kernel.log");
+    copy_file_sync(stage_dlog, EDEN_USB_MOUNT_POINT "/ravyn/logs/devices.log");
+    copy_file_sync(stage_blog, EDEN_USB_MOUNT_POINT "/ravyn/logs/current_boot.log");
+    sync();
+
+    char *umount_argv[] = { (char *)"umount", (char *)EDEN_USB_MOUNT_POINT, NULL };
+    if (run_cmd("/sbin/umount", umount_argv, NULL) != 0)
+        unmount(EDEN_USB_MOUNT_POINT, 0);
+
+    if (verbose_log) {
+        fprintf(stderr, "eden-laptop-log: saved snapshot #%u (current_boot.log, kernel.log, devices.log) to %s (RAVYNUSB)\n",
+                snapshot_num, blk_dev);
+    }
+    return true;
+}
+
+int
+main(int argc, char **argv)
+{
+    bool immediate = false;
+    bool daemon_mode = false;
+    unsigned int interval_s = EDEN_DAEMON_INTERVAL_S;
+
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--now") == 0) {
+            immediate = true;
+        } else if (strcmp(argv[i], "--daemon") == 0) {
+            daemon_mode = true;
+        } else if (strcmp(argv[i], "--interval") == 0 && i + 1 < argc) {
+            unsigned long v = strtoul(argv[++i], NULL, 10);
+            if (v >= 5 && v <= 3600)
+                interval_s = (unsigned int)v;
+        }
+    }
+
+    if (!immediate)
+        sleep(8);
+
+    unsigned int snapshot_num = 1;
+    bool ok = take_snapshot(!immediate, snapshot_num, true);
+
+    if (!daemon_mode)
+        return ok ? 0 : 1;
+
+    while (1) {
+        sleep(interval_s);
+        snapshot_num++;
+        (void)take_snapshot(false, snapshot_num, snapshot_num <= 2);
+    }
+}

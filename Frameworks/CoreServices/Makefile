@@ -38,16 +38,13 @@ LDFLAGS += -Wl,-syslibroot,${SYSROOT_DIR} -Wl,-current_version,1226.0.0 -Wl,-com
 CFN_SUBFW = ${EDEN_SDKROOT}/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/CFNetwork.framework
 CFNETWORK_HEADERS = CFFTPStream.h CFHost.h CFHTTPAuthentication.h CFHTTPMessage.h \
 	CFHTTPStream.h CFNetDiagnostics.h CFNetServices.h CFNetwork.h \
-	CFNetworkDefs.h CFSocketStream.h
+	CFNetworkDefs.h CFProxySupport.h CFSocketStream.h
 
-_CS_SDK_GUARD = _sdk_ok=0; \
-	if [ -d "${EDEN_SDKROOT}" ]; then \
-		sdk_real=$$(cd "${EDEN_SDKROOT}" && pwd -P); \
-		case "${_CS_ARCH}" in \
-			arm64) printf '%s\n' "$$sdk_real" | grep -qE 'amd64|x86_64' || _sdk_ok=1 ;; \
-			*)     printf '%s\n' "$$sdk_real" | grep -qE 'arm64|aarch64' || _sdk_ok=1 ;; \
-		esac; \
-	fi
+_CS_SDK_GUARD = _sdk_rc=0; \
+	sh "${ROOT_SOURCE_DIR}/tools/lib/sdk-guard.sh" "${EDEN_SDKROOT}" "${_CS_ARCH}" "CoreServices" || _sdk_rc=$$?; \
+	if [ "$$_sdk_rc" -eq 1 ]; then exit 1; fi; \
+	_sdk_ok=0; \
+	if [ "$$_sdk_rc" -eq 0 ]; then _sdk_ok=1; fi
 
 fmwk-install-hook:
 	@set -e; \
@@ -97,7 +94,7 @@ CS_SUBFW_REL = System/Library/Frameworks/CoreServices.framework/Versions/A/Frame
 # from Foundation; on clean full builds, Frameworks/Makefile invokes cs-class-reexports
 # once Foundation has been built and installed.
 LS_REL = ${CS_SUBFW_REL}/LaunchServices.framework
-LS_SRCS = ${.CURDIR}/LaunchServices/LSRegistry.c ${.CURDIR}/LaunchServices/LSSharedFileList.c ${.CURDIR}/LaunchServices/LSIconCache.c
+LS_SRCS = ${.CURDIR}/LaunchServices/LSRegistry.c ${.CURDIR}/LaunchServices/LSSharedFileList.c ${.CURDIR}/LaunchServices/LSIconCache.c ${.CURDIR}/LaunchServices/LSRecentItems.c
 LS_REEXPORTS = ${.CURDIR}/LaunchServices/LaunchServices.reexports
 _stage_launchservices: .PHONY
 	@mkdir -p ${.OBJDIR}

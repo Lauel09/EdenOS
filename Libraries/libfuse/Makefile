@@ -8,7 +8,7 @@ TOOLCHAIN_BIN ?= $(ROOT_BINARY_DIR)/Developer/Platforms/EdenOS.platform/Develope
 EDEN_CC = $(TOOLCHAIN_BIN)/clang
 EDEN_LD = $(TOOLCHAIN_BIN)/ld64.lld
 ARM64_SDK = $(if $(EDEN_SDKROOT),$(EDEN_SDKROOT),$(ROOT_BINARY_DIR)/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk)
-AMD64_SDK = $(if $(EDEN_SDKROOT),$(EDEN_SDKROOT),$(if $(wildcard $(ROOT_SOURCE_DIR)/out/amd64-sdk/usr/lib/libSystem.B.dylib),$(ROOT_SOURCE_DIR)/out/amd64-sdk,$(ROOT_BINARY_DIR)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk))
+AMD64_SDK = $(if $(EDEN_SDKROOT),$(EDEN_SDKROOT),$(ROOT_BINARY_DIR)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk)
 
 ifeq ($(TARGET_ARCH),arm64)
   TRIPLE = aarch64-apple-darwin19
@@ -18,6 +18,9 @@ ifeq ($(TARGET_ARCH),arm64)
   LDFLAGS_SYS = --sysroot=$(ARM64_SDK) -isysroot $(ARM64_SDK) \
                 -L$(SYSROOT)/usr/lib -L$(ARM64_SDK)/usr/lib/system
 else
+  ifeq ($(wildcard $(AMD64_SDK)/usr/include),)
+    $(error libfuse: amd64 SDK missing or empty at '$(AMD64_SDK)' (refusing to fall back to arm64))
+  endif
   TRIPLE = x86_64-apple-darwin19
   SYSROOT ?= $(ROOT_BINARY_DIR)/sysroot-amd64
   ARCH_CFLAGS = -march=penryn -mno-avx -mno-avx2 -mno-fma

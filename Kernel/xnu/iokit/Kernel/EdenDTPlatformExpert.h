@@ -63,6 +63,10 @@ public:
 	 * returning 1970. x86_64 keeps its ACPIRTC-backed path. */
 	virtual long getGMTTimeOfDay(void) APPLE_KEXT_OVERRIDE;
 	virtual void setGMTTimeOfDay(long secs) APPLE_KEXT_OVERRIDE;
+	/* Power control through the DT /psci conduit: kPERestartCPU
+	 * issues PSCI SYSTEM_RESET so the machine really reboots, and
+	 * kPEHaltCPU / kPEUPSDelayHaltCPU issue PSCI SYSTEM_OFF. */
+	virtual int haltRestart(unsigned int type) APPLE_KEXT_OVERRIDE;
 
 private:
 	/* Lane A2g SMP bring-up: create one RavynDTIOCPU per DT cpu,

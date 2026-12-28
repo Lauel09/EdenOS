@@ -156,6 +156,7 @@ typedef enum paniclog_flush_type {
 
 void paniclog_flush_internal(paniclog_flush_type_t variant);
 
+extern void vc_panic_screen_trim(void);
 extern const char       version[];
 extern char     osversion[];
 extern int              max_unsafe_quanta;
@@ -1371,6 +1372,7 @@ out:
 		kmod_panic_dump(&PC, 1);
 	}
 
+	vc_panic_screen_trim();
 	panic_display_system_configuration(FALSE);
 
 	doprnt_hide_pointers = old_doprnt_hide_pointers;

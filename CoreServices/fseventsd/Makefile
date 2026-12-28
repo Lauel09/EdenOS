@@ -5,7 +5,7 @@ ARCH ?= arm64
 BUILD_DIR := $(if $(EDEN_BUILD_DIR),$(EDEN_BUILD_DIR),$(abspath $(CURDIR)/../../../build))
 TC := $(BUILD_DIR)/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
 SDK_ARM64 := $(if $(wildcard $(BUILD_DIR)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-arm64.sdk/usr/include),$(BUILD_DIR)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-arm64.sdk,$(BUILD_DIR)/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk)
-SDK_AMD64 := $(abspath $(CURDIR)/../../out/amd64-sdk)
+SDK_AMD64 := $(if $(EDEN_SDKROOT),$(EDEN_SDKROOT),$(BUILD_DIR)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk)
 SQLITE_DIR := $(abspath $(CURDIR)/../../contrib/sqlite3)
 
 ifeq ($(ARCH),arm64)
@@ -18,23 +18,30 @@ ifeq ($(ARCH),arm64)
 else ifeq ($(ARCH),amd64)
   SYSROOT_DIR ?= $(BUILD_DIR)/sysroot-amd64
   OBJ_DIR := $(BUILD_DIR)/obj/fseventsd-amd64
-  SDK_DIR := $(if $(EDEN_SDKROOT),$(EDEN_SDKROOT),$(if $(wildcard $(SDK_AMD64)/usr/lib/libSystem.B.dylib),$(SDK_AMD64),$(SYSROOT_DIR)))
+  SDK_DIR := $(SDK_AMD64)
   TARGET_FLAGS := --target=x86_64-apple-darwin19 -mmacos-version-min=10.15 \
                   -march=penryn -mno-avx -mno-avx2 -mno-fma \
-                  --sysroot=$(SDK_DIR) -isysroot $(SDK_DIR) \
-                  $(if $(wildcard $(SDK_DIR)/usr/include/unistd.h),,-isystem $(SDK_ARM64)/usr/include)
+                  --sysroot=$(SDK_DIR) -isysroot $(SDK_DIR)
   LINK_DIRS := -L$(SYSROOT_DIR)/usr/lib -L$(SYSROOT_DIR)/usr/lib/system -L$(SDK_DIR)/usr/lib/system
 else ifeq ($(ARCH),x86_64)
   SYSROOT_DIR ?= $(BUILD_DIR)/sysroot-amd64
   OBJ_DIR := $(BUILD_DIR)/obj/fseventsd-amd64
-  SDK_DIR := $(if $(EDEN_SDKROOT),$(EDEN_SDKROOT),$(if $(wildcard $(SDK_AMD64)/usr/lib/libSystem.B.dylib),$(SDK_AMD64),$(SYSROOT_DIR)))
+  SDK_DIR := $(SDK_AMD64)
   TARGET_FLAGS := --target=x86_64-apple-darwin19 -mmacos-version-min=10.15 \
                   -march=penryn -mno-avx -mno-avx2 -mno-fma \
-                  --sysroot=$(SDK_DIR) -isysroot $(SDK_DIR) \
-                  $(if $(wildcard $(SDK_DIR)/usr/include/unistd.h),,-isystem $(SDK_ARM64)/usr/include)
+                  --sysroot=$(SDK_DIR) -isysroot $(SDK_DIR)
   LINK_DIRS := -L$(SYSROOT_DIR)/usr/lib -L$(SYSROOT_DIR)/usr/lib/system -L$(SDK_DIR)/usr/lib/system
 else
   $(error Unsupported ARCH=$(ARCH); use arm64 or amd64)
+endif
+
+ifneq ($(filter $(ARCH),amd64 x86_64),)
+ifeq ($(strip $(SDK_DIR)),)
+$(error fseventsd: amd64 SDK missing (refusing to fall back to arm64))
+endif
+ifeq ($(wildcard $(SDK_DIR)/usr/include),)
+$(error fseventsd: amd64 SDK missing or empty at '$(SDK_DIR)' (refusing to fall back to arm64))
+endif
 endif
 
 CC := $(TC)/clang

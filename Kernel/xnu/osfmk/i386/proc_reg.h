@@ -68,6 +68,7 @@
  * Model Specific Registers
  */
 #define MSR_P5_TSC              0x10    /* Time Stamp Register */
+#define MSR_IA32_TSC_ADJUST     0x3b
 #define MSR_P5_CESR             0x11    /* Control and Event Select Register */
 #define MSR_P5_CTR0             0x12    /* Counter #0 */
 #define MSR_P5_CTR1             0x13    /* Counter #1 */

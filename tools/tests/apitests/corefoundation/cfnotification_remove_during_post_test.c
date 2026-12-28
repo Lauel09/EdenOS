@@ -52,8 +52,15 @@ int main(void) {
     g_name =
         CFStringCreateWithCString(kCFAllocatorDefault, "org.eden.test.317", kCFStringEncodingUTF8);
     obs_token_t *o1 = (obs_token_t *)malloc(sizeof(*o1));
-    o1->magic = 0x1111;
     g_second = malloc(sizeof(obs_token_t));
+    if (!o1 || !g_second) {
+        fprintf(stderr, "malloc failed\n");
+        free(o1);
+        free(g_second);
+        CFRelease(g_name);
+        return 1;
+    }
+    o1->magic = 0x1111;
     ((obs_token_t *)g_second)->magic = 0x2222;
     CFNotificationCenterAddObserver(g_center, o1, first_cb, g_name, NULL,
                                     CFNotificationSuspensionBehaviorDeliverImmediately);

@@ -15,6 +15,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSAttributedString.h>
 #import <AppKit/NSStringDrawing.h>
 #import <AppKit/NSRaise.h>
+extern void LSRecentItemsAddApplication(CFStringRef path);
 #include <dlfcn.h>
 #include <limits.h>
 #include <os/lock.h>
@@ -871,6 +872,7 @@ static void _edenPostReopenNotification(pid_t pid) {
                existing = [runningAppClass runningApplicationWithProcessIdentifier:existingPid];
             }
          }
+         LSRecentItemsAddApplication((CFStringRef)path);
          if (existing != nil) {
             if ((options & NSWorkspaceLaunchAndHide) != 0) {
                if ([existing respondsToSelector:@selector(hide)]) {
@@ -915,6 +917,7 @@ static void _edenPostReopenNotification(pid_t pid) {
       return nil;
    }
 
+   LSRecentItemsAddApplication((CFStringRef)path);
    if (runningAppClass != Nil) {
       return [runningAppClass runningApplicationWithProcessIdentifier:[task processIdentifier]];
    }

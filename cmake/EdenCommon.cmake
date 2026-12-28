@@ -20,6 +20,28 @@ set(EDEN_MIGCOM "${EDEN_TOOLCHAIN}/usr/libexec/migcom")
 set(EDEN_XCRUN "${EDEN_TOOLCHAIN_BIN}/xcrun")
 set(EDEN_TOOLS_DIR "${CMAKE_SOURCE_DIR}/tools")
 
+# Resolve the target clang driver from the in-tree toolchain only.  The
+# packaged llvm-arm64 clang.cfg defaults to x86_64, so every target wrapper
+# below must invoke the resolved driver with an explicit --target.  Host clang
+# is used only for HOST_CC/HOST_CXX native helpers, never as a target compiler
+# fallback; a cached /usr/bin/clang is overwritten by the in-tree driver.
+include("${CMAKE_CURRENT_LIST_DIR}/EdenHostCompiler.cmake")
+set(_eden_native_ok FALSE)
+foreach(_cand
+    "${EDEN_TOOLCHAIN}/usr/bin/clang"
+    "${EDEN_TOOLCHAIN}/usr/bin/clang-17"
+    "${EDEN_BUILD_DIR}/llvm-arm64/bin/clang-17"
+    "${EDEN_BUILD_DIR}/llvm-arm64/bin/clang")
+    _eden_binary_is_host_runnable("${_cand}" _eden_native_ok)
+    if(_eden_native_ok)
+        set(EDEN_NATIVE_CLANG "${_cand}" CACHE FILEPATH "host-runnable in-tree clang driver used for EdenOS cross builds" FORCE)
+        break()
+    endif()
+endforeach()
+if(NOT _eden_native_ok)
+    message(FATAL_ERROR "No host-runnable in-tree clang driver found for EdenOS target (${EDEN_TARGET_ARCH}); checked ${EDEN_TOOLCHAIN}/usr/bin and ${EDEN_BUILD_DIR}/llvm-arm64. Host clang fallback is not allowed for target builds; run tools/build/bootstrap-toolchain.sh first.")
+endif()
+
 # Shared ccache directory across all fleet worktrees.
 # CCACHE_BASEDIR MUST be the common ancestor of EdenOS/, wt/*, and build/
 # (e.g. <workspace>/eden-os), and CCACHE_NOHASHDIR=1 must be set
@@ -99,8 +121,8 @@ file(MAKE_DIRECTORY "${EDEN_STAMP_DIR}")
 # Helper: build an arm64/x86_64 compiler wrapper dir for legacy sub-builds
 # that invoke bmake/gmake and expect a single-token CC/CXX with ccache.
 file(WRITE "${EDEN_WRAP_DIR}/cc"
-    "#!/bin/sh\nunset MACOSX_DEPLOYMENT_TARGET\nexec ${_cc_prefix}\"${EDEN_TOOLCHAIN_BIN}/clang\" --target=${EDEN_CPU_ARCH}-apple-darwin \"$@\"\n")
+    "#!/bin/sh\nunset MACOSX_DEPLOYMENT_TARGET\nexec ${_cc_prefix}\"${EDEN_NATIVE_CLANG}\" --target=${EDEN_CPU_ARCH}-apple-darwin \"$@\"\n")
 file(WRITE "${EDEN_WRAP_DIR}/cxx"
-    "#!/bin/sh\nunset MACOSX_DEPLOYMENT_TARGET\nexec ${_cc_prefix}\"${EDEN_TOOLCHAIN_BIN}/clang++\" --target=${EDEN_CPU_ARCH}-apple-darwin \"$@\"\n")
+    "#!/bin/sh\nunset MACOSX_DEPLOYMENT_TARGET\nexec ${_cc_prefix}\"${EDEN_NATIVE_CLANG}\" --driver-mode=g++ --target=${EDEN_CPU_ARCH}-apple-darwin \"$@\"\n")
 file(CHMOD "${EDEN_WRAP_DIR}/cc" "${EDEN_WRAP_DIR}/cxx"
     PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)

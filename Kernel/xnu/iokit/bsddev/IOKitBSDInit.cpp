@@ -618,6 +618,9 @@ IOFindBSDRoot( char * rootName, unsigned int rootNameSize,
 		if ((!service) || (mountAttempts == 10)) {
 			PE_display_icon( 0, "noroot");
 			IOLog( "Still waiting for root device\n" );
+			if (!debugInfoPrintedOnce) {
+				IOLog( "Root volume not found yet: check that the boot USB stick is connected and wait for it to finish enumerating\n" );
+			}
 
 			if (!debugInfoPrintedOnce) {
 				debugInfoPrintedOnce = true;

@@ -16,3 +16,36 @@
 - Extensions/IOPCIFamily (SPDX:APSL-1.1,SPDX:APSL-2.0)
 - Extensions/pthread (SPDX:APSL-2.0)
 - kext_tools (SPDX:APSL-2.0)
+
+* Imported from GitHub: PureDarwin/PureDarwin.git
+* Commit: 37aa1bf7ac26b17fa62f9d4c22433b0975fba8a0
+* Copyright (c) 2007-Present The PureDarwin Project and its contributors.
+  Each file keeps its own header. EdenOS added only the kext Makefiles.
+- Extensions/PDI2CFamily from src/Kernel/Extensions/PDI2CFamily, unmodified
+  (MIT, TheNightmanCodeth)
+- Extensions/PDI2CHID from src/Kernel/Extensions/PDI2CHID, unmodified
+  (MIT, TheNightmanCodeth)
+- Extensions/PDDesignWareI2C from src/Kernel/Extensions/PDDesignWareI2C,
+  unmodified (header: MPL-2.0 OR BSD-2-Clause, BSD-2-Clause taken;
+  PDDesignWareI2C.cpp: MPL-2.0; The PureDarwin Project)
+- Extensions/IOACPIFamily/PDACPII2C.cpp from
+  src/Kernel/Extensions/PDACPIPlatform/PDACPII2C.cpp (MPL-2.0, The PureDarwin
+  Project). Changed: the PDACPIPlatformExpert.h include is replaced by a
+  prototype; ACPIPlatformExpert calls it after namespace enumeration; the
+  controller nub is a subclass of IOPlatformDevice.
+
+* Imported from GitHub: PureDarwin/PureDarwin.git
+* Commit: 03eebbd9
+- xnu/osfmk/i386/pd_boot_mark.c from src/Kernel/xnu/osfmk/i386/pd_boot_mark.c
+  (no licence header in the file). Changed: maps a framebuffer above 4 GB in
+  64-bit C code; adds pd_boot_mark_stop and pd_boot_mark_trap.
+- Parts of src/Kernel/xnu ported to xnu (SPDX:APSL-2.0): boot marks, panic
+  console, x2APIC, CPU start, TSC synchronization, Intel stolen memory,
+  CPU topology from APIC id shifts (without the hybrid and Zhaoxin handling).
+
+* Imported from GitHub: PureDarwin/PureDarwin.git
+* Commit: 37aa1bf7ac26b17fa62f9d4c22433b0975fba8a0
+- Parts of src/Kernel/Extensions/RavynXHCIPort/RavynXHCIPort.cpp ported to
+  Extensions/EdenXHCIPort/EdenXHCIPort.cpp (SPDX:MIT, The PureDarwin Project):
+  the 8-byte device descriptor read with evaluateEP0MaxPacket, and the byte
+  count of short control transfers.

@@ -704,6 +704,26 @@ OSStatus LSCopyItemInfoForURL(CFURLRef inURL, LSRequestedInfo inWhichInfo,
     return 0;
 }
 
+static void ls_record_recent_app(const char *app_path) {
+    if (!app_path || !app_path[0])
+        return;
+    CFStringRef s = CFStringCreateWithFileSystemRepresentation(kCFAllocatorDefault, app_path);
+    if (s) {
+        LSRecentItemsAddApplication(s);
+        CFRelease(s);
+    }
+}
+
+static void ls_record_recent_doc(const char *doc_path) {
+    if (!doc_path || !doc_path[0])
+        return;
+    CFStringRef s = CFStringCreateWithFileSystemRepresentation(kCFAllocatorDefault, doc_path);
+    if (s) {
+        LSRecentItemsAddDocument(s);
+        CFRelease(s);
+    }
+}
+
 static OSStatus ls_spawn_app(const char *app_path, const char *exec_name,
                              const char *arg1, LSLaunchFlags flags) {
     char exec_path[PATH_MAX];
@@ -756,6 +776,8 @@ OSStatus LSOpenFromURLSpec(const LSLaunchURLSpec *inLaunchSpec,
         }
         OSStatus rc = ls_spawn_app(entry.path, entry.executable, arg1,
                                    inLaunchSpec->launchFlags);
+        if (rc == 0)
+            ls_record_recent_app(entry.path);
         strlist_free(&entry.extensions);
         strlist_free(&entry.schemes);
         if (rc == 0 && outLaunchedURL) {
@@ -781,6 +803,8 @@ OSStatus LSOpenFromURLSpec(const LSLaunchURLSpec *inLaunchSpec,
             }
             OSStatus rc = ls_spawn_app(entry.path, entry.executable, NULL,
                                        inLaunchSpec->launchFlags);
+            if (rc == 0)
+                ls_record_recent_app(entry.path);
             strlist_free(&entry.extensions);
             strlist_free(&entry.schemes);
             if (rc == 0 && outLaunchedURL) {
@@ -830,6 +854,8 @@ OSStatus LSOpenFromURLSpec(const LSLaunchURLSpec *inLaunchSpec,
         if (!matched_path[0]) return kLSApplicationNotFoundErr;
         OSStatus rc = ls_spawn_app(matched_path, matched_exec, path,
                                    inLaunchSpec->launchFlags);
+        if (rc == 0)
+            ls_record_recent_doc(path);
         if (rc == 0 && outLaunchedURL) {
             *outLaunchedURL = CFURLCreateFromFileSystemRepresentation(
                 kCFAllocatorDefault, (const UInt8 *)matched_path,
@@ -866,6 +892,8 @@ OSStatus LSOpenFromURLSpec(const LSLaunchURLSpec *inLaunchSpec,
     OSStatus rc = ls_spawn_app(matched_path, matched_exec,
                                url_str[0] ? url_str : NULL,
                                inLaunchSpec->launchFlags);
+    if (rc == 0)
+        ls_record_recent_app(matched_path);
     if (rc == 0 && outLaunchedURL) {
         *outLaunchedURL = CFURLCreateFromFileSystemRepresentation(
             kCFAllocatorDefault, (const UInt8 *)matched_path,

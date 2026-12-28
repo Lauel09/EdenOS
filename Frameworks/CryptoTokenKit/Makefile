@@ -15,8 +15,11 @@ CFLAGS = -I${.CURDIR} -I${.CURDIR}/Headers -I${.CURDIR}/.. \
          -I${.CURDIR}/../Foundation/Headers \
          -F${SYSROOT_DIR}/System/Library/Frameworks \
          -I${EDEN_SDKROOT}/usr/include \
-         -I${EDEN_SDKROOT}/../EdenOS.sdk/usr/include \
          -Wno-nullability-completeness
+
+.if defined(TARGET_ARCH) && "${TARGET_ARCH}" == "arm64"
+CFLAGS += -I${EDEN_SDKROOT}/../EdenOS.sdk/usr/include
+.endif
 
 LDFLAGS = -Wl,-syslibroot,${SYSROOT_DIR} \
           -F${SYSROOT_DIR}/System/Library/Frameworks \

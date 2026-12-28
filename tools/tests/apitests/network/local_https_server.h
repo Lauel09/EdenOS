@@ -257,7 +257,7 @@ static void *eden_https_server_loop(void *arg) {
         s->ossl.SSL_set_fd(ssl, cfd);
         if (s->ossl.SSL_accept(ssl) == 1) {
             if (s->raw_mode) {
-                char req[8192];
+                char req[8192] = {0};
                 size_t reqlen = 0;
                 int hdr_done = 0;
                 while (!s->stop && !hdr_done) {

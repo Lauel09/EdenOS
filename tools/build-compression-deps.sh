@@ -31,7 +31,9 @@ _extra_path=""
 export PATH="${_extra_path:+$_extra_path:}${PATH:-/usr/bin:/bin:/usr/sbin:/sbin}:/usr/bin:/bin:/usr/sbin:/sbin"
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
-BUILD_ROOT=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
+BUILD_ROOT="${EDEN_BUILD_DIR:-${BUILD_ROOT:-$ROOT/../build}}"
+mkdir -p "$BUILD_ROOT"
+BUILD_ROOT=$(CDPATH= cd -- "$BUILD_ROOT" && pwd -P)
 UPSTREAM_DIR="$BUILD_ROOT/upstream-src"
 LZ4_SRC="$UPSTREAM_DIR/lz4"
 BROTLI_SRC="$UPSTREAM_DIR/brotli"
@@ -109,7 +111,7 @@ ensure_in_tree_lzfse() {
     local sysroot="$BUILD_ROOT/sysroot-${arch}"
     if [ "$CLEAN_BUILD" -eq 1 ] || [ ! -f "$sysroot/usr/lib/liblzfse.a" ] || [ ! -f "$sysroot/usr/include/lzfse.h" ]; then
         echo "[build] contrib/lzfse (${arch} / ${clang_arch})..."
-        make -C "$ROOT/contrib/lzfse" TARGET_ARCH="$arch" install
+        make -C "$ROOT/contrib/lzfse" TARGET_ARCH="$arch" ROOT_BINARY_DIR="$BUILD_ROOT" install
     else
         echo "[reuse] Using staged in-tree contrib/lzfse at $sysroot/usr/lib/liblzfse.a"
     fi

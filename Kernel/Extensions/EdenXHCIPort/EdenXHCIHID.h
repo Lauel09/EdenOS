@@ -21,6 +21,7 @@
 #include <IOKit/usb/IOUSBInterface.h>
 #include <IOKit/usb/IOUSBDevice.h>
 #include <IOKit/usb/IOUSBPipe.h>
+#include "EdenXHCIHIDParser.h"
 
 #if RAVYN_W2_MODERN_HID
 #include <IOKit/hid/IOHIDEventService.h>
@@ -53,26 +54,6 @@ public:
 };
 #endif
 
-struct RavynHIDPointerLayout {
-    bool   valid;
-    bool   hasReportId;
-    UInt8  reportId;
-    bool   isAbsolute;
-    UInt16 btnBitOff;
-    UInt16 btnBitCount;
-    UInt16 xBitOff;
-    UInt16 xBitSize;
-    SInt32 xLogMin;
-    SInt32 xLogMax;
-    UInt16 yBitOff;
-    UInt16 yBitSize;
-    SInt32 yLogMin;
-    SInt32 yLogMax;
-    bool   hasWheel;
-    UInt16 wheelBitOff;
-    UInt16 wheelBitSize;
-};
-
 class EdenXHCIHIDDriver : public IOService
 {
     OSDeclareDefaultStructors(EdenXHCIHIDDriver);
@@ -96,13 +77,15 @@ private:
 
     bool                      fIsKeyboard;
     bool                      fIsPointer;
+    RavynHIDKeyboardLayout    fKbdLayout;
     RavynHIDPointerLayout     fPtrLayout;
 
     UInt8                     fPrevMod;
-    UInt8                     fPrevKeys[6];
+    UInt8                     fPrevKeys[RAVYN_HID_MAX_KEYS];
     UInt32                    fPrevButtons;
     SInt32                    fPrevX;
     SInt32                    fPrevY;
+    bool                      fLoggedFirstPtrReport;
 
     volatile bool             fPollRunning;
 

@@ -299,6 +299,13 @@ CFURLRef _Nullable LSCopyDefaultApplicationURLForURL(
     CFURLRef inURL, LSRolesMask inRoleMask, CFErrorRef _Nullable *outError);
 CFArrayRef _Nullable LSCopyApplicationURLsForURL(CFURLRef inURL,
                                                  LSRolesMask inRoleMask);
+/* EdenOS shared Recent Items store (used by AppKit and SystemUIServer). */
+void LSRecentItemsAddApplication(CFStringRef path);
+void LSRecentItemsAddDocument(CFStringRef path);
+CFArrayRef _Nullable LSRecentItemsCopyApplications(void);
+CFArrayRef _Nullable LSRecentItemsCopyDocuments(void);
+void LSRecentItemsClear(void);
+
 OSStatus LSFindApplicationForInfo(OSType inCreator,
                                   CFStringRef _Nullable inBundleID,
                                   CFStringRef _Nullable inName,

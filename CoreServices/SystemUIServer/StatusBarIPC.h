@@ -33,6 +33,7 @@
 #define SUI_POPOVER_NETWORK 2u
 #define SUI_POPOVER_APPEARANCE 3u
 #define SUI_POPOVER_CLOCK 4u
+#define SUI_POPOVER_POWER_CONFIRM 5u
 
 /* SUI_MSG_DISPATCH_ACTION action codes */
 #define SUI_ACT_CLICK_ITEM 1u   /* arg1 = item_id */

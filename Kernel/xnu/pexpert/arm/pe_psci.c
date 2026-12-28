@@ -26,7 +26,10 @@
 #define PSCI_VERSION_ID   0x84000000ULL
 #define PSCI_FEATURES_ID  0x8400000AULL
 #define PSCI_CPU_ON_ID    0xC4000003ULL
+#define PSCI_SYSTEM_OFF_ID   0x84000008ULL
+#define PSCI_SYSTEM_RESET_ID 0x84000009ULL
 #define PSCI_INVALID_PARAMETERS (-2)
+#define PSCI_NOT_SUPPORTED (-1)
 
 static boolean_t psci_checked;
 static boolean_t psci_present;
@@ -121,6 +124,26 @@ pe_psci_cpu_on(uint32_t cpu_affinity, vm_offset_t entry_phys, vm_offset_t contex
 		}
 	}
 	return ret;
+}
+
+int32_t
+pe_psci_system_off(void)
+{
+	psci_check_dt();
+	if (!psci_present) {
+		return PSCI_NOT_SUPPORTED;
+	}
+	return (int32_t)(uint32_t)psci_call(PSCI_SYSTEM_OFF_ID, 0, 0, 0);
+}
+
+int32_t
+pe_psci_system_reset(void)
+{
+	psci_check_dt();
+	if (!psci_present) {
+		return PSCI_NOT_SUPPORTED;
+	}
+	return (int32_t)(uint32_t)psci_call(PSCI_SYSTEM_RESET_ID, 0, 0, 0);
 }
 
 #endif /* __arm64__ */
