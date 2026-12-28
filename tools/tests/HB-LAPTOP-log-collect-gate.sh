@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: MPL-2.0
-# Contributor name: OpenCode
-# Contributor email: opencode@edenos.local
+# Contributor name: Siddharth Upadhyay
+# Contributor email: siddharthu333@gmail.com
 # Year: 2026
 # HB-LAPTOP-log-collect-gate.sh -- Host gate for issue #414: eden-laptop-log
 # collects crash reports from every folder in /Users and tails /tmp/dock.log.
@@ -20,12 +20,34 @@ WORK=$(mktemp -d "${TMPDIR:-/tmp}/eden-laptop-log.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT INT TERM
 mkdir -p "$WORK/Users/eden/Library/Logs/DiagnosticReports" \
          "$WORK/Users/alice/Library/Logs/DiagnosticReports" \
+         "$WORK/Users/bob/Library/Logs" \
          "$WORK/Library/Logs/DiagnosticReports" \
-         "$WORK/var/root/Library/Logs/DiagnosticReports"
+         "$WORK/var/root/Library/Logs/DiagnosticReports" \
+         "$WORK/private-folder/Library/Logs/DiagnosticReports" \
+         "$WORK/private-diag"
 printf '{"app":"abort-test"}\nUSER_EDEN_MARKER\n' \
     > "$WORK/Users/eden/Library/Logs/DiagnosticReports/abort-test.ips"
 printf 'USER_ALICE_MARKER\n' \
     > "$WORK/Users/alice/Library/Logs/DiagnosticReports/crash.ips"
+touch -t 203001010000 "$WORK/Users/eden/Library/Logs/DiagnosticReports/abort-test.ips" \
+    "$WORK/Users/alice/Library/Logs/DiagnosticReports/crash.ips"
+i=0
+while [ "$i" -lt 12 ]; do
+    n=$(printf '%02d' "$i")
+    printf 'OLD_LIBRARY_MARKER_%s\n' "$n" \
+        > "$WORK/Library/Logs/DiagnosticReports/old-$n.ips"
+    touch -t "2020010100$n" "$WORK/Library/Logs/DiagnosticReports/old-$n.ips"
+    i=$((i + 1))
+done
+printf 'PRIVATE_FILE_MARKER\n' > "$WORK/private-file.txt"
+ln -s "$WORK/private-file.txt" \
+    "$WORK/Users/eden/Library/Logs/DiagnosticReports/link.ips"
+printf 'LINKED_FOLDER_MARKER\n' \
+    > "$WORK/private-folder/Library/Logs/DiagnosticReports/leak.ips"
+ln -s "$WORK/private-folder" "$WORK/Users/evil"
+printf 'LINKED_DIAG_MARKER\n' > "$WORK/private-diag/leak.ips"
+ln -s "$WORK/private-diag" "$WORK/Users/bob/Library/Logs/DiagnosticReports"
+printf 'DOCK_LINK_SECRET_MARKER\n' > "$WORK/dock.log.private"
 {
     printf 'DOCK_FIRST_LINE\n'
     i=0

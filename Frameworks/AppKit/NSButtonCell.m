@@ -33,6 +33,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSSound.h>
 #import <AppKit/NSRaise.h>
 
+@interface NSCell (EdenUpdateControlView)
+- (void)_edenUpdateControlView;
+@end
+
 static CGFloat _edenButtonControlDimension(NSControlSize size) {
    switch (size) {
     case NSMiniControlSize:
@@ -538,10 +542,7 @@ static char _edenButtonTypeAssocKey;
    _objectValue = [[NSNumber numberWithInt:[super state]] retain];
    [[self controlView] didChangeValueForKey:@"objectValue"];
 
-   if( [ [self controlView] respondsToSelector:@selector(updateCell:)] )
-    [(NSControl *)[self controlView] updateCell:self];
-   else
-    [[self controlView] setNeedsDisplay:YES];
+   [self _edenUpdateControlView];
 }
 
 -(void)setBezelStyle:(NSBezelStyle)bezelStyle {
@@ -615,10 +616,7 @@ static char _edenButtonTypeAssocKey;
          break;
    }
 
-   if ([[self controlView] respondsToSelector:@selector(updateCell:)])
-      [(NSControl *)[self controlView] updateCell:self];
-   else
-      [[self controlView] setNeedsDisplay:YES];
+   [self _edenUpdateControlView];
 }
 
 -(void)setShowsBorderOnlyWhileMouseInside:(BOOL)show {

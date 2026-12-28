@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0
- * Contributor name: OpenCode
- * Contributor email: opencode@edenos.local
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
  * Year: 2026
  * nstableview_header_click_test.m -- Host + EdenOS parity test for issue #414:
  * clicking a table column header sorts both ways without an updateCell:
