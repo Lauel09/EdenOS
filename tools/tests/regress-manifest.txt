@@ -449,6 +449,7 @@ tier0 | UNIT-SKYLIGHT-WIN-INFO-OWNER | host | sh tools/fleet/verify-code.sh --as
 tier0 | UNIT-COREWLAN-IPC-TIMEOUT | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/corewlan/corewlan_ipc_timeout_test.c -- -IFrameworks/CoreWLAN -std=c11 -lpthread
 tier1 | SKYLIGHT-input-grab-rect-live | arm64 | sh tools/tests/HB-SKYLIGHT-input-grab-rect-live-gate.sh --arch {ARCH}
 tier0 | UNIT-SYSTEMUISERVER | host | sh tools/tests/unittests/systemuiserver/sui_unit_gate.sh
+tier1 | SUI-menubar-theme | arm64 | sh tools/tests/HB-SUI-menubar-theme-gate.sh --arch {ARCH}
 
 # --- Framework fixes for reference applications (shared single-boot runner) ---
 tier0 | FND-foundation-bootstrap | host | sh tools/tests/HB-FND-foundation-bootstrap-gate.sh --host-only
