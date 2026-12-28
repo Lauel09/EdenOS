@@ -263,23 +263,23 @@ static char kWindowContentViewControllerKey;
    return 0;
 }
 
-+(NSRect)frameRectForContentRect:(NSRect)contentRect styleMask:(unsigned)styleMask {
++(NSRect)frameRectForContentRect:(NSRect)contentRect styleMask:(NSWindowStyleMask)styleMask {
    if (EdenContentLayoutUsesFullFrame(styleMask)) {
       return contentRect;
    }
    return CGOutsetRectForNativeWindowBorder(contentRect,styleMask);
 }
 
-+(NSRect)contentRectForFrameRect:(NSRect)frameRect styleMask:(unsigned)styleMask {
++(NSRect)contentRectForFrameRect:(NSRect)frameRect styleMask:(NSWindowStyleMask)styleMask {
    if (EdenContentLayoutUsesFullFrame(styleMask)) {
       return frameRect;
    }
    return CGInsetRectForNativeWindowBorder(frameRect,styleMask);
 }
 
-+(float)minFrameWidthWithTitle:(NSString *)title styleMask:(unsigned)styleMask {
++(CGFloat)minFrameWidthWithTitle:(NSString *)title styleMask:(NSWindowStyleMask)styleMask {
    NSUnimplementedMethod();
-   return 0;
+   return 0.0;
 }
 
 +(NSInteger)windowNumberAtPoint:(NSPoint)point belowWindowWithWindowNumber:(NSInteger)window {
@@ -298,7 +298,7 @@ static char kWindowContentViewControllerKey;
 
 static char kEdenStandardWindowButtonsKey;
 
-+(NSButton *)standardWindowButton:(NSWindowButton)button forStyleMask:(unsigned)styleMask {
++(NSButton *)standardWindowButton:(NSWindowButton)button forStyleMask:(NSWindowStyleMask)styleMask {
    NSButton *btn = [[[NSButton alloc] initWithFrame:NSMakeRect(0, 0, 16, 16)] autorelease];
    [btn setBordered:NO];
    [btn setTitle:@""];
@@ -331,7 +331,7 @@ static char kEdenStandardWindowButtonsKey;
 }
 
 // This is Apple private API
-+(Class)frameViewClassForStyleMask:(unsigned int)styleMask {
++(Class)frameViewClassForStyleMask:(NSWindowStyleMask)styleMask {
    return [NSThemeFrame class];
 }
 
@@ -397,8 +397,8 @@ _appkit_window_logical_to_skylight_local_rect(NSSize logicalSize, double backing
     return (h > 0) ? (CGFloat)h : 800.0;
 }
 
--initWithContentRect:(NSRect)contentRect styleMask:(unsigned int)styleMask backing:(unsigned)backing defer:(BOOL)defer screen:(NSScreen *)screen {
-    static int sNextWindowNumber = 0;
+-initWithContentRect:(NSRect)contentRect styleMask:(NSWindowStyleMask)styleMask backing:(NSBackingStoreType)backing defer:(BOOL)defer screen:(NSScreen *)screen {
+    static NSInteger sNextWindowNumber = 0;
     NSRect backgroundFrame;
     NSRect contentViewFrame;
 
@@ -527,7 +527,7 @@ _appkit_window_logical_to_skylight_local_rect(NSSize logicalSize, double backing
 }
 
 // FIX, relocate contentRect
--initWithContentRect:(NSRect)contentRect styleMask:(unsigned)styleMask backing:(unsigned)backing defer:(BOOL)defer {
+-initWithContentRect:(NSRect)contentRect styleMask:(NSWindowStyleMask)styleMask backing:(NSBackingStoreType)backing defer:(BOOL)defer {
    return [self initWithContentRect:contentRect styleMask:styleMask backing:backing defer:defer screen:nil];
 }
 
@@ -969,7 +969,7 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
    return _frame;
 }
 
--(unsigned)styleMask {
+-(NSWindowStyleMask)styleMask {
    return _styleMask;
 }
 
@@ -1901,12 +1901,12 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
    return NSStringFromRect([self frame]);
 }
 
--(int)resizeFlags {
+-(NSUInteger)resizeFlags {
    NSUnimplementedMethod();
    return 0;
 }
 
--(float)userSpaceScaleFactor {
+-(CGFloat)userSpaceScaleFactor {
    return 1.0;
 }
 
@@ -2261,11 +2261,11 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
     return _drawers;
 }
 
--(int)windowNumber {
+-(NSInteger)windowNumber {
     return _number;
 }
 
--(int)gState {
+-(NSInteger)gState {
    NSUnimplementedMethod();
    return 0;
 }
@@ -3147,7 +3147,7 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
    [self setFrame:frame display:YES];
 }
 
--(void)orderWindow:(NSWindowOrderingMode)place relativeTo:(int)relativeTo {
+-(void)orderWindow:(NSWindowOrderingMode)place relativeTo:(NSInteger)relativeTo {
    static unsigned g_orderSeq=0;
 
    [self postNotificationName:NSWindowWillMoveNotification];
@@ -3234,7 +3234,7 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
     return [NSApp currentEvent];
 }
 
--(NSEvent *)nextEventMatchingMask:(unsigned int)mask {
+-(NSEvent *)nextEventMatchingMask:(NSUInteger)mask {
    return [self nextEventMatchingMask:mask untilDate:[NSDate distantFuture]
       inMode:NSEventTrackingRunLoopMode dequeue:YES];
 }
@@ -3242,7 +3242,7 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
 -(void) captureEvents {
 }
 
--(NSEvent *)nextEventMatchingMask:(unsigned int)mask untilDate:(NSDate *)untilDate inMode:(NSString *)mode dequeue:(BOOL)dequeue {
+-(NSEvent *)nextEventMatchingMask:(NSUInteger)mask untilDate:(NSDate *)untilDate inMode:(NSString *)mode dequeue:(BOOL)dequeue {
    NSEvent *event;
 
 // this should get migrated down into event queue
@@ -3257,7 +3257,7 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
    return event;
 }
 
--(void)discardEventsMatchingMask:(unsigned)mask beforeEvent:(NSEvent *)event {
+-(void)discardEventsMatchingMask:(NSUInteger)mask beforeEvent:(NSEvent *)event {
    NSUnimplementedMethod();
 }
 

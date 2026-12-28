@@ -343,6 +343,15 @@ static void test_unicode_translation_vs_apple_cf(void) {
     CFStringGetBytes(cfstr, CFRangeMake(0, CFStringGetLength(cfstr)),
                      kCFStringEncodingUTF16BE, 0, false, NULL, 0, &cf_be_len);
     uint8_t *cf_be = (uint8_t *)malloc((size_t)cf_be_len + 2u);
+    CHECK(cf_be != NULL, "malloc cf_be");
+    if (!cf_be) {
+        free(u16);
+        free(u16ext);
+        free(cf_u16);
+        CFRelease(cfstr);
+        pb_store_destroy(s);
+        return;
+    }
     cf_be[0] = 0xfeu;
     cf_be[1] = 0xffu;
     CFStringGetBytes(cfstr, CFRangeMake(0, CFStringGetLength(cfstr)),
@@ -456,6 +465,156 @@ static void test_concurrency_stress(void) {
     pb_store_destroy(s);
 }
 
+/* =========================================================================
+ * 7. Legacy <-> macOS Constant <-> Modern UTI Pasteboard Alias Round-Trips
+ * ========================================================================= */
+
+static void test_legacy_and_macos_aliases(void) {
+    pb_store_t *s = pb_store_create(NULL);
+    CHECK(s != NULL, "pb_store_create for alias test");
+
+    /* Board name aliasing: old literal <-> new macOS constant <-> canonical */
+    struct {
+        const char *old_name;
+        const char *macos_name;
+        const char *canonical;
+    } boards[] = {
+        {"NSGeneralPboard", "Apple CFPasteboard general", "com.apple.pasteboard.clipboard"},
+        {"NSFindPboard", "Apple CFPasteboard find", "com.apple.pasteboard.find"},
+        {"NSDragPboard", "Apple CFPasteboard drag", "com.apple.pasteboard.drag"},
+        {"NSFontPboard", "Apple CFPasteboard font", "com.apple.pasteboard.font"},
+        {"NSRulerPboard", "Apple CFPasteboard ruler", "com.apple.pasteboard.ruler"},
+    };
+    for (size_t i = 0; i < sizeof(boards) / sizeof(boards[0]); i++) {
+        uint64_t gen = 0u;
+        uint8_t *out = NULL;
+        size_t olen = 0u;
+        uint32_t fl = 0u;
+        const char *payload1 = "old-to-new-board";
+        const char *payload2 = "new-to-old-board";
+
+        /* Write via old board name, read via new macOS board name and canonical */
+        CHECK(pb_store_clear(s, boards[i].old_name, 10u, &gen) == PB_OK,
+              "clear %s", boards[i].old_name);
+        CHECK(pb_store_put_flavor(s, boards[i].old_name, 10u, 1u,
+                                  "public.utf8-plain-text",
+                                  (const uint8_t *)payload1, strlen(payload1), 0u) == PB_OK,
+              "put on %s", boards[i].old_name);
+        CHECK(pb_store_get_flavor_data(s, boards[i].macos_name, 20u, 1u,
+                                       "public.utf8-plain-text", &out, &olen, &fl) == PB_OK &&
+                  olen == strlen(payload1) && memcmp(out, payload1, olen) == 0,
+              "board old->new %s -> %s", boards[i].old_name, boards[i].macos_name);
+        free(out);
+        out = NULL;
+
+        /* Write via new macOS board name, read via old board name and canonical */
+        CHECK(pb_store_clear(s, boards[i].macos_name, 20u, &gen) == PB_OK,
+              "clear %s", boards[i].macos_name);
+        CHECK(pb_store_put_flavor(s, boards[i].macos_name, 20u, 1u,
+                                  "public.utf8-plain-text",
+                                  (const uint8_t *)payload2, strlen(payload2), 0u) == PB_OK,
+              "put on %s", boards[i].macos_name);
+        CHECK(pb_store_get_flavor_data(s, boards[i].old_name, 10u, 1u,
+                                       "public.utf8-plain-text", &out, &olen, &fl) == PB_OK &&
+                  olen == strlen(payload2) && memcmp(out, payload2, olen) == 0,
+              "board new->old %s -> %s", boards[i].macos_name, boards[i].old_name);
+        free(out);
+        out = NULL;
+        CHECK(pb_store_get_flavor_data(s, boards[i].canonical, 10u, 1u,
+                                       "public.utf8-plain-text", &out, &olen, &fl) == PB_OK &&
+                  olen == strlen(payload2) && memcmp(out, payload2, olen) == 0,
+              "board new->canonical %s -> %s", boards[i].macos_name, boards[i].canonical);
+        free(out);
+    }
+
+    /* Pasteboard type aliasing: old literal <-> new macOS constant <-> modern UTI */
+    struct {
+        const char *old_type;
+        const char *macos_type;
+        const char *modern_uti;
+    } types[] = {
+        {"NSRTFPboardType", "NeXT Rich Text Format v1.0 pasteboard type", "public.rtf"},
+        {"NSRTFDPboardType", "NeXT RTFD pasteboard type", "com.apple.flat-rtfd"},
+        {"NSTIFFPboardType", "NeXT TIFF v4.0 pasteboard type", "public.tiff"},
+        {"NSPDFPboardType", "Apple PDF pasteboard type", "com.adobe.pdf"},
+        {"NSPICTPboardType", "Apple PICT pasteboard type", "com.apple.pict"},
+        {"NSPostScriptPboardType", "NeXT Encapsulated PostScript v1.2 pasteboard type", "com.adobe.encapsulated-postscript"},
+        {"NSURLPboardType", "Apple URL pasteboard type", "public.url"},
+        {"NSColorPboardType", "NSColor pasteboard type", "com.apple.cocoa.pasteboard.color"},
+        {"NSFontPboardType", "NeXT font pasteboard type", "com.apple.cocoa.pasteboard.character-formatting"},
+        {"NSRulerPboardType", "NeXT ruler pasteboard type", "com.apple.cocoa.pasteboard.paragraph-formatting"},
+        {"NSTabularTextPboardType", "NeXT tabular text pasteboard type", "public.utf8-tab-separated-values-text"},
+        {"NSFileContentsPboardType", "NXFileContentsPboardType", "com.apple.cocoa.pasteboard.file-contents"},
+    };
+    for (size_t i = 0; i < sizeof(types) / sizeof(types[0]); i++) {
+        uint64_t gen = 0u;
+        uint8_t *out = NULL;
+        size_t olen = 0u;
+        uint32_t fl = 0u;
+        const char *p_old = "payload-from-old-type";
+        const char *p_new = "payload-from-macos-type";
+        const char *p_uti = "payload-from-modern-uti";
+
+        /* 1) Old -> new macOS constant & modern UTI */
+        CHECK(pb_store_clear(s, "Apple CFPasteboard general", 1u, &gen) == PB_OK, "clear");
+        CHECK(pb_store_put_flavor(s, "Apple CFPasteboard general", 1u, 1u,
+                                  types[i].old_type,
+                                  (const uint8_t *)p_old, strlen(p_old), 0u) == PB_OK,
+              "put old %s", types[i].old_type);
+        CHECK(pb_store_get_flavor_data(s, "Apple CFPasteboard general", 2u, 1u,
+                                       types[i].macos_type, &out, &olen, &fl) == PB_OK &&
+                  olen == strlen(p_old) && memcmp(out, p_old, olen) == 0,
+              "old->macos %s -> %s", types[i].old_type, types[i].macos_type);
+        free(out);
+        out = NULL;
+        CHECK(pb_store_get_flavor_data(s, "Apple CFPasteboard general", 2u, 1u,
+                                       types[i].modern_uti, &out, &olen, &fl) == PB_OK &&
+                  olen == strlen(p_old) && memcmp(out, p_old, olen) == 0,
+              "old->uti %s -> %s", types[i].old_type, types[i].modern_uti);
+        free(out);
+        out = NULL;
+
+        /* 2) New macOS constant -> old & modern UTI */
+        CHECK(pb_store_clear(s, "Apple CFPasteboard general", 1u, &gen) == PB_OK, "clear");
+        CHECK(pb_store_put_flavor(s, "Apple CFPasteboard general", 1u, 1u,
+                                  types[i].macos_type,
+                                  (const uint8_t *)p_new, strlen(p_new), 0u) == PB_OK,
+              "put macos %s", types[i].macos_type);
+        CHECK(pb_store_get_flavor_data(s, "Apple CFPasteboard general", 2u, 1u,
+                                       types[i].old_type, &out, &olen, &fl) == PB_OK &&
+                  olen == strlen(p_new) && memcmp(out, p_new, olen) == 0,
+              "macos->old %s -> %s", types[i].macos_type, types[i].old_type);
+        free(out);
+        out = NULL;
+        CHECK(pb_store_get_flavor_data(s, "Apple CFPasteboard general", 2u, 1u,
+                                       types[i].modern_uti, &out, &olen, &fl) == PB_OK &&
+                  olen == strlen(p_new) && memcmp(out, p_new, olen) == 0,
+              "macos->uti %s -> %s", types[i].macos_type, types[i].modern_uti);
+        free(out);
+        out = NULL;
+
+        /* 3) Modern UTI -> old & new macOS constant */
+        CHECK(pb_store_clear(s, "Apple CFPasteboard general", 1u, &gen) == PB_OK, "clear");
+        CHECK(pb_store_put_flavor(s, "Apple CFPasteboard general", 1u, 1u,
+                                  types[i].modern_uti,
+                                  (const uint8_t *)p_uti, strlen(p_uti), 0u) == PB_OK,
+              "put uti %s", types[i].modern_uti);
+        CHECK(pb_store_get_flavor_data(s, "Apple CFPasteboard general", 2u, 1u,
+                                       types[i].old_type, &out, &olen, &fl) == PB_OK &&
+                  olen == strlen(p_uti) && memcmp(out, p_uti, olen) == 0,
+              "uti->old %s -> %s", types[i].modern_uti, types[i].old_type);
+        free(out);
+        out = NULL;
+        CHECK(pb_store_get_flavor_data(s, "Apple CFPasteboard general", 2u, 1u,
+                                       types[i].macos_type, &out, &olen, &fl) == PB_OK &&
+                  olen == strlen(p_uti) && memcmp(out, p_uti, olen) == 0,
+              "uti->macos %s -> %s", types[i].modern_uti, types[i].macos_type);
+        free(out);
+    }
+
+    pb_store_destroy(s);
+}
+
 int main(void) {
     printf("=== EdenOS Clean-Room pboard Host-Differential Test Suite ===\n");
     test_names_and_sync();
@@ -464,6 +623,7 @@ int main(void) {
     test_unicode_translation_vs_apple_cf();
     test_quotas_and_hardening();
     test_concurrency_stress();
+    test_legacy_and_macos_aliases();
 
     printf("RESULT: %d PASS, %d FAIL\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;

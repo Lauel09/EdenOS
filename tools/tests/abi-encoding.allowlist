@@ -1,25 +1,4 @@
 # ABI Method Type-Encoding Allowlist (Issue #99)
 # Format: <[-+]Class selector:> # <one-line reason>
 # Every entry MUST have a non-empty one-line justification after '#'.
-#
-# Temporary entries deferred until PR #169 merges (NSWindow.h):
--[NSPanel initWithContentRect:styleMask:backing:defer:] # Deferred until #169 merges (NSBackingStoreType in NSWindow.h)
--[NSWindow backingType] # Deferred until #169 merges (NSWindow.h)
--[NSWindow discardEventsMatchingMask:beforeEvent:] # Deferred until #169 merges (NSWindow.h)
--[NSWindow gState] # Deferred until #169 merges (NSWindow.h)
--[NSWindow initWithContentRect:styleMask:backing:defer:] # Deferred until #169 merges (NSWindow.h)
--[NSWindow initWithContentRect:styleMask:backing:defer:screen:] # Deferred until #169 merges (NSWindow.h)
--[NSWindow keyViewSelectionDirection] # Deferred until #169 merges (NSWindow.h)
--[NSWindow nextEventMatchingMask:] # Deferred until #169 merges (NSWindow.h)
--[NSWindow nextEventMatchingMask:untilDate:inMode:dequeue:] # Deferred until #169 merges (NSWindow.h)
--[NSWindow orderWindow:relativeTo:] # Deferred until #169 merges (NSWindow.h)
--[NSWindow resizeFlags] # Deferred until #169 merges (NSWindow.h)
--[NSWindow setBackingType:] # Deferred until #169 merges (NSWindow.h)
--[NSWindow standardWindowButton:] # Deferred until #169 merges (NSWindow.h)
--[NSWindow styleMask] # Deferred until #169 merges (NSWindow.h)
--[NSWindow userSpaceScaleFactor] # Deferred until #169 merges (NSWindow.h)
--[NSWindow windowNumber] # Deferred until #169 merges (NSWindow.h)
-+[NSWindow contentRectForFrameRect:styleMask:] # Deferred until #169 merges (NSWindow.h)
-+[NSWindow frameRectForContentRect:styleMask:] # Deferred until #169 merges (NSWindow.h)
-+[NSWindow minFrameWidthWithTitle:styleMask:] # Deferred until #169 merges (NSWindow.h)
-+[NSWindow standardWindowButton:forStyleMask:] # Deferred until #169 merges (NSWindow.h)
+

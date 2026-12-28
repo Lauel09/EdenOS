@@ -314,18 +314,25 @@ static void _edenEnsurePromiseServerRegistered(mach_port_t svc) {
 static NSString *_edenCanonicalBoardName(NSString *name) {
     if (name == nil || [name length] == 0 ||
         [name isEqualToString:NSGeneralPboard] ||
+        [name isEqualToString:@"NSGeneralPboard"] ||
         [name isEqualToString:@"Apple CFPasteboard general"]) {
         return @"com.apple.pasteboard.clipboard";
     }
     if ([name isEqualToString:NSFindPboard] ||
+        [name isEqualToString:@"NSFindPboard"] ||
         [name isEqualToString:@"Apple CFPasteboard find"]) {
         return @"com.apple.pasteboard.find";
     }
-    if ([name isEqualToString:NSFontPboard])
+    if ([name isEqualToString:NSFontPboard] ||
+        [name isEqualToString:@"NSFontPboard"] ||
+        [name isEqualToString:@"Apple CFPasteboard font"])
         return @"com.apple.pasteboard.font";
-    if ([name isEqualToString:NSRulerPboard])
+    if ([name isEqualToString:NSRulerPboard] ||
+        [name isEqualToString:@"NSRulerPboard"] ||
+        [name isEqualToString:@"Apple CFPasteboard ruler"])
         return @"com.apple.pasteboard.ruler";
     if ([name isEqualToString:NSDragPboard] ||
+        [name isEqualToString:@"NSDragPboard"] ||
         [name isEqualToString:@"Apple CFPasteboard drag"])
         return @"com.apple.pasteboard.drag";
     return name;
@@ -343,17 +350,40 @@ static NSString *_edenNormalizeType(NSString *type) {
         [type isEqualToString:@"NSRTFPboardType"])
         return NSPasteboardTypeRTF;
     if ([type isEqualToString:NSRTFDPboardType] ||
-        [type isEqualToString:@"com.apple.flat-rtfd"])
+        [type isEqualToString:@"com.apple.flat-rtfd"] ||
+        [type isEqualToString:@"NSRTFDPboardType"])
         return NSPasteboardTypeRTFD;
     if ([type isEqualToString:NSTIFFPboardType] ||
-        [type isEqualToString:@"public.tiff"])
+        [type isEqualToString:@"public.tiff"] ||
+        [type isEqualToString:@"NSTIFFPboardType"])
         return NSPasteboardTypeTIFF;
     if ([type isEqualToString:NSPDFPboardType] ||
-        [type isEqualToString:@"com.adobe.pdf"])
+        [type isEqualToString:@"com.adobe.pdf"] ||
+        [type isEqualToString:@"NSPDFPboardType"])
         return NSPasteboardTypePDF;
     if ([type isEqualToString:NSURLPboardType] ||
+        [type isEqualToString:@"public.url"] ||
+        [type isEqualToString:@"NSURLPboardType"])
+        return NSPasteboardTypeURL;
+    if ([type isEqualToString:NSFilenamesPboardType] ||
         [type isEqualToString:@"public.file-url"])
         return NSPasteboardTypeFileURL;
+    if ([type isEqualToString:NSColorPboardType] ||
+        [type isEqualToString:@"com.apple.cocoa.pasteboard.color"] ||
+        [type isEqualToString:@"NSColorPboardType"])
+        return NSPasteboardTypeColor;
+    if ([type isEqualToString:NSFontPboardType] ||
+        [type isEqualToString:@"com.apple.cocoa.pasteboard.character-formatting"] ||
+        [type isEqualToString:@"NSFontPboardType"])
+        return NSPasteboardTypeFont;
+    if ([type isEqualToString:NSRulerPboardType] ||
+        [type isEqualToString:@"com.apple.cocoa.pasteboard.paragraph-formatting"] ||
+        [type isEqualToString:@"NSRulerPboardType"])
+        return NSPasteboardTypeRuler;
+    if ([type isEqualToString:NSTabularTextPboardType] ||
+        [type isEqualToString:@"public.utf8-tab-separated-values-text"] ||
+        [type isEqualToString:@"NSTabularTextPboardType"])
+        return NSPasteboardTypeTabularText;
     if ([type isEqualToString:@"public.png"])
         return NSPasteboardTypePNG;
     return type;
@@ -1265,8 +1295,14 @@ static NSString *_edenNormalizeType(NSString *type) {
 	return nil;
 }
 
--(NSInteger)declareTypes:(NSArray *)types owner:(id)owner { (void)types; (void)owner; return 0; }
--(NSInteger)addTypes:(NSArray *)types owner:(id)owner { (void)types; (void)owner; return 0; }
+-(NSInteger)declareTypes:(NSArray *)types owner:(id)owner {
+   NSInvalidAbstractInvocation();
+   return 0;
+}
+-(NSInteger)addTypes:(NSArray *)types owner:(id)owner {
+   NSInvalidAbstractInvocation();
+   return 0;
+}
 -(BOOL)setData:(NSData *)data forType:(NSString *)type { (void)data; (void)type; return NO; }
 -(BOOL)setString:(NSString *)string forType:(NSString *)type {
    if (!string || !type)
