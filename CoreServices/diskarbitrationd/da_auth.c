@@ -12,6 +12,7 @@
 #include <DiskArbitration/DiskArbitration.h>
 
 #include <errno.h>
+#include <fcntl.h>
 #include <grp.h>
 #include <pwd.h>
 #include <stdio.h>
@@ -59,9 +60,22 @@ bool da_auth_is_admin(uid_t uid, gid_t gid) {
     return false;
 }
 
-static uid_t console_uid_from_ready_file(const char *path) {
-    FILE *f = fopen(path, "r");
+uid_t da_auth_console_uid_from_path(const char *path) {
+    if (!path || path[0] != '/') {
+        return (uid_t)-1;
+    }
+    int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+    if (fd < 0) {
+        return (uid_t)-1;
+    }
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != 0) {
+        close(fd);
+        return (uid_t)-1;
+    }
+    FILE *f = fdopen(fd, "r");
     if (!f) {
+        close(fd);
         return (uid_t)-1;
     }
     char line[512];
@@ -87,42 +101,7 @@ static uid_t console_uid_from_ready_file(const char *path) {
 }
 
 uid_t da_auth_console_uid(void) {
-    static const char *const kReadyPaths[] = {
-        "/tmp/loginwindow.ready",
-        "/var/run/loginwindow.ready",
-    };
-    for (size_t i = 0; i < sizeof(kReadyPaths) / sizeof(kReadyPaths[0]); i++) {
-        uid_t uid = console_uid_from_ready_file(kReadyPaths[i]);
-        if (uid != (uid_t)-1) {
-            return uid;
-        }
-    }
-    FILE *f = fopen("/etc/eden-login-user", "r");
-    if (f) {
-        char user[128];
-        if (fgets(user, sizeof(user), f) != NULL) {
-            char *end = strpbrk(user, " \t\r\n");
-            if (end) {
-                *end = '\0';
-            }
-            if (user[0] != '\0' && strcmp(user, "root") != 0) {
-                struct passwd *pw = getpwnam(user);
-                if (pw) {
-                    fclose(f);
-                    return pw->pw_uid;
-                }
-            }
-        }
-        fclose(f);
-    }
-    struct stat st;
-    if (stat("/dev/console", &st) == 0 && st.st_uid != 0) {
-        struct passwd *pw = getpwuid(st.st_uid);
-        if (pw && strcmp(pw->pw_name, "root") != 0) {
-            return pw->pw_uid;
-        }
-    }
-    return (uid_t)-1;
+    return da_auth_console_uid_from_path("/var/run/loginwindow.ready");
 }
 
 bool da_auth_peer_from_socket(int fd, da_auth_peer_t *out_peer) {

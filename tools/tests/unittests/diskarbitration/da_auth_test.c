@@ -15,7 +15,9 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
+#include <fcntl.h>
 
 /* Subset of DiskArbitration.c key definitions needed by da_auth.c. */
 const CFStringRef kDADiskDescriptionMediaRemovableKey = CFSTR("DAMediaRemovable");
@@ -74,6 +76,40 @@ int main(void) {
 
     check("root_is_admin", da_auth_is_admin(0, 0));
     check("nobody_is_not_admin", !da_auth_is_admin(65534, 65534));
+
+    /* Console marker: only a root-owned regular file, never a symlink or FIFO. */
+    char tmpdir[] = "/tmp/da-auth-marker.XXXXXX";
+    if (!mkdtemp(tmpdir))
+        return 2;
+    char marker[256], symlinkpath[256], fifopath[256], dirmarker[256];
+    snprintf(marker, sizeof(marker), "%s/loginwindow.ready", tmpdir);
+    snprintf(symlinkpath, sizeof(symlinkpath), "%s/marker-link", tmpdir);
+    snprintf(fifopath, sizeof(fifopath), "%s/marker-fifo", tmpdir);
+    snprintf(dirmarker, sizeof(dirmarker), "%s/marker-dir", tmpdir);
+    int mfd = open(marker, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    const char *marker_text = "ready=1 pid=1 user=eden\n";
+    bool marker_ok =
+        mfd >= 0 && write(mfd, marker_text, strlen(marker_text)) == (ssize_t)strlen(marker_text);
+    if (mfd >= 0)
+        close(mfd);
+    bool link_ok = symlink(marker, symlinkpath) == 0;
+    bool fifo_ok = mkfifo(fifopath, 0600) == 0;
+    bool dir_ok = mkdir(dirmarker, 0700) == 0;
+    check("console_marker_user_owned_refused",
+          marker_ok && da_auth_console_uid_from_path(marker) == (uid_t)-1);
+    check("console_marker_symlink_refused",
+          link_ok && da_auth_console_uid_from_path(symlinkpath) == (uid_t)-1);
+    check("console_marker_fifo_refused",
+          fifo_ok && da_auth_console_uid_from_path(fifopath) == (uid_t)-1);
+    check("console_marker_dir_refused",
+          dir_ok && da_auth_console_uid_from_path(dirmarker) == (uid_t)-1);
+    check("console_marker_missing_refused",
+          da_auth_console_uid_from_path("/tmp/no-such-loginwindow.ready") == (uid_t)-1);
+    unlink(marker);
+    unlink(symlinkpath);
+    unlink(fifopath);
+    rmdir(dirmarker);
+    rmdir(tmpdir);
 
     int sv[2];
     bool socket_ok = (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);

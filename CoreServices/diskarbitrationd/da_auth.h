@@ -35,6 +35,9 @@ bool da_auth_is_admin(uid_t uid, gid_t gid);
 /* Returns the uid of the currently logged-in desktop user, or (uid_t)-1. */
 uid_t da_auth_console_uid(void);
 
+/* Reads a trusted, root-owned regular marker file without following its final symlink. */
+uid_t da_auth_console_uid_from_path(const char *path);
+
 /* Populates peer credentials and policy flags from an accepted UNIX socket. */
 bool da_auth_peer_from_socket(int fd, da_auth_peer_t *out_peer);
 
