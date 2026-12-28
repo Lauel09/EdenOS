@@ -26,6 +26,10 @@
 #include <openssl/core_names.h>
 #include <Block.h>
 
+/* Only used for z_stream/types and inflate constants; the zlib functions are
+ * resolved with dlopen so Network does not gain a new link dependency. */
+#include "../../../Libraries/zlib/zlib.h"
+
 /* Mirror of Frameworks/Security/eden/SecEdenB73Protocol.c struct sec_protocol_options
  * (verified by magic == 0x4237334Fu) so we can read alpn & peer_auth_required safely
  * without modifying Frameworks/Security. */
@@ -1012,27 +1016,72 @@ static int _connect_timeout(const char *host, uint16_t port, int timeout_ms, int
     return fd;
 }
 
-static void _dechunk_body(uint8_t *buf, size_t len, uint8_t **out_buf, size_t *out_len) {
+static int _dechunk_body(uint8_t *buf, size_t len, uint8_t **out_buf, size_t *out_len,
+                         int *out_complete) {
+    if (out_buf) *out_buf = NULL;
+    if (out_len) *out_len = 0;
+    if (out_complete) *out_complete = 0;
+    if (len == (size_t)-1) return -1;
     uint8_t *dst = malloc(len + 1);
-    if (!dst) { *out_buf = NULL; *out_len = 0; return; }
+    if (!dst) return -1;
     size_t pos = 0, w = 0;
+    int complete = 0;
     while (pos < len) {
-        char *endp = NULL;
-        unsigned long csz = strtoul((char *)buf + pos, &endp, 16);
-        if (!endp) break;
-        const char *crlf = strstr(endp, "\r\n");
-        if (!crlf) break;
-        pos = (size_t)((const uint8_t *)crlf - buf) + 2;
-        if (csz == 0) break;
-        if (pos + csz > len) csz = len - pos;
-        memcpy(dst + w, buf + pos, csz);
-        w += csz;
-        pos += csz;
-        if (pos + 2 <= len && buf[pos] == '\r' && buf[pos + 1] == '\n') pos += 2;
+        size_t line_end = pos;
+        while (line_end + 1 < len && !(buf[line_end] == '\r' && buf[line_end + 1] == '\n'))
+            line_end++;
+        if (line_end + 1 >= len) break;
+        size_t i = pos;
+        while (i < line_end && (buf[i] == ' ' || buf[i] == '\t')) i++;
+        uint64_t csz = 0;
+        int digits = 0;
+        while (i < line_end) {
+            unsigned v;
+            if (buf[i] >= '0' && buf[i] <= '9') v = (unsigned)(buf[i] - '0');
+            else if (buf[i] >= 'a' && buf[i] <= 'f') v = (unsigned)(buf[i] - 'a' + 10);
+            else if (buf[i] >= 'A' && buf[i] <= 'F') v = (unsigned)(buf[i] - 'A' + 10);
+            else break;
+            if (csz > (UINT64_MAX - v) / 16ULL) { free(dst); return -1; }
+            csz = csz * 16ULL + v;
+            digits++;
+            i++;
+        }
+        while (i < line_end && (buf[i] == ' ' || buf[i] == '\t')) i++;
+        if (!digits || (i < line_end && buf[i] != ';')) break;
+        pos = line_end + 2;
+        if (csz == 0) {
+            for (;;) {
+                if (pos + 2 > len) break;
+                if (buf[pos] == '\r' && buf[pos + 1] == '\n') {
+                    pos += 2;
+                    complete = 1;
+                    break;
+                }
+                size_t trailer_end = pos;
+                while (trailer_end + 1 < len &&
+                       !(buf[trailer_end] == '\r' && buf[trailer_end + 1] == '\n'))
+                    trailer_end++;
+                if (trailer_end + 1 >= len) break;
+                pos = trailer_end + 2;
+            }
+            break;
+        }
+        if (csz > (uint64_t)(len - pos)) break;
+        memcpy(dst + w, buf + pos, (size_t)csz);
+        w += (size_t)csz;
+        pos += (size_t)csz;
+        if (pos + 2 > len || buf[pos] != '\r' || buf[pos + 1] != '\n') break;
+        pos += 2;
+    }
+    if (!complete) {
+        free(dst);
+        return -1;
     }
     dst[w] = 0;
-    *out_buf = dst;
-    *out_len = w;
+    if (out_buf) *out_buf = dst;
+    if (out_len) *out_len = w;
+    if (out_complete) *out_complete = complete;
+    return 0;
 }
 
 static int _https_headers_have_field(const char *headers, const char *name) {
@@ -1084,6 +1133,265 @@ static int _https_hdr_append(char **buf, size_t *len, size_t *cap, const char *f
     vsnprintf(*buf + *len, *cap - *len, fmt, ap);
     va_end(ap);
     *len += n;
+    return 0;
+}
+
+static int _https_find_header(const char *headers, const char *name,
+                              const char **value, size_t *value_len) {
+    if (!headers || !name) return 0;
+    size_t nlen = strlen(name);
+    const char *p = headers;
+    while (*p) {
+        const char *eol = strstr(p, "\r\n");
+        size_t llen = eol ? (size_t)(eol - p) : strlen(p);
+        if (llen > nlen && strncasecmp(p, name, nlen) == 0 && p[nlen] == ':') {
+            const char *v = p + nlen + 1;
+            while (v < p + llen && (*v == ' ' || *v == '\t')) v++;
+            if (value) *value = v;
+            if (value_len) *value_len = (size_t)((p + llen) - v);
+            return 1;
+        }
+        if (!eol) break;
+        p = eol + 2;
+    }
+    return 0;
+}
+
+static int _https_parse_u64_value(const char *s, size_t len, uint64_t *out) {
+    if (!s || !out) return 0;
+    size_t i = 0;
+    while (i < len && (s[i] == ' ' || s[i] == '\t')) i++;
+    if (i == len) return 0;
+    uint64_t v = 0;
+    size_t digits = 0;
+    for (; i < len; i++) {
+        if (s[i] == ' ' || s[i] == '\t') continue;
+        if (s[i] < '0' || s[i] > '9') return 0;
+        unsigned d = (unsigned)(s[i] - '0');
+        if (v > (UINT64_MAX - d) / 10ULL) return 0;
+        v = v * 10ULL + d;
+        digits++;
+    }
+    if (!digits) return 0;
+    *out = v;
+    return 1;
+}
+
+static int _https_header_u64(const char *headers, const char *name, uint64_t *out) {
+    const char *v = NULL;
+    size_t vlen = 0;
+    if (!_https_find_header(headers, name, &v, &vlen)) return 0;
+    return _https_parse_u64_value(v, vlen, out);
+}
+
+static int _https_encoding_supported(const char *tok, size_t len) {
+    while (len > 0 && (*tok == ' ' || *tok == '\t')) {
+        tok++;
+        len--;
+    }
+    while (len > 0 && (tok[len - 1] == ' ' || tok[len - 1] == '\t')) len--;
+    size_t name_len = 0;
+    while (name_len < len && tok[name_len] != ';') name_len++;
+    while (name_len > 0 && (tok[name_len - 1] == ' ' || tok[name_len - 1] == '\t')) name_len--;
+    return (name_len == 4 && strncasecmp(tok, "gzip", 4) == 0) ||
+           (name_len == 6 && strncasecmp(tok, "x-gzip", 6) == 0) ||
+           (name_len == 7 && strncasecmp(tok, "deflate", 7) == 0) ||
+           (name_len == 8 && strncasecmp(tok, "identity", 8) == 0);
+}
+
+static int _https_append_extra_headers(char **buf, size_t *len, size_t *cap,
+                                       const char *headers) {
+    if (!headers || !headers[0]) return 0;
+    int err = 0;
+    const char *p = headers;
+    while (*p) {
+        const char *eol = strstr(p, "\r\n");
+        size_t llen = eol ? (size_t)(eol - p) : strlen(p);
+        if (llen > 0) {
+            const char *colon = (const char *)memchr(p, ':', llen);
+            if (colon && (size_t)(colon - p) == 15 && strncasecmp(p, "Accept-Encoding", 15) == 0) {
+                const char *v = colon + 1;
+                size_t vlen = (size_t)((p + llen) - v);
+                char filtered[512];
+                size_t flen = 0;
+                size_t i = 0;
+                while (i < vlen) {
+                    while (i < vlen && (v[i] == ' ' || v[i] == '\t' || v[i] == ',')) i++;
+                    size_t start = i;
+                    while (i < vlen && v[i] != ',') i++;
+                    size_t end = i;
+                    while (start < end && (v[start] == ' ' || v[start] == '\t')) start++;
+                    while (end > start && (v[end - 1] == ' ' || v[end - 1] == '\t')) end--;
+                    if (end > start && _https_encoding_supported(v + start, end - start)) {
+                        if (flen && flen + 2 < sizeof(filtered)) {
+                            filtered[flen++] = ',';
+                            filtered[flen++] = ' ';
+                        }
+                        size_t tlen = end - start;
+                        if (flen + tlen < sizeof(filtered)) {
+                            memcpy(filtered + flen, v + start, tlen);
+                            flen += tlen;
+                        }
+                    }
+                    if (i < vlen && v[i] == ',') i++;
+                }
+                filtered[flen] = 0;
+                if (flen)
+                    err |= _https_hdr_append(buf, len, cap, "Accept-Encoding: %s\r\n", filtered);
+            } else {
+                err |= _https_hdr_append(buf, len, cap, "%.*s\r\n", (int)llen, p);
+            }
+        }
+        if (!eol) break;
+        p = eol + 2;
+    }
+    return err ? -1 : 0;
+}
+
+typedef struct {
+    void *handle;
+    int (*inflate_init2)(z_stream *, int, const char *, int);
+    int (*inflate_stream)(z_stream *, int);
+    int (*inflate_end)(z_stream *);
+    const char *(*zlib_version_str)(void);
+} _https_zlib_api_t;
+
+static _https_zlib_api_t g_https_zlib;
+static pthread_once_t g_https_zlib_once = PTHREAD_ONCE_INIT;
+
+static void _https_zlib_load_once(void) {
+    const char *paths[] = {"/usr/lib/libz.1.dylib", "/usr/lib/libz.dylib", "libz.1.dylib",
+                           "libz.dylib", NULL};
+    for (int i = 0; paths[i] && !g_https_zlib.handle; i++)
+        g_https_zlib.handle = dlopen(paths[i], RTLD_LAZY | RTLD_LOCAL);
+    if (!g_https_zlib.handle) return;
+    void *sym = NULL;
+#define HTTPS_ZLIB_LOAD(field, name)                                                               \
+    do {                                                                                           \
+        sym = dlsym(g_https_zlib.handle, name);                                                    \
+        if (sym) memcpy(&g_https_zlib.field, &sym, sizeof(sym));                                   \
+    } while (0)
+    HTTPS_ZLIB_LOAD(inflate_init2, "inflateInit2_");
+    HTTPS_ZLIB_LOAD(inflate_stream, "inflate");
+    HTTPS_ZLIB_LOAD(inflate_end, "inflateEnd");
+    HTTPS_ZLIB_LOAD(zlib_version_str, "zlibVersion");
+#undef HTTPS_ZLIB_LOAD
+}
+
+static int _https_inflate_attempt(const uint8_t *in, size_t inlen, int window_bits,
+                                  uint8_t **out, size_t *out_len) {
+    pthread_once(&g_https_zlib_once, _https_zlib_load_once);
+    if (!g_https_zlib.inflate_init2 || !g_https_zlib.inflate_stream || !g_https_zlib.inflate_end)
+        return -1;
+    if (inlen > UINT_MAX) return -1;
+    z_stream zs;
+    memset(&zs, 0, sizeof(zs));
+    zs.next_in = (Bytef *)in;
+    zs.avail_in = (uInt)inlen;
+    const char *ver = g_https_zlib.zlib_version_str ? g_https_zlib.zlib_version_str() : ZLIB_VERSION;
+    if (g_https_zlib.inflate_init2(&zs, window_bits, ver, (int)sizeof(z_stream)) != Z_OK)
+        return -1;
+    size_t cap = (inlen <= (SIZE_MAX - 1024) / 2) ? inlen * 2 + 1024 : 0;
+    if (cap < 1024) cap = 1024;
+    uint8_t *buf = (uint8_t *)malloc(cap);
+    if (!buf) {
+        g_https_zlib.inflate_end(&zs);
+        return -1;
+    }
+    size_t total = 0;
+    int ok = 0;
+    for (;;) {
+        if (total + 1 >= cap) {
+            if (cap > SIZE_MAX / 2) break;
+            size_t ncap = cap * 2;
+            uint8_t *nb = (uint8_t *)realloc(buf, ncap);
+            if (!nb) break;
+            buf = nb;
+            cap = ncap;
+        }
+        size_t room = cap - total;
+        uInt avail_out = room > UINT_MAX ? UINT_MAX : (uInt)room;
+        zs.next_out = buf + total;
+        zs.avail_out = avail_out;
+        uInt avail_in_before = zs.avail_in;
+        int r = g_https_zlib.inflate_stream(&zs, Z_NO_FLUSH);
+        size_t produced = (size_t)avail_out - (size_t)zs.avail_out;
+        total += produced;
+        if (r == Z_STREAM_END) {
+            ok = 1;
+            break;
+        }
+        if (r != Z_OK) break;
+        if (produced == 0 && zs.avail_in == avail_in_before) break;
+        if (zs.avail_in == 0 && zs.avail_out != 0) break;
+    }
+    g_https_zlib.inflate_end(&zs);
+    if (!ok) {
+        free(buf);
+        return -1;
+    }
+    uint8_t *nb = (uint8_t *)realloc(buf, total + 1);
+    if (!nb) {
+        free(buf);
+        return -1;
+    }
+    nb[total] = 0;
+    *out = nb;
+    *out_len = total;
+    return 0;
+}
+
+static int _https_decode_content_encoding(eden_https_result_t *out) {
+    const char *val = NULL;
+    size_t vlen = 0;
+    if (!_https_find_header(out->raw_headers, "Content-Encoding", &val, &vlen)) return 0;
+    if (vlen == 0) return 0;
+    if (vlen >= 512) {
+        out->url_error = -1015;
+        return -1;
+    }
+    char enc[512];
+    memcpy(enc, val, vlen);
+    enc[vlen] = 0;
+    char *tokens[16];
+    int ntok = 0;
+    char *p = enc;
+    while (*p && ntok < 16) {
+        while (*p == ' ' || *p == '\t' || *p == ',') p++;
+        if (!*p) break;
+        tokens[ntok++] = p;
+        while (*p && *p != ',') p++;
+        if (*p == ',') *p++ = 0;
+    }
+    for (int i = ntok - 1; i >= 0; i--) {
+        char *tok = tokens[i];
+        while (*tok == ' ' || *tok == '\t') tok++;
+        char *semi = strchr(tok, ';');
+        if (semi) *semi = 0;
+        size_t tlen = strlen(tok);
+        while (tlen > 0 && (tok[tlen - 1] == ' ' || tok[tlen - 1] == '\t')) tok[--tlen] = 0;
+        if (!tok[0] || strcasecmp(tok, "identity") == 0) continue;
+        uint8_t *decoded = NULL;
+        size_t decoded_len = 0;
+        int rc = -1;
+        if (strcasecmp(tok, "gzip") == 0 || strcasecmp(tok, "x-gzip") == 0)
+            rc = _https_inflate_attempt(out->body, out->body_len, 16 + MAX_WBITS, &decoded,
+                                        &decoded_len);
+        else if (strcasecmp(tok, "deflate") == 0) {
+            rc = _https_inflate_attempt(out->body, out->body_len, MAX_WBITS, &decoded,
+                                        &decoded_len);
+            if (rc != 0)
+                rc = _https_inflate_attempt(out->body, out->body_len, -MAX_WBITS, &decoded,
+                                            &decoded_len);
+        }
+        if (rc != 0) {
+            out->url_error = -1015;
+            return -1;
+        }
+        free(out->body);
+        out->body = decoded;
+        out->body_len = decoded_len;
+    }
     return 0;
 }
 
@@ -1204,7 +1512,7 @@ static int _eden_https_perform_common(const char *method, const char *host, uint
     else if (chunked)
         hdr_err |= _https_hdr_append(&hdr, &hlen, &hcap, "Transfer-Encoding: chunked\r\n");
     if (extra_headers && extra_headers[0])
-        hdr_err |= _https_hdr_append(&hdr, &hlen, &hcap, "%s", extra_headers);
+        hdr_err |= _https_append_extra_headers(&hdr, &hlen, &hcap, extra_headers);
     hdr_err |= _https_hdr_append(&hdr, &hlen, &hcap, "\r\n");
     if (hdr_err != 0 || !hdr) {
         free(hdr);
@@ -1286,11 +1594,20 @@ static int _eden_https_perform_common(const char *method, const char *host, uint
         out->posix_errno = ENOMEM;
         return -1;
     }
+    int read_error = 0;
+    int read_timed_out = 0;
     for (;;) {
         if (total + 8192 + 1 > cap) {
+            if (cap > SIZE_MAX / 2) {
+                read_error = 1;
+                break;
+            }
             cap *= 2;
             uint8_t *nr = realloc(resp, cap);
-            if (!nr) break;
+            if (!nr) {
+                read_error = 1;
+                break;
+            }
             resp = nr;
         }
         ssize_t n;
@@ -1298,25 +1615,60 @@ static int _eden_https_perform_common(const char *method, const char *host, uint
             n = _nw_tls_read(tls, resp + total, 8192);
             if (n == -2 || n == -3) {
                 struct pollfd pfd = { .fd = fd, .events = (short)(n == -2 ? POLLIN : POLLOUT) };
-                int pr = poll(&pfd, 1, timeout_ms);
-                if (pr <= 0) break;
+                int pr;
+                do {
+                    pr = poll(&pfd, 1, timeout_ms);
+                } while (pr < 0 && errno == EINTR);
+                if (pr == 0) {
+                    read_timed_out = 1;
+                    break;
+                }
+                if (pr < 0) {
+                    read_error = 1;
+                    break;
+                }
                 continue;
+            }
+            if (n < 0) {
+                read_error = 1;
+                break;
             }
         } else {
             n = recv(fd, resp + total, 8192, 0);
+            if (n < 0 && errno == EINTR) continue;
             if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
                 struct pollfd pfd = { .fd = fd, .events = POLLIN };
-                int pr = poll(&pfd, 1, timeout_ms);
-                if (pr <= 0) break;
+                int pr;
+                do {
+                    pr = poll(&pfd, 1, timeout_ms);
+                } while (pr < 0 && errno == EINTR);
+                if (pr == 0) {
+                    read_timed_out = 1;
+                    break;
+                }
+                if (pr < 0) {
+                    read_error = 1;
+                    break;
+                }
                 continue;
             }
+            if (n < 0) {
+                read_error = 1;
+                break;
+            }
         }
-        if (n <= 0) break;
+        if (n == 0) break;
         total += (size_t)n;
     }
     resp[total] = 0;
     if (tls) _nw_tls_destroy(tls);
     close(fd);
+    if (read_timed_out) {
+        free(resp);
+        out->posix_errno = ETIMEDOUT;
+        out->url_error = -1001; /* NSURLErrorTimedOut */
+        return -1;
+    }
 
     uint8_t *hdr_end = NULL;
     for (size_t i = 0; i + 3 < total; i++) {
@@ -1327,7 +1679,8 @@ static int _eden_https_perform_common(const char *method, const char *host, uint
     }
     if (!hdr_end) {
         free(resp);
-        out->posix_errno = EPROTO;
+        out->posix_errno = read_error ? ECONNRESET : EPROTO;
+        if (read_error) out->url_error = -1005; /* NSURLErrorNetworkConnectionLost */
         return -1;
     }
     size_t hbytes = (size_t)(hdr_end - resp);
@@ -1345,10 +1698,37 @@ static int _eden_https_perform_common(const char *method, const char *host, uint
 
     uint8_t *bstart = hdr_end + 4;
     size_t blen = total - (size_t)(bstart - resp);
-    bool is_chunked = (out->raw_headers && (strcasestr(out->raw_headers, "Transfer-Encoding: chunked") != NULL ||
-                       strcasestr(out->raw_headers, "Transfer-Encoding:chunked") != NULL));
+    bool is_chunked = (out->raw_headers &&
+                       (strcasestr(out->raw_headers, "Transfer-Encoding: chunked") != NULL ||
+                        strcasestr(out->raw_headers, "Transfer-Encoding:chunked") != NULL));
+    uint64_t resp_content_length = 0;
+    int has_resp_content_length =
+        !is_chunked && _https_header_u64(out->raw_headers, "Content-Length", &resp_content_length);
     if (is_chunked) {
-        _dechunk_body(bstart, blen, &out->body, &out->body_len);
+        int complete = 0;
+        if (_dechunk_body(bstart, blen, &out->body, &out->body_len, &complete) != 0 ||
+            !complete) {
+            free(resp);
+            out->posix_errno = ECONNRESET;
+            out->url_error = -1005; /* NSURLErrorNetworkConnectionLost */
+            return -1;
+        }
+    } else if (has_resp_content_length) {
+        if ((uint64_t)blen < resp_content_length) {
+            free(resp);
+            out->posix_errno = ECONNRESET;
+            out->url_error = -1005; /* NSURLErrorNetworkConnectionLost */
+            return -1;
+        }
+        size_t copy_len =
+            resp_content_length <= (uint64_t)SIZE_MAX ? (size_t)resp_content_length : blen;
+        if (copy_len > blen) copy_len = blen;
+        out->body = malloc(copy_len + 1);
+        if (out->body) {
+            memcpy(out->body, bstart, copy_len);
+            out->body[copy_len] = 0;
+            out->body_len = copy_len;
+        }
     } else {
         out->body = malloc(blen + 1);
         if (out->body) {
@@ -1358,6 +1738,11 @@ static int _eden_https_perform_common(const char *method, const char *host, uint
         }
     }
     free(resp);
+    if (!out->body && (blen > 0 || has_resp_content_length || is_chunked)) {
+        out->posix_errno = ENOMEM;
+        return -1;
+    }
+    if (_https_decode_content_encoding(out) != 0) return -1;
     return 0;
 }
 

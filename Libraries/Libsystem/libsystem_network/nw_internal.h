@@ -495,6 +495,7 @@ typedef struct {
     int32_t tls_osstatus;
     int32_t posix_errno;
     int32_t dns_err;
+    int32_t url_error; /* NSURLErrorDomain code for HTTP/TLS stream/decode failures */
     uint16_t tls_version;
 } eden_https_result_t;
 

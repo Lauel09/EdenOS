@@ -65,3 +65,6 @@ CF-bookmark-security-scope | tools/tests/apitests/corefoundation/cfbookmark_secu
 CF-bookmark-cross-format | tools/tests/apitests/corefoundation/cfbookmark_cross_format_test.m | Foundation CoreFoundation | 120
 CF-bookmark-alias | tools/tests/apitests/corefoundation/cfbookmark_alias_test.c | CoreServices CoreFoundation | 120
 CF-notification-remove-during-post | tools/tests/apitests/corefoundation/cfnotification_remove_during_post_test.c | CoreFoundation | 120
+NET-https-content-encoding | tools/tests/apitests/network/nsurl_https_content_encoding_test.m | Foundation | 120
+NET-https-read-errors | tools/tests/apitests/network/nsurl_https_read_errors_test.m | Foundation | 120
+NET-https-accept-encoding | tools/tests/unittests/network/nsurl_https_accept_encoding_test.m | Foundation | 120

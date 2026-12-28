@@ -230,6 +230,14 @@ typedef struct {
     volatile int sink_chunked;
     volatile int sink_had_content_length;
     volatile uint64_t sink_content_length;
+    int raw_mode;
+    const uint8_t *raw_response;
+    size_t raw_response_len;
+    size_t raw_prefix_len;
+    int raw_pause_ms;
+    int raw_truncate;
+    char req_headers[4096];
+    volatile size_t req_headers_len;
     volatile int stop;
     volatile int connections;
     pthread_t thread;
@@ -248,7 +256,67 @@ static void *eden_https_server_loop(void *arg) {
         void *ssl = s->ossl.SSL_new(s->ctx);
         s->ossl.SSL_set_fd(ssl, cfd);
         if (s->ossl.SSL_accept(ssl) == 1) {
-            if (s->sink_upload) {
+            if (s->raw_mode) {
+                char req[8192];
+                size_t reqlen = 0;
+                int hdr_done = 0;
+                while (!s->stop && !hdr_done) {
+                    char buf[4096];
+                    int n = s->ossl.SSL_read(ssl, buf, (int)sizeof(buf));
+                    if (n <= 0) {
+                        int se = s->ossl.SSL_get_error(ssl, n);
+                        if (se == 2 || se == 3) {
+                            struct pollfd pfd = {.fd = cfd, .events = se == 2 ? POLLIN : POLLOUT};
+                            poll(&pfd, 1, 100);
+                            continue;
+                        }
+                        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+                            continue;
+                        if (n < 0 && errno == EINTR)
+                            continue;
+                        break;
+                    }
+                    size_t copy = (size_t)n;
+                    if (copy > sizeof(req) - 1 - reqlen)
+                        copy = sizeof(req) - 1 - reqlen;
+                    memcpy(req + reqlen, buf, copy);
+                    reqlen += copy;
+                    req[reqlen] = '\0';
+                    if (strstr(req, "\r\n\r\n"))
+                        hdr_done = 1;
+                }
+                size_t keep =
+                    reqlen < sizeof(s->req_headers) - 1 ? reqlen : sizeof(s->req_headers) - 1;
+                memcpy(s->req_headers, req, keep);
+                s->req_headers[keep] = '\0';
+                s->req_headers_len = keep;
+                size_t prefix = s->raw_response_len;
+                if (s->raw_prefix_len > 0 && s->raw_prefix_len < prefix)
+                    prefix = s->raw_prefix_len;
+                size_t off = 0;
+                while (off < prefix && !s->stop) {
+                    int w = s->ossl.SSL_write(ssl, s->raw_response + off, (int)(prefix - off));
+                    if (w <= 0)
+                        break;
+                    off += (size_t)w;
+                }
+                if (s->raw_pause_ms > 0) {
+                    for (int waited = 0; waited < s->raw_pause_ms && !s->stop; waited += 20) {
+                        struct timespec ts = {0, 20 * 1000 * 1000};
+                        nanosleep(&ts, NULL);
+                    }
+                }
+                if (!s->raw_truncate && !s->stop) {
+                    while (off < s->raw_response_len) {
+                        int w = s->ossl.SSL_write(ssl, s->raw_response + off,
+                                                  (int)(s->raw_response_len - off));
+                        if (w <= 0)
+                            break;
+                        off += (size_t)w;
+                    }
+                    s->ossl.SSL_shutdown(ssl);
+                }
+            } else if (s->sink_upload) {
                 char *hdr = NULL;
                 size_t hlen = 0, hcap = 0;
                 int have_headers = 0, has_cl = 0, chunked = 0, body_done = 0;
@@ -463,15 +531,21 @@ static void *eden_https_server_loop(void *arg) {
                 free(req);
             }
         }
+        if (s->raw_mode && s->raw_truncate) {
+            struct linger lg = {1, 0};
+            setsockopt(cfd, SOL_SOCKET, SO_LINGER, &lg, sizeof(lg));
+        }
         s->ossl.SSL_free(ssl);
         close(cfd);
     }
     return NULL;
 }
 
-static int eden_https_server_start_ex(eden_https_server_t *s, const char *cert_data,
-                                      const char *key_data, int delay_ms, int fixed_ok,
-                                      int sink_upload) {
+static int eden_https_server_start_full(eden_https_server_t *s, const char *cert_data,
+                                        const char *key_data, int delay_ms, int fixed_ok,
+                                        int sink_upload, const uint8_t *raw_response,
+                                        size_t raw_response_len, size_t raw_prefix_len,
+                                        int raw_pause_ms, int raw_truncate) {
     memset(s, 0, sizeof(*s));
     signal(SIGPIPE, SIG_IGN);
     static int server_seq = 0;
@@ -490,6 +564,12 @@ static int eden_https_server_start_ex(eden_https_server_t *s, const char *cert_d
     s->delay_ms = delay_ms;
     s->fixed_ok = fixed_ok;
     s->sink_upload = sink_upload;
+    s->raw_mode = raw_response != NULL;
+    s->raw_response = raw_response;
+    s->raw_response_len = raw_response_len;
+    s->raw_prefix_len = raw_prefix_len;
+    s->raw_pause_ms = raw_pause_ms;
+    s->raw_truncate = raw_truncate;
     if (eden_ossl_load(&s->ossl) != 0)
         return -1;
     s->ctx = s->ossl.SSL_CTX_new(s->ossl.TLS_server_method());
@@ -518,6 +598,22 @@ static int eden_https_server_start_ex(eden_https_server_t *s, const char *cert_d
     if (pthread_create(&s->thread, NULL, eden_https_server_loop, s) != 0)
         return -1;
     return 0;
+}
+
+static int eden_https_server_start_ex(eden_https_server_t *s, const char *cert_data,
+                                      const char *key_data, int delay_ms, int fixed_ok,
+                                      int sink_upload) {
+    return eden_https_server_start_full(s, cert_data, key_data, delay_ms, fixed_ok, sink_upload,
+                                        NULL, 0, 0, 0, 0);
+}
+
+static inline int eden_https_server_start_raw(eden_https_server_t *s, const char *cert_data,
+                                              const char *key_data, const uint8_t *raw_response,
+                                              size_t raw_response_len, size_t raw_prefix_len,
+                                              int raw_pause_ms, int raw_truncate) {
+    return eden_https_server_start_full(s, cert_data, key_data, 0, 1, 0, raw_response,
+                                        raw_response_len, raw_prefix_len, raw_pause_ms,
+                                        raw_truncate);
 }
 
 static inline int eden_https_server_start(eden_https_server_t *s, const char *cert_data,

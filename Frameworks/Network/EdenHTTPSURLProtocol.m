@@ -513,7 +513,9 @@ static void _eden_https_startLoading(id self, SEL _cmd) {
                     if (!_eden_state_is_cancelled(st)) {
                         if (rc != 0 || !res) {
                             long err_code = -1200; /* NSURLErrorSecureConnectionFailed */
-                            if (res && res->tls_osstatus != 0) {
+                            if (res && res->url_error != 0) {
+                                err_code = (long)res->url_error;
+                            } else if (res && res->tls_osstatus != 0) {
                                 err_code = (long)_eden_sec_status_to_nsurl_error(res->tls_osstatus);
                             } else if (res && res->dns_err != 0) {
                                 err_code = -1003; /* NSURLErrorCannotFindHost */
