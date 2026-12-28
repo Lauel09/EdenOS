@@ -1,13 +1,18 @@
 #!/bin/bash
 # SPDX-License-Identifier: MPL-2.0
-# HB-P7-login-logout-lifecycle-gate.sh — Dual-arch (arm64 HVF + amd64 TCG)
+# HB-P7-login-logout-lifecycle-gate.sh — Dual-arch (arm64 TCG + amd64 TCG)
 # build, stage, Mach-O isolation, and cold-boot verification gate for P7-T10:
 #   a. AUTH_BAD_PASSWORD_REJECTED
 #   b. LOGIN_CYCLE_1
-#   c. LOCK_AND_UNLOCK (PID continuity verified)
-#   d. LOGOUT_ZERO_ZOMBIES (< 1.5s teardown, 0 orphans, 0 zombies)
-#   e. LOGIN_CYCLE_2
-#   f. CLEAN_SHUTDOWN (clean HFS+ unmount/halt, 0 panics, 0 ReportCrash corpses)
+#   c. CONTROL_AUTH_* (getpeereid: root + session user allowed; second user
+#      and no-session uid rejected for LOCK/LOGOUT/RESTART/SHUTDOWN)
+#   d. LOCK_AND_UNLOCK (PID continuity verified)
+#   e. LOGOUT_ZERO_ZOMBIES (< 1.5s teardown, 0 orphans, 0 zombies)
+#   f. LOGIN_CYCLE_2
+#   g. RESTART (PSCI SYSTEM_RESET / ACPI reset -> boot back to login screen)
+#   h. CLEAN_SHUTDOWN (clean HFS+ unmount/halt, 0 panics, 0 ReportCrash corpses)
+# arm64 uses TCG by default because QEMU 11.1.3 HVF hangs in EDK2 after a virt
+# machine reset; pass P7_ARM64_ACCEL=hvf to force HVF.
 #
 # Usage: tools/tests/HB-P7-login-logout-lifecycle-gate.sh [--arch arm64|amd64|both] [--out DIR]
 set -euo pipefail
@@ -36,15 +41,15 @@ TC="$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xcto
 BMAKE=$(command -v bmake || echo /opt/homebrew/bin/bmake)
 CCACHE=$(command -v ccache || true)
 SDK_ARM64="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
-SDK_AMD64="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS.sdk"
+SDK_AMD64="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk"
 SYSROOT_ARM64="${GATE_SYSROOT_ARM64:-$BUILD/sysroot-arm64}"
 SYSROOT_AMD64="${GATE_SYSROOT_AMD64:-$BUILD/sysroot-amd64}"
 FW_ARM64="${LADDER_FW:-/opt/homebrew/share/qemu/edk2-aarch64-code.fd}"
 FW_AMD64="${OVMF_CODE:-/opt/homebrew/share/qemu/edk2-x86_64-code.fd}"
 PROBE_SRC="$ROOT/tools/tests/HB-P7-login-logout-lifecycle-probe.c"
-SMP="${P7_SMP:-4}"
-ARM64_TIMEOUT="${P7_ARM64_TIMEOUT:-240}"
-AMD64_TIMEOUT="${P7_AMD64_TIMEOUT:-900}"
+SMP="${P7_SMP:-3}"
+ARM64_TIMEOUT="${P7_ARM64_TIMEOUT:-900}"
+AMD64_TIMEOUT="${P7_AMD64_TIMEOUT:-1800}"
 
 mkdir -p "$OUT"
 OUT=$(CDPATH= cd -- "$OUT" && pwd -P)
@@ -391,6 +396,7 @@ stage_guest_script() {
     mkdir -p "$sysroot/usr/local/bin" "$sysroot/etc" "$sysroot/tmp"
     printf 'eden\n' > "$sysroot/etc/eden-login-user"
     printf 'eden:$pbkdf2-sha512$100000$6f1d7f0a9c2b4e51a3d8c6b2e9f40a17$71eec8726646192572984f52f36a9b28a6865bbb7ef4ba10ea9ba320059eaf4a:501:20::0:0:Eden User:/var/root:/bin/zsh\n' > "$sysroot/etc/eden-passwd"
+    printf 'tester:!:502:20::0:0:Second User:/Users/tester:/bin/sh\n' >> "$sysroot/etc/eden-passwd"
     # Stage /tmp/eden-force-login ONLY during image creation (cleaned right after mkimage.sh)
     touch "$sysroot/tmp/eden-force-login"
     TEMP_FORCE_LOGIN="$sysroot/tmp/eden-force-login"
@@ -422,7 +428,7 @@ echo "INITIAL-STATUS: \$ST"
 # #152: PBKDF2-SHA512 hash ships in the image and rejects extra chars
 # ------------------------------------------------------------------
 EXTRA_OK=0
-if grep -q '^eden:\$pbkdf2-sha512\$' /etc/master.passwd && \
+if grep -q '^eden:[$]pbkdf2-sha512' /etc/master.passwd && \
    printf 'edenpass\n' | /usr/libexec/eden-auth eden >/dev/null 2>&1 && \
    ! printf 'edenpasszzz\n' | /usr/libexec/eden-auth eden >/dev/null 2>&1; then
     EXTRA_OK=1
@@ -520,6 +526,75 @@ if [ "\$C1_OK" -eq 1 ]; then
     echo "P7T10-CHECK-LOGIN_CYCLE_1=PASS dock=\$DOCK1_PID sui=\$SUI1_PID user_app=\$USER_APP_PID"
 else
     echo "P7T10-CHECK-LOGIN_CYCLE_1=FAIL dock=\${DOCK1_PID:-none} sui=\${SUI1_PID:-none} user_app=\${USER_APP_PID:-none}"
+fi
+
+# ------------------------------------------------------------------
+# b2. #166 control socket peer credentials (getpeereid)
+#     The logged-in desktop uid may control the session; root always may.
+#     A second user (uid 502) and a process with no login session (uid
+#     65534) must be rejected for LOCK, LOGOUT, RESTART and SHUTDOWN
+#     without changing the session state.
+# ------------------------------------------------------------------
+run_denied_cmd() {
+    D_UID="\$1"
+    D_LABEL="\$2"
+    D_CMD="\$3"
+    D_REP=\$(\$PROBE --as-uid "\$D_UID" --cmd "\$D_CMD" 2>&1 || true)
+    D_ST=\$(\$PROBE --cmd STATUS 2>/dev/null || true)
+    echo "AUTH-DENIED label=\$D_LABEL uid=\$D_UID cmd=\$D_CMD reply=\$D_REP status=\$D_ST"
+    if echo "\$D_REP" | grep -q "ERR unauthorized" && \
+       echo "\$D_ST" | grep -q "state=SESSION" && \
+       echo "\$D_ST" | grep -q "cycle=1"; then
+        echo "P7T10-CHECK-CONTROL_AUTH_\${D_LABEL}_\${D_CMD}=PASS"
+    else
+        echo "P7T10-CHECK-CONTROL_AUTH_\${D_LABEL}_\${D_CMD}=FAIL"
+    fi
+}
+if [ "\$C1_OK" -eq 1 ]; then
+    for _auth_cmd in LOCK LOGOUT RESTART SHUTDOWN; do
+        run_denied_cmd 502 UID502 "\$_auth_cmd"
+        run_denied_cmd 65534 NOSESSION "\$_auth_cmd"
+    done
+else
+    for _auth_label in UID502 NOSESSION; do
+        for _auth_cmd in LOCK LOGOUT RESTART SHUTDOWN; do
+            echo "P7T10-CHECK-CONTROL_AUTH_\${_auth_label}_\${_auth_cmd}=FAIL"
+        done
+    done
+fi
+
+# The logged-in desktop user (uid 501) is allowed; root is covered by the
+# existing LOCK / LOGOUT / SHUTDOWN flows below.
+U501_OK=0
+if [ "\$C1_OK" -eq 1 ]; then
+    U501_L=\$(\$PROBE --as-uid 501 --cmd LOCK 2>&1 || true)
+    echo "U501-LOCK-REPLY: \$U501_L"
+    i=0
+    while [ \$i -lt 100 ]; do
+        ST=\$(\$PROBE --cmd STATUS 2>/dev/null || true)
+        echo "\$ST" | grep -q "state=LOCKED" && break
+        sleep 0.1 2>/dev/null || sleep 1
+        i=\$((i + 1))
+    done
+    U501_U=\$(\$PROBE --as-uid 501 --cmd "UNLOCK edenpass" 2>&1 || true)
+    echo "U501-UNLOCK-REPLY: \$U501_U"
+    i=0
+    while [ \$i -lt 100 ]; do
+        ST=\$(\$PROBE --as-uid 501 --cmd STATUS 2>/dev/null || true)
+        echo "\$ST" | grep -q "state=SESSION" && break
+        sleep 0.1 2>/dev/null || sleep 1
+        i=\$((i + 1))
+    done
+    if echo "\$U501_L" | grep -q "OK locked" && \
+       echo "\$U501_U" | grep -q "OK authenticated" && \
+       echo "\$ST" | grep -q "state=SESSION"; then
+        U501_OK=1
+    fi
+fi
+if [ "\$U501_OK" -eq 1 ]; then
+    echo "P7T10-CHECK-CONTROL_AUTH_UID501_ALLOWED=PASS"
+else
+    echo "P7T10-CHECK-CONTROL_AUTH_UID501_ALLOWED=FAIL"
 fi
 
 # ------------------------------------------------------------------
@@ -667,7 +742,7 @@ if [ "\$C1_OK" -eq 1 ]; then
     OREP=\$(\$PROBE --cmd LOGOUT 2>&1 || true)
     echo "LOGOUT-REPLY: \$OREP"
     i=0
-    while [ \$i -lt 100 ]; do
+    while [ \$i -lt 600 ]; do
         ST=\$(\$PROBE --cmd STATUS 2>/dev/null || true)
         if echo "\$ST" | grep -q "state=LOGIN"; then break; fi
         sleep 0.05 2>/dev/null || sleep 1
@@ -749,7 +824,7 @@ else
 fi
 
 # ------------------------------------------------------------------
-# g. ReportCrash corpse check + CLEAN_SHUTDOWN via loginwindow socket
+# g. ReportCrash corpse check
 # ------------------------------------------------------------------
 CORPSES=\$(find /Library/Logs/DiagnosticReports /tmp -maxdepth 2 -name "*.crash" -o -name "*.ips" 2>/dev/null || true)
 if [ -n "\$CORPSES" ]; then
@@ -759,9 +834,83 @@ else
 fi
 echo "P7T10-PROBE-DONE"
 
-\$PROBE --cmd SHUTDOWN || true
+# ------------------------------------------------------------------
+# h. #166 RESTART: the logged-in desktop user requests a restart. QEMU
+#    must reset and boot back to the login screen, where the host script
+#    runs HB-P7-restart-postcheck.sh (login check + clean shutdown).
+# ------------------------------------------------------------------
+echo "P7T10-RESTART-REQUESTED"
+RREP=\$(\$PROBE --as-uid 501 --cmd RESTART 2>&1 || true)
+echo "RESTART-REPLY: \$RREP"
+if echo "\$RREP" | grep -q "OK restarting"; then
+    echo "P7T10-CHECK-RESTART_REQUEST_UID501=PASS"
+else
+    echo "P7T10-CHECK-RESTART_REQUEST_UID501=FAIL"
+fi
+# The machine resets underneath this shell while we wait.
+i=0
+while [ \$i -lt 120 ]; do
+    sleep 0.25 2>/dev/null || sleep 1
+    i=\$((i + 1))
+done
 EOF
     chmod 0755 "$sysroot/usr/local/bin/HB-P7-login-logout-lifecycle-guest.sh"
+
+    cat > "$sysroot/usr/local/bin/HB-P7-restart-postcheck.sh" <<'POSTCHECK_EOF'
+#!/bin/sh
+set -u
+PROBE=/usr/local/bin/HB-P7-login-logout-lifecycle-probe
+
+echo "=== P7-T10 Post-Reboot Check ==="
+i=0
+ST=""
+while [ $i -lt 240 ]; do
+    if [ -S /var/run/eden-loginwindow.sock ] && [ -f /tmp/loginwindow.ui ]; then
+        ST=$($PROBE --cmd STATUS 2>/dev/null || true)
+        echo "$ST" | grep -q "state=LOGIN" && break
+    fi
+    sleep 0.5 2>/dev/null || sleep 1
+    i=$((i + 1))
+done
+echo "POST-REBOOT-STATUS: $ST"
+if echo "$ST" | grep -q "state=LOGIN" && [ -f /tmp/loginwindow.ui ] && [ ! -f /tmp/loginwindow.ready ]; then
+    echo "P7T10-CHECK-RESTART_RETURNS_TO_LOGIN=PASS"
+else
+    echo "P7T10-CHECK-RESTART_RETURNS_TO_LOGIN=FAIL"
+fi
+
+GOOD=$($PROBE --cmd "AUTH edenpass" 2>&1 || true)
+echo "POST-REBOOT-LOGIN-REPLY: $GOOD"
+i=0
+ST2=""
+while [ $i -lt 120 ]; do
+    ST2=$($PROBE --cmd STATUS 2>/dev/null || true)
+    if echo "$ST2" | grep -q "state=SESSION" && echo "$ST2" | grep -q "cycle=1" && \
+       [ -f /tmp/loginwindow.ready ] && ! echo "$ST2" | grep -q "dock_pid=-1" && \
+       ! echo "$ST2" | grep -q "sui_pid=-1"; then
+        break
+    fi
+    sleep 0.25 2>/dev/null || sleep 1
+    i=$((i + 1))
+done
+echo "POST-REBOOT-SESSION-STATUS: $ST2"
+if echo "$GOOD" | grep -q "OK authenticated" && \
+   echo "$ST2" | grep -q "state=SESSION" && echo "$ST2" | grep -q "cycle=1"; then
+    echo "P7T10-CHECK-RESTART_SESSION_RECOVERS=PASS"
+else
+    echo "P7T10-CHECK-RESTART_SESSION_RECOVERS=FAIL"
+fi
+
+CORPSES=$(find /Library/Logs/DiagnosticReports /tmp -maxdepth 2 -name "*.crash" -o -name "*.ips" 2>/dev/null || true)
+if [ -n "$CORPSES" ]; then
+    echo "P7T10-REPORTCRASH-CORPSES=$CORPSES"
+else
+    echo "P7T10-REPORTCRASH-CORPSES=0"
+fi
+echo "P7T10-POST-REBOOT-DONE"
+$PROBE --cmd SHUTDOWN || true
+POSTCHECK_EOF
+    chmod 0755 "$sysroot/usr/local/bin/HB-P7-restart-postcheck.sh"
 }
 
 run_qemu_session() {
@@ -816,33 +965,39 @@ def wait_for(pat, start=0):
             return m.end() if m else -2
     return -1
 
+def enter_root(pos):
+    time.sleep(0.5)
+    send_paced("root\n")
+    t_end = min(deadline, time.time() + 45.0)
+    ok = False
+    while time.time() < t_end:
+        pump(0.1)
+        tail = bytes(buf[pos:])
+        if b"Password:" in tail:
+            send_paced("\n")
+            pos = len(buf)
+        if re.search(rb"(# |\$ |root@|#\x1b\[27m)", tail):
+            ok = True
+            break
+    if not ok:
+        send_paced("echo P7T10-SHELL-$((6*7))\n")
+        if wait_for(rb"P7T10-SHELL-42", pos) < 0:
+            return -1
+    return len(buf)
+
+def login_root(start):
+    pos = wait_for(rb"login:", start)
+    if pos < 0:
+        return -1
+    return enter_root(pos)
+
 rc = 0
 try:
-    pos = wait_for(rb"login:")
-    if pos < 0:
-        print(f"SERIAL-FAIL: no login prompt (rc={pos})", flush=True)
+    shell_pos = login_root(0)
+    if shell_pos < 0:
+        print("SERIAL-FAIL: no root shell on first boot", flush=True)
         rc = 1
     else:
-        time.sleep(0.5)
-        send_paced("root\n")
-        t_end = min(deadline, time.time() + 45.0)
-        ok = False
-        while time.time() < t_end:
-            pump(0.1)
-            tail = bytes(buf[pos:])
-            if b"Password:" in tail:
-                send_paced("\n")
-                pos = len(buf)
-            if re.search(rb"(# |\$ |root@|#\x1b\[27m)", tail):
-                ok = True
-                break
-        if not ok:
-            send_paced("echo P7T10-SHELL-$((6*7))\n")
-            if wait_for(rb"P7T10-SHELL-42", pos) < 0:
-                print("SERIAL-FAIL: shell did not respond", flush=True)
-                rc = 1
-
-    if rc == 0:
         time.sleep(0.4)
         cmd_start = len(buf)
         send_paced(cmd + "\n")
@@ -851,32 +1006,53 @@ try:
             print(f"SERIAL-FAIL: marker {marker!r} not seen (rc={pos})", flush=True)
             rc = 1
         else:
-            print(f"SERIAL-OK: saw {marker}; waiting for clean QEMU shutdown...", flush=True)
-            exit_deadline = min(deadline, time.time() + 60.0)
-            halted_at = None
-            while time.time() < exit_deadline:
-                pump(0.1)
-                if proc.poll() is not None:
-                    break
-                if halted_at is None:
-                    tail = bytes(buf[cmd_start:])
-                    if b"CPU halted" in tail and b"PMRD: PowerOff total" in tail:
-                        halted_at = time.time()
-                elif time.time() - halted_at >= 3.0:
-                    print("SHUTDOWN-OK: kernel cleanly unmounted HFS+, halted CPU & completed PMRD PowerOff (arm64 PSCI SYSTEM_OFF not wired); stopping halted VM", flush=True)
-                    proc.terminate()
-                    try:
-                        proc.wait(timeout=5)
-                    except subprocess.TimeoutExpired:
-                        proc.kill()
-                        proc.wait()
-                    break
-            pump(0.1)
-            if proc.poll() is None:
-                print("SHUTDOWN-FAIL: QEMU hung and did not exit cleanly within 60s", flush=True)
+            print(f"SERIAL-OK: saw {marker}; waiting for RESTART to reboot to login screen...", flush=True)
+            reboot_login = wait_for(rb"login:", pos)
+            if reboot_login < 0:
+                print("SERIAL-FAIL: no second login prompt after RESTART", flush=True)
                 rc = 1
-            elif halted_at is None:
-                print(f"SHUTDOWN-OK: QEMU exited cleanly on its own (rc={proc.returncode})", flush=True)
+            else:
+                print("REBOOT-OK: second boot reached login prompt after RESTART", flush=True)
+                shell2 = enter_root(reboot_login)
+                if shell2 < 0:
+                    print("SERIAL-FAIL: no root shell after reboot", flush=True)
+                    rc = 1
+                else:
+                    time.sleep(0.4)
+                    post_cmd = "/bin/sh /usr/local/bin/HB-P7-restart-postcheck.sh"
+                    post_start = len(buf)
+                    send_paced(post_cmd + "\n")
+                    post_pos = wait_for(rb"P7T10-POST-REBOOT-DONE", post_start)
+                    if post_pos < 0:
+                        print("SERIAL-FAIL: post-reboot check marker not seen", flush=True)
+                        rc = 1
+                    else:
+                        print("SERIAL-OK: post-reboot login-screen check done; waiting for clean QEMU shutdown...", flush=True)
+                        exit_deadline = min(deadline, time.time() + 60.0)
+                        halted_at = None
+                        while time.time() < exit_deadline:
+                            pump(0.1)
+                            if proc.poll() is not None:
+                                break
+                            if halted_at is None:
+                                tail = bytes(buf[post_start:])
+                                if b"CPU halted" in tail and b"PMRD: PowerOff total" in tail:
+                                    halted_at = time.time()
+                            elif time.time() - halted_at >= 3.0:
+                                print("SHUTDOWN-OK: kernel cleanly unmounted HFS+, halted CPU & completed PMRD PowerOff; stopping halted VM", flush=True)
+                                proc.terminate()
+                                try:
+                                    proc.wait(timeout=5)
+                                except subprocess.TimeoutExpired:
+                                    proc.kill()
+                                    proc.wait()
+                                break
+                        pump(0.1)
+                        if proc.poll() is None:
+                            print("SHUTDOWN-FAIL: QEMU hung and did not exit cleanly within 60s", flush=True)
+                            rc = 1
+                        elif halted_at is None:
+                            print(f"SHUTDOWN-OK: QEMU exited cleanly on its own (rc={proc.returncode})", flush=True)
 finally:
     if proc.poll() is None:
         proc.kill()
@@ -917,22 +1093,32 @@ run_arch() {
     local esp_img="${img%.img}.esp.img"
     local hfs_img="${img%.img}.hfs.img"
     if [ "$arch_tag" = "arm64" ]; then
-        qargs=(qemu-system-aarch64 -M virt,gic-version=3,highmem=on -accel hvf -cpu host
-            -m 2G -smp "$SMP" -bios "$FW_ARM64"
+        # PSCI SYSTEM_RESET is verified end-to-end here. QEMU 11.1.3's HVF
+        # backend hangs in EDK2 after a virt machine reset (even from the host
+        # QMP system_reset command), while TCG completes the firmware reboot
+        # and remounts the root cleanly. Set P7_ARM64_ACCEL=hvf to force HVF.
+        local arm64_accel="${P7_ARM64_ACCEL:-tcg}"
+        local -a arm64_cpu=(-accel tcg,thread=multi -cpu max)
+        if [ "$arm64_accel" = "hvf" ]; then
+            arm64_cpu=(-accel hvf -cpu host)
+        fi
+        qargs=(qemu-system-aarch64 -M virt,gic-version=3,highmem=on "${arm64_cpu[@]}"
+            -m 3G -smp "$SMP" -bios "$FW_ARM64"
             -drive "if=none,id=esp,format=raw,file=$esp_img,file.locking=off"
             -device virtio-blk-device,drive=esp
             -device ahci,id=ahci0
             -drive "if=none,id=root,format=raw,file=$hfs_img,file.locking=off"
             -device ide-hd,drive=root,bus=ahci0.0
-            -device ramfb
-            -device virtio-rng-device -display none -serial stdio -monitor none -no-reboot)
+            -device virtio-gpu-pci,xres=1280,yres=800
+            -device virtio-rng-device -display none -serial stdio -monitor none)
         timeout_s="$ARM64_TIMEOUT"
     else
-        qargs=(qemu-system-x86_64 -M q35 -cpu Penryn -smp "$SMP" -m 2G -accel tcg
+        # x86_64 boots the single two-partition disk image: the loader only
+        # accepts a root partition on the same disk as the ESP it booted.
+        qargs=(qemu-system-x86_64 -M q35 -cpu Penryn -smp "$SMP" -m 4G -accel tcg
             -drive "if=pflash,format=raw,readonly=on,file=$FW_AMD64"
-            -drive "file=$esp_img,format=raw,file.locking=off"
-            -drive "file=$hfs_img,format=raw,file.locking=off"
-            -device virtio-rng-pci -display none -serial stdio -monitor none -no-reboot)
+            -drive "file=$img,format=raw,file.locking=off"
+            -device virtio-rng-pci -display none -serial stdio -monitor none)
         timeout_s="$AMD64_TIMEOUT"
     fi
 
@@ -947,7 +1133,7 @@ run_arch() {
     local boot_rc=0
     run_qemu_session "$ser" "$qlog" \
         "/bin/sh /usr/local/bin/HB-P7-login-logout-lifecycle-guest.sh" \
-        "P7T10-PROBE-DONE" "$timeout_s" "${qargs[@]}" || boot_rc=$?
+        "P7T10-RESTART-REQUESTED" "$timeout_s" "${qargs[@]}" || boot_rc=$?
 
     if [ "$arch_tag" = "amd64" ] && [ "$CREATED_X86_ALLOW" -eq 1 ]; then
         rm -f "$FLEET_X86_ALLOW" 2>/dev/null || true
@@ -963,7 +1149,15 @@ run_arch() {
         printf "  PASS  [%s] Zero kernel panics\n" "$arch_tag"
     fi
 
-    for chk in AUTH_EXTRA_CHARS_REJECTED AUTH_BAD_PASSWORD_REJECTED LOGIN_CYCLE_1 LOCK_AND_UNLOCK LOCK_SHIELDS_SYSTEMUISERVER NOTIFY_LOCK_AND_UNLOCK LOGOUT_ZERO_ZOMBIES LOGIN_CYCLE_2 HIDPI_RENDER_AND_STATUS_REDRAW; do
+    for chk in AUTH_EXTRA_CHARS_REJECTED AUTH_BAD_PASSWORD_REJECTED LOGIN_CYCLE_1 \
+               CONTROL_AUTH_UID502_LOCK CONTROL_AUTH_UID502_LOGOUT \
+               CONTROL_AUTH_UID502_RESTART CONTROL_AUTH_UID502_SHUTDOWN \
+               CONTROL_AUTH_NOSESSION_LOCK CONTROL_AUTH_NOSESSION_LOGOUT \
+               CONTROL_AUTH_NOSESSION_RESTART CONTROL_AUTH_NOSESSION_SHUTDOWN \
+               CONTROL_AUTH_UID501_ALLOWED \
+               LOCK_AND_UNLOCK LOCK_SHIELDS_SYSTEMUISERVER NOTIFY_LOCK_AND_UNLOCK \
+               LOGOUT_ZERO_ZOMBIES LOGIN_CYCLE_2 HIDPI_RENDER_AND_STATUS_REDRAW \
+               RESTART_REQUEST_UID501 RESTART_RETURNS_TO_LOGIN RESTART_SESSION_RECOVERS; do
         local line
         line=$(grep -a "P7T10-CHECK-${chk}=" "$ser" 2>/dev/null | tail -n 1 | tr -d '\r' || true)
         if echo "$line" | grep -q "=PASS"; then

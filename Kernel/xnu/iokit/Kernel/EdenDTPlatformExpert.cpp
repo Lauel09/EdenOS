@@ -28,6 +28,8 @@ extern "C" {
 extern boolean_t pe_psci_present(void);
 extern int32_t pe_psci_cpu_on(uint32_t cpu_affinity, vm_offset_t entry_phys,
     vm_offset_t context);
+extern int32_t pe_psci_system_off(void);
+extern int32_t pe_psci_system_reset(void);
 extern boolean_t gGicPresent;
 extern uint32_t pe_gicv3_sgi_count(unsigned int log_id);
 extern uint32_t pe_gicv3_timer_count(unsigned int log_id);
@@ -317,6 +319,27 @@ EdenDTPlatformExpert::setGMTTimeOfDay(long secs)
 	 * PESetUTCTimeOfDay (clock.c:818) stays coherent with later reads. */
 	gRavynTimeAdjust = (int64_t)secs -
 	    (int64_t)(boot + ravyn_uptime_seconds());
+}
+
+/* Power control: QEMU virt firmware exposes system reset / power off
+ * through PSCI (the same /psci conduit startSMPs uses for CPU_ON). The
+ * inherited haltRestart path only calls PE_halt_restart, which on arm64
+ * is never set, so Restart spun in halt_all_cpus until the 30s
+ * "Halt/Restart Timed Out" panic and Shut Down left the VM halted. */
+int
+EdenDTPlatformExpert::haltRestart(unsigned int type)
+{
+	if (type == kPEPanicSync) {
+		return 0;
+	}
+	if (type == kPERestartCPU) {
+		IOLog("EdenDTPlatformExpert: PSCI SYSTEM_RESET\n");
+		(void)pe_psci_system_reset();
+	} else if (type == kPEHaltCPU || type == kPEUPSDelayHaltCPU) {
+		IOLog("EdenDTPlatformExpert: PSCI SYSTEM_OFF\n");
+		(void)pe_psci_system_off();
+	}
+	return super::haltRestart(type);
 }
 
 /* processor_start has no header declaration in kern/ (IOCPU.cpp

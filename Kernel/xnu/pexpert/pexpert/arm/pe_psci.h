@@ -22,4 +22,9 @@ uint32_t pe_psci_version(void);
 int32_t pe_psci_cpu_on(uint32_t cpu_affinity, vm_offset_t entry_phys,
     vm_offset_t context);
 
+/* PSCI_SYSTEM_OFF / PSCI_SYSTEM_RESET: return the PSCI return code (0 =
+ * SUCCESS; they do not return on success). -1 when no /psci node. */
+int32_t pe_psci_system_off(void);
+int32_t pe_psci_system_reset(void);
+
 #endif /* ! _PEXPERT_ARM_PE_PSCI_H */

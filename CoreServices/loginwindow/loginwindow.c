@@ -356,6 +356,20 @@ static void lw_cmd_complete(lw_cmd_req_t *req, const char *reply) {
     pthread_mutex_unlock(&g_cmd_mu);
 }
 
+static int lw_ctrl_peer_authorized(uid_t peer_uid) {
+    /* Root may always control the session daemon. A non-root caller is only
+     * allowed while its uid owns an active desktop session (including the lock
+     * screen); there is no session at the login screen, so a process with no
+     * login session cannot issue control commands. */
+    if (peer_uid == 0)
+        return 1;
+    pthread_mutex_lock(&g_state_mu);
+    lw_state_t st = g_state;
+    uid_t session_uid = g_cur_uid;
+    pthread_mutex_unlock(&g_state_mu);
+    return ((st == LW_STATE_SESSION || st == LW_STATE_LOCKED) && peer_uid == session_uid);
+}
+
 static void *lw_ctrl_server_thread(void *arg) {
     (void)arg;
     while (!g_stop && g_ctrl_listen_fd >= 0) {
@@ -372,6 +386,14 @@ static void *lw_ctrl_server_thread(void *arg) {
         setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
         setsockopt(cfd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 
+        uid_t peer_uid = (uid_t)-1;
+        gid_t peer_gid = (gid_t)-1;
+        if (getpeereid(cfd, &peer_uid, &peer_gid) != 0) {
+            fprintf(stderr, "LOGINWINDOW: control socket getpeereid failed errno=%d\n", errno);
+            close(cfd);
+            continue;
+        }
+
         char buf[256];
         ssize_t n = read(cfd, buf, sizeof(buf) - 1);
         if (n <= 0) {
@@ -384,7 +406,11 @@ static void *lw_ctrl_server_thread(void *arg) {
             *nl = '\0';
 
         char reply[256];
-        if (strcmp(buf, "STATUS") == 0) {
+        if (!lw_ctrl_peer_authorized(peer_uid)) {
+            fprintf(stderr, "LOGINWINDOW: control command denied for uid=%u gid=%u\n",
+                    (unsigned)peer_uid, (unsigned)peer_gid);
+            snprintf(reply, sizeof(reply), "ERR unauthorized\n");
+        } else if (strcmp(buf, "STATUS") == 0) {
             pthread_mutex_lock(&g_state_mu);
             snprintf(reply, sizeof(reply),
                      "OK state=%s user=%s uid=%u cycle=%u locked=%d auth_failures=%u logout_ms=%ld "
@@ -2133,14 +2159,14 @@ static void lw_trigger_power(int is_reboot) {
     fprintf(stderr, "LOGINWINDOW: triggering %s\n", bin);
     LW_LOG_INFO("triggering %s", bin);
     /* Flush dirty buffers and let the control-socket client exit cleanly before halt.
-     * Pass -q after syncing so XNU completes PMRD PowerOff / CPU halt cleanly without
-     * tripping the arm64 sd_kill_all _vm_page_deactivate_internal panic when
-     * CoreGraphics/CoreText/CoreUI frameworks are mapped in SkyLightServer/loginwindow. */
+     * Do not pass -q: /sbin/reboot and /sbin/poweroff must terminate user processes,
+     * sync and unmount HFS+ before reboot(2), or the next boot sees a dirty root
+     * and cannot mount it. */
     sync();
     usleep(500000);
     sync();
 
-    char *argv[] = {(char *)bin, (char *)"-q", NULL};
+    char *argv[] = {(char *)bin, NULL};
     char *envp[] = {"PATH=/usr/sbin:/sbin:/usr/bin:/bin", NULL};
     pid_t pid = -1;
     int rc = posix_spawn(&pid, bin, NULL, NULL, argv, envp);
@@ -2360,8 +2386,6 @@ int main(int argc, char **argv) {
                         uinfo.uid, dock_pid, sui_pid, pending_targets,
                         (int)(sizeof(pending_targets) / sizeof(pending_targets[0])));
                     pending_deadline_ms = lw_now_ms() + 60000;
-                    for (int i = 0; i < pending_target_count; i++)
-                        (void)kill(pending_targets[i], SIGTERM);
                     fprintf(stderr,
                             "LOGINWINDOW: %s requested; asking %d running app(s) to quit\n",
                             want == LW_ACTION_RESTART
@@ -2373,7 +2397,15 @@ int main(int argc, char **argv) {
                                     ? "restart"
                                     : (want == LW_ACTION_SHUTDOWN ? "shut down" : "log out"),
                                 pending_target_count);
+                    /* Reply before signaling user apps: the caller may itself be
+                     * a uid process, and must be able to read its reply and exit
+                     * before the quit sweep reaches it. */
                     lw_cmd_complete(req, ok_reply);
+                    if (pending_target_count > 0) {
+                        usleep(100000);
+                        for (int i = 0; i < pending_target_count; i++)
+                            (void)kill(pending_targets[i], SIGTERM);
+                    }
                     if (pending_target_count == 0) {
                         session_exit_action = pending_exit_action;
                         pending_exit_action = LW_ACTION_NONE;
