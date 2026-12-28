@@ -721,9 +721,19 @@ final class EdenMenuActionTarget: NSObject {
 }
 
 final class EdenClosureButton: NSButton {
-    var onClick: (() -> Void)?
+    var onClick: (() -> Void)? {
+        didSet {
+            if onClick != nil {
+                target = self
+                action = #selector(invokeOnClick(_:))
+            } else {
+                target = nil
+                action = nil
+            }
+        }
+    }
 
-    override func performClick(_ sender: Any?) {
+    @objc private func invokeOnClick(_ sender: Any?) {
         _ = sender
         onClick?()
     }
