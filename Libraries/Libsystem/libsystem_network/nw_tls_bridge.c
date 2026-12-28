@@ -22,6 +22,7 @@
 #include <openssl/rand.h>
 #include <openssl/param_build.h>
 #include <openssl/core_names.h>
+#include <Block.h>
 
 /* Mirror of Frameworks/Security/eden/SecEdenB73Protocol.c struct sec_protocol_options
  * (verified by magic == 0x4237334Fu) so we can read alpn & peer_auth_required safely
@@ -467,11 +468,82 @@ static void _populate_sec_metadata(nw_tls_session_t *sess, void *certs) {
     _populate_sec_metadata_ssl(sess->ssl, sess->hostname, certs, &sess->sec_meta);
 }
 
-int _nw_tls_verify_peer_ssl(void *ssl_void, bool is_server, const char *hostname,
+#ifndef NW_TLS_VERIFY_TIMEOUT_NS
+#define NW_TLS_VERIFY_TIMEOUT_NS (15LL * NSEC_PER_SEC)
+#endif
+
+typedef struct nw_verify_state {
+    atomic_int refs;
+    pthread_mutex_t lock;
+    bool decided;
+    bool pending;
+    bool accepted;
+    int32_t osstatus;
+    dispatch_queue_t callback_queue;
+    nw_tls_verify_result_t completion;
+    void *wrapped_trust;
+    sec_protocol_metadata_t sec_meta;
+} nw_verify_state_t;
+
+static void _verify_state_retain(nw_verify_state_t *st) {
+    atomic_fetch_add_explicit(&st->refs, 1, memory_order_relaxed);
+}
+
+static void _verify_state_release(nw_verify_state_t *st) {
+    if (!st) return;
+    if (atomic_fetch_sub_explicit(&st->refs, 1, memory_order_acq_rel) != 1) return;
+    if (st->completion) Block_release(st->completion);
+    if (st->callback_queue) dispatch_release(st->callback_queue);
+    if (st->wrapped_trust && g_api.sec_release) g_api.sec_release(st->wrapped_trust);
+    if (st->sec_meta) _nw_tls_release_sec_metadata(st->sec_meta);
+    pthread_mutex_destroy(&st->lock);
+    free(st);
+}
+
+static void _verify_state_resolve(nw_verify_state_t *st, bool accepted, int32_t osstatus) {
+    pthread_mutex_lock(&st->lock);
+    if (st->decided) {
+        pthread_mutex_unlock(&st->lock);
+        return;
+    }
+    st->decided = true;
+    st->accepted = accepted;
+    st->osstatus = accepted ? 0 : (osstatus ? osstatus : -67843);
+    bool notify = st->pending;
+    nw_tls_verify_result_t cb = NULL;
+    dispatch_queue_t q = NULL;
+    if (notify) {
+        cb = st->completion;
+        st->completion = NULL;
+        q = st->callback_queue;
+        st->callback_queue = NULL;
+    }
+    int32_t code = st->osstatus;
+    pthread_mutex_unlock(&st->lock);
+    if (!notify) return;
+    if (cb) {
+        if (q) {
+            dispatch_async(q, ^{
+                cb(accepted, code);
+                Block_release(cb);
+                dispatch_release(q);
+            });
+        } else {
+            cb(accepted, code);
+            Block_release(cb);
+        }
+    } else if (q) {
+        dispatch_release(q);
+    }
+}
+
+int _nw_tls_verify_peer_begin(void *ssl_void, bool is_server, const char *hostname,
     sec_protocol_options_t sec_opts, dispatch_queue_t callback_queue,
-    sec_protocol_metadata_t *out_meta, int32_t *out_osstatus) {
-    SSL *ssl = (SSL *)ssl_void;
+    sec_protocol_metadata_t *out_meta, int32_t *out_osstatus, bool *out_accepted,
+    nw_tls_verify_result_t completion) {
+    if (out_accepted) *out_accepted = false;
     if (out_osstatus) *out_osstatus = 0;
+    SSL *ssl = (SSL *)ssl_void;
     if (!ssl) {
         if (out_osstatus) *out_osstatus = -9800;
         return -1;
@@ -530,32 +602,74 @@ int _nw_tls_verify_peer_ssl(void *ssl_void, bool is_server, const char *hostname
         typedef void (^v_block_t)(sec_protocol_metadata_t, void *, v_complete_t);
         v_block_t vb = (v_block_t)info.verify_block;
         void *wrapped_trust = g_api.sec_trust_create(trust);
-        dispatch_semaphore_t sem = dispatch_semaphore_create(0);
-        __block bool accepted = false;
-        dispatch_retain(sem);
-        v_complete_t done = ^(bool ok) {
-            accepted = ok;
-            dispatch_semaphore_signal(sem);
-        };
-        /* Never wait on a block queued behind the current serial callback queue. */
-        if (info.verify_queue && info.verify_queue != callback_queue) {
-            dispatch_async(info.verify_queue, ^{
-                vb(sec_meta, wrapped_trust, done);
-                dispatch_release(sem);
-            });
-            dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 15LL * NSEC_PER_SEC));
-        } else {
-            vb(sec_meta, wrapped_trust, done);
-            dispatch_release(sem);
-        }
-        dispatch_release(sem);
-        if (wrapped_trust && g_api.sec_release) g_api.sec_release(wrapped_trust);
         g_api.CFRelease(trust);
-        if (!accepted) {
-            if (out_osstatus) *out_osstatus = -67843;
+        trust = NULL;
+        if (!wrapped_trust) {
+            if (out_osstatus) *out_osstatus = -9800;
             return -1;
         }
-        return 0;
+        nw_verify_state_t *state = calloc(1, sizeof(*state));
+        if (!state) {
+            if (g_api.sec_release) g_api.sec_release(wrapped_trust);
+            if (out_osstatus) *out_osstatus = -9800;
+            return -1;
+        }
+        pthread_mutex_init(&state->lock, NULL);
+        atomic_init(&state->refs, 1);
+        if (callback_queue) {
+            dispatch_retain(callback_queue);
+            state->callback_queue = callback_queue;
+        }
+        if (completion) state->completion = Block_copy(completion);
+        state->wrapped_trust = wrapped_trust;
+        if (sec_meta) state->sec_meta = _nw_tls_retain_sec_metadata(sec_meta);
+
+        /* The completion block keeps the state alive until complete() is called,
+         * even if the handshake times out first. */
+        _verify_state_retain(state);
+        v_complete_t done = Block_copy(^(bool ok) {
+            _verify_state_resolve(state, ok, -67843);
+            _verify_state_release(state);
+        });
+
+        /* Never block the connection's own callback queue. */
+        if (info.verify_queue && info.verify_queue != callback_queue) {
+            dispatch_queue_t vq = info.verify_queue;
+            dispatch_retain(vq);
+            v_block_t vb_keep = (v_block_t)Block_copy(info.verify_block);
+            dispatch_async(vq, ^{
+                vb_keep(sec_meta, wrapped_trust, done);
+                Block_release(vb_keep);
+                Block_release(done);
+                dispatch_release(vq);
+            });
+        } else {
+            vb(sec_meta, wrapped_trust, done);
+            Block_release(done);
+        }
+
+        pthread_mutex_lock(&state->lock);
+        bool decided = state->decided;
+        bool accepted = state->accepted;
+        int32_t status = state->osstatus;
+        if (!decided) state->pending = true;
+        pthread_mutex_unlock(&state->lock);
+
+        if (!decided) {
+            _verify_state_retain(state);
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NW_TLS_VERIFY_TIMEOUT_NS),
+                           dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+                               _verify_state_resolve(state, false, -67843);
+                               _verify_state_release(state);
+                           });
+            _verify_state_release(state); /* owner */
+            if (out_osstatus) *out_osstatus = 0;
+            return 1;
+        }
+        _verify_state_release(state); /* owner */
+        if (out_accepted) *out_accepted = accepted;
+        if (out_osstatus) *out_osstatus = status;
+        return accepted ? 0 : -1;
     }
 
     /* Mandatory real X.509 SecTrustEvaluateWithError against /etc/ssl/cert.pem */
@@ -571,7 +685,35 @@ int _nw_tls_verify_peer_ssl(void *ssl_void, bool is_server, const char *hostname
         if (out_osstatus) *out_osstatus = code;
         return -1;
     }
+    if (out_accepted) *out_accepted = true;
     return 0;
+}
+
+int _nw_tls_verify_peer_ssl(void *ssl_void, bool is_server, const char *hostname,
+    sec_protocol_options_t sec_opts, dispatch_queue_t callback_queue,
+    sec_protocol_metadata_t *out_meta, int32_t *out_osstatus) {
+    dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+    __block bool late_accepted = false;
+    __block int32_t late_status = 0;
+    nw_tls_verify_result_t cb = ^(bool accepted, int32_t osstatus) {
+        late_accepted = accepted;
+        late_status = osstatus;
+        dispatch_semaphore_signal(sem);
+    };
+    bool accepted = false;
+    int r = _nw_tls_verify_peer_begin(ssl_void, is_server, hostname, sec_opts, callback_queue,
+                                      out_meta, out_osstatus, &accepted, cb);
+    if (r == 1) {
+        dispatch_semaphore_wait(sem, DISPATCH_TIME_FOREVER);
+        dispatch_release(sem);
+        if (!late_accepted) {
+            if (out_osstatus) *out_osstatus = late_status ? late_status : -67843;
+            return -1;
+        }
+        return 0;
+    }
+    dispatch_release(sem);
+    return (r == 0 && accepted) ? 0 : -1;
 }
 
 static int _verify_peer_with_sectrust(nw_tls_session_t *sess, int32_t *out_osstatus) {

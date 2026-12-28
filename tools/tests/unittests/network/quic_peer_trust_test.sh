@@ -33,6 +33,7 @@ fi
 
 # shellcheck disable=SC2046
 clang -std=gnu11 -fblocks -Wall -Wextra -Wno-unused-parameter \
+    -DNW_TLS_VERIFY_TIMEOUT_NS=300000000LL \
     -I"$ROOT" -I"$ROOT/Libraries/Libsystem/libsystem_network" \
     $(pkg-config --cflags libngtcp2_crypto_ossl openssl) \
     "$HERE/quic_peer_trust_test.c" \

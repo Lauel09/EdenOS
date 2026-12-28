@@ -400,6 +400,14 @@ typedef struct {
 void _nw_tls_extract_sec_opts(sec_protocol_options_t sec_opts, nw_sec_opts_info_t *out);
 int _nw_tls_configure_ssl_ctx_identity(void *ssl_ctx_void, const nw_sec_opts_info_t *info,
     const char *cert_pem_fallback, const char *key_pem_fallback);
+typedef void (^nw_tls_verify_result_t)(bool accepted, int32_t osstatus);
+/* Returns 0 when decided synchronously (*out_accepted valid), 1 when pending
+ * (completion is invoked later on callback_queue without blocking it), or -1
+ * on setup failure. */
+int _nw_tls_verify_peer_begin(void *ssl_void, bool is_server, const char *hostname,
+    sec_protocol_options_t sec_opts, dispatch_queue_t callback_queue,
+    sec_protocol_metadata_t *out_meta, int32_t *out_osstatus, bool *out_accepted,
+    nw_tls_verify_result_t completion);
 int _nw_tls_verify_peer_ssl(void *ssl_void, bool is_server, const char *hostname,
     sec_protocol_options_t sec_opts, dispatch_queue_t callback_queue,
     sec_protocol_metadata_t *out_meta, int32_t *out_osstatus);

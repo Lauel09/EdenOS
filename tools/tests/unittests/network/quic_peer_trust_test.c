@@ -56,8 +56,16 @@ static void set_nonblock(int fd) {
     fcntl(fd, F_SETFL, fl | O_NONBLOCK);
 }
 
-typedef enum { MODE_DEFAULT, MODE_REJECT, MODE_ACCEPT } verify_mode_t;
+typedef enum {
+    MODE_DEFAULT,
+    MODE_REJECT,
+    MODE_ACCEPT,
+    MODE_LATE_ACCEPT,
+    MODE_LATE_REJECT,
+    MODE_TIMEOUT_ANSWER,
+} verify_mode_t;
 static atomic_int g_block_calls;
+static atomic_int g_late_calls;
 static atomic_int g_cready, g_cfailed, g_sready;
 typedef void (^test_complete_t)(bool);
 typedef void (^test_verify_t)(sec_protocol_metadata_t, void *, test_complete_t);
@@ -99,12 +107,26 @@ static int run_handshake(const char *crt, const char *key, verify_mode_t mode, b
     so_cli->alpn = alpn_cli;
     so_cli->peer_auth_required = false;
     if (mode != MODE_DEFAULT) {
-        bool accept = (mode == MODE_ACCEPT);
+        bool accept =
+            (mode == MODE_ACCEPT || mode == MODE_LATE_ACCEPT || mode == MODE_TIMEOUT_ANSWER);
+        bool late =
+            (mode == MODE_LATE_ACCEPT || mode == MODE_LATE_REJECT || mode == MODE_TIMEOUT_ANSWER);
+        uint64_t delay_ns = (mode == MODE_TIMEOUT_ANSWER) ? 700000000ULL : 50000000ULL;
         test_verify_t vb = ^(sec_protocol_metadata_t meta, void *trust, test_complete_t complete) {
             (void)meta;
             (void)trust;
             atomic_fetch_add(&g_block_calls, 1);
-            complete(accept);
+            if (!late) {
+                complete(accept);
+                return;
+            }
+            test_complete_t copied = (test_complete_t)Block_copy(complete);
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)delay_ns),
+                           dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+                               copied(accept);
+                               atomic_fetch_add(&g_late_calls, 1);
+                               Block_release(copied);
+                           });
         };
         so_cli->verify_block = (void *)Block_copy(vb);
     }
@@ -207,6 +229,28 @@ int main(int argc, char **argv) {
         return 2;
     check("verify_block_accept", ready && !failed);
     check("verify_block_accept_called", atomic_load(&g_block_calls) == 1);
+    ready = failed = false;
+    atomic_store(&g_block_calls, 0);
+    if (run_handshake(argv[1], argv[2], MODE_LATE_ACCEPT, &ready, &failed) != 0)
+        return 2;
+    check("verify_block_late_accept", ready && !failed);
+    check("verify_block_late_accept_called", atomic_load(&g_block_calls) == 1);
+    ready = failed = false;
+    atomic_store(&g_block_calls, 0);
+    if (run_handshake(argv[1], argv[2], MODE_LATE_REJECT, &ready, &failed) != 0)
+        return 2;
+    check("verify_block_late_reject", failed && !ready);
+    check("verify_block_late_reject_called", atomic_load(&g_block_calls) == 1);
+    ready = failed = false;
+    atomic_store(&g_block_calls, 0);
+    atomic_store(&g_late_calls, 0);
+    if (run_handshake(argv[1], argv[2], MODE_TIMEOUT_ANSWER, &ready, &failed) != 0)
+        return 2;
+    for (int i = 0; i < 200 && atomic_load(&g_late_calls) < 1; i++)
+        usleep(10000);
+    check("verify_block_timeout_fails", failed && !ready);
+    check("verify_block_late_answer_after_timeout_safe",
+          atomic_load(&g_block_calls) == 1 && atomic_load(&g_late_calls) == 1);
     printf("quic_peer_trust_test fails=%d\n", g_fail);
     return g_fail ? 1 : 0;
 }
