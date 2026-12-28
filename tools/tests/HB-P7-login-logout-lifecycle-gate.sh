@@ -1115,7 +1115,10 @@ run_arch() {
     else
         # x86_64 boots the single two-partition disk image: the loader only
         # accepts a root partition on the same disk as the ESP it booted.
-        qargs=(qemu-system-x86_64 -M q35 -cpu Penryn -smp "$SMP" -m 4G -accel tcg
+        # Keep 4 vCPUs: with 3 the kernel's x86_validate_topology() rejects
+        # the MADT/CPUID thread mismatch under TCG.
+        local amd64_smp="${P7_AMD64_SMP:-4}"
+        qargs=(qemu-system-x86_64 -M q35 -cpu Penryn -smp "$amd64_smp" -m 4G -accel tcg
             -drive "if=pflash,format=raw,readonly=on,file=$FW_AMD64"
             -drive "file=$img,format=raw,file.locking=off"
             -device virtio-rng-pci -display none -serial stdio -monitor none)
