@@ -8,6 +8,7 @@
 #import <eden/HarmonyMetrics.h>
 #import <notify.h>
 #import <stdatomic.h>
+#import <unistd.h>
 
 static NSString *const SSSelectPaneNotification = @"com.edenos.SystemSettings.SelectPane";
 static NSString *const SSGridStateIdentifier = @"grid";
@@ -1891,6 +1892,25 @@ static BOOL SSViewTreeHasPageTitle(NSView *view, NSString *title) {
 
 /* ---- Smoke test (host-safe headless; drives every grid behaviour) ---- */
 
+static void SSInspectUsersControls(NSView *view, NSButton **outButton, NSSwitch **outSwitch,
+                                   NSUInteger *outCaptions) {
+    for (NSView *sub in [view subviews]) {
+        if ([sub isKindOfClass:[NSButton class]] &&
+            [[(NSButton *)sub title] isEqualToString:@"Change Password..."]) {
+            *outButton = (NSButton *)sub;
+        }
+        if ([sub isKindOfClass:[NSSwitch class]]) {
+            *outSwitch = (NSSwitch *)sub;
+        }
+        if ([sub isKindOfClass:[NSTextField class]]) {
+            NSString *text = [(NSTextField *)sub stringValue] ?: @"";
+            if ([text rangeOfString:@"administrator privileges"].location != NSNotFound)
+                (*outCaptions)++;
+        }
+        SSInspectUsersControls(sub, outButton, outSwitch, outCaptions);
+    }
+}
+
 /* Vertical centre (in bitmap pixel rows) of the ink drawn in one column range.
  * The probe card is filled with a flat colour, so any pixel that differs from
  * the background sample is text ink. */
@@ -2735,6 +2755,35 @@ static CGFloat SSRowInkCenterY(const unsigned char *px, NSInteger bpr, NSInteger
                      ![famReg hasPrefix:@"Helvetica"]);
     printf("SS_GUI_SMOKE_UI_FONT=%s family=%s\n", uiFontOk ? "PASS" : "FAIL", famReg.UTF8String);
     if (!uiFontOk)
+        fails++;
+
+    /* 20. #150 control audit: privileged Users controls are disabled and
+       explained when Settings is not root; root keeps them enabled. */
+    [self selectPaneByNameOrURL:@"users"];
+    SSUsersPaneController *usersCtrl =
+        (SSUsersPaneController *)self.paneControllers[@"users"];
+    NSButton *pwButton = nil;
+    NSSwitch *autoSwitch = nil;
+    NSUInteger adminCaptions = 0;
+    if (usersCtrl)
+        SSInspectUsersControls([usersCtrl view], &pwButton, &autoSwitch, &adminCaptions);
+    BOOL isRoot = (geteuid() == 0);
+    BOOL buttonStateOk = (pwButton != nil && [pwButton isEnabled] == isRoot);
+    BOOL switchStateOk = (autoSwitch != nil && [autoSwitch isEnabled] == isRoot);
+    BOOL captionsOk = (isRoot || adminCaptions >= 2);
+    BOOL switchGuardOk = YES;
+    if (!isRoot && autoSwitch) {
+        NSInteger beforeState = [autoSwitch state];
+        [autoSwitch performClick:nil];
+        switchGuardOk = ([autoSwitch state] == beforeState);
+    }
+    BOOL controlsAuditOk =
+        (buttonStateOk && switchStateOk && captionsOk && switchGuardOk);
+    printf("SS_GUI_SMOKE_CONTROLS_AUDIT=%s root=%d button_state=%d switch_state=%d "
+           "captions=%lu guard=%d\n",
+           controlsAuditOk ? "PASS" : "FAIL", isRoot ? 1 : 0, buttonStateOk ? 1 : 0,
+           switchStateOk ? 1 : 0, (unsigned long)adminCaptions, switchGuardOk ? 1 : 0);
+    if (!controlsAuditOk)
         fails++;
 
     printf("SS_GUI_SMOKE_RESULT=%s FAILS=%d\n", (fails == 0) ? "PASS" : "FAIL", fails);

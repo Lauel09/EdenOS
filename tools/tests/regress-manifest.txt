@@ -516,6 +516,7 @@ tier1 | APPKIT-nswindow-next-event-timeout | arm64 | sh tools/tests/lib/gate-run
 tier1 | APPKIT-nsapplication-delegate-notifications | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-nsapplication-delegate-notifications
 tier1 | SWIFTUI-state-initial-value | arm64 | SWIFTUI_PROBE=state sh tools/tests/HB-APPKIT-swiftui-fixes-gate.sh --arch {ARCH}
 tier1 | SWIFTUI-alert-mouse | arm64 | SWIFTUI_PROBE=dialog sh tools/tests/HB-APPKIT-swiftui-fixes-gate.sh --arch {ARCH}
+tier2 | SYSTEMSETTINGS-150-controls-audit | arm64 | sh tools/tests/HB-SYSTEMSETTINGS-150-controls-audit-gate.sh --arch {ARCH}
 
 # --- AppKit relative mouse position (#410) ---
 tier1 | APPKIT-issue410-relative-mouse | arm64 | sh tools/tests/HB-APPKIT-issue410-relative-mouse-gate.sh --arch {ARCH}

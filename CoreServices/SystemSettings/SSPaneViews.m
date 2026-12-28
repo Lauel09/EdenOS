@@ -3,6 +3,7 @@
 #import "SSBackend.h"
 #import "SSTheme.h"
 #import <CoreFoundation/CoreFoundation.h>
+#import <unistd.h>
 
 /* ---- Shared UI Helper Functions ---- */
 
@@ -249,6 +250,7 @@ static void SSPresentWindowForViewNow(NSView *view) {
 
     BOOL isOn = ([self state] == NSControlStateValueOn);
     BOOL isDark = [SSTheme currentTheme].dark;
+    CGFloat alphaMult = _ssDisabled ? 0.40 : 1.0;
 
     NSRect trackRect = NSInsetRect(b, 1.0, 1.0);
     CGFloat radius = trackRect.size.height * 0.5;
@@ -257,9 +259,12 @@ static void SSPresentWindowForViewNow(NSView *view) {
                                                               yRadius:radius];
 
     if (isOn) {
-        [[NSColor controlAccentColor] setFill];
+        NSColor *accent =
+            [[NSColor controlAccentColor] colorWithAlphaComponent:alphaMult];
+        [accent setFill];
         [trackPath fill];
-        [[[NSColor whiteColor] colorWithAlphaComponent:(isDark ? 0.22 : 0.14)] setStroke];
+        [[[NSColor whiteColor] colorWithAlphaComponent:(isDark ? 0.22 : 0.14) * alphaMult]
+            setStroke];
         [trackPath setLineWidth:0.75];
         [trackPath stroke];
     } else {
@@ -268,14 +273,14 @@ static void SSPresentWindowForViewNow(NSView *view) {
         NSColor *offBorder = isDark
                                  ? [NSColor colorWithSRGBRed:0.68 green:0.66 blue:0.62 alpha:1.0]
                                  : [NSColor colorWithSRGBRed:0.56 green:0.54 blue:0.50 alpha:1.0];
-        [offBorder setFill];
+        [[offBorder colorWithAlphaComponent:alphaMult] setFill];
         [trackPath fill];
         NSRect innerRect = NSInsetRect(trackRect, 1.25, 1.25);
         CGFloat innerR = innerRect.size.height * 0.5;
         NSBezierPath *innerPath = [NSBezierPath bezierPathWithRoundedRect:innerRect
                                                                   xRadius:innerR
                                                                   yRadius:innerR];
-        [offFill setFill];
+        [[offFill colorWithAlphaComponent:alphaMult] setFill];
         [innerPath fill];
     }
 
@@ -285,9 +290,10 @@ static void SSPresentWindowForViewNow(NSView *view) {
         isOn ? (NSMaxX(trackRect) - knobD - knobInset) : (NSMinX(trackRect) + knobInset);
     NSRect knobRect = NSMakeRect(knobX, NSMinY(trackRect) + knobInset, knobD, knobD);
     NSBezierPath *knobPath = [NSBezierPath bezierPathWithOvalInRect:knobRect];
-    [[NSColor colorWithSRGBRed:0.98 green:0.98 blue:0.97 alpha:1.0] setFill];
+    [[NSColor colorWithSRGBRed:0.98 green:0.98 blue:0.97 alpha:alphaMult] setFill];
     [knobPath fill];
-    [[NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:(isDark ? 0.35 : 0.18)] setStroke];
+    [[NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0
+                         alpha:(isDark ? 0.35 : 0.18) * alphaMult] setStroke];
     [knobPath setLineWidth:0.75];
     [knobPath stroke];
 }
@@ -2163,6 +2169,15 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
 @implementation SSUsersPaneController
 
 - (void)autoLoginToggled:(NSSwitch *)sender {
+    if (geteuid() != 0) {
+        BOOL actual =
+            [[SSBackend sharedBackend] isAutoLoginEnabledForUser:self.userInfo.username];
+        [sender setState:(actual ? NSControlStateValueOn : NSControlStateValueOff)];
+        [self.userStatusLabel
+            setStringValue:@"Automatic login requires administrator privileges."];
+        SSPresentWindowForViewNow(self.rootView);
+        return;
+    }
     BOOL enable = ([sender state] == NSControlStateValueOn);
     NSString *err = nil;
     BOOL ok = [[SSBackend sharedBackend] setAutoLoginUser:(enable ? self.userInfo.username : nil)
@@ -2182,6 +2197,8 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
 
 - (void)openChangePasswordSheet:(id)sender {
     (void)sender;
+    if (geteuid() != 0)
+        return;
     NSWindow *hostWin = [self.rootView window];
 
     NSWindow *sheet =
@@ -2259,6 +2276,10 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
 
 - (void)commitPasswordSheet:(id)sender {
     (void)sender;
+    if (geteuid() != 0) {
+        [self.pwSheetErrorLabel setStringValue:@"Requires administrator privileges."];
+        return;
+    }
     NSString *curPw = [self.curPwField stringValue] ?: @"";
     NSString *newPw = [self.updatedPwField stringValue] ?: @"";
     NSString *cfmPw = [self.confirmPwField stringValue] ?: @"";
@@ -2296,6 +2317,7 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
 
     SSBackend *be = [SSBackend sharedBackend];
     self.userInfo = [be currentUserInfo];
+    BOOL canAdminister = (geteuid() == 0);
 
     /* User Profile card */
     SSFlippedView *profileCard = SSMakeCard(NSMakeRect(24, y, cardW, 212));
@@ -2321,6 +2343,16 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
     [pwBtn setBezelStyle:NSBezelStyleRounded];
     [pwBtn setTarget:self];
     [pwBtn setAction:@selector(openChangePasswordSheet:)];
+    [pwBtn setEnabled:canAdminister];
+    if (!canAdminister) {
+        [pwBtn setToolTip:@"Requires administrator privileges."];
+        NSTextField *pwHint =
+            SSMakeLabel(NSMakeRect(180, 176, MAX(120.0, cardW - 196.0), 18),
+                        @"Requires administrator privileges.", 11.0,
+                        NSFontWeightRegular, [NSColor secondaryLabelColor]);
+        [pwHint setAutoresizingMask:NSViewWidthSizable];
+        [profileCard addSubview:pwHint];
+    }
     [profileCard addSubview:pwBtn];
 
     [root addSubview:profileCard];
@@ -2337,17 +2369,26 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
                                       [NSString stringWithFormat:@"Automatic Login as %@",
                                                                  self.userInfo.username],
                                       13.0, NSFontWeightRegular, [NSColor labelColor])];
+    NSString *loginStatus = nil;
+    if (!canAdminister) {
+        loginStatus = @"Automatic login requires administrator privileges.";
+    } else if (autoOn) {
+        loginStatus = [NSString stringWithFormat:@"Automatic login is enabled for %@.",
+                                                 self.userInfo.username];
+    } else {
+        loginStatus = @"Require password when signing in.";
+    }
     self.userStatusLabel =
-        SSMakeLabel(NSMakeRect(16, 34, cardW - 88, 18),
-                    autoOn ? [NSString stringWithFormat:@"Automatic login is enabled for %@.",
-                                                        self.userInfo.username]
-                           : @"Require password when signing in.",
-                    11.0, NSFontWeightRegular, [NSColor secondaryLabelColor]);
+        SSMakeLabel(NSMakeRect(16, 34, cardW - 88, 18), loginStatus, 11.0, NSFontWeightRegular,
+                    [NSColor secondaryLabelColor]);
     [self.userStatusLabel setAutoresizingMask:NSViewWidthSizable];
     [loginCard addSubview:self.userStatusLabel];
 
     self.autoLoginSwitch = SSMakeSwitch(NSMakeRect(cardW - 54, 21, 38, 22), autoOn, self,
                                         @selector(autoLoginToggled:));
+    [self.autoLoginSwitch setEnabled:canAdminister];
+    if (!canAdminister)
+        [self.autoLoginSwitch setToolTip:@"Requires administrator privileges."];
     [loginCard addSubview:self.autoLoginSwitch];
 
     [root addSubview:loginCard];
