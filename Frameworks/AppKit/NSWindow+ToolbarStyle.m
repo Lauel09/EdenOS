@@ -68,6 +68,13 @@ static const char kEdenWindowIdentifierKey = 0;
         }
         [[tb _view] setNeedsDisplay:YES];
     }
+    if ([self respondsToSelector:@selector(_backgroundView)]) {
+        NSView *bg = [self performSelector:@selector(_backgroundView)];
+        if ([bg respondsToSelector:@selector(_edenSyncJoinedTitlebarOverlay)]) {
+            [bg performSelector:@selector(_edenSyncJoinedTitlebarOverlay)];
+        }
+        [bg setNeedsDisplay:YES];
+    }
 }
 
 - (NSWindowToolbarStyle)toolbarStyle {

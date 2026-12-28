@@ -594,6 +594,10 @@ stage_minimal_root() {
     # production root volume.  Leaving org.eden.d16ws-app in a real image
     # launches WindowServer and its D16 crash pollutes the boot verdict.
     rm -f "$STAGE/root/System/Library/LaunchDaemons"/org.eden.d16ws*.plist
+    if [ -d "$STAGE/root/System/Library/Frameworks/AppKit.framework" ] && \
+       [ ! -s "$STAGE/root/System/Library/CoreServices/SystemAppearance.bundle/Contents/Resources/HarmonyTheme.car" ]; then
+        die "HarmonyTheme.car missing from staged desktop root (run tools/build-harmony-theme.py --arch $ARCH)"
+    fi
 }
 
 
