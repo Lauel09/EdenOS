@@ -14,6 +14,8 @@
 #include <DiskArbitration/DAProtocol.h>
 #include <DiskArbitration/DADiskProbe.h>
 
+#include "da_auth.h"
+
 #include <errno.h>
 #include <fcntl.h>
 #include <mach/mach.h>
@@ -61,6 +63,63 @@ typedef struct {
 } da_claim_t;
 static da_claim_t g_claims[MAX_CLAIMS];
 static size_t g_claim_count = 0;
+
+#define MAX_DISK_OWNERS 64
+typedef struct {
+    char bsd[64];
+    uid_t uid;
+} da_disk_owner_t;
+static da_disk_owner_t g_disk_owners[MAX_DISK_OWNERS];
+static size_t g_disk_owner_count = 0;
+
+static bool da_same_whole_disk(const char *a, const char *b) {
+    char wa[64], wb[64];
+    if (!a || !b || !a[0] || !b[0])
+        return false;
+    if (!da_whole_disk_name(a, wa, sizeof(wa)) || !da_whole_disk_name(b, wb, sizeof(wb))) {
+        return strcmp(a, b) == 0;
+    }
+    return strcmp(wa, wb) == 0;
+}
+
+static bool disk_owner_lookup(const char *bsd, uid_t *out_uid) {
+    if (!bsd || !bsd[0])
+        return false;
+    for (size_t i = 0; i < g_disk_owner_count; i++) {
+        if (da_same_whole_disk(g_disk_owners[i].bsd, bsd)) {
+            if (out_uid)
+                *out_uid = g_disk_owners[i].uid;
+            return true;
+        }
+    }
+    return false;
+}
+
+static void disk_owner_clear(const char *bsd) {
+    if (!bsd || !bsd[0])
+        return;
+    size_t i = 0;
+    while (i < g_disk_owner_count) {
+        if (da_same_whole_disk(g_disk_owners[i].bsd, bsd)) {
+            g_disk_owners[i] = g_disk_owners[g_disk_owner_count - 1];
+            g_disk_owner_count--;
+        } else {
+            i++;
+        }
+    }
+}
+
+static void disk_owner_set(const char *bsd, uid_t uid) {
+    if (!bsd || !bsd[0])
+        return;
+    disk_owner_clear(bsd);
+    if (g_disk_owner_count >= MAX_DISK_OWNERS)
+        return;
+    snprintf(g_disk_owners[g_disk_owner_count].bsd, sizeof(g_disk_owners[g_disk_owner_count].bsd),
+             "%s", bsd);
+    g_disk_owners[g_disk_owner_count].uid = uid;
+    g_disk_owner_count++;
+}
 
 static void handle_sig(int sig) {
     (void)sig;
@@ -553,14 +612,36 @@ static bool handle_client_fd(int cfd) {
                     }
                 }
             }
-            int32_t rc = query_approvers(DA_EVT_APPROVAL_MOUNT, DA_APPROVAL_MOUNT, bsd, msg, sizeof(msg));
+            da_auth_peer_t peer;
+            bool have_peer = da_auth_peer_from_socket(cfd, &peer);
+            int32_t rc = kDAReturnSuccess;
+            if (!have_peer) {
+                snprintf(msg, sizeof(msg), "Unable to verify caller");
+                rc = kDAReturnNotPermitted;
+            } else {
+                CFDictionaryRef desc = bsd[0] ? da_probe_disk_description(bsd) : NULL;
+                uid_t owner_uid = 0;
+                bool have_owner = disk_owner_lookup(bsd, &owner_uid);
+                rc = da_auth_check_operation(&peer, DA_AUTH_OP_MOUNT, desc, path[0] ? path : NULL,
+                                             (uint32_t)opts, cargs, nc, have_owner ? owner_uid : 0,
+                                             msg, sizeof(msg));
+                if (desc)
+                    CFRelease(desc);
+            }
             if (rc == kDAReturnSuccess) {
-                rc = da_perform_mount(bsd, path[0] ? path : NULL,
-                                      (uint32_t)opts, cargs, nc, msg, sizeof(msg));
+                rc = query_approvers(DA_EVT_APPROVAL_MOUNT, DA_APPROVAL_MOUNT, bsd, msg,
+                                     sizeof(msg));
+            }
+            if (rc == kDAReturnSuccess) {
+                rc = da_perform_mount(bsd, path[0] ? path : NULL, (uint32_t)opts, cargs, nc, msg,
+                                      sizeof(msg));
+                if (rc == kDAReturnSuccess)
+                    disk_owner_set(bsd, peer.uid);
                 refresh_and_broadcast(true);
             }
             send_status_reply(cfd, hdr.req_id, rc, msg);
-            syslog(LOG_INFO, "mount %s -> rc=0x%x (%s)", bsd, (unsigned)rc, msg);
+            syslog(LOG_INFO, "mount %s uid=%u -> rc=0x%x (%s)", bsd,
+                   have_peer ? (unsigned)peer.uid : 0u, (unsigned)rc, msg);
             break;
         }
         case DA_MSG_UNMOUNT: {
@@ -574,16 +655,34 @@ static bool handle_client_fd(int cfd) {
                 if (on && CFGetTypeID(on) == CFNumberGetTypeID())
                     CFNumberGetValue(on, kCFNumberSInt32Type, &opts);
             }
+            da_auth_peer_t peer;
+            bool have_peer = da_auth_peer_from_socket(cfd, &peer);
             int32_t rc = kDAReturnSuccess;
-            if ((opts & kDADiskUnmountOptionForce) == 0) {
-                rc = query_approvers(DA_EVT_APPROVAL_UNMOUNT, DA_APPROVAL_UNMOUNT, bsd, msg, sizeof(msg));
+            if (!have_peer) {
+                snprintf(msg, sizeof(msg), "Unable to verify caller");
+                rc = kDAReturnNotPermitted;
+            } else {
+                CFDictionaryRef desc = bsd[0] ? da_probe_disk_description(bsd) : NULL;
+                uid_t owner_uid = 0;
+                bool have_owner = disk_owner_lookup(bsd, &owner_uid);
+                rc = da_auth_check_operation(&peer, DA_AUTH_OP_UNMOUNT, desc, NULL, (uint32_t)opts,
+                                             NULL, 0, have_owner ? owner_uid : 0, msg, sizeof(msg));
+                if (desc)
+                    CFRelease(desc);
+            }
+            if (rc == kDAReturnSuccess && (opts & kDADiskUnmountOptionForce) == 0) {
+                rc = query_approvers(DA_EVT_APPROVAL_UNMOUNT, DA_APPROVAL_UNMOUNT, bsd, msg,
+                                     sizeof(msg));
             }
             if (rc == kDAReturnSuccess) {
                 rc = da_perform_unmount(bsd, (uint32_t)opts, msg, sizeof(msg));
+                if (rc == kDAReturnSuccess)
+                    disk_owner_clear(bsd);
                 refresh_and_broadcast(true);
             }
             send_status_reply(cfd, hdr.req_id, rc, msg);
-            syslog(LOG_INFO, "unmount %s -> rc=0x%x (%s)", bsd, (unsigned)rc, msg);
+            syslog(LOG_INFO, "unmount %s uid=%u -> rc=0x%x (%s)", bsd,
+                   have_peer ? (unsigned)peer.uid : 0u, (unsigned)rc, msg);
             break;
         }
         case DA_MSG_EJECT: {
@@ -597,16 +696,38 @@ static bool handle_client_fd(int cfd) {
                 if (on && CFGetTypeID(on) == CFNumberGetTypeID())
                     CFNumberGetValue(on, kCFNumberSInt32Type, &opts);
             }
-            int32_t rc = query_approvers(DA_EVT_APPROVAL_EJECT, DA_APPROVAL_EJECT, bsd, msg, sizeof(msg));
+            da_auth_peer_t peer;
+            bool have_peer = da_auth_peer_from_socket(cfd, &peer);
+            int32_t rc = kDAReturnSuccess;
+            if (!have_peer) {
+                snprintf(msg, sizeof(msg), "Unable to verify caller");
+                rc = kDAReturnNotPermitted;
+            } else {
+                CFDictionaryRef desc = bsd[0] ? da_probe_disk_description(bsd) : NULL;
+                uid_t owner_uid = 0;
+                bool have_owner = disk_owner_lookup(bsd, &owner_uid);
+                rc = da_auth_check_operation(&peer, DA_AUTH_OP_EJECT, desc, NULL, (uint32_t)opts,
+                                             NULL, 0, have_owner ? owner_uid : 0, msg, sizeof(msg));
+                if (desc)
+                    CFRelease(desc);
+            }
             if (rc == kDAReturnSuccess) {
-                rc = query_approvers(DA_EVT_APPROVAL_UNMOUNT, DA_APPROVAL_UNMOUNT, bsd, msg, sizeof(msg));
+                rc = query_approvers(DA_EVT_APPROVAL_EJECT, DA_APPROVAL_EJECT, bsd, msg,
+                                     sizeof(msg));
+            }
+            if (rc == kDAReturnSuccess) {
+                rc = query_approvers(DA_EVT_APPROVAL_UNMOUNT, DA_APPROVAL_UNMOUNT, bsd, msg,
+                                     sizeof(msg));
             }
             if (rc == kDAReturnSuccess) {
                 rc = da_perform_eject(bsd, (uint32_t)opts, msg, sizeof(msg));
+                if (rc == kDAReturnSuccess)
+                    disk_owner_clear(bsd);
                 refresh_and_broadcast(true);
             }
             send_status_reply(cfd, hdr.req_id, rc, msg);
-            syslog(LOG_INFO, "eject %s -> rc=0x%x (%s)", bsd, (unsigned)rc, msg);
+            syslog(LOG_INFO, "eject %s uid=%u -> rc=0x%x (%s)", bsd,
+                   have_peer ? (unsigned)peer.uid : 0u, (unsigned)rc, msg);
             break;
         }
         case DA_MSG_CLAIM: {

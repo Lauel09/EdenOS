@@ -11,7 +11,6 @@
 #include <Block.h>
 
 #include <openssl/ssl.h>
-#include <openssl/rand.h>
 #include <ngtcp2/ngtcp2.h>
 #include <ngtcp2/ngtcp2_crypto.h>
 #include <ngtcp2/ngtcp2_crypto_ossl.h>
@@ -37,10 +36,14 @@ struct nw_quic_tx_chunk {
 };
 
 struct nw_quic_session {
+    atomic_int refs;
     pthread_mutex_t lock;
     bool is_server;
     bool handshake_done;
     bool closed;
+    bool destroyed;
+    bool verify_pending;
+    bool ready_notified;
     int udp_fd;
     struct sockaddr_storage local_addr;
     socklen_t local_len;
@@ -65,6 +68,10 @@ struct nw_quic_session {
     nw_quic_ready_cb_t ready_cb;
     nw_quic_data_cb_t data_cb;
 
+    char *verify_hostname;
+    nw_protocol_options_t verify_opts;
+    sec_protocol_metadata_t sec_meta;
+
     struct nw_quic_tx_chunk *tx_head;
     struct nw_quic_tx_chunk *tx_tail;
 };
@@ -74,34 +81,92 @@ static ngtcp2_conn *_quic_get_conn(ngtcp2_crypto_conn_ref *ref) {
     return qs ? qs->conn : NULL;
 }
 
+static void _nw_quic_free(nw_quic_session_t *qs);
+static int _quic_write_packets_locked(nw_quic_session_t *qs);
+
+static void _nw_quic_retain(nw_quic_session_t *qs) {
+    if (qs) atomic_fetch_add_explicit(&qs->refs, 1, memory_order_relaxed);
+}
+
+static void _nw_quic_release(nw_quic_session_t *qs) {
+    if (!qs) return;
+    if (atomic_fetch_sub_explicit(&qs->refs, 1, memory_order_acq_rel) == 1)
+        _nw_quic_free(qs);
+}
+
+static void _nw_quic_notify_ready_locked(nw_quic_session_t *qs, int32_t err_code,
+    nw_error_domain_t err_domain) {
+    if (!qs || qs->ready_notified || !qs->ready_cb || !qs->queue) return;
+    qs->ready_notified = true;
+    nw_quic_ready_cb_t cb = Block_copy(qs->ready_cb);
+    dispatch_queue_t q = qs->queue;
+    dispatch_retain(q);
+    dispatch_async(q, ^{
+        cb(err_code, err_domain);
+        Block_release(cb);
+        dispatch_release(q);
+    });
+}
+
+static void _quic_verify_finished(nw_quic_session_t *qs, bool accepted, int32_t osstatus) {
+    if (!qs) return;
+    pthread_mutex_lock(&qs->lock);
+    if (qs->destroyed || qs->closed || !qs->verify_pending) {
+        pthread_mutex_unlock(&qs->lock);
+        return;
+    }
+    qs->verify_pending = false;
+    if (accepted && !qs->handshake_done) {
+        qs->handshake_done = true;
+        (void)_quic_write_packets_locked(qs);
+        _nw_quic_notify_ready_locked(qs, 0, nw_error_domain_invalid);
+    } else if (!accepted) {
+        qs->closed = true;
+        _nw_quic_notify_ready_locked(qs, osstatus ? osstatus : -9800, nw_error_domain_tls);
+    }
+    pthread_mutex_unlock(&qs->lock);
+}
+
 static void _quic_rand_cb(uint8_t *dest, size_t destlen, const ngtcp2_rand_ctx *rand_ctx) {
     (void)rand_ctx;
-    if (RAND_bytes(dest, (int)destlen) != 1) {
-        for (size_t i = 0; i < destlen; i++) dest[i] = (uint8_t)(i * 31 + 7);
-    }
+    arc4random_buf(dest, destlen);
 }
 
 static int _quic_get_new_cid_cb(ngtcp2_conn *conn, ngtcp2_cid *cid, uint8_t *token,
     size_t cidlen, void *user_data) {
     (void)conn; (void)user_data;
-    if (RAND_bytes(cid->data, (int)cidlen) != 1) return NGTCP2_ERR_CALLBACK_FAILURE;
+    arc4random_buf(cid->data, cidlen);
     cid->datalen = cidlen;
-    if (RAND_bytes(token, NGTCP2_STATELESS_RESET_TOKENLEN) != 1) return NGTCP2_ERR_CALLBACK_FAILURE;
+    arc4random_buf(token, NGTCP2_STATELESS_RESET_TOKENLEN);
     return 0;
 }
 
 static int _quic_handshake_completed_cb(ngtcp2_conn *conn, void *user_data) {
     (void)conn;
     nw_quic_session_t *qs = (nw_quic_session_t *)user_data;
-    if (!qs || qs->handshake_done) return 0;
-    qs->handshake_done = true;
-    nw_quic_ready_cb_t cb = qs->ready_cb ? Block_copy(qs->ready_cb) : NULL;
-    if (cb) {
-        dispatch_async(qs->queue, ^{
-            cb(0, nw_error_domain_invalid);
-            Block_release(cb);
-        });
+    if (!qs || qs->handshake_done || qs->verify_pending || qs->closed) return 0;
+    if (!qs->is_server) {
+        bool accepted = false;
+        int32_t sec_err = 0;
+        _nw_quic_retain(qs);
+        nw_tls_verify_result_t done = ^(bool ok, int32_t osstatus) {
+            _quic_verify_finished(qs, ok, osstatus);
+            _nw_quic_release(qs);
+        };
+        int vr = _nw_tls_verify_peer_begin(qs->ssl, false, qs->verify_hostname,
+            qs->verify_opts ? qs->verify_opts->sec_opts : NULL, qs->queue,
+            &qs->sec_meta, &sec_err, &accepted, done);
+        if (vr == 1) {
+            qs->verify_pending = true;
+            return 0;
+        }
+        _nw_quic_release(qs);
+        if (vr < 0 || !accepted) {
+            return NGTCP2_ERR_CALLBACK_FAILURE;
+        }
     }
+    qs->handshake_done = true;
+    _nw_quic_notify_ready_locked(qs, 0, nw_error_domain_invalid);
     return 0;
 }
 
@@ -282,10 +347,8 @@ static void _quic_init_timer(nw_quic_session_t *qs) {
                 _quic_write_packets_locked(qs);
             } else {
                 qs->closed = true;
-                if (!qs->handshake_done && qs->ready_cb) {
-                    nw_quic_ready_cb_t cb = Block_copy(qs->ready_cb);
-                    dispatch_async(qs->queue, ^{ cb(ETIMEDOUT, nw_error_domain_posix); Block_release(cb); });
-                }
+                if (!qs->handshake_done)
+                    _nw_quic_notify_ready_locked(qs, ETIMEDOUT, nw_error_domain_posix);
             }
         }
         pthread_mutex_unlock(&qs->lock);
@@ -314,6 +377,7 @@ nw_quic_session_t *_nw_quic_client_create(int udp_fd,
 
     nw_quic_session_t *qs = calloc(1, sizeof(*qs));
     if (!qs) return NULL;
+    atomic_init(&qs->refs, 1);
     pthread_mutex_init(&qs->lock, NULL);
     qs->is_server = false;
     qs->udp_fd = udp_fd;
@@ -345,7 +409,11 @@ nw_quic_session_t *_nw_quic_client_create(int udp_fd,
     if (!qs->ssl) { _nw_quic_destroy(qs); return NULL; }
     SSL_set_connect_state(qs->ssl);
     const char *sni = (info.server_name && info.server_name[0]) ? info.server_name : hostname;
-    if (sni && sni[0]) SSL_set_tlsext_host_name(qs->ssl, sni);
+    if (sni && sni[0]) {
+        SSL_set_tlsext_host_name(qs->ssl, sni);
+        qs->verify_hostname = strdup(sni);
+    }
+    qs->verify_opts = quic_opts ? (nw_protocol_options_t)nw_retain(quic_opts) : NULL;
 
     if (ngtcp2_crypto_ossl_configure_client_session(qs->ssl) != 0) {
         _nw_quic_destroy(qs);
@@ -363,8 +431,8 @@ nw_quic_session_t *_nw_quic_client_create(int udp_fd,
     ngtcp2_cid dcid, scid;
     dcid.datalen = 16;
     scid.datalen = 16;
-    RAND_bytes(dcid.data, 16);
-    RAND_bytes(scid.data, 16);
+    arc4random_buf(dcid.data, 16);
+    arc4random_buf(scid.data, 16);
     qs->scid = scid;
 
     ngtcp2_callbacks cbs = {0};
@@ -420,6 +488,7 @@ nw_quic_session_t *_nw_quic_server_accept(int udp_fd,
 
     nw_quic_session_t *qs = calloc(1, sizeof(*qs));
     if (!qs) return NULL;
+    atomic_init(&qs->refs, 1);
     pthread_mutex_init(&qs->lock, NULL);
     qs->is_server = true;
     qs->udp_fd = udp_fd;
@@ -469,7 +538,7 @@ nw_quic_session_t *_nw_quic_server_accept(int udp_fd,
 
     ngtcp2_cid scid;
     scid.datalen = 16;
-    RAND_bytes(scid.data, 16);
+    arc4random_buf(scid.data, 16);
     qs->scid = scid;
 
     ngtcp2_callbacks cbs = {0};
@@ -496,7 +565,7 @@ nw_quic_session_t *_nw_quic_server_accept(int udp_fd,
     _quic_fill_transport_params(&tp, quic_opts);
     tp.original_dcid = hd.dcid;
     tp.original_dcid_present = 1;
-    RAND_bytes(tp.stateless_reset_token, sizeof(tp.stateless_reset_token));
+    arc4random_buf(tp.stateless_reset_token, sizeof(tp.stateless_reset_token));
     tp.stateless_reset_token_present = 1;
 
     ngtcp2_path path = {
@@ -547,10 +616,8 @@ int _nw_quic_feed_packet(nw_quic_session_t *qs, const uint8_t *pkt, size_t len,
     int rv = ngtcp2_conn_read_pkt(qs->conn, &path, &pi, pkt, len, _quic_now());
     if (rv != 0 && rv != NGTCP2_ERR_DRAINING && rv != NGTCP2_ERR_CLOSING) {
         qs->closed = true;
-        if (!qs->handshake_done && qs->ready_cb) {
-            nw_quic_ready_cb_t cb = Block_copy(qs->ready_cb);
-            dispatch_async(qs->queue, ^{ cb(-9800, nw_error_domain_tls); Block_release(cb); });
-        }
+        if (!qs->handshake_done)
+            _nw_quic_notify_ready_locked(qs, -9800, nw_error_domain_tls);
         pthread_mutex_unlock(&qs->lock);
         return -1;
     }
@@ -626,41 +693,11 @@ bool _nw_quic_match_dcid(nw_quic_session_t *qs, const uint8_t *pkt, size_t len) 
 }
 
 sec_protocol_metadata_t _nw_quic_copy_sec_metadata(nw_quic_session_t *qs) {
-    (void)qs;
-    return NULL;
+    return qs ? _nw_tls_retain_sec_metadata(qs->sec_meta) : NULL;
 }
 
-void _nw_quic_destroy(nw_quic_session_t *qs) {
+static void _nw_quic_free(nw_quic_session_t *qs) {
     if (!qs) return;
-    pthread_mutex_lock(&qs->lock);
-    qs->closed = true;
-    dispatch_source_t ts = qs->timer_src;
-    qs->timer_src = NULL;
-    pthread_mutex_unlock(&qs->lock);
-
-    if (ts) {
-        dispatch_source_cancel(ts);
-        dispatch_release(ts);
-    }
-    if (qs->ssl) {
-        SSL_set_app_data(qs->ssl, NULL);
-    }
-    if (qs->conn) {
-        ngtcp2_conn_del(qs->conn);
-        qs->conn = NULL;
-    }
-    if (qs->ossl_ctx) {
-        ngtcp2_crypto_ossl_ctx_del(qs->ossl_ctx);
-        qs->ossl_ctx = NULL;
-    }
-    if (qs->ssl) {
-        SSL_free(qs->ssl);
-        qs->ssl = NULL;
-    }
-    if (qs->ssl_ctx) {
-        SSL_CTX_free(qs->ssl_ctx);
-        qs->ssl_ctx = NULL;
-    }
     struct nw_quic_tx_chunk *ch = qs->tx_head;
     while (ch) {
         struct nw_quic_tx_chunk *nx = ch->next;
@@ -668,9 +705,45 @@ void _nw_quic_destroy(nw_quic_session_t *qs) {
         free(ch);
         ch = nx;
     }
+    if (qs->sec_meta) _nw_tls_release_sec_metadata(qs->sec_meta);
+    if (qs->verify_opts) nw_release(qs->verify_opts);
+    free(qs->verify_hostname);
     if (qs->ready_cb) Block_release(qs->ready_cb);
     if (qs->data_cb) Block_release(qs->data_cb);
     if (qs->queue) dispatch_release(qs->queue);
     pthread_mutex_destroy(&qs->lock);
     free(qs);
+}
+
+void _nw_quic_destroy(nw_quic_session_t *qs) {
+    if (!qs) return;
+    pthread_mutex_lock(&qs->lock);
+    if (qs->destroyed) {
+        pthread_mutex_unlock(&qs->lock);
+        return;
+    }
+    qs->destroyed = true;
+    qs->closed = true;
+    dispatch_source_t ts = qs->timer_src;
+    qs->timer_src = NULL;
+    SSL *ssl = qs->ssl;
+    qs->ssl = NULL;
+    ngtcp2_conn *conn = qs->conn;
+    qs->conn = NULL;
+    ngtcp2_crypto_ossl_ctx *ossl = qs->ossl_ctx;
+    qs->ossl_ctx = NULL;
+    SSL_CTX *ctx = qs->ssl_ctx;
+    qs->ssl_ctx = NULL;
+    pthread_mutex_unlock(&qs->lock);
+
+    if (ts) {
+        dispatch_source_cancel(ts);
+        dispatch_release(ts);
+    }
+    if (ssl) SSL_set_app_data(ssl, NULL);
+    if (conn) ngtcp2_conn_del(conn);
+    if (ossl) ngtcp2_crypto_ossl_ctx_del(ossl);
+    if (ssl) SSL_free(ssl);
+    if (ctx) SSL_CTX_free(ctx);
+    _nw_quic_release(qs);
 }

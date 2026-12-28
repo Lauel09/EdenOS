@@ -1,10 +1,11 @@
 /*
  * SPDX-License-Identifier: MPL-2.0
  *
- * IO80211VirtualRadio.cpp -- In-kernel simulated 802.11 radio and WPA2-PSK/WPA3-SAE AP peer.
+ * IO80211VirtualRadio.cpp -- In-kernel simulated 802.11 radio and WPA2-PSK/WPA3 placeholder AP peer.
  *
  * Implements a self-contained, strictly MPL-2.0/BSD-clean IEEE 802.11i AP Authenticator:
  *   - SHA-1, HMAC-SHA1, PBKDF2-SHA1 (4096 iter), IEEE 802.11i PRF-384
+ *   - SHA-256, HMAC-SHA256 and WPA3 placeholder PMK derivation (not SAE)
  *   - AES-128 block cipher, RFC 3394 AES-128 Key Wrap, AES-128-CCMP
  *   - Full EAPOL-Key 4-way handshake (M1 -> M2 MIC verify -> M3 wrapped GTK -> M4 MIC verify)
  *   - AES-128-CCMP data-frame encryption/decryption loopback verification
@@ -154,6 +155,178 @@ static void vr_hmac_sha1(const uint8_t *key, size_t keylen,
     vr_sha1_update(&c, opad, 64);
     vr_sha1_update(&c, inner, 20);
     vr_sha1_final(&c, out);
+}
+
+/* ============================================================================
+ * SHA-256, HMAC-SHA256 and WPA3 placeholder PMK derivation (not SAE)
+ * ============================================================================ */
+
+struct vr_sha256_ctx {
+    uint32_t h[8];
+    uint64_t bits;
+    uint8_t  buf[64];
+    uint32_t idx;
+};
+
+static inline uint32_t vr_rotr32(uint32_t v, unsigned n)
+{
+    return (v >> n) | (v << (32 - n));
+}
+
+static void vr_sha256_block(struct vr_sha256_ctx *ctx, const uint8_t blk[64])
+{
+    static const uint32_t k[64] = {
+        0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u,
+        0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,
+        0xd807aa98u, 0x12835b01u, 0x243185beu, 0x550c7dc3u,
+        0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u, 0xc19bf174u,
+        0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu,
+        0x2de92c6fu, 0x4a7484aau, 0x5cb0a9dcu, 0x76f988dau,
+        0x983e5152u, 0xa831c66du, 0xb00327c8u, 0xbf597fc7u,
+        0xc6e00bf3u, 0xd5a79147u, 0x06ca6351u, 0x14292967u,
+        0x27b70a85u, 0x2e1b2138u, 0x4d2c6dfcu, 0x53380d13u,
+        0x650a7354u, 0x766a0abbu, 0x81c2c92eu, 0x92722c85u,
+        0xa2bfe8a1u, 0xa81a664bu, 0xc24b8b70u, 0xc76c51a3u,
+        0xd192e819u, 0xd6990624u, 0xf40e3585u, 0x106aa070u,
+        0x19a4c116u, 0x1e376c08u, 0x2748774cu, 0x34b0bcb5u,
+        0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu, 0x682e6ff3u,
+        0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u,
+        0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u
+    };
+    uint32_t w[64];
+    for (int i = 0; i < 16; i++)
+        w[i] = vr_be32(blk + i * 4);
+    for (int i = 16; i < 64; i++) {
+        uint32_t s0 = vr_rotr32(w[i - 15], 7) ^ vr_rotr32(w[i - 15], 18) ^ (w[i - 15] >> 3);
+        uint32_t s1 = vr_rotr32(w[i - 2], 17) ^ vr_rotr32(w[i - 2], 19) ^ (w[i - 2] >> 10);
+        w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+    }
+
+    uint32_t a = ctx->h[0], b = ctx->h[1], c = ctx->h[2], d = ctx->h[3];
+    uint32_t e = ctx->h[4], f = ctx->h[5], g = ctx->h[6], h = ctx->h[7];
+    for (int i = 0; i < 64; i++) {
+        uint32_t S1 = vr_rotr32(e, 6) ^ vr_rotr32(e, 11) ^ vr_rotr32(e, 25);
+        uint32_t ch = (e & f) ^ ((~e) & g);
+        uint32_t t1 = h + S1 + ch + k[i] + w[i];
+        uint32_t S0 = vr_rotr32(a, 2) ^ vr_rotr32(a, 13) ^ vr_rotr32(a, 22);
+        uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
+        uint32_t t2 = S0 + maj;
+        h = g; g = f; f = e; e = d + t1;
+        d = c; c = b; b = a; a = t1 + t2;
+    }
+    ctx->h[0] += a; ctx->h[1] += b; ctx->h[2] += c; ctx->h[3] += d;
+    ctx->h[4] += e; ctx->h[5] += f; ctx->h[6] += g; ctx->h[7] += h;
+}
+
+static void vr_sha256_init(struct vr_sha256_ctx *ctx)
+{
+    ctx->h[0] = 0x6a09e667u; ctx->h[1] = 0xbb67ae85u;
+    ctx->h[2] = 0x3c6ef372u; ctx->h[3] = 0xa54ff53au;
+    ctx->h[4] = 0x510e527fu; ctx->h[5] = 0x9b05688cu;
+    ctx->h[6] = 0x1f83d9abu; ctx->h[7] = 0x5be0cd19u;
+    ctx->bits = 0;
+    ctx->idx = 0;
+}
+
+static void vr_sha256_update(struct vr_sha256_ctx *ctx, const uint8_t *data, size_t len)
+{
+    ctx->bits += (uint64_t)len * 8;
+    while (len > 0) {
+        size_t take = 64 - ctx->idx;
+        if (take > len) take = len;
+        memcpy(ctx->buf + ctx->idx, data, take);
+        ctx->idx += (uint32_t)take;
+        data += take;
+        len -= take;
+        if (ctx->idx == 64) {
+            vr_sha256_block(ctx, ctx->buf);
+            ctx->idx = 0;
+        }
+    }
+}
+
+static void vr_sha256_final(struct vr_sha256_ctx *ctx, uint8_t out[32])
+{
+    uint64_t bits = ctx->bits;
+    uint8_t pad = 0x80;
+    vr_sha256_update(ctx, &pad, 1);
+    uint8_t zero = 0;
+    while (ctx->idx != 56)
+        vr_sha256_update(ctx, &zero, 1);
+    uint8_t lenb[8];
+    vr_put_be64(lenb, bits);
+    vr_sha256_update(ctx, lenb, 8);
+    for (int i = 0; i < 8; i++)
+        vr_put_be32(out + i * 4, ctx->h[i]);
+}
+
+static void vr_hmac_sha256(const uint8_t *key, size_t keylen,
+                           const uint8_t *msg, size_t msglen,
+                           uint8_t out[32])
+{
+    uint8_t kbuf[64];
+    memset(kbuf, 0, sizeof(kbuf));
+    if (keylen > 64) {
+        struct vr_sha256_ctx hc;
+        vr_sha256_init(&hc);
+        vr_sha256_update(&hc, key, keylen);
+        vr_sha256_final(&hc, kbuf);
+    } else {
+        memcpy(kbuf, key, keylen);
+    }
+
+    uint8_t ipad[64], opad[64];
+    for (int i = 0; i < 64; i++) {
+        ipad[i] = kbuf[i] ^ 0x36;
+        opad[i] = kbuf[i] ^ 0x5c;
+    }
+
+    uint8_t inner[32];
+    struct vr_sha256_ctx c;
+    vr_sha256_init(&c);
+    vr_sha256_update(&c, ipad, 64);
+    vr_sha256_update(&c, msg, msglen);
+    vr_sha256_final(&c, inner);
+
+    vr_sha256_init(&c);
+    vr_sha256_update(&c, opad, 64);
+    vr_sha256_update(&c, inner, 32);
+    vr_sha256_final(&c, out);
+}
+
+/* Placeholder WPA3-Personal PMK (not IEEE 802.11 SAE: no commit/confirm exchange). */
+static void vr_wpa3_sae_derive_pmk(const char *passphrase,
+                                   const uint8_t *ssid, size_t ssid_len,
+                                   const uint8_t aa[6], const uint8_t spa[6],
+                                   uint8_t out[32])
+{
+    uint8_t addr_pair[12];
+    if (memcmp(aa, spa, 6) < 0) {
+        memcpy(addr_pair, aa, 6);
+        memcpy(addr_pair + 6, spa, 6);
+    } else {
+        memcpy(addr_pair, spa, 6);
+        memcpy(addr_pair + 6, aa, 6);
+    }
+    if (ssid_len > IEEE80211_NWID_LEN)
+        ssid_len = IEEE80211_NWID_LEN;
+
+    size_t pass_len = strlen(passphrase);
+    uint8_t pwe_input[64 + IEEE80211_NWID_LEN];
+    if (pass_len > sizeof(pwe_input) - ssid_len)
+        pass_len = sizeof(pwe_input) - ssid_len;
+    memcpy(pwe_input, passphrase, pass_len);
+    memcpy(pwe_input + pass_len, ssid, ssid_len);
+
+    uint8_t pwe_seed[32];
+    vr_hmac_sha256(addr_pair, sizeof(addr_pair), pwe_input, pass_len + ssid_len, pwe_seed);
+
+    static const char label[] = "SAE KCK and PMK";
+    uint8_t kdf_input[sizeof(label) - 1 + IEEE80211_NWID_LEN];
+    memcpy(kdf_input, label, sizeof(label) - 1);
+    memcpy(kdf_input + sizeof(label) - 1, ssid, ssid_len);
+    vr_hmac_sha256(pwe_seed, sizeof(pwe_seed), kdf_input,
+                   sizeof(label) - 1 + ssid_len, out);
 }
 
 static void vr_pbkdf2_sha1(const char *pass, const uint8_t *salt, size_t saltlen,
@@ -433,7 +606,7 @@ static const uint8_t kRsnIeWpa2Psk[22] = {
     0x00, 0x00              /* RSN Capabilities */
 };
 
-/* WPA3-SAE (CCMP group + CCMP pairwise + AKM SAE 00-0F-AC:8, MFP required) */
+/* WPA3 placeholder profile (CCMP group/pairwise, AKM SAE selector 00-0F-AC:8, MFP required; no SAE commit/confirm exchange) */
 static const uint8_t kRsnIeWpa3Sae[22] = {
     0x30, 0x14,             /* Tag=48 (RSN), Len=20 */
     0x01, 0x00,             /* Version 1 */
@@ -483,7 +656,7 @@ bool IO80211VirtualRadio::start(IOService *provider)
     IOLockUnlock(_wifiLock);
 
     registerService();
-    IOLog("IO80211VirtualRadio: ready (virtual 802.11a/b/g/n/ac radio + WPA2-PSK/WPA3-SAE AP peer)\n");
+    IOLog("IO80211VirtualRadio: ready (virtual 802.11a/b/g/n/ac radio + WPA2-PSK/WPA3 placeholder PMK AP peer, not SAE)\n");
     return true;
 }
 
@@ -778,7 +951,8 @@ IOReturn IO80211VirtualRadio::onRequestAssoc(const struct io80211_assoc_req *req
         sendEapolM1Locked();
     } else if (_apSecurity == IO80211_SEC_WPA3_PERSONAL) {
         strlcpy(_apPassphrase, "EdenSAE2026!", sizeof(_apPassphrase));
-        vr_pbkdf2_sha1(_apPassphrase, matchedBss->ssid, matchedBss->ssid_len, 4096, _pmk);
+        vr_wpa3_sae_derive_pmk(_apPassphrase, matchedBss->ssid, matchedBss->ssid_len,
+                               _apBssid, _ic.ic_myaddr, _pmk);
         sendEapolM1Locked();
     }
     return kIOReturnSuccess;

@@ -898,7 +898,11 @@ OSStatus SSLHandshake(SSLContextRef context) {
                 context->peerAuthPending = true;
                 return errSSLPeerAuthCompleted;
             }
-            if (context->verify && !context->allowsAnyRoot && context->peerTrust) {
+            if (context->verify && !context->allowsAnyRoot) {
+                if (!context->peerTrust) {
+                    context->state = kSSLAborted;
+                    return errSSLXCertChainInvalid;
+                }
                 CFErrorRef terr = NULL;
                 bool ok = SecTrustEvaluateWithError(context->peerTrust, &terr);
                 if (!ok) {

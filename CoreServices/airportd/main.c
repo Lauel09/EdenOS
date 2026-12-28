@@ -5,7 +5,7 @@
  *
  * Manages IO80211Family Wi-Fi interfaces, radio power, SSID scanning,
  * saved network profiles, and real WPA2-PSK 4-way EAPOL handshakes +
- * AES-CCMP key installation / WPA3-SAE key derivation.
+ * AES-CCMP key installation / WPA3-Personal placeholder key derivation (not SAE).
  * Logs structured lifecycle & handshake events to logd via os_log.
  */
 
@@ -42,6 +42,23 @@ static eden_os_log_t g_log = NULL;
 static volatile sig_atomic_t g_running = 1;
 static int g_ioctl_fd = -1;
 
+#ifdef AIRPORTD_UNIT_TEST
+typedef int (*airportd_test_io_fn)(const char *ifname, uint64_t cmd, void *buf, size_t len);
+typedef int (*airportd_test_random_fn)(uint8_t *buf, size_t len);
+typedef struct {
+    airportd_test_io_fn get;
+    airportd_test_io_fn set;
+    airportd_test_random_fn random;
+} airportd_test_io_ops_t;
+static airportd_test_io_ops_t g_test_io_ops;
+void airportd_test_set_io_ops(const airportd_test_io_ops_t *ops) {
+    if (ops)
+        g_test_io_ops = *ops;
+    else
+        memset(&g_test_io_ops, 0, sizeof(g_test_io_ops));
+}
+#endif
+
 static void handle_sig(int sig)
 {
     (void)sig;
@@ -66,14 +83,28 @@ static int io80211_ioctl(const char *ifname, unsigned long ioc, uint64_t cmd,
     return 0;
 }
 
-static int io80211_get(const char *ifname, uint64_t cmd, void *buf, size_t len)
-{
+static int io80211_get(const char *ifname, uint64_t cmd, void *buf, size_t len) {
+#ifdef AIRPORTD_UNIT_TEST
+    if (g_test_io_ops.get)
+        return g_test_io_ops.get(ifname, cmd, buf, len);
+#endif
     return io80211_ioctl(ifname, SIOCGDRVSPEC, cmd, buf, len);
 }
 
-static int io80211_set(const char *ifname, uint64_t cmd, void *buf, size_t len)
-{
+static int io80211_set(const char *ifname, uint64_t cmd, void *buf, size_t len) {
+#ifdef AIRPORTD_UNIT_TEST
+    if (g_test_io_ops.set)
+        return g_test_io_ops.set(ifname, cmd, buf, len);
+#endif
     return io80211_ioctl(ifname, SIOCSDRVSPEC, cmd, buf, len);
+}
+
+static int ap_random_bytes(uint8_t *buf, size_t len) {
+#ifdef AIRPORTD_UNIT_TEST
+    if (g_test_io_ops.random)
+        return g_test_io_ops.random(buf, len);
+#endif
+    return wpa_random_bytes(buf, len);
 }
 
 /* Discover all BSD interfaces backed by IO80211Family */
@@ -134,7 +165,7 @@ static void save_profile(const char *ssid, uint32_t security)
     fclose(f);
 }
 
-/* --- Real 4-way WPA2-PSK / WPA3-SAE EAPOL Handshake Supplicant --- */
+/* --- 4-way WPA2-PSK / WPA3-Personal placeholder EAPOL supplicant (no SAE exchange) --- */
 
 static int run_4way_handshake(const char *ifname,
                               const struct io80211_state_info *st,
@@ -143,13 +174,10 @@ static int run_4way_handshake(const char *ifname,
     uint8_t pmk[32];
     if (st->security == IO80211_SEC_WPA3_PERSONAL) {
         uint8_t pmkid[16];
-        /* Exercise WPA3-SAE SHA-256 KDF, and align PMK for VirtualRadio handshake */
-        if (wpa3_sae_derive_pmk(passphrase, st->ssid, st->ssid_len,
-                                st->bssid, st->mac_addr, pmk, pmkid) != 0)
+        if (wpa3_sae_derive_pmk(passphrase, st->ssid, st->ssid_len, st->bssid, st->mac_addr, pmk,
+                                pmkid) != 0)
             return EIO;
-        APD_LOG_INFO("airportd: WPA3-SAE PMK/PMKID derived for %s", ifname);
-        if (wpa2_derive_pmk(passphrase, st->ssid, st->ssid_len, pmk) != 0)
-            return EIO;
+        APD_LOG_INFO("airportd: WPA3 placeholder PMK/PMKID derived (not SAE) for %s", ifname);
     } else {
         if (wpa2_derive_pmk(passphrase, st->ssid, st->ssid_len, pmk) != 0)
             return EIO;
@@ -172,9 +200,9 @@ static int run_4way_handshake(const char *ifname,
 
     uint8_t anonce[32], snonce[32];
     memcpy(anonce, m1.data + 17, 32);
-    if (wpa_random_bytes(snonce, 32) != 0) {
-        for (int i = 0; i < 32; i++)
-            snonce[i] = (uint8_t)(0x42 + i * 13);
+    if (ap_random_bytes(snonce, 32) != 0) {
+        APD_LOG_ERROR("airportd: failed to generate SNonce on %s", ifname);
+        return EIO;
     }
 
     /* Derive PTK = PRF-384(PMK, "Pairwise key expansion", min/max MACs, min/max Nonces) */

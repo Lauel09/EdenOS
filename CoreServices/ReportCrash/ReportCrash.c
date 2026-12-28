@@ -16,6 +16,7 @@
 #define CRASHREPORTER_ANNOTATIONS_EXTERN 1
 #include "../../BSD/include/CrashReporterClient.h"
 #include "ReportCrashMach.h"
+#include "ReportCrashFile.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -362,50 +363,6 @@ static void json_write_escaped(FILE *fp, const char *s) {
         }
     }
     fputc('"', fp);
-}
-
-static bool rc_path_is_within(const char *path, const char *root) {
-    if (!path || !root || root[0] == '\0')
-        return false;
-    size_t rlen = strlen(root);
-    while (rlen > 1 && root[rlen - 1] == '/')
-        rlen--;
-    if (strncmp(path, root, rlen) != 0)
-        return false;
-    return path[rlen] == '\0' || path[rlen] == '/';
-}
-
-static int ensure_user_dir_owned(const char *home_dir, const char *path, uid_t uid, gid_t gid,
-                                 mode_t mode) {
-    char tmp[1024];
-    size_t len = strlen(path);
-    if (len == 0 || len >= sizeof(tmp))
-        return -1;
-    memcpy(tmp, path, len + 1);
-    bool is_root_proc = (geteuid() == 0);
-    size_t hlen = home_dir ? strlen(home_dir) : 0;
-    while (hlen > 1 && home_dir[hlen - 1] == '/')
-        hlen--;
-
-    for (size_t i = 1; i <= len; i++) {
-        if (i < len && tmp[i] != '/')
-            continue;
-        char saved = tmp[i];
-        tmp[i] = '\0';
-        bool under_home = rc_path_is_within(tmp, home_dir);
-        bool is_home = under_home && (strlen(tmp) == hlen);
-        mode_t m = under_home ? (is_home ? 0750 : mode) : 0755;
-        if (mkdir(tmp, m) == 0) {
-            (void)chmod(tmp, m);
-            if (under_home && is_root_proc) {
-                (void)chown(tmp, uid, gid);
-            }
-        } else if (errno != EEXIST) {
-            return -1;
-        }
-        tmp[i] = saved;
-    }
-    return 0;
 }
 
 static int ensure_dir_mode(const char *path, mode_t mode) {
@@ -1037,76 +994,6 @@ static void unwind_thread(task_t task_port, struct captured_thread *ct, CSSymbol
 }
 
 /* -------------------------------------------------------------------------
- * 4. Retention cap (keep latest 20 .ips files per process)
- * ------------------------------------------------------------------------- */
-struct ips_file_entry {
-    char path[1024];
-    time_t mtime;
-};
-
-static int cmp_ips_newest_first(const void *a, const void *b) {
-    const struct ips_file_entry *fa = (const struct ips_file_entry *)a;
-    const struct ips_file_entry *fb = (const struct ips_file_entry *)b;
-    if (fb->mtime > fa->mtime)
-        return 1;
-    if (fb->mtime < fa->mtime)
-        return -1;
-    return strcmp(fb->path, fa->path);
-}
-
-static void enforce_retention_cap(const char *dir_path, const char *safe_proc) {
-    DIR *d = opendir(dir_path);
-    if (!d)
-        return;
-
-    char prefix[80];
-    snprintf(prefix, sizeof(prefix), "%s-", safe_proc);
-    size_t plen = strlen(prefix);
-
-    struct ips_file_entry *list = NULL;
-    size_t count = 0, cap = 0;
-
-    struct dirent *de;
-    while ((de = readdir(d)) != NULL) {
-        const char *name = de->d_name;
-        size_t nlen = strlen(name);
-        if (nlen <= plen + 4)
-            continue;
-        if (strncmp(name, prefix, plen) != 0)
-            continue;
-        if (strcmp(name + nlen - 4, ".ips") != 0)
-            continue;
-
-        char full[1024];
-        snprintf(full, sizeof(full), "%s/%s", dir_path, name);
-        struct stat st;
-        if (stat(full, &st) != 0)
-            continue;
-
-        if (count >= cap) {
-            size_t ncap = cap ? cap * 2 : 32;
-            struct ips_file_entry *nl = realloc(list, ncap * sizeof(*nl));
-            if (!nl)
-                break;
-            list = nl;
-            cap = ncap;
-        }
-        snprintf(list[count].path, sizeof(list[count].path), "%s", full);
-        list[count].mtime = st.st_mtime;
-        count++;
-    }
-    closedir(d);
-
-    if (count > RETENTION_CAP) {
-        qsort(list, count, sizeof(*list), cmp_ips_newest_first);
-        for (size_t i = RETENTION_CAP; i < count; i++) {
-            (void)unlink(list[i].path);
-        }
-    }
-    free(list);
-}
-
-/* -------------------------------------------------------------------------
  * 5. Emit macOS .ips JSON v2 report
  * ------------------------------------------------------------------------- */
 static void write_thread_state_json(FILE *fp, const struct captured_thread *ct) {
@@ -1363,25 +1250,28 @@ static void write_crash_report(task_t task_port, thread_t thread_port, exception
 
     /* Destination routing: uid == 0 -> /Library/Logs/DiagnosticReports,
      * uid != 0 -> ~<user>/Library/Logs/DiagnosticReports (fallback system dir). */
-    char dest_dir[768];
+    char dest_dir[PATH_MAX + 64];
+    int dirfd = -1;
     bool chown_user = false;
     gid_t target_gid = meta.has_gid ? meta.gid : 0;
-    snprintf(dest_dir, sizeof(dest_dir), "%s", SYSTEM_CRASH_DIR);
     if (meta.has_uid && meta.uid != 0) {
         struct passwd *pw = getpwuid(meta.uid);
         if (pw && pw->pw_dir && pw->pw_dir[0] == '/') {
             if (!meta.has_gid)
                 target_gid = pw->pw_gid;
-            char user_dir[768];
-            snprintf(user_dir, sizeof(user_dir), "%s/Library/Logs/DiagnosticReports", pw->pw_dir);
-            if (ensure_user_dir_owned(pw->pw_dir, user_dir, meta.uid, target_gid, 0700) == 0) {
+            char user_dir[PATH_MAX + 64];
+            dirfd = rc_open_user_report_dir(pw->pw_dir, meta.uid, target_gid, 0700, user_dir,
+                                            sizeof(user_dir));
+            if (dirfd >= 0) {
                 snprintf(dest_dir, sizeof(dest_dir), "%s", user_dir);
                 chown_user = true;
             }
         }
     }
     if (!chown_user) {
+        snprintf(dest_dir, sizeof(dest_dir), "%s", SYSTEM_CRASH_DIR);
         (void)ensure_dir_mode(dest_dir, 0755);
+        dirfd = rc_open_dir_nofollow(dest_dir);
     }
 
     time_t now = time(NULL);
@@ -1397,17 +1287,27 @@ static void write_crash_report(task_t task_port, thread_t thread_port, exception
     char safe_proc[64];
     sanitize_name(safe_proc, sizeof(safe_proc), meta.proc_name);
 
+    char final_name[256];
     char final_path[1024];
-    snprintf(final_path, sizeof(final_path), "%s/%s-%s.ips", dest_dir, safe_proc, file_ts);
-    if (access(final_path, F_OK) == 0) {
-        snprintf(final_path, sizeof(final_path), "%s/%s-%s-%d.ips", dest_dir, safe_proc, file_ts,
-                 meta.pid);
+    snprintf(final_name, sizeof(final_name), "%s-%s.ips", safe_proc, file_ts);
+    snprintf(final_path, sizeof(final_path), "%s/%s", dest_dir, final_name);
+    if (dirfd < 0) {
+        if (!CSIsNull(sym))
+            CSRelease(sym);
+        free(threads);
+        free(imgs);
+        asi_free(&asi);
+        return;
     }
-    char tmp_path[1040];
-    snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", final_path);
-
-    int fd = open(tmp_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    struct stat final_st;
+    if (fstatat(dirfd, final_name, &final_st, AT_SYMLINK_NOFOLLOW) == 0) {
+        snprintf(final_name, sizeof(final_name), "%s-%s-%d.ips", safe_proc, file_ts, meta.pid);
+        snprintf(final_path, sizeof(final_path), "%s/%s", dest_dir, final_name);
+    }
+    char tmp_name[256];
+    int fd = rc_open_temp_nofollow(dirfd, safe_proc, tmp_name, sizeof(tmp_name));
     if (fd < 0) {
+        close(dirfd);
         if (!CSIsNull(sym))
             CSRelease(sym);
         free(threads);
@@ -1418,7 +1318,8 @@ static void write_crash_report(task_t task_port, thread_t thread_port, exception
     FILE *fp = fdopen(fd, "w");
     if (!fp) {
         close(fd);
-        unlink(tmp_path);
+        unlinkat(dirfd, tmp_name, 0);
+        close(dirfd);
         if (!CSIsNull(sym))
             CSRelease(sym);
         free(threads);
@@ -1654,22 +1555,30 @@ static void write_crash_report(task_t task_port, thread_t thread_port, exception
 
     fflush(fp);
     fsync(fileno(fp));
+    if (rc_finalize_report_fd(fileno(fp), chown_user, meta.uid, target_gid) != 0) {
+        fclose(fp);
+        (void)unlinkat(dirfd, tmp_name, 0);
+        close(dirfd);
+        if (!CSIsNull(sym))
+            CSRelease(sym);
+        free(threads);
+        free(imgs);
+        asi_free(&asi);
+        return;
+    }
     fclose(fp);
 
-    (void)chmod(tmp_path, 0644);
-    if (chown_user) {
-        (void)chown(tmp_path, meta.uid, target_gid);
-    }
-    if (rename(tmp_path, final_path) != 0) {
-        (void)unlink(tmp_path);
+    if (rc_commit_report_at(dirfd, tmp_name, final_name) != 0) {
+        (void)unlinkat(dirfd, tmp_name, 0);
     } else {
-        enforce_retention_cap(dest_dir, safe_proc);
+        rc_enforce_retention_cap_fd(dirfd, safe_proc, RETENTION_CAP);
         fprintf(stderr, "ReportCrash: wrote %s (pid=%d sig=%s threads=%u images=%zu)\n", final_path,
                 meta.pid, sig_s, nthreads, nimgs);
         fflush(stderr);
         RC_LOG_FAULT("Saved crash report for %s[%d] (%s) to %s", meta.proc_name, meta.pid, sig_s,
                      final_path);
     }
+    close(dirfd);
 
     if (!CSIsNull(sym))
         CSRelease(sym);

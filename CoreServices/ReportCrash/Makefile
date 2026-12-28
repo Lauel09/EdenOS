@@ -58,7 +58,7 @@ LDLIBS := -framework CoreSymbolication -framework CoreFoundation -lSystem
 
 all: $(OUT_BIN)
 
-$(OUT_BIN): ReportCrash.c ReportCrashMach.h
+$(OUT_BIN): ReportCrash.c ReportCrashMach.h ReportCrashFile.h
 	MACOSX_DEPLOYMENT_TARGET= $(CLANG) $(CFLAGS) -o $@ ReportCrash.c $(LDFLAGS) $(LDLIBS)
 
 install: $(OUT_BIN)

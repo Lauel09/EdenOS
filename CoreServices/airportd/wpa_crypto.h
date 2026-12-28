@@ -2,7 +2,8 @@
  * SPDX-License-Identifier: MPL-2.0
  *
  * wpa_crypto.h -- WPA2-PSK (PBKDF2-SHA1 + PRF-384 + HMAC-SHA1-128 + AES Key Unwrap + AES-CCMP)
- * and WPA3-SAE key derivation using CommonCrypto / corecrypto.
+ * and a WPA3-Personal placeholder KDF (not SAE: no commit/confirm exchange) using
+ * CommonCrypto / corecrypto.
  */
 
 #ifndef _AIRPORTD_WPA_CRYPTO_H
@@ -15,7 +16,8 @@
 int wpa2_derive_pmk(const char *passphrase, const uint8_t *ssid, size_t ssid_len,
                     uint8_t pmk_out[32]);
 
-/* WPA3-SAE: SHA-256 KDF (Password Element + PMK + PMKID derivation) */
+/* WPA3 placeholder PMK/PMKID KDF (not real SAE; hashes passphrase, SSID and addresses
+ * without an SAE commit/confirm exchange) */
 int wpa3_sae_derive_pmk(const char *passphrase, const uint8_t *ssid, size_t ssid_len,
                         const uint8_t aa[6], const uint8_t spa[6],
                         uint8_t pmk_out[32], uint8_t pmkid_out[16]);
