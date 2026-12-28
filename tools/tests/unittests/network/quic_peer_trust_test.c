@@ -60,9 +60,14 @@ typedef enum {
     MODE_DEFAULT,
     MODE_REJECT,
     MODE_ACCEPT,
+    MODE_ACCEPT_DOUBLE,
+    MODE_REJECT_DOUBLE,
     MODE_LATE_ACCEPT,
+    MODE_LATE_ACCEPT_DOUBLE,
     MODE_LATE_REJECT,
+    MODE_LATE_REJECT_DOUBLE,
     MODE_TIMEOUT_ANSWER,
+    MODE_TIMEOUT_DOUBLE_ANSWER,
 } verify_mode_t;
 static atomic_int g_block_calls;
 static atomic_int g_late_calls;
@@ -107,23 +112,34 @@ static int run_handshake(const char *crt, const char *key, verify_mode_t mode, b
     so_cli->alpn = alpn_cli;
     so_cli->peer_auth_required = false;
     if (mode != MODE_DEFAULT) {
-        bool accept =
-            (mode == MODE_ACCEPT || mode == MODE_LATE_ACCEPT || mode == MODE_TIMEOUT_ANSWER);
-        bool late =
-            (mode == MODE_LATE_ACCEPT || mode == MODE_LATE_REJECT || mode == MODE_TIMEOUT_ANSWER);
-        uint64_t delay_ns = (mode == MODE_TIMEOUT_ANSWER) ? 700000000ULL : 50000000ULL;
+        bool accept = (mode == MODE_ACCEPT || mode == MODE_ACCEPT_DOUBLE ||
+                       mode == MODE_LATE_ACCEPT || mode == MODE_LATE_ACCEPT_DOUBLE ||
+                       mode == MODE_TIMEOUT_ANSWER || mode == MODE_TIMEOUT_DOUBLE_ANSWER);
+        bool late = (mode == MODE_LATE_ACCEPT || mode == MODE_LATE_ACCEPT_DOUBLE ||
+                     mode == MODE_LATE_REJECT || mode == MODE_LATE_REJECT_DOUBLE ||
+                     mode == MODE_TIMEOUT_ANSWER || mode == MODE_TIMEOUT_DOUBLE_ANSWER);
+        bool duplicate = (mode == MODE_ACCEPT_DOUBLE || mode == MODE_REJECT_DOUBLE ||
+                          mode == MODE_LATE_ACCEPT_DOUBLE || mode == MODE_LATE_REJECT_DOUBLE ||
+                          mode == MODE_TIMEOUT_DOUBLE_ANSWER);
+        uint64_t delay_ns = (mode == MODE_TIMEOUT_ANSWER || mode == MODE_TIMEOUT_DOUBLE_ANSWER)
+                                ? 700000000ULL
+                                : 50000000ULL;
         test_verify_t vb = ^(sec_protocol_metadata_t meta, void *trust, test_complete_t complete) {
             (void)meta;
             (void)trust;
             atomic_fetch_add(&g_block_calls, 1);
             if (!late) {
                 complete(accept);
+                if (duplicate)
+                    complete(!accept);
                 return;
             }
             test_complete_t copied = (test_complete_t)Block_copy(complete);
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)delay_ns),
                            dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
                                copied(accept);
+                               if (duplicate)
+                                   copied(!accept);
                                atomic_fetch_add(&g_late_calls, 1);
                                Block_release(copied);
                            });
@@ -210,46 +226,63 @@ static int run_handshake(const char *crt, const char *key, verify_mode_t mode, b
     return 0;
 }
 
-int main(int argc, char **argv) {
-    if (argc < 3)
-        return 2;
+static int run_mode(const char *crt, const char *key, verify_mode_t mode, bool expect_ready,
+                    bool expect_failed, const char *name) {
     bool ready = false, failed = false;
     atomic_store(&g_block_calls, 0);
-    if (run_handshake(argv[1], argv[2], MODE_DEFAULT, &ready, &failed) != 0)
+    if (run_handshake(crt, key, mode, &ready, &failed) != 0)
+        return 1;
+    check(name, ready == expect_ready && failed == expect_failed);
+    return 0;
+}
+
+int main(int argc, char **argv) {
+    const char *crt = argc >= 3 ? argv[1] : getenv("QUIC_TEST_CERT");
+    const char *key = argc >= 4 ? argv[2] : getenv("QUIC_TEST_KEY");
+    if (!crt || !key)
         return 2;
-    check("default_self_signed_rejected", failed && !ready);
-    ready = failed = false;
-    if (run_handshake(argv[1], argv[2], MODE_REJECT, &ready, &failed) != 0)
+    if (run_mode(crt, key, MODE_DEFAULT, false, true, "default_self_signed_rejected") != 0)
         return 2;
-    check("verify_block_reject", failed && !ready);
+    if (run_mode(crt, key, MODE_REJECT, false, true, "verify_block_reject") != 0)
+        return 2;
     check("verify_block_reject_called", atomic_load(&g_block_calls) == 1);
-    ready = failed = false;
-    atomic_store(&g_block_calls, 0);
-    if (run_handshake(argv[1], argv[2], MODE_ACCEPT, &ready, &failed) != 0)
+    if (run_mode(crt, key, MODE_ACCEPT, true, false, "verify_block_accept") != 0)
         return 2;
-    check("verify_block_accept", ready && !failed);
     check("verify_block_accept_called", atomic_load(&g_block_calls) == 1);
-    ready = failed = false;
-    atomic_store(&g_block_calls, 0);
-    if (run_handshake(argv[1], argv[2], MODE_LATE_ACCEPT, &ready, &failed) != 0)
+    if (run_mode(crt, key, MODE_ACCEPT_DOUBLE, true, false, "verify_block_accept_double") != 0)
         return 2;
-    check("verify_block_late_accept", ready && !failed);
+    check("verify_block_accept_double_called", atomic_load(&g_block_calls) == 1);
+    if (run_mode(crt, key, MODE_REJECT_DOUBLE, false, true, "verify_block_reject_double") != 0)
+        return 2;
+    check("verify_block_reject_double_called", atomic_load(&g_block_calls) == 1);
+    if (run_mode(crt, key, MODE_LATE_ACCEPT, true, false, "verify_block_late_accept") != 0)
+        return 2;
     check("verify_block_late_accept_called", atomic_load(&g_block_calls) == 1);
-    ready = failed = false;
-    atomic_store(&g_block_calls, 0);
-    if (run_handshake(argv[1], argv[2], MODE_LATE_REJECT, &ready, &failed) != 0)
+    if (run_mode(crt, key, MODE_LATE_ACCEPT_DOUBLE, true, false,
+                 "verify_block_late_accept_double") != 0)
         return 2;
-    check("verify_block_late_reject", failed && !ready);
+    check("verify_block_late_accept_double_called", atomic_load(&g_block_calls) == 1);
+    if (run_mode(crt, key, MODE_LATE_REJECT, false, true, "verify_block_late_reject") != 0)
+        return 2;
     check("verify_block_late_reject_called", atomic_load(&g_block_calls) == 1);
-    ready = failed = false;
-    atomic_store(&g_block_calls, 0);
+    if (run_mode(crt, key, MODE_LATE_REJECT_DOUBLE, false, true,
+                 "verify_block_late_reject_double") != 0)
+        return 2;
+    check("verify_block_late_reject_double_called", atomic_load(&g_block_calls) == 1);
     atomic_store(&g_late_calls, 0);
-    if (run_handshake(argv[1], argv[2], MODE_TIMEOUT_ANSWER, &ready, &failed) != 0)
+    if (run_mode(crt, key, MODE_TIMEOUT_ANSWER, false, true, "verify_block_timeout_fails") != 0)
         return 2;
     for (int i = 0; i < 200 && atomic_load(&g_late_calls) < 1; i++)
         usleep(10000);
-    check("verify_block_timeout_fails", failed && !ready);
     check("verify_block_late_answer_after_timeout_safe",
+          atomic_load(&g_block_calls) == 1 && atomic_load(&g_late_calls) == 1);
+    atomic_store(&g_late_calls, 0);
+    if (run_mode(crt, key, MODE_TIMEOUT_DOUBLE_ANSWER, false, true,
+                 "verify_block_timeout_double_answer_fails") != 0)
+        return 2;
+    for (int i = 0; i < 200 && atomic_load(&g_late_calls) < 1; i++)
+        usleep(10000);
+    check("verify_block_double_answer_after_timeout_safe",
           atomic_load(&g_block_calls) == 1 && atomic_load(&g_late_calls) == 1);
     printf("quic_peer_trust_test fails=%d\n", g_fail);
     return g_fail ? 1 : 0;

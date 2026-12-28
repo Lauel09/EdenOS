@@ -625,9 +625,13 @@ int _nw_tls_verify_peer_begin(void *ssl_void, bool is_server, const char *hostna
         if (sec_meta) state->sec_meta = _nw_tls_retain_sec_metadata(sec_meta);
 
         /* The completion block keeps the state alive until complete() is called,
-         * even if the handshake times out first. */
+         * even if the handshake times out first. Repeated complete() calls are
+         * ignored so the state is released exactly once. */
         _verify_state_retain(state);
+        __block atomic_int completion_consumed = 0;
         v_complete_t done = Block_copy(^(bool ok) {
+            if (atomic_exchange_explicit(&completion_consumed, 1, memory_order_acq_rel))
+                return;
             _verify_state_resolve(state, ok, -67843);
             _verify_state_release(state);
         });

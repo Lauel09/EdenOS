@@ -32,14 +32,13 @@ fi
     -subj "/CN=localhost" -addext "subjectAltName=DNS:localhost" >/dev/null 2>&1
 
 # shellcheck disable=SC2046
-clang -std=gnu11 -fblocks -Wall -Wextra -Wno-unused-parameter \
+QUIC_TEST_CERT="$OUT/server.crt" QUIC_TEST_KEY="$OUT/server.key" \
+sh "$ROOT/tools/fleet/verify-code.sh" --asan "$HERE/quic_peer_trust_test.c" -- \
+    -std=gnu11 -fblocks -Wno-unused-parameter \
     -DNW_TLS_VERIFY_TIMEOUT_NS=300000000LL \
     -I"$ROOT" -I"$ROOT/Libraries/Libsystem/libsystem_network" \
     $(pkg-config --cflags libngtcp2_crypto_ossl openssl) \
-    "$HERE/quic_peer_trust_test.c" \
     "$ROOT/Libraries/Libsystem/libsystem_network/nw_quic.c" \
     "$ROOT/Libraries/Libsystem/libsystem_network/nw_tls_bridge.c" \
     $(pkg-config --libs libngtcp2_crypto_ossl openssl) -lngtcp2 \
-    -lSystem -lpthread -o "$OUT/quic_peer_trust_test"
-
-"$OUT/quic_peer_trust_test" "$OUT/server.crt" "$OUT/server.key"
+    -lSystem -lpthread
