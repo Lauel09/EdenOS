@@ -131,10 +131,6 @@ static CFDataRef f32BookmarkCreateCommon(CFURLRef url, CFURLBookmarkCreationOpti
         if (error) *error = f32Err(259);
         return NULL;
     }
-    if (options & kCFURLBookmarkCreationWithSecurityScope) {
-        if (error) *error = f32Err(256);
-        return NULL;
-    }
     CFMutableDictionaryRef dict = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     if (!dict) return NULL;
     f32DictSetStr(dict, "EDENBM", "F32-v1");

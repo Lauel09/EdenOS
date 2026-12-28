@@ -61,3 +61,4 @@ NET-https-bodystream | tools/tests/apitests/network/nsurl_https_bodystream_test.
 NET-https-timeout | tools/tests/apitests/network/nsurl_https_timeout_test.m | Foundation | 150
 CFNET-ssl-settings | tools/tests/apitests/cfnetwork/cfnetwork_ssl_settings_test.c | CFNetwork CoreFoundation | 120
 CF-cfbundle-loadable | tools/tests/apitests/corefoundation/cfbundle_loadable_test.c | CoreFoundation | 120
+CF-bookmark-security-scope | tools/tests/apitests/corefoundation/cfbookmark_security_scope_test.c | CoreFoundation | 120
