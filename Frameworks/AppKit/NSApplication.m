@@ -501,20 +501,56 @@ static char kEdenViewAppearanceKey;
 
 @interface NSView (EdenAppearancePropagation)
 - (void)viewDidChangeEffectiveAppearance;
+- (void)_notifyEffectiveAppearanceChange;
+- (void)_markNeedsDisplayForEffectiveAppearanceChange;
 - (void)_propagateEffectiveAppearanceChange;
 @end
 
 @interface NSWindow (EdenTitlebarInvalidate)
 - (void)_invalidateTitlebar;
+- (BOOL)_edenHasFreshAppearanceFlush;
+- (void)_edenInvalidateAppearanceFlush;
 @end
 
 @interface NSApplication (EdenAppearancePropagation)
 - (void)_notifyEffectiveAppearanceChanged;
+- (void)_notifyEffectiveAppearanceChangedForce:(BOOL)force;
 @end
 
 static os_unfair_lock sWindowsLock = OS_UNFAIR_LOCK_INIT;
 static os_unfair_lock sAppearanceRefreshLock = OS_UNFAIR_LOCK_INIT;
 static BOOL sAppearanceRefreshPending = NO;
+static uint64_t sLastAppliedAppearanceSig = 0;
+
+static uint64_t _edenAppearanceSignature(void);
+
+static uint64_t _edenMixAppearanceSignature(uint64_t h, uint64_t v) {
+    return h ^ (v + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2));
+}
+
+static uint64_t _edenAppearanceSignature(void) {
+    uint64_t h = 14695981039346656037ULL;
+    h = _edenMixAppearanceSignature(h, (uint64_t)[NSAppearance _harmonyThemeFamily]);
+    h = _edenMixAppearanceSignature(h, (uint64_t)[NSAppearance _harmonyAccent]);
+    h = _edenMixAppearanceSignature(h, [NSAppearance _harmonyBackdropBlurEnabled] ? 1 : 0);
+    h = _edenMixAppearanceSignature(h, [NSAppearance _harmonyIncreaseContrastEnabled] ? 1 : 0);
+    h = _edenMixAppearanceSignature(
+        h, (uint64_t)[[NSAppearance _systemAppearance] _harmonyAppearanceCode]);
+    return h ? h : 1ULL;
+}
+
+/* Exposed to NSWindow.m so freshness compares both the system settings and
+ * this window's own effective appearance (an app may override it). */
+uint64_t _edenWindowAppearanceSignature(NSWindow *window) {
+    uint64_t h = _edenAppearanceSignature();
+    NSAppearance *eff = (window != nil) ? [window effectiveAppearance] : nil;
+    if (eff != nil) {
+        h = _edenMixAppearanceSignature(h, (uint64_t)[eff _harmonyAppearanceCode]);
+        NSString *name = [eff name];
+        h = _edenMixAppearanceSignature(h, name ? (uint64_t)[name hash] : 0);
+    }
+    return h ? h : 1ULL;
+}
 
 static void _edenApplyAppearanceChangeOnMainThread(NSApplication *app) {
     if (app == nil) return;
@@ -522,6 +558,13 @@ static void _edenApplyAppearanceChangeOnMainThread(NSApplication *app) {
     [NSAppearance _refreshSystemAppearance];
     if ([app appearance] == nil) {
         [NSAppearance setCurrentAppearance:nil];
+    }
+    /* Distribution posts both the Darwin and distributed theme notifications;
+     * skip duplicate callbacks that resolve to the same appearance state so
+     * apps don't repaint every window twice per switch (#149). */
+    if (_edenAppearanceSignature() == sLastAppliedAppearanceSig) {
+        [pool release];
+        return;
     }
     [app _notifyEffectiveAppearanceChanged];
     [pool release];
@@ -611,40 +654,58 @@ static NSApplicationActivationPolicy sEdenActivationPolicy = NSApplicationActiva
 - (void)setAppearance:(NSAppearance *)appearance {
     objc_setAssociatedObject(self, &kEdenAppAppearanceKey, appearance, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [NSAppearance setCurrentAppearance:appearance];
-    [self _notifyEffectiveAppearanceChanged];
+    /* An explicit setAppearance: is never a duplicate notification. */
+    [self _notifyEffectiveAppearanceChangedForce:YES];
 }
 - (NSAppearance *)effectiveAppearance {
     NSAppearance *app = [self appearance];
     return app ? app : [NSAppearance _systemAppearance];
 }
 - (void)_notifyEffectiveAppearanceChanged {
+    [self _notifyEffectiveAppearanceChangedForce:NO];
+}
+- (void)_notifyEffectiveAppearanceChangedForce:(BOOL)force {
     if (![NSThread isMainThread]) {
         [self retain];
         dispatch_async(dispatch_get_main_queue(), ^{
-            [self _notifyEffectiveAppearanceChanged];
+            [self _notifyEffectiveAppearanceChangedForce:force];
             [self release];
         });
         [self _wakeUp];
         return;
     }
+    sLastAppliedAppearanceSig = _edenAppearanceSignature();
     os_unfair_lock_lock(&sWindowsLock);
     NSArray *wins = [NSArray arrayWithArray:_windows];
     os_unfair_lock_unlock(&sWindowsLock);
     for (NSWindow *w in wins) {
-        [[w _backgroundView] _propagateEffectiveAppearanceChange];
         [w _updateVisualEffectBackdrop];
+        /* If the app's own theme handler already rendered and presented a
+         * frame for this appearance state, still deliver
+         * viewDidChangeEffectiveAppearance, but skip the duplicate dirtiness
+         * and repaint (#149). */
+        if (!force && [w _edenHasFreshAppearanceFlush]) {
+            [[w _backgroundView] _notifyEffectiveAppearanceChange];
+            continue;
+        }
+        [w _edenInvalidateAppearanceFlush];
+        [[w _backgroundView] _propagateEffectiveAppearanceChange];
         [w _invalidateTitlebar];
+        /* Defer the repaint to the run loop's coalesced display pass so a
+         * multi-window or multi-notification theme switch produces one
+         * frame per window instead of one frame per notification (#149). */
         [w setViewsNeedDisplay:YES];
-        if ([w isVisible] && ![w isMiniaturized])
-            [w display];
     }
     if (_menuBarWindow != nil) {
-        [[_menuBarWindow _backgroundView] _propagateEffectiveAppearanceChange];
         [_menuBarWindow _updateVisualEffectBackdrop];
-        [_menuBarWindow _invalidateTitlebar];
-        [_menuBarWindow setViewsNeedDisplay:YES];
-        if ([_menuBarWindow isVisible] && ![_menuBarWindow isMiniaturized])
-            [_menuBarWindow display];
+        if (!force && [_menuBarWindow _edenHasFreshAppearanceFlush]) {
+            [[_menuBarWindow _backgroundView] _notifyEffectiveAppearanceChange];
+        } else {
+            [_menuBarWindow _edenInvalidateAppearanceFlush];
+            [[_menuBarWindow _backgroundView] _propagateEffectiveAppearanceChange];
+            [_menuBarWindow _invalidateTitlebar];
+            [_menuBarWindow setViewsNeedDisplay:YES];
+        }
     }
 }
 static NSUInteger sEdenPresentationOptions = 0;
@@ -675,12 +736,13 @@ static NSUInteger sEdenPresentationOptions = 0;
 }
 - (void)setAppearance:(NSAppearance *)appearance {
     objc_setAssociatedObject(self, &kEdenWindowAppearanceKey, appearance, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [self _edenInvalidateAppearanceFlush];
     [[self _backgroundView] _propagateEffectiveAppearanceChange];
     [self _updateVisualEffectBackdrop];
     [self _invalidateTitlebar];
+    /* Defer presentation to the run loop so a synchronous theme handler that
+     * flushes right after this does not produce a duplicate frame (#149). */
     [self setViewsNeedDisplay:YES];
-    if ([self isVisible] && ![self isMiniaturized])
-        [self display];
 }
 - (NSAppearance *)effectiveAppearance {
     NSAppearance *own = [self appearance];
@@ -711,17 +773,28 @@ static NSUInteger sEdenPresentationOptions = 0;
 - (void)viewDidChangeEffectiveAppearance {
     /* Subclasses override to react to Light/Dark appearance changes. */
 }
-- (void)_propagateEffectiveAppearanceChange {
+- (void)_notifyEffectiveAppearanceChange {
     NSAppearance *eff = [self effectiveAppearance];
     [eff performAsCurrentDrawingAppearance:^{
         [self viewDidChangeEffectiveAppearance];
     }];
+    NSArray *subs = [[self subviews] copy];
+    for (NSView *sub in subs) {
+        [sub _notifyEffectiveAppearanceChange];
+    }
+    [subs release];
+}
+- (void)_markNeedsDisplayForEffectiveAppearanceChange {
     [self setNeedsDisplay:YES];
     NSArray *subs = [[self subviews] copy];
     for (NSView *sub in subs) {
-        [sub _propagateEffectiveAppearanceChange];
+        [sub _markNeedsDisplayForEffectiveAppearanceChange];
     }
     [subs release];
+}
+- (void)_propagateEffectiveAppearanceChange {
+    [self _notifyEffectiveAppearanceChange];
+    [self _markNeedsDisplayForEffectiveAppearanceChange];
 }
 @end
 

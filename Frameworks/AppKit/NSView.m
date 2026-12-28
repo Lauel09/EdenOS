@@ -81,6 +81,10 @@ NSString * const NSTextInputContextKeyboardSelectionDidChangeNotification = @"NS
 - (NSView *)_edenHostView;
 @end
 
+@interface NSWindow (EdenAppearanceRedraw)
+- (void)_edenNoteRedrawFromView:(NSView *)view rect:(NSRect)rect;
+@end
+
 static inline void NSViewAttachLayerHost(NSView *self, CALayer *layer) {
    if(layer!=nil)
     [layer _edenSetHostView:self];
@@ -2472,6 +2476,7 @@ NSRect _appkit_align_rect_with_options(NSRect rect, NSAlignmentOptions options) 
    // We do the flushWindow here. If any of the display* methods are being used, you want it to update on screen immediately.
    // If the view hierarchy is being displayed as needed at the end of an event, flushing will be disabled and this will just
    // mark the window as needing flushing which will happen when all the views have finished being displayed
+   [[self window] _edenNoteRedrawFromView:self rect:rect];
    [[self window] flushWindow];
 }
 

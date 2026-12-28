@@ -56,6 +56,8 @@
 #import <AppKit/NSView+AutoLayout.h>
 #import <AppKit/NSImage.h>
 #import <objc/runtime.h>
+
+extern uint64_t _edenWindowAppearanceSignature(NSWindow *window);
 #import <AppKit/NSDraggingManager.h>
 #import <AppKit/NSCursor.h>
 #import <AppKit/NSTextView.h>
@@ -2778,6 +2780,33 @@ static void _invalidateSubtreeForKeyState(NSView *view) {
    _flushDisabled--;
 }
 
+static char kEdenWindowAppearanceFlushSigKey;
+static char kEdenWindowDrawnAppearanceSigKey;
+
+-(BOOL)_edenHasFreshAppearanceFlush {
+    NSNumber *sig = objc_getAssociatedObject(self, &kEdenWindowAppearanceFlushSigKey);
+    return sig != nil && [sig unsignedLongLongValue] == _edenWindowAppearanceSignature(self);
+}
+
+-(void)_edenInvalidateAppearanceFlush {
+    objc_setAssociatedObject(self, &kEdenWindowAppearanceFlushSigKey, nil,
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+-(void)_edenNoteRedrawFromView:(NSView *)view rect:(NSRect)rect {
+    if (view == nil || _contentView == nil || _backgroundView == nil)
+        return;
+    NSRect drawn = [view convertRect:rect toView:nil];
+    NSRect contentRect = [_contentView convertRect:[_contentView bounds] toView:nil];
+    NSRect frameRect = [_backgroundView convertRect:[_backgroundView bounds] toView:nil];
+    if (!NSContainsRect(drawn, contentRect) && !NSContainsRect(drawn, frameRect))
+        return;
+    uint64_t sig = _edenWindowAppearanceSignature(self);
+    objc_setAssociatedObject(self, &kEdenWindowDrawnAppearanceSigKey,
+                             [NSNumber numberWithUnsignedLongLong:sig],
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
 -(void)flushWindow {
     if(_flushDisabled > 0)
         _flushNeeded=YES;
@@ -2798,6 +2827,12 @@ static void _invalidateSubtreeForKeyState(NSView *view) {
                 SLSFlushWindow(_slsConnection, _slsWindowID, NULL,
                                _appkit_window_logical_to_skylight_local_rect(
                                    _frame.size, (double)[self backingScaleFactor]));
+                /* Only remember the appearance of content actually drawn;
+                 * a flush with stale pixels must not look up to date. */
+                NSNumber *drawn =
+                    objc_getAssociatedObject(self, &kEdenWindowDrawnAppearanceSigKey);
+                objc_setAssociatedObject(self, &kEdenWindowAppearanceFlushSigKey, drawn,
+                                         OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             }
         }
     }

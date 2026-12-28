@@ -246,6 +246,7 @@ run_arch() {
         -L"$EDEN_SDK/usr/lib/system" -L"$EDEN_SYSROOT/usr/lib" \
         -F"$EDEN_SYSROOT/System/Library/Frameworks" \
         -F"$EDEN_SYSROOT/System/Library/PrivateFrameworks" \
+        -Wl,-syslibroot,"$EDEN_SYSROOT" -L"$EDEN_SYSROOT/usr/lib/swift" \
         "$PROBE_SRC" \
         -framework AppKit -framework IOSurface -framework CoreGraphics \
         -framework Foundation -framework CoreFoundation \
