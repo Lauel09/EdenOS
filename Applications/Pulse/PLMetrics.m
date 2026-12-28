@@ -841,22 +841,26 @@ static BOOL plReadSystemDiskCounters(uint64_t *outReadBytes,
             sysmond_resp_hdr_t hdr;
             if (plReadFull(fd, &hdr, sizeof(hdr)) &&
                 hdr.magic == SYSMOND_MAGIC &&
-                hdr.version == SYSMOND_VERSION &&
-                hdr.status == 0 &&
-                hdr.count <= 1048576u) {
-                if (hdr.count == 0) {
+                hdr.version == SYSMOND_VERSION) {
+                if (hdr.status == EPERM) {
                     close(fd);
-                    return @"(No open files or unavailable)";
+                    return @"Not permitted";
                 }
-                char *buf = (char *)malloc((size_t)hdr.count + 1);
-                if (buf && plReadFull(fd, buf, hdr.count)) {
-                    buf[hdr.count] = '\0';
-                    NSString *res = [NSString stringWithUTF8String:buf];
+                if (hdr.status == 0 && hdr.count <= 1048576u) {
+                    if (hdr.count == 0) {
+                        close(fd);
+                        return @"(No open files or unavailable)";
+                    }
+                    char *buf = (char *)malloc((size_t)hdr.count + 1);
+                    if (buf && plReadFull(fd, buf, hdr.count)) {
+                        buf[hdr.count] = '\0';
+                        NSString *res = [NSString stringWithUTF8String:buf];
+                        free(buf);
+                        close(fd);
+                        return res ?: @"";
+                    }
                     free(buf);
-                    close(fd);
-                    return res ?: @"";
                 }
-                free(buf);
             }
         }
         close(fd);

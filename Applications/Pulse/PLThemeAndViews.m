@@ -1588,6 +1588,13 @@ static NSTextField *plMakeInspectorLabel(NSString *text, NSTextAlignment align, 
         _headerLabels = lbls;
 
         _pathValue = plMakeInspectorLabel(@"-", NSTextAlignmentLeft, valFont);
+        _pathValue.lineBreakMode = NSLineBreakByTruncatingMiddle;
+        if ([_pathValue.cell respondsToSelector:@selector(setLineBreakMode:)]) {
+            [_pathValue.cell setLineBreakMode:NSLineBreakByTruncatingMiddle];
+        }
+        if ([_pathValue.cell respondsToSelector:@selector(setUsesSingleLineMode:)]) {
+            [_pathValue.cell setUsesSingleLineMode:YES];
+        }
         [cv addSubview:_pathValue];
 
         _parentButton = [[NSButton alloc] initWithFrame:NSZeroRect];
@@ -1762,6 +1769,29 @@ static NSTextField *plMakeInspectorLabel(NSString *text, NSTextAlignment align, 
     [_kvView setNeedsDisplay:YES];
 }
 
+static NSString *plMiddleTruncate(NSString *str, CGFloat maxWidth, NSFont *font) {
+    if (str.length == 0 || maxWidth < 32.0) return str ?: @"-";
+    NSDictionary *attrs = @{ NSFontAttributeName : font ?: PLSystemFont(11.5, NSFontWeightRegular) };
+    if ([str sizeWithAttributes:attrs].width <= maxWidth) return str;
+    NSString *ell = @"\u2026";
+    NSUInteger len = str.length;
+    NSUInteger lo = 1, hi = len / 2;
+    NSString *best = ell;
+    while (lo <= hi) {
+        NSUInteger mid = (lo + hi) / 2;
+        NSString *cand = [NSString stringWithFormat:@"%@%@%@",
+                          [str substringToIndex:mid], ell, [str substringFromIndex:len - mid]];
+        if ([cand sizeWithAttributes:attrs].width <= maxWidth) {
+            best = cand;
+            lo = mid + 1;
+        } else {
+            if (mid == 0) break;
+            hi = mid - 1;
+        }
+    }
+    return best;
+}
+
 - (void)updateWithProcess:(PLProcessInfo *)proc parentName:(NSString *)parentName {
     _proc = proc;
     _parentName = [parentName copy];
@@ -1774,7 +1804,10 @@ static NSTextField *plMakeInspectorLabel(NSString *text, NSTextAlignment align, 
     }
 
     _window.title = [NSString stringWithFormat:@"%@ (%d)", proc.name ?: @"Process", (int)proc.pid];
-    _pathValue.stringValue = (proc.hasPath && proc.execPath.length > 0) ? proc.execPath : @"-";
+    NSString *fullPath = (proc.hasPath && proc.execPath.length > 0) ? proc.execPath : nil;
+    CGFloat pathW = _pathValue.frame.size.width > 40.0 ? _pathValue.frame.size.width - 4.0 : 280.0;
+    _pathValue.stringValue = fullPath ? plMiddleTruncate(fullPath, pathW, _pathValue.font) : @"-";
+    _pathValue.toolTip = fullPath;
     NSString *pTitle = [NSString stringWithFormat:@"%@ (%d)",
                         (parentName.length > 0 ? parentName : @"kernel_task"), (int)proc.ppid];
     NSColor *linkCol = _theme.dark ? PLHex(0x5AA9FFu, 1.0) : PLHex(0x0066CCu, 1.0);

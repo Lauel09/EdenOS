@@ -1178,7 +1178,8 @@ static uint64_t PLProcessMemMetric(PLProcessInfo *p) {
     if (![cell isKindOfClass:[NSTextFieldCell class]]) return;
     NSTextFieldCell *tc = (NSTextFieldCell *)cell;
     BOOL selected = ([tableView selectedRow] == row);
-    [tc setTextColor:selected ? [NSColor whiteColor] : self.theme.primaryText];
+    NSColor *selText = self.theme.inactive ? self.theme.primaryText : [NSColor whiteColor];
+    [tc setTextColor:selected ? selText : self.theme.primaryText];
 
     if ([cell isKindOfClass:[PLProcessNameCell class]]) {
         PLProcessNameCell *nc = (PLProcessNameCell *)cell;
@@ -1778,12 +1779,17 @@ static int PLRunSelfTest(void) {
                                    !NSIntersectsRect(qBtnF, tabF) && !NSIntersectsRect(tabF, sfF) &&
                                    svMin.size.height >= 120.0 && sfF.size.width >= 100.0) ? 1 : 0;
 
-        /* Real WCAG contrast ratio check for selected row (Light & Dark >= 4.5:1) */
+        /* Real WCAG contrast ratio check for selected row (Active & Inactive, Light & Dark >= 4.5:1) */
         PLTheme *lt = [PLTheme themeForDark:NO inactive:NO];
         PLTheme *dt = [PLTheme themeForDark:YES inactive:NO];
+        PLTheme *ltInact = [PLTheme themeForDark:NO inactive:YES];
+        PLTheme *dtInact = [PLTheme themeForDark:YES inactive:YES];
         double crLight = PLContrastRatio(lt.rowSelectedBg, [NSColor whiteColor]);
         double crDark = PLContrastRatio(dt.rowSelectedBg, [NSColor whiteColor]);
-        int contrastOk = (crLight >= 4.5 && crDark >= 4.5) ? 1 : 0;
+        double crLightInact = PLContrastRatio(ltInact.rowSelectedBg, ltInact.primaryText);
+        double crDarkInact = PLContrastRatio(dtInact.rowSelectedBg, dtInact.primaryText);
+        int contrastOk = (crLight >= 4.5 && crDark >= 4.5 &&
+                          crLightInact >= 4.5 && crDarkInact >= 4.5) ? 1 : 0;
 
         /* 20 visible window resizes RSS flatness check */
         @autoreleasepool {
@@ -1817,7 +1823,8 @@ static int PLRunSelfTest(void) {
         printf("CHECK PULSE_ROOT_PROC_MEM_OK: %d\n", rootProcMemOk);
         printf("CHECK PULSE_PROCESSES_LAYOUT_OK: %d\n", layoutOk);
         printf("CHECK PULSE_RESIZE_NO_OCCLUSION_OK: %d\n", resizeNoOcclusionOk);
-        printf("CHECK PULSE_SELECTED_ROW_CONTRAST_OK: %d (light=%.2f dark=%.2f)\n", contrastOk, crLight, crDark);
+        printf("CHECK PULSE_SELECTED_ROW_CONTRAST_OK: %d (light=%.2f dark=%.2f light_inact=%.2f dark_inact=%.2f)\n",
+               contrastOk, crLight, crDark, crLightInact, crDarkInact);
         printf("CHECK PULSE_LIVE_THEME_SWITCH_OK: %d\n", themeOk);
         printf("CHECK PULSE_FIVE_TABS_OK: %d\n", fiveTabsOk);
         printf("CHECK PULSE_TABLE_SORT_OK: %d\n", sortOk);
