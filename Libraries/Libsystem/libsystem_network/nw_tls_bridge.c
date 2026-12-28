@@ -1084,6 +1084,94 @@ static int _dechunk_body(uint8_t *buf, size_t len, uint8_t **out_buf, size_t *ou
     return 0;
 }
 
+static int _https_find_header_term(const uint8_t *buf, size_t len, size_t from, size_t *sep) {
+    if (len < 4 || from > len - 4) return 0;
+    for (size_t i = from; i + 3 < len; i++) {
+        if (buf[i] == '\r' && buf[i + 1] == '\n' && buf[i + 2] == '\r' && buf[i + 3] == '\n') {
+            *sep = i;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int _https_status_from_line(const uint8_t *buf, size_t len) {
+    if (len < 12 || memcmp(buf, "HTTP/", 5) != 0) return -1;
+    size_t i = 5;
+    while (i < len && buf[i] != ' ') i++;
+    while (i < len && buf[i] == ' ') i++;
+    if (i + 3 > len) return -1;
+    if (buf[i] < '0' || buf[i] > '9' || buf[i + 1] < '0' || buf[i + 1] > '9' ||
+        buf[i + 2] < '0' || buf[i + 2] > '9')
+        return -1;
+    return (buf[i] - '0') * 100 + (buf[i + 1] - '0') * 10 + (buf[i + 2] - '0');
+}
+
+typedef struct {
+    size_t pos;
+    uint64_t rem;
+    int state; /* 0 size line, 1 data, 2 data CRLF, 3 trailers, 4 done */
+} eden_https_chunk_scan_t;
+
+static int _https_chunked_complete(const uint8_t *buf, size_t len,
+                                   eden_https_chunk_scan_t *st) {
+    for (;;) {
+        if (st->state == 4) return 1;
+        if (st->state == 0) {
+            size_t i = st->pos;
+            while (i + 1 < len && !(buf[i] == '\r' && buf[i + 1] == '\n')) i++;
+            if (i + 1 >= len) return 0;
+            size_t j = st->pos;
+            while (j < i && (buf[j] == ' ' || buf[j] == '\t')) j++;
+            uint64_t sz = 0;
+            int digits = 0;
+            while (j < i) {
+                unsigned v;
+                if (buf[j] >= '0' && buf[j] <= '9') v = (unsigned)(buf[j] - '0');
+                else if (buf[j] >= 'a' && buf[j] <= 'f') v = (unsigned)(buf[j] - 'a' + 10);
+                else if (buf[j] >= 'A' && buf[j] <= 'F') v = (unsigned)(buf[j] - 'A' + 10);
+                else break;
+                if (sz > (UINT64_MAX - v) / 16ULL) return -1;
+                sz = sz * 16ULL + v;
+                digits++;
+                j++;
+            }
+            if (!digits) return -1;
+            st->pos = i + 2;
+            if (sz == 0) {
+                st->state = 3;
+            } else {
+                st->rem = sz;
+                st->state = 1;
+            }
+        } else if (st->state == 1) {
+            size_t avail = len - st->pos;
+            size_t take = avail;
+            if ((uint64_t)take > st->rem) take = (size_t)st->rem;
+            st->pos += take;
+            st->rem -= (uint64_t)take;
+            if (st->rem != 0) return 0;
+            st->state = 2;
+        } else if (st->state == 2) {
+            if (len - st->pos < 2) return 0;
+            if (buf[st->pos] != '\r' || buf[st->pos + 1] != '\n') return -1;
+            st->pos += 2;
+            st->state = 0;
+        } else if (st->state == 3) {
+            if (len - st->pos < 2) return 0;
+            if (buf[st->pos] == '\r' && buf[st->pos + 1] == '\n') {
+                st->pos += 2;
+                st->state = 4;
+                return 1;
+            }
+            size_t i = st->pos;
+            while (i + 1 < len && !(buf[i] == '\r' && buf[i + 1] == '\n')) i++;
+            if (i + 1 >= len) return 0;
+            st->pos = i + 2;
+        }
+    }
+}
+
 static int _https_headers_have_field(const char *headers, const char *name) {
     if (!headers || !name) return 0;
     size_t nlen = strlen(name);
@@ -1596,6 +1684,17 @@ static int _eden_https_perform_common(const char *method, const char *host, uint
     }
     int read_error = 0;
     int read_timed_out = 0;
+    int header_alloc_failed = 0;
+    int final_headers = 0;
+    int no_body = 0;
+    int is_chunked = 0;
+    int has_resp_content_length = 0;
+    uint64_t resp_content_length = 0;
+    size_t hdr_start = 0;
+    size_t final_body_off = 0;
+    int is_head = (method && strcasecmp(method, "HEAD") == 0);
+    eden_https_chunk_scan_t chunk_scan;
+    memset(&chunk_scan, 0, sizeof(chunk_scan));
     for (;;) {
         if (total + 8192 + 1 > cap) {
             if (cap > SIZE_MAX / 2) {
@@ -1659,52 +1758,89 @@ static int _eden_https_perform_common(const char *method, const char *host, uint
         }
         if (n == 0) break;
         total += (size_t)n;
+        resp[total] = 0;
+        if (!final_headers) {
+            for (;;) {
+                size_t sep = 0;
+                if (!_https_find_header_term(resp, total, hdr_start, &sep)) break;
+                size_t hdr_len = sep - hdr_start;
+                int status = _https_status_from_line(resp + hdr_start, hdr_len);
+                if (status >= 100 && status <= 199) {
+                    hdr_start = sep + 4;
+                    continue;
+                }
+                out->raw_headers = malloc(hdr_len + 1);
+                if (!out->raw_headers) {
+                    header_alloc_failed = 1;
+                    break;
+                }
+                memcpy(out->raw_headers, resp + hdr_start, hdr_len);
+                out->raw_headers[hdr_len] = 0;
+                out->raw_headers_len = hdr_len;
+                const char *eol = strstr(out->raw_headers, "\r\n");
+                size_t sl_len = eol ? (size_t)(eol - out->raw_headers) : hdr_len;
+                out->status_line = strndup(out->raw_headers, sl_len);
+                const char *sp = out->status_line ? strchr(out->status_line, ' ') : NULL;
+                out->status_code = sp ? atoi(sp + 1) : (status >= 0 ? status : 0);
+                final_headers = 1;
+                final_body_off = sep + 4;
+                no_body = is_head || out->status_code == 204 || out->status_code == 304;
+                if (!no_body) {
+                    is_chunked =
+                        (strcasestr(out->raw_headers, "Transfer-Encoding: chunked") != NULL ||
+                         strcasestr(out->raw_headers, "Transfer-Encoding:chunked") != NULL);
+                    if (!is_chunked)
+                        has_resp_content_length = _https_header_u64(
+                            out->raw_headers, "Content-Length", &resp_content_length);
+                }
+                break;
+            }
+            if (header_alloc_failed) break;
+        }
+        if (final_headers) {
+            if (no_body) break;
+            size_t body_have = total - final_body_off;
+            if (is_chunked) {
+                int cr = _https_chunked_complete(resp + final_body_off, body_have, &chunk_scan);
+                if (cr > 0) break;
+                if (cr < 0) {
+                    read_error = 1;
+                    break;
+                }
+            } else if (has_resp_content_length &&
+                       (uint64_t)body_have >= resp_content_length) {
+                break;
+            }
+        }
     }
     resp[total] = 0;
     if (tls) _nw_tls_destroy(tls);
     close(fd);
+    if (header_alloc_failed) {
+        free(resp);
+        out->posix_errno = ENOMEM;
+        return -1;
+    }
     if (read_timed_out) {
         free(resp);
         out->posix_errno = ETIMEDOUT;
         out->url_error = -1001; /* NSURLErrorTimedOut */
         return -1;
     }
-
-    uint8_t *hdr_end = NULL;
-    for (size_t i = 0; i + 3 < total; i++) {
-        if (resp[i] == '\r' && resp[i+1] == '\n' && resp[i+2] == '\r' && resp[i+3] == '\n') {
-            hdr_end = resp + i;
-            break;
-        }
-    }
-    if (!hdr_end) {
+    if (!final_headers) {
         free(resp);
         out->posix_errno = read_error ? ECONNRESET : EPROTO;
         if (read_error) out->url_error = -1005; /* NSURLErrorNetworkConnectionLost */
         return -1;
     }
-    size_t hbytes = (size_t)(hdr_end - resp);
-    out->raw_headers = malloc(hbytes + 1);
-    if (out->raw_headers) {
-        memcpy(out->raw_headers, resp, hbytes);
-        out->raw_headers[hbytes] = 0;
-        out->raw_headers_len = hbytes;
-    }
-    const char *eol = strstr(out->raw_headers ? out->raw_headers : "", "\r\n");
-    size_t sl_len = eol ? (size_t)(eol - out->raw_headers) : hbytes;
-    out->status_line = strndup(out->raw_headers ? out->raw_headers : "", sl_len);
-    const char *sp = out->status_line ? strchr(out->status_line, ' ') : NULL;
-    if (sp) out->status_code = atoi(sp + 1);
 
-    uint8_t *bstart = hdr_end + 4;
-    size_t blen = total - (size_t)(bstart - resp);
-    bool is_chunked = (out->raw_headers &&
-                       (strcasestr(out->raw_headers, "Transfer-Encoding: chunked") != NULL ||
-                        strcasestr(out->raw_headers, "Transfer-Encoding:chunked") != NULL));
-    uint64_t resp_content_length = 0;
-    int has_resp_content_length =
-        !is_chunked && _https_header_u64(out->raw_headers, "Content-Length", &resp_content_length);
-    if (is_chunked) {
+    uint8_t *bstart = resp + final_body_off;
+    size_t blen = total - final_body_off;
+    if (no_body) {
+        blen = 0;
+        is_chunked = 0;
+        has_resp_content_length = 0;
+    } else if (is_chunked) {
         int complete = 0;
         if (_dechunk_body(bstart, blen, &out->body, &out->body_len, &complete) != 0 ||
             !complete) {
@@ -1738,14 +1874,13 @@ static int _eden_https_perform_common(const char *method, const char *host, uint
         }
     }
     free(resp);
-    if (!out->body && (blen > 0 || has_resp_content_length || is_chunked)) {
+    if (!no_body && !out->body && (blen > 0 || has_resp_content_length || is_chunked)) {
         out->posix_errno = ENOMEM;
         return -1;
     }
-    if (_https_decode_content_encoding(out) != 0) return -1;
+    if (!no_body && _https_decode_content_encoding(out) != 0) return -1;
     return 0;
 }
-
 int _eden_https_perform(const char *method, const char *host, uint16_t port,
     const char *path_and_query, const char *extra_headers,
     const uint8_t *req_body, size_t req_body_len,
