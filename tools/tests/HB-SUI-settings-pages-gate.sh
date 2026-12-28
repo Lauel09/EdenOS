@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: MPL-2.0
-# Contributor name: EdenOS Contributors
-# Contributor email: contributors@edenos.org
+# Contributor name: Siddharth Upadhyay
+# Contributor email: siddharthu333@gmail.com
 # Year: 2026
 #
 # HB-SUI-settings-pages-gate.sh -- live arm64 gate for issue #412: the Wi-Fi,
