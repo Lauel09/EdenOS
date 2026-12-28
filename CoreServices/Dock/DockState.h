@@ -40,6 +40,20 @@ bool dock_decode_file_url_path(const char *url_or_path, char *out_path, size_t o
 bool dock_minimized_cache_save(const char *path, const dock_min_cache_entry_t *entries, int count);
 int dock_minimized_cache_load(const char *path, dock_min_cache_entry_t *out_entries, int max_count);
 
+/* Mouse press/release tracking: mouse down only shows pressed state; moving off
+ * the pressed tile cancels; mouse up over the same uncancelled tile launches. */
+typedef struct dock_press_state {
+    int active;
+    int cancelled;
+    int tile_idx;
+} dock_press_state_t;
+
+void dock_press_reset(dock_press_state_t *p);
+bool dock_press_begin(dock_press_state_t *p, int tile_idx);
+bool dock_press_move(dock_press_state_t *p, int hover_tile_idx);
+int dock_press_release(dock_press_state_t *p, int release_tile_idx);
+int dock_press_visual_idx(const dock_press_state_t *p);
+
 #ifdef __cplusplus
 }
 #endif

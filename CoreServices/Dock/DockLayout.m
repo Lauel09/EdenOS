@@ -268,8 +268,7 @@ uint64_t dock_layout_hash_locked(const dock_state_t *dock) {
     h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)dock->hover_active);
     h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)dock->hover_idx);
     h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)dock->press_idx);
-    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)dock->anim.bounce_active);
-    h = dock_fnv1a_u64(h, (uint64_t)(int64_t)llround(dock->anim.bounce_offset_pt * 10.0));
+    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)dock_anim_has_active_bounce(&dock->anim));
     h = dock_fnv1a_u64(h, (uint64_t)dock->theme_gen);
     h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)dock->tile_count);
     h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)dock->metrics.dock_x);
@@ -282,6 +281,8 @@ uint64_t dock_layout_hash_locked(const dock_state_t *dock) {
     h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)dock->pill_local.h);
     for (int i = 0; i < dock->tile_count; i++) {
         const dock_tile_t *t = &dock->tiles[i];
+        double bpt = dock_anim_bounce_offset_for(&dock->anim, t->name, t->app_path);
+        h = dock_fnv1a_u64(h, (uint64_t)(int64_t)llround(bpt * 10.0));
         h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)t->type);
         h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)t->section);
         h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)t->local_x);

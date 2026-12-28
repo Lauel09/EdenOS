@@ -174,3 +174,50 @@ int dock_minimized_cache_load(const char *path, dock_min_cache_entry_t *out_entr
     fclose(f);
     return count;
 }
+
+void dock_press_reset(dock_press_state_t *p) {
+    if (!p)
+        return;
+    p->active = 0;
+    p->cancelled = 0;
+    p->tile_idx = -1;
+}
+
+bool dock_press_begin(dock_press_state_t *p, int tile_idx) {
+    if (!p)
+        return false;
+    if (tile_idx < 0) {
+        dock_press_reset(p);
+        return false;
+    }
+    p->active = 1;
+    p->cancelled = 0;
+    p->tile_idx = tile_idx;
+    return true;
+}
+
+bool dock_press_move(dock_press_state_t *p, int hover_tile_idx) {
+    if (!p || !p->active || p->cancelled)
+        return false;
+    if (hover_tile_idx != p->tile_idx) {
+        p->cancelled = 1;
+        return true;
+    }
+    return false;
+}
+
+int dock_press_release(dock_press_state_t *p, int release_tile_idx) {
+    if (!p)
+        return -1;
+    int launch_idx = -1;
+    if (p->active && !p->cancelled && p->tile_idx >= 0 && release_tile_idx == p->tile_idx)
+        launch_idx = p->tile_idx;
+    dock_press_reset(p);
+    return launch_idx;
+}
+
+int dock_press_visual_idx(const dock_press_state_t *p) {
+    if (!p || !p->active || p->cancelled)
+        return -1;
+    return p->tile_idx;
+}

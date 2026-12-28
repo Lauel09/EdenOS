@@ -74,24 +74,169 @@ static void test_frame_time_anim_and_interruptibility(void) {
     for (int f = 0; f < 15; f++) {
         t += DOCK_ANIM_FRAME_NS;
         (void)dock_anim_step(&a, t, NULL);
-        if (a.bounce_offset_pt < min_y)
-            min_y = a.bounce_offset_pt;
+        double off = dock_anim_bounce_offset_for(&a, "Atlas", "/System/Library/CoreServices/Atlas.app");
+        if (off < min_y)
+            min_y = off;
     }
     assert(min_y < -10.0); /* peaked near -20pt */
 
     /* Request graceful stop mid-hop */
-    dock_anim_stop_bounce(&a, false);
-    assert(a.bounce_active); /* still finishing hop */
+    dock_anim_stop_bounce_for(&a, "Atlas", "/System/Library/CoreServices/Atlas.app", false);
+    assert(dock_anim_has_active_bounce(&a)); /* still finishing hop */
     bool finished = false;
     for (int f = 0; f < 50 && !finished; f++) {
         t += DOCK_ANIM_FRAME_NS;
         (void)dock_anim_step(&a, t, &finished);
     }
     assert(finished);
-    assert(!a.bounce_active);
-    assert(a.bounce_offset_pt == 0.0);
+    assert(!dock_anim_has_active_bounce(&a));
+    assert(dock_anim_bounce_offset_for(&a, "Atlas", "/System/Library/CoreServices/Atlas.app") == 0.0);
     assert(!dock_anim_is_active(&a));
     printf("PASS test_frame_time_anim_and_interruptibility\n");
+}
+
+/* Review item 1: restarting hover or bounce after a long idle must restart the
+ * animation clock so the first 16.67ms frame eases smoothly (~0.31) instead of
+ * clamping dt=0.1s and jumping straight to ~0.89. */
+static void test_clock_restart_after_idle(void) {
+    dock_anim_state_t a;
+    dock_anim_init(&a);
+
+    uint64_t t = 1000000000ULL;
+    dock_anim_set_hover(&a, true, 300.0, t);
+    t += DOCK_ANIM_FRAME_NS;
+    (void)dock_anim_step(&a, t, NULL);
+    dock_anim_set_hover(&a, false, 0.0, t);
+    for (int f = 0; f < 40; f++) {
+        t += DOCK_ANIM_FRAME_NS;
+        (void)dock_anim_step(&a, t, NULL);
+    }
+    assert(!dock_anim_is_active(&a));
+
+    /* Idle for 5 full seconds, then re-enter hover. */
+    t += 5000000000ULL;
+    dock_anim_set_hover(&a, true, 320.0, t);
+    t += DOCK_ANIM_FRAME_NS;
+    bool changed = dock_anim_step(&a, t, NULL);
+    assert(changed);
+    /* First 16.67ms step with tau=0.045s is 1 - exp(-0.01667/0.045) ~= 0.31, never 0.89! */
+    assert(a.mag_current > 0.15 && a.mag_current < 0.45);
+
+    /* Settle back to idle, wait 5s again, then start a bounce: first step must be
+     * near the start of the parabolic arc (small negative offset, not jumped). */
+    dock_anim_set_hover(&a, false, 0.0, t);
+    for (int f = 0; f < 40; f++) {
+        t += DOCK_ANIM_FRAME_NS;
+        (void)dock_anim_step(&a, t, NULL);
+    }
+    assert(!dock_anim_is_active(&a));
+    t += 5000000000ULL;
+    dock_anim_start_bounce(&a, "Pulse", "/System/Applications/Pulse.app", t);
+    assert(a.last_step_ns == t);
+    t += DOCK_ANIM_FRAME_NS;
+    (void)dock_anim_step(&a, t, NULL);
+    double first_off = dock_anim_bounce_offset_for(&a, "Pulse", "/System/Applications/Pulse.app");
+    assert(first_off < 0.0 && first_off > -3.0);
+    printf("PASS test_clock_restart_after_idle (first_mag=%.3f first_bounce=%.2fpt)\n",
+           a.mag_current, first_off);
+}
+
+/* Review item 2: rapid pointer updates must only update targets; the single
+ * animation clock must cap steps/redraws strictly to max 60 per second. */
+static void test_frame_clock_cap_60hz(void) {
+    dock_anim_state_t a;
+    dock_anim_init(&a);
+
+    uint64_t t = 2000000000ULL;
+    dock_anim_set_hover(&a, true, 200.0, t);
+    int steps = 0;
+    for (int i = 1; i <= 100; i++) {
+        t += 1000000ULL; /* 1 ms per mouse event = 1000 Hz pointer flood */
+        dock_anim_set_hover(&a, true, 200.0 + (double)i * 2.0, t);
+        if (dock_anim_step(&a, t, NULL))
+            steps++;
+    }
+    /* Over 100 ms, a 60 Hz clock can step at most 6 times (allow <= 7 for rounding). */
+    assert(steps >= 4 && steps <= 7);
+    printf("PASS test_frame_clock_cap_60hz (100 pointer events in 100ms -> %d frames)\n", steps);
+}
+
+/* Review item 3: per-tile bounce state so several apps can bounce simultaneously
+ * and stop independently without snapping each other. */
+static void test_multiple_simultaneous_bounces(void) {
+    dock_anim_state_t a;
+    dock_anim_init(&a);
+    uint64_t t = 3000000000ULL;
+
+    dock_anim_start_bounce(&a, "Atlas", "/System/Library/CoreServices/Atlas.app", t);
+    for (int f = 0; f < 6; f++) {
+        t += DOCK_ANIM_FRAME_NS;
+        (void)dock_anim_step(&a, t, NULL);
+    }
+    dock_anim_start_bounce(&a, "Pulse", "/System/Applications/Pulse.app", t);
+    for (int f = 0; f < 6; f++) {
+        t += DOCK_ANIM_FRAME_NS;
+        (void)dock_anim_step(&a, t, NULL);
+    }
+
+    double off_atlas =
+        dock_anim_bounce_offset_for(&a, "Atlas", "/System/Library/CoreServices/Atlas.app");
+    double off_pulse =
+        dock_anim_bounce_offset_for(&a, "Pulse", "/System/Applications/Pulse.app");
+    assert(off_atlas < -5.0);
+    assert(off_pulse < -5.0);
+    assert(fabs(off_atlas - off_pulse) > 0.5); /* independent phases */
+
+    /* Stop only Atlas: Pulse must keep bouncing after Atlas settles to 0. */
+    dock_anim_stop_bounce_for(&a, "Atlas", "/System/Library/CoreServices/Atlas.app", false);
+    for (int f = 0; f < 50; f++) {
+        t += DOCK_ANIM_FRAME_NS;
+        (void)dock_anim_step(&a, t, NULL);
+        if (dock_anim_bounce_offset_for(&a, "Atlas", "/System/Library/CoreServices/Atlas.app") ==
+            0.0)
+            break;
+    }
+    assert(dock_anim_bounce_offset_for(&a, "Atlas", "/System/Library/CoreServices/Atlas.app") ==
+           0.0);
+    assert(dock_anim_has_active_bounce(&a));
+    assert(dock_anim_bounce_offset_for(&a, "Pulse", "/System/Applications/Pulse.app") < 0.0 ||
+           dock_anim_is_active(&a));
+    printf("PASS test_multiple_simultaneous_bounces (atlas=%.2fpt pulse=%.2fpt)\n", off_atlas,
+           off_pulse);
+}
+
+/* Review item 5: launch on mouse up over the same tile; mouse down only shows
+ * pressed state; moving off cancels the press and prevents launch. */
+static void test_press_release_and_move_off_cancel(void) {
+    dock_press_state_t p;
+    dock_press_reset(&p);
+    assert(dock_press_visual_idx(&p) == -1);
+
+    /* 1. Press down on tile 2 -> shows pressed state, no launch yet. */
+    assert(dock_press_begin(&p, 2));
+    assert(dock_press_visual_idx(&p) == 2);
+
+    /* 2. Release over same tile 2 -> returns tile 2 to launch and clears press. */
+    assert(dock_press_release(&p, 2) == 2);
+    assert(dock_press_visual_idx(&p) == -1);
+
+    /* 3. Press down on tile 2, move off to tile 3 -> cancels highlight & launch. */
+    assert(dock_press_begin(&p, 2));
+    assert(dock_press_move(&p, 3));
+    assert(dock_press_visual_idx(&p) == -1);
+    assert(dock_press_release(&p, 2) == -1); /* even moving back does not un-cancel */
+
+    /* 4. Press down on tile 2, move outside (-1) -> cancels highlight & launch. */
+    assert(dock_press_begin(&p, 2));
+    assert(dock_press_move(&p, -1));
+    assert(dock_press_visual_idx(&p) == -1);
+    assert(dock_press_release(&p, -1) == -1);
+
+    /* 5. Press down on tile 2, release directly on tile 4 -> does not launch. */
+    assert(dock_press_begin(&p, 2));
+    assert(dock_press_release(&p, 4) == -1);
+    assert(dock_press_visual_idx(&p) == -1);
+    printf("PASS test_press_release_and_move_off_cancel\n");
 }
 
 static void test_dirty_rect_partial_flush(void) {
@@ -214,12 +359,16 @@ static void test_stability_1000_mixed_actions(void) {
     }
     assert(!dock_anim_is_active(&a));
     assert(a.mag_current == 0.0);
-    assert(a.bounce_offset_pt == 0.0);
+    assert(!dock_anim_has_active_bounce(&a));
     printf("PASS test_stability_1000_mixed_actions (1000/1000 clean, settled idle)\n");
 }
 
 int main(void) {
     test_frame_time_anim_and_interruptibility();
+    test_clock_restart_after_idle();
+    test_frame_clock_cap_60hz();
+    test_multiple_simultaneous_bounces();
+    test_press_release_and_move_off_cancel();
     test_dirty_rect_partial_flush();
     test_restart_persistence_urls_and_minimized_cache();
     test_stability_1000_mixed_actions();

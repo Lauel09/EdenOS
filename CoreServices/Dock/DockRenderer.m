@@ -601,6 +601,7 @@ typedef struct dock_overlay_draw_ctx {
     dock_state_t *dock;
     const HSUITheme *theme;
     const dock_tile_t *tiles;
+    const double *bounce_pts;
     int tile_count;
     double scale;
     int pill_y;
@@ -609,22 +610,7 @@ typedef struct dock_overlay_draw_ctx {
     int tile_gap;
     int hover_idx;
     int press_idx;
-    int bounce_active;
-    double bounce_offset_pt;
-    const char *bounce_name;
-    const char *bounce_path;
 } dock_overlay_draw_ctx_t;
-
-static bool dock_tile_matches_bounce(const dock_tile_t *t, int bounce_active,
-                                     const char *bounce_name, const char *bounce_path) {
-    if (!bounce_active || !t)
-        return false;
-    if (bounce_path && bounce_path[0] && strcmp(t->app_path, bounce_path) == 0)
-        return true;
-    if (bounce_name && bounce_name[0] && strcasecmp(t->name, bounce_name) == 0)
-        return true;
-    return false;
-}
 
 static uint64_t dock_tile_visual_hash(const dock_tile_t *t, int hovered, int pressed,
                                       double bounce_pt, uint32_t theme_gen) {
@@ -679,10 +665,7 @@ static void dock_overlay_draw_cb(HSUICanvas *canvas, void *userCtx) {
 
         bool hovered = (i == ctx->hover_idx);
         bool pressed = (i == ctx->press_idx);
-        double bounce_pt =
-            dock_tile_matches_bounce(t, ctx->bounce_active, ctx->bounce_name, ctx->bounce_path)
-                ? ctx->bounce_offset_pt
-                : 0.0;
+        double bounce_pt = (ctx->bounce_pts != NULL) ? ctx->bounce_pts[i] : 0.0;
 
         double hover_lift_pt = hovered ? -2.0 : 0.0;
         double press_shift_pt = pressed ? 2.0 : 0.0;
@@ -717,10 +700,8 @@ void dock_render(dock_state_t *dock) {
     int tile_count = 0;
     double sc = 1.0;
     int hover_active = 0, hover_idx = -1, press_idx = -1, ctx_open = 0, stack_open = 0;
-    int bounce_active = 0;
-    double bounce_offset_pt = 0.0;
-    char bounce_name[64];
-    char bounce_path[256];
+    double bounce_pts[DOCK_MAX_TILES];
+    memset(bounce_pts, 0, sizeof(bounce_pts));
     HSUITheme theme_snap;
     uint32_t theme_gen = 0;
     HSUISurfaceWindow *pill_win = NULL;
@@ -756,16 +737,14 @@ void dock_render(dock_state_t *dock) {
     press_idx = dock->press_idx;
     ctx_open = dock->ctx_open;
     stack_open = dock->stack_open;
-    bounce_active = dock->anim.bounce_active;
-    bounce_offset_pt = dock->anim.bounce_offset_pt;
-    memcpy(bounce_name, dock->anim.bounce_name, sizeof(bounce_name));
-    memcpy(bounce_path, dock->anim.bounce_path, sizeof(bounce_path));
     tile_count = dock->tile_count;
     if (tile_count > DOCK_MAX_TILES)
         tile_count = DOCK_MAX_TILES;
     if (tile_count > 0) {
         memcpy(tiles_snap, dock->tiles, (size_t)tile_count * sizeof(dock_tile_t));
         for (int i = 0; i < tile_count; i++) {
+            bounce_pts[i] =
+                dock_anim_bounce_offset_for(&dock->anim, tiles_snap[i].name, tiles_snap[i].app_path);
             ltiles_snap[i].group = (int)tiles_snap[i].section;
             ltiles_snap[i].base_axis = (metrics_snap.orientation == DOCK_ORIENT_BOTTOM)
                                            ? tiles_snap[i].base_x
@@ -854,10 +833,7 @@ void dock_render(dock_state_t *dock) {
                            (tile_count == dock->last_icon_tile_count);
 
         for (int i = 0; i < tile_count; i++) {
-            double bpt =
-                dock_tile_matches_bounce(&tiles_snap[i], bounce_active, bounce_name, bounce_path)
-                    ? bounce_offset_pt
-                    : 0.0;
+            double bpt = bounce_pts[i];
             new_hashes[i] = dock_tile_visual_hash(&tiles_snap[i], i == hover_idx, i == press_idx,
                                                   bpt, theme_gen);
             new_rects[i] =
@@ -883,6 +859,7 @@ void dock_render(dock_state_t *dock) {
             .dock = dock,
             .theme = &theme_snap,
             .tiles = tiles_snap,
+            .bounce_pts = bounce_pts,
             .tile_count = tile_count,
             .scale = sc,
             .pill_y = metrics_snap.pill_y_local,
@@ -891,10 +868,6 @@ void dock_render(dock_state_t *dock) {
             .tile_gap = metrics_snap.tile_gap_px,
             .hover_idx = hover_idx,
             .press_idx = press_idx,
-            .bounce_active = bounce_active,
-            .bounce_offset_pt = bounce_offset_pt,
-            .bounce_name = bounce_name,
-            .bounce_path = bounce_path,
         };
         (void)HSUISurfaceWindowDraw(icon_win, dock_overlay_draw_cb, &octx);
         dock->pending_flush_partial = 0;

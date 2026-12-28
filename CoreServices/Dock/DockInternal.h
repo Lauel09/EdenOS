@@ -190,10 +190,10 @@ typedef struct dock_state {
     /* Single frame-time animation clock */
     dock_anim_state_t anim;
 
-    /* Pointer & input state */
+    /* Pointer & input state (SkyLightServer cursor is the sole coordinate source) */
     int cur_x, cur_y;
-    uint64_t last_hid_move_ms;
-    uint64_t last_abs_hid_ms;
+    int pointer_dirty;
+    uint64_t next_frame_tick_ns;
     uint32_t prev_btn;
     uint64_t btn_senders[4];
     uint32_t btn_masks[4];
@@ -203,6 +203,7 @@ typedef struct dock_state {
     int hover_local_axis;
     int hover_idx;
     int press_idx;
+    dock_press_state_t press_state;
 
     /* Theme state */
     HSUITheme theme;

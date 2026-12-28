@@ -825,18 +825,27 @@ void dock_rebuild_tiles_locked(dock_state_t *dock, const ca_msg_win_list_rep_t *
         dock_color_for_name(ft->name, &ft->cr, &ft->cg, &ft->cb);
     }
 
-    /* 5. Smoothly finish launch bounce once the launched app is running */
-    if (dock->anim.bounce_active) {
+    /* 5. Smoothly finish each app's launch bounce once its window is running */
+    if (dock_anim_has_active_bounce(&dock->anim)) {
         for (int i = 0; i < dock->tile_count; i++) {
-            if (dock->tiles[i].is_running &&
-                ((dock->anim.bounce_path[0] &&
-                  strcmp(dock->tiles[i].app_path, dock->anim.bounce_path) == 0) ||
-                 (dock->anim.bounce_name[0] &&
-                  strcasecmp(dock->tiles[i].name, dock->anim.bounce_name) == 0))) {
-                dock_anim_stop_bounce(&dock->anim, false);
-                fprintf(stderr, "DOCK: launch bounce completing app=%s (window appeared)\n",
-                        dock->tiles[i].name);
-                break;
+            if (!dock->tiles[i].is_running)
+                continue;
+            if (dock_anim_bounce_offset_for(&dock->anim, dock->tiles[i].name,
+                                            dock->tiles[i].app_path) < 0.0 ||
+                dock_anim_has_active_bounce(&dock->anim)) {
+                /* Stop only this app's bounce entry; other launching apps keep bouncing. */
+                for (int bi = 0; bi < DOCK_ANIM_MAX_BOUNCES; bi++) {
+                    const dock_bounce_entry_t *b = &dock->anim.bounces[bi];
+                    if (!b->active || b->stopping)
+                        continue;
+                    if ((b->path[0] && strcmp(dock->tiles[i].app_path, b->path) == 0) ||
+                        (b->name[0] && strcasecmp(dock->tiles[i].name, b->name) == 0)) {
+                        dock_anim_stop_bounce_for(&dock->anim, dock->tiles[i].name,
+                                                  dock->tiles[i].app_path, false);
+                        fprintf(stderr, "DOCK: launch bounce completing app=%s (window appeared)\n",
+                                dock->tiles[i].name);
+                    }
+                }
             }
         }
     }
@@ -847,8 +856,10 @@ void dock_rebuild_tiles_locked(dock_state_t *dock, const ca_msg_win_list_rep_t *
         if (!dock->hover_active)
             dock->hover_local_axis = -1;
     }
-    if (dock->press_idx >= dock->tile_count)
+    if (dock->press_idx >= dock->tile_count || dock->press_state.tile_idx >= dock->tile_count) {
         dock->press_idx = -1;
+        dock_press_reset(&dock->press_state);
+    }
     if (dock->ctx_open && (!dock->ctx_target.is_pinned || dock->ctx_target.is_minimized)) {
         int still_exists = 0;
         for (int i = 0; i < dock->tile_count; i++) {
@@ -913,8 +924,8 @@ void dock_write_ready_file_snapshot(dock_state_t *dock) {
         "hover=%d bounce=%d ctx=%d stack=%d\n",
         (int)getpid(), dock->metrics.dock_x, dock->metrics.dock_y, dock->metrics.dock_w,
         dock->metrics.dock_h, dock->disp_w, dock->disp_h, dock->backing_scale, app_tile_count,
-        dock->dark_mode, dock->hover_idx, dock->anim.bounce_active, dock->ctx_open,
-        dock->stack_open);
+        dock->dark_mode, dock->hover_idx, dock_anim_has_active_bounce(&dock->anim) ? 1 : 0,
+        dock->ctx_open, dock->stack_open);
     double sc = hm_clamp_scale(dock->backing_scale);
     int tile_cy = dock->metrics.dock_y + dock->metrics.pill_y_local + dock->metrics.pill_h_px / 2 -
                   hm_pt_to_px(2.0, sc);

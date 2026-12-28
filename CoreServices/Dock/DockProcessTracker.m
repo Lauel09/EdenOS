@@ -783,8 +783,10 @@ static int dock_action_allowed_now(dock_state_t *dock) {
 static void dock_abort_locked_action(dock_state_t *dock, const dock_tile_t *chosen) {
     int need_render = 0;
     pthread_mutex_lock(&dock->lock);
-    if (dock->press_idx != -1 || dock->anim.bounce_active) {
+    if (dock->press_idx != -1 || dock->press_state.active ||
+        dock_anim_has_active_bounce(&dock->anim)) {
         dock->press_idx = -1;
+        dock_press_reset(&dock->press_state);
         dock_anim_stop_bounce(&dock->anim, true);
         need_render = 1;
     }

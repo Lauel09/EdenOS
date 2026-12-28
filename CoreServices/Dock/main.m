@@ -199,15 +199,18 @@ static void dock_on_lock_state_changed(bool locked, void *ctx) {
             dock->pending_dismiss_tip = 1;
             need_signal = 1;
         }
-        if (dock->hover_active || dock->hover_idx != -1 || dock->press_idx != -1) {
+        if (dock->hover_active || dock->hover_idx != -1 || dock->press_idx != -1 ||
+            dock->press_state.active) {
             dock->hover_active = 0;
             dock->hover_local_axis = -1;
             dock->hover_idx = -1;
             dock->press_idx = -1;
+            dock_press_reset(&dock->press_state);
+            dock->pointer_dirty = 0;
             dock_anim_cancel_hover(&dock->anim);
             need_signal = 1;
         }
-        if (dock->anim.bounce_active) {
+        if (dock_anim_has_active_bounce(&dock->anim)) {
             dock_anim_stop_bounce(&dock->anim, true);
             need_signal = 1;
         }
@@ -476,6 +479,8 @@ static void dock_handle_display_change(dock_state_t *dock, int new_w, int new_h,
         dock->hover_local_axis = -1;
         dock->hover_idx = -1;
         dock->press_idx = -1;
+        dock_press_reset(&dock->press_state);
+        dock->pointer_dirty = 0;
         dock_anim_cancel_hover(&dock->anim);
         dock->last_icon_hash = 0;
         if (dock->tip_visible && dock->tip_win != NULL) {
@@ -680,23 +685,9 @@ static void dock_ev_on_theme(void *vctx) {
 }
 
 static void dock_ev_on_hover_flush(void *vctx) {
-    dock_ev_ctx_t *ctx = (dock_ev_ctx_t *)vctx;
-    dock_state_t *dock = ctx->dock;
-    uint64_t now_ns = dock_anim_now_ns();
-    bool anim_changed = false;
-    bool bounce_done = false;
-    char bname[64] = "";
-
-    pthread_mutex_lock(&dock->lock);
-    anim_changed = dock_anim_step(&dock->anim, now_ns, &bounce_done);
-    if (bounce_done)
-        snprintf(bname, sizeof(bname), "%s", dock->anim.bounce_name);
-    pthread_mutex_unlock(&dock->lock);
-
-    if (anim_changed || bounce_done)
-        dock_render(dock);
-    if (bounce_done)
-        fprintf(stderr, "DOCK: launch bounce finished app=%s\n", bname);
+    /* Pointer events only wake the runloop; the single 60 Hz frame clock in
+     * main() decides when to query the cursor, step animations, and redraw. */
+    (void)vctx;
 }
 
 static void dock_ev_on_overlay_dismiss(void *vctx) {
@@ -798,6 +789,7 @@ static void dock_state_init_instance(dock_state_t *dock) {
     dock->hover_local_axis = -1;
     dock->hover_idx = -1;
     dock->press_idx = -1;
+    dock_press_reset(&dock->press_state);
     dock->ctx_tile_idx = -1;
     dock->ctx_hover_row = -1;
     dock->stack_hover_idx = -1;
@@ -1077,20 +1069,33 @@ int main(int argc, char **argv) {
         .on_hover_watchdog = dock_ev_on_hover_watchdog,
     };
 
-    /* Single frame-time driven main loop: zero fixed sleeps, zero idle wakeups. */
+    /* Single 60 Hz frame-time driven main loop: zero fixed sleeps, zero idle wakeups.
+     * Pointer events only set pointer_dirty; this single frame clock decides when
+     * to read SkyLightServer's cursor (at most once per frame), step animations, and draw. */
     while (!g_dock_stop) {
         uint64_t now_ns = dock_anim_now_ns();
         uint64_t now_ms = now_ns / 1000000ULL;
 
         (void)dock_event_loop_tick_timers(&dock->event_loop, now_ms);
         if (dock_event_loop_peek(&dock->event_loop) == 0) {
-            double anim_timeout = DOCK_ANIM_IDLE_SEC;
+            double frame_timeout = DOCK_ANIM_IDLE_SEC;
             pthread_mutex_lock(&dock->lock);
-            anim_timeout = dock_anim_next_timeout_sec(&dock->anim, now_ns);
+            double anim_t = dock_anim_next_timeout_sec(&dock->anim, now_ns);
+            frame_timeout = anim_t;
+            if (dock->pointer_dirty) {
+                double ptr_t = 0.0;
+                if (dock->next_frame_tick_ns != 0 && now_ns < dock->next_frame_tick_ns) {
+                    ptr_t = (double)(dock->next_frame_tick_ns - now_ns) / 1e9;
+                    if (ptr_t > DOCK_ANIM_FRAME_SEC)
+                        ptr_t = DOCK_ANIM_FRAME_SEC;
+                }
+                if (ptr_t < frame_timeout)
+                    frame_timeout = ptr_t;
+            }
             pthread_mutex_unlock(&dock->lock);
 
             double loop_timeout = dock_event_loop_next_timeout_sec(&dock->event_loop, 0, 0, now_ms);
-            double slice = (anim_timeout < loop_timeout) ? anim_timeout : loop_timeout;
+            double slice = (frame_timeout < loop_timeout) ? frame_timeout : loop_timeout;
             if (slice > 0.0)
                 CFRunLoopRunInMode(kCFRunLoopDefaultMode, slice, true);
         }
@@ -1105,23 +1110,45 @@ int main(int argc, char **argv) {
         if (g_dock_stop)
             break;
 
-        /* Advance single frame-time animation clock if active and frame due. */
+        /* Single 60 Hz frame clock: sample cursor (at most once per frame), step
+         * animations, and redraw only if visual state changed. */
+        int do_pointer = 0;
+        pthread_mutex_lock(&dock->lock);
+        if (dock->pointer_dirty &&
+            (dock->next_frame_tick_ns == 0 || now_ns >= dock->next_frame_tick_ns)) {
+            dock->pointer_dirty = 0;
+            do_pointer = 1;
+        }
+        pthread_mutex_unlock(&dock->lock);
+
+        bool ptr_changed = false;
+        if (do_pointer) {
+            int qx = 0, qy = 0;
+            if (dock_query_cursor(dock, &qx, &qy) == 0) {
+                ptr_changed = dock_process_pointer_frame(dock, qx, qy, now_ns);
+            }
+        }
+
         bool anim_changed = false;
         bool bounce_done = false;
-        char bname[64] = "";
+        bool stepped_or_sampled = (do_pointer != 0);
         pthread_mutex_lock(&dock->lock);
         if (dock_anim_is_active(&dock->anim) &&
             (dock->anim.next_frame_ns == 0 || now_ns >= dock->anim.next_frame_ns)) {
             anim_changed = dock_anim_step(&dock->anim, now_ns, &bounce_done);
-            if (bounce_done)
-                snprintf(bname, sizeof(bname), "%s", dock->anim.bounce_name);
+            stepped_or_sampled = true;
+        }
+        if (stepped_or_sampled) {
+            dock->next_frame_tick_ns = now_ns + DOCK_ANIM_FRAME_NS;
+        } else if (!dock->pointer_dirty && !dock_anim_is_active(&dock->anim)) {
+            dock->next_frame_tick_ns = 0;
         }
         pthread_mutex_unlock(&dock->lock);
 
-        if (anim_changed || bounce_done)
+        if (ptr_changed || anim_changed || bounce_done)
             dock_render(dock);
         if (bounce_done)
-            fprintf(stderr, "DOCK: launch bounce finished app=%s\n", bname);
+            fprintf(stderr, "DOCK: launch bounce finished\n");
     }
 
     if (dock->theme_observer != NULL) {

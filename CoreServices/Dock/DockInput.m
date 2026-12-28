@@ -77,6 +77,8 @@ static int dock_input_clear_if_locked(dock_state_t *dock) {
         dock->hover_local_axis = hst.hover_local_x;
         dock->hover_idx = hst.hover_idx;
         dock->press_idx = hst.press_idx;
+        dock_press_reset(&dock->press_state);
+        dock->pointer_dirty = 0;
         dock_anim_cancel_hover(&dock->anim);
         dock->prev_btn = 0;
         dock->btn_sender_count = 0;
@@ -92,7 +94,9 @@ static int dock_input_clear_if_locked(dock_state_t *dock) {
     return allowed;
 }
 
-static void dock_handle_left_click(dock_state_t *dock, int sx, int sy) {
+/* Mouse down: handle overlay clicks/dismissals; for Dock tiles only show the
+ * pressed highlight (launch/open happens on mouse up over the same tile). */
+static void dock_handle_left_down(dock_state_t *dock, int sx, int sy) {
     if (!dock_input_clear_if_locked(dock))
         return;
 
@@ -171,10 +175,7 @@ static void dock_handle_left_click(dock_state_t *dock, int sx, int sy) {
         return;
     }
 
-    /* 3. Regular Dock tile click */
-    dock_tile_t chosen;
-    int launch = 0;
-    int open_stack_idx = -1;
+    /* 3. Regular Dock tile press (shows pressed state only; release launches) */
     int need_render = 0;
     int arm_wd = 0;
     int disarm_wd = 0;
@@ -184,6 +185,7 @@ static void dock_handle_left_click(dock_state_t *dock, int sx, int sy) {
         dock->hover_local_axis = -1;
         dock->hover_idx = -1;
         dock->press_idx = -1;
+        dock_press_reset(&dock->press_state);
         dock_anim_cancel_hover(&dock->anim);
         pthread_mutex_unlock(&dock->lock);
         dock_disarm_hover_watchdog(dock);
@@ -202,19 +204,12 @@ static void dock_handle_left_click(dock_state_t *dock, int sx, int sy) {
     }
     int idx = dock_hit_tile_locked(dock, sx, sy);
     if (idx >= 0) {
-        if (dock->tiles[idx].type == DOCK_TILE_FOLDER) {
-            dock->hover_idx = idx;
-            open_stack_idx = idx;
-            arm_wd = 0;
-            disarm_wd = 1;
-        } else {
-            chosen = dock->tiles[idx];
-            dock->press_idx = idx;
-            dock->hover_idx = idx;
-            need_render = 1;
-            launch = 1;
-        }
+        (void)dock_press_begin(&dock->press_state, idx);
+        dock->press_idx = dock_press_visual_idx(&dock->press_state);
+        dock->hover_idx = idx;
+        need_render = 1;
     } else if (dock->hover_active || dock->hover_idx != -1 || dock->press_idx != -1) {
+        dock_press_reset(&dock->press_state);
         dock->hover_active = 0;
         dock->hover_local_axis = -1;
         dock->hover_idx = -1;
@@ -231,7 +226,52 @@ static void dock_handle_left_click(dock_state_t *dock, int sx, int sy) {
     else if (arm_wd)
         dock_sync_hover_watchdog(dock, 1, 0, 0, 0);
 
+    if (need_render)
+        dock_render(dock);
+}
+
+/* Mouse up: launch / activate / open folder stack only if released over the
+ * same uncancelled tile that received mouse down. */
+static void dock_handle_left_up(dock_state_t *dock, int sx, int sy) {
+    if (!dock_input_clear_if_locked(dock))
+        return;
+
+    dock_tile_t chosen;
+    memset(&chosen, 0, sizeof(chosen));
+    int launch = 0;
+    int open_stack_idx = -1;
+    int need_render = 0;
+    int disarm_wd = 0;
+
+    pthread_mutex_lock(&dock->lock);
+    int had_press = (dock->press_idx != -1 || dock->press_state.active);
+    int release_idx = dock_in_band_locked(dock, sx, sy) ? dock_hit_tile_locked(dock, sx, sy) : -1;
+    int act_idx = dock_press_release(&dock->press_state, release_idx);
+    if (dock->press_idx != -1) {
+        dock->press_idx = -1;
+        need_render = 1;
+    } else if (had_press) {
+        need_render = 1;
+    }
+
+    if (!dock->screen_locked && act_idx >= 0 && act_idx < dock->tile_count) {
+        if (dock->tiles[act_idx].type == DOCK_TILE_FOLDER) {
+            dock->hover_idx = act_idx;
+            open_stack_idx = act_idx;
+            disarm_wd = 1;
+        } else {
+            chosen = dock->tiles[act_idx];
+            dock->hover_idx = act_idx;
+            launch = 1;
+        }
+    }
+    pthread_mutex_unlock(&dock->lock);
+
+    if (disarm_wd)
+        dock_disarm_hover_watchdog(dock);
     if (open_stack_idx >= 0) {
+        if (need_render)
+            dock_render(dock);
         dock_open_stack_for_tile(dock, open_stack_idx);
         return;
     }
@@ -252,6 +292,8 @@ static void dock_handle_right_click(dock_state_t *dock, int sx, int sy) {
         dock_disarm_hover_watchdog(dock);
         return;
     }
+    dock_press_reset(&dock->press_state);
+    dock->press_idx = -1;
     if (dock_in_band_locked(dock, sx, sy)) {
         int local_axis = (dock->metrics.orientation == DOCK_ORIENT_BOTTOM)
                              ? (sx - dock->metrics.dock_x)
@@ -275,6 +317,138 @@ static void dock_handle_right_click(dock_state_t *dock, int sx, int sy) {
         dock_close_ctx(dock);
         dock_close_stack(dock);
     }
+}
+
+/* Called at most once per 60 Hz frame from main.m after querying SkyLightServer's
+ * authoritative cursor position (qx, qy). Updates hover targets and cancels any
+ * active press if the pointer moved off the pressed tile. */
+bool dock_process_pointer_frame(dock_state_t *dock, int qx, int qy, uint64_t now_ns) {
+    if (!dock)
+        return false;
+
+    /* 1. Context menu hover */
+    int need_ctx_render = 0;
+    int ctx_open_now = 0;
+    pthread_mutex_lock(&dock->lock);
+    dock->cur_x = qx;
+    dock->cur_y = qy;
+    ctx_open_now = dock->ctx_open;
+    if (dock->ctx_open) {
+        int nr = -1;
+        if (qx >= dock->ctx_x && qx < dock->ctx_x + dock->ctx_w && qy >= dock->ctx_y &&
+            qy < dock->ctx_y + dock->ctx_h) {
+            double sc = hm_clamp_scale(dock->backing_scale);
+            HSUIPointPt pt = {hm_px_to_pt((double)(qx - dock->ctx_x), sc),
+                              hm_px_to_pt((double)(qy - dock->ctx_y), sc)};
+            int hit = HSUIControlsHitTest(&dock->ctx_layout, pt);
+            if (hit >= 0 && hit < dock->ctx_item_count && !dock->ctx_items[hit].is_sep &&
+                dock->ctx_items[hit].enabled) {
+                nr = hit;
+            }
+        }
+        if (nr != dock->ctx_hover_row) {
+            dock->ctx_hover_row = nr;
+            need_ctx_render = 1;
+        }
+    }
+    pthread_mutex_unlock(&dock->lock);
+    if (ctx_open_now) {
+        if (need_ctx_render)
+            dock_render_ctx(dock);
+        return false;
+    }
+
+    /* 2. Folder stack popup hover */
+    int need_stack_render = 0;
+    int stack_open_now = 0;
+    pthread_mutex_lock(&dock->lock);
+    stack_open_now = dock->stack_open;
+    if (dock->stack_open) {
+        int ns = -1;
+        if (qx >= dock->stack_x && qx < dock->stack_x + dock->stack_w && qy >= dock->stack_y &&
+            qy < dock->stack_y + dock->stack_h) {
+            double sc = hm_clamp_scale(dock->backing_scale);
+            int pad_x = hm_pt_to_px((double)STACK_PAD_X, sc);
+            int pad_y = hm_pt_to_px((double)STACK_PAD_Y, sc);
+            int hdr_h = hm_pt_to_px((double)STACK_HEADER_H, sc);
+            int cell_w = hm_pt_to_px((double)STACK_CELL_W, sc);
+            int cell_h = hm_pt_to_px((double)STACK_CELL_H, sc);
+            int lx = qx - dock->stack_x - pad_x;
+            int ly = qy - (dock->stack_y + hdr_h + pad_y);
+            if (lx >= 0 && ly >= 0 && cell_w > 0 && cell_h > 0) {
+                int col = lx / cell_w;
+                int row = ly / cell_h;
+                int idx = row * STACK_COLS + col;
+                if (col >= 0 && col < STACK_COLS && idx >= 0 && idx < dock->stack_item_count)
+                    ns = idx;
+            }
+        }
+        if (ns != dock->stack_hover_idx) {
+            dock->stack_hover_idx = ns;
+            need_stack_render = 1;
+        }
+    }
+    pthread_mutex_unlock(&dock->lock);
+    if (stack_open_now) {
+        if (need_stack_render)
+            dock_render_stack(dock);
+        return false;
+    }
+
+    /* 3. Main Dock hover & press-drag move-off cancellation */
+    bool need_render = false;
+    int hover_now = 0;
+    int locked_now = 0;
+    pthread_mutex_lock(&dock->lock);
+    if (dock->screen_locked) {
+        int had_hover = (dock->hover_active || dock->hover_idx != -1 || dock->press_idx != -1);
+        dock->hover_active = 0;
+        dock->hover_local_axis = -1;
+        dock->hover_idx = -1;
+        dock->press_idx = -1;
+        dock_press_reset(&dock->press_state);
+        dock_anim_cancel_hover(&dock->anim);
+        pthread_mutex_unlock(&dock->lock);
+        dock_disarm_hover_watchdog(dock);
+        return had_hover != 0;
+    }
+
+    int in_band = dock_in_band_locked(dock, qx, qy);
+    int hit_idx = -1;
+    if (in_band) {
+        int new_axis = (dock->metrics.orientation == DOCK_ORIENT_BOTTOM)
+                           ? (qx - dock->metrics.dock_x)
+                           : (qy - dock->metrics.dock_y);
+        int old_hover = dock->hover_idx;
+        dock->hover_active = 1;
+        dock->hover_local_axis = new_axis;
+        dock_anim_set_hover(&dock->anim, true, (double)new_axis, now_ns);
+        dock_compute_layout_locked(dock);
+        hit_idx = dock_hit_tile_locked(dock, qx, qy);
+        dock->hover_idx = hit_idx;
+        if (dock->hover_idx != old_hover)
+            need_render = true;
+    } else if (dock->hover_active) {
+        dock->hover_active = 0;
+        dock->hover_local_axis = -1;
+        dock->hover_idx = -1;
+        dock_anim_set_hover(&dock->anim, false, 0.0, now_ns);
+        need_render = true;
+    }
+
+    if (dock->press_state.active && dock_press_move(&dock->press_state, hit_idx)) {
+        dock->press_idx = dock_press_visual_idx(&dock->press_state);
+        need_render = true;
+    }
+
+    hover_now = dock->hover_active;
+    ctx_open_now = dock->ctx_open;
+    stack_open_now = dock->stack_open;
+    locked_now = dock->screen_locked;
+    pthread_mutex_unlock(&dock->lock);
+
+    dock_sync_hover_watchdog(dock, hover_now, ctx_open_now, stack_open_now, locked_now);
+    return need_render;
 }
 
 void dock_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef event) {
@@ -303,40 +477,8 @@ void dock_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef event) 
     if (etype != kIOHIDEventTypePointer)
         return;
 
-    double rx = IOHIDEventGetDoubleValue(event, kIOHIDEventFieldPointerX);
-    double ry = IOHIDEventGetDoubleValue(event, kIOHIDEventFieldPointerY);
     uint32_t btn = (uint32_t)IOHIDEventGetIntegerValue(event, kIOHIDEventFieldPointerButtonMask);
     uint64_t sid = IOHIDEventGetSenderID(event);
-    int absolute = (IOHIDEventGetEventFlags(event) & kIOHIDEventOptionIsAbsolute) != 0;
-
-    if (absolute && (rx != 0.0 || ry != 0.0)) {
-        int max_x = (dock->disp_w > 1) ? (dock->disp_w - 1) : 0;
-        int max_y = (dock->disp_h > 1) ? (dock->disp_h - 1) : 0;
-        dock->cur_x = (int)llround(rx * (double)max_x);
-        dock->cur_y = (int)llround(ry * (double)max_y);
-        if (dock->cur_x < 0)
-            dock->cur_x = 0;
-        if (dock->cur_y < 0)
-            dock->cur_y = 0;
-        if (dock->cur_x > max_x)
-            dock->cur_x = max_x;
-        if (dock->cur_y > max_y)
-            dock->cur_y = max_y;
-        dock->last_hid_move_ms = dock->last_abs_hid_ms = dock_now_ms();
-    } else if (rx != 0.0 || ry != 0.0) {
-        dock->cur_x += (int)llround(rx);
-        dock->cur_y += (int)llround(ry);
-        if (dock->cur_x < 0)
-            dock->cur_x = 0;
-        if (dock->cur_y < 0)
-            dock->cur_y = 0;
-        if (dock->cur_x >= dock->disp_w)
-            dock->cur_x = dock->disp_w - 1;
-        if (dock->cur_y >= dock->disp_h)
-            dock->cur_y = dock->disp_h - 1;
-        dock->last_hid_move_ms = dock_now_ms();
-    }
-
     uint32_t combined = dock_combine_buttons(dock, sid, btn);
     int left_down = (combined & 1u) && !(dock->prev_btn & 1u);
     int left_up = !(combined & 1u) && (dock->prev_btn & 1u);
@@ -344,162 +486,38 @@ void dock_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef event) 
     dock->prev_btn = combined;
 
     if (right_down || (left_down && (dock->ctrl_left || dock->ctrl_right))) {
-        if (dock->last_abs_hid_ms == 0 || (dock_now_ms() - dock->last_abs_hid_ms > 2000)) {
-            int qx = dock->cur_x, qy = dock->cur_y;
-            if (dock_query_cursor(dock, &qx, &qy) == 0) {
-                dock->cur_x = qx;
-                dock->cur_y = qy;
-            }
+        int qx = dock->cur_x, qy = dock->cur_y;
+        if (dock_query_cursor(dock, &qx, &qy) == 0) {
+            dock->cur_x = qx;
+            dock->cur_y = qy;
         }
         dock_handle_right_click(dock, dock->cur_x, dock->cur_y);
         return;
     }
     if (left_down) {
-        if (dock->last_abs_hid_ms == 0 || (dock_now_ms() - dock->last_abs_hid_ms > 2000)) {
-            int qx = dock->cur_x, qy = dock->cur_y;
-            if (dock_query_cursor(dock, &qx, &qy) == 0) {
-                dock->cur_x = qx;
-                dock->cur_y = qy;
-            }
+        int qx = dock->cur_x, qy = dock->cur_y;
+        if (dock_query_cursor(dock, &qx, &qy) == 0) {
+            dock->cur_x = qx;
+            dock->cur_y = qy;
         }
-        dock_handle_left_click(dock, dock->cur_x, dock->cur_y);
+        dock_handle_left_down(dock, dock->cur_x, dock->cur_y);
         return;
     }
     if (left_up) {
-        int need_render = 0;
-        pthread_mutex_lock(&dock->lock);
-        if (dock->press_idx != -1) {
-            dock->press_idx = -1;
-            need_render = 1;
+        int qx = dock->cur_x, qy = dock->cur_y;
+        if (dock_query_cursor(dock, &qx, &qy) == 0) {
+            dock->cur_x = qx;
+            dock->cur_y = qy;
         }
-        pthread_mutex_unlock(&dock->lock);
-        if (need_render)
-            dock_render(dock);
+        dock_handle_left_up(dock, dock->cur_x, dock->cur_y);
         return;
     }
 
-    /* Hover tracking for Context Menu */
-    if (dock->ctx_open) {
-        int need_ctx_render = 0;
-        pthread_mutex_lock(&dock->lock);
-        if (dock->ctx_open) {
-            int nr = -1;
-            if (dock->cur_x >= dock->ctx_x && dock->cur_x < dock->ctx_x + dock->ctx_w &&
-                dock->cur_y >= dock->ctx_y && dock->cur_y < dock->ctx_y + dock->ctx_h) {
-                double sc = hm_clamp_scale(dock->backing_scale);
-                HSUIPointPt pt = {hm_px_to_pt((double)(dock->cur_x - dock->ctx_x), sc),
-                                  hm_px_to_pt((double)(dock->cur_y - dock->ctx_y), sc)};
-                int hit = HSUIControlsHitTest(&dock->ctx_layout, pt);
-                if (hit >= 0 && hit < dock->ctx_item_count && !dock->ctx_items[hit].is_sep &&
-                    dock->ctx_items[hit].enabled) {
-                    nr = hit;
-                }
-            }
-            if (nr != dock->ctx_hover_row) {
-                dock->ctx_hover_row = nr;
-                need_ctx_render = 1;
-            }
-        }
-        pthread_mutex_unlock(&dock->lock);
-        if (need_ctx_render)
-            dock_render_ctx(dock);
-        return;
-    }
-
-    /* Hover tracking for generic folder Stack Popup */
-    if (dock->stack_open) {
-        int need_stack_render = 0;
-        pthread_mutex_lock(&dock->lock);
-        if (dock->stack_open) {
-            int ns = -1;
-            if (dock->cur_x >= dock->stack_x && dock->cur_x < dock->stack_x + dock->stack_w &&
-                dock->cur_y >= dock->stack_y && dock->cur_y < dock->stack_y + dock->stack_h) {
-                double sc = hm_clamp_scale(dock->backing_scale);
-                int pad_x = hm_pt_to_px((double)STACK_PAD_X, sc);
-                int pad_y = hm_pt_to_px((double)STACK_PAD_Y, sc);
-                int hdr_h = hm_pt_to_px((double)STACK_HEADER_H, sc);
-                int cell_w = hm_pt_to_px((double)STACK_CELL_W, sc);
-                int cell_h = hm_pt_to_px((double)STACK_CELL_H, sc);
-                int lx = dock->cur_x - dock->stack_x - pad_x;
-                int ly = dock->cur_y - (dock->stack_y + hdr_h + pad_y);
-                if (lx >= 0 && ly >= 0 && cell_w > 0 && cell_h > 0) {
-                    int col = lx / cell_w;
-                    int row = ly / cell_h;
-                    int idx = row * STACK_COLS + col;
-                    if (col >= 0 && col < STACK_COLS && idx >= 0 && idx < dock->stack_item_count)
-                        ns = idx;
-                }
-            }
-            if (ns != dock->stack_hover_idx) {
-                dock->stack_hover_idx = ns;
-                need_stack_render = 1;
-            }
-        }
-        pthread_mutex_unlock(&dock->lock);
-        if (need_stack_render)
-            dock_render_stack(dock);
-        return;
-    }
-
-    /* Fast-path pointer motion outside Dock band when not hovering */
-    int wake_loop = 0;
-    int hover_now = 0;
-    int ctx_open_now = 0;
-    int stack_open_now = 0;
-    int locked_now = 0;
-    uint64_t now_ns = dock_anim_now_ns();
-
+    /* Pointer motion: never accumulate relative deltas and never redraw here.
+     * Mark pointer_dirty so the single 60 Hz frame clock queries SkyLightServer's
+     * cursor position at most once per frame. */
     pthread_mutex_lock(&dock->lock);
-    if (dock->screen_locked) {
-        int had_hover = (dock->hover_active || dock->hover_idx != -1 || dock->press_idx != -1);
-        dock->hover_active = 0;
-        dock->hover_local_axis = -1;
-        dock->hover_idx = -1;
-        dock->press_idx = -1;
-        dock_anim_cancel_hover(&dock->anim);
-        pthread_mutex_unlock(&dock->lock);
-        dock_disarm_hover_watchdog(dock);
-        if (had_hover)
-            dock_signal_event(dock, DOCK_DIRTY_RENDER);
-        return;
-    }
-
-    int in_band = dock_in_band_locked(dock, dock->cur_x, dock->cur_y);
-    if (!dock->hover_active && !in_band && !dock_anim_is_active(&dock->anim)) {
-        pthread_mutex_unlock(&dock->lock);
-        return;
-    }
-
-    if (in_band) {
-        int new_axis = (dock->metrics.orientation == DOCK_ORIENT_BOTTOM)
-                           ? (dock->cur_x - dock->metrics.dock_x)
-                           : (dock->cur_y - dock->metrics.dock_y);
-        int old_hover = dock->hover_idx;
-        int old_axis = dock->hover_local_axis;
-        int was_active = dock->hover_active;
-        dock->hover_active = 1;
-        dock->hover_local_axis = new_axis;
-        dock_anim_set_hover(&dock->anim, true, (double)new_axis, now_ns);
-        dock_compute_layout_locked(dock);
-        dock->hover_idx = dock_hit_tile_locked(dock, dock->cur_x, dock->cur_y);
-        if (!was_active || dock->hover_idx != old_hover || abs(new_axis - old_axis) >= 1) {
-            wake_loop = 1;
-        }
-    } else if (dock->hover_active) {
-        dock->hover_active = 0;
-        dock->hover_local_axis = -1;
-        dock->hover_idx = -1;
-        dock_anim_set_hover(&dock->anim, false, 0.0, now_ns);
-        wake_loop = 1;
-    }
-
-    hover_now = dock->hover_active;
-    ctx_open_now = dock->ctx_open;
-    stack_open_now = dock->stack_open;
-    locked_now = dock->screen_locked;
+    dock->pointer_dirty = 1;
     pthread_mutex_unlock(&dock->lock);
-
-    dock_sync_hover_watchdog(dock, hover_now, ctx_open_now, stack_open_now, locked_now);
-    if (wake_loop)
-        dock_signal_event(dock, DOCK_DIRTY_HOVER);
+    dock_signal_event(dock, DOCK_DIRTY_HOVER);
 }

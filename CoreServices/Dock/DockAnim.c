@@ -9,6 +9,7 @@
 
 #include <math.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 
 uint64_t dock_anim_now_ns(void) {
@@ -27,9 +28,67 @@ void dock_anim_init(dock_anim_state_t *a) {
     memset(a, 0, sizeof(*a));
 }
 
+static bool dock_bounce_matches(const dock_bounce_entry_t *b, const char *name, const char *path) {
+    if (!b || !b->active)
+        return false;
+    if (path && path[0] && b->path[0] && strcmp(b->path, path) == 0)
+        return true;
+    if (name && name[0] && b->name[0] && strcasecmp(b->name, name) == 0)
+        return true;
+    return false;
+}
+
+bool dock_anim_has_active_bounce(const dock_anim_state_t *a) {
+    if (!a)
+        return false;
+    for (int i = 0; i < DOCK_ANIM_MAX_BOUNCES; i++) {
+        if (a->bounces[i].active)
+            return true;
+    }
+    return false;
+}
+
+double dock_anim_bounce_offset_for(const dock_anim_state_t *a, const char *name, const char *path) {
+    if (!a)
+        return 0.0;
+    for (int i = 0; i < DOCK_ANIM_MAX_BOUNCES; i++) {
+        if (dock_bounce_matches(&a->bounces[i], name, path))
+            return a->bounces[i].offset_pt;
+    }
+    return 0.0;
+}
+
+bool dock_anim_is_active(const dock_anim_state_t *a) {
+    if (!a)
+        return false;
+    if (dock_anim_has_active_bounce(a))
+        return true;
+    if (fabs(a->mag_current - a->mag_target) > DOCK_ANIM_EPSILON)
+        return true;
+    if (a->pointer_valid && a->mag_target > 0.0 &&
+        fabs(a->pointer_current - a->pointer_target) > 0.25)
+        return true;
+    return false;
+}
+
+static void dock_anim_arm_clock_from_rest(dock_anim_state_t *a, bool was_active, uint64_t now_ns) {
+    if (!dock_anim_is_active(a)) {
+        a->last_step_ns = 0;
+        a->next_frame_ns = 0;
+        return;
+    }
+    if (!was_active || a->last_step_ns == 0 || now_ns < a->last_step_ns) {
+        a->last_step_ns = now_ns;
+        a->next_frame_ns = now_ns + DOCK_ANIM_FRAME_NS;
+    } else if (a->next_frame_ns == 0) {
+        a->next_frame_ns = now_ns + DOCK_ANIM_FRAME_NS;
+    }
+}
+
 void dock_anim_set_hover(dock_anim_state_t *a, bool active, double axis_pos_px, uint64_t now_ns) {
     if (!a)
         return;
+    bool was_active = dock_anim_is_active(a);
     a->mag_target = active ? 1.0 : 0.0;
     if (active) {
         if (!a->pointer_valid) {
@@ -38,10 +97,7 @@ void dock_anim_set_hover(dock_anim_state_t *a, bool active, double axis_pos_px, 
         }
         a->pointer_target = axis_pos_px;
     }
-    if (a->last_step_ns == 0 || now_ns < a->last_step_ns)
-        a->last_step_ns = now_ns;
-    if (a->next_frame_ns == 0 || a->next_frame_ns > now_ns)
-        a->next_frame_ns = now_ns;
+    dock_anim_arm_clock_from_rest(a, was_active, now_ns);
 }
 
 void dock_anim_shift_pointer(dock_anim_state_t *a, double delta_px) {
@@ -59,60 +115,104 @@ void dock_anim_cancel_hover(dock_anim_state_t *a) {
     a->pointer_valid = 0;
     a->pointer_current = 0.0;
     a->pointer_target = 0.0;
+    if (!dock_anim_is_active(a)) {
+        a->last_step_ns = 0;
+        a->next_frame_ns = 0;
+    }
 }
 
 void dock_anim_start_bounce(dock_anim_state_t *a, const char *name, const char *path,
                             uint64_t now_ns) {
     if (!a)
         return;
-    a->bounce_active = 1;
-    a->bounce_stopping = 0;
-    a->bounce_start_ns = now_ns;
-    a->bounce_offset_pt = 0.0;
-    a->bounce_name[0] = '\0';
-    a->bounce_path[0] = '\0';
-    if (name) {
-        strncpy(a->bounce_name, name, sizeof(a->bounce_name) - 1);
-        a->bounce_name[sizeof(a->bounce_name) - 1] = '\0';
+    bool was_active = dock_anim_is_active(a);
+
+    /* If this tile is already bouncing, continue smoothly without snapping. */
+    int slot = -1;
+    int free_slot = -1;
+    int oldest_slot = 0;
+    uint64_t oldest_ns = UINT64_MAX;
+    for (int i = 0; i < DOCK_ANIM_MAX_BOUNCES; i++) {
+        if (dock_bounce_matches(&a->bounces[i], name, path)) {
+            slot = i;
+            break;
+        }
+        if (!a->bounces[i].active && free_slot < 0)
+            free_slot = i;
+        if (a->bounces[i].active && a->bounces[i].start_ns < oldest_ns) {
+            oldest_ns = a->bounces[i].start_ns;
+            oldest_slot = i;
+        }
     }
-    if (path) {
-        strncpy(a->bounce_path, path, sizeof(a->bounce_path) - 1);
-        a->bounce_path[sizeof(a->bounce_path) - 1] = '\0';
+
+    if (slot >= 0) {
+        a->bounces[slot].stopping = 0;
+    } else {
+        slot = (free_slot >= 0) ? free_slot : oldest_slot;
+        dock_bounce_entry_t *b = &a->bounces[slot];
+        memset(b, 0, sizeof(*b));
+        b->active = 1;
+        b->stopping = 0;
+        b->start_ns = now_ns;
+        b->offset_pt = 0.0;
+        if (name) {
+            strncpy(b->name, name, sizeof(b->name) - 1);
+            b->name[sizeof(b->name) - 1] = '\0';
+        }
+        if (path) {
+            strncpy(b->path, path, sizeof(b->path) - 1);
+            b->path[sizeof(b->path) - 1] = '\0';
+        }
     }
-    if (a->last_step_ns == 0 || now_ns < a->last_step_ns)
-        a->last_step_ns = now_ns;
-    a->next_frame_ns = now_ns;
+
+    dock_anim_arm_clock_from_rest(a, was_active, now_ns);
+}
+
+void dock_anim_stop_bounce_for(dock_anim_state_t *a, const char *name, const char *path,
+                               bool immediate) {
+    if (!a)
+        return;
+    for (int i = 0; i < DOCK_ANIM_MAX_BOUNCES; i++) {
+        if (!dock_bounce_matches(&a->bounces[i], name, path))
+            continue;
+        if (immediate) {
+            memset(&a->bounces[i], 0, sizeof(a->bounces[i]));
+        } else {
+            a->bounces[i].stopping = 1;
+        }
+    }
+    if (!dock_anim_is_active(a)) {
+        a->last_step_ns = 0;
+        a->next_frame_ns = 0;
+    }
 }
 
 void dock_anim_stop_bounce(dock_anim_state_t *a, bool immediate) {
-    if (!a || !a->bounce_active)
-        return;
-    if (immediate) {
-        a->bounce_active = 0;
-        a->bounce_stopping = 0;
-        a->bounce_offset_pt = 0.0;
-        return;
-    }
-    a->bounce_stopping = 1;
-}
-
-bool dock_anim_is_active(const dock_anim_state_t *a) {
     if (!a)
-        return false;
-    if (a->bounce_active)
-        return true;
-    if (fabs(a->mag_current - a->mag_target) > DOCK_ANIM_EPSILON)
-        return true;
-    if (a->pointer_valid && a->mag_target > 0.0 &&
-        fabs(a->pointer_current - a->pointer_target) > 0.25)
-        return true;
-    return false;
+        return;
+    for (int i = 0; i < DOCK_ANIM_MAX_BOUNCES; i++) {
+        if (!a->bounces[i].active)
+            continue;
+        if (immediate) {
+            memset(&a->bounces[i], 0, sizeof(a->bounces[i]));
+        } else {
+            a->bounces[i].stopping = 1;
+        }
+    }
+    if (!dock_anim_is_active(a)) {
+        a->last_step_ns = 0;
+        a->next_frame_ns = 0;
+    }
 }
 
 bool dock_anim_step(dock_anim_state_t *a, uint64_t now_ns, bool *out_bounce_finished) {
     if (out_bounce_finished)
         *out_bounce_finished = false;
-    if (!a)
+    if (!a || !dock_anim_is_active(a))
+        return false;
+
+    /* Enforce single 60 Hz frame clock: never step more often than DOCK_ANIM_FRAME_NS. */
+    if (a->next_frame_ns != 0 && now_ns < a->next_frame_ns)
         return false;
 
     double dt = 0.0;
@@ -170,35 +270,36 @@ bool dock_anim_step(dock_anim_state_t *a, uint64_t now_ns, bool *out_bounce_fini
         }
     }
 
-    /* 3. Parabolic gravity launch bounce (finishes current hop cleanly on stop). */
-    if (a->bounce_active) {
+    /* 3. Per-tile parabolic gravity launch bounces (each finishes its hop cleanly). */
+    for (int i = 0; i < DOCK_ANIM_MAX_BOUNCES; i++) {
+        dock_bounce_entry_t *b = &a->bounces[i];
+        if (!b->active)
+            continue;
+
         double elapsed_s =
-            (now_ns >= a->bounce_start_ns) ? ((double)(now_ns - a->bounce_start_ns) / 1e9) : 0.0;
+            (now_ns >= b->start_ns) ? ((double)(now_ns - b->start_ns) / 1e9) : 0.0;
         if (elapsed_s >= DOCK_ANIM_BOUNCE_TIMEOUT_SEC)
-            a->bounce_stopping = 1;
+            b->stopping = 1;
 
         double period = DOCK_ANIM_BOUNCE_PERIOD_SEC;
         double prev_cycles = floor(fmax(0.0, elapsed_s - dt) / period);
         double cur_cycles = floor(elapsed_s / period);
         double u = fmod(elapsed_s, period) / period;
 
-        if (a->bounce_stopping &&
+        if (b->stopping &&
             ((cur_cycles > prev_cycles && elapsed_s > 0.0) || u < 0.04 || u > 0.96 ||
              elapsed_s >= DOCK_ANIM_BOUNCE_TIMEOUT_SEC + period)) {
-            a->bounce_active = 0;
-            a->bounce_stopping = 0;
-            if (a->bounce_offset_pt != 0.0) {
-                a->bounce_offset_pt = 0.0;
+            if (b->offset_pt != 0.0)
                 changed = true;
-            }
+            memset(b, 0, sizeof(*b));
             if (out_bounce_finished)
                 *out_bounce_finished = true;
         } else {
             /* Parabolic gravity arc: 4 * u * (1 - u) peaks at 1.0 when u = 0.5. */
             double arc = 4.0 * u * (1.0 - u);
             double next_off = -DOCK_ANIM_BOUNCE_HEIGHT_PT * arc;
-            if (fabs(next_off - a->bounce_offset_pt) > 0.05) {
-                a->bounce_offset_pt = next_off;
+            if (fabs(next_off - b->offset_pt) > 0.05) {
+                b->offset_pt = next_off;
                 changed = true;
             }
         }
@@ -207,6 +308,7 @@ bool dock_anim_step(dock_anim_state_t *a, uint64_t now_ns, bool *out_bounce_fini
     if (dock_anim_is_active(a)) {
         a->next_frame_ns = now_ns + DOCK_ANIM_FRAME_NS;
     } else {
+        a->last_step_ns = 0;
         a->next_frame_ns = 0;
     }
     return changed;
