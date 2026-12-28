@@ -55,8 +55,8 @@ BdsDxe: starting Boot0001 "UEFI Non-Block Boot Device" from VenHw(837DCA9E-E874-
 [loader] INFO: kernel virtBase=0xfffffff004004000 span=65126400 bytes entryoff=0x1ef490
 [loader] WARN: GOP has no linear framebuffer; boot_args.Video left zeroed
 [loader] WARN: GOP has no linear framebuffer; boot_args.Video left zeroed
-[loader] INFO: RTC: EFI GetTime 2026-12-28 13:31:44 tz=2047 epoch=1798464704
-[loader] INFO: RTC: EFI GetTime 2026-12-28 13:31:44 tz=2047 epoch=1798464704
+[loader] INFO: RTC: EFI GetTime 2026-12-28 13:49:13 tz=2047 epoch=1798465753
+[loader] INFO: RTC: EFI GetTime 2026-12-28 13:49:13 tz=2047 epoch=1798465753
 [loader] INFO: GICR scan frame 0 typer_pre=0x1000001 waker_pre=0x6 typer=0x1000001 waker=0x0
 [loader] INFO: GICR scan frame 0 typer_pre=0x1000001 waker_pre=0x6 typer=0x1000001 waker=0x0
 [loader] INFO: GICR scan frame 1 typer_pre=0x101000101 waker_pre=0x6 typer=0x101000101 waker=0x0
@@ -105,7 +105,7 @@ pe_gicv3: cpu_init frames=3 self_frame_offset=0 isenabler0_self=0x4000ffff
 pe_arm_init_debug: failed to initialize gSocPhys == 0
 HDarwin Kernel Version 25.3.0: Mon Dec 28 18:25:57 IST 2026; solus:arm64-xnu/RELEASE_ARM64_QEMU_VIRT
 kernel_bootstrap: vm_mem_bootstrap
-pmap_startup() init/release time: 11607 microsec
+pmap_startup() init/release time: 10828 microsec
 pmap_startup() delayed init/release of 0 pages
 vm_page_bootstrap: 177874 free pages, 12974 wired pages, (up to 0 of which are delayed free)
 zalloc: allocating memory for zone names buffer
@@ -272,10 +272,10 @@ RavynDTIOCPU: cpu 1 PSCI CPU_ON aff=0x1 entry=0x4b1ef000 rc=0
 arm_cpu_init(): cpu 1 online
 EdenDTPlatformExpert: cpu 1 online=1 sgi=1 var=0 tim=0 all=1 boot=0
 cpu_start() cpu: 2
-456WRavynDTIOCPU: cpu 2 PSCI CPU_ON aff=Y70x2 entry=0x4b1ef000 rc=0
-EdenDTPlatformExpert: cpu 2 processor_start rc=0
+456WY7RavynDTIOCPU: cpu 2 PSCI CPU_ON aff=0x2 entry=0x4b1ef000 rc=0
 pe_gicv3: cpu_init frames=3 self_frame_offset=262144 isenabler0_self=0x4000ffff
 arm_cpu_init(): cpu 2 online
+EdenDTPlatformExpert: cpu 2 processor_start rc=0
 EdenDTPlatformExpert: cpu 2 online=1 sgi=1 var=0 tim=0 all=1 boot=0
 EdenDTPlatformExpert: cpu 0 online=1 sgi=1 var=0 tim=0 all=1 boot=1
 IOHIDSystem started
@@ -284,8 +284,8 @@ EdenPCIECAMBridge: ECAM 0x4010000000+0x10000000 buses=256 MMIO32 0x10000000+0x2e
 pci (build 00:33:49 Dec 28 2026), flags 0x20c301b
 [ PCI configuration begin ]
 [ PCI configuration end, bridges 1, devices 4 ]
-EdenPCIECAMBridge: pci1af4,1000 bus0 dev1 fn0 piIOPCIDevice[<ptr>]::getResources() parent <ptr>
-n1 -> GIC INTID 36
+IOPCIDevice[<ptr>]::getResources() parent <ptr>
+EdenPCIECAMBridge: pci1af4,1000 bus0 dev1 fn0 pin1 -> GIC INTID 36
 EdenPCIECAMBridge: pci8086,2922 bus0 dev2 fn0 pin1 -> GIC INTID 37
 IOPCIDevice[<ptr>]::getResources() parent <ptr>
 EdenPCIECAMBridge: pci1af4,1050 bus0 dev3 fn0 pin1 -> GIC INTID 38
@@ -305,18 +305,18 @@ IOVirtIOTransport: 5 vendor caps, common=1 notify=1 isr=1 device=1 shm=0
 EdenVirtIONet: queue 0 ready (size 256)
 EdenVirtIONet: queue 1 ready (size 256)
 EdenVirtIONet: ready mac=52:54:00:12:34:56 link=1 rxq=256 txq=256 irq=0
-EdenVirtIONet: poll #0
 IOVirtIOGPU: GET_DISPLAY_INFO scanout0=1280x800
+EdenVirtIONet: poll #0
 IOVirtIOGPU: GET_EDID ok (1024 bytes)
-EdenVirtIONet: poll #1
 IOVirtIOGPU: hardware cursor ready (res=2, 64x64)
 initialize_screen: b=538B8000, w=00000500, h=00000320, r=00001400, d=00000000
 tuinitialize_screen: b=538B8000, w=00000500, h=00000320, r=00001400, d=00000000
 tuinitialize_screen: b=538B8000, w=00000500, h=00000320, r=00001400, d=00000000
-tukPEEnableScreen -1
-EdenVirtIONet: poll #2
+EdenVirtIONet: pollt #1
+ukPEEnableScreen -1
 IOVirtIOGPUAccelerator: registered (virgl3d=0 blob=0 capsets=0 shm=0MB)
 IOVirtIOGPU: started 1280x800@32 stride=5120 phys=0x538b8000 features=0x2(offered=0x30000002) virgl=0 blob=0 ctx_init=0 edid=1 shm=0MB irq=0(intx) scanouts=1 capsets=0
+EdenVirtIONet: poll #2
 IOMediaBSDClient::getWholeMedia: searching for whole media. depth 1, service <ptr>
 IOMediaBSDClient::getWholeMedia: whole media found at depth 1, service <ptr>
 IOMediaBSDClient::getWholeMedia: searching for whole media. depth 1, service <ptr>
@@ -347,85 +347,85 @@ VM Swap Subsystem is ON
 [launchd] INFO: com.apple.launchd: *** Verbose boot, will log to /dev/console. ***
 [launchd] INFO: com.apple.launchd: *** Shutdown logging is enabled. ***
 eden-ipconfigd: waiting for en* interfaces
-W2HIDD-CS flags=0x20000001 entitlements=absent
 /bin/sh: /usr/libexec/ravyn-ifnamer: command not found
+W2HIDD-CS flags=0x20000001 entitlements=absent
+W2HIDD-CHECKIN ok service=com.apple.iohideventsystem
 ReportCrash: checked in Mach service com.apple.ReportCrash (pid=14)
 ReportCrash: registered host EXC_MASK_CORPSE_NOTIFY handler + Mach service com.apple.ReportCrash (pid=14)
-W2HIDD-CHECKIN ok service=com.apple.iohideventsystem
 W2HIDD-READY services=0
 
 Darwin/arm64 (localhost) (console)
 
-login: LOGINWINDOW: checkin com.apple.loginwindow kr=0 port=5123
+login: LOGINWINDOW: checkin com.apple.loginwindow kr=0 port=4867
 LOGINWINDOW: control socket ready at /var/run/eden-loginwindow.sock
-W4SKY checkin com.apple.windowserver kr=0 port=4867
+W4SKY checkin com.apple.windowserver kr=0 port=2563
 LOGINWINDOW: listening for Darwin notification org.edenos.loginwindow.lockScreen
-W4SKY checkin com.apple.windowserver.active kr=0 port=2563
-W4SKY checkin com.apple.windowserver.watchdog kr=0 port=4611
-W4SKY checkin com.apple.CARenderServer kr=0 port=3075
-W4SKY checkin com.apple.CoreDisplay.master kr=0 port=3331
-W4SKY checkin com.apple.CoreDisplay.Notification kr=0 port=3843
+W4SKY checkin com.apple.windowserver.active kr=0 port=2819
+W4SKY checkin com.apple.windowserver.watchdog kr=0 port=3075
+W4SKY checkin com.apple.CARenderServer kr=0 port=3331
+W4SKY checkin com.apple.CoreDisplay.master kr=0 port=3843
+W4SKY checkin com.apple.CoreDisplay.Notification kr=0 port=4099
 W4SKY checkin com.apple.backboard.hid-services.xpc kr=0 port=10499
-W4SKY checkin com.apple.SpatialConnect.host kr=0 port=9987
-W4SKY checkin com.apple.VirtualDisplay kr=0 port=9731
-[kernel] INFO: fbdev: mapped fb base=0x538b8001 size=4096000 at 0x1068d0000
+W4SKY checkin com.apple.SpatialConnect.host kr=0 port=10243
+W4SKY checkin com.apple.VirtualDisplay kr=0 port=5891
+[kernel] INFO: fbdev: mapped fb base=0x538b8001 size=4096000 at 0x10a000000
 cfprefsd: listening on com.apple.cfprefsd.daemon
 root
 [1m[7m#[27m[1m[m                                                                                [m[27m[24m[Jroot@localhost ~ # [K[?2004hSLCompositor: backend=cpu scanout=2d-fb hw_cursor=on cursor_bitmap=harmony-32x32 backdrop_blur=off
 NEON-CA display ready fb=1280x800@32bpp stride=5120 scale=1.0 comp_surf=1
 W6SKY display seed=14 notifications=4
-W4SKY ready ports=9 CARenderServer=3075 uuid=A67B461C-74F4-B838-7F43-B32628CE564B
+W4SKY ready ports=9 CARenderServer=3331 uuid=FD3A5F0C-CA81-A7AA-F8A2-9298F11E8D30
 W2HIDD-REGISTER type=3 slot=0 clients=1
 W2HIDD-REPLY count=0 kr=0x0
 W2IOHID-COPY send=0x0 rcv=0x0 id=5
 W2HIDD-REPLY count=0 kr=0x0
 W2IOHID-COPY send=0x0 rcv=0x0 id=5
-W2IOHID-SCHED port=0x15b127310 source=0x15b127590
+W2IOHID-SCHED port=0x12603a430 source=0x126039f70
 W7SKY input client ready tablets=0 mice=0
 W2IOHID-RECV id=6
 //bin/sh /usr/local/bin/HB-P7-login-logout-lifecycle-guest.sh[?2004l
 === P7-T10 Guest Lifecycle Probe (arm64) ===
-W4SKY 40202 connect ticket=822fa7e7 ports=11779,12035
-W6SKY 30263 create wid=256 bounds=0,0,1280,800 port=17923
+W4SKY 40202 connect ticket=f1cbd723 ports=12291,12547
+W6SKY 30263 create wid=256 bounds=0,0,1280,800 port=13571
 W7SKY wm show wid=256 place=1
 LOGINWINDOW: login screen ready user=eden rect=(0,0 1280x800 @1x) btn=(741,538)
 W2HIDD-REGISTER type=1 slot=1 clients=2
 W2HIDD-REPLY count=0 kr=0x0
 W2IOHID-COPY send=0x0 rcv=0x0 id=5
-W2IOHID-SCHED port=0x12a85c560 source=0x12a85cf60
+W2IOHID-SCHED port=0x14ef29e90 source=0x14ef2ac30
 W2IOHID-RECV id=6
 INITIAL-STATUS: OK state=LOGIN user=eden uid=501 cycle=0 locked=0 auth_failures=0 logout_ms=-1 dock_pid=-1 sui_pid=-1 pid=8
-NEON-CA perf frames=5 avg_us=13342 p99_us=19252 max_us=25835 lock_avg_us=3034 comp_avg_us=9813 fb_avg_us=3529 lock_max_us=11381 comp_max_us=19624 fb_max_us=6211 rects=1 max_rects=1 full=2 cursor_avg_us=0 last_dirty=412x106 backend=cpu hw_cursor_moves=0 blur_buf_bytes=0
+NEON-CA perf frames=5 avg_us=8736 p99_us=12413 max_us=13322 lock_avg_us=908 comp_avg_us=5279 fb_avg_us=3457 lock_max_us=3663 comp_max_us=8396 fb_max_us=5955 rects=1 max_rects=1 full=2 cursor_avg_us=0 last_dirty=412x106 backend=cpu hw_cursor_moves=0 blur_buf_bytes=0
 P7T10-CHECK-AUTH_EXTRA_CHARS_REJECTED=PASS
 LOGINWINDOW: auth failed for user=eden
-NEON-CA perf frames=15 avg_us=5611 p99_us=19252 max_us=25835 lock_avg_us=1016 comp_avg_us=3560 fb_avg_us=2051 lock_max_us=11381 comp_max_us=19624 fb_max_us=6211 rects=1 max_rects=1 full=2 cursor_avg_us=0 last_dirty=412x106 backend=cpu hw_cursor_moves=0 blur_buf_bytes=0
+NEON-CA perf frames=15 avg_us=4293 p99_us=12413 max_us=13322 lock_avg_us=307 comp_avg_us=2015 fb_avg_us=2278 lock_max_us=3663 comp_max_us=8396 fb_max_us=5955 rects=1 max_rects=1 full=2 cursor_avg_us=0 last_dirty=412x106 backend=cpu hw_cursor_moves=0 blur_buf_bytes=0
 BAD-AUTH-REPLY: ERR auth_failed
 POST-BAD-STATUS: OK state=LOGIN user=eden uid=501 cycle=0 locked=0 auth_failures=1 logout_ms=-1 dock_pid=-1 sui_pid=-1 pid=8
 P7T10-CHECK-AUTH_BAD_PASSWORD_REJECTED=PASS
 LOGINWINDOW: authenticated user=eden
 LOGIN1-REPLY: OK authenticated user=eden
-LOGINWINDOW: desktop session ready st=0 user=eden uid=501 cycle=1 disp=1280x800 cursor=640,400 seq=24 crc=0x85a987fd
+LOGINWINDOW: desktop session ready st=0 user=eden uid=501 cycle=1 disp=1280x800 cursor=640,400 seq=23 crc=0x85a987fd
 LOGINWINDOW: launched session agent /System/Library/CoreServices/Dock.app/Contents/MacOS/Dock pid=92 uid=501
 LOGINWINDOW: launched session agent /System/Library/CoreServices/SystemUIServer pid=93 uid=501
 LOGINWINDOW: launched session agent /Applications/Alacritty.app/Contents/MacOS/alacritty pid=94 uid=501
 W2HIDD-REGISTER type=1 slot=2 clients=3
 W2HIDD-REPLY count=0 kr=0x0
 W2IOHID-COPY send=0x0 rcv=0x0 id=5
-W2IOHID-SCHED port=0x12a85c560 source=0x12a85cf60
+W2IOHID-SCHED port=0x14ef29e90 source=0x14ef2adf0
 LOGIN1-STATUS: OK state=SESSION user=eden uid=501 cycle=1 locked=0 auth_failures=1 logout_ms=-1 dock_pid=92 sui_pid=93 pid=8
-W4SKY 40202 connect ticket=0a2e95c0 ports=17155,12547
-W4SKY 40202 connect ticket=5817f43a ports=13827,16387
-W6SKY 30263 create wid=257 bounds=560,724,160,66 port=14083
-W6SKY 30263 create wid=258 bounds=560,659,160,137 port=15407
+W4SKY 40202 connect ticket=fd87a11c ports=18691,14083
+W4SKY 40202 connect ticket=c926101a ports=17667,17411
+W6SKY 30263 create wid=257 bounds=560,724,160,66 port=16899
+W6SKY 30263 create wid=258 bounds=560,659,160,137 port=15671
 B14PIPE client pid=117 uid=0 gid=0 msg:
 USER-APP-INFO: pid=118 uid=501
 P7T10-CHECK-LOGIN_CYCLE_1=PASS dock=92 sui=93 user_app=118
+W4SKY 40202 connect ticket=e51b613c ports=21763,43267
 LOGINWINDOW: control command denied for uid=502 gid=502
-AUTH-DENIED label=UID502 uid=502 cmd=LOCK reply=ERR unauthorized status=OK state=SESSION user=eden uid=501 cycle=1 locked=0 auth_failures=1 logout_ms=-1 dock_pid=92 sui_pid=93 pid=8
-W4SKY 40202 connect ticket=b9ceff79 ports=21763,43267
 W2HIDD-REGISTER type=1 slot=3 clients=4
 W2HIDD-REPLY count=0 kr=0x0
 W2HIDD-REPLY count=0 kr=0x0
+AUTH-DENIED label=UID502 uid=502 cmd=LOCK reply=ERR unauthorized status=OK state=SESSION user=eden uid=501 cycle=1 locked=0 auth_failures=1 logout_ms=-1 dock_pid=92 sui_pid=93 pid=8
 distnoted: listening on com.apple.distributed_notifications@1v3
 P7T10-CHECK-CONTROL_AUTH_UID502_LOCK=PASS
 LOGINWINDOW: control command denied for uid=65534 gid=65534
@@ -434,17 +434,17 @@ P7T10-CHECK-CONTROL_AUTH_NOSESSION_LOCK=PASS
 LOGINWINDOW: control command denied for uid=502 gid=502
 AUTH-DENIED label=UID502 uid=502 cmd=LOGOUT reply=ERR unauthorized status=OK state=SESSION user=eden uid=501 cycle=1 locked=0 auth_failures=1 logout_ms=-1 dock_pid=92 sui_pid=93 pid=8
 DOCK-LAYOUT {"scale":1.0,"tile_w":48,"tile_cy":755,"pill":[447,724,384,66],"tiles":[{"name":"Alacritty","kind":"pinned","cx":487,"min":0},{"name":"Atlas","kind":"pinned","cx":545,"min":0},{"name":"System Settings","kind":"pinned","cx":603,"min":0},{"name":"Hex Fiend","kind":"pinned","cx":661,"min":0},{"name":"Applications","kind":"stack_apps","cx":733,"min":0},{"name":"Downloads","kind":"stack_downloads","cx":791,"min":0}]}
-P7T10-CHECK-CONTROL_AUTH_UID502_LOGOUT=PASS
 W7SKY wm show wid=257 place=1
-LOGINWINDOW: control command denied for uid=65534 gid=65534
+P7T10-CHECK-CONTROL_AUTH_UID502_LOGOUT=PASS
 W6SKY 30263 create wid=259 bounds=1060,0,220,30 port=43043
-AUTH-DENIED label=NOSESSION uid=65534 cmd=LOGOUT reply=ERR unauthorized status=OK state=SESSION user=eden uid=501 cycle=1 locked=0 auth_failures=1 logout_ms=-1 dock_pid=92 sui_pid=93 pid=8
 W7SKY wm show wid=259 place=1
 W7SKY wm show wid=259 place=1
-W6SKY 30263 create wid=260 bounds=0,0,1280,30 port=42791
+W6SKY 30263 create wid=260 bounds=0,0,1280,30 port=22823
 W7SKY wm show wid=260 place=1
 W6SKY 30263 create wid=261 bounds=4,31,228,320 port=42243
-coreaudiod: ready service=com.apple.audio.audiohald port=2819 devices=1 clock=/var/run/coreaudiod/clock_snapshot.shm monitor=/var/run/coreaudiod/monitor_ring.shm
+LOGINWINDOW: control command denied for uid=65534 gid=65534
+AUTH-DENIED label=NOSESSION uid=65534 cmd=LOGOUT reply=ERR unauthorized status=OK state=SESSION user=eden uid=501 cycle=1 locked=0 auth_failures=1 logout_ms=-1 dock_pid=92 sui_pid=93 pid=8
+coreaudiod: ready service=com.apple.audio.audiohald port=5123 devices=1 clock=/var/run/coreaudiod/clock_snapshot.shm monitor=/var/run/coreaudiod/monitor_ring.shm
 P7T10-CHECK-CONTROL_AUTH_NOSESSION_LOGOUT=PASS
 LOGINWINDOW: control command denied for uid=502 gid=502
 AUTH-DENIED label=UID502 uid=502 cmd=RESTART reply=ERR unauthorized status=OK state=SESSION user=eden uid=501 cycle=1 locked=0 auth_failures=1 logout_ms=-1 dock_pid=92 sui_pid=93 pid=8
@@ -459,129 +459,129 @@ LOGINWINDOW: control command denied for uid=65534 gid=65534
 AUTH-DENIED label=NOSESSION uid=65534 cmd=SHUTDOWN reply=ERR unauthorized status=OK state=SESSION user=eden uid=501 cycle=1 locked=0 auth_failures=1 logout_ms=-1 dock_pid=92 sui_pid=93 pid=8
 P7T10-CHECK-CONTROL_AUTH_NOSESSION_SHUTDOWN=PASS
 U501-LOCK-REPLY: OK locked
+NEON-CA perf frames=30 avg_us=22489 p99_us=318725 max_us=318725 lock_avg_us=179 comp_avg_us=17633 fb_avg_us=4856 lock_max_us=3663 comp_max_us=303882 fb_max_us=32126 rects=1 max_rects=3 full=4 cursor_avg_us=0 last_dirty=1280x800 backend=cpu hw_cursor_moves=0 blur_buf_bytes=0
 W7SKY wm show wid=258 place=1
-NEON-CA perf frames=30 avg_us=24718 p99_us=363550 max_us=363550 lock_avg_us=868 comp_avg_us=18481 fb_avg_us=6237 lock_max_us=11381 comp_max_us=336987 fb_max_us=95279 rects=1 max_rects=3 full=4 cursor_avg_us=0 last_dirty=453x137 backend=cpu hw_cursor_moves=0 blur_buf_bytes=0
 W2HIDD-REGISTER type=1 slot=4 clients=5
 W2HIDD-REPLY count=0 kr=0x0
 W6SKY 30263 create wid=262 bounds=0,172,800,628 port=42003
 W2HIDD-REGISTER type=1 slot=5 clients=6
 W2HIDD-REPLY count=0 kr=0x0
-W6SKY 30263 create wid=263 bounds=0,0,1280,800 port=41731
+W6SKY 30263 create wid=263 bounds=0,0,1280,800 port=23299
 W7SKY wm show wid=263 place=1
 LOGINWINDOW: lock screen active user=eden level=2147483629 rect=(0,0 1280x800 @1x)
 W2HIDD-REGISTER type=1 slot=6 clients=7
 W2HIDD-REPLY count=0 kr=0x0
 W2IOHID-COPY send=0x0 rcv=0x0 id=5
-W2IOHID-SCHED port=0x129e5c060 source=0x129e5dd60
+W2IOHID-SCHED port=0x14ef3a8b0 source=0x14ef41050
 LOGINWINDOW: screen unlocked user=eden
-W2IOHID-SCHED port=0x129e5c060 source=0x129e5dd60
+W2IOHID-SCHED port=0x14ef3a8b0 source=0x14ef47e80
 U501-UNLOCK-REPLY: OK authenticated user=eden
 W7SKY wm show wid=259 place=1
+NEON-CA perf frames=45 avg_us=19643 p99_us=318725 max_us=318725 lock_avg_us=370 comp_avg_us=13290 fb_avg_us=6353 lock_max_us=11154 comp_max_us=303882 fb_max_us=35778 rects=2 max_rects=3 full=5 cursor_avg_us=0 last_dirty=274x399 backend=cpu hw_cursor_moves=0 blur_buf_bytes=0
 W7SKY wm show wid=260 place=1
-NEON-CA perf frames=45 avg_us=21242 p99_us=363550 max_us=363550 lock_avg_us=1454 comp_avg_us=15583 fb_avg_us=5658 lock_max_us=37005 comp_max_us=336987 fb_max_us=95279 rects=1 max_rects=3 full=5 cursor_avg_us=0 last_dirty=453x137 backend=cpu hw_cursor_moves=0 blur_buf_bytes=0
 P7T10-CHECK-CONTROL_AUTH_UID501_ALLOWED=PASS
 LOCK-REPLY: OK locked
-W6SKY 30263 create wid=264 bounds=0,0,1280,800 port=41735
+W6SKY 30263 create wid=264 bounds=0,0,1280,800 port=23303
 W7SKY wm show wid=264 place=1
 LOGINWINDOW: lock screen active user=eden level=2147483629 rect=(0,0 1280x800 @1x)
 W2HIDD-REGISTER type=1 slot=7 clients=8
 W2HIDD-REPLY count=0 kr=0x0
 W2IOHID-COPY send=0x0 rcv=0x0 id=5
-W2IOHID-SCHED port=0x129e6bfa0 source=0x129e6d780
+W2IOHID-SCHED port=0x14ee61be0 source=0x14ee5a100
 LOCKED-STATUS: OK state=LOCKED user=eden uid=501 cycle=1 locked=1 auth_failures=1 logout_ms=-1 dock_pid=92 sui_pid=93 pid=8
-SUI-LOCKED-READY: ready=1 pid=93 x=1060 y=0 w=220 h=30 disp_w=1280 disp_h=800 dark=0 locked=1 scale=1.0 popover=0 menu=-1 submenu=-1 open_surfaces=0 hover_builtin=0 hover_item=0 clock="Mon 01:32 PM" net=0 wifi=0 ipv4="Not Connected" vol=1.00 muted=0
+SUI-LOCKED-READY: ready=1 pid=93 x=1060 y=0 w=220 h=30 disp_w=1280 disp_h=800 dark=0 locked=1 scale=1.0 popover=0 menu=-1 submenu=-1 open_surfaces=0 hover_builtin=0 hover_item=0 clock="Mon 01:49 PM" net=0 wifi=0 ipv4="Not Connected" vol=1.00 muted=0
 LOGINWINDOW: auth failed (locked) for user=eden
-NEON-CA perf frames=60 avg_us=18294 p99_us=363550 max_us=363550 lock_avg_us=1093 comp_avg_us=13235 fb_avg_us=5059 lock_max_us=37005 comp_max_us=336987 fb_max_us=95279 rects=1 max_rects=3 full=6 cursor_avg_us=0 last_dirty=412x106 backend=cpu hw_cursor_moves=0 blur_buf_bytes=0
+NEON-CA perf frames=60 avg_us=16489 p99_us=318725 max_us=318725 lock_avg_us=331 comp_avg_us=10778 fb_avg_us=5711 lock_max_us=11154 comp_max_us=303882 fb_max_us=35778 rects=1 max_rects=3 full=6 cursor_avg_us=0 last_dirty=412x106 backend=cpu hw_cursor_moves=0 blur_buf_bytes=0
 BAD-UNLOCK-REPLY: ERR auth_failed
 STILL-LOCKED-STATUS: OK state=LOCKED user=eden uid=501 cycle=1 locked=1 auth_failures=2 logout_ms=-1 dock_pid=92 sui_pid=93 pid=8
 LOGINWINDOW: screen unlocked user=eden
-W2IOHID-SCHED port=0x129e6bfa0 source=0x129e7f5d0
+W2IOHID-SCHED port=0x14ee61be0 source=0x14ee86ea0
 GOOD-UNLOCK-REPLY: OK authenticated user=eden
 W7SKY wm show wid=259 place=1
 W7SKY wm show wid=260 place=1
+NEON-CA perf frames=75 avg_us=14626 p99_us=318725 max_us=318725 lock_avg_us=404 comp_avg_us=9242 fb_avg_us=5383 lock_max_us=11154 comp_max_us=303882 fb_max_us=35778 rects=1 max_rects=3 full=7 cursor_avg_us=0 last_dirty=453x137 backend=cpu hw_cursor_moves=0 blur_buf_bytes=0
 UNLOCKED-STATUS: OK state=SESSION user=eden uid=501 cycle=1 locked=0 auth_failures=2 logout_ms=-1 dock_pid=92 sui_pid=93 pid=8
-SUI-UNLOCKED-READY: ready=1 pid=93 x=1060 y=0 w=220 h=30 disp_w=1280 disp_h=800 dark=0 locked=0 scale=1.0 popover=0 menu=-1 submenu=-1 open_surfaces=0 hover_builtin=0 hover_item=0 clock="Mon 01:32 PM" net=0 wifi=0 ipv4="Not Connected" vol=1.00 muted=0
+SUI-UNLOCKED-READY: ready=1 pid=93 x=1060 y=0 w=220 h=30 disp_w=1280 disp_h=800 dark=0 locked=0 scale=1.0 popover=0 menu=-1 submenu=-1 open_surfaces=0 hover_builtin=0 hover_item=0 clock="Mon 01:49 PM" net=0 wifi=0 ipv4="Not Connected" vol=1.00 muted=0
+W7SKY wm show wid=262 place=1
+W7SKY wm show wid=262 place=1
+W7SKY wm show wid=262 place=1
 P7T10-CHECK-LOCK_AND_UNLOCK=PASS pid_continuity=118
-W7SKY wm show wid=262 place=1
-W7SKY wm show wid=262 place=1
-W7SKY wm show wid=262 place=1
 P7T10-CHECK-LOCK_SHIELDS_SYSTEMUISERVER=PASS sui_pid=93
 LOGINWINDOW: received org.edenos.loginwindow.lockScreen notification
-NEON-CA perf frames=75 avg_us=27149 p99_us=363550 max_us=363550 lock_avg_us=1531 comp_avg_us=21537 fb_avg_us=5612 lock_max_us=48979 comp_max_us=336987 fb_max_us=95279 rects=1 max_rects=3 full=8 cursor_avg_us=0 last_dirty=1280x800 backend=cpu hw_cursor_moves=0 blur_buf_bytes=0
-W6SKY 30263 create wid=265 bounds=0,0,1280,800 port=23307
+W6SKY 30263 create wid=265 bounds=0,0,1280,800 port=23315
 W7SKY wm show wid=265 place=1
 LOGINWINDOW: lock screen active user=eden level=2147483629 rect=(0,0 1280x800 @1x)
 W2HIDD-REGISTER type=1 slot=8 clients=9
 W2HIDD-REPLY count=0 kr=0x0
 W2IOHID-COPY send=0x0 rcv=0x0 id=5
-W2IOHID-SCHED port=0x12ce64fb0 source=0x12ce647b0
+W2IOHID-SCHED port=0x14ee8fa70 source=0x14ee90aa0
 NOTIFY-LOCKED-STATUS: OK state=LOCKED user=eden uid=501 cycle=1 locked=1 auth_failures=2 logout_ms=-1 dock_pid=92 sui_pid=93 pid=8
+NEON-CA perf frames=90 avg_us=19935 p99_us=318725 max_us=318725 lock_avg_us=388 comp_avg_us=14182 fb_avg_us=5752 lock_max_us=11154 comp_max_us=303882 fb_max_us=53831 rects=1 max_rects=3 full=8 cursor_avg_us=0 last_dirty=800x628 backend=cpu hw_cursor_moves=0 blur_buf_bytes=0
 LOGINWINDOW: screen unlocked user=eden
-W2IOHID-SCHED port=0x129e835e0 source=0x129e82ea0
+W2IOHID-SCHED port=0x14ef53930 source=0x14ef525f0
 NOTIFY-UNLOCK-REPLY: OK authenticated user=eden
-NEON-CA perf frames=90 avg_us=24081 p99_us=363550 max_us=363550 lock_avg_us=1277 comp_avg_us=18783 fb_avg_us=5298 lock_max_us=48979 comp_max_us=336987 fb_max_us=95279 rects=1 max_rects=3 full=8 cursor_avg_us=0 last_dirty=1280x800 backend=cpu hw_cursor_moves=0 blur_buf_bytes=0
 W7SKY wm show wid=259 place=1
 W7SKY wm show wid=260 place=1
 NOTIFY-UNLOCKED-STATUS: OK state=SESSION user=eden uid=501 cycle=1 locked=0 auth_failures=2 logout_ms=-1 dock_pid=92 sui_pid=93 pid=8
 P7T10-CHECK-NOTIFY_LOCK_AND_UNLOCK=PASS pid_continuity=118
 LOGINWINDOW: log out requested; asking 4 running app(s) to quit
 LOGOUT-REPLY: OK logging_out
-NEON-CA perf frames=105 avg_us=23757 p99_us=317252 max_us=363550 lock_avg_us=1418 comp_avg_us=18229 fb_avg_us=5527 lock_max_us=48979 comp_max_us=336987 fb_max_us=95279 rects=1 max_rects=3 full=9 cursor_avg_us=0 last_dirty=453x137 backend=cpu hw_cursor_moves=0 blur_buf_bytes=0
-W6SKY connection cleanup windows=0 surfaces=0 contexts=0 remaining_wins=5 remaining_surfs=4 teardown_us=3325
+W6SKY connection cleanup windows=0 surfaces=0 contexts=0 remaining_wins=5 remaining_surfs=4 teardown_us=3154
 W4SKY recv port=21763 kr=268451846 stop
 W4SKY recv port=43267 kr=268451846 stop
-W6SKY connection cleanup windows=2 surfaces=1 contexts=0 remaining_wins=2 remaining_surfs=2 teardown_us=2228
-W4SKY recv port=13827 kr=268451846 stop
-W4SKY recv port=16387 kr=268451846 stop
-W6SKY connection cleanup windows=0 surfaces=0 contexts=0 remaining_wins=0 remaining_surfs=0 teardown_us=263
-W4SKY recv port=17155 kr=268451846 stop
-W4SKY recv port=12547 kr=268451846 stop
-B14PIPE client pid=376 uid=0 gid=0 msg:
+W6SKY connection cleanup windows=0 surfaces=0 contexts=0 remaining_wins=3 remaining_surfs=2 teardown_us=1344
+W4SKY recv port=18691 kr=268451846 stop
+W4SKY recv port=14083 kr=268451846 stop
+W4SKY recv port=17667 kr=268451846 stop
+W4SKY recv port=17411 kr=268451846 stop
+W6SKY connection cleanup windows=2 surfaces=1 contexts=0 remaining_wins=0 remaining_surfs=0 teardown_us=5476
+B14PIPE client pid=377 uid=0 gid=0 msg:
 LOGINWINDOW: launchctl bootout gui/501 rc=0
+NEON-CA perf frames=105 avg_us=19709 p99_us=239546 max_us=318725 lock_avg_us=630 comp_avg_us=13478 fb_avg_us=6230 lock_max_us=22838 comp_max_us=303882 fb_max_us=53831 rects=1 max_rects=3 full=9 cursor_avg_us=0 last_dirty=1280x30 backend=cpu hw_cursor_moves=0 blur_buf_bytes=0
 W7SKY session-reset swept_wins=0 released_surfs=0 reaped_ctx=0 resets=1
 LOGINWINDOW: SLSSessionReset cid=65536 rc=0
-LOGINWINDOW: logout complete uid=501 elapsed_ms=369
-W6SKY 30263 create wid=266 bounds=0,0,1280,800 port=6963
+LOGINWINDOW: logout complete uid=501 elapsed_ms=370
+W6SKY 30263 create wid=266 bounds=0,0,1280,800 port=17419
 W7SKY wm show wid=266 place=1
 LOGINWINDOW: login screen ready user=eden rect=(0,0 1280x800 @1x) btn=(741,538)
 W2HIDD-REGISTER type=1 slot=9 clients=10
 W2HIDD-REPLY count=0 kr=0x0
 W2IOHID-COPY send=0x0 rcv=0x0 id=5
-W2IOHID-SCHED port=0x129e8c410 source=0x129e93e40
-POST-LOGOUT-STATUS: OK state=LOGIN user=eden uid=501 cycle=1 locked=0 auth_failures=2 logout_ms=369 dock_pid=-1 sui_pid=-1 pid=8 wall_ms=2944
-P7T10-CHECK-LOGOUT_ZERO_ZOMBIES=PASS logout_ms=369 orphans=0 zombies=0
+W2IOHID-SCHED port=0x14ef55ae0 source=0x14ef55ed0
+POST-LOGOUT-STATUS: OK state=LOGIN user=eden uid=501 cycle=1 locked=0 auth_failures=2 logout_ms=370 dock_pid=-1 sui_pid=-1 pid=8 wall_ms=2798
+P7T10-CHECK-LOGOUT_ZERO_ZOMBIES=PASS logout_ms=370 orphans=0 zombies=0
 LOGINWINDOW: authenticated user=eden
 LOGIN2-REPLY: OK authenticated user=eden
-LOGINWINDOW: desktop session ready st=0 user=eden uid=501 cycle=2 disp=1280x800 cursor=640,400 seq=118 crc=0x85a987fd
+LOGINWINDOW: desktop session ready st=0 user=eden uid=501 cycle=2 disp=1280x800 cursor=640,400 seq=113 crc=0x85a987fd
 LOGINWINDOW: launched session agent /System/Library/CoreServices/Dock.app/Contents/MacOS/Dock pid=415 uid=501
 LOGINWINDOW: launched session agent /System/Library/CoreServices/SystemUIServer pid=416 uid=501
 LOGINWINDOW: launched session agent /Applications/Alacritty.app/Contents/MacOS/alacritty pid=417 uid=501
 W2HIDD-REGISTER type=1 slot=10 clients=11
 W2HIDD-REPLY count=0 kr=0x0
 W2IOHID-COPY send=0x0 rcv=0x0 id=5
-W2IOHID-SCHED port=0x129e93e40 source=0x129e8bc90
-LOGIN2-STATUS: OK state=SESSION user=eden uid=501 cycle=2 locked=0 auth_failures=2 logout_ms=369 dock_pid=415 sui_pid=416 pid=8
+W2IOHID-SCHED port=0x1501e7720 source=0x1501eb440
+LOGIN2-STATUS: OK state=SESSION user=eden uid=501 cycle=2 locked=0 auth_failures=2 logout_ms=370 dock_pid=415 sui_pid=416 pid=8
 P7T10-CHECK-LOGIN_CYCLE_2=PASS dock=415 sui=416
-W4SKY 40202 connect ticket=89bfde3c ports=16907,12807
-W4SKY 40202 connect ticket=6da9ee4e ports=16667,22795
-W4SKY 40202 connect ticket=55750529 ports=42795,43047
+RENDER-CHECK[1x]: user=(596.0..684.0 cx=640.0 n=823) hint=(557.0..723.0 cx=640.0 n=1011)
+W4SKY 40202 connect ticket=51dfe1e4 ports=15371,18195
+W4SKY 40202 connect ticket=b78fa709 ports=18439,7983
+W4SKY 40202 connect ticket=e048c6e9 ports=15679,16911
 W2HIDD-REGISTER type=1 slot=11 clients=12
 W2HIDD-REPLY count=0 kr=0x0
 W2HIDD-REPLY count=0 kr=0x0
 W6SKY 30263 create wid=267 bounds=560,724,160,66 port=22023
-W6SKY 30263 create wid=268 bounds=560,659,160,137 port=22331
-RENDER-CHECK[1x]: user=(596.0..684.0 cx=640.0 n=823) hint=(557.0..723.0 cx=640.0 n=1011)
+W6SKY 30263 create wid=268 bounds=560,659,160,137 port=22319
 DOCK-LAYOUT {"scale":1.0,"tile_w":48,"tile_cy":755,"pill":[447,724,384,66],"tiles":[{"name":"Alacritty","kind":"pinned","cx":487,"min":0},{"name":"Atlas","kind":"pinned","cx":545,"min":0},{"name":"System Settings","kind":"pinned","cx":603,"min":0},{"name":"Hex Fiend","kind":"pinned","cx":661,"min":0},{"name":"Applications","kind":"stack_apps","cx":733,"min":0},{"name":"Downloads","kind":"stack_downloads","cx":791,"min":0}]}
 W7SKY wm show wid=267 place=1
-NEON-CA perf frames=120 avg_us=22215 p99_us=317252 max_us=363550 lock_avg_us=1467 comp_avg_us=16986 fb_avg_us=5228 lock_max_us=48979 comp_max_us=336987 fb_max_us=95279 rects=1 max_rects=3 full=11 cursor_avg_us=0 last_dirty=478x115 backend=cpu hw_cursor_moves=0 blur_buf_bytes=0
 W6SKY 30263 create wid=269 bounds=1060,0,220,30 port=23091
 W7SKY wm show wid=269 place=1
 W7SKY wm show wid=269 place=1
 W6SKY 30263 create wid=270 bounds=0,0,1280,30 port=43339
 W7SKY wm show wid=270 place=1
-W6SKY 30263 create wid=271 bounds=4,31,228,320 port=41563
-W6SKY 30263 create wid=272 bounds=0,172,800,628 port=23311
+W6SKY 30263 create wid=271 bounds=4,31,228,320 port=23435
+W6SKY 30263 create wid=272 bounds=0,172,800,628 port=23559
 W7SKY wm show wid=268 place=1
+NEON-CA perf frames=120 avg_us=18216 p99_us=239546 max_us=318725 lock_avg_us=615 comp_avg_us=12365 fb_avg_us=5850 lock_max_us=22838 comp_max_us=303882 fb_max_us=53831 rects=1 max_rects=3 full=11 cursor_avg_us=0 last_dirty=864x718 backend=cpu hw_cursor_moves=0 blur_buf_bytes=0
 W2HIDD-REGISTER type=1 slot=12 clients=13
 W2HIDD-REPLY count=0 kr=0x0
 W2HIDD-REGISTER type=1 slot=13 clients=14
@@ -589,7 +589,6 @@ W2HIDD-REPLY count=0 kr=0x0
 RENDER-CHECK[2x]: user=(596.0..684.0 cx=640.0 n=2858) hint=(557.0..723.5 cx=640.2 n=3547)
 W7SKY wm show wid=272 place=1
 W7SKY wm show wid=272 place=1
-NEON-CA perf frames=135 avg_us=22812 p99_us=317252 max_us=363550 lock_avg_us=1305 comp_avg_us=17640 fb_avg_us=5171 lock_max_us=48979 comp_max_us=336987 fb_max_us=95279 rects=1 max_rects=3 full=11 cursor_avg_us=0 last_dirty=912x766 backend=cpu hw_cursor_moves=0 blur_buf_bytes=0
 W7SKY wm show wid=272 place=1
 RENDER-CHECK: PASS (fails=0)
 P7T10-CHECK-HIDPI_RENDER_AND_STATUS_REDRAW=PASS
@@ -599,21 +598,22 @@ P7T10-RESTART-REQUESTED
 LOGINWINDOW: restart requested; asking 6 running app(s) to quit
 RESTART-REPLY: OK restarting
 P7T10-CHECK-RESTART_REQUEST_UID501=PASS
-W6SKY connection cleanup windows=0 surfaces=0 contexts=0 remaining_wins=5 remaining_surfs=4 teardown_us=324
-W4SKY recv port=16667 kr=268451846 stop
-W4SKY recv port=22795 kr=268451846 stop
-W4SKY recv port=42795 kr=268451846 stop
-W4SKY recv port=43047 kr=268451846 stop
-W6SKY connection cleanup windows=2 surfaces=1 contexts=0 remaining_wins=2 remaining_surfs=2 teardown_us=8623
-W6SKY connection cleanup windows=0 surfaces=0 contexts=0 remaining_wins=0 remaining_surfs=0 teardown_us=1872
-W4SKY recv port=16907 kr=268451846 stop
-W4SKY recv port=12807 kr=268451846 stop
-B14PIPE client pid=471 uid=0 gid=0 msg:
+NEON-CA perf frames=135 avg_us=17976 p99_us=239546 max_us=318725 lock_avg_us=548 comp_avg_us=12364 fb_avg_us=5612 lock_max_us=22838 comp_max_us=303882 fb_max_us=53831 rects=1 max_rects=3 full=11 cursor_avg_us=0 last_dirty=453x137 backend=cpu hw_cursor_moves=0 blur_buf_bytes=0
+W6SKY connection cleanup windows=0 surfaces=0 contexts=0 remaining_wins=5 remaining_surfs=4 teardown_us=853
+W4SKY recv port=15679 kr=268451846 stop
+W4SKY recv port=16911 kr=268451846 stop
+W6SKY connection cleanup windows=2 surfaces=1 contexts=0 remaining_wins=2 remaining_surfs=2 teardown_us=3472
+W4SKY recv port=18439 kr=268451846 stop
+W4SKY recv port=7983 kr=268451846 stop
+W4SKY recv port=15371 kr=268451846 stop
+W4SKY recv port=18195 kr=268451846 stop
+W6SKY connection cleanup windows=0 surfaces=0 contexts=0 remaining_wins=0 remaining_surfs=0 teardown_us=4947
+B14PIPE client pid=474 uid=0 gid=0 msg:
 Boot-out failed: 3: No such process
 LOGINWINDOW: launchctl bootout gui/501 rc=1
 W7SKY session-reset swept_wins=0 released_surfs=0 reaped_ctx=0 resets=2
 LOGINWINDOW: SLSSessionReset cid=65536 rc=0
-LOGINWINDOW: logout complete uid=501 elapsed_ms=441
+LOGINWINDOW: logout complete uid=501 elapsed_ms=297
 LOGINWINDOW: triggering /sbin/reboot
 zsh: terminated  /bin/sh /usr/local/bin/HB-P7-login-logout-lifecycle-guest.sh
 [1m[7m#[27m[1m[m                                                                                [m[27m[24m[Jroot@localhost ~ # [K[?2004hKext loading now disabled.
@@ -627,8 +627,8 @@ continuing
 hfs: unmount initiated on EdenOS on device b(20, 1)
 done
 MACH Reboot
-PMRD: Restart all drivers took 2 ms
-PMRD: Restart total 853 ms
+PMRD: Restart all drivers took 4 ms
+PMRD: Restart total 1112 ms
 EdenDTPlatformExpert: PSCI SYSTEM_RESET
 UEFI firmware (version edk2-stable202408-prebuilt.qemu.org built at 16:28:50 on Sep 12 2024)
 ArmTrngLib could not be correctly initialized.
@@ -687,8 +687,8 @@ BdsDxe: starting Boot0001 "UEFI Non-Block Boot Device" from VenHw(837DCA9E-E874-
 [loader] INFO: kernel virtBase=0xfffffff004004000 span=65126400 bytes entryoff=0x1ef490
 [loader] WARN: GOP has no linear framebuffer; boot_args.Video left zeroed
 [loader] WARN: GOP has no linear framebuffer; boot_args.Video left zeroed
-[loader] INFO: RTC: EFI GetTime 2026-12-28 13:33:12 tz=2047 epoch=1798464792
-[loader] INFO: RTC: EFI GetTime 2026-12-28 13:33:12 tz=2047 epoch=1798464792
+[loader] INFO: RTC: EFI GetTime 2026-12-28 13:50:29 tz=2047 epoch=1798465829
+[loader] INFO: RTC: EFI GetTime 2026-12-28 13:50:29 tz=2047 epoch=1798465829
 [loader] INFO: GICR scan frame 0 typer_pre=0x1000001 waker_pre=0x6 typer=0x1000001 waker=0x0
 [loader] INFO: GICR scan frame 0 typer_pre=0x1000001 waker_pre=0x6 typer=0x1000001 waker=0x0
 [loader] INFO: GICR scan frame 1 typer_pre=0x101000101 waker_pre=0x6 typer=0x101000101 waker=0x0
@@ -737,7 +737,7 @@ pe_gicv3: cpu_init frames=3 self_frame_offset=0 isenabler0_self=0x4000ffff
 pe_arm_init_debug: failed to initialize gSocPhys == 0
 HDarwin Kernel Version 25.3.0: Mon Dec 28 18:25:57 IST 2026; solus:arm64-xnu/RELEASE_ARM64_QEMU_VIRT
 kernel_bootstrap: vm_mem_bootstrap
-pmap_startup() init/release time: 12616 microsec
+pmap_startup() init/release time: 9901 microsec
 pmap_startup() delayed init/release of 0 pages
 vm_page_bootstrap: 177874 free pages, 12974 wired pages, (up to 0 of which are delayed free)
 zalloc: allocating memory for zone names buffer
@@ -904,10 +904,10 @@ RavynDTIOCPU: cpu 1 PSCI CPU_ON aff=0x1 entry=0x4b1ef000 rc=0
 arm_cpu_init(): cpu 1 online
 EdenDTPlatformExpert: cpu 1 online=1 sgi=1 var=0 tim=0 all=1 boot=0
 cpu_start() cpu: 2
-456RavyWnDTIY7OCPU: cpu 2 PSCI CPU_ON aff=0x2 entry=0x4b1ef000 rc=0
-pe_gicv3: cpu_init frames=3 self_frame_offset=262144 isenabler0_self=0x4000ffff
+456RWavynDTIY7OCPU: cpu 2 PSCI CPU_ON aff=0x2 entry=0x4b1ef000 rc=0
+EdenDTPlatformExpert: cpu 2 processor_stpe_gicv3: cpu_init frames=3 self_frame_offset=262144 isenabler0_self=0x4000ffff
+art rc=0
 arm_cpu_init(): cpu 2 online
-EdenDTPlatformExpert: cpu 2 processor_start rc=0
 EdenDTPlatformExpert: cpu 2 online=1 sgi=1 var=0 tim=0 all=1 boot=0
 EdenDTPlatformExpert: cpu 0 online=1 sgi=1 var=0 tim=0 all=1 boot=1
 IOHIDSystem started
@@ -916,39 +916,39 @@ EdenPCIECAMBridge: ECAM 0x4010000000+0x10000000 buses=256 MMIO32 0x10000000+0x2e
 pci (build 00:33:49 Dec 28 2026), flags 0x20c301b
 [ PCI configuration begin ]
 [ PCI configuration end, bridges 1, devices 4 ]
-EdenPCIEIOPCIDevice[<ptr>]::getResources() parent <ptr>
-CAMBridge: pci1af4,1000 bus0 dev1 fn0 pin1 -> GIC INTID 36
+IOPCIDevice[<ptr>]::getResources() parent <ptr>
+EdenPCIECAMBridge: pci1af4,1000 bus0 dev1 fn0 pin1 -> GIC INTID 36
 EdenPCIECAMBridge: pci8086,2922 bus0 dev2 fn0 pin1 -> GIC INTID 37
 IOPCIDevice[<ptr>]::getResources() parent <ptr>
 EdenPCIECAMBridge: pci1af4,1050 bus0 dev3 fn0 pin1 -> GIC INTID 38
 IOPCIDevice[<ptr>]::getResources() parent <ptr>
 IOPCIDevice[<ptr>]::getResources() parent <ptr>
 EdenVirtIONet: start 1af4:1000
+EdenVirtIONet: BAR4 mapped directly at 0x8000000000
+EdenVirtIONet: BAR4 mapped directly at 0x8000000000
+EdenVirtIONet: BAR4 mapped directly at 0x8000000000
+EdenVirtIONet: BAR4 mapped directly at 0x8000000000
 IOVirtIOTransport: vendor cap #1 at off=0x84 type=5 bar=0 regoff=0x0 len=0x0
 IOVirtIOTransport: vendor cap #2 at off=0x70 type=2 bar=4 regoff=0x3000 len=0x1000
-EdenVirtIONet: BAR4 mapped directly at 0x8000000000
 IOVirtIOTransport: vendor cap #3 at off=0x60 type=4 bar=4 regoff=0x2000 len=0x1000
-EdenVirtIONet: BAR4 mapped directly at 0x8000000000
 IOVirtIOTransport: vendor cap #4 at off=0x50 type=3 bar=4 regoff=0x1000 len=0x1000
 IOVirtIOTransport: vendor cap #5 at off=0x40 type=1 bar=4 regoff=0x0 len=0x1000
-EdenVirtIONet: BAR4 mapped directly at 0x8000000000
 IOVirtIOTransport: 5 vendor caps, common=1 notify=1 isr=1 device=1 shm=0
-EdenVirtIONet: BAR4 mapped directly at 0x8000000000
 EdenVirtIONet: queue 0 ready (size 256)
 EdenVirtIONet: queue 1 ready (size 256)
 EdenVirtIONet: ready mac=52:54:00:12:34:56 link=1 rxq=256 txq=256 irq=0
+EdenVirtIONet: poll #0
 IOVirtIOGPU: GET_DISPLAY_INFO scanout0=1280x800
 IOVirtIOGPU: GET_EDID ok (1024 bytes)
-EdenVirtIONet: poll #0
 EdenVirtIONet: poll #1
 IOVirtIOGPU: hardware cursor ready (res=2, 64x64)
-initialize_screen: b=536B8000, w=00000500, h=00000320, r=00001400, d=00000000
-tuinitialize_screen: b=536B8000, w=00000500, h=00000320, r=00001400, d=00000000
-tuinitialize_screen: b=536B8000, w=00000500, h=00000320, r=00001400, d=00000000
+initialize_screen: b=538B8000, w=00000500, h=00000320, r=00001400, d=00000000
+tuinitialize_screen: b=538B8000, w=00000500, h=00000320, r=00001400, d=00000000
+tuinitialize_screen: b=538B8000, w=00000500, h=00000320, r=00001400, d=00000000
 tukPEEnableScreen -1
-IOVirtIOGPUAccelerator: registered (virgl3d=0 blob=0 capsets=0 shm=0MB)
-IOVirtIOGPU: started 1280x800@32 stride=5120 phys=0x536b8000 features=0x2(offered=0x30000002) virgl=0 blob=0 ctx_init=0 edid=1 shm=0MB irq=0(intx) scanouts=1 capsets=0
 EdenVirtIONet: poll #2
+IOVirtIOGPUAccelerator: registered (virgl3d=0 blob=0 capsets=0 shm=0MB)
+IOVirtIOGPU: started 1280x800@32 stride=5120 phys=0x538b8000 features=0x2(offered=0x30000002) virgl=0 blob=0 ctx_init=0 edid=1 shm=0MB irq=0(intx) scanouts=1 capsets=0
 IOMediaBSDClient::getWholeMedia: searching for whole media. depth 1, service <ptr>
 IOMediaBSDClient::getWholeMedia: whole media found at depth 1, service <ptr>
 IOMediaBSDClient::getWholeMedia: searching for whole media. depth 1, service <ptr>
@@ -988,81 +988,83 @@ login: eden-ipconfigd: waiting for en* interfaces
 W2HIDD-CS flags=0x20000001 entitlements=absent
 W2HIDD-CHECKIN ok service=com.apple.iohideventsystem
 W2HIDD-READY services=0
-LOGINWINDOW: checkin com.apple.loginwindow kr=0 port=5123
+LOGINWINDOW: checkin com.apple.loginwindow kr=0 port=4867
 LOGINWINDOW: control socket ready at /var/run/eden-loginwindow.sock
 LOGINWINDOW: listening for Darwin notification org.edenos.loginwindow.lockScreen
-W4SKY checkin com.apple.windowserver kr=0 port=2563
-W4SKY checkin com.apple.windowserver.active kr=0 port=2819
-W4SKY checkin com.apple.windowserver.watchdog kr=0 port=3331
-W4SKY checkin com.apple.CARenderServer kr=0 port=3587
-W4SKY checkin com.apple.CoreDisplay.master kr=0 port=4355
-W4SKY checkin com.apple.CoreDisplay.Notification kr=0 port=5379
-W4SKY checkin com.apple.backboard.hid-services.xpc kr=0 port=5635
-W4SKY checkin com.apple.SpatialConnect.host kr=0 port=10243
-W4SKY checkin com.apple.VirtualDisplay kr=0 port=9731
+W4SKY checkin com.apple.windowserver kr=0 port=2307
+W4SKY checkin com.apple.windowserver.active kr=0 port=4611
+W4SKY checkin com.apple.windowserver.watchdog kr=0 port=2819
+W4SKY checkin com.apple.CARenderServer kr=0 port=3075
+W4SKY checkin com.apple.CoreDisplay.master kr=0 port=3587
+W4SKY checkin com.apple.CoreDisplay.Notification kr=0 port=4099
+W4SKY checkin com.apple.backboard.hid-services.xpc kr=0 port=10499
+W4SKY checkin com.apple.SpatialConnect.host kr=0 port=5891
+W4SKY checkin com.apple.VirtualDisplay kr=0 port=6147
 ReportCrash: checked in Mach service com.apple.ReportCrash (pid=14)
 ReportCrash: registered host EXC_MASK_CORPSE_NOTIFY handler + Mach service com.apple.ReportCrash (pid=14)
-[kernel] INFO: fbdev: mapped fb base=0x536b8001 size=4096000 at 0x106310000
+[kernel] INFO: fbdev: mapped fb base=0x538b8001 size=4096000 at 0x10a61c000
 cfprefsd: listening on com.apple.cfprefsd.daemon
 root
 [1m[7m#[27m[1m[m                                                                                [m[27m[24m[Jroot@localhost ~ # [K[?2004hSLCompositor: backend=cpu scanout=2d-fb hw_cursor=on cursor_bitmap=harmony-32x32 backdrop_blur=off
 NEON-CA display ready fb=1280x800@32bpp stride=5120 scale=1.0 comp_surf=1
 W6SKY display seed=14 notifications=4
-W4SKY ready ports=9 CARenderServer=3587 uuid=B8387F43-B326-28CE-564B-83C51EAE079F
+W4SKY ready ports=9 CARenderServer=3075 uuid=568F9BCB-FAE8-6254-381D-97B49BD35658
 W2HIDD-REGISTER type=3 slot=0 clients=1
 W2HIDD-REPLY count=0 kr=0x0
 W2IOHID-COPY send=0x0 rcv=0x0 id=5
 W2HIDD-REPLY count=0 kr=0x0
 W2IOHID-COPY send=0x0 rcv=0x0 id=5
-W2IOHID-SCHED port=0x15602ccd0 source=0x15602d090
+W2IOHID-SCHED port=0x159035c80 source=0x1590291f0
 W7SKY input client ready tablets=0 mice=0
 W2IOHID-RECV id=6
 //bin/sh /usr/local/bin/HB-P7-restart-postcheck.sh[?2004l
 === P7-T10 Post-Reboot Check ===
-W4SKY 40202 connect ticket=57551efb ports=19459,12547
-W6SKY 30263 create wid=256 bounds=0,0,1280,800 port=13059
+W4SKY 40202 connect ticket=80052fa0 ports=12803,19715
+W6SKY 30263 create wid=256 bounds=0,0,1280,800 port=13315
 W7SKY wm show wid=256 place=1
 LOGINWINDOW: login screen ready user=eden rect=(0,0 1280x800 @1x) btn=(741,538)
 W2HIDD-REGISTER type=1 slot=1 clients=2
 W2HIDD-REPLY count=0 kr=0x0
 W2IOHID-COPY send=0x0 rcv=0x0 id=5
-W2IOHID-SCHED port=0x159131a10 source=0x159153ea0
+W2IOHID-SCHED port=0x14174dc30 source=0x141746090
 W2IOHID-RECV id=6
-NEON-CA perf frames=5 avg_us=14897 p99_us=20275 max_us=29097 lock_avg_us=3256 comp_avg_us=10517 fb_avg_us=4380 lock_max_us=13099 comp_max_us=21404 fb_max_us=7693 rects=1 max_rects=1 full=2 cursor_avg_us=0 last_dirty=412x106 backend=cpu hw_cursor_moves=0 blur_buf_bytes=0
 POST-REBOOT-STATUS: OK state=LOGIN user=eden uid=501 cycle=0 locked=0 auth_failures=0 logout_ms=-1 dock_pid=-1 sui_pid=-1 pid=8
+NEON-CA perf frames=5 avg_us=8984 p99_us=12361 max_us=13501 lock_avg_us=3284 comp_avg_us=5091 fb_avg_us=3892 lock_max_us=12628 comp_max_us=8518 fb_max_us=5854 rects=1 max_rects=1 full=2 cursor_avg_us=0 last_dirty=412x106 backend=cpu hw_cursor_moves=0 blur_buf_bytes=0
 P7T10-CHECK-RESTART_RETURNS_TO_LOGIN=PASS
 LOGINWINDOW: authenticated user=eden
 POST-REBOOT-LOGIN-REPLY: OK authenticated user=eden
-LOGINWINDOW: desktop session ready st=0 user=eden uid=501 cycle=1 disp=1280x800 cursor=640,400 seq=9 crc=0x85a987fd
-LOGINWINDOW: launched session agent /System/Library/CoreServices/Dock.app/Contents/MacOS/Dock pid=77 uid=501
-LOGINWINDOW: launched session agent /System/Library/CoreServices/SystemUIServer pid=78 uid=501
-LOGINWINDOW: launched session agent /Applications/Alacritty.app/Contents/MacOS/alacritty pid=81 uid=501
+LOGINWINDOW: desktop session ready st=0 user=eden uid=501 cycle=1 disp=1280x800 cursor=640,400 seq=8 crc=0x85a987fd
+LOGINWINDOW: launched session agent /System/Library/CoreServices/Dock.app/Contents/MacOS/Dock pid=73 uid=501
+LOGINWINDOW: launched session agent /System/Library/CoreServices/SystemUIServer pid=74 uid=501
+LOGINWINDOW: launched session agent /Applications/Alacritty.app/Contents/MacOS/alacritty pid=75 uid=501
 W2HIDD-REGISTER type=1 slot=2 clients=3
 W2HIDD-REPLY count=0 kr=0x0
 W2IOHID-COPY send=0x0 rcv=0x0 id=5
-W2IOHID-SCHED port=0x157f27ac0 source=0x157f2ad30
-POST-REBOOT-SESSION-STATUS: OK state=SESSION user=eden uid=501 cycle=1 locked=0 auth_failures=0 logout_ms=-1 dock_pid=77 sui_pid=78 pid=8
-W4SKY 40202 connect ticket=8913362b ports=13571,17923
-W4SKY 40202 connect ticket=6eac1055 ports=16643,14339
-W6SKY 30263 create wid=257 bounds=560,724,160,66 port=15107
-W6SKY 30263 create wid=258 bounds=560,659,160,137 port=16175
+W2IOHID-SCHED port=0x14166aa80 source=0x141672850
+POST-REBOOT-SESSION-STATUS: OK state=SESSION user=eden uid=501 cycle=1 locked=0 auth_failures=0 logout_ms=-1 dock_pid=73 sui_pid=74 pid=8
 P7T10-CHECK-RESTART_SESSION_RECOVERS=PASS
+W4SKY 40202 connect ticket=1e7bc129 ports=13827,14083
+W4SKY 40202 connect ticket=703885c4 ports=17923,17667
+W6SKY 30263 create wid=257 bounds=560,724,160,66 port=17155
+W6SKY 30263 create wid=258 bounds=560,659,160,137 port=16919
 P7T10-REPORTCRASH-CORPSES=0
 P7T10-POST-REBOOT-DONE
 LOGINWINDOW: shut down requested; asking 2 running app(s) to quit
 OK shutting_down
-[1m[7m#[27m[1m[m                                                                                [m[27m[24m[Jroot@localhost ~ # [K[?2004hB14PIPE client pid=103 uid=0 gid=0 msg:
+[1m[7m#[27m[1m[m                                                                                [m[27m[24m[Jroot@localhost ~ # [K[?2004hB14PIPE client pid=99 uid=0 gid=0 msg:
 Boot-out failed: 3: No such process
 LOGINWINDOW: launchctl bootout gui/501 rc=1
-W6SKY connection cleanup windows=0 surfaces=0 contexts=0 remaining_wins=2 remaining_surfs=2 teardown_us=7193
-W4SKY recv port=16643 kr=268451846 stop
-W4SKY recv port=14339 kr=268451846 stop
-W6SKY connection cleanup windows=2 surfaces=2 contexts=0 remaining_wins=0 remaining_surfs=0 teardown_us=9571
-W4SKY recv port=13571 kr=268451846 stop
+W6SKY connection cleanup windows=0 surfaces=0 contexts=0 remaining_wins=2 remaining_surfs=2 teardown_us=3436
 W4SKY recv port=17923 kr=268451846 stop
+W4SKY recv port=17667 kr=268451846 stop
+DOCK-LAYOUT {"scale":1.0,"tile_w":48,"tile_cy":755,"pill":[447,724,384,66],"tiles":[{"name":"Alacritty","kind":"pinned","cx":487,"min":0},{"name":"Atlas","kind":"pinned","cx":545,"min":0},{"name":"System Settings","kind":"pinned","cx":603,"min":0},{"name":"Hex Fiend","kind":"pinned","cx":661,"min":0},{"name":"Applications","kind":"stack_apps","cx":733,"min":0},{"name":"Downloads","kind":"stack_downloads","cx":791,"min":0}]}
+W7SKY wm show wid=257 place=1
+W6SKY connection cleanup windows=2 surfaces=2 contexts=0 remaining_wins=0 remaining_surfs=0 teardown_us=11126
+W4SKY recv port=13827 kr=268451846 stop
+W4SKY recv port=14083 kr=268451846 stop
 W7SKY session-reset swept_wins=0 released_surfs=0 reaped_ctx=0 resets=1
 LOGINWINDOW: SLSSessionReset cid=65536 rc=0
-LOGINWINDOW: logout complete uid=501 elapsed_ms=1162
+LOGINWINDOW: logout complete uid=501 elapsed_ms=1168
 LOGINWINDOW: triggering /sbin/poweroff
 Kext loading now disabled.
 Kext unloading now disabled.
@@ -1076,5 +1078,5 @@ hfs: unmount initiated on EdenOS on device b(20, 1)
 done
 CPU halted
 PMRD: PowerOff all drivers took 2 ms
-PMRD: PowerOff total 47 ms
+PMRD: PowerOff total 45 ms
 EdenDTPlatformExpert: PSCI SYSTEM_OFF
