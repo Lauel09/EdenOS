@@ -37,6 +37,7 @@
 #include <dlfcn.h>
 #include <math.h>
 #include <pthread.h>
+#include <stddef.h>
 #include <pwd.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -82,6 +83,11 @@ extern bool SLDisplayIsActive(unsigned int display);
 extern bool SLDisplayIsOnline(unsigned int display);
 extern int SLSGetDisplayBackingScaleFactor(unsigned int display, double *outScale);
 extern int SLSSetDisplayMode(unsigned int display, unsigned int width, unsigned int height);
+extern bool SLDisplayIsCaptured(unsigned int display);
+extern int SLDisplayBitsPerPixel(unsigned int display);
+extern int SLSMainConnectionID(void);
+extern int SLSHideCursor(int cid);
+extern int SLSShowCursor(int cid);
 extern int SLDisplayUnitNumber(unsigned int display);
 extern int SLDisplayVendorNumber(unsigned int display);
 extern int SLDisplayModelNumber(unsigned int display);
@@ -643,6 +649,89 @@ CGError CGConfigureDisplayStereoOperation(CGDisplayConfigRef config, CGDirectDis
 
 CGError CGDisplaySetStereoOperation(CGDirectDisplayID display, boolean_t stereo, boolean_t forceBlueLine, CGConfigureOption option) {
     return kCGErrorFailure; // not implemented
+}
+
+CGError CGConfigureDisplayMode(CGDisplayConfigRef config, CGDirectDisplayID display, CGDisplayModeRef mode) {
+    if (config == NULL || display == kCGNullDirectDisplay || mode == NULL) {
+        return kCGErrorIllegalArgument;
+    }
+    return CGConfigureDisplayWithDisplayMode(config, display, mode, NULL);
+}
+
+CFDictionaryRef CGDisplayBestModeForParametersAndRefreshRate(CGDirectDisplayID display,
+                                                             size_t bitsPerPixel,
+                                                             size_t width,
+                                                             size_t height,
+                                                             double refreshRate,
+                                                             boolean_t *outExactMatch) {
+    if (outExactMatch != NULL) {
+        *outExactMatch = false;
+    }
+    CFArrayRef modes = CGDisplayCopyAllDisplayModes(display, NULL);
+    if (modes == NULL) {
+        return NULL;
+    }
+    CFIndex count = CFArrayGetCount(modes);
+    if (count == 0) {
+        CFRelease(modes);
+        return NULL;
+    }
+    CFIndex bestIndex = 0;
+    double bestScore = -1e300;
+    bool bestExact = false;
+    double requestArea = (double)width * (double)height;
+    for (CFIndex i = 0; i < count; i++) {
+        const CGDisplayModeObj *m =
+            (const CGDisplayModeObj *)CFArrayGetValueAtIndex(modes, i);
+        if (m == NULL) continue;
+        bool dimsExact = ((size_t)m->width == width && (size_t)m->height == height) ||
+                         ((size_t)m->pixelWidth == width && (size_t)m->pixelHeight == height);
+        bool bppExact = (bitsPerPixel == 0 || (size_t)m->depth == bitsPerPixel);
+        bool refreshExact = (refreshRate <= 0.0 || fabs(m->refresh - refreshRate) < 0.5);
+        double area = (double)m->width * (double)m->height;
+        double score = 0.0;
+        if (bppExact) score += 100000.0;
+        if (dimsExact) score += 50000.0;
+        if (refreshExact) score += 1000.0;
+        score -= fabs(area - requestArea) / 1000.0;
+        bool exact = dimsExact && bppExact && refreshExact;
+        if (score > bestScore) {
+            bestScore = score;
+            bestIndex = i;
+            bestExact = exact;
+        }
+    }
+    const CGDisplayModeObj *m =
+        (const CGDisplayModeObj *)CFArrayGetValueAtIndex(modes, bestIndex);
+    if (outExactMatch != NULL) {
+        *outExactMatch = bestExact ? true : false;
+    }
+    int32_t mwidth = (int32_t)m->width;
+    int32_t mheight = (int32_t)m->height;
+    int32_t mbpp = (int32_t)m->depth;
+    double mrefresh = m->refresh;
+    int32_t mmode = m->ioDisplayModeID;
+    CFNumberRef nwidth = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &mwidth);
+    CFNumberRef nheight = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &mheight);
+    CFNumberRef nbpp = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &mbpp);
+    CFNumberRef nrefresh = CFNumberCreate(kCFAllocatorDefault, kCFNumberDoubleType, &mrefresh);
+    CFNumberRef nmode = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &mmode);
+    const void *keys[5] = { CFSTR("Width"), CFSTR("Height"), CFSTR("BitsPerPixel"),
+                            CFSTR("RefreshRate"), CFSTR("Mode") };
+    const void *vals[5] = { nwidth, nheight, nbpp, nrefresh, nmode };
+    CFDictionaryRef dict = NULL;
+    if (nwidth && nheight && nbpp && nrefresh && nmode) {
+        dict = CFDictionaryCreate(kCFAllocatorDefault, keys, vals, 5,
+                                  &kCFTypeDictionaryKeyCallBacks,
+                                  &kCFTypeDictionaryValueCallBacks);
+    }
+    if (nwidth) CFRelease(nwidth);
+    if (nheight) CFRelease(nheight);
+    if (nbpp) CFRelease(nbpp);
+    if (nrefresh) CFRelease(nrefresh);
+    if (nmode) CFRelease(nmode);
+    CFRelease(modes);
+    return dict;
 }
 
 CGError CGConfigureDisplayWithDisplayMode(CGDisplayConfigRef config, CGDirectDisplayID display, CGDisplayModeRef mode, CFDictionaryRef options) {
@@ -1526,27 +1615,33 @@ CGError CGReleaseDisplayFadeReservation(CGDisplayFadeReservationToken token) {
     return kCGErrorSuccess;
 }
 
-// Controlling the Mouse Cursor
+// Controlling the Mouse Cursor -- routed through SkyLight so the server's
+// compositor cursor state and hardware cursor stay in sync.
 CGError CGDisplayHideCursor(CGDirectDisplayID display) {
-    struct wsRPCSimple data = { {kCGDisplayHideCursor, 0}, 0, 0, 0, 0 };
-    int len = sizeof(data);
-    kern_return_t ret = _windowServerRPC(&data, sizeof(data), &data, &len);
-
-    if(ret == KERN_SUCCESS) {
-        return data.val1;
-    }
-    return kCGErrorFailure;
+    (void)display;
+    int rc = SLSHideCursor(SLSMainConnectionID());
+    return (rc == kCGErrorSuccess) ? kCGErrorSuccess : (CGError)rc;
 }
 
 CGError CGDisplayShowCursor(CGDirectDisplayID display) {
-    struct wsRPCSimple data = { {kCGDisplayShowCursor, 0}, 0, 0, 0, 0 };
-    int len = sizeof(data);
-    kern_return_t ret = _windowServerRPC(&data, sizeof(data), &data, &len);
+    (void)display;
+    int rc = SLSShowCursor(SLSMainConnectionID());
+    return (rc == kCGErrorSuccess) ? kCGErrorSuccess : (CGError)rc;
+}
 
-    if(ret == KERN_SUCCESS) {
-        return data.val1;
-    }
-    return kCGErrorFailure;
+boolean_t CGCursorIsVisible(void) {
+    /* Deprecated since macOS 10.9 ("No longer supported"): current macOS
+     * returns true regardless of hide/show state (host probe). */
+    return TRUE;
+}
+
+size_t CGDisplayBitsPerPixel(CGDirectDisplayID display) {
+    int bpp = SLDisplayBitsPerPixel((unsigned int)display);
+    return (bpp > 0) ? (size_t)bpp : 0;
+}
+
+boolean_t CGDisplayIsCaptured(CGDirectDisplayID display) {
+    return SLDisplayIsCaptured((unsigned int)display) ? TRUE : FALSE;
 }
 
 CGError CGDisplayMoveCursorToPoint(CGDirectDisplayID display, CGPoint point) {
@@ -1743,6 +1838,108 @@ CFTypeID CGDisplayStreamGetTypeID(void) {
 
 CFTypeID CGDisplayStreamUpdateGetTypeID(void) {
     return 0;
+}
+
+/* Legacy CGS display-mode description surface used by Classic and older
+ * display-switching tools.  Descriptions are derived from the live mode list
+ * rather than a fixed table. */
+typedef struct cgs_mode_desc_internal {
+    uint32_t modeNumber;
+    uint32_t flags;
+    uint32_t width;
+    uint32_t height;
+    uint32_t bitsPerComponent;
+    uint32_t rowBytes;
+    uint32_t bitsPerPixel;
+    uint32_t unknown7;
+    uint32_t unknown8;
+    uint32_t refreshRate;
+    uint32_t unknown10;
+    uint32_t unknown11;
+    char     pixelEncoding[32];
+    uint8_t  reserved[16];
+} cgs_mode_desc_internal_t;
+
+_Static_assert(offsetof(cgs_mode_desc_internal_t, pixelEncoding) == 48,
+               "CGS mode description pixel encoding offset");
+
+int CGSGetNumberOfDisplayModes(CGDirectDisplayID display, int *outCount) {
+    if (outCount == NULL) {
+        return kCGErrorIllegalArgument;
+    }
+    *outCount = 0;
+    CFArrayRef modes = CGDisplayCopyAllDisplayModes(display, NULL);
+    if (modes == NULL) {
+        return kCGErrorFailure;
+    }
+    *outCount = (int)CFArrayGetCount(modes);
+    CFRelease(modes);
+    return kCGErrorSuccess;
+}
+
+int CGSGetDisplayModeDescriptionOfLength(CGDirectDisplayID display, int modeIndex,
+                                         void *outDesc, int descLength) {
+    if (outDesc == NULL || descLength <= 0) {
+        return kCGErrorIllegalArgument;
+    }
+    CFArrayRef modes = CGDisplayCopyAllDisplayModes(display, NULL);
+    if (modes == NULL) {
+        return kCGErrorFailure;
+    }
+    CFIndex count = CFArrayGetCount(modes);
+    if (modeIndex < 0 || modeIndex >= count) {
+        CFRelease(modes);
+        return kCGErrorFailure;
+    }
+    const CGDisplayModeObj *m =
+        (const CGDisplayModeObj *)CFArrayGetValueAtIndex(modes, modeIndex);
+    if (m == NULL) {
+        CFRelease(modes);
+        return kCGErrorFailure;
+    }
+    cgs_mode_desc_internal_t desc;
+    memset(&desc, 0, sizeof(desc));
+    desc.modeNumber = (uint32_t)modeIndex;
+    desc.flags = m->flags;
+    desc.width = (uint32_t)m->width;
+    desc.height = (uint32_t)m->height;
+    desc.bitsPerComponent = 8;
+    size_t pixelW = (m->pixelWidth > 0) ? m->pixelWidth : m->width;
+    desc.rowBytes = (uint32_t)(pixelW * 4U);
+    desc.bitsPerPixel = m->depth ? m->depth : 32U;
+    desc.unknown7 = 10U;
+    desc.unknown8 = 3U;
+    desc.refreshRate = (uint32_t)llround(m->refresh > 0.0 ? m->refresh : 60.0);
+    desc.unknown10 = (desc.rowBytes * 2U + 51U) / 103U;
+    desc.unknown11 = desc.unknown10;
+    memcpy(desc.pixelEncoding, "--RRRRRRRRRRGGGGGGGGGGBBBBBBBBBB",
+           sizeof(desc.pixelEncoding));
+    size_t toCopy = (size_t)descLength;
+    if (toCopy > sizeof(desc)) toCopy = sizeof(desc);
+    memcpy(outDesc, &desc, toCopy);
+    CFRelease(modes);
+    return kCGErrorSuccess;
+}
+
+int CGSConfigureDisplayMode(void *config, CGDirectDisplayID display, int modeIndex) {
+    if (config == NULL) {
+        return kCGErrorIllegalArgument;
+    }
+    CFArrayRef modes = CGDisplayCopyAllDisplayModes(display, NULL);
+    if (modes == NULL) {
+        return kCGErrorFailure;
+    }
+    CFIndex count = CFArrayGetCount(modes);
+    if (modeIndex < 0 || modeIndex >= count) {
+        CFRelease(modes);
+        return kCGErrorFailure;
+    }
+    CGDisplayModeRef mode =
+        (CGDisplayModeRef)CFArrayGetValueAtIndex(modes, modeIndex);
+    CGError err = CGConfigureDisplayWithDisplayMode((CGDisplayConfigRef)config,
+                                                    display, mode, NULL);
+    CFRelease(modes);
+    return (int)err;
 }
 
 // Private functions

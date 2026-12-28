@@ -68,6 +68,189 @@ TextEncoding CreateTextEncoding(TextEncodingBase encodingBase,
            ((TextEncoding)(encodingBase & 0xFFFFU));
 }
 
+TextEncodingBase GetTextEncodingBase(TextEncoding encoding)
+{
+    return (TextEncodingBase)(encoding & 0xFFFFU);
+}
+
+TextEncodingVariant GetTextEncodingVariant(TextEncoding encoding)
+{
+    return (TextEncodingVariant)((encoding >> 16) & 0x3FFU);
+}
+
+TextEncodingFormat GetTextEncodingFormat(TextEncoding encoding)
+{
+    return (TextEncodingFormat)((encoding >> 26) & 0xFU);
+}
+
+OSStatus UpgradeScriptInfoToTextEncoding(ScriptCode iTextScriptID,
+                                         LangCode iTextLanguageID,
+                                         RegionCode iRegionID,
+                                         ConstStr255Param iTextFontname,
+                                         TextEncoding *oEncoding)
+{
+    (void)iRegionID;
+    (void)iTextFontname;
+    if (oEncoding == NULL) {
+        return paramErr;
+    }
+    *oEncoding = 0;
+
+    ScriptCode script = iTextScriptID;
+    LangCode lang = iTextLanguageID;
+    if (script == smSystemScript || script == smCurrentScript) {
+        script = smRoman;
+    }
+    if (script == smAllScripts) {
+        return paramErr;
+    }
+
+    TextEncodingBase base = 0;
+    TextEncodingVariant variant = 0;
+
+    switch (script) {
+    case smRoman:
+        switch (lang) {
+        case langEnglish: case langFrench: case langGerman: case langItalian:
+        case langDutch: case langSwedish: case langSpanish: case langDanish:
+        case langPortuguese: case langNorwegian: case langFinnish:
+        case langMaltese: case langFlemish: case langIrishGaelic:
+        case langAlbanian: case langSlovenian: case langSami: case langFaroese:
+            base = 0;
+            variant = 2; /* MacRoman EuroSignVariant (Mac OS 8.5+) */
+            break;
+        case langGreek:
+            base = 6; /* kTextEncodingMacGreek */
+            variant = 2;
+            break;
+        case langIcelandic:
+            base = 37; /* kTextEncodingMacIcelandic */
+            variant = 4;
+            break;
+        case langTurkish:
+            base = 35; /* kTextEncodingMacTurkish */
+            variant = 2;
+            break;
+        case langCroatian:
+            base = 36; /* kTextEncodingMacCroatian */
+            variant = 2;
+            break;
+        case langRomanian:
+            base = 38; /* kTextEncodingMacRomanian */
+            variant = 2;
+            break;
+        default:
+            return paramErr;
+        }
+        break;
+    case smJapanese:
+        if (lang != langJapanese) {
+            return paramErr;
+        }
+        base = 1; /* kTextEncodingMacJapanese */
+        variant = 0;
+        break;
+    case smTradChinese:
+        if (lang != langTradChinese) {
+            return paramErr;
+        }
+        base = 2; /* kTextEncodingMacChineseTrad */
+        variant = 0;
+        break;
+    case smKorean:
+        if (lang != langKorean) {
+            return paramErr;
+        }
+        base = 3; /* kTextEncodingMacKorean */
+        variant = 0;
+        break;
+    case smArabic:
+        if (lang == langFarsi) {
+            base = 0x8C; /* kTextEncodingMacFarsi */
+            variant = 0;
+        } else if (lang == langArabic || lang == langUrdu) {
+            base = 4; /* kTextEncodingMacArabic */
+            variant = 0;
+        } else {
+            return paramErr;
+        }
+        break;
+    case smHebrew:
+        if (lang != langHebrew && lang != langYiddish) {
+            return paramErr;
+        }
+        base = 5; /* kTextEncodingMacHebrew */
+        variant = 0;
+        break;
+    case smGreek:
+        if (lang != langGreek) {
+            return paramErr;
+        }
+        base = 6;
+        variant = 2;
+        break;
+    case smCyrillic:
+        switch (lang) {
+        case langRussian: case langSerbian: case langMacedonian:
+        case langBulgarian: case langByelorussian:
+            base = 7;
+            variant = 3; /* EuroSignVariant */
+            break;
+        case langUkrainian:
+            base = 7;
+            variant = 2; /* Ukrainian currency/euro variant */
+            break;
+        default:
+            return paramErr;
+        }
+        break;
+    case smCentralEuroRoman:
+        switch (lang) {
+        case langLithuanian: case langPolish: case langHungarian:
+        case langEstonian: case langLatvian: case langCzech: case langSlovak:
+            base = 29; /* kTextEncodingMacCentralEurRoman */
+            variant = 2;
+            break;
+        default:
+            return paramErr;
+        }
+        break;
+    case smThai:
+        if (lang != langThai) {
+            return paramErr;
+        }
+        base = 21; /* kTextEncodingMacThai */
+        variant = 0;
+        break;
+    case smSimpChinese:
+        if (lang != langSimpChinese) {
+            return paramErr;
+        }
+        base = 25; /* kTextEncodingMacChineseSimp */
+        variant = 0;
+        break;
+    case smVietnamese:
+        if (lang != langVietnamese) {
+            return paramErr;
+        }
+        base = 30; /* kTextEncodingMacVietnamese */
+        variant = 0;
+        break;
+    case smExtArabic:
+        if (lang != langArabic && lang != langFarsi && lang != langUrdu) {
+            return paramErr;
+        }
+        base = 31; /* kTextEncodingMacExtArabic */
+        variant = 0;
+        break;
+    default:
+        return paramErr;
+    }
+
+    *oEncoding = CreateTextEncoding(base, variant, 0);
+    return noErr;
+}
+
 static const char *tec_encoding_to_icu_name(TextEncoding encoding, char *buf, size_t bufLen)
 {
     TextEncodingBase base = encoding & 0xFFFFU;

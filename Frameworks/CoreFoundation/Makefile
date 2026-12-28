@@ -219,6 +219,15 @@ fmwk-install-hook:
 # Foundation is built after CF, so this runs as a post-link step invoked
 # from Frameworks/Makefile once both frameworks exist. Foundation is linked
 # by path: the SDK ships a stub Foundation that -F search order would pick.
+#
+# Single-framework CMake rebuilds set FMWK_SUBDIR and bypass Frameworks/Makefile's
+# top-level post-link hook.  When Foundation is already staged, run the same
+# re-export step automatically so rebuilding CoreFoundation does not drop the
+# bridged classes from its export table.
+.if !defined(CF_CLASS_REEXPORTS) && defined(FMWK_SUBDIR) && !empty(FMWK_SUBDIR) && \
+    exists(${SYSROOT_DIR}/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation)
+CF_CLASS_REEXPORTS=yes
+.endif
 .if defined(CF_CLASS_REEXPORTS) && !empty(CF_CLASS_REEXPORTS)
 F53_CLASSES_OBJ = ${.OBJDIR}/F53BridgedClasses.o
 cf-class-reexports: ${FRAMEWORK} ${F53_CLASSES_OBJ}
@@ -240,3 +249,9 @@ ${F53_CLASSES_OBJ}: ${.CURDIR}/F53BridgedClasses.m
 .endif
 
 .include <rvn.framework.mk>
+
+.if defined(CF_CLASS_REEXPORTS) && !empty(CF_CLASS_REEXPORTS)
+.if !make(cf-class-reexports)
+all: .WAIT cf-class-reexports
+.endif
+.endif

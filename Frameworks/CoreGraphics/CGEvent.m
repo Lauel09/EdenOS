@@ -363,6 +363,16 @@ bool CGPreflightListenEventAccess(void) {
     return true;
 }
 
+bool CGPreflightPostEventAccess(void) {
+    /* Posting and event taps are not connected to SkyLightServer yet (#401). */
+    return false;
+}
+
+bool CGRequestPostEventAccess(void) {
+    /* Posting and event taps are not connected to SkyLightServer yet (#401). */
+    return false;
+}
+
 bool CGPreflightScreenCaptureAccess(void) {
     return true;
 }
@@ -794,6 +804,20 @@ CFMachPortRef CGEventTapCreateForPSN(void *processSerialNumber, CGEventTapPlacem
     return NULL;
 }
 
+CFMachPortRef CGEventTapCreateForPid(pid_t pid, CGEventTapPlacement place,
+                                     CGEventTapOptions options, CGEventMask eventsOfInterest,
+                                     CGEventTapCallBack callback, void *userInfo) {
+    /* MACOS-NOOP: host macOS returns NULL when tap access is unavailable; real
+     * server event-tap delivery is tracked in issue #401. */
+    (void)pid;
+    (void)place;
+    (void)options;
+    (void)eventsOfInterest;
+    (void)callback;
+    (void)userInfo;
+    return NULL;
+}
+
 void CGEventTapEnable(CFMachPortRef tap, bool enable) {
     (void)tap;
     (void)enable;
@@ -823,6 +847,15 @@ void CGEventPostToPSN(void *processSerialNumber, CGEventRef event) {
     if (event != NULL) {
         cgEventRecordActivity();
     }
+}
+
+void CGEventPostToPid(pid_t pid, CGEventRef event) {
+    /* MACOS-NOOP: server event delivery is not wired yet (#365); keep the
+     * exported symbol and preserve idle-time activity like CGEventPost. */
+    if (event == NULL || pid <= 0) {
+        return;
+    }
+    cgEventRecordActivity();
 }
 
 CGError CGGetEventTapList(uint32_t maxNumberOfTaps, CGEventTapInformation *tapList,

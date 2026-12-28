@@ -21,6 +21,8 @@ typedef struct {
     bool          used;
     SystemSoundID id;
     char         *path;
+    UInt32        isUISound;
+    UInt32        completePlaybackIfAppDies;
 } as_sound_entry_t;
 
 static pthread_mutex_t  g_as_lock    = PTHREAD_MUTEX_INITIALIZER;
@@ -62,6 +64,8 @@ OSStatus AudioServicesCreateSystemSoundID(CFURLRef inFileURL, SystemSoundID *out
             g_as_table[i].used = true;
             g_as_table[i].id   = sid;
             g_as_table[i].path = dup;
+            g_as_table[i].isUISound = 1;
+            g_as_table[i].completePlaybackIfAppDies = 0;
             *outSystemSoundID  = sid;
             pthread_mutex_unlock(&g_as_lock);
             return kAudioServicesNoError;
@@ -118,4 +122,111 @@ void AudioServicesPlayAlertSound(SystemSoundID inSystemSoundID) {
 
 void AudioServicesPlaySystemSound(SystemSoundID inSystemSoundID) {
     as_play_sound_common(inSystemSoundID);
+}
+
+static bool as_valid_property(AudioServicesPropertyID inPropertyID) {
+    return inPropertyID == kAudioServicesPropertyIsUISound ||
+           inPropertyID == kAudioServicesPropertyCompletePlaybackIfAppDies;
+}
+
+static as_sound_entry_t *as_find_sound_locked(SystemSoundID sid) {
+    for (UInt32 i = 0; i < AS_MAX_SOUNDS; i++) {
+        if (g_as_table[i].used && g_as_table[i].id == sid) {
+            return &g_as_table[i];
+        }
+    }
+    return NULL;
+}
+
+OSStatus AudioServicesGetPropertyInfo(AudioServicesPropertyID inPropertyID,
+                                      UInt32 inSpecifierSize,
+                                      const void *inSpecifier,
+                                      UInt32 *outPropertyDataSize,
+                                      Boolean *outWritable) {
+    if (!as_valid_property(inPropertyID)) {
+        return kAudioServicesSystemSoundUnspecifiedError;
+    }
+    if (inSpecifierSize != sizeof(UInt32) || inSpecifier == NULL) {
+        return kAudioServicesBadPropertySizeError;
+    }
+    UInt32 sid = 0;
+    memcpy(&sid, inSpecifier, sizeof(sid));
+    pthread_mutex_lock(&g_as_lock);
+    as_sound_entry_t *entry = as_find_sound_locked(sid);
+    pthread_mutex_unlock(&g_as_lock);
+    if (entry == NULL) {
+        return kAudioServicesSystemSoundUnspecifiedError;
+    }
+    if (outPropertyDataSize) {
+        *outPropertyDataSize = sizeof(UInt32);
+    }
+    if (outWritable) {
+        *outWritable = true;
+    }
+    return kAudioServicesNoError;
+}
+
+OSStatus AudioServicesGetProperty(AudioServicesPropertyID inPropertyID,
+                                  UInt32 inSpecifierSize,
+                                  const void *inSpecifier,
+                                  UInt32 *ioPropertyDataSize,
+                                  void *outPropertyData) {
+    if (!as_valid_property(inPropertyID)) {
+        return kAudioServicesSystemSoundUnspecifiedError;
+    }
+    if (inSpecifierSize != sizeof(UInt32) || inSpecifier == NULL) {
+        return kAudioServicesBadPropertySizeError;
+    }
+    if (ioPropertyDataSize == NULL || outPropertyData == NULL ||
+        *ioPropertyDataSize < sizeof(UInt32)) {
+        return kAudioServicesBadPropertySizeError;
+    }
+    UInt32 sid = 0;
+    memcpy(&sid, inSpecifier, sizeof(sid));
+    pthread_mutex_lock(&g_as_lock);
+    as_sound_entry_t *entry = as_find_sound_locked(sid);
+    UInt32 value = 0;
+    if (entry != NULL) {
+        value = (inPropertyID == kAudioServicesPropertyIsUISound)
+                    ? entry->isUISound
+                    : entry->completePlaybackIfAppDies;
+    }
+    pthread_mutex_unlock(&g_as_lock);
+    if (entry == NULL) {
+        return kAudioServicesSystemSoundUnspecifiedError;
+    }
+    memcpy(outPropertyData, &value, sizeof(value));
+    *ioPropertyDataSize = sizeof(value);
+    return kAudioServicesNoError;
+}
+
+OSStatus AudioServicesSetProperty(AudioServicesPropertyID inPropertyID,
+                                  UInt32 inSpecifierSize,
+                                  const void *inSpecifier,
+                                  UInt32 inPropertyDataSize,
+                                  const void *inPropertyData) {
+    if (!as_valid_property(inPropertyID)) {
+        return kAudioServicesSystemSoundUnspecifiedError;
+    }
+    if (inSpecifierSize != sizeof(UInt32) || inSpecifier == NULL) {
+        return kAudioServicesBadPropertySizeError;
+    }
+    if (inPropertyDataSize != sizeof(UInt32) || inPropertyData == NULL) {
+        return kAudioServicesBadPropertySizeError;
+    }
+    UInt32 sid = 0;
+    memcpy(&sid, inSpecifier, sizeof(sid));
+    UInt32 value = 0;
+    memcpy(&value, inPropertyData, sizeof(value));
+    pthread_mutex_lock(&g_as_lock);
+    as_sound_entry_t *entry = as_find_sound_locked(sid);
+    if (entry != NULL) {
+        if (inPropertyID == kAudioServicesPropertyIsUISound) {
+            entry->isUISound = value ? 1U : 0U;
+        } else {
+            entry->completePlaybackIfAppDies = value ? 1U : 0U;
+        }
+    }
+    pthread_mutex_unlock(&g_as_lock);
+    return entry ? kAudioServicesNoError : kAudioServicesSystemSoundUnspecifiedError;
 }

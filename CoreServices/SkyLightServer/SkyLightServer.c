@@ -180,6 +180,7 @@ struct swin {
     int has_input_rect;
     int32_t input_x, input_y, input_w, input_h;
     int onscreen;
+    int hidden_by_app; /* onscreen window cleared by ShowHideProcess(false) */
     int level;
     int sublevel;
     uint64_t z_order;
@@ -230,12 +231,16 @@ struct sconn {
     char menu_items[CA_MENU_ITEMS_MAX];
     uint32_t owner_id;
     int app_registered;
+    int app_hidden; /* process-wide ShowHideProcess state */
+    uint32_t hidden_focus_wid;
+    uint32_t hidden_key_wid;
     int32_t activation_policy; /* -1 until AppKit reports an explicit policy */
     sl_app_registration_t app_reg;
     sl_notify_interests_t conn_notify;
     sl_notify_interests_t proc_notify;
     int dead;
     int refcnt; /* protected by g_wlock */
+    int cursor_hide_count; /* per-client hides; cleared when the client exits */
 };
 
 static struct sconn *g_conns;
@@ -959,6 +964,15 @@ static void resolve_conn_identity_locked(struct sconn *c, pid_t pid) {
     if (c == NULL || pid <= 0)
         return;
     c->pid = pid;
+    /* A process that already has a connection carries the process-wide
+     * ShowHideProcess state; new connections join that same state. */
+    for (struct sconn *o = g_conns; o != NULL; o = o->next) {
+        if (o != c && !o->dead && o->pid == pid) {
+            if (o->app_hidden)
+                c->app_hidden = 1;
+            break;
+        }
+    }
     if (c->app_name[0] == '\0') {
         char name[CA_TITLE_MAX];
         memset(name, 0, sizeof(name));
@@ -1558,6 +1572,221 @@ static void wm_apply_order_focus_locked(struct swin *s, uint32_t old_fwid) {
         g_focused_wid = plan.focus_wid;
     else if (plan.action == SL_FOCUS_RECOMPUTE)
         wm_recompute_focus_locked();
+}
+
+/* System UI owns the lock shield, menu bar and Dock; no client may hide it. */
+static int wm_pid_is_system_ui(pid_t pid) {
+    static const char *const protected_names[] = {
+        "loginwindow", "SkyLightServer", "WindowServer", "Dock", "SystemUIServer"
+    };
+    char name[CA_TITLE_MAX];
+    memset(name, 0, sizeof(name));
+    if (pid <= 0 || proc_name(pid, name, (uint32_t)sizeof(name)) <= 0 || name[0] == '\0')
+        return 0;
+    for (size_t i = 0; i < sizeof(protected_names) / sizeof(protected_names[0]); i++) {
+        if (strcmp(name, protected_names[i]) == 0)
+            return 1;
+    }
+    return 0;
+}
+
+/* Process-wide hide/show.  Hiding clears onscreen for every currently ordered
+ * front window of the target process and records that it should be restored;
+ * showing puts exactly those windows back.  The same server state backs the
+ * client-side ShowHideProcess/IsProcessVisible Process Manager entry points.
+ * System UI cannot be hidden, and windows at or above the shielding level are
+ * never hidden; a hidden app may still show a shield window. */
+static int wm_set_app_hidden_locked(pid_t pid, int hidden, int *out_dirty,
+                                    uint32_t *out_dismissed_wid, uint32_t *out_dismissed_reason) {
+    if (out_dismissed_wid != NULL)
+        *out_dismissed_wid = 0u;
+    if (out_dismissed_reason != NULL)
+        *out_dismissed_reason = CA_GRAB_DISMISS_NONE;
+    if (hidden && wm_pid_is_system_ui(pid)) {
+        if (out_dirty != NULL)
+            *out_dirty = 0;
+        return 0;
+    }
+    int found = 0;
+    int dirty = 0;
+    uint32_t old_fwid = g_focused_wid;
+    uint32_t restore_focus = 0;
+    uint32_t restore_key = 0;
+    for (struct sconn *c = g_conns; c != NULL; c = c->next) {
+        if (c->dead || c->pid != pid)
+            continue;
+        found = 1;
+        if (c->app_hidden == (hidden ? 1 : 0))
+            continue;
+        c->app_hidden = hidden ? 1 : 0;
+        if (hidden) {
+            struct swin *fw = g_focused_wid ? swin_find(g_focused_wid) : NULL;
+            struct swin *kw = g_key_wid ? swin_find(g_key_wid) : NULL;
+            c->hidden_focus_wid = (fw != NULL && fw->conn == c) ? g_focused_wid : 0u;
+            c->hidden_key_wid = (kw != NULL && kw->conn == c) ? g_key_wid : 0u;
+            for (int i = 0; i < MAX_WIN; i++) {
+                struct swin *w = &g_wins[i];
+                if (!w->used || w->conn != c)
+                    continue;
+                if (w->level >= CA_SHIELDING_WINDOW_LEVEL) {
+                    /* Shield and higher windows are never hidden. */
+                    w->hidden_by_app = 0;
+                    continue;
+                }
+                w->hidden_by_app = 0;
+                if (!w->onscreen)
+                    continue;
+                if (w->surface != NULL) {
+                    mark_win_dirty_locked(w);
+                    dirty = 1;
+                }
+                w->hidden_by_app = 1;
+                w->onscreen = 0;
+                if (g_resize_wid == w->wid) {
+                    w->live_resizing = 0;
+                    w->resize_blit_latched = 0;
+                }
+                wm_clear_window_pointer_state_locked(w->wid);
+                if (sls_modal_grab_on_window_hidden(&g_modal_grab, w->wid, out_dismissed_wid)) {
+                    g_modal_grab_conn = NULL;
+                    if (out_dismissed_reason != NULL)
+                        *out_dismissed_reason = CA_GRAB_DISMISS_WINDOW_CLOSED;
+                }
+            }
+        } else {
+            uint32_t focus = c->hidden_focus_wid;
+            uint32_t key = c->hidden_key_wid;
+            c->hidden_focus_wid = 0u;
+            c->hidden_key_wid = 0u;
+            for (int i = 0; i < MAX_WIN; i++) {
+                struct swin *w = &g_wins[i];
+                if (!w->used || w->conn != c || !w->hidden_by_app)
+                    continue;
+                w->hidden_by_app = 0;
+                if (w->minimized || w->closed_by_wm)
+                    continue;
+                w->onscreen = 1;
+                if (w->surface != NULL) {
+                    mark_win_dirty_locked(w);
+                    dirty = 1;
+                }
+            }
+            struct swin *rf = focus ? swin_find(focus) : NULL;
+            if (rf != NULL && rf->conn == c && rf->onscreen) {
+                restore_focus = focus;
+                struct swin *rk = key ? swin_find(key) : NULL;
+                restore_key = (rk != NULL && rk->conn == c && rk->onscreen) ? key : focus;
+            }
+        }
+    }
+    if (!found) {
+        if (out_dirty != NULL)
+            *out_dirty = 0;
+        return 0;
+    }
+    if (hidden) {
+        struct swin *fw = g_focused_wid ? swin_find(g_focused_wid) : NULL;
+        if (fw != NULL && fw->conn != NULL && fw->conn->app_hidden) {
+            wm_recompute_focus_locked();
+            struct swin *kw = g_key_wid ? swin_find(g_key_wid) : NULL;
+            if (kw == NULL || !kw->onscreen || kw->conn == NULL || kw->conn->app_hidden)
+                g_key_wid = g_focused_wid;
+        }
+    } else {
+        if (restore_focus != 0)
+            g_focused_wid = restore_focus;
+        if (restore_key != 0)
+            g_key_wid = restore_key;
+        struct swin *fw = g_focused_wid ? swin_find(g_focused_wid) : NULL;
+        if (fw == NULL || !fw->onscreen)
+            wm_recompute_focus_locked();
+        struct swin *kw = g_key_wid ? swin_find(g_key_wid) : NULL;
+        if (kw == NULL || !kw->onscreen)
+            g_key_wid = g_focused_wid;
+    }
+    if (old_fwid != g_focused_wid) {
+        mark_focus_transition_locked(old_fwid, g_focused_wid);
+        dirty = 1;
+    }
+    if (out_dirty != NULL)
+        *out_dirty = dirty;
+    return 1;
+}
+
+static void handle_app_hidden(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
+    (void)conn;
+    ca_msg_app_hidden_rep_t rep;
+    memset(&rep, 0, sizeof(rep));
+    rep.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0);
+    rep.header.msgh_size = sizeof(rep);
+    rep.header.msgh_remote_port = reply_port;
+    rep.header.msgh_id = CA_MSG_APP_HIDDEN + 100;
+    if (reply_port == MACH_PORT_NULL)
+        return;
+    if (h->msgh_size < sizeof(ca_msg_app_hidden_req_t)) {
+        rep.status = 1000;
+        (void)ca_send_mach_reply(&rep.header, sizeof(rep), "BEHI");
+        return;
+    }
+    const ca_msg_app_hidden_req_t *req = (const ca_msg_app_hidden_req_t *)h;
+    if (req->pid <= 0 ||
+        (req->action != CA_APP_HIDDEN_ACT_SET && req->action != CA_APP_HIDDEN_ACT_GET)) {
+        rep.status = 1000;
+        (void)ca_send_mach_reply(&rep.header, sizeof(rep), "BEHI");
+        return;
+    }
+    int dirty = 0;
+    uint32_t dismissed_grab_wid = 0u;
+    uint32_t dismissed_grab_reason = CA_GRAB_DISMISS_NONE;
+    int pub_focus = 0, pub_shield = 0, pub_winlist = 0;
+    int found = 0;
+    uint32_t hidden = 0;
+    pthread_mutex_lock(&g_wlock);
+    sls_winlist_snapshot_t wl_before, wl_after;
+    wm_winlist_snapshot_locked(&wl_before);
+    if (req->action == CA_APP_HIDDEN_ACT_SET) {
+        found = wm_set_app_hidden_locked((pid_t)req->pid, req->hidden ? 1 : 0, &dirty,
+                                         &dismissed_grab_wid, &dismissed_grab_reason);
+    }
+    for (struct sconn *c = g_conns; c != NULL; c = c->next) {
+        if (!c->dead && c->pid == (pid_t)req->pid &&
+            (req->action == CA_APP_HIDDEN_ACT_GET || found)) {
+            if (req->action == CA_APP_HIDDEN_ACT_GET) {
+                found = 1;
+                hidden = c->app_hidden ? 1u : 0u;
+                break;
+            }
+        }
+    }
+    if (req->action == CA_APP_HIDDEN_ACT_SET && found) {
+        /* Report the resulting process state (all connections of the pid
+         * share the same hide flag). */
+        for (struct sconn *c = g_conns; c != NULL; c = c->next) {
+            if (!c->dead && c->pid == (pid_t)req->pid) {
+                hidden = c->app_hidden ? 1u : 0u;
+                break;
+            }
+        }
+    }
+    wm_winlist_snapshot_locked(&wl_after);
+    pub_focus = sls_focus_notify_needed_locked();
+    pub_shield = sls_shield_notify_needed_locked();
+    pub_winlist = sls_winlist_snapshot_changed(&wl_before, &wl_after);
+    pthread_mutex_unlock(&g_wlock);
+    if (pub_focus)
+        sls_focus_notify_publish();
+    if (pub_shield)
+        sls_shield_notify_publish();
+    if (pub_winlist)
+        sls_window_list_notify_publish();
+    if (dismissed_grab_wid != 0u)
+        sls_modal_grab_notify_dismissed(dismissed_grab_wid, dismissed_grab_reason);
+    if (dirty)
+        ca_damage_notify();
+    rep.found = found ? 1u : 0u;
+    rep.hidden = hidden;
+    rep.status = found ? 0 : 1000;
+    (void)ca_send_mach_reply(&rep.header, sizeof(rep), "BEHI");
 }
 
 static uint32_t rand32(void) {
@@ -3032,6 +3261,7 @@ static void handle_30010(mach_port_t reply_port, mach_msg_header_t *h, struct sc
                 dirty = 1;
             }
             s->onscreen = 0;
+            s->hidden_by_app = 0;
             if (g_resize_wid == s->wid) {
                 s->live_resizing = 0;
                 s->resize_blit_latched = 0;
@@ -3071,8 +3301,16 @@ static void handle_30010(mach_port_t reply_port, mach_msg_header_t *h, struct sc
             if (s->minimized && !sls_order_should_unminimize(s->minimized, place, 0)) {
                 s->minimized = 1;
                 s->onscreen = 0;
+            } else if (s->conn != NULL && s->conn->app_hidden &&
+                       s->level < CA_SHIELDING_WINDOW_LEVEL) {
+                /* Hidden applications cannot put ordinary windows on screen
+                 * until shown, but a shield window must still be displayable. */
+                s->closed_by_wm = 0;
+                s->hidden_by_app = 1;
+                s->onscreen = 0;
             } else {
                 s->closed_by_wm = 0;
+                s->hidden_by_app = 0;
                 struct swin *other = other_wid ? swin_find(other_wid) : NULL;
                 if (other != NULL && other != s) {
                     uint64_t target_z = other->z_order + 1;
@@ -3107,8 +3345,13 @@ static void handle_30010(mach_port_t reply_port, mach_msg_header_t *h, struct sc
             }
         } else if (place == -1) {
             /* kCGSOrderBelow / orderBack (P2-LIVE-60: never unminimize implicitly) */
-            if (!s->minimized) {
+            if (!s->minimized && s->conn != NULL && s->conn->app_hidden &&
+                s->level < CA_SHIELDING_WINDOW_LEVEL) {
+                s->hidden_by_app = 1;
+                s->onscreen = 0;
+            } else if (!s->minimized) {
                 s->onscreen = 1;
+                s->hidden_by_app = 0;
                 struct swin *other = other_wid ? swin_find(other_wid) : NULL;
                 if (other != NULL && other != s) {
                     uint64_t target_z = other->z_order;
@@ -4180,7 +4423,24 @@ static void handle_win_set_title(mach_port_t reply_port, mach_msg_header_t *h) {
 
 static int g_event_seq;
 
-static void handle_cursor_set(mach_msg_header_t *h) {
+/* Overall pointer visibility is the union of every live connection's hide
+ * count: one client hiding the pointer must not clear another client's hides,
+ * and the pointer returns automatically when a hiding client exits or is
+ * killed (its connection cleanup drops its count). */
+static int cursor_visibility_recompute_locked(void) {
+    int visible = 1;
+    for (struct sconn *c = g_conns; c != NULL; c = c->next) {
+        if (!c->dead && c->cursor_hide_count > 0) {
+            visible = 0;
+            break;
+        }
+    }
+    int changed = (g_cursor_visible != visible);
+    g_cursor_visible = visible;
+    return changed;
+}
+
+static void handle_cursor_set(mach_msg_header_t *h, struct sconn *conn) {
     ca_msg_cursor_set_req_t *req = (ca_msg_cursor_set_req_t *)h;
     if (h->msgh_size < sizeof(*req))
         return;
@@ -4198,8 +4458,21 @@ static void handle_cursor_set(mach_msg_header_t *h) {
         g_cursor_hy = req->hot_y;
         memcpy(g_cursor_bitmap, req->pixels, (size_t)g_cursor_bw * (size_t)g_cursor_bh * 4);
     }
-    if (req->visible != 0xffffffffu)
-        g_cursor_visible = req->visible ? 1 : 0;
+    if (req->visible != 0xffffffffu) {
+        if (conn != NULL) {
+            if (req->visible == 0) {
+                if (conn->cursor_hide_count < 0x7fffffff)
+                    conn->cursor_hide_count++;
+            } else if (conn->cursor_hide_count > 0) {
+                conn->cursor_hide_count--;
+            }
+            (void)cursor_visibility_recompute_locked();
+        } else {
+            /* Messages sent straight to the service port have no client
+             * connection to own the hide; keep the direct set behaviour. */
+            g_cursor_visible = req->visible ? 1 : 0;
+        }
+    }
     cx = g_cursor_x;
     cy = g_cursor_y;
     hx = g_cursor_hx;
@@ -5543,6 +5816,23 @@ static void *cleanup_thread_main(void *arg) {
         }
     }
     a->conn->dead = 1;
+    int cursor_hw_update = 0;
+    int32_t cursor_hw_x = 0, cursor_hw_y = 0, cursor_hw_hx = 0, cursor_hw_hy = 0;
+    int cursor_hw_vis = 1;
+    a->conn->cursor_hide_count = 0;
+    if (cursor_visibility_recompute_locked()) {
+        if (ca_render_server_hw_cursor_available()) {
+            cursor_hw_update = 1;
+            cursor_hw_x = g_cursor_x;
+            cursor_hw_y = g_cursor_y;
+            cursor_hw_hx = g_cursor_hx;
+            cursor_hw_hy = g_cursor_hy;
+            cursor_hw_vis = g_cursor_visible;
+        } else {
+            mark_cursor_dirty(g_cursor_x, g_cursor_y);
+            dirty = 1;
+        }
+    }
     sl_cursor_registry_owner_cleanup(&g_cursor_reg, a->conn->owner_id);
     sl_transition_owner_cleanup(&g_transitions, a->conn->owner_id);
     sl_tap_owner_cleanup(&g_taps, a->conn->owner_id);
@@ -5600,6 +5890,9 @@ static void *cleanup_thread_main(void *arg) {
     for (int i = 0; i < nrel; i++)
         release_win_surface(to_release[i]);
     uint32_t reaped_ctx = ca_render_server_reap_dead_contexts();
+    if (cursor_hw_update)
+        ca_render_server_hw_cursor_update(cursor_hw_x, cursor_hw_y, cursor_hw_hx, cursor_hw_hy,
+                                          cursor_hw_vis);
     if (dirty || reaped_ctx > 0)
         ca_damage_notify();
     uint64_t teardown_us = (uint64_t)((sky_mono_ns() - t0_ns) / 1000LL);
@@ -7818,7 +8111,7 @@ static void dispatch(mach_msg_header_t *h, struct sconn *conn) {
             handle_30005(MACH_PORT_NULL, h, conn);
             break;
         case CA_MSG_CURSOR_SET:
-            handle_cursor_set(h);
+            handle_cursor_set(h, conn);
             break;
         default:
             fprintf(stderr, "W6SKY [EDEN-UNIMPL] one-way id=%d size=%u\n", id, h->msgh_size);
@@ -8209,6 +8502,9 @@ static void dispatch(mach_msg_header_t *h, struct sconn *conn) {
         break;
     case CA_MSG_APP_POLICY_QUERY:
         handle_app_policy_query(reply_port, h);
+        break;
+    case CA_MSG_APP_HIDDEN:
+        handle_app_hidden(reply_port, h, conn);
         break;
     default:
         if (ca_render_server_dispatch(h))

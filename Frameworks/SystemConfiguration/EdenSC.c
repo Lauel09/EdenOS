@@ -90,6 +90,13 @@ errorSet(int error)
 	(void)pthread_setspecific(errorKey, (void *)(intptr_t)error);
 }
 
+/* Compatibility entry point used by the Apple SCLocation.c source. */
+void
+_SCErrorSet(int error)
+{
+	errorSet(error);
+}
+
 int
 SCError(void)
 {
@@ -627,7 +634,19 @@ SCDynamicStoreCreate(CFAllocatorRef allocator,
 CFPropertyListRef
 SCDynamicStoreCopyValue(SCDynamicStoreRef store, CFStringRef key)
 {
-	eden_sc_session_t	*sess = scSessionFromStore(store);
+	eden_sc_session_t	*sess;
+	CFPropertyListRef	value;
+
+	if (store == NULL) {
+		SCDynamicStoreRef tmp = SCDynamicStoreCreate(NULL, CFSTR("EdenSC.temp"), NULL, NULL);
+		if (tmp == NULL) {
+			return NULL;
+		}
+		value = SCDynamicStoreCopyValue(tmp, key);
+		CFRelease(tmp);
+		return value;
+	}
+	sess = scSessionFromStore(store);
 	CFDataRef		keyData;
 	xmlDataOut_t		outData = NULL;
 	mach_msg_type_number_t	outCnt = 0;

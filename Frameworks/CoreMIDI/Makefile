@@ -5,7 +5,7 @@ MK_WERROR = no
 SUBDIR =
 
 SRCS = CoreMIDI.c
-HEADERS = CoreMIDI.h MIDIServices.h
+HEADERS = CoreMIDI.h MIDIServices.h MIDIThruConnection.h MIDIDriver.h
 RESOURCES_FILES = Info.plist
 
 CFLAGS = -std=c11 -O2 -Wall -Wextra -fblocks \

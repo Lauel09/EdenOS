@@ -41,10 +41,15 @@ all_subdir_${DIRPRFX}dyld: compiler_rt
 # Don't try to link Foundation or System
 MK_OBJC_RUNTIME = no
 
-all: libcxx_dylib compiler_rt libiconv_c2 libxml2_c2
+all: libffi libcxx_dylib compiler_rt libiconv_c2 libxml2_c2
 
 # C2: build libiconv and libxml2 via the archived helper scripts (moved to
 # tools/tests/legacy/ in 100341b9d) with ROOT_SOURCE_DIR anchored cleanly.
+libffi: Libsystem
+	TARGET_ARCH=${TARGET_ARCH} ROOT_BINARY_DIR=${ROOT_BINARY_DIR} \
+	  SYSROOT_DIR=${SYSROOT_DIR} EDEN_SDKROOT=${EDEN_SDKROOT} \
+	  sh ${ROOT_SOURCE_DIR}/tools/build-libffi.sh --arch ${TARGET_ARCH:S/aarch64/arm64/:S/x86_64/amd64/}
+
 libiconv_c2: Libsystem
 	sed 's|^cd .*|cd "${ROOT_SOURCE_DIR}"|' \
 	  "${ROOT_SOURCE_DIR}/tools/tests/legacy/C2-build-libiconv.sh" | \

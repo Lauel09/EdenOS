@@ -204,6 +204,14 @@ static NSDictionary *_edenBuildDeviceDescription(NSSize logicalSize,
     _localizedName = [@"Built-in Display" copy];
 }
 
+-(void)_edenRefreshWithFrame:(NSRect)frame visibleFrame:(NSRect)visibleFrame
+                        mode:(CGDisplayModeRef)mode colorSpace:(CGColorSpaceRef)cs
+                   displayID:(CGDirectDisplayID)displayID {
+    _frame = frame;
+    _visibleFrame = visibleFrame;
+    [self _propertiesFromMode:mode colorSpace:cs displayID:displayID];
+}
+
 +(NSScreen *)mainScreen {
    NSScreen *result=[[NSApp keyWindow] screen];
 

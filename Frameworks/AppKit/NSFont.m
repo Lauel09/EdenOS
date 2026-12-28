@@ -821,22 +821,45 @@ arrayWithArray:[_name componentsSeparatedByString:blank]];
 }
 
 -(NSSize)maximumAdvancement {
-   CGSize  max=CGSizeZero;
-   int     glyph,glyphCount=CTFontGetGlyphCount(_ctFont);
-   CGGlyph glyphs[glyphCount];
-   CGSize  advances[glyphCount];
+   int unitsPerEm=CGFontGetUnitsPerEm(_cgFont);
+   CFDataRef hhea=CGFontCopyTableForTag(_cgFont,'hhea');
 
-   for(glyph=0;glyph<glyphCount;glyph++)
-    glyphs[glyph]=glyph;
-
-   CTFontGetAdvancesForGlyphs(_ctFont,0,glyphs,advances,glyphCount);
-
-   for(glyph=0;glyph<glyphCount;glyph++){
-    max.width=MAX(max.width,advances[glyph].width);
-    max.height=MAX(max.height,advances[glyph].height);
+   if(hhea!=NULL){
+    if(CFDataGetLength(hhea)>=12 && unitsPerEm>0){
+     const unsigned char *bytes=CFDataGetBytePtr(hhea);
+     unsigned maxUnits=(bytes[10]<<8)|bytes[11];
+     CFRelease(hhea);
+     return NSMakeSize((CGFloat)maxUnits*_pointSize/(CGFloat)unitsPerEm,0.0);
+    }
+    CFRelease(hhea);
    }
 
-   return max;
+   int glyphCount=CTFontGetGlyphCount(_ctFont);
+   CGFloat maxWidth=0.0;
+   if(glyphCount<=0)
+    return NSMakeSize(0.0,0.0);
+
+   const int chunk=256;
+   CGGlyph *glyphs=NSZoneMalloc(NULL,sizeof(CGGlyph)*chunk);
+   CGSize *advances=NSZoneMalloc(NULL,sizeof(CGSize)*chunk);
+   if(glyphs==NULL || advances==NULL){
+    NSZoneFree(NULL,glyphs);
+    NSZoneFree(NULL,advances);
+    return NSMakeSize(0.0,0.0);
+   }
+
+   for(int start=0;start<glyphCount;start+=chunk){
+    int count=MIN(chunk,glyphCount-start);
+    for(int i=0;i<count;i++)
+     glyphs[i]=(CGGlyph)(start+i);
+    CTFontGetAdvancesForGlyphs(_ctFont,0,glyphs,advances,count);
+    for(int i=0;i<count;i++)
+     maxWidth=MAX(maxWidth,advances[i].width);
+   }
+
+   NSZoneFree(NULL,glyphs);
+   NSZoneFree(NULL,advances);
+   return NSMakeSize(maxWidth,0.0);
 }
 
 -(CGFloat)underlinePosition {
@@ -865,23 +888,18 @@ arrayWithArray:[_name componentsSeparatedByString:blank]];
 }
 
 -(BOOL)isFixedPitch {
-   CGSize  current;
-   int     glyph,glyphCount=CTFontGetGlyphCount(_ctFont);
-   CGGlyph glyphs[glyphCount];
-   CGSize  advances[glyphCount];
+   CFDataRef post=CGFontCopyTableForTag(_cgFont,'post');
+   BOOL fixed=NO;
 
-   for(glyph=0;glyph<glyphCount;glyph++)
-    glyphs[glyph]=glyph;
-
-   CTFontGetAdvancesForGlyphs(_ctFont,0,glyphs,advances,glyphCount);
-   current=advances[0];
-
-   for(glyph=1;glyph<glyphCount;glyph++){
-    if(advances[glyph].width!=current.width || advances[glyph].height!=current.height)
-     return NO;
+   if(post!=NULL){
+    if(CFDataGetLength(post)>=16){
+     const unsigned char *bytes=CFDataGetBytePtr(post);
+     fixed=((bytes[12]<<24)|(bytes[13]<<16)|(bytes[14]<<8)|bytes[15])!=0;
+    }
+    CFRelease(post);
    }
 
-   return YES;
+   return fixed;
 }
 
 -(CGFloat)italicAngle {

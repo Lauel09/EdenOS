@@ -90,7 +90,26 @@ enum {
 
 enum {
     keyDirectObject = '----',
-    keyErrorNumber = 'errn'
+    keyErrorNumber = 'errn',
+    keyTransactionIDAttr = 'tran',
+    keyReturnIDAttr = 'rtid',
+    keyEventClassAttr = 'evcl',
+    keyEventIDAttr = 'evid',
+    keyAddressAttr = 'addr',
+    keyOptionalKeywordAttr = 'optk',
+    keyTimeoutAttr = 'timo',
+    keyMissedKeywordAttr = 'miss',
+    keyOriginalAddressAttr = 'from'
+};
+
+enum {
+    kCoreEventClass = 'aevt',
+    kAEOpenApplication = 'oapp',
+    kAEOpenDocuments = 'odoc',
+    kAEPrintDocuments = 'pdoc',
+    kAEQuitApplication = 'quit',
+    kAEAnswer = 'ansr',
+    kAEApplicationDied = 'obit'
 };
 
 typedef SInt32 AESendMode;
@@ -329,7 +348,125 @@ extern OSErr    FSCopyAliasInfo(AliasHandle inAlias, HFSUniStr255 *targetName, H
 extern OSStatus UCConvertSecondsToCFAbsoluteTime(UInt32 seconds, CFAbsoluteTime *outAbsoluteTime);
 extern OSStatus CSBackupSetItemExcluded(CFURLRef item, Boolean exclude, Boolean excludeByPath);
 
+/* CarbonCore Volume Manager */
+enum {
+    kFSInvalidVolumeRefNum = 0
+};
+
+enum {
+    kFSVolInfoNone         = 0x0000,
+    kFSVolInfoCreateDate   = 0x0001,
+    kFSVolInfoModDate      = 0x0002,
+    kFSVolInfoBackupDate   = 0x0004,
+    kFSVolInfoCheckedDate  = 0x0008,
+    kFSVolInfoFileCount    = 0x0010,
+    kFSVolInfoDirCount     = 0x0020,
+    kFSVolInfoSizes        = 0x0040,
+    kFSVolInfoBlocks       = 0x0080,
+    kFSVolInfoNextAlloc    = 0x0100,
+    kFSVolInfoRsrcClump    = 0x0200,
+    kFSVolInfoDataClump    = 0x0400,
+    kFSVolInfoNextID       = 0x0800,
+    kFSVolInfoFinderInfo   = 0x1000,
+    kFSVolInfoFlags        = 0x2000,
+    kFSVolInfoFSInfo       = 0x4000,
+    kFSVolInfoDriveInfo    = 0x8000,
+    kFSVolInfoGettableInfo = 0xFFFF,
+    kFSVolInfoSettableInfo = 0x3004
+};
+
+enum {
+    kFSVolFlagDefaultVolumeBit     = 5,
+    kFSVolFlagDefaultVolumeMask    = 0x0020,
+    kFSVolFlagFilesOpenBit         = 6,
+    kFSVolFlagFilesOpenMask        = 0x0040,
+    kFSVolFlagHardwareLockedBit    = 7,
+    kFSVolFlagHardwareLockedMask   = 0x0080,
+    kFSVolFlagJournalingActiveBit  = 14,
+    kFSVolFlagJournalingActiveMask = 0x4000,
+    kFSVolFlagSoftwareLockedBit    = 15,
+    kFSVolFlagSoftwareLockedMask   = 0x8000
+};
+
+#pragma pack(push, 2)
+typedef struct FSVolumeInfo {
+    UTCDateTime createDate;
+    UTCDateTime modifyDate;
+    UTCDateTime backupDate;
+    UTCDateTime checkedDate;
+    UInt32      fileCount;
+    UInt32      folderCount;
+    UInt64      totalBytes;
+    UInt64      freeBytes;
+    UInt32      blockSize;
+    UInt32      totalBlocks;
+    UInt32      freeBlocks;
+    UInt32      nextAllocation;
+    UInt32      rsrcClumpSize;
+    UInt32      dataClumpSize;
+    UInt32      nextCatalogID;
+    UInt8       finderInfo[32];
+    UInt16      flags;
+    UInt16      filesystemID;
+    UInt16      signature;
+    UInt16      driveNumber;
+    int         driverRefNum;
+} FSVolumeInfo;
+#pragma pack(pop)
+
+extern OSErr FSGetVolumeInfo(FSVolumeRefNum volume, ItemCount volumeIndex,
+                             FSVolumeRefNum *actualVolume, UInt32 whichInfo,
+                             FSVolumeInfo *info, HFSUniStr255 *volumeName,
+                             FSRef *rootDirectory);
+extern OSErr FSResolveAliasWithMountFlags(const FSRef *fromFile, AliasHandle inAlias,
+                                          FSRef *target, Boolean *wasChanged,
+                                          unsigned long mountFlags);
+extern OSErr FSResolveAliasFileWithMountFlags(FSRef *theRef, Boolean resolveAliasChains,
+                                              Boolean *targetIsFolder, Boolean *wasAliased,
+                                              unsigned long mountFlags);
+
+/* CarbonCore Resource Manager */
+typedef UInt32 ResType;
+typedef SInt16 ResID;
+typedef SInt16 ResourceCount;
+typedef SInt16 ResourceIndex;
+typedef int    ResFileRefNum;
+typedef unsigned long ResAttributes;
+
+enum {
+    resSysHeap   = 64,
+    resPurgeable = 32,
+    resLocked    = 16,
+    resProtected = 8,
+    resPreload   = 4,
+    resChanged   = 2
+};
+
+enum {
+    kResFileNotOpened = -1,
+    kSystemResFile    = 0
+};
+
+enum {
+    fsCurPerm   = 0x00,
+    fsRdPerm    = 0x01,
+    fsWrPerm    = 0x02,
+    fsRdWrPerm  = 0x03,
+    fsRdWrShPerm = 0x04
+};
+
+extern ResFileRefNum CurResFile(void);
+extern void UseResFile(ResFileRefNum refNum);
+extern void CloseResFile(ResFileRefNum refNum);
+extern ResFileRefNum FSOpenResFile(const FSRef *ref, SInt8 permission);
+extern void SetResLoad(Boolean load);
+extern ResourceCount Count1Resources(ResType theType);
+extern Handle Get1IndResource(ResType theType, ResourceIndex itemIndex);
+extern Handle Get1Resource(ResType theType, ResID theID);
+extern OSErr ResError(void);
+
 /* CarbonCore Memory Manager (Handle APIs) */
+extern Handle NewHandle(Size byteCount);
 extern OSErr PtrToHand(const void *srcPtr, Handle *dstHndl, long size);
 extern void  DisposeHandle(Handle h);
 extern Size  GetHandleSize(Handle h);
@@ -369,7 +506,81 @@ extern OSErr    FSFindFolder(FSVolumeRefNum vRefNum, OSType folderType, Boolean 
 
 /* LaunchServices / UTType / Metadata / Private SPIs (firefox & vscodium) */
 typedef unsigned long ItemCount;
+
+#ifndef __MACTYPES__
+#ifndef __EDEN_PSN_DEFINED
+#define __EDEN_PSN_DEFINED
+#pragma pack(push, 2)
+typedef struct ProcessSerialNumber {
+    UInt32 highLongOfPSN;
+    UInt32 lowLongOfPSN;
+} ProcessSerialNumber;
+#pragma pack(pop)
+#endif
+#endif
+
 typedef struct __MDItem *MDItemRef;
+typedef struct __MDQuery *MDQueryRef;
+
+typedef CFIndex MDQuerySortValueFlags;
+enum {
+    kMDQueryReverseSortOrderFlag = (1 << 0)
+};
+
+enum {
+    kMDQuerySynchronous = 1,
+    kMDQueryWantsUpdates = 4,
+    kMDQueryAllowFSTranslation = 8
+};
+
+extern const CFStringRef kMDQueryScopeHome;
+extern const CFStringRef kMDQueryScopeComputer;
+extern const CFStringRef kMDQueryScopeNetwork;
+extern const CFStringRef kMDQueryScopeAllIndexed;
+extern const CFStringRef kMDQueryScopeComputerIndexed;
+extern const CFStringRef kMDQueryScopeNetworkIndexed;
+extern const CFStringRef kMDQueryProgressNotification;
+extern const CFStringRef kMDQueryDidFinishNotification;
+extern const CFStringRef kMDQueryDidUpdateNotification;
+extern const CFStringRef kMDQueryUpdateAddedItems;
+extern const CFStringRef kMDQueryUpdateChangedItems;
+extern const CFStringRef kMDQueryUpdateRemovedItems;
+
+extern const CFStringRef kMDItemContentModificationDate;
+extern const CFStringRef kMDItemContentType;
+extern const CFStringRef kMDItemContentTypeTree;
+extern const CFStringRef kMDItemDisplayName;
+extern const CFStringRef kMDItemFSName;
+extern const CFStringRef kMDItemFSSize;
+extern const CFStringRef kMDItemKind;
+extern const CFStringRef kMDItemPath;
+extern const CFStringRef kMDItemCFBundleIdentifier;
+
+extern MDItemRef   MDItemCreate(CFAllocatorRef allocator, CFStringRef path);
+extern MDItemRef   MDItemCreateWithURL(CFAllocatorRef allocator, CFURLRef url);
+extern CFTypeRef   MDItemCopyAttribute(MDItemRef item, CFStringRef name);
+extern CFDictionaryRef MDItemCopyAttributes(MDItemRef item, CFArrayRef names);
+extern CFArrayRef  MDItemCopyAttributeNames(MDItemRef item);
+
+extern MDQueryRef  MDQueryCreate(CFAllocatorRef allocator, CFStringRef queryString,
+                                 CFArrayRef valueListAttrs, CFArrayRef sortingAttrs);
+extern Boolean     MDQueryExecute(MDQueryRef query, CFOptionFlags optionFlags);
+extern void        MDQueryStop(MDQueryRef query);
+extern Boolean     MDQueryIsStopped(MDQueryRef query);
+extern Boolean     MDQueryIsGatheringComplete(MDQueryRef query);
+extern CFIndex     MDQueryGetResultCount(MDQueryRef query);
+extern const void *MDQueryGetResultAtIndex(MDQueryRef query, CFIndex idx);
+extern CFTypeRef   MDQueryGetAttributeValueOfResultAtIndex(MDQueryRef query,
+                                                           CFStringRef name,
+                                                           CFIndex idx);
+extern CFIndex     MDQueryGetIndexOfResult(MDQueryRef query, const void *result);
+extern void        MDQuerySetMaxCount(MDQueryRef query, CFIndex size);
+extern void        MDQuerySetSearchScope(MDQueryRef query, CFArrayRef scopeDirectories,
+                                         OptionBits scopeOptions);
+extern void        MDQuerySetMatchesSupportFiles(MDQueryRef query, Boolean matchesSupportFiles);
+extern CFStringRef MDQueryCopyQueryString(MDQueryRef query);
+extern CFArrayRef  MDQueryCopyValuesOfAttribute(MDQueryRef query, CFStringRef name);
+extern CFArrayRef  MDQueryCopySortingAttributes(MDQueryRef query);
 
 extern const CFStringRef kLSItemDisplayName;
 extern const CFStringRef kLSItemExtension;
@@ -389,12 +600,44 @@ typedef struct LSLaunchFSRefSpec {
 } LSLaunchFSRefSpec;
 #pragma pack(pop)
 
+#ifndef __EDEN_LS_APP_PARAMS_DEFINED
+#define __EDEN_LS_APP_PARAMS_DEFINED
+typedef OptionBits LSLaunchFlags;
+enum {
+    kLSLaunchDefaults = 0x00000001u,
+    kLSLaunchAndPrint = 0x00000002u,
+    kLSLaunchAndWaitForExit = 0x00000004u,
+    kLSLaunchAndDisplayErrors = 0x00000040u,
+    kLSLaunchDontAddToRecents = 0x00000100u,
+    kLSLaunchDontSwitch = 0x00000200u,
+    kLSLaunchAsync = 0x00010000u,
+    kLSLaunchNewInstance = 0x00080000u,
+    kLSLaunchAndHide = 0x00100000u,
+    kLSLaunchAndHideOthers = 0x00200000u
+};
+#pragma pack(push, 2)
+typedef struct LSApplicationParameters {
+    CFIndex             version;
+    LSLaunchFlags       flags;
+    const FSRef        *application;
+    void               *asyncLaunchRefCon;
+    CFDictionaryRef     environment;
+    CFArrayRef          argv;
+    AppleEvent         *initialEvent;
+} LSApplicationParameters;
+#pragma pack(pop)
+#endif
+
 extern OSStatus    LSCopyApplicationForMIMEType(CFStringRef inMIMEType, OptionBits inRoleMask, CFURLRef *outAppURL);
 extern OSStatus    LSCopyItemAttribute(const FSRef *inItem, OptionBits inRoles, CFStringRef inAttributeName, CFTypeRef *outValue);
 extern OSStatus    LSGetApplicationForInfo(OSType inType, OSType inCreator, CFStringRef inExtension, OptionBits inRoleMask, FSRef *outAppRef, CFURLRef *outAppURL);
 extern OSStatus    LSOpenFromRefSpec(const LSLaunchFSRefSpec *inLaunchSpec, FSRef *outLaunchedRef);
+extern CFArrayRef  LSCopyApplicationURLsForURL(CFURLRef inURL, OptionBits inRoleMask);
+extern CFArrayRef  LSCopyAllRoleHandlersForContentType(CFStringRef inContentType, OptionBits inRole);
+extern OSStatus    LSGetApplicationForURL(CFURLRef inURL, OptionBits inRoleMask, FSRef *outAppRef, CFURLRef *outAppURL);
+extern OSStatus    LSOpenApplication(const LSApplicationParameters *appParams, ProcessSerialNumber *outPSN);
+extern OSStatus    LSCopyKindStringForURL(CFURLRef inURL, CFStringRef *outKindString);
 extern CFStringRef UTTypeCopyDescription(CFStringRef inUTI);
-extern MDItemRef   MDItemCreate(CFAllocatorRef allocator, CFStringRef path);
 extern void        _CSCheckFixDisable(void);
 extern OSStatus    _LSSetApplicationLaunchServicesServerConnectionStatus(uint64_t flags, void *block);
 
@@ -467,6 +710,21 @@ extern CFTypeRef LSSharedFileListItemCopyProperty(LSSharedFileListItemRef inItem
 #endif
 
 /* Apple Events (AE.framework) */
+extern void  AEInitializeDesc(AEDesc *desc);
+extern OSErr AEDuplicateDesc(const AEDesc *theAEDesc, AEDesc *result);
+extern OSErr AECountItems(const AEDescList *theAEDescList, long *theCount);
+extern OSErr AEGetNthPtr(const AEDescList *theAEDescList, long index, DescType desiredType,
+                         AEKeyword *theAEKeyword, DescType *typeCode, void *dataPtr,
+                         Size maximumSize, Size *actualSize);
+extern OSErr AEGetNthDesc(const AEDescList *theAEDescList, long index, DescType desiredType,
+                          AEKeyword *theAEKeyword, AEDesc *result);
+extern OSErr AEGetAttributePtr(const AppleEvent *theAppleEvent, AEKeyword theAEKeyword,
+                               DescType desiredType, DescType *typeCode, void *dataPtr,
+                               Size maximumSize, Size *actualSize);
+extern OSErr AEPutAttributePtr(AppleEvent *theAppleEvent, AEKeyword theAEKeyword,
+                               DescType typeCode, const void *dataPtr, Size dataSize);
+extern OSErr AEPutAttributeDesc(AppleEvent *theAppleEvent, AEKeyword theAEKeyword,
+                                const AEDesc *theAEDesc);
 extern OSErr AECreateDesc(DescType typeCode, const void *dataPtr, Size dataSize, AEDesc *result);
 extern OSErr AEDisposeDesc(AEDesc *theAEDesc);
 extern Size AEGetDescDataSize(const AEDesc *theAEDesc);
@@ -587,7 +845,85 @@ enum {
     kUnicodeUTF32LEFormat       = 7
 };
 
+typedef SInt16 ScriptCode;
+typedef SInt16 LangCode;
+typedef SInt16 RegionCode;
+
+enum {
+    smRoman            = 0,
+    smJapanese         = 1,
+    smTradChinese      = 2,
+    smKorean           = 3,
+    smArabic           = 4,
+    smHebrew           = 5,
+    smGreek            = 6,
+    smCyrillic         = 7,
+    smThai             = 21,
+    smSimpChinese      = 25,
+    smCentralEuroRoman = 29,
+    smVietnamese       = 30,
+    smExtArabic        = 31,
+    smSystemScript     = -1,
+    smCurrentScript    = -2,
+    smAllScripts       = -3,
+    langEnglish        = 0,
+    langFrench         = 1,
+    langGerman         = 2,
+    langItalian        = 3,
+    langDutch          = 4,
+    langSwedish        = 5,
+    langSpanish        = 6,
+    langDanish         = 7,
+    langPortuguese     = 8,
+    langNorwegian      = 9,
+    langHebrew         = 10,
+    langJapanese       = 11,
+    langArabic         = 12,
+    langFinnish        = 13,
+    langGreek          = 14,
+    langIcelandic      = 15,
+    langTurkish        = 17,
+    langCroatian       = 18,
+    langMaltese        = 16,
+    langTradChinese    = 19,
+    langUrdu           = 20,
+    langHindi          = 21,
+    langThai           = 22,
+    langKorean         = 23,
+    langLithuanian     = 24,
+    langPolish         = 25,
+    langHungarian      = 26,
+    langEstonian       = 27,
+    langLatvian        = 28,
+    langSami           = 29,
+    langFaroese        = 30,
+    langFarsi          = 31,
+    langRussian        = 32,
+    langSimpChinese    = 33,
+    langFlemish        = 34,
+    langIrishGaelic    = 35,
+    langAlbanian       = 36,
+    langRomanian       = 37,
+    langCzech          = 38,
+    langSlovak         = 39,
+    langSlovenian      = 40,
+    langYiddish        = 41,
+    langSerbian        = 42,
+    langMacedonian     = 43,
+    langBulgarian      = 44,
+    langUkrainian      = 45,
+    langByelorussian   = 46,
+    langVietnamese     = 80,
+    kTextRegionDontCare = -128
+};
+
 extern TextEncoding CreateTextEncoding(TextEncodingBase encodingBase, TextEncodingVariant encodingVariant, TextEncodingFormat encodingFormat);
+extern TextEncodingBase GetTextEncodingBase(TextEncoding encoding);
+extern TextEncodingVariant GetTextEncodingVariant(TextEncoding encoding);
+extern TextEncodingFormat GetTextEncodingFormat(TextEncoding encoding);
+extern OSStatus UpgradeScriptInfoToTextEncoding(ScriptCode iTextScriptID, LangCode iTextLanguageID,
+                                                RegionCode iRegionID, ConstStr255Param iTextFontname,
+                                                TextEncoding *oEncoding);
 extern OSStatus TECCreateConverter(TECObjectRef *newEncodingConverter, TextEncoding inputEncoding, TextEncoding outputEncoding);
 extern OSStatus TECConvertText(TECObjectRef encodingConverter, ConstTextPtr inputBuffer, ByteCount inputBufferLength, ByteCount *actualInputLength, TextPtr outputBuffer, ByteCount outputBufferLength, ByteCount *actualOutputLength);
 extern OSStatus TECFlushText(TECObjectRef encodingConverter, TextPtr outputBuffer, ByteCount outputBufferLength, ByteCount *actualOutputLength);

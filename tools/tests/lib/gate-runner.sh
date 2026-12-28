@@ -372,8 +372,12 @@ run_arch_suite() {
         _mkarch="$_arch"; [ "$_arch" = "amd64" ] && _mkarch="x86_64"
         gate_info "[$_arch] Building single cold boot image for $_staged_count test(s)"
         if [ "$_arch" = "arm64" ]; then
+            _free_mb=64
+            case " $_staged_ids " in
+                *" NET-https-bodystream "*) _free_mb=320 ;;
+            esac
             sh "$GATE_ROOT/tools/mkimage.sh" --arch "$_mkarch" --format real \
-                --root "$EDEN_SYSROOT" --boot-args "serial=3" \
+                --root "$EDEN_SYSROOT" --boot-args "serial=3" --hfs-free-mb "$_free_mb" \
                 -o "$_outdir/gate.img" --verify > "$_outdir/mkimage.log" 2>&1
         else
             sh "$GATE_ROOT/tools/mkimage.sh" --arch "$_mkarch" --format real \

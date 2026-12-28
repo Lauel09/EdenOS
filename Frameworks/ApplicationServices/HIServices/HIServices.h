@@ -4,6 +4,7 @@
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CGGeometry.h>
+#include <sys/types.h>
 #include <HIServices/AXError.h>
 #include <HIServices/AXValue.h>
 #include <HIServices/AXUIElement.h>
@@ -44,12 +45,15 @@ enum {
 
 /* Carbon 2-byte packed ProcessSerialNumber and ProcessInfoRec (MacOSX.sdk ABI) */
 #ifndef __MACTYPES__
+#ifndef __EDEN_PSN_DEFINED
+#define __EDEN_PSN_DEFINED
 #pragma pack(push, 2)
 typedef struct ProcessSerialNumber {
     UInt32 highLongOfPSN;
     UInt32 lowLongOfPSN;
 } ProcessSerialNumber;
 #pragma pack(pop)
+#endif
 #endif
 
 #pragma pack(push, 2)
@@ -81,6 +85,13 @@ extern OSStatus TransformProcessType(const ProcessSerialNumber *psn,
                                      ProcessApplicationTransformState transformState);
 extern OSErr SetFrontProcess(const ProcessSerialNumber *PSN);
 extern OSStatus SetApplicationIsDaemon(Boolean isDaemon);
+extern OSErr GetFrontProcess(ProcessSerialNumber *PSN);
+extern OSErr GetProcessPID(const ProcessSerialNumber *PSN, pid_t *pid);
+extern OSErr GetProcessForPID(pid_t pid, ProcessSerialNumber *PSN);
+extern OSErr SameProcess(const ProcessSerialNumber *psn1,
+                         const ProcessSerialNumber *psn2, Boolean *result);
+extern Boolean IsProcessVisible(const ProcessSerialNumber *PSN);
+extern OSErr ShowHideProcess(const ProcessSerialNumber *PSN, Boolean visible);
 
 /* Universal Access Zoom APIs */
 typedef UInt32 UAZoomChangeFocusType;

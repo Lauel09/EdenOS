@@ -542,6 +542,53 @@ int main(int argc, const char *argv[]) {
         [fm removeItemAtURL:[dup autosavedContentsFileURL] error:nil];
         [dupSource release];
 
+        /* 6. hasEditedDocuments checks every open document and handles none. */
+        NSDocumentController *dc = [NSDocumentController sharedDocumentController];
+        for (NSDocument *remaining in [[[dc documents] copy] autorelease])
+            [dc removeDocument:remaining];
+        check_cond("hasEdited_zero_documents", ![dc hasEditedDocuments]);
+
+        TestTrackingDoc *editedOne = [[TestTrackingDoc alloc] initWithType:@"public.data"
+                                                                     error:&err];
+        [editedOne updateChangeCount:NSChangeDone];
+        [dc addDocument:editedOne];
+        check_cond("hasEdited_one_edited", [dc hasEditedDocuments]);
+        [dc removeDocument:editedOne];
+        [editedOne release];
+
+        TestTrackingDoc *plainOne = [[TestTrackingDoc alloc] initWithType:@"public.data"
+                                                                    error:&err];
+        [dc addDocument:plainOne];
+        check_cond("hasEdited_one_unedited", ![dc hasEditedDocuments]);
+        [dc removeDocument:plainOne];
+        [plainOne release];
+
+        TestTrackingDoc *editedFirst = [[TestTrackingDoc alloc] initWithType:@"public.data"
+                                                                       error:&err];
+        [editedFirst updateChangeCount:NSChangeDone];
+        TestTrackingDoc *plainSecond = [[TestTrackingDoc alloc] initWithType:@"public.data"
+                                                                       error:&err];
+        [dc addDocument:editedFirst];
+        [dc addDocument:plainSecond];
+        check_cond("hasEdited_first_of_two", [dc hasEditedDocuments]);
+        [dc removeDocument:editedFirst];
+        [dc removeDocument:plainSecond];
+        [editedFirst release];
+        [plainSecond release];
+
+        TestTrackingDoc *plainFirst = [[TestTrackingDoc alloc] initWithType:@"public.data"
+                                                                      error:&err];
+        TestTrackingDoc *editedSecond = [[TestTrackingDoc alloc] initWithType:@"public.data"
+                                                                        error:&err];
+        [editedSecond updateChangeCount:NSChangeDone];
+        [dc addDocument:plainFirst];
+        [dc addDocument:editedSecond];
+        check_cond("hasEdited_second_of_two", [dc hasEditedDocuments]);
+        [dc removeDocument:plainFirst];
+        [dc removeDocument:editedSecond];
+        [plainFirst release];
+        [editedSecond release];
+
         [fm removeItemAtPath:dir error:nil];
     }
     printf("FAILS=%d\n", gFails);

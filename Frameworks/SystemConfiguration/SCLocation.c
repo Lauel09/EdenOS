@@ -31,7 +31,10 @@
 #include <TargetConditionals.h>
 #include <SystemConfiguration/SystemConfiguration.h>
 #include <SystemConfiguration/SCValidation.h>
-#include <SystemConfiguration/SCPrivate.h>
+
+/* Declared in SCPrivate.h; that header pulls os/log_private.h which EdenOS
+ * does not stage.  EdenSC.c implements the same thread-local error setter. */
+extern void _SCErrorSet(int error);
 
 CFStringRef
 SCDynamicStoreKeyCreateLocation(CFAllocatorRef allocator)

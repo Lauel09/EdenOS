@@ -8,6 +8,7 @@ SRCS =	OpenGL.c gl_dispatch.c
 HEADERS = \
 	include/CGLCurrent.h \
 	include/CGLTypes.h \
+	include/CGLRenderers.h \
 	include/gl.h \
 	include/gl3.h \
 	include/glext.h \

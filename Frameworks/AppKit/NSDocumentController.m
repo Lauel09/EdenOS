@@ -238,8 +238,8 @@ static NSDocumentController *shared=nil;
 -(BOOL)hasEditedDocuments {
    int count=[_documents count];
    
-   while(--count)
-    if([[_documents objectAtIndex:count] isDocumentEdited])
+   for(int i=0;i<count;i++)
+    if([[_documents objectAtIndex:i] isDocumentEdited])
      return YES;
      
    return NO;

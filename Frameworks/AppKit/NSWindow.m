@@ -244,6 +244,10 @@ static BOOL EdenContentLayoutUsesFullFrame(NSUInteger styleMask) {
 
 static char kWindowContentViewControllerKey;
 
+@interface NSApplication (EdenOcclusionState)
+- (void)_edenPostOcclusionStateIfChanged;
+@end
+
 @implementation NSWindow
 
 +(instancetype)windowWithContentViewController:(NSViewController *)contentViewController {
@@ -3251,6 +3255,7 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
    }
 
    [self postNotificationName:NSWindowDidMoveNotification];
+   [NSApp _edenPostOcclusionStateIfChanged];
 }
 
 -(void)orderFrontRegardless {
@@ -3286,6 +3291,8 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
 
    do {
     event=[NSApp nextEventMatchingMask:mask untilDate:untilDate inMode:mode dequeue:dequeue];
+    if(event==nil)
+     return nil;
 
    }while(!(mask&NSEventMaskFromType([event type])));
 
