@@ -7,139 +7,166 @@
 
 #include "DockInternal.h"
 
-static int dock_tile_group_for_kind(dock_tile_kind_t k) {
-    if (k == DOCK_TILE_PINNED)
-        return 0;
-    if (k == DOCK_TILE_TRANSIENT)
-        return 1;
-    return 2;
+static int dock_tile_group_for_tile(const dock_tile_t *t) {
+    if (!t)
+        return DOCK_SECTION_APPS;
+    return (int)t->section;
 }
 
-void dock_update_metrics_locked(void) {
+void dock_update_metrics_locked(dock_state_t *dock) {
+    if (!dock)
+        return;
     int groups[DOCK_MAX_TILES];
-    int count = (g_tile_count > DOCK_MAX_TILES) ? DOCK_MAX_TILES : g_tile_count;
+    int count = (dock->tile_count > DOCK_MAX_TILES) ? DOCK_MAX_TILES : dock->tile_count;
     if (count < 0)
         count = 0;
     for (int i = 0; i < count; i++)
-        groups[i] = dock_tile_group_for_kind(g_tiles[i].kind);
+        groups[i] = dock_tile_group_for_tile(&dock->tiles[i]);
     int sep_count = dock_layout_count_separators(groups, count);
-    int is_classic = (g_harmony_family == CUIHarmonyThemeFamilyClassic) ? 1 : 0;
+    int is_classic = (dock->harmony_family == CUIHarmonyThemeFamilyClassic) ? 1 : 0;
 
+    dock_layout_metrics_t old_m = dock->metrics;
     dock_layout_metrics_t m;
-    dock_layout_compute_metrics(g_disp_w, g_disp_h, g_backing_scale, is_classic, count, sep_count,
-                                &m);
-    g_layout_metrics = m;
+    dock_layout_compute_metrics_orient(dock->orientation, dock->disp_w, dock->disp_h,
+                                       dock->backing_scale, is_classic, count, sep_count, 0.0,
+                                       DOCK_LAYOUT_MAG_BOOST, &m);
+    dock->metrics = m;
 
-    g_tile_base_px = m.tile_base_px;
-    g_tile_gap_px = m.tile_gap_px;
-    g_sep_gap_px = m.sep_gap_px;
-    g_pad_x_px = m.pad_x_px;
-    g_pill_h_px = m.pill_h_px;
-    g_pill_y_local = m.pill_y_local;
-    g_mag_radius_px = m.mag_radius_px;
-
-    if (m.dock_w != g_dock_w || m.dock_h != g_dock_h || m.dock_x != g_dock_x ||
-        m.dock_y != g_dock_y) {
-        if (g_hover_active && g_hover_local_x >= 0) {
-            int abs_hx = g_dock_x + g_hover_local_x;
-            g_hover_local_x = abs_hx - m.dock_x;
+    if (m.dock_w != old_m.dock_w || m.dock_h != old_m.dock_h || m.dock_x != old_m.dock_x ||
+        m.dock_y != old_m.dock_y) {
+        int delta_axis = (m.orientation == DOCK_ORIENT_BOTTOM) ? (old_m.dock_x - m.dock_x)
+                                                               : (old_m.dock_y - m.dock_y);
+        if (dock->hover_active && dock->hover_local_axis >= 0) {
+            dock->hover_local_axis += delta_axis;
         }
-        g_dock_x = m.dock_x;
-        g_dock_y = m.dock_y;
-        g_dock_w = m.dock_w;
-        g_dock_h = m.dock_h;
-        g_dock_bounds_dirty = 1;
+        dock_anim_shift_pointer(&dock->anim, (double)delta_axis);
+        dock->dock_bounds_dirty = 1;
     }
 
-    if (m.dock_rect.x != g_dock_rect_x || m.dock_rect.y != g_dock_rect_y ||
-        m.dock_rect.w != g_dock_rect_w || m.dock_rect.h != g_dock_rect_h) {
-        g_desired_dock_rect_x = m.dock_rect.x;
-        g_desired_dock_rect_y = m.dock_rect.y;
-        g_desired_dock_rect_w = m.dock_rect.w;
-        g_desired_dock_rect_h = m.dock_rect.h;
-        g_dock_rect_dirty = 1;
+    if (m.dock_rect.x != dock->dock_rect_applied.x || m.dock_rect.y != dock->dock_rect_applied.y ||
+        m.dock_rect.w != dock->dock_rect_applied.w || m.dock_rect.h != dock->dock_rect_applied.h) {
+        dock->desired_dock_rect = m.dock_rect;
+        dock->dock_rect_dirty = 1;
     }
 }
 
-void dock_sync_window_bounds(void) {
+void dock_sync_window_bounds(dock_state_t *dock) {
+    if (!dock)
+        return;
     int do_bounds = 0, do_rect = 0;
     int dx = 0, dy = 0, dw = 0, dh = 0;
-    int rx = 0, ry = 0, rw = 0, rh = 0;
+    dock_layout_rect_t r = {0, 0, 0, 0};
     double sc = 1.0;
     HSUISurfaceWindow *icon_win = NULL;
+    CGSConnectionID cid = 0;
 
-    pthread_mutex_lock(&g_lock);
-    sc = hm_clamp_scale(g_backing_scale);
-    icon_win = g_icon_win;
-    if (g_dock_bounds_dirty) {
-        g_dock_bounds_dirty = 0;
+    pthread_mutex_lock(&dock->lock);
+    sc = hm_clamp_scale(dock->backing_scale);
+    icon_win = dock->icon_win;
+    cid = dock->cid;
+    if (dock->dock_bounds_dirty) {
+        dock->dock_bounds_dirty = 0;
         do_bounds = 1;
-        dx = g_dock_x;
-        dy = g_dock_y;
-        dw = g_dock_w;
-        dh = g_dock_h;
-        /* Re-apply SLSSetWindowInputRect whenever the overlay window bounds change. */
-        g_icon_input_rect_applied.w = -1;
+        dx = dock->metrics.dock_x;
+        dy = dock->metrics.dock_y;
+        dw = dock->metrics.dock_w;
+        dh = dock->metrics.dock_h;
+        dock->icon_input_rect_applied.w = -1;
+        dock->last_icon_hash = 0; /* force full icon redraw after bounds resize */
     }
-    if (g_dock_rect_dirty) {
-        g_dock_rect_dirty = 0;
+    if (dock->dock_rect_dirty) {
+        dock->dock_rect_dirty = 0;
         do_rect = 1;
-        rx = g_desired_dock_rect_x;
-        ry = g_desired_dock_rect_y;
-        rw = g_desired_dock_rect_w;
-        rh = g_desired_dock_rect_h;
+        r = dock->desired_dock_rect;
     }
-    pthread_mutex_unlock(&g_lock);
+    pthread_mutex_unlock(&dock->lock);
 
     if (do_bounds && icon_win != NULL && dw > 0 && dh > 0) {
         (void)HSUISurfaceWindowSetFrame(icon_win, hm_px_to_pt((double)dx, sc),
                                         hm_px_to_pt((double)dy, sc), hm_px_to_pt((double)dw, sc),
                                         hm_px_to_pt((double)dh, sc), sc);
     }
-    if (do_rect && g_cid != 0) {
-        (void)SLSSetDockRect(g_cid, CGRectMake((CGFloat)rx, (CGFloat)ry, (CGFloat)rw, (CGFloat)rh));
-        pthread_mutex_lock(&g_lock);
-        g_dock_rect_x = rx;
-        g_dock_rect_y = ry;
-        g_dock_rect_w = rw;
-        g_dock_rect_h = rh;
-        pthread_mutex_unlock(&g_lock);
+    if (do_rect && cid != 0) {
+        (void)SLSSetDockRect(cid,
+                             CGRectMake((CGFloat)r.x, (CGFloat)r.y, (CGFloat)r.w, (CGFloat)r.h));
+        pthread_mutex_lock(&dock->lock);
+        dock->dock_rect_applied = r;
+        pthread_mutex_unlock(&dock->lock);
     }
 }
 
-void dock_compute_layout_locked(void) {
-    dock_update_metrics_locked();
+void dock_compute_layout_locked(dock_state_t *dock) {
+    if (!dock)
+        return;
+    dock_update_metrics_locked(dock);
 
-    int count = (g_tile_count > DOCK_MAX_TILES) ? DOCK_MAX_TILES : g_tile_count;
+    int count = (dock->tile_count > DOCK_MAX_TILES) ? DOCK_MAX_TILES : dock->tile_count;
     if (count < 0)
         count = 0;
     int groups[DOCK_MAX_TILES];
     dock_layout_tile_t ltiles[DOCK_MAX_TILES];
     for (int i = 0; i < count; i++)
-        groups[i] = dock_tile_group_for_kind(g_tiles[i].kind);
+        groups[i] = dock_tile_group_for_tile(&dock->tiles[i]);
 
-    dock_layout_compute_tiles(&g_layout_metrics, groups, count, g_hover_active, g_hover_local_x,
-                              ltiles, &g_pill_local_rect, &g_rest_pill_local_rect);
+    float mag_factor = (float)dock->anim.mag_current;
+    float hover_axis = dock->anim.pointer_valid ? (float)dock->anim.pointer_current
+                                                : (float)dock->hover_local_axis;
+    dock_layout_compute_tiles_anim(&dock->metrics, groups, count, mag_factor, hover_axis, ltiles,
+                                   &dock->pill_local, &dock->rest_pill_local);
     for (int i = 0; i < count; i++) {
-        g_tiles[i].base_x = ltiles[i].base_x;
-        g_tiles[i].local_x = ltiles[i].local_x;
-        g_tiles[i].draw_size = ltiles[i].draw_size;
-        g_tiles[i].scale = ltiles[i].scale;
+        dock->tiles[i].base_x = ltiles[i].base_x;
+        dock->tiles[i].local_x = ltiles[i].local_x;
+        dock->tiles[i].base_y = ltiles[i].base_y;
+        dock->tiles[i].local_y = ltiles[i].local_y;
+        dock->tiles[i].draw_size = ltiles[i].draw_size;
+        dock->tiles[i].scale = ltiles[i].scale;
     }
 }
 
-const char *dock_tile_kind_str(dock_tile_kind_t k) {
-    switch (k) {
-    case DOCK_TILE_PINNED:
-        return "pinned";
-    case DOCK_TILE_TRANSIENT:
-        return "transient";
+int dock_in_band_locked(const dock_state_t *dock, int sx, int sy) {
+    if (!dock)
+        return 0;
+    return dock_layout_in_band(&dock->metrics, &dock->pill_local, dock->hover_active, sx, sy);
+}
+
+int dock_hit_tile_locked(const dock_state_t *dock, int sx, int sy) {
+    if (!dock || dock->tile_count <= 0)
+        return -1;
+    int count = (dock->tile_count > DOCK_MAX_TILES) ? DOCK_MAX_TILES : dock->tile_count;
+    dock_layout_tile_t ltiles[DOCK_MAX_TILES];
+    for (int i = 0; i < count; i++) {
+        ltiles[i].group = dock_tile_group_for_tile(&dock->tiles[i]);
+        ltiles[i].base_axis = (dock->metrics.orientation == DOCK_ORIENT_BOTTOM)
+                                  ? dock->tiles[i].base_x
+                                  : dock->tiles[i].base_y;
+        ltiles[i].local_axis = (dock->metrics.orientation == DOCK_ORIENT_BOTTOM)
+                                   ? dock->tiles[i].local_x
+                                   : dock->tiles[i].local_y;
+        ltiles[i].base_x = dock->tiles[i].base_x;
+        ltiles[i].local_x = dock->tiles[i].local_x;
+        ltiles[i].base_y = dock->tiles[i].base_y;
+        ltiles[i].local_y = dock->tiles[i].local_y;
+        ltiles[i].draw_size = dock->tiles[i].draw_size;
+        ltiles[i].scale = dock->tiles[i].scale;
+    }
+    return dock_layout_hit_tile(&dock->metrics, ltiles, count, &dock->pill_local,
+                                dock->hover_active, sx, sy);
+}
+
+const char *dock_tile_type_str(dock_tile_type_t t, int is_pinned) {
+    switch (t) {
+    case DOCK_TILE_APP:
+        return is_pinned ? "pinned" : "transient";
+    case DOCK_TILE_RECENT_APP:
+        return "recent";
+    case DOCK_TILE_FOLDER:
+        return "folder";
+    case DOCK_TILE_FILE:
+        return "file";
     case DOCK_TILE_MINIMIZED:
         return "minimized";
-    case DOCK_TILE_STACK_APPS:
-        return "stack_apps";
-    case DOCK_TILE_STACK_DOWNLOADS:
-        return "stack_downloads";
+    case DOCK_TILE_TRASH:
+        return "trash";
     default:
         return "unknown";
     }
@@ -166,24 +193,25 @@ size_t dock_json_append_escaped(char *dst, size_t pos, size_t cap, const char *s
     return pos;
 }
 
-void dock_emit_layout_log_locked(void) {
+void dock_emit_layout_log_locked(const dock_state_t *dock) {
     static char s_last_layout[4096] = "";
-    if (g_wid == 0 || g_tile_count <= 0 || g_dock_w <= 0 || g_pill_h_px <= 0 ||
-        g_rest_pill_local_rect.w <= 0)
+    if (!dock || dock->wid == 0 || dock->tile_count <= 0 || dock->metrics.dock_w <= 0 ||
+        dock->metrics.pill_thick_px <= 0 || dock->rest_pill_local.w <= 0)
         return;
 
-    double sc = hm_clamp_scale(g_backing_scale);
-    int pill_x_px = g_dock_x + g_rest_pill_local_rect.x;
-    int pill_y_px = g_dock_y + g_rest_pill_local_rect.y;
-    int pill_w_px = g_rest_pill_local_rect.w;
-    int pill_h_px = g_rest_pill_local_rect.h;
-    int tile_cy_px = g_dock_y + g_pill_y_local + g_pill_h_px / 2 - hm_pt_to_px(2.0, sc);
+    double sc = hm_clamp_scale(dock->backing_scale);
+    int pill_x_px = dock->metrics.dock_x + dock->rest_pill_local.x;
+    int pill_y_px = dock->metrics.dock_y + dock->rest_pill_local.y;
+    int pill_w_px = dock->rest_pill_local.w;
+    int pill_h_px = dock->rest_pill_local.h;
+    int tile_cy_px = dock->metrics.dock_y + dock->metrics.pill_y_local +
+                     dock->metrics.pill_h_px / 2 - hm_pt_to_px(2.0, sc);
 
     int px = (int)llround((double)pill_x_px / sc);
     int py = (int)llround((double)pill_y_px / sc);
     int pw = (int)llround((double)pill_w_px / sc);
     int ph = (int)llround((double)pill_h_px / sc);
-    int tw = (int)llround((double)g_tile_base_px / sc);
+    int tw = (int)llround((double)dock->metrics.tile_base_px / sc);
     int cy = (int)llround((double)tile_cy_px / sc);
 
     char buf[4096];
@@ -195,15 +223,16 @@ void dock_emit_layout_log_locked(void) {
     if (n <= 0 || (size_t)n >= cap)
         return;
     size_t pos = (size_t)n;
-    for (int i = 0; i < g_tile_count; i++) {
-        int cx = (int)llround((double)(g_dock_x + g_tiles[i].base_x) / sc);
+    for (int i = 0; i < dock->tile_count; i++) {
+        int cx = (int)llround((double)(dock->metrics.dock_x + dock->tiles[i].base_x) / sc);
         int w = snprintf(buf + pos, cap - pos, "%s{\"name\":\"", (i > 0) ? "," : "");
         if (w <= 0 || pos + (size_t)w >= cap - 64)
             return;
         pos += (size_t)w;
-        pos = dock_json_append_escaped(buf, pos, cap - 64, g_tiles[i].name);
+        pos = dock_json_append_escaped(buf, pos, cap - 64, dock->tiles[i].name);
         w = snprintf(buf + pos, cap - pos, "\",\"kind\":\"%s\",\"cx\":%d,\"min\":%d}",
-                     dock_tile_kind_str(g_tiles[i].kind), cx, g_tiles[i].is_minimized ? 1 : 0);
+                     dock_tile_type_str(dock->tiles[i].type, dock->tiles[i].is_pinned), cx,
+                     dock->tiles[i].is_minimized ? 1 : 0);
         if (w <= 0 || pos + (size_t)w >= cap - 8)
             return;
         pos += (size_t)w;
@@ -232,55 +261,39 @@ uint64_t dock_fnv1a_u64(uint64_t h, uint64_t v) {
     return h;
 }
 
-uint64_t dock_layout_hash_locked(void) {
+uint64_t dock_layout_hash_locked(const dock_state_t *dock) {
+    if (!dock)
+        return 0;
     uint64_t h = 1469598103934665603ULL;
-    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)g_hover_active);
-    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)g_hover_idx);
-    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)g_press_idx);
-    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)g_bounce_active);
-    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)g_bounce_offset_y);
-    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)g_dark_mode);
-    h = dock_fnv1a_u64(h, (uint64_t)g_harmony_family);
-    h = dock_fnv1a_u64(h, (uint64_t)g_harmony_accent);
-    h = dock_fnv1a_u64(h, (uint64_t)g_harmony_blur);
-    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)g_tile_count);
-    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)g_dock_x);
-    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)g_dock_y);
-    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)g_dock_w);
-    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)g_dock_h);
-    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)g_pill_local_rect.x);
-    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)g_pill_local_rect.y);
-    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)g_pill_local_rect.w);
-    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)g_pill_local_rect.h);
-    for (int i = 0; i < g_tile_count; i++) {
-        const dock_tile_t *t = &g_tiles[i];
+    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)dock->hover_active);
+    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)dock->hover_idx);
+    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)dock->press_idx);
+    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)dock->anim.bounce_active);
+    h = dock_fnv1a_u64(h, (uint64_t)(int64_t)llround(dock->anim.bounce_offset_pt * 10.0));
+    h = dock_fnv1a_u64(h, (uint64_t)dock->theme_gen);
+    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)dock->tile_count);
+    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)dock->metrics.dock_x);
+    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)dock->metrics.dock_y);
+    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)dock->metrics.dock_w);
+    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)dock->metrics.dock_h);
+    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)dock->pill_local.x);
+    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)dock->pill_local.y);
+    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)dock->pill_local.w);
+    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)dock->pill_local.h);
+    for (int i = 0; i < dock->tile_count; i++) {
+        const dock_tile_t *t = &dock->tiles[i];
+        h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)t->type);
+        h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)t->section);
         h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)t->local_x);
+        h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)t->local_y);
         h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)t->draw_size);
         h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)t->is_running);
         h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)t->is_minimized);
-        for (const char *p = t->badge; *p; p++) {
-            h = dock_fnv1a_u64(h, (uint64_t)(unsigned char)*p);
-        }
+        h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)t->icon_src);
+        for (const char *p = t->name; *p; p++)
+            h = dock_fnv1a_u64(h, (unsigned char)*p);
+        for (const char *p = t->badge; *p; p++)
+            h = dock_fnv1a_u64(h, (unsigned char)*p);
     }
     return h;
-}
-
-int dock_in_band_locked(int sx, int sy) {
-    return dock_layout_in_band(&g_layout_metrics, &g_pill_local_rect, g_hover_active, sx, sy);
-}
-
-int dock_hit_tile_locked(int sx, int sy) {
-    int count = (g_tile_count > DOCK_MAX_TILES) ? DOCK_MAX_TILES : g_tile_count;
-    if (count <= 0)
-        return -1;
-    dock_layout_tile_t ltiles[DOCK_MAX_TILES];
-    for (int i = 0; i < count; i++) {
-        ltiles[i].group = dock_tile_group_for_kind(g_tiles[i].kind);
-        ltiles[i].base_x = g_tiles[i].base_x;
-        ltiles[i].local_x = g_tiles[i].local_x;
-        ltiles[i].draw_size = g_tiles[i].draw_size;
-        ltiles[i].scale = g_tiles[i].scale;
-    }
-    return dock_layout_hit_tile(&g_layout_metrics, ltiles, count, &g_pill_local_rect,
-                                g_hover_active, sx, sy);
 }

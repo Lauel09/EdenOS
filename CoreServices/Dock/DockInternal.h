@@ -48,29 +48,25 @@
 #include "../SkyLightServer/CARenderProto.h"
 #include "eden/HarmonyMetrics.h"
 #include "eden/EdenDiag.h"
+#include "DockAnim.h"
 #include "DockIPC.h"
 #include "DockLayoutMath.h"
 #include "DockMinimizedMeta.h"
 #include "DockOverlayBridge.h"
 #include "DockSessionPolicy.h"
+#include "DockState.h"
 #include "DockSurfaceDraw.h"
+#include "DockLaunchGuard.h"
+#include "DockProcessWatcher.h"
+#include "DockEventLoop.h"
 
-#define DOCK_MAX_TILES 24
-#define DOCK_MAX_PINNED 16
 #define DOCK_MAX_TILE_WIDS 16
-#define DOCK_MAX_STACK_APPS 16
+#define DOCK_MAX_STACK_ITEMS 32
 #define DOCK_ICON_CACHE_SZ 32
 #define DOCK_ICON_TEX_DIM 128
+#define DOCK_MAX_BADGES 16
 
 #define DOCK_TILE_BASE 44
-#define DOCK_TILE_GAP 10
-#define DOCK_PAD_X 16
-#define DOCK_PILL_H 62
-#define DOCK_HEIGHT 128
-#define DOCK_PILL_Y (DOCK_HEIGHT - DOCK_PILL_H - 6)
-#define DOCK_MAG_RADIUS 112.0f
-#define DOCK_MAG_BOOST 0.46f
-
 #define TIP_MAX_W 280
 #define TIP_MAX_H 32
 
@@ -89,9 +85,13 @@
 #define STACK_MAX_W (STACK_PAD_X * 2 + STACK_COLS * STACK_CELL_W)
 #define STACK_MAX_H (STACK_HEADER_H + STACK_PAD_Y * 2 + 3 * STACK_CELL_H)
 
+/* Unified tile representation for apps, recent apps, folders, files,
+ * minimized windows, and Trash. No special-case enum values for Applications
+ * or Downloads: both are standard DOCK_TILE_FOLDER entries. */
 typedef struct dock_tile {
     int used;
-    dock_tile_kind_t kind;
+    dock_tile_type_t type;
+    dock_tile_section_t section;
     int is_pinned;
     int is_minimized;
     int is_running;
@@ -106,11 +106,13 @@ typedef struct dock_tile {
     char bundle_id[64];
     char app_path[256];
     char badge[DOCK_BADGE_MAX];
-    int base_x;    /* resting center x inside dock surface */
-    int local_x;   /* magnified center x inside dock surface */
-    int draw_size; /* magnified icon size in px */
-    float scale;   /* current magnification factor (1.0 .. 1.46) */
-    int icon_src;  /* LSIconSourceKind */
+    int base_x;
+    int local_x;
+    int base_y;
+    int local_y;
+    int draw_size;
+    float scale;
+    int icon_src;
     uint8_t cr, cg, cb;
 } dock_tile_t;
 
@@ -138,13 +140,15 @@ enum {
     CTX_ACT_QUIT = 4
 };
 
-typedef struct dock_stack_app {
+typedef struct dock_stack_item {
     char name[64];
     char bundle_id[64];
-    char app_path[256];
+    char path[256];
+    int is_dir;
+    int is_app_bundle;
     int icon_src;
     uint8_t cr, cg, cb;
-} dock_stack_app_t;
+} dock_stack_item_t;
 
 typedef struct dock_badge_entry {
     int used;
@@ -152,146 +156,172 @@ typedef struct dock_badge_entry {
     char badge[DOCK_BADGE_MAX];
 } dock_badge_entry_t;
 
-/* Shared global Dock state (defined in main.m) */
-extern double g_backing_scale;
-extern pthread_mutex_t g_lock;
-extern dock_tile_t g_tiles[DOCK_MAX_TILES];
-extern int g_tile_count;
-extern volatile sig_atomic_t g_stop;
-extern volatile sig_atomic_t g_child_exited;
-extern volatile sig_atomic_t g_child_reap_seq;
+typedef struct dock_state {
+    pthread_mutex_t lock;
 
-extern char g_pinned_paths[DOCK_MAX_PINNED][256];
-extern int g_pinned_count;
-extern int g_prefs_loaded;
+    /* Display & geometry */
+    int disp_w;
+    int disp_h;
+    double backing_scale;
+    dock_orientation_t orientation;
 
-extern dock_icon_entry_t g_icon_cache[DOCK_ICON_CACHE_SZ];
-extern uint64_t g_icon_clock;
+    /* Preferences & persistent pins */
+    char pinned_paths[DOCK_MAX_PINNED][256];
+    int pinned_count;
+    char pinned_folders[DOCK_MAX_PINNED_OTHERS][256];
+    char pinned_folder_labels[DOCK_MAX_PINNED_OTHERS][64];
+    int pinned_folder_count;
+    int prefs_loaded;
 
-extern mach_port_t g_carender;
-extern CGSConnectionID g_cid;
+    /* Unified tile list */
+    dock_tile_t tiles[DOCK_MAX_TILES];
+    int tile_count;
 
-/* Live HarmonyShellUI theme state */
-extern HSUITheme g_theme;
-extern HSUIThemeObserver *g_theme_observer;
-extern HSUITheme g_pending_observer_theme;
-extern int g_has_pending_observer_theme;
-extern uint32_t g_theme_gen;
+    /* Axis-generic layout & applied window bounds */
+    dock_layout_metrics_t metrics;
+    dock_layout_rect_t pill_local;
+    dock_layout_rect_t rest_pill_local;
+    dock_layout_rect_t icon_input_rect_applied;
+    int dock_bounds_dirty;
+    int dock_rect_dirty;
+    dock_layout_rect_t dock_rect_applied;
+    dock_layout_rect_t desired_dock_rect;
 
-/* HarmonyShellUI surface windows */
-extern HSUISurfaceWindow *g_pill_win;
-extern int g_pill_x, g_pill_y, g_pill_w, g_pill_h;
-extern double g_pill_scale_applied;
-extern uint32_t g_pill_theme_gen;
+    /* Single frame-time animation clock */
+    dock_anim_state_t anim;
 
-extern HSUISurfaceWindow *g_icon_win;
-extern CGSWindowID g_wid; /* HSUISurfaceWindowGetWindowID(g_icon_win) */
-extern dock_layout_metrics_t g_layout_metrics;
-extern dock_layout_rect_t g_pill_local_rect;
-extern dock_layout_rect_t g_rest_pill_local_rect;
-extern dock_layout_rect_t g_icon_input_rect_applied;
+    /* Pointer & input state */
+    int cur_x, cur_y;
+    uint64_t last_hid_move_ms;
+    uint64_t last_abs_hid_ms;
+    uint32_t prev_btn;
+    uint64_t btn_senders[4];
+    uint32_t btn_masks[4];
+    int btn_sender_count;
+    int ctrl_left, ctrl_right;
+    int hover_active;
+    int hover_local_axis;
+    int hover_idx;
+    int press_idx;
 
-/* Dynamic logical-pt -> pixel Dock geometry (HarmonyMetrics.h, P1-LIVE-4) */
-extern int g_tile_base_px;
-extern int g_tile_gap_px;
-extern int g_sep_gap_px;
-extern int g_pad_x_px;
-extern int g_pill_h_px;
-extern int g_pill_y_local;
-extern float g_mag_radius_px;
-extern int g_dock_rect_x, g_dock_rect_y, g_dock_rect_w, g_dock_rect_h;
+    /* Theme state */
+    HSUITheme theme;
+    HSUIThemeObserver *theme_observer;
+    HSUITheme pending_observer_theme;
+    int has_pending_observer_theme;
+    uint32_t theme_gen;
+    int dark_mode;
+    uint32_t harmony_family;
+    uint32_t harmony_accent;
+    uint32_t harmony_blur;
 
-extern HSUISurfaceWindow *g_tip_win;
-extern int g_tip_visible;
-extern int g_tip_x, g_tip_y, g_tip_w, g_tip_h;
-extern uint32_t g_tip_theme_gen;
-extern char g_tip_text_applied[128];
-extern int g_tip_render_w, g_tip_render_h;
-extern double g_tip_render_scale;
-extern int g_hover_render_pending;
-extern int g_hover_render_urgent;
-extern uint64_t g_last_hover_render_ms;
-extern uint64_t g_last_rendered_layout_hash;
+    /* SkyLight / Mach connections */
+    mach_port_t carender;
+    CGSConnectionID cid;
 
-extern HSUISurfaceWindow *g_ctx_win;
-extern int g_ctx_open;
-extern uint64_t g_ctx_open_gen;
-extern int g_ctx_x, g_ctx_y, g_ctx_w, g_ctx_h;
-extern int g_ctx_tile_idx;
-extern dock_tile_t g_ctx_target;
-extern dock_ctx_item_t g_ctx_items[CTX_MAX_ITEMS];
-extern int g_ctx_item_count;
-extern int g_ctx_hover_row;
-extern HSUIPopoverItem g_ctx_hsui_items[CTX_MAX_ITEMS];
-extern HSUILayoutResult g_ctx_layout;
-extern HSUIControlsState g_ctx_state;
+    /* Surface windows & dirty-rect render tracking */
+    HSUISurfaceWindow *pill_win;
+    int pill_x, pill_y, pill_w, pill_h;
+    double pill_scale_applied;
+    uint32_t pill_theme_gen;
 
-extern HSUISurfaceWindow *g_stack_win;
-extern int g_stack_open;
-extern uint64_t g_stack_open_gen;
-extern dock_tile_kind_t g_stack_kind;
-extern int g_stack_x, g_stack_y, g_stack_w, g_stack_h;
-extern dock_stack_app_t g_stack_apps[DOCK_MAX_STACK_APPS];
-extern int g_stack_app_count;
-extern int g_stack_hover_idx;
+    HSUISurfaceWindow *icon_win;
+    CGSWindowID wid;
+    uint64_t last_icon_hash;
+    int last_icon_tile_count;
+    uint64_t last_tile_hashes[DOCK_MAX_TILES];
+    dock_layout_rect_t last_tile_rects[DOCK_MAX_TILES];
+    dock_layout_rect_t pending_flush_rect;
+    int pending_flush_partial;
 
-extern int g_disp_w;
-extern int g_disp_h;
-extern int g_dock_x, g_dock_y, g_dock_w, g_dock_h;
-extern int g_cur_x, g_cur_y;
-extern uint64_t g_last_hid_move_ms;
-extern uint64_t g_last_abs_hid_ms;
-extern uint32_t g_prev_btn;
-extern uint64_t g_btn_senders[4];
-extern uint32_t g_btn_masks[4];
-extern int g_btn_sender_count;
-extern int g_ctrl_left, g_ctrl_right;
+    /* Tooltip surface */
+    HSUISurfaceWindow *tip_win;
+    int tip_visible;
+    int tip_x, tip_y, tip_w, tip_h;
+    uint32_t tip_theme_gen;
+    char tip_text_applied[128];
+    int tip_render_w, tip_render_h;
+    double tip_render_scale;
 
-extern int g_hover_idx;
-extern int g_hover_active;
-extern int g_hover_local_x;
-extern int g_press_idx;
-extern int g_dark_mode;
-extern uint32_t g_harmony_family;
-extern uint32_t g_harmony_accent;
-extern uint32_t g_harmony_blur;
+    /* Context menu surface */
+    HSUISurfaceWindow *ctx_win;
+    int ctx_open;
+    int ctx_needs_order_out;
+    uint64_t ctx_open_gen;
+    int ctx_x, ctx_y, ctx_w, ctx_h;
+    int ctx_tile_idx;
+    dock_tile_t ctx_target;
+    dock_ctx_item_t ctx_items[CTX_MAX_ITEMS];
+    int ctx_item_count;
+    int ctx_hover_row;
+    HSUIPopoverItem ctx_hsui_items[CTX_MAX_ITEMS];
+    HSUILayoutResult ctx_layout;
+    HSUIControlsState ctx_state;
 
-extern int g_screen_locked;
-extern ca_msg_win_list_rep_t g_last_win_list;
-extern int g_has_last_win_list;
-extern int g_ctx_needs_order_out;
-extern int g_dock_bounds_dirty;
-extern int g_dock_rect_dirty;
-extern int g_desired_dock_rect_x, g_desired_dock_rect_y, g_desired_dock_rect_w,
-    g_desired_dock_rect_h;
+    /* Generic folder stack popover surface */
+    HSUISurfaceWindow *stack_win;
+    int stack_open;
+    uint64_t stack_open_gen;
+    char stack_title[64];
+    char stack_folder_path[256];
+    int stack_x, stack_y, stack_w, stack_h;
+    dock_stack_item_t stack_items[DOCK_MAX_STACK_ITEMS];
+    int stack_item_count;
+    int stack_hover_idx;
 
-extern int g_bounce_active;
-extern char g_bounce_name[64];
-extern char g_bounce_path[256];
-extern uint64_t g_bounce_start_ms;
-extern int g_bounce_offset_y;
+    /* Window & session tracking */
+    int screen_locked;
+    ca_msg_win_list_rep_t last_win_list;
+    int has_last_win_list;
+    dock_min_cache_entry_t min_cache[DOCK_MAX_MINIMIZED_CACHE];
+    int min_cache_count;
 
-extern dock_badge_entry_t g_badges[16];
-extern int (*g_proc_pidpath_fn)(int pid, void *buffer, uint32_t buffersize);
+    /* Pending overlay dismissal from notify queue */
+    uint64_t pending_dismiss_ctx_gen;
+    uint64_t pending_dismiss_stack_gen;
+    int pending_dismiss_tip;
+
+    /* Event loop, process watcher, overlay bridge, and IPC badges */
+    dock_event_loop_t event_loop;
+    dock_proc_watcher_t *proc_watcher;
+    dock_overlay_bridge_t *overlay_bridge;
+    dispatch_queue_t notify_q;
+    CFRunLoopRef main_rl;
+    CFRunLoopSourceRef wake_source;
+    int sig_pipe[2];
+    dock_badge_entry_t badges[DOCK_MAX_BADGES];
+
+    /* Icon cache (protected by icon_cache_lock) */
+    pthread_mutex_t icon_cache_lock;
+    dock_icon_entry_t icon_cache[DOCK_ICON_CACHE_SZ];
+    uint64_t icon_clock;
+
+    /* Dynamic proc_pidpath symbol */
+    int (*proc_pidpath_fn)(int pid, void *buffer, uint32_t buffersize);
+} dock_state_t;
+
+/* Async-signal-safe flags (only touched by POSIX signal handlers and main loop). */
+extern volatile sig_atomic_t g_dock_stop;
+extern volatile sig_atomic_t g_dock_child_exited;
+extern volatile sig_atomic_t g_dock_child_reap_seq;
 
 uint64_t dock_now_ms(void);
-void dock_signal_event(uint32_t bits);
-void dock_schedule_retry(uint32_t dirty_bit);
-void dock_clear_retry(uint32_t dirty_bit);
-void dock_sync_hover_watchdog(int hover_active, int ctx_open, int stack_open, int screen_locked);
-void dock_disarm_hover_watchdog(void);
-int dock_apply_win_list_query(int query_ok, const ca_msg_win_list_rep_t *fresh_wl,
+void dock_signal_event(dock_state_t *dock, uint32_t bits);
+void dock_schedule_retry(dock_state_t *dock, uint32_t dirty_bit);
+void dock_clear_retry(dock_state_t *dock, uint32_t dirty_bit);
+void dock_sync_hover_watchdog(dock_state_t *dock, int hover_active, int ctx_open, int stack_open,
+                              int screen_locked);
+void dock_disarm_hover_watchdog(dock_state_t *dock);
+int dock_apply_win_list_query(dock_state_t *dock, int query_ok,
+                              const ca_msg_win_list_rep_t *fresh_wl,
                               int preserve_with_cache_on_fail, int is_startup, int *out_rebuilt);
 void dock_notify_sigchld_from_signal(void);
-void dock_watch_running_tiles(void);
-void dock_overlay_open_async(dock_overlay_kind_t kind, CGRect screen_rect_pt, uint32_t window_id,
-                             uint64_t tag);
-void dock_overlay_close_async(dock_overlay_kind_t kind, uint64_t tag);
-void dock_overlay_escape_async(void);
+void dock_watch_running_tiles(dock_state_t *dock);
+void dock_overlay_open_async(dock_state_t *dock, dock_overlay_kind_t kind, CGRect screen_rect_pt,
+                             uint32_t window_id, uint64_t tag);
+void dock_overlay_close_async(dock_state_t *dock, dock_overlay_kind_t kind, uint64_t tag);
+void dock_overlay_escape_async(dock_state_t *dock);
 
-#include "DockLaunchGuard.h"
-#include "DockProcessWatcher.h"
-#include "DockEventLoop.h"
 #include "DockLayout.h"
 #include "DockRenderer.h"
 #include "DockProcessTracker.h"

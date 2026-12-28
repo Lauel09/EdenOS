@@ -14,9 +14,6 @@ typedef CGImageRef (*fn_CUICopyHarmonyAppIcon)(CFStringRef, CUIHarmonyThemeFamil
 static fn_CUICopyHarmonyAppIcon p_CUICopyHarmonyAppIcon = NULL;
 static int g_coreui_inited = 0;
 
-/* Protects g_icon_cache, g_icon_clock, and g_harmony_icons outside g_lock. */
-static pthread_mutex_t g_icon_cache_lock = PTHREAD_MUTEX_INITIALIZER;
-
 typedef struct dock_harmony_icon_entry {
     int used;
     char app_id[32];
@@ -51,48 +48,40 @@ void dock_load_live_theme(HSUITheme *out_theme) {
     dock_surface_fallback_theme(out_theme, 0, CUIHarmonyThemeFamilyModern, 0);
 }
 
-void dock_apply_theme_to_state_locked(const HSUITheme *theme) {
-    if (!theme || !theme->valid)
+void dock_apply_theme_to_state_locked(dock_state_t *dock, const HSUITheme *theme) {
+    if (!dock || !theme || !theme->valid)
         return;
-    g_theme = *theme;
-    g_dark_mode = theme->dark ? 1 : 0;
-    g_harmony_family = (uint32_t)theme->family;
-    g_harmony_accent = (uint32_t)theme->accent;
-    g_harmony_blur = theme->backdropBlurEnabled ? 1u : 0u;
-    g_theme_gen++;
+    dock->theme = *theme;
+    dock->dark_mode = theme->dark ? 1 : 0;
+    dock->harmony_family = (uint32_t)theme->family;
+    dock->harmony_accent = (uint32_t)theme->accent;
+    dock->harmony_blur = theme->backdropBlurEnabled ? 1u : 0u;
+    dock->theme_gen++;
 }
 
 void dock_theme_changed_cb(CFNotificationCenterRef center, void *observer, CFStringRef name,
                            const void *object, CFDictionaryRef userInfo) {
     (void)center;
-    (void)observer;
     (void)name;
     (void)object;
     (void)userInfo;
-    dock_signal_event(DOCK_DIRTY_THEME);
+    dock_state_t *dock = (dock_state_t *)observer;
+    if (dock)
+        dock_signal_event(dock, DOCK_DIRTY_THEME);
 }
 
-/* ---- Dock HSUISurfaceWindow Backend Ops ----
- *
- * Chrome surfaces (pill, tooltip, menu, stack) use g_dock_chrome_ops:
- *   When blur is OFF (default), we set SLBackdropMaterialNone so SkyLight
- *   does not paint an unrounded rectangular backdrop behind our anti-aliased
- *   rounded HarmonyShellUI chrome (CARenderServerCore forces cr=0 at level>=20).
- *   When the user opts in to blur (blurRadiusPx > 0), we forward the real
- *   material + corner radius + blur radius so opt-in blur continues working.
- *
- * Icon overlay window uses g_dock_overlay_ops with NO backdrop material and
- * NO compositor shadow/rim.
- */
+/* ---- Dock HSUISurfaceWindow Backend Ops ---- */
 
-static CGSConnectionID dock_ops_cid(void) {
-    return (g_cid != 0) ? g_cid : SLSMainConnectionID();
+static CGSConnectionID dock_ops_cid(void *ctx) {
+    dock_state_t *dock = (dock_state_t *)ctx;
+    if (dock && dock->cid != 0)
+        return dock->cid;
+    return SLSMainConnectionID();
 }
 
 static bool dock_ops_create_window(void *ctx, int32_t xPx, int32_t yPx, int32_t wPx, int32_t hPx,
                                    int32_t level, bool opaque, uint32_t *outWid) {
-    (void)ctx;
-    CGSConnectionID cid = dock_ops_cid();
+    CGSConnectionID cid = dock_ops_cid(ctx);
     if (cid == 0 || !outWid || wPx <= 0 || hPx <= 0)
         return false;
     CGRect rect = CGRectMake(0.0, 0.0, (CGFloat)wPx, (CGFloat)hPx);
@@ -111,8 +100,7 @@ static bool dock_ops_create_window(void *ctx, int32_t xPx, int32_t yPx, int32_t 
 }
 
 static void dock_ops_release_window(void *ctx, uint32_t wid) {
-    (void)ctx;
-    CGSConnectionID cid = dock_ops_cid();
+    CGSConnectionID cid = dock_ops_cid(ctx);
     if (cid != 0 && wid != 0) {
         (void)SLSOrderWindow(cid, (CGSWindowID)wid, kCGSOrderOut, 0);
         (void)SLSReleaseWindow(cid, (CGSWindowID)wid);
@@ -121,8 +109,7 @@ static void dock_ops_release_window(void *ctx, uint32_t wid) {
 
 static bool dock_ops_set_window_shape(void *ctx, uint32_t wid, int32_t xPx, int32_t yPx,
                                       int32_t wPx, int32_t hPx) {
-    (void)ctx;
-    CGSConnectionID cid = dock_ops_cid();
+    CGSConnectionID cid = dock_ops_cid(ctx);
     if (cid == 0 || wid == 0 || wPx <= 0 || hPx <= 0)
         return false;
     CGRect rect = CGRectMake(0.0, 0.0, (CGFloat)wPx, (CGFloat)hPx);
@@ -135,16 +122,14 @@ static bool dock_ops_set_window_shape(void *ctx, uint32_t wid, int32_t xPx, int3
 }
 
 static bool dock_ops_set_window_level(void *ctx, uint32_t wid, int32_t level) {
-    (void)ctx;
-    CGSConnectionID cid = dock_ops_cid();
+    CGSConnectionID cid = dock_ops_cid(ctx);
     if (cid == 0 || wid == 0)
         return false;
     return SLSSetWindowLevel(cid, (CGSWindowID)wid, level) == kSLSErrorSuccess;
 }
 
 static bool dock_ops_order_window(void *ctx, uint32_t wid, bool visible) {
-    (void)ctx;
-    CGSConnectionID cid = dock_ops_cid();
+    CGSConnectionID cid = dock_ops_cid(ctx);
     if (cid == 0 || wid == 0)
         return false;
     return SLSOrderWindow(cid, (CGSWindowID)wid, visible ? kCGSOrderAbove : kCGSOrderOut, 0) ==
@@ -152,8 +137,7 @@ static bool dock_ops_order_window(void *ctx, uint32_t wid, bool visible) {
 }
 
 static bool dock_ops_set_window_surface(void *ctx, uint32_t wid, void *surfaceHandle) {
-    (void)ctx;
-    CGSConnectionID cid = dock_ops_cid();
+    CGSConnectionID cid = dock_ops_cid(ctx);
     if (cid == 0 || wid == 0 || !surfaceHandle)
         return false;
     return SLSSetWindowSurface(cid, (CGSWindowID)wid, (IOSurfaceRef)surfaceHandle) ==
@@ -161,24 +145,28 @@ static bool dock_ops_set_window_surface(void *ctx, uint32_t wid, void *surfaceHa
 }
 
 static bool dock_ops_flush_window(void *ctx, uint32_t wid, int32_t wPx, int32_t hPx) {
-    (void)ctx;
-    CGSConnectionID cid = dock_ops_cid();
+    CGSConnectionID cid = dock_ops_cid(ctx);
     if (cid == 0 || wid == 0 || wPx <= 0 || hPx <= 0)
         return false;
     CGRect flushRect = CGRectMake(0.0, 0.0, (CGFloat)wPx, (CGFloat)hPx);
+    dock_state_t *dock = (dock_state_t *)ctx;
+    if (dock && dock->pending_flush_partial && wid == (uint32_t)dock->wid &&
+        dock->pending_flush_rect.w > 0 && dock->pending_flush_rect.h > 0) {
+        dock_layout_rect_t r = dock_layout_rect_expand_clamp(dock->pending_flush_rect, 0, wPx, hPx);
+        if (r.w > 0 && r.h > 0) {
+            flushRect = CGRectMake((CGFloat)r.x, (CGFloat)r.y, (CGFloat)r.w, (CGFloat)r.h);
+        }
+    }
     return SLSFlushWindow(cid, (CGSWindowID)wid, NULL, flushRect) == kSLSErrorSuccess;
 }
 
 static bool dock_ops_chrome_set_backdrop(void *ctx, uint32_t wid, int32_t material,
                                          int32_t appearance, float blurRadiusPx,
                                          float cornerRadiusPx, float tintOpacity) {
-    (void)ctx;
-    CGSConnectionID cid = dock_ops_cid();
+    CGSConnectionID cid = dock_ops_cid(ctx);
     if (cid == 0 || wid == 0)
         return false;
     if (blurRadiusPx <= 0.0f) {
-        /* Blur OFF: clear the material but keep the published corner radius so
-         * SkyLight uses the cached rounded-rect shadow path, not alpha-shape. */
         return SLSWindowSetBackdropMaterial(cid, (CGSWindowID)wid, SLBackdropMaterialNone,
                                             appearance, 0.0f, cornerRadiusPx,
                                             0.0f) == kSLSErrorSuccess;
@@ -187,11 +175,9 @@ static bool dock_ops_chrome_set_backdrop(void *ctx, uint32_t wid, int32_t materi
                                         cornerRadiusPx, tintOpacity) == kSLSErrorSuccess;
 }
 
-/* Shadow parameters arrive in points from HarmonyShellUI; SkyLight scales them. */
 static bool dock_ops_chrome_set_shadow(void *ctx, uint32_t wid, double stdDevPt, double density,
                                        int32_t offsetXPt, int32_t offsetYPt, int32_t flags) {
-    (void)ctx;
-    CGSConnectionID cid = dock_ops_cid();
+    CGSConnectionID cid = dock_ops_cid(ctx);
     if (cid == 0 || wid == 0)
         return false;
     return SLSSetWindowShadowAndRimParameters(cid, (CGSWindowID)wid, (CGFloat)stdDevPt,
@@ -283,47 +269,10 @@ static size_t dock_ops_surface_alloc_size(void *ctx, void *surfaceHandle) {
     return surfaceHandle ? IOSurfaceGetAllocSize((IOSurfaceRef)surfaceHandle) : 0;
 }
 
-static const HSUISurfaceWindowOps g_dock_chrome_ops = {
-    .ctx = NULL,
-    .createWindow = dock_ops_create_window,
-    .releaseWindow = dock_ops_release_window,
-    .setWindowShape = dock_ops_set_window_shape,
-    .setWindowLevel = dock_ops_set_window_level,
-    .orderWindow = dock_ops_order_window,
-    .setWindowSurface = dock_ops_set_window_surface,
-    .flushWindow = dock_ops_flush_window,
-    .setBackdropMaterial = dock_ops_chrome_set_backdrop,
-    .setShadowAndRim = dock_ops_chrome_set_shadow,
-    .createSurface = dock_ops_create_surface,
-    .releaseSurface = dock_ops_release_surface,
-    .lockSurface = dock_ops_lock_surface,
-    .unlockSurface = dock_ops_unlock_surface,
-    .getSurfaceAllocSize = dock_ops_surface_alloc_size,
-    .beginBackBuffer = NULL,
-};
-
-static const HSUISurfaceWindowOps g_dock_overlay_ops = {
-    .ctx = NULL,
-    .createWindow = dock_ops_create_window,
-    .releaseWindow = dock_ops_release_window,
-    .setWindowShape = dock_ops_set_window_shape,
-    .setWindowLevel = dock_ops_set_window_level,
-    .orderWindow = dock_ops_order_window,
-    .setWindowSurface = dock_ops_set_window_surface,
-    .flushWindow = dock_ops_flush_window,
-    .setBackdropMaterial = NULL,
-    .setShadowAndRim = NULL,
-    .createSurface = dock_ops_create_surface,
-    .releaseSurface = dock_ops_release_surface,
-    .lockSurface = dock_ops_lock_surface,
-    .unlockSurface = dock_ops_unlock_surface,
-    .getSurfaceAllocSize = dock_ops_surface_alloc_size,
-    .beginBackBuffer = NULL,
-};
-
-HSUISurfaceWindow *dock_create_surface_window(uint32_t surface_kind, int32_t level, int x_px,
-                                              int y_px, int w_px, int h_px, double scale,
-                                              bool is_overlay, const HSUITheme *theme) {
+HSUISurfaceWindow *dock_create_surface_window(dock_state_t *dock, uint32_t surface_kind,
+                                              int32_t level, int x_px, int y_px, int w_px, int h_px,
+                                              double scale, bool is_overlay,
+                                              const HSUITheme *theme) {
     double sc = hm_clamp_scale(scale);
     if (w_px <= 0)
         w_px = 1;
@@ -341,28 +290,46 @@ HSUISurfaceWindow *dock_create_surface_window(uint32_t surface_kind, int32_t lev
     desc.opaque = false;
     desc.allowBackdropBlur = !is_overlay;
     desc.theme = theme;
-    return HSUISurfaceWindowCreateWithOps(&desc,
-                                          is_overlay ? &g_dock_overlay_ops : &g_dock_chrome_ops);
+
+    HSUISurfaceWindowOps ops = {
+        .ctx = dock,
+        .createWindow = dock_ops_create_window,
+        .releaseWindow = dock_ops_release_window,
+        .setWindowShape = dock_ops_set_window_shape,
+        .setWindowLevel = dock_ops_set_window_level,
+        .orderWindow = dock_ops_order_window,
+        .setWindowSurface = dock_ops_set_window_surface,
+        .flushWindow = dock_ops_flush_window,
+        .setBackdropMaterial = is_overlay ? NULL : dock_ops_chrome_set_backdrop,
+        .setShadowAndRim = is_overlay ? NULL : dock_ops_chrome_set_shadow,
+        .createSurface = dock_ops_create_surface,
+        .releaseSurface = dock_ops_release_surface,
+        .lockSurface = dock_ops_lock_surface,
+        .unlockSurface = dock_ops_unlock_surface,
+        .getSurfaceAllocSize = dock_ops_surface_alloc_size,
+        .beginBackBuffer = NULL,
+    };
+    return HSUISurfaceWindowCreateWithOps(&desc, &ops);
 }
 
 /* ---- Icon Caching (LaunchServices + CoreUI Harmony First-Party Icons) ---- */
 
-static dock_icon_entry_t *dock_load_icon_cache_locked(const char *app_path) {
-    if (!app_path || app_path[0] == '\0')
+static dock_icon_entry_t *dock_load_icon_cache_locked(dock_state_t *dock, const char *app_path) {
+    if (!dock || !app_path || app_path[0] == '\0')
         return NULL;
-    g_icon_clock++;
+    dock->icon_clock++;
     int empty_slot = -1;
     int lru_slot = 0;
     uint64_t lru_clock = UINT64_MAX;
     for (int i = 0; i < DOCK_ICON_CACHE_SZ; i++) {
-        if (g_icon_cache[i].used && strcmp(g_icon_cache[i].path, app_path) == 0) {
-            g_icon_cache[i].last_use = g_icon_clock;
-            return &g_icon_cache[i];
+        if (dock->icon_cache[i].used && strcmp(dock->icon_cache[i].path, app_path) == 0) {
+            dock->icon_cache[i].last_use = dock->icon_clock;
+            return &dock->icon_cache[i];
         }
-        if (!g_icon_cache[i].used && empty_slot < 0)
+        if (!dock->icon_cache[i].used && empty_slot < 0)
             empty_slot = i;
-        if (g_icon_cache[i].used && g_icon_cache[i].last_use < lru_clock) {
-            lru_clock = g_icon_cache[i].last_use;
+        if (dock->icon_cache[i].used && dock->icon_cache[i].last_use < lru_clock) {
+            lru_clock = dock->icon_cache[i].last_use;
             lru_slot = i;
         }
     }
@@ -380,7 +347,7 @@ static dock_icon_entry_t *dock_load_icon_cache_locked(const char *app_path) {
         return NULL;
 
     int slot = (empty_slot >= 0) ? empty_slot : lru_slot;
-    dock_icon_entry_t *e = &g_icon_cache[slot];
+    dock_icon_entry_t *e = &dock->icon_cache[slot];
     memset(e, 0, sizeof(*e));
 
     CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
@@ -415,14 +382,16 @@ static dock_icon_entry_t *dock_load_icon_cache_locked(const char *app_path) {
     e->used = 1;
     strncpy(e->path, app_path, sizeof(e->path) - 1);
     e->source_kind = (int)info.sourceKind;
-    e->last_use = g_icon_clock;
+    e->last_use = dock->icon_clock;
     return e;
 }
 
-dock_icon_entry_t *dock_load_icon_locked(const char *app_path) {
-    pthread_mutex_lock(&g_icon_cache_lock);
-    dock_icon_entry_t *e = dock_load_icon_cache_locked(app_path);
-    pthread_mutex_unlock(&g_icon_cache_lock);
+dock_icon_entry_t *dock_load_icon_locked(dock_state_t *dock, const char *app_path) {
+    if (!dock)
+        return NULL;
+    pthread_mutex_lock(&dock->icon_cache_lock);
+    dock_icon_entry_t *e = dock_load_icon_cache_locked(dock, app_path);
+    pthread_mutex_unlock(&dock->icon_cache_lock);
     return e;
 }
 
@@ -504,26 +473,33 @@ static dock_harmony_icon_entry_t *dock_load_harmony_icon_locked(const char *app_
 }
 
 dock_squircle_style_t dock_style_for_app(const char *name, const char *bundle_id,
-                                         dock_tile_kind_t kind, bool dark_mode) {
+                                         dock_tile_type_t type, bool dark_mode) {
     dock_squircle_style_t st;
-    if (kind == DOCK_TILE_STACK_APPS) {
-        st = (dock_squircle_style_t){72, 166, 255, 14, 102, 232, 255, 255, 255, "square.grid.2x2",
-                                     0};
+    const char *n = name ? name : "";
+    const char *b = bundle_id ? bundle_id : "";
+
+    if (type == DOCK_TILE_TRASH) {
+        st = (dock_squircle_style_t){176, 184, 198, 112, 120, 134, 255, 255, 255, "trash.fill", 0};
         return st;
     }
-    if (kind == DOCK_TILE_STACK_DOWNLOADS) {
-        st = (dock_squircle_style_t){
-            66, 206, 238, 12, 128, 214, 255, 255, 255, "arrow.down.circle.fill", 0};
+    if (type == DOCK_TILE_FOLDER) {
+        if (strcasestr(n, "Downloads")) {
+            st = (dock_squircle_style_t){
+                66, 206, 238, 12, 128, 214, 255, 255, 255, "arrow.down.circle.fill", 0};
+            return st;
+        }
+        if (strcasestr(n, "Applications")) {
+            st = (dock_squircle_style_t){
+                72, 166, 255, 14, 102, 232, 255, 255, 255, "square.grid.2x2", 0};
+            return st;
+        }
+        st = (dock_squircle_style_t){72, 166, 255, 24, 114, 220, 255, 255, 255, "folder.fill", 0};
         return st;
     }
-    if (kind == DOCK_TILE_MINIMIZED && (!bundle_id || !bundle_id[0]) &&
-        (!name || !name[0] || strcmp(name, "Window") == 0)) {
+    if (type == DOCK_TILE_MINIMIZED && (!b[0]) && (!n[0] || strcmp(n, "Window") == 0)) {
         st = (dock_squircle_style_t){126, 138, 158, 72, 82, 100, 255, 255, 255, "display", 0};
         return st;
     }
-
-    const char *n = name ? name : "";
-    const char *b = bundle_id ? bundle_id : "";
 
     if (strcasestr(n, "Atlas") || strcasestr(n, "Filer") || strcasestr(b, "finder")) {
         st = (dock_squircle_style_t){28, 152, 142, 15, 118, 110, 255, 255, 255, "folder.fill", 0};
@@ -535,10 +511,6 @@ dock_squircle_style_t dock_style_for_app(const char *name, const char *bundle_id
     }
     if (strcasestr(n, "Settings") || strcasestr(n, "Preferences") || strcasestr(b, "preferences")) {
         st = (dock_squircle_style_t){214, 220, 228, 142, 150, 164, 40, 46, 56, "gearshape.fill", 0};
-        return st;
-    }
-    if (strcasestr(n, "Trash")) {
-        st = (dock_squircle_style_t){176, 184, 198, 112, 120, 134, 255, 255, 255, "trash.fill", 0};
         return st;
     }
     if (strcasestr(n, "Status") || strcasestr(n, "Monitor")) {
@@ -559,63 +531,60 @@ dock_squircle_style_t dock_style_for_app(const char *name, const char *bundle_id
     return st;
 }
 
-void dock_draw_app_icon_canvas(HSUICanvas *canvas, const HSUITheme *theme, const char *name,
-                               const char *bundle_id, const char *app_path, dock_tile_kind_t kind,
-                               HSUIRectPt dst_pt, bool pressed) {
+void dock_draw_app_icon_canvas(dock_state_t *dock, HSUICanvas *canvas, const HSUITheme *theme,
+                               const char *name, const char *bundle_id, const char *app_path,
+                               dock_tile_type_t type, HSUIRectPt dst_pt, bool pressed) {
     if (!canvas || !theme)
         return;
     bool is_classic = (theme->family == CUIHarmonyThemeFamilyClassic);
 
-    if (kind == DOCK_TILE_STACK_APPS || kind == DOCK_TILE_STACK_DOWNLOADS) {
-        dock_squircle_style_t st = dock_style_for_app(name, bundle_id, kind, theme->dark);
+    if (type == DOCK_TILE_FOLDER || type == DOCK_TILE_TRASH) {
+        dock_squircle_style_t st = dock_style_for_app(name, bundle_id, type, theme->dark);
         dock_surface_draw_squircle_icon(canvas, theme, dst_pt, pressed, &st);
         return;
     }
 
-    /* 1. EdenOS CoreUI Harmony first-party app icon (Modern vs Classic) — NO grey tile backdrop */
     const char *hid = dock_harmony_icon_id(name, bundle_id);
-    if (hid != NULL) {
-        pthread_mutex_lock(&g_icon_cache_lock);
+    if (hid != NULL && dock != NULL) {
+        pthread_mutex_lock(&dock->icon_cache_lock);
         dock_harmony_icon_entry_t *hic =
             dock_load_harmony_icon_locked(hid, (uint32_t)theme->family);
         if (hic && hic->pixels) {
             dock_surface_draw_icon_pixels(canvas, dst_pt, hic->pixels, hic->dim, hic->dim, pressed,
                                           is_classic);
-            pthread_mutex_unlock(&g_icon_cache_lock);
+            pthread_mutex_unlock(&dock->icon_cache_lock);
             return;
         }
-        pthread_mutex_unlock(&g_icon_cache_lock);
+        pthread_mutex_unlock(&dock->icon_cache_lock);
     }
 
-    /* 2. Real high-res bundle icon (Assets.car / .icns) — NO grey tile backdrop */
-    if (app_path && app_path[0]) {
-        pthread_mutex_lock(&g_icon_cache_lock);
-        dock_icon_entry_t *ic = dock_load_icon_cache_locked(app_path);
+    if (app_path && app_path[0] && dock != NULL) {
+        pthread_mutex_lock(&dock->icon_cache_lock);
+        dock_icon_entry_t *ic = dock_load_icon_cache_locked(dock, app_path);
         if (ic != NULL && ic->source_kind >= 1 && ic->source_kind <= 3) {
             dock_surface_draw_icon_pixels(canvas, dst_pt, ic->pixels, DOCK_ICON_TEX_DIM,
                                           DOCK_ICON_TEX_DIM, pressed, is_classic);
-            pthread_mutex_unlock(&g_icon_cache_lock);
+            pthread_mutex_unlock(&dock->icon_cache_lock);
             return;
         }
-        pthread_mutex_unlock(&g_icon_cache_lock);
+        pthread_mutex_unlock(&dock->icon_cache_lock);
     }
 
-    /* 3. Squircle + CoreUI vector symbol for generic apps */
-    dock_squircle_style_t st = dock_style_for_app(name, bundle_id, kind, theme->dark);
+    dock_squircle_style_t st = dock_style_for_app(name, bundle_id, type, theme->dark);
     dock_surface_draw_squircle_icon(canvas, theme, dst_pt, pressed, &st);
 }
 
-void dock_draw_tile_icon_canvas(HSUICanvas *canvas, const HSUITheme *theme, const dock_tile_t *t,
-                                HSUIRectPt dst_pt, bool pressed) {
+void dock_draw_tile_icon_canvas(dock_state_t *dock, HSUICanvas *canvas, const HSUITheme *theme,
+                                const dock_tile_t *t, HSUIRectPt dst_pt, bool pressed) {
     if (!t)
         return;
     const char *icon_name =
-        (t->kind == DOCK_TILE_MINIMIZED && t->app_name[0]) ? t->app_name : t->name;
-    dock_draw_app_icon_canvas(canvas, theme, icon_name, t->bundle_id, t->app_path, t->kind, dst_pt,
-                              pressed);
+        (t->type == DOCK_TILE_MINIMIZED && t->app_name[0]) ? t->app_name : t->name;
+    dock_draw_app_icon_canvas(dock, canvas, theme, icon_name, t->bundle_id, t->app_path, t->type,
+                              dst_pt, pressed);
 }
 
-/* ---- Main Dock Rendering (HarmonyShellUI Pill Surface + Icon Overlay) ---- */
+/* ---- Main Dock Rendering (Pill Chrome + Dirty-Rect Icon Overlay) ---- */
 
 typedef struct dock_pill_draw_ctx {
     const HSUITheme *theme;
@@ -629,6 +598,7 @@ static void dock_pill_draw_cb(HSUICanvas *canvas, void *userCtx) {
 }
 
 typedef struct dock_overlay_draw_ctx {
+    dock_state_t *dock;
     const HSUITheme *theme;
     const dock_tile_t *tiles;
     int tile_count;
@@ -640,10 +610,43 @@ typedef struct dock_overlay_draw_ctx {
     int hover_idx;
     int press_idx;
     int bounce_active;
-    int bounce_offset_y;
+    double bounce_offset_pt;
     const char *bounce_name;
     const char *bounce_path;
 } dock_overlay_draw_ctx_t;
+
+static bool dock_tile_matches_bounce(const dock_tile_t *t, int bounce_active,
+                                     const char *bounce_name, const char *bounce_path) {
+    if (!bounce_active || !t)
+        return false;
+    if (bounce_path && bounce_path[0] && strcmp(t->app_path, bounce_path) == 0)
+        return true;
+    if (bounce_name && bounce_name[0] && strcasecmp(t->name, bounce_name) == 0)
+        return true;
+    return false;
+}
+
+static uint64_t dock_tile_visual_hash(const dock_tile_t *t, int hovered, int pressed,
+                                      double bounce_pt, uint32_t theme_gen) {
+    uint64_t h = 1469598103934665603ULL;
+    h = dock_fnv1a_u64(h, (uint64_t)theme_gen);
+    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)t->type);
+    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)t->section);
+    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)t->local_x);
+    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)t->local_y);
+    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)t->draw_size);
+    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)t->is_running);
+    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)t->is_minimized);
+    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)t->icon_src);
+    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)hovered);
+    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)pressed);
+    h = dock_fnv1a_u64(h, (uint64_t)(int64_t)llround(bounce_pt * 10.0));
+    for (const char *p = t->name; *p; p++)
+        h = dock_fnv1a_u64(h, (unsigned char)*p);
+    for (const char *p = t->badge; *p; p++)
+        h = dock_fnv1a_u64(h, (unsigned char)*p);
+    return h;
+}
 
 static void dock_overlay_draw_cb(HSUICanvas *canvas, void *userCtx) {
     const dock_overlay_draw_ctx_t *ctx = (const dock_overlay_draw_ctx_t *)userCtx;
@@ -656,14 +659,14 @@ static void dock_overlay_draw_cb(HSUICanvas *canvas, void *userCtx) {
     double pill_y_pt = hm_px_to_pt((double)ctx->pill_y, sc);
     double pill_h_pt = hm_px_to_pt((double)ctx->pill_h, sc);
     double baseline_y_pt = pill_y_pt + pill_h_pt - (is_classic ? 9.0 : 11.0);
-    double min_ty_pt = 28.0;
+    double min_ty_pt = DOCK_LAYOUT_MIN_TILE_TOP_PT;
     double sep_y_pt = pill_y_pt + (is_classic ? 9.0 : 10.0);
     double sep_h_pt = pill_h_pt - 24.0;
 
     int prev_group = -1;
     for (int i = 0; i < ctx->tile_count; i++) {
         const dock_tile_t *t = &ctx->tiles[i];
-        int grp = (t->kind == DOCK_TILE_PINNED) ? 0 : (t->kind == DOCK_TILE_TRANSIENT) ? 1 : 2;
+        int grp = (int)t->section;
         double sz_pt = hm_px_to_pt((double)t->draw_size, sc);
         double cx_pt = hm_px_to_pt((double)t->local_x, sc);
         double tx_pt = cx_pt - sz_pt * 0.5;
@@ -676,12 +679,10 @@ static void dock_overlay_draw_cb(HSUICanvas *canvas, void *userCtx) {
 
         bool hovered = (i == ctx->hover_idx);
         bool pressed = (i == ctx->press_idx);
-        double bounce_pt = 0.0;
-        if (ctx->bounce_active &&
-            ((ctx->bounce_path[0] && strcmp(t->app_path, ctx->bounce_path) == 0) ||
-             (ctx->bounce_name[0] && strcasecmp(t->name, ctx->bounce_name) == 0))) {
-            bounce_pt = (double)ctx->bounce_offset_y;
-        }
+        double bounce_pt =
+            dock_tile_matches_bounce(t, ctx->bounce_active, ctx->bounce_name, ctx->bounce_path)
+                ? ctx->bounce_offset_pt
+                : 0.0;
 
         double hover_lift_pt = hovered ? -2.0 : 0.0;
         double press_shift_pt = pressed ? 2.0 : 0.0;
@@ -690,9 +691,9 @@ static void dock_overlay_draw_cb(HSUICanvas *canvas, void *userCtx) {
             ty_pt = min_ty_pt;
 
         HSUIRectPt icon_rect = {tx_pt, ty_pt, sz_pt, sz_pt};
-        dock_draw_tile_icon_canvas(canvas, theme, t, icon_rect, pressed);
+        dock_draw_tile_icon_canvas(ctx->dock, canvas, theme, t, icon_rect, pressed);
 
-        if (dock_layout_tile_shows_running_dot(t->kind, t->is_running)) {
+        if (dock_layout_tile_shows_running_dot(t->type, t->is_running)) {
             double dot_y_pt = pill_y_pt + pill_h_pt - (is_classic ? 4.5 : 5.5);
             dock_surface_draw_running_dot(canvas, theme, cx_pt, dot_y_pt);
         }
@@ -703,7 +704,10 @@ static void dock_overlay_draw_cb(HSUICanvas *canvas, void *userCtx) {
     }
 }
 
-void dock_render(void) {
+void dock_render(dock_state_t *dock) {
+    if (!dock)
+        return;
+
     int order_out_ctx = 0;
     HSUISurfaceWindow *ctx_win_out = NULL;
     dock_tile_t tiles_snap[DOCK_MAX_TILES];
@@ -712,172 +716,225 @@ void dock_render(void) {
     dock_layout_rect_t pill_local_snap;
     int tile_count = 0;
     double sc = 1.0;
-    int dock_x = 0, dock_y = 0;
-    int pill_h = 0, pill_y = 0, sep_gap = 0, tile_gap = 0;
     int hover_active = 0, hover_idx = -1, press_idx = -1, ctx_open = 0, stack_open = 0;
-    int bounce_active = 0, bounce_offset_y = 0;
+    int bounce_active = 0;
+    double bounce_offset_pt = 0.0;
     char bounce_name[64];
     char bounce_path[256];
     HSUITheme theme_snap;
     uint32_t theme_gen = 0;
     HSUISurfaceWindow *pill_win = NULL;
     HSUISurfaceWindow *icon_win = NULL;
+    uint64_t icon_hash = 0;
+    bool anim_settled = false;
 
-    pthread_mutex_lock(&g_lock);
-    if (g_ctx_needs_order_out) {
+    pthread_mutex_lock(&dock->lock);
+    if (dock->ctx_needs_order_out) {
         order_out_ctx = 1;
-        ctx_win_out = g_ctx_win;
-        g_ctx_needs_order_out = 0;
+        ctx_win_out = dock->ctx_win;
+        dock->ctx_needs_order_out = 0;
     }
-    if (!g_icon_win) {
-        pthread_mutex_unlock(&g_lock);
+    if (!dock->icon_win) {
+        pthread_mutex_unlock(&dock->lock);
         if (order_out_ctx && ctx_win_out)
             (void)HSUISurfaceWindowHide(ctx_win_out);
         return;
     }
-    dock_compute_layout_locked();
-    g_last_rendered_layout_hash = dock_layout_hash_locked();
-    dock_write_ready_file_locked();
-    dock_emit_layout_log_locked();
 
-    sc = hm_clamp_scale(g_backing_scale);
-    metrics_snap = g_layout_metrics;
-    pill_local_snap = g_pill_local_rect;
-    dock_x = g_dock_x;
-    dock_y = g_dock_y;
-    pill_h = g_pill_h_px;
-    pill_y = g_pill_y_local;
-    sep_gap = g_sep_gap_px;
-    tile_gap = g_tile_gap_px;
-    theme_snap = g_theme;
-    theme_gen = g_theme_gen;
-    hover_active = g_hover_active;
-    hover_idx = g_hover_idx;
-    press_idx = g_press_idx;
-    ctx_open = g_ctx_open;
-    stack_open = g_stack_open;
-    bounce_active = g_bounce_active;
-    bounce_offset_y = g_bounce_offset_y;
-    memcpy(bounce_name, g_bounce_name, sizeof(bounce_name));
-    memcpy(bounce_path, g_bounce_path, sizeof(bounce_path));
-    tile_count = g_tile_count;
+    dock_compute_layout_locked(dock);
+    icon_hash = dock_layout_hash_locked(dock);
+    dock_emit_layout_log_locked(dock);
+    anim_settled = !dock_anim_is_active(&dock->anim);
+
+    sc = hm_clamp_scale(dock->backing_scale);
+    metrics_snap = dock->metrics;
+    pill_local_snap = dock->pill_local;
+    theme_snap = dock->theme;
+    theme_gen = dock->theme_gen;
+    hover_active = dock->hover_active;
+    hover_idx = dock->hover_idx;
+    press_idx = dock->press_idx;
+    ctx_open = dock->ctx_open;
+    stack_open = dock->stack_open;
+    bounce_active = dock->anim.bounce_active;
+    bounce_offset_pt = dock->anim.bounce_offset_pt;
+    memcpy(bounce_name, dock->anim.bounce_name, sizeof(bounce_name));
+    memcpy(bounce_path, dock->anim.bounce_path, sizeof(bounce_path));
+    tile_count = dock->tile_count;
     if (tile_count > DOCK_MAX_TILES)
         tile_count = DOCK_MAX_TILES;
     if (tile_count > 0) {
-        memcpy(tiles_snap, g_tiles, (size_t)tile_count * sizeof(dock_tile_t));
+        memcpy(tiles_snap, dock->tiles, (size_t)tile_count * sizeof(dock_tile_t));
         for (int i = 0; i < tile_count; i++) {
-            ltiles_snap[i].group = (tiles_snap[i].kind == DOCK_TILE_PINNED)      ? 0
-                                   : (tiles_snap[i].kind == DOCK_TILE_TRANSIENT) ? 1
-                                                                                 : 2;
+            ltiles_snap[i].group = (int)tiles_snap[i].section;
+            ltiles_snap[i].base_axis = (metrics_snap.orientation == DOCK_ORIENT_BOTTOM)
+                                           ? tiles_snap[i].base_x
+                                           : tiles_snap[i].base_y;
+            ltiles_snap[i].local_axis = (metrics_snap.orientation == DOCK_ORIENT_BOTTOM)
+                                            ? tiles_snap[i].local_x
+                                            : tiles_snap[i].local_y;
             ltiles_snap[i].base_x = tiles_snap[i].base_x;
             ltiles_snap[i].local_x = tiles_snap[i].local_x;
+            ltiles_snap[i].base_y = tiles_snap[i].base_y;
+            ltiles_snap[i].local_y = tiles_snap[i].local_y;
             ltiles_snap[i].draw_size = tiles_snap[i].draw_size;
             ltiles_snap[i].scale = tiles_snap[i].scale;
         }
     }
-    pill_win = g_pill_win;
-    icon_win = g_icon_win;
-    pthread_mutex_unlock(&g_lock);
+    pill_win = dock->pill_win;
+    icon_win = dock->icon_win;
+    pthread_mutex_unlock(&dock->lock);
 
-    dock_sync_window_bounds();
+    /* Write /tmp/dock.ready outside dock->lock, and skip intermediate high-rate
+     * hover animation frames so disk I/O never stalls the 60 Hz frame budget. */
+    if (anim_settled || !hover_active)
+        dock_write_ready_file_snapshot(dock);
+
+    dock_sync_window_bounds(dock);
 
     if (order_out_ctx && ctx_win_out)
         (void)HSUISurfaceWindowHide(ctx_win_out);
     if (!theme_snap.valid)
         dock_surface_fallback_theme(&theme_snap, 0, CUIHarmonyThemeFamilyModern, 0);
 
-    bool is_classic = (theme_snap.family == CUIHarmonyThemeFamilyClassic);
     int pill_x = pill_local_snap.x;
+    int pill_y = pill_local_snap.y;
     int pill_w = pill_local_snap.w;
-    if (pill_local_snap.h > 0)
-        pill_h = pill_local_snap.h;
+    int pill_h = (pill_local_snap.h > 0) ? pill_local_snap.h : metrics_snap.pill_h_px;
 
-    /* 1. Update HarmonyShellUI Dock pill surface (level HM_WIN_LEVEL_DOCK),
-     * strictly sized from real tile content. */
+    /* 1. Update Dock pill chrome window.
+     * Issue #101 fix: verify actual backing surface size and re-apply theme
+     * (backdrop corner radius + rounded-rect shadow) AFTER every pill resize
+     * commits, so adding/removing apps never leaves square corners or stale shadows. */
     if (pill_win != NULL && pill_w > 0 && pill_h > 0) {
-        int abs_px = dock_x + pill_x;
-        int abs_py = dock_y + pill_y;
-        bool frame_changed = (abs_px != g_pill_x || abs_py != g_pill_y || pill_w != g_pill_w ||
-                              pill_h != g_pill_h || fabs(sc - g_pill_scale_applied) > 0.01);
+        int abs_px = metrics_snap.dock_x + pill_x;
+        int abs_py = metrics_snap.dock_y + pill_y;
+        int cur_surf_w = HSUISurfaceWindowGetWidthPx(pill_win);
+        int cur_surf_h = HSUISurfaceWindowGetHeightPx(pill_win);
         bool size_changed =
-            (pill_w != g_pill_w || pill_h != g_pill_h || fabs(sc - g_pill_scale_applied) > 0.01);
-        bool theme_changed = (g_pill_theme_gen != theme_gen);
+            (pill_w != dock->pill_w || pill_h != dock->pill_h || pill_w != cur_surf_w ||
+             pill_h != cur_surf_h || fabs(sc - dock->pill_scale_applied) > 0.01);
+        bool frame_changed = (abs_px != dock->pill_x || abs_py != dock->pill_y || size_changed);
+        bool theme_changed = (dock->pill_theme_gen != theme_gen);
 
         if (frame_changed) {
             if (HSUISurfaceWindowSetFrame(
                     pill_win, hm_px_to_pt((double)abs_px, sc), hm_px_to_pt((double)abs_py, sc),
                     hm_px_to_pt((double)pill_w, sc), hm_px_to_pt((double)pill_h, sc), sc)) {
-                g_pill_x = abs_px;
-                g_pill_y = abs_py;
-                g_pill_w = pill_w;
-                g_pill_h = pill_h;
-                g_pill_scale_applied = sc;
+                dock->pill_x = abs_px;
+                dock->pill_y = abs_py;
+                dock->pill_w = pill_w;
+                dock->pill_h = pill_h;
+                dock->pill_scale_applied = sc;
             }
-        }
-        if (theme_changed) {
-            (void)HSUISurfaceWindowApplyTheme(pill_win, &theme_snap);
-            g_pill_theme_gen = theme_gen;
         }
         if (size_changed || theme_changed || !HSUISurfaceWindowIsVisible(pill_win)) {
             dock_pill_draw_ctx_t pctx = {.theme = &theme_snap};
-            (void)HSUISurfaceWindowDraw(pill_win, dock_pill_draw_cb, &pctx);
+            if (HSUISurfaceWindowDraw(pill_win, dock_pill_draw_cb, &pctx)) {
+                /* Re-publish corner radius & rounded shadow after resize/theme commit (#101). */
+                (void)HSUISurfaceWindowApplyTheme(pill_win, &theme_snap);
+                dock->pill_theme_gen = theme_gen;
+            }
             if (!HSUISurfaceWindowIsVisible(pill_win))
                 (void)HSUISurfaceWindowShow(pill_win);
         }
     }
 
-    /* 2. Draw Dock icon overlay via HarmonyShellUI HSUISurfaceWindow + HSUICanvas
-     * and restrict its input rect so empty space above/beside the pill never takes clicks. */
-    dock_overlay_draw_ctx_t octx = {
-        .theme = &theme_snap,
-        .tiles = tiles_snap,
-        .tile_count = tile_count,
-        .scale = sc,
-        .pill_y = pill_y,
-        .pill_h = pill_h,
-        .sep_gap = sep_gap,
-        .tile_gap = tile_gap,
-        .hover_idx = hover_idx,
-        .press_idx = press_idx,
-        .bounce_active = bounce_active,
-        .bounce_offset_y = bounce_offset_y,
-        .bounce_name = bounce_name,
-        .bounce_path = bounce_path,
-    };
-    (void)HSUISurfaceWindowDraw(icon_win, dock_overlay_draw_cb, &octx);
-    if (!HSUISurfaceWindowIsVisible(icon_win))
-        (void)HSUISurfaceWindowShow(icon_win);
+    /* 2. Draw Dock icon overlay ONLY when visual state changed, and flush ONLY
+     * the changed tile dirty rect to SkyLightServer. */
+    bool icon_visible = HSUISurfaceWindowIsVisible(icon_win);
+    bool icon_changed = (!icon_visible || icon_hash != dock->last_icon_hash ||
+                         tile_count != dock->last_icon_tile_count);
 
+    if (icon_changed) {
+        uint64_t new_hashes[DOCK_MAX_TILES];
+        dock_layout_rect_t new_rects[DOCK_MAX_TILES];
+        dock_layout_rect_t dirty = {0, 0, 0, 0};
+        bool can_partial = icon_visible && (dock->last_icon_hash != 0) &&
+                           (tile_count == dock->last_icon_tile_count);
+
+        for (int i = 0; i < tile_count; i++) {
+            double bpt =
+                dock_tile_matches_bounce(&tiles_snap[i], bounce_active, bounce_name, bounce_path)
+                    ? bounce_offset_pt
+                    : 0.0;
+            new_hashes[i] = dock_tile_visual_hash(&tiles_snap[i], i == hover_idx, i == press_idx,
+                                                  bpt, theme_gen);
+            new_rects[i] =
+                dock_layout_tile_visual_rect(&metrics_snap, &ltiles_snap[i], i == hover_idx,
+                                             i == press_idx, bpt, tiles_snap[i].badge[0] != '\0');
+            if (can_partial && new_hashes[i] != dock->last_tile_hashes[i]) {
+                dirty = dock_layout_rect_union(dirty, dock->last_tile_rects[i]);
+                dirty = dock_layout_rect_union(dirty, new_rects[i]);
+            }
+        }
+
+        if (can_partial && dirty.w > 0 && dirty.h > 0) {
+            /* Expand slightly for separator/AA edges adjacent to changed tiles. */
+            dock->pending_flush_rect = dock_layout_rect_expand_clamp(
+                dirty, hm_pt_to_px(12.0, sc), metrics_snap.dock_w, metrics_snap.dock_h);
+            dock->pending_flush_partial = 1;
+        } else {
+            dock->pending_flush_rect = (dock_layout_rect_t){0, 0, 0, 0};
+            dock->pending_flush_partial = 0;
+        }
+
+        dock_overlay_draw_ctx_t octx = {
+            .dock = dock,
+            .theme = &theme_snap,
+            .tiles = tiles_snap,
+            .tile_count = tile_count,
+            .scale = sc,
+            .pill_y = metrics_snap.pill_y_local,
+            .pill_h = metrics_snap.pill_h_px,
+            .sep_gap = metrics_snap.sep_gap_px,
+            .tile_gap = metrics_snap.tile_gap_px,
+            .hover_idx = hover_idx,
+            .press_idx = press_idx,
+            .bounce_active = bounce_active,
+            .bounce_offset_pt = bounce_offset_pt,
+            .bounce_name = bounce_name,
+            .bounce_path = bounce_path,
+        };
+        (void)HSUISurfaceWindowDraw(icon_win, dock_overlay_draw_cb, &octx);
+        dock->pending_flush_partial = 0;
+
+        if (!icon_visible)
+            (void)HSUISurfaceWindowShow(icon_win);
+
+        dock->last_icon_hash = icon_hash;
+        dock->last_icon_tile_count = tile_count;
+        if (tile_count > 0) {
+            memcpy(dock->last_tile_hashes, new_hashes, (size_t)tile_count * sizeof(uint64_t));
+            memcpy(dock->last_tile_rects, new_rects,
+                   (size_t)tile_count * sizeof(dock_layout_rect_t));
+        }
+    }
+
+    /* 3. Update icon overlay input rect only when it changes. */
     dock_layout_rect_t input_rect;
     dock_layout_compute_input_rect(&metrics_snap, ltiles_snap, tile_count, &pill_local_snap,
                                    hover_active, &input_rect);
     uint32_t icon_wid = HSUISurfaceWindowGetWindowID(icon_win);
-    if (g_cid != 0 && icon_wid != 0 && input_rect.w > 0 && input_rect.h > 0) {
-        if (input_rect.x != g_icon_input_rect_applied.x ||
-            input_rect.y != g_icon_input_rect_applied.y ||
-            input_rect.w != g_icon_input_rect_applied.w ||
-            input_rect.h != g_icon_input_rect_applied.h) {
+    if (dock->cid != 0 && icon_wid != 0 && input_rect.w > 0 && input_rect.h > 0) {
+        if (input_rect.x != dock->icon_input_rect_applied.x ||
+            input_rect.y != dock->icon_input_rect_applied.y ||
+            input_rect.w != dock->icon_input_rect_applied.w ||
+            input_rect.h != dock->icon_input_rect_applied.h) {
             CGRect ir = CGRectMake((CGFloat)input_rect.x, (CGFloat)input_rect.y,
                                    (CGFloat)input_rect.w, (CGFloat)input_rect.h);
-            if (SLSSetWindowInputRect(g_cid, (CGSWindowID)icon_wid, ir) == kSLSErrorSuccess) {
-                g_icon_input_rect_applied = input_rect;
+            if (SLSSetWindowInputRect(dock->cid, (CGSWindowID)icon_wid, ir) == kSLSErrorSuccess) {
+                dock->icon_input_rect_applied = input_rect;
             }
         }
     }
 
-    /* 3. Update floating tooltip for hovered tile. */
-    int tip_show = 0;
-    const char *tip_text = NULL;
-    int tip_anchor_x = 0;
-    int tip_tile_top = pill_y;
-    if (hover_idx >= 0 && hover_idx < tile_count && tiles_snap[hover_idx].name[0] != '\0' &&
-        !ctx_open && !stack_open) {
+    /* 4. Update floating hover tooltip tracking the magnified tile smoothly. */
+    if (hover_active && hover_idx >= 0 && hover_idx < tile_count && !ctx_open && !stack_open) {
         const dock_tile_t *ht = &tiles_snap[hover_idx];
-        int ty = dock_layout_tile_top_local_px(&metrics_snap, ht->draw_size, 1);
-        tip_show = 1;
-        tip_text = ht->name;
-        tip_anchor_x = ht->local_x;
-        tip_tile_top = ty;
+        int top_y = dock_layout_tile_top_local_px(&metrics_snap, ht->draw_size, 1);
+        dock_update_tooltip(dock, 1, ht->name, ht->local_x, top_y);
+    } else {
+        dock_update_tooltip(dock, 0, NULL, 0, 0);
     }
-    dock_update_tooltip(tip_show, tip_text, tip_anchor_x, tip_tile_top);
 }
