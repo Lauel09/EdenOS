@@ -81,14 +81,12 @@ static void dock_shelf_layout_metrics(const HSUITheme *theme, dock_orientation_t
         return;
     }
 
-    out->pill_extra_cross_pt =
-        (theme && theme->valid) ? theme->metrics.dockPillExtraCross : -12.0;
+    out->pill_extra_cross_pt = (theme && theme->valid) ? theme->metrics.dockPillExtraCross : -12.0;
     out->edge_margin_pt = (theme && theme->valid) ? theme->metrics.dockEdgeMargin : 0.0;
     out->outer_pad_pt = (theme && theme->valid) ? theme->metrics.dockOuterPad : 0.0;
-    out->baseline_inset_pt =
-        (theme && theme->valid && theme->metrics.dockBaselineInset > 0.0)
-            ? theme->metrics.dockBaselineInset
-            : 22.0;
+    out->baseline_inset_pt = (theme && theme->valid && theme->metrics.dockBaselineInset > 0.0)
+                                 ? theme->metrics.dockBaselineInset
+                                 : 22.0;
     out->render_baseline_inset_pt = out->baseline_inset_pt;
     out->sep_cross_inset_pt = 4.0;
     out->indicator_edge_inset_pt = 2.5;
@@ -248,9 +246,10 @@ static void dock_shelf_draw_background(HSUICanvas *canvas, const HSUITheme *them
     double lip_px = fmax(1.0, MAV_SHELF_LIP_PT * sc);
     double lip_top_y = fmax(1.0, (double)rh - front_face_px - lip_px);
     double front_top_y = fmax(lip_top_y + 1.0, (double)rh - front_face_px);
-    double top_inset_px = mav_shelf_top_inset_pt(bounds_pt.width,
-                                                 fmax(1.0, bounds_pt.height - MAV_SHELF_LIP_TOTAL_PT)) *
-                          sc;
+    double top_inset_px =
+        mav_shelf_top_inset_pt(bounds_pt.width,
+                               fmax(1.0, bounds_pt.height - MAV_SHELF_LIP_TOTAL_PT)) *
+        sc;
     bool dark = theme->dark;
 
     /* Sloped frosted glass palette (Light = Mavericks cool glass; Dark = darker slate glass).
@@ -285,22 +284,19 @@ static void dock_shelf_draw_background(HSUICanvas *canvas, const HSUITheme *them
             uint8_t r = mav_lerp_u8(face_r + 6, face_r - 8, ft);
             uint8_t g = mav_lerp_u8(face_g + 6, face_g - 8, ft);
             uint8_t b = mav_lerp_u8(face_b + 6, face_b - 8, ft);
-            for (int32_t x = 0; x < rw; x++) {
-                HSUICanvasPutPixelStraightPx(canvas, x0 + x, y0 + y,
-                                             HSUIColorFromRGBA8(r, g, b, face_a));
-            }
+            HSUICanvasFillRectPx(canvas, x0, y0 + y, rw, 1, HSUIColorFromRGBA8(r, g, b, face_a));
             continue;
         }
         if (fy >= lip_top_y) {
             /* Crisp bright front specular lip. */
-            for (int32_t x = 0; x < rw; x++) {
-                HSUICanvasPutPixelStraightPx(canvas, x0 + x, y0 + y,
-                                             HSUIColorFromRGBA8(lip_r, lip_g, lip_b, lip_a));
-            }
+            HSUICanvasFillRectPx(canvas, x0, y0 + y, rw, 1,
+                                 HSUIColorFromRGBA8(lip_r, lip_g, lip_b, lip_a));
             continue;
         }
 
-        /* Sloped glass top surface: perspective trapezoid narrower at the back. */
+        /* Sloped glass top surface: perspective trapezoid narrower at the back.
+         * Use a single scanline fill for the interior span and per-pixel AA only
+         * on the 2-4 sloped edge pixels so 60 Hz magnification stays smooth. */
         double t = mav_clamp01(fy / fmax(1.0, lip_top_y));
         double cur_inset = top_inset_px * (1.0 - t);
         double left_x = cur_inset;
@@ -311,6 +307,7 @@ static void dock_shelf_draw_background(HSUICanvas *canvas, const HSUITheme *them
         uint8_t gb = mav_lerp_u8(top_b, bot_b, t);
         double ga = top_a + (bot_a - top_a) * t;
         bool on_back_edge = (fy <= bw_px);
+        double edge_band = bw_px * 1.35;
 
         int32_t xmin = (int32_t)floor(left_x - 2.0);
         int32_t xmax = (int32_t)ceil(right_x + 2.0);
@@ -319,29 +316,53 @@ static void dock_shelf_draw_background(HSUICanvas *canvas, const HSUITheme *them
         if (xmax > rw)
             xmax = rw;
 
-        for (int32_t x = xmin; x < xmax; x++) {
-            double fx = (double)x + 0.5;
-            double d_left = fx - left_x;
-            double d_right = right_x - fx;
-            double d_edge = fmin(d_left, d_right);
-            double cov = mav_clamp01(d_edge + 0.5);
-            if (cov <= 0.001)
-                continue;
+        int32_t inner_x0 = (int32_t)ceil(left_x + edge_band);
+        int32_t inner_x1 = (int32_t)floor(right_x - edge_band);
+        if (inner_x0 < xmin)
+            inner_x0 = xmin;
+        if (inner_x1 > xmax)
+            inner_x1 = xmax;
 
-            uint8_t pa = (uint8_t)(ga * 255.0 * cov + 0.5);
-            HSUICanvasPutPixelStraightPx(canvas, x0 + x, y0 + y,
-                                         HSUIColorFromRGBA8(gr, gg, gb, pa));
-
-            /* Subtle bright back edge and crisp sloped side bevels. */
+        if (inner_x1 > inner_x0) {
+            uint8_t pa = (uint8_t)(ga * 255.0 + 0.5);
+            HSUICanvasFillRectPx(canvas, x0 + inner_x0, y0 + y, inner_x1 - inner_x0, 1,
+                                 HSUIColorFromRGBA8(gr, gg, gb, pa));
             if (on_back_edge) {
-                uint8_t ba = (uint8_t)((dark ? 48.0 : 128.0) * cov + 0.5);
+                uint8_t ba = (uint8_t)(dark ? 48 : 128);
+                HSUICanvasFillRectPx(canvas, x0 + inner_x0, y0 + y, inner_x1 - inner_x0, 1,
+                                     HSUIColorFromRGBA8(255, 255, 255, ba));
+            }
+        } else {
+            inner_x0 = xmax;
+            inner_x1 = xmax;
+        }
+
+        for (int32_t pass = 0; pass < 2; pass++) {
+            int32_t seg0 = (pass == 0) ? xmin : inner_x1;
+            int32_t seg1 = (pass == 0) ? inner_x0 : xmax;
+            for (int32_t x = seg0; x < seg1; x++) {
+                double fx = (double)x + 0.5;
+                double d_left = fx - left_x;
+                double d_right = right_x - fx;
+                double d_edge = fmin(d_left, d_right);
+                double cov = mav_clamp01(d_edge + 0.5);
+                if (cov <= 0.001)
+                    continue;
+
+                uint8_t pa = (uint8_t)(ga * 255.0 * cov + 0.5);
                 HSUICanvasPutPixelStraightPx(canvas, x0 + x, y0 + y,
-                                             HSUIColorFromRGBA8(255, 255, 255, ba));
-            } else if (d_edge < bw_px * 1.35) {
-                double edge_w = mav_clamp01(1.0 - d_edge / (bw_px * 1.35));
-                uint8_t ea = (uint8_t)((dark ? 64.0 : 148.0) * edge_w * cov + 0.5);
-                HSUICanvasPutPixelStraightPx(canvas, x0 + x, y0 + y,
-                                             HSUIColorFromRGBA8(255, 255, 255, ea));
+                                             HSUIColorFromRGBA8(gr, gg, gb, pa));
+
+                if (on_back_edge) {
+                    uint8_t ba = (uint8_t)((dark ? 48.0 : 128.0) * cov + 0.5);
+                    HSUICanvasPutPixelStraightPx(canvas, x0 + x, y0 + y,
+                                                 HSUIColorFromRGBA8(255, 255, 255, ba));
+                } else if (d_edge < edge_band) {
+                    double edge_w = mav_clamp01(1.0 - d_edge / edge_band);
+                    uint8_t ea = (uint8_t)((dark ? 64.0 : 148.0) * edge_w * cov + 0.5);
+                    HSUICanvasPutPixelStraightPx(canvas, x0 + x, y0 + y,
+                                                 HSUIColorFromRGBA8(255, 255, 255, ea));
+                }
             }
         }
     }
@@ -355,8 +376,7 @@ static void dock_shelf_draw_separator(HSUICanvas *canvas, const HSUITheme *theme
 
     if (orient == DOCK_ORIENT_LEFT || orient == DOCK_ORIENT_RIGHT) {
         /* Horizontal engraved divider on flat dark side strip. */
-        HSUICanvasDrawHairlineH(canvas, x_pt, y_pt, length_pt,
-                                HSUIColorFromRGBA8(0, 0, 0, 128));
+        HSUICanvasDrawHairlineH(canvas, x_pt, y_pt, length_pt, HSUIColorFromRGBA8(0, 0, 0, 128));
         HSUICanvasDrawHairlineH(canvas, x_pt, y_pt + 1.0, length_pt,
                                 HSUIColorFromRGBA8(255, 255, 255, 64));
         return;
@@ -502,15 +522,14 @@ static bool dock_shelf_draw_tooltip(HSUICanvas *canvas, const HSUITheme *theme, 
                        ? HSUIColorFromRGBA8(24, 28, 34, theme->dark ? 204 : 192)
                        : HSUIColorFromRGBA8(28, 32, 38, 238);
     HSUICanvasFillRoundedRectPt(canvas, HSUIRectMake(0.0, 0.0, w_pt, h_pt), rad, bg);
-    HSUICanvasStrokeRoundedRectPt(canvas, HSUIRectMake(0.5, 0.5, fmax(1.0, w_pt - 1.0),
-                                                       fmax(1.0, h_pt - 1.0)),
-                                  fmax(0.0, rad - 0.5), 1.0,
-                                  HSUIColorFromRGBA8(255, 255, 255, 76));
+    HSUICanvasStrokeRoundedRectPt(
+        canvas, HSUIRectMake(0.5, 0.5, fmax(1.0, w_pt - 1.0), fmax(1.0, h_pt - 1.0)),
+        fmax(0.0, rad - 0.5), 1.0, HSUIColorFromRGBA8(255, 255, 255, 76));
 
     if (!utf8 || !utf8[0])
         return true;
-    double font_pt = (theme->metrics.captionFontSize > 0.0) ? (theme->metrics.captionFontSize + 1.5)
-                                                            : 12.5;
+    double font_pt =
+        (theme->metrics.captionFontSize > 0.0) ? (theme->metrics.captionFontSize + 1.5) : 12.5;
     double pad_x = HM_SPACING_SM_PT;
     HSUIRectPt box = HSUIRectMake(pad_x, -0.5, fmax(1.0, w_pt - pad_x * 2.0), h_pt);
     bool truncated = false;
@@ -593,8 +612,7 @@ static void dock_shelf_draw_reflection(HSUICanvas *canvas, const HSUITheme *them
             uint8_t ub = (uint8_t)(((uint32_t)sb * 255u) / sa);
             uint8_t out_a = (uint8_t)((double)sa * fade + 0.5);
             if (out_a > 0) {
-                HSUICanvasPutPixelStraightPx(canvas, px, py,
-                                             HSUIColorFromRGBA8(ur, ug, ub, out_a));
+                HSUICanvasPutPixelStraightPx(canvas, px, py, HSUIColorFromRGBA8(ur, ug, ub, out_a));
             }
         }
     }
