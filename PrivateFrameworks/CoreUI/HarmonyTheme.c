@@ -186,6 +186,9 @@ static bool hthm_is_known_style(const char *part, const char *val) {
         strcmp(part, "window.style") == 0) {
         return strcmp(val, "modern") == 0 || strcmp(val, "classic") == 0;
     }
+    if (strcmp(part, "window.controls") == 0) {
+        return strcmp(val, "flat") == 0 || strcmp(val, "glossy") == 0;
+    }
     return false;
 }
 

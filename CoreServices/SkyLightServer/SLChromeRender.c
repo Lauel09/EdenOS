@@ -722,36 +722,26 @@ void sl_chrome_draw_harmony_control_bgra(uint8_t *base, uint32_t stride, sl_clip
         return;
 
     const float s = (backing_scale >= 1.5f) ? 2.0f : 1.0f;
-    const int glossy = (sl_backdrop_get_theme_data()->bevel_strength > 0.0f) ? 1 : 0;
+    const sl_harmony_theme_data_t *td = sl_backdrop_get_theme_data();
+    const int glossy = td->window_controls_glossy ? 1 : 0;
     uint8_t fr, fg, fb, sr, sg, sb, gr, gg, gb;
     if (focused) {
-        if (button_kind == 1) {
-            fr = glossy ? 0xFA : 0xFF;
-            fg = glossy ? 0x55 : 0x5F;
-            fb = glossy ? 0x4C : 0x57; /* #FA554C Mavericks / #FF5F57 Modern close */
-            sr = glossy ? 0x6D : 0xE0;
-            sg = glossy ? 0x1B : 0x44;
-            sb = glossy ? 0x16 : 0x3E;
+        int idx = (button_kind == 1) ? 0 : (button_kind == 2 ? 1 : 2);
+        fr = td->control_fill[idx][0];
+        fg = td->control_fill[idx][1];
+        fb = td->control_fill[idx][2];
+        sr = td->control_stroke[idx][0];
+        sg = td->control_stroke[idx][1];
+        sb = td->control_stroke[idx][2];
+        if (idx == 0) {
             gr = 0x4D;
             gg = 0x00;
             gb = 0x00;
-        } else if (button_kind == 2) {
-            fr = glossy ? 0xF9 : 0xFF;
-            fg = glossy ? 0xC7 : 0xBD;
-            fb = glossy ? 0x61 : 0x2E; /* #F9C761 Mavericks / #FFBD2E Modern minimize */
-            sr = glossy ? 0x99 : 0xDF;
-            sg = glossy ? 0x57 : 0x9F;
-            sb = glossy ? 0x00 : 0x20;
+        } else if (idx == 1) {
             gr = 0x99;
             gg = 0x57;
             gb = 0x00;
         } else {
-            fr = glossy ? 0x9C : 0x28;
-            fg = glossy ? 0xD5 : 0xC8;
-            fb = glossy ? 0x73 : 0x40; /* #9CD573 Mavericks / #28C840 Modern zoom */
-            sr = glossy ? 0x24 : 0x1A;
-            sg = glossy ? 0x6A : 0xAB;
-            sb = glossy ? 0x1B : 0x2B;
             gr = 0x00;
             gg = 0x65;
             gb = 0x00;

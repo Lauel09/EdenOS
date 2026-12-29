@@ -2558,7 +2558,7 @@ static void draw_window_chrome_bgra(uint8_t *base, uint32_t stride, struct ca_cl
     if (w > 2 * r) {
         uint8_t hi_a =
             win->focused ? td->titlebar_crown_focused_a[d_idx] : td->titlebar_crown_unfocused_a[d_idx];
-        if (td->bevel_strength > 0.0f && !dark_mode) {
+        if (td->window_style_classic && !dark_mode) {
             fill_solid_bgra(base, stride, tb_clip, x + r, tb_y, w - 2 * r, smul, 241, 241, 241,
                             hi_a);
         } else {
@@ -2568,7 +2568,7 @@ static void draw_window_chrome_bgra(uint8_t *base, uint32_t stride, struct ca_cl
     }
 
     /* Hairline bottom titlebar separator */
-    if (td->bevel_strength > 0.0f) {
+    if (td->window_style_classic) {
         const uint8_t *sep = td->titlebar_sep[d_idx];
         fill_solid_bgra(base, stride, full, x, y - smul, w, smul, sep[0], sep[1], sep[2], 255);
     } else if (dark_mode) {

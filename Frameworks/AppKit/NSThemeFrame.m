@@ -64,24 +64,31 @@ static const CGFloat kEdenTabBarHeight = 28.0;
 
 #import <os/lock.h>
 
+#define NSTHEMEFRAME_CACHE_CAP 4
+
 typedef struct _NSThemeFrameCachedTheme {
     BOOL valid;
-    CUIHarmonyThemeFamily family;
+    uint32_t themeGen;
+    uint64_t lastUse;
+    char themeId[CUI_HARMONY_THEME_ID_MAX];
     CUIHarmonyAppearance appCode;
     CUIHarmonyAccent accent;
+    BOOL glossyControls;
+    BOOL classicWindowStyle;
     double winRadius;
     double titleFontSize;
     double borderW;
-    double bevelStrength;
     double tbR, tbG, tbB, tbA;
     double tbBotR, tbBotG, tbBotB, tbBotA;
+    double tbSepR, tbSepG, tbSepB, tbSepA;
     double sepR, sepG, sepB, sepA;
     double labelR, labelG, labelB, labelA;
     double secLabelR, secLabelG, secLabelB, secLabelA;
+    double ctlFill[3][3];
+    double ctlStroke[3][3];
 } _NSThemeFrameCachedTheme;
 
-static _NSThemeFrameCachedTheme _nsThemeFrameGetCachedTheme(CUIHarmonyThemeFamily family,
-                                                            CUIHarmonyAppearance appCode,
+static _NSThemeFrameCachedTheme _nsThemeFrameGetCachedTheme(CUIHarmonyAppearance appCode,
                                                             CUIHarmonyAccent accent);
 
 @interface _EdenTitlebarOverlayView : NSView
@@ -142,7 +149,7 @@ static _NSThemeFrameCachedTheme _nsThemeFrameGetCachedTheme(CUIHarmonyThemeFamil
         ? (CUIHarmonyAppearance)[effApp _harmonyAppearanceCode]
         : CUIHarmonyAppearanceLight;
     CUIHarmonyAccent accent = (CUIHarmonyAccent)[NSAppearance _harmonyAccent];
-    double titleFontSize = _nsThemeFrameGetCachedTheme(family, appCode, accent).titleFontSize;
+    double titleFontSize = _nsThemeFrameGetCachedTheme(appCode, accent).titleFontSize;
 
     O2ContextSaveGState(context);
     O2ContextTranslateCTM(context, -NSMinX([self frame]), -NSMinY([self frame]));
@@ -188,48 +195,95 @@ static void _harmonyAddRoundedRect(O2Context *ctx, CGRect r, CGFloat radius) {
 }
 
 static os_unfair_lock sThemeFrameCacheLock = OS_UNFAIR_LOCK_INIT;
-static _NSThemeFrameCachedTheme sThemeFrameCache;
+static _NSThemeFrameCachedTheme sThemeFrameCache[NSTHEMEFRAME_CACHE_CAP];
+static uint64_t sThemeFrameCacheTick = 0;
 
-static _NSThemeFrameCachedTheme _nsThemeFrameGetCachedTheme(CUIHarmonyThemeFamily family,
-                                                            CUIHarmonyAppearance appCode,
+static _NSThemeFrameCachedTheme _nsThemeFrameGetCachedTheme(CUIHarmonyAppearance appCode,
                                                             CUIHarmonyAccent accent) {
+    NSString *tidObj = [NSAppearance _harmonyThemeId];
+    const char *tid = (tidObj != nil) ? [tidObj UTF8String] : "modern";
+    if (!tid || tid[0] == '\0')
+        tid = "modern";
+    uint32_t gen = [NSAppearance _harmonyThemeGeneration];
+
     os_unfair_lock_lock(&sThemeFrameCacheLock);
-    if (!sThemeFrameCache.valid || sThemeFrameCache.family != family ||
-        sThemeFrameCache.appCode != appCode || sThemeFrameCache.accent != accent) {
-        _NSThemeFrameCachedTheme c;
-        memset(&c, 0, sizeof(c));
-        c.valid = YES;
-        c.family = family;
-        c.appCode = appCode;
-        c.accent = accent;
-        c.winRadius = NSWindowCornerRadius;
-        c.titleFontSize = 13.0;
-        c.borderW = 1.0;
-        c.bevelStrength = 0.0;
-        c.tbR = 0.94; c.tbG = 0.94; c.tbB = 0.93; c.tbA = 1.0;
-        c.tbBotR = 0.90; c.tbBotG = 0.90; c.tbBotB = 0.89; c.tbBotA = 1.0;
-        c.sepR = 0.0; c.sepG = 0.0; c.sepB = 0.0; c.sepA = 0.14;
-        c.labelR = 0.1; c.labelG = 0.1; c.labelB = 0.1; c.labelA = 1.0;
-        c.secLabelR = 0.3; c.secLabelG = 0.3; c.secLabelB = 0.3; c.secLabelA = 1.0;
-        CUIHarmonyThemeGetMetric(family, "windowCornerRadius", &c.winRadius);
-        CUIHarmonyThemeGetMetric(family, "titlebarFontSize", &c.titleFontSize);
-        CUIHarmonyThemeGetMetric(family, "borderWidth", &c.borderW);
-        CUIHarmonyThemeGetMetric(family, "bevelStrength", &c.bevelStrength);
-        CUIHarmonyThemeCopyColor(family, appCode, accent, "titlebarBackgroundColor",
-                                 &c.tbR, &c.tbG, &c.tbB, &c.tbA);
-        CUIHarmonyThemeCopyColor(family, appCode, accent, "titlebarBottomColor",
-                                 &c.tbBotR, &c.tbBotG, &c.tbBotB, &c.tbBotA);
-        CUIHarmonyThemeCopyColor(family, appCode, accent, "separatorColor",
-                                 &c.sepR, &c.sepG, &c.sepB, &c.sepA);
-        CUIHarmonyThemeCopyColor(family, appCode, accent, "labelColor",
-                                 &c.labelR, &c.labelG, &c.labelB, &c.labelA);
-        CUIHarmonyThemeCopyColor(family, appCode, accent, "secondaryLabelColor",
-                                 &c.secLabelR, &c.secLabelG, &c.secLabelB, &c.secLabelA);
-        sThemeFrameCache = c;
+    int lruIdx = 0;
+    uint64_t minTick = UINT64_MAX;
+    for (int i = 0; i < NSTHEMEFRAME_CACHE_CAP; i++) {
+        if (sThemeFrameCache[i].valid && sThemeFrameCache[i].themeGen == gen &&
+            sThemeFrameCache[i].appCode == appCode && sThemeFrameCache[i].accent == accent &&
+            strcmp(sThemeFrameCache[i].themeId, tid) == 0) {
+            sThemeFrameCache[i].lastUse = ++sThemeFrameCacheTick;
+            _NSThemeFrameCachedTheme hit = sThemeFrameCache[i];
+            os_unfair_lock_unlock(&sThemeFrameCacheLock);
+            return hit;
+        }
+        if (!sThemeFrameCache[i].valid) {
+            lruIdx = i;
+            minTick = 0;
+        } else if (sThemeFrameCache[i].lastUse < minTick) {
+            minTick = sThemeFrameCache[i].lastUse;
+            lruIdx = i;
+        }
     }
-    _NSThemeFrameCachedTheme snap = sThemeFrameCache;
+
+    _NSThemeFrameCachedTheme c;
+    memset(&c, 0, sizeof(c));
+    c.valid = YES;
+    c.themeGen = gen;
+    c.lastUse = ++sThemeFrameCacheTick;
+    snprintf(c.themeId, sizeof(c.themeId), "%s", tid);
+    c.appCode = appCode;
+    c.accent = accent;
+    c.winRadius = NSWindowCornerRadius;
+    c.titleFontSize = 13.0;
+    c.borderW = 1.0;
+    c.tbR = 0.94; c.tbG = 0.94; c.tbB = 0.93; c.tbA = 1.0;
+    c.tbBotR = 0.90; c.tbBotG = 0.90; c.tbBotB = 0.89; c.tbBotA = 1.0;
+    c.tbSepR = 0.0; c.tbSepG = 0.0; c.tbSepB = 0.0; c.tbSepA = 0.14;
+    c.sepR = 0.0; c.sepG = 0.0; c.sepB = 0.0; c.sepA = 0.14;
+    c.labelR = 0.1; c.labelG = 0.1; c.labelB = 0.1; c.labelA = 1.0;
+    c.secLabelR = 0.3; c.secLabelG = 0.3; c.secLabelB = 0.3; c.secLabelA = 1.0;
+
+    char styleVal[32] = {0};
+    if (CUIHarmonyThemeGetStyleForId(tid, "window.controls", styleVal, sizeof(styleVal))) {
+        c.glossyControls = (strcmp(styleVal, "glossy") == 0);
+    }
+    if (CUIHarmonyThemeGetStyleForId(tid, "window.style", styleVal, sizeof(styleVal))) {
+        c.classicWindowStyle = (strcmp(styleVal, "classic") == 0);
+    }
+    CUIHarmonyThemeGetMetricForId(tid, "windowCornerRadius", &c.winRadius);
+    CUIHarmonyThemeGetMetricForId(tid, "titlebarFontSize", &c.titleFontSize);
+    CUIHarmonyThemeGetMetricForId(tid, "borderWidth", &c.borderW);
+    CUIHarmonyThemeCopyColorForId(tid, appCode, accent, "titlebarBackgroundColor",
+                                  &c.tbR, &c.tbG, &c.tbB, &c.tbA);
+    CUIHarmonyThemeCopyColorForId(tid, appCode, accent, "titlebarBottomColor",
+                                  &c.tbBotR, &c.tbBotG, &c.tbBotB, &c.tbBotA);
+    CUIHarmonyThemeCopyColorForId(tid, appCode, accent, "windowTitlebarSeparatorColor",
+                                  &c.tbSepR, &c.tbSepG, &c.tbSepB, &c.tbSepA);
+    CUIHarmonyThemeCopyColorForId(tid, appCode, accent, "separatorColor",
+                                  &c.sepR, &c.sepG, &c.sepB, &c.sepA);
+    CUIHarmonyThemeCopyColorForId(tid, appCode, accent, "labelColor",
+                                  &c.labelR, &c.labelG, &c.labelB, &c.labelA);
+    CUIHarmonyThemeCopyColorForId(tid, appCode, accent, "secondaryLabelColor",
+                                  &c.secLabelR, &c.secLabelG, &c.secLabelB, &c.secLabelA);
+    double dummyA = 1.0;
+    CUIHarmonyThemeCopyColorForId(tid, appCode, accent, "windowControlCloseFill",
+                                  &c.ctlFill[0][0], &c.ctlFill[0][1], &c.ctlFill[0][2], &dummyA);
+    CUIHarmonyThemeCopyColorForId(tid, appCode, accent, "windowControlCloseStroke",
+                                  &c.ctlStroke[0][0], &c.ctlStroke[0][1], &c.ctlStroke[0][2], &dummyA);
+    CUIHarmonyThemeCopyColorForId(tid, appCode, accent, "windowControlMinimizeFill",
+                                  &c.ctlFill[1][0], &c.ctlFill[1][1], &c.ctlFill[1][2], &dummyA);
+    CUIHarmonyThemeCopyColorForId(tid, appCode, accent, "windowControlMinimizeStroke",
+                                  &c.ctlStroke[1][0], &c.ctlStroke[1][1], &c.ctlStroke[1][2], &dummyA);
+    CUIHarmonyThemeCopyColorForId(tid, appCode, accent, "windowControlZoomFill",
+                                  &c.ctlFill[2][0], &c.ctlFill[2][1], &c.ctlFill[2][2], &dummyA);
+    CUIHarmonyThemeCopyColorForId(tid, appCode, accent, "windowControlZoomStroke",
+                                  &c.ctlStroke[2][0], &c.ctlStroke[2][1], &c.ctlStroke[2][2], &dummyA);
+
+    sThemeFrameCache[lruIdx] = c;
     os_unfair_lock_unlock(&sThemeFrameCacheLock);
-    return snap;
+    return c;
 }
 
 static void _drawHarmonyWindowControl(O2Context *ctx,
@@ -238,25 +292,26 @@ static void _drawHarmonyWindowControl(O2Context *ctx,
                                       BOOL hovered,
                                       BOOL pressed,
                                       BOOL keyWindow,
-                                      BOOL glossy,
-                                      CUIHarmonyAppearance appCode) {
-    BOOL dark = (appCode == CUIHarmonyAppearanceDark ||
-                 appCode == CUIHarmonyAppearanceHighContrastDark);
+                                      const _NSThemeFrameCachedTheme *ct) {
+    BOOL dark = (ct->appCode == CUIHarmonyAppearanceDark ||
+                 ct->appCode == CUIHarmonyAppearanceHighContrastDark);
+    BOOL glossy = ct->glossyControls;
 
-    /* Mavericks glossy Aqua orbs when glossy=YES; Modern flat orbs when glossy=NO. */
+    /* Active orb fill/stroke read from cached theme tokens; unfocused orbs stay grey. */
     CGFloat fr, fg, fb, er, eg, eb, gr, gg, gb;
     if (keyWindow) {
-        if (kind == 0) {
-            fr = (glossy ? 0xFA : 0xFF) / 255.0; fg = (glossy ? 0x55 : 0x5F) / 255.0; fb = (glossy ? 0x4C : 0x57) / 255.0;
-            er = (glossy ? 0x6D : 0xE0) / 255.0; eg = (glossy ? 0x1B : 0x44) / 255.0; eb = (glossy ? 0x16 : 0x3E) / 255.0;
+        int idx = (kind >= 0 && kind <= 2) ? kind : 2;
+        fr = (CGFloat)ct->ctlFill[idx][0];
+        fg = (CGFloat)ct->ctlFill[idx][1];
+        fb = (CGFloat)ct->ctlFill[idx][2];
+        er = (CGFloat)ct->ctlStroke[idx][0];
+        eg = (CGFloat)ct->ctlStroke[idx][1];
+        eb = (CGFloat)ct->ctlStroke[idx][2];
+        if (idx == 0) {
             gr = 0x4D / 255.0; gg = 0.0; gb = 0.0;
-        } else if (kind == 1) {
-            fr = (glossy ? 0xF9 : 0xFF) / 255.0; fg = (glossy ? 0xC7 : 0xBD) / 255.0; fb = (glossy ? 0x61 : 0x2E) / 255.0;
-            er = (glossy ? 0x99 : 0xDF) / 255.0; eg = (glossy ? 0x57 : 0x9F) / 255.0; eb = (glossy ? 0x00 : 0x20) / 255.0;
+        } else if (idx == 1) {
             gr = 0x99 / 255.0; gg = 0x57 / 255.0; gb = 0.0;
         } else {
-            fr = (glossy ? 0x9C : 0x28) / 255.0; fg = (glossy ? 0xD5 : 0xC8) / 255.0; fb = (glossy ? 0x73 : 0x40) / 255.0;
-            er = (glossy ? 0x24 : 0x1A) / 255.0; eg = (glossy ? 0x6A : 0xAB) / 255.0; eb = (glossy ? 0x1B : 0x2B) / 255.0;
             gr = 0.0; gg = 0x65 / 255.0; gb = 0.0;
         }
         if (hovered) {
@@ -524,13 +579,14 @@ static const char kEdenThemeFrameTitlebarOverlayKey = 0;
         : CUIHarmonyAppearanceLight;
     CUIHarmonyAccent accent = (CUIHarmonyAccent)[NSAppearance _harmonyAccent];
 
-    _NSThemeFrameCachedTheme ct = _nsThemeFrameGetCachedTheme(family, appCode, accent);
+    _NSThemeFrameCachedTheme ct = _nsThemeFrameGetCachedTheme(appCode, accent);
     double winRadius = ct.winRadius;
     double titleFontSize = ct.titleFontSize;
     double borderW = ct.borderW;
     double tbR = ct.tbR, tbG = ct.tbG, tbB = ct.tbB, tbA = ct.tbA;
     double tbBotR = ct.tbBotR, tbBotG = ct.tbBotG, tbBotB = ct.tbBotB, tbBotA = ct.tbBotA;
     double sepR = ct.sepR, sepG = ct.sepG, sepB = ct.sepB, sepA = ct.sepA;
+    double tbSepR = ct.tbSepR, tbSepG = ct.tbSepG, tbSepB = ct.tbSepB, tbSepA = ct.tbSepA;
     (void)tbBotA;
 
     if (isSheet) {
@@ -614,7 +670,7 @@ static const char kEdenThemeFrameTitlebarOverlayKey = 0;
             O2ContextClip(_context);
         }
 
-        if (ct.bevelStrength > 0.0) {
+        if (ct.classicWindowStyle) {
             /* Mavericks metallic grey linear vertical gradient + 1pt #F1F1F1 crown. */
             const int kBands = 16;
             CGFloat bandH = titleBarRect.size.height / (CGFloat)kBands;
@@ -640,7 +696,7 @@ static const char kEdenThemeFrameTitlebarOverlayKey = 0;
         }
 
         if (drawTitleSep) {
-            O2ContextSetRGBFillColor(_context, sepR, sepG, sepB, sepA);
+            O2ContextSetRGBFillColor(_context, tbSepR, tbSepG, tbSepB, tbSepA);
             O2ContextFillRect(_context, NSMakeRect(0, _frame.size.height - NSWindowTitleHeight,
                                                    _frame.size.width, (CGFloat)fmax(borderW, 1.0)));
         }
@@ -681,14 +737,13 @@ static const char kEdenThemeFrameTitlebarOverlayKey = 0;
     BOOL zoomHover  = NSPointInRect(pointer, _zoomButtonRect);
     BOOL anyHover = closeHover || miniHover || zoomHover;
 
-    _NSThemeFrameCachedTheme ct = _nsThemeFrameGetCachedTheme(family, appCode, accent);
-    BOOL glossy = (ct.bevelStrength > 0.0);
+    _NSThemeFrameCachedTheme ct = _nsThemeFrameGetCachedTheme(appCode, accent);
     _drawHarmonyWindowControl(_context, _closeButtonRect, 0, anyHover,
-                              pressedBtn == 1 && closeHover, keyWin, glossy, appCode);
+                              pressedBtn == 1 && closeHover, keyWin, &ct);
     _drawHarmonyWindowControl(_context, _miniButtonRect,  1, anyHover,
-                              pressedBtn == 2 && miniHover, keyWin, glossy, appCode);
+                              pressedBtn == 2 && miniHover, keyWin, &ct);
     _drawHarmonyWindowControl(_context, _zoomButtonRect,  2, anyHover,
-                              pressedBtn == 3 && zoomHover, keyWin, glossy, appCode);
+                              pressedBtn == 3 && zoomHover, keyWin, &ct);
 
     NSString *t = [window title];
     if(t != nil && [t length] > 0 && [window titleVisibility] != NSWindowTitleHidden) {

@@ -23,7 +23,8 @@
     "popover.style": "modern",
     "button.style": "modern",
     "tooltip.style": "modern",
-    "window.style": "modern"
+    "window.style": "modern",
+    "window.controls": "flat"
   },
   "metrics": {
     "windowCornerRadius": 10.0,
@@ -137,9 +138,11 @@
     "Light": {
       "windowBackgroundColor": "#F5F2EC",
       "underPageBackgroundColor": "#EBE6DC",
+      "sidebarBackgroundColor": "#E0DEE2",
       "controlBackgroundColor": "#FFFDF9",
       "titlebarBackgroundColor": "#EFECE5",
       "titlebarBottomColor": "#EFECE5",
+      "windowTitlebarSeparatorColor": "#1C191724",
       "windowTitlebarTopFocused": "#F2EFE9",
       "windowTitlebarBottomFocused": "#EFECE5",
       "windowTitlebarTopUnfocused": "#EAE7E0",
@@ -165,14 +168,22 @@
       "windowControlIdleGlyph": "#57534E",
       "windowControlCloseHover": "#B91C1C",
       "windowControlMinimizeHover": "#B4530929",
-      "windowControlZoomHover": "#0F766E29"
+      "windowControlZoomHover": "#0F766E29",
+      "windowControlCloseFill": "#FF5F57",
+      "windowControlCloseStroke": "#E0443E",
+      "windowControlMinimizeFill": "#FFBD2E",
+      "windowControlMinimizeStroke": "#DF9F20",
+      "windowControlZoomFill": "#28C840",
+      "windowControlZoomStroke": "#1AAB2B"
     },
     "Dark": {
       "windowBackgroundColor": "#1C1B19",
       "underPageBackgroundColor": "#151412",
+      "sidebarBackgroundColor": "#2F2C33",
       "controlBackgroundColor": "#262421",
       "titlebarBackgroundColor": "#211F1C",
       "titlebarBottomColor": "#211F1C",
+      "windowTitlebarSeparatorColor": "#00000070",
       "windowTitlebarTopFocused": "#24221F",
       "windowTitlebarBottomFocused": "#211F1C",
       "windowTitlebarTopUnfocused": "#1E1C1A",
@@ -198,14 +209,22 @@
       "windowControlIdleGlyph": "#B8B2A6",
       "windowControlCloseHover": "#DC2626",
       "windowControlMinimizeHover": "#FBBF2438",
-      "windowControlZoomHover": "#2DD4BF38"
+      "windowControlZoomHover": "#2DD4BF38",
+      "windowControlCloseFill": "#FF5F57",
+      "windowControlCloseStroke": "#E0443E",
+      "windowControlMinimizeFill": "#FFBD2E",
+      "windowControlMinimizeStroke": "#DF9F20",
+      "windowControlZoomFill": "#28C840",
+      "windowControlZoomStroke": "#1AAB2B"
     },
     "HighContrastLight": {
       "windowBackgroundColor": "#FAF8F5",
       "underPageBackgroundColor": "#EEEAE2",
+      "sidebarBackgroundColor": "#E0DEE2",
       "controlBackgroundColor": "#FFFFFF",
       "titlebarBackgroundColor": "#E6E1D8",
       "titlebarBottomColor": "#E6E1D8",
+      "windowTitlebarSeparatorColor": "#1C191760",
       "windowTitlebarTopFocused": "#F2EFE9",
       "windowTitlebarBottomFocused": "#EFECE5",
       "windowTitlebarTopUnfocused": "#EAE7E0",
@@ -231,14 +250,22 @@
       "windowControlIdleGlyph": "#292524",
       "windowControlCloseHover": "#991B1B",
       "windowControlMinimizeHover": "#92400E38",
-      "windowControlZoomHover": "#0A524C38"
+      "windowControlZoomHover": "#0A524C38",
+      "windowControlCloseFill": "#FF5F57",
+      "windowControlCloseStroke": "#E0443E",
+      "windowControlMinimizeFill": "#FFBD2E",
+      "windowControlMinimizeStroke": "#DF9F20",
+      "windowControlZoomFill": "#28C840",
+      "windowControlZoomStroke": "#1AAB2B"
     },
     "HighContrastDark": {
       "windowBackgroundColor": "#121110",
       "underPageBackgroundColor": "#0A0908",
+      "sidebarBackgroundColor": "#2F2C33",
       "controlBackgroundColor": "#1E1C1A",
       "titlebarBackgroundColor": "#1A1816",
       "titlebarBottomColor": "#1A1816",
+      "windowTitlebarSeparatorColor": "#000000A8",
       "windowTitlebarTopFocused": "#24221F",
       "windowTitlebarBottomFocused": "#211F1C",
       "windowTitlebarTopUnfocused": "#1E1C1A",
@@ -264,7 +291,13 @@
       "windowControlIdleGlyph": "#E7E5E4",
       "windowControlCloseHover": "#EF4444",
       "windowControlMinimizeHover": "#FDE04744",
-      "windowControlZoomHover": "#5EEAD444"
+      "windowControlZoomHover": "#5EEAD444",
+      "windowControlCloseFill": "#FF5F57",
+      "windowControlCloseStroke": "#E0443E",
+      "windowControlMinimizeFill": "#FFBD2E",
+      "windowControlMinimizeStroke": "#DF9F20",
+      "windowControlZoomFill": "#28C840",
+      "windowControlZoomStroke": "#1AAB2B"
     }
   }
 }

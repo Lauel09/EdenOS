@@ -58,6 +58,8 @@ APPKIT_EXPORT NSAppearanceName const NSAppearanceNameAccessibilityHighContrastVi
 + (void)_refreshSystemAppearance;
 + (NSAppearance *)_systemAppearance;
 + (NSInteger)_harmonyThemeFamily;
++ (NSString *)_harmonyThemeId;
++ (uint32_t)_harmonyThemeGeneration;
 + (NSInteger)_harmonyAccent;
 + (BOOL)_harmonyBackdropBlurEnabled;
 + (BOOL)_harmonyIncreaseContrastEnabled;

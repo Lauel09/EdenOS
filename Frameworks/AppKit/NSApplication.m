@@ -151,6 +151,8 @@ static BOOL sSystemAppearanceInitialized = NO;
 static BOOL sSystemAppearanceIsDark = NO;
 static BOOL sSystemIncreaseContrast = NO;
 static NSInteger sHarmonyThemeFamily = CUIHarmonyThemeFamilyModern;
+static char sHarmonyThemeId[CUI_HARMONY_THEME_ID_MAX] = "modern";
+static uint32_t sHarmonyThemeGeneration = 0;
 static NSInteger sHarmonyAccent = CUIHarmonyAccentTeal;
 static BOOL sHarmonyBackdropBlur = NO;
 static NSAppearance *sCachedAqua = nil;
@@ -244,6 +246,8 @@ static NSAppearance *sCachedHCDarkAqua = nil;
     sSystemAppearanceIsDark = isDark;
     sSystemIncreaseContrast = increaseContrast;
     sHarmonyThemeFamily = family;
+    snprintf(sHarmonyThemeId, sizeof(sHarmonyThemeId), "%s", resolvedThemeId);
+    sHarmonyThemeGeneration++;
     sHarmonyAccent = accent;
     sHarmonyBackdropBlur = blurEnabled;
     sSystemAppearanceInitialized = YES;
@@ -265,6 +269,23 @@ static NSAppearance *sCachedHCDarkAqua = nil;
     NSInteger v = sHarmonyThemeFamily;
     os_unfair_lock_unlock(&sSystemAppearanceLock);
     return v;
+}
+
++ (NSString *)_harmonyThemeId {
+    [self _ensureSystemAppearanceInitialized];
+    char buf[CUI_HARMONY_THEME_ID_MAX];
+    os_unfair_lock_lock(&sSystemAppearanceLock);
+    snprintf(buf, sizeof(buf), "%s", sHarmonyThemeId);
+    os_unfair_lock_unlock(&sSystemAppearanceLock);
+    return [NSString stringWithUTF8String:buf];
+}
+
++ (uint32_t)_harmonyThemeGeneration {
+    [self _ensureSystemAppearanceInitialized];
+    os_unfair_lock_lock(&sSystemAppearanceLock);
+    uint32_t g = sHarmonyThemeGeneration;
+    os_unfair_lock_unlock(&sSystemAppearanceLock);
+    return g;
 }
 
 + (NSInteger)_harmonyAccent {
