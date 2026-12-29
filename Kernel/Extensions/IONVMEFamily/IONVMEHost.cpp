@@ -292,9 +292,15 @@ IONVMEController::pollEntry(void *param, wait_result_t wr)
 void
 IONVMEController::pollLoop(void)
 {
+    UInt32 pollTicks = 0;
+
     while (!fStopping) {
         if (fDevice != NULL && nvme_eden_device_pending(fDevice)) {
-            if (!nvme_eden_device_poll(fDevice))
+            bool fullPoll = ((++pollTicks & 63) == 0);
+            bool done = fullPoll ?
+                nvme_eden_device_poll(fDevice) :
+                nvme_eden_device_poll_active(fDevice);
+            if (!done)
                 IODelay(15);
         } else {
             AbsoluteTime deadline;
@@ -311,6 +317,8 @@ IONVMEController::pollLoop(void)
             IOLockUnlock(fPendingLock);
             if (busy)
                 IODelay(15);
+            else if (fDevice != NULL)
+                (void)nvme_eden_device_poll(fDevice);
         }
     }
     if (fThreadLock != NULL) {
@@ -330,6 +338,19 @@ IONVMEController::canMapDirect(IOMemoryDescriptor *buffer, UInt64 length)
 
     if (length == 0 || length > fMaxTransferBytes)
         return false;
+    {
+        IOByteCount segLen = 0;
+        addr64_t phys = buffer->getPhysicalSegment(0, &segLen,
+            kIOMemoryMapperNone);
+
+        if (phys == 0 || segLen == 0)
+            return false;
+        if (((UInt64)phys & 3ULL) != 0)
+            return false;
+        if (((UInt64)phys & 4095ULL) == 0 &&
+            (segLen >= length || (segLen & 4095ULL) == 0))
+            return true;
+    }
     while (done < length) {
         IOByteCount segLen = 0;
         addr64_t phys = buffer->getPhysicalSegment((IOByteCount)done,
@@ -411,7 +432,8 @@ IONVMEController::submitBounce(IONVMERequest *req, void *ns, bool write,
     }
     fPending++;
     req->counted = true;
-    IOLockWakeup(fPendingLock, &fPending, false);
+    if (fPending == 1)
+        IOLockWakeup(fPendingLock, &fPending, false);
     IOLockUnlock(fPendingLock);
 
     int rc = nvme_eden_ns_submit_rw(ns, bmd, 0, length, write ? 1 : 0,
@@ -481,7 +503,8 @@ IONVMEController::asyncReadWrite(void *ns, bool write, UInt64 block,
         }
         fPending++;
         req->counted = true;
-        IOLockWakeup(fPendingLock, &fPending, false);
+        if (fPending == 1)
+            IOLockWakeup(fPendingLock, &fPending, false);
         IOLockUnlock(fPendingLock);
         int rc = nvme_eden_ns_submit_rw(ns, buffer, 0, length,
             write ? 1 : 0, block, (unsigned)nblks, &req->cb);
@@ -514,6 +537,7 @@ IONVMEController::finishRequest(IONVMERequest *req, int status)
     bool syncWait;
     bool abandoned;
     bool copyBounce;
+    bool wakePending = false;
 
     if (req == NULL)
         return;
@@ -524,12 +548,14 @@ IONVMEController::finishRequest(IONVMERequest *req, int status)
     if (req->counted) {
         fPending--;
         req->counted = false;
+        wakePending = (fPending == 0);
     }
     syncWait = req->syncWait;
     abandoned = req->abandoned;
     if (syncWait && !abandoned)
         IOLockWakeup(fPendingLock, req, false);
-    IOLockWakeup(fPendingLock, &fPending, false);
+    if (wakePending)
+        IOLockWakeup(fPendingLock, &fPending, false);
     IOLockUnlock(fPendingLock);
 
     if (syncWait) {
@@ -668,7 +694,8 @@ IONVMEController::flush(void *ns)
     }
     fPending++;
     req->counted = true;
-    IOLockWakeup(fPendingLock, &fPending, false);
+    if (fPending == 1)
+        IOLockWakeup(fPendingLock, &fPending, false);
     IOLockUnlock(fPendingLock);
 
     int rc = nvme_eden_ns_submit_flush(ns, &req->cb);
@@ -718,7 +745,8 @@ IONVMEController::unmapBatch(void *ns, IOBufferMemoryDescriptor *mem,
     }
     fPending++;
     req->counted = true;
-    IOLockWakeup(fPendingLock, &fPending, false);
+    if (fPending == 1)
+        IOLockWakeup(fPendingLock, &fPending, false);
     IOLockUnlock(fPendingLock);
 
     int rc = nvme_eden_ns_submit_dsm(ns, req->dsmPayload, count, 0,
