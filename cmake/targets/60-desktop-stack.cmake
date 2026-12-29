@@ -61,6 +61,23 @@ eden_add_script_target(eden-upstream-math-media
     COMMENT "Staging upstream math/media libraries"
     DEPENDS sysroot
 )
+eden_add_script_target(eden-accelerate-deps
+    SCRIPT build-accelerate-deps.sh
+    STAMP_NAME accelerate-deps
+    COMMENT "Staging Accelerate dependencies (SLEEF, Eigen)"
+    DEPENDS sysroot
+)
+eden_add_script_target(eden-vimage-deps
+    SCRIPT build-vimage-deps.sh
+    STAMP_NAME vimage-deps
+    COMMENT "Staging vImage dependencies (libyuv)"
+    DEPENDS sysroot
+)
+if(NOT EXISTS "${EDEN_BUILD_DIR}/third_party/math-media-${_eden_desktop_arch}/lib/libopenblas_lp64.a"
+   OR NOT EXISTS "${EDEN_BUILD_DIR}/third_party/accelerate-deps-${_eden_desktop_arch}/lib/libsleef.a"
+   OR NOT EXISTS "${EDEN_BUILD_DIR}/third_party/vimage-deps-${_eden_desktop_arch}/lib/libyuv.a")
+    add_dependencies(Accelerate eden-upstream-math-media eden-accelerate-deps eden-vimage-deps)
+endif()
 eden_add_script_target(eden-upstream-imageio
     SCRIPT build-imageio-codecs.sh
     STAMP_NAME upstream-imageio
@@ -222,7 +239,9 @@ add_custom_target(desktop-base
         eden-pdfkit
         eden-jsc
         eden-llvm-libs
+        Accelerate
         Metal
+        MetalKit
         eden-swift-appkit-overlay
         StoreKit
         eden-wpewebkit

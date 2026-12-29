@@ -182,9 +182,13 @@ static int g_fast_probed = 0;
 static int g_fast_available = 0;
 static uint32_t g_fast_disp_w = CA_DEFAULT_DISP_WIDTH;
 static uint32_t g_fast_disp_h = CA_DEFAULT_DISP_HEIGHT;
+static uint32_t g_fast_disp_depth = 32;
+static uint32_t g_fast_disp_stride = CA_DEFAULT_DISP_WIDTH * 4;
 static uint32_t g_fast_present_seq = 0;
 static uint32_t g_fast_frame_crc = 0;
 static float g_fast_scale = 1.0f;
+static float g_fast_default_scale = 1.0f;
+static uint32_t g_fast_active_ctx = 0;
 static uint64_t g_dead_reply_count = 0;
 static uint64_t g_reply_err_count = 0;
 
@@ -238,15 +242,24 @@ static void ca_publish_stats_snapshot_locked(void) {
     snap.direct_fb_active =
         (g_disp.available && g_disp.depth == 32 && g_disp.fb_map != NULL) ? 1u : 0u;
 
+    uint32_t active_ctx = 0;
+    for (int i = 0; i < CA_MAX_CONTEXTS; i++)
+        if (g_contexts[i].used)
+            active_ctx++;
+
     pthread_mutex_lock(&g_stats_lock);
     g_stats_snap = snap;
     g_fast_probed = g_disp.probed;
     g_fast_available = g_disp.available;
     g_fast_disp_w = g_disp.available ? g_disp.width : CA_DEFAULT_DISP_WIDTH;
     g_fast_disp_h = g_disp.available ? g_disp.height : CA_DEFAULT_DISP_HEIGHT;
+    g_fast_disp_depth = g_disp.depth;
+    g_fast_disp_stride = g_disp.stride;
     g_fast_present_seq = g_disp.present_seq;
     g_fast_frame_crc = g_disp.last_frame_crc;
     g_fast_scale = snap.backing_scale;
+    g_fast_default_scale = (g_disp.default_scale >= 1.0f) ? g_disp.default_scale : 1.0f;
+    g_fast_active_ctx = active_ctx;
     pthread_mutex_unlock(&g_stats_lock);
 }
 
@@ -3623,24 +3636,19 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq, uint32_t *out_cr
             nclips = ca_merge_overlapping_clips(clips, nclips);
         }
         if (nclips > 0) {
-            /* P1-LIVE-67 / P8-PERF-3: Composite into cached RAM (comp_surface) to avoid
-             * uncached/WC VRAM read-modify-writes during backdrop blur, shadows, rims,
-             * and alpha blends, then stream ONLY dirty rects write-only to /dev/fb. */
+            /* P1-LIVE-67 / P8-PERF-3: Always composite in cached RAM (comp_surface)
+             * so we NEVER read-modify-write WC/UC /dev/fb VRAM during backdrop blur,
+             * shadows, rims, alpha blends, or checksums, then stream ONLY dirty rects
+             * write-only top-to-bottom to /dev/fb in a single clean pass. */
             int use_direct_fb = (g_disp.depth == 32 && g_disp.fb_map != NULL);
             uint8_t *base = NULL;
             size_t bpr = 0;
             int locked_comp = 0;
-            int composited_in_ram = 0;
             if (g_disp.comp_surface != NULL &&
                 IOSurfaceLock(g_disp.comp_surface, 0, NULL) == KERN_SUCCESS) {
                 base = (uint8_t *)IOSurfaceGetBaseAddress(g_disp.comp_surface);
                 bpr = IOSurfaceGetBytesPerRow(g_disp.comp_surface);
                 locked_comp = 1;
-                composited_in_ram = (base != NULL);
-            }
-            if (base == NULL && use_direct_fb) {
-                base = g_disp.fb_map;
-                bpr = g_disp.stride;
             }
             if (base != NULL) {
                 int vk_used = 0;
@@ -3734,6 +3742,8 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq, uint32_t *out_cr
                 }
                 clock_gettime(CLOCK_MONOTONIC, &t_comp_end);
                 if (use_direct_fb) {
+                    ca_dirty_rect_t ordered[CA_MAX_DIRTY_RECTS];
+                    int nordered = 0;
                     int touched_top_left = 0;
                     for (int i = 0; i < nclips; i++) {
                         int w_i = clips[i].x1 - clips[i].x0;
@@ -3746,23 +3756,17 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq, uint32_t *out_cr
                             total_dirty_h = h_i;
                         if (clips[i].x0 < 64 && clips[i].y0 < 64)
                             touched_top_left = 1;
-                        if (composited_in_ram) {
-                            if (clips[i].x0 == 0 && clips[i].x1 == (int)g_disp.width &&
-                                bpr == g_disp.stride) {
-                                size_t y_off = (size_t)clips[i].y0 * g_disp.stride;
-                                size_t bytes = (size_t)h_i * g_disp.stride;
-                                ca_fb_copy_row(g_disp.fb_map + y_off, base + y_off, bytes);
-                            } else {
-                                size_t x_off = (size_t)clips[i].x0 * 4u;
-                                size_t row_bytes = (size_t)w_i * 4u;
-                                for (int y = clips[i].y0; y < clips[i].y1; y++) {
-                                    ca_fb_copy_row(g_disp.fb_map + (size_t)y * g_disp.stride +
-                                                       x_off,
-                                                   base + (size_t)y * bpr + x_off, row_bytes);
-                                }
-                            }
-                        }
-                        virtiogpu_flush_rect_locked(clips[i].x0, clips[i].y0, w_i, h_i);
+                        ordered[nordered++] = (ca_dirty_rect_t){
+                            clips[i].x0, clips[i].y0, clips[i].x1, clips[i].y1};
+                    }
+                    ca_sort_dirty_rects_scanline(ordered, nordered);
+                    (void)ca_fb_present_dirty_rects_bgra32(g_disp.fb_map, g_disp.stride,
+                                                           g_disp.width, g_disp.height, base, bpr,
+                                                           ordered, nordered);
+                    for (int i = 0; i < nordered; i++) {
+                        virtiogpu_flush_rect_locked(ordered[i].x0, ordered[i].y0,
+                                                    ordered[i].x1 - ordered[i].x0,
+                                                    ordered[i].y1 - ordered[i].y0);
                         presented = 1;
                         flushed_rects++;
                     }
@@ -3891,38 +3895,25 @@ void ca_render_server_run_compositor_loop(void) {
     }
 }
 
-static void sync_fb_to_comp_surface_locked(void) {
-    if (!g_disp.available || g_disp.depth != 32 || g_disp.fb_map == NULL ||
-        g_disp.comp_surface == NULL)
-        return;
-    if (IOSurfaceLock(g_disp.comp_surface, 0, NULL) != KERN_SUCCESS)
-        return;
-    uint8_t *cbase = (uint8_t *)IOSurfaceGetBaseAddress(g_disp.comp_surface);
-    size_t cbpr = IOSurfaceGetBytesPerRow(g_disp.comp_surface);
-    size_t cw = IOSurfaceGetWidth(g_disp.comp_surface);
-    size_t ch = IOSurfaceGetHeight(g_disp.comp_surface);
-    if (cbase != NULL && cw > 0 && ch > 0) {
-        uint32_t copy_w = (uint32_t)(cw < g_disp.width ? cw : g_disp.width);
-        uint32_t copy_h = (uint32_t)(ch < g_disp.height ? ch : g_disp.height);
-        size_t row_bytes = (size_t)copy_w * 4u;
-        for (uint32_t y = 0; y < copy_h; y++) {
-            memcpy(cbase + (size_t)y * cbpr, g_disp.fb_map + (size_t)y * g_disp.stride, row_bytes);
-        }
-    }
-    IOSurfaceUnlock(g_disp.comp_surface, 0, NULL);
-}
-
 uint32_t ca_render_server_capture_attach(void) {
+    int need_damage = 0;
     pthread_mutex_lock(&g_ca_lock);
     if (!g_disp.available)
         ca_display_probe_locked();
     uint32_t prev = g_disp.capture_clients;
     g_disp.capture_clients++;
-    if (prev == 0)
-        sync_fb_to_comp_surface_locked();
+    /* comp_surface is always the cached-RAM composite target, so never read
+     * back from WC/UC /dev/fb VRAM; only trigger an initial full composite if
+     * no frame has been rendered into comp_surface yet. */
+    if (prev == 0 && g_disp.present_seq == 0) {
+        ca_damage_mark_full();
+        need_damage = 1;
+    }
     uint32_t count = g_disp.capture_clients;
     ca_publish_stats_snapshot_locked();
     pthread_mutex_unlock(&g_ca_lock);
+    if (need_damage)
+        ca_damage_notify();
     return count;
 }
 
@@ -4029,6 +4020,42 @@ static void handle_display_properties(mach_msg_header_t *h) {
     ca_msg_disp_props_req_t *req = (ca_msg_disp_props_req_t *)h;
     ca_msg_disp_props_rep_t rep;
     memset(&rep, 0, sizeof(rep));
+
+    /* Serve read-only property queries from the leaf stats snapshot so client
+     * display queries (e.g. SLMainDisplayID / SLDisplayPixelsWide) never stall
+     * behind g_ca_lock during a composite/present pass. */
+    if (req->action == CA_DISP_PROP_GET) {
+        pthread_mutex_lock(&g_stats_lock);
+        int probed = g_fast_probed;
+        if (probed) {
+            uint32_t pw = g_fast_disp_w;
+            uint32_t ph = g_fast_disp_h;
+            float bs = (g_fast_scale >= 1.0f) ? g_fast_scale : 1.0f;
+            rep.status = 0;
+            rep.fb_available = (uint32_t)g_fast_available;
+            rep.pixel_width = pw;
+            rep.pixel_height = ph;
+            rep.logical_width = (uint32_t)llround((double)pw / (double)bs);
+            rep.logical_height = (uint32_t)llround((double)ph / (double)bs);
+            rep.disp_bpp = g_fast_disp_depth;
+            rep.disp_stride = g_fast_disp_stride;
+            rep.backing_scale = bs;
+            rep.default_scale = (g_fast_default_scale >= 1.0f) ? g_fast_default_scale : 1.0f;
+            rep.present_seq = g_fast_present_seq;
+            rep.last_frame_crc = g_fast_frame_crc;
+            rep.active_contexts = g_fast_active_ctx;
+        }
+        pthread_mutex_unlock(&g_stats_lock);
+        if (probed) {
+            ca_server_stats_t st;
+            sls_get_server_stats(&st);
+            rep.active_windows = st.active_windows;
+            rep.active_surfaces = st.active_surfaces;
+            rep.active_connections = st.active_connections;
+            send_reply(&rep.header, h->msgh_remote_port, CA_MSG_DISPLAY_PROPERTIES, sizeof(rep));
+            return;
+        }
+    }
 
     int status = 0;
     int need_notify = 0;

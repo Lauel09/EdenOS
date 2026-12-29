@@ -55,7 +55,8 @@ run() { # LOG COMMAND...
 
 # EdenOS's own code; the outside libraries are in the "desktop-base" target.
 OWN="eden-frameworks eden-harmony-shell-ui eden-app-pulse eden-app-beacon
-eden-app-system-settings eden-app-atlas eden-ipconfigd eden-mdnsresponder eden-fseventsd
+eden-app-system-information eden-app-system-settings eden-app-atlas eden-ipconfigd
+eden-mdnsresponder eden-fseventsd
 eden-usernoted eden-coreaudiod eden-loginwindow eden-dock eden-systemuiserver
 eden-reportcrash eden-login"
 [ "$ARCH" = arm64 ] && OWN="$OWN eden-kernelcache" || OWN="$OWN eden-kernel-amd64"
@@ -113,7 +114,10 @@ build_laptop_log() {
         mkdir -p "$SYSROOT/usr/libexec" "$SYSROOT/System/Library/LaunchDaemons" &&
         cp -f "$OBJ/eden-laptop-log" "$SYSROOT/usr/libexec/eden-laptop-log" &&
         cp -f "$ROOT/SystemLibrary/LaunchDaemons/org.edenos.laptop-log.plist" \
-            "$SYSROOT/System/Library/LaunchDaemons/org.edenos.laptop-log.plist"
+            "$SYSROOT/System/Library/LaunchDaemons/org.edenos.laptop-log.plist" &&
+        mkdir -p "$SYSROOT/usr/local/bin" &&
+        cp -f "$ROOT/tools/laptop-log/eden-laptop-diag.sh" "$SYSROOT/usr/local/bin/eden-laptop-diag" &&
+        chmod 755 "$SYSROOT/usr/local/bin/eden-laptop-diag"
 }
 
 cd "$ROOT"
@@ -144,12 +148,18 @@ if [ "$COMPILE" = 1 ]; then
         echo "build-image: warning: SwiftUI did not build and is not in the image (see $OUT/build.log)" >&2
     fi
     make_tools
+    run "$OUT/build.log" python3 "$ROOT/tools/build-harmony-theme.py" --arch "$ARCH"
     run "$OUT/build.log" build_folder CoreServices/SkyLightServer "$SAFE"
     run "$OUT/build.log" build_hidd
     run "$OUT/build.log" build_laptop_log
     run "$OUT/build.log" env EDEN_BUILD_DIR="$BUILD" EDEN_SDKROOT="$SDK" \
         bash tools/build-desktop-services.sh "$ARCH"
     if [ "$ARCH" = amd64 ]; then
+        if [ ! -d "$SYSROOT/Applications/Alacritty.app" ] &&
+            [ -d "$BUILD/sysroot-arm64/Applications/Alacritty.app" ]; then
+            mkdir -p "$SYSROOT/Applications"
+            cp -R "$BUILD/sysroot-arm64/Applications/Alacritty.app" "$SYSROOT/Applications/Alacritty.app"
+        fi
         # Start clean: a renamed driver left behind would claim the same device twice.
         # System.kext comes from the kernel build above.
         _ext="$SYSROOT/System/Library/Extensions"
@@ -187,6 +197,29 @@ fi
 mv -f "$MADE" "$IMG"
 
 echo "[3/3] Checking the image"
+check_fresh() { # SYSROOT_REL_BIN SRC_DIR [EXTRA_HDR...]
+    _bin="$SYSROOT/$1"; _src="$ROOT/$2"; shift 2
+    [ -f "$_bin" ] || die "required binary /$1 missing from $SYSROOT"
+    _newer=$(find "$_src" -type f \( -name '*.c' -o -name '*.m' -o -name '*.mm' -o -name '*.cpp' -o -name '*.h' \) -newer "$_bin" -print -quit 2>/dev/null || true)
+    if [ -n "$_newer" ]; then
+        die "stale binary /$1 is older than $_newer (rebuild before packing)"
+    fi
+    for _hdr in "$@"; do
+        if [ -f "$ROOT/$_hdr" ] && [ "$ROOT/$_hdr" -nt "$_bin" ]; then
+            die "stale binary /$1 is older than $_hdr (rebuild before packing)"
+        fi
+    done
+}
+if [ "$COMPILE" = 1 ]; then
+    check_fresh "System/Library/CoreServices/SkyLightServer" "CoreServices/SkyLightServer"
+    check_fresh "System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight" "Frameworks/SkyLight" "CoreServices/SkyLightServer/CARenderProto.h"
+    check_fresh "System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics" "Frameworks/CoreGraphics" "CoreServices/SkyLightServer/CARenderProto.h"
+    check_fresh "System/Library/Frameworks/AppKit.framework/Versions/C/AppKit" "Frameworks/AppKit" "CoreServices/SkyLightServer/CARenderProto.h"
+    check_fresh "System/Applications/Pulse.app/Contents/MacOS/Pulse" "Applications/Pulse"
+    check_fresh "System/Library/CoreServices/Atlas.app/Contents/MacOS/Atlas" "CoreServices/Filer"
+fi
+[ -x "$SYSROOT/Applications/Alacritty.app/Contents/MacOS/alacritty" ] || \
+    echo "build-image: warning: /Applications/Alacritty.app not staged in $SYSROOT" >&2
 _lipo="$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin/lipo"
 [ -x "$_lipo" ] || _lipo=$(command -v lipo || command -v llvm-lipo || true)
 for _req in usr/libexec/eden-auth usr/libexec/eden-wallpaper; do

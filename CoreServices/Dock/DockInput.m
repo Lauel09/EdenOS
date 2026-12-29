@@ -187,6 +187,8 @@ static void dock_handle_left_down(dock_state_t *dock, int sx, int sy) {
 
     /* 2. Generic folder stack popup click or outside dismiss */
     dock_tile_t stack_launch;
+    char stack_folder_open[256];
+    stack_folder_open[0] = '\0';
     int do_stack_launch = 0;
     int handled_stack = 0;
     pthread_mutex_lock(&dock->lock);
@@ -206,15 +208,20 @@ static void dock_handle_left_down(dock_state_t *dock, int sx, int sy) {
                 int row = ly / cell_h;
                 int idx = row * STACK_COLS + col;
                 if (col >= 0 && col < STACK_COLS && idx >= 0 && idx < dock->stack_item_count) {
-                    memset(&stack_launch, 0, sizeof(stack_launch));
-                    stack_launch.type = DOCK_TILE_APP;
-                    strncpy(stack_launch.name, dock->stack_items[idx].name,
-                            sizeof(stack_launch.name) - 1);
-                    strncpy(stack_launch.app_path, dock->stack_items[idx].path,
-                            sizeof(stack_launch.app_path) - 1);
-                    if (dock->stack_items[idx].is_app_bundle)
-                        populate_tile_from_bundle(&stack_launch, dock->stack_items[idx].path);
-                    do_stack_launch = 1;
+                    if (dock->stack_items[idx].is_dir && !dock->stack_items[idx].is_app_bundle) {
+                        snprintf(stack_folder_open, sizeof(stack_folder_open), "%s",
+                                 dock->stack_items[idx].path);
+                    } else {
+                        memset(&stack_launch, 0, sizeof(stack_launch));
+                        stack_launch.type = DOCK_TILE_APP;
+                        strncpy(stack_launch.name, dock->stack_items[idx].name,
+                                sizeof(stack_launch.name) - 1);
+                        strncpy(stack_launch.app_path, dock->stack_items[idx].path,
+                                sizeof(stack_launch.app_path) - 1);
+                        if (dock->stack_items[idx].is_app_bundle)
+                            populate_tile_from_bundle(&stack_launch, dock->stack_items[idx].path);
+                        do_stack_launch = 1;
+                    }
                 }
             }
         }
@@ -224,7 +231,9 @@ static void dock_handle_left_down(dock_state_t *dock, int sx, int sy) {
 
     if (handled_stack) {
         dock_close_stack(dock);
-        if (do_stack_launch)
+        if (stack_folder_open[0])
+            dock_open_folder_in_atlas(dock, stack_folder_open);
+        else if (do_stack_launch)
             dock_launch_tile_async(dock, &stack_launch, 1);
         return;
     }
