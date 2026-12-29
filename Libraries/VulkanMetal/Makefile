@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MPL-2.0
-# Builds libeden_vkmetal.dylib (Upstream Darling Indium + Iridium 0BSD over
-# Vulkan 1.3 + Khronos glslang runtime MSL lowering for Metal.framework)
+# Builds libeden_vkmetal.dylib (upstream Darling Indium + Iridium, 0BSD, over
+# Vulkan 1.3, and mslc, MIT, for Metal source text) for Metal.framework
 
 ROOT     := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/../..)
 BUILD    ?= $(if $(EDEN_BUILD_DIR),$(EDEN_BUILD_DIR),$(if $(BUILD_ROOT),$(BUILD_ROOT),$(abspath $(ROOT)/../build)))
@@ -9,6 +9,8 @@ ifeq ($(wildcard $(_TC_BASE)/usr/bin/clang++),)
 _TC_BASE := $(BUILD)/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
 endif
 TC       ?= $(_TC_BASE)/usr/bin
+CCACHE   ?= $(shell command -v ccache 2>/dev/null)
+CXX      := $(CCACHE) $(TC)/clang++
 ARCH     ?= arm64
 
 VK_ARCH  := $(if $(filter amd64 x86_64,$(ARCH)),x86_64,arm64)
@@ -17,6 +19,7 @@ VK_ROOT  ?= $(BUILD)/vk-$(VK_ARCH)/install
 LLVM_SRC ?= $(ROOT)/Developer/Default.xctoolchain/llvm/llvm/include
 LLVM_DIR ?= $(BUILD)/llvm-$(VK_ARCH)
 INDIUM   ?= $(ROOT)/contrib/indium
+MSLC     ?= $(ROOT)/contrib/mslc
 
 ifeq ($(_SYS_ARCH),arm64)
   TRIPLE    ?= aarch64-apple-darwin19
@@ -60,6 +63,7 @@ INDIUM_SRCS := \
 	$(INDIUM)/src/indium/command-buffer.cpp \
 	$(INDIUM)/src/indium/command-encoder.cpp \
 	$(INDIUM)/src/indium/command-queue.cpp \
+	$(INDIUM)/src/indium/command-timestamps.cpp \
 	$(INDIUM)/src/indium/compute-command-encoder.cpp \
 	$(INDIUM)/src/indium/compute-pipeline.cpp \
 	$(INDIUM)/src/indium/counter.cpp \
@@ -69,38 +73,49 @@ INDIUM_SRCS := \
 	$(INDIUM)/src/indium/dmabuf-export.cpp \
 	$(INDIUM)/src/indium/dynamic-vk.cpp \
 	$(INDIUM)/src/indium/event.cpp \
+	$(INDIUM)/src/indium/extended-range-kernel.cpp \
+	$(INDIUM)/src/indium/function-table.cpp \
 	$(INDIUM)/src/indium/hazard-tracker.cpp \
 	$(INDIUM)/src/indium/heap.cpp \
 	$(INDIUM)/src/indium/indium.cpp \
 	$(INDIUM)/src/indium/library.cpp \
 	$(INDIUM)/src/indium/memory-pool.cpp \
+	$(INDIUM)/src/indium/multisample-readback-kernel.cpp \
 	$(INDIUM)/src/indium/parallel-render-command-encoder.cpp \
 	$(INDIUM)/src/indium/pipeline-cache.cpp \
 	$(INDIUM)/src/indium/pipeline-timing.cpp \
 	$(INDIUM)/src/indium/render-command-encoder.cpp \
 	$(INDIUM)/src/indium/render-pipeline.cpp \
-	$(INDIUM)/src/indium/spirv-stencil-export.cpp \
-	$(INDIUM)/src/indium/spirv-float-controls.cpp \
 	$(INDIUM)/src/indium/resource.cpp \
+	$(INDIUM)/src/indium/resource-heap.cpp \
 	$(INDIUM)/src/indium/sampler.cpp \
-	$(INDIUM)/src/indium/spirv-scan.cpp \
-	$(INDIUM)/src/indium/extended-range-kernel.cpp \
 	$(INDIUM)/src/indium/sha256.cpp \
+	$(INDIUM)/src/indium/spirv-float-controls.cpp \
+	$(INDIUM)/src/indium/spirv-pull-interpolation.cpp \
+	$(INDIUM)/src/indium/spirv-scan.cpp \
+	$(INDIUM)/src/indium/spirv-stencil-export.cpp \
+	$(INDIUM)/src/indium/spirv-texture-lod.cpp \
+	$(INDIUM)/src/indium/tessellation.cpp \
 	$(INDIUM)/src/indium/texture.cpp \
-	$(INDIUM)/src/indium/visibility-results.cpp \
 	$(INDIUM)/src/indium/texture-upload.cpp \
+	$(INDIUM)/src/indium/tile-render-pipeline.cpp \
+	$(INDIUM)/src/indium/timestamp-convert-kernel.cpp \
 	$(INDIUM)/src/indium/translation-cache.cpp \
 	$(INDIUM)/src/indium/translation-record.cpp \
-	$(INDIUM)/src/indium/translation-store.cpp
+	$(INDIUM)/src/indium/translation-store.cpp \
+	$(INDIUM)/src/indium/visibility-results.cpp
+
+MSLC_SRCS := $(sort $(wildcard $(MSLC)/src/*.cpp $(MSLC)/src/*/*.cpp))
 
 BRIDGE_SRCS := \
 	$(CURDIR)/indium_bridge.cpp \
-	$(CURDIR)/msl_to_spirv.cpp
+	$(CURDIR)/msl_library.cpp
 
 IRIDIUM_OBJS := $(patsubst $(INDIUM)/src/iridium/%.cpp,$(OBJ_DIR)/iridium_%.o,$(IRIDIUM_SRCS))
 INDIUM_OBJS  := $(patsubst $(INDIUM)/src/indium/%.cpp,$(OBJ_DIR)/indium_%.o,$(INDIUM_SRCS))
-BRIDGE_OBJS  := $(OBJ_DIR)/indium_bridge.o $(OBJ_DIR)/msl_to_spirv.o
-ALL_OBJS     := $(IRIDIUM_OBJS) $(INDIUM_OBJS) $(BRIDGE_OBJS)
+MSLC_OBJS    := $(patsubst $(MSLC)/src/%.cpp,$(OBJ_DIR)/mslc/%.o,$(MSLC_SRCS))
+BRIDGE_OBJS  := $(OBJ_DIR)/indium_bridge.o $(OBJ_DIR)/msl_library.o
+ALL_OBJS     := $(IRIDIUM_OBJS) $(INDIUM_OBJS) $(MSLC_OBJS) $(BRIDGE_OBJS)
 
 COMMON_CXXFLAGS := --target=$(TRIPLE) -mmacos-version-min=10.15 -isysroot $(SDK) \
                    $(ARCH_CAPS) -std=c++17 -O2 -fPIC -fvisibility=hidden \
@@ -120,7 +135,12 @@ INDIUM_CXXFLAGS  := $(COMMON_CXXFLAGS) \
                     -I$(GEN_DIR)/indium \
                     -Wno-unused-parameter -Wno-sign-compare -Wno-deprecated-declarations
 
+MSLC_CXXFLAGS    := $(COMMON_CXXFLAGS) \
+                    -I$(MSLC)/include -I$(MSLC)/src \
+                    -Wno-unused-parameter -Wno-sign-compare -Wno-switch
+
 BRIDGE_CXXFLAGS  := $(COMMON_CXXFLAGS) -fvisibility=default \
+                    -I$(MSLC)/include -I$(LLVM_DIR)/include -I$(LLVM_SRC) \
                     -Wall -Wextra -Wno-unused-parameter
 
 LDFLAGS  := --target=$(TRIPLE) -mmacos-version-min=10.15 -isysroot $(SDK) $(ARCH_CAPS) \
@@ -141,16 +161,8 @@ LLVM_LIBS := \
 	-lLLVMCFGuard -lLLVMCodeGen -lLLVMCodeGenTypes -lLLVMSelectionDAG \
 	-lLLVMGlobalISel -lLLVMAsmPrinter
 
-GLSLANG_LIBS := \
-	$(VK_ROOT)/lib/libglslang.a \
-	$(VK_ROOT)/lib/libglslang-default-resource-limits.a \
-	$(VK_ROOT)/lib/libSPIRV.a \
-	$(VK_ROOT)/lib/libMachineIndependent.a \
-	$(VK_ROOT)/lib/libGenericCodeGen.a \
-	$(VK_ROOT)/lib/libOSDependent.a
-
 # LLVMSupport looks up terminal colours through terminfo.
-LIBS := $(GLSLANG_LIBS) $(LLVM_LIBS) -lncurses -lz -lc++ -lSystem
+LIBS := $(LLVM_LIBS) -lncurses -lz -lc++ -lSystem
 
 .PHONY: all stage clean
 
@@ -158,27 +170,31 @@ all: $(TARGET)
 
 $(GEN_DIR)/iridium/iridium-id.hpp:
 	@mkdir -p $(GEN_DIR)/iridium
-	@printf '#pragma once\n#define INDIUM_TRANSLATOR_ID "edenos-iridium-894df8d-llvm17.0.6"\n' > $@
+	@printf '#pragma once\n#define INDIUM_TRANSLATOR_ID "edenos-iridium-22e1a913-llvm17.0.6"\n' > $@
 
 $(GEN_DIR)/indium/record-id.hpp:
 	@mkdir -p $(GEN_DIR)/indium
-	@printf '#pragma once\n#define INDIUM_RECORD_ID "edenos-indium-record-894df8d"\n' > $@
+	@printf '#pragma once\n#define INDIUM_RECORD_ID "edenos-indium-record-22e1a913"\n' > $@
 
 $(OBJ_DIR)/iridium_%.o: $(INDIUM)/src/iridium/%.cpp $(GEN_DIR)/iridium/iridium-id.hpp
 	@mkdir -p $(OBJ_DIR)
-	$(TC)/clang++ $(IRIDIUM_CXXFLAGS) -c $< -o $@
+	$(CXX) $(IRIDIUM_CXXFLAGS) -c $< -o $@
 
 $(OBJ_DIR)/indium_%.o: $(INDIUM)/src/indium/%.cpp $(GEN_DIR)/indium/record-id.hpp
 	@mkdir -p $(OBJ_DIR)
-	$(TC)/clang++ $(INDIUM_CXXFLAGS) -c $< -o $@
+	$(CXX) $(INDIUM_CXXFLAGS) -c $< -o $@
 
-$(OBJ_DIR)/indium_bridge.o: $(CURDIR)/indium_bridge.cpp $(CURDIR)/eden_vkmetal.h $(CURDIR)/msl_to_indium.hpp
-	@mkdir -p $(OBJ_DIR)
-	$(TC)/clang++ $(BRIDGE_CXXFLAGS) -c $< -o $@
+$(OBJ_DIR)/mslc/%.o: $(MSLC)/src/%.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(MSLC_CXXFLAGS) -c $< -o $@
 
-$(OBJ_DIR)/msl_to_spirv.o: $(CURDIR)/msl_to_spirv.cpp $(CURDIR)/eden_vkmetal.h $(CURDIR)/msl_to_indium.hpp
+$(OBJ_DIR)/indium_bridge.o: $(CURDIR)/indium_bridge.cpp $(CURDIR)/eden_vkmetal.h $(CURDIR)/msl_library.hpp
 	@mkdir -p $(OBJ_DIR)
-	$(TC)/clang++ $(BRIDGE_CXXFLAGS) -c $< -o $@
+	$(CXX) $(BRIDGE_CXXFLAGS) -c $< -o $@
+
+$(OBJ_DIR)/msl_library.o: $(CURDIR)/msl_library.cpp $(CURDIR)/msl_library.hpp
+	@mkdir -p $(OBJ_DIR)
+	$(CXX) $(BRIDGE_CXXFLAGS) -c $< -o $@
 
 $(TARGET): $(ALL_OBJS)
 	$(TC)/clang++ $(LDFLAGS) $(ALL_OBJS) $(LIBS) -o $@

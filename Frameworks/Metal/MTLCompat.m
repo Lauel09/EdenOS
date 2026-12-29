@@ -14,6 +14,7 @@
 #include <dispatch/dispatch.h>
 #include <pthread.h>
 #include <stdint.h>
+#include "eden_vkmetal.h"
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -518,27 +519,22 @@ void MTLRemoveDeviceObserver(id<NSObject> observer) {
     return [_byIndex hash] ^ ([_byName hash] * 31u);
 }
 
-- (BOOL)_edenConstantForIndex:(NSUInteger)index
-                         type:(MTLDataType *)outType
-                        bytes:(const void **)outBytes
-                       length:(size_t *)outLen {
-    EdenMTLConstantEntry *e = [_byIndex objectForKey:[NSNumber numberWithUnsignedInteger:index]];
-    if (!e || !e->_data) return NO;
-    if (outType) *outType = e->_type;
-    if (outBytes) *outBytes = [e->_data bytes];
-    if (outLen) *outLen = [e->_data length];
-    return YES;
+/* Every value, for eden_vkm_library_new_function_with_constants. The entries point into this object. */
+- (NSData *)_edenConstants {
+    NSMutableData *all = [NSMutableData data];
+    for (NSNumber *k in _byIndex) {
+        EdenMTLConstantEntry *e = [_byIndex objectForKey:k];
+        eden_vkm_constant_t c = { NULL, [k unsignedIntegerValue], (uint32_t)e->_type, [e->_data bytes] };
+        [all appendBytes:&c length:sizeof(c)];
+    }
+    for (NSString *k in _byName) {
+        EdenMTLConstantEntry *e = [_byName objectForKey:k];
+        eden_vkm_constant_t c = { [k UTF8String], 0, (uint32_t)e->_type, [e->_data bytes] };
+        [all appendBytes:&c length:sizeof(c)];
+    }
+    return all;
 }
 @end
-
-BOOL _EdenMTLConstantValueForIndex(MTLFunctionConstantValues *vals,
-                                   NSUInteger index,
-                                   MTLDataType *outType,
-                                   const void **outBytes,
-                                   size_t *outLen) {
-    if (!vals) return NO;
-    return [vals _edenConstantForIndex:index type:outType bytes:outBytes length:outLen];
-}
 
 /* ------------------------------------------------------------------------- */
 /* MTLSharedEventListener & Events                                           */
