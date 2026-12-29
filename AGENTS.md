@@ -23,7 +23,8 @@ Rules for all EdenOS contributors and AI agents. `Kernel/`, `CoreServices/SkyLig
   - Put architecture differences in explicit hooks, not `#ifdef __aarch64__`/`__x86_64__` in common code. Use acquire/release atomics and barriers for ARM64. Discover hardware from DT/ACPI/PCI.
 - **Languages:** C, C++, Swift, Denim, Objective-C, plus required asm and shaders. Never Rust, Go, Zig or Nim. Shell and Python are fine for scripts; never port `.sh` to Denim.
 - **No lockdown (`FREEDOM`):** never enforce Gatekeeper/quarantine, notarization, SIP/sealed system, AMFI/code-signing kills, entitlement denials or TCC blocks against the owner. Answer valid/allowed and mark the difference `FREEDOM`.
-- **Private by default:** AI (`FoundationModels`, local LLMs), Location, cloud sync, telemetry, background indexing and heavy blur stay available but **OFF by default**. No phoning home, silent downloads or nagging.
+- **Private by default:** AI (`FoundationModels`, local LLMs), Location, cloud sync, telemetry and background indexing stay available but **OFF by default**. No phoning home, silent downloads or nagging.
+- **Blur belongs to Harmony Modern only:** there, backdrop blur of the Dock, menus, menu bar, sidebars and popovers is **ON by default**, as in recent macOS. Settings can turn it off, and the solid look must stay complete. **Harmony Classic never blurs:** like OS X Mavericks it uses solid metallic gradients, thick bevelled controls and a drawn Dock shelf.
 
 ## Upstream Code
 - Never rewrite commodity engines, protocols, drivers, codecs, crypto/auth or math/DSP when a permissive upstream exists (`MIT`, `BSD`, `Apache-2.0`, `MPL-2.0`, `ISC`, approved dynamic `LGPL-2.1`; never GPL/AGPL). Link what is in `Libraries/` or `contrib/`; no duplicates.
