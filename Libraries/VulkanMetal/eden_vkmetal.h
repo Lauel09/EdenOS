@@ -59,8 +59,10 @@ typedef enum {
     EDEN_VKM_FMT_BGRA8_SRGB     = 81,
     EDEN_VKM_FMT_RGBA16_FLOAT   = 115,
     EDEN_VKM_FMT_RGBA32_FLOAT   = 125,
-    EDEN_VKM_FMT_DEPTH32_FLOAT  = 252,
+    EDEN_VKM_FMT_DEPTH32_FLOAT    = 252,
+    EDEN_VKM_FMT_STENCIL8         = 253,
     EDEN_VKM_FMT_DEPTH24_STENCIL8 = 255,
+    EDEN_VKM_FMT_DEPTH32_STENCIL8 = 260,
 } eden_vkm_format_t;
 
 typedef enum {
@@ -152,6 +154,7 @@ typedef struct {
     eden_vkm_function_t *fs_fn;
     eden_vkm_pipe_color_t colors[EDEN_VKM_MAX_COLOR_ATTACHMENTS];
     eden_vkm_format_t    depth_fmt;
+    eden_vkm_format_t    stencil_fmt;
     uint32_t             attr_count;
     const eden_vkm_vertex_attr_t   *attrs;
     uint32_t             layout_count;
@@ -163,6 +166,8 @@ typedef struct {
     eden_vkm_load_action_t   load;
     eden_vkm_store_action_t  store;
     double                   clear[4];
+    uint32_t                 level;
+    uint32_t                 slice;
 } eden_vkm_pass_color_t;
 
 typedef struct {
@@ -172,6 +177,17 @@ typedef struct {
     eden_vkm_load_action_t   depth_load;
     eden_vkm_store_action_t  depth_store;
     double                   clear_depth;
+    uint32_t                 depth_level;
+    uint32_t                 depth_slice;
+
+    eden_vkm_texture_t      *stencil_target;
+    eden_vkm_load_action_t   stencil_load;
+    eden_vkm_store_action_t  stencil_store;
+    uint32_t                 clear_stencil;
+    uint32_t                 stencil_level;
+    uint32_t                 stencil_slice;
+
+    eden_vkm_buffer_t       *visibility_result_buf;
 } eden_vkm_render_pass_desc_t;
 
 typedef void (*eden_vkm_completed_cb_t)(void *ctx);
@@ -197,13 +213,33 @@ eden_vkm_texture_t *eden_vkm_texture_create(eden_vkm_device_t *dev,
                                             uint32_t usage_flags,
                                             eden_vkm_storage_mode_t storage_mode,
                                             void *external_ptr, size_t external_stride);
+eden_vkm_texture_t *eden_vkm_texture_create_ex(eden_vkm_device_t *dev,
+                                               uint32_t texture_type,
+                                               uint32_t width, uint32_t height, uint32_t depth,
+                                               uint32_t mipmap_level_count, uint32_t array_length,
+                                               eden_vkm_format_t fmt,
+                                               uint32_t usage_flags,
+                                               eden_vkm_storage_mode_t storage_mode,
+                                               void *external_ptr, size_t external_stride);
 void                eden_vkm_texture_destroy(eden_vkm_device_t *dev, eden_vkm_texture_t *tex);
 int                 eden_vkm_texture_upload(eden_vkm_device_t *dev, eden_vkm_texture_t *tex,
                                             uint32_t x, uint32_t y, uint32_t w, uint32_t h,
                                             const void *src, size_t bytes_per_row);
+int                 eden_vkm_texture_upload_ex(eden_vkm_device_t *dev, eden_vkm_texture_t *tex,
+                                               uint32_t level, uint32_t slice,
+                                               uint32_t x, uint32_t y, uint32_t z,
+                                               uint32_t w, uint32_t h, uint32_t d,
+                                               const void *src, size_t bytes_per_row,
+                                               size_t bytes_per_image);
 int                 eden_vkm_texture_readback(eden_vkm_device_t *dev, eden_vkm_texture_t *tex,
                                               uint32_t x, uint32_t y, uint32_t w, uint32_t h,
                                               void *dst, size_t bytes_per_row);
+int                 eden_vkm_texture_readback_ex(eden_vkm_device_t *dev, eden_vkm_texture_t *tex,
+                                                 uint32_t level, uint32_t slice,
+                                                 uint32_t x, uint32_t y, uint32_t z,
+                                                 uint32_t w, uint32_t h, uint32_t d,
+                                                 void *dst, size_t bytes_per_row,
+                                                 size_t bytes_per_image);
 int                 eden_vkm_texture_sync_external(eden_vkm_device_t *dev, eden_vkm_texture_t *tex);
 
 /* Samplers */
@@ -214,9 +250,24 @@ eden_vkm_sampler_t *eden_vkm_sampler_create(eden_vkm_device_t *dev,
 void                eden_vkm_sampler_destroy(eden_vkm_device_t *dev, eden_vkm_sampler_t *samp);
 
 /* DepthStencilState */
+typedef struct {
+    int      enabled;
+    uint32_t compare_fn;
+    uint32_t stencil_fail_op;
+    uint32_t depth_fail_op;
+    uint32_t depth_stencil_pass_op;
+    uint32_t read_mask;
+    uint32_t write_mask;
+} eden_vkm_stencil_desc_t;
+
 eden_vkm_depth_stencil_t *eden_vkm_depth_stencil_create(eden_vkm_device_t *dev,
                                                         eden_vkm_compare_fn_t compare_fn,
                                                         int depth_write_enabled);
+eden_vkm_depth_stencil_t *eden_vkm_depth_stencil_create_ex(eden_vkm_device_t *dev,
+                                                           eden_vkm_compare_fn_t compare_fn,
+                                                           int depth_write_enabled,
+                                                           const eden_vkm_stencil_desc_t *front,
+                                                           const eden_vkm_stencil_desc_t *back);
 void                      eden_vkm_depth_stencil_destroy(eden_vkm_device_t *dev,
                                                          eden_vkm_depth_stencil_t *ds);
 
@@ -331,10 +382,29 @@ void eden_vkm_render_enc_set_viewport(eden_vkm_render_enc_t *enc,
                                       double znear, double zfar);
 void eden_vkm_render_enc_set_scissor(eden_vkm_render_enc_t *enc,
                                      uint32_t x, uint32_t y, uint32_t w, uint32_t h);
+void eden_vkm_render_enc_set_cull_mode(eden_vkm_render_enc_t *enc, uint32_t cull_mode);
+void eden_vkm_render_enc_set_front_facing_winding(eden_vkm_render_enc_t *enc, uint32_t winding);
+void eden_vkm_render_enc_set_triangle_fill_mode(eden_vkm_render_enc_t *enc, uint32_t fill_mode);
+void eden_vkm_render_enc_set_depth_clip_mode(eden_vkm_render_enc_t *enc, uint32_t depth_clip_mode);
+void eden_vkm_render_enc_set_depth_bias(eden_vkm_render_enc_t *enc,
+                                        float depth_bias, float slope_scale, float clamp);
+void eden_vkm_render_enc_set_blend_color(eden_vkm_render_enc_t *enc,
+                                         float r, float g, float b, float a);
+void eden_vkm_render_enc_set_stencil_ref(eden_vkm_render_enc_t *enc,
+                                         uint32_t front, uint32_t back);
+void eden_vkm_render_enc_set_visibility_result_mode(eden_vkm_render_enc_t *enc,
+                                                    uint32_t mode, size_t offset);
 void eden_vkm_render_enc_set_vertex_buffer(eden_vkm_render_enc_t *enc,
                                            eden_vkm_buffer_t *buf, size_t offset, size_t index);
 void eden_vkm_render_enc_set_vertex_bytes(eden_vkm_render_enc_t *enc,
                                           const void *bytes, size_t length, size_t index);
+void eden_vkm_render_enc_set_vertex_texture(eden_vkm_render_enc_t *enc,
+                                            eden_vkm_texture_t *tex, size_t index);
+void eden_vkm_render_enc_set_vertex_sampler(eden_vkm_render_enc_t *enc,
+                                            eden_vkm_sampler_t *samp, size_t index);
+void eden_vkm_render_enc_set_vertex_sampler_lod(eden_vkm_render_enc_t *enc,
+                                                eden_vkm_sampler_t *samp,
+                                                float lod_min, float lod_max, size_t index);
 void eden_vkm_render_enc_set_fragment_buffer(eden_vkm_render_enc_t *enc,
                                              eden_vkm_buffer_t *buf, size_t offset, size_t index);
 void eden_vkm_render_enc_set_fragment_bytes(eden_vkm_render_enc_t *enc,
@@ -343,6 +413,13 @@ void eden_vkm_render_enc_set_fragment_texture(eden_vkm_render_enc_t *enc,
                                               eden_vkm_texture_t *tex, size_t index);
 void eden_vkm_render_enc_set_fragment_sampler(eden_vkm_render_enc_t *enc,
                                               eden_vkm_sampler_t *samp, size_t index);
+void eden_vkm_render_enc_set_fragment_sampler_lod(eden_vkm_render_enc_t *enc,
+                                                  eden_vkm_sampler_t *samp,
+                                                  float lod_min, float lod_max, size_t index);
+void eden_vkm_render_enc_use_buffer(eden_vkm_render_enc_t *enc,
+                                    eden_vkm_buffer_t *buf, uint32_t usage, uint32_t stages);
+void eden_vkm_render_enc_use_texture(eden_vkm_render_enc_t *enc,
+                                     eden_vkm_texture_t *tex, uint32_t usage, uint32_t stages);
 void eden_vkm_render_enc_draw(eden_vkm_render_enc_t *enc, eden_vkm_prim_t prim,
                               size_t vertex_start, size_t vertex_count, size_t instance_count,
                               size_t base_instance);
@@ -379,9 +456,32 @@ void eden_vkm_blit_enc_copy_texture(eden_vkm_blit_enc_t *enc,
                                     eden_vkm_texture_t *src, uint32_t sx, uint32_t sy,
                                     eden_vkm_texture_t *dst, uint32_t dx, uint32_t dy,
                                     uint32_t w, uint32_t h);
+void eden_vkm_blit_enc_copy_texture_ex(eden_vkm_blit_enc_t *enc,
+                                       eden_vkm_texture_t *src, uint32_t src_slice, uint32_t src_level,
+                                       uint32_t sx, uint32_t sy, uint32_t sz,
+                                       uint32_t w, uint32_t h, uint32_t d,
+                                       eden_vkm_texture_t *dst, uint32_t dst_slice, uint32_t dst_level,
+                                       uint32_t dx, uint32_t dy, uint32_t dz);
+void eden_vkm_blit_enc_copy_buffer_to_texture(eden_vkm_blit_enc_t *enc,
+                                              eden_vkm_buffer_t *src, size_t src_off,
+                                              size_t src_bpr, size_t src_bpi,
+                                              uint32_t w, uint32_t h, uint32_t d,
+                                              eden_vkm_texture_t *dst, uint32_t dst_slice, uint32_t dst_level,
+                                              uint32_t dx, uint32_t dy, uint32_t dz,
+                                              uint32_t options);
+void eden_vkm_blit_enc_copy_texture_to_buffer(eden_vkm_blit_enc_t *enc,
+                                              eden_vkm_texture_t *src, uint32_t src_slice, uint32_t src_level,
+                                              uint32_t sx, uint32_t sy, uint32_t sz,
+                                              uint32_t w, uint32_t h, uint32_t d,
+                                              eden_vkm_buffer_t *dst, size_t dst_off,
+                                              size_t dst_bpr, size_t dst_bpi,
+                                              uint32_t options);
 void eden_vkm_blit_enc_fill_buffer(eden_vkm_blit_enc_t *enc,
                                    eden_vkm_buffer_t *buf, size_t offset, size_t length,
                                    uint8_t value);
+void eden_vkm_blit_enc_generate_mipmaps(eden_vkm_blit_enc_t *enc, eden_vkm_texture_t *tex);
+void eden_vkm_blit_enc_synchronize_buffer(eden_vkm_blit_enc_t *enc, eden_vkm_buffer_t *buf);
+void eden_vkm_blit_enc_synchronize_texture(eden_vkm_blit_enc_t *enc, eden_vkm_texture_t *tex);
 void eden_vkm_blit_enc_end(eden_vkm_blit_enc_t *enc);
 
 #ifdef __cplusplus
