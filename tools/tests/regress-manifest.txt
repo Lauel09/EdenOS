@@ -510,6 +510,7 @@ tier1 | BUILD-opengl-obj-deps | host | sh tools/tests/HB-BUILD-opengl-obj-deps-g
 
 # --- AppKit / SwiftUI bug fixes (#238 #240 #243 #246 #248 #285 #287) ---
 tier1 | APPKIT-document-open-save | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-document-open-save
+tier1 | APPKIT-document-close-cancel | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-document-close-cancel
 tier1 | APPKIT-nsfont-maxadvance-fixedpitch | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-nsfont-maxadvance-fixedpitch
 tier1 | APPKIT-dragging-main-thread | arm64 | sh tools/tests/HB-APPKIT-dragging-main-thread-gate.sh --arch {ARCH}
 tier1 | APPKIT-nswindow-next-event-timeout | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-nswindow-next-event-timeout
