@@ -5,15 +5,15 @@
 
 MK_WERROR = no
 SUBDIR =
-KEXT = EdenIntelBacklight
+KEXT = EdenBacklight
 KERNEL_PRIVATE = yes
 INFO_PLIST = Info.plist
-BUNDLE_IDENTIFIER = com.edenos.driver.EdenIntelBacklight
+BUNDLE_IDENTIFIER = com.edenos.driver.EdenBacklight
 BUNDLE_VERSION = 1.0.0
 
 CXXSTD = gnu++11
 
-SRCS = EdenIntelBacklight.cpp
+SRCS = EdenBacklight.cpp EdenIntelBackend.cpp EdenAcpiBackend.cpp
 
 CFLAGS = -Wall \
 	-Wno-implicit-int-conversion \
@@ -25,6 +25,7 @@ CFLAGS = -Wall \
 	-I${.CURDIR} \
 	-I${.CURDIR:H}/IOGraphics/IOGraphicsFamily \
 	-I${.CURDIR:H}/IOACPIFamily/include \
+	-I${.CURDIR:H}/IOACPIFamily/uacpi/include \
 	-I${.CURDIR:H}/IOPCIFamily \
 	-I${.CURDIR}/../../xnu/iokit \
 	-I${.CURDIR}/../../xnu/osfmk \

@@ -5,9 +5,10 @@
  * Year: 2026
  *
  * Guest probe for issue #415: reports whether any IOGraphics display exposes
- * the standard brightness parameter and whether EdenIntelBacklight attached.
- * On QEMU (no 8086:8A56 hardware) both must be false/zero, which is the exact
- * condition under which System Settings hides the Displays brightness slider.
+ * the standard brightness parameter and whether EdenBacklight attached.
+ * On QEMU (no usable backlight hardware) both must be false/zero, which is
+ * the exact condition under which System Settings hides the Displays
+ * brightness slider.
  * It also injects a consumer brightness-key event through hidd and checks that
  * an application monitor still receives both brightness directions.
  */
@@ -146,7 +147,7 @@ int main(void)
     io_iterator_t iter = IO_OBJECT_NULL;
     int framebuffers = 0;
     int supported = 0;
-    int attached = count_matching("EdenIntelBacklight");
+    int attached = count_matching("EdenBacklight");
 
     if (IOServiceGetMatchingServices(kIOMasterPortDefault,
                                      IOServiceMatching("IOFramebuffer"), &iter) == KERN_SUCCESS &&
