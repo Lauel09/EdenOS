@@ -816,6 +816,11 @@ static void *dock_action_worker(void *arg) {
         return NULL;
     }
 
+    int has_app_path = (chosen->app_path[0] != '\0');
+    pid_t live_pid = 0;
+    if (has_app_path)
+        live_pid = dock_find_pid_for_app_path(dock, chosen->app_path, chosen->exec_name);
+    int app_live = has_app_path ? (live_pid > 0) : 1;
     int did_activate = 0;
     ca_msg_win_list_rep_t pre_wl;
     memset(&pre_wl, 0, sizeof(pre_wl));
@@ -826,13 +831,13 @@ static void *dock_action_worker(void *arg) {
         return NULL;
     }
 
-    if (chosen->is_minimized && chosen->wid != 0) {
+    if (app_live && chosen->is_minimized && chosen->wid != 0) {
         const char *atitle = chosen->win_title[0] ? chosen->win_title : chosen->name;
         int rc = dock_sls_activate(dock, chosen->wid, atitle);
         fprintf(stderr, "DOCK: click tile=%s unminimize wid=%u rc=%d\n", chosen->name, chosen->wid,
                 rc);
-        did_activate = 1;
-    } else if (have_pre_wl) {
+        did_activate = (rc == 0);
+    } else if (app_live && have_pre_wl) {
         uint32_t match_wids[DOCK_MAX_TILE_WIDS];
         char match_titles[DOCK_MAX_TILE_WIDS][CA_TITLE_MAX];
         int mcnt = 0;
@@ -867,17 +872,28 @@ static void *dock_action_worker(void *arg) {
             int path_mismatch = 0;
             if (opid > 0 || oapp[0] != '\0') {
                 int path_match = -1;
-                if (opid > 0 && chosen->app_path[0]) {
+                if (opid > 0 && has_app_path) {
                     path_match =
                         dock_pid_matches_app_path(dock, opid, chosen->app_path, chosen->exec_name);
                 }
-                if (path_match == 0) {
+                if (has_app_path && opid > 0) {
+                    if (path_match == 0) {
+                        path_mismatch = 1;
+                    } else if (path_match == 1 || (live_pid > 0 && opid == live_pid)) {
+                        owner_hit = 1;
+                    } else {
+                        /* Owner is gone or cannot be resolved as this app. */
+                        path_mismatch = 1;
+                    }
+                } else if (path_match == 0) {
                     path_mismatch = 1;
                 } else if (path_match == 1 || (chosen->pid > 0 && opid == chosen->pid) ||
                            (oapp[0] && dock_title_matches_tile(oapp, chosen))) {
                     owner_hit = 1;
                 }
             }
+            if (has_app_path && opid > 0 && !owner_hit)
+                continue;
             int title_hit = (!path_mismatch && dock_title_matches_tile(wi->title, chosen));
             if (!is_known_wid && !owner_hit && !title_hit)
                 continue;
@@ -916,25 +932,25 @@ static void *dock_action_worker(void *arg) {
                                    match_titles[primary][0] ? match_titles[primary] : chosen->name);
             fprintf(stderr, "DOCK: click tile=%s activate wid=%u count=%d rc=%d\n", chosen->name,
                     match_wids[primary], mcnt, rc);
-            did_activate = 1;
+            did_activate = (rc == 0);
         } else if (min_wid != 0) {
             int rc = dock_sls_activate(dock, min_wid, min_title[0] ? min_title : chosen->name);
             fprintf(stderr, "DOCK: click tile=%s restore-min wid=%u rc=%d\n", chosen->name, min_wid,
                     rc);
-            did_activate = 1;
+            did_activate = (rc == 0);
         }
     }
 
-    if (!did_activate && (chosen->is_running || chosen->is_minimized) && chosen->wid != 0) {
+    if (!did_activate && app_live && (chosen->is_running || chosen->is_minimized) &&
+        chosen->wid != 0) {
         const char *atitle = chosen->win_title[0] ? chosen->win_title : chosen->name;
         int rc = dock_sls_activate(dock, chosen->wid, atitle);
         fprintf(stderr, "DOCK: click tile=%s activate-fallback wid=%u rc=%d\n", chosen->name,
                 chosen->wid, rc);
-        did_activate = 1;
+        did_activate = (rc == 0);
     }
 
-    if (!did_activate && chosen->app_path[0] != '\0') {
-        pid_t live_pid = dock_find_pid_for_app_path(dock, chosen->app_path, chosen->exec_name);
+    if (!did_activate && has_app_path) {
         if (live_pid > 0) {
             if (have_pre_wl) {
                 for (uint32_t i = 0; i < pre_wl.count; i++) {
