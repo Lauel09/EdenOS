@@ -51,6 +51,7 @@ KNOWN_STYLE_VALUES = {
     "button.style": {"modern", "classic"},
     "tooltip.style": {"modern", "classic"},
     "window.style": {"modern", "classic"},
+    "window.controls": {"flat", "glossy"},
 }
 
 REQUIRED_COLOR_TOKENS = (
@@ -458,10 +459,14 @@ def emit_fallback_header(out_path: Path, accents_spec: dict, modern_theme: dict)
     has_blur = 1 if "backdropBlur" in modern_theme.get("options", []) else 0
     win_cr = float(modern_theme.get("metrics", {}).get("windowCornerRadius", 10.0))
     bevel = float(modern_theme.get("metrics", {}).get("bevelStrength", 0.0))
+    glossy_ctl = 1 if modern_theme.get("styles", {}).get("window.controls") == "glossy" else 0
+    classic_win = 1 if modern_theme.get("styles", {}).get("window.style") == "classic" else 0
     lines.append(f"#define HARMONY_FALLBACK_DEFAULT_BLUR {def_blur}")
     lines.append(f"#define HARMONY_FALLBACK_SUPPORTS_BLUR {has_blur}")
     lines.append(f"#define HARMONY_FALLBACK_WIN_CORNER_RADIUS {win_cr:.2f}f")
     lines.append(f"#define HARMONY_FALLBACK_BEVEL_STRENGTH {bevel:.2f}f")
+    lines.append(f"#define HARMONY_FALLBACK_WINDOW_CONTROLS_GLOSSY {glossy_ctl}")
+    lines.append(f"#define HARMONY_FALLBACK_WINDOW_STYLE_CLASSIC {classic_win}")
     mats = modern_theme.get("materials", {})
     for mat_name, mat_id in sorted(MATERIAL_IDS.items(), key=lambda kv: kv[1]):
         m = mats[mat_name]
@@ -483,9 +488,20 @@ def emit_fallback_header(out_path: Path, accents_spec: dict, modern_theme: dict)
             ("windowTitlebarBottomFocused", "TB_BOT_FOC"),
             ("windowTitlebarTopUnfocused", "TB_TOP_UNF"),
             ("windowTitlebarBottomUnfocused", "TB_BOT_UNF"),
+            ("windowTitlebarSeparatorColor", "TB_SEP"),
         ):
             r, g, b, _ = parse_hex_rgba(app[key])
             lines.append(f"#define HARMONY_FALLBACK_{prefix}_{suf} {{ {_u8(r)}, {_u8(g)}, {_u8(b)} }}")
+    for key, suf in (
+        ("windowControlCloseFill", "CTL_CLOSE_FILL"),
+        ("windowControlCloseStroke", "CTL_CLOSE_STROKE"),
+        ("windowControlMinimizeFill", "CTL_MIN_FILL"),
+        ("windowControlMinimizeStroke", "CTL_MIN_STROKE"),
+        ("windowControlZoomFill", "CTL_ZOOM_FILL"),
+        ("windowControlZoomStroke", "CTL_ZOOM_STROKE"),
+    ):
+        r, g, b, _ = parse_hex_rgba(light_app[key])
+        lines.append(f"#define HARMONY_FALLBACK_{suf} {{ {_u8(r)}, {_u8(g)}, {_u8(b)} }}")
     for key, suf in (
         ("windowTitlebarBackdropWashFocused", "WASH_FOC"),
         ("windowTitlebarBackdropWashUnfocused", "WASH_UNF"),

@@ -47,6 +47,8 @@ static void sl_backdrop_init_fallback_theme_data(sl_harmony_theme_data_t *td, in
     snprintf(td->theme_id, sizeof(td->theme_id), "modern");
     td->high_contrast = high_contrast ? 1 : 0;
     td->supports_backdrop_blur = HARMONY_FALLBACK_SUPPORTS_BLUR;
+    td->window_controls_glossy = HARMONY_FALLBACK_WINDOW_CONTROLS_GLOSSY;
+    td->window_style_classic = HARMONY_FALLBACK_WINDOW_STYLE_CLASSIC;
     td->window_corner_radius_pt = HARMONY_FALLBACK_WIN_CORNER_RADIUS;
     td->bevel_strength = HARMONY_FALLBACK_BEVEL_STRENGTH;
     td->hud_corner_radius_pt = 16.0f;
@@ -83,6 +85,22 @@ static void sl_backdrop_init_fallback_theme_data(sl_harmony_theme_data_t *td, in
     memcpy(td->titlebar_bot_unfocused[1], kDarkBotUnf, 3);
     memcpy(td->titlebar_wash_focused, kWashFoc, 4);
     memcpy(td->titlebar_wash_unfocused, kWashUnf, 4);
+    static const uint8_t kLightSep[3] = HARMONY_FALLBACK_LIGHT_TB_SEP;
+    static const uint8_t kDarkSep[3] = HARMONY_FALLBACK_DARK_TB_SEP;
+    static const uint8_t kCloseFill[3] = HARMONY_FALLBACK_CTL_CLOSE_FILL;
+    static const uint8_t kCloseStroke[3] = HARMONY_FALLBACK_CTL_CLOSE_STROKE;
+    static const uint8_t kMinFill[3] = HARMONY_FALLBACK_CTL_MIN_FILL;
+    static const uint8_t kMinStroke[3] = HARMONY_FALLBACK_CTL_MIN_STROKE;
+    static const uint8_t kZoomFill[3] = HARMONY_FALLBACK_CTL_ZOOM_FILL;
+    static const uint8_t kZoomStroke[3] = HARMONY_FALLBACK_CTL_ZOOM_STROKE;
+    memcpy(td->titlebar_sep[0], kLightSep, 3);
+    memcpy(td->titlebar_sep[1], kDarkSep, 3);
+    memcpy(td->control_fill[0], kCloseFill, 3);
+    memcpy(td->control_stroke[0], kCloseStroke, 3);
+    memcpy(td->control_fill[1], kMinFill, 3);
+    memcpy(td->control_stroke[1], kMinStroke, 3);
+    memcpy(td->control_fill[2], kZoomFill, 3);
+    memcpy(td->control_stroke[2], kZoomStroke, 3);
     td->titlebar_crown_focused_a[0] = HARMONY_FALLBACK_LIGHT_CROWN_FOC_A;
     td->titlebar_crown_unfocused_a[0] = HARMONY_FALLBACK_LIGHT_CROWN_UNF_A;
     td->titlebar_crown_focused_a[1] = HARMONY_FALLBACK_DARK_CROWN_FOC_A;
@@ -123,6 +141,13 @@ void sl_backdrop_set_harmony_theme(const char *theme_id, int high_contrast) {
     (void)CUIHarmonyThemeResolveId(theme_id ? theme_id : "modern", resolved, sizeof(resolved));
     snprintf(td.theme_id, sizeof(td.theme_id), "%s", resolved);
     td.supports_backdrop_blur = CUIHarmonyThemeSupportsOptionForId(resolved, "backdropBlur") ? 1 : 0;
+    char style_val[32] = {0};
+    if (CUIHarmonyThemeGetStyleForId(resolved, "window.controls", style_val, sizeof(style_val))) {
+        td.window_controls_glossy = (strcmp(style_val, "glossy") == 0) ? 1 : 0;
+    }
+    if (CUIHarmonyThemeGetStyleForId(resolved, "window.style", style_val, sizeof(style_val))) {
+        td.window_style_classic = (strcmp(style_val, "classic") == 0) ? 1 : 0;
+    }
 
     double v = 0.0;
     if (CUIHarmonyThemeGetMetricForId(resolved, "windowCornerRadius", &v) && v > 0.0)
@@ -186,6 +211,22 @@ void sl_backdrop_set_harmony_theme(const char *theme_id, int high_contrast) {
                        td.titlebar_wash_focused);
     sl_load_rgba_token(resolved, CUIHarmonyAppearanceLight, "windowTitlebarBackdropWashUnfocused",
                        td.titlebar_wash_unfocused);
+    sl_load_rgb_token(resolved, CUIHarmonyAppearanceLight, "windowTitlebarSeparatorColor",
+                      td.titlebar_sep[0]);
+    sl_load_rgb_token(resolved, CUIHarmonyAppearanceDark, "windowTitlebarSeparatorColor",
+                      td.titlebar_sep[1]);
+    sl_load_rgb_token(resolved, CUIHarmonyAppearanceLight, "windowControlCloseFill",
+                      td.control_fill[0]);
+    sl_load_rgb_token(resolved, CUIHarmonyAppearanceLight, "windowControlCloseStroke",
+                      td.control_stroke[0]);
+    sl_load_rgb_token(resolved, CUIHarmonyAppearanceLight, "windowControlMinimizeFill",
+                      td.control_fill[1]);
+    sl_load_rgb_token(resolved, CUIHarmonyAppearanceLight, "windowControlMinimizeStroke",
+                      td.control_stroke[1]);
+    sl_load_rgb_token(resolved, CUIHarmonyAppearanceLight, "windowControlZoomFill",
+                      td.control_fill[2]);
+    sl_load_rgb_token(resolved, CUIHarmonyAppearanceLight, "windowControlZoomStroke",
+                      td.control_stroke[2]);
     uint8_t crown[4];
     sl_load_rgba_token(resolved, CUIHarmonyAppearanceLight, "windowTitlebarCrownHighlightFocused",
                        crown);
