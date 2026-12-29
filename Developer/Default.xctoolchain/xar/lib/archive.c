@@ -1,6 +1,5 @@
 /*
  * Copyright (c) 2005-2008 Rob Braun
- * Portions Copyright (c) 2012 Kyle J. McKay.
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -50,26 +49,25 @@
 #include <sys/stat.h>
 #include <arpa/inet.h> /* for ntoh{l,s} */
 #include <inttypes.h>  /* for PRIu64 */
+#include <time.h>
 #include <libxml/xmlwriter.h>
 #include <libxml/xmlreader.h>
 #include <libxml/xmlstring.h>
+#ifdef HAVE_LIBPTHREAD
+#include <pthread.h>
+#endif // HAVE_LIBPTHREAD
 #ifndef HAVE_ASPRINTF
 #include "asprintf.h"
 #endif
 #include "xar.h"
 #include "filetree.h"
 #include "archive.h"
-#include "hash.h"
 #include "signature.h"
 #include "arcmod.h"
 #include "io.h"
 #include "util.h"
 #include "subdoc.h"
 #include "darwinattr.h"
-
-#define _XAR_LIB_VERSION2(x) #x
-#define _XAR_LIB_VERSION1(x) _XAR_LIB_VERSION2(x)
-#define XAR_LIB_VERSION() _XAR_LIB_VERSION1(XAR_VERSION_NUM)
 
 #ifndef O_EXLOCK
 #define O_EXLOCK 0
@@ -92,6 +90,11 @@
 static int32_t xar_unserialize(xar_t x);
 void xar_serialize(xar_t x, const char *file);
 
+
+#ifdef HAVE_LIBPTHREAD
+static pthread_mutex_t xar_new_mutex = PTHREAD_MUTEX_INITIALIZER;
+#endif // HAVE_LIBPTHREAD
+
 /* xar_new
  * Returns: newly allocated xar_t structure
  * Summary: just does basicallocation and initialization of 
@@ -102,28 +105,40 @@ static xar_t xar_new() {
 	ret = malloc(sizeof(struct __xar_t));
 	if(!ret) return NULL;
 	memset(XAR(ret), 0, sizeof(struct __xar_t));
-	XAR(ret)->readbuf_len = XAR_DEFAULT_BUFFER_SIZE;
+	XAR(ret)->readbuf_len = 4096;
 	XAR(ret)->readbuf = malloc(XAR(ret)->readbuf_len);
 	if(!XAR(ret)->readbuf) {
 		free((void *)ret);
 		return NULL;
 	}
+	XAR(ret)->fd = -1;
 	XAR(ret)->offset = 0;
 
 	XAR(ret)->zs.zalloc = Z_NULL;
 	XAR(ret)->zs.zfree = Z_NULL;
 	XAR(ret)->zs.opaque = Z_NULL;
+	
+	// xmlHashCreate() calls libxml2's random number generator, which is not thread-
+	// safe and can deadlock. Protecting this with a mutex permits multi-threaded use
+	// of xar_open().
+#ifdef HAVE_LIBPTHREAD
+	pthread_mutex_lock(&xar_new_mutex);
+#else
+#warning libpthread unavailable. Potential for deadlock with multithreaded xar_open() use.
+#endif // HAVE_LIBPTHREAD
 	XAR(ret)->ino_hash = xmlHashCreate(0);
 	XAR(ret)->link_hash = xmlHashCreate(0);
 	XAR(ret)->csum_hash = xmlHashCreate(0);
+#ifdef HAVE_LIBPTHREAD
+	pthread_mutex_unlock(&xar_new_mutex);
+#endif // HAVE_LIBPTHREAD
+	
 	XAR(ret)->subdocs = NULL;
-	XAR(ret)->toc_ctx = EVP_MD_CTX_create();
-	if(!XAR(ret)->toc_ctx) {
-		free(XAR(ret)->readbuf);
-		free((void *)ret);
-		return NULL;
-	}
-
+	
+	XAR(ret)->attrcopy_to_heap = xar_attrcopy_to_heap;
+	XAR(ret)->attrcopy_from_heap = xar_attrcopy_from_heap;
+	XAR(ret)->heap_to_archive = xar_heap_to_archive;
+	
 	return ret;
 }
 
@@ -134,7 +149,7 @@ static xar_t xar_new() {
  */
 static int32_t xar_parse_header(xar_t x) {
 	ssize_t r;
-	int off;
+	int off = 0;
 	int sz2read = 0;
 
 	/* read just the magic, verify it, read the header length,
@@ -144,8 +159,9 @@ static int32_t xar_parse_header(xar_t x) {
 	 * if the recorded header length is greater than the 
 	 * expected header length.
 	 */
-	r = xar_read_fd(XAR(x)->fd, (char *)&XAR(x)->header.magic, sizeof(XAR(x)->header.magic));
-	if ( r == -1 )
+	size_t size_to_read = sizeof(XAR(x)->header.magic)-off;
+	r = xar_read_fd(XAR(x)->fd, (char *)&XAR(x)->header.magic+off, size_to_read);
+	if ( r == -1 || size_to_read != r)
 		return -1;
 
 	/* Verify the header.  If the header doesn't match, exit without
@@ -157,103 +173,78 @@ static int32_t xar_parse_header(xar_t x) {
 		return -1;
 	}
 
-	r = xar_read_fd(XAR(x)->fd, (char *)&XAR(x)->header.size, sizeof(XAR(x)->header.size));
-	if ( r == -1 )
-		return -1;
+	size_to_read = sizeof(XAR(x)->header.size)-off;
+	r = xar_read_fd(XAR(x)->fd, (char *)&XAR(x)->header.size+off, size_to_read);
+	if ( r == -1 || size_to_read != r )
+		return r;
 
 	XAR(x)->header.size = ntohs(XAR(x)->header.size);
 
-	if( XAR(x)->header.size > sizeof(xar_header_ex_t) )
-		sz2read = (int)sizeof(xar_header_ex_t);
+	if( XAR(x)->header.size > sizeof(xar_header_t) )
+		sz2read = sizeof(xar_header_t);
 	else
 		sz2read = XAR(x)->header.size;
-	if ( XAR(x)->header.size < sizeof(xar_header_t) )
-		return -1;
 
-	off = (int)(sizeof(XAR(x)->header.magic) + sizeof(XAR(x)->header.size));
-	r = xar_read_fd(XAR(x)->fd, ((char *)&XAR(x)->header)+off, sz2read-off);
-	if ( r == -1 )
-		return -1;
+	off = sizeof(XAR(x)->header.magic) + sizeof(XAR(x)->header.size);
+	size_to_read = sizeof(xar_header_t)-off;
+	r = xar_read_fd(XAR(x)->fd, ((char *)&XAR(x)->header)+off, size_to_read);
+	if ( r == -1 || size_to_read != r)
+		return r;
 
 	XAR(x)->header.version = ntohs(XAR(x)->header.version);
 	XAR(x)->header.toc_length_compressed = xar_ntoh64(XAR(x)->header.toc_length_compressed);
 	XAR(x)->header.toc_length_uncompressed = xar_ntoh64(XAR(x)->header.toc_length_uncompressed);
 	XAR(x)->header.cksum_alg = ntohl(XAR(x)->header.cksum_alg);
 
-	if (XAR(x)->header.cksum_alg == XAR_CKSUM_OTHER) {
-		/* Make sure toc_cksum_name is Nul terminated and included in header length */
-		size_t max_search = XAR(x)->header.size;
-		if (max_search > sizeof(xar_header_ex_t))
-			max_search = sizeof(xar_header_ex_t);
-		max_search -= sizeof(xar_header_t);
-		if (XAR(x)->header.size < sizeof(xar_header_t) + 4 || (XAR(x)->header.size & 0x3) != 0)
-			return -1; /* Does not include a name or not multiple of 4 */
-		if (!memchr(XAR(x)->header.toc_cksum_name, 0, max_search))
-			return -1; /* No Nul terminated string present for toc_cksum_name within header.size bytes */
-	}
-
 	off = XAR(x)->header.size - sz2read;
 	if( off > 0 )
-		r = (int)lseek(XAR(x)->fd, (off_t)off, SEEK_CUR);
+		r = lseek(XAR(x)->fd, (off_t)off, SEEK_CUR);
 
-	if ( (r == -1) && (errno != ESPIPE) ) {
-		/* Some fatal error here perhaps? */
-	}
+	if ( (r == -1) && (errno != ESPIPE) )
+		/* Some fatal error here perhaps? */ ;
 
 	return 0;
+}
+
+xar_t xar_open(const char *file, int32_t flags)
+{
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunguarded-availability-new"
+	return xar_open_digest_verify(file, flags, NULL, 0);
+#pragma clang diagnostic pop
 }
 
 /* xar_open
  * file: filename to open
  * flags: flags on how to open the file.  0 for readonly, !0 for read/write
+ * expected_toc_digest: Requires that the xar being opened matches the digest specified.
+ * expected_toc_digest_len: The length of the expected_toc_digest.
  * Returns: allocated and initialized xar structure with an open
  * file descriptor to the target xar file.  If the xarchive is opened
  * for writing, the file is created, and a heap file is opened.
  */
-xar_t xar_open(const char *file, int32_t flags) {
-	xar_t ret;
-
-	ret = xar_new();
-	if( !ret ) return NULL;
-	if( !file )
-		file = "-";
-	XAR(ret)->filename = strdup(file);
-	if (!*file && flags) {
-		XAR(ret)->fd = XAR(ret)->heap_fd = -2;
-		return ret;
-	}
-	OpenSSL_add_all_digests();
-	if( flags ) {
-		char *tmp1, *tmp2, *tmp3, *tmp4;
-		tmp1 = tmp2 = strdup(file);
-		tmp3 = dirname(tmp2);
-		XAR(ret)->dirname = strdup(tmp3);
+static xar_t
+_xar_open_digest_verify_impl(xar_t xar, int32_t flags, void *expected_toc_digest, size_t expected_toc_digest_len)
+{
+	xar_t ret = xar;
+	
+	if( flags ) { // writing
+		char *tmp1, *tmp2, *tmp4;
+		tmp1 = tmp2 = strdup(xar->filename);
+		XAR(ret)->dirname = xar_safe_dirname(tmp2);
 		/* Create the heap file in the directory which will contain
 		 * the target archive.  /tmp or elsewhere may fill up.
 		 */
-		if (asprintf(&tmp4, "%s/xar.heap.XXXXXX", tmp3) == -1) {
-			free(XAR(ret)->dirname);
-			free((void *)XAR(ret)->filename);
-			free(XAR(ret));
-			return NULL;
-		}
+		asprintf(&tmp4, "%s/xar.heap.XXXXXX", XAR(ret)->dirname);
 		free(tmp1);
-		if( strcmp(file, "-") == 0 )
-			XAR(ret)->fd = 1;
-		else{
-			XAR(ret)->fd = open(file, O_WRONLY | O_CREAT | O_TRUNC | O_EXLOCK, 0644);
-			if( (-1 == XAR(ret)->fd ) && (ENOTSUP == errno) ){
-				XAR(ret)->fd = open(file, O_WRONLY | O_CREAT | O_TRUNC , 0644);				
-			}
-		}
+		
 		XAR(ret)->heap_fd = mkstemp(tmp4);
 		if( XAR(ret)->heap_fd < 0 ) {
 			close(XAR(ret)->fd);
-			free(XAR(ret)->dirname);
-			free((void *)XAR(ret)->filename);
 			free(XAR(ret));
 			return NULL;
 		}
+		
 		unlink(tmp4);
 		free(tmp4);
 
@@ -261,9 +252,6 @@ xar_t xar_open(const char *file, int32_t flags) {
 
 		if( XAR(ret)->fd < 0 ) {
 			xar_close(ret);
-			free(XAR(ret)->dirname);
-			free((void *)XAR(ret)->filename);
-			free(XAR(ret));
 			return NULL;
 		}
 
@@ -275,33 +263,17 @@ xar_t xar_open(const char *file, int32_t flags) {
 		
 		xar_opt_set(ret, XAR_OPT_COMPRESSION, XAR_OPT_VAL_GZIP);
 		xar_opt_set(ret, XAR_OPT_FILECKSUM, XAR_OPT_VAL_SHA1);
+		xar_opt_set(ret, XAR_OPT_TOCCKSUM, XAR_OPT_VAL_SHA1);
 	} else {
-		unsigned char toccksum[HASH_MAX_MD_SIZE];
-		unsigned char cval[HASH_MAX_MD_SIZE];
-		unsigned int tlen;
-		const EVP_MD *md;
-		int cksum_match;
-		const char *cksum_style;
-		const char *value;
-		uint64_t offset;
-		uint64_t length;
-
-		if( strcmp(file, "-") == 0 )
-			XAR(ret)->fd = 0;
-		else{
-			XAR(ret)->fd = open(file, O_RDONLY | O_SHLOCK);
-			
-			if( (-1 == XAR(ret)->fd ) && (ENOTSUP == errno) ){
-				XAR(ret)->fd = open(file, O_RDONLY);
-			}
-
-		}
+		
 		XAR(ret)->heap_fd = -1;
 		inflateInit(&XAR(ret)->zs);
+		
 		if( XAR(ret)->fd < 0 ) {
 			xar_close(ret);
 			return NULL;
 		}
+	
 
 		if( xar_parse_header(ret) != 0 ) {
 			xar_close(ret);
@@ -309,34 +281,35 @@ xar_t xar_open(const char *file, int32_t flags) {
 		}
 
 		switch(XAR(ret)->header.cksum_alg) {
-		case XAR_CKSUM_MD5:
-			strncpy(XAR(ret)->header.toc_cksum_name, XAR_OPT_VAL_MD5, sizeof(XAR(ret)->header.toc_cksum_name));
-			break;
-		case XAR_CKSUM_SHA1:
-			strncpy(XAR(ret)->header.toc_cksum_name, XAR_OPT_VAL_SHA1, sizeof(XAR(ret)->header.toc_cksum_name));
-			break;
-		default:
-			/* nothing to do */;
-		};
-
-		switch(XAR(ret)->header.cksum_alg) {
 		case XAR_CKSUM_NONE:
+			fprintf(stderr, "Archive uses no hashing algorithm, aborting\n");
+			xar_close(ret);
+			return NULL;
+			break;
+		case XAR_CKSUM_SHA1:
+			XAR(ret)->toc_hash_ctx = xar_hash_new("sha1", (void *)ret);
+			break;
+		case XAR_CKSUM_SHA256:
+			XAR(ret)->toc_hash_ctx = xar_hash_new("sha256", (void *)ret);
+			break;
+		case XAR_CKSUM_SHA512:
+			XAR(ret)->toc_hash_ctx = xar_hash_new("sha512", (void *)ret);
 			break;
 		case XAR_CKSUM_MD5:
-		case XAR_CKSUM_SHA1:
-		case XAR_CKSUM_OTHER:
-			md = EVP_get_digestbyname(XAR(ret)->header.toc_cksum_name);
-			if (md) {
-				XAR(ret)->docksum = 1;
-				EVP_DigestInit_ex(XAR(ret)->toc_ctx, md, NULL);
-				break;
-			}
-			/* else fall through */
+#ifdef XAR_SUPPORT_MD5
+			XAR(ret)->toc_hash_ctx = xar_hash_new("md5", (void *)ret);
+			break;
+#else
+			fprintf(stderr, "Archive uses unsafe hashing algorithm (MD5), aborting\n");
+			xar_close(ret);
+			return NULL;
+#endif // XAR_SUPPORT_MD5
 		default:
 			fprintf(stderr, "Unknown hashing algorithm, skipping\n");
 			break;
 		};
 
+		// deserialize the TOC
 		if( xar_unserialize(ret) != 0 ) {
 			xar_close(ret);
 			return NULL;
@@ -349,16 +322,25 @@ xar_t xar_open(const char *file, int32_t flags) {
 		 * heap, and the signature check will pass on a modified 
 		 * file! <rdar://problem/6134714>
 		 */
-		cksum_match = 0;
-		cksum_style = xar_attr_get(XAR_FILE(ret), "checksum", "style");
+		int cksum_match = 0;
+		const char* cksum_style = xar_attr_get(XAR_FILE(ret), "checksum", "style");
 		switch(XAR(ret)->header.cksum_alg) {
 			case XAR_CKSUM_NONE:
+				// Although we no longer support none, we are leaving this here to detect mismatches
 				cksum_match = (cksum_style == NULL || strcmp(cksum_style, XAR_OPT_VAL_NONE) == 0);
 				break;
-			case XAR_CKSUM_MD5:
 			case XAR_CKSUM_SHA1:
-			case XAR_CKSUM_OTHER:
-				cksum_match = (cksum_style != NULL && strcmp(cksum_style, XAR(ret)->header.toc_cksum_name) == 0);
+				cksum_match = (cksum_style != NULL && strcmp(cksum_style, XAR_OPT_VAL_SHA1) == 0);
+				break;
+			case XAR_CKSUM_SHA256:
+				cksum_match = (cksum_style != NULL && strcmp(cksum_style, XAR_OPT_VAL_SHA256) == 0);
+				break;
+			case XAR_CKSUM_SHA512:
+				cksum_match = (cksum_style != NULL && strcmp(cksum_style, XAR_OPT_VAL_SHA512) == 0);
+				break;
+			case XAR_CKSUM_MD5:
+				// This is left in place regardless of XAR_SUPPORT_MD5 setting so we can still detect mismatches
+				cksum_match = (cksum_style != NULL && strcmp(cksum_style, XAR_OPT_VAL_MD5) == 0);
 				break;
 			default:
 				cksum_match = 0;
@@ -380,38 +362,58 @@ xar_t xar_open(const char *file, int32_t flags) {
 			xar_close(ret);
 			return NULL;
 		}
-			
-		if( !XAR(ret)->docksum )
+		
+		/* If we aren't checksumming the TOC, we're done */
+		if( !XAR(ret)->toc_hash_ctx )
 			return ret;
-
-		EVP_DigestFinal_ex(XAR(ret)->toc_ctx, toccksum, &tlen);
-
-		offset = 0;
-		length = tlen;
+        
+        /* if TOC specifies a location for the checksum, make sure that
+         * we read the checksum from there: this is required for an archive
+         * with a signature, because the signature will be checked against
+         * the checksum at the specified location <rdar://problem/7041949>
+         */
+		const char *value;
+		uint64_t offset = 0;
+		uint64_t length = 0;
 		if( xar_prop_get( XAR_FILE(ret) , "checksum/offset", &value) == 0 ) {
-			errno = 0;
-			offset = (uint64_t)strtoull(value, (char **)NULL, 10);
-			if( errno != 0 ) {
+			
+			if (value) {
+				errno = 0;
+				offset = strtoull( value, (char **)NULL, 10);
+				if( errno != 0 ) {
+					fprintf(stderr, "checksum/offset missing or invalid!\n");
+					xar_close(ret);
+					return NULL;
+				}
+			} else {
+				fprintf(stderr, "checksum/offset missing or invalid!\n");
 				xar_close(ret);
 				return NULL;
 			}
 		} else if( xar_signature_first(ret) != NULL ) {
-			/* All archives that have a signature also specify the location
-			 * of the checksum.  If the location isn't specified, error out.
-			 */
+			// All archives that have a signature also specify the location
+			// of the checksum.  If the location isn't specified, error out.
 			xar_close(ret);
 			return NULL;
 		}
-
-		XAR(ret)->heap_offset = (off_t)(xar_get_heap_offset(ret) + offset);
+        
+		XAR(ret)->heap_offset = xar_get_heap_offset(ret) + offset;
 		if( lseek(XAR(ret)->fd, XAR(ret)->heap_offset, SEEK_SET) == -1 ) {
 			xar_close(ret);
 			return NULL;
 		}
 		if( xar_prop_get( XAR_FILE(ret) , "checksum/size", &value) == 0 ) {
-			errno = 0;
-			length = (uint64_t)strtoull(value, (char **)NULL, 10);
-			if( errno != 0 ) {
+			
+			if (value) {
+				errno = 0;
+				length = strtoull( value, (char **)NULL, 10);
+				if( errno != 0 ) {
+					fprintf(stderr, "checksum/size missing or invalid!\n");
+					xar_close(ret);
+					return NULL;
+				}
+			} else {
+				fprintf(stderr, "checksum/size missing or invalid!\n");
 				xar_close(ret);
 				return NULL;
 			}
@@ -419,15 +421,70 @@ xar_t xar_open(const char *file, int32_t flags) {
 			xar_close(ret);
 			return NULL;
 		}
+		
+		size_t tlen = 0;
+		void *toccksum = xar_hash_finish(XAR(ret)->toc_hash_ctx, &tlen);
+		XAR(ret)->toc_hash_ctx = NULL;
+		
 		if( length != tlen ) {
+			free(toccksum);
 			xar_close(ret);
 			return NULL;
 		}
-
-		xar_read_fd(XAR(ret)->fd, cval, tlen);
+		
+		// Store our toc hash upon archive open, so callers can determine if it
+		// has changed or been tampered with after archive open
+		XAR(ret)->toc_hash = malloc(tlen);
+		memcpy(XAR(ret)->toc_hash, toccksum, tlen);
+		XAR(ret)->toc_hash_size = tlen;
+		
+		void *cval = calloc(1, tlen);
+		if( ! cval ) {
+			free(toccksum);
+			xar_close(ret);
+			return NULL;
+		}
+		
+		ssize_t r = xar_read_fd(XAR(ret)->fd, cval, tlen);
+		
+		if (r < 0 || r != tlen) {
+			free(toccksum);
+			xar_close(ret);
+			return NULL;
+		}
+		
 		XAR(ret)->heap_offset += tlen;
 		if( memcmp(cval, toccksum, tlen) != 0 ) {
 			fprintf(stderr, "Checksums do not match!\n");
+			free(toccksum);
+			free(cval);
+			xar_close(ret);
+			return NULL;
+		}
+		
+		free(toccksum);
+		free(cval);
+	}
+	
+	if ( expected_toc_digest )
+	{
+		if ( ! XAR(ret)->toc_hash )
+		{
+			fprintf(stderr, "xar_open_digest_verify: xar lacks a toc_hash.\n");
+			xar_close(ret);
+			return NULL;
+		}
+			
+		if ( XAR(ret)->toc_hash_size != expected_toc_digest_len )
+		{
+			fprintf(stderr, "xar_open_digest_verify: toc digest length does not match the expected digest length.\n");
+			xar_close(ret);
+			return NULL;
+		}
+		
+		if ( memcmp(XAR(ret)->toc_hash, expected_toc_digest, expected_toc_digest_len) != 0 )
+		{
+			fprintf(stderr, "xar_open_digest_verify: toc digest does not match the expected.\n");
 			xar_close(ret);
 			return NULL;
 		}
@@ -436,25 +493,113 @@ xar_t xar_open(const char *file, int32_t flags) {
 	return ret;
 }
 
-/* xar_check_force_rfc6713
- * x: the xar_t to check
- * Summary: forces the rfcformat option on if the checksum type will be
- *          XAR_CKSUM_OTHER.  Should be called just before first file is added.
- */
-static void xar_check_force_rfc6713(xar_t x)
+xar_t xar_fdopen_digest_verify(int fd, int32_t flags, void *expected_toc_digest, size_t expected_toc_digest_len)
 {
-	char *tmpser;
+	// Dup the descriptor vended to us so that we don't take ownership
+	int new_fd = dup(fd);
+	fd = new_fd;
+	
+	if (fd < 0) {
+		return NULL;
+	}
+	
+	// xar requires the path to the file, so we'll grab a random path
+	// If there are hardlinks, the path we pick is the most recently opened by
+	// the filesystem; which is effectively random.
+	char path_buff[PATH_MAX];
+	if (fcntl(fd, F_GETPATH, path_buff) < 0) {
+		close(fd);
+		return NULL;
+	}
+	
+	// Don't trust the position of the descriptor we were given, reset it back to 0
+	if (lseek(fd, 0, SEEK_SET) != 0) {
+		close(fd);
+		return NULL;
+	}
+	
+	// Writing
+	if (flags) {
+		// Ensure the file is empty before writing
+		if (ftruncate(fd, 0) != 0) {
+			close(fd);
+			return NULL;
+		}
+	}
+	
+	xar_t xar = xar_new();
+	if( !xar ) {
+		close(fd);
+		return NULL;
+	}
+	
+	XAR(xar)->fd = fd;
+	XAR(xar)->filename = strdup(path_buff);
+	return _xar_open_digest_verify_impl(xar, flags, expected_toc_digest, expected_toc_digest_len);
+}
 
-	if (XAR(x)->files != NULL)
-		return;
-	tmpser = (char *)xar_opt_get(x, XAR_OPT_TOCCKSUM);
-	if (!tmpser)
-		return;
-	if (strcmp(tmpser, XAR_OPT_VAL_NONE) == 0 ||
-		strcmp(tmpser, XAR_OPT_VAL_SHA1) == 0 ||
-		strcmp(tmpser, XAR_OPT_VAL_MD5) == 0)
-		return;
-	XAR(x)->rfcformat = 1;
+
+xar_t xar_open_digest_verify(const char *file, int32_t flags, void *expected_toc_digest, size_t expected_toc_digest_len)
+{
+	xar_t xar = xar_new();
+	if( !xar ) return NULL;
+	if( !file )
+		file = "-";
+	XAR(xar)->filename = strdup(file);
+	
+	if (flags) {
+		if( strcmp(file, "-") == 0 )
+			XAR(xar)->fd = 1;
+		else{
+			XAR(xar)->fd = open(file, O_WRONLY | O_CREAT | O_TRUNC | O_EXLOCK, 0644);
+			if( (-1 == XAR(xar)->fd ) && (ENOTSUP == errno) ){
+				XAR(xar)->fd = open(file, O_WRONLY | O_CREAT | O_TRUNC , 0644);
+			}
+		}
+	} else {
+		if( strcmp(file, "-") == 0 )
+			XAR(xar)->fd = 0;
+		else{
+			XAR(xar)->fd = open(file, O_RDONLY | O_SHLOCK);
+			
+			if( (-1 == XAR(xar)->fd ) && (ENOTSUP == errno) ){
+				XAR(xar)->fd = open(file, O_RDONLY);
+			}
+		}
+	}
+	
+	return _xar_open_digest_verify_impl(xar, flags, expected_toc_digest, expected_toc_digest_len);
+}
+
+void* xar_get_toc_checksum(xar_t x, size_t* buffer_size)
+{
+	// Required in, missing.
+	if (!buffer_size)
+		return NULL;
+	
+	// Sanity set values
+	void* result = NULL;
+	*buffer_size = 0;
+	
+	// If we have a hash, return it.
+	if (XAR(x)->toc_hash) {
+		
+		*buffer_size = XAR(x)->toc_hash_size;
+		result = calloc(*buffer_size, 1);
+		
+		// Malloc fail?
+		if (!result)
+			return NULL;
+		
+		memcpy(result, XAR(x)->toc_hash, XAR(x)->toc_hash_size);
+	}
+	
+	return result;
+}
+
+int32_t xar_get_toc_checksum_type(xar_t x)
+{
+	return XAR(x)->header.cksum_alg;
 }
 
 /* xar_close
@@ -468,82 +613,70 @@ int xar_close(xar_t x) {
 	xar_file_t f;
 	int ret, retval = 0;
 
-	if (XAR(x)->heap_fd == -2)
-		goto CLOSE_BAIL;
-
 	/* If we're creating an archive */
 	if( XAR(x)->heap_fd != -1 ) {
 		char *tmpser;
 		void *rbuf, *wbuf = NULL;
 		int fd, r, off, wbytes, rbytes;
-		long rsize, wsize;
+		size_t rsize, wsize;
 		z_stream zs;
 		uint64_t ungztoc, gztoc;
-		unsigned char chkstr[HASH_MAX_MD_SIZE];
 		int tocfd;
 		char timestr[128];
 		struct tm tmptm;
 		time_t t;
-		uint32_t cksum_alg = XAR_CKSUM_NONE;
-		const char *opt;
-		size_t cnt;
-		ssize_t wcnt;
 
 		tmpser = (char *)xar_opt_get(x, XAR_OPT_TOCCKSUM);
 		/* If no checksum type is specified, default to sha1 */
 		if( !tmpser ) tmpser = XAR_OPT_VAL_SHA1;
 
 		if( (strcmp(tmpser, XAR_OPT_VAL_NONE) != 0) ) {
-			const EVP_MD *md;
-			const char *md_name;
-			char mdlenstr[32];
-
-			md = EVP_get_digestbyname(tmpser);
-			if( md == NULL ) return -1;
-			md_name = OBJ_nid2ln(EVP_MD_nid(md));
-			if( strcmp(md_name, XAR_OPT_VAL_SHA1) == 0 )
-				cksum_alg = XAR_CKSUM_SHA1;
-			else if( strcmp(md_name, XAR_OPT_VAL_MD5) == 0 )
-				cksum_alg = XAR_CKSUM_MD5;
-			else if( strlen(md_name) + 1 > sizeof(XAR(x)->header.toc_cksum_name) ) {
-				retval = -1;
-				goto CLOSE_BAIL;
-			}
-			else {
-				cksum_alg = XAR_CKSUM_OTHER;
-				strncpy(XAR(x)->header.toc_cksum_name, md_name, sizeof(XAR(x)->header.toc_cksum_name));
-			}
 			xar_prop_set(XAR_FILE(x), "checksum", NULL);
-			EVP_DigestInit_ex(XAR(x)->toc_ctx, md, NULL);
-			xar_attr_set(XAR_FILE(x), "checksum", "style", md_name);
-			sprintf(mdlenstr, "%d", EVP_MD_size(md));
-			xar_prop_set(XAR_FILE(x), "checksum/size", mdlenstr);
+			if( strcmp(tmpser, XAR_OPT_VAL_SHA1) == 0 ) {
+				XAR(x)->toc_hash_ctx = xar_hash_new("sha1", (void *)x);
+				XAR(x)->header.cksum_alg = htonl(XAR_CKSUM_SHA1);
+				xar_attr_set(XAR_FILE(x), "checksum", "style", XAR_OPT_VAL_SHA1);
+				xar_prop_set(XAR_FILE(x), "checksum/size", "20");
+			}
+			if( strcmp(tmpser, XAR_OPT_VAL_SHA256) == 0 ) {
+				XAR(x)->toc_hash_ctx = xar_hash_new("sha256", (void *)x);
+				XAR(x)->header.cksum_alg = htonl(XAR_CKSUM_SHA256);
+				xar_attr_set(XAR_FILE(x), "checksum", "style", XAR_OPT_VAL_SHA256);
+				xar_prop_set(XAR_FILE(x), "checksum/size", "32");
+			}
+			if( strcmp(tmpser, XAR_OPT_VAL_SHA512) == 0 ) {
+				XAR(x)->toc_hash_ctx = xar_hash_new("sha512", (void *)x);
+				XAR(x)->header.cksum_alg = htonl(XAR_CKSUM_SHA512);
+				xar_attr_set(XAR_FILE(x), "checksum", "style", XAR_OPT_VAL_SHA512);
+				xar_prop_set(XAR_FILE(x), "checksum/size", "64");
+			}
+#ifdef XAR_SUPPORT_MD5
+			if( strcmp(tmpser, XAR_OPT_VAL_MD5) == 0 ) {
+				XAR(x)->toc_hash_ctx = xar_hash_new("md5", (void *)x);
+				XAR(x)->header.cksum_alg = htonl(XAR_CKSUM_MD5);
+				xar_attr_set(XAR_FILE(x), "checksum", "style", XAR_OPT_VAL_MD5);
+				xar_prop_set(XAR_FILE(x), "checksum/size", "16");
+			}
+#endif // XAR_SUPPORT_MD5
+
 			xar_prop_set(XAR_FILE(x), "checksum/offset", "0");
-			XAR(x)->docksum = 1;
 		} else {
-			XAR(x)->docksum = 0;
+			XAR(x)->header.cksum_alg = XAR_CKSUM_NONE;
 		}
-		XAR(x)->header.cksum_alg = htonl(cksum_alg);
 
 		t = time(NULL);
 		gmtime_r(&t, &tmptm);
 		memset(timestr, 0, sizeof(timestr));
-		strftime(timestr, sizeof(timestr), "%Y-%m-%dT%H:%M:%SZ", &tmptm);
+		strftime(timestr, sizeof(timestr), "%FT%T", &tmptm);
 		xar_prop_set(XAR_FILE(x), "creation-time", timestr);
-
+		
 		/* serialize the toc to a tmp file */
-		if (asprintf(&tmpser, "%s/xar.toc.XXXXXX", XAR(x)->dirname) == -1) {
-			retval = -1;
-			goto CLOSE_BAIL;
-		}
+		asprintf(&tmpser, "%s/xar.toc.XXXXXX", XAR(x)->dirname);
 		fd = mkstemp(tmpser);
 		xar_serialize(x, tmpser);
 		unlink(tmpser);
 		free(tmpser);
-		if (asprintf(&tmpser, "%s/xar.toc.XXXXXX", XAR(x)->dirname) == -1) {
-			retval = -1;
-			goto CLOSE_BAIL;
-		}
+		asprintf(&tmpser, "%s/xar.toc.XXXXXX", XAR(x)->dirname);
 		tocfd = mkstemp(tmpser);
 		unlink(tmpser);
 		free(tmpser);
@@ -552,20 +685,20 @@ int xar_close(xar_t x) {
 		/* read the toc from the tmp file, compress it, and write it
 	 	* out to the archive.
 	 	*/
-		rsize = wsize = XAR_DEFAULT_BUFFER_SIZE;
-		opt = xar_opt_get(x, XAR_OPT_RSIZE);
+		rsize = wsize = xar_optimal_io_size_at_path(XAR(x)->dirname);
+		const char * opt = xar_opt_get(x, XAR_OPT_RSIZE);
 		if ( opt ) {
 		  rsize = strtol(opt, NULL, 0);
 		  if ( ((rsize == LONG_MAX) || (rsize == LONG_MIN)) && (errno == ERANGE) ) {
 		    rsize = wsize;
 		  }
-		  if (rsize < XAR_MINIMUM_BUFFER_SIZE)
-		    rsize = XAR_MINIMUM_BUFFER_SIZE;
 		}
-
+		
 		rbuf = malloc(rsize);
 		if( !rbuf ) {
 			retval = -1;
+			close(fd);
+			close(tocfd);
 			goto CLOSE_BAIL;
 		}
 		zs.zalloc = Z_NULL;
@@ -576,7 +709,7 @@ int xar_close(xar_t x) {
 		ungztoc = gztoc = 0;
 	
 		while(1) {
-			r = (int)read(fd, rbuf, rsize);
+			r = read(fd, rbuf, rsize);
 			if( (r < 0) && (errno == EINTR) )
 				continue;
 			if( r == 0 )
@@ -593,20 +726,25 @@ int xar_close(xar_t x) {
 	
 			off = 0;
 			while( zs.avail_in != 0 ) {
-				wsize *= 2;
+				size_t newlen = wsize * 2;
+				if (newlen > wsize)
+					wsize = newlen;
+				else
+					abort();	/* Someone has somehow malloced over 2^64 bits of ram. */
+				
 				wbuf = realloc(wbuf, wsize);
 
 				zs.next_out = ((unsigned char *)wbuf) + off;
-				zs.avail_out = (unsigned)wsize - off;
+				zs.avail_out = wsize - off;
 
 				ret = deflate(&zs, Z_SYNC_FLUSH);
-				off = (int)(wsize - zs.avail_out);
+				off = wsize - zs.avail_out;
 			}
 	
 			wbytes = off;
 			off = 0;
 			do {
-				r = (int)write(tocfd, ((char *)wbuf)+off, wbytes-off);
+				r = write(tocfd, ((char *)wbuf)+off, wbytes-off);
 				if( (r < 0) && (errno == EINTR) )
 					continue;
 				if( r < 0 ) {
@@ -615,8 +753,8 @@ int xar_close(xar_t x) {
 					retval = -1;
 					goto CLOSEEND;
 				}
-				if( XAR(x)->docksum )
-					EVP_DigestUpdate(XAR(x)->toc_ctx, ((char*)wbuf)+off, r);
+				if( XAR(x)->toc_hash_ctx )
+					xar_hash_update(XAR(x)->toc_hash_ctx, ((char*)wbuf)+off, r);
 				off += r;
 				gztoc += r;
 			} while( off < wbytes );
@@ -626,39 +764,29 @@ int xar_close(xar_t x) {
 		zs.next_in = NULL;
 		zs.avail_in = 0;
 		zs.next_out = wbuf;
-		zs.avail_out = (unsigned)wsize;
+		zs.avail_out = wsize;
 
 		deflate(&zs, Z_FINISH);
-		r = (int)write(tocfd, wbuf, wsize - zs.avail_out);
+		r = write(tocfd, wbuf, wsize - zs.avail_out);
 		gztoc += r;
-		if( XAR(x)->docksum )
-			EVP_DigestUpdate(XAR(x)->toc_ctx, wbuf, r);
+		if( XAR(x)->toc_hash_ctx )
+			xar_hash_update(XAR(x)->toc_hash_ctx, wbuf, r);
 		
 		deflateEnd(&zs);
 
 		/* populate the header and write it out */
 		XAR(x)->header.magic = htonl(XAR_HEADER_MAGIC);
-		if (cksum_alg == XAR_CKSUM_OTHER)
-			XAR(x)->header.size = ntohs(sizeof(xar_header_ex_t));
-		else
-			XAR(x)->header.size = ntohs(sizeof(xar_header_t));
+		XAR(x)->header.size = ntohs(sizeof(xar_header_t));
 		XAR(x)->header.version = ntohs(1);
 		XAR(x)->header.toc_length_uncompressed = xar_ntoh64(ungztoc);
 		XAR(x)->header.toc_length_compressed = xar_ntoh64(gztoc);
 
-		cnt = cksum_alg == XAR_CKSUM_OTHER ? sizeof(xar_header_ex_t) : sizeof(xar_header_t);
-		wcnt = write(XAR(x)->fd, &XAR(x)->header, cnt);
-		if (wcnt < 0 || wcnt != (ssize_t)cnt) {
-			xar_err_new(x);
-			xar_err_set_string(x, "Error writing xar archive header");
-			retval = -1;
-			goto CLOSEEND;
-		}
+		write(XAR(x)->fd, &XAR(x)->header, sizeof(xar_header_t));
 
 		/* Copy the temp compressed toc file into the file */
 		lseek(tocfd, (off_t)0, SEEK_SET);
 		while(1) {
-			r = (int)read(tocfd, rbuf, rsize);
+			r = read(tocfd, rbuf, rsize);
 			if( (r < 0) && (errno == EINTR) )
 				continue;
 			if( r == 0 )
@@ -667,7 +795,7 @@ int xar_close(xar_t x) {
 			wbytes = r;
 			off = 0;
 			do {
-				r = (int)write(XAR(x)->fd, ((char *)rbuf)+off, wbytes-off);
+				r = write(XAR(x)->fd, ((char *)rbuf)+off, wbytes-off);
 				if( (r < 0) && (errno == EINTR) )
 					continue;
 				if( r < 0 ) {
@@ -681,105 +809,77 @@ int xar_close(xar_t x) {
 			} while( off < wbytes );
 		}
 
-		/* start counting any digest/signature bytes written */
-		rbytes = 0;
-
-		if( XAR(x)->docksum ) {
-			unsigned int l = r;
+		if( XAR(x)->toc_hash_ctx ) {
+			size_t chklen = 0;
+			void *chkstr = xar_hash_finish(XAR(x)->toc_hash_ctx, &chklen);
+			XAR(x)->toc_hash_ctx = NULL;
 			
-			memset(chkstr, 0, sizeof(chkstr));
-			EVP_DigestFinal_ex(XAR(x)->toc_ctx, chkstr, &l);
-			r = l;
-			wcnt = write(XAR(x)->fd, chkstr, r);
-			if (wcnt < 0 || wcnt != (ssize_t)r) {
-				xar_err_new(x);
-				xar_err_set_string(x, "Error writing xar archive checksum");
-				retval = -1;
-				goto CLOSEEND;
-			}
-			rbytes += r;
-		}
+			write(XAR(x)->fd, chkstr, chklen);
 
-		/* If there are any signatures, get the signed data a sign it */
-		if( XAR(x)->docksum && XAR(x)->signatures ) {
-			xar_signature_t sig;
-			uint32_t data_len = r;
-			uint32_t signed_len = 0;
-			uint8_t *signed_data = NULL;
-			
-			/* Loop through the signatures */
-			for(sig = XAR(x)->signatures; sig; sig = XAR_SIGNATURE(sig)->next ){				
-				signed_len = XAR_SIGNATURE(sig)->len;
+			/* If there are any signatures, get the signed data a sign it */
+			if( XAR(x)->signatures ) {
+				xar_signature_t sig;
+				uint32_t signed_len = 0;
+				uint8_t *signed_data = NULL;
 				
-				/* If callback returns something other then 0, bail */
-				if( 0 != sig->signer_callback( sig, sig->callback_context, chkstr, data_len, &signed_data, &signed_len ) ){
-					fprintf(stderr, "Error signing data.\n");
-					retval = -1;
-					goto CLOSE_BAIL;					
+				/* Loop through the signatures */
+				for(sig = XAR(x)->signatures; sig; sig = XAR_SIGNATURE(sig)->next ){				
+					signed_len = XAR_SIGNATURE(sig)->len;
+					
+					/* If callback returns something other then 0, bail */
+					if( 0 != sig->signer_callback( sig, sig->callback_context, chkstr, chklen, &signed_data, &signed_len ) ){
+						fprintf(stderr, "Error signing data.\n");
+						free(chkstr);
+						retval = -1;
+						close(fd);
+						close(tocfd);
+						goto CLOSE_BAIL;					
+					}
+					
+					if( signed_len != XAR_SIGNATURE(sig)->len ){
+						fprintf(stderr, "Signed data not the proper length.  %i should be %i.\n",signed_len,XAR_SIGNATURE(sig)->len);
+						free(chkstr);
+						retval = -1;
+						close(fd);
+						close(tocfd);
+						goto CLOSE_BAIL;										
+					}
+					
+					/* Write the signed data to the heap */
+					write(XAR(x)->fd, signed_data,XAR_SIGNATURE(sig)->len);
+					
+					free(signed_data);
 				}
-				
-				if( signed_len != (uint32_t)XAR_SIGNATURE(sig)->len ){
-					fprintf(stderr, "Signed data not the proper length.  %i should be %i.\n",signed_len,XAR_SIGNATURE(sig)->len);
-					retval = -1;
-					goto CLOSE_BAIL;										
-				}
-				
-				/* Write the signed data to the heap */
-				wcnt = write(XAR(x)->fd, signed_data, (size_t)XAR_SIGNATURE(sig)->len);
-				if (wcnt < 0 || wcnt != (ssize_t)XAR_SIGNATURE(sig)->len) {
-					xar_err_new(x);
-					xar_err_set_string(x, "Error writing xar archive signature data");
-					retval = -1;
-					goto CLOSEEND;
-				}
-				rbytes += XAR_SIGNATURE(sig)->len;
-
-				free(signed_data);
+				free(chkstr);
 			}
 			
 			xar_signature_remove( XAR(x)->signatures );
 			XAR(x)->signatures = NULL;
 		}
-
+		
 		/* copy the heap from the temporary heap into the archive */
-		if( lseek(XAR(x)->heap_fd, (off_t)0, SEEK_SET) < 0 ) {
-			fprintf(stderr, "Error lseeking to offset 0: %s\n", strerror(errno));
-			exit(1);
+		if( 0 > XAR(x)->heap_to_archive(x) ) {
+			xar_err_new(x);
+			xar_err_set_string(x, "Error while copying heap contents into archive");
+			xar_err_set_errno(x, errno);
+			xar_err_callback(x, XAR_SEVERITY_FATAL, XAR_ERR_ARCHIVE_CREATION);
+			retval = -1;
+			close(fd);
+			close(tocfd);
+			goto CLOSEEND;
 		}
-		/* XAR(x)->heap_len includes any digest/signatures but the heap file does not and at this
-                 * point rbytes reflects the total byte count of any digest/signatures that are present */
-		while(1) {
-			if( (XAR(x)->heap_len - rbytes) < rsize )
-				rsize = (long)(XAR(x)->heap_len - rbytes);
-
-			r = (int)read(XAR(x)->heap_fd, rbuf, rsize);
-			if( (r < 0 ) && (errno == EINTR) )
-				continue;
-			if( r == 0 )
-				break;
-	
-			rbytes += r;
-			wbytes = r;
-			off = 0;
-			do {
-				r = (int)write(XAR(x)->fd, ((char *)rbuf)+off, wbytes);
-				if( (r < 0 ) && (errno == EINTR) )
-					continue;
-				if( r < 0 ) {
-					retval = -1;
-					goto CLOSEEND;
-				}
-				off += r;
-			} while( off < wbytes );
-
-			if( rbytes >= XAR(x)->heap_len )
-				break;
-		}
+		
 CLOSEEND:
+		close(fd);
+		close(tocfd);
 		free(rbuf);
 		free(wbuf);
 		deflateEnd(&XAR(x)->zs);
 	} else {
+		
+		xar_signature_remove( XAR(x)->signatures );
+		XAR(x)->signatures = NULL;
+		
 		inflateEnd(&XAR(x)->zs);
 	}
 		
@@ -811,17 +911,28 @@ CLOSE_BAIL:
 	xmlHashFree(XAR(x)->ino_hash, NULL);
 	xmlHashFree(XAR(x)->link_hash, NULL);
 	xmlHashFree(XAR(x)->csum_hash, NULL);
-	if (XAR(x)->fd >= 0)
-		close(XAR(x)->fd);
+	close(XAR(x)->fd);
 	if( XAR(x)->heap_fd >= 0 )
 		close(XAR(x)->heap_fd);
 	free((char *)XAR(x)->filename);
 	free((char *)XAR(x)->dirname);
 	free(XAR(x)->readbuf);
-	EVP_MD_CTX_destroy(XAR(x)->toc_ctx);
+	free(XAR(x)->toc_hash);
+	if (XAR(x)->toc_hash_ctx) {
+		size_t bytes = 0;
+		char* buffer = xar_hash_finish(XAR(x)->toc_hash_ctx, &bytes);
+		if (buffer) {
+			free(buffer);
+		}
+	}
 	free((void *)x);
 
 	return retval;
+}
+
+xar_header_t xar_header_get(xar_t x)
+{
+	return XAR(x)->header;
 }
 
 /* xar_opt_get
@@ -833,10 +944,6 @@ CLOSE_BAIL:
  */
 const char *xar_opt_get(xar_t x, const char *option) {
 	xar_attr_t i;
-	if (!x || !option)
-		return NULL;
-	if (strcmp(option, XAR_OPT_XARLIBVERSION) == 0)
-		return XAR_LIB_VERSION();
 	for(i = XAR(x)->attrs; i && XAR_ATTR(i)->next; i = XAR_ATTR(i)->next) {
 		if(strcmp(XAR_ATTR(i)->key, option)==0)
 			return XAR_ATTR(i)->value;
@@ -853,68 +960,31 @@ const char *xar_opt_get(xar_t x, const char *option) {
  * Returns: 0 for sucess, -1 for failure
  */
 int32_t xar_opt_set(xar_t x, const char *option, const char *value) {
-	xar_attr_t a;
+	xar_attr_t currentAttr, a;
 
-	if (!x || !option)
-		return -1;
-	if (!value)
-		value = "";
 	if( (strcmp(option, XAR_OPT_TOCCKSUM) == 0) ) {
-		xar_signature_t sig;
-
-		/* Cannot change XAR_OPT_TOCCKSUM after adding any files */
-		if (XAR(x)->files != NULL) {
-			xar_err_new(x);
-			xar_err_set_string(x, "XAR_OPT_TOCCKSUM must be set before files are added");
-			xar_err_callback(x, XAR_SEVERITY_WARNING, XAR_ERR_ARCHIVE_CREATION);
-			return -1;
-		}
-
-		if( strcmp(value, XAR_OPT_VAL_NONE) == 0 ) {
-			XAR(x)->heap_offset = 0;
-			XAR(x)->heap_len = 0;
-		}
-		else {
-			const EVP_MD *md;
-			md = EVP_get_digestbyname(value);
-			if( md == NULL || EVP_MD_size(md) > HASH_MAX_MD_SIZE ) return -1;
-			XAR(x)->heap_offset = EVP_MD_size(md);
-			XAR(x)->heap_len = EVP_MD_size(md);
-		}
-
-		/* If there are any signatures already added they must have their offsets reset now */
-		sig = XAR(x)->signatures;
-		while (sig) {
-			XAR_SIGNATURE(sig)->offset = XAR(x)->heap_offset;
-			XAR(x)->heap_offset += XAR_SIGNATURE(sig)->len;
-			XAR(x)->heap_len += XAR_SIGNATURE(sig)->len;
-			sig = XAR_SIGNATURE(sig)->next;
-		}
+		XAR(x)->heap_offset = xar_io_get_toc_checksum_length_for_type(value);
 	}
-	if( (strcmp(option, XAR_OPT_FILECKSUM) == 0) ) {
-		if( strcmp(value, XAR_OPT_VAL_NONE) != 0 ) {
-			const EVP_MD *md;
-			md = EVP_get_digestbyname(value);
-			if( md == NULL || EVP_MD_size(md) > HASH_MAX_MD_SIZE ) return -1;
+	
+	/*	This was an edit from xar-1.4
+		Looks like we would only allow one definition for a particular key in this list
+		But xar_opt_unset is implemented to remove many pairs for the same key
+	 
+	// if the attribute is already defined, find it and free its value,
+	// replace and return
+	for(currentAttr = XAR(x)->attrs; currentAttr ; currentAttr = XAR_ATTR(currentAttr)->next) {
+		if(strcmp(XAR_ATTR(currentAttr)->key, option)==0) {
+			free((char*)XAR_ATTR(currentAttr)->value);
+			XAR_ATTR(currentAttr)->value = strdup(value);
+			return 0;
 		}
-	}
-	if ((strcmp(option, XAR_OPT_STRIPCOMPONENTS) == 0)) {
-		long comps;
-		char *endptr;
-		comps = strtol(value, &endptr, 0);
-		if (!*value || *endptr || comps < 0)
-			return -1;
-		XAR(x)->stripcomps = (int)comps;
-	}
-	if ((strcmp(option, XAR_OPT_EXTRACTSTDOUT) == 0)) {
-		XAR(x)->tostdout = strcmp(value, XAR_OPT_VAL_TRUE) == 0;
-	}
-	if ((XAR(x)->files == NULL && strcmp(option, XAR_OPT_RFC6713FORMAT) == 0)) {
-		XAR(x)->rfcformat = strcmp(value, XAR_OPT_VAL_TRUE) == 0;
-	}
+	} */
+	
+	// otherwise create a new attribute
 	a = xar_attr_new();
 	XAR_ATTR(a)->key = strdup(option);
 	XAR_ATTR(a)->value = strdup(value);
+	// and prepend it to the attrs list for the archive
 	XAR_ATTR(a)->next = XAR(x)->attrs;
 	XAR(x)->attrs = a;
 	return 0;
@@ -926,15 +996,24 @@ int32_t xar_opt_set(xar_t x, const char *option, const char *value) {
  * This will delete ALL instances of the option name
  */
 int32_t xar_opt_unset(xar_t x, const char *option) {
-	xar_attr_t i, p = NULL;
-	for(i = XAR(x)->attrs; i ; p = i, i = XAR_ATTR(i)->next) {
-		if(strcmp(XAR_ATTR(i)->key, option)==0) {
-			if( p == NULL )
-				XAR(x)->attrs = XAR_ATTR(i)->next;
+	xar_attr_t currentAttr, previousAttr = NULL;
+	for(currentAttr = XAR(x)->attrs; 
+		currentAttr ; 
+		previousAttr = currentAttr, currentAttr = XAR_ATTR(currentAttr)->next) {
+		if(strcmp(XAR_ATTR(currentAttr)->key, option)==0) {
+			
+			// if this attribute match is the head of the attrs list
+			// promote the next list item to the head
+			if( previousAttr == NULL )
+				XAR(previousAttr)->attrs = XAR_ATTR(currentAttr)->next;
+			
+			// otherwise splice the list around this attr
 			else
-				XAR_ATTR(p)->next = XAR_ATTR(i)->next;
-			xar_attr_free(i);
-			i = p;
+				XAR_ATTR(previousAttr)->next = XAR_ATTR(currentAttr)->next;
+			xar_attr_free(currentAttr);
+			
+			// keep going to find other instances
+			currentAttr = previousAttr;
 		}
 	}
 	return 0;
@@ -957,20 +1036,18 @@ static xar_file_t xar_add_node(xar_t x, xar_file_t f, const char *name, const ch
 	char *tmp;
 	char idstr[32];
 
-	(void)srcpath;
 	if( !f ) {
-		int err;
 		if( realpath )
-			err = asprintf(&tmp, "%s", realpath);
+			asprintf(&tmp, "%s", realpath);
 		else
-			err = asprintf(&tmp, "%s%s%s", XAR(x)->path_prefix, prefix, name);
+			asprintf(&tmp, "%s%s%s", XAR(x)->path_prefix, prefix, name);
 
-		if( err == -1 || lstat(tmp, &XAR(x)->sbcache) != 0 ) {
+		if( lstat(tmp, &XAR(x)->sbcache) != 0 ) {
 			free(tmp);
 			return NULL;
 		}
 
-		ret = xar_file_new(NULL);
+		ret = xar_file_new(name);
 		if( !ret )
 			return NULL;
 		memset(idstr, 0, sizeof(idstr));
@@ -978,19 +1055,16 @@ static xar_file_t xar_add_node(xar_t x, xar_file_t f, const char *name, const ch
 		xar_attr_set(ret, NULL, "id", idstr);
 		XAR_FILE(ret)->parent = NULL;
 		XAR_FILE(ret)->fspath = tmp;
-		if( XAR(x)->files == NULL ) {
-			xar_check_force_rfc6713(x);
+		if( XAR(x)->files == NULL )
 			XAR(x)->files = ret;
-		}
 		else {
 			XAR_FILE(ret)->next = XAR(x)->files;
 			XAR(x)->files = ret;
 		}
 	} else {
-		int err;
 		path = XAR_FILE(f)->fspath;
 		if( strcmp(prefix, "../") == 0 ) {
-			size_t len1, len2;
+			int len1, len2;
 			len1 = strlen(path);
 			len2 = strlen(name);
 			if( (len1>=len2) && (strcmp(path+(len1-len2), name) == 0) ) {
@@ -1000,16 +1074,16 @@ static xar_file_t xar_add_node(xar_t x, xar_file_t f, const char *name, const ch
 		}
 
 		if( realpath ){
-			err = asprintf(&tmp, "%s", realpath);
+			asprintf(&tmp, "%s", realpath);
 		}else
-			err = asprintf(&tmp, "%s/%s%s", path, prefix, name);
+			asprintf(&tmp, "%s/%s%s", path, prefix, name);
 		
-		if( err == -1 || lstat(tmp, &XAR(x)->sbcache) != 0 ) {
+		if( lstat(tmp, &XAR(x)->sbcache) != 0 ) {
 			free(tmp);
 			return NULL;
 		}
 
-		ret = xar_file_new(f);
+		ret = xar_file_new_from_parent(f, name);
 		if( !ret )
 			return NULL;
 		memset(idstr, 0, sizeof(idstr));
@@ -1017,8 +1091,6 @@ static xar_file_t xar_add_node(xar_t x, xar_file_t f, const char *name, const ch
 		xar_attr_set(ret, NULL, "id", idstr);
 		XAR_FILE(ret)->fspath = tmp;
 	}
-
-	xar_prop_set(ret, "name", name);
 
 	if( xar_arcmod_archive(x, ret, XAR_FILE(ret)->fspath, NULL, 0) < 0 ) {
 		xar_file_t i = NULL;
@@ -1054,18 +1126,17 @@ static xar_file_t xar_add_pseudodir(xar_t x, xar_file_t f, const char *name, con
 	char idstr[32];
 
 	if( !f ) {
-		int err;
 		if( realpath )
-			err = asprintf(&tmp, "%s", realpath);
+			asprintf(&tmp, "%s", realpath);
 		else
-			err = asprintf(&tmp, "%s%s%s", XAR(x)->path_prefix, prefix, name);
+			asprintf(&tmp, "%s%s%s", XAR(x)->path_prefix, prefix, name);
 
-		if( err == -1 || lstat(tmp, &XAR(x)->sbcache) != 0 ) {
+		if( lstat(tmp, &XAR(x)->sbcache) != 0 ) {
 			free(tmp);
 			return NULL;
 		}
 
-		ret = xar_file_new(NULL);
+		ret = xar_file_new(name);
 		if( !ret )
 			return NULL;
 		memset(idstr, 0, sizeof(idstr));
@@ -1073,19 +1144,16 @@ static xar_file_t xar_add_pseudodir(xar_t x, xar_file_t f, const char *name, con
 		xar_attr_set(ret, NULL, "id", idstr);
 		XAR_FILE(ret)->parent = NULL;
 		XAR_FILE(ret)->fspath = tmp;
-		if( XAR(x)->files == NULL ) {
-			xar_check_force_rfc6713(x);
+		if( XAR(x)->files == NULL )
 			XAR(x)->files = ret;
-		}
 		else {
 			XAR_FILE(ret)->next = XAR(x)->files;
 			XAR(x)->files = ret;
 		}
 	} else {
-		int err;
 		path = XAR_FILE(f)->fspath;
 		if( strcmp(prefix, "../") == 0 ) {
-			size_t len1, len2;
+			int len1, len2;
 			len1 = strlen(path);
 			len2 = strlen(name);
 			if( (len1>=len2) && (strcmp(path+(len1-len2), name) == 0) ) {
@@ -1095,16 +1163,16 @@ static xar_file_t xar_add_pseudodir(xar_t x, xar_file_t f, const char *name, con
 		}
 
 		if( realpath ){
-			err = asprintf(&tmp, "%s", realpath);
+			asprintf(&tmp, "%s", realpath);
 		}else
-			err = asprintf(&tmp, "%s/%s%s", path, prefix, name);
+			asprintf(&tmp, "%s/%s%s", path, prefix, name);
 		
-		if( err == -1 || lstat(tmp, &XAR(x)->sbcache) != 0 ) {
+		if( lstat(tmp, &XAR(x)->sbcache) != 0 ) {
 			free(tmp);
 			return NULL;
 		}
 
-		ret = xar_file_new(f);
+		ret = xar_file_new_from_parent(f, name);
 		if( !ret )
 			return NULL;
 		memset(idstr, 0, sizeof(idstr));
@@ -1112,7 +1180,6 @@ static xar_file_t xar_add_pseudodir(xar_t x, xar_file_t f, const char *name, con
 		xar_attr_set(ret, NULL, "id", idstr);
 		XAR_FILE(ret)->fspath = tmp;
 	}
-	xar_prop_set(ret, "name", name);
 	xar_prop_set(ret, "type", "directory");
 
 	return ret;
@@ -1144,18 +1211,14 @@ static xar_file_t xar_add_r(xar_t x, xar_file_t f, const char *path, const char 
 
 	if( strcmp(tmp3, "..") == 0 ) {
 		char *prefixstr;
-		int err;
 		if( !XAR(x)->skipwarn ) {
 			xar_err_new(x);
 			xar_err_set_string(x, "Skipping .. in path");
 			xar_err_callback(x, XAR_SEVERITY_WARNING, XAR_ERR_ARCHIVE_CREATION);
 			XAR(x)->skipwarn = 1;
 		}
-		err = asprintf(&prefixstr, "%s../", prefix);
-		if (err == -1)
-			ret2 = NULL;
-		else
-			ret2 = xar_add_r(x, f, tmp2, prefixstr);
+		asprintf(&prefixstr, "%s../", prefix);
+		ret2 = xar_add_r(x, f, tmp2, prefixstr);
 		free(prefixstr);
 		free(tmp1);
 		return ret2;
@@ -1180,7 +1243,7 @@ static xar_file_t xar_add_r(xar_t x, xar_file_t f, const char *path, const char 
 	for( i = start; i; i = XAR_FILE(i)->next ) {
 		const char *n;
 		xar_prop_get(i, "name", &n);
-		if( strcmp(n, tmp3) == 0 ) {
+		if(n && strcmp(n, tmp3) == 0 ) {
 			if( !tmp2 ) {
 				/* Node already exists, and it is i */
 				free(tmp1);
@@ -1194,7 +1257,7 @@ static xar_file_t xar_add_r(xar_t x, xar_file_t f, const char *path, const char 
 
 	/* tmp3 was not found in children of start, so we add it */
 	if( tmp2 ) {
-		/*ret = xar_add_node(x, f, tmp3, prefix, NULL,  1);*/
+		//ret = xar_add_node(x, f, tmp3, prefix, NULL,  1);
 		ret = xar_add_pseudodir(x, f, tmp3, prefix, NULL);
 	} else {
 		ret = xar_add_node(x, f, tmp3, prefix, NULL,  0);
@@ -1261,23 +1324,21 @@ xar_file_t xar_add_frombuffer(xar_t x, xar_file_t parent, const char *name, char
 	char idstr[32];
 	
 	if( !parent ) {
-		ret = xar_file_new(NULL);
+		ret = xar_file_new(name);
 		if( !ret )
 			return NULL;
 		memset(idstr, 0, sizeof(idstr));
 		snprintf(idstr, sizeof(idstr)-1, "%"PRIu64, ++XAR(x)->last_fileid);
 		xar_attr_set(ret, NULL, "id", idstr);
 		XAR_FILE(ret)->parent = NULL;
-		if( XAR(x)->files == NULL ) {
-			xar_check_force_rfc6713(x);
+		if( XAR(x)->files == NULL )
 			XAR(x)->files = ret;
-		}
 		else {
 			XAR_FILE(ret)->next = XAR(x)->files;
 			XAR(x)->files = ret;
 		}
 	} else {
-		ret = xar_file_new(parent);
+		ret = xar_file_new_from_parent(parent, name);
 		if( !ret )
 			return NULL;
 		memset(idstr, 0, sizeof(idstr));
@@ -1285,10 +1346,8 @@ xar_file_t xar_add_frombuffer(xar_t x, xar_file_t parent, const char *name, char
 		xar_attr_set(ret, NULL, "id", idstr);
 		XAR_FILE(ret)->fspath = NULL;
 	}
-	
-	xar_prop_set(ret, "name", name);
 		
-	/*int32_t xar_arcmod_archive(xar_t x, xar_file_t f, const char *file, const char *buffer, size_t len) */
+	//int32_t xar_arcmod_archive(xar_t x, xar_file_t f, const char *file, const char *buffer, size_t len)
 	if( xar_arcmod_archive(x, ret, NULL , buffer , length) < 0 ) {
 		xar_file_t i;
 		if( parent ) {
@@ -1313,7 +1372,7 @@ xar_file_t xar_add_folder(xar_t x, xar_file_t f, const char *name, struct stat *
 	if( info )
 		memcpy(&XAR(x)->sbcache,info,sizeof(struct stat));
 	
-	ret = xar_file_new(f);
+	ret = xar_file_new_from_parent(f, name);
 	if( !ret )
 		return NULL;
 	
@@ -1325,17 +1384,13 @@ xar_file_t xar_add_folder(xar_t x, xar_file_t f, const char *name, struct stat *
 	if( !f ) {
 		XAR_FILE(ret)->parent = NULL;
 		
-		if( XAR(x)->files == NULL ) {
-			xar_check_force_rfc6713(x);
+		if( XAR(x)->files == NULL )
 			XAR(x)->files = ret;
-		}
 		else {
 			XAR_FILE(ret)->next = XAR(x)->files;
 			XAR(x)->files = ret;
 		}
 	}
-	
-	xar_prop_set(ret, "name", name);
 
 	if( xar_arcmod_archive(x, ret, XAR_FILE(ret)->fspath, NULL, 0) < 0 ) {
 		xar_file_t i;
@@ -1362,7 +1417,6 @@ xar_file_t xar_add_from_archive(xar_t x, xar_file_t parent, const char *name, xa
 {
 	xar_file_t ret;
 	char idstr[32];
-	xar_prop_t p;
 		
 	ret = xar_file_replicate(sourcefile, parent);
 	
@@ -1377,10 +1431,8 @@ xar_file_t xar_add_from_archive(xar_t x, xar_file_t parent, const char *name, xa
 	if( !parent ) {
 		XAR_FILE(ret)->parent = NULL;
 		
-		if( XAR(x)->files == NULL ) {
-			xar_check_force_rfc6713(x);
+		if( XAR(x)->files == NULL )
 			XAR(x)->files = ret;
-		}
 		else {
 			XAR_FILE(ret)->next = XAR(x)->files;
 			XAR(x)->files = ret;
@@ -1390,7 +1442,7 @@ xar_file_t xar_add_from_archive(xar_t x, xar_file_t parent, const char *name, xa
 	xar_prop_set(ret, "name", name);
 		
 	/* iterate through all the properties, see if any of them have an offset */
-	p = xar_prop_pfirst(ret);
+	xar_prop_t p = xar_prop_pfirst(ret);
 
 	do{
 		xar_prop_t tmpp;
@@ -1450,12 +1502,9 @@ int32_t xar_extract_tobuffer(xar_t x, xar_file_t f, char **buffer) {
 int32_t xar_extract_tobuffersz(xar_t x, xar_file_t f, char **buffer, size_t *size) {
 	const char *sizestring = NULL;
 	int32_t ret;
-
-	if (!buffer || !size)
-		return -1;
-
-	if(0 != xar_prop_get(f,"data/size",&sizestring)){
-		if(0 != xar_prop_get(f, "type", &sizestring))
+	
+	if(0 != xar_prop_get_expect_notnull(f,"data/size",&sizestring)){
+		if(0 != xar_prop_get_expect_notnull(f, "type", &sizestring))
 			return -1;
 		if(strcmp(sizestring, "file") == 0) {
 			*size = 0;
@@ -1470,9 +1519,7 @@ int32_t xar_extract_tobuffersz(xar_t x, xar_file_t f, char **buffer, size_t *siz
 	if(!(*buffer)){
 		return -1;
 	}
-	if (!*size)
-		return 0;
-
+	
 	ret = xar_arcmod_extract(x,f,NULL,*buffer,*size);
 	if( ret ) {
 		*size = 0;
@@ -1506,22 +1553,6 @@ int32_t xar_extract_tostream_end(xar_stream *stream) {
 	return xar_attrcopy_from_heap_to_stream_end(stream);
 }
 
-const char *xar_strip_components(const char *path, int components)
-{
-	while (components-- > 0) {
-		const char *nextcomp;
-		nextcomp = strchr(path, '/');
-		if (!nextcomp)
-			return NULL;
-		while (nextcomp[1] == '/')
-			++nextcomp;
-		if (!nextcomp[1])
-			return NULL;
-		path = nextcomp + 1;
-	}
-	return path;
-}
-
 /* xar_extract
  * x: archive to extract from
  * path: path to file to extract
@@ -1538,40 +1569,41 @@ int32_t xar_extract(xar_t x, xar_file_t f) {
 	struct stat sb;
 	char *tmp1, *dname;
 	xar_file_t tmpf;
-	const char *fspath;
-
-	fspath = XAR_FILE(f)->fspath;
-	if (XAR(x)->stripcomps && (fspath=xar_strip_components(fspath, XAR(x)->stripcomps)) == NULL)
-		return -1;
-	if (XAR(x)->tostdout) {
-		char *buffer = NULL;
-		size_t bsize = 0;
-		int32_t result;
-		if ((result = xar_extract_tobuffersz(x, f, &buffer, &bsize)) != 0)
-			return result;
-		if (bsize && buffer && fwrite(buffer, bsize, 1, stdout) != 1)
-			result = -1;
-		free(buffer);
-		return result;
-	}
-	else {
-		if( (strstr(fspath, "/") != NULL) && (stat(fspath, &sb)) && (XAR_FILE(f)->parent_extracted == 0) ) {
-			tmp1 = strdup(XAR_FILE(f)->fspath);
-			dname = dirname(tmp1);
-			tmpf = xar_file_find(XAR(x)->files, dname);
-			if( !tmpf ) {
-				xar_err_set_string(x, "Unable to find file");
-				xar_err_callback(x, XAR_SEVERITY_NONFATAL, XAR_ERR_ARCHIVE_EXTRACTION);
-				return -1;
-			}
-			free(tmp1);
-			XAR_FILE(f)->parent_extracted++;
-			xar_extract(x, tmpf);
+	uint32_t result = -1;
+	
+	if( (strstr(XAR_FILE(f)->fspath, "/") != NULL) && (stat(XAR_FILE(f)->fspath, &sb)) && (XAR_FILE(f)->parent_extracted == 0) ) {
+		tmp1 = strdup(XAR_FILE(f)->fspath);
+		dname = xar_safe_dirname(tmp1);
+		tmpf = xar_file_find(XAR(x)->files, dname);
+		free(dname);
+		free(tmp1);
+		if( !tmpf ) {
+			xar_err_set_string(x, "Unable to find file");
+			xar_err_callback(x, XAR_SEVERITY_NONFATAL, XAR_ERR_ARCHIVE_EXTRACTION);
+			return -1;
 		}
-
-		return xar_extract_tofile(x, f, fspath);
+		
+		XAR_FILE(f)->parent_extracted++;
+		result = xar_extract(x, tmpf);
+		
+		if (result < 0)
+			return result;
+			
 	}
+	
+	char* safe_path = xar_get_safe_path(f);
+	if (safe_path) {
+		result = xar_extract_tofile(x, f, safe_path);
+		free(safe_path);
+	}
+	
+	return result;
 }
+
+int32_t xar_verify_progress(xar_t x, xar_file_t f, xar_progress_callback p) {
+	return xar_arcmod_verify(x,f, p);
+}
+
 
 /* xar_verify
 * x: archive to extract from
@@ -1582,7 +1614,7 @@ int32_t xar_extract(xar_t x, xar_file_t f) {
 * the verification will pass.
 */
 int32_t xar_verify(xar_t x, xar_file_t f) {
-	return xar_arcmod_verify(x,f);
+	return xar_arcmod_verify(x,f, NULL);
 }
 
 /* toc_read_callback
@@ -1598,24 +1630,29 @@ static int toc_read_callback(void *context, char *buffer, int len) {
 
 	if ( ((!XAR(x)->offset) || (XAR(x)->offset == XAR(x)->readbuf_len)) && (XAR(x)->toc_count != XAR(x)->header.toc_length_compressed) ) {
 		XAR(x)->offset = 0;
-		if( (XAR(x)->readbuf_len - off) + XAR(x)->toc_count > XAR(x)->header.toc_length_compressed )
-			ret = (int)xar_read_fd(XAR(x)->fd, XAR(x)->readbuf, (size_t)(XAR(x)->header.toc_length_compressed - XAR(x)->toc_count));
-		else
-			ret = (int)read(XAR(x)->fd, XAR(x)->readbuf, XAR(x)->readbuf_len);
-		if ( ret == -1 )
+		size_t read_size = 0;
+		if( (XAR(x)->readbuf_len - off) + XAR(x)->toc_count > XAR(x)->header.toc_length_compressed ) {
+			read_size = XAR(x)->header.toc_length_compressed - XAR(x)->toc_count;
+			ret = xar_read_fd(XAR(x)->fd, XAR(x)->readbuf, read_size);
+		}
+		else {
+			read_size = XAR(x)->readbuf_len;
+			ret = read(XAR(x)->fd, XAR(x)->readbuf, read_size);
+		}
+		if ( ret == -1 ||  read_size != ret)
 			return ret;
-
-		if ( XAR(x)->docksum )
-			EVP_DigestUpdate(XAR(x)->toc_ctx, XAR(x)->readbuf, ret);
+		
+		if ( XAR(x)->toc_hash_ctx )
+			xar_hash_update(XAR(x)->toc_hash_ctx, XAR(x)->readbuf, ret);
 
 		XAR(x)->toc_count += ret;
 		off += ret;
 	}
 
-	if( off && (off < (int)XAR(x)->readbuf_len) )
+	if( off && (off < XAR(x)->readbuf_len) )
 		XAR(x)->readbuf_len = off;
 	XAR(x)->zs.next_in = ((unsigned char *)XAR(x)->readbuf) + XAR(x)->offset;
-	XAR(x)->zs.avail_in = (unsigned)(XAR(x)->readbuf_len - XAR(x)->offset);
+	XAR(x)->zs.avail_in = XAR(x)->readbuf_len - XAR(x)->offset;
 	XAR(x)->zs.next_out = (void *)buffer;
 	XAR(x)->zs.avail_out = len;
 
@@ -1634,7 +1671,6 @@ static int toc_read_callback(void *context, char *buffer, int len) {
  * Summary: this is the callback for xmlTextReaderForIO to close the IO
  */
 static int close_callback(void *context) {
-	(void)context;
 	return 0;
 }
 
@@ -1707,16 +1743,23 @@ static int32_t xar_unserialize(xar_t x) {
 						if( type == XML_READER_TYPE_ELEMENT ) {
 							if(strcmp((const char*)name, "file") == 0) {
 								f = xar_file_unserialize(x, NULL, reader);
+								if (f == NULL)
+								{
+									xmlFreeTextReader(reader);
+									return -1;
+								}
 								XAR_FILE(f)->next = XAR(x)->files;
 								XAR(x)->files = f;
-							} else if( strcmp((const char*)name, "signature") == 0 ){
+							} else if( strcmp((const char*)name, "signature") == 0
+#ifdef __APPLE__
+                                      || strcmp((const char*)name, "x-signature") == 0
+#endif
+                                      ){
 								xar_signature_t sig = NULL;			
 								sig = xar_signature_unserialize(x, reader );
 								
 								if( !sig ) {
 									xmlFreeTextReader(reader);
-									xmlDictCleanup();
-									xmlCleanupCharEncodingHandlers();
 									return -1;
 								}
 								
@@ -1726,20 +1769,21 @@ static int32_t xar_unserialize(xar_t x) {
 									XAR(x)->signatures = sig;
 									
 							} else {
-								xar_prop_unserialize(XAR_FILE(x), NULL, reader);
+								if (xar_prop_unserialize(XAR_FILE(x), NULL, reader) != 0) {
+									xmlFreeTextReader(reader);
+									return -1;
+								}
 							}
 						}
 					}
 					if( ret == -1 ) {
 						xmlFreeTextReader(reader);
-						xmlDictCleanup();
-						xmlCleanupCharEncodingHandlers();
 						return -1;
 					}
 				} else {
-					xar_subdoc_t s;
+					xar_subdoc_t s = NULL;
+					xar_attr_t a = NULL;
 					int i;
-					struct __xar_attr_t *attrs = NULL;
 
 					prefix = xmlTextReaderPrefix(reader);
 					uri = xmlTextReaderNamespaceUri(reader);
@@ -1747,25 +1791,34 @@ static int32_t xar_unserialize(xar_t x) {
 					i = xmlTextReaderAttributeCount(reader);
 					if( i > 0 ) {
 						for(i = xmlTextReaderMoveToFirstAttribute(reader); i == 1; i = xmlTextReaderMoveToNextAttribute(reader)) {
-							xar_attr_t a;
 							const char *aname = (const char *)xmlTextReaderConstLocalName(reader);
 							const char *avalue = (const char *)xmlTextReaderConstValue(reader);
 							
 							if( aname && (strcmp("subdoc_name", aname) == 0) ) {
 								name = (const unsigned char *)avalue;
 							} else {
+								xar_attr_t next = a;
 								a = xar_attr_new();
 								XAR_ATTR(a)->key = strdup(aname);
 								XAR_ATTR(a)->value = strdup(avalue);
-								XAR_ATTR(a)->next = attrs;
-								attrs = XAR_ATTR(a);
+								XAR_ATTR(a)->next = next;
 							}
 						}
 					}
 
 					s = xar_subdoc_new(x, (const char *)name);
-					XAR_SUBDOC(s)->attrs = attrs;
-					xar_subdoc_unserialize(s, reader);
+                    if(s){
+                        if(a){
+                            XAR_SUBDOC(s)->attrs = XAR_ATTR(a);
+                        }
+						if (xar_subdoc_unserialize(s, reader) != 0){
+							xmlFreeTextReader(reader);
+							return -1;
+						}
+                    }else{
+                        xmlFreeTextReader(reader);
+                        return -1;
+                    }
 				}
 			}
 			if( (type == XML_READER_TYPE_END_ELEMENT) && (strcmp((const char *)name, "toc")==0) ) {
@@ -1774,21 +1827,20 @@ static int32_t xar_unserialize(xar_t x) {
 		}
 		if( ret == -1 ) {
 			xmlFreeTextReader(reader);
-			xmlDictCleanup();
-			xmlCleanupCharEncodingHandlers();
 			return -1;
 		}
 	}
 
 	if( ret == -1 ) {
 		xmlFreeTextReader(reader);
-		xmlDictCleanup();
-		xmlCleanupCharEncodingHandlers();
 		return -1;
 	}
 		
 	xmlFreeTextReader(reader);
-	xmlDictCleanup();
-	xmlCleanupCharEncodingHandlers();
 	return 0;
+}
+
+int xar_get_archive_fd(xar_t x)
+{
+	return XAR(x)->fd;
 }
