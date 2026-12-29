@@ -90,7 +90,7 @@ static bool mock_supports_bevel(CUIHarmonyThemeFamily fam, void *ctx) {
 
 static bool mock_default_blur(void *ctx) {
     (void)ctx;
-    return CUIHarmonyThemeDefaultBackdropBlur();
+    return CUIHarmonyThemeDefaultBackdropBlurForId("modern");
 }
 
 static const void *kQueueSpecificKey = &kQueueSpecificKey;
@@ -137,15 +137,40 @@ static void test_live_catalog_matrix(void) {
         CUIHarmonyAppearanceHighContrastDark,
     };
 
+    /* Classic omits all blur materials and "backdropBlur" option, yet must load as Classic. */
+    char resolvedCls[CUI_HARMONY_THEME_ID_MAX] = {0};
+    TEST_ASSERT(CUIHarmonyThemeResolveId("classic", resolvedCls, sizeof(resolvedCls)));
+    TEST_ASSERT(strcmp(resolvedCls, "classic") == 0);
+    TEST_ASSERT(CUIHarmonyThemeDefaultBackdropBlurForId("modern") == true);
+    TEST_ASSERT(CUIHarmonyThemeDefaultBackdropBlurForId("classic") == false);
+    TEST_ASSERT(CUIHarmonyThemeSupportsOptionForId("modern", "backdropBlur") == true);
+    TEST_ASSERT(CUIHarmonyThemeSupportsOptionForId("classic", "backdropBlur") == false);
+
     for (size_t fi = 0; fi < 2; fi++) {
+        const char *tid = (families[fi] == CUIHarmonyThemeFamilyClassic) ? "classic" : "modern";
+        bool defBlur = CUIHarmonyThemeDefaultBackdropBlurForId(tid);
         for (size_t ai = 0; ai < 4; ai++) {
             for (int acc = CUIHarmonyAccentTeal; acc <= CUIHarmonyAccentGraphite; acc++) {
                 HSUITheme theme;
                 memset(&theme, 0, sizeof(theme));
                 TEST_ASSERT(HSUIThemeLoadFor(families[fi], appearances[ai], (CUIHarmonyAccent)acc,
-                                             false, false, &theme));
+                                             defBlur, false, &theme));
                 TEST_ASSERT(theme.valid);
-                TEST_ASSERT(theme.backdropBlurEnabled == false);
+                TEST_ASSERT(strcmp(theme.themeId, tid) == 0);
+                TEST_ASSERT(theme.backdropBlurEnabled == defBlur);
+
+                /* Explicit OFF always disables blur; Classic stays OFF even when true is requested. */
+                HSUITheme tOff, tReqOn;
+                memset(&tOff, 0, sizeof(tOff));
+                memset(&tReqOn, 0, sizeof(tReqOn));
+                TEST_ASSERT(HSUIThemeLoadFor(families[fi], appearances[ai], (CUIHarmonyAccent)acc,
+                                             false, false, &tOff));
+                TEST_ASSERT(tOff.valid && !tOff.backdropBlurEnabled);
+                TEST_ASSERT(HSUIThemeLoadFor(families[fi], appearances[ai], (CUIHarmonyAccent)acc,
+                                             true, false, &tReqOn));
+                TEST_ASSERT(tReqOn.valid);
+                TEST_ASSERT(tReqOn.backdropBlurEnabled ==
+                            (families[fi] == CUIHarmonyThemeFamilyModern));
                 TEST_ASSERT((theme.metrics.bevelStrength > 0.0) ==
                             (families[fi] == CUIHarmonyThemeFamilyClassic));
                 TEST_ASSERT(theme.palette.label.a > 0.5);
@@ -454,7 +479,7 @@ static void test_registry_and_fallbacks(const char *origCarPath) {
     TEST_ASSERT(CUIHarmonyThemeExists("modern"));
     TEST_ASSERT(!CUIHarmonyThemeExists("classic"));
     double rad = 0.0;
-    TEST_ASSERT(CUIHarmonyThemeGetMetricForId("modern", "dockCornerRadius", &rad) && rad == 21.0);
+    TEST_ASSERT(CUIHarmonyThemeGetMetricForId("modern", "dockCornerRadius", &rad) && rad == 18.0);
 
     /* 3. Wrong HTHM version -> falls back to built-in modern theme */
     uint8_t *badVer = (uint8_t *)malloc(carLen);

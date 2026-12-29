@@ -151,6 +151,8 @@ static BOOL sSystemAppearanceInitialized = NO;
 static BOOL sSystemAppearanceIsDark = NO;
 static BOOL sSystemIncreaseContrast = NO;
 static NSInteger sHarmonyThemeFamily = CUIHarmonyThemeFamilyModern;
+static char sHarmonyThemeId[CUI_HARMONY_THEME_ID_MAX] = "modern";
+static uint32_t sHarmonyThemeGeneration = 0;
 static NSInteger sHarmonyAccent = CUIHarmonyAccentTeal;
 static BOOL sHarmonyBackdropBlur = NO;
 static NSAppearance *sCachedAqua = nil;
@@ -172,16 +174,35 @@ static NSAppearance *sCachedHCDarkAqua = nil;
         CFRelease(style);
     }
 
-    NSInteger family = CUIHarmonyThemeFamilyModern;
-    CFPropertyListRef famVal = CFPreferencesCopyAppValue(CFSTR("ThemeFamily"), CFSTR("org.edenos.Harmony"));
-    if (famVal != NULL) {
-        if (CFGetTypeID(famVal) == CFStringGetTypeID()) {
-            if (CFStringCompare((CFStringRef)famVal, CFSTR("Classic"), kCFCompareCaseInsensitive) == kCFCompareEqualTo) {
-                family = CUIHarmonyThemeFamilyClassic;
+    char reqThemeId[CUI_HARMONY_THEME_ID_MAX] = "modern";
+    CFPropertyListRef idVal = CFPreferencesCopyAppValue(CFSTR("ThemeId"), CFSTR("org.edenos.Harmony"));
+    if (idVal != NULL) {
+        if (CFGetTypeID(idVal) == CFStringGetTypeID()) {
+            char buf[CUI_HARMONY_THEME_ID_MAX] = {0};
+            if (CFStringGetCString((CFStringRef)idVal, buf, (CFIndex)sizeof(buf),
+                                   kCFStringEncodingUTF8) &&
+                buf[0] != '\0') {
+                snprintf(reqThemeId, sizeof(reqThemeId), "%s", buf);
             }
         }
-        CFRelease(famVal);
+        CFRelease(idVal);
+    } else {
+        CFPropertyListRef famVal = CFPreferencesCopyAppValue(CFSTR("ThemeFamily"), CFSTR("org.edenos.Harmony"));
+        if (famVal != NULL) {
+            if (CFGetTypeID(famVal) == CFStringGetTypeID()) {
+                char buf[CUI_HARMONY_THEME_ID_MAX] = {0};
+                if (CFStringGetCString((CFStringRef)famVal, buf, (CFIndex)sizeof(buf),
+                                       kCFStringEncodingUTF8) &&
+                    buf[0] != '\0') {
+                    snprintf(reqThemeId, sizeof(reqThemeId), "%s", buf);
+                }
+            }
+            CFRelease(famVal);
+        }
     }
+    char resolvedThemeId[CUI_HARMONY_THEME_ID_MAX] = "modern";
+    (void)CUIHarmonyThemeResolveId(reqThemeId, resolvedThemeId, sizeof(resolvedThemeId));
+    NSInteger family = (NSInteger)CUIHarmonyThemeLegacyFamilyFromId(resolvedThemeId);
 
     NSInteger accent = CUIHarmonyAccentTeal;
     CFPropertyListRef accVal = CFPreferencesCopyAppValue(CFSTR("AccentColor"), CFSTR("org.edenos.Harmony"));
@@ -205,10 +226,14 @@ static NSAppearance *sCachedHCDarkAqua = nil;
     }
 
     BOOL foundBlur = NO;
-    BOOL defaultBlur = CUIHarmonyThemeDefaultBackdropBlur() ? YES : NO;
+    BOOL supportsBlur = CUIHarmonyThemeSupportsOptionForId(resolvedThemeId, "backdropBlur") ? YES : NO;
+    BOOL defaultBlur = CUIHarmonyThemeDefaultBackdropBlurForId(resolvedThemeId) ? YES : NO;
     BOOL blurEnabled = _edenReadBoolPref(CFSTR("EnableBackdropBlur"), CFSTR("org.edenos.Harmony"), defaultBlur, &foundBlur);
     if (!foundBlur) {
         blurEnabled = defaultBlur;
+    }
+    if (!supportsBlur) {
+        blurEnabled = NO;
     }
 
     BOOL foundHC = NO;
@@ -221,6 +246,8 @@ static NSAppearance *sCachedHCDarkAqua = nil;
     sSystemAppearanceIsDark = isDark;
     sSystemIncreaseContrast = increaseContrast;
     sHarmonyThemeFamily = family;
+    snprintf(sHarmonyThemeId, sizeof(sHarmonyThemeId), "%s", resolvedThemeId);
+    sHarmonyThemeGeneration++;
     sHarmonyAccent = accent;
     sHarmonyBackdropBlur = blurEnabled;
     sSystemAppearanceInitialized = YES;
@@ -242,6 +269,23 @@ static NSAppearance *sCachedHCDarkAqua = nil;
     NSInteger v = sHarmonyThemeFamily;
     os_unfair_lock_unlock(&sSystemAppearanceLock);
     return v;
+}
+
++ (NSString *)_harmonyThemeId {
+    [self _ensureSystemAppearanceInitialized];
+    char buf[CUI_HARMONY_THEME_ID_MAX];
+    os_unfair_lock_lock(&sSystemAppearanceLock);
+    snprintf(buf, sizeof(buf), "%s", sHarmonyThemeId);
+    os_unfair_lock_unlock(&sSystemAppearanceLock);
+    return [NSString stringWithUTF8String:buf];
+}
+
++ (uint32_t)_harmonyThemeGeneration {
+    [self _ensureSystemAppearanceInitialized];
+    os_unfair_lock_lock(&sSystemAppearanceLock);
+    uint32_t g = sHarmonyThemeGeneration;
+    os_unfair_lock_unlock(&sSystemAppearanceLock);
+    return g;
 }
 
 + (NSInteger)_harmonyAccent {

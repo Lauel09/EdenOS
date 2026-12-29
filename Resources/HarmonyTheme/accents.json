@@ -4,7 +4,6 @@
   "name": "EdenOS Harmony Shared Accents",
   "defaultThemeId": "modern",
   "defaultAccent": "Teal",
-  "defaultBackdropBlur": false,
   "accents": {
     "Teal": {
       "id": 0,

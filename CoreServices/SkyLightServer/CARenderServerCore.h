@@ -141,8 +141,11 @@ static inline size_t ca_collect_blur_clip_targets(ca_blur_clip_target_t *targets
         float blur_r =
             sl_backdrop_resolve_blur_radius(w->backdrop_material, w->backdrop_blur_radius, scale);
         int32_t pad = sl_backdrop_blur_pad(blur_r);
+        int32_t roi_y0 = fy - pad;
+        if (menubar_h > 0 && fy >= menubar_h && roi_y0 < menubar_h)
+            roi_y0 = menubar_h;
         targets[n].frame = (ca_dirty_rect_t){fx, fy, fx + fw, fy + fh};
-        targets[n].roi = (ca_dirty_rect_t){fx - pad, fy - pad, fx + fw + pad, fy + fh + pad};
+        targets[n].roi = (ca_dirty_rect_t){fx - pad, roi_y0, fx + fw + pad, fy + fh + pad};
         n++;
     }
     return n;

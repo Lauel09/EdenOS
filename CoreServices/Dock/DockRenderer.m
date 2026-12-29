@@ -605,18 +605,24 @@ void dock_draw_tile_icon_canvas(dock_state_t *dock, HSUICanvas *canvas, const HS
 
 typedef struct dock_pill_draw_ctx {
     const HSUITheme *theme;
+    dock_orientation_t orientation;
 } dock_pill_draw_ctx_t;
 
 static void dock_pill_draw_cb(HSUICanvas *canvas, void *userCtx) {
     const dock_pill_draw_ctx_t *ctx = (const dock_pill_draw_ctx_t *)userCtx;
-    if (!ctx || !ctx->theme)
+    if (!ctx || !ctx->theme || !canvas || !canvas->pixels)
         return;
-    dock_surface_draw_pill(canvas, ctx->theme);
+    HSUICanvasClear(canvas, HSUIColorFromRGBA8(0, 0, 0, 0));
+    double w_pt = (double)canvas->widthPx / canvas->scale;
+    double h_pt = (double)canvas->heightPx / canvas->scale;
+    dock_style_for_theme(ctx->theme)
+        ->draw_background(canvas, ctx->theme, ctx->orientation, HSUIRectMake(0.0, 0.0, w_pt, h_pt));
 }
 
 typedef struct dock_overlay_draw_ctx {
     dock_state_t *dock;
     const HSUITheme *theme;
+    uint32_t theme_gen;
     const dock_tile_t *tiles;
     const double *bounce_pts;
     int tile_count;
@@ -674,8 +680,12 @@ static void dock_overlay_draw_cb(HSUICanvas *canvas, void *userCtx) {
     double baseline_pt = pill_cross_pt + pill_thick_pt - sm.render_baseline_inset_pt;
     double min_cross_pt = DOCK_LAYOUT_MIN_TILE_TOP_PT;
     double sep_cross_pt = pill_cross_pt + sm.sep_cross_inset_pt;
-    double sep_len_pt = pill_thick_pt - 24.0;
+    double sep_len_pt = pill_thick_pt - (sm.sep_cross_inset_pt * 2.0 + 2.0);
+    if (sep_len_pt < 8.0)
+        sep_len_pt = fmax(4.0, pill_thick_pt - 8.0);
     double surf_w_pt = (double)canvas->widthPx / sc;
+    bool draw_reflections = (ctx->orientation == DOCK_ORIENT_BOTTOM &&
+                             strcmp(theme->styles.dockReflection, "shelf") == 0);
 
     int prev_group = -1;
     for (int i = 0; i < ctx->tile_count; i++) {
@@ -743,6 +753,78 @@ static void dock_overlay_draw_cb(HSUICanvas *canvas, void *userCtx) {
         }
 
         HSUIRectPt icon_rect = {tx_pt, ty_pt, sz_pt, sz_pt};
+
+        if (draw_reflections && ctx->dock != NULL && i < DOCK_MAX_TILES) {
+            /* Cache each tile's flipped+faded reflection strip once and reuse until
+             * the tile icon, size, scale, or theme changes. */
+            int rw_px = hm_pt_to_px(sz_pt, sc);
+            double max_refl_pt = (pill_cross_pt + pill_thick_pt - 4.5) - (ty_pt + sz_pt);
+            double refl_pt = fmin(18.0, fmin(sz_pt * 0.42, max_refl_pt));
+            int rh_px = (refl_pt > 0.5) ? hm_pt_to_px(refl_pt, sc) : 0;
+            if (rw_px > 0 && rh_px > 0) {
+                uint64_t rkey = 1469598103934665603ULL;
+                rkey = dock_fnv1a_u64(rkey, (uint64_t)ctx->theme_gen);
+                rkey = dock_fnv1a_u64(rkey, (uint64_t)(uint32_t)rw_px);
+                rkey = dock_fnv1a_u64(rkey, (uint64_t)(uint32_t)rh_px);
+                rkey = dock_fnv1a_u64(rkey, (uint64_t)(uint32_t)t->type);
+                rkey = dock_fnv1a_u64(rkey, (uint64_t)(uint32_t)t->icon_src);
+                for (const char *p = t->name; *p; p++)
+                    rkey = dock_fnv1a_u64(rkey, (unsigned char)*p);
+                for (const char *p = t->app_path; *p; p++)
+                    rkey = dock_fnv1a_u64(rkey, (unsigned char)*p);
+
+                if (ctx->dock->refl_cache[i].key != rkey ||
+                    ctx->dock->refl_cache[i].w_px != rw_px ||
+                    ctx->dock->refl_cache[i].h_px != rh_px ||
+                    ctx->dock->refl_cache[i].pixels == NULL) {
+                    int icon_px = rw_px;
+                    int full_h_px = rh_px + hm_pt_to_px(5.0, sc);
+                    uint32_t *tmp_icon = (uint32_t *)calloc((size_t)icon_px * (size_t)icon_px, 4u);
+                    uint32_t *rf_full =
+                        (uint32_t *)calloc((size_t)rw_px * (size_t)full_h_px, 4u);
+                    if (tmp_icon && rf_full) {
+                        HSUICanvas ic_cv = {
+                            .pixels = (uint8_t *)tmp_icon,
+                            .widthPx = icon_px,
+                            .heightPx = icon_px,
+                            .bytesPerRow = (size_t)icon_px * 4u,
+                            .scale = sc,
+                        };
+                        dock_draw_tile_icon_canvas(ctx->dock, &ic_cv, theme, t,
+                                                   HSUIRectMake(0.0, 0.0, sz_pt, sz_pt), false);
+                        /* Precompute flipped+faded reflection in a single buffer with 5pt bottom
+                         * slack so draw_reflection does not clip early; blit only rh_px rows. */
+                        HSUICanvas rf_cv = {
+                            .pixels = (uint8_t *)rf_full,
+                            .widthPx = rw_px,
+                            .heightPx = full_h_px,
+                            .bytesPerRow = (size_t)rw_px * 4u,
+                            .scale = sc,
+                        };
+                        style->draw_reflection(&rf_cv, theme, ctx->orientation,
+                                               HSUIRectMake(0.0, -sz_pt, sz_pt, sz_pt), tmp_icon,
+                                               icon_px, icon_px);
+                        free(ctx->dock->refl_cache[i].pixels);
+                        ctx->dock->refl_cache[i].pixels = rf_full;
+                        ctx->dock->refl_cache[i].w_px = rw_px;
+                        ctx->dock->refl_cache[i].h_px = rh_px;
+                        ctx->dock->refl_cache[i].key = rkey;
+                    } else {
+                        free(rf_full);
+                    }
+                    free(tmp_icon);
+                }
+
+                if (ctx->dock->refl_cache[i].pixels) {
+                    HSUICanvasBlitPremulBGRA(
+                        canvas, HSUIRectMake(tx_pt, ty_pt + sz_pt, sz_pt, refl_pt),
+                        (const uint8_t *)ctx->dock->refl_cache[i].pixels,
+                        ctx->dock->refl_cache[i].w_px, ctx->dock->refl_cache[i].h_px,
+                        (size_t)ctx->dock->refl_cache[i].w_px * 4u, 1.0);
+                }
+            }
+        }
+
         dock_draw_tile_icon_canvas(ctx->dock, canvas, theme, t, icon_rect, pressed);
 
         if (dock_layout_tile_shows_running_dot(t->type, t->is_running)) {
@@ -879,6 +961,7 @@ void dock_render(dock_state_t *dock) {
              pill_h != cur_surf_h || fabs(sc - dock->pill_scale_applied) > 0.01);
         bool frame_changed = (abs_px != dock->pill_x || abs_py != dock->pill_y || size_changed);
         bool theme_changed = (dock->pill_theme_gen != theme_gen);
+        bool orient_changed = (dock->pill_orient_applied != metrics_snap.orientation);
 
         if (frame_changed) {
             if (HSUISurfaceWindowSetFrame(
@@ -891,12 +974,17 @@ void dock_render(dock_state_t *dock) {
                 dock->pill_scale_applied = sc;
             }
         }
-        if (size_changed || theme_changed || !HSUISurfaceWindowIsVisible(pill_win)) {
-            dock_pill_draw_ctx_t pctx = {.theme = &theme_snap};
+        if (size_changed || theme_changed || orient_changed ||
+            !HSUISurfaceWindowIsVisible(pill_win)) {
+            dock_pill_draw_ctx_t pctx = {
+                .theme = &theme_snap,
+                .orientation = metrics_snap.orientation,
+            };
             if (HSUISurfaceWindowDraw(pill_win, dock_pill_draw_cb, &pctx)) {
                 /* Re-publish corner radius & rounded shadow after resize/theme commit (#101). */
                 (void)HSUISurfaceWindowApplyTheme(pill_win, &theme_snap);
                 dock->pill_theme_gen = theme_gen;
+                dock->pill_orient_applied = metrics_snap.orientation;
             }
             if (!HSUISurfaceWindowIsVisible(pill_win))
                 (void)HSUISurfaceWindowShow(pill_win);
@@ -916,13 +1004,17 @@ void dock_render(dock_state_t *dock) {
         bool can_partial = icon_visible && (dock->last_icon_hash != 0) &&
                            (tile_count == dock->last_icon_tile_count);
 
+        double refl_h_pt = (metrics_snap.orientation == DOCK_ORIENT_BOTTOM &&
+                            strcmp(theme_snap.styles.dockReflection, "shelf") == 0)
+                               ? 18.0
+                               : 0.0;
         for (int i = 0; i < tile_count; i++) {
             double bpt = bounce_pts[i];
             new_hashes[i] = dock_tile_visual_hash(&tiles_snap[i], i == hover_idx, i == press_idx,
                                                   bpt, theme_gen);
-            new_rects[i] =
-                dock_layout_tile_visual_rect(&metrics_snap, &ltiles_snap[i], i == hover_idx,
-                                             i == press_idx, bpt, tiles_snap[i].badge[0] != '\0');
+            new_rects[i] = dock_layout_tile_visual_rect_with_reflection(
+                &metrics_snap, &ltiles_snap[i], i == hover_idx, i == press_idx, bpt,
+                tiles_snap[i].badge[0] != '\0', refl_h_pt);
             if (can_partial && new_hashes[i] != dock->last_tile_hashes[i]) {
                 dirty = dock_layout_rect_union(dirty, dock->last_tile_rects[i]);
                 dirty = dock_layout_rect_union(dirty, new_rects[i]);
@@ -942,6 +1034,7 @@ void dock_render(dock_state_t *dock) {
         dock_overlay_draw_ctx_t octx = {
             .dock = dock,
             .theme = &theme_snap,
+            .theme_gen = theme_gen,
             .tiles = tiles_snap,
             .bounce_pts = bounce_pts,
             .tile_count = tile_count,

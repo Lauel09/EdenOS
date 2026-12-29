@@ -167,8 +167,15 @@ int dock_layout_tile_shows_running_dot(dock_tile_type_t type, int is_running);
 int dock_layout_tile_top_local_px(const dock_layout_metrics_t *m, int draw_size_px, int hovered);
 
 /* Compute the full visual bounding box of a single tile (including icon, hover
- * lift, bounce offset, badge overhang, and running indicator dot) in overlay-local
- * backing pixels, clamped to [0, dock_w) x [0, dock_h). */
+ * lift, bounce offset, badge overhang, running indicator dot, and optional bottom
+ * shelf reflection strip) in overlay-local backing pixels, clamped to [0, dock_w) x [0, dock_h). */
+dock_layout_rect_t dock_layout_tile_visual_rect_with_reflection(const dock_layout_metrics_t *m,
+                                                                const dock_layout_tile_t *tile,
+                                                                int hovered, int pressed,
+                                                                double bounce_offset_pt,
+                                                                int has_badge,
+                                                                double reflection_h_pt);
+
 dock_layout_rect_t dock_layout_tile_visual_rect(const dock_layout_metrics_t *m,
                                                 const dock_layout_tile_t *tile, int hovered,
                                                 int pressed, double bounce_offset_pt,

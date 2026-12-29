@@ -583,8 +583,8 @@ private func runSelfTest() -> Int32 {
           texts1.contains("4") && texts1.contains("80%"),
           "count=\(model.count) slider=\(model.sliderLevel) dark=\(model.isDarkMode)")
 
-    check("blur_default_off",
-          HarmonyBridge.isBackdropBlurEnabled() == false,
+    check("blur_default_on",
+          HarmonyBridge.isBackdropBlurEnabled() == true,
           "blur=\(HarmonyBridge.isBackdropBlurEnabled())")
 
     print("FAILS=\(failCount)")

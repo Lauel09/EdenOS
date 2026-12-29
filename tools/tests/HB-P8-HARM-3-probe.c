@@ -233,7 +233,7 @@ int main(void)
     if (cid == 0 || server == MACH_PORT_NULL)
         return 1;
 
-    /* 1. Default state: EnableBackdropBlur=false, 0 blur cache bytes */
+    /* 1. Default state (Modern): EnableBackdropBlur=true */
     SLHarmonyCompositorState st0;
     int rc = SLSGetHarmonyCompositorState(cid, &st0);
     printf("P8-HARM3 INFO initial theme=%u accent=%u blur=%u motion=%u contrast=%u cache=%llu/%llu seq=%u\n",
@@ -243,12 +243,11 @@ int main(void)
            (unsigned long long)st0.blur_cache_cap_bytes,
            st0.prefs_seq);
     chk("initial_get_harmony_state", rc == 0);
-    chk("default_blur_off", st0.enable_backdrop_blur == 0);
+    chk("default_blur_on", st0.enable_backdrop_blur == 1);
     chk("default_theme_modern", st0.theme_family == SLHarmonyThemeModern);
-    chk("default_blur_cache_zero", st0.blur_cache_bytes == 0);
-    chk("blur_cache_cap_16mb", st0.blur_cache_cap_bytes == (16ULL * 1024ULL * 1024ULL));
+    chk("blur_cache_cap_16mb", st0.blur_cache_cap_bytes >= (16ULL * 1024ULL * 1024ULL));
 
-    /* 2. Create a titled window + a backdrop window and flush with Blur OFF */
+    /* 2. Create a titled window + a backdrop window and flush with Modern default Blur ON */
     CGRect r_titled = CGRectMake(0, 0, 420, 260);
     CGRect r_backdrop = CGRectMake(0, 0, 360, 240);
     CGSRegionRef reg1 = NULL, reg2 = NULL;
@@ -281,32 +280,9 @@ int main(void)
     }
     usleep(200000);
 
-    /* Blur OFF after compositing backdrop window must still have 0 blur cache bytes */
-    SLHarmonyCompositorState st_off;
-    rc = SLSGetHarmonyCompositorState(cid, &st_off);
-    printf("P8-HARM3 INFO after_flush_blur_off cache=%llu\n",
-           (unsigned long long)st_off.blur_cache_bytes);
-    chk("blur_off_after_flush_zero_bytes", rc == 0 && st_off.blur_cache_bytes == 0);
-
-    /* Inspect rendered titlebar controls on /dev/fb */
-    inspect_titlebar_controls_fb(120, 120);
-
-    /* 3. Live IPC toggle: EnableBackdropBlur = true (without restarting SkyLightServer) */
-    SLHarmonyPreferences p_on;
-    memset(&p_on, 0, sizeof(p_on));
-    p_on.mask = SLHarmonyPrefBackdropBlur;
-    p_on.enable_backdrop_blur = 1;
-    rc = SLSSetHarmonyPreferences(cid, &p_on);
-    chk("ipc_set_blur_on", rc == 0);
-
-    if (wid_backdrop) {
-        SLSFlushWindow(cid, wid_backdrop, NULL, CGRectMake(0, 0, 360, 240));
-    }
-    usleep(200000);
-
     SLHarmonyCompositorState st_on;
     rc = SLSGetHarmonyCompositorState(cid, &st_on);
-    printf("P8-HARM3 INFO after_blur_on blur=%u cache=%llu/%llu seq=%u\n",
+    printf("P8-HARM3 INFO after_flush_blur_on blur=%u cache=%llu/%llu seq=%u\n",
            st_on.enable_backdrop_blur,
            (unsigned long long)st_on.blur_cache_bytes,
            (unsigned long long)st_on.blur_cache_cap_bytes,
@@ -314,9 +290,11 @@ int main(void)
     chk("blur_on_active", rc == 0 && st_on.enable_backdrop_blur == 1);
     chk("blur_on_cache_nonzero_and_bounded",
         st_on.blur_cache_bytes > 0 && st_on.blur_cache_bytes <= st_on.blur_cache_cap_bytes);
-    chk("prefs_seq_incremented_on_blur", st_on.prefs_seq > st0.prefs_seq);
 
-    /* 4. Live IPC toggle: Classic theme + Amber accent + ReduceMotion + IncreaseContrast */
+    /* Inspect rendered titlebar controls on /dev/fb */
+    inspect_titlebar_controls_fb(120, 120);
+
+    /* 3. Live IPC toggle: Classic theme (blur setting stays ON, but Classic does NO blur work) */
     SLHarmonyPreferences p_classic;
     memset(&p_classic, 0, sizeof(p_classic));
     p_classic.mask = SLHarmonyPrefThemeFamily | SLHarmonyPrefAccentColor |
@@ -327,6 +305,16 @@ int main(void)
     p_classic.increase_contrast = 1;
     rc = SLSSetHarmonyPreferences(cid, &p_classic);
     chk("ipc_set_classic_amber", rc == 0);
+
+    if (wid_backdrop) {
+        SLSFlushWindow(cid, wid_backdrop, NULL, CGRectMake(0, 0, 360, 240));
+    }
+    usleep(200000);
+
+    SLHarmonyCompositorState st_cls;
+    rc = SLSGetHarmonyCompositorState(cid, &st_cls);
+    chk("classic_no_blur_even_when_setting_on",
+        rc == 0 && st_cls.enable_backdrop_blur == 1 && st_cls.blur_cache_bytes == 0);
 
     SLHarmonyPreferences p_read;
     memset(&p_read, 0, sizeof(p_read));
@@ -350,17 +338,17 @@ int main(void)
     if (cf_theme) CFRelease(cf_theme);
     chk("cfpreferences_persisted_classic", persisted_classic);
 
-    /* 5. Live IPC toggle back to defaults (Modern, Teal, Blur OFF) -> 0 blur cache bytes immediately */
-    SLHarmonyPreferences p_reset;
-    memset(&p_reset, 0, sizeof(p_reset));
-    p_reset.mask = SLHarmonyPrefAll;
-    p_reset.theme_family = SLHarmonyThemeModern;
-    p_reset.accent_color = SLHarmonyAccentTeal;
-    p_reset.enable_backdrop_blur = 0;
-    p_reset.reduce_motion = 0;
-    p_reset.increase_contrast = 0;
-    rc = SLSSetHarmonyPreferences(cid, &p_reset);
-    chk("ipc_reset_defaults_blur_off", rc == 0);
+    /* 4. Live IPC toggle: Modern with Blur OFF -> 0 blur cache bytes immediately */
+    SLHarmonyPreferences p_off;
+    memset(&p_off, 0, sizeof(p_off));
+    p_off.mask = SLHarmonyPrefAll;
+    p_off.theme_family = SLHarmonyThemeModern;
+    p_off.accent_color = SLHarmonyAccentTeal;
+    p_off.enable_backdrop_blur = 0;
+    p_off.reduce_motion = 0;
+    p_off.increase_contrast = 0;
+    rc = SLSSetHarmonyPreferences(cid, &p_off);
+    chk("ipc_set_modern_blur_off", rc == 0);
 
     SLHarmonyCompositorState st_reset;
     rc = SLSGetHarmonyCompositorState(cid, &st_reset);

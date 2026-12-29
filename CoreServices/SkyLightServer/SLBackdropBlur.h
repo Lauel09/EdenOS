@@ -66,8 +66,9 @@ typedef struct sl_shadow_params {
 /* Query canonical material preset parameters (Harmony Modern or Classic). */
 void sl_backdrop_get_preset(int32_t material, sl_backdrop_preset_t *out);
 
-/* Opt-in backdrop blur policy (OFF by default: EnableBackdropBlur=false). */
+/* Opt-in / theme-owned backdrop blur policy. */
 int sl_backdrop_blur_is_enabled(void);
+int sl_backdrop_theme_supports_blur(void);
 void sl_backdrop_set_blur_enabled(int enabled);
 void sl_backdrop_set_display_size(uint32_t width_px, uint32_t height_px);
 size_t sl_backdrop_cache_max_bytes(void);
@@ -78,6 +79,9 @@ typedef struct sl_harmony_theme_data {
     char theme_id[SL_HARMONY_THEME_ID_MAX];
     uint32_t theme_gen;
     int high_contrast;
+    int supports_backdrop_blur;
+    int window_controls_glossy;
+    int window_style_classic;
     float window_corner_radius_pt;
     float bevel_strength;
     float hud_corner_radius_pt;
@@ -93,6 +97,9 @@ typedef struct sl_harmony_theme_data {
     uint8_t titlebar_wash_unfocused[4];
     uint8_t titlebar_crown_focused_a[2];
     uint8_t titlebar_crown_unfocused_a[2];
+    uint8_t titlebar_sep[2][3];
+    uint8_t control_fill[3][3];   /* [0]=close, [1]=min, [2]=zoom */
+    uint8_t control_stroke[3][3]; /* [0]=close, [1]=min, [2]=zoom */
 } sl_harmony_theme_data_t;
 
 /* Load theme materials and window colors from CoreUI once per theme change. */

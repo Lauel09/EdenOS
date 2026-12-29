@@ -5,10 +5,15 @@ MK_PIE = no
 SRCS = SkyLightServer.c CARenderServerCore.c SLBackdropBlur.c SLChromeRender.c SLVulkanCompositor.c ../cfprefsd/bplist.c
 CFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-DSL_USE_COREUI_THEME=1 \
-	-I${.CURDIR} -I${ROOT_SOURCE_DIR}/include -I${ROOT_SOURCE_DIR}/Frameworks \
+	-I${.OBJDIR} -I${.CURDIR} -I${ROOT_SOURCE_DIR}/include -I${ROOT_SOURCE_DIR}/Frameworks \
 	-I${ROOT_SOURCE_DIR}/PrivateFrameworks \
 	-I${ROOT_SOURCE_DIR}/Libraries -I${SYSROOT_DIR}/usr/include \
 	-Wno-nullability-completeness
+
+HarmonyThemeFallback.h: ${ROOT_SOURCE_DIR}/Resources/HarmonyTheme/modern.json ${ROOT_SOURCE_DIR}/Resources/HarmonyTheme/accents.json ${ROOT_SOURCE_DIR}/tools/build-harmony-theme.py
+	python3 ${ROOT_SOURCE_DIR}/tools/build-harmony-theme.py --emit-fallback-header ${.TARGET} --fallback-only
+
+SLBackdropBlur.o: HarmonyThemeFallback.h
 
 # The directory Makefile overrides the sys.mk default -O2; keep the shadow and
 # backdrop renderer optimized so software compositing meets the frame-time

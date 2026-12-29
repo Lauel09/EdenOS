@@ -259,6 +259,15 @@ typedef struct dock_state {
     int pill_x, pill_y, pill_w, pill_h;
     double pill_scale_applied;
     uint32_t pill_theme_gen;
+    dock_orientation_t pill_orient_applied;
+
+    /* Cached per-icon reflection strips (rebuilt only when icon/size/theme changes). */
+    struct {
+        uint64_t key;
+        int w_px;
+        int h_px;
+        uint32_t *pixels;
+    } refl_cache[DOCK_MAX_TILES];
 
     HSUISurfaceWindow *icon_win;
     CGSWindowID wid;
