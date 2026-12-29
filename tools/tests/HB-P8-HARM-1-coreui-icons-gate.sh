@@ -26,6 +26,7 @@ if [ -z "$BREW_PREFIX" ]; then
 fi
 [ -n "$BREW_PREFIX" ] && export PATH="$BREW_PREFIX/bin:$PATH"
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
+. "$ROOT/tools/lib/qemu.sh"
 BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 COORD=$(CDPATH= cd -- "$ROOT/../coord" && pwd -P)
 X86_ALLOW="${EDEN_X86_ALLOW:-$ROOT/../fleet/x86-boot-allowed}"
@@ -47,18 +48,6 @@ resolve_sdk() {
     printf '%s\n' "$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
 }
 
-find_edk2_fd() {
-    _name="$1"
-    for _cand in \
-        "${BREW_PREFIX:+$BREW_PREFIX/share/qemu/$_name}" \
-        "/usr/share/qemu/$_name" \
-        "/usr/share/OVMF/$_name" \
-        "/usr/share/AAVMF/$_name"; do
-        [ -n "$_cand" ] && [ -f "$_cand" ] && { printf '%s\n' "$_cand"; return 0; }
-    done
-    echo "HB-P8-HARM-1 FAIL: missing firmware $_name" >&2
-    exit 1
-}
 WORK="/tmp/hb-p8-harm-1-gate"
 mkdir -p "$WORK" "$COORD"
 
@@ -251,9 +240,9 @@ run_guest_arch() {
 
     if [ "$_arch" = "arm64" ]; then
         TIMEOUT_S="${P8_TIMEOUT_ARM64:-200}"
-        QEMU_BIN=$(command -v qemu-system-aarch64 || true)
-        [ -x "$QEMU_BIN" ] || { echo "HB-P8-HARM-1 FAIL: qemu-system-aarch64 not found" >&2; exit 1; }
-        EDK2_FD=$(find_edk2_fd edk2-aarch64-code.fd)
+        eden_qemu_select arm64 --firmware
+        QEMU_BIN="$EDEN_QEMU_BIN"
+        EDK2_FD="$EDEN_QEMU_FW"
         set -- "$QEMU_BIN" \
             -M virt,gic-version=3,highmem=on -accel hvf -cpu host -smp 2 -m 2G \
             -bios "$EDK2_FD" \
@@ -270,9 +259,9 @@ run_guest_arch() {
             -display none -monitor none -no-reboot -serial stdio
     else
         TIMEOUT_S="${P8_TIMEOUT_AMD64:-480}"
-        QEMU_BIN=$(command -v qemu-system-x86_64 || true)
-        [ -x "$QEMU_BIN" ] || { echo "HB-P8-HARM-1 FAIL: qemu-system-x86_64 not found" >&2; exit 1; }
-        EDK2_FD=$(find_edk2_fd edk2-x86_64-code.fd)
+        eden_qemu_select amd64 --firmware
+        QEMU_BIN="$EDEN_QEMU_BIN"
+        EDK2_FD="$EDEN_QEMU_FW"
         set -- "$QEMU_BIN" \
             -M q35 -cpu Penryn -m 2G -accel tcg \
             -vga none -device VGA,xres=1280,yres=800 \

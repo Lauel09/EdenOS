@@ -7,6 +7,7 @@ set -euo pipefail
 
 export PATH="/opt/homebrew/bin:$PATH"
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
+. "$ROOT/tools/lib/qemu.sh"
 cd "$ROOT"
 
 ARCH="both"
@@ -41,8 +42,6 @@ SDK_ARM64="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-arm6
 SDK_AMD64="$ROOT/out/amd64-sdk"
 SYSROOT_ARM64="${GATE_SYSROOT_ARM64:-$BUILD/sysroot-arm64}"
 SYSROOT_AMD64="${GATE_SYSROOT_AMD64:-$BUILD/sysroot-amd64}"
-FW_ARM64="${LADDER_FW:-/opt/homebrew/share/qemu/edk2-aarch64-code.fd}"
-FW_AMD64="${OVMF_CODE:-/opt/homebrew/share/qemu/edk2-x86_64-code.fd}"
 ARM64_TIMEOUT="${SHELL_UX_ARM64_TIMEOUT:-260}"
 AMD64_TIMEOUT="${SHELL_UX_AMD64_TIMEOUT:-420}"
 
@@ -827,9 +826,10 @@ run_arm64() {
 
     acquire_bootslot
     local rc=0
+    eden_qemu_select arm64 --firmware
     run_qmp_driver arm64 "$dir" "$ARM64_TIMEOUT" \
-        qemu-system-aarch64 -M virt,gic-version=3,highmem=on -accel hvf -cpu host \
-        -m 2G -smp 2 -bios "$FW_ARM64" \
+        "$EDEN_QEMU_BIN" -M virt,gic-version=3,highmem=on -accel hvf -cpu host \
+        -m 2G -smp 2 -bios "$EDEN_QEMU_FW" \
         -drive "if=none,id=esp,format=raw,file=$dir/shell-ux.esp.img,file.locking=off" \
         -device virtio-blk-device,drive=esp \
         -device ahci,id=ahci0 \
@@ -859,12 +859,13 @@ run_amd64() {
     touch "$FLEET_DIR/x86-boot-allowed"
     acquire_bootslot
     local rc=0
+    eden_qemu_select amd64 --firmware
     run_qmp_driver amd64 "$dir" "$AMD64_TIMEOUT" \
-        qemu-system-x86_64 -M q35 -cpu Penryn -m 2G -accel tcg \
+        "$EDEN_QEMU_BIN" -M q35 -cpu Penryn -m 2G -accel tcg \
         -device virtio-rng-pci \
         -drive "file=$dir/shell-ux.esp.img,format=raw,file.locking=off" \
         -drive "file=$dir/shell-ux.hfs.img,format=raw,file.locking=off" \
-        -drive "if=pflash,format=raw,readonly=on,file=$FW_AMD64" \
+        -drive "if=pflash,format=raw,readonly=on,file=$EDEN_QEMU_FW" \
         -device virtio-keyboard-pci,id=vkbd \
         -device virtio-tablet-pci,id=vtab \
         -device virtio-mouse-pci,id=vmouse \

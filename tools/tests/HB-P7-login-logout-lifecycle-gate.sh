@@ -19,6 +19,7 @@ set -euo pipefail
 
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
+. "$ROOT/tools/lib/qemu.sh"
 cd "$ROOT"
 
 ARCH="both"
@@ -44,8 +45,6 @@ SDK_ARM64="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm
 SDK_AMD64="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk"
 SYSROOT_ARM64="${GATE_SYSROOT_ARM64:-$BUILD/sysroot-arm64}"
 SYSROOT_AMD64="${GATE_SYSROOT_AMD64:-$BUILD/sysroot-amd64}"
-FW_ARM64="${LADDER_FW:-/opt/homebrew/share/qemu/edk2-aarch64-code.fd}"
-FW_AMD64="${OVMF_CODE:-/opt/homebrew/share/qemu/edk2-x86_64-code.fd}"
 PROBE_SRC="$ROOT/tools/tests/HB-P7-login-logout-lifecycle-probe.c"
 QUIT_AGENT_SRC="$ROOT/tools/tests/HB-P7-quit-agent.m"
 SMP="${P7_SMP:-3}"
@@ -1414,8 +1413,9 @@ run_arch() {
         if [ "$arm64_accel" = "hvf" ]; then
             arm64_cpu=(-accel hvf -cpu host)
         fi
-        qargs=(qemu-system-aarch64 -M virt,gic-version=3,highmem=on "${arm64_cpu[@]}"
-            -m 3G -smp "$SMP" -bios "$FW_ARM64"
+        eden_qemu_select arm64 --firmware
+        qargs=("$EDEN_QEMU_BIN" -M virt,gic-version=3,highmem=on "${arm64_cpu[@]}"
+            -m 3G -smp "$SMP" -bios "$EDEN_QEMU_FW"
             -drive "if=none,id=esp,format=raw,file=$esp_img,file.locking=off"
             -device virtio-blk-device,drive=esp
             -device ahci,id=ahci0
@@ -1430,8 +1430,9 @@ run_arch() {
         # Keep 4 vCPUs: with 3 the kernel's x86_validate_topology() rejects
         # the MADT/CPUID thread mismatch under TCG.
         local amd64_smp="${P7_AMD64_SMP:-4}"
-        qargs=(qemu-system-x86_64 -M q35 -cpu Penryn -smp "$amd64_smp" -m 4G -accel tcg
-            -drive "if=pflash,format=raw,readonly=on,file=$FW_AMD64"
+        eden_qemu_select amd64 --firmware
+        qargs=("$EDEN_QEMU_BIN" -M q35 -cpu Penryn -smp "$amd64_smp" -m 4G -accel tcg
+            -drive "if=pflash,format=raw,readonly=on,file=$EDEN_QEMU_FW"
             -drive "file=$img,format=raw,file.locking=off"
             -device virtio-rng-pci -display none -serial stdio -monitor none)
         timeout_s="$AMD64_TIMEOUT"

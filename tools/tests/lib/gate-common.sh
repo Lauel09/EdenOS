@@ -20,7 +20,15 @@
 #   - Differential oracle wrapper: gate_diff_host <probe.c> <host.out> [flags...]
 #                                  gate_diff_compare <host.out> <eden.out> [label]
 
-export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+# Keep the caller's PATH order first; append host fallbacks only.
+export PATH="${PATH:+$PATH:}/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+
+# Source the one QEMU/firmware selector shared by all tools.
+_gc_root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+while [ "$_gc_root" != "/" ] && [ ! -f "$_gc_root/tools/lib/qemu.sh" ]; do
+    _gc_root=$(dirname -- "$_gc_root")
+done
+. "$_gc_root/tools/lib/qemu.sh"
 
 GATE_ID="EDEN-GATE"
 GATE_ARCH_MODE="both"

@@ -313,5 +313,144 @@ NEW8=$(git rev-parse HEAD)
 got=$(printf '%s %s refs/heads/main %s\n' "$M8" "$NEW8" "$M8" | hook_result hookx sh tools/fleet/hooks/pre-push)
 expect_got finding-8-pre-push-rename block "$got"
 
+
+# 9. Finding: one QEMU/firmware selector; environment wins over PATH.
+Q="$X/qemu-pick"
+mkdir -p "$Q/env/bin" "$Q/env/share/qemu" "$Q/path/bin" "$Q/path/share/qemu"
+for arch in aarch64 x86_64; do
+    fw=edk2-aarch64-code.fd; [ "$arch" = x86_64 ] && fw=edk2-x86_64-code.fd
+    : > "$Q/env/share/qemu/$fw"
+    : > "$Q/path/share/qemu/$fw"
+    if [ "$arch" = x86_64 ]; then
+        : > "$Q/env/share/qemu/edk2-i386-vars.fd"
+        : > "$Q/path/share/qemu/edk2-i386-vars.fd"
+    fi
+    cat > "$Q/env/bin/qemu-system-$arch" <<'EOF'
+#!/bin/sh
+if [ "${1:-}" = "--version" ]; then echo "QEMU emulator version 11.2.0 (fake-env)"; fi
+exit 0
+EOF
+    cat > "$Q/path/bin/qemu-system-$arch" <<'EOF'
+#!/bin/sh
+if [ "${1:-}" = "--version" ]; then echo "QEMU emulator version 9.9.9 (fake-path)"; fi
+exit 0
+EOF
+    chmod +x "$Q/env/bin/qemu-system-$arch" "$Q/path/bin/qemu-system-$arch"
+done
+sel_out=$(PATH="$Q/path/bin:/usr/bin:/bin" \
+    EDEN_QEMU_ARM64="$Q/env/bin/qemu-system-aarch64" \
+    EDEN_QEMU_AMD64="$Q/env/bin/qemu-system-x86_64" \
+    sh -c '. "$1"; eden_qemu_select arm64 --firmware; eden_qemu_select arm64 --firmware; printf "ARM=%s|%s|%s\n" "$EDEN_QEMU_BIN" "$EDEN_QEMU_FW" "$EDEN_QEMU_VERSION"; eden_qemu_select amd64 --firmware; eden_qemu_select amd64 --firmware; printf "AMD=%s|%s|%s|%s\n" "$EDEN_QEMU_BIN" "$EDEN_QEMU_FW" "$EDEN_QEMU_FW_VARS" "$EDEN_QEMU_VERSION"' \
+    sh "$SRC/tools/lib/qemu.sh" 2>"$X/qemu.err") || sel_out=FAIL
+expect_got qemu-select-env-arm64 \
+    "ARM=$Q/env/bin/qemu-system-aarch64|$Q/env/share/qemu/edk2-aarch64-code.fd|11.2.0" \
+    "$(printf '%s\n' "$sel_out" | sed -n '1p')"
+expect_got qemu-select-env-amd64 \
+    "AMD=$Q/env/bin/qemu-system-x86_64|$Q/env/share/qemu/edk2-x86_64-code.fd|$Q/env/share/qemu/edk2-i386-vars.fd|11.2.0" \
+    "$(printf '%s\n' "$sel_out" | sed -n '2p')"
+expect_got qemu-select-print-once 2 "$(grep -c '^eden-qemu:' "$X/qemu.err" || true)"
+path_out=$(PATH="$Q/path/bin:/usr/bin:/bin" \
+    sh -c '. "$1"; eden_qemu_select arm64 --firmware; printf "%s|%s|%s\n" "$EDEN_QEMU_BIN" "$EDEN_QEMU_FW" "$EDEN_QEMU_VERSION"' \
+    sh "$SRC/tools/lib/qemu.sh" 2>"$X/qemu-path.err") || path_out=FAIL
+expect_got qemu-select-path-arm64 \
+    "$Q/path/bin/qemu-system-aarch64|$Q/path/share/qemu/edk2-aarch64-code.fd|9.9.9" "$path_out"
+
+# Linux firmware names that bootcheck used to accept are still discovered.
+for name in OVMF_CODE.fd OVMF_CODE_4M.fd OVMF.fd; do
+    d="$Q/linux-$name"
+    mkdir -p "$d/bin" "$d/share/qemu"
+    cat > "$d/bin/qemu-system-x86_64" <<'EOF'
+#!/bin/sh
+if [ "${1:-}" = "--version" ]; then echo "QEMU emulator version 9.9.9 (linux-fw)"; fi
+exit 0
+EOF
+    chmod +x "$d/bin/qemu-system-x86_64"
+    : > "$d/share/qemu/$name"
+    got=$(PATH="$d/bin:/usr/bin:/bin" HOMEBREW_PREFIX=/nonexistent \
+        sh -c '. "$1"; eden_qemu_select amd64 --firmware; printf "%s" "$EDEN_QEMU_FW"' \
+        sh "$SRC/tools/lib/qemu.sh" 2>/dev/null) || got=FAIL
+    expect_got "qemu-select-linux-$name" "$d/share/qemu/$name" "$got"
+done
+d="$Q/linux-QEMU_EFI.fd"
+mkdir -p "$d/bin" "$d/share/qemu"
+cat > "$d/bin/qemu-system-aarch64" <<'EOF'
+#!/bin/sh
+if [ "${1:-}" = "--version" ]; then echo "QEMU emulator version 9.9.9 (linux-fw)"; fi
+exit 0
+EOF
+chmod +x "$d/bin/qemu-system-aarch64"
+: > "$d/share/qemu/QEMU_EFI.fd"
+got=$(PATH="$d/bin:/usr/bin:/bin" HOMEBREW_PREFIX=/nonexistent \
+    sh -c '. "$1"; eden_qemu_select arm64 --firmware; printf "%s" "$EDEN_QEMU_FW"' \
+    sh "$SRC/tools/lib/qemu.sh" 2>/dev/null) || got=FAIL
+expect_got qemu-select-linux-QEMU_EFI.fd "$d/share/qemu/QEMU_EFI.fd" "$got"
+
+# A caller that uses no firmware does not fail on missing firmware; --firmware does.
+NOFW="$Q/no-fw"
+mkdir -p "$NOFW/bin"
+cat > "$NOFW/bin/qemu-system-x86_64" <<'EOF'
+#!/bin/sh
+if [ "${1:-}" = "--version" ]; then echo "QEMU emulator version 9.9.9 (fake-nofw)"; fi
+exit 0
+EOF
+chmod +x "$NOFW/bin/qemu-system-x86_64"
+nofw_out=$(PATH="$NOFW/bin:/usr/bin:/bin" HOMEBREW_PREFIX=/nonexistent \
+    EDEN_FW_AMD64="$Q/no-such-firmware.fd" \
+    sh -c '. "$1"; eden_qemu_select amd64; printf "%s|%s|%s" "$EDEN_QEMU_BIN" "$EDEN_QEMU_FW" "$EDEN_QEMU_VERSION"' \
+    sh "$SRC/tools/lib/qemu.sh" 2>/dev/null) || nofw_out=FAIL
+expect_got qemu-select-no-firmware-optional \
+    "$NOFW/bin/qemu-system-x86_64||9.9.9" "$nofw_out"
+if PATH="$NOFW/bin:/usr/bin:/bin" HOMEBREW_PREFIX=/nonexistent \
+    EDEN_FW_AMD64="$Q/no-such-firmware.fd" \
+    sh -c '. "$1"; eden_qemu_select amd64 --firmware' \
+    sh "$SRC/tools/lib/qemu.sh" >"$X/qemu-required.out" 2>"$X/qemu-required.err"; then
+    fail qemu-select-required-firmware "selector succeeded without firmware"
+elif grep -q 'firmware not' "$X/qemu-required.err"; then
+    pass qemu-select-required-firmware
+else
+    fail qemu-select-required-firmware "missing firmware error text"
+fi
+: > "$X/quiet.iso"
+if PATH="$NOFW/bin:/usr/bin:/bin" HOMEBREW_PREFIX=/nonexistent \
+    EDEN_QEMU_AMD64="$NOFW/bin/qemu-system-x86_64" \
+    EDEN_FW_AMD64="$Q/no-such-firmware.fd" BOOTCHECK_ACCEL=tcg \
+    sh "$SRC/tools/bootcheck.sh" "$X/quiet.iso" --expect NEVER-PRINTED \
+    --timeout 1 --outdir "$X/nofw-boot" -q >"$X/nofw-boot.out" 2>&1; then
+    fail qemu-select-bootcheck-no-uefi "unexpected success"
+elif grep -q 'firmware not' "$X/nofw-boot.out"; then
+    fail qemu-select-bootcheck-no-uefi "bootcheck without --uefi demanded firmware"
+else
+    pass qemu-select-bootcheck-no-uefi
+fi
+if PATH="$NOFW/bin:/usr/bin:/bin" HOMEBREW_PREFIX=/nonexistent \
+    EDEN_QEMU_AMD64="$NOFW/bin/qemu-system-x86_64" \
+    EDEN_FW_AMD64="$Q/no-such-firmware.fd" BOOTCHECK_ACCEL=tcg \
+    sh "$SRC/tools/bootcheck.sh" "$X/quiet.iso" --uefi --timeout 1 \
+    --outdir "$X/uefi-boot" -q >"$X/uefi-boot.out" 2>&1; then
+    fail qemu-select-bootcheck-uefi "bootcheck --uefi succeeded without firmware"
+elif grep -q 'firmware not' "$X/uefi-boot.out"; then
+    pass qemu-select-bootcheck-uefi
+else
+    fail qemu-select-bootcheck-uefi "bootcheck --uefi did not report missing firmware"
+fi
+
+# A QEMU whose --version hangs must not hang the selector.
+HANG="$Q/hang"
+mkdir -p "$HANG/bin"
+printf '#!/bin/sh\nexec sleep 600\n' > "$HANG/bin/qemu-system-aarch64"
+chmod +x "$HANG/bin/qemu-system-aarch64"
+t0=$(date +%s)
+hang_out=$(PATH="$HANG/bin:/usr/bin:/bin" HOMEBREW_PREFIX=/nonexistent \
+    EDEN_FW_ARM64="$Q/no-such-firmware.fd" \
+    sh -c '. "$1"; eden_qemu_select arm64; printf "%s" "$EDEN_QEMU_VERSION"' \
+    sh "$SRC/tools/lib/qemu.sh" 2>/dev/null) || hang_out=FAIL
+took=$(( $(date +%s) - t0 ))
+expect_got qemu-select-hung-version unknown "$hang_out"
+if [ "$took" -le 10 ]; then
+    pass qemu-select-hung-version-timeout
+else
+    fail qemu-select-hung-version-timeout "took ${took}s"
+fi
+
 echo "FAILS=$FAILS"
 [ "$FAILS" -eq 0 ]

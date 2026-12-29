@@ -325,6 +325,69 @@ static void test_blur_cache_partial_miss_clips(void) {
     free(full);
 }
 
+static void test_blur_partial_clip_middle_of_bar_matches_full(void) {
+    const int W = 512, H = 96, mb_h = 52;
+    const int mx0 = W / 2 - 40, mx1 = W / 2 + 40;
+    size_t bytes = (size_t)W * (size_t)H * 4u;
+    uint8_t *clean = (uint8_t *)malloc(bytes);
+    uint8_t *full = (uint8_t *)malloc(bytes);
+    uint8_t *partial = (uint8_t *)malloc(bytes);
+    assert(clean != NULL && full != NULL && partial != NULL);
+    fill_blur_source(clean, W, H);
+    memcpy(full, clean, bytes);
+    for (int y = 0; y < H; y++) {
+        for (int x = 0; x < W; x++) {
+            uint32_t stale = (255u << 24) | (220u << 16) | (210u << 8) | 235u;
+            memcpy(partial + ((size_t)y * W + x) * 4u, &stale, 4u);
+        }
+    }
+    reset_blur_cache();
+
+    sl_clip_rect_t all = {0, 0, W, H};
+    sl_backdrop_apply_bgra(full, W, H, W * 4, all, 0xFFFF0001u, 0, 0, W, mb_h,
+                           SL_BACKDROP_MATERIAL_MENU, 0, 0.0f, 0.0f, -1.0f, 1.0f, 2.0f);
+
+    /* A status-strip dirty clip in the middle of the bar: only that clip has
+     * clean background in the framebuffer, while pixels outside it still hold
+     * the previously finished menu bar.  Production expands the clip to the
+     * padded menu-bar blur target and recomposites clean background there. */
+    ca_dirty_rect_t dirty = {mx0, 0, mx1, mb_h};
+    ca_blur_clip_target_t targets[CA_BLUR_CLIP_MAX_TARGETS];
+    size_t ntargets =
+        ca_collect_blur_clip_targets(targets, CA_BLUR_CLIP_MAX_TARGETS, NULL, 0, W, mb_h, 0, 2.0f);
+    (void)ca_blur_clip_expand(&dirty, targets, ntargets, CA_BLUR_CLIP_MAX_PASSES);
+    if (dirty.x0 < 0)
+        dirty.x0 = 0;
+    if (dirty.y0 < 0)
+        dirty.y0 = 0;
+    if (dirty.x1 > W)
+        dirty.x1 = W;
+    if (dirty.y1 > H)
+        dirty.y1 = H;
+    for (int y = dirty.y0; y < dirty.y1; y++) {
+        memcpy(partial + (size_t)y * W * 4u + (size_t)dirty.x0 * 4u,
+               clean + (size_t)y * W * 4u + (size_t)dirty.x0 * 4u,
+               (size_t)(dirty.x1 - dirty.x0) * 4u);
+    }
+    sl_clip_rect_t sclip = {dirty.x0, dirty.y0, dirty.x1, dirty.y1};
+    sl_backdrop_apply_bgra(partial, W, H, W * 4, sclip, 0xFFFF0001u, 0, 0, W, mb_h,
+                           SL_BACKDROP_MATERIAL_MENU, 0, 0.0f, 0.0f, -1.0f, 1.0f, 2.0f);
+    int ok = 1;
+    for (int y = 0; y < mb_h; y++) {
+        for (int x = mx0; x < mx1; x++) {
+            const uint8_t *pf = full + ((size_t)y * W + x) * 4u;
+            const uint8_t *pp = partial + ((size_t)y * W + x) * 4u;
+            if (memcmp(pf, pp, 4u) != 0)
+                ok = 0;
+        }
+    }
+    check("blur_partial_clip_middle_of_bar_matches_full", ok);
+    sl_backdrop_set_blur_enabled(0);
+    free(clean);
+    free(full);
+    free(partial);
+}
+
 static void test_blur_cache_params_and_alpha(void) {
     const int W = 256, H = 192;
     size_t bytes = (size_t)W * (size_t)H * 4u;
@@ -567,6 +630,7 @@ int main(void) {
     test_blur_apply_deterministic();
     test_blur_cache_reuses_unchanged_backdrop();
     test_blur_cache_partial_miss_clips();
+    test_blur_partial_clip_middle_of_bar_matches_full();
     test_blur_cache_params_and_alpha();
     test_shadow_const_span_parity();
     test_blur_saturation_preserves_hue();

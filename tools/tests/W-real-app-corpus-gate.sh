@@ -10,6 +10,7 @@ set -euo pipefail
 
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)"
+. "$ROOT/tools/lib/qemu.sh"
 BUILD="$(CDPATH= cd -- "$ROOT/../build" && pwd -P)"
 COORD="$(CDPATH= cd -- "$ROOT/../coord" && pwd -P)"
 FLEET_DIR="/Users/ariya/eden-os/fleet"
@@ -252,9 +253,10 @@ run_guest_arch() {
 
     acquire_bootslot
     if [ "$arch" = "arm64" ]; then
+        eden_qemu_select arm64 --firmware
         run_qemu_serial_gate "$ser" "$qerr" "$guest_cmd" "CORPUS-APP10-arm64-DONE" "${ARM64_TIMEOUT:-300}" \
-            /opt/homebrew/bin/qemu-system-aarch64 -M virt,gic-version=3,highmem=on -accel hvf -cpu host -m 2G -smp 2 \
-            -bios "${LADDER_FW:-/opt/homebrew/share/qemu/edk2-aarch64-code.fd}" \
+            "$EDEN_QEMU_BIN" -M virt,gic-version=3,highmem=on -accel hvf -cpu host -m 2G -smp 2 \
+            -bios "$EDEN_QEMU_FW" \
             -device virtio-gpu-pci \
             -audiodev none,id=aud0 -device intel-hda -device hda-duplex,audiodev=aud0 \
             -drive "if=none,id=esp,format=raw,file=$esp" \
@@ -268,14 +270,15 @@ run_guest_arch() {
         mkdir -p "$FLEET_DIR"
         touch "$FLEET_DIR/x86-boot-allowed"
         X86_FLAG=1
+        eden_qemu_select amd64 --firmware
         run_qemu_serial_gate "$ser" "$qerr" "$guest_cmd" "CORPUS-APP10-amd64-DONE" "${AMD64_TIMEOUT:-540}" \
-            /opt/homebrew/bin/qemu-system-x86_64 -M q35 -cpu Penryn -m 2G -smp 2 -accel tcg \
+            "$EDEN_QEMU_BIN" -M q35 -cpu Penryn -m 2G -smp 2 -accel tcg \
             -vga none -device virtio-gpu-pci \
             -audiodev none,id=aud0 -device intel-hda -device hda-duplex,audiodev=aud0 \
             -device virtio-rng-pci \
             -drive "file=$esp,format=raw,file.locking=off" \
             -drive "file=$hfs,format=raw,file.locking=off" \
-            -drive "if=pflash,format=raw,readonly=on,file=${OVMF_CODE:-/opt/homebrew/share/qemu/edk2-x86_64-code.fd}" \
+            -drive "if=pflash,format=raw,readonly=on,file=$EDEN_QEMU_FW" \
             -snapshot -display none -monitor none \
             -no-reboot -no-shutdown -serial stdio || true
         rm -f "$FLEET_DIR/x86-boot-allowed"

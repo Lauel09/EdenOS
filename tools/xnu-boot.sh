@@ -163,6 +163,7 @@
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+. "$ROOT/tools/lib/qemu.sh"
 . "$ROOT/tools/lib/log.sh"
 LOG_COMPONENT=xnu-boot
 BUILD_DIR="$ROOT/../build"
@@ -241,7 +242,6 @@ CHECKPOINT=""
 CHECKPOINT_AFTER=""
 FROM_CHECKPOINT=""
 SERIAL_AFTER=""
-FW=${QEMU_FW_DIR:-/opt/homebrew/share/qemu}
 SYSROOT="$BUILD_DIR/sysroot"
 
 while [ $# -gt 0 ]; do
@@ -378,13 +378,11 @@ fi
 
 [ -f "$KERNEL" ] || log_fatal "no kernel at $KERNEL (build it: tools/macbuild.sh --stage Kernel)" 2
 if [ "$IMAGE_ONLY" = 0 ]; then
-    if [ "$ARCH" = arm64 ]; then
-        [ -f "$FW/edk2-aarch64-code.fd" ] || \
-            log_fatal "missing firmware $FW/edk2-aarch64-code.fd (set QEMU_FW_DIR)" 2
-    else
-        for f in "$FW/edk2-x86_64-code.fd" "$FW/edk2-i386-vars.fd"; do
-            [ -f "$f" ] || log_fatal "missing firmware $f (set QEMU_FW_DIR)" 2
-        done
+    eden_qemu_select "$ARCH" --firmware
+    [ -f "$EDEN_QEMU_FW" ] || log_fatal "missing firmware $EDEN_QEMU_FW (set EDEN_QEMU_${ARCH} or QEMU_FW_DIR)" 2
+    if [ "$ARCH" != arm64 ]; then
+        [ -n "$EDEN_QEMU_FW_VARS" ] && [ -f "$EDEN_QEMU_FW_VARS" ] || \
+            log_fatal "missing firmware variable store for $EDEN_QEMU_FW (set EDEN_FW_VARS_AMD64 or QEMU_FW_DIR)" 2
     fi
 fi
 if [ -n "$SERIAL_INPUT" ]; then
@@ -541,9 +539,9 @@ chmod -R u+rwX "$OUT/fat"
 # when the firmware directory ships it.
 if [ "$IMAGE_ONLY" = 0 ]; then
     if [ "$ARCH" = arm64 ]; then
-        [ -f "$FW/edk2-aarch64-vars.fd" ] && cp "$FW/edk2-aarch64-vars.fd" "$OUT/vars.fd"
+        [ -n "$EDEN_QEMU_FW_VARS" ] && [ -f "$EDEN_QEMU_FW_VARS" ] && cp "$EDEN_QEMU_FW_VARS" "$OUT/vars.fd"
     else
-        cp "$FW/edk2-i386-vars.fd" "$OUT/vars.fd"
+        cp "$EDEN_QEMU_FW_VARS" "$OUT/vars.fd"
     fi
 fi
 
@@ -1199,16 +1197,18 @@ if [ "$ARCH" = arm64 ]; then
     [ "${XNU_BOOT_ACCEL:-}" != "" ] && XNU_ACCEL=$XNU_BOOT_ACCEL
     [ "$XNU_ACCEL" = tcg ] && [ "$CPU_SET" = 0 ] && CPU=max
     log_info "arm64 QEMU accel $XNU_ACCEL cpu $CPU mem ${QEMU_MEM}M machine virt,gic-version=3,highmem=on"
-    set -- qemu-system-aarch64 -machine virt,gic-version=3,highmem=on \
+    eden_qemu_select arm64 --firmware
+    set -- "$EDEN_QEMU_BIN" -machine virt,gic-version=3,highmem=on \
         -accel "$XNU_ACCEL" -cpu "$CPU" -m "$QEMU_MEM" -smp "$QEMU_SMP" \
         -display "${XNU_BOOT_DISPLAY:-none}" -no-reboot -no-shutdown \
-        -drive if=pflash,format=raw,readonly=on,file="$FW/edk2-aarch64-code.fd" \
+        -drive if=pflash,format=raw,readonly=on,file="$EDEN_QEMU_FW" \
         $PFLASH1 $ESPDRIVE \
         -device virtio-rng-device
 else
-    set -- qemu-system-x86_64 -machine q35 -cpu "$CPU" -m "$QEMU_MEM" -smp "$QEMU_SMP" \
+    eden_qemu_select amd64 --firmware
+    set -- "$EDEN_QEMU_BIN" -machine q35 -cpu "$CPU" -m "$QEMU_MEM" -smp "$QEMU_SMP" \
         -display "${XNU_BOOT_DISPLAY:-none}" -no-reboot -no-shutdown \
-        -drive if=pflash,format=raw,readonly=on,file="$FW/edk2-x86_64-code.fd" \
+        -drive if=pflash,format=raw,readonly=on,file="$EDEN_QEMU_FW" \
         $PFLASH1 $ESPDRIVE \
         -device virtio-rng-pci
 fi

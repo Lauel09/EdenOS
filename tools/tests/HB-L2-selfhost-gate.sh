@@ -11,6 +11,7 @@ set -u
 
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
+. "$ROOT/tools/lib/qemu.sh"
 cd "$ROOT" || exit 1
 
 BUILD="$ROOT/../build"
@@ -18,7 +19,6 @@ COORD="$ROOT/../coord"
 SYSROOT="${GATE_SYSROOT:-$BUILD/sysroot-arm64}"
 OUT="${1:-$ROOT/../out/hb-l2-selfhost}"
 TIMEOUT_S="${SELFHOST_TIMEOUT_S:-360}"
-FW="${LADDER_FW:-/opt/homebrew/share/qemu/edk2-aarch64-code.fd}"
 
 mkdir -p "$OUT"
 OUT=$(CDPATH= cd -- "$OUT" && pwd -P)
@@ -244,9 +244,10 @@ SERIAL="$OUT/serial.log"; QEMU_LOG="$OUT/qemu.log"; DONE="$OUT/driver.done"
 rm -f "$DONE"; : > "$SERIAL"; : > "$QEMU_LOG"
 
 echo "HB-L2-selfhost: booting qemu-system-aarch64 -smp 2 -m 4G (timeout=${TIMEOUT_S}s)"
+eden_qemu_select arm64 --firmware
 python3 -u - "$SERIAL" "$QEMU_LOG" "$DONE" "$TIMEOUT_S" \
-    qemu-system-aarch64 -M virt,gic-version=3,highmem=on -accel hvf -cpu host \
-    -m 4G -smp 2 -bios "$FW" \
+    "$EDEN_QEMU_BIN" -M virt,gic-version=3,highmem=on -accel hvf -cpu host \
+    -m 4G -smp 2 -bios "$EDEN_QEMU_FW" \
     -drive "if=none,id=esp,format=raw,file=$ESP_IMG" -device virtio-blk-device,drive=esp \
     -device ahci,id=ahci0 \
     -drive "if=none,id=root,format=raw,file=$HFS_IMG" -device ide-hd,drive=root,bus=ahci0.0 \

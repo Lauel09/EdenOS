@@ -20,6 +20,7 @@ set -euo pipefail
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)"
+. "$ROOT/tools/lib/qemu.sh"
 HARNESS_DIR="$ROOT/tools/tests/desktop-e2e"
 BUILD="$(CDPATH= cd -- "$ROOT/../build" && pwd -P)"
 COORD="$(CDPATH= cd -- "$ROOT/../coord" && pwd -P)"
@@ -27,8 +28,6 @@ CACHE_DIR="$BUILD/desktop-e2e-cache"
 FLEET_X86_ALLOW="/Users/ariya/eden-os/fleet/x86-boot-allowed"
 PY="/usr/bin/python3"
 
-FW_ARM64="${LADDER_FW:-/opt/homebrew/share/qemu/edk2-aarch64-code.fd}"
-FW_AMD64="${OVMF_CODE:-/opt/homebrew/share/qemu/edk2-x86_64-code.fd}"
 SYSROOT_ARM64="${GATE_SYSROOT_ARM64:-$BUILD/sysroot-arm64}"
 SYSROOT_AMD64="${GATE_SYSROOT_AMD64:-$BUILD/sysroot-amd64}"
 
@@ -327,9 +326,10 @@ run_live_desktop_gate() {
     mkfifo "${qb}.in" "${qb}.out"
 
     if [ "$arch" = "arm64" ]; then
-        set -- /opt/homebrew/bin/qemu-system-aarch64 \
+        eden_qemu_select arm64 --firmware
+        set -- "$EDEN_QEMU_BIN" \
             -M virt,gic-version=3,highmem=on -accel hvf -cpu host -smp 2 -m 2G \
-            -bios "$FW_ARM64" \
+            -bios "$EDEN_QEMU_FW" \
             -device ramfb \
             -device virtio-rng-device \
             -device virtio-keyboard-pci,id=vkbd \
@@ -343,7 +343,8 @@ run_live_desktop_gate() {
             -device ide-hd,drive=root,bus=ahci0.0 \
             -snapshot -display none -monitor none -no-reboot -no-shutdown -serial stdio
     else
-        set -- /opt/homebrew/bin/qemu-system-x86_64 \
+        eden_qemu_select amd64 --firmware
+        set -- "$EDEN_QEMU_BIN" \
             -M q35 -cpu Penryn -m 2G -smp 2 -accel tcg \
             -vga none -device VGA,xres=1280,yres=800 \
             -device virtio-rng-pci \
@@ -353,7 +354,7 @@ run_live_desktop_gate() {
             -chardev "pipe,id=qmp0,path=$qb" -mon chardev=qmp0,mode=control \
             -drive "file=${img_base}.esp.img,format=raw,file.locking=off" \
             -drive "file=${img_base}.hfs.img,format=raw,file.locking=off" \
-            -drive "if=pflash,format=raw,readonly=on,file=$FW_AMD64" \
+            -drive "if=pflash,format=raw,readonly=on,file=$EDEN_QEMU_FW" \
             -snapshot -display none -monitor none -no-reboot -no-shutdown -serial stdio
     fi
 
