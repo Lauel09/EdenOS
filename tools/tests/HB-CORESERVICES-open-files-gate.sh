@@ -5,8 +5,9 @@
 # Year: 2026
 #
 # HB-CORESERVICES-open-files-gate.sh -- EdenOS regression gate for LaunchServices
-# open-documents delivery: cold app, running app, app without a handler, handler
-# thread, returned delivery error, recents on success/failure and >1024 files.
+# open-documents delivery: cold app, running app, back-to-back opens during
+# startup, web URL with explicit app, app without a handler, handler thread,
+# returned delivery error, recents on success/failure and >1024 files.
 set -eu
 
 . "$(dirname -- "$0")/lib/gate-common.sh"
@@ -136,6 +137,18 @@ with EdenVM(f"{out_dir}/img", out_dir) as vm:
              "/tmp/ofdata/c.txt" in events[0]["detail"] and events[0]["main"] == "1",
              str(events))
 
+    # 2b. Opening a web URL with an explicit app reaches application:openURLs: unchanged.
+    clear_log()
+    _, st, ms, text = probe_run(f"--app {app} https://example.com/open-files")
+    vm.check("explicit_app_url_success", st == 0, f"st={st} ms={ms} {text}")
+    vm.wait_until(lambda: "https://example.com/open-files" in log_text(), 5)
+    _, events = parse_log()
+    vm.check("explicit_app_url_unchanged",
+             bool(events) and events[0]["count"] == 1 and
+             "https://example.com/open-files" in events[0]["detail"] and
+             "/https" not in events[0]["detail"] and "file:" not in events[0]["detail"],
+             str(events))
+
     # 3. More than 1024 files are delivered in full (no silent truncation).
     vm.run("i=0; while [ $i -lt 1025 ]; do : > /tmp/ofdata/m$i.txt; i=$((i+1)); done", 25)
     clear_log()
@@ -152,7 +165,31 @@ with EdenVM(f"{out_dir}/img", out_dir) as vm:
     vm.run(f"kill -9 {cold_pid} 2>/dev/null || true")
     vm.wait_until(lambda: vm.run(f"kill -0 {cold_pid}")[0] != 0, 5)
 
-    # 4. App without a handler: cold launch queues without blocking and delivers nothing.
+    # 4. Two opens back to back while the app is still starting: one process
+    # receives both files (the second waits briefly for the port to register).
+    clear_log()
+    cmd = (f"HOME=/tmp/ofhome OPEN_FILES_TEST_LOG=/tmp/open-files-test.log {probe} /tmp/ofdata/a.txt; "
+           f"HOME=/tmp/ofhome OPEN_FILES_TEST_LOG=/tmp/open-files-test.log {probe} /tmp/ofdata/b.txt")
+    rc, text = vm.run(cmd, 25)
+    sts = [int(x) for x in re.findall(r"OPEN_STATUS=(-?\d+)", text)]
+    vm.check("back_to_back_statuses_zero", rc == 0 and sts == [0, 0], f"sts={sts} {text}")
+    vm.wait_until(lambda: all(p in log_text() for p in ("/tmp/ofdata/a.txt", "/tmp/ofdata/b.txt")),
+                  8)
+    launches, events = parse_log()
+    back_pid = launches[0][0] if launches else 0
+    detail = "|".join(e["detail"] for e in events)
+    vm.check("back_to_back_single_process",
+             len(launches) == 1 and launches[0][1] == "normal" and back_pid > 0,
+             str(log_text()))
+    vm.check("back_to_back_both_files_delivered",
+             bool(events) and all(e["pid"] == back_pid and e["main"] == "1" for e in events) and
+             "/tmp/ofdata/a.txt" in detail and "/tmp/ofdata/b.txt" in detail,
+             str(log_text()))
+    if back_pid > 1:
+        vm.run(f"kill -9 {back_pid} 2>/dev/null || true")
+        vm.wait_until(lambda: vm.run(f"kill -0 {back_pid}")[0] != 0, 5)
+
+    # 5. App without a handler: cold launch queues without blocking and delivers nothing.
     clear_log()
     _, st, ms, text = probe_run("/tmp/ofdata/a.txt", "OPEN_FILES_TEST_MODE=nohandler")
     vm.check("no_handler_cold_fast", st == 0 and ms is not None and ms < 2000,
@@ -160,18 +197,20 @@ with EdenVM(f"{out_dir}/img", out_dir) as vm:
     vm.wait_until(lambda: "LAUNCH" in log_text(), 5)
     launches, events = parse_log()
     nohandler_pid = launches[0][0] if launches else 0
-    time.sleep(0.5)
+    time.sleep(2.2)
     _, events = parse_log()
     vm.check("no_handler_cold_no_event", bool(launches) and not events and nohandler_pid > 0,
              str(log_text()))
 
-    # 5. Running app without a handler: delivery fails and returns an error quickly.
+    # 6. Running app without a handler: delivery fails immediately.
     clear_log()
     _, st, ms, text = probe_run("/tmp/ofdata/fail1.txt", "OPEN_FILES_TEST_MODE=nohandler")
-    vm.check("no_handler_running_error", st is not None and st != 0 and ms is not None and ms < 2000,
+    vm.check("no_handler_running_error", st is not None and st != 0 and ms is not None and ms < 500,
              f"st={st} ms={ms} {text}")
     _, st2, ms2, text2 = probe_run(f"--app {app} /tmp/ofdata/fail2.txt")
-    vm.check("no_handler_explicit_app_error", st2 is not None and st2 != 0, f"st={st2} {text2}")
+    vm.check("no_handler_explicit_app_error",
+             st2 is not None and st2 != 0 and ms2 is not None and ms2 < 500,
+             f"st={st2} ms={ms2} {text2}")
     time.sleep(0.3)
     _, events = parse_log()
     vm.check("no_handler_running_no_event", not events, str(events))
@@ -181,7 +220,7 @@ with EdenVM(f"{out_dir}/img", out_dir) as vm:
     vm.run(f"kill -9 {nohandler_pid} 2>/dev/null || true")
     vm.wait_until(lambda: vm.run(f"kill -0 {nohandler_pid}")[0] != 0, 5)
 
-    # 6. Handler installed on a background thread still runs on the main thread.
+    # 7. Handler installed on a background thread still runs on the main thread.
     clear_log()
     _, st, ms, text = probe_run("/tmp/ofdata/a.txt", "OPEN_FILES_TEST_MODE=bg")
     vm.check("bg_install_open_success", st == 0, f"st={st} {text}")

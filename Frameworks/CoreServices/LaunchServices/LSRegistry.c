@@ -26,7 +26,9 @@
 #include <sys/proc.h>
 #include <sys/stat.h>
 #include <sys/sysctl.h>
+#include <sys/time.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 extern char **environ;
@@ -36,7 +38,10 @@ extern CFMessagePortRef CFMessagePortCreatePerProcessRemote(CFAllocatorRef alloc
 
 enum {
     kLSParamErr = -50,
-    kLSFnfErr = -43
+    kLSFnfErr = -43,
+    kLSRecentAppStartMs = 2000,
+    kLSPortWaitMs = 1000,
+    kLSPortPollUs = 20 * 1000
 };
 
 const CFStringRef kUTTagClassFilenameExtension = CFSTR("public.filename-extension");
@@ -927,8 +932,26 @@ static OSStatus ls_spawn_app(const char *app_path, const char *exec_name,
     }
     char *const *spawn_env = envp ? (char *const *)envp : environ;
 
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_t *actionsp = NULL;
+    if (queue_fd >= 0) {
+        if (posix_spawn_file_actions_init(&actions) != 0) {
+            ls_free_strv(argv, argc);
+            if (envp) ls_free_strv(envp, envc);
+            return kLSUnknownErr;
+        }
+        if (posix_spawn_file_actions_addinherit_np(&actions, queue_fd) != 0) {
+            posix_spawn_file_actions_destroy(&actions);
+            ls_free_strv(argv, argc);
+            if (envp) ls_free_strv(envp, envc);
+            return kLSUnknownErr;
+        }
+        actionsp = &actions;
+    }
+
     pid_t pid = -1;
-    int rc = posix_spawn(&pid, exec_path, NULL, NULL, argv, spawn_env);
+    int rc = posix_spawn(&pid, exec_path, actionsp, NULL, argv, spawn_env);
+    if (actionsp) posix_spawn_file_actions_destroy(&actions);
     ls_free_strv(argv, argc);
     if (envp) ls_free_strv(envp, envc);
     if (rc != 0) {
@@ -1052,34 +1075,21 @@ static bool ls_serialize_open_documents(const ls_url_list_t *urls, uint8_t **out
     return true;
 }
 
-static int ls_send_open_documents_event(pid_t pid, const ls_url_list_t *urls) {
-    if (pid <= 1 || !urls || urls->count == 0)
-        return -1;
-    uint8_t *payload = NULL;
-    size_t payload_len = 0;
-    if (!ls_serialize_open_documents(urls, &payload, &payload_len))
-        return -1;
-    CFDataRef data = CFDataCreate(kCFAllocatorDefault, payload, (CFIndex)payload_len);
-    free(payload);
-    if (!data)
+static int ls_send_open_documents_data(pid_t pid, CFDataRef data) {
+    if (pid <= 1 || !data)
         return -1;
     CFStringRef name = CFStringCreateWithCString(kCFAllocatorDefault, EDEN_AE_SERVICE_NAME,
                                                  kCFStringEncodingUTF8);
-    if (!name) {
-        CFRelease(data);
+    if (!name)
         return -1;
-    }
     CFMessagePortRef remote =
         CFMessagePortCreatePerProcessRemote(kCFAllocatorDefault, name, (CFIndex)pid);
     CFRelease(name);
-    if (!remote) {
-        CFRelease(data);
+    if (!remote)
         return -1;
-    }
     SInt32 rc = CFMessagePortSendRequest(remote, EDEN_AE_MSG_OPEN_DOCS, data, 0.5, 0.0, NULL, NULL);
     CFMessagePortInvalidate(remote);
     CFRelease(remote);
-    CFRelease(data);
     return rc == kCFMessagePortSuccess ? 0 : -1;
 }
 
@@ -1098,7 +1108,7 @@ static bool ls_queue_open_documents(const ls_url_list_t *urls, int *out_fd) {
     }
     (void)unlink(path);
     int fd_flags = fcntl(fd, F_GETFD, 0);
-    if (fd_flags < 0 || fcntl(fd, F_SETFD, fd_flags & ~FD_CLOEXEC) != 0) {
+    if (fd_flags < 0 || fcntl(fd, F_SETFD, fd_flags | FD_CLOEXEC) != 0) {
         close(fd);
         free(payload);
         return false;
@@ -1124,10 +1134,77 @@ static bool ls_queue_open_documents(const ls_url_list_t *urls, int *out_fd) {
     return true;
 }
 
-static bool ls_deliver_open_documents(pid_t pid, const ls_url_list_t *urls) {
-    if (!urls || urls->count == 0)
+static bool ls_process_alive(pid_t pid) {
+    if (pid <= 1)
         return false;
-    return ls_send_open_documents_event(pid, urls) == 0;
+    if (kill(pid, 0) == 0)
+        return true;
+    return errno == EPERM;
+}
+
+static int64_t ls_monotonic_ms(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
+        return -1;
+    return (int64_t)ts.tv_sec * 1000 + (int64_t)(ts.tv_nsec / 1000000);
+}
+
+static int64_t ls_process_age_ms(pid_t pid) {
+    if (pid <= 1)
+        return -1;
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, (int)pid};
+    struct kinfo_proc kp;
+    memset(&kp, 0, sizeof(kp));
+    size_t len = sizeof(kp);
+    if (sysctl(mib, 4, &kp, &len, NULL, 0) != 0 || len < sizeof(kp) ||
+        kp.kp_proc.p_pid != pid)
+        return -1;
+    struct timeval start = kp.kp_proc.p_starttime;
+    if (start.tv_sec <= 0 && start.tv_usec <= 0)
+        return -1;
+    struct timeval now;
+    if (gettimeofday(&now, NULL) != 0)
+        return -1;
+    int64_t age = (int64_t)(now.tv_sec - start.tv_sec) * 1000 +
+                  (int64_t)(now.tv_usec - start.tv_usec) / 1000;
+    if (age < 0)
+        return -1;
+    return age;
+}
+
+static bool ls_deliver_open_documents(pid_t pid, const ls_url_list_t *urls) {
+    if (pid <= 1 || !urls || urls->count == 0)
+        return false;
+    uint8_t *payload = NULL;
+    size_t payload_len = 0;
+    if (!ls_serialize_open_documents(urls, &payload, &payload_len))
+        return false;
+    CFDataRef data = CFDataCreate(kCFAllocatorDefault, payload, (CFIndex)payload_len);
+    free(payload);
+    if (!data)
+        return false;
+
+    bool delivered = ls_send_open_documents_data(pid, data) == 0;
+    if (!delivered) {
+        int64_t age = ls_process_age_ms(pid);
+        int64_t start = ls_monotonic_ms();
+        if (age >= 0 && age <= kLSRecentAppStartMs && start >= 0) {
+            int64_t wait_ms = kLSPortWaitMs;
+            int64_t grace_left = kLSRecentAppStartMs - age;
+            if (grace_left < wait_ms)
+                wait_ms = grace_left;
+            int64_t deadline = start + wait_ms;
+            while (ls_process_alive(pid) && ls_monotonic_ms() < deadline) {
+                usleep(kLSPortPollUs);
+                if (ls_send_open_documents_data(pid, data) == 0) {
+                    delivered = true;
+                    break;
+                }
+            }
+        }
+    }
+    CFRelease(data);
+    return delivered;
 }
 
 static pid_t ls_find_running_pid_for_exec_path(const char *exec_path) {

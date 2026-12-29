@@ -902,7 +902,7 @@ NSString * const NSApplicationLaunchUserNotificationKey=@"NSApplicationLaunchUse
 - (int)_wakeUp;
 @end
 
-static NSArray *_edenOpenDocumentPathsFromAppleEvent(const AppleEvent *event) {
+static NSArray *_edenOpenDocumentItemsFromAppleEvent(const AppleEvent *event) {
     if (event == NULL)
         return nil;
     AEDesc listDesc = {typeNull, NULL};
@@ -910,7 +910,7 @@ static NSArray *_edenOpenDocumentPathsFromAppleEvent(const AppleEvent *event) {
         return nil;
     }
     long count = 0;
-    NSMutableArray *paths = [NSMutableArray array];
+    NSMutableArray *items = [NSMutableArray array];
     if (AECountItems(&listDesc, &count) == noErr) {
         for (long i = 1; i <= count; i++) {
             AEDesc item = {typeNull, NULL};
@@ -926,9 +926,10 @@ static NSArray *_edenOpenDocumentPathsFromAppleEvent(const AppleEvent *event) {
                         NSString *value = [NSString stringWithUTF8String:buf];
                         if (value != nil) {
                             NSURL *url = [NSURL URLWithString:value];
-                            NSString *path = (url != nil && [url isFileURL]) ? [url path] : value;
-                            if (path != nil)
-                                [paths addObject:path];
+                            if (url != nil)
+                                [items addObject:url];
+                            else
+                                [items addObject:value];
                         }
                     }
                     free(buf);
@@ -938,7 +939,7 @@ static NSArray *_edenOpenDocumentPathsFromAppleEvent(const AppleEvent *event) {
         }
     }
     (void)AEDisposeDesc(&listDesc);
-    return paths;
+    return items;
 }
 
 static OSErr _edenOpenDocumentsAppleEventHandler(const AppleEvent *event, AppleEvent *reply,
@@ -947,11 +948,11 @@ static OSErr _edenOpenDocumentsAppleEventHandler(const AppleEvent *event, AppleE
     (void)refcon;
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     NSApplication *app = NSApp;
-    NSArray *paths = _edenOpenDocumentPathsFromAppleEvent(event);
-    if (app != nil && [paths count] > 0) {
+    NSArray *items = _edenOpenDocumentItemsFromAppleEvent(event);
+    if (app != nil && [items count] > 0) {
         /* CoreServices invokes Apple event handlers on the main thread from
          * the main run loop; no per-handler thread bounce is needed. */
-        [app _edenHandleOpenDocumentsPaths:paths];
+        [app _edenHandleOpenDocumentsPaths:items];
         [app _wakeUp];
     }
     [pool release];
@@ -3558,8 +3559,14 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
         } else if ([openFiles count] == 1 &&
                    [_delegate respondsToSelector:@selector(application:openFile:)]) {
             id only = [openFiles lastObject];
-            NSString *path = [only isKindOfClass:[NSURL class]] ? [only path] : only;
-            if ([_delegate application:self openFile:path]) {
+            NSString *path = nil;
+            if ([only isKindOfClass:[NSURL class]]) {
+                if ([(NSURL *)only isFileURL])
+                    path = [(NSURL *)only path];
+            } else {
+                path = only;
+            }
+            if (path != nil && [_delegate application:self openFile:path]) {
                 opened = YES;
             }
             handledByDelegate = YES;
@@ -3567,9 +3574,11 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
             NSMutableArray *paths = [NSMutableArray arrayWithCapacity:[openFiles count]];
             for (id aFile in openFiles) {
                 if ([aFile isKindOfClass:[NSURL class]]) {
-                    NSString *path = [aFile path];
-                    if (path != nil)
-                        [paths addObject:path];
+                    if ([(NSURL *)aFile isFileURL]) {
+                        NSString *path = [(NSURL *)aFile path];
+                        if (path != nil)
+                            [paths addObject:path];
+                    }
                 } else {
                     [paths addObject:aFile];
                 }
@@ -3579,7 +3588,13 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
             handledByDelegate = YES;
         } else if ([_delegate respondsToSelector:@selector(application:openFile:)]) {
             for (id aFile in openFiles) {
-                NSString *path = [aFile isKindOfClass:[NSURL class]] ? [aFile path] : aFile;
+                NSString *path = nil;
+                if ([aFile isKindOfClass:[NSURL class]]) {
+                    if ([(NSURL *)aFile isFileURL])
+                        path = [(NSURL *)aFile path];
+                } else {
+                    path = aFile;
+                }
                 if (path != nil) {
                     opened |= [_delegate application:self openFile:path];
                 }

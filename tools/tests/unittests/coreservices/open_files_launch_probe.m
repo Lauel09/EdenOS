@@ -12,6 +12,19 @@
 #include <string.h>
 #include <time.h>
 
+static CFURLRef probe_url_from_arg(const char *arg) {
+    if (strstr(arg, "://") != NULL) {
+        CFStringRef s = CFStringCreateWithCString(kCFAllocatorDefault, arg, kCFStringEncodingUTF8);
+        if (!s)
+            return NULL;
+        CFURLRef u = CFURLCreateWithString(kCFAllocatorDefault, s, NULL);
+        CFRelease(s);
+        return u;
+    }
+    return CFURLCreateFromFileSystemRepresentation(kCFAllocatorDefault, (const UInt8 *)arg,
+                                                   (CFIndex)strlen(arg), false);
+}
+
 int main(int argc, char **argv) {
     const char *app = NULL;
     int first = 1;
@@ -20,13 +33,12 @@ int main(int argc, char **argv) {
         first = 3;
     }
     if (first >= argc) {
-        fprintf(stderr, "usage: open-files-probe [--app PATH] file...\n");
+        fprintf(stderr, "usage: open-files-probe [--app PATH] file-or-url...\n");
         return 2;
     }
     CFMutableArrayRef items = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
     for (int i = first; i < argc; i++) {
-        CFURLRef u = CFURLCreateFromFileSystemRepresentation(
-            kCFAllocatorDefault, (const UInt8 *)argv[i], (CFIndex)strlen(argv[i]), false);
+        CFURLRef u = probe_url_from_arg(argv[i]);
         if (u) {
             CFArrayAppendValue(items, u);
             CFRelease(u);

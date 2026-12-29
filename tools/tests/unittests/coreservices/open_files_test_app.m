@@ -67,8 +67,12 @@ static void test_log_event(NSArray *paths) {
     (void)app;
     NSMutableArray *paths = [NSMutableArray array];
     for (NSURL *u in urls) {
-        NSString *p = [u path];
-        [paths addObject:(p ? p : [u absoluteString]) ?: @""];
+        if ([u isFileURL]) {
+            NSString *p = [u path];
+            [paths addObject:(p ? p : [u absoluteString]) ?: @""];
+        } else {
+            [paths addObject:[u absoluteString] ?: @""];
+        }
     }
     test_log_event(paths);
 }
@@ -94,9 +98,15 @@ static OSErr bg_open_documents_handler(const AppleEvent *event, AppleEvent *repl
                         buf[size] = '\0';
                         NSString *value = [NSString stringWithUTF8String:buf];
                         NSURL *url = value ? [NSURL URLWithString:value] : nil;
-                        NSString *path = (url && [url isFileURL]) ? [url path] : value;
-                        if (path)
-                            [paths addObject:path];
+                        NSString *entry = nil;
+                        if (url && ![url isFileURL])
+                            entry = [url absoluteString];
+                        else if (url)
+                            entry = [url path];
+                        else
+                            entry = value;
+                        if (entry)
+                            [paths addObject:entry];
                     }
                     free(buf);
                 }
