@@ -106,7 +106,11 @@ int SLSClearWindowTags(CGSConnectionID cid, CGSWindowID wid,
  * window's backing scale. Callers must pass points, never pixels. */
 int SLSSetWindowShadowAndRimParameters(CGSConnectionID cid, CGSWindowID wid,
         CGFloat stdDev, CGFloat density, int offsetX, int offsetY, int flags);
-/* Apple: CGSCopyWindowProperty / CGSSetWindowProperty. */
+/* Apple: CGSCopyWindowProperty / CGSSetWindowProperty.
+ * SLSCopyWindowProperty follows the Copy rule: on success with a stored value
+ * it returns a retained CFTypeRef in *value that the caller owns and must
+ * CFRelease, even when the value is not the type the caller expects.  An
+ * unknown key or a NULL stored value returns success with *value == NULL. */
 int SLSCopyWindowProperty(CGSConnectionID cid, CGSWindowID wid,
                           const void *key, void **value);
 int SLSSetWindowProperty(CGSConnectionID cid, CGSWindowID wid,

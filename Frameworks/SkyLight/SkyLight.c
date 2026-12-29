@@ -3948,34 +3948,22 @@ int SLSSetWindowInputRect(CGSConnectionID cid, CGSWindowID wid, CGRect inputRect
     return sls_win_rpc(target, &req, sizeof(req), CA_MSG_WIN_SET_INPUT_RECT, 0, NULL);
 }
 
-/* Fork: lock order is sls_lock, sls_input_rpc_lock, sls_focus_cache_lock.
- * No code holds two of them at once.  The child gets fresh lock and cond
- * state and drops the inherited input reply port, so a parent thread that
- * vanished at fork cannot leave it deadlocked or sharing a reply port. */
-static void sls_atfork_prepare(void)
-{
-    pthread_mutex_lock(&sls_lock);
-    pthread_mutex_lock(&sls_input_rpc_lock);
-    pthread_mutex_lock(&sls_focus_cache_lock);
-}
-
-static void sls_atfork_release(void)
-{
-    pthread_mutex_unlock(&sls_focus_cache_lock);
-    pthread_mutex_unlock(&sls_input_rpc_lock);
-    pthread_mutex_unlock(&sls_lock);
-}
-
+/* Fork: never take a lock in a prepare handler.  sls_input_query holds
+ * sls_input_rpc_lock across a server call of up to one second, so a prepare
+ * handler waiting for it would block every other SkyLight call and fork.
+ * The child is single-threaded: give it fresh locks and condition state, no
+ * connect in progress and no inherited input reply port. */
 static void sls_atfork_child(void)
 {
+    pthread_mutex_init(&sls_lock, NULL);
+    pthread_mutex_init(&sls_input_rpc_lock, NULL);
+    pthread_mutex_init(&sls_focus_cache_lock, NULL);
     sls_main_connecting = 0;
     pthread_cond_init(&sls_main_cond, NULL);
     sls_input_reply_port = MACH_PORT_NULL;
-    sls_atfork_release();
 }
 
 __attribute__((constructor)) static void sls_atfork_init(void)
 {
-    (void)pthread_atfork(sls_atfork_prepare, sls_atfork_release,
-                         sls_atfork_child);
+    (void)pthread_atfork(NULL, NULL, sls_atfork_child);
 }
