@@ -46,11 +46,32 @@ function(eden_add_framework_node NAME VERSION)
         set(_out_bin "${EDEN_SYSROOT}/System/Library/Frameworks/${NAME}.framework/Versions/${VERSION}/${NAME}")
     endif()
 
+    set(_fw_src_dir "${CMAKE_SOURCE_DIR}/Frameworks/${NAME}")
+    if(IS_DIRECTORY "${CMAKE_SOURCE_DIR}/PrivateFrameworks/${NAME}")
+        set(_fw_src_dir "${CMAKE_SOURCE_DIR}/PrivateFrameworks/${NAME}")
+    endif()
+    file(GLOB_RECURSE _fw_srcs CONFIGURE_DEPENDS
+        "${_fw_src_dir}/*.c"
+        "${_fw_src_dir}/*.m"
+        "${_fw_src_dir}/*.mm"
+        "${_fw_src_dir}/*.cpp"
+        "${_fw_src_dir}/*.h"
+        "${_fw_src_dir}/*.defs"
+        "${_fw_src_dir}/*.s"
+        "${_fw_src_dir}/*.S"
+        "${_fw_src_dir}/Makefile"
+        "${_fw_src_dir}/*/Makefile"
+    )
+    if(NAME STREQUAL "SkyLight" OR NAME STREQUAL "CoreGraphics" OR NAME STREQUAL "AppKit")
+        list(APPEND _fw_srcs "${CMAKE_SOURCE_DIR}/CoreServices/SkyLightServer/CARenderProto.h")
+    endif()
+
     set(_fw_deps "")
     foreach(_dep IN LISTS ARGN)
         if(NOT EDEN_FORCE_REBUILD_STAGES AND NOT _dep MATCHES "^eden-")
             _eden_framework_bin_path("${_dep}" _dep_bin)
             if(EXISTS "${_dep_bin}")
+                list(APPEND _fw_deps "${_dep_bin}")
                 continue()
             endif()
         endif()
@@ -84,7 +105,7 @@ function(eden_add_framework_node NAME VERSION)
             "FMWK_SUBDIR=${_subdir}"
             Frameworks
         COMMAND ${CMAKE_COMMAND} -E touch "${_stamp}"
-        DEPENDS ${_fw_deps}
+        DEPENDS ${_fw_deps} ${_fw_srcs}
         COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] framework ${NAME}"
     )
 
@@ -193,7 +214,7 @@ add_custom_target(foundation-reexports DEPENDS "${_fdn_reexp_stamp}")
 
 eden_add_framework_node(UIFoundation        A CoreFoundation Foundation)
 eden_add_framework_node(CoreUI              A CoreFoundation Foundation CoreGraphics)
-eden_add_framework_node(AppKit              C CoreFoundation CoreServices Foundation foundation-reexports CoreGraphics CoreText CoreData QuartzCore OpenGL Onyx2D CoreUI UIFoundation CoreAutoLayout ApplicationServices)
+eden_add_framework_node(AppKit              C CoreFoundation CoreServices Foundation foundation-reexports SkyLight CoreGraphics CoreText CoreData QuartzCore OpenGL Onyx2D CoreUI UIFoundation CoreAutoLayout ApplicationServices)
 eden_add_framework_node(ApplicationServices A CoreGraphics CoreText ImageIO CoreServices ColorSync)
 eden_add_framework_node(Carbon              A CoreFoundation CoreServices)
 eden_add_framework_node(QuickLook           A CoreFoundation)

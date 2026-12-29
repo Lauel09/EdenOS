@@ -960,6 +960,29 @@ gc_putc_gotpars(unsigned char ch)
 
 }
 
+static void
+gc_newline(void)
+{
+	if (gc_scrreg_bottom == 0) {
+		return;
+	}
+	if (gc_y >= gc_scrreg_bottom - 1) {
+		if (gc_buffer_size > 0 && gc_scrreg_bottom <= gc_buffer_rows) {
+			gc_scroll_up(1, gc_scrreg_top, gc_scrreg_bottom);
+			gc_y = gc_scrreg_bottom - 1;
+		} else {
+			/* vc_scroll_up() is a write-only no-op without a RAM
+			 * backing store covering the scroll region; clear and
+			 * restart from the top instead of overwriting the last row. */
+			gc_ops.clear_screen(0, gc_scrreg_top, gc_scrreg_top,
+			                    gc_scrreg_bottom, 2);
+			gc_y = gc_scrreg_top;
+		}
+	} else {
+		gc_y++;
+	}
+}
+
 static void 
 gc_putc_normal(unsigned char ch)
 {
@@ -984,12 +1007,7 @@ gc_putc_normal(unsigned char ch)
 	case 0x0b:
 	case 0x0c:
 	case '\n':		/* Line feed		 */
-		if (gc_y >= gc_scrreg_bottom -1 ) {
-			gc_scroll_up(1, gc_scrreg_top, gc_scrreg_bottom);
-			gc_y = gc_scrreg_bottom - 1;
-		} else {
-			gc_y++;
-		}
+		gc_newline();
 		break;
 	case '\r':		/* Carriage return	 */
 		gc_x = 0;
@@ -1013,12 +1031,7 @@ gc_putc_normal(unsigned char ch)
 		if (ch >= ' ') {
 			if (gc_hanging_cursor) {
 				gc_x = 0;
-				if (gc_y >= gc_scrreg_bottom -1 ) {
-					gc_scroll_up(1, gc_scrreg_top, gc_scrreg_bottom);
-					gc_y = gc_scrreg_bottom - 1;
-				} else {
-					gc_y++;
-				}
+				gc_newline();
 				gc_hanging_cursor = 0;
 			}
 			gc_paint_char(gc_x, gc_y, (ch >= 0x60 && ch <= 0x7f) ? ch + gc_charset[gc_charset_select]
@@ -2753,6 +2766,28 @@ gc_pause( boolean_t pause, boolean_t graphics_now )
 
     disableConsoleOutput = (pause && !console_is_serial());
     gc_enabled           = (!pause && graphics_now);
+    if (gc_enabled && gc_buffer_size == 0 && vinfo.v_columns > 0 && vinfo.v_rows > 0) {
+        uint32_t cols = vinfo.v_columns;
+        uint32_t rows = vinfo.v_rows;
+        if (cols > GC_STATIC_BUFFER_COLS)
+            cols = GC_STATIC_BUFFER_COLS;
+        if (cols > 0 && rows > (GC_STATIC_BUFFER_CELLS / cols))
+            rows = GC_STATIC_BUFFER_CELLS / cols;
+        if (cols > 0 && rows > 0) {
+            gc_buffer_columns    = cols;
+            gc_buffer_rows       = rows;
+            gc_buffer_size       = cols * rows;
+            gc_buffer_attributes = gc_static_attributes;
+            gc_buffer_characters = gc_static_characters;
+            gc_buffer_colorcodes = gc_static_colorcodes;
+            gc_buffer_tab_stops  = gc_static_tab_stops;
+            gc_buffer_static     = TRUE;
+            memset(gc_buffer_attributes, ATTR_NONE, gc_buffer_size);
+            memset(gc_buffer_characters, ' ', gc_buffer_size);
+            memset(gc_buffer_colorcodes, COLOR_CODE_SET(0, COLOR_FOREGROUND, TRUE), gc_buffer_size);
+            memset(gc_buffer_tab_stops, 0, gc_buffer_columns);
+        }
+    }
 
     VCPUTC_LOCK_UNLOCK( );
 
