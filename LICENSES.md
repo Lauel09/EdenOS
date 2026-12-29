@@ -18,7 +18,8 @@ imported through its repository.
 | Component | License (SPDX) | Evidence |
 |---|---|---|
 | Kernel/XNU, `Kernel/Extensions/*`, libkmod | APSL-2.0 (some APSL-1.1) | `Kernel/_PROVENANCE`; `@APPLE_OSREFERENCE_LICENSE_HEADER` in sources |
-| PureDarwin storage and VirtIO drivers: `Kernel/Extensions/IONVMEFamily`, `Kernel/Extensions/IOVirtIOBlock`, `Kernel/Extensions/IOVirtIOFamily` | MPL-2.0 OR BSD-2-Clause, Copyright (c) 2026 The PureDarwin Project | `SPDX-License-Identifier` and copyright lines in sources |
+| PureDarwin VirtIO drivers: `Kernel/Extensions/IOVirtIOBlock`, `Kernel/Extensions/IOVirtIOFamily` | MPL-2.0 OR BSD-2-Clause, Copyright (c) 2026 The PureDarwin Project | `SPDX-License-Identifier` and copyright lines in sources |
+| FreeBSD NVMe port in `Kernel/Extensions/IONVMEFamily` (`nvme*.c`, `nvme*.h`) with EdenOS IOKit/compat layer | BSD-2-Clause (FreeBSD copies); MPL-2.0 (EdenOS layer) | `Kernel/Extensions/IONVMEFamily/_PROVENANCE`; `SPDX-License-Identifier` and copyright lines in sources |
 | PureDarwin parts of `Kernel/Extensions/IOUSBFamily` (files marked "PureDarwin reconstruction", "replacement" or "stub") | Not stated in the files; to be confirmed with PureDarwin | File header comments |
 | Libraries: Libsystem, libdispatch, dyld, libpthread, CommonCrypto, libplatform, libmalloc, libnotify, Libinfo | APSL-2.0 | `Libraries/_PROVENANCE` |
 | ICU (`Libraries/ICU`) | Unicode-3.0 | `Libraries/_PROVENANCE`, `Libraries/ICU/LICENSE` |
