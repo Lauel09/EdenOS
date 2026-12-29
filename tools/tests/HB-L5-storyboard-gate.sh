@@ -9,6 +9,7 @@ set -eu
 
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
+. "$ROOT/tools/lib/qemu.sh"
 BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 COORD=$(CDPATH= cd -- "$ROOT/../coord" && pwd -P)
 APPLE_SDK=$(xcrun --sdk macosx --show-sdk-path)
@@ -194,9 +195,10 @@ GUEST
 
     if [ "$_arch" = "arm64" ]; then
         TIMEOUT_S="${STORYBOARD_TIMEOUT_ARM64:-180}"
-        set -- /opt/homebrew/bin/qemu-system-aarch64 \
+        eden_qemu_select arm64 --firmware
+        set -- "$EDEN_QEMU_BIN" \
             -M virt,gic-version=3,highmem=on -accel hvf -cpu host -smp 2 -m 2G \
-            -bios /opt/homebrew/share/qemu/edk2-aarch64-code.fd \
+            -bios "$EDEN_QEMU_FW" \
             -device virtio-gpu-pci \
             -device virtio-keyboard-pci,id=vkbd \
             -device virtio-tablet-pci,id=vtab \
@@ -210,7 +212,8 @@ GUEST
             -display none -monitor none -no-reboot -serial stdio
     else
         TIMEOUT_S="${STORYBOARD_TIMEOUT_AMD64:-420}"
-        set -- /opt/homebrew/bin/qemu-system-x86_64 \
+        eden_qemu_select amd64 --firmware
+        set -- "$EDEN_QEMU_BIN" \
             -M q35 -cpu Penryn -m 2G -accel tcg \
             -vga none -device VGA,xres=1280,yres=800 \
             -device virtio-rng-pci \
@@ -220,7 +223,7 @@ GUEST
             -chardev "pipe,id=qmp0,path=$QB" -mon chardev=qmp0,mode=control \
             -drive "file=$_out/gate.esp.img,format=raw,file.locking=off" \
             -drive "file=$_out/gate.hfs.img,format=raw,file.locking=off" \
-            -drive "if=pflash,format=raw,readonly=on,file=/opt/homebrew/share/qemu/edk2-x86_64-code.fd" \
+            -drive "if=pflash,format=raw,readonly=on,file=$EDEN_QEMU_FW" \
             -snapshot -display none -monitor none -no-reboot -no-shutdown -serial stdio
     fi
 

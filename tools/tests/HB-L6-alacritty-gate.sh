@@ -17,6 +17,7 @@ done
 case "$ARCH_MODE" in arm64|amd64|both) ;; *) echo "invalid --arch '$ARCH_MODE'" >&2; exit 2 ;; esac
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
+. "$ROOT/tools/lib/qemu.sh"
 BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 COORD=$(CDPATH= cd -- "$ROOT/../coord" && pwd -P)
 LOCK="$COORD/buildlock"
@@ -191,6 +192,7 @@ GUEST
 
 run_qemu_guest() {
     _arch="$1"; _out="$2"; _to="$3"
+    eden_qemu_select "$_arch" --firmware
     python3 - "$_arch" "$_out" "$ROOT/tools/tests/HB-L6-alacritty-qmp.py" "$_to" << 'PY'
 import os, select, signal, socket, subprocess, sys, time
 arch, out_dir, qscr, to_s = sys.argv[1:5]
@@ -216,8 +218,8 @@ if os.path.exists(qsock):
     except OSError: pass
 
 if arch == "arm64":
-    qemu = os.environ.get("QEMU_AARCH64", "/opt/homebrew/bin/qemu-system-aarch64")
-    fw = os.environ.get("LADDER_FW", "/opt/homebrew/share/qemu/edk2-aarch64-code.fd")
+    qemu = os.environ["EDEN_QEMU_BIN"]
+    fw = os.environ["EDEN_QEMU_FW"]
     argv = [
         qemu, "-M", "virt,gic-version=3,highmem=on", "-accel", "hvf", "-cpu", "host",
         "-m", "2G", "-smp", os.environ.get("GATE_SMP", "2"), "-bios", fw,
@@ -235,8 +237,8 @@ if arch == "arm64":
         "-no-reboot", "-no-shutdown", "-serial", "stdio",
     ]
 else:
-    qemu = os.environ.get("QEMU_X86_64", "/opt/homebrew/bin/qemu-system-x86_64")
-    fw = os.environ.get("OVMF_CODE", "/opt/homebrew/share/qemu/edk2-x86_64-code.fd")
+    qemu = os.environ["EDEN_QEMU_BIN"]
+    fw = os.environ["EDEN_QEMU_FW"]
     argv = [
         qemu, "-M", "q35", "-cpu", "Penryn", "-m", "2G", "-accel", "tcg",
         "-device", "virtio-rng-pci",

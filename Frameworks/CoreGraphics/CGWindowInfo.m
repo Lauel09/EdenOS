@@ -335,9 +335,17 @@ static CFDictionaryRef window_description(CGWindowID wid, int onscreen_hint) {
     }
 
     void *title_val = NULL;
-    if (SLSCopyWindowProperty(cid, (CGSWindowID)wid, CFSTR("kCGSWindowTitle"), &title_val) == 0 &&
-        title_val != NULL && CFGetTypeID((CFTypeRef)title_val) == CFStringGetTypeID()) {
+    int title_rc = SLSCopyWindowProperty(cid, (CGSWindowID)wid, CFSTR("kCGSWindowTitle"),
+                                         &title_val);
+    if (title_rc == 0 && title_val != NULL &&
+        CFGetTypeID((CFTypeRef)title_val) == CFStringGetTypeID()) {
         CFDictionarySetValue(d, kCGWindowName, (CFTypeRef)title_val);
+    }
+    /* Copy rule: SLSCopyWindowProperty returns an owned value on every
+     * successful path; release it after the dictionary retains its own copy,
+     * and also when it is not a CFString. */
+    if (title_val != NULL) {
+        CFRelease((CFTypeRef)title_val);
     }
 
     return d;

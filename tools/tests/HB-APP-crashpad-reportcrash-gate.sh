@@ -140,24 +140,6 @@ xcrun clang -arch arm64 -mmacosx-version-min=15.0 -isysroot "$_host_sdk" \
 codesign -f -s - "$_guest_bin" 2>/dev/null || true
 gate_verify_bin "arm64" "$_guest_bin"
 
-find_edk2() {
-    _qbin="$1"
-    _fname="$2"
-    _qdir=$(dirname -- "$_qbin")
-    for _cand in \
-        "$_qdir/../share/qemu/$_fname" \
-        "/usr/local/share/qemu/$_fname" \
-        "/usr/share/qemu/$_fname" \
-        "/usr/share/edk2/aarch64/$_fname" \
-        "/usr/share/edk2/ovmf/$_fname"; do
-        if [ -r "$_cand" ]; then
-            echo "$_cand"
-            return 0
-        fi
-    done
-    return 1
-}
-
 BOOTSLOT=""
 acquire_bootslot() {
     while true; do
@@ -183,9 +165,9 @@ release_bootslot() {
     fi
 }
 
-_qbin=$(command -v qemu-system-aarch64 2>/dev/null || true)
-[ -n "$_qbin" ] || gate_die "qemu-system-aarch64 not found in PATH"
-_edk2=$(find_edk2 "$_qbin" "edk2-aarch64-code.fd") || gate_die "edk2-aarch64-code.fd not found"
+eden_qemu_select arm64 --firmware
+_qbin="$EDEN_QEMU_BIN"
+_edk2="$EDEN_QEMU_FW"
 
 cleanup_gate() {
     [ -f "$_out/qemu.pid" ] && kill -9 "$(cat "$_out/qemu.pid" 2>/dev/null)" 2>/dev/null || true

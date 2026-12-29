@@ -29,6 +29,7 @@ if [ -z "$BREW_PREFIX" ]; then
 fi
 export PATH="${BREW_PREFIX:+$BREW_PREFIX/bin:}/usr/local/bin:$PATH"
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
+. "$ROOT/tools/lib/qemu.sh"
 BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 COORD=$(CDPATH= cd -- "$ROOT/../coord" && pwd -P)
 FLEET_DIR="${EDEN_FLEET_DIR:-$(dirname "$ROOT")/fleet}"
@@ -185,8 +186,9 @@ run_guest_arch() {
 
     if [ "$_arch" = "arm64" ]; then
         TIMEOUT_S="${P7_TIMEOUT_ARM64:-180}"
-        _qbin="${EDEN_QEMU_ARM64:-$(command -v qemu-system-aarch64 2>/dev/null || printf '%s' "${BREW_PREFIX:-/usr/local}/bin/qemu-system-aarch64")}"
-        _qfw="${EDEN_FW_ARM64:-${BREW_PREFIX:-/usr/local}/share/qemu/edk2-aarch64-code.fd}"
+        eden_qemu_select arm64 --firmware
+        _qbin="$EDEN_QEMU_BIN"
+        _qfw="$EDEN_QEMU_FW"
         set -- "$_qbin" \
             -M virt,gic-version=3,highmem=on -accel hvf -cpu host -smp 2 -m 2G \
             -bios "$_qfw" \
@@ -203,8 +205,9 @@ run_guest_arch() {
             -display none -monitor none -no-reboot -serial stdio
     else
         TIMEOUT_S="${P7_TIMEOUT_AMD64:-420}"
-        _qbin="${EDEN_QEMU_AMD64:-$(command -v qemu-system-x86_64 2>/dev/null || printf '%s' "${BREW_PREFIX:-/usr/local}/bin/qemu-system-x86_64")}"
-        _qfw="${EDEN_FW_AMD64:-${BREW_PREFIX:-/usr/local}/share/qemu/edk2-x86_64-code.fd}"
+        eden_qemu_select amd64 --firmware
+        _qbin="$EDEN_QEMU_BIN"
+        _qfw="$EDEN_QEMU_FW"
         set -- "$_qbin" \
             -M q35 -cpu Penryn -m 2G -accel tcg \
             -vga none -device VGA,xres=1280,yres=800 \

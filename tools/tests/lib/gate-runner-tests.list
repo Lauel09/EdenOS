@@ -18,6 +18,7 @@ APPKIT-nsworkspace-filetype-icon | tools/tests/apitests/appkit/nsworkspace_filet
 APPKIT-nstableview-header-click | tools/tests/apitests/appkit/nstableview_header_click_test.m | AppKit Foundation | 120
 APPKIT-nsworkspace-open | tools/tests/apitests/appkit/nsworkspace_open_test.m | AppKit Foundation | 120
 APPKIT-document-open-save | tools/tests/apitests/appkit/document_open_save_test.m | AppKit Foundation | 120
+APPKIT-document-close-cancel | tools/tests/apitests/appkit/document_close_cancel_test.m | AppKit Foundation | 120
 APPKIT-nsfont-maxadvance-fixedpitch | tools/tests/apitests/appkit/nsfont_maxadvance_fixedpitch_test.m | AppKit Foundation CoreText | 120
 APPKIT-nswindow-next-event-timeout | tools/tests/apitests/appkit/nswindow_next_event_timeout_test.m | AppKit Foundation | 120
 APPKIT-nsapplication-delegate-notifications | tools/tests/apitests/appkit/nsapplication_delegate_notifications_test.m | AppKit Foundation | 120
@@ -43,6 +44,7 @@ FND-nsprocessinfo-argv | tools/tests/apitests/foundation/nsprocessinfo_argv_test
 FND-symbol-parity | tools/tests/apitests/foundation/foundation_symbol_parity_test.m | Foundation | 120
 FND-nsfilemanager-ubiquity | tools/tests/unittests/nsfilemanager_ubiquity_test.m | Foundation | 120
 FND-nslog-syslog | tools/tests/apitests/foundation/nslog_syslog_test.m | Foundation | 120
+FND-nsuserdefaults-lock | tools/tests/apitests/foundation/nsuserdefaults_lock_test.m | Foundation | 120
 FND-nsproxy-forwarding | tools/tests/unittests/foundation/nsproxy_forwarding_test.m | Foundation | 120
 FND-dnrs-log | tools/tests/unittests/foundation/dnrs_log_test.m | Foundation | 120
 CF-cfurl-bridge | tools/tests/apitests/corefoundation/cfurl_bridge_test.m | CoreFoundation Foundation | 120

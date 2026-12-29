@@ -774,25 +774,31 @@ static int lw_server_recover(mach_port_t *carender_io, int mode) {
     int64_t uptime = 0;
     if (g_srv_last_ready_ms != 0 && dead_ms >= g_srv_last_ready_ms)
         uptime = dead_ms - g_srv_last_ready_ms;
+    int64_t wait_ms;
     if (uptime >= 10000) {
-        g_srv_backoff_ms = 1000;
+        g_srv_backoff_ms = 0;
+        wait_ms = 0;
     } else if (g_srv_backoff_ms <= 0) {
         g_srv_backoff_ms = 1000;
+        wait_ms = g_srv_backoff_ms;
     } else {
         g_srv_backoff_ms *= 2;
         if (g_srv_backoff_ms > 30000)
             g_srv_backoff_ms = 30000;
+        wait_ms = g_srv_backoff_ms;
     }
     fprintf(stderr,
-            "LOGINWINDOW: SkyLightServer died t_ms=%lld uptime_ms=%lld backoff_ms=%lld mode=%d\n",
-            (long long)dead_ms, (long long)uptime, (long long)g_srv_backoff_ms, mode);
-    LW_LOG_ERROR("SkyLightServer died; waiting %lldms before recovery",
-                 (long long)g_srv_backoff_ms);
+            "LOGINWINDOW: SkyLightServer died t_ms=%lld uptime_ms=%lld wait_ms=%lld mode=%d\n",
+            (long long)dead_ms, (long long)uptime, (long long)wait_ms, mode);
+    if (wait_ms > 0)
+        LW_LOG_ERROR("SkyLightServer died; waiting %lldms before recovery", (long long)wait_ms);
+    else
+        LW_LOG_INFO("SkyLightServer died after a healthy run; recovering immediately");
     /* Only a successful recovery arms the healthy-uptime reset again; repeated
      * starts that die before answering must keep doubling the backoff. */
     g_srv_last_ready_ms = 0;
-    int64_t until = lw_now_ms() + g_srv_backoff_ms;
-    while (!g_stop) {
+    int64_t until = lw_now_ms() + wait_ms;
+    while (!g_stop && wait_ms > 0) {
         int64_t left = until - lw_now_ms();
         if (left <= 0)
             break;
@@ -1343,6 +1349,8 @@ static int lw_ui_paint_region(lw_ui_state_t *ui, int rx0, int ry0, int rx1, int 
 static void lw_ui_render_region(lw_ui_state_t *ui, int rx0, int ry0, int rx1, int ry1) {
     if (!lw_ui_paint_region(ui, rx0, ry0, rx1, ry1))
         return;
+    if (ui->wid == 0)
+        return;
     int W = ui->disp_w, H = ui->disp_h;
     if (rx0 < 0)
         rx0 = 0;
@@ -1739,8 +1747,23 @@ static void lw_lock_cache_reset(void) {
     memset(&g_lock_cache, 0, sizeof(g_lock_cache));
 }
 
+/* Gate fault injection: the test creates this file while locked to make the
+ * first lock-window rebuild after a SkyLightServer restart fail once. */
+static int lw_test_fail_lock_window_once(void) {
+    const char *path = "/tmp/eden-test-fail-lock-window-once";
+    if (access(path, F_OK) != 0)
+        return 0;
+    (void)unlink(path);
+    return 1;
+}
+
 static int lw_ui_create_window(lw_ui_state_t *ui, mach_port_t carender) {
     ui->carender = carender;
+    ui->wid = 0;
+    if (ui->is_lock && lw_test_fail_lock_window_once()) {
+        fprintf(stderr, "LOGINWINDOW: simulated lock window creation failure after restart\n");
+        return -1;
+    }
     ui->cid = SLSMainConnectionID();
     CGRect localR = CGRectMake(0, 0, ui->phys_w, ui->phys_h);
     CGSRegionRef rgn = NULL;
@@ -1984,6 +2007,7 @@ static lw_action_t lw_run_auth_screen(mach_port_t *carender_io, int is_lock,
 
     int64_t last_blink_ms = lw_now_ms();
     int64_t last_clock_ms = last_blink_ms;
+    int need_rebuild = 0;
 
     while (ui.result == LW_ACTION_NONE && !g_stop) {
         lw_drain_wake_pipe();
@@ -1992,12 +2016,19 @@ static lw_action_t lw_run_auth_screen(mach_port_t *carender_io, int is_lock,
                 continue;
             carender = *carender_io;
             ui.carender = carender;
+            ui.wid = 0;
+            need_rebuild = 1;
+        }
+        if (need_rebuild) {
             (void)lw_ui_paint_region(&ui, 0, 0, ui.disp_w, ui.disp_h);
-            if (lw_ui_create_window(&ui, carender) != 0) {
-                fprintf(stderr, "LOGINWINDOW: failed to rebuild %s window after restart\n",
+            int rebuilt = lw_ui_create_window(&ui, carender) == 0;
+            if (!rebuilt) {
+                fprintf(stderr, "LOGINWINDOW: retrying %s window rebuild after restart\n",
                         is_lock ? "lock" : "login");
+                usleep(20000);
                 continue;
             }
+            need_rebuild = 0;
             last_blink_ms = lw_now_ms();
             last_clock_ms = last_blink_ms;
             if (is_lock) {
@@ -2229,6 +2260,16 @@ static pid_t spawn_session_agent(const char *path, const char *log_path,
     }
     fprintf(stderr, "LOGINWINDOW: failed to launch %s rc=%d\n", path, rc);
     return -1;
+}
+
+static void lw_ensure_session_agent(pid_t *pid, pid_t *shared_pid, const char *path,
+                                    const char *log_path, const lw_user_info_t *uinfo) {
+    if (*pid > 1 && kill(*pid, 0) == 0)
+        return;
+    *pid = spawn_session_agent(path, log_path, uinfo);
+    pthread_mutex_lock(&g_state_mu);
+    *shared_pid = *pid;
+    pthread_mutex_unlock(&g_state_mu);
 }
 
 static pid_t launch_default_terminal(const lw_user_info_t *uinfo) {
@@ -2842,19 +2883,10 @@ int main(int argc, char **argv) {
                     send_desktop_control(carender, CA_DESKTOP_ACT_SESSION_READY, "Desktop", NULL);
                     /* Dock and SystemUIServer exit after a server restart and are
                      * reaped while the shield is up; bring them back on unlock. */
-                    if (dock_pid <= 1 || kill(dock_pid, 0) != 0) {
-                        dock_pid = spawn_session_agent(LW_DOCK_BIN, "/tmp/dock.log", &uinfo);
-                        pthread_mutex_lock(&g_state_mu);
-                        g_dock_pid = dock_pid;
-                        pthread_mutex_unlock(&g_state_mu);
-                    }
-                    if (sui_pid <= 1 || kill(sui_pid, 0) != 0) {
-                        sui_pid =
-                            spawn_session_agent(LW_SUI_BIN, "/tmp/systemuiserver.log", &uinfo);
-                        pthread_mutex_lock(&g_state_mu);
-                        g_sui_pid = sui_pid;
-                        pthread_mutex_unlock(&g_state_mu);
-                    }
+                    lw_ensure_session_agent(&dock_pid, &g_dock_pid, LW_DOCK_BIN, "/tmp/dock.log",
+                                            &uinfo);
+                    lw_ensure_session_agent(&sui_pid, &g_sui_pid, LW_SUI_BIN,
+                                            "/tmp/systemuiserver.log", &uinfo);
                     last_tick_ms = lw_now_ms();
                 } else if (lact == LW_ACTION_LOGOUT || lact == LW_ACTION_RESTART ||
                            lact == LW_ACTION_SHUTDOWN) {
