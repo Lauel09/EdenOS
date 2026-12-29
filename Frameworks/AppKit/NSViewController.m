@@ -13,6 +13,10 @@ static char kVCIdentifierKey;
 
 @implementation NSViewController
 
+-init {
+   return [self initWithNibName:nil bundle:nil];
+}
+
 -initWithNibName:(NSString *)name bundle:(NSBundle *)bundle {
    if((self=[super init])!=nil){
     _nibName=[name copy];
@@ -100,6 +104,12 @@ static char kVCIdentifierKey;
 
 -(NSView *)viewIfLoaded {
    return _view;
+}
+
+-(void)loadViewIfNeeded {
+   if(![self isViewLoaded]){
+    (void)[self view];
+   }
 }
 
 -(NSView *)view {

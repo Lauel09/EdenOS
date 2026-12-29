@@ -420,7 +420,7 @@ EOF
 
 build_arch() {
     local arch="$1"
-    local slice_arch target sysroot objdir cc_extra swift_extra
+    local slice_arch target sysroot objdir cc_extra swift_extra swift_frontend_extra
 
     if [ "$ARCH_MODE" != "both" ] && [ -n "${EDEN_SYSROOT:-}" ]; then
         sysroot="$EDEN_SYSROOT"
@@ -433,12 +433,14 @@ build_arch() {
         slice_arch="arm64"
         target="arm64-apple-macos15.0"
         cc_extra=""
-        swift_extra=""
+        swift_extra="-Xfrontend -disable-objc-msgsend-selector-stubs"
+        swift_frontend_extra="-disable-objc-msgsend-selector-stubs"
     else
         slice_arch="x86_64"
         target="x86_64-apple-macos15.0"
         cc_extra="-march=penryn -mno-avx -mno-avx2 -mno-fma"
         swift_extra="-Xcc -march=penryn -Xcc -mno-avx -Xcc -mno-avx2 -Xcc -mno-fma -Xllvm -mattr=-avx,-avx2,-fma"
+        swift_frontend_extra="$swift_extra"
     fi
 
     local swift_sys="$sysroot/usr/lib/swift"
@@ -595,7 +597,7 @@ build_arch() {
         -module-name Foundation -import-underlying-module \
         -I "$objdir" \
         -I "$swift_sys" \
-        -target "$target" -sdk "$SDK" $swift_extra \
+        -target "$target" -sdk "$SDK" $swift_frontend_extra \
         -c -primary-file "$SRC_DIR/EdenFoundationCotEditor1P8.swift" \
         "$SRC_DIR/EdenFoundationCotEditor2P8.swift" \
         "$SRC_DIR/EdenFoundationOverlayP7.swift" \
@@ -605,7 +607,7 @@ build_arch() {
         -module-name Foundation -import-underlying-module \
         -I "$objdir" \
         -I "$swift_sys" \
-        -target "$target" -sdk "$SDK" $swift_extra \
+        -target "$target" -sdk "$SDK" $swift_frontend_extra \
         -c -primary-file "$SRC_DIR/EdenFoundationCotEditor2P8.swift" \
         "$SRC_DIR/EdenFoundationCotEditor1P8.swift" \
         "$SRC_DIR/EdenFoundationOverlayP7.swift" \
@@ -618,7 +620,7 @@ build_arch() {
         -I "$swift_sys" \
         -I "$combine_mod" \
         -I "$ROOT/Frameworks/Combine/OpenCombine/Sources/COpenCombineHelpers/include" \
-        -target "$target" -sdk "$SDK" $swift_extra \
+        -target "$target" -sdk "$SDK" $swift_frontend_extra \
         -c -primary-file "$SRC_DIR/EdenFoundationCotEditor3P8.swift" \
         "$SRC_DIR/EdenFoundationCotEditor1P8.swift" \
         "$SRC_DIR/EdenFoundationCotEditor2P8.swift" \
@@ -631,7 +633,7 @@ build_arch() {
         -I "$swift_sys" \
         -I "$combine_mod" \
         -I "$ROOT/Frameworks/Combine/OpenCombine/Sources/COpenCombineHelpers/include" \
-        -target "$target" -sdk "$SDK" $swift_extra \
+        -target "$target" -sdk "$SDK" $swift_frontend_extra \
         -c -primary-file "$SRC_DIR/EdenFoundationCotEditor4P8.swift" \
         "$SRC_DIR/EdenFoundationCotEditor1P8.swift" \
         "$SRC_DIR/EdenFoundationCotEditor2P8.swift" \
@@ -645,7 +647,7 @@ build_arch() {
         -I "$swift_sys" \
         -I "$combine_mod" \
         -I "$ROOT/Frameworks/Combine/OpenCombine/Sources/COpenCombineHelpers/include" \
-        -target "$target" -sdk "$SDK" $swift_extra \
+        -target "$target" -sdk "$SDK" $swift_frontend_extra \
         -c -primary-file "$SRC_DIR/EdenFoundationCotEditor5P8.swift" \
         "$SRC_DIR/EdenFoundationCotEditor1P8.swift" \
         "$SRC_DIR/EdenFoundationCotEditor2P8.swift" \
@@ -660,7 +662,7 @@ build_arch() {
         -I "$swift_sys" \
         -I "$combine_mod" \
         -I "$ROOT/Frameworks/Combine/OpenCombine/Sources/COpenCombineHelpers/include" \
-        -target "$target" -sdk "$SDK" $swift_extra \
+        -target "$target" -sdk "$SDK" $swift_frontend_extra \
         -c -primary-file "$SRC_DIR/EdenFoundationCotEditor6P8.swift" \
         "$SRC_DIR/EdenFoundationCotEditor1P8.swift" \
         "$SRC_DIR/EdenFoundationCotEditor2P8.swift" \

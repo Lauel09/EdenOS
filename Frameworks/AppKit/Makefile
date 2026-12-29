@@ -259,13 +259,7 @@ SRCS = \
     NSTableViewRowAction.m \
     NSTableView.m \
     NSText.m \
-    NSTextElement.m \
-    NSTextContentManager.m \
-    NSTextContentStorage.m \
     NSTextListElement.m \
-    NSTextLayoutManager.m \
-    NSTextLayoutFragment.m \
-    NSTextLineFragment.m \
     NSTextSelectionNavigation.m \
     NSTextViewportLayoutController.m \
     NSTextAlternatives.m \
@@ -277,7 +271,6 @@ SRCS = \
     NSTextInsertionIndicator.m \
     NSTextList.m \
     NSTextCheckingController.m \
-    NSTextRange.m \
     NSTextSelection.m \
     NSTextTable/NSTextBlock.m \
     NSTextTable/NSTextTable.m \

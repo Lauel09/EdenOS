@@ -98,6 +98,8 @@ static char kWCSegueTemplatesKey;
 
 -(void)dealloc {
    [[NSNotificationCenter defaultCenter] removeObserver:self];
+   if([_window delegate] == self)
+    [_window setDelegate:nil];
    [_window setWindowController:nil];
    [_window release];
    _window=nil;

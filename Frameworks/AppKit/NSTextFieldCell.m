@@ -98,6 +98,14 @@ static const char kEdenCellUsesSingleLineModeKey = 0;
    return field;
 }
 
++ (instancetype)wrappingLabelWithString:(NSString *)stringValue {
+   NSTextField *field = [self labelWithString:stringValue];
+   [field setLineBreakMode:NSLineBreakByWordWrapping];
+   [field setUsesSingleLineMode:NO];
+   [[field cell] setWraps:YES];
+   return field;
+}
+
 + (instancetype)textFieldWithString:(NSString *)stringValue {
    NSTextField *field = [[[self alloc] initWithFrame:NSMakeRect(0.0, 0.0, 0.0, 0.0)] autorelease];
    [field setStringValue:(stringValue != nil ? stringValue : @"")];
@@ -111,6 +119,43 @@ static const char kEdenCellUsesSingleLineModeKey = 0;
 
 - (void)setBezelStyle:(NSTextFieldBezelStyle)style {
    [[self cell] setBezelStyle:style];
+   [self setNeedsDisplay:YES];
+}
+
+- (NSString *)placeholderString {
+   return [[self cell] placeholderString];
+}
+
+- (void)setPlaceholderString:(NSString *)string {
+   [[self cell] setPlaceholderString:string];
+   [self setNeedsDisplay:YES];
+}
+
+- (NSAttributedString *)placeholderAttributedString {
+   return [[self cell] placeholderAttributedString];
+}
+
+- (void)setPlaceholderAttributedString:(NSAttributedString *)string {
+   [[self cell] setPlaceholderAttributedString:string];
+   [self setNeedsDisplay:YES];
+}
+
+static char kTextFieldMaximumNumberOfLinesKey;
+
+- (NSInteger)maximumNumberOfLines {
+   NSNumber *val = objc_getAssociatedObject(self, &kTextFieldMaximumNumberOfLinesKey);
+   return val != nil ? [val integerValue] : 0;
+}
+
+- (void)setMaximumNumberOfLines:(NSInteger)lines {
+   objc_setAssociatedObject(self, &kTextFieldMaximumNumberOfLinesKey,
+                            [NSNumber numberWithInteger:lines],
+                            OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   if (lines == 1) {
+      [self setUsesSingleLineMode:YES];
+   } else if (lines == 0 || lines > 1) {
+      [self setUsesSingleLineMode:NO];
+   }
    [self setNeedsDisplay:YES];
 }
 

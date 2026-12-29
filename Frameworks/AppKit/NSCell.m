@@ -25,6 +25,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSNumberFormatter.h>
 #import "NSCellUndoManager.h"
 #import <AppKit/NSTextView.h>
+#import <objc/runtime.h>
+
+static char kCellTruncatesLastVisibleLineKey;
 
 @implementation NSCell
 
@@ -803,6 +806,14 @@ static const NSEventMask kNSCellSupportedActionMask =
 
 -(void)setBackgroundStyle:(NSBackgroundStyle)value {
    _backgroundStyle=value;
+}
+
+-(BOOL)truncatesLastVisibleLine {
+   return [objc_getAssociatedObject(self, &kCellTruncatesLastVisibleLineKey) boolValue];
+}
+
+-(void)setTruncatesLastVisibleLine:(BOOL)flag {
+   objc_setAssociatedObject(self, &kCellTruncatesLastVisibleLineKey, [NSNumber numberWithBool:flag], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 -(void)takeObjectValueFrom:sender {

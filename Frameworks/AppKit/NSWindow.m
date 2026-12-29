@@ -3467,6 +3467,7 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
 }
 
 -(void)close {
+    [[self retain] autorelease];
     NSArray *sheetList = objc_getAssociatedObject(self, &kEdenSheetListKey);
     for (NSWindow *sheet in sheetList) {
         if ([sheet isVisible])
@@ -3558,6 +3559,14 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
 
     case NSWindowOut:
      _isVisible=NO;
+     if ([NSApp keyWindow] == self) {
+       [NSApp _setKeyWindow:nil];
+       [self resignKeyWindow];
+     }
+     if ([NSApp mainWindow] == self) {
+       [NSApp _setMainWindow:nil];
+       [self resignMainWindow];
+     }
      [self _releaseBackSurfaceForIdleOrHide];
      if(_slsConnection != 0 && _slsWindowID != 0)
          SLSOrderWindow(_slsConnection, _slsWindowID, kCGSOrderOut, 0);
@@ -4231,6 +4240,22 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
 
     [_sheetContext release];
     _sheetContext=nil;
+}
+
+-(void)performWindowDragWithEvent:(NSEvent *)event {
+    if (event == nil)
+        return;
+    NSPoint startScreen = [self convertBaseToScreen:[event locationInWindow]];
+    NSPoint startOrigin = _frame.origin;
+    while (YES) {
+        NSEvent *next = [self nextEventMatchingMask:(NSLeftMouseUpMask | NSLeftMouseDraggedMask)];
+        if (next == nil || [next type] == NSLeftMouseUp)
+            break;
+        NSPoint curScreen = [self convertBaseToScreen:[next locationInWindow]];
+        NSPoint newOrigin = NSMakePoint(startOrigin.x + (curScreen.x - startScreen.x),
+                                        startOrigin.y + (curScreen.y - startScreen.y));
+        [self setFrameOrigin:newOrigin];
+    }
 }
 
 -(void)_flashWindow {

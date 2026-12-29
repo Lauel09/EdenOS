@@ -2296,11 +2296,14 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
     if (_isRichText == NO) {
         NSMutableParagraphStyle *style = [[[NSParagraphStyle defaultParagraphStyle] mutableCopy] autorelease];
         [style setAlignment: _textAlignment];
-        NSDictionary *attributes = [NSDictionary dictionaryWithObjectsAndKeys:
-                                    _font, NSFontAttributeName,
-                                    style, NSParagraphStyleAttributeName,
-                                    nil];
-        if (attributes && [attributes isEqualToDictionary:[self typingAttributes]] == NO) {
+        NSMutableDictionary *attributes = [NSMutableDictionary dictionaryWithCapacity:3];
+        if (_font != nil)
+            [attributes setObject:_font forKey:NSFontAttributeName];
+        if (style != nil)
+            [attributes setObject:style forKey:NSParagraphStyleAttributeName];
+        if (_textColor != nil)
+            [attributes setObject:_textColor forKey:NSForegroundColorAttributeName];
+        if ([attributes count] > 0 && [attributes isEqualToDictionary:[self typingAttributes]] == NO) {
             [self setTypingAttributes:attributes];
         }
         return;

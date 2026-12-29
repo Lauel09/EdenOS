@@ -9,6 +9,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSControl.h>
 #import <AppKit/NSFont.h>
 #import <AppKit/NSCell.h>
+#import <AppKit/NSActionCell.h>
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSWindow.h>
@@ -44,7 +45,7 @@ static NSMutableDictionary *cellClassDictionary = nil;
      * key); NSStringFromClass(self) is the stable class-name key. */
     NSString *key = NSStringFromClass(self);
     if ([cellClassDictionary objectForKey:key] == nil)
-        [self setCellClass:[NSCell class]];
+        [self setCellClass:[NSActionCell class]];
 
     return [cellClassDictionary objectForKey:key];
 }
