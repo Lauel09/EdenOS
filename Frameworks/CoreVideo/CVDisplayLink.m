@@ -297,6 +297,7 @@ static void dlTick(void *ctx) {
     int reschedule = 0;
     int refresh_changed = 0;
     int new_sample = 0;
+    int skip_callback = 0;
     if (!eden_vblank_refresh_valid(dl->refreshNs)) {
         dl->refreshNs = EDEN_DISPLAY_VBLANK_DEFAULT_REFRESH_NS;
         dl->refreshTicks = dlRefreshPeriodTicks(dl->refreshNs);
@@ -350,32 +351,43 @@ static void dlTick(void *ctx) {
         int64_t lag = (now_host >= nominal) ? (int64_t)(now_host - nominal)
                                             : -(int64_t)(nominal - now_host);
         int64_t half_period = (int64_t)(period_ticks / 2);
-        if (lag > half_period) {
-            uint64_t missed = (uint64_t)((lag + half_period) /
-                                         (int64_t)period_ticks);
-            nominal += missed * period_ticks;
-        }
-        host = nominal;
-        if (new_sample) {
-            /* Present completion times cluster around the screen grid with
-             * 2-4 ms latency. Keep the clock steady and take a small part of
-             * the measured phase error per new sample. */
-            int64_t error = dlPhaseError(sample.host_time, nominal, period_ticks);
-            int64_t correction =
-                dlRoundToInt64((double)error / DL_PHASE_CORRECTION_DIV);
-            if (correction >= 0) {
-                host = nominal + (uint64_t)correction;
-            } else {
-                uint64_t dec = (uint64_t)(-correction);
-                host = (dec < nominal) ? (nominal - dec) : (dl->lastHost + 1);
+        if (lag < -half_period) {
+            /* A queued timer event can still arrive shortly after the
+             * catch-up callback. Drop that extra event instead of moving the
+             * steady phase clock ahead by another period. */
+            skip_callback = 1;
+        } else {
+            if (lag > half_period) {
+                uint64_t missed = (uint64_t)((lag + half_period) /
+                                             (int64_t)period_ticks);
+                nominal += missed * period_ticks;
             }
-            if (host <= dl->lastHost) {
-                host = dl->lastHost + 1;
+            host = nominal;
+            if (new_sample) {
+                /* Present completion times cluster around the screen grid with
+                 * 2-4 ms latency. Keep the clock steady and take a small part of
+                 * the measured phase error per new sample. */
+                int64_t error = dlPhaseError(sample.host_time, nominal, period_ticks);
+                int64_t correction =
+                    dlRoundToInt64((double)error / DL_PHASE_CORRECTION_DIV);
+                if (correction >= 0) {
+                    host = nominal + (uint64_t)correction;
+                } else {
+                    uint64_t dec = (uint64_t)(-correction);
+                    host = (dec < nominal) ? (nominal - dec) : (dl->lastHost + 1);
+                }
+                if (host <= dl->lastHost) {
+                    host = dl->lastHost + 1;
+                }
             }
         }
     }
     if (reschedule) {
         dlScheduleTimerLocked(dl, now_host);
+    }
+    if (skip_callback) {
+        pthread_mutex_unlock(&dl->lock);
+        return;
     }
 
     uint64_t frame = dl->frames++;
