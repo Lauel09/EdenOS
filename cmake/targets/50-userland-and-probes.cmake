@@ -1287,3 +1287,116 @@ add_custom_target(eden-world-extras DEPENDS
     ${_eden_ws_extras}
 )
 add_dependencies(eden-world-extras eden-configd eden-ifnamer)
+
+# ----------------------------------------------------------------------------
+# Desktop background services (no separate build script).
+#
+# Each program and its source files are declared once, in that program's own
+# Makefile under its source directory.  These targets only call that Makefile
+# (or stage its already-built output); they hold no source list of their own,
+# so a file added to a Makefile can no longer be forgotten here.  The build
+# fails (not silently produces an incomplete image) if a source is missing,
+# and tools/build-image.sh verifies every staged helper below.
+# ----------------------------------------------------------------------------
+set(_svc_obj "${EDEN_BUILD_DIR}/obj-services-${_eden_app_arch}")
+if(EDEN_TARGET_ARCH STREQUAL "x86_64")
+    set(_svc_safe " -march=penryn -mno-avx -mno-avx2 -mno-fma")
+else()
+    set(_svc_safe "")
+endif()
+set(_svc_cc "${EDEN_TOOLCHAIN_BIN}/clang --target=${EDEN_CPU_ARCH}-apple-darwin --sysroot=${_eden_target_sdkroot} -mmacos-version-min=${EDEN_MACOS_VERSION_MIN} --ld-path=${CMAKE_LINKER}${_svc_safe} -L${_eden_target_sdkroot}/usr/lib -L${EDEN_SYSROOT}/usr/lib -L${EDEN_SYSROOT}/usr/lib/system")
+
+function(eden_add_gmake_service NAME DIR)
+    set(_bin "${EDEN_SYSROOT}/usr/libexec/${NAME}")
+    set(_obj "${_svc_obj}/${NAME}")
+    file(GLOB_RECURSE _srcs CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/${DIR}/*")
+    add_custom_command(
+        OUTPUT "${_bin}"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${_obj}"
+        COMMAND ${EDEN_GMAKE} -C "${CMAKE_SOURCE_DIR}/${DIR}"
+            "BUILD_DIR=${_obj}"
+            "CC=${_svc_cc}"
+            "CFLAGS=-O2 -std=c11 -fblocks -MMD -MP"
+            all
+        COMMAND codesign -s - --pagesize 4096 --force "${_obj}/${NAME}"
+        COMMAND ${CMAKE_COMMAND} -E copy "${_obj}/${NAME}" "${_bin}"
+        DEPENDS "${CMAKE_SOURCE_DIR}/${DIR}/Makefile" ${_srcs} eden-libraries
+        COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] staging /usr/libexec/${NAME}"
+    )
+    add_custom_target(eden-${NAME} DEPENDS "${_bin}")
+endfunction()
+
+function(eden_add_bsd_service NAME SUBDIR OUTNAME)
+    set(_bin "${EDEN_SYSROOT}/usr/libexec/${OUTNAME}")
+    set(_obj "${CMAKE_BINARY_DIR}/bmake-obj${_eden_src_real}/${SUBDIR}/${OUTNAME}")
+    file(GLOB_RECURSE _srcs CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/${SUBDIR}/*")
+    # ARGN: files the Makefile compiles or includes from outside SUBDIR (so a
+    # touch there rebuilds this service), plus any framework target it links.
+    add_custom_command(
+        OUTPUT "${_bin}"
+        COMMAND ${CMAKE_COMMAND} -E env
+            "MAKESYSPATH=${CMAKE_SOURCE_DIR}/BSD/share/mk"
+            "CC=${EDEN_WRAP_DIR}/cc"
+            "CXX=${EDEN_WRAP_DIR}/cxx"
+            "TARGET_CLANG=${EDEN_WRAP_DIR}/cc"
+            ${EDEN_BMAKE} -C "${CMAKE_SOURCE_DIR}"
+            "TARGET_ARCH=${EDEN_TARGET_ARCH}"
+            "ROOT_BINARY_DIR=${EDEN_BUILD_DIR}"
+            "SYSROOT_DIR=${EDEN_SYSROOT}"
+            "EDEN_SDKROOT=${_eden_target_sdkroot}"
+            "MAKEOBJDIRPREFIX=${CMAKE_BINARY_DIR}/bmake-obj"
+            "HOST_CC=${EDEN_HOST_CC}" "HOST_CXX=${EDEN_HOST_CXX}"
+            "MACOS_VERSION_MIN=${EDEN_MACOS_VERSION_MIN}"
+            "LD=${CMAKE_LINKER}" "MAN="
+            "TOP_SUBDIR=${SUBDIR}"
+            all
+        COMMAND codesign -s - --pagesize 4096 --force "${_obj}"
+        COMMAND ${CMAKE_COMMAND} -E copy "${_obj}" "${_bin}"
+        DEPENDS "${CMAKE_SOURCE_DIR}/${SUBDIR}/Makefile" ${_srcs} ${ARGN} eden-libraries
+        COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] staging /usr/libexec/${OUTNAME}"
+    )
+    add_custom_target(eden-${NAME} DEPENDS "${_bin}")
+endfunction()
+
+eden_add_gmake_service(distnoted CoreServices/distnoted)
+eden_add_gmake_service(lsd CoreServices/lsd)
+eden_add_gmake_service(pboard CoreServices/pboard)
+eden_add_gmake_service(cfprefsd CoreServices/cfprefsd)
+eden_add_bsd_service(airportd CoreServices/airportd airportd
+    "${CMAKE_SOURCE_DIR}/Kernel/Extensions/IO80211Family/IOKit/80211/ieee80211_net80211.h")
+eden_add_bsd_service(diskarbitrationd CoreServices/diskarbitrationd diskarbitrationd
+    CoreFoundation DiskArbitration)
+eden_add_bsd_service(auth BSD/libexec/eden-auth eden-auth)
+eden_add_bsd_service(wallpaper BSD/libexec/eden-wallpaper eden-wallpaper
+    "${CMAKE_SOURCE_DIR}/CoreServices/cfprefsd/bplist.c"
+    "${CMAKE_SOURCE_DIR}/CoreServices/cfprefsd/bplist.h"
+    CoreFoundation CoreGraphics ImageIO)
+
+# securityd stages itself with `install`; it has no hand-written source list
+# anywhere else either.
+set(_sec_bin "${EDEN_SYSROOT}/usr/libexec/securityd")
+file(GLOB_RECURSE _sec_srcs CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/Services/securityd/*")
+add_custom_command(
+    OUTPUT "${_sec_bin}"
+    COMMAND ${EDEN_GMAKE} -C "${CMAKE_SOURCE_DIR}/Services/securityd"
+        "ARCH=${_eden_app_arch}"
+        "SDKROOT=${_eden_target_sdkroot}"
+        "SYSROOT_DIR=${EDEN_SYSROOT}"
+        "OBJ_DIR=${_svc_obj}/securityd"
+        "CC=${EDEN_TOOLCHAIN_BIN}/clang --ld-path=${CMAKE_LINKER}"
+        install
+    COMMAND codesign -s - --pagesize 4096 --force "${_sec_bin}"
+    DEPENDS "${CMAKE_SOURCE_DIR}/Services/securityd/Makefile" ${_sec_srcs}
+        "${CMAKE_SOURCE_DIR}/contrib/sqlite3/sqlite3.c"
+        "${CMAKE_SOURCE_DIR}/contrib/sqlite3/sqlite3.h"
+        eden-libraries CoreFoundation
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] staging /usr/libexec/securityd"
+)
+add_custom_target(eden-securityd DEPENDS "${_sec_bin}")
+
+# configd is declared in SysApps/configd/Makefile and built by eden-configd.
+add_custom_target(eden-desktop-services DEPENDS
+    eden-configd
+    eden-distnoted eden-lsd eden-pboard eden-cfprefsd eden-securityd
+    eden-airportd eden-diskarbitrationd eden-auth eden-wallpaper
+)
