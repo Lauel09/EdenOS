@@ -159,6 +159,17 @@ public protocol _EdenEnvironmentProperty {
     static func _edenInjectEnvironment(environment: EnvironmentValues, into storage: UnsafeMutableRawPointer)
 }
 
+/// Internal SPI used by environment properties that observe their object and
+/// keep one subscription per view for as long as that view is in the tree.
+public protocol _EdenEnvironmentObjectProperty {
+    static func _edenInjectEnvironmentObject(
+        environment: EnvironmentValues,
+        host: AnyViewGraphHost,
+        key: String,
+        into storage: UnsafeMutableRawPointer
+    )
+}
+
 @_silgen_name("swift_reflectionMirror_recursiveCount")
 private func _edenReflectionChildCount(_ type: Any.Type) -> Int
 
@@ -166,20 +177,36 @@ private func _edenReflectionChildCount(_ type: Any.Type) -> Int
 private func _edenReflectionChildOffset(_ type: Any.Type, index: Int) -> Int
 
 @inline(never)
-private func _edenInjectEnvironmentProperties<V>(of view: inout V, environment: EnvironmentValues) {
+private func _edenInjectEnvironmentProperties<V>(
+    of view: inout V,
+    environment: EnvironmentValues,
+    host: AnyViewGraphHost?,
+    path: [String]
+) {
     let mirror = Mirror(reflecting: view)
     guard mirror.displayStyle == .struct else { return }
     let children = Array(mirror.children)
     guard !children.isEmpty else { return }
     let count = _edenReflectionChildCount(V.self)
     guard count == children.count else { return }
+    let pathKey = path.joined(separator: "/")
     withUnsafeMutableBytes(of: &view) { rawBuffer in
         guard let base = rawBuffer.baseAddress else { return }
         for (index, child) in children.enumerated() {
             let childType = type(of: child.value)
-            guard let updatable = childType as? _EdenEnvironmentProperty.Type else { continue }
             let offset = _edenReflectionChildOffset(V.self, index: index)
-            updatable._edenInjectEnvironment(environment: environment, into: base + offset)
+            if let updatable = childType as? _EdenEnvironmentProperty.Type {
+                updatable._edenInjectEnvironment(environment: environment, into: base + offset)
+            }
+            if let host, let subscribing = childType as? _EdenEnvironmentObjectProperty.Type {
+                let key = "\(pathKey)#environmentObject#\(index)#\(childType)"
+                subscribing._edenInjectEnvironmentObject(
+                    environment: environment,
+                    host: host,
+                    key: key,
+                    into: base + offset
+                )
+            }
         }
     }
 }
@@ -244,8 +271,14 @@ public func resolveViewToLayoutNode<V: View>(_ view: V, environment: Environment
     }
 
     var mutableView = view
-    _edenInjectEnvironmentProperties(of: &mutableView, environment: environment)
-    if let host = ActiveEvaluationContext.currentHost {
+    let host = ActiveEvaluationContext.currentHost
+    _edenInjectEnvironmentProperties(
+        of: &mutableView,
+        environment: environment,
+        host: host,
+        path: ActiveEvaluationContext.currentPath
+    )
+    if let host {
         _edenInjectStateProperties(of: &mutableView, host: host, path: ActiveEvaluationContext.currentPath)
     }
     return resolveViewToLayoutNode(mutableView.body, environment: environment)

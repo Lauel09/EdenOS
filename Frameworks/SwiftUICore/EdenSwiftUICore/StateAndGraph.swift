@@ -28,9 +28,15 @@ public final class ActiveEvaluationContext {
 public protocol AnyViewGraphHost: AnyObject {
     func resolveStateBox<Value>(key: String, initialValue: () -> Value) -> StateBox<Value>
     func registerObservableObject(_ object: AnyObject, subscribe: (@escaping () -> Void) -> AnyCancellable)
+    func registerEnvironmentObject(key: String, object: AnyObject?, subscribe: (@escaping () -> Void) -> AnyCancellable)
     func registerAppearanceAction(key: String, appear: (() -> Void)?, disappear: (() -> Void)?)
     func markStateDirty()
     func markObservationDirty()
+}
+
+private struct EnvironmentObjectSubscription {
+    let object: AnyObject
+    let cancellable: AnyCancellable
 }
 
 /// SPI used by SwiftUI modifiers that carry appearance lifecycle closures.
@@ -492,6 +498,8 @@ public final class ViewGraphHost<Content: View>: AnyViewGraphHost {
 
     private var stateBoxes: [String: AnyObject] = [:]
     private var combineSubscriptions: [ObjectIdentifier: AnyCancellable] = [:]
+    private var environmentObjectSubscriptions: [String: EnvironmentObjectSubscription] = [:]
+    private var environmentObjectActiveKeys: Set<String> = []
     private var cachedLayoutToken: UInt64 = .max
     private var cachedDisplayList: DisplayList = DisplayList()
     private var cachedSize: CGSize = .zero
@@ -538,6 +546,8 @@ public final class ViewGraphHost<Content: View>: AnyViewGraphHost {
     deinit {
         combineSubscriptions.values.forEach { $0.cancel() }
         combineSubscriptions.removeAll()
+        environmentObjectSubscriptions.values.forEach { $0.cancellable.cancel() }
+        environmentObjectSubscriptions.removeAll()
         subgraph.invalidate()
         graph.invalidate()
         lock.destroy()
@@ -558,6 +568,35 @@ public final class ViewGraphHost<Content: View>: AnyViewGraphHost {
         combineSubscriptions[id] = subscribe { [weak self] in
             self?.markObservationDirty()
         }
+    }
+
+    public func registerEnvironmentObject(
+        key: String,
+        object: AnyObject?,
+        subscribe: (@escaping () -> Void) -> AnyCancellable
+    ) {
+        lock.lock()
+        defer { lock.unlock() }
+        environmentObjectActiveKeys.insert(key)
+        guard let object else {
+            if let existing = environmentObjectSubscriptions.removeValue(forKey: key) {
+                existing.cancellable.cancel()
+            }
+            return
+        }
+        if let existing = environmentObjectSubscriptions[key], existing.object === object {
+            return
+        }
+        if let existing = environmentObjectSubscriptions.removeValue(forKey: key) {
+            existing.cancellable.cancel()
+        }
+        let cancellable = subscribe { [weak self] in
+            self?.markObservationDirty()
+        }
+        environmentObjectSubscriptions[key] = EnvironmentObjectSubscription(
+            object: object,
+            cancellable: cancellable
+        )
     }
 
     public func registerAppearanceAction(key: String, appear: (() -> Void)?, disappear: (() -> Void)?) {
@@ -632,7 +671,13 @@ public final class ViewGraphHost<Content: View>: AnyViewGraphHost {
         cachedLayoutNode = nil
         _ = _threadTransactionID(true)
         lock.unlock()
-        onGraphDirty?()
+        if Thread.isMainThread {
+            DispatchQueue.main.async { [weak self] in
+                self?.onGraphDirty?()
+            }
+        } else {
+            onGraphDirty?()
+        }
     }
 
     public func setEnvironment(_ newEnvironment: EnvironmentValues) {
@@ -721,6 +766,7 @@ public final class ViewGraphHost<Content: View>: AnyViewGraphHost {
         ActiveEvaluationContext.appearanceSlotIndex = 0
         pendingAppearanceActions.removeAll(keepingCapacity: true)
         pendingAppearanceOrder.removeAll(keepingCapacity: true)
+        environmentObjectActiveKeys.removeAll(keepingCapacity: true)
 
         defer {
             ActiveEvaluationContext.currentHost = prevHost
@@ -732,16 +778,27 @@ public final class ViewGraphHost<Content: View>: AnyViewGraphHost {
 
         // Register at most one active Observation.withObservationTracking per
         // change cycle to prevent stacked duplicate observers across size/render passes.
+        let result: LayoutNode
         if !hasActiveObservationTracking {
             hasActiveObservationTracking = true
-            var result: LayoutNode = .empty
+            var built: LayoutNode = .empty
             withObservationTracking {
-                result = resolveViewToLayoutNode(rootView, environment: environment)
+                built = resolveViewToLayoutNode(rootView, environment: environment)
             } onChange: { [weak self] in
                 self?.markObservationDirty()
             }
-            return result
+            result = built
+        } else {
+            result = resolveViewToLayoutNode(rootView, environment: environment)
         }
-        return resolveViewToLayoutNode(rootView, environment: environment)
+        pruneInactiveViewObservationsLocked()
+        return result
+    }
+
+    private func pruneInactiveViewObservationsLocked() {
+        for key in environmentObjectSubscriptions.keys.filter({ !environmentObjectActiveKeys.contains($0) }) {
+            environmentObjectSubscriptions.removeValue(forKey: key)?.cancellable.cancel()
+        }
+        environmentObjectActiveKeys.removeAll(keepingCapacity: true)
     }
 }
