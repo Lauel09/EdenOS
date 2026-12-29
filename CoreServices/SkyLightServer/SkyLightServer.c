@@ -30,6 +30,7 @@ extern int proc_name(int pid, void *buffer, uint32_t buffersize);
 #include <servers/bootstrap.h>
 #include <notify.h>
 #include <CoreFoundation/CoreFoundation.h>
+#include <IOKit/IOKitLib.h>
 #include <IOKit/hid/IOHIDEventTypes.h>
 #include <IOKit/hid/IOHIDEventFieldDefs.h>
 #include <IOKit/hidsystem/IOHIDEventSystemClient.h>
@@ -270,6 +271,53 @@ static int32_t g_cursor_x = (int32_t)(CA_DEFAULT_DISP_WIDTH / 2);
 static int32_t g_cursor_y = (int32_t)(CA_DEFAULT_DISP_HEIGHT / 2);
 static int g_cursor_initialized = 0;
 static uint32_t g_cursor_btn = 0;
+
+/* Published hardware input snapshot for lock-free poll queries.  HID updates
+ * publish through a seqlock while holding g_wlock; query threads read without
+ * taking a lock on the HID input path.  Buttons use HID/CGMouseButton bits;
+ * keys are a 128-bit bitset indexed by macOS virtual keycode (kVK). */
+static uint32_t g_input_seq = 0;
+static uint32_t g_input_buttons = 0;
+static uint64_t g_input_flags = 0;
+static uint64_t g_input_keys[2];
+/* Published shield/login gate: while restricted only the shield owner pid
+ * sees the real snapshot; everyone else reads zeros.  The real state stays
+ * in g_sender_btns so a key held across unlock is still reported. */
+static uint32_t g_input_restricted = 1;
+static int32_t g_input_owner_pid = 0;
+
+static void sls_input_read_published(uint32_t *buttons, uint64_t *flags, uint64_t keys[2],
+                                     uint32_t *restricted, int32_t *owner_pid) {
+    for (;;) {
+        uint32_t s1 = __atomic_load_n(&g_input_seq, __ATOMIC_ACQUIRE);
+        if ((s1 & 1u) != 0u)
+            continue;
+        uint32_t b = __atomic_load_n(&g_input_buttons, __ATOMIC_RELAXED);
+        uint64_t f = __atomic_load_n(&g_input_flags, __ATOMIC_RELAXED);
+        uint64_t k0 = __atomic_load_n(&g_input_keys[0], __ATOMIC_RELAXED);
+        uint64_t k1 = __atomic_load_n(&g_input_keys[1], __ATOMIC_RELAXED);
+        uint32_t r = __atomic_load_n(&g_input_restricted, __ATOMIC_RELAXED);
+        int32_t o = __atomic_load_n(&g_input_owner_pid, __ATOMIC_RELAXED);
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        uint32_t s2 = __atomic_load_n(&g_input_seq, __ATOMIC_RELAXED);
+        if (s1 == s2) {
+            if (buttons != NULL)
+                *buttons = b;
+            if (flags != NULL)
+                *flags = f;
+            if (keys != NULL) {
+                keys[0] = k0;
+                keys[1] = k1;
+            }
+            if (restricted != NULL)
+                *restricted = r;
+            if (owner_pid != NULL)
+                *owner_pid = o;
+            return;
+        }
+    }
+}
+
 static sls_ptr_transition_queue_t g_ptr_transitions;
 static int g_cursor_visible = 1;
 static uint8_t g_cursor_bitmap[CA_CURSOR_MAX * CA_CURSOR_MAX * 4];
@@ -331,6 +379,8 @@ static const ca_focus_notify_ops_t k_sls_focus_notify_ops = {
 };
 
 static struct swin *wm_active_shield_locked(void);
+static void sls_input_publish_locked(void);
+static void sls_input_restriction_locked(uint32_t *restricted, int32_t *owner_pid);
 static void sls_menubar_state_notify_publish(void);
 
 static void sls_focus_notify_publish(void) {
@@ -389,6 +439,12 @@ static void sls_shield_cancel_token(void *ctx, int tok) {
 
 static int sls_shield_notify_needed_locked(void) {
     uint32_t locked = (wm_active_shield_locked() != NULL) ? 1u : 0u;
+    uint32_t restricted = 0;
+    int32_t owner_pid = 0;
+    sls_input_restriction_locked(&restricted, &owner_pid);
+    if (__atomic_load_n(&g_input_restricted, __ATOMIC_RELAXED) != restricted ||
+        __atomic_load_n(&g_input_owner_pid, __ATOMIC_RELAXED) != owner_pid)
+        sls_input_publish_locked();
     return ca_focus_notify_should_publish(&g_shield_notify_state, locked);
 }
 
@@ -4553,6 +4609,25 @@ static void handle_win_get_state(mach_port_t reply_port, mach_msg_header_t *h) {
     (void)ca_send_mach_reply(&rep.header, sizeof(rep), "W6SKY");
 }
 
+static void sls_input_fill_rep(ca_msg_desktop_ctrl_rep_t *rep, pid_t sender_pid) {
+    uint32_t buttons = 0;
+    uint64_t flags = 0;
+    uint64_t keys[2] = {0, 0};
+    uint32_t restricted = 0;
+    int32_t owner_pid = 0;
+    sls_input_read_published(&buttons, &flags, keys, &restricted, &owner_pid);
+    if (restricted && (sender_pid <= 0 || owner_pid <= 0 || sender_pid != owner_pid)) {
+        buttons = 0;
+        flags = 0;
+        keys[0] = 0;
+        keys[1] = 0;
+    }
+    rep->input_buttons = buttons;
+    rep->input_flags = flags;
+    rep->input_keys[0] = keys[0];
+    rep->input_keys[1] = keys[1];
+}
+
 static void handle_desktop_control(mach_port_t reply_port, mach_msg_header_t *h) {
     ca_msg_desktop_ctrl_req_t *req = (ca_msg_desktop_ctrl_req_t *)h;
     ca_msg_desktop_ctrl_rep_t rep;
@@ -4561,6 +4636,15 @@ static void handle_desktop_control(mach_port_t reply_port, mach_msg_header_t *h)
     rep.header.msgh_size = sizeof(rep);
     rep.header.msgh_remote_port = reply_port;
     rep.header.msgh_id = CA_MSG_DESKTOP_CONTROL + 100;
+
+    if (req->action == CA_DESKTOP_ACT_INPUT_STATE) {
+        /* Poll fast path: read only the seqlock-published snapshot so a
+         * client polling in a loop never contends with the HID input path. */
+        rep.status = 0;
+        sls_input_fill_rep(&rep, extract_sender_pid(h));
+        (void)ca_send_mach_reply(&rep.header, sizeof(rep), "W6SKY");
+        return;
+    }
 
     uint32_t init_dw = 0, init_dh = 0;
     if (req->action == CA_DESKTOP_ACT_LOGIN_SCREEN || req->action == CA_DESKTOP_ACT_SESSION_READY)
@@ -4577,6 +4661,7 @@ static void handle_desktop_control(mach_port_t reply_port, mach_msg_header_t *h)
     if (req->action == CA_DESKTOP_ACT_LOGIN_SCREEN) {
         g_login_mode = 1;
         g_session_ready = 0;
+        sls_input_publish_locked();
         ca_damage_mark_full();
         sync_present = 1;
         SKY_LOG_INFO("login screen active cursor=%d,%d", g_cursor_x, g_cursor_y);
@@ -4585,6 +4670,7 @@ static void handle_desktop_control(mach_port_t reply_port, mach_msg_header_t *h)
         int label_changed = 0;
         g_login_mode = 0;
         g_session_ready = 1;
+        sls_input_publish_locked();
         if (req->label[0] != '\0') {
             char nl[CA_TITLE_MAX];
             memcpy(nl, req->label, CA_TITLE_MAX);
@@ -5932,30 +6018,306 @@ static int sender_in_list(const uint64_t *list, int count, uint64_t sid) {
 static struct {
     uint64_t sid;
     uint32_t btn;
+    uint64_t keys[2];
     int used;
 } g_sender_btns[16];
 
-static uint32_t update_combined_buttons_locked(uint64_t sid, uint32_t btn) {
-    int slot = -1;
+/* USB HID keyboard usage (page 0x07) -> macOS virtual keycode (kVK/ADB).
+ * Same layout values AppKit's HID bridge uses for NSEvent keyCode. */
+static int sls_hid_usage_to_kvk(uint32_t usage) {
+    if (usage >= 0x04u && usage <= 0x1Du) {
+        static const uint8_t letter_kc[26] = {0x00, 0x0B, 0x08, 0x02, 0x0E, 0x03, 0x05, 0x04, 0x22,
+                                              0x26, 0x28, 0x25, 0x2E, 0x2D, 0x1F, 0x23, 0x0C, 0x0F,
+                                              0x01, 0x11, 0x20, 0x09, 0x0D, 0x07, 0x10, 0x06};
+        return letter_kc[usage - 0x04u];
+    }
+    if (usage >= 0x1Eu && usage <= 0x27u) {
+        static const uint8_t num_kc[10] = {0x12, 0x13, 0x14, 0x15, 0x17,
+                                           0x16, 0x1A, 0x1C, 0x19, 0x1D};
+        return num_kc[usage - 0x1Eu];
+    }
+    if (usage >= 0x3Au && usage <= 0x45u) {
+        static const uint8_t fn_kc[12] = {0x7A, 0x78, 0x63, 0x76, 0x60, 0x61,
+                                          0x62, 0x64, 0x65, 0x6D, 0x67, 0x6F};
+        return fn_kc[usage - 0x3Au];
+    }
+    switch (usage) {
+    case 0x28:
+        return 0x24; /* Return */
+    case 0x29:
+        return 0x35; /* Escape */
+    case 0x2A:
+        return 0x33; /* Delete/Backspace */
+    case 0x2B:
+        return 0x30; /* Tab */
+    case 0x2C:
+        return 0x31; /* Space */
+    case 0x2D:
+        return 0x1B; /* - _ */
+    case 0x2E:
+        return 0x18; /* = + */
+    case 0x2F:
+        return 0x21; /* [ { */
+    case 0x30:
+        return 0x1E; /* ] } */
+    case 0x31:
+        return 0x2A; /* \ | */
+    case 0x32:
+        return 0x2A; /* Non-US # ~ */
+    case 0x33:
+        return 0x29; /* ; : */
+    case 0x34:
+        return 0x27; /* ' " */
+    case 0x35:
+        return 0x32; /* ` ~ */
+    case 0x36:
+        return 0x2B; /* , < */
+    case 0x37:
+        return 0x2F; /* . > */
+    case 0x38:
+        return 0x2C; /* / ? */
+    case 0x39:
+        return 0x39; /* Caps Lock */
+    case 0x46:
+        return 0x69; /* Print Screen */
+    case 0x47:
+        return 0x6B; /* Scroll Lock */
+    case 0x48:
+        return 0x71; /* Pause */
+    case 0x49:
+        return 0x72; /* Insert/Help */
+    case 0x4A:
+        return 0x73; /* Home */
+    case 0x4B:
+        return 0x74; /* Page Up */
+    case 0x4C:
+        return 0x75; /* Forward Delete */
+    case 0x4D:
+        return 0x77; /* End */
+    case 0x4E:
+        return 0x79; /* Page Down */
+    case 0x4F:
+        return 0x7C; /* Right Arrow */
+    case 0x50:
+        return 0x7B; /* Left Arrow */
+    case 0x51:
+        return 0x7D; /* Down Arrow */
+    case 0x52:
+        return 0x7E; /* Up Arrow */
+    case 0x53:
+        return 0x47; /* Keypad Clear/Num Lock */
+    case 0x54:
+        return 0x4B; /* Keypad / */
+    case 0x55:
+        return 0x43; /* Keypad * */
+    case 0x56:
+        return 0x4E; /* Keypad - */
+    case 0x57:
+        return 0x45; /* Keypad + */
+    case 0x58:
+        return 0x4C; /* Keypad Enter */
+    case 0x59:
+        return 0x53; /* Keypad 1 */
+    case 0x5A:
+        return 0x54; /* Keypad 2 */
+    case 0x5B:
+        return 0x55; /* Keypad 3 */
+    case 0x5C:
+        return 0x56; /* Keypad 4 */
+    case 0x5D:
+        return 0x57; /* Keypad 5 */
+    case 0x5E:
+        return 0x58; /* Keypad 6 */
+    case 0x5F:
+        return 0x59; /* Keypad 7 */
+    case 0x60:
+        return 0x5B; /* Keypad 8 */
+    case 0x61:
+        return 0x5C; /* Keypad 9 */
+    case 0x62:
+        return 0x52; /* Keypad 0 */
+    case 0x63:
+        return 0x41; /* Keypad . */
+    case 0x64:
+        return 0x0A; /* ISO Section */
+    case 0x65:
+        return 0x6E; /* Application/Menu */
+    case 0x66:
+        return 0x7F; /* Power */
+    case 0x67:
+        return 0x51; /* Keypad = */
+    case 0x68:
+        return 0x69; /* F13 */
+    case 0x69:
+        return 0x6B; /* F14 */
+    case 0x6A:
+        return 0x71; /* F15 */
+    case 0x6B:
+        return 0x6A; /* F16 */
+    case 0x6C:
+        return 0x40; /* F17 */
+    case 0x6D:
+        return 0x4F; /* F18 */
+    case 0x6E:
+        return 0x50; /* F19 */
+    case 0x6F:
+        return 0x5A; /* F20 */
+    case 0x75:
+        return 0x72; /* Help */
+    case 0x7F:
+        return 0x4A; /* Mute */
+    case 0x80:
+        return 0x48; /* Volume Up */
+    case 0x81:
+        return 0x49; /* Volume Down */
+    case 0xE0:
+        return 0x3B; /* Left Control */
+    case 0xE1:
+        return 0x38; /* Left Shift */
+    case 0xE2:
+        return 0x3A; /* Left Option */
+    case 0xE3:
+        return 0x37; /* Left Command */
+    case 0xE4:
+        return 0x3E; /* Right Control */
+    case 0xE5:
+        return 0x3C; /* Right Shift */
+    case 0xE6:
+        return 0x3D; /* Right Option */
+    case 0xE7:
+        return 0x36; /* Right Command */
+    default:
+        return -1;
+    }
+}
+
+static int sls_keys_has(const uint64_t keys[2], unsigned kvk) {
+    if (kvk >= 128u)
+        return 0;
+    return (int)((keys[kvk >> 6] >> (kvk & 63u)) & 1u);
+}
+
+/* Whether the snapshot is hidden from callers other than the shield window
+ * owner.  A shield is a window at or above CA_SHIELDING_WINDOW_LEVEL (the lock
+ * screen); login before session ready has no shield, so nobody sees input. */
+static void sls_input_restriction_locked(uint32_t *restricted, int32_t *owner_pid) {
+    struct swin *shield = wm_active_shield_locked();
+    uint32_t res = 0;
+    int32_t owner = 0;
+    if (shield != NULL) {
+        res = 1;
+        if (shield->conn != NULL && shield->conn->pid > 0)
+            owner = (int32_t)shield->conn->pid;
+    } else if (!g_session_ready || g_login_mode) {
+        res = 1;
+    }
+    if (restricted != NULL)
+        *restricted = res;
+    if (owner_pid != NULL)
+        *owner_pid = owner;
+}
+
+/* Writer side runs only while g_wlock is held (HID event callback, shield
+ * changes and disconnect notification); readers spin only during the few
+ * stores below. */
+static void sls_input_publish_locked(void) {
+    uint32_t buttons = 0;
+    uint64_t keys[2] = {0, 0};
     for (int i = 0; i < 16; i++) {
-        if (g_sender_btns[i].used && g_sender_btns[i].sid == sid) {
-            slot = i;
-            break;
-        }
-        if (!g_sender_btns[i].used && slot < 0)
-            slot = i;
+        if (!g_sender_btns[i].used)
+            continue;
+        buttons |= g_sender_btns[i].btn;
+        keys[0] |= g_sender_btns[i].keys[0];
+        keys[1] |= g_sender_btns[i].keys[1];
     }
-    if (slot >= 0) {
-        g_sender_btns[slot].used = 1;
-        g_sender_btns[slot].sid = sid;
+    uint64_t flags = 0;
+    if (sls_keys_has(keys, 0x38u) || sls_keys_has(keys, 0x3Cu))
+        flags |= 0x00020000ULL; /* kCGEventFlagMaskShift */
+    if (sls_keys_has(keys, 0x3Bu) || sls_keys_has(keys, 0x3Eu))
+        flags |= 0x00040000ULL; /* kCGEventFlagMaskControl */
+    if (sls_keys_has(keys, 0x3Au) || sls_keys_has(keys, 0x3Du))
+        flags |= 0x00080000ULL; /* kCGEventFlagMaskAlternate */
+    if (sls_keys_has(keys, 0x37u) || sls_keys_has(keys, 0x36u))
+        flags |= 0x00100000ULL; /* kCGEventFlagMaskCommand */
+    uint32_t restricted = 0;
+    int32_t owner_pid = 0;
+    sls_input_restriction_locked(&restricted, &owner_pid);
+    uint32_t seq = __atomic_load_n(&g_input_seq, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_input_seq, seq + 1u, __ATOMIC_RELAXED);
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    __atomic_store_n(&g_input_buttons, buttons, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_input_flags, flags, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_input_keys[0], keys[0], __ATOMIC_RELAXED);
+    __atomic_store_n(&g_input_keys[1], keys[1], __ATOMIC_RELAXED);
+    __atomic_store_n(&g_input_restricted, restricted, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_input_owner_pid, owner_pid, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_input_seq, seq + 2u, __ATOMIC_RELEASE);
+}
+
+static int sender_slot_locked(uint64_t sid) {
+    int free_slot = -1;
+    for (int i = 0; i < 16; i++) {
+        if (g_sender_btns[i].used && g_sender_btns[i].sid == sid)
+            return i;
+        if (!g_sender_btns[i].used && free_slot < 0)
+            free_slot = i;
+    }
+    if (free_slot >= 0) {
+        memset(&g_sender_btns[free_slot], 0, sizeof(g_sender_btns[free_slot]));
+        g_sender_btns[free_slot].used = 1;
+        g_sender_btns[free_slot].sid = sid;
+    }
+    return free_slot;
+}
+
+static uint32_t update_combined_buttons_locked(uint64_t sid, uint32_t btn) {
+    int slot = sender_slot_locked(sid);
+    if (slot >= 0)
         g_sender_btns[slot].btn = btn;
-    }
     uint32_t combined = 0;
     for (int i = 0; i < 16; i++) {
         if (g_sender_btns[i].used)
             combined |= g_sender_btns[i].btn;
     }
+    sls_input_publish_locked();
     return combined;
+}
+
+static void update_key_state_locked(uint64_t sid, uint32_t usage, int down) {
+    int kvk = sls_hid_usage_to_kvk(usage);
+    if (kvk < 0)
+        return;
+    int slot = sender_slot_locked(sid);
+    if (slot < 0)
+        return;
+    uint64_t bit = 1ULL << ((unsigned)kvk & 63u);
+    if (down)
+        g_sender_btns[slot].keys[(unsigned)kvk >> 6] |= bit;
+    else
+        g_sender_btns[slot].keys[(unsigned)kvk >> 6] &= ~bit;
+    sls_input_publish_locked();
+}
+
+static void sls_input_remove_sender(uint64_t sid) {
+    int changed = 0;
+    pthread_mutex_lock(&g_wlock);
+    for (int i = 0; i < 16; i++) {
+        if (g_sender_btns[i].used && g_sender_btns[i].sid == sid) {
+            memset(&g_sender_btns[i], 0, sizeof(g_sender_btns[i]));
+            changed = 1;
+            break;
+        }
+    }
+    if (changed) {
+        uint32_t combined = 0;
+        for (int i = 0; i < 16; i++) {
+            if (g_sender_btns[i].used)
+                combined |= g_sender_btns[i].btn;
+        }
+        g_cursor_btn = combined;
+        sls_input_publish_locked();
+    }
+    pthread_mutex_unlock(&g_wlock);
 }
 
 static void refresh_hid_senders(IOHIDEventSystemClientRef client) {
@@ -6943,6 +7305,8 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
         static int64_t g_beacon_last_spawn_ns = 0;
         CFIndex usage = IOHIDEventGetIntegerValue(ev, kIOHIDEventFieldKeyboardUsage);
         CFIndex down = IOHIDEventGetIntegerValue(ev, kIOHIDEventFieldKeyboardDown);
+        CFIndex usage_page = IOHIDEventGetIntegerValue(ev, kIOHIDEventFieldKeyboardUsagePage);
+        uint64_t sid = IOHIDEventGetSenderID(ev);
         struct sconn *focus_conn = NULL;
         struct sconn *wake_conn = NULL;
         uint32_t fwid = 0;
@@ -6953,6 +7317,8 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
         int beacon_action = 0; /* 1=toggle notify, 2=launch posix_spawn */
         pid_t beacon_pid = 0;
         pthread_mutex_lock(&g_wlock);
+        if ((usage_page == 0x07 || usage_page == 0) && usage >= 0 && usage <= 0xFFFF)
+            update_key_state_locked(sid, (uint32_t)usage, down != 0);
         struct swin *active_shield = wm_active_shield_locked();
         int cmd_before = g_switcher.cmd_left || g_switcher.cmd_right;
         int track_winlist = (cmd_before || g_switcher.active);
@@ -7253,6 +7619,37 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
     deliver_event_target(NULL);
 }
 
+static IONotificationPortRef g_hid_notify_port = NULL;
+static io_iterator_t g_hid_term_iter = IO_OBJECT_NULL;
+
+static void hid_service_terminated_cb(void *refcon, io_iterator_t iterator) {
+    (void)refcon;
+    io_service_t service;
+    while ((service = IOIteratorNext(iterator)) != IO_OBJECT_NULL) {
+        uint64_t reg = 0;
+        if (IORegistryEntryGetRegistryEntryID(service, &reg) == KERN_SUCCESS && reg != 0)
+            sls_input_remove_sender(reg);
+        IOObjectRelease(service);
+    }
+}
+
+static void hid_setup_termination_notify(void) {
+    g_hid_notify_port = IONotificationPortCreate(kIOMasterPortDefault);
+    if (g_hid_notify_port == NULL)
+        return;
+    CFRunLoopSourceRef src = IONotificationPortGetRunLoopSource(g_hid_notify_port);
+    if (src != NULL)
+        CFRunLoopAddSource(CFRunLoopGetCurrent(), src, kCFRunLoopDefaultMode);
+    CFMutableDictionaryRef match = IOServiceMatching("IOHIDEventService");
+    if (match == NULL)
+        return;
+    if (IOServiceAddMatchingNotification(g_hid_notify_port, kIOTerminatedNotification, match,
+                                         hid_service_terminated_cb, NULL,
+                                         &g_hid_term_iter) == KERN_SUCCESS) {
+        hid_service_terminated_cb(NULL, g_hid_term_iter);
+    }
+}
+
 static void *hid_thread_main(void *arg) {
     (void)arg;
     IOHIDEventSystemClientRef client = NULL;
@@ -7271,6 +7668,7 @@ static void *hid_thread_main(void *arg) {
     refresh_hid_senders(client);
     IOHIDEventSystemClientRegisterEventCallback(client, hid_event_cb, NULL, NULL);
     IOHIDEventSystemClientScheduleWithRunLoop(client, CFRunLoopGetCurrent(), kCFRunLoopDefaultMode);
+    hid_setup_termination_notify();
     fprintf(stderr, "W7SKY input client ready tablets=%d mice=%d\n", g_tablet_sender_count,
             g_mouse_sender_count);
     fflush(stderr);
