@@ -416,7 +416,9 @@ fn errno_text(path: string, e: fs.Error) -> string {
             return "[Errno 13] Permission denied: {py_repr(path)}"
         case .Exists(_):
             return "[Errno 17] File exists: {py_repr(path)}"
-        case .Io(_):
+        case .Busy(_):
+            return "[Errno 16] Resource busy: {py_repr(path)}"
+        case .Io(_, _):
             if is_dir(path.clone()) {
                 return "[Errno 21] Is a directory: {py_repr(path)}"
             }
