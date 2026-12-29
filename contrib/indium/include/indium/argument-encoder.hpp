@@ -4,6 +4,7 @@
 #include <indium/types.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <vector>
 
@@ -12,6 +13,16 @@ namespace Indium {
 	class Device;
 	class SamplerState;
 	class Texture;
+
+	/**
+	 * The MTLResourceID of a texture or sampler: a number that is unique among the live ones of both, which an app
+	 * may write to an argument buffer's memory in place of using an ArgumentEncoder. 0 for a null resource. The
+	 * first call puts the resource into its device's resource heap, and the low 32 bits of the ID are its element
+	 * there, which a function compiled from AIR reads the resource through (see Iridium::resourceHeapSet). The ID of
+	 * a resource that is gone may be given to a new one, once many others have been released since.
+	 */
+	uint64_t textureResourceID(const std::shared_ptr<Texture>& texture);
+	uint64_t samplerResourceID(const std::shared_ptr<SamplerState>& sampler);
 
 	/**
 	 * Writes the resources of an argument buffer, the way MTLArgumentEncoder does: a `constant S&` or `device S&`
@@ -29,9 +40,12 @@ namespace Indium {
 	 *
 	 * The recorded resources are read when a draw or dispatch is encoded, not when the command buffer runs, which is
 	 * when Metal reads the memory of the argument buffer. An encode made after a dispatch call and before the
-	 * command buffer is committed is therefore not seen by that dispatch (it is by the next one). The memory is
-	 * never read: an argument buffer whose bytes were copied (memcpy, a blit) or written by the app (resource IDs)
-	 * has no recorded resources at its buffer and offset, and its members are not bound.
+	 * command buffer is committed is therefore not seen by that dispatch (it is by the next one). The encoder also
+	 * writes each resource's ID (textureResourceID(), samplerResourceID()) or address to the buffer's memory, where
+	 * the buffer is mapped, and memory the app changed since wins: an argument buffer whose bytes were copied by the
+	 * CPU, or written by the app with resource IDs and gpuAddress() values, binds what those values name. Memory is
+	 * read at the same time as the recorded resources, so a copy the GPU makes (a blit) is not seen, and a buffer in
+	 * private storage only has what an encoder recorded.
 	 *
 	 * An id that the argument buffer has no member of, or one that holds another kind of resource than the call
 	 * sets, is a programming error: the calls throw std::invalid_argument. So does any call made before the
@@ -54,6 +68,12 @@ namespace Indium {
 		 * encodedLength() bytes from there.
 		 */
 		virtual void setArgumentBuffer(std::shared_ptr<Buffer> buffer, size_t offset) = 0;
+
+		/** Returns mapped storage for a plain-data member. */
+		virtual void* constantData(size_t index) = 0;
+
+		/** Makes an encoder for the argument buffer reached by a pointer member. */
+		virtual std::shared_ptr<ArgumentEncoder> newArgumentEncoder(size_t index) = 0;
 
 		/**
 		 * Sets the member at `index`, an `[[id]]` of a pointer member (an element of an array of them has the id of

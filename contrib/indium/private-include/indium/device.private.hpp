@@ -1,6 +1,7 @@
 #pragma once
 
 #include "indium/base.hpp"
+#include <chrono>
 #include <cstdint>
 #include <type_traits>
 #include <vulkan/vulkan.h>
@@ -8,8 +9,10 @@
 #include <indium/device.hpp>
 #include <indium/types.private.hpp>
 #include <indium/extended-range-kernel.private.hpp>
+#include <indium/timestamp-convert-kernel.private.hpp>
 #include <indium/render-pass-key.private.hpp>
 #include <indium/memory-pool.private.hpp>
+#include <indium/resource-heap.private.hpp>
 
 #include <vector>
 #include <mutex>
@@ -17,16 +20,19 @@
 #include <set>
 #include <functional>
 #include <atomic>
+#include <chrono>
 #include <optional>
 #include <unordered_map>
 #include <indium/texture-upload.private.hpp>
 #include <indium/pipeline-cache.private.hpp>
 #include <indium/pipeline-timing.private.hpp>
+#include <indium/shared-compute-pipelines.private.hpp>
 #include <indium/shader-capabilities.private.hpp>
 
 namespace Indium {
 	class PrivateDevice;
 	class PrivateBuffer;
+	class CommandTimestampPool;
 
 	extern std::vector<std::shared_ptr<PrivateDevice>> globalDeviceList;
 
@@ -52,6 +58,14 @@ namespace Indium {
 		// that poll at once, instead of the poll waiting for the wakeup after it.
 		uint64_t _wakeupsSignaled = 0;
 		uint64_t _wakeupsSeen = 0;
+		// pollEvents() has the C library return its free memory to the system once this device has had no work for
+		// heapTrimIdleTime, at most once in heapTrimInterval; guarded by _pollingMutex
+		static constexpr std::chrono::nanoseconds heapTrimIdleTime = std::chrono::seconds(2);
+		static constexpr std::chrono::nanoseconds heapTrimInterval = std::chrono::seconds(30);
+		bool _workSinceHeapTrim = false;
+		// counts Vulkan command buffers begun; a poll that sees it change doesn't trim, as a frame is on its way
+		std::atomic<uint64_t> _commandBuffersBegun { 0 };
+		std::chrono::steady_clock::time_point _lastHeapTrim {};
 
 		// waitForSemaphore() only needs to wake the event loop when a poller is blocked on a list
 		// that predates the new semaphore. Registrations count additions to the list; a poller
@@ -68,6 +82,17 @@ namespace Indium {
 		std::mutex _logicalDeviceMutex;
 		std::condition_variable _logicalDeviceCondition;
 		std::atomic<bool> _logicalDeviceCreated { false };
+		std::atomic<bool> _deviceLost { false };
+
+		// for checkForLoss(): the fence of its empty submission, and whether that has been submitted and not seen done
+		std::mutex _lossCheckMutex;
+		VkFence _lossCheckFence = VK_NULL_HANDLE;
+		bool _lossCheckPending = false;
+		// when the poller does the next check, and how long it waits after that one; under _pollingMutex
+		static constexpr std::chrono::milliseconds firstLossCheck { 100 };
+		static constexpr std::chrono::milliseconds longestLossCheckInterval { 2000 };
+		std::chrono::steady_clock::time_point _nextLossCheck = std::chrono::steady_clock::time_point::max();
+		std::chrono::milliseconds _lossCheckInterval = firstLossCheck;
 		bool _wakeupBeforeCreation = false;
 		std::set<uint32_t> _queueFamilyIndices;
 		std::vector<const char*> _enabledExtensions;
@@ -95,11 +120,27 @@ namespace Indium {
 		std::mutex _fallbackMutex;
 		std::shared_ptr<Buffer> _fallbackBuffer;
 		std::shared_ptr<SamplerState> _fallbackSampler;
+		std::once_flag _resourceHeapOnce;
+		std::unique_ptr<ResourceHeap> _resourceHeap;
 		bool _nullDescriptor = false;
 		bool _fillModeNonSolid = false;
 		bool _depthClamp = false;
+		bool _sampleRateShading = false;
+		bool _multiViewport = false;
+		bool _shaderClipDistance = false;
+		bool _geometryShader = false;
+		bool _tessellationShader = false;
+		std::atomic<bool> _tessellationShaderDisabledForTest { false };
+		bool _shaderDrawParameters = false;
+		bool _shaderOutputLayer = false;
+		bool _shaderOutputViewportIndex = false;
+		bool _meshShader = false;
+		VkPhysicalDeviceMeshShaderPropertiesEXT _meshShaderProperties {};
+		bool _depthBounds = false;
 		bool _occlusionQueryPrecise = false;
 		bool _hostQueryReset = false;
+		bool _pullInterpolationUsesCenterW = false;
+		bool _rendersLinearAttachmentsThroughCopies = false;
 		uint32_t _timestampValidBits = 0;
 		bool _calibratedTimestamps = false;
 		std::atomic<bool> _pipelineTiming { false };
@@ -107,6 +148,8 @@ namespace Indium {
 		std::atomic<uint64_t> _liveHeaps { 0 };
 		std::atomic<uint64_t> _liveHeapBytes { 0 };
 		std::atomic<uint64_t> _totalHeaps { 0 };
+		SharedComputePipelines _sharedComputePipelines;
+
 		std::mutex _visibilityResolveMutex;
 		std::shared_ptr<ComputePipelineState> _visibilityResolvePipeline;
 		std::atomic<bool> _bufferShadowTextures { false };
@@ -145,6 +188,11 @@ namespace Indium {
 			NonUniformStorageTexelBufferArrays    = 1 << 19, // shaderStorageTexelBufferArrayNonUniformIndexing
 			DynamicUniformTexelBufferArrays       = 1 << 20, // shaderUniformTexelBufferArrayDynamicIndexing
 			DynamicStorageTexelBufferArrays       = 1 << 21, // shaderStorageTexelBufferArrayDynamicIndexing
+			PostDepthCoverage                     = 1 << 22,
+			FragmentShaderBarycentric             = 1 << 23,
+			FragmentShaderPixelInterlock          = 1 << 24,
+			FragmentShaderSampleInterlock         = 1 << 25,
+			MeshShader                           = 1 << 26,
 		};
 
 		friend inline Feature operator|(Feature lhs, Feature rhs) {
@@ -178,7 +226,21 @@ namespace Indium {
 		PipelineTimingTable& pipelineTimingTable() { return _pipelineTimingTable; }
 		/** Nanoseconds per timestamp tick, and the bits of a timestamp the graphics queue keeps. */
 		double timestampPeriod() const { return _properties.limits.timestampPeriod; }
+
+		/**
+		 * Whether a render pass that has a linear color attachment (a texture whose image shares the memory of a
+		 * buffer or a DMA-BUF) besides other attachments renders to an optimally tiled copy of it instead. NVIDIA's
+		 * proprietary driver faults the GPU channel (Xid 69) at the first draw of such a pass. The same goes for a
+		 * linear texture that a pass resolves several samples into. With driver 620.73.04 on a GeForce RTX 3060,
+		 * test/dmabuf-import-resolve without copies reads past the end of a 1206x2622 image (Xid 31) or, with memory
+		 * there, leaves pixels of it unwritten, and a 1206x21 image is refused (Xid 69).
+		 */
+		bool rendersLinearAttachmentsThroughCopies() const { return _rendersLinearAttachmentsThroughCopies; }
+		// for the tests, which check both ways on any device
+		void setRendersLinearAttachmentsThroughCopies(bool copies) { _rendersLinearAttachmentsThroughCopies = copies; }
 		uint32_t timestampValidBits() const { return _timestampValidBits; }
+		CommandTimestampPool* commandTimestampPool();
+		bool sampleCalibratedTimestamps(uint64_t& hostNanoseconds, uint64_t& deviceTicks);
 
 		/** Heaps are counted here (see DeviceStatistics); called by PrivateHeap. */
 		void noteHeapCreated(uint64_t size);
@@ -186,11 +248,17 @@ namespace Indium {
 		virtual std::array<uint8_t, 16> deviceUUID() const override;
 		virtual std::optional<uint32_t> memoryTypeIndex(uint32_t memoryTypeBits, StorageMode storageMode) const override;
 		virtual bool supportsDepth24Stencil8PixelFormat() const override;
+		virtual bool supportsShaderBarycentricCoordinates() const override;
+		virtual bool supportsRasterOrderGroups() const override;
 		virtual bool supportsPixelFormatSampling(PixelFormat format, bool filtered) const override;
+		bool supportsPixelFormatReadWrite(PixelFormat format) const;
+		virtual PixelFormatCapability pixelFormatCapabilities(PixelFormat format) const override;
 		virtual size_t minimumLinearTextureAlignment(PixelFormat format) const override;
 		virtual bool supportsTextureSampleCount(uint32_t sampleCount) const override;
 		virtual std::shared_ptr<CommandQueue> newCommandQueue() override;
 		virtual std::shared_ptr<RenderPipelineState> newRenderPipelineState(const RenderPipelineDescriptor& descriptor) override;
+		virtual std::shared_ptr<RenderPipelineState> newTileRenderPipelineState(const TileRenderPipelineDescriptor& descriptor) override;
+		virtual std::shared_ptr<RenderPipelineState> newRenderPipelineState(const MeshRenderPipelineDescriptor& descriptor) override;
 		virtual std::shared_ptr<ComputePipelineState> newComputePipelineState(const ComputePipelineDescriptor& descriptor, PipelineOption options, std::shared_ptr<ComputePipelineReflection> reflection) override;
 		virtual std::shared_ptr<ComputePipelineState> newComputePipelineState(std::shared_ptr<Function> computeFunction, PipelineOption options = PipelineOption::None, std::shared_ptr<ComputePipelineReflection> reflection = nullptr) override;
 		virtual std::shared_ptr<Buffer> newBuffer(size_t length, ResourceOptions options) override;
@@ -206,7 +274,9 @@ namespace Indium {
 		void removeShadowBuffer(PrivateBuffer* buffer);
 		/** For tests: when set, newBufferNoCopy() acts as if the device could not import host memory. */
 		void setBufferNoCopyImportDisabled(bool disabled) { _bufferNoCopyImportDisabled = disabled; }
-		virtual std::shared_ptr<Library> newLibrary(const void* data, size_t length) override;
+		/** For tests: make the tessellation feature query and pipeline check report unavailable. */
+		void setTessellationShaderDisabledForTest(bool disabled) { _tessellationShaderDisabledForTest = disabled; }
+		virtual std::shared_ptr<Library> newLibrary(const void* data, size_t length, std::string* errorMessage = nullptr) override;
 		virtual std::shared_ptr<Library> newLibrary(const void* spirv, size_t length, const LibraryReflection& reflection, std::string* errorMessage = nullptr) override;
 		virtual std::shared_ptr<Texture> newTexture(const TextureDescriptor& descriptor) override;
 		virtual std::shared_ptr<Heap> newHeap(const HeapDescriptor& descriptor) override;
@@ -225,6 +295,10 @@ namespace Indium {
 		std::shared_ptr<Texture> newVulkanPeerTextureWithDMABuf(const TextureDescriptor& descriptor,
 		                                                      int fd, uint64_t offset, uint64_t bytesPerRow);
 		virtual std::shared_ptr<SamplerState> newSamplerState(const SamplerDescriptor& descriptor) override;
+		virtual std::shared_ptr<ArgumentEncoder> newArgumentEncoder(const std::vector<ArgumentEncoderMember>& members) override;
+		/** The capability decision, split out so tests can supply either resource-heap result. */
+		static bool argumentBuffersTier2ForResourceHeap(bool resourceHeapAvailable) { return resourceHeapAvailable; }
+		virtual bool supportsArgumentBuffersTier2() override;
 		virtual std::shared_ptr<DepthStencilState> newDepthStencilState(const DepthStencilDescriptor& descriptor) override;
 		virtual std::shared_ptr<Event> newEvent() override;
 		virtual std::shared_ptr<SharedEvent> newSharedEvent() override;
@@ -238,10 +312,34 @@ namespace Indium {
 		virtual void pollEvents(uint64_t timeoutNanoseconds) override;
 		virtual void wakeupEventLoop() override;
 		virtual bool supportsPixelFormatMSAA(PixelFormat format, uint32_t sampleCount) const override;
+		virtual bool supportsTessellation() const override;
 		virtual uint32_t maxPerStageDescriptorSamplers() const override;
 		virtual Size sparseTileSize(TextureType textureType, PixelFormat pixelFormat, uint32_t sampleCount, size_t tileSizeInBytes) const override;
 
 		void waitForSemaphore(VkSemaphore semaphore, uint64_t targetValue, std::function<void()> callback);
+
+		/**
+		 * Whether the Vulkan device has been lost (VK_ERROR_DEVICE_LOST): nothing submitted to it completes any more.
+		 * Once it is, every wait registered with waitForSemaphore() is treated as reached, so that the command buffers
+		 * waiting for work that never finishes complete with an error instead of hanging.
+		 */
+		bool deviceLost() const { return _deviceLost.load(std::memory_order_acquire); }
+		/** Records that a Vulkan command buffer was begun, so that the event loop doesn't take the device for idle. */
+		inline void noteCommandBufferBegun() {
+			_commandBuffersBegun.fetch_add(1, std::memory_order_relaxed);
+		};
+
+		/** Records that a Vulkan call returned `result`; a lost device is reported once on stderr. */
+		void noteVulkanFailure(VkResult result, const char* call);
+		/**
+		 * Finds out whether the device has been lost. For whoever has waited on a timeline semaphore in vain for a while:
+		 * after a GPU fault, NVIDIA's proprietary driver (seen with 620.73.04) answers semaphore waits with VK_TIMEOUT and
+		 * queries with the old value for good, until a submission or a wait for a submitted fence reports the loss. This
+		 * makes an empty submission with a fence and looks at the fence; it doesn't wait.
+		 */
+		void checkForLoss();
+		/** vkWaitSemaphores() for one semaphore, which also ends with VK_ERROR_DEVICE_LOST where the driver doesn't say so. */
+		VkResult waitSemaphore(VkSemaphore semaphore, uint64_t value, uint64_t timeoutNanoseconds);
 
 		/**
 		 * @note This method MAY return a previously-used semaphore, so the count may not
@@ -296,6 +394,9 @@ namespace Indium {
 		std::shared_ptr<Buffer> fallbackBuffer();
 		std::shared_ptr<SamplerState> fallbackSampler();
 
+		/** The device's resource heap, in which textures and samplers are named by their resource IDs. */
+		ResourceHeap& resourceHeap();
+
 		/**
 		 * Whether VK_EXT_robustness2's nullDescriptor is enabled, which makes VK_NULL_HANDLE a valid
 		 * image view or vertex buffer that reads as zero.
@@ -313,6 +414,24 @@ namespace Indium {
 		 * depthClamp, which is enabled when the device has it).
 		 */
 		bool depthClampEnabled() const { return _depthClamp; }
+
+		/**
+		 * Whether a fragment function can run for each sample of a multisampled pass (Vulkan's sampleRateShading,
+		 * which is enabled when the device has it).
+		 */
+		bool sampleRateShadingEnabled() const { return _sampleRateShading; }
+		bool multiViewportEnabled() const { return _multiViewport; }
+		bool shaderClipDistanceEnabled() const { return _shaderClipDistance; }
+		bool geometryShaderEnabled() const { return _geometryShader; }
+		bool tessellationShaderEnabled() const { return _tessellationShader && !_tessellationShaderDisabledForTest; }
+		bool shaderDrawParametersEnabled() const { return _shaderDrawParameters; }
+		bool shaderOutputLayerEnabled() const { return _shaderOutputLayer; }
+		bool shaderOutputViewportIndexEnabled() const { return _shaderOutputViewportIndex; }
+		bool meshShaderEnabled() const { return _meshShader; }
+		const VkPhysicalDeviceMeshShaderPropertiesEXT& meshShaderProperties() const { return _meshShaderProperties; }
+
+		/** Whether the depth bounds test is available (Vulkan's depthBounds, enabled when the device has it). */
+		bool depthBoundsEnabled() const { return _depthBounds; }
 
 		/**
 		 * Whether occlusion queries can count samples (Vulkan's occlusionQueryPrecise, enabled when the device has
@@ -377,6 +496,9 @@ namespace Indium {
 		/** The compute pass over the images of extended-range textures, made when first asked for. */
 		ExtendedRangeKernel& extendedRangeKernel();
 
+		/** Made on first use. */
+		TimestampConvertKernel& timestampConvertKernel();
+
 		/** What a shader sees of the stored channels of `pixelFormat` on this device. */
 		bool needsImplicitSwizzle(PixelFormat pixelFormat) const {
 			return pixelFormatNeedsImplicitSwizzle(pixelFormat) && !_nativeA8Unorm;
@@ -397,6 +519,14 @@ namespace Indium {
 		 * `memoryTypeBits` allows; SIZE_MAX if none fits.
 		 */
 		size_t findMemoryType(uint32_t memoryTypeBits, StorageMode storageMode, CPUCacheMode cacheMode) const;
+
+		/**
+		 * Zeroes memory that a new buffer or heap has just been given: device memory holds whatever
+		 * was in it before, both fresh from the driver and reused by the memory pool. `buffer` is bound
+		 * to the whole of `allocation`, whose memory type is `memoryTypeIndex`; host-visible memory is
+		 * cleared through its mapping, other memory by the GPU, waiting for it.
+		 */
+		void clearMemory(const MemoryPool::Allocation& allocation, uint32_t memoryTypeIndex, VkBuffer buffer);
 
 		/**
 		 * The Vulkan device and its queues. They are created by the first call to any of these or to
@@ -455,6 +585,9 @@ namespace Indium {
 		VkResult createGraphicsPipeline(const VkGraphicsPipelineCreateInfo& info, VkPipeline* pipeline);
 		VkResult createComputePipeline(const VkComputePipelineCreateInfo& info, VkPipeline* pipeline);
 
+		SharedComputePipelines& sharedComputePipelines() { return _sharedComputePipelines; }
+
+		bool pullInterpolationUsesCenterW() const { return _pullInterpolationUsesCenterW; }
 		const ShaderCapabilityFeatures& shaderCapabilityFeatures() const { return _shaderCapabilityFeatures; }
 
 	private:
@@ -467,5 +600,9 @@ namespace Indium {
 		TextureUploader _textureUploader { *this };
 		std::unique_ptr<PipelineCache> _pipelineCache;
 		ShaderCapabilityFeatures _shaderCapabilityFeatures {};
+		std::once_flag _timestampConvertKernelOnce;
+		std::unique_ptr<TimestampConvertKernel> _timestampConvertKernel;
+		std::mutex _commandTimestampPoolMutex;
+		std::unique_ptr<CommandTimestampPool> _commandTimestampPool;
 	};
 };

@@ -6,8 +6,36 @@
 
 #include <array>
 #include <set>
+#include <stdexcept>
+#include <vector>
 
 namespace Indium {
+	/**
+	 * The descriptor set layouts of a pipeline whose functions' own sets have the layouts `own`, followed by the
+	 * resource heap's set (Iridium::resourceHeapSet) when a function `usesHeap`; an empty layout fills each set in
+	 * between. Throws when the device cannot have the heap.
+	 */
+	inline std::vector<VkDescriptorSetLayout> pipelineSetLayouts(PrivateDevice& device, const VkDescriptorSetLayout* own, size_t count, bool usesHeap,
+		uint32_t heapSet = Iridium::resourceHeapSet) {
+		std::vector<VkDescriptorSetLayout> layouts(own, own + count);
+		if (!usesHeap) {
+			return layouts;
+		}
+		if (heapSet >= device.properties().limits.maxBoundDescriptorSets) {
+			throw std::invalid_argument("The argument-buffer resource heap exceeds maxBoundDescriptorSets");
+		}
+		auto& heap = device.resourceHeap();
+		auto heapLayout = heap.layout();
+		if (heapLayout == VK_NULL_HANDLE) {
+			throw std::invalid_argument("The function reads textures or samplers from an argument buffer, which needs the resource heap, and " + heap.unavailableReason());
+		}
+		while (layouts.size() < heapSet) {
+			layouts.push_back(heap.emptyLayout());
+		}
+		layouts.push_back(heapLayout);
+		return layouts;
+	}
+
 	template<size_t count>
 	struct DescriptorSetLayouts {
 	private:
@@ -16,6 +44,8 @@ namespace Indium {
 	public:
 		std::array<VkDescriptorSetLayout, count> layouts;
 		std::shared_ptr<PrivateDevice> privateDevice;
+		/** The bindings of the layouts, in a form that is equal for layouts that are defined identically. */
+		std::vector<uint32_t> description;
 
 		DescriptorSetLayouts(std::shared_ptr<PrivateDevice> device):
 			privateDevice(device)
@@ -36,7 +66,8 @@ namespace Indium {
 
 		void processFunction(std::shared_ptr<PrivateFunction> function, size_t layoutIndex) {
 			std::vector<VkDescriptorSetLayoutBinding> bindings;
-			// the bindings that are arrays of resources, which newLibrary() only accepts where the device has the feature
+			// Pipeline creation rejects an array when the device lacks the feature. Without an array every element a
+			// translated function has is written unless it is unbound.
 			std::set<uint32_t> partiallyBound;
 
 			if (function) {
@@ -49,7 +80,10 @@ namespace Indium {
 						auto& binding = bindings.emplace_back();
 						binding.binding = bindingInfo.internalIndex;
 						binding.descriptorType = textureDescriptorType(bindingInfo);
-						binding.descriptorCount = 1;
+						binding.descriptorCount = bindingInfo.arraySize * bindingInfo.arrayLength;
+						if ((bindingInfo.resourceArray || bindingInfo.arrayLength > 1) && !!(privateDevice->features() & PrivateDevice::Feature::PartiallyBoundDescriptors)) {
+							partiallyBound.insert(binding.binding);
+						}
 						binding.stageFlags = functionTypeToVkShaderStageFlags(function->functionInfo().functionType);
 					} else if (bindingInfo.type == BindingType::InputAttachment) {
 						auto& binding = bindings.emplace_back();
@@ -61,7 +95,7 @@ namespace Indium {
 						auto& binding = bindings.emplace_back();
 						binding.binding = bindingInfo.internalIndex;
 						binding.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;
-						binding.descriptorCount = 1;
+						binding.descriptorCount = bindingInfo.arrayLength;
 						binding.stageFlags = functionTypeToVkShaderStageFlags(function->functionInfo().functionType);
 					}
 				}
@@ -69,9 +103,15 @@ namespace Indium {
 				// the members of the argument buffers, each a binding of its own
 				const auto stageFlags = functionTypeToVkShaderStageFlags(function->functionInfo().functionType);
 				for (const auto& argumentBuffer: function->functionInfo().argumentBuffers) {
+					if (function->functionInfo().usesResourceHeap || !argumentBuffer.membersHaveBindings) {
+						continue;
+					}
 					for (const auto& member: argumentBuffer.members) {
 						if (member.kind == ArgumentBufferMemberKind::Pointer) {
 							needUBO = true;
+							continue;
+						}
+						if (member.kind == ArgumentBufferMemberKind::Data) {
 							continue;
 						}
 						auto& binding = bindings.emplace_back();
@@ -94,6 +134,13 @@ namespace Indium {
 					binding.descriptorCount = 1;
 					binding.stageFlags = functionTypeToVkShaderStageFlags(function->functionInfo().functionType);
 				}
+			}
+
+			description.push_back(static_cast<uint32_t>(layoutIndex));
+			description.push_back(static_cast<uint32_t>(bindings.size()));
+			for (const auto& binding: bindings) {
+				description.insert(description.end(), { binding.binding, static_cast<uint32_t>(binding.descriptorType),
+					binding.descriptorCount, binding.stageFlags, static_cast<uint32_t>(partiallyBound.count(binding.binding)) });
 			}
 
 			VkDescriptorSetLayoutCreateInfo layoutInfo {};
