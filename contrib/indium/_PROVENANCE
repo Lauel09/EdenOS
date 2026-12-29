@@ -1,6 +1,9 @@
 Upstream: darlinghq/indium
 Repository: https://github.com/darlinghq/indium
-Commit: 22e1a913525af3359973ad7e68d82c57799b0815
+Upstream-Commit: 22e1a913525af3359973ad7e68d82c57799b0815
+Fork: https://github.com/Lauel09/indium
+Fork-Branch: eden/main
+Fork-Commit: 45e4d9294db47441f37fce0080a88d4c98e767fc
 License: 0BSD (BSD Zero Clause License; see LICENSE; zero GPL/LGPL/AGPL)
 Copyright: Copyright (C) 2022 by Ella Stanforth <ella@iglunix.org>, Copyright (C) 2022 Darling developers
 Vendored By: EdenOS #449
@@ -11,14 +14,20 @@ Excluded: CMakeLists.txt, cmake/, README.md, devnotes.md, .editorconfig, .gitign
           src/mtl2spv/, and the remaining upstream test/ directories.
 Notes: Built into libeden_vkmetal.dylib via Libraries/VulkanMetal/Makefile for both arm64 and amd64
        (-DINDIUM_STATIC_LLVM against EdenOS LLVM 17.0.6; zero duplicate vendored libraries).
-       EdenOS additions:
-       - src/iridium/dynamic-llvm.cpp: #ifdef INDIUM_STATIC_LLVM static symbol lookup for EdenOS LLVM 17.0.6.
-       - src/iridium/air.cpp: LLVM 17 pass name "lowerswitch" (#if LLVM_VERSION_MAJOR >= 18 uses "lower-switch").
-       - src/indium/dynamic-vk.cpp: Darwin Vulkan loader dylib search (/usr/lib/libvulkan.1.dylib, etc.).
-       - src/indium/indium.cpp: omit required VK_KHR_SURFACE_EXTENSION_NAME for headless/SwiftShader instances.
-       - src/indium/{spirv-stencil-export,library,render-pipeline,render-command-encoder}.cpp: when the Vulkan
-         device lacks shaderDrawParameters (SwiftShader), lower SPIR-V BuiltIn BaseVertex/BaseInstance to a
-         vertex push-constant block {baseVertex, baseInstance}.
-       - src/indium/command-buffer.cpp & private-include/indium/command-buffer.private.hpp: acquire per-texture
-         timeline semaphores per SubmitBatch at submit time so cross-queue and mid-command-buffer event waits
-         on shared textures do not deadlock.
+       All local patches below live on Lauel09/indium (branch eden/main); contrib/indium contains no
+       changes that are not on the fork. Every future Indium change goes to the fork first, then is
+       re-imported here (re-importing from upstream means rebasing eden/main onto the new upstream
+       commit, then re-importing).
+       Fork patches (relative to upstream 22e1a913525af3359973ad7e68d82c57799b0815):
+       - 052fd4d (branch fix/per-batch-texture-acquire, upstream PR https://github.com/darlinghq/indium/pull/233):
+         src/indium/command-buffer.cpp & private-include/indium/command-buffer.private.hpp: acquire
+         per-texture timeline semaphores per SubmitBatch at submit time so cross-queue and
+         mid-command-buffer event waits on shared textures do not deadlock.
+       - 45e4d92 (EdenOS platform support and SwiftShader DrawParameters lowering):
+         * src/iridium/dynamic-llvm.cpp: #ifdef INDIUM_STATIC_LLVM static symbol lookup for EdenOS LLVM 17.0.6.
+         * src/iridium/air.cpp: LLVM 17 pass name "lowerswitch" (#if LLVM_VERSION_MAJOR >= 18 uses "lower-switch").
+         * src/indium/dynamic-vk.cpp: Darwin Vulkan loader dylib search (/usr/lib/libvulkan.1.dylib, etc.).
+         * src/indium/indium.cpp: omit required VK_KHR_SURFACE_EXTENSION_NAME for headless/SwiftShader instances.
+         * src/indium/{spirv-stencil-export,library,render-pipeline,render-command-encoder}.cpp & private headers:
+           when the Vulkan device lacks shaderDrawParameters (SwiftShader), lower SPIR-V BuiltIn
+           BaseVertex/BaseInstance per entry point to vertex push constants at offset 64.
