@@ -21,6 +21,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #include <errno.h>
 #include <unistd.h>
 #include <fcntl.h>
@@ -62,7 +63,7 @@ struct sls_conn {
 
 /* sls_lock owns every shared table and counter in this file: sls_conns and
  * the connection/service fields below, sls_windows, sls_properties, sls_geom,
- * sls_fb_warned and the cursor fields.  It is a leaf lock: never hold it while
+ * sls_fb_warned and sls_cursor_hidden.  It is a leaf lock: never hold it while
  * sending to or waiting for the server, calling CFRelease/callbacks, or taking
  * sls_input_rpc_lock or sls_focus_cache_lock. */
 static struct sls_conn sls_conns[SLS_MAX_CONN];
@@ -2609,8 +2610,8 @@ int SLSCoalesceEvents(void *event1, void *event2)
 int SLSClearEvent(void *event) { (void)event; return kSLSErrorSuccess; }
 int SLSClearEventOfLength(void *event, size_t length)
 { (void)event; (void)length; return kSLSErrorSuccess; }
-int SLSAssociateMouseAndMouseCursorPosition(CGSConnectionID cid, int associated)
-{ (void)cid; (void)associated; return kSLSErrorSuccess; }
+/* Pointer position, warp and association are owned by SkyLightServer. */
+int SLSAssociateMouseAndMouseCursorPosition(CGSConnectionID cid, int associated);
 /* spec 2: host value 0x20000000. */
 int SLSGetCoalesceEventsMask(CGSConnectionID cid, unsigned int *outMask)
 { (void)cid; if (outMask) *outMask = 0x20000000u; return kSLSErrorSuccess; }
@@ -2621,7 +2622,8 @@ double SLSGetEventTapTimeout(void) { return 1.0; }
 
 /* --- cursor state (Phase 4C: SkyLightServer path, no legacy ravyn rpc.h) --- */
 static int sls_cursor_hidden = 0;
-static double sls_cursor_x = 0.0, sls_cursor_y = 0.0;
+static int sls_desktop_control_call(uint32_t action, float arg_x, float arg_y,
+                                    int32_t arg_i, ca_msg_desktop_ctrl_rep_t *out);
 
 int SLSHideCursor(CGSConnectionID cid)
 {
@@ -2647,21 +2649,22 @@ int SLSShowCursor(CGSConnectionID cid)
 int SLSWarpCursorPosition(CGSConnectionID cid, float x, float y)
 {
     (void)cid;
-    pthread_mutex_lock(&sls_lock);
-    sls_cursor_x = x;
-    sls_cursor_y = y;
-    pthread_mutex_unlock(&sls_lock);
-    return kSLSErrorSuccess;
+    if (!isfinite(x) || !isfinite(y))
+        return kSLSErrorIllegalArgument;
+    return sls_desktop_control_call(CA_DESKTOP_ACT_POINTER_WARP, x, y, 0, NULL);
 }
 
 int SLSGetCurrentCursorLocation(CGSConnectionID cid, CGPoint *point)
 {
     (void)cid;
-    if (point == NULL) return kSLSErrorIllegalArgument;
-    pthread_mutex_lock(&sls_lock);
-    point->x = sls_cursor_x;
-    point->y = sls_cursor_y;
-    pthread_mutex_unlock(&sls_lock);
+    if (point == NULL)
+        return kSLSErrorIllegalArgument;
+    SLSPointerState st;
+    int rc = SLSGetPointerState(&st);
+    if (rc != kSLSErrorSuccess)
+        return rc;
+    point->x = st.x;
+    point->y = st.y;
     return kSLSErrorSuccess;
 }
 
@@ -2716,11 +2719,9 @@ static mach_port_t sls_input_target_port(void)
     return target;
 }
 
-static int sls_input_query(SLSInputState *outState)
+static int sls_desktop_control_call(uint32_t action, float arg_x, float arg_y,
+                                    int32_t arg_i, ca_msg_desktop_ctrl_rep_t *out)
 {
-    if (outState == NULL)
-        return kSLSErrorIllegalArgument;
-    memset(outState, 0, sizeof(*outState));
     mach_port_t target = sls_input_target_port();
     if (target == MACH_PORT_NULL)
         return kSLSErrorFailure;
@@ -2741,11 +2742,15 @@ static int sls_input_query(SLSInputState *outState)
     req.header.msgh_remote_port = target;
     req.header.msgh_local_port = sls_input_reply_port;
     req.header.msgh_id = CA_MSG_DESKTOP_CONTROL;
-    req.action = CA_DESKTOP_ACT_INPUT_STATE;
+    req.action = action;
+    req.arg_x = arg_x;
+    req.arg_y = arg_y;
+    req.arg_i = arg_i;
     kern_return_t kr = mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
                                 sizeof(req), 0, MACH_PORT_NULL, 500,
                                 MACH_PORT_NULL);
-    int ok = 0;
+    int status = kSLSErrorFailure;
+    int got_reply = 0;
     if (kr == KERN_SUCCESS) {
         struct {
             ca_msg_desktop_ctrl_rep_t rep;
@@ -2755,27 +2760,82 @@ static int sls_input_query(SLSInputState *outState)
         kr = mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0,
                       sizeof(rbuf), sls_input_reply_port, 500, MACH_PORT_NULL);
         if (kr == KERN_SUCCESS &&
-            rbuf.rep.header.msgh_id == CA_MSG_DESKTOP_CONTROL + 100 &&
-            rbuf.rep.status == 0) {
-            outState->buttons = rbuf.rep.input_buttons;
-            outState->flags = rbuf.rep.input_flags;
-            outState->keys[0] = rbuf.rep.input_keys[0];
-            outState->keys[1] = rbuf.rep.input_keys[1];
-            ok = 1;
+            rbuf.rep.header.msgh_id == CA_MSG_DESKTOP_CONTROL + 100) {
+            if (out != NULL)
+                *out = rbuf.rep;
+            status = rbuf.rep.status;
+            got_reply = 1;
         }
     }
-    if (!ok) {
+    if (!got_reply) {
         mach_port_mod_refs(mach_task_self(), sls_input_reply_port,
                            MACH_PORT_RIGHT_RECEIVE, -1);
         sls_input_reply_port = MACH_PORT_NULL;
     }
     pthread_mutex_unlock(&sls_input_rpc_lock);
-    return ok ? kSLSErrorSuccess : kSLSErrorFailure;
+    return got_reply ? status : kSLSErrorFailure;
+}
+
+static int sls_input_query(SLSInputState *outState)
+{
+    if (outState == NULL)
+        return kSLSErrorIllegalArgument;
+    memset(outState, 0, sizeof(*outState));
+    ca_msg_desktop_ctrl_rep_t rep;
+    int status = sls_desktop_control_call(CA_DESKTOP_ACT_INPUT_STATE, 0.0f, 0.0f, 0, &rep);
+    if (status != 0)
+        return status;
+    outState->buttons = rep.input_buttons;
+    outState->flags = rep.input_flags;
+    outState->keys[0] = rep.input_keys[0];
+    outState->keys[1] = rep.input_keys[1];
+    return kSLSErrorSuccess;
 }
 
 int SLSGetCurrentInputState(SLSInputState *outState)
 {
     return sls_input_query(outState);
+}
+
+int SLSGetPointerState(SLSPointerState *outState)
+{
+    if (outState == NULL)
+        return kSLSErrorIllegalArgument;
+    memset(outState, 0, sizeof(*outState));
+    ca_msg_desktop_ctrl_rep_t rep;
+    int status = sls_desktop_control_call(CA_DESKTOP_ACT_INPUT_STATE, 0.0f, 0.0f, 0, &rep);
+    if (status != 0)
+        return status;
+    double scale = (rep.backing_scale >= 1.0f) ? (double)rep.backing_scale : 1.0;
+    outState->x = (double)rep.cursor_x_pt;
+    outState->y = (double)rep.cursor_y_pt;
+    outState->delta_x = (double)rep.mouse_delta_x / scale;
+    outState->delta_y = (double)rep.mouse_delta_y / scale;
+    outState->display_width = (double)rep.disp_width / scale;
+    outState->display_height = (double)rep.disp_height / scale;
+    outState->backing_scale = scale;
+    outState->associated = (rep.pointer_associated != 0u) ? 1 : 0;
+    return kSLSErrorSuccess;
+}
+
+int SLSGetLastMouseDelta(int32_t *deltaX, int32_t *deltaY)
+{
+    SLSPointerState st;
+    int rc = SLSGetPointerState(&st);
+    if (rc != kSLSErrorSuccess)
+        return rc;
+    if (deltaX != NULL)
+        *deltaX = (int32_t)llround(st.delta_x);
+    if (deltaY != NULL)
+        *deltaY = (int32_t)llround(st.delta_y);
+    return kSLSErrorSuccess;
+}
+
+int SLSAssociateMouseAndMouseCursorPosition(CGSConnectionID cid, int associated)
+{
+    (void)cid;
+    return sls_desktop_control_call(CA_DESKTOP_ACT_POINTER_ASSOCIATE, 0.0f, 0.0f,
+                                    associated ? 1 : 0, NULL);
 }
 
 /* spec 6.1: (int ignored, uint32_t *outState), exactly 4 bytes written.
