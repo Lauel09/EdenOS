@@ -1,0 +1,103 @@
+
+
+#include <metal_stdlib>
+
+#define ANGLE_ALWAYS_INLINE __attribute__((always_inline))
+
+ANGLE_ALWAYS_INLINE int ANGLE_int_clamp(int value, int minValue, int maxValue)
+{
+    return ((value < minValue) ?  minValue : ((value > maxValue) ? maxValue : value));
+};
+
+#define ANGLE_SAMPLE_COMPARE_GRADIENT_INDEX   0
+#define ANGLE_RASTERIZATION_DISCARD_INDEX     1
+#define ANGLE_MULTISAMPLED_RENDERING_INDEX    2
+#define ANGLE_DEPTH_WRITE_ENABLED_INDEX       3
+#define ANGLE_EMULATE_ALPHA_TO_COVERAGE_INDEX 4
+#define ANGLE_WRITE_HELPER_SAMPLE_MASK_INDEX  5
+
+constant bool ANGLEUseSampleCompareGradient [[function_constant(ANGLE_SAMPLE_COMPARE_GRADIENT_INDEX)]];
+constant bool ANGLERasterizerDisabled       [[function_constant(ANGLE_RASTERIZATION_DISCARD_INDEX)]];
+constant bool ANGLEMultisampledRendering    [[function_constant(ANGLE_MULTISAMPLED_RENDERING_INDEX)]];
+constant bool ANGLEDepthWriteEnabled        [[function_constant(ANGLE_DEPTH_WRITE_ENABLED_INDEX)]];
+constant bool ANGLEEmulateAlphaToCoverage   [[function_constant(ANGLE_EMULATE_ALPHA_TO_COVERAGE_INDEX)]];
+constant bool ANGLEWriteHelperSampleMask    [[function_constant(ANGLE_WRITE_HELPER_SAMPLE_MASK_INDEX)]];
+
+#define ANGLE_ALPHA0
+
+constant bool ANGLESampleMaskWriteEnabled = ANGLEMultisampledRendering;
+#pragma clang diagnostic ignored "-Wunused-value"
+struct ANGLE_InvocationFragmentGlobals
+{
+  metal::float2 gl_PointCoord;
+};
+
+struct ANGLEDepthRangeParams
+{
+  float ANGLE_near;
+  float ANGLE_far;
+  float ANGLE_diff;
+};
+
+struct ANGLEUniformBlock
+{
+  metal::float2 ANGLE_depthRange;
+  uint32_t ANGLE_renderArea;
+  uint32_t ANGLE_flipXY;
+  uint32_t ANGLE_misc;
+  int ANGLE_baseInstance;
+  metal::uint2 ANGLE_acbBufferOffsets;
+  metal::int4 ANGLE_xfbBufferOffsets;
+  int ANGLE_xfbVerticesPerInstance;
+  uint32_t ANGLE_coverageMask;
+  metal::uint2 ANGLE_unused;
+};
+
+struct ANGLE_NonConstGlobals
+{
+  metal::float2 ANGLE_flippedPointCoord;
+};
+
+struct ANGLE_FragmentOut
+{
+  metal::float4 _uc [[color(0)]];
+  uint32_t ANGLE_metal_SampleMask [[sample_mask, function_constant(ANGLESampleMaskWriteEnabled)]];
+};
+
+metal::float4 ANGLE_sbc4(metal::float2 ANGLE_sbc5, float ANGLE_sbc6, float ANGLE_sbc7)
+{
+  metal::float4 ANGLE_sbc8 = metal::float4(ANGLE_sbc5.x, ANGLE_sbc5.y, ANGLE_sbc6, ANGLE_sbc7);
+  return ANGLE_sbc8;;
+}
+
+void ANGLE__0_main(thread ANGLE_FragmentOut & ANGLE_fragmentOut, thread ANGLE_NonConstGlobals & ANGLE_nonConstGlobals)
+{
+  ANGLE_fragmentOut._uc = ANGLE_sbc4(ANGLE_nonConstGlobals.ANGLE_flippedPointCoord, 0.0f, 1.0f);
+}
+
+fragment ANGLE_FragmentOut main0(constant ANGLEUniformBlock & ANGLE_angleUniforms [[buffer(17)]], metal::float2 gl_PointCoord [[point_coord]])
+{
+  ANGLE_InvocationFragmentGlobals ANGLE_invocationFragmentGlobals;
+  ANGLE_invocationFragmentGlobals.gl_PointCoord = gl_PointCoord;
+  {
+    ANGLE_FragmentOut ANGLE_fragmentOut;
+    {
+      ANGLE_NonConstGlobals ANGLE_nonConstGlobals;
+      {
+        ANGLE_nonConstGlobals.ANGLE_flippedPointCoord = ANGLE_invocationFragmentGlobals.gl_PointCoord;
+        metal::float2 ANGLE_sbca = (ANGLE_invocationFragmentGlobals.gl_PointCoord.xy - 0.5f);
+        metal::float4 ANGLE_sbcb = metal::unpack_snorm4x8_to_float(ANGLE_angleUniforms.ANGLE_flipXY);
+        metal::float2 ANGLE_sbcc = (ANGLE_sbcb.xy * metal::float2(1.0f, -1.0f));
+        metal::float2 ANGLE_sbcd = (ANGLE_sbca * ANGLE_sbcc);
+        ANGLE_nonConstGlobals.ANGLE_flippedPointCoord.xy = (ANGLE_sbcd + 0.5f);
+        ANGLE__0_main(ANGLE_fragmentOut, ANGLE_nonConstGlobals);
+        if (ANGLEMultisampledRendering)
+        {
+          ANGLE_fragmentOut.ANGLE_metal_SampleMask = ANGLE_angleUniforms.ANGLE_coverageMask;
+        } else {}
+      }
+    }
+    return ANGLE_fragmentOut;;
+  }
+}
+
