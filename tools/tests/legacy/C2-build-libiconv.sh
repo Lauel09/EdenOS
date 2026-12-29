@@ -106,7 +106,7 @@ for d in "$SRC"/libiconv_modules/*; do
     "$OBJ/libiconv.2.dylib"
 done
 
-mkdir -p "$SYS/usr/lib/i18n" "$SYS/usr/share/i18n" "$SDK/usr/lib"
+mkdir -p "$SYS/usr/lib/i18n" "$SDK/usr/lib"
 ln -sf libcharset.1.dylib "$SYS/usr/lib/libcharset.dylib"
 cp -f "$OBJ/libiconv.2.dylib" "$SYS/usr/lib/libiconv.2.dylib"
 cp -f "$OBJ/libiconv.2.dylib" "$SDK/usr/lib/libiconv.2.dylib"
@@ -121,12 +121,10 @@ cp -f "$OBJ/mod/libmapper_serial.dylib" "$OBJ/mod/libmapper_parallel.dylib"
 install_name_tool -id /usr/lib/i18n/libmapper_parallel.dylib "$OBJ/mod/libmapper_parallel.dylib"
 codesign -f -s - "$OBJ/mod/libmapper_parallel.dylib"
 cp -f "$OBJ/mod/libmapper_parallel.dylib" "$SYS/usr/lib/i18n/libmapper_parallel.dylib"
-# Apple stages this data at /usr/share/i18n.  ravynOS's xnu-boot.sh only stages
-# usr/lib (not usr/share/i18n), so the in-image copy lives under the staged
-# usr/lib/i18n tree and the dylib's _PATH_* defines point there.  Keep the
-# Apple path in the sysroot too for a future merger that stages usr/share/i18n.
+# The shipped libiconv reads its csmapper/esdb data from /usr/lib/i18n (the
+# _PATH_ESDB/_PATH_CSMAPPER defines above point there).  Ship that single copy
+# only; a second copy under /usr/share/i18n would be ~42 MB of dead data.
 cp -Rf "$SRC/i18n/." "$SYS/usr/lib/i18n/"
-cp -Rf "$SRC/i18n/." "$SYS/usr/share/i18n/"
 
 echo "C2-iconv: install name/versions:"
 otool -L "$SYS/usr/lib/libiconv.2.dylib" | head -4
