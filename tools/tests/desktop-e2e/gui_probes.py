@@ -3,7 +3,7 @@
 
 Mixed into gui_interact_driver.Desktop. The guest side is tools/tests/unittests/gui/guest_agent.c.
 
-EDEN_GUI_BREAK=popover,cost,cost_window,settle,settle_window,steady,menu,dock_steady,wifi_popover,window_steady,pointer,micro_rel,long_drag,flick,p2_live_54,login_pointer,skylight_recover,audio_exercise,frame_budget,hid,panic
+EDEN_GUI_BREAK=popover,cost,cost_window,settle,settle_window,steady,menu,dock_steady,wifi_popover,window_steady,pointer,micro_rel,long_drag,flick,p2_live_54,login_pointer,skylight_recover,skylight_locked_recover,audio_exercise,frame_budget,hid,panic
 GitHub #149 desktop perf scenarios (theme/blur switch, live resize, zoom, Dock hover) reuse the same frame budgets via desktop_perf_budget().
 (comma list) breaks one input on purpose, to show that the matching check can fail. A run with
 it set never records a pass.
