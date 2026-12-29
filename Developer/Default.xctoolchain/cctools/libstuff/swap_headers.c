@@ -24,10 +24,23 @@
 #define __darwin_i386_float_state i386_float_state
 #define __darwin_i386_thread_state i386_thread_state
 
+#include <mach/machine-cctools.h>
 #include <mach-o/loader.h>
-#include <mach/i386/thread_status.h>
-#undef MACHINE_THREAD_STATE
+#include <mach/m68k/thread_status.h>
+#undef MACHINE_THREAD_STATE	/* need to undef these to avoid warnings */
 #undef MACHINE_THREAD_STATE_COUNT
+#undef THREAD_STATE_NONE
+#undef VALID_THREAD_STATE_FLAVOR
+#include <mach/ppc/thread_status.h>
+#undef MACHINE_THREAD_STATE	/* need to undef these to avoid warnings */
+#undef MACHINE_THREAD_STATE_COUNT
+#undef THREAD_STATE_NONE
+#undef VALID_THREAD_STATE_FLAVOR
+#include <mach/m88k/thread_status.h>
+#include <mach/i860/thread_status.h>
+#include <mach/i386/thread_status.h>
+#include <mach/hppa/thread_status.h>
+#include <mach/sparc/thread_status.h>
 #include <mach/arm/thread_status.h>
 #include "stuff/bool.h"
 #include "stuff/bytesex.h"
@@ -364,6 +377,281 @@ check_dylinker_command:
 		ut = (struct thread_command *)lc;
 		state = (char *)ut + sizeof(struct thread_command);
 
+	    	if(cputype == CPU_TYPE_MC680x0){
+		    struct m68k_thread_state_regs *cpu;
+		    struct m68k_thread_state_68882 *fpu;
+		    struct m68k_thread_state_user_reg *user_reg;
+
+		    nflavor = 0;
+		    p = (char *)ut + ut->cmdsize;
+		    while(state < p){
+			flavor = *((uint32_t *)state);
+			state += sizeof(uint32_t);
+			count = *((uint32_t *)state);
+			state += sizeof(uint32_t);
+			switch(flavor){
+			case M68K_THREAD_STATE_REGS:
+			    if(count != M68K_THREAD_STATE_REGS_COUNT){
+				error("in swap_object_headers(): malformed "
+				    "load commands (count "
+				    "not M68K_THREAD_STATE_REGS_COUNT for "
+				    "flavor number %lu which is a M68K_THREAD_"
+				    "STATE_REGS flavor in %s command %lu)",
+				    nflavor, ut->cmd == LC_UNIXTHREAD ? 
+				    "LC_UNIXTHREAD" : "LC_THREAD", i);
+				return(FALSE);
+			    }
+			    cpu = (struct m68k_thread_state_regs *)state;
+			    state += sizeof(struct m68k_thread_state_regs);
+			    break;
+			case M68K_THREAD_STATE_68882:
+			    if(count != M68K_THREAD_STATE_68882_COUNT){
+				error("in swap_object_headers(): malformed "
+				    "load commands (count "
+				    "not M68K_THREAD_STATE_68882_COUNT for "
+				    "flavor number %lu which is a M68K_THREAD_"
+				    "STATE_68882 flavor in %s command %lu)",
+				    nflavor, ut->cmd == LC_UNIXTHREAD ? 
+				    "LC_UNIXTHREAD" : "LC_THREAD", i);
+				return(FALSE);
+			    }
+			    fpu = (struct m68k_thread_state_68882 *)state;
+			    state += sizeof(struct m68k_thread_state_68882);
+			    break;
+			case M68K_THREAD_STATE_USER_REG:
+			    if(count != M68K_THREAD_STATE_USER_REG_COUNT){
+				error("in swap_object_headers(): malformed "
+				    "load commands (count "
+				    "not M68K_THREAD_STATE_USER_REG_COUNT for "
+				    "flavor number %lu which is a M68K_THREAD_"
+				    "STATE_USER_REG flavor in %s command %lu)",
+				    nflavor, ut->cmd == LC_UNIXTHREAD ? 
+				    "LC_UNIXTHREAD" : "LC_THREAD", i);
+				return(FALSE);
+			    }
+			    user_reg =
+				(struct m68k_thread_state_user_reg *)state;
+			    state += sizeof(struct m68k_thread_state_user_reg);
+			    break;
+			default:
+			    error("in swap_object_headers(): malformed "
+				"load commands (unknown "
+				"flavor %u for flavor number %lu in %s command"
+				" %lu can't byte swap it)", flavor, nflavor,
+				ut->cmd == LC_UNIXTHREAD ? "LC_UNIXTHREAD" :
+				"LC_THREAD", i);
+			    return(FALSE);
+			}
+			nflavor++;
+		    }
+		    break;
+		}
+	    	if(cputype == CPU_TYPE_POWERPC ||
+	    	   cputype == CPU_TYPE_VEO ||
+		   cputype == CPU_TYPE_POWERPC64){
+		    ppc_thread_state_t *cpu;
+		    ppc_float_state_t *fpu;
+		    ppc_exception_state_t *except;
+		    ppc_thread_state64_t *cpu64;
+
+		    nflavor = 0;
+		    p = (char *)ut + ut->cmdsize;
+		    while(state < p){
+			flavor = *((uint32_t *)state);
+			state += sizeof(uint32_t);
+			count = *((uint32_t *)state);
+			state += sizeof(uint32_t);
+			switch(flavor){
+			case PPC_THREAD_STATE:
+			    if(count != PPC_THREAD_STATE_COUNT){
+				error("in swap_object_headers(): malformed "
+				    "load commands (count "
+				    "not PPC_THREAD_STATE_COUNT for "
+				    "flavor number %lu which is a PPC_THREAD_"
+				    "STATE flavor in %s command %lu)",
+				    nflavor, ut->cmd == LC_UNIXTHREAD ? 
+				    "LC_UNIXTHREAD" : "LC_THREAD", i);
+				return(FALSE);
+			    }
+			    cpu = (ppc_thread_state_t *)state;
+			    state += sizeof(ppc_thread_state_t);
+			    break;
+			case PPC_FLOAT_STATE:
+			    if(count != PPC_FLOAT_STATE_COUNT){
+				error("in swap_object_headers(): malformed "
+				    "load commands (count "
+				    "not PPC_FLOAT_STATE_COUNT for "
+				    "flavor number %lu which is a PPC_FLOAT_"
+				    "STATE flavor in %s command %lu)",
+				    nflavor, ut->cmd == LC_UNIXTHREAD ? 
+				    "LC_UNIXTHREAD" : "LC_THREAD", i);
+				return(FALSE);
+			    }
+			    fpu = (ppc_float_state_t *)state;
+			    state += sizeof(ppc_float_state_t);
+			    break;
+			case PPC_EXCEPTION_STATE:
+			    if(count != PPC_EXCEPTION_STATE_COUNT){
+				error("in swap_object_headers(): malformed "
+				    "load commands (count "
+				    "not PPC_EXCEPTION_STATE_COUNT for "
+				    "flavor number %lu which is a PPC_EXCEPT"
+				    "ION_STATE flavor in %s command %lu)",
+				    nflavor, ut->cmd == LC_UNIXTHREAD ? 
+				    "LC_UNIXTHREAD" : "LC_THREAD", i);
+				return(FALSE);
+			    }
+			    except = (ppc_exception_state_t *)state;
+			    state += sizeof(ppc_exception_state_t);
+			    break;
+			case PPC_THREAD_STATE64:
+			    if(count != PPC_THREAD_STATE64_COUNT){
+				error("in swap_object_headers(): malformed "
+				    "load commands (count "
+				    "not PPC_THREAD_STATE64_COUNT for "
+				    "flavor number %lu which is a PPC_THREAD_"
+				    "STATE64 flavor in %s command %lu)",
+				    nflavor, ut->cmd == LC_UNIXTHREAD ? 
+				    "LC_UNIXTHREAD" : "LC_THREAD", i);
+				return(FALSE);
+			    }
+			    cpu64 = (ppc_thread_state64_t *)state;
+			    state += sizeof(ppc_thread_state64_t);
+			    break;
+			default:
+			    error("in swap_object_headers(): malformed "
+				"load commands (unknown "
+				"flavor %u for flavor number %lu in %s command"
+				" %lu can't byte swap it)", flavor, nflavor,
+				ut->cmd == LC_UNIXTHREAD ? "LC_UNIXTHREAD" :
+				"LC_THREAD", i);
+			    return(FALSE);
+			}
+			nflavor++;
+		    }
+		    break;
+		}
+	    	if(cputype == CPU_TYPE_MC88000){
+		    m88k_thread_state_grf_t *cpu;
+		    m88k_thread_state_xrf_t *fpu;
+		    m88k_thread_state_user_t *user;
+		    m88110_thread_state_impl_t *spu;
+
+		    nflavor = 0;
+		    p = (char *)ut + ut->cmdsize;
+		    while(state < p){
+			flavor = *((uint32_t *)state);
+			state += sizeof(uint32_t);
+			count = *((uint32_t *)state);
+			state += sizeof(uint32_t);
+			switch(flavor){
+			case M88K_THREAD_STATE_GRF:
+			    if(count != M88K_THREAD_STATE_GRF_COUNT){
+				error("in swap_object_headers(): malformed "
+				    "load commands (count "
+				    "not M88K_THREAD_STATE_GRF_COUNT for "
+				    "flavor number %lu which is a M88K_THREAD_"
+				    "STATE_GRF flavor in %s command %lu)",
+				    nflavor, ut->cmd == LC_UNIXTHREAD ? 
+				    "LC_UNIXTHREAD" : "LC_THREAD", i);
+				return(FALSE);
+			    }
+			    cpu = (m88k_thread_state_grf_t *)state;
+			    state += sizeof(m88k_thread_state_grf_t);
+			    break;
+			case M88K_THREAD_STATE_XRF:
+			    if(count != M88K_THREAD_STATE_XRF_COUNT){
+				error("in swap_object_headers(): malformed "
+				    "load commands (count "
+				    "not M88K_THREAD_STATE_XRF_COUNT for "
+				    "flavor number %lu which is a M88K_THREAD_"
+				    "STATE_XRF flavor in %s command %lu)",
+				    nflavor, ut->cmd == LC_UNIXTHREAD ? 
+				    "LC_UNIXTHREAD" : "LC_THREAD", i);
+				return(FALSE);
+			    }
+			    fpu = (m88k_thread_state_xrf_t *)state;
+			    state += sizeof(m88k_thread_state_xrf_t);
+			    break;
+			case M88K_THREAD_STATE_USER:
+			    if(count != M88K_THREAD_STATE_USER_COUNT){
+				error("in swap_object_headers(): malformed "
+				    "load commands (count "
+				    "not M88K_THREAD_STATE_USER_COUNT for "
+				    "flavor number %lu which is a M88K_THREAD_"
+				    "STATE_USER flavor in %s command %lu)",
+				    nflavor, ut->cmd == LC_UNIXTHREAD ? 
+				    "LC_UNIXTHREAD" : "LC_THREAD", i);
+				return(FALSE);
+			    }
+			    user = (m88k_thread_state_user_t *)state;
+			    state += sizeof(m88k_thread_state_user_t);
+			    break;
+			case M88110_THREAD_STATE_IMPL:
+			    if(count != M88110_THREAD_STATE_IMPL_COUNT){
+				error("in swap_object_headers(): malformed "
+				    "load commands (count "
+				    "not M88110_THREAD_STATE_IMPL_COUNT for "
+				    "flavor number %lu which is a M88110_THREAD"
+				    "_STATE_IMPL flavor in %s command %lu)",
+				    nflavor, ut->cmd == LC_UNIXTHREAD ? 
+				    "LC_UNIXTHREAD" : "LC_THREAD", i);
+				return(FALSE);
+			    }
+			    spu = (m88110_thread_state_impl_t *)state;
+			    state += sizeof(m88110_thread_state_impl_t);
+			    break;
+			default:
+			    error("in swap_object_headers(): malformed "
+				"load commands (unknown "
+				"flavor %u for flavor number %lu in %s command"
+				" %lu can't byte swap it)", flavor, nflavor,
+				ut->cmd == LC_UNIXTHREAD ? "LC_UNIXTHREAD" :
+				"LC_THREAD", i);
+			    return(FALSE);
+			}
+			nflavor++;
+		    }
+		    break;
+		}
+	    	if(cputype == CPU_TYPE_I860){
+		    struct i860_thread_state_regs *cpu;
+
+		    nflavor = 0;
+		    p = (char *)ut + ut->cmdsize;
+		    while(state < p){
+			flavor = *((uint32_t *)state);
+			state += sizeof(uint32_t);
+			count = *((uint32_t *)state);
+			state += sizeof(uint32_t);
+			switch(flavor){
+			case I860_THREAD_STATE_REGS:
+			    if(count != I860_THREAD_STATE_REGS_COUNT){
+				error("in swap_object_headers(): malformed "
+				    "load commands (count "
+				    "not I860_THREAD_STATE_REGS_COUNT for "
+				    "flavor number %lu which is a I860_THREAD_"
+				    "STATE_REGS flavor in %s command %lu)",
+				    nflavor, ut->cmd == LC_UNIXTHREAD ? 
+				    "LC_UNIXTHREAD" : "LC_THREAD", i);
+				return(FALSE);
+			    }
+			    cpu = (struct i860_thread_state_regs *)state;
+			    state += sizeof(struct i860_thread_state_regs);
+			    break;
+			default:
+			    error("in swap_object_headers(): malformed "
+				"load commands (unknown "
+				"flavor %u for flavor number %lu in %s command"
+				" %lu can't byte swap it)", flavor, nflavor,
+				ut->cmd == LC_UNIXTHREAD ? "LC_UNIXTHREAD" :
+				"LC_THREAD", i);
+			    return(FALSE);
+			}
+			nflavor++;
+		    }
+		    break;
+		}
 	    	if(cputype == CPU_TYPE_I386
 #ifdef x86_THREAD_STATE64
 		   || cputype == CPU_TYPE_X86_64
@@ -525,6 +813,118 @@ check_dylinker_command:
 			nflavor++;
 		    }
 		    break;
+		}
+	        if(cputype == CPU_TYPE_HPPA){
+		    struct hp_pa_integer_thread_state *cpu;
+		    struct hp_pa_frame_thread_state *frame;
+		    struct hp_pa_fp_thread_state *fpu;
+
+		    nflavor = 0;
+		    p = (char *)ut + ut->cmdsize;
+		    while(state < p){
+			flavor = *((uint32_t *)state);
+			state += sizeof(uint32_t);
+			count = *((uint32_t *)state);
+			state += sizeof(uint32_t);
+			switch(flavor){
+			case HPPA_INTEGER_THREAD_STATE:
+			    if(count != HPPA_INTEGER_THREAD_STATE_COUNT){
+				error("in swap_object_headers(): malformed "
+				    "load commands (count "
+				    "not HPPA_INTEGER_THREAD_STATE_COUNT for "
+				    "flavor number %lu which is a HPPA_INTEGER"
+				    "_THREAD_STATE flavor in %s command %lu)",
+				    nflavor, ut->cmd == LC_UNIXTHREAD ? 
+				    "LC_UNIXTHREAD" : "LC_THREAD", i);
+				return(FALSE);
+			    }
+			    cpu = (struct hp_pa_integer_thread_state *)state;
+			    state += sizeof(struct hp_pa_integer_thread_state);
+			    break;
+			case HPPA_FRAME_THREAD_STATE:
+			    if(count != HPPA_FRAME_THREAD_STATE_COUNT){
+				error("in swap_object_headers(): malformed "
+				    "load commands (count "
+				    "not HPPA_FRAME_THREAD_STATE_COUNT for "
+				    "flavor number %lu which is a HPPA_FRAME"
+				    "_THREAD_STATE flavor in %s command %lu)",
+				    nflavor, ut->cmd == LC_UNIXTHREAD ? 
+				    "LC_UNIXTHREAD" : "LC_THREAD", i);
+				return(FALSE);
+			    }
+			    frame = (struct hp_pa_frame_thread_state *)state;
+			    state += sizeof(struct hp_pa_frame_thread_state);
+			    break;
+			case HPPA_FP_THREAD_STATE:
+			    if(count != HPPA_FP_THREAD_STATE_COUNT){
+				error("in swap_object_headers(): malformed "
+				    "load commands (count "
+				    "not HPPA_FP_THREAD_STATE_COUNT for "
+				    "flavor number %lu which is a HPPA_FP"
+				    "_THREAD_STATE flavor in %s command %lu)",
+				    nflavor, ut->cmd == LC_UNIXTHREAD ? 
+				    "LC_UNIXTHREAD" : "LC_THREAD", i);
+				return(FALSE);
+			    }
+			    fpu = (struct hp_pa_fp_thread_state *)state;
+			    state += sizeof(struct hp_pa_fp_thread_state);
+			    break;
+			default:
+			    error("in swap_object_headers(): malformed "
+				"load commands (unknown "
+				"flavor %u for flavor number %lu in %s command"
+				" %lu can't byte swap it)", flavor, nflavor,
+				ut->cmd == LC_UNIXTHREAD ? "LC_UNIXTHREAD" :
+				"LC_THREAD", i);
+			    return(FALSE);
+			}
+			nflavor++;
+		    }
+		    break;
+		}
+		if(cputype == CPU_TYPE_SPARC) {
+		  struct sparc_thread_state_regs *cpu;
+		  struct sparc_thread_state_fpu *fpu;
+
+		  nflavor = 0;
+		  p = (char *)ut + ut->cmdsize;
+		  while (state < p) {
+		    flavor = *((uint32_t *) state);
+		    state += sizeof(uint32_t);
+		    count = *((uint32_t *) state);
+		    state += sizeof(uint32_t);
+		    switch (flavor) {
+		    case SPARC_THREAD_STATE_REGS:
+		      if (count != SPARC_THREAD_STATE_REGS_COUNT) {
+			error("in swap_object_headers(): malformed "
+			      "load commands (count "
+			      "not SPARC_THREAD_STATE_REGS_COUNT for "
+			      "flavor number %lu which is a SPARC_THREAD_"
+			      "STATE_REGS flavor in %s command %lu)",
+			      nflavor, ut->cmd == LC_UNIXTHREAD ? 
+			      "LC_UNIXTHREAD" : "LC_THREAD", i);
+			return(FALSE);
+		      }
+		      cpu = (struct sparc_thread_state_regs *) state;
+		      state += sizeof(struct sparc_thread_state_regs);
+		      break;
+		    case SPARC_THREAD_STATE_FPU:
+		      if (count != SPARC_THREAD_STATE_FPU_COUNT) {
+			error("in swap_object_headers(): malformed "
+			      "load commands (count "
+			      "not SPARC_THREAD_STATE_FPU_COUNT for "
+			      "flavor number %lu which is a SPARC_THREAD_"
+			      "STATE_FPU flavor in %s command %lu)",
+			      nflavor, ut->cmd == LC_UNIXTHREAD ? 
+			      "LC_UNIXTHREAD" : "LC_THREAD", i);
+			return(FALSE);
+		      }
+		      fpu = (struct sparc_thread_state_fpu *) state;
+		      state += sizeof(struct sparc_thread_state_fpu);
+		      break;
+		    }
+		  }
+		  break;
 		}
 	    	if(cputype == CPU_TYPE_ARM){
 		    arm_thread_state_t *cpu;
@@ -737,6 +1137,16 @@ check_dylinker_command:
 		if(ld->cmdsize != sizeof(struct linkedit_data_command)){
 		    error("in swap_object_headers(): malformed load commands "
 			  "(LC_DATA_IN_CODE command %lu has incorrect "
+			  "cmdsize", i);
+		    return(FALSE);
+		}
+		break;
+
+	    case LC_ATOM_INFO:
+	    ld = (struct linkedit_data_command *)lc;
+	    if(ld->cmdsize != sizeof(struct linkedit_data_command)){
+	        error("in swap_object_headers(): malformed load commands "
+			  "(LC_ATOM_INFO command %lu has incorrect "
 			  "cmdsize", i);
 		    return(FALSE);
 		}
@@ -987,6 +1397,141 @@ check_dylinker_command:
 		p = (char *)ut + ut->cmdsize;
 		swap_thread_command(ut, target_byte_sex);
 
+	    	if(cputype == CPU_TYPE_MC680x0){
+		    struct m68k_thread_state_regs *cpu;
+		    struct m68k_thread_state_68882 *fpu;
+		    struct m68k_thread_state_user_reg *user_reg;
+
+		    while(state < p){
+			flavor = *((uint32_t *)state);
+			*((uint32_t *)state) = SWAP_INT(flavor);
+			state += sizeof(uint32_t);
+			count = *((uint32_t *)state);
+			*((uint32_t *)state) = SWAP_INT(count);
+			state += sizeof(uint32_t);
+			switch(flavor){
+			case M68K_THREAD_STATE_REGS:
+			    cpu = (struct m68k_thread_state_regs *)state;
+			    swap_m68k_thread_state_regs(cpu, target_byte_sex);
+			    state += sizeof(struct m68k_thread_state_regs);
+			    break;
+			case M68K_THREAD_STATE_68882:
+			    fpu = (struct m68k_thread_state_68882 *)state;
+			    swap_m68k_thread_state_68882(fpu, target_byte_sex);
+			    state += sizeof(struct m68k_thread_state_68882);
+			    break;
+			case M68K_THREAD_STATE_USER_REG:
+			    user_reg =
+				(struct m68k_thread_state_user_reg *)state;
+			    swap_m68k_thread_state_user_reg(user_reg,
+							    target_byte_sex);
+			    state += sizeof(struct m68k_thread_state_user_reg);
+			    break;
+			}
+		    }
+		    break;
+		}
+	    	if(cputype == CPU_TYPE_POWERPC ||
+	    	   cputype == CPU_TYPE_VEO ||
+		   cputype == CPU_TYPE_POWERPC64){
+		    ppc_thread_state_t *cpu;
+		    ppc_thread_state64_t *cpu64;
+		    ppc_float_state_t *fpu;
+		    ppc_exception_state_t *except;
+
+		    while(state < p){
+			flavor = *((uint32_t *)state);
+			*((uint32_t *)state) = SWAP_INT(flavor);
+			state += sizeof(uint32_t);
+			count = *((uint32_t *)state);
+			*((uint32_t *)state) = SWAP_INT(count);
+			state += sizeof(uint32_t);
+			switch(flavor){
+			case PPC_THREAD_STATE:
+			    cpu = (ppc_thread_state_t *)state;
+			    swap_ppc_thread_state_t(cpu, target_byte_sex);
+			    state += sizeof(ppc_thread_state_t);
+			    break;
+			case PPC_THREAD_STATE64:
+			    cpu64 = (ppc_thread_state64_t *)state;
+			    swap_ppc_thread_state64_t(cpu64, target_byte_sex);
+			    state += sizeof(ppc_thread_state64_t);
+			    break;
+			case PPC_FLOAT_STATE:
+			    fpu = (ppc_float_state_t *)state;
+			    swap_ppc_float_state_t(fpu, target_byte_sex);
+			    state += sizeof(ppc_float_state_t);
+			case PPC_EXCEPTION_STATE:
+			    except = (ppc_exception_state_t *)state;
+			    swap_ppc_exception_state_t(except, target_byte_sex);
+			    state += sizeof(ppc_exception_state_t);
+			    break;
+			}
+		    }
+		    break;
+		}
+	    	if(cputype == CPU_TYPE_MC88000){
+		    m88k_thread_state_grf_t *cpu;
+		    m88k_thread_state_xrf_t *fpu;
+		    m88k_thread_state_user_t *user;
+		    m88110_thread_state_impl_t *spu;
+
+		    while(state < p){
+			flavor = *((uint32_t *)state);
+			*((uint32_t *)state) = SWAP_INT(flavor);
+			state += sizeof(uint32_t);
+			count = *((uint32_t *)state);
+			*((uint32_t *)state) = SWAP_INT(count);
+			state += sizeof(uint32_t);
+			switch(flavor){
+			case M88K_THREAD_STATE_GRF:
+			    cpu = (m88k_thread_state_grf_t *)state;
+			    swap_m88k_thread_state_grf_t(cpu,
+							 target_byte_sex);
+			    state += sizeof(m88k_thread_state_grf_t);
+			    break;
+			case M88K_THREAD_STATE_XRF:
+			    fpu = (m88k_thread_state_xrf_t *)state;
+			    swap_m88k_thread_state_xrf_t(fpu,
+							 target_byte_sex);
+			    state += sizeof(m88k_thread_state_xrf_t);
+			    break;
+			case M88K_THREAD_STATE_USER:
+			    user = (m88k_thread_state_user_t *)state;
+			    swap_m88k_thread_state_user_t(user,
+							  target_byte_sex);
+			    state += sizeof(m88k_thread_state_user_t);
+			    break;
+			case M88110_THREAD_STATE_IMPL:
+			    spu = (m88110_thread_state_impl_t *)state;
+			    swap_m88110_thread_state_impl_t(spu,
+							  target_byte_sex);
+			    state += sizeof(m88110_thread_state_impl_t);
+			    break;
+			}
+		    }
+		    break;
+		}
+	    	if(cputype == CPU_TYPE_I860){
+		    struct i860_thread_state_regs *cpu;
+
+		    while(state < p){
+			flavor = *((uint32_t *)state);
+			*((uint32_t *)state) = SWAP_INT(flavor);
+			state += sizeof(uint32_t);
+			count = *((uint32_t *)state);
+			*((uint32_t *)state) = SWAP_INT(count);
+			state += sizeof(uint32_t);
+			switch(flavor){
+			case I860_THREAD_STATE_REGS:
+			    cpu = (struct i860_thread_state_regs *)state;
+			    swap_i860_thread_state_regs(cpu, target_byte_sex);
+			    state += sizeof(struct i860_thread_state_regs);
+			    break;
+			}
+		    }
+		    break;
+		}
 	    	if(cputype == CPU_TYPE_I386
 #ifdef x86_THREAD_STATE64
 		   || cputype == CPU_TYPE_X86_64
@@ -1072,6 +1617,68 @@ check_dylinker_command:
 			}
 		    }
 		    break;
+		}
+	    	if(cputype == CPU_TYPE_HPPA){
+		    struct hp_pa_integer_thread_state *cpu;
+		    struct hp_pa_frame_thread_state *frame;
+		    struct hp_pa_fp_thread_state *fpu;
+
+		    while(state < p){
+			flavor = *((uint32_t *)state);
+			*((uint32_t *)state) = SWAP_INT(flavor);
+			state += sizeof(uint32_t);
+			count = *((uint32_t *)state);
+			*((uint32_t *)state) = SWAP_INT(count);
+			state += sizeof(uint32_t);
+			switch(flavor){
+			case HPPA_INTEGER_THREAD_STATE:
+			    cpu = (struct hp_pa_integer_thread_state *)state;
+			    swap_hppa_integer_thread_state(cpu,
+							 target_byte_sex);
+			    state += sizeof(struct hp_pa_integer_thread_state);
+			    break;
+			case HPPA_FRAME_THREAD_STATE:
+			    frame = (struct hp_pa_frame_thread_state *)state;
+			    swap_hppa_frame_thread_state(frame,
+							 target_byte_sex);
+			    state += sizeof(struct hp_pa_frame_thread_state);
+			    break;
+			case HPPA_FP_THREAD_STATE:
+			    fpu = (struct hp_pa_fp_thread_state *)state;
+			    swap_hppa_fp_thread_state(fpu,
+						     target_byte_sex);
+			    state += sizeof(struct hp_pa_fp_thread_state);
+			    break;
+			}
+		    }
+		    break;
+		}
+
+		if(cputype == CPU_TYPE_SPARC) {
+		  struct sparc_thread_state_regs *cpu;
+		  struct sparc_thread_state_fpu *fpu;
+
+		  while (state < p) {
+		    flavor = *((uint32_t *) state);
+		    *((uint32_t *) state) = SWAP_INT(flavor);
+		    state += sizeof(uint32_t);
+		    count = *((unsigned int *) state);
+		    *((unsigned int *) state) = SWAP_INT(count);
+		    state += sizeof(uint32_t);
+		    switch (flavor) {
+		    case SPARC_THREAD_STATE_REGS:
+		      cpu = (struct sparc_thread_state_regs *) state;
+		      swap_sparc_thread_state_regs(cpu, target_byte_sex);
+		      state += sizeof(struct sparc_thread_state_regs);
+		      break;
+		    case SPARC_THREAD_STATE_FPU:
+		      fpu = (struct sparc_thread_state_fpu *) state;
+		      swap_sparc_thread_state_fpu(fpu, target_byte_sex);
+		      state += sizeof(struct sparc_thread_state_fpu);
+		      break;
+		    }
+		  }
+		  break;
 		}
 	    	if(cputype == CPU_TYPE_ARM){
 		    arm_thread_state_t *cpu;
@@ -1164,6 +1771,7 @@ check_dylinker_command:
 	    case LC_SEGMENT_SPLIT_INFO:
 	    case LC_FUNCTION_STARTS:
 	    case LC_DATA_IN_CODE:
+	    case LC_ATOM_INFO:
 	    case LC_DYLIB_CODE_SIGN_DRS:
 	    case LC_LINKER_OPTIMIZATION_HINT:
 	    case LC_DYLD_EXPORTS_TRIE:

@@ -521,7 +521,7 @@ static uint64_t FLThemeSignature(void) {
     }
 }
 
-/* ---- Automated Self-Test for File Operations (used by HB-P8-filer-gate.sh) ---- */
+/* ---- Automated Self-Test for File Operations ---- */
 
 - (int)runSelfTest {
     setenv("FILER_SELFTEST_MODE", "1", 1);

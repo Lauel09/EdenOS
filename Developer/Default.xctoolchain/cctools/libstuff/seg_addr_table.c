@@ -21,7 +21,6 @@
  * @APPLE_LICENSE_HEADER_END@
  */
 /* NOTE: This is no longer compiled into libstuff as of 2/27/2019 */
-/* cctools-port: We still use this. */
 #ifndef RLD
 #include <fcntl.h>
 #include <unistd.h>
