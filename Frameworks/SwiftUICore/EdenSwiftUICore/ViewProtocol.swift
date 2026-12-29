@@ -256,17 +256,20 @@ public func resolveViewToLayoutNode<V: View>(_ view: V, environment: Environment
     let prevPath = ActiveEvaluationContext.currentPath
     let prevSlot = ActiveEvaluationContext.stateSlotIndex
     let prevAppearanceSlot = ActiveEvaluationContext.appearanceSlotIndex
+    let prevOnChangeSlot = ActiveEvaluationContext.onChangeSlotIndex
     let prevEnv = ActiveEvaluationContext.currentEnvironment
 
     ActiveEvaluationContext.currentPath = prevPath + [String(describing: V.self)]
     ActiveEvaluationContext.stateSlotIndex = 0
     ActiveEvaluationContext.appearanceSlotIndex = 0
+    ActiveEvaluationContext.onChangeSlotIndex = 0
     ActiveEvaluationContext.currentEnvironment = environment
 
     defer {
         ActiveEvaluationContext.currentPath = prevPath
         ActiveEvaluationContext.stateSlotIndex = prevSlot
         ActiveEvaluationContext.appearanceSlotIndex = prevAppearanceSlot
+        ActiveEvaluationContext.onChangeSlotIndex = prevOnChangeSlot
         ActiveEvaluationContext.currentEnvironment = prevEnv
     }
 
@@ -317,10 +320,13 @@ public struct TupleView<T>: View, _LayoutNodeConvertible {
             if let v = child.value as? any View {
                 let prevPath = ActiveEvaluationContext.currentPath
                 let prevAppearanceSlot = ActiveEvaluationContext.appearanceSlotIndex
+                let prevOnChangeSlot = ActiveEvaluationContext.onChangeSlotIndex
                 ActiveEvaluationContext.currentPath = prevPath + ["tuple[\(idx)]"]
                 ActiveEvaluationContext.appearanceSlotIndex = 0
+                ActiveEvaluationContext.onChangeSlotIndex = 0
                 let node = _resolveExistentialView(v, environment: environment)
                 ActiveEvaluationContext.appearanceSlotIndex = prevAppearanceSlot
+                ActiveEvaluationContext.onChangeSlotIndex = prevOnChangeSlot
                 ActiveEvaluationContext.currentPath = prevPath
                 if case .group(let nested) = node {
                     result.append(contentsOf: nested)
@@ -475,10 +481,13 @@ extension ForEach: _LayoutNodeConvertible where Content: View {
         for (idx, item) in data.enumerated() {
             let prevPath = ActiveEvaluationContext.currentPath
             let prevAppearanceSlot = ActiveEvaluationContext.appearanceSlotIndex
+            let prevOnChangeSlot = ActiveEvaluationContext.onChangeSlotIndex
             ActiveEvaluationContext.currentPath = prevPath + ["forEach[\(idx)]"]
             ActiveEvaluationContext.appearanceSlotIndex = 0
+            ActiveEvaluationContext.onChangeSlotIndex = 0
             nodes.append(resolveViewToLayoutNode(content(item), environment: environment))
             ActiveEvaluationContext.appearanceSlotIndex = prevAppearanceSlot
+            ActiveEvaluationContext.onChangeSlotIndex = prevOnChangeSlot
             ActiveEvaluationContext.currentPath = prevPath
         }
         return .group(nodes)

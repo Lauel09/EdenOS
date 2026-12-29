@@ -17,11 +17,29 @@ public final class ActiveEvaluationContext {
     nonisolated(unsafe) static var currentEnvironment: EnvironmentValues = EnvironmentValues()
     nonisolated(unsafe) static var stateSlotIndex: Int = 0
     nonisolated(unsafe) static var appearanceSlotIndex: Int = 0
+    nonisolated(unsafe) static var onChangeSlotIndex: Int = 0
     nonisolated(unsafe) static var resolveDepth: Int = 0
     nonisolated(unsafe) static var resolveTrace: [String] = []
 
     public static var currentHostForViewGraph: AnyViewGraphHost? {
         currentHost
+    }
+
+    public static func _edenResolveOnChange<Value: Equatable>(
+        value: Value,
+        initial: Bool,
+        action: @escaping (Value, Value) -> Void
+    ) {
+        let slot = onChangeSlotIndex
+        onChangeSlotIndex += 1
+        let path = currentPath.joined(separator: "/")
+        let key = "\(path)#onChange#\(slot)#\(Value.self)"
+        currentHost?.resolveOnChange(
+            key: key,
+            value: value,
+            initial: initial,
+            action: action
+        )
     }
 }
 
@@ -29,9 +47,23 @@ public protocol AnyViewGraphHost: AnyObject {
     func resolveStateBox<Value>(key: String, initialValue: () -> Value) -> StateBox<Value>
     func registerObservableObject(_ object: AnyObject, subscribe: (@escaping () -> Void) -> AnyCancellable)
     func registerEnvironmentObject(key: String, object: AnyObject?, subscribe: (@escaping () -> Void) -> AnyCancellable)
+    func resolveOnChange<Value: Equatable>(
+        key: String,
+        value: Value,
+        initial: Bool,
+        action: @escaping (Value, Value) -> Void
+    )
     func registerAppearanceAction(key: String, appear: (() -> Void)?, disappear: (() -> Void)?)
     func markStateDirty()
     func markObservationDirty()
+}
+
+private final class OnChangeValueBox<Value> {
+    let value: Value
+
+    init(_ value: Value) {
+        self.value = value
+    }
 }
 
 private struct EnvironmentObjectSubscription {
@@ -500,6 +532,9 @@ public final class ViewGraphHost<Content: View>: AnyViewGraphHost {
     private var combineSubscriptions: [ObjectIdentifier: AnyCancellable] = [:]
     private var environmentObjectSubscriptions: [String: EnvironmentObjectSubscription] = [:]
     private var environmentObjectActiveKeys: Set<String> = []
+    private var onChangeValues: [String: Any] = [:]
+    private var onChangeActiveKeys: Set<String> = []
+    private var pendingOnChangeActions: [() -> Void] = []
     private var cachedLayoutToken: UInt64 = .max
     private var cachedDisplayList: DisplayList = DisplayList()
     private var cachedSize: CGSize = .zero
@@ -597,6 +632,29 @@ public final class ViewGraphHost<Content: View>: AnyViewGraphHost {
             object: object,
             cancellable: cancellable
         )
+    }
+
+    public func resolveOnChange<Value: Equatable>(
+        key: String,
+        value: Value,
+        initial: Bool,
+        action: @escaping (Value, Value) -> Void
+    ) {
+        lock.lock()
+        defer { lock.unlock() }
+        onChangeActiveKeys.insert(key)
+        if let box = onChangeValues[key] as? OnChangeValueBox<Value> {
+            let oldValue = box.value
+            if oldValue != value {
+                onChangeValues[key] = OnChangeValueBox(value)
+                pendingOnChangeActions.append { action(oldValue, value) }
+            }
+        } else {
+            onChangeValues[key] = OnChangeValueBox(value)
+            if initial {
+                pendingOnChangeActions.append { action(value, value) }
+            }
+        }
     }
 
     public func registerAppearanceAction(key: String, appear: (() -> Void)?, disappear: (() -> Void)?) {
@@ -717,7 +775,6 @@ public final class ViewGraphHost<Content: View>: AnyViewGraphHost {
 
     public func renderDisplayList(in size: CGSize) -> DisplayList {
         lock.lock()
-        defer { lock.unlock() }
 
         let packed = Self.packSize(size)
         if sizeKeyAttr.wrappedValue != packed {
@@ -727,7 +784,14 @@ public final class ViewGraphHost<Content: View>: AnyViewGraphHost {
         // Pull from real AttributeGraph topological rule evaluation!
         let token = layoutTokenRule.wrappedValue
         if !needsReevaluation && token == cachedLayoutToken && size == cachedSize {
-            return cachedDisplayList
+            let actions = pendingOnChangeActions
+            pendingOnChangeActions.removeAll(keepingCapacity: true)
+            let result = cachedDisplayList
+            lock.unlock()
+            for action in actions {
+                action()
+            }
+            return result
         }
 
         let node = resolveOrBuildLayoutNodeLocked()
@@ -740,6 +804,12 @@ public final class ViewGraphHost<Content: View>: AnyViewGraphHost {
         cachedSize = size
         cachedDisplayList = dl
         needsReevaluation = false
+        let actions = pendingOnChangeActions
+        pendingOnChangeActions.removeAll(keepingCapacity: true)
+        lock.unlock()
+        for action in actions {
+            action()
+        }
         return dl
     }
 
@@ -758,14 +828,17 @@ public final class ViewGraphHost<Content: View>: AnyViewGraphHost {
         let prevEnv = ActiveEvaluationContext.currentEnvironment
         let prevSlot = ActiveEvaluationContext.stateSlotIndex
         let prevAppearanceSlot = ActiveEvaluationContext.appearanceSlotIndex
+        let prevOnChangeSlot = ActiveEvaluationContext.onChangeSlotIndex
 
         ActiveEvaluationContext.currentHost = self
         ActiveEvaluationContext.currentPath = ["root"]
         ActiveEvaluationContext.currentEnvironment = environment
         ActiveEvaluationContext.stateSlotIndex = 0
         ActiveEvaluationContext.appearanceSlotIndex = 0
+        ActiveEvaluationContext.onChangeSlotIndex = 0
         pendingAppearanceActions.removeAll(keepingCapacity: true)
         pendingAppearanceOrder.removeAll(keepingCapacity: true)
+        onChangeActiveKeys.removeAll(keepingCapacity: true)
         environmentObjectActiveKeys.removeAll(keepingCapacity: true)
 
         defer {
@@ -774,6 +847,7 @@ public final class ViewGraphHost<Content: View>: AnyViewGraphHost {
             ActiveEvaluationContext.currentEnvironment = prevEnv
             ActiveEvaluationContext.stateSlotIndex = prevSlot
             ActiveEvaluationContext.appearanceSlotIndex = prevAppearanceSlot
+            ActiveEvaluationContext.onChangeSlotIndex = prevOnChangeSlot
         }
 
         // Register at most one active Observation.withObservationTracking per
@@ -796,9 +870,13 @@ public final class ViewGraphHost<Content: View>: AnyViewGraphHost {
     }
 
     private func pruneInactiveViewObservationsLocked() {
+        for key in onChangeValues.keys.filter({ !onChangeActiveKeys.contains($0) }) {
+            onChangeValues.removeValue(forKey: key)
+        }
         for key in environmentObjectSubscriptions.keys.filter({ !environmentObjectActiveKeys.contains($0) }) {
             environmentObjectSubscriptions.removeValue(forKey: key)?.cancellable.cancel()
         }
+        onChangeActiveKeys.removeAll(keepingCapacity: true)
         environmentObjectActiveKeys.removeAll(keepingCapacity: true)
     }
 }
