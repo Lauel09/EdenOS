@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: MPL-2.0
 # build-gui-probes.sh -- Builds the guest programs of HB-GUI-interact-gate.sh.
 #
-# Usage: build-gui-probes.sh <arm64|amd64> <SDK> <SYSROOT> <OUTDIR> [agent] [nsevent]
-# Both programs are built unless some are named. SDK and SYSROOT are only read.
+# Usage: build-gui-probes.sh <arm64|amd64> <SDK> <SYSROOT> <OUTDIR> [agent] [dbuf] [nsevent]
+# All programs are built unless some are named. SDK and SYSROOT are only read.
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../../.." && pwd -P)
@@ -16,7 +16,7 @@ case "$1" in
 esac
 ARCH=$1 SDK=$2 SYS=$3 OUT=$4
 shift 4
-[ $# -gt 0 ] || set -- agent nsevent
+[ $# -gt 0 ] || set -- agent dbuf nsevent
 TC="$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain"
 mkdir -p "$OUT"
 
@@ -39,6 +39,16 @@ for p in "$@"; do
                 "$ROOT/tools/tests/unittests/gui/guest_agent.c" \
                 -F"$SYS/System/Library/PrivateFrameworks" -framework SkyLight \
                 -framework IOKit -framework CoreFoundation
+            ;;
+        dbuf)
+            cc guigate-dbuf -fobjc-arc -fobjc-exceptions -Wno-deprecated-declarations \
+                -Wno-missing-method-return-type -Wno-ignored-pragmas \
+                -I"$ROOT" -I"$ROOT/Frameworks" -I"$ROOT/PrivateFrameworks" -isystem "$SYS/usr/include" \
+                -L"$SYS/usr/lib" -L"$SYS/usr/lib/swift" -F"$SYS/System/Library/Frameworks" \
+                -F"$SYS/System/Library/PrivateFrameworks" \
+                "$ROOT/tools/tests/unittests/appkit/window_double_buffer_pixel_test.m" \
+                -framework AppKit -framework CoreAutoLayout -framework CoreGraphics \
+                -framework Foundation -framework CoreFoundation -framework IOSurface -lobjc
             ;;
         nsevent)
             cc guigate-nsevent -fblocks -DEDEN_GUEST_BUILD -Wno-deprecated-declarations \

@@ -351,14 +351,11 @@ run_log_path = Path(sys.argv[5])
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(gate_root / "tools/tests/desktop-e2e"))
+from gui_probes import dock_tile_pos, parse_dock_layout  # noqa: E402
 from qmp_driver import PANIC_PATTERNS, QMPDriver  # noqa: E402
 
 SCALE = int(sys.argv[6])
 W, H = 1280, 800
-DOCK_Y = 756
-DOCK_ALACRITTY = 488
-DOCK_FILER = 546
-DOCK_SETTINGS = 604
 PARK = (1180, 400)
 
 
@@ -419,6 +416,15 @@ launch_lines = []
 
 if not wait_serial(r"LOGINWINDOW: desktop session ready", 0, 90.0):
     raise RuntimeError("timed out waiting for LOGINWINDOW: desktop session ready")
+if not wait_serial(r"DOCK-LAYOUT\s+\{", 0, 15.0):
+    raise RuntimeError("timed out waiting for Dock DOCK-LAYOUT line")
+dock_layout = parse_dock_layout(read_serial())
+DOCK_ALACRITTY, DOCK_Y = dock_tile_pos(dock_layout, "Alacritty")
+DOCK_SETTINGS, _ = dock_tile_pos(dock_layout, "System Settings")
+try:
+    DOCK_FILER, _ = dock_tile_pos(dock_layout, "Filer")
+except RuntimeError:
+    DOCK_FILER, _ = dock_tile_pos(dock_layout, "Atlas")
 time.sleep(2.5)
 q.move_abs(*PARK)
 time.sleep(0.3)
@@ -437,18 +443,22 @@ def measure_launch(app_name: str, dock_x: int, expect_new_win: bool = True):
     while time.monotonic() < end:
         txt = read_serial()
         check_panic(txt)
-        if expect_new_win:
-            m = re.search(r"30263 create wid=(\d+) bounds=(\d+),(\d+),([1-9]\d{2,}),([1-9]\d{2,})", txt[n0:])
-            if m:
-                win_bounds = (
-                    int(m.group(1)),
-                    int(m.group(2)) / SCALE,
-                    int(m.group(3)) / SCALE,
-                    int(m.group(4)) / SCALE,
-                    int(m.group(5)) / SCALE,
-                )
-        if crop_center(q, f"poll_{app_name.replace(' ', '_')}") != before_img:
+        if expect_new_win and win_bounds is None:
+            for m in re.finditer(r"30263 create wid=(\d+) bounds=(\d+),(\d+),(\d+),(\d+)", txt[n0:]):
+                w_pt = int(m.group(4)) / SCALE
+                h_pt = int(m.group(5)) / SCALE
+                if w_pt >= 200.0 and h_pt >= 200.0:
+                    win_bounds = (
+                        int(m.group(1)),
+                        int(m.group(2)) / SCALE,
+                        int(m.group(3)) / SCALE,
+                        w_pt,
+                        h_pt,
+                    )
+                    break
+        if drawn_ms is None and crop_center(q, f"poll_{app_name.replace(' ', '_')}") != before_img:
             drawn_ms = (time.monotonic() - t0) * 1000.0
+        if drawn_ms is not None and (not expect_new_win or win_bounds is not None):
             break
         time.sleep(0.04)
     if drawn_ms is None:
@@ -486,13 +496,15 @@ def trigger_perf_reset(scenario: str) -> None:
     raise RuntimeError(f"SkyLightServer did not acknowledge perf-reset for scenario={scenario}")
 
 
-# Determine a reliable draggable window origin (prefer System Settings, fallback center).
-drag_x, drag_y = 640.0, 140.0
-resize_x, resize_y = 920.0, 580.0
-if settings_win is not None:
-    _, sx, sy, sw, sh = settings_win
-    drag_x, drag_y = sx + sw * 0.5, sy + 14.0
-    resize_x, resize_y = sx + sw - 4.0, sy + sh - 4.0
+# Always use System Settings' real window bounds; fail clearly if unreadable.
+if settings_win is None:
+    raise RuntimeError(
+        "window_drag: could not read System Settings window bounds from serial log "
+        "(expected '30263 create wid=... bounds=...' with logical size >= 200x200)"
+    )
+_, sx, sy, sw, sh = settings_win
+drag_x, drag_y = sx + sw * 0.5, sy + 14.0
+resize_x, resize_y = sx + sw - 4.0, sy + sh - 4.0
 
 # 1. window_drag
 trigger_perf_reset("window_drag")

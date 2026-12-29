@@ -2586,14 +2586,17 @@ NSRect _appkit_align_rect_with_options(NSRect rect, NSAlignmentOptions options) 
 }
 
 -(void)scrollRect:(NSRect)rect by:(NSSize)delta {
-   NSPoint point=rect.origin;
-
-   point.x+=delta.width;
-   point.y+=delta.height;
+   NSRect visibleRect=[self visibleRect];
+   NSRect srcRect=NSIntersectionRect(rect,visibleRect);
+   if(NSIsEmptyRect(srcRect))
+    return;
+   NSRect dstRect=NSIntersectionRect(NSOffsetRect(srcRect,delta.width,delta.height),visibleRect);
+   if(NSIsEmptyRect(dstRect))
+    return;
+   srcRect=NSOffsetRect(dstRect,-delta.width,-delta.height);
 
    if([self lockFocusIfCanDraw]){
-    NSCopyBits([self gState],rect,point);
-    NSRect dstRect=NSIntersectionRect(NSOffsetRect(rect,delta.width,delta.height),[self visibleRect]);
+    NSCopyBits([self gState],srcRect,dstRect.origin);
     [self _unlockFocusWithDrawnRect:dstRect];
    }
 }

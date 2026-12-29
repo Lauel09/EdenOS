@@ -298,6 +298,9 @@ else
                 HSUI_SDKROOT="$SDK" HSUI_OBJ_DIR="$OBJ/harmony-shell-ui" \
                 install > "$T/build-HarmonyShellUI.log" 2>&1 || touch "$T/build-HarmonyShellUI.fail"
         fi
+        bmake -C "$ROOT/Frameworks/Onyx2D" "$@" -j4 all > "$T/build-Onyx2D.log" 2>&1 &&
+            bmake -C "$ROOT/Frameworks/Onyx2D" "$@" fmwk-install-hook >> "$T/build-Onyx2D.log" 2>&1 ||
+            touch "$T/build-Onyx2D.fail"
         for d in Frameworks/AppKit Frameworks/CoreText CoreServices/SkyLightServer CoreServices/Dock CoreServices/SystemUIServer CoreServices/loginwindow; do
             n=$(basename "$d")
             (bmake -C "$ROOT/$d" "$@" -j4 all > "$T/build-$n.log" 2>&1 || touch "$T/build-$n.fail") &
@@ -354,8 +357,8 @@ step "Build guest test programs"
 mkdir -p "$SYS/usr/local/bin"
 PSDK=$SDK
 [ -d "$PSDK" ] || PSDK=$CSDK
-PROBES=agent
-[ "${EDEN_GUI_MACREF:-0}" = 0 ] || PROBES="agent nsevent"
+PROBES="agent dbuf"
+[ "${EDEN_GUI_MACREF:-0}" = 0 ] || PROBES="agent dbuf nsevent"
 # shellcheck disable=SC2086
 sh "$ROOT/tools/tests/desktop-e2e/build-gui-probes.sh" arm64 "$PSDK" "$SYS" "$T/probes" $PROBES \
     > "$T/probes.log" 2>&1 || {
