@@ -91,24 +91,6 @@ fi
 
 [ "$GATE_ARCHES" = "arm64" ] || gate_die "Guest VM boots are restricted to --arch arm64 only (got: $GATE_ARCHES)"
 
-find_edk2() {
-    _qbin="$1"
-    _fname="$2"
-    _qdir=$(dirname -- "$_qbin")
-    for _cand in \
-        "$_qdir/../share/qemu/$_fname" \
-        "/usr/local/share/qemu/$_fname" \
-        "/usr/share/qemu/$_fname" \
-        "/usr/share/edk2/aarch64/$_fname" \
-        "/usr/share/edk2/ovmf/$_fname"; do
-        if [ -r "$_cand" ]; then
-            echo "$_cand"
-            return 0
-        fi
-    done
-    return 1
-}
-
 BOOTSLOT=""
 acquire_bootslot() {
     while true; do
@@ -142,9 +124,9 @@ _sdk="$EDEN_SDK"
 _clang="$GATE_BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin/clang"
 [ -x "$_clang" ] || gate_die "toolchain clang not found: $_clang"
 
-_qbin=$(command -v qemu-system-aarch64 2>/dev/null || true)
-[ -n "$_qbin" ] || gate_die "qemu-system-aarch64 not found in PATH"
-_edk2=$(find_edk2 "$_qbin" "edk2-aarch64-code.fd") || gate_die "edk2-aarch64-code.fd not found"
+eden_qemu_select arm64 --firmware
+_qbin="$EDEN_QEMU_BIN"
+_edk2="$EDEN_QEMU_FW"
 
 # Build the in-guest IOHIDEventSystemClient scroll observer for arm64.
 _obs_src="$_out/p1_live62_scroll_observer.c"

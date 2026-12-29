@@ -52,7 +52,7 @@ Checked 2026-12-24 against the source of each project. A part is taken only when
 4. *Implementer* (a new session): gets the approved spec, our code and the public SDK. It has no copy of the outside code, no link to it and no notes from the reader, and does not search for it.
 5. *Record:* list the spec, source commit, probe logs and the three sessions in the ticket. The reviewer then compares the result with the outside code for accidental copying.
 
-**Not used:** `quiche`, `apple-platform-rs` and touchHLE (Rust); Lilu, WhateverGreen and VirtualSMC (they serve Apple's own macOS); HedgehogWSI (macOS on Apple silicon); PureDarwin `xnu-loader` (we have a loader). ProjectMalum is for reference.
+**Not used:** `quiche`, `apple-platform-rs` and touchHLE (Rust); Lilu, WhateverGreen and VirtualSMC (they serve Apple's own macOS); HedgehogWSI (macOS on Apple silicon). ProjectMalum is for reference.
 
 **Why:** a BSD licence covers only what its author had the right to license; code that follows closed Apple code stays a risk whatever its licence file says.
 **How to apply:** read this before opening an outside project for a ticket. Related: [[eden-license]], [[drivers]].

@@ -379,10 +379,12 @@ fn errno_text(path: string, e: fs.Error) -> string {
             return "[Errno 2] No such file or directory: {py_repr(path)}"
         case .PermissionDenied(_):
             return "[Errno 13] Permission denied: {py_repr(path)}"
-        case .Io(_):
+        case .Io(_, _):
             return errno_text_io(path.clone())
         case .Exists(_):
             return "[Errno 17] File exists: {py_repr(path)}"
+        case .Busy(_):
+            return "[Errno 16] Resource busy: {py_repr(path)}"
     }
 }
 
@@ -392,9 +394,11 @@ fn err_text_for_list_root(srcdir: string, e: fs.Error) -> string {
             return "[Errno 13] Permission denied: {py_repr(srcdir)}"
         case .NotFound(_):
             return "not a directory: {disp(srcdir)}"
-        case .Io(_):
+        case .Io(_, _):
             return "not a directory: {disp(srcdir)}"
         case .Exists(_):
+            return "not a directory: {disp(srcdir)}"
+        case .Busy(_):
             return "not a directory: {disp(srcdir)}"
     }
 }
@@ -1570,14 +1574,16 @@ fn try_volume(mut dirs: [..]DirRec, mut files: [..]FileRec
             fat_bytes.clone())
     }
     for bi in 0..blobs.len {
-        blob := blobs[bi].clone()
-        if blob.cluster == 0 {
-            if bi == 0 && blob.data.len > 0 {
-                put_bytes_at(mut image, math.sat_mul(root_start, 512), blob.data.clone())
+        if bi >= 0 && bi < blobs.len {
+            blob := blobs[bi].clone()
+            if blob.cluster == 0 {
+                if bi == 0 && blob.data.len > 0 {
+                    put_bytes_at(mut image, math.sat_mul(root_start, 512), blob.data.clone())
+                }
+            } else {
+                off := math.sat_mul(math.sat_add(data_start, math.sat_mul((math.sat_sub(blob.cluster, 2)), spc)), 512)
+                put_bytes_at(mut image, off, blob.data.clone())
             }
-        } else {
-            off := math.sat_mul(math.sat_add(data_start, math.sat_mul((math.sat_sub(blob.cluster, 2)), spc)), 512)
-            put_bytes_at(mut image, off, blob.data.clone())
         }
     }
     for fi in 0..files.len {

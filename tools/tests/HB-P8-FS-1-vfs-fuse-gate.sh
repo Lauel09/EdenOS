@@ -13,6 +13,7 @@ set -euo pipefail
 
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
+. "$ROOT/tools/lib/qemu.sh"
 cd "$ROOT"
 
 ARCH="both"
@@ -35,8 +36,6 @@ TC="$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xcto
 SDK_ARM64="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
 SYSROOT_ARM64="${GATE_SYSROOT_ARM64:-$BUILD/sysroot-arm64}"
 SYSROOT_AMD64="${GATE_SYSROOT_AMD64:-$BUILD/sysroot-amd64}"
-FW_ARM64="${LADDER_FW:-/opt/homebrew/share/qemu/edk2-aarch64-code.fd}"
-FW_AMD64="${OVMF_CODE:-/opt/homebrew/share/qemu/edk2-x86_64-code.fd}"
 PROBE_SRC="$ROOT/tools/tests/HB-P8-FS-1-vfs-fuse-probe.c"
 MEMFS_SRC="$ROOT/tools/tests/HB-P8-FS-1-memfs.c"
 SMP="${P8_FS1_SMP:-2}"
@@ -275,8 +274,9 @@ run_arch() {
     local guest_cmd="mkdir -p /mnt/virtiofs /mnt/edenfuse && /sbin/mount_virtiofs edenhost /mnt/virtiofs && /usr/local/bin/HB-P8-FS-1-vfs-fuse-probe --virtiofs /mnt/virtiofs $bulk_arg && /usr/local/bin/HB-P8-FS-1-vfs-fuse-probe --unmount /mnt/virtiofs; ls -l /dev/fuse; /usr/local/bin/HB-P8-FS-1-memfs -f /mnt/edenfuse & MPID=\$!; sleep 1; /usr/local/bin/HB-P8-FS-1-vfs-fuse-probe --edenfuse /mnt/edenfuse; /usr/local/bin/HB-P8-FS-1-vfs-fuse-probe --unmount /mnt/edenfuse; URC=\$?; wait \$MPID; WRC=\$?; echo EDENFUSE_UMOUNT_RC=\$URC MEMFS_WAIT_RC=\$WRC; RC_CNT=\$(ls /Library/Logs/DiagnosticReports 2>/dev/null | wc -l | tr -d ' '); echo RC_CORPSES=\$RC_CNT; printf 'P8FS1-GATE-%s\n' 'DONE'"
 
     if [ "$arch_tag" = "arm64" ]; then
-        local qargs=(qemu-system-aarch64 -M virt,gic-version=3,highmem=on -accel hvf -cpu host
-            -m 2G -smp "$SMP" -bios "$FW_ARM64"
+        eden_qemu_select arm64 --firmware
+        local qargs=("$EDEN_QEMU_BIN" -M virt,gic-version=3,highmem=on -accel hvf -cpu host
+            -m 2G -smp "$SMP" -bios "$EDEN_QEMU_FW"
             -drive "if=none,id=root,format=raw,cache=writeback,file=$img"
             -device virtio-blk-pci,drive=root,disable-legacy=on
             -fsdev "local,id=hostshare,path=$shared,security_model=none"
@@ -286,8 +286,9 @@ run_arch() {
         run_qemu_boot "$ser" "$qlog" "$guest_cmd" "P8FS1-GATE-DONE" "$ARM64_TIMEOUT" "${qargs[@]}" || true
         release_bootslot
     else
-        local qargs=(qemu-system-x86_64 -M q35 -cpu Penryn -smp "$SMP" -m 2G -accel tcg
-            -drive "if=pflash,format=raw,readonly=on,file=$FW_AMD64"
+        eden_qemu_select amd64 --firmware
+        local qargs=("$EDEN_QEMU_BIN" -M q35 -cpu Penryn -smp "$SMP" -m 2G -accel tcg
+            -drive "if=pflash,format=raw,readonly=on,file=$EDEN_QEMU_FW"
             -drive "if=none,id=root,format=raw,cache=writeback,file=$img"
             -device virtio-blk-pci,drive=root,disable-legacy=on
             -fsdev "local,id=hostshare,path=$shared,security_model=none"

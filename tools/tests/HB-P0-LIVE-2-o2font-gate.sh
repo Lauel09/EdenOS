@@ -28,6 +28,7 @@ while [ "$#" -gt 0 ]; do
 done
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
+. "$ROOT/tools/lib/qemu.sh"
 BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 COORD=$(CDPATH= cd -- "$ROOT/../coord" && pwd -P)
 export CCACHE_DIR="$BUILD/ccache"
@@ -210,23 +211,9 @@ run_gate() {
         --root "$_sys" -o "$_out/gate.img" > "$_out/mkimage.log" 2>&1
     release_lock
 
-    if [ "$_arch" = "arm64" ]; then
-        _qname="qemu-system-aarch64"; _fwname="edk2-aarch64-code.fd"
-    else
-        _qname="qemu-system-x86_64"; _fwname="edk2-x86_64-code.fd"
-    fi
-    _qbin=$(command -v "$_qname" 2>/dev/null || true)
-    if [ -z "$_qbin" ]; then
-        for _d in ${BREW_PREFIX:+"$BREW_PREFIX/bin"} /usr/local/bin /usr/bin; do
-            [ -x "$_d/$_qname" ] && _qbin="$_d/$_qname" && break
-        done
-    fi
-    [ -n "$_qbin" ] || { echo "FAIL: $_qname not found" >&2; exit 1; }
-    _edk2_fw=""
-    for _d in ${BREW_PREFIX:+"$BREW_PREFIX/share/qemu"} /usr/local/share/qemu /usr/share/qemu; do
-        [ -f "$_d/$_fwname" ] && _edk2_fw="$_d/$_fwname" && break
-    done
-    [ -n "$_edk2_fw" ] || { echo "FAIL: $_fwname not found" >&2; exit 1; }
+    eden_qemu_select "$_arch" --firmware
+    _qbin="$EDEN_QEMU_BIN"
+    _edk2_fw="$EDEN_QEMU_FW"
 
     echo "=== [$_arch] Cold-booting QEMU ==="
     python3 - "$_arch" "$_out" "$_qbin" "$_edk2_fw" << 'PYEOF'

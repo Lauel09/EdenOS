@@ -31,7 +31,7 @@ void dock_confirm_handle_click(dock_state_t *dock, int sx, int sy);
 
 /* Open a folder (e.g. ~/.Trash) in Atlas, or open dropped file(s) with an app. */
 void dock_open_folder_in_atlas(dock_state_t *dock, const char *folder_path);
-void dock_open_files_with_app(dock_state_t *dock, const char *app_path, const char *const *paths,
+bool dock_open_files_with_app(dock_state_t *dock, const char *app_path, const char *const *paths,
                               int path_count);
 
 /* Event-driven kqueue/vnode watcher on ~/.Trash (zero polling). */

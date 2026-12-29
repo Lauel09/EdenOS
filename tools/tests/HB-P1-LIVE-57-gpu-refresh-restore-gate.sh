@@ -61,22 +61,6 @@ acquire_bootslot() {
     gate_info "acquired bootslot.$SLOT"
 }
 
-find_edk2_fd() {
-    _name="$1"
-    _qdir=$(dirname -- "$2")
-    for _cand in \
-        "$_qdir/../share/qemu/$_name" \
-        "/usr/local/share/qemu/$_name" \
-        "/usr/share/qemu/$_name" \
-        "/usr/share/AAVMF/$_name"; do
-        if [ -f "$_cand" ]; then
-            printf '%s\n' "$_cand"
-            return 0
-        fi
-    done
-    gate_die "EDK2 firmware $_name not found"
-}
-
 gate_info "1/4 static hygiene check"
 gate_verify_code \
     "$GATE_ROOT/Kernel/Extensions/IOVirtIOGPU/IOVirtIOGPU.cpp" \
@@ -181,9 +165,9 @@ sh "$GATE_ROOT/tools/mkimage.sh" \
 gate_release_lock
 trap cleanup_all EXIT INT TERM
 
-QEMU_BIN=$(command -v qemu-system-aarch64 || true)
-[ -x "$QEMU_BIN" ] || gate_die "qemu-system-aarch64 not found on PATH"
-EDK2_FD=$(find_edk2_fd "edk2-aarch64-code.fd" "$QEMU_BIN")
+eden_qemu_select arm64 --firmware
+QEMU_BIN="$EDEN_QEMU_BIN"
+EDK2_FD="$EDEN_QEMU_FW"
 
 QB="$_out/qmp"
 rm -f "${QB}.in" "${QB}.out"

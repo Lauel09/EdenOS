@@ -13,6 +13,7 @@
 set -u
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
+. "$ROOT/tools/lib/qemu.sh"
 COORD=$(sh "$ROOT/tools/find-rt.sh" "$ROOT")/coord
 NAME=$1; shift
 IMAGE=$1; shift
@@ -54,10 +55,8 @@ done
 printf 'W3 %s %s\n' "$$" "$(date +%s)" > "$COORD/$SLOT/owner"
 printf 'w3-realboot: took %s, outdir %s\n' "$SLOT" "$OUT"
 
-FW=/opt/homebrew/share/qemu/edk2-x86_64-code.fd
-VARS=/opt/homebrew/share/qemu/edk2-i386-vars.fd
-OVMF_CODE="$FW" OVMF_VARS="$VARS" \
-    sh "$ROOT/tools/bootcheck.sh" --profile real --uefi --outdir "$OUT" \
+eden_qemu_select amd64 --firmware
+sh "$ROOT/tools/bootcheck.sh" --profile real --uefi --outdir "$OUT" \
         --json "$OUT/verdict.json" "$IMAGE" "$@"
 rc=$?
 

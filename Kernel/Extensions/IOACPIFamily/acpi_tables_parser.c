@@ -7,25 +7,34 @@
 #include "acpi_tables_parser.h"
 #include <string.h>
 
+/*
+ * ACPI tables are mapped through IOMemoryDescriptor, which on arm64 can carry
+ * VM_WIMG_IO attributes for firmware-reserved pages. Device memory forbids
+ * unaligned loads even when SCTLR_EL1.A is clear, and ACPI entries are only
+ * byte-aligned (a MADT GICD entry can sit at a 4 mod 8 offset), so assemble
+ * multi-byte fields from volatile byte loads.
+ */
 static uint16_t rd16(const uint8_t *p)
 {
-    uint16_t v;
-    memcpy(&v, p, sizeof(v));
-    return v;
+    const volatile uint8_t *q = p;
+    return (uint16_t)((uint16_t)q[0] | ((uint16_t)q[1] << 8));
 }
 
 static uint32_t rd32(const uint8_t *p)
 {
-    uint32_t v;
-    memcpy(&v, p, sizeof(v));
-    return v;
+    const volatile uint8_t *q = p;
+    return (uint32_t)q[0] | ((uint32_t)q[1] << 8) |
+           ((uint32_t)q[2] << 16) | ((uint32_t)q[3] << 24);
 }
 
 static uint64_t rd64(const uint8_t *p)
 {
-    uint64_t v;
-    memcpy(&v, p, sizeof(v));
-    return v;
+    const volatile uint8_t *q = p;
+    uint64_t lo = (uint32_t)q[0] | ((uint32_t)q[1] << 8) |
+                  ((uint32_t)q[2] << 16) | ((uint32_t)q[3] << 24);
+    uint64_t hi = (uint32_t)q[4] | ((uint32_t)q[5] << 8) |
+                  ((uint32_t)q[6] << 16) | ((uint32_t)q[7] << 24);
+    return lo | (hi << 32);
 }
 
 bool acpi_validate_checksum(const void *data, size_t length)
@@ -154,7 +163,11 @@ bool acpi_parse_fadt(const void *fadt, size_t len, acpi_parsed_fadt_t *out)
 
     /* ACPI 2.0+ RESET_REG (offset 116..127) and RESET_VALUE (offset 128) */
     if (tlen >= 129) {
-        memcpy(&out->reset_reg, b + 116, sizeof(acpi_gas_t));
+        out->reset_reg.address_space_id = b[116];
+        out->reset_reg.register_bit_width = b[117];
+        out->reset_reg.register_bit_offset = b[118];
+        out->reset_reg.access_size = b[119];
+        out->reset_reg.address = rd64(b + 120);
         out->reset_value = b[128];
         /* Bit 10 of FADT flags = RESET_REG_SUP */
         out->reset_reg_supported = ((out->flags & (1U << 10)) != 0) && (out->reset_reg.address != 0);

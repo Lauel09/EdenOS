@@ -477,15 +477,15 @@ static BOOL _edenOpenFileWithApplication(NSWorkspace *workspace, NSString *path,
    if (appPath == nil || [appPath length] == 0)
       return NO;
 
-   LSLaunchURLSpec spec;
-   memset(&spec, 0, sizeof(spec));
-   spec.appURL = (CFURLRef)[NSURL fileURLWithPath:appPath];
    const void *items[1] = { (CFURLRef)[NSURL fileURLWithPath:path] };
    CFArrayRef itemURLs = CFArrayCreate(NULL, items, 1, &kCFTypeArrayCallBacks);
    if (itemURLs == NULL)
       return NO;
-   spec.itemURLs = itemURLs;
-   spec.launchFlags = kLSLaunchDefaults;
+   LSLaunchURLSpec spec = {
+      .appURL = (CFURLRef)[NSURL fileURLWithPath:appPath],
+      .itemURLs = itemURLs,
+      .launchFlags = kLSLaunchDefaults
+   };
    OSStatus status = LSOpenFromURLSpec(&spec, NULL);
    CFRelease(itemURLs);
    return status == noErr;

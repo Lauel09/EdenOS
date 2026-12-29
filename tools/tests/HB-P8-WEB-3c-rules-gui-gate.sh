@@ -164,37 +164,14 @@ run_qemu_arch() {
     gate_release_lock
 
     gate_info "[$_arch] Cold-booting QEMU guest"
-    python3 - "$_arch" "$_out" << 'PYEOF'
+    eden_qemu_select "$_arch" --firmware
+    python3 - "$_arch" "$_out" "$EDEN_QEMU_BIN" "$EDEN_QEMU_FW" << 'PYEOF'
 import os, select, shutil, subprocess, sys, time
 
-arch, out = sys.argv[1], sys.argv[2]
+arch, out, qemu_bin, bios_fd = sys.argv[1:5]
 esp, hfs = os.path.join(out, "gate.esp.img"), os.path.join(out, "gate.hfs.img")
 
-def find_qemu_and_bios(qemu_name, bios_name):
-    qemu = shutil.which(qemu_name)
-    brew_prefix = ""
-    try:
-        brew_prefix = subprocess.check_output(["brew", "--prefix"], text=True, stderr=subprocess.DEVNULL).strip()
-    except Exception:
-        pass
-    if not qemu and brew_prefix:
-        cand = os.path.join(brew_prefix, "bin", qemu_name)
-        if os.path.isfile(cand):
-            qemu = cand
-    if not qemu:
-        raise SystemExit(f"error: {qemu_name} not found in PATH")
-    qemu_prefix = os.path.dirname(os.path.dirname(os.path.realpath(qemu)))
-    bios_cands = [os.path.join(qemu_prefix, "share", "qemu", bios_name)]
-    if brew_prefix:
-        bios_cands.append(os.path.join(brew_prefix, "share", "qemu", bios_name))
-    bios_cands.append(os.path.join("/usr/local/share/qemu", bios_name))
-    bios = next((p for p in bios_cands if os.path.isfile(p)), None)
-    if not bios:
-        raise SystemExit(f"error: {bios_name} not found")
-    return qemu, bios
-
 if arch == "arm64":
-    qemu_bin, bios_fd = find_qemu_and_bios("qemu-system-aarch64", "edk2-aarch64-code.fd")
     argv = [
         qemu_bin, "-M", "virt,gic-version=3,highmem=on",
         "-accel", "hvf", "-cpu", "host", "-m", "3G", "-smp", "2",
@@ -207,7 +184,6 @@ if arch == "arm64":
         "-device", "virtio-gpu-pci,xres=1280,yres=800",
     ]
 else:
-    qemu_bin, bios_fd = find_qemu_and_bios("qemu-system-x86_64", "edk2-x86_64-code.fd")
     argv = [
         qemu_bin, "-M", "q35", "-cpu", "Penryn",
         "-m", "3G", "-accel", "tcg", "-device", "virtio-rng-pci",

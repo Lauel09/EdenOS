@@ -104,7 +104,7 @@ pub fn symdef_name(b: []u8) -> Option[string] {
     name_s := raw.raw_str()
     mut name := name_s.trim()
     if name.ends_with("/") {
-        name = name.trim_suffix("/")
+        name = name.trim_suffix("/").clone()
     }
     if name_s.starts_with("#1/") {
         n := parse_dec(name_s.trim_prefix("#1/"))
@@ -141,7 +141,7 @@ pub fn parse_all(b: []u8) -> Result[[..]Member, string] {
         name_s := raw_name.raw_str()
         mut name := name_s.trim()
         if name.ends_with("/") {
-            name = name.trim_suffix("/")
+            name = name.trim_suffix("/").clone()
         }
         mtime_s := field_str(b, math.sat_add(pos, 16), 12)
         uid_s := field_str(b, math.sat_add(pos, 28), 6)

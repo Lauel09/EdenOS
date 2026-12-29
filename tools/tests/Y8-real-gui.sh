@@ -11,6 +11,7 @@
 set -u
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
+. "$ROOT/tools/lib/qemu.sh"
 SYSROOT=${SYSROOT:-$ROOT/../build/sysroot}
 OUT=$ROOT/out/Y8-real-gui
 NOLOCK=0
@@ -79,10 +80,8 @@ fi
 # App prints W1-APPKIT-WIN-OK then keeps the window up for 25 s, so bootcheck
 # stops its poll loop as soon as that marker appears and screenshots the live
 # window.  The default real-profile EXPECT_RE (loader, BSD root, hfs) is kept.
-FW=${OVMF_CODE:-/opt/homebrew/share/qemu/edk2-x86_64-code.fd}
-VARS=${OVMF_VARS:-/opt/homebrew/share/qemu/edk2-i386-vars.fd}
+eden_qemu_select amd64 --firmware
 note "booting with bootcheck --profile real --screenshot"
-OVMF_CODE="$FW" OVMF_VARS="$VARS" \
     tools/bootcheck.sh --profile real --uefi \
         --outdir "$OUT/boot" --json "$OUT/boot/verdict.json" \
         --screenshot --expect 'W1-APPKIT-WIN-OK' \

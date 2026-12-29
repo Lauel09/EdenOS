@@ -23,6 +23,7 @@ done
 case "$ARCH" in arm64|amd64|both) ;; *) echo "Invalid --arch: $ARCH" >&2; exit 2 ;; esac
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
+. "$ROOT/tools/lib/qemu.sh"
 BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 COORD=$(CDPATH= cd -- "$ROOT/../coord" && pwd -P)
 TC="$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin"
@@ -32,8 +33,6 @@ SYSROOT_ARM64="$BUILD/sysroot-arm64"
 SYSROOT_AMD64="$BUILD/sysroot-amd64"
 LOCK="$COORD/buildlock"
 OUT="${GATE_OUT:-$ROOT/../out/HB-L6-nvme-gate}"
-FW_ARM64="${LADDER_FW:-/opt/homebrew/share/qemu/edk2-aarch64-code.fd}"
-FW_AMD64="${OVMF_CODE:-/opt/homebrew/share/qemu/edk2-x86_64-code.fd}"
 SMP="${NVME_SMP:-2}"
 ARM64_TIMEOUT="${NVME_TIMEOUT:-240}"
 AMD64_TIMEOUT="${NVME_AMD64_TIMEOUT:-480}"
@@ -68,7 +67,8 @@ run_arch() {
         target="aarch64-apple-darwin19"
         want_lipo="arm64"
         mkarch="arm64"
-        fw="$FW_ARM64"
+        eden_qemu_select arm64 --firmware
+        fw="$EDEN_QEMU_FW"
         timeout_s="$ARM64_TIMEOUT"
     else
         sysroot="$SYSROOT_AMD64"
@@ -76,7 +76,8 @@ run_arch() {
         target="x86_64-apple-darwin19"
         want_lipo="x86_64"
         mkarch="x86_64"
-        fw="$FW_AMD64"
+        eden_qemu_select amd64 --firmware
+        fw="$EDEN_QEMU_FW"
         timeout_s="$AMD64_TIMEOUT"
     fi
 
@@ -130,6 +131,7 @@ PYMBR
     local guest_cmd="/sbin/newfs_hfs -v NVMeTest /dev/rdisk0s3 && mkdir -p /tmp/nvme_mnt && /sbin/mount_hfs /dev/disk0s3 /tmp/nvme_mnt && /usr/local/bin/HB-L6-nvme-probe /tmp/nvme_mnt --unmount && /sbin/fsck_hfs -n /dev/rdisk0s3; printf 'NVME-FSCK-RC=%d\n' \$?; sync; printf 'NVME-GATE-%s\n' 'DONE'"
 
     echo "=== [$arch] Cold booting QEMU with -device nvme,drive=nvme0,serial=eden-nvme0 ==="
+    eden_qemu_select "$arch" --firmware
     python3 -u - "$arch" "$ser_log" "$qemu_log" "$guest_cmd" "NVME-GATE-DONE" "$timeout_s" "$fw" "$run_img" "$SMP" << 'PYEOF'
 import os, re, select, subprocess, sys, time
 
@@ -139,7 +141,7 @@ marker_b = marker.encode("utf-8")
 
 if arch == "arm64":
     qemu_argv = [
-        "qemu-system-aarch64",
+        os.environ["EDEN_QEMU_BIN"],
         "-M", "virt,gic-version=3,highmem=on",
         "-accel", "hvf", "-cpu", "host", "-m", "2G", "-smp", smp,
         "-bios", fw,
@@ -150,7 +152,7 @@ if arch == "arm64":
     ]
 else:
     qemu_argv = [
-        "qemu-system-x86_64",
+        os.environ["EDEN_QEMU_BIN"],
         "-M", "q35", "-cpu", "Penryn", "-m", "2G", "-smp", smp, "-accel", "tcg",
         "-drive", f"if=pflash,format=raw,readonly=on,file={fw}",
         "-drive", f"file={img},if=none,id=nvme0,format=raw",

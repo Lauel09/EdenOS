@@ -113,21 +113,6 @@ find_tool() {
     gate_die "Required tool not found: $_bin"
 }
 
-find_edk2() {
-    _fd="$1"
-    _brew_prefix=""
-    if command -v brew >/dev/null 2>&1; then
-        _brew_prefix=$(brew --prefix 2>/dev/null || true)
-    fi
-    for _dir in ${_brew_prefix:+"$_brew_prefix/share/qemu"} /usr/local/share/qemu /usr/share/qemu; do
-        if [ -f "$_dir/$_fd" ]; then
-            echo "$_dir/$_fd"
-            return 0
-        fi
-    done
-    gate_die "EDK2 firmware not found: $_fd"
-}
-
 # 1. Generate deterministic moving 320x240 15fps H.264+AAC MP4 fixture
 FFMPEG=$(find_tool ffmpeg)
 mkdir -p "$MEDIA_DIR"
@@ -211,11 +196,13 @@ run_qemu_probe() {
     _eden_out="$_outdir/eden.out"
 
     if [ "$_arch" = "arm64" ]; then
-        _qemu=$(find_tool qemu-system-aarch64)
-        _bios=$(find_edk2 edk2-aarch64-code.fd)
+        eden_qemu_select arm64 --firmware
+        _qemu="$EDEN_QEMU_BIN"
+        _bios="$EDEN_QEMU_FW"
     else
-        _qemu=$(find_tool qemu-system-x86_64)
-        _bios=$(find_edk2 edk2-x86_64-code.fd)
+        eden_qemu_select amd64 --firmware
+        _qemu="$EDEN_QEMU_BIN"
+        _bios="$EDEN_QEMU_FW"
     fi
 
     /usr/bin/python3 - "$_arch" "$_qemu" "$_bios" "$_esp" "$_hfs" "$_serial" "$_clean" "$_qerr" "$_eden_out" "$_timeout" <<'PY'

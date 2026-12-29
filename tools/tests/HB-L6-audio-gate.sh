@@ -14,6 +14,7 @@ done
 case "$ARCH" in arm64|amd64|both) ;; *) echo "Invalid --arch: $ARCH" >&2; exit 2 ;; esac
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+. "$ROOT/tools/lib/qemu.sh"
 BUILD_ROOT="$(cd "$ROOT/../build" && pwd)"
 COORD="$(cd "$ROOT/../coord" && pwd)"
 LOCK="$COORD/buildlock"
@@ -139,7 +140,9 @@ build_and_promote() {
 }
 
 run_qemu_gate() {
-    local arch="$1" sr="$2" fw="$3" timeout_s="$4"
+    local arch="$1" sr="$2" timeout_s="$3"
+    eden_qemu_select "$arch" --firmware
+    local fw="$EDEN_QEMU_FW"
     local img="$OUT/eden-audio-$arch.img"
     local ser="$OUT/$arch-serial.log"
     local err="$OUT/$arch-qemu.stderr"
@@ -177,7 +180,7 @@ import os, re, select, subprocess, sys, time
 arch, ser_path, err_path, timeout_s, fw, esp, hfs = sys.argv[1:8]
 deadline = time.time() + float(timeout_s)
 if arch == "arm64":
-    argv = ["qemu-system-aarch64", "-M", "virt,gic-version=3,highmem=on", "-accel", "hvf",
+    argv = [os.environ["EDEN_QEMU_BIN"], "-M", "virt,gic-version=3,highmem=on", "-accel", "hvf",
             "-cpu", "host", "-m", "2G", "-smp", "2", "-bios", fw,
             "-drive", f"if=none,id=esp,format=raw,file={esp}", "-device", "virtio-blk-device,drive=esp",
             "-device", "ahci,id=ahci0", "-drive", f"if=none,id=root,format=raw,file={hfs}",
@@ -185,7 +188,7 @@ if arch == "arm64":
             "-audiodev", "none,id=aud0", "-device", "intel-hda", "-device", "hda-duplex,audiodev=aud0",
             "-display", "none", "-serial", "stdio", "-monitor", "none", "-no-reboot"]
 else:
-    argv = ["qemu-system-x86_64", "-M", "q35", "-cpu", "Penryn", "-m", "2G", "-accel", "tcg",
+    argv = [os.environ["EDEN_QEMU_BIN"], "-M", "q35", "-cpu", "Penryn", "-m", "2G", "-accel", "tcg",
             "-device", "virtio-rng-pci",
             "-audiodev", "none,id=aud0", "-device", "intel-hda", "-device", "hda-duplex,audiodev=aud0",
             "-drive", f"file={esp},format=raw,file.locking=off",
@@ -277,12 +280,12 @@ if [ "$ARCH" = "arm64" ] || [ "$ARCH" = "both" ]; then
     build_and_promote arm64 arm64 arm64-apple-darwin21 \
         "$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk" \
         "$BUILD_ROOT/sysroot-arm64" "$BUILD_ROOT/out/arm64-obj"
-    run_qemu_gate arm64 "$BUILD_ROOT/sysroot-arm64" /opt/homebrew/share/qemu/edk2-aarch64-code.fd 180 || TOTAL_FAILS=$((TOTAL_FAILS+1))
+    run_qemu_gate arm64 "$BUILD_ROOT/sysroot-arm64" 180 || TOTAL_FAILS=$((TOTAL_FAILS+1))
 fi
 if [ "$ARCH" = "amd64" ] || [ "$ARCH" = "both" ]; then
     build_and_promote amd64 x86_64 x86_64-apple-darwin21 \
         "$ROOT/out/amd64-sdk" "$BUILD_ROOT/sysroot-amd64" "$BUILD_ROOT/out/amd64-obj"
-    run_qemu_gate amd64 "$BUILD_ROOT/sysroot-amd64" /opt/homebrew/share/qemu/edk2-x86_64-code.fd 300 || TOTAL_FAILS=$((TOTAL_FAILS+1))
+    run_qemu_gate amd64 "$BUILD_ROOT/sysroot-amd64" 300 || TOTAL_FAILS=$((TOTAL_FAILS+1))
 fi
 
 [ "$TOTAL_FAILS" -eq 0 ] || { echo "HB-L6-AUDIO-GATE: FAIL (arch=$ARCH)"; exit 1; }

@@ -57,7 +57,9 @@ GATE_SELF=${GATE_SELF:-$0}; rm -f "$GATE_SNAPSHOT"; unset GATE_SNAPSHOT
 # boot (BULKTEST runs one guest at a time), both bounded.
 set -u
 ROOT=$(CDPATH= cd -- "$(dirname -- "$GATE_SELF")/../.." && pwd)
+. "$ROOT/tools/lib/qemu.sh"
 cd "$ROOT" || exit 1
+eden_qemu_select arm64 --firmware
 COORD="$ROOT/../coord"
 SYSROOT_ARM64="${GATE_SYSROOT:-$ROOT/../build/sysroot-arm64}"
 OUT=${GATE_OUT:?GATE_OUT required}
@@ -114,14 +116,11 @@ case "$SMP" in ''|*[!0-9]*) SMP=1;; esac
 TIMEOUT_S=${GATE_TIMEOUT_S:-900}
 ITIMEOUT_S=${GATE_DRIVER_TIMEOUT_S:-600}
 SILENCE_S=${GATE_SILENCE_S:-300}
-FW=${LADDER_FW:-/opt/homebrew/share/qemu/edk2-aarch64-code.fd}
 SERIAL="$OUT/serial.log"
 mkdir -p "$OUT"
 
 fail() { echo "A64-gate-boot: FAIL $*" >&2; exit 1; }
-command -v qemu-system-aarch64 >/dev/null 2>&1 || fail "qemu-system-aarch64 missing"
 command -v mcopy >/dev/null 2>&1 || fail "mcopy (mtools) missing, needed to read loader.log off the ESP"
-[ -f "$FW" ] || fail "firmware missing: $FW (set LADDER_FW)"
 
 KERNEL_PATH="$SYSROOT_ARM64/System/Library/Kernels/kernel"
 KC_PATH="$SYSROOT_ARM64/System/Library/Kernels/kernelcache"
@@ -214,8 +213,8 @@ SER_SOCK="$OUT/serial.sock"
 rm -f "$SER_SOCK" "$OUT/driver.done" "$OUT/qmp.sock"
 : > "$SERIAL"; : > "$OUT/qemu.log"
 # shellcheck disable=SC2086  # EXTRA_QEMU is a fixed device-arg string by contract
-qemu-system-aarch64 -M virt,gic-version=3,highmem=on -accel hvf -cpu host \
-    -m 2G -smp "$SMP" -bios "$FW" \
+"$EDEN_QEMU_BIN" -M virt,gic-version=3,highmem=on -accel hvf -cpu host \
+    -m 2G -smp "$SMP" -bios "$EDEN_QEMU_FW" \
     -drive "if=none,id=esp,format=raw,file=$ESP_IMG" \
     -device virtio-blk-device,drive=esp \
     -device virtio-rng-device -display none \

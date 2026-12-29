@@ -8,13 +8,15 @@
 set -euo pipefail
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
+. "$ROOT/tools/lib/qemu.sh"
 IMG_BASE=${1:-"$ROOT/out/amd64-bringup/eden-amd64"}
 OUT_DIR=${2:-"$ROOT/out/amd64-bringup/parity-gate"}
 TIMEOUT=${AMD64_GATE_TIMEOUT:-360}
 WITH_HTTPS=${AMD64_GATE_HTTPS:-1}
 
-QEMU=${QEMU:-/opt/homebrew/bin/qemu-system-x86_64}
-FW=${OVMF_CODE:-/opt/homebrew/share/qemu/edk2-x86_64-code.fd}
+eden_qemu_select amd64 --firmware
+QEMU="$EDEN_QEMU_BIN"
+FW="$EDEN_QEMU_FW"
 ESP="${IMG_BASE}.esp.img"
 HFS="${IMG_BASE}.hfs.img"
 

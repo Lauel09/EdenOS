@@ -2593,7 +2593,7 @@ static UINT64 find_acpi_rsdp(EFI_SYSTEM_TABLE *st)
 }
 
 /* EFI configuration-table GUID as the canonical lowercase text name of the
- * DT child node (PD-main xnu-loader/src/devtree.c:1192-1211). */
+ * DT child node. */
 static void format_guid_name(char out[37], const EFI_GUID *g)
 {
     static const char hex[] = "0123456789abcdef";
@@ -3408,8 +3408,7 @@ static UINT32 build_device_tree(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *st,
 
     /* chosen: PE_get_random_seed (pexpert/gen/pe_gen.c:147-170) reads
      * /chosen/random-seed and zeroes its bytes in place.  boot-args is the
-     * ESP \boot-args string, i.e. this loader's NVRAM boot-args analogue;
-     * PD-main xnu-loader/src/devtree.c:835 publishes the same property. */
+     * ESP \boot-args string, i.e. this loader's NVRAM boot-args analogue. */
     {
         UINT32 chosen_props = 3u;
         if (smbios_phys) chosen_props++;
@@ -3473,10 +3472,8 @@ static UINT32 build_device_tree(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *st,
 
     /* efi: boot.efi publishes the firmware identity here.  Vendor is a
      * NUL-terminated UCS-2 string from EFI_SYSTEM_TABLE.FirmwareVendor;
-     * revision is the UINT32 FirmwareRevision.  PD-main
-     * xnu-loader/src/devtree.c:1266-1273 uses the same names, encodings and
-     * value types.  Four children: platform, runtime-services,
-     * kernel-compatibility, configuration-table. */
+     * revision is the UINT32 FirmwareRevision.  Four children: platform,
+     * runtime-services, kernel-compatibility, configuration-table. */
     {
         UINTN vlen = 0;
         void *vendor = (void *)L"";
@@ -3499,20 +3496,20 @@ static UINT32 build_device_tree(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *st,
     WPROP_STR("name", "platform");
     WPROP_U64("FSBFrequency", 100000000ULL);
     WPROP_U64("InitialTSC", __rdtsc());
-    /* runtime-services: the firmware's own RuntimeServices physical address
-     * (PD-main xnu-loader/src/devtree.c:1239).  This loader does not yet copy
-     * the table into conventional memory; publishing the real address is a
-     * firmware fact, not a fabricated table. */
+    /* runtime-services: the firmware's own RuntimeServices physical address.
+     * This loader does not yet copy the table into conventional memory;
+     * publishing the real address is a firmware fact, not a fabricated
+     * table. */
     WU32(2); WU32(0);
     WPROP_STR("name", "runtime-services");
     WPROP_U64("table", st ? (UINT64)(UINTN)st->RuntimeServices : 0ULL);
-    /* kernel-compatibility: x86_64 marker, PD-main devtree.c:1245. */
+    /* kernel-compatibility: x86_64 marker. */
     WU32(2); WU32(0);
     WPROP_STR("name", "kernel-compatibility");
     WPROP_U32("x86_64", 1);
     /* configuration-table: boot.efi creates one child per EFI config-table
      * entry with a canonical GUID name, "guid" (16 bytes), "table" (8 bytes)
-     * and an "alias" for ACPI entries (PD-main devtree.c:1175-1219). */
+     * and an "alias" for ACPI and SMBIOS entries. */
     WU32(1); WU32((UINT32)nct);
     WPROP_STR("name", "configuration-table");
     for (i = 0; i < nct; i++) {

@@ -14,10 +14,9 @@ OBJDIR=$BUILD/out/arm64-obj
 SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
 TC=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 LOCK="$COORD/buildlock"
-DENIM=${DENIM:-$HOME/denim/lang/target/release/denim}
-[ -x "$DENIM" ] || DENIM=/Users/ariya/denim/lang/target/release/denim
-[ -x "$DENIM" ] || DENIM=$HOME/.local/bin/denim
-[ -x "$DENIM" ] || { echo "HB-logd-build: missing denim compiler" >&2; exit 2; }
+. "$ROOT/tools/lib/denim.sh"
+eden_denim_select || exit 2
+DENIM=$EDEN_DENIM_BIN
 
 [ -d "$SDK" ] || { echo "HB-logd-build: missing SDK $SDK" >&2; exit 2; }
 [ -d "$SYSROOT" ] || { echo "HB-logd-build: missing sysroot $SYSROOT" >&2; exit 2; }
@@ -37,19 +36,30 @@ rm -rf "$STAGE"
 mkdir -p "$STAGE"
 
 # 2. Emit C11 from strict Denim packages and cross-compile for EdenOS arm64
+rm -f "$STAGE"/logd_denim.ext_*.c "$STAGE"/log_cli_denim.ext_*.c
 "$DENIM" build "$ROOT/CoreServices/logd" --emit-c "$STAGE/logd_denim.c"
+LOGD_SHIMS=
+for _c in "$STAGE"/logd_denim.ext_*.c; do
+    [ -f "$_c" ] && LOGD_SHIMS="$LOGD_SHIMS $_c"
+done
+# shellcheck disable=SC2086
 "$TC/usr/bin/clang" --target=aarch64-apple-darwin -isysroot "$SDK" \
     -mmacos-version-min=11.0 -O2 -std=c11 -Wall -Wextra \
     -Wno-unused-function -Wno-unused-parameter -fno-strict-aliasing \
     -fuse-ld="$TC/usr/bin/ld64" \
-    -I"$STAGE" -o "$STAGE/logd" "$ROOT/CoreServices/logd/c/os_kqueue.c"
+    -I"$STAGE" -o "$STAGE/logd" "$ROOT/CoreServices/logd/c/os_kqueue.c" $LOGD_SHIMS
 
 "$DENIM" build "$ROOT/tools/clt/log" --emit-c "$STAGE/log_cli_denim.c"
+LOG_SHIMS=
+for _c in "$STAGE"/log_cli_denim.ext_*.c; do
+    [ -f "$_c" ] && LOG_SHIMS="$LOG_SHIMS $_c"
+done
+# shellcheck disable=SC2086
 "$TC/usr/bin/clang" --target=aarch64-apple-darwin -isysroot "$SDK" \
     -mmacos-version-min=11.0 -O2 -std=c11 -Wall -Wextra \
     -Wno-unused-function -Wno-unused-parameter -fno-strict-aliasing \
     -fuse-ld="$TC/usr/bin/ld64" \
-    -I"$STAGE" -o "$STAGE/log" "$ROOT/tools/clt/log/c/os_sock.c"
+    -I"$STAGE" -o "$STAGE/log" "$ROOT/tools/clt/log/c/os_sock.c" $LOG_SHIMS
 
 # 3. Compile unmodified macOS arm64 HB-logd-probe (Foundation + os_log + os_signpost)
 clang -arch arm64 -mmacosx-version-min=11.0 -O2 -fobjc-arc \

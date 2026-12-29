@@ -47,24 +47,6 @@ release_bootslot() {
     fi
 }
 
-find_edk2() {
-    _qbin="$1"
-    _fname="$2"
-    _qdir=$(dirname -- "$_qbin")
-    for _cand in \
-        "$_qdir/../share/qemu/$_fname" \
-        "/usr/local/share/qemu/$_fname" \
-        "/usr/share/qemu/$_fname" \
-        "/usr/share/edk2/aarch64/$_fname" \
-        "/usr/share/edk2/ovmf/$_fname"; do
-        if [ -r "$_cand" ]; then
-            echo "$_cand"
-            return 0
-        fi
-    done
-    return 1
-}
-
 gate_info "[host] Compiling & running macOS reference oracle"
 gate_diff_host "$PROBE_SRC" "$HOST_OUT" -O2 -Wall -Wno-deprecated-declarations -framework AppKit -framework Foundation
 if ! grep -q "PROBE_DONE FAILS=0" "$HOST_OUT"; then
@@ -188,15 +170,15 @@ run_gate() {
     if [ "$_arch" = "arm64" ]; then
         _sys="$GATE_BUILD/sysroot-arm64"
         _mka="arm64"
-        _qbin=$(command -v qemu-system-aarch64 2>/dev/null || true)
-        [ -n "$_qbin" ] || gate_die "qemu-system-aarch64 not found in PATH"
-        _edk2=$(find_edk2 "$_qbin" "edk2-aarch64-code.fd") || gate_die "edk2-aarch64-code.fd not found"
+        eden_qemu_select arm64 --firmware
+        _qbin="$EDEN_QEMU_BIN"
+        _edk2="$EDEN_QEMU_FW"
     else
         _sys="$GATE_BUILD/sysroot-amd64"
         _mka="x86_64"
-        _qbin=$(command -v qemu-system-x86_64 2>/dev/null || true)
-        [ -n "$_qbin" ] || gate_die "qemu-system-x86_64 not found in PATH"
-        _edk2=$(find_edk2 "$_qbin" "edk2-x86_64-code.fd") || gate_die "edk2-x86_64-code.fd not found"
+        eden_qemu_select amd64 --firmware
+        _qbin="$EDEN_QEMU_BIN"
+        _edk2="$EDEN_QEMU_FW"
     fi
 
     cleanup_gate() {

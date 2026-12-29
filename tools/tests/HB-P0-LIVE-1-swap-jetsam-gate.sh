@@ -16,6 +16,7 @@
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
+. "$ROOT/tools/lib/qemu.sh"
 BUILD=${BUILD:-$(CDPATH= cd -- "$ROOT/../build" && pwd -P)}
 PROBE_SRC="$ROOT/tools/tests/HB-P0-LIVE-1-swap-jetsam-probe.c"
 WORK=${P0_LIVE1_WORK:-"/tmp/HB-P0-LIVE-1"}
@@ -32,33 +33,6 @@ elif [ -x /usr/local/bin/brew ]; then # probe
     BREW_PREFIX=$(HOME="${HOME:-/tmp}" /usr/local/bin/brew --prefix 2>/dev/null || true)
 fi
 
-find_qemu_bin() {
-    _qname="$1"
-    if command -v "$_qname" >/dev/null 2>&1; then
-        command -v "$_qname"
-        return 0
-    fi
-    for _d in ${BREW_PREFIX:+"$BREW_PREFIX/bin"} /usr/local/bin /usr/bin; do
-        if [ -x "$_d/$_qname" ]; then
-            printf '%s\n' "$_d/$_qname"
-            return 0
-        fi
-    done
-    echo "ERROR: $_qname not found in PATH or Homebrew prefix" >&2
-    return 1
-}
-
-find_edk2_fw() {
-    _fname="$1"
-    for _d in ${BREW_PREFIX:+"$BREW_PREFIX/share/qemu"} /usr/local/share/qemu /usr/share/qemu; do
-        if [ -f "$_d/$_fname" ]; then
-            printf '%s\n' "$_d/$_fname"
-            return 0
-        fi
-    done
-    echo "ERROR: $_fname not found in Homebrew or system qemu share dir" >&2
-    return 1
-}
 SDK_ARM64="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
 SDK_AMD64="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk"
 [ -d "$SDK_AMD64" ] || SDK_AMD64="$BUILD/sdk-edenos-amd64"
@@ -165,8 +139,9 @@ run_guest_arch() {
     mkfifo "$QB.in" "$QB.out"
 
     if [ "$_arch" = "arm64" ]; then
-        _qemu_bin=$(find_qemu_bin qemu-system-aarch64)
-        _edk2_fw=$(find_edk2_fw edk2-aarch64-code.fd)
+        eden_qemu_select arm64 --firmware
+        _qemu_bin="$EDEN_QEMU_BIN"
+        _edk2_fw="$EDEN_QEMU_FW"
         set -- "$_qemu_bin" \
             -machine virt,gic-version=3,highmem=on -accel hvf -cpu host \
             -m "$_mem_mb" -smp 2 \
@@ -179,8 +154,9 @@ run_guest_arch() {
             -chardev "pipe,id=qmp0,path=$QB" -mon chardev=qmp0,mode=control \
             -snapshot -display none -monitor none -no-reboot -no-shutdown -serial stdio
     else
-        _qemu_bin=$(find_qemu_bin qemu-system-x86_64)
-        _edk2_fw=$(find_edk2_fw edk2-x86_64-code.fd)
+        eden_qemu_select amd64 --firmware
+        _qemu_bin="$EDEN_QEMU_BIN"
+        _edk2_fw="$EDEN_QEMU_FW"
         set -- "$_qemu_bin" \
             -M q35 -cpu Penryn -m "$_mem_mb" -smp 2 -accel tcg \
             -vga none -device VGA,xres=1280,yres=800 \

@@ -43,6 +43,7 @@ set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 . "$SCRIPT_DIR/lib/common.sh"
+. "$SCRIPT_DIR/lib/denim.sh"
 
 MODE=
 ROOT_DIR=
@@ -326,8 +327,15 @@ denim_tool() {
 }
 
 build_denim_tool() {
-    _denim=$(command -v denim 2>/dev/null || echo "$HOME/.local/bin/denim")
-    [ -x "$_denim" ] || return 1
+    [ -n "${_denim_tool_failed:-}" ] && return 1
+    if [ -z "${_denim_tool_bin:-}" ]; then
+        if ! eden_denim_select; then
+            _denim_tool_failed=1
+            return 1
+        fi
+        _denim_tool_bin=$EDEN_DENIM_BIN
+    fi
+    _denim=$_denim_tool_bin
     mkdir -p "$_dir" || return 1
     # Denim writes <package>/out, so builds of one package must not overlap.
     _waited=0

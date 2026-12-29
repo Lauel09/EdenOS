@@ -161,21 +161,6 @@ find_host_tool() {
     return 1
 }
 
-find_edk2() {
-    _fd="$1"
-    _brew_prefix=""
-    if command -v brew >/dev/null 2>&1; then
-        _brew_prefix=$(brew --prefix 2>/dev/null || true)
-    fi
-    for _dir in ${_brew_prefix:+"$_brew_prefix/share/qemu"} /usr/local/share/qemu /usr/share/qemu; do
-        if [ -f "$_dir/$_fd" ]; then
-            echo "$_dir/$_fd"
-            return 0
-        fi
-    done
-    gate_die "EDK2 firmware not found: $_fd"
-}
-
 # 1. Generate deterministic ~1.5s H.264 + AAC 440Hz sine MP4 test clip in $GATE_OUT
 FFMPEG=$(find_host_tool ffmpeg) || gate_die "Host ffmpeg not found (required to generate test MP4)"
 gate_info "Generating deterministic 1.5s H.264+AAC 440Hz sine MP4 clip"
@@ -219,11 +204,13 @@ run_qemu_probe() {
     _eden_out="$_outdir/eden.out"
 
     if [ "$_arch" = "arm64" ]; then
-        _qemu=$(find_host_tool qemu-system-aarch64) || gate_die "qemu-system-aarch64 not found"
-        _bios=$(find_edk2 edk2-aarch64-code.fd)
+        eden_qemu_select arm64 --firmware
+        _qemu="$EDEN_QEMU_BIN"
+        _bios="$EDEN_QEMU_FW"
     else
-        _qemu=$(find_host_tool qemu-system-x86_64) || gate_die "qemu-system-x86_64 not found"
-        _bios=$(find_edk2 edk2-x86_64-code.fd)
+        eden_qemu_select amd64 --firmware
+        _qemu="$EDEN_QEMU_BIN"
+        _bios="$EDEN_QEMU_FW"
     fi
 
     /usr/bin/python3 - "$_arch" "$_qemu" "$_bios" "$_esp" "$_hfs" "$_serial" "$_clean" "$_qerr" "$_eden_out" "$_timeout" <<'PY'

@@ -11,6 +11,7 @@ set -eu
 
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
+. "$ROOT/tools/lib/qemu.sh"
 BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 COORD=$(CDPATH= cd -- "$ROOT/../coord" && pwd -P)
 TC="$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain"
@@ -156,9 +157,10 @@ run_boot_case() {
 
     if [ "$_arch" = "arm64" ]; then
         _timeout="${P8_GPU1_TIMEOUT_ARM64:-180}"
-        set -- /opt/homebrew/bin/qemu-system-aarch64 \
+        eden_qemu_select arm64 --firmware
+        set -- "$EDEN_QEMU_BIN" \
             -M virt,gic-version=3,highmem=on -accel hvf -cpu host -smp 2 -m 2G \
-            -bios /opt/homebrew/share/qemu/edk2-aarch64-code.fd \
+            -bios "$EDEN_QEMU_FW" \
             -device "$_gpu_dev" \
             -drive "if=none,id=esp,format=raw,file=$_esp" \
             -device virtio-blk-device,drive=esp \
@@ -168,12 +170,13 @@ run_boot_case() {
             -display none -monitor none -no-reboot -serial stdio
     else
         _timeout="${P8_GPU1_TIMEOUT_AMD64:-360}"
-        set -- /opt/homebrew/bin/qemu-system-x86_64 \
+        eden_qemu_select amd64 --firmware
+        set -- "$EDEN_QEMU_BIN" \
             -M q35 -cpu Penryn -m 2G -accel tcg \
             -vga none -device "$_gpu_dev" \
             -drive "file=$_esp,format=raw,file.locking=off" \
             -drive "file=$_hfs,format=raw,file.locking=off" \
-            -drive "if=pflash,format=raw,readonly=on,file=/opt/homebrew/share/qemu/edk2-x86_64-code.fd" \
+            -drive "if=pflash,format=raw,readonly=on,file=$EDEN_QEMU_FW" \
             -snapshot -display none -monitor none -no-reboot -no-shutdown -serial stdio
     fi
 
@@ -324,7 +327,8 @@ for _a in $ARCHES; do
             TOTAL_FAILS=$((TOTAL_FAILS + 1))
         fi
         # Case B: VirtIO-GPU with blob=true,hostmem=256M if host QEMU supports rutabaga/udmabuf
-        if /opt/homebrew/bin/qemu-system-aarch64 -M virt -device virtio-gpu-pci,blob=true,hostmem=256M -display none -S -qmp null 2>&1 | grep -qi "need rutabaga or udmabuf"; then
+        eden_qemu_select arm64
+        if "$EDEN_QEMU_BIN" -M virt -device virtio-gpu-pci,blob=true,hostmem=256M -display none -S -qmp null 2>&1 | grep -qi "need rutabaga or udmabuf"; then
             echo "  [arm64/blob] INFO: host QEMU lacks rutabaga/udmabuf for blob=true; 2D fallback path verified above"
         else
             if ! run_boot_case "arm64" "blob" "virtio-gpu-pci,blob=true,hostmem=256M" "$_img"; then

@@ -39,6 +39,7 @@
 # Prints "N1-vmstick PASS" or "N1-vmstick FAIL: <specific reason>"; exit 0/1.
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+. "$ROOT/tools/lib/qemu.sh"
 cd "$ROOT"
 P=out/N1-vmstick
 [ "${1:-}" = --out-prefix ] && P=$2
@@ -51,13 +52,11 @@ SYSROOT=${N1_SYSROOT:-$ROOT/../build/sysroot}
 [ -d "$SYSROOT" ] || fail "sysroot missing at $SYSROOT (set N1_SYSROOT; build it first)"
 [ -f "$SYSROOT/System/Library/Kernels/kernel" ] ||
     fail "no kernel at $SYSROOT/System/Library/Kernels/kernel"
-command -v qemu-system-x86_64 >/dev/null 2>&1 ||
-    fail "qemu-system-x86_64 not on PATH"
+eden_qemu_select amd64 --firmware
 command -v mtype >/dev/null 2>&1 ||
     fail "mtools (mtype) not on PATH (needed to read loader.log from the ESP)"
-FW=${QEMU_FW_DIR:-/opt/homebrew/share/qemu}
-[ -f "$FW/edk2-x86_64-code.fd" ] && [ -f "$FW/edk2-i386-vars.fd" ] ||
-    fail "OVMF firmware missing under $FW (set QEMU_FW_DIR)"
+[ -n "$EDEN_QEMU_FW_VARS" ] && [ -f "$EDEN_QEMU_FW_VARS" ] ||
+    fail "OVMF variable store missing for $EDEN_QEMU_FW (set EDEN_FW_VARS_AMD64)"
 
 SLOT=
 BUILDLOCK="$COORD/buildlock"
@@ -144,8 +143,8 @@ printf 'N1 %s %s vmstick\n' "$$" "$(date +%s)" > "$COORD/$SLOT/owner"
 echo "N1-vmstick: took $SLOT, stick image built (see $P/image.log)"
 
 # --- no-serial USB-stick boot + late QMP screendump --------------------------
-cp "$FW/edk2-i386-vars.fd" "$P/vars.fd"
-python3 - "$P" "${N1_BOOT_SECS:-150}" "$FW" <<'PY' > "$P/boot.log" 2>&1 || fail "USB-stick boot/QMP screendump failed (see $P/boot.log)"
+cp "$EDEN_QEMU_FW_VARS" "$P/vars.fd"
+python3 - "$P" "${N1_BOOT_SECS:-150}" "$EDEN_QEMU_FW" <<'PY' > "$P/boot.log" 2>&1 || fail "USB-stick boot/QMP screendump failed (see $P/boot.log)"
 import os
 import signal
 import socket
@@ -166,9 +165,9 @@ except FileNotFoundError:
     pass
 
 args = [
-    "qemu-system-x86_64", "-machine", "q35", "-cpu", "Skylake-Client",
+    os.environ["EDEN_QEMU_BIN"], "-machine", "q35", "-cpu", "Skylake-Client",
     "-m", "2G", "-smp", "4", "-display", "none", "-no-reboot", "-no-shutdown",
-    "-drive", "if=pflash,format=raw,readonly=on,file=%s/edk2-x86_64-code.fd" % fw,
+    "-drive", "if=pflash,format=raw,readonly=on,file=%s" % fw,
     "-drive", "if=pflash,format=raw,file=%s" % vars_fd,
     "-device", "qemu-xhci,id=xhci",
     "-drive", "if=none,id=stick,format=raw,file=%s" % stick_path,

@@ -73,6 +73,7 @@
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+. "$ROOT/tools/lib/qemu.sh"
 . "$ROOT/tools/lib/log.sh"
 LOG_COMPONENT=xnu-boot
 BUILD_DIR="$ROOT/../build"
@@ -101,7 +102,9 @@ TRACE=0
 GDBSTUB=0
 STOP_ON=""
 SCREENDUMPS=""
-FW=${QEMU_FW_DIR:-/opt/homebrew/share/qemu}
+eden_qemu_select amd64 --firmware
+FW="$EDEN_QEMU_FW"
+FW_VARS="$EDEN_QEMU_FW_VARS"
 SYSROOT="$BUILD_DIR/sysroot"
 
 while [ $# -gt 0 ]; do
@@ -150,9 +153,8 @@ if [ "$INTERACTIVE" = 1 ]; then
 fi
 
 [ -f "$KERNEL" ] || log_fatal "no kernel at $KERNEL (build it: tools/macbuild.sh --stage Kernel)" 2
-for f in "$FW/edk2-x86_64-code.fd" "$FW/edk2-i386-vars.fd"; do
-    [ -f "$f" ] || log_fatal "missing firmware $f (set QEMU_FW_DIR)" 2
-done
+[ -f "$FW" ] || log_fatal "missing firmware $FW (set EDEN_QEMU_AMD64 or QEMU_FW_DIR)" 2
+[ -n "$FW_VARS" ] && [ -f "$FW_VARS" ] || log_fatal "missing firmware variable store for $FW (set EDEN_FW_VARS_AMD64 or QEMU_FW_DIR)" 2
 if [ -n "$SERIAL_INPUT" ]; then
     [ -f "$SERIAL_INPUT" ] || log_fatal "no such --serial-input file: $SERIAL_INPUT" 2
     command -v python3 >/dev/null 2>&1 || log_fatal "--serial-input needs python3" 2
@@ -200,7 +202,7 @@ if [ -d "$HFS_ENC_SRC" ] && [ ! -d "$OUT/fat/System/Library/Extensions/hfs_encod
 fi
 find "$OUT/fat/System/Library/Extensions" -name '*.dSYM' -exec rm -rf {} + 2>/dev/null || true
 chmod -R u+rwX "$OUT/fat"
-cp "$FW/edk2-i386-vars.fd" "$OUT/vars.fd"
+cp "$FW_VARS" "$OUT/vars.fd"
 
 if [ -n "$BOOT_ARGS" ]; then
     printf '%s\n' "$BOOT_ARGS" > "$OUT/fat/boot-args"
@@ -356,9 +358,9 @@ fi
 log_info "kernel $(shasum -a 256 "$KERNEL" | cut -c1-16) $(ls -l "$KERNEL" | awk '{print $6, $7, $8}')"
 log_info "loader $(shasum -a 256 "$OUT/fat/EFI/BOOT/BOOTX64.EFI" | cut -c1-16), kext_bundles $kext_count, cpu $CPU"
 
-set -- qemu-system-x86_64 -machine q35 -cpu "$CPU" -m 2048 \
+set -- "$EDEN_QEMU_BIN" -machine q35 -cpu "$CPU" -m 2048 \
     -display none -no-reboot -no-shutdown \
-    -drive if=pflash,format=raw,readonly=on,file="$FW/edk2-x86_64-code.fd" \
+    -drive if=pflash,format=raw,readonly=on,file="$FW" \
     -drive if=pflash,format=raw,file="$OUT/vars.fd" \
     -drive format=raw,file=fat:rw:"$OUT/fat" \
     -device virtio-rng-pci

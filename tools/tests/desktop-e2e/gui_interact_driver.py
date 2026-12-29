@@ -862,8 +862,9 @@ class Desktop(Probes):
             self.wait_log(r"LOGINWINDOW: screen unlocked user=eden", n_rec, 6)
             time.sleep(0.8)
 
-        # 3. SkyLightServer kill & launchd recovery.
-        break_sky = bool({"skylight_recover", "p2_live_54"} & BROKEN)
+        # 3. SkyLightServer kill & launchd recovery, timed to the first new frame.
+        break_sky = bool({"skylight_recover", "skylight_locked_recover", "p2_live_54"} & BROKEN)
+        bar_box = (8, 2, 220, 22)
         self._focus_terminal()
         m_old, _ = self._run_terminal_cmd(
             "echo P54_SKY_OLD $(ps -axo pid,command | grep SkyLightServer | grep -v grep) > /dev/console",
@@ -871,11 +872,23 @@ class Desktop(Probes):
         )
         old_pid = int(m_old.group(1)) if m_old else None
         stopped = False
+        first_frame_ms = None
         n_stop = len(self.log())
+        pre_stop_bar = self.crop(self.frame(), bar_box, 2)
         if not break_sky:
             self.q.type_text("launchctl stop com.apple.WindowServer > /dev/console 2>&1\n")
-            stopped = self.wait_log(r"com\.apple\.WindowServer: Stopping job", n_stop, 8) is not None
-            time.sleep(3.0)
+            stopped = self.wait_log(r"com\.apple\.WindowServer: Stopping job", n_stop,
+                                    8) is not None
+            if stopped:
+                t_stop = time.monotonic()
+                end_t = t_stop + 15.0
+                while time.monotonic() < end_t:
+                    if crop_differs(self.crop(self.frame(), bar_box, 2), pre_stop_bar, 15):
+                        first_frame_ms = (time.monotonic() - t_stop) * 1000.0
+                        break
+                    time.sleep(0.04)
+                self.wait_log(r"LOGINWINDOW: desktop session restored", n_stop, 8)
+        recover_ok = first_frame_ms is not None and first_frame_ms <= 5000.0
         shell_ok = self.until(lambda: all(s in self.procs() for s in SHELL), 12)
         if not break_sky:
             post_layout = self.wait_dock_layout(timeout=8.0, start=n_stop)
@@ -908,9 +921,104 @@ class Desktop(Probes):
         st2 = self.stats()
         frames_delta = st2["frames"] - st1["frames"]
         self.check("skylight-recover",
-                   stopped and respawned and shell_ok and frames_delta > 0,
-                   f"old_pid={old_pid} new_pid={new_pid} stopped={stopped} shell_ok={shell_ok} "
-                   f"dock_ok={dock_ok} menu_ok={menu_ok} frames_delta={frames_delta}")
+                   stopped and recover_ok and respawned and shell_ok and frames_delta > 0,
+                   f"old_pid={old_pid} new_pid={new_pid} stopped={stopped} "
+                   f"recover_ms={first_frame_ms if first_frame_ms is None else int(first_frame_ms)} "
+                   f"shell_ok={shell_ok} dock_ok={dock_ok} menu_ok={menu_ok} "
+                   f"frames_delta={frames_delta}")
+
+        # 4. SkyLightServer stop while locked must return locked, never exposing the desktop.
+        break_lock_sky = bool(
+            {"skylight_locked_recover", "skylight_recover", "p2_live_54"} & BROKEN)
+        self._focus_terminal()
+        desktop_bar = self.crop(self.frame(), bar_box, 2)
+        emblem_box = (4, 0, 40, 26)
+        desktop_emblem = self.crop(self.frame(), emblem_box, 2)
+        armed = False
+        if not break_lock_sky:
+            armed_m, _ = self._run_terminal_cmd(
+                "(sleep 5;launchctl stop com.apple.WindowServer >/dev/console)"
+                "&echo LOCKSTOP_ARMED >/dev/console",
+                r"LOCKSTOP_ARMED", timeout=20.0,
+            )
+            armed = armed_m is not None
+        n_lock = len(self.log())
+        self.q.ctrl_cmd_q()
+        locked2 = self.wait_log(r"LOGINWINDOW: lock screen active", n_lock, 8) is not None
+        time.sleep(0.8)
+        lock_hidden = locked2 and crop_differs(desktop_bar, self.crop(self.frame(), bar_box, 2), 15)
+        stopped2 = lock_restored = after_hidden = no_early_unlock = False
+        if armed and locked2 and not break_lock_sky:
+            n_stop2 = len(self.log())
+            stopped2 = self.wait_log(r"com\.apple\.WindowServer: Stopping job", n_stop2,
+                                     12) is not None
+            lock_restored = self.wait_log(
+                r"LOGINWINDOW: SkyLightServer recovered mode=1 action=\d+ st=0",
+                n_stop2, 12) is not None and self.wait_log(
+                r"LOGINWINDOW: lock screen restored after SkyLightServer restart",
+                n_stop2, 8) is not None
+            time.sleep(0.8)
+            after_hidden = crop_differs(desktop_bar, self.crop(self.frame(), bar_box, 2), 15)
+            no_early_unlock = "LOGINWINDOW: screen unlocked user=eden" not in self.log()[n_stop2:]
+        n_unlock2 = len(self.log())
+        unlocked2 = False
+        if locked2:
+            self.press(640, 538)
+            time.sleep(0.2)
+            self.q.type_text("edenpass")
+            self.q.press_return()
+            unlocked2 = self.wait_log(
+                r"LOGINWINDOW: screen unlocked user=eden", n_unlock2, 8) is not None
+            time.sleep(0.8)
+        restored_bar = unlocked2 and self.until(
+            lambda: not crop_differs(
+                desktop_emblem, self.crop(self.frame(), emblem_box, 2), 25), 4.0)
+        time.sleep(0.3)
+        dock_back = unlocked2 and self.wait_log(r"DOCK-LAYOUT", n_unlock2, 8) is not None
+        self.check("skylight-locked-recover",
+                   armed and locked2 and lock_hidden and stopped2 and lock_restored and
+                   after_hidden and no_early_unlock and unlocked2 and restored_bar and dock_back,
+                   f"armed={armed} locked={locked2} lock_hidden={lock_hidden} "
+                   f"stopped={stopped2} restored={lock_restored} still_locked={after_hidden} "
+                   f"early_unlock={not no_early_unlock} unlocked={unlocked2} "
+                   f"bar_restored={restored_bar} dock_back={dock_back}")
+
+        # 5. Two threads of an app keep using SkyLight across a restart without hanging.
+        break_threads = bool({"skylight_recover", "p2_live_54"} & BROKEN)
+        self._focus_terminal()
+        threads_begun = threads_stopped = threads_done = threads_restored = False
+        ok0 = ok1 = -1
+        t0 = t1 = -1
+        detail = ""
+        if not break_threads:
+            n_th = len(self.log())
+            self.q.type_text(
+                " /usr/local/bin/guigate-agent --skylight-threads 6 >/dev/console 2>&1 &\n")
+            threads_begun = self.wait_log(
+                r"GUIPROBE SKYLIGHT-THREADS BEGIN", n_th, 8) is not None
+            if threads_begun:
+                n_stop3 = len(self.log())
+                self.q.type_text("launchctl stop com.apple.WindowServer >/dev/console 2>&1\n")
+                threads_stopped = self.wait_log(
+                    r"com\.apple\.WindowServer: Stopping job", n_stop3, 8) is not None
+                done_m = self.wait_log(
+                    r"GUIPROBE SKYLIGHT-THREADS DONE calls0=(\d+) ok0=(\d+) fail0=(\d+) "
+                    r"max0=(\d+) calls1=(\d+) ok1=(\d+) fail1=(\d+) max1=(\d+)",
+                    n_stop3, 15)
+                threads_done = done_m is not None
+                if done_m:
+                    ok0, ok1 = int(done_m.group(2)), int(done_m.group(6))
+                    t0, t1 = int(done_m.group(4)), int(done_m.group(8))
+                threads_restored = self.wait_log(
+                    r"LOGINWINDOW: desktop session restored", n_stop3, 10) is not None
+                detail = (f"begun={threads_begun} stopped={threads_stopped} "
+                          f"done={threads_done} ok0={ok0 if done_m else -1} "
+                          f"ok1={ok1 if done_m else -1} max0={t0} max1={t1} "
+                          f"restored={threads_restored}")
+        ok = (threads_begun and threads_stopped and threads_done and threads_restored and
+              ok0 > 0 and ok1 > 0 and 0 <= t0 <= 5000 and 0 <= t1 <= 5000)
+        self.check("skylight-threads-recover", ok, detail)
+        time.sleep(0.4)
 
     def finish(self):
         procs = self.procs()

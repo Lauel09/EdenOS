@@ -74,50 +74,14 @@ run_qemu_probe() {
     _outdir="$4"
     _timeout="${5:-180}"
 
-    python3 - "$_arch" "$_esp" "$_hfs" "$_outdir" "$_timeout" "$GATE_ROOT" << 'PY'
+    eden_qemu_select "$_arch" --firmware
+    python3 - "$_arch" "$_esp" "$_hfs" "$_outdir" "$_timeout" "$GATE_ROOT" "$EDEN_QEMU_BIN" "$EDEN_QEMU_FW" << 'PY'
 import os, re, select, shutil, subprocess, sys, time
 
 arch, esp, hfs, outdir, timeout_s, repo_root = sys.argv[1:7]
 timeout = int(timeout_s)
 
-def find_qemu(name):
-    p = shutil.which(name)
-    if p:
-        return p
-    brew = shutil.which("brew")
-    if brew:
-        try:
-            bp = subprocess.check_output([brew, "--prefix"], text=True).strip()
-            cand = os.path.join(bp, "bin", name)
-            if os.path.isfile(cand):
-                return cand
-        except Exception:
-            pass
-    for d in ("/usr/local/bin", "/usr/bin"):
-        cand = os.path.join(d, name)
-        if os.path.isfile(cand):
-            return cand
-    return None
-
-def find_bios():
-    cands = [
-        os.path.join(repo_root, "tools/qemu/QEMU_EFI.fd"),
-    ]
-    brew = shutil.which("brew")
-    if brew:
-        try:
-            bp = subprocess.check_output([brew, "--prefix"], text=True).strip()
-            cands.append(os.path.join(bp, "share/qemu/edk2-aarch64-code.fd"))
-        except Exception:
-            pass
-    cands.append("/usr/local/share/qemu/edk2-aarch64-code.fd")
-    for c in cands:
-        if os.path.isfile(c):
-            return c
-    return None
-
-qemu = find_qemu("qemu-system-aarch64")
-bios = find_bios()
+qemu, bios = sys.argv[7], sys.argv[8]
 if not qemu or not bios:
     print(f"P1-LIVE-50-GATE-FAIL reason=missing_qemu_or_bios qemu={qemu} bios={bios}", file=sys.stderr)
     sys.exit(1)
