@@ -76,6 +76,11 @@ typedef struct HSUIThemePalette {
     HSUIColor controlFocusGlowOuter;
     HSUIColor menuSelectionTop;
     HSUIColor menuSelectionBottom;
+    HSUIColor menuBarTop;
+    HSUIColor menuBarBottom;
+    HSUIColor menuBarSeparator;
+    HSUIColor menuBarSelectionTop;
+    HSUIColor menuBarSelectionBottom;
     HSUIColor controlSwitchOffTrackTop;
     HSUIColor controlSwitchThumbTop;
 } HSUIThemePalette;
@@ -120,6 +125,7 @@ typedef struct HSUIThemeStyles {
     char dockTooltip[CUI_HARMONY_STYLE_NAME_MAX];
     char dockBadge[CUI_HARMONY_STYLE_NAME_MAX];
     char menuStyle[CUI_HARMONY_STYLE_NAME_MAX];
+    char menuBarStyle[CUI_HARMONY_STYLE_NAME_MAX];
     char popoverStyle[CUI_HARMONY_STYLE_NAME_MAX];
     char buttonStyle[CUI_HARMONY_STYLE_NAME_MAX];
     char tooltipStyle[CUI_HARMONY_STYLE_NAME_MAX];

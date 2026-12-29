@@ -809,7 +809,7 @@ static void test_appearance_popover_controls_and_lock_suppression(void) {
     assert(ma.dark == true && ma.setDarkCalls == 1);
     assert(SUIAppearancePopoverIsDark(pop) == true);
 
-    /* Click Classic card */
+    /* Click Classic card (Classic hides the Backdrop Blur row per #469) */
     r = lay.targetRectsPt[SUI_APPEAR_TARGET_CLASSIC];
     assert(
         SUIPopoverHostHandlePointerDown(host, px + r.x + r.width * 0.5, py + r.y + r.height * 0.5));
@@ -817,6 +817,15 @@ static void test_appearance_popover_controls_and_lock_suppression(void) {
         SUIPopoverHostHandlePointerUp(host, px + r.x + r.width * 0.5, py + r.y + r.height * 0.5));
     assert(ma.family == CUIHarmonyThemeFamilyClassic && ma.setFamilyCalls == 1);
     assert(SUIAppearancePopoverGetFamily(pop) == CUIHarmonyThemeFamilyClassic);
+
+    /* Switch back to Modern so the Backdrop Blur row is visible and interactive */
+    r = lay.targetRectsPt[SUI_APPEAR_TARGET_MODERN];
+    assert(
+        SUIPopoverHostHandlePointerDown(host, px + r.x + r.width * 0.5, py + r.y + r.height * 0.5));
+    assert(
+        SUIPopoverHostHandlePointerUp(host, px + r.x + r.width * 0.5, py + r.y + r.height * 0.5));
+    assert(ma.family == CUIHarmonyThemeFamilyModern && ma.setFamilyCalls == 2);
+    assert(SUIAppearancePopoverGetFamily(pop) == CUIHarmonyThemeFamilyModern);
 
     /* Click Backdrop Blur row -> turns ON, click again -> turns OFF */
     r = lay.targetRectsPt[SUI_APPEAR_TARGET_BLUR];

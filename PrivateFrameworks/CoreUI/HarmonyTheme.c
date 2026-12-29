@@ -181,9 +181,9 @@ static bool hthm_is_known_style(const char *part, const char *val) {
     if (strcmp(part, "dock.tooltip") == 0 || strcmp(part, "dock.badge") == 0) {
         return strcmp(val, "pill") == 0 || strcmp(val, "classic") == 0;
     }
-    if (strcmp(part, "menu.style") == 0 || strcmp(part, "popover.style") == 0 ||
-        strcmp(part, "button.style") == 0 || strcmp(part, "tooltip.style") == 0 ||
-        strcmp(part, "window.style") == 0) {
+    if (strcmp(part, "menu.style") == 0 || strcmp(part, "menuBar.style") == 0 ||
+        strcmp(part, "popover.style") == 0 || strcmp(part, "button.style") == 0 ||
+        strcmp(part, "tooltip.style") == 0 || strcmp(part, "window.style") == 0) {
         return strcmp(val, "modern") == 0 || strcmp(val, "classic") == 0;
     }
     if (strcmp(part, "window.controls") == 0) {

@@ -544,6 +544,14 @@ bool HSUIThemeLoadWithProvider(const HSUIThemePreferences *prefs,
                       &tmp.palette.menuSelectionTop);
     HSUI_LOAD_OPT_COL("menuSelectionBottomColor", tmp.palette.selectedContentBackground,
                       &tmp.palette.menuSelectionBottom);
+    HSUI_LOAD_OPT_COL("menuBarTopColor", tmp.palette.titlebarBackground, &tmp.palette.menuBarTop);
+    HSUI_LOAD_OPT_COL("menuBarBottomColor", tmp.palette.titlebarBottom, &tmp.palette.menuBarBottom);
+    HSUI_LOAD_OPT_COL("menuBarSeparatorColor", tmp.palette.separator,
+                      &tmp.palette.menuBarSeparator);
+    HSUI_LOAD_OPT_COL("menuBarSelectionTopColor", tmp.palette.menuSelectionTop,
+                      &tmp.palette.menuBarSelectionTop);
+    HSUI_LOAD_OPT_COL("menuBarSelectionBottomColor", tmp.palette.menuSelectionBottom,
+                      &tmp.palette.menuBarSelectionBottom);
     HSUI_LOAD_OPT_COL("controlSwitchOffTrackTopColor", tmp.palette.separator,
                       &tmp.palette.controlSwitchOffTrackTop);
     HSUI_LOAD_OPT_COL("controlSwitchThumbTopColor", tmp.palette.controlBackground,
@@ -630,6 +638,7 @@ bool HSUIThemeLoadWithProvider(const HSUIThemePreferences *prefs,
         snprintf(tmp.styles.dockTooltip, sizeof(tmp.styles.dockTooltip), "%s", defDockTip);
         snprintf(tmp.styles.dockBadge, sizeof(tmp.styles.dockBadge), "%s", defDockTip);
         snprintf(tmp.styles.menuStyle, sizeof(tmp.styles.menuStyle), "%s", defStyle);
+        snprintf(tmp.styles.menuBarStyle, sizeof(tmp.styles.menuBarStyle), "%s", defStyle);
         snprintf(tmp.styles.popoverStyle, sizeof(tmp.styles.popoverStyle), "%s", defStyle);
         snprintf(tmp.styles.buttonStyle, sizeof(tmp.styles.buttonStyle), "%s", defStyle);
         snprintf(tmp.styles.tooltipStyle, sizeof(tmp.styles.tooltipStyle), "%s", defStyle);
@@ -649,6 +658,8 @@ bool HSUIThemeLoadWithProvider(const HSUIThemePreferences *prefs,
                         sizeof(tmp.styles.dockBadge));
         hsui_load_style(resolvedId, "menu.style", defStyle, tmp.styles.menuStyle,
                         sizeof(tmp.styles.menuStyle));
+        hsui_load_style(resolvedId, "menuBar.style", defStyle, tmp.styles.menuBarStyle,
+                        sizeof(tmp.styles.menuBarStyle));
         hsui_load_style(resolvedId, "popover.style", defStyle, tmp.styles.popoverStyle,
                         sizeof(tmp.styles.popoverStyle));
         hsui_load_style(resolvedId, "button.style", defStyle, tmp.styles.buttonStyle,

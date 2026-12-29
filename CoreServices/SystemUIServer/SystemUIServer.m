@@ -481,6 +481,32 @@ static void fill_rect_pt(uint8_t *base, size_t bpr, int W_px, int H_px, int rx, 
     fill_rect_px(base, bpr, W_px, H_px, rx * s, ry * s, rw * s, rh * s, r, g, b, a);
 }
 
+static void fill_vgrad_pt(uint8_t *base, size_t bpr, int W_px, int H_px, int rx, int ry, int rw,
+                          int rh, HSUIColor top, HSUIColor bot) {
+    int s = g_sui.scale_i;
+    int x0 = rx * s, y0 = ry * s, w = rw * s, h = rh * s;
+    if (w <= 0 || h <= 0)
+        return;
+    int denom = (h > 1) ? (h - 1) : 1;
+    for (int dy = 0; dy < h; dy++) {
+        double t = (double)dy / (double)denom;
+        uint8_t r = (uint8_t)(top.r8 + (bot.r8 - top.r8) * t + 0.5);
+        uint8_t g = (uint8_t)(top.g8 + (bot.g8 - top.g8) * t + 0.5);
+        uint8_t b = (uint8_t)(top.b8 + (bot.b8 - top.b8) * t + 0.5);
+        uint8_t a = (uint8_t)(top.a8 + (bot.a8 - top.a8) * t + 0.5);
+        for (int dx = 0; dx < w; dx++)
+            sui_put_px(base, bpr, W_px, H_px, x0 + dx, y0 + dy, r, g, b, a);
+    }
+}
+
+static inline bool sui_theme_is_classic_menubar(void) {
+    return g_sui.hsui_theme_valid && strcmp(g_sui.hsui_theme.styles.menuBarStyle, "classic") == 0;
+}
+
+static inline bool sui_theme_is_classic_menu(void) {
+    return g_sui.hsui_theme_valid && strcmp(g_sui.hsui_theme.styles.menuStyle, "classic") == 0;
+}
+
 static void fill_rounded_rect_px(uint8_t *base, size_t bpr, int W, int H, int rx, int ry, int rw,
                                  int rh, float rad, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
     if (rw <= 0 || rh <= 0 || a == 0)
@@ -1063,13 +1089,17 @@ void sui_apply_window_materials_locked(void) {
         return;
     int32_t app = g_sui.dark_mode ? SLBackdropAppearanceDark : SLBackdropAppearanceLight;
     float sf = (float)g_sui.scale_i;
-    float menu_rad = ((g_sui.harmony_family == CUIHarmonyThemeFamilyClassic) ? 4.0f : 10.0f) * sf;
-    float blur_r = (g_sui.harmony_blur ? 24.0f : 0.0f) * sf;
+    bool classic_menu = sui_theme_is_classic_menu();
+    float rad_pt = g_sui.hsui_theme_valid ? (float)g_sui.hsui_theme.metrics.menuCornerRadius
+                                          : (classic_menu ? 5.0f : 9.0f);
+    float menu_rad = rad_pt * sf;
+    int32_t mat = classic_menu ? SLBackdropMaterialNone : SLBackdropMaterialMenu;
+    float blur_r = (!classic_menu && g_sui.harmony_blur) ? (24.0f * sf) : 0.0f;
 
     for (int i = 0; i < SUI_MAX_MENU_DEPTH; i++) {
         if (g_levels[i].wid != 0) {
-            (void)SLSWindowSetBackdropMaterial(g_sui.cid, g_levels[i].wid, SLBackdropMaterialMenu,
-                                               app, blur_r, menu_rad, -1.0f);
+            (void)SLSWindowSetBackdropMaterial(g_sui.cid, g_levels[i].wid, mat, app, blur_r,
+                                               menu_rad, -1.0f);
             (void)SLSSetWindowShadowAndRimParameters(g_sui.cid, g_levels[i].wid, 16.0, 0.38, 0, 6,
                                                      0);
         }
@@ -1536,18 +1566,42 @@ static void sui_render_leftbar_locked(void) {
         return;
     }
 
-    uint8_t fg_r = g_sui.dark_mode ? 245 : 22;
-    uint8_t fg_g = g_sui.dark_mode ? 248 : 26;
-    uint8_t fg_b = g_sui.dark_mode ? 255 : 34;
+    bool classic_bar = sui_theme_is_classic_menubar();
+    uint8_t fg_r =
+        g_sui.hsui_theme_valid ? g_sui.hsui_theme.palette.label.r8 : (g_sui.dark_mode ? 245 : 22);
+    uint8_t fg_g =
+        g_sui.hsui_theme_valid ? g_sui.hsui_theme.palette.label.g8 : (g_sui.dark_mode ? 248 : 26);
+    uint8_t fg_b =
+        g_sui.hsui_theme_valid ? g_sui.hsui_theme.palette.label.b8 : (g_sui.dark_mode ? 255 : 34);
     uint8_t acc_r = 15, acc_g = 118, acc_b = 110;
     sui_get_accent_rgb(&acc_r, &acc_g, &acc_b);
 
-    /* Active menu bar capsule pill: 24 pt tall (3 pt top/bottom inset), full capsule r=12 pt */
+    if (classic_bar) {
+        /* Classic OS X 10.9 Mavericks solid metallic grey vertical gradient + dark bottom hairline
+         * (zero SkyLight backdrop blur). */
+        fill_vgrad_pt(base, bpr, W_px, H_px, 0, 0, W, H - 1, g_sui.hsui_theme.palette.menuBarTop,
+                      g_sui.hsui_theme.palette.menuBarBottom);
+        if (!g_sui.dark_mode)
+            fill_rect_px(base, bpr, W_px, H_px, 0, 0, W_px, 1, 255, 255, 255, 96);
+        HSUIColor sep = g_sui.hsui_theme.palette.menuBarSeparator;
+        fill_rect_pt(base, bpr, W_px, H_px, 0, H - 1, W, 1, sep.r8, sep.g8, sep.b8, sep.a8);
+    }
+
     if (g_active_menu_idx >= 0 && g_active_menu_idx < g_mb_title_count) {
         const sui_menubar_title_t *t = &g_mb_titles[g_active_menu_idx];
         if (t->w > 0) {
-            fill_rounded_rect_pt(base, bpr, W_px, H_px, t->x, 3, t->w, H - 6, 12.0f, acc_r, acc_g,
-                                 acc_b, 225);
+            if (classic_bar) {
+                /* Classic Mavericks active menu highlight: full height, square corners, blue
+                 * gradient. */
+                fill_vgrad_pt(base, bpr, W_px, H_px, t->x, 0, t->w, H,
+                              g_sui.hsui_theme.palette.menuBarSelectionTop,
+                              g_sui.hsui_theme.palette.menuBarSelectionBottom);
+            } else {
+                /* Active menu bar capsule pill: 24 pt tall (3 pt top/bottom inset), full capsule
+                 * r=12 pt */
+                fill_rounded_rect_pt(base, bpr, W_px, H_px, t->x, 3, t->w, H - 6, 12.0f, acc_r,
+                                     acc_g, acc_b, 225);
+            }
         }
     }
 
@@ -2083,19 +2137,32 @@ static void sui_render_level_locked(int lvl) {
 
     int W = lv->w;
     int H = lv->h;
-    uint8_t fg_r = g_sui.dark_mode ? 255 : 18;
-    uint8_t fg_g = g_sui.dark_mode ? 255 : 22;
-    uint8_t fg_b = g_sui.dark_mode ? 255 : 30;
+    bool classic_menu = sui_theme_is_classic_menu();
+    if (classic_menu) {
+        HSUIColor mbg = g_sui.hsui_theme.palette.menuBackground;
+        float mrad = (float)g_sui.hsui_theme.metrics.menuCornerRadius;
+        fill_rounded_rect_pt(base, bpr, W_px, H_px, 0, 0, W, H, mrad, mbg.r8, mbg.g8, mbg.b8, 255);
+    }
+    uint8_t fg_r =
+        g_sui.hsui_theme_valid ? g_sui.hsui_theme.palette.label.r8 : (g_sui.dark_mode ? 255 : 18);
+    uint8_t fg_g =
+        g_sui.hsui_theme_valid ? g_sui.hsui_theme.palette.label.g8 : (g_sui.dark_mode ? 255 : 22);
+    uint8_t fg_b =
+        g_sui.hsui_theme_valid ? g_sui.hsui_theme.palette.label.b8 : (g_sui.dark_mode ? 255 : 30);
     uint8_t dim_r = g_sui.dark_mode ? 156 : 112;
     uint8_t dim_g = g_sui.dark_mode ? 162 : 118;
     uint8_t dim_b = g_sui.dark_mode ? 174 : 128;
     uint8_t key_r = g_sui.dark_mode ? 186 : 82;
     uint8_t key_g = g_sui.dark_mode ? 192 : 90;
     uint8_t key_b = g_sui.dark_mode ? 206 : 104;
-    uint8_t sep_r = g_sui.dark_mode ? 255 : 0;
-    uint8_t sep_g = g_sui.dark_mode ? 255 : 0;
-    uint8_t sep_b = g_sui.dark_mode ? 255 : 0;
-    uint8_t sep_a = g_sui.dark_mode ? 34 : 28;
+    uint8_t sep_r =
+        classic_menu ? g_sui.hsui_theme.palette.separator.r8 : (g_sui.dark_mode ? 255 : 0);
+    uint8_t sep_g =
+        classic_menu ? g_sui.hsui_theme.palette.separator.g8 : (g_sui.dark_mode ? 255 : 0);
+    uint8_t sep_b =
+        classic_menu ? g_sui.hsui_theme.palette.separator.b8 : (g_sui.dark_mode ? 255 : 0);
+    uint8_t sep_a =
+        classic_menu ? g_sui.hsui_theme.palette.separator.a8 : (g_sui.dark_mode ? 34 : 28);
     uint8_t acc_r = 15, acc_g = 118, acc_b = 110;
     sui_get_accent_rgb(&acc_r, &acc_g, &acc_b);
 
@@ -2123,10 +2190,18 @@ static void sui_render_level_locked(int lvl) {
         int en = r->enabled;
         int hov = en && (i == lv->hover_row || i == lv->open_child_row);
         if (hov) {
-            /* Exact macOS 26.0 highlight: 24 pt tall, 5 pt L/R inset, r=6 pt */
-            fill_rounded_rect_pt(base, bpr, W_px, H_px, SUI_MENU_HIGHLIGHT_INSET, y,
-                                 W - SUI_MENU_HIGHLIGHT_INSET * 2, SUI_MENU_ROW_H, 6.0f, acc_r,
-                                 acc_g, acc_b, 245);
+            if (classic_menu) {
+                /* Classic Mavericks dropdown highlight: full width, square corners, blue gradient.
+                 */
+                fill_vgrad_pt(base, bpr, W_px, H_px, 0, y, W, SUI_MENU_ROW_H,
+                              g_sui.hsui_theme.palette.menuSelectionTop,
+                              g_sui.hsui_theme.palette.menuSelectionBottom);
+            } else {
+                /* Exact macOS 26.0 highlight: 24 pt tall, 5 pt L/R inset, r=6 pt */
+                fill_rounded_rect_pt(base, bpr, W_px, H_px, SUI_MENU_HIGHLIGHT_INSET, y,
+                                     W - SUI_MENU_HIGHLIGHT_INSET * 2, SUI_MENU_ROW_H, 6.0f, acc_r,
+                                     acc_g, acc_b, 245);
+            }
         }
         uint8_t tr = hov ? 255 : (en ? fg_r : dim_r);
         uint8_t tg = hov ? 255 : (en ? fg_g : dim_g);

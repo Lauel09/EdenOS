@@ -47,6 +47,7 @@ KNOWN_STYLE_VALUES = {
     "dock.tooltip": {"pill", "classic"},
     "dock.badge": {"pill", "classic"},
     "menu.style": {"modern", "classic"},
+    "menuBar.style": {"modern", "classic"},
     "popover.style": {"modern", "classic"},
     "button.style": {"modern", "classic"},
     "tooltip.style": {"modern", "classic"},
