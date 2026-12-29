@@ -36,6 +36,7 @@ imported through its repository.
 | `GNU/bin/bash` (+ readline) | GPL-3.0 | `GNU/bin/bash/COPYING` |
 | `GNU/bin/dmidecode` | GPL-2.0 | `GNU/bin/dmidecode/LICENSE` |
 | `contrib/libarchive` | BSD-2-Clause | `contrib/libarchive/COPYING` |
+| `contrib/indium` (`darlinghq/indium`, commit `22e1a913525af3359973ad7e68d82c57799b0815`) | 0BSD | `contrib/indium/_PROVENANCE`, `contrib/indium/LICENSE` |
 | `contrib/mandoc` | ISC-style (see file) | `contrib/mandoc/LICENSE` |
 | `Frameworks/Onyx2D/freetype` (FreeType 2.14.3) | FTL | `Frameworks/Onyx2D/freetype/_PROVENANCE`, `Frameworks/Onyx2D/freetype/docs/FTL.TXT` |
 | `Libraries/HarfBuzz` (HarfBuzz 14.4.0) | MIT | `Libraries/HarfBuzz/_PROVENANCE`, `Libraries/HarfBuzz/COPYING` |

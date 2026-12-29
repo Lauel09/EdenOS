@@ -275,8 +275,35 @@ namespace Indium {
 		ShaderWrite = 1 << 1,
 		RenderTarget = 1 << 2,
 		PixelFormatView = 1 << 4,
+		ShaderAtomic = 1 << 5,
 	};
 	INDIUM_BITFLAG_ENUM_CLASS(TextureUsage);
+
+	// What a device can do with textures of a pixel format (Device::pixelFormatCapabilities()).
+	enum class PixelFormatCapability {
+		None = 0,
+		// textures of the format can be created and read in shaders
+		Sample = 1 << 0,
+		// reads can use linear filtering
+		Filter = 1 << 1,
+		// shaders can write the texture
+		Write = 1 << 2,
+		// the texture can be a color render target
+		Color = 1 << 3,
+		// a color render target of the format can be blended into
+		Blend = 1 << 4,
+		// the texture can be a depth render target
+		Depth = 1 << 5,
+		// the texture can be a stencil render target
+		Stencil = 1 << 6,
+		// render targets of the format can have several samples per pixel
+		MSAA = 1 << 7,
+		// a multisampled render target of the format can be resolved into a single-sample one
+		Resolve = 1 << 8,
+		// the format can be read and written as a storage image without a format in the shader
+		ReadWrite = 1 << 9,
+	};
+	INDIUM_BITFLAG_ENUM_CLASS(PixelFormatCapability);
 
 	enum class FunctionType: size_t {
 		// Not a stage. Exists so a reflected function whose stage the producer
@@ -286,6 +313,7 @@ namespace Indium {
 		Vertex = 1,
 		Fragment = 2,
 		Kernel = 3,
+		PostTessellationVertex = 4,
 		Visible = 5,
 		Intersection = 6,
 		Mesh = 7,
