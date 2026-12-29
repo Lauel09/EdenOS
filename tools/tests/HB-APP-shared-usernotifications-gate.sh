@@ -130,40 +130,6 @@ if [ "$GATE_HOST_ONLY" = "1" ]; then
     exit 0
 fi
 
-find_qemu() {
-    _bin="$1"
-    if command -v "$_bin" >/dev/null 2>&1; then
-        command -v "$_bin"
-        return 0
-    fi
-    _brew_prefix=""
-    if command -v brew >/dev/null 2>&1; then
-        _brew_prefix=$(brew --prefix 2>/dev/null || true)
-    fi
-    for _dir in ${_brew_prefix:+"$_brew_prefix/bin"} /usr/local/bin /usr/bin; do
-        if [ -x "$_dir/$_bin" ]; then
-            echo "$_dir/$_bin"
-            return 0
-        fi
-    done
-    gate_die "QEMU binary not found: $_bin"
-}
-
-find_edk2() {
-    _fd="$1"
-    _brew_prefix=""
-    if command -v brew >/dev/null 2>&1; then
-        _brew_prefix=$(brew --prefix 2>/dev/null || true)
-    fi
-    for _dir in ${_brew_prefix:+"$_brew_prefix/share/qemu"} /usr/local/share/qemu /usr/share/qemu; do
-        if [ -f "$_dir/$_fd" ]; then
-            echo "$_dir/$_fd"
-            return 0
-        fi
-    done
-    gate_die "EDK2 firmware not found: $_fd"
-}
-
 run_qemu_probe() {
     _arch="$1"
     _esp="$2"
@@ -179,8 +145,9 @@ run_qemu_probe() {
         gate_die "APP-SHARED-USERNOTIFICATIONS-1 gate boots arm64 HVF only (refusing $_arch VM)"
     fi
 
-    _qemu=$(find_qemu qemu-system-aarch64)
-    _bios=$(find_edk2 edk2-aarch64-code.fd)
+    eden_qemu_select arm64 --firmware
+    _qemu="$EDEN_QEMU_BIN"
+    _bios="$EDEN_QEMU_FW"
 
     /usr/bin/python3 - "$_arch" "$_qemu" "$_bios" "$_esp" "$_hfs" "$_serial" "$_clean" "$_qerr" "$_eden_out" "$_timeout" <<'PY'
 import os, re, select, subprocess, sys, time

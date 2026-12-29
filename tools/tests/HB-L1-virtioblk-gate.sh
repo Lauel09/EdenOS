@@ -17,6 +17,7 @@ set -eu
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
+. "$ROOT/tools/lib/qemu.sh"
 BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 COORD=$(CDPATH= cd -- "$ROOT/../coord" && pwd -P)
 SYSROOT="$BUILD/sysroot-arm64"
@@ -24,7 +25,6 @@ SDK="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
 TC="$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin"
 LOCK="$COORD/buildlock"
 OUT="${GATE_OUT:-$ROOT/../out/HB-L1-virtioblk-gate}"
-FW="${LADDER_FW:-/opt/homebrew/share/qemu/edk2-aarch64-code.fd}"
 SMP="${VBLK_SMP:-2}"
 TIMEOUT_BOOT1="${VBLK_TIMEOUT1:-240}"
 TIMEOUT_BOOT2="${VBLK_TIMEOUT2:-180}"
@@ -83,8 +83,9 @@ dd if=/dev/zero of="$SEC_IMG" bs=1m count=16 >/dev/null 2>&1
 run_qemu_boot() {
     _ser_log="$1" _qemu_log="$2" _cmd="$3" _marker="$4" _timeout="$5" _hard_kill="${6:-0}"
     rm -f "$_ser_log" "$_qemu_log"
+    eden_qemu_select arm64 --firmware
     python3 -u - "$_ser_log" "$_qemu_log" "$_cmd" "$_marker" "$_timeout" "$_hard_kill" \
-        "$FW" "$IMG" "$SEC_IMG" "$SMP" << 'PYEOF'
+        "$EDEN_QEMU_FW" "$IMG" "$SEC_IMG" "$SMP" << 'PYEOF'
 import os, re, select, signal, subprocess, sys, time
 
 ser_path, qemu_path, cmd, marker, timeout_s, hard_kill, fw, img, sec_img, smp = sys.argv[1:11]
@@ -93,7 +94,7 @@ marker_b = marker.encode("utf-8")
 hard_kill = (hard_kill == "1")
 
 qemu_argv = [
-    "qemu-system-aarch64",
+    os.environ["EDEN_QEMU_BIN"],
     "-M", "virt,gic-version=3,highmem=on",
     "-accel", "hvf", "-cpu", "host", "-m", "2G", "-smp", smp,
     "-bios", fw,

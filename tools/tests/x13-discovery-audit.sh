@@ -2,6 +2,7 @@
 set -u
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPO=$(CDPATH= cd -- "$HERE/../.." && pwd)
+. "$REPO/tools/lib/qemu.sh"
 LOADER="$REPO/tools/bootloader/uefi_stub_arm64.c"
 BRIDGE="$REPO/Kernel/Extensions/IOPCIFamily/EdenPCIECAMBridge.cpp"
 VHID="$REPO/Kernel/Extensions/EdenVirtIOHID/EdenVirtIOHID.cpp"
@@ -17,9 +18,10 @@ tmo() { _s=$1; shift; "$@" & _p=$!; ( sleep "$_s"; kill "$_p" 2>/dev/null ) & _w
 DTB="$P/virt.dtb"
 if [ -f "$REPO/out/X7/virt-r3.dtb" ]; then
     cp "$REPO/out/X7/virt-r3.dtb" "$DTB"
-elif command -v qemu-system-aarch64 >/dev/null 2>&1; then
+elif command -v qemu-system-aarch64 >/dev/null 2>&1 || [ -n "${EDEN_QEMU_ARM64:-}${QEMU_AARCH64:-}" ]; then
+    eden_qemu_select arm64
     rm -f "$DTB"
-    tmo 60 qemu-system-aarch64 -machine "virt,gic-version=3,highmem=on,dumpdtb=$REPO/$DTB" -display none -serial none -monitor none > "$P/dumpdtb.log" 2>&1
+    tmo 60 "$EDEN_QEMU_BIN" -machine "virt,gic-version=3,highmem=on,dumpdtb=$REPO/$DTB" -display none -serial none -monitor none > "$P/dumpdtb.log" 2>&1
 else
     say "FAIL no-dtb-source"
     exit 1

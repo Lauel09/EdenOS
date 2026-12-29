@@ -36,6 +36,7 @@ case "$ARCH_MODE" in
 esac
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
+. "$ROOT/tools/lib/qemu.sh"
 BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 COORD=$(CDPATH= cd -- "$ROOT/../coord" && pwd -P)
 LOCK="$COORD/buildlock"
@@ -177,10 +178,9 @@ run_amd64_gate() {
     mkdir -p "$_out"
     rm -f "$_out/qmp.sock" "$_out/qmp.exit" "$_out/before.png" "$_out/after.png" "$_out/serial.log"
 
-    QEMU="${QEMU_X86_64:-/opt/homebrew/bin/qemu-system-x86_64}"
-    FW="${OVMF_CODE:-/opt/homebrew/share/qemu/edk2-x86_64-code.fd}"
-    [ -x "$QEMU" ] || { echo "HB-phase4-cocoa-gate[amd64]: missing $QEMU" >&2; exit 2; }
-    [ -f "$FW" ] || { echo "HB-phase4-cocoa-gate[amd64]: missing $FW" >&2; exit 2; }
+    eden_qemu_select amd64 --firmware
+    QEMU="$EDEN_QEMU_BIN"
+    FW="$EDEN_QEMU_FW"
 
     acquire_buildlock
     stage_guest_cmds "$BUILD/sysroot-amd64"

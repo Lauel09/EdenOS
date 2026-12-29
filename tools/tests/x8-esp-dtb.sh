@@ -1,6 +1,7 @@
 #!/bin/sh
 set -u
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+. "$ROOT/tools/lib/qemu.sh"
 cd "$ROOT"
 COORD="$ROOT/../coord"
 P=${X8_OUT:-out/X8}
@@ -25,9 +26,10 @@ if [ -n "${X8_DTB:-}" ]; then
     [ -f "$DTB" ] && pass "caller DTB present: $DTB" || fail "caller DTB missing: $DTB"
 elif [ -f out/X7/virt-r3.dtb ]; then
     cp out/X7/virt-r3.dtb "$DTB" && pass "reused X7 dumpdtb DTB out/X7/virt-r3.dtb ($(wc -c < "$DTB" | tr -d ' ') bytes)"
-elif command -v qemu-system-aarch64 >/dev/null 2>&1; then
+elif command -v qemu-system-aarch64 >/dev/null 2>&1 || [ -n "${EDEN_QEMU_ARM64:-}${QEMU_AARCH64:-}" ]; then
+    eden_qemu_select arm64
     rm -f "$DTB"
-    tmo 60 qemu-system-aarch64 -machine "virt,gic-version=3,highmem=on,dumpdtb=$ROOT/$DTB" \
+    tmo 60 "$EDEN_QEMU_BIN" -machine "virt,gic-version=3,highmem=on,dumpdtb=$ROOT/$DTB" \
         -display none -serial none -monitor none > "$P/dumpdtb.log" 2>&1
     if [ -s "$DTB" ]; then pass "dumpdtb produced DTB ($(wc -c < "$DTB" | tr -d ' ') bytes)"; else fail "dumpdtb produced no DTB (see $P/dumpdtb.log)"; fi
 elif command -v dtc >/dev/null 2>&1; then

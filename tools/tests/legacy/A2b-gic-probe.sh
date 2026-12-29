@@ -15,10 +15,10 @@
 set -u
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+. "$ROOT/tools/lib/qemu.sh"
 COORD=/Users/solus/Documents/eden/coord
 OUT="$ROOT/out/arm64-A2b"
 TIMEOUT_S=${TIMEOUT_S:-120}
-FW=/opt/homebrew/share/qemu/edk2-aarch64-code.fd
 
 mkdir -p "$OUT"
 cd "$ROOT"
@@ -73,8 +73,9 @@ SMP=${SMP:-1}
 TRACE_EVENTS="hvf_exit hvf_inject_irq hvf_inject_fiq hvf_unhandled_sysreg_read hvf_unhandled_sysreg_write hvf_data_abort hvf_illegal_guest_state hvf_psci_call"
 TRACE_ARGS=""
 for t in $TRACE_EVENTS; do TRACE_ARGS="$TRACE_ARGS -trace $t"; done
-qemu-system-aarch64 -M virt,gic-version=3,highmem=on -accel hvf -cpu host \
-    -m 2G -smp "$SMP" -bios "$FW" \
+eden_qemu_select arm64 --firmware
+"$EDEN_QEMU_BIN" -M virt,gic-version=3,highmem=on -accel hvf -cpu host \
+    -m 2G -smp "$SMP" -bios "$EDEN_QEMU_FW" \
     -drive if=none,id=esp,format=raw,file="$ESP" \
     -device virtio-blk-device,drive=esp \
     -display none -serial "file:$SERIAL" -monitor none \

@@ -22,6 +22,7 @@ set -eu
 ARCH_MODE="${1:-both}"
 SOAK_SEC="${SOAK_SEC:-30}"
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
+. "$ROOT/tools/lib/qemu.sh"
 BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 COORD="$ROOT/../coord"
 BREW_PREFIX="${HOMEBREW_PREFIX:-}"
@@ -262,11 +263,13 @@ run_gate() {
     fi
 
     if [ "$_arch" = "arm64" ]; then
-        _qemu_bin=$(command -v qemu-system-aarch64 || printf '%s/bin/qemu-system-aarch64' "${BREW_PREFIX:-/opt/homebrew}")
-        _qemu_fw="${LADDER_FW:-${BREW_PREFIX:-/opt/homebrew}/share/qemu/edk2-aarch64-code.fd}"
+        eden_qemu_select arm64 --firmware
+        _qemu_bin="$EDEN_QEMU_BIN"
+        _qemu_fw="$EDEN_QEMU_FW"
     else
-        _qemu_bin=$(command -v qemu-system-x86_64 || printf '%s/bin/qemu-system-x86_64' "${BREW_PREFIX:-/opt/homebrew}")
-        _qemu_fw="${OVMF_CODE:-${BREW_PREFIX:-/opt/homebrew}/share/qemu/edk2-x86_64-code.fd}"
+        eden_qemu_select amd64 --firmware
+        _qemu_bin="$EDEN_QEMU_BIN"
+        _qemu_fw="$EDEN_QEMU_FW"
     fi
 
     echo "=== [$_arch] Cold-booting QEMU ==="

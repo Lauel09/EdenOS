@@ -6,6 +6,7 @@ set -euo pipefail
 
 export PATH="/opt/homebrew/bin:$PATH"
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
+. "$ROOT/tools/lib/qemu.sh"
 cd "$ROOT"
 
 ARCH="both"
@@ -29,8 +30,6 @@ SDK_ARM64="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-arm6
 SDK_AMD64="$ROOT/out/amd64-sdk"
 SYSROOT_ARM64="${GATE_SYSROOT_ARM64:-$BUILD/sysroot-arm64}"
 SYSROOT_AMD64="${GATE_SYSROOT_AMD64:-$BUILD/sysroot-amd64}"
-FW_ARM64="${LADDER_FW:-/opt/homebrew/share/qemu/edk2-aarch64-code.fd}"
-FW_AMD64="${OVMF_CODE:-/opt/homebrew/share/qemu/edk2-x86_64-code.fd}"
 PROBE_SRC="$ROOT/tools/tests/HB-L1-smp4-probe.c"
 ARM64_DUR="${SMP4_ARM64_DURATION:-15}"
 AMD64_DUR="${SMP4_AMD64_DURATION:-15}"
@@ -193,9 +192,10 @@ run_arm64() {
     release_buildlock
 
     acquire_bootslot
+    eden_qemu_select arm64 --firmware
     run_qemu_probe arm64 "$dir/serial.log" "$dir/qemu.stderr" "$ARM64_DUR" "$ARM64_TIMEOUT" \
-        qemu-system-aarch64 -M virt,gic-version=3,highmem=on -accel hvf -cpu host \
-        -m 4G -smp 4 -bios "$FW_ARM64" \
+        "$EDEN_QEMU_BIN" -M virt,gic-version=3,highmem=on -accel hvf -cpu host \
+        -m 4G -smp 4 -bios "$EDEN_QEMU_FW" \
         -drive "if=none,id=esp,format=raw,file=$dir/smp4.esp.img" \
         -device virtio-blk-device,drive=esp \
         -device ahci,id=ahci0 \
@@ -225,12 +225,13 @@ run_amd64() {
     fi
 
     acquire_bootslot
+    eden_qemu_select amd64 --firmware
     run_qemu_probe amd64 "$dir/serial.log" "$dir/qemu.stderr" "$AMD64_DUR" "$AMD64_TIMEOUT" \
-        qemu-system-x86_64 -M q35 -cpu Penryn -smp 4 -m 2G -accel tcg \
+        "$EDEN_QEMU_BIN" -M q35 -cpu Penryn -smp 4 -m 2G -accel tcg \
         -device virtio-rng-pci \
         -drive "file=${img_base}.esp.img,format=raw,file.locking=off" \
         -drive "file=${img_base}.hfs.img,format=raw,file.locking=off" \
-        -drive "if=pflash,format=raw,readonly=on,file=$FW_AMD64" \
+        -drive "if=pflash,format=raw,readonly=on,file=$EDEN_QEMU_FW" \
         -snapshot -display none -monitor none \
         -no-reboot -no-shutdown -serial stdio || true
     release_bootslot

@@ -18,6 +18,7 @@ elif [ -x /usr/local/bin/brew ]; then # probe
 fi
 export PATH="${BREW_PREFIX:+$BREW_PREFIX/bin:}/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)"
+. "$ROOT/tools/lib/qemu.sh"
 cd "$ROOT"
 
 ARCH="both"
@@ -39,22 +40,6 @@ FLEET_X86_ALLOW="$ROOT/../fleet/x86-boot-allowed"
 APPLE_SDK="$(xcrun --sdk macosx --show-sdk-path)"
 SYSROOT_ARM64="${GATE_SYSROOT_ARM64:-$BUILD/sysroot-arm64}"
 SYSROOT_AMD64="${GATE_SYSROOT_AMD64:-$BUILD/sysroot-amd64}"
-find_edk2() {
-    local fname="$1" p
-    for p in \
-        ${BREW_PREFIX:+"$BREW_PREFIX/share/qemu/$fname"} \
-        "/usr/local/share/qemu/$fname" \
-        "/usr/share/qemu/$fname" \
-        "/usr/share/AAVMF/$fname" \
-        "/usr/share/OVMF/$fname"; do
-        [ -f "$p" ] && { printf '%s
-' "$p"; return 0; }
-    done
-    printf '%s
-' "${BREW_PREFIX:-/usr/local}/share/qemu/$fname"
-}
-FW_ARM64="${LADDER_FW:-$(find_edk2 edk2-aarch64-code.fd)}"
-FW_AMD64="${OVMF_CODE:-$(find_edk2 edk2-x86_64-code.fd)}"
 ARM64_TIMEOUT="${SS_ARM64_TIMEOUT:-240}"
 AMD64_TIMEOUT="${SS_AMD64_TIMEOUT:-420}"
 
@@ -343,9 +328,10 @@ run_arm64() {
     release_buildlock
 
     acquire_bootslot
+    eden_qemu_select arm64 --firmware
     run_qemu_guest arm64 "$dir/serial.log" "$dir/qemu.stderr" "$ARM64_TIMEOUT" \
-        qemu-system-aarch64 -M virt,gic-version=3,highmem=on -accel hvf -cpu host \
-        -m 2G -smp 2 -bios "$FW_ARM64" \
+        "$EDEN_QEMU_BIN" -M virt,gic-version=3,highmem=on -accel hvf -cpu host \
+        -m 2G -smp 2 -bios "$EDEN_QEMU_FW" \
         -drive "if=none,id=esp,format=raw,file=$dir/system-settings.esp.img" \
         -device virtio-blk-device,drive=esp \
         -device ahci,id=ahci0 \
@@ -380,13 +366,14 @@ run_amd64() {
     release_buildlock
 
     acquire_bootslot
+    eden_qemu_select amd64 --firmware
     run_qemu_guest amd64 "$dir/serial.log" "$dir/qemu.stderr" "$AMD64_TIMEOUT" \
-        qemu-system-x86_64 -M q35 -cpu Penryn -m 2G -accel tcg \
+        "$EDEN_QEMU_BIN" -M q35 -cpu Penryn -m 2G -accel tcg \
         -device virtio-rng-pci \
         -netdev user,id=net0 -device virtio-net-pci,netdev=net0 \
         -drive "file=$dir/system-settings.esp.img,format=raw,file.locking=off" \
         -drive "file=$dir/system-settings.hfs.img,format=raw,file.locking=off" \
-        -drive "if=pflash,format=raw,readonly=on,file=$FW_AMD64" \
+        -drive "if=pflash,format=raw,readonly=on,file=$EDEN_QEMU_FW" \
         -snapshot -display none -monitor none \
         -no-reboot -no-shutdown -serial stdio || true
     release_bootslot
