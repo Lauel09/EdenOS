@@ -8,7 +8,7 @@ CFLAGS_bitcode_strip = -DALLOW_ARCHIVES
 LDFLAGS += -L${TOOLCHAIN}/usr/lib -lmacho -lstuff -lm
 TARGETS = ${TOOLS}/checksyms ${TOOLS}/lipo ${TOOLS}/size ${TOOLS}/strings \
 	  ${TOOLS}/nm ${TOOLS}/libtool ${TOOLS}/redo_prebinding ${TOOLS}/seg_addr_table \
-	  ${TOOLS}/seg_hack ${TOOLS}/install_name_tool ${TOOLS}/indr ${TOOLS}/vtool \
+	  ${TOOLS}/seg_hack ${TOOLS}/install_name_tool ${TOOLS}/vtool \
 	  ${TOOLS}/strip ${TOOLS}/segedit ${TOOLS}/pagestuff ${TOOLS}/codesign_allocate \
 	  ${TOOLS}/bitcode_strip ${TOOLS}/ctf_insert ${TOOLS}/cmpdylib ${TOOLS}/inout \
 

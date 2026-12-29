@@ -25,6 +25,9 @@
  * no longer a useful or usable. The source code is provided here only for
  * historical context.
  */
+#if __LP64__
+#error indir.c will not correctly process 64-bit Mach-O files.
+#endif
 /* indr, thank you for your service, you did well. */
 
 #include <stdio.h>
