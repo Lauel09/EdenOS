@@ -951,8 +951,8 @@ namespace Indium {
 			case VertexFormat::UInt2:                 return VK_FORMAT_R32G32_UINT;
 			case VertexFormat::UInt3:                 return VK_FORMAT_R32G32B32_UINT;
 			case VertexFormat::UInt4:                 return VK_FORMAT_R32G32B32A32_UINT;
-			case VertexFormat::Int1010102Normalized:  return VK_FORMAT_A2R10G10B10_SINT_PACK32;
-			case VertexFormat::UInt1010102Normalized: return VK_FORMAT_A2R10G10B10_UINT_PACK32;
+			case VertexFormat::Int1010102Normalized:  return VK_FORMAT_A2B10G10R10_SNORM_PACK32;
+			case VertexFormat::UInt1010102Normalized: return VK_FORMAT_A2B10G10R10_UNORM_PACK32;
 			case VertexFormat::UChar4Normalized_BGRA: return VK_FORMAT_B8G8R8A8_UNORM;
 			case VertexFormat::UChar:                 return VK_FORMAT_R8_UINT;
 			case VertexFormat::Char:                  return VK_FORMAT_R8_SINT;
@@ -972,17 +972,16 @@ namespace Indium {
 			case FunctionType::Invalid:      throw BadEnumValue();
 
 			case FunctionType::Vertex:       return VK_SHADER_STAGE_VERTEX_BIT;
+			case FunctionType::PostTessellationVertex: return VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT;
 			case FunctionType::Fragment:     return VK_SHADER_STAGE_FRAGMENT_BIT;
 			case FunctionType::Kernel:       return VK_SHADER_STAGE_COMPUTE_BIT;
 			case FunctionType::Intersection: return VK_SHADER_STAGE_INTERSECTION_BIT_KHR;
 
-			// not yet defined on all platforms as 'EXT' instead of 'NV'
-			//case FunctionType::Mesh:         return VK_SHADER_STAGE_MESH_BIT_EXT;
-			case FunctionType::Mesh:         return VK_SHADER_STAGE_MESH_BIT_NV;
+			case FunctionType::Mesh:         return VK_SHADER_STAGE_MESH_BIT_EXT;
+			case FunctionType::Object:       return VK_SHADER_STAGE_TASK_BIT_EXT;
 
 			// TODO
 			case FunctionType::Visible:
-			case FunctionType::Object:
 				throw UnsupportedEnumValue();
 		}
 		throw BadEnumValue();

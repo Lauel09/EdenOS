@@ -1,5 +1,6 @@
 #include <indium/compute-pipeline.private.hpp>
 #include <indium/device.private.hpp>
+#include <indium/function-table.private.hpp>
 #include <indium/shader-capabilities.private.hpp>
 #include <algorithm>
 #include <cstdint>
@@ -9,21 +10,80 @@
 
 Indium::ComputePipelineState::~ComputePipelineState() {};
 
+std::shared_ptr<Indium::ComputePipelineVariant> Indium::SharedComputePipelines::find(const Sha256Digest& key) {
+	std::lock_guard lock(_mutex);
+	auto found = _pipelines.find(key);
+	return found == _pipelines.end() ? nullptr : found->second.lock();
+};
+
+std::shared_ptr<Indium::ComputePipelineVariant> Indium::SharedComputePipelines::insert(const Sha256Digest& key, std::shared_ptr<ComputePipelineVariant> pipeline) {
+	std::lock_guard lock(_mutex);
+	auto& slot = _pipelines[key];
+	if (auto other = slot.lock()) {
+		return other;
+	}
+	slot = pipeline;
+	return pipeline;
+};
+
+void Indium::SharedComputePipelines::forget(const Sha256Digest& key) {
+	std::lock_guard lock(_mutex);
+	auto found = _pipelines.find(key);
+	// another pipeline may have taken the place already
+	if (found != _pipelines.end() && found->second.expired()) {
+		_pipelines.erase(found);
+	}
+};
+
+size_t Indium::SharedComputePipelines::count() {
+	std::lock_guard lock(_mutex);
+	return _pipelines.size();
+};
+
+Indium::ComputePipelineVariant::ComputePipelineVariant(std::shared_ptr<PrivateDevice> device, VkPipeline pipeline, const Sha256Digest& key):
+	_privateDevice(device),
+	_key(key),
+	pipeline(pipeline)
+{};
+
+Indium::ComputePipelineVariant::~ComputePipelineVariant() {
+	_privateDevice->sharedComputePipelines().forget(_key);
+	DynamicVK::vkDestroyPipeline(_privateDevice->device(), pipeline, nullptr);
+};
+
 // the width of the SIMD-groups of Apple GPUs, which Metal code relies on
 static constexpr uint32_t simdgroupWidth = 32;
 
-Indium::PrivateComputePipelineState::PrivateComputePipelineState(std::shared_ptr<PrivateDevice> device, const ComputePipelineDescriptor& descriptor):
+Indium::PrivateComputePipelineState::PrivateComputePipelineState(std::shared_ptr<PrivateDevice> device, const ComputePipelineDescriptor& descriptor, bool tileFunction):
 	_privateDevice(device),
 	_descriptor(descriptor),
 	_descriptorSetLayouts(_privateDevice)
 {
+	if (!_descriptor.computeFunction || _descriptor.computeFunction->functionType() != FunctionType::Kernel) {
+		throw std::invalid_argument("The function of a compute pipeline is not a kernel");
+	}
+	if (!functionInfo().resourceArrayUnavailableReason.empty()) {
+		throw std::invalid_argument(functionInfo().resourceArrayUnavailableReason);
+	}
+	if (functionInfo().implicitImageblock && !tileFunction) {
+		throw std::invalid_argument("Tile imageblocks require a tile render pipeline");
+	}
+	_descriptor.computeFunction = linkPipelineFunction(_privateDevice, _descriptor.computeFunction,
+		_descriptor.linkedFunctions, _descriptor.preloadedLibraries);
+	_supportIndirectCommandBuffers = _descriptor.supportIndirectCommandBuffers;
+	auto function = std::dynamic_pointer_cast<PrivateFunction>(_descriptor.computeFunction);
+	function->library()->requireShaderFeatures(function->name(), VK_SHADER_STAGE_COMPUTE_BIT);
+	if (functionInfo().imageblock || tileFunction) {
+		const auto& capabilities = function->library()->capabilities(function->name());
+		const auto& features = _privateDevice->shaderCapabilityFeatures();
+		if (!missingShaderCapabilities(capabilities, features).empty()) {
+			throw std::invalid_argument(formatPipelineCreationFailure(
+				tileFunction ? "tile render pipeline" : "explicit imageblock compute pipeline", capabilities, features));
+		}
+	}
+
 	if (_descriptor.stageInputDescriptor) {
-		// TODO
-		//
-		// Vulkan doesn't support stage-in/vertex-buffer parameters in compute shaders,
-		// so we'll have to emulate it by passing the binding info to the shader and
-		// having it compute the right addresses on its own
-		throw std::runtime_error("TODO: support stage-in parameters in compute shaders");
+		throw std::runtime_error("compute stage input attribute fetching is unsupported");
 	}
 
 	VkPhysicalDeviceVulkan13Properties vk13Props {};
@@ -73,21 +133,29 @@ Indium::PrivateComputePipelineState::PrivateComputePipelineState(std::shared_ptr
 	// where the width cannot be required, a SPIR-V 1.5 module, created without a required subgroup size or stage flags,
 	// runs at the default size
 	_threadExecutionWidth = _requireSimdgroupWidth ? simdgroupWidth : vk11Props.subgroupSize;
-	// Iridium does not report the threadgroup memory a kernel declares, so _staticThreadgroupMemoryLength stays 0
+	_staticThreadgroupMemoryLength = functionInfo().staticThreadgroupMemoryLength;
 
 	_descriptorSetLayouts.processFunction(std::dynamic_pointer_cast<PrivateFunction>(_descriptor.computeFunction), 0);
 
+	_usesResourceHeap = functionInfo().usesResourceHeap;
+	auto setLayouts = pipelineSetLayouts(*_privateDevice, _descriptorSetLayouts.layouts.data(), _descriptorSetLayouts.layouts.size(), _usesResourceHeap);
+
 	VkPipelineLayoutCreateInfo layoutInfo {};
 	layoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-	layoutInfo.setLayoutCount = _descriptorSetLayouts.layouts.size();
-	layoutInfo.pSetLayouts = _descriptorSetLayouts.layouts.data();
+	layoutInfo.setLayoutCount = setLayouts.size();
+	layoutInfo.pSetLayouts = setLayouts.data();
 
 	// the per-draw texture flags, when the kernel reads them (see FunctionReflection::textureFlags)
-	VkPushConstantRange pushRange {};
 	if (auto flags = functionInfo().textureFlags) {
-		pushRange = { VK_SHADER_STAGE_COMPUTE_BIT, flags->pushConstantOffset, flags->pushConstantSize };
+		_pushConstantRange = { VK_SHADER_STAGE_COMPUTE_BIT, flags->pushConstantOffset, flags->pushConstantSize };
+	}
+	if (functionInfo().readsStageInRegion) {
+		_pushConstantRange = { VK_SHADER_STAGE_COMPUTE_BIT, 0,
+			Iridium::FunctionInfo::stageInRegionAddressOffset + sizeof(VkDeviceAddress) };
+	}
+	if (_pushConstantRange.size) {
 		layoutInfo.pushConstantRangeCount = 1;
-		layoutInfo.pPushConstantRanges = &pushRange;
+		layoutInfo.pPushConstantRanges = &_pushConstantRange;
 	}
 
 	if (DynamicVK::vkCreatePipelineLayout(_privateDevice->device(), &layoutInfo, nullptr, &_layout) != VK_SUCCESS) {
@@ -102,10 +170,12 @@ Indium::PrivateComputePipelineState::~PrivateComputePipelineState() {
 	}
 };
 
-VkPipeline Indium::PrivateComputePipelineState::createPipeline(Size threadsPerThreadgroup, const std::unordered_map<size_t, size_t>& threadgroupMemoryLengths, const std::optional<Size>& gridSize, const Region& stageInRegion) {
-	// The device's pipeline cache makes repeating a creation cheap, within the process and across runs.
-	// Keeping the most recent pipeline for an unchanged threadgroup size would save even that lookup.
+size_t Indium::PrivateComputePipelineState::keptPipelineCount() {
+	std::lock_guard lock(_variantsMutex);
+	return _variants.size();
+};
 
+std::shared_ptr<Indium::ComputePipelineVariant> Indium::PrivateComputePipelineState::createPipeline(Size threadsPerThreadgroup, const std::unordered_map<size_t, size_t>& threadgroupMemoryLengths, Size imageblockSize, const std::optional<Size>& gridSize) {
 	VkPipeline pipeline = VK_NULL_HANDLE;
 
 	auto func = std::dynamic_pointer_cast<PrivateFunction>(_descriptor.computeFunction);
@@ -119,6 +189,53 @@ VkPipeline Indium::PrivateComputePipelineState::createPipeline(Size threadsPerTh
 		mapEntries[i].constantID = i;
 		mapEntries[i].offset = i * sizeof(uint32_t);
 		mapEntries[i].size = sizeof(uint32_t);
+	}
+
+	size_t threadgroupMemoryLength = _staticThreadgroupMemoryLength;
+	for (const auto& argument: func->functionInfo().threadgroupArguments) {
+		auto length = threadgroupMemoryLengths.find(argument.index);
+		auto value = length == threadgroupMemoryLengths.end() ? 0 : length->second;
+		if (value > SIZE_MAX - threadgroupMemoryLength) {
+			throw std::invalid_argument("Threadgroup memory length overflows size_t");
+		}
+		threadgroupMemoryLength += value;
+	}
+
+	if (auto imageblock = func->functionInfo().imageblock) {
+		if (!imageblockSize.width || !imageblockSize.height || imageblockSize.width > UINT32_MAX || imageblockSize.height > UINT32_MAX ||
+			imageblockSize.width > SIZE_MAX / imageblockSize.height ||
+			imageblockSize.width * imageblockSize.height > SIZE_MAX / imageblock->sampleLength) {
+			throw std::invalid_argument("Imageblock dimensions exceed maxThreadgroupMemoryLength");
+		}
+		auto imageblockMemoryLength = imageblockSize.width * imageblockSize.height * imageblock->sampleLength;
+		if (imageblockMemoryLength > SIZE_MAX - 3) {
+			throw std::invalid_argument("Imageblock storage length overflows size_t");
+		}
+		auto roundedImageblockMemoryLength = (imageblockMemoryLength + 3) & ~size_t { 3 };
+		if (roundedImageblockMemoryLength > SIZE_MAX - threadgroupMemoryLength ||
+			roundedImageblockMemoryLength + threadgroupMemoryLength > _privateDevice->maxThreadgroupMemoryLength()) {
+			throw std::invalid_argument("Imageblock and threadgroup memory exceed maxThreadgroupMemoryLength");
+		}
+		if (!imageblock->storageElementSize || imageblockMemoryLength > SIZE_MAX - (imageblock->storageElementSize - 1)) {
+			throw std::invalid_argument("Imageblock storage length overflows size_t");
+		}
+		auto imageblockStorageElements = (imageblockMemoryLength + imageblock->storageElementSize - 1)
+			/ imageblock->storageElementSize;
+		if (imageblockStorageElements > UINT32_MAX) {
+			throw std::invalid_argument("Imageblock storage exceeds the specialization constant range");
+		}
+		const uint32_t values[] = {
+			static_cast<uint32_t>(imageblockSize.width),
+			static_cast<uint32_t>(imageblockSize.height),
+			static_cast<uint32_t>(imageblockStorageElements),
+		};
+		const uint32_t ids[] = { imageblock->widthSpecializationID, imageblock->heightSpecializationID, imageblock->wordCountSpecializationID };
+		for (size_t i = 0; i < 3; ++i) {
+			mapEntries.push_back({ ids[i], static_cast<uint32_t>(specializationData.size() * sizeof(uint32_t)), sizeof(uint32_t) });
+			specializationData.push_back(values[i]);
+		}
+	} else if (threadgroupMemoryLength > _privateDevice->maxThreadgroupMemoryLength()) {
+		throw std::invalid_argument("Threadgroup memory exceeds maxThreadgroupMemoryLength");
 	}
 
 	if (gridSize) {
@@ -150,19 +267,6 @@ VkPipeline Indium::PrivateComputePipelineState::createPipeline(Size threadsPerTh
 		specializationData.push_back(static_cast<uint32_t>(std::clamp<size_t>(elements, 1, UINT32_MAX)));
 	}
 
-	if (auto ids = func->functionInfo().stageInRegionSpecializationIDs) {
-		const size_t values[6] = { stageInRegion.origin.x, stageInRegion.origin.y, stageInRegion.origin.z, stageInRegion.size.width, stageInRegion.size.height, stageInRegion.size.depth };
-		for (size_t i = 0; i < 6; ++i) {
-			VkSpecializationMapEntry entry {};
-			entry.constantID = (*ids)[i];
-			entry.offset = specializationData.size() * sizeof(uint32_t);
-			entry.size = sizeof(uint32_t);
-			mapEntries.push_back(entry);
-			// the kernel reads 32-bit values
-			specializationData.push_back(static_cast<uint32_t>(std::min<size_t>(values[i], UINT32_MAX)));
-		}
-	}
-
 	if (auto functionSpecialization = func->specializationInfo()) {
 		auto base = specializationData.size() * sizeof(uint32_t);
 		auto entries = reinterpret_cast<const VkSpecializationMapEntry*>(functionSpecialization->pMapEntries);
@@ -175,6 +279,16 @@ VkPipeline Indium::PrivateComputePipelineState::createPipeline(Size threadsPerTh
 		specializationData.insert(specializationData.end(), words, words + functionSpecialization->dataSize / sizeof(uint32_t));
 	}
 
+	// The constants are the only thing that differs between the pipelines of one pipeline state; whether there are grid
+	// size constants changes their number, so it is part of the key too.
+	auto key = specializationData;
+	key.push_back(gridSize ? 1 : 0);
+	std::unique_lock lock(_variantsMutex);
+	if (auto found = _variantsByKey.find(key); found != _variantsByKey.end()) {
+		_variants.splice(_variants.begin(), _variants, found->second);
+		return found->second->second;
+	}
+
 	VkSpecializationInfo specInfo {};
 	specInfo.mapEntryCount = mapEntries.size();
 	specInfo.pMapEntries = mapEntries.data();
@@ -185,7 +299,7 @@ VkPipeline Indium::PrivateComputePipelineState::createPipeline(Size threadsPerTh
 	info.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
 	info.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
 	info.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
-	info.stage.module = func->library()->shaderModule();
+	info.stage.module = func->library()->entryPointModule(func->name());
 	info.stage.pName = funcName.c_str();
 	info.stage.pSpecializationInfo = &specInfo;
 	info.layout = _layout;
@@ -202,14 +316,44 @@ VkPipeline Indium::PrivateComputePipelineState::createPipeline(Size threadsPerTh
 		}
 	}
 
-	if (_privateDevice->createComputePipeline(info, &pipeline) != VK_SUCCESS) {
-		throw std::runtime_error(formatPipelineCreationFailure(
-			"compute pipeline \"" + funcName + "\"",
-			func->library()->capabilities(),
-			_privateDevice->shaderCapabilityFeatures()));
+	// Everything the Vulkan pipeline is made from. The set layouts and the push constants make up
+	// its layout: pipelines of states whose layouts are defined identically can be used with either.
+	Sha256 hash;
+	const auto& code = func->library()->moduleDigest(funcName);
+	hash.update(code.data(), code.size());
+	const uint32_t sizes[] = { static_cast<uint32_t>(funcName.size()), static_cast<uint32_t>(mapEntries.size()),
+		static_cast<uint32_t>(specializationData.size()), info.stage.flags, _requireSimdgroupWidth ? simdgroupWidth : 0,
+		_usesResourceHeap ? 1u : 0u, _pushConstantRange.offset, _pushConstantRange.size,
+		static_cast<uint32_t>(_descriptorSetLayouts.description.size()) };
+	hash.update(sizes, sizeof(sizes));
+	hash.update(funcName.data(), funcName.size());
+	for (const auto& entry: mapEntries) {
+		const uint32_t fields[] = { entry.constantID, entry.offset, static_cast<uint32_t>(entry.size) };
+		hash.update(fields, sizeof(fields));
 	}
+	hash.update(specializationData.data(), specializationData.size() * sizeof(uint32_t));
+	hash.update(_descriptorSetLayouts.description.data(), _descriptorSetLayouts.description.size() * sizeof(uint32_t));
+	auto sharedKey = hash.finish();
 
-	return pipeline;
+	auto& shared = _privateDevice->sharedComputePipelines();
+	auto variant = shared.find(sharedKey);
+	if (!variant) {
+		if (_privateDevice->createComputePipeline(info, &pipeline) != VK_SUCCESS) {
+			throw std::runtime_error(formatPipelineCreationFailure(
+				"compute pipeline \"" + funcName + "\"",
+				func->library()->capabilities(funcName),
+				_privateDevice->shaderCapabilityFeatures()));
+		}
+		variant = shared.insert(sharedKey, std::make_shared<ComputePipelineVariant>(_privateDevice, pipeline, sharedKey));
+	}
+	_variants.emplace_front(key, variant);
+	_variantsByKey[std::move(key)] = _variants.begin();
+	if (_variants.size() > maxKeptPipelines) {
+		// an encoder that used it still holds it until its commands have run
+		_variantsByKey.erase(_variants.back().first);
+		_variants.pop_back();
+	}
+	return variant;
 };
 
 bool Indium::PrivateComputePipelineState::supportsPartialThreadgroups() const {
@@ -224,16 +368,36 @@ const Indium::FunctionInfo& Indium::PrivateComputePipelineState::functionInfo() 
 	return std::dynamic_pointer_cast<PrivateFunction>(_descriptor.computeFunction)->functionInfo();
 };
 
+VkFormatFeatureFlags2 Indium::PrivateComputePipelineState::imageblockStorageFormatRequirements() const {
+	if (!functionInfo().imageblock) return 0;
+	auto function = std::dynamic_pointer_cast<PrivateFunction>(_descriptor.computeFunction);
+	const auto& capabilities = function->library()->capabilities(function->name());
+	VkFormatFeatureFlags2 required = 0;
+	if (capabilities.count(SpirvCapability::StorageImageReadWithoutFormat)) {
+		required |= VK_FORMAT_FEATURE_2_STORAGE_READ_WITHOUT_FORMAT_BIT;
+	}
+	if (capabilities.count(SpirvCapability::StorageImageWriteWithoutFormat)) {
+		required |= VK_FORMAT_FEATURE_2_STORAGE_WRITE_WITHOUT_FORMAT_BIT;
+	}
+	return required;
+}
+
 std::shared_ptr<Indium::Device> Indium::PrivateComputePipelineState::device() {
 	return _privateDevice;
 };
 
 size_t Indium::PrivateComputePipelineState::imageblockMemoryLength(Size dimensions) {
-	throw std::runtime_error("TODO");
+	auto imageblock = functionInfo().imageblock;
+	if (!imageblock) return 0;
+	if (!dimensions.width || !dimensions.height) return 0;
+	if (dimensions.width > SIZE_MAX / dimensions.height || dimensions.width * dimensions.height > SIZE_MAX / imageblock->sampleLength) {
+		throw std::overflow_error("Imageblock memory length overflows size_t");
+	}
+	return dimensions.width * dimensions.height * imageblock->sampleLength;
 };
 
 std::shared_ptr<Indium::FunctionHandle> Indium::PrivateComputePipelineState::functionHandle(std::shared_ptr<Function> function) {
-	throw std::runtime_error("TODO");
+	return linkedFunctionHandle(_privateDevice, _descriptor.linkedFunctions, function);
 };
 
 std::shared_ptr<Indium::ComputePipelineState> Indium::PrivateComputePipelineState::newComputePipelineState(const std::vector<std::shared_ptr<Function>>& functions) {
@@ -241,7 +405,7 @@ std::shared_ptr<Indium::ComputePipelineState> Indium::PrivateComputePipelineStat
 };
 
 std::shared_ptr<Indium::VisibleFunctionTable> Indium::PrivateComputePipelineState::newVisibleFunctionTable(const VisibleFunctionTableDescriptor& descriptor) {
-	throw std::runtime_error("TODO");
+	return std::make_shared<PrivateVisibleFunctionTable>(_privateDevice, descriptor);
 };
 
 std::shared_ptr<Indium::IntersectionFunctionTable> Indium::PrivateComputePipelineState::newIntersectionFunctionTable(const IntersectionFunctionTableDescriptor& descriptor) {
