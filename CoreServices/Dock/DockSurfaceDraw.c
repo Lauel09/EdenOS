@@ -385,6 +385,14 @@ void dock_surface_draw_separator(HSUICanvas *canvas, const HSUITheme *theme, dou
     HSUICanvasFillRoundedRectPt(canvas, HSUIRectMake(x_pt, y_pt, 1.0, height_pt), 0.5, sep);
 }
 
+void dock_surface_draw_separator_h(HSUICanvas *canvas, const HSUITheme *theme, double x_pt,
+                                   double y_pt, double width_pt) {
+    if (!canvas || !canvas->pixels || !theme || !theme->valid || width_pt <= 0.0)
+        return;
+    HSUIColor sep = HSUIColorWithAlpha(theme->palette.label, theme->dark ? 0.32 : 0.34);
+    HSUICanvasFillRoundedRectPt(canvas, HSUIRectMake(x_pt, y_pt, width_pt, 1.0), 0.5, sep);
+}
+
 void dock_surface_draw_running_dot(HSUICanvas *canvas, const HSUITheme *theme, double cx_pt,
                                    double cy_pt) {
     if (!canvas || !canvas->pixels || !theme || !theme->valid)

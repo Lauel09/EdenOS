@@ -329,13 +329,18 @@ void dock_open_stack_for_tile(dock_state_t *dock, int tile_idx) {
         ltiles[i].scale = dock->tiles[i].scale;
     }
 
-    int anchor_x = dock->metrics.dock_x + dock->metrics.dock_w - hm_pt_to_px(40.0, sc);
-    if (tile_idx >= 0 && tile_idx < dock->tile_count)
-        anchor_x = dock->metrics.dock_x + dock->tiles[tile_idx].local_x;
+    int anchor_axis = (dock->metrics.orientation != DOCK_ORIENT_BOTTOM)
+                          ? (dock->metrics.dock_y + dock->metrics.dock_h - hm_pt_to_px(40.0, sc))
+                          : (dock->metrics.dock_x + dock->metrics.dock_w - hm_pt_to_px(40.0, sc));
+    if (tile_idx >= 0 && tile_idx < dock->tile_count) {
+        anchor_axis = (dock->metrics.orientation != DOCK_ORIENT_BOTTOM)
+                          ? (dock->metrics.dock_y + dock->tiles[tile_idx].local_y)
+                          : (dock->metrics.dock_x + dock->tiles[tile_idx].local_x);
+    }
 
     dock_layout_rect_t pop_rect;
-    dock_layout_popup_rect(&dock->metrics, ltiles, lcount, dock->hover_idx, dock->disp_w, anchor_x,
-                           box_w, box_h, &pop_rect);
+    dock_layout_popup_rect(&dock->metrics, ltiles, lcount, dock->hover_idx, dock->disp_w,
+                           anchor_axis, box_w, box_h, &pop_rect);
     dock->stack_x = pop_rect.x;
     dock->stack_y = pop_rect.y;
     dock->stack_w = box_w;

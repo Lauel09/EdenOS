@@ -54,6 +54,7 @@
 #include "DockLayoutMath.h"
 #include "DockMinimizedMeta.h"
 #include "DockOverlayBridge.h"
+#include "DockPrefs.h"
 #include "DockSessionPolicy.h"
 #include "DockState.h"
 #include "DockSurfaceDraw.h"
@@ -72,11 +73,11 @@
 #define TIP_MAX_W 280
 #define TIP_MAX_H 32
 
-#define CTX_MENU_W 224
+#define CTX_MENU_W 232
 #define CTX_ROW_H 26
 #define CTX_PAD_Y 6
-#define CTX_MAX_ITEMS 6
-#define CTX_MAX_H 180
+#define CTX_MAX_ITEMS 10
+#define CTX_MAX_H 280
 
 #define STACK_COLS 4
 #define STACK_CELL_W 88
@@ -130,6 +131,8 @@ typedef struct dock_ctx_item {
     int action;
     int enabled;
     int is_sep;
+    int checked;
+    int has_submenu;
     char label[48];
     int y0, y1;
 } dock_ctx_item_t;
@@ -141,7 +144,14 @@ enum {
     CTX_ACT_REMOVE_FROM_DOCK = 3,
     CTX_ACT_QUIT = 4,
     CTX_ACT_OPEN_TRASH = 5,
-    CTX_ACT_EMPTY_TRASH = 6
+    CTX_ACT_EMPTY_TRASH = 6,
+    CTX_ACT_TOGGLE_AUTOHIDE = 7,
+    CTX_ACT_TOGGLE_MAGNIFICATION = 8,
+    CTX_ACT_POS_LEFT = 9,
+    CTX_ACT_POS_BOTTOM = 10,
+    CTX_ACT_POS_RIGHT = 11,
+    CTX_ACT_TOGGLE_RECENTS = 12,
+    CTX_ACT_SUBMENU_POSITION = 13
 };
 
 typedef struct dock_stack_item {
@@ -169,12 +179,17 @@ typedef struct dock_state {
     double backing_scale;
     dock_orientation_t orientation;
 
-    /* Preferences & persistent pins */
+    /* Preferences & persistent pins / recents */
+    dock_prefs_t prefs;
+    dock_autohide_state_t autohide;
+    dock_divider_state_t divider;
     char pinned_paths[DOCK_MAX_PINNED][256];
     int pinned_count;
     char pinned_folders[DOCK_MAX_PINNED_OTHERS][256];
     char pinned_folder_labels[DOCK_MAX_PINNED_OTHERS][64];
     int pinned_folder_count;
+    char recent_paths[DOCK_MAX_RECENTS][256];
+    int recent_count;
     int prefs_loaded;
 
     /* Unified tile list */
@@ -278,6 +293,17 @@ typedef struct dock_state {
     HSUILayoutResult ctx_layout;
     HSUIControlsState ctx_state;
 
+    /* Context submenu surface (e.g. "Position on Screen" -> Left/Bottom/Right) */
+    HSUISurfaceWindow *sub_win;
+    int sub_open;
+    int sub_x, sub_y, sub_w, sub_h;
+    dock_ctx_item_t sub_items[4];
+    int sub_item_count;
+    int sub_hover_row;
+    HSUIPopoverItem sub_hsui_items[4];
+    HSUILayoutResult sub_layout;
+    HSUIControlsState sub_state;
+
     /* Generic folder stack popover surface */
     HSUISurfaceWindow *stack_win;
     int stack_open;
@@ -291,6 +317,7 @@ typedef struct dock_state {
 
     /* Window & session tracking */
     int screen_locked;
+    uint32_t last_focused_wid;
     ca_msg_win_list_rep_t last_win_list;
     int has_last_win_list;
     dock_min_cache_entry_t min_cache[DOCK_MAX_MINIMIZED_CACHE];

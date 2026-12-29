@@ -619,10 +619,65 @@ void dock_rebuild_tiles_locked(dock_state_t *dock, const ca_msg_win_list_rep_t *
                 dock_tile_attach_window(dock, t, wi, wpid);
             }
         }
+
+        /* Record recent non-pinned app ONLY when focused_wid activates a new app window
+         * (never on routine tile refreshes), and persist when the recents list changes. */
+        if (wl->focused_wid != 0 && wl->focused_wid != dock->last_focused_wid) {
+            dock->last_focused_wid = wl->focused_wid;
+            for (int j = 0; j < dock->tile_count; j++) {
+                const dock_tile_t *ft = &dock->tiles[j];
+                if (ft->type != DOCK_TILE_APP || ft->is_pinned || !ft->app_path[0])
+                    continue;
+                int owns_focus = (ft->wid == wl->focused_wid);
+                for (int k = 0; !owns_focus && k < ft->wid_count; k++) {
+                    if (ft->wids[k] == wl->focused_wid)
+                        owns_focus = 1;
+                }
+                if (owns_focus) {
+                    if (dock_recents_record(dock->recent_paths, &dock->recent_count,
+                                            DOCK_MAX_RECENTS, ft->app_path)) {
+                        dock_save_prefs_locked(dock);
+                    }
+                    break;
+                }
+            }
+        }
     }
 
     /* 2b. Keep pinned apps that survived a SkyLightServer restart visible & quittable */
     dock_mark_surviving_pinned_tiles_locked(dock);
+
+    /* 2c. Recent non-pinned applications (max 3 in DOCK_SECTION_RECENTS when show_recents=1) */
+    if (dock->prefs.show_recents) {
+        int rec_shown = 0;
+        for (int r = 0;
+             r < dock->recent_count && rec_shown < DOCK_MAX_RECENTS &&
+             dock->tile_count < DOCK_MAX_TILES - 3;
+             r++) {
+            const char *rpath = dock->recent_paths[r];
+            if (!rpath[0] || access(rpath, F_OK) != 0)
+                continue;
+            int already = 0;
+            for (int j = 0; j < dock->tile_count; j++) {
+                if (dock->tiles[j].app_path[0] && strcmp(dock->tiles[j].app_path, rpath) == 0) {
+                    already = 1;
+                    break;
+                }
+            }
+            if (already)
+                continue;
+            dock_tile_t *rt = &dock->tiles[dock->tile_count++];
+            memset(rt, 0, sizeof(*rt));
+            rt->used = 1;
+            rt->type = DOCK_TILE_RECENT_APP;
+            rt->section = DOCK_SECTION_RECENTS;
+            rt->is_pinned = 0;
+            populate_tile_from_bundle(rt, rpath);
+            dock_icon_entry_t *ic = dock_load_icon_locked(dock, rt->app_path);
+            rt->icon_src = ic ? ic->source_kind : 0;
+            rec_shown++;
+        }
+    }
 
     /* 3. Minimized window tiles (in DOCK_SECTION_OTHERS, reconciled with restart cache) */
     dock_min_cache_entry_t fresh_min[DOCK_MAX_MINIMIZED_CACHE];
@@ -968,11 +1023,15 @@ void dock_write_ready_file_snapshot(dock_state_t *dock) {
     }
     READY_APPEND(
         "ready=1 pid=%d x=%d y=%d w=%d h=%d disp_w=%d disp_h=%d scale=%.1f tiles=%d dark=%d "
-        "hover=%d bounce=%d ctx=%d stack=%d drag=%d trash_items=%d\n",
+        "hover=%d bounce=%d ctx=%d stack=%d drag=%d trash_items=%d orient=%s tilesize=%.0f "
+        "mag=%d autohide=%d reveal=%.2f recents=%d\n",
         (int)getpid(), dock->metrics.dock_x, dock->metrics.dock_y, dock->metrics.dock_w,
         dock->metrics.dock_h, dock->disp_w, dock->disp_h, dock->backing_scale, app_tile_count,
         dock->dark_mode, dock->hover_idx, dock_anim_has_active_bounce(&dock->anim) ? 1 : 0,
-        dock->ctx_open, dock->stack_open, (int)dock->drag.mode, dock->trash_item_count);
+        dock->ctx_open, dock->stack_open, (int)dock->drag.mode, dock->trash_item_count,
+        dock_prefs_orient_to_str(dock->prefs.orientation), dock->prefs.tile_size_pt,
+        dock->prefs.magnification, dock->prefs.autohide, dock->autohide.reveal_current,
+        dock->recent_count);
     double sc = hm_clamp_scale(dock->backing_scale);
     int tile_cy = dock->metrics.dock_y + dock->metrics.pill_y_local + dock->metrics.pill_h_px / 2 -
                   hm_pt_to_px(2.0, sc);
