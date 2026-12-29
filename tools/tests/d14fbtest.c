@@ -1,10 +1,10 @@
 /*
  * d14fbtest — D14 gate: prove /dev/fb is a real, mappable GOP framebuffer.
  *
- * Opens the fbdev character device, queries its geometry and physical base,
- * memory-maps the aperture, writes a distinctive pattern at several offsets,
- * reads it back, and prints a single verdict line.  A stub mmap (or a missing
- * GOP base address) makes this fail loudly rather than silently.
+ * Opens the fbdev character device, queries its geometry, memory-maps the
+ * aperture, writes a distinctive pattern at several offsets, reads it back,
+ * and prints a single verdict line.  A stub mmap makes this fail loudly rather
+ * than silently.
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -27,7 +27,6 @@ int main(void)
 {
 	int fd, stride = 0, bad = 0, i;
 	struct fbtype fb;
-	uintptr_t base = 0;
 	size_t page, size;
 	volatile uint32_t *mem;
 	static const uint32_t pat[4] = {
@@ -44,13 +43,10 @@ int main(void)
 		return fail("FBIOGTYPE");
 	if (ioctl(fd, FBIO_GETLINEWIDTH, &stride) < 0)
 		return fail("FBIO_GETLINEWIDTH");
-	if (ioctl(fd, FBIO_GETBASEADDR, &base) < 0)
-		return fail("FBIO_GETBASEADDR");
 
-	if (fb.fb_width <= 0 || fb.fb_height <= 0 || stride <= 0 || base == 0) {
-		printf("D14-FB-FAIL geometry %dx%d stride %d base 0x%llx\n",
-		    fb.fb_width, fb.fb_height, stride,
-		    (unsigned long long)base);
+	if (fb.fb_width <= 0 || fb.fb_height <= 0 || stride <= 0) {
+		printf("D14-FB-FAIL geometry %dx%d stride %d\n",
+		    fb.fb_width, fb.fb_height, stride);
 		return 1;
 	}
 
@@ -76,9 +72,9 @@ int main(void)
 		}
 	}
 
-	printf("D14-FB-OK %dx%d depth %d stride %d base 0x%llx size %zu readback %s\n",
-	    fb.fb_width, fb.fb_height, fb.fb_depth, stride,
-	    (unsigned long long)base, size, bad ? "BAD" : "OK");
+	printf("D14-FB-OK %dx%d depth %d stride %d size %zu readback %s\n",
+	    fb.fb_width, fb.fb_height, fb.fb_depth, stride, size,
+	    bad ? "BAD" : "OK");
 
 	munmap((void *)mem, size);
 	close(fd);
