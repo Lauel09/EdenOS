@@ -207,4 +207,97 @@ static inline void eden_hidd_sort_batch_indices(const eden_hidd_batch_meta_t *me
     }
 }
 
+/* -------------------------------------------------------------------------
+ * Per-client discrete-event FIFO overflow queue.
+ * Pure pointer motion (is_pure_motion != 0) is dropped immediately whenever
+ * a client's Mach port queue is full so a stalled app never blocks hidd or
+ * other clients. Discrete events (KeyDown, KeyUp, FlagsChanged, button
+ * transitions, scroll) are buffered in strict FIFO order on EDEN_HIDD_SEND_FULL
+ * and flushed asynchronously as soon as the client drains its port.
+ * ------------------------------------------------------------------------- */
+#define EDEN_HIDD_DQUEUE_CAP       128u
+#define EDEN_HIDD_DQUEUE_MAX_BYTES 1024u
+
+#define EDEN_HIDD_SEND_OK   0
+#define EDEN_HIDD_SEND_FULL 1
+#define EDEN_HIDD_SEND_DEAD (-1)
+
+typedef struct eden_hidd_dqueue_slot {
+    uint32_t len;
+    uint8_t bytes[EDEN_HIDD_DQUEUE_MAX_BYTES];
+} eden_hidd_dqueue_slot_t;
+
+typedef struct eden_hidd_dqueue {
+    uint32_t head;
+    uint32_t count;
+    uint64_t overflow_drops;
+    eden_hidd_dqueue_slot_t slots[EDEN_HIDD_DQUEUE_CAP];
+} eden_hidd_dqueue_t;
+
+typedef int (*eden_hidd_send_fn)(void *ctx, const uint8_t *bytes, uint32_t len);
+
+static inline void eden_hidd_dqueue_init(eden_hidd_dqueue_t *q) {
+    if (q == NULL)
+        return;
+    q->head = 0u;
+    q->count = 0u;
+    q->overflow_drops = 0ULL;
+}
+
+static inline int eden_hidd_dqueue_push(eden_hidd_dqueue_t *q, const uint8_t *bytes, uint32_t len) {
+    if (q == NULL || bytes == NULL || len == 0u || len > EDEN_HIDD_DQUEUE_MAX_BYTES)
+        return 0;
+    if (q->count >= EDEN_HIDD_DQUEUE_CAP) {
+        q->overflow_drops++;
+        return 0;
+    }
+    uint32_t tail = (q->head + q->count) % EDEN_HIDD_DQUEUE_CAP;
+    q->slots[tail].len = len;
+    memcpy(q->slots[tail].bytes, bytes, len);
+    q->count++;
+    return 1;
+}
+
+static inline int eden_hidd_dqueue_flush(eden_hidd_dqueue_t *q, eden_hidd_send_fn send_fn,
+                                         void *ctx) {
+    if (q == NULL || send_fn == NULL)
+        return EDEN_HIDD_SEND_OK;
+    while (q->count > 0u) {
+        const eden_hidd_dqueue_slot_t *slot = &q->slots[q->head];
+        int rc = send_fn(ctx, slot->bytes, slot->len);
+        if (rc == EDEN_HIDD_SEND_OK) {
+            q->head = (q->head + 1u) % EDEN_HIDD_DQUEUE_CAP;
+            q->count--;
+        } else if (rc == EDEN_HIDD_SEND_DEAD) {
+            q->head = 0u;
+            q->count = 0u;
+            return EDEN_HIDD_SEND_DEAD;
+        } else {
+            return EDEN_HIDD_SEND_FULL;
+        }
+    }
+    return EDEN_HIDD_SEND_OK;
+}
+
+static inline int eden_hidd_dqueue_deliver(eden_hidd_dqueue_t *q, const uint8_t *bytes,
+                                           uint32_t len, int is_pure_motion,
+                                           eden_hidd_send_fn send_fn, void *ctx) {
+    if (send_fn == NULL || bytes == NULL || len == 0u || len > EDEN_HIDD_DQUEUE_MAX_BYTES)
+        return EDEN_HIDD_SEND_OK;
+    if (q != NULL && q->count > 0u) {
+        int rc = eden_hidd_dqueue_flush(q, send_fn, ctx);
+        if (rc == EDEN_HIDD_SEND_DEAD)
+            return EDEN_HIDD_SEND_DEAD;
+        if (q->count > 0u) {
+            if (!is_pure_motion)
+                (void)eden_hidd_dqueue_push(q, bytes, len);
+            return EDEN_HIDD_SEND_FULL;
+        }
+    }
+    int rc = send_fn(ctx, bytes, len);
+    if (rc == EDEN_HIDD_SEND_FULL && !is_pure_motion && q != NULL)
+        (void)eden_hidd_dqueue_push(q, bytes, len);
+    return rc;
+}
+
 #endif /* _EDEN_HIDD_COALESCE_H_ */

@@ -101,12 +101,14 @@ typedef struct {
 typedef struct {
     mach_port_t eventPort;
     uint32_t clientType;
+    eden_hidd_dqueue_t *dqueue;
 } W2Client;
 
 static W2Service gServices[32];
 static int gServiceCount = 0; /* active slots are those with service != NULL */
 static W2Client gClients[64];
 static int gClientCount = 0;
+static CFRunLoopTimerRef gFlushTimer = NULL;
 static mach_port_t gServerPort = MACH_PORT_NULL;
 static CFMachPortRef gServerMachPort = NULL;
 static IONotificationPortRef gNotifyPort = NULL;
@@ -362,6 +364,67 @@ static void __applySettingsToEvent(uint8_t *buf, uint32_t len)
     }
 }
 
+static void __dropClient(W2Client *cl)
+{
+    if (cl->eventPort != MACH_PORT_NULL) {
+        mach_port_deallocate(mach_task_self(), cl->eventPort);
+        cl->eventPort = MACH_PORT_NULL;
+    }
+    cl->clientType = 0;
+    if (cl->dqueue != NULL) {
+        free(cl->dqueue);
+        cl->dqueue = NULL;
+    }
+}
+
+static int __sendNonblockingToClient(void *ctx, const uint8_t *bytes, uint32_t len)
+{
+    W2Client *cl = (W2Client *)ctx;
+    kern_return_t kr = __sendEventToClient(cl->eventPort, bytes, len, 0);
+    if (kr == KERN_SUCCESS)
+        return EDEN_HIDD_SEND_OK;
+    if (kr == MACH_SEND_INVALID_DEST || kr == MACH_SEND_INVALID_RIGHT)
+        return EDEN_HIDD_SEND_DEAD;
+    return EDEN_HIDD_SEND_FULL;
+}
+
+static void __flushTimerCallback(CFRunLoopTimerRef timer, void *info)
+{
+    (void)timer;
+    (void)info;
+    int anyPending = 0;
+    for (int i = 0; i < gClientCount; i++) {
+        W2Client *cl = &gClients[i];
+        if (cl->eventPort == MACH_PORT_NULL || cl->dqueue == NULL)
+            continue;
+        int rc = eden_hidd_dqueue_flush(cl->dqueue, __sendNonblockingToClient, cl);
+        if (rc == EDEN_HIDD_SEND_DEAD) {
+            __dropClient(cl);
+        } else if (cl->dqueue->count == 0u) {
+            free(cl->dqueue);
+            cl->dqueue = NULL;
+        } else {
+            anyPending = 1;
+        }
+    }
+    if (!anyPending && gFlushTimer != NULL) {
+        CFRunLoopTimerInvalidate(gFlushTimer);
+        CFRelease(gFlushTimer);
+        gFlushTimer = NULL;
+    }
+}
+
+static void __armFlushTimer(void)
+{
+    if (gFlushTimer != NULL)
+        return;
+    gFlushTimer = CFRunLoopTimerCreate(kCFAllocatorDefault,
+                                       CFAbsoluteTimeGetCurrent() + 0.015,
+                                       0.015, 0, 0, __flushTimerCallback, NULL);
+    if (gFlushTimer != NULL)
+        CFRunLoopAddTimer(CFRunLoopGetCurrent(), gFlushTimer, kCFRunLoopCommonModes);
+}
+
 static void __forwardEvent(const uint8_t *bytes, uint32_t len, int isPureMotion)
 {
     int i;
@@ -374,18 +437,37 @@ static void __forwardEvent(const uint8_t *bytes, uint32_t len, int isPureMotion)
         fflush(stdout);
         gEventLogCount++;
     }
-    /* Drop pure pointer-motion immediately if a client's port queue is full
-     * (0ms timeout) so slow/busy listeners never stall hidd or SkyLightServer.
-     * Keep a 250ms timeout for discrete button/key events so clicks and
-     * keystrokes are never dropped even under software-emulated (TCG) load. */
-    mach_msg_timeout_t timeout_ms = isPureMotion ? 0 : 250;
+    /* Never block hidd on any single client's Mach port: use 0ms non-blocking
+     * sends for all clients. Pure pointer motion is dropped on MACH_SEND_TIMED_OUT;
+     * discrete key/button/scroll events are buffered in a per-client FIFO queue
+     * and flushed asynchronously via gFlushTimer so rapid keypresses are never
+     * dropped during app stalls and a stalled app never delays other clients. */
     for (i = 0; i < gClientCount; i++) {
-        if (gClients[i].eventPort != MACH_PORT_NULL) {
-            kern_return_t kr = __sendEventToClient(gClients[i].eventPort, xform, len, timeout_ms);
-            if (kr == MACH_SEND_INVALID_DEST || kr == MACH_SEND_INVALID_RIGHT) {
-                mach_port_deallocate(mach_task_self(), gClients[i].eventPort);
-                gClients[i].eventPort = MACH_PORT_NULL;
-                gClients[i].clientType = 0;
+        W2Client *cl = &gClients[i];
+        if (cl->eventPort == MACH_PORT_NULL)
+            continue;
+        if (cl->dqueue == NULL) {
+            int rc = __sendNonblockingToClient(cl, xform, len);
+            if (rc == EDEN_HIDD_SEND_DEAD) {
+                __dropClient(cl);
+            } else if (rc == EDEN_HIDD_SEND_FULL && !isPureMotion) {
+                cl->dqueue = (eden_hidd_dqueue_t *)calloc(1u, sizeof(*cl->dqueue));
+                if (cl->dqueue != NULL) {
+                    eden_hidd_dqueue_init(cl->dqueue);
+                    (void)eden_hidd_dqueue_push(cl->dqueue, xform, len);
+                    __armFlushTimer();
+                }
+            }
+        } else {
+            int rc = eden_hidd_dqueue_deliver(cl->dqueue, xform, len, isPureMotion,
+                                              __sendNonblockingToClient, cl);
+            if (rc == EDEN_HIDD_SEND_DEAD) {
+                __dropClient(cl);
+            } else if (cl->dqueue->count == 0u) {
+                free(cl->dqueue);
+                cl->dqueue = NULL;
+            } else {
+                __armFlushTimer();
             }
         }
     }
