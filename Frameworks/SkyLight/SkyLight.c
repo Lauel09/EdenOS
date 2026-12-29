@@ -1843,9 +1843,9 @@ static struct sls_display_geom sls_display_query(void)
 
     /* Query live display properties from SkyLightServer so dynamic modesets
      * and 1x/2x backingScaleFactor updates propagate immediately to clients.
-     * Only the first attempt without any cached geometry waits for a server
-     * that is still starting.  With a cached geometry, use a short timeout
-     * and return the cached geometry if the server is away. */
+     * Wait once for a starting server port when no geometry is cached yet.
+     * Use the short timeout only when a cached geometry can be returned if
+     * the server is away. */
     mach_port_t target = sls_display_rpc_port();
     if (target == MACH_PORT_NULL && first_attempt) {
         for (int attempt = 0; attempt < 20; attempt++) {
@@ -1855,7 +1855,7 @@ static struct sls_display_geom sls_display_query(void)
                 break;
         }
     }
-    unsigned int timeout_ms = first_attempt ? 2000u : 50u;
+    unsigned int timeout_ms = have_cache ? 50u : 2000u;
     if (target != MACH_PORT_NULL) {
         ca_msg_disp_props_req_t req;
         struct { ca_msg_disp_props_rep_t rep; mach_msg_trailer_t trailer; } rbuf;
