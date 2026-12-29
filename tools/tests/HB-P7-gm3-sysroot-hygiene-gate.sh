@@ -94,18 +94,10 @@ mkdir -p "$SYMAUDIT_CACHE_DIR"
 SYMAUDIT_BIN="$SYMAUDIT_CACHE_DIR/symaudit"
 SYMAUDIT_SRC="$REPO_ROOT/tools/symaudit/src/main.den"
 
-DENIM_BIN=""
-if command -v denim >/dev/null 2>&1; then
-    DENIM_BIN=$(command -v denim)
-elif [ -x "$HOME/.local/bin/denim" ]; then
-    DENIM_BIN="$HOME/.local/bin/denim"
-fi
-
 if [ ! -x "$SYMAUDIT_BIN" ] || [ "$SYMAUDIT_SRC" -nt "$SYMAUDIT_BIN" ]; then
-    if [ -z "$DENIM_BIN" ]; then
-        echo "error: denim compiler not found in PATH or \$HOME/.local/bin/denim" >&2
-        exit 1
-    fi
+    . "$REPO_ROOT/tools/lib/denim.sh"
+    eden_denim_select || exit 1
+    DENIM_BIN=$EDEN_DENIM_BIN
     echo "[HB-P7-GM3] Building tools/symaudit via $DENIM_BIN..."
     "$DENIM_BIN" build "$REPO_ROOT/tools/symaudit" -o "$SYMAUDIT_BIN"
 fi

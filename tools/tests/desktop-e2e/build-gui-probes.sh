@@ -35,7 +35,10 @@ for p in "$@"; do
     case "$p" in
         agent)
             cc guigate-agent -I"$ROOT/CoreServices/SkyLightServer" -I"$ROOT/Kernel/IOKitUser/hid.subproj" \
-                "$ROOT/tools/tests/unittests/gui/guest_agent.c" -framework IOKit -framework CoreFoundation
+                -I"$ROOT/Frameworks/SkyLight" \
+                "$ROOT/tools/tests/unittests/gui/guest_agent.c" \
+                -F"$SYS/System/Library/PrivateFrameworks" -framework SkyLight \
+                -framework IOKit -framework CoreFoundation
             ;;
         nsevent)
             cc guigate-nsevent -fblocks -DEDEN_GUEST_BUILD -Wno-deprecated-declarations \

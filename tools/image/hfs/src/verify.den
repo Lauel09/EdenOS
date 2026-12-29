@@ -411,6 +411,17 @@ fn folder_path(folders: []FolderRec, fid: u64) -> Option[string] {
     return None
 }
 
+fn count_used_blocks(alloc: []u8, total_blocks: u64) -> u64 {
+    mut used := u64(0)
+    for bi in 0..to_int(total_blocks) {
+        bit := byte_at(alloc, len_u64(bi >> 3))
+        if (bit & pow2_bit7(bi & 7)) != u64(0) {
+            used += 1
+        }
+    }
+    return used
+}
+
 fn verify_hfs_image(raw: []u8, has_slice: bool
     slice_index: int) -> Result[HfsInfo, Fail] {
     if size_u64(raw.len) < u64(8192) || raw.len % 512 != 0 {
@@ -515,13 +526,7 @@ fn verify_hfs_image(raw: []u8, has_slice: bool
             return Err(fail("reserved block {must_blk} not marked in bitmap"))
         }
     }
-    mut used := u64(0)
-    for bi in 0..to_int(total_blocks) {
-        bit := byte_at(alloc_res.data, len_u64(bi >> 3))
-        if (bit & pow2_bit7(bi & 7)) != u64(0) {
-            used += 1
-        }
-    }
+    used := count_used_blocks(alloc_res.data, total_blocks)
     if math.sat_sub(total_blocks, used) != free_blocks {
         return Err(fail("freeBlocks ({free_blocks}) != bitmap free ({math.sat_sub(total_blocks, used)})"))
     }
