@@ -205,9 +205,10 @@ static void test_multiple_simultaneous_bounces(void) {
            off_pulse);
 }
 
-/* Review item 5 + tile-identity guard: launch on mouse up only when the same
- * tile identity (path / window ID) is still under the pointer; mouse down only
- * shows pressed state; moving off or tile replacement at the same index cancels. */
+/* Review item 5 + tile-identity guard: mouse down only shows pressed state;
+ * live pointer motion changes only the pressed look, not the pending click;
+ * mouse up launches only when the same tile identity is under the release;
+ * tile replacement at the same index never opens a different tile. */
 static void test_press_release_and_move_off_cancel(void) {
     const char *atlas_path = "/System/Library/CoreServices/Atlas.app";
     const char *pulse_path = "/System/Applications/Pulse.app";
@@ -223,25 +224,38 @@ static void test_press_release_and_move_off_cancel(void) {
     assert(dock_press_release(&p, 2, atlas_path, "Atlas", 0) == 2);
     assert(dock_press_visual_idx(&p) == -1);
 
-    /* 3. Press down on tile 2 (Atlas), move off to tile 3 (Pulse) -> cancels. */
+    /* 3. Down on Atlas, live pointer moves to Pulse: highlight hides, but the
+     * release event is still on Atlas -> the click opens Atlas (macOS Dock). */
     assert(dock_press_begin(&p, 2, atlas_path, "Atlas", 0));
     assert(dock_press_move(&p, 3, pulse_path, "Pulse", 0));
     assert(dock_press_visual_idx(&p) == -1);
-    assert(dock_press_release(&p, 2, atlas_path, "Atlas", 0) == -1);
+    assert(dock_press_release(&p, 2, atlas_path, "Atlas", 0) == 2);
+    assert(dock_press_visual_idx(&p) == -1);
 
-    /* 4. Press down on tile 2, move outside (-1) -> cancels. */
+    /* 4. Drag off the icon and back while held: highlight clears then restores,
+     * and release over the same icon opens it. */
     assert(dock_press_begin(&p, 2, atlas_path, "Atlas", 0));
     assert(dock_press_move(&p, -1, NULL, NULL, 0));
     assert(dock_press_visual_idx(&p) == -1);
-    assert(dock_press_release(&p, -1, NULL, NULL, 0) == -1);
+    assert(dock_press_move(&p, 2, atlas_path, "Atlas", 0));
+    assert(dock_press_visual_idx(&p) == 2);
+    assert(dock_press_release(&p, 2, atlas_path, "Atlas", 0) == 2);
 
-    /* 5. Tiles change between mouse down and mouse up: index 2 now holds Pulse
+    /* 5. Release outside or over another tile after moving off must not open. */
+    assert(dock_press_begin(&p, 2, atlas_path, "Atlas", 0));
+    assert(dock_press_move(&p, -1, NULL, NULL, 0));
+    assert(dock_press_release(&p, -1, NULL, NULL, 0) == -1);
+    assert(dock_press_begin(&p, 2, atlas_path, "Atlas", 0));
+    assert(dock_press_move(&p, 3, pulse_path, "Pulse", 0));
+    assert(dock_press_release(&p, 3, pulse_path, "Pulse", 0) == -1);
+
+    /* 6. Tiles change between mouse down and mouse up: index 2 now holds Pulse
      * instead of Atlas -> identity mismatch must cancel and NOT launch Pulse! */
     assert(dock_press_begin(&p, 2, atlas_path, "Atlas", 0));
     assert(dock_press_release(&p, 2, pulse_path, "Pulse", 0) == -1);
     assert(dock_press_visual_idx(&p) == -1);
 
-    /* 6. Minimized window identity (wid): index 5 changes from wid=101 to wid=202
+    /* 7. Minimized window identity (wid): index 5 changes from wid=101 to wid=202
      * between mouse down and mouse up -> must cancel and NOT unminimize wid=202! */
     assert(dock_press_begin(&p, 5, atlas_path, "Notes", 101));
     assert(dock_press_release(&p, 5, atlas_path, "Notes", 202) == -1);
