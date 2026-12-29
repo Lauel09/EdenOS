@@ -181,6 +181,218 @@ static void test_blur_apply_deterministic(void) {
     free(b);
 }
 
+static void reset_blur_cache(void) {
+    sl_backdrop_set_blur_enabled(0);
+    sl_backdrop_set_blur_enabled(1);
+    g_bd_out_hits = 0;
+    g_bd_out_misses = 0;
+    g_bd_src_misses = 0;
+}
+
+static void fill_blur_source(uint8_t *buf, int W, int H) {
+    for (int y = 0; y < H; y++) {
+        for (int x = 0; x < W; x++) {
+            uint32_t px = (255u << 24) | ((uint32_t)(30 + (y * 170) / H) << 16) |
+                          ((uint32_t)(50 + (x * 140) / W) << 8) | (uint32_t)(70 + ((x + y) % 110));
+            memcpy(buf + ((size_t)y * W + x) * 4u, &px, 4u);
+        }
+    }
+}
+
+static void test_blur_cache_reuses_unchanged_backdrop(void) {
+    const int W = 256, H = 192;
+    size_t bytes = (size_t)W * (size_t)H * 4u;
+    uint8_t *src = (uint8_t *)malloc(bytes);
+    uint8_t *a = (uint8_t *)malloc(bytes);
+    uint8_t *b = (uint8_t *)malloc(bytes);
+    uint8_t *c = (uint8_t *)malloc(bytes);
+    assert(src != NULL && a != NULL && b != NULL && c != NULL);
+    fill_blur_source(src, W, H);
+    memcpy(a, src, bytes);
+    memcpy(b, src, bytes);
+    reset_blur_cache();
+
+    sl_clip_rect_t full = {0, 0, W, H};
+    sl_backdrop_apply_bgra(a, W, H, W * 4, full, 77, 24, 24, 200, 140, SL_BACKDROP_MATERIAL_DOCK, 0,
+                           0.0f, 16.0f, -1.0f, 1.0f, 1.0f);
+    int have_out = 0;
+    for (int i = 0; i < SL_BACKDROP_CACHE_SLOTS; i++) {
+        if (g_bd_cache[i].key == 77 && g_bd_cache[i].out_valid && g_bd_cache[i].out_buf != NULL &&
+            g_bd_cache[i].xmap != NULL && g_bd_cache[i].hblock != NULL)
+            have_out = 1;
+    }
+    check("blur_cache_output_built",
+          have_out && g_bd_out_misses == 1 && g_bd_out_hits == 0 && g_bd_src_misses == 1);
+    check("blur_cache_within_budget",
+          sl_backdrop_blur_buffer_bytes() > 0 &&
+              sl_backdrop_blur_buffer_bytes() <= SL_BACKDROP_CACHE_MAX_BYTES);
+
+    /* Same clean backdrop in another framebuffer must reuse the cached final
+     * blurred output without re-running source hash misses or blur passes. */
+    sl_backdrop_apply_bgra(b, W, H, W * 4, full, 77, 24, 24, 200, 140, SL_BACKDROP_MATERIAL_DOCK, 0,
+                           0.0f, 16.0f, -1.0f, 1.0f, 1.0f);
+    check("blur_cache_unchanged_backdrop_hit", g_bd_out_hits == 1 && g_bd_out_misses == 1 &&
+                                                   g_bd_src_misses == 1 &&
+                                                   memcmp(a, b, bytes) == 0);
+
+    /* Partial dirty clip reuses the full cached output but only rewrites the
+     * clipped pixels, leaving the rest of the destination untouched. */
+    memcpy(c, src, bytes);
+    sl_clip_rect_t partial = {110, 80, 170, 140};
+    sl_backdrop_apply_bgra(c, W, H, W * 4, partial, 77, 24, 24, 200, 140, SL_BACKDROP_MATERIAL_DOCK,
+                           0, 0.0f, 16.0f, -1.0f, 1.0f, 1.0f);
+    int clip_ok = 1;
+    for (int y = 0; y < H; y++) {
+        for (int x = 0; x < W; x++) {
+            const uint8_t *pa = a + ((size_t)y * W + x) * 4u;
+            const uint8_t *pc = c + ((size_t)y * W + x) * 4u;
+            const uint8_t *ps = src + ((size_t)y * W + x) * 4u;
+            int inside = (x >= partial.x0 && x < partial.x1 && y >= partial.y0 && y < partial.y1);
+            if (inside) {
+                if (memcmp(pa, pc, 4u) != 0)
+                    clip_ok = 0;
+            } else if (memcmp(ps, pc, 4u) != 0) {
+                clip_ok = 0;
+            }
+        }
+    }
+    check("blur_cache_partial_clip_hits_and_clips",
+          g_bd_out_hits == 2 && g_bd_out_misses == 1 && clip_ok);
+
+    /* A changed source pixel inside the blurred window invalidates both the
+     * source cache and the final output cache. */
+    memcpy(b, src, bytes);
+    for (int y = 100; y < 112; y++) {
+        for (int x = 100; x < 112; x++) {
+            uint32_t *p = (uint32_t *)(b + ((size_t)y * W + x) * 4u);
+            *p = (*p & 0x00FFFFFFu) | (220u << 24);
+            *p ^= 0x00FFFFFFu;
+        }
+    }
+    sl_backdrop_apply_bgra(b, W, H, W * 4, full, 77, 24, 24, 200, 140, SL_BACKDROP_MATERIAL_DOCK, 0,
+                           0.0f, 16.0f, -1.0f, 1.0f, 1.0f);
+    check("blur_cache_changed_backdrop_misses", g_bd_src_misses == 2 && g_bd_out_misses == 2 &&
+                                                    g_bd_out_hits == 2 && memcmp(a, b, bytes) != 0);
+
+    sl_backdrop_set_blur_enabled(0);
+    check("blur_cache_disabled_frees_memory", sl_backdrop_blur_buffer_bytes() == 0);
+    free(src);
+    free(a);
+    free(b);
+    free(c);
+}
+
+static void test_blur_cache_partial_miss_clips(void) {
+    const int W = 256, H = 192;
+    size_t bytes = (size_t)W * (size_t)H * 4u;
+    uint8_t *src = (uint8_t *)malloc(bytes);
+    uint8_t *part = (uint8_t *)malloc(bytes);
+    uint8_t *full = (uint8_t *)malloc(bytes);
+    assert(src != NULL && part != NULL && full != NULL);
+    fill_blur_source(src, W, H);
+    memcpy(part, src, bytes);
+    memcpy(full, src, bytes);
+    reset_blur_cache();
+    /* First use is a miss with a partial clip that crosses rounded corners:
+     * the fused render/apply path must only touch the clip, while the cached
+     * full output still matches a later full-window hit bit for bit. */
+    sl_clip_rect_t partial = {10, 10, 110, 100};
+    sl_clip_rect_t all = {0, 0, W, H};
+    sl_backdrop_apply_bgra(part, W, H, W * 4, partial, 79, 24, 24, 200, 140,
+                           SL_BACKDROP_MATERIAL_DOCK, 0, 0.0f, 16.0f, -1.0f, 1.0f, 1.0f);
+    sl_backdrop_apply_bgra(full, W, H, W * 4, all, 79, 24, 24, 200, 140, SL_BACKDROP_MATERIAL_DOCK,
+                           0, 0.0f, 16.0f, -1.0f, 1.0f, 1.0f);
+    int ok = 1;
+    for (int y = 0; y < H; y++) {
+        for (int x = 0; x < W; x++) {
+            const uint8_t *pp = part + ((size_t)y * W + x) * 4u;
+            const uint8_t *pf = full + ((size_t)y * W + x) * 4u;
+            const uint8_t *ps = src + ((size_t)y * W + x) * 4u;
+            int inside = (x >= partial.x0 && x < partial.x1 && y >= partial.y0 && y < partial.y1);
+            if (inside) {
+                if (memcmp(pp, pf, 4u) != 0)
+                    ok = 0;
+            } else if (memcmp(pp, ps, 4u) != 0) {
+                ok = 0;
+            }
+        }
+    }
+    check("blur_cache_partial_miss_clips",
+          ok && g_bd_out_misses == 1 && g_bd_out_hits == 1 && g_bd_src_misses == 1);
+    sl_backdrop_set_blur_enabled(0);
+    free(src);
+    free(part);
+    free(full);
+}
+
+static void test_blur_cache_params_and_alpha(void) {
+    const int W = 256, H = 192;
+    size_t bytes = (size_t)W * (size_t)H * 4u;
+    uint8_t *src = (uint8_t *)malloc(bytes);
+    uint8_t *a = (uint8_t *)malloc(bytes);
+    uint8_t *b = (uint8_t *)malloc(bytes);
+    assert(src != NULL && a != NULL && b != NULL);
+    fill_blur_source(src, W, H);
+    memcpy(a, src, bytes);
+    memcpy(b, src, bytes);
+    reset_blur_cache();
+    sl_clip_rect_t full = {0, 0, W, H};
+    sl_backdrop_apply_bgra(a, W, H, W * 4, full, 88, 20, 16, 180, 130,
+                           SL_BACKDROP_MATERIAL_HUD_WINDOW, 1, 18.0f, 12.0f, 0.25f, 0.8f, 1.0f);
+    sl_backdrop_apply_bgra(b, W, H, W * 4, full, 88, 20, 16, 180, 130,
+                           SL_BACKDROP_MATERIAL_HUD_WINDOW, 1, 18.0f, 12.0f, 0.25f, 0.8f, 1.0f);
+    check("blur_cache_alpha_corner_deterministic", memcmp(a, b, bytes) == 0 && g_bd_out_hits == 1 &&
+                                                       g_bd_out_misses == 1 &&
+                                                       g_bd_src_misses == 1);
+    /* Theme/dark/geometry changes must invalidate the final output cache. */
+    memcpy(b, src, bytes);
+    sl_backdrop_apply_bgra(b, W, H, W * 4, full, 88, 20, 16, 180, 130,
+                           SL_BACKDROP_MATERIAL_HUD_WINDOW, 0, 18.0f, 12.0f, 0.25f, 0.8f, 1.0f);
+    check("blur_cache_dark_change_recomputes", g_bd_out_misses == 2 && memcmp(a, b, bytes) != 0);
+    sl_backdrop_set_blur_enabled(0);
+    free(src);
+    free(a);
+    free(b);
+}
+
+static void test_shadow_const_span_parity(void) {
+    uint32_t a[37], b[37];
+    for (int i = 0; i < 37; i++)
+        a[i] = b[i] = 0xff102030u + (uint32_t)(i * 0x010203u);
+    uint32_t samples[] = {0x80102030u, 0x40f0d0b0u, 0xffffffffu, 0x01000000u, 0x00000000u};
+    int ok = 1;
+    for (size_t k = 0; k < sizeof(samples) / sizeof(samples[0]); k++) {
+        sl_shadow_blend_premul_const_span(a, 37, samples[k]);
+        for (int i = 0; i < 37; i++) {
+            uint32_t lp = samples[k];
+            uint32_t sa = lp >> 24;
+            if (sa == 0u)
+                continue;
+            uint32_t dst = b[i];
+            uint32_t inv = 255u - sa;
+            uint32_t ob =
+                (lp & 0xffu) + (((dst & 0xffu) * inv + 1u + (((dst & 0xffu) * inv) >> 8)) >> 8);
+            uint32_t og =
+                ((lp >> 8) & 0xffu) +
+                ((((dst >> 8) & 0xffu) * inv + 1u + ((((dst >> 8) & 0xffu) * inv) >> 8)) >> 8);
+            uint32_t or_ =
+                ((lp >> 16) & 0xffu) +
+                ((((dst >> 16) & 0xffu) * inv + 1u + ((((dst >> 16) & 0xffu) * inv) >> 8)) >> 8);
+            if (ob > 255u)
+                ob = 255u;
+            if (og > 255u)
+                og = 255u;
+            if (or_ > 255u)
+                or_ = 255u;
+            b[i] = (255u << 24) | (or_ << 16) | (og << 8) | ob;
+        }
+    }
+    for (int i = 0; i < 37; i++)
+        if (a[i] != b[i])
+            ok = 0;
+    check("shadow_const_span_matches_scalar", ok);
+}
+
 static void blur_float_reference(const sl_backdrop_preset_t *p, int dark_mode, uint8_t r, uint8_t g,
                                  uint8_t b, uint8_t out[3]) {
     float c[3] = {(float)r, (float)g, (float)b};
@@ -353,6 +565,10 @@ int main(void) {
     test_resize_blit_scope();
     test_dock_shell_shadow_cache();
     test_blur_apply_deterministic();
+    test_blur_cache_reuses_unchanged_backdrop();
+    test_blur_cache_partial_miss_clips();
+    test_blur_cache_params_and_alpha();
+    test_shadow_const_span_parity();
     test_blur_saturation_preserves_hue();
     test_symmetric_shadow_corner_parity();
     test_asymmetric_shadow_keeps_four_corners();

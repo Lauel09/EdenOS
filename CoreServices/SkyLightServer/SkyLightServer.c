@@ -1165,6 +1165,7 @@ static struct sconn *wm_commit_switcher_locked(int require_active) {
     return best->conn;
 }
 
+static void sls_arm_resize_blit_for_shape_locked(struct swin *s, int32_t nw, int32_t nh);
 static void wm_toggle_zoom_locked(struct swin *w, uint32_t disp_w, uint32_t disp_h) {
     if (w == NULL)
         return;
@@ -1198,6 +1199,7 @@ static void wm_toggle_zoom_locked(struct swin *w, uint32_t disp_w, uint32_t disp
         int32_t zw = vis_r - vis_x;
         int32_t zh = vis_b - top_y;
         sls_clamp_win_size(&zw, &zh, w->min_w, w->min_h, w->max_w, w->max_h);
+        sls_arm_resize_blit_for_shape_locked(w, zw, zh);
         w->x = vis_x;
         w->y = top_y;
         w->w = zw;
@@ -1207,6 +1209,7 @@ static void wm_toggle_zoom_locked(struct swin *w, uint32_t disp_w, uint32_t disp
         int32_t uw = w->saved_w;
         int32_t uh = w->saved_h;
         sls_clamp_win_size(&uw, &uh, w->min_w, w->min_h, w->max_w, w->max_h);
+        sls_arm_resize_blit_for_shape_locked(w, uw, uh);
         w->x = w->saved_x;
         w->y = w->saved_y;
         w->w = uw;
@@ -1221,6 +1224,33 @@ static void wm_toggle_zoom_locked(struct swin *w, uint32_t disp_w, uint32_t disp
     }
     fprintf(stderr, "W7SKY wm zoom wid=%u zoomed=%d rect=(%d,%d,%d,%d)\n", w->wid, w->zoomed, w->x,
             w->y, w->w, w->h);
+}
+
+/* GitHub #149: AppKit-driven/frame-programmatic resizes (not only pointer
+ * drags) must not stretch the previous backing surface across the new frame
+ * before the client publishes a matching surface.  Latch the original
+ * surface-to-frame scale and anchor the stale surface at the top-left. */
+static void sls_arm_resize_blit_for_shape_locked(struct swin *s, int32_t nw, int32_t nh) {
+    if (s == NULL || s->surface == NULL || nw <= 0 || nh <= 0)
+        return;
+    if (s->w == nw && s->h == nh)
+        return;
+    int32_t sw = (int32_t)IOSurfaceGetWidth(s->surface);
+    int32_t sh = (int32_t)IOSurfaceGetHeight(s->surface);
+    if (sw <= 0 || sh <= 0)
+        return;
+    if (sw == nw && sh == nh) {
+        s->resize_blit_latched = 0;
+        return;
+    }
+    if (s->resize_blit_latched)
+        return;
+    s->resize_blit_latched = 1;
+    s->resize_blit_part = 0;
+    s->resize_scale_num_w = s->w > 0 ? s->w : 1;
+    s->resize_scale_den_w = sw;
+    s->resize_scale_num_h = s->h > 0 ? s->h : 1;
+    s->resize_scale_den_h = sh;
 }
 
 static struct swin *swin_find(uint32_t wid);
@@ -3272,6 +3302,7 @@ static void handle_30242(mach_port_t reply_port, mach_msg_header_t *h, struct sc
         y = sls_clamp_win_y(y, w, ht, s->titled, s->menubar_extra, s->level);
         if (s->x != x || s->y != y || s->w != w || s->h != ht) {
             int32_t ox = s->x, oy = s->y, ow = s->w, oh = s->h;
+            sls_arm_resize_blit_for_shape_locked(s, w, ht);
             s->x = x;
             s->y = y;
             s->w = w;
@@ -5081,6 +5112,7 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h, s
             int32_t ch = req->h;
             sls_clamp_win_size(&cw, &ch, s->min_w, s->min_h, s->max_w, s->max_h);
             int32_t ox = s->x, oy = s->y, ow = s->w, oh = s->h;
+            sls_arm_resize_blit_for_shape_locked(s, cw, ch);
             s->x = req->x;
             s->y = sls_clamp_win_y(req->y, cw, ch, s->titled, s->menubar_extra, s->level);
             s->w = cw;
