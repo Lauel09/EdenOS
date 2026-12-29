@@ -314,9 +314,7 @@ static void test_unlocked_draw_and_real_bpr(void) {
     assert(HSUISurfaceWindowGetHeightPx(win) == hm_pt_to_px(60.0, 1.5));
     assert(HSUISurfaceWindowGetBytesPerRow(win) > (size_t)HSUISurfaceWindowGetWidthPx(win) * 4u);
     assert(fabs(HSUISurfaceWindowGetBackingScale(win) - 1.5) < 1e-6);
-    assert(fabs(HSUISurfaceWindowGetCornerRadiusPt(win) -
-                hm_shell_surface_corner_radius_pt(HM_SHELL_SURFACE_POPOVER,
-                                                  HM_THEME_FAMILY_MODERN)) < 1e-6);
+    assert(fabs(HSUISurfaceWindowGetCornerRadiusPt(win) - 12.0) < 1e-6);
     /* Blur MUST be OFF by default. */
     assert(m.lastBlurPx == 0.0f);
     assert(fabsf(m.lastCornerPx - (float)(12.0 * 1.5)) < 1e-3f);

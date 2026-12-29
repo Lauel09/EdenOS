@@ -30,9 +30,9 @@
     "controlCornerRadius": 6.0,
     "cardCornerRadius": 10.0,
     "menuCornerRadius": 9.0,
-    "menuSurfaceCornerRadius": 10.0,
+    "menuSurfaceCornerRadius": 9.0,
     "popoverCornerRadius": 12.0,
-    "dockCornerRadius": 16.0,
+    "dockCornerRadius": 21.0,
     "tooltipCornerRadius": 8.0,
     "dockTooltipCornerRadius": 9.0,
     "stackCornerRadius": 12.0,
@@ -55,8 +55,8 @@
     "dockOuterPad": 4.0,
     "dockPillExtraCross": 6.0,
     "dockBaselineInset": 12.0,
-    "dockBorderAlphaLight": 0.18,
-    "dockBorderAlphaDark": 0.16
+    "dockBorderAlphaLight": 0.16,
+    "dockBorderAlphaDark": 0.20
   },
   "shadows": {
     "activeStdev": 20.0,
@@ -82,7 +82,7 @@
     "menu": {
       "blurRadius": 5.0,
       "saturation": 1.80,
-      "cornerRadius": 10.0,
+      "cornerRadius": 9.0,
       "lightTint": "#F7EEFF",
       "lightOpacity": 0.75,
       "darkTint": "#141614",
@@ -118,7 +118,7 @@
     "dock": {
       "blurRadius": 26.0,
       "saturation": 1.15,
-      "cornerRadius": 16.0,
+      "cornerRadius": 21.0,
       "lightTint": "#F5F2EC",
       "lightOpacity": 0.04,
       "darkTint": "#1C1E20",

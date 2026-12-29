@@ -27,9 +27,7 @@ extern "C" {
  * ========================================================================== */
 
 #define HM_MENUBAR_HEIGHT_PT 30.0
-#define HM_MENUBAR_HEIGHT_CLASSIC_PT 24.0
 #define HM_TITLEBAR_HEIGHT_PT 28.0
-#define HM_TITLEBAR_HEIGHT_CLASSIC_PT 24.0
 #define HM_TOOLBAR_HEIGHT_PT 38.0
 /* App-drawn (CSD) window chrome: NSThemeFrame draws it, SkyLightServer hit-tests it. */
 #define HM_CSD_TITLEBAR_HEIGHT_PT 28.0
@@ -50,11 +48,7 @@ extern "C" {
 #define HM_SPACING_LG_PT 16.0
 #define HM_SPACING_XL_PT 24.0
 
-/* Theme family discriminators (matches SL_HARMONY_THEME_* and CUIHarmonyThemeFamily*) */
-#define HM_THEME_FAMILY_MODERN 0u
-#define HM_THEME_FAMILY_CLASSIC 1u
-
-/* Shell surface kinds for hm_shell_surface_corner_radius_pt() */
+/* Shell surface kinds for HSUIThemeCornerRadiusForSurface() */
 #define HM_SHELL_SURFACE_DOCK 0u
 #define HM_SHELL_SURFACE_POPOVER 1u
 #define HM_SHELL_SURFACE_MENU 2u
@@ -262,42 +256,8 @@ static inline double hm_dock_icon_size_pt(double screen_w_pt, size_t item_count)
     return floor(avail_per_item);
 }
 
-static inline double hm_menubar_height_pt(uint32_t theme_family) {
-    return (theme_family == HM_THEME_FAMILY_CLASSIC) ? HM_MENUBAR_HEIGHT_CLASSIC_PT
-                                                     : HM_MENUBAR_HEIGHT_PT;
-}
-
-static inline double hm_titlebar_height_pt(uint32_t theme_family) {
-    return (theme_family == HM_THEME_FAMILY_CLASSIC) ? HM_TITLEBAR_HEIGHT_CLASSIC_PT
-                                                     : HM_TITLEBAR_HEIGHT_PT;
-}
-
-static inline double hm_popover_corner_radius_pt(uint32_t theme_family) {
-    return (theme_family == HM_THEME_FAMILY_CLASSIC) ? 6.0 : 12.0;
-}
-
-static inline double hm_menu_corner_radius_pt(uint32_t theme_family) {
-    return (theme_family == HM_THEME_FAMILY_CLASSIC) ? 5.0 : 9.0;
-}
-
-static inline double hm_dock_corner_radius_pt(uint32_t theme_family) {
-    return (theme_family == HM_THEME_FAMILY_CLASSIC) ? 6.0 : 21.0;
-}
-
-static inline double hm_shell_surface_corner_radius_pt(uint32_t kind, uint32_t theme_family) {
-    switch (kind) {
-    case HM_SHELL_SURFACE_DOCK:
-        return hm_dock_corner_radius_pt(theme_family);
-    case HM_SHELL_SURFACE_MENU:
-        return hm_menu_corner_radius_pt(theme_family);
-    case HM_SHELL_SURFACE_TOOLTIP:
-        return (theme_family == HM_THEME_FAMILY_CLASSIC) ? 4.0 : 8.0;
-    case HM_SHELL_SURFACE_STACK:
-    case HM_SHELL_SURFACE_POPOVER:
-    default:
-        return hm_popover_corner_radius_pt(theme_family);
-    }
-}
+/* Note: Theme-varying heights and corner radii live strictly in Resources/HarmonyTheme/
+ * and are resolved via CoreUI HarmonyTheme / HSUIThemeCornerRadiusForSurface(). */
 
 #define HM_ROUNDED_CORNER_MAX_LEVEL HM_WIN_LEVEL_DOCK
 

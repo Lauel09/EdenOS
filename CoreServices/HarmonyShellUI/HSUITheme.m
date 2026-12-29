@@ -523,7 +523,7 @@ bool HSUIThemeLoadWithProvider(const HSUIThemePreferences *prefs,
     HSUI_LOAD_MET("spacingUnit", &tmp.metrics.spacingUnit);
     HSUI_LOAD_MET("cardInset", &tmp.metrics.cardInset);
     HSUI_LOAD_MET("borderWidth", &tmp.metrics.borderWidth);
-    HSUI_LOAD_MET("classicBevelStrength", &tmp.metrics.bevelStrength);
+    HSUI_LOAD_MET("bevelStrength", &tmp.metrics.bevelStrength);
     HSUI_LOAD_MET("ambientShadowRadius", &tmp.metrics.ambientShadowRadius);
     HSUI_LOAD_MET("contactShadowRadius", &tmp.metrics.contactShadowRadius);
     HSUI_LOAD_MET("titlebarFontSize", &tmp.metrics.titlebarFontSize);
@@ -533,7 +533,6 @@ bool HSUIThemeLoadWithProvider(const HSUIThemePreferences *prefs,
     if (!metricOk) {
         return false;
     }
-    tmp.metrics.classicBevelStrength = tmp.metrics.bevelStrength;
 
     hsui_load_opt_metric(resolvedId, p, customProvider, fam, "menuSurfaceCornerRadius",
                          tmp.metrics.menuCornerRadius, &tmp.metrics.menuSurfaceCornerRadius);

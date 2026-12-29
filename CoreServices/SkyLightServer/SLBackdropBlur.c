@@ -47,7 +47,7 @@ static void sl_backdrop_init_fallback_theme_data(sl_harmony_theme_data_t *td, in
     td->materials[SL_BACKDROP_MATERIAL_TITLEBAR] =
         (sl_backdrop_preset_t){14.0f, 1.16f, 10.0f, 239, 236, 229, 0.72f, 33, 31, 28, 0.70f};
     td->materials[SL_BACKDROP_MATERIAL_MENU] =
-        (sl_backdrop_preset_t){5.0f, 1.80f, 10.0f, 247, 238, 255, 0.75f, 20, 22, 20, 0.59f};
+        (sl_backdrop_preset_t){5.0f, 1.80f, 9.0f, 247, 238, 255, 0.75f, 20, 22, 20, 0.59f};
     td->materials[SL_BACKDROP_MATERIAL_POPOVER] =
         (sl_backdrop_preset_t){24.0f, 1.24f, 12.0f, 250, 247, 242, 0.54f, 35, 33, 30, 0.56f};
     td->materials[SL_BACKDROP_MATERIAL_SIDEBAR] =
@@ -55,7 +55,7 @@ static void sl_backdrop_init_fallback_theme_data(sl_harmony_theme_data_t *td, in
     td->materials[SL_BACKDROP_MATERIAL_HUD_WINDOW] =
         (sl_backdrop_preset_t){26.0f, 1.26f, 14.0f, 250, 247, 242, 0.52f, 35, 33, 30, 0.54f};
     td->materials[SL_BACKDROP_MATERIAL_DOCK] =
-        (sl_backdrop_preset_t){26.0f, 1.15f, 16.0f, 245, 242, 236, 0.04f, 28, 30, 32, 0.10f};
+        (sl_backdrop_preset_t){26.0f, 1.15f, 21.0f, 245, 242, 236, 0.04f, 28, 30, 32, 0.10f};
     td->materials[SL_BACKDROP_MATERIAL_FULLSCREEN_UI] =
         (sl_backdrop_preset_t){28.0f, 1.20f, 0.0f, 245, 242, 236, 0.54f, 16, 18, 26, 0.58f};
 

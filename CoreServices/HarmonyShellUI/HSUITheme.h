@@ -84,7 +84,6 @@ typedef struct HSUIThemeMetrics {
     double cardInset;
     double borderWidth;
     double bevelStrength;
-    double classicBevelStrength; /* Alias of bevelStrength; removed once all callers migrate */
     double ambientShadowRadius;
     double contactShadowRadius;
     double titlebarFontSize;
@@ -180,10 +179,8 @@ HSUIColor HSUIColorWithAlpha(HSUIColor c, double alpha);
 HSUIColor HSUIThemeContrastingInk(const HSUITheme *theme, HSUIColor background);
 
 /*
- * Compute the semantic top-highlight and bottom-shadow colors for Classic
- * raised bevels from theme->palette and theme->metrics.classicBevelStrength.
- * Keeps Light and Dark Classic bevels consistent across HSUIControls and
- * custom popovers.
+ * Compute the semantic top-highlight and bottom-shadow colors for raised bevels
+ * from theme->palette and theme->metrics.bevelStrength.
  */
 void HSUIThemeGetBevelColors(const HSUITheme *theme, HSUIColor *outTopHighlight,
                              HSUIColor *outBottomShadow);
@@ -195,9 +192,9 @@ static inline double HSUIThemeCornerRadiusForSurface(const HSUITheme *theme, uin
     if (!theme || !theme->valid) {
         switch (surfaceKind) {
         case 0u: /* HM_SHELL_SURFACE_DOCK */
-            return 16.0;
+            return 21.0;
         case 2u: /* HM_SHELL_SURFACE_MENU */
-            return 10.0;
+            return 9.0;
         case 3u: /* HM_SHELL_SURFACE_TOOLTIP */
             return 8.0;
         case 4u: /* HM_SHELL_SURFACE_STACK */
@@ -208,7 +205,7 @@ static inline double HSUIThemeCornerRadiusForSurface(const HSUITheme *theme, uin
     }
     switch (surfaceKind) {
     case 0u: /* HM_SHELL_SURFACE_DOCK */
-        return theme->metrics.dockCornerRadius > 0.0 ? theme->metrics.dockCornerRadius : 16.0;
+        return theme->metrics.dockCornerRadius > 0.0 ? theme->metrics.dockCornerRadius : 21.0;
     case 2u: /* HM_SHELL_SURFACE_MENU */
         return theme->metrics.menuSurfaceCornerRadius > 0.0 ? theme->metrics.menuSurfaceCornerRadius
                                                             : theme->metrics.menuCornerRadius;
