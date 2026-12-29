@@ -49,12 +49,14 @@ namespace {
 #include "strtab.h"
 #include "memory.h"
 
+#define	MIN(a, b) 		((a) > (b) ? (b) : (a))
+
 #endif /* __APPLE__ */
 
 #undef MIN
 #define	MIN(a, b) 		((a) > (b) ? (b) : (a))
 
-#include "llvm/ADT/DenseMap.h"
+#include "llvm-ADT/DenseMap.h"
 
 template<>
 struct llvm::DenseMapInfo<atom_t *> {

@@ -991,11 +991,10 @@ class Desktop(Probes):
         t0 = t1 = -1
         detail = ""
         if not break_threads:
-            n_th = len(self.log())
-            self.q.type_text(
-                " /usr/local/bin/guigate-agent --skylight-threads 6 >/dev/console 2>&1 &\n")
-            threads_begun = self.wait_log(
-                r"GUIPROBE SKYLIGHT-THREADS BEGIN", n_th, 8) is not None
+            began_m, _ = self._run_terminal_cmd(
+                "/usr/local/bin/guigate-agent --skylight-threads 6 >/dev/console 2>&1 &",
+                r"GUIPROBE SKYLIGHT-THREADS BEGIN", timeout=3.0)
+            threads_begun = began_m is not None
             if threads_begun:
                 n_stop3 = len(self.log())
                 self.q.type_text("launchctl stop com.apple.WindowServer >/dev/console 2>&1\n")
@@ -1019,6 +1018,20 @@ class Desktop(Probes):
               ok0 > 0 and ok1 > 0 and 0 <= t0 <= 5000 and 0 <= t1 <= 5000)
         self.check("skylight-threads-recover", ok, detail)
         time.sleep(0.4)
+
+    def dbuf_pixel(self):
+        """Runs the AppKit double-buffer and scrollRect/NSCopyBits clip pixel tests."""
+        self._focus_terminal()
+        cmd = "/usr/local/bin/guigate-dbuf >/dev/console 2>&1; echo GUIGATE_DBUF_RC=$? >/dev/console"
+        m, out = self._run_terminal_cmd(cmd, r"GUIGATE_DBUF_RC=(\d+)", timeout=30.0)
+        rc = int(m.group(1)) if m else -1
+        sm = re.search(r"DBUF_PIXEL_TEST_SUMMARY FAILS=(\d+)", out)
+        fails = int(sm.group(1)) if sm else -1
+        failed = re.findall(r"CHECK (\S+): FAIL.*", out)
+        detail = f"rc={rc} fails={fails}"
+        if failed:
+            detail += " failed=" + ",".join(failed)
+        self.check("appkit-double-buffer", rc == 0 and fails == 0, detail)
 
     def finish(self):
         procs = self.procs()
@@ -1059,6 +1072,7 @@ def main():
         d.hid()
         d.clicks()
         d.p2_live_54()
+        d.dbuf_pixel()
         d.finish()
         if a.nsevent:
             d.nsevent(a.nsevent)

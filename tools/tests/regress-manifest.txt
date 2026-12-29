@@ -531,3 +531,6 @@ tier1 | APPKIT-issue410-relative-mouse | arm64 | sh tools/tests/HB-APPKIT-issue4
 
 # --- SkyLight pointer position ownership (#358) ---
 tier1 | SKYLIGHT-pointer-pos | arm64 | sh tools/tests/HB-SKYLIGHT-pointer-pos-gate.sh --arch {ARCH}
+
+# --- SkyLight display access rules (/dev/fb mode and server geometry) ---
+tier1 | SKYLIGHT-fbdev-access | arm64 | sh tools/tests/HB-SKYLIGHT-fbdev-access-gate.sh --arch {ARCH}

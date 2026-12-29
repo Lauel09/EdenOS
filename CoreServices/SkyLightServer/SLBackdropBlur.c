@@ -529,6 +529,7 @@ typedef struct sl_backdrop_cache_entry {
 
 static sl_backdrop_cache_entry_t g_bd_cache[SL_BACKDROP_CACHE_SLOTS];
 static uint64_t g_bd_lru_clock = 1;
+static size_t g_bd_cache_max_bytes = SL_BACKDROP_CACHE_MAX_BYTES;
 static int g_bd_blur_override = -1; /* -1 = read EDEN_BACKDROP_BLUR (default OFF) */
 static uint64_t g_bd_out_hits = 0;
 static uint64_t g_bd_out_misses = 0;
@@ -588,20 +589,49 @@ size_t sl_backdrop_blur_buffer_bytes(void) {
     return total;
 }
 
+size_t sl_backdrop_cache_max_bytes(void) {
+    return g_bd_cache_max_bytes;
+}
+
+void sl_backdrop_set_display_size(uint32_t width_px, uint32_t height_px) {
+    size_t budget = SL_BACKDROP_CACHE_MAX_BYTES;
+    if (width_px > 0u && height_px > 0u) {
+        uint64_t screen_bytes = (uint64_t)width_px * (uint64_t)height_px * 4ULL;
+        uint64_t target = screen_bytes * 2ULL;
+        if (target > (uint64_t)SL_BACKDROP_CACHE_UPPER_CAP_BYTES)
+            target = (uint64_t)SL_BACKDROP_CACHE_UPPER_CAP_BYTES;
+        if (target > (uint64_t)budget)
+            budget = (size_t)target;
+    }
+    g_bd_cache_max_bytes = budget;
+    while (sl_backdrop_blur_buffer_bytes() > g_bd_cache_max_bytes) {
+        sl_backdrop_cache_entry_t *evict = NULL;
+        for (int i = 0; i < SL_BACKDROP_CACHE_SLOTS; i++) {
+            if (bd_entry_bytes(&g_bd_cache[i]) == 0)
+                continue;
+            if (evict == NULL || g_bd_cache[i].lru_tick < evict->lru_tick)
+                evict = &g_bd_cache[i];
+        }
+        if (evict == NULL)
+            break;
+        bd_cache_entry_free(evict);
+    }
+}
+
 /* Acquire (or recycle) the per-window cache slot.  The low-resolution source
  * buffers are always budgeted; when the final output/scratch buffers fit in
- * the 16 MB cap they are cached as well so an unchanged backdrop does not
- * re-run the transform or bilinear upsample (#149). */
+ * the screen-sized cache cap they are cached as well so an unchanged backdrop
+ * does not re-run the transform or bilinear upsample (#149). */
 static sl_backdrop_cache_entry_t *bd_cache_acquire(uint32_t key, size_t need_low, size_t need_out,
                                                    size_t need_xmap, size_t need_hblock,
                                                    int *out_enabled) {
     if (out_enabled != NULL)
         *out_enabled = 0;
+    size_t max_bytes = g_bd_cache_max_bytes;
     size_t low_alloc = need_low + (need_low / 8u) + 4096u;
-    if (low_alloc * 2u > SL_BACKDROP_CACHE_MAX_BYTES)
+    if (low_alloc * 2u > max_bytes)
         return NULL;
-    int use_out = (key != 0 && low_alloc * 2u + need_out + need_xmap + need_hblock <=
-                                   SL_BACKDROP_CACHE_MAX_BYTES);
+    int use_out = (key != 0 && low_alloc * 2u + need_out + need_xmap + need_hblock <= max_bytes);
     if (!use_out)
         need_out = need_xmap = need_hblock = 0;
 
@@ -641,7 +671,7 @@ static sl_backdrop_cache_entry_t *bd_cache_acquire(uint32_t key, size_t need_low
     size_t eff_out = use_out ? (e->out_cap > need_out ? e->out_cap : need_out) : 0;
     size_t eff_xmap = use_out ? (e->xmap_cap > need_xmap ? e->xmap_cap : need_xmap) : 0;
     size_t eff_hblock = use_out ? (e->hblock_cap > need_hblock ? e->hblock_cap : need_hblock) : 0;
-    if (use_out && eff_low * 2u + eff_out + eff_xmap + eff_hblock > SL_BACKDROP_CACHE_MAX_BYTES) {
+    if (use_out && eff_low * 2u + eff_out + eff_xmap + eff_hblock > max_bytes) {
         /* Existing cached scratch buffers are oversized for this window; drop
          * them and allocate exactly what is needed below. */
         free(e->out_buf);
@@ -660,11 +690,10 @@ static sl_backdrop_cache_entry_t *bd_cache_acquire(uint32_t key, size_t need_low
     }
     size_t cur_slot_bytes = bd_entry_bytes(e);
     size_t new_slot_bytes = eff_low * 2u + eff_out + eff_xmap + eff_hblock;
-    if (new_slot_bytes > SL_BACKDROP_CACHE_MAX_BYTES)
+    if (new_slot_bytes > max_bytes)
         return NULL;
-    /* Enforce the hard <=16 MB global cache budget by evicting LRU slots. */
-    while (sl_backdrop_blur_buffer_bytes() - cur_slot_bytes + new_slot_bytes >
-           SL_BACKDROP_CACHE_MAX_BYTES) {
+    /* Enforce the screen-sized global cache budget by evicting LRU slots. */
+    while (sl_backdrop_blur_buffer_bytes() - cur_slot_bytes + new_slot_bytes > max_bytes) {
         sl_backdrop_cache_entry_t *evict = NULL;
         for (int i = 0; i < SL_BACKDROP_CACHE_SLOTS; i++) {
             if (&g_bd_cache[i] == e || bd_entry_bytes(&g_bd_cache[i]) == 0)

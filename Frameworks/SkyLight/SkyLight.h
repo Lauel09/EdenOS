@@ -75,6 +75,8 @@ int SLSGetOnScreenWindowList(CGSConnectionID cid, CGSConnectionID targetCID,
 int SLSGetWindowLevel(CGSConnectionID cid, CGSWindowID wid, int *level);
 int SLSSetWindowLevel(CGSConnectionID cid, CGSWindowID wid, int level);
 int SLSGetWindowBounds(CGSConnectionID cid, CGSWindowID wid, void *bounds);
+int SLSGetWindowBoundsAndLiveResize(CGSConnectionID cid, CGSWindowID wid, void *bounds,
+                                    int *outLiveResizing);
 int SLSMoveWindow(CGSConnectionID cid, CGSWindowID wid, const CGPoint *origin);
 int SLSOrderWindow(CGSConnectionID cid, CGSWindowID wid,
                    CGSWindowOrderingMode place, CGSWindowID otherWid);
@@ -340,6 +342,11 @@ int SLSFlushWindow(CGSConnectionID cid, CGSWindowID wid, CGSRegionRef region,
 /* Eden Phase 4C/D: attach a client IOSurface (via Mach port) as window backing store. */
 int SLSSetWindowSurface(CGSConnectionID cid, CGSWindowID wid, IOSurfaceRef surface);
 int SLSSetWindowSurfacePort(CGSConnectionID cid, CGSWindowID wid, mach_port_t surfacePort);
+int SLSSetWindowSurfaceInRect(CGSConnectionID cid, CGSWindowID wid, IOSurfaceRef surface,
+                              CGRect dirtyRect);
+int SLSSetWindowSurfacePortInRect(CGSConnectionID cid, CGSWindowID wid, mach_port_t surfacePort,
+                                  CGRect dirtyRect);
+int SLSDropWindowCachedSurface(CGSConnectionID cid, CGSWindowID wid);
 int SLSDisableUpdate(CGSConnectionID cid);
 /* spec 2: five arguments; arguments 3-5 are not identified. */
 void *SLSCopyWindowGroup(CGSConnectionID cid, CGSWindowID wid, long arg3,

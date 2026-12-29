@@ -167,4 +167,3 @@ p_online(processorid_t processorid, int flag)
 	/* NOTREACHED */
 }
 #endif
-
