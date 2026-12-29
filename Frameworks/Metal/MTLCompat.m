@@ -519,27 +519,22 @@ void MTLRemoveDeviceObserver(id<NSObject> observer) {
     return [_byIndex hash] ^ ([_byName hash] * 31u);
 }
 
-- (BOOL)_edenConstantForIndex:(NSUInteger)index
-                         type:(MTLDataType *)outType
-                        bytes:(const void **)outBytes
-                       length:(size_t *)outLen {
-    EdenMTLConstantEntry *e = [_byIndex objectForKey:[NSNumber numberWithUnsignedInteger:index]];
-    if (!e || !e->_data) return NO;
-    if (outType) *outType = e->_type;
-    if (outBytes) *outBytes = [e->_data bytes];
-    if (outLen) *outLen = [e->_data length];
-    return YES;
+/* Every value, for eden_vkm_library_new_function_with_constants. The entries point into this object. */
+- (NSData *)_edenConstants {
+    NSMutableData *all = [NSMutableData data];
+    for (NSNumber *k in _byIndex) {
+        EdenMTLConstantEntry *e = [_byIndex objectForKey:k];
+        eden_vkm_constant_t c = { NULL, [k unsignedIntegerValue], (uint32_t)e->_type, [e->_data bytes] };
+        [all appendBytes:&c length:sizeof(c)];
+    }
+    for (NSString *k in _byName) {
+        EdenMTLConstantEntry *e = [_byName objectForKey:k];
+        eden_vkm_constant_t c = { [k UTF8String], 0, (uint32_t)e->_type, [e->_data bytes] };
+        [all appendBytes:&c length:sizeof(c)];
+    }
+    return all;
 }
 @end
-
-BOOL _EdenMTLConstantValueForIndex(MTLFunctionConstantValues *vals,
-                                   NSUInteger index,
-                                   MTLDataType *outType,
-                                   const void **outBytes,
-                                   size_t *outLen) {
-    if (!vals) return NO;
-    return [vals _edenConstantForIndex:index type:outType bytes:outBytes length:outLen];
-}
 
 /* ------------------------------------------------------------------------- */
 /* MTLSharedEventListener & Events                                           */
@@ -682,7 +677,16 @@ static void eden_mtl_shared_event_notify_trampoline(void *raw, uint64_t val) {
         _device = [device retain];
         if ([device respondsToSelector:@selector(_edenVkmDevice)]) {
             eden_vkm_device_t *vdev = (eden_vkm_device_t *)[(id)device _edenVkmDevice];
-            if (vdev) _vkm = eden_vkm_shared_event_create(vdev);
+            if (vdev) {
+                _vkm = eden_vkm_shared_event_create(vdev);
+                if (!_vkm) {
+                    static int logged = 0;
+                    if (!logged) {
+                        logged = 1;
+                        fprintf(stderr, "[Metal] eden_vkm_shared_event_create failed; falling back to CPU shared event\n");
+                    }
+                }
+            }
         }
         _signaledValue = 0;
         pthread_mutex_init(&_lock, NULL);
@@ -748,6 +752,8 @@ static void eden_mtl_shared_event_notify_trampoline(void *raw, uint64_t val) {
     if (_vkm) {
         eden_mtl_shared_notify_ctx_t *ctx = (eden_mtl_shared_notify_ctx_t *)calloc(1, sizeof(*ctx));
         if (!ctx) return;
+        // Retain self until the notification fires so the block's event argument stays valid,
+        // matching Apple's MTLSharedEvent notifyListener:atValue:block: semantics.
         ctx->event = [self retain];
         ctx->queue = listener ? listener.dispatchQueue : NULL;
         if (ctx->queue) dispatch_retain(ctx->queue);
@@ -822,7 +828,16 @@ id<MTLEvent> _EdenMTLCreateEvent(id<MTLDevice> device) {
     ev->_device = [device retain];
     if ([device respondsToSelector:@selector(_edenVkmDevice)]) {
         eden_vkm_device_t *vdev = (eden_vkm_device_t *)[(id)device _edenVkmDevice];
-        if (vdev) ev->_vkm = eden_vkm_event_create(vdev);
+        if (vdev) {
+            ev->_vkm = eden_vkm_event_create(vdev);
+            if (!ev->_vkm) {
+                static int logged = 0;
+                if (!logged) {
+                    logged = 1;
+                    fprintf(stderr, "[Metal] eden_vkm_event_create failed\n");
+                }
+            }
+        }
     }
     return ev;
 }

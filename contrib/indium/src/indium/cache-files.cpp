@@ -131,12 +131,34 @@ bool Indium::CacheFiles::writeFileAtomically(const std::string& path, const uint
 };
 
 std::string Indium::CacheFiles::userCacheRoot() {
-	if (const char* tmpdir = getenv("TMPDIR"); tmpdir && tmpdir[0] == '/') {
-		std::string root = tmpdir;
+	std::string root;
+#if defined(_CS_DARWIN_USER_CACHE_DIR)
+	char buffer[1024];
+	size_t length = confstr(_CS_DARWIN_USER_CACHE_DIR, buffer, sizeof(buffer));
+	if (length > 1 && length <= sizeof(buffer)) {
+		root = buffer;
 		while (root.size() > 1 && root.back() == '/') {
 			root.pop_back();
 		}
-		return root + "/eden-metal-cache";
 	}
-	return "/tmp/eden-metal-cache";
+#endif
+	if (root.empty()) {
+		auto home = getenv("HOME");
+#if defined(__APPLE__)
+		// confstr has no answer when the system has no per-user cache directory for this process
+		if (home && home[0] == '/') {
+			root = std::string(home) + "/Library/Caches";
+		}
+#else
+		if (auto xdg = getenv("XDG_CACHE_HOME"); xdg && xdg[0] == '/') {
+			root = xdg;
+		} else if (home && home[0] == '/') {
+			root = std::string(home) + "/.cache";
+		}
+#endif
+	}
+	if (root.empty()) {
+		return "";
+	}
+	return root + "/org.darlinghq.indium";
 };

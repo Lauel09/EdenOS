@@ -5,14 +5,17 @@
 #include <indium/device-order.private.hpp>
 
 #include <cctype>
+#include <cstdlib>
 #include <iostream>
 #include <iterator>
 #include <indium/instance.private.hpp>
 #include <indium/command-queue.private.hpp>
 #include <indium/render-pipeline.private.hpp>
+#include <indium/tile-render-pipeline.private.hpp>
 #include <indium/buffer.private.hpp>
 #include <indium/library.private.hpp>
 #include <indium/sampler.private.hpp>
+#include <indium/argument-encoder.private.hpp>
 #include <indium/texture.private.hpp>
 #include <indium/depth-stencil.private.hpp>
 #include <indium/sparse-tile.private.hpp>
@@ -22,6 +25,8 @@
 #include <indium/translation-store.private.hpp>
 #include <indium/translation-cache.private.hpp>
 #include <indium/spirv-scan.private.hpp>
+#include <indium/command-timestamps.private.hpp>
+#include <iridium/stage-in-region.private.hpp>
 
 #include <iridium/iridium.hpp>
 
@@ -34,6 +39,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <limits>
 #include <map>
 #include <optional>
@@ -53,20 +59,86 @@ namespace {
 	};
 
 	Indium::ArgumentInfo argumentInfoFromIridium(const Iridium::ArgumentInfo& argument) {
+		using InMember = Iridium::StructMemberInfo;
+		using OutMember = Indium::ArgumentMemberInfo;
+		std::function<OutMember(const InMember&)> copyMember = [&](const InMember& member) {
+			OutMember result;
+			result.offset = member.offset;
+			result.typeName = member.typeName;
+			result.name = member.name;
+			result.kind = static_cast<OutMember::Kind>(member.kind);
+			result.size = member.size;
+			result.alignment = member.alignment;
+			result.arrayLength = member.arrayLength;
+			result.stride = member.stride;
+			result.argumentIndex = member.argumentIndex;
+			result.argumentIndexStride = member.argumentIndexStride;
+			result.access = static_cast<OutMember::Access>(member.access);
+			result.argumentBuffer = member.argumentBuffer;
+			for (const auto& child: member.children) {
+				result.children.push_back(copyMember(child));
+			}
+			return result;
+		};
 		Indium::ArgumentInfo result;
-		switch (argument.type) {
+		if (argument.threadgroupMemory) {
+			result.kind = Indium::ArgumentKind::ThreadgroupMemory;
+		} else switch (argument.type) {
 			case Iridium::BindingType::Texture: result.kind = Indium::ArgumentKind::Texture; break;
 			case Iridium::BindingType::Sampler: result.kind = Indium::ArgumentKind::Sampler; break;
 			case Iridium::BindingType::VertexInput: result.kind = Indium::ArgumentKind::VertexInput; break;
 			default: result.kind = Indium::ArgumentKind::Buffer; break;
 		}
 		result.index = argument.index;
+		result.arrayLength = argument.arrayLength;
 		result.name = argument.name;
 		result.typeName = argument.typeName;
 		result.size = argument.size;
 		result.alignment = argument.alignment;
 		for (const auto& member: argument.members) {
-			result.members.push_back(Indium::ArgumentMemberInfo { member.offset, member.typeName, member.name });
+			result.members.push_back(copyMember(member));
+		}
+		result.access = static_cast<OutMember::Access>(argument.access);
+		result.active = argument.active;
+		result.bufferData = copyMember(argument.bufferData);
+		return result;
+	}
+
+	Indium::ArgumentBufferInfo argumentBufferInfoFromIridium(const Iridium::ArgumentBufferInfo& source) {
+		static_assert(static_cast<uint8_t>(Iridium::ArgumentBufferMemberKind::Texture)
+			== static_cast<uint8_t>(Indium::ArgumentBufferMemberKind::Texture));
+		static_assert(static_cast<uint8_t>(Iridium::ArgumentBufferMemberKind::Sampler)
+			== static_cast<uint8_t>(Indium::ArgumentBufferMemberKind::Sampler));
+		static_assert(static_cast<uint8_t>(Iridium::ArgumentBufferMemberKind::Pointer)
+			== static_cast<uint8_t>(Indium::ArgumentBufferMemberKind::Pointer));
+		static_assert(static_cast<uint8_t>(Iridium::ArgumentBufferMemberKind::Data)
+			== static_cast<uint8_t>(Indium::ArgumentBufferMemberKind::Data));
+		static_assert(static_cast<uint8_t>(Iridium::TextureAccessType::Sample)
+			== static_cast<uint8_t>(Indium::TextureAccessType::Sample));
+		static_assert(static_cast<uint8_t>(Iridium::TextureAccessType::Fetch)
+			== static_cast<uint8_t>(Indium::TextureAccessType::Fetch));
+		Indium::ArgumentBufferInfo result;
+		result.index = source.index;
+		result.name = source.name;
+		result.encodedLength = source.encodedLength;
+		result.alignment = source.alignment;
+		result.readsMemory = true;
+		result.membersHaveBindings = false;
+		for (const auto& sourceMember: source.members) {
+			Indium::ArgumentBufferMember member;
+			member.name = sourceMember.name;
+			member.kind = static_cast<Indium::ArgumentBufferMemberKind>(sourceMember.kind);
+			member.id = sourceMember.id;
+			member.arrayLength = sourceMember.arrayLength;
+			member.offset = sourceMember.offset;
+			member.byteSize = sourceMember.byteSize;
+			member.textureAccessType = static_cast<Indium::TextureAccessType>(sourceMember.textureAccessType);
+			member.writable = sourceMember.writable;
+			if (sourceMember.nestedArgumentBuffer) {
+				member.nestedArgumentBuffer = std::make_shared<Indium::ArgumentBufferInfo>(
+					argumentBufferInfoFromIridium(*sourceMember.nestedArgumentBuffer));
+			}
+			result.members.push_back(std::move(member));
 		}
 		return result;
 	}
@@ -82,6 +154,7 @@ namespace {
 	std::string unsupportedResourceArrays(const Indium::PrivateDevice& device, const Indium::FunctionInfo& function, const std::string& name, const Indium::SpirvScan& scan) {
 		using Feature = Indium::PrivateDevice::Feature;
 		using Kind = Indium::ArgumentBufferMemberKind;
+		using Indium::BindingType;
 
 		if (!Indium::hasResourceArrays(function)) {
 			return {};
@@ -96,9 +169,16 @@ namespace {
 		};
 
 		bool textureArrays = false;
+		for (const auto& binding: function.bindings) {
+			if (binding.resourceArray || binding.arrayLength > 1) {
+				textureArrays = textureArrays || binding.type == BindingType::Texture;
+				require(Feature::PartiallyBoundDescriptors, "descriptorBindingPartiallyBound",
+					"an array of " + std::to_string(binding.arrayLength) + (binding.type == BindingType::Sampler ? " samplers" : " textures") + " at index " + std::to_string(binding.index));
+			}
+		}
 		for (const auto& argumentBuffer: function.argumentBuffers) {
 			for (const auto& member: argumentBuffer.members) {
-				if (member.kind == Kind::Pointer || member.arrayLength == 1) {
+				if (member.kind == Kind::Pointer || member.kind == Kind::Data || member.arrayLength == 1) {
 					continue;
 				}
 				textureArrays = textureArrays || member.kind == Kind::Texture;
@@ -168,9 +248,46 @@ namespace {
 				case Iridium::FunctionType::Vertex:
 					functionInfo.functionType = Indium::FunctionType::Vertex;
 					break;
+				case Iridium::FunctionType::PostTessellationVertex:
+					functionInfo.functionType = Indium::FunctionType::PostTessellationVertex;
+					break;
 				case Iridium::FunctionType::Kernel:
 					functionInfo.functionType = Indium::FunctionType::Kernel;
 					break;
+				case Iridium::FunctionType::Visible:
+					functionInfo.functionType = Indium::FunctionType::Visible;
+					break;
+				case Iridium::FunctionType::Mesh:
+					functionInfo.functionType = Indium::FunctionType::Mesh;
+					break;
+				case Iridium::FunctionType::Object:
+					functionInfo.functionType = Indium::FunctionType::Object;
+					break;
+			}
+			functionInfo.patchType = static_cast<Indium::PatchType>(info.patchTopology);
+			functionInfo.patchControlPointCount = info.patchControlPointCount;
+			functionInfo.patchIDPatchLocation = info.patchIDPatchLocation;
+			functionInfo.instanceIDPatchLocation = info.instanceIDPatchLocation;
+			functionInfo.baseInstancePatchLocation = info.baseInstancePatchLocation;
+
+			functionInfo.externalFunctions = info.externalFunctions;
+			functionInfo.callsThroughAddresses = info.callsThroughAddresses;
+			functionInfo.usesResourceHeap = info.usesResourceHeap;
+			functionInfo.implicitImageblock = info.implicitImageblock;
+			functionInfo.fragmentImageblock = info.fragmentImageblock;
+			for (const auto& attachment: info.tileAttachments) {
+				functionInfo.tileAttachments.push_back(Indium::FunctionReflection::TileAttachmentInfo {
+					attachment.attachment, attachment.textureIndex, attachment.offset, attachment.size,
+					attachment.typeName, attachment.name,
+				});
+			}
+			if (info.imageblock) {
+				functionInfo.imageblock = Indium::FunctionReflection::ImageblockInfo {
+					info.imageblock->widthSpecializationID,
+					info.imageblock->heightSpecializationID,
+					info.imageblock->wordCountSpecializationID,
+					info.imageblock->sampleLength,
+				};
 			}
 
 			for (const auto& binding: info.bindings) {
@@ -186,6 +303,10 @@ namespace {
 				descriptor.textureAccessType = static_cast<Indium::TextureAccessType>(binding.textureAccessType);
 				descriptor.embeddedSamplerIndex = binding.embeddedSamplerIndex;
 				descriptor.texelBuffer = binding.texelBuffer;
+				descriptor.arraySize = binding.arraySize;
+				descriptor.pixelSampled = binding.pixelSampled;
+				descriptor.arrayLength = binding.arrayLength;
+				descriptor.resourceArray = binding.arrayLength > 1;
 
 				functionInfo.bindings.push_back(descriptor);
 			}
@@ -211,9 +332,16 @@ namespace {
 			for (const auto& argument: info.arguments) {
 				functionInfo.arguments.push_back(argumentInfoFromIridium(argument));
 			}
+			for (const auto& argumentBuffer: info.argumentBuffers) {
+				functionInfo.argumentBuffers.push_back(argumentBufferInfoFromIridium(argumentBuffer));
+			}
 
-			functionInfo.stageInRegionSpecializationIDs = info.stageInRegionSpecializationIDs;
+			functionInfo.readsStageInRegion = info.readsStageInRegion;
 			functionInfo.gridSizeSpecializationIDs = info.gridSizeSpecializationIDs;
+			functionInfo.staticThreadgroupMemoryLength = info.staticThreadgroupMemoryLength;
+			if (const auto& flags = info.textureFlags) {
+				functionInfo.textureFlags = Indium::FunctionReflection::TextureFlags { flags->pushConstantOffset, flags->pushConstantSize, flags->nullMaskOffset, flags->srgbWriteMaskOffset };
+			}
 
 			{
 				std::unordered_set<std::string> interfaceNames;
@@ -223,7 +351,8 @@ namespace {
 				}
 				if (distinct) {
 					for (const auto& field: info.stageInterface) {
-						functionInfo.stageInterface.push_back(Indium::StageInterfaceField { field.name, field.type, field.location });
+						functionInfo.stageInterface.push_back(Indium::StageInterfaceField {
+							field.name, field.type, field.location, field.perPrimitive });
 					}
 				}
 			}
@@ -235,10 +364,20 @@ namespace {
 				converted.index = constant.index;
 				converted.specializationID = constant.specializationID;
 				converted.definedSpecializationID = constant.definedSpecializationID;
+				converted.componentSpecializationIDs = constant.componentSpecializationIDs;
+				converted.required = constant.required;
 				functionInfo.functionConstants.push_back(std::move(converted));
 			}
 
+			for (const auto& argument: info.threadgroupArguments) {
+				functionInfo.threadgroupArguments.push_back(Indium::ThreadgroupArgumentInfo { argument.index, argument.specializationID, argument.elementSize });
+			}
+
 			functionInfo.maxTotalThreadsPerThreadgroup = info.maxTotalThreadsPerThreadgroup;
+			functionInfo.maxTotalThreadgroupsPerMeshGrid = info.maxTotalThreadgroupsPerMeshGrid;
+			functionInfo.payloadMemoryLength = info.payloadMemoryLength;
+			functionInfo.payloadMemoryAlignment = info.payloadMemoryAlignment;
+			functionInfo.meshSharedMemoryLength = info.meshSharedMemoryLength;
 		}
 
 		return functionInfos;
@@ -247,8 +386,11 @@ namespace {
 	uint32_t spirvExecutionModelForFunctionType(Indium::FunctionType type) {
 		switch (type) {
 			case Indium::FunctionType::Vertex: return 0;
+			case Indium::FunctionType::PostTessellationVertex: return 2;
 			case Indium::FunctionType::Fragment: return 4;
 			case Indium::FunctionType::Kernel: return 5;
+			case Indium::FunctionType::Object: return 5364;
+			case Indium::FunctionType::Mesh: return 5365;
 			default: return std::numeric_limits<uint32_t>::max();
 		}
 	}
@@ -400,12 +542,25 @@ Indium::PrivateDevice::PrivateDevice(VkPhysicalDevice physicalDevice):
 	DynamicVK::vkGetPhysicalDeviceProperties(_physicalDevice, &_properties);
 
 	{
+		VkPhysicalDeviceSubgroupProperties subgroup {};
+		subgroup.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES;
+		VkPhysicalDeviceDriverProperties driver {};
+		driver.pNext = &subgroup;
+		driver.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES;
 		VkPhysicalDeviceFloatControlsProperties floatControls {};
 		floatControls.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FLOAT_CONTROLS_PROPERTIES;
+		floatControls.pNext = &driver;
 		VkPhysicalDeviceProperties2 properties2 {};
 		properties2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
 		properties2.pNext = &floatControls;
 		DynamicVK::vkGetPhysicalDeviceProperties2(_physicalDevice, &properties2);
+		_shaderCapabilityFeatures.subgroupStages = subgroup.supportedStages;
+		_shaderCapabilityFeatures.subgroupOperations = subgroup.supportedOperations;
+		_shaderCapabilityFeatures.quadOperationsInAllStages = subgroup.quadOperationsInAllStages;
+		// llvmpipe divides offset interpolation by the reciprocal W of the pixel's center.
+		// Test: interpolants, with a different clip W at each vertex.
+		_pullInterpolationUsesCenterW = driver.driverID == VK_DRIVER_ID_MESA_LLVMPIPE;
+		_rendersLinearAttachmentsThroughCopies = driver.driverID == VK_DRIVER_ID_NVIDIA_PROPRIETARY;
 		_signedZeroInfNanPreserve = (floatControls.shaderSignedZeroInfNanPreserveFloat16 ? SignedZeroInfNanPreserve16 : 0)
 			| (floatControls.shaderSignedZeroInfNanPreserveFloat32 ? SignedZeroInfNanPreserve32 : 0)
 			| (floatControls.shaderSignedZeroInfNanPreserveFloat64 ? SignedZeroInfNanPreserve64 : 0);
@@ -510,14 +665,29 @@ Indium::PrivateDevice::PrivateDevice(VkPhysicalDevice physicalDevice):
 	// visibility results need, and what arrays of descriptors need
 	auto descriptorIndexing = static_cast<Feature>(0);
 	{
+		VkPhysicalDeviceVulkan11Features supported11 {};
+		supported11.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES;
 		VkPhysicalDeviceVulkan12Features supported12 {};
 		supported12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+		supported11.pNext = &supported12;
+		VkPhysicalDeviceVulkan13Features supported13 {};
+		supported13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
+		supported12.pNext = &supported13;
 		VkPhysicalDeviceFeatures2 supported {};
 		supported.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
-		supported.pNext = &supported12;
+		supported.pNext = &supported11;
 		DynamicVK::vkGetPhysicalDeviceFeatures2(_physicalDevice, &supported);
 		_fillModeNonSolid = supported.features.fillModeNonSolid;
 		_depthClamp = supported.features.depthClamp;
+		_sampleRateShading = supported.features.sampleRateShading;
+		_multiViewport = supported.features.multiViewport;
+		_shaderClipDistance = supported.features.shaderClipDistance;
+		_geometryShader = supported.features.geometryShader;
+		_tessellationShader = supported.features.tessellationShader;
+		_shaderDrawParameters = supported11.shaderDrawParameters;
+		_shaderOutputLayer = supported12.shaderOutputLayer;
+		_shaderOutputViewportIndex = supported12.shaderOutputViewportIndex;
+		_depthBounds = supported.features.depthBounds;
 		_occlusionQueryPrecise = supported.features.occlusionQueryPrecise;
 		_hostQueryReset = supported12.hostQueryReset;
 		_shaderCapabilityFeatures.storageBuffer8BitAccess = supported12.storageBuffer8BitAccess;
@@ -529,6 +699,14 @@ Indium::PrivateDevice::PrivateDevice(VkPhysicalDevice physicalDevice):
 		_shaderCapabilityFeatures.shaderInt16 = supported.features.shaderInt16;
 		_shaderCapabilityFeatures.shaderInt64 = supported.features.shaderInt64;
 		_shaderCapabilityFeatures.shaderFloat64 = supported.features.shaderFloat64;
+		_shaderCapabilityFeatures.shaderFloat16 = supported12.shaderFloat16;
+		_shaderCapabilityFeatures.shaderSubgroupExtendedTypes = supported12.shaderSubgroupExtendedTypes;
+		_shaderCapabilityFeatures.shaderDemoteToHelperInvocation = supported13.shaderDemoteToHelperInvocation;
+		_shaderCapabilityFeatures.sampleRateShading = supported.features.sampleRateShading;
+		_shaderCapabilityFeatures.imageCubeArray = supported.features.imageCubeArray;
+		_shaderCapabilityFeatures.fragmentStoresAndAtomics = supported.features.fragmentStoresAndAtomics;
+		_shaderCapabilityFeatures.vulkanMemoryModel = supported12.vulkanMemoryModel;
+		_shaderCapabilityFeatures.vulkanMemoryModelDeviceScope = supported12.vulkanMemoryModelDeviceScope;
 
 		auto add = [&](bool supportedFeature, Feature feature) {
 			if (supportedFeature) {
@@ -564,6 +742,7 @@ Indium::PrivateDevice::PrivateDevice(VkPhysicalDevice physicalDevice):
 		// No feature struct: a fragment function that writes the stencil reference ([[stencil]]) is SPIR-V with the
 		// StencilExportEXT capability, which a module may declare only with this extension enabled.
 		{ VK_EXT_SHADER_STENCIL_EXPORT_EXTENSION_NAME, Feature::ShaderStencilExport },
+		{ VK_EXT_POST_DEPTH_COVERAGE_EXTENSION_NAME, Feature::PostDepthCoverage },
 	};
 
 	for (const auto& prop: extProps) {
@@ -572,6 +751,63 @@ Indium::PrivateDevice::PrivateDevice(VkPhysicalDevice physicalDevice):
 				_enabledExtensions.push_back(name);
 				indiumFeatures = indiumFeatures | feature;
 			}
+		}
+	}
+
+	if (std::any_of(extProps.begin(), extProps.end(), [](const VkExtensionProperties& prop) {
+		return strcmp(prop.extensionName, VK_KHR_FRAGMENT_SHADER_BARYCENTRIC_EXTENSION_NAME) == 0;
+	})) {
+		VkPhysicalDeviceFragmentShaderBarycentricFeaturesKHR barycentric {};
+		barycentric.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADER_BARYCENTRIC_FEATURES_KHR;
+		VkPhysicalDeviceFeatures2 query {};
+		query.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+		query.pNext = &barycentric;
+		DynamicVK::vkGetPhysicalDeviceFeatures2(_physicalDevice, &query);
+		if (barycentric.fragmentShaderBarycentric) {
+			_enabledExtensions.push_back(VK_KHR_FRAGMENT_SHADER_BARYCENTRIC_EXTENSION_NAME);
+			indiumFeatures = indiumFeatures | Feature::FragmentShaderBarycentric;
+		}
+	}
+
+	if (std::any_of(extProps.begin(), extProps.end(), [](const VkExtensionProperties& prop) {
+		return strcmp(prop.extensionName, VK_EXT_FRAGMENT_SHADER_INTERLOCK_EXTENSION_NAME) == 0;
+	})) {
+		VkPhysicalDeviceFragmentShaderInterlockFeaturesEXT interlock {};
+		interlock.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADER_INTERLOCK_FEATURES_EXT;
+		VkPhysicalDeviceFeatures2 query {};
+		query.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+		query.pNext = &interlock;
+		DynamicVK::vkGetPhysicalDeviceFeatures2(_physicalDevice, &query);
+		if (interlock.fragmentShaderPixelInterlock || interlock.fragmentShaderSampleInterlock) {
+			_enabledExtensions.push_back(VK_EXT_FRAGMENT_SHADER_INTERLOCK_EXTENSION_NAME);
+			if (interlock.fragmentShaderPixelInterlock) {
+				indiumFeatures = indiumFeatures | Feature::FragmentShaderPixelInterlock;
+			}
+			if (interlock.fragmentShaderSampleInterlock) {
+				indiumFeatures = indiumFeatures | Feature::FragmentShaderSampleInterlock;
+			}
+		}
+	}
+
+	if (std::any_of(extProps.begin(), extProps.end(), [](const VkExtensionProperties& prop) {
+		return strcmp(prop.extensionName, VK_EXT_MESH_SHADER_EXTENSION_NAME) == 0;
+	})) {
+		VkPhysicalDeviceMeshShaderFeaturesEXT meshFeatures {};
+		meshFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT;
+		VkPhysicalDeviceFeatures2 query {};
+		query.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+		query.pNext = &meshFeatures;
+		DynamicVK::vkGetPhysicalDeviceFeatures2(_physicalDevice, &query);
+		if (meshFeatures.taskShader && meshFeatures.meshShader) {
+			_enabledExtensions.push_back(VK_EXT_MESH_SHADER_EXTENSION_NAME);
+			indiumFeatures = indiumFeatures | Feature::MeshShader;
+			_meshShader = true;
+			_shaderCapabilityFeatures.meshShader = true;
+			_meshShaderProperties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_PROPERTIES_EXT;
+			VkPhysicalDeviceProperties2 properties {};
+			properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+			properties.pNext = &_meshShaderProperties;
+			DynamicVK::vkGetPhysicalDeviceProperties2(_physicalDevice, &properties);
 		}
 	}
 
@@ -608,12 +844,21 @@ Indium::PrivateDevice::PrivateDevice(VkPhysicalDevice physicalDevice):
 		}
 	}
 
-	// Lets the device's timestamps be correlated with the host clock (sampleTimestamps()).
-	if (std::any_of(extProps.begin(), extProps.end(), [](const VkExtensionProperties& prop) {
+	// Calibration needs both the device clock and the monotonic host clock.
+	if (DynamicVK::vkGetPhysicalDeviceCalibrateableTimeDomainsEXT.isAvailable() &&
+	    std::any_of(extProps.begin(), extProps.end(), [](const VkExtensionProperties& prop) {
 		return strcmp(prop.extensionName, VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME) == 0;
 	})) {
-		_enabledExtensions.push_back(VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME);
-		_calibratedTimestamps = true;
+		uint32_t count = 0;
+		if (DynamicVK::vkGetPhysicalDeviceCalibrateableTimeDomainsEXT(_physicalDevice, &count, nullptr) == VK_SUCCESS) {
+			std::vector<VkTimeDomainEXT> domains(count);
+			if (DynamicVK::vkGetPhysicalDeviceCalibrateableTimeDomainsEXT(_physicalDevice, &count, domains.data()) == VK_SUCCESS &&
+			    std::find(domains.begin(), domains.end(), VK_TIME_DOMAIN_DEVICE_EXT) != domains.end() &&
+			    std::find(domains.begin(), domains.end(), VK_TIME_DOMAIN_CLOCK_MONOTONIC_EXT) != domains.end()) {
+				_enabledExtensions.push_back(VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME);
+				_calibratedTimestamps = true;
+			}
+		}
 	}
 
 	// 32-bit float atomics (atomic_float in Metal): load, store, exchange and add on buffers and shared memory. The
@@ -630,6 +875,21 @@ Indium::PrivateDevice::PrivateDevice(VkPhysicalDevice physicalDevice):
 		if (atomicFloat.shaderBufferFloat32Atomics || atomicFloat.shaderBufferFloat32AtomicAdd || atomicFloat.shaderSharedFloat32Atomics || atomicFloat.shaderSharedFloat32AtomicAdd) {
 			_enabledExtensions.push_back(VK_EXT_SHADER_ATOMIC_FLOAT_EXTENSION_NAME);
 			indiumFeatures = indiumFeatures | Feature::ShaderAtomicFloat;
+		}
+	}
+
+	if (std::any_of(extProps.begin(), extProps.end(), [](const VkExtensionProperties& prop) {
+		return strcmp(prop.extensionName, VK_EXT_SHADER_IMAGE_ATOMIC_INT64_EXTENSION_NAME) == 0;
+	})) {
+		VkPhysicalDeviceShaderImageAtomicInt64FeaturesEXT imageAtomic64 {};
+		imageAtomic64.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_IMAGE_ATOMIC_INT64_FEATURES_EXT;
+		VkPhysicalDeviceFeatures2 query {};
+		query.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+		query.pNext = &imageAtomic64;
+		DynamicVK::vkGetPhysicalDeviceFeatures2(_physicalDevice, &query);
+		if (imageAtomic64.shaderImageInt64Atomics) {
+			_enabledExtensions.push_back(VK_EXT_SHADER_IMAGE_ATOMIC_INT64_EXTENSION_NAME);
+			_shaderCapabilityFeatures.shaderImageInt64Atomics = true;
 		}
 	}
 
@@ -756,6 +1016,14 @@ void Indium::PrivateDevice::createLogicalDevice() {
 		features13.pNext = &atomicFloat;
 	}
 
+	VkPhysicalDeviceShaderImageAtomicInt64FeaturesEXT imageAtomic64 {};
+	if (_shaderCapabilityFeatures.shaderImageInt64Atomics) {
+		imageAtomic64.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_IMAGE_ATOMIC_INT64_FEATURES_EXT;
+		imageAtomic64.shaderImageInt64Atomics = VK_TRUE;
+		imageAtomic64.pNext = features13.pNext;
+		features13.pNext = &imageAtomic64;
+	}
+
 	VkPhysicalDevicePresentIdFeaturesKHR presentId {};
 	VkPhysicalDevicePresentWaitFeaturesKHR presentWait {};
 	if (!!(_features & Feature::PresentWait)) {
@@ -766,6 +1034,33 @@ void Indium::PrivateDevice::createLogicalDevice() {
 		presentWait.pNext = &presentId;
 		presentId.pNext = features13.pNext;
 		features13.pNext = &presentWait;
+	}
+
+	VkPhysicalDeviceFragmentShaderBarycentricFeaturesKHR barycentric {};
+	if (!!(_features & Feature::FragmentShaderBarycentric)) {
+		barycentric.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADER_BARYCENTRIC_FEATURES_KHR;
+		barycentric.fragmentShaderBarycentric = VK_TRUE;
+		barycentric.pNext = features13.pNext;
+		features13.pNext = &barycentric;
+	}
+
+	VkPhysicalDeviceFragmentShaderInterlockFeaturesEXT interlock {};
+	if (!!(_features & Feature::FragmentShaderPixelInterlock)
+		|| !!(_features & Feature::FragmentShaderSampleInterlock)) {
+		interlock.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADER_INTERLOCK_FEATURES_EXT;
+		interlock.fragmentShaderPixelInterlock = !!(_features & Feature::FragmentShaderPixelInterlock);
+		interlock.fragmentShaderSampleInterlock = !!(_features & Feature::FragmentShaderSampleInterlock);
+		interlock.pNext = features13.pNext;
+		features13.pNext = &interlock;
+	}
+
+	VkPhysicalDeviceMeshShaderFeaturesEXT meshFeatures {};
+	if (!!(_features & Feature::MeshShader)) {
+		meshFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT;
+		meshFeatures.taskShader = VK_TRUE;
+		meshFeatures.meshShader = VK_TRUE;
+		meshFeatures.pNext = features13.pNext;
+		features13.pNext = &meshFeatures;
 	}
 
 	VkDeviceCreateInfo deviceCreateInfo {};
@@ -856,13 +1151,23 @@ void Indium::PrivateDevice::createLogicalDevice() {
 	_logicalDeviceCondition.notify_all();
 };
 
+Indium::TimestampConvertKernel& Indium::PrivateDevice::timestampConvertKernel() {
+	std::call_once(_timestampConvertKernelOnce, [this]() {
+		_timestampConvertKernel = std::make_unique<TimestampConvertKernel>(*this);
+	});
+	return *_timestampConvertKernel;
+};
+
 Indium::PrivateDevice::~PrivateDevice() {
 	if (!_logicalDeviceCreated.load(std::memory_order_acquire)) {
 		// nothing was created: render passes and memory blocks only exist once the device does
 		return;
 	}
 	_textureUploader.releaseAll();
+	_resourceHeap.reset();
 	_extendedRangeKernel.reset();
+	_timestampConvertKernel.reset();
+	_commandTimestampPool.reset();
 	// every buffer and texture holds a reference to the device, so none is left
 	_memoryPool.releaseAll(_device);
 	// saves the cache; every pipeline made with it is gone with the pipeline states, which hold the device
@@ -873,8 +1178,31 @@ Indium::PrivateDevice::~PrivateDevice() {
 	if (_oneshotCommandPool) {
 		DynamicVK::vkDestroyCommandPool(_device, _oneshotCommandPool, nullptr);
 	}
+	if (_lossCheckFence != VK_NULL_HANDLE) {
+		if (_lossCheckPending) {
+			DynamicVK::vkWaitForFences(_device, 1, &_lossCheckFence, VK_TRUE, UINT64_MAX);
+		}
+		DynamicVK::vkDestroyFence(_device, _lossCheckFence, nullptr);
+	}
 	DynamicVK::vkDestroySemaphore(_device, _eventLoopSemaphores[0], nullptr);
 	DynamicVK::vkDestroyDevice(_device, nullptr);
+};
+
+Indium::CommandTimestampPool* Indium::PrivateDevice::commandTimestampPool()
+{
+	ensureLogicalDevice();
+	std::lock_guard<std::mutex> lock(_commandTimestampPoolMutex);
+	if (!_commandTimestampPool && _timestampValidBits != 0) {
+		_commandTimestampPool = std::make_unique<CommandTimestampPool>(*this);
+	}
+	return _commandTimestampPool.get();
+}
+
+Indium::ResourceHeap& Indium::PrivateDevice::resourceHeap() {
+	std::call_once(_resourceHeapOnce, [&]() {
+		_resourceHeap = std::make_unique<ResourceHeap>(*this);
+	});
+	return *_resourceHeap;
 };
 
 std::string Indium::PrivateDevice::name() const {
@@ -925,6 +1253,15 @@ bool Indium::PrivateDevice::supportsDepth24Stencil8PixelFormat() const {
 	return (properties.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) != 0;
 };
 
+bool Indium::PrivateDevice::supportsShaderBarycentricCoordinates() const {
+	return !!(_features & Feature::FragmentShaderBarycentric);
+}
+
+bool Indium::PrivateDevice::supportsRasterOrderGroups() const {
+	return !!(_features & Feature::FragmentShaderPixelInterlock) && _shaderCapabilityFeatures.vulkanMemoryModel
+		&& _shaderCapabilityFeatures.fragmentStoresAndAtomics;
+}
+
 bool Indium::PrivateDevice::supportsPixelFormatSampling(PixelFormat format, bool filtered) const {
 	VkFormat vkFormat = VK_FORMAT_UNDEFINED;
 	try {
@@ -942,6 +1279,34 @@ bool Indium::PrivateDevice::supportsPixelFormatSampling(PixelFormat format, bool
 		required |= VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
 	}
 	return (properties.optimalTilingFeatures & required) == required;
+};
+
+bool Indium::Device::supportsPixelFormatReadWrite(PixelFormat format) const {
+	auto device = dynamic_cast<const PrivateDevice*>(this);
+	return device && device->supportsPixelFormatReadWrite(format);
+};
+
+bool Indium::PrivateDevice::supportsPixelFormatReadWrite(PixelFormat format) const {
+	VkFormat vkFormat = VK_FORMAT_UNDEFINED;
+	try {
+		vkFormat = textureVkFormat(format);
+	} catch (const BadEnumValue&) {
+		return false;
+	}
+	if (vkFormat == VK_FORMAT_UNDEFINED) {
+		return false;
+	}
+	VkFormatProperties3 properties3 {};
+	properties3.sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_3;
+	VkFormatProperties2 properties {};
+	properties.sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2;
+	properties.pNext = &properties3;
+	DynamicVK::vkGetPhysicalDeviceFormatProperties2(_physicalDevice, vkFormat, &properties);
+
+	// Both Metal shader frontends use storage images with SPIR-V image format Unknown.
+	constexpr VkFormatFeatureFlags2 required = VK_FORMAT_FEATURE_2_STORAGE_IMAGE_BIT |
+		VK_FORMAT_FEATURE_2_STORAGE_READ_WITHOUT_FORMAT_BIT | VK_FORMAT_FEATURE_2_STORAGE_WRITE_WITHOUT_FORMAT_BIT;
+	return (properties3.optimalTilingFeatures & required) == required;
 };
 
 bool Indium::PrivateDevice::supportsPixelFormatMSAA(PixelFormat format, uint32_t sampleCount) const {
@@ -986,9 +1351,77 @@ bool Indium::PrivateDevice::supportsPixelFormatMSAA(PixelFormat format, uint32_t
 	return (properties.sampleCounts & sampleCount) != 0;
 };
 
+Indium::PixelFormatCapability Indium::PrivateDevice::pixelFormatCapabilities(PixelFormat format) const {
+	// a stencil view has no Vulkan format of its own: it is the stencil aspect of its combined texture
+	bool stencilView = pixelFormatIsStencilView(format);
+	PixelFormat textureFormat = stencilView ? stencilViewParentFormat(format) : format;
+	VkFormat vkFormat = VK_FORMAT_UNDEFINED;
+	try {
+		vkFormat = textureVkFormat(textureFormat);
+	} catch (const BadEnumValue&) {
+		return PixelFormatCapability::None;
+	}
+	VkImageAspectFlags aspect = stencilView ? VK_IMAGE_ASPECT_STENCIL_BIT : pixelFormatToVkImageAspectFlags(textureFormat);
+	if (vkFormat == VK_FORMAT_UNDEFINED || aspect == VK_IMAGE_ASPECT_NONE_KHR) {
+		return PixelFormatCapability::None;
+	}
+
+	VkFormatProperties3 formatFeatures { VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_3 };
+	VkFormatProperties2 properties { VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2, &formatFeatures };
+	DynamicVK::vkGetPhysicalDeviceFormatProperties2(_physicalDevice, vkFormat, &properties);
+	const auto features = formatFeatures.optimalTilingFeatures;
+	if ((features & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) == 0) {
+		return PixelFormatCapability::None;
+	}
+
+	PixelFormatCapability capabilities = PixelFormatCapability::Sample;
+	// filtering applies to color and depth values; stencil values are never filtered
+	if ((features & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0 && (aspect & (VK_IMAGE_ASPECT_COLOR_BIT | VK_IMAGE_ASPECT_DEPTH_BIT)) != 0) {
+		capabilities |= PixelFormatCapability::Filter;
+	}
+	if (aspect == VK_IMAGE_ASPECT_COLOR_BIT) {
+		if ((features & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) != 0) {
+			capabilities |= PixelFormatCapability::Write;
+			constexpr auto formatless = VK_FORMAT_FEATURE_2_STORAGE_READ_WITHOUT_FORMAT_BIT
+				| VK_FORMAT_FEATURE_2_STORAGE_WRITE_WITHOUT_FORMAT_BIT;
+			if ((features & formatless) == formatless) {
+				capabilities |= PixelFormatCapability::ReadWrite;
+			}
+		}
+		if ((features & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT) != 0) {
+			capabilities |= PixelFormatCapability::Color;
+		}
+		if ((features & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT) != 0) {
+			capabilities |= PixelFormatCapability::Blend;
+		}
+	} else if ((features & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) != 0) {
+		if ((aspect & VK_IMAGE_ASPECT_DEPTH_BIT) != 0) {
+			capabilities |= PixelFormatCapability::Depth;
+		}
+		if ((aspect & VK_IMAGE_ASPECT_STENCIL_BIT) != 0) {
+			capabilities |= PixelFormatCapability::Stencil;
+		}
+	}
+
+	// every Metal device that multisamples a format supports 4 samples of it
+	if (!!(capabilities & (PixelFormatCapability::Color | PixelFormatCapability::Depth | PixelFormatCapability::Stencil)) && supportsPixelFormatMSAA(format, 4)) {
+		capabilities |= PixelFormatCapability::MSAA;
+		// a resolve averages the samples, which Vulkan defines for exactly the color formats that can be
+		// blended (never the integer ones); depth and stencil resolves are not implemented
+		if (!!(capabilities & PixelFormatCapability::Blend)) {
+			capabilities |= PixelFormatCapability::Resolve;
+		}
+	}
+	return capabilities;
+};
+
 uint32_t Indium::PrivateDevice::maxPerStageDescriptorSamplers() const {
 	return _properties.limits.maxPerStageDescriptorSamplers;
 };
+
+bool Indium::PrivateDevice::supportsTessellation() const {
+	return tessellationShaderEnabled();
+}
 
 Indium::Size Indium::PrivateDevice::sparseTileSize(TextureType textureType, PixelFormat pixelFormat, uint32_t sampleCount, size_t tileSizeInBytes) const {
 	if (sampleCount == 0 || (sampleCount & (sampleCount - 1)) != 0 || tileSizeInBytes == 0 || pixelFormat == PixelFormat::Invalid) {
@@ -1245,6 +1678,16 @@ std::shared_ptr<Indium::RenderPipelineState> Indium::PrivateDevice::newRenderPip
 	return std::make_shared<PrivateRenderPipelineState>(shared_from_this(), descriptor);
 };
 
+std::shared_ptr<Indium::RenderPipelineState> Indium::PrivateDevice::newTileRenderPipelineState(const TileRenderPipelineDescriptor& descriptor) {
+	ensureLogicalDevice();
+	return std::make_shared<PrivateTileRenderPipelineState>(shared_from_this(), descriptor);
+};
+
+std::shared_ptr<Indium::RenderPipelineState> Indium::PrivateDevice::newRenderPipelineState(const MeshRenderPipelineDescriptor& descriptor) {
+	ensureLogicalDevice();
+	return std::make_shared<PrivateRenderPipelineState>(shared_from_this(), descriptor);
+};
+
 std::shared_ptr<Indium::ComputePipelineState> Indium::PrivateDevice::newComputePipelineState(const ComputePipelineDescriptor& descriptor, PipelineOption options, std::shared_ptr<ComputePipelineReflection> reflection) {
 	ensureLogicalDevice();
 	// The reflection options only ask for argument information, which every function carries
@@ -1326,6 +1769,78 @@ void Indium::PrivateDevice::syncShadowBuffers(bool toDevice) {
 	}
 };
 
+void Indium::PrivateDevice::clearMemory(const MemoryPool::Allocation& allocation, uint32_t memoryTypeIndex, VkBuffer buffer) {
+	const auto flags = memoryProperties().memoryTypes[memoryTypeIndex].propertyFlags;
+	if (flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) {
+		void* mapped = _memoryPool.map(device(), allocation);
+		if (!mapped) {
+			throw std::runtime_error("Failed to map new memory");
+		}
+		std::memset(mapped, 0, allocation.size);
+		if (!(flags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) {
+			auto range = MemoryPool::flushRange(allocation, 0, allocation.size, properties().limits.nonCoherentAtomSize);
+			if (DynamicVK::vkFlushMappedMemoryRanges(device(), 1, &range) != VK_SUCCESS) {
+				throw std::runtime_error("Failed to flush new memory");
+			}
+		}
+		return;
+	}
+
+	// nothing can run on the GPU, so nothing can read the memory either
+	if (oneshotCommandPool() == VK_NULL_HANDLE) {
+		return;
+	}
+
+	std::unique_lock poolLock(oneshotCommandPoolMutex());
+
+	VkCommandBufferAllocateInfo allocateInfo {};
+	allocateInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+	allocateInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+	allocateInfo.commandPool = oneshotCommandPool();
+	allocateInfo.commandBufferCount = 1;
+	VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
+	if (DynamicVK::vkAllocateCommandBuffers(device(), &allocateInfo, &commandBuffer) != VK_SUCCESS) {
+		throw std::runtime_error("Failed to clear new memory");
+	}
+
+	VkCommandBufferBeginInfo beginInfo {};
+	beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+	beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+	DynamicVK::vkBeginCommandBuffer(commandBuffer, &beginInfo);
+	DynamicVK::vkCmdFillBuffer(commandBuffer, buffer, 0, VK_WHOLE_SIZE, 0);
+	VkMemoryBarrier barrier {};
+	barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+	barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+	barrier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+	DynamicVK::vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &barrier, 0, nullptr, 0, nullptr);
+	DynamicVK::vkEndCommandBuffer(commandBuffer);
+
+	VkFenceCreateInfo fenceInfo {};
+	fenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+	VkFence fence = VK_NULL_HANDLE;
+	VkResult result = DynamicVK::vkCreateFence(device(), &fenceInfo, nullptr, &fence);
+	if (result == VK_SUCCESS) {
+		VkSubmitInfo submitInfo {};
+		submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+		submitInfo.commandBufferCount = 1;
+		submitInfo.pCommandBuffers = &commandBuffer;
+		{
+			std::lock_guard queueLock(graphicsQueueMutex());
+			result = DynamicVK::vkQueueSubmit(graphicsQueue(), 1, &submitInfo, fence);
+		}
+		if (result == VK_SUCCESS) {
+			result = DynamicVK::vkWaitForFences(device(), 1, &fence, VK_TRUE, UINT64_MAX);
+		}
+		DynamicVK::vkDestroyFence(device(), fence, nullptr);
+	}
+	DynamicVK::vkFreeCommandBuffers(device(), oneshotCommandPool(), 1, &commandBuffer);
+	noteVulkanFailure(result, "clearing new memory");
+	// on a lost device nothing on the GPU reads the memory any more, and the host can't
+	if (result != VK_SUCCESS && !deviceLost()) {
+		throw std::runtime_error("Failed to clear new memory");
+	}
+};
+
 size_t Indium::PrivateDevice::findMemoryType(uint32_t memoryTypeBits, StorageMode storageMode, CPUCacheMode cacheMode) const {
 	return chooseMemoryType(memoryProperties(), memoryTypeBits, storageMode, cacheMode);
 };
@@ -1377,19 +1892,74 @@ std::shared_ptr<Indium::SamplerState> Indium::PrivateDevice::fallbackSampler() {
 	return _fallbackSampler;
 };
 
-std::shared_ptr<Indium::Library> Indium::PrivateDevice::newLibrary(const void* data, size_t length) {
+Indium::PrivateLibrary::FunctionInfoMap Indium::functionInfosFromTranslation(const Iridium::OutputInfo& outputInfo) {
+	return functionInfosFromIridium(outputInfo);
+};
+
+std::shared_ptr<Indium::Library> Indium::PrivateDevice::newLibrary(const void* data, size_t length, std::string* errorMessage) {
 	ensureLogicalDevice();
+	Iridium::LibraryInfo metalLibraryInfo;
+	std::string inspectError;
+	if (!Iridium::inspect(data, length, metalLibraryInfo, &inspectError)) {
+		if (errorMessage) *errorMessage = inspectError;
+		return nullptr;
+	}
 
 	// The module depends on nothing but the library's bytes (function constants are specialization constants
 	// of the module and are applied per function), so a library seen before, by this process or an earlier
 	// one, is not translated again. nullptr: Iridium could not translate it, which is reported here instead of
 	// as an abort() in vkCreateShaderModule.
-	auto entry = TranslationStore::shared().translate(data, length);
+	auto entry = TranslationStore::shared().translate(data, length, errorMessage);
 	if (!entry) {
 		return nullptr;
 	}
 
-	return std::make_shared<PrivateLibrary>(shared_from_this(), reinterpret_cast<const char*>(entry->spirv.data()), entry->spirv.size(), functionInfosFromIridium(entry->outputInfo));
+	auto functionInfos = functionInfosFromIridium(entry->outputInfo);
+	// a library of visible functions only has no entry point, and Vulkan has no module without one, so it comes with
+	// no module (its functions are linked into the entry functions of their library that call them)
+	bool hasEntryPoint = std::any_of(functionInfos.begin(), functionInfos.end(), [](const auto& function) {
+		return function.second.functionType != FunctionType::Visible;
+	});
+	// a pipeline may translate a function again with the functions it links, from this library's bytes
+	bool linking = metalLibraryInfo.dynamic || !metalLibraryInfo.imports.empty() || std::any_of(functionInfos.begin(), functionInfos.end(), [](const auto& function) {
+		return function.second.functionType == FunctionType::Visible || function.second.callsThroughAddresses || !function.second.externalFunctions.empty();
+	});
+	bool meshEntries = std::any_of(functionInfos.begin(), functionInfos.end(), [](const auto& function) {
+		return function.second.functionType == FunctionType::Object || function.second.functionType == FunctionType::Mesh;
+	});
+	std::unordered_map<std::string, std::vector<uint32_t>> entryPointWords;
+	const uint32_t ordered = stageIOFeatureBit(StageIOFeature::PixelInterlock) | stageIOFeatureBit(StageIOFeature::SampleInterlock);
+	const bool orderedEntries = functionInfos.size() > 1 && (spirvDeclaredStageIOFeatures(
+		reinterpret_cast<const uint32_t*>(entry->spirv.data()), entry->spirv.size() / sizeof(uint32_t)) & ordered) != 0;
+	if (meshEntries || orderedEntries) {
+		// A Vulkan module shares its mesh topology and memory model across entry points.
+		for (auto& [name, function]: functionInfos) {
+			if (function.functionType == FunctionType::Visible) continue;
+			Iridium::OutputInfo outputInfo;
+			size_t size = 0;
+			std::string error;
+			std::unique_ptr<void, decltype(&std::free)> module(
+				Iridium::translateEntryWithStageInRegionBuffer(data, length, name, size, outputInfo, &error), std::free);
+			if (!module) {
+				if (errorMessage) *errorMessage = "The entry point '" + name + "' could not be translated: " + error;
+				return nullptr;
+			}
+			auto singleEntryInfos = functionInfosFromIridium(outputInfo);
+			function = std::move(singleEntryInfos.at(name));
+			const auto* words = static_cast<const uint32_t*>(module.get());
+			entryPointWords.emplace(name, std::vector<uint32_t>(words, words + size / sizeof(uint32_t)));
+		}
+	}
+	auto library = hasEntryPoint
+		? std::make_shared<PrivateLibrary>(shared_from_this(), reinterpret_cast<const char*>(entry->spirv.data()), entry->spirv.size(),
+			std::move(functionInfos), std::move(entryPointWords), true)
+		: std::make_shared<PrivateLibrary>(shared_from_this(), nullptr, 0, std::move(functionInfos));
+	if (linking || meshEntries) {
+		auto bytes = static_cast<const uint8_t*>(data);
+		library->setAir(std::make_shared<const std::vector<uint8_t>>(bytes, bytes + length));
+	}
+	library->setMetalLibraryInfo(std::move(metalLibraryInfo));
+	return library;
 };
 
 std::shared_ptr<Indium::Library> Indium::PrivateDevice::newLibrary(const void* spirv, size_t length, const LibraryReflection& reflection, std::string* errorMessage) {
@@ -1413,12 +1983,7 @@ std::shared_ptr<Indium::Library> Indium::PrivateDevice::newLibrary(const void* s
 		return std::make_shared<PrivateLibrary>(shared_from_this(), nullptr, 0, PrivateLibrary::FunctionInfoMap {});
 	}
 
-	// PrivateLibrary abort()s if vkCreateShaderModule rejects the module, so
-	// everything that would make it do so gets rejected here instead, where the
-	// reason can still name the module. A producer that hands over something
-	// that is not a module at all is the common case; a module that is valid
-	// but incompatible is Vulkan's to report, and its message is better than
-	// one invented here.
+	// Reject malformed input here, where the reason can still name the module.
 	if (!spirv) {
 		return fail("no SPIR-V data");
 	}
@@ -1443,6 +2008,7 @@ std::shared_ptr<Indium::Library> Indium::PrivateDevice::newLibrary(const void* s
 	}
 
 	PrivateLibrary::FunctionInfoMap functionInfos;
+	std::unordered_map<std::string, std::vector<uint32_t>> entryPointWords;
 
 	if (reflection.functions.empty()) {
 		return fail("reflection describes no functions");
@@ -1452,6 +2018,22 @@ std::shared_ptr<Indium::Library> Indium::PrivateDevice::newLibrary(const void* s
 	auto spirvScan = scanSpirv(spirv, length);
 	if (!spirvScan) {
 		return fail("SPIR-V module is malformed");
+	}
+	std::unordered_map<std::string, SpirvScan> entryPointScans;
+	for (const auto& [name, module]: reflection.entryPointModules) {
+		auto function = reflection.functions.find(name);
+		if (function == reflection.functions.end()) {
+			return fail("a separate entry-point module names unknown function '" + name + "'");
+		}
+		auto scanned = scanSpirv(module.data(), module.size());
+		auto stage = spirvExecutionModelForFunctionType(function->second.functionType);
+		if (!scanned || scanned->entryPoints.count({ stage, name }) == 0) {
+			return fail("the separate module for function '" + name + "' is malformed or has no matching entry point");
+		}
+		std::vector<uint32_t> words(module.size() / sizeof(uint32_t));
+		if (!module.empty()) memcpy(words.data(), module.data(), words.size() * sizeof(uint32_t));
+		entryPointWords.emplace(name, std::move(words));
+		entryPointScans.emplace(name, std::move(*scanned));
 	}
 
 	for (const auto& [name, functionReflection]: reflection.functions) {
@@ -1465,9 +2047,24 @@ std::shared_ptr<Indium::Library> Indium::PrivateDevice::newLibrary(const void* s
 		// not exist. FunctionType::Invalid is what a producer that left the
 		// field alone gets, so it is the one to catch.
 		if (functionReflection.functionType != FunctionType::Vertex &&
+			functionReflection.functionType != FunctionType::PostTessellationVertex &&
 			functionReflection.functionType != FunctionType::Fragment &&
-			functionReflection.functionType != FunctionType::Kernel) {
+			functionReflection.functionType != FunctionType::Kernel &&
+			functionReflection.functionType != FunctionType::Object &&
+			functionReflection.functionType != FunctionType::Mesh) {
 			return fail("function '" + name + "' has a stage indium cannot bind resources for");
+		}
+		if (functionReflection.functionType == FunctionType::PostTessellationVertex) {
+			if (functionReflection.patchType == PatchType::None) {
+				return fail("post-tessellation vertex function '" + name + "' has no patch topology");
+			}
+			if (functionReflection.patchControlPointCount > 32) {
+				return fail("post-tessellation vertex function '" + name + "' has more than 32 control points");
+			}
+		} else if (functionReflection.patchType != PatchType::None || functionReflection.patchControlPointCount != 0
+			|| functionReflection.patchIDPatchLocation || functionReflection.instanceIDPatchLocation
+			|| functionReflection.baseInstancePatchLocation) {
+			return fail("non-tessellation function '" + name + "' has patch reflection");
 		}
 
 		// A name that is not in the module cannot be a pipeline's pName, and
@@ -1481,12 +2078,21 @@ std::shared_ptr<Indium::Library> Indium::PrivateDevice::newLibrary(const void* s
 		auto moduleBegin = static_cast<const char*>(spirv);
 		auto moduleEnd = moduleBegin + length;
 
-		if (std::search(moduleBegin, moduleEnd, nameWithTerminator.begin(), nameWithTerminator.end()) == moduleEnd) {
+		if (entryPointWords.count(name) == 0
+			&& std::search(moduleBegin, moduleEnd, nameWithTerminator.begin(), nameWithTerminator.end()) == moduleEnd) {
 			return fail("function '" + name + "' does not occur in the module");
 		}
 
 		auto& functionInfo = functionInfos[name];
 		functionInfo.functionType = functionReflection.functionType;
+		functionInfo.usesResourceHeap = functionReflection.usesResourceHeap;
+		functionInfo.patchType = functionReflection.patchType;
+		functionInfo.patchControlPointCount = functionReflection.patchControlPointCount;
+		functionInfo.patchIDPatchLocation = functionReflection.patchIDPatchLocation;
+		functionInfo.instanceIDPatchLocation = functionReflection.instanceIDPatchLocation;
+		functionInfo.baseInstancePatchLocation = functionReflection.baseInstancePatchLocation;
+		const SpirvScan& functionSpirvScan = entryPointScans.count(name) != 0
+			? entryPointScans.at(name) : *spirvScan;
 
 		// One descriptor binding number per resource in the set, so a producer
 		// that numbers two of them the same gets a set layout Vulkan rejects.
@@ -1509,6 +2115,14 @@ std::shared_ptr<Indium::Library> Indium::PrivateDevice::newLibrary(const void* s
 
 			if (static_cast<size_t>(binding.textureAccessType) > static_cast<size_t>(TextureAccessType::Fetch)) {
 				return fail("function '" + name + "' has a binding with an unknown texture access type");
+			}
+
+			if (binding.arrayLength == 0) {
+				return fail("function '" + name + "' has a binding that is an array of no elements");
+			}
+			if ((binding.resourceArray || binding.arrayLength > 1) && ((binding.type != BindingType::Texture && binding.type != BindingType::Sampler)
+				|| binding.index > std::numeric_limits<size_t>::max() - binding.arrayLength)) {
+				return fail("function '" + name + "' has an array of " + std::to_string(binding.arrayLength) + " at index " + std::to_string(binding.index) + ", which is not one of textures or samplers");
 			}
 
 			if (binding.type == BindingType::Sampler && binding.index == std::numeric_limits<size_t>::max()) {
@@ -1558,10 +2172,21 @@ std::shared_ptr<Indium::Library> Indium::PrivateDevice::newLibrary(const void* s
 				}
 			}
 
+			std::unordered_set<size_t> argumentBufferIndices;
 			for (const auto& argumentBuffer: functionReflection.argumentBuffers) {
 				const std::string where = "argument buffer '" + argumentBuffer.name + "' of function '" + name + "'";
 
-				if (!bufferIndices.insert(argumentBuffer.index).second) {
+				// one whose memory the function reads is the Buffer binding at its index as well
+				const bool hasBuffer = std::any_of(functionReflection.bindings.begin(), functionReflection.bindings.end(), [&](const BindingDescriptor& binding) {
+					return binding.type == BindingType::Buffer && binding.index == argumentBuffer.index;
+				});
+				if (argumentBuffer.readsMemory && !hasBuffer) {
+					return fail(where + " reads its memory, but the function has no buffer at its index " + std::to_string(argumentBuffer.index));
+				}
+				if (!argumentBuffer.readsMemory && !bufferIndices.insert(argumentBuffer.index).second) {
+					return fail(where + " is at buffer index " + std::to_string(argumentBuffer.index) + ", which another buffer has");
+				}
+				if (argumentBuffer.readsMemory && !argumentBufferIndices.insert(argumentBuffer.index).second) {
 					return fail(where + " is at buffer index " + std::to_string(argumentBuffer.index) + ", which another buffer has");
 				}
 
@@ -1575,7 +2200,7 @@ std::shared_ptr<Indium::Library> Indium::PrivateDevice::newLibrary(const void* s
 				std::map<size_t, size_t> byteRanges;
 
 				for (const auto& member: argumentBuffer.members) {
-					if (static_cast<size_t>(member.kind) > static_cast<size_t>(ArgumentBufferMemberKind::Pointer)) {
+					if (static_cast<size_t>(member.kind) > static_cast<size_t>(ArgumentBufferMemberKind::Data)) {
 						return fail(where + " has a member of an unknown kind");
 					}
 					if (member.arrayLength == 0) {
@@ -1595,7 +2220,10 @@ std::shared_ptr<Indium::Library> Indium::PrivateDevice::newLibrary(const void* s
 					}
 					idRanges.emplace(member.id, member.id + member.arrayLength);
 
-					const size_t bytes = member.arrayLength * sizeof(uint64_t);
+					if (member.byteSize == 0 || member.arrayLength > std::numeric_limits<size_t>::max() / member.byteSize) {
+						return fail(where + " has the member '" + member.name + "' with a byte size that does not fit");
+					}
+					const size_t bytes = member.arrayLength * member.byteSize;
 					if (member.offset > argumentBuffer.encodedLength || bytes > argumentBuffer.encodedLength - member.offset) {
 						return fail(where + " has the member '" + member.name + "' at bytes " + std::to_string(member.offset) + " to " + std::to_string(member.offset + bytes) + ", outside its encoded length of " + std::to_string(argumentBuffer.encodedLength));
 					}
@@ -1606,16 +2234,21 @@ std::shared_ptr<Indium::Library> Indium::PrivateDevice::newLibrary(const void* s
 					}
 					byteRanges.emplace(member.offset, member.offset + bytes);
 
-					if (member.kind != ArgumentBufferMemberKind::Pointer) {
+					if (!functionReflection.usesResourceHeap &&
+						(member.kind == ArgumentBufferMemberKind::Texture || member.kind == ArgumentBufferMemberKind::Sampler)) {
 						if (!usedInternalIndices.insert(member.internalIndex).second) {
 							return fail(where + " has the member '" + member.name + "' at descriptor binding " + std::to_string(member.internalIndex) + ", which another binding has");
 						}
-					} else if (member.arrayLength != 1) {
+					} else if (member.kind == ArgumentBufferMemberKind::Pointer && member.arrayLength != 1) {
 						return fail(where + " has the pointer member '" + member.name + "' with " + std::to_string(member.arrayLength) + " elements, and a pointer member is one");
-					} else if (member.addressBlockMember >= maxBlockMembers) {
-						return fail(where + " has the pointer member '" + member.name + "' at member " + std::to_string(member.addressBlockMember) + " of the address block, which holds " + std::to_string(maxBlockMembers) + " addresses on this device");
-					} else if (!blockMembers.insert(member.addressBlockMember).second) {
-						return fail(where + " has the pointer member '" + member.name + "' at member " + std::to_string(member.addressBlockMember) + " of the address block, which another buffer has");
+					} else if (member.kind == ArgumentBufferMemberKind::Data) {
+						// Data has no descriptor or address-block binding to validate.
+					} else if (!member.addressBlockMember) {
+						// read from the argument buffer's memory
+					} else if (*member.addressBlockMember >= maxBlockMembers) {
+						return fail(where + " has the pointer member '" + member.name + "' at member " + std::to_string(*member.addressBlockMember) + " of the address block, which holds " + std::to_string(maxBlockMembers) + " addresses on this device");
+					} else if (!blockMembers.insert(*member.addressBlockMember).second) {
+						return fail(where + " has the pointer member '" + member.name + "' at member " + std::to_string(*member.addressBlockMember) + " of the address block, which another buffer has");
 					}
 
 				}
@@ -1623,20 +2256,20 @@ std::shared_ptr<Indium::Library> Indium::PrivateDevice::newLibrary(const void* s
 				functionInfo.argumentBuffers.push_back(argumentBuffer);
 
 				// a descriptor of another type than the module's image is a GPU fault, not an error Vulkan reports
-				const auto entryIt = spirvScan->entryPoints.find({ spirvExecutionModelForFunctionType(functionReflection.functionType), name });
+				const auto entryIt = functionSpirvScan.entryPoints.find({ spirvExecutionModelForFunctionType(functionReflection.functionType), name });
 				for (const auto& member: argumentBuffer.members) {
-					if (member.kind != ArgumentBufferMemberKind::Texture || member.internalIndex > std::numeric_limits<uint32_t>::max()) {
+					if (functionReflection.usesResourceHeap || member.kind != ArgumentBufferMemberKind::Texture || member.internalIndex > std::numeric_limits<uint32_t>::max()) {
 						continue;
 					}
 					const auto key = static_cast<uint32_t>(member.internalIndex);
 					const SpirvImageType* image = nullptr;
-					if (entryIt != spirvScan->entryPoints.end()) {
+					if (entryIt != functionSpirvScan.entryPoints.end()) {
 						if (auto found = entryIt->second.images.find(key); found != entryIt->second.images.end()) {
 							image = &found->second;
 						}
 					}
-					if (!image && spirvScan->version < 0x00010400u) {
-						if (auto found = spirvScan->moduleImages.find(key); found != spirvScan->moduleImages.end()) {
+					if (!image && functionSpirvScan.version < 0x00010400u) {
+						if (auto found = functionSpirvScan.moduleImages.find(key); found != functionSpirvScan.moduleImages.end()) {
 							image = &found->second;
 						}
 					}
@@ -1650,9 +2283,7 @@ std::shared_ptr<Indium::Library> Indium::PrivateDevice::newLibrary(const void* s
 				}
 			}
 
-			if (auto reason = unsupportedResourceArrays(*this, functionInfo, name, *spirvScan); !reason.empty()) {
-				return fail(reason);
-			}
+			functionInfo.resourceArrayUnavailableReason = unsupportedResourceArrays(*this, functionInfo, name, functionSpirvScan);
 		}
 
 		functionInfo.embeddedSamplers = functionReflection.embeddedSamplers;
@@ -1660,15 +2291,19 @@ std::shared_ptr<Indium::Library> Indium::PrivateDevice::newLibrary(const void* s
 		{
 			std::set<std::pair<ArgumentKind, size_t>> seenArguments;
 			const uint32_t execModel = spirvExecutionModelForFunctionType(functionReflection.functionType);
-			const auto entryIt = spirvScan->entryPoints.find({ execModel, name });
-			const SpirvEntryPoint* entry = entryIt != spirvScan->entryPoints.end() ? &entryIt->second : nullptr;
+			const auto entryIt = functionSpirvScan.entryPoints.find({ execModel, name });
+			const SpirvEntryPoint* entry = entryIt != functionSpirvScan.entryPoints.end() ? &entryIt->second : nullptr;
 
 			for (const auto& argument: functionReflection.arguments) {
-				if (static_cast<size_t>(argument.kind) > static_cast<size_t>(ArgumentKind::VertexInput)) {
+				if (static_cast<size_t>(argument.kind) > static_cast<size_t>(ArgumentKind::ThreadgroupMemory)) {
 					return fail("function '" + name + "' has an argument of an unknown kind");
 				}
 				if (argument.kind == ArgumentKind::VertexInput && functionReflection.functionType != FunctionType::Vertex) {
 					return fail("function '" + name + "' is not a vertex function and has a vertex input argument");
+				}
+				if (argument.kind == ArgumentKind::ThreadgroupMemory && functionReflection.functionType != FunctionType::Kernel
+					&& functionReflection.functionType != FunctionType::Object) {
+					return fail("function '" + name + "' has a threadgroup memory argument outside a kernel or object function");
 				}
 				if (!seenArguments.emplace(argument.kind, argument.index).second) {
 					return fail("function '" + name + "' has two arguments of the same kind with index " + std::to_string(argument.index));
@@ -1705,8 +2340,8 @@ std::shared_ptr<Indium::Library> Indium::PrivateDevice::newLibrary(const void* s
 								}
 							}
 							// a module before SPIR-V 1.4 does not list its resources in the entry point's interface
-							if (!image && spirvScan->version < 0x00010400u) {
-								if (auto found = spirvScan->moduleImages.find(key); found != spirvScan->moduleImages.end()) {
+							if (!image && functionSpirvScan.version < 0x00010400u) {
+								if (auto found = functionSpirvScan.moduleImages.find(key); found != functionSpirvScan.moduleImages.end()) {
 									image = &found->second;
 								}
 							}
@@ -1744,11 +2379,18 @@ std::shared_ptr<Indium::Library> Indium::PrivateDevice::newLibrary(const void* s
 				if (!indices.insert(constant.index).second || !names.insert(constant.name).second) {
 					return fail("function '" + name + "' has two function constants with index " + std::to_string(constant.index) + " or name '" + constant.name + "'");
 				}
-				for (auto id: { constant.specializationID, constant.definedSpecializationID }) {
+				if (constant.componentSpecializationIDs.size() > 3) {
+					return fail("function '" + name + "' has a function constant with more than 4 components");
+				}
+				std::vector<uint32_t> ids { constant.specializationID, constant.definedSpecializationID };
+				ids.insert(ids.end(), constant.componentSpecializationIDs.begin(), constant.componentSpecializationIDs.end());
+				for (auto id: ids) {
 					if (!specializationIDs.insert(id).second) {
 						return fail("function '" + name + "' uses specialization ID " + std::to_string(id) + " for two function constants");
 					}
-					if (functionReflection.functionType == FunctionType::Kernel && id < 3) {
+					if ((functionReflection.functionType == FunctionType::Kernel
+						|| functionReflection.functionType == FunctionType::Object
+						|| functionReflection.functionType == FunctionType::Mesh) && id < 3) {
 						return fail("function '" + name + "' uses specialization ID " + std::to_string(id) + ", which carries the threadgroup size, for a function constant");
 					}
 				}
@@ -1780,6 +2422,22 @@ std::shared_ptr<Indium::Library> Indium::PrivateDevice::newLibrary(const void* s
 				functionInfo.numSamplesSpecializationID = id;
 			}
 
+			if (auto imageblock = functionReflection.imageblock) {
+				if (functionReflection.functionType != FunctionType::Kernel || imageblock->sampleLength == 0
+					|| imageblock->storageElementSize == 0) {
+					return fail("function '" + name + "' has invalid explicit imageblock reflection");
+				}
+				for (auto id: { imageblock->widthSpecializationID, imageblock->heightSpecializationID, imageblock->wordCountSpecializationID }) {
+					if (id < 3 || !specializationIDs.insert(id).second) {
+						return fail("function '" + name + "' reuses an explicit imageblock specialization ID");
+					}
+				}
+				functionInfo.imageblock = imageblock;
+			}
+			functionInfo.implicitImageblock = functionReflection.implicitImageblock;
+			functionInfo.fragmentImageblock = functionReflection.fragmentImageblock;
+			functionInfo.tileAttachments = functionReflection.tileAttachments;
+
 			if (auto flags = functionReflection.textureFlags) {
 				// the two vectors are 16 bytes each, inside the range, and do not overlap; Vulkan wants whole words
 				const uint32_t vectorBytes = 16;
@@ -1798,8 +2456,9 @@ std::shared_ptr<Indium::Library> Indium::PrivateDevice::newLibrary(const void* s
 				functionInfo.textureFlags = flags;
 			}
 
-			if (!functionReflection.threadgroupArguments.empty() && functionReflection.functionType != FunctionType::Kernel) {
-				return fail("function '" + name + "' is not a kernel and has threadgroup memory arguments");
+			if (!functionReflection.threadgroupArguments.empty() && functionReflection.functionType != FunctionType::Kernel
+				&& functionReflection.functionType != FunctionType::Object) {
+				return fail("function '" + name + "' is not a kernel or object function and has threadgroup memory arguments");
 			}
 			std::unordered_set<size_t> threadgroupIndices;
 			for (const auto& argument: functionReflection.threadgroupArguments) {
@@ -1817,12 +2476,35 @@ std::shared_ptr<Indium::Library> Indium::PrivateDevice::newLibrary(const void* s
 				}
 			}
 			functionInfo.threadgroupArguments = functionReflection.threadgroupArguments;
+			functionInfo.staticThreadgroupMemoryLength = functionReflection.staticThreadgroupMemoryLength;
 		}
 
-		if (functionReflection.maxTotalThreadsPerThreadgroup && functionReflection.functionType != FunctionType::Kernel) {
-			return fail("function '" + name + "' is not a kernel and has a threadgroup size limit");
+		if (functionReflection.maxTotalThreadsPerThreadgroup && functionReflection.functionType != FunctionType::Kernel
+			&& functionReflection.functionType != FunctionType::Object && functionReflection.functionType != FunctionType::Mesh) {
+			return fail("function '" + name + "' has a threadgroup size limit but is not a kernel, object or mesh function");
+		}
+		if (functionReflection.staticThreadgroupMemoryLength && functionReflection.functionType != FunctionType::Kernel
+			&& functionReflection.functionType != FunctionType::Object && functionReflection.functionType != FunctionType::Mesh) {
+			return fail("function '" + name + "' has static threadgroup memory but is not a kernel, object or mesh function");
 		}
 		functionInfo.maxTotalThreadsPerThreadgroup = functionReflection.maxTotalThreadsPerThreadgroup;
+		if (functionReflection.maxTotalThreadgroupsPerMeshGrid && functionReflection.functionType != FunctionType::Object) {
+			return fail("function '" + name + "' is not an object function and has a mesh grid limit");
+		}
+		if (functionReflection.meshSharedMemoryLength && functionReflection.functionType != FunctionType::Mesh) {
+			return fail("function '" + name + "' is not a mesh function and has mesh shared memory");
+		}
+		if ((functionReflection.payloadMemoryLength == 0) != (functionReflection.payloadMemoryAlignment == 0)) {
+			return fail("function '" + name + "' has an incomplete payload layout");
+		}
+		if (functionReflection.payloadMemoryLength && functionReflection.functionType != FunctionType::Object
+			&& functionReflection.functionType != FunctionType::Mesh) {
+			return fail("function '" + name + "' is not an object or mesh function and has a payload layout");
+		}
+		functionInfo.maxTotalThreadgroupsPerMeshGrid = functionReflection.maxTotalThreadgroupsPerMeshGrid;
+		functionInfo.payloadMemoryLength = functionReflection.payloadMemoryLength;
+		functionInfo.payloadMemoryAlignment = functionReflection.payloadMemoryAlignment;
+		functionInfo.meshSharedMemoryLength = functionReflection.meshSharedMemoryLength;
 
 		// The translation in library.cpp turns an unrecognised enum value into a
 		// sampler state that works but is not the one that was asked for, so
@@ -1849,6 +2531,13 @@ std::shared_ptr<Indium::Library> Indium::PrivateDevice::newLibrary(const void* s
 		}
 	}
 
+	for (const auto& [name, function]: functionInfos) {
+		if (((function.functionType == FunctionType::Object || function.functionType == FunctionType::Mesh)
+			|| !entryPointWords.empty()) && entryPointWords.count(name) == 0) {
+			return fail("function '" + name + "' has no separate entry-point module");
+		}
+	}
+
 	// A module may ask for float controls (mslc does, on its entry points) that the device cannot give. Vulkan refuses
 	// the pipeline of such an entry point, so the library is refused here, where the module is known. Judged by the
 	// module's own execution modes: Iridium never sets this one, so libraries made from AIR are not affected.
@@ -1859,6 +2548,12 @@ std::shared_ptr<Indium::Library> Indium::PrivateDevice::newLibrary(const void* s
 		if (!unsupported.empty()) {
 			return fail(unsupported);
 		}
+		for (const auto& [name, module]: entryPointWords) {
+			unsupported = unsupportedSignedZeroInfNanPreserve(module.data(), module.size(), _signedZeroInfNanPreserve);
+			if (!unsupported.empty()) {
+				return fail(unsupported);
+			}
+		}
 	}
 
 	*errorMessage = "";
@@ -1866,7 +2561,12 @@ std::shared_ptr<Indium::Library> Indium::PrivateDevice::newLibrary(const void* s
 	// The module bytes are only needed for the vkCreateShaderModule inside
 	// this constructor, which copies them, so the caller's buffer is not ours
 	// to free and does not have to outlive the call.
-	return std::make_shared<PrivateLibrary>(shared_from_this(), static_cast<const char*>(spirv), length, functionInfos);
+	try {
+		return std::make_shared<PrivateLibrary>(shared_from_this(), static_cast<const char*>(spirv), length,
+			functionInfos, std::move(entryPointWords), reflection.metalTextureLodQueries);
+	} catch (const std::runtime_error& error) {
+		return fail(error.what());
+	}
 };
 
 std::shared_ptr<Indium::Texture> Indium::PrivateDevice::newTexture(const TextureDescriptor& descriptor) {
@@ -1955,6 +2655,63 @@ std::shared_ptr<Indium::Texture> Indium::PrivateDevice::newVulkanPeerTextureWith
 		return nullptr;
 	}
 }
+
+std::shared_ptr<Indium::ArgumentEncoder> Indium::PrivateDevice::newArgumentEncoder(const std::vector<ArgumentEncoderMember>& members) {
+	std::map<size_t, ArgumentEncoderMember> byID;
+	for (const auto& member: members) {
+		if (member.arrayLength == 0 || member.id > std::numeric_limits<size_t>::max() - member.arrayLength || !byID.emplace(member.id, member).second) {
+			return nullptr;
+		}
+	}
+	if (byID.empty()) {
+		return nullptr;
+	}
+
+	ArgumentBufferInfo info;
+	info.name = "argument descriptors";
+	size_t nextID = 0;
+	for (const auto& [id, member]: byID) {
+		// an array owns the ids up to its end, and the next member may not start inside it
+		if (id < nextID) {
+			return nullptr;
+		}
+		nextID = id + member.arrayLength;
+	}
+
+	// QUIRK: the layout follows the order the members are given in, not their index order: for descriptors listed as
+	// ids 2, 0, 1 the slot of id 2 comes first. Not documented. Evidence: black-box observation of
+	// newArgumentEncoderWithArguments: on an Apple M2, macOS 27.3. Test: argument-encoder's dispatch.cpp, "a
+	// descriptor encoder lays its members out in the order they are listed".
+	for (const auto& member: members) {
+		const size_t id = member.id;
+		const size_t elementSize = member.kind == ArgumentBufferMemberKind::Data ? member.byteSize : sizeof(uint64_t);
+		const size_t alignment = member.kind == ArgumentBufferMemberKind::Data ? member.alignment : sizeof(uint64_t);
+		if (elementSize == 0 || alignment == 0 || (alignment & (alignment - 1)) != 0 ||
+			info.encodedLength > std::numeric_limits<uint32_t>::max() - (alignment - 1) ||
+			member.arrayLength > (std::numeric_limits<uint32_t>::max() - info.encodedLength) / elementSize) {
+			return nullptr;
+		}
+		info.encodedLength = (info.encodedLength + alignment - 1) & ~(alignment - 1);
+		info.alignment = std::max(info.alignment, alignment);
+
+		ArgumentBufferMember out;
+		out.name = "id " + std::to_string(id);
+		out.kind = member.kind;
+		out.id = id;
+		out.arrayLength = member.arrayLength;
+		out.offset = info.encodedLength;
+		out.byteSize = elementSize;
+		info.members.push_back(std::move(out));
+		info.encodedLength += member.arrayLength * elementSize;
+	}
+	info.encodedLength = (info.encodedLength + info.alignment - 1) & ~(info.alignment - 1);
+	return std::make_shared<PrivateArgumentEncoder>(shared_from_this(), std::move(info));
+};
+
+bool Indium::PrivateDevice::supportsArgumentBuffersTier2() {
+	ensureLogicalDevice();
+	return argumentBuffersTier2ForResourceHeap(resourceHeap().layout() != VK_NULL_HANDLE);
+};
 
 std::shared_ptr<Indium::SamplerState> Indium::PrivateDevice::newSamplerState(const SamplerDescriptor& descriptor) {
 	ensureLogicalDevice();
@@ -2056,37 +2813,44 @@ std::shared_ptr<Indium::CounterSampleBuffer> Indium::PrivateDevice::newCounterSa
 	// the samples read as zero until they are written
 	DynamicVK::vkResetQueryPool(device(), pool, 0, info.queryCount);
 
-	return std::make_shared<PrivateCounterSampleBuffer>(shared_from_this(), pool, descriptor.sampleCount);
+	auto ticks = newBuffer(descriptor.sampleCount * sizeof(uint64_t), ResourceOptions::StorageModeShared);
+	std::memset(ticks->contents(), 0, ticks->length());
+	ticks->didModifyRange({ 0, ticks->length() });
+
+	return std::make_shared<PrivateCounterSampleBuffer>(shared_from_this(), pool, descriptor.sampleCount, std::move(ticks));
 };
 
+bool Indium::PrivateDevice::sampleCalibratedTimestamps(uint64_t& hostNanoseconds, uint64_t& deviceTicks) {
+	if (!_calibratedTimestamps || _timestampValidBits == 0 || !DynamicVK::vkGetCalibratedTimestampsEXT.isAvailable()) {
+		return false;
+	}
+	VkCalibratedTimestampInfoEXT infos[2] {};
+	infos[0].sType = VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_EXT;
+	infos[0].timeDomain = VK_TIME_DOMAIN_DEVICE_EXT;
+	infos[1].sType = VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_EXT;
+	infos[1].timeDomain = VK_TIME_DOMAIN_CLOCK_MONOTONIC_EXT;
+	uint64_t values[2] = {};
+	uint64_t deviation = 0;
+	if (DynamicVK::vkGetCalibratedTimestampsEXT(device(), 2, infos, values, &deviation) != VK_SUCCESS) {
+		return false;
+	}
+	const uint64_t mask = _timestampValidBits >= 64 ? ~0ull : ((1ull << _timestampValidBits) - 1);
+	deviceTicks = values[0] & mask;
+	hostNanoseconds = values[1];
+	return true;
+}
+
 void Indium::PrivateDevice::sampleTimestamps(uint64_t* cpuTimestamp, uint64_t* gpuTimestamp) {
-	auto hostNanoseconds = []() {
+	uint64_t cpu = 0;
+	uint64_t gpuTicks = 0;
+	uint64_t gpu;
+	if (sampleCalibratedTimestamps(cpu, gpuTicks)) {
+		gpu = static_cast<uint64_t>(static_cast<double>(gpuTicks) * _properties.limits.timestampPeriod);
+	} else {
+		// The clocks cannot be correlated, so return the same host clock for both.
 		timespec ts {};
 		clock_gettime(CLOCK_MONOTONIC, &ts);
-		return static_cast<uint64_t>(ts.tv_sec) * 1000000000ull + static_cast<uint64_t>(ts.tv_nsec);
-	};
-
-	uint64_t cpu = 0;
-	uint64_t gpu = 0;
-
-	if (_calibratedTimestamps && _timestampValidBits != 0 && DynamicVK::vkGetCalibratedTimestampsEXT.isAvailable()) {
-		VkCalibratedTimestampInfoEXT infos[2] {};
-		infos[0].sType = VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_EXT;
-		infos[0].timeDomain = VK_TIME_DOMAIN_DEVICE_EXT;
-		infos[1].sType = VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_EXT;
-		infos[1].timeDomain = VK_TIME_DOMAIN_CLOCK_MONOTONIC_EXT;
-		uint64_t values[2] = {};
-		uint64_t deviation = 0;
-		if (DynamicVK::vkGetCalibratedTimestampsEXT(device(), 2, infos, values, &deviation) == VK_SUCCESS) {
-			const uint64_t mask = _timestampValidBits >= 64 ? ~0ull : ((1ull << _timestampValidBits) - 1);
-			gpu = static_cast<uint64_t>(static_cast<double>(values[0] & mask) * _properties.limits.timestampPeriod);
-			cpu = values[1];
-		}
-	}
-
-	if (cpu == 0) {
-		// the clocks cannot be correlated, so the device's is the host's
-		cpu = gpu = hostNanoseconds();
+		cpu = gpu = static_cast<uint64_t>(ts.tv_sec) * 1000000000ull + static_cast<uint64_t>(ts.tv_nsec);
 	}
 
 	if (cpuTimestamp) {
@@ -2132,6 +2896,78 @@ std::shared_ptr<Indium::Device> Indium::createSystemDefaultDevice(const std::str
 
 std::vector<std::shared_ptr<Indium::Device>> Indium::copyAllDevices() {
 	return std::vector<std::shared_ptr<Device>>(globalDeviceList.begin(), globalDeviceList.end());
+};
+
+void Indium::PrivateDevice::noteVulkanFailure(VkResult result, const char* call) {
+	if (result != VK_ERROR_DEVICE_LOST || _deviceLost.exchange(true, std::memory_order_acq_rel)) {
+		return;
+	}
+	fprintf(stderr, "indium: the Vulkan device was lost (%s returned VK_ERROR_DEVICE_LOST); command buffers that were not finished complete with an error\n", call);
+	// a poller blocked on a semaphore that will never be signaled sees the loss now
+	wakeupEventLoop();
+};
+
+void Indium::PrivateDevice::checkForLoss() {
+	// Never waits for a lock: the caller may hold others that are taken after the queue's, and a check that is left out
+	// is made up for by the next one.
+	std::unique_lock lock(_lossCheckMutex, std::try_to_lock);
+	if (!lock || deviceLost()) {
+		return;
+	}
+	if (_lossCheckFence == VK_NULL_HANDLE) {
+		VkFenceCreateInfo info {};
+		info.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+		const auto created = DynamicVK::vkCreateFence(_device, &info, nullptr, &_lossCheckFence);
+		if (created != VK_SUCCESS) {
+			_lossCheckFence = VK_NULL_HANDLE;
+			noteVulkanFailure(created, "vkCreateFence");
+			return;
+		}
+	}
+	if (_lossCheckPending) {
+		const auto waited = DynamicVK::vkWaitForFences(_device, 1, &_lossCheckFence, VK_TRUE, 0);
+		noteVulkanFailure(waited, "vkWaitForFences");
+		if (waited != VK_SUCCESS) {
+			// still behind other work, or lost
+			return;
+		}
+		DynamicVK::vkResetFences(_device, 1, &_lossCheckFence);
+		_lossCheckPending = false;
+	}
+	std::unique_lock queueLock(graphicsQueueMutex(), std::try_to_lock);
+	if (!queueLock) {
+		return;
+	}
+	const auto submitted = DynamicVK::vkQueueSubmit(graphicsQueue(), 0, nullptr, _lossCheckFence);
+	_lossCheckPending = submitted == VK_SUCCESS;
+	queueLock.unlock();
+	noteVulkanFailure(submitted, "vkQueueSubmit");
+};
+
+VkResult Indium::PrivateDevice::waitSemaphore(VkSemaphore semaphore, uint64_t value, uint64_t timeoutNanoseconds) {
+	VkSemaphoreWaitInfo info {};
+	info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO;
+	info.semaphoreCount = 1;
+	info.pSemaphores = &semaphore;
+	info.pValues = &value;
+
+	auto interval = firstLossCheck;
+	while (true) {
+		const uint64_t part = std::min<uint64_t>(timeoutNanoseconds, std::chrono::nanoseconds(interval).count());
+		const auto result = DynamicVK::vkWaitSemaphores(_device, &info, part);
+		noteVulkanFailure(result, "vkWaitSemaphores");
+		if (result != VK_TIMEOUT || part == timeoutNanoseconds) {
+			return result;
+		}
+		if (timeoutNanoseconds != UINT64_MAX) {
+			timeoutNanoseconds -= part;
+		}
+		checkForLoss();
+		if (deviceLost()) {
+			return VK_ERROR_DEVICE_LOST;
+		}
+		interval = std::min(interval * 2, longestLossCheckInterval);
+	}
 };
 
 void Indium::PrivateDevice::pollEvents(uint64_t timeoutNanoseconds) {
@@ -2190,6 +3026,18 @@ void Indium::PrivateDevice::pollEvents(uint64_t timeoutNanoseconds) {
 		}
 	}
 
+	// Once there has been no work for a while, the poll ends early to give the driver's free heap memory back.
+	bool trimWhenIdle = false;
+	const uint64_t commandBuffersBegun = _commandBuffersBegun.load(std::memory_order_relaxed);
+	if (!waitOnPending && _workSinceHeapTrim && DynamicVK::mallocTrim) {
+		const auto sinceTrim = std::chrono::steady_clock::now() - _lastHeapTrim;
+		const auto wait = std::max<std::chrono::nanoseconds>(heapTrimIdleTime, heapTrimInterval - sinceTrim);
+		if (timeoutNanoseconds > static_cast<uint64_t>(wait.count())) {
+			timeoutNanoseconds = wait.count();
+			trimWhenIdle = true;
+		}
+	}
+
 	VkSemaphoreWaitInfo info {};
 	info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO;
 	info.semaphoreCount = 1;
@@ -2208,15 +3056,45 @@ void Indium::PrivateDevice::pollEvents(uint64_t timeoutNanoseconds) {
 		}
 	}
 
-	auto result = DynamicVK::vkWaitSemaphores(_device, &info, timeoutNanoseconds);
+	// On a lost device nothing is waited for: every pending wait counts as reached below. With none pending the poll
+	// still takes a while, so that a caller polling in a loop does not spin.
+	VkResult result = VK_ERROR_DEVICE_LOST;
+	if (!deviceLost()) {
+		result = DynamicVK::vkWaitSemaphores(_device, &info, timeoutNanoseconds);
+	} else if (!waitOnPending && timeoutNanoseconds > 0) {
+		std::this_thread::sleep_for(std::chrono::nanoseconds(std::min<uint64_t>(timeoutNanoseconds, 10ull * 1000 * 1000)));
+	}
 
 	if (mayBlock) {
 		_eventLoopBlockedPollers.fetch_sub(1, std::memory_order_seq_cst);
 	}
 
-	if (result == VK_TIMEOUT && !waitOnPending) {
+	noteVulkanFailure(result, "vkWaitSemaphores");
+	if (!waitOnPending) {
+		_nextLossCheck = std::chrono::steady_clock::time_point::max();
+	}
+	if ((result == VK_TIMEOUT || deviceLost()) && !waitOnPending) {
 		// timed out with no work pending and no wakeup
+		if (trimWhenIdle && result == VK_TIMEOUT && _commandBuffersBegun.load(std::memory_order_relaxed) == commandBuffersBegun &&
+		    _eventLoopRegistrations.load(std::memory_order_seq_cst) == registrations) {
+			// the driver allocates on many threads, each with a heap of its own; on its own the C library returns free
+			// memory only from the end of a heap
+			DynamicVK::mallocTrim(0);
+			_workSinceHeapTrim = false;
+			_lastHeapTrim = std::chrono::steady_clock::now();
+		}
 		return;
+	}
+	if (waitOnPending && result == VK_TIMEOUT) {
+		const auto now = std::chrono::steady_clock::now();
+		if (_nextLossCheck == std::chrono::steady_clock::time_point::max()) {
+			_lossCheckInterval = firstLossCheck;
+			_nextLossCheck = now + _lossCheckInterval;
+		} else if (now >= _nextLossCheck) {
+			checkForLoss();
+			_lossCheckInterval = std::min(_lossCheckInterval * 2, longestLossCheckInterval);
+			_nextLossCheck = now + _lossCheckInterval;
+		}
 	}
 	// otherwise check every pending semaphore: the one waited on may be done, and so may later ones (another queue)
 
@@ -2230,16 +3108,27 @@ void Indium::PrivateDevice::pollEvents(uint64_t timeoutNanoseconds) {
 	// now check which semaphores are ready
 	// (excluding 0 because that's the special event loop wakeup semaphore)
 	for (size_t i = 1; i < semaphores.size(); ++i) {
-		uint64_t count;
+		uint64_t count = 0;
 
-		if (DynamicVK::vkGetSemaphoreCounterValue(_device, semaphores[i], &count) != VK_SUCCESS) {
-			// TODO
-			abort();
+		if (!deviceLost()) {
+			auto counted = DynamicVK::vkGetSemaphoreCounterValue(_device, semaphores[i], &count);
+			if (counted != VK_SUCCESS) {
+				noteVulkanFailure(counted, "vkGetSemaphoreCounterValue");
+				if (!deviceLost()) {
+					// a failure other than a lost device leaves nothing to go on
+					abort();
+				}
+			}
 		}
 
-		if (count >= values[i]) {
+		if (deviceLost() || count >= values[i]) {
 			readyIndices.push_back(i);
 		}
+	}
+
+	if (!readyIndices.empty()) {
+		// something finished: the time until a check starts again
+		_nextLossCheck = std::chrono::steady_clock::time_point::max();
 	}
 
 	// note that we're the only ones allowed to remove elements from the vectors
@@ -2253,6 +3142,10 @@ void Indium::PrivateDevice::pollEvents(uint64_t timeoutNanoseconds) {
 		_eventLoopSemaphores.erase(_eventLoopSemaphores.begin() + *it);
 		_eventLoopWaitValues.erase(_eventLoopWaitValues.begin() + *it);
 		_eventLoopCallbacks.erase(_eventLoopCallbacks.begin() + *it);
+	}
+
+	if (!readyIndices.empty()) {
+		_workSinceHeapTrim = true;
 	}
 
 	lock.unlock();

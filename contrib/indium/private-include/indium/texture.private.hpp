@@ -20,6 +20,8 @@ namespace Indium {
 	class ConcreteTexture;
 	class DMABufImage;
 
+	VkFormat unormSiblingOfSrgb(VkFormat format);
+
 	/**
 	 * An abstract base class for Indium textures.
 	 *
@@ -35,6 +37,10 @@ namespace Indium {
 		std::mutex _presentationMutex;
 		std::shared_ptr<BinarySemaphore> _presentationSemaphore;
 		std::shared_ptr<PrivateDevice> _device;
+
+		std::mutex _storageLevelMutex;
+		std::vector<VkImageView> _storageLevelViews;
+		VkImageView _pixelSampledView = VK_NULL_HANDLE;
 
 	public:
 		explicit PrivateTexture(std::shared_ptr<PrivateDevice> device);
@@ -112,6 +118,13 @@ namespace Indium {
 		 * `storesSrgb()`) and this is its view in that format; any other texture is written through `imageView()`.
 		 */
 		virtual VkImageView storageImageView() { return imageView(); }
+		virtual VkImageView atomic64ImageView() { return VK_NULL_HANDLE; }
+
+		/** The Vulkan format `storageImageView()` has. */
+		virtual VkFormat storageImageFormat();
+		VkFormatFeatureFlags2 storageImageFormatFeatures();
+
+		void requireFormatlessStorageAccess(VkFormatFeatureFlags2 required);
 
 		/**
 		 * Whether the texture has an sRGB pixel format and a shader writes it through `storageImageView()`, which
@@ -119,6 +132,9 @@ namespace Indium {
 		 * per-draw texture flags).
 		 */
 		virtual bool storesSrgb() { return false; }
+
+		/** The usage the texture's image was created with; 0 for a texture that has no image of its own to say. */
+		virtual VkImageUsageFlags imageUsage() { return 0; }
 
 		/**
 		 * The usage a view of the image in another format has to be restricted to (VkImageViewUsageCreateInfo), or 0
@@ -132,6 +148,20 @@ namespace Indium {
 		 * or cube array is viewed as the 2D array of its faces, as an image fetch takes no cube image.
 		 */
 		virtual VkImageView fetchImageView() { return sampledImageView(); }
+
+		/**
+		 * A view of one level of the texture, for the image of a storage image array that a kernel picks the level of
+		 * at run time. `level` counts from the texture's own level 0; a level past the last one gives the last. Made
+		 * when first asked for.
+		 */
+		VkImageView storageLevelImageView(size_t level);
+
+		/**
+		 * The view to bind for a texture that a shader samples with coordinates in texels: `sampledImageView()` limited to
+		 * its first level and layer, as Vulkan requires of an image sampled with unnormalized coordinates. Made when first
+		 * asked for; `sampledImageView()` itself when that has one level and one layer, or is not a 1D or 2D view.
+		 */
+		VkImageView pixelSampledImageView();
 
 		virtual size_t vulkanArrayLength() const;
 
@@ -233,12 +263,20 @@ namespace Indium {
 		std::shared_ptr<PrivateTexture> _original;
 
 	public:
+		const std::shared_ptr<PrivateTexture>& original() const { return _original; }
+
+	private:
+
+	public:
 		virtual std::shared_ptr<PrivateBuffer> hostBackingBuffer() override { return _original->hostBackingBuffer(); }
 
 	private:
 		VkImageView _imageView;
 		VkImageView _sampledImageView = VK_NULL_HANDLE;
 		VkImageView _faceArrayView = VK_NULL_HANDLE;
+		// for a view in an sRGB format that shaders may write: the view in the UNORM format they write through
+		VkImageView _storageImageView = VK_NULL_HANDLE;
+		VkFormat _storageImageFormat = VK_FORMAT_UNDEFINED;
 		PixelFormat _pixelFormat;
 		TextureType _textureType;
 		VkImageAspectFlags _imageAspect;
@@ -284,7 +322,11 @@ namespace Indium {
 		virtual VkImageLayout imageLayout() override;
 		virtual VkFormat imageFormat() override;
 		virtual bool imageIsMutableFormat() override;
-		virtual VkImageUsageFlags viewUsageWithoutStorage() override { return _original->viewUsageWithoutStorage(); }
+		virtual VkImageUsageFlags imageUsage() override { return _original->imageUsage(); }
+		virtual VkImageView storageImageView() override { return _storageImageView ? _storageImageView : _imageView; }
+		virtual VkFormat storageImageFormat() override { return _storageImageFormat != VK_FORMAT_UNDEFINED ? _storageImageFormat : PrivateTexture::storageImageFormat(); }
+		virtual bool storesSrgb() override { return _storageImageView != VK_NULL_HANDLE; }
+		virtual VkImageUsageFlags viewUsageWithoutStorage() override { return _storageImageFormat != VK_FORMAT_UNDEFINED ? imageUsage() & ~VK_IMAGE_USAGE_STORAGE_BIT : 0; }
 		virtual bool canBeInputAttachment() override;
 		virtual HazardRange hazardRange() override { return _original->hazardRange(); }
 		virtual HazardTrackingMode hazardTrackingMode() const override { return _original->hazardTrackingMode(); }
@@ -374,6 +416,7 @@ namespace Indium {
 		INDIUM_PREVENT_COPY(ConcreteTexture);
 
 	private:
+		void releaseImage();
 		TextureDescriptor _descriptor;
 		VkImage _image = VK_NULL_HANDLE;
 		VkImageView _imageView = VK_NULL_HANDLE;
@@ -382,6 +425,7 @@ namespace Indium {
 		// an sRGB texture that shaders write: the image has the UNORM format of the same layout, which Vulkan can
 		// use as a storage image, and the sRGB views are restricted to the other usages
 		VkImageView _storageImageView = VK_NULL_HANDLE;
+		VkImageView _atomic64ImageView = VK_NULL_HANDLE;
 		VkFormat _storageImageFormat = VK_FORMAT_UNDEFINED;
 		VkImageUsageFlags _imageUsage = 0;
 		VkDeviceMemory _memory = VK_NULL_HANDLE;
@@ -400,6 +444,7 @@ namespace Indium {
 		bool _shadow = false;
 		// The memory of the image is an imported DMA-BUF, which other users of the buffer read and write directly.
 		bool _imported = false;
+		VkImageTiling _imageTiling = VK_IMAGE_TILING_OPTIMAL;
 		std::unique_ptr<PeerTextureAdmission> _peerAdmission;
 		std::unique_ptr<DMABufImage> _peerExport;
 		HazardTrackingMode _hazardTrackingMode = HazardTrackingMode::HazardTrackingModeTracked;
@@ -418,6 +463,8 @@ namespace Indium {
 		};
 
 		bool isVulkanPeerImage() const { return !!_peerAdmission; }
+		bool hasLinearImage() const { return _imageTiling != VK_IMAGE_TILING_OPTIMAL; }
+		VkImageTiling imageTiling() const { return _imageTiling; }
 		PeerTextureAdmission& peerAdmission() const { return *_peerAdmission; }
 		// The backing and its borrowed fd live as long as this root texture. A
 		// transport must obtain its own descriptor before releasing the texture.
@@ -476,7 +523,10 @@ namespace Indium {
 
 		virtual VkImageView imageView() override;
 		virtual VkImageView storageImageView() override { return _storageImageView ? _storageImageView : _imageView; }
+		virtual VkImageView atomic64ImageView() override { return _atomic64ImageView; }
+		virtual VkFormat storageImageFormat() override { return _storageImageFormat != VK_FORMAT_UNDEFINED ? _storageImageFormat : PrivateTexture::storageImageFormat(); }
 		virtual bool storesSrgb() override { return _storageImageView != VK_NULL_HANDLE; }
+		virtual VkImageUsageFlags imageUsage() override { return _imageUsage; }
 		virtual VkImageUsageFlags viewUsageWithoutStorage() override { return _storageImageFormat != VK_FORMAT_UNDEFINED ? _imageUsage & ~VK_IMAGE_USAGE_STORAGE_BIT : 0; }
 		virtual VkImageView sampledImageView() override;
 		virtual VkImageView fetchImageView() override;
@@ -516,6 +566,8 @@ namespace Indium {
 		 */
 		void uploadRegion(Indium::Region region, size_t mipmapLevel, size_t slice, PixelFormat accessFormat, const void* bytes, size_t bytesPerRow, size_t bytesPerImage);
 		void uploadExtendedRange(Indium::Region region, size_t mipmapLevel, size_t slice, const void* bytes, size_t bytesPerRow, size_t bytesPerImage);
+		/** getBytes of a shared or managed multisample depth texture: every sample, adjacent for a pixel (see the QUIRK in texture.cpp). */
+		void downloadMultisample(Indium::Region region, size_t mipmapLevel, size_t slice, void* bytes, size_t bytesPerRow);
 		void downloadRegion(Indium::Region region, size_t mipmapLevel, size_t slice, PixelFormat accessFormat, void* bytes, size_t bytesPerRow, size_t bytesPerImage);
 	};
 };

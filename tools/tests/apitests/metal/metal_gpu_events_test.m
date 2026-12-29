@@ -175,6 +175,207 @@ static void testSharedEventNotify(id<MTLDevice> dev, id<MTLCommandQueue> q1) {
            timedOut == 0 ? 1 : 0, (unsigned long long)gotValue);
 }
 
+static void testSameQueueOrder(id<MTLDevice> dev, id<MTLCommandQueue> q1) {
+    // cbA waits on E=1 then clears T to RED; cbB (on same q1) copies T into T2.
+    // CPU signals E=1 after a delay; T2 must be RED (deferring acquire must not reorder queue).
+    id<MTLSharedEvent> se = [dev newSharedEvent];
+    id<MTLTexture> tex1 = makeColorTex(dev, 16, 16);
+    id<MTLTexture> tex2 = makeColorTex(dev, 16, 16);
+
+    id<MTLCommandBuffer> initCb = [q1 commandBuffer];
+    encodeClear(initCb, tex1, 0.0, 0.0, 0.0, 1.0);
+    encodeClear(initCb, tex2, 0.0, 0.0, 0.0, 1.0);
+    [initCb commit];
+    [initCb waitUntilCompleted];
+
+    id<MTLCommandBuffer> cbA = [q1 commandBuffer];
+    [cbA encodeWaitForEvent:se value:1];
+    encodeClear(cbA, tex1, 1.0, 0.0, 0.0, 1.0);
+    [cbA commit];
+
+    id<MTLCommandBuffer> cbB = [q1 commandBuffer];
+    id<MTLBlitCommandEncoder> blit = [cbB blitCommandEncoder];
+    [blit copyFromTexture:tex1 sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0)
+               sourceSize:MTLSizeMake(16, 16, 1)
+                toTexture:tex2 destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+    [blit endEncoding];
+    [cbB commit];
+
+    usleep(30000);
+    se.signaledValue = 1;
+    [cbA waitUntilCompleted];
+    [cbB waitUntilCompleted];
+
+    uint8_t px[4];
+    readCenterRGBA(tex2, px);
+    printf("CHECK event_same_queue_order: pixel=%u,%u,%u,%u\n", px[0], px[1], px[2], px[3]);
+}
+
+static void testSameTexTwoBatches(id<MTLDevice> dev, id<MTLCommandQueue> q1, id<MTLCommandQueue> q2) {
+    // One texture T used in two batches of cb1:
+    //   batch 0: read T (initially GREEN) via blit T->snap0, signal(1)
+    //   batch 1: wait(2), clear T to BLUE
+    // Meanwhile cb2 on q2 waits(1), blits T->midSnap (must still be GREEN), signals(2).
+    id<MTLEvent> ev = [dev newEvent];
+    id<MTLTexture> tex = makeColorTex(dev, 16, 16);
+    id<MTLTexture> snap0 = makeColorTex(dev, 16, 16);
+    id<MTLTexture> midSnap = makeColorTex(dev, 16, 16);
+
+    id<MTLCommandBuffer> initCb = [q1 commandBuffer];
+    encodeClear(initCb, tex, 0.0, 1.0, 0.0, 1.0);
+    encodeClear(initCb, snap0, 0.0, 0.0, 0.0, 1.0);
+    encodeClear(initCb, midSnap, 0.0, 0.0, 0.0, 1.0);
+    [initCb commit];
+    [initCb waitUntilCompleted];
+
+    id<MTLCommandBuffer> cb1 = [q1 commandBuffer];
+    id<MTLBlitCommandEncoder> b0 = [cb1 blitCommandEncoder];
+    [b0 copyFromTexture:tex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0)
+             sourceSize:MTLSizeMake(16, 16, 1)
+              toTexture:snap0 destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+    [b0 endEncoding];
+    [cb1 encodeSignalEvent:ev value:1];
+    [cb1 encodeWaitForEvent:ev value:2];
+    encodeClear(cb1, tex, 0.0, 0.0, 1.0, 1.0);
+
+    id<MTLCommandBuffer> cb2 = [q2 commandBuffer];
+    [cb2 encodeWaitForEvent:ev value:1];
+    id<MTLBlitCommandEncoder> b1 = [cb2 blitCommandEncoder];
+    [b1 copyFromTexture:tex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0)
+             sourceSize:MTLSizeMake(16, 16, 1)
+              toTexture:midSnap destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+    [b1 endEncoding];
+    [cb2 encodeSignalEvent:ev value:2];
+
+    [cb1 commit];
+    [cb2 commit];
+    [cb1 waitUntilCompleted];
+    [cb2 waitUntilCompleted];
+
+    uint8_t p0[4], pMid[4], pFinal[4];
+    readCenterRGBA(snap0, p0);
+    readCenterRGBA(midSnap, pMid);
+    readCenterRGBA(tex, pFinal);
+    printf("CHECK event_same_tex_two_batches: snap0=%u,%u,%u,%u mid=%u,%u,%u,%u final=%u,%u,%u,%u\n",
+           p0[0], p0[1], p0[2], p0[3],
+           pMid[0], pMid[1], pMid[2], pMid[3],
+           pFinal[0], pFinal[1], pFinal[2], pFinal[3]);
+}
+
+static void testComputeWriteAcrossEvent(id<MTLDevice> dev, id<MTLCommandQueue> q1, id<MTLCommandQueue> q2) {
+    NSString *msl =
+        @"#include <metal_stdlib>\n"
+        @"using namespace metal;\n"
+        @"kernel void fill_tex(texture2d<float, access::write> outTex [[texture(0)]],\n"
+        @"                     uint2 gid [[thread_position_in_grid]]) {\n"
+        @"    if (gid.x < outTex.get_width() && gid.y < outTex.get_height()) {\n"
+        @"        outTex.write(float4(32.0/255.0, 160.0/255.0, 224.0/255.0, 1.0), gid);\n"
+        @"    }\n"
+        @"}\n";
+    NSError *err = nil;
+    id<MTLLibrary> lib = [dev newLibraryWithSource:msl options:nil error:&err];
+    if (!lib) {
+        printf("CHECK event_compute_write: FAIL lib=%s\n",
+               err ? [[err localizedDescription] UTF8String] : "nil");
+        return;
+    }
+    id<MTLFunction> fn = [lib newFunctionWithName:@"fill_tex"];
+    id<MTLComputePipelineState> pso = [dev newComputePipelineStateWithFunction:fn error:&err];
+    if (!pso) {
+        printf("CHECK event_compute_write: FAIL pso=%s\n",
+               err ? [[err localizedDescription] UTF8String] : "nil");
+        return;
+    }
+
+    MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                                                                  width:16 height:16 mipmapped:NO];
+    td.usage = MTLTextureUsageShaderWrite | MTLTextureUsageShaderRead;
+    td.storageMode = MTLStorageModeShared;
+    id<MTLTexture> compTex = [dev newTextureWithDescriptor:td];
+    id<MTLTexture> outTex = makeColorTex(dev, 16, 16);
+
+    id<MTLCommandBuffer> initCb = [q1 commandBuffer];
+    encodeClear(initCb, outTex, 0.0, 0.0, 0.0, 1.0);
+    [initCb commit];
+    [initCb waitUntilCompleted];
+
+    id<MTLEvent> ev = [dev newEvent];
+
+    // Commit consumer (q2) first so it must wait for q1's compute shader write.
+    id<MTLCommandBuffer> cb2 = [q2 commandBuffer];
+    [cb2 encodeWaitForEvent:ev value:1];
+    id<MTLBlitCommandEncoder> blit = [cb2 blitCommandEncoder];
+    [blit copyFromTexture:compTex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0)
+               sourceSize:MTLSizeMake(16, 16, 1)
+                toTexture:outTex destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+    [blit endEncoding];
+    [cb2 commit];
+
+    usleep(5000);
+
+    id<MTLCommandBuffer> cb1 = [q1 commandBuffer];
+    id<MTLComputeCommandEncoder> ce = [cb1 computeCommandEncoder];
+    [ce setComputePipelineState:pso];
+    [ce setTexture:compTex atIndex:0];
+    [ce dispatchThreadgroups:MTLSizeMake(2, 2, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+    [ce endEncoding];
+    [cb1 encodeSignalEvent:ev value:1];
+    [cb1 commit];
+
+    [cb1 waitUntilCompleted];
+    [cb2 waitUntilCompleted];
+
+    uint8_t px[4];
+    readCenterRGBA(outTex, px);
+    printf("CHECK event_compute_write: pixel=%u,%u,%u,%u\n", px[0], px[1], px[2], px[3]);
+}
+
+static void testSharedEventEdgeCases(id<MTLDevice> dev) {
+    id<MTLSharedEvent> se = [dev newSharedEvent];
+
+    // 1. Timeout returns NO when target value is never reached.
+    BOOL timedOutResult = [se waitUntilSignaledValue:100 timeoutMS:20];
+
+    // 2. Setting signaledValue lower is ignored.
+    se.signaledValue = 50;
+    se.signaledValue = 10;
+    uint64_t afterLower = se.signaledValue;
+
+    // 3. notifyListener fires immediately when value is already reached.
+    dispatch_queue_t dq = dispatch_queue_create("eden.metal.event.edge", DISPATCH_QUEUE_SERIAL);
+    MTLSharedEventListener *listener = [[MTLSharedEventListener alloc] initWithDispatchQueue:dq];
+    dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+    __block uint64_t immediateVal = 0;
+    [se notifyListener:listener atValue:50 block:^(id<MTLSharedEvent> event, uint64_t value) {
+        (void)event;
+        immediateVal = value;
+        dispatch_semaphore_signal(sem);
+    }];
+    long waitRc = dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC));
+
+    printf("CHECK shared_event_edge_cases: timeout=%d afterLower=%llu immediate=%d immediateVal=%llu\n",
+           timedOutResult ? 1 : 0, (unsigned long long)afterLower,
+           waitRc == 0 ? 1 : 0, (unsigned long long)immediateVal);
+}
+
+static void testSharedEventFallback(id<MTLDevice> dev, id<MTLCommandQueue> q1) {
+    id<MTLSharedEvent> se = [dev newSharedEvent];
+    // On EdenOS, construct an EdenMTLSharedEvent with device=nil (no _vkm) to exercise the
+    // CPU completed-handler fallback in encodeSignalEvent:value:. On macOS host, use the normal event.
+    SEL vkmSel = NSSelectorFromString(@"_edenVkmEvent");
+    SEL initDevSel = NSSelectorFromString(@"initWithDevice:");
+    if ([se respondsToSelector:vkmSel] && [se respondsToSelector:initDevSel]) {
+        id (*initFn)(id, SEL, id) = (id (*)(id, SEL, id))[(NSObject *)se methodForSelector:initDevSel];
+        se = initFn([[(NSObject *)se class] alloc], initDevSel, nil);
+    }
+
+    id<MTLCommandBuffer> cb = [q1 commandBuffer];
+    [cb encodeSignalEvent:se value:7];
+    [cb commit];
+    [cb waitUntilCompleted];
+    printf("CHECK shared_event_fallback: value=%llu\n", (unsigned long long)se.signaledValue);
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     @autoreleasepool {
@@ -191,6 +392,11 @@ int main(void) {
         testSharedEventCpuToGpu(dev, q1);
         testMidCmdBufSignal(dev, q1, q2);
         testSharedEventNotify(dev, q1);
+        testSameQueueOrder(dev, q1);
+        testSameTexTwoBatches(dev, q1, q2);
+        testComputeWriteAcrossEvent(dev, q1, q2);
+        testSharedEventEdgeCases(dev);
+        testSharedEventFallback(dev, q1);
 
         printf("METAL-GPU-EVENTS-TEST-DONE\n");
     }

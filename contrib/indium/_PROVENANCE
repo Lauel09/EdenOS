@@ -1,13 +1,24 @@
 Upstream: darlinghq/indium
 Repository: https://github.com/darlinghq/indium
-Commit: 894df8d
+Commit: 22e1a913525af3359973ad7e68d82c57799b0815
 License: 0BSD (BSD Zero Clause License; see LICENSE; zero GPL/LGPL/AGPL)
 Copyright: Copyright (C) 2022 by Ella Stanforth <ella@iglunix.org>, Copyright (C) 2022 Darling developers
-Vendored By: EdenOS P8-GPU-3
-Components: Indium (Vulkan 1.3 Metal runtime), Iridium (Apple AIR/.metallib-to-SPIR-V translator), and upstream Apple-compiled .metallib test fixtures (test/)
+Vendored By: EdenOS #449
+Components: include/, private-include/, src/indium/, src/iridium/, LICENSE, and the three Apple-compiled
+            .metallib test fixtures used by HB-P8-metal-vulkan-gate.sh (test/triangle, test/texturing,
+            test/basic-compute).
+Excluded: CMakeLists.txt, cmake/, README.md, devnotes.md, .editorconfig, .gitignore, src/indium-kit/,
+          src/mtl2spv/, and the remaining upstream test/ directories.
 Notes: Built into libeden_vkmetal.dylib via Libraries/VulkanMetal/Makefile for both arm64 and amd64
-       (-DINDIUM_STATIC_LLVM against EdenOS LLVM 17.0.6 and Khronos glslang; zero duplicate vendored libraries).
-       Minimal EdenOS cache-path adaptation in src/indium/cache-files.cpp (fallback to eden-metal-cache).
-       Acquire per-texture timeline semaphores per SubmitBatch at submit time in
-       src/indium/command-buffer.cpp so cross-queue and mid-command-buffer event waits on shared
-       textures do not deadlock.
+       (-DINDIUM_STATIC_LLVM against EdenOS LLVM 17.0.6; zero duplicate vendored libraries).
+       EdenOS additions:
+       - src/iridium/dynamic-llvm.cpp: #ifdef INDIUM_STATIC_LLVM static symbol lookup for EdenOS LLVM 17.0.6.
+       - src/iridium/air.cpp: LLVM 17 pass name "lowerswitch" (#if LLVM_VERSION_MAJOR >= 18 uses "lower-switch").
+       - src/indium/dynamic-vk.cpp: Darwin Vulkan loader dylib search (/usr/lib/libvulkan.1.dylib, etc.).
+       - src/indium/indium.cpp: omit required VK_KHR_SURFACE_EXTENSION_NAME for headless/SwiftShader instances.
+       - src/indium/{spirv-stencil-export,library,render-pipeline,render-command-encoder}.cpp: when the Vulkan
+         device lacks shaderDrawParameters (SwiftShader), lower SPIR-V BuiltIn BaseVertex/BaseInstance to a
+         vertex push-constant block {baseVertex, baseInstance}.
+       - src/indium/command-buffer.cpp & private-include/indium/command-buffer.private.hpp: acquire per-texture
+         timeline semaphores per SubmitBatch at submit time so cross-queue and mid-command-buffer event waits
+         on shared textures do not deadlock.

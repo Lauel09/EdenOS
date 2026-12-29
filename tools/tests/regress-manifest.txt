@@ -535,5 +535,8 @@ tier1 | SKYLIGHT-pointer-pos | arm64 | sh tools/tests/HB-SKYLIGHT-pointer-pos-ga
 # --- SkyLight display access rules (/dev/fb mode and server geometry) ---
 tier1 | SKYLIGHT-fbdev-access | arm64 | sh tools/tests/HB-SKYLIGHT-fbdev-access-gate.sh --arch {ARCH}
 
+# --- Metal real shader compiler (#449) ---
+tier1 | METAL-shader-compiler | arm64 | sh tools/tests/HB-METAL-shader-compiler-gate.sh --arch {ARCH}
+
 # --- Metal GPU event synchronization (#364) ---
 tier1 | METAL-gpu-events | arm64 | sh tools/tests/HB-METAL-gpu-events-gate.sh --arch {ARCH}
