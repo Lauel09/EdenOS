@@ -365,6 +365,13 @@ IOHIDEventSystemClientCreateWithType(CFAllocatorRef allocator, IOHIDEventSystemC
         return (IOHIDEventSystemClientRef)c;
     }
     if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &c->eventPort) == KERN_SUCCESS) {
+        /* Raise the Mach port queue limit well above MACH_PORT_QLIMIT_DEFAULT (5)
+         * so bursts of discrete key/button events are never dropped while an app
+         * briefly stalls draining its event loop. */
+        mach_port_limits_t limits;
+        limits.mpl_qlimit = 512;
+        (void)mach_port_set_attributes(mach_task_self(), c->eventPort,
+            MACH_PORT_LIMITS_INFO, (mach_port_info_t)&limits, MACH_PORT_LIMITS_INFO_COUNT);
         mach_port_insert_right(mach_task_self(), c->eventPort, c->eventPort, MACH_MSG_TYPE_MAKE_SEND);
         __sendPorts(c->serverPort, kW2MsgRegister, c->clientType, c->eventPort);
     }

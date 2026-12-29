@@ -2024,17 +2024,17 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     NSApplication *app = st->app;
     NSDisplay *disp = (st->display != nil) ? st->display : [NSDisplay currentDisplay];
-    CGDirectDisplayID did = SLMainDisplayID();
-    double dispW = (did != 0) ? (double)SLDisplayPixelsWide(did) : 800.0;
-    double dispH = (did != 0) ? (double)SLDisplayPixelsHigh(did) : 600.0;
-    if(dispW <= 0.0) dispW = 800.0;
-    if(dispH <= 0.0) dispH = 600.0;
 
     IOHIDEventType type = IOHIDEventGetType(event);
     uint64_t sid = IOHIDEventGetSenderID(event);
     BOOL posted = NO;
 
     if(type == kIOHIDEventTypePointer) {
+        CGDirectDisplayID did = SLMainDisplayID();
+        double dispW = (did != 0) ? (double)SLDisplayPixelsWide(did) : 800.0;
+        double dispH = (did != 0) ? (double)SLDisplayPixelsHigh(did) : 600.0;
+        if(dispW <= 0.0) dispW = 800.0;
+        if(dispH <= 0.0) dispH = 600.0;
         double rx = IOHIDEventGetDoubleValue(event, kIOHIDEventFieldPointerX);
         double ry = IOHIDEventGetDoubleValue(event, kIOHIDEventFieldPointerY);
         uint32_t rawBtn = (uint32_t)IOHIDEventGetIntegerValue(event, kIOHIDEventFieldPointerButtonMask);
@@ -2382,6 +2382,11 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
             }
         }
     } else if(type == kIOHIDEventTypeScroll) {
+        CGDirectDisplayID did = SLMainDisplayID();
+        double dispW = (did != 0) ? (double)SLDisplayPixelsWide(did) : 800.0;
+        double dispH = (did != 0) ? (double)SLDisplayPixelsHigh(did) : 600.0;
+        if(dispW <= 0.0) dispW = 800.0;
+        if(dispH <= 0.0) dispH = 600.0;
         double sx = IOHIDEventGetDoubleValue(event, kIOHIDEventFieldScrollX);
         double sy = IOHIDEventGetDoubleValue(event, kIOHIDEventFieldScrollY);
         int isPixels = (int)IOHIDEventGetIntegerValue(event, kIOHIDEventFieldScrollIsPixels);

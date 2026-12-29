@@ -707,6 +707,62 @@ static void test_blur_cache_scales_with_display_size(void) {
     free(buf2);
 }
 
+static void test_fb_dirty_rect_present_scanline_order_and_write_only(void) {
+    ca_dirty_rect_t rects[3] = {
+        {20, 40, 50, 55},
+        {0, 60, 64, 72},
+        {4, 10, 24, 20},
+    };
+    ca_sort_dirty_rects_scanline(rects, 3);
+    check("fb_dirty_rects_sorted_scanline",
+          rects[0].y0 == 10 && rects[1].y0 == 40 && rects[2].y0 == 60);
+
+    const uint32_t W = 64u, H = 80u, STRIDE = W * 4u;
+    size_t bytes = (size_t)STRIDE * H;
+    uint8_t *ram = (uint8_t *)malloc(bytes);
+    uint8_t *fb = (uint8_t *)malloc(bytes);
+    assert(ram != NULL && fb != NULL);
+    memset(fb, 0xA5, bytes);
+    for (uint32_t y = 0; y < H; y++) {
+        for (uint32_t x = 0; x < W; x++) {
+            uint32_t px = 0xFF000000u | (y << 16) | (x << 8) | 0x3Cu;
+            memcpy(ram + (size_t)y * STRIDE + (size_t)x * 4u, &px, 4u);
+        }
+    }
+
+    uint64_t px_written =
+        ca_fb_present_dirty_rects_bgra32(fb, STRIDE, W, H, ram, STRIDE, rects, 3);
+    uint64_t want_px = (uint64_t)(24 - 4) * (20 - 10) + (uint64_t)(50 - 20) * (55 - 40) +
+                       (uint64_t)64 * (72 - 60);
+    check("fb_dirty_present_exact_pixel_count", px_written == want_px);
+
+    int inside_ok = 1, outside_ok = 1;
+    for (uint32_t y = 0; y < H; y++) {
+        for (uint32_t x = 0; x < W; x++) {
+            int in_any = 0;
+            for (int i = 0; i < 3; i++) {
+                if ((int32_t)x >= rects[i].x0 && (int32_t)x < rects[i].x1 &&
+                    (int32_t)y >= rects[i].y0 && (int32_t)y < rects[i].y1) {
+                    in_any = 1;
+                    break;
+                }
+            }
+            const uint8_t *f = fb + (size_t)y * STRIDE + (size_t)x * 4u;
+            const uint8_t *r = ram + (size_t)y * STRIDE + (size_t)x * 4u;
+            if (in_any) {
+                if (memcmp(f, r, 4u) != 0)
+                    inside_ok = 0;
+            } else {
+                if (f[0] != 0xA5u || f[1] != 0xA5u || f[2] != 0xA5u || f[3] != 0xA5u)
+                    outside_ok = 0;
+            }
+        }
+    }
+    check("fb_dirty_present_copies_dirty_only", inside_ok && outside_ok);
+    free(ram);
+    free(fb);
+}
+
 int main(void) {
     test_short_wide_shadow_uses_cache();
     test_large_resize_reuses_canonical_shadow();
@@ -724,6 +780,7 @@ int main(void) {
     test_asymmetric_shadow_keeps_four_corners();
     test_occlusion_culls_outside_and_below_blur_area();
     test_blur_cache_scales_with_display_size();
+    test_fb_dirty_rect_present_scanline_order_and_write_only();
     printf("SUMMARY: FAILS=%d\n", g_fails);
     return g_fails == 0 ? 0 : 1;
 }
