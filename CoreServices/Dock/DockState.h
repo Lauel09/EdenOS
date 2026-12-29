@@ -40,10 +40,12 @@ bool dock_decode_file_url_path(const char *url_or_path, char *out_path, size_t o
 bool dock_minimized_cache_save(const char *path, const dock_min_cache_entry_t *entries, int count);
 int dock_minimized_cache_load(const char *path, dock_min_cache_entry_t *out_entries, int max_count);
 
-/* Mouse press/release tracking: mouse down records both tile index and identity
- * (app path / window ID / name) and only shows pressed state; moving off or
- * replacing the tile at that index cancels; mouse up launches only when the
- * same tile identity is still under the pointer. */
+/* Mouse press/release tracking: mouse down records the tile identity (app
+ * path / window ID / name) and only shows pressed state. Live pointer motion
+ * changes only the visual tile_idx (or -1 when off the icon) and never cancels
+ * the press. Mouse up launches only when the same tile identity is under the
+ * release event; tile removal/replacement cancels so a different tile is never
+ * opened. */
 typedef struct dock_press_state {
     int active;
     int cancelled;

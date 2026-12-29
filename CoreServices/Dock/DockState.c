@@ -225,12 +225,13 @@ bool dock_press_move(dock_press_state_t *p, int hover_tile_idx, const char *path
                      uint32_t wid) {
     if (!p || !p->active || p->cancelled)
         return false;
-    if (hover_tile_idx < 0 || !dock_press_matches_tile(p, path, name, wid)) {
-        p->cancelled = 1;
-        return true;
-    }
-    p->tile_idx = hover_tile_idx;
-    return false;
+    int new_idx = -1;
+    if (hover_tile_idx >= 0 && dock_press_matches_tile(p, path, name, wid))
+        new_idx = hover_tile_idx;
+    if (new_idx == p->tile_idx)
+        return false;
+    p->tile_idx = new_idx;
+    return true;
 }
 
 int dock_press_release(dock_press_state_t *p, int release_tile_idx, const char *path,

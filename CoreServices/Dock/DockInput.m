@@ -476,15 +476,23 @@ bool dock_process_pointer_frame(dock_state_t *dock, int qx, int qy, uint64_t now
 /* An event keeps the pointer position sampled when it was generated. Resolve an
  * absolute pointer event from that position so a delayed callback cannot apply
  * a click to wherever the pointer has since moved. */
-static int dock_pointer_event_point(dock_state_t *dock, IOHIDEventRef event, int *out_x,
-                                    int *out_y) {
+static int dock_pointer_event_point(dock_state_t *dock, IOHIDEventRef event, int button_changed,
+                                    int *out_x, int *out_y) {
     double rx = IOHIDEventGetDoubleValue(event, kIOHIDEventFieldPointerX);
     double ry = IOHIDEventGetDoubleValue(event, kIOHIDEventFieldPointerY);
     int absolute = (IOHIDEventGetEventFlags(event) & kIOHIDEventOptionIsAbsolute) != 0;
-    if (!absolute || (rx == 0.0 && ry == 0.0))
+    if (!absolute)
         return 0;
+    pthread_mutex_lock(&dock->lock);
     int max_x = (dock->disp_w > 1) ? (dock->disp_w - 1) : 0;
     int max_y = (dock->disp_h > 1) ? (dock->disp_h - 1) : 0;
+    int live_x = dock->cur_x;
+    int live_y = dock->cur_y;
+    pthread_mutex_unlock(&dock->lock);
+    /* Match SkyLightServer: a button-only tablet SYN packet may carry (0,0).
+     * Otherwise (0,0) is a valid absolute corner event. */
+    if (rx == 0.0 && ry == 0.0 && button_changed && (live_x > 8 || live_y > 8))
+        return 0;
     int x = (int)llround(rx * (double)max_x);
     int y = (int)llround(ry * (double)max_y);
     if (x < 0)
@@ -500,12 +508,15 @@ static int dock_pointer_event_point(dock_state_t *dock, IOHIDEventRef event, int
     return 1;
 }
 
-static void dock_click_point(dock_state_t *dock, IOHIDEventRef event, int *out_x, int *out_y) {
-    int x = dock->cur_x;
-    int y = dock->cur_y;
-    if (!dock_pointer_event_point(dock, event, &x, &y) && dock_query_cursor(dock, &x, &y) != 0) {
+static void dock_click_point(dock_state_t *dock, IOHIDEventRef event, int button_changed,
+                             int *out_x, int *out_y) {
+    int x = 0, y = 0;
+    if (!dock_pointer_event_point(dock, event, button_changed, &x, &y) &&
+        dock_query_cursor(dock, &x, &y) != 0) {
+        pthread_mutex_lock(&dock->lock);
         x = dock->cur_x;
         y = dock->cur_y;
+        pthread_mutex_unlock(&dock->lock);
     }
     pthread_mutex_lock(&dock->lock);
     dock->cur_x = x;
@@ -543,27 +554,29 @@ void dock_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef event) 
 
     uint32_t btn = (uint32_t)IOHIDEventGetIntegerValue(event, kIOHIDEventFieldPointerButtonMask);
     uint64_t sid = IOHIDEventGetSenderID(event);
+    uint32_t prev_btn = dock->prev_btn;
     uint32_t combined = dock_combine_buttons(dock, sid, btn);
-    int left_down = (combined & 1u) && !(dock->prev_btn & 1u);
-    int left_up = !(combined & 1u) && (dock->prev_btn & 1u);
-    int right_down = (combined & 2u) && !(dock->prev_btn & 2u);
+    int left_down = (combined & 1u) && !(prev_btn & 1u);
+    int left_up = !(combined & 1u) && (prev_btn & 1u);
+    int right_down = (combined & 2u) && !(prev_btn & 2u);
+    int button_changed = (combined != prev_btn);
     dock->prev_btn = combined;
 
     if (right_down || (left_down && (dock->ctrl_left || dock->ctrl_right))) {
         int sx = 0, sy = 0;
-        dock_click_point(dock, event, &sx, &sy);
+        dock_click_point(dock, event, button_changed, &sx, &sy);
         dock_handle_right_click(dock, sx, sy);
         return;
     }
     if (left_down) {
         int sx = 0, sy = 0;
-        dock_click_point(dock, event, &sx, &sy);
+        dock_click_point(dock, event, button_changed, &sx, &sy);
         dock_handle_left_down(dock, sx, sy);
         return;
     }
     if (left_up) {
         int sx = 0, sy = 0;
-        dock_click_point(dock, event, &sx, &sy);
+        dock_click_point(dock, event, button_changed, &sx, &sy);
         dock_handle_left_up(dock, sx, sy);
         return;
     }
