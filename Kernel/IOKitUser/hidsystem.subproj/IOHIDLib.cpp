@@ -388,12 +388,11 @@ typedef int (*eden_sls_warp_fn)(int, float, float);
 static kern_return_t
 _IOHIDSetMouseLocationViaSkyLight( int x, int y )
 {
-    static int looked_up = 0;
+    static dispatch_once_t onceToken;
     static eden_sls_main_fn main_fn = NULL;
     static eden_sls_warp_fn warp_fn = NULL;
 
-    if (!looked_up) {
-        looked_up = 1;
+    dispatch_once(&onceToken, ^{
         void *handle = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight",
                               RTLD_LAZY | RTLD_GLOBAL);
         main_fn = (eden_sls_main_fn)dlsym(RTLD_DEFAULT, "SLSMainConnectionID");
@@ -404,7 +403,7 @@ _IOHIDSetMouseLocationViaSkyLight( int x, int y )
             if (warp_fn == NULL)
                 warp_fn = (eden_sls_warp_fn)dlsym(handle, "SLSWarpCursorPosition");
         }
-    }
+    });
     if (main_fn == NULL || warp_fn == NULL)
         return kIOReturnUnsupported;
     if (warp_fn(main_fn(), (float)x, (float)y) != 0)

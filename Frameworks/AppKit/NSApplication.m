@@ -996,6 +996,9 @@ typedef struct {
     BOOL curInitialized;
     double curX;
     double curY;
+    BOOL absInitialized;
+    double absX;
+    double absY;
     uint32_t prevBtnMask;
     AppKitHIDSenderBtn senderBtns[16];
     uint8_t modKeysDown;
@@ -1808,30 +1811,61 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
         double oldY = st->curY;
         SLSPointerState pstate;
         BOOL haveServerPointer = appkit_ca_query_pointer(st, &pstate);
-        double dx = 0.0, dy = 0.0, pointerScale = 1.0;
-        BOOL usedServerDelta = NO;
-        if (haveServerPointer)
+        double pointerScale = 1.0;
+        BOOL serverAssociated = YES;
+        if (haveServerPointer) {
             pointerScale = (pstate.backing_scale >= 1.0) ? pstate.backing_scale : 1.0;
+            serverAssociated = (pstate.associated != 0);
+        }
+        double moveDx = 0.0, moveDy = 0.0; /* movement in physical pixels */
         if(isAbs) {
-            /* Absolute devices carry the event position.  Keep it for button
-             * transitions even when a following flick has already moved the
-             * server pointer (P2-LIVE-43). */
-            if(rx != 0.0 || ry != 0.0 || !st->curInitialized || btnMask == st->prevBtnMask) {
-                st->curX = rx * dispW;
-                st->curY = ry * dispH;
-                st->curInitialized = YES;
+            int32_t physW = (dispW > 1.0) ? (int32_t)(dispW - 1.0) : (int32_t)dispW;
+            int32_t physH = (dispH > 1.0) ? (int32_t)(dispH - 1.0) : (int32_t)dispH;
+            BOOL buttonOnlyZero = (rx == 0.0 && ry == 0.0 && btnMask != st->prevBtnMask &&
+                                   (st->curX > 8.0 || st->curY > 8.0));
+            if (!buttonOnlyZero) {
+                double sampleX = (double)llround(rx * (double)physW);
+                double sampleY = (double)llround(ry * (double)physH);
+                if (st->absInitialized) {
+                    moveDx = sampleX - st->absX;
+                    moveDy = sampleY - st->absY;
+                } else if (haveServerPointer) {
+                    moveDx = sampleX - pstate.x * pointerScale;
+                    moveDy = sampleY - pstate.y * pointerScale;
+                } else if (st->curInitialized) {
+                    moveDx = sampleX - oldX;
+                    moveDy = sampleY - oldY;
+                }
+                st->absX = sampleX;
+                st->absY = sampleY;
+                st->absInitialized = YES;
+                if (haveServerPointer && !serverAssociated) {
+                    /* Disassociated: keep the anchored event location. */
+                    st->curX = pstate.x * pointerScale;
+                    st->curY = pstate.y * pointerScale;
+                    st->curInitialized = YES;
+                } else if (rx != 0.0 || ry != 0.0 || !st->curInitialized ||
+                           btnMask == st->prevBtnMask) {
+                    /* Absolute devices carry the event position.  Keep it for
+                     * button transitions even when a following flick has moved
+                     * the server pointer (P2-LIVE-43). */
+                    st->curX = sampleX;
+                    st->curY = sampleY;
+                    st->curInitialized = YES;
+                }
             }
         } else if(haveServerPointer) {
             if(!st->curInitialized) {
                 oldX = pstate.x * pointerScale;
                 oldY = pstate.y * pointerScale;
             }
+            /* The server owns the pointer position; each HID event owns its
+             * relative movement so queued events keep their own deltas. */
             st->curX = pstate.x * pointerScale;
             st->curY = pstate.y * pointerScale;
             st->curInitialized = YES;
-            dx = pstate.delta_x;
-            dy = pstate.delta_y;
-            usedServerDelta = YES;
+            moveDx = rx;
+            moveDy = ry;
         } else {
             if(!st->curInitialized) {
                 st->curX = dispW * 0.5;
@@ -1842,6 +1876,8 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
             st->curX += rx;
             st->curY += ry;
             st->curInitialized = YES;
+            moveDx = rx;
+            moveDy = ry;
         }
         if(st->curX < 0.0) st->curX = 0.0;
         if(st->curY < 0.0) st->curY = 0.0;
@@ -1860,10 +1896,8 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
         }
         if (haveServerPointer)
             backingScale = pointerScale;
-        if (!usedServerDelta) {
-            dx = (st->curX - oldX) / backingScale;
-            dy = (st->curY - oldY) / backingScale;
-        }
+        double dx = moveDx / backingScale;
+        double dy = moveDy / backingScale;
         NSPoint screenPt = NSZeroPoint;
         _appkit_hid_physical_to_logical_screen_point(st->curX, st->curY, dispH, backingScale,
                                                      &screenPt);

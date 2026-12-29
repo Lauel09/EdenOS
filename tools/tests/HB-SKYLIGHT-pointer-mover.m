@@ -47,10 +47,108 @@ static int open_hid_system(io_connect_t *out) {
     return KERN_SUCCESS;
 }
 
+static double mono_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1e6;
+}
+
+static int run_assoc(const char *api, int connected) {
+    if (strcmp(api, "cg") == 0) {
+        CGError err = CGAssociateMouseAndMouseCursorPosition(connected);
+        printf("RC=%d\n", (int)err);
+        return err == kCGErrorSuccess ? 0 : 1;
+    }
+    if (strcmp(api, "sls") == 0) {
+        sls_main_fn mainfn = (sls_main_fn)sls_symbol("SLSMainConnectionID");
+        sls_assoc_fn assocfn = (sls_assoc_fn)sls_symbol("SLSAssociateMouseAndMouseCursorPosition");
+        if (mainfn == NULL || assocfn == NULL)
+            return 2;
+        int err = assocfn(mainfn(), connected);
+        printf("RC=%d\n", err);
+        return err == 0 ? 0 : 1;
+    }
+    return 2;
+}
+
+static int run_listen(int busy_ms, int collect_ms, const char *ready_path, const char *out_path) {
+    @autoreleasepool {
+        [NSApplication sharedApplication];
+        NSScreen *screen = [NSScreen mainScreen];
+        NSRect frame = (screen != nil) ? [screen frame] : NSMakeRect(0, 0, 1280, 800);
+        NSWindow *win = [[NSWindow alloc] initWithContentRect:frame
+                                                    styleMask:NSWindowStyleMaskBorderless
+                                                      backing:NSBackingStoreBuffered
+                                                        defer:NO];
+        if (win == nil)
+            return 1;
+        [win setReleasedWhenClosed:NO];
+        [win makeKeyAndOrderFront:nil];
+        [NSApp activateIgnoringOtherApps:YES];
+        /* Pump briefly so the window is registered before the ready marker. */
+        double warm_end = mono_ms() + 60.0;
+        while (mono_ms() < warm_end) {
+            NSEvent *e = [NSApp nextEventMatchingMask:NSAnyEventMask
+                                            untilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]
+                                               inMode:NSDefaultRunLoopMode
+                                              dequeue:YES];
+            (void)e;
+        }
+        FILE *out = fopen(out_path, "w");
+        if (out == NULL)
+            return 1;
+        FILE *ready = fopen(ready_path, "w");
+        if (ready == NULL) {
+            fclose(out);
+            return 1;
+        }
+        fprintf(ready, "READY\n");
+        fclose(ready);
+
+        double start = mono_ms();
+        double busy_end = start + (double)busy_ms;
+        while (mono_ms() < busy_end) {
+            /* Busy main thread: the mouse stream must keep per-event deltas. */
+        }
+        double deadline = mono_ms() + (double)collect_ms;
+        int count = 0;
+        double sumx = 0.0, sumy = 0.0;
+        double screen_h = (double)frame.size.height;
+        while (mono_ms() < deadline) {
+            NSEvent *e = [NSApp nextEventMatchingMask:NSAnyEventMask
+                                            untilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]
+                                               inMode:NSDefaultRunLoopMode
+                                              dequeue:YES];
+            if (e == nil)
+                continue;
+            NSEventType type = [e type];
+            if (type != NSMouseMoved && type != NSLeftMouseDragged &&
+                type != NSRightMouseDragged && type != NSOtherMouseDragged)
+                continue;
+            double dx = (double)[e deltaX];
+            double dy = (double)[e deltaY];
+            NSPoint loc = [e locationInWindow];
+            NSRect wf = [win frame];
+            double sx = (double)wf.origin.x + (double)loc.x;
+            double sy = screen_h - ((double)wf.origin.y + (double)loc.y);
+            fprintf(out, "EV %d %.3f %.3f %.3f %.3f\n", (int)type, dx, dy, sx, sy);
+            fflush(out);
+            count++;
+            sumx += dx;
+            sumy += dy;
+        }
+        fprintf(out, "SUMMARY count=%d sumx=%.3f sumy=%.3f\n", count, sumx, sumy);
+        fclose(out);
+    }
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc < 2) {
         fprintf(stderr, "usage: pointer-mover warp <sls|cg|display|iohid> x y\n"
-                        "       pointer-mover assoc <cg|sls> 0|1\n");
+                        "       pointer-mover assoc <cg|sls> 0|1\n"
+                        "       pointer-mover hold-assoc <cg|sls> 0|1 readyfile\n"
+                        "       pointer-mover listen busy_ms collect_ms readyfile outfile\n");
         return 2;
     }
     if (strcmp(argv[1], "warp") == 0 && argc == 5) {
@@ -89,22 +187,22 @@ int main(int argc, char **argv) {
         }
         return 2;
     }
-    if (strcmp(argv[1], "assoc") == 0 && argc == 4) {
-        int connected = atoi(argv[3]) ? 1 : 0;
-        if (strcmp(argv[2], "cg") == 0) {
-            CGError err = CGAssociateMouseAndMouseCursorPosition(connected);
-            printf("RC=%d\n", (int)err);
-            return err == kCGErrorSuccess ? 0 : 1;
+    if (strcmp(argv[1], "assoc") == 0 && argc == 4)
+        return run_assoc(argv[2], atoi(argv[3]) ? 1 : 0);
+    if (strcmp(argv[1], "hold-assoc") == 0 && argc == 5) {
+        int rc = run_assoc(argv[2], atoi(argv[3]) ? 1 : 0);
+        if (rc == 0) {
+            FILE *ready = fopen(argv[4], "w");
+            if (ready != NULL) {
+                fprintf(ready, "READY\n");
+                fclose(ready);
+            }
+            for (;;)
+                sleep(60);
         }
-        if (strcmp(argv[2], "sls") == 0) {
-            sls_main_fn mainfn = (sls_main_fn)sls_symbol("SLSMainConnectionID");
-            sls_assoc_fn assocfn = (sls_assoc_fn)sls_symbol("SLSAssociateMouseAndMouseCursorPosition");
-            if (mainfn == NULL || assocfn == NULL)
-                return 2;
-            int err = assocfn(mainfn(), connected);
-            printf("RC=%d\n", err);
-            return err == 0 ? 0 : 1;
-        }
+        return rc;
     }
+    if (strcmp(argv[1], "listen") == 0 && argc == 6)
+        return run_listen(atoi(argv[2]), atoi(argv[3]), argv[4], argv[5]);
     return 2;
 }

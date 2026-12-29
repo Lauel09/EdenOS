@@ -273,6 +273,8 @@ static int32_t g_cursor_y = (int32_t)(CA_DEFAULT_DISP_HEIGHT / 2);
 static int g_cursor_initialized = 0;
 static uint32_t g_cursor_btn = 0;
 static uint32_t g_pointer_associated = 1;
+static struct sconn *g_pointer_disassoc_conn = NULL;
+static uint32_t g_pointer_disassoc_focus_wid = 0;
 static int32_t g_pointer_delta_x = 0;
 static int32_t g_pointer_delta_y = 0;
 static int g_abs_has_last = 0;
@@ -415,8 +417,11 @@ static void sls_input_publish_locked(void);
 static void sls_input_restriction_locked(uint32_t *restricted, int32_t *owner_pid);
 static void sls_menubar_state_notify_publish(void);
 static int sls_pointer_warp_points(float x, float y);
-static void sls_pointer_set_associated(int associated);
+static void sls_pointer_set_associated(int associated, struct sconn *conn, pid_t sender_pid);
 static void sls_pointer_fill_rep(ca_msg_desktop_ctrl_rep_t *rep, pid_t sender_pid, int fill_input);
+static int sls_pointer_reassociate_locked(void);
+static int sls_pointer_reassociate_if_unfocused_locked(void);
+static void sls_pointer_note_focus_locked(void);
 
 static void sls_focus_notify_publish(void) {
     int changed = 0;
@@ -621,6 +626,7 @@ static uint32_t g_harmony_reduce_motion = 0;
 static uint32_t g_harmony_increase_contrast = 0;
 static uint32_t g_harmony_prefs_seq = 0;
 static uint32_t g_cursor_shape = CA_CURSOR_ARROW;
+static uint32_t g_app_cursor_shape = CA_CURSOR_ARROW;
 static int g_dark_mode = 0;
 static int g_dock_x = 0, g_dock_y = 0, g_dock_w = 0, g_dock_h = 0;
 static int64_t g_last_resize_wake_ns = 0;
@@ -1194,6 +1200,7 @@ static struct sconn *wm_commit_switcher_locked(int require_active) {
     wm_raise_app_windows_locked(best);
     g_focused_wid = best->wid;
     g_key_wid = best->wid;
+    sls_pointer_note_focus_locked();
     mark_focus_transition_locked(old_fwid, g_focused_wid);
     fprintf(stderr, "W7SKY wm cmd-tab commit wid=%u app=%s\n", best->wid,
             g_switcher_apps[g_switcher.selected]);
@@ -1660,12 +1667,15 @@ static void wm_on_shield_activated_locked(uint32_t *out_dismissed_grab_wid) {
     if (sls_modal_grab_force_clear(&g_modal_grab, out_dismissed_grab_wid))
         g_modal_grab_conn = NULL;
     memset(&g_ptr_transitions, 0, sizeof(g_ptr_transitions));
+    if (sls_pointer_reassociate_locked())
+        sls_input_publish_locked();
 }
 
 static void wm_recompute_focus_locked(void) {
     struct swin *shield = wm_active_shield_locked();
     if (shield != NULL) {
         g_focused_wid = shield->wid;
+        sls_pointer_note_focus_locked();
         return;
     }
     sl_focus_rank_t ranks[MAX_WIN];
@@ -1681,6 +1691,7 @@ static void wm_recompute_focus_locked(void) {
         ranks[i].eligible = (unsigned char)(eligible ? 1 : 0);
     }
     g_focused_wid = sl_focus_pick_normal(ranks, MAX_WIN);
+    sls_pointer_note_focus_locked();
 }
 
 static void wm_apply_order_focus_locked(struct swin *s, uint32_t old_fwid) {
@@ -1697,6 +1708,7 @@ static void wm_apply_order_focus_locked(struct swin *s, uint32_t old_fwid) {
         g_focused_wid = plan.focus_wid;
     else if (plan.action == SL_FOCUS_RECOMPUTE)
         wm_recompute_focus_locked();
+    sls_pointer_note_focus_locked();
 }
 
 /* System UI owns the lock shield, menu bar and Dock; no client may hide it. */
@@ -1825,6 +1837,8 @@ static int wm_set_app_hidden_locked(pid_t pid, int hidden, int *out_dirty,
         struct swin *fw = g_focused_wid ? swin_find(g_focused_wid) : NULL;
         if (fw == NULL || !fw->onscreen)
             wm_recompute_focus_locked();
+        else
+            sls_pointer_note_focus_locked();
         struct swin *kw = g_key_wid ? swin_find(g_key_wid) : NULL;
         if (kw == NULL || !kw->onscreen)
             g_key_wid = g_focused_wid;
@@ -3395,6 +3409,7 @@ static void handle_30010(mach_port_t reply_port, mach_msg_header_t *h, struct sc
                     g_focused_wid = plan.focus_wid;
                 else if (plan.action == SL_FOCUS_RECOMPUTE)
                     wm_recompute_focus_locked();
+                sls_pointer_note_focus_locked();
             } else {
                 wm_recompute_focus_locked();
                 if (g_key_wid == s->wid)
@@ -4564,6 +4579,8 @@ static void handle_cursor_set(mach_msg_header_t *h, struct sconn *conn) {
         g_cursor_hx = req->hot_x;
         g_cursor_hy = req->hot_y;
         memcpy(g_cursor_bitmap, req->pixels, (size_t)g_cursor_bw * (size_t)g_cursor_bh * 4);
+        /* A custom bitmap is the app cursor until a resize border overrides it. */
+        g_cursor_shape = g_app_cursor_shape;
     }
     if (req->visible != 0xffffffffu) {
         if (conn != NULL) {
@@ -4703,7 +4720,8 @@ static void sls_pointer_fill_rep(ca_msg_desktop_ctrl_rep_t *rep, pid_t sender_pi
     rep->pointer_associated = associated;
 }
 
-static void handle_desktop_control(mach_port_t reply_port, mach_msg_header_t *h) {
+static void handle_desktop_control(mach_port_t reply_port, mach_msg_header_t *h,
+                                   struct sconn *conn) {
     ca_msg_desktop_ctrl_req_t *req = (ca_msg_desktop_ctrl_req_t *)h;
     ca_msg_desktop_ctrl_rep_t rep;
     memset(&rep, 0, sizeof(rep));
@@ -4731,7 +4749,7 @@ static void handle_desktop_control(mach_port_t reply_port, mach_msg_header_t *h)
             else
                 status = sls_pointer_warp_points(req->arg_x, req->arg_y);
         } else {
-            sls_pointer_set_associated(req->arg_i != 0);
+            sls_pointer_set_associated(req->arg_i != 0, conn, extract_sender_pid(h));
         }
         rep.status = status;
         if (status == 0)
@@ -4756,6 +4774,7 @@ static void handle_desktop_control(mach_port_t reply_port, mach_msg_header_t *h)
     if (req->action == CA_DESKTOP_ACT_LOGIN_SCREEN) {
         g_login_mode = 1;
         g_session_ready = 0;
+        (void)sls_pointer_reassociate_locked();
         sls_input_publish_locked();
         ca_damage_mark_full();
         sync_present = 1;
@@ -4985,6 +5004,7 @@ static void handle_win_activate(mach_port_t reply_port, mach_msg_header_t *h) {
             wm_raise_app_windows_locked(s);
             g_focused_wid = s->wid;
             g_key_wid = s->wid;
+            sls_pointer_note_focus_locked();
             mark_focus_transition_locked(old_fwid, g_focused_wid);
             dirty = 1;
             target_conn = s->conn;
@@ -5112,6 +5132,7 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h, s
         wm_raise_app_windows_locked(s);
         g_focused_wid = s->wid;
         g_key_wid = s->wid;
+        sls_pointer_note_focus_locked();
         dirty = 1;
         wake_conn = s->conn;
         break;
@@ -5129,6 +5150,7 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h, s
                 g_key_wid = plan.key_wid;
             if (plan.action == SL_FOCUS_SET && g_focused_wid != plan.focus_wid) {
                 g_focused_wid = plan.focus_wid;
+                sls_pointer_note_focus_locked();
                 mark_focus_transition_locked(old_fwid, g_focused_wid);
                 dirty = 1;
             }
@@ -5271,6 +5293,7 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h, s
         g_cursor_shape = (uint32_t)req->x;
         if (g_cursor_shape > CA_CURSOR_RESIZE_NESW)
             g_cursor_shape = CA_CURSOR_ARROW;
+        g_app_cursor_shape = g_cursor_shape;
         if (hw_cur) {
             uint32_t sh = g_cursor_shape;
             int32_t cx = g_cursor_x, cy = g_cursor_y;
@@ -5323,6 +5346,8 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h, s
         g_pressed_traffic_wid = 0;
         g_pressed_traffic_part = 0;
         g_pointer_associated = 1;
+        g_pointer_disassoc_conn = NULL;
+        g_pointer_disassoc_focus_wid = 0;
         g_pointer_delta_x = 0;
         g_pointer_delta_y = 0;
         g_abs_has_last = 0;
@@ -6002,6 +6027,12 @@ static void *cleanup_thread_main(void *arg) {
         }
     }
     a->conn->dead = 1;
+    int pointer_assoc_changed = 0;
+    if (g_pointer_disassoc_conn == a->conn) {
+        pointer_assoc_changed = sls_pointer_reassociate_locked();
+    }
+    if (pointer_assoc_changed)
+        sls_input_publish_locked();
     int cursor_hw_update = 0;
     int32_t cursor_hw_x = 0, cursor_hw_y = 0, cursor_hw_hx = 0, cursor_hw_hy = 0;
     int cursor_hw_vis = 1;
@@ -6590,6 +6621,99 @@ static struct swin *wm_hit_test_locked(int px, int py, int *out_part) {
     return best;
 }
 
+static int sls_pointer_reassociate_locked(void) {
+    if (g_pointer_associated == 1u && g_pointer_disassoc_conn == NULL)
+        return 0;
+    g_pointer_associated = 1u;
+    g_pointer_disassoc_conn = NULL;
+    g_pointer_disassoc_focus_wid = 0;
+    return 1;
+}
+
+/* Focus moving to another connection (or losing focus) releases a
+ * disassociation owned by an app, so the pointer cannot stay captured in an
+ * app that is no longer active. */
+static int sls_pointer_reassociate_if_unfocused_locked(void) {
+    if (g_pointer_associated != 0u || g_pointer_disassoc_conn == NULL)
+        return 0;
+    struct sconn *owner = g_pointer_disassoc_conn;
+    if (owner->dead)
+        return sls_pointer_reassociate_locked();
+    if (g_focused_wid == g_pointer_disassoc_focus_wid)
+        return 0;
+    struct swin *fw = g_focused_wid ? swin_find(g_focused_wid) : NULL;
+    if (fw != NULL && fw->conn == owner) {
+        g_pointer_disassoc_focus_wid = g_focused_wid;
+        return 0;
+    }
+    return sls_pointer_reassociate_locked();
+}
+
+static void sls_pointer_note_focus_locked(void) {
+    if (sls_pointer_reassociate_if_unfocused_locked())
+        sls_input_publish_locked();
+}
+
+/* Shared hover and resize-cursor update for HID motion and programmatic
+ * warps.  Runs with g_wlock held; returns non-zero when the effective cursor
+ * shape changed and writes the new shape to out_shape. */
+static int sls_pointer_update_hover_shape_locked(int32_t nx, int32_t ny, int *dirty_io,
+                                                 uint32_t *out_shape) {
+    int dirty = 0;
+    uint32_t desired_shape = g_app_cursor_shape;
+    uint32_t new_hover = 0;
+    int new_part = 0;
+    struct swin *hhit = NULL;
+    int hpart = 0;
+    int shield_active = (wm_active_shield_locked() != NULL);
+    int grabbed = (g_modal_grab.active || g_modal_grab.swallow_until_up || g_grab_wid != 0 ||
+                   g_grab_conn != NULL || g_drag_wid != 0 || g_resize_wid != 0 || g_ctl_wid != 0 ||
+                   g_pressed_traffic_wid != 0 || (g_cursor_btn & 3u) != 0u);
+    if (!shield_active && grabbed) {
+        if (out_shape != NULL)
+            *out_shape = g_cursor_shape;
+        return 0;
+    }
+    if (!shield_active) {
+        int mb_h = ca_render_server_get_menubar_height();
+        hhit = (ny >= mb_h) ? wm_hit_test_locked(nx, ny, &hpart) : NULL;
+        new_part = (hhit != NULL) ? (int)sls_wm_part_to_control_button(hpart) : 0;
+        new_hover = (new_part != 0) ? hhit->wid : 0u;
+        if (hhit != NULL) {
+            if (hpart == WM_PART_RESIZE_L || hpart == WM_PART_RESIZE_R)
+                desired_shape = CA_CURSOR_RESIZE_EW;
+            else if (hpart == WM_PART_RESIZE_T || hpart == WM_PART_RESIZE_B)
+                desired_shape = CA_CURSOR_RESIZE_NS;
+            else if (hpart == WM_PART_RESIZE_TL || hpart == WM_PART_RESIZE_BR)
+                desired_shape = CA_CURSOR_RESIZE_NWSE;
+            else if (hpart == WM_PART_RESIZE_TR || hpart == WM_PART_RESIZE_BL)
+                desired_shape = CA_CURSOR_RESIZE_NESW;
+        }
+    }
+    int tb_h = ca_render_server_get_titlebar_height();
+    int smul = (tb_h > CA_TITLEBAR_HEIGHT) ? 2 : 1;
+    if (new_hover != g_hover_traffic_wid || new_part != g_hover_traffic_part) {
+        struct swin *oh = g_hover_traffic_wid ? swin_find(g_hover_traffic_wid) : NULL;
+        mark_win_controls_dirty_locked(oh, tb_h, smul);
+        g_hover_traffic_wid = new_hover;
+        g_hover_traffic_part = new_part;
+        if (new_hover != 0)
+            mark_win_controls_dirty_locked(hhit, tb_h, smul);
+        dirty = 1;
+    }
+    int shape_changed = 0;
+    if (desired_shape != g_cursor_shape) {
+        g_cursor_shape = desired_shape;
+        shape_changed = 1;
+        dirty = 1;
+    }
+    if (out_shape != NULL)
+        *out_shape = g_cursor_shape;
+    if (dirty_io != NULL)
+        *dirty_io |= dirty;
+    return shape_changed;
+}
+
 static int sls_pointer_warp_points(float x, float y) {
     if (!isfinite(x) || !isfinite(y))
         return 1001;
@@ -6621,7 +6745,6 @@ static int sls_pointer_warp_points(float x, float y) {
 
     int hw_cur = ca_render_server_hw_cursor_available();
     int dirty = 0;
-    int shape_changed = 0;
     uint32_t new_shape = CA_CURSOR_ARROW;
     int32_t hx = 0, hy = 0, old_x = 0, old_y = 0;
     int vis = 1;
@@ -6631,43 +6754,14 @@ static int sls_pointer_warp_points(float x, float y) {
     g_cursor_x = nx;
     g_cursor_y = ny;
     g_cursor_initialized = 1;
+    (void)sls_pointer_reassociate_if_unfocused_locked();
     g_pointer_delta_x = 0;
     g_pointer_delta_y = 0;
     g_abs_has_last = 1;
     g_abs_last_x = nx;
     g_abs_last_y = ny;
 
-    int mb_h = ca_render_server_get_menubar_height();
-    int hpart = 0;
-    struct swin *hhit = (ny >= mb_h) ? wm_hit_test_locked(nx, ny, &hpart) : NULL;
-    int new_part = (hhit != NULL) ? (int)sls_wm_part_to_control_button(hpart) : 0;
-    uint32_t new_hover = (new_part != 0) ? hhit->wid : 0u;
-    int tb_h = ca_render_server_get_titlebar_height();
-    int smul = (tb_h > CA_TITLEBAR_HEIGHT) ? 2 : 1;
-    if (new_hover != g_hover_traffic_wid || new_part != g_hover_traffic_part) {
-        struct swin *oh = g_hover_traffic_wid ? swin_find(g_hover_traffic_wid) : NULL;
-        mark_win_controls_dirty_locked(oh, tb_h, smul);
-        g_hover_traffic_wid = new_hover;
-        g_hover_traffic_part = new_part;
-        if (new_hover != 0)
-            mark_win_controls_dirty_locked(hhit, tb_h, smul);
-        dirty = 1;
-    }
-    if (hhit != NULL) {
-        if (hpart == WM_PART_RESIZE_L || hpart == WM_PART_RESIZE_R)
-            new_shape = CA_CURSOR_RESIZE_EW;
-        else if (hpart == WM_PART_RESIZE_T || hpart == WM_PART_RESIZE_B)
-            new_shape = CA_CURSOR_RESIZE_NS;
-        else if (hpart == WM_PART_RESIZE_TL || hpart == WM_PART_RESIZE_BR)
-            new_shape = CA_CURSOR_RESIZE_NWSE;
-        else if (hpart == WM_PART_RESIZE_TR || hpart == WM_PART_RESIZE_BL)
-            new_shape = CA_CURSOR_RESIZE_NESW;
-    }
-    if (new_shape != g_cursor_shape) {
-        g_cursor_shape = new_shape;
-        shape_changed = 1;
-        dirty = 1;
-    }
+    int shape_changed = sls_pointer_update_hover_shape_locked(nx, ny, &dirty, &new_shape);
     if (!hw_cur) {
         mark_cursor_dirty(old_x, old_y);
         mark_cursor_dirty(nx, ny);
@@ -6695,9 +6789,25 @@ static int sls_pointer_warp_points(float x, float y) {
     return 0;
 }
 
-static void sls_pointer_set_associated(int associated) {
+static void sls_pointer_set_associated(int associated, struct sconn *conn, pid_t sender_pid) {
     pthread_mutex_lock(&g_wlock);
-    g_pointer_associated = associated ? 1u : 0u;
+    if (associated) {
+        g_pointer_associated = 1u;
+        g_pointer_disassoc_conn = NULL;
+        g_pointer_disassoc_focus_wid = 0;
+    } else {
+        g_pointer_associated = 0u;
+        if (conn == NULL && sender_pid > 0) {
+            for (struct sconn *c = g_conns; c != NULL; c = c->next) {
+                if (!c->dead && c->pid == sender_pid) {
+                    conn = c;
+                    break;
+                }
+            }
+        }
+        g_pointer_disassoc_conn = (conn != NULL && !conn->dead) ? conn : NULL;
+        g_pointer_disassoc_focus_wid = g_focused_wid;
+    }
     sls_input_publish_locked();
     pthread_mutex_unlock(&g_wlock);
 }
@@ -6749,6 +6859,7 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
         struct sconn *focus_conn = NULL;
         int dirty = 0;
         pthread_mutex_lock(&g_wlock);
+        sls_pointer_note_focus_locked();
         if (!g_cursor_initialized) {
             g_cursor_x = (int32_t)(disp_w / 2);
             g_cursor_y = (int32_t)(disp_h / 2);
@@ -7413,33 +7524,8 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
         } else if (!left_now) {
             if (g_grab_wid != 0 || g_grab_conn != NULL)
                 wm_clear_grab_locked();
-            int mb_h = ca_render_server_get_menubar_height();
-            int hpart = 0;
-            struct swin *hhit = (ny >= mb_h) ? wm_hit_test_locked(nx, ny, &hpart) : NULL;
-            int new_part = (hhit != NULL) ? (int)sls_wm_part_to_control_button(hpart) : 0;
-            uint32_t new_hover = (new_part != 0) ? hhit->wid : 0u;
-            if (new_hover != g_hover_traffic_wid || new_part != g_hover_traffic_part) {
-                struct swin *oh = g_hover_traffic_wid ? swin_find(g_hover_traffic_wid) : NULL;
-                mark_win_controls_dirty_locked(oh, tb_h, smul);
-                g_hover_traffic_wid = new_hover;
-                g_hover_traffic_part = new_part;
-                if (new_hover != 0)
-                    mark_win_controls_dirty_locked(hhit, tb_h, smul);
-                dirty = 1;
-            }
-            uint32_t new_shape = CA_CURSOR_ARROW;
-            if (hhit != NULL) {
-                if (hpart == WM_PART_RESIZE_L || hpart == WM_PART_RESIZE_R)
-                    new_shape = CA_CURSOR_RESIZE_EW;
-                else if (hpart == WM_PART_RESIZE_T || hpart == WM_PART_RESIZE_B)
-                    new_shape = CA_CURSOR_RESIZE_NS;
-                else if (hpart == WM_PART_RESIZE_TL || hpart == WM_PART_RESIZE_BR)
-                    new_shape = CA_CURSOR_RESIZE_NWSE;
-                else if (hpart == WM_PART_RESIZE_TR || hpart == WM_PART_RESIZE_BL)
-                    new_shape = CA_CURSOR_RESIZE_NESW;
-            }
-            if (new_shape != g_cursor_shape) {
-                g_cursor_shape = new_shape;
+            uint32_t new_shape = g_cursor_shape;
+            if (sls_pointer_update_hover_shape_locked(nx, ny, &dirty, &new_shape)) {
                 if (hw_cur) {
                     hw_shape_changed = 1;
                     hw_new_shape = new_shape;
@@ -7685,6 +7771,7 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
                         uint32_t old_fw = g_focused_wid;
                         next_w->z_order = ++g_next_z;
                         g_focused_wid = next_w->wid;
+                        sls_pointer_note_focus_locked();
                         wm_note_focus_key_locked(next_w);
                         mark_win_dirty_locked(next_w);
                         mark_focus_transition_locked(old_fw, g_focused_wid);
@@ -9093,7 +9180,7 @@ static void dispatch(mach_msg_header_t *h, struct sconn *conn) {
         handle_win_get_state(reply_port, h);
         break;
     case CA_MSG_DESKTOP_CONTROL:
-        handle_desktop_control(reply_port, h);
+        handle_desktop_control(reply_port, h, conn);
         break;
     case CA_MSG_WIN_WM_ACTION:
         handle_win_wm_action(reply_port, h, conn);
