@@ -1333,7 +1333,7 @@ bus_dmamap_load_mem(bus_dma_tag_t tag, bus_dmamap_t mapv,
             IOByteCount seglen = 0;
             addr64_t phys = md->getPhysicalSegment((IOByteCount)(base + done),
                 &seglen, kIOMemoryMapperNone);
-            uint64_t off, take;
+            uint64_t segrem, off, take;
             if (phys == 0 || seglen == 0) {
                 err = 14;
                 break;
@@ -1343,27 +1343,33 @@ bus_dmamap_load_mem(bus_dma_tag_t tag, bus_dmamap_t mapv,
                 err = 27;
                 break;
             }
-            off = (uint64_t)phys & (4095ULL);
+            segrem = (uint64_t)seglen;
+            if (segrem > len - done)
+                segrem = len - done;
+            off = (uint64_t)phys & 4095ULL;
             if (done > 0 && off != 0) {
                 IOLog("IONVMEFamily: map nonpage phys=%llx done=%llu seglen=%llu len=%llu\n", (unsigned long long)phys, (unsigned long long)done, (unsigned long long)seglen, (unsigned long long)len);
                 err = 27;
                 break;
             }
-            take = seglen;
-            if (off != 0 && take > 4096ULL - off)
-                take = 4096ULL - off;
-            if (take > maxsegsz)
-                take = maxsegsz;
-            if (take > len - done)
-                take = len - done;
-            if (nseg >= maxsegs) {
-                err = 27;
-                break;
+            while (err == 0 && segrem > 0) {
+                off = (uint64_t)phys & 4095ULL;
+                take = segrem;
+                if (take > 4096ULL - off)
+                    take = 4096ULL - off;
+                if (take > maxsegsz)
+                    take = maxsegsz;
+                if (nseg >= maxsegs) {
+                    err = 27;
+                    break;
+                }
+                segs[nseg].ds_addr = (uint64_t)phys;
+                segs[nseg].ds_len = take;
+                nseg++;
+                done += take;
+                phys += take;
+                segrem -= take;
             }
-            segs[nseg].ds_addr = (uint64_t)phys;
-            segs[nseg].ds_len = take;
-            nseg++;
-            done += take;
         }
     } else {
         err = 22;

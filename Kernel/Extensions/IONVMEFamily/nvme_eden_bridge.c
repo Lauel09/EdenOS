@@ -127,12 +127,22 @@ nvme_eden_device_shutdown(void *vdev)
     (void)nvme_shutdown(dev);
 }
 
-void
+int
 nvme_eden_device_poll(void *vdev)
 {
     struct eden_device *dev = vdev;
+    struct nvme_controller *ctrlr = &dev->ctrlr;
+    int done = 0;
+    int i;
 
-    nvme_ctrlr_poll(&dev->ctrlr);
+    if (nvme_qpair_process_completions(&ctrlr->adminq))
+        done = 1;
+    for (i = 0; i < ctrlr->num_io_queues; i++) {
+        if (ctrlr->ioq != NULL && ctrlr->ioq[i].cpl &&
+            nvme_qpair_process_completions(&ctrlr->ioq[i]))
+            done = 1;
+    }
+    return (done);
 }
 
 int
