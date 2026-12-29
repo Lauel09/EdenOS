@@ -249,14 +249,23 @@ foreach(_gfw IN ITEMS ServiceManagement UserNotifications)
 endforeach()
 
 eden_add_framework_node(Metal               A CoreFoundation Foundation IOSurface QuartzCore)
+eden_add_framework_node(MetalKit            A CoreFoundation Foundation CoreGraphics ImageIO Metal)
+eden_add_framework_node(Accelerate          A)
 
 # Include optional frameworks whose out-of-tree prerequisites are staged in
-# later layers (Swift runtime / SwiftUI / VulkanMetal / WPE WebKit) only when
-# those prerequisites exist so clean-clone cold builds (`--target sysroot`)
-# never fail on unbuilt layers.
+# later layers (Swift runtime / SwiftUI / VulkanMetal / Accelerate deps / WPE
+# WebKit) only when those prerequisites exist so clean-clone cold builds
+# (`--target sysroot`) never fail on unbuilt layers.
 set(_eden_optional_frameworks "")
 if(EXISTS "${EDEN_SYSROOT}/usr/lib/libeden_vkmetal.dylib")
-    list(APPEND _eden_optional_frameworks Metal)
+    list(APPEND _eden_optional_frameworks Metal MetalKit)
+endif()
+if(EXISTS "${EDEN_BUILD_DIR}/third_party/math-media-${_eden_gmake_fw_arch}/lib/libopenblas_lp64.a"
+   AND EXISTS "${EDEN_BUILD_DIR}/third_party/accelerate-deps-${_eden_gmake_fw_arch}/lib/libsleef.a"
+   AND EXISTS "${EDEN_BUILD_DIR}/third_party/vimage-deps-${_eden_gmake_fw_arch}/lib/libyuv.a")
+    list(APPEND _eden_optional_frameworks Accelerate)
+else()
+    message(STATUS "[EdenOS/${EDEN_TARGET_ARCH}] Skipping Accelerate in eden-frameworks (third_party math/vImage/Accelerate deps not yet staged)")
 endif()
 if(EXISTS "${EDEN_SYSROOT}/usr/lib/libWPEWebKit-2.0.dylib"
    AND EXISTS "${EDEN_SYSROOT}/usr/lib/libWPEPlatformEden.dylib")
