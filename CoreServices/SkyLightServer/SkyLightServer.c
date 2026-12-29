@@ -280,8 +280,14 @@ static uint32_t g_input_seq = 0;
 static uint32_t g_input_buttons = 0;
 static uint64_t g_input_flags = 0;
 static uint64_t g_input_keys[2];
+/* Published shield/login gate: while restricted only the shield owner pid
+ * sees the real snapshot; everyone else reads zeros.  The real state stays
+ * in g_sender_btns so a key held across unlock is still reported. */
+static uint32_t g_input_restricted = 1;
+static int32_t g_input_owner_pid = 0;
 
-static void sls_input_read_published(uint32_t *buttons, uint64_t *flags, uint64_t keys[2]) {
+static void sls_input_read_published(uint32_t *buttons, uint64_t *flags, uint64_t keys[2],
+                                     uint32_t *restricted, int32_t *owner_pid) {
     for (;;) {
         uint32_t s1 = __atomic_load_n(&g_input_seq, __ATOMIC_ACQUIRE);
         if ((s1 & 1u) != 0u)
@@ -290,6 +296,8 @@ static void sls_input_read_published(uint32_t *buttons, uint64_t *flags, uint64_
         uint64_t f = __atomic_load_n(&g_input_flags, __ATOMIC_RELAXED);
         uint64_t k0 = __atomic_load_n(&g_input_keys[0], __ATOMIC_RELAXED);
         uint64_t k1 = __atomic_load_n(&g_input_keys[1], __ATOMIC_RELAXED);
+        uint32_t r = __atomic_load_n(&g_input_restricted, __ATOMIC_RELAXED);
+        int32_t o = __atomic_load_n(&g_input_owner_pid, __ATOMIC_RELAXED);
         __atomic_thread_fence(__ATOMIC_ACQUIRE);
         uint32_t s2 = __atomic_load_n(&g_input_seq, __ATOMIC_RELAXED);
         if (s1 == s2) {
@@ -301,6 +309,10 @@ static void sls_input_read_published(uint32_t *buttons, uint64_t *flags, uint64_
                 keys[0] = k0;
                 keys[1] = k1;
             }
+            if (restricted != NULL)
+                *restricted = r;
+            if (owner_pid != NULL)
+                *owner_pid = o;
             return;
         }
     }
@@ -367,6 +379,8 @@ static const ca_focus_notify_ops_t k_sls_focus_notify_ops = {
 };
 
 static struct swin *wm_active_shield_locked(void);
+static void sls_input_publish_locked(void);
+static void sls_input_restriction_locked(uint32_t *restricted, int32_t *owner_pid);
 static void sls_menubar_state_notify_publish(void);
 
 static void sls_focus_notify_publish(void) {
@@ -425,6 +439,12 @@ static void sls_shield_cancel_token(void *ctx, int tok) {
 
 static int sls_shield_notify_needed_locked(void) {
     uint32_t locked = (wm_active_shield_locked() != NULL) ? 1u : 0u;
+    uint32_t restricted = 0;
+    int32_t owner_pid = 0;
+    sls_input_restriction_locked(&restricted, &owner_pid);
+    if (__atomic_load_n(&g_input_restricted, __ATOMIC_RELAXED) != restricted ||
+        __atomic_load_n(&g_input_owner_pid, __ATOMIC_RELAXED) != owner_pid)
+        sls_input_publish_locked();
     return ca_focus_notify_should_publish(&g_shield_notify_state, locked);
 }
 
@@ -4589,11 +4609,19 @@ static void handle_win_get_state(mach_port_t reply_port, mach_msg_header_t *h) {
     (void)ca_send_mach_reply(&rep.header, sizeof(rep), "W6SKY");
 }
 
-static void sls_input_fill_rep(ca_msg_desktop_ctrl_rep_t *rep) {
+static void sls_input_fill_rep(ca_msg_desktop_ctrl_rep_t *rep, pid_t sender_pid) {
     uint32_t buttons = 0;
     uint64_t flags = 0;
     uint64_t keys[2] = {0, 0};
-    sls_input_read_published(&buttons, &flags, keys);
+    uint32_t restricted = 0;
+    int32_t owner_pid = 0;
+    sls_input_read_published(&buttons, &flags, keys, &restricted, &owner_pid);
+    if (restricted && (sender_pid <= 0 || owner_pid <= 0 || sender_pid != owner_pid)) {
+        buttons = 0;
+        flags = 0;
+        keys[0] = 0;
+        keys[1] = 0;
+    }
     rep->input_buttons = buttons;
     rep->input_flags = flags;
     rep->input_keys[0] = keys[0];
@@ -4613,7 +4641,7 @@ static void handle_desktop_control(mach_port_t reply_port, mach_msg_header_t *h)
         /* Poll fast path: read only the seqlock-published snapshot so a
          * client polling in a loop never contends with the HID input path. */
         rep.status = 0;
-        sls_input_fill_rep(&rep);
+        sls_input_fill_rep(&rep, extract_sender_pid(h));
         (void)ca_send_mach_reply(&rep.header, sizeof(rep), "W6SKY");
         return;
     }
@@ -4633,6 +4661,7 @@ static void handle_desktop_control(mach_port_t reply_port, mach_msg_header_t *h)
     if (req->action == CA_DESKTOP_ACT_LOGIN_SCREEN) {
         g_login_mode = 1;
         g_session_ready = 0;
+        sls_input_publish_locked();
         ca_damage_mark_full();
         sync_present = 1;
         SKY_LOG_INFO("login screen active cursor=%d,%d", g_cursor_x, g_cursor_y);
@@ -4641,6 +4670,7 @@ static void handle_desktop_control(mach_port_t reply_port, mach_msg_header_t *h)
         int label_changed = 0;
         g_login_mode = 0;
         g_session_ready = 1;
+        sls_input_publish_locked();
         if (req->label[0] != '\0') {
             char nl[CA_TITLE_MAX];
             memcpy(nl, req->label, CA_TITLE_MAX);
@@ -4690,7 +4720,6 @@ static void handle_desktop_control(mach_port_t reply_port, mach_msg_header_t *h)
                                                &rep.disp_height);
     }
     rep.status = 0;
-    sls_input_fill_rep(&rep);
     (void)ca_send_mach_reply(&rep.header, sizeof(rep), "W6SKY");
 }
 
@@ -6168,8 +6197,29 @@ static int sls_keys_has(const uint64_t keys[2], unsigned kvk) {
     return (int)((keys[kvk >> 6] >> (kvk & 63u)) & 1u);
 }
 
-/* Writer side runs only while g_wlock is held (HID event callback and
- * disconnect notification); readers spin only during the few stores below. */
+/* Whether the snapshot is hidden from callers other than the shield window
+ * owner.  A shield is a window at or above CA_SHIELDING_WINDOW_LEVEL (the lock
+ * screen); login before session ready has no shield, so nobody sees input. */
+static void sls_input_restriction_locked(uint32_t *restricted, int32_t *owner_pid) {
+    struct swin *shield = wm_active_shield_locked();
+    uint32_t res = 0;
+    int32_t owner = 0;
+    if (shield != NULL) {
+        res = 1;
+        if (shield->conn != NULL && shield->conn->pid > 0)
+            owner = (int32_t)shield->conn->pid;
+    } else if (!g_session_ready || g_login_mode) {
+        res = 1;
+    }
+    if (restricted != NULL)
+        *restricted = res;
+    if (owner_pid != NULL)
+        *owner_pid = owner;
+}
+
+/* Writer side runs only while g_wlock is held (HID event callback, shield
+ * changes and disconnect notification); readers spin only during the few
+ * stores below. */
 static void sls_input_publish_locked(void) {
     uint32_t buttons = 0;
     uint64_t keys[2] = {0, 0};
@@ -6189,6 +6239,9 @@ static void sls_input_publish_locked(void) {
         flags |= 0x00080000ULL; /* kCGEventFlagMaskAlternate */
     if (sls_keys_has(keys, 0x37u) || sls_keys_has(keys, 0x36u))
         flags |= 0x00100000ULL; /* kCGEventFlagMaskCommand */
+    uint32_t restricted = 0;
+    int32_t owner_pid = 0;
+    sls_input_restriction_locked(&restricted, &owner_pid);
     uint32_t seq = __atomic_load_n(&g_input_seq, __ATOMIC_RELAXED);
     __atomic_store_n(&g_input_seq, seq + 1u, __ATOMIC_RELAXED);
     __atomic_thread_fence(__ATOMIC_RELEASE);
@@ -6196,6 +6249,8 @@ static void sls_input_publish_locked(void) {
     __atomic_store_n(&g_input_flags, flags, __ATOMIC_RELAXED);
     __atomic_store_n(&g_input_keys[0], keys[0], __ATOMIC_RELAXED);
     __atomic_store_n(&g_input_keys[1], keys[1], __ATOMIC_RELAXED);
+    __atomic_store_n(&g_input_restricted, restricted, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_input_owner_pid, owner_pid, __ATOMIC_RELAXED);
     __atomic_store_n(&g_input_seq, seq + 2u, __ATOMIC_RELEASE);
 }
 

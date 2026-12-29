@@ -6,6 +6,7 @@
  * Small client probe for issues #359 and #366: prints the current modifier,
  * letter, mouse-button and SLS mouse-button state while the caller holds and
  * releases input.  The label argument names the held/released state.
+ * --locked prints one lock-screen leak check (expected 0x0).
  *
  * EDEN-MACOS-REF: -framework CoreGraphics
  */
@@ -17,6 +18,7 @@
 #include <dlfcn.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 
 typedef int (*sls_button_state_fn)(int, unsigned int *);
 
@@ -37,6 +39,23 @@ main(int argc, char **argv)
 		sls_rc = sls_btn(0, &sls_state);
 
 	setvbuf(stdout, NULL, _IONBF, 0);
+	if (argc > 1 && strcmp(argv[1], "--locked") == 0) {
+		unsigned int leaked = 0;
+		if (CGEventSourceKeyState(sid, 0x38))
+			leaked |= 1u;
+		if (CGEventSourceKeyState(sid, 0x00))
+			leaked |= 2u;
+		if ((CGEventSourceFlagsState(sid) & mask) != 0)
+			leaked |= 4u;
+		if (CGEventSourceButtonState(sid, kCGMouseButtonLeft) ||
+		    CGEventSourceButtonState(sid, kCGMouseButtonRight) ||
+		    CGEventSourceButtonState(sid, kCGMouseButtonCenter))
+			leaked |= 8u;
+		if (sls_btn != NULL && (sls_rc != 0 || sls_state != 0x14u))
+			leaked |= 16u;
+		printf("CHECK locked_input: 0x%x\n", leaked);
+		return 0;
+	}
 	printf("CHECK %s_shift: %d\n", label,
 	    CGEventSourceKeyState(sid, 0x38) ? 1 : 0);
 	printf("CHECK %s_a: %d\n", label,
