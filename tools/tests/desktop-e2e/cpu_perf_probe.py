@@ -30,6 +30,7 @@ SCENARIOS: Tuple[str, ...] = (
     "dock_sweep",
     "menu_open",
     "scrolling",
+    "appkit_dirty_rect",
 )
 
 # GitHub #149 desktop responsiveness scenarios (theme/blur switching, live
@@ -544,6 +545,7 @@ def _build_synthetic_run_log(
         "dock_sweep": (40, 3100, 7400, 9200),
         "menu_open": (30, 2600, 6200, 8100),
         "scrolling": (55, 4600, 10500, 13200),
+        "appkit_dirty_rect": (60, 1200, 3200, 4400),
     }
     launch_profiles = {
         "System Settings": 385.0 + run_index * 18.5,

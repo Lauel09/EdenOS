@@ -248,9 +248,16 @@ static char kWindowContentViewControllerKey;
 - (void)_edenPostOcclusionStateIfChanged;
 @end
 
+@interface NSWindow (EdenDoubleBufferTimer)
+- (void)_releaseBackSurfaceForIdleOrHide;
+@end
+
 @interface _EdenWindowDoubleBufferState : NSObject {
 @public
+    NSWindow *owner; /* unretained; cleared in _resetDoubleBufferState / dealloc */
     IOSurfaceRef backSurface;
+    NSTimer *idleTimer;
+    BOOL serverLiveResizing;
     BOOL hasPendingDirty;
     NSRect pendingDirtyLogical;
     BOOL backNeedsFullCopy;
@@ -260,13 +267,19 @@ static char kWindowContentViewControllerKey;
     int32_t prevX1;
     int32_t prevY1;
 }
+- (void)cancelIdleTimer;
+- (void)scheduleIdleReleaseForWindow:(NSWindow *)win;
+- (void)releaseBackSurface;
 @end
 
 @implementation _EdenWindowDoubleBufferState
 - (instancetype)init {
     self = [super init];
     if (self != nil) {
+        owner = nil;
         backSurface = NULL;
+        idleTimer = nil;
+        serverLiveResizing = NO;
         hasPendingDirty = NO;
         pendingDirtyLogical = NSZeroRect;
         backNeedsFullCopy = YES;
@@ -274,7 +287,44 @@ static char kWindowContentViewControllerKey;
     }
     return self;
 }
+- (void)cancelIdleTimer {
+    if (idleTimer != nil) {
+        [idleTimer invalidate];
+        [idleTimer release];
+        idleTimer = nil;
+    }
+}
+- (void)_idleTimerFired:(NSTimer *)timer {
+    (void)timer;
+    [self cancelIdleTimer];
+    NSWindow *w = owner;
+    if (w != nil) {
+        [w _releaseBackSurfaceForIdleOrHide];
+    }
+}
+- (void)scheduleIdleReleaseForWindow:(NSWindow *)win {
+    owner = win;
+    NSDate *fireDate = [NSDate dateWithTimeIntervalSinceNow:2.0];
+    if (idleTimer != nil && [idleTimer isValid]) {
+        [idleTimer setFireDate:fireDate];
+        return;
+    }
+    [self cancelIdleTimer];
+    idleTimer = [[NSTimer timerWithTimeInterval:2.0
+                                         target:self
+                                       selector:@selector(_idleTimerFired:)
+                                       userInfo:nil
+                                        repeats:NO] retain];
+    NSRunLoop *rl = [NSRunLoop mainRunLoop];
+    if (rl == nil)
+        rl = [NSRunLoop currentRunLoop];
+    if (rl != nil) {
+        [rl addTimer:idleTimer forMode:NSDefaultRunLoopMode];
+        [rl addTimer:idleTimer forMode:NSRunLoopCommonModes];
+    }
+}
 - (void)releaseBackSurface {
+    [self cancelIdleTimer];
     if (backSurface != NULL) {
         CFRelease(backSurface);
         backSurface = NULL;
@@ -285,6 +335,7 @@ static char kWindowContentViewControllerKey;
     pendingDirtyLogical = NSZeroRect;
 }
 - (void)dealloc {
+    owner = nil;
     [self releaseBackSurface];
     [super dealloc];
 }
@@ -823,10 +874,33 @@ BOOL _appkit_window_dirty_rect_to_skylight_px(NSRect dirtyLogical, NSSize winSiz
     _EdenWindowDoubleBufferState *st =
         objc_getAssociatedObject(self, &kEdenWindowDoubleBufferKey);
     if (st != nil) {
+        st->owner = nil;
         [st releaseBackSurface];
         objc_setAssociatedObject(self, &kEdenWindowDoubleBufferKey, nil,
                                  OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
+}
+
+-(void)_releaseBackSurfaceForIdleOrHide {
+    _EdenWindowDoubleBufferState *st =
+        objc_getAssociatedObject(self, &kEdenWindowDoubleBufferKey);
+    if (st == nil)
+        return;
+    [st cancelIdleTimer];
+    BOOL hadBack = (st->backSurface != NULL);
+    if (st->backSurface != NULL) {
+        CFRelease(st->backSurface);
+        st->backSurface = NULL;
+    }
+    st->backNeedsFullCopy = YES;
+    st->hasPrevDirtyPx = NO;
+    if (hadBack && _slsConnection != 0 && _slsWindowID != 0) {
+        SLSDropWindowCachedSurface(_slsConnection, _slsWindowID);
+    }
+}
+
+-(BOOL)_isBackingCGContext:(CGContextRef)ctx {
+    return (ctx != NULL && _context != nil && (CGContextRef)_context == ctx);
 }
 
 -(BOOL)_isIOSurfaceAttached {
@@ -894,7 +968,12 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
     st->hasPendingDirty = NO;
     st->pendingDirtyLogical = NSZeroRect;
 
-    BOOL canDoubleBuffer = (!hasGL && [self _isIOSurfaceAttached] &&
+    BOOL liveResizing = (_isInLiveResize || st->serverLiveResizing);
+    if (liveResizing && st->backSurface != NULL) {
+        [self _releaseBackSurfaceForIdleOrHide];
+    }
+    BOOL canDoubleBuffer = (!hasGL && !liveResizing && !_isMiniaturized &&
+                            [self _isIOSurfaceAttached] &&
                             _slsConnection != 0 && _slsWindowID != 0 && _isVisible);
     IOSurfaceRef targetSurf = frontSurf;
     BOOL swapped = NO;
@@ -985,16 +1064,14 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
         st->prevY0 = curY0;
         st->prevX1 = curX1;
         st->prevY1 = curY1;
+        [st scheduleIdleReleaseForWindow:self];
         if (outSwapped != NULL)
             *outSwapped = YES;
     } else {
-        if (!hasGL) {
-            st->hasPrevDirtyPx = YES;
-            st->prevX0 = curX0;
-            st->prevY0 = curY0;
-            st->prevX1 = curX1;
-            st->prevY1 = curY1;
-        }
+        /* Any non-swapping present writes only the front surface, so the
+         * back surface is now behind and must take a full copy on next swap. */
+        st->backNeedsFullCopy = YES;
+        st->hasPrevDirtyPx = NO;
         [self _attachIOSurfaceIfNeeded];
     }
 
@@ -3481,6 +3558,7 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
 
     case NSWindowOut:
      _isVisible=NO;
+     [self _releaseBackSurfaceForIdleOrHide];
      if(_slsConnection != 0 && _slsWindowID != 0)
          SLSOrderWindow(_slsConnection, _slsWindowID, kCGSOrderOut, 0);
      if (![self isKindOfClass:[NSPanel class]] && (_styleMask & NSAppKitPrivateWindow) == 0) {
@@ -3938,6 +4016,7 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
 -(void)miniaturize:sender {
     _isMiniaturized = YES;
     _isZoomed = NO;
+    [self _releaseBackSurfaceForIdleOrHide];
     [self _updateWSState];
 }
 
@@ -4261,6 +4340,7 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
 -(void)platformWindowWillBeginSizing:(CGWindow *)window {
    [self postNotificationName:NSWindowWillStartLiveResizeNotification];
     _isInLiveResize=YES;
+   [self _releaseBackSurfaceForIdleOrHide];
    [_backgroundView viewWillStartLiveResize];
 }
 
@@ -4768,8 +4848,18 @@ static void _invalidateVEVSubtree(NSView *view) {
     if (_slsConnection == 0 || _slsWindowID == 0)
         return NO;
     CGRect slBounds = CGRectZero;
-    if (SLSGetWindowBounds(_slsConnection, _slsWindowID, &slBounds) != kSLSErrorSuccess)
+    int liveResizing = 0;
+    if (SLSGetWindowBoundsAndLiveResize(_slsConnection, _slsWindowID, &slBounds, &liveResizing) != kSLSErrorSuccess)
         return NO;
+    _EdenWindowDoubleBufferState *st =
+        objc_getAssociatedObject(self, &kEdenWindowDoubleBufferKey);
+    if (st != nil || liveResizing != 0) {
+        if (st == nil)
+            st = [self _doubleBufferState];
+        st->serverLiveResizing = (liveResizing != 0);
+        if (liveResizing != 0 && st->backSurface != NULL)
+            [self _releaseBackSurfaceForIdleOrHide];
+    }
     return [self _syncFrameFromSkyLightBounds:slBounds
                                  screenHeight:(double)[self _slsScreenHeight]
                                  backingScale:(double)[self backingScaleFactor]];

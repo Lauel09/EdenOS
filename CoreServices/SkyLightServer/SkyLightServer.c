@@ -3387,6 +3387,7 @@ static void handle_30010(mach_port_t reply_port, mach_msg_header_t *h, struct sc
     memcpy(&place, (uint32_t *)h + 9, sizeof(place));
     memcpy(&other_wid, (uint32_t *)h + 10, sizeof(other_wid));
     int dirty = 0;
+    IOSurfaceRef drop_prev = NULL;
     uint32_t dismissed_grab_wid = 0u;
     uint32_t dismissed_grab_reason = CA_GRAB_DISMISS_NONE;
     pthread_mutex_lock(&g_wlock);
@@ -3405,6 +3406,10 @@ static void handle_30010(mach_port_t reply_port, mach_msg_header_t *h, struct sc
             }
             s->onscreen = 0;
             s->hidden_by_app = 0;
+            if (s->prev_surface != NULL) {
+                drop_prev = s->prev_surface;
+                s->prev_surface = NULL;
+            }
             if (g_resize_wid == s->wid) {
                 s->live_resizing = 0;
                 s->resize_blit_latched = 0;
@@ -3541,6 +3546,8 @@ static void handle_30010(mach_port_t reply_port, mach_msg_header_t *h, struct sc
         sls_window_list_notify_publish();
     if (dismissed_grab_wid != 0u)
         sls_modal_grab_notify_dismissed(dismissed_grab_wid, dismissed_grab_reason);
+    if (drop_prev != NULL)
+        release_win_surface(drop_prev);
     if (dirty)
         ca_damage_notify();
     reply_retcode(reply_port, 30010, ret);
@@ -3858,6 +3865,22 @@ static void handle_win_set_surface(mach_port_t reply_port, mach_msg_header_t *h)
         send_win_reply(reply_port, CA_MSG_WIN_SET_SURFACE, &rep);
         return;
     }
+    if (surf == NULL && h->msgh_size >= sizeof(ca_msg_win_set_surface_req_t) &&
+        (req->flags & CA_WIN_SET_SURFACE_FLAG_DROP_PREV) != 0u) {
+        IOSurfaceRef drop_prev = s->prev_surface;
+        s->prev_surface = NULL;
+        if (s->surface != NULL) {
+            rep.surface_id = (uint32_t)IOSurfaceGetID(s->surface);
+            rep.width = (uint32_t)IOSurfaceGetWidth(s->surface);
+            rep.height = (uint32_t)IOSurfaceGetHeight(s->surface);
+        }
+        pthread_mutex_unlock(&g_wlock);
+        if (drop_prev != NULL)
+            release_win_surface(drop_prev);
+        rep.status = 0;
+        send_win_reply(reply_port, CA_MSG_WIN_SET_SURFACE, &rep);
+        return;
+    }
     int64_t now_ns = sky_mono_ns();
     if (surf == NULL && (s->live_resizing || now_ns < s->resize_pin_until_ns) &&
         s->surface != NULL) {
@@ -3882,7 +3905,7 @@ static void handle_win_set_surface(mach_port_t reply_port, mach_msg_header_t *h)
     size_t old_h = (old_surf != NULL) ? IOSurfaceGetHeight(old_surf) : 0;
     int same_size = (surf != NULL && old_surf != NULL && IOSurfaceGetWidth(surf) == old_w &&
                      IOSurfaceGetHeight(surf) == old_h);
-    if (same_size) {
+    if (same_size && !s->live_resizing) {
         IOSurfaceID new_id = IOSurfaceGetID(surf);
         if (new_id != 0 && new_id == IOSurfaceGetID(old_surf)) {
             /* Same surface re-submitted: keep existing wrapper so use-count stays unified. */
@@ -4723,6 +4746,7 @@ static void handle_win_get_state(mach_port_t reply_port, mach_msg_header_t *h) {
             rep.focused = (s->wid == g_focused_wid) ? 1u : 0u;
             rep.closed_by_wm = (uint32_t)s->closed_by_wm;
             rep.z_order = s->z_order;
+            rep.live_resizing = (uint32_t)s->live_resizing;
         }
         uint32_t live_btn = g_cursor_btn;
         if (g_modal_grab.swallow_until_up ||
@@ -5124,6 +5148,7 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h, s
     int pub_winlist = 0;
     int pub_winlist_force = 0;
     int pub_menubar = 0;
+    IOSurfaceRef drop_prev = NULL;
     struct sconn *wake_conn = NULL;
     uint32_t dismissed_grab_wid = 0u;
     uint32_t dismissed_grab_reason = CA_GRAB_DISMISS_NONE;
@@ -5155,6 +5180,10 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h, s
         }
         s->onscreen = 0;
         s->minimized = 1;
+        if (s->prev_surface != NULL) {
+            drop_prev = s->prev_surface;
+            s->prev_surface = NULL;
+        }
         if (g_resize_wid == s->wid) {
             s->live_resizing = 0;
             s->resize_blit_latched = 0;
@@ -5587,6 +5616,8 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h, s
         deliver_event_target(dismiss_wake_conn);
         sconn_release(dismiss_wake_conn);
     }
+    if (drop_prev != NULL)
+        release_win_surface(drop_prev);
 
     if (dirty)
         ca_damage_notify();

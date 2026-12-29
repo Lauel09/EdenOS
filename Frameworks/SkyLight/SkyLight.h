@@ -75,6 +75,8 @@ int SLSGetOnScreenWindowList(CGSConnectionID cid, CGSConnectionID targetCID,
 int SLSGetWindowLevel(CGSConnectionID cid, CGSWindowID wid, int *level);
 int SLSSetWindowLevel(CGSConnectionID cid, CGSWindowID wid, int level);
 int SLSGetWindowBounds(CGSConnectionID cid, CGSWindowID wid, void *bounds);
+int SLSGetWindowBoundsAndLiveResize(CGSConnectionID cid, CGSWindowID wid, void *bounds,
+                                    int *outLiveResizing);
 int SLSMoveWindow(CGSConnectionID cid, CGSWindowID wid, const CGPoint *origin);
 int SLSOrderWindow(CGSConnectionID cid, CGSWindowID wid,
                    CGSWindowOrderingMode place, CGSWindowID otherWid);
@@ -344,6 +346,7 @@ int SLSSetWindowSurfaceInRect(CGSConnectionID cid, CGSWindowID wid, IOSurfaceRef
                               CGRect dirtyRect);
 int SLSSetWindowSurfacePortInRect(CGSConnectionID cid, CGSWindowID wid, mach_port_t surfacePort,
                                   CGRect dirtyRect);
+int SLSDropWindowCachedSurface(CGSConnectionID cid, CGSWindowID wid);
 int SLSDisableUpdate(CGSConnectionID cid);
 /* spec 2: five arguments; arguments 3-5 are not identified. */
 void *SLSCopyWindowGroup(CGSConnectionID cid, CGSWindowID wid, long arg3,
