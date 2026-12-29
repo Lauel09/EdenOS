@@ -248,6 +248,99 @@ static char kWindowContentViewControllerKey;
 - (void)_edenPostOcclusionStateIfChanged;
 @end
 
+@interface NSWindow (EdenDoubleBufferTimer)
+- (void)_releaseBackSurfaceForIdleOrHide;
+@end
+
+@interface _EdenWindowDoubleBufferState : NSObject {
+@public
+    NSWindow *owner; /* unretained; cleared in _resetDoubleBufferState / dealloc */
+    IOSurfaceRef backSurface;
+    NSTimer *idleTimer;
+    BOOL serverLiveResizing;
+    BOOL hasPendingDirty;
+    NSRect pendingDirtyLogical;
+    BOOL backNeedsFullCopy;
+    BOOL hasPrevDirtyPx;
+    int32_t prevX0;
+    int32_t prevY0;
+    int32_t prevX1;
+    int32_t prevY1;
+}
+- (void)cancelIdleTimer;
+- (void)scheduleIdleReleaseForWindow:(NSWindow *)win;
+- (void)releaseBackSurface;
+@end
+
+@implementation _EdenWindowDoubleBufferState
+- (instancetype)init {
+    self = [super init];
+    if (self != nil) {
+        owner = nil;
+        backSurface = NULL;
+        idleTimer = nil;
+        serverLiveResizing = NO;
+        hasPendingDirty = NO;
+        pendingDirtyLogical = NSZeroRect;
+        backNeedsFullCopy = YES;
+        hasPrevDirtyPx = NO;
+    }
+    return self;
+}
+- (void)cancelIdleTimer {
+    if (idleTimer != nil) {
+        [idleTimer invalidate];
+        [idleTimer release];
+        idleTimer = nil;
+    }
+}
+- (void)_idleTimerFired:(NSTimer *)timer {
+    (void)timer;
+    [self cancelIdleTimer];
+    NSWindow *w = owner;
+    if (w != nil) {
+        [w _releaseBackSurfaceForIdleOrHide];
+    }
+}
+- (void)scheduleIdleReleaseForWindow:(NSWindow *)win {
+    owner = win;
+    NSDate *fireDate = [NSDate dateWithTimeIntervalSinceNow:2.0];
+    if (idleTimer != nil && [idleTimer isValid]) {
+        [idleTimer setFireDate:fireDate];
+        return;
+    }
+    [self cancelIdleTimer];
+    idleTimer = [[NSTimer timerWithTimeInterval:2.0
+                                         target:self
+                                       selector:@selector(_idleTimerFired:)
+                                       userInfo:nil
+                                        repeats:NO] retain];
+    NSRunLoop *rl = [NSRunLoop mainRunLoop];
+    if (rl == nil)
+        rl = [NSRunLoop currentRunLoop];
+    if (rl != nil) {
+        [rl addTimer:idleTimer forMode:NSDefaultRunLoopMode];
+        [rl addTimer:idleTimer forMode:NSRunLoopCommonModes];
+    }
+}
+- (void)releaseBackSurface {
+    [self cancelIdleTimer];
+    if (backSurface != NULL) {
+        CFRelease(backSurface);
+        backSurface = NULL;
+    }
+    backNeedsFullCopy = YES;
+    hasPrevDirtyPx = NO;
+    hasPendingDirty = NO;
+    pendingDirtyLogical = NSZeroRect;
+}
+- (void)dealloc {
+    owner = nil;
+    [self releaseBackSurface];
+    [super dealloc];
+}
+@end
+
 @implementation NSWindow
 
 +(instancetype)windowWithContentViewController:(NSViewController *)contentViewController {
@@ -564,6 +657,7 @@ _appkit_window_logical_to_skylight_local_rect(NSSize logicalSize, double backing
         CFRelease((IOSurfaceRef)_ioSurface);
         _ioSurface = NULL;
     }
+    [self _resetDoubleBufferState];
     [bundleID release]; bundleID = nil;
     [_deviceDictionary release];
     [_childWindows release];
@@ -692,25 +786,121 @@ extern NSRect _appkit_align_rect_with_options(NSRect rect, NSAlignmentOptions op
 
 static char kEdenWindowIOSurfaceAttachedKey;
 static char kEdenWindowHasGLContentKey;
+static char kEdenWindowDoubleBufferKey;
+
+__attribute__((visibility("default")))
+BOOL _appkit_window_copy_staging_rect(const void *srcBytes, size_t srcWidth, size_t srcHeight,
+                                      size_t srcBytesPerRow, void *dstBytes, size_t dstWidth,
+                                      size_t dstHeight, size_t dstBytesPerRow, int32_t x0,
+                                      int32_t y0, int32_t x1, int32_t y1) {
+    if (srcBytes == NULL || dstBytes == NULL || srcWidth == 0 || srcHeight == 0 ||
+        dstWidth == 0 || dstHeight == 0)
+        return NO;
+    size_t maxW = srcWidth < dstWidth ? srcWidth : dstWidth;
+    size_t maxH = srcHeight < dstHeight ? srcHeight : dstHeight;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > (int32_t)maxW) x1 = (int32_t)maxW;
+    if (y1 > (int32_t)maxH) y1 = (int32_t)maxH;
+    if (x1 <= x0 || y1 <= y0)
+        return YES;
+    size_t startColBytes = (size_t)x0 * 4u;
+    size_t rowBytes = (size_t)(x1 - x0) * 4u;
+    if (srcBytesPerRow < startColBytes + rowBytes || dstBytesPerRow < startColBytes + rowBytes)
+        return NO;
+    const uint8_t *src = (const uint8_t *)srcBytes + startColBytes;
+    uint8_t *dst = (uint8_t *)dstBytes + startColBytes;
+    for (int32_t y = y0; y < y1; y++) {
+        memcpy(dst + (size_t)y * dstBytesPerRow, src + (size_t)y * srcBytesPerRow, rowBytes);
+    }
+    return YES;
+}
 
 __attribute__((visibility("default")))
 BOOL _appkit_window_copy_staging_pixels(const void *srcBytes, size_t srcWidth, size_t srcHeight,
                                         size_t srcBytesPerRow, void *dstBytes, size_t dstWidth,
                                         size_t dstHeight, size_t dstBytesPerRow) {
-    if (srcBytes == NULL || dstBytes == NULL || srcWidth == 0 || srcHeight == 0 ||
-        dstWidth == 0 || dstHeight == 0)
-        return NO;
     size_t copyW = srcWidth < dstWidth ? srcWidth : dstWidth;
     size_t copyH = srcHeight < dstHeight ? srcHeight : dstHeight;
-    size_t rowBytes = copyW * 4;
-    if (srcBytesPerRow < rowBytes || dstBytesPerRow < rowBytes)
+    return _appkit_window_copy_staging_rect(srcBytes, srcWidth, srcHeight, srcBytesPerRow,
+                                            dstBytes, dstWidth, dstHeight, dstBytesPerRow,
+                                            0, 0, (int32_t)copyW, (int32_t)copyH);
+}
+
+__attribute__((visibility("default")))
+BOOL _appkit_window_dirty_rect_to_skylight_px(NSRect dirtyLogical, NSSize winSize, double scale,
+                                              size_t surfW, size_t surfH, int32_t *outX0,
+                                              int32_t *outY0, int32_t *outX1, int32_t *outY1) {
+    if (surfW == 0 || surfH == 0 || winSize.width <= 0.0 || winSize.height <= 0.0)
         return NO;
-    const uint8_t *src = (const uint8_t *)srcBytes;
-    uint8_t *dst = (uint8_t *)dstBytes;
-    for (size_t y = 0; y < copyH; y++) {
-        memcpy(dst + y * dstBytesPerRow, src + y * srcBytesPerRow, rowBytes);
-    }
+    double s = (scale >= 1.0 && scale <= 4.0) ? scale : 1.0;
+    double lx0 = (double)dirtyLogical.origin.x;
+    double ly0 = (double)dirtyLogical.origin.y;
+    double lx1 = lx0 + (double)dirtyLogical.size.width;
+    double ly1 = ly0 + (double)dirtyLogical.size.height;
+    if (lx1 <= lx0 || ly1 <= ly0)
+        return NO;
+    double topPt = (double)winSize.height - ly1;
+    double botPt = (double)winSize.height - ly0;
+    int32_t px0 = (int32_t)floor(lx0 * s);
+    int32_t px1 = (int32_t)ceil(lx1 * s);
+    int32_t py0 = (int32_t)floor(topPt * s);
+    int32_t py1 = (int32_t)ceil(botPt * s);
+    if (px0 < 0) px0 = 0;
+    if (py0 < 0) py0 = 0;
+    if (px1 > (int32_t)surfW) px1 = (int32_t)surfW;
+    if (py1 > (int32_t)surfH) py1 = (int32_t)surfH;
+    if (px1 <= px0 || py1 <= py0)
+        return NO;
+    if (outX0) *outX0 = px0;
+    if (outY0) *outY0 = py0;
+    if (outX1) *outX1 = px1;
+    if (outY1) *outY1 = py1;
     return YES;
+}
+
+-(_EdenWindowDoubleBufferState *)_doubleBufferState {
+    _EdenWindowDoubleBufferState *st =
+        objc_getAssociatedObject(self, &kEdenWindowDoubleBufferKey);
+    if (st == nil) {
+        st = [[[_EdenWindowDoubleBufferState alloc] init] autorelease];
+        objc_setAssociatedObject(self, &kEdenWindowDoubleBufferKey, st,
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    return st;
+}
+
+-(void)_resetDoubleBufferState {
+    _EdenWindowDoubleBufferState *st =
+        objc_getAssociatedObject(self, &kEdenWindowDoubleBufferKey);
+    if (st != nil) {
+        st->owner = nil;
+        [st releaseBackSurface];
+        objc_setAssociatedObject(self, &kEdenWindowDoubleBufferKey, nil,
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+}
+
+-(void)_releaseBackSurfaceForIdleOrHide {
+    _EdenWindowDoubleBufferState *st =
+        objc_getAssociatedObject(self, &kEdenWindowDoubleBufferKey);
+    if (st == nil)
+        return;
+    [st cancelIdleTimer];
+    BOOL hadBack = (st->backSurface != NULL);
+    if (st->backSurface != NULL) {
+        CFRelease(st->backSurface);
+        st->backSurface = NULL;
+    }
+    st->backNeedsFullCopy = YES;
+    st->hasPrevDirtyPx = NO;
+    if (hadBack && _slsConnection != 0 && _slsWindowID != 0) {
+        SLSDropWindowCachedSurface(_slsConnection, _slsWindowID);
+    }
+}
+
+-(BOOL)_isBackingCGContext:(CGContextRef)ctx {
+    return (ctx != NULL && _context != nil && (CGContextRef)_context == ctx);
 }
 
 -(BOOL)_isIOSurfaceAttached {
@@ -745,48 +935,155 @@ BOOL _appkit_window_copy_staging_pixels(const void *srcBytes, size_t srcWidth, s
 extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, CGFloat *left,
                                               CGFloat *bottom, CGFloat *right);
 
--(void)_presentStagingSurfaceToIOSurface {
+-(BOOL)_presentStagingSurfaceToIOSurfaceReturningDirtyRect:(CGRect *)outDirtyRect
+                                                  swapped:(BOOL *)outSwapped {
+    if (outSwapped != NULL)
+        *outSwapped = NO;
     if (_context == nil || _ioSurface == NULL)
-        return;
+        return NO;
     O2Surface *staging = nil;
     if ([_context respondsToSelector:@selector(surface)])
         staging = [_context surface];
     if (staging == nil) {
         [self _attachIOSurfaceIfNeeded];
-        return;
+        return NO;
     }
-    IOSurfaceRef ioSurf = (IOSurfaceRef)_ioSurface;
-    CFRetain(ioSurf);
+
+    _EdenWindowDoubleBufferState *st = [self _doubleBufferState];
+    IOSurfaceRef frontSurf = (IOSurfaceRef)_ioSurface;
+    size_t dstW = IOSurfaceGetWidth(frontSurf);
+    size_t dstH = IOSurfaceGetHeight(frontSurf);
+    BOOL hasGL = [self _hasGLContent];
+
+    int32_t curX0 = 0, curY0 = 0, curX1 = (int32_t)dstW, curY1 = (int32_t)dstH;
+    if (!hasGL && !st->backNeedsFullCopy && st->hasPendingDirty) {
+        if (!_appkit_window_dirty_rect_to_skylight_px(st->pendingDirtyLogical, _frame.size,
+                                                      (double)[self backingScaleFactor],
+                                                      dstW, dstH, &curX0, &curY0, &curX1, &curY1)) {
+            st->hasPendingDirty = NO;
+            st->pendingDirtyLogical = NSZeroRect;
+            return NO;
+        }
+    }
+    st->hasPendingDirty = NO;
+    st->pendingDirtyLogical = NSZeroRect;
+
+    BOOL liveResizing = (_isInLiveResize || st->serverLiveResizing);
+    if (liveResizing && st->backSurface != NULL) {
+        [self _releaseBackSurfaceForIdleOrHide];
+    }
+    BOOL canDoubleBuffer = (!hasGL && !liveResizing && !_isMiniaturized &&
+                            [self _isIOSurfaceAttached] &&
+                            _slsConnection != 0 && _slsWindowID != 0 && _isVisible);
+    IOSurfaceRef targetSurf = frontSurf;
+    BOOL swapped = NO;
+    int32_t copyX0 = curX0, copyY0 = curY0, copyX1 = curX1, copyY1 = curY1;
+
+    if (canDoubleBuffer) {
+        if (st->backSurface == NULL ||
+            IOSurfaceGetWidth(st->backSurface) != dstW ||
+            IOSurfaceGetHeight(st->backSurface) != dstH) {
+            if (st->backSurface != NULL) {
+                CFRelease(st->backSurface);
+                st->backSurface = NULL;
+            }
+            st->backSurface = [self _createBackingIOSurfaceForWidth:(int)dstW height:(int)dstH];
+            st->backNeedsFullCopy = YES;
+        }
+        if (st->backSurface != NULL) {
+            targetSurf = st->backSurface;
+            swapped = YES;
+            if (st->backNeedsFullCopy || !st->hasPrevDirtyPx) {
+                copyX0 = 0;
+                copyY0 = 0;
+                copyX1 = (int32_t)dstW;
+                copyY1 = (int32_t)dstH;
+            } else {
+                if (st->prevX0 < copyX0) copyX0 = st->prevX0;
+                if (st->prevY0 < copyY0) copyY0 = st->prevY0;
+                if (st->prevX1 > copyX1) copyX1 = st->prevX1;
+                if (st->prevY1 > copyY1) copyY1 = st->prevY1;
+            }
+        }
+    } else if (!hasGL && st->backNeedsFullCopy) {
+        copyX0 = 0;
+        copyY0 = 0;
+        copyX1 = (int32_t)dstW;
+        copyY1 = (int32_t)dstH;
+    }
+
+    CFRetain(targetSurf);
+    if (swapped) {
+        /* Wait briefly if SkyLightServer is still compositing the previous
+         * front buffer so continuous drawing never overwrites an in-flight
+         * frame. Capped at ~20 ms so an external use-count cannot deadlock. */
+        for (int waitIter = 0; waitIter < 40 && IOSurfaceIsInUse(targetSurf); waitIter++) {
+            usleep(500);
+        }
+    }
     O2SurfaceLock(staging);
     void *srcBytes = O2SurfaceGetPixelBytes(staging);
     size_t srcW = O2SurfaceGetWidth(staging);
     size_t srcH = O2SurfaceGetHeight(staging);
     size_t srcBpr = O2SurfaceGetBytesPerRow(staging);
     if (srcBytes != NULL && srcW > 0 && srcH > 0 &&
-        IOSurfaceLock(ioSurf, 0, NULL) == KERN_SUCCESS) {
-        void *dstBytes = IOSurfaceGetBaseAddress(ioSurf);
-        size_t dstW = IOSurfaceGetWidth(ioSurf);
-        size_t dstH = IOSurfaceGetHeight(ioSurf);
-        size_t dstBpr = IOSurfaceGetBytesPerRow(ioSurf);
-        size_t copyH = dstH;
-        if ([self _hasGLContent]) {
+        IOSurfaceLock(targetSurf, 0, NULL) == KERN_SUCCESS) {
+        void *dstBytes = IOSurfaceGetBaseAddress(targetSurf);
+        size_t tW = IOSurfaceGetWidth(targetSurf);
+        size_t tH = IOSurfaceGetHeight(targetSurf);
+        size_t tBpr = IOSurfaceGetBytesPerRow(targetSurf);
+        if (hasGL) {
             CGFloat top = 0, left = 0, bottom = 0, right = 0;
             CGNativeBorderFrameWidthsForStyle(_styleMask, &top, &left, &bottom, &right);
             double scale = (double)[self backingScaleFactor];
             if (scale < 1.0) scale = 1.0;
             if (scale > 4.0) scale = 4.0;
             size_t titleRows = (size_t)llround((double)top * scale);
-            copyH = titleRows < dstH ? titleRows : dstH;
+            size_t copyH = titleRows < tH ? titleRows : tH;
+            if (copyH > 0) {
+                _appkit_window_copy_staging_rect(srcBytes, srcW, srcH, srcBpr,
+                                                 dstBytes, tW, copyH, tBpr,
+                                                 0, 0, (int32_t)tW, (int32_t)copyH);
+            }
+        } else {
+            _appkit_window_copy_staging_rect(srcBytes, srcW, srcH, srcBpr,
+                                             dstBytes, tW, tH, tBpr,
+                                             copyX0, copyY0, copyX1, copyY1);
         }
-        if (copyH > 0) {
-            _appkit_window_copy_staging_pixels(srcBytes, srcW, srcH, srcBpr,
-                                               dstBytes, dstW, copyH, dstBpr);
-        }
-        IOSurfaceUnlock(ioSurf, 0, NULL);
+        IOSurfaceUnlock(targetSurf, 0, NULL);
     }
     O2SurfaceUnlock(staging);
-    CFRelease(ioSurf);
-    [self _attachIOSurfaceIfNeeded];
+    CFRelease(targetSurf);
+
+    if (swapped) {
+        st->backSurface = frontSurf;
+        _ioSurface = targetSurf;
+        st->backNeedsFullCopy = NO;
+        st->hasPrevDirtyPx = YES;
+        st->prevX0 = curX0;
+        st->prevY0 = curY0;
+        st->prevX1 = curX1;
+        st->prevY1 = curY1;
+        [st scheduleIdleReleaseForWindow:self];
+        if (outSwapped != NULL)
+            *outSwapped = YES;
+    } else {
+        /* Any non-swapping present writes only the front surface, so the
+         * back surface is now behind and must take a full copy on next swap. */
+        st->backNeedsFullCopy = YES;
+        st->hasPrevDirtyPx = NO;
+        [self _attachIOSurfaceIfNeeded];
+    }
+
+    if (outDirtyRect != NULL) {
+        *outDirtyRect = CGRectMake((CGFloat)curX0, (CGFloat)curY0,
+                                   (CGFloat)(curX1 - curX0), (CGFloat)(curY1 - curY0));
+    }
+    return YES;
+}
+
+-(void)_presentStagingSurfaceToIOSurface {
+    (void)[self _presentStagingSurfaceToIOSurfaceReturningDirtyRect:NULL swapped:NULL];
 }
 
 -(void)_invalidateTitlebar {
@@ -824,6 +1121,7 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
             CFRelease((IOSurfaceRef)_ioSurface);
             _ioSurface = NULL;
         }
+        [self _resetDoubleBufferState];
         [self _setIOSurfaceAttached:NO];
         [self _setHasGLContent:NO];
         IOSurfaceRef ioSurf = [self _createBackingIOSurfaceForWidth:w height:h];
@@ -2800,9 +3098,22 @@ static char kEdenWindowDrawnAppearanceSigKey;
 }
 
 -(void)_edenNoteRedrawFromView:(NSView *)view rect:(NSRect)rect {
-    if (view == nil || _contentView == nil || _backgroundView == nil)
+    if (view == nil)
         return;
     NSRect drawn = [view convertRect:rect toView:nil];
+    NSRect winBounds = NSMakeRect(0.0, 0.0, _frame.size.width, _frame.size.height);
+    NSRect clipped = NSIntersectionRect(drawn, winBounds);
+    if (!NSIsEmptyRect(clipped)) {
+        _EdenWindowDoubleBufferState *st = [self _doubleBufferState];
+        if (st->hasPendingDirty)
+            st->pendingDirtyLogical = NSUnionRect(st->pendingDirtyLogical, clipped);
+        else {
+            st->pendingDirtyLogical = clipped;
+            st->hasPendingDirty = YES;
+        }
+    }
+    if (_contentView == nil || _backgroundView == nil)
+        return;
     NSRect contentRect = [_contentView convertRect:[_contentView bounds] toView:nil];
     NSRect frameRect = [_backgroundView convertRect:[_backgroundView bounds] toView:nil];
     if (!NSContainsRect(drawn, contentRect) && !NSContainsRect(drawn, frameRect))
@@ -2828,11 +3139,18 @@ static char kEdenWindowDrawnAppearanceSigKey;
                 [self _syncFrameFromSkyLight];
             }
             O2ContextFlush(_context);
-            [self _presentStagingSurfaceToIOSurface];
+            CGRect dirtyRect = _appkit_window_logical_to_skylight_local_rect(
+                _frame.size, (double)[self backingScaleFactor]);
+            BOOL swapped = NO;
+            BOOL presented = [self _presentStagingSurfaceToIOSurfaceReturningDirtyRect:&dirtyRect
+                                                                               swapped:&swapped];
             if(_slsConnection != 0 && _slsWindowID != 0 && _isVisible) {
-                SLSFlushWindow(_slsConnection, _slsWindowID, NULL,
-                               _appkit_window_logical_to_skylight_local_rect(
-                                   _frame.size, (double)[self backingScaleFactor]));
+                if (swapped && _ioSurface != NULL) {
+                    SLSSetWindowSurfaceInRect(_slsConnection, _slsWindowID,
+                                              (IOSurfaceRef)_ioSurface, dirtyRect);
+                } else if (presented) {
+                    SLSFlushWindow(_slsConnection, _slsWindowID, NULL, dirtyRect);
+                }
                 /* Only remember the appearance of content actually drawn;
                  * a flush with stale pixels must not look up to date. */
                 NSNumber *drawn =
@@ -3240,6 +3558,7 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
 
     case NSWindowOut:
      _isVisible=NO;
+     [self _releaseBackSurfaceForIdleOrHide];
      if(_slsConnection != 0 && _slsWindowID != 0)
          SLSOrderWindow(_slsConnection, _slsWindowID, kCGSOrderOut, 0);
      if (![self isKindOfClass:[NSPanel class]] && (_styleMask & NSAppKitPrivateWindow) == 0) {
@@ -3592,7 +3911,7 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
    [self orderWindow:NSWindowOut relativeTo:0];
 }
 
--(void)performClose:sender
+-(void)_edenCloseWindowIfAllowed
 {
   if([_delegate respondsToSelector:@selector(windowShouldClose:)])
     {
@@ -3605,23 +3924,28 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
         return;
     }
 
+  // Clicking the close button on a Window generates a performClose:, in a non-modal case we just close the window. If the window is a modal window, we abort the session, but do not close the window. So far it looks like we should not close the window too.
+
+  if([NSApp modalWindow]==self)
+    [NSApp abortModal];
+  else
+    [self close];
+}
+
+-(void)performClose:sender
+{
+  // NSWindow asks the document first, then the window delegate.
   NSDocument * document = [_windowController document];
-  if (document)
+  if (document != nil)
     {
       [document shouldCloseWindowController:_windowController
                                    delegate:self
                         shouldCloseSelector:@selector(_document:shouldClose:contextInfo:)
                                 contextInfo:NULL];
+      return;
     }
-  else
-    {
-    // Clicking the close button on a Window generates a performClose:, in a non-modal case we just close the window. If the window is a modal window, we abort the session, but do not close the window. So far it looks like we should not close the window too.
 
-        if([NSApp modalWindow]==self)
-            [NSApp abortModal];
-        else
-           [self close];
-    }
+  [self _edenCloseWindowIfAllowed];
 }
 
 -(void)_document:(NSDocument *)document shouldClose:(BOOL)shouldClose contextInfo:(void *)context
@@ -3629,7 +3953,7 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
   // Callback used by performClose:
   if (shouldClose)
     {
-      [self close];
+      [self _edenCloseWindowIfAllowed];
     }
 }
 
@@ -3692,6 +4016,7 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
 -(void)miniaturize:sender {
     _isMiniaturized = YES;
     _isZoomed = NO;
+    [self _releaseBackSurfaceForIdleOrHide];
     [self _updateWSState];
 }
 
@@ -4015,6 +4340,7 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
 -(void)platformWindowWillBeginSizing:(CGWindow *)window {
    [self postNotificationName:NSWindowWillStartLiveResizeNotification];
     _isInLiveResize=YES;
+   [self _releaseBackSurfaceForIdleOrHide];
    [_backgroundView viewWillStartLiveResize];
 }
 
@@ -4522,8 +4848,18 @@ static void _invalidateVEVSubtree(NSView *view) {
     if (_slsConnection == 0 || _slsWindowID == 0)
         return NO;
     CGRect slBounds = CGRectZero;
-    if (SLSGetWindowBounds(_slsConnection, _slsWindowID, &slBounds) != kSLSErrorSuccess)
+    int liveResizing = 0;
+    if (SLSGetWindowBoundsAndLiveResize(_slsConnection, _slsWindowID, &slBounds, &liveResizing) != kSLSErrorSuccess)
         return NO;
+    _EdenWindowDoubleBufferState *st =
+        objc_getAssociatedObject(self, &kEdenWindowDoubleBufferKey);
+    if (st != nil || liveResizing != 0) {
+        if (st == nil)
+            st = [self _doubleBufferState];
+        st->serverLiveResizing = (liveResizing != 0);
+        if (liveResizing != 0 && st->backSurface != NULL)
+            [self _releaseBackSurfaceForIdleOrHide];
+    }
     return [self _syncFrameFromSkyLightBounds:slBounds
                                  screenHeight:(double)[self _slsScreenHeight]
                                  backingScale:(double)[self backingScaleFactor]];

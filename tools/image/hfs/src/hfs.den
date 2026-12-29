@@ -133,7 +133,9 @@ fn errno_text(path: string, e: fs.Error) -> string {
             return "[Errno 13] Permission denied: {py_repr(path)}"
         case .Exists(_):
             return "[Errno 17] File exists: {py_repr(path)}"
-        case .Io(_):
+        case .Busy(_):
+            return "[Errno 16] Resource busy: {py_repr(path)}"
+        case .Io(_, _):
             return errno_text_io(path.clone())
     }
 }
@@ -1650,15 +1652,15 @@ fn do_build_write(output: string, root: string, has_root: bool, label: string
         sectors: part_sectors}
 }
 
-fn match_stream(own r: Result[io.Stream, fs.Error]
-    path: string) -> Result[io.Stream, Fail] {
+fn match_stream(own r: Result[io.Output, fs.Error]
+    path: string) -> Result[io.Output, Fail] {
     return r or e {
         return Err(fail(errno_text(path.clone(), e.clone())))
     }
 }
 
 // macOS refuses a single write of 2 GiB or more, so write in pieces.
-fn write_all_st(path: string, st: io.Stream, data: []u8) -> Result[void, Fail] {
+fn write_all_st(path: string, st: io.Output, data: []u8) -> Result[void, Fail] {
     piece := 67108864
     mut off := 0
     for _ in 0..math.sat_add(data.len / piece, 1) {

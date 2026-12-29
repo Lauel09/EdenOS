@@ -39,24 +39,6 @@ release_bootslot() {
     fi
 }
 
-find_edk2() {
-    _qbin="$1"
-    _fname="$2"
-    _qdir=$(dirname -- "$_qbin")
-    for _cand in \
-        "$_qdir/../share/qemu/$_fname" \
-        "/usr/local/share/qemu/$_fname" \
-        "/usr/share/qemu/$_fname" \
-        "/usr/share/edk2/aarch64/$_fname" \
-        "/usr/share/edk2/ovmf/$_fname"; do
-        if [ -r "$_cand" ]; then
-            echo "$_cand"
-            return 0
-        fi
-    done
-    return 1
-}
-
 resolve_sdk() {
     _a="$1"
     gate_arch_vars "$_a"
@@ -525,9 +507,9 @@ run_guest_gate() {
     gate_arch_vars "$_arch"
     _sys="$EDEN_SYSROOT"
 
-    _qbin=$(command -v qemu-system-aarch64 2>/dev/null || true)
-    [ -n "$_qbin" ] || gate_die "qemu-system-aarch64 not found in PATH"
-    _edk2=$(find_edk2 "$_qbin" "edk2-aarch64-code.fd") || gate_die "edk2-aarch64-code.fd not found"
+    eden_qemu_select arm64 --firmware
+    _qbin="$EDEN_QEMU_BIN"
+    _edk2="$EDEN_QEMU_FW"
 
     _stage="$_out/stage-root"
     cleanup_gate() {

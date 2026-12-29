@@ -6,6 +6,7 @@ set -euo pipefail
 
 export PATH="/opt/homebrew/bin:$PATH"
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
+. "$ROOT/tools/lib/qemu.sh"
 cd "$ROOT"
 
 ARCH="both"
@@ -29,8 +30,6 @@ SDK_ARM64="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-arm6
 SDK_AMD64="$ROOT/out/amd64-sdk"
 SYSROOT_ARM64="${GATE_SYSROOT_ARM64:-$BUILD/sysroot-arm64}"
 SYSROOT_AMD64="${GATE_SYSROOT_AMD64:-$BUILD/sysroot-amd64}"
-FW_ARM64="${LADDER_FW:-/opt/homebrew/share/qemu/edk2-aarch64-code.fd}"
-FW_AMD64="${OVMF_CODE:-/opt/homebrew/share/qemu/edk2-x86_64-code.fd}"
 PROBE_SRC="$ROOT/tools/tests/HB-L1-corpse-pty-procinfo-probe.c"
 RC_SRC="$ROOT/CoreServices/ReportCrash/ReportCrash.c"
 RC_PLIST="$ROOT/CoreServices/ReportCrash/com.apple.ReportCrash.plist"
@@ -216,9 +215,10 @@ run_arm64() {
     release_buildlock
 
     acquire_bootslot
+    eden_qemu_select arm64 --firmware
     run_qemu_probe arm64 "$dir/serial.log" "$dir/qemu.stderr" "$ARM64_TIMEOUT" \
-        qemu-system-aarch64 -M virt,gic-version=3,highmem=on -accel hvf -cpu host \
-        -m 2G -smp 2 -bios "$FW_ARM64" \
+        "$EDEN_QEMU_BIN" -M virt,gic-version=3,highmem=on -accel hvf -cpu host \
+        -m 2G -smp 2 -bios "$EDEN_QEMU_FW" \
         -drive "if=none,id=esp,format=raw,file=$dir/corpse-pty-procinfo.esp.img" \
         -device virtio-blk-device,drive=esp \
         -device ahci,id=ahci0 \
@@ -240,12 +240,13 @@ run_amd64() {
         -o "$dir/corpse-pty-procinfo.img" --verify > "$dir/mkimage.log" 2>&1
 
     acquire_bootslot
+    eden_qemu_select amd64 --firmware
     run_qemu_probe amd64 "$dir/serial.log" "$dir/qemu.stderr" "$AMD64_TIMEOUT" \
-        qemu-system-x86_64 -M q35 -cpu Penryn -smp 2 -m 2G -accel tcg \
+        "$EDEN_QEMU_BIN" -M q35 -cpu Penryn -smp 2 -m 2G -accel tcg \
         -device virtio-rng-pci \
         -drive "file=$dir/corpse-pty-procinfo.esp.img,format=raw,file.locking=off" \
         -drive "file=$dir/corpse-pty-procinfo.hfs.img,format=raw,file.locking=off" \
-        -drive "if=pflash,format=raw,readonly=on,file=$FW_AMD64" \
+        -drive "if=pflash,format=raw,readonly=on,file=$EDEN_QEMU_FW" \
         -snapshot -display none -monitor none \
         -no-reboot -no-shutdown -serial stdio || true
     release_bootslot

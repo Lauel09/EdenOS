@@ -44,8 +44,10 @@ GATE="sh tools/tests/HB-GUI-interact-gate.sh --arch arm64"
 
 GUI_DIRS="CoreServices/SkyLightServer CoreServices/Dock CoreServices/SystemUIServer
 CoreServices/SystemSettings CoreServices/loginwindow Frameworks/AppKit Frameworks/CoreText
+Frameworks/SkyLight
 Kernel/IOKitUser/hid.subproj Kernel/Extensions/IOHIDFamily Kernel/Extensions/EdenVirtIOHID
 Kernel/Extensions/IOVirtIOGPU Kernel/Extensions/EdenIntelHDA include/eden/HarmonyMetrics.h
+SystemLibrary/LaunchDaemons/com.apple.WindowServer.plist
 tools/qemu/eden-desktop.sh tools/tests/HB-GUI-interact-gate.sh
 tools/tests/desktop-e2e/gui_interact_driver.py tools/tests/desktop-e2e/gui_probes.py
 tools/tests/desktop-e2e/panic_capture.py tools/tests/desktop-e2e/build-gui-probes.sh

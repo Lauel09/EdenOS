@@ -8,6 +8,7 @@ set -euo pipefail
 
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
+. "$ROOT/tools/lib/qemu.sh"
 cd "$ROOT"
 
 ARCH="both"
@@ -33,8 +34,6 @@ SDK_ARM64="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm
 SDK_AMD64="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS.sdk"
 SYSROOT_ARM64="${GATE_SYSROOT_ARM64:-$BUILD/sysroot-arm64}"
 SYSROOT_AMD64="${GATE_SYSROOT_AMD64:-$BUILD/sysroot-amd64}"
-FW_ARM64="${LADDER_FW:-/opt/homebrew/share/qemu/edk2-aarch64-code.fd}"
-FW_AMD64="${OVMF_CODE:-/opt/homebrew/share/qemu/edk2-x86_64-code.fd}"
 SMP="${P8_KERN1_SMP:-4}"
 ARM64_TIMEOUT="${P8_KERN1_ARM64_TIMEOUT:-120}"
 AMD64_TIMEOUT="${P8_KERN1_AMD64_TIMEOUT:-360}"
@@ -293,18 +292,20 @@ run_boot_arch() {
     local qargs=()
     if [ "$arch_tag" = "arm64" ]; then
         timeout_s="$ARM64_TIMEOUT"
-        qargs=(/opt/homebrew/bin/qemu-system-aarch64
+        eden_qemu_select arm64 --firmware
+        qargs=("$EDEN_QEMU_BIN"
             -M virt,gic-version=3,highmem=on -accel hvf -cpu host -smp "$SMP" -m 2G
-            -bios "$FW_ARM64"
+            -bios "$EDEN_QEMU_FW"
             -drive "if=none,id=root,format=raw,cache=writeback,file=$img"
             -device virtio-blk-pci,drive=root,disable-legacy=on
             -device virtio-rng-device
             -display none -monitor none -no-reboot -serial stdio)
     else
         timeout_s="$AMD64_TIMEOUT"
-        qargs=(/opt/homebrew/bin/qemu-system-x86_64
+        eden_qemu_select amd64 --firmware
+        qargs=("$EDEN_QEMU_BIN"
             -M q35 -cpu Penryn -m 2G -accel tcg
-            -drive "if=pflash,format=raw,readonly=on,file=$FW_AMD64"
+            -drive "if=pflash,format=raw,readonly=on,file=$EDEN_QEMU_FW"
             -drive "if=none,id=root,format=raw,cache=writeback,file=$img"
             -device virtio-blk-pci,drive=root,disable-legacy=on
             -device virtio-rng-pci

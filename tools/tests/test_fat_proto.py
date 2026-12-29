@@ -19,6 +19,9 @@ import unittest
 from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "lib"))
+from eden_denim import denim_compiler  # noqa: E402
+
 ROOT = os.path.dirname(HERE)
 PY = sys.executable
 PY_FAT = os.path.join(ROOT, "image", "fat.py")
@@ -132,16 +135,7 @@ USAGE_CASES = [
 
 
 def _proto_bin():
-    exe = os.environ.get("PROTO")
-    if exe:
-        return exe
-    found = shutil.which("denim")
-    if found:
-        return found
-    cand = os.path.expanduser("~/.local/bin/denim")
-    if os.path.exists(cand):
-        return cand
-    raise unittest.SkipTest("denim compiler not found (set PROTO)")
+    return denim_compiler("PROTO")
 
 
 def _heading(text):

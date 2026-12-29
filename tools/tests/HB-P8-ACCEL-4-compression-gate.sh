@@ -29,6 +29,7 @@ while [ "$#" -gt 0 ]; do
 done
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
+. "$ROOT/tools/lib/qemu.sh"
 BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 COORD=$(CDPATH= cd -- "$ROOT/../coord" && pwd -P)
 TC="$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain"
@@ -283,34 +284,18 @@ run_gate() {
     release_lock
 
     echo "=== [$_arch] Cold-booting QEMU ==="
-    python3 - "$_arch" "$_out" << 'PYEOF'
+    eden_qemu_select "$_arch" --firmware
+    python3 - "$_arch" "$_out" "$EDEN_QEMU_BIN" "$EDEN_QEMU_FW" << 'PYEOF'
 import os, select, shutil, subprocess, sys, time
 
-arch, out = sys.argv[1], sys.argv[2]
+arch, out, qemu_bin, bios_fd = sys.argv[1:5]
 esp, hfs = os.path.join(out, "gate.esp.img"), os.path.join(out, "gate.hfs.img")
-
-def find_tool(name):
-    p = shutil.which(name)
-    if p:
-        return p
-    for prefix in ("/opt/homebrew", "/usr/local"):
-        cand = os.path.join(prefix, "bin", name)
-        if os.path.isfile(cand) and os.access(cand, os.X_OK):
-            return cand
-    raise RuntimeError(f"Missing required tool: {name}")
-
-def find_edk2(fd_name):
-    for prefix in ("/opt/homebrew", "/usr/local", "/usr"):
-        cand = os.path.join(prefix, "share", "qemu", fd_name)
-        if os.path.isfile(cand):
-            return cand
-    raise RuntimeError(f"Missing EDK2 firmware: {fd_name}")
 
 if arch == "arm64":
     argv = [
-        find_tool("qemu-system-aarch64"), "-M", "virt,gic-version=3,highmem=on",
+        qemu_bin, "-M", "virt,gic-version=3,highmem=on",
         "-accel", "hvf", "-cpu", "host", "-m", "2G", "-smp", "2",
-        "-bios", find_edk2("edk2-aarch64-code.fd"),
+        "-bios", bios_fd,
         "-drive", f"if=none,id=esp,format=raw,file={esp},file.locking=off",
         "-device", "virtio-blk-device,drive=esp", "-device", "virtio-rng-device",
         "-device", "ahci,id=ahci0",
@@ -320,11 +305,11 @@ if arch == "arm64":
     ]
 else:
     argv = [
-        find_tool("qemu-system-x86_64"), "-M", "q35", "-cpu", "Penryn",
+        qemu_bin, "-M", "q35", "-cpu", "Penryn",
         "-m", "2G", "-accel", "tcg", "-device", "virtio-rng-pci",
         "-drive", f"file={esp},format=raw,file.locking=off",
         "-drive", f"file={hfs},format=raw,file.locking=off",
-        "-drive", f"if=pflash,format=raw,readonly=on,file={find_edk2('edk2-x86_64-code.fd')}",
+        "-drive", f"if=pflash,format=raw,readonly=on,file={bios_fd}",
         "-device", "virtio-gpu-pci,xres=1280,yres=800",
     ]
 

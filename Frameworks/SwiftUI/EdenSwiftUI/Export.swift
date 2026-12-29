@@ -4157,6 +4157,26 @@ public struct AccessibilityFocusState<Value: Hashable> {
     }
 }
 
+private struct _EdenOnChangeView<Content: View, Value: Equatable>: View, _LayoutNodeConvertible {
+    typealias Body = Never
+    let content: Content
+    let value: Value
+    let initial: Bool
+    let action: (Value, Value) -> Void
+
+    var body: Never { fatalError() }
+
+    func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        let node = resolveViewToLayoutNode(content, environment: environment)
+        ActiveEvaluationContext._edenResolveOnChange(
+            value: value,
+            initial: initial,
+            action: action
+        )
+        return node
+    }
+}
+
 extension View {
     public func textSelection<S: TextSelectability>(_ selectability: S) -> some View {
         _ = selectability
@@ -4168,10 +4188,7 @@ extension View {
         initial: Bool = false,
         _ action: @escaping (_ oldValue: V, _ newValue: V) -> Void
     ) -> some View {
-        if initial {
-            action(value, value)
-        }
-        return self
+        return _EdenOnChangeView(content: self, value: value, initial: initial, action: action)
     }
 
     public func onChange<V: Equatable>(
@@ -4179,11 +4196,9 @@ extension View {
         initial: Bool = false,
         _ action: @escaping () -> Void
     ) -> some View {
-        _ = value
-        if initial {
+        return _EdenOnChangeView(content: self, value: value, initial: initial) { _, _ in
             action()
         }
-        return self
     }
 
     public func focused<Value: Hashable>(_ binding: FocusState<Value>.Binding, equals value: Value) -> some View {

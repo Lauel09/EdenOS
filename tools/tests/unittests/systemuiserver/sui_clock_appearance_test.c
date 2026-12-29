@@ -8,6 +8,8 @@
 #include "Popups/SUIAppearancePopover.h"
 #include "Popups/SUIClockPopover.h"
 #include "Popups/SUIPopoverHost.h"
+#include "SUIAppState.h"
+#include "SUIStatusStrip.h"
 
 #include <assert.h>
 #include <math.h>
@@ -15,6 +17,101 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+/* ---- Host stand-ins for SkyLight / SystemUIServer.m seams used by SUIAppState.m ---- */
+
+static int g_test_saved_dark = 0;
+static int g_test_sls_set_calls = 0;
+static int g_test_sls_last_dark = -1;
+static unsigned int g_test_sls_last_cid = 0;
+
+CFPropertyListRef CFPreferencesCopyValue(CFStringRef key, CFStringRef appName, CFStringRef user,
+                                         CFStringRef host) {
+    (void)user;
+    (void)host;
+    if (key != NULL && appName != NULL &&
+        CFStringCompare(key, CFSTR("AppleInterfaceStyle"), 0) == kCFCompareEqualTo &&
+        CFStringCompare(appName, kCFPreferencesAnyApplication, 0) == kCFCompareEqualTo) {
+        return g_test_saved_dark ? CFRetain(CFSTR("Dark")) : NULL;
+    }
+    return NULL;
+}
+
+Boolean CFPreferencesSynchronize(CFStringRef appName, CFStringRef user, CFStringRef host) {
+    (void)user;
+    (void)host;
+    return appName != NULL &&
+                   CFStringCompare(appName, kCFPreferencesAnyApplication, 0) == kCFCompareEqualTo
+               ? true
+               : false;
+}
+
+int SLSGetDisplayBackingScaleFactor(unsigned int display, double *outScale) {
+    (void)display;
+    if (outScale)
+        *outScale = 1.0;
+    return 0;
+}
+
+int SLSSetAppearanceMode(CGSConnectionID cid, int darkMode) {
+    g_test_sls_set_calls++;
+    g_test_sls_last_dark = darkMode;
+    g_test_sls_last_cid = (unsigned int)cid;
+    return 0;
+}
+
+int SLSGetHarmonyPreferences(CGSConnectionID cid, SLHarmonyPreferences *outPrefs) {
+    (void)cid;
+    (void)outPrefs;
+    return 1;
+}
+
+int SLSSetHarmonyPreferences(CGSConnectionID cid, const SLHarmonyPreferences *prefs) {
+    (void)cid;
+    (void)prefs;
+    return 0;
+}
+
+void SUIStatusStripDestroy(SUIStatusStrip *strip) {
+    (void)strip;
+}
+
+bool SUIStatusStripApplyTheme(SUIStatusStrip *strip, const HSUITheme *theme) {
+    (void)strip;
+    (void)theme;
+    return false;
+}
+
+void SUISoundPopoverDestroy(SUISoundPopover *popover) {
+    (void)popover;
+}
+
+bool SUISoundPopoverIsDragging(const SUISoundPopover *popover) {
+    (void)popover;
+    return false;
+}
+
+bool SUISoundPopoverSyncExternalState(SUISoundPopover *popover, float volume, bool muted) {
+    (void)popover;
+    (void)volume;
+    (void)muted;
+    return false;
+}
+
+void SUIWiFiPopoverDestroy(SUIWiFiPopover *popover) {
+    (void)popover;
+}
+
+void LSRecentItemsAddApplication(CFStringRef path) {
+    (void)path;
+}
+
+void sui_render_locked(void) {}
+void sui_render_menu_locked(void) {}
+void sui_render_submenu_locked(void) {}
+void sui_write_ready_locked(void) {}
+void sui_invalidate_sym_cache_locked(void) {}
+void sui_apply_window_materials_locked(void) {}
 
 /* Unit-test-only stub for CoreUI symbol rasterizer. */
 CGImageRef CUICopyTintedSystemSymbolImage(CFStringRef symbolName, double pointSize, double scale,
@@ -1013,11 +1110,44 @@ static void test_clock_and_appearance_classic_dark_bevel_and_selected_tiles(void
     printf("[PASS] test_clock_and_appearance_classic_dark_bevel_and_selected_tiles\n");
 }
 
+static void test_saved_dark_startup_pushes_to_skylight(void) {
+    g_sui.cid = 1;
+    g_sui.carender = MACH_PORT_NULL;
+    g_sui.dark_mode = 0;
+    g_sui.last_sls_dark = -1;
+    g_sui.harmony_family = CUIHarmonyThemeFamilyModern;
+    g_sui.harmony_accent = CUIHarmonyAccentTeal;
+    g_sui.harmony_blur = 0;
+
+    g_test_saved_dark = 1;
+    g_test_sls_set_calls = 0;
+    g_test_sls_last_dark = -1;
+    g_test_sls_last_cid = 0;
+    int dark = -1;
+    uint32_t fam = 99, acc = 99, blur = 99;
+    (void)sui_sync_harmony_prefs(-1, &dark, &fam, &acc, &blur);
+    assert(dark == 1);
+    assert(fam == CUIHarmonyThemeFamilyModern && acc == CUIHarmonyAccentTeal && blur == 0);
+    assert(g_test_sls_set_calls == 1 && g_test_sls_last_dark == 1 && g_test_sls_last_cid == 1);
+
+    g_test_saved_dark = 0;
+    g_sui.dark_mode = 1;
+    g_test_sls_set_calls = 0;
+    g_test_sls_last_dark = -1;
+    g_test_sls_last_cid = 0;
+    dark = -1;
+    (void)sui_sync_harmony_prefs(-1, &dark, &fam, &acc, &blur);
+    assert(dark == 0);
+    assert(g_test_sls_set_calls == 1 && g_test_sls_last_dark == 0 && g_test_sls_last_cid == 1);
+    printf("[PASS] test_saved_dark_startup_pushes_to_skylight\n");
+}
+
 int main(void) {
     test_clock_calendar_math();
     test_clock_popover_layout_render_and_interactions();
     test_appearance_popover_controls_and_lock_suppression();
     test_clock_and_appearance_classic_dark_bevel_and_selected_tiles();
+    test_saved_dark_startup_pushes_to_skylight();
     printf("ALL sui_clock_appearance_test PASSED\n");
     return 0;
 }

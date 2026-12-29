@@ -159,6 +159,17 @@ public protocol _EdenEnvironmentProperty {
     static func _edenInjectEnvironment(environment: EnvironmentValues, into storage: UnsafeMutableRawPointer)
 }
 
+/// Internal SPI used by environment properties that observe their object and
+/// keep one subscription per view for as long as that view is in the tree.
+public protocol _EdenEnvironmentObjectProperty {
+    static func _edenInjectEnvironmentObject(
+        environment: EnvironmentValues,
+        host: AnyViewGraphHost,
+        key: String,
+        into storage: UnsafeMutableRawPointer
+    )
+}
+
 @_silgen_name("swift_reflectionMirror_recursiveCount")
 private func _edenReflectionChildCount(_ type: Any.Type) -> Int
 
@@ -166,20 +177,36 @@ private func _edenReflectionChildCount(_ type: Any.Type) -> Int
 private func _edenReflectionChildOffset(_ type: Any.Type, index: Int) -> Int
 
 @inline(never)
-private func _edenInjectEnvironmentProperties<V>(of view: inout V, environment: EnvironmentValues) {
+private func _edenInjectEnvironmentProperties<V>(
+    of view: inout V,
+    environment: EnvironmentValues,
+    host: AnyViewGraphHost?,
+    path: [String]
+) {
     let mirror = Mirror(reflecting: view)
     guard mirror.displayStyle == .struct else { return }
     let children = Array(mirror.children)
     guard !children.isEmpty else { return }
     let count = _edenReflectionChildCount(V.self)
     guard count == children.count else { return }
+    let pathKey = path.joined(separator: "/")
     withUnsafeMutableBytes(of: &view) { rawBuffer in
         guard let base = rawBuffer.baseAddress else { return }
         for (index, child) in children.enumerated() {
             let childType = type(of: child.value)
-            guard let updatable = childType as? _EdenEnvironmentProperty.Type else { continue }
             let offset = _edenReflectionChildOffset(V.self, index: index)
-            updatable._edenInjectEnvironment(environment: environment, into: base + offset)
+            if let updatable = childType as? _EdenEnvironmentProperty.Type {
+                updatable._edenInjectEnvironment(environment: environment, into: base + offset)
+            }
+            if let host, let subscribing = childType as? _EdenEnvironmentObjectProperty.Type {
+                let key = "\(pathKey)#environmentObject#\(index)#\(childType)"
+                subscribing._edenInjectEnvironmentObject(
+                    environment: environment,
+                    host: host,
+                    key: key,
+                    into: base + offset
+                )
+            }
         }
     }
 }
@@ -229,23 +256,32 @@ public func resolveViewToLayoutNode<V: View>(_ view: V, environment: Environment
     let prevPath = ActiveEvaluationContext.currentPath
     let prevSlot = ActiveEvaluationContext.stateSlotIndex
     let prevAppearanceSlot = ActiveEvaluationContext.appearanceSlotIndex
+    let prevOnChangeSlot = ActiveEvaluationContext.onChangeSlotIndex
     let prevEnv = ActiveEvaluationContext.currentEnvironment
 
     ActiveEvaluationContext.currentPath = prevPath + [String(describing: V.self)]
     ActiveEvaluationContext.stateSlotIndex = 0
     ActiveEvaluationContext.appearanceSlotIndex = 0
+    ActiveEvaluationContext.onChangeSlotIndex = 0
     ActiveEvaluationContext.currentEnvironment = environment
 
     defer {
         ActiveEvaluationContext.currentPath = prevPath
         ActiveEvaluationContext.stateSlotIndex = prevSlot
         ActiveEvaluationContext.appearanceSlotIndex = prevAppearanceSlot
+        ActiveEvaluationContext.onChangeSlotIndex = prevOnChangeSlot
         ActiveEvaluationContext.currentEnvironment = prevEnv
     }
 
     var mutableView = view
-    _edenInjectEnvironmentProperties(of: &mutableView, environment: environment)
-    if let host = ActiveEvaluationContext.currentHost {
+    let host = ActiveEvaluationContext.currentHost
+    _edenInjectEnvironmentProperties(
+        of: &mutableView,
+        environment: environment,
+        host: host,
+        path: ActiveEvaluationContext.currentPath
+    )
+    if let host {
         _edenInjectStateProperties(of: &mutableView, host: host, path: ActiveEvaluationContext.currentPath)
     }
     return resolveViewToLayoutNode(mutableView.body, environment: environment)
@@ -284,10 +320,13 @@ public struct TupleView<T>: View, _LayoutNodeConvertible {
             if let v = child.value as? any View {
                 let prevPath = ActiveEvaluationContext.currentPath
                 let prevAppearanceSlot = ActiveEvaluationContext.appearanceSlotIndex
+                let prevOnChangeSlot = ActiveEvaluationContext.onChangeSlotIndex
                 ActiveEvaluationContext.currentPath = prevPath + ["tuple[\(idx)]"]
                 ActiveEvaluationContext.appearanceSlotIndex = 0
+                ActiveEvaluationContext.onChangeSlotIndex = 0
                 let node = _resolveExistentialView(v, environment: environment)
                 ActiveEvaluationContext.appearanceSlotIndex = prevAppearanceSlot
+                ActiveEvaluationContext.onChangeSlotIndex = prevOnChangeSlot
                 ActiveEvaluationContext.currentPath = prevPath
                 if case .group(let nested) = node {
                     result.append(contentsOf: nested)
@@ -328,12 +367,30 @@ extension _ConditionalContent: View where TrueContent: View, FalseContent: View 
 
 extension _ConditionalContent: _LayoutNodeConvertible where TrueContent: View, FalseContent: View {
     public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        let prevPath = ActiveEvaluationContext.currentPath
+        let prevStateSlot = ActiveEvaluationContext.stateSlotIndex
+        let prevAppearanceSlot = ActiveEvaluationContext.appearanceSlotIndex
+        let prevOnChangeSlot = ActiveEvaluationContext.onChangeSlotIndex
+        let node: LayoutNode
         switch storage {
         case .trueContent(let v):
-            return resolveViewToLayoutNode(v, environment: environment)
+            ActiveEvaluationContext.currentPath = prevPath + ["conditional[true]"]
+            ActiveEvaluationContext.stateSlotIndex = 0
+            ActiveEvaluationContext.appearanceSlotIndex = 0
+            ActiveEvaluationContext.onChangeSlotIndex = 0
+            node = resolveViewToLayoutNode(v, environment: environment)
         case .falseContent(let v):
-            return resolveViewToLayoutNode(v, environment: environment)
+            ActiveEvaluationContext.currentPath = prevPath + ["conditional[false]"]
+            ActiveEvaluationContext.stateSlotIndex = 0
+            ActiveEvaluationContext.appearanceSlotIndex = 0
+            ActiveEvaluationContext.onChangeSlotIndex = 0
+            node = resolveViewToLayoutNode(v, environment: environment)
         }
+        ActiveEvaluationContext.currentPath = prevPath
+        ActiveEvaluationContext.stateSlotIndex = prevStateSlot
+        ActiveEvaluationContext.appearanceSlotIndex = prevAppearanceSlot
+        ActiveEvaluationContext.onChangeSlotIndex = prevOnChangeSlot
+        return node
     }
 }
 
@@ -439,13 +496,24 @@ extension ForEach: View where Content: View {
 extension ForEach: _LayoutNodeConvertible where Content: View {
     public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
         var nodes: [LayoutNode] = []
-        for (idx, item) in data.enumerated() {
+        var idOccurrences: [String: Int] = [:]
+        for (_, item) in data.enumerated() {
+            let elementID = item[keyPath: id]
+            var rawID = String(reflecting: elementID)
+            rawID = rawID.replacingOccurrences(of: "%", with: "%25")
+            rawID = rawID.replacingOccurrences(of: "/", with: "%2F")
+            let occurrence = idOccurrences[rawID, default: 0]
+            idOccurrences[rawID] = occurrence + 1
+            let segment = "forEach[\(rawID.utf8.count):\(rawID)#\(occurrence)]"
             let prevPath = ActiveEvaluationContext.currentPath
             let prevAppearanceSlot = ActiveEvaluationContext.appearanceSlotIndex
-            ActiveEvaluationContext.currentPath = prevPath + ["forEach[\(idx)]"]
+            let prevOnChangeSlot = ActiveEvaluationContext.onChangeSlotIndex
+            ActiveEvaluationContext.currentPath = prevPath + [segment]
             ActiveEvaluationContext.appearanceSlotIndex = 0
+            ActiveEvaluationContext.onChangeSlotIndex = 0
             nodes.append(resolveViewToLayoutNode(content(item), environment: environment))
             ActiveEvaluationContext.appearanceSlotIndex = prevAppearanceSlot
+            ActiveEvaluationContext.onChangeSlotIndex = prevOnChangeSlot
             ActiveEvaluationContext.currentPath = prevPath
         }
         return .group(nodes)

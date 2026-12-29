@@ -325,6 +325,69 @@ static void test_blur_cache_partial_miss_clips(void) {
     free(full);
 }
 
+static void test_blur_partial_clip_middle_of_bar_matches_full(void) {
+    const int W = 512, H = 96, mb_h = 52;
+    const int mx0 = W / 2 - 40, mx1 = W / 2 + 40;
+    size_t bytes = (size_t)W * (size_t)H * 4u;
+    uint8_t *clean = (uint8_t *)malloc(bytes);
+    uint8_t *full = (uint8_t *)malloc(bytes);
+    uint8_t *partial = (uint8_t *)malloc(bytes);
+    assert(clean != NULL && full != NULL && partial != NULL);
+    fill_blur_source(clean, W, H);
+    memcpy(full, clean, bytes);
+    for (int y = 0; y < H; y++) {
+        for (int x = 0; x < W; x++) {
+            uint32_t stale = (255u << 24) | (220u << 16) | (210u << 8) | 235u;
+            memcpy(partial + ((size_t)y * W + x) * 4u, &stale, 4u);
+        }
+    }
+    reset_blur_cache();
+
+    sl_clip_rect_t all = {0, 0, W, H};
+    sl_backdrop_apply_bgra(full, W, H, W * 4, all, 0xFFFF0001u, 0, 0, W, mb_h,
+                           SL_BACKDROP_MATERIAL_MENU, 0, 0.0f, 0.0f, -1.0f, 1.0f, 2.0f);
+
+    /* A status-strip dirty clip in the middle of the bar: only that clip has
+     * clean background in the framebuffer, while pixels outside it still hold
+     * the previously finished menu bar.  Production expands the clip to the
+     * padded menu-bar blur target and recomposites clean background there. */
+    ca_dirty_rect_t dirty = {mx0, 0, mx1, mb_h};
+    ca_blur_clip_target_t targets[CA_BLUR_CLIP_MAX_TARGETS];
+    size_t ntargets =
+        ca_collect_blur_clip_targets(targets, CA_BLUR_CLIP_MAX_TARGETS, NULL, 0, W, mb_h, 0, 2.0f);
+    (void)ca_blur_clip_expand(&dirty, targets, ntargets, CA_BLUR_CLIP_MAX_PASSES);
+    if (dirty.x0 < 0)
+        dirty.x0 = 0;
+    if (dirty.y0 < 0)
+        dirty.y0 = 0;
+    if (dirty.x1 > W)
+        dirty.x1 = W;
+    if (dirty.y1 > H)
+        dirty.y1 = H;
+    for (int y = dirty.y0; y < dirty.y1; y++) {
+        memcpy(partial + (size_t)y * W * 4u + (size_t)dirty.x0 * 4u,
+               clean + (size_t)y * W * 4u + (size_t)dirty.x0 * 4u,
+               (size_t)(dirty.x1 - dirty.x0) * 4u);
+    }
+    sl_clip_rect_t sclip = {dirty.x0, dirty.y0, dirty.x1, dirty.y1};
+    sl_backdrop_apply_bgra(partial, W, H, W * 4, sclip, 0xFFFF0001u, 0, 0, W, mb_h,
+                           SL_BACKDROP_MATERIAL_MENU, 0, 0.0f, 0.0f, -1.0f, 1.0f, 2.0f);
+    int ok = 1;
+    for (int y = 0; y < mb_h; y++) {
+        for (int x = mx0; x < mx1; x++) {
+            const uint8_t *pf = full + ((size_t)y * W + x) * 4u;
+            const uint8_t *pp = partial + ((size_t)y * W + x) * 4u;
+            if (memcmp(pf, pp, 4u) != 0)
+                ok = 0;
+        }
+    }
+    check("blur_partial_clip_middle_of_bar_matches_full", ok);
+    sl_backdrop_set_blur_enabled(0);
+    free(clean);
+    free(full);
+    free(partial);
+}
+
 static void test_blur_cache_params_and_alpha(void) {
     const int W = 256, H = 192;
     size_t bytes = (size_t)W * (size_t)H * 4u;
@@ -558,6 +621,92 @@ static void test_asymmetric_shadow_keeps_four_corners(void) {
     free(fb);
 }
 
+static void test_occlusion_culls_outside_and_below_blur_area(void) {
+    ca_window_snapshot_t wins[3];
+    memset(wins, 0, sizeof(wins));
+    /* Window 0: opaque background window at (0, 0, 800, 600) */
+    wins[0].wid = 1;
+    wins[0].x = 0;
+    wins[0].y = 0;
+    wins[0].w = 800;
+    wins[0].h = 600;
+    wins[0].opaque = 1;
+    wins[0].alpha = 1.0f;
+    wins[0].backdrop_material = SL_BACKDROP_MATERIAL_NONE;
+    /* Window 1: blurred glass window at (100, 100, 200, 200) */
+    wins[1].wid = 2;
+    wins[1].x = 100;
+    wins[1].y = 100;
+    wins[1].w = 200;
+    wins[1].h = 200;
+    wins[1].opaque = 0;
+    wins[1].alpha = 1.0f;
+    wins[1].backdrop_material = SL_BACKDROP_MATERIAL_SIDEBAR;
+    /* Window 2: opaque window above the glass window */
+    wins[2].wid = 3;
+    wins[2].x = 120;
+    wins[2].y = 120;
+    wins[2].w = 600;
+    wins[2].h = 400;
+    wins[2].opaque = 1;
+    wins[2].alpha = 1.0f;
+    wins[2].backdrop_material = SL_BACKDROP_MATERIAL_NONE;
+
+    /* Far outside the blurred window's padded ROI: full occlusion culling allowed even with blur ON. */
+    ca_dirty_rect_t outside = {500, 400, 700, 500};
+    check("occlusion_outside_blur_allows_all",
+          ca_occlusion_max_index_for_clip(outside, wins, 3, 1, 56, 2.0f) == 3u);
+
+    /* Overlapping the blurred window's ROI: cap at window 1 so window 0 below can still cull,
+     * while window 2 above cannot skip drawing window 1's backdrop source. */
+    ca_dirty_rect_t inside = {150, 150, 250, 250};
+    check("occlusion_inside_blur_caps_at_lowest_blur",
+          ca_occlusion_max_index_for_clip(inside, wins, 3, 1, 56, 2.0f) == 1u);
+
+    /* With blur OFF: all windows remain eligible everywhere. */
+    check("occlusion_blur_off_allows_all",
+          ca_occlusion_max_index_for_clip(inside, wins, 3, 0, 56, 2.0f) == 3u);
+}
+
+static void test_blur_cache_scales_with_display_size(void) {
+    reset_blur_cache();
+    sl_backdrop_set_display_size(1280u, 800u);
+    check("blur_cache_1x_floor_16mb",
+          sl_backdrop_cache_max_bytes() == SL_BACKDROP_CACHE_MAX_BYTES);
+
+    sl_backdrop_set_display_size(2560u, 1600u);
+    size_t cap2x = sl_backdrop_cache_max_bytes();
+    check("blur_cache_2x_scales_above_fullscreen",
+          cap2x == (size_t)2560u * 1600u * 4u * 2u && cap2x <= SL_BACKDROP_CACHE_UPPER_CAP_BYTES);
+
+    /* A full 2560x1600 glass window (~16.38 MB output + scratch) must fit in the 2x budget and hit cache. */
+    const int W = 2560, H = 1600;
+    size_t bytes = (size_t)W * (size_t)H * 4u;
+    uint8_t *buf1 = (uint8_t *)calloc(1u, bytes);
+    uint8_t *buf2 = (uint8_t *)calloc(1u, bytes);
+    assert(buf1 != NULL && buf2 != NULL);
+    sl_clip_rect_t tiny = {0, 0, 16, 16};
+    sl_backdrop_apply_bgra(buf1, W, H, W * 4, tiny, 91, 0, 0, W, H,
+                           SL_BACKDROP_MATERIAL_SIDEBAR, 0, 0.0f, 0.0f, -1.0f,
+                           1.0f, 2.0f);
+    sl_backdrop_apply_bgra(buf2, W, H, W * 4, tiny, 91, 0, 0, W, H,
+                           SL_BACKDROP_MATERIAL_SIDEBAR, 0, 0.0f, 0.0f, -1.0f,
+                           1.0f, 2.0f);
+    check("blur_cache_2x_fullscreen_hits_and_fits",
+          g_bd_out_hits == 1 && sl_backdrop_blur_buffer_bytes() > SL_BACKDROP_CACHE_MAX_BYTES &&
+              sl_backdrop_blur_buffer_bytes() <= cap2x);
+
+    /* Shrinking display back to 1x evicts down to <= 16 MB immediately. */
+    sl_backdrop_set_display_size(1280u, 800u);
+    check("blur_cache_shrink_evicts_to_1x_cap",
+          sl_backdrop_cache_max_bytes() == SL_BACKDROP_CACHE_MAX_BYTES &&
+              sl_backdrop_blur_buffer_bytes() <= SL_BACKDROP_CACHE_MAX_BYTES);
+
+    sl_backdrop_set_blur_enabled(0);
+    free(buf1);
+    free(buf2);
+}
+
 int main(void) {
     test_short_wide_shadow_uses_cache();
     test_large_resize_reuses_canonical_shadow();
@@ -567,11 +716,14 @@ int main(void) {
     test_blur_apply_deterministic();
     test_blur_cache_reuses_unchanged_backdrop();
     test_blur_cache_partial_miss_clips();
+    test_blur_partial_clip_middle_of_bar_matches_full();
     test_blur_cache_params_and_alpha();
     test_shadow_const_span_parity();
     test_blur_saturation_preserves_hue();
     test_symmetric_shadow_corner_parity();
     test_asymmetric_shadow_keeps_four_corners();
+    test_occlusion_culls_outside_and_below_blur_area();
+    test_blur_cache_scales_with_display_size();
     printf("SUMMARY: FAILS=%d\n", g_fails);
     return g_fails == 0 ? 0 : 1;
 }

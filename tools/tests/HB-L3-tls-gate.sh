@@ -5,6 +5,7 @@
 set -euo pipefail
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
+. "$ROOT/tools/lib/qemu.sh"
 BASE=$(CDPATH= cd -- "$ROOT/.." && pwd -P)
 BUILD="$BASE/build"
 OUT="$ROOT/out/HB-L3-tls"
@@ -83,15 +84,16 @@ release_lock() { rm -rf "$LOCK" 2>/dev/null || true; }
 run_qemu_check() {
     local arch="$1" esp="$2" hfs="$3" outdir="$4" timeout="$5"
     local serial="$outdir/serial.log" clean="$outdir/serial.clean.log" qerr="$outdir/qemu.stderr"
+    eden_qemu_select "$arch" --firmware
     python3 - "$arch" "$esp" "$hfs" "$serial" "$qerr" "$timeout" <<'PY'
 import os, re, select, subprocess, sys, time
 arch, esp, hfs, serial_p, qerr_p, tout = sys.argv[1:7]
 timeout = float(tout)
 if arch == "arm64":
     argv = [
-        "/opt/homebrew/bin/qemu-system-aarch64",
+        os.environ["EDEN_QEMU_BIN"],
         "-M", "virt,gic-version=3,highmem=on", "-accel", "hvf", "-cpu", "host", "-m", "2G",
-        "-bios", "/opt/homebrew/share/qemu/edk2-aarch64-code.fd",
+        "-bios", os.environ["EDEN_QEMU_FW"],
         "-drive", f"if=none,id=esp,format=raw,file={esp}",
         "-device", "virtio-blk-device,drive=esp",
         "-device", "ahci,id=ahci0",
@@ -104,13 +106,13 @@ if arch == "arm64":
     ]
 else:
     argv = [
-        "/opt/homebrew/bin/qemu-system-x86_64",
+        os.environ["EDEN_QEMU_BIN"],
         "-M", "q35", "-cpu", "Penryn", "-m", "2G", "-accel", "tcg",
         "-device", "virtio-rng-pci",
         "-netdev", "user,id=net0", "-device", "virtio-net-pci,netdev=net0",
         "-drive", f"file={esp},format=raw,file.locking=off",
         "-drive", f"file={hfs},format=raw,file.locking=off",
-        "-drive", f"if=pflash,format=raw,readonly=on,file=/opt/homebrew/share/qemu/edk2-x86_64-code.fd",
+        "-drive", f"if=pflash,format=raw,readonly=on,file=" + os.environ["EDEN_QEMU_FW"],
         "-snapshot", "-display", "none", "-monitor", "none",
         "-no-reboot", "-no-shutdown", "-serial", "stdio",
     ]

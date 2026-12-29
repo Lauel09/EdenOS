@@ -23,6 +23,7 @@ tier0 | UNIT-SKYLIGHT-SHADOW-PARITY | host | sh tools/fleet/verify-code.sh --asa
 tier0 | UNIT-SKYLIGHT-SHADOW-UNITS | host | sh tools/tests/unittests/skylight/shadow_units_test.sh
 tier0 | UNIT-SKYLIGHT-P1-LIVE-80-WIRE | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/p1_live80_wire_validate_test.c CoreServices/cfprefsd/bplist.c -- -Iinclude -ICoreServices/SkyLightServer -ICoreServices/cfprefsd -std=c11 -lm
 tier0 | UNIT-EDEN-VM | host | /usr/bin/python3 -I tools/tests/test_eden_vm.py
+tier0 | UNIT-DENIM-COMPILER | host | /usr/bin/python3 -I tools/tests/test_denim_compiler.py
 tier0 | BUILD-HOST-CLANG | host | sh tools/tests/HB-BUILD-host-clang-gate.sh
 tier0 | APPKIT-1-constants | host | sh tools/tests/HB-APPKIT-1-constants-gate.sh --host-only
 tier0 | APPKIT-2-geometry | host | sh tools/tests/HB-APPKIT-2-geometry-gate.sh --host-only
@@ -153,9 +154,11 @@ tier2 | APP-ALACRITTY-1-alacritty | arm64 | sh tools/tests/desktop-e2e/app-score
 tier1 | APP-MACVIM-QL-quicklook | arm64 | sh tools/tests/HB-APP-MACVIM-QL-gate.sh --arch {ARCH}
 tier1 | APP-SUBLIME-4-carbon | arm64 | sh tools/tests/HB-APP-sublime-carbon-gate.sh --arch {ARCH}
 tier1 | FND-CORESERVICES-LS-1 | arm64 | sh tools/tests/HB-FND-coreservices-ls-gate.sh --arch {ARCH}
+tier1 | CORESERVICES-open-files | arm64 | sh tools/tests/HB-CORESERVICES-open-files-gate.sh --arch {ARCH}
 tier1 | APP-TRANSMISSION-QLUI | arm64 | sh tools/tests/HB-APP-TRANSMISSION-QLUI-gate.sh --arch {ARCH}
 tier1 | FND-CORESERVICES-AE-2 | arm64 | sh tools/tests/HB-FND-coreservices-ae-gate.sh --arch {ARCH}
 tier1 | FND-COREVIDEO-1 | arm64 | sh tools/tests/HB-FND-corevideo-planar-gate.sh --arch {ARCH}
+tier1 | COREVIDEO-VBLANK-TIMING | arm64 | sh tools/tests/HB-CoreVideo-vblank-timing-gate.sh --arch {ARCH}
 tier1 | APP-VLC-AUDIOUNIT | arm64 | sh tools/tests/HB-APP-VLC-audiounit-gate.sh --arch {ARCH}
 tier1 | FND-VIDEOTOOLBOX-1 | arm64 | sh tools/tests/HB-FND-videotoolbox-transfer-gate.sh --arch {ARCH}
 tier1 | APP-MACVIM-1-connection | arm64 | sh tools/tests/HB-APP-MACVIM-1-connection-gate.sh --arch {ARCH}
@@ -341,7 +344,6 @@ tier1 | P1-HW-3-hda-laptop | arm64 | sh tools/tests/HB-P1-HW-3-hda-laptop-gate.s
 tier1 | APP-SHARED-CGDISPLAY-2 | arm64 | sh tools/tests/HB-APP-shared-cgdisplay-mode-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-UTTYPES-1 | arm64 | sh tools/tests/HB-APP-shared-uttypes-gate.sh --arch {ARCH}
 tier0 | P1-HW-1-laptop-usb-build | host | sh tools/tests/HB-P1-HW-1-laptop-usb-build-gate.sh
-tier0 | P1-HW-1-xnu-loader | host | sh tools/tests/HB-P1-HW-1-xnu-loader-gate.sh
 tier2 | P1-HW-1-rootfs-usb | host | sh tools/tests/HB-P1-HW-1-rootfs-usb-gate.sh
 tier0 | P1-HW-1-i2c-hid | host | sh tools/tests/HB-P1-HW-1-i2c-hid-gate.sh
 tier0 | UNIT-P2-LIVE-63-IDLE-SOAK | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/desktop/p2_live63_idle_soak_probe.c
@@ -446,6 +448,7 @@ tier0 | UNIT-SKYLIGHT-INPUT-RECT | host | sh tools/fleet/verify-code.sh --asan t
 tier0 | UNIT-SKYLIGHT-NOTIFY-TOPICS | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/shell_notify_topics_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11
 tier0 | UNIT-SKYLIGHT-SHIELD-STATE | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/shield_state_notify_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11
 tier0 | UNIT-SKYLIGHT-WIN-INFO-OWNER | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/win_info_owner_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11
+tier0 | UNIT-SKYLIGHT-WINDOW-LOCK | host | sh -c 'clang -g -O1 -fsanitize=thread -fno-omit-frame-pointer -Itools/tests/unittests/skylight/host-fbio -IFrameworks/SkyLight -IFrameworks -ICoreServices tools/tests/unittests/skylight/skywindow_lock_test.c -framework CoreFoundation -framework IOSurface -lSystem -lpthread -o /tmp/eden-skywindow-lock-test.$$ && TSAN_OPTIONS=halt_on_error=1 /tmp/eden-skywindow-lock-test.$$; rc=$?; rm -f /tmp/eden-skywindow-lock-test.$$; exit $rc'
 tier0 | UNIT-COREWLAN-IPC-TIMEOUT | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/corewlan/corewlan_ipc_timeout_test.c -- -IFrameworks/CoreWLAN -std=c11 -lpthread
 tier1 | SKYLIGHT-input-grab-rect-live | arm64 | sh tools/tests/HB-SKYLIGHT-input-grab-rect-live-gate.sh --arch {ARCH}
 tier0 | UNIT-SYSTEMUISERVER | host | sh tools/tests/unittests/systemuiserver/sui_unit_gate.sh
@@ -485,6 +488,7 @@ tier1 | OBJC-protoref-dataconst | arm64 | sh tools/tests/HB-OBJC-protoref-dataco
 tier1 | LIBSYSTEM-vm-region | arm64 | sh tools/tests/HB-LIBSYSTEM-vm-region-gate.sh --arch {ARCH}
 tier1 | KERNEL-vm-map-jit | arm64 | sh tools/tests/HB-KERNEL-vm-map-jit-gate.sh --arch {ARCH}
 tier1 | FND-nsinvocation-struct | both | sh tools/tests/lib/gate-runner.sh --arch {ARCH} FND-nsinvocation-struct
+tier1 | FND-nsuserdefaults-lock | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} FND-nsuserdefaults-lock
 tier1 | APPKIT-nswindow-content-layout-rect | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-nswindow-content-layout-rect
 tier1 | APPKIT-nsmenu-context-menu-plugins | arm64 | sh tools/tests/HB-APPKIT-nsmenu-context-menu-plugins-gate.sh --arch {ARCH}
 tier1 | APPKIT-nsmenu-layout-direction | arm64 | sh tools/tests/HB-APPKIT-nsmenu-layout-direction-gate.sh --arch {ARCH}
@@ -508,17 +512,25 @@ tier1 | AMD64-BUILD-1-amd64-sdk | host | sh tools/tests/HB-BUILD-amd64-sdk-gate.
 tier1 | AMD64-BUILD-3-foundation-link | host | sh tools/tests/HB-BUILD-amd64-foundation-link-gate.sh --host-only
 tier1 | BUILD-opengl-obj-deps | host | sh tools/tests/HB-BUILD-opengl-obj-deps-gate.sh
 
-# --- AppKit / SwiftUI bug fixes (#238 #240 #243 #246 #248 #285 #287) ---
+# --- AppKit / SwiftUI bug fixes (#238 #240 #243 #246 #248 #285 #286 #287 #290) ---
 tier1 | APPKIT-document-open-save | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-document-open-save
+tier1 | APPKIT-document-close-cancel | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-document-close-cancel
 tier1 | APPKIT-nsfont-maxadvance-fixedpitch | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-nsfont-maxadvance-fixedpitch
 tier1 | APPKIT-dragging-main-thread | arm64 | sh tools/tests/HB-APPKIT-dragging-main-thread-gate.sh --arch {ARCH}
 tier1 | APPKIT-nswindow-next-event-timeout | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-nswindow-next-event-timeout
 tier1 | APPKIT-nsapplication-delegate-notifications | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-nsapplication-delegate-notifications
 tier1 | SWIFTUI-state-initial-value | arm64 | SWIFTUI_PROBE=state sh tools/tests/HB-APPKIT-swiftui-fixes-gate.sh --arch {ARCH}
 tier1 | SWIFTUI-alert-mouse | arm64 | SWIFTUI_PROBE=dialog sh tools/tests/HB-APPKIT-swiftui-fixes-gate.sh --arch {ARCH}
+tier1 | SWIFTUI-onchange-environment | arm64 | SWIFTUI_PROBE=updates sh tools/tests/HB-APPKIT-swiftui-fixes-gate.sh --arch {ARCH}
 tier2 | SYSTEMSETTINGS-150-controls-audit | arm64 | sh tools/tests/HB-SYSTEMSETTINGS-150-controls-audit-gate.sh --arch {ARCH}
 
 tier1 | SUI-settings-pages | arm64 | sh tools/tests/HB-SUI-settings-pages-gate.sh --arch {ARCH}
 
 # --- AppKit relative mouse position (#410) ---
 tier1 | APPKIT-issue410-relative-mouse | arm64 | sh tools/tests/HB-APPKIT-issue410-relative-mouse-gate.sh --arch {ARCH}
+
+# --- SkyLight pointer position ownership (#358) ---
+tier1 | SKYLIGHT-pointer-pos | arm64 | sh tools/tests/HB-SKYLIGHT-pointer-pos-gate.sh --arch {ARCH}
+
+# --- SkyLight display access rules (/dev/fb mode and server geometry) ---
+tier1 | SKYLIGHT-fbdev-access | arm64 | sh tools/tests/HB-SKYLIGHT-fbdev-access-gate.sh --arch {ARCH}

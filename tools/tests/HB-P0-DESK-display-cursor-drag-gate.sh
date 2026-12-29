@@ -28,6 +28,7 @@ case "$ARCH_MODE" in
 esac
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
+. "$ROOT/tools/lib/qemu.sh"
 BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 COORD=$(CDPATH= cd -- "$ROOT/../coord" && pwd -P)
 FLEET_DIR="${FLEET_DIR:-$ROOT/../fleet}"
@@ -341,11 +342,13 @@ run_gate() {
     fi
 
     if [ "$_arch" = "arm64" ]; then
-        _qemu_bin=$(command -v qemu-system-aarch64 || printf '%s/bin/qemu-system-aarch64' "${BREW_PREFIX:-/opt/homebrew}")
-        _qemu_fw="${LADDER_FW:-${BREW_PREFIX:-/opt/homebrew}/share/qemu/edk2-aarch64-code.fd}"
+        eden_qemu_select arm64 --firmware
+        _qemu_bin="$EDEN_QEMU_BIN"
+        _qemu_fw="$EDEN_QEMU_FW"
     else
-        _qemu_bin=$(command -v qemu-system-x86_64 || printf '%s/bin/qemu-system-x86_64' "${BREW_PREFIX:-/opt/homebrew}")
-        _qemu_fw="${OVMF_CODE:-${BREW_PREFIX:-/opt/homebrew}/share/qemu/edk2-x86_64-code.fd}"
+        eden_qemu_select amd64 --firmware
+        _qemu_bin="$EDEN_QEMU_BIN"
+        _qemu_fw="$EDEN_QEMU_FW"
     fi
 
     acquire_bootslot

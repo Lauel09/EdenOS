@@ -23,11 +23,12 @@ imported through its repository.
 | Libraries: Libsystem, libdispatch, dyld, libpthread, CommonCrypto, libplatform, libmalloc, libnotify, Libinfo | APSL-2.0 | `Libraries/_PROVENANCE` |
 | ICU (`Libraries/ICU`) | Unicode-3.0 | `Libraries/_PROVENANCE`, `Libraries/ICU/LICENSE` |
 | libxml2, zlib, libiconv (BSD variants), OpenBSM | MIT / Zlib / BSD-2/3-Clause (per file) | `Libraries/<name>/LICENSE` |
-| Developer toolchain: cctools, ld64, mig | APSL-2.0 | `Developer/Default.xctoolchain/_PROVENANCE` |
+| Developer toolchain: cctools, ld64, mig (`apple-oss-distributions/bootstrap_cmds`, tag `bootstrap_cmds-138`, commit c71d2d72f48995baaea76148f61002e5299841de) | APSL-2.0 | `Developer/Default.xctoolchain/_PROVENANCE` |
 | Vendored LLVM/clang/lld (swiftlang llvm-project) | Apache-2.0 **WITH LLVM-exception** | `Developer/Default.xctoolchain/_PROVENANCE` |
 | tapi | NCSA | `Developer/Default.xctoolchain/_PROVENANCE` |
-| dtrace_ctf | APSL-1.1 / CDDL-1.0 / LGPL-2.0 (per file) | `Developer/Default.xctoolchain/_PROVENANCE` |
-| unifdef, xar | BSD-2-Clause / BSD-3-Clause | `Developer/Default.xctoolchain/_PROVENANCE` |
+| dtrace_ctf (`apple-oss-distributions/dtrace`, tag `dtrace-413`, commit 4e57fe5c4dcf71e455817e7f26fc1f68e6eb4fe2) | APSL-2.0 / APSL-1.1 / CDDL-1.0 / LGPL-2.1 (per file) | `Developer/Default.xctoolchain/_PROVENANCE` |
+| unifdef | BSD-2-Clause | `Developer/Default.xctoolchain/_PROVENANCE` |
+| xar (`apple-oss-distributions/xar`, tag `xar-503`, commit 3efbc308e3699a4ab8258fd769f5853bae91a2dc) | BSD-3-Clause | `Developer/Default.xctoolchain/_PROVENANCE` |
 | ravynOS.sdk headers (copyfile, CarbonHeaders, availability.h) | APSL-2.0 / Apache-2.0 | `Developer/ravynOS.sdk/_PROVENANCE` |
 | ISO loader / image assembly (`ISO/`) | BSD-3-Clause | `ISO/LICENSE` |
 | BSD userland & libraries (`BSD/`) | BSD-2-Clause (FreeBSD lineage, per-file headers govern) | `SPDX-License-Identifier` comments in sources |
@@ -41,7 +42,6 @@ imported through its repository.
 | `SystemLibrary/Fonts` (Inter Variable, JetBrains Mono Variable, Source Serif 4 Variable, Liberation 2.1.5, DejaVu 2.37, Noto Sans Symbols 2, Noto Color Emoji COLRv1) | SIL OFL-1.1 / Bitstream Vera & Arev | `SystemLibrary/Fonts/_PROVENANCE` |
 | Mesa 24.3.4 (`Zink`, `Venus` Vulkan 1.3 ICD `libvulkan_virtio.dylib`) & Khronos Vulkan C headers | MIT / Apache-2.0 | `tools/build-upstream-opengl.sh`, `tools/patches/mesa-24.3.4/vn_renderer_eden.c` |
 | `Frameworks/Foundation`, `Frameworks/CoreFoundation.old`, `Frameworks/CoreServices` | Copyright-notice lists; per-file headers govern | `<dir>/LICENSE.txt` |
-| UEFI loader `tools/bootloader/xnu-loader`, from [PureDarwin/xnu-loader](https://github.com/PureDarwin/xnu-loader) (with `gnu-efi` `inc/`+`lib/` subset from [ncroxon/gnu-efi](https://github.com/ncroxon/gnu-efi)) | BSD-3-Clause (font: TTYP0; EdenOS glue in `edenos/`: MPL-2.0) | `tools/bootloader/xnu-loader/LICENSE`, `tools/bootloader/xnu-loader/gnu-efi/licenses/LICENSE.efilib` |
 | HID over I2C (`Kernel/Extensions/{PDI2CFamily,PDI2CHID,PDDesignWareI2C}`, `IOACPIFamily/PDACPII2C.cpp`), from the [PureDarwin](https://github.com/PureDarwin/PureDarwin) project, which this code is based on | MIT (`PDI2CFamily`, `PDI2CHID`); MPL-2.0 OR BSD-2-Clause and MPL-2.0 (the rest) | `Kernel/_PROVENANCE`, `LICENSES/MIT.txt`, `LICENSES/BSD-2-Clause.txt`, `LICENSES/MPL-2.0.txt` |
 | Eden applications: Atlas (`CoreServices/Filer`), `Applications/Pulse`, `Applications/Beacon` | GPL-3.0-only with the EdenOS app exception | `LICENSES/GPL-3.0.txt`, `LICENSES/EdenOS-app-exception.txt`; file headers |
 | `CoreServices/Filer`: parts of `FilerMain.m` from the ravynOS Filer (Jack Davenport) | BSD-2-Clause | `LICENSES/BSD-2-Clause-Filer.txt` |

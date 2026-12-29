@@ -246,7 +246,7 @@ fn parse_int10(s: string) -> Option[Bound] {
     if lo >= hi {
         return None
     }
-    mut v := u64(0)
+    mut v := 0
     mut seen := false
     mut prev_digit := false
     for lo < hi {

@@ -1,12 +1,28 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "CoreServices.h"
+#include "AEIPC.h"
+#include <CoreFoundation/CFMessagePort.h>
+#include <CoreFoundation/CFRunLoop.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
+#include <mach/mach.h>
+#include <mach/message.h>
 #include <pthread.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
+
+typedef CFDataRef (*eden_ae_port_callout_ex)(CFMessagePortRef local, SInt32 msgid, CFDataRef data,
+                                             void *info, void *trailer, uintptr_t unused);
+extern CFMessagePortRef _CFMessagePortCreateLocalEx(CFAllocatorRef allocator, CFStringRef name,
+                                                    Boolean perPID, uintptr_t unused,
+                                                    eden_ae_port_callout_ex calloutEx,
+                                                    CFMessagePortContext *context,
+                                                    Boolean *shouldFreeInfo);
 
 _Static_assert(sizeof(AEDesc) == 12, "AEDesc must be 12 bytes (mac68k packed)");
 _Static_assert(offsetof(AEDesc, dataHandle) == 4, "AEDesc.dataHandle must be at offset 4");
@@ -614,6 +630,32 @@ static OSErr ae_put_param_slot(eden_ae_record_t *rec,
     return (OSErr)noErr;
 }
 
+static OSErr ae_list_append_owned(eden_ae_record_t *rec, AEKeyword theAEKeyword, DescType typeCode,
+                                  uint8_t *ownedData, uint32_t dataSize) {
+    if (rec == NULL) {
+        free(ownedData);
+        return (OSErr)paramErr;
+    }
+    if (rec->count >= rec->capacity) {
+        uint32_t newCap = rec->capacity ? rec->capacity * 2 : 8;
+        eden_ae_param_t *grown =
+            (eden_ae_param_t *)realloc(rec->params, (size_t)newCap * sizeof(eden_ae_param_t));
+        if (grown == NULL) {
+            free(ownedData);
+            return -108;
+        }
+        rec->params = grown;
+        rec->capacity = newCap;
+    }
+    eden_ae_param_t *slot = &rec->params[rec->count++];
+    slot->keyword = theAEKeyword;
+    slot->type = typeCode;
+    slot->dataSize = dataSize;
+    slot->data = ownedData;
+    slot->nestedRecord = NULL;
+    return (OSErr)noErr;
+}
+
 static OSErr ae_put_attr_slot(eden_ae_record_t *rec,
                               AEKeyword theAEKeyword,
                               DescType typeCode,
@@ -1163,6 +1205,341 @@ static eden_ae_handler_entry_t *s_ae_handlers = NULL;
 static uint32_t s_ae_handler_count = 0;
 static uint32_t s_ae_handler_cap = 0;
 
+/* =========================================================================
+ * Local inter-process Apple event delivery (Mach port per process)
+ * ========================================================================= */
+
+typedef struct eden_ae_pending_event {
+    AEEventClass eventClass;
+    AEEventID eventID;
+    uint32_t count;
+    char **urls;
+    struct eden_ae_pending_event *next;
+} eden_ae_pending_event_t;
+
+static pthread_mutex_t s_ae_pending_lock = PTHREAD_MUTEX_INITIALIZER;
+static eden_ae_pending_event_t *s_ae_pending_head = NULL;
+static eden_ae_pending_event_t *s_ae_pending_tail = NULL;
+static CFRunLoopSourceRef s_ae_dispatch_source = NULL;
+
+static pthread_mutex_t s_ae_listener_lock = PTHREAD_MUTEX_INITIALIZER;
+static int s_ae_listener_started = 0;
+static CFMessagePortRef s_ae_local_port = NULL;
+static CFRunLoopSourceRef s_ae_port_source = NULL;
+
+static uint8_t *s_ae_early_payload = NULL;
+static size_t s_ae_early_payload_len = 0;
+static pthread_mutex_t s_ae_early_lock = PTHREAD_MUTEX_INITIALIZER;
+
+/*
+ * Cold LaunchServices queues one event on an unlinked temporary file whose fd
+ * is inherited by the new process (EDEN_AE_QUEUE_ENV).  Read and close it as
+ * soon as CoreServices loads, before the application can spawn children.  The
+ * event stays in memory until the first AEInstallEventHandler call, so an app
+ * that never installs a handler never receives it; the payload is released
+ * automatically at process exit.
+ */
+__attribute__((constructor)) static void ae_consume_queue_fd_early(void) {
+    const char *env = getenv(EDEN_AE_QUEUE_ENV);
+    if (env == NULL || env[0] == '\0')
+        return;
+    char *end = NULL;
+    errno = 0;
+    long fd_value = strtol(env, &end, 10);
+    (void)unsetenv(EDEN_AE_QUEUE_ENV);
+    if (errno != 0 || end == env || *end != '\0' || fd_value < 0 || fd_value > INT_MAX)
+        return;
+
+    int fd = (int)fd_value;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 ||
+        (uint64_t)st.st_size > EDEN_AE_MAX_PAYLOAD) {
+        close(fd);
+        return;
+    }
+    size_t len = (size_t)st.st_size;
+    uint8_t *buf = (uint8_t *)malloc(len);
+    if (buf == NULL) {
+        close(fd);
+        return;
+    }
+    size_t got = 0;
+    while (got < len) {
+        ssize_t n = read(fd, buf + got, len - got);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+            break;
+        got += (size_t)n;
+    }
+    close(fd);
+    if (got != len) {
+        free(buf);
+        return;
+    }
+    s_ae_early_payload = buf;
+    s_ae_early_payload_len = len;
+}
+
+static void ae_pending_event_free(eden_ae_pending_event_t *ev) {
+    if (ev == NULL)
+        return;
+    if (ev->urls != NULL) {
+        for (uint32_t i = 0; i < ev->count; i++)
+            free(ev->urls[i]);
+        free(ev->urls);
+    }
+    free(ev);
+}
+
+static bool ae_parse_ipc_payload(const uint8_t *buf, size_t len,
+                                 eden_ae_pending_event_t **out_event) {
+    if (buf == NULL || out_event == NULL || len < sizeof(eden_ae_ipc_header_t))
+        return false;
+    eden_ae_ipc_header_t hdr;
+    memcpy(&hdr, buf, sizeof(hdr));
+    if (hdr.magic != EDEN_AE_MSG_MAGIC || hdr.version != EDEN_AE_MSG_VERSION || hdr.itemCount == 0)
+        return false;
+    size_t remaining = len - sizeof(hdr);
+    if ((uint64_t)hdr.itemCount > (uint64_t)remaining / (sizeof(uint32_t) + 1))
+        return false;
+
+    size_t pos = sizeof(hdr);
+    uint64_t total = 0;
+    for (uint32_t i = 0; i < hdr.itemCount; i++) {
+        if (remaining < sizeof(uint32_t))
+            return false;
+        uint32_t item_len = 0;
+        memcpy(&item_len, buf + pos, sizeof(item_len));
+        pos += sizeof(item_len);
+        remaining -= sizeof(item_len);
+        if (item_len == 0 || item_len > remaining)
+            return false;
+        if (memchr(buf + pos, '\0', item_len) != NULL)
+            return false;
+        pos += item_len;
+        remaining -= item_len;
+        total += item_len;
+        if (total > UINT32_MAX)
+            return false;
+    }
+    if (pos != len || total != hdr.totalBytes)
+        return false;
+
+    eden_ae_pending_event_t *ev = (eden_ae_pending_event_t *)calloc(1, sizeof(*ev));
+    if (ev == NULL)
+        return false;
+    ev->eventClass = (AEEventClass)hdr.eventClass;
+    ev->eventID = (AEEventID)hdr.eventID;
+    ev->count = hdr.itemCount;
+    ev->urls = (char **)calloc(ev->count, sizeof(*ev->urls));
+    if (ev->urls == NULL) {
+        ae_pending_event_free(ev);
+        return false;
+    }
+
+    pos = sizeof(hdr);
+    for (uint32_t i = 0; i < ev->count; i++) {
+        uint32_t item_len = 0;
+        memcpy(&item_len, buf + pos, sizeof(item_len));
+        pos += sizeof(item_len);
+        char *url = (char *)malloc((size_t)item_len + 1);
+        if (url == NULL) {
+            ev->count = i;
+            ae_pending_event_free(ev);
+            return false;
+        }
+        memcpy(url, buf + pos, item_len);
+        url[item_len] = '\0';
+        pos += item_len;
+        ev->urls[i] = url;
+    }
+    *out_event = ev;
+    return true;
+}
+
+static bool ae_enqueue_event(eden_ae_pending_event_t *ev) {
+    bool has_source = false;
+    pthread_mutex_lock(&s_ae_pending_lock);
+    ev->next = NULL;
+    if (s_ae_pending_tail != NULL) {
+        s_ae_pending_tail->next = ev;
+    } else {
+        s_ae_pending_head = ev;
+    }
+    s_ae_pending_tail = ev;
+    has_source = (s_ae_dispatch_source != NULL);
+    CFRunLoopSourceRef source = s_ae_dispatch_source;
+    pthread_mutex_unlock(&s_ae_pending_lock);
+    if (has_source && source != NULL) {
+        CFRunLoopSourceSignal(source);
+        CFRunLoopWakeUp(CFRunLoopGetMain());
+    }
+    return has_source;
+}
+
+static void ae_dispatch_pending_event(const eden_ae_pending_event_t *ev) {
+    ProcessSerialNumber psn = {0, EDEN_AE_CURRENT_PROCESS_PSN};
+    AEAddressDesc target = {typeNull, NULL};
+    if (AECreateDesc(typeProcessSerialNumber, &psn, sizeof(psn), &target) != noErr) {
+        return;
+    }
+    AppleEvent apple_event = {typeNull, NULL};
+    OSErr rc = AECreateAppleEvent(ev->eventClass, ev->eventID, &target, kAutoGenerateReturnID,
+                                  kAnyTransactionID, &apple_event);
+    (void)AEDisposeDesc(&target);
+    if (rc != noErr)
+        return;
+
+    eden_ae_record_t *list = (eden_ae_record_t *)calloc(1, sizeof(*list));
+    if (list != NULL) {
+        list->magic = EDEN_AE_RECORD_MAGIC;
+        for (uint32_t i = 0; i < ev->count; i++) {
+            size_t len = strlen(ev->urls[i]);
+            if (len == 0)
+                continue;
+            uint8_t *copy = (uint8_t *)malloc(len);
+            if (copy == NULL)
+                continue;
+            memcpy(copy, ev->urls[i], len);
+            if (ae_list_append_owned(list, '****', typeFileURL, copy, (uint32_t)len) != noErr)
+                continue;
+        }
+        AEDesc list_desc = {typeNull, NULL};
+        if (ae_alloc_record_desc(typeAEList, list, &list_desc) == noErr) {
+            (void)AEPutParamDesc(&apple_event, keyDirectObject, &list_desc);
+            (void)AEDisposeDesc(&list_desc);
+        } else {
+            ae_free_record(list);
+        }
+    }
+
+    (void)AESendMessage(&apple_event, NULL, kAENoReply, kAEDefaultTimeout);
+    (void)AEDisposeDesc(&apple_event);
+}
+
+static void ae_pending_source_perform(void *info) {
+    (void)info;
+    for (;;) {
+        pthread_mutex_lock(&s_ae_pending_lock);
+        eden_ae_pending_event_t *ev = s_ae_pending_head;
+        if (ev != NULL) {
+            s_ae_pending_head = ev->next;
+            if (s_ae_pending_head == NULL)
+                s_ae_pending_tail = NULL;
+        }
+        pthread_mutex_unlock(&s_ae_pending_lock);
+        if (ev == NULL)
+            break;
+        ae_dispatch_pending_event(ev);
+        ae_pending_event_free(ev);
+    }
+}
+
+static CFDataRef ae_port_callout(CFMessagePortRef local, SInt32 msgid, CFDataRef data, void *info,
+                                 void *trailer, uintptr_t unused) {
+    (void)local;
+    (void)info;
+    (void)unused;
+    if (msgid != EDEN_AE_MSG_OPEN_DOCS || data == NULL || trailer == NULL)
+        return NULL;
+
+    /*
+     * CFRunLoop receives with MACH_RCV_TRAILER_ELEMENTS(MACH_RCV_TRAILER_AV),
+     * so the trailer contains the audit token.  Field indices come from
+     * openbsm audit_token_to_au32(): val[1] is euid and val[5] is pid.
+     */
+    const mach_msg_audit_trailer_t *audit = (const mach_msg_audit_trailer_t *)trailer;
+    if (audit->msgh_trailer_size < sizeof(mach_msg_audit_trailer_t))
+        return NULL;
+    uid_t sender_euid = (uid_t)audit->msgh_audit.val[1];
+    pid_t sender_pid = (pid_t)audit->msgh_audit.val[5];
+    if (sender_pid <= 0 || sender_euid != geteuid())
+        return NULL;
+
+    CFIndex data_len = CFDataGetLength(data);
+    if (data_len <= 0 || (uint64_t)data_len > EDEN_AE_MAX_PAYLOAD)
+        return NULL;
+    eden_ae_pending_event_t *ev = NULL;
+    if (!ae_parse_ipc_payload(CFDataGetBytePtr(data), (size_t)data_len, &ev))
+        return NULL;
+    if (!ae_enqueue_event(ev))
+        ae_pending_event_free(ev);
+    return NULL;
+}
+
+static OSErr ae_runtime_start(void) {
+    pthread_mutex_lock(&s_ae_listener_lock);
+    if (s_ae_listener_started) {
+        pthread_mutex_unlock(&s_ae_listener_lock);
+        return (OSErr)noErr;
+    }
+
+    CFStringRef name = CFSTR(EDEN_AE_SERVICE_NAME);
+    CFMessagePortContext port_ctx;
+    memset(&port_ctx, 0, sizeof(port_ctx));
+    Boolean should_free = false;
+    CFMessagePortRef local =
+        _CFMessagePortCreateLocalEx(kCFAllocatorDefault, name, true, 0, ae_port_callout, &port_ctx,
+                                    &should_free);
+    if (local == NULL) {
+        pthread_mutex_unlock(&s_ae_listener_lock);
+        return (OSErr)errAEEventNotHandled;
+    }
+
+    CFRunLoopSourceContext dispatch_ctx;
+    memset(&dispatch_ctx, 0, sizeof(dispatch_ctx));
+    dispatch_ctx.version = 0;
+    dispatch_ctx.perform = ae_pending_source_perform;
+    CFRunLoopSourceRef dispatch_source =
+        CFRunLoopSourceCreate(kCFAllocatorDefault, 0, &dispatch_ctx);
+    if (dispatch_source == NULL) {
+        CFRelease(local);
+        pthread_mutex_unlock(&s_ae_listener_lock);
+        return (OSErr)errAEEventNotHandled;
+    }
+
+    CFRunLoopSourceRef port_source =
+        CFMessagePortCreateRunLoopSource(kCFAllocatorDefault, local, 0);
+    if (port_source == NULL) {
+        CFRelease(dispatch_source);
+        CFRelease(local);
+        pthread_mutex_unlock(&s_ae_listener_lock);
+        return (OSErr)errAEEventNotHandled;
+    }
+
+    CFRunLoopRef main_loop = CFRunLoopGetMain();
+    pthread_mutex_lock(&s_ae_pending_lock);
+    s_ae_dispatch_source = dispatch_source;
+    pthread_mutex_unlock(&s_ae_pending_lock);
+    s_ae_local_port = local;
+    s_ae_port_source = port_source;
+    s_ae_listener_started = 1;
+
+    CFRunLoopAddSource(main_loop, dispatch_source, kCFRunLoopCommonModes);
+    CFRunLoopAddSource(main_loop, port_source, kCFRunLoopCommonModes);
+    CFRunLoopWakeUp(main_loop);
+    pthread_mutex_unlock(&s_ae_listener_lock);
+    return (OSErr)noErr;
+}
+
+static void ae_claim_early_payload(void) {
+    pthread_mutex_lock(&s_ae_early_lock);
+    uint8_t *payload = s_ae_early_payload;
+    size_t payload_len = s_ae_early_payload_len;
+    s_ae_early_payload = NULL;
+    s_ae_early_payload_len = 0;
+    pthread_mutex_unlock(&s_ae_early_lock);
+    if (payload == NULL)
+        return;
+    eden_ae_pending_event_t *ev = NULL;
+    if (ae_parse_ipc_payload(payload, payload_len, &ev)) {
+        if (!ae_enqueue_event(ev))
+            ae_pending_event_free(ev);
+    }
+    free(payload);
+}
+
 OSErr AEInstallEventHandler(AEEventClass theAEEventClass,
                             AEEventID theAEEventID,
                             AEEventHandlerUPP handler,
@@ -1181,6 +1558,10 @@ OSErr AEInstallEventHandler(AEEventClass theAEEventClass,
             s_ae_handlers[i].handler = handler;
             s_ae_handlers[i].refcon = handlerRefcon;
             pthread_mutex_unlock(&s_ae_handler_lock);
+            OSErr runtime_rc = ae_runtime_start();
+            if (runtime_rc != noErr)
+                return runtime_rc;
+            ae_claim_early_payload();
             return (OSErr)noErr;
         }
     }
@@ -1205,6 +1586,10 @@ OSErr AEInstallEventHandler(AEEventClass theAEEventClass,
     e->isSysHandler = sys;
 
     pthread_mutex_unlock(&s_ae_handler_lock);
+    OSErr runtime_rc = ae_runtime_start();
+    if (runtime_rc != noErr)
+        return runtime_rc;
+    ae_claim_early_payload();
     return (OSErr)noErr;
 }
 

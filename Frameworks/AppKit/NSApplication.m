@@ -855,7 +855,6 @@ _appkit_reconcile_external_focus(uint32_t focusedWid,
 #include "IOHIDEventSystemClientPrivate.h"
 
 @interface NSDisplay (Phase4LiveInput)
--(void)_setMouseLocation:(NSPoint)point;
 -(void)_setModifierFlags:(NSUInteger)flags;
 @end
 
@@ -897,6 +896,68 @@ NSString * const NSApplicationLaunchUserNotificationKey=@"NSApplicationLaunchUse
 @interface NSDockTile(private)
 -initWithOwner:owner;
 @end
+
+@interface NSApplication (EdenOpenDocumentsPrivate)
+- (BOOL)_edenHandleOpenDocumentsPaths:(NSArray *)paths;
+- (int)_wakeUp;
+@end
+
+static NSArray *_edenOpenDocumentItemsFromAppleEvent(const AppleEvent *event) {
+    if (event == NULL)
+        return nil;
+    AEDesc listDesc = {typeNull, NULL};
+    if (AEGetParamDesc(event, keyDirectObject, typeAEList, &listDesc) != noErr) {
+        return nil;
+    }
+    long count = 0;
+    NSMutableArray *items = [NSMutableArray array];
+    if (AECountItems(&listDesc, &count) == noErr) {
+        for (long i = 1; i <= count; i++) {
+            AEDesc item = {typeNull, NULL};
+            if (AEGetNthDesc(&listDesc, i, typeWildCard, NULL, &item) != noErr) {
+                continue;
+            }
+            Size size = AEGetDescDataSize(&item);
+            if (size > 0 && size < 65536) {
+                char *buf = (char *)malloc((size_t)size + 1);
+                if (buf != NULL) {
+                    if (AEGetDescData(&item, buf, size) == noErr) {
+                        buf[size] = '\0';
+                        NSString *value = [NSString stringWithUTF8String:buf];
+                        if (value != nil) {
+                            NSURL *url = [NSURL URLWithString:value];
+                            if (url != nil)
+                                [items addObject:url];
+                            else
+                                [items addObject:value];
+                        }
+                    }
+                    free(buf);
+                }
+            }
+            (void)AEDisposeDesc(&item);
+        }
+    }
+    (void)AEDisposeDesc(&listDesc);
+    return items;
+}
+
+static OSErr _edenOpenDocumentsAppleEventHandler(const AppleEvent *event, AppleEvent *reply,
+                                                 SRefCon refcon) {
+    (void)reply;
+    (void)refcon;
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    NSApplication *app = NSApp;
+    NSArray *items = _edenOpenDocumentItemsFromAppleEvent(event);
+    if (app != nil && [items count] > 0) {
+        /* CoreServices invokes Apple event handlers on the main thread from
+         * the main run loop; no per-handler thread bounce is needed. */
+        [app _edenHandleOpenDocumentsPaths:items];
+        [app _wakeUp];
+    }
+    [pool release];
+    return noErr;
+}
 
 @implementation NSApplication
 
@@ -997,6 +1058,9 @@ typedef struct {
     BOOL curInitialized;
     double curX;
     double curY;
+    BOOL absInitialized;
+    double absX;
+    double absY;
     uint32_t prevBtnMask;
     AppKitHIDSenderBtn senderBtns[16];
     uint8_t modKeysDown;
@@ -1213,23 +1277,9 @@ static BOOL appkit_ca_query_wm(AppKitHIDState *st, uint32_t *outFocusedWid,
     return YES;
 }
 
-static BOOL appkit_ca_query_cursor(AppKitHIDState *st, double *outX, double *outY) {
-    ca_msg_desktop_ctrl_req_t req;
-    struct {
-        ca_msg_desktop_ctrl_rep_t rep;
-        mach_msg_trailer_t trailer;
-    } rcv;
-    memset(&req, 0, sizeof(req));
-    memset(&rcv, 0, sizeof(rcv));
-    req.action = CA_DESKTOP_ACT_QUERY;
-    if (!appkit_ca_rpc(st, &req.header, sizeof(req), &rcv.rep.header, sizeof(rcv),
-                       CA_MSG_DESKTOP_CONTROL) || rcv.rep.status != 0)
-        return NO;
-    if (outX)
-        *outX = (double)rcv.rep.cursor_x;
-    if (outY)
-        *outY = (double)rcv.rep.cursor_y;
-    return YES;
+static BOOL appkit_ca_query_pointer(AppKitHIDState *st, SLSPointerState *out) {
+    (void)st;
+    return SLSGetPointerState(out) == kSLSErrorSuccess;
 }
 
 static BOOL appkit_ca_query_windows_at_point(AppKitHIDState *st, double x, double y,
@@ -1821,34 +1871,75 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
 
         double oldX = st->curX;
         double oldY = st->curY;
+        SLSPointerState pstate;
+        BOOL haveServerPointer = appkit_ca_query_pointer(st, &pstate);
+        double pointerScale = 1.0;
+        BOOL serverAssociated = YES;
+        if (haveServerPointer) {
+            pointerScale = (pstate.backing_scale >= 1.0) ? pstate.backing_scale : 1.0;
+            serverAssociated = (pstate.associated != 0);
+        }
+        double moveDx = 0.0, moveDy = 0.0; /* movement in physical pixels */
         if(isAbs) {
-            if(rx != 0.0 || ry != 0.0 || !st->curInitialized || btnMask == st->prevBtnMask) {
-                st->curX = rx * dispW;
-                st->curY = ry * dispH;
-                st->curInitialized = YES;
-            }
-        } else {
-            /* Relative devices take the real pointer from SkyLightServer on every event,
-             * so motion dropped while the app was busy is not lost. */
-            double qx = 0.0, qy = 0.0;
-            if(appkit_ca_query_cursor(st, &qx, &qy)) {
-                if(!st->curInitialized) {
-                    oldX = qx;
-                    oldY = qy;
+            int32_t physW = (dispW > 1.0) ? (int32_t)(dispW - 1.0) : (int32_t)dispW;
+            int32_t physH = (dispH > 1.0) ? (int32_t)(dispH - 1.0) : (int32_t)dispH;
+            BOOL buttonOnlyZero = (rx == 0.0 && ry == 0.0 && btnMask != st->prevBtnMask &&
+                                   (st->curX > 8.0 || st->curY > 8.0));
+            if (!buttonOnlyZero) {
+                double sampleX = (double)llround(rx * (double)physW);
+                double sampleY = (double)llround(ry * (double)physH);
+                if (st->absInitialized) {
+                    moveDx = sampleX - st->absX;
+                    moveDy = sampleY - st->absY;
+                } else if (haveServerPointer) {
+                    moveDx = sampleX - pstate.x * pointerScale;
+                    moveDy = sampleY - pstate.y * pointerScale;
+                } else if (st->curInitialized) {
+                    moveDx = sampleX - oldX;
+                    moveDy = sampleY - oldY;
                 }
-                st->curX = qx;
-                st->curY = qy;
-            } else {
-                if(!st->curInitialized) {
-                    st->curX = dispW * 0.5;
-                    st->curY = dispH * 0.5;
-                    oldX = st->curX;
-                    oldY = st->curY;
+                st->absX = sampleX;
+                st->absY = sampleY;
+                st->absInitialized = YES;
+                if (haveServerPointer && !serverAssociated) {
+                    /* Disassociated: keep the anchored event location. */
+                    st->curX = pstate.x * pointerScale;
+                    st->curY = pstate.y * pointerScale;
+                    st->curInitialized = YES;
+                } else if (rx != 0.0 || ry != 0.0 || !st->curInitialized ||
+                           btnMask == st->prevBtnMask) {
+                    /* Absolute devices carry the event position.  Keep it for
+                     * button transitions even when a following flick has moved
+                     * the server pointer (P2-LIVE-43). */
+                    st->curX = sampleX;
+                    st->curY = sampleY;
+                    st->curInitialized = YES;
                 }
-                st->curX += rx;
-                st->curY += ry;
             }
+        } else if(haveServerPointer) {
+            if(!st->curInitialized) {
+                oldX = pstate.x * pointerScale;
+                oldY = pstate.y * pointerScale;
+            }
+            /* The server owns the pointer position; each HID event owns its
+             * relative movement so queued events keep their own deltas. */
+            st->curX = pstate.x * pointerScale;
+            st->curY = pstate.y * pointerScale;
             st->curInitialized = YES;
+            moveDx = rx;
+            moveDy = ry;
+        } else {
+            if(!st->curInitialized) {
+                st->curX = dispW * 0.5;
+                st->curY = dispH * 0.5;
+                oldX = st->curX;
+                oldY = st->curY;
+            }
+            st->curX += rx;
+            st->curY += ry;
+            st->curInitialized = YES;
+            moveDx = rx;
+            moveDy = ry;
         }
         if(st->curX < 0.0) st->curX = 0.0;
         if(st->curY < 0.0) st->curY = 0.0;
@@ -1865,13 +1956,13 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
             if (backingScale < 1.0)
                 backingScale = 1.0;
         }
-
-        double dx = (st->curX - oldX) / backingScale;
-        double dy = (st->curY - oldY) / backingScale;
+        if (haveServerPointer)
+            backingScale = pointerScale;
+        double dx = moveDx / backingScale;
+        double dy = moveDy / backingScale;
         NSPoint screenPt = NSZeroPoint;
         _appkit_hid_physical_to_logical_screen_point(st->curX, st->curY, dispH, backingScale,
                                                      &screenPt);
-        [disp _setMouseLocation:screenPt];
 
         uint32_t prev = st->prevBtnMask;
         st->prevBtnMask = btnMask;
@@ -2117,10 +2208,11 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
         eden_scroll_event_fields_t scrollFields;
         eden_scroll_decode(sx, sy, isPixels, options, &scrollFields);
         if(scrollFields.deliver) {
-            double qx = 0.0, qy = 0.0;
-            if(appkit_ca_query_cursor(st, &qx, &qy)) {
-                st->curX = qx;
-                st->curY = qy;
+            SLSPointerState pstate;
+            if(appkit_ca_query_pointer(st, &pstate)) {
+                double ps = (pstate.backing_scale >= 1.0) ? pstate.backing_scale : 1.0;
+                st->curX = pstate.x * ps;
+                st->curY = pstate.y * ps;
                 st->curInitialized = YES;
             } else if(!st->curInitialized) {
                 st->curX = dispW * 0.5;
@@ -2498,6 +2590,9 @@ static void _edenEnsureTerminateSignalSource(NSApplication *app) {
             andSelector:@selector(_handleReopenAppleEvent:withReplyEvent:)
           forEventClass:(AEEventClass)0x61657674u /* kCoreEventClass ('aevt') */
              andEventID:(AEEventID)0x72617070u    /* kAEReopenApplication ('rapp') */];
+    (void)AEInstallEventHandler(kCoreEventClass, kAEOpenDocuments,
+                                (AEEventHandlerUPP)_edenOpenDocumentsAppleEventHandler,
+                                (SRefCon)self, false);
     [self _showSplashImage];
     return NSApp;
 }
@@ -3441,71 +3536,111 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
     [self sendMenusToWindowServer];
 }
 
--(BOOL)openFiles
-{
-   __block BOOL opened = NO;
-   id nsOpen = [[NSUserDefaults standardUserDefaults] objectForKey:@"NSOpen"];
-   NSArray *openFiles = nil;
-   if ([nsOpen isKindOfClass:[NSString class]] && [nsOpen length]) {
-      openFiles = [NSArray arrayWithObject:nsOpen];
-   } else if ([nsOpen isKindOfClass:[NSArray class]]) {
-      openFiles = nsOpen;
-   }
-   [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"NSOpen"];
+- (BOOL)_edenHandleOpenDocumentsPaths:(NSArray *)openFiles {
+    __block BOOL opened = NO;
+    if ([openFiles count] == 0) {
+        return NO;
+    }
 
-   if ([openFiles count] == 0) {
-      return NO;
-   }
-
-   BOOL handledByDelegate = NO;
-   if (_delegate) {
-      if ([_delegate respondsToSelector:@selector(application:openURLs:)]) {
-         NSMutableArray *urls = [NSMutableArray arrayWithCapacity:[openFiles count]];
-         for (NSString *aFile in openFiles) {
-            [urls addObject:[NSURL fileURLWithPath:aFile]];
-         }
-         [_delegate application:self openURLs:urls];
-         opened = YES;
-         handledByDelegate = YES;
-      } else if ([openFiles count] == 1 && [_delegate respondsToSelector:@selector(application:openFile:)]) {
-         if ([_delegate application:self openFile:[openFiles lastObject]]) {
-            opened = YES;
-         }
-         handledByDelegate = YES;
-      } else if ([_delegate respondsToSelector:@selector(application:openFiles:)]) {
-         [_delegate application:self openFiles:openFiles];
-         opened = YES;
-         handledByDelegate = YES;
-      } else if ([_delegate respondsToSelector:@selector(application:openFile:)]) {
-         for (NSString *aFile in openFiles) {
-            opened |= [_delegate application:self openFile:aFile];
-         }
-         handledByDelegate = YES;
-      }
-   }
-
-   if (!handledByDelegate) {
-      id types = [[[NSBundle mainBundle] infoDictionary] objectForKey:@"CFBundleDocumentTypes"];
-      if ([types count] > 0) {
-         NSDocumentController *controller = [NSDocumentController sharedDocumentController];
-         for (NSString *aFile in openFiles) {
-            NSURL *url = [NSURL fileURLWithPath:aFile];
-            if (url != nil) {
-               [controller openDocumentWithContentsOfURL:url
-                                                 display:YES
-                                       completionHandler:^(NSDocument *document, BOOL documentWasAlreadyOpen, NSError *error) {
-                                          (void)documentWasAlreadyOpen;
-                                          (void)error;
-                                          if (document != nil) {
-                                             opened = YES;
-                                          }
-                                       }];
+    BOOL handledByDelegate = NO;
+    if (_delegate) {
+        if ([_delegate respondsToSelector:@selector(application:openURLs:)]) {
+            NSMutableArray *urls = [NSMutableArray arrayWithCapacity:[openFiles count]];
+            for (id aFile in openFiles) {
+                if ([aFile isKindOfClass:[NSURL class]]) {
+                    [urls addObject:aFile];
+                } else {
+                    [urls addObject:[NSURL fileURLWithPath:aFile]];
+                }
             }
-         }
-      }
-   }
+            [_delegate application:self openURLs:urls];
+            opened = YES;
+            handledByDelegate = YES;
+        } else if ([openFiles count] == 1 &&
+                   [_delegate respondsToSelector:@selector(application:openFile:)]) {
+            id only = [openFiles lastObject];
+            NSString *path = nil;
+            if ([only isKindOfClass:[NSURL class]]) {
+                if ([(NSURL *)only isFileURL])
+                    path = [(NSURL *)only path];
+            } else {
+                path = only;
+            }
+            if (path != nil && [_delegate application:self openFile:path]) {
+                opened = YES;
+            }
+            handledByDelegate = YES;
+        } else if ([_delegate respondsToSelector:@selector(application:openFiles:)]) {
+            NSMutableArray *paths = [NSMutableArray arrayWithCapacity:[openFiles count]];
+            for (id aFile in openFiles) {
+                if ([aFile isKindOfClass:[NSURL class]]) {
+                    if ([(NSURL *)aFile isFileURL]) {
+                        NSString *path = [(NSURL *)aFile path];
+                        if (path != nil)
+                            [paths addObject:path];
+                    }
+                } else {
+                    [paths addObject:aFile];
+                }
+            }
+            [_delegate application:self openFiles:paths];
+            opened = YES;
+            handledByDelegate = YES;
+        } else if ([_delegate respondsToSelector:@selector(application:openFile:)]) {
+            for (id aFile in openFiles) {
+                NSString *path = nil;
+                if ([aFile isKindOfClass:[NSURL class]]) {
+                    if ([(NSURL *)aFile isFileURL])
+                        path = [(NSURL *)aFile path];
+                } else {
+                    path = aFile;
+                }
+                if (path != nil) {
+                    opened |= [_delegate application:self openFile:path];
+                }
+            }
+            handledByDelegate = YES;
+        }
+    }
 
-   return opened;
+    if (!handledByDelegate) {
+        id types = [[[NSBundle mainBundle] infoDictionary] objectForKey:@"CFBundleDocumentTypes"];
+        if ([types count] > 0) {
+            NSDocumentController *controller = [NSDocumentController sharedDocumentController];
+            for (id aFile in openFiles) {
+                NSURL *url =
+                    [aFile isKindOfClass:[NSURL class]] ? aFile : [NSURL fileURLWithPath:aFile];
+                if (url != nil) {
+                    [controller openDocumentWithContentsOfURL:url
+                                                      display:YES
+                                            completionHandler:^(NSDocument *document,
+                                                                BOOL documentWasAlreadyOpen,
+                                                                NSError *error) {
+                                                (void)documentWasAlreadyOpen;
+                                                (void)error;
+                                                if (document != nil) {
+                                                    opened = YES;
+                                                }
+                                            }];
+                }
+            }
+        }
+    }
+
+    return opened;
+}
+
+- (BOOL)openFiles {
+    id nsOpen = [[NSUserDefaults standardUserDefaults] objectForKey:@"NSOpen"];
+    NSArray *openFiles = nil;
+    if ([nsOpen isKindOfClass:[NSString class]] && [nsOpen length]) {
+        openFiles = [NSArray arrayWithObject:nsOpen];
+    } else if ([nsOpen isKindOfClass:[NSArray class]]) {
+        openFiles = nsOpen;
+    }
+    [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"NSOpen"];
+
+    return [self _edenHandleOpenDocumentsPaths:openFiles];
 }
 
 -(void)finishLaunching {
@@ -4547,9 +4682,12 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
 
 -(void)terminate:sender
 {
-  [[NSDocumentController sharedDocumentController] closeAllDocumentsWithDelegate:self
-                                                             didCloseAllSelector:@selector(_documentController:didCloseAll:contextInfo:)
-                                                                     contextInfo:NULL];
+  [[NSDocumentController sharedDocumentController]
+      reviewUnsavedDocumentsWithAlertTitle:nil
+                                cancellable:YES
+                                   delegate:self
+                    didReviewAllSelector:@selector(_documentController:didCloseAll:contextInfo:)
+                                       info:NULL];
 }
 
 -(void)_documentController:(NSDocumentController *)docController didCloseAll:(BOOL)didCloseAll contextInfo:(void *)info

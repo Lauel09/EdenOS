@@ -9,7 +9,7 @@ RESOURCES=Info.plist
 SLF = /System/Library/Frameworks
 INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
 
-CFLAGS+= ${FMWK_CFLAGS} -I${.CURDIR} -I${.CURDIR:H} -I${.CURDIR:H}/OpenGL/include \
+CFLAGS+= ${FMWK_CFLAGS} -I${ROOT_SOURCE_DIR}/include -I${.CURDIR} -I${.CURDIR:H} -I${.CURDIR:H}/OpenGL/include \
 	-I../Foundation/Headers -Wno-error=strict-prototypes \
 	-Wno-error=missing-method-return-type -Wno-error=expansion-to-defined
 .if "${TARGET_ARCH:Uarm64}" == "x86_64" || "${TARGET_ARCH:Uarm64}" == "amd64"

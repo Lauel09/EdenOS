@@ -165,49 +165,18 @@ run_guest_gate() {
 
     acquire_bootslot
     gate_info "[$_arch] Cold-booting QEMU (slot=$BOOTSLOT)"
-    /usr/bin/python3 - "$_arch" "$_out" << 'PYEOF'
+    eden_qemu_select "$_arch" --firmware
+    /usr/bin/python3 - "$_arch" "$_out" "$EDEN_QEMU_BIN" "$EDEN_QEMU_FW" << 'PYEOF'
 import os, select, shutil, subprocess, sys, time
 
-arch, out = sys.argv[1], sys.argv[2]
+arch, out, qemu_bin, bios_fd = sys.argv[1:5]
 esp, hfs = os.path.join(out, "gate.esp.img"), os.path.join(out, "gate.hfs.img")
-
-def find_qemu(name):
-    p = shutil.which(name)
-    if p:
-        return p
-    brew = shutil.which("brew")
-    if brew:
-        try:
-            bp = subprocess.check_output([brew, "--prefix"], text=True).strip()
-            cand = os.path.join(bp, "bin", name)
-            if os.path.exists(cand):
-                return cand
-        except Exception:
-            pass
-    raise SystemExit(f"missing {name} in PATH")
-
-def find_edk2(filename):
-    candidates = []
-    brew = shutil.which("brew")
-    if brew:
-        try:
-            bp = subprocess.check_output([brew, "--prefix"], text=True).strip()
-            candidates.append(os.path.join(bp, "share", "qemu", filename))
-        except Exception:
-            pass
-    qbin = shutil.which("qemu-system-aarch64") or shutil.which("qemu-system-x86_64")
-    if qbin:
-        candidates.append(os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(qbin))), "share", "qemu", filename))
-    for cand in candidates:
-        if os.path.exists(cand):
-            return cand
-    raise SystemExit(f"missing {filename}")
 
 if arch == "arm64":
     argv = [
-        find_qemu("qemu-system-aarch64"), "-M", "virt,gic-version=3,highmem=on",
+        qemu_bin, "-M", "virt,gic-version=3,highmem=on",
         "-accel", "hvf", "-cpu", "host", "-m", "2G", "-smp", "2",
-        "-bios", find_edk2("edk2-aarch64-code.fd"),
+        "-bios", bios_fd,
         "-drive", f"if=none,id=esp,format=raw,file={esp},file.locking=off",
         "-device", "virtio-blk-device,drive=esp", "-device", "virtio-rng-device",
         "-device", "ahci,id=ahci0",
@@ -217,11 +186,11 @@ if arch == "arm64":
     ]
 else:
     argv = [
-        find_qemu("qemu-system-x86_64"), "-M", "q35", "-cpu", "Penryn",
+        qemu_bin, "-M", "q35", "-cpu", "Penryn",
         "-m", "2G", "-accel", "tcg", "-device", "virtio-rng-pci",
         "-drive", f"file={esp},format=raw,file.locking=off",
         "-drive", f"file={hfs},format=raw,file.locking=off",
-        "-drive", f"if=pflash,format=raw,readonly=on,file={find_edk2('edk2-x86_64-code.fd')}",
+        "-drive", f"if=pflash,format=raw,readonly=on,file={bios_fd}",
         "-device", "virtio-gpu-pci,xres=1280,yres=800",
     ]
 

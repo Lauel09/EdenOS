@@ -75,6 +75,8 @@ int SLSGetOnScreenWindowList(CGSConnectionID cid, CGSConnectionID targetCID,
 int SLSGetWindowLevel(CGSConnectionID cid, CGSWindowID wid, int *level);
 int SLSSetWindowLevel(CGSConnectionID cid, CGSWindowID wid, int level);
 int SLSGetWindowBounds(CGSConnectionID cid, CGSWindowID wid, void *bounds);
+int SLSGetWindowBoundsAndLiveResize(CGSConnectionID cid, CGSWindowID wid, void *bounds,
+                                    int *outLiveResizing);
 int SLSMoveWindow(CGSConnectionID cid, CGSWindowID wid, const CGPoint *origin);
 int SLSOrderWindow(CGSConnectionID cid, CGSWindowID wid,
                    CGSWindowOrderingMode place, CGSWindowID otherWid);
@@ -106,7 +108,11 @@ int SLSClearWindowTags(CGSConnectionID cid, CGSWindowID wid,
  * window's backing scale. Callers must pass points, never pixels. */
 int SLSSetWindowShadowAndRimParameters(CGSConnectionID cid, CGSWindowID wid,
         CGFloat stdDev, CGFloat density, int offsetX, int offsetY, int flags);
-/* Apple: CGSCopyWindowProperty / CGSSetWindowProperty. */
+/* Apple: CGSCopyWindowProperty / CGSSetWindowProperty.
+ * SLSCopyWindowProperty follows the Copy rule: on success with a stored value
+ * it returns a retained CFTypeRef in *value that the caller owns and must
+ * CFRelease, even when the value is not the type the caller expects.  An
+ * unknown key or a NULL stored value returns success with *value == NULL. */
 int SLSCopyWindowProperty(CGSConnectionID cid, CGSWindowID wid,
                           const void *key, void **value);
 int SLSSetWindowProperty(CGSConnectionID cid, CGSWindowID wid,
@@ -279,6 +285,21 @@ typedef struct SLSInputState {
     uint64_t keys[2];
 } SLSInputState;
 int SLSGetCurrentInputState(SLSInputState *outState);
+/* Eden extension: snapshot of the server-owned pointer position (logical
+ * points, top-left origin), last motion delta (logical points), association
+ * state and backing scale.  x/y/delta come from the same input-state reply. */
+typedef struct SLSPointerState {
+    double x;
+    double y;
+    double delta_x;
+    double delta_y;
+    double display_width;
+    double display_height;
+    double backing_scale;
+    int associated;
+} SLSPointerState;
+int SLSGetPointerState(SLSPointerState *outState);
+int SLSGetLastMouseDelta(int32_t *deltaX, int32_t *deltaY);
 /* out-pointer is a mach_port_t. */
 int SLSGetEventPort(CGSConnectionID cid, unsigned int *outPort);
 /* Process-wide application hide/show state (WindowServer-backed). */
@@ -321,6 +342,11 @@ int SLSFlushWindow(CGSConnectionID cid, CGSWindowID wid, CGSRegionRef region,
 /* Eden Phase 4C/D: attach a client IOSurface (via Mach port) as window backing store. */
 int SLSSetWindowSurface(CGSConnectionID cid, CGSWindowID wid, IOSurfaceRef surface);
 int SLSSetWindowSurfacePort(CGSConnectionID cid, CGSWindowID wid, mach_port_t surfacePort);
+int SLSSetWindowSurfaceInRect(CGSConnectionID cid, CGSWindowID wid, IOSurfaceRef surface,
+                              CGRect dirtyRect);
+int SLSSetWindowSurfacePortInRect(CGSConnectionID cid, CGSWindowID wid, mach_port_t surfacePort,
+                                  CGRect dirtyRect);
+int SLSDropWindowCachedSurface(CGSConnectionID cid, CGSWindowID wid);
 int SLSDisableUpdate(CGSConnectionID cid);
 /* spec 2: five arguments; arguments 3-5 are not identified. */
 void *SLSCopyWindowGroup(CGSConnectionID cid, CGSWindowID wid, long arg3,

@@ -702,6 +702,75 @@ static BOOL O2TryFastFillAxisAlignedRect(O2Context_builtin *self, O2Path *path, 
    return YES;
 }
 
+-(void)copyBitsInRect:(O2Rect)rect toPoint:(O2Point)point gState:(int)gState {
+   (void)gState;
+   O2Surface *targetSurface = ([self->_layerStack count] > 0)
+                                  ? O2LayerGetSurface([self->_layerStack lastObject])
+                                  : self->_surface;
+   if (targetSurface == nil || rect.size.width <= 0.0f || rect.size.height <= 0.0f)
+       return;
+   O2GState *curState = O2ContextCurrentGState(self);
+   if (curState == nil)
+       return;
+   O2AffineTransform tm = curState->_deviceSpaceTransform;
+   O2Point sA = O2PointApplyAffineTransform(rect.origin, tm);
+   O2Point sB = O2PointApplyAffineTransform(
+       O2PointMake(rect.origin.x + rect.size.width, rect.origin.y + rect.size.height), tm);
+   O2Point dA = O2PointApplyAffineTransform(point, tm);
+   O2Point dB = O2PointApplyAffineTransform(
+       O2PointMake(point.x + rect.size.width, point.y + rect.size.height), tm);
+
+   int sx0 = (int)llround(fmin((double)sA.x, (double)sB.x));
+   int sy0 = (int)llround(fmin((double)sA.y, (double)sB.y));
+   int sx1 = (int)llround(fmax((double)sA.x, (double)sB.x));
+   int sy1 = (int)llround(fmax((double)sA.y, (double)sB.y));
+   int dx0 = (int)llround(fmin((double)dA.x, (double)dB.x));
+   int dy0 = (int)llround(fmin((double)dA.y, (double)dB.y));
+
+   int copyW = sx1 - sx0;
+   int copyH = sy1 - sy0;
+   if (copyW <= 0 || copyH <= 0)
+       return;
+
+   int surfW = (int)O2ImageGetWidth(targetSurface);
+   int surfH = (int)O2ImageGetHeight(targetSurface);
+   size_t bpp = O2ImageGetBitsPerPixel(targetSurface) / 8u;
+   size_t bpr = O2SurfaceGetBytesPerRow(targetSurface);
+   if (surfW <= 0 || surfH <= 0 || bpp == 0 || bpr == 0)
+       return;
+
+   if (sx0 < 0) { int d = -sx0; sx0 += d; dx0 += d; copyW -= d; }
+   if (sy0 < 0) { int d = -sy0; sy0 += d; dy0 += d; copyH -= d; }
+   if (dx0 < 0) { int d = -dx0; sx0 += d; dx0 += d; copyW -= d; }
+   if (dy0 < 0) { int d = -dy0; sy0 += d; dy0 += d; copyH -= d; }
+   if (sx0 + copyW > surfW) copyW = surfW - sx0;
+   if (dx0 + copyW > surfW) copyW = surfW - dx0;
+   if (sy0 + copyH > surfH) copyH = surfH - sy0;
+   if (dy0 + copyH > surfH) copyH = surfH - dy0;
+   if (copyW <= 0 || copyH <= 0)
+       return;
+
+   O2SurfaceLock(targetSurface);
+   uint8_t *base = (uint8_t *)O2SurfaceGetPixelBytes(targetSurface);
+   if (base != NULL) {
+       size_t rowBytes = (size_t)copyW * bpp;
+       if (dy0 > sy0) {
+           for (int r = copyH - 1; r >= 0; r--) {
+               memmove(base + (size_t)(dy0 + r) * bpr + (size_t)dx0 * bpp,
+                       base + (size_t)(sy0 + r) * bpr + (size_t)sx0 * bpp,
+                       rowBytes);
+           }
+       } else {
+           for (int r = 0; r < copyH; r++) {
+               memmove(base + (size_t)(dy0 + r) * bpr + (size_t)dx0 * bpp,
+                       base + (size_t)(sy0 + r) * bpr + (size_t)sx0 * bpp,
+                       rowBytes);
+           }
+       }
+   }
+   O2SurfaceUnlock(targetSurface);
+}
+
 -(void)beginTransparencyLayerWithInfo:(NSDictionary *)unused {
    O2LayerRef layer=O2LayerCreateWithContext(self,[self size],unused);
    

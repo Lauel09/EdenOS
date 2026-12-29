@@ -113,6 +113,7 @@ elf_ptrsz(Elf *elf)
 }
 
 /*PRINTFLIKE2*/
+__printflike(2, 0)
 static void
 whine(char *type, const char *format, va_list ap)
 {
@@ -132,18 +133,23 @@ set_terminate_cleanup(void (*cleanup)())
 }
 
 /*PRINTFLIKE1*/
+__printflike(1, 2)
 void
 terminate(const char *format, ...)
 {
 	va_list ap;
 
 	va_start(ap, format);
+#if !defined(__APPLE__)
+	whine("ERROR", format, ap);
+#else
     /*
      * Supress the error message if the format is empty
      */
     if (format[0] != 0) {
         whine("ERROR", format, ap);
     }
+#endif
 	va_end(ap);
 
 	if (terminate_cleanup)
@@ -155,6 +161,7 @@ terminate(const char *format, ...)
 }
 
 /*PRINTFLIKE1*/
+__printflike(1, 2)
 void
 aborterr(char *format, ...)
 {
@@ -164,15 +171,20 @@ aborterr(char *format, ...)
 	whine("ERROR", format, ap);
 	va_end(ap);
 
+#if !defined(__APPLE__)
+	abort();
+#else
 	/*
 	 * On Mac OS X, unhandled SIGABRT raised by abort() invokes the CrashReporter
 	 * mechanism. That's way more heavyweight than needed. And as there are no SIGABRT
 	 * signal handlers in ctfconvert and friends, we may as well just exit().
 	 */
 	exit(1);
+#endif /* __APPLE__ */
 }
 
 /*PRINTFLIKE1*/
+__printflike(1, 2)
 void
 warning(char *format, ...)
 {
@@ -187,6 +199,7 @@ warning(char *format, ...)
 }
 
 /*PRINTFLIKE2*/
+__printflike(2, 0)
 void
 vadebug(int level, char *format, va_list ap)
 {
@@ -199,6 +212,7 @@ vadebug(int level, char *format, va_list ap)
 }
 
 /*PRINTFLIKE2*/
+__printflike(2, 3)
 void
 debug(int level, char *format, ...)
 {
@@ -224,6 +238,7 @@ mktmpname(const char *origname, const char *suffix)
 }
 
 /*PRINTFLIKE2*/
+__printflike(2, 3)
 void
 elfterminate(const char *file, const char *fmt, ...)
 {

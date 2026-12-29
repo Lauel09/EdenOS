@@ -21,9 +21,21 @@ import threading
 import time
 import zlib
 
-FW = os.environ.get("QEMU_FW_DIR", "/opt/homebrew/share/qemu")
-if not os.path.isfile(os.path.join(FW, "edk2-x86_64-code.fd")):
-    FW = "/usr/local/share/qemu"
+def _eden_qemu():
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    script = (
+        '. "$1/tools/lib/qemu.sh"; eden_qemu_select amd64 --firmware; '
+        'printf "%s\\n%s\\n%s\\n" "$EDEN_QEMU_BIN" "$EDEN_QEMU_FW" "$EDEN_QEMU_FW_VARS"'
+    )
+    out = subprocess.check_output(
+        ["sh", "-c", script, "sh", root], text=True
+    ).splitlines()
+    return out[0], out[1], out[2] if len(out) > 2 else ""
+
+
+QEMU_BIN, FW, FW_VARS = _eden_qemu()
+if not FW_VARS or not os.path.isfile(FW_VARS):
+    raise SystemExit(f"OVMF variable store not found for {FW}; set EDEN_FW_VARS_AMD64")
 
 
 class Guest:
@@ -39,11 +51,11 @@ class Guest:
                 os.unlink(path)
             except FileNotFoundError:
                 pass
-        shutil.copyfile(f"{FW}/edk2-i386-vars.fd", self.vars)
+        shutil.copyfile(FW_VARS, self.vars)
         cmd = [
-            "qemu-system-x86_64", "-machine", "q35", "-cpu", "Skylake-Client",
+            QEMU_BIN, "-machine", "q35", "-cpu", "Skylake-Client",
             "-m", "8G", "-smp", "4", "-display", "none", "-no-reboot",
-            "-drive", f"if=pflash,format=raw,readonly=on,file={FW}/edk2-x86_64-code.fd",
+            "-drive", f"if=pflash,format=raw,readonly=on,file={FW}",
             "-drive", f"if=pflash,format=raw,file={self.vars}",
             "-device", "qemu-xhci,id=xhci",
             "-drive", f"if=none,id=stick,format=raw,file={usb_img}",

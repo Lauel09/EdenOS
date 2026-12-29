@@ -1233,7 +1233,7 @@ fn proc_trace_text(bin: string, e: proc.Error) -> string {
             return "FileNotFoundError: [Errno 2] No such file or directory: {py_repr(d)}"
         case .NotPermitted:
             return "PermissionError: [Errno 13] Permission denied: {py_repr(bin)}"
-        case .FailedToStart:
+        case .FailedToStart(_):
             return "OSError: [Errno 5] Input/output error: {py_repr(bin)}"
         case .OutOfMemory:
             return "OSError: [Errno 12] Cannot allocate memory: {py_repr(bin)}"

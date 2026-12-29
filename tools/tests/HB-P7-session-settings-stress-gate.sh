@@ -18,6 +18,7 @@ set -euo pipefail
 
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)"
+. "$ROOT/tools/lib/qemu.sh"
 cd "$ROOT"
 
 ARCH="both"
@@ -44,8 +45,6 @@ SDK_ARM64="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm
 SDK_AMD64="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS.sdk"
 SYSROOT_ARM64="${GATE_SYSROOT_ARM64:-$BUILD/sysroot-arm64}"
 SYSROOT_AMD64="${GATE_SYSROOT_AMD64:-$BUILD/sysroot-amd64}"
-FW_ARM64="${LADDER_FW:-/opt/homebrew/share/qemu/edk2-aarch64-code.fd}"
-FW_AMD64="${OVMF_CODE:-/opt/homebrew/share/qemu/edk2-x86_64-code.fd}"
 SS_DIR="$ROOT/CoreServices/SystemSettings"
 PROBE_SRC="$ROOT/tools/tests/HB-P7-session-settings-stress-probe.m"
 SMP="${P7_SMP:-4}"
@@ -810,16 +809,18 @@ run_arch() {
     local -a qargs
     local timeout_s
     if [ "$arch_tag" = "arm64" ]; then
-        qargs=(qemu-system-aarch64 -M virt,gic-version=3,highmem=on -accel hvf -cpu host
-            -m 2G -smp "$SMP" -bios "$FW_ARM64"
+        eden_qemu_select arm64 --firmware
+        qargs=("$EDEN_QEMU_BIN" -M virt,gic-version=3,highmem=on -accel hvf -cpu host
+            -m 2G -smp "$SMP" -bios "$EDEN_QEMU_FW"
             -drive "if=none,id=root,format=raw,cache=writeback,file=$img"
             -device virtio-blk-pci,drive=root,disable-legacy=on
             -device ramfb
             -device virtio-rng-device -display none -serial stdio -monitor none -no-reboot)
         timeout_s="$ARM64_TIMEOUT"
     else
-        qargs=(qemu-system-x86_64 -M q35 -cpu Penryn -smp "$SMP" -m 2G -accel tcg
-            -drive "if=pflash,format=raw,readonly=on,file=$FW_AMD64"
+        eden_qemu_select amd64 --firmware
+        qargs=("$EDEN_QEMU_BIN" -M q35 -cpu Penryn -smp "$SMP" -m 2G -accel tcg
+            -drive "if=pflash,format=raw,readonly=on,file=$EDEN_QEMU_FW"
             -drive "if=none,id=root,format=raw,cache=writeback,file=$img"
             -device virtio-blk-pci,drive=root,disable-legacy=on
             -device virtio-rng-pci -display none -serial stdio -monitor none -no-reboot)

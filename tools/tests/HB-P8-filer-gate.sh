@@ -13,6 +13,7 @@ for _p in /usr/local/bin /opt/homebrew/bin; do
 done
 export PATH
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)"
+. "$ROOT/tools/lib/qemu.sh"
 cd "$ROOT"
 
 ARCH="both"
@@ -35,35 +36,8 @@ BUILD="$(CDPATH= cd -- "$ROOT/../build" && pwd -P)"
 COORD="$(CDPATH= cd -- "$ROOT/../coord" && pwd -P)"
 FLEET_X86_ALLOW="$ROOT/../fleet/x86-boot-allowed"
 APPLE_SDK="$(xcrun --sdk macosx --show-sdk-path)"
-find_edk2() {
-    local qbin="$1" fname="$2" override="${3:-}"
-    if [ -n "$override" ] && [ -r "$override" ]; then
-        echo "$override"
-        return 0
-    fi
-    local qdir=""
-    [ -n "$qbin" ] && qdir="$(dirname -- "$qbin")"
-    local cand
-    for cand in \
-        "${qdir:+$qdir/../share/qemu/$fname}" \
-        "/usr/local/share/qemu/$fname" \
-        "/usr/share/qemu/$fname" \
-        "/usr/share/edk2/aarch64/$fname" \
-        "/usr/share/edk2/ovmf/$fname"; do
-        if [ -n "$cand" ] && [ -r "$cand" ]; then
-            echo "$cand"
-            return 0
-        fi
-    done
-    return 1
-}
-
 SYSROOT_ARM64="${GATE_SYSROOT_ARM64:-$BUILD/sysroot-arm64}"
 SYSROOT_AMD64="${GATE_SYSROOT_AMD64:-$BUILD/sysroot-amd64}"
-QEMU_ARM64="$(command -v qemu-system-aarch64 2>/dev/null || true)"
-QEMU_AMD64="$(command -v qemu-system-x86_64 2>/dev/null || true)"
-FW_ARM64="$(find_edk2 "$QEMU_ARM64" edk2-aarch64-code.fd "${LADDER_FW:-}" || true)"
-FW_AMD64="$(find_edk2 "$QEMU_AMD64" edk2-x86_64-code.fd "${OVMF_CODE:-}" || true)"
 ARM64_TIMEOUT="${FILER_ARM64_TIMEOUT:-240}"
 AMD64_TIMEOUT="${FILER_AMD64_TIMEOUT:-600}"
 FILER_DIR="$ROOT/CoreServices/Filer"
@@ -775,9 +749,10 @@ run_arm64() {
     release_buildlock
 
     acquire_bootslot
+    eden_qemu_select arm64 --firmware
     run_qemu_gate arm64 "$dir" "$ARM64_TIMEOUT" 1 \
-        qemu-system-aarch64 -M virt,gic-version=3,highmem=on -accel hvf -cpu host \
-        -m 2G -smp 2 -bios "$FW_ARM64" \
+        "$EDEN_QEMU_BIN" -M virt,gic-version=3,highmem=on -accel hvf -cpu host \
+        -m 2G -smp 2 -bios "$EDEN_QEMU_FW" \
         -device virtio-gpu-pci,xres=2560,yres=1600 \
         -device virtio-keyboard-pci,id=vkbd \
         -device virtio-rng-device \
@@ -814,8 +789,9 @@ run_amd64() {
     release_buildlock
 
     acquire_bootslot
+    eden_qemu_select amd64 --firmware
     run_qemu_gate amd64 "$dir" "$AMD64_TIMEOUT" 0 \
-        qemu-system-x86_64 -M q35 -cpu Penryn -m 2G -accel tcg \
+        "$EDEN_QEMU_BIN" -M q35 -cpu Penryn -m 2G -accel tcg \
         -vga none -device VGA,xres=1280,yres=800 \
         -device virtio-rng-pci \
         -device virtio-keyboard-pci,id=vkbd \
@@ -824,7 +800,7 @@ run_amd64() {
         -chardev "pipe,id=qmp0,path=$dir/qmp" -mon chardev=qmp0,mode=control \
         -drive "file=$dir/p8-filer.esp.img,format=raw,file.locking=off" \
         -drive "file=$dir/p8-filer.hfs.img,format=raw,file.locking=off" \
-        -drive "if=pflash,format=raw,readonly=on,file=$FW_AMD64" \
+        -drive "if=pflash,format=raw,readonly=on,file=$EDEN_QEMU_FW" \
         -snapshot -display none -monitor none -no-reboot -no-shutdown -serial stdio
     local rc=$?
     release_bootslot

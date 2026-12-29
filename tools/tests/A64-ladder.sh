@@ -58,7 +58,9 @@ GATE_SELF=${GATE_SELF:-$0}; rm -f "$GATE_SNAPSHOT"; unset GATE_SNAPSHOT
 set -u
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$GATE_SELF")/../.." && pwd)
+. "$ROOT/tools/lib/qemu.sh"
 cd "$ROOT"
+eden_qemu_select arm64 --firmware
 COORD="$ROOT/../coord"
 SYSROOT_ARM64="$ROOT/../build/sysroot-arm64"
 P=out/arm64-ladder
@@ -74,7 +76,6 @@ case "$INTERACTIVE" in 1) ;; *) INTERACTIVE=0 ;; esac
 ITIMEOUT_S=${LADDER_INTERACTIVE_TIMEOUT_S:-240}
 case "$ITIMEOUT_S" in ''|*[!0-9]*) ITIMEOUT_S=240 ;; esac
 [ "$ITIMEOUT_S" -ge 30 ] || ITIMEOUT_S=240
-FW=${LADDER_FW:-/opt/homebrew/share/qemu/edk2-aarch64-code.fd}
 SERIAL="$P/serial.log"
 QEMU_LOG="$P/qemu.log"
 LOADER_LOG="$P/loader.log"
@@ -118,9 +119,7 @@ acquire_bootslot() {
     note "A64-ladder: took bootslot.$SLOT"
 }
 
-command -v qemu-system-aarch64 >/dev/null 2>&1 || { note "A64-LADDER FAIL: qemu-system-aarch64 missing"; exit 1; }
 command -v mcopy >/dev/null 2>&1 || { note "A64-LADDER FAIL: mcopy (mtools) missing, needed to read loader.log off the ESP"; exit 1; }
-[ -f "$FW" ] || { note "A64-LADDER FAIL: firmware missing: $FW (set LADDER_FW)"; exit 1; }
 
 # Same staleness rule as tools/mkimage.sh ensure_arm64_loader and
 # tools/xnu-boot.sh: canonical BOOTAA64.EFI rebuilt when missing or older
@@ -244,7 +243,7 @@ if [ "$IMAGE_RC" = 0 ]; then
         SER_SOCK="$P/serial.sock"
         rm -f "$SER_SOCK" "$P/interactive.done"
         set -- -M "${LADDER_MACHINE:-virt,gic-version=3,highmem=on}" -accel hvf -cpu host -m 2G -smp "$SMP" \
-            -bios "$FW" \
+            -bios "$EDEN_QEMU_FW" \
             -drive "if=none,id=esp,format=raw,file=$ESP_IMG" \
             -device virtio-blk-device,drive=esp \
             -device virtio-rng-device -display none \
@@ -252,7 +251,7 @@ if [ "$IMAGE_RC" = 0 ]; then
             -serial chardev:ser0 -monitor none -no-reboot
     else
         set -- -M "${LADDER_MACHINE:-virt,gic-version=3,highmem=on}" -accel hvf -cpu host -m 2G -smp "$SMP" \
-            -bios "$FW" \
+            -bios "$EDEN_QEMU_FW" \
             -drive "if=none,id=esp,format=raw,file=$ESP_IMG" \
             -device virtio-blk-device,drive=esp \
             -device virtio-rng-device -display none \
@@ -268,7 +267,7 @@ if [ "$IMAGE_RC" = 0 ]; then
     # LADDER_QEMU_EXTRA: extra qemu args (word-split, e.g. -dtb FILE; X6)
     # shellcheck disable=SC2086
     set -- "$@" ${LADDER_QEMU_EXTRA:-}
-    qemu-system-aarch64 "$@" > "$QEMU_LOG" 2>&1 &
+    "$EDEN_QEMU_BIN" "$@" > "$QEMU_LOG" 2>&1 &
     QPID=$!
     if [ "$INTERACTIVE" = 1 ]; then
         python3 -u "$ROOT/tools/tests/A64-interactive.py" "$SER_SOCK" "$SERIAL" \

@@ -17,6 +17,7 @@ set -euo pipefail
 
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)"
+. "$ROOT/tools/lib/qemu.sh"
 cd "$ROOT"
 
 ARCH="both"
@@ -40,8 +41,6 @@ SYSROOT_AMD64="${GATE_SYSROOT_AMD64:-$BUILD/sysroot-amd64}"
 TC="$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin"
 SDK_ARM64="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
 SDK_AMD64="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS.sdk"
-FW_ARM64="${LADDER_FW:-/opt/homebrew/share/qemu/edk2-aarch64-code.fd}"
-FW_AMD64="${OVMF_CODE:-/opt/homebrew/share/qemu/edk2-x86_64-code.fd}"
 ARM64_TIMEOUT="${P7_ARM64_TIMEOUT:-240}"
 AMD64_TIMEOUT="${P7_AMD64_TIMEOUT:-420}"
 
@@ -543,9 +542,10 @@ CMDS
     fi
 
     if [ "$arch_tag" = "arm64" ]; then
+        eden_qemu_select arm64 --firmware
         run_qemu_serial_gate "$serial" "$qerr" "$cmds" "$ARM64_TIMEOUT" "P7_DMG_GATE_ALL_DONE" \
-            /opt/homebrew/bin/qemu-system-aarch64 -M virt,gic-version=3,highmem=on -accel hvf -cpu host -m 2G -smp 2 \
-            -bios "$FW_ARM64" \
+            "$EDEN_QEMU_BIN" -M virt,gic-version=3,highmem=on -accel hvf -cpu host -m 2G -smp 2 \
+            -bios "$EDEN_QEMU_FW" \
             -drive "if=none,id=esp,format=raw,file=$esp" \
             -device virtio-blk-device,drive=esp \
             -device virtio-rng-device \
@@ -555,12 +555,13 @@ CMDS
             -device ide-hd,drive=root,bus=ahci0.0 \
             -snapshot -serial stdio || true
     else
+        eden_qemu_select amd64 --firmware
         run_qemu_serial_gate "$serial" "$qerr" "$cmds" "$AMD64_TIMEOUT" "P7_DMG_GATE_ALL_DONE" \
-            /opt/homebrew/bin/qemu-system-x86_64 -M q35 -cpu Penryn -m 2G -smp 2 -accel tcg \
+            "$EDEN_QEMU_BIN" -M q35 -cpu Penryn -m 2G -smp 2 -accel tcg \
             -device virtio-rng-pci \
             -drive "file=$esp,format=raw,file.locking=off" \
             -drive "file=$hfs,format=raw,file.locking=off" \
-            -drive "if=pflash,format=raw,readonly=on,file=$FW_AMD64" \
+            -drive "if=pflash,format=raw,readonly=on,file=$EDEN_QEMU_FW" \
             -snapshot -display none -monitor none -no-reboot -no-shutdown -serial stdio || true
     fi
 

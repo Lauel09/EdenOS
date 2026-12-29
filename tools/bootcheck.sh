@@ -76,6 +76,7 @@ set -u
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 . "$SCRIPT_DIR/lib/common.sh"
+. "$SCRIPT_DIR/lib/qemu.sh"
 
 IMAGE=
 EXPECT=
@@ -169,10 +170,6 @@ if [ "$ARCH_EXPLICIT" = 0 ]; then
         *.iso) ARCH=x86_64 ;;
     esac
 fi
-[ -n "$QEMU" ] || case $ARCH in
-    arm64)  QEMU=qemu-system-aarch64 ;;
-    x86_64) QEMU=qemu-system-x86_64 ;;
-esac
 case $PROFILE in
     "")
         ;;
@@ -203,7 +200,25 @@ esac
 [ -n "$IMAGE" ] || { printf 'usage: bootcheck.sh <image> [options]\n' >&2; exit 2; }
 [ -f "$IMAGE" ] || { printf 'bootcheck: no such image: %s\n' "$IMAGE" >&2; exit 2; }
 [ -n "$EXPECT" ] || EXPECT=RAVYNOS-BOOTCHECK-STUB-OK
-have "$QEMU" || { printf 'bootcheck: missing %s\n' "$QEMU" >&2; exit 2; }
+case $ARCH in
+    arm64)
+        [ -z "$QEMU" ] || EDEN_QEMU_ARM64="$QEMU"
+        if [ "$UEFI" = 1 ]; then
+            eden_qemu_select arm64 --firmware
+        else
+            eden_qemu_select arm64
+        fi
+        ;;
+    x86_64)
+        [ -z "$QEMU" ] || EDEN_QEMU_AMD64="$QEMU"
+        if [ "$UEFI" = 1 ]; then
+            eden_qemu_select amd64 --firmware
+        else
+            eden_qemu_select amd64
+        fi
+        ;;
+esac
+QEMU=$EDEN_QEMU_BIN
 case $TIMEOUT in ''|*[!0-9]*) printf 'bootcheck: --timeout must be seconds\n' >&2; exit 2 ;; esac
 case $DISK_IF in
     virtio|ide|ahci|scsi|none) ;;
@@ -314,54 +329,30 @@ fi
 FW=
 FW_VARS=
 if [ "$UEFI" = 1 ]; then
-    if [ "$ARCH" = arm64 ]; then
-        _fw_candidates="${OVMF_CODE:-} \
-            /opt/homebrew/share/qemu/edk2-aarch64-code.fd \
-            /usr/local/share/qemu/edk2-aarch64-code.fd \
-            /usr/share/qemu/edk2-aarch64-code.fd \
-            /opt/homebrew/share/qemu/edk2-arm-code.fd \
-            /usr/share/edk2/aarch64/QEMU_EFI.fd"
+    FW=$EDEN_QEMU_FW
+    if [ -n "$EDEN_QEMU_FW_VARS" ] && [ -f "$EDEN_QEMU_FW_VARS" ]; then
+        cp "$EDEN_QEMU_FW_VARS" "$OUTDIR/OVMF_VARS.fd" ||
+            { printf 'bootcheck: cannot copy %s\n' "$EDEN_QEMU_FW_VARS" >&2; exit 2; }
+        FW_VARS=$OUTDIR/OVMF_VARS.fd
+        log "bootcheck: variable store $FW_VARS"
     else
-        _fw_candidates="${OVMF_CODE:-} \
-            /opt/homebrew/share/qemu/edk2-x86_64-code.fd \
-            /usr/local/share/qemu/edk2-x86_64-code.fd \
-            /usr/share/OVMF/OVMF_CODE.fd \
-            /usr/share/OVMF/OVMF_CODE_4M.fd \
-            /usr/share/ovmf/OVMF.fd \
-            /usr/share/qemu/OVMF.fd \
-            /usr/share/edk2/ovmf/OVMF_CODE.fd \
-            /usr/share/edk2/ovmf/OVMF_CODE_4M.fd"
+        # A split CODE/VARS firmware needs a writable variable store.  Point
+        # QEMU at a *copy*: writing to the system file would mutate the host's
+        # firmware state.
+        case $FW in
+            *CODE*)
+                vcand="$(dirname -- "$FW")/$(basename -- "$FW" | sed 's/CODE/VARS/')"
+                if [ -f "$vcand" ]; then
+                    cp "$vcand" "$OUTDIR/OVMF_VARS.fd" ||
+                        { printf 'bootcheck: cannot copy %s\n' "$vcand" >&2; exit 2; }
+                    FW_VARS=$OUTDIR/OVMF_VARS.fd
+                    log "bootcheck: variable store $FW_VARS"
+                else
+                    warn "firmware $FW is a split CODE image but no matching VARS file was found; booting with code only"
+                fi
+                ;;
+        esac
     fi
-    for candidate in $_fw_candidates; do
-        if [ -n "$candidate" ] && [ -f "$candidate" ]; then FW=$candidate; break; fi
-    done
-    if [ -z "$FW" ]; then
-        printf 'bootcheck: --uefi requested but no %s firmware found ' "$ARCH" >&2
-        printf '(set OVMF_CODE)\n' >&2
-        exit 2
-    fi
-
-    # A split CODE/VARS firmware needs a writable variable store.  Point QEMU
-    # at a *copy*: writing to the system file would mutate the host's firmware
-    # state, and a read-only CODE with no store makes OVMF unhappy on the
-    # second boot in a row.  Unified images (OVMF.fd, edk2-*.fd) carry their
-    # own vars and are used as-is.
-    case $FW in
-        *CODE*)
-            for vcand in "${OVMF_VARS:-}" \
-                         "$(dirname -- "$FW")/$(basename -- "$FW" | sed 's/CODE/VARS/')"; do
-                if [ -n "$vcand" ] && [ -f "$vcand" ]; then FW_VARS=$vcand; break; fi
-            done
-            if [ -n "$FW_VARS" ]; then
-                cp "$FW_VARS" "$OUTDIR/OVMF_VARS.fd" ||
-                    { printf 'bootcheck: cannot copy %s\n' "$FW_VARS" >&2; exit 2; }
-                FW_VARS=$OUTDIR/OVMF_VARS.fd
-                log "bootcheck: variable store $FW_VARS"
-            else
-                warn "firmware $FW is a split CODE image but no matching VARS file was found; booting with code only"
-            fi
-            ;;
-    esac
     log "bootcheck: firmware $FW"
 fi
 

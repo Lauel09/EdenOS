@@ -35,6 +35,7 @@ case "$ARCH_MODE" in
 esac
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
+. "$ROOT/tools/lib/qemu.sh"
 PARENT=$(CDPATH= cd -- "$ROOT/.." && pwd -P)
 BUILD="${EDEN_BUILD_DIR:-$PARENT/build}"
 COORD="${EDEN_COORD_DIR:-$PARENT/coord}"
@@ -335,6 +336,7 @@ GUEST
         CREATED_X86_ALLOW=1
     fi
 
+    eden_qemu_select "$_arch" --firmware
     python3 - "$_arch" "$_out" "$_shots" << 'PYEOF'
 import hashlib, json, os, re, select, subprocess, sys, time
 
@@ -350,9 +352,9 @@ for pth in (qmp_in, qmp_out):
 
 if arch == "arm64":
     argv = [
-        "/opt/homebrew/bin/qemu-system-aarch64", "-M", "virt,gic-version=3,highmem=on",
+        os.environ["EDEN_QEMU_BIN"], "-M", "virt,gic-version=3,highmem=on",
         "-accel", "hvf", "-cpu", "host", "-m", "4G", "-smp", "2",
-        "-bios", "/opt/homebrew/share/qemu/edk2-aarch64-code.fd",
+        "-bios", os.environ["EDEN_QEMU_FW"],
         "-drive", f"if=none,id=esp,format=raw,file={esp},file.locking=off",
         "-device", "virtio-blk-device,drive=esp", "-device", "virtio-rng-device",
         "-device", "ahci,id=ahci0",
@@ -363,11 +365,11 @@ if arch == "arm64":
     timeout_s = 240
 else:
     argv = [
-        "/opt/homebrew/bin/qemu-system-x86_64", "-M", "q35", "-cpu", "Penryn",
+        os.environ["EDEN_QEMU_BIN"], "-M", "q35", "-cpu", "Penryn",
         "-m", "2G", "-accel", "tcg", "-vga", "none", "-device", "virtio-rng-pci",
         "-drive", f"file={esp},format=raw,file.locking=off",
         "-drive", f"file={hfs},format=raw,file.locking=off",
-        "-drive", "if=pflash,format=raw,readonly=on,file=/opt/homebrew/share/qemu/edk2-x86_64-code.fd",
+        "-drive", "if=pflash,format=raw,readonly=on,file=" + os.environ["EDEN_QEMU_FW"],
         "-device", "virtio-gpu-pci,id=gpu0,xres=1280,yres=800",
     ]
     timeout_s = 540

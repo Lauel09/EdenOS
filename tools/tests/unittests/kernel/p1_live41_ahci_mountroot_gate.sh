@@ -30,15 +30,6 @@ ARM64_TIMEOUT="${P1_LIVE41_ARM64_TIMEOUT:-120}"
 AMD64_TIMEOUT="${P1_LIVE41_AMD64_TIMEOUT:-360}"
 SMP="${P1_LIVE41_SMP:-2}"
 
-QEMU_PREFIX=""
-if command -v brew >/dev/null 2>&1; then
-    QEMU_PREFIX=$(brew --prefix 2>/dev/null || true)
-fi
-[ -n "$QEMU_PREFIX" ] || QEMU_PREFIX="/usr/local"
-FW_ARM64="${LADDER_FW:-$QEMU_PREFIX/share/qemu/edk2-aarch64-code.fd}"
-FW_AMD64="${OVMF_CODE:-$QEMU_PREFIX/share/qemu/edk2-x86_64-code.fd}"
-QEMU_AARCH64=$(command -v qemu-system-aarch64 || echo "$QEMU_PREFIX/bin/qemu-system-aarch64")
-QEMU_X86_64=$(command -v qemu-system-x86_64 || echo "$QEMU_PREFIX/bin/qemu-system-x86_64")
 
 SLOT=""
 CREATED_X86_ALLOW=0
@@ -297,8 +288,9 @@ run_cold_boots() {
             CREATED_X86_ALLOW=1
         fi
 
+        eden_qemu_select "$_arch" --firmware
         if /usr/bin/python3 -u - "$_arch" "$_iter" "$_esp" "$_hfs" "$_ser" "$_err" "$_timeout" "$SMP" \
-            "$QEMU_AARCH64" "$FW_ARM64" "$QEMU_X86_64" "$FW_AMD64" <<'PY'
+            "$EDEN_QEMU_BIN" "$EDEN_QEMU_FW" "$EDEN_QEMU_BIN" "$EDEN_QEMU_FW" <<'PY'
 import os, re, select, subprocess, sys, time
 
 (arch, boot_idx, esp_img, hfs_img, ser_path, err_path, timeout_s, smp,

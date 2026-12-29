@@ -382,9 +382,41 @@ IOHIDSetOnScreenCursorBounds( io_connect_t connect, const IOGPoint * point, cons
     return ret;
 }
 
+typedef int (*eden_sls_main_fn)(void);
+typedef int (*eden_sls_warp_fn)(int, float, float);
+
+static kern_return_t
+_IOHIDSetMouseLocationViaSkyLight( int x, int y )
+{
+    static dispatch_once_t onceToken;
+    static eden_sls_main_fn main_fn = NULL;
+    static eden_sls_warp_fn warp_fn = NULL;
+
+    dispatch_once(&onceToken, ^{
+        void *handle = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight",
+                              RTLD_LAZY | RTLD_GLOBAL);
+        main_fn = (eden_sls_main_fn)dlsym(RTLD_DEFAULT, "SLSMainConnectionID");
+        warp_fn = (eden_sls_warp_fn)dlsym(RTLD_DEFAULT, "SLSWarpCursorPosition");
+        if (handle != NULL) {
+            if (main_fn == NULL)
+                main_fn = (eden_sls_main_fn)dlsym(handle, "SLSMainConnectionID");
+            if (warp_fn == NULL)
+                warp_fn = (eden_sls_warp_fn)dlsym(handle, "SLSWarpCursorPosition");
+        }
+    });
+    if (main_fn == NULL || warp_fn == NULL)
+        return kIOReturnUnsupported;
+    if (warp_fn(main_fn(), (float)x, (float)y) != 0)
+        return kIOReturnError;
+    return KERN_SUCCESS;
+}
+
 kern_return_t
 IOHIDSetMouseLocation( io_connect_t connect, int x, int y )
 {
+    kern_return_t kr = _IOHIDSetMouseLocationViaSkyLight(x, y);
+    if (kr == KERN_SUCCESS)
+        return kr;
     NXEventData	event;
     IOGPoint   location = {x,y};
     memset(&event, 0, sizeof(event));

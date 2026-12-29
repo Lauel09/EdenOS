@@ -9,6 +9,7 @@ while [ "$#" -gt 0 ]; do
 done
 case "$ARCH_MODE" in arm64|amd64|both) ;; *) echo "Bad --arch: $ARCH_MODE" >&2; exit 2 ;; esac
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
+. "$ROOT/tools/lib/qemu.sh"
 BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 COORD=$(CDPATH= cd -- "$ROOT/../coord" && pwd -P)
 TC="$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain"
@@ -203,6 +204,7 @@ run_arch() {
     acquire_lock; stage_test_bins "$_arch" "$_sys" "$_sdk"
     sh "$ROOT/tools/mkimage.sh" --arch "$_mkarch" --format real --root "$_sys" --output "$_out/gate.img" > "$_out/mkimage.log" 2>&1
     release_lock
+    eden_qemu_select "$_arch" --firmware
     python3 - "$_arch" "$_out" "$_to" << 'PY'
 import json, os, re, select, subprocess, sys, time
 arch, out, timeout = sys.argv[1], sys.argv[2], float(sys.argv[3])
@@ -212,9 +214,9 @@ for s in (".in", ".out"):
     if os.path.exists(p): os.unlink(p)
     os.mkfifo(p)
 if arch == "arm64":
-    argv = ["/opt/homebrew/bin/qemu-system-aarch64", "-M", "virt,gic-version=3,highmem=on",
+    argv = [os.environ["EDEN_QEMU_BIN"], "-M", "virt,gic-version=3,highmem=on",
             "-accel", "hvf", "-cpu", "host", "-smp", "2", "-m", "2G",
-            "-bios", "/opt/homebrew/share/qemu/edk2-aarch64-code.fd",
+            "-bios", os.environ["EDEN_QEMU_FW"],
             "-device", "virtio-gpu-pci", "-device", "virtio-keyboard-pci,id=vkbd",
             "-device", "virtio-tablet-pci,id=vtab", "-device", "virtio-mouse-pci,id=vmouse",
             "-chardev", f"pipe,id=qmp0,path={qb}", "-mon", "chardev=qmp0,mode=control",
@@ -222,13 +224,13 @@ if arch == "arm64":
             "-device", "ahci,id=ahci0", "-drive", f"if=none,id=root,format=raw,file={out}/gate.hfs.img",
             "-device", "ide-hd,drive=root,bus=ahci0.0", "-display", "none", "-monitor", "none", "-no-reboot", "-serial", "stdio"]
 else:
-    argv = ["/opt/homebrew/bin/qemu-system-x86_64", "-M", "q35", "-cpu", "Penryn", "-m", "2G", "-accel", "tcg",
+    argv = [os.environ["EDEN_QEMU_BIN"], "-M", "q35", "-cpu", "Penryn", "-m", "2G", "-accel", "tcg",
             "-vga", "none", "-device", "VGA,xres=1280,yres=800", "-device", "virtio-rng-pci",
             "-device", "virtio-keyboard-pci,id=vkbd", "-device", "virtio-tablet-pci,id=vtab", "-device", "virtio-mouse-pci,id=vmouse",
             "-chardev", f"pipe,id=qmp0,path={qb}", "-mon", "chardev=qmp0,mode=control",
             "-drive", f"file={out}/gate.esp.img,format=raw,file.locking=off",
             "-drive", f"file={out}/gate.hfs.img,format=raw,file.locking=off",
-            "-drive", "if=pflash,format=raw,readonly=on,file=/opt/homebrew/share/qemu/edk2-x86_64-code.fd",
+            "-drive", "if=pflash,format=raw,readonly=on,file=" + os.environ["EDEN_QEMU_FW"],
             "-snapshot", "-display", "none", "-monitor", "none", "-no-reboot", "-no-shutdown", "-serial", "stdio"]
 lf = open(ser, "wb", buffering=0); ef = open(f"{out}/qemu.log", "wb", buffering=0)
 proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=ef, bufsize=0)

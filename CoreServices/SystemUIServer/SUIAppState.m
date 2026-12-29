@@ -820,8 +820,14 @@ int sui_query_comp_state(int *out_dark, int *out_locked) {
 int sui_sync_harmony_prefs(int pre_dark, int *out_dark, uint32_t *out_family, uint32_t *out_accent,
                            uint32_t *out_blur) {
     int dark = pre_dark;
-    if (dark < 0)
-        (void)sui_query_comp_state(&dark, NULL);
+    if (dark < 0) {
+        /* The saved appearance preference is authoritative at session startup
+         * and refresh; push it to SkyLight so the menu bar backdrop follows on
+         * the first frame instead of trusting stale compositor stats. */
+        dark = sui_read_cf_dark_mode();
+        if (g_sui.cid != 0)
+            (void)SLSSetAppearanceMode(g_sui.cid, dark);
+    }
     if (dark < 0)
         dark = g_sui.dark_mode;
     uint32_t fam = g_sui.harmony_family;

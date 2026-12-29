@@ -106,14 +106,19 @@ run_test sui_wifi_popover_test \
     "$TEST_DIR/sui_wifi_popover_test.c" \
     -framework Foundation -framework CoreGraphics -framework CoreText -framework CoreFoundation -framework IOSurface -lz -lm -lpthread
 
+mkdir -p "$OUT_DIR/host-include"
+ln -sfn "$ROOT/Frameworks/SkyLight" "$OUT_DIR/host-include/SkyLight"
 run_test sui_clock_appearance_test \
     $HSUI_CORE_SRCS \
     $COREUI_CAR_SRCS \
     "$SUI_DIR/Popups/SUIPopoverHost.m" \
     "$SUI_DIR/Popups/SUIClockPopover.m" \
     "$SUI_DIR/Popups/SUIAppearancePopover.m" \
+    "$SUI_DIR/SUIAppMenuStore.c" \
+    "$SUI_DIR/SUIAppState.m" \
     "$TEST_DIR/sui_clock_appearance_test.c" \
-    -framework Foundation -framework CoreGraphics -framework CoreText -framework CoreFoundation -framework IOSurface -lz -lm -lpthread
+    -I"$OUT_DIR/host-include" \
+    -framework Foundation -framework CoreGraphics -framework CoreText -framework CoreFoundation -framework IOSurface -framework CoreAudio -framework SystemConfiguration -lz -lm -lpthread
 
 run_test sui_status_strip_test \
     $HSUI_CORE_SRCS \

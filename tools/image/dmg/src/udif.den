@@ -193,7 +193,7 @@ fn run_bytes(data: []u8, k: Koly, p: Partition, r: MishRun) -> Result[[..]u8, Dm
     return Err(derr("blkx {p.id} unsupported run type {r.kind:x}"))
 }
 
-fn write_zeros(mut out: io.Stream, n: int) -> Result[void, DmgError] {
+fn write_zeros(mut out: io.Output, n: int) -> Result[void, DmgError] {
     mut left := n
     for _ in 0..1000000 {
         if left <= 0 {

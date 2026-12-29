@@ -1,7 +1,7 @@
 CC := ${HOST_CC}
 AR := ${HOST_AR}
-CFLAGS += -I${.CURDIR}/../include -I${.CURDIR}/../include/sys -D__APPLE_CPP__ \
-	  -D__LITTLE_ENDIAN__ -Wno-error -DCTF_OLD_VERSIONS
+CFLAGS += -I${.CURDIR} -I${.CURDIR}/../include -I${.CURDIR}/../include/sys \
+	  -D__APPLE_CPP__ -D__LITTLE_ENDIAN__ -Wno-error
 SRCS =	ctf_create.c \
 	ctf_decl.c \
 	ctf_error.c \
@@ -15,10 +15,9 @@ SRCS =	ctf_create.c \
 	ctf_util.c \
 	fls.c
 
-# The bundled qsort_r() uses FreeBSD's comparator-last signature and clashes
-# with the system qsort_r() on Darwin. array.c already calls Darwin's
-# comparator-last-thunk variant correctly, so only build the fallback where
-# libc does not provide one (Linux).
+# The bundled qsort_r() takes a comparator-last thunk and clashes with the
+# system qsort_r() on Darwin.  Linux libc has no BSD-compatible qsort_r() for
+# array.c, so build the fallback there.
 .if "${.MAKE.OS}" != "Darwin"
 SRCS += qsort.c
 .endif

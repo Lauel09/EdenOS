@@ -9,6 +9,7 @@
 #include "CARenderServerCore.h"
 #include "CARenderProto.h"
 #include <eden/HarmonyMetrics.h>
+#include <eden/EdenDisplayVBlank.h>
 #include "SLBackdropBlur.h"
 
 _Static_assert(HM_WIN_LEVEL_SHIELD == CA_SHIELDING_WINDOW_LEVEL,
@@ -55,13 +56,6 @@ _Static_assert(HM_WIN_LEVEL_SHIELD == CA_SHIELDING_WINDOW_LEVEL,
 #define kVirtIOGPUSelectorSetRefreshSuppression 21u
 #define kVirtIOGPUSelectorSetCursorImage 22u
 
-typedef struct eden_vblank_page {
-    uint64_t magic;
-    _Atomic uint64_t seq;
-    _Atomic uint64_t host_time;
-    _Atomic uint64_t refresh_ns;
-} eden_vblank_page_t;
-
 static eden_vblank_page_t *g_vblank_page = NULL;
 
 static void vblank_page_init_locked(void) {
@@ -70,12 +64,12 @@ static void vblank_page_init_locked(void) {
     int fd = open(EDEN_DISPLAY_VBLANK_PATH, O_CREAT | O_RDWR, 0644);
     if (fd < 0)
         return;
-    if (ftruncate(fd, 4096) == 0) {
-        void *p = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (ftruncate(fd, (off_t)EDEN_DISPLAY_VBLANK_PAGE_SIZE) == 0) {
+        void *p = mmap(NULL, (size_t)EDEN_DISPLAY_VBLANK_PAGE_SIZE, PROT_READ | PROT_WRITE,
+                       MAP_SHARED, fd, 0);
         if (p != MAP_FAILED) {
             eden_vblank_page_t *vb = (eden_vblank_page_t *)p;
-            vb->magic = EDEN_DISPLAY_VBLANK_MAGIC;
-            atomic_store_explicit(&vb->refresh_ns, 16666667ULL, memory_order_relaxed);
+            eden_vblank_page_init(vb, EDEN_DISPLAY_VBLANK_DEFAULT_REFRESH_NS);
             g_vblank_page = vb;
         }
     }
@@ -88,9 +82,7 @@ static void vblank_publish_present_locked(void) {
     if (g_vblank_page == NULL)
         return;
     uint64_t now = mach_absolute_time();
-    atomic_store_explicit(&g_vblank_page->host_time, now, memory_order_relaxed);
-    atomic_store_explicit(&g_vblank_page->refresh_ns, 16666667ULL, memory_order_relaxed);
-    atomic_fetch_add_explicit(&g_vblank_page->seq, 1ULL, memory_order_release);
+    eden_vblank_page_publish(g_vblank_page, now, EDEN_DISPLAY_VBLANK_DEFAULT_REFRESH_NS);
 }
 
 /* Shared SkyLight compositor os_log handle defined in SkyLightServer.c */
@@ -153,7 +145,6 @@ struct ca_display_state {
     uint32_t perf_dead_cleanups;
     uint64_t perf_anim_frames;
     uint32_t scale_changes;
-    int last_dark_mode;
     int hw_cursor_ready;
     int hw_cursor_bitmap_ok;
     uint32_t hw_cursor_shape;
@@ -233,7 +224,6 @@ static void ca_publish_stats_snapshot_locked(void) {
     snap.full_flushes = g_disp.perf.full_flushes;
     snap.last_teardown_us = g_disp.perf_last_teardown_us;
     snap.dead_cleanups = g_disp.perf_dead_cleanups;
-    snap.dark_mode = (uint32_t)g_disp.last_dark_mode;
     snap.backing_scale = (g_disp.backing_scale >= 1.0f) ? g_disp.backing_scale : 1.0f;
     snap.scale_changes = g_disp.scale_changes;
     snap.anim_frames = g_disp.perf_anim_frames;
@@ -658,6 +648,7 @@ static void ca_display_probe_internal_locked(int force_reprobe) {
                                : compute_default_scale(g_disp.width, g_disp.height);
     if (!g_disp.scale_user_set)
         g_disp.backing_scale = g_disp.default_scale;
+    sl_backdrop_set_display_size(g_disp.width, g_disp.height);
 
     g_disp.comp_surface =
         create_compositor_surface(g_disp.width, g_disp.height, g_disp.depth, g_disp.stride);
@@ -3193,6 +3184,7 @@ void ca_render_server_get_comp_stats(ca_msg_comp_stats_rep_t *out) {
     sls_get_choreography_stats(&cs);
     ca_desktop_snapshot_t desk;
     sls_get_desktop_snapshot(&desk);
+    out->dark_mode = (uint32_t)(desk.dark_mode ? 1 : 0);
     if (desk.min_anim_surface != NULL)
         CFRelease(desk.min_anim_surface);
     if (desk.drag_overlay_surface != NULL)
@@ -3356,12 +3348,15 @@ static void composite_single_rect_locked(uint8_t *base, size_t bpr, struct ca_cl
     size_t occ_idx = 0;
     int has_occ = 0;
     /* Opt-in backdrop blur samples a padded ROI around a blurred window.  An
-     * opaque window above that blurred window can overlap the ROI outside the
-     * blurred window frame; conservative occlusion culling would skip drawing
-     * the lower background/source there before compositing the blurred window,
-     * feeding stale pixels into the blur.  Disable the shortcut while blur is
-     * enabled so the backdrop source remains exact. */
-    for (size_t rev = nwins; rev > 0 && !sl_backdrop_blur_is_enabled(); rev--) {
+     * opaque window above that blurred window must not skip drawing lower
+     * layers inside its blur ROI, so cap culling at the lowest blurred window
+     * whose padded ROI intersects dirty (or nwins when dirty is outside every
+     * blur ROI). */
+    size_t max_occ_idx = ca_occlusion_max_index_for_clip(
+        (ca_dirty_rect_t){dirty.x0, dirty.y0, dirty.x1, dirty.y1}, wins, nwins,
+        sl_backdrop_blur_is_enabled(), ca_scaled_titlebar_h(g_disp.backing_scale),
+        g_disp.backing_scale);
+    for (size_t rev = max_occ_idx; rev > 0; rev--) {
         size_t i = rev - 1;
         if (wins[i].menubar_extra || wins[i].surface == NULL)
             continue;
@@ -3596,7 +3591,6 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq, uint32_t *out_cr
     }
     clock_gettime(CLOCK_MONOTONIC, &t_start);
     uint64_t lock_wait_us = ca_timespec_diff_us(t_lock_req, t_start);
-    g_disp.last_dark_mode = desk.dark_mode;
     if (!g_disp.available || g_disp.comp_surface == NULL)
         ca_display_probe_locked();
 
@@ -3648,26 +3642,13 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq, uint32_t *out_cr
          * can pull in another blurred window already checked in the pass. */
         if (nclips > 0 && sl_backdrop_blur_is_enabled()) {
             int32_t tb_h = ca_scaled_titlebar_h(g_disp.backing_scale);
-            ca_blur_clip_target_t targets[64];
-            size_t ntargets = 0;
-            for (size_t wi = 0; wi < nwins && ntargets < 64; wi++) {
-                const ca_window_snapshot_t *w = &wins[wi];
-                if (w->menubar_extra || w->w <= 0 || w->h <= 0 ||
-                    w->backdrop_material <= SL_BACKDROP_MATERIAL_NONE ||
-                    w->backdrop_material > SL_BACKDROP_MATERIAL_FULLSCREEN_UI)
-                    continue;
-                int32_t fx = w->x;
-                int32_t fy = w->titled ? (w->y - tb_h) : w->y;
-                int32_t fw = w->w;
-                int32_t fh = w->titled ? (w->h + tb_h) : w->h;
-                float blur_r = sl_backdrop_resolve_blur_radius(
-                    w->backdrop_material, w->backdrop_blur_radius, g_disp.backing_scale);
-                int32_t pad = sl_backdrop_blur_pad(blur_r);
-                targets[ntargets].frame = (ca_dirty_rect_t){fx, fy, fx + fw, fy + fh};
-                targets[ntargets].roi =
-                    (ca_dirty_rect_t){fx - pad, fy - pad, fx + fw + pad, fy + fh + pad};
-                ntargets++;
-            }
+            int32_t mb_h = (desk.shield_active || (desk.login_mode && !desk.session_ready))
+                               ? 0
+                               : ca_scaled_menubar_h(g_disp.backing_scale);
+            ca_blur_clip_target_t targets[CA_BLUR_CLIP_MAX_TARGETS];
+            size_t ntargets =
+                ca_collect_blur_clip_targets(targets, CA_BLUR_CLIP_MAX_TARGETS, wins, nwins,
+                                             g_disp.width, mb_h, tb_h, g_disp.backing_scale);
             for (int i = 0; i < nclips; i++) {
                 ca_dirty_rect_t c = {clips[i].x0, clips[i].y0, clips[i].x1, clips[i].y1};
                 (void)ca_blur_clip_expand(&c, targets, ntargets, CA_BLUR_CLIP_MAX_PASSES);
@@ -3881,10 +3862,7 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq, uint32_t *out_cr
     ca_publish_stats_snapshot_locked();
     pthread_mutex_unlock(&g_ca_lock);
 
-    for (size_t i = 0; i < nwins; i++) {
-        if (wins[i].surface != NULL)
-            CFRelease(wins[i].surface);
-    }
+    sls_release_visible_windows(wins, nwins);
     if (desk.min_anim_surface != NULL)
         CFRelease(desk.min_anim_surface);
     if (desk.drag_overlay_surface != NULL)

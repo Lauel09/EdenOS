@@ -22,7 +22,7 @@ LIBXAR_SRCS =	lib/archive.c \
 		lib/util.c \
 		lib/zxar.c
 LIBXAR_OBJS = ${LIBXAR_SRCS:%.c=%.o}
-CFLAGS += -I${.CURDIR}/include -w -D__APPLE_CPP__ \
+CFLAGS += -I${.CURDIR}/include -I${.CURDIR}/lib -w -D__APPLE_CPP__ \
 	  -D__LITTLE_ENDIAN__
 .if "${.MAKE.OS}" == "Linux"
 CFLAGS += -I/usr/include/libxml2

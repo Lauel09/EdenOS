@@ -679,7 +679,9 @@ fn errno_msg(path: string, e: fs.Error, verb: string) -> string {
             return "{verb} {disp(path)}: [Errno 13] Permission denied: {py_repr(path)}"
         case .Exists(_):
             return "{verb} {disp(path)}: [Errno 17] File exists: {py_repr(path)}"
-        case .Io(_):
+        case .Busy(_):
+            return "{verb} {disp(path)}: [Errno 16] Resource busy: {py_repr(path)}"
+        case .Io(_, _):
             if is_dir(path) {
                 return "{verb} {disp(path)}: [Errno 21] Is a directory: {py_repr(path)}"
             }
@@ -698,7 +700,9 @@ fn read_errno_msg(path: string, e: fs.Error) -> string {
             return "{disp(path)}: [Errno 13] Permission denied: {py_repr(path)}"
         case .Exists(_):
             return "{disp(path)}: [Errno 17] File exists: {py_repr(path)}"
-        case .Io(_):
+        case .Busy(_):
+            return "{disp(path)}: [Errno 16] Resource busy: {py_repr(path)}"
+        case .Io(_, _):
             if is_dir(path) {
                 return "{disp(path)}: [Errno 21] Is a directory: {py_repr(path)}"
             }

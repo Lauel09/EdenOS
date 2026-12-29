@@ -248,32 +248,6 @@ GUEST
     chmod 755 "$_sys/usr/local/share/gate-cmds.sh"
 }
 
-find_qemu() {
-    _bin="$1"
-    if command -v "$_bin" >/dev/null 2>&1; then
-        command -v "$_bin"
-        return 0
-    fi
-    for _dir in /opt/homebrew/bin /usr/local/bin /usr/bin; do
-        if [ -x "$_dir/$_bin" ]; then
-            echo "$_dir/$_bin"
-            return 0
-        fi
-    done
-    gate_die "QEMU binary not found: $_bin"
-}
-
-find_edk2() {
-    _fd="$1"
-    for _dir in /opt/homebrew/share/qemu /usr/local/share/qemu /usr/share/qemu; do
-        if [ -f "$_dir/$_fd" ]; then
-            echo "$_dir/$_fd"
-            return 0
-        fi
-    done
-    gate_die "EDK2 firmware not found: $_fd"
-}
-
 run_gate() {
     _arch="$1"
     _out="$OUT_BASE/$_arch"
@@ -307,11 +281,13 @@ run_gate() {
     trap cleanup_gate INT TERM EXIT
 
     if [ "$_arch" = "arm64" ]; then
-        _qemu=$(find_qemu qemu-system-aarch64)
-        _bios=$(find_edk2 edk2-aarch64-code.fd)
+        eden_qemu_select arm64 --firmware
+        _qemu="$EDEN_QEMU_BIN"
+        _bios="$EDEN_QEMU_FW"
     else
-        _qemu=$(find_qemu qemu-system-x86_64)
-        _bios=$(find_edk2 edk2-x86_64-code.fd)
+        eden_qemu_select amd64 --firmware
+        _qemu="$EDEN_QEMU_BIN"
+        _bios="$EDEN_QEMU_FW"
     fi
     echo "=== [$_arch] Cold-booting QEMU ==="
     python3 - "$_arch" "$_out" "$_qemu" "$_bios" << 'PYEOF'

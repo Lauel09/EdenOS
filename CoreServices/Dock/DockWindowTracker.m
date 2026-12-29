@@ -619,10 +619,65 @@ void dock_rebuild_tiles_locked(dock_state_t *dock, const ca_msg_win_list_rep_t *
                 dock_tile_attach_window(dock, t, wi, wpid);
             }
         }
+
+        /* Record recent non-pinned app ONLY when focused_wid activates a new app window
+         * (never on routine tile refreshes), and persist when the recents list changes. */
+        if (wl->focused_wid != 0 && wl->focused_wid != dock->last_focused_wid) {
+            dock->last_focused_wid = wl->focused_wid;
+            for (int j = 0; j < dock->tile_count; j++) {
+                const dock_tile_t *ft = &dock->tiles[j];
+                if (ft->type != DOCK_TILE_APP || ft->is_pinned || !ft->app_path[0])
+                    continue;
+                int owns_focus = (ft->wid == wl->focused_wid);
+                for (int k = 0; !owns_focus && k < ft->wid_count; k++) {
+                    if (ft->wids[k] == wl->focused_wid)
+                        owns_focus = 1;
+                }
+                if (owns_focus) {
+                    if (dock_recents_record(dock->recent_paths, &dock->recent_count,
+                                            DOCK_MAX_RECENTS, ft->app_path)) {
+                        dock_save_prefs_locked(dock);
+                    }
+                    break;
+                }
+            }
+        }
     }
 
     /* 2b. Keep pinned apps that survived a SkyLightServer restart visible & quittable */
     dock_mark_surviving_pinned_tiles_locked(dock);
+
+    /* 2c. Recent non-pinned applications (max 3 in DOCK_SECTION_RECENTS when show_recents=1) */
+    if (dock->prefs.show_recents) {
+        int rec_shown = 0;
+        for (int r = 0;
+             r < dock->recent_count && rec_shown < DOCK_MAX_RECENTS &&
+             dock->tile_count < DOCK_MAX_TILES - 3;
+             r++) {
+            const char *rpath = dock->recent_paths[r];
+            if (!rpath[0] || access(rpath, F_OK) != 0)
+                continue;
+            int already = 0;
+            for (int j = 0; j < dock->tile_count; j++) {
+                if (dock->tiles[j].app_path[0] && strcmp(dock->tiles[j].app_path, rpath) == 0) {
+                    already = 1;
+                    break;
+                }
+            }
+            if (already)
+                continue;
+            dock_tile_t *rt = &dock->tiles[dock->tile_count++];
+            memset(rt, 0, sizeof(*rt));
+            rt->used = 1;
+            rt->type = DOCK_TILE_RECENT_APP;
+            rt->section = DOCK_SECTION_RECENTS;
+            rt->is_pinned = 0;
+            populate_tile_from_bundle(rt, rpath);
+            dock_icon_entry_t *ic = dock_load_icon_locked(dock, rt->app_path);
+            rt->icon_src = ic ? ic->source_kind : 0;
+            rec_shown++;
+        }
+    }
 
     /* 3. Minimized window tiles (in DOCK_SECTION_OTHERS, reconciled with restart cache) */
     dock_min_cache_entry_t fresh_min[DOCK_MAX_MINIMIZED_CACHE];
@@ -825,6 +880,20 @@ void dock_rebuild_tiles_locked(dock_state_t *dock, const ca_msg_win_list_rep_t *
         dock_color_for_name(ft->name, &ft->cr, &ft->cg, &ft->cb);
     }
 
+    /* 4b. Trash tile anchored at the far end of DOCK_SECTION_OTHERS */
+    if (dock->tile_count < DOCK_MAX_TILES) {
+        dock_tile_t *tr = &dock->tiles[dock->tile_count++];
+        memset(tr, 0, sizeof(*tr));
+        tr->used = 1;
+        tr->type = DOCK_TILE_TRASH;
+        tr->section = DOCK_SECTION_OTHERS;
+        tr->is_pinned = 1;
+        snprintf(tr->name, sizeof(tr->name), "Trash");
+        snprintf(tr->app_path, sizeof(tr->app_path), "%s", dock->trash_dir);
+        tr->icon_src = (dock->trash_item_count > 0) ? 1 : 0;
+        dock_color_for_name(tr->name, &tr->cr, &tr->cg, &tr->cb);
+    }
+
     /* 5. Smoothly finish each app's launch bounce once its window is running */
     if (dock_anim_has_active_bounce(&dock->anim)) {
         for (int i = 0; i < dock->tile_count; i++) {
@@ -901,7 +970,7 @@ void dock_rebuild_tiles_locked(dock_state_t *dock, const ca_msg_win_list_rep_t *
         }
     }
 
-    /* 7. Apply NSDockTile badges & compute layout */
+    /* 7. Apply NSDockTile badges, compute layout, and reconcile any active drag */
     for (int i = 0; i < dock->tile_count; i++) {
         if (dock->tiles[i].type == DOCK_TILE_APP || dock->tiles[i].type == DOCK_TILE_RECENT_APP ||
             dock->tiles[i].type == DOCK_TILE_MINIMIZED) {
@@ -912,6 +981,11 @@ void dock_rebuild_tiles_locked(dock_state_t *dock, const ca_msg_win_list_rep_t *
         }
     }
     dock_compute_layout_locked(dock);
+    if (dock->drag.mode == DOCK_DRAG_PENDING || dock->drag.mode == DOCK_DRAG_INTERNAL) {
+        dock_drag_tile_ref_t refs[DOCK_MAX_TILES];
+        int rn = dock_build_drag_tile_refs_locked(dock, refs, DOCK_MAX_TILES);
+        (void)dock_drag_reconcile_tiles(&dock->drag, refs, rn);
+    }
 }
 
 void dock_write_ready_file_snapshot(dock_state_t *dock) {
@@ -934,8 +1008,11 @@ void dock_write_ready_file_snapshot(dock_state_t *dock) {
     int app_tile_count = 0;
     int apps_folder_idx = -1;
     int dl_folder_idx = -1;
+    int trash_idx = -1;
     for (int i = 0; i < dock->tile_count; i++) {
-        if (dock->tiles[i].type == DOCK_TILE_FOLDER) {
+        if (dock->tiles[i].type == DOCK_TILE_TRASH) {
+            trash_idx = i;
+        } else if (dock->tiles[i].type == DOCK_TILE_FOLDER) {
             if (strcasecmp(dock->tiles[i].name, "Applications") == 0)
                 apps_folder_idx = i;
             else if (strcasecmp(dock->tiles[i].name, "Downloads") == 0)
@@ -946,11 +1023,15 @@ void dock_write_ready_file_snapshot(dock_state_t *dock) {
     }
     READY_APPEND(
         "ready=1 pid=%d x=%d y=%d w=%d h=%d disp_w=%d disp_h=%d scale=%.1f tiles=%d dark=%d "
-        "hover=%d bounce=%d ctx=%d stack=%d\n",
+        "hover=%d bounce=%d ctx=%d stack=%d drag=%d trash_items=%d orient=%s tilesize=%.0f "
+        "mag=%d autohide=%d reveal=%.2f recents=%d\n",
         (int)getpid(), dock->metrics.dock_x, dock->metrics.dock_y, dock->metrics.dock_w,
         dock->metrics.dock_h, dock->disp_w, dock->disp_h, dock->backing_scale, app_tile_count,
         dock->dark_mode, dock->hover_idx, dock_anim_has_active_bounce(&dock->anim) ? 1 : 0,
-        dock->ctx_open, dock->stack_open);
+        dock->ctx_open, dock->stack_open, (int)dock->drag.mode, dock->trash_item_count,
+        dock_prefs_orient_to_str(dock->prefs.orientation), dock->prefs.tile_size_pt,
+        dock->prefs.magnification, dock->prefs.autohide, dock->autohide.reveal_current,
+        dock->recent_count);
     double sc = hm_clamp_scale(dock->backing_scale);
     int tile_cy = dock->metrics.dock_y + dock->metrics.pill_y_local + dock->metrics.pill_h_px / 2 -
                   hm_pt_to_px(2.0, sc);
@@ -993,6 +1074,11 @@ void dock_write_ready_file_snapshot(dock_state_t *dock) {
                      dock->metrics.dock_x + dock->tiles[dl_folder_idx].local_x, tile_cy, dl_open,
                      dl_open ? dock->stack_item_count : 0, dock->stack_x, dock->stack_y,
                      dock->stack_w, dock->stack_h);
+    }
+    if (trash_idx >= 0) {
+        READY_APPEND("trash=Trash cx=%d cy=%d items=%d\n",
+                     dock->metrics.dock_x + dock->tiles[trash_idx].local_x, tile_cy,
+                     dock->trash_item_count);
     }
     if (dock->hover_idx >= 0 && dock->hover_idx < dock->tile_count) {
         READY_APPEND("tooltip visible=1 text=%s scale=%.2f\n", dock->tiles[dock->hover_idx].name,
