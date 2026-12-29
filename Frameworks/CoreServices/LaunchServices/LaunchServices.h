@@ -8,6 +8,7 @@
 #define _EDEN_LAUNCHSERVICES_H_
 
 #include <CoreFoundation/CoreFoundation.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __OBJC__
@@ -69,9 +70,7 @@ typedef enum LSLaunchFlags : OptionBits {
     kLSLaunchAsync = 0x00010000u,
     kLSLaunchNewInstance = 0x00080000u,
     kLSLaunchAndHide = 0x00100000u,
-    kLSLaunchAndHideOthers = 0x00200000u,
-    kLSALaunchTaskEnvIsValid = 0x10000000u,
-    kLSALaunchTaskArgsIsValid = 0x20000000u
+    kLSLaunchAndHideOthers = 0x00200000u
 } LSLaunchFlags;
 
 #pragma pack(push, 2)
@@ -145,15 +144,34 @@ typedef struct LSItemInfoRecord {
 } LSItemInfoRecord;
 #pragma pack(pop)
 
+#pragma pack(push, 2)
 typedef struct LSLaunchURLSpec {
     CFURLRef _Nullable appURL;
-    void *_Nullable asyncRefCon;
     CFArrayRef _Nullable itemURLs;
-    LSLaunchFlags launchFlags;
     const void *_Nullable passThruParams;
-    CFArrayRef _Nullable taskArgs;
-    CFDictionaryRef _Nullable taskEnv;
+    LSLaunchFlags launchFlags;
+    void *_Nullable asyncRefCon;
 } LSLaunchURLSpec;
+#pragma pack(pop)
+
+#if defined(__cplusplus)
+#define _EDEN_LS_STATIC_ASSERT(cond, msg) static_assert((cond), msg)
+#else
+#define _EDEN_LS_STATIC_ASSERT(cond, msg) _Static_assert((cond), msg)
+#endif
+_EDEN_LS_STATIC_ASSERT(offsetof(LSLaunchURLSpec, appURL) == 0,
+                       "LSLaunchURLSpec.appURL offset must match macOS");
+_EDEN_LS_STATIC_ASSERT(offsetof(LSLaunchURLSpec, itemURLs) == 8,
+                       "LSLaunchURLSpec.itemURLs offset must match macOS");
+_EDEN_LS_STATIC_ASSERT(offsetof(LSLaunchURLSpec, passThruParams) == 16,
+                       "LSLaunchURLSpec.passThruParams offset must match macOS");
+_EDEN_LS_STATIC_ASSERT(offsetof(LSLaunchURLSpec, launchFlags) == 24,
+                       "LSLaunchURLSpec.launchFlags offset must match macOS");
+_EDEN_LS_STATIC_ASSERT(offsetof(LSLaunchURLSpec, asyncRefCon) == 28,
+                       "LSLaunchURLSpec.asyncRefCon offset must match macOS");
+_EDEN_LS_STATIC_ASSERT(sizeof(LSLaunchURLSpec) == 36,
+                       "LSLaunchURLSpec size must match macOS");
+#undef _EDEN_LS_STATIC_ASSERT
 
 enum {
     kLSRankOwner = 0,
