@@ -489,19 +489,15 @@ def emit_fallback_header(out_path: Path, accents_spec: dict, modern_theme: dict)
             ("windowTitlebarTopUnfocused", "TB_TOP_UNF"),
             ("windowTitlebarBottomUnfocused", "TB_BOT_UNF"),
             ("windowTitlebarSeparatorColor", "TB_SEP"),
+            ("windowControlCloseFill", "CTL_CLOSE_FILL"),
+            ("windowControlCloseStroke", "CTL_CLOSE_STROKE"),
+            ("windowControlMinimizeFill", "CTL_MIN_FILL"),
+            ("windowControlMinimizeStroke", "CTL_MIN_STROKE"),
+            ("windowControlZoomFill", "CTL_ZOOM_FILL"),
+            ("windowControlZoomStroke", "CTL_ZOOM_STROKE"),
         ):
             r, g, b, _ = parse_hex_rgba(app[key])
             lines.append(f"#define HARMONY_FALLBACK_{prefix}_{suf} {{ {_u8(r)}, {_u8(g)}, {_u8(b)} }}")
-    for key, suf in (
-        ("windowControlCloseFill", "CTL_CLOSE_FILL"),
-        ("windowControlCloseStroke", "CTL_CLOSE_STROKE"),
-        ("windowControlMinimizeFill", "CTL_MIN_FILL"),
-        ("windowControlMinimizeStroke", "CTL_MIN_STROKE"),
-        ("windowControlZoomFill", "CTL_ZOOM_FILL"),
-        ("windowControlZoomStroke", "CTL_ZOOM_STROKE"),
-    ):
-        r, g, b, _ = parse_hex_rgba(light_app[key])
-        lines.append(f"#define HARMONY_FALLBACK_{suf} {{ {_u8(r)}, {_u8(g)}, {_u8(b)} }}")
     for key, suf in (
         ("windowTitlebarBackdropWashFocused", "WASH_FOC"),
         ("windowTitlebarBackdropWashUnfocused", "WASH_UNF"),

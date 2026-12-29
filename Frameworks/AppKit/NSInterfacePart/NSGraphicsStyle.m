@@ -9,13 +9,38 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSGraphicsStyle.h>
 #import <AppKit/NSInterfacePartAttributedString.h>
 #import <AppKit/NSInterfacePartDisabledAttributedString.h>
+#import <AppKit/NSAppearance.h>
 #import <AppKit/NSBezierPath.h>
 #import <AppKit/NSColor.h>
+#import <AppKit/NSGraphicsContext.h>
 #import <AppKit/NSFont.h>
 #import <AppKit/NSImage.h>
 #import <AppKit/NSWindow.h>
 #import <AppKit/NSGraphicsContextFunctions.h>
+#import <ApplicationServices/ApplicationServices.h>
 #import "NSInterfaceGraphics.h"
+
+static void _edenFillLinearGradientInPath(NSBezierPath *path, NSRect r,
+                                          const CGFloat top[4], const CGFloat bot[4],
+                                          BOOL flipped) {
+    CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
+    if (!ctx) return;
+    CGContextSaveGState(ctx);
+    [path addClip];
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGFloat comps[8] = {
+        top[0], top[1], top[2], top[3],
+        bot[0], bot[1], bot[2], bot[3]
+    };
+    CGFloat locs[2] = { 0.0, 1.0 };
+    CGGradientRef grad = CGGradientCreateWithColorComponents(cs, comps, locs, 2);
+    CGPoint p0 = flipped ? CGPointMake(NSMidX(r), NSMinY(r)) : CGPointMake(NSMidX(r), NSMaxY(r));
+    CGPoint p1 = flipped ? CGPointMake(NSMidX(r), NSMaxY(r)) : CGPointMake(NSMidX(r), NSMinY(r));
+    CGContextDrawLinearGradient(ctx, grad, p0, p1, 0);
+    CGGradientRelease(grad);
+    CGColorSpaceRelease(cs);
+    CGContextRestoreGState(ctx);
+}
 
 static BOOL _edenStyleIsDark(void) {
     Class cls = NSClassFromString(@"NSAppearance");
@@ -375,6 +400,27 @@ static NSFont *sMenuFont = nil;
    if (r.size.width <= 2.0 || r.size.height <= 2.0)
       return;
 
+   NSHarmonyControlTheme ct;
+   [NSAppearance _getHarmonyControlTheme:&ct forAppearance:nil];
+   if (ct.buttonClassic) {
+      CGFloat radius = MIN(ct.controlCornerRadius, r.size.height * 0.28);
+      NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:r xRadius:radius yRadius:radius];
+      if (defaulted) {
+         _edenFillLinearGradientInPath(path, r, ct.buttonAccentTop, ct.buttonAccentBottom, flipped);
+         _edenDrawTopSpecularHighlight(r, radius, 0.35, flipped);
+         [[NSColor colorWithSRGBRed:ct.buttonAccentBorder[0] green:ct.buttonAccentBorder[1]
+                               blue:ct.buttonAccentBorder[2] alpha:ct.buttonAccentBorder[3]] setStroke];
+      } else {
+         _edenFillLinearGradientInPath(path, r, ct.buttonTop, ct.buttonBottom, flipped);
+         _edenDrawTopSpecularHighlight(r, radius, dark ? 0.14 : 0.65, flipped);
+         [[NSColor colorWithSRGBRed:ct.buttonBorder[0] green:ct.buttonBorder[1]
+                               blue:ct.buttonBorder[2] alpha:ct.buttonBorder[3]] setStroke];
+      }
+      [path setLineWidth:1.0];
+      [path stroke];
+      return;
+   }
+
    CGFloat radius = MIN(6.0, r.size.height * 0.28);
    _edenDrawSoftContactShadow(r, radius, dark, flipped);
 
@@ -401,6 +447,7 @@ static NSFont *sMenuFont = nil;
 
 -(void)drawPushButtonPressedInRect:(NSRect)rect {
    BOOL dark = _edenStyleIsDark();
+   BOOL flipped = (_view != nil) ? [_view isFlipped] : NO;
    NSRect r = NSInsetRect(rect, 1.0, 1.5);
    r.origin.x = floor(r.origin.x) + 0.5;
    r.origin.y = floor(r.origin.y) + 0.5;
@@ -408,6 +455,19 @@ static NSFont *sMenuFont = nil;
    r.size.height = floor(r.size.height);
    if (r.size.width <= 2.0 || r.size.height <= 2.0)
       return;
+
+   NSHarmonyControlTheme ct;
+   [NSAppearance _getHarmonyControlTheme:&ct forAppearance:nil];
+   if (ct.buttonClassic) {
+      CGFloat radius = MIN(ct.controlCornerRadius, r.size.height * 0.28);
+      NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:r xRadius:radius yRadius:radius];
+      _edenFillLinearGradientInPath(path, r, ct.buttonPressedTop, ct.buttonPressedBottom, flipped);
+      [[NSColor colorWithSRGBRed:ct.buttonBorder[0] green:ct.buttonBorder[1]
+                            blue:ct.buttonBorder[2] alpha:ct.buttonBorder[3]] setStroke];
+      [path setLineWidth:1.0];
+      [path stroke];
+      return;
+   }
 
    CGFloat radius = MIN(6.0, r.size.height * 0.28);
    NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:r xRadius:radius yRadius:radius];
@@ -430,6 +490,7 @@ static NSFont *sMenuFont = nil;
 
 -(void)drawPushButtonHighlightedInRect:(NSRect)rect {
    BOOL dark = _edenStyleIsDark();
+   BOOL flipped = (_view != nil) ? [_view isFlipped] : NO;
    NSRect r = NSInsetRect(rect, 1.0, 1.5);
    r.origin.x = floor(r.origin.x) + 0.5;
    r.origin.y = floor(r.origin.y) + 0.5;
@@ -437,6 +498,19 @@ static NSFont *sMenuFont = nil;
    r.size.height = floor(r.size.height);
    if (r.size.width <= 2.0 || r.size.height <= 2.0)
       return;
+
+   NSHarmonyControlTheme ct;
+   [NSAppearance _getHarmonyControlTheme:&ct forAppearance:nil];
+   if (ct.buttonClassic) {
+      CGFloat radius = MIN(ct.controlCornerRadius, r.size.height * 0.28);
+      NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:r xRadius:radius yRadius:radius];
+      _edenFillLinearGradientInPath(path, r, ct.buttonPressedTop, ct.buttonPressedBottom, flipped);
+      [[NSColor colorWithSRGBRed:ct.buttonBorder[0] green:ct.buttonBorder[1]
+                            blue:ct.buttonBorder[2] alpha:ct.buttonBorder[3]] setStroke];
+      [path setLineWidth:1.0];
+      [path stroke];
+      return;
+   }
 
    CGFloat radius = MIN(6.0, r.size.height * 0.28);
    NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:r xRadius:radius yRadius:radius];

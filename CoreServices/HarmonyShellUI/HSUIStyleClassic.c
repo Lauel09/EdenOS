@@ -29,7 +29,7 @@ static void hsui_classic_draw_surface_chrome(HSUICanvas *canvas, const HSUITheme
 
     double bw = (theme->metrics.borderWidth > 0.0) ? theme->metrics.borderWidth : 1.0;
     HSUICanvasStrokeRoundedRectPt(canvas, bounds, layout->cornerRadiusPt, bw,
-                                  theme->palette.separator);
+                                  theme->palette.controlButtonBorder);
 
     hsui_classic_draw_surface_accent(canvas, theme, bounds, layout->cornerRadiusPt);
 }

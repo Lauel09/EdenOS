@@ -6,6 +6,7 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import <AppKit/NSAppearance.h>
 #import <AppKit/NSPopUpButtonCell.h>
 #import <AppKit/NSAttributedString.h>
 #import <AppKit/NSBezierPath.h>
@@ -506,6 +507,18 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
       NSRect arrowFrame = [self _arrowRectForRect:frame];
       if (NSIsEmptyRect(arrowFrame))
          return;
+      NSHarmonyControlTheme ct;
+      [NSAppearance _getHarmonyControlTheme:&ct forAppearance:nil];
+      if (ct.buttonClassic && [self isBordered]) {
+         CGFloat divX = floor(NSMinX(arrowFrame) - 2.0) + 0.5;
+         NSBezierPath *div = [NSBezierPath bezierPath];
+         [div moveToPoint:NSMakePoint(divX, NSMinY(frame) + 2.5)];
+         [div lineToPoint:NSMakePoint(divX, NSMaxY(frame) - 2.5)];
+         [div setLineWidth:1.0];
+         [[NSColor colorWithSRGBRed:ct.buttonBorder[0] green:ct.buttonBorder[1]
+                               blue:ct.buttonBorder[2] alpha:ct.buttonBorder[3] * 0.55] setStroke];
+         [div stroke];
+      }
       NSImage *arrowImage = [self arrowImage];
       if (arrowImage != nil) {
          [[controlView graphicsStyle] drawButtonImage:arrowImage inRect:arrowFrame enabled:[self isEnabled] mixed:NO];

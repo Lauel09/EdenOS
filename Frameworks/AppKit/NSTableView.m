@@ -2411,6 +2411,13 @@ static inline CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 
     if ([self _isViewBased] || colorCount == 0 || !_alternatingRowBackground) {
         NSColor *bg = (_backgroundColor != nil) ? _backgroundColor : [NSColor controlBackgroundColor];
+        if ([self effectiveStyle] == NSTableViewStyleSourceList &&
+            (_backgroundColor == nil || [_backgroundColor isEqual:[NSColor controlBackgroundColor]])) {
+            NSHarmonyControlTheme ct;
+            [NSAppearance _getHarmonyControlTheme:&ct forAppearance:[self effectiveAppearance]];
+            bg = [NSColor colorWithSRGBRed:ct.sidebarBg[0] green:ct.sidebarBg[1]
+                                      blue:ct.sidebarBg[2] alpha:ct.sidebarBg[3]];
+        }
         if ([bg alphaComponent] > 0.001) {
             [bg setFill];
             NSRectFillUsingOperation(clipRect, NSCompositeSourceOver);

@@ -238,31 +238,17 @@ static NSRect _edenClampPopoverFrame(NSRect frame, NSRect visFrame) {
     NSRect card = [self cardContentRect];
     NSBezierPath *path = [self _popoverPathForCardRect:card];
 
-    NSAppearance *effApp = [self effectiveAppearance];
-    CUIHarmonyThemeFamily family = (CUIHarmonyThemeFamily)[NSAppearance _harmonyThemeFamily];
-    CUIHarmonyAppearance appCode = effApp
-        ? (CUIHarmonyAppearance)[effApp _harmonyAppearanceCode]
-        : CUIHarmonyAppearanceLight;
-    CUIHarmonyAccent accent = (CUIHarmonyAccent)[NSAppearance _harmonyAccent];
+    NSHarmonyControlTheme ct;
+    [NSAppearance _getHarmonyControlTheme:&ct forAppearance:[self effectiveAppearance]];
 
-    double r = 0.0, g = 0.0, b = 0.0, a = 0.0;
-    if (CUIHarmonyThemeCopyColor(family, appCode, accent, "popoverBackgroundColor", &r, &g, &b, &a) ||
-        CUIHarmonyThemeCopyColor(family, appCode, accent, "windowBackgroundColor", &r, &g, &b, &a)) {
-        [[NSColor colorWithSRGBRed:(CGFloat)r green:(CGFloat)g blue:(CGFloat)b alpha:(CGFloat)a] setFill];
-    } else {
-        [[NSColor controlBackgroundColor] setFill];
-    }
+    [[NSColor colorWithSRGBRed:ct.popoverBg[0] green:ct.popoverBg[1]
+                          blue:ct.popoverBg[2]
+                         alpha:ct.popoverClassic ? 1.0 : ct.popoverBg[3]] setFill];
     [path fill];
 
-    double sr = 0.0, sg = 0.0, sb = 0.0, sa = 0.0;
-    double bw = 1.0;
-    if (CUIHarmonyThemeCopyColor(family, appCode, accent, "separatorColor", &sr, &sg, &sb, &sa)) {
-        [[NSColor colorWithSRGBRed:(CGFloat)sr green:(CGFloat)sg blue:(CGFloat)sb alpha:(CGFloat)sa] setStroke];
-    } else {
-        [[NSColor separatorColor] setStroke];
-    }
-    CUIHarmonyThemeGetMetric(family, "borderWidth", &bw);
-    [path setLineWidth:(CGFloat)(bw >= 1.0 ? bw : 1.0)];
+    const CGFloat *bc = ct.popoverClassic ? ct.buttonBorder : ct.separator;
+    [[NSColor colorWithSRGBRed:bc[0] green:bc[1] blue:bc[2] alpha:bc[3]] setStroke];
+    [path setLineWidth:(ct.borderWidth >= 1.0 ? ct.borderWidth : 1.0)];
     [path stroke];
 }
 

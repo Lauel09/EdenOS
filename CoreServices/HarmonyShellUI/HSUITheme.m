@@ -319,7 +319,8 @@ bool HSUIThemeReadSystemPreferences(HSUIThemePreferences *outPrefs) {
             family = hsui_sanitize_family(rawFamily);
             snprintf(themeId, sizeof(themeId), "%s", CUIHarmonyThemeIdFromLegacyFamily(family));
         } else {
-            CFPropertyListRef famStr = CFPreferencesCopyAppValue(CFSTR("ThemeFamily"), harmonyDomain);
+            CFPropertyListRef famStr =
+                CFPreferencesCopyAppValue(CFSTR("ThemeFamily"), harmonyDomain);
             if (famStr) {
                 if (CFGetTypeID(famStr) == CFStringGetTypeID()) {
                     char buf[CUI_HARMONY_THEME_ID_MAX] = {0};
@@ -384,8 +385,8 @@ bool HSUIThemeReadSystemPreferences(HSUIThemePreferences *outPrefs) {
 }
 
 static void hsui_load_opt_metric(const char *themeId, const HSUIThemeTokenProvider *p,
-                                 bool customProvider, CUIHarmonyThemeFamily fam,
-                                 const char *name, double fallbackVal, double *outVal) {
+                                 bool customProvider, CUIHarmonyThemeFamily fam, const char *name,
+                                 double fallbackVal, double *outVal) {
     double v = 0.0;
     bool ok = false;
     if (customProvider) {
@@ -453,9 +454,8 @@ bool HSUIThemeLoadWithProvider(const HSUIThemePreferences *prefs,
 
     /* Blur is active only when the theme declares the "backdropBlur" option
      * and the caller/user preference enables it. */
-    bool supportsBlur = customProvider
-                            ? true
-                            : CUIHarmonyThemeSupportsOptionForId(resolvedId, "backdropBlur");
+    bool supportsBlur =
+        customProvider ? true : CUIHarmonyThemeSupportsOptionForId(resolvedId, "backdropBlur");
     tmp.backdropBlurEnabled = supportsBlur ? prefs->backdropBlurEnabled : false;
     tmp.reduceMotion = prefs->reduceMotion;
 
@@ -508,6 +508,47 @@ bool HSUIThemeLoadWithProvider(const HSUIThemePreferences *prefs,
         return false;
     }
     tmp.palette.accentText = hsui_make_color(tr, tg, tb, ta);
+
+    /* Optional dedicated control tokens (fallback to base palette for custom test providers). */
+#define HSUI_LOAD_OPT_COL(cname, fallbackCol, dst)                                                 \
+    do {                                                                                           \
+        double _r = 0.0, _g = 0.0, _b = 0.0, _a = 0.0;                                             \
+        bool _ok = customProvider ? (p->copyColor && p->copyColor(fam, app, acc, (cname), &_r,     \
+                                                                  &_g, &_b, &_a, p->ctx))          \
+                                  : CUIHarmonyThemeCopyColorForId(resolvedId, app, acc, (cname),   \
+                                                                  &_r, &_g, &_b, &_a);             \
+        *(dst) = _ok ? hsui_make_color(_r, _g, _b, _a) : (fallbackCol);                            \
+    } while (0)
+
+    HSUI_LOAD_OPT_COL("sidebarBackgroundColor", tmp.palette.underPageBackground,
+                      &tmp.palette.sidebarBackground);
+    HSUI_LOAD_OPT_COL("controlButtonTopColor", tmp.palette.controlBackground,
+                      &tmp.palette.controlButtonTop);
+    HSUI_LOAD_OPT_COL("controlButtonBottomColor", tmp.palette.controlBackground,
+                      &tmp.palette.controlButtonBottom);
+    HSUI_LOAD_OPT_COL("controlButtonBorderColor", tmp.palette.separator,
+                      &tmp.palette.controlButtonBorder);
+    HSUI_LOAD_OPT_COL("controlButtonAccentTopColor", tmp.palette.accent,
+                      &tmp.palette.controlButtonAccentTop);
+    HSUI_LOAD_OPT_COL("controlButtonAccentBottomColor", tmp.palette.accent,
+                      &tmp.palette.controlButtonAccentBottom);
+    HSUI_LOAD_OPT_COL("controlButtonAccentBorderColor", tmp.palette.separator,
+                      &tmp.palette.controlButtonAccentBorder);
+    HSUI_LOAD_OPT_COL("controlFocusGlowInnerColor", tmp.palette.keyboardFocusIndicator,
+                      &tmp.palette.controlFocusGlowInner);
+    HSUI_LOAD_OPT_COL("controlFocusGlowOuterColor",
+                      HSUIColorWithAlpha(tmp.palette.keyboardFocusIndicator,
+                                         tmp.palette.keyboardFocusIndicator.a * 0.45),
+                      &tmp.palette.controlFocusGlowOuter);
+    HSUI_LOAD_OPT_COL("menuSelectionTopColor", tmp.palette.selectedContentBackground,
+                      &tmp.palette.menuSelectionTop);
+    HSUI_LOAD_OPT_COL("menuSelectionBottomColor", tmp.palette.selectedContentBackground,
+                      &tmp.palette.menuSelectionBottom);
+    HSUI_LOAD_OPT_COL("controlSwitchOffTrackTopColor", tmp.palette.separator,
+                      &tmp.palette.controlSwitchOffTrackTop);
+    HSUI_LOAD_OPT_COL("controlSwitchThumbTopColor", tmp.palette.controlBackground,
+                      &tmp.palette.controlSwitchThumbTop);
+#undef HSUI_LOAD_OPT_COL
 
     /* Load all required scalar metrics strictly from CoreUI. */
     bool metricOk = true;
@@ -639,8 +680,7 @@ bool HSUIThemeLoadForId(const char *themeId, CUIHarmonyAppearance appearance,
 }
 
 bool HSUIThemeLoadFallback(HSUITheme *outTheme, bool dark, bool backdropBlurOptIn) {
-    return HSUIThemeLoadForId("modern",
-                              dark ? CUIHarmonyAppearanceDark : CUIHarmonyAppearanceLight,
+    return HSUIThemeLoadForId("modern", dark ? CUIHarmonyAppearanceDark : CUIHarmonyAppearanceLight,
                               CUIHarmonyAccentTeal, backdropBlurOptIn, false, outTheme);
 }
 

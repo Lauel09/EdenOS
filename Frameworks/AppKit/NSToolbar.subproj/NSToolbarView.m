@@ -342,33 +342,41 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    NSWindow *win = [_toolbar _window];
    BOOL transparent = win ? [win titlebarAppearsTransparent] : NO;
    NSTitlebarSeparatorStyle sepStyle = win ? [win titlebarSeparatorStyle] : NSTitlebarSeparatorStyleAutomatic;
-   NSAppearance *effApp = [self effectiveAppearance];
-   CUIHarmonyThemeFamily family = (CUIHarmonyThemeFamily)[NSAppearance _harmonyThemeFamily];
-   CUIHarmonyAppearance appCode = effApp
-       ? (CUIHarmonyAppearance)[effApp _harmonyAppearanceCode]
-       : CUIHarmonyAppearanceLight;
-   CUIHarmonyAccent accent = (CUIHarmonyAccent)[NSAppearance _harmonyAccent];
+   NSHarmonyControlTheme ct;
+   [NSAppearance _getHarmonyControlTheme:&ct forAppearance:[self effectiveAppearance]];
 
    if (!transparent) {
-       double r = 0.0, g = 0.0, b = 0.0, a = 0.0;
-       if (CUIHarmonyThemeCopyColor(family, appCode, accent, "titlebarBackgroundColor", &r, &g, &b, &a)) {
-           [[NSColor colorWithSRGBRed:(CGFloat)r green:(CGFloat)g blue:(CGFloat)b alpha:(CGFloat)a] setFill];
-           NSRectFill(rect);
+       if (ct.windowClassic) {
+           CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
+           if (ctx) {
+               CGContextSaveGState(ctx);
+               CGContextClipToRect(ctx, NSRectToCGRect(rect));
+               CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+               CGFloat comps[8] = {
+                   ct.titlebarTop[0], ct.titlebarTop[1], ct.titlebarTop[2], ct.titlebarTop[3],
+                   ct.titlebarBottom[0], ct.titlebarBottom[1], ct.titlebarBottom[2], ct.titlebarBottom[3]
+               };
+               CGFloat locs[2] = { 0.0, 1.0 };
+               CGGradientRef grad = CGGradientCreateWithColorComponents(cs, comps, locs, 2);
+               /* NSToolbarView is unflipped (y=0 at bottom) */
+               CGContextDrawLinearGradient(ctx, grad,
+                                           CGPointMake(NSMidX(bounds), NSMaxY(bounds)),
+                                           CGPointMake(NSMidX(bounds), NSMinY(bounds)), 0);
+               CGGradientRelease(grad);
+               CGColorSpaceRelease(cs);
+               CGContextRestoreGState(ctx);
+           }
        } else {
-           [[NSColor windowBackgroundColor] setFill];
+           [[NSColor colorWithSRGBRed:ct.titlebarTop[0] green:ct.titlebarTop[1]
+                                 blue:ct.titlebarTop[2] alpha:ct.titlebarTop[3]] setFill];
            NSRectFill(rect);
        }
    }
    if (sepStyle != NSTitlebarSeparatorStyleNone) {
-       double sr = 0.0, sg = 0.0, sb = 0.0, sa = 0.0;
-       double bw = 1.0;
-       if (CUIHarmonyThemeCopyColor(family, appCode, accent, "separatorColor", &sr, &sg, &sb, &sa)) {
-           [[NSColor colorWithSRGBRed:(CGFloat)sr green:(CGFloat)sg blue:(CGFloat)sb alpha:(CGFloat)sa] setFill];
-       } else {
-           [[NSColor separatorColor] setFill];
-       }
-       CUIHarmonyThemeGetMetric(family, "borderWidth", &bw);
-       NSRectFill(NSMakeRect(bounds.origin.x, bounds.origin.y, bounds.size.width, (CGFloat)(bw >= 1.0 ? bw : 1.0)));
+       const CGFloat *sc = ct.windowClassic ? ct.titlebarSep : ct.separator;
+       [[NSColor colorWithSRGBRed:sc[0] green:sc[1] blue:sc[2] alpha:sc[3]] setFill];
+       NSRectFill(NSMakeRect(bounds.origin.x, bounds.origin.y, bounds.size.width,
+                             (ct.borderWidth >= 1.0 ? ct.borderWidth : 1.0)));
    }
 
    if(_overflow){

@@ -717,22 +717,22 @@ void sl_chrome_draw_harmony_control_bgra(uint8_t *base, uint32_t stride, sl_clip
                                          float backing_scale) {
     (void)theme_family;
     (void)accent_color;
-    (void)high_contrast;
     if (!base)
         return;
 
     const float s = (backing_scale >= 1.5f) ? 2.0f : 1.0f;
     const sl_harmony_theme_data_t *td = sl_backdrop_get_theme_data();
     const int glossy = td->window_controls_glossy ? 1 : 0;
+    const int app_idx = ((high_contrast || td->high_contrast) ? 2 : 0) + (dark_mode ? 1 : 0);
     uint8_t fr, fg, fb, sr, sg, sb, gr, gg, gb;
     if (focused) {
         int idx = (button_kind == 1) ? 0 : (button_kind == 2 ? 1 : 2);
-        fr = td->control_fill[idx][0];
-        fg = td->control_fill[idx][1];
-        fb = td->control_fill[idx][2];
-        sr = td->control_stroke[idx][0];
-        sg = td->control_stroke[idx][1];
-        sb = td->control_stroke[idx][2];
+        fr = td->control_fill[app_idx][idx][0];
+        fg = td->control_fill[app_idx][idx][1];
+        fb = td->control_fill[app_idx][idx][2];
+        sr = td->control_stroke[app_idx][idx][0];
+        sg = td->control_stroke[app_idx][idx][1];
+        sb = td->control_stroke[app_idx][idx][2];
         if (idx == 0) {
             gr = 0x4D;
             gg = 0x00;
