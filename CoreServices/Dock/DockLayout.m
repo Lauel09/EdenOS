@@ -268,6 +268,13 @@ uint64_t dock_layout_hash_locked(const dock_state_t *dock) {
     h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)dock->hover_active);
     h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)dock->hover_idx);
     h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)dock->press_idx);
+    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)dock->drag.mode);
+    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)dock->drag.orig_idx);
+    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)dock->drag.insert_idx);
+    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)dock->drag.will_remove);
+    h = dock_fnv1a_u64(h, (uint64_t)(int64_t)llround(dock->drag.gap_progress * 100.0));
+    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)dock->drag.ext_hover_tile_idx);
+    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)dock->trash_item_count);
     h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)dock_anim_has_active_bounce(&dock->anim));
     h = dock_fnv1a_u64(h, (uint64_t)dock->theme_gen);
     h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)dock->tile_count);

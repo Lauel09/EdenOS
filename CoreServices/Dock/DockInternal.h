@@ -49,6 +49,7 @@
 #include "eden/HarmonyMetrics.h"
 #include "eden/EdenDiag.h"
 #include "DockAnim.h"
+#include "DockDrag.h"
 #include "DockIPC.h"
 #include "DockLayoutMath.h"
 #include "DockMinimizedMeta.h"
@@ -56,6 +57,7 @@
 #include "DockSessionPolicy.h"
 #include "DockState.h"
 #include "DockSurfaceDraw.h"
+#include "DockTrash.h"
 #include "DockLaunchGuard.h"
 #include "DockProcessWatcher.h"
 #include "DockEventLoop.h"
@@ -137,7 +139,9 @@ enum {
     CTX_ACT_OPEN_OR_SHOW = 1,
     CTX_ACT_KEEP_IN_DOCK = 2,
     CTX_ACT_REMOVE_FROM_DOCK = 3,
-    CTX_ACT_QUIT = 4
+    CTX_ACT_QUIT = 4,
+    CTX_ACT_OPEN_TRASH = 5,
+    CTX_ACT_EMPTY_TRASH = 6
 };
 
 typedef struct dock_stack_item {
@@ -204,6 +208,21 @@ typedef struct dock_state {
     int hover_idx;
     int press_idx;
     dock_press_state_t press_state;
+
+    /* Drag-and-drop (single owner, stepped by main 60 Hz frame clock) & Trash */
+    dock_drag_state_t drag;
+    HSUISurfaceWindow *drag_win;
+    mach_port_t drag_port;
+    char trash_dir[PATH_MAX];
+    int trash_item_count;
+    int trash_watch_fd;
+    dispatch_source_t trash_watch_src;
+
+    /* Empty Trash confirmation dialog */
+    HSUISurfaceWindow *confirm_win;
+    int confirm_open;
+    int confirm_x, confirm_y, confirm_w, confirm_h;
+    int confirm_hover_btn;
 
     /* Theme state */
     HSUITheme theme;
@@ -281,6 +300,8 @@ typedef struct dock_state {
     uint64_t pending_dismiss_ctx_gen;
     uint64_t pending_dismiss_stack_gen;
     int pending_dismiss_tip;
+    int pending_dismiss_confirm;
+    int pending_dismiss_drag;
 
     /* Event loop, process watcher, overlay bridge, and IPC badges */
     dock_event_loop_t event_loop;
@@ -330,6 +351,7 @@ void dock_overlay_escape_async(dock_state_t *dock);
 #include "DockTooltip.h"
 #include "DockContextMenu.h"
 #include "DockStackPopover.h"
+#include "DockDragDrop.h"
 #include "DockIPCServer.h"
 #include "DockInput.h"
 

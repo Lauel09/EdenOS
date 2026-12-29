@@ -142,14 +142,17 @@ void dock_open_ctx(dock_state_t *dock, int tile_idx) {
     HSUITheme theme_snap;
     pthread_mutex_lock(&dock->lock);
     if (dock->screen_locked || tile_idx < 0 || tile_idx >= dock->tile_count ||
-        dock->tiles[tile_idx].type == DOCK_TILE_FOLDER ||
-        dock->tiles[tile_idx].type == DOCK_TILE_TRASH) {
+        dock->tiles[tile_idx].type == DOCK_TILE_FOLDER) {
         pthread_mutex_unlock(&dock->lock);
         return;
     }
+    bool is_trash = (dock->tiles[tile_idx].type == DOCK_TILE_TRASH);
     raw_scale = dock->backing_scale;
     theme_snap = dock->theme;
     pthread_mutex_unlock(&dock->lock);
+
+    if (is_trash)
+        dock_refresh_trash_count(dock);
 
     if (!theme_snap.valid)
         dock_surface_fallback_theme(&theme_snap, 0, CUIHarmonyThemeFamilyModern, 0);
@@ -165,8 +168,7 @@ void dock_open_ctx(dock_state_t *dock, int tile_idx) {
 
     pthread_mutex_lock(&dock->lock);
     if (dock->screen_locked || tile_idx < 0 || tile_idx >= dock->tile_count ||
-        dock->tiles[tile_idx].type == DOCK_TILE_FOLDER ||
-        dock->tiles[tile_idx].type == DOCK_TILE_TRASH) {
+        dock->tiles[tile_idx].type == DOCK_TILE_FOLDER) {
         pthread_mutex_unlock(&dock->lock);
         return;
     }
@@ -175,38 +177,57 @@ void dock_open_ctx(dock_state_t *dock, int tile_idx) {
     dock->ctx_item_count = 0;
     dock->ctx_hover_row = -1;
 
-    dock_ctx_item_t *it = &dock->ctx_items[dock->ctx_item_count++];
-    memset(it, 0, sizeof(*it));
-    it->action = CTX_ACT_OPEN_OR_SHOW;
-    it->enabled = 1;
-    snprintf(it->label, sizeof(it->label), "%s", dock->ctx_target.is_running ? "Show" : "Open");
+    if (dock->ctx_target.type == DOCK_TILE_TRASH) {
+        dock_ctx_item_t *it = &dock->ctx_items[dock->ctx_item_count++];
+        memset(it, 0, sizeof(*it));
+        it->action = CTX_ACT_OPEN_TRASH;
+        it->enabled = 1;
+        snprintf(it->label, sizeof(it->label), "Open");
 
-    it = &dock->ctx_items[dock->ctx_item_count++];
-    memset(it, 0, sizeof(*it));
-    it->is_sep = 1;
-
-    it = &dock->ctx_items[dock->ctx_item_count++];
-    memset(it, 0, sizeof(*it));
-    if (dock->ctx_target.is_pinned) {
-        it->action = CTX_ACT_REMOVE_FROM_DOCK;
-        it->enabled = (dock->ctx_target.app_path[0] != '\0');
-        snprintf(it->label, sizeof(it->label), "Remove from Dock");
-    } else {
-        it->action = CTX_ACT_KEEP_IN_DOCK;
-        it->enabled = (dock->ctx_target.app_path[0] != '\0');
-        snprintf(it->label, sizeof(it->label), "Keep in Dock");
-    }
-
-    if (dock->ctx_target.is_running) {
         it = &dock->ctx_items[dock->ctx_item_count++];
         memset(it, 0, sizeof(*it));
         it->is_sep = 1;
 
         it = &dock->ctx_items[dock->ctx_item_count++];
         memset(it, 0, sizeof(*it));
-        it->action = CTX_ACT_QUIT;
+        it->action = CTX_ACT_EMPTY_TRASH;
+        it->enabled = (dock->trash_item_count > 0) ? 1 : 0;
+        snprintf(it->label, sizeof(it->label), "Empty Trash...");
+    } else {
+        dock_ctx_item_t *it = &dock->ctx_items[dock->ctx_item_count++];
+        memset(it, 0, sizeof(*it));
+        it->action = CTX_ACT_OPEN_OR_SHOW;
         it->enabled = 1;
-        snprintf(it->label, sizeof(it->label), "Quit");
+        snprintf(it->label, sizeof(it->label), "%s",
+                 dock->ctx_target.is_running ? "Show" : "Open");
+
+        it = &dock->ctx_items[dock->ctx_item_count++];
+        memset(it, 0, sizeof(*it));
+        it->is_sep = 1;
+
+        it = &dock->ctx_items[dock->ctx_item_count++];
+        memset(it, 0, sizeof(*it));
+        if (dock->ctx_target.is_pinned) {
+            it->action = CTX_ACT_REMOVE_FROM_DOCK;
+            it->enabled = (dock->ctx_target.app_path[0] != '\0');
+            snprintf(it->label, sizeof(it->label), "Remove from Dock");
+        } else {
+            it->action = CTX_ACT_KEEP_IN_DOCK;
+            it->enabled = (dock->ctx_target.app_path[0] != '\0');
+            snprintf(it->label, sizeof(it->label), "Keep in Dock");
+        }
+
+        if (dock->ctx_target.is_running) {
+            it = &dock->ctx_items[dock->ctx_item_count++];
+            memset(it, 0, sizeof(*it));
+            it->is_sep = 1;
+
+            it = &dock->ctx_items[dock->ctx_item_count++];
+            memset(it, 0, sizeof(*it));
+            it->action = CTX_ACT_QUIT;
+            it->enabled = 1;
+            snprintf(it->label, sizeof(it->label), "Quit");
+        }
     }
 
     dock_build_ctx_hsui_items(dock->ctx_items, dock->ctx_item_count, dock->ctx_hsui_items);
@@ -297,7 +318,16 @@ void dock_execute_ctx_action(dock_state_t *dock, int action, const dock_tile_t *
         return;
     }
 
-    if (action == CTX_ACT_OPEN_OR_SHOW) {
+    if (action == CTX_ACT_OPEN_TRASH) {
+        char tdir[256] = "";
+        pthread_mutex_lock(&dock->lock);
+        snprintf(tdir, sizeof(tdir), "%s", dock->trash_dir);
+        pthread_mutex_unlock(&dock->lock);
+        if (tdir[0])
+            dock_open_folder_in_atlas(dock, tdir);
+    } else if (action == CTX_ACT_EMPTY_TRASH) {
+        dock_open_empty_trash_confirm(dock);
+    } else if (action == CTX_ACT_OPEN_OR_SHOW) {
         dock_launch_tile_async(dock, target, !target->is_running);
     } else if (action == CTX_ACT_KEEP_IN_DOCK) {
         pthread_mutex_lock(&dock->lock);

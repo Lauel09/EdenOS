@@ -174,11 +174,17 @@ void dock_save_prefs_locked(const dock_state_t *dock) {
         [others addObject:entry];
     }
 
-    NSDictionary *plist = [NSDictionary
-        dictionaryWithObjectsAndKeys:arr, @"persistent-apps", others, @"persistent-others",
-                                     [NSNumber numberWithBool:YES], @"magnification",
-                                     [NSNumber numberWithInt:DOCK_TILE_BASE], @"tilesize", nil];
     NSString *nsPath = [NSString stringWithUTF8String:ppath];
+    NSDictionary *existing = [NSDictionary dictionaryWithContentsOfFile:nsPath];
+    NSMutableDictionary *plist = [existing isKindOfClass:[NSDictionary class]]
+                                     ? [NSMutableDictionary dictionaryWithDictionary:existing]
+                                     : [NSMutableDictionary dictionary];
+    [plist setObject:arr forKey:@"persistent-apps"];
+    [plist setObject:others forKey:@"persistent-others"];
+    if (![plist objectForKey:@"magnification"])
+        [plist setObject:[NSNumber numberWithBool:YES] forKey:@"magnification"];
+    if (![plist objectForKey:@"tilesize"])
+        [plist setObject:[NSNumber numberWithInt:DOCK_TILE_BASE] forKey:@"tilesize"];
     BOOL ok = [plist writeToFile:nsPath atomically:YES];
     fprintf(stderr, "DOCK: saved com.apple.dock.plist path=%s pins=%d folders=%d ok=%d\n", ppath,
             dock->pinned_count, dock->pinned_folder_count, (int)ok);
