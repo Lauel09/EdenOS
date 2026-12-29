@@ -153,7 +153,6 @@ struct ca_display_state {
     uint32_t perf_dead_cleanups;
     uint64_t perf_anim_frames;
     uint32_t scale_changes;
-    int last_dark_mode;
     int hw_cursor_ready;
     int hw_cursor_bitmap_ok;
     uint32_t hw_cursor_shape;
@@ -233,7 +232,6 @@ static void ca_publish_stats_snapshot_locked(void) {
     snap.full_flushes = g_disp.perf.full_flushes;
     snap.last_teardown_us = g_disp.perf_last_teardown_us;
     snap.dead_cleanups = g_disp.perf_dead_cleanups;
-    snap.dark_mode = (uint32_t)g_disp.last_dark_mode;
     snap.backing_scale = (g_disp.backing_scale >= 1.0f) ? g_disp.backing_scale : 1.0f;
     snap.scale_changes = g_disp.scale_changes;
     snap.anim_frames = g_disp.perf_anim_frames;
@@ -3193,6 +3191,7 @@ void ca_render_server_get_comp_stats(ca_msg_comp_stats_rep_t *out) {
     sls_get_choreography_stats(&cs);
     ca_desktop_snapshot_t desk;
     sls_get_desktop_snapshot(&desk);
+    out->dark_mode = (uint32_t)(desk.dark_mode ? 1 : 0);
     if (desk.min_anim_surface != NULL)
         CFRelease(desk.min_anim_surface);
     if (desk.drag_overlay_surface != NULL)
@@ -3596,7 +3595,6 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq, uint32_t *out_cr
     }
     clock_gettime(CLOCK_MONOTONIC, &t_start);
     uint64_t lock_wait_us = ca_timespec_diff_us(t_lock_req, t_start);
-    g_disp.last_dark_mode = desk.dark_mode;
     if (!g_disp.available || g_disp.comp_surface == NULL)
         ca_display_probe_locked();
 
