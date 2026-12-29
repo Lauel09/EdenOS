@@ -32,6 +32,34 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)_edenPresentMovePanelWithTitle:(NSString *)title completionHandler:(void (^)(BOOL didMove))completionHandler;
 @end
 
+static void _edenNotifyDocumentDelegate(id delegate, SEL selector, NSDocument *document,
+                                        BOOL shouldClose, void *info) {
+    if (delegate == nil || selector == NULL || ![delegate respondsToSelector:selector])
+        return;
+
+    void (*delegateMethod)(id, SEL, id, BOOL, void *) =
+        (void (*)(id, SEL, id, BOOL, void *))[delegate methodForSelector:selector];
+    delegateMethod(delegate, selector, document, shouldClose, info);
+}
+
+@interface EdenDocumentCloseResult : NSObject {
+@public
+    BOOL received;
+    BOOL shouldClose;
+}
+- (void)document:(NSDocument *)document shouldClose:(BOOL)flag contextInfo:(void *)info;
+@end
+
+@implementation EdenDocumentCloseResult
+- (void)document:(NSDocument *)document shouldClose:(BOOL)flag contextInfo:(void *)info {
+    (void)document;
+    (void)info;
+    received = YES;
+    shouldClose = flag;
+    [self release];
+}
+@end
+
 @implementation NSDocument
 
 static int untitled_document_number = 0;
@@ -999,7 +1027,7 @@ static char kNSDocumentUnautosavedKey;
 
     if([self prepareSavePanel:savePanel] == NO) {
         // subclass was unable to prepare the save panel successfully
-        // so bail
+        _edenNotifyDocumentDelegate(delegate, selector, self, NO, context);
         return;
     }
 
@@ -1047,13 +1075,7 @@ static char kNSDocumentUnautosavedKey;
     else
     {
         // User cancelled the save panel...
-        if ([delegate respondsToSelector:selector])
-        {
-            // Tell delegate that file couldn't be saved.
-            void (*delegateMethod)(id, SEL, id, BOOL, void *);
-            delegateMethod = (void (*)(id, SEL, id, BOOL, void *))[delegate methodForSelector:selector];
-            delegateMethod(delegate, selector, self, NO, context);
-        }
+        _edenNotifyDocumentDelegate(delegate, selector, self, NO, context);
     }
 }
 
@@ -1083,12 +1105,7 @@ static char kNSDocumentUnautosavedKey;
           if (result == NSAlertDefaultReturn)
             {
               // The user canceled the save operation.
-              if ([delegate respondsToSelector:selector])
-                {
-                  void (*delegateMethod)(id, SEL, id, BOOL, void *);
-                  delegateMethod = (void (*)(id, SEL, id, BOOL, void *))[delegate methodForSelector:selector];
-                  delegateMethod(delegate, selector, self, NO, info);
-                }
+              _edenNotifyDocumentDelegate(delegate, selector, self, NO, info);
               return;
             }
         }
@@ -1171,12 +1188,7 @@ forSaveOperation:(NSSaveOperationType)operation
       [self presentError:error];
     }
 
-  if ([delegate respondsToSelector:selector])
-    {
-      void (*delegateMethod)(id, SEL, id, BOOL, void *);
-      delegateMethod = (void (*)(id, SEL, id, BOOL, void *))[delegate methodForSelector:selector];
-      delegateMethod(delegate, selector, self, success, info);
-    }
+  _edenNotifyDocumentDelegate(delegate, selector, self, success, info);
 }
 
 
@@ -1273,12 +1285,7 @@ forSaveOperation:(NSSaveOperationType)operation
       OKToClose = YES;
     }
 
-  if ([delegate respondsToSelector:selector])
-    {
-      void (*delegateMethod)(id, SEL, id, BOOL, void *);
-      delegateMethod = (void (*)(id, SEL, id, BOOL, void *))[delegate methodForSelector:selector];
-      delegateMethod(delegate, selector, self, OKToClose, info);
-    }
+  _edenNotifyDocumentDelegate(delegate, selector, self, OKToClose, info);
 }
 
 -(void)shouldCloseWindowController:(NSWindowController *)controller
@@ -1292,11 +1299,9 @@ forSaveOperation:(NSSaveOperationType)operation
                      shouldCloseSelector:selector
                              contextInfo:info];
     }
-  else if ([delegate respondsToSelector:selector])
+  else
     {
-      void (*delegateMethod)(id, SEL, id, BOOL, void *);
-      delegateMethod = (void (*)(id, SEL, id, BOOL, void *))[delegate methodForSelector:selector];
-      delegateMethod(delegate, selector, self, YES, info);
+      _edenNotifyDocumentDelegate(delegate, selector, self, YES, info);
     }
 }
 
@@ -1526,31 +1531,37 @@ forSaveOperation:(NSSaveOperationType)operation
 }
 
 -(void)saveToFile:(NSString *)path saveOperation:(NSSaveOperationType)operation delegate:delegate didSaveSelector:(SEL)selector contextInfo:(void *)context {
-   if(path!=nil){
-    BOOL success=[self writeWithBackupToFile:path ofType:_fileType saveOperation:operation];
-
-    if(success){
-     if(operation!=NSSaveToOperation)
-      [self setFileName:path];
-      [self updateChangeCount:NSChangeCleared];
-    }
-
-    if ([delegate respondsToSelector:selector])
-      {
-        void (*delegateMethod)(id, SEL, id, BOOL, void *);
-        delegateMethod = (void (*)(id, SEL, id, BOOL, void *))[delegate methodForSelector:selector];
-        delegateMethod(delegate, selector, self, success, context);
-      }
+   if(path==nil){
+    _edenNotifyDocumentDelegate(delegate, selector, self, NO, context);
+    return;
    }
+
+   BOOL success=[self writeWithBackupToFile:path ofType:_fileType saveOperation:operation];
+
+   if(success){
+    if(operation!=NSSaveToOperation)
+     [self setFileName:path];
+     [self updateChangeCount:NSChangeCleared];
+   }
+
+   _edenNotifyDocumentDelegate(delegate, selector, self, success, context);
 }
 
 
 -(BOOL)shouldCloseWindowController:(NSWindowController *)controller {
-   if(![controller shouldCloseDocument])
-    return NO;
+   EdenDocumentCloseResult *result=[[EdenDocumentCloseResult alloc] init];
 
-   [self canCloseDocumentWithDelegate:nil shouldCloseSelector:NULL contextInfo:NULL];
-   return YES;
+   // The callback releases its reference when the answer arrives; keep one
+   // local reference so a synchronous answer stays valid until we read it.
+   [result retain];
+   [self shouldCloseWindowController:controller
+                            delegate:result
+                 shouldCloseSelector:@selector(document:shouldClose:contextInfo:)
+                         contextInfo:NULL];
+   BOOL received=result->received;
+   BOOL shouldClose=result->shouldClose;
+   [result release];
+   return received ? shouldClose : NO;
 }
 
 -(BOOL)writeToFile:(NSString *)path ofType:(NSString *)type {
@@ -1605,68 +1616,6 @@ forSaveOperation:(NSSaveOperationType)operation
 //  [self updateChangeCount:NSChangeDone];
 }
 
-
--(BOOL)windowShouldClose:sender {
-   if([[NSUserDefaults standardUserDefaults] boolForKey:@"useSheets"]){
-    NSBeginAlertSheet(nil,
-                      NSLocalizedStringFromTableInBundle(@"Yes", nil, [NSBundle bundleForClass: [NSDocument class]], @""), NSLocalizedStringFromTableInBundle(@"No", nil, [NSBundle bundleForClass: [NSDocument class]], @""), NSLocalizedStringFromTableInBundle(@"Cancel", nil, [NSBundle bundleForClass: [NSDocument class]], @""),
-                      sender, self,
-                      @selector(didEndShouldCloseSheet:returnCode:contextInfo:),
-                      NULL, sender,
-                      NSLocalizedStringFromTableInBundle(@"Save changes to %@?", nil, [NSBundle bundleForClass: [NSDocument class]], @""), [self displayName]);
-
-    return NO;
-   }
-   else {
-    if(![self isDocumentEdited])
-     return YES;
-    else {
-     int result=NSRunAlertPanel(nil,
-                                NSLocalizedStringFromTableInBundle(@"Save changes to %@?", nil, [NSBundle bundleForClass: [NSDocument class]], @""),
-                                NSLocalizedStringFromTableInBundle(@"Yes", nil, [NSBundle bundleForClass: [NSDocument class]], @""), NSLocalizedStringFromTableInBundle(@"No", nil, [NSBundle bundleForClass: [NSDocument class]], @""), NSLocalizedStringFromTableInBundle(@"Cancel", nil, [NSBundle bundleForClass: [NSDocument class]], @""),
-                                [self displayName]);
-
-     switch(result){
-      case NSAlertDefaultReturn:
-       [self saveDocument:nil];
-       return YES;
-
-      case NSAlertAlternateReturn:
-             // Let's prep the document to close cleanly.
-             for (id editor in [[_activeEditors copy] autorelease]) {
-                [editor discardEditing];
-             }
-             [self updateChangeCount: NSChangeCleared];
-       return YES;
-
-      case NSAlertOtherReturn:
-      default:
-       return NO;
-     }
-    }
-   }
-}
-
--(void)didEndShouldCloseSheet:(NSWindow *)sheet
-        returnCode:(int)returnCode
-        contextInfo:(void *)contextInfo {
-   NSWindow *window=(NSWindow *)contextInfo;
-
-   switch(returnCode){
-    case NSAlertDefaultReturn:
-     [self saveDocument:nil];
-     [window close];
-     break;
-
-    case NSAlertAlternateReturn:
-     [window close];
-     break;
-
-    case NSAlertOtherReturn:
-    default:
-     break;
-   }
-}
 
 #if 0
 -(void)windowWillClose:(NSNotification *)note {

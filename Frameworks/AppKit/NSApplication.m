@@ -4547,9 +4547,12 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
 
 -(void)terminate:sender
 {
-  [[NSDocumentController sharedDocumentController] closeAllDocumentsWithDelegate:self
-                                                             didCloseAllSelector:@selector(_documentController:didCloseAll:contextInfo:)
-                                                                     contextInfo:NULL];
+  [[NSDocumentController sharedDocumentController]
+      reviewUnsavedDocumentsWithAlertTitle:nil
+                                cancellable:YES
+                                   delegate:self
+                    didReviewAllSelector:@selector(_documentController:didCloseAll:contextInfo:)
+                                       info:NULL];
 }
 
 -(void)_documentController:(NSDocumentController *)docController didCloseAll:(BOOL)didCloseAll contextInfo:(void *)info
