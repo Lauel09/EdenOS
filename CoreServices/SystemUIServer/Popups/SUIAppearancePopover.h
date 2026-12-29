@@ -18,6 +18,7 @@ extern "C" {
 #endif
 
 #define SUI_APPEARANCE_POPOVER_WIDTH_PT 272.0
+#define SUI_APPEAR_MAX_THEMES 8u
 
 typedef enum SUIAppearanceTarget {
     SUI_APPEAR_TARGET_NONE = -1,
@@ -27,7 +28,8 @@ typedef enum SUIAppearanceTarget {
     SUI_APPEAR_TARGET_CLASSIC = 3,
     SUI_APPEAR_TARGET_BLUR = 4,
     SUI_APPEAR_TARGET_SETTINGS = 5,
-    SUI_APPEAR_TARGET_COUNT = 6
+    SUI_APPEAR_TARGET_COUNT = 6,
+    SUI_APPEAR_TARGET_THEME_BASE = 100
 } SUIAppearanceTarget;
 
 /*
@@ -39,6 +41,7 @@ typedef struct SUIAppearanceBackendOps {
     void (*getState)(void *ctx, bool *outDark, uint32_t *outFamily, bool *outBlur);
     void (*setDarkMode)(void *ctx, bool dark);
     void (*setThemeFamily)(void *ctx, uint32_t family);
+    void (*setThemeId)(void *ctx, const char *themeId);
     void (*setBackdropBlur)(void *ctx, bool enabled);
     void (*openAppearanceSettings)(void *ctx);
 } SUIAppearanceBackendOps;
@@ -67,8 +70,13 @@ typedef struct SUIAppearanceLayout {
 
     HSUIRectPt modeCards[2]; /* [0] = Light, [1] = Dark */
     HSUIRectPt styleHeaderPt;
-    HSUIRectPt styleCards[2]; /* [0] = Modern, [1] = Classic */
+    HSUIRectPt styleCards[2]; /* [0] = Modern, [1] = Classic (aliases of themeCards[0..1]) */
+    uint32_t themeCount;
+    char themeIds[SUI_APPEAR_MAX_THEMES][CUI_HARMONY_THEME_ID_MAX];
+    char themeNames[SUI_APPEAR_MAX_THEMES][CUI_HARMONY_THEME_NAME_MAX];
+    HSUIRectPt themeCards[SUI_APPEAR_MAX_THEMES];
 
+    bool showBlurOption;
     double blurSepYPt;
     HSUIRectPt blurRowRectPt;
     HSUIRectPt blurSwitchRectPt;

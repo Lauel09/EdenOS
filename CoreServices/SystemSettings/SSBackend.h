@@ -81,6 +81,8 @@
 - (BOOL)setDarkMode:(BOOL)dark;
 - (NSInteger)harmonyThemeFamily;
 - (BOOL)setHarmonyThemeFamily:(NSInteger)family;
+- (NSString *)harmonyThemeId;
+- (BOOL)setHarmonyThemeId:(NSString *)themeId;
 - (NSInteger)harmonyAccentColor;
 - (BOOL)setHarmonyAccentColor:(NSInteger)accent;
 - (BOOL)isBackdropBlurEnabled;

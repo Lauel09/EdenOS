@@ -517,6 +517,75 @@ int sui_read_cf_dark_mode(void) {
     return dark;
 }
 
+void sui_apply_harmony_theme_id(const char *theme_id) {
+    char resolved[CUI_HARMONY_THEME_ID_MAX] = "modern";
+    (void)CUIHarmonyThemeResolveId(theme_id ? theme_id : "modern", resolved, sizeof(resolved));
+    uint32_t legacyFam = (uint32_t)CUIHarmonyThemeLegacyFamilyFromId(resolved);
+
+    pthread_mutex_lock(&g_sui.lock);
+    int dark = g_sui.dark_mode;
+    uint32_t acc = g_sui.harmony_accent;
+    uint32_t blur = g_sui.harmony_blur;
+    pthread_mutex_unlock(&g_sui.lock);
+
+    CFStringRef harmonyDomain = CFSTR("org.edenos.Harmony");
+    CFStringRef cfId =
+        CFStringCreateWithCString(kCFAllocatorDefault, resolved, kCFStringEncodingUTF8);
+    if (cfId) {
+        CFPreferencesSetAppValue(CFSTR("ThemeId"), cfId, harmonyDomain);
+        CFRelease(cfId);
+    }
+    CFPreferencesSetAppValue(CFSTR("ThemeFamily"),
+                             (legacyFam == (uint32_t)CUIHarmonyThemeFamilyClassic)
+                                 ? CFSTR("Classic")
+                                 : CFSTR("Modern"),
+                             harmonyDomain);
+    CFPreferencesAppSynchronize(harmonyDomain);
+
+    if (g_sui.cid != 0) {
+        SLHarmonyPreferences hp;
+        memset(&hp, 0, sizeof(hp));
+        hp.mask = SLHarmonyPrefThemeId | SLHarmonyPrefThemeFamily;
+        hp.theme_family = legacyFam;
+        snprintf(hp.theme_id, sizeof(hp.theme_id), "%s", resolved);
+        (void)SLSSetHarmonyPreferences(g_sui.cid, &hp);
+    }
+
+    HSUITheme refreshed;
+    memset(&refreshed, 0, sizeof(refreshed));
+    bool got_theme = HSUIThemeLoadForId(resolved,
+                                        dark ? CUIHarmonyAppearanceDark : CUIHarmonyAppearanceLight,
+                                        (CUIHarmonyAccent)acc, blur != 0, false, &refreshed);
+
+    pthread_mutex_lock(&g_sui.lock);
+    g_sui.harmony_family = legacyFam;
+    if (got_theme) {
+        g_sui.hsui_theme = refreshed;
+        g_sui.hsui_theme_valid = true;
+        if (g_sui.status_strip != NULL)
+            (void)SUIStatusStripApplyTheme(g_sui.status_strip, &refreshed);
+    }
+    g_sui.theme_change_count++;
+    sui_invalidate_sym_cache_locked();
+    sui_apply_window_materials_locked();
+    sui_render_locked();
+    sui_render_menu_locked();
+    sui_render_submenu_locked();
+    pthread_mutex_unlock(&g_sui.lock);
+
+    if (g_sui.popover_host != NULL && got_theme)
+        SUIPopoverHostApplyTheme(g_sui.popover_host, &refreshed);
+
+    notify_post("org.edenos.harmony.themeChanged");
+    CFNotificationCenterRef dist = CFNotificationCenterGetDistributedCenter();
+    if (dist != NULL) {
+        CFNotificationCenterPostNotification(dist, CFSTR("AppleInterfaceThemeChangedNotification"),
+                                             NULL, NULL, true);
+    }
+    fprintf(stderr, "SYSTEMUISERVER: harmony theme updated id=%s dark=%d blur=%u\n", resolved, dark,
+            blur);
+}
+
 void sui_apply_harmony_prefs(int new_dark, int new_family, int new_blur) {
     pthread_mutex_lock(&g_sui.lock);
     int cur_dark = g_sui.dark_mode;

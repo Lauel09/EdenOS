@@ -189,6 +189,7 @@ int sui_query_display_geometry(int *out_w_px, int *out_h_px, double *out_scale);
 int sui_query_comp_state(int *out_dark, int *out_locked);
 int sui_sync_harmony_prefs(int pre_dark, int *out_dark, uint32_t *out_family, uint32_t *out_accent,
                            uint32_t *out_blur);
+void sui_apply_harmony_theme_id(const char *theme_id);
 int sui_read_cf_dark_mode(void);
 void sui_apply_harmony_prefs(int new_dark, int new_family, int new_blur);
 void sui_apply_appearance_toggle(int new_dark);
