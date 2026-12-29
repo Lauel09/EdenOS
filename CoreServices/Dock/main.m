@@ -1301,6 +1301,10 @@ int main(int argc, char **argv) {
         HSUISurfaceWindowDestroy(dock->pill_win);
     if (dock->icon_win != NULL)
         HSUISurfaceWindowDestroy(dock->icon_win);
+    for (int i = 0; i < DOCK_MAX_TILES; i++) {
+        free(dock->refl_cache[i].pixels);
+        dock->refl_cache[i].pixels = NULL;
+    }
 
     pthread_mutex_destroy(&dock->lock);
     pthread_mutex_destroy(&dock->icon_cache_lock);

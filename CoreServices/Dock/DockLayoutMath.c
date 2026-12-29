@@ -550,10 +550,12 @@ int dock_layout_tile_top_local_px(const dock_layout_metrics_t *m, int draw_size_
     return hm_pt_to_px(ty_pt, sc);
 }
 
-dock_layout_rect_t dock_layout_tile_visual_rect(const dock_layout_metrics_t *m,
-                                                const dock_layout_tile_t *tile, int hovered,
-                                                int pressed, double bounce_offset_pt,
-                                                int has_badge) {
+dock_layout_rect_t dock_layout_tile_visual_rect_with_reflection(const dock_layout_metrics_t *m,
+                                                                const dock_layout_tile_t *tile,
+                                                                int hovered, int pressed,
+                                                                double bounce_offset_pt,
+                                                                int has_badge,
+                                                                double reflection_h_pt) {
     dock_layout_rect_t empty = {0, 0, 0, 0};
     if (!m || !tile || tile->draw_size <= 0)
         return empty;
@@ -575,6 +577,11 @@ dock_layout_rect_t dock_layout_tile_visual_rect(const dock_layout_metrics_t *m,
     double y0_pt = ty_pt - (has_badge ? 10.0 : 3.0);
     double x1_pt = cx_pt + sz_pt * 0.5 + (has_badge ? 18.0 : 3.0);
     double y1_pt = pill_y_pt + pill_h_pt;
+    if (m->orientation == DOCK_ORIENT_BOTTOM && reflection_h_pt > 0.0) {
+        double refl_bottom_pt = ty_pt + sz_pt + reflection_h_pt;
+        if (refl_bottom_pt > y1_pt)
+            y1_pt = refl_bottom_pt;
+    }
 
     dock_layout_rect_t r;
     r.x = (int)floor(x0_pt * sc);
@@ -584,6 +591,14 @@ dock_layout_rect_t dock_layout_tile_visual_rect(const dock_layout_metrics_t *m,
     r.w = rx1 - r.x;
     r.h = ry1 - r.y;
     return dock_layout_rect_expand_clamp(r, 2, m->dock_w, m->dock_h);
+}
+
+dock_layout_rect_t dock_layout_tile_visual_rect(const dock_layout_metrics_t *m,
+                                                const dock_layout_tile_t *tile, int hovered,
+                                                int pressed, double bounce_offset_pt,
+                                                int has_badge) {
+    return dock_layout_tile_visual_rect_with_reflection(m, tile, hovered, pressed, bounce_offset_pt,
+                                                        has_badge, 0.0);
 }
 
 dock_layout_rect_t dock_layout_rect_union(dock_layout_rect_t a, dock_layout_rect_t b) {

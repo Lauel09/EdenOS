@@ -67,6 +67,7 @@ struct HSUISurfaceWindow {
     CUIHarmonyThemeFamily themeFamily;
     bool dark;
     bool themeEnableBackdropBlur;
+    bool themeNoShadowRim;
     double cornerRadiusPt;
 };
 
@@ -368,16 +369,20 @@ static void hsui_apply_material_locked(HSUISurfaceWindow *win) {
     }
 
     if (win->ops.setShadowAndRim) {
-        double stdDevPt = (win->surfaceKind == HM_SHELL_SURFACE_MENU) ? 16.0 : 18.0;
-        double density = (win->surfaceKind == HM_SHELL_SURFACE_MENU) ? 0.38 : 0.42;
-        double offsetYPt = (win->surfaceKind == HM_SHELL_SURFACE_MENU) ? 6.0 : 8.0;
-        if (win->surfaceKind == HM_SHELL_SURFACE_TOOLTIP) {
-            stdDevPt = 10.0;
-            density = 0.30;
-            offsetYPt = 4.0;
+        if (win->themeNoShadowRim) {
+            (void)win->ops.setShadowAndRim(win->ops.ctx, win->wid, 0.0, 0.0, 0, 0, 0);
+        } else {
+            double stdDevPt = (win->surfaceKind == HM_SHELL_SURFACE_MENU) ? 16.0 : 18.0;
+            double density = (win->surfaceKind == HM_SHELL_SURFACE_MENU) ? 0.38 : 0.42;
+            double offsetYPt = (win->surfaceKind == HM_SHELL_SURFACE_MENU) ? 6.0 : 8.0;
+            if (win->surfaceKind == HM_SHELL_SURFACE_TOOLTIP) {
+                stdDevPt = 10.0;
+                density = 0.30;
+                offsetYPt = 4.0;
+            }
+            (void)win->ops.setShadowAndRim(win->ops.ctx, win->wid, stdDevPt, density, 0,
+                                           (int32_t)lround(offsetYPt), 0);
         }
-        (void)win->ops.setShadowAndRim(win->ops.ctx, win->wid, stdDevPt, density, 0,
-                                       (int32_t)lround(offsetYPt), 0);
     }
 }
 
@@ -481,6 +486,8 @@ HSUISurfaceWindow *HSUISurfaceWindowCreateWithOps(const HSUISurfaceWindowDesc *d
         win->themeFamily = desc->theme->family;
         win->dark = desc->theme->dark;
         win->themeEnableBackdropBlur = desc->theme->backdropBlurEnabled;
+        win->themeNoShadowRim = (win->surfaceKind == HM_SHELL_SURFACE_DOCK &&
+                                 strcmp(desc->theme->styles.dockShape, "shelf") == 0);
         win->cornerRadiusPt = HSUIThemeCornerRadiusForSurface(desc->theme, win->surfaceKind);
     } else {
         win->hasTheme = false;
@@ -676,6 +683,8 @@ bool HSUISurfaceWindowApplyTheme(HSUISurfaceWindow *win, const HSUITheme *theme)
     win->themeFamily = theme->family;
     win->dark = theme->dark;
     win->themeEnableBackdropBlur = theme->backdropBlurEnabled;
+    win->themeNoShadowRim = (win->surfaceKind == HM_SHELL_SURFACE_DOCK &&
+                             strcmp(theme->styles.dockShape, "shelf") == 0);
     win->cornerRadiusPt = HSUIThemeCornerRadiusForSurface(theme, win->surfaceKind);
     hsui_apply_material_locked(win);
     os_unfair_lock_unlock(&win->lock);
