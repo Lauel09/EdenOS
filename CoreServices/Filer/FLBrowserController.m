@@ -339,9 +339,15 @@ static CGFloat FLClampedSidebarWidth(CGFloat totalWidth, CGFloat preferredWidth)
 - (BOOL)fileTableDidPressEscape;
 - (BOOL)fileTableDidPressCloseWindow;
 - (nullable NSMenu *)contextMenuForItemAtIndex:(NSInteger)index;
+- (nullable NSArray<NSURL *> *)fileTableURLsForDraggingRows:(NSIndexSet *)rows;
+- (void)fileTableDidFinishMoveDrag;
 @end
 
-@interface FLFileTableView : NSTableView
+@interface FLFileTableView : NSTableView <NSDraggingSource> {
+    NSPoint _dragDownPt;
+    BOOL _dragTracking;
+    BOOL _dragStarted;
+}
 @property (nonatomic, weak, nullable) id<FLFileTableKeyDelegate> keyDelegate;
 - (BOOL)moveSelectionByDelta:(NSInteger)delta;
 @end
@@ -350,6 +356,82 @@ static CGFloat FLClampedSidebarWidth(CGFloat totalWidth, CGFloat preferredWidth)
 
 - (BOOL)acceptsFirstResponder {
     return YES;
+}
+
+- (void)mouseDown:(NSEvent *)event {
+    NSPoint local = [self convertPoint:[event locationInWindow] fromView:nil];
+    NSInteger row = [self rowAtPoint:local];
+    if (row >= 0 && row < [self numberOfRows]) {
+        if (![[self selectedRowIndexes] containsIndex:(NSUInteger)row]) {
+            [self selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)row]
+              byExtendingSelection:NO];
+            [self setNeedsDisplay:YES];
+        }
+        _dragDownPt = [event locationInWindow];
+        _dragTracking = YES;
+        _dragStarted = NO;
+        if ([event clickCount] >= 2) {
+            _dragTracking = NO;
+            [super mouseDown:event];
+        }
+        return;
+    }
+    _dragTracking = NO;
+    _dragStarted = NO;
+    [super mouseDown:event];
+}
+
+- (void)mouseDragged:(NSEvent *)event {
+    if (!_dragTracking || _dragStarted)
+        return;
+    NSPoint cur = [event locationInWindow];
+    CGFloat dx = cur.x - _dragDownPt.x;
+    CGFloat dy = cur.y - _dragDownPt.y;
+    if ((dx * dx + dy * dy) < 36.0)
+        return;
+    _dragStarted = YES;
+    _dragTracking = NO;
+
+    NSIndexSet *rows = [self selectedRowIndexes];
+    if (rows.count == 0 ||
+        ![self.keyDelegate respondsToSelector:@selector(fileTableURLsForDraggingRows:)])
+        return;
+    NSArray<NSURL *> *urls = [self.keyDelegate fileTableURLsForDraggingRows:rows];
+    if (urls.count == 0)
+        return;
+
+    NSMutableArray<NSDraggingItem *> *items = [NSMutableArray arrayWithCapacity:urls.count];
+    NSPoint local = [self convertPoint:cur fromView:nil];
+    for (NSURL *u in urls) {
+        NSDraggingItem *di = [[NSDraggingItem alloc] initWithPasteboardWriter:u];
+        di.draggingFrame = NSMakeRect(local.x - 16.0, local.y - 12.0, 140.0, 24.0);
+        [items addObject:di];
+    }
+    [self beginDraggingSessionWithItems:items event:event source:self];
+}
+
+- (void)mouseUp:(NSEvent *)event {
+    (void)event;
+    _dragTracking = NO;
+    _dragStarted = NO;
+}
+
+- (NSDragOperation)draggingSession:(NSDraggingSession *)session
+    sourceOperationMaskForDraggingContext:(NSDraggingContext)context {
+    (void)session;
+    (void)context;
+    return NSDragOperationCopy | NSDragOperationMove;
+}
+
+- (void)draggingSession:(NSDraggingSession *)session
+           endedAtPoint:(NSPoint)screenPoint
+              operation:(NSDragOperation)operation {
+    (void)session;
+    (void)screenPoint;
+    if ((operation & NSDragOperationMove) &&
+        [self.keyDelegate respondsToSelector:@selector(fileTableDidFinishMoveDrag)]) {
+        [self.keyDelegate fileTableDidFinishMoveDrag];
+    }
 }
 
 - (NSRange)columnsInRect:(NSRect)rect {
@@ -2846,6 +2928,26 @@ static CGFloat FLClampedSidebarWidth(CGFloat totalWidth, CGFloat preferredWidth)
             [self _selectItemAtPath:copied[0]];
     }
     return ok;
+}
+
+- (nullable NSArray<NSURL *> *)fileTableURLsForDraggingRows:(NSIndexSet *)rows {
+    NSMutableArray<NSURL *> *urls = [NSMutableArray array];
+    [rows enumerateIndexesUsingBlock:^(NSUInteger idx, BOOL *stop) {
+        (void)stop;
+        if (idx < self.displayedItems.count) {
+            FLFileItem *item = self.displayedItems[idx];
+            if (item.path.length > 0) {
+                NSURL *u = [NSURL fileURLWithPath:item.path];
+                if (u)
+                    [urls addObject:u];
+            }
+        }
+    }];
+    return urls;
+}
+
+- (void)fileTableDidFinishMoveDrag {
+    [self reloadDirectory];
 }
 
 /* ---- NSTableViewDataSource & NSTableViewDelegate ---- */
