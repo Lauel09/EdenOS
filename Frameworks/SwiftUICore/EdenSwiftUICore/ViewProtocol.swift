@@ -367,12 +367,30 @@ extension _ConditionalContent: View where TrueContent: View, FalseContent: View 
 
 extension _ConditionalContent: _LayoutNodeConvertible where TrueContent: View, FalseContent: View {
     public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
+        let prevPath = ActiveEvaluationContext.currentPath
+        let prevStateSlot = ActiveEvaluationContext.stateSlotIndex
+        let prevAppearanceSlot = ActiveEvaluationContext.appearanceSlotIndex
+        let prevOnChangeSlot = ActiveEvaluationContext.onChangeSlotIndex
+        let node: LayoutNode
         switch storage {
         case .trueContent(let v):
-            return resolveViewToLayoutNode(v, environment: environment)
+            ActiveEvaluationContext.currentPath = prevPath + ["conditional[true]"]
+            ActiveEvaluationContext.stateSlotIndex = 0
+            ActiveEvaluationContext.appearanceSlotIndex = 0
+            ActiveEvaluationContext.onChangeSlotIndex = 0
+            node = resolveViewToLayoutNode(v, environment: environment)
         case .falseContent(let v):
-            return resolveViewToLayoutNode(v, environment: environment)
+            ActiveEvaluationContext.currentPath = prevPath + ["conditional[false]"]
+            ActiveEvaluationContext.stateSlotIndex = 0
+            ActiveEvaluationContext.appearanceSlotIndex = 0
+            ActiveEvaluationContext.onChangeSlotIndex = 0
+            node = resolveViewToLayoutNode(v, environment: environment)
         }
+        ActiveEvaluationContext.currentPath = prevPath
+        ActiveEvaluationContext.stateSlotIndex = prevStateSlot
+        ActiveEvaluationContext.appearanceSlotIndex = prevAppearanceSlot
+        ActiveEvaluationContext.onChangeSlotIndex = prevOnChangeSlot
+        return node
     }
 }
 
@@ -478,11 +496,19 @@ extension ForEach: View where Content: View {
 extension ForEach: _LayoutNodeConvertible where Content: View {
     public func _makeLayoutNode(environment: EnvironmentValues) -> LayoutNode {
         var nodes: [LayoutNode] = []
-        for (idx, item) in data.enumerated() {
+        var idOccurrences: [String: Int] = [:]
+        for (_, item) in data.enumerated() {
+            let elementID = item[keyPath: id]
+            var rawID = String(reflecting: elementID)
+            rawID = rawID.replacingOccurrences(of: "%", with: "%25")
+            rawID = rawID.replacingOccurrences(of: "/", with: "%2F")
+            let occurrence = idOccurrences[rawID, default: 0]
+            idOccurrences[rawID] = occurrence + 1
+            let segment = "forEach[\(rawID.utf8.count):\(rawID)#\(occurrence)]"
             let prevPath = ActiveEvaluationContext.currentPath
             let prevAppearanceSlot = ActiveEvaluationContext.appearanceSlotIndex
             let prevOnChangeSlot = ActiveEvaluationContext.onChangeSlotIndex
-            ActiveEvaluationContext.currentPath = prevPath + ["forEach[\(idx)]"]
+            ActiveEvaluationContext.currentPath = prevPath + [segment]
             ActiveEvaluationContext.appearanceSlotIndex = 0
             ActiveEvaluationContext.onChangeSlotIndex = 0
             nodes.append(resolveViewToLayoutNode(content(item), environment: environment))

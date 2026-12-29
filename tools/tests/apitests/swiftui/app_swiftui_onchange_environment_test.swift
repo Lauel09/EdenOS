@@ -99,11 +99,7 @@ private struct EnvRoot: View {
     let model: EnvModel
 
     var body: some View {
-        #if EDENOS
-        EnvView().environment(EnvModel.environmentStore, model)
-        #else
         EnvView().environmentObject(model)
-        #endif
     }
 }
 
@@ -121,12 +117,68 @@ private func makeWindow<Content: View>(_ host: NSHostingView<Content>) -> NSWind
 }
 
 private func settle<Content: View>(_ host: NSHostingView<Content>) {
-    #if EDENOS
-    host.flushGraphNow()
-    #endif
+    _ = host
     for _ in 0..<4 {
-        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
     }
+}
+
+private struct RowItem: Identifiable {
+    let id: String
+    let value: Int
+}
+
+private var rowStates: [String: String] = [:]
+
+private struct StateRow: View {
+    let item: RowItem
+    @State private var seed: String
+
+    init(item: RowItem) {
+        self.item = item
+        _seed = State(initialValue: item.id)
+    }
+
+    var body: some View {
+        rowStates[item.id] = seed
+        return Text("row \(item.id)=\(seed) value=\(item.value)")
+            .onChange(of: item.value, initial: false) { old, new in
+                recordChange("row \(item.id) \(old)->\(new) inBody=\(inBody ? 1 : 0)")
+            }
+    }
+}
+
+private struct RowList: View {
+    let items: [RowItem]
+
+    var body: some View {
+        ForEach(items) { item in
+            StateRow(item: item)
+        }
+    }
+}
+
+private struct BranchView: View {
+    let flag: Bool
+    let value: Int
+
+    var body: some View {
+        if flag {
+            Text("branch A")
+                .onChange(of: value, initial: false) { old, new in
+                    recordChange("branch A \(old)->\(new) inBody=\(inBody ? 1 : 0)")
+                }
+        } else {
+            Text("branch B")
+                .onChange(of: value, initial: false) { old, new in
+                    recordChange("branch B \(old)->\(new) inBody=\(inBody ? 1 : 0)")
+                }
+        }
+    }
+}
+
+private func rowStatesMatch(_ items: [RowItem]) -> Bool {
+    items.allSatisfy { rowStates[$0.id] == $0.id }
 }
 
 @main
@@ -204,6 +256,42 @@ struct OnChangeEnvironmentTest {
             "env body value=6",
         ], "\(envCalls)")
         envWindow.orderOut(nil)
+
+        // 3. Rows keep identity by id, conditional branches keep separate identity,
+        // and @State follows its row across deletion and insertion.
+        let rowsA = [
+            RowItem(id: "A", value: 1),
+            RowItem(id: "B", value: 2),
+            RowItem(id: "C", value: 3),
+        ]
+        let rowHost = NSHostingView(rootView: RowList(items: rowsA))
+        let rowWindow = makeWindow(rowHost)
+        settle(rowHost)
+        let branchHost = NSHostingView(rootView: BranchView(flag: true, value: 1))
+        let branchWindow = makeWindow(branchHost)
+        settle(branchHost)
+        let callsBeforeIdentity = changeCalls.count
+
+        let rowsAfterDelete = [
+            RowItem(id: "B", value: 2),
+            RowItem(id: "C", value: 3),
+        ]
+        rowHost.rootView = RowList(items: rowsAfterDelete)
+        settle(rowHost)
+        check("row_state_after_delete", rowStatesMatch(rowsAfterDelete), "\(rowStates)")
+
+        let rowsAfterInsert = [RowItem(id: "D", value: 10)] + rowsAfterDelete
+        rowHost.rootView = RowList(items: rowsAfterInsert)
+        settle(rowHost)
+        check("row_state_after_insert", rowStatesMatch(rowsAfterInsert), "\(rowStates)")
+
+        branchHost.rootView = BranchView(flag: false, value: 2)
+        settle(branchHost)
+        check("identity_no_onchange", changeCalls.count == callsBeforeIdentity,
+              "\(Array(changeCalls.dropFirst(callsBeforeIdentity)))")
+
+        rowWindow.orderOut(nil)
+        branchWindow.orderOut(nil)
 
         print("FAILS=\(failures)")
         print("SWIFTUI-ONCHANGE-ENVIRONMENT-PROBE-DONE")
