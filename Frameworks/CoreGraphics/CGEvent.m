@@ -33,6 +33,7 @@
 #import <CoreFoundation/CFRuntime.h>
 #import <CoreGraphics/CGGeometry.h>
 #import <CoreGraphics/CGEvent.h>
+#include <SkyLight/SkyLight.h>
 #include "CGEventScrollMath.h"
 
 struct __CGEventSource {
@@ -910,21 +911,44 @@ CGEventSourceStateID CGEventSourceGetSourceStateID(CGEventSourceRef source) {
     return src->stateID;
 }
 
+/* macOS answers combined-session (0) and HID-system (1) queries; private (-1)
+ * and out-of-range state IDs are rejected here instead of blocking. */
+static bool cgEventSourceStateIDSupported(CGEventSourceStateID stateID) {
+    return stateID == kCGEventSourceStateCombinedSessionState ||
+           stateID == kCGEventSourceStateHIDSystemState;
+}
+
 bool CGEventSourceButtonState(CGEventSourceStateID stateID, CGMouseButton button) {
-    (void)stateID;
-    (void)button;
-    return false;
+    if (!cgEventSourceStateIDSupported(stateID) || (uint32_t)button >= 32u) {
+        return false;
+    }
+    SLSInputState state;
+    if (SLSGetCurrentInputState(&state) != kSLSErrorSuccess) {
+        return false;
+    }
+    return ((state.buttons >> (uint32_t)button) & 1u) != 0;
 }
 
 bool CGEventSourceKeyState(CGEventSourceStateID stateID, CGKeyCode key) {
-    (void)stateID;
-    (void)key;
-    return false;
+    if (!cgEventSourceStateIDSupported(stateID) || key >= 128u) {
+        return false;
+    }
+    SLSInputState state;
+    if (SLSGetCurrentInputState(&state) != kSLSErrorSuccess) {
+        return false;
+    }
+    return ((state.keys[key >> 6] >> (key & 63u)) & 1u) != 0;
 }
 
 CGEventFlags CGEventSourceFlagsState(CGEventSourceStateID stateID) {
-    (void)stateID;
-    return 0;
+    if (!cgEventSourceStateIDSupported(stateID)) {
+        return 0;
+    }
+    SLSInputState state;
+    if (SLSGetCurrentInputState(&state) != kSLSErrorSuccess) {
+        return 0;
+    }
+    return (CGEventFlags)state.flags;
 }
 
 CFTimeInterval CGEventSourceSecondsSinceLastEventType(CGEventSourceStateID stateID,

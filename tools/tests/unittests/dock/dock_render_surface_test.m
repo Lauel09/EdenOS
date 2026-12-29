@@ -483,6 +483,25 @@ static void test_pill_resize_preserves_rounded_corners(void) {
     }
 }
 
+static void test_small_pill_height_clamps_radius(void) {
+    static const double heights[] = {16.0, 24.0, 32.0};
+    HSUITheme theme;
+    dock_surface_fallback_theme(&theme, 0, (uint32_t)CUIHarmonyThemeFamilyModern, 0);
+    for (size_t i = 0; i < sizeof(heights) / sizeof(heights[0]); i++) {
+        img_buf_t b = img_alloc(120.0, heights[i], 2.0);
+        dock_surface_draw_pill(&b.canvas, &theme);
+        char label[64];
+        snprintf(label, sizeof(label), "small_pill_h%.0f", heights[i]);
+        check_premul_and_corners(&b, label, true);
+        int mid = b.h / 2;
+        CHECK(px_alpha(&b, 0, mid) > 0, "%s: left edge midpoint visible (a=%u)", label,
+              px_alpha(&b, 0, mid));
+        CHECK(px_alpha(&b, b.w - 1, mid) > 0, "%s: right edge midpoint visible (a=%u)", label,
+              px_alpha(&b, b.w - 1, mid));
+        img_free(&b);
+    }
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         const char *out_dir = getenv("DOCK_RENDER_OUT_DIR");
@@ -509,6 +528,7 @@ int main(int argc, char **argv) {
             }
         }
         test_pill_resize_preserves_rounded_corners();
+        test_small_pill_height_clamps_radius();
 
         if (g_fails == 0) {
             printf("PASS: dock_render_surface_test (%d configs: 1x/1.5x/2x x light/dark x "
