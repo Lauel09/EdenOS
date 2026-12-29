@@ -636,7 +636,10 @@ static NSString *SSCleanLegacyOSName(NSString *s, NSString *fallback) {
     }
     if (!result) {
         NSArray<NSString *> *avail = [self availableWallpaperPaths];
-        if (avail.count > 0)
+        NSString *defPath = [kSSDesktopPicturesDir stringByAppendingPathComponent:@"Eden Meadow.jpg"];
+        if ([avail containsObject:defPath])
+            result = defPath;
+        else if (avail.count > 0)
             result = avail[0];
     }
     return result;
