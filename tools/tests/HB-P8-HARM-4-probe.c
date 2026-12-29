@@ -149,8 +149,8 @@ int main(int argc, char **argv)
         fprintf(stderr, "P8-HARM4-PROBE FAIL: blur mismatch got=%u want=%u\n", got.enable_backdrop_blur, blur);
         fail = 1;
     }
-    if (blur == 0 && st.blur_cache_bytes != 0) {
-        fprintf(stderr, "P8-HARM4-PROBE FAIL: blur OFF but blur_cache_bytes=%llu != 0\n",
+    if ((blur == 0 || family == SLHarmonyThemeClassic) && st.blur_cache_bytes != 0) {
+        fprintf(stderr, "P8-HARM4-PROBE FAIL: blur OFF or Classic but blur_cache_bytes=%llu != 0\n",
                 (unsigned long long)st.blur_cache_bytes);
         fail = 1;
     }

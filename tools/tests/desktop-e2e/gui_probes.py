@@ -30,7 +30,7 @@ WALL_FRAMES = 4         # 120 moves: 0-1 frames more than at rest; over the Dock
 WALL_PIXELS = 100_000   # beyond rest: 0-520 per scale^2
 FRAMES_PER_MOVE = 1.2   # slider drag 106-120 frames for 121-134 moves; window ~120 for 120 moves
 WINDOW_MIN_FRAMES = 60  # two 60-step drag legs must composite at least half the drag steps
-SLIDER_PIXELS = 100_000  # per frame: 175k-240k at 2x, i.e. 44k-60k per scale^2
+SLIDER_PIXELS = 150_000  # per frame with blur-by-default popover ROI (~120k @ 1x, ~488k @ 2x)
 WINDOW_PIXELS = 750_000  # per frame: 2.0M-2.2M at 2x, i.e. 500k-550k per scale^2
 SETTLE_S = 0.4          # slider 0.07-0.12 s, window 0.00-0.12 s; before P2-LIVE-47: 0.95-2.1 s
 

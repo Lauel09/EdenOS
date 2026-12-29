@@ -4,7 +4,7 @@
   "id": "modern",
   "name": "Modern",
   "legacyFamily": 0,
-  "defaultBackdropBlur": false,
+  "defaultBackdropBlur": true,
   "options": [
     "appearance",
     "accent",
@@ -50,7 +50,6 @@
     "titlebarFontSize": 13.0,
     "bodyFontSize": 13.0,
     "captionFontSize": 11.0,
-    "defaultBackdropBlur": 0.0,
     "dockEdgeMargin": 6.0,
     "dockOuterPad": 4.0,
     "dockPillExtraCross": 6.0,

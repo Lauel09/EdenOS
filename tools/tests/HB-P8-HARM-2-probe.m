@@ -470,36 +470,51 @@ static void test_visual_effect_opt_in_blur(void) {
     vev.state = NSVisualEffectStateActive;
     [[win contentView] addSubview:vev];
 
-    /* Default: EnableBackdropBlur == false -> crisp opaque Harmony surface */
+    /* Default (Modern): EnableBackdropBlur == true -> SkyLight alpha=0 clear */
     BOOL def_blur = [NSAppearance _harmonyBackdropBlurEnabled];
     BOOL def_opaque = [vev isOpaque];
     BOOL def_win_flag = [win _hasActiveBehindWindowVisualEffectView];
-    uint8_t off_px[4] = {0, 0, 0, 0};
-    uint8_t *off_ptr = off_px;
-    [[NSAppearance appearanceNamed:NSAppearanceNameAqua] performAsCurrentDrawingAppearance:^{
-        sample_vev_center(vev, 0, 0, 0, 0, off_ptr);
-    }];
-    int off_ok = (!def_blur && def_opaque && !def_win_flag && off_px[3] >= 250);
-
-    /* Opt-in: EnableBackdropBlur == true -> SkyLight alpha=0 clear */
-    set_harmony_pref(CFSTR("EnableBackdropBlur"), kCFBooleanTrue);
-    [NSAppearance _refreshSystemAppearance];
-    BOOL on_blur = [NSAppearance _harmonyBackdropBlurEnabled];
-    BOOL on_opaque = [vev isOpaque];
-    BOOL on_win_flag = [win _hasActiveBehindWindowVisualEffectView];
     uint8_t on_px[4] = {255, 0, 255, 255};
     uint8_t *on_ptr = on_px;
     [[NSAppearance appearanceNamed:NSAppearanceNameAqua] performAsCurrentDrawingAppearance:^{
         sample_vev_center(vev, 255, 0, 255, 255, on_ptr);
     }];
-    int on_ok = (on_blur && !on_opaque && on_win_flag && on_px[3] == 0);
+    int on_ok = (def_blur && !def_opaque && def_win_flag && on_px[3] == 0);
 
-    char msg[200];
+    /* Explicit OFF (Reduce transparency): EnableBackdropBlur == false -> crisp opaque surface */
+    set_harmony_pref(CFSTR("EnableBackdropBlur"), kCFBooleanFalse);
+    [NSAppearance _refreshSystemAppearance];
+    BOOL off_blur = [NSAppearance _harmonyBackdropBlurEnabled];
+    BOOL off_opaque = [vev isOpaque];
+    BOOL off_win_flag = [win _hasActiveBehindWindowVisualEffectView];
+    uint8_t off_px[4] = {0, 0, 0, 0};
+    uint8_t *off_ptr = off_px;
+    [[NSAppearance appearanceNamed:NSAppearanceNameAqua] performAsCurrentDrawingAppearance:^{
+        sample_vev_center(vev, 0, 0, 0, 0, off_ptr);
+    }];
+    int off_ok = (!off_blur && off_opaque && !off_win_flag && off_px[3] >= 250);
+
+    /* Classic never blurs even when EnableBackdropBlur == true */
+    set_harmony_pref(CFSTR("ThemeId"), CFSTR("classic"));
+    set_harmony_pref(CFSTR("EnableBackdropBlur"), kCFBooleanTrue);
+    [NSAppearance _refreshSystemAppearance];
+    BOOL cls_blur = [NSAppearance _harmonyBackdropBlurEnabled];
+    BOOL cls_opaque = [vev isOpaque];
+    BOOL cls_win_flag = [win _hasActiveBehindWindowVisualEffectView];
+    uint8_t cls_px[4] = {0, 0, 0, 0};
+    uint8_t *cls_ptr = cls_px;
+    [[NSAppearance appearanceNamed:NSAppearanceNameAqua] performAsCurrentDrawingAppearance:^{
+        sample_vev_center(vev, 0, 0, 0, 0, cls_ptr);
+    }];
+    int cls_ok = (!cls_blur && cls_opaque && !cls_win_flag && cls_px[3] >= 250);
+
+    char msg[260];
     snprintf(msg, sizeof(msg),
-             "off(blur=%d,opq=%d,win=%d,a=%u) on(blur=%d,opq=%d,win=%d,a=%u)",
-             def_blur, def_opaque, def_win_flag, (unsigned)off_px[3],
-             on_blur, on_opaque, on_win_flag, (unsigned)on_px[3]);
-    report_check("NSVISUALEFFECTVIEW_OPTIN_BLUR", off_ok && on_ok, msg);
+             "on(blur=%d,opq=%d,win=%d,a=%u) off(blur=%d,opq=%d,win=%d,a=%u) classic(blur=%d,opq=%d,win=%d,a=%u)",
+             def_blur, def_opaque, def_win_flag, (unsigned)on_px[3],
+             off_blur, off_opaque, off_win_flag, (unsigned)off_px[3],
+             cls_blur, cls_opaque, cls_win_flag, (unsigned)cls_px[3]);
+    report_check("NSVISUALEFFECTVIEW_OPTIN_BLUR", on_ok && off_ok && cls_ok, msg);
 
     [win close];
     reset_harmony_prefs();

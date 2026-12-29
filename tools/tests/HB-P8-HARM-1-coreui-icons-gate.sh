@@ -156,7 +156,7 @@ for _a in $ARCHES; do
                 _CUICopySystemSymbolImageEx _CUICopyHarmonyAppIcon \
                 _CUIGetSymbolCacheStats _CUIGetSymbolPackSize _CUIGetSymbolCount \
                 _CUIHarmonyThemeCopyColor _CUIHarmonyThemeGetMetric \
-                _CUIHarmonyThemeGetAccentColor _CUIHarmonyThemeDefaultBackdropBlur \
+                _CUIHarmonyThemeGetAccentColor _CUIHarmonyThemeDefaultBackdropBlurForId \
                 _CUIHarmonyThemeSupportsClassicBevel _CUIHarmonyThemeCreateCGColor; do
         nm -gU "$_cui" | grep -q " $_sym\$" || {
             echo "FAIL: [$_a] CoreUI missing exported symbol $_sym" >&2; exit 1;

@@ -17,7 +17,7 @@ Harmony themes are plug-in data files paired with small, stateless style modules
 ## How to Add a Theme
 
 1. Create `Resources/HarmonyTheme/<id>.json` (`$schema_version: 2`, unique `id` and `name`).
-2. Populate `options`, `styles`, `metrics`, `shadows`, `materials` (all 7 SkyLight material keys), and `appearances` (`Light`, `Dark`, `HighContrastLight`, `HighContrastDark`).
+2. Populate `options`, top-level `defaultBackdropBlur`, `styles`, `metrics`, `shadows`, and `appearances` (`Light`, `Dark`, `HighContrastLight`, `HighContrastDark`). Include `materials` (all 7 SkyLight material keys) only if `"backdropBlur"` is in `options`; themes without `"backdropBlur"` (such as Classic) omit `materials` and perform zero blur work.
 3. Run `python3 tools/build-harmony-theme.py --arch both` to validate WCAG AA contrast, required keys, and known styles, and stage `HarmonyTheme.car`.
 4. The new theme appears automatically in **Settings → Appearance** and the menu bar Appearance popover with no C/ObjC code changes.
 

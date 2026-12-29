@@ -627,7 +627,7 @@ static int g_pressed_traffic_part = 0; /* 0=none, 1=close, 2=min, 3=zoom */
 static uint32_t g_harmony_theme_family = SL_HARMONY_THEME_MODERN;
 static char g_harmony_theme_id[SL_HARMONY_THEME_ID_MAX] = "modern";
 static uint32_t g_harmony_accent_color = SL_HARMONY_ACCENT_TEAL;
-static uint32_t g_harmony_backdrop_blur = 0; /* OFF by default (P8-HARM-3) */
+static uint32_t g_harmony_backdrop_blur = 0; /* Initialized from CoreUI theme default at startup */
 static uint32_t g_harmony_reduce_motion = 0;
 static uint32_t g_harmony_increase_contrast = 0;
 static uint32_t g_harmony_prefs_seq = 0;
@@ -4153,6 +4153,8 @@ static void sls_load_harmony_prefs_startup(void) {
     char resolved_id[SL_HARMONY_THEME_ID_MAX] = "modern";
     (void)CUIHarmonyThemeResolveId(req_theme_id, resolved_id, sizeof(resolved_id));
     uint32_t theme = (uint32_t)CUIHarmonyThemeLegacyFamilyFromId(resolved_id);
+    /* Single owner for default blur: active theme's compiled defaultBackdropBlur. */
+    blur = CUIHarmonyThemeDefaultBackdropBlurForId(resolved_id) ? 1u : 0u;
 
     v = CFPreferencesCopyAppValue(CFSTR("AccentColor"), domain);
     if (v != NULL) {

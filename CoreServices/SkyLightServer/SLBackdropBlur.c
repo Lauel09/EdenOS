@@ -15,6 +15,14 @@
 #if defined(SL_USE_COREUI_THEME)
 #include <CoreUI/HarmonyTheme.h>
 #endif
+#define EDEN_HARMONY_FALLBACK_SL_DATA 1
+#if defined(__has_include) && __has_include("HarmonyThemeFallback.h")
+#include "HarmonyThemeFallback.h"
+#elif defined(__has_include) && __has_include("../../../build/generated/HarmonyThemeFallback.h")
+#include "../../../build/generated/HarmonyThemeFallback.h"
+#else
+#include "HarmonyThemeFallback.h"
+#endif
 
 /* -------------------------------------------------------------------------
  * Data-driven Harmony theme cache loaded once per theme change from CoreUI.
@@ -24,6 +32,7 @@
 static sl_harmony_theme_data_t g_theme_data;
 static int g_theme_data_init = 0;
 
+#if defined(SL_USE_COREUI_THEME)
 static uint8_t sl_col_u8(double v) {
     if (v <= 0.0)
         return 0;
@@ -31,48 +40,53 @@ static uint8_t sl_col_u8(double v) {
         return 255;
     return (uint8_t)(v * 255.0 + 0.5);
 }
+#endif
 
 static void sl_backdrop_init_fallback_theme_data(sl_harmony_theme_data_t *td, int high_contrast) {
     memset(td, 0, sizeof(*td));
     snprintf(td->theme_id, sizeof(td->theme_id), "modern");
     td->high_contrast = high_contrast ? 1 : 0;
-    td->window_corner_radius_pt = 10.0f;
-    td->bevel_strength = 0.0f;
+    td->supports_backdrop_blur = HARMONY_FALLBACK_SUPPORTS_BLUR;
+    td->window_corner_radius_pt = HARMONY_FALLBACK_WIN_CORNER_RADIUS;
+    td->bevel_strength = HARMONY_FALLBACK_BEVEL_STRENGTH;
     td->hud_corner_radius_pt = 16.0f;
     td->hud_sel_radius_pt = 13.0f;
     td->rim_contrast_boost = high_contrast ? 1.35f : 1.0f;
     td->no_blur_tint_alpha[0] = 0.96f;
     td->no_blur_tint_alpha[1] = 0.95f;
 
-    td->materials[SL_BACKDROP_MATERIAL_TITLEBAR] =
-        (sl_backdrop_preset_t){14.0f, 1.16f, 10.0f, 239, 236, 229, 0.72f, 33, 31, 28, 0.70f};
-    td->materials[SL_BACKDROP_MATERIAL_MENU] =
-        (sl_backdrop_preset_t){5.0f, 1.80f, 9.0f, 247, 238, 255, 0.75f, 20, 22, 20, 0.59f};
-    td->materials[SL_BACKDROP_MATERIAL_POPOVER] =
-        (sl_backdrop_preset_t){24.0f, 1.24f, 12.0f, 250, 247, 242, 0.54f, 35, 33, 30, 0.56f};
-    td->materials[SL_BACKDROP_MATERIAL_SIDEBAR] =
-        (sl_backdrop_preset_t){20.0f, 2.20f, 12.0f, 224, 222, 226, 0.94f, 47, 44, 51, 0.83f};
-    td->materials[SL_BACKDROP_MATERIAL_HUD_WINDOW] =
-        (sl_backdrop_preset_t){26.0f, 1.26f, 14.0f, 250, 247, 242, 0.52f, 35, 33, 30, 0.54f};
-    td->materials[SL_BACKDROP_MATERIAL_DOCK] =
-        (sl_backdrop_preset_t){26.0f, 1.15f, 21.0f, 245, 242, 236, 0.04f, 28, 30, 32, 0.10f};
-    td->materials[SL_BACKDROP_MATERIAL_FULLSCREEN_UI] =
-        (sl_backdrop_preset_t){28.0f, 1.20f, 0.0f, 245, 242, 236, 0.54f, 16, 18, 26, 0.58f};
+    td->materials[SL_BACKDROP_MATERIAL_TITLEBAR] = (sl_backdrop_preset_t)HARMONY_FALLBACK_MAT_1_INIT;
+    td->materials[SL_BACKDROP_MATERIAL_MENU] = (sl_backdrop_preset_t)HARMONY_FALLBACK_MAT_2_INIT;
+    td->materials[SL_BACKDROP_MATERIAL_POPOVER] = (sl_backdrop_preset_t)HARMONY_FALLBACK_MAT_3_INIT;
+    td->materials[SL_BACKDROP_MATERIAL_SIDEBAR] = (sl_backdrop_preset_t)HARMONY_FALLBACK_MAT_4_INIT;
+    td->materials[SL_BACKDROP_MATERIAL_HUD_WINDOW] = (sl_backdrop_preset_t)HARMONY_FALLBACK_MAT_5_INIT;
+    td->materials[SL_BACKDROP_MATERIAL_DOCK] = (sl_backdrop_preset_t)HARMONY_FALLBACK_MAT_6_INIT;
+    td->materials[SL_BACKDROP_MATERIAL_FULLSCREEN_UI] = (sl_backdrop_preset_t)HARMONY_FALLBACK_MAT_7_INIT;
 
-    td->titlebar_top_focused[0][0] = 242; td->titlebar_top_focused[0][1] = 239; td->titlebar_top_focused[0][2] = 233;
-    td->titlebar_bot_focused[0][0] = 239; td->titlebar_bot_focused[0][1] = 236; td->titlebar_bot_focused[0][2] = 229;
-    td->titlebar_top_unfocused[0][0] = 234; td->titlebar_top_unfocused[0][1] = 231; td->titlebar_top_unfocused[0][2] = 224;
-    td->titlebar_bot_unfocused[0][0] = 231; td->titlebar_bot_unfocused[0][1] = 228; td->titlebar_bot_unfocused[0][2] = 221;
-
-    td->titlebar_top_focused[1][0] = 36; td->titlebar_top_focused[1][1] = 34; td->titlebar_top_focused[1][2] = 31;
-    td->titlebar_bot_focused[1][0] = 33; td->titlebar_bot_focused[1][1] = 31; td->titlebar_bot_focused[1][2] = 28;
-    td->titlebar_top_unfocused[1][0] = 30; td->titlebar_top_unfocused[1][1] = 28; td->titlebar_top_unfocused[1][2] = 26;
-    td->titlebar_bot_unfocused[1][0] = 28; td->titlebar_bot_unfocused[1][1] = 26; td->titlebar_bot_unfocused[1][2] = 24;
-
-    td->titlebar_wash_focused[0] = 244; td->titlebar_wash_focused[1] = 241; td->titlebar_wash_focused[2] = 235; td->titlebar_wash_focused[3] = 168;
-    td->titlebar_wash_unfocused[0] = 236; td->titlebar_wash_unfocused[1] = 233; td->titlebar_wash_unfocused[2] = 226; td->titlebar_wash_unfocused[3] = 148;
-    td->titlebar_crown_focused_a[0] = 148; td->titlebar_crown_unfocused_a[0] = 84;
-    td->titlebar_crown_focused_a[1] = 46;  td->titlebar_crown_unfocused_a[1] = 24;
+    static const uint8_t kLightTopFoc[3] = HARMONY_FALLBACK_LIGHT_TB_TOP_FOC;
+    static const uint8_t kLightBotFoc[3] = HARMONY_FALLBACK_LIGHT_TB_BOT_FOC;
+    static const uint8_t kLightTopUnf[3] = HARMONY_FALLBACK_LIGHT_TB_TOP_UNF;
+    static const uint8_t kLightBotUnf[3] = HARMONY_FALLBACK_LIGHT_TB_BOT_UNF;
+    static const uint8_t kDarkTopFoc[3] = HARMONY_FALLBACK_DARK_TB_TOP_FOC;
+    static const uint8_t kDarkBotFoc[3] = HARMONY_FALLBACK_DARK_TB_BOT_FOC;
+    static const uint8_t kDarkTopUnf[3] = HARMONY_FALLBACK_DARK_TB_TOP_UNF;
+    static const uint8_t kDarkBotUnf[3] = HARMONY_FALLBACK_DARK_TB_BOT_UNF;
+    static const uint8_t kWashFoc[4] = HARMONY_FALLBACK_WASH_FOC;
+    static const uint8_t kWashUnf[4] = HARMONY_FALLBACK_WASH_UNF;
+    memcpy(td->titlebar_top_focused[0], kLightTopFoc, 3);
+    memcpy(td->titlebar_bot_focused[0], kLightBotFoc, 3);
+    memcpy(td->titlebar_top_unfocused[0], kLightTopUnf, 3);
+    memcpy(td->titlebar_bot_unfocused[0], kLightBotUnf, 3);
+    memcpy(td->titlebar_top_focused[1], kDarkTopFoc, 3);
+    memcpy(td->titlebar_bot_focused[1], kDarkBotFoc, 3);
+    memcpy(td->titlebar_top_unfocused[1], kDarkTopUnf, 3);
+    memcpy(td->titlebar_bot_unfocused[1], kDarkBotUnf, 3);
+    memcpy(td->titlebar_wash_focused, kWashFoc, 4);
+    memcpy(td->titlebar_wash_unfocused, kWashUnf, 4);
+    td->titlebar_crown_focused_a[0] = HARMONY_FALLBACK_LIGHT_CROWN_FOC_A;
+    td->titlebar_crown_unfocused_a[0] = HARMONY_FALLBACK_LIGHT_CROWN_UNF_A;
+    td->titlebar_crown_focused_a[1] = HARMONY_FALLBACK_DARK_CROWN_FOC_A;
+    td->titlebar_crown_unfocused_a[1] = HARMONY_FALLBACK_DARK_CROWN_UNF_A;
 }
 
 #if defined(SL_USE_COREUI_THEME)
@@ -108,6 +122,7 @@ void sl_backdrop_set_harmony_theme(const char *theme_id, int high_contrast) {
     char resolved[SL_HARMONY_THEME_ID_MAX] = {0};
     (void)CUIHarmonyThemeResolveId(theme_id ? theme_id : "modern", resolved, sizeof(resolved));
     snprintf(td.theme_id, sizeof(td.theme_id), "%s", resolved);
+    td.supports_backdrop_blur = CUIHarmonyThemeSupportsOptionForId(resolved, "backdropBlur") ? 1 : 0;
 
     double v = 0.0;
     if (CUIHarmonyThemeGetMetricForId(resolved, "windowCornerRadius", &v) && v > 0.0)
@@ -129,21 +144,26 @@ void sl_backdrop_set_harmony_theme(const char *theme_id, int high_contrast) {
         td.no_blur_tint_alpha[1] = 0.95f;
     }
 
-    for (uint32_t m = SL_BACKDROP_MATERIAL_TITLEBAR; m <= SL_BACKDROP_MATERIAL_FULLSCREEN_UI; ++m) {
-        CUIHarmonyMaterial cm;
-        if (CUIHarmonyThemeGetMaterialForId(resolved, m, &cm)) {
-            td.materials[m].blur_radius = cm.blurRadius;
-            td.materials[m].saturation = cm.saturation;
-            td.materials[m].corner_radius = cm.cornerRadius;
-            td.materials[m].light_r = sl_col_u8(cm.lightR);
-            td.materials[m].light_g = sl_col_u8(cm.lightG);
-            td.materials[m].light_b = sl_col_u8(cm.lightB);
-            td.materials[m].light_tint_alpha = cm.lightAlpha;
-            td.materials[m].dark_r = sl_col_u8(cm.darkR);
-            td.materials[m].dark_g = sl_col_u8(cm.darkG);
-            td.materials[m].dark_b = sl_col_u8(cm.darkB);
-            td.materials[m].dark_tint_alpha = cm.darkAlpha;
+    if (td.supports_backdrop_blur) {
+        for (uint32_t m = SL_BACKDROP_MATERIAL_TITLEBAR; m <= SL_BACKDROP_MATERIAL_FULLSCREEN_UI;
+             ++m) {
+            CUIHarmonyMaterial cm;
+            if (CUIHarmonyThemeGetMaterialForId(resolved, m, &cm)) {
+                td.materials[m].blur_radius = cm.blurRadius;
+                td.materials[m].saturation = cm.saturation;
+                td.materials[m].corner_radius = cm.cornerRadius;
+                td.materials[m].light_r = sl_col_u8(cm.lightR);
+                td.materials[m].light_g = sl_col_u8(cm.lightG);
+                td.materials[m].light_b = sl_col_u8(cm.lightB);
+                td.materials[m].light_tint_alpha = cm.lightAlpha;
+                td.materials[m].dark_r = sl_col_u8(cm.darkR);
+                td.materials[m].dark_g = sl_col_u8(cm.darkG);
+                td.materials[m].dark_b = sl_col_u8(cm.darkB);
+                td.materials[m].dark_tint_alpha = cm.darkAlpha;
+            }
         }
+    } else {
+        memset(td.materials, 0, sizeof(td.materials));
     }
 
     sl_load_rgb_token(resolved, CUIHarmonyAppearanceLight, "windowTitlebarTopFocused",
@@ -185,6 +205,10 @@ void sl_backdrop_set_harmony_theme(const char *theme_id, int high_contrast) {
 
     g_theme_data = td;
     g_theme_data_init = 1;
+}
+
+int sl_backdrop_theme_supports_blur(void) {
+    return sl_backdrop_get_theme_data()->supports_backdrop_blur ? 1 : 0;
 }
 
 void sl_backdrop_set_harmony_style(int theme_family, int high_contrast) {

@@ -179,9 +179,6 @@ def load_theme_dir(themes_dir: Path) -> Tuple[dict, List[dict]]:
 
 
 def verify_catalog(accents_spec: dict, themes: List[dict], allow_invalid: bool = False) -> None:
-    if accents_spec.get("defaultBackdropBlur", True) is not False:
-        raise AssertionError("defaultBackdropBlur MUST be false")
-
     white = (1.0, 1.0, 1.0, 1.0)
     for acc_name, acc in accents_spec["accents"].items():
         for key in ("lightFill", "darkFill", "hcLightFill", "hcDarkFill"):
@@ -206,10 +203,14 @@ def verify_catalog(accents_spec: dict, themes: List[dict], allow_invalid: bool =
 
         if theme.get("$schema_version") != 2:
             raise AssertionError(f"Theme '{tid}' has unsupported $schema_version")
-        if theme.get("defaultBackdropBlur", True) is not False:
-            raise AssertionError(f"Theme '{tid}' defaultBackdropBlur MUST be false")
-        if theme.get("metrics", {}).get("defaultBackdropBlur", 1.0) != 0.0:
-            raise AssertionError(f"{tid}.metrics.defaultBackdropBlur != 0.0")
+        if "defaultBackdropBlur" not in theme or not isinstance(theme["defaultBackdropBlur"], bool):
+            raise AssertionError(f"Theme '{tid}' missing boolean top-level 'defaultBackdropBlur'")
+        options = set(theme.get("options", []))
+        has_blur_opt = "backdropBlur" in options
+        if not has_blur_opt and theme["defaultBackdropBlur"]:
+            raise AssertionError(
+                f"Theme '{tid}' sets defaultBackdropBlur=true without 'backdropBlur' option"
+            )
 
         for req_m in REQUIRED_METRICS:
             if req_m not in theme.get("metrics", {}):
@@ -223,10 +224,11 @@ def verify_catalog(accents_spec: dict, themes: List[dict], allow_invalid: bool =
                     f"Theme '{tid}' style '{part}'='{val}' not in {sorted(allowed)}"
                 )
 
-        mats = theme.get("materials", {})
-        for mat_name in MATERIAL_IDS:
-            if mat_name not in mats:
-                raise AssertionError(f"Theme '{tid}' missing material '{mat_name}'")
+        if has_blur_opt:
+            mats = theme.get("materials", {})
+            for mat_name in MATERIAL_IDS:
+                if mat_name not in mats:
+                    raise AssertionError(f"Theme '{tid}' missing material '{mat_name}'")
 
         for app_name, colors in theme["appearances"].items():
             for req_c in REQUIRED_COLOR_TOKENS:
@@ -399,7 +401,8 @@ def compile_hthm(accents_spec: dict, themes: List[dict], version_override: int |
         + len(styles_blob)
         + len(options_blob)
     )
-    flags = 0  # bit 0 = defaultBackdropBlur = 0 (false)
+    default_theme = themes[default_theme_index] if themes else {}
+    flags = 1 if default_theme.get("defaultBackdropBlur", False) else 0
     ver = HTHM_VERSION if version_override is None else version_override
 
     header = struct.pack(
@@ -431,6 +434,10 @@ def compile_hthm(accents_spec: dict, themes: List[dict], version_override: int |
     )
 
 
+def _u8(v: float) -> int:
+    return max(0, min(255, int(round(v * 255.0))))
+
+
 def emit_fallback_header(out_path: Path, accents_spec: dict, modern_theme: dict) -> None:
     blob = compile_hthm(accents_spec, [modern_theme])
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -446,6 +453,53 @@ def emit_fallback_header(out_path: Path, accents_spec: dict, modern_theme: dict)
         chunk = ", ".join(f"0x{b:02x}" for b in blob[i : i + 16])
         lines.append(f"    {chunk},")
     lines.append("};")
+    lines.append("#ifdef EDEN_HARMONY_FALLBACK_SL_DATA")
+    def_blur = 1 if modern_theme.get("defaultBackdropBlur", False) else 0
+    has_blur = 1 if "backdropBlur" in modern_theme.get("options", []) else 0
+    win_cr = float(modern_theme.get("metrics", {}).get("windowCornerRadius", 10.0))
+    bevel = float(modern_theme.get("metrics", {}).get("bevelStrength", 0.0))
+    lines.append(f"#define HARMONY_FALLBACK_DEFAULT_BLUR {def_blur}")
+    lines.append(f"#define HARMONY_FALLBACK_SUPPORTS_BLUR {has_blur}")
+    lines.append(f"#define HARMONY_FALLBACK_WIN_CORNER_RADIUS {win_cr:.2f}f")
+    lines.append(f"#define HARMONY_FALLBACK_BEVEL_STRENGTH {bevel:.2f}f")
+    mats = modern_theme.get("materials", {})
+    for mat_name, mat_id in sorted(MATERIAL_IDS.items(), key=lambda kv: kv[1]):
+        m = mats[mat_name]
+        lr, lg, lb, _ = parse_hex_rgba(m["lightTint"])
+        dr, dg, db, _ = parse_hex_rgba(m["darkTint"])
+        macro = f"HARMONY_FALLBACK_MAT_{mat_id}"
+        lines.append(
+            f"#define {macro}_INIT "
+            f"{{ {float(m['blurRadius']):.2f}f, {float(m['saturation']):.2f}f, "
+            f"{float(m['cornerRadius']):.2f}f, "
+            f"{_u8(lr)}, {_u8(lg)}, {_u8(lb)}, {float(m['lightOpacity']):.2f}f, "
+            f"{_u8(dr)}, {_u8(dg)}, {_u8(db)}, {float(m['darkOpacity']):.2f}f }}"
+        )
+    light_app = modern_theme["appearances"]["Light"]
+    dark_app = modern_theme["appearances"]["Dark"]
+    for prefix, app in (("LIGHT", light_app), ("DARK", dark_app)):
+        for key, suf in (
+            ("windowTitlebarTopFocused", "TB_TOP_FOC"),
+            ("windowTitlebarBottomFocused", "TB_BOT_FOC"),
+            ("windowTitlebarTopUnfocused", "TB_TOP_UNF"),
+            ("windowTitlebarBottomUnfocused", "TB_BOT_UNF"),
+        ):
+            r, g, b, _ = parse_hex_rgba(app[key])
+            lines.append(f"#define HARMONY_FALLBACK_{prefix}_{suf} {{ {_u8(r)}, {_u8(g)}, {_u8(b)} }}")
+    for key, suf in (
+        ("windowTitlebarBackdropWashFocused", "WASH_FOC"),
+        ("windowTitlebarBackdropWashUnfocused", "WASH_UNF"),
+    ):
+        r, g, b, a = parse_hex_rgba(light_app[key])
+        lines.append(f"#define HARMONY_FALLBACK_{suf} {{ {_u8(r)}, {_u8(g)}, {_u8(b)}, {_u8(a)} }}")
+    for prefix, app in (("LIGHT", light_app), ("DARK", dark_app)):
+        for key, suf in (
+            ("windowTitlebarCrownHighlightFocused", "CROWN_FOC_A"),
+            ("windowTitlebarCrownHighlightUnfocused", "CROWN_UNF_A"),
+        ):
+            _, _, _, a = parse_hex_rgba(app[key])
+            lines.append(f"#define HARMONY_FALLBACK_{prefix}_{suf} {_u8(a)}")
+    lines.append("#endif /* EDEN_HARMONY_FALLBACK_SL_DATA */")
     lines.append("#endif /* EDEN_HARMONY_THEME_FALLBACK_H */")
     content = "\n".join(lines) + "\n"
     if out_path.is_file() and out_path.read_text(encoding="utf-8") == content:
@@ -453,7 +507,7 @@ def emit_fallback_header(out_path: Path, accents_spec: dict, modern_theme: dict)
     out_path.write_text(content, encoding="utf-8")
 
 
-def stage_bundle(sysroot: Path, car_bytes: bytes) -> None:
+def stage_bundle(sysroot: Path, car_bytes: bytes, default_blur: bool) -> None:
     bundle = sysroot / "System/Library/CoreServices/SystemAppearance.bundle"
     res = bundle / "Contents/Resources"
     res.mkdir(parents=True, exist_ok=True)
@@ -468,7 +522,7 @@ def stage_bundle(sysroot: Path, car_bytes: bytes) -> None:
         "EdenHarmonyDefaultThemeId": "modern",
         "EdenHarmonyDefaultThemeFamily": "Modern",
         "EdenHarmonyDefaultAccent": "Teal",
-        "EdenHarmonyDefaultBackdropBlur": False,
+        "EdenHarmonyDefaultBackdropBlur": bool(default_blur),
     }
     with open(bundle / "Contents/Info.plist", "wb") as f:
         plistlib.dump(info_plist, f, fmt=plistlib.FMT_XML)
@@ -528,11 +582,13 @@ def main() -> int:
     accents_spec, themes = load_theme_dir(themes_dir)
     verify_catalog(accents_spec, themes, allow_invalid=args.allow_invalid)
 
+    modern = next(t for t in themes if t["id"] == "modern")
     if args.emit_fallback_header:
-        modern = next(t for t in themes if t["id"] == "modern")
         emit_fallback_header(Path(args.emit_fallback_header), accents_spec, modern)
         if args.fallback_only:
             return 0
+    elif not args.output:
+        emit_fallback_header(build / "generated/HarmonyThemeFallback.h", accents_spec, modern)
 
     car_bytes = compile_hthm(accents_spec, themes, version_override=args.version_override)
 
@@ -542,14 +598,18 @@ def main() -> int:
         out_p.write_bytes(car_bytes)
         return 0
 
+    default_tid = accents_spec.get("defaultThemeId", "modern")
+    default_theme = next((t for t in themes if t["id"] == default_tid), themes[0])
+    default_blur = bool(default_theme.get("defaultBackdropBlur", False))
     arches = ("arm64", "amd64") if args.arch == "both" else (args.arch,)
     for arch in arches:
         sysroot = Path(args.sysroot) if args.sysroot else (build / f"sysroot-{arch}")
-        stage_bundle(sysroot, car_bytes)
+        stage_bundle(sysroot, car_bytes, default_blur)
         ids = ", ".join(t["id"] for t in themes)
         print(
             f"HarmonyTheme [{arch}]: staged HarmonyTheme.car v{HTHM_VERSION} "
-            f"({len(car_bytes)} bytes, themes=[{ids}], WCAG AA verified, defaultBackdropBlur=false)"
+            f"({len(car_bytes)} bytes, themes=[{ids}], WCAG AA verified, "
+            f"defaultBackdropBlur={str(default_blur).lower()})"
         )
     return 0
 

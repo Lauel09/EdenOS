@@ -1066,9 +1066,10 @@ void ca_render_server_evict_surface(uint32_t iosurface_id) {
 
 void ca_render_server_sync_blur_policy(int enabled, const char *theme_id, uint32_t high_contrast) {
     pthread_mutex_lock(&g_ca_lock);
-    sl_backdrop_set_blur_enabled(enabled ? 1 : 0);
     sl_backdrop_set_harmony_theme(theme_id, high_contrast ? 1 : 0);
-    if (!enabled && sl_vk_comp_is_active()) {
+    int effective = (enabled && sl_backdrop_theme_supports_blur()) ? 1 : 0;
+    sl_backdrop_set_blur_enabled(effective);
+    if (!effective && sl_vk_comp_is_active()) {
         sl_vk_comp_drop_blur_targets();
     }
     pthread_mutex_unlock(&g_ca_lock);

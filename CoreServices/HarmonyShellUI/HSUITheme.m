@@ -182,7 +182,7 @@ static bool hsui_coreui_supports_bevel(CUIHarmonyThemeFamily family, void *ctx) 
 
 static bool hsui_coreui_default_blur(void *ctx) {
     (void)ctx;
-    return CUIHarmonyThemeDefaultBackdropBlur();
+    return CUIHarmonyThemeDefaultBackdropBlurForId("modern");
 }
 
 static const HSUIThemeTokenProvider kDefaultCoreUIProvider = {
@@ -281,7 +281,6 @@ bool HSUIThemeReadSystemPreferences(HSUIThemePreferences *outPrefs) {
 
     bool dark = false;
     bool highContrast = false;
-    bool blurOptIn = false; /* Always OFF by default unless user explicitly opts in. */
     bool reduceMotion = false;
     CUIHarmonyThemeFamily family = CUIHarmonyThemeFamilyModern;
     CUIHarmonyAccent accent = CUIHarmonyAccentTeal;
@@ -336,12 +335,19 @@ bool HSUIThemeReadSystemPreferences(HSUIThemePreferences *outPrefs) {
         }
     }
 
+    char resolvedId[CUI_HARMONY_THEME_ID_MAX] = "modern";
+    (void)CUIHarmonyThemeResolveId(themeId, resolvedId, sizeof(resolvedId));
+    snprintf(themeId, sizeof(themeId), "%s", resolvedId);
+    family = CUIHarmonyThemeLegacyFamilyFromId(resolvedId);
+
+    bool blurEnabled = CUIHarmonyThemeDefaultBackdropBlurForId(resolvedId);
+
     uint32_t rawAccent = 0;
     if (hsui_cf_read_uint32(CFSTR("AccentColor"), harmonyDomain, &rawAccent)) {
         accent = hsui_sanitize_accent(rawAccent);
     }
 
-    (void)hsui_cf_read_bool(CFSTR("EnableBackdropBlur"), harmonyDomain, &blurOptIn);
+    (void)hsui_cf_read_bool(CFSTR("EnableBackdropBlur"), harmonyDomain, &blurEnabled);
     (void)hsui_cf_read_bool(CFSTR("ReduceMotion"), harmonyDomain, &reduceMotion);
     (void)hsui_cf_read_bool(CFSTR("IncreaseContrast"), harmonyDomain, &highContrast);
 
@@ -358,17 +364,21 @@ bool HSUIThemeReadSystemPreferences(HSUIThemePreferences *outPrefs) {
             snprintf(themeId, sizeof(themeId), "%s", CUIHarmonyThemeIdFromLegacyFamily(family));
         }
         accent = hsui_sanitize_accent(hp.accent_color);
-        blurOptIn = (hp.enable_backdrop_blur != 0);
+        blurEnabled = (hp.enable_backdrop_blur != 0);
         reduceMotion = (hp.reduce_motion != 0);
         highContrast = (hp.increase_contrast != 0);
     }
 #endif
 
+    if (!CUIHarmonyThemeSupportsOptionForId(themeId, "backdropBlur")) {
+        blurEnabled = false;
+    }
+
     snprintf(outPrefs->themeId, sizeof(outPrefs->themeId), "%s", themeId);
     outPrefs->family = family;
     outPrefs->appearance = hsui_resolve_appearance(dark, highContrast);
     outPrefs->accent = accent;
-    outPrefs->backdropBlurEnabled = blurOptIn;
+    outPrefs->backdropBlurEnabled = blurEnabled;
     outPrefs->reduceMotion = reduceMotion;
     return true;
 }
@@ -441,11 +451,12 @@ bool HSUIThemeLoadWithProvider(const HSUIThemePreferences *prefs,
     tmp.highContrast = (app == CUIHarmonyAppearanceHighContrastLight ||
                         app == CUIHarmonyAppearanceHighContrastDark);
 
-    /* Blur is OFF by default in PR A; only enabled if caller/user explicitly opts in. */
-    bool defaultBlur = customProvider
-                           ? (p->defaultBackdropBlur ? p->defaultBackdropBlur(p->ctx) : false)
-                           : CUIHarmonyThemeDefaultBackdropBlurForId(resolvedId);
-    tmp.backdropBlurEnabled = prefs->backdropBlurEnabled ? true : defaultBlur;
+    /* Blur is active only when the theme declares the "backdropBlur" option
+     * and the caller/user preference enables it. */
+    bool supportsBlur = customProvider
+                            ? true
+                            : CUIHarmonyThemeSupportsOptionForId(resolvedId, "backdropBlur");
+    tmp.backdropBlurEnabled = supportsBlur ? prefs->backdropBlurEnabled : false;
     tmp.reduceMotion = prefs->reduceMotion;
 
     /* Load all semantic colors strictly from CoreUI (by themeId when live). */

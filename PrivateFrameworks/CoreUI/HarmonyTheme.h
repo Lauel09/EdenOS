@@ -176,8 +176,6 @@ CUI_THEME_EXTERN bool CUIHarmonyThemeGetMetric(CUIHarmonyThemeFamily family,
 
 CUI_THEME_EXTERN bool CUIHarmonyThemeSupportsClassicBevel(CUIHarmonyThemeFamily family);
 
-CUI_THEME_EXTERN bool CUIHarmonyThemeDefaultBackdropBlur(void);
-
 CUI_THEME_EXTERN uint32_t CUIHarmonyThemeGetTokenCount(void);
 
 CUI_THEME_EXTERN uint32_t CUIHarmonyThemeGetMetricCount(void);

@@ -741,7 +741,7 @@ def report(name, cond, detail=""):
 
 def read_blur_enabled():
     outt = run_guest_cmd(
-        "defaults read org.edenos.Harmony EnableBackdropBlur 2>/dev/null || echo 0",
+        "defaults read org.edenos.Harmony EnableBackdropBlur 2>/dev/null || echo 1",
         "BLURVAL", timeout_s=10.0)
     m = re.search(r"(?:^|\n)(1|true|TRUE|YES|0|false|FALSE|NO)\s*(?:\r?\n|$)", outt)
     return bool(m and m.group(1).lower() in ("1", "true", "yes"))
@@ -806,16 +806,12 @@ try:
         "Blur": (ox + 581.0, oy + 475.0),
     }
 
-    # Zoom, resize and Dock hover use the default desktop (Blur OFF); the
-    # blur_switch scenario below turns Blur ON and OFF through the real switch.
+    # Modern starts with Blur ON by default; verify that, then exercise the
+    # blur_switch scenario (toggling OFF for solid look and back ON).
     dock_click("System Settings")
     time.sleep(0.3)
     blur_on = read_blur_enabled()
-    for attempt in range(3):
-        if not blur_on: break
-        click(*coords["Blur"]); time.sleep(0.6)
-        blur_on = read_blur_enabled()
-    report("settings_blur_default_off", not blur_on, f"attempts={attempt+1}")
+    report("settings_blur_default_on", blur_on, f"blur_on={blur_on}")
 
     # 1. Theme family + Light/Dark switches
     reset_scenario("theme_switch")
@@ -825,17 +821,19 @@ try:
     qmp.move_abs(*PARK, sw=W, sh=H); time.sleep(0.2)
     flush_perf()
 
-    # 2. Backdrop blur switch on/off (starts and ends OFF)
+    # 2. Backdrop blur switch off/on (starts and ends ON)
     reset_scenario("blur_switch")
     for _ in range(4):
         click(*coords["Blur"]); time.sleep(0.32)
         click(*coords["Blur"]); time.sleep(0.32)
     flush_perf()
 
-    # Save blur-ON visual reference for PR evidence, then restore default OFF.
-    click(*coords["Blur"]); time.sleep(0.5)
+    # Save blur-ON visual reference for PR evidence, then verify solid look when OFF and restore ON.
     qmp.move_abs(*PARK, sw=W, sh=H); time.sleep(0.3)
     qmp.screendump(str(out / "shots" / "desktop_blur_on.png"))
+    click(*coords["Blur"]); time.sleep(0.5)
+    blur_after_off = read_blur_enabled()
+    report("settings_blur_toggle_off", not blur_after_off, f"blur_after_off={blur_after_off}")
     click(*coords["Blur"]); time.sleep(0.5)
 
     # 3. Atlas zoom + geometry vs Dock pill top

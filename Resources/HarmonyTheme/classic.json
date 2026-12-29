@@ -8,7 +8,6 @@
   "options": [
     "appearance",
     "accent",
-    "backdropBlur",
     "reduceMotion",
     "increaseContrast"
   ],
@@ -50,7 +49,6 @@
     "titlebarFontSize": 12.5,
     "bodyFontSize": 12.5,
     "captionFontSize": 11.0,
-    "defaultBackdropBlur": 0.0,
     "dockEdgeMargin": 0.0,
     "dockOuterPad": 0.0,
     "dockPillExtraCross": 0.0,
@@ -68,71 +66,6 @@
     "activeOffsetY": 18.0,
     "inactiveOffsetY": 8.0,
     "borderlessOffsetY": 4.0
-  },
-  "materials": {
-    "titlebar": {
-      "blurRadius": 14.0,
-      "saturation": 1.16,
-      "cornerRadius": 6.0,
-      "lightTint": "#DCD7CC",
-      "lightOpacity": 0.80,
-      "darkTint": "#2B2824",
-      "darkOpacity": 0.78
-    },
-    "menu": {
-      "blurRadius": 5.0,
-      "saturation": 1.80,
-      "cornerRadius": 5.0,
-      "lightTint": "#F4F1EA",
-      "lightOpacity": 0.68,
-      "darkTint": "#282521",
-      "darkOpacity": 0.68
-    },
-    "popover": {
-      "blurRadius": 24.0,
-      "saturation": 1.24,
-      "cornerRadius": 6.0,
-      "lightTint": "#F4F1EA",
-      "lightOpacity": 0.66,
-      "darkTint": "#282521",
-      "darkOpacity": 0.66
-    },
-    "sidebar": {
-      "blurRadius": 20.0,
-      "saturation": 2.20,
-      "cornerRadius": 6.0,
-      "lightTint": "#DDD8CD",
-      "lightOpacity": 0.72,
-      "darkTint": "#181614",
-      "darkOpacity": 0.72
-    },
-    "hudWindow": {
-      "blurRadius": 26.0,
-      "saturation": 1.26,
-      "cornerRadius": 8.0,
-      "lightTint": "#F4F1EA",
-      "lightOpacity": 0.62,
-      "darkTint": "#282521",
-      "darkOpacity": 0.62
-    },
-    "dock": {
-      "blurRadius": 26.0,
-      "saturation": 1.15,
-      "cornerRadius": 6.0,
-      "lightTint": "#E9E5DC",
-      "lightOpacity": 0.62,
-      "darkTint": "#22201D",
-      "darkOpacity": 0.62
-    },
-    "fullscreenUI": {
-      "blurRadius": 28.0,
-      "saturation": 1.20,
-      "cornerRadius": 0.0,
-      "lightTint": "#F5F2EC",
-      "lightOpacity": 0.54,
-      "darkTint": "#10121A",
-      "darkOpacity": 0.58
-    }
   },
   "appearances": {
     "Light": {

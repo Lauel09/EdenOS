@@ -285,15 +285,21 @@ static void *SSResolveCoreUISymbol(const char *name) {
 + (BOOL)isBackdropBlurEnabled {
     CFPreferencesSynchronize(CFSTR("org.edenos.Harmony"), kCFPreferencesCurrentUser,
                              kCFPreferencesAnyHost);
+    if (![self activeThemeSupportsOption:@"backdropBlur"]) {
+        return NO;
+    }
     SEL sel = NSSelectorFromString(@"_harmonyBackdropBlurEnabled");
     if ([NSAppearance respondsToSelector:sel]) {
         return ((BOOL (*)(id, SEL))[(id)[NSAppearance class] methodForSelector:sel])(
             [NSAppearance class], sel);
     }
+    NSString *tid = [self harmonyThemeId];
+    typedef bool (*def_blur_fn_t)(const char *);
+    def_blur_fn_t defFn = (def_blur_fn_t)SSResolveCoreUISymbol("CUIHarmonyThemeDefaultBackdropBlurForId");
+    BOOL en = defFn ? (defFn([tid UTF8String]) ? YES : NO) : NO;
     CFPropertyListRef v =
         CFPreferencesCopyValue(CFSTR("EnableBackdropBlur"), CFSTR("org.edenos.Harmony"),
                                kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    BOOL en = NO;
     if (v) {
         if (CFGetTypeID(v) == CFBooleanGetTypeID())
             en = CFBooleanGetValue((CFBooleanRef)v) ? YES : NO;
