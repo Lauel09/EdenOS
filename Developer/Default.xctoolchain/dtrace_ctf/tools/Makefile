@@ -81,11 +81,11 @@ CTFMERGE_SRCS =	alist.cpp \
 CTFMERGE_OBJS = ${CTFMERGE_SRCS:S/.cpp$/.o/:%.c=%.o}
 
 LDFLAGS += -L${TOOLCHAIN}/usr/lib -lelf -ldwarf -lctf -lz
-.if "${.MAKE.OS}" == "Linux"
-CFLAGS += -D__unused="" -I/usr/include/c++/11 -I/usr/include/${CpuArch}-linux-gnu/c++/11
-LDFLAGS += -L/usr/lib/llvm-15/lib -lLLVM -ldispatch
-.elif "${.MAKE.OS}" == "Darwin"
+# The LLVM libraries are the ones this tree just built and installed.
 LDFLAGS += -lLLVMSupport -lLLVMDemangle
+.if "${.MAKE.OS}" == "Linux"
+CFLAGS += -D__unused=""
+LDFLAGS += -lz -lpthread -ldl
 .endif
 CXXFLAGS += -std=c++17 
 

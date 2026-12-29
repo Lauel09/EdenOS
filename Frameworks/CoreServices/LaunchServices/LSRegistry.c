@@ -4,8 +4,12 @@
  * resolution, persistent cross-process registry, and posix_spawn launching.
  */
 
+#include "../CoreServices.h"
 #include "LaunchServices.h"
+#include "LaunchServices_private.h"
+#include "../AEIPC.h"
 
+#include <CoreFoundation/CFMessagePort.h>
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
@@ -18,15 +22,26 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <signal.h>
+#include <sys/proc.h>
 #include <sys/stat.h>
+#include <sys/sysctl.h>
+#include <sys/time.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 extern char **environ;
+extern int proc_pidpath(int pid, void *buffer, uint32_t buffersize);
+extern CFMessagePortRef CFMessagePortCreatePerProcessRemote(CFAllocatorRef allocator,
+                                                            CFStringRef name, CFIndex pid);
 
 enum {
     kLSParamErr = -50,
-    kLSFnfErr = -43
+    kLSFnfErr = -43,
+    kLSRecentAppStartMs = 2000,
+    kLSPortWaitMs = 1000,
+    kLSPortPollUs = 20 * 1000
 };
 
 const CFStringRef kUTTagClassFilenameExtension = CFSTR("public.filename-extension");
@@ -118,6 +133,7 @@ typedef struct ls_app_entry {
     OSType creator;
     time_t mtime;
     ls_strlist_t extensions;
+    ls_strlist_t content_types;
     ls_strlist_t schemes;
     bool data_owner; /* declares public.data as Owner (e.g. Hex Fiend) */
     bool data_alt;   /* declares public.data as Alternate/Editor */
@@ -139,6 +155,14 @@ static void strlist_free(ls_strlist_t *l) {
     l->items = NULL;
     l->count = 0;
     l->cap = 0;
+}
+
+static void ls_entry_clear_lists(ls_app_entry_t *e) {
+    if (!e)
+        return;
+    strlist_free(&e->extensions);
+    strlist_free(&e->content_types);
+    strlist_free(&e->schemes);
 }
 
 static void strlist_add_lower(ls_strlist_t *l, const char *s) {
@@ -339,6 +363,10 @@ static bool parse_app_entry(const char *raw_path, ls_app_entry_t *out) {
         for (CFIndex i = 0; i < n; i++) {
             CFDictionaryRef dt = (CFDictionaryRef)CFArrayGetValueAtIndex(docTypes, i);
             if (!dt || CFGetTypeID(dt) != CFDictionaryGetTypeID()) continue;
+            char rank[32] = "";
+            CFStringRef rs = (CFStringRef)CFDictionaryGetValue(dt, CFSTR("LSHandlerRank"));
+            cfstring_to_cstr(rs, rank, sizeof(rank));
+            bool is_alt = strcasecmp(rank, "Alternate") == 0;
             CFArrayRef exts = (CFArrayRef)CFDictionaryGetValue(dt, CFSTR("CFBundleTypeExtensions"));
             if (exts && CFGetTypeID(exts) == CFArrayGetTypeID()) {
                 CFIndex m = CFArrayGetCount(exts);
@@ -357,18 +385,28 @@ static bool parse_app_entry(const char *raw_path, ls_app_entry_t *out) {
                 for (CFIndex j = 0; j < m; j++) {
                     CFStringRef ts = (CFStringRef)CFArrayGetValueAtIndex(ctypes, j);
                     char tbuf[128];
-                    if (cfstring_to_cstr(ts, tbuf, sizeof(tbuf)) &&
-                        strcasecmp(tbuf, "public.data") == 0) {
+                    if (!cfstring_to_cstr(ts, tbuf, sizeof(tbuf)))
+                        continue;
+                    if (strcasecmp(tbuf, "public.data") == 0) {
                         declares_data = true;
-                        break;
+                    }
+                    if (!is_alt) {
+                        strlist_add_lower(&out->content_types, tbuf);
+                        CFStringRef tag =
+                            UTTypeCopyPreferredTagWithClass(ts, kUTTagClassFilenameExtension);
+                        if (tag) {
+                            char ebuf[64];
+                            if (cfstring_to_cstr(tag, ebuf, sizeof(ebuf))) {
+                                strlist_add_lower(&out->extensions, ebuf);
+                            }
+                            CFRelease(tag);
+                        }
                     }
                 }
             }
             if (declares_data) {
-                char rank[32] = "";
-                CFStringRef rs = (CFStringRef)CFDictionaryGetValue(dt, CFSTR("LSHandlerRank"));
-                cfstring_to_cstr(rs, rank, sizeof(rank));
-                if (strcasecmp(rank, "Owner") == 0) out->data_owner = true;
+                if (!is_alt && strcasecmp(rank, "Owner") == 0)
+                    out->data_owner = true;
                 else out->data_alt = true;
             }
         }
@@ -403,12 +441,10 @@ static void ls_upsert_entry_locked(ls_app_entry_t *src, bool update) {
     for (size_t i = 0; i < g_entry_count; i++) {
         if (strcmp(g_entries[i].path, src->path) == 0) {
             if (!update && g_entries[i].mtime == src->mtime) {
-                strlist_free(&src->extensions);
-                strlist_free(&src->schemes);
+                ls_entry_clear_lists(src);
                 return;
             }
-            strlist_free(&g_entries[i].extensions);
-            strlist_free(&g_entries[i].schemes);
+            ls_entry_clear_lists(&g_entries[i]);
             g_entries[i] = *src;
             return;
         }
@@ -417,8 +453,7 @@ static void ls_upsert_entry_locked(ls_app_entry_t *src, bool update) {
         size_t ncap = g_entry_cap ? g_entry_cap * 2 : 16;
         ls_app_entry_t *ne = (ls_app_entry_t *)realloc(g_entries, ncap * sizeof(*ne));
         if (!ne) {
-            strlist_free(&src->extensions);
-            strlist_free(&src->schemes);
+            ls_entry_clear_lists(src);
             return;
         }
         g_entries = ne;
@@ -724,22 +759,205 @@ static void ls_record_recent_doc(const char *doc_path) {
     }
 }
 
+static char *ls_cfstring_copy_utf8(CFStringRef str) {
+    if (!str || CFGetTypeID(str) != CFStringGetTypeID()) return NULL;
+    CFIndex len = CFStringGetLength(str);
+    CFIndex max = CFStringGetMaximumSizeForEncoding(len, kCFStringEncodingUTF8) + 1;
+    if (max <= 0) return NULL;
+    char *buf = (char *)malloc((size_t)max);
+    if (!buf) return NULL;
+    if (!CFStringGetCString(str, buf, max, kCFStringEncodingUTF8)) {
+        free(buf);
+        return NULL;
+    }
+    return buf;
+}
+
+static void ls_free_strv(char **v, size_t count) {
+    if (!v) return;
+    for (size_t i = 0; i < count; i++) free(v[i]);
+    free(v);
+}
+
+static char **ls_build_argv(const char *exec_path, const char *arg1,
+                            CFArrayRef taskArgs, size_t *out_count) {
+    size_t extra = 0;
+    if (taskArgs && CFGetTypeID(taskArgs) == CFArrayGetTypeID()) {
+        extra = (size_t)CFArrayGetCount(taskArgs);
+    }
+    size_t cap = 2 + extra + 1;
+    char **argv = (char **)calloc(cap, sizeof(*argv));
+    if (!argv) return NULL;
+    size_t n = 0;
+    argv[n] = strdup(exec_path);
+    if (!argv[n]) {
+        free(argv);
+        return NULL;
+    }
+    n++;
+    if (arg1 && arg1[0]) {
+        argv[n] = strdup(arg1);
+        if (!argv[n]) {
+            ls_free_strv(argv, n);
+            return NULL;
+        }
+        n++;
+    }
+    for (size_t i = 0; i < extra; i++) {
+        CFStringRef s = (CFStringRef)CFArrayGetValueAtIndex(taskArgs, (CFIndex)i);
+        char *copy = ls_cfstring_copy_utf8(s);
+        if (copy) argv[n++] = copy;
+    }
+    argv[n] = NULL;
+    if (out_count) *out_count = n;
+    return argv;
+}
+
+static bool ls_env_is_queue_var(const char *entry) {
+    if (!entry) return false;
+    size_t n = strlen(EDEN_AE_QUEUE_ENV);
+    return strncmp(entry, EDEN_AE_QUEUE_ENV, n) == 0 && entry[n] == '=';
+}
+
+static bool ls_env_add(char ***envp, size_t *count, size_t *cap, const char *entry) {
+    char *copy = strdup(entry);
+    if (!copy) return false;
+    if (*count + 2 > *cap) {
+        size_t ncap = *cap ? *cap * 2 : 16;
+        while (ncap < *count + 2) ncap *= 2;
+        char **grown = (char **)realloc(*envp, ncap * sizeof(*grown));
+        if (!grown) {
+            free(copy);
+            return false;
+        }
+        *envp = grown;
+        *cap = ncap;
+    }
+    (*envp)[(*count)++] = copy;
+    (*envp)[*count] = NULL;
+    return true;
+}
+
+static char **ls_build_envp(CFDictionaryRef taskEnv, int queue_fd, size_t *out_count) {
+    if (out_count) *out_count = 0;
+    bool have_task_env = taskEnv && CFGetTypeID(taskEnv) == CFDictionaryGetTypeID();
+    if (!have_task_env && queue_fd < 0 && getenv(EDEN_AE_QUEUE_ENV) == NULL) return NULL;
+
+    char **envp = NULL;
+    size_t out = 0;
+    size_t cap = 0;
+    if (have_task_env) {
+        CFIndex n = CFDictionaryGetCount(taskEnv);
+        if (n > 0) {
+            const void **keys = (const void **)calloc((size_t)n, sizeof(*keys));
+            const void **vals = (const void **)calloc((size_t)n, sizeof(*vals));
+            if (!keys || !vals) {
+                free(keys);
+                free(vals);
+                return NULL;
+            }
+            CFDictionaryGetKeysAndValues(taskEnv, keys, vals);
+            for (CFIndex i = 0; i < n; i++) {
+                char *k = ls_cfstring_copy_utf8((CFStringRef)keys[i]);
+                char *v = ls_cfstring_copy_utf8((CFStringRef)vals[i]);
+                if (!k || !v) {
+                    free(k);
+                    free(v);
+                    continue;
+                }
+                size_t need = strlen(k) + 1 + strlen(v) + 1;
+                char *entry = (char *)malloc(need);
+                if (entry) {
+                    snprintf(entry, need, "%s=%s", k, v);
+                    if (!ls_env_is_queue_var(entry) && !ls_env_add(&envp, &out, &cap, entry)) {
+                        free(entry);
+                        free(k);
+                        free(v);
+                        ls_free_strv(envp, out);
+                        free(keys);
+                        free(vals);
+                        return NULL;
+                    }
+                    free(entry);
+                }
+                free(k);
+                free(v);
+            }
+            free(keys);
+            free(vals);
+        }
+    } else {
+        for (char **e = environ; e && *e; e++) {
+            if (ls_env_is_queue_var(*e)) continue;
+            if (!ls_env_add(&envp, &out, &cap, *e)) {
+                ls_free_strv(envp, out);
+                return NULL;
+            }
+        }
+    }
+    if (queue_fd >= 0) {
+        char entry[64];
+        snprintf(entry, sizeof(entry), "%s=%d", EDEN_AE_QUEUE_ENV, queue_fd);
+        if (!ls_env_add(&envp, &out, &cap, entry)) {
+            ls_free_strv(envp, out);
+            return NULL;
+        }
+    }
+    if (!envp) {
+        envp = (char **)calloc(1, sizeof(*envp));
+        if (!envp) return NULL;
+    }
+    envp[out] = NULL;
+    if (out_count) *out_count = out;
+    return envp;
+}
+
 static OSStatus ls_spawn_app(const char *app_path, const char *exec_name,
-                             const char *arg1, LSLaunchFlags flags) {
+                             const char *arg1, LSLaunchFlags flags,
+                             CFArrayRef taskArgs, CFDictionaryRef taskEnv,
+                             pid_t *out_pid, int queue_fd) {
     char exec_path[PATH_MAX];
     if (!resolve_bundle_executable(app_path, exec_name, exec_path, sizeof(exec_path))) {
         return kLSNoExecutableErr;
     }
-    char *argv[3];
-    argv[0] = exec_path;
-    argv[1] = (char *)arg1;
-    argv[2] = NULL;
+    size_t argc = 0;
+    char **argv = ls_build_argv(exec_path, arg1, taskArgs, &argc);
+    if (!argv) return kLSUnknownErr;
+
+    size_t envc = 0;
+    char **envp = ls_build_envp(taskEnv, queue_fd, &envc);
+    if (queue_fd >= 0 && envp == NULL) {
+        ls_free_strv(argv, argc);
+        return kLSUnknownErr;
+    }
+    char *const *spawn_env = envp ? (char *const *)envp : environ;
+
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_t *actionsp = NULL;
+    if (queue_fd >= 0) {
+        if (posix_spawn_file_actions_init(&actions) != 0) {
+            ls_free_strv(argv, argc);
+            if (envp) ls_free_strv(envp, envc);
+            return kLSUnknownErr;
+        }
+        if (posix_spawn_file_actions_addinherit_np(&actions, queue_fd) != 0) {
+            posix_spawn_file_actions_destroy(&actions);
+            ls_free_strv(argv, argc);
+            if (envp) ls_free_strv(envp, envc);
+            return kLSUnknownErr;
+        }
+        actionsp = &actions;
+    }
 
     pid_t pid = -1;
-    int rc = posix_spawn(&pid, exec_path, NULL, NULL, argv, environ);
+    int rc = posix_spawn(&pid, exec_path, actionsp, NULL, argv, spawn_env);
+    if (actionsp) posix_spawn_file_actions_destroy(&actions);
+    ls_free_strv(argv, argc);
+    if (envp) ls_free_strv(envp, envc);
     if (rc != 0) {
         return kLSUnknownErr;
     }
+    if (out_pid) *out_pid = pid;
     if (flags & kLSLaunchAndWaitForExit) {
         int status = 0;
         while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
@@ -748,123 +966,489 @@ static OSStatus ls_spawn_app(const char *app_path, const char *exec_name,
     return 0;
 }
 
-OSStatus LSOpenFromURLSpec(const LSLaunchURLSpec *inLaunchSpec,
-                           CFURLRef *outLaunchedURL) {
-    if (outLaunchedURL) *outLaunchedURL = NULL;
-    if (!inLaunchSpec) return kLSParamErr;
+/* =========================================================================
+ * Document opening: group items by application and deliver one odoc event
+ * ========================================================================= */
+typedef struct ls_url_list {
+    char **items;
+    size_t count;
+    size_t cap;
+} ls_url_list_t;
 
-    if (inLaunchSpec->appURL) {
-        char app_path[PATH_MAX];
-        if (!url_to_path(inLaunchSpec->appURL, app_path, sizeof(app_path))) {
-            return kLSParamErr;
+typedef struct ls_app_group {
+    char app_path[PATH_MAX];
+    char exec_name[256];
+    char exec_path[PATH_MAX];
+    ls_url_list_t urls;
+    ls_url_list_t doc_paths;
+} ls_app_group_t;
+
+static bool ls_url_list_add(ls_url_list_t *l, const char *s) {
+    if (!l || !s || !s[0])
+        return false;
+    if (l->count == l->cap) {
+        size_t ncap = l->cap ? l->cap * 2 : 8;
+        char **ni = (char **)realloc(l->items, ncap * sizeof(*ni));
+        if (!ni)
+            return false;
+        l->items = ni;
+        l->cap = ncap;
+    }
+    char *copy = strdup(s);
+    if (!copy)
+        return false;
+    l->items[l->count++] = copy;
+    return true;
+}
+
+static void ls_url_list_free(ls_url_list_t *l) {
+    if (!l)
+        return;
+    for (size_t i = 0; i < l->count; i++)
+        free(l->items[i]);
+    free(l->items);
+    l->items = NULL;
+    l->count = 0;
+    l->cap = 0;
+}
+
+static void ls_groups_free(ls_app_group_t *groups, size_t count) {
+    if (!groups)
+        return;
+    for (size_t i = 0; i < count; i++) {
+        ls_url_list_free(&groups[i].urls);
+        ls_url_list_free(&groups[i].doc_paths);
+    }
+    free(groups);
+}
+
+static char *ls_copy_url_string(CFURLRef url) {
+    if (!url)
+        return NULL;
+    CFStringRef str = CFURLGetString(url);
+    if (!str)
+        return NULL;
+    return ls_cfstring_copy_utf8(str);
+}
+
+static bool ls_serialize_open_documents(const ls_url_list_t *urls, uint8_t **out_buf,
+                                        size_t *out_len) {
+    if (!urls || urls->count == 0 || urls->count > UINT32_MAX)
+        return false;
+    uint64_t total_bytes = 0;
+    uint64_t payload_len = sizeof(eden_ae_ipc_header_t);
+    for (size_t i = 0; i < urls->count; i++) {
+        const char *url = urls->items[i];
+        if (!url || !url[0])
+            return false;
+        size_t len = strlen(url);
+        if (len > UINT32_MAX || total_bytes > UINT32_MAX - len)
+            return false;
+        total_bytes += len;
+        if (payload_len > UINT64_MAX - sizeof(uint32_t) - len)
+            return false;
+        payload_len += sizeof(uint32_t) + len;
+        if (payload_len > EDEN_AE_MAX_PAYLOAD)
+            return false;
+    }
+    uint8_t *buf = (uint8_t *)malloc((size_t)payload_len);
+    if (!buf)
+        return false;
+    eden_ae_ipc_header_t hdr;
+    hdr.magic = EDEN_AE_MSG_MAGIC;
+    hdr.version = EDEN_AE_MSG_VERSION;
+    hdr.eventClass = (uint32_t)kCoreEventClass;
+    hdr.eventID = (uint32_t)kAEOpenDocuments;
+    hdr.itemCount = (uint32_t)urls->count;
+    hdr.totalBytes = (uint32_t)total_bytes;
+    memcpy(buf, &hdr, sizeof(hdr));
+    uint8_t *p = buf + sizeof(hdr);
+    for (size_t i = 0; i < urls->count; i++) {
+        uint32_t len = (uint32_t)strlen(urls->items[i]);
+        memcpy(p, &len, sizeof(len));
+        p += sizeof(len);
+        memcpy(p, urls->items[i], len);
+        p += len;
+    }
+    *out_buf = buf;
+    *out_len = (size_t)payload_len;
+    return true;
+}
+
+static int ls_send_open_documents_data(pid_t pid, CFDataRef data) {
+    if (pid <= 1 || !data)
+        return -1;
+    CFStringRef name = CFStringCreateWithCString(kCFAllocatorDefault, EDEN_AE_SERVICE_NAME,
+                                                 kCFStringEncodingUTF8);
+    if (!name)
+        return -1;
+    CFMessagePortRef remote =
+        CFMessagePortCreatePerProcessRemote(kCFAllocatorDefault, name, (CFIndex)pid);
+    CFRelease(name);
+    if (!remote)
+        return -1;
+    SInt32 rc = CFMessagePortSendRequest(remote, EDEN_AE_MSG_OPEN_DOCS, data, 0.5, 0.0, NULL, NULL);
+    CFMessagePortInvalidate(remote);
+    CFRelease(remote);
+    return rc == kCFMessagePortSuccess ? 0 : -1;
+}
+
+static bool ls_queue_open_documents(const ls_url_list_t *urls, int *out_fd) {
+    if (!out_fd || !urls || urls->count == 0)
+        return false;
+    uint8_t *payload = NULL;
+    size_t payload_len = 0;
+    if (!ls_serialize_open_documents(urls, &payload, &payload_len))
+        return false;
+    char path[] = "/tmp/eden-ae-queue.XXXXXX";
+    int fd = mkstemp(path);
+    if (fd < 0) {
+        free(payload);
+        return false;
+    }
+    (void)unlink(path);
+    int fd_flags = fcntl(fd, F_GETFD, 0);
+    if (fd_flags < 0 || fcntl(fd, F_SETFD, fd_flags | FD_CLOEXEC) != 0) {
+        close(fd);
+        free(payload);
+        return false;
+    }
+    size_t written = 0;
+    while (written < payload_len) {
+        ssize_t n = write(fd, payload + written, payload_len - written);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0) {
+            close(fd);
+            free(payload);
+            return false;
         }
-        struct stat app_st;
-        if (stat(app_path, &app_st) != 0) {
-            return kLSFnfErr;
-        }
-        ls_app_entry_t entry;
-        if (!parse_app_entry(app_path, &entry)) {
-            return kLSNotAnApplicationErr;
-        }
-        char item_arg[PATH_MAX];
-        const char *arg1 = NULL;
-        if (inLaunchSpec->itemURLs && CFArrayGetCount(inLaunchSpec->itemURLs) > 0) {
-            CFURLRef first = (CFURLRef)CFArrayGetValueAtIndex(inLaunchSpec->itemURLs, 0);
-            if (url_to_path(first, item_arg, sizeof(item_arg))) {
-                arg1 = item_arg;
+        written += (size_t)n;
+    }
+    free(payload);
+    if (lseek(fd, 0, SEEK_SET) != 0) {
+        close(fd);
+        return false;
+    }
+    *out_fd = fd;
+    return true;
+}
+
+static bool ls_process_alive(pid_t pid) {
+    if (pid <= 1)
+        return false;
+    if (kill(pid, 0) == 0)
+        return true;
+    return errno == EPERM;
+}
+
+static int64_t ls_monotonic_ms(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
+        return -1;
+    return (int64_t)ts.tv_sec * 1000 + (int64_t)(ts.tv_nsec / 1000000);
+}
+
+static int64_t ls_process_age_ms(pid_t pid) {
+    if (pid <= 1)
+        return -1;
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, (int)pid};
+    struct kinfo_proc kp;
+    memset(&kp, 0, sizeof(kp));
+    size_t len = sizeof(kp);
+    if (sysctl(mib, 4, &kp, &len, NULL, 0) != 0 || len < sizeof(kp) ||
+        kp.kp_proc.p_pid != pid)
+        return -1;
+    struct timeval start = kp.kp_proc.p_starttime;
+    if (start.tv_sec <= 0 && start.tv_usec <= 0)
+        return -1;
+    struct timeval now;
+    if (gettimeofday(&now, NULL) != 0)
+        return -1;
+    int64_t age = (int64_t)(now.tv_sec - start.tv_sec) * 1000 +
+                  (int64_t)(now.tv_usec - start.tv_usec) / 1000;
+    if (age < 0)
+        return -1;
+    return age;
+}
+
+static bool ls_deliver_open_documents(pid_t pid, const ls_url_list_t *urls) {
+    if (pid <= 1 || !urls || urls->count == 0)
+        return false;
+    uint8_t *payload = NULL;
+    size_t payload_len = 0;
+    if (!ls_serialize_open_documents(urls, &payload, &payload_len))
+        return false;
+    CFDataRef data = CFDataCreate(kCFAllocatorDefault, payload, (CFIndex)payload_len);
+    free(payload);
+    if (!data)
+        return false;
+
+    bool delivered = ls_send_open_documents_data(pid, data) == 0;
+    if (!delivered) {
+        int64_t age = ls_process_age_ms(pid);
+        int64_t start = ls_monotonic_ms();
+        if (age >= 0 && age <= kLSRecentAppStartMs && start >= 0) {
+            int64_t wait_ms = kLSPortWaitMs;
+            int64_t grace_left = kLSRecentAppStartMs - age;
+            if (grace_left < wait_ms)
+                wait_ms = grace_left;
+            int64_t deadline = start + wait_ms;
+            while (ls_process_alive(pid) && ls_monotonic_ms() < deadline) {
+                usleep(kLSPortPollUs);
+                if (ls_send_open_documents_data(pid, data) == 0) {
+                    delivered = true;
+                    break;
+                }
             }
         }
-        OSStatus rc = ls_spawn_app(entry.path, entry.executable, arg1,
-                                   inLaunchSpec->launchFlags);
+    }
+    CFRelease(data);
+    return delivered;
+}
+
+static pid_t ls_find_running_pid_for_exec_path(const char *exec_path) {
+    if (!exec_path || !exec_path[0])
+        return 0;
+    char canon[PATH_MAX];
+    const char *target = realpath(exec_path, canon) ? canon : exec_path;
+
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0};
+    size_t len = 0;
+    if (sysctl(mib, 4, NULL, &len, NULL, 0) != 0 || len == 0)
+        return 0;
+    len += len / 8 + sizeof(struct kinfo_proc) * 4;
+    struct kinfo_proc *procs = (struct kinfo_proc *)malloc(len);
+    if (!procs)
+        return 0;
+    if (sysctl(mib, 4, procs, &len, NULL, 0) != 0) {
+        free(procs);
+        return 0;
+    }
+    size_t count = len / sizeof(struct kinfo_proc);
+    pid_t found = 0;
+    uid_t my_uid = getuid();
+    for (size_t i = 0; i < count; i++) {
+        pid_t pid = procs[i].kp_proc.p_pid;
+        if (pid <= 1 || procs[i].kp_proc.p_stat == SZOMB)
+            continue;
+        if (procs[i].kp_eproc.e_pcred.p_ruid != my_uid)
+            continue;
+        char ppath[PATH_MAX];
+        if (proc_pidpath((int)pid, ppath, (uint32_t)sizeof(ppath)) <= 0)
+            continue;
+        char pcanon[PATH_MAX];
+        const char *cmp = realpath(ppath, pcanon) ? pcanon : ppath;
+        if (strcmp(cmp, target) == 0 && (found == 0 || pid < found)) {
+            found = pid;
+        }
+    }
+    free(procs);
+    return found;
+}
+
+static OSStatus ls_groups_add_url(ls_app_group_t **groups, size_t *count, size_t *cap,
+                                  const char *bundle_path, const char *url, const char *doc_path) {
+    char canon_bundle[PATH_MAX];
+    const char *key = bundle_path;
+    if (realpath(bundle_path, canon_bundle))
+        key = canon_bundle;
+
+    for (size_t i = 0; i < *count; i++) {
+        if (strcmp((*groups)[i].app_path, key) == 0) {
+            if (!ls_url_list_add(&(*groups)[i].urls, url))
+                return kLSUnknownErr;
+            if (doc_path && !ls_url_list_add(&(*groups)[i].doc_paths, doc_path))
+                return kLSUnknownErr;
+            return 0;
+        }
+    }
+
+    ls_app_entry_t entry;
+    if (!parse_app_entry(key, &entry))
+        return kLSNotAnApplicationErr;
+    char exec_path[PATH_MAX];
+    if (!resolve_bundle_executable(entry.path, entry.executable, exec_path, sizeof(exec_path))) {
+        ls_entry_clear_lists(&entry);
+        return kLSNoExecutableErr;
+    }
+
+    if (*count == *cap) {
+        size_t ncap = *cap ? *cap * 2 : 4;
+        ls_app_group_t *grown = (ls_app_group_t *)realloc(*groups, ncap * sizeof(*grown));
+        if (!grown) {
+            ls_entry_clear_lists(&entry);
+            return kLSUnknownErr;
+        }
+        *groups = grown;
+        *cap = ncap;
+    }
+
+    ls_app_group_t *g = &(*groups)[*count];
+    memset(g, 0, sizeof(*g));
+    snprintf(g->app_path, sizeof(g->app_path), "%s", entry.path);
+    snprintf(g->exec_name, sizeof(g->exec_name), "%s", entry.executable);
+    snprintf(g->exec_path, sizeof(g->exec_path), "%s", exec_path);
+    ls_entry_clear_lists(&entry);
+    if (!ls_url_list_add(&g->urls, url)) {
+        ls_url_list_free(&g->urls);
+        return kLSUnknownErr;
+    }
+    if (doc_path && !ls_url_list_add(&g->doc_paths, doc_path)) {
+        ls_url_list_free(&g->urls);
+        ls_url_list_free(&g->doc_paths);
+        return kLSUnknownErr;
+    }
+    (*count)++;
+    return 0;
+}
+
+static OSStatus ls_dispatch_group(ls_app_group_t *g, const LSLaunchURLSpec *spec,
+                                  CFArrayRef taskArgs, CFDictionaryRef taskEnv) {
+    if (!g || g->urls.count == 0)
+        return 0;
+    pid_t running = 0;
+    if (!(spec->launchFlags & kLSLaunchNewInstance)) {
+        running = ls_find_running_pid_for_exec_path(g->exec_path);
+    }
+    if (running > 1) {
+        if (!ls_deliver_open_documents(running, &g->urls))
+            return kLSServerCommunicationErr;
+        ls_record_recent_app(g->app_path);
+        for (size_t i = 0; i < g->doc_paths.count; i++)
+            ls_record_recent_doc(g->doc_paths.items[i]);
+        return 0;
+    }
+
+    int queue_fd = -1;
+    if (!ls_queue_open_documents(&g->urls, &queue_fd))
+        return kLSUnknownErr;
+    pid_t child = 0;
+    OSStatus rc = ls_spawn_app(g->app_path, g->exec_name, NULL, spec->launchFlags, taskArgs,
+                               taskEnv, &child, queue_fd);
+    close(queue_fd);
+    if (rc != 0)
+        return rc;
+    ls_record_recent_app(g->app_path);
+    for (size_t i = 0; i < g->doc_paths.count; i++)
+        ls_record_recent_doc(g->doc_paths.items[i]);
+    return 0;
+}
+
+static OSStatus ls_open_with_explicit_app(const LSLaunchURLSpec *inLaunchSpec, CFArrayRef taskArgs,
+                                          CFDictionaryRef taskEnv, CFURLRef *outLaunchedURL) {
+    if (outLaunchedURL)
+        *outLaunchedURL = NULL;
+    char app_path[PATH_MAX];
+    if (!url_to_path(inLaunchSpec->appURL, app_path, sizeof(app_path))) {
+        return kLSParamErr;
+    }
+    struct stat st;
+    if (stat(app_path, &st) != 0)
+        return kLSFnfErr;
+
+    ls_app_entry_t entry;
+    if (!parse_app_entry(app_path, &entry))
+        return kLSNotAnApplicationErr;
+    char exec_path[PATH_MAX];
+    if (!resolve_bundle_executable(entry.path, entry.executable, exec_path, sizeof(exec_path))) {
+        ls_entry_clear_lists(&entry);
+        return kLSNoExecutableErr;
+    }
+
+    CFArrayRef items = inLaunchSpec->itemURLs;
+    CFIndex item_count = 0;
+    if (items && CFGetTypeID(items) == CFArrayGetTypeID()) {
+        item_count = CFArrayGetCount(items);
+    }
+    if (item_count <= 0) {
+        OSStatus rc = ls_spawn_app(entry.path, entry.executable, NULL, inLaunchSpec->launchFlags,
+                                   taskArgs, taskEnv, NULL, -1);
         if (rc == 0)
             ls_record_recent_app(entry.path);
-        strlist_free(&entry.extensions);
-        strlist_free(&entry.schemes);
+        ls_entry_clear_lists(&entry);
         if (rc == 0 && outLaunchedURL) {
             *outLaunchedURL = (CFURLRef)CFRetain(inLaunchSpec->appURL);
         }
         return rc;
     }
 
-    if (!inLaunchSpec->itemURLs || CFArrayGetCount(inLaunchSpec->itemURLs) == 0) {
-        return kLSParamErr;
+    ls_url_list_t urls = {0};
+    ls_url_list_t doc_paths = {0};
+    OSStatus result = 0;
+    for (CFIndex i = 0; i < item_count; i++) {
+        CFURLRef item = (CFURLRef)CFArrayGetValueAtIndex(items, i);
+        if (!item || CFGetTypeID(item) != CFURLGetTypeID()) {
+            result = kLSParamErr;
+            break;
+        }
+        char item_path[PATH_MAX];
+        bool is_file = url_to_path(item, item_path, sizeof(item_path));
+        if (is_file) {
+            struct stat ist;
+            if (stat(item_path, &ist) != 0) {
+                result = kLSFnfErr;
+                break;
+            }
+        }
+        char *url_str = ls_copy_url_string(item);
+        if (!url_str) {
+            result = kLSUnknownErr;
+            break;
+        }
+        bool added = ls_url_list_add(&urls, url_str);
+        free(url_str);
+        if (!added) {
+            result = kLSUnknownErr;
+            break;
+        }
+        if (is_file && !ls_url_list_add(&doc_paths, item_path)) {
+            result = kLSUnknownErr;
+            break;
+        }
     }
 
-    CFURLRef item = (CFURLRef)CFArrayGetValueAtIndex(inLaunchSpec->itemURLs, 0);
-    char path[PATH_MAX];
-    if (url_to_path(item, path, sizeof(path))) {
-        struct stat st;
-        if (stat(path, &st) != 0) return kLSFnfErr;
-
-        if (S_ISDIR(st.st_mode) && is_package_path(path)) {
-            ls_app_entry_t entry;
-            if (!parse_app_entry(path, &entry)) {
-                return kLSNotAnApplicationErr;
-            }
-            OSStatus rc = ls_spawn_app(entry.path, entry.executable, NULL,
-                                       inLaunchSpec->launchFlags);
-            if (rc == 0)
-                ls_record_recent_app(entry.path);
-            strlist_free(&entry.extensions);
-            strlist_free(&entry.schemes);
-            if (rc == 0 && outLaunchedURL) {
-                *outLaunchedURL = (CFURLRef)CFRetain(item);
-            }
-            return rc;
+    if (result == 0) {
+        pid_t running = 0;
+        if (!(inLaunchSpec->launchFlags & kLSLaunchNewInstance)) {
+            running = ls_find_running_pid_for_exec_path(exec_path);
         }
-
-        /* Document file: find registered app handling its extension, then
-         * fall back to the public.data Owner (e.g. Hex Fiend) for extensionless
-         * or otherwise unclaimed files saved from such an app. */
-        const char *ext = path_extension(path);
-
-        char matched_path[PATH_MAX] = {0};
-        char matched_exec[256] = {0};
-        pthread_mutex_lock(&g_ls_mu);
-        ls_ensure_initialized_locked();
-        if (ext) {
-            for (size_t i = 0; i < g_entry_count; i++) {
-                if (strlist_contains_ci(&g_entries[i].extensions, ext)) {
-                    snprintf(matched_path, sizeof(matched_path), "%s", g_entries[i].path);
-                    snprintf(matched_exec, sizeof(matched_exec), "%s", g_entries[i].executable);
-                    break;
-                }
+        if (running > 1) {
+            if (!ls_deliver_open_documents(running, &urls))
+                result = kLSServerCommunicationErr;
+        } else {
+            int queue_fd = -1;
+            if (!ls_queue_open_documents(&urls, &queue_fd)) {
+                result = kLSUnknownErr;
+            } else {
+                pid_t child = 0;
+                OSStatus rc = ls_spawn_app(entry.path, entry.executable, NULL,
+                                           inLaunchSpec->launchFlags, taskArgs, taskEnv, &child,
+                                           queue_fd);
+                close(queue_fd);
+                if (rc != 0)
+                    result = rc;
             }
         }
-        if (!matched_path[0]) {
-            for (size_t i = 0; i < g_entry_count; i++) {
-                if (g_entries[i].data_owner) {
-                    snprintf(matched_path, sizeof(matched_path), "%s", g_entries[i].path);
-                    snprintf(matched_exec, sizeof(matched_exec), "%s", g_entries[i].executable);
-                    break;
-                }
+        if (result == 0) {
+            ls_record_recent_app(entry.path);
+            for (size_t i = 0; i < doc_paths.count; i++) {
+                ls_record_recent_doc(doc_paths.items[i]);
+            }
+            if (outLaunchedURL) {
+                *outLaunchedURL = (CFURLRef)CFRetain(inLaunchSpec->appURL);
             }
         }
-        if (!matched_path[0]) {
-            for (size_t i = 0; i < g_entry_count; i++) {
-                if (g_entries[i].data_alt) {
-                    snprintf(matched_path, sizeof(matched_path), "%s", g_entries[i].path);
-                    snprintf(matched_exec, sizeof(matched_exec), "%s", g_entries[i].executable);
-                    break;
-                }
-            }
-        }
-        pthread_mutex_unlock(&g_ls_mu);
-
-        if (!matched_path[0]) return kLSApplicationNotFoundErr;
-        OSStatus rc = ls_spawn_app(matched_path, matched_exec, path,
-                                   inLaunchSpec->launchFlags);
-        if (rc == 0)
-            ls_record_recent_doc(path);
-        if (rc == 0 && outLaunchedURL) {
-            *outLaunchedURL = CFURLCreateFromFileSystemRepresentation(
-                kCFAllocatorDefault, (const UInt8 *)matched_path,
-                (CFIndex)strlen(matched_path), true);
-        }
-        return rc;
     }
 
-    /* Non-file URL: dispatch by scheme */
+    ls_url_list_free(&urls);
+    ls_url_list_free(&doc_paths);
+    ls_entry_clear_lists(&entry);
+    return result;
+}
+
+static OSStatus ls_open_nonfile_item(CFURLRef item, LSLaunchFlags flags, CFArrayRef taskArgs,
+                                     CFDictionaryRef taskEnv, char *out_app_path, size_t out_cap) {
     CFStringRef schemeRef = CFURLCopyScheme(item);
     if (!schemeRef) return kLSDataErr;
     char scheme[64];
@@ -886,20 +1470,145 @@ OSStatus LSOpenFromURLSpec(const LSLaunchURLSpec *inLaunchSpec,
     pthread_mutex_unlock(&g_ls_mu);
 
     if (!matched_path[0]) return kLSApplicationNotFoundErr;
-    char url_str[PATH_MAX] = {0};
-    CFStringRef absStr = CFURLGetString(item);
-    cfstring_to_cstr(absStr, url_str, sizeof(url_str));
-    OSStatus rc = ls_spawn_app(matched_path, matched_exec,
-                               url_str[0] ? url_str : NULL,
-                               inLaunchSpec->launchFlags);
-    if (rc == 0)
+    char *url_str = ls_copy_url_string(item);
+    if (!url_str) return kLSDataErr;
+    OSStatus rc = ls_spawn_app(matched_path, matched_exec, url_str[0] ? url_str : NULL, flags,
+                               taskArgs, taskEnv, NULL, -1);
+    free(url_str);
+    if (rc == 0) {
         ls_record_recent_app(matched_path);
-    if (rc == 0 && outLaunchedURL) {
-        *outLaunchedURL = CFURLCreateFromFileSystemRepresentation(
-            kCFAllocatorDefault, (const UInt8 *)matched_path,
-            (CFIndex)strlen(matched_path), true);
+        if (out_app_path && out_cap > 0) {
+            snprintf(out_app_path, out_cap, "%s", matched_path);
+        }
     }
     return rc;
+}
+
+static OSStatus ls_open_from_url_spec(const LSLaunchURLSpec *inLaunchSpec, CFArrayRef taskArgs,
+                                      CFDictionaryRef taskEnv, CFURLRef *outLaunchedURL) {
+    if (outLaunchedURL)
+        *outLaunchedURL = NULL;
+    if (!inLaunchSpec)
+        return kLSParamErr;
+    if (inLaunchSpec->appURL) {
+        return ls_open_with_explicit_app(inLaunchSpec, taskArgs, taskEnv, outLaunchedURL);
+    }
+    if (!inLaunchSpec->itemURLs || CFGetTypeID(inLaunchSpec->itemURLs) != CFArrayGetTypeID() ||
+        CFArrayGetCount(inLaunchSpec->itemURLs) <= 0) {
+        return kLSParamErr;
+    }
+
+    CFArrayRef items = inLaunchSpec->itemURLs;
+    CFIndex item_count = CFArrayGetCount(items);
+    ls_app_group_t *groups = NULL;
+    size_t group_count = 0;
+    size_t group_cap = 0;
+    char first_app[PATH_MAX] = {0};
+    OSStatus result = 0;
+
+    for (CFIndex i = 0; i < item_count; i++) {
+        CFURLRef item = (CFURLRef)CFArrayGetValueAtIndex(items, i);
+        if (!item || CFGetTypeID(item) != CFURLGetTypeID()) {
+            result = kLSParamErr;
+            break;
+        }
+        char item_path[PATH_MAX];
+        if (!url_to_path(item, item_path, sizeof(item_path))) {
+            char app_path[PATH_MAX] = {0};
+            OSStatus rc = ls_open_nonfile_item(item, inLaunchSpec->launchFlags, taskArgs, taskEnv,
+                                               app_path, sizeof(app_path));
+            if (rc != 0) {
+                result = rc;
+                break;
+            }
+            if (!first_app[0] && app_path[0]) {
+                snprintf(first_app, sizeof(first_app), "%s", app_path);
+            }
+            continue;
+        }
+
+        struct stat st;
+        if (stat(item_path, &st) != 0) {
+            result = kLSFnfErr;
+            break;
+        }
+        if (S_ISDIR(st.st_mode) && is_package_path(item_path)) {
+            ls_app_entry_t entry;
+            if (!parse_app_entry(item_path, &entry)) {
+                result = kLSNotAnApplicationErr;
+                break;
+            }
+            OSStatus rc = ls_spawn_app(entry.path, entry.executable, NULL,
+                                       inLaunchSpec->launchFlags, taskArgs, taskEnv, NULL, -1);
+            if (rc != 0) {
+                ls_entry_clear_lists(&entry);
+                result = rc;
+                break;
+            }
+            ls_record_recent_app(entry.path);
+            if (!first_app[0])
+                snprintf(first_app, sizeof(first_app), "%s", entry.path);
+            ls_entry_clear_lists(&entry);
+            continue;
+        }
+
+        CFURLRef appURL = LSCopyDefaultApplicationURLForURL(item, kLSRolesAll, NULL);
+        if (!appURL) {
+            result = kLSApplicationNotFoundErr;
+            break;
+        }
+        char app_path[PATH_MAX];
+        bool got_path = url_to_path(appURL, app_path, sizeof(app_path));
+        CFRelease(appURL);
+        if (!got_path) {
+            result = kLSApplicationNotFoundErr;
+            break;
+        }
+        char *url_str = ls_copy_url_string(item);
+        if (!url_str) {
+            result = kLSUnknownErr;
+            break;
+        }
+        OSStatus grc =
+            ls_groups_add_url(&groups, &group_count, &group_cap, app_path, url_str, item_path);
+        free(url_str);
+        if (grc != 0) {
+            result = grc;
+            break;
+        }
+    }
+
+    if (result == 0) {
+        for (size_t i = 0; i < group_count; i++) {
+            OSStatus rc = ls_dispatch_group(&groups[i], inLaunchSpec, taskArgs, taskEnv);
+            if (rc != 0) {
+                result = rc;
+                break;
+            }
+            if (!first_app[0]) {
+                snprintf(first_app, sizeof(first_app), "%s", groups[i].app_path);
+            }
+        }
+    }
+
+    if (result == 0 && outLaunchedURL && first_app[0]) {
+        *outLaunchedURL = CFURLCreateFromFileSystemRepresentation(
+            kCFAllocatorDefault, (const UInt8 *)first_app, (CFIndex)strlen(first_app), true);
+    }
+    ls_groups_free(groups, group_count);
+    return result;
+}
+
+OSStatus LSOpenFromURLSpec(const LSLaunchURLSpec *inLaunchSpec,
+                           CFURLRef *outLaunchedURL) {
+    return ls_open_from_url_spec(inLaunchSpec, NULL, NULL, outLaunchedURL);
+}
+
+OSStatus _LSOpenFromURLSpecWithTaskOptions(const LSLaunchURLSpec *inLaunchSpec,
+                                           CFArrayRef taskArgs,
+                                           CFDictionaryRef taskEnv,
+                                           CFURLRef *outLaunchedURL) {
+    return ls_open_from_url_spec(inLaunchSpec, taskArgs, taskEnv, outLaunchedURL);
 }
 
 OSStatus LSOpenCFURLRef(CFURLRef inURL, CFURLRef *outLaunchedURL) {
@@ -950,8 +1659,7 @@ OSStatus LSCanURLAcceptURL(CFURLRef inItemURL, CFURLRef inTargetURL,
             CFRelease(sref);
         }
     }
-    strlist_free(&entry.extensions);
-    strlist_free(&entry.schemes);
+    ls_entry_clear_lists(&entry);
     return 0;
 }
 
@@ -1910,6 +2618,17 @@ CFStringRef LSCopyDefaultRoleHandlerForContentType(CFStringRef inContentType,
                 }
             }
         }
+        for (size_t i = 0; i < g_entry_count && !found[0]; i++) {
+            if (!g_entries[i].bundle_id[0])
+                continue;
+            for (size_t j = 0; j < g_entries[i].content_types.count; j++) {
+                const char *app_type = g_entries[i].content_types.items[j];
+                if (strcasecmp(uti, app_type) == 0 || uti_conforms_cstr(uti, app_type, 0)) {
+                    snprintf(found, sizeof(found), "%s", g_entries[i].bundle_id);
+                    break;
+                }
+            }
+        }
     }
     pthread_mutex_unlock(&g_ls_mu);
 
@@ -2069,8 +2788,7 @@ OSStatus LSOpenApplication(const LSApplicationParameters *appParams,
     char execPath[PATH_MAX];
     if (!resolve_bundle_executable(entry.path, entry.executable,
                                    execPath, sizeof(execPath))) {
-        strlist_free(&entry.extensions);
-        strlist_free(&entry.schemes);
+        ls_entry_clear_lists(&entry);
         return kLSNoExecutableErr;
     }
 
@@ -2080,8 +2798,7 @@ OSStatus LSOpenApplication(const LSApplicationParameters *appParams,
     }
     char **argv = (char **)calloc(extraArgc + 2, sizeof(char *));
     if (!argv) {
-        strlist_free(&entry.extensions);
-        strlist_free(&entry.schemes);
+        ls_entry_clear_lists(&entry);
         return kLSUnknownErr;
     }
     size_t argc = 0;
@@ -2159,8 +2876,7 @@ OSStatus LSOpenApplication(const LSApplicationParameters *appParams,
     if (envp) {
         ls_free_cstring_array(envp, envCount);
     }
-    strlist_free(&entry.extensions);
-    strlist_free(&entry.schemes);
+    ls_entry_clear_lists(&entry);
     if (rc != 0) {
         return kLSUnknownErr;
     }

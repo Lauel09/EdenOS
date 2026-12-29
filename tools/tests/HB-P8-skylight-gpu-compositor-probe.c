@@ -23,6 +23,7 @@
 #include <SkyLight/SkyLight.h>
 #include "../../CoreServices/SkyLightServer/CARenderProto.h"
 #include "../../CoreServices/SkyLightServer/CARenderServerCore.h"
+#include "../../include/eden/EdenDisplayVBlank.h"
 
 static int g_fail = 0;
 
