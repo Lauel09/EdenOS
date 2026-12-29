@@ -313,5 +313,46 @@ NEW8=$(git rev-parse HEAD)
 got=$(printf '%s %s refs/heads/main %s\n' "$M8" "$NEW8" "$M8" | hook_result hookx sh tools/fleet/hooks/pre-push)
 expect_got finding-8-pre-push-rename block "$got"
 
+
+# 9. Finding: one QEMU/firmware selector; environment wins over PATH.
+Q="$X/qemu-pick"
+mkdir -p "$Q/env/bin" "$Q/env/share/qemu" "$Q/path/bin" "$Q/path/share/qemu"
+for arch in aarch64 x86_64; do
+    fw=edk2-aarch64-code.fd; [ "$arch" = x86_64 ] && fw=edk2-x86_64-code.fd
+    : > "$Q/env/share/qemu/$fw"
+    : > "$Q/path/share/qemu/$fw"
+    if [ "$arch" = x86_64 ]; then
+        : > "$Q/env/share/qemu/edk2-i386-vars.fd"
+        : > "$Q/path/share/qemu/edk2-i386-vars.fd"
+    fi
+    cat > "$Q/env/bin/qemu-system-$arch" <<'EOF'
+#!/bin/sh
+if [ "${1:-}" = "--version" ]; then echo "QEMU emulator version 11.2.0 (fake-env)"; fi
+exit 0
+EOF
+    cat > "$Q/path/bin/qemu-system-$arch" <<'EOF'
+#!/bin/sh
+if [ "${1:-}" = "--version" ]; then echo "QEMU emulator version 9.9.9 (fake-path)"; fi
+exit 0
+EOF
+    chmod +x "$Q/env/bin/qemu-system-$arch" "$Q/path/bin/qemu-system-$arch"
+done
+sel_out=$(PATH="$Q/path/bin:/usr/bin:/bin" \
+    EDEN_QEMU_ARM64="$Q/env/bin/qemu-system-aarch64" \
+    EDEN_QEMU_AMD64="$Q/env/bin/qemu-system-x86_64" \
+    sh -c '. "$1"; eden_qemu_select arm64; eden_qemu_select arm64; printf "ARM=%s|%s|%s\n" "$EDEN_QEMU_BIN" "$EDEN_QEMU_FW" "$EDEN_QEMU_VERSION"; eden_qemu_select amd64; eden_qemu_select amd64; printf "AMD=%s|%s|%s|%s\n" "$EDEN_QEMU_BIN" "$EDEN_QEMU_FW" "$EDEN_QEMU_FW_VARS" "$EDEN_QEMU_VERSION"' \
+    sh "$SRC/tools/lib/qemu.sh" 2>"$X/qemu.err") || sel_out=FAIL
+expect_got qemu-select-env-arm64 \
+    "ARM=$Q/env/bin/qemu-system-aarch64|$Q/env/share/qemu/edk2-aarch64-code.fd|11.2.0" \
+    "$(printf '%s\n' "$sel_out" | sed -n '1p')"
+expect_got qemu-select-env-amd64 \
+    "AMD=$Q/env/bin/qemu-system-x86_64|$Q/env/share/qemu/edk2-x86_64-code.fd|$Q/env/share/qemu/edk2-i386-vars.fd|11.2.0" \
+    "$(printf '%s\n' "$sel_out" | sed -n '2p')"
+expect_got qemu-select-print-once 2 "$(grep -c '^eden-qemu:' "$X/qemu.err" || true)"
+path_out=$(PATH="$Q/path/bin:/usr/bin:/bin" \
+    sh -c '. "$1"; eden_qemu_select arm64; printf "%s|%s|%s\n" "$EDEN_QEMU_BIN" "$EDEN_QEMU_FW" "$EDEN_QEMU_VERSION"' \
+    sh "$SRC/tools/lib/qemu.sh" 2>"$X/qemu-path.err") || path_out=FAIL
+expect_got qemu-select-path-arm64 \
+    "$Q/path/bin/qemu-system-aarch64|$Q/path/share/qemu/edk2-aarch64-code.fd|9.9.9" "$path_out"
 echo "FAILS=$FAILS"
 [ "$FAILS" -eq 0 ]

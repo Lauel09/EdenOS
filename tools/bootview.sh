@@ -11,9 +11,8 @@ set -eu
 ISO=${1:?usage: bootview.sh <image.iso>}
 MEM=${BOOTVIEW_MEM:-2G}
 
-command -v qemu-system-x86_64 >/dev/null 2>&1 || {
-    echo "bootview: missing qemu-system-x86_64" >&2
-    exit 2
-}
-
-exec qemu-system-x86_64 -m "$MEM" -cdrom "$ISO" -serial stdio
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd -P)
+. "$ROOT/tools/lib/qemu.sh"
+eden_qemu_select amd64
+exec "$EDEN_QEMU_BIN" -m "$MEM" -cdrom "$ISO" -serial stdio
