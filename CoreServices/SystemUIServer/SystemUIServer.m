@@ -1577,12 +1577,12 @@ static void sui_render_leftbar_locked(void) {
     sui_get_accent_rgb(&acc_r, &acc_g, &acc_b);
 
     if (classic_bar) {
-        /* Classic OS X 10.9 Mavericks solid metallic grey vertical gradient + dark bottom hairline
-         * (zero SkyLight backdrop blur). */
+        /* Classic OS X 10.9 Mavericks solid metallic grey vertical gradient + bright specular
+         * crown + dark 1 pt bottom hairline (zero SkyLight backdrop blur). */
         fill_vgrad_pt(base, bpr, W_px, H_px, 0, 0, W, H - 1, g_sui.hsui_theme.palette.menuBarTop,
                       g_sui.hsui_theme.palette.menuBarBottom);
         if (!g_sui.dark_mode)
-            fill_rect_px(base, bpr, W_px, H_px, 0, 0, W_px, 1, 255, 255, 255, 96);
+            fill_rect_px(base, bpr, W_px, H_px, 0, 0, W_px, 1, 255, 255, 255, 185);
         HSUIColor sep = g_sui.hsui_theme.palette.menuBarSeparator;
         fill_rect_pt(base, bpr, W_px, H_px, 0, H - 1, W, 1, sep.r8, sep.g8, sep.b8, sep.a8);
     }
@@ -1591,11 +1591,15 @@ static void sui_render_leftbar_locked(void) {
         const sui_menubar_title_t *t = &g_mb_titles[g_active_menu_idx];
         if (t->w > 0) {
             if (classic_bar) {
-                /* Classic Mavericks active menu highlight: full height, square corners, blue
-                 * gradient. */
+                /* Classic Mavericks active menu highlight: full height, square corners, 3-part
+                 * Aqua blue gradient (crisp top/bottom bevel edges, thick glossy middle). */
                 fill_vgrad_pt(base, bpr, W_px, H_px, t->x, 0, t->w, H,
                               g_sui.hsui_theme.palette.menuBarSelectionTop,
                               g_sui.hsui_theme.palette.menuBarSelectionBottom);
+                fill_rect_px(base, bpr, W_px, H_px, t->x * g_sui.scale_i, 0, t->w * g_sui.scale_i,
+                             1, 117, 147, 245, 255);
+                fill_rect_px(base, bpr, W_px, H_px, t->x * g_sui.scale_i, H_px - 1,
+                             t->w * g_sui.scale_i, 1, 18, 70, 213, 255);
             } else {
                 /* Active menu bar capsule pill: 24 pt tall (3 pt top/bottom inset), full capsule
                  * r=12 pt */
@@ -1610,19 +1614,26 @@ static void sui_render_leftbar_locked(void) {
         if (t->w <= 0)
             continue;
         int active = (i == g_active_menu_idx);
-        uint8_t tr = active ? 255 : fg_r;
-        uint8_t tg = active ? 255 : fg_g;
-        uint8_t tb = active ? 255 : fg_b;
+        uint8_t tr = active ? 255 : (classic_bar && !g_sui.dark_mode ? 0 : fg_r);
+        uint8_t tg = active ? 255 : (classic_bar && !g_sui.dark_mode ? 0 : fg_g);
+        uint8_t tb = active ? 255 : (classic_bar && !g_sui.dark_mode ? 0 : fg_b);
+        bool emboss = classic_bar && !g_sui.dark_mode && !active;
         if (i == 0) {
-            sui_draw_eden_emblem_pt(base, bpr, W_px, H_px, t->x + t->w / 2, H / 2, tr, tg, tb, 245);
+            if (emboss)
+                sui_draw_eden_emblem_pt(base, bpr, W_px, H_px, t->x + t->w / 2, H / 2 + 1, 255, 255,
+                                        255, 135);
+            sui_draw_eden_emblem_pt(base, bpr, W_px, H_px, t->x + t->w / 2, H / 2, tr, tg, tb, 255);
         } else {
             int bold = (i == 1);
             int tw = sui_measure_menubar_text_pt(t->title, bold);
             int tx = t->x + (t->w - tw) / 2;
             if (tx < t->x + 2)
                 tx = t->x + 2;
+            if (emboss)
+                sui_draw_menubar_text_pt(base, bpr, W_px, H_px, tx, 1, H, t->title, bold, 255, 255,
+                                         255, 135);
             sui_draw_menubar_text_pt(base, bpr, W_px, H_px, tx, 0, H, t->title, bold, tr, tg, tb,
-                                     250);
+                                     255);
         }
     }
 
@@ -2191,11 +2202,17 @@ static void sui_render_level_locked(int lvl) {
         int hov = en && (i == lv->hover_row || i == lv->open_child_row);
         if (hov) {
             if (classic_menu) {
-                /* Classic Mavericks dropdown highlight: full width, square corners, blue gradient.
-                 */
-                fill_vgrad_pt(base, bpr, W_px, H_px, 0, y, W, SUI_MENU_ROW_H,
+                /* Classic Mavericks dropdown highlight: full width, square corners, 3-part Aqua
+                 * pillow (thin 1 pt top/bottom bevel edges, thick glossy blue middle). */
+                int hy = y + 1;
+                int hh = SUI_MENU_ROW_H - 2;
+                fill_vgrad_pt(base, bpr, W_px, H_px, 0, hy, W, hh,
                               g_sui.hsui_theme.palette.menuSelectionTop,
                               g_sui.hsui_theme.palette.menuSelectionBottom);
+                fill_rect_px(base, bpr, W_px, H_px, 0, hy * g_sui.scale_i, W_px, 1, 88, 127, 238,
+                             255);
+                fill_rect_px(base, bpr, W_px, H_px, 0, (hy + hh) * g_sui.scale_i - 1, W_px, 1, 13,
+                             82, 235, 255);
             } else {
                 /* Exact macOS 26.0 highlight: 24 pt tall, 5 pt L/R inset, r=6 pt */
                 fill_rounded_rect_pt(base, bpr, W_px, H_px, SUI_MENU_HIGHLIGHT_INSET, y,

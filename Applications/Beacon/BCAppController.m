@@ -121,16 +121,46 @@ static BOOL BCIsSystemDarkMode(void) {
     return bc_theme_cache_resolve(&sBCThemeCache, cPath, BCParseSystemDarkMode, NULL) ? YES : NO;
 }
 
+static BOOL BCIsClassicTheme(void) {
+    CFStringRef domain = CFSTR("org.edenos.Harmony");
+    CFPreferencesAppSynchronize(domain);
+    CFPropertyListRef val = CFPreferencesCopyAppValue(CFSTR("ThemeId"), domain);
+    if (!val)
+        val = CFPreferencesCopyAppValue(CFSTR("ThemeFamily"), domain);
+    if (!val)
+        return NO;
+    BOOL classic = NO;
+    if (CFGetTypeID(val) == CFStringGetTypeID()) {
+        classic = (CFStringCompare((CFStringRef)val, CFSTR("classic"), kCFCompareCaseInsensitive) ==
+                   kCFCompareEqualTo);
+    }
+    CFRelease(val);
+    return classic;
+}
+
+static void BCFillVGrad(NSRect r, NSColor *topCol, NSColor *botCol) {
+    NSGradient *grad = [[NSGradient alloc] initWithStartingColor:topCol endingColor:botCol];
+    /* Non-flipped NSView: angle 270 draws startingColor at top (maxY) to endingColor at bottom. */
+    [grad drawInRect:r angle:270.0];
+}
+
 typedef struct {
     BOOL dark;
+    BOOL classic;
 } BCThemeState;
 
 @interface BCTheme : NSObject
 @property (nonatomic, assign) BOOL dark;
+@property (nonatomic, assign) BOOL classic;
 - (NSColor *)windowBackground;
 - (NSColor *)cardBackground;
 - (NSColor *)subtleBackground;
 - (NSColor *)selectedRowBackground;
+- (NSColor *)selectedRowTopColor;
+- (NSColor *)selectedRowBottomColor;
+- (NSColor *)topBarTopColor;
+- (NSColor *)topBarBottomColor;
+- (NSColor *)topBarSeparatorColor;
 - (NSColor *)borderColor;
 - (NSColor *)accentColor;
 - (NSColor *)primaryText;
@@ -142,36 +172,72 @@ typedef struct {
 @implementation BCTheme
 
 - (NSColor *)windowBackground {
+    if (self.classic)
+        return self.dark ? BCColorFromHex(0x26282Bu, 1.0) : BCColorFromHex(0xFFFFFFu, 1.0);
     return self.dark ? BCColorFromHex(HM_COLOR_DARK_BG_HEX, 1.0)
                      : BCColorFromHex(HM_COLOR_LIGHT_BG_HEX, 1.0);
 }
 
 - (NSColor *)cardBackground {
+    if (self.classic)
+        return self.dark ? BCColorFromHex(0x2E3136u, 1.0) : BCColorFromHex(0xFFFFFFu, 1.0);
     return self.dark ? BCColorFromHex(0x1C211Fu, 1.0) : BCColorFromHex(0xFFFFFFu, 1.0);
 }
 
 - (NSColor *)subtleBackground {
+    if (self.classic)
+        return self.dark ? BCColorFromHex(0x2A2C30u, 1.0) : BCColorFromHex(0xEDEDEDu, 1.0);
     return self.dark ? BCColorFromHex(0x232927u, 1.0) : BCColorFromHex(0xEDEAE3u, 1.0);
 }
 
 - (NSColor *)selectedRowBackground {
+    if (self.classic)
+        return self.dark ? BCColorFromHex(0x366EC9u, 1.0) : BCColorFromHex(0x3E72F7u, 1.0);
     return self.dark ? BCColorFromHex(0x1E3830u, 1.0) : BCColorFromHex(0xE3F1ECu, 1.0);
 }
 
+- (NSColor *)selectedRowTopColor {
+    return self.dark ? BCColorFromHex(0x4B83E0u, 1.0) : BCColorFromHex(0x6389F8u, 1.0);
+}
+
+- (NSColor *)selectedRowBottomColor {
+    return self.dark ? BCColorFromHex(0x245BB8u, 1.0) : BCColorFromHex(0x2563F7u, 1.0);
+}
+
+- (NSColor *)topBarTopColor {
+    return self.dark ? BCColorFromHex(0x3C3F44u, 1.0) : BCColorFromHex(0xE9E9E9u, 1.0);
+}
+
+- (NSColor *)topBarBottomColor {
+    return self.dark ? BCColorFromHex(0x2A2C30u, 1.0) : BCColorFromHex(0xC6C6C6u, 1.0);
+}
+
+- (NSColor *)topBarSeparatorColor {
+    return self.dark ? BCColorFromHex(0x141517u, 1.0) : BCColorFromHex(0x6E6E6Eu, 1.0);
+}
+
 - (NSColor *)borderColor {
+    if (self.classic)
+        return self.dark ? BCColorFromHex(0x3E4147u, 1.0) : BCColorFromHex(0xC8C8C8u, 1.0);
     return self.dark ? BCColorFromHex(0x2F3834u, 1.0) : BCColorFromHex(0xD9D4CBu, 1.0);
 }
 
 - (NSColor *)accentColor {
+    if (self.classic)
+        return self.dark ? BCColorFromHex(0x5A9AE8u, 1.0) : BCColorFromHex(0x2E7CF6u, 1.0);
     return self.dark ? BCColorFromHex(HM_COLOR_JADE_HEX, 1.0)
                      : BCColorFromHex(HM_COLOR_EMERALD_HEX, 1.0);
 }
 
 - (NSColor *)primaryText {
+    if (self.classic)
+        return self.dark ? BCColorFromHex(0xFAF8F5u, 1.0) : BCColorFromHex(0x141210u, 1.0);
     return self.dark ? BCColorFromHex(0xF2F5F3u, 1.0) : BCColorFromHex(0x161A18u, 1.0);
 }
 
 - (NSColor *)secondaryText {
+    if (self.classic)
+        return self.dark ? BCColorFromHex(0xC2C6CCu, 1.0) : BCColorFromHex(0x5E5C5Au, 1.0);
     return self.dark ? BCColorFromHex(0x9BA7A1u, 1.0) : BCColorFromHex(0x5E6662u, 1.0);
 }
 
@@ -315,20 +381,30 @@ static const NSInteger kBCMaxVisibleRows = 6;
         BOOL selected = (i == self.selectedIndex);
 
         if (selected) {
-            NSBezierPath *selPath =
-                [NSBezierPath bezierPathWithRoundedRect:rowRect
-                                                xRadius:HM_CORNER_RADIUS_CONTROL_PT
-                                                yRadius:HM_CORNER_RADIUS_CONTROL_PT];
-            [[self.theme selectedRowBackground] setFill];
-            [selPath fill];
+            if (self.theme.classic) {
+                NSRect fullRow = NSMakeRect(0.0, rowY, w, kBCRowHeight);
+                BCFillVGrad(fullRow, [self.theme selectedRowTopColor],
+                            [self.theme selectedRowBottomColor]);
+                [BCColorFromHex(0x587FEEu, 1.0) setFill];
+                NSRectFill(NSMakeRect(0.0, NSMaxY(fullRow) - 1.0, w, 1.0));
+                [BCColorFromHex(0x0D52EBu, 1.0) setFill];
+                NSRectFill(NSMakeRect(0.0, NSMinY(fullRow), w, 1.0));
+            } else {
+                NSBezierPath *selPath =
+                    [NSBezierPath bezierPathWithRoundedRect:rowRect
+                                                    xRadius:HM_CORNER_RADIUS_CONTROL_PT
+                                                    yRadius:HM_CORNER_RADIUS_CONTROL_PT];
+                [[self.theme selectedRowBackground] setFill];
+                [selPath fill];
 
-            NSRect barRect = NSMakeRect(NSMinX(rowRect) + 3.0, NSMinY(rowRect) + 7.0, 3.0,
-                                        NSHeight(rowRect) - 14.0);
-            NSBezierPath *barPath = [NSBezierPath bezierPathWithRoundedRect:barRect
-                                                                    xRadius:1.5
-                                                                    yRadius:1.5];
-            [[self.theme accentColor] setFill];
-            [barPath fill];
+                NSRect barRect = NSMakeRect(NSMinX(rowRect) + 3.0, NSMinY(rowRect) + 7.0, 3.0,
+                                            NSHeight(rowRect) - 14.0);
+                NSBezierPath *barPath = [NSBezierPath bezierPathWithRoundedRect:barRect
+                                                                        xRadius:1.5
+                                                                        yRadius:1.5];
+                [[self.theme accentColor] setFill];
+                [barPath fill];
+            }
         }
 
         /* Category pill badge */
@@ -356,9 +432,10 @@ static const NSInteger kBCMaxVisibleRows = 6;
         CGFloat rightHintW = selected ? 76.0 : 0.0;
         if (selected) {
             NSString *hint = (item.category == BCResultCategoryCalc) ? @"Copy" : @"Return";
+            NSColor *hintCol = self.theme.classic ? [NSColor whiteColor] : [self.theme accentColor];
             NSDictionary *hintAttrs = @{
                 NSFontAttributeName : BCFont(HM_FONT_CAPTION_PT, YES),
-                NSForegroundColorAttributeName : [self.theme accentColor],
+                NSForegroundColorAttributeName : hintCol,
                 NSParagraphStyleAttributeName : rightStyle,
             };
             [hint drawInRect:NSMakeRect(NSMaxX(rowRect) - rightHintW - 10.0, NSMidY(rowRect) - 8.0,
@@ -373,16 +450,20 @@ static const NSInteger kBCMaxVisibleRows = 6;
             textW = 60.0;
         }
 
+        BOOL classicSel = (selected && self.theme.classic);
         NSDictionary *titleAttrs = @{
             NSFontAttributeName : (item.category == BCResultCategoryCalc)
                 ? BCMonoFont(HM_FONT_HEADLINE_PT)
                 : BCFont(HM_FONT_SUBHEAD_PT, YES),
-            NSForegroundColorAttributeName : [self.theme primaryText],
+            NSForegroundColorAttributeName : classicSel ? [NSColor whiteColor]
+                                                        : [self.theme primaryText],
             NSParagraphStyleAttributeName : truncStyle,
         };
         NSDictionary *subAttrs = @{
             NSFontAttributeName : BCFont(HM_FONT_CAPTION_PT, NO),
-            NSForegroundColorAttributeName : [self.theme secondaryText],
+            NSForegroundColorAttributeName : classicSel ? [NSColor colorWithCalibratedWhite:1.0
+                                                                                      alpha:0.86]
+                                                        : [self.theme secondaryText],
             NSParagraphStyleAttributeName : truncStyle,
         };
 
@@ -441,7 +522,7 @@ static const CGFloat kBCFooterHeight = 32.0;
     NSRect b = self.bounds;
     CGFloat w = NSWidth(b);
     CGFloat h = NSHeight(b);
-    CGFloat radius = HM_CORNER_RADIUS_WINDOW_PT;
+    CGFloat radius = self.theme.classic ? 5.0 : HM_CORNER_RADIUS_WINDOW_PT;
 
     /* Clip the whole surface to the rounded Spotlight-style shell so the
      * corners stay transparent for SkyLight's alpha-shape shadow. */
@@ -458,19 +539,31 @@ static const CGFloat kBCFooterHeight = 32.0;
     [[self.theme windowBackground] setFill];
     NSRectFill(b);
 
+    if (self.theme.classic) {
+        /* Classic Mavericks metallic search header strip */
+        NSRect headerRect = NSMakeRect(0.0, h - kBCTopBarHeight, w, kBCTopBarHeight);
+        BCFillVGrad(headerRect, [self.theme topBarTopColor], [self.theme topBarBottomColor]);
+        if (!self.theme.dark) {
+            [[NSColor colorWithCalibratedWhite:1.0 alpha:0.65] setFill];
+            NSRectFill(NSMakeRect(0.0, h - 1.0, w, 1.0));
+        }
+    }
+
     /* Top search card */
     NSRect searchBox =
         NSMakeRect(HM_SPACING_LG_PT, h - kBCTopBarHeight + 12.0, w - 2.0 * HM_SPACING_LG_PT, 44.0);
+    CGFloat boxRad = self.theme.classic ? 4.0 : 8.0;
     NSBezierPath *outerBorder = [NSBezierPath bezierPathWithRoundedRect:searchBox
-                                                                xRadius:8.0
-                                                                yRadius:8.0];
-    [[self.theme accentColor] setFill];
+                                                                xRadius:boxRad
+                                                                yRadius:boxRad];
+    [(self.theme.classic ? [self.theme topBarSeparatorColor] : [self.theme accentColor]) setFill];
     [outerBorder fill];
 
-    NSRect innerBox = NSInsetRect(searchBox, 1.5, 1.5);
+    NSRect innerBox =
+        NSInsetRect(searchBox, self.theme.classic ? 1.0 : 1.5, self.theme.classic ? 1.0 : 1.5);
     NSBezierPath *innerCard = [NSBezierPath bezierPathWithRoundedRect:innerBox
-                                                              xRadius:6.5
-                                                              yRadius:6.5];
+                                                              xRadius:boxRad - 1.0
+                                                              yRadius:boxRad - 1.0];
     [[self.theme cardBackground] setFill];
     [innerCard fill];
 
@@ -496,7 +589,7 @@ static const CGFloat kBCFooterHeight = 32.0;
     [handle fill];
 
     /* Hairline divider below search area */
-    [[self.theme borderColor] setFill];
+    [(self.theme.classic ? [self.theme topBarSeparatorColor] : [self.theme borderColor]) setFill];
     NSRectFill(NSMakeRect(0.0, h - kBCTopBarHeight, w, 1.0));
 
     /* Footer bar */
@@ -634,6 +727,7 @@ static const CGFloat kBCFooterHeight = 32.0;
     if (self) {
         _theme = [[BCTheme alloc] init];
         _theme.dark = BCIsSystemDarkMode();
+        _theme.classic = BCIsClassicTheme();
         _engine = [[BCSearchEngine alloc] init];
         _themeNotifyToken = -1;
         _toggleNotifyToken = -1;
@@ -840,8 +934,10 @@ static const CGFloat kBCFooterHeight = 32.0;
 
 - (void)refreshThemeIfChanged {
     BOOL darkNow = BCIsSystemDarkMode();
-    if (darkNow != self.theme.dark) {
+    BOOL classicNow = BCIsClassicTheme();
+    if (darkNow != self.theme.dark || classicNow != self.theme.classic) {
         self.theme.dark = darkNow;
+        self.theme.classic = classicNow;
         [self applyThemeColors];
     }
 }
