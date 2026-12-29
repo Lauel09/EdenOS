@@ -934,6 +934,14 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
     }
 
     CFRetain(targetSurf);
+    if (swapped) {
+        /* Wait briefly if SkyLightServer is still compositing the previous
+         * front buffer so continuous drawing never overwrites an in-flight
+         * frame. Capped at ~20 ms so an external use-count cannot deadlock. */
+        for (int waitIter = 0; waitIter < 40 && IOSurfaceIsInUse(targetSurf); waitIter++) {
+            usleep(500);
+        }
+    }
     O2SurfaceLock(staging);
     void *srcBytes = O2SurfaceGetPixelBytes(staging);
     size_t srcW = O2SurfaceGetWidth(staging);

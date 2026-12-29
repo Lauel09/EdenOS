@@ -234,8 +234,10 @@ typedef struct ca_choreography_stats {
     uint32_t session_resets;
 } ca_choreography_stats_t;
 
-/* Implemented by SkyLightServer.c: snapshots visible windows sorted back-to-front. */
+/* Implemented by SkyLightServer.c: snapshots visible windows sorted back-to-front
+ * and marks each snapshotted surface in-use until sls_release_visible_windows(). */
 size_t sls_collect_visible_windows(ca_window_snapshot_t *out, size_t max_count);
+void sls_release_visible_windows(ca_window_snapshot_t *wins, size_t nwins);
 
 /* Implemented by SkyLightServer.c: snapshots cursor & desktop session state. */
 void sls_get_desktop_snapshot(ca_desktop_snapshot_t *out);

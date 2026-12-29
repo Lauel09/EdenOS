@@ -3870,10 +3870,7 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq, uint32_t *out_cr
     ca_publish_stats_snapshot_locked();
     pthread_mutex_unlock(&g_ca_lock);
 
-    for (size_t i = 0; i < nwins; i++) {
-        if (wins[i].surface != NULL)
-            CFRelease(wins[i].surface);
-    }
+    sls_release_visible_windows(wins, nwins);
     if (desk.min_anim_surface != NULL)
         CFRelease(desk.min_anim_surface);
     if (desk.drag_overlay_surface != NULL)
