@@ -834,15 +834,15 @@ fn epoch_for(a: Args) -> Result[Bound, Fail] {
     }
 }
 
-fn match_stream(own r: Result[io.Stream, fs.Error]
-    path: string) -> Result[io.Stream, Fail] {
+fn match_stream(own r: Result[io.Output, fs.Error]
+    path: string) -> Result[io.Output, Fail] {
     return r or e {
         return Err(fail(errno_text(path.clone(), e.clone())))
     }
 }
 
 // macOS refuses a single write of 2 GiB or more, so write in pieces.
-fn write_all(path: string, st: io.Stream, data: []u8) -> Result[void, Fail] {
+fn write_all(path: string, st: io.Output, data: []u8) -> Result[void, Fail] {
     piece := 67108864
     mut off := 0
     for _ in 0..math.sat_add(data.len / piece, 1) {

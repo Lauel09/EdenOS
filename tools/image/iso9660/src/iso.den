@@ -358,10 +358,12 @@ fn errno_text(path: string, e: fs.Error) -> string {
             return "[Errno 2] No such file or directory: {py_repr(path)}"
         case .PermissionDenied(_):
             return "[Errno 13] Permission denied: {py_repr(path)}"
-        case .Io(_):
+        case .Io(_, _):
             return errno_text_io(path.clone())
         case .Exists(_):
             return "[Errno 17] File exists: {py_repr(path)}"
+        case .Busy(_):
+            return "[Errno 16] Resource busy: {py_repr(path)}"
     }
 }
 
@@ -371,9 +373,11 @@ fn err_text_for_list_root(srcdir: string, e: fs.Error) -> string {
             return "[Errno 13] Permission denied: {py_repr(srcdir)}"
         case .NotFound(_):
             return "not a directory: {disp(srcdir)}"
-        case .Io(_):
+        case .Io(_, _):
             return "not a directory: {disp(srcdir)}"
         case .Exists(_):
+            return "not a directory: {disp(srcdir)}"
+        case .Busy(_):
             return "not a directory: {disp(srcdir)}"
     }
 }
@@ -912,7 +916,7 @@ fn boot_catalog(has_bios: bool, bios_lba: u64, bios_load: u64
     put_slice(mut val, 4, pad_ascii("RAVYNOS", 24, 0))
     put_byte(mut val, 30, 0x55)
     put_byte(mut val, 31, 0xAA)
-    mut sum := u64(0)
+    mut sum := 0
     mut off := 0
     for _ in 0..16 {
         lo := byte_at(val, len_u64(off))
@@ -921,7 +925,7 @@ fn boot_catalog(has_bios: bool, bios_lba: u64, bios_load: u64
         off = math.sat_add(off, 2)
     }
     masked := sum & u64(0xFFFF)
-    mut checksum := u64(0)
+    mut checksum := 0
     if masked != u64(0) {
         checksum = 65536 - masked
     }
@@ -1062,7 +1066,7 @@ fn layout(mut dirs: [..]DirRec, mut files: [..]FileRec, has_boot: bool
     if pt_sectors < u64(1) {
         pt_sectors = 1
     }
-    mut lba := u64(16)
+    mut lba := 16
     pvd_lba := lba
     lba = math.sat_add(lba, u64(1))
     mut br_lba := u64(0)
@@ -1072,7 +1076,7 @@ fn layout(mut dirs: [..]DirRec, mut files: [..]FileRec, has_boot: bool
     }
     mut term_lba := lba
     lba = math.sat_add(lba, u64(1))
-    mut catalog_lba := u64(0)
+    mut catalog_lba := 0
     if has_boot {
         catalog_lba = lba
         lba = math.sat_add(lba, u64(1))
