@@ -950,9 +950,9 @@ static OSErr _edenOpenDocumentsAppleEventHandler(const AppleEvent *event, AppleE
     NSApplication *app = NSApp;
     NSArray *paths = _edenOpenDocumentPathsFromAppleEvent(event);
     if (app != nil && [paths count] > 0) {
-        [app performSelectorOnMainThread:@selector(_edenHandleOpenDocumentsPaths:)
-                              withObject:paths
-                           waitUntilDone:NO];
+        /* CoreServices invokes Apple event handlers on the main thread from
+         * the main run loop; no per-handler thread bounce is needed. */
+        [app _edenHandleOpenDocumentsPaths:paths];
         [app _wakeUp];
     }
     [pool release];
