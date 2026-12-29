@@ -479,7 +479,7 @@ static void test_registry_and_fallbacks(const char *origCarPath) {
     TEST_ASSERT(CUIHarmonyThemeExists("modern"));
     TEST_ASSERT(!CUIHarmonyThemeExists("classic"));
     double rad = 0.0;
-    TEST_ASSERT(CUIHarmonyThemeGetMetricForId("modern", "dockCornerRadius", &rad) && rad == 21.0);
+    TEST_ASSERT(CUIHarmonyThemeGetMetricForId("modern", "dockCornerRadius", &rad) && rad == 18.0);
 
     /* 3. Wrong HTHM version -> falls back to built-in modern theme */
     uint8_t *badVer = (uint8_t *)malloc(carLen);

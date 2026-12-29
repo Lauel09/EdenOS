@@ -19,32 +19,61 @@ static void dock_pill_layout_metrics(const HSUITheme *theme, dock_orientation_t 
     out->pill_extra_cross_pt =
         (theme && theme->valid) ? theme->metrics.dockPillExtraCross : 6.0;
     out->edge_margin_pt =
-        (theme && theme->valid) ? theme->metrics.dockEdgeMargin : HM_DOCK_BOTTOM_MARGIN_PT;
+        (theme && theme->valid) ? theme->metrics.dockEdgeMargin : 5.0;
     out->outer_pad_pt =
-        (theme && theme->valid) ? theme->metrics.dockOuterPad : HM_SPACING_XS_PT;
+        (theme && theme->valid) ? theme->metrics.dockOuterPad : 0.0;
     out->baseline_inset_pt =
         (theme && theme->valid && theme->metrics.dockBaselineInset > 0.0)
             ? theme->metrics.dockBaselineInset
-            : 12.0;
-    out->render_baseline_inset_pt = 11.0;
-    out->sep_cross_inset_pt = 10.0;
-    out->indicator_edge_inset_pt = 5.5;
+            : 10.0;
+    out->render_baseline_inset_pt = 10.0;
+    out->sep_cross_inset_pt = 11.0;
+    out->indicator_edge_inset_pt = 4.2;
     out->corner_radius_pt = HSUIThemeCornerRadiusForSurface(theme, HM_SHELL_SURFACE_DOCK);
     out->pressed_icon_radius_ratio = 0.22;
 }
 
 static bool dock_pill_hit_shape(const HSUITheme *theme, dock_orientation_t orient,
                                 HSUIRectPt bounds_pt, double lx_pt, double ly_pt) {
-    (void)theme;
     (void)orient;
-    return lx_pt >= bounds_pt.x && lx_pt < bounds_pt.x + bounds_pt.width &&
-           ly_pt >= bounds_pt.y && ly_pt < bounds_pt.y + bounds_pt.height;
+    if (bounds_pt.width <= 0.0 || bounds_pt.height <= 0.0)
+        return false;
+    double px = lx_pt - bounds_pt.x;
+    double py = ly_pt - bounds_pt.y;
+    if (px < 0.0 || px >= bounds_pt.width || py < 0.0 || py >= bounds_pt.height)
+        return false;
+    double r = HSUIThemeCornerRadiusForSurface(theme, HM_SHELL_SURFACE_DOCK);
+    double max_r = fmin(bounds_pt.width, bounds_pt.height) * 0.5;
+    if (r > max_r)
+        r = max_r;
+    if (r <= 0.0)
+        return true;
+    double hx = bounds_pt.width * 0.5;
+    double hy = bounds_pt.height * 0.5;
+    double qx = fabs(px - hx) - (hx - r);
+    double qy = fabs(py - hy) - (hy - r);
+    double ox = qx > 0.0 ? qx : 0.0;
+    double oy = qy > 0.0 ? qy : 0.0;
+    return (ox * ox + oy * oy) <= (r * r);
 }
 
 static void dock_pill_draw_background(HSUICanvas *canvas, const HSUITheme *theme,
                                       dock_orientation_t orient, HSUIRectPt bounds_pt) {
     (void)orient;
+    if (!canvas || !canvas->pixels || !theme || !theme->valid)
+        return;
     dock_surface_draw_backdrop(canvas, theme, HM_SHELL_SURFACE_DOCK, bounds_pt);
+    /* Crisp thin inner light edge around the continuous floating pill (Sequoia style). */
+    double r = HSUIThemeCornerRadiusForSurface(theme, HM_SHELL_SURFACE_DOCK);
+    double max_r = fmin(bounds_pt.width, bounds_pt.height) * 0.5;
+    if (r > max_r)
+        r = max_r;
+    HSUIRectPt inner = HSUIRectMake(bounds_pt.x + 1.0, bounds_pt.y + 1.0,
+                                    fmax(1.0, bounds_pt.width - 2.0),
+                                    fmax(1.0, bounds_pt.height - 2.0));
+    double ir = fmax(0.0, r - 1.0);
+    HSUIColor inner_edge = HSUIColorFromRGBA8(255, 255, 255, theme->dark ? 42 : 112);
+    HSUICanvasStrokeRoundedRectPt(canvas, inner, ir, 0.75, inner_edge);
 }
 
 static void dock_pill_draw_separator(HSUICanvas *canvas, const HSUITheme *theme,
@@ -65,8 +94,9 @@ static void dock_pill_draw_indicator(HSUICanvas *canvas, const HSUITheme *theme,
     (void)orient;
     if (!canvas || !canvas->pixels || !theme || !theme->valid)
         return;
-    HSUIColor col = HSUIColorWithAlpha(theme->palette.label, theme->dark ? 0.88 : 0.78);
-    HSUICanvasFillCirclePt(canvas, cx_pt, cy_pt, 2.0, col);
+    /* Measured 3.5 pt diameter (1.75 pt radius) in 15-Sequoia-Desktop.png */
+    HSUIColor col = HSUIColorWithAlpha(theme->palette.label, theme->dark ? 0.90 : 0.80);
+    HSUICanvasFillCirclePt(canvas, cx_pt, cy_pt, 1.75, col);
 }
 
 static void dock_pill_draw_badge(HSUICanvas *canvas, const HSUITheme *theme, const char *badge,

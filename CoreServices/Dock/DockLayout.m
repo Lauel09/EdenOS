@@ -143,7 +143,26 @@ void dock_compute_layout_locked(dock_state_t *dock) {
 int dock_in_band_locked(const dock_state_t *dock, int sx, int sy) {
     if (!dock)
         return 0;
-    return dock_layout_in_band(&dock->metrics, &dock->pill_local, dock->hover_active, sx, sy);
+    if (!dock_layout_in_band(&dock->metrics, &dock->pill_local, dock->hover_active, sx, sy))
+        return 0;
+    if (dock->hover_active)
+        return 1;
+
+    /* Check rendered Dock shape (pill corners, trapezoid shelf, or side strip),
+     * while still allowing hits on icons that protrude above the shelf back edge. */
+    double sc = hm_clamp_scale(dock->metrics.backing_scale);
+    HSUIRectPt pill_pt = HSUIRectMake(
+        hm_px_to_pt((double)(dock->metrics.dock_x + dock->pill_local.x), sc),
+        hm_px_to_pt((double)(dock->metrics.dock_y + dock->pill_local.y), sc),
+        hm_px_to_pt((double)dock->pill_local.w, sc),
+        hm_px_to_pt((double)dock->pill_local.h, sc));
+    double sx_pt = hm_px_to_pt((double)sx, sc);
+    double sy_pt = hm_px_to_pt((double)sy, sc);
+    if (dock_style_for_theme(&dock->theme)
+            ->hit_shape(&dock->theme, dock->metrics.orientation, pill_pt, sx_pt, sy_pt)) {
+        return 1;
+    }
+    return (dock_hit_tile_locked(dock, sx, sy) >= 0) ? 1 : 0;
 }
 
 int dock_hit_tile_locked(const dock_state_t *dock, int sx, int sy) {

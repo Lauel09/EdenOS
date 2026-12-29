@@ -32,7 +32,7 @@
     "menuCornerRadius": 9.0,
     "menuSurfaceCornerRadius": 9.0,
     "popoverCornerRadius": 12.0,
-    "dockCornerRadius": 21.0,
+    "dockCornerRadius": 18.0,
     "tooltipCornerRadius": 8.0,
     "dockTooltipCornerRadius": 9.0,
     "stackCornerRadius": 12.0,
@@ -50,12 +50,12 @@
     "titlebarFontSize": 13.0,
     "bodyFontSize": 13.0,
     "captionFontSize": 11.0,
-    "dockEdgeMargin": 6.0,
-    "dockOuterPad": 4.0,
+    "dockEdgeMargin": 5.0,
+    "dockOuterPad": 0.0,
     "dockPillExtraCross": 6.0,
-    "dockBaselineInset": 12.0,
-    "dockBorderAlphaLight": 0.16,
-    "dockBorderAlphaDark": 0.20
+    "dockBaselineInset": 10.0,
+    "dockBorderAlphaLight": 0.18,
+    "dockBorderAlphaDark": 0.24
   },
   "shadows": {
     "activeStdev": 20.0,
@@ -117,7 +117,7 @@
     "dock": {
       "blurRadius": 26.0,
       "saturation": 1.15,
-      "cornerRadius": 21.0,
+      "cornerRadius": 18.0,
       "lightTint": "#F5F2EC",
       "lightOpacity": 0.04,
       "darkTint": "#1C1E20",
