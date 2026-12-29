@@ -112,6 +112,7 @@ static void sky_emit_ready_oslog(const char *msg) {
 /* IOHIDEvent & private client C functions exported by IOKit.framework */
 typedef struct IOHIDEvent *IOHIDEventRef;
 extern IOHIDEventType IOHIDEventGetType(IOHIDEventRef event);
+extern uint32_t IOHIDEventGetEventFlags(IOHIDEventRef event);
 extern uint64_t IOHIDEventGetSenderID(IOHIDEventRef event);
 extern CFIndex IOHIDEventGetIntegerValue(IOHIDEventRef event, IOHIDEventField key);
 extern double IOHIDEventGetDoubleValue(IOHIDEventRef event, IOHIDEventField key);
@@ -271,6 +272,12 @@ static int32_t g_cursor_x = (int32_t)(CA_DEFAULT_DISP_WIDTH / 2);
 static int32_t g_cursor_y = (int32_t)(CA_DEFAULT_DISP_HEIGHT / 2);
 static int g_cursor_initialized = 0;
 static uint32_t g_cursor_btn = 0;
+static uint32_t g_pointer_associated = 1;
+static int32_t g_pointer_delta_x = 0;
+static int32_t g_pointer_delta_y = 0;
+static int g_abs_has_last = 0;
+static int32_t g_abs_last_x = 0;
+static int32_t g_abs_last_y = 0;
 
 /* Published hardware input snapshot for lock-free poll queries.  HID updates
  * publish through a seqlock while holding g_wlock; query threads read without
@@ -285,9 +292,19 @@ static uint64_t g_input_keys[2];
  * in g_sender_btns so a key held across unlock is still reported. */
 static uint32_t g_input_restricted = 1;
 static int32_t g_input_owner_pid = 0;
+/* Pointer position, last motion delta (backing pixels) and association share
+ * the same seqlock as the button/key snapshot, so every fast read returns one
+ * consistent server state without taking g_wlock. */
+static int32_t g_input_cursor_x = (int32_t)(CA_DEFAULT_DISP_WIDTH / 2);
+static int32_t g_input_cursor_y = (int32_t)(CA_DEFAULT_DISP_HEIGHT / 2);
+static int32_t g_input_delta_x = 0;
+static int32_t g_input_delta_y = 0;
+static uint32_t g_input_pointer_associated = 1;
 
 static void sls_input_read_published(uint32_t *buttons, uint64_t *flags, uint64_t keys[2],
-                                     uint32_t *restricted, int32_t *owner_pid) {
+                                     uint32_t *restricted, int32_t *owner_pid, int32_t *cursor_x,
+                                     int32_t *cursor_y, int32_t *delta_x, int32_t *delta_y,
+                                     uint32_t *associated) {
     for (;;) {
         uint32_t s1 = __atomic_load_n(&g_input_seq, __ATOMIC_ACQUIRE);
         if ((s1 & 1u) != 0u)
@@ -298,6 +315,11 @@ static void sls_input_read_published(uint32_t *buttons, uint64_t *flags, uint64_
         uint64_t k1 = __atomic_load_n(&g_input_keys[1], __ATOMIC_RELAXED);
         uint32_t r = __atomic_load_n(&g_input_restricted, __ATOMIC_RELAXED);
         int32_t o = __atomic_load_n(&g_input_owner_pid, __ATOMIC_RELAXED);
+        int32_t cx = __atomic_load_n(&g_input_cursor_x, __ATOMIC_RELAXED);
+        int32_t cy = __atomic_load_n(&g_input_cursor_y, __ATOMIC_RELAXED);
+        int32_t dx = __atomic_load_n(&g_input_delta_x, __ATOMIC_RELAXED);
+        int32_t dy = __atomic_load_n(&g_input_delta_y, __ATOMIC_RELAXED);
+        uint32_t assoc = __atomic_load_n(&g_input_pointer_associated, __ATOMIC_RELAXED);
         __atomic_thread_fence(__ATOMIC_ACQUIRE);
         uint32_t s2 = __atomic_load_n(&g_input_seq, __ATOMIC_RELAXED);
         if (s1 == s2) {
@@ -313,6 +335,16 @@ static void sls_input_read_published(uint32_t *buttons, uint64_t *flags, uint64_
                 *restricted = r;
             if (owner_pid != NULL)
                 *owner_pid = o;
+            if (cursor_x != NULL)
+                *cursor_x = cx;
+            if (cursor_y != NULL)
+                *cursor_y = cy;
+            if (delta_x != NULL)
+                *delta_x = dx;
+            if (delta_y != NULL)
+                *delta_y = dy;
+            if (associated != NULL)
+                *associated = assoc;
             return;
         }
     }
@@ -382,6 +414,9 @@ static struct swin *wm_active_shield_locked(void);
 static void sls_input_publish_locked(void);
 static void sls_input_restriction_locked(uint32_t *restricted, int32_t *owner_pid);
 static void sls_menubar_state_notify_publish(void);
+static int sls_pointer_warp_points(float x, float y);
+static void sls_pointer_set_associated(int associated);
+static void sls_pointer_fill_rep(ca_msg_desktop_ctrl_rep_t *rep, pid_t sender_pid, int fill_input);
 
 static void sls_focus_notify_publish(void) {
     int changed = 0;
@@ -1457,6 +1492,10 @@ void sls_on_display_modeset(uint32_t disp_w, uint32_t disp_h) {
     g_cursor_x = cx;
     g_cursor_y = cy;
     g_cursor_initialized = 1;
+    g_pointer_delta_x = 0;
+    g_pointer_delta_y = 0;
+    g_abs_has_last = 0;
+    sls_input_publish_locked();
     hx = g_cursor_hx;
     hy = g_cursor_hy;
     vis = g_cursor_visible;
@@ -2566,27 +2605,8 @@ static void handle_30124(mach_port_t reply_port, mach_msg_header_t *h) {
     int32_t ny = (int32_t)w[9];
     float interval = 0.0f;
     memcpy(&interval, &w[10], sizeof(interval));
-    int32_t old_x = 0, old_y = 0;
-    int hw_cur = 0;
-    int32_t hx = 0, hy = 0, vis = 1;
-    pthread_mutex_lock(&g_wlock);
-    old_x = g_cursor_x;
-    old_y = g_cursor_y;
-    g_cursor_x = nx;
-    g_cursor_y = ny;
-    g_cursor_initialized = 1;
-    hx = g_cursor_hx;
-    hy = g_cursor_hy;
-    vis = g_cursor_visible;
-    hw_cur = ca_render_server_hw_cursor_available();
-    if (!hw_cur) {
-        mark_cursor_dirty(old_x, old_y);
-        mark_cursor_dirty(nx, ny);
-    }
-    pthread_mutex_unlock(&g_wlock);
-    if (hw_cur)
-        ca_render_server_hw_cursor_update(nx, ny, hx, hy, vis);
-    reply_retcode(reply_port, 30124, sl_wire_warp_interval_ok(interval) ? 0 : 1007);
+    int wrc = sls_pointer_warp_points((float)nx, (float)ny);
+    reply_retcode(reply_port, 30124, sl_wire_warp_interval_ok(interval) ? wrc : 1007);
 }
 
 static void handle_30135(mach_port_t reply_port, mach_msg_header_t *h) {
@@ -4640,23 +4660,47 @@ static void handle_win_get_state(mach_port_t reply_port, mach_msg_header_t *h) {
     (void)ca_send_mach_reply(&rep.header, sizeof(rep), "W6SKY");
 }
 
-static void sls_input_fill_rep(ca_msg_desktop_ctrl_rep_t *rep, pid_t sender_pid) {
+static void sls_pointer_fill_rep(ca_msg_desktop_ctrl_rep_t *rep, pid_t sender_pid, int fill_input) {
     uint32_t buttons = 0;
     uint64_t flags = 0;
     uint64_t keys[2] = {0, 0};
     uint32_t restricted = 0;
     int32_t owner_pid = 0;
-    sls_input_read_published(&buttons, &flags, keys, &restricted, &owner_pid);
-    if (restricted && (sender_pid <= 0 || owner_pid <= 0 || sender_pid != owner_pid)) {
-        buttons = 0;
-        flags = 0;
-        keys[0] = 0;
-        keys[1] = 0;
+    int32_t cursor_x = 0, cursor_y = 0, delta_x = 0, delta_y = 0;
+    uint32_t associated = 1;
+    sls_input_read_published(&buttons, &flags, keys, &restricted, &owner_pid, &cursor_x, &cursor_y,
+                             &delta_x, &delta_y, &associated);
+    if (fill_input) {
+        if (restricted && (sender_pid <= 0 || owner_pid <= 0 || sender_pid != owner_pid)) {
+            buttons = 0;
+            flags = 0;
+            keys[0] = 0;
+            keys[1] = 0;
+        }
+        rep->input_buttons = buttons;
+        rep->input_flags = flags;
+        rep->input_keys[0] = keys[0];
+        rep->input_keys[1] = keys[1];
     }
-    rep->input_buttons = buttons;
-    rep->input_flags = flags;
-    rep->input_keys[0] = keys[0];
-    rep->input_keys[1] = keys[1];
+    uint32_t dw = 0, dh = 0;
+    float scale = 1.0f;
+    ca_render_server_get_display_metrics(NULL, &dw, &dh, &scale);
+    if (scale < 1.0f)
+        scale = 1.0f;
+    if (dw == 0)
+        dw = CA_DEFAULT_DISP_WIDTH;
+    if (dh == 0)
+        dh = CA_DEFAULT_DISP_HEIGHT;
+    rep->disp_width = dw;
+    rep->disp_height = dh;
+    rep->cursor_x = cursor_x;
+    rep->cursor_y = cursor_y;
+    rep->cursor_x_pt = (float)cursor_x / scale;
+    rep->cursor_y_pt = (float)cursor_y / scale;
+    rep->backing_scale = scale;
+    rep->mouse_delta_x = delta_x;
+    rep->mouse_delta_y = delta_y;
+    rep->pointer_associated = associated;
 }
 
 static void handle_desktop_control(mach_port_t reply_port, mach_msg_header_t *h) {
@@ -4672,7 +4716,26 @@ static void handle_desktop_control(mach_port_t reply_port, mach_msg_header_t *h)
         /* Poll fast path: read only the seqlock-published snapshot so a
          * client polling in a loop never contends with the HID input path. */
         rep.status = 0;
-        sls_input_fill_rep(&rep, extract_sender_pid(h));
+        sls_pointer_fill_rep(&rep, extract_sender_pid(h), 1);
+        (void)ca_send_mach_reply(&rep.header, sizeof(rep), "W6SKY");
+        return;
+    }
+    if (req->action == CA_DESKTOP_ACT_POINTER_WARP ||
+        req->action == CA_DESKTOP_ACT_POINTER_ASSOCIATE) {
+        int32_t status = 0;
+        if (h->msgh_size < offsetof(ca_msg_desktop_ctrl_req_t, arg_i) + sizeof(req->arg_i)) {
+            status = 1001;
+        } else if (req->action == CA_DESKTOP_ACT_POINTER_WARP) {
+            if (!isfinite(req->arg_x) || !isfinite(req->arg_y))
+                status = 1001;
+            else
+                status = sls_pointer_warp_points(req->arg_x, req->arg_y);
+        } else {
+            sls_pointer_set_associated(req->arg_i != 0);
+        }
+        rep.status = status;
+        if (status == 0)
+            sls_pointer_fill_rep(&rep, extract_sender_pid(h), 1);
         (void)ca_send_mach_reply(&rep.header, sizeof(rep), "W6SKY");
         return;
     }
@@ -4688,6 +4751,7 @@ static void handle_desktop_control(mach_port_t reply_port, mach_msg_header_t *h)
         g_cursor_x = (int32_t)(init_dw / 2);
         g_cursor_y = (int32_t)(init_dh / 2);
         g_cursor_initialized = 1;
+        sls_input_publish_locked();
     }
     if (req->action == CA_DESKTOP_ACT_LOGIN_SCREEN) {
         g_login_mode = 1;
@@ -4731,8 +4795,6 @@ static void handle_desktop_control(mach_port_t reply_port, mach_msg_header_t *h)
         async_notify = 1;
     }
     rep.session_ready = (uint32_t)g_session_ready;
-    rep.cursor_x = g_cursor_x;
-    rep.cursor_y = g_cursor_y;
     rep.focused_wid = g_focused_wid;
     pthread_mutex_unlock(&g_wlock);
 
@@ -4751,6 +4813,7 @@ static void handle_desktop_control(mach_port_t reply_port, mach_msg_header_t *h)
                                                &rep.disp_height);
     }
     rep.status = 0;
+    sls_pointer_fill_rep(&rep, 0, 0);
     (void)ca_send_mach_reply(&rep.header, sizeof(rep), "W6SKY");
 }
 
@@ -5259,6 +5322,11 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h, s
         g_hover_traffic_part = 0;
         g_pressed_traffic_wid = 0;
         g_pressed_traffic_part = 0;
+        g_pointer_associated = 1;
+        g_pointer_delta_x = 0;
+        g_pointer_delta_y = 0;
+        g_abs_has_last = 0;
+        sls_input_publish_locked();
         wm_clear_grab_locked();
         if (sls_modal_grab_force_clear(&g_modal_grab, &dismissed_grab_wid)) {
             g_modal_grab_conn = NULL;
@@ -6283,6 +6351,11 @@ static void sls_input_publish_locked(void) {
     __atomic_store_n(&g_input_keys[1], keys[1], __ATOMIC_RELAXED);
     __atomic_store_n(&g_input_restricted, restricted, __ATOMIC_RELAXED);
     __atomic_store_n(&g_input_owner_pid, owner_pid, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_input_cursor_x, g_cursor_x, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_input_cursor_y, g_cursor_y, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_input_delta_x, g_pointer_delta_x, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_input_delta_y, g_pointer_delta_y, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_input_pointer_associated, g_pointer_associated, __ATOMIC_RELAXED);
     __atomic_store_n(&g_input_seq, seq + 2u, __ATOMIC_RELEASE);
 }
 
@@ -6517,6 +6590,118 @@ static struct swin *wm_hit_test_locked(int px, int py, int *out_part) {
     return best;
 }
 
+static int sls_pointer_warp_points(float x, float y) {
+    if (!isfinite(x) || !isfinite(y))
+        return 1001;
+    uint32_t disp_w = 0, disp_h = 0;
+    float scale = 1.0f;
+    ca_render_server_get_display_metrics(NULL, &disp_w, &disp_h, &scale);
+    if (disp_w == 0)
+        disp_w = CA_DEFAULT_DISP_WIDTH;
+    if (disp_h == 0)
+        disp_h = CA_DEFAULT_DISP_HEIGHT;
+    if (scale < 1.0f)
+        scale = 1.0f;
+    double pxf = (double)x * (double)scale;
+    double pyf = (double)y * (double)scale;
+    if (!isfinite(pxf) || !isfinite(pyf))
+        return 1001;
+    double max_x = (disp_w > 1) ? (double)(disp_w - 1) : 0.0;
+    double max_y = (disp_h > 1) ? (double)(disp_h - 1) : 0.0;
+    if (pxf < 0.0)
+        pxf = 0.0;
+    if (pyf < 0.0)
+        pyf = 0.0;
+    if (pxf > max_x)
+        pxf = max_x;
+    if (pyf > max_y)
+        pyf = max_y;
+    int32_t nx = (int32_t)llround(pxf);
+    int32_t ny = (int32_t)llround(pyf);
+
+    int hw_cur = ca_render_server_hw_cursor_available();
+    int dirty = 0;
+    int shape_changed = 0;
+    uint32_t new_shape = CA_CURSOR_ARROW;
+    int32_t hx = 0, hy = 0, old_x = 0, old_y = 0;
+    int vis = 1;
+    pthread_mutex_lock(&g_wlock);
+    old_x = g_cursor_x;
+    old_y = g_cursor_y;
+    g_cursor_x = nx;
+    g_cursor_y = ny;
+    g_cursor_initialized = 1;
+    g_pointer_delta_x = 0;
+    g_pointer_delta_y = 0;
+    g_abs_has_last = 1;
+    g_abs_last_x = nx;
+    g_abs_last_y = ny;
+
+    int mb_h = ca_render_server_get_menubar_height();
+    int hpart = 0;
+    struct swin *hhit = (ny >= mb_h) ? wm_hit_test_locked(nx, ny, &hpart) : NULL;
+    int new_part = (hhit != NULL) ? (int)sls_wm_part_to_control_button(hpart) : 0;
+    uint32_t new_hover = (new_part != 0) ? hhit->wid : 0u;
+    int tb_h = ca_render_server_get_titlebar_height();
+    int smul = (tb_h > CA_TITLEBAR_HEIGHT) ? 2 : 1;
+    if (new_hover != g_hover_traffic_wid || new_part != g_hover_traffic_part) {
+        struct swin *oh = g_hover_traffic_wid ? swin_find(g_hover_traffic_wid) : NULL;
+        mark_win_controls_dirty_locked(oh, tb_h, smul);
+        g_hover_traffic_wid = new_hover;
+        g_hover_traffic_part = new_part;
+        if (new_hover != 0)
+            mark_win_controls_dirty_locked(hhit, tb_h, smul);
+        dirty = 1;
+    }
+    if (hhit != NULL) {
+        if (hpart == WM_PART_RESIZE_L || hpart == WM_PART_RESIZE_R)
+            new_shape = CA_CURSOR_RESIZE_EW;
+        else if (hpart == WM_PART_RESIZE_T || hpart == WM_PART_RESIZE_B)
+            new_shape = CA_CURSOR_RESIZE_NS;
+        else if (hpart == WM_PART_RESIZE_TL || hpart == WM_PART_RESIZE_BR)
+            new_shape = CA_CURSOR_RESIZE_NWSE;
+        else if (hpart == WM_PART_RESIZE_TR || hpart == WM_PART_RESIZE_BL)
+            new_shape = CA_CURSOR_RESIZE_NESW;
+    }
+    if (new_shape != g_cursor_shape) {
+        g_cursor_shape = new_shape;
+        shape_changed = 1;
+        dirty = 1;
+    }
+    if (!hw_cur) {
+        mark_cursor_dirty(old_x, old_y);
+        mark_cursor_dirty(nx, ny);
+        dirty = 1;
+    }
+    sls_input_publish_locked();
+    hx = g_cursor_hx;
+    hy = g_cursor_hy;
+    vis = g_cursor_visible;
+    uint32_t shape = g_cursor_shape;
+    pthread_mutex_unlock(&g_wlock);
+
+    if (hw_cur) {
+        if (shape_changed) {
+            (void)ca_render_server_hw_cursor_set_shape(shape, &hx, &hy);
+            pthread_mutex_lock(&g_wlock);
+            g_cursor_hx = hx;
+            g_cursor_hy = hy;
+            pthread_mutex_unlock(&g_wlock);
+        }
+        ca_render_server_hw_cursor_update(nx, ny, hx, hy, vis);
+    }
+    if (dirty)
+        ca_damage_notify();
+    return 0;
+}
+
+static void sls_pointer_set_associated(int associated) {
+    pthread_mutex_lock(&g_wlock);
+    g_pointer_associated = associated ? 1u : 0u;
+    sls_input_publish_locked();
+    pthread_mutex_unlock(&g_wlock);
+}
+
 static void hid_event_cb(void *target, void *refcon, void *sender, void *event) {
     (void)target;
     (void)refcon;
@@ -6530,7 +6715,9 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
     IOHIDEventType type = IOHIDEventGetType(ev);
     if (type == kIOHIDEventTypePointer) {
         uint32_t disp_w = 0, disp_h = 0;
-        ca_render_server_get_display_size(&disp_w, &disp_h);
+        float disp_scale = 1.0f;
+        ca_render_server_get_display_metrics(NULL, &disp_w, &disp_h, &disp_scale);
+        (void)disp_scale;
         if (disp_w == 0)
             disp_w = CA_DEFAULT_DISP_WIDTH;
         if (disp_h == 0)
@@ -6541,16 +6728,23 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
         uint32_t btn = (uint32_t)IOHIDEventGetIntegerValue(ev, kIOHIDEventFieldPointerButtonMask);
         uint64_t sid = IOHIDEventGetSenderID(ev);
 
-        int is_abs = sender_in_list(g_tablet_senders, g_tablet_sender_count, sid);
-        int is_rel = sender_in_list(g_mouse_senders, g_mouse_sender_count, sid);
-        if (!is_abs && !is_rel && sid != 0) {
-            refresh_hid_senders(g_hid_client);
-            is_abs = sender_in_list(g_tablet_senders, g_tablet_sender_count, sid);
-            is_rel = sender_in_list(g_mouse_senders, g_mouse_sender_count, sid);
+        int is_abs = (IOHIDEventGetEventFlags(ev) & kIOHIDEventOptionIsAbsolute) != 0;
+        if (!is_abs) {
+            int is_rel = sender_in_list(g_mouse_senders, g_mouse_sender_count, sid);
+            if (!is_rel) {
+                int is_tab = sender_in_list(g_tablet_senders, g_tablet_sender_count, sid);
+                if (!is_tab && sid != 0) {
+                    refresh_hid_senders(g_hid_client);
+                    is_tab = sender_in_list(g_tablet_senders, g_tablet_sender_count, sid);
+                    is_rel = sender_in_list(g_mouse_senders, g_mouse_sender_count, sid);
+                }
+                if (is_tab)
+                    is_abs = 1;
+                else if (!is_rel && rx >= 0.0 && rx <= 1.0 && ry >= 0.0 && ry <= 1.0 &&
+                         (rx != 0.0 || ry != 0.0))
+                    is_abs = 1;
+            }
         }
-        if (!is_abs && !is_rel && rx >= 0.0 && rx <= 1.0 && ry >= 0.0 && ry <= 1.0 &&
-            (rx != 0.0 || ry != 0.0))
-            is_abs = 1;
 
         struct sconn *focus_conn = NULL;
         int dirty = 0;
@@ -6566,6 +6760,8 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
 
         int32_t nx = g_cursor_x;
         int32_t ny = g_cursor_y;
+        int32_t event_dx = 0;
+        int32_t event_dy = 0;
         if (is_abs) {
             /* Guard against button-only tablet SYN packets carrying (0,0): preserve live cursor. */
             if (rx == 0.0 && ry == 0.0 && btn != g_cursor_btn &&
@@ -6573,12 +6769,30 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
                 nx = g_cursor_x;
                 ny = g_cursor_y;
             } else {
-                nx = (int32_t)llround(rx * (double)(disp_w > 1 ? (disp_w - 1) : disp_w));
-                ny = (int32_t)llround(ry * (double)(disp_h > 1 ? (disp_h - 1) : disp_h));
+                int32_t tx = (int32_t)llround(rx * (double)(disp_w > 1 ? (disp_w - 1) : disp_w));
+                int32_t ty = (int32_t)llround(ry * (double)(disp_h > 1 ? (disp_h - 1) : disp_h));
+                if (g_abs_has_last) {
+                    event_dx = tx - g_abs_last_x;
+                    event_dy = ty - g_abs_last_y;
+                } else {
+                    event_dx = tx - old_cx;
+                    event_dy = ty - old_cy;
+                    g_abs_has_last = 1;
+                }
+                g_abs_last_x = tx;
+                g_abs_last_y = ty;
+                if (g_pointer_associated) {
+                    nx = tx;
+                    ny = ty;
+                }
             }
         } else {
-            nx = g_cursor_x + (int32_t)llround(rx);
-            ny = g_cursor_y + (int32_t)llround(ry);
+            event_dx = (int32_t)llround(rx);
+            event_dy = (int32_t)llround(ry);
+            if (g_pointer_associated) {
+                nx = g_cursor_x + event_dx;
+                ny = g_cursor_y + event_dy;
+            }
         }
         if (nx < 0)
             nx = 0;
@@ -6590,6 +6804,8 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
             ny = (int32_t)disp_h - 1;
         g_cursor_x = nx;
         g_cursor_y = ny;
+        g_pointer_delta_x = event_dx;
+        g_pointer_delta_y = event_dy;
         int hw_cur = ca_render_server_hw_cursor_available();
         int hw_cur_moved = 0;
         int hw_cur_updated = 0;
@@ -9034,6 +9250,7 @@ int main(int argc, char **argv) {
             g_cursor_x = (int32_t)(dw / 2);
             g_cursor_y = (int32_t)(dh / 2);
             g_cursor_initialized = 1;
+            sls_input_publish_locked();
             pthread_mutex_unlock(&g_wlock);
             ca_render_server_composite_and_present(NULL, NULL, NULL, NULL);
         }

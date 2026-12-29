@@ -88,6 +88,9 @@ extern int SLDisplayBitsPerPixel(unsigned int display);
 extern int SLSMainConnectionID(void);
 extern int SLSHideCursor(int cid);
 extern int SLSShowCursor(int cid);
+extern int SLSWarpCursorPosition(int cid, float x, float y);
+extern int SLSAssociateMouseAndMouseCursorPosition(int cid, int associated);
+extern int SLSGetLastMouseDelta(int32_t *deltaX, int32_t *deltaY);
 extern int SLDisplayUnitNumber(unsigned int display);
 extern int SLDisplayVendorNumber(unsigned int display);
 extern int SLDisplayModelNumber(unsigned int display);
@@ -1645,55 +1648,25 @@ boolean_t CGDisplayIsCaptured(CGDirectDisplayID display) {
 }
 
 CGError CGDisplayMoveCursorToPoint(CGDirectDisplayID display, CGPoint point) {
-    struct wsRPCSimple data = { {kCGDisplayMoveCursorToPoint, 12}, 0, 0, 0, 0};
-    data.val1 = display;
-    data.val2 = point.x;
-    data.val3 = point.y;
-    int len = sizeof(data);
-    kern_return_t ret = _windowServerRPC(&data, sizeof(data), &data, &len);
-
-    if(ret == KERN_SUCCESS) {
-        return data.val1;
-    }
-    return kCGErrorFailure;
+    if (!SLDisplayIsOnline((unsigned int)display))
+        return kCGErrorIllegalArgument;
+    int rc = SLSWarpCursorPosition(SLSMainConnectionID(), (float)point.x, (float)point.y);
+    return (rc == 0) ? kCGErrorSuccess : (CGError)rc;
 }
 
 CGError CGAssociateMouseAndMouseCursorPosition(boolean_t connected) {
-    struct wsRPCSimple data = { {kCGAssociateMouseAndMouseCursorPosition, 4}, 0, 0, 0, 0};
-    data.val1 = connected;
-    int len = sizeof(data);
-    kern_return_t ret = _windowServerRPC(&data, sizeof(data), &data, &len);
-
-    if(ret == KERN_SUCCESS) {
-        return data.val1;
-    }
-    return kCGErrorFailure;
+    int rc = SLSAssociateMouseAndMouseCursorPosition(SLSMainConnectionID(), connected ? 1 : 0);
+    return (rc == 0) ? kCGErrorSuccess : (CGError)rc;
 }
 
 CGError CGWarpMouseCursorPosition(CGPoint newCursorPosition) {
-    struct wsRPCSimple data = { {kCGWarpMouseCursorPosition, 8}, 0, 0, 0, 0};
-    data.val1 = newCursorPosition.x;
-    data.val2 = newCursorPosition.y;
-    int len = sizeof(data);
-    kern_return_t ret = _windowServerRPC(&data, sizeof(data), &data, &len);
-
-    if(ret == KERN_SUCCESS) {
-        return data.val1;
-    }
-    return kCGErrorFailure;
+    int rc = SLSWarpCursorPosition(SLSMainConnectionID(),
+                                   (float)newCursorPosition.x, (float)newCursorPosition.y);
+    return (rc == 0) ? kCGErrorSuccess : (CGError)rc;
 }
 
 void CGGetLastMouseDelta(int32_t *deltaX, int32_t *deltaY) {
-    struct wsRPCSimple data = { {kCGGetLastMouseDelta, 0}, 0, 0, 0, 0};
-    int len = sizeof(data);
-    kern_return_t ret = _windowServerRPC(&data, sizeof(data), &data, &len);
-
-    if(ret == KERN_SUCCESS) {
-        // FIXME: these are absolute positions from WS. Compare to last event and
-        // return the deltas
-        *deltaX = data.val1;
-        *deltaY = data.val2;
-    }
+    (void)SLSGetLastMouseDelta(deltaX, deltaY);
 }
 
 

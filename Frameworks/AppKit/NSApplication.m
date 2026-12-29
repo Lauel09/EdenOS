@@ -855,7 +855,6 @@ _appkit_reconcile_external_focus(uint32_t focusedWid,
 #include "IOHIDEventSystemClientPrivate.h"
 
 @interface NSDisplay (Phase4LiveInput)
--(void)_setMouseLocation:(NSPoint)point;
 -(void)_setModifierFlags:(NSUInteger)flags;
 @end
 
@@ -1213,23 +1212,9 @@ static BOOL appkit_ca_query_wm(AppKitHIDState *st, uint32_t *outFocusedWid,
     return YES;
 }
 
-static BOOL appkit_ca_query_cursor(AppKitHIDState *st, double *outX, double *outY) {
-    ca_msg_desktop_ctrl_req_t req;
-    struct {
-        ca_msg_desktop_ctrl_rep_t rep;
-        mach_msg_trailer_t trailer;
-    } rcv;
-    memset(&req, 0, sizeof(req));
-    memset(&rcv, 0, sizeof(rcv));
-    req.action = CA_DESKTOP_ACT_QUERY;
-    if (!appkit_ca_rpc(st, &req.header, sizeof(req), &rcv.rep.header, sizeof(rcv),
-                       CA_MSG_DESKTOP_CONTROL) || rcv.rep.status != 0)
-        return NO;
-    if (outX)
-        *outX = (double)rcv.rep.cursor_x;
-    if (outY)
-        *outY = (double)rcv.rep.cursor_y;
-    return YES;
+static BOOL appkit_ca_query_pointer(AppKitHIDState *st, SLSPointerState *out) {
+    (void)st;
+    return SLSGetPointerState(out) == kSLSErrorSuccess;
 }
 
 static BOOL appkit_ca_query_windows_at_point(AppKitHIDState *st, double x, double y,
@@ -1821,33 +1806,41 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
 
         double oldX = st->curX;
         double oldY = st->curY;
+        SLSPointerState pstate;
+        BOOL haveServerPointer = appkit_ca_query_pointer(st, &pstate);
+        double dx = 0.0, dy = 0.0, pointerScale = 1.0;
+        BOOL usedServerDelta = NO;
+        if (haveServerPointer)
+            pointerScale = (pstate.backing_scale >= 1.0) ? pstate.backing_scale : 1.0;
         if(isAbs) {
+            /* Absolute devices carry the event position.  Keep it for button
+             * transitions even when a following flick has already moved the
+             * server pointer (P2-LIVE-43). */
             if(rx != 0.0 || ry != 0.0 || !st->curInitialized || btnMask == st->prevBtnMask) {
                 st->curX = rx * dispW;
                 st->curY = ry * dispH;
                 st->curInitialized = YES;
             }
-        } else {
-            /* Relative devices take the real pointer from SkyLightServer on every event,
-             * so motion dropped while the app was busy is not lost. */
-            double qx = 0.0, qy = 0.0;
-            if(appkit_ca_query_cursor(st, &qx, &qy)) {
-                if(!st->curInitialized) {
-                    oldX = qx;
-                    oldY = qy;
-                }
-                st->curX = qx;
-                st->curY = qy;
-            } else {
-                if(!st->curInitialized) {
-                    st->curX = dispW * 0.5;
-                    st->curY = dispH * 0.5;
-                    oldX = st->curX;
-                    oldY = st->curY;
-                }
-                st->curX += rx;
-                st->curY += ry;
+        } else if(haveServerPointer) {
+            if(!st->curInitialized) {
+                oldX = pstate.x * pointerScale;
+                oldY = pstate.y * pointerScale;
             }
+            st->curX = pstate.x * pointerScale;
+            st->curY = pstate.y * pointerScale;
+            st->curInitialized = YES;
+            dx = pstate.delta_x;
+            dy = pstate.delta_y;
+            usedServerDelta = YES;
+        } else {
+            if(!st->curInitialized) {
+                st->curX = dispW * 0.5;
+                st->curY = dispH * 0.5;
+                oldX = st->curX;
+                oldY = st->curY;
+            }
+            st->curX += rx;
+            st->curY += ry;
             st->curInitialized = YES;
         }
         if(st->curX < 0.0) st->curX = 0.0;
@@ -1865,13 +1858,15 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
             if (backingScale < 1.0)
                 backingScale = 1.0;
         }
-
-        double dx = (st->curX - oldX) / backingScale;
-        double dy = (st->curY - oldY) / backingScale;
+        if (haveServerPointer)
+            backingScale = pointerScale;
+        if (!usedServerDelta) {
+            dx = (st->curX - oldX) / backingScale;
+            dy = (st->curY - oldY) / backingScale;
+        }
         NSPoint screenPt = NSZeroPoint;
         _appkit_hid_physical_to_logical_screen_point(st->curX, st->curY, dispH, backingScale,
                                                      &screenPt);
-        [disp _setMouseLocation:screenPt];
 
         uint32_t prev = st->prevBtnMask;
         st->prevBtnMask = btnMask;
@@ -2117,10 +2112,11 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
         eden_scroll_event_fields_t scrollFields;
         eden_scroll_decode(sx, sy, isPixels, options, &scrollFields);
         if(scrollFields.deliver) {
-            double qx = 0.0, qy = 0.0;
-            if(appkit_ca_query_cursor(st, &qx, &qy)) {
-                st->curX = qx;
-                st->curY = qy;
+            SLSPointerState pstate;
+            if(appkit_ca_query_pointer(st, &pstate)) {
+                double ps = (pstate.backing_scale >= 1.0) ? pstate.backing_scale : 1.0;
+                st->curX = pstate.x * ps;
+                st->curY = pstate.y * ps;
                 st->curInitialized = YES;
             } else if(!st->curInitialized) {
                 st->curX = dispW * 0.5;

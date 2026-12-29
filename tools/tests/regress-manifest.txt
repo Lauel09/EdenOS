@@ -524,3 +524,6 @@ tier1 | SUI-settings-pages | arm64 | sh tools/tests/HB-SUI-settings-pages-gate.s
 
 # --- AppKit relative mouse position (#410) ---
 tier1 | APPKIT-issue410-relative-mouse | arm64 | sh tools/tests/HB-APPKIT-issue410-relative-mouse-gate.sh --arch {ARCH}
+
+# --- SkyLight pointer position ownership (#358) ---
+tier1 | SKYLIGHT-pointer-pos | arm64 | sh tools/tests/HB-SKYLIGHT-pointer-pos-gate.sh --arch {ARCH}
