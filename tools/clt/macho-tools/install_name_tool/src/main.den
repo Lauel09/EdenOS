@@ -572,7 +572,9 @@ fn open_error(path: string, e: fs.Error) -> IntError {
             return err_msg("can't open file: {path} (Permission denied)")
         case .Exists(_):
             return err_msg("can't open file: {path} (File exists)")
-        case .Io(_):
+        case .Busy(_):
+            return err_msg("can't open file: {path} (Resource busy)")
+        case .Io(_, _):
             return err_msg("can't map file: {path} (Invalid argument)")
     }
 }
