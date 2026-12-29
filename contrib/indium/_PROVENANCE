@@ -3,7 +3,7 @@ Repository: https://github.com/darlinghq/indium
 Upstream-Commit: 22e1a913525af3359973ad7e68d82c57799b0815
 Fork: https://github.com/Lauel09/indium
 Fork-Branch: eden/main
-Fork-Commit: 45e4d9294db47441f37fce0080a88d4c98e767fc
+Fork-Commit: 8a54e9fa73680f1e80d2f36b6d5ed29f3f1a60e0
 License: 0BSD (BSD Zero Clause License; see LICENSE; zero GPL/LGPL/AGPL)
 Copyright: Copyright (C) 2022 by Ella Stanforth <ella@iglunix.org>, Copyright (C) 2022 Darling developers
 Vendored By: EdenOS #449

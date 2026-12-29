@@ -1056,6 +1056,7 @@ typedef struct EdenPendingReadback {
     eden_vkm_cmd_buf_t *_vkm;
     MTLCommandBufferStatus _status;
     NSError *_error;
+    NSError *_pendingError;
     NSString *_label;
     NSMutableArray *_retainedObjects;
     NSMutableArray *_drawablesToPresent;
@@ -1921,7 +1922,12 @@ static void eden_vkm_cmdbuf_finish_trampoline(void *ctx) {
     }
     [cb->_drawablesToPresent removeAllObjects];
 
-    if (cb->_status != MTLCommandBufferStatusError) {
+    if (cb->_pendingError) {
+        [cb->_error release];
+        cb->_error = cb->_pendingError;
+        cb->_pendingError = nil;
+        cb->_status = MTLCommandBufferStatusError;
+    } else if (cb->_status != MTLCommandBufferStatusError) {
         cb->_status = MTLCommandBufferStatusCompleted;
     }
 
@@ -2080,13 +2086,16 @@ static void eden_vkm_cmdbuf_finish_trampoline(void *ctx) {
 }
 
 - (void)_recordEventError:(const char *)msg {
-    [_error release];
-    /* MTLCommandBufferErrorInternal = 1 */
-    _error = [eden_mtl_error(1, msg && msg[0] ? msg : "Metal event encode failed") retain];
-    _status = MTLCommandBufferStatusError;
-#ifndef NDEBUG
-    abort();
-#endif
+    /* MTLCommandBufferErrorInternal = 1; surface error only on completion. */
+    if (!_pendingError) {
+        _pendingError = [eden_mtl_error(1, msg && msg[0] ? msg : "Metal event encode failed") retain];
+    }
+    const char *mtlDebug = getenv("MTL_DEBUG_LAYER");
+    const char *edenVal = getenv("EDEN_METAL_VALIDATION");
+    if ((mtlDebug && strcmp(mtlDebug, "1") == 0) ||
+        (edenVal && strcmp(edenVal, "1") == 0)) {
+        abort();
+    }
 }
 
 - (void)encodeSignalEvent:(id<MTLEvent>)event value:(uint64_t)value {
@@ -2148,15 +2157,14 @@ static void eden_vkm_cmdbuf_finish_trampoline(void *ctx) {
 - (void)commit {
     if (!_vkm) return;
     if (_readbackHead != NULL || [_drawablesToPresent count] > 0 ||
-        [_scheduledHandlers count] > 0 || [_completedHandlers count] > 0) {
+        [_scheduledHandlers count] > 0 || [_completedHandlers count] > 0 ||
+        _pendingError != nil) {
         pthread_mutex_lock(&_cbLock);
         _pendingCallbacks++;
         pthread_mutex_unlock(&_cbLock);
         eden_vkm_cmdbuf_add_completed_handler(_vkm, eden_vkm_cmdbuf_finish_trampoline, [self retain]);
     }
-    if (_status != MTLCommandBufferStatusError) {
-        _status = MTLCommandBufferStatusCommitted;
-    }
+    _status = MTLCommandBufferStatusCommitted;
     eden_vkm_cmdbuf_commit(_vkm);
 }
 
@@ -2172,7 +2180,12 @@ static void eden_vkm_cmdbuf_finish_trampoline(void *ctx) {
         pthread_cond_wait(&_cbCond, &_cbLock);
     }
     pthread_mutex_unlock(&_cbLock);
-    if (_status != MTLCommandBufferStatusError) {
+    if (_pendingError) {
+        [_error release];
+        _error = _pendingError;
+        _pendingError = nil;
+        _status = MTLCommandBufferStatusError;
+    } else if (_status != MTLCommandBufferStatusError) {
         _status = MTLCommandBufferStatusCompleted;
     }
 }
@@ -2193,6 +2206,7 @@ static void eden_vkm_cmdbuf_finish_trampoline(void *ctx) {
     [_scheduledHandlers release];
     [_drawablesToPresent release];
     [_retainedObjects release];
+    [_pendingError release];
     [_error release];
     [_label release];
     [_queue release];

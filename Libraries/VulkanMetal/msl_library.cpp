@@ -6,6 +6,8 @@
 #include <llvm/Support/JSON.h>
 #include <mslc/mslc.h>
 
+#include <atomic>
+#include <cstdio>
 #include <memory>
 #include <stdexcept>
 
@@ -254,6 +256,14 @@ FunctionReflection function(const json::Object &entry) {
             static_cast<uint32_t>(number(*flags, "push_constant_offset")), static_cast<uint32_t>(number(*flags, "push_constant_size")),
             static_cast<uint32_t>(number(*flags, "null_mask_offset")), static_cast<uint32_t>(number(*flags, "srgb_write_mask_offset")) };
     }
+    if (auto mips = entry.getArray("storage_mip_counts"); mips && !mips->empty()) {
+        static std::atomic<bool> loggedStorageMipCounts{false};
+        if (!loggedStorageMipCounts.exchange(true)) {
+            std::fprintf(stderr,
+                         "eden_vkmetal: storage_mip_counts reflection key not yet wired; "
+                         "get_num_mip_levels() on writable textures reads as 0\n");
+        }
+    }
     for (const auto &kv : entry) {
         const llvm::StringRef k = kv.first;
         if (k == "name" || k == "stage" || k == "user_annotation" || k == "local_size" ||
@@ -264,7 +274,7 @@ FunctionReflection function(const json::Object &entry) {
             k == "payload_memory_alignment" || k == "mesh_shared_memory_length" ||
             k == "static_threadgroup_memory_length" || k == "patch_type" ||
             k == "patch_control_point_count" || k == "fragment_imageblock" ||
-            k == "texture_flags" || k == "argument_types") {
+            k == "texture_flags" || k == "storage_mip_counts" || k == "argument_types") {
             continue;
         }
         fail("entry point '" + text(entry, "name") + "' uses unsupported reflection field '" + k.str() + "'");

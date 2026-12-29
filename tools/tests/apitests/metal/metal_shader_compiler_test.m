@@ -459,6 +459,43 @@ static void testMRTBlendFConst(id<MTLDevice> dev, id<MTLCommandQueue> q) {
     printPixel("msl_mrt_blend_att1", r1);
 }
 
+static void testStorageMipCounts(id<MTLDevice> dev, id<MTLCommandQueue> q) {
+    NSString *src = @
+        "#include <metal_stdlib>\n"
+        "using namespace metal;\n"
+        "kernel void cs_mip(texture2d<float, access::write> dst [[texture(0)]],\n"
+        "                   uint2 gid [[thread_position_in_grid]]) {\n"
+        "    uint mips = dst.get_num_mip_levels();\n"
+        "    float r = (mips > 100u) ? 1.0 : 0.5;\n"
+        "    dst.write(float4(r, 0.25, 0.75, 1.0), gid);\n"
+        "}\n";
+    NSError *err = nil;
+    id<MTLLibrary> lib = [dev newLibraryWithSource:src options:nil error:&err];
+    if (!lib) { printf("CHECK msl_storage_mip_counts: COMPILE_FAIL\n"); return; }
+    id<MTLFunction> fn = [lib newFunctionWithName:@"cs_mip"];
+    id<MTLComputePipelineState> pso = [dev newComputePipelineStateWithFunction:fn error:&err];
+    if (!pso) { printf("CHECK msl_storage_mip_counts: PSO_FAIL\n"); return; }
+
+    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                                                                 width:4 height:4 mipmapped:NO];
+    d.usage = MTLTextureUsageShaderWrite | MTLTextureUsageShaderRead;
+    d.storageMode = MTLStorageModeShared;
+    id<MTLTexture> tex = [dev newTextureWithDescriptor:d];
+
+    id<MTLCommandBuffer> cb = [q commandBuffer];
+    id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
+    [enc setComputePipelineState:pso];
+    [enc setTexture:tex atIndex:0];
+    [enc dispatchThreads:MTLSizeMake(4, 4, 1) threadsPerThreadgroup:MTLSizeMake(1, 1, 1)];
+    [enc endEncoding];
+    [cb commit];
+    [cb waitUntilCompleted];
+
+    uint8_t rgba[4];
+    readCenterRGBA(tex, rgba);
+    printPixel("msl_storage_mip_counts", rgba);
+}
+
 static void testMetallib(id<MTLDevice> dev, const char *path) {
     NSData *data = [NSData dataWithContentsOfFile:[NSString stringWithUTF8String:path]];
     if (!data) { printf("CHECK iterm2_metallib: READ_FAIL\n"); return; }
@@ -499,6 +536,7 @@ int main(int argc, char **argv) {
         testGatedDepth(dev, q);
         testVecNumericLimits(dev, q);
         testMRTBlendFConst(dev, q);
+        testStorageMipCounts(dev, q);
 
         checkErrorCase(dev, "msl_err_syntax",
             @"#include <metal_stdlib>\nusing namespace metal;\nfragment float4 bad( { return float4(1); }\n");

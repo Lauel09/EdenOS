@@ -299,6 +299,8 @@ bool Indium::spirvLowerDrawParametersToPushConstants(std::vector<uint32_t>& word
 	constexpr uint32_t builtinBaseVertex = 4424, builtinBaseInstance = 4425;
 	// Offset 64 lies past mslc's vertex (0..32) and fragment (32..64) texture_flags push constants
 	// and stays within Vulkan's guaranteed 128-byte minimum maxPushConstantsSize.
+	// Note: mslc also uses 64..128 for storage_mip_counts; this offset is safe only because
+	// lowering below refuses any entry point that already references a PushConstant block.
 	constexpr uint32_t drawParamsOffset = 64;
 
 	std::unordered_map<uint32_t, uint32_t> varToField;
