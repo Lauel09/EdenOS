@@ -8,13 +8,13 @@ set -eu
 
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
+. "$ROOT/tools/lib/qemu.sh"
 BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 COORD=$(CDPATH= cd -- "$ROOT/../coord" && pwd -P)
 SYSROOT="$BUILD/sysroot-arm64"
 OBJDIR="$BUILD/out/arm64-obj"
 SDK="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
 TC="$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain"
-FW="${LADDER_FW:-/opt/homebrew/share/qemu/edk2-aarch64-code.fd}"
 OUT="${1:-$ROOT/out/hb-l4-privfw-gate}"
 TIMEOUT_S="${PRIVFW_TIMEOUT_S:-300}"
 
@@ -187,11 +187,12 @@ SERIAL="$OUT/serial.log"
 : > "$SERIAL"; : > "$OUT/qemu.log"
 
 echo "HB-L4-privfw: 4/4 cold-booting QEMU HVF & verifying R1-R9 + in-guest probe"
+eden_qemu_select arm64 --firmware
 python3 -u - "$SERIAL" "$OUT/qemu.log" "$TIMEOUT_S" \
     "$COLOR_NAME" "$COLOR_R" "$COLOR_G" "$COLOR_B" "$COLOR_A" \
     "$IMG_NAME" "$IMG_W" "$IMG_H" "$IMG_SCALE" "$HOST_NIB" \
-    qemu-system-aarch64 -M virt,gic-version=3,highmem=on -accel hvf -cpu host \
-    -m 2G -smp 2 -bios "$FW" \
+    "$EDEN_QEMU_BIN" -M virt,gic-version=3,highmem=on -accel hvf -cpu host \
+    -m 2G -smp 2 -bios "$EDEN_QEMU_FW" \
     -drive "if=none,id=esp,format=raw,file=$ESP_IMG" \
     -device virtio-blk-device,drive=esp \
     -device ahci,id=ahci0 \

@@ -19,8 +19,21 @@ import socket
 import subprocess
 import sys
 import time
+from pathlib import Path
 
-FW = os.environ.get("QEMU_FW_DIR", "/opt/homebrew/share/qemu")
+def _eden_qemu():
+    root = Path(__file__).resolve().parents[3]
+    script = (
+        '. "$1/tools/lib/qemu.sh"; eden_qemu_select amd64 --firmware; '
+        'printf "%s\\n%s\\n%s\\n" "$EDEN_QEMU_BIN" "$EDEN_QEMU_FW" "$EDEN_QEMU_FW_VARS"'
+    )
+    out = subprocess.check_output(
+        ["sh", "-c", script, "sh", str(root)], text=True
+    ).splitlines()
+    return out[0], out[1], out[2] if len(out) > 2 else ""
+
+
+QEMU_BIN, FW, _FW_VARS = _eden_qemu()
 OUT, SHOT = sys.argv[1:3]
 SECS = int(sys.argv[3]) if len(sys.argv) > 3 else 90
 mon = os.path.join(OUT, "d2-shot.sock")
@@ -30,9 +43,9 @@ except FileNotFoundError:
     pass
 
 args = [
-    "qemu-system-x86_64", "-machine", "q35", "-cpu", "Skylake-Client",
+    QEMU_BIN, "-machine", "q35", "-cpu", "Skylake-Client",
     "-m", "2G", "-smp", "4", "-display", "none", "-no-reboot", "-no-shutdown",
-    "-drive", f"if=pflash,format=raw,readonly=on,file={FW}/edk2-x86_64-code.fd",
+    "-drive", f"if=pflash,format=raw,readonly=on,file={FW}",
     "-drive", f"if=pflash,format=raw,file={os.path.join(OUT, 'vars.fd')}",
     "-device", "qemu-xhci,id=xhci",
     "-drive", f"if=none,id=stick,format=raw,file={os.path.join(OUT, 'usb.img')}",
