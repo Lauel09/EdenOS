@@ -473,6 +473,48 @@ bool dock_process_pointer_frame(dock_state_t *dock, int qx, int qy, uint64_t now
     return need_render;
 }
 
+/* An event keeps the pointer position sampled when it was generated. Resolve an
+ * absolute pointer event from that position so a delayed callback cannot apply
+ * a click to wherever the pointer has since moved. */
+static int dock_pointer_event_point(dock_state_t *dock, IOHIDEventRef event, int *out_x,
+                                    int *out_y) {
+    double rx = IOHIDEventGetDoubleValue(event, kIOHIDEventFieldPointerX);
+    double ry = IOHIDEventGetDoubleValue(event, kIOHIDEventFieldPointerY);
+    int absolute = (IOHIDEventGetEventFlags(event) & kIOHIDEventOptionIsAbsolute) != 0;
+    if (!absolute || (rx == 0.0 && ry == 0.0))
+        return 0;
+    int max_x = (dock->disp_w > 1) ? (dock->disp_w - 1) : 0;
+    int max_y = (dock->disp_h > 1) ? (dock->disp_h - 1) : 0;
+    int x = (int)llround(rx * (double)max_x);
+    int y = (int)llround(ry * (double)max_y);
+    if (x < 0)
+        x = 0;
+    if (y < 0)
+        y = 0;
+    if (x > max_x)
+        x = max_x;
+    if (y > max_y)
+        y = max_y;
+    *out_x = x;
+    *out_y = y;
+    return 1;
+}
+
+static void dock_click_point(dock_state_t *dock, IOHIDEventRef event, int *out_x, int *out_y) {
+    int x = dock->cur_x;
+    int y = dock->cur_y;
+    if (!dock_pointer_event_point(dock, event, &x, &y) && dock_query_cursor(dock, &x, &y) != 0) {
+        x = dock->cur_x;
+        y = dock->cur_y;
+    }
+    pthread_mutex_lock(&dock->lock);
+    dock->cur_x = x;
+    dock->cur_y = y;
+    pthread_mutex_unlock(&dock->lock);
+    *out_x = x;
+    *out_y = y;
+}
+
 void dock_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef event) {
     (void)refcon;
     (void)sender;
@@ -508,30 +550,21 @@ void dock_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef event) 
     dock->prev_btn = combined;
 
     if (right_down || (left_down && (dock->ctrl_left || dock->ctrl_right))) {
-        int qx = dock->cur_x, qy = dock->cur_y;
-        if (dock_query_cursor(dock, &qx, &qy) == 0) {
-            dock->cur_x = qx;
-            dock->cur_y = qy;
-        }
-        dock_handle_right_click(dock, dock->cur_x, dock->cur_y);
+        int sx = 0, sy = 0;
+        dock_click_point(dock, event, &sx, &sy);
+        dock_handle_right_click(dock, sx, sy);
         return;
     }
     if (left_down) {
-        int qx = dock->cur_x, qy = dock->cur_y;
-        if (dock_query_cursor(dock, &qx, &qy) == 0) {
-            dock->cur_x = qx;
-            dock->cur_y = qy;
-        }
-        dock_handle_left_down(dock, dock->cur_x, dock->cur_y);
+        int sx = 0, sy = 0;
+        dock_click_point(dock, event, &sx, &sy);
+        dock_handle_left_down(dock, sx, sy);
         return;
     }
     if (left_up) {
-        int qx = dock->cur_x, qy = dock->cur_y;
-        if (dock_query_cursor(dock, &qx, &qy) == 0) {
-            dock->cur_x = qx;
-            dock->cur_y = qy;
-        }
-        dock_handle_left_up(dock, dock->cur_x, dock->cur_y);
+        int sx = 0, sy = 0;
+        dock_click_point(dock, event, &sx, &sy);
+        dock_handle_left_up(dock, sx, sy);
         return;
     }
 
