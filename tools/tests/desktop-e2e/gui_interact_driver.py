@@ -1019,6 +1019,20 @@ class Desktop(Probes):
         self.check("skylight-threads-recover", ok, detail)
         time.sleep(0.4)
 
+    def dbuf_pixel(self):
+        """Runs the AppKit double-buffer and scrollRect/NSCopyBits clip pixel tests."""
+        self._focus_terminal()
+        cmd = "/usr/local/bin/guigate-dbuf >/dev/console 2>&1; echo GUIGATE_DBUF_RC=$? >/dev/console"
+        m, out = self._run_terminal_cmd(cmd, r"GUIGATE_DBUF_RC=(\d+)", timeout=30.0)
+        rc = int(m.group(1)) if m else -1
+        sm = re.search(r"DBUF_PIXEL_TEST_SUMMARY FAILS=(\d+)", out)
+        fails = int(sm.group(1)) if sm else -1
+        failed = re.findall(r"CHECK (\S+): FAIL.*", out)
+        detail = f"rc={rc} fails={fails}"
+        if failed:
+            detail += " failed=" + ",".join(failed)
+        self.check("appkit-double-buffer", rc == 0 and fails == 0, detail)
+
     def finish(self):
         procs = self.procs()
         for name in SHELL:
@@ -1058,6 +1072,7 @@ def main():
         d.hid()
         d.clicks()
         d.p2_live_54()
+        d.dbuf_pixel()
         d.finish()
         if a.nsevent:
             d.nsevent(a.nsevent)

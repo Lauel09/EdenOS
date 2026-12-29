@@ -704,6 +704,8 @@ static BOOL O2TryFastFillAxisAlignedRect(O2Context_builtin *self, O2Path *path, 
 
 -(void)copyBitsInRect:(O2Rect)rect toPoint:(O2Point)point gState:(int)gState {
    (void)gState;
+   if (self->_clipIsEmpty || self->_vpwidth <= 0 || self->_vpheight <= 0)
+       return;
    O2Surface *targetSurface = ([self->_layerStack count] > 0)
                                   ? O2LayerGetSurface([self->_layerStack lastObject])
                                   : self->_surface;
@@ -739,14 +741,25 @@ static BOOL O2TryFastFillAxisAlignedRect(O2Context_builtin *self, O2Path *path, 
    if (surfW <= 0 || surfH <= 0 || bpp == 0 || bpr == 0)
        return;
 
+   int vx0 = self->_vpx;
+   int vy0 = self->_vpy;
+   int vx1 = vx0 + self->_vpwidth;
+   int vy1 = vy0 + self->_vpheight;
+   if (vx0 < 0) vx0 = 0;
+   if (vy0 < 0) vy0 = 0;
+   if (vx1 > surfW) vx1 = surfW;
+   if (vy1 > surfH) vy1 = surfH;
+   if (vx0 >= vx1 || vy0 >= vy1)
+       return;
+
    if (sx0 < 0) { int d = -sx0; sx0 += d; dx0 += d; copyW -= d; }
    if (sy0 < 0) { int d = -sy0; sy0 += d; dy0 += d; copyH -= d; }
-   if (dx0 < 0) { int d = -dx0; sx0 += d; dx0 += d; copyW -= d; }
-   if (dy0 < 0) { int d = -dy0; sy0 += d; dy0 += d; copyH -= d; }
+   if (dx0 < vx0) { int d = vx0 - dx0; sx0 += d; dx0 += d; copyW -= d; }
+   if (dy0 < vy0) { int d = vy0 - dy0; sy0 += d; dy0 += d; copyH -= d; }
    if (sx0 + copyW > surfW) copyW = surfW - sx0;
-   if (dx0 + copyW > surfW) copyW = surfW - dx0;
+   if (dx0 + copyW > vx1) copyW = vx1 - dx0;
    if (sy0 + copyH > surfH) copyH = surfH - sy0;
-   if (dy0 + copyH > surfH) copyH = surfH - dy0;
+   if (dy0 + copyH > vy1) copyH = vy1 - dy0;
    if (copyW <= 0 || copyH <= 0)
        return;
 
@@ -754,18 +767,57 @@ static BOOL O2TryFastFillAxisAlignedRect(O2Context_builtin *self, O2Path *path, 
    uint8_t *base = (uint8_t *)O2SurfaceGetPixelBytes(targetSurface);
    if (base != NULL) {
        size_t rowBytes = (size_t)copyW * bpp;
-       if (dy0 > sy0) {
-           for (int r = copyH - 1; r >= 0; r--) {
-               memmove(base + (size_t)(dy0 + r) * bpr + (size_t)dx0 * bpp,
-                       base + (size_t)(sy0 + r) * bpr + (size_t)sx0 * bpp,
-                       rowBytes);
+       if (self->_clipMask == nil) {
+           if (dy0 > sy0) {
+               for (int r = copyH - 1; r >= 0; r--) {
+                   memmove(base + (size_t)(dy0 + r) * bpr + (size_t)dx0 * bpp,
+                           base + (size_t)(sy0 + r) * bpr + (size_t)sx0 * bpp,
+                           rowBytes);
+               }
+           } else {
+               for (int r = 0; r < copyH; r++) {
+                   memmove(base + (size_t)(dy0 + r) * bpr + (size_t)dx0 * bpp,
+                           base + (size_t)(sy0 + r) * bpr + (size_t)sx0 * bpp,
+                           rowBytes);
+               }
            }
        } else {
-           for (int r = 0; r < copyH; r++) {
-               memmove(base + (size_t)(dy0 + r) * bpr + (size_t)dx0 * bpp,
-                       base + (size_t)(sy0 + r) * bpr + (size_t)sx0 * bpp,
-                       rowBytes);
+           uint8_t *covRow = (uint8_t *)malloc((size_t)copyW);
+           uint8_t *tmpRow = (dy0 == sy0 && dx0 != sx0) ? (uint8_t *)malloc(rowBytes) : NULL;
+           if (covRow != NULL && (dy0 != sy0 || dx0 == sx0 || tmpRow != NULL)) {
+               int rStart = (dy0 > sy0) ? (copyH - 1) : 0;
+               int rEnd = (dy0 > sy0) ? -1 : copyH;
+               int rStep = (dy0 > sy0) ? -1 : 1;
+               for (int r = rStart; r != rEnd; r += rStep) {
+                   uint8_t *dstRow = base + (size_t)(dy0 + r) * bpr + (size_t)dx0 * bpp;
+                   const uint8_t *srcRow = base + (size_t)(sy0 + r) * bpr + (size_t)sx0 * bpp;
+                   if (tmpRow != NULL) {
+                       memcpy(tmpRow, srcRow, rowBytes);
+                       srcRow = tmpRow;
+                   }
+                   O2ClipMaskReadSpan_a8u(self->_clipMask, dx0, dy0 + r, covRow, copyW);
+                   for (int x = 0; x < copyW; x++) {
+                       uint8_t cov = covRow[x];
+                       if (cov == 0)
+                           continue;
+                       uint8_t *dstPx = dstRow + (size_t)x * bpp;
+                       const uint8_t *srcPx = srcRow + (size_t)x * bpp;
+                       if (cov == 255) {
+                           memcpy(dstPx, srcPx, bpp);
+                       } else if (bpp == 4) {
+                           unsigned inv = 255u - (unsigned)cov;
+                           dstPx[0] = (uint8_t)(((unsigned)dstPx[0] * inv + (unsigned)srcPx[0] * cov + 127u) / 255u);
+                           dstPx[1] = (uint8_t)(((unsigned)dstPx[1] * inv + (unsigned)srcPx[1] * cov + 127u) / 255u);
+                           dstPx[2] = (uint8_t)(((unsigned)dstPx[2] * inv + (unsigned)srcPx[2] * cov + 127u) / 255u);
+                           dstPx[3] = (uint8_t)(((unsigned)dstPx[3] * inv + (unsigned)srcPx[3] * cov + 127u) / 255u);
+                       } else if (cov >= 128) {
+                           memcpy(dstPx, srcPx, bpp);
+                       }
+                   }
+               }
            }
+           free(tmpRow);
+           free(covRow);
        }
    }
    O2SurfaceUnlock(targetSurface);
