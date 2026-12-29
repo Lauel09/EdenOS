@@ -199,15 +199,27 @@ static void dock_on_lock_state_changed(bool locked, void *ctx) {
             dock->pending_dismiss_tip = 1;
             need_signal = 1;
         }
+        if (dock->confirm_open) {
+            dock->confirm_open = 0;
+            dock->confirm_hover_btn = 0;
+            dock->pending_dismiss_confirm = 1;
+            need_signal = 1;
+        }
+        if (dock->drag_win != NULL || dock->drag.mode != DOCK_DRAG_NONE) {
+            dock_drag_cancel(&dock->drag);
+            dock->pending_dismiss_drag = 1;
+            need_signal = 1;
+        }
+        if (dock_divider_cancel_drag(&dock->divider, false, NULL)) {
+            need_signal = 1;
+        }
         if (dock->hover_active || dock->hover_idx != -1 || dock->press_idx != -1 ||
-            dock->press_state.active || dock_drag_is_active(&dock->drag) || dock->confirm_open) {
+            dock->press_state.active) {
             dock->hover_active = 0;
             dock->hover_local_axis = -1;
             dock->hover_idx = -1;
             dock->press_idx = -1;
             dock_press_reset(&dock->press_state);
-            dock_drag_cancel(&dock->drag);
-            dock->confirm_open = 0;
             dock->pointer_dirty = 0;
             dock_anim_cancel_hover(&dock->anim);
             need_signal = 1;
@@ -698,15 +710,21 @@ static void dock_ev_on_overlay_dismiss(void *vctx) {
     HSUISurfaceWindow *ctx_out = NULL;
     HSUISurfaceWindow *stack_out = NULL;
     HSUISurfaceWindow *tip_out = NULL;
+    HSUISurfaceWindow *confirm_out = NULL;
+    HSUISurfaceWindow *drag_out = NULL;
     int need_render = 0;
 
     pthread_mutex_lock(&dock->lock);
     uint64_t dismiss_ctx = dock->pending_dismiss_ctx_gen;
     uint64_t dismiss_stack = dock->pending_dismiss_stack_gen;
     int dismiss_tip = dock->pending_dismiss_tip;
+    int dismiss_confirm = dock->pending_dismiss_confirm;
+    int dismiss_drag = dock->pending_dismiss_drag;
     dock->pending_dismiss_ctx_gen = 0;
     dock->pending_dismiss_stack_gen = 0;
     dock->pending_dismiss_tip = 0;
+    dock->pending_dismiss_confirm = 0;
+    dock->pending_dismiss_drag = 0;
 
     if (dismiss_ctx != 0u && dock->ctx_open && dock->ctx_open_gen == dismiss_ctx) {
         dock->ctx_open = 0;
@@ -714,6 +732,9 @@ static void dock_ev_on_overlay_dismiss(void *vctx) {
         dock->ctx_tile_idx = -1;
         dock->ctx_hover_row = -1;
         dock->ctx_state.hoveredIndex = -1;
+        dock->sub_open = 0;
+        dock->sub_hover_row = -1;
+        dock->sub_state.hoveredIndex = -1;
         dock->hover_active = 0;
         dock->hover_local_axis = -1;
         dock->hover_idx = -1;
@@ -740,14 +761,29 @@ static void dock_ev_on_overlay_dismiss(void *vctx) {
         tip_out = dock->tip_win;
         need_render = 1;
     }
+    if (dismiss_confirm && dock->confirm_win != NULL) {
+        dock->confirm_open = 0;
+        dock->confirm_hover_btn = 0;
+        confirm_out = dock->confirm_win;
+    }
+    if (dismiss_drag && dock->drag_win != NULL) {
+        drag_out = dock->drag_win;
+    }
     pthread_mutex_unlock(&dock->lock);
 
-    if (ctx_out != NULL)
+    if (ctx_out != NULL) {
+        if (dock->sub_win != NULL)
+            (void)HSUISurfaceWindowHide(dock->sub_win);
         (void)HSUISurfaceWindowHide(ctx_out);
+    }
     if (stack_out != NULL)
         (void)HSUISurfaceWindowHide(stack_out);
     if (tip_out != NULL)
         (void)HSUISurfaceWindowHide(tip_out);
+    if (confirm_out != NULL)
+        (void)HSUISurfaceWindowHide(confirm_out);
+    if (drag_out != NULL)
+        (void)HSUISurfaceWindowHide(drag_out);
     if (need_render) {
         dock_disarm_hover_watchdog(dock);
         dock_render(dock);
@@ -795,6 +831,7 @@ static void dock_state_init_instance(dock_state_t *dock) {
     dock_drag_init(&dock->drag);
     dock_prefs_init_defaults(&dock->prefs);
     dock_autohide_init(&dock->autohide, 0);
+    dock->trash_watch_fd = -1;
     (void)dock_trash_dir_path(dock->trash_dir, sizeof(dock->trash_dir));
     dock->trash_item_count = dock_trash_count_items(dock->trash_dir);
     dock->ctx_tile_idx = -1;
@@ -1073,6 +1110,7 @@ int main(int argc, char **argv) {
                                                   kCFRunLoopDefaultMode);
     }
     dock_ext_drag_start(dock);
+    dock_trash_watch_start(dock);
 
     dock_ev_ctx_t ev_ctx;
     memset(&ev_ctx, 0, sizeof(ev_ctx));
@@ -1244,6 +1282,7 @@ int main(int argc, char **argv) {
         close(dock->sig_pipe[1]);
     dock_event_loop_destroy(&dock->event_loop);
 
+    dock_trash_watch_stop(dock);
     dock_ext_drag_stop(dock);
     if (dock->drag_win != NULL)
         HSUISurfaceWindowDestroy(dock->drag_win);
@@ -1251,6 +1290,8 @@ int main(int argc, char **argv) {
         HSUISurfaceWindowDestroy(dock->confirm_win);
     if (dock->tip_win != NULL)
         HSUISurfaceWindowDestroy(dock->tip_win);
+    if (dock->sub_win != NULL)
+        HSUISurfaceWindowDestroy(dock->sub_win);
     if (dock->ctx_win != NULL)
         HSUISurfaceWindowDestroy(dock->ctx_win);
     if (dock->stack_win != NULL)

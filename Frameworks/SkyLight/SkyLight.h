@@ -106,7 +106,11 @@ int SLSClearWindowTags(CGSConnectionID cid, CGSWindowID wid,
  * window's backing scale. Callers must pass points, never pixels. */
 int SLSSetWindowShadowAndRimParameters(CGSConnectionID cid, CGSWindowID wid,
         CGFloat stdDev, CGFloat density, int offsetX, int offsetY, int flags);
-/* Apple: CGSCopyWindowProperty / CGSSetWindowProperty. */
+/* Apple: CGSCopyWindowProperty / CGSSetWindowProperty.
+ * SLSCopyWindowProperty follows the Copy rule: on success with a stored value
+ * it returns a retained CFTypeRef in *value that the caller owns and must
+ * CFRelease, even when the value is not the type the caller expects.  An
+ * unknown key or a NULL stored value returns success with *value == NULL. */
 int SLSCopyWindowProperty(CGSConnectionID cid, CGSWindowID wid,
                           const void *key, void **value);
 int SLSSetWindowProperty(CGSConnectionID cid, CGSWindowID wid,
@@ -268,6 +272,17 @@ int SLSSetCursorVisible(CGSConnectionID cid, int visible);
 int SLSWarpCursorPosition(CGSConnectionID cid, float x, float y);
 int SLSGetCurrentCursorLocation(CGSConnectionID cid, CGPoint *outPoint);
 int SLSGetCurrentMouseButtonState(int ignored, unsigned int *outState);
+/* Eden extension (not Apple ABI): lock-free read of the server's combined
+ * hardware input state.  buttons uses HID/CGMouseButton bits (bit 0 left,
+ * 1 right, 2 center); keys is a 128-bit bitset of macOS virtual keycodes;
+ * flags uses CGEventFlags modifier bits. */
+typedef struct SLSInputState {
+    uint32_t buttons;
+    uint32_t reserved;
+    uint64_t flags;
+    uint64_t keys[2];
+} SLSInputState;
+int SLSGetCurrentInputState(SLSInputState *outState);
 /* out-pointer is a mach_port_t. */
 int SLSGetEventPort(CGSConnectionID cid, unsigned int *outPort);
 /* Process-wide application hide/show state (WindowServer-backed). */

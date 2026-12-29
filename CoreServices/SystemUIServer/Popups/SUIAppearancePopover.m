@@ -78,7 +78,7 @@ static void sui_appear_live_set_blur(bool enabled) {
 
 static void sui_appear_live_open_settings(void) {
 #ifndef HSUI_HOST_TEST
-    (void)sui_open_system_settings();
+    (void)sui_open_system_settings_page("appearance");
 #endif
 }
 

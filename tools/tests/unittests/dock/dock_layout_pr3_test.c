@@ -163,12 +163,91 @@ static void test_recent_apps_ring(void) {
     printf("PASS test_recent_apps_ring\n");
 }
 
+static void test_popup_rect_left_right_beside_icon(void) {
+    /* Review #12: on Left and Right, popups must open beside the icon, not above bottom. */
+    int groups[] = {0, 0, 0, 2, 2};
+    dock_layout_metrics_t ml, mr;
+    dock_layout_tile_t tl[5], tr[5];
+    dock_layout_rect_t pill, rest, pop;
+
+    dock_layout_compute_metrics_orient(DOCK_ORIENT_LEFT, 1920, 1080, 1.0, 0, 5, 1, 48.0, 0.45f,
+                                       &ml);
+    dock_layout_compute_tiles_anim(&ml, groups, 5, 0.0f, -1.0f, tl, &pill, &rest);
+    int anchor_yl = ml.dock_y + tl[1].local_y;
+    dock_layout_popup_rect(&ml, tl, 5, 1, 1920, anchor_yl, 180, 140, &pop);
+    int left_pill_right = ml.dock_x + ml.pill_cross_local + ml.pill_thick_px;
+    assert(pop.x >= left_pill_right);
+    assert(pop.y + pop.h / 2 >= anchor_yl - 40 && pop.y + pop.h / 2 <= anchor_yl + 40);
+
+    dock_layout_compute_metrics_orient(DOCK_ORIENT_RIGHT, 1920, 1080, 1.0, 0, 5, 1, 48.0, 0.45f,
+                                       &mr);
+    dock_layout_compute_tiles_anim(&mr, groups, 5, 0.0f, -1.0f, tr, &pill, &rest);
+    int anchor_yr = mr.dock_y + tr[1].local_y;
+    dock_layout_popup_rect(&mr, tr, 5, 1, 1920, anchor_yr, 180, 140, &pop);
+    int right_pill_left = mr.dock_x + mr.pill_cross_local;
+    assert(pop.x + pop.w <= right_pill_left);
+    assert(pop.y + pop.h / 2 >= anchor_yr - 40 && pop.y + pop.h / 2 <= anchor_yr + 40);
+    printf("PASS test_popup_rect_left_right_beside_icon\n");
+}
+
+static void test_divider_cancel_on_lock_and_esc(void) {
+    /* Review #13: screen lock and Esc must clear divider.dragging (and Esc restores size). */
+    dock_divider_state_t div;
+    memset(&div, 0, sizeof(div));
+    double tile_sz = 48.0;
+    dock_divider_begin_drag(&div, DOCK_ORIENT_BOTTOM, 500, 1020, tile_sz);
+    assert(div.dragging == 1);
+    tile_sz = dock_divider_update_drag(&div, DOCK_ORIENT_BOTTOM, 1.0, 500, 990);
+    assert(fabs(tile_sz - 78.0) < 0.01);
+
+    /* Lock clears dragging without resizing further */
+    assert(dock_divider_cancel_drag(&div, false, NULL));
+    assert(div.dragging == 0);
+    assert(!dock_divider_cancel_drag(&div, false, NULL));
+
+    /* Esc clears dragging AND restores start_tile_size_pt */
+    dock_divider_begin_drag(&div, DOCK_ORIENT_BOTTOM, 500, 1020, 48.0);
+    tile_sz = dock_divider_update_drag(&div, DOCK_ORIENT_BOTTOM, 1.0, 500, 996);
+    assert(fabs(tile_sz - 72.0) < 0.01);
+    assert(dock_divider_cancel_drag(&div, true, &tile_sz));
+    assert(div.dragging == 0);
+    assert(fabs(tile_sz - 48.0) < 0.01);
+    printf("PASS test_divider_cancel_on_lock_and_esc\n");
+}
+
+static void test_recents_dirty_flag_and_autohide_slide_toggle(void) {
+    /* Review #14: dock_recents_record reports true only when order actually changes. */
+    char recents[DOCK_MAX_RECENTS][256];
+    int count = 0;
+    assert(dock_recents_record(recents, &count, DOCK_MAX_RECENTS, "/Applications/A.app"));
+    assert(!dock_recents_record(recents, &count, DOCK_MAX_RECENTS, "/Applications/A.app"));
+    assert(dock_recents_record(recents, &count, DOCK_MAX_RECENTS, "/Applications/B.app"));
+    assert(dock_recents_record(recents, &count, DOCK_MAX_RECENTS, "/Applications/A.app"));
+    assert(strcmp(recents[0], "/Applications/A.app") == 0);
+    assert(strcmp(recents[1], "/Applications/B.app") == 0);
+
+    /* Review #16: toggling autohide via menu slides reveal_current instead of snapping. */
+    dock_autohide_state_t ah;
+    dock_autohide_init(&ah, 0);
+    assert(ah.reveal_current == 1.0);
+    dock_autohide_set_enabled(&ah, 1);
+    assert(ah.reveal_current == 1.0);
+    assert(ah.reveal_target == 0.0);
+    assert(dock_autohide_is_active(&ah));
+    assert(dock_autohide_step(&ah, 1.0 / 60.0, 1000000000ULL));
+    assert(ah.reveal_current > 0.0 && ah.reveal_current < 1.0);
+    printf("PASS test_recents_dirty_flag_and_autohide_slide_toggle\n");
+}
+
 int main(void) {
     test_positions_and_shrink_to_fit();
     test_prefs_clamping_and_mag_boost();
     test_autohide_edge_delay_and_slide();
     test_divider_hit_and_drag_resize();
     test_recent_apps_ring();
+    test_popup_rect_left_right_beside_icon();
+    test_divider_cancel_on_lock_and_esc();
+    test_recents_dirty_flag_and_autohide_slide_toggle();
     printf("ALL dock_layout_pr3_test PASSED\n");
     return 0;
 }

@@ -161,9 +161,9 @@ static void test_corner_radius_pixel_override_units(void) {
     assert(fabsf(sl_backdrop_resolve_corner_radius(SL_BACKDROP_MATERIAL_POPOVER, 18.0f, 0, 2.0f) -
                  18.0f) < 1e-4f);
     assert(fabsf(sl_backdrop_resolve_corner_radius(SL_BACKDROP_MATERIAL_MENU, -1.0f, 0, 2.0f) -
-                 18.0f) < 1e-4f); /* preset 9pt * 2 */
+                 18.0f) < 1e-4f); /* HarmonyMetrics menu 9pt * 2 */
     assert(fabsf(sl_backdrop_resolve_corner_radius(SL_BACKDROP_MATERIAL_DOCK, -1.0f, 0, 1.0f) -
-                 16.0f) < 1e-4f);
+                 21.0f) < 1e-4f); /* HarmonyMetrics Dock radius 21pt */
     assert(fabsf(sl_backdrop_resolve_corner_radius(SL_BACKDROP_MATERIAL_NONE, -1.0f, 1, 2.0f) -
                  20.0f) < 1e-4f); /* titled default 10pt * 2 */
     assert(fabsf(sl_backdrop_resolve_corner_radius(SL_BACKDROP_MATERIAL_NONE, 0.0f, 0, 2.0f)) <
@@ -177,6 +177,48 @@ static void test_corner_radius_pixel_override_units(void) {
     assert(fabsf(sl_backdrop_resolve_corner_radius(SL_BACKDROP_MATERIAL_NONE, -1.0f, 1, 1.0f) -
                  6.0f) < 1e-4f); /* Classic titled default 6pt */
     sl_backdrop_set_harmony_style(SL_HARMONY_THEME_MODERN, 0);
+}
+
+static void test_shell_radius_presets_match_harmony_metrics(void) {
+    /* HarmonyMetrics.h is the single owner of shell/material radii. */
+    static const int32_t mats[3] = {SL_BACKDROP_MATERIAL_MENU, SL_BACKDROP_MATERIAL_POPOVER,
+                                    SL_BACKDROP_MATERIAL_DOCK};
+    for (int theme = 0; theme < 2; theme++) {
+        uint32_t family = theme == 0 ? HM_THEME_FAMILY_MODERN : HM_THEME_FAMILY_CLASSIC;
+        double expected[3] = {hm_menu_corner_radius_pt(family), hm_popover_corner_radius_pt(family),
+                              hm_dock_corner_radius_pt(family)};
+        sl_backdrop_set_harmony_style(
+            theme == 0 ? SL_HARMONY_THEME_MODERN : SL_HARMONY_THEME_CLASSIC, 0);
+        for (int i = 0; i < 3; i++) {
+            sl_backdrop_preset_t p;
+            sl_backdrop_get_preset(mats[i], &p);
+            if (fabsf(p.corner_radius - (float)expected[i]) >= 1e-4f) {
+                printf("radius mismatch mat=%d theme=%d preset=%.1f metrics=%.1f\n", mats[i], theme,
+                       p.corner_radius, expected[i]);
+            }
+            assert(fabsf(p.corner_radius - (float)expected[i]) < 1e-4f);
+        }
+    }
+    sl_backdrop_set_harmony_style(SL_HARMONY_THEME_MODERN, 0);
+
+    /* A Dock shorter than twice its 21pt radius clamps the corner to half
+     * its height: corners stay clear while the middle of the edge is filled. */
+    const int W = 96, H = 18;
+    uint8_t *fb = (uint8_t *)calloc((size_t)W * (size_t)H * 4u, 1u);
+    assert(fb != NULL);
+    int prev_blur = sl_backdrop_blur_is_enabled();
+    sl_backdrop_set_blur_enabled(1);
+    sl_backdrop_preset_t dock;
+    sl_backdrop_get_preset(SL_BACKDROP_MATERIAL_DOCK, &dock);
+    sl_clip_rect_t dirty = {0, 0, W, H};
+    sl_backdrop_apply_bgra(fb, W, H, W * 4u, dirty, 91, 0, 0, W, H, SL_BACKDROP_MATERIAL_DOCK, 0,
+                           dock.blur_radius, dock.corner_radius, -1.0f, 1.0f, 1.0f);
+    assert(fb[0 * 4u + 3u] == 0);
+    assert(fb[((size_t)(W - 1) * 4u) + 3u] == 0);
+    assert(fb[((size_t)((H / 2) * W)) * 4u + 3u] >= 200);
+    assert(fb[((size_t)((H / 2) * W) + (W - 1)) * 4u + 3u] >= 200);
+    sl_backdrop_set_blur_enabled(prev_blur);
+    free(fb);
 }
 
 static void test_alpha_shape_policy(void) {
@@ -1218,6 +1260,7 @@ int main(void) {
     test_window_resolution_and_has_shadow_no();
     test_transparent_borderless_shape_shadow();
     test_corner_radius_pixel_override_units();
+    test_shell_radius_presets_match_harmony_metrics();
     test_alpha_shape_policy();
     test_gaussian_rounded_rect_corners();
     test_alpha_shape_shadow_and_cache();

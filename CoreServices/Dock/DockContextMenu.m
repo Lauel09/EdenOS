@@ -31,6 +31,8 @@ static void dock_build_ctx_hsui_items(const dock_ctx_item_t *src, int count, HSU
         } else {
             dst[i].kind = HSUIControlKindMenuRow;
             dst[i].enabled = (src[i].enabled != 0);
+            dst[i].checked = (src[i].checked != 0);
+            dst[i].hasSubmenu = (src[i].has_submenu != 0);
             dst[i].label = src[i].label;
         }
     }
@@ -103,9 +105,175 @@ void dock_render_ctx(dock_state_t *dock) {
     (void)HSUISurfaceWindowDraw(win, dock_ctx_draw_cb, &dctx);
 }
 
+void dock_close_submenu(dock_state_t *dock) {
+    if (!dock)
+        return;
+    HSUISurfaceWindow *swin = NULL;
+    pthread_mutex_lock(&dock->lock);
+    if (!dock->sub_open) {
+        pthread_mutex_unlock(&dock->lock);
+        return;
+    }
+    dock->sub_open = 0;
+    dock->sub_hover_row = -1;
+    dock->sub_state.hoveredIndex = -1;
+    swin = dock->sub_win;
+    pthread_mutex_unlock(&dock->lock);
+    if (swin)
+        (void)HSUISurfaceWindowHide(swin);
+}
+
+void dock_render_submenu(dock_state_t *dock) {
+    if (!dock)
+        return;
+    int W = 0, H = 0, X = 0, Y = 0, item_count = 0, hover_row = -1;
+    double raw_scale = 1.0;
+    HSUITheme theme_snap;
+    dock_ctx_item_t local_items[4];
+    HSUIPopoverItem hsui_items[4];
+    HSUILayoutResult layout_snap;
+    HSUIControlsState state_snap;
+    HSUISurfaceWindow *win = NULL;
+
+    pthread_mutex_lock(&dock->lock);
+    if (!dock->sub_win || !dock->sub_open) {
+        pthread_mutex_unlock(&dock->lock);
+        return;
+    }
+    X = dock->sub_x;
+    Y = dock->sub_y;
+    W = dock->sub_w;
+    H = dock->sub_h;
+    item_count = dock->sub_item_count;
+    if (item_count > 4)
+        item_count = 4;
+    memcpy(local_items, dock->sub_items, (size_t)item_count * sizeof(local_items[0]));
+    hover_row = dock->sub_hover_row;
+    raw_scale = dock->backing_scale;
+    theme_snap = dock->theme;
+    win = dock->sub_win;
+    dock_build_ctx_hsui_items(dock->sub_items, item_count, dock->sub_hsui_items);
+    (void)HSUIPopoverLayoutCompute(&dock->theme, HM_SHELL_SURFACE_MENU, 132.0, dock->sub_hsui_items,
+                                   (size_t)item_count, &dock->sub_layout);
+    layout_snap = dock->sub_layout;
+    HSUIControlsStateInit(&dock->sub_state);
+    dock->sub_state.hoveredIndex = hover_row;
+    state_snap = dock->sub_state;
+    pthread_mutex_unlock(&dock->lock);
+
+    if (!theme_snap.valid)
+        dock_surface_fallback_theme(&theme_snap, 0, CUIHarmonyThemeFamilyModern, 0);
+    if (!layout_snap.valid)
+        return;
+
+    dock_build_ctx_hsui_items(local_items, item_count, hsui_items);
+    double sc = hm_clamp_scale(raw_scale);
+    (void)HSUISurfaceWindowSetFrame(win, hm_px_to_pt((double)X, sc), hm_px_to_pt((double)Y, sc),
+                                    hm_px_to_pt((double)W, sc), hm_px_to_pt((double)H, sc), sc);
+    (void)HSUISurfaceWindowApplyTheme(win, &theme_snap);
+    dock_ctx_draw_ctx_t dctx = {
+        .theme = &theme_snap,
+        .items = hsui_items,
+        .layout = &layout_snap,
+        .state = &state_snap,
+    };
+    (void)HSUISurfaceWindowDraw(win, dock_ctx_draw_cb, &dctx);
+}
+
+void dock_open_position_submenu(dock_state_t *dock, int parent_row_idx) {
+    if (!dock)
+        return;
+    HSUITheme theme_snap;
+    double sc = 1.0;
+    int sx = 0, sy = 0, sw = 0, sh = 0;
+
+    pthread_mutex_lock(&dock->lock);
+    if (!dock->ctx_open || dock->screen_locked) {
+        pthread_mutex_unlock(&dock->lock);
+        return;
+    }
+    sc = hm_clamp_scale(dock->backing_scale);
+    theme_snap = dock->theme;
+    if (!theme_snap.valid)
+        dock_surface_fallback_theme(&theme_snap, 0, CUIHarmonyThemeFamilyModern, 0);
+
+    dock->sub_item_count = 0;
+    dock->sub_hover_row = -1;
+
+    dock_ctx_item_t *it = &dock->sub_items[dock->sub_item_count++];
+    memset(it, 0, sizeof(*it));
+    it->action = CTX_ACT_POS_LEFT;
+    it->enabled = 1;
+    it->checked = (dock->prefs.orientation == DOCK_ORIENT_LEFT) ? 1 : 0;
+    snprintf(it->label, sizeof(it->label), "Left");
+
+    it = &dock->sub_items[dock->sub_item_count++];
+    memset(it, 0, sizeof(*it));
+    it->action = CTX_ACT_POS_BOTTOM;
+    it->enabled = 1;
+    it->checked = (dock->prefs.orientation == DOCK_ORIENT_BOTTOM) ? 1 : 0;
+    snprintf(it->label, sizeof(it->label), "Bottom");
+
+    it = &dock->sub_items[dock->sub_item_count++];
+    memset(it, 0, sizeof(*it));
+    it->action = CTX_ACT_POS_RIGHT;
+    it->enabled = 1;
+    it->checked = (dock->prefs.orientation == DOCK_ORIENT_RIGHT) ? 1 : 0;
+    snprintf(it->label, sizeof(it->label), "Right");
+
+    dock_build_ctx_hsui_items(dock->sub_items, dock->sub_item_count, dock->sub_hsui_items);
+    HSUIControlsStateInit(&dock->sub_state);
+    if (!HSUIPopoverLayoutCompute(&theme_snap, HM_SHELL_SURFACE_MENU, 132.0, dock->sub_hsui_items,
+                                  (size_t)dock->sub_item_count, &dock->sub_layout)) {
+        pthread_mutex_unlock(&dock->lock);
+        return;
+    }
+
+    sw = hm_pt_to_px(132.0, sc);
+    sh = hm_pt_to_px(dock->sub_layout.totalHeightPt, sc);
+    int row_y = dock->ctx_y;
+    if (parent_row_idx >= 0 && parent_row_idx < dock->ctx_item_count)
+        row_y = dock->ctx_y + dock->ctx_items[parent_row_idx].y0;
+    int overlap = hm_pt_to_px(2.0, sc);
+    int pad = hm_pt_to_px(8.0, sc);
+    sx = dock->ctx_x + dock->ctx_w - overlap;
+    if (sx + sw > dock->disp_w - pad)
+        sx = dock->ctx_x - sw + overlap;
+    if (sx < pad)
+        sx = pad;
+    sy = row_y - hm_pt_to_px(4.0, sc);
+    int min_y = hm_pt_to_px(HM_MENUBAR_HEIGHT_PT + 4.0, sc);
+    if (sy < min_y)
+        sy = min_y;
+    if (sy + sh > dock->disp_h - pad)
+        sy = dock->disp_h - pad - sh;
+
+    dock->sub_x = sx;
+    dock->sub_y = sy;
+    dock->sub_w = sw;
+    dock->sub_h = sh;
+    dock->sub_open = 1;
+    pthread_mutex_unlock(&dock->lock);
+
+    if (!dock->sub_win) {
+        dock->sub_win =
+            dock_create_surface_window(dock, HM_SHELL_SURFACE_MENU, HM_WIN_LEVEL_POPUP_MENU + 1, sx,
+                                       sy, sw, sh, sc, false, &theme_snap);
+        if (!dock->sub_win) {
+            pthread_mutex_lock(&dock->lock);
+            dock->sub_open = 0;
+            pthread_mutex_unlock(&dock->lock);
+            return;
+        }
+    }
+    dock_render_submenu(dock);
+    (void)HSUISurfaceWindowShow(dock->sub_win);
+}
+
 void dock_close_ctx(dock_state_t *dock) {
     if (!dock)
         return;
+    dock_close_submenu(dock);
     HSUISurfaceWindow *win = NULL;
     uint64_t close_gen = 0;
     pthread_mutex_lock(&dock->lock);
@@ -263,10 +431,12 @@ void dock_open_ctx(dock_state_t *dock, int tile_idx) {
     if (dock->ctx_h > max_h)
         dock->ctx_h = max_h;
 
-    int anchor_x = dock->metrics.dock_x + dock->tiles[tile_idx].local_x;
+    int anchor_axis = (dock->metrics.orientation != DOCK_ORIENT_BOTTOM)
+                          ? (dock->metrics.dock_y + dock->tiles[tile_idx].local_y)
+                          : (dock->metrics.dock_x + dock->tiles[tile_idx].local_x);
     dock_layout_rect_t pop_rect;
-    dock_layout_popup_rect(&dock->metrics, ltiles, lcount, dock->hover_idx, dock->disp_w, anchor_x,
-                           dock->ctx_w, dock->ctx_h, &pop_rect);
+    dock_layout_popup_rect(&dock->metrics, ltiles, lcount, dock->hover_idx, dock->disp_w,
+                           anchor_axis, dock->ctx_w, dock->ctx_h, &pop_rect);
     dock->ctx_x = pop_rect.x;
     dock->ctx_y = pop_rect.y;
     dock->ctx_open = 1;
@@ -356,24 +526,10 @@ void dock_open_divider_ctx(dock_state_t *dock, int anchor_x, int anchor_y) {
 
     it = &dock->ctx_items[dock->ctx_item_count++];
     memset(it, 0, sizeof(*it));
-    it->action = CTX_ACT_POS_LEFT;
+    it->action = CTX_ACT_SUBMENU_POSITION;
     it->enabled = 1;
-    snprintf(it->label, sizeof(it->label), "%sPosition on Left",
-             dock->prefs.orientation == DOCK_ORIENT_LEFT ? "* " : "  ");
-
-    it = &dock->ctx_items[dock->ctx_item_count++];
-    memset(it, 0, sizeof(*it));
-    it->action = CTX_ACT_POS_BOTTOM;
-    it->enabled = 1;
-    snprintf(it->label, sizeof(it->label), "%sPosition on Bottom",
-             dock->prefs.orientation == DOCK_ORIENT_BOTTOM ? "* " : "  ");
-
-    it = &dock->ctx_items[dock->ctx_item_count++];
-    memset(it, 0, sizeof(*it));
-    it->action = CTX_ACT_POS_RIGHT;
-    it->enabled = 1;
-    snprintf(it->label, sizeof(it->label), "%sPosition on Right",
-             dock->prefs.orientation == DOCK_ORIENT_RIGHT ? "* " : "  ");
+    it->has_submenu = 1;
+    snprintf(it->label, sizeof(it->label), "Position on Screen");
 
     it = &dock->ctx_items[dock->ctx_item_count++];
     memset(it, 0, sizeof(*it));
@@ -478,7 +634,8 @@ void dock_execute_ctx_action(dock_state_t *dock, int action, const dock_tile_t *
         pthread_mutex_lock(&dock->lock);
         if (action == CTX_ACT_TOGGLE_AUTOHIDE) {
             dock->prefs.autohide = !dock->prefs.autohide;
-            dock_autohide_init(&dock->autohide, dock->prefs.autohide);
+            /* Slide smoothly instead of snapping reveal_current. */
+            dock_autohide_set_enabled(&dock->autohide, dock->prefs.autohide);
         } else if (action == CTX_ACT_TOGGLE_MAGNIFICATION) {
             dock->prefs.magnification = !dock->prefs.magnification;
         } else if (action == CTX_ACT_POS_LEFT) {

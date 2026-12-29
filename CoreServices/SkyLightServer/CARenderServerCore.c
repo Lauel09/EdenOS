@@ -153,7 +153,6 @@ struct ca_display_state {
     uint32_t perf_dead_cleanups;
     uint64_t perf_anim_frames;
     uint32_t scale_changes;
-    int last_dark_mode;
     int hw_cursor_ready;
     int hw_cursor_bitmap_ok;
     uint32_t hw_cursor_shape;
@@ -233,7 +232,6 @@ static void ca_publish_stats_snapshot_locked(void) {
     snap.full_flushes = g_disp.perf.full_flushes;
     snap.last_teardown_us = g_disp.perf_last_teardown_us;
     snap.dead_cleanups = g_disp.perf_dead_cleanups;
-    snap.dark_mode = (uint32_t)g_disp.last_dark_mode;
     snap.backing_scale = (g_disp.backing_scale >= 1.0f) ? g_disp.backing_scale : 1.0f;
     snap.scale_changes = g_disp.scale_changes;
     snap.anim_frames = g_disp.perf_anim_frames;
@@ -3193,6 +3191,7 @@ void ca_render_server_get_comp_stats(ca_msg_comp_stats_rep_t *out) {
     sls_get_choreography_stats(&cs);
     ca_desktop_snapshot_t desk;
     sls_get_desktop_snapshot(&desk);
+    out->dark_mode = (uint32_t)(desk.dark_mode ? 1 : 0);
     if (desk.min_anim_surface != NULL)
         CFRelease(desk.min_anim_surface);
     if (desk.drag_overlay_surface != NULL)
@@ -3246,42 +3245,17 @@ static void composite_window_in_clip_locked(uint8_t *base, size_t bpr, struct ca
                    : (win->backdrop_appearance == SL_BACKDROP_APPEARANCE_DARK) ? 1
                                                                                : desk->dark_mode;
 
-    uint64_t avg_frame_us = ca_perf_counters_avg_us(&g_disp.perf);
-    int interactive_op = (win->dragging || win->resizing);
-
-    /* Adaptive fast backdrop tint during active drag/resize at 2x HiDPI (or
-     * x86_64 TCG): keeps drag frames fast while the cached Gaussian shadow
-     * stays visible and moves with the window. */
-    int tcg_fast =
-        (interactive_op && (g_disp.backing_scale >= 1.5f || g_disp.perf.last_us > 12000ULL ||
-                            (g_disp.perf.frames >= 3ULL && avg_frame_us > 12000ULL)));
-
     /* A. Real separable backdrop blur + vibrancy + Light/Dark glass tint
      *    (applied BEFORE this window's own drop shadow so the padded blur
-     *    ROI samples clean unshadowed background with zero self-shadow bleed). */
+     *    ROI samples clean unshadowed background with zero self-shadow bleed).
+     *    Keep real blur during interactive drags/resizes too: the cached
+     *    output path makes unchanged backdrops cheap without swapping in a
+     *    flat tint that pops the glass surface mid-gesture (#149). */
     if (has_backdrop) {
-        if (tcg_fast) {
-            struct ca_clip bclip =
-                clip_intersect(dirty, (struct ca_clip){fx, fy, fx + fw, fy + fh});
-            if (bclip.x0 < bclip.x1 && bclip.y0 < bclip.y1) {
-                uint32_t tr = eff_dark ? 0x1Fu : 0xF3u;
-                uint32_t tg = eff_dark ? 0x1Du : 0xEFu;
-                uint32_t tb = eff_dark ? 0x1Au : 0xE6u;
-                uint32_t ta = (uint32_t)(0.92f * win->alpha * 255.0f);
-                if (ta > 255u)
-                    ta = 255u;
-                int32_t bw = bclip.x1 - bclip.x0;
-                for (int y = bclip.y0; y < bclip.y1; y++) {
-                    uint32_t *drow = (uint32_t *)(base + (size_t)y * bpr) + bclip.x0;
-                    ca_blend_straight_solid_span_bgra(drow, bw, tr, tg, tb, ta);
-                }
-            }
-        } else {
-            apply_backdrop_fast_or_blur_bgra(
-                base, g_disp.width, g_disp.height, (uint32_t)bpr, dirty, win->wid, fx, fy, fw, fh,
-                win->backdrop_material, eff_dark, win->backdrop_blur_radius, cr,
-                win->backdrop_tint_opacity, win->alpha, g_disp.backing_scale);
-        }
+        apply_backdrop_fast_or_blur_bgra(base, g_disp.width, g_disp.height, (uint32_t)bpr, dirty,
+                                         win->wid, fx, fy, fw, fh, win->backdrop_material, eff_dark,
+                                         win->backdrop_blur_radius, cr, win->backdrop_tint_opacity,
+                                         win->alpha, g_disp.backing_scale);
     }
 
     /* B. Window titlebar chrome (for titled windows) */
@@ -3400,9 +3374,26 @@ static void composite_single_rect_locked(uint8_t *base, size_t bpr, struct ca_cl
             wins[i].backdrop_material, wins[i].menubar_extra, wins[i].level, wins[i].w, wins[i].h,
             g_disp.width, g_disp.height, desk ? desk->theme_family : SL_HARMONY_THEME_MODERN,
             g_disp.backing_scale);
+        /* Only the surface rectangle actually blitted is opaque.  During a
+         * live resize with a stale client surface, the fixed-edge no-stretch
+         * blit can cover just part of the server window frame; treating the
+         * uncovered gap as occluded left stale window borders and software
+         * pointer pixels there (#413).  Clamp occlusion to the blitted rect. */
+        int32_t op_x = wins[i].x, op_y = wins[i].y, op_w = wins[i].w, op_h = wins[i].h;
+        if (wins[i].surface != NULL) {
+            int32_t sw = (int32_t)IOSurfaceGetWidth(wins[i].surface);
+            int32_t sh = (int32_t)IOSurfaceGetHeight(wins[i].surface);
+            ca_window_surface_occluder_rect(
+                wins[i].x, wins[i].y, wins[i].w, wins[i].h, wins[i].titled, wins[i].title,
+                g_disp.backing_scale, wins[i].resize_blit, wins[i].resize_part,
+                wins[i].resize_scale_num_w, wins[i].resize_scale_den_w, wins[i].resize_scale_num_h,
+                wins[i].resize_scale_den_h, sw, sh, &op_x, &op_y, &op_w, &op_h);
+            if (op_w <= 0 || op_h <= 0)
+                continue;
+        }
         ca_dirty_rect_t safe_occ;
-        if (!ca_window_safe_opaque_rect(wins[i].x, wins[i].y, wins[i].w, wins[i].h, wins[i].opaque,
-                                        has_backdrop, wins[i].alpha, wins[i].menubar_extra, 1, cr,
+        if (!ca_window_safe_opaque_rect(op_x, op_y, op_w, op_h, wins[i].opaque, has_backdrop,
+                                        wins[i].alpha, wins[i].menubar_extra, 1, cr,
                                         wins[i].titled ? 0 : 1, 1, &safe_occ))
             continue;
         int32_t ix0 = (dirty.x0 > safe_occ.x0) ? dirty.x0 : safe_occ.x0;
@@ -3503,6 +3494,37 @@ static void composite_single_rect_locked(uint8_t *base, size_t bpr, struct ca_cl
     }
 }
 
+/* Merge overlapping dirty clips so each screen region is composited once.
+ * Backdrop blur expansion can turn several small damage rects into the same
+ * full-screen ROI; compositing them separately redrew the entire desktop two
+ * or three times in one frame (#149). */
+static int ca_merge_overlapping_clips(struct ca_clip *clips, int n) {
+    int changed = 1;
+    while (changed && n > 1) {
+        changed = 0;
+        for (int i = 0; i < n; i++) {
+            for (int j = i + 1; j < n; j++) {
+                if (clips[i].x0 < clips[j].x1 && clips[j].x0 < clips[i].x1 &&
+                    clips[i].y0 < clips[j].y1 && clips[j].y0 < clips[i].y1) {
+                    if (clips[j].x0 < clips[i].x0)
+                        clips[i].x0 = clips[j].x0;
+                    if (clips[j].y0 < clips[i].y0)
+                        clips[i].y0 = clips[j].y0;
+                    if (clips[j].x1 > clips[i].x1)
+                        clips[i].x1 = clips[j].x1;
+                    if (clips[j].y1 > clips[i].y1)
+                        clips[i].y1 = clips[j].y1;
+                    clips[j] = clips[n - 1];
+                    n--;
+                    changed = 1;
+                    j = i;
+                }
+            }
+        }
+    }
+    return n;
+}
+
 int ca_render_server_composite_dirty(uint32_t *out_present_seq, uint32_t *out_crc,
                                      uint32_t *out_disp_w, uint32_t *out_disp_h) {
     ca_perf_handle_reset_trigger();
@@ -3573,7 +3595,6 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq, uint32_t *out_cr
     }
     clock_gettime(CLOCK_MONOTONIC, &t_start);
     uint64_t lock_wait_us = ca_timespec_diff_us(t_lock_req, t_start);
-    g_disp.last_dark_mode = desk.dark_mode;
     if (!g_disp.available || g_disp.comp_surface == NULL)
         ca_display_probe_locked();
 
@@ -3613,6 +3634,7 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq, uint32_t *out_cr
                 if (c.x0 < c.x1 && c.y0 < c.y1)
                     clips[nclips++] = c;
             }
+            nclips = ca_merge_overlapping_clips(clips, nclips);
         }
         /* A backdrop-blurred window samples a padded ROI around its frame, and
          * its filtered result depends on the full padded ROI, not just the
@@ -3624,31 +3646,19 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq, uint32_t *out_cr
          * can pull in another blurred window already checked in the pass. */
         if (nclips > 0 && sl_backdrop_blur_is_enabled()) {
             int32_t tb_h = ca_scaled_titlebar_h(g_disp.backing_scale);
-            ca_blur_clip_target_t targets[64];
-            size_t ntargets = 0;
-            for (size_t wi = 0; wi < nwins && ntargets < 64; wi++) {
-                const ca_window_snapshot_t *w = &wins[wi];
-                if (w->menubar_extra || w->w <= 0 || w->h <= 0 ||
-                    w->backdrop_material <= SL_BACKDROP_MATERIAL_NONE ||
-                    w->backdrop_material > SL_BACKDROP_MATERIAL_FULLSCREEN_UI)
-                    continue;
-                int32_t fx = w->x;
-                int32_t fy = w->titled ? (w->y - tb_h) : w->y;
-                int32_t fw = w->w;
-                int32_t fh = w->titled ? (w->h + tb_h) : w->h;
-                float blur_r = sl_backdrop_resolve_blur_radius(
-                    w->backdrop_material, w->backdrop_blur_radius, g_disp.backing_scale);
-                int32_t pad = sl_backdrop_blur_pad(blur_r);
-                targets[ntargets].frame = (ca_dirty_rect_t){fx, fy, fx + fw, fy + fh};
-                targets[ntargets].roi =
-                    (ca_dirty_rect_t){fx - pad, fy - pad, fx + fw + pad, fy + fh + pad};
-                ntargets++;
-            }
+            int32_t mb_h = (desk.shield_active || (desk.login_mode && !desk.session_ready))
+                               ? 0
+                               : ca_scaled_menubar_h(g_disp.backing_scale);
+            ca_blur_clip_target_t targets[CA_BLUR_CLIP_MAX_TARGETS];
+            size_t ntargets =
+                ca_collect_blur_clip_targets(targets, CA_BLUR_CLIP_MAX_TARGETS, wins, nwins,
+                                             g_disp.width, mb_h, tb_h, g_disp.backing_scale);
             for (int i = 0; i < nclips; i++) {
                 ca_dirty_rect_t c = {clips[i].x0, clips[i].y0, clips[i].x1, clips[i].y1};
                 (void)ca_blur_clip_expand(&c, targets, ntargets, CA_BLUR_CLIP_MAX_PASSES);
                 clips[i] = clip_intersect(full, (struct ca_clip){c.x0, c.y0, c.x1, c.y1});
             }
+            nclips = ca_merge_overlapping_clips(clips, nclips);
         }
         if (nclips > 0) {
             /* P1-LIVE-67 / P8-PERF-3: Composite into cached RAM (comp_surface) to avoid

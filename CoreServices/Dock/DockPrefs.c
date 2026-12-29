@@ -88,6 +88,14 @@ void dock_autohide_init(dock_autohide_state_t *ah, int autohide_enabled) {
     ah->reveal_target = ah->reveal_current;
 }
 
+void dock_autohide_set_enabled(dock_autohide_state_t *ah, int autohide_enabled) {
+    if (!ah)
+        return;
+    ah->reveal_target = autohide_enabled ? 0.0 : 1.0;
+    ah->edge_waiting = 0;
+    ah->edge_enter_ns = 0;
+}
+
 bool dock_autohide_is_active(const dock_autohide_state_t *ah) {
     if (!ah)
         return false;
@@ -258,11 +266,21 @@ void dock_divider_end_drag(dock_divider_state_t *div) {
     div->dragging = 0;
 }
 
+bool dock_divider_cancel_drag(dock_divider_state_t *div, bool restore_size,
+                              double *io_tile_size_pt) {
+    if (!div || !div->dragging)
+        return false;
+    div->dragging = 0;
+    if (restore_size && io_tile_size_pt && div->start_tile_size_pt >= DOCK_TILE_SIZE_MIN_PT)
+        *io_tile_size_pt = div->start_tile_size_pt;
+    return true;
+}
+
 /* ---- Recent Applications Ring ---- */
 
-void dock_recents_record(char recents[][256], int *count, int max_count, const char *app_path) {
+bool dock_recents_record(char recents[][256], int *count, int max_count, const char *app_path) {
     if (!recents || !count || max_count <= 0 || !app_path || !app_path[0])
-        return;
+        return false;
     int existing = -1;
     for (int i = 0; i < *count; i++) {
         if (strcmp(recents[i], app_path) == 0) {
@@ -271,7 +289,7 @@ void dock_recents_record(char recents[][256], int *count, int max_count, const c
         }
     }
     if (existing == 0)
-        return;
+        return false;
     int shift_from = (existing > 0) ? existing : ((*count < max_count) ? (*count) : (max_count - 1));
     if (existing < 0 && *count < max_count)
         (*count)++;
@@ -279,17 +297,19 @@ void dock_recents_record(char recents[][256], int *count, int max_count, const c
         memcpy(recents[i], recents[i - 1], 256);
     strncpy(recents[0], app_path, 255);
     recents[0][255] = '\0';
+    return true;
 }
 
-void dock_recents_remove(char recents[][256], int *count, const char *app_path) {
+bool dock_recents_remove(char recents[][256], int *count, const char *app_path) {
     if (!recents || !count || *count <= 0 || !app_path || !app_path[0])
-        return;
+        return false;
     for (int i = 0; i < *count; i++) {
         if (strcmp(recents[i], app_path) == 0) {
             for (int j = i; j + 1 < *count; j++)
                 memcpy(recents[j], recents[j + 1], 256);
             (*count)--;
-            return;
+            return true;
         }
     }
+    return false;
 }

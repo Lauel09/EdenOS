@@ -330,20 +330,50 @@ static NSError *NSFileManagerErrorForErrno(int err, BOOL writing) {
 
 - (BOOL)moveItemAtPath:(NSString *)srcPath toPath:(NSString *)dstPath error:(NSError **)error
 {
-    BOOL isDirectory;
-
-    if ([self fileExistsAtPath:srcPath isDirectory:&isDirectory] == NO) {
+    if (srcPath == nil || dstPath == nil) {
         if (error != NULL)
             *error = NSFileManagerErrorForErrno(ENOENT, YES);
         return NO;
     }
-    if ([self fileExistsAtPath:dstPath isDirectory:&isDirectory] == YES) {
+
+    const char *src = [srcPath fileSystemRepresentation];
+    const char *dst = [dstPath fileSystemRepresentation];
+    struct stat srcStat;
+    if (src == NULL || lstat(src, &srcStat) != 0) {
         if (error != NULL)
-            *error = NSFileManagerErrorForErrno(EEXIST, YES);
+            *error = NSFileManagerErrorForErrno(src == NULL ? ENOENT : errno, YES);
+        return NO;
+    }
+    if (dst == NULL) {
+        if (error != NULL)
+            *error = NSFileManagerErrorForErrno(EINVAL, YES);
         return NO;
     }
 
-    if (rename([srcPath fileSystemRepresentation], [dstPath fileSystemRepresentation]) == 0)
+    int rc = -1;
+#ifdef RENAME_EXCL
+    rc = renamex_np(src, dst, RENAME_EXCL);
+    if (rc != 0 && (errno == ENOTSUP || errno == ENOSYS)) {
+        struct stat dstStat;
+        if (lstat(dst, &dstStat) == 0) {
+            errno = EEXIST;
+            rc = -1;
+        } else {
+            rc = rename(src, dst);
+        }
+    }
+#else
+    {
+        struct stat dstStat;
+        if (lstat(dst, &dstStat) == 0) {
+            errno = EEXIST;
+            rc = -1;
+        } else {
+            rc = rename(src, dst);
+        }
+    }
+#endif
+    if (rc == 0)
         return YES;
 
     if (errno != EXDEV) {
@@ -358,6 +388,74 @@ static NSError *NSFileManagerErrorForErrno(int err, BOOL writing) {
     }
 
     return [self removeItemAtPath:srcPath error:error];
+}
+
+- (BOOL)trashItemAtURL:(NSURL *)url resultingItemURL:(NSURL **)outResultingURL error:(NSError **)error
+{
+    if (outResultingURL != NULL)
+        *outResultingURL = nil;
+    if (url == nil || ![url isFileURL]) {
+        if (error != NULL)
+            *error = NSFileManagerErrorForErrno(EINVAL, NO);
+        return NO;
+    }
+    NSString *srcPath = [url path];
+    if (srcPath == nil || [srcPath length] == 0) {
+        if (error != NULL)
+            *error = NSFileManagerErrorForErrno(ENOENT, NO);
+        return NO;
+    }
+
+    const char *home = getenv("HOME");
+    if (home == NULL || home[0] == '\0')
+        home = "/var/root";
+    NSString *trashDir = [[NSString stringWithUTF8String:home] stringByAppendingPathComponent:@".Trash"];
+    if (![self createDirectoryAtPath:trashDir
+         withIntermediateDirectories:YES
+                          attributes:@{NSFilePosixPermissions : @(0700)}
+                               error:error]) {
+        return NO;
+    }
+
+    /* No-op if the item is already directly inside ~/.Trash. */
+    char rparent[PATH_MAX], rtrash[PATH_MAX];
+    NSString *parentDir = [srcPath stringByDeletingLastPathComponent];
+    if (realpath([parentDir fileSystemRepresentation], rparent) != NULL &&
+        realpath([trashDir fileSystemRepresentation], rtrash) != NULL &&
+        strcmp(rparent, rtrash) == 0) {
+        if (outResultingURL != NULL)
+            *outResultingURL = url;
+        return YES;
+    }
+
+    NSString *baseName = [srcPath lastPathComponent];
+    NSString *stem = [baseName stringByDeletingPathExtension];
+    NSString *ext = [baseName pathExtension];
+    for (int attempt = 1; attempt <= 9999; attempt++) {
+        NSString *candName = baseName;
+        if (attempt > 1) {
+            candName = ([ext length] > 0 && [stem length] > 0)
+                           ? [NSString stringWithFormat:@"%@ %d.%@", stem, attempt, ext]
+                           : [NSString stringWithFormat:@"%@ %d", baseName, attempt];
+        }
+        NSString *targetPath = [trashDir stringByAppendingPathComponent:candName];
+        NSError *moveErr = nil;
+        if ([self moveItemAtPath:srcPath toPath:targetPath error:&moveErr]) {
+            if (outResultingURL != NULL)
+                *outResultingURL = [NSURL fileURLWithPath:targetPath];
+            return YES;
+        }
+        if (moveErr != nil && [[moveErr domain] isEqualToString:NSPOSIXErrorDomain] &&
+            [moveErr code] == EEXIST) {
+            continue;
+        }
+        if (error != NULL)
+            *error = moveErr;
+        return NO;
+    }
+    if (error != NULL)
+        *error = NSFileManagerErrorForErrno(EEXIST, YES);
+    return NO;
 }
 
 -(BOOL)copyPath:(NSString *)src toPath:(NSString *)dest handler:handler {

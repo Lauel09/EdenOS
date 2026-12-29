@@ -277,11 +277,11 @@ static inline double hm_popover_corner_radius_pt(uint32_t theme_family) {
 }
 
 static inline double hm_menu_corner_radius_pt(uint32_t theme_family) {
-    return (theme_family == HM_THEME_FAMILY_CLASSIC) ? 5.0 : 10.0;
+    return (theme_family == HM_THEME_FAMILY_CLASSIC) ? 5.0 : 9.0;
 }
 
 static inline double hm_dock_corner_radius_pt(uint32_t theme_family) {
-    return (theme_family == HM_THEME_FAMILY_CLASSIC) ? 6.0 : 16.0;
+    return (theme_family == HM_THEME_FAMILY_CLASSIC) ? 6.0 : 21.0;
 }
 
 static inline double hm_shell_surface_corner_radius_pt(uint32_t kind, uint32_t theme_family) {

@@ -8,7 +8,19 @@
 #include "DockDrag.h"
 
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+
+static void dock_drag_free_ext_paths(dock_drag_state_t *d) {
+    if (!d || !d->ext_paths)
+        return;
+    for (int i = 0; i < d->ext_path_count; i++)
+        free(d->ext_paths[i]);
+    free(d->ext_paths);
+    d->ext_paths = NULL;
+    d->ext_path_count = 0;
+}
 
 void dock_drag_init(dock_drag_state_t *d) {
     if (!d)
@@ -23,6 +35,9 @@ void dock_drag_init(dock_drag_state_t *d) {
 }
 
 void dock_drag_cancel(dock_drag_state_t *d) {
+    if (!d)
+        return;
+    dock_drag_free_ext_paths(d);
     dock_drag_init(d);
 }
 
@@ -59,7 +74,7 @@ bool dock_drag_begin_pending(dock_drag_state_t *d, int tile_idx, const dock_drag
     /* Trash is anchored at the far right and cannot be dragged or removed. */
     if (tile->type == DOCK_TILE_TRASH)
         return false;
-    dock_drag_init(d);
+    dock_drag_cancel(d);
     d->mode = DOCK_DRAG_PENDING;
     d->down_x_px = x_px;
     d->down_y_px = y_px;
@@ -254,28 +269,46 @@ void dock_drag_begin_external(dock_drag_state_t *d, uint32_t session_id, const c
                               int path_count, bool all_apps) {
     if (!d)
         return;
-    dock_drag_init(d);
+    dock_drag_cancel(d);
     d->mode = DOCK_DRAG_EXTERNAL;
     d->ext_session_id = session_id;
     d->ext_all_apps = all_apps ? 1 : 0;
-    int n = (path_count > DOCK_DRAG_MAX_PATHS) ? DOCK_DRAG_MAX_PATHS : path_count;
-    if (n < 0)
-        n = 0;
-    d->ext_path_count = 0;
-    for (int i = 0; i < n; i++) {
-        if (!paths || !paths[i] || !paths[i][0])
+    if (path_count <= 0 || !paths)
+        return;
+    char **arr = (char **)calloc((size_t)path_count, sizeof(char *));
+    if (!arr)
+        return;
+    int got = 0;
+    for (int i = 0; i < path_count; i++) {
+        if (!paths[i] || !paths[i][0])
             continue;
-        strncpy(d->ext_paths[d->ext_path_count], paths[i],
-                sizeof(d->ext_paths[d->ext_path_count]) - 1);
-        d->ext_paths[d->ext_path_count][sizeof(d->ext_paths[d->ext_path_count]) - 1] = '\0';
-        d->ext_path_count++;
+        char *dup = strdup(paths[i]);
+        if (!dup)
+            break;
+        arr[got++] = dup;
     }
+    if (got == 0) {
+        free(arr);
+        return;
+    }
+    d->ext_paths = arr;
+    d->ext_path_count = got;
+}
+
+static bool dock_drag_paths_cross_device(const char *src_path, const char *dst_dir) {
+    if (!src_path || !src_path[0] || !dst_dir || !dst_dir[0])
+        return false;
+    struct stat sst, dst;
+    if (lstat(src_path, &sst) != 0 || stat(dst_dir, &dst) != 0)
+        return false;
+    return (sst.st_dev != dst.st_dev);
 }
 
 dock_drag_drop_action_t dock_drag_update_external(dock_drag_state_t *d, int x_px, int y_px,
                                                   const dock_layout_metrics_t *m,
                                                   const dock_drag_tile_ref_t *tiles, int tile_count,
-                                                  int hit_tile_idx, uint64_t now_ns) {
+                                                  int hit_tile_idx, uint32_t allowed_ops,
+                                                  uint64_t now_ns) {
     if (!d || d->mode != DOCK_DRAG_EXTERNAL)
         return DOCK_DROP_NONE;
     d->cur_x_px = x_px;
@@ -283,25 +316,43 @@ dock_drag_drop_action_t dock_drag_update_external(dock_drag_state_t *d, int x_px
     d->ext_hover_tile_idx = hit_tile_idx;
     d->ext_action = DOCK_DROP_NONE;
 
-    if (d->ext_path_count <= 0 || !tiles || tile_count <= 0) {
+    if (d->ext_path_count <= 0 || !d->ext_paths || !tiles || tile_count <= 0) {
         d->spring_tile_idx = -1;
         d->spring_triggered = 0;
         return DOCK_DROP_NONE;
     }
 
+    bool allow_copy = (allowed_ops == 0u) || ((allowed_ops & DOCK_DRAG_OP_COPY) != 0u);
+    bool allow_move = (allowed_ops == 0u) || ((allowed_ops & DOCK_DRAG_OP_MOVE) != 0u);
+
     if (hit_tile_idx >= 0 && hit_tile_idx < tile_count) {
         const dock_drag_tile_ref_t *ht = &tiles[hit_tile_idx];
         if (ht->type == DOCK_TILE_TRASH) {
-            d->ext_action = DOCK_DROP_MOVE_TO_TRASH;
+            d->ext_action = allow_move ? DOCK_DROP_MOVE_TO_TRASH : DOCK_DROP_NONE;
             d->spring_tile_idx = -1;
             d->spring_triggered = 0;
             return d->ext_action;
         }
         if (ht->type == DOCK_TILE_FOLDER) {
-            d->ext_action = DOCK_DROP_MOVE_TO_FOLDER;
-            if (d->spring_tile_idx != hit_tile_idx) {
-                d->spring_tile_idx = hit_tile_idx;
-                d->spring_start_ns = now_ns;
+            bool cross_dev = dock_drag_paths_cross_device(d->ext_paths[0], ht->path);
+            if (cross_dev) {
+                /* macOS rule: dragging onto a folder on another volume copies, never moves. */
+                d->ext_action = allow_copy ? DOCK_DROP_COPY_TO_FOLDER : DOCK_DROP_NONE;
+            } else if (allow_move) {
+                d->ext_action = DOCK_DROP_MOVE_TO_FOLDER;
+            } else if (allow_copy) {
+                d->ext_action = DOCK_DROP_COPY_TO_FOLDER;
+            } else {
+                d->ext_action = DOCK_DROP_NONE;
+            }
+            if (d->ext_action != DOCK_DROP_NONE) {
+                if (d->spring_tile_idx != hit_tile_idx) {
+                    d->spring_tile_idx = hit_tile_idx;
+                    d->spring_start_ns = now_ns;
+                    d->spring_triggered = 0;
+                }
+            } else {
+                d->spring_tile_idx = -1;
                 d->spring_triggered = 0;
             }
             return d->ext_action;
@@ -309,6 +360,8 @@ dock_drag_drop_action_t dock_drag_update_external(dock_drag_state_t *d, int x_px
         if (ht->type == DOCK_TILE_APP || ht->type == DOCK_TILE_RECENT_APP) {
             d->spring_tile_idx = -1;
             d->spring_triggered = 0;
+            if (!allow_copy && !allow_move)
+                return DOCK_DROP_NONE;
             if (d->ext_all_apps) {
                 /* Dragging an .app bundle into the Apps section pins it at that slot. */
                 d->ext_action = DOCK_DROP_PIN_APP;
@@ -324,7 +377,7 @@ dock_drag_drop_action_t dock_drag_update_external(dock_drag_state_t *d, int x_px
     /* Dropped in gap / pill band of Apps section with .app bundle -> pin app */
     d->spring_tile_idx = -1;
     d->spring_triggered = 0;
-    if (d->ext_all_apps && m != NULL) {
+    if (d->ext_all_apps && (allow_copy || allow_move) && m != NULL) {
         int local_axis =
             (m->orientation == DOCK_ORIENT_BOTTOM) ? (x_px - m->dock_x) : (y_px - m->dock_y);
         int last_app = -1;

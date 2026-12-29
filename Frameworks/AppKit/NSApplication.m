@@ -2230,8 +2230,7 @@ static void _edenTermSignalHandler(int sig) {
     (void)sig;
     /* A real handler (not SIG_IGN) is reset to SIG_DFL across fork+exec, so
      * children such as shells and sleep still react to SIGTERM.  The dispatch
-     * source below receives the signal event and performs the wakeup. */
-    sEdenTermPending = 1;
+     * source below is the only place that sets sEdenTermPending and wakes. */
 }
 
 static void _edenNotifySessionQuitCanceled(void) {
@@ -2474,6 +2473,59 @@ static void _edenEnsureTerminateSignalSource(NSApplication *app) {
                 NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
                 [appRef _reopen];
                 [appRef _wakeUp];
+                [pool release];
+            });
+        }
+        static int sOpenFilesNotifyToken = 0;
+        if (sOpenFilesNotifyToken == 0) {
+            NSApplication *appRef = self;
+            char openTopic[96];
+            snprintf(openTopic, sizeof(openTopic),
+                     "org.edenos.appkit.openFiles.%d", (int)getpid());
+            (void)notify_register_dispatch(openTopic,
+                                           &sOpenFilesNotifyToken,
+                                           dispatch_get_main_queue(),
+                                           ^(int token) {
+                (void)token;
+                NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+                char listPath[128];
+                snprintf(listPath, sizeof(listPath), "/tmp/eden-open-files-%d.txt", (int)getpid());
+                NSString *filePath = [NSString stringWithUTF8String:listPath];
+                NSString *contents = [NSString stringWithContentsOfFile:filePath
+                                                               encoding:NSUTF8StringEncoding
+                                                                  error:NULL];
+                (void)unlink(listPath);
+                if ([contents length] > 0) {
+                    NSArray *lines = [contents componentsSeparatedByCharactersInSet:
+                                         [NSCharacterSet newlineCharacterSet]];
+                    NSMutableArray *paths = [NSMutableArray array];
+                    NSMutableArray *urls = [NSMutableArray array];
+                    for (NSString *line in lines) {
+                        if ([line length] == 0)
+                            continue;
+                        [paths addObject:line];
+                        NSURL *u = [NSURL fileURLWithPath:line];
+                        if (u != nil)
+                            [urls addObject:u];
+                    }
+                    if ([paths count] > 0) {
+                        id del = [appRef delegate];
+                        if ([del respondsToSelector:@selector(application:openURLs:)]) {
+                            [del application:appRef openURLs:urls];
+                        } else if ([del respondsToSelector:@selector(application:openFiles:)]) {
+                            [del application:appRef openFiles:paths];
+                        } else if ([del respondsToSelector:@selector(application:openFile:)]) {
+                            for (NSString *p in paths)
+                                [del application:appRef openFile:p];
+                        } else {
+                            NSDocumentController *dc = [NSDocumentController sharedDocumentController];
+                            for (NSURL *u in urls)
+                                [dc openDocumentWithContentsOfURL:u display:YES error:NULL];
+                        }
+                        [appRef activateIgnoringOtherApps:YES];
+                        [appRef _wakeUp];
+                    }
+                }
                 [pool release];
             });
         }
@@ -4548,9 +4600,12 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
 
 -(void)terminate:sender
 {
-  [[NSDocumentController sharedDocumentController] closeAllDocumentsWithDelegate:self
-                                                             didCloseAllSelector:@selector(_documentController:didCloseAll:contextInfo:)
-                                                                     contextInfo:NULL];
+  [[NSDocumentController sharedDocumentController]
+      reviewUnsavedDocumentsWithAlertTitle:nil
+                                cancellable:YES
+                                   delegate:self
+                    didReviewAllSelector:@selector(_documentController:didCloseAll:contextInfo:)
+                                       info:NULL];
 }
 
 -(void)_documentController:(NSDocumentController *)docController didCloseAll:(BOOL)didCloseAll contextInfo:(void *)info

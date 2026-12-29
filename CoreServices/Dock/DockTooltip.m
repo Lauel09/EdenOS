@@ -26,7 +26,9 @@ void dock_update_tooltip(dock_state_t *dock, int show, const char *text, int anc
 
     int ctx_open = 0, stack_open = 0, screen_locked = 0;
     double raw_scale = 1.0;
-    int dock_x = 0, dock_y = 0, dock_w = 0, disp_w = 0, disp_h = 0;
+    int dock_x = 0, dock_y = 0, disp_w = 0, disp_h = 0;
+    int pill_cross_local = 0, pill_thick_px = 0;
+    int hover_tile_edge_right = 0, hover_tile_edge_left = 0;
     dock_orientation_t orient = DOCK_ORIENT_BOTTOM;
     HSUITheme theme_snap;
     uint32_t theme_gen = 0;
@@ -38,7 +40,18 @@ void dock_update_tooltip(dock_state_t *dock, int show, const char *text, int anc
     raw_scale = dock->backing_scale;
     dock_x = dock->metrics.dock_x;
     dock_y = dock->metrics.dock_y;
-    dock_w = dock->metrics.dock_w;
+    pill_cross_local = dock->metrics.pill_cross_local;
+    pill_thick_px = dock->metrics.pill_thick_px;
+    hover_tile_edge_right = pill_cross_local + pill_thick_px;
+    hover_tile_edge_left = pill_cross_local;
+    if (dock->hover_idx >= 0 && dock->hover_idx < dock->tile_count) {
+        const dock_tile_t *ht = &dock->tiles[dock->hover_idx];
+        int half = ht->draw_size / 2;
+        if (ht->local_x + half > hover_tile_edge_right)
+            hover_tile_edge_right = ht->local_x + half;
+        if (ht->local_x - half < hover_tile_edge_left)
+            hover_tile_edge_left = ht->local_x - half;
+    }
     disp_w = dock->disp_w;
     disp_h = dock->disp_h;
     orient = dock->metrics.orientation;
@@ -71,10 +84,10 @@ void dock_update_tooltip(dock_state_t *dock, int show, const char *text, int anc
     int gap_px = hm_pt_to_px(10.0, sc);
     int sx = 0, sy = 0;
     if (orient == DOCK_ORIENT_LEFT) {
-        sx = dock_x + dock_w + gap_px;
+        sx = dock_x + hover_tile_edge_right + gap_px;
         sy = dock_y + anchor_local_x - h / 2;
     } else if (orient == DOCK_ORIENT_RIGHT) {
-        sx = dock_x - w - gap_px;
+        sx = dock_x + hover_tile_edge_left - w - gap_px;
         sy = dock_y + anchor_local_x - h / 2;
     } else {
         sx = dock_x + anchor_local_x - w / 2;

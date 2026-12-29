@@ -446,6 +446,7 @@ tier0 | UNIT-SKYLIGHT-INPUT-RECT | host | sh tools/fleet/verify-code.sh --asan t
 tier0 | UNIT-SKYLIGHT-NOTIFY-TOPICS | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/shell_notify_topics_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11
 tier0 | UNIT-SKYLIGHT-SHIELD-STATE | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/shield_state_notify_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11
 tier0 | UNIT-SKYLIGHT-WIN-INFO-OWNER | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/win_info_owner_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11
+tier0 | UNIT-SKYLIGHT-WINDOW-LOCK | host | sh -c 'clang -g -O1 -fsanitize=thread -fno-omit-frame-pointer -Itools/tests/unittests/skylight/host-fbio -IFrameworks/SkyLight -IFrameworks -ICoreServices tools/tests/unittests/skylight/skywindow_lock_test.c -framework CoreFoundation -framework IOSurface -lSystem -lpthread -o /tmp/eden-skywindow-lock-test.$$ && TSAN_OPTIONS=halt_on_error=1 /tmp/eden-skywindow-lock-test.$$; rc=$?; rm -f /tmp/eden-skywindow-lock-test.$$; exit $rc'
 tier0 | UNIT-COREWLAN-IPC-TIMEOUT | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/corewlan/corewlan_ipc_timeout_test.c -- -IFrameworks/CoreWLAN -std=c11 -lpthread
 tier1 | SKYLIGHT-input-grab-rect-live | arm64 | sh tools/tests/HB-SKYLIGHT-input-grab-rect-live-gate.sh --arch {ARCH}
 tier0 | UNIT-SYSTEMUISERVER | host | sh tools/tests/unittests/systemuiserver/sui_unit_gate.sh
@@ -460,6 +461,8 @@ tier1 | APPKIT-autolayout-weak-items | arm64 | sh tools/tests/lib/gate-runner.sh
 tier1 | APPKIT-swift-reexport-symbols | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-swift-reexport-symbols
 tier1 | APPKIT-modern-additions | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-modern-additions
 tier1 | APPKIT-nsworkspace-filetype-icon | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-nsworkspace-filetype-icon
+tier1 | APPKIT-nstableview-header-click | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-nstableview-header-click
+tier1 | LAPTOP-log-collect | host | sh tools/tests/HB-LAPTOP-log-collect-gate.sh
 tier1 | APPKIT-nsworkspace-open | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-nsworkspace-open
 tier1 | APPKIT-nsscreen-refresh-interval | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-nsscreen-refresh-interval
 tier1 | APPKIT-nsimage-capinsets | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-nsimage-capinsets
@@ -495,6 +498,7 @@ tier1 | QUARTZCORE-calayer-firefox-props | arm64 | sh tools/tests/HB-QUARTZCORE-
 tier1 | QUARTZCORE-catransaction-commit-handler | arm64 | sh tools/tests/HB-QUARTZCORE-catransaction-commit-handler-gate.sh --arch {ARCH}
 tier1 | APP-VSCODIUM-5-sandbox-check | arm64 | sh tools/tests/HB-APP-VSCODIUM-5-sandbox-check-gate.sh --arch {ARCH}
 tier0 | UNIT-P1-LIVE-149-DESKTOP-PERF | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/desktop/p1_live149_desktop_perf_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11 -framework IOSurface -framework CoreFoundation -lm
+tier0 | UNIT-P1-LIVE-413-SOFTWARE-POINTER-RESIZE | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/p1_live413_software_pointer_resize_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11 -framework IOSurface -framework CoreFoundation -lm
 tier0 | UNIT-SCROLL-EVENT | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/appkit/scroll_event_test.c -- -Iinclude -std=c11
 tier0 | APITEST-SCROLL-PHASE-REF | host | sh -c 'SDK=$(xcrun --show-sdk-path); clang -arch arm64 -mmacosx-version-min=15.0 -isysroot "$SDK" -Iinclude -framework AppKit -framework Foundation -o /tmp/scroll_event_phase_host tools/tests/apitests/appkit/scroll_event_phase_test.m && /tmp/scroll_event_phase_host'
 tier2 | LIVE-146-atlas-window-close | arm64 | sh tools/tests/HB-LIVE-146-atlas-window-close-gate.sh --arch {ARCH}
@@ -507,12 +511,16 @@ tier1 | BUILD-opengl-obj-deps | host | sh tools/tests/HB-BUILD-opengl-obj-deps-g
 
 # --- AppKit / SwiftUI bug fixes (#238 #240 #243 #246 #248 #285 #287) ---
 tier1 | APPKIT-document-open-save | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-document-open-save
+tier1 | APPKIT-document-close-cancel | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-document-close-cancel
 tier1 | APPKIT-nsfont-maxadvance-fixedpitch | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-nsfont-maxadvance-fixedpitch
 tier1 | APPKIT-dragging-main-thread | arm64 | sh tools/tests/HB-APPKIT-dragging-main-thread-gate.sh --arch {ARCH}
 tier1 | APPKIT-nswindow-next-event-timeout | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-nswindow-next-event-timeout
 tier1 | APPKIT-nsapplication-delegate-notifications | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-nsapplication-delegate-notifications
 tier1 | SWIFTUI-state-initial-value | arm64 | SWIFTUI_PROBE=state sh tools/tests/HB-APPKIT-swiftui-fixes-gate.sh --arch {ARCH}
 tier1 | SWIFTUI-alert-mouse | arm64 | SWIFTUI_PROBE=dialog sh tools/tests/HB-APPKIT-swiftui-fixes-gate.sh --arch {ARCH}
+tier2 | SYSTEMSETTINGS-150-controls-audit | arm64 | sh tools/tests/HB-SYSTEMSETTINGS-150-controls-audit-gate.sh --arch {ARCH}
+
+tier1 | SUI-settings-pages | arm64 | sh tools/tests/HB-SUI-settings-pages-gate.sh --arch {ARCH}
 
 # --- AppKit relative mouse position (#410) ---
 tier1 | APPKIT-issue410-relative-mouse | arm64 | sh tools/tests/HB-APPKIT-issue410-relative-mouse-gate.sh --arch {ARCH}

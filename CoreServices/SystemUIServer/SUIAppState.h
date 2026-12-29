@@ -180,6 +180,7 @@ int sui_focus_app_window(const char *title_primary, const char *title_alt, uint3
 int sui_spawn_app_async(const char *const *candidates);
 int sui_launch_or_focus_settings(const char *const *candidates);
 int sui_open_system_settings(void);
+int sui_open_system_settings_page(const char *pane);
 
 /* Display geometry query. */
 int sui_query_display_geometry(int *out_w_px, int *out_h_px, double *out_scale);

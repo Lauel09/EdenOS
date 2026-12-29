@@ -267,8 +267,7 @@ static void sui_record_recent_app_launch(const char *path) {
     bundle[len] = '\0';
     if (access(bundle, F_OK) != 0)
         return;
-    CFStringRef s =
-        CFStringCreateWithCString(kCFAllocatorDefault, bundle, kCFStringEncodingUTF8);
+    CFStringRef s = CFStringCreateWithCString(kCFAllocatorDefault, bundle, kCFStringEncodingUTF8);
     if (s) {
         LSRecentItemsAddApplication(s);
         CFRelease(s);
@@ -295,6 +294,56 @@ int sui_spawn_app_async(const char *const *candidates) {
     return -1;
 }
 
+static const char *const kSettingsPaths[] = {
+    "/System/Applications/System Settings.app/Contents/MacOS/System Settings",
+    "/Applications/System Settings.app/Contents/MacOS/System Settings",
+    "/System/Applications/SystemSettings.app/Contents/MacOS/SystemSettings",
+    "/Applications/SystemSettings.app/Contents/MacOS/SystemSettings",
+    NULL,
+};
+
+static void sui_settings_post_pane(const char *pane) {
+    if (!pane || !pane[0])
+        return;
+    @autoreleasepool {
+        NSString *paneStr = [NSString stringWithUTF8String:pane];
+        if (paneStr.length == 0)
+            return;
+        [[NSDistributedNotificationCenter defaultCenter]
+            postNotificationName:@"com.edenos.SystemSettings.SelectPane"
+                          object:paneStr
+                        userInfo:@{@"pane" : paneStr}
+              deliverImmediately:YES];
+    }
+    fprintf(stderr, "SYSTEMUISERVER: posted Settings pane '%s'\n", pane);
+}
+
+static int sui_spawn_settings_page(const char *const *candidates, const char *pane) {
+    if (!candidates)
+        return -1;
+    for (int i = 0; candidates[i] != NULL; i++) {
+        const char *path = candidates[i];
+        if (access(path, X_OK) != 0)
+            continue;
+        pid_t pid = 0;
+        char *argvNoPane[2] = {(char *)path, NULL};
+        char *argvWithPane[4] = {(char *)path, "--pane", (char *)pane, NULL};
+        char **argv = (pane && pane[0]) ? argvWithPane : argvNoPane;
+        int rc = posix_spawn(&pid, path, NULL, NULL, argv, environ);
+        if (rc == 0) {
+            sui_record_recent_app_launch(path);
+            if (pane && pane[0])
+                fprintf(stderr, "SYSTEMUISERVER: launched '%s' pid=%d pane='%s'\n", path, (int)pid,
+                        pane);
+            else
+                fprintf(stderr, "SYSTEMUISERVER: launched '%s' pid=%d\n", path, (int)pid);
+            return 0;
+        }
+        fprintf(stderr, "SYSTEMUISERVER: posix_spawn('%s') failed rc=%d\n", path, rc);
+    }
+    return -1;
+}
+
 int sui_launch_or_focus_settings(const char *const *candidates) {
     pid_t existing = sui_find_running_pid("System Settings", "SystemSettings");
     if (existing > 0) {
@@ -304,17 +353,27 @@ int sui_launch_or_focus_settings(const char *const *candidates) {
                 (int)existing, wid, rc);
         return 0;
     }
-    return sui_spawn_app_async(candidates);
+    return sui_spawn_settings_page(candidates, NULL);
+}
+
+int sui_open_system_settings_page(const char *pane) {
+    pid_t existing = sui_find_running_pid("System Settings", "SystemSettings");
+    if (existing > 0) {
+        if (pane && pane[0])
+            sui_settings_post_pane(pane);
+        uint32_t wid = 0;
+        int rc = sui_focus_app_window("System Settings", "SystemSettings", &wid);
+        fprintf(
+            stderr,
+            "SYSTEMUISERVER: focused existing 'System Settings' pid=%d wid=%u rc=%d pane='%s'\n",
+            (int)existing, wid, rc, (pane && pane[0]) ? pane : "");
+        return 0;
+    }
+    return sui_spawn_settings_page(kSettingsPaths, pane);
 }
 
 int sui_open_system_settings(void) {
-    static const char *const kSettingsPaths[] = {
-        "/System/Applications/System Settings.app/Contents/MacOS/System Settings",
-        "/Applications/System Settings.app/Contents/MacOS/System Settings",
-        "/System/Applications/SystemSettings.app/Contents/MacOS/SystemSettings",
-        NULL,
-    };
-    return sui_launch_or_focus_settings(kSettingsPaths);
+    return sui_open_system_settings_page(NULL);
 }
 
 int sui_query_display_geometry(int *out_w_px, int *out_h_px, double *out_scale) {
@@ -405,8 +464,14 @@ int sui_query_comp_state(int *out_dark, int *out_locked) {
 int sui_sync_harmony_prefs(int pre_dark, int *out_dark, uint32_t *out_family, uint32_t *out_accent,
                            uint32_t *out_blur) {
     int dark = pre_dark;
-    if (dark < 0)
-        (void)sui_query_comp_state(&dark, NULL);
+    if (dark < 0) {
+        /* The saved appearance preference is authoritative at session startup
+         * and refresh; push it to SkyLight so the menu bar backdrop follows on
+         * the first frame instead of trusting stale compositor stats. */
+        dark = sui_read_cf_dark_mode();
+        if (g_sui.cid != 0)
+            (void)SLSSetAppearanceMode(g_sui.cid, dark);
+    }
     if (dark < 0)
         dark = g_sui.dark_mode;
     uint32_t fam = g_sui.harmony_family;

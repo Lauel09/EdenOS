@@ -131,6 +131,8 @@ typedef struct dock_ctx_item {
     int action;
     int enabled;
     int is_sep;
+    int checked;
+    int has_submenu;
     char label[48];
     int y0, y1;
 } dock_ctx_item_t;
@@ -148,7 +150,8 @@ enum {
     CTX_ACT_POS_LEFT = 9,
     CTX_ACT_POS_BOTTOM = 10,
     CTX_ACT_POS_RIGHT = 11,
-    CTX_ACT_TOGGLE_RECENTS = 12
+    CTX_ACT_TOGGLE_RECENTS = 12,
+    CTX_ACT_SUBMENU_POSITION = 13
 };
 
 typedef struct dock_stack_item {
@@ -225,8 +228,10 @@ typedef struct dock_state {
     dock_drag_state_t drag;
     HSUISurfaceWindow *drag_win;
     mach_port_t drag_port;
-    char trash_dir[256];
+    char trash_dir[PATH_MAX];
     int trash_item_count;
+    int trash_watch_fd;
+    dispatch_source_t trash_watch_src;
 
     /* Empty Trash confirmation dialog */
     HSUISurfaceWindow *confirm_win;
@@ -288,6 +293,17 @@ typedef struct dock_state {
     HSUILayoutResult ctx_layout;
     HSUIControlsState ctx_state;
 
+    /* Context submenu surface (e.g. "Position on Screen" -> Left/Bottom/Right) */
+    HSUISurfaceWindow *sub_win;
+    int sub_open;
+    int sub_x, sub_y, sub_w, sub_h;
+    dock_ctx_item_t sub_items[4];
+    int sub_item_count;
+    int sub_hover_row;
+    HSUIPopoverItem sub_hsui_items[4];
+    HSUILayoutResult sub_layout;
+    HSUIControlsState sub_state;
+
     /* Generic folder stack popover surface */
     HSUISurfaceWindow *stack_win;
     int stack_open;
@@ -301,6 +317,7 @@ typedef struct dock_state {
 
     /* Window & session tracking */
     int screen_locked;
+    uint32_t last_focused_wid;
     ca_msg_win_list_rep_t last_win_list;
     int has_last_win_list;
     dock_min_cache_entry_t min_cache[DOCK_MAX_MINIMIZED_CACHE];
@@ -310,6 +327,8 @@ typedef struct dock_state {
     uint64_t pending_dismiss_ctx_gen;
     uint64_t pending_dismiss_stack_gen;
     int pending_dismiss_tip;
+    int pending_dismiss_confirm;
+    int pending_dismiss_drag;
 
     /* Event loop, process watcher, overlay bridge, and IPC badges */
     dock_event_loop_t event_loop;

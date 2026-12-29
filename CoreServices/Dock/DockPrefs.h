@@ -62,6 +62,8 @@ dock_orientation_t dock_prefs_orient_from_str(const char *s);
 
 /* Auto-hide state machine (driven by the single 60 Hz frame clock). */
 void dock_autohide_init(dock_autohide_state_t *ah, int autohide_enabled);
+/* Smoothly transition reveal_target without snapping reveal_current (menu toggle). */
+void dock_autohide_set_enabled(dock_autohide_state_t *ah, int autohide_enabled);
 bool dock_autohide_is_active(const dock_autohide_state_t *ah);
 bool dock_autohide_pointer_at_edge(dock_orientation_t orient, int disp_w, int disp_h, int x_px,
                                    int y_px);
@@ -78,10 +80,15 @@ void dock_divider_begin_drag(dock_divider_state_t *div, dock_orientation_t orien
 double dock_divider_update_drag(const dock_divider_state_t *div, dock_orientation_t orient,
                                 double scale, int sx, int sy);
 void dock_divider_end_drag(dock_divider_state_t *div);
+/* Cancel an in-progress divider drag (screen lock or Esc). Optionally restores
+ * start_tile_size_pt into *io_tile_size_pt when restore_size is true (Esc). */
+bool dock_divider_cancel_drag(dock_divider_state_t *div, bool restore_size,
+                              double *io_tile_size_pt);
 
-/* Recent applications ring (max DOCK_MAX_RECENTS = 3, MRU order). */
-void dock_recents_record(char recents[][256], int *count, int max_count, const char *app_path);
-void dock_recents_remove(char recents[][256], int *count, const char *app_path);
+/* Recent applications ring (max DOCK_MAX_RECENTS = 3, MRU order).
+ * Returns true if the list changed and should be persisted. */
+bool dock_recents_record(char recents[][256], int *count, int max_count, const char *app_path);
+bool dock_recents_remove(char recents[][256], int *count, const char *app_path);
 
 #ifdef __cplusplus
 }
