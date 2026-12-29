@@ -621,6 +621,92 @@ static void test_asymmetric_shadow_keeps_four_corners(void) {
     free(fb);
 }
 
+static void test_occlusion_culls_outside_and_below_blur_area(void) {
+    ca_window_snapshot_t wins[3];
+    memset(wins, 0, sizeof(wins));
+    /* Window 0: opaque background window at (0, 0, 800, 600) */
+    wins[0].wid = 1;
+    wins[0].x = 0;
+    wins[0].y = 0;
+    wins[0].w = 800;
+    wins[0].h = 600;
+    wins[0].opaque = 1;
+    wins[0].alpha = 1.0f;
+    wins[0].backdrop_material = SL_BACKDROP_MATERIAL_NONE;
+    /* Window 1: blurred glass window at (100, 100, 200, 200) */
+    wins[1].wid = 2;
+    wins[1].x = 100;
+    wins[1].y = 100;
+    wins[1].w = 200;
+    wins[1].h = 200;
+    wins[1].opaque = 0;
+    wins[1].alpha = 1.0f;
+    wins[1].backdrop_material = SL_BACKDROP_MATERIAL_SIDEBAR;
+    /* Window 2: opaque window above the glass window */
+    wins[2].wid = 3;
+    wins[2].x = 120;
+    wins[2].y = 120;
+    wins[2].w = 600;
+    wins[2].h = 400;
+    wins[2].opaque = 1;
+    wins[2].alpha = 1.0f;
+    wins[2].backdrop_material = SL_BACKDROP_MATERIAL_NONE;
+
+    /* Far outside the blurred window's padded ROI: full occlusion culling allowed even with blur ON. */
+    ca_dirty_rect_t outside = {500, 400, 700, 500};
+    check("occlusion_outside_blur_allows_all",
+          ca_occlusion_max_index_for_clip(outside, wins, 3, 1, 56, 2.0f) == 3u);
+
+    /* Overlapping the blurred window's ROI: cap at window 1 so window 0 below can still cull,
+     * while window 2 above cannot skip drawing window 1's backdrop source. */
+    ca_dirty_rect_t inside = {150, 150, 250, 250};
+    check("occlusion_inside_blur_caps_at_lowest_blur",
+          ca_occlusion_max_index_for_clip(inside, wins, 3, 1, 56, 2.0f) == 1u);
+
+    /* With blur OFF: all windows remain eligible everywhere. */
+    check("occlusion_blur_off_allows_all",
+          ca_occlusion_max_index_for_clip(inside, wins, 3, 0, 56, 2.0f) == 3u);
+}
+
+static void test_blur_cache_scales_with_display_size(void) {
+    reset_blur_cache();
+    sl_backdrop_set_display_size(1280u, 800u);
+    check("blur_cache_1x_floor_16mb",
+          sl_backdrop_cache_max_bytes() == SL_BACKDROP_CACHE_MAX_BYTES);
+
+    sl_backdrop_set_display_size(2560u, 1600u);
+    size_t cap2x = sl_backdrop_cache_max_bytes();
+    check("blur_cache_2x_scales_above_fullscreen",
+          cap2x == (size_t)2560u * 1600u * 4u * 2u && cap2x <= SL_BACKDROP_CACHE_UPPER_CAP_BYTES);
+
+    /* A full 2560x1600 glass window (~16.38 MB output + scratch) must fit in the 2x budget and hit cache. */
+    const int W = 2560, H = 1600;
+    size_t bytes = (size_t)W * (size_t)H * 4u;
+    uint8_t *buf1 = (uint8_t *)calloc(1u, bytes);
+    uint8_t *buf2 = (uint8_t *)calloc(1u, bytes);
+    assert(buf1 != NULL && buf2 != NULL);
+    sl_clip_rect_t tiny = {0, 0, 16, 16};
+    sl_backdrop_apply_bgra(buf1, W, H, W * 4, tiny, 91, 0, 0, W, H,
+                           SL_BACKDROP_MATERIAL_SIDEBAR, 0, 0.0f, 0.0f, -1.0f,
+                           1.0f, 2.0f);
+    sl_backdrop_apply_bgra(buf2, W, H, W * 4, tiny, 91, 0, 0, W, H,
+                           SL_BACKDROP_MATERIAL_SIDEBAR, 0, 0.0f, 0.0f, -1.0f,
+                           1.0f, 2.0f);
+    check("blur_cache_2x_fullscreen_hits_and_fits",
+          g_bd_out_hits == 1 && sl_backdrop_blur_buffer_bytes() > SL_BACKDROP_CACHE_MAX_BYTES &&
+              sl_backdrop_blur_buffer_bytes() <= cap2x);
+
+    /* Shrinking display back to 1x evicts down to <= 16 MB immediately. */
+    sl_backdrop_set_display_size(1280u, 800u);
+    check("blur_cache_shrink_evicts_to_1x_cap",
+          sl_backdrop_cache_max_bytes() == SL_BACKDROP_CACHE_MAX_BYTES &&
+              sl_backdrop_blur_buffer_bytes() <= SL_BACKDROP_CACHE_MAX_BYTES);
+
+    sl_backdrop_set_blur_enabled(0);
+    free(buf1);
+    free(buf2);
+}
+
 int main(void) {
     test_short_wide_shadow_uses_cache();
     test_large_resize_reuses_canonical_shadow();
@@ -636,6 +722,8 @@ int main(void) {
     test_blur_saturation_preserves_hue();
     test_symmetric_shadow_corner_parity();
     test_asymmetric_shadow_keeps_four_corners();
+    test_occlusion_culls_outside_and_below_blur_area();
+    test_blur_cache_scales_with_display_size();
     printf("SUMMARY: FAILS=%d\n", g_fails);
     return g_fails == 0 ? 0 : 1;
 }

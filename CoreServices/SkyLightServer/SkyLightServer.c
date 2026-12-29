@@ -3883,7 +3883,29 @@ static void handle_win_set_surface(mach_port_t reply_port, mach_msg_header_t *h)
         wm_recompute_focus_locked();
         if (old_surf != NULL && surf != NULL && old_titled == s->titled && old_y == s->y &&
             old_fwid == g_focused_wid) {
-            mark_win_content_or_shape_shadow_dirty_locked(s);
+            int same_size = (IOSurfaceGetWidth(surf) == IOSurfaceGetWidth(old_surf) &&
+                             IOSurfaceGetHeight(surf) == IOSurfaceGetHeight(old_surf));
+            if (same_size && !win_uses_content_alpha_shape_locked(s) &&
+                h->msgh_size >= sizeof(ca_msg_win_set_surface_req_t) &&
+                (req->flags & CA_WIN_SET_SURFACE_FLAG_DIRTY_RECT) != 0u &&
+                req->dirty_w > 0 && req->dirty_h > 0) {
+                int32_t dx0 = s->x + req->dirty_x;
+                int32_t dy0 = s->y + req->dirty_y;
+                int32_t dx1 = dx0 + req->dirty_w;
+                int32_t dy1 = dy0 + req->dirty_h;
+                if (dx0 < s->x)
+                    dx0 = s->x;
+                if (dy0 < s->y)
+                    dy0 = s->y;
+                if (dx1 > s->x + s->w)
+                    dx1 = s->x + s->w;
+                if (dy1 > s->y + s->h)
+                    dy1 = s->y + s->h;
+                if (dx1 > dx0 && dy1 > dy0)
+                    ca_damage_mark_rect(dx0, dy0, dx1, dy1);
+            } else {
+                mark_win_content_or_shape_shadow_dirty_locked(s);
+            }
         } else if (old_y != s->y) {
             mark_win_move_dirty_locked(s, s->x, old_y, s->w, s->h);
         } else {
@@ -4217,7 +4239,7 @@ static void handle_set_harmony_prefs(mach_port_t reply_port, mach_msg_header_t *
     rep.reduce_motion = reduce_motion;
     rep.increase_contrast = high_contrast;
     rep.blur_cache_bytes = (uint64_t)ca_render_server_get_blur_cache_bytes();
-    rep.blur_cache_cap_bytes = (uint64_t)SL_BACKDROP_CACHE_MAX_BYTES;
+    rep.blur_cache_cap_bytes = (uint64_t)sl_backdrop_cache_max_bytes();
     rep.prefs_seq = seq;
 
     rep.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0);
@@ -4244,7 +4266,7 @@ static void handle_get_harmony_prefs(mach_port_t reply_port, mach_msg_header_t *
 
     rep.status = 0;
     rep.blur_cache_bytes = (uint64_t)ca_render_server_get_blur_cache_bytes();
-    rep.blur_cache_cap_bytes = (uint64_t)SL_BACKDROP_CACHE_MAX_BYTES;
+    rep.blur_cache_cap_bytes = (uint64_t)sl_backdrop_cache_max_bytes();
 
     rep.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0);
     rep.header.msgh_size = sizeof(rep);

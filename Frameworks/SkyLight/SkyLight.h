@@ -340,6 +340,10 @@ int SLSFlushWindow(CGSConnectionID cid, CGSWindowID wid, CGSRegionRef region,
 /* Eden Phase 4C/D: attach a client IOSurface (via Mach port) as window backing store. */
 int SLSSetWindowSurface(CGSConnectionID cid, CGSWindowID wid, IOSurfaceRef surface);
 int SLSSetWindowSurfacePort(CGSConnectionID cid, CGSWindowID wid, mach_port_t surfacePort);
+int SLSSetWindowSurfaceInRect(CGSConnectionID cid, CGSWindowID wid, IOSurfaceRef surface,
+                              CGRect dirtyRect);
+int SLSSetWindowSurfacePortInRect(CGSConnectionID cid, CGSWindowID wid, mach_port_t surfacePort,
+                                  CGRect dirtyRect);
 int SLSDisableUpdate(CGSConnectionID cid);
 /* spec 2: five arguments; arguments 3-5 are not identified. */
 void *SLSCopyWindowGroup(CGSConnectionID cid, CGSWindowID wid, long arg3,

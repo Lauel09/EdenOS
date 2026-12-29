@@ -22,6 +22,7 @@ SELF_TEST=0
 ARCH_ARG="arm64"
 RUNS=3
 SMP="${EDEN_PERF_SMP:-4}"
+HIDPI="${EDEN_PERF_HIDPI:-2}"
 JSON_OUT=""
 MAX_LOAD=""
 
@@ -48,6 +49,11 @@ while [ "$#" -gt 0 ]; do
         --smp)
             [ "$#" -ge 2 ] || gate_die "--smp requires a positive integer"
             SMP="$2"
+            shift 2
+            ;;
+        --hidpi)
+            [ "$#" -ge 2 ] || gate_die "--hidpi requires 1 or 2"
+            HIDPI="$2"
             shift 2
             ;;
         --json-out)
@@ -194,18 +200,24 @@ while [ -z "$SLOT" ]; do
 done
 printf 'P1-LIVE-67-cpu-perf %s %s\n' "$$" "$(date)" > "$GATE_COORD/bootslot.$SLOT/owner"
 
-gate_info "Preparing arm64 2x disk image from current sysroot (once for $RUNS runs)"
+case "$HIDPI" in
+    1) PRESET="1280x800" ;;
+    2) PRESET="2560x1600" ;;
+    *) gate_die "--hidpi must be 1 or 2 (got $HIDPI)" ;;
+esac
+
+gate_info "Preparing arm64 ${HIDPI}x ($PRESET) disk image from current sysroot (once for $RUNS runs)"
 IMG_DIR="$T/img"
 mkdir -p "$IMG_DIR"
 sh "$GATE_ROOT/tools/qemu/eden-desktop.sh" \
     --arch arm64 --autologin --headless --img-dir "$IMG_DIR" --prepare-img \
-    --preset 2560x1600 --hidpi 2 --smp "$SMP" > "$T/prepare-img.log" 2>&1 \
+    --preset "$PRESET" --hidpi "$HIDPI" --smp "$SMP" > "$T/prepare-img.log" 2>&1 \
     || { tail -n 30 "$T/prepare-img.log" >&2 || true; gate_die "Failed to prepare arm64 disk image"; }
 
 RUN_ARGS=""
 r=1
 while [ "$r" -le "$RUNS" ]; do
-    gate_info "Run $r/$RUNS (arm64 HVF 2x 2560x1600, smp=$SMP)"
+    gate_info "Run $r/$RUNS (arm64 HVF ${HIDPI}x $PRESET, smp=$SMP)"
     SER="$T/serial-$r.log"
     RUN_LOG="$T/run-$r.log"
     QMP="$T/qmp-$r"
@@ -215,12 +227,12 @@ while [ "$r" -le "$RUNS" ]; do
 
     sh "$GATE_ROOT/tools/qemu/eden-desktop.sh" \
         --arch arm64 --autologin --headless --img-dir "$IMG_DIR" --reuse-img \
-        --preset 2560x1600 --hidpi 2 --smp "$SMP" \
+        --preset "$PRESET" --hidpi "$HIDPI" --smp "$SMP" \
         --qmp "pipe:$QMP" --serial-log "$SER" > "$T/qemu-$r.log" 2>&1 </dev/null &
     QPID=$!
 
     drive_rc=0
-    timeout 400 python3 - "$GATE_ROOT" "$QMP" "$SER" "$SHOTS" "$RUN_LOG" <<'PY' \
+    timeout 400 python3 - "$GATE_ROOT" "$QMP" "$SER" "$SHOTS" "$RUN_LOG" "$HIDPI" <<'PY' \
         > "$T/driver-$r.log" 2>&1 || drive_rc=$?
 import re
 import sys
@@ -237,7 +249,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(gate_root / "tools/tests/desktop-e2e"))
 from qmp_driver import PANIC_PATTERNS, QMPDriver  # noqa: E402
 
-SCALE = 2
+SCALE = int(sys.argv[6])
 W, H = 1280, 800
 DOCK_Y = 756
 DOCK_ALACRITTY = 488

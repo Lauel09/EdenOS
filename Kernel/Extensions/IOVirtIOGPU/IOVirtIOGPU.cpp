@@ -179,6 +179,7 @@ IOVirtIOGPU::start(IOService *provider)
     fUseInterrupts      = false;
     fUseMsix            = false;
     fControlQDone       = false;
+    fCursorQDone        = false;
     fNextFenceId        = 1;
     fCompletedFenceId   = 0;
     fResources          = NULL;
@@ -662,7 +663,9 @@ IOVirtIOGPU::teardownInterrupt()
     if (fFenceLock) {
         IOLockLock(fFenceLock);
         fControlQDone = true;
+        fCursorQDone = true;
         IOLockWakeup(fFenceLock, (void *)&fControlQDone, false);
+        IOLockWakeup(fFenceLock, (void *)&fCursorQDone, false);
         IOLockWakeup(fFenceLock, (void *)&fCompletedFenceId, false);
         IOLockUnlock(fFenceLock);
     }
@@ -686,10 +689,18 @@ IOVirtIOGPU::handleInterrupt()
         if (isr == 0)
             return;
     }
-    if (fControlQReady && fTransport.hasCompleted(&fControlQ) && fFenceLock) {
+    bool wakeCtrl = (fControlQReady && fTransport.hasCompleted(&fControlQ));
+    bool wakeCur  = (fCursorQReady && fTransport.hasCompleted(&fCursorQ));
+    if ((wakeCtrl || wakeCur) && fFenceLock) {
         IOLockLock(fFenceLock);
-        fControlQDone = true;
-        IOLockWakeup(fFenceLock, (void *)&fControlQDone, false);
+        if (wakeCtrl) {
+            fControlQDone = true;
+            IOLockWakeup(fFenceLock, (void *)&fControlQDone, false);
+        }
+        if (wakeCur) {
+            fCursorQDone = true;
+            IOLockWakeup(fFenceLock, (void *)&fCursorQDone, false);
+        }
         IOLockUnlock(fFenceLock);
     }
 }
@@ -836,6 +847,49 @@ IOVirtIOGPU::sendControlCmdLocked(const void *req, uint32_t reqLen,
 }
 
 bool
+IOVirtIOGPU::waitCursorQCompletionLocked(uint32_t timeoutMs)
+{
+    if (!fCursorQReady)
+        return false;
+
+    if (!fUseInterrupts || !fFenceLock)
+        return fTransport.pollForCompletion(&fCursorQ, timeoutMs);
+
+    uint64_t deadline = 0;
+    clock_interval_to_deadline(timeoutMs, kMillisecondScale, &deadline);
+
+    while (true) {
+        if (fTransport.hasCompleted(&fCursorQ)) {
+            uint16_t usedId = 0;
+            uint32_t usedLen = 0;
+            fTransport.popUsed(&fCursorQ, &usedId, &usedLen);
+            return true;
+        }
+        if (fStopping || mach_absolute_time() >= deadline)
+            break;
+
+        IOLockLock(fFenceLock);
+        if (!fTransport.hasCompleted(&fCursorQ)) {
+            fCursorQDone = false;
+            uint64_t slice = 0;
+            clock_interval_to_deadline(20, kMillisecondScale, &slice);
+            if (slice > deadline)
+                slice = deadline;
+            IOLockSleepDeadline(fFenceLock, (void *)&fCursorQDone, slice, THREAD_UNINT);
+        }
+        IOLockUnlock(fFenceLock);
+    }
+
+    if (fTransport.hasCompleted(&fCursorQ)) {
+        uint16_t usedId = 0;
+        uint32_t usedLen = 0;
+        fTransport.popUsed(&fCursorQ, &usedId, &usedLen);
+        return true;
+    }
+    return false;
+}
+
+bool
 IOVirtIOGPU::sendCursorCmdLocked(const struct virtio_gpu_update_cursor *cmd)
 {
     if (!fCursorQReady || !fCursorCmdBuf)
@@ -852,7 +906,7 @@ IOVirtIOGPU::sendCursorCmdLocked(const struct virtio_gpu_update_cursor *cmd)
     fTransport.addDescChain(&fCursorQ, &entry, 1);
     fTransport.notify(&fCursorQ);
 
-    if (!fTransport.pollForCompletion(&fCursorQ, 500)) {
+    if (!waitCursorQCompletionLocked(500)) {
         IOLog("IOVirtIOGPU: cursorq timeout (cmd=0x%x)\n", cmd->hdr.type);
         return false;
     }
@@ -1128,6 +1182,82 @@ IOVirtIOGPU::cmdResourceFlushLocked(uint32_t resId, uint32_t x, uint32_t y,
     if (!sendControlCmdLocked(&req, sizeof(req), &resp, sizeof(resp)))
         return false;
     return resp.type == VIRTIO_GPU_RESP_OK_NODATA;
+}
+
+bool
+IOVirtIOGPU::cmdTransferAndFlush2DLocked(uint32_t resId, uint32_t x, uint32_t y,
+                                         uint32_t w, uint32_t h, uint64_t offset)
+{
+    if (!fControlQReady || !fCmdBuf || fControlQ.queueSize < 4) {
+        return cmdTransferToHost2DLocked(resId, x, y, w, h, offset) &&
+               cmdResourceFlushLocked(resId, x, y, w, h);
+    }
+
+    // Batch TRANSFER_TO_HOST_2D + RESOURCE_FLUSH into one controlq kick so
+    // each dirty-rect flush takes a single VM-exit / IRQ round-trip.
+    static const uint32_t kSlot1ReqOff  = 0;
+    static const uint32_t kSlot1RespOff = 64;
+    static const uint32_t kSlot2ReqOff  = 128;
+    static const uint32_t kSlot2RespOff = 192;
+
+    uint8_t *buf = static_cast<uint8_t *>(fCmdBuf);
+    struct virtio_gpu_transfer_to_host_2d *xfer =
+        reinterpret_cast<struct virtio_gpu_transfer_to_host_2d *>(buf + kSlot1ReqOff);
+    struct virtio_gpu_ctrl_hdr *xferResp =
+        reinterpret_cast<struct virtio_gpu_ctrl_hdr *>(buf + kSlot1RespOff);
+    struct virtio_gpu_resource_flush *flush =
+        reinterpret_cast<struct virtio_gpu_resource_flush *>(buf + kSlot2ReqOff);
+    struct virtio_gpu_ctrl_hdr *flushResp =
+        reinterpret_cast<struct virtio_gpu_ctrl_hdr *>(buf + kSlot2RespOff);
+
+    bzero(buf, 256);
+    xfer->hdr.type    = VIRTIO_GPU_CMD_TRANSFER_TO_HOST_2D;
+    xfer->r.x         = x;
+    xfer->r.y         = y;
+    xfer->r.width     = w;
+    xfer->r.height    = h;
+    xfer->offset      = offset;
+    xfer->resource_id = resId;
+
+    uint64_t fenceId = fNextFenceId++;
+    flush->hdr.type     = VIRTIO_GPU_CMD_RESOURCE_FLUSH;
+    flush->hdr.flags    = VIRTIO_GPU_FLAG_FENCE;
+    flush->hdr.fence_id = fenceId;
+    flush->r.x          = x;
+    flush->r.y          = y;
+    flush->r.width      = w;
+    flush->r.height     = h;
+    flush->resource_id  = resId;
+
+    VirtIOChainEntry chain1[2] = {
+        { fCmdPhys + kSlot1ReqOff,  sizeof(*xfer),      false, false },
+        { fCmdPhys + kSlot1RespOff, sizeof(*xferResp),  true,  false },
+    };
+    VirtIOChainEntry chain2[2] = {
+        { fCmdPhys + kSlot2ReqOff,  sizeof(*flush),     false, false },
+        { fCmdPhys + kSlot2RespOff, sizeof(*flushResp), true,  false },
+    };
+
+    fTransport.addDescChain(&fControlQ, chain1, 2);
+    fTransport.addDescChain(&fControlQ, chain2, 2);
+    fTransport.notify(&fControlQ);
+
+    if (!waitControlQCompletionLocked(2000) || !waitControlQCompletionLocked(2000)) {
+        IOLog("IOVirtIOGPU: batched flush timeout (fence=%llu)\n",
+              (unsigned long long)fenceId);
+        return false;
+    }
+
+    if (fFenceLock) {
+        IOLockLock(fFenceLock);
+        if (fenceId > fCompletedFenceId)
+            fCompletedFenceId = fenceId;
+        IOLockWakeup(fFenceLock, (void *)&fCompletedFenceId, false);
+        IOLockUnlock(fFenceLock);
+    }
+
+    return xferResp->type == VIRTIO_GPU_RESP_OK_NODATA &&
+           flushResp->type == VIRTIO_GPU_RESP_OK_NODATA;
 }
 
 bool
@@ -1476,7 +1606,7 @@ IOVirtIOGPU::setRefreshSuppressedAction(OSObject *owner, void *arg0,
     if (prev && self->fRefreshOwner != NULL && self->fRefreshOwner != ownerClient)
         return kIOReturnExclusiveAccess;
 
-    self->fRefreshSuppressed = suppress;
+    __atomic_store_n(&self->fRefreshSuppressed, suppress, __ATOMIC_RELEASE);
     self->fRefreshOwner = suppress ? ownerClient : NULL;
 
     if (self->fRefreshTimer && !self->fStopping) {
@@ -1520,7 +1650,7 @@ IOVirtIOGPU::stopRefreshTimerAction(OSObject *owner, void *arg0,
     if (!self)
         return kIOReturnBadArgument;
     self->fStopping = true;
-    self->fRefreshSuppressed = false;
+    __atomic_store_n(&self->fRefreshSuppressed, false, __ATOMIC_RELEASE);
     self->fRefreshForceFlush = false;
     self->fRefreshOwner = NULL;
     if (self->fRefreshTimer)
@@ -1727,11 +1857,12 @@ IOVirtIOGPU::flushRect(uint32_t x, uint32_t y, uint32_t width, uint32_t height)
     uint64_t offset = ((uint64_t)y * (uint64_t)fWidth + (uint64_t)x) * 4ULL;
 
     IOLockLock(fCmdLock);
-    bool ok = cmdTransferToHost2DLocked(fScanoutResId, x, y, width, height, offset) &&
-              cmdResourceFlushLocked(fScanoutResId, x, y, width, height);
+    bool ok = cmdTransferAndFlush2DLocked(fScanoutResId, x, y, width, height, offset);
     IOLockUnlock(fCmdLock);
 
-    if (ok && !fStopping && fRefreshLoop && !fRefreshLoop->inGate())
+    if (ok && !fStopping &&
+        !__atomic_load_n(&fRefreshSuppressed, __ATOMIC_ACQUIRE) &&
+        fRefreshLoop && !fRefreshLoop->inGate())
         fRefreshLoop->runAction(syncFrameHashAction, this);
     return ok ? kIOReturnSuccess : kIOReturnIOError;
 }

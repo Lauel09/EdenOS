@@ -57,8 +57,11 @@ typedef struct sl_shadow_params {
     int content_aware;
 } sl_shadow_params_t;
 
-/* Hard upper bound on CPU backdrop blur cache memory (16 MB). */
+/* Floor and ceiling for the screen-sized CPU backdrop blur cache budget.
+ * Default is 16 MB; larger displays (e.g. 2560x1600@2x) scale up to 2x screen
+ * bytes (capped at 64 MB) via sl_backdrop_set_display_size(). */
 #define SL_BACKDROP_CACHE_MAX_BYTES (16u * 1024u * 1024u)
+#define SL_BACKDROP_CACHE_UPPER_CAP_BYTES (64u * 1024u * 1024u)
 
 /* Query canonical material preset parameters (Harmony Modern or Classic). */
 void sl_backdrop_get_preset(int32_t material, sl_backdrop_preset_t *out);
@@ -66,6 +69,8 @@ void sl_backdrop_get_preset(int32_t material, sl_backdrop_preset_t *out);
 /* Opt-in backdrop blur policy (OFF by default: EnableBackdropBlur=false). */
 int sl_backdrop_blur_is_enabled(void);
 void sl_backdrop_set_blur_enabled(int enabled);
+void sl_backdrop_set_display_size(uint32_t width_px, uint32_t height_px);
+size_t sl_backdrop_cache_max_bytes(void);
 size_t sl_backdrop_blur_buffer_bytes(void);
 
 /* Configure Harmony theme family (0=Modern, 1=Classic) and high-contrast flag. */
