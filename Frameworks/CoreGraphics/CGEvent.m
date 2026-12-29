@@ -220,6 +220,11 @@ CGEventRef CGEventCreate(CGEventSourceRef source) {
     double ppl =
         source ? ((struct __CGEventSource *)source)->pixelsPerLine : CG_SCROLL_DEFAULT_PPL;
     cg_scroll_state_reset(&ev->scroll, ppl);
+    if (source == NULL) {
+        CGPoint location;
+        if (SLSGetCurrentCursorLocation(SLSMainConnectionID(), &location) == kSLSErrorSuccess)
+            ev->location = location;
+    }
     return (CGEventRef)ev;
 }
 
