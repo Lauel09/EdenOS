@@ -88,6 +88,7 @@ typedef struct dock_drag_state {
     int ext_path_count;
     char **ext_paths;
     int ext_all_apps;
+    int ext_had_skipped;
     int ext_hover_tile_idx;
     dock_drag_drop_action_t ext_action;
 

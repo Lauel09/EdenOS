@@ -141,12 +141,13 @@ recv_frame(int fd, fsed_hdr_t *hdr_out, uint8_t **payload_out)
  * Stream Structure & Delivery
  * ========================================================================= */
 
-typedef struct {
+typedef struct fse_batch {
     size_t                   count;
     char                   **paths;
     FSEventStreamEventFlags *flags;
     FSEventStreamEventId    *ids;
     uint64_t                *file_ids;
+    struct fse_batch        *next;
 } fse_batch_t;
 
 #ifdef HOST_FSEVENTS_TEST
@@ -181,6 +182,9 @@ struct __FSEventStream {
     CFRunLoopSourceRef runloopSource;
 
     uint32_t nextSeq;
+    pthread_mutex_t pending_lock;
+    fse_batch_t *pending_head;
+    fse_batch_t *pending_tail;
     int refcount;
     int started;
     int invalidated;
@@ -214,10 +218,63 @@ fse_runloop_source_perform(void *info)
     (void)info;
 }
 
+static int
+stream_is_started(FSEventStreamRef s)
+{
+    return __atomic_load_n(&s->started, __ATOMIC_ACQUIRE) != 0;
+}
+
+static void
+stream_set_started(FSEventStreamRef s, int started)
+{
+    __atomic_store_n(&s->started, started, __ATOMIC_RELEASE);
+}
+
+static void
+pending_push(FSEventStreamRef s, fse_batch_t *b)
+{
+    b->next = NULL;
+    pthread_mutex_lock(&s->pending_lock);
+    if (s->pending_tail)
+        s->pending_tail->next = b;
+    else
+        s->pending_head = b;
+    s->pending_tail = b;
+    pthread_mutex_unlock(&s->pending_lock);
+}
+
+static fse_batch_t *
+pending_pop(FSEventStreamRef s)
+{
+    pthread_mutex_lock(&s->pending_lock);
+    fse_batch_t *b = s->pending_head;
+    if (b) {
+        s->pending_head = b->next;
+        if (!s->pending_head)
+            s->pending_tail = NULL;
+        b->next = NULL;
+    }
+    pthread_mutex_unlock(&s->pending_lock);
+    return b;
+}
+
+static fse_batch_t *
+pending_take_all(FSEventStreamRef s)
+{
+    pthread_mutex_lock(&s->pending_lock);
+    fse_batch_t *b = s->pending_head;
+    s->pending_head = NULL;
+    s->pending_tail = NULL;
+    pthread_mutex_unlock(&s->pending_lock);
+    return b;
+}
+
+static _Thread_local FSEventStreamRef tls_in_callback;
+
 static void
 invoke_callback(FSEventStreamRef s, fse_batch_t *b)
 {
-    if (!s || !b || b->count == 0 || s->invalidated) {
+    if (!s || !b || b->count == 0 || s->invalidated || !stream_is_started(s)) {
         batch_free(b);
         return;
     }
@@ -258,17 +315,34 @@ invoke_callback(FSEventStreamRef s, fse_batch_t *b)
             }
             CFRelease(pstr);
         }
+        FSEventStreamRef prev_cb = tls_in_callback;
+        tls_in_callback = s;
         s->callback(s, s->context.info, b->count, (void *)cfpaths, b->flags, b->ids);
+        tls_in_callback = prev_cb;
         CFRelease(cfpaths);
     } else {
+        FSEventStreamRef prev_cb = tls_in_callback;
+        tls_in_callback = s;
         s->callback(s, s->context.info, b->count, (void *)b->paths, b->flags, b->ids);
+        tls_in_callback = prev_cb;
     }
 
     batch_free(b);
 }
 
 static void
-dispatch_batch(FSEventStreamRef s, fse_batch_t *b, int sync)
+pending_drain(FSEventStreamRef s)
+{
+    fse_batch_t *b = pending_take_all(s);
+    while (b) {
+        fse_batch_t *next = b->next;
+        invoke_callback(s, b);
+        b = next;
+    }
+}
+
+static void
+dispatch_batch(FSEventStreamRef s, fse_batch_t *b)
 {
     if (!b || b->count == 0) {
         batch_free(b);
@@ -276,30 +350,24 @@ dispatch_batch(FSEventStreamRef s, fse_batch_t *b, int sync)
     }
 
     if (s->queue) {
-        if (sync) {
-            dispatch_sync(s->queue, ^{ invoke_callback(s, b); });
-        } else {
-            FSEventStreamRetain(s);
-            dispatch_async(s->queue, ^{
-                invoke_callback(s, b);
-                FSEventStreamRelease(s);
-            });
-        }
-    } else if (s->runloop && s->runloopMode) {
-        if (sync) {
+        /* FlushSync only pushes daemon events to the target; callbacks run there. */
+        FSEventStreamRetain(s);
+        dispatch_async(s->queue, ^{
             invoke_callback(s, b);
-        } else {
-            CFRunLoopRef rl = (CFRunLoopRef)CFRetain(s->runloop);
-            CFStringRef mode = CFStringCreateCopy(NULL, s->runloopMode);
-            FSEventStreamRetain(s);
-            CFRunLoopPerformBlock(rl, mode, ^{
-                invoke_callback(s, b);
-                FSEventStreamRelease(s);
-            });
-            CFRunLoopWakeUp(rl);
-            CFRelease(mode);
-            CFRelease(rl);
-        }
+            FSEventStreamRelease(s);
+        });
+    } else if (s->runloop && s->runloopMode) {
+        pending_push(s, b);
+        CFRunLoopRef rl = (CFRunLoopRef)CFRetain(s->runloop);
+        CFStringRef mode = CFStringCreateCopy(NULL, s->runloopMode);
+        FSEventStreamRetain(s);
+        CFRunLoopPerformBlock(rl, mode, ^{
+            invoke_callback(s, pending_pop(s));
+            FSEventStreamRelease(s);
+        });
+        CFRunLoopWakeUp(rl);
+        CFRelease(mode);
+        CFRelease(rl);
     } else {
         invoke_callback(s, b);
     }
@@ -359,7 +427,7 @@ decode_event_batch(const uint8_t *payload, uint32_t len)
 }
 
 static void
-drain_daemon_socket(FSEventStreamRef s, int wait_for_flush, uint32_t flush_seq, int sync_deliver)
+drain_daemon_socket(FSEventStreamRef s, int wait_for_flush, uint32_t flush_seq)
 {
     while (s->sock_fd >= 0) {
         if (!wait_for_flush) {
@@ -381,7 +449,7 @@ drain_daemon_socket(FSEventStreamRef s, int wait_for_flush, uint32_t flush_seq, 
             fse_batch_t *b = decode_event_batch(payload, hdr.length);
             free(payload);
             if (b)
-                dispatch_batch(s, b, sync_deliver);
+                dispatch_batch(s, b);
         } else if (hdr.type == FSED_RESP_FLUSHED) {
             if (payload && hdr.length >= sizeof(fsed_event_id_resp_t)) {
                 fsed_event_id_resp_t resp;
@@ -517,7 +585,7 @@ host_free_dirs(FSEventStreamRef s)
 
 static void
 host_emit_one(FSEventStreamRef s, const char *path, FSEventStreamEventFlags fl,
-              uint64_t ino, int sync)
+              uint64_t ino)
 {
     fse_batch_t *b = calloc(1, sizeof(*b));
     if (!b) return;
@@ -530,11 +598,11 @@ host_emit_one(FSEventStreamRef s, const char *path, FSEventStreamEventFlags fl,
     b->flags[0]    = fl;
     b->ids[0]      = __sync_add_and_fetch(&g_host_ev_id, 1);
     b->file_ids[0] = ino;
-    dispatch_batch(s, b, sync);
+    dispatch_batch(s, b);
 }
 
 static void
-host_drain_kqueue(FSEventStreamRef s, int sync)
+host_drain_kqueue(FSEventStreamRef s)
 {
     struct kevent evs[64];
     pthread_mutex_lock(&s->host_lock);
@@ -551,7 +619,7 @@ host_drain_kqueue(FSEventStreamRef s, int sync)
                 else if (evs[i].fflags & NOTE_DELETE) fl |= kFSEventStreamEventFlagItemRemoved;
                 if (evs[i].fflags & (NOTE_WRITE | NOTE_EXTEND)) fl |= kFSEventStreamEventFlagItemModified;
                 if (evs[i].fflags & (NOTE_ATTRIB | NOTE_LINK)) fl |= kFSEventStreamEventFlagItemInodeMetaMod;
-                host_emit_one(s, d->path, fl, d->ino, sync);
+                host_emit_one(s, d->path, fl, d->ino);
                 continue;
             }
             CFMutableDictionaryRef cur = host_snapshot_dir(d->path);
@@ -591,7 +659,7 @@ host_drain_kqueue(FSEventStreamRef s, int sync)
                         }
                         host_emit_one(s, full,
                             tfl | (renamed ? kFSEventStreamEventFlagItemRenamed : kFSEventStreamEventFlagItemCreated),
-                            ni.ino, sync);
+                            ni.ino);
                         host_add_node(s, full, S_ISDIR(ni.mode) ? 0 : 1);
                     }
                 }
@@ -637,6 +705,7 @@ stream_create(CFAllocatorRef allocator, FSEventStreamCallback callback,
     s->sock_fd      = -1;
     s->refcount     = 1;
     s->privateQueue = dispatch_queue_create("com.eden.fsevents.client", DISPATCH_QUEUE_SERIAL);
+    pthread_mutex_init(&s->pending_lock, NULL);
 #ifdef HOST_FSEVENTS_TEST
     s->host_kq      = -1;
     pthread_mutex_init(&s->host_lock, NULL);
@@ -751,6 +820,10 @@ FSEventStreamRelease(FSEventStreamRef s)
     if (s->runloopMode)    CFRelease(s->runloopMode);
     if (s->queue)          dispatch_release(s->queue);
     if (s->privateQueue)   dispatch_release(s->privateQueue);
+    fse_batch_t *b;
+    while ((b = pending_pop(s)) != NULL)
+        batch_free(b);
+    pthread_mutex_destroy(&s->pending_lock);
     if (s->context.release && s->context.info)
         s->context.release(s->context.info);
     free(s);
@@ -879,7 +952,7 @@ FSEventStreamStart(FSEventStreamRef s)
 {
     if (!s || s->invalidated)
         return false;
-    if (s->started)
+    if (stream_is_started(s))
         return true;
 
     int fd = connect_daemon();
@@ -906,14 +979,14 @@ FSEventStreamStart(FSEventStreamRef s)
         dispatch_semaphore_t csem = s->cancelSem;
         if (csem) dispatch_retain(csem);
         FSEventStreamRetain(s);
-        dispatch_source_set_event_handler(s->readSource, ^{ host_drain_kqueue(s, 0); });
+        dispatch_source_set_event_handler(s->readSource, ^{ host_drain_kqueue(s); });
         dispatch_source_set_cancel_handler(s->readSource, ^{
             close(kq_fd);
             if (csem) { dispatch_semaphore_signal(csem); dispatch_release(csem); }
             FSEventStreamRelease(s);
         });
         dispatch_resume(s->readSource);
-        s->started = 1;
+        stream_set_started(s, 1);
         return true;
 #else
         return false;
@@ -971,7 +1044,7 @@ FSEventStreamStart(FSEventStreamRef s)
         dispatch_retain(csem);
     FSEventStreamRetain(s);
     dispatch_source_set_event_handler(s->readSource, ^{
-        drain_daemon_socket(s, 0, 0, 0);
+        drain_daemon_socket(s, 0, 0);
     });
     dispatch_source_set_cancel_handler(s->readSource, ^{
         close(sock_fd);
@@ -983,16 +1056,16 @@ FSEventStreamStart(FSEventStreamRef s)
     });
     dispatch_resume(s->readSource);
 
-    s->started = 1;
+    stream_set_started(s, 1);
     return true;
 }
 
 void
 FSEventStreamStop(FSEventStreamRef s)
 {
-    if (!s || !s->started)
+    if (!s || !stream_is_started(s))
         return;
-    s->started = 0;
+    stream_set_started(s, 0);
 
 #ifdef HOST_FSEVENTS_TEST
     if (s->host_fallback) {
@@ -1048,13 +1121,13 @@ FSEventStreamInvalidate(FSEventStreamRef s)
 FSEventStreamEventId
 FSEventStreamFlushAsync(FSEventStreamRef s)
 {
-    if (!s || !s->started)
+    if (!s || !stream_is_started(s))
         return 0;
     __block FSEventStreamEventId flush_id = 0;
     dispatch_sync(s->privateQueue, ^{
 #ifdef HOST_FSEVENTS_TEST
         if (s->host_fallback) {
-            host_drain_kqueue(s, 0);
+            host_drain_kqueue(s);
             flush_id = (s->lastEventId == kFSEventStreamEventIdSinceNow) ? 0 : s->lastEventId;
             return;
         }
@@ -1062,7 +1135,7 @@ FSEventStreamFlushAsync(FSEventStreamRef s)
         if (s->sock_fd >= 0) {
             uint32_t seq = ++s->nextSeq;
             if (send_frame(s->sock_fd, FSED_REQ_FLUSH, seq, NULL, 0) == 0) {
-                drain_daemon_socket(s, 1, seq, 0);
+                drain_daemon_socket(s, 1, seq);
                 flush_id = (s->lastEventId == kFSEventStreamEventIdSinceNow) ? 0 : s->lastEventId;
             }
         }
@@ -1073,29 +1146,29 @@ FSEventStreamFlushAsync(FSEventStreamRef s)
 void
 FSEventStreamFlushSync(FSEventStreamRef s)
 {
-    if (!s || !s->started)
+    if (!s || !stream_is_started(s))
         return;
-    dispatch_queue_t q = s->queue;
-    if (q)
-        dispatch_retain(q);
     dispatch_sync(s->privateQueue, ^{
 #ifdef HOST_FSEVENTS_TEST
         if (s->host_fallback) {
-            host_drain_kqueue(s, 1);
+            host_drain_kqueue(s);
             return;
         }
 #endif
         if (s->sock_fd >= 0) {
             uint32_t seq = ++s->nextSeq;
             if (send_frame(s->sock_fd, FSED_REQ_FLUSH, seq, NULL, 0) == 0)
-                drain_daemon_socket(s, 1, seq, 1);
+                drain_daemon_socket(s, 1, seq);
         }
     });
-    if (q) {
-        /* Drain any callbacks already enqueued asynchronously on s->queue. */
-        dispatch_sync(q, ^{});
-        dispatch_release(q);
-    }
+    /*
+     * On macOS, FlushSync called on the stream's own run-loop thread delivers
+     * this stream's pending batches before returning without pumping unrelated
+     * run-loop work. Do not re-enter while already inside a callback.
+     */
+    if (s->runloop && s->runloopMode && !tls_in_callback &&
+        CFRunLoopGetCurrent() == s->runloop)
+        pending_drain(s);
 }
 
 FSEventStreamEventId

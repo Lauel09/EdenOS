@@ -8,10 +8,6 @@
 #include "DockInternal.h"
 #include "../pboard/pboard_proto.h"
 
-#include <spawn.h>
-
-extern char **environ;
-
 #define DRAG_GHOST_W_PT 96
 #define DRAG_GHOST_H_PT 96
 #define CONFIRM_W_PT 340
@@ -424,143 +420,93 @@ void dock_trash_watch_stop(dock_state_t *dock) {
     dispatch_release(src);
 }
 
-/* ---- Send Files / Folders to Already-Running App or Launch ---- */
+/* ---- Open Files / Folders via LaunchServices (LSOpenFromURLSpec) ---- */
 
-static pid_t dock_find_running_app_pid(dock_state_t *dock, const char *app_path,
-                                       uint32_t *out_wid) {
-    if (out_wid)
-        *out_wid = 0;
-    if (!dock || !app_path || !app_path[0])
-        return 0;
-    pid_t found = 0;
-    uint32_t wid = 0;
-    pthread_mutex_lock(&dock->lock);
-    for (int i = 0; i < dock->tile_count; i++) {
-        const dock_tile_t *t = &dock->tiles[i];
-        if ((t->type == DOCK_TILE_APP || t->type == DOCK_TILE_RECENT_APP) && t->is_running &&
-            t->pid > 1 && t->app_path[0] && strcmp(t->app_path, app_path) == 0) {
-            found = t->pid;
-            wid = t->wid;
+bool dock_open_files_with_app(dock_state_t *dock, const char *app_path, const char *const *paths,
+                              int path_count) {
+    (void)dock;
+    if (!app_path || !app_path[0] || !paths || path_count <= 0)
+        return false;
+
+    CFURLRef appURL = CFURLCreateFromFileSystemRepresentation(
+        kCFAllocatorDefault, (const UInt8 *)app_path, (CFIndex)strlen(app_path), true);
+    if (!appURL)
+        return false;
+
+    CFMutableArrayRef itemURLs =
+        CFArrayCreateMutable(kCFAllocatorDefault, (CFIndex)path_count, &kCFTypeArrayCallBacks);
+    if (!itemURLs) {
+        CFRelease(appURL);
+        return false;
+    }
+
+    bool all_built = true;
+    for (int i = 0; i < path_count; i++) {
+        if (!paths[i] || !paths[i][0]) {
+            all_built = false;
             break;
         }
+        struct stat st;
+        Boolean isDir = (stat(paths[i], &st) == 0 && S_ISDIR(st.st_mode)) ? true : false;
+        CFURLRef itemURL = CFURLCreateFromFileSystemRepresentation(
+            kCFAllocatorDefault, (const UInt8 *)paths[i], (CFIndex)strlen(paths[i]), isDir);
+        if (!itemURL) {
+            all_built = false;
+            break;
+        }
+        CFArrayAppendValue(itemURLs, itemURL);
+        CFRelease(itemURL);
     }
-    pthread_mutex_unlock(&dock->lock);
-    if (found <= 1)
-        found = dock_find_pid_for_app_path(dock, app_path, NULL);
-    if (found > 1 && kill(found, 0) != 0 && errno != EPERM)
-        return 0;
-    if (out_wid)
-        *out_wid = wid;
-    return found;
-}
 
-static bool dock_send_files_to_running_app(dock_state_t *dock, const char *app_path,
-                                           const char *const *paths, int path_count) {
-    if (!dock || !app_path || !app_path[0] || !paths || path_count <= 0)
-        return false;
-    uint32_t wid = 0;
-    pid_t pid = dock_find_running_app_pid(dock, app_path, &wid);
-    if (pid <= 1)
-        return false;
-
-    char list_path[128], tmp_path[160];
-    snprintf(list_path, sizeof(list_path), "/tmp/eden-open-files-%d.txt", (int)pid);
-    snprintf(tmp_path, sizeof(tmp_path), "/tmp/eden-open-files-%d.tmp.%d", (int)pid, (int)getpid());
-    FILE *f = fopen(tmp_path, "w");
-    if (!f)
-        return false;
-    for (int i = 0; i < path_count; i++) {
-        if (paths[i] && paths[i][0])
-            fprintf(f, "%s\n", paths[i]);
-    }
-    int ok = (ferror(f) == 0);
-    if (fclose(f) != 0)
-        ok = 0;
-    if (!ok || rename(tmp_path, list_path) != 0) {
-        (void)unlink(tmp_path);
+    if (!all_built || CFArrayGetCount(itemURLs) != (CFIndex)path_count) {
+        CFRelease(itemURLs);
+        CFRelease(appURL);
         return false;
     }
 
-    if (wid != 0)
-        (void)dock_sls_activate(dock, wid, NULL);
-    char topic[96];
-    snprintf(topic, sizeof(topic), "org.edenos.appkit.openFiles.%d", (int)pid);
-    (void)notify_post(topic);
-    fprintf(stderr, "DOCK: sent %d item(s) to running app %s pid=%d\n", path_count, app_path,
-            (int)pid);
+    LSLaunchURLSpec spec;
+    memset(&spec, 0, sizeof(spec));
+    spec.appURL = appURL;
+    spec.itemURLs = itemURLs;
+    spec.launchFlags = kLSLaunchDefaults;
+
+    OSStatus st = LSOpenFromURLSpec(&spec, NULL);
+    CFRelease(itemURLs);
+    CFRelease(appURL);
+    if (st != noErr) {
+        fprintf(stderr, "DOCK: LSOpenFromURLSpec failed app=%s count=%d status=%d\n", app_path,
+                path_count, (int)st);
+        return false;
+    }
+    fprintf(stderr, "DOCK: opened %d item(s) with %s via LSOpenFromURLSpec\n", path_count,
+            app_path);
     return true;
 }
 
 void dock_open_folder_in_atlas(dock_state_t *dock, const char *folder_path) {
-    if (!dock || !folder_path || !folder_path[0])
+    (void)dock;
+    if (!folder_path || !folder_path[0])
         return;
-    const char *atlas_app = "/System/Library/CoreServices/Atlas.app";
-    const char *one_path[1] = {folder_path};
-    if (dock_send_files_to_running_app(dock, atlas_app, one_path, 1))
+    char *copy = strdup(folder_path);
+    if (!copy)
         return;
-
-    const char *atlas_bin = "/System/Library/CoreServices/Atlas.app/Contents/MacOS/Atlas";
-    if (access(atlas_bin, X_OK) == 0) {
-        char *const argv[] = {(char *)atlas_bin, (char *)folder_path, NULL};
-        pid_t pid = 0;
-        if (posix_spawn(&pid, atlas_bin, NULL, NULL, argv, environ) == 0) {
-            fprintf(stderr, "DOCK: opened folder %s in Atlas pid=%d\n", folder_path, (int)pid);
-            return;
-        }
-    }
-    CFURLRef url = CFURLCreateFromFileSystemRepresentation(
-        kCFAllocatorDefault, (const UInt8 *)folder_path, (CFIndex)strlen(folder_path), true);
-    if (url) {
-        (void)LSOpenCFURLRef(url, NULL);
-        CFRelease(url);
-    }
-}
-
-void dock_open_files_with_app(dock_state_t *dock, const char *app_path, const char *const *paths,
-                              int path_count) {
-    if (!dock || !app_path || !app_path[0] || !paths || path_count <= 0)
-        return;
-    if (dock_send_files_to_running_app(dock, app_path, paths, path_count))
-        return;
-
-    /* App not running yet: resolve executable inside .app bundle and pass paths as arguments. */
-    char exe[PATH_MAX] = "";
-    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
-    NSString *plistPath = [NSString stringWithFormat:@"%s/Contents/Info.plist", app_path];
-    NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:plistPath];
-    NSString *cfExe = [info objectForKey:@"CFBundleExecutable"];
-    if ([cfExe isKindOfClass:[NSString class]] && [cfExe length] > 0) {
-        snprintf(exe, sizeof(exe), "%s/Contents/MacOS/%s", app_path, [cfExe UTF8String]);
-    }
-    [pool release];
-
-    if (exe[0] && access(exe, X_OK) == 0) {
-        char **argv = (char **)calloc((size_t)path_count + 2u, sizeof(char *));
-        if (argv) {
-            int argc = 0;
-            argv[argc++] = exe;
-            for (int i = 0; i < path_count; i++) {
-                if (paths[i] && paths[i][0])
-                    argv[argc++] = (char *)paths[i];
-            }
-            argv[argc] = NULL;
-            pid_t pid = 0;
-            int rc = posix_spawn(&pid, exe, NULL, NULL, argv, environ);
-            free(argv);
-            if (rc == 0) {
-                fprintf(stderr, "DOCK: opened %d file(s) with %s pid=%d\n", path_count, app_path,
-                        (int)pid);
-                return;
+    /* Run LSOpenFromURLSpec off the main/event thread and never with dock->lock held,
+     * since it may wait briefly for a starting app's Apple event port. */
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        const char *atlas_app = "/System/Library/CoreServices/Atlas.app";
+        const char *one_path[1] = {copy};
+        if (access(atlas_app, F_OK) == 0) {
+            (void)dock_open_files_with_app(NULL, atlas_app, one_path, 1);
+        } else {
+            CFURLRef url = CFURLCreateFromFileSystemRepresentation(
+                kCFAllocatorDefault, (const UInt8 *)copy, (CFIndex)strlen(copy), true);
+            if (url) {
+                (void)LSOpenCFURLRef(url, NULL);
+                CFRelease(url);
             }
         }
-    }
-    /* Fallback: launch the app bundle via LaunchServices */
-    CFURLRef url = CFURLCreateFromFileSystemRepresentation(
-        kCFAllocatorDefault, (const UInt8 *)app_path, (CFIndex)strlen(app_path), true);
-    if (url) {
-        (void)LSOpenCFURLRef(url, NULL);
-        CFRelease(url);
-    }
+        free(copy);
+    });
 }
 
 /* ---- SkyLightServer External Drag Pasteboard & Receiver ---- */
@@ -573,9 +519,12 @@ static void dock_free_path_list(char **paths, int count) {
     free(paths);
 }
 
-static int dock_read_pboard_file_paths(const char *pboard_name, char ***out_paths) {
+static int dock_read_pboard_file_paths(const char *pboard_name, char ***out_paths,
+                                       bool *out_skipped) {
     if (out_paths)
         *out_paths = NULL;
+    if (out_skipped)
+        *out_skipped = false;
     if (!pboard_name || !pboard_name[0] || !out_paths)
         return 0;
     mach_port_t pb = MACH_PORT_NULL;
@@ -601,14 +550,17 @@ static int dock_read_pboard_file_paths(const char *pboard_name, char ***out_path
     }
 
     int got = 0;
+    bool skipped = false;
     for (uint32_t idx = 0; idx < item_count; idx++) {
         memset(&req, 0, sizeof(req));
         memset(&rep, 0, sizeof(rep));
         req.op = PB_OP_GET_ITEM_ID;
         req.index = idx;
         strncpy(req.name, pboard_name, sizeof(req.name) - 1);
-        if (pboard_call(pb, &req, NULL, 0, &rep, NULL, NULL) != PB_OK)
+        if (pboard_call(pb, &req, NULL, 0, &rep, NULL, NULL) != PB_OK) {
+            skipped = true;
             continue;
+        }
         uint64_t item_id = rep.item_id;
 
         uint8_t *data = NULL;
@@ -630,18 +582,27 @@ static int dock_read_pboard_file_paths(const char *pboard_name, char ***out_path
                     char *dup = strdup(decoded);
                     if (dup)
                         list[got++] = dup;
+                    else
+                        skipped = true;
                 } else {
                     fprintf(stderr, "DOCK: rejected overlong or invalid dragged file URL (len=%zu)\n",
                             data_len);
+                    skipped = true;
                 }
                 free(raw);
+            } else {
+                skipped = true;
             }
             free(data);
-        } else if (data) {
-            free(data);
+        } else {
+            if (data)
+                free(data);
+            skipped = true;
         }
     }
     mach_port_deallocate(mach_task_self(), pb);
+    if (out_skipped)
+        *out_skipped = skipped;
     if (got == 0) {
         free(list);
         return 0;
@@ -687,8 +648,9 @@ static void *dock_ext_drag_thread(void *arg) {
 
         if (id == SLS_EVT_DRAG_ENTER) {
             char **paths = NULL;
-            int pc = dock_read_pboard_file_paths(ev->pboard_name, &paths);
-            bool all_apps = (pc > 0);
+            bool skipped = false;
+            int pc = dock_read_pboard_file_paths(ev->pboard_name, &paths, &skipped);
+            bool all_apps = (pc > 0 && !skipped);
             for (int i = 0; i < pc; i++) {
                 if (!dock_trash_path_is_app_bundle(paths[i]))
                     all_apps = false;
@@ -697,6 +659,8 @@ static void *dock_ext_drag_thread(void *arg) {
             pthread_mutex_lock(&dock->lock);
             dock_drag_begin_external(&dock->drag, ev->session_id, (const char *const *)paths, pc,
                                      all_apps);
+            if (skipped)
+                dock->drag.ext_had_skipped = 1;
             dock_drag_tile_ref_t refs[DOCK_MAX_TILES];
             int rn = dock_build_drag_tile_refs_locked(dock, refs, DOCK_MAX_TILES);
             int hit = dock_in_band_locked(dock, ev->x, ev->y)
@@ -743,6 +707,7 @@ static void *dock_ext_drag_thread(void *arg) {
             /* Transfer ownership of ext_paths so we can run file I/O in the background. */
             pc = dock->drag.ext_path_count;
             paths = dock->drag.ext_paths;
+            bool had_skipped = (dock->drag.ext_had_skipped != 0);
             dock->drag.ext_paths = NULL;
             dock->drag.ext_path_count = 0;
             hover_idx = dock->drag.ext_hover_tile_idx;
@@ -754,7 +719,7 @@ static void *dock_ext_drag_thread(void *arg) {
             pthread_mutex_unlock(&dock->lock);
 
             if (act == DOCK_DROP_PIN_APP && pc > 0 && paths) {
-                bool all_ok = true;
+                bool all_ok = !had_skipped;
                 bool changed = false;
                 pthread_mutex_lock(&dock->lock);
                 for (int i = 0; i < pc; i++) {
@@ -803,9 +768,8 @@ static void *dock_ext_drag_thread(void *arg) {
                 dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
                     bool ok = false;
                     if (act == DOCK_DROP_OPEN_WITH_APP && tgt_app_copy && tgt_app_copy[0]) {
-                        dock_open_files_with_app(dock, tgt_app_copy, (const char *const *)paths,
-                                                 pc);
-                        ok = true;
+                        ok = dock_open_files_with_app(dock, tgt_app_copy, (const char *const *)paths,
+                                                      pc);
                     } else if (act == DOCK_DROP_MOVE_TO_FOLDER && tgt_app_copy && tgt_app_copy[0]) {
                         ok = dock_trash_transfer_items((const char *const *)paths, pc, tgt_app_copy,
                                                        false, false);
@@ -817,6 +781,8 @@ static void *dock_ext_drag_thread(void *arg) {
                                                        false, true);
                         dock_refresh_trash_count(dock);
                     }
+                    if (had_skipped)
+                        ok = false;
                     (void)SLSDragDropResult(dock->cid, session_id, target_wid, ok ? 1u : 0u,
                                             ok ? dock_drag_op_for_action(act) : 0u);
                     dock_signal_event(dock, DOCK_DIRTY_RENDER);

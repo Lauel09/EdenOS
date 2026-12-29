@@ -25,6 +25,12 @@ extension ObservableObject {
     }
 }
 
+extension View {
+    public func environmentObject<T: ObservableObject>(_ object: T) -> some View {
+        environment(T.environmentStore, object)
+    }
+}
+
 // MARK: - TextEditor
 
 public struct TextEditor: View, _LayoutNodeConvertible {
@@ -107,6 +113,23 @@ extension EnvironmentObject: _EdenEnvironmentProperty {
     public static func _edenInjectEnvironment(environment: EnvironmentValues, into storage: UnsafeMutableRawPointer) {
         guard let value = environment[keyPath: ObjectType.environmentStore] else { return }
         storage.assumingMemoryBound(to: ObjectType?.self).pointee = value
+    }
+}
+
+extension EnvironmentObject: _EdenEnvironmentObjectProperty {
+    public static func _edenInjectEnvironmentObject(
+        environment: EnvironmentValues,
+        host: AnyViewGraphHost,
+        key: String,
+        into storage: UnsafeMutableRawPointer
+    ) {
+        let wrapper = storage.assumingMemoryBound(to: EnvironmentObject<ObjectType>.self)
+        let object = environment[keyPath: ObjectType.environmentStore]
+        wrapper.pointee._store = object
+        host.registerEnvironmentObject(key: key, object: object) { notify in
+            guard let object else { return AnyCancellable({}) }
+            return object.objectWillChange.sink { _ in notify() }
+        }
     }
 }
 

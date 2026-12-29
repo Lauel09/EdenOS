@@ -725,7 +725,11 @@ fn log_command(toolpath: string, rest: []string, sdk: string) {
 fn exit_with(e: proc.Exit) -> never {
     switch e {
         case .Code(code):
-            os.exit(code)
+            if code >= 0 && code <= 255 {
+                os.exit(code)
+            }
+            eprint("xcrun: error: child exit code {code} is out of range")
+            os.exit(1)
         case .Signal(sig):
             if sig >= 0 && sig <= 127 {
                 os.exit(128 + sig)

@@ -13,6 +13,7 @@
 # Prints PASS or a specific failure; exit 0/1.
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+. "$ROOT/tools/lib/qemu.sh"
 cd "$ROOT"
 P=out/D2-nouart
 [ "${1:-}" = --out-prefix ] && P=$2
@@ -26,7 +27,10 @@ sh tools/xnu-boot.sh --arch x86_64 --laptop --no-build --fast --reuse-image --im
 grep -q 'usbdisk: OK' "$P/image.log" ||
     fail "usb.img did not verify (see $P/image.log)"
 if [ ! -f "$P/img/vars.fd" ]; then
-    cp "${QEMU_FW_DIR:-/opt/homebrew/share/qemu}/edk2-i386-vars.fd" "$P/img/vars.fd"
+    eden_qemu_select amd64 --firmware
+    [ -n "$EDEN_QEMU_FW_VARS" ] && [ -f "$EDEN_QEMU_FW_VARS" ] ||
+        fail "OVMF variable store not found for $EDEN_QEMU_FW (set EDEN_FW_VARS_AMD64)"
+    cp "$EDEN_QEMU_FW_VARS" "$P/img/vars.fd"
 fi
 
 python3 tools/tests/legacy/D2-nouart-shot.py "$P/img" "$ROOT/$P/screen.ppm" 90 \

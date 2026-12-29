@@ -21,6 +21,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #include <errno.h>
 #include <unistd.h>
 #include <fcntl.h>
@@ -58,21 +59,64 @@ struct sls_conn {
     uint32_t ticket;        /* 40302 inline word 15 */
     char uuid[37];          /* 40302 UUID string, NUL-terminated */
     int session;            /* 40254/40273 sent (main connection) */
+    uint64_t recovery_gen;  /* loginwindow recovery generation connected to */
 };
 
 /* sls_lock owns every shared table and counter in this file: sls_conns and
  * the connection/service fields below, sls_windows, sls_properties, sls_geom,
- * sls_fb_warned and the cursor fields.  It is a leaf lock: never hold it while
+ * sls_fb_warned and sls_cursor_hidden.  It is a leaf lock: never hold it while
  * sending to or waiting for the server, calling CFRelease/callbacks, or taking
  * sls_input_rpc_lock or sls_focus_cache_lock. */
 static struct sls_conn sls_conns[SLS_MAX_CONN];
 static CGSConnectionID sls_next_id = 0x10000;
 static CGSConnectionID sls_main_id;
 static mach_port_t sls_service_port = MACH_PORT_NULL;
+static uint64_t sls_service_recovery_gen;
 static pthread_mutex_t sls_lock = PTHREAD_MUTEX_INITIALIZER;
 static int sls_connect_failed;
 static int sls_main_connecting;
 static pthread_cond_t sls_main_cond = PTHREAD_COND_INITIALIZER;
+static int sls_reconnect_running;
+static pthread_cond_t sls_reconnect_cond = PTHREAD_COND_INITIALIZER;
+
+/* loginwindow increments this Darwin state after its recovery contact has
+ * started a fresh SkyLightServer.  Clients reconnect only when that generation
+ * changed, so a stale client send can never start the job or bypass backoff. */
+#define SLS_RECOVERY_STATE_NOTIFY "org.edenos.loginwindow.skyLightState"
+static pthread_mutex_t sls_notify_lock = PTHREAD_MUTEX_INITIALIZER;
+static int sls_recovery_state_tok = -1;
+
+struct sls_port_ref {
+    int service;            /* 1 = Mach service port, 0 = connection port */
+    CGSConnectionID cid;    /* connection id when service == 0 */
+    mach_port_t port;
+    int reconnect;          /* allow recovery reconnect/retry */
+};
+
+static void sls_purge_windows(CGSConnectionID cid);
+static int sls_connect_one(struct sls_conn *c, int session, struct sls_port_ref *service);
+static int sls_reconnect_port_ref(struct sls_port_ref *ref);
+
+static uint64_t sls_recovery_read_state(void)
+{
+    pthread_mutex_lock(&sls_notify_lock);
+    if (sls_recovery_state_tok < 0) {
+        int tok = -1;
+        if (notify_register_check(SLS_RECOVERY_STATE_NOTIFY, &tok) != NOTIFY_STATUS_OK)
+            tok = -1;
+        sls_recovery_state_tok = tok;
+    }
+    int tok = sls_recovery_state_tok;
+    if (tok < 0) {
+        pthread_mutex_unlock(&sls_notify_lock);
+        return 0;
+    }
+    uint64_t state = 0;
+    if (notify_get_state(tok, &state) != NOTIFY_STATUS_OK)
+        state = 0;
+    pthread_mutex_unlock(&sls_notify_lock);
+    return state;
+}
 
 /* Caller holds sls_lock. */
 static struct sls_conn *sls_conn_find_locked(CGSConnectionID cid)
@@ -92,55 +136,58 @@ static mach_port_t sls_conn_port_locked(CGSConnectionID cid)
     return c != NULL ? c->port[0] : MACH_PORT_NULL;
 }
 
-/* Exact connection port snapshot. */
-static mach_port_t sls_conn_port(CGSConnectionID cid)
+static struct sls_port_ref sls_conn_port_ref(CGSConnectionID cid)
 {
+    struct sls_port_ref ref = {0, cid, MACH_PORT_NULL, 1};
     pthread_mutex_lock(&sls_lock);
-    mach_port_t port = sls_conn_port_locked(cid);
+    ref.port = sls_conn_port_locked(cid);
     pthread_mutex_unlock(&sls_lock);
-    return port;
+    return ref;
 }
 
 /* cid first, then owner when cid is not a live connection. */
-static mach_port_t sls_port_for(CGSConnectionID cid, CGSConnectionID owner)
+static struct sls_port_ref sls_port_for(CGSConnectionID cid, CGSConnectionID owner)
 {
+    struct sls_port_ref ref = {0, 0, MACH_PORT_NULL, 1};
     pthread_mutex_lock(&sls_lock);
-    mach_port_t port = MACH_PORT_NULL;
     struct sls_conn *c = sls_conn_find_locked(cid);
-    if (c != NULL) {
-        port = c->port[0];
-    } else {
+    if (c == NULL)
         c = sls_conn_find_locked(owner);
-        if (c != NULL)
-            port = c->port[0];
+    if (c != NULL) {
+        ref.cid = c->cid;
+        ref.port = c->port[0];
     }
     pthread_mutex_unlock(&sls_lock);
-    return port;
+    return ref;
 }
 
 /* Any live connection port, in the old sls_any_conn() order. */
-static mach_port_t sls_any_port(CGSConnectionID cid)
+static struct sls_port_ref sls_any_port(CGSConnectionID cid)
 {
+    struct sls_port_ref ref = {0, 0, MACH_PORT_NULL, 1};
     pthread_mutex_lock(&sls_lock);
-    mach_port_t port = MACH_PORT_NULL;
     struct sls_conn *c = sls_conn_find_locked(cid);
     if (c != NULL && c->port[0] != MACH_PORT_NULL) {
-        port = c->port[0];
+        ref.cid = c->cid;
+        ref.port = c->port[0];
     } else if (sls_main_id != 0) {
         c = sls_conn_find_locked(sls_main_id);
-        if (c != NULL && c->port[0] != MACH_PORT_NULL)
-            port = c->port[0];
+        if (c != NULL && c->port[0] != MACH_PORT_NULL) {
+            ref.cid = c->cid;
+            ref.port = c->port[0];
+        }
     }
-    if (port == MACH_PORT_NULL) {
+    if (ref.port == MACH_PORT_NULL) {
         for (int i = 0; i < SLS_MAX_CONN; i++) {
             if (sls_conns[i].used && sls_conns[i].port[0] != MACH_PORT_NULL) {
-                port = sls_conns[i].port[0];
+                ref.cid = sls_conns[i].cid;
+                ref.port = sls_conns[i].port[0];
                 break;
             }
         }
     }
     pthread_mutex_unlock(&sls_lock);
-    return port;
+    return ref;
 }
 
 static mach_port_t sls_make_client_port(void)
@@ -185,13 +232,15 @@ static void sls_release_conn_ports(struct sls_conn *c)
 
 /* Look up the service once, outside sls_lock because bootstrap_look_up is
  * itself IPC.  Returns the stored send right or MACH_PORT_NULL. */
-static mach_port_t sls_service_port_get(void)
+static struct sls_port_ref sls_service_port_get(void)
 {
+    struct sls_port_ref ref = {1, 0, MACH_PORT_NULL, 1};
+    uint64_t state = sls_recovery_read_state();
     pthread_mutex_lock(&sls_lock);
-    mach_port_t port = sls_service_port;
+    ref.port = sls_service_port;
     pthread_mutex_unlock(&sls_lock);
-    if (port != MACH_PORT_NULL)
-        return port;
+    if (ref.port != MACH_PORT_NULL)
+        return ref;
     mach_port_t p = MACH_PORT_NULL;
     /* Host trace: the connection is made to the com.apple.CARenderServer
      * port (Docs/specs/skylight-bootstrap.md).  windowserver.active is the
@@ -200,34 +249,73 @@ static mach_port_t sls_service_port_get(void)
         != KERN_SUCCESS &&
         bootstrap_look_up(bootstrap_port, "com.apple.windowserver.active", &p)
         != KERN_SUCCESS)
-        return MACH_PORT_NULL;
+        return ref;
     pthread_mutex_lock(&sls_lock);
     int duplicate = 0;
     if (sls_service_port == MACH_PORT_NULL) {
         sls_service_port = p;
-        port = p;
+        sls_service_recovery_gen = state;
+        ref.port = p;
     } else {
-        port = sls_service_port;
+        ref.port = sls_service_port;
         duplicate = 1;
     }
     pthread_mutex_unlock(&sls_lock);
     if (duplicate)
         mach_port_deallocate(mach_task_self(), p);
-    return port;
+    return ref;
+}
+
+typedef kern_return_t (*sls_rpc_attempt_fn)(void *ctx, mach_port_t target);
+
+static int sls_send_dead(kern_return_t kr)
+{
+    return kr == MACH_SEND_INVALID_DEST || kr == MACH_SEND_INVALID_RIGHT;
+}
+
+/* Run one request, and after a dead send right reconnect the service or
+ * connection (outside sls_lock) and retry once with the fresh port. */
+static kern_return_t sls_port_attempt(struct sls_port_ref *ref, sls_rpc_attempt_fn fn, void *ctx)
+{
+    for (int attempt = 0; attempt < 2; attempt++) {
+        if (ref->port == MACH_PORT_NULL)
+            return KERN_INVALID_RIGHT;
+        kern_return_t kr = fn(ctx, ref->port);
+        if (kr == KERN_SUCCESS || !sls_send_dead(kr))
+            return kr;
+        if (attempt != 0 || !ref->reconnect)
+            return kr;
+        if (!sls_reconnect_port_ref(ref))
+            return kr;
+    }
+    return KERN_FAILURE;
+}
+
+struct sls_exchange_ctx {
+    uint32_t *buf;
+    mach_msg_size_t send_size;
+    mach_msg_size_t recv_size;
+    mach_port_t reply;
+};
+
+static kern_return_t sls_exchange_attempt(void *arg, mach_port_t target)
+{
+    struct sls_exchange_ctx *ctx = (struct sls_exchange_ctx *)arg;
+    mach_msg_header_t *h = (mach_msg_header_t *)ctx->buf;
+    h->msgh_remote_port = target;
+    h->msgh_local_port = ctx->reply;
+    h->msgh_size = ctx->send_size;
+    return mach_msg(h, MACH_SEND_MSG | MACH_RCV_MSG, ctx->send_size, ctx->recv_size, ctx->reply,
+                    1000, MACH_PORT_NULL);
 }
 
 /* Send one MIG message to the CARenderServer service port and receive its
  * reply into the same buffer.  Returns 0 or the mach error. */
-static int sls_exchange(mach_port_t service, uint32_t *buf,
-                        mach_msg_size_t send_size,
+static int sls_exchange(struct sls_port_ref *service, uint32_t *buf, mach_msg_size_t send_size,
                         mach_msg_size_t recv_size, mach_port_t reply)
 {
-    mach_msg_header_t *h = (mach_msg_header_t *)buf;
-    h->msgh_remote_port = service;
-    h->msgh_local_port = reply;
-    h->msgh_size = send_size;
-    kern_return_t kr = mach_msg(h, MACH_SEND_MSG | MACH_RCV_MSG, send_size,
-                                recv_size, reply, 1000, MACH_PORT_NULL);
+    struct sls_exchange_ctx ctx = {buf, send_size, recv_size, reply};
+    kern_return_t kr = sls_port_attempt(service, sls_exchange_attempt, &ctx);
     return kr == KERN_SUCCESS ? 0 : (int)kr;
 }
 
@@ -247,12 +335,12 @@ static int sls_uuid_valid(const char *u)
     return u[36] == '\0';
 }
 
-static int sls_connect_one(struct sls_conn *c, int session, mach_port_t service)
+static int sls_connect_one(struct sls_conn *c, int session, struct sls_port_ref *service)
 {
     uint32_t req[40];
     int ok = 0;
     c->reply = sls_make_client_port();
-    if (c->reply == MACH_PORT_NULL || service == MACH_PORT_NULL)
+    if (c->reply == MACH_PORT_NULL || service->port == MACH_PORT_NULL)
         goto out;
     c->event = sls_make_client_port();
     c->event2 = sls_make_client_port();
@@ -324,6 +412,157 @@ out:
     return ok;
 }
 
+/* Reconnect every connection and the service port after loginwindow
+ * published a new generation.  One thread does the messages without sls_lock;
+ * other callers wait on sls_reconnect_cond, then publish their fresh port under
+ * sls_lock.  A connection that fails keeps its old generation and is retried
+ * on its next dead send. */
+static int sls_reconnect_port_ref(struct sls_port_ref *ref)
+{
+    if (!ref->reconnect)
+        return 0;
+    uint64_t state = sls_recovery_read_state();
+    if (state == 0)
+        return 0;
+
+    for (;;) {
+        pthread_mutex_lock(&sls_lock);
+        int ready = 0;
+        if (ref->service) {
+            if (sls_service_recovery_gen == state && sls_service_port != MACH_PORT_NULL) {
+                ref->port = sls_service_port;
+                ready = 1;
+            }
+        } else {
+            struct sls_conn *c = sls_conn_find_locked(ref->cid);
+            if (c != NULL && c->recovery_gen == state && c->port[0] != MACH_PORT_NULL) {
+                ref->port = c->port[0];
+                ready = 1;
+            }
+        }
+        if (ready) {
+            pthread_mutex_unlock(&sls_lock);
+            return 1;
+        }
+        if (!sls_reconnect_running) {
+            sls_reconnect_running = 1;
+            pthread_mutex_unlock(&sls_lock);
+            break;
+        }
+        pthread_cond_wait(&sls_reconnect_cond, &sls_lock);
+        pthread_mutex_unlock(&sls_lock);
+        state = sls_recovery_read_state();
+        if (state == 0)
+            return 0;
+    }
+
+    mach_port_t old_service = MACH_PORT_NULL;
+    mach_port_t new_service = MACH_PORT_NULL;
+    int replace_service = 0;
+    pthread_mutex_lock(&sls_lock);
+    int service_current = sls_service_recovery_gen == state;
+    old_service = sls_service_port;
+    pthread_mutex_unlock(&sls_lock);
+    if (!service_current) {
+        mach_port_t p = MACH_PORT_NULL;
+        if (bootstrap_look_up(bootstrap_port, "com.apple.CARenderServer", &p) != KERN_SUCCESS &&
+            bootstrap_look_up(bootstrap_port, "com.apple.windowserver.active", &p) != KERN_SUCCESS)
+            p = MACH_PORT_NULL;
+        if (p != MACH_PORT_NULL) {
+            new_service = p;
+            replace_service = 1;
+        }
+    } else {
+        new_service = old_service;
+    }
+
+    struct sls_reconnect_work {
+        CGSConnectionID cid;
+        int session;
+    } work[SLS_MAX_CONN];
+    int nwork = 0;
+    pthread_mutex_lock(&sls_lock);
+    for (int i = 0; i < SLS_MAX_CONN; i++) {
+        struct sls_conn *c = &sls_conns[i];
+        if (!c->used || c->recovery_gen == state)
+            continue;
+        work[nwork].cid = c->cid;
+        work[nwork].session = c->session;
+        nwork++;
+    }
+    pthread_mutex_unlock(&sls_lock);
+
+    struct sls_conn fresh[SLS_MAX_CONN];
+    int fresh_ok[SLS_MAX_CONN];
+    memset(fresh, 0, sizeof(fresh));
+    memset(fresh_ok, 0, sizeof(fresh_ok));
+    for (int i = 0; i < nwork; i++) {
+        sls_purge_windows(work[i].cid);
+        if (new_service == MACH_PORT_NULL)
+            continue;
+        struct sls_port_ref sref = {1, 0, new_service, 0};
+        fresh[i].session = work[i].session;
+        fresh_ok[i] = sls_connect_one(&fresh[i], work[i].session, &sref);
+    }
+
+    struct sls_conn old_conn[SLS_MAX_CONN];
+    int have_old[SLS_MAX_CONN];
+    int release_fresh[SLS_MAX_CONN];
+    memset(old_conn, 0, sizeof(old_conn));
+    memset(have_old, 0, sizeof(have_old));
+    memset(release_fresh, 0, sizeof(release_fresh));
+    mach_port_t release_service = MACH_PORT_NULL;
+    pthread_mutex_lock(&sls_lock);
+    if (replace_service && new_service != MACH_PORT_NULL) {
+        release_service = sls_service_port;
+        sls_service_port = new_service;
+        sls_service_recovery_gen = state;
+    }
+    for (int i = 0; i < nwork; i++) {
+        struct sls_conn *c = sls_conn_find_locked(work[i].cid);
+        if (c == NULL || !fresh_ok[i]) {
+            release_fresh[i] = 1;
+            continue;
+        }
+        old_conn[i] = *c;
+        have_old[i] = 1;
+        *c = fresh[i];
+        c->cid = work[i].cid;
+        c->used = 1;
+        c->recovery_gen = state;
+    }
+    sls_reconnect_running = 0;
+    pthread_cond_broadcast(&sls_reconnect_cond);
+    int ref_ok = 0;
+    if (ref->service) {
+        if (sls_service_recovery_gen == state && sls_service_port != MACH_PORT_NULL) {
+            ref->port = sls_service_port;
+            ref_ok = 1;
+        } else {
+            ref->port = MACH_PORT_NULL;
+        }
+    } else {
+        struct sls_conn *c = sls_conn_find_locked(ref->cid);
+        if (c != NULL && c->recovery_gen == state && c->port[0] != MACH_PORT_NULL) {
+            ref->port = c->port[0];
+            ref_ok = 1;
+        } else {
+            ref->port = MACH_PORT_NULL;
+        }
+    }
+    pthread_mutex_unlock(&sls_lock);
+
+    if (release_service != MACH_PORT_NULL && release_service != new_service)
+        mach_port_deallocate(mach_task_self(), release_service);
+    for (int i = 0; i < nwork; i++) {
+        if (have_old[i])
+            sls_release_conn_ports(&old_conn[i]);
+        if (release_fresh[i])
+            sls_release_conn_ports(&fresh[i]);
+    }
+    return ref_ok;
+}
+
 /* Caller holds sls_lock.  Copies a fully connected local entry into the table. */
 static CGSConnectionID sls_insert_conn_locked(struct sls_conn *c)
 {
@@ -360,8 +599,9 @@ CGSConnectionID SLSMainConnectionID(void)
 
     struct sls_conn tmp;
     memset(&tmp, 0, sizeof(tmp));
-    mach_port_t service = sls_service_port_get();
-    int ok = service != MACH_PORT_NULL && sls_connect_one(&tmp, 1, service);
+    tmp.recovery_gen = sls_recovery_read_state();
+    struct sls_port_ref service = sls_service_port_get();
+    int ok = service.port != MACH_PORT_NULL && sls_connect_one(&tmp, 1, &service);
 
     pthread_mutex_lock(&sls_lock);
     CGSConnectionID cid = 0;
@@ -403,8 +643,9 @@ int SLSNewConnection(int zero, CGSConnectionID *outConnection)
         return kSLSErrorIllegalArgument;
     struct sls_conn tmp;
     memset(&tmp, 0, sizeof(tmp));
-    mach_port_t service = sls_service_port_get();
-    int ok = service != MACH_PORT_NULL && sls_connect_one(&tmp, 0, service);
+    tmp.recovery_gen = sls_recovery_read_state();
+    struct sls_port_ref service = sls_service_port_get();
+    int ok = service.port != MACH_PORT_NULL && sls_connect_one(&tmp, 0, &service);
     pthread_mutex_lock(&sls_lock);
     CGSConnectionID cid = ok ? sls_insert_conn_locked(&tmp) : 0;
     int inserted = cid != 0;
@@ -416,8 +657,6 @@ int SLSNewConnection(int zero, CGSConnectionID *outConnection)
     *outConnection = cid;
     return kSLSErrorSuccess;
 }
-
-static void sls_purge_windows(CGSConnectionID cid);
 
 int SLSReleaseConnection(CGSConnectionID cid)
 {
@@ -526,37 +765,63 @@ static int sls_owned_by(const struct sls_window *w, CGSConnectionID targetCID)
  * The receive size must reserve room for the kernel's message trailer (MIG
  * reply buffers do the same via mig_reply_error_t): an exact reply-size
  * receive fails with MACH_RCV_TOO_LARGE. */
-static int sls_win_exchange(mach_port_t target, uint32_t *buf,
+struct sls_win_exchange_ctx {
+    uint32_t *buf;
+    mach_msg_size_t send_size;
+    mach_msg_size_t recv_size;
+};
+
+static kern_return_t sls_win_exchange_attempt(void *arg, mach_port_t target)
+{
+    struct sls_win_exchange_ctx *ctx = (struct sls_win_exchange_ctx *)arg;
+    mach_port_t reply = sls_make_client_port();
+    if (reply == MACH_PORT_NULL)
+        return KERN_FAILURE;
+    mach_msg_header_t *h = (mach_msg_header_t *)ctx->buf;
+    h->msgh_remote_port = target;
+    h->msgh_local_port = reply;
+    h->msgh_size = ctx->send_size;
+    kern_return_t kr = mach_msg(h, MACH_SEND_MSG | MACH_RCV_MSG, ctx->send_size,
+                                ctx->recv_size, reply, 1000, MACH_PORT_NULL);
+    mach_port_deallocate(mach_task_self(), reply);
+    mach_port_mod_refs(mach_task_self(), reply, MACH_PORT_RIGHT_RECEIVE, -1);
+    return kr;
+}
+
+static int sls_win_exchange(struct sls_port_ref *target, uint32_t *buf,
                             mach_msg_size_t send_size,
                             mach_msg_size_t recv_size)
 {
-    if (target == MACH_PORT_NULL)
+    if (target->port == MACH_PORT_NULL)
         return (int)KERN_FAILURE;
-    mach_port_t reply = sls_make_client_port();
-    if (reply == MACH_PORT_NULL)
-        return (int)KERN_FAILURE;
-    mach_msg_header_t *h = (mach_msg_header_t *)buf;
-    h->msgh_remote_port = target;
-    h->msgh_local_port = reply;
-    h->msgh_size = send_size;
-    kern_return_t kr = mach_msg(h, MACH_SEND_MSG | MACH_RCV_MSG, send_size,
-                                recv_size, reply, 1000, MACH_PORT_NULL);
-    mach_port_deallocate(mach_task_self(), reply);
-    mach_port_mod_refs(mach_task_self(), reply, MACH_PORT_RIGHT_RECEIVE, -1);
+    struct sls_win_exchange_ctx ctx = {buf, send_size, recv_size};
+    kern_return_t kr = sls_port_attempt(target, sls_win_exchange_attempt, &ctx);
     return kr == KERN_SUCCESS ? 0 : (int)kr;
 }
 
-static void sls_win_send(mach_port_t target, uint32_t *buf,
-                         mach_msg_size_t size)
+struct sls_win_send_ctx {
+    uint32_t *buf;
+    mach_msg_size_t size;
+};
+
+static kern_return_t sls_win_send_attempt(void *arg, mach_port_t target)
 {
-    if (target == MACH_PORT_NULL)
-        return;
-    mach_msg_header_t *h = (mach_msg_header_t *)buf;
+    struct sls_win_send_ctx *ctx = (struct sls_win_send_ctx *)arg;
+    mach_msg_header_t *h = (mach_msg_header_t *)ctx->buf;
     h->msgh_remote_port = target;
     h->msgh_local_port = MACH_PORT_NULL;
-    h->msgh_size = size;
-    mach_msg(h, MACH_SEND_MSG, size, 0, MACH_PORT_NULL, MACH_PORT_NULL,
-             MACH_PORT_NULL);
+    h->msgh_size = ctx->size;
+    return mach_msg(h, MACH_SEND_MSG, ctx->size, 0, MACH_PORT_NULL, MACH_PORT_NULL,
+                    MACH_PORT_NULL);
+}
+
+static void sls_win_send(struct sls_port_ref *target, uint32_t *buf,
+                         mach_msg_size_t size)
+{
+    if (target->port == MACH_PORT_NULL)
+        return;
+    struct sls_win_send_ctx ctx = {buf, size};
+    (void)sls_port_attempt(target, sls_win_send_attempt, &ctx);
 }
 
 typedef struct sls_region {
@@ -624,74 +889,116 @@ static int sls_region_serialize_offset(CGSRegionRef region, float ox, float oy,
     return ok;
 }
 
-static int sls_win_rpc(mach_port_t target, void *req, mach_msg_size_t req_size,
-                       int32_t msg_id, int is_complex, ca_msg_win_rep_t *out_rep)
+struct sls_win_rpc_ctx {
+    void *req;
+    mach_msg_size_t req_size;
+    int32_t msg_id;
+    int is_complex;
+    ca_msg_win_rep_t rep;
+};
+
+static kern_return_t sls_win_rpc_attempt(void *arg, mach_port_t target)
 {
-    if (target == MACH_PORT_NULL)
-        return kSLSErrorFailure;
+    struct sls_win_rpc_ctx *ctx = (struct sls_win_rpc_ctx *)arg;
     mach_port_t reply = MACH_PORT_NULL;
     if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply)
         != KERN_SUCCESS)
-        return kSLSErrorFailure;
-    mach_msg_header_t *h = (mach_msg_header_t *)req;
+        return KERN_FAILURE;
+    mach_msg_header_t *h = (mach_msg_header_t *)ctx->req;
     h->msgh_bits = MACH_MSGH_BITS_SET(
         MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE, 0,
-        is_complex ? MACH_MSGH_BITS_COMPLEX : 0);
-    h->msgh_size = req_size;
+        ctx->is_complex ? MACH_MSGH_BITS_COMPLEX : 0);
+    h->msgh_size = ctx->req_size;
     h->msgh_remote_port = target;
     h->msgh_local_port = reply;
     h->msgh_reserved = 0;
-    h->msgh_id = msg_id;
+    h->msgh_id = ctx->msg_id;
     struct {
         ca_msg_win_rep_t rep;
         mach_msg_trailer_t trailer;
     } rbuf;
     memset(&rbuf, 0, sizeof(rbuf));
     kern_return_t kr = mach_msg(h, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
-                                req_size, 0, MACH_PORT_NULL, 2000,
+                                ctx->req_size, 0, MACH_PORT_NULL, 2000,
                                 MACH_PORT_NULL);
     if (kr == KERN_SUCCESS) {
         kr = mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT,
                       0, sizeof(rbuf), reply, 2000, MACH_PORT_NULL);
     }
     mach_port_mod_refs(mach_task_self(), reply, MACH_PORT_RIGHT_RECEIVE, -1);
-    if (kr != KERN_SUCCESS || rbuf.rep.header.msgh_id != msg_id + 100)
-        return kSLSErrorFailure;
-    if (out_rep != NULL)
-        *out_rep = rbuf.rep;
-    return rbuf.rep.status;
+    if (kr != KERN_SUCCESS)
+        return kr;
+    if (rbuf.rep.header.msgh_id != ctx->msg_id + 100)
+        return KERN_FAILURE;
+    ctx->rep = rbuf.rep;
+    return KERN_SUCCESS;
 }
 
-static int sls_raw_rpc(mach_port_t target, void *req, mach_msg_size_t req_size,
-                       int32_t msg_id, void *rep_buf, mach_msg_size_t rep_size)
+static int sls_win_rpc(struct sls_port_ref *target, void *req, mach_msg_size_t req_size,
+                       int32_t msg_id, int is_complex, ca_msg_win_rep_t *out_rep)
 {
-    if (target == MACH_PORT_NULL || rep_buf == NULL || rep_size < sizeof(mach_msg_header_t))
+    if (target->port == MACH_PORT_NULL)
         return kSLSErrorFailure;
+    struct sls_win_rpc_ctx ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.req = req;
+    ctx.req_size = req_size;
+    ctx.msg_id = msg_id;
+    ctx.is_complex = is_complex;
+    kern_return_t kr = sls_port_attempt(target, sls_win_rpc_attempt, &ctx);
+    if (kr != KERN_SUCCESS)
+        return kSLSErrorFailure;
+    if (out_rep != NULL)
+        *out_rep = ctx.rep;
+    return ctx.rep.status;
+}
+
+struct sls_raw_rpc_ctx {
+    void *req;
+    mach_msg_size_t req_size;
+    int32_t msg_id;
+    void *rep_buf;
+    mach_msg_size_t rep_size;
+};
+
+static kern_return_t sls_raw_rpc_attempt(void *arg, mach_port_t target)
+{
+    struct sls_raw_rpc_ctx *ctx = (struct sls_raw_rpc_ctx *)arg;
     mach_port_t reply = MACH_PORT_NULL;
     if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS)
-        return kSLSErrorFailure;
-    mach_msg_header_t *h = (mach_msg_header_t *)req;
+        return KERN_FAILURE;
+    mach_msg_header_t *h = (mach_msg_header_t *)ctx->req;
     h->msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_COPY_SEND,
                                       MACH_MSG_TYPE_MAKE_SEND_ONCE, 0, 0);
-    h->msgh_size = req_size;
+    h->msgh_size = ctx->req_size;
     h->msgh_remote_port = target;
     h->msgh_local_port = reply;
     h->msgh_reserved = 0;
-    h->msgh_id = msg_id;
-    memset(rep_buf, 0, rep_size);
+    h->msgh_id = ctx->msg_id;
+    memset(ctx->rep_buf, 0, ctx->rep_size);
     kern_return_t kr = mach_msg(h, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
-                                req_size, 0, MACH_PORT_NULL, 2000, MACH_PORT_NULL);
+                                ctx->req_size, 0, MACH_PORT_NULL, 2000, MACH_PORT_NULL);
     if (kr == KERN_SUCCESS) {
-        kr = mach_msg((mach_msg_header_t *)rep_buf, MACH_RCV_MSG | MACH_RCV_TIMEOUT,
-                      0, rep_size, reply, 2000, MACH_PORT_NULL);
+        kr = mach_msg((mach_msg_header_t *)ctx->rep_buf, MACH_RCV_MSG | MACH_RCV_TIMEOUT,
+                      0, ctx->rep_size, reply, 2000, MACH_PORT_NULL);
     }
     mach_port_mod_refs(mach_task_self(), reply, MACH_PORT_RIGHT_RECEIVE, -1);
     if (kr != KERN_SUCCESS)
+        return kr;
+    mach_msg_header_t *rh = (mach_msg_header_t *)ctx->rep_buf;
+    if (rh->msgh_id != ctx->msg_id + 100)
+        return KERN_FAILURE;
+    return KERN_SUCCESS;
+}
+
+static int sls_raw_rpc(struct sls_port_ref *target, void *req, mach_msg_size_t req_size,
+                       int32_t msg_id, void *rep_buf, mach_msg_size_t rep_size)
+{
+    if (target->port == MACH_PORT_NULL || rep_buf == NULL || rep_size < sizeof(mach_msg_header_t))
         return kSLSErrorFailure;
-    mach_msg_header_t *rh = (mach_msg_header_t *)rep_buf;
-    if (rh->msgh_id != msg_id + 100)
-        return kSLSErrorFailure;
-    return kSLSErrorSuccess;
+    struct sls_raw_rpc_ctx ctx = {req, req_size, msg_id, rep_buf, rep_size};
+    kern_return_t kr = sls_port_attempt(target, sls_raw_rpc_attempt, &ctx);
+    return kr == KERN_SUCCESS ? kSLSErrorSuccess : kSLSErrorFailure;
 }
 
 static void sls_sync_win_attrs(CGSConnectionID cid, const struct sls_window *w,
@@ -699,8 +1006,8 @@ static void sls_sync_win_attrs(CGSConnectionID cid, const struct sls_window *w,
 {
     if (w == NULL)
         return;
-    mach_port_t target = sls_port_for(cid, w->owner);
-    if (target == MACH_PORT_NULL)
+    struct sls_port_ref target = sls_port_for(cid, w->owner);
+    if (target.port == MACH_PORT_NULL)
         return;
     ca_msg_win_set_attrs_req_t req;
     memset(&req, 0, sizeof(req));
@@ -710,7 +1017,7 @@ static void sls_sync_win_attrs(CGSConnectionID cid, const struct sls_window *w,
     req.level = w->level;
     req.opaque = w->opaque ? 1u : 0u;
     req.ignores_mouse_events = w->ignores_mouse_events ? 1u : 0u;
-    sls_win_rpc(target, &req, sizeof(req), CA_MSG_WIN_SET_ATTRS, 0, NULL);
+    sls_win_rpc(&target, &req, sizeof(req), CA_MSG_WIN_SET_ATTRS, 0, NULL);
 }
 
 static vm_address_t sls_blob_alloc(const void *words,
@@ -848,8 +1155,8 @@ int SLSNewWindow(CGSConnectionID cid, int type, float x, float y,
     if (outWid == NULL)
         return kSLSErrorIllegalArgument;
     *outWid = 0;
-    mach_port_t target = sls_conn_port(cid);
-    if (target == MACH_PORT_NULL)
+    struct sls_port_ref target = sls_conn_port_ref(cid);
+    if (target.port == MACH_PORT_NULL)
         return kSLSErrorFailure;
     uint8_t *blob = NULL;
     size_t blobsize_sz = 0;
@@ -875,7 +1182,7 @@ int SLSNewWindow(CGSConnectionID cid, int type, float x, float y,
     req[13] = 5;
     req[14] = blobsize;
     req[15] = 0xd;
-    if (sls_win_exchange(target, req, 76, 100) != 0 || h->msgh_id != 30363
+    if (sls_win_exchange(&target, req, 76, 100) != 0 || h->msgh_id != 30363
         || req[6] != 1)
         return kSLSErrorFailure;
     mach_port_t winport = req[7];
@@ -908,7 +1215,7 @@ int SLSNewWindow(CGSConnectionID cid, int type, float x, float y,
     r2[7] = 1;
     r2[8] = wid;
     r2[9] = 5;
-    sls_win_exchange(target, r2, 40, 68);
+    sls_win_exchange(&target, r2, 40, 68);
     uint32_t empty[4] = { 0x80000000u, 2, 0x7fffffffu, 0 };
     vm_address_t eaddr = sls_blob_alloc(empty, 12);
     if (eaddr != 0) {
@@ -923,7 +1230,7 @@ int SLSNewWindow(CGSConnectionID cid, int type, float x, float y,
         r3[12] = 1;
         r3[13] = wid;
         r3[14] = 12;
-        sls_win_send(target, r3, 60);
+        sls_win_send(&target, r3, 60);
     }
     *outWid = wid;
     return kSLSErrorSuccess;
@@ -937,8 +1244,8 @@ int SLSSetWindowShape(CGSConnectionID cid, CGSWindowID wid, float offsetX,
     struct sls_window w;
     if (!sls_window_copy(wid, &w))
         return kSLSErrorFailure;
-    mach_port_t target = sls_port_for(cid, w.owner);
-    if (target == MACH_PORT_NULL)
+    struct sls_port_ref target = sls_port_for(cid, w.owner);
+    if (target.port == MACH_PORT_NULL)
         return kSLSErrorFailure;
     uint8_t *blob = NULL;
     size_t blobsize_sz = 0;
@@ -970,7 +1277,7 @@ int SLSSetWindowShape(CGSConnectionID cid, CGSWindowID wid, float offsetX,
     req[19] = 0;
     req[20] = blobsize;
     req[21] = 0;
-    if (sls_win_exchange(target, req, 88, 68) != 0 || h->msgh_id != 30342)
+    if (sls_win_exchange(&target, req, 88, 68) != 0 || h->msgh_id != 30342)
         return kSLSErrorFailure;
     int ret = (int)req[8];
     if (ret == kSLSErrorSuccess) {
@@ -997,13 +1304,13 @@ int SLSGetWindowBounds(CGSConnectionID cid, CGSWindowID wid, void *bounds)
         return kSLSErrorFailure;      /* host: wid 0 -> 1000, no message */
     struct sls_window w;
     if (sls_window_copy(wid, &w)) {
-        mach_port_t target = sls_port_for(cid, w.owner);
-        if (target != MACH_PORT_NULL) {
+        struct sls_port_ref target = sls_port_for(cid, w.owner);
+        if (target.port != MACH_PORT_NULL) {
             ca_msg_win_get_state_req_t sreq;
             struct { ca_msg_win_state_rep_t rep; mach_msg_trailer_t trailer; } srep;
             memset(&sreq, 0, sizeof(sreq));
             sreq.wid = wid;
-            if (sls_raw_rpc(target, &sreq, sizeof(sreq), CA_MSG_WIN_GET_STATE,
+            if (sls_raw_rpc(&target, &sreq, sizeof(sreq), CA_MSG_WIN_GET_STATE,
                             &srep, sizeof(srep)) == kSLSErrorSuccess &&
                 srep.rep.status == 0 && srep.rep.w > 0 && srep.rep.h > 0) {
                 w.x = (double)srep.rep.x;
@@ -1026,15 +1333,15 @@ int SLSGetWindowBounds(CGSConnectionID cid, CGSWindowID wid, void *bounds)
         return kSLSErrorSuccess;
     }
     /* Cross-process window: query live server bounds via CA_MSG_WIN_GET_STATE first. */
-    mach_port_t target = sls_conn_port(cid);
-    if (target == MACH_PORT_NULL)
+    struct sls_port_ref target = sls_conn_port_ref(cid);
+    if (target.port == MACH_PORT_NULL)
         return kSLSErrorFailure;
     {
         ca_msg_win_get_state_req_t sreq;
         struct { ca_msg_win_state_rep_t rep; mach_msg_trailer_t trailer; } srep;
         memset(&sreq, 0, sizeof(sreq));
         sreq.wid = wid;
-        if (sls_raw_rpc(target, &sreq, sizeof(sreq), CA_MSG_WIN_GET_STATE,
+        if (sls_raw_rpc(&target, &sreq, sizeof(sreq), CA_MSG_WIN_GET_STATE,
                         &srep, sizeof(srep)) == kSLSErrorSuccess &&
             srep.rep.status == 0 && srep.rep.w > 0 && srep.rep.h > 0) {
             double *d = (double *)bounds;
@@ -1054,7 +1361,7 @@ int SLSGetWindowBounds(CGSConnectionID cid, CGSWindowID wid, void *bounds)
     req[6] = 0;
     req[7] = 1;
     req[8] = wid;
-    if (sls_win_exchange(target, req, 36, 68) != 0 || h->msgh_id != 30159)
+    if (sls_win_exchange(&target, req, 36, 68) != 0 || h->msgh_id != 30159)
         return kSLSErrorFailure;
     return (int)req[8];
 }
@@ -1066,8 +1373,8 @@ int SLSMoveWindow(CGSConnectionID cid, CGSWindowID wid, const CGPoint *origin)
     struct sls_window w;
     if (!sls_window_copy(wid, &w))
         return kSLSErrorFailure;      /* host: released wid -> 1000 */
-    mach_port_t target = sls_port_for(cid, w.owner);
-    if (target == MACH_PORT_NULL)
+    struct sls_port_ref target = sls_port_for(cid, w.owner);
+    if (target.port == MACH_PORT_NULL)
         return kSLSErrorFailure;
     uint32_t req[11];
     memset(req, 0, sizeof(req));
@@ -1079,7 +1386,7 @@ int SLSMoveWindow(CGSConnectionID cid, CGSWindowID wid, const CGPoint *origin)
     req[8] = wid;
     req[9] = (uint32_t)(int32_t)origin->x;
     req[10] = (uint32_t)(int32_t)origin->y;
-    sls_win_send(target, req, 44);
+    sls_win_send(&target, req, 44);
     pthread_mutex_lock(&sls_lock);
     struct sls_window *wp = sls_find_locked(wid);
     if (wp != NULL) {
@@ -1096,8 +1403,8 @@ int SLSOrderWindow(CGSConnectionID cid, CGSWindowID wid,
     struct sls_window w;
     if (!sls_window_copy(wid, &w))
         return kSLSErrorFailure;      /* host: released wid -> 1000 */
-    mach_port_t target = sls_port_for(cid, w.owner);
-    if (target == MACH_PORT_NULL)
+    struct sls_port_ref target = sls_port_for(cid, w.owner);
+    if (target.port == MACH_PORT_NULL)
         return kSLSErrorFailure;
     uint32_t req[17];
     memset(req, 0, sizeof(req));
@@ -1109,7 +1416,7 @@ int SLSOrderWindow(CGSConnectionID cid, CGSWindowID wid,
     req[8] = wid;
     req[9] = (uint32_t)place;
     req[10] = otherWid;
-    if (sls_win_exchange(target, req, 44, 68) != 0 || h->msgh_id != 30110)
+    if (sls_win_exchange(&target, req, 44, 68) != 0 || h->msgh_id != 30110)
         return kSLSErrorFailure;
     int ret = (int)req[8];
     if (ret == kSLSErrorSuccess) {
@@ -1141,16 +1448,16 @@ int SLSGetWindowOnScreen(CGSConnectionID cid, CGSWindowID wid, int *outOnScreen)
     *outOnScreen = 0;
     if (wid == 0)
         return kSLSErrorFailure;
-    mach_port_t target = sls_conn_port(cid);
-    if (target == MACH_PORT_NULL)
+    struct sls_port_ref target = sls_conn_port_ref(cid);
+    if (target.port == MACH_PORT_NULL)
         target = sls_any_port(cid);
-    if (target == MACH_PORT_NULL)
+    if (target.port == MACH_PORT_NULL)
         return kSLSErrorFailure;
     ca_msg_win_get_state_req_t req;
     struct { ca_msg_win_state_rep_t rep; mach_msg_trailer_t trailer; } srep;
     memset(&req, 0, sizeof(req));
     req.wid = wid;
-    if (sls_raw_rpc(target, &req, sizeof(req), CA_MSG_WIN_GET_STATE,
+    if (sls_raw_rpc(&target, &req, sizeof(req), CA_MSG_WIN_GET_STATE,
                     &srep, sizeof(srep)) != kSLSErrorSuccess ||
         srep.rep.status != 0)
         return kSLSErrorFailure;
@@ -1301,10 +1608,10 @@ static int sls_set_window_title_impl(CGSConnectionID cid, CGSWindowID wid, const
     pthread_mutex_unlock(&sls_lock);
     if (old != NULL) CFRelease(old);
 
-    mach_port_t target = sls_port_for(cid, have_w ? w.owner : 0);
-    if (target == MACH_PORT_NULL)
+    struct sls_port_ref target = sls_port_for(cid, have_w ? w.owner : 0);
+    if (target.port == MACH_PORT_NULL)
         target = sls_any_port(cid);
-    if (target != MACH_PORT_NULL) {
+    if (target.port != MACH_PORT_NULL) {
         ca_msg_win_set_title_req_t req;
         memset(&req, 0, sizeof(req));
         req.wid = wid;
@@ -1339,7 +1646,7 @@ static int sls_set_window_title_impl(CGSConnectionID cid, CGSWindowID wid, const
         req.title[sizeof(req.title) - 1] = '\0';
         int level = have_w ? w.level : 0;
         req.titled = (allow_server_titlebar && req.title[0] != '\0' && level < 20) ? 1u : 0u;
-        sls_win_rpc(target, &req, sizeof(req), CA_MSG_WIN_SET_TITLE, 0, NULL);
+        sls_win_rpc(&target, &req, sizeof(req), CA_MSG_WIN_SET_TITLE, 0, NULL);
     }
     return kSLSErrorSuccess;
 }
@@ -1404,8 +1711,8 @@ int SLSSetWindowShadowAndRimParameters(CGSConnectionID cid, CGSWindowID wid,
     struct sls_window w;
     if (!sls_window_copy(wid, &w))
         return kSLSErrorSuccess;
-    mach_port_t target = sls_port_for(cid, w.owner);
-    if (target == MACH_PORT_NULL)
+    struct sls_port_ref target = sls_port_for(cid, w.owner);
+    if (target.port == MACH_PORT_NULL)
         return kSLSErrorSuccess;
     ca_msg_win_set_shadow_rim_req_t req;
     memset(&req, 0, sizeof(req));
@@ -1415,7 +1722,7 @@ int SLSSetWindowShadowAndRimParameters(CGSConnectionID cid, CGSWindowID wid,
     req.offset_x = (int32_t)offsetX;
     req.offset_y = (int32_t)offsetY;
     req.flags = (int32_t)flags;
-    sls_win_rpc(target, &req, sizeof(req), CA_MSG_WIN_SET_SHADOW_RIM, 0, NULL);
+    sls_win_rpc(&target, &req, sizeof(req), CA_MSG_WIN_SET_SHADOW_RIM, 0, NULL);
     return kSLSErrorSuccess;
 }
 
@@ -1670,8 +1977,8 @@ int SLSReleaseWindow(CGSConnectionID cid, CGSWindowID wid)
         return kSLSErrorSuccess;      /* host: release(wid 0) -> 0 */
     struct sls_window w;
     int found = sls_window_copy(wid, &w);
-    mach_port_t target = sls_port_for(cid, found ? w.owner : 0);
-    if (target != MACH_PORT_NULL && found) {
+    struct sls_port_ref target = sls_port_for(cid, found ? w.owner : 0);
+    if (target.port != MACH_PORT_NULL && found) {
         uint32_t req[9];
         memset(req, 0, sizeof(req));
         mach_msg_header_t *h = (mach_msg_header_t *)req;
@@ -1680,7 +1987,7 @@ int SLSReleaseWindow(CGSConnectionID cid, CGSWindowID wid)
         req[6] = 0;
         req[7] = 1;
         req[8] = wid;
-        sls_win_send(target, req, 36);
+        sls_win_send(&target, req, 36);
     }
     mach_port_t winport = MACH_PORT_NULL;
     CFTypeRef values[SLS_MAX_PROPERTIES];
@@ -1799,10 +2106,10 @@ struct sls_display_geom {
 static struct sls_display_geom sls_geom = { 0, 1280, 800, 32, 1280 * 4, 1.0 };
 static int sls_fb_warned;
 
-static mach_port_t sls_display_rpc_port(void)
+static struct sls_port_ref sls_display_rpc_port(void)
 {
-    mach_port_t port = sls_any_port(0);
-    if (port != MACH_PORT_NULL)
+    struct sls_port_ref port = sls_any_port(0);
+    if (port.port != MACH_PORT_NULL)
         return port;
     return sls_service_port_get();
 }
@@ -1827,13 +2134,13 @@ static struct sls_display_geom sls_display_query(void)
     /* First query live display properties from SkyLightServer so dynamic
      * modesets (e.g. 1280x800 via IOVirtIOGPU) and 1x/2x backingScaleFactor
      * updates propagate immediately to clients. */
-    mach_port_t target = sls_display_rpc_port();
-    if (target != MACH_PORT_NULL) {
+    struct sls_port_ref target = sls_display_rpc_port();
+    if (target.port != MACH_PORT_NULL) {
         ca_msg_disp_props_req_t req;
         struct { ca_msg_disp_props_rep_t rep; mach_msg_trailer_t trailer; } rbuf;
         memset(&req, 0, sizeof(req));
         req.action = CA_DISP_PROP_GET;
-        if (sls_raw_rpc(target, &req, sizeof(req), CA_MSG_DISPLAY_PROPERTIES,
+        if (sls_raw_rpc(&target, &req, sizeof(req), CA_MSG_DISPLAY_PROPERTIES,
                         &rbuf, sizeof(rbuf)) == kSLSErrorSuccess &&
             rbuf.rep.status == 0 && rbuf.rep.pixel_width > 0 && rbuf.rep.pixel_height > 0) {
             g.width = (int)rbuf.rep.pixel_width;
@@ -2609,8 +2916,8 @@ int SLSCoalesceEvents(void *event1, void *event2)
 int SLSClearEvent(void *event) { (void)event; return kSLSErrorSuccess; }
 int SLSClearEventOfLength(void *event, size_t length)
 { (void)event; (void)length; return kSLSErrorSuccess; }
-int SLSAssociateMouseAndMouseCursorPosition(CGSConnectionID cid, int associated)
-{ (void)cid; (void)associated; return kSLSErrorSuccess; }
+/* Pointer position, warp and association are owned by SkyLightServer. */
+int SLSAssociateMouseAndMouseCursorPosition(CGSConnectionID cid, int associated);
 /* spec 2: host value 0x20000000. */
 int SLSGetCoalesceEventsMask(CGSConnectionID cid, unsigned int *outMask)
 { (void)cid; if (outMask) *outMask = 0x20000000u; return kSLSErrorSuccess; }
@@ -2621,7 +2928,8 @@ double SLSGetEventTapTimeout(void) { return 1.0; }
 
 /* --- cursor state (Phase 4C: SkyLightServer path, no legacy ravyn rpc.h) --- */
 static int sls_cursor_hidden = 0;
-static double sls_cursor_x = 0.0, sls_cursor_y = 0.0;
+static int sls_desktop_control_call(uint32_t action, float arg_x, float arg_y,
+                                    int32_t arg_i, ca_msg_desktop_ctrl_rep_t *out);
 
 int SLSHideCursor(CGSConnectionID cid)
 {
@@ -2647,21 +2955,22 @@ int SLSShowCursor(CGSConnectionID cid)
 int SLSWarpCursorPosition(CGSConnectionID cid, float x, float y)
 {
     (void)cid;
-    pthread_mutex_lock(&sls_lock);
-    sls_cursor_x = x;
-    sls_cursor_y = y;
-    pthread_mutex_unlock(&sls_lock);
-    return kSLSErrorSuccess;
+    if (!isfinite(x) || !isfinite(y))
+        return kSLSErrorIllegalArgument;
+    return sls_desktop_control_call(CA_DESKTOP_ACT_POINTER_WARP, x, y, 0, NULL);
 }
 
 int SLSGetCurrentCursorLocation(CGSConnectionID cid, CGPoint *point)
 {
     (void)cid;
-    if (point == NULL) return kSLSErrorIllegalArgument;
-    pthread_mutex_lock(&sls_lock);
-    point->x = sls_cursor_x;
-    point->y = sls_cursor_y;
-    pthread_mutex_unlock(&sls_lock);
+    if (point == NULL)
+        return kSLSErrorIllegalArgument;
+    SLSPointerState st;
+    int rc = SLSGetPointerState(&st);
+    if (rc != kSLSErrorSuccess)
+        return rc;
+    point->x = st.x;
+    point->y = st.y;
     return kSLSErrorSuccess;
 }
 
@@ -2672,8 +2981,8 @@ int SLSSetCursorBitmap(CGSConnectionID cid, const void *rgba, int width,
     if (rgba == NULL || width <= 0 || height <= 0 ||
         width > CA_CURSOR_MAX || height > CA_CURSOR_MAX)
         return kSLSErrorIllegalArgument;
-    mach_port_t target = sls_any_port(cid);
-    if (target == MACH_PORT_NULL)
+    struct sls_port_ref target = sls_any_port(cid);
+    if (target.port == MACH_PORT_NULL)
         return kSLSErrorFailure;
     memset(&req, 0, sizeof(req));
     req.header.msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_COPY_SEND, 0, 0, 0);
@@ -2684,21 +2993,21 @@ int SLSSetCursorBitmap(CGSConnectionID cid, const void *rgba, int width,
     req.width = (uint32_t)width;
     req.height = (uint32_t)height;
     memcpy(req.pixels, rgba, (size_t)width * (size_t)height * 4);
-    sls_win_send(target, (uint32_t *)&req, sizeof(req));
+    sls_win_send(&target, (uint32_t *)&req, sizeof(req));
     return kSLSErrorSuccess;
 }
 
 int SLSSetCursorVisible(CGSConnectionID cid, int visible)
 {
     ca_msg_cursor_set_req_t req;
-    mach_port_t target = sls_any_port(cid);
-    if (target == MACH_PORT_NULL)
+    struct sls_port_ref target = sls_any_port(cid);
+    if (target.port == MACH_PORT_NULL)
         return kSLSErrorFailure;
     memset(&req, 0, sizeof(req));
     req.header.msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_COPY_SEND, 0, 0, 0);
     req.header.msgh_id = CA_MSG_CURSOR_SET;
     req.visible = visible ? 1u : 0u;
-    sls_win_send(target, (uint32_t *)&req, sizeof(req));
+    sls_win_send(&target, (uint32_t *)&req, sizeof(req));
     return kSLSErrorSuccess;
 }
 /* Eden extension: fast, lock-free input-state poll.  Reuses one receive port
@@ -2707,45 +3016,43 @@ int SLSSetCursorVisible(CGSConnectionID cid, int visible)
 static pthread_mutex_t sls_input_rpc_lock = PTHREAD_MUTEX_INITIALIZER;
 static mach_port_t sls_input_reply_port = MACH_PORT_NULL;
 
-static mach_port_t sls_input_target_port(void)
+static struct sls_port_ref sls_input_target_port(void)
 {
     CGSConnectionID cid = SLSMainConnectionID();
-    mach_port_t target = sls_conn_port(cid);
-    if (target == MACH_PORT_NULL)
+    struct sls_port_ref target = sls_conn_port_ref(cid);
+    if (target.port == MACH_PORT_NULL)
         target = sls_service_port_get();
     return target;
 }
 
-static int sls_input_query(SLSInputState *outState)
+struct sls_desktop_control_ctx {
+    ca_msg_desktop_ctrl_req_t req;
+    ca_msg_desktop_ctrl_rep_t rep;
+    int status;
+};
+
+static kern_return_t sls_desktop_control_attempt(void *arg, mach_port_t target)
 {
-    if (outState == NULL)
-        return kSLSErrorIllegalArgument;
-    memset(outState, 0, sizeof(*outState));
-    mach_port_t target = sls_input_target_port();
-    if (target == MACH_PORT_NULL)
-        return kSLSErrorFailure;
+    struct sls_desktop_control_ctx *ctx = (struct sls_desktop_control_ctx *)arg;
     pthread_mutex_lock(&sls_input_rpc_lock);
     if (sls_input_reply_port == MACH_PORT_NULL) {
         if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE,
                                &sls_input_reply_port) != KERN_SUCCESS) {
             sls_input_reply_port = MACH_PORT_NULL;
             pthread_mutex_unlock(&sls_input_rpc_lock);
-            return kSLSErrorFailure;
+            return KERN_FAILURE;
         }
     }
-    ca_msg_desktop_ctrl_req_t req;
-    memset(&req, 0, sizeof(req));
-    req.header.msgh_bits = MACH_MSGH_BITS_SET(
+    ctx->req.header.msgh_bits = MACH_MSGH_BITS_SET(
         MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE, 0, 0);
-    req.header.msgh_size = sizeof(req);
-    req.header.msgh_remote_port = target;
-    req.header.msgh_local_port = sls_input_reply_port;
-    req.header.msgh_id = CA_MSG_DESKTOP_CONTROL;
-    req.action = CA_DESKTOP_ACT_INPUT_STATE;
-    kern_return_t kr = mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
-                                sizeof(req), 0, MACH_PORT_NULL, 500,
+    ctx->req.header.msgh_size = sizeof(ctx->req);
+    ctx->req.header.msgh_remote_port = target;
+    ctx->req.header.msgh_local_port = sls_input_reply_port;
+    ctx->req.header.msgh_id = CA_MSG_DESKTOP_CONTROL;
+    kern_return_t kr = mach_msg(&ctx->req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
+                                sizeof(ctx->req), 0, MACH_PORT_NULL, 500,
                                 MACH_PORT_NULL);
-    int ok = 0;
+    int got_reply = 0;
     if (kr == KERN_SUCCESS) {
         struct {
             ca_msg_desktop_ctrl_rep_t rep;
@@ -2755,27 +3062,105 @@ static int sls_input_query(SLSInputState *outState)
         kr = mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0,
                       sizeof(rbuf), sls_input_reply_port, 500, MACH_PORT_NULL);
         if (kr == KERN_SUCCESS &&
-            rbuf.rep.header.msgh_id == CA_MSG_DESKTOP_CONTROL + 100 &&
-            rbuf.rep.status == 0) {
-            outState->buttons = rbuf.rep.input_buttons;
-            outState->flags = rbuf.rep.input_flags;
-            outState->keys[0] = rbuf.rep.input_keys[0];
-            outState->keys[1] = rbuf.rep.input_keys[1];
-            ok = 1;
+            rbuf.rep.header.msgh_id == CA_MSG_DESKTOP_CONTROL + 100) {
+            ctx->rep = rbuf.rep;
+            ctx->status = rbuf.rep.status;
+            got_reply = 1;
+            kr = KERN_SUCCESS;
+        } else {
+            kr = KERN_FAILURE;
         }
     }
-    if (!ok) {
+    if (!got_reply) {
         mach_port_mod_refs(mach_task_self(), sls_input_reply_port,
                            MACH_PORT_RIGHT_RECEIVE, -1);
         sls_input_reply_port = MACH_PORT_NULL;
     }
     pthread_mutex_unlock(&sls_input_rpc_lock);
-    return ok ? kSLSErrorSuccess : kSLSErrorFailure;
+    return kr;
+}
+
+static int sls_desktop_control_call(uint32_t action, float arg_x, float arg_y,
+                                    int32_t arg_i, ca_msg_desktop_ctrl_rep_t *out)
+{
+    struct sls_port_ref target = sls_input_target_port();
+    if (target.port == MACH_PORT_NULL)
+        return kSLSErrorFailure;
+    struct sls_desktop_control_ctx ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.req.action = action;
+    ctx.req.arg_x = arg_x;
+    ctx.req.arg_y = arg_y;
+    ctx.req.arg_i = arg_i;
+    ctx.status = kSLSErrorFailure;
+    kern_return_t kr = sls_port_attempt(&target, sls_desktop_control_attempt, &ctx);
+    if (kr != KERN_SUCCESS)
+        return kSLSErrorFailure;
+    if (out != NULL)
+        *out = ctx.rep;
+    return ctx.status;
+}
+
+static int sls_input_query(SLSInputState *outState)
+{
+    if (outState == NULL)
+        return kSLSErrorIllegalArgument;
+    memset(outState, 0, sizeof(*outState));
+    ca_msg_desktop_ctrl_rep_t rep;
+    int status = sls_desktop_control_call(CA_DESKTOP_ACT_INPUT_STATE, 0.0f, 0.0f, 0, &rep);
+    if (status != 0)
+        return status;
+    outState->buttons = rep.input_buttons;
+    outState->flags = rep.input_flags;
+    outState->keys[0] = rep.input_keys[0];
+    outState->keys[1] = rep.input_keys[1];
+    return kSLSErrorSuccess;
 }
 
 int SLSGetCurrentInputState(SLSInputState *outState)
 {
     return sls_input_query(outState);
+}
+
+int SLSGetPointerState(SLSPointerState *outState)
+{
+    if (outState == NULL)
+        return kSLSErrorIllegalArgument;
+    memset(outState, 0, sizeof(*outState));
+    ca_msg_desktop_ctrl_rep_t rep;
+    int status = sls_desktop_control_call(CA_DESKTOP_ACT_INPUT_STATE, 0.0f, 0.0f, 0, &rep);
+    if (status != 0)
+        return status;
+    double scale = (rep.backing_scale >= 1.0f) ? (double)rep.backing_scale : 1.0;
+    outState->x = (double)rep.cursor_x_pt;
+    outState->y = (double)rep.cursor_y_pt;
+    outState->delta_x = (double)rep.mouse_delta_x / scale;
+    outState->delta_y = (double)rep.mouse_delta_y / scale;
+    outState->display_width = (double)rep.disp_width / scale;
+    outState->display_height = (double)rep.disp_height / scale;
+    outState->backing_scale = scale;
+    outState->associated = (rep.pointer_associated != 0u) ? 1 : 0;
+    return kSLSErrorSuccess;
+}
+
+int SLSGetLastMouseDelta(int32_t *deltaX, int32_t *deltaY)
+{
+    SLSPointerState st;
+    int rc = SLSGetPointerState(&st);
+    if (rc != kSLSErrorSuccess)
+        return rc;
+    if (deltaX != NULL)
+        *deltaX = (int32_t)llround(st.delta_x);
+    if (deltaY != NULL)
+        *deltaY = (int32_t)llround(st.delta_y);
+    return kSLSErrorSuccess;
+}
+
+int SLSAssociateMouseAndMouseCursorPosition(CGSConnectionID cid, int associated)
+{
+    (void)cid;
+    return sls_desktop_control_call(CA_DESKTOP_ACT_POINTER_ASSOCIATE, 0.0f, 0.0f,
+                                    associated ? 1 : 0, NULL);
 }
 
 /* spec 6.1: (int ignored, uint32_t *outState), exactly 4 bytes written.
@@ -2862,13 +3247,13 @@ int SLSGetWindowShadowAndRimParameters(CGSConnectionID cid, CGSWindowID wid,
     struct sls_window w;
     if (!sls_window_copy(wid, &w))
         return kSLSErrorFailure;        /* host probe: wid 0 -> 1000, no writes */
-    mach_port_t target = sls_port_for(cid, w.owner);
-    if (target != MACH_PORT_NULL) {
+    struct sls_port_ref target = sls_port_for(cid, w.owner);
+    if (target.port != MACH_PORT_NULL) {
         ca_msg_win_get_shadow_rim_req_t req;
         struct { ca_msg_win_get_shadow_rim_rep_t rep; mach_msg_trailer_t trailer; } rbuf;
         memset(&req, 0, sizeof(req));
         req.wid = wid;
-        if (sls_raw_rpc(target, &req, sizeof(req), CA_MSG_WIN_GET_SHADOW_RIM,
+        if (sls_raw_rpc(&target, &req, sizeof(req), CA_MSG_WIN_GET_SHADOW_RIM,
                         &rbuf, sizeof(rbuf)) == kSLSErrorSuccess && rbuf.rep.status == 0) {
             if (stdDev)  *stdDev  = (int)rbuf.rep.std_dev;
             if (density) *density = (int)rbuf.rep.density;
@@ -2891,8 +3276,8 @@ int SLSFlushWindow(CGSConnectionID cid, CGSWindowID wid, CGSRegionRef region,
     struct sls_window w;
     if (!sls_window_copy(wid, &w))
         return kSLSErrorFailure;
-    mach_port_t target = sls_port_for(cid, w.owner);
-    if (target == MACH_PORT_NULL)
+    struct sls_port_ref target = sls_port_for(cid, w.owner);
+    if (target.port == MACH_PORT_NULL)
         return kSLSErrorSuccess;
     ca_msg_win_flush_req_t req;
     memset(&req, 0, sizeof(req));
@@ -2901,7 +3286,7 @@ int SLSFlushWindow(CGSConnectionID cid, CGSWindowID wid, CGSRegionRef region,
     req.dirty_y = (int32_t)flushRect.origin.y;
     req.dirty_w = (int32_t)flushRect.size.width;
     req.dirty_h = (int32_t)flushRect.size.height;
-    return sls_win_rpc(target, &req, sizeof(req), CA_MSG_WIN_FLUSH, 0, NULL);
+    return sls_win_rpc(&target, &req, sizeof(req), CA_MSG_WIN_FLUSH, 0, NULL);
 }
 
 int SLSSetWindowSurfacePort(CGSConnectionID cid, CGSWindowID wid,
@@ -2910,8 +3295,8 @@ int SLSSetWindowSurfacePort(CGSConnectionID cid, CGSWindowID wid,
     struct sls_window w;
     if (!sls_window_copy(wid, &w))
         return kSLSErrorFailure;
-    mach_port_t target = sls_port_for(cid, w.owner);
-    if (target == MACH_PORT_NULL)
+    struct sls_port_ref target = sls_port_for(cid, w.owner);
+    if (target.port == MACH_PORT_NULL)
         return kSLSErrorFailure;
     ca_msg_win_set_surface_req_t req;
     memset(&req, 0, sizeof(req));
@@ -2921,7 +3306,7 @@ int SLSSetWindowSurfacePort(CGSConnectionID cid, CGSWindowID wid,
         ? MACH_MSG_TYPE_COPY_SEND : 0;
     req.surface_port.type = MACH_MSG_PORT_DESCRIPTOR;
     req.wid = wid;
-    return sls_win_rpc(target, &req, sizeof(req), CA_MSG_WIN_SET_SURFACE, 1, NULL);
+    return sls_win_rpc(&target, &req, sizeof(req), CA_MSG_WIN_SET_SURFACE, 1, NULL);
 }
 
 int SLSSetWindowSurface(CGSConnectionID cid, CGSWindowID wid,
@@ -3105,15 +3490,15 @@ int SLSSetDisplayBackingScaleFactor(unsigned int display, double scale)
 {
     (void)display;
     float clamped = (scale >= 1.5) ? 2.0f : 1.0f;
-    mach_port_t target = sls_display_rpc_port();
-    if (target == MACH_PORT_NULL)
+    struct sls_port_ref target = sls_display_rpc_port();
+    if (target.port == MACH_PORT_NULL)
         return kSLSErrorFailure;
     ca_msg_disp_props_req_t req;
     struct { ca_msg_disp_props_rep_t rep; mach_msg_trailer_t trailer; } rbuf;
     memset(&req, 0, sizeof(req));
     req.action = CA_DISP_PROP_SET_SCALE;
     req.requested_scale = clamped;
-    if (sls_raw_rpc(target, &req, sizeof(req), CA_MSG_DISPLAY_PROPERTIES,
+    if (sls_raw_rpc(&target, &req, sizeof(req), CA_MSG_DISPLAY_PROPERTIES,
                     &rbuf, sizeof(rbuf)) != kSLSErrorSuccess || rbuf.rep.status != 0)
         return kSLSErrorFailure;
     double new_scale = (rbuf.rep.backing_scale >= 1.5f) ? 2.0 : 1.0;
@@ -3128,15 +3513,15 @@ int SLSSetDisplayMode(unsigned int display, unsigned int width, unsigned int hei
     (void)display;
     if (width < 320 || height < 200 || width > 7680 || height > 4320)
         return kSLSErrorIllegalArgument;
-    mach_port_t target = sls_display_rpc_port();
-    if (target == MACH_PORT_NULL)
+    struct sls_port_ref target = sls_display_rpc_port();
+    if (target.port == MACH_PORT_NULL)
         return kSLSErrorFailure;
     ca_msg_disp_modeset_req_t req;
     struct { ca_msg_disp_props_rep_t rep; mach_msg_trailer_t trailer; } rbuf;
     memset(&req, 0, sizeof(req));
     req.width = width;
     req.height = height;
-    if (sls_raw_rpc(target, &req, sizeof(req), CA_MSG_DISPLAY_MODESET,
+    if (sls_raw_rpc(&target, &req, sizeof(req), CA_MSG_DISPLAY_MODESET,
                     &rbuf, sizeof(rbuf)) != kSLSErrorSuccess || rbuf.rep.status != 0)
         return kSLSErrorFailure;
     pthread_mutex_lock(&sls_lock);
@@ -3153,14 +3538,14 @@ int SLSGetDisplayProperties(unsigned int display, unsigned int *outWidth,
                             uint32_t *outPresentSeq, uint32_t *outDirtyFrames)
 {
     (void)display;
-    mach_port_t target = sls_display_rpc_port();
-    if (target == MACH_PORT_NULL)
+    struct sls_port_ref target = sls_display_rpc_port();
+    if (target.port == MACH_PORT_NULL)
         return kSLSErrorFailure;
     ca_msg_disp_props_req_t req;
     struct { ca_msg_disp_props_rep_t rep; mach_msg_trailer_t trailer; } rbuf;
     memset(&req, 0, sizeof(req));
     req.action = CA_DISP_PROP_GET;
-    if (sls_raw_rpc(target, &req, sizeof(req), CA_MSG_DISPLAY_PROPERTIES,
+    if (sls_raw_rpc(&target, &req, sizeof(req), CA_MSG_DISPLAY_PROPERTIES,
                     &rbuf, sizeof(rbuf)) != kSLSErrorSuccess || rbuf.rep.status != 0)
         return kSLSErrorFailure;
     if (outWidth) *outWidth = rbuf.rep.pixel_width;
@@ -3175,8 +3560,8 @@ int SLSWindowPerformWMAction(CGSConnectionID cid, CGSWindowID wid,
                              uint32_t action, int32_t arg1, int32_t arg2,
                              const char *text)
 {
-    mach_port_t target = sls_any_port(cid);
-    if (target == MACH_PORT_NULL)
+    struct sls_port_ref target = sls_any_port(cid);
+    if (target.port == MACH_PORT_NULL)
         return kSLSErrorFailure;
     ca_msg_wm_action_req_t req;
     memset(&req, 0, sizeof(req));
@@ -3188,7 +3573,7 @@ int SLSWindowPerformWMAction(CGSConnectionID cid, CGSWindowID wid,
         strncpy(req.text, text, sizeof(req.text) - 1);
         req.text[sizeof(req.text) - 1] = '\0';
     }
-    return sls_win_rpc(target, &req, sizeof(req), CA_MSG_WIN_WM_ACTION, 0, NULL);
+    return sls_win_rpc(&target, &req, sizeof(req), CA_MSG_WIN_WM_ACTION, 0, NULL);
 }
 
 static uint64_t sls_wm_query_ipc_count = 0;
@@ -3199,16 +3584,16 @@ int SLSQueryWMState(CGSConnectionID cid, uint32_t *outFocusedWid,
                     size_t activeAppLen, char *outActiveMenu,
                     size_t activeMenuLen)
 {
-    mach_port_t target = sls_any_port(cid);
-    if (target == MACH_PORT_NULL)
+    struct sls_port_ref target = sls_any_port(cid);
+    if (target.port == MACH_PORT_NULL)
         target = sls_service_port_get();
-    if (target == MACH_PORT_NULL)
+    if (target.port == MACH_PORT_NULL)
         return kSLSErrorFailure;
     ca_msg_wm_query_req_t req;
     struct { ca_msg_wm_query_rep_t rep; mach_msg_trailer_t trailer; } rbuf;
     memset(&req, 0, sizeof(req));
     __atomic_fetch_add(&sls_wm_query_ipc_count, 1ULL, __ATOMIC_RELAXED);
-    if (sls_raw_rpc(target, &req, sizeof(req), CA_MSG_WM_QUERY,
+    if (sls_raw_rpc(&target, &req, sizeof(req), CA_MSG_WM_QUERY,
                     &rbuf, sizeof(rbuf)) != kSLSErrorSuccess || rbuf.rep.status != 0)
         return kSLSErrorFailure;
     if (outFocusedWid) *outFocusedWid = rbuf.rep.focused_wid;
@@ -3231,20 +3616,20 @@ int SLSGetActivePID(int *outPid)
     if (outPid == NULL)
         return kSLSErrorIllegalArgument;
     *outPid = 0;
-    mach_port_t target = sls_any_port(0);
-    if (target == MACH_PORT_NULL) {
+    struct sls_port_ref target = sls_any_port(0);
+    if (target.port == MACH_PORT_NULL) {
         (void)SLSMainConnectionID();
         target = sls_any_port(0);
     }
-    if (target == MACH_PORT_NULL)
+    if (target.port == MACH_PORT_NULL)
         target = sls_service_port_get();
-    if (target == MACH_PORT_NULL)
+    if (target.port == MACH_PORT_NULL)
         return kSLSErrorFailure;
     ca_msg_wm_query_req_t req;
     struct { ca_msg_wm_query_rep_t rep; mach_msg_trailer_t trailer; } rbuf;
     memset(&req, 0, sizeof(req));
     memset(&rbuf, 0, sizeof(rbuf));
-    if (sls_raw_rpc(target, &req, sizeof(req), CA_MSG_WM_QUERY,
+    if (sls_raw_rpc(&target, &req, sizeof(req), CA_MSG_WM_QUERY,
                     &rbuf, sizeof(rbuf)) != kSLSErrorSuccess || rbuf.rep.status != 0)
         return kSLSErrorFailure;
     *outPid = rbuf.rep.active_pid > 0 ? rbuf.rep.active_pid : 0;
@@ -3257,14 +3642,14 @@ static int sls_process_hidden_rpc(uint32_t action, int pid, uint32_t hidden, uin
         *outHidden = 0;
     if (pid <= 0)
         return kSLSErrorFailure;
-    mach_port_t target = sls_any_port(0);
-    if (target == MACH_PORT_NULL) {
+    struct sls_port_ref target = sls_any_port(0);
+    if (target.port == MACH_PORT_NULL) {
         (void)SLSMainConnectionID();
         target = sls_any_port(0);
     }
-    if (target == MACH_PORT_NULL)
+    if (target.port == MACH_PORT_NULL)
         target = sls_display_rpc_port();
-    if (target == MACH_PORT_NULL)
+    if (target.port == MACH_PORT_NULL)
         return kSLSErrorFailure;
     ca_msg_app_hidden_req_t req;
     struct { ca_msg_app_hidden_rep_t rep; mach_msg_trailer_t trailer; } rbuf;
@@ -3273,7 +3658,7 @@ static int sls_process_hidden_rpc(uint32_t action, int pid, uint32_t hidden, uin
     req.pid = pid;
     req.hidden = hidden ? 1u : 0u;
     memset(&rbuf, 0, sizeof(rbuf));
-    if (sls_raw_rpc(target, &req, sizeof(req), CA_MSG_APP_HIDDEN,
+    if (sls_raw_rpc(&target, &req, sizeof(req), CA_MSG_APP_HIDDEN,
                     &rbuf, sizeof(rbuf)) != kSLSErrorSuccess)
         return kSLSErrorFailure;
     if (outHidden != NULL)
@@ -3453,8 +3838,8 @@ int SLSGetFocusedWindowIDCached(CGSConnectionID cid, uint32_t *outFocusedWid)
 
 int SLSSetDockRect(CGSConnectionID cid, CGRect dockRect)
 {
-    mach_port_t target = sls_any_port(cid);
-    if (target == MACH_PORT_NULL)
+    struct sls_port_ref target = sls_any_port(cid);
+    if (target.port == MACH_PORT_NULL)
         return kSLSErrorFailure;
     ca_msg_wm_action_req_t req;
     memset(&req, 0, sizeof(req));
@@ -3463,7 +3848,7 @@ int SLSSetDockRect(CGSConnectionID cid, CGRect dockRect)
     req.y = (int32_t)dockRect.origin.y;
     req.w = (int32_t)dockRect.size.width;
     req.h = (int32_t)dockRect.size.height;
-    return sls_win_rpc(target, &req, sizeof(req), CA_MSG_WIN_WM_ACTION, 0, NULL);
+    return sls_win_rpc(&target, &req, sizeof(req), CA_MSG_WIN_WM_ACTION, 0, NULL);
 }
 
 int SLSSetAppearanceMode(CGSConnectionID cid, int darkMode)
@@ -3484,10 +3869,10 @@ int SLSGetApplicationActivationPolicy(CGSConnectionID cid, pid_t pid, int *outPo
 {
     if (pid <= 0 || outPolicy == NULL)
         return kSLSErrorIllegalArgument;
-    mach_port_t target = sls_any_port(cid);
-    if (target == MACH_PORT_NULL)
+    struct sls_port_ref target = sls_any_port(cid);
+    if (target.port == MACH_PORT_NULL)
         target = sls_service_port_get();
-    if (target == MACH_PORT_NULL)
+    if (target.port == MACH_PORT_NULL)
         return kSLSErrorFailure;
     ca_msg_app_policy_req_t req;
     struct {
@@ -3496,7 +3881,7 @@ int SLSGetApplicationActivationPolicy(CGSConnectionID cid, pid_t pid, int *outPo
     } rbuf;
     memset(&req, 0, sizeof(req));
     req.pid = (int32_t)pid;
-    if (sls_raw_rpc(target, &req, sizeof(req), CA_MSG_APP_POLICY_QUERY,
+    if (sls_raw_rpc(&target, &req, sizeof(req), CA_MSG_APP_POLICY_QUERY,
                     &rbuf, sizeof(rbuf)) != kSLSErrorSuccess ||
         rbuf.rep.status != 0)
         return kSLSErrorFailure;
@@ -3509,15 +3894,15 @@ int SLSGetCompositorStats(CGSConnectionID cid, uint64_t *outFrames,
                           uint32_t *outMaxDirtyRects,
                           uint64_t *outLastTeardownUs)
 {
-    mach_port_t target = sls_any_port(cid);
-    if (target == MACH_PORT_NULL)
+    struct sls_port_ref target = sls_any_port(cid);
+    if (target.port == MACH_PORT_NULL)
         target = sls_service_port_get();
-    if (target == MACH_PORT_NULL)
+    if (target.port == MACH_PORT_NULL)
         return kSLSErrorFailure;
     ca_msg_comp_stats_req_t req;
     struct { ca_msg_comp_stats_rep_t rep; mach_msg_trailer_t trailer; } rbuf;
     memset(&req, 0, sizeof(req));
-    if (sls_raw_rpc(target, &req, sizeof(req), CA_MSG_COMP_STATS,
+    if (sls_raw_rpc(&target, &req, sizeof(req), CA_MSG_COMP_STATS,
                     &rbuf, sizeof(rbuf)) != kSLSErrorSuccess || rbuf.rep.status != 0)
         return kSLSErrorFailure;
     if (outFrames) *outFrames = rbuf.rep.frames_total;
@@ -3532,15 +3917,15 @@ int SLSGetChoreographyStats(CGSConnectionID cid, SLSChoreographyStats *outStats)
 {
     if (outStats == NULL)
         return kSLSErrorIllegalArgument;
-    mach_port_t target = sls_any_port(cid);
-    if (target == MACH_PORT_NULL)
+    struct sls_port_ref target = sls_any_port(cid);
+    if (target.port == MACH_PORT_NULL)
         target = sls_service_port_get();
-    if (target == MACH_PORT_NULL)
+    if (target.port == MACH_PORT_NULL)
         return kSLSErrorFailure;
     ca_msg_comp_stats_req_t req;
     struct { ca_msg_comp_stats_rep_t rep; mach_msg_trailer_t trailer; } rbuf;
     memset(&req, 0, sizeof(req));
-    if (sls_raw_rpc(target, &req, sizeof(req), CA_MSG_COMP_STATS,
+    if (sls_raw_rpc(&target, &req, sizeof(req), CA_MSG_COMP_STATS,
                     &rbuf, sizeof(rbuf)) != kSLSErrorSuccess || rbuf.rep.status != 0)
         return kSLSErrorFailure;
     memset(outStats, 0, sizeof(*outStats));
@@ -3576,8 +3961,8 @@ int SLSWindowSetBackdropMaterial(CGSConnectionID cid, CGSWindowID wid,
     struct sls_window w;
     if (!sls_window_copy(wid, &w))
         return kSLSErrorFailure;
-    mach_port_t target = sls_port_for(cid, w.owner);
-    if (target == MACH_PORT_NULL)
+    struct sls_port_ref target = sls_port_for(cid, w.owner);
+    if (target.port == MACH_PORT_NULL)
         return kSLSErrorFailure;
     ca_msg_win_set_backdrop_req_t req;
     memset(&req, 0, sizeof(req));
@@ -3587,7 +3972,7 @@ int SLSWindowSetBackdropMaterial(CGSConnectionID cid, CGSWindowID wid,
     req.blur_radius = blurRadius;
     req.corner_radius = cornerRadius;
     req.tint_opacity = tintOpacity;
-    return sls_win_rpc(target, &req, sizeof(req), CA_MSG_WIN_SET_BACKDROP, 0, NULL);
+    return sls_win_rpc(&target, &req, sizeof(req), CA_MSG_WIN_SET_BACKDROP, 0, NULL);
 }
 
 int SLSWindowGetBackdropMaterial(CGSConnectionID cid, CGSWindowID wid,
@@ -3598,14 +3983,14 @@ int SLSWindowGetBackdropMaterial(CGSConnectionID cid, CGSWindowID wid,
     struct sls_window w;
     if (!sls_window_copy(wid, &w))
         return kSLSErrorFailure;
-    mach_port_t target = sls_port_for(cid, w.owner);
-    if (target == MACH_PORT_NULL)
+    struct sls_port_ref target = sls_port_for(cid, w.owner);
+    if (target.port == MACH_PORT_NULL)
         return kSLSErrorFailure;
     ca_msg_win_get_backdrop_req_t req;
     struct { ca_msg_win_get_backdrop_rep_t rep; mach_msg_trailer_t trailer; } rbuf;
     memset(&req, 0, sizeof(req));
     req.wid = wid;
-    if (sls_raw_rpc(target, &req, sizeof(req), CA_MSG_WIN_GET_BACKDROP,
+    if (sls_raw_rpc(&target, &req, sizeof(req), CA_MSG_WIN_GET_BACKDROP,
                     &rbuf, sizeof(rbuf)) != kSLSErrorSuccess || rbuf.rep.status != 0)
         return kSLSErrorFailure;
     if (outMaterial)     *outMaterial     = rbuf.rep.material;
@@ -3620,10 +4005,10 @@ int SLSSetHarmonyPreferences(CGSConnectionID cid, const SLHarmonyPreferences *pr
 {
     if (prefs == NULL)
         return kSLSErrorIllegalArgument;
-    mach_port_t target = sls_any_port(cid);
-    if (target == MACH_PORT_NULL)
+    struct sls_port_ref target = sls_any_port(cid);
+    if (target.port == MACH_PORT_NULL)
         target = sls_service_port_get();
-    if (target == MACH_PORT_NULL)
+    if (target.port == MACH_PORT_NULL)
         return kSLSErrorFailure;
 
     ca_msg_harmony_prefs_req_t req;
@@ -3640,7 +4025,7 @@ int SLSSetHarmonyPreferences(CGSConnectionID cid, const SLHarmonyPreferences *pr
         req.mask |= SL_HARMONY_PREF_THEME_ID;
     }
 
-    if (sls_raw_rpc(target, &req, sizeof(req), CA_MSG_SET_HARMONY_PREFS,
+    if (sls_raw_rpc(&target, &req, sizeof(req), CA_MSG_SET_HARMONY_PREFS,
                     &rbuf, sizeof(rbuf)) != kSLSErrorSuccess || rbuf.rep.status != 0)
         return kSLSErrorFailure;
     return kSLSErrorSuccess;
@@ -3650,16 +4035,16 @@ int SLSGetHarmonyCompositorState(CGSConnectionID cid, SLHarmonyCompositorState *
 {
     if (outState == NULL)
         return kSLSErrorIllegalArgument;
-    mach_port_t target = sls_any_port(cid);
-    if (target == MACH_PORT_NULL)
+    struct sls_port_ref target = sls_any_port(cid);
+    if (target.port == MACH_PORT_NULL)
         target = sls_service_port_get();
-    if (target == MACH_PORT_NULL)
+    if (target.port == MACH_PORT_NULL)
         return kSLSErrorFailure;
 
     ca_msg_harmony_prefs_req_t req;
     struct { ca_msg_harmony_prefs_rep_t rep; mach_msg_trailer_t trailer; } rbuf;
     memset(&req, 0, sizeof(req));
-    if (sls_raw_rpc(target, &req, sizeof(req), CA_MSG_GET_HARMONY_PREFS,
+    if (sls_raw_rpc(&target, &req, sizeof(req), CA_MSG_GET_HARMONY_PREFS,
                     &rbuf, sizeof(rbuf)) != kSLSErrorSuccess || rbuf.rep.status != 0)
         return kSLSErrorFailure;
 
@@ -3699,8 +4084,8 @@ int SLSDragRegisterPort(CGSConnectionID cid, mach_port_t dragRecvPort)
 {
     if (dragRecvPort == MACH_PORT_NULL)
         return kSLSErrorIllegalArgument;
-    mach_port_t target = sls_any_port(cid);
-    if (target == MACH_PORT_NULL)
+    struct sls_port_ref target = sls_any_port(cid);
+    if (target.port == MACH_PORT_NULL)
         return kSLSErrorFailure;
     ca_msg_drag_register_port_req_t req;
     memset(&req, 0, sizeof(req));
@@ -3708,19 +4093,57 @@ int SLSDragRegisterPort(CGSConnectionID cid, mach_port_t dragRecvPort)
     req.drag_port.name = dragRecvPort;
     req.drag_port.disposition = MACH_MSG_TYPE_MAKE_SEND;
     req.drag_port.type = MACH_MSG_PORT_DESCRIPTOR;
-    return sls_win_rpc(target, &req, sizeof(req), CA_MSG_DRAG_REGISTER_PORT, 1, NULL);
+    return sls_win_rpc(&target, &req, sizeof(req), CA_MSG_DRAG_REGISTER_PORT, 1, NULL);
 }
 
 int SLSWindowSetAcceptsDrag(CGSConnectionID cid, CGSWindowID wid, int accepts)
 {
-    mach_port_t target = sls_any_port(cid);
-    if (target == MACH_PORT_NULL)
+    struct sls_port_ref target = sls_any_port(cid);
+    if (target.port == MACH_PORT_NULL)
         return kSLSErrorFailure;
     ca_msg_win_set_accepts_drag_req_t req;
     memset(&req, 0, sizeof(req));
     req.wid = wid;
     req.accepts = accepts ? 1u : 0u;
-    return sls_win_rpc(target, &req, sizeof(req), CA_MSG_WIN_SET_ACCEPTS_DRAG, 0, NULL);
+    return sls_win_rpc(&target, &req, sizeof(req), CA_MSG_WIN_SET_ACCEPTS_DRAG, 0, NULL);
+}
+
+struct sls_drag_begin_ctx {
+    ca_msg_drag_begin_req_t req;
+    mach_port_t surfPort;
+    ca_msg_drag_begin_rep_t rep;
+};
+
+static kern_return_t sls_drag_begin_attempt(void *arg, mach_port_t target)
+{
+    struct sls_drag_begin_ctx *ctx = (struct sls_drag_begin_ctx *)arg;
+    mach_port_t reply = MACH_PORT_NULL;
+    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS)
+        return KERN_FAILURE;
+    ctx->req.header.msgh_bits = MACH_MSGH_BITS_COMPLEX |
+                                MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND,
+                                               MACH_MSG_TYPE_MAKE_SEND_ONCE);
+    ctx->req.header.msgh_size = sizeof(ctx->req);
+    ctx->req.header.msgh_remote_port = target;
+    ctx->req.header.msgh_local_port = reply;
+    ctx->req.header.msgh_id = CA_MSG_DRAG_BEGIN;
+    ctx->req.surface_port.name = ctx->surfPort;
+    struct {
+        ca_msg_drag_begin_rep_t rep;
+        mach_msg_trailer_t trailer;
+    } rbuf;
+    memset(&rbuf, 0, sizeof(rbuf));
+    kern_return_t kr = mach_msg(&ctx->req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
+                                sizeof(ctx->req), 0, MACH_PORT_NULL, 2000, MACH_PORT_NULL);
+    if (kr == KERN_SUCCESS) {
+        kr = mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT,
+                      0, sizeof(rbuf), reply, 2000, MACH_PORT_NULL);
+    }
+    mach_port_mod_refs(mach_task_self(), reply, MACH_PORT_RIGHT_RECEIVE, -1);
+    if (kr != KERN_SUCCESS || rbuf.rep.status != 0)
+        return kr != KERN_SUCCESS ? kr : KERN_FAILURE;
+    ctx->rep = rbuf.rep;
+    return KERN_SUCCESS;
 }
 
 int SLSDragBegin(CGSConnectionID cid, CGSWindowID sourceWid, const char *pboardName,
@@ -3728,115 +4151,87 @@ int SLSDragBegin(CGSConnectionID cid, CGSWindowID sourceWid, const char *pboardN
                  IOSurfaceRef dragSurface, int32_t imgW, int32_t imgH,
                  int32_t hotX, int32_t hotY, uint32_t *outSessionID)
 {
-    mach_port_t target = sls_any_port(cid);
-    if (target == MACH_PORT_NULL)
+    struct sls_port_ref target = sls_any_port(cid);
+    if (target.port == MACH_PORT_NULL)
         return kSLSErrorFailure;
 
     mach_port_t surfPort = MACH_PORT_NULL;
     if (dragSurface != NULL)
         surfPort = IOSurfaceCreateMachPort(dragSurface);
 
-    mach_port_t reply = MACH_PORT_NULL;
-    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS) {
-        if (surfPort != MACH_PORT_NULL)
-            mach_port_deallocate(mach_task_self(), surfPort);
-        return kSLSErrorFailure;
-    }
-
-    ca_msg_drag_begin_req_t req;
-    memset(&req, 0, sizeof(req));
-    req.header.msgh_bits = MACH_MSGH_BITS_COMPLEX |
-                           MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND,
-                                          MACH_MSG_TYPE_MAKE_SEND_ONCE);
-    req.header.msgh_size = sizeof(req);
-    req.header.msgh_remote_port = target;
-    req.header.msgh_local_port = reply;
-    req.header.msgh_id = CA_MSG_DRAG_BEGIN;
-    req.body.msgh_descriptor_count = 1;
-    req.surface_port.name = surfPort;
-    req.surface_port.disposition = (surfPort != MACH_PORT_NULL) ? MACH_MSG_TYPE_COPY_SEND : 0;
-    req.surface_port.type = MACH_MSG_PORT_DESCRIPTOR;
-    req.source_wid = sourceWid;
-    req.allowed_ops = allowedOps;
-    req.x = x;
-    req.y = y;
-    req.img_w = imgW;
-    req.img_h = imgH;
-    req.hot_x = hotX;
-    req.hot_y = hotY;
+    struct sls_drag_begin_ctx ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.surfPort = surfPort;
+    ctx.req.surface_port.disposition =
+        (surfPort != MACH_PORT_NULL) ? MACH_MSG_TYPE_COPY_SEND : 0;
+    ctx.req.surface_port.type = MACH_MSG_PORT_DESCRIPTOR;
+    ctx.req.source_wid = sourceWid;
+    ctx.req.allowed_ops = allowedOps;
+    ctx.req.x = x;
+    ctx.req.y = y;
+    ctx.req.img_w = imgW;
+    ctx.req.img_h = imgH;
+    ctx.req.hot_x = hotX;
+    ctx.req.hot_y = hotY;
     if (pboardName != NULL) {
-        strncpy(req.pboard_name, pboardName, CA_DRAG_PBOARD_MAX - 1);
-        req.pboard_name[CA_DRAG_PBOARD_MAX - 1] = '\0';
+        strncpy(ctx.req.pboard_name, pboardName, CA_DRAG_PBOARD_MAX - 1);
+        ctx.req.pboard_name[CA_DRAG_PBOARD_MAX - 1] = '\0';
     }
-
-    struct {
-        ca_msg_drag_begin_rep_t rep;
-        mach_msg_trailer_t trailer;
-    } rbuf;
-    memset(&rbuf, 0, sizeof(rbuf));
-
-    kern_return_t kr = mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
-                                sizeof(req), 0, MACH_PORT_NULL, 2000, MACH_PORT_NULL);
-    if (kr == KERN_SUCCESS) {
-        kr = mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT,
-                      0, sizeof(rbuf), reply, 2000, MACH_PORT_NULL);
-    }
-    mach_port_mod_refs(mach_task_self(), reply, MACH_PORT_RIGHT_RECEIVE, -1);
+    kern_return_t kr = sls_port_attempt(&target, sls_drag_begin_attempt, &ctx);
     if (surfPort != MACH_PORT_NULL)
         mach_port_deallocate(mach_task_self(), surfPort);
-
-    if (kr != KERN_SUCCESS || rbuf.rep.status != 0)
+    if (kr != KERN_SUCCESS)
         return kSLSErrorFailure;
     if (outSessionID != NULL)
-        *outSessionID = rbuf.rep.session_id;
+        *outSessionID = ctx.rep.session_id;
     return kSLSErrorSuccess;
 }
 
 int SLSDragMove(CGSConnectionID cid, uint32_t sessionID, int32_t x, int32_t y)
 {
-    mach_port_t target = sls_any_port(cid);
-    if (target == MACH_PORT_NULL)
+    struct sls_port_ref target = sls_any_port(cid);
+    if (target.port == MACH_PORT_NULL)
         return kSLSErrorFailure;
     ca_msg_drag_move_req_t req;
     memset(&req, 0, sizeof(req));
     req.session_id = sessionID;
     req.x = x;
     req.y = y;
-    return sls_win_rpc(target, &req, sizeof(req), CA_MSG_DRAG_MOVE, 0, NULL);
+    return sls_win_rpc(&target, &req, sizeof(req), CA_MSG_DRAG_MOVE, 0, NULL);
 }
 
 int SLSDragDrop(CGSConnectionID cid, uint32_t sessionID, int32_t x, int32_t y)
 {
-    mach_port_t target = sls_any_port(cid);
-    if (target == MACH_PORT_NULL)
+    struct sls_port_ref target = sls_any_port(cid);
+    if (target.port == MACH_PORT_NULL)
         return kSLSErrorFailure;
     ca_msg_drag_move_req_t req;
     memset(&req, 0, sizeof(req));
     req.session_id = sessionID;
     req.x = x;
     req.y = y;
-    return sls_win_rpc(target, &req, sizeof(req), CA_MSG_DRAG_DROP, 0, NULL);
+    return sls_win_rpc(&target, &req, sizeof(req), CA_MSG_DRAG_DROP, 0, NULL);
 }
 
 int SLSDragReply(CGSConnectionID cid, uint32_t sessionID, CGSWindowID targetWid,
                  uint32_t acceptedOp)
 {
-    mach_port_t target = sls_any_port(cid);
-    if (target == MACH_PORT_NULL)
+    struct sls_port_ref target = sls_any_port(cid);
+    if (target.port == MACH_PORT_NULL)
         return kSLSErrorFailure;
     ca_msg_drag_reply_req_t req;
     memset(&req, 0, sizeof(req));
     req.session_id = sessionID;
     req.target_wid = targetWid;
     req.accepted_op = acceptedOp;
-    return sls_win_rpc(target, &req, sizeof(req), CA_MSG_DRAG_REPLY, 0, NULL);
+    return sls_win_rpc(&target, &req, sizeof(req), CA_MSG_DRAG_REPLY, 0, NULL);
 }
 
 int SLSDragDropResult(CGSConnectionID cid, uint32_t sessionID, CGSWindowID targetWid,
                       int accepted, uint32_t performedOp)
 {
-    mach_port_t target = sls_any_port(cid);
-    if (target == MACH_PORT_NULL)
+    struct sls_port_ref target = sls_any_port(cid);
+    if (target.port == MACH_PORT_NULL)
         return kSLSErrorFailure;
     ca_msg_drag_drop_result_req_t req;
     memset(&req, 0, sizeof(req));
@@ -3844,28 +4239,28 @@ int SLSDragDropResult(CGSConnectionID cid, uint32_t sessionID, CGSWindowID targe
     req.target_wid = targetWid;
     req.accepted = accepted ? 1u : 0u;
     req.performed_op = performedOp;
-    return sls_win_rpc(target, &req, sizeof(req), CA_MSG_DRAG_DROP_RESULT, 0, NULL);
+    return sls_win_rpc(&target, &req, sizeof(req), CA_MSG_DRAG_DROP_RESULT, 0, NULL);
 }
 
 int SLSDragCancel(CGSConnectionID cid, uint32_t sessionID)
 {
-    mach_port_t target = sls_any_port(cid);
-    if (target == MACH_PORT_NULL)
+    struct sls_port_ref target = sls_any_port(cid);
+    if (target.port == MACH_PORT_NULL)
         return kSLSErrorFailure;
     ca_msg_drag_cancel_req_t req;
     memset(&req, 0, sizeof(req));
     req.session_id = sessionID;
-    return sls_win_rpc(target, &req, sizeof(req), CA_MSG_DRAG_CANCEL, 0, NULL);
+    return sls_win_rpc(&target, &req, sizeof(req), CA_MSG_DRAG_CANCEL, 0, NULL);
 }
 
 int SLSDragQueryState(CGSConnectionID cid, SLSDragState *outState)
 {
     if (outState == NULL)
         return kSLSErrorIllegalArgument;
-    mach_port_t target = sls_any_port(cid);
-    if (target == MACH_PORT_NULL)
+    struct sls_port_ref target = sls_any_port(cid);
+    if (target.port == MACH_PORT_NULL)
         target = sls_service_port_get();
-    if (target == MACH_PORT_NULL)
+    if (target.port == MACH_PORT_NULL)
         return kSLSErrorFailure;
 
     ca_msg_drag_query_req_t req;
@@ -3874,7 +4269,7 @@ int SLSDragQueryState(CGSConnectionID cid, SLSDragState *outState)
         mach_msg_trailer_t trailer;
     } rbuf;
     memset(&req, 0, sizeof(req));
-    if (sls_raw_rpc(target, &req, sizeof(req), CA_MSG_DRAG_QUERY,
+    if (sls_raw_rpc(&target, &req, sizeof(req), CA_MSG_DRAG_QUERY,
                     &rbuf, sizeof(rbuf)) != kSLSErrorSuccess || rbuf.rep.status != 0)
         return kSLSErrorFailure;
 
@@ -3902,10 +4297,10 @@ int SLSSetWindowSizeLimits(CGSConnectionID cid, CGSWindowID wid,
         return kSLSErrorFailure;
     struct sls_window w;
     CGSConnectionID owner = sls_window_copy(wid, &w) ? w.owner : 0;
-    mach_port_t target = sls_port_for(cid, owner);
-    if (target == MACH_PORT_NULL)
+    struct sls_port_ref target = sls_port_for(cid, owner);
+    if (target.port == MACH_PORT_NULL)
         target = sls_any_port(cid);
-    if (target == MACH_PORT_NULL)
+    if (target.port == MACH_PORT_NULL)
         return kSLSErrorFailure;
 
     ca_msg_win_set_size_limits_req_t req;
@@ -3919,7 +4314,7 @@ int SLSSetWindowSizeLimits(CGSConnectionID cid, CGSWindowID wid,
         ? (int32_t)(maxSize.width + 0.5) : 0;
     req.max_h = (maxSize.height > 0.0 && maxSize.height < 1e7)
         ? (int32_t)(maxSize.height + 0.5) : 0;
-    return sls_win_rpc(target, &req, sizeof(req), CA_MSG_WIN_SET_SIZE_LIMITS, 0, NULL);
+    return sls_win_rpc(&target, &req, sizeof(req), CA_MSG_WIN_SET_SIZE_LIMITS, 0, NULL);
 }
 
 int SLSSetWindowInputRect(CGSConnectionID cid, CGSWindowID wid, CGRect inputRect)
@@ -3928,10 +4323,10 @@ int SLSSetWindowInputRect(CGSConnectionID cid, CGSWindowID wid, CGRect inputRect
         return kSLSErrorFailure;
     struct sls_window w;
     CGSConnectionID owner = sls_window_copy(wid, &w) ? w.owner : 0;
-    mach_port_t target = sls_port_for(cid, owner);
-    if (target == MACH_PORT_NULL)
+    struct sls_port_ref target = sls_port_for(cid, owner);
+    if (target.port == MACH_PORT_NULL)
         target = sls_any_port(cid);
-    if (target == MACH_PORT_NULL)
+    if (target.port == MACH_PORT_NULL)
         return kSLSErrorFailure;
 
     ca_msg_win_set_input_rect_req_t req;
@@ -3951,7 +4346,7 @@ int SLSSetWindowInputRect(CGSConnectionID cid, CGSWindowID wid, CGRect inputRect
     } else {
         req.enabled = 0u;
     }
-    return sls_win_rpc(target, &req, sizeof(req), CA_MSG_WIN_SET_INPUT_RECT, 0, NULL);
+    return sls_win_rpc(&target, &req, sizeof(req), CA_MSG_WIN_SET_INPUT_RECT, 0, NULL);
 }
 
 /* Fork: never take a lock in a prepare handler.  sls_input_query holds
@@ -3964,8 +4359,12 @@ static void sls_atfork_child(void)
     pthread_mutex_init(&sls_lock, NULL);
     pthread_mutex_init(&sls_input_rpc_lock, NULL);
     pthread_mutex_init(&sls_focus_cache_lock, NULL);
+    pthread_mutex_init(&sls_notify_lock, NULL);
     sls_main_connecting = 0;
     pthread_cond_init(&sls_main_cond, NULL);
+    sls_reconnect_running = 0;
+    pthread_cond_init(&sls_reconnect_cond, NULL);
+    sls_recovery_state_tok = -1;
     sls_input_reply_port = MACH_PORT_NULL;
 }
 

@@ -692,15 +692,15 @@ fn epoch_bound(ts: string) -> Result[Bound, Fail] {
     }
 }
 
-fn match_stream(own r: Result[io.Stream, fs.Error]
-    path: string) -> Result[io.Stream, Fail] {
+fn match_stream(own r: Result[io.Output, fs.Error]
+    path: string) -> Result[io.Output, Fail] {
     return r or e {
         return Err(fail(errno_text(path.clone(), e.clone())))
     }
 }
 
 // macOS refuses a single write of 2 GiB or more, so write in pieces.
-fn write_all(path: string, st: io.Stream, data: []u8) -> Result[void, Fail] {
+fn write_all(path: string, st: io.Output, data: []u8) -> Result[void, Fail] {
     piece := 67108864
     mut off := 0
     for _ in 0..math.sat_add(data.len / piece, 1) {
@@ -721,7 +721,7 @@ fn write_all(path: string, st: io.Stream, data: []u8) -> Result[void, Fail] {
     return
 }
 
-fn write_zeros(path: string, st: io.Stream, zeros: [..]u8
+fn write_zeros(path: string, st: io.Output, zeros: [..]u8
     total: u64) -> Result[void, Fail] {
     if zeros.len == 0 {
         return
@@ -752,7 +752,7 @@ fn write_zeros(path: string, st: io.Stream, zeros: [..]u8
 
 fn mib_str(total_bytes: u64) -> string {
     num := math.sat_mul(total_bytes, u64(100))
-    den := u64(1048576)
+    den := 1048576
     mut q := num / den
     rem := num % den
     twice := math.sat_mul(rem, u64(2))
@@ -815,7 +815,7 @@ fn do_build(a: Args) -> Result[void, Fail] {
     if a.efi_image.len > 0 {
         efi_idx = find_entry(dirs.clone(), files.clone(), a.efi_image.clone())?
     }
-    mut boot_load := u64(4)
+    mut boot_load := 4
     switch a.boot_load_size.clone() {
         case .Pos(m):
             boot_load = m
@@ -825,8 +825,8 @@ fn do_build(a: Args) -> Result[void, Fail] {
     efi_load := resolve_efi_load(efi_idx, files.clone(), a.efi_load_size.clone())?
     has_boot := boot_idx >= 0 || efi_idx >= 0
     lay := layout(mut dirs, mut files, has_boot, civil)?
-    mut root_extent := u64(0)
-    mut root_size := u64(0)
+    mut root_extent := 0
+    mut root_size := 0
     if dirs.len > 0 {
         root_extent = dirs[0].extent
         root_size = dirs[0].size
@@ -841,11 +841,11 @@ fn do_build(a: Args) -> Result[void, Fail] {
     term := terminator_sector()
     mut catalog := [..]u8{}
     if has_boot {
-        mut bios_lba := u64(0)
+        mut bios_lba := 0
         if boot_idx >= 0 && boot_idx < files.len {
             bios_lba = files[boot_idx].extent
         }
-        mut efi_lba := u64(0)
+        mut efi_lba := 0
         if efi_idx >= 0 && efi_idx < files.len {
             efi_lba = files[efi_idx].extent
         }

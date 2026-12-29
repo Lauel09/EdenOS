@@ -41,11 +41,16 @@ ruby -ryaml -e '
     && ok "report job watches the gui result" || bad "report job" "does not need gui"
 
 # 3. The GUI gate is CI-portable: --no-lock skips find-rt/coord, OVMF is
-#    overridable, and every script the job calls is syntactically valid.
+#    overridable through the shared selector, and every script the job calls
+#    is syntactically valid.
 G=tools/tests/Y8-real-gui.sh
+S=tools/lib/qemu.sh
 grep -q -- '--no-lock' "$G" && grep -q 'NOLOCK=0' "$G" \
     && ok "$G supports --no-lock" || bad "$G" "no --no-lock support"
-grep -q 'OVMF_CODE:-' "$G" && ok "$G allows OVMF override" || bad "$G" "OVMF hardcoded"
+grep -q 'eden_qemu_select amd64 --firmware' "$G" && \
+    grep -q 'OVMF_CODE:-' "$S" \
+    && ok "$G uses shared selector with OVMF override" \
+    || bad "$G" "OVMF override not provided by selector"
 for s in "$G" tools/macbuild.sh tools/tests/w4-build-skylight.sh \
          tools/tests/w1-build-ws.sh tools/tests/w1-build-appkit.sh; do
     sh -n "$s" && ok "sh -n $s" || bad "sh -n $s" "syntax error"

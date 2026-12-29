@@ -2,9 +2,9 @@
 // Contributor name: Siddharth Upadhyay
 // Contributor email: siddharthu333@gmail.com
 // Year: 2026
-// Booter-kext helpers shared by EdenBoot (uefi_stub.c) and the xnu-loader port
-// (xnu-loader/edenos/edenos.c). Pure functions: the includer provides UINTN, UINT8,
-// UINT32, UINT64 and CHAR16. Host test: test/booter_kext_test.c.
+// Booter-kext helpers for EdenBoot (uefi_stub.c). Pure functions: the includer
+// provides UINTN, UINT8, UINT32, UINT64 and CHAR16. Host test:
+// test/booter_kext_test.c.
 #ifndef EDENOS_BOOTER_KEXT_H
 #define EDENOS_BOOTER_KEXT_H
 

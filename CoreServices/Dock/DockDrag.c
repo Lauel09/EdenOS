@@ -280,11 +280,15 @@ void dock_drag_begin_external(dock_drag_state_t *d, uint32_t session_id, const c
         return;
     int got = 0;
     for (int i = 0; i < path_count; i++) {
-        if (!paths[i] || !paths[i][0])
+        if (!paths[i] || !paths[i][0]) {
+            d->ext_had_skipped = 1;
             continue;
+        }
         char *dup = strdup(paths[i]);
-        if (!dup)
+        if (!dup) {
+            d->ext_had_skipped = 1;
             break;
+        }
         arr[got++] = dup;
     }
     if (got == 0) {

@@ -8,7 +8,7 @@
  * FSEvents APIs not covered by APP-VSCODIUM-FSEVENTS-1:
  *   - FSEventStreamCopyDescription (NULL + valid stream format parity)
  *   - FSEventStreamGetLatestEventId (pre-start sinceWhen & post-event advance)
- *   - FSEventStreamFlushSync (high-latency stream delivers synchronously before return)
+ *   - FSEventStreamFlushSync (high-latency stream flushes pending events; delivery is polled)
  *   - FSEventStreamFlushAsync (returns FSEventStreamEventId > 0 and delivers
  *     asynchronously ahead of high latency)
  *   - FSEventStreamSetDispatchQueue + FSEventStreamSetExclusionPaths
@@ -148,8 +148,7 @@ static int find_event(capture_t *c, const char *suffix, FSEventStreamEventFlags 
 
 /*
  * Repeatedly flush synchronously until fseventsd has ingested the kernel event.
- * On the iteration where fseventsd has the event, FlushSync must deliver it
- * before returning (checked immediately with zero post-flush sleep).
+ * FlushSync queues pending events for target delivery; polling finds the callback.
  */
 static int flush_sync_until_seen(FSEventStreamRef s, capture_t *c, const char *suffix,
                                  int max_iters) {
@@ -330,7 +329,7 @@ int main(void) {
     if (started)
         usleep(200000);
 
-    /* FlushSync: stream must deliver synchronously before FlushSync returns. */
+    /* FlushSync: flush pending events and poll for the callback. */
     char p_sync[PATH_MAX];
     snprintf(p_sync, sizeof(p_sync), "%s/sync_file.txt", base);
     (void)write_file(p_sync, "sync\n", O_CREAT | O_WRONLY | O_TRUNC);
@@ -343,7 +342,7 @@ int main(void) {
     int ok_sync = (started && got_sync && (sync_fl & kFSEventStreamEventFlagItemCreated) &&
                    (sync_fl & kFSEventStreamEventFlagItemIsFile) && sync_eid > 0 &&
                    latest_after_sync >= sync_eid);
-    record_check("flush_sync_delivers_before_return", ok_sync ? 1 : 0);
+    record_check("flush_sync_event_seen", ok_sync ? 1 : 0);
 
     /*
      * FlushAsync on dispatch-queue stream: delivers asynchronously ahead of

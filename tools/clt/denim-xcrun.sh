@@ -2,16 +2,25 @@
 # SPDX-License-Identifier: MPL-2.0
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+. "$ROOT/tools/lib/denim.sh"
 SRC=${DENIM_PKG:-$ROOT/tools/clt/xcrun}
 OUT=${1:-out/denim-xcrun}
-DENIM=${DENIM:-$HOME/denim/lang/target/release/denim}
-[ -x "$DENIM" ] || DENIM=$HOME/.local/bin/denim
-[ -x "$DENIM" ] || DENIM=$(command -v denim 2>/dev/null || true)
-[ -x "$DENIM" ] || { echo "missing denim compiler" >&2; exit 1; }
+eden_denim_select
+DENIM=$EDEN_DENIM_BIN
 mkdir -p "$OUT"
 ARCH=${DENIM_ARCH:-arm64}
 [ "$ARCH" = amd64 ] && ARCH=x86_64
-"$DENIM" build "$SRC" --emit-c "$OUT/xcrun.c"
+rm -f "$OUT"/xcrun.ext_*.c
+if ! "$DENIM" build "$SRC" --emit-c "$OUT/xcrun.c"; then
+    rm -rf "$SRC/out"
+    exit 1
+fi
+rm -rf "$SRC/out"
+EXTRA_C=
+for _c in "$OUT"/xcrun.ext_*.c; do
+    [ -f "$_c" ] && EXTRA_C="$EXTRA_C $_c"
+done
+# shellcheck disable=SC2086
 ${CC:-clang} -arch "$ARCH" -mmacosx-version-min=11.0 -O2 -std=c11 -Wall -Wextra \
-    -fno-strict-aliasing -o "$OUT/xcrun" "$OUT/xcrun.c"
+    -fno-strict-aliasing -o "$OUT/xcrun" "$OUT/xcrun.c" $EXTRA_C
 echo "$OUT/xcrun"

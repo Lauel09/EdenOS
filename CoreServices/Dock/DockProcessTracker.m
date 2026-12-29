@@ -194,20 +194,22 @@ void dock_save_prefs_locked(const dock_state_t *dock) {
 
     NSString *orientStr =
         [NSString stringWithUTF8String:dock_prefs_orient_to_str(dock->prefs.orientation)];
-    NSDictionary *plist = [NSDictionary
-        dictionaryWithObjectsAndKeys:arr, @"persistent-apps", others, @"persistent-others",
-                                     recents, @"recent-apps", orientStr, @"orientation",
-                                     [NSNumber numberWithBool:dock->prefs.magnification != 0],
-                                     @"magnification",
-                                     [NSNumber numberWithDouble:dock->prefs.tile_size_pt],
-                                     @"tilesize",
-                                     [NSNumber numberWithDouble:dock->prefs.large_size_pt],
-                                     @"largesize",
-                                     [NSNumber numberWithBool:dock->prefs.autohide != 0],
-                                     @"autohide",
-                                     [NSNumber numberWithBool:dock->prefs.show_recents != 0],
-                                     @"show-recents", nil];
     NSString *nsPath = [NSString stringWithUTF8String:ppath];
+    NSDictionary *existing = [NSDictionary dictionaryWithContentsOfFile:nsPath];
+    NSMutableDictionary *plist = [existing isKindOfClass:[NSDictionary class]]
+                                     ? [NSMutableDictionary dictionaryWithDictionary:existing]
+                                     : [NSMutableDictionary dictionary];
+    [plist setObject:arr forKey:@"persistent-apps"];
+    [plist setObject:others forKey:@"persistent-others"];
+    [plist setObject:recents forKey:@"recent-apps"];
+    [plist setObject:orientStr forKey:@"orientation"];
+    [plist setObject:[NSNumber numberWithBool:dock->prefs.magnification != 0]
+              forKey:@"magnification"];
+    [plist setObject:[NSNumber numberWithDouble:dock->prefs.tile_size_pt] forKey:@"tilesize"];
+    [plist setObject:[NSNumber numberWithDouble:dock->prefs.large_size_pt] forKey:@"largesize"];
+    [plist setObject:[NSNumber numberWithBool:dock->prefs.autohide != 0] forKey:@"autohide"];
+    [plist setObject:[NSNumber numberWithBool:dock->prefs.show_recents != 0]
+              forKey:@"show-recents"];
     BOOL ok = [plist writeToFile:nsPath atomically:YES];
     fprintf(stderr,
             "DOCK: saved com.apple.dock.plist path=%s pins=%d folders=%d recents=%d "

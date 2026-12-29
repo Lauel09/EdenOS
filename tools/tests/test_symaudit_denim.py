@@ -21,6 +21,9 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "lib"))
+from eden_denim import denim_compiler  # noqa: E402
+
 TOOLS = os.path.dirname(HERE)
 REPO = os.path.dirname(TOOLS)
 PY = sys.executable
@@ -30,16 +33,7 @@ TOOL_SUFFIX = {"otool": "otool", "nm": "nm", "dyld_info": "dyld"}
 
 
 def _denim_bin():
-    exe = os.environ.get("DENIM")
-    if exe:
-        return exe
-    found = shutil.which("denim")
-    if found:
-        return found
-    cand = os.path.expanduser("~/.local/bin/denim")
-    if os.path.exists(cand):
-        return cand
-    raise unittest.SkipTest("denim compiler not found (set DENIM)")
+    return denim_compiler("DENIM")
 
 
 def otool_text(deps):

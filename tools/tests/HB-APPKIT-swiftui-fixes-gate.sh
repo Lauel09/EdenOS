@@ -8,6 +8,7 @@
 # gate for SwiftUI regression probes. Select the probe with SWIFTUI_PROBE:
 #   state  -> app_swiftui_state_initial_value_test.swift (#285)
 #   dialog -> app_swiftui_alert_mouse_test.swift (#287)
+#   updates -> app_swiftui_onchange_environment_test.swift (#286, #290)
 set -eu
 
 . "$(dirname -- "$0")/lib/gate-common.sh"
@@ -22,9 +23,13 @@ case "$PROBE_KIND" in
         PROBE_FILE="app_swiftui_alert_mouse_test.swift"
         PROBE_SLUG="alert-mouse"
         ;;
+    updates)
+        PROBE_FILE="app_swiftui_onchange_environment_test.swift"
+        PROBE_SLUG="onchange-environment"
+        ;;
     *)
         GATE_ID="APPKIT-SWIFTUI-FIXES"
-        gate_die "Unknown SWIFTUI_PROBE='$PROBE_KIND' (expected state|dialog)"
+        gate_die "Unknown SWIFTUI_PROBE='$PROBE_KIND' (expected state|dialog|updates)"
         ;;
 esac
 GATE_OUT="${GATE_OUT:-/tmp/eden-gate-APPKIT-SWIFTUI-FIXES-$PROBE_KIND}"
@@ -153,7 +158,7 @@ lines = []
 with EdenVM(f"{out_dir}/img", out_dir) as vm:
     rc, text = vm.run(f"/usr/local/bin/{slug}", 60)
     for line in text.splitlines():
-        if line.startswith(("CHECK ", "FAILS=")) or line.endswith("-PROBE-DONE"):
+        if line.startswith(("CHECK ", "CALL ", "FAILS=")) or line.endswith("-PROBE-DONE"):
             lines.append(line)
             print(line, flush=True)
     with open(eden_out, "w") as f:

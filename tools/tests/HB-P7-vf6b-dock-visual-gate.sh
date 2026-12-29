@@ -19,6 +19,7 @@ if [ -z "$BREW_PREFIX" ]; then
 fi
 [ -n "$BREW_PREFIX" ] && export PATH="$BREW_PREFIX/bin:$PATH"
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
+. "$ROOT/tools/lib/qemu.sh"
 cd "$ROOT"
 
 ARCH="both"
@@ -72,8 +73,6 @@ SDK_ARM64="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-arm6
 SDK_AMD64="$ROOT/out/amd64-sdk"
 SYSROOT_ARM64="${GATE_SYSROOT_ARM64:-$BUILD/sysroot-arm64}"
 SYSROOT_AMD64="${GATE_SYSROOT_AMD64:-$BUILD/sysroot-amd64}"
-FW_ARM64="${LADDER_FW:-${BREW_PREFIX:-/opt/homebrew}/share/qemu/edk2-aarch64-code.fd}"
-FW_AMD64="${OVMF_CODE:-${BREW_PREFIX:-/opt/homebrew}/share/qemu/edk2-x86_64-code.fd}"
 ARM64_TIMEOUT="${VF6B_ARM64_TIMEOUT:-240}"
 AMD64_TIMEOUT="${VF6B_AMD64_TIMEOUT:-360}"
 
@@ -867,9 +866,10 @@ run_arm64() {
 
     acquire_bootslot
     local rc=0
+    eden_qemu_select arm64 --firmware
     python3 "$DRIVER" arm64 "$dir" "$KEEP_PNGS" "$ARM64_TIMEOUT" \
-        qemu-system-aarch64 -M virt,gic-version=3,highmem=on -accel hvf -cpu host \
-        -m 2G -smp 2 -bios "$FW_ARM64" \
+        "$EDEN_QEMU_BIN" -M virt,gic-version=3,highmem=on -accel hvf -cpu host \
+        -m 2G -smp 2 -bios "$EDEN_QEMU_FW" \
         -drive "if=none,id=esp,format=raw,file=$dir/vf6b-dock.esp.img,file.locking=off" \
         -device virtio-blk-device,drive=esp \
         -device ahci,id=ahci0 \
@@ -899,12 +899,13 @@ run_amd64() {
     touch "$FLEET_DIR/x86-boot-allowed"
     acquire_bootslot
     local rc=0
+    eden_qemu_select amd64 --firmware
     python3 "$DRIVER" amd64 "$dir" "$KEEP_PNGS" "$AMD64_TIMEOUT" \
-        qemu-system-x86_64 -M q35 -cpu Penryn -m 2G -accel tcg \
+        "$EDEN_QEMU_BIN" -M q35 -cpu Penryn -m 2G -accel tcg \
         -device virtio-rng-pci \
         -drive "file=$dir/vf6b-dock.esp.img,format=raw,file.locking=off" \
         -drive "file=$dir/vf6b-dock.hfs.img,format=raw,file.locking=off" \
-        -drive "if=pflash,format=raw,readonly=on,file=$FW_AMD64" \
+        -drive "if=pflash,format=raw,readonly=on,file=$EDEN_QEMU_FW" \
         -device virtio-keyboard-pci,id=vkbd \
         -device virtio-tablet-pci,id=vtab \
         -device virtio-mouse-pci,id=vmouse \

@@ -13,43 +13,7 @@ set -eu
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 REPO=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd -P)
 BUILD=$(CDPATH= cd -- "$REPO/../build" 2>/dev/null && pwd -P || printf '%s' "$REPO/../build")
-
-probe_homebrew_prefix() {
-    if [ -n "${HOMEBREW_PREFIX:-}" ]; then
-        printf '%s' "$HOMEBREW_PREFIX"
-    elif command -v brew >/dev/null 2>&1; then
-        brew --prefix 2>/dev/null || true
-    elif [ -x /opt/homebrew/bin/brew ]; then # probe
-        /opt/homebrew/bin/brew --prefix 2>/dev/null || printf '/opt/homebrew'
-    elif [ -x /usr/local/bin/brew ]; then
-        /usr/local/bin/brew --prefix 2>/dev/null || printf '/usr/local'
-    fi
-}
-
-BREW_PREFIX=$(probe_homebrew_prefix)
-export PATH="${BREW_PREFIX:+$BREW_PREFIX/bin:}/usr/local/bin:$PATH"
-
-probe_qemu_bin() {
-    _qname="$1"
-    if command -v "$_qname" >/dev/null 2>&1; then
-        command -v "$_qname"
-    elif [ -n "$BREW_PREFIX" ] && [ -x "$BREW_PREFIX/bin/$_qname" ]; then
-        printf '%s' "$BREW_PREFIX/bin/$_qname"
-    else
-        printf '%s' "$_qname"
-    fi
-}
-
-probe_qemu_fw() {
-    _fwname="$1"
-    for _dir in "${BREW_PREFIX:+$BREW_PREFIX/share/qemu}" /usr/local/share/qemu /usr/share/qemu; do
-        if [ -n "$_dir" ] && [ -f "$_dir/$_fwname" ]; then
-            printf '%s' "$_dir/$_fwname"
-            return 0
-        fi
-    done
-    printf '%s' "${BREW_PREFIX:-/usr/local}/share/qemu/$_fwname"
-}
+. "$REPO/tools/lib/qemu.sh"
 
 # --------------------------------------------------------------------------
 # Defaults
@@ -236,14 +200,16 @@ case "$ARCH" in
     arm64)
         MKA="arm64"
         SYSROOT="${EDEN_SYSROOT_ARM64:-$BUILD/sysroot-arm64}"
-        QEMU_BIN="${EDEN_QEMU_ARM64:-$(probe_qemu_bin qemu-system-aarch64)}"
-        FW_PATH="${EDEN_FW_ARM64:-$(probe_qemu_fw edk2-aarch64-code.fd)}"
+        eden_qemu_select arm64 --firmware
+        QEMU_BIN="$EDEN_QEMU_BIN"
+        FW_PATH="$EDEN_QEMU_FW"
         ;;
     amd64)
         MKA="x86_64"
         SYSROOT="${EDEN_SYSROOT_AMD64:-$BUILD/sysroot-amd64}"
-        QEMU_BIN="${EDEN_QEMU_AMD64:-$(probe_qemu_bin qemu-system-x86_64)}"
-        FW_PATH="${EDEN_FW_AMD64:-$(probe_qemu_fw edk2-x86_64-code.fd)}"
+        eden_qemu_select amd64 --firmware
+        QEMU_BIN="$EDEN_QEMU_BIN"
+        FW_PATH="$EDEN_QEMU_FW"
         ;;
     *)
         die "invalid --arch '$ARCH' (expected arm64 or amd64)"

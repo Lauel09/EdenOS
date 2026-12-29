@@ -133,11 +133,9 @@ run_gate() {
         --root "$_sys" -o "$_out/gate.img" > "$_out/mkimage.log" 2>&1
     gate_release_lock
 
-    QEMU_BIN="$(command -v qemu-system-aarch64 || true)"
-    [ -n "$QEMU_BIN" ] || gate_die "qemu-system-aarch64 not found in PATH"
-    QEMU_SHARE="$(dirname -- "$QEMU_BIN")/../share/qemu"
-    EDK2_FW="$QEMU_SHARE/edk2-aarch64-code.fd"
-    [ -f "$EDK2_FW" ] || gate_die "edk2-aarch64-code.fd not found at $EDK2_FW"
+    eden_qemu_select "$_arch" --firmware
+    QEMU_BIN="$EDEN_QEMU_BIN"
+    EDK2_FW="$EDEN_QEMU_FW"
 
     echo "=== [$_arch] Cold-booting QEMU ==="
     python3 - "$_arch" "$_out" "$QEMU_BIN" "$EDK2_FW" << 'PYEOF'

@@ -28,7 +28,6 @@ SOFTWARE. */
     NSMutableArray *_eventQueue;
     NSMutableArray *_screens;
     uint32_t _depth;
-    NSPoint pointerPos;
     NSDraggingManager *_draggingManager;
 }
 

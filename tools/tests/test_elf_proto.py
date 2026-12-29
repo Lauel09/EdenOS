@@ -8,6 +8,9 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "lib"))
+from eden_denim import denim_compiler  # noqa: E402
+
 ROOT = os.path.dirname(HERE)
 PY = sys.executable
 PY_ELF = os.path.join(ROOT, "image", "elf.py")
@@ -15,16 +18,7 @@ PROTO_PKG = os.path.join(ROOT, "image", "elf")
 
 
 def _denim_bin():
-    exe = os.environ.get("DENIM")
-    if exe:
-        return exe
-    found = shutil.which("denim")
-    if found:
-        return found
-    cand = os.path.expanduser("~/.local/bin/denim")
-    if os.path.exists(cand):
-        return cand
-    raise unittest.SkipTest("denim compiler not found (set DENIM)")
+    return denim_compiler("DENIM")
 
 
 def phdr(t=1, f=5, off=0x1000, va=0x100000, pa=0, fs=0x100, mz=0x200, al=0x1000):

@@ -1550,23 +1550,6 @@ static NSImage *W10SymbolImage(NSString *symbolName, CGFloat pointSize, NSColor 
             NSLog(@"A24-H4 dequeue type=%d win=%s", (int)[result type],
                   [[result window] ? NSStringFromClass([[result window] class]) : @"nil" UTF8String]);
 
-        NSEventType _type = [result type];
-        /* A20: button down/up also move the pointer (menu tracking reads
-         * +mouseLocation from the press point before any move event). */
-        if(_type == NSMouseMoved || _type == NSLeftMouseDragged || _type == NSRightMouseDragged ||
-           _type == NSOtherMouseDragged ||
-           _type == NSLeftMouseDown || _type == NSLeftMouseUp ||
-           _type == NSRightMouseDown || _type == NSRightMouseUp ||
-           _type == NSOtherMouseDown || _type == NSOtherMouseUp) {
-            /* Apple: +[NSEvent mouseLocation] is in screen coordinates, while
-             * an event's location is in its window's base coordinates. */
-            NSWindow *eventWindow = [result window];
-            if(eventWindow != nil)
-                pointerPos = [eventWindow convertBaseToScreen:[result locationInWindow]];
-            else
-                pointerPos = [result locationInWindow];
-        }
-
         if(dequeue)
             [_eventQueue removeObjectAtIndex:i];
         break;
@@ -1792,16 +1775,11 @@ static NSImage *W10SymbolImage(NSString *symbolName, CGFloat pointSize, NSColor 
 }
 
 -(NSPoint)mouseLocation {
-    pthread_mutex_lock(&_eventQueueLock);
-    NSPoint pt = pointerPos;
-    pthread_mutex_unlock(&_eventQueueLock);
-    return pt;
-}
-
--(void)_setMouseLocation:(NSPoint)point {
-    pthread_mutex_lock(&_eventQueueLock);
-    pointerPos = point;
-    pthread_mutex_unlock(&_eventQueueLock);
+    SLSPointerState p;
+    if (SLSGetPointerState(&p) != kSLSErrorSuccess)
+        return NSZeroPoint;
+    /* AppKit screen coordinates are logical points with a bottom-left origin. */
+    return NSMakePoint(p.x, p.display_height - p.y);
 }
 
 -(NSUInteger)currentModifierFlags {
