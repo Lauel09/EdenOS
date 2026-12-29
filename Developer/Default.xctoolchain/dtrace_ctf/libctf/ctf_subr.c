@@ -24,8 +24,8 @@
  * Use is subject to license terms.
  */
 
-#include "ctf_impl.h"
-#include "libctf.h"
+#include <ctf_impl.h>
+#include <libctf.h>
 #include <sys/mman.h>
 #include <stdarg.h>
 #ifdef __linux__
@@ -72,6 +72,7 @@ ctf_strerror(int err)
 }
 
 /*PRINTFLIKE1*/
+__printflike(1, 2)
 void
 ctf_dprintf(const char *format, ...)
 {

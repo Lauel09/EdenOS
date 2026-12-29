@@ -40,6 +40,7 @@
 #include "config.h"
 #include <stdlib.h>
 #include <stdio.h>
+#include <stdbool.h>
 #include <fcntl.h>
 #include <errno.h>
 #include <string.h>
@@ -47,6 +48,7 @@
 #include <unistd.h>
 #include <inttypes.h>
 #include <sys/types.h>
+#include <sys/param.h>
 #include <assert.h>
 
 #ifndef HAVE_ASPRINTF
@@ -63,6 +65,7 @@
 #include "script.h"
 #include "macho.h"
 #include "util.h"
+#include "data.h"
 
 #if !defined(LLONG_MAX) && defined(LONG_LONG_MAX)
 #define LLONG_MAX LONG_LONG_MAX
@@ -72,97 +75,129 @@
 #define LLONG_MIN LONG_LONG_MIN
 #endif
 
-static const struct datamod xar_datamods[] = {
-	{ xar_hash_archived,
-	  xar_hash_unarchived_out,
-	  xar_hash_out_done,
-	  xar_hash_unarchived,
-	  xar_hash_archived_in,
-	  xar_hash_done
+// IMPORTANT: Keep datamod count up to date in io.h!
+struct datamod xar_datamods[] = {
+	{ xar_hash_fromheap_in,
+		xar_hash_fromheap_out,
+		xar_hash_fromheap_done,
+		xar_hash_toheap_in,
+		xar_hash_toheap_out,
+		xar_hash_toheap_done
 	},
 	{ (fromheap_in)NULL,
-	  (fromheap_out)NULL,
-	  (fromheap_done)NULL,
-	  xar_script_in,
-	  (toheap_out)NULL,
-	  xar_script_done
+		(fromheap_out)NULL,
+		(fromheap_done)NULL,
+		xar_script_in,
+		(toheap_out)NULL,
+		xar_script_done
 	},
 	{ (fromheap_in)NULL,
-	  (fromheap_out)NULL,
-	  (fromheap_done)NULL,
-	  xar_macho_in,
-	  (toheap_out)NULL,
-	  xar_macho_done
+		(fromheap_out)NULL,
+		(fromheap_done)NULL,
+		NULL,
+		(toheap_out)NULL,
+		NULL
 	},
 	{ xar_gzip_fromheap_in,
-	  (fromheap_out)NULL,
-	  xar_gzip_fromheap_done,
-	  xar_gzip_toheap_in,
-	  (toheap_out)NULL,
-	  xar_gzip_toheap_done
+		(fromheap_out)NULL,
+		xar_gzip_fromheap_done,
+		xar_gzip_toheap_in,
+		(toheap_out)NULL,
+		xar_gzip_toheap_done
 	},
 	{ xar_bzip_fromheap_in,
-	  (fromheap_out)NULL,
-	  xar_bzip_fromheap_done,
-	  xar_bzip_toheap_in,
-	  (toheap_out)NULL,
-	  xar_bzip_toheap_done
+		(fromheap_out)NULL,
+		xar_bzip_fromheap_done,
+		xar_bzip_toheap_in,
+		(toheap_out)NULL,
+		xar_bzip_toheap_done
 	},
 	{ xar_lzma_fromheap_in,
-	  (fromheap_out)NULL,
-	  xar_lzma_fromheap_done,
-	  xar_lzma_toheap_in,
-	  (toheap_out)NULL,
-	  xar_lzma_toheap_done
+		(fromheap_out)NULL,
+		xar_lzma_fromheap_done,
+		xar_lzma_toheap_in,
+		(toheap_out)NULL,
+		xar_lzma_toheap_done
 	}
 };
 
-static const is_compressed xar_compresschecks[] = {
-	xar_gzip_is_compressed,
-	xar_bzip_is_compressed,
-	xar_lzma_is_compressed
-};
-
-
-static size_t get_rsize(xar_t x) {
-	size_t bsize;
+size_t xar_io_get_rsize(xar_t x) {
+	size_t bsize = xar_optimal_io_size_at_path(XAR(x)->dirname);
 	const char *opt = NULL;
 
-	opt = xar_opt_get(x, "rsize");
-	if( !opt ) {
-		bsize = XAR_DEFAULT_BUFFER_SIZE;
-	} else {
-		bsize = strtol(opt, NULL, 0);
-		if( ((bsize == (size_t)LONG_MAX) || (bsize == (size_t)LONG_MIN)) && (errno == ERANGE) ) {
-			bsize = XAR_DEFAULT_BUFFER_SIZE;
+	opt = xar_opt_get(x, XAR_OPT_RSIZE);
+	if( opt ) {
+		errno = 0;
+		size_t potential_bsize = strtol(opt, NULL, 0);
+		if ( potential_bsize != 0 &&
+			 errno != ERANGE && potential_bsize != LONG_MAX && potential_bsize != LONG_MIN)
+		{
+			bsize = potential_bsize;
 		}
-		if (bsize < XAR_MINIMUM_BUFFER_SIZE)
-			bsize = XAR_MINIMUM_BUFFER_SIZE;
 	}
 
 	return bsize;
 }
 	
-static off_t get_offset(xar_t x, xar_file_t f, xar_prop_t p) {
-	off_t seekoff;
-	xar_prop_t tmpp;
-	const char *opt = NULL;
-
-	(void)x; (void)f;
-	tmpp = xar_prop_pget(p, "offset");
-	if( tmpp )
-		opt = xar_prop_getvalue(tmpp);
-	
-	seekoff = strtoll(opt, NULL, 0);
-		
-	if( ((seekoff == LLONG_MAX) || (seekoff == LLONG_MIN)) && (errno == ERANGE) ) {
-		return -1;
-	}
-
-	return seekoff;
+off_t xar_io_get_heap_base_offset(xar_t x) {
+	return XAR(x)->toc_count + sizeof(xar_header_t);
 }
 
-static int64_t get_length(xar_prop_t p) {
+size_t xar_io_get_toc_checksum_length_for_type(const char *type) {
+	if( !type ) {
+		return 0;
+	} else if( strcmp(type, XAR_OPT_VAL_NONE) == 0 ) {
+		return 0;
+	} else if( strcmp(type, XAR_OPT_VAL_SHA1) == 0 ) {
+		return 20;
+	} else if( strcmp(type, XAR_OPT_VAL_SHA256) == 0 ) {
+		return 32;
+	} else if( strcmp(type, XAR_OPT_VAL_SHA512) == 0 ) {
+		return 64;
+	} else if( strcmp(type, XAR_OPT_VAL_MD5) == 0 ) {
+		// Left in place regardless of XAR_SUPPORT_MD5 for proper archive parsing
+		return 16;
+	} else {
+		return 0;
+	}
+}
+
+size_t xar_io_get_toc_checksum_length(xar_t x) {
+	switch(XAR(x)->header.cksum_alg) {
+		case XAR_CKSUM_NONE:
+			// Left in place even though it is no longer supported for archive parsing
+			return 0;
+		case XAR_CKSUM_SHA1:
+			return 20;
+		case XAR_CKSUM_SHA256:
+			return 32;
+		case XAR_CKSUM_SHA512:
+			return 64;
+		case XAR_CKSUM_MD5:
+			// Left in place regardless of XAR_SUPPORT_MD5 for proper archive parsing
+			return 16;
+		default:
+			fprintf(stderr, "Unknown hashing algorithm, skipping\n");
+			return 0;
+	};
+}
+
+off_t xar_io_get_file_offset(xar_t x, xar_file_t f, xar_prop_t p) {
+	xar_prop_t tmpp;
+	const char *opt = NULL;
+	tmpp = xar_prop_pget(p, "offset");
+	if( tmpp ) {
+		opt = xar_prop_getvalue(tmpp);
+		if (opt == NULL){
+		    return -1;
+		}
+		return strtoll(opt, NULL, 0);
+	} else {
+		return -1;
+	}
+}
+
+int64_t xar_io_get_length(xar_prop_t p) {
 	const char *opt = NULL;
 	int64_t fsize = 0;
 	xar_prop_t tmpp;
@@ -186,25 +221,26 @@ static void xar_io_seek(xar_t x, xar_file_t f, off_t seekoff) {
 	int r;
 
 	if( XAR(x)->fd >= 0 ) {
-		r = (int)lseek(XAR(x)->fd, seekoff, SEEK_SET);
+		r = lseek(XAR(x)->fd, seekoff, SEEK_SET);
 		if( r == -1 ) {
 			if( errno == ESPIPE ) {
 				ssize_t rr;
 				char *buf;
 				unsigned int len;
 
-				len = (unsigned)(seekoff - (off_t)xar_get_heap_offset(x));
+				len = seekoff - XAR(x)->toc_count;
+				len -= sizeof(xar_header_t);
 				if( XAR(x)->heap_offset > len ) {
 					xar_err_new(x);
 					xar_err_set_file(x, f);
 					xar_err_set_string(x, "Unable to seek");
 					xar_err_callback(x, XAR_SEVERITY_NONFATAL, XAR_ERR_ARCHIVE_EXTRACTION);
 				} else {
-					len -= (unsigned)XAR(x)->heap_offset;
+					len -= XAR(x)->heap_offset;
 					buf = malloc(len);
 					assert(buf);
 					rr = xar_read_fd(XAR(x)->fd, buf, len);
-					if( rr < (ssize_t)len ) {
+					if( rr < len ) {
 						xar_err_new(x);
 						xar_err_set_file(x, f);
 						xar_err_set_string(x, "Unable to seek");
@@ -224,11 +260,11 @@ static void xar_io_seek(xar_t x, xar_file_t f, off_t seekoff) {
 }
 
 int32_t xar_attrcopy_to_heap(xar_t x, xar_file_t f, xar_prop_t p, read_callback rcb, void *context) {
-	void	*modulecontext[sizeof(xar_datamods)/sizeof(struct datamod)];
-	int modulecount = (int)(sizeof(modulecontext)/sizeof(modulecontext[0]));
-	int r, off, i;
+	int modulecount = (sizeof(xar_datamods)/sizeof(struct datamod));
+	void *modulecontext[modulecount];
+	int r, i;
 	size_t bsize, rsize;
-	int64_t readsize=0, writesize=0, inc = 0;
+	int64_t readsize=0, writesize=0, inc = 0, this_write=0;
 	void *inbuf;
 	char *tmpstr = NULL;
 	const char *opt = NULL, *csum = NULL;
@@ -238,13 +274,16 @@ int32_t xar_attrcopy_to_heap(xar_t x, xar_file_t f, xar_prop_t p, read_callback 
 
 	memset(modulecontext, 0, sizeof(void*)*modulecount);
 
-	bsize = get_rsize(x);
+	bsize = xar_io_get_rsize(x);
 
 	r = 1;
+	
+	// (Apple) allocate once
+	inbuf = malloc(bsize);
+	if( !inbuf )
+		return -1;
+	
 	while(r != 0) {
-		inbuf = malloc(bsize);
-		if( !inbuf )
-			return -1;
 
 		r = rcb(x, f, inbuf, bsize, context);
 		if( r < 0 ) {
@@ -268,21 +307,27 @@ int32_t xar_attrcopy_to_heap(xar_t x, xar_file_t f, xar_prop_t p, read_callback 
 			if( xar_datamods[i].th_out )
 				xar_datamods[i].th_out(x, f, p, inbuf, rsize, &(modulecontext[i]));
 		}
-
-		off = 0;
-		if( rsize != 0 ) {
-			do {
-				r = (int)write(XAR(x)->heap_fd, ((char *)inbuf)+off, rsize-off);
-				if( (r < 0) && (errno != EINTR) )
-					return -1;
-				off += r;
-				writesize += r;
-			} while( (size_t)off < rsize );
-		}
-		XAR(x)->heap_offset += off;
-		free(inbuf);
 		
+		size_t written = 0;
+		if( rsize != 0 ) {
+			while(written < rsize) {
+				this_write = xar_write_fd(XAR(x)->heap_fd, inbuf, rsize);
+				if( this_write < 0 ) {
+					xar_err_new(x);
+					xar_err_set_string(x, "write(2) error when writing to heap");
+					xar_err_set_errno(x, errno);
+					xar_err_callback(x, XAR_SEVERITY_FATAL, XAR_ERR_ARCHIVE_CREATION);
+					free(inbuf);
+					return -1;
+				}
+				written += this_write;
+			}
+		}
+		XAR(x)->heap_offset += written;
+		writesize += written;
 	}
+	
+	free(inbuf);
 
 
 	/* If size is 0, don't bother having anything in the heap */
@@ -368,28 +413,23 @@ int32_t xar_attrcopy_to_heap(xar_t x, xar_file_t f, xar_prop_t p, read_callback 
 		xar_err_callback(x, XAR_SEVERITY_WARNING, XAR_ERR_ARCHIVE_CREATION);
 	}
 
-	if (asprintf(&tmpstr, "%"PRIu64, readsize) == -1)
-		return -1;
+	asprintf(&tmpstr, "%"PRIu64, readsize);
 	xar_prop_pset(f, p, "size", tmpstr);
 	free(tmpstr);
 
-	if (asprintf(&tmpstr, "%"PRIu64, (uint64_t)orig_heap_offset) == -1)
-		return -1;
+	asprintf(&tmpstr, "%"PRIu64, (uint64_t)orig_heap_offset);
 	xar_prop_pset(f, p, "offset", tmpstr);
 	free(tmpstr);
-
-	tmpp = xar_prop_pget(p, "encoding");
-	if (!tmpp) {
+	
+	tmpstr = (char *)xar_opt_get(x, XAR_OPT_COMPRESSION);
+	if( tmpstr && (strcmp(tmpstr, XAR_OPT_VAL_NONE) == 0) ) {
 		xar_prop_pset(f, p, "encoding", NULL);
 		tmpp = xar_prop_pget(p, "encoding");
-	}
-	opt = xar_attr_pget(f, tmpp, "style");
-	if (tmpp && (!opt || !*opt)) {
-		xar_attr_pset(f, tmpp, "style", "application/octet-stream");
+		if( tmpp )
+			xar_attr_pset(f, tmpp, "style", "application/octet-stream");
 	}
 
-	if (asprintf(&tmpstr, "%"PRIu64, writesize) == -1)
-		return -1;
+	asprintf(&tmpstr, "%"PRIu64, writesize);
 	xar_prop_pset(f, p, "length", tmpstr);
 	free(tmpstr);
 
@@ -402,37 +442,28 @@ int32_t xar_attrcopy_to_heap(xar_t x, xar_file_t f, xar_prop_t p, read_callback 
  * It is assumed the heap_fd is already positioned appropriately.
  */
 int32_t xar_attrcopy_from_heap(xar_t x, xar_file_t f, xar_prop_t p, write_callback wcb, void *context) {
-	void	*modulecontext[sizeof(xar_datamods)/sizeof(struct datamod)];
-	int modulecount = (int)(sizeof(modulecontext)/sizeof(modulecontext[0]));
-	int r, i;
+	int modulecount = (sizeof(xar_datamods)/sizeof(struct datamod));
+	void	*modulecontext[modulecount];
+	size_t r, i;
 	size_t bsize, def_bsize;
-	int64_t fsize, inc = 0, seekoff;
+	int64_t fsize, inc = 0, seekoff, readsofar = 0;
 	void *inbuf;
-	const char *opt;
-	xar_prop_t tmpp;
 
 	memset(modulecontext, 0, sizeof(void*)*modulecount);
 
-	def_bsize = get_rsize(x);
-
-	opt = NULL;
-	tmpp = xar_prop_pget(p, "offset");
-	if( tmpp )
-		opt = xar_prop_getvalue(tmpp);
-	if( !opt ) {
+	def_bsize = xar_io_get_rsize(x);
+	
+	seekoff = xar_io_get_file_offset(x, f, p);
+	if( seekoff == -1 ) {
 		wcb(x, f, NULL, 0, context);
 		return 0;
-	} else {
-		seekoff = strtoll(opt, NULL, 0);
-		if( ((seekoff == LLONG_MAX) || (seekoff == LLONG_MIN)) && (errno == ERANGE) ) {
-			return -1;
-		}
+	} else if( ((seekoff == LLONG_MAX) || (seekoff == LLONG_MIN)) && (errno == ERANGE) ) {
+		return -1;
 	}
-
-	seekoff += (int64_t)xar_get_heap_offset(x);
+	seekoff += xar_io_get_heap_base_offset(x);
 	xar_io_seek(x, f, seekoff);
 
-	fsize = get_length(p);
+	fsize = xar_io_get_length(p);
 	if( fsize == 0 )
 		return 0;
 	if( fsize < 0 )
@@ -448,9 +479,9 @@ int32_t xar_attrcopy_from_heap(xar_t x, xar_file_t f, xar_prop_t p, write_callba
 		/* Size has been reached */
 		if( fsize == inc )
 			break;
-		if( (fsize - inc) < (int64_t)bsize )
-			bsize = (size_t)(fsize - inc);
-		r = (int)read(XAR(x)->fd, inbuf, bsize);
+		if( (fsize - inc) < bsize )
+			bsize = fsize - inc;
+		r = read(XAR(x)->fd, inbuf, bsize);
 		if( r == 0 )
 			break;
 		if( (r < 0) && (errno == EINTR) )
@@ -459,18 +490,20 @@ int32_t xar_attrcopy_from_heap(xar_t x, xar_file_t f, xar_prop_t p, write_callba
 			free(inbuf);
 			return -1;
 		}
-
+		
 		XAR(x)->heap_offset += r;
 		inc += r;
 		bsize = r;
-
+		
 		/* filter the data through the in modules */
 		for( i = 0; i < modulecount; i++) {
 			if( xar_datamods[i].fh_in ) {
 				int32_t ret;
 				ret = xar_datamods[i].fh_in(x, f, p, &inbuf, &bsize, &(modulecontext[i]));
-				if( ret < 0 )
+				if( ret < 0 ) {
+					free(inbuf); // (Apple) don't leak inbuf
 					return -1;
+				}
 			}
 		}
 		
@@ -482,17 +515,22 @@ int32_t xar_attrcopy_from_heap(xar_t x, xar_file_t f, xar_prop_t p, write_callba
 				if( xar_datamods[i].fh_out ) {
 					int32_t ret;
 					ret = xar_datamods[i].fh_out(x, f, p, inbuf, bsize, &(modulecontext[i]));
-					if( ret < 0 )
+					if( ret < 0 ) {
+						free(inbuf); // (Apple) don't leak inbuf
 						return -1;
+					}
 				}
 			}
 
 			wcb(x, f, inbuf, bsize, context);
 		}
 		
-		free(inbuf);
+		readsofar += bsize;
+		
+		if (DATA_CONTEXT(context)->progress)
+			DATA_CONTEXT(context)->progress(x, f, readsofar);
+		
 		bsize = def_bsize;
-		inbuf = malloc(bsize);
 	}
 
 	free(inbuf);
@@ -522,16 +560,16 @@ int32_t xar_attrcopy_from_heap_to_heap(xar_t xsource, xar_file_t fsource, xar_pr
 	char *tmpstr = NULL;
 	xar_prop_t tmpp;
 	
-	bsize = get_rsize(xsource);
+	bsize = xar_io_get_rsize(xsource);
 	
-	seekoff = get_offset(xsource, fsource, p);
+	seekoff = xar_io_get_file_offset(xsource, fsource, p);
 	if( seekoff < 0 )
 		return -1;
 	
-	seekoff += (int64_t)xar_get_heap_offset(xsource);
+	seekoff += XAR(xsource)->toc_count + sizeof(xar_header_t);
 	xar_io_seek(xsource, fsource, seekoff);
 	
-	fsize = get_length(p);
+	fsize = xar_io_get_length(p);
 	if( fsize == 0 )
 		return 0;
 	if( fsize < 0 )
@@ -547,9 +585,9 @@ int32_t xar_attrcopy_from_heap_to_heap(xar_t xsource, xar_file_t fsource, xar_pr
 		/* Size has been reached */
 		if( fsize == inc )
 			break;
-		if( (fsize - inc) < (int64_t)bsize )
-			bsize = (size_t)(fsize - inc);
-		r = (int)read(XAR(xsource)->fd, inbuf, bsize);
+		if( (fsize - inc) < bsize )
+			bsize = fsize - inc;
+		r = read(XAR(xsource)->fd, inbuf, bsize);
 		if( r == 0 )
 			break;
 		if( (r < 0) && (errno == EINTR) )
@@ -566,7 +604,7 @@ int32_t xar_attrcopy_from_heap_to_heap(xar_t xsource, xar_file_t fsource, xar_pr
 		off = 0;
 		
 		do {
-			r = (int)write(XAR(xdest)->heap_fd, ((char *)inbuf)+off, r-off );
+			r = write(XAR(xdest)->heap_fd, ((char *)inbuf)+off, r-off );
 			off += r;
 			writesize += r;
 		} while( off < r );
@@ -574,10 +612,7 @@ int32_t xar_attrcopy_from_heap_to_heap(xar_t xsource, xar_file_t fsource, xar_pr
 		XAR(xdest)->heap_len += off;
 	}
 	
-	if (asprintf(&tmpstr, "%"PRIu64, (uint64_t)orig_heap_offset) == -1) {
-		free(inbuf);
-		return -1;
-	}
+	asprintf(&tmpstr, "%"PRIu64, (uint64_t)orig_heap_offset);
 	opt = xar_prop_getkey(p);
 	tmpp = xar_prop_pfirst(fdest);
 	if( tmpp )
@@ -606,7 +641,7 @@ static int32_t flush_stream(xar_stream *stream) {
 
 		memcpy(stream->next_out, state->pending_buf, len);
 		stream->next_out += len;
-		stream->avail_out -= (unsigned)len;
+		stream->avail_out -= len;
 		stream->total_out += len;
 
 		if( state->pending_buf_size == len )  {
@@ -633,14 +668,14 @@ static int32_t write_to_stream(void *inbuf, size_t inlen, xar_stream *stream) {
 
 	memcpy(stream->next_out, inbuf, len);
 	stream->next_out += len;
-	stream->avail_out -= (unsigned)len;
+	stream->avail_out -= len;
 	stream->total_out += len;
 
 	if( inlen > len ) {
 		state->pending_buf_size = inlen - len;
 		state->pending_buf = malloc(state->pending_buf_size);
 
-		memcpy(state->pending_buf, (char *)inbuf + len, state->pending_buf_size);
+		memcpy(state->pending_buf, ((char *)inbuf) + len, state->pending_buf_size);
 	}
 
 	return XAR_STREAM_OK;
@@ -650,7 +685,7 @@ int32_t xar_attrcopy_from_heap_to_stream_init(xar_t x, xar_file_t f, xar_prop_t 
 	xar_stream_state_t *state;
 	off_t seekoff;
 
-	seekoff = get_offset(x, f, p);
+	seekoff = xar_io_get_file_offset(x, f, p);
 	if( seekoff < 0 ) 
 		return XAR_STREAM_ERR;
 
@@ -659,22 +694,22 @@ int32_t xar_attrcopy_from_heap_to_stream_init(xar_t x, xar_file_t f, xar_prop_t 
 		return XAR_STREAM_ERR;
 	}
 	stream->state = (void*)state;
-	state->bsize = get_rsize(x);
+	state->bsize = xar_io_get_rsize(x);
 
-	state->modulecount = (int)(sizeof(xar_datamods)/sizeof(struct datamod));
+	state->modulecount = (sizeof(xar_datamods)/sizeof(struct datamod));
 	state->modulecontext = calloc(1, sizeof(void*)*state->modulecount);
 	if( !state->modulecontext ) {
 		free(state);
 		return XAR_STREAM_ERR;
 	}
 
-	seekoff += (off_t)xar_get_heap_offset(x);
+	seekoff += XAR(x)->toc_count + sizeof(xar_header_t);
 	xar_io_seek(x, f, seekoff);
 
 	stream->total_in = 0;
 	stream->total_out = 0;
 
-	state->fsize = get_length(p);
+	state->fsize = xar_io_get_length(p);
 
 	if(state->fsize == 0) {
 		return XAR_STREAM_OK;
@@ -696,7 +731,7 @@ int32_t xar_attrcopy_from_heap_to_stream_init(xar_t x, xar_file_t f, xar_prop_t 
 int32_t xar_attrcopy_from_heap_to_stream(xar_stream *stream) {
 	xar_stream_state_t *state = stream->state;
 
-	int r, i;
+	size_t r, i;
 	size_t bsize;
 	void *inbuf; 
 
@@ -711,13 +746,13 @@ int32_t xar_attrcopy_from_heap_to_stream(xar_stream *stream) {
 	}
         
 	/* Size has been reached */
-	if( (uint64_t)state->fsize == stream->total_in ) {
+	if( state->fsize == stream->total_in ) {
 		free(inbuf);
 		return XAR_STREAM_END;
 	}
 	if( (state->fsize - stream->total_in) < bsize )
-		bsize = (size_t)(state->fsize - stream->total_in);
-	r = (int)read(XAR(state->x)->fd, inbuf, bsize);
+		bsize = state->fsize - stream->total_in;
+	r = read(XAR(state->x)->fd, inbuf, bsize);
 	if( r == 0 ) {
 		free(inbuf);
 		return XAR_STREAM_END;
@@ -786,77 +821,94 @@ int32_t xar_attrcopy_from_heap_to_stream_end(xar_stream *stream) {
 	return XAR_STREAM_OK;
 }
 
+static
+ssize_t xar_pread_block(int fd, void *buf, size_t nbyte, off_t offset)
+{
+	ssize_t total = 0;
+	while (total < nbyte) {
+		ssize_t len = pread(fd, buf + total, nbyte - total, offset + total);
+		if (len < 0) {
+			if (errno == EINTR) {
+				continue;
+			}
+			return -1;
+		}
+		if (len == 0) {
+			// hit EOF, return partial read
+			return total;
+		}
+		total += len;
+	}
+	return total;
+}
+
+static
+ssize_t xar_pwrite_block(int fd, const void *buf, size_t nbyte, off_t offset)
+{
+	ssize_t total = 0;
+	while (total < nbyte) {
+		ssize_t len = pwrite(fd, buf + total, nbyte - total, offset + total);
+		if (len < 0) {
+			if (errno == EINTR) {
+				continue;
+			}
+			return -1;
+		}
+		total += len;
+	}
+	return total;
+}
+
 /* xar_heap_to_archive
  * x: archive to operate on
  * Returns 0 on success, -1 on error
  * Summary: copies the heap into the archive.
  */
 int32_t xar_heap_to_archive(xar_t x) {
-	long bsize;
-	ssize_t r;
-	int off;
-	const char *opt;
-	char *b;
+	const long bsize = xar_io_get_rsize(x);
 
-	opt = xar_opt_get(x, "rsize");
-	if( !opt ) {
-		bsize = XAR_DEFAULT_BUFFER_SIZE;
-	} else {
-		bsize = strtol(opt, NULL, 0);
-		if( ((bsize == LONG_MAX) || (bsize == LONG_MIN)) && (errno == ERANGE) ) {
-			bsize = XAR_DEFAULT_BUFFER_SIZE;
-		}
-		if (bsize < XAR_MINIMUM_BUFFER_SIZE)
-			bsize = XAR_MINIMUM_BUFFER_SIZE;
+	const ssize_t dst_heap_start_offset = lseek(XAR(x)->fd, 0, SEEK_CUR);
+	if ( dst_heap_start_offset < 0 ) {
+		return -1;
 	}
 
-	b = malloc(bsize);
+	const ssize_t src_heap_size = lseek(XAR(x)->heap_fd, 0, SEEK_END);
+	if ( src_heap_size < 0 ) {
+		return -1;
+	}
+	
+	char *b = malloc(bsize);
 	if( !b ) return -1;
+		
+	// Let's set our offset to the end of the XAR file (end of dst heap)
+	ssize_t src_heap_offset = src_heap_size;
+	while (1) {
+		// Move backward by one block.
+		src_heap_offset = MAX(0, src_heap_offset - bsize);
 
-	while(1) {
-		r = read(XAR(x)->heap_fd, b, bsize);
-		if( r == 0 ) break;
-		if( (r < 0) && (errno == EINTR) ) continue;
-		if( r < 0 ) {
+		// Read from the source heap using the current offset
+		ssize_t read_len = xar_pread_block(XAR(x)->heap_fd, b, bsize, src_heap_offset);
+		if ( read_len == 0 ) break;
+		if ( read_len < 0 ) {
 			free(b);
 			return -1;
 		}
 
-		off = 0;
-		do {
-			r = write(XAR(x)->fd, b+off, bsize-off);
-			if( (r < 0) && (errno != EINTR) )
-				return -1;
-			off += (int)r;
-		} while( off < bsize );
-	}
-	return 0;
-}
-
-/* xar_prevent_recompress
- * x: archive to operate on
- * Returns 0 to allow compression, non-zero to prevent compression
- * Summary: prevents recompression unless XAR_OPT_RECOMPRESS is XAR_OPT_VAL_TRUE
- */
-int32_t xar_prevent_recompress(xar_t x, void *in, size_t inlen) {
-	int checkcount = (int)(sizeof(xar_compresschecks)/sizeof(xar_compresschecks[0]));
-	int i;
-	const char *opt;
-	int recompress = 0;
-
-	opt = xar_opt_get(x, XAR_OPT_RECOMPRESS);
-	if( opt && (strcmp(opt, XAR_OPT_VAL_TRUE) == 0) ) {
-		recompress = 1;
+		// This line right here is the entire reason we read / write the heap backwards.
+		// We've already read anything after this offset, so go ahead and truncate it.
+		if ( ftruncate(XAR(x)->heap_fd, src_heap_offset) != 0 ) {
+			free(b);
+			return -1;
+		}
+		
+		// Write the same number of bytes into the output heap
+		ssize_t write_len = xar_pwrite_block(XAR(x)->fd, b, read_len, dst_heap_start_offset + src_heap_offset);
+		if ( ( write_len < 0 ) || ( write_len != read_len ) ) {
+			free(b);
+			return -1;
+		}
 	}
 
-	if (recompress)
-		return 0;
-
-	/* check with the modules */
-	for( i = 0; i < checkcount; ++i) {
-		if ((*xar_compresschecks[i])(in, inlen))
-			return 1;
-	}
-
-	return 0;
+    free(b);
+    return 0;
 }

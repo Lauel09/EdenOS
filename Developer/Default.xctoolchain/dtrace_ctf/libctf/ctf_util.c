@@ -27,7 +27,7 @@
 #ifdef __linux__
 #include <string.h>
 #endif
-#include "ctf_impl.h"
+#include <ctf_impl.h>
 
 /*
  * Simple doubly-linked list append routine.  This implementation assumes that

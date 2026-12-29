@@ -1,7 +1,7 @@
 CC := ${HOST_CC}
 AR := ${HOST_AR}
-CFLAGS += -I${.CURDIR}/../include -I${.CURDIR}/../include/sys -D__APPLE_CPP__ \
-	  -D__LITTLE_ENDIAN__ -Wno-error
+CFLAGS += -I${.CURDIR} -I${.CURDIR}/../include -I${.CURDIR}/../include/sys \
+	  -D__APPLE_CPP__ -D__LITTLE_ENDIAN__ -Wno-error
 SRCS =	begin.c \
 	clscook.c \
 	clscook_ELF64.c \

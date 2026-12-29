@@ -68,7 +68,7 @@ struct hash {
 
 struct hash_data {
 	hash_t *hd_hash;
-	int (*hd_fun)(void *node, struct hash_data *hd);
+	int (*hd_fun)();
 	void *hd_key;
 	void *hd_private;
 

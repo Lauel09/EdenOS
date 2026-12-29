@@ -38,6 +38,11 @@ typedef uint64_t	u_longlong_t;
 typedef int64_t		longlong_t;
 typedef int64_t		off64_t;
 
+#ifndef __printflike
+#define __printflike(fmtarg, firstvararg) \
+	__attribute__((__format__(__printf__, fmtarg, firstvararg)))
+#endif
+
 typedef int64_t hrtime_t;
 hrtime_t gethrtime(void);
 

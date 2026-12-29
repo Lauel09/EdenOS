@@ -1,7 +1,7 @@
 CC := ${HOST_CC}
 AR := ${HOST_AR}
-CFLAGS += -I${.CURDIR}/../include -I${.CURDIR}/../include/sys -D__APPLE_CPP__ \
-	  -D__LITTLE_ENDIAN__ -Wno-error
+CFLAGS += -I${.CURDIR}/cmplrs -I${.CURDIR}/../include -I${.CURDIR}/../include/sys \
+	  -D__APPLE_CPP__ -D__LITTLE_ENDIAN__ -Wno-error
 SRCS =	dwarf_abbrev.c \
 	dwarf_addr_finder.c \
 	dwarf_alloc.c \

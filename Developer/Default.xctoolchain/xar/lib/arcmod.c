@@ -68,7 +68,7 @@ struct arcmod xar_arcmods[] = {
 int32_t xar_arcmod_archive(xar_t x, xar_file_t f, const char *file, const char *buffer, size_t len) {
 	int i;
 	int32_t ret;
-	for(i = 0; i < (int)(sizeof(xar_arcmods)/sizeof(struct arcmod)); i++) {
+	for(i = 0; i < (sizeof(xar_arcmods)/sizeof(struct arcmod)); i++) {
 		if( xar_arcmods[i].archive ) {
 			ret = xar_arcmods[i].archive(x, f, file, buffer, len);
 			if( ret < 0 ) {
@@ -92,10 +92,12 @@ int32_t xar_arcmod_archive(xar_t x, xar_file_t f, const char *file, const char *
 int32_t xar_arcmod_extract(xar_t x, xar_file_t f, const char *file, char *buffer, size_t len) {
 	int i;
 	int32_t ret;
-	for(i = 0; i < (int)(sizeof(xar_arcmods)/sizeof(struct arcmod)); i++) {
+	for(i = 0; i < (sizeof(xar_arcmods)/sizeof(struct arcmod)); i++) {
 		if( xar_arcmods[i].extract ) {
 			ret = xar_arcmods[i].extract(x, f, file, buffer, len);
 			if( ret < 0 ) {
+				// If the extract failed we have corrupt asset on disk, remove, well try.
+				unlink(file);
 				return ret;
 			}
 			if( ret > 0 ) {
@@ -107,8 +109,8 @@ int32_t xar_arcmod_extract(xar_t x, xar_file_t f, const char *file, char *buffer
 }
 
 
-int32_t xar_arcmod_verify(xar_t x, xar_file_t f){
-	return xar_data_verify(x,f);
+int32_t xar_arcmod_verify(xar_t x, xar_file_t f, xar_progress_callback p){
+	return xar_data_verify(x,f, p);
 }
 
 /* xar_check_prop

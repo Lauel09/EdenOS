@@ -1,10 +1,22 @@
 Imported from GitHub: PureDarwin/PureDarwin.git
 - cctools (SPDX:APSL-2.0)
-- dtrace_ctf (SPDX:APSL-1.1,SPDX:CDDL-1.0,SPDX:LGPL-2.0)
-- mig (SPDX:APSL-2.0)
 - cmake
 - unifdef (SPDX:BSD-2-Clause)
+
+Imported from GitHub: https://github.com/apple-oss-distributions/bootstrap_cmds.git
+Tag: bootstrap_cmds-138
+Commit: c71d2d72f48995baaea76148f61002e5299841de
+- mig (SPDX:APSL-2.0)
+
+Imported from GitHub: https://github.com/apple-oss-distributions/xar.git
+Tag: xar-503
+Commit: 3efbc308e3699a4ab8258fd769f5853bae91a2dc
 - xar (SPDX:BSD-3-Clause)
+
+Imported from GitHub: https://github.com/apple-oss-distributions/dtrace.git
+Tag: dtrace-413
+Commit: 4e57fe5c4dcf71e455817e7f26fc1f68e6eb4fe2
+- dtrace_ctf (SPDX:APSL-2.0,SPDX:APSL-1.1,SPDX:CDDL-1.0,SPDX:LGPL-2.1)
 
 Imported from GitHub: apple-opensource/ld64.git
 Tag: 609

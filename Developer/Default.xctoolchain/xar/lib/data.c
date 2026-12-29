@@ -46,29 +46,21 @@
 #include "archive.h"
 #include "io.h"
 #include "arcmod.h"
+#include "data.h"
 
 #ifndef O_EXLOCK
 #define O_EXLOCK 0
 #endif
 
-struct _data_context{
-	int fd;
-	void *buffer;
-	size_t length;
-	off_t offset;
-	off_t total;
-};
 
-#define DATA_CONTEXT(x) ((struct _data_context*)(x))
 
 int32_t xar_data_read(xar_t x, xar_file_t f, void *inbuf, size_t bsize, void *context) {
 	int32_t r;
 
-	(void)x; (void)f;
 	/* read from buffer, rather then fd,if available */
 	if(DATA_CONTEXT(context)->length){
 		char *readbuf = (char *)DATA_CONTEXT(context)->buffer;
-		size_t sizetoread = (size_t)(DATA_CONTEXT(context)->length - DATA_CONTEXT(context)->offset);
+		size_t sizetoread = DATA_CONTEXT(context)->length - DATA_CONTEXT(context)->offset;
 		
 		if( !sizetoread){
 			return 0;
@@ -81,7 +73,7 @@ int32_t xar_data_read(xar_t x, xar_file_t f, void *inbuf, size_t bsize, void *co
 		/* dont read passed the end of the buffer */
 		if((DATA_CONTEXT(context)->offset + sizetoread) > DATA_CONTEXT(context)->length){
 			return -1;
-			/*sizetoread = (DATA_CONTEXT(context)->offset + sizetoread) - DATA_CONTEXT(context)->length;*/
+			//sizetoread = (DATA_CONTEXT(context)->offset + sizetoread) - DATA_CONTEXT(context)->length;
 		}
 		
 		readbuf += DATA_CONTEXT(context)->offset;
@@ -90,11 +82,11 @@ int32_t xar_data_read(xar_t x, xar_file_t f, void *inbuf, size_t bsize, void *co
 		DATA_CONTEXT(context)->total += sizetoread;
 		DATA_CONTEXT(context)->offset += sizetoread;
 		
-		return (int32_t)sizetoread;
+		return sizetoread;
 	}
 	
 	while(1) {
-		r = (int)read(DATA_CONTEXT(context)->fd, inbuf, bsize);
+		r = read(DATA_CONTEXT(context)->fd, inbuf, bsize);
 		if( (r < 0) && (errno == EINTR) )
 			continue;
 		DATA_CONTEXT(context)->total += r;
@@ -106,8 +98,7 @@ int32_t xar_data_read(xar_t x, xar_file_t f, void *inbuf, size_t bsize, void *co
 int32_t xar_data_write(xar_t x, xar_file_t f, void *buf, size_t len, void *context) {
 	int32_t r;
 	size_t off = 0;
-
-	(void)x; (void)f;
+	
 	/* read from buffer, rather then fd,if available */
 	if(DATA_CONTEXT(context)->length){
 		char *writebuf = (char *)DATA_CONTEXT(context)->buffer;
@@ -122,16 +113,16 @@ int32_t xar_data_write(xar_t x, xar_file_t f, void *buf, size_t len, void *conte
 		
 		DATA_CONTEXT(context)->offset += len;
 		
-		return (int32_t)len;
+		return len;
 	}
 	
 	do {
-		r = (int)write(DATA_CONTEXT(context)->fd, ((char *)buf)+off, len-off);
+		r = write(DATA_CONTEXT(context)->fd, ((char *)buf)+off, len-off);
 		if( (r < 0) && (errno != EINTR) )
 			return r;
 		off += r;
 	} while( off < len );
-	return (int32_t)off;
+	return off;
 }
 
 /* xar_data_archive
@@ -183,7 +174,7 @@ int32_t xar_data_archive(xar_t x, xar_file_t f, const char *file, const char *bu
 #endif
 
 	tmpp = xar_prop_pset(f, NULL, "data", NULL);
-	retval = xar_attrcopy_to_heap(x, f, tmpp, xar_data_read,(void *)(&context));
+	retval = XAR(x)->attrcopy_to_heap(x, f, tmpp, xar_data_read,(void *)(&context));
 	if( context.total == 0 )
 		xar_prop_unset(f, "data");
 
@@ -244,7 +235,7 @@ int32_t xar_data_extract(xar_t x, xar_file_t f, const char *file, char *buffer, 
 		close(context.fd);
 		return 0;
 	}
-	retval = xar_attrcopy_from_heap(x, f, tmpp, xar_data_write, (void *)(&context));
+	retval = XAR(x)->attrcopy_from_heap(x, f, tmpp, xar_data_write, (void *)(&context));
 	
 	if( context.fd > 0 ){		
 		close(context.fd);
@@ -254,13 +245,15 @@ int32_t xar_data_extract(xar_t x, xar_file_t f, const char *file, char *buffer, 
 	return retval;
 }
 
-int32_t xar_data_verify(xar_t x, xar_file_t f)
+int32_t xar_data_verify(xar_t x, xar_file_t f, xar_progress_callback p)
 {
 	const char *opt;
 	struct _data_context context;
 	xar_prop_t tmpp;
 	
 	memset(&context,0,sizeof(struct _data_context));
+	
+	context.progress = p;
 
 	/* Only regular files are copied in and out of the heap here */
 	xar_prop_get(f, "type", &opt);
@@ -272,5 +265,9 @@ int32_t xar_data_verify(xar_t x, xar_file_t f)
 	tmpp = xar_prop_pfirst(f);
 	if( tmpp )
 		tmpp = xar_prop_find(tmpp, "data");
-	return xar_attrcopy_from_heap(x, f, tmpp, NULL , (void *)(&context));
+	
+	if (!tmpp)		// It appears that xar can have truely empty files, aka, no data. We should just fail to verify these files. 
+		return 0;	// After all, the checksum of blank is meaningless. So, failing to do so will cause a crash.
+	
+	return XAR(x)->attrcopy_from_heap(x, f, tmpp, NULL , (void *)(&context));
 }

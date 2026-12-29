@@ -54,9 +54,6 @@
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <fcntl.h>
-#ifdef __linux__
-#define __USE_XOPEN
-#endif
 #include <time.h>
 #include <pwd.h>
 #include <grp.h>
@@ -73,18 +70,6 @@
 #include "arcmod.h"
 #include "archive.h"
 #include "util.h"
-
-#ifdef __APPLE__
-#ifndef UF_COMPRESSED
-#define UF_COMPRESSED 0x00000020
-#endif
-#ifndef UF_TRACKED
-#define UF_TRACKED 0x00000040
-#endif
-#ifndef UF_HIDDEN
-#define UF_HIDDEN 0x00008000
-#endif
-#endif
 
 #ifndef LLONG_MIN
 #define LLONG_MIN LONG_LONG_MIN
@@ -181,7 +166,7 @@ NEXT:
 		acl_free(a);
 	}
 DONE:
-#else /* !__AAPLE__ */
+#else /* !__APPLE__ */
 	acl_entry_t e = NULL;
 	acl_t a;
 	int i;
@@ -204,8 +189,6 @@ DONE:
 	}
 	acl_free(a);
 #endif /* !__APPLE__ */
-#else
-	(void)x; (void)f; (void)file;
 #endif
 	return 0;
 }
@@ -287,8 +270,6 @@ static int32_t eacls(xar_t x, xar_file_t f, const char *file) {
 		}
 	}
 #endif /* !__APPLE__ */
-#else
-	(void)x; (void)f; (void)file;
 #endif
 	return 0;
 }
@@ -327,22 +308,6 @@ static int32_t flags_archive(xar_t x, xar_file_t f, const struct stat *sb) {
 	if( sb->st_flags & UF_OPAQUE )
 		x_addflag(f, "UserOpaque");
 #endif
-#ifdef UF_NOUNLINK
-	if( sb->st_flags & UF_NOUNLINK )
-		x_addflag(f, "UserNoUnlink");
-#endif
-#ifdef UF_COMPRESSED
-	if( sb->st_flags & UF_COMPRESSED )
-		x_addflag(f, "UserCompressed");
-#endif
-#ifdef UF_TRACKED
-	if( sb->st_flags & UF_TRACKED )
-		x_addflag(f, "UserTracked");
-#endif
-#ifdef UF_HIDDEN
-	if( sb->st_flags & UF_HIDDEN )
-		x_addflag(f, "UserHidden");
-#endif
 #ifdef SF_ARCHIVED
 	if( sb->st_flags & SF_ARCHIVED )
 		x_addflag(f, "SystemArchived");
@@ -355,18 +320,8 @@ static int32_t flags_archive(xar_t x, xar_file_t f, const struct stat *sb) {
 	if( sb->st_flags & SF_APPEND )
 		x_addflag(f, "SystemAppend");
 #endif
-#ifdef SF_NOUNLINK
-	if( sb->st_flags & SF_NOUNLINK )
-		x_addflag(f, "SystemNoUnlink");
-#endif
-#ifdef SF_SNAPSHOT
-	if( sb->st_flags & SF_NOUNLINK )
-		x_addflag(f, "SystemSnapshot");
-#endif
 
-#else /* !HAVE_STRUCT_STAT_ST_FLAGS */
-	(void)x; (void)f; (void)sb;
-#endif /* !HAVE_STRUCT_STAT_ST_FLAGS */
+#endif /* HAVE_STRUCT_STAT_ST_FLAGS */
 	return 0;
 }
 
@@ -383,11 +338,6 @@ int32_t xar_flags_extract(xar_t x, xar_file_t f, const char *file, char *buffer,
 #ifdef HAVE_CHFLAGS
 	char *tmp;
 	u_int flags = 0;
-
-	(void)buffer; (void)len;
-	/* data buffers cannot store flags information */
-	if (len)
-		return 0;
 
 	if( xar_prop_get(f, XAR_FLAG_FORK, NULL) )
 		return 0;
@@ -408,34 +358,6 @@ int32_t xar_flags_extract(xar_t x, xar_file_t f, const char *file, char *buffer,
 	if( x_getprop(f, "UserOpaque", (char **)&tmp) == 0 )
 		flags |= UF_OPAQUE;
 #endif
-#ifdef UF_NOUNLINK
-	if( x_getprop(f, "UserNoUnlink", (char **)&tmp) == 0 )
-		flags |= UF_NOUNLINK;
-#endif
-#ifdef UF_COMPRESSED
-#ifdef __APPLE__
-/* The UF_COMPRESSED attribute can only be restored by reapplying HFS+
- * file compression (which is not yet supported) which will then set the bit.
- * But, if a compressed file was archived from a system prior to 10.6 and we've
- * grabbed a com.apple.decmpfs attribute, then we should set the bit on
- * extraction because the file data is already HFS+ compressed and failing to
- * set the bit would result in an unusable file.
- */
-	if (x_getprop(f, "UserCompressed", (char **)&tmp) == 0 && xar_ea_find(f, "com.apple.decmpfs"))
-		flags |= UF_COMPRESSED;
-#else
-	if( x_getprop(f, "UserCompressed", (char **)&tmp) == 0 )
-		flags |= UF_COMPRESSED;
-#endif
-#endif
-#ifdef UF_TRACKED
-	if( x_getprop(f, "UserTracked", (char **)&tmp) == 0 )
-		flags |= UF_TRACKED;
-#endif
-#ifdef UF_HIDDEN
-	if( x_getprop(f, "UserHidden", (char **)&tmp) == 0 )
-		flags |= UF_HIDDEN;
-#endif
 #ifdef SF_ARCHIVED
 	if( x_getprop(f, "SystemArchived", (char **)&tmp) == 0 )
 		flags |= SF_ARCHIVED;
@@ -446,14 +368,6 @@ int32_t xar_flags_extract(xar_t x, xar_file_t f, const char *file, char *buffer,
 #endif
 #ifdef SF_APPEND
 	if( x_getprop(f, "SystemAppend", (char **)&tmp) == 0 )
-		flags |= SF_APPEND;
-#endif
-#ifdef SF_NOUNLINK
-	if( x_getprop(f, "SystemNoUnlink", (char **)&tmp) == 0 )
-		flags |= SF_NOUNLINK;
-#endif
-#ifdef SF_SNAPSHOT
-	if( x_getprop(f, "SystemSnapshot", (char **)&tmp) == 0 )
 		flags |= SF_APPEND;
 #endif
 
@@ -470,8 +384,6 @@ int32_t xar_flags_extract(xar_t x, xar_file_t f, const char *file, char *buffer,
 		xar_err_callback(x, XAR_SEVERITY_NONFATAL, XAR_ERR_ARCHIVE_EXTRACTION);
 		return -1;
 	}
-#else
-	(void)x; (void)f; (void)file; (void)buffer; (void)len;
 #endif
 	
 	return 0;
@@ -485,7 +397,6 @@ int32_t xar_stat_archive(xar_t x, xar_file_t f, const char *file, const char *bu
 	struct tm t;
 	const char *type;
 
-	(void)buffer;
 	/* no stat attributes for data from a buffer, it is just a file */
 	if(len){
 		if( xar_check_prop(x, "type") )
@@ -538,8 +449,7 @@ int32_t xar_stat_archive(xar_t x, xar_file_t f, const char *file, const char *bu
 		struct stat lsb;
 
 		memset(link, 0, sizeof(link));
-		if (readlink(file, link, sizeof(link)-1) == -1)
-			return -1;
+		readlink(file, link, sizeof(link)-1);
 		xar_prop_set(f, "link", link);
 		if( stat(file, &lsb) != 0 ) {
 			xar_attr_set(f, "link", "type", "broken");
@@ -550,29 +460,25 @@ int32_t xar_stat_archive(xar_t x, xar_file_t f, const char *file, const char *bu
 	}
 
 	if( xar_check_prop(x, "inode") ) {
-		if (asprintf(&tmpstr, "%"INO_STRING, XAR(x)->sbcache.st_ino) == -1)
-			return -1;
+		asprintf(&tmpstr, "%"INO_STRING, XAR(x)->sbcache.st_ino);
 		xar_prop_set(f, "inode", tmpstr);
 		free(tmpstr);
 	}
 
 	if( xar_check_prop(x, "deviceno") ) {
-		if (asprintf(&tmpstr, "%"DEV_STRING, DEV_CAST XAR(x)->sbcache.st_dev) == -1)
-			return -1;
+		asprintf(&tmpstr, "%"DEV_STRING, XAR(x)->sbcache.st_dev);
 		xar_prop_set(f, "deviceno", tmpstr);
 		free(tmpstr);
 	}
 
 	if( xar_check_prop(x, "mode") ) {
-		if (asprintf(&tmpstr, "%04o", XAR(x)->sbcache.st_mode & (~S_IFMT)) == -1)
-			return -1;
+		asprintf(&tmpstr, "%04o", XAR(x)->sbcache.st_mode & (~S_IFMT));
 		xar_prop_set(f, "mode", tmpstr);
 		free(tmpstr);
 	}
 
 	if( xar_check_prop(x, "uid") ) {
-		if (asprintf(&tmpstr, "%"PRIu64, (uint64_t)XAR(x)->sbcache.st_uid) == -1)
-			return -1;
+		asprintf(&tmpstr, "%"PRIu64, (uint64_t)XAR(x)->sbcache.st_uid);
 		xar_prop_set(f, "uid", tmpstr);
 		free(tmpstr);
 	}
@@ -584,8 +490,7 @@ int32_t xar_stat_archive(xar_t x, xar_file_t f, const char *file, const char *bu
 	}
 
 	if( xar_check_prop(x, "gid") ) {
-		if (asprintf(&tmpstr, "%"PRIu64, (uint64_t)XAR(x)->sbcache.st_gid) == -1)
-			return -1;
+		asprintf(&tmpstr, "%"PRIu64, (uint64_t)XAR(x)->sbcache.st_gid);
 		xar_prop_set(f, "gid", tmpstr);
 		free(tmpstr);
 	}
@@ -599,21 +504,24 @@ int32_t xar_stat_archive(xar_t x, xar_file_t f, const char *file, const char *bu
 	if( xar_check_prop(x, "atime") ) {
 		gmtime_r(&XAR(x)->sbcache.st_atime, &t);
 		memset(time, 0, sizeof(time));
-		strftime(time, sizeof(time), "%Y-%m-%dT%H:%M:%SZ", &t);
+		strftime(time, sizeof(time), "%FT%T", &t);
+		strcat(time, "Z");
 		xar_prop_set(f, "atime", time);
 	}
 
 	if( xar_check_prop(x, "mtime") ) {
 		gmtime_r(&XAR(x)->sbcache.st_mtime, &t);
 		memset(time, 0, sizeof(time));
-		strftime(time, sizeof(time), "%Y-%m-%dT%H:%M:%SZ", &t);
+		strftime(time, sizeof(time), "%FT%T", &t);
+		strcat(time, "Z");
 		xar_prop_set(f, "mtime", time);
 	}
 
 	if( xar_check_prop(x, "ctime") ) {
 		gmtime_r(&XAR(x)->sbcache.st_ctime, &t);
 		memset(time, 0, sizeof(time));
-		strftime(time, sizeof(time), "%Y-%m-%dT%H:%M:%SZ", &t);
+		strftime(time, sizeof(time), "%FT%T", &t);
+		strcat(time, "Z");
 		xar_prop_set(f, "ctime", time);
 	}
 
@@ -635,7 +543,6 @@ int32_t xar_set_perm(xar_t x, xar_file_t f, const char *file, char *buffer, size
 	struct timeval tv[2];
 	char savesuid = 0;
 
-	(void)buffer;
 	/* when writing to a buffer, there are no permissions to set */
 	if ( len )
 		return 0;
@@ -764,7 +671,7 @@ int32_t xar_set_perm(xar_t x, xar_file_t f, const char *file, char *buffer, size
 	xar_prop_get(f, "atime", &timestr);
 	if( timestr ) {
 		memset(&t, 0, sizeof(t));
-		strptime(timestr, "%Y-%m-%dT%H:%M:%S", &t);
+		strptime(timestr, "%FT%T", &t);
 		tv[ATIME].tv_sec = timegm(&t);
 	} else {
 		tv[ATIME].tv_sec = time(NULL);
@@ -773,7 +680,7 @@ int32_t xar_set_perm(xar_t x, xar_file_t f, const char *file, char *buffer, size
 	xar_prop_get(f, "mtime", &timestr);
 	if( timestr ) {
 		memset(&t, 0, sizeof(t));
-		strptime(timestr, "%Y-%m-%dT%H:%M:%S", &t);
+		strptime(timestr, "%FT%T", &t);
 		tv[MTIME].tv_sec = timegm(&t);
 	} else {
 		tv[MTIME].tv_sec = time(NULL);
@@ -788,58 +695,36 @@ int32_t xar_stat_extract(xar_t x, xar_file_t f, const char *file, char *buffer, 
 	int ret, fd;
 	mode_t modet = 0;
 
-	(void)buffer;
-	/* data buffers cannot store stat information */
-	if (len)
-		return 0;
-
 	xar_prop_get(f, "type", &opt);
-	if(opt && (strcmp(opt, "character special") == 0))
-		modet = S_IFCHR;
-	if(opt && (strcmp(opt, "block special") == 0))
-		modet = S_IFBLK;
 
-	if( modet ) {
-		uint32_t major, minor;
-		long long tmpll;
-		dev_t devt;
-
-		xar_prop_get(f, "device/major", &opt);
-		tmpll = strtoll(opt, NULL, 10);
-		if( ( (tmpll == LLONG_MIN) || (tmpll == LLONG_MAX) ) && (errno == ERANGE) )
-			return -1;
-		if( (tmpll < 0) || (tmpll > 255) )
-			return -1;
-		major = (uint32_t)tmpll;
-
-		xar_prop_get(f, "device/minor", &opt);
-		tmpll = strtoll(opt, NULL, 10);
-		if( ( (tmpll == LLONG_MIN) || (tmpll == LLONG_MAX) ) && (errno == ERANGE) )
-			return -1;
-		if( (tmpll < 0) || (tmpll > 255) )
-			return -1;
-		minor = (uint32_t)tmpll;
-		
-		devt = xar_makedev(major, minor);
-		unlink(file);
-		if( mknod(file, modet, devt) ) {
-			xar_err_new(x);
-			xar_err_set_file(x, f);
-			xar_err_set_string(x, "mknod: Could not create character device");
-			xar_err_callback(x, XAR_SEVERITY_NONFATAL, XAR_ERR_ARCHIVE_EXTRACTION);
-			return -1;
-		}
-		return 0;
+	if(opt && ( (strcmp(opt, "character special") == 0) || (strcmp(opt, "block special") == 0)) ) {
+		// We do not extract device nodes anymore
+		return -1;
 	}
+	   
 	if(opt && (strcmp(opt, "directory") == 0)) {
 		ret = mkdir(file, 0700);
-		if( (ret != 0) && (errno != EEXIST) ) {
+
+		if( (ret != 0) && (errno != EEXIST)) {
 			xar_err_new(x);
 			xar_err_set_file(x, f);
 			xar_err_set_string(x, "stat: Could not create directory");
 			xar_err_callback(x, XAR_SEVERITY_NONFATAL, XAR_ERR_ARCHIVE_EXTRACTION);
 			return ret;
 		}
+		
+		if (errno == EEXIST) {
+			struct stat statdata;
+			if (lstat(file, &statdata) != 0 || (statdata.st_mode & S_IFDIR) == 0)
+			{
+				xar_err_new(x);
+				xar_err_set_file(x, f);
+				xar_err_set_string(x, "stat: Could not create directory because overwriting file is not a directory");
+				xar_err_callback(x, XAR_SEVERITY_NONFATAL, XAR_ERR_ARCHIVE_EXTRACTION);
+				return EINVAL;
+			}
+		}
+		
 		return 0;
 	}
 	if(opt && (strcmp(opt, "symlink") == 0)) {
@@ -929,6 +814,9 @@ int32_t xar_stat_extract(xar_t x, xar_file_t f, const char *file, char *buffer, 
 	}
 
 CREATEFILE:
+	if (!file)
+        return 0;
+	
 	unlink(file);
 	fd = open(file, O_RDWR|O_CREAT|O_TRUNC, 0600);
 	if( fd > 0 )

@@ -1,6 +1,5 @@
 /*
  * Copyright (c) 2005-2007 Rob Braun
- * Portions Copyright (c) 2012 Kyle J. McKay.
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -48,7 +47,6 @@
 #include <zlib.h>
 #include <errno.h>
 #include "xar.h"
-#include "archive.h"
 #include "filetree.h"
 #include "io.h"
 
@@ -62,7 +60,6 @@ struct _gzip_context{
 
 int xar_gzip_fromheap_done(xar_t x, xar_file_t f, xar_prop_t p, void **context) {
 
-	(void)x; (void)f; (void)p;
 	if( !context || !GZIP_CONTEXT(context) )
 		return 0;
 
@@ -93,9 +90,7 @@ int xar_gzip_fromheap_in(xar_t x, xar_file_t f, xar_prop_t p, void **in, size_t 
 		if( tmpp )
 			opt = xar_attr_pget(f, tmpp, "style");
 		if( !opt ) return 0;
-		if( strcmp(opt, "application/x-gzip") != 0 &&
-		    strcmp(opt, "application/zlib"  ) != 0 )
-			return 0;
+		if( strcmp(opt, "application/x-gzip") != 0 ) return 0;
 		
 		inflateInit(&GZIP_CONTEXT(context)->z);
 		GZIP_CONTEXT(context)->gzipcompressed = 1;
@@ -109,17 +104,44 @@ int xar_gzip_fromheap_in(xar_t x, xar_file_t f, xar_prop_t p, void **in, size_t 
 	outlen = *inlen;
 
 	GZIP_CONTEXT(context)->z.next_in = *in;
-	GZIP_CONTEXT(context)->z.avail_in = (unsigned)*inlen;
+	GZIP_CONTEXT(context)->z.avail_in = *inlen;
 	GZIP_CONTEXT(context)->z.next_out = out;
 	GZIP_CONTEXT(context)->z.avail_out = 0;
 
 	while( GZIP_CONTEXT(context)->z.avail_in != 0 ) {
-		outlen = outlen * 2;
-		out = realloc(out, outlen);
-		if( out == NULL ) abort();
+		size_t newlen = outlen * 2;
+		if (newlen > outlen)
+		{
+			outlen = newlen;
+		}
+		else
+		{
+			/* Overflow: Someone has somehow malloced over 2^64 bits of ram. */
+			xar_err_new(x);
+			xar_err_set_file(x, f);
+			xar_err_set_string(x, "Error decompressing file. Decompressor has overflowed.");
+			xar_err_callback(x, XAR_SEVERITY_FATAL, XAR_ERR_ARCHIVE_EXTRACTION);
+			free(out);
+			out = NULL;
+			return -1;
+		}
+		
+		void *re_out = realloc(out, outlen);
+		if( re_out == NULL )
+		{
+			xar_err_new(x);
+			xar_err_set_file(x, f);
+			xar_err_set_string(x, "Error decompressing file. realloc failed");
+			xar_err_callback(x, XAR_SEVERITY_FATAL, XAR_ERR_ARCHIVE_EXTRACTION);
+			free(out);
+			out = NULL;
+			return -1;
+		}
+		
+		out = re_out;
 
 		GZIP_CONTEXT(context)->z.next_out = ((unsigned char *)out) + offset;
-		GZIP_CONTEXT(context)->z.avail_out = (unsigned)(outlen - offset);
+		GZIP_CONTEXT(context)->z.avail_out = outlen - offset;
 
 		r = inflate(&(GZIP_CONTEXT(context)->z), Z_NO_FLUSH);
 		if( (r != Z_OK) && (r != Z_STREAM_END) ) {
@@ -127,11 +149,13 @@ int xar_gzip_fromheap_in(xar_t x, xar_file_t f, xar_prop_t p, void **in, size_t 
 			xar_err_set_file(x, f);
 			xar_err_set_string(x, "Error decompressing file");
 			xar_err_callback(x, XAR_SEVERITY_FATAL, XAR_ERR_ARCHIVE_EXTRACTION);
+			free(out);
+			out = NULL;
 			return -1;
 		}
+		
 		offset += outlen - offset - GZIP_CONTEXT(context)->z.avail_out;
-		if( (r == Z_STREAM_END) && (offset == 0) )
-			break;
+		
 	}
 
 	free(*in);
@@ -149,8 +173,7 @@ int xar_gzip_toheap_done(xar_t x, xar_file_t f, xar_prop_t p, void **context) {
 		if( GZIP_CONTEXT(context)->count ) {
 			tmpp = xar_prop_pset(f, p, "encoding", NULL);
 			if( tmpp )
-				xar_attr_pset(f, tmpp, "style",
-					XAR(x)->rfcformat ? "application/zlib" : "application/x-gzip");
+				xar_attr_pset(f, tmpp, "style", "application/x-gzip");
 		}
 	}
 
@@ -167,7 +190,6 @@ int32_t xar_gzip_toheap_in(xar_t x, xar_file_t f, xar_prop_t p, void **in, size_
 	int r;
 	const char *opt;
 
-	(void)p;
 	/* on first run, we init the context and check the compression type */
 	if( !GZIP_CONTEXT(context) ) {
 		int level = Z_BEST_COMPRESSION;
@@ -180,14 +202,11 @@ int32_t xar_gzip_toheap_in(xar_t x, xar_file_t f, xar_prop_t p, void **in, size_
 		if( strcmp(opt, XAR_OPT_VAL_GZIP) != 0 )
 			return 0;
 
-		if( xar_prevent_recompress(x, *in, *inlen) )
-			return 0;
-
 		opt = xar_opt_get(x, XAR_OPT_COMPRESSIONARG);
 		if( opt ) {
 			int tmp;
 			errno = 0;
-			tmp = (int)strtol(opt, NULL, 10);
+			tmp = strtol(opt, NULL, 10);
 			if( errno == 0 ) {
 				if( (level >= 0) && (level <= 9) )
 					level = tmp;
@@ -208,30 +227,40 @@ int32_t xar_gzip_toheap_in(xar_t x, xar_file_t f, xar_prop_t p, void **in, size_
 	outlen = *inlen/2;
 	if(outlen == 0) outlen = 1024;
 	GZIP_CONTEXT(context)->z.next_in = *in;
-	GZIP_CONTEXT(context)->z.avail_in = (unsigned)*inlen;
+	GZIP_CONTEXT(context)->z.avail_in = *inlen;
 	GZIP_CONTEXT(context)->z.next_out = out;
 	GZIP_CONTEXT(context)->z.avail_out = 0;
 
 	if( *inlen != 0 ) {
 		do {
-			outlen *= 2;
+			size_t newlen = outlen * 2;
+			if (newlen > outlen)
+				outlen = newlen;
+			else
+				abort();	/* Someone has somehow malloced over 2^64 bits of ram. */
+			
 			out = realloc(out, outlen);
 			if( out == NULL ) abort();
 
 			GZIP_CONTEXT(context)->z.next_out = ((unsigned char *)out) + offset;
-			GZIP_CONTEXT(context)->z.avail_out = (unsigned)(outlen - offset);
+			GZIP_CONTEXT(context)->z.avail_out = outlen - offset;
 
 			r = deflate(&GZIP_CONTEXT(context)->z, Z_NO_FLUSH);
 			offset = outlen - GZIP_CONTEXT(context)->z.avail_out;
 		} while( r == Z_OK && GZIP_CONTEXT(context)->z.avail_in != 0 );
 	} else {
 		do {
-			outlen *= 2;
+			size_t newlen = outlen * 2;
+			if (newlen > outlen)
+				outlen = newlen;
+			else
+				abort();	/* Someone has somehow malloced over 2^64 bits of ram. */
+			
 			out = realloc(out, outlen);
 			if( out == NULL ) abort();
 
 			GZIP_CONTEXT(context)->z.next_out = ((unsigned char *)out) + offset;
-			GZIP_CONTEXT(context)->z.avail_out = (unsigned)(outlen - offset);
+			GZIP_CONTEXT(context)->z.avail_out = outlen - offset;
 
 			r = deflate(&GZIP_CONTEXT(context)->z, Z_FINISH);
 			offset = outlen - GZIP_CONTEXT(context)->z.avail_out;
@@ -252,11 +281,4 @@ int32_t xar_gzip_toheap_in(xar_t x, xar_file_t f, xar_prop_t p, void **in, size_
 	GZIP_CONTEXT(context)->count += *inlen;
 	*inlen = offset;
 	return 0;
-}
-
-int xar_gzip_is_compressed(void *in, size_t inlen)
-{
-	if( !in || inlen < 3 )
-		return 0;
-	return memcmp(in, "\x1f\x8b\x08", 3) == 0;
 }

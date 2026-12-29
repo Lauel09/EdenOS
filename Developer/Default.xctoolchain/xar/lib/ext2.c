@@ -51,7 +51,7 @@
 #include <sys/ioctl.h>
 #include "ext2.h"
 
-#if defined(HAVE_EXT2FS_EXT2_FS_H) && !defined(__CYGWIN__)
+#ifdef HAVE_EXT2FS_EXT2_FS_H
 #include <ext2fs/ext2_fs.h>
 #else
 #if defined(HAVE_LINUX_EXT2_FS_H)
@@ -63,7 +63,7 @@ typedef uint8_t u8;
 
 #define XAR_EXT2_FORK "ext2"
 
-#if (defined(HAVE_EXT2FS_EXT2_FS_H) || defined(HAVE_LINUX_EXT2_FS_H)) && !defined(__CYGWIN__)
+#if defined(HAVE_EXT2FS_EXT2_FS_H) || defined(HAVE_LINUX_EXT2_FS_H)
 static void x_addprop(xar_file_t f, const char *name) {
 	char opt[1024];
 	memset(opt, 0, sizeof(opt));
@@ -78,15 +78,14 @@ int xar_ext2attr_archive(xar_t x, xar_file_t f, const char* file, const char *bu
 {
 	int ret = 0;
 	
-#if (defined(HAVE_EXT2FS_EXT2_FS_H) || defined(HAVE_LINUX_EXT2_FS_H)) && !defined(__CYGWIN__)
-	int fd, flags=0, version;
-	char *vstr;
-	const char *opt;
-
-	(void)x; (void)buffer;
 	/* if archiving from a buffer, then there is no place to get extattr */
 	if ( len )
 		return 0;
+		
+#if defined(HAVE_EXT2FS_EXT2_FS_H) || defined(HAVE_LINUX_EXT2_FS_H)
+	int fd, flags=0, version;
+	char *vstr;
+	const char *opt;
 
         xar_prop_get(f, "type", &opt);
         if(!opt) return 0;
@@ -112,8 +111,8 @@ int xar_ext2attr_archive(xar_t x, xar_file_t f, const char* file, const char *bu
 	if( flags == 0 ) goto BAIL;
 
 	xar_prop_set(f, XAR_EXT2_FORK, NULL);
-	if (asprintf(&vstr, "%d", version) != -1)
-		xar_attr_set(f, XAR_EXT2_FORK, "version", vstr);
+	asprintf(&vstr, "%d", version);
+	xar_attr_set(f, XAR_EXT2_FORK, "version", vstr);
 	free(vstr);
 
 	if(! (flags & ~EXT2_SECRM_FL) )
@@ -140,10 +139,8 @@ int xar_ext2attr_archive(xar_t x, xar_file_t f, const char* file, const char *bu
 	if(! (flags & ~EXT2_NOCOMPR_FL) )
 		x_addprop(f, "NoCompBlock");
 #endif
-#ifdef EXT2_ECOMPR_FL
 	if(! (flags & ~EXT2_ECOMPR_FL) )
 		x_addprop(f, "CompError");
-#endif
 	if(! (flags & ~EXT2_BTREE_FL) )
 		x_addprop(f, "BTree");
 	if(! (flags & ~EXT2_INDEX_FL) )
@@ -165,13 +162,11 @@ int xar_ext2attr_archive(xar_t x, xar_file_t f, const char* file, const char *bu
 
 BAIL:
 	close(fd);
-#else
-	(void)x; (void)f; (void)file; (void)buffer; (void)len;
 #endif
 	return ret;
 }
 
-#if (defined(HAVE_EXT2FS_EXT2_FS_H) || defined(HAVE_LINUX_EXT2_FS_H)) && !defined(__CYGWIN__)
+#if defined(HAVE_EXT2FS_EXT2_FS_H) || defined(HAVE_LINUX_EXT2_FS_H)
 static int32_t e2prop_get(xar_file_t f, const char *name, char **value) {
 	char v[1024];
 
@@ -183,14 +178,13 @@ static int32_t e2prop_get(xar_file_t f, const char *name, char **value) {
 
 int xar_ext2attr_extract(xar_t x, xar_file_t f, const char* file, char *buffer, size_t len)
 {
-#if (defined(HAVE_EXT2FS_EXT2_FS_H) || defined(HAVE_LINUX_EXT2_FS_H)) && !defined(__CYGWIN__)
-	int fd = -1, version, flags = 0;
-	char *tmp;
-
-	(void)x; (void)buffer;
 	/* if extracting to a buffer, then there is no place to write extattr */
 	if ( len )
 		return 0;
+	
+#if defined(HAVE_EXT2FS_EXT2_FS_H) || defined(HAVE_LINUX_EXT2_FS_H)
+	int fd = -1, version, flags = 0;
+	char *tmp;
 
 	if( xar_prop_get(f, XAR_EXT2_FORK, NULL) == 0 ) {
 		const char *temp;
@@ -231,10 +225,8 @@ int xar_ext2attr_extract(xar_t x, xar_file_t f, const char* file, char *buffer, 
 	if( e2prop_get(f, "NoCompBlock", (char **)&tmp) == 0 )
 		flags |= EXT2_NOCOMPR_FL ;
 #endif
-#ifdef EXT2_ECOMPR_FL
 	if( e2prop_get(f, "CompError", (char **)&tmp) == 0 )
 		flags |= EXT2_ECOMPR_FL ;
-#endif
 	if( e2prop_get(f, "BTree", (char **)&tmp) == 0 )
 		flags |= EXT2_BTREE_FL ;
 	if( e2prop_get(f, "HashIndexed", (char **)&tmp) == 0 )
@@ -260,8 +252,6 @@ int xar_ext2attr_extract(xar_t x, xar_file_t f, const char* file, char *buffer, 
 
 	ioctl(fd, EXT2_IOC_SETFLAGS, &flags);
 	close(fd);
-#else
-	(void)x; (void)f; (void)file; (void)buffer; (void)len;
 #endif
 	return 0;
 }
