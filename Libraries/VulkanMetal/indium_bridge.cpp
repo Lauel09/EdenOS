@@ -43,9 +43,18 @@ Indium::PixelFormat to_indium_format(eden_vkm_format_t fmt) {
         case EDEN_VKM_FMT_RGBA16_FLOAT:    return Indium::PixelFormat::RGBA16Float;
         case EDEN_VKM_FMT_RGBA32_FLOAT:    return Indium::PixelFormat::RGBA32Float;
         case EDEN_VKM_FMT_DEPTH32_FLOAT:   return Indium::PixelFormat::Depth32Float;
+        case EDEN_VKM_FMT_STENCIL8:        return Indium::PixelFormat::Stencil8;
         case EDEN_VKM_FMT_DEPTH24_STENCIL8:return Indium::PixelFormat::Depth24Unorm_Stencil8;
+        case EDEN_VKM_FMT_DEPTH32_STENCIL8:return Indium::PixelFormat::Depth32Float_Stencil8;
         default:                           return Indium::PixelFormat::Invalid;
     }
+}
+
+bool is_depth_or_stencil_format(eden_vkm_format_t fmt) {
+    return fmt == EDEN_VKM_FMT_DEPTH32_FLOAT ||
+           fmt == EDEN_VKM_FMT_STENCIL8 ||
+           fmt == EDEN_VKM_FMT_DEPTH24_STENCIL8 ||
+           fmt == EDEN_VKM_FMT_DEPTH32_STENCIL8;
 }
 
 Indium::ResourceOptions to_resource_options(eden_vkm_storage_mode_t mode) {
@@ -110,7 +119,7 @@ Indium::CompareFunction to_compare_fn(eden_vkm_compare_fn_t fn) {
 
 Indium::TextureUsage to_texture_usage(uint32_t flags, eden_vkm_format_t fmt) {
     if (flags == 0) {
-        if (fmt == EDEN_VKM_FMT_DEPTH32_FLOAT || fmt == EDEN_VKM_FMT_DEPTH24_STENCIL8) {
+        if (is_depth_or_stencil_format(fmt)) {
             return Indium::TextureUsage::RenderTarget;
         }
         return Indium::TextureUsage::ShaderRead | Indium::TextureUsage::RenderTarget;
@@ -344,20 +353,26 @@ eden_vkm_buffer_length(eden_vkm_buffer_t *buf) {
 
 /* Textures */
 eden_vkm_texture_t *
-eden_vkm_texture_create(eden_vkm_device_t *dev,
-                        uint32_t width, uint32_t height,
-                        eden_vkm_format_t fmt,
-                        uint32_t usage_flags,
-                        eden_vkm_storage_mode_t storage_mode,
-                        void *external_ptr, size_t external_stride) {
+eden_vkm_texture_create_ex(eden_vkm_device_t *dev,
+                           uint32_t texture_type,
+                           uint32_t width, uint32_t height, uint32_t depth,
+                           uint32_t mipmap_level_count, uint32_t array_length,
+                           eden_vkm_format_t fmt,
+                           uint32_t usage_flags,
+                           eden_vkm_storage_mode_t storage_mode,
+                           void *external_ptr, size_t external_stride) {
     if (!dev || !dev->dev || width == 0 || height == 0) return nullptr;
     try {
         auto pfmt = to_indium_format(fmt);
         if (pfmt == Indium::PixelFormat::Invalid) return nullptr;
 
         Indium::TextureDescriptor desc = Indium::TextureDescriptor::texture2DDescriptor(pfmt, width, height, false);
-        // Depth textures in Indium must use Private storage mode on most Vulkan ICDs
-        if (fmt == EDEN_VKM_FMT_DEPTH32_FLOAT || fmt == EDEN_VKM_FMT_DEPTH24_STENCIL8) {
+        desc.textureType = static_cast<Indium::TextureType>(texture_type);
+        desc.depth = depth ? depth : 1;
+        desc.mipmapLevelCount = mipmap_level_count ? mipmap_level_count : 1;
+        desc.arrayLength = array_length ? array_length : 1;
+        // Depth/stencil textures in Indium must use Private storage mode on most Vulkan ICDs
+        if (is_depth_or_stencil_format(fmt)) {
             desc.resourceOptions = Indium::ResourceOptions::StorageModePrivate;
         } else if (storage_mode == EDEN_VKM_STORAGE_PRIVATE) {
             desc.resourceOptions = Indium::ResourceOptions::StorageModePrivate;
@@ -381,6 +396,19 @@ eden_vkm_texture_create(eden_vkm_device_t *dev,
     }
 }
 
+eden_vkm_texture_t *
+eden_vkm_texture_create(eden_vkm_device_t *dev,
+                        uint32_t width, uint32_t height,
+                        eden_vkm_format_t fmt,
+                        uint32_t usage_flags,
+                        eden_vkm_storage_mode_t storage_mode,
+                        void *external_ptr, size_t external_stride) {
+    return eden_vkm_texture_create_ex(dev, static_cast<uint32_t>(Indium::TextureType::e2D),
+                                      width, height, 1, 1, 1,
+                                      fmt, usage_flags, storage_mode,
+                                      external_ptr, external_stride);
+}
+
 void
 eden_vkm_texture_destroy(eden_vkm_device_t *dev, eden_vkm_texture_t *tex) {
     (void)dev;
@@ -388,16 +416,54 @@ eden_vkm_texture_destroy(eden_vkm_device_t *dev, eden_vkm_texture_t *tex) {
 }
 
 int
-eden_vkm_texture_upload(eden_vkm_device_t *dev, eden_vkm_texture_t *tex,
-                        uint32_t x, uint32_t y, uint32_t w, uint32_t h,
-                        const void *src, size_t bytes_per_row) {
+eden_vkm_texture_upload_ex(eden_vkm_device_t *dev, eden_vkm_texture_t *tex,
+                           uint32_t level, uint32_t slice,
+                           uint32_t x, uint32_t y, uint32_t z,
+                           uint32_t w, uint32_t h, uint32_t d,
+                           const void *src, size_t bytes_per_row,
+                           size_t bytes_per_image) {
     (void)dev;
     if (!tex || !tex->tex || !src || w == 0 || h == 0) return -1;
     try {
         Indium::Region r;
-        r.origin = Indium::Origin{x, y, 0};
-        r.size = Indium::Size{w, h, 1};
-        tex->tex->replaceRegion(r, 0, src, bytes_per_row);
+        r.origin = Indium::Origin{x, y, z};
+        r.size = Indium::Size{w, h, d ? d : 1};
+        if (slice == 0 && bytes_per_image == 0) {
+            tex->tex->replaceRegion(r, level, src, bytes_per_row);
+        } else {
+            tex->tex->replaceRegion(r, level, slice, src, bytes_per_row, bytes_per_image);
+        }
+        return 0;
+    } catch (...) {
+        return -1;
+    }
+}
+
+int
+eden_vkm_texture_upload(eden_vkm_device_t *dev, eden_vkm_texture_t *tex,
+                        uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+                        const void *src, size_t bytes_per_row) {
+    return eden_vkm_texture_upload_ex(dev, tex, 0, 0, x, y, 0, w, h, 1, src, bytes_per_row, 0);
+}
+
+int
+eden_vkm_texture_readback_ex(eden_vkm_device_t *dev, eden_vkm_texture_t *tex,
+                             uint32_t level, uint32_t slice,
+                             uint32_t x, uint32_t y, uint32_t z,
+                             uint32_t w, uint32_t h, uint32_t d,
+                             void *dst, size_t bytes_per_row,
+                             size_t bytes_per_image) {
+    (void)dev;
+    if (!tex || !tex->tex || !dst || w == 0 || h == 0) return -1;
+    try {
+        Indium::Region r;
+        r.origin = Indium::Origin{x, y, z};
+        r.size = Indium::Size{w, h, d ? d : 1};
+        if (slice == 0 && bytes_per_image == 0) {
+            tex->tex->getBytes(r, level, dst, bytes_per_row);
+        } else {
+            tex->tex->getBytes(r, level, slice, dst, bytes_per_row, bytes_per_image);
+        }
         return 0;
     } catch (...) {
         return -1;
@@ -408,17 +474,7 @@ int
 eden_vkm_texture_readback(eden_vkm_device_t *dev, eden_vkm_texture_t *tex,
                           uint32_t x, uint32_t y, uint32_t w, uint32_t h,
                           void *dst, size_t bytes_per_row) {
-    (void)dev;
-    if (!tex || !tex->tex || !dst || w == 0 || h == 0) return -1;
-    try {
-        Indium::Region r;
-        r.origin = Indium::Origin{x, y, 0};
-        r.size = Indium::Size{w, h, 1};
-        tex->tex->getBytes(r, 0, dst, bytes_per_row);
-        return 0;
-    } catch (...) {
-        return -1;
-    }
+    return eden_vkm_texture_readback_ex(dev, tex, 0, 0, x, y, 0, w, h, 1, dst, bytes_per_row, 0);
 }
 
 int
@@ -459,15 +515,34 @@ eden_vkm_sampler_destroy(eden_vkm_device_t *dev, eden_vkm_sampler_t *samp) {
 }
 
 /* DepthStencilState */
+static Indium::StencilDescriptor to_stencil_desc(const eden_vkm_stencil_desc_t &s) {
+    Indium::StencilDescriptor d;
+    d.stencilCompareFunction = to_compare_fn(static_cast<eden_vkm_compare_fn_t>(s.compare_fn));
+    d.stencilFailureOperation = static_cast<Indium::StencilOperation>(s.stencil_fail_op);
+    d.depthFailureOperation = static_cast<Indium::StencilOperation>(s.depth_fail_op);
+    d.depthStencilPassOperation = static_cast<Indium::StencilOperation>(s.depth_stencil_pass_op);
+    d.readMask = s.read_mask;
+    d.writeMask = s.write_mask;
+    return d;
+}
+
 eden_vkm_depth_stencil_t *
-eden_vkm_depth_stencil_create(eden_vkm_device_t *dev,
-                              eden_vkm_compare_fn_t compare_fn,
-                              int depth_write_enabled) {
+eden_vkm_depth_stencil_create_ex(eden_vkm_device_t *dev,
+                                 eden_vkm_compare_fn_t compare_fn,
+                                 int depth_write_enabled,
+                                 const eden_vkm_stencil_desc_t *front,
+                                 const eden_vkm_stencil_desc_t *back) {
     if (!dev || !dev->dev) return nullptr;
     try {
         Indium::DepthStencilDescriptor desc;
         desc.depthCompareFunction = to_compare_fn(compare_fn);
         desc.depthWriteEnabled = (depth_write_enabled != 0);
+        if (front && front->enabled) {
+            desc.frontFaceStencil = to_stencil_desc(*front);
+        }
+        if (back && back->enabled) {
+            desc.backFaceStencil = to_stencil_desc(*back);
+        }
         auto ds = dev->dev->newDepthStencilState(desc);
         if (!ds) return nullptr;
         auto *w = new eden_vkm_depth_stencil();
@@ -476,6 +551,13 @@ eden_vkm_depth_stencil_create(eden_vkm_device_t *dev,
     } catch (...) {
         return nullptr;
     }
+}
+
+eden_vkm_depth_stencil_t *
+eden_vkm_depth_stencil_create(eden_vkm_device_t *dev,
+                              eden_vkm_compare_fn_t compare_fn,
+                              int depth_write_enabled) {
+    return eden_vkm_depth_stencil_create_ex(dev, compare_fn, depth_write_enabled, nullptr, nullptr);
 }
 
 void
@@ -846,6 +928,9 @@ eden_vkm_render_pipeline_create(eden_vkm_device_t *dev,
         if (desc->depth_fmt != EDEN_VKM_FMT_INVALID) {
             rpd.depthAttachmentPixelFormat = to_indium_format(desc->depth_fmt);
         }
+        if (desc->stencil_fmt != EDEN_VKM_FMT_INVALID) {
+            rpd.stencilAttachmentPixelFormat = to_indium_format(desc->stencil_fmt);
+        }
         if ((desc->attr_count > 0 && desc->attrs) || (desc->layout_count > 0 && desc->layouts)) {
             Indium::VertexDescriptor vd;
             for (uint32_t i = 0; i < desc->attr_count; ++i) {
@@ -1109,6 +1194,8 @@ eden_vkm_render_enc_begin(eden_vkm_cmd_buf_t *cb,
             const auto &c = desc->colors[i];
             Indium::RenderPassColorAttachmentDescriptor ca;
             if (c.target) ca.texture = c.target->tex;
+            ca.level = c.level;
+            ca.slice = c.slice;
             ca.loadAction = to_load_action(c.load);
             ca.storeAction = to_store_action(c.store);
             ca.clearColor = Indium::ClearColor(c.clear[0], c.clear[1], c.clear[2], c.clear[3]);
@@ -1117,10 +1204,25 @@ eden_vkm_render_enc_begin(eden_vkm_cmd_buf_t *cb,
         if (desc->depth_target && desc->depth_target->tex) {
             Indium::RenderPassDepthAttachmentDescriptor da;
             da.texture = desc->depth_target->tex;
+            da.level = desc->depth_level;
+            da.slice = desc->depth_slice;
             da.loadAction = to_load_action(desc->depth_load);
             da.storeAction = to_store_action(desc->depth_store);
             da.clearDepth = desc->clear_depth;
             rpd.depthAttachment = std::move(da);
+        }
+        if (desc->stencil_target && desc->stencil_target->tex) {
+            Indium::RenderPassStencilAttachmentDescriptor sa;
+            sa.texture = desc->stencil_target->tex;
+            sa.level = desc->stencil_level;
+            sa.slice = desc->stencil_slice;
+            sa.loadAction = to_load_action(desc->stencil_load);
+            sa.storeAction = to_store_action(desc->stencil_store);
+            sa.clearStencil = desc->clear_stencil;
+            rpd.stencilAttachment = std::move(sa);
+        }
+        if (desc->visibility_result_buf && desc->visibility_result_buf->buf) {
+            rpd.visibilityResultBuffer = desc->visibility_result_buf->buf;
         }
         auto enc = cb->cb->renderCommandEncoder(rpd);
         if (!enc) {
@@ -1169,6 +1271,62 @@ eden_vkm_render_enc_set_scissor(eden_vkm_render_enc_t *enc,
 }
 
 void
+eden_vkm_render_enc_set_cull_mode(eden_vkm_render_enc_t *enc, uint32_t cull_mode) {
+    if (!enc || !enc->enc) return;
+    enc->enc->setCullMode(static_cast<Indium::CullMode>(cull_mode));
+}
+
+void
+eden_vkm_render_enc_set_front_facing_winding(eden_vkm_render_enc_t *enc, uint32_t winding) {
+    if (!enc || !enc->enc) return;
+    enc->enc->setFrontFacingWinding(static_cast<Indium::Winding>(winding));
+}
+
+void
+eden_vkm_render_enc_set_triangle_fill_mode(eden_vkm_render_enc_t *enc, uint32_t fill_mode) {
+    if (!enc || !enc->enc) return;
+    enc->enc->setTriangleFillMode(static_cast<Indium::TriangleFillMode>(fill_mode));
+}
+
+void
+eden_vkm_render_enc_set_depth_clip_mode(eden_vkm_render_enc_t *enc, uint32_t depth_clip_mode) {
+    if (!enc || !enc->enc) return;
+    enc->enc->setDepthClipMode(static_cast<Indium::DepthClipMode>(depth_clip_mode));
+}
+
+void
+eden_vkm_render_enc_set_depth_bias(eden_vkm_render_enc_t *enc,
+                                   float depth_bias, float slope_scale, float clamp) {
+    if (!enc || !enc->enc) return;
+    enc->enc->setDepthBias(depth_bias, slope_scale, clamp);
+}
+
+void
+eden_vkm_render_enc_set_blend_color(eden_vkm_render_enc_t *enc,
+                                    float r, float g, float b, float a) {
+    if (!enc || !enc->enc) return;
+    enc->enc->setBlendColor(r, g, b, a);
+}
+
+void
+eden_vkm_render_enc_set_stencil_ref(eden_vkm_render_enc_t *enc,
+                                    uint32_t front, uint32_t back) {
+    if (!enc || !enc->enc) return;
+    if (front == back) {
+        enc->enc->setStencilReferenceValue(front);
+    } else {
+        enc->enc->setStencilReferenceValue(front, back);
+    }
+}
+
+void
+eden_vkm_render_enc_set_visibility_result_mode(eden_vkm_render_enc_t *enc,
+                                               uint32_t mode, size_t offset) {
+    if (!enc || !enc->enc) return;
+    enc->enc->setVisibilityResultMode(static_cast<Indium::VisibilityResultMode>(mode), offset);
+}
+
+void
 eden_vkm_render_enc_set_vertex_buffer(eden_vkm_render_enc_t *enc,
                                       eden_vkm_buffer_t *buf, size_t offset, size_t index) {
     if (!enc || !enc->enc) return;
@@ -1180,6 +1338,28 @@ eden_vkm_render_enc_set_vertex_bytes(eden_vkm_render_enc_t *enc,
                                      const void *bytes, size_t length, size_t index) {
     if (!enc || !enc->enc || !bytes || length == 0) return;
     enc->enc->setVertexBytes(bytes, length, index);
+}
+
+void
+eden_vkm_render_enc_set_vertex_texture(eden_vkm_render_enc_t *enc,
+                                       eden_vkm_texture_t *tex, size_t index) {
+    if (!enc || !enc->enc) return;
+    enc->enc->setVertexTexture(tex ? tex->tex : nullptr, index);
+}
+
+void
+eden_vkm_render_enc_set_vertex_sampler(eden_vkm_render_enc_t *enc,
+                                       eden_vkm_sampler_t *samp, size_t index) {
+    if (!enc || !enc->enc) return;
+    enc->enc->setVertexSamplerState(samp ? samp->samp : nullptr, index);
+}
+
+void
+eden_vkm_render_enc_set_vertex_sampler_lod(eden_vkm_render_enc_t *enc,
+                                           eden_vkm_sampler_t *samp,
+                                           float lod_min, float lod_max, size_t index) {
+    if (!enc || !enc->enc) return;
+    enc->enc->setVertexSamplerState(samp ? samp->samp : nullptr, lod_min, lod_max, index);
 }
 
 void
@@ -1208,6 +1388,38 @@ eden_vkm_render_enc_set_fragment_sampler(eden_vkm_render_enc_t *enc,
                                          eden_vkm_sampler_t *samp, size_t index) {
     if (!enc || !enc->enc) return;
     enc->enc->setFragmentSamplerState(samp ? samp->samp : nullptr, index);
+}
+
+void
+eden_vkm_render_enc_set_fragment_sampler_lod(eden_vkm_render_enc_t *enc,
+                                             eden_vkm_sampler_t *samp,
+                                             float lod_min, float lod_max, size_t index) {
+    if (!enc || !enc->enc) return;
+    enc->enc->setFragmentSamplerState(samp ? samp->samp : nullptr, lod_min, lod_max, index);
+}
+
+void
+eden_vkm_render_enc_use_buffer(eden_vkm_render_enc_t *enc,
+                               eden_vkm_buffer_t *buf, uint32_t usage, uint32_t stages) {
+    if (!enc || !enc->enc || !buf || !buf->buf) return;
+    if (stages == 0) {
+        enc->enc->useResource(buf->buf, static_cast<Indium::ResourceUsage>(usage));
+    } else {
+        enc->enc->useResource(buf->buf, static_cast<Indium::ResourceUsage>(usage),
+                              static_cast<Indium::RenderStages>(stages));
+    }
+}
+
+void
+eden_vkm_render_enc_use_texture(eden_vkm_render_enc_t *enc,
+                                eden_vkm_texture_t *tex, uint32_t usage, uint32_t stages) {
+    if (!enc || !enc->enc || !tex || !tex->tex) return;
+    if (stages == 0) {
+        enc->enc->useResource(tex->tex, static_cast<Indium::ResourceUsage>(usage));
+    } else {
+        enc->enc->useResource(tex->tex, static_cast<Indium::ResourceUsage>(usage),
+                              static_cast<Indium::RenderStages>(stages));
+    }
 }
 
 void
@@ -1329,13 +1541,55 @@ eden_vkm_blit_enc_copy_buffer(eden_vkm_blit_enc_t *enc,
 }
 
 void
+eden_vkm_blit_enc_copy_texture_ex(eden_vkm_blit_enc_t *enc,
+                                  eden_vkm_texture_t *src, uint32_t src_slice, uint32_t src_level,
+                                  uint32_t sx, uint32_t sy, uint32_t sz,
+                                  uint32_t w, uint32_t h, uint32_t d,
+                                  eden_vkm_texture_t *dst, uint32_t dst_slice, uint32_t dst_level,
+                                  uint32_t dx, uint32_t dy, uint32_t dz) {
+    if (!enc || !enc->enc || !src || !src->tex || !dst || !dst->tex || w == 0 || h == 0) return;
+    enc->enc->copy(src->tex, src_slice, src_level, Indium::Origin{sx, sy, sz},
+                   Indium::Size{w, h, d ? d : 1},
+                   dst->tex, dst_slice, dst_level, Indium::Origin{dx, dy, dz});
+}
+
+void
 eden_vkm_blit_enc_copy_texture(eden_vkm_blit_enc_t *enc,
                                eden_vkm_texture_t *src, uint32_t sx, uint32_t sy,
                                eden_vkm_texture_t *dst, uint32_t dx, uint32_t dy,
                                uint32_t w, uint32_t h) {
-    if (!enc || !enc->enc || !src || !src->tex || !dst || !dst->tex || w == 0 || h == 0) return;
-    enc->enc->copy(src->tex, 0, 0, Indium::Origin{sx, sy, 0}, Indium::Size{w, h, 1},
-                   dst->tex, 0, 0, Indium::Origin{dx, dy, 0});
+    eden_vkm_blit_enc_copy_texture_ex(enc, src, 0, 0, sx, sy, 0, w, h, 1,
+                                      dst, 0, 0, dx, dy, 0);
+}
+
+void
+eden_vkm_blit_enc_copy_buffer_to_texture(eden_vkm_blit_enc_t *enc,
+                                         eden_vkm_buffer_t *src, size_t src_off,
+                                         size_t src_bpr, size_t src_bpi,
+                                         uint32_t w, uint32_t h, uint32_t d,
+                                         eden_vkm_texture_t *dst, uint32_t dst_slice, uint32_t dst_level,
+                                         uint32_t dx, uint32_t dy, uint32_t dz,
+                                         uint32_t options) {
+    if (!enc || !enc->enc || !src || !src->buf || !dst || !dst->tex || w == 0 || h == 0) return;
+    enc->enc->copy(src->buf, src_off, src_bpr, src_bpi,
+                   Indium::Size{w, h, d ? d : 1},
+                   dst->tex, dst_slice, dst_level, Indium::Origin{dx, dy, dz},
+                   static_cast<Indium::BlitOption>(options));
+}
+
+void
+eden_vkm_blit_enc_copy_texture_to_buffer(eden_vkm_blit_enc_t *enc,
+                                         eden_vkm_texture_t *src, uint32_t src_slice, uint32_t src_level,
+                                         uint32_t sx, uint32_t sy, uint32_t sz,
+                                         uint32_t w, uint32_t h, uint32_t d,
+                                         eden_vkm_buffer_t *dst, size_t dst_off,
+                                         size_t dst_bpr, size_t dst_bpi,
+                                         uint32_t options) {
+    if (!enc || !enc->enc || !src || !src->tex || !dst || !dst->buf || w == 0 || h == 0) return;
+    enc->enc->copy(src->tex, src_slice, src_level, Indium::Origin{sx, sy, sz},
+                   Indium::Size{w, h, d ? d : 1},
+                   dst->buf, dst_off, dst_bpr, dst_bpi,
+                   static_cast<Indium::BlitOption>(options));
 }
 
 void
@@ -1344,6 +1598,24 @@ eden_vkm_blit_enc_fill_buffer(eden_vkm_blit_enc_t *enc,
                               uint8_t value) {
     if (!enc || !enc->enc || !buf || !buf->buf || length == 0) return;
     enc->enc->fillBuffer(buf->buf, Indium::Range<size_t>{offset, length}, value);
+}
+
+void
+eden_vkm_blit_enc_generate_mipmaps(eden_vkm_blit_enc_t *enc, eden_vkm_texture_t *tex) {
+    if (!enc || !enc->enc || !tex || !tex->tex) return;
+    enc->enc->generateMipmapsForTexture(tex->tex);
+}
+
+void
+eden_vkm_blit_enc_synchronize_buffer(eden_vkm_blit_enc_t *enc, eden_vkm_buffer_t *buf) {
+    if (!enc || !enc->enc || !buf || !buf->buf) return;
+    enc->enc->synchronize(buf->buf);
+}
+
+void
+eden_vkm_blit_enc_synchronize_texture(eden_vkm_blit_enc_t *enc, eden_vkm_texture_t *tex) {
+    if (!enc || !enc->enc || !tex || !tex->tex) return;
+    enc->enc->synchronize(tex->tex);
 }
 
 void
