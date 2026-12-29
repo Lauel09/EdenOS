@@ -1,0 +1,76 @@
+{
+  "$schema_version": 2,
+  "license": "MPL-2.0",
+  "name": "EdenOS Harmony Shared Accents",
+  "defaultThemeId": "modern",
+  "defaultAccent": "Teal",
+  "defaultBackdropBlur": false,
+  "accents": {
+    "Teal": {
+      "id": 0,
+      "lightFill": "#0F766E",
+      "lightText": "#0F766E",
+      "darkFill": "#0F766E",
+      "darkText": "#2DD4BF",
+      "hcLightFill": "#0A524C",
+      "hcLightText": "#0A524C",
+      "hcDarkFill": "#0F766E",
+      "hcDarkText": "#5EEAD4"
+    },
+    "Sage": {
+      "id": 1,
+      "lightFill": "#3F6212",
+      "lightText": "#3F6212",
+      "darkFill": "#3F6212",
+      "darkText": "#A3E635",
+      "hcLightFill": "#2E4A0B",
+      "hcLightText": "#2E4A0B",
+      "hcDarkFill": "#3F6212",
+      "hcDarkText": "#BEF264"
+    },
+    "Amber": {
+      "id": 2,
+      "lightFill": "#B45309",
+      "lightText": "#9A4607",
+      "darkFill": "#B45309",
+      "darkText": "#FBBF24",
+      "hcLightFill": "#78350F",
+      "hcLightText": "#78350F",
+      "hcDarkFill": "#B45309",
+      "hcDarkText": "#FDE047"
+    },
+    "Terracotta": {
+      "id": 3,
+      "lightFill": "#C2410C",
+      "lightText": "#B23A0A",
+      "darkFill": "#C2410C",
+      "darkText": "#FB923C",
+      "hcLightFill": "#9A3412",
+      "hcLightText": "#9A3412",
+      "hcDarkFill": "#C2410C",
+      "hcDarkText": "#FDBA74"
+    },
+    "Indigo": {
+      "id": 4,
+      "lightFill": "#3730A3",
+      "lightText": "#3730A3",
+      "darkFill": "#3730A3",
+      "darkText": "#818CF8",
+      "hcLightFill": "#28227A",
+      "hcLightText": "#28227A",
+      "hcDarkFill": "#4338CA",
+      "hcDarkText": "#A5B4FC"
+    },
+    "Graphite": {
+      "id": 5,
+      "lightFill": "#44403C",
+      "lightText": "#44403C",
+      "darkFill": "#57534E",
+      "darkText": "#A8A29E",
+      "hcLightFill": "#292524",
+      "hcLightText": "#292524",
+      "hcDarkFill": "#57534E",
+      "hcDarkText": "#D6D3D1"
+    }
+  }
+}
