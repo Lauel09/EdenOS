@@ -164,6 +164,7 @@ set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 . "$ROOT/tools/lib/qemu.sh"
+. "$ROOT/tools/lib/denim.sh"
 . "$ROOT/tools/lib/log.sh"
 LOG_COMPONENT=xnu-boot
 BUILD_DIR="$ROOT/../build"
@@ -552,10 +553,8 @@ fi
 
 ensure_denim_stamp() {
     _stampbin="$OUT/.stamp-denim"
-    _denim=$(command -v denim 2>/dev/null || true)
-    [ -n "$_denim" ] || _denim="$HOME/.local/bin/denim"
-    [ -x "$_denim" ] ||
-        log_fatal "EDEN_STAMP=denim needs the denim compiler (~/.local/bin/denim)" 2
+    eden_denim_select || exit 2
+    _denim=$EDEN_DENIM_BIN
     _stale=0
     [ -x "$_stampbin" ] || _stale=1
     if [ "$_stale" = 0 ]; then
@@ -581,10 +580,8 @@ run_stamp() {
 
 ensure_denim_symaudit() {
     _symbin="$OUT/.symaudit-denim"
-    _denim=$(command -v denim 2>/dev/null || true)
-    [ -n "$_denim" ] || _denim="$HOME/.local/bin/denim"
-    [ -x "$_denim" ] ||
-        log_fatal "EDEN_SYMAUDIT=denim needs the denim compiler (~/.local/bin/denim)" 2
+    eden_denim_select || exit 2
+    _denim=$EDEN_DENIM_BIN
     _stale=0
     [ -x "$_symbin" ] || _stale=1
     if [ "$_stale" = 0 ]; then
@@ -1094,10 +1091,8 @@ fi
 
 ensure_denim_usbdisk() {
     _usbdiskbin="$OUT/usbdisk-denim"
-    _denim=$(command -v denim 2>/dev/null || true)
-    [ -n "$_denim" ] || _denim="$HOME/.local/bin/denim"
-    [ -x "$_denim" ] ||
-        log_fatal "EDEN_USBDISK=denim needs the denim compiler (~/.local/bin/denim)" 1
+    eden_denim_select || exit 1
+    _denim=$EDEN_DENIM_BIN
     _stale=0
     [ -x "$_usbdiskbin" ] || _stale=1
     if [ "$_stale" = 0 ]; then
