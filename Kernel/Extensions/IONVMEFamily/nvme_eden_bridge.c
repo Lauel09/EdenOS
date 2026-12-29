@@ -130,37 +130,30 @@ nvme_eden_device_shutdown(void *vdev)
 static int
 nvme_eden_admin_has_work(struct nvme_controller *ctrlr)
 {
+    struct nvme_qpair *qpair = &ctrlr->adminq;
     struct nvme_tracker *tr;
+    int busy = 0;
 
-    if (!STAILQ_EMPTY(&ctrlr->adminq.queued_req))
-        return (1);
-    /*
-     * Async event requests stay outstanding for the life of the controller.
-     * They are polled periodically by the host layer, but must not keep the
-     * poll thread spinning while no I/O or other admin command is active.
-     */
-    TAILQ_FOREACH(tr, &ctrlr->adminq.outstanding_tr, tailq) {
-        if (tr->req == NULL ||
-            tr->req->cmd.opc != NVME_OPC_ASYNC_EVENT_REQUEST)
-            return (1);
+    mtx_lock(&qpair->lock);
+    if (!STAILQ_EMPTY(&qpair->queued_req)) {
+        busy = 1;
+    } else {
+        /*
+         * Async event requests stay outstanding for the life of the
+         * controller.  They are polled periodically by the host layer, but
+         * must not keep the poll thread spinning while no I/O or other admin
+         * command is active.
+         */
+        TAILQ_FOREACH(tr, &qpair->outstanding_tr, tailq) {
+            if (tr->req == NULL ||
+                tr->req->cmd.opc != NVME_OPC_ASYNC_EVENT_REQUEST) {
+                busy = 1;
+                break;
+            }
+        }
     }
-    return (0);
-}
-
-static int
-nvme_eden_qpair_has_completion(struct nvme_qpair *qpair)
-{
-    uint16_t status;
-
-    if (qpair->cpl == NULL)
-        return (0);
-#if defined(__aarch64__)
-    __asm__ volatile("dmb ishld" ::: "memory");
-#else
-    __asm__ volatile("" ::: "memory");
-#endif
-    status = le16toh(*(volatile uint16_t *)&qpair->cpl[qpair->cq_head].status);
-    return (NVME_STATUS_GET_P(status) == qpair->phase);
+    mtx_unlock(&qpair->lock);
+    return (busy);
 }
 
 int
@@ -171,33 +164,10 @@ nvme_eden_device_poll(void *vdev)
     int done = 0;
     int i;
 
-    if (nvme_eden_qpair_has_completion(&ctrlr->adminq) &&
-        nvme_qpair_process_completions(&ctrlr->adminq))
+    if (nvme_qpair_process_completions(&ctrlr->adminq))
         done = 1;
     for (i = 0; i < ctrlr->num_io_queues; i++) {
         if (ctrlr->ioq != NULL && ctrlr->ioq[i].cpl &&
-            nvme_eden_qpair_has_completion(&ctrlr->ioq[i]) &&
-            nvme_qpair_process_completions(&ctrlr->ioq[i]))
-            done = 1;
-    }
-    return (done);
-}
-
-int
-nvme_eden_device_poll_active(void *vdev)
-{
-    struct eden_device *dev = vdev;
-    struct nvme_controller *ctrlr = &dev->ctrlr;
-    int done = 0;
-    int i;
-
-    if (nvme_eden_admin_has_work(ctrlr) &&
-        nvme_eden_qpair_has_completion(&ctrlr->adminq) &&
-        nvme_qpair_process_completions(&ctrlr->adminq))
-        done = 1;
-    for (i = 0; i < ctrlr->num_io_queues; i++) {
-        if (ctrlr->ioq != NULL && ctrlr->ioq[i].cpl &&
-            nvme_eden_qpair_has_completion(&ctrlr->ioq[i]) &&
             nvme_qpair_process_completions(&ctrlr->ioq[i]))
             done = 1;
     }

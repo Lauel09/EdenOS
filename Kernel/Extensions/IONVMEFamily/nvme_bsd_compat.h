@@ -317,7 +317,11 @@ long root_mounted(void);
     (head1)->stqh_first = (head2)->stqh_first; \
     (head1)->stqh_last = (head2)->stqh_last; \
     (head2)->stqh_first = swap_first; \
-    (head2)->stqh_last = swap_last; } while (0)
+    (head2)->stqh_last = swap_last; \
+    if ((head1)->stqh_first == NULL) \
+        (head1)->stqh_last = &(head1)->stqh_first; \
+    if ((head2)->stqh_first == NULL) \
+        (head2)->stqh_last = &(head2)->stqh_first; } while (0)
 
 /* locks */
 #define MA_OWNED 0x0001

@@ -292,15 +292,9 @@ IONVMEController::pollEntry(void *param, wait_result_t wr)
 void
 IONVMEController::pollLoop(void)
 {
-    UInt32 pollTicks = 0;
-
     while (!fStopping) {
         if (fDevice != NULL && nvme_eden_device_pending(fDevice)) {
-            bool fullPoll = ((++pollTicks & 63) == 0);
-            bool done = fullPoll ?
-                nvme_eden_device_poll(fDevice) :
-                nvme_eden_device_poll_active(fDevice);
-            if (!done)
+            if (!nvme_eden_device_poll(fDevice))
                 IODelay(15);
         } else {
             AbsoluteTime deadline;

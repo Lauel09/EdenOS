@@ -5,7 +5,6 @@ License: BSD-2-Clause (copyright and SPDX notices kept in every copied file)
 
 Copied unchanged (BSD-2-Clause):
   nvme.c
-  nvme.h
   nvme_ctrlr_cmd.c
   nvme_ns.c
   nvme_ns_cmd.c
@@ -13,6 +12,8 @@ Copied unchanged (BSD-2-Clause):
   nvme_linux.h
 
 Copied and modified for EdenOS recovery (BSD-2-Clause):
+  nvme.h         - cast sv to uint32_t before shifting by 31 in
+                   nvme_admin_set_feature_cmd().
   nvme_ctrlr.c   - exported nvme_ctrlr_fail(), quiesce the IOKit device
                    before completing failed requests, and bound the
                    controller reset restart phase with reset_deadline.
@@ -22,7 +23,8 @@ Copied and modified for EdenOS recovery (BSD-2-Clause):
                    and reset enable, and fail a stuck reset from the qpair
                    timeout.  Test-hook calls and #ifdef NVME_EDEN_TEST_HOOK
                    lines are compiled only in the test kext build.
-  nvme_private.h - add reset_deadline and the nvme_ctrlr_fail() prototype.
+  nvme_private.h - add reset_deadline, fail_lock and the nvme_ctrlr_fail()
+                   prototype.
 
 Left out of the copy:
   nvme_pci.c     - replaced by the EdenOS IOKit PCI/BAR/DMA/IRQ layer

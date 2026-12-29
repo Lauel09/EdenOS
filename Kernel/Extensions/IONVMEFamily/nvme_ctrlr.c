@@ -258,7 +258,20 @@ void
 nvme_ctrlr_fail(struct nvme_controller *ctrlr, bool admin_also)
 {
 	int i;
+	bool fail_admin, fail_io;
 
+	/*
+	 * Failing can race with itself: a timeout fails the controller while
+	 * the reset task wakes up from the failed admin command and fails it
+	 * again.  Serialize so each queue is failed exactly once.
+	 */
+	mtx_lock(&ctrlr->fail_lock);
+	fail_io = !ctrlr->is_failed;
+	fail_admin = admin_also && !ctrlr->is_failed_admin;
+	if (!fail_io && !fail_admin) {
+		mtx_unlock(&ctrlr->fail_lock);
+		return;
+	}
 	/*
 	 * No need to disable queues before failing them. Failing is a superet
 	 * of disabling (though pedantically we'd abort the AERs silently with
@@ -275,14 +288,16 @@ nvme_ctrlr_fail(struct nvme_controller *ctrlr, bool admin_also)
 	 */
 	nvme_printf(ctrlr, "quiescing controller before failing commands\n");
 	nvme_eden_device_quiesce(ctrlr->dev);
-	if (admin_also)
+	if (fail_admin)
 		nvme_qpair_fail(&ctrlr->adminq);
-	if (ctrlr->ioq != NULL) {
+	if (fail_io && ctrlr->ioq != NULL) {
 		for (i = 0; i < ctrlr->num_io_queues; i++) {
 			nvme_qpair_fail(&ctrlr->ioq[i]);
 		}
 	}
-	nvme_notify_fail(ctrlr);
+	mtx_unlock(&ctrlr->fail_lock);
+	if (fail_io)
+		nvme_notify_fail(ctrlr);
 }
 
 /*
@@ -1872,6 +1887,7 @@ nvme_ctrlr_construct(struct nvme_controller *ctrlr, device_t dev)
 	    NVME_IOSQES_128 : NVME_IOSQES_64;
 
 	mtx_init(&ctrlr->lock, "nvme ctrlr lock", NULL, MTX_DEF);
+	mtx_init(&ctrlr->fail_lock, "nvme ctrlr fail lock", NULL, MTX_DEF);
 	if (bus_get_domain(dev, &ctrlr->domain) != 0)
 		ctrlr->domain = 0;
 
@@ -2131,6 +2147,7 @@ nores:
 	if (ctrlr->alignment_splits)
 		counter_u64_free(ctrlr->alignment_splits);
 
+	mtx_destroy(&ctrlr->fail_lock);
 	mtx_destroy(&ctrlr->lock);
 }
 

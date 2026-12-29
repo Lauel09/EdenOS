@@ -233,6 +233,7 @@ struct nvme_controller {
 	device_t		dev;
 
 	struct mtx		lock;
+	struct mtx		fail_lock;
 	int			domain;
 	uint32_t		ready_timeout_in_ms;
 	uint32_t		quirks;

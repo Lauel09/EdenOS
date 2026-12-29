@@ -2349,7 +2349,7 @@ void	nvme_admin_set_feature_cmd(struct nvme_command *cmd, uint32_t nsid,
 {
 	cmd->opc = NVME_OPC_SET_FEATURES;
 	cmd->nsid = htole32(nsid);
-	cmd->cdw10 = htole32(((sv & 0x1) << 31) | feature);
+	cmd->cdw10 = htole32(((uint32_t)(sv & 0x1) << 31) | feature);
 	cmd->cdw11 = htole32(cdw11);
 	cmd->cdw12 = htole32(cdw12);
 	cmd->cdw13 = htole32(cdw13);

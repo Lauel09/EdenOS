@@ -167,7 +167,6 @@ int nvme_eden_device_attach(void *dev);
 int nvme_eden_device_detach(void *dev);
 void nvme_eden_device_shutdown(void *dev);
 int nvme_eden_device_poll(void *dev);
-int nvme_eden_device_poll_active(void *dev);
 int nvme_eden_device_pending(void *dev);
 struct eden_platform *nvme_eden_device_platform(void *dev);
 void nvme_eden_device_quiesce(void *dev);
