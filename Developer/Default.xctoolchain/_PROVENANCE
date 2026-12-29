@@ -1,32 +1,26 @@
-Imported from GitHub: apple-oss-distributions/cctools.git
-Tag: cctools-1022.2
-Commit: 97e467d9a983e279f8a2caf107bf3a8ede52c009
-- cctools/ar (SPDX:APSL-2.0)
-- cctools/efitools (SPDX:APSL-2.0)
-- cctools/gprof (SPDX:APSL-2.0)
-- cctools/include (SPDX:APSL-2.0)
-- cctools/libmacho (SPDX:APSL-2.0)
-- cctools/libstuff (SPDX:APSL-2.0)
-- cctools/man (SPDX:APSL-2.0)
-- cctools/misc (SPDX:APSL-2.0)
-- cctools/otool (SPDX:APSL-2.0)
-Left out: cctools/ld, cctools/tests, cctools/libstuff_test, cctools/xcode, cctools/cctools.xcodeproj, cctools/libmacho/*.ofileList
-Removed old PureDarwin-only cctools/as, cctools/cbtlibs, cctools/m4; installed as is Apple's misc/as
-
 Imported from GitHub: PureDarwin/PureDarwin.git
-- dtrace_ctf (SPDX:APSL-1.1,SPDX:CDDL-1.0,SPDX:LGPL-2.0)
-- mig (SPDX:APSL-2.0)
+- cctools (SPDX:APSL-2.0)
 - cmake
+- unifdef (SPDX:BSD-2-Clause)
+
+Imported from GitHub: https://github.com/apple-oss-distributions/bootstrap_cmds.git
+Tag: bootstrap_cmds-138
+Commit: c71d2d72f48995baaea76148f61002e5299841de
+- mig (SPDX:APSL-2.0)
+
+Imported from GitHub: https://github.com/apple-oss-distributions/xar.git
+Tag: xar-503
+Commit: 3efbc308e3699a4ab8258fd769f5853bae91a2dc
 - xar (SPDX:BSD-3-Clause)
+
+Imported from GitHub: https://github.com/apple-oss-distributions/dtrace.git
+Tag: dtrace-413
+Commit: 4e57fe5c4dcf71e455817e7f26fc1f68e6eb4fe2
+- dtrace_ctf (SPDX:APSL-2.0,SPDX:APSL-1.1,SPDX:CDDL-1.0,SPDX:LGPL-2.1)
 
 Imported from GitHub: apple-opensource/ld64.git
 Tag: 609
 - cctools/ld64 (SPDX:APSL-2.0)
-
-Imported from GitHub: apple-oss-distributions/developer_cmds.git
-Tag: developer_cmds-89
-Commit: e8d73a44a7539cfa8fdc5aa4f5634aaea020661a
-- unifdef (unifdef 2.12, SPDX:BSD-2-Clause; imported unifdef.c, unifdef.h, tree.h, version.h; left out tests, man page, Xcode helper, unifdefall.sh)
 
 Imported from GitHub: https://github.com/swiftlang/llvm-project.git
 Tag: swift-6.0-RELEASE
