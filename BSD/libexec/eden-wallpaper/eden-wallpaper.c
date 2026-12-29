@@ -538,8 +538,8 @@ main(int argc, char *argv[])
         pref = prefbuf;
     }
     if (!read_selected_from_pref(pref, selected, sizeof(selected))) {
-        send_reply(WP_STATUS_FALLBACK, width, height, NULL);
-        return 0;
+        snprintf(selected, sizeof(selected),
+                 "/System/Library/Desktop Pictures/Eden Meadow.jpg");
     }
 
     size_t npix = (size_t)width * (size_t)height;

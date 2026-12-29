@@ -61,14 +61,14 @@ stage-arm64: arm64
 	          "$(SYSROOT_ARM64)/System/Library/Desktop Pictures"
 	rm -rf "$(SYSROOT_ARM64)/System/Applications/$(APP_BUNDLE)"
 	cp -R "$(OUT_DIR)/arm64/$(APP_BUNDLE)" "$(SYSROOT_ARM64)/System/Applications/$(APP_BUNDLE)"
-	cp -f "$(WALLPAPERS_DIR)"/*.png "$(SYSROOT_ARM64)/System/Library/Desktop Pictures/"
+	cp -f "$(WALLPAPERS_DIR)"/*.png "$(WALLPAPERS_DIR)"/*.jpg "$(SYSROOT_ARM64)/System/Library/Desktop Pictures/"
 
 stage-amd64: amd64
 	@mkdir -p "$(SYSROOT_AMD64)/System/Applications" \
 	          "$(SYSROOT_AMD64)/System/Library/Desktop Pictures"
 	rm -rf "$(SYSROOT_AMD64)/System/Applications/$(APP_BUNDLE)"
 	cp -R "$(OUT_DIR)/amd64/$(APP_BUNDLE)" "$(SYSROOT_AMD64)/System/Applications/$(APP_BUNDLE)"
-	cp -f "$(WALLPAPERS_DIR)"/*.png "$(SYSROOT_AMD64)/System/Library/Desktop Pictures/"
+	cp -f "$(WALLPAPERS_DIR)"/*.png "$(WALLPAPERS_DIR)"/*.jpg "$(SYSROOT_AMD64)/System/Library/Desktop Pictures/"
 
 stage: stage-arm64 stage-amd64
 
