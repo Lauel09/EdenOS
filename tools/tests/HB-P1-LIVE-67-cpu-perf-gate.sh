@@ -22,8 +22,11 @@ SELF_TEST=0
 ARCH_ARG="arm64"
 RUNS=3
 SMP="${EDEN_PERF_SMP:-4}"
+HIDPI="${EDEN_PERF_HIDPI:-2}"
 JSON_OUT=""
 MAX_LOAD=""
+REUSE_IMG_DIR=""
+SAVE_RUN_LOG=""
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -50,6 +53,11 @@ while [ "$#" -gt 0 ]; do
             SMP="$2"
             shift 2
             ;;
+        --hidpi)
+            [ "$#" -ge 2 ] || gate_die "--hidpi requires 1 or 2"
+            HIDPI="$2"
+            shift 2
+            ;;
         --json-out)
             [ "$#" -ge 2 ] || gate_die "--json-out requires a path"
             JSON_OUT="$2"
@@ -58,6 +66,16 @@ while [ "$#" -gt 0 ]; do
         --max-load)
             [ "$#" -ge 2 ] || gate_die "--max-load requires a numeric threshold"
             MAX_LOAD="$2"
+            shift 2
+            ;;
+        --reuse-img-dir)
+            [ "$#" -ge 2 ] || gate_die "--reuse-img-dir requires a directory"
+            REUSE_IMG_DIR="$2"
+            shift 2
+            ;;
+        --save-run-log)
+            [ "$#" -ge 2 ] || gate_die "--save-run-log requires a path"
+            SAVE_RUN_LOG="$2"
             shift 2
             ;;
         -h|--help)
@@ -168,11 +186,13 @@ fi
 T=$(mktemp -d /tmp/eden-p1-live-67.XXXXXX)
 SLOT=""
 QPID=""
+STAGED_APPKIT_PROBE=""
 cleanup() {
     if [ -n "$QPID" ]; then
         kill "$QPID" 2>/dev/null || true
         wait "$QPID" 2>/dev/null || true
     fi
+    [ -z "$STAGED_APPKIT_PROBE" ] || rm -f "$STAGED_APPKIT_PROBE"
     [ -z "$SLOT" ] || rm -rf "${GATE_COORD:?}/bootslot.${SLOT:?}"
     rm -rf "${T:?}"
 }
@@ -194,18 +214,114 @@ while [ -z "$SLOT" ]; do
 done
 printf 'P1-LIVE-67-cpu-perf %s %s\n' "$$" "$(date)" > "$GATE_COORD/bootslot.$SLOT/owner"
 
-gate_info "Preparing arm64 2x disk image from current sysroot (once for $RUNS runs)"
-IMG_DIR="$T/img"
-mkdir -p "$IMG_DIR"
-sh "$GATE_ROOT/tools/qemu/eden-desktop.sh" \
-    --arch arm64 --autologin --headless --img-dir "$IMG_DIR" --prepare-img \
-    --preset 2560x1600 --hidpi 2 --smp "$SMP" > "$T/prepare-img.log" 2>&1 \
-    || { tail -n 30 "$T/prepare-img.log" >&2 || true; gate_die "Failed to prepare arm64 disk image"; }
+case "$HIDPI" in
+    1) PRESET="1280x800" ;;
+    2) PRESET="2560x1600" ;;
+    *) gate_die "--hidpi must be 1 or 2 (got $HIDPI)" ;;
+esac
+
+if [ -n "$REUSE_IMG_DIR" ]; then
+    IMG_DIR="$REUSE_IMG_DIR"
+    gate_info "Reusing prepared arm64 ${HIDPI}x ($PRESET) disk image from $IMG_DIR"
+else
+    # Build inline AppKit small-dirty-rect helper so appkit_dirty_rect measures
+    # AppKit double-buffering & dirty-rect flushing directly.
+    cat > "$T/p1_live67_appkit_dirty.m" <<'OBJC'
+#import <AppKit/AppKit.h>
+#import <CoreGraphics/CoreGraphics.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <unistd.h>
+
+@interface P1DirtyView : NSView
+@property (nonatomic, assign) uint32_t tick;
+@end
+
+@implementation P1DirtyView
+- (BOOL)isOpaque { return YES; }
+- (void)drawRect:(NSRect)dirtyRect {
+    CGContextRef ctx = [[NSGraphicsContext currentContext] CGContext];
+    if (!ctx) return;
+    if (self.tick == 0) {
+        CGContextSetRGBFillColor(ctx, 0.18, 0.22, 0.28, 1.0);
+        CGContextFillRect(ctx, NSRectToCGRect([self bounds]));
+    }
+    CGFloat r = (CGFloat)((self.tick * 29u + 40u) & 0xFFu) / 255.0;
+    CGFloat g = (CGFloat)((self.tick * 53u + 80u) & 0xFFu) / 255.0;
+    CGFloat b = (CGFloat)((self.tick * 97u + 120u) & 0xFFu) / 255.0;
+    CGContextSetRGBFillColor(ctx, r, g, b, 1.0);
+    CGContextFillRect(ctx, NSRectToCGRect(dirtyRect));
+}
+@end
+
+int main(void) {
+    @autoreleasepool {
+        [NSApplication sharedApplication];
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+        [NSApp finishLaunching];
+        NSWindow *win = [[NSWindow alloc]
+            initWithContentRect:NSMakeRect(220, 100, 800, 600)
+                      styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable)
+                        backing:NSBackingStoreBuffered
+                          defer:NO];
+        [win setTitle:@"AppKit Dirty Rect Perf"];
+        [win setOpaque:YES];
+        P1DirtyView *v = [[P1DirtyView alloc] initWithFrame:NSMakeRect(0, 0, 800, 600)];
+        v.tick = 0;
+        [win setContentView:v];
+        [win makeKeyAndOrderFront:nil];
+        [v displayRectIgnoringOpacity:[v bounds]];
+        [v displayRectIgnoringOpacity:[v bounds]];
+        fprintf(stderr, "P1_LIVE67_APPKIT_READY\n");
+        fflush(stderr);
+
+        NSRect smallRect = NSMakeRect(368, 268, 64, 64);
+        for (uint32_t i = 1; i <= 90; i++) {
+            v.tick = i;
+            [v displayRectIgnoringOpacity:smallRect];
+            usleep(16000);
+        }
+        [win close];
+        fprintf(stderr, "P1_LIVE67_APPKIT_DONE\n");
+        fflush(stderr);
+    }
+    return 0;
+}
+OBJC
+    _sys="$GATE_BUILD/sysroot-arm64"
+    _sdk="$GATE_BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
+    _tc="$GATE_BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin"
+    mkdir -p "$_sys/usr/local/bin"
+    STAGED_APPKIT_PROBE="$_sys/usr/local/bin/p1_live67_appkit_dirty"
+    "$_tc/clang" -arch arm64 --target=arm64-apple-darwin -fobjc-exceptions -fobjc-arc -O2 \
+        -Wno-deprecated-declarations -Wno-ignored-pragmas -Wno-nullability-completeness \
+        -mmacosx-version-min=10.15 --sysroot="$_sdk" --ld-path="$_tc/ld64" \
+        -I"$GATE_ROOT" -I"$GATE_ROOT/Frameworks" -I"$GATE_ROOT/PrivateFrameworks" \
+        -isystem "$_sys/usr/include" \
+        -L"$_sdk/usr/lib/system" -L"$_sys/usr/lib" \
+        -F"$_sys/System/Library/Frameworks" \
+        -F"$_sys/System/Library/PrivateFrameworks" \
+        "$T/p1_live67_appkit_dirty.m" \
+        -framework Foundation -framework AppKit -framework CoreGraphics \
+        -framework CoreFoundation -lobjc -lSystem \
+        -o "$STAGED_APPKIT_PROBE" > "$T/build-appkit-probe.log" 2>&1 \
+        || { tail -n 40 "$T/build-appkit-probe.log" >&2 || true; gate_die "Failed to build AppKit dirty-rect helper"; }
+
+    gate_info "Preparing arm64 ${HIDPI}x ($PRESET) disk image from current sysroot (once for $RUNS runs)"
+    IMG_DIR="$T/img"
+    mkdir -p "$IMG_DIR"
+    sh "$GATE_ROOT/tools/qemu/eden-desktop.sh" \
+        --arch arm64 --autologin --headless --img-dir "$IMG_DIR" --prepare-img \
+        --preset "$PRESET" --hidpi "$HIDPI" --smp "$SMP" > "$T/prepare-img.log" 2>&1 \
+        || { tail -n 30 "$T/prepare-img.log" >&2 || true; gate_die "Failed to prepare arm64 disk image"; }
+    rm -f "$STAGED_APPKIT_PROBE"
+    STAGED_APPKIT_PROBE=""
+fi
 
 RUN_ARGS=""
 r=1
 while [ "$r" -le "$RUNS" ]; do
-    gate_info "Run $r/$RUNS (arm64 HVF 2x 2560x1600, smp=$SMP)"
+    gate_info "Run $r/$RUNS (arm64 HVF ${HIDPI}x $PRESET, smp=$SMP)"
     SER="$T/serial-$r.log"
     RUN_LOG="$T/run-$r.log"
     QMP="$T/qmp-$r"
@@ -215,12 +331,12 @@ while [ "$r" -le "$RUNS" ]; do
 
     sh "$GATE_ROOT/tools/qemu/eden-desktop.sh" \
         --arch arm64 --autologin --headless --img-dir "$IMG_DIR" --reuse-img \
-        --preset 2560x1600 --hidpi 2 --smp "$SMP" \
+        --preset "$PRESET" --hidpi "$HIDPI" --smp "$SMP" \
         --qmp "pipe:$QMP" --serial-log "$SER" > "$T/qemu-$r.log" 2>&1 </dev/null &
     QPID=$!
 
     drive_rc=0
-    timeout 400 python3 - "$GATE_ROOT" "$QMP" "$SER" "$SHOTS" "$RUN_LOG" <<'PY' \
+    timeout 400 python3 - "$GATE_ROOT" "$QMP" "$SER" "$SHOTS" "$RUN_LOG" "$HIDPI" <<'PY' \
         > "$T/driver-$r.log" 2>&1 || drive_rc=$?
 import re
 import sys
@@ -237,7 +353,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(gate_root / "tools/tests/desktop-e2e"))
 from qmp_driver import PANIC_PATTERNS, QMPDriver  # noqa: E402
 
-SCALE = 2
+SCALE = int(sys.argv[6])
 W, H = 1280, 800
 DOCK_Y = 756
 DOCK_ALACRITTY = 488
@@ -448,6 +564,19 @@ for _ in range(18):
     time.sleep(0.025)
 time.sleep(0.4)
 
+# 6. appkit_dirty_rect (AppKit 800x600 window redrawing a 64x64 pt area at 60 Hz)
+focus_alacritty()
+n_ak = len(read_serial())
+q.type_text(
+    "\n /usr/local/bin/p1_live67_appkit_dirty >/dev/console 2>&1 & "
+    "P=$!; sleep 0.3; echo appkit_dirty_rect >/tmp/.eden_perf_reset; wait $P\n"
+)
+if not wait_serial(r"NEON-CA perf-reset scenario=appkit_dirty_rect\b", n_ak, 20.0):
+    raise RuntimeError("SkyLightServer did not acknowledge perf-reset for appkit_dirty_rect")
+if not wait_serial(r"P1_LIVE67_APPKIT_DONE", n_ak, 25.0):
+    raise RuntimeError("appkit_dirty_rect helper did not complete")
+time.sleep(0.2)
+
 # Flush final scenario stats.
 trigger_perf_reset("end")
 q.close()
@@ -472,6 +601,14 @@ PY
 
     gate_info "Run $r stage breakdown (NEON-CA perf lines):"
     grep -a "NEON-CA perf" "$SER" | tail -n 30 || true
+
+    if [ -n "$SAVE_RUN_LOG" ]; then
+        if [ "$RUNS" -eq 1 ]; then
+            cp "$RUN_LOG" "$SAVE_RUN_LOG"
+        else
+            cp "$RUN_LOG" "${SAVE_RUN_LOG}.${r}"
+        fi
+    fi
 
     RUN_ARGS="$RUN_ARGS --run-log $RUN_LOG"
     r=$((r + 1))

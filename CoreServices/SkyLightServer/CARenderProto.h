@@ -341,12 +341,19 @@ typedef struct ca_msg_dispinfo_rep {
     uint32_t last_frame_crc;
 } ca_msg_dispinfo_rep_t;
 
+#define CA_WIN_SET_SURFACE_FLAG_DIRTY_RECT (1u << 0)
+#define CA_WIN_SET_SURFACE_FLAG_DROP_PREV (1u << 1)
+
 typedef struct ca_msg_win_set_surface_req {
     mach_msg_header_t header;
     mach_msg_body_t body;
     mach_msg_port_descriptor_t surface_port;
     uint32_t wid;
     uint32_t flags;
+    int32_t dirty_x;
+    int32_t dirty_y;
+    int32_t dirty_w;
+    int32_t dirty_h;
 } ca_msg_win_set_surface_req_t;
 
 typedef struct ca_msg_win_set_attrs_req {
@@ -419,6 +426,7 @@ typedef struct ca_msg_win_state_rep {
     char active_title[CA_TITLE_MAX];
     uint32_t hover_button;   /* 0=none, 1=close, 2=minimize, 3=zoom */
     uint32_t pressed_button; /* 0=none, 1=close, 2=minimize, 3=zoom */
+    uint32_t live_resizing;  /* 1 while WM drag-resize is active */
 } ca_msg_win_state_rep_t;
 
 typedef struct ca_msg_desktop_ctrl_req {

@@ -1305,8 +1305,11 @@ int SLSSetWindowShape(CGSConnectionID cid, CGSWindowID wid, float offsetX,
     return ret;
 }
 
-int SLSGetWindowBounds(CGSConnectionID cid, CGSWindowID wid, void *bounds)
+int SLSGetWindowBoundsAndLiveResize(CGSConnectionID cid, CGSWindowID wid, void *bounds,
+                                    int *outLiveResizing)
 {
+    if (outLiveResizing != NULL)
+        *outLiveResizing = 0;
     if (bounds == NULL)
         return kSLSErrorIllegalArgument;
     if (wid == 0)
@@ -1326,6 +1329,8 @@ int SLSGetWindowBounds(CGSConnectionID cid, CGSWindowID wid, void *bounds)
                 w.y = (double)srep.rep.y;
                 w.w = (double)srep.rep.w;
                 w.h = (double)srep.rep.h;
+                if (outLiveResizing != NULL)
+                    *outLiveResizing = (srep.rep.live_resizing != 0u) ? 1 : 0;
                 pthread_mutex_lock(&sls_lock);
                 struct sls_window *wp = sls_find_locked(wid);
                 if (wp != NULL) {
@@ -1353,6 +1358,8 @@ int SLSGetWindowBounds(CGSConnectionID cid, CGSWindowID wid, void *bounds)
         if (sls_raw_rpc(&target, &sreq, sizeof(sreq), CA_MSG_WIN_GET_STATE,
                         &srep, sizeof(srep)) == kSLSErrorSuccess &&
             srep.rep.status == 0 && srep.rep.w > 0 && srep.rep.h > 0) {
+            if (outLiveResizing != NULL)
+                *outLiveResizing = (srep.rep.live_resizing != 0u) ? 1 : 0;
             double *d = (double *)bounds;
             d[0] = (double)srep.rep.x;
             d[1] = (double)srep.rep.y;
@@ -1373,6 +1380,11 @@ int SLSGetWindowBounds(CGSConnectionID cid, CGSWindowID wid, void *bounds)
     if (sls_win_exchange(&target, req, 36, 68) != 0 || h->msgh_id != 30159)
         return kSLSErrorFailure;
     return (int)req[8];
+}
+
+int SLSGetWindowBounds(CGSConnectionID cid, CGSWindowID wid, void *bounds)
+{
+    return SLSGetWindowBoundsAndLiveResize(cid, wid, bounds, NULL);
 }
 
 int SLSMoveWindow(CGSConnectionID cid, CGSWindowID wid, const CGPoint *origin)
@@ -3286,8 +3298,8 @@ int SLSFlushWindow(CGSConnectionID cid, CGSWindowID wid, CGSRegionRef region,
     return sls_win_rpc(&target, &req, sizeof(req), CA_MSG_WIN_FLUSH, 0, NULL);
 }
 
-int SLSSetWindowSurfacePort(CGSConnectionID cid, CGSWindowID wid,
-                            mach_port_t surfacePort)
+int SLSSetWindowSurfacePortInRect(CGSConnectionID cid, CGSWindowID wid,
+                                  mach_port_t surfacePort, CGRect dirtyRect)
 {
     struct sls_window w;
     if (!sls_window_copy(wid, &w))
@@ -3303,20 +3315,61 @@ int SLSSetWindowSurfacePort(CGSConnectionID cid, CGSWindowID wid,
         ? MACH_MSG_TYPE_COPY_SEND : 0;
     req.surface_port.type = MACH_MSG_PORT_DESCRIPTOR;
     req.wid = wid;
+    if (dirtyRect.size.width > 0.0 && dirtyRect.size.height > 0.0) {
+        req.flags = CA_WIN_SET_SURFACE_FLAG_DIRTY_RECT;
+        req.dirty_x = (int32_t)dirtyRect.origin.x;
+        req.dirty_y = (int32_t)dirtyRect.origin.y;
+        req.dirty_w = (int32_t)dirtyRect.size.width;
+        req.dirty_h = (int32_t)dirtyRect.size.height;
+    }
     return sls_win_rpc(&target, &req, sizeof(req), CA_MSG_WIN_SET_SURFACE, 1, NULL);
+}
+
+int SLSSetWindowSurfacePort(CGSConnectionID cid, CGSWindowID wid,
+                            mach_port_t surfacePort)
+{
+    CGRect empty = {{0.0, 0.0}, {0.0, 0.0}};
+    return SLSSetWindowSurfacePortInRect(cid, wid, surfacePort, empty);
+}
+
+int SLSSetWindowSurfaceInRect(CGSConnectionID cid, CGSWindowID wid,
+                              IOSurfaceRef surface, CGRect dirtyRect)
+{
+    CGRect empty = {{0.0, 0.0}, {0.0, 0.0}};
+    if (surface == NULL)
+        return SLSSetWindowSurfacePortInRect(cid, wid, MACH_PORT_NULL, empty);
+    mach_port_t port = IOSurfaceCreateMachPort(surface);
+    if (port == MACH_PORT_NULL)
+        return kSLSErrorFailure;
+    int rc = SLSSetWindowSurfacePortInRect(cid, wid, port, dirtyRect);
+    mach_port_deallocate(mach_task_self(), port);
+    return rc;
 }
 
 int SLSSetWindowSurface(CGSConnectionID cid, CGSWindowID wid,
                         IOSurfaceRef surface)
 {
-    if (surface == NULL)
-        return SLSSetWindowSurfacePort(cid, wid, MACH_PORT_NULL);
-    mach_port_t port = IOSurfaceCreateMachPort(surface);
-    if (port == MACH_PORT_NULL)
+    CGRect empty = {{0.0, 0.0}, {0.0, 0.0}};
+    return SLSSetWindowSurfaceInRect(cid, wid, surface, empty);
+}
+
+int SLSDropWindowCachedSurface(CGSConnectionID cid, CGSWindowID wid)
+{
+    struct sls_window w;
+    if (!sls_window_copy(wid, &w))
         return kSLSErrorFailure;
-    int rc = SLSSetWindowSurfacePort(cid, wid, port);
-    mach_port_deallocate(mach_task_self(), port);
-    return rc;
+    struct sls_port_ref target = sls_port_for(cid, w.owner);
+    if (target.port == MACH_PORT_NULL)
+        return kSLSErrorFailure;
+    ca_msg_win_set_surface_req_t req;
+    memset(&req, 0, sizeof(req));
+    req.body.msgh_descriptor_count = 1;
+    req.surface_port.name = MACH_PORT_NULL;
+    req.surface_port.disposition = 0;
+    req.surface_port.type = MACH_MSG_PORT_DESCRIPTOR;
+    req.wid = wid;
+    req.flags = CA_WIN_SET_SURFACE_FLAG_DROP_PREV;
+    return sls_win_rpc(&target, &req, sizeof(req), CA_MSG_WIN_SET_SURFACE, 1, NULL);
 }
 int SLSDisableUpdate(CGSConnectionID cid) { (void)cid; return kSLSErrorSuccess; }
 void *SLSCopyWindowGroup(CGSConnectionID cid, CGSWindowID wid, long arg3,
