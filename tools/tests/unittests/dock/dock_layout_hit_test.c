@@ -66,7 +66,10 @@ static void test_content_sized_pill_and_scales(void) {
                 int seps = dock_layout_count_separators(groups, n);
 
                 dock_layout_metrics_t m;
-                dock_layout_compute_metrics(disp_w, disp_h, sc, classic, n, seps, &m);
+                dock_style_layout_metrics_t shelf_sm = {
+                0.0, 0.0, 0.0, 8.0, 9.0, 9.0, 4.5, 6.0, 1.0 / 6.0};
+            dock_layout_compute_metrics(disp_w, disp_h, sc, classic ? &shelf_sm : NULL, n, seps,
+                                        &m);
 
                 dock_layout_tile_t tiles[16];
                 dock_layout_rect_t pill, rest_pill;
@@ -127,7 +130,7 @@ static void test_input_rect_excludes_empty_space(void) {
         int disp_h = (int)llround(800.0 * sc);
 
         dock_layout_metrics_t m;
-        dock_layout_compute_metrics(disp_w, disp_h, sc, 0, n, seps, &m);
+        dock_layout_compute_metrics(disp_w, disp_h, sc, NULL, n, seps, &m);
 
         dock_layout_tile_t rest_tiles[8];
         dock_layout_rect_t rest_pill, rest_pill_copy, rest_input;
@@ -179,7 +182,7 @@ static void test_hover_anchoring_and_hit_testing(void) {
         int disp_h = (int)llround(800.0 * sc);
 
         dock_layout_metrics_t m;
-        dock_layout_compute_metrics(disp_w, disp_h, sc, 0, n, seps, &m);
+        dock_layout_compute_metrics(disp_w, disp_h, sc, NULL, n, seps, &m);
 
         dock_layout_tile_t rest_tiles[8];
         dock_layout_rect_t rest_pill, unused_pill;
@@ -256,7 +259,10 @@ static void test_popup_clears_magnified_icons(void) {
             int min_gap_px = hm_pt_to_px(DOCK_LAYOUT_POPUP_GAP_PT, sc);
 
             dock_layout_metrics_t m;
-            dock_layout_compute_metrics(disp_w, disp_h, sc, classic, n, seps, &m);
+            dock_style_layout_metrics_t shelf_sm = {
+                0.0, 0.0, 0.0, 8.0, 9.0, 9.0, 4.5, 6.0, 1.0 / 6.0};
+            dock_layout_compute_metrics(disp_w, disp_h, sc, classic ? &shelf_sm : NULL, n, seps,
+                                        &m);
 
             dock_layout_tile_t rest_tiles[8];
             dock_layout_rect_t rest_pill, unused_pill;
@@ -356,7 +362,7 @@ static void test_axis_generic_orientations(void) {
     const dock_orientation_t orients[] = {DOCK_ORIENT_BOTTOM, DOCK_ORIENT_LEFT, DOCK_ORIENT_RIGHT};
     for (size_t oi = 0; oi < sizeof(orients) / sizeof(orients[0]); oi++) {
         dock_layout_metrics_t m;
-        dock_layout_compute_metrics_orient(orients[oi], 1920, 1080, 1.0, 0, n, seps, 0.0,
+        dock_layout_compute_metrics_orient(orients[oi], 1920, 1080, 1.0, NULL, n, seps, 0.0,
                                            DOCK_LAYOUT_MAG_BOOST, &m);
         dock_layout_tile_t tiles[8];
         dock_layout_rect_t pill, rest_pill;

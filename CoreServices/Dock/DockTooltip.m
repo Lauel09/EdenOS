@@ -68,7 +68,7 @@ void dock_update_tooltip(dock_state_t *dock, int show, const char *text, int anc
     }
 
     if (!theme_snap.valid)
-        dock_surface_fallback_theme(&theme_snap, 0, CUIHarmonyThemeFamilyModern, 0);
+        (void)HSUIThemeLoadFallback(&theme_snap, false, false);
 
     double sc = hm_clamp_scale(raw_scale);
     double w_pt = dock_surface_measure_tooltip_pt(text, &theme_snap, sc);

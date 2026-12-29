@@ -213,7 +213,7 @@ void dock_render_stack(dock_state_t *dock) {
     dock_write_ready_file_snapshot(dock);
 
     if (!theme_snap.valid)
-        dock_surface_fallback_theme(&theme_snap, 0, CUIHarmonyThemeFamilyModern, 0);
+        (void)HSUIThemeLoadFallback(&theme_snap, false, false);
 
     double sc = hm_clamp_scale(raw_scale);
     (void)HSUISurfaceWindowSetFrame(win, hm_px_to_pt((double)X, sc), hm_px_to_pt((double)Y, sc),
@@ -285,7 +285,7 @@ void dock_open_stack_for_tile(dock_state_t *dock, int tile_idx) {
     pthread_mutex_unlock(&dock->lock);
 
     if (!theme_snap.valid)
-        dock_surface_fallback_theme(&theme_snap, 0, CUIHarmonyThemeFamilyModern, 0);
+        (void)HSUIThemeLoadFallback(&theme_snap, false, false);
 
     double sc = hm_clamp_scale(raw_scale);
     int box_w = hm_pt_to_px((double)STACK_MAX_W, sc);

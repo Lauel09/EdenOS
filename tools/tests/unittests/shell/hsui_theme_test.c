@@ -146,7 +146,8 @@ static void test_live_catalog_matrix(void) {
                                              false, false, &theme));
                 TEST_ASSERT(theme.valid);
                 TEST_ASSERT(theme.backdropBlurEnabled == false);
-                TEST_ASSERT(theme.classicBevel == (families[fi] == CUIHarmonyThemeFamilyClassic));
+                TEST_ASSERT((theme.metrics.bevelStrength > 0.0) ==
+                            (families[fi] == CUIHarmonyThemeFamilyClassic));
                 TEST_ASSERT(theme.palette.label.a > 0.5);
                 TEST_ASSERT(theme.palette.menuBackground.a > 0.5);
                 TEST_ASSERT(theme.metrics.spacingUnit > 0.0);
@@ -180,8 +181,8 @@ static void test_live_catalog_matrix(void) {
                                  CUIHarmonyAccentTeal, false, false, &modern));
     TEST_ASSERT(HSUIThemeLoadFor(CUIHarmonyThemeFamilyClassic, CUIHarmonyAppearanceLight,
                                  CUIHarmonyAccentTeal, false, false, &classic));
-    TEST_ASSERT(!modern.classicBevel && classic.classicBevel);
-    TEST_ASSERT(classic.metrics.classicBevelStrength > modern.metrics.classicBevelStrength);
+    TEST_ASSERT(modern.metrics.bevelStrength == 0.0 && classic.metrics.bevelStrength > 0.0);
+    TEST_ASSERT(classic.metrics.bevelStrength > modern.metrics.bevelStrength);
     TEST_ASSERT(modern.metrics.windowCornerRadius > classic.metrics.windowCornerRadius);
 
     /* Opt-in blur flag enables blur without changing default. */
@@ -248,7 +249,7 @@ static void test_failure_preserves_last_valid_and_queue_contract(void) {
     TEST_ASSERT(log.onExpectedQueue);
     TEST_ASSERT(log.lastTheme.valid);
     TEST_ASSERT(log.lastTheme.dark);
-    TEST_ASSERT(log.lastTheme.classicBevel);
+    TEST_ASSERT(log.lastTheme.metrics.bevelStrength > 0.0);
     TEST_ASSERT(log.lastTheme.accent == CUIHarmonyAccentAmber);
     TEST_ASSERT(log.lastTheme.backdropBlurEnabled == true);
 
@@ -261,7 +262,7 @@ static void test_failure_preserves_last_valid_and_queue_contract(void) {
     TEST_ASSERT(HSUIThemeObserverGetCurrent(obs, &preserved));
     TEST_ASSERT(preserved.valid);
     TEST_ASSERT(preserved.dark);
-    TEST_ASSERT(preserved.classicBevel);
+    TEST_ASSERT(preserved.metrics.bevelStrength > 0.0);
     TEST_ASSERT(preserved.accent == CUIHarmonyAccentAmber);
 
     /* Simulated preference read failure: also keeps last valid theme, no callback. */

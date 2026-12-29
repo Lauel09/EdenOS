@@ -133,7 +133,6 @@ typedef struct HSUITheme {
     CUIHarmonyAccent accent;
     bool dark;
     bool highContrast;
-    bool classicBevel; /* Transitional; removed in Dock styles commit */
     bool backdropBlurEnabled;
     bool reduceMotion;
     HSUIThemePalette palette;

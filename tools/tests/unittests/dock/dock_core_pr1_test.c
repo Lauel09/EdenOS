@@ -268,7 +268,7 @@ static void test_dirty_rect_partial_flush(void) {
     int groups[] = {0, 0, 0, 0, 0, 2, 2};
     int n = (int)(sizeof(groups) / sizeof(groups[0]));
     dock_layout_metrics_t m;
-    dock_layout_compute_metrics(1920, 1080, 1.0, 0, n, 1, &m);
+    dock_layout_compute_metrics(1920, 1080, 1.0, NULL, n, 1, &m);
 
     dock_layout_tile_t tiles[8];
     dock_layout_rect_t pill, rest;
@@ -347,7 +347,8 @@ static void test_stability_1000_mixed_actions(void) {
         int dw = (sc > 1.5) ? 2560 : 1920;
         int dh = (sc > 1.5) ? 1600 : 1080;
 
-        dock_layout_compute_metrics(dw, dh, sc, (step % 7 == 0) ? 1 : 0, n, seps, &m);
+        dock_style_layout_metrics_t shelf_sm = {0.0, 0.0, 0.0, 8.0, 9.0, 9.0, 4.5, 6.0, 1.0 / 6.0};
+        dock_layout_compute_metrics(dw, dh, sc, (step % 7 == 0) ? &shelf_sm : NULL, n, seps, &m);
 
         int action = step % 5;
         if (action == 0 || action == 1) {

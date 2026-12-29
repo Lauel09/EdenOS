@@ -6,6 +6,7 @@
  */
 
 #include "DockInternal.h"
+#include "DockStyle.h"
 
 static int dock_tile_group_for_tile(const dock_tile_t *t) {
     if (!t)
@@ -23,14 +24,16 @@ void dock_update_metrics_locked(dock_state_t *dock) {
     for (int i = 0; i < count; i++)
         groups[i] = dock_tile_group_for_tile(&dock->tiles[i]);
     int sep_count = dock_layout_count_separators(groups, count);
-    int is_classic = (dock->harmony_family == CUIHarmonyThemeFamilyClassic) ? 1 : 0;
+    dock_style_layout_metrics_t style_metrics;
+    dock_style_for_theme(&dock->theme)
+        ->layout_metrics(&dock->theme, dock->prefs.orientation, &style_metrics);
 
     dock_layout_metrics_t old_m = dock->metrics;
     dock_layout_metrics_t m;
     dock->orientation = dock->prefs.orientation;
     float mag_boost = dock_prefs_mag_boost(&dock->prefs);
     dock_layout_compute_metrics_orient(dock->prefs.orientation, dock->disp_w, dock->disp_h,
-                                       dock->backing_scale, is_classic, count, sep_count,
+                                       dock->backing_scale, &style_metrics, count, sep_count,
                                        dock->prefs.tile_size_pt, mag_boost, &m);
 
     /* Apply auto-hide slide offset along the cross axis (no second timer). */

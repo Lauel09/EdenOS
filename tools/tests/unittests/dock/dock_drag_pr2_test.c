@@ -33,7 +33,7 @@ static void make_sample_tiles(dock_layout_metrics_t *m, dock_drag_tile_ref_t *re
     /* 4 pinned apps, 1 folder, 1 Trash */
     int groups[] = {0, 0, 0, 0, 2, 2};
     int n = 6;
-    dock_layout_compute_metrics(1920, 1080, 1.0, 0, n, 1, m);
+    dock_layout_compute_metrics(1920, 1080, 1.0, NULL, n, 1, m);
     dock_layout_tile_t lt[6];
     dock_layout_rect_t pill, rest;
     dock_layout_compute_tiles_anim(m, groups, n, 0.0f, -1.0f, lt, &pill, &rest);

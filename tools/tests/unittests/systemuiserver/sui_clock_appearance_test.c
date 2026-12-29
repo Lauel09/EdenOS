@@ -986,12 +986,12 @@ static void test_clock_and_appearance_classic_dark_bevel_and_selected_tiles(void
     HSUITheme classicDark;
     assert(HSUIThemeLoadFor(CUIHarmonyThemeFamilyClassic, CUIHarmonyAppearanceDark,
                             CUIHarmonyAccentSage, false, false, &classicDark));
-    assert(classicDark.classicBevel && classicDark.dark);
+    assert(classicDark.metrics.bevelStrength > 0.0 && classicDark.dark);
 
     HSUITheme classicLight;
     assert(HSUIThemeLoadFor(CUIHarmonyThemeFamilyClassic, CUIHarmonyAppearanceLight,
                             CUIHarmonyAccentSage, false, false, &classicLight));
-    assert(classicLight.classicBevel && !classicLight.dark);
+    assert(classicLight.metrics.bevelStrength > 0.0 && !classicLight.dark);
 
     dispatch_queue_t q = dispatch_queue_create("test.sui.classic_bevel", DISPATCH_QUEUE_SERIAL);
     SUIPopoverHostConfig hcfg;

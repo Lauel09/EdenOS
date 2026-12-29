@@ -515,7 +515,7 @@ static void test_menu_conditional_leading_gutter_and_separators(void) {
 
                 /* 5. Classic bevel polarity (both Light and Dark): top inner highlight
                  * MUST be brighter than interior fill, bottom inner shadow MUST be darker. */
-                if (theme.classicBevel) {
+                if (theme.metrics.bevelStrength > 0.0) {
                     int32_t insetPx = (int32_t)ceil(1.0 * sc);
                     const uint8_t *bgBgra = buf + (size_t)prevBotPx * bpr + (size_t)xSample * 4u;
                     const uint8_t *topBgra = buf + (size_t)insetPx * bpr + (size_t)xSample * 4u;

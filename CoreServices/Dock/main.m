@@ -670,7 +670,8 @@ static void dock_ev_on_theme(void *vctx) {
 
     int changed = 0, ctx_open = 0, stack_open = 0;
     int cur_dark = 0;
-    uint32_t cur_fam = 0, cur_acc = 0, cur_blur = 0;
+    char cur_theme_id[CUI_HARMONY_THEME_ID_MAX] = {0};
+    uint32_t cur_acc = 0, cur_blur = 0;
 
     pthread_mutex_lock(&dock->lock);
     if (memcmp(&dock->theme, &next_theme, sizeof(next_theme)) != 0 || dock->theme_gen == 0) {
@@ -679,7 +680,7 @@ static void dock_ev_on_theme(void *vctx) {
         changed = 1;
     }
     cur_dark = dock->dark_mode;
-    cur_fam = dock->harmony_family;
+    snprintf(cur_theme_id, sizeof(cur_theme_id), "%s", dock->theme_id);
     cur_acc = dock->harmony_accent;
     cur_blur = dock->harmony_blur;
     ctx_open = dock->ctx_open;
@@ -694,8 +695,8 @@ static void dock_ev_on_theme(void *vctx) {
         dock_render_ctx(dock);
     if (stack_open)
         dock_render_stack(dock);
-    fprintf(stderr, "DOCK: Harmony theme updated dark=%d family=%u accent=%u blur=%u\n", cur_dark,
-            cur_fam, cur_acc, cur_blur);
+    fprintf(stderr, "DOCK: Harmony theme updated dark=%d theme=%s accent=%u blur=%u\n", cur_dark,
+            cur_theme_id, cur_acc, cur_blur);
 }
 
 static void dock_ev_on_hover_flush(void *vctx) {

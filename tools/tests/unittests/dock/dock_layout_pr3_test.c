@@ -27,7 +27,8 @@ static void test_positions_and_shrink_to_fit(void) {
     for (int oi = 0; oi < 3; oi++) {
         dock_layout_metrics_t m;
         /* 28 tiles (full Dock) on 1280x800 @ 1x must shrink to fit within screen bounds */
-        dock_layout_compute_metrics_orient(orients[oi], 1280, 800, 1.0, 0, 28, 2, 64.0, 0.45f, &m);
+        dock_layout_compute_metrics_orient(orients[oi], 1280, 800, 1.0, NULL, 28, 2, 64.0, 0.45f,
+                                           &m);
         assert(m.orientation == orients[oi]);
         assert(m.tile_base_px < 64); /* shrunk from 64pt */
         assert(m.dock_x >= 0 && m.dock_y >= 0);
@@ -110,7 +111,7 @@ static void test_autohide_edge_delay_and_slide(void) {
 static void test_divider_hit_and_drag_resize(void) {
     int groups[] = {0, 0, 0, 2, 2};
     dock_layout_metrics_t m;
-    dock_layout_compute_metrics_orient(DOCK_ORIENT_BOTTOM, 1920, 1080, 1.0, 0, 5, 1, 48.0, 0.45f,
+    dock_layout_compute_metrics_orient(DOCK_ORIENT_BOTTOM, 1920, 1080, 1.0, NULL, 5, 1, 48.0, 0.45f,
                                        &m);
     dock_layout_tile_t tiles[5];
     dock_layout_rect_t pill, rest;
@@ -170,7 +171,7 @@ static void test_popup_rect_left_right_beside_icon(void) {
     dock_layout_tile_t tl[5], tr[5];
     dock_layout_rect_t pill, rest, pop;
 
-    dock_layout_compute_metrics_orient(DOCK_ORIENT_LEFT, 1920, 1080, 1.0, 0, 5, 1, 48.0, 0.45f,
+    dock_layout_compute_metrics_orient(DOCK_ORIENT_LEFT, 1920, 1080, 1.0, NULL, 5, 1, 48.0, 0.45f,
                                        &ml);
     dock_layout_compute_tiles_anim(&ml, groups, 5, 0.0f, -1.0f, tl, &pill, &rest);
     int anchor_yl = ml.dock_y + tl[1].local_y;
@@ -179,7 +180,7 @@ static void test_popup_rect_left_right_beside_icon(void) {
     assert(pop.x >= left_pill_right);
     assert(pop.y + pop.h / 2 >= anchor_yl - 40 && pop.y + pop.h / 2 <= anchor_yl + 40);
 
-    dock_layout_compute_metrics_orient(DOCK_ORIENT_RIGHT, 1920, 1080, 1.0, 0, 5, 1, 48.0, 0.45f,
+    dock_layout_compute_metrics_orient(DOCK_ORIENT_RIGHT, 1920, 1080, 1.0, NULL, 5, 1, 48.0, 0.45f,
                                        &mr);
     dock_layout_compute_tiles_anim(&mr, groups, 5, 0.0f, -1.0f, tr, &pill, &rest);
     int anchor_yr = mr.dock_y + tr[1].local_y;

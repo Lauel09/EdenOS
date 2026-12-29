@@ -605,7 +605,6 @@ bool HSUIThemeLoadWithProvider(const HSUIThemePreferences *prefs,
                         sizeof(tmp.styles.windowStyle));
     }
 
-    tmp.classicBevel = (tmp.metrics.bevelStrength > 0.0);
     tmp.valid = true;
     *outTheme = tmp;
     return true;
