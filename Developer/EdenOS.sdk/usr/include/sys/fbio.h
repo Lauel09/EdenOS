@@ -30,6 +30,5 @@ struct fbtype {
 
 #define FBIOGTYPE           _IOWR('f', 1, struct fbtype)
 #define FBIO_GETLINEWIDTH   _IOWR('f', 2, int)
-#define FBIO_GETBASEADDR    _IOWR('f', 3, uintptr_t)   /* physical base address */
 
 #endif /* _SYS_FBIO_H_ */

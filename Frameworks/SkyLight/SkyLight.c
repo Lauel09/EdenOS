@@ -22,12 +22,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
-#include <errno.h>
 #include <unistd.h>
-#include <fcntl.h>
 #include <dlfcn.h>
-#include <sys/ioctl.h>
-#include <sys/fbio.h>
 #include <pthread.h>
 #include <mach/mach.h>
 #include <notify.h>
@@ -63,7 +59,7 @@ struct sls_conn {
 
 /* sls_lock owns every shared table and counter in this file: sls_conns and
  * the connection/service fields below, sls_windows, sls_properties, sls_geom,
- * sls_fb_warned and sls_cursor_hidden.  It is a leaf lock: never hold it while
+ * sls_display_warned and sls_cursor_hidden.  It is a leaf lock: never hold it while
  * sending to or waiting for the server, calling CFRelease/callbacks, or taking
  * sls_input_rpc_lock or sls_focus_cache_lock. */
 static struct sls_conn sls_conns[SLS_MAX_CONN];
@@ -1787,9 +1783,8 @@ int SLSGetZoomParameters(CGSConnectionID cid, double outXY[2], double *outScale,
  * CGGet*DisplayList / CGDisplayBounds APIs (SDK: CGDirectDisplay.h) and the
  * host probe's return codes (host: 0 and the display count even when
  * maxDisplays == 0 or the list pointer is NULL).  Geometry is queried from
- * /dev/fb (FBIOGTYPE / FBIO_GETLINEWIDTH, the same device the WindowServer
- * draws to), never hardcoded: the machine may be any arm64 or x86_64 box
- * with any panel size. */
+ * SkyLightServer, never hardcoded or guessed: the machine may be any arm64 or
+ * x86_64 box with any panel size. */
 #define SLS_GUEST_DISPLAY_ID 0xf07f0a10u
 
 struct sls_display_geom {
@@ -1797,8 +1792,8 @@ struct sls_display_geom {
     int width, height, depth, stride;
     double backing_scale;
 };
-static struct sls_display_geom sls_geom = { 0, 1280, 800, 32, 1280 * 4, 1.0 };
-static int sls_fb_warned;
+static struct sls_display_geom sls_geom;
+static int sls_display_warned;
 
 static mach_port_t sls_display_rpc_port(void)
 {
@@ -1808,13 +1803,13 @@ static mach_port_t sls_display_rpc_port(void)
     return sls_service_port_get();
 }
 
-/* Returns 1 once when the /dev/fb warning has not been printed yet. */
+/* Returns 1 once when the display server warning has not been printed yet. */
 static int sls_display_warn_once(void)
 {
     int warn = 0;
     pthread_mutex_lock(&sls_lock);
-    if (!sls_fb_warned) {
-        sls_fb_warned = 1;
+    if (!sls_display_warned) {
+        sls_display_warned = 1;
         warn = 1;
     }
     pthread_mutex_unlock(&sls_lock);
@@ -1825,10 +1820,17 @@ static struct sls_display_geom sls_display_query(void)
 {
     struct sls_display_geom g;
     memset(&g, 0, sizeof(g));
-    /* First query live display properties from SkyLightServer so dynamic
-     * modesets (e.g. 1280x800 via IOVirtIOGPU) and 1x/2x backingScaleFactor
-     * updates propagate immediately to clients. */
-    mach_port_t target = sls_display_rpc_port();
+    /* Query live display properties from SkyLightServer so dynamic modesets
+     * and 1x/2x backingScaleFactor updates propagate immediately to clients.
+     * Wait briefly for a server that is still starting; otherwise return an
+     * invalid geometry instead of guessing. */
+    mach_port_t target = MACH_PORT_NULL;
+    for (int attempt = 0; attempt < 20; attempt++) {
+        target = sls_display_rpc_port();
+        if (target != MACH_PORT_NULL)
+            break;
+        usleep(50 * 1000);
+    }
     if (target != MACH_PORT_NULL) {
         ca_msg_disp_props_req_t req;
         struct { ca_msg_disp_props_rep_t rep; mach_msg_trailer_t trailer; } rbuf;
@@ -1849,44 +1851,8 @@ static struct sls_display_geom sls_display_query(void)
             return g;
         }
     }
-    /* Fallback to /dev/fb if SkyLightServer is not yet reachable. */
-    int fd = open("/dev/fb", O_RDONLY);
-    if (fd < 0) {
-        if (sls_display_warn_once())
-            fprintf(stderr, "SkyLight: /dev/fb unavailable (errno %d), no display\n",
-                    errno);
-        pthread_mutex_lock(&sls_lock);
-        g = sls_geom;
-        pthread_mutex_unlock(&sls_lock);
-        return g;
-    }
-    struct fbtype fb;
-    int stride = 0;
-    if (ioctl(fd, FBIOGTYPE, &fb) == 0 && fb.fb_width > 0 && fb.fb_height > 0
-        && fb.fb_depth > 0 && ioctl(fd, FBIO_GETLINEWIDTH, &stride) == 0
-        && stride > 0) {
-        double scale;
-        pthread_mutex_lock(&sls_lock);
-        scale = sls_geom.backing_scale < 1.0 ? 1.0 : sls_geom.backing_scale;
-        pthread_mutex_unlock(&sls_lock);
-        g.width = fb.fb_width;
-        g.height = fb.fb_height;
-        g.depth = fb.fb_depth;
-        g.stride = stride;
-        g.backing_scale = scale;
-        g.valid = 1;
-        pthread_mutex_lock(&sls_lock);
-        sls_geom = g;
-        pthread_mutex_unlock(&sls_lock);
-    } else {
-        if (sls_display_warn_once())
-            fprintf(stderr, "SkyLight: /dev/fb geometry query failed (errno %d)\n",
-                    errno);
-        pthread_mutex_lock(&sls_lock);
-        g = sls_geom;
-        pthread_mutex_unlock(&sls_lock);
-    }
-    close(fd);
+    if (sls_display_warn_once())
+        fprintf(stderr, "SkyLight: display server geometry unavailable\n");
     return g;
 }
 
@@ -2447,8 +2413,8 @@ void *SLSCopyManagedDisplaySpaces(CGSConnectionID cid)
  * Y2 item 4: high-use SLS display getters.  Names are from the SDK's
  * SkyLight.tbd export list; host behavior was observed with
  * Y2-display-explore.c (public CGDisplay-style shapes, no binary inspection).
- * Geometry (width/height/depth/stride) is discovered from /dev/fb, the same
- * device the WindowServer draws to, so any panel size on any machine works.
+ * Geometry (width/height/depth/stride) is queried from SkyLightServer, so any
+ * panel size on any machine works.
  * The display id is the WindowServer's opaque identifier
  * (CoreServices/WindowServer/WSDisplay.m) and is only an identifier, not
  * geometry.  Machine-specific host values (vendor/serial/physical size) are

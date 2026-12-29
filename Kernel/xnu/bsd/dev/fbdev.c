@@ -106,7 +106,7 @@ fbdev_init(__unused int the_cnt)
 
 	/* Create /dev/fb */
 	fbdev_node = devfs_make_node(makedev(fbdev_major, 0), DEVFS_CHAR,
-	    UID_ROOT, GID_WHEEL, 0644, "fb");
+	    UID_ROOT, GID_WHEEL, 0600, "fb");
 	if (fbdev_node == NULL) {
 		ravyn_klog(KLOG_ERROR, "fbdev: devfs_make_node(/dev/fb) failed");
 		cdevsw_remove(fbdev_major, &fbdev_cdevsw);
@@ -149,7 +149,7 @@ fbdev_close(__unused dev_t dev, __unused int flags,
 }
 
 /*
- * fbdev_ioctl - handle FBIOGTYPE, FBIO_GETLINEWIDTH, FBIO_GETBASEADDR
+ * fbdev_ioctl - handle FBIOGTYPE, FBIO_GETLINEWIDTH
  */
 static int
 fbdev_ioctl(__unused dev_t dev, u_long cmd, caddr_t data,
@@ -176,11 +176,6 @@ fbdev_ioctl(__unused dev_t dev, u_long cmd, caddr_t data,
 	case FBIO_GETLINEWIDTH: {
 		int *stride = (int *)data;
 		*stride = video.v_rowBytes;
-		return 0;
-	}
-	case FBIO_GETBASEADDR: {
-		uintptr_t *addr = (uintptr_t *)data;
-		*addr = (uintptr_t)(video.v_baseAddr & ~(unsigned long)3);
 		return 0;
 	}
 	default:
