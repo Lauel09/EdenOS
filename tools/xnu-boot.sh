@@ -108,8 +108,8 @@
 #                    ask the QEMU monitor for `screendump FILE` (a PPM of what
 #                    the guest displays) once the extended regex MARKER shows
 #                    up in serial.log, or when the run ends if there is no
-#                    MARKER (or it never appeared).  Repeatable.  Check the
-#                    result with tools/fbcheck.py.  MARKER must not match the
+#                    MARKER (or it never appeared).  Repeatable, for a
+#                    maintainer's manual look.  MARKER must not match the
 #                    echoed command line.  Needs the monitor socket
 #                    ($OUT/monitor.sock, shared with --gdbstub).
 #   --out DIR        work directory (default out/arena/boot)
@@ -146,7 +146,7 @@
 #                    ceiling, writes lost on restart).
 #   --no-serial      remove the COM1 device, as on a laptop without a serial
 #                    port.  serial.log stays empty; check the run with
-#                    --screendump and tools/fbcheck.py instead.
+#                    --screendump (a manual look at the framebuffer) instead.
 #   --strict         exit 1 when bootlog.py's verdict is BOOT FAILED.  Default
 #                    exit status stays 0 (gates match their own markers);
 #                    --no-verdict-exit restores that if --strict came earlier.
@@ -205,8 +205,8 @@ INPUT_SCRIPT=""
 TEST_JOB=""
 FAST=0
 # W5: XNU_BOOT_FAST=1 forces --fast for every boot in this shell, so gate
-# scripts that hard-code their own flags (drawshot.sh, wsdrawshot.sh) can
-# avoid the flaky ACPICPU::start stall under host load without being edited.
+# scripts that hard-code their own flags can avoid the flaky ACPICPU::start
+# stall under host load without being edited.
 [ "${XNU_BOOT_FAST:-0}" = 1 ] && FAST=1
 # A4 behaviour.  PHASE_TABLE only affects stdout; QUICK_INPUT/PCORES are opt-in
 # (gated but kept off by default so other workers' boots stay unchanged).
@@ -598,8 +598,8 @@ run_symaudit() {
 ROOT_IMG=""
 if [ "$USE_ROOT" = 1 ]; then
     # B4 (A1 cross-lane request, defect 6): the system color catalog is
-    # installed into the sysroot by tools/tests/A1-build-cocoa.sh, which is not
-    # in the merger's post-world helper list.  Install it here, idempotently and
+    # installed into the sysroot by the Cocoa build, which is not in the
+    # merger's post-world helper list.  Install it here, idempotently and
     # before the stamp is computed, so every boot stages the same Apple path
     # from the sysroot exactly as it stages the rest of the userland.
     if [ -d "$ROOT/SystemLibrary/Colors" ] && [ -d "$SYSROOT" ]; then

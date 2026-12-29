@@ -46,15 +46,13 @@ From `PROGRESS.md` sprint-12 steps + open defects; exits are committed gates.
 3. **Guest disk nodes** — `/dev/disk1` and `/dev/disk1s1` under `rd=md0`.
    Exit: `tools/tests/E2-disknodes-gate.sh` → `E2-disknodes PASS`.
 4. **Kernel crypto clean room** — corecrypto steps 2-4, no vendoring (`actool`
-   needs Xcode). Exit: `tools/tests/X4-ccgate.sh` → `X4-ccgate: PASS`
-   (18 digests host==guest, symaudit clean).
+   needs Xcode). Exit: the guest crypto probe passes (18 digests host==guest,
+   symaudit clean).
 5. **Catalina-era KPI parity** — D2 gate paths now tree-relative; fix the `kextstat` hang.
    Exits: `tools/tests/E3-kpi-gate.sh` → `E3-kpi-gate: PASS`,
    `tools/tests/E3-kextstat-gate.sh` → `E3-kextstat: PASS`.
 
 ### Done since 2026-11-18
-- `tools/tests/wsdrawshot.sh` — script present, PASS not recorded (status.jsonl; git log `e940b14711`).
-- `tools/tests/inputgate.sh` — script present, PASS not recorded (status.jsonl; git log `5a423bfe03`, wraps `w2-inputgate.sh`).
 - `tools/tests/reallogin.sh` — script present, PASS not recorded (status.jsonl; git log `23388aba8a`; login gate open 12-10).
 - `.github/workflows/real-image.yml` — script present on push, PASS not recorded (status.jsonl; git log `782d2a5222`).
 

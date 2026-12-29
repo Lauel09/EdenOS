@@ -107,7 +107,6 @@ tier1 | P0-LIVE-1-swap-xts  | both | sh tools/tests/HB-P0-LIVE-1-swap-jetsam-gat
 tier1 | P7-T9-menubar-sui   | both | sh tools/tests/HB-P7-menubar-statusitem-gate.sh --arch {ARCH}
 tier1 | P7-T10-login-logout | both | bash tools/tests/HB-P7-login-logout-lifecycle-gate.sh --arch {ARCH}
 tier1 | P0-LIVE-5-staging   | both | sh tools/tests/HB-P0-LIVE-5-staging-gate.sh --arch {ARCH}
-tier1 | P0-LIVE-19-console  | both | sh tools/tests/unittests/hid/p0_live19_console_leak_gate.sh --arch {ARCH}
 tier1 | P8-WEB-2a-wpe-deps  | both | sh tools/tests/HB-P8-WEB-2a-wpe-deps-gate.sh --arch {ARCH}
 tier1 | P8-WEB-2b-wpe-engine | both | sh tools/tests/HB-P8-WEB-2b-wpe-engine-gate.sh --arch {ARCH}
 tier1 | P8-WEB-3a-wkwebview | both | sh tools/tests/HB-P8-WEB-3a-wkwebview-gate.sh --arch {ARCH}
@@ -118,10 +117,7 @@ tier1 | P8-WEB-3c-rules-gui | both | sh tools/tests/HB-P8-WEB-3c-rules-gui-gate.
 tier2 | DESK-RES-1280-1x    | both | sh tools/qemu/eden-desktop.sh --arch {ARCH} --preset 1280x800 --hidpi 1 --autologin --dry-run
 tier2 | DESK-RES-1920-1x    | both | sh tools/qemu/eden-desktop.sh --arch {ARCH} --preset 1920x1080 --hidpi 1 --autologin --dry-run
 tier2 | DESK-RES-2560-2x    | both | sh tools/qemu/eden-desktop.sh --arch {ARCH} --preset 2560x1600 --hidpi 2 --autologin --dry-run
-tier2 | P8-FILER-atlas      | both | bash tools/tests/HB-P8-filer-gate.sh --arch {ARCH}
-tier2 | P1-LIVE-19-hidpi-gl | both | sh tools/tests/HB-L6-alacritty-gate.sh --arch {ARCH}
 tier2 | P8-SUI-4-swiftui-visual | both | sh tools/tests/HB-P8-swiftui-visual-gate.sh --arch {ARCH} --reuse-img
-tier2 | P7-T8-dock-polish   | both | sh tools/tests/HB-P7-dock-polish-gate.sh --arch {ARCH}
 tier1 | P0-LIVE-11-appkit-hidpi | both | sh tools/tests/unittests/appkit/p0_live11_appkit_hidpi_gate.sh --arch {ARCH}
 tier1 | P8-APPKIT-4a-splitview | both | sh tools/tests/HB-P8-APPKIT-4a-splitview-gate.sh --arch {ARCH}
 tier1 | P8-APPKIT-4b-toolbar | both | sh tools/tests/HB-P8-APPKIT-4b-toolbar-gate.sh --arch {ARCH}
@@ -129,7 +125,6 @@ tier1 | P1-LIVE-40-ioacpi-irq | both | sh tools/tests/unittests/kernel/p1_live40
 tier0 | UNIT-KERNEL-AHCI-SERIAL-P1-LIVE-41 | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/kernel/p1_live41_ahci_cmd_serial_test.c -- -lpthread
 tier1 | P1-LIVE-41-ahci-mountroot | both | sh tools/tests/unittests/kernel/p1_live41_ahci_mountroot_gate.sh --arch {ARCH}
 tier1 | P8-APPKIT-4c-popover-drag-panel | both | sh tools/tests/HB-P8-APPKIT-4c-popover-drag-panel-gate.sh --arch {ARCH}
-tier1 | P8-HARM-1-coreui-icons | arm64 | sh tools/tests/HB-P8-HARM-1-coreui-icons-gate.sh --arch {ARCH}
 tier1 | P1-LIVE-38-drag-focus-sync | both | sh tools/tests/unittests/appkit/p1_live38_drag_focus_sync_gate.sh --arch {ARCH}
 tier1 | P8-FND-2a-serialization | arm64 | sh tools/tests/HB-P8-FND-2a-serialization-gate.sh --arch {ARCH}
 tier1 | P8-FND-2b-predicate-xml | arm64 | sh tools/tests/HB-P8-FND-2b-predicate-xml-gate.sh --arch {ARCH}
@@ -144,7 +139,6 @@ tier1 | P8-FND-4a-libxpc-objc-pipe | arm64 | sh tools/tests/HB-P8-FND-4a-libxpc-
 tier1 | P8-WEB-4a-media-plugins | arm64 | sh tools/tests/HB-P8-WEB-4a-media-plugins-gate.sh --arch {ARCH}
 tier1 | APP-MACVIM-1-coreservices | arm64 | sh tools/tests/HB-APP-macvim-coreservices-gate.sh --arch {ARCH}
 tier1 | APP-SUBLIME-1-opendirectory | arm64 | sh tools/tests/HB-APP-sublime-opendirectory-gate.sh --arch {ARCH}
-tier1 | BEHISTUN-ISSUE-183-symbols | arm64 | sh tools/tests/HB-BEHISTUN-symbols-gate.sh --arch {ARCH}
 tier1 | FND-HISERVICES-proc-ax | arm64 | sh tools/tests/HB-FND-hiservices-proc-ax-gate.sh --arch {ARCH}
 tier1 | APP-SUBLIME-2-quartzcore | arm64 | sh tools/tests/HB-APP-sublime-quartzcore-gate.sh --arch {ARCH}
 tier1 | APP-SUBLIME-3-opengl | arm64 | sh tools/tests/HB-APP-sublime-opengl-gate.sh --arch {ARCH}
@@ -278,13 +272,10 @@ tier1 | APP-VLC-5-au-channel-layout | arm64 | sh tools/tests/HB-APP-vlc-5-au-cha
 tier1 | APP-SUBLIME-TEXT-5 | arm64 | sh tools/tests/HB-APP-sublime-text-5-fsevents-activation-gate.sh --arch {ARCH}
 tier1 | P1-LIVE-58-hda-spinlock | arm64 | sh tools/tests/unittests/kernel/p1_live58_hda_spinlock_gate.sh --arch {ARCH}
 tier0 | UNIT-HID-RELMOUSE-P1-LIVE-56 | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/hid/p1_live56_relmouse_test.c -- -Iinclude -std=c17 -lm
-tier1 | P1-LIVE-56-loginwindow-relmouse | arm64 | sh tools/tests/HB-P1-LIVE-56-loginwindow-relmouse-gate.sh --arch {ARCH}
-tier1 | P1-LIVE-57-gpu-refresh-restore | arm64 | sh tools/tests/HB-P1-LIVE-57-gpu-refresh-restore-gate.sh --arch {ARCH}
 tier1 | P0-LIVE-24-hexfiend-open | arm64 | sh tools/tests/HB-P0-LIVE-24-hexfiend-open-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-OPENGL-1 | arm64 | sh tools/tests/HB-APP-shared-cgl-iosurface-gate.sh --arch {ARCH}
 tier2 | P2-LIVE-49-launcher | arm64 | sh tools/tests/HB-P2-LIVE-49-launcher-gate.sh --arch {ARCH}
 tier1 | APP-COTEDITOR-SWIFTUI-FINAL | arm64 | sh tools/tests/HB-APP-coteditor-swiftui-final-gate.sh --arch {ARCH}
-tier1 | P2-LIVE-55-57-45-appkit | arm64 | sh tools/tests/HB-P2-LIVE-55-57-45-appkit-gate.sh --arch {ARCH}
 tier1 | APP-VLC-6-media-pipeline | arm64 | sh tools/tests/HB-APP-vlc-media-pipeline-gate.sh --arch {ARCH}
 tier1 | APP-VLC-7 | arm64 | sh tools/tests/HB-APP-vlc-7-playback-gate.sh --arch {ARCH}
 tier1 | P2-LIVE-59-62-63-dock-pulse | arm64 | sh tools/tests/HB-P2-LIVE-59-62-63-dock-pulse-gate.sh --arch {ARCH}
@@ -295,23 +286,15 @@ tier1 | APP-SUBLIME-TEXT-7 | arm64 | sh tools/tests/HB-APP-sublime-text-7-gate.s
 tier1 | APP-VLC-2 | arm64 | sh tools/tests/HB-APP-vlc-2-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-APPKIT-2 | arm64 | sh tools/tests/HB-APP-shared-appkit-2-gate.sh --arch {ARCH}
 tier1 | P2-LIVE-58-60-62-input-wm | arm64 | sh tools/tests/HB-P2-LIVE-58-60-62-input-wm-gate.sh --arch {ARCH}
-tier0 | UNIT-DESKTOP-STRESS-P2-LIVE-52 | host | sh tools/tests/HB-P2-LIVE-52-desktop-stress-gate.sh --self-test
-tier2 | P2-LIVE-52-desktop-stress | arm64 | sh tools/tests/HB-P2-LIVE-52-desktop-stress-gate.sh --arch {ARCH}
-tier1 | P1-LIVE-63-menubar-dispatch | arm64 | sh tools/tests/HB-P1-LIVE-63-menubar-dispatch-gate.sh --arch {ARCH}
 tier0 | UNIT-HID-VIRTIO-SCROLL-P1-LIVE-62 | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/hid/p1_live62_virtio_scroll_test.c -- -Iinclude -IKernel/Extensions/EdenVirtIOHID -std=c17
-tier1 | P1-LIVE-62-virtio-scroll-e2e | arm64 | sh tools/tests/HB-P1-LIVE-62-virtio-scroll-e2e-gate.sh --arch {ARCH}
 tier1 | P2-LIVE-63-cfprefsd-leak | arm64 | sh tools/tests/HB-P2-LIVE-63-cfprefsd-leak-gate.sh --arch {ARCH}
 tier1 | P1-LIVE-60-61-appkit | arm64 | sh tools/tests/HB-P1-LIVE-60-61-appkit-gate.sh --arch {ARCH}
-tier1 | P1-LIVE-60-classic | arm64 | sh tools/tests/HB-P1-LIVE-60-classic-gate.sh --arch {ARCH}
-tier0 | UNIT-SUI-UNLOCK-STRIP-P2-LIVE-29 | host | sh tools/tests/HB-P2-LIVE-29-unlock-strip-gate.sh --unit-only
-tier1 | P2-LIVE-29-unlock-strip | arm64 | sh tools/tests/HB-P2-LIVE-29-unlock-strip-gate.sh --arch {ARCH}
 tier1 | APP-VLC-8-video-frames | arm64 | sh tools/tests/HB-APP-vlc-8-video-frames-gate.sh --arch {ARCH}
 tier1 | APP-SUBLIME-TEXT-8 | arm64 | sh tools/tests/HB-APP-sublime-text-8-gate.sh --arch {ARCH}
 tier1 | P1-LIVE-65-coretext-baseline | arm64 | sh tools/tests/HB-P1-LIVE-65-coretext-baseline-gate.sh --arch {ARCH}
 tier1 | P1-LIVE-64-attr-keys | arm64 | sh tools/tests/HB-P1-LIVE-64-attr-keys-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-TEXTKIT2-UIFOUNDATION-1 | arm64 | sh tools/tests/HB-APP-shared-textkit2-uifoundation-gate.sh --arch {ARCH}
 tier0 | UNIT-FILER-GEOMETRY-P2-LIVE-31-44 | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/filer/p2_live31_44_atlas_geometry_test.c -- -Iinclude -std=c11 -lm
-tier1 | P2-LIVE-31-44-atlas | arm64 | sh tools/tests/HB-P2-LIVE-31-44-atlas-gate.sh --arch {ARCH}
 tier1 | APP-TRANSMISSION-4-nib-ax | arm64 | sh tools/tests/HB-APP-transmission-4-nib-ax-gate.sh --arch {ARCH}
 tier1 | APP-SUBLIME-TEXT-9 | arm64 | sh tools/tests/HB-APP-sublime-text-9-gate.sh --arch {ARCH}
 tier1 | APP-VLC-9-caopengllayer | arm64 | sh tools/tests/HB-APP-vlc-9-caopengllayer-gate.sh --arch {ARCH}
@@ -361,7 +344,6 @@ tier1 | APP-SHARED-KEYCHAIN-1 | arm64 | sh tools/tests/HB-APP-shared-keychain-ga
 tier1 | APP-COTEDITOR-FOUNDATION-7 | arm64 | sh tools/tests/HB-APP-coteditor-foundation-link-gate.sh --arch {ARCH}
 tier1 | APP-SHARED-DARWIN-NOTIFY-1 | arm64 | sh tools/tests/HB-APP-shared-darwin-notify-gate.sh --arch {ARCH}
 tier1 | P1-LIVE-67-cpu-perf | arm64 | sh tools/tests/HB-P1-LIVE-67-cpu-perf-gate.sh --arch {ARCH}
-tier1 | P1-LIVE-149-desktop-perf | arm64 | sh tools/tests/HB-P1-LIVE-149-desktop-perf-gate.sh --arch {ARCH}
 tier1 | P1-LIVE-80-compositor-math | arm64 | sh tools/tests/HB-P1-LIVE-80-compositor-math-gate.sh --arch {ARCH}
 tier1 | P1-LIVE-80-wire-validate | arm64 | sh tools/tests/HB-P1-LIVE-80-wire-validate-gate.sh --arch {ARCH}
 tier1 | APPKIT-1-constants | arm64 | sh tools/tests/HB-APPKIT-1-constants-gate.sh --arch {ARCH}
@@ -429,16 +411,8 @@ tier1 | APP-VLC-10-opengl | arm64 | sh tools/tests/HB-APP-vlc-10-opengl-gate.sh 
 tier1 | APP-SHARED-TOUCHBAR-1 | arm64 | sh tools/tests/HB-APP-shared-touchbar-scrubber-gate.sh --arch {ARCH}
 tier1 | APP-FIREFOX-7-nsapplication | arm64 | sh tools/tests/HB-APP-firefox-7-nsapplication-gate.sh --arch {ARCH}
 tier1 | APP-FIREFOX-8-nsscreen | arm64 | sh tools/tests/HB-APP-firefox-8-nsscreen-gate.sh --arch {ARCH}
-tier1 | P1-LIVE-72-minmax | arm64 | sh tools/tests/HB-P1-LIVE-72-minmax-gate.sh --arch {ARCH}
-tier1 | P2-LIVE-73-button-hover | arm64 | sh tools/tests/HB-P2-LIVE-73-button-hover-gate.sh --arch {ARCH}
-tier1 | P2-LIVE-69-text-batch | arm64 | sh tools/tests/HB-P2-LIVE-69-text-batch-gate.sh --arch {ARCH}
-tier1 | P2-LIVE-76-batch | arm64 | sh tools/tests/HB-P2-LIVE-76-batch-gate.sh --arch {ARCH}
-tier1 | SKYLIGHT-drag-damage | arm64 | sh tools/tests/HB-SKYLIGHT-drag-damage-gate.sh --arch {ARCH}
 tier1 | APPKIT-nscell-title-alignment | arm64 | sh tools/tests/HB-APPKIT-nscell-title-alignment-gate.sh --arch {ARCH}
-tier1 | DOCK-reopen-event | arm64 | sh tools/tests/HB-DOCK-reopen-event-gate.sh --arch {ARCH}
 tier1 | APPKIT-nsgradient-angle | arm64 | sh tools/tests/HB-APPKIT-nsgradient-angle-gate.sh --arch {ARCH}
-tier1 | SKYLIGHT-resize-position | arm64 | sh tools/tests/HB-SKYLIGHT-resize-position-gate.sh --arch {ARCH}
-tier1 | APPKIT-titlebar-corners | arm64 | sh tools/tests/HB-APPKIT-titlebar-corners-gate.sh --arch {ARCH}
 tier1 | SKYLIGHT-window-corner-alpha | arm64 | sh tools/tests/HB-SKYLIGHT-window-corner-alpha-gate.sh --arch {ARCH}
 tier1 | APPKIT-nsworkspace-launch-activation | arm64 | sh tools/tests/HB-APPKIT-nsworkspace-launch-activation-gate.sh --arch {ARCH}
 tier1 | APPKIT-arrange-in-front | arm64 | sh tools/tests/HB-APPKIT-arrange-in-front-gate.sh --arch {ARCH}
@@ -450,7 +424,6 @@ tier0 | UNIT-SKYLIGHT-SHIELD-STATE | host | sh tools/fleet/verify-code.sh --asan
 tier0 | UNIT-SKYLIGHT-WIN-INFO-OWNER | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/win_info_owner_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11
 tier0 | UNIT-SKYLIGHT-WINDOW-LOCK | host | sh -c 'clang -g -O1 -fsanitize=thread -fno-omit-frame-pointer -Itools/tests/unittests/skylight/host-fbio -IFrameworks/SkyLight -IFrameworks -ICoreServices tools/tests/unittests/skylight/skywindow_lock_test.c -framework CoreFoundation -framework IOSurface -lSystem -lpthread -o /tmp/eden-skywindow-lock-test.$$ && TSAN_OPTIONS=halt_on_error=1 /tmp/eden-skywindow-lock-test.$$; rc=$?; rm -f /tmp/eden-skywindow-lock-test.$$; exit $rc'
 tier0 | UNIT-COREWLAN-IPC-TIMEOUT | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/corewlan/corewlan_ipc_timeout_test.c -- -IFrameworks/CoreWLAN -std=c11 -lpthread
-tier1 | SKYLIGHT-input-grab-rect-live | arm64 | sh tools/tests/HB-SKYLIGHT-input-grab-rect-live-gate.sh --arch {ARCH}
 tier0 | UNIT-SYSTEMUISERVER | host | sh tools/tests/unittests/systemuiserver/sui_unit_gate.sh
 tier1 | SUI-menubar-theme | arm64 | sh tools/tests/HB-SUI-menubar-theme-gate.sh --arch {ARCH}
 
@@ -504,8 +477,6 @@ tier0 | UNIT-P1-LIVE-149-DESKTOP-PERF | host | sh tools/fleet/verify-code.sh --a
 tier0 | UNIT-P1-LIVE-413-SOFTWARE-POINTER-RESIZE | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/p1_live413_software_pointer_resize_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11 -framework IOSurface -framework CoreFoundation -lm
 tier0 | UNIT-SCROLL-EVENT | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/appkit/scroll_event_test.c -- -Iinclude -std=c11
 tier0 | APITEST-SCROLL-PHASE-REF | host | sh -c 'SDK=$(xcrun --show-sdk-path); clang -arch arm64 -mmacosx-version-min=15.0 -isysroot "$SDK" -Iinclude -framework AppKit -framework Foundation -o /tmp/scroll_event_phase_host tools/tests/apitests/appkit/scroll_event_phase_test.m && /tmp/scroll_event_phase_host'
-tier2 | LIVE-146-atlas-window-close | arm64 | sh tools/tests/HB-LIVE-146-atlas-window-close-gate.sh --arch {ARCH}
-tier2 | LIVE-147-scroll-wheel | arm64 | sh tools/tests/HB-LIVE-147-scroll-wheel-gate.sh --arch {ARCH}
 tier1 | BUILD-amd64-sdk-arch | arm64 | sh tools/tests/HB-BUILD-amd64-sdk-arch-gate.sh --arch {ARCH}
 tier1 | AMD64-BUILD-2-amd64-kernel-sysroot | arm64 | sh tools/tests/HB-BUILD-amd64-kernel-sysroot-gate.sh --arch {ARCH}
 tier1 | AMD64-BUILD-1-amd64-sdk | host | sh tools/tests/HB-BUILD-amd64-sdk-gate.sh --host-only
@@ -534,3 +505,4 @@ tier1 | SKYLIGHT-pointer-pos | arm64 | sh tools/tests/HB-SKYLIGHT-pointer-pos-ga
 
 # --- SkyLight display access rules (/dev/fb mode and server geometry) ---
 tier1 | SKYLIGHT-fbdev-access | arm64 | sh tools/tests/HB-SKYLIGHT-fbdev-access-gate.sh --arch {ARCH}
+

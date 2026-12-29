@@ -262,6 +262,7 @@ EDEN_SYSROOT_ARM64="$STAGE_ROOT" sh "$GATE_ROOT/tools/qemu/eden-desktop.sh" \
 rm -rf "$STAGE_ROOT"
 gate_release_lock
 LOCK_HELD=0
+printf '1280x800 1\n' > "$IMG_DIR/vm-mode"
 
 gate_info "Booting $ARCH HVF desktop & scoring $APP_ID (soak=${SOAK_S}s)"
 acquire_bootslot
