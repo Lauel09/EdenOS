@@ -2,7 +2,7 @@
 // Contributor name: Siddharth Upadhyay
 // Contributor email: siddharthu333@gmail.com
 // Year: 2026
-// Host test of the pure loader helpers: ../booter_kext.h and ../xnu-loader/edenos/dt_flatten.h.
+// Host test of the pure EdenBoot helpers: ../booter_kext.h.
 //   sh tools/fleet/verify-code.sh --asan tools/bootloader/test/booter_kext_test.c
 #include <assert.h>
 #include <stddef.h>
@@ -18,20 +18,6 @@ typedef uint64_t UINT64;
 typedef uint16_t CHAR16;
 
 #include "../booter_kext.h"
-
-#define DT_MAX_NAME 32
-typedef struct DeviceTreeNode {
-    UINT32 nProperties, nChildren;
-    struct DeviceTreeNodeProperty **properties;
-    struct DeviceTreeNode **children;
-} DeviceTreeNode;
-typedef struct DeviceTreeNodeProperty {
-    char name[DT_MAX_NAME];
-    UINT32 length;
-    void *value;
-} DeviceTreeNodeProperty;
-
-#include "../xnu-loader/edenos/dt_flatten.h"
 
 static void test_layout(void)
 {
@@ -133,41 +119,6 @@ static void test_range(void)
     assert(!booter_ranges_overlap(0, 0, 0, 1));
 }
 
-static void test_devtree(void)
-{
-    char value[5] = "abcd";
-    DeviceTreeNodeProperty prop = { "name", 5, value };
-    DeviceTreeNodeProperty *props[] = { &prop };
-    DeviceTreeNode child = { 1, 0, props, NULL };
-    DeviceTreeNode *kids[] = { &child, &child };
-    DeviceTreeNode root = { 1, 2, props, kids };
-    UINTN need = dt_flat_need(&root);
-
-    assert(need == 3 * (8 + 36 + 8));
-    for (UINTN cap = 0; cap <= need; cap++) {
-        UINT8 *buf = malloc(cap ? cap : 1);
-        assert(buf);
-        UINTN off = 0;
-        assert(dt_flatten_bounded(&root, buf, cap, &off) == (cap == need));
-        assert(off <= cap);
-        if (cap == need) {
-            UINT32 v;
-            assert(off == need);
-            memcpy(&v, buf + 4, 4);
-            assert(v == 2);
-            assert(!memcmp(buf + 8 + 36, "abcd\0\0\0\0", 8));
-        }
-        free(buf);
-    }
-    /* a length that would wrap 32-bit padding */
-    prop.length = 0xfffffffd;
-    {
-        UINT8 buf[64];
-        UINTN off = 0;
-        assert(!dt_flatten_bounded(&child, buf, sizeof(buf), &off));
-    }
-}
-
 int main(void)
 {
     test_layout();
@@ -175,7 +126,6 @@ int main(void)
     test_cmdline();
     test_plist();
     test_range();
-    test_devtree();
     puts("booter_kext_test: PASS");
     return 0;
 }

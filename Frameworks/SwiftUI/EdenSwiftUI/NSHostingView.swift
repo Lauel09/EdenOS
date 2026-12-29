@@ -205,6 +205,7 @@ open class NSHostingView<Content: View>: NSView {
     }
 
     private var isExecutingAction = false
+    private var isFlushingGraph = false
 
     private func scheduleGraphFlush() {
         displayLinkDirty = true
@@ -212,7 +213,13 @@ open class NSHostingView<Content: View>: NSView {
         needsDisplay = true
         if displayLink == nil && !isExecutingAction {
             if Thread.isMainThread {
-                flushGraphNow()
+                if isFlushingGraph {
+                    DispatchQueue.main.async { [weak self] in
+                        self?.flushGraphNow()
+                    }
+                } else {
+                    flushGraphNow()
+                }
             } else {
                 DispatchQueue.main.async { [weak self] in
                     self?.flushGraphNow()
@@ -231,6 +238,9 @@ open class NSHostingView<Content: View>: NSView {
     }
 
     public func flushGraphNow() {
+        guard !isFlushingGraph else { return }
+        isFlushingGraph = true
+        defer { isFlushingGraph = false }
         syncCachedSize()
         let renderSize = bounds.size.width > 0 && bounds.size.height > 0 ? bounds.size : cachedIntrinsicSize
         latestDisplayList = viewGraphHost.renderDisplayList(in: renderSize)
