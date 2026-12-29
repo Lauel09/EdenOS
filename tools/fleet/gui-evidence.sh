@@ -6,7 +6,7 @@
 # commit only if one pass covers all of its watched blobs, so evidence can be neither stale
 # nor claimed by hand, and checking it is instant.
 #
-#   gui   UI code            needs a full gate pass (build + live desktop at 1x and 2x)
+#   gui   UI code            needs a full gate pass (build + live desktop at 2x; --all-scales adds 1x)
 #   build existing headers   need at least a --build-only pass (every UI consumer compiles)
 #
 # While the user marker ../build/gui-gate/paused exists in the main checkout, UI code needs only
