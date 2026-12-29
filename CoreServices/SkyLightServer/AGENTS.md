@@ -14,4 +14,4 @@ These rules add to the root `AGENTS.md` for `CoreServices/SkyLightServer/`.
 
 ## Verification
 - Run `sh tools/fleet/verify-code.sh` and `sh tools/fleet/check-format.sh` on modified files, plus `sh tools/fleet/verify-bin.sh <arm64|amd64>` on the staged binary.
-- Visually and interactively verify via **`earzu-qemu-mcp`** across **multiple resolutions & scales** (`1280x800@1x`, `1920x1080@1x`, `2560x1600@2x`) in Light + Dark appearances with real `qemu_click`/`qemu_drag`/`qemu_scroll` and `0` panics/`SIGSEGV`.
+- Verify with `sh tools/tests/HB-GUI-interact-gate.sh --arch arm64`: build + one terminal-driven boot that checks login, no panic/crash, desktop programs running, SkyLightServer restarts after `kill -9`, test apps stay alive 20 s, and idle CPU within limit. The maintainer checks look and feel by hand.

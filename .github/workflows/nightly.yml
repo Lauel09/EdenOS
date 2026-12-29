@@ -19,11 +19,8 @@ name: Nightly from scratch
 #   pipeline      - Portable image + QEMU boot self-test (kept; runs when
 #                   clean-build succeeds, skipped when a scheduled run stops
 #                   early).
-#   gui           - Legacy macOS real-image GUI gate (kept; opt-in via
-#                   workflow_dispatch input run_gui=true so it does not run
-#                   on scheduled runs or standard clean-build dispatches).
 #   report        - Opens or updates a tracking issue when check-changes,
-#                   clean-build, pipeline, or gui fails, times out, or is
+#                   clean-build, or pipeline fails, times out, or is
 #                   cancelled by a timeout on scheduled runs or main (does not
 #                   file an issue for a normal skip or a manual cancel).
 
@@ -42,10 +39,6 @@ on:
           - both
           - arm64
           - amd64
-      run_gui:
-        description: 'Also run the legacy macOS real-image GUI gate job'
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -883,85 +876,9 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  gui:
-    # Y8 next step 3: run the real-image GUI gate in CI, not just by hand.
-    # Opt-in via workflow_dispatch (run_gui=true) and macOS-only: it rebuilds
-    # WindowServer/AppKit/SkyLight on top of a from-scratch world, builds the
-    # w1-appkitwin probe app, then boots a two-partition mkimage image under
-    # OVMF and asserts the green window pixels with fbcheck.
-    if: github.event_name == 'workflow_dispatch' && inputs.run_gui == true
-    name: real-image GUI gate (macOS)
-    runs-on: macos-14
-    timeout-minutes: 120
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          fetch-depth: 0
-
-      - name: Install build prerequisites (macOS)
-        run: |
-          HOMEBREW_NO_AUTO_UPDATE=1 brew install \
-            bmake cmake ninja make bison flex openssl@3 libxml2 zlib qemu
-
-      - name: Build world from scratch
-        env:
-          TMPDIR: ${{ runner.temp }}
-        run: |
-          set -o pipefail
-          tools/macbuild.sh --target-arch x86_64 \
-            --log "$TMPDIR/gui-world.log" 2>&1 | tee "$TMPDIR/gui-world.console.log"
-
-      - name: Seed-header audit after clean world (Y8 next step 2)
-        run: tools/tests/Y8-seedaudit.sh
-
-      - name: Private helpers match world's warning policy
-        run: sh tools/tests/Z8-strictbuild-gate.sh
-
-      - name: Rebuild GUI components (world skips SkyLight/AppKit/WS)
-        run: |
-          set -eu
-          sh tools/tests/w4-build-skylight.sh
-          sh tools/tests/w1-build-appkit.sh
-          sh tools/tests/w1-build-ws.sh
-          # w1-build-appkitwin.sh hardcodes a maintainer-specific TMP path, so
-          # build the same probe app here with a runner-local temp dir.
-          BUILD=$PWD/../build
-          TOOLS=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
-          SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk
-          SYSROOT=$BUILD/sysroot
-          "$TOOLS/clang" -c -fobjc-exceptions -fobjc-arc -g -mmacos-version-min=10.15 \
-            --sysroot=$SDK -I"$PWD/Frameworks" -o "$RUNNER_TEMP/w1-appkitwin.o" \
-            "$PWD/tools/tests/w1-appkitwin.m"
-          "$TOOLS/clang" -mmacos-version-min=10.15 --sysroot=$SDK --ld-path=$TOOLS/ld64 \
-            -F$SYSROOT/System/Library/Frameworks \
-            -o "$SYSROOT/usr/local/bin/w1-appkitwin" "$RUNNER_TEMP/w1-appkitwin.o" \
-            -framework Foundation -framework AppKit -framework CoreFoundation -lSystem
-
-      - name: Real-image GUI gate (fbcheck green window)
-        # --no-lock: there is no coord/ on a CI runner.  OVMF comes from the
-        # Homebrew qemu formula that the install step above adds.
-        run: tools/tests/Y8-real-gui.sh --no-lock --out out/Y8-ci-gui
-
-      - name: Upload GUI evidence
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: nightly-gui-macos-arm64
-          path: |
-            out/Y8-ci-gui/boot/serial.log
-            out/Y8-ci-gui/boot/screenshot.ppm
-            out/Y8-ci-gui/boot/verdict.json
-            out/Y8-ci-gui/boot.log
-            out/Y8-ci-gui/build.log
-            ${{ runner.temp }}/gui-world.console.log
-          if-no-files-found: warn
-          retention-days: 7
-
   report:
     name: file an issue on failure
-    needs: [check-changes, clean-build, pipeline, gui]
+    needs: [check-changes, clean-build, pipeline]
     # GitHub Actions reports a job timeout in needs.<job>.result as 'cancelled'
     # (or 'failure'), never 'timed_out'. Using !cancelled() skips this job when
     # the workflow run itself is manually cancelled, while still running when a
@@ -974,8 +891,7 @@ jobs:
       (
         needs.check-changes.result == 'failure' || needs.check-changes.result == 'cancelled' ||
         needs.clean-build.result == 'failure' || needs.clean-build.result == 'cancelled' ||
-        needs.pipeline.result == 'failure' || needs.pipeline.result == 'cancelled' ||
-        needs.gui.result == 'failure' || needs.gui.result == 'cancelled'
+        needs.pipeline.result == 'failure' || needs.pipeline.result == 'cancelled'
       )
     runs-on: ubuntu-latest
     permissions:
@@ -993,7 +909,6 @@ jobs:
           RES_CHECK: ${{ needs.check-changes.result }}
           RES_BUILD: ${{ needs.clean-build.result }}
           RES_PIPE: ${{ needs.pipeline.result }}
-          RES_GUI: ${{ needs.gui.result }}
         run: |
           python3 - <<'PY'
           import json
@@ -1008,7 +923,6 @@ jobs:
               "check-changes": os.environ["RES_CHECK"],
               "clean-build": os.environ["RES_BUILD"],
               "pipeline": os.environ["RES_PIPE"],
-              "gui": os.environ["RES_GUI"],
           }
 
           def gh_api(path):

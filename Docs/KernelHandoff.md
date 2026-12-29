@@ -134,7 +134,7 @@ against the committed `tools/tests/E6-layout.host.txt`, and regenerates
 `tools/bootloader/handoff_layout.h`. That generated header is included by the
 loader and holds `_Static_assert`s for `boot_args`, both `Boot_Video` forms,
 `EfiMemoryRange`/`EFI_MEMORY_DESCRIPTOR`, `_BooterKextFileInfo` and
-`_DeviceTreeBuffer`. Gate: `tools/tests/E6-handoff-asserts.sh`.
+`_DeviceTreeBuffer`. Gate: `tools/tests/legacy/E6-layout.sh`.
 
 ### Stretch: boot-args round trip
 
