@@ -168,7 +168,7 @@ IMG="$OUT/edenos-$ARCH.img"
 WORK="$BUILD/image-work/$ARCH" # xnu-boot.sh deletes its output folder first, so never pass $OUT.
 mkdir -p "$WORK"
 if [ "$ARCH" = arm64 ]; then
-    run "$OUT/image.log" sh tools/qemu/eden-desktop.sh --arch arm64 --prepare-img --img-dir "$WORK"
+    run "$OUT/image.log" env EDEN_SHIP_LESS=1 sh tools/qemu/eden-desktop.sh --arch arm64 --prepare-img --img-dir "$WORK"
     MADE=$(find "$WORK" -maxdepth 1 -name '*.img' -size +50M | head -1)
 else
     run "$OUT/image.log" sh tools/xnu-boot.sh --arch x86_64 --laptop --build-only --no-reuse-image --out "$WORK"
