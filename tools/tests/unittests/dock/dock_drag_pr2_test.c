@@ -413,6 +413,14 @@ static void test_external_drag_many_items(void) {
     const char *mixed[2] = {good_file, bad_file};
     assert(!dock_trash_transfer_items(mixed, 2, dst_dir, false, false));
 
+    /* Skipped (empty/NULL) item in external drag sets ext_had_skipped so drop reports failure. */
+    const char *with_skip[3] = {good_file, "", good_file};
+    dock_drag_begin_external(&d, 42u, with_skip, 3, false);
+    assert(d.ext_path_count == 2);
+    assert(d.ext_had_skipped == 1);
+    dock_drag_cancel(&d);
+    assert(d.ext_had_skipped == 0);
+
     char moved_good[192];
     snprintf(moved_good, sizeof(moved_good), "%s/good.txt", dst_dir);
     (void)unlink(moved_good);
