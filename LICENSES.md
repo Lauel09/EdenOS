@@ -24,10 +24,12 @@ imported through its repository.
 | ICU (`Libraries/ICU`) | Unicode-3.0 | `Libraries/_PROVENANCE`, `Libraries/ICU/LICENSE` |
 | libxml2, zlib, libiconv (BSD variants), OpenBSM | MIT / Zlib / BSD-2/3-Clause (per file) | `Libraries/<name>/LICENSE` |
 | Developer toolchain: cctools, ld64, mig | APSL-2.0 | `Developer/Default.xctoolchain/_PROVENANCE` |
+| cctools (`cctools-1022.2`, commit `97e467d9a983e279f8a2caf107bf3a8ede52c009`) | APSL-2.0 | `Developer/Default.xctoolchain/_PROVENANCE`; `Developer/Default.xctoolchain/cctools/APPLE_LICENSE` |
 | Vendored LLVM/clang/lld (swiftlang llvm-project) | Apache-2.0 **WITH LLVM-exception** | `Developer/Default.xctoolchain/_PROVENANCE` |
 | tapi | NCSA | `Developer/Default.xctoolchain/_PROVENANCE` |
 | dtrace_ctf | APSL-1.1 / CDDL-1.0 / LGPL-2.0 (per file) | `Developer/Default.xctoolchain/_PROVENANCE` |
 | unifdef, xar | BSD-2-Clause / BSD-3-Clause | `Developer/Default.xctoolchain/_PROVENANCE` |
+| unifdef 2.12 (`developer_cmds-89`, commit `e8d73a44a7539cfa8fdc5aa4f5634aaea020661a`) | BSD-2-Clause | `Developer/Default.xctoolchain/_PROVENANCE`; `Developer/Default.xctoolchain/unifdef/unifdef.c` |
 | ravynOS.sdk headers (copyfile, CarbonHeaders, availability.h) | APSL-2.0 / Apache-2.0 | `Developer/ravynOS.sdk/_PROVENANCE` |
 | ISO loader / image assembly (`ISO/`) | BSD-3-Clause | `ISO/LICENSE` |
 | BSD userland & libraries (`BSD/`) | BSD-2-Clause (FreeBSD lineage, per-file headers govern) | `SPDX-License-Identifier` comments in sources |

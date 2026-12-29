@@ -41,10 +41,10 @@
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <sys/mman.h>
-#include <sys/time.h> /* cctools-port: gettimeofday() */
 #include <unistd.h>
 #include "stuff/args.h"
 #include "stuff/bool.h"
+#include "stuff/depinfo.h"
 #include "stuff/ofile.h"
 #include "stuff/rnd.h"
 #include "stuff/errors.h"
@@ -53,7 +53,7 @@
 #include "stuff/version_number.h"
 #include "stuff/unix_standard_mode.h"
 #include "stuff/write64.h"
-#include "stuff/port.h" /* cctools-port */
+#include "stuff/diagnostics.h"
 #ifdef LTO_SUPPORT
 #include "stuff/lto.h"
 #endif /* LTO_SUPPORT */
@@ -64,7 +64,6 @@
 #else
 #include <servers/bootstrap.h>
 #endif
-
 
 /*
  * This is used internally to build the table of contents.
@@ -174,6 +173,8 @@ struct cmd_flags {
                         /* RC_TRACE_ARCHIVES, or LD_TRACE_DEPENDENTS is set,  */
                         /* or NULL.                                           */
 	trace_file_path;
+    const char*         /* set via -dependency_info */
+	dep_info_path;
     enum bool		/* set if -search_paths_first is specified */
 	search_paths_first;
     enum bool noflush;	/* don't use the output_flush routine to flush the
@@ -197,6 +198,8 @@ char *standard_dirs[] = {
     "/usr/local/lib/",
     NULL
 };
+
+static struct depinfo* gDepInfo = NULL;
 
 /*
  * The input files are broken down in to their object files and then placed in
@@ -234,6 +237,13 @@ struct member {
     uint64_t offset;	    	    /* current working offset and final offset*/
     struct ar_hdr ar_hdr;	    /* the archive header for this member */
     char null_byte;		    /* space to write '\0' for ar_hdr */
+
+    /*
+     * if member data is not backed by a properly aligned mapped file, buffer
+     * holds aligned memory for this member data; otherwise NULL.
+     */
+    char* buffer;
+
     char *object_addr;		    /* the address of the object file */
     uint32_t object_size;	    /* the size of the object file */
     enum byte_sex object_byte_sex;  /* the byte sex of the object file */
@@ -401,26 +411,28 @@ char **envp)
     int oumask, numask;
     enum bool bad_flag_seen, Vflag;
 
+	diagnostics_enable(getenv("CC_LOG_DIAGNOSTICS") != NULL);
+	diagnostics_output(getenv("CC_LOG_DIAGNOSTICS_FILE"));
+	diagnostics_log_args(argc, argv);
+
 	Vflag = FALSE;
 	progname = argv[0];
 
 	host_byte_sex = get_host_byte_sex();
 
 	/* see if this is being run as ranlib */
-	/* cctools-port start*/
-#if 0 /* old code */
 	p = strrchr(argv[0], '/');
 	if(p != NULL)
 	    p++;
 	else
 	    p = argv[0];
-	if(strncmp(p, "ranlib", sizeof("ranlib") - 1) == 0)
+	if(strncmp(p, "ranlib", sizeof("ranlib") - 1) == 0) {
 	    cmd_flags.ranlib = TRUE;
-#endif
-#ifdef RANLIB
-    cmd_flags.ranlib = TRUE;
-#endif
-	/* cctools-port end */
+	}
+	else if (getenv("LIBTOOL_FORCE_RANLIB")) {
+	    progname = "ranlib";
+	    cmd_flags.ranlib = TRUE;
+	}
 
 	/* The default is to used long names */
 	cmd_flags.use_long_names = TRUE;
@@ -508,12 +520,22 @@ char **envp)
 		    filelist = argv[i + 1];
 		    dirname = strrchr(filelist, ',');
 		    if(dirname != NULL){
-			*dirname = '\0';
-			dirname++;
+			// <rdar://88352605> Filelist path may include ','
+			// Try opening file assuming that ',' is a part of the list file path
+			// If open fails, fallback and try again assuming there is a dirname too
+			if((fd = open(filelist, O_RDONLY, 0)) == -1) {
+			    *dirname = '\0';
+			    dirname++;
+			    fd = open(filelist, O_RDONLY, 0);
+			} else
+			    dirname = "";
 		    }
-		    else
+		    else {
 			dirname = "";
-		    if((fd = open(filelist, O_RDONLY, 0)) == -1)
+			fd = open(filelist, O_RDONLY, 0);
+		    }
+
+		    if(fd == -1)
 			system_fatal("can't open file list file: %s", filelist);
 		    if(fstat(fd, &stat_buf) == -1)
 			system_fatal("can't stat file list file: %s", filelist);
@@ -849,12 +871,32 @@ char **envp)
 			strcmp(argv[i], "-no_uuid") == 0 ||
 			strcmp(argv[i], "-no_dead_strip_inits_and_terms") == 0){
 		    if(cmd_flags.ranlib == TRUE){
-			error("unknown option: %s", argv[i]);
-			usage();
+			/*
+			 * <rdar://problem/65112321> ranlib errors on -t option
+			 *
+			 * If libtool receives "-t" it will pass it on to ld.
+			 * In this form, the flag cannot be combined with other
+			 * ld flags (e.g., "-tx").
+			 *
+			 * If ranlib receives "-t" it will set the touch option
+			 * and print a warning. In this form, "-t" can be
+			 * combined with other ranlib flags.
+			 */
+			if (strcmp(argv[i], "-t") == 0) {
+			    warning("touch option (-t) ignored "
+				    "(table of contents rebuilt anyway)");
+			    cmd_flags.t = TRUE;
+			}
+			else {
+			    error("unknown option: %s", argv[i]);
+			    usage();
+			}
 		    }
-		    cmd_flags.ldflags = reallocate(cmd_flags.ldflags,
-				sizeof(char *) * (cmd_flags.nldflags + 1));
-		    cmd_flags.ldflags[cmd_flags.nldflags++] = argv[i];
+		    else {
+			cmd_flags.ldflags = reallocate(cmd_flags.ldflags,
+				    sizeof(char *) * (cmd_flags.nldflags + 1));
+			cmd_flags.ldflags[cmd_flags.nldflags++] = argv[i];
+		    }
 		}
 		else if(strcmp(argv[i], "-no_arch_warnings") == 0){
 		    if(cmd_flags.ranlib == TRUE){
@@ -1038,6 +1080,17 @@ char **envp)
 		}
 		else if(strcmp(argv[i], "-fat64") == 0){
 		    cmd_flags.fat64 = TRUE;
+		}
+		else if(strcmp(argv[i], "-dependency_info") == 0){
+		    if(i + 1 >= argc){
+			error("not enough arguments follow %s", argv[i]);
+			usage();
+		    }
+		    cmd_flags.dep_info_path = argv[i+1];
+		    i += 1;
+
+		    gDepInfo = depinfo_alloc();
+		    depinfo_add(gDepInfo, DEPINFO_TOOL, apple_version);
 		}
 #ifdef DEBUG
 		else if(strcmp(argv[i], "-debug") == 0){
@@ -1335,30 +1388,19 @@ char **envp)
 	/* remember common values used in the archive table of contents */
 	if (cmd_flags.D == FALSE && zero_ar_date == FALSE) {
 #ifndef __OPENSTEP__
-		/* cctools-port: replaced __builtin_available */
-#if 0
 	    if (__builtin_available(macOS 10.12, *)) {
-#endif /* 0*/ 
-#ifdef HAVE_CLOCK_GETTIME
 		if (clock_gettime(CLOCK_REALTIME, &toc_timespec)) {
 		    system_fatal("clock_gettime failed");
 		    return(EXIT_FAILURE);
 		}
 		toc_time = toc_timespec.tv_sec;
-#endif /* HAVE_CLOCK_GETTIME */
-#if 0
 	    } else {
-#endif /* 0 */
-#ifndef HAVE_CLOCK_GETTIME
 		if (gettimeofday(&toc_timeval, NULL)) {
 		    system_fatal("gettimeofday failed");
 		    return(EXIT_FAILURE);
 		}
 		toc_time = toc_timeval.tv_sec;
-#endif /* !HAVE_CLOCK_GETTIME */
-#if 0
 	    }
-#endif /* 0 */
 #else
 	    toc_time = time(NULL);
 #endif /* !defined(__OPENSTEP__) */
@@ -1436,10 +1478,13 @@ void)
 		if(cmd_flags.dynamic == TRUE)
 		    continue;
 		file_name = file_name_from_l_flag(cmd_flags.files[i]);
-		if(file_name != NULL)
+		if(file_name != NULL) {
 		    if(ofile_map(file_name, NULL, NULL, ofiles + i, TRUE) ==
 		       FALSE)
 			continue;
+		    if (gDepInfo)
+			depinfo_add(gDepInfo, DEPINFO_INPUT_FOUND, file_name);
+		}
 	    }
 	    else if(strcmp(cmd_flags.files[i], "-framework") == 0 ||
 		    strcmp(cmd_flags.files[i], "-weak_framework") == 0 ||
@@ -1451,6 +1496,11 @@ void)
 		if(ofile_map(cmd_flags.files[i], NULL, NULL, ofiles + i,
 			     TRUE) == FALSE)
 		    continue;
+		if (gDepInfo) {
+		    file_name = realpath(cmd_flags.files[i], NULL);
+		    depinfo_add(gDepInfo, DEPINFO_INPUT_FOUND, file_name);
+		    free(file_name);
+		}
 	    }
 
 	    previous_errors = errors;
@@ -1525,13 +1575,14 @@ void)
 		}while(ofile_next_arch(ofiles + i) == TRUE);
 	    }
 	    else if(ofiles[i].file_type == OFILE_ARCHIVE){
-                if (cmd_flags.ld_trace_archives == TRUE &&
-                    cmd_flags.dynamic == FALSE &&
-                    ld_trace_archive_printed == FALSE){
-                    ld_trace_archive(ofiles[i].file_name);
-                    ld_trace_archive_printed =
-                        TRUE;
-                }
+		/* log the archive */
+		if (cmd_flags.ld_trace_archives == TRUE &&
+		    cmd_flags.dynamic == FALSE &&
+		    ld_trace_archive_printed == FALSE){
+		    ld_trace_archive(ofiles[i].file_name);
+		    ld_trace_archive_printed =
+		    TRUE;
+		}
 		/* loop through archive */
 		if((flag = ofile_first_member(ofiles + i)) == TRUE){
 		    if(ofiles[i].member_ar_hdr != NULL &&
@@ -1655,9 +1706,19 @@ ranlib_fat_error:
         if (cmd_flags.ld_trace_archives)
             ld_trace_close();
 
+	if (gDepInfo) {
+	    file_name = realpath(cmd_flags.output, NULL);
+	    depinfo_add(gDepInfo, DEPINFO_OUTPUT, file_name);
+	    free(file_name);
+
+	    depinfo_sort(gDepInfo);
+	    depinfo_write(gDepInfo, cmd_flags.dep_info_path);
+	}
 	/*
 	 * Clean-up of ofiles[] and archs could be done here but since this
 	 * program is now done it is faster to just exit.
+	 *
+	 * ditto for gDepInfo.
 	 */
 }
 
@@ -1728,14 +1789,22 @@ char *base_name)
 	    if(cmd_flags.Ldirs[i][1] != 'L')
 		continue;
 	    file_name = makestr(cmd_flags.Ldirs[i] + 2, "/", base_name, NULL);
-	    if(access(file_name, R_OK) != -1)
+	    if(access(file_name, R_OK) != -1) {
 		return(file_name);
+	    }
+	    else if (gDepInfo) {
+		depinfo_add(gDepInfo, DEPINFO_INPUT_MISSING, file_name);
+	    }
 	    free(file_name);
 	}
 	for(i = 0; standard_dirs[i] != NULL ; i++){
 	    file_name = makestr(standard_dirs[i], base_name, NULL);
-	    if(access(file_name, R_OK) != -1)
+	    if(access(file_name, R_OK) != -1) {
 		return(file_name);
+	    }
+	    else if (gDepInfo) {
+		depinfo_add(gDepInfo, DEPINFO_INPUT_MISSING, file_name);
+	    }
 	    free(file_name);
 	}
 	return(NULL);
@@ -1863,7 +1932,6 @@ struct ofile *ofile)
 	    size = (uint32_t)rnd(ofile->member_size, 8);
 
 	/* select or create an arch type to put this in */
-	i = 0;
 	if(ofile->mh != NULL ||
 	   ofile->mh64 != NULL){
 	    if(ofile->mh_cputype == 0){
@@ -1905,108 +1973,92 @@ struct ofile *ofile)
 		}
 		return;
 	    }
-	    /*
-	     * If -arch_only is specified then only add this file if it matches
-	     * the architecture specified.
-	     */
-	    if(cmd_flags.arch_only_flag.name != NULL){
-		if(cmd_flags.arch_only_flag.cputype != ofile->mh_cputype)
-		    return;
-		if(cmd_flags.arch_only_flag.cputype == CPU_TYPE_ARM ||
-		   cmd_flags.arch_only_flag.cputype == CPU_TYPE_ARM64_32 ||
-		   cmd_flags.arch_only_flag.cputype == CPU_TYPE_X86_64){
-		    if(cmd_flags.arch_only_flag.cpusubtype !=
-							ofile->mh_cpusubtype)
-			return;
-		}
-		if(cmd_flags.arch_only_flag.cputype == CPU_TYPE_ARM64){
-		    if(cmd_flags.arch_only_flag.cpusubtype ==
-		       CPU_SUBTYPE_ARM64_ALL){
-			if(ofile->mh_cpusubtype != CPU_SUBTYPE_ARM64_ALL &&
-			   ofile->mh_cpusubtype != CPU_SUBTYPE_ARM64_V8)
-			    return;
-		    }
-		    else if(cmd_flags.arch_only_flag.cpusubtype !=
-							ofile->mh_cpusubtype)
-			return;
-		}
-	    }
-
-	    for( ; i < narchs; i++){
-		if(archs[i].arch_flag.cputype == ofile->mh_cputype){
-		    if((archs[i].arch_flag.cputype == CPU_TYPE_ARM ||
-		        archs[i].arch_flag.cputype == CPU_TYPE_ARM64 ||
-		        archs[i].arch_flag.cputype == CPU_TYPE_ARM64_32 ||
-		        archs[i].arch_flag.cputype == CPU_TYPE_X86_64) &&
-		       archs[i].arch_flag.cpusubtype != ofile->mh_cpusubtype)
-			continue;
-		    if(cmd_flags.arch_only_flag.cputype == CPU_TYPE_ARM64){
-			if(cmd_flags.arch_only_flag.cpusubtype ==
-			   CPU_SUBTYPE_ARM64_ALL){
-			    if(ofile->mh_cpusubtype != CPU_SUBTYPE_ARM64_ALL &&
-			       ofile->mh_cpusubtype != CPU_SUBTYPE_ARM64_V8)
-				continue;
-			}
-			else if(cmd_flags.arch_only_flag.cpusubtype !=
-							ofile->mh_cpusubtype)
-			    continue;
-		    }
-		    break;
-		}
-	    }
 	}
+
+	i = 0;
+	if(ofile->mh != NULL || ofile->mh64 != NULL
 #ifdef LTO_SUPPORT
-	else if(ofile->lto != NULL){
+	   || ofile->lto != NULL
+#endif /* LTO_SUPPORT */
+	   ){
+	    cpu_type_t member_cputype;
+	    cpu_subtype_t member_cpusubtype;
+	    cpu_type_t only_cputype;
+	    cpu_subtype_t only_cpusubtype;
+
+	    member_cputype = ofile->mh_cputype;
+	    member_cpusubtype = ofile->mh_cpusubtype & ~CPU_SUBTYPE_MASK;
+#ifdef LTO_SUPPORT
+	    if (ofile->lto != NULL) {
+		member_cputype = ofile->lto_cputype;
+		member_cpusubtype = ofile->lto_cpusubtype & ~CPU_SUBTYPE_MASK;
+	    }
+#endif /* LTO_SUPPORT */
+
+	    only_cputype = cmd_flags.arch_only_flag.cputype;
+	    only_cpusubtype = (cmd_flags.arch_only_flag.cpusubtype &
+			       ~CPU_SUBTYPE_MASK);
+
 	    /*
 	     * If -arch_only is specified then only add this file if it matches
 	     * the architecture specified.
 	     */
+	    /*
+	     * The cmd_flags.arch_only_flag should not have capability flags
+	     * set; if it ever did have capability flags we'd have all kinds
+	     * of problems. To make sure this is true, we'll ignore capability
+	     * flags on the arch_only_flag cpusubtype.
+	     */
 	    if(cmd_flags.arch_only_flag.name != NULL){
-		if(cmd_flags.arch_only_flag.cputype != ofile->lto_cputype)
+		if(only_cputype != member_cputype)
 		    return;
-		if(cmd_flags.arch_only_flag.cputype == CPU_TYPE_ARM ||
-		   cmd_flags.arch_only_flag.cputype == CPU_TYPE_ARM64_32 ||
-		   cmd_flags.arch_only_flag.cputype == CPU_TYPE_X86_64){
-		    if(cmd_flags.arch_only_flag.cpusubtype !=
-							ofile->lto_cpusubtype)
+		if(only_cputype == CPU_TYPE_ARM ||
+		   only_cputype == CPU_TYPE_ARM64_32 ||
+		   only_cputype == CPU_TYPE_X86_64){
+		    if(only_cpusubtype != member_cpusubtype)
 			return;
 		}
-		if(cmd_flags.arch_only_flag.cputype == CPU_TYPE_ARM64){
-		    if(cmd_flags.arch_only_flag.cpusubtype ==
-		       CPU_SUBTYPE_ARM64_ALL){
-			if(ofile->lto_cpusubtype != CPU_SUBTYPE_ARM64_ALL &&
-			   ofile->lto_cpusubtype != CPU_SUBTYPE_ARM64_V8)
-			    return;
-		    }
-		    else if(cmd_flags.arch_only_flag.cpusubtype !=
-							ofile->lto_cpusubtype)
+		if(only_cputype == CPU_TYPE_ARM64){
+		    if (only_cpusubtype == CPU_SUBTYPE_ARM64_ALL &&
+			member_cpusubtype != CPU_SUBTYPE_ARM64_ALL &&
+			member_cpusubtype != CPU_SUBTYPE_ARM64_V8 &&
+			member_cpusubtype != CPU_SUBTYPE_ARM64E)
+			return;
+		    else if(only_cpusubtype != member_cpusubtype)
 			return;
 		}
 	    }
 
 	    for( ; i < narchs; i++){
-		if(archs[i].arch_flag.cputype == ofile->lto_cputype){
-		    if((archs[i].arch_flag.cputype == CPU_TYPE_ARM ||
-		        archs[i].arch_flag.cputype == CPU_TYPE_ARM64 ||
-		        archs[i].arch_flag.cputype == CPU_TYPE_ARM64_32 ||
-		        archs[i].arch_flag.cputype == CPU_TYPE_X86_64) &&
-		       archs[i].arch_flag.cpusubtype != ofile->lto_cpusubtype)
+		cpu_type_t arch_cputype;
+		cpu_subtype_t arch_cpusubtype;
+
+		arch_cputype = archs[i].arch_flag.cputype;
+		arch_cpusubtype = (archs[i].arch_flag.cpusubtype &
+				   ~CPU_SUBTYPE_MASK);
+
+		if(arch_cputype == member_cputype){
+		    if((arch_cputype == CPU_TYPE_ARM ||
+			arch_cputype == CPU_TYPE_ARM64 ||
+			arch_cputype == CPU_TYPE_ARM64_32 ||
+			arch_cputype == CPU_TYPE_X86_64) &&
+		       arch_cpusubtype != member_cpusubtype)
 			continue;
-		    if(cmd_flags.arch_only_flag.cputype == CPU_TYPE_ARM64){
-			if(cmd_flags.arch_only_flag.cpusubtype ==
-			   CPU_SUBTYPE_ARM64_ALL &&
-			   (ofile->lto_cpusubtype != CPU_SUBTYPE_ARM64_ALL &&
-			    ofile->lto_cpusubtype != CPU_SUBTYPE_ARM64_V8))
-			    continue;
-			else if(cmd_flags.arch_only_flag.cpusubtype !=
-							ofile->lto_cpusubtype)
+		    /* MDT: Should this really be the arch_only cputype? */
+		    if(only_cputype == CPU_TYPE_ARM64){
+			if(only_cpusubtype == CPU_SUBTYPE_ARM64_ALL &&
+			   member_cpusubtype != CPU_SUBTYPE_ARM64_ALL &&
+			   member_cpusubtype != CPU_SUBTYPE_ARM64_V8 &&
+			   member_cpusubtype != CPU_SUBTYPE_ARM64E)
+				continue;
+			else if (arch_cpusubtype != member_cpusubtype)
 			    continue;
 		    }
 		    break;
 		}
 	    }
 	}
-#endif /* LTO_SUPPORT */
+
 	if(narchs == 1 && archs[0].arch_flag.cputype == 0){
 	    i = 0;
 	}
@@ -2018,12 +2070,14 @@ struct ofile *ofile)
 		if(ofile->mh_cputype == CPU_TYPE_ARM ||
 		   ofile->mh_cputype == CPU_TYPE_ARM64 ||
 		   ofile->mh_cputype == CPU_TYPE_ARM64_32 ||
-		   ofile->mh_cputype == CPU_TYPE_X86_64){
+		   ofile->mh_cputype == CPU_TYPE_X86_64)
+		{
 		    archs[narchs].arch_flag.name = (char *)
-			get_arch_name_from_types(
-				ofile->mh_cputype, ofile->mh_cpusubtype);
+			get_arch_name_from_types(ofile->mh_cputype,
+				    (ofile->mh_cpusubtype & ~CPU_SUBTYPE_MASK));
 		    archs[narchs].arch_flag.cputype = ofile->mh_cputype;
-		    archs[narchs].arch_flag.cpusubtype = ofile->mh_cpusubtype;
+		    archs[narchs].arch_flag.cpusubtype =
+			(ofile->mh_cpusubtype & ~CPU_SUBTYPE_MASK);
 		}
 		else{
 		    family_arch_flag =
@@ -2076,7 +2130,8 @@ struct ofile *ofile)
                             ofile->mh_cputype, ofile->mh_cpusubtype &
 			    ~CPU_SUBTYPE_MASK);
                     arch->arch_flag.cputype = ofile->mh_cputype;
-                    arch->arch_flag.cpusubtype = ofile->mh_cpusubtype;
+                    arch->arch_flag.cpusubtype = (ofile->mh_cpusubtype &
+						  ~CPU_SUBTYPE_MASK);
 	    }
 	}
 #ifdef LTO_SUPPORT
@@ -2300,6 +2355,19 @@ struct ofile *ofile)
 
 	if(ofile->mh != NULL ||
 	   ofile->mh64 != NULL){
+	    if (ofile->member_buffer) {
+		/*
+		 * The object file is not properly aligned within the
+		 * archive file. The member object will take ownership
+		 * of the object file's temporary storage, to avoid
+		 * making a second copy. This is safe only as long as
+		 * no other code is looking at this ofile during
+		 * archive enumeration, and the archive enumerator
+		 * advances/resets before member->buffer is freed.
+		 */
+		member->buffer = ofile->member_buffer;
+		ofile->member_buffer = NULL;
+	    }
 	    member->object_addr = ofile->object_addr;
 	    member->object_size = ofile->object_size;
 	    member->object_byte_sex = ofile->object_byte_sex;
@@ -2309,6 +2377,10 @@ struct ofile *ofile)
 	}
 #ifdef LTO_SUPPORT
 	else if(ofile->file_type == OFILE_LLVM_BITCODE){
+	    if (ofile->member_buffer) {
+		member->buffer = ofile->member_buffer;
+		ofile->member_buffer = NULL;
+	    }
 	    member->object_addr = ofile->file_addr;
 	    member->object_size = (uint32_t)ofile->file_size;
 	    member->lto_contents = TRUE;
@@ -2322,6 +2394,10 @@ struct ofile *ofile)
                 (ofile->file_type == OFILE_ARCHIVE &&
                  ofile->member_type == OFILE_FAT &&
                  ofile->arch_type == OFILE_LLVM_BITCODE)){
+	    if (ofile->member_buffer) {
+		member->buffer = ofile->member_buffer;
+		ofile->member_buffer = NULL;
+	    }
             member->object_addr = ofile->object_addr;
             member->object_size = ofile->object_size;
 	    member->lto_contents = TRUE;
@@ -2332,6 +2408,10 @@ struct ofile *ofile)
         }
 #endif /* LTO_SUPPORT */
 	else{
+	    if (ofile->member_buffer) {
+		member->buffer = ofile->member_buffer;
+		ofile->member_buffer = NULL;
+	    }
 	    member->object_addr = ofile->member_addr;
 	    member->object_size = ofile->member_size;
 #ifdef LTO_SUPPORT
@@ -2405,15 +2485,11 @@ struct ofile *ofile)
     struct fat_arch *fat_arch;
     struct fat_arch_64 *fat_arch64;
     int fd;
-	/* cctools-port: commented. */
-/*
 #ifndef __OPENSTEP__
     struct timeval timep[2];
 #else
     time_t timep[2];
 #endif
-*/
-    struct timespec times[2]; /* cctools-port */
     struct stat stat_buf;
     struct ar_hdr toc_ar_hdr;
     enum bool some_tocs, same_toc, different_offsets;
@@ -2881,12 +2957,12 @@ struct ofile *ofile)
 		 */
 		if(arch->toc_nranlibs == 0 && cmd_flags.q == FALSE){
 		    if(narchs > 1)
-			warning("warning for library: %s for architecture: %s "
+			warning("archive library: %s for architecture: %s "
 				"the table of contents is empty (no object "
 				"file members in the library define global "
 				"symbols)", output, arch->arch_flag.name);
 		    else
-			warning("warning for library: %s the table of contents "
+			warning("archive library: %s the table of contents "
 				"is empty (no object file members in the "
 				"library define global symbols)", output);
 		}
@@ -3047,14 +3123,6 @@ struct ofile *ofile)
 	 * Now set the modtime of the created library back to it's stat time
 	 * when we first closed it.
 	 */
-
-	/*
-		cctools-port:
-		  Original code (949.0.1)
-		  Replaced for portability.
-	*/
-
-#if 0
 #ifndef __OPENSTEP__
 	if (__builtin_available(macOS 10.12, *)) {
 	    struct timespec times[2];
@@ -3073,27 +3141,6 @@ struct ofile *ofile)
 	time_result = utime(tempfile, timep);
 #endif
 	if (time_result == -1) {
-	    system_fatal("can't set the modifiy times in output file: %s",
-			 tempfile ? tempfile : output);
-	    return;
-	}
-#endif /* 0 */
-
-
-#ifdef HAVE_STAT_ST_MTIMESPEC
-	times[0] = stat_buf.st_atimespec;
-	times[1] = stat_buf.st_mtimespec;
-#elif HAVE_STAT_ST_MTIM
-	times[0] = stat_buf.st_atim;
-	times[1] = stat_buf.st_mtim;
-#else
-	times[0].tv_sec = stat_buf.st_atime;
-	times[0].tv_nsec = 0;
-	times[1].tv_sec = stat_buf.st_mtime;
-	times[0].tv_nsec = 0;
-#endif
-	if(utimens(tempfile, times) == -1)
-	{
 	    system_fatal("can't set the modifiy times in output file: %s",
 			 tempfile ? tempfile : output);
 	    return;
@@ -3698,6 +3745,10 @@ char *output)
 		    add_execute_list("-dylib_install_name");
 		    add_execute_list(cmd_flags.output);
 		}
+	    }
+	    if (cmd_flags.dep_info_path) {
+		add_execute_list("-dependency_info");
+		add_execute_list((char*)cmd_flags.dep_info_path);
 	    }
 	    for(j = 0; j < cmd_flags.nldflags; j++)
 		add_execute_list(cmd_flags.ldflags[j]);
@@ -4482,6 +4533,7 @@ warn_duplicate_member_names(
 void)
 {
     uint32_t i, j, len, len1, len2;
+    int dupCount = 0;
 
 	for(i = 0; i < narchs; i++){
 	    /* sort in order of ar_names */
@@ -4500,31 +4552,23 @@ void)
 		    if(narchs > 1)
 			fprintf(stderr, "for architecture: %s ",
 				archs[i].arch_flag.name);
-		    fprintf(stderr, "same member name (%.*s) in output file "
-			    "used for input files: ", (int)len1,
-			    archs[i].members[j].member_name);
-
-		    if(archs[i].members[j].input_ar_hdr != NULL){
-			len = archs[i].members[j].input_base_name_size;
-			fprintf(stderr, "%s(%.*s) and: ",
-				archs[i].members[j].input_file_name, (int)len,
-				archs[i].members[j].input_base_name);
-		    }
-		    else
-			fprintf(stderr, "%s and: ",
-				archs[i].members[j].input_file_name);
-
-		    if(archs[i].members[j+1].input_ar_hdr != NULL){
-			len = archs[i].members[j+1].input_base_name_size;
-			fprintf(stderr, "%s(%.*s) due to use of basename, "
-				"truncation and blank padding\n",
-				archs[i].members[j+1].input_file_name, (int)len,
-				archs[i].members[j+1].input_base_name);
-		    }
-		    else
-			fprintf(stderr, "%s (due to use of basename, truncation"
-				", blank padding or duplicate input files)\n",
-				archs[i].members[j+1].input_file_name);
+		    fprintf(stderr, "duplicate member name '%.*s' "
+			    "from '%s(%.*s)' and '%s(%.*s)'\n",
+			    (int)len1, archs[i].members[j].member_name,
+			    archs[i].members[j].input_file_name,
+			    (int)len, archs[i].members[j].input_base_name,
+			    archs[i].members[j+1].input_file_name,
+			    (int)len, archs[i].members[j+1].input_base_name);
+		    // rdar://110498050 (Rename duplicate archive member names so dsymutil and lldb and find correct .o file)
+		    // lldb and dysmutil use the filename/mod-time from debug notes to file the .o file in a static library
+		    // Duplicate file names mean that could be ambiguous.  To disambiguate, we make a synthetic mod-time
+		    // for files that have a duplicate name.
+		    ++dupCount;
+		    // ar_data is a 12 byte field that needs to filled with spaces after the number
+		    memcpy(archs[i].members[j+1].ar_hdr.ar_date, "            ", 12);
+		    char temp[12];
+		    sprintf(temp, "%-u", dupCount);
+		    memcpy(archs[i].members[j+1].ar_hdr.ar_date, temp, strlen(temp));
 		}
 	    }
 
@@ -4646,10 +4690,6 @@ static void ld_trace_close(void)
         ld_trace_append("]}\n");
     }
     
-#ifndef O_EXLOCK // cctools-port
-#define O_EXLOCK 0
-#endif
-
     if (trace_buffer) {
         if (cmd_flags.trace_file_path != NULL) {
             trace_file = open(cmd_flags.trace_file_path,

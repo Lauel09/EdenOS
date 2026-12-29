@@ -20,6 +20,13 @@
  * 
  * @APPLE_LICENSE_HEADER_END@
  */
+/*
+ * Note: indr does not correctly support 64-bit Mach-O files, and so is
+ * no longer a useful or usable. The source code is provided here only for
+ * historical context.
+ */
+/* indr, thank you for your service, you did well. */
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -352,7 +359,7 @@ char *envp[])
 	if(stat(input_file, &stat_buf) == -1)
 	    system_error("can't stat input file: %s", input_file);
 	writeout(archs, narchs, output_file, stat_buf.st_mode & 0777, TRUE,
-		 FALSE, FALSE, FALSE, NULL);
+		 FALSE, FALSE, FALSE, FALSE, NULL);
 
 	if(errors)
 	    return(EXIT_FAILURE);
@@ -1295,6 +1302,11 @@ struct object *object)
 	    object->output_sym_info_size += object->split_info_cmd->datasize;
 	}
 
+	if(object->atom_info_cmd != NULL){
+	    object->input_sym_info_size += object->atom_info_cmd->datasize;
+	    object->output_sym_info_size += object->atom_info_cmd->datasize;
+	}
+
 	if(object->func_starts_info_cmd != NULL){
 	    object->input_sym_info_size +=
 		object->func_starts_info_cmd->datasize;
@@ -1365,6 +1377,12 @@ struct object *object)
 	    object->output_split_info_data_size = 
 		object->split_info_cmd->datasize;
 	}
+    if(object->atom_info_cmd != NULL){
+        object->output_atom_info_data =
+        (object->object_addr + object->atom_info_cmd->dataoff);
+        object->output_atom_info_data_size =
+        object->atom_info_cmd->datasize;
+    }
 	if(object->func_starts_info_cmd != NULL){
 	    object->output_func_start_info_data = 
 	    (object->object_addr + object->func_starts_info_cmd->dataoff);
@@ -1438,6 +1456,10 @@ struct object *object)
 	    object->split_info_cmd->dataoff = offset;
 	    offset += object->split_info_cmd->datasize;
 	}
+    if(object->atom_info_cmd != NULL){
+        object->atom_info_cmd->dataoff = offset;
+        offset += object->atom_info_cmd->datasize;
+    }
 	if(object->func_starts_info_cmd != NULL){
 	    object->func_starts_info_cmd->dataoff = offset;
 	    offset += object->func_starts_info_cmd->datasize;
@@ -1623,7 +1645,12 @@ struct arch *arch)
 	    mh = (struct mach_header *)object_addr;
 	    st = (struct symtab_command *)(object_addr +
 					   sizeof(struct mach_header));
-	    mh->magic = MH_MAGIC;
+	    if((cputype & CPU_ARCH_ABI64) == CPU_ARCH_ABI64){
+		mh->magic = MH_MAGIC_64;
+	    }
+	    else {
+		mh->magic = MH_MAGIC;
+	    }
 	    mh->cputype = cputype;
 	    mh->cpusubtype = cpusubtype;
 	    mh->filetype = MH_OBJECT;
