@@ -24,16 +24,10 @@
 #include <libc.h> /* first to get rid of pre-comp warning */
 #include <mach/mach.h> /* first to get rid of pre-comp warning */
 #include "stdio.h"
-#include <strings.h> /* cctools-port: For bcmp, bzero ... */
 #include <signal.h>
 #include <sys/wait.h>
 #include <sys/file.h>
 #include <errno.h>
-#ifdef __linux__
-#define _BSD_SOURCE
-#include <limits.h>
-#include <stdlib.h>
-#endif
 #include "stuff/errors.h"
 #include "stuff/allocate.h"
 #include "stuff/execute.h"
@@ -170,31 +164,12 @@ char *str)
 	    p = allocate(bufsize);
 	    _NSGetExecutablePath(p, &bufsize);
 	}
-	/* cctools-port start */
-#if 0 /* old code */
 	prefix = realpath(p, resolved_name);
 	p = rindex(prefix, '/');
 	if(p != NULL)
 	    p[1] = '\0';
 
 	return(makestr(prefix, str, NULL));
-#endif
-	if (*p){
-		prefix = realpath(p, resolved_name);
-		if (prefix){
-			p = rindex(prefix, '/');
-			if(p != NULL)
-				p[1] = '\0';
-		} else{
-			goto invalid;
-		}
-	} else{
-		invalid:;
-		prefix = "";
-	}
-	/* here we add the target alias to the command string */
-	return(makestr(prefix, PROGRAM_PREFIX, str, NULL));
-	/* cctools-port end */
 }
 
 /*

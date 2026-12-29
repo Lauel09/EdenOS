@@ -21,8 +21,6 @@
  * @APPLE_LICENSE_HEADER_END@
  */
 
-#ifndef HAVE_WRITE64 /* cctools-port */
-
 #include "stuff/write64.h"
 
 ssize_t write64(int fildes, const void *buf, size_t nbyte)
@@ -66,5 +64,3 @@ ssize_t write64(int fildes, const void *buf, size_t nbyte)
     
     return total;
 }
-
-#endif /* ! HAVE_WRITE64 */
