@@ -9,6 +9,7 @@
 #include "CARenderServerCore.h"
 #include "CARenderProto.h"
 #include <eden/HarmonyMetrics.h>
+#include <eden/EdenDisplayVBlank.h>
 #include "SLBackdropBlur.h"
 
 _Static_assert(HM_WIN_LEVEL_SHIELD == CA_SHIELDING_WINDOW_LEVEL,
@@ -55,13 +56,6 @@ _Static_assert(HM_WIN_LEVEL_SHIELD == CA_SHIELDING_WINDOW_LEVEL,
 #define kVirtIOGPUSelectorSetRefreshSuppression 21u
 #define kVirtIOGPUSelectorSetCursorImage 22u
 
-typedef struct eden_vblank_page {
-    uint64_t magic;
-    _Atomic uint64_t seq;
-    _Atomic uint64_t host_time;
-    _Atomic uint64_t refresh_ns;
-} eden_vblank_page_t;
-
 static eden_vblank_page_t *g_vblank_page = NULL;
 
 static void vblank_page_init_locked(void) {
@@ -70,12 +64,12 @@ static void vblank_page_init_locked(void) {
     int fd = open(EDEN_DISPLAY_VBLANK_PATH, O_CREAT | O_RDWR, 0644);
     if (fd < 0)
         return;
-    if (ftruncate(fd, 4096) == 0) {
-        void *p = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (ftruncate(fd, (off_t)EDEN_DISPLAY_VBLANK_PAGE_SIZE) == 0) {
+        void *p = mmap(NULL, (size_t)EDEN_DISPLAY_VBLANK_PAGE_SIZE, PROT_READ | PROT_WRITE,
+                       MAP_SHARED, fd, 0);
         if (p != MAP_FAILED) {
             eden_vblank_page_t *vb = (eden_vblank_page_t *)p;
-            vb->magic = EDEN_DISPLAY_VBLANK_MAGIC;
-            atomic_store_explicit(&vb->refresh_ns, 16666667ULL, memory_order_relaxed);
+            eden_vblank_page_init(vb, EDEN_DISPLAY_VBLANK_DEFAULT_REFRESH_NS);
             g_vblank_page = vb;
         }
     }
@@ -88,9 +82,7 @@ static void vblank_publish_present_locked(void) {
     if (g_vblank_page == NULL)
         return;
     uint64_t now = mach_absolute_time();
-    atomic_store_explicit(&g_vblank_page->host_time, now, memory_order_relaxed);
-    atomic_store_explicit(&g_vblank_page->refresh_ns, 16666667ULL, memory_order_relaxed);
-    atomic_fetch_add_explicit(&g_vblank_page->seq, 1ULL, memory_order_release);
+    eden_vblank_page_publish(g_vblank_page, now, EDEN_DISPLAY_VBLANK_DEFAULT_REFRESH_NS);
 }
 
 /* Shared SkyLight compositor os_log handle defined in SkyLightServer.c */
