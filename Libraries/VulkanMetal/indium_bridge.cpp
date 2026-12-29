@@ -210,6 +210,11 @@ struct eden_vkm_blit_enc {
     std::shared_ptr<Indium::BlitCommandEncoder> enc;
 };
 
+struct eden_vkm_event {
+    std::shared_ptr<Indium::Event> ev;
+    std::shared_ptr<Indium::SharedEvent> shared;
+};
+
 extern "C" {
 
 eden_vkm_device_t *
@@ -977,6 +982,114 @@ void
 eden_vkm_cmdbuf_wait_until_completed(eden_vkm_cmd_buf_t *cb) {
     if (!cb || !cb->cb) return;
     cb->cb->waitUntilCompleted();
+}
+
+int
+eden_vkm_cmdbuf_encode_signal_event(eden_vkm_cmd_buf_t *cb, eden_vkm_event_t *ev, uint64_t value,
+                                    char *err_buf, size_t err_cap) {
+    if (!cb || !cb->cb || !ev || !ev->ev) {
+        set_err(err_buf, err_cap, "encodeSignalEvent: invalid command buffer or event");
+        return -1;
+    }
+    try {
+        cb->cb->encodeSignalEvent(ev->ev, value);
+        return 0;
+    } catch (const std::exception &e) {
+        set_err(err_buf, err_cap, e.what());
+        fprintf(stderr, "eden_vkm_cmdbuf_encode_signal_event: %s\n", e.what());
+        return -1;
+    } catch (...) {
+        set_err(err_buf, err_cap, "unknown exception in encodeSignalEvent");
+        fprintf(stderr, "eden_vkm_cmdbuf_encode_signal_event: unknown exception\n");
+        return -1;
+    }
+}
+
+int
+eden_vkm_cmdbuf_encode_wait_event(eden_vkm_cmd_buf_t *cb, eden_vkm_event_t *ev, uint64_t value,
+                                  char *err_buf, size_t err_cap) {
+    if (!cb || !cb->cb || !ev || !ev->ev) {
+        set_err(err_buf, err_cap, "encodeWaitForEvent: invalid command buffer or event");
+        return -1;
+    }
+    try {
+        cb->cb->encodeWaitForEvent(ev->ev, value);
+        return 0;
+    } catch (const std::exception &e) {
+        set_err(err_buf, err_cap, e.what());
+        fprintf(stderr, "eden_vkm_cmdbuf_encode_wait_event: %s\n", e.what());
+        return -1;
+    } catch (...) {
+        set_err(err_buf, err_cap, "unknown exception in encodeWaitForEvent");
+        fprintf(stderr, "eden_vkm_cmdbuf_encode_wait_event: unknown exception\n");
+        return -1;
+    }
+}
+
+eden_vkm_event_t *
+eden_vkm_event_create(eden_vkm_device_t *dev) {
+    if (!dev || !dev->dev) return nullptr;
+    try {
+        auto ev = dev->dev->newEvent();
+        if (!ev) return nullptr;
+        auto *w = new eden_vkm_event();
+        w->ev = std::move(ev);
+        return w;
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+eden_vkm_event_t *
+eden_vkm_shared_event_create(eden_vkm_device_t *dev) {
+    if (!dev || !dev->dev) return nullptr;
+    try {
+        auto se = dev->dev->newSharedEvent();
+        if (!se) return nullptr;
+        auto *w = new eden_vkm_event();
+        w->shared = se;
+        w->ev = std::move(se);
+        return w;
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+void
+eden_vkm_event_destroy(eden_vkm_event_t *ev) {
+    delete ev;
+}
+
+uint64_t
+eden_vkm_shared_event_get_value(eden_vkm_event_t *ev) {
+    if (!ev || !ev->shared) return 0;
+    return ev->shared->signaledValue();
+}
+
+void
+eden_vkm_shared_event_set_value(eden_vkm_event_t *ev, uint64_t value) {
+    if (!ev || !ev->shared) return;
+    ev->shared->setSignaledValue(value);
+}
+
+int
+eden_vkm_shared_event_wait(eden_vkm_event_t *ev, uint64_t value, uint64_t timeout_ms) {
+    if (!ev || !ev->shared) return 0;
+    return ev->shared->waitUntilSignaledValue(value, timeout_ms) ? 1 : 0;
+}
+
+void
+eden_vkm_shared_event_notify(eden_vkm_event_t *ev, uint64_t value,
+                             eden_vkm_event_notify_cb_t cb, void *ctx) {
+    if (!ev || !ev->shared || !cb) return;
+    std::weak_ptr<Indium::SharedEvent> weak_se = ev->shared;
+    ev->shared->notify(value, [weak_se, value, cb, ctx]() {
+        uint64_t reached = value;
+        if (auto se = weak_se.lock()) {
+            reached = se->signaledValue();
+        }
+        cb(ctx, reached);
+    });
 }
 
 /* RenderCommandEncoder */

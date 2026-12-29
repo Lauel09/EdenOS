@@ -40,6 +40,7 @@ typedef struct eden_vkm_cmd_buf         eden_vkm_cmd_buf_t;
 typedef struct eden_vkm_render_enc      eden_vkm_render_enc_t;
 typedef struct eden_vkm_compute_enc     eden_vkm_compute_enc_t;
 typedef struct eden_vkm_blit_enc        eden_vkm_blit_enc_t;
+typedef struct eden_vkm_event           eden_vkm_event_t;
 
 typedef enum {
     EDEN_VKM_STAGE_VERTEX   = 1,
@@ -299,6 +300,25 @@ void                  eden_vkm_cmdbuf_add_completed_handler(eden_vkm_cmd_buf_t *
                                                             void *ctx);
 void                  eden_vkm_cmdbuf_commit(eden_vkm_cmd_buf_t *cb);
 void                  eden_vkm_cmdbuf_wait_until_completed(eden_vkm_cmd_buf_t *cb);
+int                   eden_vkm_cmdbuf_encode_signal_event(eden_vkm_cmd_buf_t *cb,
+                                                          eden_vkm_event_t *ev,
+                                                          uint64_t value,
+                                                          char *err_buf, size_t err_cap);
+int                   eden_vkm_cmdbuf_encode_wait_event(eden_vkm_cmd_buf_t *cb,
+                                                        eden_vkm_event_t *ev,
+                                                        uint64_t value,
+                                                        char *err_buf, size_t err_cap);
+
+/* Events & SharedEvents (Vulkan timeline semaphores) */
+typedef void (*eden_vkm_event_notify_cb_t)(void *ctx, uint64_t value);
+eden_vkm_event_t *eden_vkm_event_create(eden_vkm_device_t *dev);
+eden_vkm_event_t *eden_vkm_shared_event_create(eden_vkm_device_t *dev);
+void              eden_vkm_event_destroy(eden_vkm_event_t *ev);
+uint64_t          eden_vkm_shared_event_get_value(eden_vkm_event_t *ev);
+void              eden_vkm_shared_event_set_value(eden_vkm_event_t *ev, uint64_t value);
+int               eden_vkm_shared_event_wait(eden_vkm_event_t *ev, uint64_t value, uint64_t timeout_ms);
+void              eden_vkm_shared_event_notify(eden_vkm_event_t *ev, uint64_t value,
+                                               eden_vkm_event_notify_cb_t cb, void *ctx);
 
 /* RenderCommandEncoder */
 eden_vkm_render_enc_t *eden_vkm_render_enc_begin(eden_vkm_cmd_buf_t *cb,
