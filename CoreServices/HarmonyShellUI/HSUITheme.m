@@ -8,6 +8,7 @@
 #import "HSUITheme.h"
 
 #include <CoreFoundation/CoreFoundation.h>
+#include <eden/HarmonyMetrics.h>
 #include <math.h>
 #include <notify.h>
 #include <os/lock.h>
@@ -120,8 +121,8 @@ static HSUIColor hsui_scale_color_alpha(HSUIColor c, double factor) {
     return c;
 }
 
-void HSUIThemeGetClassicBevelColors(const HSUITheme *theme, HSUIColor *outTopHighlight,
-                                    HSUIColor *outBottomShadow) {
+void HSUIThemeGetBevelColors(const HSUITheme *theme, HSUIColor *outTopHighlight,
+                             HSUIColor *outBottomShadow) {
     HSUIColor zero = {0};
     if (!theme) {
         if (outTopHighlight) {
@@ -132,8 +133,7 @@ void HSUIThemeGetClassicBevelColors(const HSUITheme *theme, HSUIColor *outTopHig
         }
         return;
     }
-    double s =
-        (theme->metrics.classicBevelStrength > 0.0) ? theme->metrics.classicBevelStrength : 1.0;
+    double s = (theme->metrics.bevelStrength > 0.0) ? theme->metrics.bevelStrength : 1.0;
     HSUIColor topHi = theme->dark
                           ? hsui_scale_color_alpha(theme->palette.label, 0.16 * s)
                           : hsui_scale_color_alpha(theme->palette.controlBackground, 0.70 * s);
@@ -146,6 +146,11 @@ void HSUIThemeGetClassicBevelColors(const HSUITheme *theme, HSUIColor *outTopHig
     if (outBottomShadow) {
         *outBottomShadow = botSh;
     }
+}
+
+void HSUIThemeGetClassicBevelColors(const HSUITheme *theme, HSUIColor *outTopHighlight,
+                                    HSUIColor *outBottomShadow) {
+    HSUIThemeGetBevelColors(theme, outTopHighlight, outBottomShadow);
 }
 
 /* ---- Default live CoreUI token provider (zero dlopen, direct link) ---- */
@@ -296,18 +301,38 @@ bool HSUIThemeReadSystemPreferences(HSUIThemePreferences *outPrefs) {
         CFRelease(style);
     }
 
-    uint32_t rawFamily = 0;
-    if (hsui_cf_read_uint32(CFSTR("ThemeFamily"), harmonyDomain, &rawFamily)) {
-        family = hsui_sanitize_family(rawFamily);
-    } else {
-        CFPropertyListRef famStr = CFPreferencesCopyAppValue(CFSTR("ThemeFamily"), harmonyDomain);
-        if (famStr) {
-            if (CFGetTypeID(famStr) == CFStringGetTypeID() &&
-                CFStringCompare((CFStringRef)famStr, CFSTR("Classic"), kCFCompareCaseInsensitive) ==
-                    kCFCompareEqualTo) {
-                family = CUIHarmonyThemeFamilyClassic;
+    char themeId[CUI_HARMONY_THEME_ID_MAX] = "modern";
+    CFPropertyListRef idStr = CFPreferencesCopyAppValue(CFSTR("ThemeId"), harmonyDomain);
+    if (idStr) {
+        if (CFGetTypeID(idStr) == CFStringGetTypeID()) {
+            char buf[CUI_HARMONY_THEME_ID_MAX] = {0};
+            if (CFStringGetCString((CFStringRef)idStr, buf, (CFIndex)sizeof(buf),
+                                   kCFStringEncodingUTF8) &&
+                buf[0] != '\0') {
+                snprintf(themeId, sizeof(themeId), "%s", buf);
+                family = CUIHarmonyThemeLegacyFamilyFromId(themeId);
             }
-            CFRelease(famStr);
+        }
+        CFRelease(idStr);
+    } else {
+        uint32_t rawFamily = 0;
+        if (hsui_cf_read_uint32(CFSTR("ThemeFamily"), harmonyDomain, &rawFamily)) {
+            family = hsui_sanitize_family(rawFamily);
+            snprintf(themeId, sizeof(themeId), "%s", CUIHarmonyThemeIdFromLegacyFamily(family));
+        } else {
+            CFPropertyListRef famStr = CFPreferencesCopyAppValue(CFSTR("ThemeFamily"), harmonyDomain);
+            if (famStr) {
+                if (CFGetTypeID(famStr) == CFStringGetTypeID()) {
+                    char buf[CUI_HARMONY_THEME_ID_MAX] = {0};
+                    if (CFStringGetCString((CFStringRef)famStr, buf, (CFIndex)sizeof(buf),
+                                           kCFStringEncodingUTF8) &&
+                        buf[0] != '\0') {
+                        snprintf(themeId, sizeof(themeId), "%s", buf);
+                        family = CUIHarmonyThemeLegacyFamilyFromId(themeId);
+                    }
+                }
+                CFRelease(famStr);
+            }
         }
     }
 
@@ -325,7 +350,13 @@ bool HSUIThemeReadSystemPreferences(HSUIThemePreferences *outPrefs) {
     memset(&hp, 0, sizeof(hp));
     CGSConnectionID cid = SLSMainConnectionID();
     if (cid != 0 && SLSGetHarmonyPreferences(cid, &hp) == 0) {
-        family = hsui_sanitize_family(hp.theme_family);
+        if (hp.theme_id[0] != '\0') {
+            snprintf(themeId, sizeof(themeId), "%s", hp.theme_id);
+            family = CUIHarmonyThemeLegacyFamilyFromId(themeId);
+        } else {
+            family = hsui_sanitize_family(hp.theme_family);
+            snprintf(themeId, sizeof(themeId), "%s", CUIHarmonyThemeIdFromLegacyFamily(family));
+        }
         accent = hsui_sanitize_accent(hp.accent_color);
         blurOptIn = (hp.enable_backdrop_blur != 0);
         reduceMotion = (hp.reduce_motion != 0);
@@ -333,6 +364,7 @@ bool HSUIThemeReadSystemPreferences(HSUIThemePreferences *outPrefs) {
     }
 #endif
 
+    snprintf(outPrefs->themeId, sizeof(outPrefs->themeId), "%s", themeId);
     outPrefs->family = family;
     outPrefs->appearance = hsui_resolve_appearance(dark, highContrast);
     outPrefs->accent = accent;
@@ -341,14 +373,45 @@ bool HSUIThemeReadSystemPreferences(HSUIThemePreferences *outPrefs) {
     return true;
 }
 
+static void hsui_load_opt_metric(const char *themeId, const HSUIThemeTokenProvider *p,
+                                 bool customProvider, CUIHarmonyThemeFamily fam,
+                                 const char *name, double fallbackVal, double *outVal) {
+    double v = 0.0;
+    bool ok = false;
+    if (customProvider) {
+        ok = (p->getMetric && p->getMetric(fam, name, &v, p->ctx) && isfinite(v));
+    } else {
+        ok = (CUIHarmonyThemeGetMetricForId(themeId, name, &v) && isfinite(v));
+    }
+    *outVal = ok ? v : fallbackVal;
+}
+
+static void hsui_load_style(const char *themeId, const char *part, const char *fallbackStyle,
+                            char *outBuf, size_t cap) {
+    if (!CUIHarmonyThemeGetStyleForId(themeId, part, outBuf, cap) || outBuf[0] == '\0') {
+        snprintf(outBuf, cap, "%s", fallbackStyle ? fallbackStyle : "modern");
+    }
+}
+
 bool HSUIThemeLoadWithProvider(const HSUIThemePreferences *prefs,
                                const HSUIThemeTokenProvider *provider, HSUITheme *outTheme) {
     if (!prefs || !outTheme) {
         return false;
     }
 
-    const HSUIThemeTokenProvider *p = provider ? provider : &kDefaultCoreUIProvider;
+    bool customProvider = (provider != NULL);
+    const HSUIThemeTokenProvider *p = customProvider ? provider : &kDefaultCoreUIProvider;
     CUIHarmonyThemeFamily fam = hsui_sanitize_family((uint32_t)prefs->family);
+    char resolvedId[CUI_HARMONY_THEME_ID_MAX] = {0};
+    const char *reqId =
+        (prefs->themeId[0] != '\0') ? prefs->themeId : CUIHarmonyThemeIdFromLegacyFamily(fam);
+    if (customProvider) {
+        snprintf(resolvedId, sizeof(resolvedId), "%s", reqId);
+    } else {
+        (void)CUIHarmonyThemeResolveId(reqId, resolvedId, sizeof(resolvedId));
+        fam = CUIHarmonyThemeLegacyFamilyFromId(resolvedId);
+    }
+
     CUIHarmonyAppearance app = prefs->appearance;
     if (app < CUIHarmonyAppearanceLight || app > CUIHarmonyAppearanceHighContrastDark) {
         app = CUIHarmonyAppearanceLight;
@@ -357,51 +420,74 @@ bool HSUIThemeLoadWithProvider(const HSUIThemePreferences *prefs,
 
     HSUITheme tmp;
     memset(&tmp, 0, sizeof(tmp));
+    snprintf(tmp.themeId, sizeof(tmp.themeId), "%s", resolvedId);
+    snprintf(tmp.themeName, sizeof(tmp.themeName), "%s", resolvedId);
+    if (!customProvider) {
+        uint32_t n = CUIHarmonyThemeGetThemeCount();
+        for (uint32_t i = 0; i < n; ++i) {
+            char tid[CUI_HARMONY_THEME_ID_MAX] = {0};
+            char tname[CUI_HARMONY_THEME_NAME_MAX] = {0};
+            if (CUIHarmonyThemeGetThemeInfo(i, tid, sizeof(tid), tname, sizeof(tname)) &&
+                strcmp(tid, resolvedId) == 0) {
+                snprintf(tmp.themeName, sizeof(tmp.themeName), "%s", tname);
+                break;
+            }
+        }
+    }
     tmp.family = fam;
     tmp.appearance = app;
     tmp.accent = acc;
     tmp.dark = (app == CUIHarmonyAppearanceDark || app == CUIHarmonyAppearanceHighContrastDark);
     tmp.highContrast = (app == CUIHarmonyAppearanceHighContrastLight ||
                         app == CUIHarmonyAppearanceHighContrastDark);
-    tmp.classicBevel = p->supportsClassicBevel ? p->supportsClassicBevel(fam, p->ctx)
-                                               : (fam == CUIHarmonyThemeFamilyClassic);
 
-    /* Blur is OFF by default; only enabled if caller/user explicitly opted in. */
-    bool defaultBlur = p->defaultBackdropBlur ? p->defaultBackdropBlur(p->ctx) : false;
+    /* Blur is OFF by default in PR A; only enabled if caller/user explicitly opts in. */
+    bool defaultBlur = customProvider
+                           ? (p->defaultBackdropBlur ? p->defaultBackdropBlur(p->ctx) : false)
+                           : CUIHarmonyThemeDefaultBackdropBlurForId(resolvedId);
     tmp.backdropBlurEnabled = prefs->backdropBlurEnabled ? true : defaultBlur;
     tmp.reduceMotion = prefs->reduceMotion;
 
-    /* Load all semantic colors strictly from CoreUI. */
-    if (!hsui_load_color_token(p, fam, app, acc, "windowBackgroundColor",
-                               &tmp.palette.windowBackground) ||
-        !hsui_load_color_token(p, fam, app, acc, "underPageBackgroundColor",
-                               &tmp.palette.underPageBackground) ||
-        !hsui_load_color_token(p, fam, app, acc, "controlBackgroundColor",
-                               &tmp.palette.controlBackground) ||
-        !hsui_load_color_token(p, fam, app, acc, "titlebarBackgroundColor",
-                               &tmp.palette.titlebarBackground) ||
-        !hsui_load_color_token(p, fam, app, acc, "titlebarBottomColor",
-                               &tmp.palette.titlebarBottom) ||
-        !hsui_load_color_token(p, fam, app, acc, "menuBackgroundColor",
-                               &tmp.palette.menuBackground) ||
-        !hsui_load_color_token(p, fam, app, acc, "labelColor", &tmp.palette.label) ||
-        !hsui_load_color_token(p, fam, app, acc, "secondaryLabelColor",
-                               &tmp.palette.secondaryLabel) ||
-        !hsui_load_color_token(p, fam, app, acc, "tertiaryLabelColor",
-                               &tmp.palette.tertiaryLabel) ||
-        !hsui_load_color_token(p, fam, app, acc, "separatorColor", &tmp.palette.separator) ||
-        !hsui_load_color_token(p, fam, app, acc, "controlAccentColor", &tmp.palette.accent) ||
-        !hsui_load_color_token(p, fam, app, acc, "selectedContentBackgroundColor",
-                               &tmp.palette.selectedContentBackground) ||
-        !hsui_load_color_token(p, fam, app, acc, "unemphasizedSelectedContentBackgroundColor",
-                               &tmp.palette.unemphasizedSelectedContentBackground) ||
-        !hsui_load_color_token(p, fam, app, acc, "keyboardFocusIndicatorColor",
-                               &tmp.palette.keyboardFocusIndicator) ||
-        !hsui_load_color_token(p, fam, app, acc, "linkColor", &tmp.palette.link) ||
-        !hsui_load_color_token(p, fam, app, acc, "systemRedColor", &tmp.palette.systemRed) ||
-        !hsui_load_color_token(p, fam, app, acc, "systemOrangeColor", &tmp.palette.systemOrange) ||
-        !hsui_load_color_token(p, fam, app, acc, "systemGreenColor", &tmp.palette.systemGreen) ||
-        !hsui_load_color_token(p, fam, app, acc, "systemBlueColor", &tmp.palette.systemBlue)) {
+    /* Load all semantic colors strictly from CoreUI (by themeId when live). */
+    bool colorOk = true;
+#define HSUI_LOAD_COL(tok, dst)                                                                    \
+    do {                                                                                           \
+        if (customProvider) {                                                                      \
+            if (!hsui_load_color_token(p, fam, app, acc, (tok), (dst)))                            \
+                colorOk = false;                                                                   \
+        } else {                                                                                   \
+            double _r = 0, _g = 0, _b = 0, _a = 0;                                                 \
+            if (!CUIHarmonyThemeCopyColorForId(resolvedId, app, acc, (tok), &_r, &_g, &_b, &_a)) { \
+                fprintf(stderr, "HSUITheme: failed to load CoreUI color token '%s'\n", (tok));     \
+                colorOk = false;                                                                   \
+            } else {                                                                               \
+                *(dst) = hsui_make_color(_r, _g, _b, _a);                                          \
+            }                                                                                      \
+        }                                                                                          \
+    } while (0)
+
+    HSUI_LOAD_COL("windowBackgroundColor", &tmp.palette.windowBackground);
+    HSUI_LOAD_COL("underPageBackgroundColor", &tmp.palette.underPageBackground);
+    HSUI_LOAD_COL("controlBackgroundColor", &tmp.palette.controlBackground);
+    HSUI_LOAD_COL("titlebarBackgroundColor", &tmp.palette.titlebarBackground);
+    HSUI_LOAD_COL("titlebarBottomColor", &tmp.palette.titlebarBottom);
+    HSUI_LOAD_COL("menuBackgroundColor", &tmp.palette.menuBackground);
+    HSUI_LOAD_COL("labelColor", &tmp.palette.label);
+    HSUI_LOAD_COL("secondaryLabelColor", &tmp.palette.secondaryLabel);
+    HSUI_LOAD_COL("tertiaryLabelColor", &tmp.palette.tertiaryLabel);
+    HSUI_LOAD_COL("separatorColor", &tmp.palette.separator);
+    HSUI_LOAD_COL("controlAccentColor", &tmp.palette.accent);
+    HSUI_LOAD_COL("selectedContentBackgroundColor", &tmp.palette.selectedContentBackground);
+    HSUI_LOAD_COL("unemphasizedSelectedContentBackgroundColor",
+                  &tmp.palette.unemphasizedSelectedContentBackground);
+    HSUI_LOAD_COL("keyboardFocusIndicatorColor", &tmp.palette.keyboardFocusIndicator);
+    HSUI_LOAD_COL("linkColor", &tmp.palette.link);
+    HSUI_LOAD_COL("systemRedColor", &tmp.palette.systemRed);
+    HSUI_LOAD_COL("systemOrangeColor", &tmp.palette.systemOrange);
+    HSUI_LOAD_COL("systemGreenColor", &tmp.palette.systemGreen);
+    HSUI_LOAD_COL("systemBlueColor", &tmp.palette.systemBlue);
+#undef HSUI_LOAD_COL
+    if (!colorOk) {
         return false;
     }
 
@@ -412,22 +498,113 @@ bool HSUIThemeLoadWithProvider(const HSUIThemePreferences *prefs,
     }
     tmp.palette.accentText = hsui_make_color(tr, tg, tb, ta);
 
-    /* Load all scalar metrics strictly from CoreUI. */
-    if (!hsui_load_metric_token(p, fam, "windowCornerRadius", &tmp.metrics.windowCornerRadius) ||
-        !hsui_load_metric_token(p, fam, "controlCornerRadius", &tmp.metrics.controlCornerRadius) ||
-        !hsui_load_metric_token(p, fam, "cardCornerRadius", &tmp.metrics.cardCornerRadius) ||
-        !hsui_load_metric_token(p, fam, "menuCornerRadius", &tmp.metrics.menuCornerRadius) ||
-        !hsui_load_metric_token(p, fam, "spacingUnit", &tmp.metrics.spacingUnit) ||
-        !hsui_load_metric_token(p, fam, "cardInset", &tmp.metrics.cardInset) ||
-        !hsui_load_metric_token(p, fam, "borderWidth", &tmp.metrics.borderWidth) ||
-        !hsui_load_metric_token(p, fam, "classicBevelStrength",
-                                &tmp.metrics.classicBevelStrength) ||
-        !hsui_load_metric_token(p, fam, "ambientShadowRadius", &tmp.metrics.ambientShadowRadius) ||
-        !hsui_load_metric_token(p, fam, "contactShadowRadius", &tmp.metrics.contactShadowRadius) ||
-        !hsui_load_metric_token(p, fam, "titlebarFontSize", &tmp.metrics.titlebarFontSize) ||
-        !hsui_load_metric_token(p, fam, "bodyFontSize", &tmp.metrics.bodyFontSize) ||
-        !hsui_load_metric_token(p, fam, "captionFontSize", &tmp.metrics.captionFontSize)) {
+    /* Load all required scalar metrics strictly from CoreUI. */
+    bool metricOk = true;
+#define HSUI_LOAD_MET(mname, dst)                                                                  \
+    do {                                                                                           \
+        if (customProvider) {                                                                      \
+            if (!hsui_load_metric_token(p, fam, (mname), (dst)))                                   \
+                metricOk = false;                                                                  \
+        } else {                                                                                   \
+            double _v = 0.0;                                                                       \
+            if (!CUIHarmonyThemeGetMetricForId(resolvedId, (mname), &_v) || !isfinite(_v)) {       \
+                fprintf(stderr, "HSUITheme: failed to load CoreUI metric '%s'\n", (mname));        \
+                metricOk = false;                                                                  \
+            } else {                                                                               \
+                *(dst) = _v;                                                                       \
+            }                                                                                      \
+        }                                                                                          \
+    } while (0)
+
+    HSUI_LOAD_MET("windowCornerRadius", &tmp.metrics.windowCornerRadius);
+    HSUI_LOAD_MET("controlCornerRadius", &tmp.metrics.controlCornerRadius);
+    HSUI_LOAD_MET("cardCornerRadius", &tmp.metrics.cardCornerRadius);
+    HSUI_LOAD_MET("menuCornerRadius", &tmp.metrics.menuCornerRadius);
+    HSUI_LOAD_MET("spacingUnit", &tmp.metrics.spacingUnit);
+    HSUI_LOAD_MET("cardInset", &tmp.metrics.cardInset);
+    HSUI_LOAD_MET("borderWidth", &tmp.metrics.borderWidth);
+    HSUI_LOAD_MET("bevelStrength", &tmp.metrics.bevelStrength);
+    HSUI_LOAD_MET("ambientShadowRadius", &tmp.metrics.ambientShadowRadius);
+    HSUI_LOAD_MET("contactShadowRadius", &tmp.metrics.contactShadowRadius);
+    HSUI_LOAD_MET("titlebarFontSize", &tmp.metrics.titlebarFontSize);
+    HSUI_LOAD_MET("bodyFontSize", &tmp.metrics.bodyFontSize);
+    HSUI_LOAD_MET("captionFontSize", &tmp.metrics.captionFontSize);
+#undef HSUI_LOAD_MET
+    if (!metricOk) {
         return false;
+    }
+
+    hsui_load_opt_metric(resolvedId, p, customProvider, fam, "menuSurfaceCornerRadius",
+                         tmp.metrics.menuCornerRadius, &tmp.metrics.menuSurfaceCornerRadius);
+    hsui_load_opt_metric(resolvedId, p, customProvider, fam, "popoverCornerRadius", 12.0,
+                         &tmp.metrics.popoverCornerRadius);
+    hsui_load_opt_metric(resolvedId, p, customProvider, fam, "dockCornerRadius", 16.0,
+                         &tmp.metrics.dockCornerRadius);
+    hsui_load_opt_metric(resolvedId, p, customProvider, fam, "tooltipCornerRadius", 8.0,
+                         &tmp.metrics.tooltipCornerRadius);
+    hsui_load_opt_metric(resolvedId, p, customProvider, fam, "dockTooltipCornerRadius", 9.0,
+                         &tmp.metrics.dockTooltipCornerRadius);
+    hsui_load_opt_metric(resolvedId, p, customProvider, fam, "stackCornerRadius",
+                         tmp.metrics.popoverCornerRadius, &tmp.metrics.stackCornerRadius);
+    hsui_load_opt_metric(resolvedId, p, customProvider, fam, "titlebarHeight", 28.0,
+                         &tmp.metrics.titlebarHeight);
+    hsui_load_opt_metric(resolvedId, p, customProvider, fam, "menuBarHeight", 30.0,
+                         &tmp.metrics.menuBarHeight);
+    hsui_load_opt_metric(resolvedId, p, customProvider, fam, "dockEdgeMargin", 6.0,
+                         &tmp.metrics.dockEdgeMargin);
+    hsui_load_opt_metric(resolvedId, p, customProvider, fam, "dockOuterPad", 4.0,
+                         &tmp.metrics.dockOuterPad);
+    hsui_load_opt_metric(resolvedId, p, customProvider, fam, "dockPillExtraCross", 6.0,
+                         &tmp.metrics.dockPillExtraCross);
+    hsui_load_opt_metric(resolvedId, p, customProvider, fam, "dockBaselineInset", 12.0,
+                         &tmp.metrics.dockBaselineInset);
+    hsui_load_opt_metric(resolvedId, p, customProvider, fam, "dockBorderAlphaLight", 0.16,
+                         &tmp.metrics.dockBorderAlphaLight);
+    hsui_load_opt_metric(resolvedId, p, customProvider, fam, "dockBorderAlphaDark", 0.20,
+                         &tmp.metrics.dockBorderAlphaDark);
+
+    const char *defStyle = (tmp.metrics.bevelStrength > 0.0) ? "classic" : "modern";
+    const char *defDockShape = (tmp.metrics.bevelStrength > 0.0) ? "shelf" : "pill";
+    const char *defDockInd = (tmp.metrics.bevelStrength > 0.0) ? "glow" : "dot";
+    const char *defDockRefl = (tmp.metrics.bevelStrength > 0.0) ? "shelf" : "none";
+    const char *defDockSep = (tmp.metrics.bevelStrength > 0.0) ? "shelf" : "hairline";
+    const char *defDockTip = (tmp.metrics.bevelStrength > 0.0) ? "classic" : "pill";
+
+    if (customProvider) {
+        snprintf(tmp.styles.dockShape, sizeof(tmp.styles.dockShape), "%s", defDockShape);
+        snprintf(tmp.styles.dockIndicator, sizeof(tmp.styles.dockIndicator), "%s", defDockInd);
+        snprintf(tmp.styles.dockReflection, sizeof(tmp.styles.dockReflection), "%s", defDockRefl);
+        snprintf(tmp.styles.dockSeparator, sizeof(tmp.styles.dockSeparator), "%s", defDockSep);
+        snprintf(tmp.styles.dockTooltip, sizeof(tmp.styles.dockTooltip), "%s", defDockTip);
+        snprintf(tmp.styles.dockBadge, sizeof(tmp.styles.dockBadge), "%s", defDockTip);
+        snprintf(tmp.styles.menuStyle, sizeof(tmp.styles.menuStyle), "%s", defStyle);
+        snprintf(tmp.styles.popoverStyle, sizeof(tmp.styles.popoverStyle), "%s", defStyle);
+        snprintf(tmp.styles.buttonStyle, sizeof(tmp.styles.buttonStyle), "%s", defStyle);
+        snprintf(tmp.styles.tooltipStyle, sizeof(tmp.styles.tooltipStyle), "%s", defStyle);
+        snprintf(tmp.styles.windowStyle, sizeof(tmp.styles.windowStyle), "%s", defStyle);
+    } else {
+        hsui_load_style(resolvedId, "dock.shape", defDockShape, tmp.styles.dockShape,
+                        sizeof(tmp.styles.dockShape));
+        hsui_load_style(resolvedId, "dock.indicator", defDockInd, tmp.styles.dockIndicator,
+                        sizeof(tmp.styles.dockIndicator));
+        hsui_load_style(resolvedId, "dock.reflection", defDockRefl, tmp.styles.dockReflection,
+                        sizeof(tmp.styles.dockReflection));
+        hsui_load_style(resolvedId, "dock.separator", defDockSep, tmp.styles.dockSeparator,
+                        sizeof(tmp.styles.dockSeparator));
+        hsui_load_style(resolvedId, "dock.tooltip", defDockTip, tmp.styles.dockTooltip,
+                        sizeof(tmp.styles.dockTooltip));
+        hsui_load_style(resolvedId, "dock.badge", defDockTip, tmp.styles.dockBadge,
+                        sizeof(tmp.styles.dockBadge));
+        hsui_load_style(resolvedId, "menu.style", defStyle, tmp.styles.menuStyle,
+                        sizeof(tmp.styles.menuStyle));
+        hsui_load_style(resolvedId, "popover.style", defStyle, tmp.styles.popoverStyle,
+                        sizeof(tmp.styles.popoverStyle));
+        hsui_load_style(resolvedId, "button.style", defStyle, tmp.styles.buttonStyle,
+                        sizeof(tmp.styles.buttonStyle));
+        hsui_load_style(resolvedId, "tooltip.style", defStyle, tmp.styles.tooltipStyle,
+                        sizeof(tmp.styles.tooltipStyle));
+        hsui_load_style(resolvedId, "window.style", defStyle, tmp.styles.windowStyle,
+                        sizeof(tmp.styles.windowStyle));
     }
 
     tmp.valid = true;
@@ -435,16 +612,32 @@ bool HSUIThemeLoadWithProvider(const HSUIThemePreferences *prefs,
     return true;
 }
 
-bool HSUIThemeLoadFor(CUIHarmonyThemeFamily family, CUIHarmonyAppearance appearance,
-                      CUIHarmonyAccent accent, bool backdropBlurOptIn, bool reduceMotion,
-                      HSUITheme *outTheme) {
+bool HSUIThemeLoadForId(const char *themeId, CUIHarmonyAppearance appearance,
+                        CUIHarmonyAccent accent, bool backdropBlurOptIn, bool reduceMotion,
+                        HSUITheme *outTheme) {
     HSUIThemePreferences prefs;
-    prefs.family = family;
+    memset(&prefs, 0, sizeof(prefs));
+    snprintf(prefs.themeId, sizeof(prefs.themeId), "%s",
+             (themeId && themeId[0] != '\0') ? themeId : "modern");
+    prefs.family = CUIHarmonyThemeLegacyFamilyFromId(prefs.themeId);
     prefs.appearance = appearance;
     prefs.accent = accent;
     prefs.backdropBlurEnabled = backdropBlurOptIn;
     prefs.reduceMotion = reduceMotion;
     return HSUIThemeLoadWithProvider(&prefs, NULL, outTheme);
+}
+
+bool HSUIThemeLoadFallback(HSUITheme *outTheme, bool dark, bool backdropBlurOptIn) {
+    return HSUIThemeLoadForId("modern",
+                              dark ? CUIHarmonyAppearanceDark : CUIHarmonyAppearanceLight,
+                              CUIHarmonyAccentTeal, backdropBlurOptIn, false, outTheme);
+}
+
+bool HSUIThemeLoadFor(CUIHarmonyThemeFamily family, CUIHarmonyAppearance appearance,
+                      CUIHarmonyAccent accent, bool backdropBlurOptIn, bool reduceMotion,
+                      HSUITheme *outTheme) {
+    return HSUIThemeLoadForId(CUIHarmonyThemeIdFromLegacyFamily(family), appearance, accent,
+                              backdropBlurOptIn, reduceMotion, outTheme);
 }
 
 bool HSUIThemeLoadCurrent(HSUITheme *outTheme) {

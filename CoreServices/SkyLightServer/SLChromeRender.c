@@ -1284,8 +1284,8 @@ void sl_chrome_draw_app_switcher_bgra(uint8_t *base, uint32_t w, uint32_t h, uin
         return;
 
     /* 1. SLBackdropMaterialHUDWindow elevated Harmony surface (blur OFF by default) */
-    int classic = (sl_backdrop_get_harmony_theme_family() == SL_HARMONY_THEME_CLASSIC) ? 1 : 0;
-    float hud_cr = (classic ? 8.0f : 16.0f) * sc;
+    const sl_harmony_theme_data_t *td = sl_backdrop_get_theme_data();
+    float hud_cr = td->hud_corner_radius_pt * sc;
     sl_backdrop_apply_bgra(base, w, h, stride, clip, 0xFFFF0002u, px, py, panel_w, panel_h,
                            SL_BACKDROP_MATERIAL_HUD_WINDOW, dark, 0.0f, hud_cr, -1.0f, 1.0f, sc);
 
@@ -1301,7 +1301,7 @@ void sl_chrome_draw_app_switcher_bgra(uint8_t *base, uint32_t w, uint32_t h, uin
         return;
 
     /* 4. App tiles: Harmony-scaled selection pill + squircle + Retina CoreText label */
-    float sel_rad = (classic ? 6.0f : 13.0f) * sc;
+    float sel_rad = td->hud_sel_radius_pt * sc;
     int label_pad_x = hm_pt_to_px(4.0, (double)sc);
     for (int i = 0; i < count; i++) {
         int tx = px + pad_x + i * (tile_w + gap);

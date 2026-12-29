@@ -146,7 +146,8 @@ static void test_live_catalog_matrix(void) {
                                              false, false, &theme));
                 TEST_ASSERT(theme.valid);
                 TEST_ASSERT(theme.backdropBlurEnabled == false);
-                TEST_ASSERT(theme.classicBevel == (families[fi] == CUIHarmonyThemeFamilyClassic));
+                TEST_ASSERT((theme.metrics.bevelStrength > 0.0) ==
+                            (families[fi] == CUIHarmonyThemeFamilyClassic));
                 TEST_ASSERT(theme.palette.label.a > 0.5);
                 TEST_ASSERT(theme.palette.menuBackground.a > 0.5);
                 TEST_ASSERT(theme.metrics.spacingUnit > 0.0);
@@ -180,8 +181,8 @@ static void test_live_catalog_matrix(void) {
                                  CUIHarmonyAccentTeal, false, false, &modern));
     TEST_ASSERT(HSUIThemeLoadFor(CUIHarmonyThemeFamilyClassic, CUIHarmonyAppearanceLight,
                                  CUIHarmonyAccentTeal, false, false, &classic));
-    TEST_ASSERT(!modern.classicBevel && classic.classicBevel);
-    TEST_ASSERT(classic.metrics.classicBevelStrength > modern.metrics.classicBevelStrength);
+    TEST_ASSERT(modern.metrics.bevelStrength == 0.0 && classic.metrics.bevelStrength > 0.0);
+    TEST_ASSERT(classic.metrics.bevelStrength > modern.metrics.bevelStrength);
     TEST_ASSERT(modern.metrics.windowCornerRadius > classic.metrics.windowCornerRadius);
 
     /* Opt-in blur flag enables blur without changing default. */
@@ -248,7 +249,7 @@ static void test_failure_preserves_last_valid_and_queue_contract(void) {
     TEST_ASSERT(log.onExpectedQueue);
     TEST_ASSERT(log.lastTheme.valid);
     TEST_ASSERT(log.lastTheme.dark);
-    TEST_ASSERT(log.lastTheme.classicBevel);
+    TEST_ASSERT(log.lastTheme.metrics.bevelStrength > 0.0);
     TEST_ASSERT(log.lastTheme.accent == CUIHarmonyAccentAmber);
     TEST_ASSERT(log.lastTheme.backdropBlurEnabled == true);
 
@@ -261,7 +262,7 @@ static void test_failure_preserves_last_valid_and_queue_contract(void) {
     TEST_ASSERT(HSUIThemeObserverGetCurrent(obs, &preserved));
     TEST_ASSERT(preserved.valid);
     TEST_ASSERT(preserved.dark);
-    TEST_ASSERT(preserved.classicBevel);
+    TEST_ASSERT(preserved.metrics.bevelStrength > 0.0);
     TEST_ASSERT(preserved.accent == CUIHarmonyAccentAmber);
 
     /* Simulated preference read failure: also keeps last valid theme, no callback. */
@@ -372,6 +373,172 @@ static void test_on_queue_and_in_callback_refresh_destroy(void) {
     dispatch_release(q3);
 }
 
+static uint8_t *read_file_bytes(const char *path, size_t *outLen) {
+    FILE *f = fopen(path, "rb");
+    if (!f)
+        return NULL;
+    if (fseek(f, 0, SEEK_END) != 0) {
+        fclose(f);
+        return NULL;
+    }
+    long sz = ftell(f);
+    if (sz <= 0) {
+        fclose(f);
+        return NULL;
+    }
+    rewind(f);
+    uint8_t *buf = (uint8_t *)malloc((size_t)sz);
+    if (!buf) {
+        fclose(f);
+        return NULL;
+    }
+    if (fread(buf, 1, (size_t)sz, f) != (size_t)sz) {
+        free(buf);
+        fclose(f);
+        return NULL;
+    }
+    fclose(f);
+    *outLen = (size_t)sz;
+    return buf;
+}
+
+static bool write_file_bytes(const char *path, const uint8_t *buf, size_t len) {
+    FILE *f = fopen(path, "wb");
+    if (!f)
+        return false;
+    bool ok = (fwrite(buf, 1, len, f) == len);
+    fclose(f);
+    return ok;
+}
+
+static void test_registry_and_fallbacks(const char *origCarPath) {
+    /* 1. Registry metadata, styles, options, materials */
+    TEST_ASSERT(CUIHarmonyThemeGetThemeCount() >= 2u);
+    char tid[64] = {0}, tname[64] = {0};
+    TEST_ASSERT(CUIHarmonyThemeGetThemeInfo(0, tid, sizeof(tid), tname, sizeof(tname)));
+    TEST_ASSERT(strcmp(tid, "modern") == 0 && strcmp(tname, "Modern") == 0);
+    TEST_ASSERT(CUIHarmonyThemeGetThemeInfo(1, tid, sizeof(tid), tname, sizeof(tname)));
+    TEST_ASSERT(strcmp(tid, "classic") == 0 && strcmp(tname, "Classic") == 0);
+
+    char style[64] = {0};
+    TEST_ASSERT(CUIHarmonyThemeGetStyleForId("modern", "dock.shape", style, sizeof(style)));
+    TEST_ASSERT(strcmp(style, "pill") == 0);
+    TEST_ASSERT(CUIHarmonyThemeGetStyleForId("classic", "dock.shape", style, sizeof(style)));
+    TEST_ASSERT(strcmp(style, "shelf") == 0);
+    TEST_ASSERT(CUIHarmonyThemeGetStyleForId("classic", "dock.indicator", style, sizeof(style)));
+    TEST_ASSERT(strcmp(style, "glow") == 0);
+    TEST_ASSERT(CUIHarmonyThemeSupportsOptionForId("modern", "backdropBlur"));
+    TEST_ASSERT(!CUIHarmonyThemeSupportsOptionForId("modern", "nonexistentOption"));
+
+    CUIHarmonyMaterial mat = {0};
+    TEST_ASSERT(CUIHarmonyThemeGetMaterialForId("modern", CUIHarmonyMaterialDock, &mat));
+    TEST_ASSERT(mat.cornerRadius > 10.0f && mat.blurRadius > 0.0f);
+
+    /* Legacy names resolve case-insensitively; unknown id falls back to modern. */
+    char resolved[64] = {0};
+    TEST_ASSERT(CUIHarmonyThemeResolveId("Modern", resolved, sizeof(resolved)));
+    TEST_ASSERT(strcmp(resolved, "modern") == 0);
+    TEST_ASSERT(CUIHarmonyThemeResolveId("Classic", resolved, sizeof(resolved)));
+    TEST_ASSERT(strcmp(resolved, "classic") == 0);
+    TEST_ASSERT(!CUIHarmonyThemeResolveId("does-not-exist", resolved, sizeof(resolved)));
+    TEST_ASSERT(strcmp(resolved, "modern") == 0);
+
+    size_t carLen = 0;
+    uint8_t *origBuf = read_file_bytes(origCarPath, &carLen);
+    TEST_ASSERT(origBuf != NULL && carLen > 64);
+
+    /* 2. Missing catalog file -> falls back to built-in modern theme */
+    setenv("EDEN_HARMONY_THEME_PATH", "/tmp/eden-nonexistent-harmony-theme.car", 1);
+    CUIHarmonyThemeReloadForTesting();
+    TEST_ASSERT(CUIHarmonyThemeGetThemeCount() == 1u);
+    TEST_ASSERT(CUIHarmonyThemeExists("modern"));
+    TEST_ASSERT(!CUIHarmonyThemeExists("classic"));
+    double rad = 0.0;
+    TEST_ASSERT(CUIHarmonyThemeGetMetricForId("modern", "dockCornerRadius", &rad) && rad == 21.0);
+
+    /* 3. Wrong HTHM version -> falls back to built-in modern theme */
+    uint8_t *badVer = (uint8_t *)malloc(carLen);
+    TEST_ASSERT(badVer != NULL);
+    memcpy(badVer, origBuf, carLen);
+    uint32_t wrongVer = 99u;
+    memcpy(badVer + 4, &wrongVer, sizeof(wrongVer));
+    const char *badVerPath = "/tmp/eden-test-bad-ver.car";
+    TEST_ASSERT(write_file_bytes(badVerPath, badVer, carLen));
+    free(badVer);
+    setenv("EDEN_HARMONY_THEME_PATH", badVerPath, 1);
+    CUIHarmonyThemeReloadForTesting();
+    TEST_ASSERT(CUIHarmonyThemeGetThemeCount() == 1u);
+    TEST_ASSERT(CUIHarmonyThemeExists("modern"));
+    TEST_ASSERT(!CUIHarmonyThemeResolveId("classic", resolved, sizeof(resolved)));
+    TEST_ASSERT(strcmp(resolved, "modern") == 0);
+    remove(badVerPath);
+
+    /* 4. Unknown style in classic theme -> classic rejected, falls back to modern */
+    uint8_t *badStyle = (uint8_t *)malloc(carLen);
+    TEST_ASSERT(badStyle != NULL);
+    memcpy(badStyle, origBuf, carLen);
+    uint32_t strOff = 0, strLen = 0;
+    memcpy(&strOff, badStyle + 40, sizeof(strOff));
+    memcpy(&strLen, badStyle + 44, sizeof(strLen));
+    bool patchedStyle = false;
+    for (uint32_t i = 0; i + 5 < strLen; ++i) {
+        if (memcmp(badStyle + strOff + i, "shelf\0", 6) == 0) {
+            memcpy(badStyle + strOff + i, "bogus\0", 6);
+            patchedStyle = true;
+            break;
+        }
+    }
+    TEST_ASSERT(patchedStyle);
+    const char *badStylePath = "/tmp/eden-test-bad-style.car";
+    TEST_ASSERT(write_file_bytes(badStylePath, badStyle, carLen));
+    free(badStyle);
+    setenv("EDEN_HARMONY_THEME_PATH", badStylePath, 1);
+    CUIHarmonyThemeReloadForTesting();
+    TEST_ASSERT(CUIHarmonyThemeExists("modern"));
+    TEST_ASSERT(!CUIHarmonyThemeExists("classic"));
+    TEST_ASSERT(!CUIHarmonyThemeResolveId("classic", resolved, sizeof(resolved)));
+    TEST_ASSERT(strcmp(resolved, "modern") == 0);
+    remove(badStylePath);
+
+    /* 5. Missing required metric in classic -> classic rejected, falls back to modern */
+    uint8_t *badMetric = (uint8_t *)malloc(carLen);
+    TEST_ASSERT(badMetric != NULL);
+    memcpy(badMetric, origBuf, carLen);
+    uint32_t themeCount = 0, colorCount = 0, metricCount = 0;
+    memcpy(&themeCount, badMetric + 12, 4);
+    memcpy(&colorCount, badMetric + 16, 4);
+    memcpy(&metricCount, badMetric + 20, 4);
+    size_t metricsOff = 52u + (size_t)themeCount * 20u + (size_t)colorCount * 32u;
+    bool patchedMetric = false;
+    for (uint32_t i = 0; i < metricCount; ++i) {
+        size_t recOff = metricsOff + (size_t)i * 24u;
+        if (badMetric[recOff] == 1u) { /* classic theme_index == 1 */
+            /* Corrupt name_hash of classic's first metric so required metric is missing */
+            memset(badMetric + recOff + 8u, 0xFF, 8u);
+            patchedMetric = true;
+            break;
+        }
+    }
+    TEST_ASSERT(patchedMetric);
+    const char *badMetricPath = "/tmp/eden-test-bad-metric.car";
+    TEST_ASSERT(write_file_bytes(badMetricPath, badMetric, carLen));
+    free(badMetric);
+    setenv("EDEN_HARMONY_THEME_PATH", badMetricPath, 1);
+    CUIHarmonyThemeReloadForTesting();
+    TEST_ASSERT(CUIHarmonyThemeExists("modern"));
+    TEST_ASSERT(!CUIHarmonyThemeExists("classic"));
+    TEST_ASSERT(!CUIHarmonyThemeResolveId("classic", resolved, sizeof(resolved)));
+    TEST_ASSERT(strcmp(resolved, "modern") == 0);
+    remove(badMetricPath);
+
+    /* Restore original catalog */
+    free(origBuf);
+    setenv("EDEN_HARMONY_THEME_PATH", origCarPath, 1);
+    CUIHarmonyThemeReloadForTesting();
+    TEST_ASSERT(CUIHarmonyThemeGetThemeCount() >= 2u);
+    TEST_ASSERT(CUIHarmonyThemeExists("classic"));
+}
+
 int main(void) {
     const char *carPath = getenv("EDEN_HARMONY_THEME_PATH");
     if (!carPath || carPath[0] == '\0') {
@@ -382,7 +549,8 @@ int main(void) {
     test_live_catalog_matrix();
     test_failure_preserves_last_valid_and_queue_contract();
     test_on_queue_and_in_callback_refresh_destroy();
+    test_registry_and_fallbacks(carPath);
 
-    printf("PASS hsui_theme_test: all matrix, opt-in blur, failure recovery & queue checks ok\n");
+    printf("PASS hsui_theme_test: all matrix, opt-in blur, failure recovery, registry & fallback checks ok\n");
     return 0;
 }

@@ -6,135 +6,210 @@
 #include "SLBackdropBlur.h"
 
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #if defined(__aarch64__)
 #include <arm_neon.h>
 #endif
+#if defined(SL_USE_COREUI_THEME)
+#include <CoreUI/HarmonyTheme.h>
+#endif
 
 /* -------------------------------------------------------------------------
- * Canonical EdenOS Harmony NSVisualEffectMaterial presets
- * Warm parchment/stone (Light) & warm obsidian charcoal (Dark), calibrated
- * for Harmony Modern (default) and Harmony Classic (opt-in).
+ * Data-driven Harmony theme cache loaded once per theme change from CoreUI.
+ * Zero per-frame lookups, zero polling, zero theme-family branches.
  * ------------------------------------------------------------------------- */
 
-static int g_harmony_theme_family = SL_HARMONY_THEME_MODERN;
-static int g_harmony_high_contrast = 0;
+static sl_harmony_theme_data_t g_theme_data;
+static int g_theme_data_init = 0;
 
-void sl_backdrop_set_harmony_style(int theme_family, int high_contrast) {
-    g_harmony_theme_family = (theme_family == SL_HARMONY_THEME_CLASSIC) ? SL_HARMONY_THEME_CLASSIC
-                                                                        : SL_HARMONY_THEME_MODERN;
-    g_harmony_high_contrast = high_contrast ? 1 : 0;
+static uint8_t sl_col_u8(double v) {
+    if (v <= 0.0)
+        return 0;
+    if (v >= 1.0)
+        return 255;
+    return (uint8_t)(v * 255.0 + 0.5);
 }
 
-int sl_backdrop_get_harmony_theme_family(void) {
-    return g_harmony_theme_family;
+static void sl_backdrop_init_fallback_theme_data(sl_harmony_theme_data_t *td, int high_contrast) {
+    memset(td, 0, sizeof(*td));
+    snprintf(td->theme_id, sizeof(td->theme_id), "modern");
+    td->high_contrast = high_contrast ? 1 : 0;
+    td->window_corner_radius_pt = 10.0f;
+    td->bevel_strength = 0.0f;
+    td->hud_corner_radius_pt = 16.0f;
+    td->hud_sel_radius_pt = 13.0f;
+    td->rim_contrast_boost = high_contrast ? 1.35f : 1.0f;
+    td->no_blur_tint_alpha[0] = 0.96f;
+    td->no_blur_tint_alpha[1] = 0.95f;
+
+    td->materials[SL_BACKDROP_MATERIAL_TITLEBAR] =
+        (sl_backdrop_preset_t){14.0f, 1.16f, 10.0f, 239, 236, 229, 0.72f, 33, 31, 28, 0.70f};
+    td->materials[SL_BACKDROP_MATERIAL_MENU] =
+        (sl_backdrop_preset_t){5.0f, 1.80f, 9.0f, 247, 238, 255, 0.75f, 20, 22, 20, 0.59f};
+    td->materials[SL_BACKDROP_MATERIAL_POPOVER] =
+        (sl_backdrop_preset_t){24.0f, 1.24f, 12.0f, 250, 247, 242, 0.54f, 35, 33, 30, 0.56f};
+    td->materials[SL_BACKDROP_MATERIAL_SIDEBAR] =
+        (sl_backdrop_preset_t){20.0f, 2.20f, 12.0f, 224, 222, 226, 0.94f, 47, 44, 51, 0.83f};
+    td->materials[SL_BACKDROP_MATERIAL_HUD_WINDOW] =
+        (sl_backdrop_preset_t){26.0f, 1.26f, 14.0f, 250, 247, 242, 0.52f, 35, 33, 30, 0.54f};
+    td->materials[SL_BACKDROP_MATERIAL_DOCK] =
+        (sl_backdrop_preset_t){26.0f, 1.15f, 21.0f, 245, 242, 236, 0.04f, 28, 30, 32, 0.10f};
+    td->materials[SL_BACKDROP_MATERIAL_FULLSCREEN_UI] =
+        (sl_backdrop_preset_t){28.0f, 1.20f, 0.0f, 245, 242, 236, 0.54f, 16, 18, 26, 0.58f};
+
+    td->titlebar_top_focused[0][0] = 242; td->titlebar_top_focused[0][1] = 239; td->titlebar_top_focused[0][2] = 233;
+    td->titlebar_bot_focused[0][0] = 239; td->titlebar_bot_focused[0][1] = 236; td->titlebar_bot_focused[0][2] = 229;
+    td->titlebar_top_unfocused[0][0] = 234; td->titlebar_top_unfocused[0][1] = 231; td->titlebar_top_unfocused[0][2] = 224;
+    td->titlebar_bot_unfocused[0][0] = 231; td->titlebar_bot_unfocused[0][1] = 228; td->titlebar_bot_unfocused[0][2] = 221;
+
+    td->titlebar_top_focused[1][0] = 36; td->titlebar_top_focused[1][1] = 34; td->titlebar_top_focused[1][2] = 31;
+    td->titlebar_bot_focused[1][0] = 33; td->titlebar_bot_focused[1][1] = 31; td->titlebar_bot_focused[1][2] = 28;
+    td->titlebar_top_unfocused[1][0] = 30; td->titlebar_top_unfocused[1][1] = 28; td->titlebar_top_unfocused[1][2] = 26;
+    td->titlebar_bot_unfocused[1][0] = 28; td->titlebar_bot_unfocused[1][1] = 26; td->titlebar_bot_unfocused[1][2] = 24;
+
+    td->titlebar_wash_focused[0] = 244; td->titlebar_wash_focused[1] = 241; td->titlebar_wash_focused[2] = 235; td->titlebar_wash_focused[3] = 168;
+    td->titlebar_wash_unfocused[0] = 236; td->titlebar_wash_unfocused[1] = 233; td->titlebar_wash_unfocused[2] = 226; td->titlebar_wash_unfocused[3] = 148;
+    td->titlebar_crown_focused_a[0] = 148; td->titlebar_crown_unfocused_a[0] = 84;
+    td->titlebar_crown_focused_a[1] = 46;  td->titlebar_crown_unfocused_a[1] = 24;
+}
+
+#if defined(SL_USE_COREUI_THEME)
+static void sl_load_rgb_token(const char *tid, CUIHarmonyAppearance app, const char *tok,
+                              uint8_t out_rgb[3]) {
+    double r = 0, g = 0, b = 0, a = 1;
+    if (CUIHarmonyThemeCopyColorForId(tid, app, CUIHarmonyAccentTeal, tok, &r, &g, &b, &a)) {
+        out_rgb[0] = sl_col_u8(r);
+        out_rgb[1] = sl_col_u8(g);
+        out_rgb[2] = sl_col_u8(b);
+    }
+}
+
+static void sl_load_rgba_token(const char *tid, CUIHarmonyAppearance app, const char *tok,
+                               uint8_t out_rgba[4]) {
+    double r = 0, g = 0, b = 0, a = 1;
+    if (CUIHarmonyThemeCopyColorForId(tid, app, CUIHarmonyAccentTeal, tok, &r, &g, &b, &a)) {
+        out_rgba[0] = sl_col_u8(r);
+        out_rgba[1] = sl_col_u8(g);
+        out_rgba[2] = sl_col_u8(b);
+        out_rgba[3] = sl_col_u8(a);
+    }
+}
+#endif
+
+void sl_backdrop_set_harmony_theme(const char *theme_id, int high_contrast) {
+    uint32_t next_gen = g_theme_data.theme_gen + 1u;
+    sl_harmony_theme_data_t td;
+    sl_backdrop_init_fallback_theme_data(&td, high_contrast);
+    td.theme_gen = next_gen;
+
+#if defined(SL_USE_COREUI_THEME)
+    char resolved[SL_HARMONY_THEME_ID_MAX] = {0};
+    (void)CUIHarmonyThemeResolveId(theme_id ? theme_id : "modern", resolved, sizeof(resolved));
+    snprintf(td.theme_id, sizeof(td.theme_id), "%s", resolved);
+
+    double v = 0.0;
+    if (CUIHarmonyThemeGetMetricForId(resolved, "windowCornerRadius", &v) && v > 0.0)
+        td.window_corner_radius_pt = (float)v;
+    if (CUIHarmonyThemeGetMetricForId(resolved, "bevelStrength", &v))
+        td.bevel_strength = (float)v;
+
+    if (td.bevel_strength > 0.0f) {
+        td.hud_corner_radius_pt = 8.0f;
+        td.hud_sel_radius_pt = 6.0f;
+        td.rim_contrast_boost = 1.35f;
+        td.no_blur_tint_alpha[0] = 0.98f;
+        td.no_blur_tint_alpha[1] = 0.98f;
+    } else {
+        td.hud_corner_radius_pt = 16.0f;
+        td.hud_sel_radius_pt = 13.0f;
+        td.rim_contrast_boost = high_contrast ? 1.35f : 1.0f;
+        td.no_blur_tint_alpha[0] = 0.96f;
+        td.no_blur_tint_alpha[1] = 0.95f;
+    }
+
+    for (uint32_t m = SL_BACKDROP_MATERIAL_TITLEBAR; m <= SL_BACKDROP_MATERIAL_FULLSCREEN_UI; ++m) {
+        CUIHarmonyMaterial cm;
+        if (CUIHarmonyThemeGetMaterialForId(resolved, m, &cm)) {
+            td.materials[m].blur_radius = cm.blurRadius;
+            td.materials[m].saturation = cm.saturation;
+            td.materials[m].corner_radius = cm.cornerRadius;
+            td.materials[m].light_r = sl_col_u8(cm.lightR);
+            td.materials[m].light_g = sl_col_u8(cm.lightG);
+            td.materials[m].light_b = sl_col_u8(cm.lightB);
+            td.materials[m].light_tint_alpha = cm.lightAlpha;
+            td.materials[m].dark_r = sl_col_u8(cm.darkR);
+            td.materials[m].dark_g = sl_col_u8(cm.darkG);
+            td.materials[m].dark_b = sl_col_u8(cm.darkB);
+            td.materials[m].dark_tint_alpha = cm.darkAlpha;
+        }
+    }
+
+    sl_load_rgb_token(resolved, CUIHarmonyAppearanceLight, "windowTitlebarTopFocused",
+                      td.titlebar_top_focused[0]);
+    sl_load_rgb_token(resolved, CUIHarmonyAppearanceLight, "windowTitlebarBottomFocused",
+                      td.titlebar_bot_focused[0]);
+    sl_load_rgb_token(resolved, CUIHarmonyAppearanceLight, "windowTitlebarTopUnfocused",
+                      td.titlebar_top_unfocused[0]);
+    sl_load_rgb_token(resolved, CUIHarmonyAppearanceLight, "windowTitlebarBottomUnfocused",
+                      td.titlebar_bot_unfocused[0]);
+    sl_load_rgb_token(resolved, CUIHarmonyAppearanceDark, "windowTitlebarTopFocused",
+                      td.titlebar_top_focused[1]);
+    sl_load_rgb_token(resolved, CUIHarmonyAppearanceDark, "windowTitlebarBottomFocused",
+                      td.titlebar_bot_focused[1]);
+    sl_load_rgb_token(resolved, CUIHarmonyAppearanceDark, "windowTitlebarTopUnfocused",
+                      td.titlebar_top_unfocused[1]);
+    sl_load_rgb_token(resolved, CUIHarmonyAppearanceDark, "windowTitlebarBottomUnfocused",
+                      td.titlebar_bot_unfocused[1]);
+    sl_load_rgba_token(resolved, CUIHarmonyAppearanceLight, "windowTitlebarBackdropWashFocused",
+                       td.titlebar_wash_focused);
+    sl_load_rgba_token(resolved, CUIHarmonyAppearanceLight, "windowTitlebarBackdropWashUnfocused",
+                       td.titlebar_wash_unfocused);
+    uint8_t crown[4];
+    sl_load_rgba_token(resolved, CUIHarmonyAppearanceLight, "windowTitlebarCrownHighlightFocused",
+                       crown);
+    td.titlebar_crown_focused_a[0] = crown[3];
+    sl_load_rgba_token(resolved, CUIHarmonyAppearanceLight, "windowTitlebarCrownHighlightUnfocused",
+                       crown);
+    td.titlebar_crown_unfocused_a[0] = crown[3];
+    sl_load_rgba_token(resolved, CUIHarmonyAppearanceDark, "windowTitlebarCrownHighlightFocused",
+                       crown);
+    td.titlebar_crown_focused_a[1] = crown[3];
+    sl_load_rgba_token(resolved, CUIHarmonyAppearanceDark, "windowTitlebarCrownHighlightUnfocused",
+                       crown);
+    td.titlebar_crown_unfocused_a[1] = crown[3];
+#else
+    (void)theme_id;
+#endif
+
+    g_theme_data = td;
+    g_theme_data_init = 1;
+}
+
+void sl_backdrop_set_harmony_style(int theme_family, int high_contrast) {
+    sl_backdrop_set_harmony_theme((theme_family == SL_HARMONY_THEME_CLASSIC) ? "classic" : "modern",
+                                  high_contrast);
+}
+
+const sl_harmony_theme_data_t *sl_backdrop_get_theme_data(void) {
+    if (!g_theme_data_init) {
+        sl_backdrop_set_harmony_theme("modern", 0);
+    }
+    return &g_theme_data;
 }
 
 int sl_backdrop_get_harmony_high_contrast(void) {
-    return g_harmony_high_contrast;
+    return sl_backdrop_get_theme_data()->high_contrast;
 }
 
 void sl_backdrop_get_preset(int32_t material, sl_backdrop_preset_t *out) {
     if (out == NULL)
         return;
     memset(out, 0, sizeof(*out));
-    int classic = (g_harmony_theme_family == SL_HARMONY_THEME_CLASSIC);
-    switch (material) {
-    case SL_BACKDROP_MATERIAL_TITLEBAR:
-        out->blur_radius = 14.0f;
-        out->saturation = 1.16f;
-        out->corner_radius = classic ? 6.0f : 10.0f;
-        out->light_r = classic ? 220 : 239;
-        out->light_g = classic ? 215 : 236;
-        out->light_b = classic ? 204 : 229;
-        out->light_tint_alpha = classic ? 0.80f : 0.72f;
-        out->dark_r = classic ? 43 : 33;
-        out->dark_g = classic ? 40 : 31;
-        out->dark_b = classic ? 36 : 28;
-        out->dark_tint_alpha = classic ? 0.78f : 0.70f;
-        break;
-    case SL_BACKDROP_MATERIAL_MENU:
-        out->blur_radius = 5.0f;
-        out->saturation = 1.80f;
-        out->corner_radius = (float)hm_menu_corner_radius_pt((uint32_t)g_harmony_theme_family);
-        out->light_r = classic ? 244 : 247;
-        out->light_g = classic ? 241 : 238;
-        out->light_b = classic ? 234 : 255;
-        out->light_tint_alpha = classic ? 0.68f : 0.75f;
-        out->dark_r = classic ? 40 : 20;
-        out->dark_g = classic ? 37 : 22;
-        out->dark_b = classic ? 33 : 20;
-        out->dark_tint_alpha = classic ? 0.68f : 0.59f;
-        break;
-    case SL_BACKDROP_MATERIAL_POPOVER:
-        out->blur_radius = 24.0f;
-        out->saturation = 1.24f;
-        out->corner_radius = (float)hm_popover_corner_radius_pt((uint32_t)g_harmony_theme_family);
-        out->light_r = classic ? 244 : 250;
-        out->light_g = classic ? 241 : 247;
-        out->light_b = classic ? 234 : 242;
-        out->light_tint_alpha = classic ? 0.66f : 0.54f;
-        out->dark_r = classic ? 40 : 35;
-        out->dark_g = classic ? 37 : 33;
-        out->dark_b = classic ? 33 : 30;
-        out->dark_tint_alpha = classic ? 0.66f : 0.56f;
-        break;
-    case SL_BACKDROP_MATERIAL_SIDEBAR:
-        out->blur_radius = 20.0f;
-        out->saturation = 2.20f;
-        out->corner_radius = classic ? 6.0f : 12.0f;
-        out->light_r = classic ? 221 : 224;
-        out->light_g = classic ? 216 : 222;
-        out->light_b = classic ? 205 : 226;
-        out->light_tint_alpha = classic ? 0.72f : 0.94f;
-        out->dark_r = classic ? 24 : 47;
-        out->dark_g = classic ? 22 : 44;
-        out->dark_b = classic ? 20 : 51;
-        out->dark_tint_alpha = classic ? 0.72f : 0.83f;
-        break;
-    case SL_BACKDROP_MATERIAL_HUD_WINDOW:
-        out->blur_radius = 26.0f;
-        out->saturation = 1.26f;
-        out->corner_radius = classic ? 8.0f : 14.0f;
-        out->light_r = classic ? 244 : 250;
-        out->light_g = classic ? 241 : 247;
-        out->light_b = classic ? 234 : 242;
-        out->light_tint_alpha = classic ? 0.62f : 0.52f;
-        out->dark_r = classic ? 40 : 35;
-        out->dark_g = classic ? 37 : 33;
-        out->dark_b = classic ? 33 : 30;
-        out->dark_tint_alpha = classic ? 0.62f : 0.54f;
-        break;
-    case SL_BACKDROP_MATERIAL_DOCK:
-        out->blur_radius = 26.0f;
-        out->saturation = 1.15f;
-        out->corner_radius = (float)hm_dock_corner_radius_pt((uint32_t)g_harmony_theme_family);
-        out->light_r = classic ? 233 : 245;
-        out->light_g = classic ? 229 : 242;
-        out->light_b = classic ? 220 : 236;
-        out->light_tint_alpha = classic ? 0.62f : 0.04f;
-        out->dark_r = classic ? 34 : 28;
-        out->dark_g = classic ? 32 : 30;
-        out->dark_b = classic ? 29 : 32;
-        out->dark_tint_alpha = classic ? 0.62f : 0.10f;
-        break;
-    case SL_BACKDROP_MATERIAL_FULLSCREEN_UI:
-        out->blur_radius = 28.0f;
-        out->saturation = 1.20f;
-        out->corner_radius = 0.0f;
-        out->light_r = 245;
-        out->light_g = 242;
-        out->light_b = 236;
-        out->light_tint_alpha = 0.54f;
-        out->dark_r = 16;
-        out->dark_g = 18;
-        out->dark_b = 26;
-        out->dark_tint_alpha = 0.58f;
-        break;
-    case SL_BACKDROP_MATERIAL_NONE:
-    default:
-        break;
+    const sl_harmony_theme_data_t *td = sl_backdrop_get_theme_data();
+    if (material > SL_BACKDROP_MATERIAL_NONE && material <= SL_BACKDROP_MATERIAL_FULLSCREEN_UI) {
+        *out = td->materials[material];
     }
 }
 
@@ -142,9 +217,6 @@ float sl_backdrop_resolve_corner_radius(int32_t material, float corner_override,
                                         float scale) {
     if (scale < 1.0f)
         scale = 1.0f;
-    /* Corner overrides arrive in backing pixels (shell windows and AppKit both
-     * publish radius * backingScale). Preset/default radii are in points and
-     * are converted to pixels here. Never scale an override twice. */
     if (corner_override >= 0.0f)
         return corner_override;
     if (material > SL_BACKDROP_MATERIAL_NONE && material <= SL_BACKDROP_MATERIAL_FULLSCREEN_UI) {
@@ -153,8 +225,7 @@ float sl_backdrop_resolve_corner_radius(int32_t material, float corner_override,
         return p.corner_radius * scale;
     }
     if (titled) {
-        float base_r = (g_harmony_theme_family == SL_HARMONY_THEME_CLASSIC) ? 6.0f : 10.0f;
-        return base_r * scale;
+        return sl_backdrop_get_theme_data()->window_corner_radius_pt * scale;
     }
     return 0.0f;
 }
@@ -444,7 +515,7 @@ typedef struct sl_backdrop_cache_entry {
     int32_t out_x0, out_y0, out_w, out_h;
     int32_t out_material;
     int32_t out_dark;
-    int32_t out_theme_family;
+    uint32_t out_theme_gen;
     float out_scale;
     float out_blur_r;
     float out_corner;
@@ -1336,12 +1407,11 @@ void sl_backdrop_apply_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h, uint32_
         } else if (material == SL_BACKDROP_MATERIAL_FULLSCREEN_UI) {
             tint_a = dark_mode ? 0.58f : 0.62f;
         } else {
-            /* Menu / Popover / HUD / Dock: crisp 95-98% elevated surface */
-            tint_a = (g_harmony_theme_family == SL_HARMONY_THEME_CLASSIC)
-                         ? 0.98f
-                         : (dark_mode ? 0.95f : 0.96f);
+            /* Menu / Popover / HUD / Dock: crisp elevated surface from theme data */
+            tint_a = sl_backdrop_get_theme_data()->no_blur_tint_alpha[dark_mode ? 1 : 0];
         }
-        if (g_harmony_high_contrast && material != SL_BACKDROP_MATERIAL_FULLSCREEN_UI)
+        if (sl_backdrop_get_harmony_high_contrast() &&
+            material != SL_BACKDROP_MATERIAL_FULLSCREEN_UI)
             tint_a = 1.0f;
         float eff_a = sl_clampf(tint_a, 0.0f, 1.0f) * sl_clampf(window_alpha, 0.0f, 1.0f);
         uint32_t tr = (uint32_t)(dark_mode ? preset.dark_r : preset.light_r);
@@ -1455,12 +1525,12 @@ void sl_backdrop_apply_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h, uint32_
         ce->out_valid = 0;
     }
 
-    int theme_family = sl_backdrop_get_harmony_theme_family();
+    uint32_t theme_gen = sl_backdrop_get_theme_data()->theme_gen;
     if (cache_out) {
         int out_hit = (cache_key != 0 && ce->out_valid && ce->out_x0 == fvis.x0 &&
                        ce->out_y0 == fvis.y0 && ce->out_w == fvw && ce->out_h == fvh &&
                        ce->out_material == material && ce->out_dark == dark_mode &&
-                       ce->out_theme_family == theme_family && ce->out_scale == scale &&
+                       ce->out_theme_gen == theme_gen && ce->out_scale == scale &&
                        ce->out_blur_r == blur_r && ce->out_corner == corner_radius &&
                        ce->out_tint == tint_opacity_override && ce->out_alpha == window_alpha);
         if (!out_hit) {
@@ -1478,7 +1548,7 @@ void sl_backdrop_apply_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h, uint32_
             ce->out_h = fvh;
             ce->out_material = material;
             ce->out_dark = dark_mode;
-            ce->out_theme_family = theme_family;
+            ce->out_theme_gen = theme_gen;
             ce->out_scale = scale;
             ce->out_blur_r = blur_r;
             ce->out_corner = corner_radius;
@@ -4361,9 +4431,8 @@ void sl_draw_specular_rim_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h, uint
     float win_a = sl_clampf(window_alpha, 0.0f, 1.0f);
 
     /* Rim alphas calibrated to EdenOS Harmony hairline spec (0.5pt/1px):
-     * Warm subtle outer hairline + specular inner top rim; crisper in Classic/HighContrast. */
-    int classic = (g_harmony_theme_family == SL_HARMONY_THEME_CLASSIC);
-    float hc_boost = (g_harmony_high_contrast || classic) ? 1.35f : 1.0f;
+     * Warm subtle outer hairline + specular inner top rim from theme data. */
+    float hc_boost = sl_backdrop_get_theme_data()->rim_contrast_boost;
     float inner_top_a =
         sl_clampf((dark_mode ? (focused ? 0.34f : 0.20f) : (focused ? 0.72f : 0.48f)) * hc_boost,
                   0.0f, 0.92f);

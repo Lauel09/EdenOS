@@ -39,6 +39,7 @@ extern int proc_name(int pid, void *buffer, uint32_t buffersize);
 #include <eden/HarmonyMetrics.h>
 #include "CARenderProto.h"
 #include "CARenderServerCore.h"
+#include <CoreUI/HarmonyTheme.h>
 #include "SLCursorWire.h"
 #include "SLBackdropBlur.h"
 #include "SLTransitionWire.h"
@@ -624,6 +625,7 @@ static int g_hover_traffic_part = 0; /* 0=none, 1=close, 2=min, 3=zoom */
 static uint32_t g_pressed_traffic_wid = 0;
 static int g_pressed_traffic_part = 0; /* 0=none, 1=close, 2=min, 3=zoom */
 static uint32_t g_harmony_theme_family = SL_HARMONY_THEME_MODERN;
+static char g_harmony_theme_id[SL_HARMONY_THEME_ID_MAX] = "modern";
 static uint32_t g_harmony_accent_color = SL_HARMONY_ACCENT_TEAL;
 static uint32_t g_harmony_backdrop_blur = 0; /* OFF by default (P8-HARM-3) */
 static uint32_t g_harmony_reduce_motion = 0;
@@ -4116,21 +4118,41 @@ static void handle_win_set_attrs(mach_port_t reply_port, mach_msg_header_t *h) {
 
 static void sls_load_harmony_prefs_startup(void) {
     CFStringRef domain = CFSTR("org.edenos.Harmony");
-    uint32_t theme = SL_HARMONY_THEME_MODERN;
+    char req_theme_id[SL_HARMONY_THEME_ID_MAX] = "modern";
     uint32_t accent = SL_HARMONY_ACCENT_TEAL;
     uint32_t blur = 0; /* Default OFF: 0 blur cache bytes */
     uint32_t reduce_motion = 0;
     uint32_t high_contrast = 0;
 
-    CFPropertyListRef v = CFPreferencesCopyAppValue(CFSTR("ThemeFamily"), domain);
+    CFPropertyListRef v = CFPreferencesCopyAppValue(CFSTR("ThemeId"), domain);
     if (v != NULL) {
         if (CFGetTypeID(v) == CFStringGetTypeID()) {
-            if (CFStringCompare((CFStringRef)v, CFSTR("Classic"), kCFCompareCaseInsensitive) ==
-                kCFCompareEqualTo)
-                theme = SL_HARMONY_THEME_CLASSIC;
+            char buf[SL_HARMONY_THEME_ID_MAX] = {0};
+            if (CFStringGetCString((CFStringRef)v, buf, (CFIndex)sizeof(buf),
+                                   kCFStringEncodingUTF8) &&
+                buf[0] != '\0') {
+                snprintf(req_theme_id, sizeof(req_theme_id), "%s", buf);
+            }
         }
         CFRelease(v);
+    } else {
+        v = CFPreferencesCopyAppValue(CFSTR("ThemeFamily"), domain);
+        if (v != NULL) {
+            if (CFGetTypeID(v) == CFStringGetTypeID()) {
+                char buf[SL_HARMONY_THEME_ID_MAX] = {0};
+                if (CFStringGetCString((CFStringRef)v, buf, (CFIndex)sizeof(buf),
+                                       kCFStringEncodingUTF8) &&
+                    buf[0] != '\0') {
+                    snprintf(req_theme_id, sizeof(req_theme_id), "%s", buf);
+                }
+            }
+            CFRelease(v);
+        }
     }
+
+    char resolved_id[SL_HARMONY_THEME_ID_MAX] = "modern";
+    (void)CUIHarmonyThemeResolveId(req_theme_id, resolved_id, sizeof(resolved_id));
+    uint32_t theme = (uint32_t)CUIHarmonyThemeLegacyFamilyFromId(resolved_id);
 
     v = CFPreferencesCopyAppValue(CFSTR("AccentColor"), domain);
     if (v != NULL) {
@@ -4187,18 +4209,23 @@ static void sls_load_harmony_prefs_startup(void) {
 
     pthread_mutex_lock(&g_wlock);
     g_harmony_theme_family = theme;
+    snprintf(g_harmony_theme_id, sizeof(g_harmony_theme_id), "%s", resolved_id);
     g_harmony_accent_color = accent;
     g_harmony_backdrop_blur = blur;
     g_harmony_reduce_motion = reduce_motion;
     g_harmony_increase_contrast = high_contrast;
     pthread_mutex_unlock(&g_wlock);
 
-    ca_render_server_sync_blur_policy((int)blur, theme, high_contrast);
+    ca_render_server_sync_blur_policy((int)blur, resolved_id, high_contrast);
 }
 
-static void sls_persist_harmony_prefs(uint32_t theme, uint32_t accent, uint32_t blur,
-                                      uint32_t reduce_motion, uint32_t high_contrast) {
+static void sls_persist_harmony_prefs(const char *theme_id, uint32_t theme, uint32_t accent,
+                                      uint32_t blur, uint32_t reduce_motion,
+                                      uint32_t high_contrast) {
     CFStringRef domain = CFSTR("org.edenos.Harmony");
+    CFStringRef theme_id_str =
+        CFStringCreateWithCString(kCFAllocatorDefault, (theme_id && theme_id[0]) ? theme_id : "modern",
+                                  kCFStringEncodingUTF8);
     CFStringRef theme_str =
         (theme == SL_HARMONY_THEME_CLASSIC) ? CFSTR("Classic") : CFSTR("Modern");
     CFStringRef accent_str = CFSTR("Teal");
@@ -4223,6 +4250,10 @@ static void sls_persist_harmony_prefs(uint32_t theme, uint32_t accent, uint32_t 
         accent_str = CFSTR("Teal");
         break;
     }
+    if (theme_id_str) {
+        CFPreferencesSetAppValue(CFSTR("ThemeId"), theme_id_str, domain);
+        CFRelease(theme_id_str);
+    }
     CFPreferencesSetAppValue(CFSTR("ThemeFamily"), theme_str, domain);
     CFPreferencesSetAppValue(CFSTR("AccentColor"), accent_str, domain);
     CFPreferencesSetAppValue(CFSTR("EnableBackdropBlur"), blur ? kCFBooleanTrue : kCFBooleanFalse,
@@ -4246,14 +4277,27 @@ static void handle_set_harmony_prefs(mach_port_t reply_port, mach_msg_header_t *
     ca_render_server_get_display_size(&disp_w, &disp_h);
 
     pthread_mutex_lock(&g_wlock);
-    uint32_t old_theme = g_harmony_theme_family;
+    char old_theme_id[SL_HARMONY_THEME_ID_MAX];
+    snprintf(old_theme_id, sizeof(old_theme_id), "%s", g_harmony_theme_id);
     uint32_t old_accent = g_harmony_accent_color;
     uint32_t old_blur = g_harmony_backdrop_blur;
     uint32_t old_high_contrast = g_harmony_increase_contrast;
-    if (mask & SL_HARMONY_PREF_THEME_FAMILY) {
-        g_harmony_theme_family = (req->theme_family == SL_HARMONY_THEME_CLASSIC)
-                                     ? SL_HARMONY_THEME_CLASSIC
-                                     : SL_HARMONY_THEME_MODERN;
+    if ((mask & SL_HARMONY_PREF_THEME_ID) && req->theme_id[0] != '\0') {
+        char req_copy[SL_HARMONY_THEME_ID_MAX];
+        memcpy(req_copy, req->theme_id, sizeof(req_copy));
+        req_copy[sizeof(req_copy) - 1] = '\0';
+        char resolved_id[SL_HARMONY_THEME_ID_MAX] = "modern";
+        (void)CUIHarmonyThemeResolveId(req_copy, resolved_id, sizeof(resolved_id));
+        snprintf(g_harmony_theme_id, sizeof(g_harmony_theme_id), "%s", resolved_id);
+        g_harmony_theme_family = (uint32_t)CUIHarmonyThemeLegacyFamilyFromId(resolved_id);
+    } else if (mask & SL_HARMONY_PREF_THEME_FAMILY) {
+        const char *fid = CUIHarmonyThemeIdFromLegacyFamily(
+            (req->theme_family == SL_HARMONY_THEME_CLASSIC) ? CUIHarmonyThemeFamilyClassic
+                                                            : CUIHarmonyThemeFamilyModern);
+        char resolved_id[SL_HARMONY_THEME_ID_MAX] = "modern";
+        (void)CUIHarmonyThemeResolveId(fid, resolved_id, sizeof(resolved_id));
+        snprintf(g_harmony_theme_id, sizeof(g_harmony_theme_id), "%s", resolved_id);
+        g_harmony_theme_family = (uint32_t)CUIHarmonyThemeLegacyFamilyFromId(resolved_id);
     }
     if (mask & SL_HARMONY_PREF_ACCENT_COLOR) {
         g_harmony_accent_color = (req->accent_color <= SL_HARMONY_ACCENT_GRAPHITE)
@@ -4271,15 +4315,17 @@ static void handle_set_harmony_prefs(mach_port_t reply_port, mach_msg_header_t *
     }
     g_harmony_prefs_seq++;
 
+    char theme_id[SL_HARMONY_THEME_ID_MAX];
+    snprintf(theme_id, sizeof(theme_id), "%s", g_harmony_theme_id);
     theme = g_harmony_theme_family;
     accent = g_harmony_accent_color;
     blur = g_harmony_backdrop_blur;
     reduce_motion = g_harmony_reduce_motion;
     high_contrast = g_harmony_increase_contrast;
     seq = g_harmony_prefs_seq;
-    visual_changed = (theme != old_theme || accent != old_accent || blur != old_blur ||
+    family_changed = (strcmp(theme_id, old_theme_id) != 0);
+    visual_changed = (family_changed || accent != old_accent || blur != old_blur ||
                       high_contrast != old_high_contrast);
-    family_changed = (theme != old_theme);
     blur_changed = (blur != old_blur);
     (void)blur_changed;
     if (visual_changed) {
@@ -4307,14 +4353,15 @@ static void handle_set_harmony_prefs(mach_port_t reply_port, mach_msg_header_t *
     }
     pthread_mutex_unlock(&g_wlock);
 
-    ca_render_server_sync_blur_policy((int)blur, theme, high_contrast);
-    sls_persist_harmony_prefs(theme, accent, blur, reduce_motion, high_contrast);
+    ca_render_server_sync_blur_policy((int)blur, theme_id, high_contrast);
+    sls_persist_harmony_prefs(theme_id, theme, accent, blur, reduce_motion, high_contrast);
 
     if (visual_changed)
         ca_damage_notify();
 
     rep.status = 0;
     rep.theme_family = theme;
+    snprintf(rep.theme_id, sizeof(rep.theme_id), "%s", theme_id);
     rep.accent_color = accent;
     rep.backdrop_blur = blur;
     rep.reduce_motion = reduce_motion;
@@ -4338,6 +4385,7 @@ static void handle_get_harmony_prefs(mach_port_t reply_port, mach_msg_header_t *
 
     pthread_mutex_lock(&g_wlock);
     rep.theme_family = g_harmony_theme_family;
+    snprintf(rep.theme_id, sizeof(rep.theme_id), "%s", g_harmony_theme_id);
     rep.accent_color = g_harmony_accent_color;
     rep.backdrop_blur = g_harmony_backdrop_blur;
     rep.reduce_motion = g_harmony_reduce_motion;

@@ -30,6 +30,8 @@ if [ ! -x "$PYTHON" ]; then
 fi
 
 THEME_CAR="${EDEN_HARMONY_THEME_PATH:-$BUILD_DIR/sysroot-arm64/System/Library/CoreServices/SystemAppearance.bundle/Contents/Resources/HarmonyTheme.car}"
+"$PYTHON" "$ROOT/tools/build-harmony-theme.py" --fallback-only \
+    --emit-fallback-header "$OUT_DIR/HarmonyThemeFallback.h"
 if [ ! -f "$THEME_CAR" ]; then
     "$PYTHON" "$ROOT/tools/build-harmony-theme.py" --arch arm64 >/dev/null
     THEME_CAR="$PARENT/build/sysroot-arm64/System/Library/CoreServices/SystemAppearance.bundle/Contents/Resources/HarmonyTheme.car"
@@ -49,7 +51,7 @@ PLUTOSVG_DIR="$ROOT/Libraries/PlutoSVG/plutosvg"
 
 COMMON_C_FLAGS="-g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -Werror"
 COMMON_OBJC_FLAGS="-g -O1 -fno-objc-arc -fsanitize=address,undefined -fno-omit-frame-pointer -DHSUI_HOST_TEST=1 -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare"
-COMMON_INCS="-I$ROOT/include -I$ROOT/CoreServices -I$DOCK_DIR -I$HSUI_DIR -I$ROOT/PrivateFrameworks -I$COREUI_DIR"
+COMMON_INCS="-I$OUT_DIR -I$ROOT/include -I$ROOT/CoreServices -I$DOCK_DIR -I$HSUI_DIR -I$ROOT/PrivateFrameworks -I$COREUI_DIR"
 
 build_plutosvg_and_symbols() {
     for src in "$PLUTOVG_DIR/source"/*.c; do
@@ -135,8 +137,14 @@ echo "--- [dock_unit_gate] building dock_render_surface_test ---"
 clang $COMMON_OBJC_FLAGS $COMMON_INCS \
     "-I$LZFSE_DIR" \
     "$DOCK_DIR/DockLayoutMath.c" \
+    "$DOCK_DIR/DockStylePill.c" \
+    "$DOCK_DIR/DockStyleShelf.c" \
+    "$DOCK_DIR/DockStyleRegistry.c" \
     "$DOCK_DIR/DockSurfaceDraw.c" \
     "$HSUI_DIR/HSUITheme.m" \
+    "$HSUI_DIR/HSUIStyleModern.c" \
+    "$HSUI_DIR/HSUIStyleClassic.c" \
+    "$HSUI_DIR/HSUIStyleRegistry.c" \
     "$HSUI_DIR/HSUICanvas.m" \
     "$HSUI_DIR/HSUIControls.m" \
     "$COREUI_DIR/HarmonyTheme.c" \

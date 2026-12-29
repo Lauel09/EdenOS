@@ -343,7 +343,7 @@ int ca_render_server_hw_cursor_set_bitmap(const uint8_t *rgba_pixels, uint32_t w
 void ca_render_server_evict_surface(uint32_t iosurface_id);
 
 /* Synchronize Harmony opt-in backdrop blur and theme style under g_ca_lock. */
-void ca_render_server_sync_blur_policy(int enabled, uint32_t theme_family, uint32_t high_contrast);
+void ca_render_server_sync_blur_policy(int enabled, const char *theme_id, uint32_t high_contrast);
 
 /* Query total bytes currently allocated in the active backend's blur cache. */
 size_t ca_render_server_get_blur_cache_bytes(void);
@@ -1886,7 +1886,8 @@ static inline float ca_resolve_window_corner_radius_px(float base_cr, float corn
                                                        int titled, int opaque, int32_t material,
                                                        int menubar_extra, int32_t level, int32_t w,
                                                        int32_t h, uint32_t disp_w, uint32_t disp_h,
-                                                       uint32_t theme_family, float backing_scale) {
+                                                       float window_corner_radius_pt,
+                                                       float backing_scale) {
     (void)material;
     if (menubar_extra != 0)
         return 0.0f;
@@ -1911,7 +1912,8 @@ static inline float ca_resolve_window_corner_radius_px(float base_cr, float corn
         return base_cr;
     if (!titled && w >= WM_MIN_WIN_W && h >= WM_MIN_WIN_H) {
         double sc = hm_clamp_scale((double)(backing_scale >= 1.0f ? backing_scale : 1.0f));
-        double pt = (theme_family == SL_HARMONY_THEME_CLASSIC) ? 6.0 : HM_CORNER_RADIUS_WINDOW_PT;
+        double pt = (window_corner_radius_pt > 0.0f) ? (double)window_corner_radius_pt
+                                                     : HM_CORNER_RADIUS_WINDOW_PT;
         return (float)(pt * sc);
     }
     return base_cr;

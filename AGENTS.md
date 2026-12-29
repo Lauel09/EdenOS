@@ -36,9 +36,13 @@ Rules for all EdenOS contributors and AI agents. `Kernel/`, `CoreServices/SkyLig
 
 ## Harmony Brand & UI
 - **Names:** desktop = **Harmony**, Finder = **Atlas**, Spotlight = **Beacon**, QuickLook = **Glance** (UI and docs only; the `QuickLook` API/framework and `quicklookd` keep their names), Activity Monitor = **Pulse**, Settings = **Settings**. **Disk Utility**, **System Information**, **Console**, **TextEdit** and **Journal** keep those names. List any other Apple name that needs a decision; do not invent one.
-- **Artwork:** no Apple logos, app icons, SF Symbols artwork, other Apple trademarks or GPL icons. The emblem is a minimal Eden leaf/prism. Round red, yellow and green window buttons are allowed in **Harmony Modern** (default, Phosphor `MIT`) and **Harmony Classic**, via shared tokens.
+- **Themes:**
+  - **Classic** = OS X 10.9 Mavericks: look, buttons, menus, Dock. It changes rarely.
+  - **Modern** = macOS Big Sur to Sequoia: translucent, blurred, rounded. It keeps getting updates. Tahoe's glass is not part of this work.
+  - Theme-varying colours, sizes, materials, shadows, options and part styles live only in `Resources/HarmonyTheme/*.json` (compiled to `HarmonyTheme.car`); `include/eden/HarmonyMetrics.h` keeps only theme-invariant geometry. See `Docs/design/themes.md`.
+- **Artwork:** our own icons and artwork in both themes. Never copy Apple bitmaps, Apple logos, app icons, SF Symbols artwork, other Apple trademarks or GPL icons. Do not commit reference photos; link them. The emblem is a minimal Eden leaf/prism. Round red, yellow and green window buttons are allowed in **Harmony Modern** (default, Phosphor `MIT`) and **Harmony Classic**, via shared tokens.
 - **Palette:** `#1F7A63`/`#34B391`, `#C88A2E`, `#4A6FA5`, `#C94A4A` on `#F6F5F1`/`#141716`.
-- **Geometry:** logical points from `include/eden/HarmonyMetrics.h`, for all UI and AppKit; no copied literals.
+- **Geometry:** theme-invariant logical points from `include/eden/HarmonyMetrics.h`, theme-varying values from the compiled theme catalog; no copied literals.
 - **Speed:** draw and mouse paths must not scan tables or block on IPC without a cache and a measured cost.
 
 ## Code Zones & Clean-Room Hygiene

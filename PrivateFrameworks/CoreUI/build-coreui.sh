@@ -72,9 +72,13 @@ for a in $ARCHES; do
     rm -rf "$OBJDIR"
     mkdir -p "$OBJDIR"
 
+    /usr/bin/python3 "$ROOT/tools/build-harmony-theme.py" --fallback-only \
+        --emit-fallback-header "$OBJDIR/HarmonyThemeFallback.h"
+
     COMMON_FLAGS="-target $TARGET -arch $CLANG_ARCH $ARCH_FLAGS -isysroot $SDK \
         -Os -fPIC -Wall -Wextra -Wno-unused-parameter -Wno-incompatible-sysroot -Wno-missing-method-return-type \
         -I$HERE \
+        -I$OBJDIR \
         -I$ROOT/Libraries/zlib \
         -isystem $ROOT/contrib/lzfse/src \
         -I$ROOT/Libraries/PlutoSVG/plutovg/include \

@@ -6,6 +6,7 @@
  */
 
 #include "DockInternal.h"
+#include "DockStyle.h"
 
 /* ---- CoreUI First-Party Harmony App Icon Binding ---- */
 
@@ -45,7 +46,7 @@ void dock_load_live_theme(HSUITheme *out_theme) {
         return;
     if (HSUIThemeLoadCurrent(out_theme) && out_theme->valid)
         return;
-    dock_surface_fallback_theme(out_theme, 0, CUIHarmonyThemeFamilyModern, 0);
+    (void)HSUIThemeLoadFallback(out_theme, false, false);
 }
 
 void dock_apply_theme_to_state_locked(dock_state_t *dock, const HSUITheme *theme) {
@@ -53,7 +54,8 @@ void dock_apply_theme_to_state_locked(dock_state_t *dock, const HSUITheme *theme
         return;
     dock->theme = *theme;
     dock->dark_mode = theme->dark ? 1 : 0;
-    dock->harmony_family = (uint32_t)theme->family;
+    snprintf(dock->theme_id, sizeof(dock->theme_id), "%s",
+             theme->themeId[0] ? theme->themeId : "modern");
     dock->harmony_accent = (uint32_t)theme->accent;
     dock->harmony_blur = theme->backdropBlurEnabled ? 1u : 0u;
     dock->theme_gen++;
@@ -536,7 +538,8 @@ void dock_draw_app_icon_canvas(dock_state_t *dock, HSUICanvas *canvas, const HSU
                                dock_tile_type_t type, HSUIRectPt dst_pt, bool pressed) {
     if (!canvas || !theme)
         return;
-    bool is_classic = (theme->family == CUIHarmonyThemeFamilyClassic);
+    dock_style_layout_metrics_t sm;
+    dock_style_for_theme(theme)->layout_metrics(theme, DOCK_ORIENT_BOTTOM, &sm);
 
     if (type == DOCK_TILE_TRASH) {
         dock_surface_draw_trash_icon(canvas, theme, dst_pt, false, pressed);
@@ -560,7 +563,7 @@ void dock_draw_app_icon_canvas(dock_state_t *dock, HSUICanvas *canvas, const HSU
             dock_load_harmony_icon_locked(hid, (uint32_t)theme->family);
         if (hic && hic->pixels) {
             dock_surface_draw_icon_pixels(canvas, dst_pt, hic->pixels, hic->dim, hic->dim, pressed,
-                                          is_classic);
+                                          sm.pressed_icon_radius_ratio);
             pthread_mutex_unlock(&dock->icon_cache_lock);
             return;
         }
@@ -572,7 +575,8 @@ void dock_draw_app_icon_canvas(dock_state_t *dock, HSUICanvas *canvas, const HSU
         dock_icon_entry_t *ic = dock_load_icon_cache_locked(dock, app_path);
         if (ic != NULL && ic->source_kind >= 1 && ic->source_kind <= 3) {
             dock_surface_draw_icon_pixels(canvas, dst_pt, ic->pixels, DOCK_ICON_TEX_DIM,
-                                          DOCK_ICON_TEX_DIM, pressed, is_classic);
+                                          DOCK_ICON_TEX_DIM, pressed,
+                                          sm.pressed_icon_radius_ratio);
             pthread_mutex_unlock(&dock->icon_cache_lock);
             return;
         }
@@ -660,14 +664,16 @@ static void dock_overlay_draw_cb(HSUICanvas *canvas, void *userCtx) {
         return;
 
     const HSUITheme *theme = ctx->theme;
+    const dock_style_ops_t *style = dock_style_for_theme(theme);
+    dock_style_layout_metrics_t sm;
+    style->layout_metrics(theme, ctx->orientation, &sm);
     double sc = ctx->scale;
-    bool is_classic = (theme->family == CUIHarmonyThemeFamilyClassic);
     bool vert = (ctx->orientation == DOCK_ORIENT_LEFT || ctx->orientation == DOCK_ORIENT_RIGHT);
     double pill_cross_pt = hm_px_to_pt((double)ctx->pill_y, sc);
     double pill_thick_pt = hm_px_to_pt((double)ctx->pill_h, sc);
-    double baseline_pt = pill_cross_pt + pill_thick_pt - (is_classic ? 9.0 : 11.0);
+    double baseline_pt = pill_cross_pt + pill_thick_pt - sm.render_baseline_inset_pt;
     double min_cross_pt = DOCK_LAYOUT_MIN_TILE_TOP_PT;
-    double sep_cross_pt = pill_cross_pt + (is_classic ? 9.0 : 10.0);
+    double sep_cross_pt = pill_cross_pt + sm.sep_cross_inset_pt;
     double sep_len_pt = pill_thick_pt - 24.0;
     double surf_w_pt = (double)canvas->widthPx / sc;
 
@@ -683,9 +689,11 @@ static void dock_overlay_draw_cb(HSUICanvas *canvas, void *userCtx) {
             double sep_axis_pt =
                 axis_t_pt - hm_px_to_pt((double)(ctx->sep_gap + ctx->tile_gap) * 0.5, sc);
             if (vert)
-                dock_surface_draw_separator_h(canvas, theme, sep_cross_pt, sep_axis_pt, sep_len_pt);
+                style->draw_separator(canvas, theme, ctx->orientation, sep_cross_pt, sep_axis_pt,
+                                      sep_len_pt);
             else
-                dock_surface_draw_separator(canvas, theme, sep_axis_pt, sep_cross_pt, sep_len_pt);
+                style->draw_separator(canvas, theme, ctx->orientation, sep_axis_pt, sep_cross_pt,
+                                      sep_len_pt);
         }
         prev_group = grp;
 
@@ -716,7 +724,7 @@ static void dock_overlay_draw_cb(HSUICanvas *canvas, void *userCtx) {
 
         if (ctx->orientation == DOCK_ORIENT_LEFT) {
             /* Grows right from left pill baseline */
-            double base_x = pill_cross_pt + (is_classic ? 9.0 : 11.0);
+            double base_x = pill_cross_pt + sm.render_baseline_inset_pt;
             tx_pt = base_x - press_shift_pt - bounce_pt - hover_lift_pt;
             if (tx_pt + sz_pt > surf_w_pt - 2.0)
                 tx_pt = surf_w_pt - 2.0 - sz_pt;
@@ -739,19 +747,19 @@ static void dock_overlay_draw_cb(HSUICanvas *canvas, void *userCtx) {
 
         if (dock_layout_tile_shows_running_dot(t->type, t->is_running)) {
             if (ctx->orientation == DOCK_ORIENT_LEFT) {
-                double dot_x_pt = pill_cross_pt + (is_classic ? 4.5 : 5.5);
-                dock_surface_draw_running_dot(canvas, theme, dot_x_pt, axis_c_pt);
+                double dot_x_pt = pill_cross_pt + sm.indicator_edge_inset_pt;
+                style->draw_indicator(canvas, theme, ctx->orientation, dot_x_pt, axis_c_pt);
             } else if (ctx->orientation == DOCK_ORIENT_RIGHT) {
-                double dot_x_pt = pill_cross_pt + pill_thick_pt - (is_classic ? 4.5 : 5.5);
-                dock_surface_draw_running_dot(canvas, theme, dot_x_pt, axis_c_pt);
+                double dot_x_pt = pill_cross_pt + pill_thick_pt - sm.indicator_edge_inset_pt;
+                style->draw_indicator(canvas, theme, ctx->orientation, dot_x_pt, axis_c_pt);
             } else {
-                double dot_y_pt = pill_cross_pt + pill_thick_pt - (is_classic ? 4.5 : 5.5);
-                dock_surface_draw_running_dot(canvas, theme, axis_c_pt, dot_y_pt);
+                double dot_y_pt = pill_cross_pt + pill_thick_pt - sm.indicator_edge_inset_pt;
+                style->draw_indicator(canvas, theme, ctx->orientation, axis_c_pt, dot_y_pt);
             }
         }
 
         if (t->badge[0] != '\0') {
-            dock_surface_draw_badge(canvas, theme, t->badge, tx_pt + sz_pt, ty_pt);
+            style->draw_badge(canvas, theme, t->badge, tx_pt + sz_pt, ty_pt);
         }
     }
 }
@@ -850,7 +858,7 @@ void dock_render(dock_state_t *dock) {
     if (order_out_ctx && ctx_win_out)
         (void)HSUISurfaceWindowHide(ctx_win_out);
     if (!theme_snap.valid)
-        dock_surface_fallback_theme(&theme_snap, 0, CUIHarmonyThemeFamilyModern, 0);
+        (void)HSUIThemeLoadFallback(&theme_snap, false, false);
 
     int pill_x = pill_local_snap.x;
     int pill_y = pill_local_snap.y;

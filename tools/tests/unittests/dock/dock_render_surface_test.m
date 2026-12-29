@@ -211,7 +211,7 @@ static void run_config(double scale, bool dark, CUIHarmonyThemeFamily family, co
     memset(&theme, 0, sizeof(theme));
     bool loaded = HSUIThemeLoadFor(family, app, CUIHarmonyAccentTeal, false, false, &theme);
     if (!loaded || !theme.valid) {
-        dock_surface_fallback_theme(&theme, dark ? 1 : 0, (uint32_t)family, 0);
+        (void)HSUIThemeLoadFallback(&theme, dark, false);
     }
     CHECK(theme.valid, "%s: valid theme", tag);
 
@@ -278,7 +278,8 @@ static void run_config(double scale, bool dark, CUIHarmonyThemeFamily family, co
     double icon_sz = is_classic ? 42.0 : 44.0;
     double cursor_x = 16.0;
     HSUIRectPt icon0 = HSUIRectMake(cursor_x, baseline_y_pt - icon_sz, icon_sz, icon_sz);
-    dock_surface_draw_icon_pixels(&icons.canvas, icon0, test_icon, 64, 64, false, is_classic);
+    dock_surface_draw_icon_pixels(&icons.canvas, icon0, test_icon, 64, 64, false,
+                                  is_classic ? (1.0 / 6.0) : 0.22);
     /* Top-left corner of icon0 is inside the transparent margin: MUST stay alpha == 0 */
     int m_x = hm_pt_to_px(icon0.x + 1.0, scale);
     int m_y = hm_pt_to_px(icon0.y + 1.0, scale);
@@ -471,7 +472,7 @@ static void test_pill_resize_preserves_rounded_corners(void) {
         for (size_t di = 0; di < 2; di++) {
             for (size_t fi = 0; fi < 2; fi++) {
                 HSUITheme theme;
-                dock_surface_fallback_theme(&theme, darks[di] ? 1 : 0, (uint32_t)families[fi], 0);
+                (void)HSUIThemeLoadFallback(&theme, darks[di], false);
                 for (size_t wi = 0; wi < sizeof(widths_pt) / sizeof(widths_pt[0]); wi++) {
                     img_buf_t b = img_alloc(widths_pt[wi], 62.0, scales[si]);
                     dock_surface_draw_pill(&b.canvas, &theme);
@@ -486,7 +487,7 @@ static void test_pill_resize_preserves_rounded_corners(void) {
 static void test_small_pill_height_clamps_radius(void) {
     static const double heights[] = {16.0, 24.0, 32.0};
     HSUITheme theme;
-    dock_surface_fallback_theme(&theme, 0, (uint32_t)CUIHarmonyThemeFamilyModern, 0);
+    (void)HSUIThemeLoadFallback(&theme, false, false);
     for (size_t i = 0; i < sizeof(heights) / sizeof(heights[0]); i++) {
         img_buf_t b = img_alloc(120.0, heights[i], 2.0);
         dock_surface_draw_pill(&b.canvas, &theme);

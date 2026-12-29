@@ -1064,10 +1064,10 @@ void ca_render_server_evict_surface(uint32_t iosurface_id) {
     pthread_mutex_unlock(&g_ca_lock);
 }
 
-void ca_render_server_sync_blur_policy(int enabled, uint32_t theme_family, uint32_t high_contrast) {
+void ca_render_server_sync_blur_policy(int enabled, const char *theme_id, uint32_t high_contrast) {
     pthread_mutex_lock(&g_ca_lock);
     sl_backdrop_set_blur_enabled(enabled ? 1 : 0);
-    sl_backdrop_set_harmony_style((int)theme_family, high_contrast ? 1 : 0);
+    sl_backdrop_set_harmony_theme(theme_id, high_contrast ? 1 : 0);
     if (!enabled && sl_vk_comp_is_active()) {
         sl_vk_comp_drop_blur_targets();
     }
@@ -1389,9 +1389,7 @@ static void apply_backdrop_fast_or_blur_bgra(uint8_t *base, uint32_t fb_w, uint3
         } else if (material == SL_BACKDROP_MATERIAL_FULLSCREEN_UI) {
             tint_a = dark_mode ? 0.58f : 0.62f;
         } else {
-            tint_a = (sl_backdrop_get_harmony_theme_family() == SL_HARMONY_THEME_CLASSIC)
-                         ? 0.98f
-                         : (dark_mode ? 0.95f : 0.96f);
+            tint_a = sl_backdrop_get_theme_data()->no_blur_tint_alpha[dark_mode ? 1 : 0];
         }
         if (sl_backdrop_get_harmony_high_contrast() &&
             material != SL_BACKDROP_MATERIAL_FULLSCREEN_UI)
@@ -2467,11 +2465,11 @@ static void draw_window_chrome_bgra(uint8_t *base, uint32_t stride, struct ca_cl
     int tb_h = ca_scaled_titlebar_h(g_disp.backing_scale);
     int tb_y = y - tb_h;
     int total_h = h + tb_h;
+    const sl_harmony_theme_data_t *td = sl_backdrop_get_theme_data();
     uint32_t theme_family = desk ? desk->theme_family : SL_HARMONY_THEME_MODERN;
     uint32_t accent_color = desk ? desk->accent_color : SL_HARMONY_ACCENT_TEAL;
     int high_contrast = (desk && desk->increase_contrast) ? 1 : 0;
-    int classic = (theme_family == SL_HARMONY_THEME_CLASSIC) ? 1 : 0;
-    int r = classic ? (6 * smul) : lut->corner_r;
+    int r = (int)lroundf(td->window_corner_radius_pt * (float)smul);
     if (r > lut->corner_r)
         r = lut->corner_r;
     if (r > w / 2)
@@ -2483,64 +2481,25 @@ static void draw_window_chrome_bgra(uint8_t *base, uint32_t stride, struct ca_cl
     /* Note: two-layer drop shadow & 1px hairline rim are rendered around the
      * full window frame in composite_single_rect_locked. */
 
-    /* 2. Harmony titlebar (26pt -> 26px @ 1x, 52px @ 2x) */
+    /* 2. Harmony titlebar gradient from cached theme data */
     struct ca_clip tb_clip = clip_intersect(full, (struct ca_clip){x, tb_y, x + w, y});
     int has_backdrop = (win->backdrop_material > SL_BACKDROP_MATERIAL_NONE &&
                         win->backdrop_material <= SL_BACKDROP_MATERIAL_FULLSCREEN_UI);
+    int d_idx = dark_mode ? 1 : 0;
     if (!has_backdrop) {
+        const uint8_t *top_rgb =
+            win->focused ? td->titlebar_top_focused[d_idx] : td->titlebar_top_unfocused[d_idx];
+        const uint8_t *bot_rgb =
+            win->focused ? td->titlebar_bot_focused[d_idx] : td->titlebar_bot_unfocused[d_idx];
+        float dr = (float)bot_rgb[0] - (float)top_rgb[0];
+        float dg = (float)bot_rgb[1] - (float)top_rgb[1];
+        float db = (float)bot_rgb[2] - (float)top_rgb[2];
         for (int py = tb_clip.y0; py < tb_clip.y1; py++) {
             int ty_rel = py - tb_y;
             float t = (float)ty_rel / (float)(tb_h - 1);
-            uint8_t tr, tg, tb;
-            if (dark_mode) {
-                if (classic) {
-                    if (win->focused) {
-                        /* Classic Dark beveled: #2B2824 -> #24211E */
-                        tr = (uint8_t)(43.0f - t * 7.0f + 0.5f);
-                        tg = (uint8_t)(40.0f - t * 7.0f + 0.5f);
-                        tb = (uint8_t)(36.0f - t * 6.0f + 0.5f);
-                    } else {
-                        tr = (uint8_t)(35.0f - t * 4.0f + 0.5f);
-                        tg = (uint8_t)(33.0f - t * 4.0f + 0.5f);
-                        tb = (uint8_t)(30.0f - t * 3.0f + 0.5f);
-                    }
-                } else {
-                    if (win->focused) {
-                        /* Modern Dark warm obsidian: #24221F -> #211F1C */
-                        tr = (uint8_t)(36.0f - t * 3.0f + 0.5f);
-                        tg = (uint8_t)(34.0f - t * 3.0f + 0.5f);
-                        tb = (uint8_t)(31.0f - t * 3.0f + 0.5f);
-                    } else {
-                        tr = (uint8_t)(30.0f - t * 2.0f + 0.5f);
-                        tg = (uint8_t)(28.0f - t * 2.0f + 0.5f);
-                        tb = (uint8_t)(26.0f - t * 2.0f + 0.5f);
-                    }
-                }
-            } else {
-                if (classic) {
-                    if (win->focused) {
-                        /* Classic Light beveled parchment: #DCD7CC -> #D3CEC2 */
-                        tr = (uint8_t)(220.0f - t * 9.0f + 0.5f);
-                        tg = (uint8_t)(215.0f - t * 9.0f + 0.5f);
-                        tb = (uint8_t)(204.0f - t * 10.0f + 0.5f);
-                    } else {
-                        tr = (uint8_t)(214.0f - t * 6.0f + 0.5f);
-                        tg = (uint8_t)(210.0f - t * 6.0f + 0.5f);
-                        tb = (uint8_t)(202.0f - t * 6.0f + 0.5f);
-                    }
-                } else {
-                    if (win->focused) {
-                        /* Modern Light warm parchment: #F2EFE9 -> #EFECE5 */
-                        tr = (uint8_t)(242.0f - t * 3.0f + 0.5f);
-                        tg = (uint8_t)(239.0f - t * 3.0f + 0.5f);
-                        tb = (uint8_t)(233.0f - t * 4.0f + 0.5f);
-                    } else {
-                        tr = (uint8_t)(234.0f - t * 3.0f + 0.5f);
-                        tg = (uint8_t)(231.0f - t * 3.0f + 0.5f);
-                        tb = (uint8_t)(224.0f - t * 3.0f + 0.5f);
-                    }
-                }
-            }
+            uint8_t tr = (uint8_t)((float)top_rgb[0] + t * dr + 0.5f);
+            uint8_t tg = (uint8_t)((float)top_rgb[1] + t * dg + 0.5f);
+            uint8_t tb = (uint8_t)((float)top_rgb[2] + t * db + 0.5f);
             uint32_t solid_px =
                 (255u << 24) | ((uint32_t)tr << 16) | ((uint32_t)tg << 8) | (uint32_t)tb;
             uint32_t *row = (uint32_t *)(base + (size_t)py * stride);
@@ -2568,12 +2527,8 @@ static void draw_window_chrome_bgra(uint8_t *base, uint32_t stride, struct ca_cl
             }
         }
     } else if (!dark_mode) {
-        /* Subtle warm-parchment translucent wash so Light-mode translucent titlebars
-         * harmonize with the content body and preserve crisp dark title text contrast. */
-        uint8_t wr = win->focused ? 244 : 236;
-        uint8_t wg = win->focused ? 241 : 233;
-        uint8_t wb = win->focused ? 235 : 226;
-        uint8_t wa = win->focused ? 168 : 148;
+        const uint8_t *wash = win->focused ? td->titlebar_wash_focused : td->titlebar_wash_unfocused;
+        uint8_t wr = wash[0], wg = wash[1], wb = wash[2], wa = wash[3];
         for (int py = tb_clip.y0; py < tb_clip.y1; py++) {
             int ty_rel = py - tb_y;
             uint32_t *row = (uint32_t *)(base + (size_t)py * stride);
@@ -2600,7 +2555,8 @@ static void draw_window_chrome_bgra(uint8_t *base, uint32_t stride, struct ca_cl
 
     /* Subtle top inner specular highlight across the straight titlebar crown */
     if (w > 2 * r) {
-        uint8_t hi_a = dark_mode ? (win->focused ? 46 : 24) : (win->focused ? 148 : 84);
+        uint8_t hi_a =
+            win->focused ? td->titlebar_crown_focused_a[d_idx] : td->titlebar_crown_unfocused_a[d_idx];
         fill_solid_bgra(base, stride, tb_clip, x + r, tb_y + 1, w - 2 * r, 1, 255, 252, 246, hi_a);
     }
 
@@ -3231,7 +3187,7 @@ static void composite_window_in_clip_locked(uint8_t *base, size_t bpr, struct ca
     cr = ca_resolve_window_corner_radius_px(
         cr, win->backdrop_corner_radius, win->titled, win->opaque, win->backdrop_material,
         win->menubar_extra, win->level, win->w, win->h, g_disp.width, g_disp.height,
-        desk ? desk->theme_family : SL_HARMONY_THEME_MODERN, g_disp.backing_scale);
+        sl_backdrop_get_theme_data()->window_corner_radius_pt, g_disp.backing_scale);
     int alpha_shape = sl_shadow_uses_alpha_shape(win->titled, win->opaque, has_backdrop,
                                                  win->backdrop_corner_radius, cr);
     int eff_dark = (win->backdrop_appearance == SL_BACKDROP_APPEARANCE_LIGHT)  ? 0
@@ -3368,7 +3324,7 @@ static void composite_single_rect_locked(uint8_t *base, size_t bpr, struct ca_cl
         cr = ca_resolve_window_corner_radius_px(
             cr, wins[i].backdrop_corner_radius, wins[i].titled, wins[i].opaque,
             wins[i].backdrop_material, wins[i].menubar_extra, wins[i].level, wins[i].w, wins[i].h,
-            g_disp.width, g_disp.height, desk ? desk->theme_family : SL_HARMONY_THEME_MODERN,
+            g_disp.width, g_disp.height, sl_backdrop_get_theme_data()->window_corner_radius_pt,
             g_disp.backing_scale);
         /* Only the surface rectangle actually blitted is opaque.  During a
          * live resize with a stale client surface, the fixed-edge no-stretch

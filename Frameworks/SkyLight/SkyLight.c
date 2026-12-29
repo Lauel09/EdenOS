@@ -4062,6 +4062,10 @@ int SLSSetHarmonyPreferences(CGSConnectionID cid, const SLHarmonyPreferences *pr
     req.backdrop_blur = prefs->enable_backdrop_blur ? 1u : 0u;
     req.reduce_motion = prefs->reduce_motion ? 1u : 0u;
     req.increase_contrast = prefs->increase_contrast ? 1u : 0u;
+    if (prefs->theme_id[0] != '\0') {
+        strlcpy(req.theme_id, prefs->theme_id, sizeof(req.theme_id));
+        req.mask |= SL_HARMONY_PREF_THEME_ID;
+    }
 
     if (sls_raw_rpc(&target, &req, sizeof(req), CA_MSG_SET_HARMONY_PREFS,
                     &rbuf, sizeof(rbuf)) != kSLSErrorSuccess || rbuf.rep.status != 0)
@@ -4095,6 +4099,7 @@ int SLSGetHarmonyCompositorState(CGSConnectionID cid, SLHarmonyCompositorState *
     outState->blur_cache_bytes = rbuf.rep.blur_cache_bytes;
     outState->blur_cache_cap_bytes = rbuf.rep.blur_cache_cap_bytes;
     outState->prefs_seq = rbuf.rep.prefs_seq;
+    strlcpy(outState->theme_id, rbuf.rep.theme_id, sizeof(outState->theme_id));
     return kSLSErrorSuccess;
 }
 
@@ -4112,6 +4117,7 @@ int SLSGetHarmonyPreferences(CGSConnectionID cid, SLHarmonyPreferences *outPrefs
     outPrefs->enable_backdrop_blur = st.enable_backdrop_blur;
     outPrefs->reduce_motion = st.reduce_motion;
     outPrefs->increase_contrast = st.increase_contrast;
+    strlcpy(outPrefs->theme_id, st.theme_id, sizeof(outPrefs->theme_id));
     return kSLSErrorSuccess;
 }
 

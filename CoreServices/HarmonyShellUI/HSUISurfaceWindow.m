@@ -342,18 +342,15 @@ static int32_t hsui_backdrop_material_for_kind(uint32_t surfaceKind) {
     }
 }
 
-static uint32_t hsui_hm_family(CUIHarmonyThemeFamily family) {
-    return (family == CUIHarmonyThemeFamilyClassic) ? HM_THEME_FAMILY_CLASSIC
-                                                    : HM_THEME_FAMILY_MODERN;
-}
-
 static void hsui_apply_material_locked(HSUISurfaceWindow *win) {
     if (!win || win->wid == 0) {
         return;
     }
-    uint32_t hmFamily = hsui_hm_family(win->themeFamily);
-    double cornerPt = hm_shell_surface_corner_radius_pt(win->surfaceKind, hmFamily);
-    win->cornerRadiusPt = cornerPt;
+    double cornerPt = win->cornerRadiusPt;
+    if (cornerPt <= 0.0) {
+        cornerPt = HSUIThemeCornerRadiusForSurface(NULL, win->surfaceKind);
+        win->cornerRadiusPt = cornerPt;
+    }
 
     double scale = win->backingScale;
     float cornerPx = (float)(cornerPt * scale);
@@ -484,11 +481,13 @@ HSUISurfaceWindow *HSUISurfaceWindowCreateWithOps(const HSUISurfaceWindowDesc *d
         win->themeFamily = desc->theme->family;
         win->dark = desc->theme->dark;
         win->themeEnableBackdropBlur = desc->theme->backdropBlurEnabled;
+        win->cornerRadiusPt = HSUIThemeCornerRadiusForSurface(desc->theme, win->surfaceKind);
     } else {
         win->hasTheme = false;
         win->themeFamily = CUIHarmonyThemeFamilyModern;
         win->dark = false;
         win->themeEnableBackdropBlur = false;
+        win->cornerRadiusPt = HSUIThemeCornerRadiusForSurface(NULL, win->surfaceKind);
     }
 
     if (!win->ops.createWindow(win->ops.ctx, xPx, yPx, wPx, hPx, desc->windowLevel, desc->opaque,
@@ -677,6 +676,7 @@ bool HSUISurfaceWindowApplyTheme(HSUISurfaceWindow *win, const HSUITheme *theme)
     win->themeFamily = theme->family;
     win->dark = theme->dark;
     win->themeEnableBackdropBlur = theme->backdropBlurEnabled;
+    win->cornerRadiusPt = HSUIThemeCornerRadiusForSurface(theme, win->surfaceKind);
     hsui_apply_material_locked(win);
     os_unfair_lock_unlock(&win->lock);
     return true;

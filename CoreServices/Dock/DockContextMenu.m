@@ -87,7 +87,7 @@ void dock_render_ctx(dock_state_t *dock) {
     dock_write_ready_file_snapshot(dock);
 
     if (!theme_snap.valid)
-        dock_surface_fallback_theme(&theme_snap, 0, CUIHarmonyThemeFamilyModern, 0);
+        (void)HSUIThemeLoadFallback(&theme_snap, false, false);
     if (!layout_snap.valid)
         return;
 
@@ -162,7 +162,7 @@ void dock_render_submenu(dock_state_t *dock) {
     pthread_mutex_unlock(&dock->lock);
 
     if (!theme_snap.valid)
-        dock_surface_fallback_theme(&theme_snap, 0, CUIHarmonyThemeFamilyModern, 0);
+        (void)HSUIThemeLoadFallback(&theme_snap, false, false);
     if (!layout_snap.valid)
         return;
 
@@ -195,7 +195,7 @@ void dock_open_position_submenu(dock_state_t *dock, int parent_row_idx) {
     sc = hm_clamp_scale(dock->backing_scale);
     theme_snap = dock->theme;
     if (!theme_snap.valid)
-        dock_surface_fallback_theme(&theme_snap, 0, CUIHarmonyThemeFamilyModern, 0);
+        (void)HSUIThemeLoadFallback(&theme_snap, false, false);
 
     dock->sub_item_count = 0;
     dock->sub_hover_row = -1;
@@ -323,7 +323,7 @@ void dock_open_ctx(dock_state_t *dock, int tile_idx) {
         dock_refresh_trash_count(dock);
 
     if (!theme_snap.valid)
-        dock_surface_fallback_theme(&theme_snap, 0, CUIHarmonyThemeFamilyModern, 0);
+        (void)HSUIThemeLoadFallback(&theme_snap, false, false);
 
     double sc = hm_clamp_scale(raw_scale);
     int menu_w = hm_pt_to_px((double)CTX_MENU_W, sc);
@@ -494,7 +494,7 @@ void dock_open_divider_ctx(dock_state_t *dock, int anchor_x, int anchor_y) {
     raw_scale = dock->backing_scale;
     theme_snap = dock->theme;
     if (!theme_snap.valid)
-        dock_surface_fallback_theme(&theme_snap, 0, CUIHarmonyThemeFamilyModern, 0);
+        (void)HSUIThemeLoadFallback(&theme_snap, false, false);
 
     double sc = hm_clamp_scale(raw_scale);
     int menu_w = hm_pt_to_px((double)CTX_MENU_W, sc);

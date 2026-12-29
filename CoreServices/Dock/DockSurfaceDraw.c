@@ -6,86 +6,15 @@
  */
 
 #include "DockSurfaceDraw.h"
+#include "DockStyle.h"
 
+#include <HarmonyShellUI/HSUIStyle.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
 
-static uint32_t dock_hm_family(const HSUITheme *theme) {
-    if (!theme)
-        return HM_THEME_FAMILY_MODERN;
-    return (theme->family == CUIHarmonyThemeFamilyClassic) ? HM_THEME_FAMILY_CLASSIC
-                                                           : HM_THEME_FAMILY_MODERN;
-}
-
-void dock_surface_fallback_theme(HSUITheme *out, int dark, uint32_t family, uint32_t blur) {
-    if (!out)
-        return;
-    memset(out, 0, sizeof(*out));
-    out->valid = true;
-    out->family = (family == CUIHarmonyThemeFamilyClassic) ? CUIHarmonyThemeFamilyClassic
-                                                           : CUIHarmonyThemeFamilyModern;
-    out->appearance = dark ? CUIHarmonyAppearanceDark : CUIHarmonyAppearanceLight;
-    out->accent = CUIHarmonyAccentTeal;
-    out->dark = (dark != 0);
-    out->highContrast = false;
-    out->classicBevel = (out->family == CUIHarmonyThemeFamilyClassic);
-    out->backdropBlurEnabled = (blur != 0);
-    out->reduceMotion = false;
-
-    if (out->dark) {
-        out->palette.windowBackground = HSUIColorFromRGBA8(32, 36, 44, 232);
-        out->palette.underPageBackground = HSUIColorFromRGBA8(24, 28, 34, 255);
-        out->palette.controlBackground = HSUIColorFromRGBA8(54, 60, 72, 255);
-        out->palette.titlebarBackground = HSUIColorFromRGBA8(38, 42, 50, 255);
-        out->palette.titlebarBottom = HSUIColorFromRGBA8(24, 28, 34, 255);
-        out->palette.menuBackground = HSUIColorFromRGBA8(34, 38, 46, 240);
-        out->palette.label = HSUIColorFromRGBA8(244, 247, 252, 255);
-        out->palette.secondaryLabel = HSUIColorFromRGBA8(186, 194, 208, 255);
-        out->palette.tertiaryLabel = HSUIColorFromRGBA8(136, 142, 154, 255);
-        out->palette.separator = HSUIColorFromRGBA8(255, 255, 255, 42);
-    } else {
-        out->palette.windowBackground = HSUIColorFromRGBA8(244, 246, 250, 228);
-        out->palette.underPageBackground = HSUIColorFromRGBA8(236, 239, 245, 255);
-        out->palette.controlBackground = HSUIColorFromRGBA8(255, 255, 255, 255);
-        out->palette.titlebarBackground = HSUIColorFromRGBA8(242, 244, 248, 255);
-        out->palette.titlebarBottom = HSUIColorFromRGBA8(222, 226, 234, 255);
-        out->palette.menuBackground = HSUIColorFromRGBA8(248, 249, 252, 242);
-        out->palette.label = HSUIColorFromRGBA8(22, 26, 36, 255);
-        out->palette.secondaryLabel = HSUIColorFromRGBA8(84, 94, 112, 255);
-        out->palette.tertiaryLabel = HSUIColorFromRGBA8(134, 142, 156, 255);
-        out->palette.separator = HSUIColorFromRGBA8(20, 28, 42, 38);
-    }
-
-    out->palette.accent = HSUIColorFromRGBA8(15, 118, 110, 255);
-    out->palette.accentText = HSUIColorFromRGBA8(255, 255, 255, 255);
-    out->palette.selectedContentBackground = out->palette.accent;
-    out->palette.unemphasizedSelectedContentBackground =
-        HSUIColorScaleAlpha(out->palette.accent, 0.35);
-    out->palette.keyboardFocusIndicator = HSUIColorScaleAlpha(out->palette.accent, 0.65);
-    out->palette.link = out->palette.accent;
-    out->palette.systemRed = HSUIColorFromRGBA8(255, 59, 48, 255);
-    out->palette.systemOrange = HSUIColorFromRGBA8(255, 149, 0, 255);
-    out->palette.systemGreen = HSUIColorFromRGBA8(52, 199, 89, 255);
-    out->palette.systemBlue = HSUIColorFromRGBA8(10, 132, 255, 255);
-
-    out->metrics.windowCornerRadius = out->classicBevel ? 6.0 : 12.0;
-    out->metrics.controlCornerRadius = out->classicBevel ? 4.0 : 6.0;
-    out->metrics.cardCornerRadius = out->classicBevel ? 5.0 : 10.0;
-    out->metrics.menuCornerRadius = out->classicBevel ? 4.0 : 10.0;
-    out->metrics.spacingUnit = HM_SPACING_SM_PT;
-    out->metrics.cardInset = HM_SPACING_MD_PT;
-    out->metrics.borderWidth = 1.0;
-    out->metrics.classicBevelStrength = out->classicBevel ? 1.0 : 0.0;
-    out->metrics.ambientShadowRadius = 16.0;
-    out->metrics.contactShadowRadius = 4.0;
-    out->metrics.titlebarFontSize = HM_FONT_SUBHEAD_PT;
-    out->metrics.bodyFontSize = HM_FONT_BODY_PT;
-    out->metrics.captionFontSize = HM_FONT_CAPTION_PT;
-}
-
 double dock_surface_corner_radius_pt(uint32_t surface_kind, const HSUITheme *theme) {
-    return hm_shell_surface_corner_radius_pt(surface_kind, dock_hm_family(theme));
+    return HSUIThemeCornerRadiusForSurface(theme, surface_kind);
 }
 
 static inline double dock_clamp01(double v) {
@@ -229,20 +158,20 @@ void dock_surface_draw_backdrop(HSUICanvas *canvas, const HSUITheme *theme, uint
      * frosted backdrop blur and material tint. */
 
     double bw = (theme->metrics.borderWidth > 0.0) ? theme->metrics.borderWidth : 1.0;
-    HSUIColor border =
-        HSUIColorWithAlpha(theme->palette.label, theme->classicBevel ? (theme->dark ? 0.26 : 0.24)
-                                                                     : (theme->dark ? 0.20 : 0.16));
+    double border_alpha = theme->dark ? theme->metrics.dockBorderAlphaDark
+                                      : theme->metrics.dockBorderAlphaLight;
+    if (border_alpha <= 0.0)
+        border_alpha = theme->dark ? 0.20 : 0.16;
+    HSUIColor border = HSUIColorWithAlpha(theme->palette.label, border_alpha);
     HSUICanvasStrokeRoundedRectPt(canvas, bounds_pt, radius, bw, border);
 
-    if (!theme->classicBevel) {
+    if (theme->metrics.bevelStrength <= 0.0) {
         /* Modern smooth top specular highlight rim inside the rounded outer border. */
         HSUIColor top_hi = HSUIColorFromRGBA8(255, 255, 255, theme->dark ? 44 : 156);
         dock_surface_draw_modern_top_rim(canvas, bounds_pt, radius, top_hi);
     } else {
-        /* HarmonyShellUI pixel-aligned rounded Classic bevel (PR #41). */
-        HSUIColor top_hi, bot_sh;
-        HSUIThemeGetClassicBevelColors(theme, &top_hi, &bot_sh);
-        HSUICanvasDrawClassicBevelPt(canvas, bounds_pt, radius, top_hi, bot_sh);
+        HSUIStyleResolve(theme->styles.popoverStyle)
+            ->drawSurfaceAccent(canvas, theme, bounds_pt, radius);
     }
 }
 
@@ -252,8 +181,8 @@ void dock_surface_draw_pill(HSUICanvas *canvas, const HSUITheme *theme) {
     HSUICanvasClear(canvas, HSUIColorFromRGBA8(0, 0, 0, 0));
     double w_pt = (double)canvas->widthPx / canvas->scale;
     double h_pt = (double)canvas->heightPx / canvas->scale;
-    dock_surface_draw_backdrop(canvas, theme, HM_SHELL_SURFACE_DOCK,
-                               HSUIRectMake(0.0, 0.0, w_pt, h_pt));
+    dock_style_for_theme(theme)->draw_background(canvas, theme, DOCK_ORIENT_BOTTOM,
+                                                 HSUIRectMake(0.0, 0.0, w_pt, h_pt));
 }
 
 double dock_surface_measure_tooltip_pt(const char *utf8, const HSUITheme *theme, double scale) {
@@ -272,26 +201,7 @@ double dock_surface_measure_tooltip_pt(const char *utf8, const HSUITheme *theme,
 }
 
 bool dock_surface_draw_tooltip(HSUICanvas *canvas, const HSUITheme *theme, const char *utf8) {
-    if (!canvas || !canvas->pixels || !theme || !theme->valid)
-        return false;
-    HSUICanvasClear(canvas, HSUIColorFromRGBA8(0, 0, 0, 0));
-    double w_pt = (double)canvas->widthPx / canvas->scale;
-    double h_pt = (double)canvas->heightPx / canvas->scale;
-    dock_surface_draw_backdrop(canvas, theme, HM_SHELL_SURFACE_TOOLTIP,
-                               HSUIRectMake(0.0, 0.0, w_pt, h_pt));
-
-    if (!utf8 || !utf8[0])
-        return true;
-    double font_pt = (theme->metrics.captionFontSize > 0.0) ? (theme->metrics.captionFontSize + 1.0)
-                                                            : (HM_FONT_CAPTION_PT + 1.0);
-    if (font_pt < 12.0)
-        font_pt = 12.0;
-    double pad_x = HM_SPACING_SM_PT;
-    HSUIRectPt box = HSUIRectMake(pad_x, -1.0, fmax(1.0, w_pt - pad_x * 2.0), h_pt);
-    bool truncated = false;
-    (void)HSUICanvasDrawText(canvas, box, utf8, font_pt, HSUIFontStyleMedium, HSUITextAlignCenter,
-                             theme->palette.label, true, &truncated, NULL);
-    return !truncated;
+    return dock_style_for_theme(theme)->draw_tooltip(canvas, theme, utf8);
 }
 
 bool dock_surface_draw_ctx_menu(HSUICanvas *canvas, const HSUITheme *theme,
@@ -358,7 +268,9 @@ void dock_surface_draw_stack_cell_bg(HSUICanvas *canvas, const HSUITheme *theme,
         return;
     HSUIRectPt r = HSUIRectMake(cell_pt.x + 2.0, cell_pt.y + 2.0, fmax(1.0, cell_pt.width - 4.0),
                                 fmax(1.0, cell_pt.height - 4.0));
-    double rad = theme->classicBevel ? 4.0 : 9.0;
+    double rad = theme->metrics.dockTooltipCornerRadius > 0.0
+                     ? theme->metrics.dockTooltipCornerRadius
+                     : 9.0;
     HSUIColor fill =
         HSUIColorWithAlpha(theme->palette.selectedContentBackground, theme->dark ? 0.88 : 0.90);
     HSUICanvasFillRoundedRectPt(canvas, r, rad, fill);
@@ -379,54 +291,29 @@ void dock_surface_draw_stack_cell_label(HSUICanvas *canvas, const HSUITheme *the
 
 void dock_surface_draw_separator(HSUICanvas *canvas, const HSUITheme *theme, double x_pt,
                                  double y_pt, double height_pt) {
-    if (!canvas || !canvas->pixels || !theme || !theme->valid || height_pt <= 0.0)
-        return;
-    HSUIColor sep = HSUIColorWithAlpha(theme->palette.label, theme->dark ? 0.32 : 0.34);
-    HSUICanvasFillRoundedRectPt(canvas, HSUIRectMake(x_pt, y_pt, 1.0, height_pt), 0.5, sep);
+    dock_style_for_theme(theme)->draw_separator(canvas, theme, DOCK_ORIENT_BOTTOM, x_pt, y_pt,
+                                                height_pt);
 }
 
 void dock_surface_draw_separator_h(HSUICanvas *canvas, const HSUITheme *theme, double x_pt,
                                    double y_pt, double width_pt) {
-    if (!canvas || !canvas->pixels || !theme || !theme->valid || width_pt <= 0.0)
-        return;
-    HSUIColor sep = HSUIColorWithAlpha(theme->palette.label, theme->dark ? 0.32 : 0.34);
-    HSUICanvasFillRoundedRectPt(canvas, HSUIRectMake(x_pt, y_pt, width_pt, 1.0), 0.5, sep);
+    dock_style_for_theme(theme)->draw_separator(canvas, theme, DOCK_ORIENT_LEFT, x_pt, y_pt,
+                                                width_pt);
 }
 
 void dock_surface_draw_running_dot(HSUICanvas *canvas, const HSUITheme *theme, double cx_pt,
                                    double cy_pt) {
-    if (!canvas || !canvas->pixels || !theme || !theme->valid)
-        return;
-    HSUIColor col = HSUIColorWithAlpha(theme->palette.label, theme->dark ? 0.88 : 0.78);
-    HSUICanvasFillCirclePt(canvas, cx_pt, cy_pt, 2.0, col);
+    dock_style_for_theme(theme)->draw_indicator(canvas, theme, DOCK_ORIENT_BOTTOM, cx_pt, cy_pt);
 }
 
 void dock_surface_draw_badge(HSUICanvas *canvas, const HSUITheme *theme, const char *badge,
                              double icon_right_pt, double icon_top_pt) {
-    if (!canvas || !canvas->pixels || !theme || !theme->valid || !badge || !badge[0])
-        return;
-    double font_pt = 10.5;
-    double tw = HSUICanvasMeasureText(badge, font_pt, HSUIFontStyleBold, canvas->scale);
-    double bw = ceil(tw) + 10.0;
-    if (bw < 17.0)
-        bw = 17.0;
-    double bh = 16.0;
-    double bx = icon_right_pt - bw + 5.0;
-    double by = icon_top_pt - 4.0;
-
-    HSUIColor badge_bg =
-        theme->dark ? HSUIColorFromRGBA8(232, 52, 46, 255) : HSUIColorFromRGBA8(218, 38, 34, 255);
-    HSUIColor ink = HSUIColorFromRGBA8(255, 255, 255, 255);
-    HSUICanvasFillRoundedRectPt(canvas, HSUIRectMake(bx, by + 1.0, bw, bh), bh * 0.5,
-                                HSUIColorFromRGBA8(0, 0, 0, 64));
-    HSUICanvasFillRoundedRectPt(canvas, HSUIRectMake(bx, by, bw, bh), bh * 0.5, badge_bg);
-    HSUICanvasDrawText(canvas, HSUIRectMake(bx + 2.0, by - 0.5, fmax(1.0, bw - 4.0), bh), badge,
-                       font_pt, HSUIFontStyleBold, HSUITextAlignCenter, ink, true, NULL, NULL);
+    dock_style_for_theme(theme)->draw_badge(canvas, theme, badge, icon_right_pt, icon_top_pt);
 }
 
 void dock_surface_draw_icon_pixels(HSUICanvas *canvas, HSUIRectPt dst_pt,
                                    const uint32_t *premul_bgra, int src_w, int src_h, bool pressed,
-                                   bool is_classic) {
+                                   double pressed_radius_ratio) {
     if (!canvas || !canvas->pixels || !premul_bgra || src_w <= 0 || src_h <= 0)
         return;
     if (dst_pt.width <= 0.0 || dst_pt.height <= 0.0)
@@ -436,7 +323,8 @@ void dock_surface_draw_icon_pixels(HSUICanvas *canvas, HSUIRectPt dst_pt,
     HSUICanvasBlitPremulBGRA(canvas, dst_pt, (const uint8_t *)premul_bgra, src_w, src_h,
                              (size_t)src_w * 4u, 1.0);
     if (pressed) {
-        double rad = is_classic ? (dst_pt.width / 6.0) : (dst_pt.width * 0.22);
+        double ratio = (pressed_radius_ratio > 0.0) ? pressed_radius_ratio : 0.22;
+        double rad = dst_pt.width * ratio;
         HSUICanvasFillRoundedRectPt(canvas, dst_pt, rad, HSUIColorFromRGBA8(10, 16, 28, 72));
     }
 }

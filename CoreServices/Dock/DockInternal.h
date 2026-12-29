@@ -246,7 +246,7 @@ typedef struct dock_state {
     int has_pending_observer_theme;
     uint32_t theme_gen;
     int dark_mode;
-    uint32_t harmony_family;
+    char theme_id[CUI_HARMONY_THEME_ID_MAX];
     uint32_t harmony_accent;
     uint32_t harmony_blur;
 

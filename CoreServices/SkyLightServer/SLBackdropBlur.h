@@ -73,9 +73,34 @@ void sl_backdrop_set_display_size(uint32_t width_px, uint32_t height_px);
 size_t sl_backdrop_cache_max_bytes(void);
 size_t sl_backdrop_blur_buffer_bytes(void);
 
-/* Configure Harmony theme family (0=Modern, 1=Classic) and high-contrast flag. */
+/* Cached theme materials and window colors loaded once per theme change. */
+typedef struct sl_harmony_theme_data {
+    char theme_id[SL_HARMONY_THEME_ID_MAX];
+    uint32_t theme_gen;
+    int high_contrast;
+    float window_corner_radius_pt;
+    float bevel_strength;
+    float hud_corner_radius_pt;
+    float hud_sel_radius_pt;
+    float rim_contrast_boost;
+    float no_blur_tint_alpha[2]; /* [0]=light, [1]=dark */
+    sl_backdrop_preset_t materials[8];
+    uint8_t titlebar_top_focused[2][3];
+    uint8_t titlebar_bot_focused[2][3];
+    uint8_t titlebar_top_unfocused[2][3];
+    uint8_t titlebar_bot_unfocused[2][3];
+    uint8_t titlebar_wash_focused[4];
+    uint8_t titlebar_wash_unfocused[4];
+    uint8_t titlebar_crown_focused_a[2];
+    uint8_t titlebar_crown_unfocused_a[2];
+} sl_harmony_theme_data_t;
+
+/* Load theme materials and window colors from CoreUI once per theme change. */
+void sl_backdrop_set_harmony_theme(const char *theme_id, int high_contrast);
+const sl_harmony_theme_data_t *sl_backdrop_get_theme_data(void);
+
+/* Legacy shim forwarding to sl_backdrop_set_harmony_theme. */
 void sl_backdrop_set_harmony_style(int theme_family, int high_contrast);
-int sl_backdrop_get_harmony_theme_family(void);
 int sl_backdrop_get_harmony_high_contrast(void);
 
 /* Resolve effective corner radius in backing pixels for a window given

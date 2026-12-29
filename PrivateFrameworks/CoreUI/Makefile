@@ -13,7 +13,7 @@ SRCS = bom.c lzfse.c deepmap2.c car.c HarmonyTheme.c CoreUI.m CoreUISymbols.m
 HEADERS = CoreUI.h CoreUISymbols.h HarmonyTheme.h car.h bom.h deepmap2.h lzfse.h
 RESOURCES = Info.plist
 
-CFLAGS += -I${.CURDIR} -I${ROOT_SOURCE_DIR}/Libraries/zlib \
+CFLAGS += -I${.CURDIR} -I${.OBJDIR} -I${ROOT_SOURCE_DIR}/Libraries/zlib \
 	-isystem ${ROOT_SOURCE_DIR}/contrib/lzfse/src \
 	-I${ROOT_SOURCE_DIR}/Libraries/PlutoSVG/plutovg/include \
 	-I${ROOT_SOURCE_DIR}/Libraries/PlutoSVG/plutosvg/source \
@@ -34,8 +34,10 @@ fmwk-install-hook:
 
 # CoreUI links the static PlutoSVG and LZFSE.
 EDEN_ARCH = ${TARGET_ARCH:S/aarch64/arm64/:S/x86_64/amd64/}
-.if !exists(${SYSROOT_DIR}/usr/lib/libplutosvg.a) || !exists(${SYSROOT_DIR}/usr/lib/liblzfse.a)
 .BEGIN:
+	/usr/bin/python3 ${ROOT_SOURCE_DIR}/tools/build-harmony-theme.py --fallback-only \
+	    --emit-fallback-header ${.OBJDIR}/HarmonyThemeFallback.h
+.if !exists(${SYSROOT_DIR}/usr/lib/libplutosvg.a) || !exists(${SYSROOT_DIR}/usr/lib/liblzfse.a)
 	[ -f ${SYSROOT_DIR}/usr/lib/libplutosvg.a ] || \
 	    env -i PATH="$${PATH}" HOME="$${HOME}" TMPDIR="$${TMPDIR:-/tmp}" \
 	    sh ${ROOT_SOURCE_DIR}/Libraries/PlutoSVG/build-plutosvg.sh --arch ${EDEN_ARCH}

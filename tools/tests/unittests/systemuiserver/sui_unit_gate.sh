@@ -35,6 +35,8 @@ if [ ! -x "$PYTHON" ]; then
 fi
 
 THEME_CAR="${EDEN_HARMONY_THEME_PATH:-$BUILD_DIR/sysroot-arm64/System/Library/CoreServices/SystemAppearance.bundle/Contents/Resources/HarmonyTheme.car}"
+"$PYTHON" "$ROOT/tools/build-harmony-theme.py" --fallback-only \
+    --emit-fallback-header "$OUT_DIR/HarmonyThemeFallback.h"
 if [ ! -f "$THEME_CAR" ]; then
     "$PYTHON" "$ROOT/tools/build-harmony-theme.py" --arch arm64 >/dev/null
     THEME_CAR="$PARENT/build/sysroot-arm64/System/Library/CoreServices/SystemAppearance.bundle/Contents/Resources/HarmonyTheme.car"
@@ -45,7 +47,7 @@ if [ ! -f "$THEME_CAR" ]; then
 fi
 
 COMMON_FLAGS="-g -O1 -fno-objc-arc -fsanitize=address,undefined -fno-omit-frame-pointer -DHSUI_HOST_TEST=1 -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare"
-COMMON_INCS="-I$ROOT/include -I$ROOT/CoreServices -I$ROOT/CoreServices/HarmonyShellUI -I$ROOT/CoreServices/SystemUIServer -I$ROOT/PrivateFrameworks -I$ROOT/PrivateFrameworks/CoreUI -I$ROOT/contrib/lzfse/src"
+COMMON_INCS="-I$OUT_DIR -I$ROOT/include -I$ROOT/CoreServices -I$ROOT/CoreServices/HarmonyShellUI -I$ROOT/CoreServices/SystemUIServer -I$ROOT/PrivateFrameworks -I$ROOT/PrivateFrameworks/CoreUI -I$ROOT/contrib/lzfse/src"
 
 HSUI_DIR="$ROOT/CoreServices/HarmonyShellUI"
 SUI_DIR="$ROOT/CoreServices/SystemUIServer"
@@ -55,6 +57,9 @@ LZFSE_DIR="$ROOT/contrib/lzfse/src"
 
 HSUI_CORE_SRCS="
     $HSUI_DIR/HSUITheme.m
+    $HSUI_DIR/HSUIStyleModern.c
+    $HSUI_DIR/HSUIStyleClassic.c
+    $HSUI_DIR/HSUIStyleRegistry.c
     $HSUI_DIR/HSUICanvas.m
     $HSUI_DIR/HSUISurfaceWindow.m
     $HSUI_DIR/HSUIControls.m

@@ -13,6 +13,9 @@ NSImage *SSSystemSymbolImage(NSString *symbolName, CGFloat pointSize, NSColor *t
 + (instancetype)currentTheme;
 + (BOOL)isDarkMode;
 + (NSInteger)harmonyThemeFamily;
++ (NSString *)harmonyThemeId;
++ (NSArray<NSDictionary<NSString *, NSString *> *> *)installedThemes;
++ (BOOL)activeThemeSupportsOption:(NSString *)optionName;
 + (NSInteger)harmonyAccentColor;
 + (BOOL)isBackdropBlurEnabled;
 + (void)refreshFromSystem;
@@ -26,6 +29,7 @@ NSImage *SSSystemSymbolImage(NSString *symbolName, CGFloat pointSize, NSColor *t
 
 @property (nonatomic, readonly) BOOL dark;
 @property (nonatomic, readonly) NSInteger themeFamily;
+@property (nonatomic, readonly, copy) NSString *themeId;
 @property (nonatomic, readonly) NSInteger accentIndex;
 @property (nonatomic, readonly) BOOL backdropBlurEnabled;
 @property (nonatomic, readonly, strong) NSAppearance *appearance;
