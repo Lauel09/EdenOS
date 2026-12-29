@@ -288,6 +288,143 @@ static NSAppearance *sCachedHCDarkAqua = nil;
     return g;
 }
 
+static void _nsAppLoadRGBA(const char *tid, CUIHarmonyAppearance appCode,
+                           CUIHarmonyAccent accent, const char *tok,
+                           CGFloat out[4], CGFloat dr, CGFloat dg, CGFloat db, CGFloat da) {
+    double r = dr, g = dg, b = db, a = da;
+    (void)CUIHarmonyThemeCopyColorForId(tid, appCode, accent, tok, &r, &g, &b, &a);
+    out[0] = (CGFloat)r;
+    out[1] = (CGFloat)g;
+    out[2] = (CGFloat)b;
+    out[3] = (CGFloat)a;
+}
+
+#define NSAPP_CONTROL_THEME_CACHE_CAP 4
+
+typedef struct {
+    BOOL valid;
+    uint32_t themeGen;
+    uint64_t lruTick;
+    char themeId[CUI_HARMONY_THEME_ID_MAX];
+    CUIHarmonyAppearance appCode;
+    CUIHarmonyAccent accent;
+    NSHarmonyControlTheme data;
+} _NSControlThemeCacheEntry;
+
+static os_unfair_lock sControlThemeCacheLock = OS_UNFAIR_LOCK_INIT;
+static _NSControlThemeCacheEntry sControlThemeCache[NSAPP_CONTROL_THEME_CACHE_CAP];
+static uint64_t sControlThemeCacheClock = 0;
+
++ (void)_getHarmonyControlTheme:(NSHarmonyControlTheme *)outTheme
+                  forAppearance:(NSAppearance *)appearance {
+    if (!outTheme)
+        return;
+    [self _ensureSystemAppearanceInitialized];
+    NSAppearance *eff = appearance ?: [NSAppearance currentDrawingAppearance];
+    CUIHarmonyAppearance appCode = eff
+        ? (CUIHarmonyAppearance)[eff _harmonyAppearanceCode]
+        : CUIHarmonyAppearanceLight;
+
+    char tid[CUI_HARMONY_THEME_ID_MAX];
+    uint32_t themeGen = 0;
+    CUIHarmonyAccent accent = CUIHarmonyAccentTeal;
+    os_unfair_lock_lock(&sSystemAppearanceLock);
+    snprintf(tid, sizeof(tid), "%s", sHarmonyThemeId);
+    themeGen = sHarmonyThemeGeneration;
+    accent = (CUIHarmonyAccent)sHarmonyAccent;
+    os_unfair_lock_unlock(&sSystemAppearanceLock);
+
+    os_unfair_lock_lock(&sControlThemeCacheLock);
+    int victim = 0;
+    uint64_t oldest = UINT64_MAX;
+    for (int i = 0; i < NSAPP_CONTROL_THEME_CACHE_CAP; ++i) {
+        if (sControlThemeCache[i].valid &&
+            sControlThemeCache[i].themeGen == themeGen &&
+            sControlThemeCache[i].appCode == appCode &&
+            sControlThemeCache[i].accent == accent &&
+            strcmp(sControlThemeCache[i].themeId, tid) == 0) {
+            sControlThemeCache[i].lruTick = ++sControlThemeCacheClock;
+            *outTheme = sControlThemeCache[i].data;
+            os_unfair_lock_unlock(&sControlThemeCacheLock);
+            return;
+        }
+        if (!sControlThemeCache[i].valid) {
+            victim = i;
+            oldest = 0;
+        } else if (sControlThemeCache[i].lruTick < oldest) {
+            oldest = sControlThemeCache[i].lruTick;
+            victim = i;
+        }
+    }
+    os_unfair_lock_unlock(&sControlThemeCacheLock);
+
+    NSHarmonyControlTheme ct;
+    memset(&ct, 0, sizeof(ct));
+    char sval[CUI_HARMONY_STYLE_NAME_MAX] = {0};
+    if (CUIHarmonyThemeGetStyleForId(tid, "button.style", sval, sizeof(sval)))
+        ct.buttonClassic = (strcmp(sval, "classic") == 0);
+    sval[0] = '\0';
+    if (CUIHarmonyThemeGetStyleForId(tid, "menu.style", sval, sizeof(sval)))
+        ct.menuClassic = (strcmp(sval, "classic") == 0);
+    sval[0] = '\0';
+    if (CUIHarmonyThemeGetStyleForId(tid, "popover.style", sval, sizeof(sval)))
+        ct.popoverClassic = (strcmp(sval, "classic") == 0);
+    sval[0] = '\0';
+    if (CUIHarmonyThemeGetStyleForId(tid, "window.style", sval, sizeof(sval)))
+        ct.windowClassic = (strcmp(sval, "classic") == 0);
+
+    double mv = 6.0;
+    ct.controlCornerRadius = CUIHarmonyThemeGetMetricForId(tid, "controlCornerRadius", &mv) ? (CGFloat)mv : 6.0;
+    mv = 9.0;
+    ct.menuCornerRadius = CUIHarmonyThemeGetMetricForId(tid, "menuCornerRadius", &mv) ? (CGFloat)mv : 9.0;
+    mv = 12.0;
+    ct.popoverCornerRadius = CUIHarmonyThemeGetMetricForId(tid, "popoverCornerRadius", &mv) ? (CGFloat)mv : 12.0;
+    mv = 1.0;
+    ct.borderWidth = CUIHarmonyThemeGetMetricForId(tid, "borderWidth", &mv) ? (CGFloat)mv : 1.0;
+
+    _nsAppLoadRGBA(tid, appCode, accent, "controlButtonTopColor", ct.buttonTop, 1.0, 1.0, 1.0, 1.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "controlButtonBottomColor", ct.buttonBottom, 0.92, 0.92, 0.92, 1.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "controlButtonPressedTopColor", ct.buttonPressedTop, 0.84, 0.84, 0.84, 1.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "controlButtonPressedBottomColor", ct.buttonPressedBottom, 0.78, 0.78, 0.78, 1.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "controlButtonBorderColor", ct.buttonBorder, 0.60, 0.60, 0.60, 1.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "controlButtonAccentTopColor", ct.buttonAccentTop, 0.06, 0.46, 0.43, 1.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "controlButtonAccentBottomColor", ct.buttonAccentBottom, 0.06, 0.46, 0.43, 1.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "controlButtonAccentBorderColor", ct.buttonAccentBorder, 0.0, 0.0, 0.0, 0.20);
+    _nsAppLoadRGBA(tid, appCode, accent, "controlCheckTopColor", ct.checkTop, 0.06, 0.46, 0.43, 1.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "controlCheckBottomColor", ct.checkBottom, 0.06, 0.46, 0.43, 1.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "controlCheckGlyphColor", ct.checkGlyph, 1.0, 1.0, 1.0, 1.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "controlFocusGlowInnerColor", ct.focusGlowInner, 0.06, 0.46, 0.43, 0.85);
+    _nsAppLoadRGBA(tid, appCode, accent, "controlFocusGlowOuterColor", ct.focusGlowOuter, 0.06, 0.46, 0.43, 0.32);
+    _nsAppLoadRGBA(tid, appCode, accent, "menuBackgroundColor", ct.menuBg, 0.98, 0.97, 0.95, 0.96);
+    _nsAppLoadRGBA(tid, appCode, accent, "menuSelectionTopColor", ct.menuSelTop, 0.06, 0.46, 0.43, 1.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "menuSelectionBottomColor", ct.menuSelBottom, 0.06, 0.46, 0.43, 1.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "popoverBackgroundColor", ct.popoverBg, 0.96, 0.95, 0.93, 1.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "controlSwitchOffTrackTopColor", ct.switchOffTop, 0.80, 0.80, 0.80, 1.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "controlSwitchOffTrackBottomColor", ct.switchOffBottom, 0.88, 0.88, 0.88, 1.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "controlSwitchThumbTopColor", ct.switchThumbTop, 1.0, 1.0, 1.0, 1.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "controlSwitchThumbBottomColor", ct.switchThumbBottom, 0.92, 0.92, 0.92, 1.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "titlebarBackgroundColor", ct.titlebarTop, 0.93, 0.93, 0.93, 1.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "titlebarBottomColor", ct.titlebarBottom, 0.80, 0.80, 0.80, 1.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "windowTitlebarSeparatorColor", ct.titlebarSep, 0.43, 0.43, 0.43, 1.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "sidebarBackgroundColor", ct.sidebarBg, 0.87, 0.89, 0.92, 1.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "separatorColor", ct.separator, 0.78, 0.78, 0.78, 1.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "windowBackgroundColor", ct.windowBg, 0.93, 0.93, 0.93, 1.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "selectedContentBackgroundColor", ct.selContentBg, 0.06, 0.46, 0.43, 1.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "unemphasizedSelectedContentBackgroundColor", ct.unemphSelContentBg, 0.80, 0.78, 0.73, 1.0);
+
+    os_unfair_lock_lock(&sControlThemeCacheLock);
+    sControlThemeCache[victim].valid = YES;
+    sControlThemeCache[victim].themeGen = themeGen;
+    sControlThemeCache[victim].lruTick = ++sControlThemeCacheClock;
+    snprintf(sControlThemeCache[victim].themeId, sizeof(sControlThemeCache[victim].themeId), "%s", tid);
+    sControlThemeCache[victim].appCode = appCode;
+    sControlThemeCache[victim].accent = accent;
+    sControlThemeCache[victim].data = ct;
+    os_unfair_lock_unlock(&sControlThemeCacheLock);
+
+    *outTheme = ct;
+}
+
 + (NSInteger)_harmonyAccent {
     [self _ensureSystemAppearanceInitialized];
     os_unfair_lock_lock(&sSystemAppearanceLock);

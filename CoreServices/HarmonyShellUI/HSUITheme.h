@@ -64,6 +64,20 @@ typedef struct HSUIThemePalette {
     HSUIColor systemOrange;
     HSUIColor systemGreen;
     HSUIColor systemBlue;
+
+    HSUIColor sidebarBackground;
+    HSUIColor controlButtonTop;
+    HSUIColor controlButtonBottom;
+    HSUIColor controlButtonBorder;
+    HSUIColor controlButtonAccentTop;
+    HSUIColor controlButtonAccentBottom;
+    HSUIColor controlButtonAccentBorder;
+    HSUIColor controlFocusGlowInner;
+    HSUIColor controlFocusGlowOuter;
+    HSUIColor menuSelectionTop;
+    HSUIColor menuSelectionBottom;
+    HSUIColor controlSwitchOffTrackTop;
+    HSUIColor controlSwitchThumbTop;
 } HSUIThemePalette;
 
 /* Scalar metrics populated strictly from CoreUI HarmonyTheme.car. */
