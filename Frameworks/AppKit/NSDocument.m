@@ -56,6 +56,7 @@ static void _edenNotifyDocumentDelegate(id delegate, SEL selector, NSDocument *d
     (void)info;
     received = YES;
     shouldClose = flag;
+    [self release];
 }
 @end
 
@@ -1550,13 +1551,17 @@ forSaveOperation:(NSSaveOperationType)operation
 -(BOOL)shouldCloseWindowController:(NSWindowController *)controller {
    EdenDocumentCloseResult *result=[[EdenDocumentCloseResult alloc] init];
 
+   // The callback releases its reference when the answer arrives; keep one
+   // local reference so a synchronous answer stays valid until we read it.
+   [result retain];
    [self shouldCloseWindowController:controller
                             delegate:result
                  shouldCloseSelector:@selector(document:shouldClose:contextInfo:)
                          contextInfo:NULL];
-   BOOL shouldClose=result->received ? result->shouldClose : NO;
+   BOOL received=result->received;
+   BOOL shouldClose=result->shouldClose;
    [result release];
-   return shouldClose;
+   return received ? shouldClose : NO;
 }
 
 -(BOOL)writeToFile:(NSString *)path ofType:(NSString *)type {

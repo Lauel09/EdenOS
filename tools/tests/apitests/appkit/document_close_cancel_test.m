@@ -5,14 +5,14 @@
  * Year: 2026
  *
  * document_close_cancel_test.m -- Close/Quit answers on an NSDocument window:
- * Cancel/Don't Save/Save, save failures and save-panel cancellation, callback
- * count/arguments, custom windowShouldClose:, and NSTerminateLater.
+ * Cancel/Don't Save/Save, save failures and panels, callbacks, custom delegate
+ * order, late answer and NSTerminateLater.
  */
 /* EDEN-MACOS-REF: -fobjc-exceptions -framework AppKit -framework Foundation */
 
 #import <AppKit/AppKit.h>
 #import <Foundation/Foundation.h>
-#include <errno.h>
+#pragma clang diagnostic ignored "-Wunused-parameter"
 #include <mach-o/dyld.h>
 #include <signal.h>
 #include <spawn.h>
@@ -24,22 +24,30 @@
 
 extern char **environ;
 
+@interface NSDocument (TCLegacyClose)
+- (BOOL)shouldCloseWindowController:(NSWindowController *)controller;
+@end
+
+enum { CL, CAN, SH, CUST, NODOC, QUIT, LATE, LATER_NO, LATER_YES };
+enum { F_NONE, F_ORIG, F_EDIT };
+enum { S_UNTITLED = 1, S_FAIL = 2, S_OPEN = 4, S_CALLBACK = 8 };
+
 static int gFail;
-static void expect(const char *name, BOOL ok) {
-    printf("CHECK %s: %d\n", name, ok ? 1 : 0);
+static void check(const char *scenario, const char *what, BOOL ok) {
+    char key[96];
+    snprintf(key, sizeof(key), "%s_%s", scenario, what);
+    printf("CHECK %s: %d\n", key, ok ? 1 : 0);
     fflush(stdout);
     if (!ok)
         gFail++;
 }
 
-/* ---- Prompt answering ---- */
-
-static NSInteger gAlertAnswer = 0; /* 0 Cancel, 1 Don't Save, 2 Save */
-static NSInteger gPanelAnswer = 0; /* 0 Cancel */
-static int gAlertPrompts;
-static int gPanelPrompts;
-static BOOL gReviewAlertSeen;
+/* ---- Prompt answering and delegates ---- */
+static NSInteger gAlertAnswer, gPanelAnswer; /* 0 Cancel, 1 Don't Save, 2 Save */
+static int gAlertPrompts, gPanelPrompts;
+static BOOL gReviewAlertSeen, gLaterReplyYes, gChildWriteMarker;
 static NSMutableSet *gSeenWindows;
+static NSArray *gModes;
 
 static void collectButtons(NSView *view, NSMutableArray *out) {
     if ([view isKindOfClass:[NSButton class]])
@@ -49,223 +57,142 @@ static void collectButtons(NSView *view, NSMutableArray *out) {
 }
 
 static NSInteger roleForButtonTitle(NSString *title) {
-    NSString *t = [title stringByReplacingOccurrencesOfString:@"\u2019" withString:@"'"];
-    NSString *low = [t lowercaseString];
-    if ([low isEqualToString:@"cancel"])
-        return 0;
-    if ([low isEqualToString:@"no"] || [low isEqualToString:@"don't save"] ||
-        [low isEqualToString:@"discard changes"] || [low isEqualToString:@"delete"])
-        return 1;
-    if ([low isEqualToString:@"yes"] || [low isEqualToString:@"save"] || [low hasPrefix:@"save"] ||
-        [low hasPrefix:@"review changes"])
-        return 2;
-    return -1;
+    NSString *low = [[title stringByReplacingOccurrencesOfString:@"\u2019"
+                                                      withString:@"'"] lowercaseString];
+    return [low isEqualToString:@"cancel"] ? 0
+           : ([low isEqualToString:@"no"] || [low isEqualToString:@"don't save"] ||
+              [low isEqualToString:@"discard changes"] || [low isEqualToString:@"delete"])
+               ? 1
+           : ([low isEqualToString:@"yes"] || [low hasPrefix:@"save"] ||
+              [low hasPrefix:@"review changes"])
+               ? 2
+               : -1;
 }
 
-static NSArray *runLoopModes(void) {
-    return [NSArray arrayWithObjects:NSDefaultRunLoopMode, NSModalPanelRunLoopMode,
-                                     NSEventTrackingRunLoopMode, nil];
+@interface TCContext : NSObject <NSApplicationDelegate> {
+  @public
+    int calls, promptsWhenCalled, terminateCalls;
+    NSDocument *document;
+    NSApplicationTerminateReply reply;
+    BOOL shouldClose, laterReplySent, willTerminateCalled, scheduled;
+    void *contextInfo;
 }
-
-@interface TCPromptClicker : NSObject
 @end
-@implementation TCPromptClicker
-- (void)addTimer:(NSTimer *)timer {
-    for (NSString *mode in runLoopModes())
-        [[NSRunLoop mainRunLoop] addTimer:timer forMode:mode];
-}
-- (void)schedule:(SEL)selector object:(id)object {
-    [object retain];
-    NSTimer *timer = [NSTimer timerWithTimeInterval:0.01
-                                             target:self
-                                           selector:selector
-                                           userInfo:object
-                                            repeats:NO];
-    [self addTimer:timer];
-}
-- (void)clickTimer:(NSTimer *)timer {
-    NSButton *button = (NSButton *)[timer userInfo];
-    [button performClick:nil];
-    [button release];
-}
-- (void)cancelPanelTimer:(NSTimer *)timer {
-    NSWindow *window = (NSWindow *)[timer userInfo];
-    if ([window isKindOfClass:[NSSavePanel class]])
-        [(NSSavePanel *)window cancel:nil];
-    [window release];
-}
-- (void)handleWindow:(NSWindow *)window {
-    if (window == nil)
-        return;
-    NSNumber *key = [NSNumber numberWithInteger:[window windowNumber]];
-    if ([gSeenWindows containsObject:key])
-        return;
-    NSString *className = [[NSStringFromClass([window class]) lowercaseString] copy];
-    BOOL isSavePanel = [window isKindOfClass:[NSSavePanel class]] ||
-                       [className rangeOfString:@"filepanel"].location != NSNotFound;
-    [className release];
-    NSMutableArray *buttons = [NSMutableArray array];
-    collectButtons([window contentView], buttons);
-    if (isSavePanel) {
-        if (![buttons count] && ![window isKindOfClass:[NSSavePanel class]])
-            return;
-        [gSeenWindows addObject:key];
-        gPanelPrompts++;
-        if ([window isKindOfClass:[NSSavePanel class]]) {
-            [self schedule:@selector(cancelPanelTimer:) object:window];
-            return;
-        }
-        NSButton *chosen = nil;
-        for (NSButton *button in buttons)
-            if (roleForButtonTitle([button title]) == gPanelAnswer)
-                chosen = button;
-        if (chosen != nil)
-            [self schedule:@selector(clickTimer:) object:chosen];
-        return;
-    }
-    if (![buttons count])
-        return;
-    BOOL anyRole = NO;
-    for (NSButton *button in buttons)
-        if (roleForButtonTitle([button title]) >= 0)
-            anyRole = YES;
-    if (!anyRole)
-        return;
-    NSInteger want = gAlertAnswer;
-    gAlertPrompts++;
-    for (NSButton *button in buttons) {
-        NSString *low = [[button title] lowercaseString];
-        if ([low rangeOfString:@"review changes"].location != NSNotFound ||
-            [low rangeOfString:@"discard changes"].location != NSNotFound)
-            gReviewAlertSeen = YES;
-    }
-    NSButton *chosen = nil;
-    for (NSButton *button in buttons)
-        if (roleForButtonTitle([button title]) == want) {
-            chosen = button;
-            break;
-        }
-    if (chosen == nil)
-        chosen = [buttons objectAtIndex:0];
-    [gSeenWindows addObject:key];
-    [self schedule:@selector(clickTimer:) object:chosen];
-}
-- (void)tick:(NSTimer *)timer {
-    (void)timer;
-    NSMutableArray *candidates = [NSMutableArray array];
-    NSWindow *modal = [NSApp modalWindow];
-    if (modal != nil)
-        [candidates addObject:modal];
+@implementation TCContext
+- (void)scan:(NSTimer *)timer {
     for (NSWindow *window in [NSApp windows]) {
-        if ([window isVisible] && ![candidates containsObject:window])
-            [candidates addObject:window];
-        if ([window sheetParent] != nil && ![candidates containsObject:window])
-            [candidates addObject:window];
-        NSWindow *sheet = [window attachedSheet];
-        if (sheet != nil && ![candidates containsObject:sheet])
-            [candidates addObject:sheet];
-    }
-    for (NSWindow *window in candidates) {
-        [self handleWindow:window];
+        if (![window isVisible])
+            continue;
+        NSNumber *key = [NSNumber numberWithInteger:[window windowNumber]];
+        if ([gSeenWindows containsObject:key])
+            continue;
+        NSMutableArray *buttons = [NSMutableArray array];
+        collectButtons([window contentView], buttons);
+        BOOL isPanelClass = [window isKindOfClass:[NSSavePanel class]];
+        BOOL panel =
+            isPanelClass || [[[window class] description] rangeOfString:@"FilePanel"
+                                                                options:NSCaseInsensitiveSearch]
+                                    .location != NSNotFound;
+        if (![buttons count] && !isPanelClass)
+            continue;
+        NSButton *chosen = nil;
+        for (NSButton *button in buttons) {
+            NSInteger role = roleForButtonTitle([button title]);
+            if (role == (panel ? gPanelAnswer : gAlertAnswer))
+                chosen = button;
+            if (!panel &&
+                [[[button title] lowercaseString] rangeOfString:@"review"].location != NSNotFound)
+                gReviewAlertSeen = YES;
+        }
+        [gSeenWindows addObject:key];
+        if (panel)
+            gPanelPrompts++;
+        else
+            gAlertPrompts++;
+        if (isPanelClass) {
+            [window performSelector:@selector(cancel:)
+                         withObject:nil
+                         afterDelay:0.01
+                            inModes:gModes];
+        } else {
+            if (chosen == nil)
+                chosen = [buttons firstObject];
+            [chosen performSelector:@selector(performClick:)
+                         withObject:nil
+                         afterDelay:0.01
+                            inModes:gModes];
+        }
     }
 }
 - (void)start {
     NSTimer *timer = [NSTimer timerWithTimeInterval:0.02
                                              target:self
-                                           selector:@selector(tick:)
+                                           selector:@selector(scan:)
                                            userInfo:nil
                                             repeats:YES];
-    [self addTimer:timer];
+    for (NSString *mode in gModes)
+        [[NSRunLoop mainRunLoop] addTimer:timer forMode:mode];
+}
+- (void)document:(NSDocument *)doc shouldClose:(BOOL)flag contextInfo:(void *)info {
+    calls++;
+    document = doc;
+    shouldClose = flag;
+    contextInfo = info;
+}
+- (BOOL)windowShouldClose:(NSWindow *)window {
+    calls++;
+    promptsWhenCalled = gAlertPrompts;
+    return reply;
+}
+- (void)sendLaterReply {
+    laterReplySent = YES;
+    [NSApp replyToApplicationShouldTerminate:gLaterReplyYes];
+}
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
+    terminateCalls++;
+    if (reply == NSTerminateLater && !scheduled) {
+        scheduled = YES;
+        [self performSelector:@selector(sendLaterReply)
+                   withObject:nil
+                   afterDelay:0.15
+                      inModes:gModes];
+    }
+    return reply;
+}
+- (void)applicationWillTerminate:(NSNotification *)note {
+    willTerminateCalled = YES;
+    if (gChildWriteMarker)
+        [[NSData data] writeToFile:[NSString stringWithFormat:@"/tmp/eden-doc-close-later-yes-%d",
+                                                              (int)getpid()]
+                        atomically:YES];
 }
 @end
 
-static TCPromptClicker *gClicker;
-
 static void pump(double seconds) {
     NSDate *end = [NSDate dateWithTimeIntervalSinceNow:seconds];
-    while ([end timeIntervalSinceNow] > 0) {
+    while ([end timeIntervalSinceNow] > 0)
         [[NSRunLoop mainRunLoop] runMode:NSDefaultRunLoopMode
                               beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
-    }
 }
 
-/* ---- Test document and delegates ---- */
-
+/* ---- Test document, delegates and application state ---- */
 static NSMutableArray *gTempPaths;
 static int gDocSeq;
 
 @interface TCDocument : NSDocument {
-    NSString *_text;
-    NSString *_path;
-    BOOL _closed;
-    BOOL _failWrite;
+  @public
+    NSString *_text, *_path;
+    BOOL _failWrite, _late;
+    id _lateDelegate;
+    SEL _lateSelector;
+    void *_lateContext;
 }
-- (NSString *)text;
-- (void)setText:(NSString *)text;
-- (NSString *)path;
-- (void)setPath:(NSString *)path;
-- (BOOL)wasClosed;
-- (void)setFailWrite:(BOOL)flag;
 @end
-
 @implementation TCDocument
-+ (BOOL)autosavesInPlace {
-    return NO;
-}
-+ (BOOL)autosavesDrafts {
-    return NO;
-}
-+ (BOOL)preservesVersions {
-    return NO;
-}
-- (id)init {
-    self = [super init];
-    if (self != nil)
-        _text = [@"ORIGINAL" copy];
-    return self;
-}
-- (void)dealloc {
-    [_text release];
-    [_path release];
-    [super dealloc];
-}
-- (NSString *)text {
-    return _text;
-}
-- (void)setText:(NSString *)text {
-    [_text release];
-    _text = [text copy];
-}
-- (NSString *)path {
-    return _path;
-}
-- (void)setPath:(NSString *)path {
-    [_path release];
-    _path = [path copy];
-}
-- (BOOL)wasClosed {
-    return _closed;
-}
-- (void)setFailWrite:(BOOL)flag {
-    _failWrite = flag;
-}
-- (void)close {
-    _closed = YES;
-    [super close];
-}
 - (NSData *)dataOfType:(NSString *)type error:(NSError **)error {
-    (void)type;
-    (void)error;
     return [_text dataUsingEncoding:NSUTF8StringEncoding];
 }
 - (BOOL)readFromData:(NSData *)data ofType:(NSString *)type error:(NSError **)error {
-    (void)type;
-    (void)error;
-    NSString *s = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-    if (s == nil)
-        return NO;
-    [_text release];
-    _text = s;
     return YES;
 }
 - (BOOL)writeSafelyToURL:(NSURL *)url
@@ -273,19 +200,13 @@ static int gDocSeq;
         forSaveOperation:(NSSaveOperationType)operation
                    error:(NSError **)error {
     if (_failWrite) {
-        if (error != NULL) {
-            *error = [NSError
-                errorWithDomain:@"TCDocument"
-                           code:1
-                       userInfo:[NSDictionary dictionaryWithObject:@"write failed"
-                                                            forKey:NSLocalizedDescriptionKey]];
-        }
+        if (error != NULL)
+            *error = [NSError errorWithDomain:@"TCDocument" code:1 userInfo:nil];
         return NO;
     }
     return [super writeSafelyToURL:url ofType:type forSaveOperation:operation error:error];
 }
 - (BOOL)presentError:(NSError *)error {
-    (void)error;
     return NO;
 }
 - (void)presentError:(NSError *)error
@@ -293,13 +214,22 @@ static int gDocSeq;
               delegate:(id)delegate
     didPresentSelector:(SEL)selector
            contextInfo:(void *)info {
-    (void)error;
-    (void)window;
     if (delegate != nil && selector != NULL && [delegate respondsToSelector:selector]) {
         void (*fn)(id, SEL, BOOL, void *) =
             (void (*)(id, SEL, BOOL, void *))[delegate methodForSelector:selector];
         fn(delegate, selector, NO, info);
     }
+}
+- (void)saveDocumentWithDelegate:(id)delegate
+                 didSaveSelector:(SEL)selector
+                     contextInfo:(void *)info {
+    if (_late) {
+        _lateDelegate = delegate;
+        _lateSelector = selector;
+        _lateContext = info;
+        return;
+    }
+    [super saveDocumentWithDelegate:delegate didSaveSelector:selector contextInfo:info];
 }
 - (void)makeWindowControllers {
     NSWindow *window =
@@ -314,24 +244,24 @@ static int gDocSeq;
 }
 @end
 
-static TCDocument *makeDoc(BOOL untitled, BOOL failWrite) {
-    NSString *path = nil;
+static TCDocument *makeDoc(unsigned flags, BOOL late) {
     TCDocument *doc = nil;
-    NSError *error = nil;
-    if (untitled) {
-        doc = [[TCDocument alloc] initWithType:@"public.data" error:&error];
+    if (flags & S_UNTITLED) {
+        doc = [[TCDocument alloc] initWithType:@"public.data" error:NULL];
     } else {
-        path =
+        NSString *path =
             [NSString stringWithFormat:@"/tmp/eden-doc-close-%d-%d.txt", (int)getpid(), gDocSeq++];
         [[@"ORIGINAL" dataUsingEncoding:NSUTF8StringEncoding] writeToFile:path atomically:YES];
         [gTempPaths addObject:path];
         doc = [[TCDocument alloc] initWithContentsOfURL:[NSURL fileURLWithPath:path]
                                                  ofType:@"public.data"
-                                                  error:&error];
-        [doc setPath:path];
+                                                  error:NULL];
+        doc->_path = [path copy];
     }
-    [doc setFailWrite:failWrite];
-    [doc setText:@"edited text"];
+    doc->_failWrite = (flags & S_FAIL) != 0;
+    doc->_late = late;
+    [doc->_text release];
+    doc->_text = [@"edited text" copy];
     [doc updateChangeCount:NSChangeDone];
     [[NSDocumentController sharedDocumentController] addDocument:doc];
     [doc makeWindowControllers];
@@ -344,567 +274,218 @@ static TCDocument *makeDoc(BOOL untitled, BOOL failWrite) {
 static NSWindow *docWindow(NSDocument *doc) {
     return [[[doc windowControllers] objectAtIndex:0] window];
 }
-
 static BOOL docIsOpen(NSDocument *doc) {
     return [[[NSDocumentController sharedDocumentController] documents]
                indexOfObjectIdenticalTo:doc] != NSNotFound;
 }
-
 static BOOL fileHasText(NSString *path, NSString *text) {
-    if (path == nil)
-        return NO;
-    NSData *disk = [NSData dataWithContentsOfFile:path];
-    NSData *want = [text dataUsingEncoding:NSUTF8StringEncoding];
-    return disk != nil && [disk isEqualToData:want];
+    NSData *disk = path != nil ? [NSData dataWithContentsOfFile:path] : nil;
+    return disk != nil && [disk isEqualToData:[text dataUsingEncoding:NSUTF8StringEncoding]];
 }
 
-static void closeDocDirectly(NSDocument *doc) {
-    if (doc == nil)
-        return;
-    [doc close];
-    pump(0.05);
-}
+static TCContext *gAppDelegate;
 
-@interface TCCloseSpy : NSObject {
-  @public
-    int calls;
-    NSDocument *document;
-    BOOL shouldClose;
-    void *contextInfo;
-}
-@end
-@implementation TCCloseSpy
-- (void)document:(NSDocument *)doc shouldClose:(BOOL)flag contextInfo:(void *)info {
-    calls++;
-    document = doc;
-    shouldClose = flag;
-    contextInfo = info;
-}
-@end
-
-@interface TCVetoDelegate : NSObject {
-  @public
-    int calls;
-    BOOL reply;
-    int promptsWhenCalled;
-}
-@end
-@implementation TCVetoDelegate
-- (BOOL)windowShouldClose:(NSWindow *)window {
-    (void)window;
-    calls++;
-    promptsWhenCalled = gAlertPrompts;
-    return reply;
-}
-@end
-
-/* ---- Application termination delegate ---- */
-
-static BOOL gLaterReplyYes;
-static BOOL gChildWriteMarker;
-
-@interface TCAppDelegate : NSObject <NSApplicationDelegate> {
-  @public
-    int terminateCalls;
-    NSApplicationTerminateReply reply;
-    BOOL laterReplySent;
-    BOOL willTerminateCalled;
-    BOOL scheduled;
-}
-@end
-@implementation TCAppDelegate
-- (void)sendLaterReply {
-    laterReplySent = YES;
-    [NSApp replyToApplicationShouldTerminate:gLaterReplyYes ? YES : NO];
-}
-- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
-    (void)sender;
-    terminateCalls++;
-    if (reply == NSTerminateLater && !scheduled) {
-        scheduled = YES;
-        [self performSelector:@selector(sendLaterReply)
-                   withObject:nil
-                   afterDelay:0.15
-                      inModes:runLoopModes()];
-    }
-    return reply;
-}
-- (void)applicationWillTerminate:(NSNotification *)note {
-    (void)note;
-    willTerminateCalled = YES;
-    if (gChildWriteMarker) {
-        NSString *marker =
-            [NSString stringWithFormat:@"/tmp/eden-doc-close-later-yes-%d", (int)getpid()];
-        [[NSFileManager defaultManager] createFileAtPath:marker
-                                                contents:[NSData data]
-                                              attributes:nil];
-    }
-}
-@end
-
-static TCAppDelegate *gAppDelegate;
-
-static void setupApp(NSApplicationTerminateReply reply) {
-    [[NSUserDefaults standardUserDefaults]
-        registerDefaults:[NSDictionary dictionaryWithObject:[NSNumber numberWithBool:YES]
-                                                     forKey:@"useSheets"]];
+static void setupApp(void) {
+    [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"useSheets"];
     NSApplication *app = [NSApplication sharedApplication];
     [app setActivationPolicy:NSApplicationActivationPolicyRegular];
-    gAppDelegate = [[TCAppDelegate alloc] init];
-    gAppDelegate->reply = reply;
+    gAppDelegate = [[TCContext alloc] init];
+    gAppDelegate->reply = NSTerminateCancel;
     [app setDelegate:gAppDelegate];
-    gClicker = [[TCPromptClicker alloc] init];
-    [gClicker start];
+    gModes = [[NSArray alloc] initWithObjects:NSDefaultRunLoopMode, NSModalPanelRunLoopMode,
+                                              NSEventTrackingRunLoopMode, nil];
     gSeenWindows = [[NSMutableSet alloc] init];
     gTempPaths = [[NSMutableArray alloc] init];
+    [gAppDelegate start];
 }
 
-/* ---- Scenarios ---- */
+/* ---- Scenario table ---- */
+typedef struct {
+    const char *name;
+    int op, docs, answer, panels, file, alerts, callbacks, terminate, review, edited;
+    unsigned flags;
+} Scenario;
 
-static void finishScenario(void) {
+static const Scenario kScenarios[] = {
+    {"close_cancel", CL, 1, 0, 0, F_ORIG, 1, -1, -1, -1, 1, S_OPEN},
+    {"close_dont_save", CL, 1, 1, 0, F_ORIG, 1, -1, -1, -1, -1, 0},
+    {"close_save", CL, 1, 2, 0, F_EDIT, 1, -1, -1, -1, 0, 0},
+    {"close_save_fail", CL, 1, 2, 0, F_ORIG, 1, -1, -1, -1, 1, S_FAIL | S_OPEN},
+    {"close_panel_cancel", CL, 1, 2, 1, F_NONE, -1, -1, -1, -1, 1, S_UNTITLED | S_OPEN},
+    {"can_cancel", CAN, 1, 0, 0, F_ORIG, 1, 1, -1, -1, 1, S_OPEN},
+    {"can_dont_save", CAN, 1, 1, 0, F_ORIG, 1, 1, -1, -1, 1, S_OPEN | S_CALLBACK},
+    {"can_save", CAN, 1, 2, 0, F_EDIT, 1, 1, -1, -1, 0, S_OPEN | S_CALLBACK},
+    {"can_save_fail", CAN, 1, 2, 0, F_ORIG, 1, 1, -1, -1, 1, S_FAIL | S_OPEN},
+    {"can_panel_cancel", CAN, 1, 2, 1, F_NONE, -1, 1, -1, -1, 1, S_UNTITLED | S_OPEN},
+    {"should_cancel", SH, 1, 0, 0, F_ORIG, 1, 1, -1, -1, 1, S_OPEN},
+    {"custom_veto", CUST, 1, 1, 0, F_ORIG, 1, 1, -1, -1, 1, S_OPEN},
+    {"nodoc", NODOC, 0, 0, 0, F_NONE, 0, 1, -1, -1, -1, 0},
+    {"quit_one_cancel", QUIT, 1, 0, 0, F_ORIG, 1, -1, 0, 0, 1, S_OPEN},
+    {"quit_one_dont_save", QUIT, 1, 1, 0, F_ORIG, 1, -1, 1, 0, -1, 0},
+    {"quit_one_save", QUIT, 1, 2, 0, F_EDIT, 1, -1, 1, 0, 0, 0},
+    {"quit_one_save_fail", QUIT, 1, 2, 0, F_ORIG, 1, -1, 0, 0, 1, S_FAIL | S_OPEN},
+    {"quit_two_cancel", QUIT, 2, 0, 0, F_ORIG, 1, -1, 0, 1, 1, S_OPEN},
+    {"quit_two_discard", QUIT, 2, 1, 0, F_ORIG, 1, -1, 1, 1, -1, 0},
+    {"quit_two_review", QUIT, 2, 2, 0, F_EDIT, 3, -1, 1, 1, -1, 0},
+    {"quit_later_no", LATER_NO, 1, 1, 0, F_ORIG, 1, -1, 1, 0, -1, 0},
+    {"quit_later_yes", LATER_YES, 1, 1, 0, F_ORIG, 1, -1, 1, 0, -1, 0},
+    {"late_answer", LATE, 1, 2, 0, F_ORIG, -1, -1, -1, -1, 1, S_OPEN},
+};
+
+static void scheduleTerminate(void) {
+    [NSApp performSelector:@selector(terminate:) withObject:nil afterDelay:0.05 inModes:gModes];
+}
+
+static void runScenarioRow(const Scenario *s) {
+    int alertBefore = gAlertPrompts, panelBefore = gPanelPrompts;
+    if (s->op == NODOC) {
+        NSWindow *window =
+            [[NSWindow alloc] initWithContentRect:NSMakeRect(90, 90, 240, 160)
+                                        styleMask:(NSTitledWindowMask | NSClosableWindowMask)
+                                          backing:NSBackingStoreBuffered
+                                            defer:NO];
+        TCContext *veto = [[TCContext alloc] init];
+        veto->reply = NO;
+        [window setDelegate:(id)veto];
+        [window makeKeyAndOrderFront:nil];
+        pump(0.05);
+        [window performClose:nil];
+        pump(0.15);
+        check("nodoc", "callback", [window isVisible] && veto->calls == 1);
+        veto->reply = YES;
+        [window performClose:nil];
+        pump(0.15);
+        check("nodoc", "state", ![window isVisible] && veto->calls == 2);
+        return;
+    }
+    TCDocument *docs[2] = {nil, nil};
+    NSWindow *windows[2] = {nil, nil};
+    for (int i = 0; i < s->docs; i++) {
+        docs[i] = makeDoc(s->flags, s->op == LATE);
+        windows[i] = docWindow(docs[i]);
+    }
+    NSWindowController *controller = [[docs[0] windowControllers] objectAtIndex:0];
+    TCContext *spy = nil;
+    void *ctx = (void *)(uintptr_t)0x5a5a;
+    gAlertAnswer = s->answer;
+    gPanelAnswer = 0;
+    if (s->op == CUST) {
+        spy = [[TCContext alloc] init];
+        spy->reply = NO;
+        [windows[0] setDelegate:(id)spy];
+    }
+    if (s->op == CAN || s->op == SH)
+        spy = [[TCContext alloc] init];
+    if (s->op == CAN) {
+        [docs[0] canCloseDocumentWithDelegate:spy
+                          shouldCloseSelector:@selector(document:shouldClose:contextInfo:)
+                                  contextInfo:ctx];
+        pump(0.45);
+    } else if (s->op == SH) {
+        [docs[0] shouldCloseWindowController:controller
+                                    delegate:spy
+                         shouldCloseSelector:@selector(document:shouldClose:contextInfo:)
+                                 contextInfo:ctx];
+        pump(0.45);
+    } else if (s->op == LATE) {
+        BOOL immediate = [docs[0] shouldCloseWindowController:controller];
+        id delegate = docs[0]->_lateDelegate;
+        SEL selector = docs[0]->_lateSelector;
+        BOOL prompted = gAlertPrompts > alertBefore;
+        BOOL alive = delegate != nil && selector != NULL &&
+                     [delegate respondsToSelector:selector] && [delegate retainCount] == 1;
+        BOOL invoked = NO;
+        if (alive) {
+            void (*fn)(id, SEL, id, BOOL, void *) =
+                (void (*)(id, SEL, id, BOOL, void *))[delegate methodForSelector:selector];
+            fn(delegate, selector, docs[0], YES, docs[0]->_lateContext);
+            invoked = YES;
+        }
+        BOOL late = prompted
+                        ? (immediate == NO && alive && invoked &&
+                           gAlertPrompts - alertBefore == 1 && gPanelPrompts - panelBefore == 0)
+                        : (immediate == YES && !invoked && gAlertPrompts == alertBefore &&
+                           gPanelPrompts == panelBefore);
+        check(s->name, "late_answer", late);
+    } else if (s->op == QUIT) {
+        scheduleTerminate();
+        pump(s->docs == 2 && s->answer == 2 ? 0.8 : 0.5);
+    } else if (s->op == LATER_NO || s->op == LATER_YES) {
+        gLaterReplyYes = s->op == LATER_YES;
+        gChildWriteMarker = gLaterReplyYes;
+        gAppDelegate->reply = NSTerminateLater;
+        scheduleTerminate();
+        pump(0.6);
+        if (gLaterReplyYes)
+            return;
+        check(s->name, "later_state",
+              gAppDelegate->laterReplySent && !gAppDelegate->willTerminateCalled);
+    } else {
+        [windows[0] performClose:nil];
+        pump(0.45);
+    }
+    BOOL state = YES, text = YES;
+    for (int i = 0; i < s->docs; i++) {
+        TCDocument *doc = docs[i];
+        BOOL isOpen = [windows[i] isVisible] && docIsOpen(doc);
+        state = state && (((s->flags & S_OPEN) != 0) == isOpen) &&
+                (s->edited < 0 || (int)[doc isDocumentEdited] == s->edited) &&
+                (s->file == F_NONE ||
+                 fileHasText(doc->_path, s->file == F_EDIT ? @"edited text" : @"ORIGINAL"));
+        text = text && [doc->_text isEqualToString:@"edited text"];
+    }
+    check(s->name, "state", state && text);
+    check(s->name, "prompts",
+          (s->alerts < 0 || gAlertPrompts - alertBefore == s->alerts) &&
+              gPanelPrompts - panelBefore == s->panels);
+    if (s->callbacks >= 0) {
+        BOOL callbacks =
+            s->op == CUST
+                ? (spy->calls == s->callbacks && spy->promptsWhenCalled == gAlertPrompts)
+                : (spy->calls == s->callbacks && spy->document == docs[0] &&
+                   spy->shouldClose == ((s->flags & S_CALLBACK) != 0) && spy->contextInfo == ctx);
+        check(s->name, "callback", callbacks);
+    }
+    if (s->review >= 0 || s->terminate >= 0) {
+        BOOL quit = (s->review < 0 || gReviewAlertSeen == (s->review != 0)) &&
+                    (s->terminate < 0 || gAppDelegate->terminateCalls == s->terminate);
+        check(s->name, "quit", quit);
+    }
     for (NSString *path in gTempPaths)
         [[NSFileManager defaultManager] removeItemAtPath:path error:nil];
 }
 
-static void scenarioCloseAnswers(void) {
-    TCDocument *doc;
-    /* Cancel keeps the document and text open. */
-    gAlertAnswer = 0;
-    doc = makeDoc(NO, NO);
-    int before = gAlertPrompts;
-    [docWindow(doc) performClose:nil];
-    pump(0.35);
-    expect("close_cancel_window_visible", [docWindow(doc) isVisible]);
-    expect("close_cancel_doc_open", docIsOpen(doc));
-    expect("close_cancel_edited", [doc isDocumentEdited]);
-    expect("close_cancel_text_kept", [[doc text] isEqualToString:@"edited text"]);
-    expect("close_cancel_one_alert", gAlertPrompts - before == 1);
-    closeDocDirectly(doc);
-
-    /* Don't Save closes the window and removes the document. */
-    gAlertAnswer = 1;
-    doc = makeDoc(NO, NO);
-    NSWindow *win = docWindow(doc);
-    before = gAlertPrompts;
-    [win performClose:nil];
-    pump(0.35);
-    expect("close_dont_save_window_closed", ![win isVisible]);
-    expect("close_dont_save_doc_closed", !docIsOpen(doc) && [doc wasClosed]);
-    expect("close_dont_save_text_kept", [[doc text] isEqualToString:@"edited text"]);
-    expect("close_dont_save_one_alert", gAlertPrompts - before == 1);
-
-    /* Save writes the text, then closes. */
-    gAlertAnswer = 2;
-    doc = makeDoc(NO, NO);
-    win = docWindow(doc);
-    before = gAlertPrompts;
-    [win performClose:nil];
-    pump(0.35);
-    expect("close_save_window_closed", ![win isVisible]);
-    expect("close_save_doc_closed", !docIsOpen(doc));
-    expect("close_save_file_text", fileHasText([doc path], @"edited text"));
-    expect("close_save_cleared_edited", ![doc isDocumentEdited]);
-    expect("close_save_one_alert", gAlertPrompts - before == 1);
-}
-
-static void scenarioCloseFailures(void) {
-    TCDocument *doc;
-    /* A failing save leaves the window, text and dirty state alone. */
-    gAlertAnswer = 2;
-    doc = makeDoc(NO, YES);
-    NSWindow *win = docWindow(doc);
-    int before = gAlertPrompts;
-    [win performClose:nil];
-    pump(0.4);
-    expect("close_save_fail_window_open", [win isVisible]);
-    expect("close_save_fail_doc_open", docIsOpen(doc));
-    expect("close_save_fail_edited", [doc isDocumentEdited]);
-    expect("close_save_fail_text_kept", [[doc text] isEqualToString:@"edited text"]);
-    expect("close_save_fail_file_original", fileHasText([doc path], @"ORIGINAL"));
-    expect("close_save_fail_one_alert", gAlertPrompts - before == 1);
-    closeDocDirectly(doc);
-
-    /* Cancelling the save panel keeps an untitled document open. */
-    gAlertAnswer = 2;
-    gPanelAnswer = 0;
-    doc = makeDoc(YES, NO);
-    win = docWindow(doc);
-    int panelBefore = gPanelPrompts;
-    [win performClose:nil];
-    pump(0.4);
-    expect("close_panel_cancel_window_open", [win isVisible]);
-    expect("close_panel_cancel_doc_open", docIsOpen(doc));
-    expect("close_panel_cancel_edited", [doc isDocumentEdited]);
-    expect("close_panel_cancel_text_kept", [[doc text] isEqualToString:@"edited text"]);
-    expect("close_panel_cancel_one_panel", gPanelPrompts - panelBefore == 1);
-    closeDocDirectly(doc);
-}
-
-static void checkSpy(const char *prefix, TCCloseSpy *spy, NSDocument *doc, BOOL answer, void *ctx) {
-    char key[128];
-    snprintf(key, sizeof(key), "%s_called_once", prefix);
-    expect(key, spy->calls == 1);
-    snprintf(key, sizeof(key), "%s_document", prefix);
-    expect(key, spy->document == doc);
-    snprintf(key, sizeof(key), "%s_should_close", prefix);
-    expect(key, spy->shouldClose == answer);
-    snprintf(key, sizeof(key), "%s_context", prefix);
-    expect(key, spy->contextInfo == ctx);
-}
-
-static void scenarioCanCloseAnswers(void) {
-    void *ctx = (void *)(uintptr_t)0x5a5a;
-    TCDocument *doc;
-    TCCloseSpy *spy;
-
-    gAlertAnswer = 0;
-    doc = makeDoc(NO, NO);
-    spy = [[TCCloseSpy alloc] init];
-    [doc canCloseDocumentWithDelegate:spy
-                  shouldCloseSelector:@selector(document:shouldClose:contextInfo:)
-                          contextInfo:ctx];
-    pump(0.35);
-    checkSpy("can_cancel", spy, doc, NO, ctx);
-    expect("can_cancel_window_open", [docWindow(doc) isVisible] && [doc isDocumentEdited]);
-    closeDocDirectly(doc);
-
-    gAlertAnswer = 1;
-    doc = makeDoc(NO, NO);
-    spy = [[TCCloseSpy alloc] init];
-    [doc canCloseDocumentWithDelegate:spy
-                  shouldCloseSelector:@selector(document:shouldClose:contextInfo:)
-                          contextInfo:ctx];
-    pump(0.35);
-    checkSpy("can_dont_save", spy, doc, YES, ctx);
-    expect("can_dont_save_text_kept", [[doc text] isEqualToString:@"edited text"]);
-    closeDocDirectly(doc);
-
-    gAlertAnswer = 2;
-    doc = makeDoc(NO, NO);
-    spy = [[TCCloseSpy alloc] init];
-    [doc canCloseDocumentWithDelegate:spy
-                  shouldCloseSelector:@selector(document:shouldClose:contextInfo:)
-                          contextInfo:ctx];
-    pump(0.35);
-    checkSpy("can_save", spy, doc, YES, ctx);
-    expect("can_save_file_text", fileHasText([doc path], @"edited text"));
-    closeDocDirectly(doc);
-
-    gAlertAnswer = 2;
-    doc = makeDoc(NO, YES);
-    spy = [[TCCloseSpy alloc] init];
-    [doc canCloseDocumentWithDelegate:spy
-                  shouldCloseSelector:@selector(document:shouldClose:contextInfo:)
-                          contextInfo:ctx];
-    pump(0.4);
-    checkSpy("can_save_fail", spy, doc, NO, ctx);
-    expect("can_save_fail_window_open", [docWindow(doc) isVisible] && [doc isDocumentEdited]);
-    expect("can_save_fail_text_kept", [[doc text] isEqualToString:@"edited text"]);
-    closeDocDirectly(doc);
-
-    gAlertAnswer = 2;
-    gPanelAnswer = 0;
-    doc = makeDoc(YES, NO);
-    spy = [[TCCloseSpy alloc] init];
-    [doc canCloseDocumentWithDelegate:spy
-                  shouldCloseSelector:@selector(document:shouldClose:contextInfo:)
-                          contextInfo:ctx];
-    pump(0.4);
-    checkSpy("can_panel_cancel", spy, doc, NO, ctx);
-    expect("can_panel_cancel_text_kept", [[doc text] isEqualToString:@"edited text"]);
-    closeDocDirectly(doc);
-}
-
-static void scenarioShouldCloseWindowController(void) {
-    void *ctx = (void *)(uintptr_t)0x6b6b;
-    TCDocument *doc = makeDoc(NO, NO);
-    TCCloseSpy *spy = [[TCCloseSpy alloc] init];
-    NSWindowController *controller = [[doc windowControllers] objectAtIndex:0];
-    gAlertAnswer = 0;
-    [doc shouldCloseWindowController:controller
-                            delegate:spy
-                 shouldCloseSelector:@selector(document:shouldClose:contextInfo:)
-                         contextInfo:ctx];
-    pump(0.35);
-    checkSpy("should_cancel", spy, doc, NO, ctx);
-    expect("should_cancel_window_open", [docWindow(doc) isVisible] && [doc isDocumentEdited]);
-    closeDocDirectly(doc);
-}
-
-static void scenarioCustomDelegateVeto(void) {
-    TCDocument *doc = makeDoc(NO, NO);
-    TCVetoDelegate *veto = [[TCVetoDelegate alloc] init];
-    veto->reply = NO;
-    [docWindow(doc) setDelegate:(id)veto];
-    gAlertAnswer = 1; /* Don't Save, so the document allows closing */
-    int before = gAlertPrompts;
-    [docWindow(doc) performClose:nil];
-    pump(0.35);
-    expect("custom_veto_window_open", [docWindow(doc) isVisible] && docIsOpen(doc));
-    expect("custom_veto_alert_first", gAlertPrompts - before == 1);
-    expect("custom_veto_delegate_called_once_after_alert",
-           veto->calls == 1 && veto->promptsWhenCalled == gAlertPrompts);
-    closeDocDirectly(doc);
-}
-
-static void scenarioNoDocumentWindow(void) {
-    NSWindow *window =
-        [[NSWindow alloc] initWithContentRect:NSMakeRect(90, 90, 240, 160)
-                                    styleMask:(NSTitledWindowMask | NSClosableWindowMask)
-                                      backing:NSBackingStoreBuffered
-                                        defer:NO];
-    TCVetoDelegate *veto = [[TCVetoDelegate alloc] init];
-    veto->reply = NO;
-    [window setDelegate:(id)veto];
-    [window makeKeyAndOrderFront:nil];
-    pump(0.05);
-    [window performClose:nil];
-    pump(0.15);
-    expect("nodoc_veto_kept_open", [window isVisible] && veto->calls == 1);
-    veto->reply = YES;
-    [window performClose:nil];
-    pump(0.15);
-    expect("nodoc_allow_closed", ![window isVisible] && veto->calls == 2);
-    [window release];
-}
-
-static void scheduleTerminate(void) {
-    NSArray *modes = runLoopModes();
-    [NSApp performSelector:@selector(terminate:) withObject:nil afterDelay:0.05 inModes:modes];
-}
-
-static void scenarioQuitOneCancel(void) {
-    TCDocument *doc = makeDoc(NO, NO);
-    int before = gAlertPrompts;
-    gAlertAnswer = 0;
-    scheduleTerminate();
-    pump(0.5);
-    expect("quit_one_cancel_review_not_used", !gReviewAlertSeen);
-    expect("quit_one_cancel_one_alert", gAlertPrompts - before == 1);
-    expect("quit_one_cancel_no_terminate", gAppDelegate->terminateCalls == 0);
-    expect("quit_one_cancel_window_open", [docWindow(doc) isVisible] && docIsOpen(doc));
-    expect("quit_one_cancel_text_kept", [[doc text] isEqualToString:@"edited text"]);
-    closeDocDirectly(doc);
-}
-
-static void scenarioQuitOneDontSave(void) {
-    TCDocument *doc = makeDoc(NO, NO);
-    NSWindow *win = docWindow(doc);
-    int before = gAlertPrompts;
-    gAlertAnswer = 1;
-    scheduleTerminate();
-    pump(0.5);
-    expect("quit_one_no_one_alert", gAlertPrompts - before == 1);
-    expect("quit_one_no_doc_closed", ![win isVisible] && !docIsOpen(doc));
-    expect("quit_one_no_terminate_asked", gAppDelegate->terminateCalls == 1);
-    expect("quit_one_no_text_kept", [[doc text] isEqualToString:@"edited text"]);
-}
-
-static void scenarioQuitOneSave(void) {
-    TCDocument *doc = makeDoc(NO, NO);
-    NSWindow *win = docWindow(doc);
-    gAlertAnswer = 2;
-    scheduleTerminate();
-    pump(0.5);
-    expect("quit_one_save_doc_closed", ![win isVisible] && !docIsOpen(doc));
-    expect("quit_one_save_file_text", fileHasText([doc path], @"edited text"));
-    expect("quit_one_save_cleared_edited", ![doc isDocumentEdited]);
-    expect("quit_one_save_terminate_asked", gAppDelegate->terminateCalls == 1);
-}
-
-static void scenarioQuitOneSaveFail(void) {
-    TCDocument *doc = makeDoc(NO, YES);
-    int before = gAlertPrompts;
-    gAlertAnswer = 2;
-    scheduleTerminate();
-    pump(0.5);
-    expect("quit_one_fail_one_alert", gAlertPrompts - before == 1);
-    expect("quit_one_fail_window_open", [docWindow(doc) isVisible] && docIsOpen(doc));
-    expect("quit_one_fail_text_kept", [[doc text] isEqualToString:@"edited text"]);
-    expect("quit_one_fail_file_original", fileHasText([doc path], @"ORIGINAL"));
-    expect("quit_one_fail_no_terminate", gAppDelegate->terminateCalls == 0);
-    closeDocDirectly(doc);
-}
-
-static void scenarioQuitTwoCancel(void) {
-    TCDocument *a = makeDoc(NO, NO);
-    TCDocument *b = makeDoc(NO, NO);
-    int before = gAlertPrompts;
-    gAlertAnswer = 0;
-    scheduleTerminate();
-    pump(0.5);
-    expect("quit_two_cancel_review_alert", gReviewAlertSeen);
-    expect("quit_two_cancel_one_alert", gAlertPrompts - before == 1);
-    expect("quit_two_cancel_no_terminate", gAppDelegate->terminateCalls == 0);
-    expect("quit_two_cancel_both_open",
-           [docWindow(a) isVisible] && [docWindow(b) isVisible] && docIsOpen(a) && docIsOpen(b));
-    expect("quit_two_cancel_text_kept",
-           [[a text] isEqualToString:@"edited text"] && [[b text] isEqualToString:@"edited text"]);
-    closeDocDirectly(a);
-    closeDocDirectly(b);
-}
-
-static void scenarioQuitTwoDiscard(void) {
-    TCDocument *a = makeDoc(NO, NO);
-    TCDocument *b = makeDoc(NO, NO);
-    NSWindow *wa = docWindow(a);
-    NSWindow *wb = docWindow(b);
-    int before = gAlertPrompts;
-    gAlertAnswer = 1;
-    scheduleTerminate();
-    pump(0.5);
-    expect("quit_two_discard_review_alert", gReviewAlertSeen);
-    expect("quit_two_discard_one_alert", gAlertPrompts - before == 1);
-    expect("quit_two_discard_both_closed",
-           ![wa isVisible] && ![wb isVisible] && !docIsOpen(a) && !docIsOpen(b));
-    expect("quit_two_discard_files_original",
-           fileHasText([a path], @"ORIGINAL") && fileHasText([b path], @"ORIGINAL"));
-    expect("quit_two_discard_terminate_asked", gAppDelegate->terminateCalls == 1);
-}
-
-static void scenarioQuitTwoReview(void) {
-    TCDocument *a = makeDoc(NO, NO);
-    TCDocument *b = makeDoc(NO, NO);
-    NSWindow *wa = docWindow(a);
-    NSWindow *wb = docWindow(b);
-    int before = gAlertPrompts;
-    gAlertAnswer = 2;
-    scheduleTerminate();
-    pump(0.7);
-    expect("quit_two_review_review_alert", gReviewAlertSeen);
-    expect("quit_two_review_three_alerts", gAlertPrompts - before == 3);
-    expect("quit_two_review_both_closed",
-           ![wa isVisible] && ![wb isVisible] && !docIsOpen(a) && !docIsOpen(b));
-    expect("quit_two_review_files_saved",
-           fileHasText([a path], @"edited text") && fileHasText([b path], @"edited text"));
-    expect("quit_two_review_terminate_asked", gAppDelegate->terminateCalls == 1);
-}
-
-@interface TCRunStopper : NSObject
-@end
-@implementation TCRunStopper
-- (void)stopRun:(NSTimer *)timer {
-    (void)timer;
-    [NSApp stop:nil];
-    NSEvent *event = [NSEvent otherEventWithType:NSApplicationDefined
-                                        location:NSZeroPoint
-                                   modifierFlags:0
-                                       timestamp:0
-                                    windowNumber:0
-                                         context:nil
-                                         subtype:0
-                                           data1:0
-                                           data2:0];
-    [NSApp postEvent:event atStart:YES];
-}
-@end
-
-static void scenarioQuitLater(BOOL replyYes) {
-    gLaterReplyYes = replyYes;
-    gAppDelegate->reply = NSTerminateLater;
-    gChildWriteMarker = replyYes;
-    TCDocument *doc = makeDoc(NO, NO);
-    NSWindow *win = docWindow(doc);
-    gAlertAnswer = 1;
-    NSArray *modes = runLoopModes();
-    [NSApp performSelector:@selector(terminate:) withObject:nil afterDelay:0.05 inModes:modes];
-    if (!replyYes) {
-        TCRunStopper *stopper = [[TCRunStopper alloc] init];
-        NSTimer *fallback = [NSTimer timerWithTimeInterval:0.9
-                                                    target:stopper
-                                                  selector:@selector(stopRun:)
-                                                  userInfo:nil
-                                                   repeats:NO];
-        for (NSString *mode in modes)
-            [[NSRunLoop mainRunLoop] addTimer:fallback forMode:mode];
-    }
-    [NSApp run];
-    if (!replyYes) {
-        expect("quit_later_no_doc_closed", ![win isVisible] && !docIsOpen(doc));
-        expect("quit_later_no_terminate_asked", gAppDelegate->terminateCalls == 1);
-        expect("quit_later_no_reply_sent", gAppDelegate->laterReplySent);
-        expect("quit_later_no_will_terminate", !gAppDelegate->willTerminateCalled);
-        expect("quit_later_no_text_kept", [[doc text] isEqualToString:@"edited text"]);
-    }
-}
-
 /* ---- Entry and parent runner ---- */
-
-static void alarmHandler(int sig) {
-    (void)sig;
-    _exit(2);
-}
-
-static int runScenario(const char *name) {
-    signal(SIGALRM, alarmHandler);
-    alarm(10);
-    @autoreleasepool {
-        setupApp(NSTerminateCancel);
-        if (strcmp(name, "close_answers") == 0)
-            scenarioCloseAnswers();
-        else if (strcmp(name, "close_failures") == 0)
-            scenarioCloseFailures();
-        else if (strcmp(name, "can_close") == 0)
-            scenarioCanCloseAnswers();
-        else if (strcmp(name, "should_close") == 0)
-            scenarioShouldCloseWindowController();
-        else if (strcmp(name, "custom_veto") == 0)
-            scenarioCustomDelegateVeto();
-        else if (strcmp(name, "nodoc") == 0)
-            scenarioNoDocumentWindow();
-        else if (strcmp(name, "quit_one_cancel") == 0)
-            scenarioQuitOneCancel();
-        else if (strcmp(name, "quit_one_dont_save") == 0)
-            scenarioQuitOneDontSave();
-        else if (strcmp(name, "quit_one_save") == 0)
-            scenarioQuitOneSave();
-        else if (strcmp(name, "quit_one_save_fail") == 0)
-            scenarioQuitOneSaveFail();
-        else if (strcmp(name, "quit_two_cancel") == 0)
-            scenarioQuitTwoCancel();
-        else if (strcmp(name, "quit_two_discard") == 0)
-            scenarioQuitTwoDiscard();
-        else if (strcmp(name, "quit_two_review") == 0)
-            scenarioQuitTwoReview();
-        else if (strcmp(name, "quit_later_no") == 0)
-            scenarioQuitLater(NO);
-        else if (strcmp(name, "quit_later_yes") == 0) {
-            gAppDelegate->reply = NSTerminateLater;
-            scenarioQuitLater(YES);
-        } else
-            return 3;
-        finishScenario();
-    }
-    return gFail == 0 ? 0 : 1;
-}
-
 int main(int argc, char **argv) {
-    if (argc == 3 && strcmp(argv[1], "--scenario") == 0)
-        return runScenario(argv[2]);
-
-    const char *scenarios[] = {"close_answers",      "close_failures",     "can_close",
-                               "should_close",       "custom_veto",        "nodoc",
-                               "quit_one_cancel",    "quit_one_dont_save", "quit_one_save",
-                               "quit_one_save_fail", "quit_two_cancel",    "quit_two_discard",
-                               "quit_two_review",    "quit_later_no",      "quit_later_yes"};
+    if (argc == 3 && strcmp(argv[1], "--scenario") == 0) {
+        alarm(10);
+        for (size_t i = 0; i < sizeof(kScenarios) / sizeof(kScenarios[0]); i++) {
+            if (strcmp(kScenarios[i].name, argv[2]) == 0) {
+                @autoreleasepool {
+                    setupApp();
+                    runScenarioRow(&kScenarios[i]);
+                }
+                return gFail == 0 ? 0 : 1;
+            }
+        }
+        return 3;
+    }
     uint32_t size = 0;
     _NSGetExecutablePath(NULL, &size);
     char *self = malloc(size + 1);
     if (self == NULL || _NSGetExecutablePath(self, &size) != 0)
         return 2;
-
     int fails = 0;
-    int count = (int)(sizeof(scenarios) / sizeof(scenarios[0]));
-    for (int i = 0; i < count; i++) {
-        char *args[] = {self, (char *)"--scenario", (char *)scenarios[i], NULL};
+    for (size_t i = 0; i < sizeof(kScenarios) / sizeof(kScenarios[0]); i++) {
+        const char *name = kScenarios[i].name;
+        char *args[] = {self, (char *)"--scenario", (char *)name, NULL};
         pid_t pid = 0;
-        int rc = posix_spawn(&pid, self, NULL, NULL, args, environ);
-        int ok = 0;
+        int ok = 0, rc = posix_spawn(&pid, self, NULL, NULL, args, environ);
         if (rc == 0) {
             int status = 0;
             if (waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0)
                 ok = 1;
-            if (strcmp(scenarios[i], "quit_later_yes") == 0) {
+            if (strcmp(name, "quit_later_yes") == 0) {
                 char marker[128];
                 snprintf(marker, sizeof(marker), "/tmp/eden-doc-close-later-yes-%d", (int)pid);
                 if (access(marker, F_OK) != 0)
@@ -912,7 +493,7 @@ int main(int argc, char **argv) {
                 unlink(marker);
             }
         }
-        printf("CHECK scenario_%s: %d\n", scenarios[i], ok);
+        printf("CHECK scenario_%s: %d\n", name, ok);
         fflush(stdout);
         if (!ok)
             fails++;
