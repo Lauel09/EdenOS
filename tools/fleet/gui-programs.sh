@@ -39,7 +39,7 @@ cd "$ROOT"
 # name|binary|all installed paths (;)|sources (;)
 programs() {
     cat <<'LIST'
-SkyLightServer|System/Library/CoreServices/SkyLightServer|System/Library/CoreServices/SkyLightServer;usr/local/bin/SkyLightServer;System/Library/LaunchDaemons/com.apple.WindowServer.plist|CoreServices/SkyLightServer;include/eden/HarmonyMetrics.h
+SkyLightServer|System/Library/CoreServices/SkyLightServer|System/Library/CoreServices/SkyLightServer;usr/local/bin/SkyLightServer;System/Library/LaunchDaemons/com.apple.WindowServer.plist|CoreServices/SkyLightServer;SystemLibrary/LaunchDaemons/com.apple.WindowServer.plist;include/eden/HarmonyMetrics.h;include/eden/EdenDisplayVBlank.h
 Dock|System/Library/CoreServices/Dock.app/Contents/MacOS/Dock|System/Library/CoreServices/Dock.app;System/Library/LaunchAgents/com.apple.Dock.agent.plist|CoreServices/Dock;CoreServices/SkyLightServer/CARenderProto.h;include/eden/HarmonyMetrics.h
 SystemUIServer|System/Library/CoreServices/SystemUIServer|System/Library/CoreServices/SystemUIServer;System/Library/LaunchAgents/com.apple.SystemUIServer.plist|CoreServices/SystemUIServer;CoreServices/SkyLightServer/CARenderProto.h;include/eden/HarmonyMetrics.h
 System Settings|System/Applications/System Settings.app/Contents/MacOS/System Settings|System/Applications/System Settings.app|CoreServices/SystemSettings;include/eden/HarmonyMetrics.h

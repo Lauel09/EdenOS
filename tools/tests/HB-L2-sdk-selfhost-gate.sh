@@ -5,6 +5,7 @@
 set -u
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
+. "$ROOT/tools/lib/qemu.sh"
 cd "$ROOT" || exit 1
 
 ARCH_ARG="both"; OUT_BASE="${GATE_OUT:-$ROOT/../out/hb-l2-sdk-selfhost}"
@@ -187,10 +188,10 @@ run_arch() {
     _a="$1"
     if [ "$_a" = arm64 ]; then
         _ma=arm64; _sysroot="$BUILD/sysroot-arm64"; _devsdk="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
-        _tout="$TIMEOUT_ARM64"; _fw="/opt/homebrew/share/qemu/edk2-aarch64-code.fd"; _bargs="serial=3"; _free=256
+        _tout="$TIMEOUT_ARM64"; _bargs="serial=3"; _free=256
     else
         _ma=x86_64; _sysroot="$BUILD/sysroot-amd64"; _devsdk="$ROOT/out/amd64-sdk"
-        _tout="$TIMEOUT_AMD64"; _fw="/opt/homebrew/share/qemu/edk2-x86_64-code.fd"; _bargs="serial=3"; _free=1280
+        _tout="$TIMEOUT_AMD64"; _bargs="serial=3"; _free=1280
     fi
     _out="$OUT_BASE/$_a"; mkdir -p "$_out"; _out=$(CDPATH= cd -- "$_out" && pwd -P)
     _esp="$_out/sdk-$_a.esp.img"; _hfs="$_out/sdk-$_a.hfs.img"; _raw="$_out/sdk-$_a.img"
@@ -214,14 +215,16 @@ run_arch() {
     _ser="$_out/serial.log"; _qlog="$_out/qemu.log"; _done="$_out/driver.done"
     rm -f "$_done"; : > "$_ser"; : > "$_qlog"
     if [ "$_a" = arm64 ]; then
-        set -- qemu-system-aarch64 -M virt,gic-version=3,highmem=on -accel hvf -cpu host -m 4G -smp 2 -bios "$_fw" \
+        eden_qemu_select arm64 --firmware
+        set -- "$EDEN_QEMU_BIN" -M virt,gic-version=3,highmem=on -accel hvf -cpu host -m 4G -smp 2 -bios "$EDEN_QEMU_FW" \
             -drive "if=none,id=esp,format=raw,file=$_esp" -device virtio-blk-device,drive=esp \
             -device ahci,id=ahci0 -drive "if=none,id=root,format=raw,snapshot=on,file=$_hfs" -device ide-hd,drive=root,bus=ahci0.0 \
             -device virtio-rng-device -display none -serial stdio -monitor none -no-reboot
     else
-        set -- qemu-system-x86_64 -M q35 -cpu Penryn -smp 2 -m 4G -accel tcg,thread=multi -device virtio-rng-pci \
+        eden_qemu_select amd64 --firmware
+        set -- "$EDEN_QEMU_BIN" -M q35 -cpu Penryn -smp 2 -m 4G -accel tcg,thread=multi -device virtio-rng-pci \
             -drive "file=$_esp,format=raw,file.locking=off" -drive "file=$_hfs,format=raw,snapshot=on,file.locking=off" \
-            -drive "if=pflash,format=raw,readonly=on,file=$_fw" -display none -monitor none -no-reboot -no-shutdown -serial stdio
+            -drive "if=pflash,format=raw,readonly=on,file=$EDEN_QEMU_FW" -display none -monitor none -no-reboot -no-shutdown -serial stdio
     fi
     echo "HB-L2-SDK[$_a]: cold boot (timeout=${_tout}s)"
     python3 -u - "$_ser" "$_qlog" "$_done" "$_tout" "$@" << 'PY' > "$_out/driver.log" 2>&1

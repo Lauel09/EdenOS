@@ -120,15 +120,16 @@ run_guest_arch() {
 
     acquire_bootslot
     gate_info "[arm64] Cold-booting QEMU (slot=$BOOTSLOT)"
+    eden_qemu_select arm64 --firmware
     /usr/bin/python3 - "$_out" << 'PYEOF'
 import os, select, subprocess, sys, time
 out = sys.argv[1]
 esp = os.path.join(out, "gate.esp.img")
 hfs = os.path.join(out, "gate.hfs.img")
 argv = [
-    "/opt/homebrew/bin/qemu-system-aarch64", "-M", "virt,gic-version=3,highmem=on",
+    os.environ["EDEN_QEMU_BIN"], "-M", "virt,gic-version=3,highmem=on",
     "-accel", "hvf", "-cpu", "host", "-m", "2G", "-smp", "2",
-    "-bios", "/opt/homebrew/share/qemu/edk2-aarch64-code.fd",
+    "-bios", os.environ["EDEN_QEMU_FW"],
     "-drive", f"if=none,id=esp,format=raw,file={esp},file.locking=off",
     "-device", "virtio-blk-device,drive=esp", "-device", "virtio-rng-device",
     "-device", "ahci,id=ahci0",

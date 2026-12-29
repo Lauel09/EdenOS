@@ -22,6 +22,7 @@ set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 . "$SCRIPT_DIR/lib/common.sh"
+. "$SCRIPT_DIR/lib/qemu.sh"
 
 USE_QEMU=1
 KEEP=0
@@ -40,11 +41,11 @@ done
 
 step "pipeline self-test"
 PYTHON=$(find_python) || die "python3 is required" 2
-[ "$USE_QEMU" = 0 ] || have qemu-system-x86_64 || {
-    warn "qemu-system-x86_64 is not installed; running the structure-only test"
+if [ "$USE_QEMU" = 1 ] && ! ( eden_qemu_select amd64 >/dev/null 2>&1 ); then
+    warn "QEMU amd64 is not usable; running the structure-only test"
     warn "pass --no-qemu explicitly in CI so this never silently degrades"
     USE_QEMU=0
-}
+fi
 
 WORK=$(mktempdir ravynos-pipeline-selftest)
 register_tmpdir "$WORK"

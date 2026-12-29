@@ -13,6 +13,7 @@ set -u
 
 export PATH="/opt/homebrew/bin:$PATH"
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
+. "$ROOT/tools/lib/qemu.sh"
 cd "$ROOT" || exit 1
 
 BUILD="$ROOT/../build"
@@ -22,7 +23,6 @@ TOOLS="$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.x
 SDK="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
 OUT="${1:-$ROOT/out/hb-l1-corpse-pty-gate}"
 TIMEOUT_S="${CORPSE_PTY_TIMEOUT_S:-240}"
-FW="${LADDER_FW:-/opt/homebrew/share/qemu/edk2-aarch64-code.fd}"
 
 mkdir -p "$OUT"
 OUT=$(CDPATH= cd -- "$OUT" && pwd -P)
@@ -100,9 +100,10 @@ acquire_bootslot
 SERIAL="$OUT/serial.log"
 : > "$SERIAL"
 
+eden_qemu_select arm64 --firmware
 /usr/bin/python3 -u - "$SERIAL" "$TIMEOUT_S" \
-    qemu-system-aarch64 -M virt,gic-version=3,highmem=on -accel hvf -cpu host \
-    -m 2G -smp 2 -bios "$FW" \
+    "$EDEN_QEMU_BIN" -M virt,gic-version=3,highmem=on -accel hvf -cpu host \
+    -m 2G -smp 2 -bios "$EDEN_QEMU_FW" \
     -drive "if=none,id=esp,format=raw,file=$ESP_IMG" \
     -device virtio-blk-device,drive=esp \
     -device ahci,id=ahci0 \

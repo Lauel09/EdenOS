@@ -26,45 +26,20 @@ VPORT = None  # TCP port of the virtio-console chardev; set by launch_qemu or th
 SLOG = STATE / "serial.log"
 STATEF = STATE / "state.json"
 LOCKF = STATE / "cli.lock"
-def _resolve_qemu_fw_dir() -> Path:
-    env_dir = os.environ.get("QEMU_FW_DIR")
-    if env_dir:
-        return Path(env_dir)
-    candidates = []
-    brew_bin = shutil.which("brew")
-    if not brew_bin:
-        for probe in ("/opt/homebrew/bin/brew", "/usr/local/bin/brew"):
-            if os.access(probe, os.X_OK):
-                brew_bin = probe
-                break
-    if brew_bin:
-        try:
-            pfx = subprocess.check_output(
-                [brew_bin, "--prefix"], text=True, stderr=subprocess.DEVNULL
-            ).strip()
-            if pfx:
-                candidates.append(Path(pfx) / "share/qemu")
-        except (OSError, subprocess.SubprocessError):
-            pass
-    for fallback in (
-        "/opt/homebrew/share/qemu",
-        "/usr/local/share/qemu",
-        "/usr/share/qemu",
-        "/usr/share/OVMF",
-    ):
-        p = Path(fallback)
-        if p not in candidates:
-            candidates.append(p)
-    for d in candidates:
-        if (d / "edk2-aarch64-code.fd").is_file():
-            return d
-    for d in candidates:
-        if d.is_dir():
-            return d
-    return candidates[0]
+_QEMU_SELECTION = {}
 
 
-FW = _resolve_qemu_fw_dir()
+def _eden_qemu(arch):
+    if arch not in _QEMU_SELECTION:
+        script = (
+            '. "$1/tools/lib/qemu.sh"; eden_qemu_select "$2" --firmware; '
+            'printf "%s\\n%s\\n%s\\n" "$EDEN_QEMU_BIN" "$EDEN_QEMU_FW" "$EDEN_QEMU_FW_VARS"'
+        )
+        out = subprocess.check_output(
+            ["sh", "-c", script, "sh", str(ROOT), arch], text=True
+        ).splitlines()
+        _QEMU_SELECTION[arch] = (out[0], out[1], out[2] if len(out) > 2 else "")
+    return _QEMU_SELECTION[arch]
 AGENT_GUEST = "/usr/libexec/warmvm-agent"
 WW_TMP = "/private/tmp/.warmvm"
 TRANSPORT_ORDER = os.environ.get("WARMVM_TRANSPORT_ORDER", "virtio,esp,serial").split(",")
@@ -618,11 +593,12 @@ def launch_qemu(st):
     STATE.mkdir(parents=True, exist_ok=True)
     accel = os.environ.get("WARMVM_ACCEL", "hvf")
     cpu = "host" if accel != "tcg" else "max"
+    qemu_bin, fw, _fw_vars = _eden_qemu("arm64")
     args = [
-        "qemu-system-aarch64", "-machine", "virt,gic-version=3,highmem=on",
+        qemu_bin, "-machine", "virt,gic-version=3,highmem=on",
         "-accel", accel, "-cpu", cpu, "-m", "2G", "-smp", "1",
         "-display", "none", "-no-reboot", "-no-shutdown",
-        "-bios", f"{FW}/edk2-aarch64-code.fd",
+        "-bios", fw,
     ]
     probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:

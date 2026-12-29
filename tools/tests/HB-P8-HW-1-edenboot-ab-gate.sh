@@ -9,6 +9,7 @@ set -euo pipefail
 
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
+. "$ROOT/tools/lib/qemu.sh"
 cd "$ROOT"
 
 ARCH="both"
@@ -29,8 +30,6 @@ BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 COORD=$(CDPATH= cd -- "$ROOT/../coord" && pwd -P)
 SYSROOT_ARM64="${GATE_SYSROOT_ARM64:-$BUILD/sysroot-arm64}"
 SYSROOT_AMD64="${GATE_SYSROOT_AMD64:-$BUILD/sysroot-amd64}"
-FW_ARM64="${LADDER_FW:-/opt/homebrew/share/qemu/edk2-aarch64-code.fd}"
-FW_AMD64="${OVMF_CODE:-/opt/homebrew/share/qemu/edk2-x86_64-code.fd}"
 SMP="${P8_HW1_SMP:-2}"
 ARM64_TIMEOUT="${P8_HW1_ARM64_TIMEOUT:-240}"
 AMD64_TIMEOUT="${P8_HW1_AMD64_TIMEOUT:-420}"
@@ -271,10 +270,11 @@ run_arch_gate() {
     local mk_arch sysroot hfs_free fw timeout_s
     local base_img img1 img2 esp_off kernel_tmp
 
+    eden_qemu_select "$a" --firmware
     if [ "$a" = "arm64" ]; then
-        mk_arch="arm64"; sysroot="$SYSROOT_ARM64"; hfs_free=256; fw="$FW_ARM64"; timeout_s="$ARM64_TIMEOUT"
+        mk_arch="arm64"; sysroot="$SYSROOT_ARM64"; hfs_free=256; fw="$EDEN_QEMU_FW"; timeout_s="$ARM64_TIMEOUT"
     else
-        mk_arch="x86_64"; sysroot="$SYSROOT_AMD64"; hfs_free=640; fw="$FW_AMD64"; timeout_s="$AMD64_TIMEOUT"
+        mk_arch="x86_64"; sysroot="$SYSROOT_AMD64"; hfs_free=640; fw="$EDEN_QEMU_FW"; timeout_s="$AMD64_TIMEOUT"
     fi
 
     echo "=== Phase 2 ($a): Building real disk image ==="
@@ -299,14 +299,14 @@ run_arch_gate() {
 
     local qemu_args=()
     if [ "$a" = "arm64" ]; then
-        qemu_args=(qemu-system-aarch64 -M virt,gic-version=3,highmem=on -accel hvf -cpu host
+        qemu_args=("$EDEN_QEMU_BIN" -M virt,gic-version=3,highmem=on -accel hvf -cpu host
             -smp "$SMP" -m 2048 -nographic -no-reboot
             -drive "if=pflash,format=raw,readonly=on,file=$fw"
             -drive "if=none,id=hd0,format=raw,file=$img1"
             -device virtio-blk-pci,drive=hd0
             -device ramfb)
     else
-        qemu_args=(qemu-system-x86_64 -M q35 -cpu Penryn -accel tcg
+        qemu_args=("$EDEN_QEMU_BIN" -M q35 -cpu Penryn -accel tcg
             -smp "$SMP" -m 2048 -nographic -no-reboot
             -drive "if=pflash,format=raw,readonly=on,file=$fw"
             -drive "if=none,id=hd0,format=raw,file=$img1"
@@ -375,14 +375,14 @@ PLIST
     MTOOLS_SKIP_CHECK=1 mcopy -o -i "$img2@@$esp_off" "$OUT/EdenBoot-$a.plist" ::/EFI/EDEN/EdenBoot.plist
 
     if [ "$a" = "arm64" ]; then
-        qemu_args=(qemu-system-aarch64 -M virt,gic-version=3,highmem=on -accel hvf -cpu host
+        qemu_args=("$EDEN_QEMU_BIN" -M virt,gic-version=3,highmem=on -accel hvf -cpu host
             -smp "$SMP" -m 2048 -nographic -no-reboot
             -drive "if=pflash,format=raw,readonly=on,file=$fw"
             -drive "if=none,id=hd0,format=raw,file=$img2"
             -device virtio-blk-pci,drive=hd0
             -device ramfb)
     else
-        qemu_args=(qemu-system-x86_64 -M q35 -cpu Penryn -accel tcg
+        qemu_args=("$EDEN_QEMU_BIN" -M q35 -cpu Penryn -accel tcg
             -smp "$SMP" -m 2048 -nographic -no-reboot
             -drive "if=pflash,format=raw,readonly=on,file=$fw"
             -drive "if=none,id=hd0,format=raw,file=$img2"

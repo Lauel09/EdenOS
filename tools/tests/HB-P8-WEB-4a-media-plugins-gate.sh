@@ -161,13 +161,14 @@ run_qemu_arm64() {
     gate_release_lock
 
     gate_info "[arm64] Cold-booting QEMU HVF guest"
+    eden_qemu_select arm64 --firmware
     python3 - "$_out" << 'PYEOF'
 import os, select, shutil, subprocess, sys, time
 
 out = sys.argv[1]
 esp, hfs = os.path.join(out, "gate.esp.img"), os.path.join(out, "gate.hfs.img")
-qemu = shutil.which("qemu-system-aarch64") or "/opt/homebrew/bin/qemu-system-aarch64"
-bios = os.path.join(os.path.dirname(os.path.dirname(qemu)), "share/qemu/edk2-aarch64-code.fd")
+qemu = os.environ["EDEN_QEMU_BIN"]
+bios = os.environ["EDEN_QEMU_FW"]
 
 argv = [
     qemu, "-M", "virt,gic-version=3,highmem=on",

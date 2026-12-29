@@ -39,6 +39,7 @@ case "$ARCH_MODE" in
 esac
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
+. "$ROOT/tools/lib/qemu.sh"
 BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 COORD=$(CDPATH= cd -- "$ROOT/../coord" && pwd -P)
 TC="$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin"
@@ -178,7 +179,8 @@ run_arch_gate() {
         CLANG_TARGET="aarch64-apple-darwin19"
         EXTRA_CFLAGS=""
         MKIMG_ARCH="arm64"
-        FW="${LADDER_FW_ARM64:-/opt/homebrew/share/qemu/edk2-aarch64-code.fd}"
+        eden_qemu_select arm64 --firmware
+        FW="$EDEN_QEMU_FW"
         TIMEOUT_S="${METAL_GATE_TIMEOUT_ARM64:-240}"
     else
         SYSROOT="$BUILD/sysroot-amd64"
@@ -186,7 +188,8 @@ run_arch_gate() {
         CLANG_TARGET="x86_64-apple-darwin19"
         EXTRA_CFLAGS="-mno-avx -mno-avx2"
         MKIMG_ARCH="x86_64"
-        FW="${LADDER_FW_AMD64:-/opt/homebrew/share/qemu/edk2-x86_64-code.fd}"
+        eden_qemu_select amd64 --firmware
+        FW="$EDEN_QEMU_FW"
         TIMEOUT_S="${METAL_GATE_TIMEOUT_AMD64:-420}"
     fi
 
@@ -254,6 +257,7 @@ run_arch_gate() {
     release_lock
 
     echo "=== Cold booting $ARCH QEMU ==="
+    eden_qemu_select "$ARCH" --firmware
     /usr/bin/python3 - "$ARCH" "$IMG" "$FW" "$AOUT" "$TIMEOUT_S" << 'PYEOF'
 import os, re, select, subprocess, sys, time
 
@@ -265,7 +269,7 @@ hfs_img = img[:-4] + ".hfs.img"
 
 if arch == "arm64":
     qemu_cmd = [
-        "qemu-system-aarch64",
+        os.environ["EDEN_QEMU_BIN"],
         "-M", "virt,gic-version=3,highmem=on",
         "-accel", "hvf", "-cpu", "host", "-smp", "2", "-m", "2G",
         "-bios", fw, "-display", "none", "-serial", "stdio", "-monitor", "none",
@@ -279,7 +283,7 @@ if arch == "arm64":
     ]
 else:
     qemu_cmd = [
-        "qemu-system-x86_64",
+        os.environ["EDEN_QEMU_BIN"],
         "-M", "q35", "-cpu", "Penryn", "-m", "2G", "-accel", "tcg",
         "-vga", "none", "-device", "virtio-gpu-pci",
         "-drive", f"file={esp_img},format=raw,file.locking=off",

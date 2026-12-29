@@ -23,8 +23,6 @@
 #                    x86_64: the legacy q35/Penryn/OVMF path, unchanged.
 #   --loader PATH    UEFI loader to stage (default tools/bootloader/
 #                    BOOTAA64.EFI on arm64, BOOTX64.EFI on x86_64).
-#                    x86_64 only: the word xnu-loader builds and stages
-#                    tools/bootloader/xnu-loader instead of EdenBoot.
 #   --kernel PATH    Mach-O kernel (default ../build/sysroot-arm64/... on
 #                    arm64, ../build/sysroot/... on x86_64)
 #   --root-dir PATH  Directory to stage into Apple_HFS root.img (default: minimal / + sysroot userland)
@@ -163,6 +161,8 @@
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+. "$ROOT/tools/lib/qemu.sh"
+. "$ROOT/tools/lib/denim.sh"
 . "$ROOT/tools/lib/log.sh"
 LOG_COMPONENT=xnu-boot
 BUILD_DIR="$ROOT/../build"
@@ -241,7 +241,6 @@ CHECKPOINT=""
 CHECKPOINT_AFTER=""
 FROM_CHECKPOINT=""
 SERIAL_AFTER=""
-FW=${QEMU_FW_DIR:-/opt/homebrew/share/qemu}
 SYSROOT="$BUILD_DIR/sysroot"
 
 while [ $# -gt 0 ]; do
@@ -334,10 +333,6 @@ case $ARCH in
     *) log_fatal "--arch must be arm64 or x86_64, got '$ARCH'" 2 ;;
 esac
 LOADER_SRC=${LOADER_OPT:-"$ROOT/tools/bootloader/$LOADER_NAME"}
-if [ "$LOADER_OPT" = xnu-loader ]; then
-    [ "$ARCH" = x86_64 ] || log_fatal "--loader xnu-loader is x86_64-only" 2
-    LOADER_SRC=$BUILD_DIR/xnu-loader/BOOTX64.EFI
-fi
 
 if [ "$LAPTOP" = 1 ]; then
     [ "$USE_ROOT" = 1 ] || log_fatal "--laptop needs a root image (drop --no-root)" 2
@@ -378,13 +373,11 @@ fi
 
 [ -f "$KERNEL" ] || log_fatal "no kernel at $KERNEL (build it: tools/macbuild.sh --stage Kernel)" 2
 if [ "$IMAGE_ONLY" = 0 ]; then
-    if [ "$ARCH" = arm64 ]; then
-        [ -f "$FW/edk2-aarch64-code.fd" ] || \
-            log_fatal "missing firmware $FW/edk2-aarch64-code.fd (set QEMU_FW_DIR)" 2
-    else
-        for f in "$FW/edk2-x86_64-code.fd" "$FW/edk2-i386-vars.fd"; do
-            [ -f "$f" ] || log_fatal "missing firmware $f (set QEMU_FW_DIR)" 2
-        done
+    eden_qemu_select "$ARCH" --firmware
+    [ -f "$EDEN_QEMU_FW" ] || log_fatal "missing firmware $EDEN_QEMU_FW (set EDEN_QEMU_${ARCH} or QEMU_FW_DIR)" 2
+    if [ "$ARCH" != arm64 ]; then
+        [ -n "$EDEN_QEMU_FW_VARS" ] && [ -f "$EDEN_QEMU_FW_VARS" ] || \
+            log_fatal "missing firmware variable store for $EDEN_QEMU_FW (set EDEN_FW_VARS_AMD64 or QEMU_FW_DIR)" 2
     fi
 fi
 if [ -n "$SERIAL_INPUT" ]; then
@@ -494,10 +487,6 @@ if [ "$BUILD" = 1 ]; then
         else
             log_fatal "no arm64 loader at $LOADER_SRC (pass --loader PATH to an existing BOOTAA64.EFI)" 2
         fi
-    elif [ "$LOADER_OPT" = xnu-loader ]; then
-        sh "$ROOT/tools/bootloader/xnu-loader/build.sh" -q -o "$LOADER_SRC" ||
-            log_fatal "building xnu-loader failed (tools/bootloader/xnu-loader/build.sh)" 2
-        log_info "xnu-loader built ($LOADER_SRC)"
     else
         # Z8: the loader is a pure function of its sources + build.sh.
         # Reuse it while all inputs are older.
@@ -541,9 +530,9 @@ chmod -R u+rwX "$OUT/fat"
 # when the firmware directory ships it.
 if [ "$IMAGE_ONLY" = 0 ]; then
     if [ "$ARCH" = arm64 ]; then
-        [ -f "$FW/edk2-aarch64-vars.fd" ] && cp "$FW/edk2-aarch64-vars.fd" "$OUT/vars.fd"
+        [ -n "$EDEN_QEMU_FW_VARS" ] && [ -f "$EDEN_QEMU_FW_VARS" ] && cp "$EDEN_QEMU_FW_VARS" "$OUT/vars.fd"
     else
-        cp "$FW/edk2-i386-vars.fd" "$OUT/vars.fd"
+        cp "$EDEN_QEMU_FW_VARS" "$OUT/vars.fd"
     fi
 fi
 
@@ -554,10 +543,8 @@ fi
 
 ensure_denim_stamp() {
     _stampbin="$OUT/.stamp-denim"
-    _denim=$(command -v denim 2>/dev/null || true)
-    [ -n "$_denim" ] || _denim="$HOME/.local/bin/denim"
-    [ -x "$_denim" ] ||
-        log_fatal "EDEN_STAMP=denim needs the denim compiler (~/.local/bin/denim)" 2
+    eden_denim_select || exit 2
+    _denim=$EDEN_DENIM_BIN
     _stale=0
     [ -x "$_stampbin" ] || _stale=1
     if [ "$_stale" = 0 ]; then
@@ -583,10 +570,8 @@ run_stamp() {
 
 ensure_denim_symaudit() {
     _symbin="$OUT/.symaudit-denim"
-    _denim=$(command -v denim 2>/dev/null || true)
-    [ -n "$_denim" ] || _denim="$HOME/.local/bin/denim"
-    [ -x "$_denim" ] ||
-        log_fatal "EDEN_SYMAUDIT=denim needs the denim compiler (~/.local/bin/denim)" 2
+    eden_denim_select || exit 2
+    _denim=$EDEN_DENIM_BIN
     _stale=0
     [ -x "$_symbin" ] || _stale=1
     if [ "$_stale" = 0 ]; then
@@ -1096,10 +1081,8 @@ fi
 
 ensure_denim_usbdisk() {
     _usbdiskbin="$OUT/usbdisk-denim"
-    _denim=$(command -v denim 2>/dev/null || true)
-    [ -n "$_denim" ] || _denim="$HOME/.local/bin/denim"
-    [ -x "$_denim" ] ||
-        log_fatal "EDEN_USBDISK=denim needs the denim compiler (~/.local/bin/denim)" 1
+    eden_denim_select || exit 1
+    _denim=$EDEN_DENIM_BIN
     _stale=0
     [ -x "$_usbdiskbin" ] || _stale=1
     if [ "$_stale" = 0 ]; then
@@ -1199,23 +1182,20 @@ if [ "$ARCH" = arm64 ]; then
     [ "${XNU_BOOT_ACCEL:-}" != "" ] && XNU_ACCEL=$XNU_BOOT_ACCEL
     [ "$XNU_ACCEL" = tcg ] && [ "$CPU_SET" = 0 ] && CPU=max
     log_info "arm64 QEMU accel $XNU_ACCEL cpu $CPU mem ${QEMU_MEM}M machine virt,gic-version=3,highmem=on"
-    set -- qemu-system-aarch64 -machine virt,gic-version=3,highmem=on \
+    eden_qemu_select arm64 --firmware
+    set -- "$EDEN_QEMU_BIN" -machine virt,gic-version=3,highmem=on \
         -accel "$XNU_ACCEL" -cpu "$CPU" -m "$QEMU_MEM" -smp "$QEMU_SMP" \
         -display "${XNU_BOOT_DISPLAY:-none}" -no-reboot -no-shutdown \
-        -drive if=pflash,format=raw,readonly=on,file="$FW/edk2-aarch64-code.fd" \
+        -drive if=pflash,format=raw,readonly=on,file="$EDEN_QEMU_FW" \
         $PFLASH1 $ESPDRIVE \
         -device virtio-rng-device
 else
-    set -- qemu-system-x86_64 -machine q35 -cpu "$CPU" -m "$QEMU_MEM" -smp "$QEMU_SMP" \
+    eden_qemu_select amd64 --firmware
+    set -- "$EDEN_QEMU_BIN" -machine q35 -cpu "$CPU" -m "$QEMU_MEM" -smp "$QEMU_SMP" \
         -display "${XNU_BOOT_DISPLAY:-none}" -no-reboot -no-shutdown \
-        -drive if=pflash,format=raw,readonly=on,file="$FW/edk2-x86_64-code.fd" \
+        -drive if=pflash,format=raw,readonly=on,file="$EDEN_QEMU_FW" \
         $PFLASH1 $ESPDRIVE \
         -device virtio-rng-pci
-fi
-# xnu-loader refuses to copy the kernel over firmware memory, and OVMF marks
-# 0x800000 ACPI NVS while S3 is enabled
-if [ "$LOADER_OPT" = xnu-loader ]; then
-    set -- "$@" -global ICH9-LPC.disable_s3=1
 fi
 if [ -n "$ROOT_IMG" ]; then
     # B4: `snapshot=on` is QEMU's per-drive discard-on-exit overlay.  Scope it

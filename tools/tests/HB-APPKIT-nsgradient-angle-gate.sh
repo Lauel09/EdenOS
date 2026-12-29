@@ -55,24 +55,6 @@ fi
 [ "$GATE_ARCHES" = "arm64" ] \
     || gate_die "Guest VM boots are restricted to --arch arm64 only (got: $GATE_ARCHES)"
 
-find_edk2() {
-    _qbin="$1"
-    _fname="$2"
-    _qdir=$(dirname -- "$_qbin")
-    for _cand in \
-        "$_qdir/../share/qemu/$_fname" \
-        "/usr/local/share/qemu/$_fname" \
-        "/usr/share/qemu/$_fname" \
-        "/usr/share/edk2/aarch64/$_fname" \
-        "/usr/share/edk2/ovmf/$_fname"; do
-        if [ -r "$_cand" ]; then
-            echo "$_cand"
-            return 0
-        fi
-    done
-    return 1
-}
-
 BOOTSLOT=""
 acquire_bootslot() {
     while true; do
@@ -107,9 +89,9 @@ _ld="$GATE_TC/usr/bin/ld64"
 [ -x "$_clang" ] || gate_die "EdenOS clang missing: $_clang"
 [ -x "$_ld" ] || gate_die "EdenOS ld64 missing: $_ld"
 
-_qbin=$(command -v qemu-system-aarch64 2>/dev/null || true)
-[ -n "$_qbin" ] || gate_die "qemu-system-aarch64 not found in PATH"
-_edk2=$(find_edk2 "$_qbin" "edk2-aarch64-code.fd") || gate_die "edk2-aarch64-code.fd not found"
+eden_qemu_select arm64 --firmware
+_qbin="$EDEN_QEMU_BIN"
+_edk2="$EDEN_QEMU_FW"
 
 cleanup_gate() {
     if [ -f "$_out/qemu.pid" ]; then

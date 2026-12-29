@@ -561,9 +561,9 @@ static NSUserDefaults* stdUserDefaults = nil;
 	   if(_dictionaryRep==nil)
 		_dictionaryRep=[[self _buildDictionaryRep] retain];
 
-		dictRep = _dictionaryRep;
+		dictRep = [_dictionaryRep retain];
 	}
-	return dictRep;
+	return [dictRep autorelease];
 }
 
 -(void)registerDefaults:(NSDictionary *)values {
@@ -803,23 +803,42 @@ static NSUserDefaults* stdUserDefaults = nil;
 	
 }
 
+-(void)_postDidChangeNotification {
+   [[NSNotificationCenter defaultCenter] postNotificationName:NSUserDefaultsDidChangeNotification object:self];
+}
+
+-(void)_setValue:value forKey:(NSString *)key {
+   NSDictionary *oldDictionaryRep=nil;
+
+   @synchronized(self) {
+      if (value != nil) {
+         [[self persistantDomain] setObject:value forKey:key];
+      } else {
+         [[self persistantDomain] removeObjectForKey:key];
+      }
+      oldDictionaryRep=_dictionaryRep;
+      _dictionaryRep=nil;
+   }
+
+   [oldDictionaryRep release];
+   [self _postDidChangeNotification];
+}
+
 -(void)setObject:value forKey:(NSString *)key {
-	@synchronized(self) {
-        // We'll remove from the persistant domain the values that are equal to the registered one
-        // Cocoa does that - even if the method documentation says nothing about it
-        if ([value isEqual:[[_domains objectForKey:NSRegistrationDomain] objectForKey:key]]) {
-            value = nil;
-        }
-        if (value) {
-            [[self persistantDomain] setObject:value forKey:key];
-        } else {
-            [[self persistantDomain] removeObjectForKey:key];
-        }
-	   [_dictionaryRep autorelease];
-	   _dictionaryRep=nil;
-	   
-	   [[NSNotificationCenter defaultCenter] postNotificationName:NSUserDefaultsDidChangeNotification object:self];
-	}
+   id registered=nil;
+
+   @synchronized(self) {
+      registered=[[[_domains objectForKey:NSRegistrationDomain] objectForKey:key] retain];
+   }
+
+   // We'll remove from the persistant domain the values that are equal to the registered one
+   // Cocoa does that - even if the method documentation says nothing about it
+   if ([value isEqual:registered]) {
+      value=nil;
+   }
+   [registered release];
+
+   [self _setValue:value forKey:key];
 }
 
 -(void)setBool:(BOOL)value forKey:(NSString *)defaultName {
@@ -839,13 +858,7 @@ static NSUserDefaults* stdUserDefaults = nil;
 }
 
 -(void)removeObjectForKey:(NSString *)key {
-	@synchronized(self) {
-	   [[self persistantDomain] removeObjectForKey:key];
-	   [_dictionaryRep release];
-	   _dictionaryRep=nil;
-	   
-	   [[NSNotificationCenter defaultCenter] postNotificationName:NSUserDefaultsDidChangeNotification object:self];
-	}
+   [self _setValue:nil forKey:key];
 }
 
 -(BOOL)objectIsForcedForKey:(NSString *)key {

@@ -11,6 +11,7 @@ set -euo pipefail
 
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
+. "$ROOT/tools/lib/qemu.sh"
 cd "$ROOT"
 
 ARCH="both"
@@ -34,8 +35,6 @@ TC="$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xcto
 SDK_ARM64="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
 SYSROOT_ARM64="${GATE_SYSROOT_ARM64:-$BUILD/sysroot-arm64}"
 SYSROOT_AMD64="${GATE_SYSROOT_AMD64:-$BUILD/sysroot-amd64}"
-FW_ARM64="${LADDER_FW:-/opt/homebrew/share/qemu/edk2-aarch64-code.fd}"
-FW_AMD64="${OVMF_CODE:-/opt/homebrew/share/qemu/edk2-x86_64-code.fd}"
 PROBE_SRC="$ROOT/tools/tests/HB-L4-diskarbitration-probe.c"
 SMP="${DA_SMP:-4}"
 ARM64_TIMEOUT="${DA_ARM64_TIMEOUT:-240}"
@@ -540,8 +539,9 @@ run_arch() {
     local guest_cmd="/bin/sh /usr/local/bin/HB-L4-diskarbitration-guest.sh"
 
     if [ "$arch_tag" = "arm64" ]; then
-        local qargs=(qemu-system-aarch64 -M virt,gic-version=3,highmem=on -accel hvf -cpu host
-            -m 2G -smp "$SMP" -bios "$FW_ARM64"
+        eden_qemu_select arm64 --firmware
+        local qargs=("$EDEN_QEMU_BIN" -M virt,gic-version=3,highmem=on -accel hvf -cpu host
+            -m 2G -smp "$SMP" -bios "$EDEN_QEMU_FW"
             -drive "if=none,id=root,format=raw,cache=writeback,file=$img"
             -device virtio-blk-pci,drive=root,disable-legacy=on
             -drive "if=none,id=scratch,format=raw,cache=writeback,file=$scratch"
@@ -552,8 +552,9 @@ run_arch() {
         release_bootslot
         verify_guest_arch arm64 "$ser" "RELEASE_ARM64_QEMU_VIRT"
     else
-        local qargs=(qemu-system-x86_64 -M q35 -cpu Penryn -smp "$SMP" -m 2G -accel tcg
-            -drive "if=pflash,format=raw,readonly=on,file=$FW_AMD64"
+        eden_qemu_select amd64 --firmware
+        local qargs=("$EDEN_QEMU_BIN" -M q35 -cpu Penryn -smp "$SMP" -m 2G -accel tcg
+            -drive "if=pflash,format=raw,readonly=on,file=$EDEN_QEMU_FW"
             -drive "if=none,id=root,format=raw,cache=writeback,file=$img"
             -device virtio-blk-pci,drive=root,disable-legacy=on
             -drive "if=none,id=scratch,format=raw,cache=writeback,file=$scratch"

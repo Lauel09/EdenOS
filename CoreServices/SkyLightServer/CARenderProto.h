@@ -210,6 +210,8 @@
 #define CA_DESKTOP_ACT_QUERY 3u
 #define CA_DESKTOP_ACT_LOGIN_SCREEN 4u
 #define CA_DESKTOP_ACT_INPUT_STATE 5u
+#define CA_DESKTOP_ACT_POINTER_WARP 6u
+#define CA_DESKTOP_ACT_POINTER_ASSOCIATE 7u
 
 /* Display properties actions (CA_MSG_DISPLAY_PROPERTIES) */
 #define CA_DISP_PROP_GET 0u
@@ -424,7 +426,15 @@ typedef struct ca_msg_desktop_ctrl_req {
     uint32_t action;
     uint32_t flags;
     char label[CA_TITLE_MAX];
+    float arg_x; /* POINTER_WARP: logical points, top-left */
+    float arg_y;
+    int32_t arg_i; /* POINTER_ASSOCIATE: 0/1 */
 } ca_msg_desktop_ctrl_req_t;
+
+_Static_assert(offsetof(ca_msg_desktop_ctrl_req_t, arg_x) == 96u,
+               "ca_msg_desktop_ctrl_req_t.arg_x offset changed");
+_Static_assert(sizeof(ca_msg_desktop_ctrl_req_t) == 108u,
+               "ca_msg_desktop_ctrl_req_t layout changed");
 
 typedef struct ca_msg_desktop_ctrl_rep {
     mach_msg_header_t header;
@@ -443,6 +453,15 @@ typedef struct ca_msg_desktop_ctrl_rep {
     uint32_t input_buttons;
     uint64_t input_flags;
     uint64_t input_keys[2];
+    /* Pointer state from the same server snapshot.  cursor_x/y stay backing
+     * pixels for existing desktop clients; cursor_x_pt/y_pt are logical
+     * points.  mouse_delta is the last pointer-motion delta in backing pixels. */
+    float cursor_x_pt;
+    float cursor_y_pt;
+    float backing_scale;
+    int32_t mouse_delta_x;
+    int32_t mouse_delta_y;
+    uint32_t pointer_associated;
 } ca_msg_desktop_ctrl_rep_t;
 
 _Static_assert(offsetof(ca_msg_desktop_ctrl_rep_t, input_buttons) == 60u,
@@ -451,7 +470,9 @@ _Static_assert(offsetof(ca_msg_desktop_ctrl_rep_t, input_flags) == 64u,
                "ca_msg_desktop_ctrl_rep_t.input_flags offset changed");
 _Static_assert(offsetof(ca_msg_desktop_ctrl_rep_t, input_keys) == 72u,
                "ca_msg_desktop_ctrl_rep_t.input_keys offset changed");
-_Static_assert(sizeof(ca_msg_desktop_ctrl_rep_t) == 88u,
+_Static_assert(offsetof(ca_msg_desktop_ctrl_rep_t, cursor_x_pt) == 88u,
+               "ca_msg_desktop_ctrl_rep_t.cursor_x_pt offset changed");
+_Static_assert(sizeof(ca_msg_desktop_ctrl_rep_t) == 112u,
                "ca_msg_desktop_ctrl_rep_t layout changed");
 
 /* Cursor bitmap (CA_MSG_CURSOR_SET, one-way): premultiplied RGBA rows,

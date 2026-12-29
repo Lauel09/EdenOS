@@ -6,6 +6,7 @@ set -eu
 
 . "$(dirname -- "$0")/lib/gate-common.sh"
 gate_init "P1-HW-2-symaudit-weak" "$@"
+. "$GATE_ROOT/tools/lib/denim.sh"
 
 HOST_OS=$(uname -s)
 [ "$HOST_OS" = "Darwin" ] || gate_die "This gate requires macOS host dyld/otool/nm/dyld_info"
@@ -16,28 +17,8 @@ command -v nm >/dev/null 2>&1 || gate_die "nm not found"
 command -v dyld_info >/dev/null 2>&1 || gate_die "dyld_info not found"
 command -v python3 >/dev/null 2>&1 || gate_die "python3 not found"
 
-find_denim() {
-    if [ -n "${DENIM:-}" ] && [ -x "$DENIM" ]; then
-        printf '%s\n' "$DENIM"
-        return 0
-    fi
-    _d=$(command -v denim 2>/dev/null || true)
-    if [ -n "$_d" ] && [ -x "$_d" ]; then
-        printf '%s\n' "$_d"
-        return 0
-    fi
-    if [ -x "$HOME/.local/bin/denim" ]; then
-        printf '%s\n' "$HOME/.local/bin/denim"
-        return 0
-    fi
-    if [ -x "$GATE_BUILD/denim/bin/denim" ]; then
-        printf '%s\n' "$GATE_BUILD/denim/bin/denim"
-        return 0
-    fi
-    return 1
-}
-
-DENIM_BIN=$(find_denim) || gate_die "denim compiler not found (checked DENIM, PATH, \$HOME/.local/bin/denim, \$GATE_BUILD/denim/bin/denim)"
+eden_denim_select || exit 1
+DENIM_BIN=$EDEN_DENIM_BIN
 
 FIXTURE="$GATE_OUT/fixture"
 SYMAUDIT_PY="$GATE_ROOT/tools/symaudit.py"

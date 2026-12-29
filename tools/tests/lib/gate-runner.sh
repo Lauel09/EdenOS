@@ -94,21 +94,6 @@ RUNNER_LIST="${RUNNER_LIST:-$GATE_ROOT/tools/tests/lib/gate-runner-tests.list}"
 [ -f "$RUNNER_LIST" ] || gate_die "Test list not found: $RUNNER_LIST"
 HOST_SDK=$(xcrun --show-sdk-path)
 
-find_in_prefix() {
-    _sub="$1"; _name="$2"; _test="$3"
-    if [ "$_test" = "-x" ] && command -v "$_name" >/dev/null 2>&1; then
-        command -v "$_name"; return 0
-    fi
-    _bp=""
-    command -v brew >/dev/null 2>&1 && _bp=$(brew --prefix 2>/dev/null || true)
-    for _dir in ${_bp:+"$_bp/$_sub"} "/usr/local/$_sub" "/usr/$_sub"; do
-        if [ "$_test" "$_dir/$_name" ]; then
-            echo "$_dir/$_name"; return 0
-        fi
-    done
-    gate_die "Required asset not found: $_name"
-}
-
 trim() { printf '%s' "$1" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//'; }
 
 fw_flags_for() {
@@ -211,13 +196,9 @@ fi
 # Phase 2: Single-boot QEMU driver
 run_qemu_suite() {
     _arch="$1"; _esp="$2"; _hfs="$3"; _outdir="$4"; _timeout="$5"; shift 5
-    if [ "$_arch" = "arm64" ]; then
-        _qemu=$(find_in_prefix bin qemu-system-aarch64 -x)
-        _bios=$(find_in_prefix share/qemu edk2-aarch64-code.fd -f)
-    else
-        _qemu=$(find_in_prefix bin qemu-system-x86_64 -x)
-        _bios=$(find_in_prefix share/qemu edk2-x86_64-code.fd -f)
-    fi
+    eden_qemu_select "$_arch" --firmware
+    _qemu="$EDEN_QEMU_BIN"
+    _bios="$EDEN_QEMU_FW"
     /usr/bin/python3 - "$_arch" "$_qemu" "$_bios" "$_esp" "$_hfs" \
         "$_outdir/serial.log" "$_outdir/serial.clean.log" "$_outdir/qemu.stderr" "$_outdir" "$_timeout" "$@" <<'PY'
 import os, re, select, subprocess, sys, time

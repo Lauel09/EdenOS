@@ -68,11 +68,8 @@ int main(int argc, const char **argv)
     NSString *cwd = [NSString stringWithCString:buf];
 
     LSLaunchURLSpec spec;
-    spec.appURL = NULL;
-    spec.itemURLs = NULL;
-    spec.asyncRefCon = 0;
-    spec.passThruParams = 0;
-    spec.launchFlags = kLSLaunchDefaults|kLSALaunchTaskEnvIsValid;
+    memset(&spec, 0, sizeof(spec));
+    spec.launchFlags = kLSLaunchDefaults;
 
     while(arg = [args nextObject]) {
         // -a, -b, -e, -t, -f and -R are mutually exclusive
@@ -121,7 +118,6 @@ int main(int argc, const char **argv)
             ++here;
             NSRange r = NSMakeRange(here, (argc - here));
             taskArgs = [argv_ subarrayWithRange:r];
-            spec.launchFlags |= kLSALaunchTaskArgsIsValid;
             break;
         } else if([arg isEqualToString:@"--env"]) {
             NSString *var = [args nextObject];
@@ -172,10 +168,9 @@ int main(int argc, const char **argv)
         openOutputPipe(stderrPipe, 2);
 
     spec.itemURLs = (CFArrayRef)itemURLs;
-    spec.taskArgs = (CFArrayRef)taskArgs;
-    spec.taskEnv = (CFDictionaryRef)taskEnv;
 
-    OSStatus rc = LSOpenFromURLSpec(&spec, NULL);
+    OSStatus rc = _LSOpenFromURLSpecWithTaskOptions(
+        &spec, (CFArrayRef)taskArgs, (CFDictionaryRef)taskEnv, NULL);
     switch(rc) {
     case kLSServerCommunicationErr:
         fprintf(stderr, "An error occurred communicating with the LaunchServices database\n");

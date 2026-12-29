@@ -149,8 +149,7 @@ with the token surviving in all three.
 ### Properties deliberately not published (recorded, not guessed)
 
 The census marks five rows `optional`: `/chosen/boot-uuid` (boot.efi only
-publishes it when a `boot-uuid` boot argument is present — `PD-main
-xnu-loader/src/devtree.c:869`), `/efi/platform/ARTFrequency` and
+publishes it when a `boot-uuid` boot argument is present), `/efi/platform/ARTFrequency` and
 `TSCFrequency` (CPU/firmware-measured; XNU 19.6.0 `tsc.c:184` reads only
 ARTFrequency and falls back to MSR ratios), `apple-coprocessor-version`
 (no coprocessor on this platform) and `system-id` (E5 owns `IOPlatformUUID`
@@ -158,8 +157,8 @@ publication). Publishing fabricated values here would violate the
 `INFO_NEEDED` rule; each remains listed with its source line in the census.
 
 `/efi/configuration-table` now gets one child per EFI configuration-table
-entry, with canonical GUID name, 16-byte `guid`, 8-byte `table` and ACPI
-`alias` (`PD-main xnu-loader/src/devtree.c:1175-1219`). `/options` is
+entry, with canonical GUID name, 16-byte `guid`, 8-byte `table` and an
+`alias` for ACPI and SMBIOS entries. `/options` is
 published for the platform-UUID fallback (`Apple: xnu-6153.141.1/iokit/Kernel/IOPlatformExpert.cpp:1062`).
 
 `/defaults` was tried and reverted in the same leg: its mere presence makes
