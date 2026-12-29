@@ -55,7 +55,7 @@ done
 printf 'W3 %s %s\n' "$$" "$(date +%s)" > "$COORD/$SLOT/owner"
 printf 'w3-realboot: took %s, outdir %s\n' "$SLOT" "$OUT"
 
-eden_qemu_select amd64
+eden_qemu_select amd64 --firmware
 sh "$ROOT/tools/bootcheck.sh" --profile real --uefi --outdir "$OUT" \
         --json "$OUT/verdict.json" "$IMAGE" "$@"
 rc=$?

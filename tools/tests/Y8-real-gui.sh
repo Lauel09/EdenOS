@@ -80,7 +80,7 @@ fi
 # App prints W1-APPKIT-WIN-OK then keeps the window up for 25 s, so bootcheck
 # stops its poll loop as soon as that marker appears and screenshots the live
 # window.  The default real-profile EXPECT_RE (loader, BSD root, hfs) is kept.
-eden_qemu_select amd64
+eden_qemu_select amd64 --firmware
 note "booting with bootcheck --profile real --screenshot"
     tools/bootcheck.sh --profile real --uefi \
         --outdir "$OUT/boot" --json "$OUT/boot/verdict.json" \
