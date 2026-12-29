@@ -62,7 +62,7 @@ One shared kernel graphics substrate (`MPL-2.0` + MIT/BSD DRM uAPI headers) serv
 
 - **Memory (`IOSurfaceRoot` + `EdenGPUBuffer`):** One 16 KiB-aligned backing object shared by CPU `IOSurface`, Vulkan, Metal, OpenGL, VideoToolbox, and display scanout.
 - **Sync (`EdenSyncObj`):** One timeline fence primitive shared across GPU queues, `CAMetalLayer`, and `SkyLightServer`.
-- **Display (`EdenDisplay` / `SLDisplayBackend`):** Single display interface for modesetting, atomic page-flip, VBlank notification, hardware cursor, and brightness (`IODisplay`), cleanly handing over from `IOGOPFramebuffer` and reverting on failure.
+- **Display (`EdenDisplay` / `SLDisplayBackend`):** Single display interface for modesetting, atomic page-flip, VBlank notification, and hardware cursor (brightness belongs to `IODisplay` only), cleanly handing over from `IOGOPFramebuffer` and reverting on failure.
 
 ### 3.3 Direct Comparison with PureDarwin `fbsdkpi` (`Docs/research/puredarwin-core.md`)
 

@@ -31,7 +31,7 @@ EdenGPUCore: IOSurfaceRoot + EdenGPUBuffer | EdenSyncObj | EdenDisplay
 ```
 
 ### One Owner Per Fact
-- **Display (`EdenDisplay` / `SLDisplayBackend`):** One interface for modesetting, atomic page-flip/present, VBlank delivery, hardware cursor, and brightness (`IODisplay`). Backed by `IOVirtIOGPU`, `EdenIntelDRM`, `IOGOPFramebuffer`, and designed to fit future Nvidia and Apple GPUs without planning those drivers here. Reuse `SLDisplayBackend` from `tracks/gpu-drivers` after review; drop `EdenIntelGfx`.
+- **Display (`EdenDisplay` / `SLDisplayBackend`):** One interface for modesetting, atomic page-flip/present, VBlank delivery, and hardware cursor (brightness belongs to `IODisplay` only). Backed by `IOVirtIOGPU`, `EdenIntelDRM`, `IOGOPFramebuffer`, and designed to fit future Nvidia and Apple GPUs without planning those drivers here. Reuse `SLDisplayBackend` from `58f5064490` refactored per review (do not copy `42c09bf383`); drop `EdenIntelGfx`.
 - **GPU memory (`IOSurfaceRoot` + `EdenGPUBuffer`):** One 16 KiB-aligned physical backing object shared across CPU `IOSurface`, Vulkan (`Venus`/`ANV`/`SwiftShader`), Metal (`Indium`), OpenGL (`Zink`), `VideoToolbox`, and display scanout. Cross-process sharing uses Mach send rights (`IOSurfaceCreateMachPort`).
 - **Synchronization (`EdenSyncObj`):** One timeline fence primitive shared across `MTLEvent`/`MTLSharedEvent`, Vulkan semaphores, `CAMetalLayer`, and `SkyLightServer`. Buffers stay pinned until all holders release their references and active GPU fences retire.
 - **Driver selection (`libvulkan.1.dylib`):** One place querying `IORegistry` `EdenGPUAccelerator` properties (`VulkanICDPath`, `IsHardware`); `SkyLightServer`, `Metal`, `OpenGL`, and `VideoToolbox` query the loader rather than checking `"venus"`.
@@ -48,6 +48,11 @@ EdenGPUCore: IOSurfaceRoot + EdenGPUBuffer | EdenSyncObj | EdenDisplay
 - **Readable laptop logs:** Early `ravyn_klog()` writes to the kernel ring buffer; `org.edenos.laptop-log` flushes `kernel.log`, `devices.log`, and `current_boot.log` to `RAVYNUSB:/ravyn/logs/` without touching internal NVMe.
 
 ## 4. Ordered PR Plan (<= 3,000 LOC Own Code per PR; Imports in Separate Commits)
+
+0. **Step 8a — macOS Venus QEMU small Vulkan proof (#450, PR #9)** *(Can start now; needs nothing from PR 6 or PR 7; no `SkyLightServer`)*
+   - Result: Proves whether host-GPU Vulkan works inside QEMU on macOS before investing in the guest zero-copy bridge.
+   - Scope: Build the special Venus-capable QEMU on macOS (approved for this proof only) and run a small standalone Vulkan test program inside the VM. If it does not pass after a short, fixed effort, stop and report.
+   - Test: Standalone VM Vulkan triangle/compute proof passes under Venus QEMU.
 
 1. **PR 1 — CPU desktop smoothness (#447)** *(Touches `SkyLightServer`; coordinate with Dock work)*
    - Result: Measurably smoother CPU desktop on VM and laptop.
@@ -84,13 +89,13 @@ EdenGPUCore: IOSurfaceRoot + EdenGPUBuffer | EdenSyncObj | EdenDisplay
 
 7. **PR 7 — Driver-neutral GPU & display KPI (#450, #451)** *(Depends on PR 4; no `SkyLightServer` switch yet)*
    - Result: Single display/memory/sync contract and hardware-agnostic Vulkan ICD selection.
-   - Scope: Add `EdenGPUCore` (`EdenGPUBuffer`, `EdenSyncObj`, `EdenDisplay`); review & reuse `SLDisplayBackend` from `tracks/gpu-drivers` (drop `EdenIntelGfx`); remove hardcoded `"venus"` checks in `libvulkan.1.dylib` and `OpenGL.c`; add `eden_gpu=off` boot-arg.
-   - Test: Mock `EdenGPUAccelerator` test verifies non-Venus HW ICD selection and `eden_gpu=off` fallback.
+   - Scope: Add `EdenGPUCore` (`EdenGPUBuffer`, `EdenSyncObj`, `EdenDisplay`; do not copy `42c09bf383`); cherry-pick `SLDisplayBackend.{h,c}` + `gpu6_display_backend_test.c` from `58f5064490` (drop `EdenIntelGfx`) and refactor per review: IORegistry `EdenDisplay`/`EdenGPUPriority` discovery (no hardcoded service names), remove `raw_conn()` and brightness (owned by `IODisplay` only), add page-flip/VBlank/capability gating/negative-origin rect clipping/flush error return/wired runtime fallback; remove hardcoded `"venus"` checks in `libvulkan.1.dylib` and `OpenGL.c`; add `eden_gpu=off`; update `SkyLightServer/Makefile` and `HB-P2-LIVE-*` gate scripts.
+   - Test: Mock `EdenGPUAccelerator` + updated `SLDisplayBackend` host tests verify priority discovery, clipping, fallback, non-Venus HW ICD selection, and `eden_gpu=off`.
 
-8. **PR 8 — macOS Venus QEMU proof & zero-copy `IOSurface` bridge (#450, PR #9)** *(Depends on PR 6, 7; no `SkyLightServer`)*
-   - Result: Hardware Vulkan runs in the VM and shares `IOSurface` buffers zero-copy across Metal, OpenGL, and Vulkan.
-   - Scope: **Step 8a (hard stop gate):** build Venus-capable QEMU on macOS and prove Vulkan inside the VM with a small standalone test program — **stop and report if this fails**. **Step 8b:** wire `EdenGPUBuffer` & timeline `sync_ops` in `vn_renderer_eden.c`, `eden_vk_iosurface.c`, `OpenGL.c`, and `indium_bridge.cpp`.
-   - Test: Standalone Venus VM Vulkan triangle/compute proof, then cross-process `IOSurface` Metal/GL→Vulkan CRC test with 0 CPU pixel copies.
+8. **PR 8b — Zero-copy `IOSurface`↔Vulkan/Metal/OpenGL bridge (#450, PR #9)** *(Depends on Step 8a, PR 6, PR 7; no `SkyLightServer`)*
+   - Result: Hardware Vulkan in the VM shares `IOSurface` buffers zero-copy across Metal, OpenGL, and Vulkan.
+   - Scope: Wire `EdenGPUBuffer` & timeline `sync_ops` in `vn_renderer_eden.c`, `eden_vk_iosurface.c`, `OpenGL.c`, and `indium_bridge.cpp`.
+   - Test: Cross-process `IOSurface` Metal/GL→Vulkan CRC test passes under Venus QEMU with 0 CPU pixel copies.
 
 9. **PR 9 — Zero-copy Vulkan compositor & `#31` parity (#450, PR #9, #31)** *(Depends on PR 5, 7, 8; touches `SkyLightServer` — coordinate with Dock/theme)*
    - Result: Locked 60 Hz tear-free GPU desktop in the VM with Dual-Kawase blur (incl. menu bar), GPU NV12 video, `#31` parity, and automatic CPU fallback. Access checks are part of this work.
@@ -145,17 +150,17 @@ GPU p95 composite+present targets at 60 Hz (`16.67 ms` budget); CPU path targets
 
 1. **LinuxKPI / WTL shim mismatch on EdenOS XNU or Gen11 execlists:** Stop at **PR 11** if any of the six Route B gate tests fail to converge; pivot PR 10–13 to OpenBSD `drm` (`856edbc`). PR 1–9 and PR 12 (Mesa `ANV`) stay intact behind `EdenGPUCore`.
 2. **Ice Lake eDP display handover (`i915/display/`, DP AUX, OpRegion/VBT) causes black screen:** Stop at **PR 13**. Keep `i915` display behind `eden_intel_display=1` until 10 consecutive cold boots pass on Aspire 5; PR 12 (ANV) still works over `IOGOPFramebuffer` + PR #437 backlight.
-3. **macOS Venus QEMU host stack (`virglrenderer` + `KosmicKrisp`/`MoltenVK` + 16 KiB pages):** Stop at **PR 8a** (small standalone VM Vulkan proof) and report before modifying `SkyLightServer` (PR 9). Fallback options: switch host ICD (`KosmicKrisp` ↔ `MoltenVK`) or use `BLOB_MEM_GUEST` in VM while keeping `EdenGPUBuffer` unchanged for bare metal.
+3. **macOS Venus QEMU host stack (`virglrenderer` + `KosmicKrisp`/`MoltenVK` + 16 KiB pages):** Stop at **Step 8a** (standalone VM Vulkan proof, which runs first with no dependencies on PR 6 or PR 7) and report if it does not pass after a short, fixed effort. Fallback options: switch host ICD (`KosmicKrisp` ↔ `MoltenVK`) or use `BLOB_MEM_GUEST` in VM while keeping `EdenGPUBuffer` unchanged for bare metal.
 
 ## 7. Upstream Sources, Pinned Commits, and Licenses
 
 - **Mesa:** `mesa-24.3.4` (`MIT`, vendored in `build/third_party/mesa-24.3.4`) — `virtio` Venus, `intel` ANV (incl. Gen11 H.264/H.265 Vulkan Video), `zink`, `softpipe`. Verified in `meson.build:772-788`: **no Rust** required for these drivers.
 - **Darling `Indium` & `Iridium`:** `darlinghq/indium` `08a9a88` (`0BSD`).
-- **Darling `mslc`:** `darlinghq/mslc` `37d93724` (`MIT`, C++17, zero Rust; pending source approval).
+- **Darling `mslc`:** `darlinghq/mslc` `37d93724` (`MIT`, C++17, zero Rust; **approved**).
 - **SwiftShader (CPU Vulkan fallback):** `8c473a111d30c193683b93600b6f571940800d08` (`Apache-2.0`, `tools/build-swiftshader.sh`).
 - **FreeBSD `drm-kmod`:** `freebsd/drm-kmod` `649a5d1` (`MIT` / `BSD`, GPL-only files excluded; verify full 40-char SHA before import).
 - **FreeBSD LinuxKPI:** `freebsd/freebsd-src` `23ad750` (`BSD-2/3-Clause`; verify full 40-char SHA before import).
 - **OpenBSD `drm` (stubs & Route A fallback):** `openbsd/src` `856edbc` (`MIT` / `ISC` / PD; verify full 40-char SHA before import).
 - **`WTLIntelGfx` (BSD-2 & MIT parts only):** `watchthelight-labs/WTLIntelGfx` `ae3cc3e` (`BSD-2` / `MIT`; verify full 40-char SHA before import). **Strictly excluded:** `kexts/XeGfxAccel`, `XeGfxAGDC`, `NMIntelFB`, `plugin`, NullMoth `nmx_*` `dma-buf` files, `*-macos.patch` (all PolyForm Noncommercial), and `translator/` (LGPL-3.0 / Rust).
 - **Media (already vendored):** FFmpeg `n7.1.2` (dynamic `LGPL-2.1+`), `dav1d` `1.5.0` (`BSD-2`), `openh264` `2.5.0` (`BSD-2`).
-- **Host-only macOS VM test tools (not shipped in EdenOS; pending approval):** `QEMU` (`GPL-2.0` host), `virglrenderer` (`MIT`), `ANGLE` (`BSD-3`), `libepoxy` (`MIT`), `KosmicKrisp` (`MIT`) / `MoltenVK` (`Apache-2.0`); pin exact SHAs in PR 8.
+- **Host-only macOS VM test tools (not shipped in EdenOS; approved for Step 8a proof only):** `QEMU` (`GPL-2.0` host), `virglrenderer` (`MIT`), `ANGLE` (`BSD-3`), `libepoxy` (`MIT`), `KosmicKrisp` (`MIT`) / `MoltenVK` (`Apache-2.0`); pin exact SHAs in Step 8a.
