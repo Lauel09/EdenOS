@@ -36,11 +36,9 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <dlfcn.h>
-#include "../include/xar/xar.h" /* cctools-port: 
-				   force the use of the bundled xar header */
+#include <xar/xar.h>
 #include "mach-o/loader.h"
-#include "objc/runtime.h"       /* cctools-port:
-				   objc/objc-runtime.h -> objc/runtime.h */
+#include "objc/objc-runtime.h"
 #include "stuff/allocate.h"
 #include "stuff/bytesex.h"
 #include "stuff/symbol.h"
@@ -79,12 +77,31 @@ enum bool print_xar_header,
 enum bool print_xar_file_headers,
 const char *xar_member_name)
 {
+
     enum byte_sex host_byte_sex;
     uint32_t i, bufsize;
     char *p, *prefix, *xar_path, buf[MAXPATHLEN], resolved_name[PATH_MAX];
     struct xar_header xar_hdr;
-    char xar_filename[] = "/tmp/temp.XXXXXX";
-    char toc_filename[] = "/tmp/temp.XXXXXX";
+
+    char xar_filename[MAXPATHLEN];
+    char toc_filename[MAXPATHLEN];
+
+#define _XAR_PATH     "/tmp/otool-xar.XXXXXX"
+#define _XAR_NAME     "otool-xar.XXXXXX"
+#define _TOC_PATH     "/tmp/otool-toc.XXXXXX"
+#define _TOC_NAME     "otool-toc.XXXXXX"
+
+    char *envtmp = getenv("TMPDIR");
+
+    if (envtmp) {
+        (void)sprintf(xar_filename, "%s/%s", envtmp, _XAR_NAME);
+        (void)sprintf(toc_filename, "%s/%s", envtmp, _TOC_NAME);
+    }
+    else {
+        strcpy(xar_filename, _XAR_PATH);
+        strcpy(toc_filename, _TOC_PATH);
+    }
+
     int xar_fd, toc_fd;
     xar_t xar;
     struct stat toc_stat_buf;
@@ -157,7 +174,6 @@ const char *xar_member_name)
 	     * and first try to load that.  If not then fall back to trying
 	     * "/usr/lib/libxar.dylib". 
 	     */
-#ifdef __APPLE__ /* cctools-port */
 	    bufsize = MAXPATHLEN;
 	    p = buf;
 	    i = _NSGetExecutablePath(p, &bufsize);
@@ -177,11 +193,6 @@ const char *xar_member_name)
 		xar_path = NULL;
 		xar_handle = dlopen("/usr/lib/libxar.dylib", RTLD_NOW);
 	    }
-#else
-	    xar_handle = dlopen("libxar.so", RTLD_NOW);
-	    if(xar_handle == NULL)
-		fprintf(stderr, "Can't open libxar.so\n");
-#endif /* __APPLE__ */
 	    if(xar_handle == NULL)
 		return;
 

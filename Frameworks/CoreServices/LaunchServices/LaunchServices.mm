@@ -25,6 +25,7 @@
 #import <Foundation/NSRaiseException.h>
 #import <Foundation/NSPlatform.h>
 #import <CoreFoundation/CoreFoundation.h>
+#import <CoreFoundation/CFBundlePriv.h>
 #import "LaunchServices.h"
 #import "LaunchServices_private.h"
 #import "UTTypes.h"
@@ -366,10 +367,10 @@ static BOOL _LSAddRecordToDatabase(const LSAppRecord *appRecord, BOOL isUpdate) 
 	else if([nsrank isEqualToString:@"Owner"])
 	    rank = kLSRankOwner;
 
-	NSMutableArray *things = [docType objectForKey:(__bridge NSString *)kLSItemContentTypesKey];
+	NSMutableArray *things = [docType objectForKey:@"LSItemContentTypes"];
 	if([things count] == 0) {
 	    // do the old keys exist?
-	    NSArray *extensions = [docType objectForKey:(__bridge NSString *)kCFBundleTypeExtensionsKey];
+	    NSArray *extensions = [docType objectForKey:(__bridge NSString *)_kCFBundleTypeExtensionsKey];
 	    for(int x = 0; x < [extensions count]; ++x) {
 		CFStringRef uti = UTTypeCreatePreferredIdentifierForTag(kUTTagClassFilenameExtension,
 		    (__bridge CFStringRef)[extensions objectAtIndex:x], NULL);
@@ -544,15 +545,15 @@ OSStatus LSCanURLAcceptURL(CFURLRef inItemURL, CFURLRef inTargetURL, LSRolesMask
         NSDictionary *docType;
 
         while(docType = [docTypes nextObject]) {
-            NSArray *things = [docType objectForKey:(__bridge NSString *)kLSItemContentTypesKey];
+            NSArray *things = [docType objectForKey:@"LSItemContentTypes"];
             if([things count]) {
-                if(_acceptsThing(things, (__bridge NSString*)uti) && _acceptsRole([docType objectForKey:(__bridge NSString *)kCFBundleTypeRoleKey], inRoleMask)) {
+                if(_acceptsThing(things, (__bridge NSString*)uti) && _acceptsRole([docType objectForKey:(__bridge NSString *)_kCFBundleTypeRoleKey], inRoleMask)) {
                     *outAcceptsItem = YES;
                     break;
                 }
             } else {
-                things = [docType objectForKey:(__bridge NSString *)kCFBundleTypeExtensionsKey];
-                if(_acceptsThing(things, ext) && _acceptsRole([docType objectForKey:(__bridge NSString *)kCFBundleTypeRoleKey], inRoleMask)) {
+                things = [docType objectForKey:(__bridge NSString *)_kCFBundleTypeExtensionsKey];
+                if(_acceptsThing(things, ext) && _acceptsRole([docType objectForKey:(__bridge NSString *)_kCFBundleTypeRoleKey], inRoleMask)) {
                     *outAcceptsItem = YES;
                     break;
                 }
@@ -565,7 +566,7 @@ OSStatus LSCanURLAcceptURL(CFURLRef inItemURL, CFURLRef inTargetURL, LSRolesMask
         NSDictionary *appScheme;
 
         while(appScheme = [appSchemes nextObject]) {
-            if(_acceptsThing([appScheme objectForKey:(__bridge NSString *)kCFBundleURLSchemesKey], itemScheme) && _acceptsRole([appScheme objectForKey:(__bridge NSString *)kCFBundleTypeRoleKey], inRoleMask)) {
+            if(_acceptsThing([appScheme objectForKey:(__bridge NSString *)_kCFBundleURLSchemesKey], itemScheme) && _acceptsRole([appScheme objectForKey:(__bridge NSString *)_kCFBundleTypeRoleKey], inRoleMask)) {
                 *outAcceptsItem = YES;
                 break;
             }

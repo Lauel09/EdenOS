@@ -1063,7 +1063,7 @@ static hud_icon_style_t hud_style_for_app(const char *name, int idx) {
         return (hud_icon_style_t){232, 168, 72, 188, 116, 36, 255, 255, 255, "doc.text"};
     }
     /* Curated deep macOS icon tiles (preserve clean high contrast on both Light
-     * and Dark frosted HUD glass as well as HB-P7-wm-chrome-gate.sh telemetry) */
+     * and Dark frosted HUD glass) */
     static const hud_icon_style_t kCurated[] = {
         {54, 66, 92, 28, 36, 56, 242, 246, 255, "desktopcomputer"},
         {46, 82, 104, 24, 48, 68, 242, 248, 255, "square.grid.2x2"},

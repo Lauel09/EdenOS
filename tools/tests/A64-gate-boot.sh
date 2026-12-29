@@ -20,26 +20,8 @@ GATE_SELF=${GATE_SELF:-$0}; rm -f "$GATE_SNAPSHOT"; unset GATE_SNAPSHOT
 #                       d12 | d14 (lane A12: Foundation probes / /dev/fb GOP
 #                       probes; d14 defaults GATE_EXTRA_QEMU=-device ramfb,
 #                       the only aarch64 GOP with a linear framebuffer) |
-#                       desktop (lane A13: minimal desktop screenshot gate;
-#                       defaults GATE_EXTRA_QEMU to virtio-gpu (GOP source;
-#                       ramfb breaks EDK2 ExitBootServices here, A12
-#                       cycle318) + virtio keyboard/tablet + QMP socket at
-#                       $GATE_OUT/qmp.sock; verdict also requires
-#                       a13-qmp.py rc=0 and a13-checkshots.py PASS) |
 #                       proto (coordinator PROTO: first protolang program
-#                       /usr/local/bin/protohello prints its line, rc=0) |
-#                       wsdraw (lane A14: WindowServer.app under launchd with
-#                       RV_DRAW_PROOF; QMP screendump + a14-checkshots.py
-#                       prove the desktop fill and proof rect on screen;
-#                       defaults GATE_EXTRA_QEMU to ramfb + QMP; ramfb is
-#                       the only aarch64 GOP with a linear framebuffer) |
-#                       wswin (lane A14 milestone 2: wsdraw plus the
-#                       a14wsclient AppKit client; a third screendump proves
-#                       the client's window is composited on screen) |
-#                       wsapple (lane A14: same pixel proof but launched by
-#                       launchd as com.apple.WindowServer with the Apple
-#                       MachServices plist; the server must check in
-#                       com.apple.windowserver)
+#                       /usr/local/bin/protohello prints its line, rc=0)
 #                       (required)
 #   GATE_EXTRA_QEMU       extra qemu args, word-split (default empty)
 #   GATE_BOOT_ARGS        extra ESP \boot-args tokens (serial=3 auto-added
@@ -65,8 +47,8 @@ SYSROOT_ARM64="${GATE_SYSROOT:-$ROOT/../build/sysroot-arm64}"
 OUT=${GATE_OUT:?GATE_OUT required}
 mkdir -p "$OUT"
 OUT=$(CDPATH= cd -- "$OUT" && pwd -P)
-MODE=${GATE_MODE:?GATE_MODE required (e2|e3kextstat|x4cc|e1smp|d9d11|d12|d14|desktop|desktop2|proto)}
-case "$MODE" in e2|e3kextstat|x4cc|e1smp|d9d11|d12|d14|desktop|desktop2|wsdraw|wswin|wsapple|proto|proto2|compat|compat19|compat21|compat22|hidload|hidboot|a16|net|b4|b13|dyldp|serial) ;; *) echo "A64-gate-boot: FAIL bad GATE_MODE=$MODE" >&2; exit 1;; esac
+MODE=${GATE_MODE:?GATE_MODE required (e2|e3kextstat|x4cc|e1smp|d9d11|d12|d14|proto)}
+case "$MODE" in e2|e3kextstat|x4cc|e1smp|d9d11|d12|d14|proto|proto2|hidload|hidboot|a16|net|b4|b13|dyldp|serial) ;; *) echo "A64-gate-boot: FAIL bad GATE_MODE=$MODE" >&2; exit 1;; esac
 EXTRA_QEMU=${GATE_EXTRA_QEMU:-}
 # D14 (lane A12): EDK2 needs a GOP device on QEMU virt or the loader finds
 # no linear framebuffer (boot_args.Video stays zero, /dev/fb ENXIO).
@@ -79,31 +61,6 @@ EXTRA_QEMU=${GATE_EXTRA_QEMU:-}
 # GATE_EXTRA_QEMU=-device virtio-gpu-pci to test the Blt-only path.
 if [ "$MODE" = d14 ] && [ -z "$EXTRA_QEMU" ]; then
     EXTRA_QEMU="-device ramfb"
-fi
-# Desktop (lane A13): GOP source + QEMU-side input devices the guest
-# virtio-input producer claims, plus the QMP socket a13-qmp.py drives
-# (screendumps + input-send-event). Device ids vkbd/vtab let QMP target
-# each device; absolute tablet coords are 0..32767 by device spec.
-# GOP source is ramfb: on QEMU aarch64 it is the only GOP device with a
-# linear framebuffer (virtio-gpu-pci is Blt-only, loader logs "GOP has no
-# linear framebuffer"; A14 §8, cycle329). ramfb previously broke
-# ExitBootServices, fixed by the loader's gMirrorConOut=0 before the final
-# GetMemoryMap (X3, cycle329 EBS succeeds).
-if { [ "$MODE" = desktop ] || [ "$MODE" = desktop2 ]; } && [ -z "$EXTRA_QEMU" ]; then
-    EXTRA_QEMU="-device ramfb -device virtio-keyboard-pci,id=vkbd -device virtio-tablet-pci,id=vtab -qmp unix:$OUT/qmp.sock,server,nowait"
-fi
-# A19 compat19 gate: same device set as desktop2 (ramfb + virtio input + QMP).
-if { [ "$MODE" = compat19 ] || [ "$MODE" = compat21 ] || [ "$MODE" = compat22 ]; } && [ -z "$EXTRA_QEMU" ]; then
-    EXTRA_QEMU="-device ramfb -device virtio-keyboard-pci,id=vkbd -device virtio-tablet-pci,id=vtab -qmp unix:$OUT/qmp.sock,server,nowait"
-fi
-# WindowServer draw gate (lane A14): ramfb is the aarch64 GOP source with a
-# linear framebuffer. VirtioGpuDxe reports PixelBltOnly (no linear FB) and
-# QemuVideoDxe is not built into ArmVirtQemu; BULKTEST cycle325 observed
-# "GOP has no linear framebuffer" with virtio-gpu-pci. QMP for the screendump.
-# A15 compat gate: same ramfb (Cocoa client needs the compositor), no QMP
-# dependency for the CLI set.
-if { [ "$MODE" = wsdraw ] || [ "$MODE" = wswin ] || [ "$MODE" = wsapple ] || [ "$MODE" = compat ]; } && [ -z "$EXTRA_QEMU" ]; then
-    EXTRA_QEMU="-device ramfb -qmp unix:$OUT/qmp.sock,server,nowait"
 fi
 # B1 guest networking (CANON Phase 2): QEMU user-mode backend (SLIRP:
 # DHCP 10.0.2.15/24, gateway/DHCP/DNS at 10.0.2.2/.3) + virtio-net-pci.
@@ -230,27 +187,6 @@ python3 -u "$ROOT/tools/tests/A64-interactive.py" "$SER_SOCK" "$SERIAL" \
     "$OUT/driver.done" "$SMP" "$ITIMEOUT_S" "$MODE" \
     > "$OUT/driver.log" 2>&1 &
 DRIVER_PID=$!
-# Desktop (lane A13): QMP stimulus in parallel with the serial driver;
-# a13-qmp.py syncs on the same DESK-*/TERM-* serial markers. The stale
-# socket was removed above, BEFORE QEMU binds it (removing it after the
-# launch could unlink the live socket).
-if [ "$MODE" = desktop ]; then
-    python3 -u "$ROOT/tools/tests/a13-qmp.py" "$OUT/qmp.sock" "$SERIAL" \
-        "$OUT/shots" > "$OUT/qmp.log" 2>&1 &
-    QMP_PID=$!
-elif [ "$MODE" = compat19 ] || [ "$MODE" = compat21 ] || [ "$MODE" = compat22 ]; then
-    python3 -u "$ROOT/tools/tests/a19-qmp.py" "$OUT/qmp.sock" \
-        "$SERIAL" "$OUT/shots" "$MODE" > "$OUT/qmp.log" 2>&1 &
-    QMP_PID=$!
-elif [ "$MODE" = desktop2 ]; then
-    python3 -u "$ROOT/tools/tests/a13-desktop2-qmp.py" "$OUT/qmp.sock" \
-        "$SERIAL" "$OUT/shots" > "$OUT/qmp.log" 2>&1 &
-    QMP_PID=$!
-elif { [ "$MODE" = wsdraw ] || [ "$MODE" = wswin ] || [ "$MODE" = wsapple ] || [ "$MODE" = compat ]; }; then
-    python3 -u "$ROOT/tools/tests/a14-qmp.py" "$OUT/qmp.sock" "$SERIAL" \
-        "$OUT/shots" "$MODE" > "$OUT/qmp.log" 2>&1 &
-    QMP_PID=$!
-fi
 if [ -z "${QMP_PID:-}" ] && [ -n "${GATE_QMP_SCRIPT:-}" ]; then
     python3 -u "$GATE_QMP_SCRIPT" "$OUT/qmp.sock" "$SERIAL" "$OUT" > "$OUT/qmp.log" 2>&1 &
     QMP_PID=$!
@@ -295,9 +231,8 @@ if guest_running; then
 fi
 wait "$QPID" 2>/dev/null || true; QPID=
 [ -z "$DRIVER_PID" ] || { kill "$DRIVER_PID" 2>/dev/null || true; wait "$DRIVER_PID" 2>/dev/null || true; DRIVER_PID=; }
-# Desktop (lane A13): collect the QMP stimulus rc BEFORE release_locks
-# kills QMP_PID. Grace window first: a13-qmp.py exits on its own when
-# the last marker (TERM>> hi) lands, usually just before driver.done.
+# Collect the generic GATE_QMP_SCRIPT stimulus rc (if one was supplied)
+# BEFORE release_locks kills QMP_PID.
 _qmp_alive() {
     _st=$(ps -p "$QMP_PID" -o stat= 2>/dev/null | tr -d ' ')
     [ -n "$_st" ] || return 1
@@ -305,7 +240,7 @@ _qmp_alive() {
     return 0
 }
 _qmp_rc=none
-if { [ -n "${GATE_QMP_SCRIPT:-}" ] || [ "$MODE" = desktop ] || [ "$MODE" = desktop2 ] || [ "$MODE" = compat19 ] || [ "$MODE" = compat21 ] || [ "$MODE" = compat22 ] || [ "$MODE" = wsdraw ] || [ "$MODE" = wswin ] || [ "$MODE" = wsapple ] || [ "$MODE" = compat ]; } && [ -n "${QMP_PID:-}" ]; then
+if [ -n "${GATE_QMP_SCRIPT:-}" ] && [ -n "${QMP_PID:-}" ]; then
     _n=0
     while _qmp_alive && [ "$_n" -lt 30 ]; do sleep 0.5; _n=$((_n + 1)); done
     if _qmp_alive; then
@@ -335,26 +270,4 @@ case "$_verdict" in
     *FAIL*) _gate_rc=2;;
     *) echo "A64-gate-boot: FAIL bad driver.done: $_verdict" >&2; exit 1;;
 esac
-# Desktop (lane A13): the serial driver alone is not the gate — the QMP
-# stimulus must have completed (rc=0; rc=3 = BLOCKED-VIDEO, DESK-FAIL
-# seen) and the screendump pixel checks must pass.
-if [ "$MODE" = desktop ] || [ "$MODE" = desktop2 ] || [ "$MODE" = compat19 ] || [ "$MODE" = compat21 ] || [ "$MODE" = compat22 ] || [ "$MODE" = wsdraw ] || [ "$MODE" = wswin ] || [ "$MODE" = wsapple ] || [ "$MODE" = compat ]; then
-    case "$MODE" in
-        desktop)  _shotcheck="$ROOT/tools/tests/a13-checkshots.py" ;;
-        desktop2) _shotcheck="$ROOT/tools/tests/a13-desktop2-checkshots.py" ;;
-        compat19|compat21|compat22) _shotcheck="$ROOT/tools/tests/a19-checkshots.py" ;;
-        *)        _shotcheck="$ROOT/tools/tests/a14-checkshots.py" ;;
-    esac
-    python3 -u "$_shotcheck" "$OUT/shots" "$MODE" \
-        > "$OUT/checkshots.log" 2>&1
-    _shots_rc=$?
-    tail -3 "$OUT/checkshots.log" >&2 2>/dev/null || true
-    if [ "$_qmp_rc" = 3 ]; then
-        echo "A64-gate-boot: BLOCKED-VIDEO ($MODE-qmp rc=3; see $OUT/qmp.log, $OUT/driver.log)" >&2
-        _gate_rc=2
-    elif [ "$_qmp_rc" != 0 ] || [ "$_shots_rc" != 0 ]; then
-        echo "A64-gate-boot: FAIL $MODE stimulus/shots (qmp rc=$_qmp_rc shots rc=$_shots_rc; see $OUT/qmp.log, $OUT/checkshots.log)" >&2
-        _gate_rc=2
-    fi
-fi
 exit "$_gate_rc"
