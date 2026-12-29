@@ -185,6 +185,42 @@ static inline int ca_blur_clip_expand(ca_dirty_rect_t *clip, const ca_blur_clip_
     return 0;
 }
 
+/* Return the highest window index (exclusive) eligible for conservative opaque
+ * occlusion culling on `dirty`.  When backdrop blur is enabled, an opaque
+ * window ABOVE a blurred window whose padded blur ROI intersects `dirty` must
+ * not skip drawing lower layers (the blurred window samples them before the
+ * higher opaque window draws).  Outside every blurred window's padded ROI — or
+ * strictly below the lowest intersecting blurred window — opaque occlusion
+ * culling remains bit-for-bit exact. */
+static inline size_t ca_occlusion_max_index_for_clip(ca_dirty_rect_t dirty,
+                                                     const ca_window_snapshot_t *wins,
+                                                     size_t nwins, int blur_enabled,
+                                                     int32_t titlebar_h, float scale) {
+    if (!blur_enabled || wins == NULL || nwins == 0)
+        return nwins;
+    for (size_t wi = 0; wi < nwins; wi++) {
+        const ca_window_snapshot_t *w = &wins[wi];
+        if (w->menubar_extra || w->w <= 0 || w->h <= 0 ||
+            w->backdrop_material <= SL_BACKDROP_MATERIAL_NONE ||
+            w->backdrop_material > SL_BACKDROP_MATERIAL_FULLSCREEN_UI)
+            continue;
+        int32_t fx = w->x;
+        int32_t fy = w->titled ? (w->y - titlebar_h) : w->y;
+        int32_t fw = w->w;
+        int32_t fh = w->titled ? (w->h + titlebar_h) : w->h;
+        float blur_r =
+            sl_backdrop_resolve_blur_radius(w->backdrop_material, w->backdrop_blur_radius, scale);
+        int32_t pad = sl_backdrop_blur_pad(blur_r);
+        int32_t rx0 = fx - pad;
+        int32_t ry0 = fy - pad;
+        int32_t rx1 = fx + fw + pad;
+        int32_t ry1 = fy + fh + pad;
+        if (dirty.x0 < rx1 && rx0 < dirty.x1 && dirty.y0 < ry1 && ry0 < dirty.y1)
+            return wi;
+    }
+    return nwins;
+}
+
 typedef struct ca_server_stats {
     uint32_t active_windows;
     uint32_t active_surfaces;
@@ -198,8 +234,10 @@ typedef struct ca_choreography_stats {
     uint32_t session_resets;
 } ca_choreography_stats_t;
 
-/* Implemented by SkyLightServer.c: snapshots visible windows sorted back-to-front. */
+/* Implemented by SkyLightServer.c: snapshots visible windows sorted back-to-front
+ * and marks each snapshotted surface in-use until sls_release_visible_windows(). */
 size_t sls_collect_visible_windows(ca_window_snapshot_t *out, size_t max_count);
+void sls_release_visible_windows(ca_window_snapshot_t *wins, size_t nwins);
 
 /* Implemented by SkyLightServer.c: snapshots cursor & desktop session state. */
 void sls_get_desktop_snapshot(ca_desktop_snapshot_t *out);
@@ -355,10 +393,6 @@ static inline int ca_should_use_fast_sw_shadow(int interactive_drag_resize, floa
         return 1;
     return 0;
 }
-
-/* Shared present-completion VBlank page for CoreVideo CVDisplayLink pacing. */
-#define EDEN_DISPLAY_VBLANK_PATH "/tmp/.eden_display_vblank"
-#define EDEN_DISPLAY_VBLANK_MAGIC 0x45445642564C4E4BULL /* "EDVBVLNK" */
 
 #if __has_include(<eden/HarmonyMetrics.h>)
 #include <eden/HarmonyMetrics.h>

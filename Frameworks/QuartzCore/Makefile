@@ -101,7 +101,7 @@ INCS= \
 	QuartzCore.h 
 
 RESOURCES=Info.plist English.lproj
-CFLAGS+= -I${.CURDIR:H} -I${.CURDIR:H}/Foundation/Headers \
+CFLAGS+= -I${ROOT_SOURCE_DIR}/include -I${.CURDIR:H} -I${.CURDIR:H}/Foundation/Headers \
 	-I${.CURDIR:H}/AppKit/Headers -I${.CURDIR:H}/OpenGL/include \
 	-I${ROOT_SOURCE_DIR}/CoreServices -fblocks \
 	-Wno-implicit-function-declaration -Wno-error -Wno-deprecated-objc-isa-usage

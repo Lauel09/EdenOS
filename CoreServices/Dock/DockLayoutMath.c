@@ -612,8 +612,8 @@ dock_layout_rect_t dock_layout_rect_expand_clamp(dock_layout_rect_t r, int pad_p
 }
 
 void dock_layout_popup_rect(const dock_layout_metrics_t *m, const dock_layout_tile_t *tiles,
-                            int count, int hover_idx, int disp_w, int anchor_x_screen, int popup_w,
-                            int popup_h, dock_layout_rect_t *out_rect) {
+                            int count, int hover_idx, int disp_w, int anchor_axis_screen,
+                            int popup_w, int popup_h, dock_layout_rect_t *out_rect) {
     if (!m || !out_rect)
         return;
 
@@ -621,12 +621,73 @@ void dock_layout_popup_rect(const dock_layout_metrics_t *m, const dock_layout_ti
     int edge_pad = hm_pt_to_px(8.0, sc);
     int gap_px = hm_pt_to_px(DOCK_LAYOUT_POPUP_GAP_PT, sc);
     int menu_top = hm_pt_to_px(HM_MENUBAR_HEIGHT_PT + 4.0, sc);
+    int eff_disp_w = (disp_w > 0) ? disp_w : m->disp_w;
+    int eff_disp_h = (m->disp_h > 0) ? m->disp_h : 1080;
 
-    int px = anchor_x_screen - popup_w / 2;
+    if (m->orientation == DOCK_ORIENT_LEFT || m->orientation == DOCK_ORIENT_RIGHT) {
+        int py = anchor_axis_screen - popup_h / 2;
+        if (py < menu_top)
+            py = menu_top;
+        if (eff_disp_h > 0 && py + popup_h > eff_disp_h - edge_pad)
+            py = eff_disp_h - edge_pad - popup_h;
+        if (py < menu_top)
+            py = menu_top;
+
+        int px = 0;
+        if (m->orientation == DOCK_ORIENT_LEFT) {
+            int clearance_right = m->dock_x + m->pill_cross_local + m->pill_thick_px;
+            if (tiles && count > 0) {
+                int span_top = py - m->dock_y;
+                int span_bot = py + popup_h - m->dock_y;
+                for (int i = 0; i < count; i++) {
+                    int half = tiles[i].draw_size / 2;
+                    int t_top = tiles[i].local_y - half;
+                    int t_bot = tiles[i].local_y + half;
+                    if (t_bot < span_top || t_top > span_bot)
+                        continue;
+                    int t_right = m->dock_x + tiles[i].local_x + half;
+                    if (t_right > clearance_right)
+                        clearance_right = t_right;
+                }
+            }
+            px = clearance_right + gap_px;
+        } else {
+            int clearance_left = m->dock_x + m->pill_cross_local;
+            if (tiles && count > 0) {
+                int span_top = py - m->dock_y;
+                int span_bot = py + popup_h - m->dock_y;
+                for (int i = 0; i < count; i++) {
+                    int half = tiles[i].draw_size / 2;
+                    int t_top = tiles[i].local_y - half;
+                    int t_bot = tiles[i].local_y + half;
+                    if (t_bot < span_top || t_top > span_bot)
+                        continue;
+                    int t_left = m->dock_x + tiles[i].local_x - half;
+                    if (t_left < clearance_left)
+                        clearance_left = t_left;
+                }
+            }
+            px = clearance_left - popup_w - gap_px;
+        }
+        if (px < edge_pad)
+            px = edge_pad;
+        if (eff_disp_w > 0 && px + popup_w > eff_disp_w - edge_pad)
+            px = eff_disp_w - edge_pad - popup_w;
+        if (px < 0)
+            px = 0;
+
+        out_rect->x = px;
+        out_rect->y = py;
+        out_rect->w = popup_w;
+        out_rect->h = popup_h;
+        return;
+    }
+
+    int px = anchor_axis_screen - popup_w / 2;
     if (px < edge_pad)
         px = edge_pad;
-    if (disp_w > 0 && px + popup_w > disp_w - edge_pad)
-        px = disp_w - edge_pad - popup_w;
+    if (eff_disp_w > 0 && px + popup_w > eff_disp_w - edge_pad)
+        px = eff_disp_w - edge_pad - popup_w;
     if (px < 0)
         px = 0;
 

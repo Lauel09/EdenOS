@@ -124,7 +124,7 @@
 #include "memory.h"
 #include "traverse.h"
 
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(__linux__)
 #include <unistd.h>
 #include <signal.h>
 #endif /* __APPLE__ */
@@ -358,7 +358,7 @@ fwd_equiv(tdesc_t *ctdp, tdesc_t *mtdp)
 static int
 equiv_node(tdesc_t *ctdp, tdesc_t *mtdp, equiv_data_t *ed)
 {
-	int (*equiv)(tdesc_t *ctdp, tdesc_t *mtdp, equiv_data_t *ed);
+	int (*equiv)();
 	int mapping;
 
 	if (ctdp->t_emark > ed->ed_clear_mark ||

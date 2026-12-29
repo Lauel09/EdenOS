@@ -78,6 +78,9 @@ static int dock_input_clear_if_locked(dock_state_t *dock) {
         dock->hover_idx = hst.hover_idx;
         dock->press_idx = hst.press_idx;
         dock_press_reset(&dock->press_state);
+        dock_drag_cancel(&dock->drag);
+        (void)dock_divider_cancel_drag(&dock->divider, false, NULL);
+        dock->confirm_open = 0;
         dock->pointer_dirty = 0;
         dock_anim_cancel_hover(&dock->anim);
         dock->prev_btn = 0;
@@ -94,30 +97,77 @@ static int dock_input_clear_if_locked(dock_state_t *dock) {
     return allowed;
 }
 
-/* Mouse down: handle overlay clicks/dismissals; for Dock tiles only show the
+static bool dock_hit_divider_locked(const dock_state_t *dock, int sx, int sy) {
+    if (!dock || dock->tile_count <= 1)
+        return false;
+    dock_layout_tile_t ltiles[DOCK_MAX_TILES];
+    int count = (dock->tile_count > DOCK_MAX_TILES) ? DOCK_MAX_TILES : dock->tile_count;
+    bool vert = (dock->metrics.orientation != DOCK_ORIENT_BOTTOM);
+    for (int i = 0; i < count; i++) {
+        ltiles[i].group = (int)dock->tiles[i].section;
+        ltiles[i].base_axis = vert ? dock->tiles[i].base_y : dock->tiles[i].base_x;
+        ltiles[i].local_axis = vert ? dock->tiles[i].local_y : dock->tiles[i].local_x;
+        ltiles[i].base_x = dock->tiles[i].base_x;
+        ltiles[i].local_x = dock->tiles[i].local_x;
+        ltiles[i].base_y = dock->tiles[i].base_y;
+        ltiles[i].local_y = dock->tiles[i].local_y;
+        ltiles[i].draw_size = dock->tiles[i].draw_size;
+        ltiles[i].scale = dock->tiles[i].scale;
+    }
+    return dock_divider_hit(&dock->metrics, ltiles, count, &dock->pill_local, sx, sy);
+}
+
+/* Mouse down: handle overlay clicks/dismissals; divider drag; for Dock tiles only show the
  * pressed highlight (launch/open happens on mouse up over the same tile). */
 static void dock_handle_left_down(dock_state_t *dock, int sx, int sy) {
     if (!dock_input_clear_if_locked(dock))
         return;
 
-    /* 1. Context menu click or outside dismiss */
+    /* 0. Empty Trash confirmation dialog click or outside cancel */
+    int confirm_open = 0;
+    pthread_mutex_lock(&dock->lock);
+    confirm_open = dock->confirm_open;
+    pthread_mutex_unlock(&dock->lock);
+    if (confirm_open) {
+        dock_confirm_handle_click(dock, sx, sy);
+        return;
+    }
+
+    /* 1. Context menu (and optional submenu) click or outside dismiss */
     int ctx_act = CTX_ACT_NONE;
+    int keep_ctx_for_submenu = 0;
+    int submenu_row = -1;
     dock_tile_t ctx_tgt;
     memset(&ctx_tgt, 0, sizeof(ctx_tgt));
     int handled_ctx = 0;
 
     pthread_mutex_lock(&dock->lock);
     if (dock->ctx_open) {
-        if (sx >= dock->ctx_x && sx < dock->ctx_x + dock->ctx_w && sy >= dock->ctx_y &&
-            sy < dock->ctx_y + dock->ctx_h) {
-            double sc = hm_clamp_scale(dock->backing_scale);
+        double sc = hm_clamp_scale(dock->backing_scale);
+        if (dock->sub_open && sx >= dock->sub_x && sx < dock->sub_x + dock->sub_w &&
+            sy >= dock->sub_y && sy < dock->sub_y + dock->sub_h) {
+            HSUIPointPt spt = {hm_px_to_pt((double)(sx - dock->sub_x), sc),
+                               hm_px_to_pt((double)(sy - dock->sub_y), sc)};
+            int shit = HSUIControlsHitTest(&dock->sub_layout, spt);
+            if (shit >= 0 && shit < dock->sub_item_count && !dock->sub_items[shit].is_sep &&
+                dock->sub_items[shit].enabled) {
+                ctx_act = dock->sub_items[shit].action;
+                ctx_tgt = dock->ctx_target;
+            }
+        } else if (sx >= dock->ctx_x && sx < dock->ctx_x + dock->ctx_w && sy >= dock->ctx_y &&
+                   sy < dock->ctx_y + dock->ctx_h) {
             HSUIPointPt pt = {hm_px_to_pt((double)(sx - dock->ctx_x), sc),
                               hm_px_to_pt((double)(sy - dock->ctx_y), sc)};
             int hit = HSUIControlsHitTest(&dock->ctx_layout, pt);
             if (hit >= 0 && hit < dock->ctx_item_count && !dock->ctx_items[hit].is_sep &&
                 dock->ctx_items[hit].enabled) {
-                ctx_act = dock->ctx_items[hit].action;
-                ctx_tgt = dock->ctx_target;
+                if (dock->ctx_items[hit].action == CTX_ACT_SUBMENU_POSITION) {
+                    keep_ctx_for_submenu = 1;
+                    submenu_row = hit;
+                } else {
+                    ctx_act = dock->ctx_items[hit].action;
+                    ctx_tgt = dock->ctx_target;
+                }
             }
         }
         handled_ctx = 1;
@@ -125,6 +175,10 @@ static void dock_handle_left_down(dock_state_t *dock, int sx, int sy) {
     pthread_mutex_unlock(&dock->lock);
 
     if (handled_ctx) {
+        if (keep_ctx_for_submenu) {
+            dock_open_position_submenu(dock, submenu_row);
+            return;
+        }
         dock_close_ctx(dock);
         if (ctx_act != CTX_ACT_NONE)
             dock_execute_ctx_action(dock, ctx_act, &ctx_tgt);
@@ -192,6 +246,14 @@ static void dock_handle_left_down(dock_state_t *dock, int sx, int sy) {
         dock_render(dock);
         return;
     }
+    if (dock_hit_divider_locked(dock, sx, sy)) {
+        dock_divider_begin_drag(&dock->divider, dock->prefs.orientation, sx, sy,
+                                dock->prefs.tile_size_pt);
+        dock_press_reset(&dock->press_state);
+        dock->press_idx = -1;
+        pthread_mutex_unlock(&dock->lock);
+        return;
+    }
     if (dock_in_band_locked(dock, sx, sy)) {
         int local_axis = (dock->metrics.orientation == DOCK_ORIENT_BOTTOM)
                              ? (sx - dock->metrics.dock_x)
@@ -209,6 +271,17 @@ static void dock_handle_left_down(dock_state_t *dock, int sx, int sy) {
         (void)dock_press_begin(&dock->press_state, idx, t->app_path, t->name, id_wid);
         dock->press_idx = dock_press_visual_idx(&dock->press_state);
         dock->hover_idx = idx;
+        dock_drag_tile_ref_t dref = {
+            .type = t->type,
+            .section = t->section,
+            .is_pinned = t->is_pinned,
+            .wid = id_wid,
+            .path = t->app_path,
+            .name = t->name,
+            .base_axis_px =
+                (dock->metrics.orientation == DOCK_ORIENT_BOTTOM) ? t->base_x : t->base_y,
+        };
+        (void)dock_drag_begin_pending(&dock->drag, idx, &dref, sx, sy);
         need_render = 1;
     } else if (dock->hover_active || dock->hover_idx != -1 || dock->press_idx != -1) {
         dock_press_reset(&dock->press_state);
@@ -238,10 +311,97 @@ static void dock_handle_left_up(dock_state_t *dock, int sx, int sy) {
     if (!dock_input_clear_if_locked(dock))
         return;
 
+    /* 0. Complete an active divider resize drag and persist immediately. */
+    int was_divider_drag = 0;
+    pthread_mutex_lock(&dock->lock);
+    if (dock->divider.dragging) {
+        dock_divider_end_drag(&dock->divider);
+        dock_prefs_clamp(&dock->prefs);
+        dock_save_prefs_locked(dock);
+        was_divider_drag = 1;
+    }
+    pthread_mutex_unlock(&dock->lock);
+    if (was_divider_drag) {
+        dock_render(dock);
+        return;
+    }
+
+    /* 1. Complete an active internal drag (never launches the app). */
+    int was_drag = 0;
+    pthread_mutex_lock(&dock->lock);
+    if (dock_drag_is_internal(&dock->drag)) {
+        was_drag = 1;
+        dock_tile_section_t dsec = dock->drag.tile_section;
+        char dpath[PATH_MAX];
+        snprintf(dpath, sizeof(dpath), "%s", dock->drag.tile_path);
+        int from_idx = -1, to_idx = -1;
+        dock_drag_drop_action_t act = dock_drag_finish_internal(&dock->drag, &from_idx, &to_idx);
+        dock_press_reset(&dock->press_state);
+        dock->press_idx = -1;
+
+        if (act == DOCK_DROP_REORDER) {
+            if (dsec == DOCK_SECTION_APPS && from_idx >= 0 && to_idx >= 0 &&
+                from_idx < dock->pinned_count && to_idx < dock->pinned_count) {
+                if (dock_drag_reorder_strings(dock->pinned_paths, dock->pinned_count, from_idx,
+                                              to_idx)) {
+                    dock_save_prefs_locked(dock);
+                    dock_rebuild_tiles_locked(
+                        dock, dock->has_last_win_list ? &dock->last_win_list : NULL);
+                }
+            } else if (dsec == DOCK_SECTION_OTHERS) {
+                int f_from = -1, f_to = -1, f_cur = 0;
+                for (int i = 0; i < dock->tile_count; i++) {
+                    if (dock->tiles[i].type == DOCK_TILE_FOLDER) {
+                        if (i == from_idx)
+                            f_from = f_cur;
+                        if (i == to_idx)
+                            f_to = f_cur;
+                        f_cur++;
+                    }
+                }
+                if (dock_drag_reorder_folders(dock->pinned_folders, dock->pinned_folder_labels,
+                                              dock->pinned_folder_count, f_from, f_to)) {
+                    dock_save_prefs_locked(dock);
+                    dock_rebuild_tiles_locked(
+                        dock, dock->has_last_win_list ? &dock->last_win_list : NULL);
+                }
+            }
+        } else if (act == DOCK_DROP_REMOVE && dpath[0]) {
+            if (dsec == DOCK_SECTION_APPS) {
+                dock_remove_pin_path_locked(dock, dpath);
+                dock_save_prefs_locked(dock);
+                dock_rebuild_tiles_locked(dock,
+                                          dock->has_last_win_list ? &dock->last_win_list : NULL);
+            } else if (dsec == DOCK_SECTION_OTHERS) {
+                for (int i = 0; i < dock->pinned_folder_count; i++) {
+                    if (strcmp(dock->pinned_folders[i], dpath) == 0) {
+                        dock_drag_remove_folder(dock->pinned_folders, dock->pinned_folder_labels,
+                                                &dock->pinned_folder_count, i);
+                        dock_save_prefs_locked(dock);
+                        dock_rebuild_tiles_locked(
+                            dock, dock->has_last_win_list ? &dock->last_win_list : NULL);
+                        break;
+                    }
+                }
+            }
+        }
+    } else if (dock->drag.mode == DOCK_DRAG_PENDING) {
+        dock_drag_cancel(&dock->drag);
+    }
+    pthread_mutex_unlock(&dock->lock);
+
+    if (was_drag) {
+        dock_drag_hide_ghost(dock);
+        dock_render(dock);
+        return;
+    }
+
     dock_tile_t chosen;
     memset(&chosen, 0, sizeof(chosen));
     int launch = 0;
     int open_stack_idx = -1;
+    int open_trash = 0;
+    char trash_dir[PATH_MAX] = "";
     int need_render = 0;
     int disarm_wd = 0;
 
@@ -266,7 +426,12 @@ static void dock_handle_left_up(dock_state_t *dock, int sx, int sy) {
     }
 
     if (!dock->screen_locked && act_idx >= 0 && act_idx < dock->tile_count) {
-        if (dock->tiles[act_idx].type == DOCK_TILE_FOLDER) {
+        if (dock->tiles[act_idx].type == DOCK_TILE_TRASH) {
+            dock->hover_idx = act_idx;
+            open_trash = 1;
+            snprintf(trash_dir, sizeof(trash_dir), "%s", dock->trash_dir);
+            disarm_wd = 1;
+        } else if (dock->tiles[act_idx].type == DOCK_TILE_FOLDER) {
             dock->hover_idx = act_idx;
             open_stack_idx = act_idx;
             disarm_wd = 1;
@@ -280,6 +445,13 @@ static void dock_handle_left_up(dock_state_t *dock, int sx, int sy) {
 
     if (disarm_wd)
         dock_disarm_hover_watchdog(dock);
+    if (open_trash) {
+        if (need_render)
+            dock_render(dock);
+        if (trash_dir[0])
+            dock_open_folder_in_atlas(dock, trash_dir);
+        return;
+    }
     if (open_stack_idx >= 0) {
         if (need_render)
             dock_render(dock);
@@ -297,6 +469,7 @@ static void dock_handle_right_click(dock_state_t *dock, int sx, int sy) {
         return;
 
     int open_idx = -1;
+    int open_divider = 0;
     pthread_mutex_lock(&dock->lock);
     if (dock->screen_locked) {
         pthread_mutex_unlock(&dock->lock);
@@ -305,24 +478,29 @@ static void dock_handle_right_click(dock_state_t *dock, int sx, int sy) {
     }
     dock_press_reset(&dock->press_state);
     dock->press_idx = -1;
-    if (dock_in_band_locked(dock, sx, sy)) {
-        int local_axis = (dock->metrics.orientation == DOCK_ORIENT_BOTTOM)
-                             ? (sx - dock->metrics.dock_x)
-                             : (sy - dock->metrics.dock_y);
-        dock->hover_active = 1;
-        dock->hover_local_axis = local_axis;
-        dock_anim_set_hover(&dock->anim, true, (double)local_axis, dock_anim_now_ns());
-        dock_compute_layout_locked(dock);
-    }
-    int idx = dock_hit_tile_locked(dock, sx, sy);
-    if (idx >= 0 && dock->tiles[idx].type != DOCK_TILE_FOLDER &&
-        dock->tiles[idx].type != DOCK_TILE_TRASH) {
-        dock->hover_idx = idx;
-        open_idx = idx;
+    if (dock_hit_divider_locked(dock, sx, sy)) {
+        open_divider = 1;
+    } else {
+        if (dock_in_band_locked(dock, sx, sy)) {
+            int local_axis = (dock->metrics.orientation == DOCK_ORIENT_BOTTOM)
+                                 ? (sx - dock->metrics.dock_x)
+                                 : (sy - dock->metrics.dock_y);
+            dock->hover_active = 1;
+            dock->hover_local_axis = local_axis;
+            dock_anim_set_hover(&dock->anim, true, (double)local_axis, dock_anim_now_ns());
+            dock_compute_layout_locked(dock);
+        }
+        int idx = dock_hit_tile_locked(dock, sx, sy);
+        if (idx >= 0 && dock->tiles[idx].type != DOCK_TILE_FOLDER) {
+            dock->hover_idx = idx;
+            open_idx = idx;
+        }
     }
     pthread_mutex_unlock(&dock->lock);
 
-    if (open_idx >= 0) {
+    if (open_divider) {
+        dock_open_divider_ctx(dock, sx, sy);
+    } else if (open_idx >= 0) {
         dock_open_ctx(dock, open_idx);
     } else {
         dock_close_ctx(dock);
@@ -337,35 +515,88 @@ bool dock_process_pointer_frame(dock_state_t *dock, int qx, int qy, uint64_t now
     if (!dock)
         return false;
 
-    /* 1. Context menu hover */
-    int need_ctx_render = 0;
-    int ctx_open_now = 0;
+    /* 0. Empty Trash confirmation dialog hover */
+    int need_confirm_render = 0;
+    int confirm_open_now = 0;
     pthread_mutex_lock(&dock->lock);
     dock->cur_x = qx;
     dock->cur_y = qy;
+    confirm_open_now = dock->confirm_open;
+    if (dock->confirm_open) {
+        int hb = dock_confirm_hit_button_locked(dock, qx, qy);
+        if (hb != dock->confirm_hover_btn) {
+            dock->confirm_hover_btn = hb;
+            need_confirm_render = 1;
+        }
+    }
+    pthread_mutex_unlock(&dock->lock);
+    if (confirm_open_now) {
+        if (need_confirm_render)
+            dock_render_confirm(dock);
+        return false;
+    }
+
+    /* 1. Context menu & submenu hover */
+    int need_ctx_render = 0;
+    int need_sub_render = 0;
+    int open_sub_row = -1;
+    int close_sub = 0;
+    int ctx_open_now = 0;
+    pthread_mutex_lock(&dock->lock);
     ctx_open_now = dock->ctx_open;
     if (dock->ctx_open) {
-        int nr = -1;
-        if (qx >= dock->ctx_x && qx < dock->ctx_x + dock->ctx_w && qy >= dock->ctx_y &&
-            qy < dock->ctx_y + dock->ctx_h) {
-            double sc = hm_clamp_scale(dock->backing_scale);
-            HSUIPointPt pt = {hm_px_to_pt((double)(qx - dock->ctx_x), sc),
-                              hm_px_to_pt((double)(qy - dock->ctx_y), sc)};
-            int hit = HSUIControlsHitTest(&dock->ctx_layout, pt);
-            if (hit >= 0 && hit < dock->ctx_item_count && !dock->ctx_items[hit].is_sep &&
-                dock->ctx_items[hit].enabled) {
-                nr = hit;
+        double sc = hm_clamp_scale(dock->backing_scale);
+        int in_sub = (dock->sub_open && qx >= dock->sub_x && qx < dock->sub_x + dock->sub_w &&
+                      qy >= dock->sub_y && qy < dock->sub_y + dock->sub_h);
+        if (in_sub) {
+            HSUIPointPt spt = {hm_px_to_pt((double)(qx - dock->sub_x), sc),
+                               hm_px_to_pt((double)(qy - dock->sub_y), sc)};
+            int sr = HSUIControlsHitTest(&dock->sub_layout, spt);
+            if (sr < 0 || sr >= dock->sub_item_count || dock->sub_items[sr].is_sep ||
+                !dock->sub_items[sr].enabled)
+                sr = -1;
+            if (sr != dock->sub_hover_row) {
+                dock->sub_hover_row = sr;
+                need_sub_render = 1;
             }
-        }
-        if (nr != dock->ctx_hover_row) {
-            dock->ctx_hover_row = nr;
-            need_ctx_render = 1;
+        } else {
+            if (dock->sub_open && dock->sub_hover_row != -1) {
+                dock->sub_hover_row = -1;
+                need_sub_render = 1;
+            }
+            int nr = -1;
+            if (qx >= dock->ctx_x && qx < dock->ctx_x + dock->ctx_w && qy >= dock->ctx_y &&
+                qy < dock->ctx_y + dock->ctx_h) {
+                HSUIPointPt pt = {hm_px_to_pt((double)(qx - dock->ctx_x), sc),
+                                  hm_px_to_pt((double)(qy - dock->ctx_y), sc)};
+                int hit = HSUIControlsHitTest(&dock->ctx_layout, pt);
+                if (hit >= 0 && hit < dock->ctx_item_count && !dock->ctx_items[hit].is_sep &&
+                    dock->ctx_items[hit].enabled) {
+                    nr = hit;
+                }
+            }
+            if (nr != dock->ctx_hover_row) {
+                dock->ctx_hover_row = nr;
+                need_ctx_render = 1;
+            }
+            if (nr >= 0 && dock->ctx_items[nr].action == CTX_ACT_SUBMENU_POSITION) {
+                if (!dock->sub_open)
+                    open_sub_row = nr;
+            } else if (nr >= 0 && dock->sub_open) {
+                close_sub = 1;
+            }
         }
     }
     pthread_mutex_unlock(&dock->lock);
     if (ctx_open_now) {
         if (need_ctx_render)
             dock_render_ctx(dock);
+        if (open_sub_row >= 0)
+            dock_open_position_submenu(dock, open_sub_row);
+        else if (close_sub)
+            dock_close_submenu(dock);
+        else if (need_sub_render)
+            dock_render_submenu(dock);
         return false;
     }
 
@@ -418,13 +649,66 @@ bool dock_process_pointer_frame(dock_state_t *dock, int qx, int qy, uint64_t now
         dock->hover_idx = -1;
         dock->press_idx = -1;
         dock_press_reset(&dock->press_state);
+        dock_drag_cancel(&dock->drag);
         dock_anim_cancel_hover(&dock->anim);
         pthread_mutex_unlock(&dock->lock);
+        dock_drag_hide_ghost(dock);
         dock_disarm_hover_watchdog(dock);
         return had_hover != 0;
     }
 
+    /* 3-pre. Divider live drag-to-resize (single 60 Hz frame clock) */
+    if (dock->divider.dragging) {
+        double sc = hm_clamp_scale(dock->backing_scale);
+        double next_sz =
+            dock_divider_update_drag(&dock->divider, dock->prefs.orientation, sc, qx, qy);
+        if (fabs(next_sz - dock->prefs.tile_size_pt) >= 0.5) {
+            dock->prefs.tile_size_pt = next_sz;
+            if (dock->prefs.large_size_pt < next_sz)
+                dock->prefs.large_size_pt = next_sz;
+            dock->last_icon_hash = 0;
+            dock->dock_bounds_dirty = 1;
+            dock->dock_rect_dirty = 1;
+            need_render = true;
+        }
+        pthread_mutex_unlock(&dock->lock);
+        return need_render;
+    }
+
+    /* 3a. Active / pending internal drag: promote >= 6pt, update insertion gap & ghost */
+    int update_ghost = 0;
+    if (dock->drag.mode == DOCK_DRAG_PENDING || dock->drag.mode == DOCK_DRAG_INTERNAL) {
+        dock_drag_tile_ref_t refs[DOCK_MAX_TILES];
+        int rn = dock_build_drag_tile_refs_locked(dock, refs, DOCK_MAX_TILES);
+        double sc = hm_clamp_scale(dock->backing_scale);
+        bool was_int = dock_drag_is_internal(&dock->drag);
+        if (dock_drag_update_internal(&dock->drag, qx, qy, sc, &dock->metrics, refs, rn)) {
+            need_render = true;
+        }
+        if (dock_drag_is_internal(&dock->drag)) {
+            if (!was_int) {
+                /* Promoted to drag: cancel press so mouse-up never launches. */
+                dock_press_reset(&dock->press_state);
+                dock->press_idx = -1;
+                need_render = true;
+            }
+            update_ghost = 1;
+        }
+    }
+
     int in_band = dock_in_band_locked(dock, qx, qy);
+
+    /* Update auto-hide reveal target using the same SkyLightServer cursor read. */
+    if (dock->prefs.autohide) {
+        bool at_edge = dock_autohide_pointer_at_edge(dock->prefs.orientation, dock->disp_w,
+                                                     dock->disp_h, qx, qy);
+        bool hold = (dock->ctx_open || dock->stack_open || dock->confirm_open ||
+                     dock_drag_is_active(&dock->drag) || dock->divider.dragging);
+        if (dock_autohide_update(&dock->autohide, 1, at_edge, in_band != 0, hold, now_ns))
+            need_render = true;
+        if (dock->autohide.reveal_current < 0.15)
+            in_band = 0;
+    }
     int hit_idx = -1;
     if (in_band) {
         int new_axis = (dock->metrics.orientation == DOCK_ORIENT_BOTTOM)
@@ -468,6 +752,9 @@ bool dock_process_pointer_frame(dock_state_t *dock, int qx, int qy, uint64_t now
     stack_open_now = dock->stack_open;
     locked_now = dock->screen_locked;
     pthread_mutex_unlock(&dock->lock);
+
+    if (update_ghost)
+        dock_drag_update_ghost(dock);
 
     dock_sync_hover_watchdog(dock, hover_now, ctx_open_now, stack_open_now, locked_now);
     return need_render;
@@ -544,8 +831,37 @@ void dock_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef event) 
             dock->ctrl_left = (down != 0);
         else if (usage == 0xE4)
             dock->ctrl_right = (down != 0);
-        else if (usage == 0x29 && down != 0)
+        else if (usage == 0x29 && down != 0) {
+            int cancelled_drag = 0;
+            int cancelled_divider = 0;
+            int was_confirm = 0;
+            pthread_mutex_lock(&dock->lock);
+            if (dock->drag.mode != DOCK_DRAG_NONE) {
+                dock_drag_cancel(&dock->drag);
+                dock_press_reset(&dock->press_state);
+                dock->press_idx = -1;
+                cancelled_drag = 1;
+            }
+            if (dock_divider_cancel_drag(&dock->divider, true, &dock->prefs.tile_size_pt)) {
+                dock_prefs_clamp(&dock->prefs);
+                dock->last_icon_hash = 0;
+                dock->dock_bounds_dirty = 1;
+                dock->dock_rect_dirty = 1;
+                cancelled_divider = 1;
+            }
+            if (dock->confirm_open)
+                was_confirm = 1;
+            pthread_mutex_unlock(&dock->lock);
+            if (cancelled_drag) {
+                dock_drag_hide_ghost(dock);
+                dock_signal_event(dock, DOCK_DIRTY_RENDER);
+            } else if (cancelled_divider) {
+                dock_signal_event(dock, DOCK_DIRTY_RENDER);
+            }
+            if (was_confirm)
+                dock_close_empty_trash_confirm(dock);
             dock_overlay_escape_async(dock);
+        }
         return;
     }
 

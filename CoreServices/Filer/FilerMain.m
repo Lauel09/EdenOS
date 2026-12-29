@@ -252,6 +252,38 @@ static uint64_t FLThemeSignature(void) {
     [self menuNewWindow:sender];
 }
 
+- (BOOL)application:(NSApplication *)sender openFile:(NSString *)filename {
+    (void)sender;
+    if (!filename || filename.length == 0)
+        return NO;
+    BOOL isDir = NO;
+    if (![[NSFileManager defaultManager] fileExistsAtPath:filename isDirectory:&isDir])
+        return NO;
+    NSString *dirPath = isDir ? filename : [filename stringByDeletingLastPathComponent];
+    for (FLBrowserController *existing in self.controllers) {
+        if ([existing.currentPath isEqualToString:dirPath]) {
+            [existing.window makeKeyAndOrderFront:nil];
+            [NSApp activateIgnoringOtherApps:YES];
+            return YES;
+        }
+    }
+    FLBrowserController *prev = [self activeController];
+    FLBrowserController *c = [self _createAndTrackControllerWithPath:dirPath];
+    if (prev && prev.window)
+        [c showWindowCascadedFromWindow:prev.window];
+    else
+        [c.window makeKeyAndOrderFront:nil];
+    [NSApp activateIgnoringOtherApps:YES];
+    return YES;
+}
+
+- (void)application:(NSApplication *)application openURLs:(NSArray<NSURL *> *)urls {
+    for (NSURL *u in urls) {
+        if ([u isFileURL] && u.path.length > 0)
+            [self application:application openFile:u.path];
+    }
+}
+
 - (void)menuNewFolder:(id)sender {
     [[self activeController] newFolder:sender];
 }

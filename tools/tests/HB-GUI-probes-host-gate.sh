@@ -37,6 +37,20 @@ if sh "$GATE_ROOT/tools/tests/diff-oracle.sh" compare "$T/host.log" "$T/wrong.lo
 fi
 echo "CHECK nsevent-comparison-detects-fault: PASS $(grep -c '^MISMATCH' "$T/wrong.out") mismatches reported"
 
+GATE="$GATE_ROOT/tools/tests/HB-GUI-interact-gate.sh"
+sed -n '/^gate_scales() {/,/^}/p' "$GATE" > "$T/gate-scales.sh"
+[ -s "$T/gate-scales.sh" ] || gate_die "gate_scales() is missing from HB-GUI-interact-gate.sh"
+s_default=$(sh -c '. "$1"; ALL_SCALES=0; gate_scales' sh "$T/gate-scales.sh")
+s_all=$(sh -c '. "$1"; ALL_SCALES=1; gate_scales' sh "$T/gate-scales.sh")
+[ "$s_default" = "2" ] || gate_die "default gate scales are '$s_default', expected '2'"
+[ "$s_all" = "2 1" ] || gate_die "--all-scales gate scales are '$s_all', expected '2 1'"
+if sh "$GATE" --arch arm64 --all-scales --bogus > "$T/opts.log" 2>&1; then
+    gate_die "gate accepted --bogus"
+fi
+grep -q 'unknown option --bogus' "$T/opts.log" ||
+    gate_die "gate did not parse --all-scales before --bogus: $(cat "$T/opts.log")"
+echo "CHECK gate-scale-options: PASS"
+
 python3 -B - "$E2E" "$T" <<'PY' || gate_die "panic detector self-test"
 import sys
 from pathlib import Path

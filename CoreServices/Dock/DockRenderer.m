@@ -538,9 +538,18 @@ void dock_draw_app_icon_canvas(dock_state_t *dock, HSUICanvas *canvas, const HSU
         return;
     bool is_classic = (theme->family == CUIHarmonyThemeFamilyClassic);
 
-    if (type == DOCK_TILE_FOLDER || type == DOCK_TILE_TRASH) {
+    if (type == DOCK_TILE_TRASH) {
+        dock_surface_draw_trash_icon(canvas, theme, dst_pt, false, pressed);
+        return;
+    }
+    if (type == DOCK_TILE_FOLDER) {
+        /* Inset folder squircle (~8.5% per side) to match standard Harmony app icon optical size. */
+        double inset = dst_pt.width * 0.085;
+        HSUIRectPt inset_pt = HSUIRectMake(dst_pt.x + inset, dst_pt.y + inset,
+                                           fmax(4.0, dst_pt.width - inset * 2.0),
+                                           fmax(4.0, dst_pt.height - inset * 2.0));
         dock_squircle_style_t st = dock_style_for_app(name, bundle_id, type, theme->dark);
-        dock_surface_draw_squircle_icon(canvas, theme, dst_pt, pressed, &st);
+        dock_surface_draw_squircle_icon(canvas, theme, inset_pt, pressed, &st);
         return;
     }
 
@@ -578,6 +587,10 @@ void dock_draw_tile_icon_canvas(dock_state_t *dock, HSUICanvas *canvas, const HS
                                 const dock_tile_t *t, HSUIRectPt dst_pt, bool pressed) {
     if (!t)
         return;
+    if (t->type == DOCK_TILE_TRASH) {
+        dock_surface_draw_trash_icon(canvas, theme, dst_pt, t->icon_src > 0, pressed);
+        return;
+    }
     const char *icon_name =
         (t->type == DOCK_TILE_MINIMIZED && t->app_name[0]) ? t->app_name : t->name;
     dock_draw_app_icon_canvas(dock, canvas, theme, icon_name, t->bundle_id, t->app_path, t->type,
@@ -603,13 +616,20 @@ typedef struct dock_overlay_draw_ctx {
     const dock_tile_t *tiles;
     const double *bounce_pts;
     int tile_count;
+    dock_orientation_t orientation;
     double scale;
     int pill_y;
     int pill_h;
     int sep_gap;
     int tile_gap;
+    int tile_step_px;
     int hover_idx;
     int press_idx;
+    int drag_active;
+    int drag_orig_idx;
+    int drag_insert_idx;
+    double drag_gap_progress;
+    int ext_hover_idx;
 } dock_overlay_draw_ctx_t;
 
 static uint64_t dock_tile_visual_hash(const dock_tile_t *t, int hovered, int pressed,
@@ -642,43 +662,92 @@ static void dock_overlay_draw_cb(HSUICanvas *canvas, void *userCtx) {
     const HSUITheme *theme = ctx->theme;
     double sc = ctx->scale;
     bool is_classic = (theme->family == CUIHarmonyThemeFamilyClassic);
-    double pill_y_pt = hm_px_to_pt((double)ctx->pill_y, sc);
-    double pill_h_pt = hm_px_to_pt((double)ctx->pill_h, sc);
-    double baseline_y_pt = pill_y_pt + pill_h_pt - (is_classic ? 9.0 : 11.0);
-    double min_ty_pt = DOCK_LAYOUT_MIN_TILE_TOP_PT;
-    double sep_y_pt = pill_y_pt + (is_classic ? 9.0 : 10.0);
-    double sep_h_pt = pill_h_pt - 24.0;
+    bool vert = (ctx->orientation == DOCK_ORIENT_LEFT || ctx->orientation == DOCK_ORIENT_RIGHT);
+    double pill_cross_pt = hm_px_to_pt((double)ctx->pill_y, sc);
+    double pill_thick_pt = hm_px_to_pt((double)ctx->pill_h, sc);
+    double baseline_pt = pill_cross_pt + pill_thick_pt - (is_classic ? 9.0 : 11.0);
+    double min_cross_pt = DOCK_LAYOUT_MIN_TILE_TOP_PT;
+    double sep_cross_pt = pill_cross_pt + (is_classic ? 9.0 : 10.0);
+    double sep_len_pt = pill_thick_pt - 24.0;
+    double surf_w_pt = (double)canvas->widthPx / sc;
 
     int prev_group = -1;
     for (int i = 0; i < ctx->tile_count; i++) {
         const dock_tile_t *t = &ctx->tiles[i];
         int grp = (int)t->section;
         double sz_pt = hm_px_to_pt((double)t->draw_size, sc);
-        double cx_pt = hm_px_to_pt((double)t->local_x, sc);
-        double tx_pt = cx_pt - sz_pt * 0.5;
+        double axis_c_pt = hm_px_to_pt((double)(vert ? t->local_y : t->local_x), sc);
+        double axis_t_pt = axis_c_pt - sz_pt * 0.5;
 
         if (prev_group != -1 && grp != prev_group) {
-            double sep_x_pt = tx_pt - hm_px_to_pt((double)(ctx->sep_gap + ctx->tile_gap) * 0.5, sc);
-            dock_surface_draw_separator(canvas, theme, sep_x_pt, sep_y_pt, sep_h_pt);
+            double sep_axis_pt =
+                axis_t_pt - hm_px_to_pt((double)(ctx->sep_gap + ctx->tile_gap) * 0.5, sc);
+            if (vert)
+                dock_surface_draw_separator_h(canvas, theme, sep_cross_pt, sep_axis_pt, sep_len_pt);
+            else
+                dock_surface_draw_separator(canvas, theme, sep_axis_pt, sep_cross_pt, sep_len_pt);
         }
         prev_group = grp;
 
+        /* Hide the dragged tile in-place while floating ghost follows cursor;
+         * smoothly shift neighboring tiles to open the target insertion gap. */
+        if (ctx->drag_active) {
+            if (i == ctx->drag_orig_idx)
+                continue;
+            double shift_px = 0.0;
+            if (ctx->drag_orig_idx < ctx->drag_insert_idx && i > ctx->drag_orig_idx &&
+                i <= ctx->drag_insert_idx) {
+                shift_px = -(double)ctx->tile_step_px * ctx->drag_gap_progress;
+            } else if (ctx->drag_orig_idx > ctx->drag_insert_idx && i >= ctx->drag_insert_idx &&
+                       i < ctx->drag_orig_idx) {
+                shift_px = (double)ctx->tile_step_px * ctx->drag_gap_progress;
+            }
+            axis_c_pt += hm_px_to_pt(shift_px, sc);
+            axis_t_pt = axis_c_pt - sz_pt * 0.5;
+        }
+
         bool hovered = (i == ctx->hover_idx);
-        bool pressed = (i == ctx->press_idx);
+        bool pressed = (i == ctx->press_idx || i == ctx->ext_hover_idx);
         double bounce_pt = (ctx->bounce_pts != NULL) ? ctx->bounce_pts[i] : 0.0;
 
         double hover_lift_pt = hovered ? -2.0 : 0.0;
         double press_shift_pt = pressed ? 2.0 : 0.0;
-        double ty_pt = baseline_y_pt - sz_pt + press_shift_pt + bounce_pt + hover_lift_pt;
-        if (ty_pt < min_ty_pt)
-            ty_pt = min_ty_pt;
+        double tx_pt = 0.0, ty_pt = 0.0;
+
+        if (ctx->orientation == DOCK_ORIENT_LEFT) {
+            /* Grows right from left pill baseline */
+            double base_x = pill_cross_pt + (is_classic ? 9.0 : 11.0);
+            tx_pt = base_x - press_shift_pt - bounce_pt - hover_lift_pt;
+            if (tx_pt + sz_pt > surf_w_pt - 2.0)
+                tx_pt = surf_w_pt - 2.0 - sz_pt;
+            ty_pt = axis_t_pt;
+        } else if (ctx->orientation == DOCK_ORIENT_RIGHT) {
+            /* Grows left from right pill baseline */
+            tx_pt = baseline_pt - sz_pt + press_shift_pt + bounce_pt + hover_lift_pt;
+            if (tx_pt < 2.0)
+                tx_pt = 2.0;
+            ty_pt = axis_t_pt;
+        } else {
+            tx_pt = axis_t_pt;
+            ty_pt = baseline_pt - sz_pt + press_shift_pt + bounce_pt + hover_lift_pt;
+            if (ty_pt < min_cross_pt)
+                ty_pt = min_cross_pt;
+        }
 
         HSUIRectPt icon_rect = {tx_pt, ty_pt, sz_pt, sz_pt};
         dock_draw_tile_icon_canvas(ctx->dock, canvas, theme, t, icon_rect, pressed);
 
         if (dock_layout_tile_shows_running_dot(t->type, t->is_running)) {
-            double dot_y_pt = pill_y_pt + pill_h_pt - (is_classic ? 4.5 : 5.5);
-            dock_surface_draw_running_dot(canvas, theme, cx_pt, dot_y_pt);
+            if (ctx->orientation == DOCK_ORIENT_LEFT) {
+                double dot_x_pt = pill_cross_pt + (is_classic ? 4.5 : 5.5);
+                dock_surface_draw_running_dot(canvas, theme, dot_x_pt, axis_c_pt);
+            } else if (ctx->orientation == DOCK_ORIENT_RIGHT) {
+                double dot_x_pt = pill_cross_pt + pill_thick_pt - (is_classic ? 4.5 : 5.5);
+                dock_surface_draw_running_dot(canvas, theme, dot_x_pt, axis_c_pt);
+            } else {
+                double dot_y_pt = pill_cross_pt + pill_thick_pt - (is_classic ? 4.5 : 5.5);
+                dock_surface_draw_running_dot(canvas, theme, axis_c_pt, dot_y_pt);
+            }
         }
 
         if (t->badge[0] != '\0') {
@@ -700,6 +769,8 @@ void dock_render(dock_state_t *dock) {
     int tile_count = 0;
     double sc = 1.0;
     int hover_active = 0, hover_idx = -1, press_idx = -1, ctx_open = 0, stack_open = 0;
+    int drag_active = 0, drag_orig_idx = -1, drag_insert_idx = -1, ext_hover_idx = -1;
+    double drag_gap_progress = 0.0;
     double bounce_pts[DOCK_MAX_TILES];
     memset(bounce_pts, 0, sizeof(bounce_pts));
     HSUITheme theme_snap;
@@ -737,6 +808,11 @@ void dock_render(dock_state_t *dock) {
     press_idx = dock->press_idx;
     ctx_open = dock->ctx_open;
     stack_open = dock->stack_open;
+    drag_active = dock_drag_is_internal(&dock->drag) ? 1 : 0;
+    drag_orig_idx = dock->drag.orig_idx;
+    drag_insert_idx = dock->drag.insert_idx;
+    drag_gap_progress = dock->drag.gap_progress;
+    ext_hover_idx = dock_drag_is_external(&dock->drag) ? dock->drag.ext_hover_tile_idx : -1;
     tile_count = dock->tile_count;
     if (tile_count > DOCK_MAX_TILES)
         tile_count = DOCK_MAX_TILES;
@@ -861,13 +937,20 @@ void dock_render(dock_state_t *dock) {
             .tiles = tiles_snap,
             .bounce_pts = bounce_pts,
             .tile_count = tile_count,
+            .orientation = metrics_snap.orientation,
             .scale = sc,
-            .pill_y = metrics_snap.pill_y_local,
-            .pill_h = metrics_snap.pill_h_px,
+            .pill_y = metrics_snap.pill_cross_local,
+            .pill_h = metrics_snap.pill_thick_px,
             .sep_gap = metrics_snap.sep_gap_px,
             .tile_gap = metrics_snap.tile_gap_px,
+            .tile_step_px = metrics_snap.tile_base_px + metrics_snap.tile_gap_px,
             .hover_idx = hover_idx,
             .press_idx = press_idx,
+            .drag_active = drag_active,
+            .drag_orig_idx = drag_orig_idx,
+            .drag_insert_idx = drag_insert_idx,
+            .drag_gap_progress = drag_gap_progress,
+            .ext_hover_idx = ext_hover_idx,
         };
         (void)HSUISurfaceWindowDraw(icon_win, dock_overlay_draw_cb, &octx);
         dock->pending_flush_partial = 0;
@@ -902,12 +985,20 @@ void dock_render(dock_state_t *dock) {
         }
     }
 
-    /* 4. Update floating hover tooltip tracking the magnified tile smoothly. */
-    if (hover_active && hover_idx >= 0 && hover_idx < tile_count && !ctx_open && !stack_open) {
+    /* 4. Update floating hover tooltip (suppressed while dragging) & drag ghost. */
+    if (!drag_active && hover_active && hover_idx >= 0 && hover_idx < tile_count && !ctx_open &&
+        !stack_open) {
         const dock_tile_t *ht = &tiles_snap[hover_idx];
+        int anchor_axis =
+            (metrics_snap.orientation == DOCK_ORIENT_BOTTOM) ? ht->local_x : ht->local_y;
         int top_y = dock_layout_tile_top_local_px(&metrics_snap, ht->draw_size, 1);
-        dock_update_tooltip(dock, 1, ht->name, ht->local_x, top_y);
+        dock_update_tooltip(dock, 1, ht->name, anchor_axis, top_y);
     } else {
         dock_update_tooltip(dock, 0, NULL, 0, 0);
     }
+
+    if (drag_active)
+        dock_drag_update_ghost(dock);
+    else
+        dock_drag_hide_ghost(dock);
 }
