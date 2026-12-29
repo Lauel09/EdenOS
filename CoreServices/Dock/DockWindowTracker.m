@@ -858,15 +858,29 @@ void dock_rebuild_tiles_locked(dock_state_t *dock, const ca_msg_win_list_rep_t *
     }
     if (dock->press_state.active && !dock->press_state.cancelled) {
         int pidx = dock->press_state.tile_idx;
-        bool still_same = false;
-        if (pidx >= 0 && pidx < dock->tile_count) {
-            const dock_tile_t *pt = &dock->tiles[pidx];
+        int match_idx = -1;
+        int visual = -1;
+        for (int i = 0; i < dock->tile_count; i++) {
+            const dock_tile_t *pt = &dock->tiles[i];
             uint32_t pwid = (pt->type == DOCK_TILE_MINIMIZED) ? pt->wid : 0u;
-            still_same = dock_press_matches_tile(&dock->press_state, pt->app_path, pt->name, pwid);
+            if (!dock_press_matches_tile(&dock->press_state, pt->app_path, pt->name, pwid))
+                continue;
+            if (match_idx < 0)
+                match_idx = i;
+            if (i == pidx) {
+                visual = i;
+                break;
+            }
         }
-        if (!still_same) {
+        if (match_idx < 0) {
             dock->press_state.cancelled = 1;
+            dock->press_state.tile_idx = -1;
             dock->press_idx = -1;
+        } else {
+            if (visual < 0 && dock->hover_idx == match_idx)
+                visual = match_idx;
+            dock->press_state.tile_idx = visual;
+            dock->press_idx = dock_press_visual_idx(&dock->press_state);
         }
     } else if (dock->press_idx >= dock->tile_count) {
         dock->press_idx = -1;
