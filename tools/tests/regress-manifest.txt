@@ -446,6 +446,7 @@ tier0 | UNIT-SKYLIGHT-INPUT-RECT | host | sh tools/fleet/verify-code.sh --asan t
 tier0 | UNIT-SKYLIGHT-NOTIFY-TOPICS | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/shell_notify_topics_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11
 tier0 | UNIT-SKYLIGHT-SHIELD-STATE | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/shield_state_notify_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11
 tier0 | UNIT-SKYLIGHT-WIN-INFO-OWNER | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/win_info_owner_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11
+tier0 | UNIT-SKYLIGHT-WINDOW-LOCK | host | sh -c 'clang -g -O1 -fsanitize=thread -fno-omit-frame-pointer -Itools/tests/unittests/skylight/host-fbio -IFrameworks/SkyLight -IFrameworks -ICoreServices tools/tests/unittests/skylight/skywindow_lock_test.c -framework CoreFoundation -framework IOSurface -lSystem -lpthread -o /tmp/eden-skywindow-lock-test.$$ && TSAN_OPTIONS=halt_on_error=1 /tmp/eden-skywindow-lock-test.$$; rc=$?; rm -f /tmp/eden-skywindow-lock-test.$$; exit $rc'
 tier0 | UNIT-COREWLAN-IPC-TIMEOUT | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/corewlan/corewlan_ipc_timeout_test.c -- -IFrameworks/CoreWLAN -std=c11 -lpthread
 tier1 | SKYLIGHT-input-grab-rect-live | arm64 | sh tools/tests/HB-SKYLIGHT-input-grab-rect-live-gate.sh --arch {ARCH}
 tier0 | UNIT-SYSTEMUISERVER | host | sh tools/tests/unittests/systemuiserver/sui_unit_gate.sh
@@ -510,6 +511,7 @@ tier1 | BUILD-opengl-obj-deps | host | sh tools/tests/HB-BUILD-opengl-obj-deps-g
 
 # --- AppKit / SwiftUI bug fixes (#238 #240 #243 #246 #248 #285 #287) ---
 tier1 | APPKIT-document-open-save | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-document-open-save
+tier1 | APPKIT-document-close-cancel | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-document-close-cancel
 tier1 | APPKIT-nsfont-maxadvance-fixedpitch | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-nsfont-maxadvance-fixedpitch
 tier1 | APPKIT-dragging-main-thread | arm64 | sh tools/tests/HB-APPKIT-dragging-main-thread-gate.sh --arch {ARCH}
 tier1 | APPKIT-nswindow-next-event-timeout | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-nswindow-next-event-timeout

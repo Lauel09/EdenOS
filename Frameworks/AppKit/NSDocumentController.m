@@ -46,6 +46,17 @@ extern void LSRecentItemsAddDocument(CFStringRef path);
 -(NSMenu *)_menuWithName:(NSString *)name;
 @end
 
+static void _edenNotifyDocumentControllerDelegate(id delegate, SEL selector,
+                                                  id controller, BOOL result,
+                                                  void *info) {
+    if (delegate == nil || selector == NULL || ![delegate respondsToSelector:selector])
+        return;
+
+    void (*delegateMethod)(id, SEL, id, BOOL, void *) =
+        (void (*)(id, SEL, id, BOOL, void *))[delegate methodForSelector:selector];
+    delegateMethod(delegate, selector, controller, result, info);
+}
+
 @implementation NSDocumentController
 
 static NSDocumentController *shared=nil;
@@ -519,8 +530,6 @@ static NSDocumentController *shared=nil;
                    closeAllContext:(NSDictionary *)context
 {
   // This is a recursive callback method. Start it by passing in a document of nil.
-  void (*delegateMethod)(id, SEL, id, BOOL, void *);
-  
   if (shouldClose)
     {
       [document close];
@@ -537,13 +546,9 @@ static NSDocumentController *shared=nil;
   id delegate = [context objectForKey:@"delegate"];
   SEL selector = NSSelectorFromString([context objectForKey:@"selector"]);
   void * info = [[context objectForKey:@"contextInfo"] pointerValue];
+  BOOL didCloseAll = ([_documents count] == 0);
   [context release];
-  if ([delegate respondsToSelector:selector])
-    {
-      void (*delegateMethod)(id, SEL, id, BOOL, void *);
-      delegateMethod = (void (*)(id, SEL, id, BOOL, void *))[delegate methodForSelector:selector];
-      delegateMethod(delegate, selector, self, ([_documents count] == 0), info);
-    }
+  _edenNotifyDocumentControllerDelegate(delegate, selector, self, didCloseAll, info);
 }
 
 -(void)closeAllDocumentsWithDelegate:delegate didCloseAllSelector:(SEL)selector contextInfo:(void *)info 
@@ -557,7 +562,50 @@ static NSDocumentController *shared=nil;
 }
 
 -(void)reviewUnsavedDocumentsWithAlertTitle:(NSString *)title cancellable:(BOOL)cancellable delegate:delegate didReviewAllSelector:(SEL)selector info:(void *)info {
-   NSUnimplementedMethod();
+   NSUInteger editedCount = 0;
+   for (NSDocument *document in _documents)
+      if ([document isDocumentEdited])
+         editedCount++;
+
+   if (editedCount <= 1)
+     {
+       [self closeAllDocumentsWithDelegate:delegate
+                     didCloseAllSelector:selector
+                             contextInfo:info];
+       return;
+     }
+
+   NSString *alertTitle = title;
+   if (alertTitle == nil)
+      alertTitle = [[[NSBundle mainBundle] infoDictionary] objectForKey:@"CFBundleName"];
+   NSString *cancelTitle = cancellable ?
+      NSLocalizedStringFromTableInBundle(@"Cancel", nil, [NSBundle bundleForClass: [NSDocumentController class]], @"") : nil;
+   int result = NSRunAlertPanel(alertTitle,
+                                NSLocalizedStringFromTableInBundle(@"You have documents with unsaved changes.", nil, [NSBundle bundleForClass: [NSDocumentController class]], @""),
+                                NSLocalizedStringFromTableInBundle(@"Review Changes…", nil, [NSBundle bundleForClass: [NSDocumentController class]], @""),
+                                NSLocalizedStringFromTableInBundle(@"Discard Changes", nil, [NSBundle bundleForClass: [NSDocumentController class]], @""),
+                                cancelTitle);
+   if (result == NSAlertDefaultReturn)
+     {
+       [self closeAllDocumentsWithDelegate:delegate
+                     didCloseAllSelector:selector
+                             contextInfo:info];
+     }
+   else if (result == NSAlertAlternateReturn)
+     {
+       NSArray *openDocuments = [NSArray arrayWithArray:_documents];
+       for (NSDocument *document in openDocuments)
+         {
+           if ([_documents indexOfObjectIdenticalTo:document] != NSNotFound)
+              [document close];
+         }
+       _edenNotifyDocumentControllerDelegate(delegate, selector, self,
+                                             ([_documents count] == 0), info);
+     }
+   else
+     {
+       _edenNotifyDocumentControllerDelegate(delegate, selector, self, NO, info);
+     }
 }
 
 -(NSError *)willPresentError:(NSError *)error {
